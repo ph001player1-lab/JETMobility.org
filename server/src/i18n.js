@@ -30,6 +30,45 @@ const TEXTS = {
     th: 'สวัสดีค่ะ! 👋 เราช่วยคุณเลือกรถเช่าได้\n\nต้องการเช่าอะไรคะ?',
     zh: '您好！👋 我来帮您挑选租赁车辆。\n\n您想租什么？'
   },
+  // После выбора языка: кто ещё не выбрал модель — на сайт (фото и свободные даты)
+  site_hint: {
+    en: '🖼 Don\'t know which model you want yet and would like to choose by photos? Visit our website https://jetmobility.org/ — photos and availability are there.',
+    ru: '🖼 Ещё не знаете, какую модель хотите, и хотите выбрать по фотографиям? Заходите на наш сайт https://jetmobility.org/ — там и фото, и свободные даты.',
+    th: '🖼 ยังไม่แน่ใจว่าจะเลือกรุ่นไหนและอยากดูรูปก่อน? เข้าชมเว็บไซต์ของเรา https://jetmobility.org/ — มีทั้งรูปและวันว่างค่ะ',
+    zh: '🖼 还没想好要哪款车，想看照片再选？欢迎访问我们的网站 https://jetmobility.org/ ——照片和可租日期都在那里。'
+  },
+  // Клиент пришёл с сайта с выбранной моделью
+  from_site: {
+    en: '🖼 You chose on our website: {model}. Let\'s check the dates.',
+    ru: '🖼 Вы выбрали на сайте: {model}. Проверим даты.',
+    th: '🖼 คุณเลือกจากเว็บไซต์: {model} มาเช็กวันกันค่ะ',
+    zh: '🖼 您在网站上选择了：{model}。我们来查一下日期。'
+  },
+  wanted_full: {
+    en: '⭐ {model} — your choice from the website — is free for these dates!',
+    ru: '⭐ {model} — ваш выбор с сайта — свободна на эти даты!',
+    th: '⭐ {model} ที่คุณเลือกจากเว็บไซต์ ว่างในวันดังกล่าวค่ะ!',
+    zh: '⭐ 您在网站上选的 {model} 这些日期可以租！'
+  },
+  wanted_partial: {
+    en: '🔄 {model} is free on {free} ({n} of {days} days). For the remaining days we can give you a slightly different vehicle — we\'ll deliver it and swap. Send a request and the manager will arrange everything.',
+    ru: '🔄 {model} свободна {free} ({n} из {days} дн.). На остальные дни можем дать немного другой вариант — привезём и заменим. Отправьте заявку, и менеджер всё устроит.',
+    th: '🔄 {model} ว่าง {free} ({n} จาก {days} วัน) วันที่เหลือเราให้รุ่นใกล้เคียงได้ — นำไปส่งและสลับให้ ส่งคำขอได้เลย เจ้าหน้าที่จะจัดการให้ค่ะ',
+    zh: '🔄 {model} 在 {free} 可租（{days} 天中的 {n} 天）。其余日期我们可以提供相近的车型——送车上门并更换。提交申请，客服会安排好一切。'
+  },
+  wanted_busy: {
+    en: '😔 {model} is taken for these dates. Similar vehicles that are free:',
+    ru: '😔 {model} на эти даты занята. Похожие свободные варианты:',
+    th: '😔 {model} ไม่ว่างในวันดังกล่าว รุ่นใกล้เคียงที่ว่าง:',
+    zh: '😔 {model} 这些日期已被租出。以下是相近的可租车型：'
+  },
+  wanted_choice: { en: '✅ {model} + swap', ru: '✅ {model} + замена', th: '✅ {model} + สลับรถ', zh: '✅ {model} + 换车' },
+  wanted_choice_note: {
+    en: 'free {free}, other days — similar',
+    ru: 'свободна {free}, остальные дни — похожая',
+    th: 'ว่าง {free} วันอื่น — รุ่นใกล้เคียง',
+    zh: '{free} 可租，其余日期——相近车型'
+  },
   type_scooter: { en: '🛵 Scooter', ru: '🛵 Скутер', th: '🛵 สกู๊ตเตอร์', zh: '🛵 踏板车' },
   type_motorcycle: { en: '🏍 Motorcycle', ru: '🏍 Мотоцикл', th: '🏍 มอเตอร์ไซค์', zh: '🏍 摩托车' },
   type_car: { en: '🚗 Car', ru: '🚗 Автомобиль', th: '🚗 รถยนต์', zh: '🚗 汽车' },

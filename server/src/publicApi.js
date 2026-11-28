@@ -14,7 +14,7 @@
 import { publicSign } from './documents.js';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson, clientIp, rateLimiter } from './http.js';
-import { findAvailableModels, getFleet, sheetsEnabled, portalSnapshotNow } from './fleet.js';
+import { findAvailableModels, getFleet, sheetsEnabled, portalSnapshotNow, wantedModelOffer } from './fleet.js';
 import { soldList } from './sold.js';
 import { sourceByCode, countVisit, resolveSiteRefs } from './marketing.js';
 import { publishRequest } from './staff.js';
@@ -167,12 +167,24 @@ async function availability(req, res, url) {
   if (!availabilityLimiter.hit(clientIp(req))) throw new HttpError(429, 'too_many_requests');
 
   const options = await availableOptions(type, from, to);
+  // Модель из окна бронирования не свободна на весь срок: сколько дней свободна и похожие варианты
+  const model = String(url.searchParams.get('model') || '').trim().slice(0, 80);
+  let wanted = null;
+  if (model && !options.some((o) => o.model === model)) {
+    try {
+      const w = await wantedModelOffer(model, from, to, type);
+      wanted = { model, days: w.days, freeDays: w.freeDays, partial: w.partial, ranges: w.ranges, similar: w.similar.map((o) => ({ model: o.model, price: o.price || null })) };
+    } catch (err) {
+      console.error('Wanted model check failed:', err.message);
+    }
+  }
   sendJson(res, 200, {
     type,
     from,
     to,
     days,
-    models: options.map((o) => ({ model: o.model, price: o.price || null }))
+    models: options.map((o) => ({ model: o.model, price: o.price || null })),
+    ...(wanted ? { wanted } : {})
   });
 }
 

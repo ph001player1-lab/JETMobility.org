@@ -16,7 +16,7 @@
 import * as db from './db.js';
 import { VEHICLE_TYPES, formatShortDate, formatThb, rentalDays } from './format.js';
 import { parseDateRange } from './dates.js';
-import { findAvailableModels, sheetsEnabled } from './fleet.js';
+import { findAvailableModels, sheetsEnabled, wantedModelOffer, modelInText } from './fleet.js';
 import { publishRequest } from './staff.js';
 import { rememberChatRef, chatRefOf, chatSourceKnown, heardOptions, resolveHeard, rememberHeard } from './marketing.js';
 import { LANGUAGES, LANGUAGE_PROMPT, LANGUAGE_LIST_BUTTON, normalizeLanguage, t } from './i18n.js';
@@ -31,6 +31,21 @@ const BACK_WORDS = ['0', 'назад', 'back', '/back', 'ย้อนกลั�
 const DATE_EXAMPLE = '5.11 - 12.11';
 
 const LANGUAGE_OPTIONS = Object.entries(LANGUAGES).map(([code, l]) => ({ id: `lang:${code}`, title: l.title }));
+
+/**
+ * Модель, выбранная на сайте: сайт пишет «Интересует Honda Click 160 с … по …». Помним её сутки
+ * для этого чата — после дат бот скажет, свободна ли она (целиком, частично или занята).
+ */
+const WANTED_MS = 24 * 3600000;
+const wanted = new Map();
+const wantedOf = (key) => { const w = wanted.get(key); return w && Date.now() - w.at < WANTED_MS ? w : null; };
+async function rememberWanted(chat, text) {
+  if (String(text || '').length < 8) return;
+  const found = await modelInText(text).catch(() => null);
+  if (found) wanted.set(chat.key, { ...found, at: Date.now() });
+}
+const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+const rangesText = (ranges) => ranges.map((r) => (r.from === r.to ? dm(r.from) : `${dm(r.from)}–${dm(r.to)}`)).join(', ');
 
 function typeOptions(lang, chat) {
   const list = Object.keys(VEHICLE_TYPES).map((type) => ({ id: `type:${type}`, title: t(lang, `type_${type}`) }));
@@ -95,7 +110,11 @@ async function startFlow(chat) {
   const lang = chatLanguage(chat);
   if (!lang) return askLanguage(chat);
   db.saveSession(chat.key, { step: 'type' });
-  await chat.ui.choices(t(lang, 'greeting'), withLanguage(lang, typeOptions(lang, chat)));
+  // Пришёл с сайта с моделью — напомним её; нет — подскажем сайт, где фото и свободные даты
+  const w = wantedOf(chat.key);
+  const [hello, ...rest] = t(lang, 'greeting').split('\n\n');
+  const hint = w ? t(lang, 'from_site', { model: chat.ui.b(w.model) }) : t(lang, 'site_hint');
+  await chat.ui.choices([hello, hint, ...rest].join('\n\n'), withLanguage(lang, typeOptions(lang, chat)));
 }
 
 function askPhone(chat, lang) {
@@ -182,26 +201,58 @@ async function offerModels(chat, lang, session) {
 
   const period = `${formatShortDate(session.dateFrom)} – ${formatShortDate(session.dateTo)}`;
 
-  if (options.length === 0) {
-    await ui.send(t(lang, 'none_available', { period }));
+  // Модель с сайта: свободна вся — первой; на 50% срока и больше — она на эти дни и замена
+  // на остальные (менеджер устроит); меньше — похожие свободные первыми
+  const w = wantedOf(chat.key);
+  let note = '';
+  let partial = null;
+  if (w && (!w.type || w.type === session.vehicleType)) {
+    try {
+      const offer = await wantedModelOffer(w.model, session.dateFrom, session.dateTo, session.vehicleType);
+      const isWanted = (o) => o.model.toLowerCase() === w.model.toLowerCase();
+      if (offer.fully && options.some(isWanted)) {
+        options = [...options.filter(isWanted), ...options.filter((o) => !isWanted(o))];
+        note = t(lang, 'wanted_full', { model: ui.b(w.model) });
+      } else {
+        const rank = new Map(offer.similar.map((o, i) => [o.model, i]));
+        options = options.filter((o) => !isWanted(o)).sort((a, b) => (rank.get(a.model) ?? 99) - (rank.get(b.model) ?? 99)).slice(0, MAX_MODEL_OPTIONS - 1);
+        if (offer.partial) {
+          const free = rangesText(offer.ranges);
+          note = t(lang, 'wanted_partial', { model: ui.b(w.model), free, n: offer.freeDays, days: offer.days });
+          // В заявке менеджеру: модель, когда она свободна, и что на остальные дни нужна замена
+          partial = { model: `${w.model} (свободна ${free}; на остальные дни — замена)`, title: t(lang, 'wanted_choice', { model: w.model }), description: t(lang, 'wanted_choice_note', { free }) };
+        } else note = t(lang, 'wanted_busy', { model: ui.b(w.model) });
+      }
+    } catch (err) {
+      console.error('Wanted model check failed:', err.message);
+    }
+  }
+
+  if (options.length === 0 && !partial) {
+    await ui.send(`${note ? `${note}\n\n` : ''}${t(lang, 'none_available', { period })}`);
     return afterModel(chat, lang, session);
   }
 
+  const offered = [...(partial ? [{ model: partial.model, total: null, plates: [] }] : []), ...options.map((o) => ({ model: o.model, total: o.price?.total || null, plates: o.freePlates }))];
   db.saveSession(chat.key, {
     ...session,
     step: 'model',
     // Модели показывали — «Назад» с вопроса «откуда узнали» вернёт к ним
     modelShown: true,
-    options: options.map((o) => ({ model: o.model, total: o.price?.total || null, plates: o.freePlates }))
+    options: offered
   });
 
   const lines = options.map((o) => `• ${ui.b(o.model)} — ${priceText(lang, o)}`);
-  const choices = options.map((o, i) => ({ id: `model:${i}`, title: o.model, description: priceText(lang, o) }));
+  const shift = partial ? 1 : 0;
+  const choices = [
+    ...(partial ? [{ id: 'model:0', title: partial.title, description: partial.description }] : []),
+    ...options.map((o, i) => ({ id: `model:${i + shift}`, title: o.model, description: priceText(lang, o) }))
+  ];
   choices.push({ id: 'model:any', title: t(lang, 'help_choose') });
 
   // Варианты текстом (WhatsApp компании) уже содержат модель и цену — не повторяем их
   await ui.choices(
-    `${t(lang, 'available', { period, days: rentalDays(session.dateFrom, session.dateTo) })}\n\n` +
+    `${note ? `${note}\n\n` : ''}${t(lang, 'available', { period, days: rentalDays(session.dateFrom, session.dateTo) })}\n\n` +
       `${ui.textChoices ? '' : `${lines.join('\n')}\n\n`}${t(lang, 'choose_model')}`,
     withBack(lang, choices),
     { listButton: t(lang, 'model_list_button') }
@@ -255,6 +306,7 @@ export async function handleClientText(chat, text, contact = null) {
   noteBotChat(chat);
   // Код источника из ссылки на бота («/start ref_КОД», «[ref:КОД]») — для вкладки «Маркетинг»
   try { rememberChatRef(chat.key, text); } catch (err) { console.error('Chat ref failed:', err.message); }
+  await rememberWanted(chat, text);
   const word = firstWord(text);
   if (LANGUAGE_WORDS.includes(word)) return askLanguage(chat);
 

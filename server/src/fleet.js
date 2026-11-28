@@ -283,6 +283,64 @@ export async function findAvailableModels(vehicleType, from, to) {
   });
 }
 
+/**
+ * Выбранная клиентом модель (на сайте) на даты: сколько дней из срока свободна лучшая её
+ * единица и в какие дни, плюс похожие модели, свободные на весь срок (ближе по цене — первыми).
+ * Свободна на 50% срока и больше, но не вся — предлагаем её на эти дни и замену на остальные.
+ *   { model, type, days, freeDays, ranges: [{ from, to }], fully, partial, similar: [{ model, price }] }
+ */
+export async function wantedModelOffer(model, from, to, vehicleType = null) {
+  const { catalog } = await loadFleet();
+  const units = loadedUnits();
+  const want = String(model || '').trim().toLowerCase();
+  const mine = units.filter((u) => u.model && u.model.toLowerCase() === want && (!vehicleType || u.type === vehicleType));
+  const type = vehicleType || mine[0]?.type || catalog.get(model)?.type || null;
+  const dayList = [];
+  for (let t = Date.parse(`${from}T00:00:00Z`); t <= Date.parse(`${to}T00:00:00Z`); t += 86400000) dayList.push(new Date(t).toISOString().slice(0, 10));
+  const snapshot = portalSnapshot(units);
+  const carByPlate = new Map(snapshot.cars.map((c) => [plateKey(c.plate), c]));
+  let best = null;
+  for (const u of mine) {
+    const car = carByPlate.get(plateKey(u.plate));
+    if (!car) continue;
+    const free = dayList.map((d) => freeOnDates(car, d, d));
+    const n = free.filter(Boolean).length;
+    if (!best || n > best.n) best = { n, free };
+  }
+  const ranges = [];
+  (best?.free || []).forEach((ok, i) => {
+    if (!ok) return;
+    const last = ranges[ranges.length - 1];
+    if (last && last.end === i - 1) { last.end = i; last.to = dayList[i]; } else ranges.push({ from: dayList[i], to: dayList[i], end: i });
+  });
+  const freeDays = best?.n || 0;
+  const days = dayList.length;
+  const fully = days > 0 && freeDays === days;
+  let similar = [];
+  if (!fully && type) {
+    const ref = sortPrice(catalog.get(model) ? priceFor(catalog.get(model), days) : null);
+    similar = (await findAvailableModels(type, from, to)).filter((o) => o.model.toLowerCase() !== want)
+      .sort((a, b) => (ref ? Math.abs(sortPrice(a.price) - ref) - Math.abs(sortPrice(b.price) - ref) : 0))
+      .slice(0, 3).map((o) => ({ model: o.model, price: o.price || null }));
+  }
+  return {
+    model, type, days, freeDays, fully, partial: !fully && freeDays > 0 && freeDays * 2 >= days,
+    ranges: ranges.map(({ from: f, to: t2 }) => ({ from: f, to: t2 })), similar
+  };
+}
+
+/** Модель из каталога, названная в тексте («Интересует Honda Click 160 с …» — сообщение с сайта) */
+export async function modelInText(text) {
+  const { catalog } = await loadFleet();
+  const low = String(text || '').toLowerCase();
+  let found = null;
+  for (const [name, info] of catalog) {
+    if (name && low.includes(name.toLowerCase()) && (!found || name.length > found.model.length)) found = { model: name, type: info?.type || null };
+  }
+  if (found && !found.type) found.type = loadedUnits().find((u) => u.model === found.model)?.type || null;
+  return found;
+}
+
 /** Текущие данные таблицы (для синхронизации с Автопрокатом) */
 export function getFleet() {
   return loadFleet();

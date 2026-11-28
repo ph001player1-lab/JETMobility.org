@@ -392,12 +392,21 @@
     }
     estimateTimer = setTimeout(async () => {
       try {
-        const data = await api(`/availability?type=${type}&from=${from}&to=${to}`);
+        const data = await api(`/availability?type=${type}&from=${from}&to=${to}&model=${encodeURIComponent(model)}`);
         const option = data.models.find((m) => m.model === model);
         box.hidden = false;
         box.classList.toggle('is-warn', !option);
         if (!option) {
-          box.textContent = t('est.none');
+          // Свободна на часть срока (50% и больше) — эти дни и замена на остальные; иначе — похожие
+          const w = data.wanted;
+          const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+          const similar = (w?.similar || []).map((x) => x.model).join(', ');
+          if (w?.partial) {
+            const free = w.ranges.map((r) => (r.from === r.to ? dm(r.from) : `${dm(r.from)}–${dm(r.to)}`)).join(', ');
+            box.textContent = `${t('est.partial', { free, n: w.freeDays, days: w.days })}${similar ? ` ${t('est.similar', { list: similar })}` : ''}`;
+          } else {
+            box.textContent = similar ? `${t('est.busy')} ${t('est.similar', { list: similar })}` : t('est.none');
+          }
         } else if (option.price?.total) {
           box.textContent = t('est.price', { perDay: money(option.price.perDay), total: money(option.price.total), days: daysText(data.days) });
         } else {
