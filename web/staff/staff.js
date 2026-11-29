@@ -2536,8 +2536,9 @@
       const edit = event.target.closest('[data-edit-model]');
       if (edit) return openModel(edit.dataset.editModel);
       if (state.tab === 'fleet' && vehicles.onClick(event)) return;
-      // Формы и раскрывающиеся блоки (история, архив фото) внутри карточки машины не сворачивают её
-      if (event.target.closest('.vh-actions, .car details')) return;
+      // Формы, поля, кнопки и раскрывающиеся блоки (история, оплаты, архив фото, «Сейчас и впереди»)
+      // внутри карточки машины не сворачивают её
+      if (event.target.closest('.vh-actions, .car details, .car form, .car input, .car select, .car textarea, .car label, .car button, .vh-plan')) return;
       const car = event.target.closest('[data-car]');
       if (car && !event.target.closest('a')) {
         const id = Number(car.dataset.car);
