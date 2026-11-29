@@ -308,7 +308,7 @@
       return `<span class="vh-probs">${list.map((p) => {
         const name = (x) => (['free', 'rent', 'reserve', 'service'].includes(x) ? ctx.statusName(x) : x || '');
         const code = p.code === 'needs_check' && !p.portal ? 'needs_check_ws' : p.code;
-        const text = t(`fp.${code}`, { date: dm(p.date), ws: name(p.ws), portal: name(p.portal) });
+        const text = t(`fp.${code}`, { date: dm(p.date), ws: name(p.ws), portal: name(p.portal), n: p.n ?? '' });
         const fix = ['no_photo', 'no_description'].includes(p.code) ? ` data-vh-model="${esc(car.model)}"` : '';
         return `<span class="vh-prob vh-prob--${p.level}"${fix} title="${esc(text)}">${p.level === 'error' ? '⛔' : '⚠️'} ${esc(text)}</span>`;
       }).join('')}</span>`;
@@ -364,6 +364,84 @@
         return `<li>${esc(ctx.dateTime(h.at))} · <b>${esc(kind)}</b> · ${esc(t(`src.${h.src}`))}${h.by ? ` · ${esc(h.by)}` : ''}</li>`;
       }).join('')}</ol></details>`;
     }
+
+    /* ------------------------------------------- Сейчас и впереди, оплаты */
+
+    const SRC_KEY = { portal: 'fpl.src.portal', group: 'fpl.src.group', ws: 'fpl.src.ws', card: 'fpl.src.card' };
+    const span = (p) => (p.to ? `${dm(p.from)} → ${dm(p.to)}` : `${dm(p.from)} → ${t('fpl.noEnd')}`);
+    const clientText = (c) => [c?.name, c?.phone].filter(Boolean).join(' · ');
+
+    /**
+     * Все аренды, брони и ремонт — сейчас и впереди: клиент, откуда, ошибки (пересечение дат,
+     * нет клиента) и «Исправить» (бронь или аренда из портала или отчёта группы; только из WS —
+     * внести в портал)
+     */
+    function planBlock(car) {
+      const plan = car.plan || [];
+      const edit = st.planEdit && st.planEdit.carId === String(car.id) ? st.planEdit : null;
+      const items = plan.map((p, i) => {
+        const others = (car.conflicts || []).filter((pair) => pair.includes(i)).map((pair) => plan[pair[0] === i ? pair[1] : pair[0]]);
+        const client = clientText(p.client);
+        const needClient = (p.kind === 'rent' || p.kind === 'reserve') && !p.client && !p.docId;
+        const editable = canEdit() && (p.src === 'portal' || p.src === 'group') && p.kind !== 'service';
+        const form = edit && edit.idx === i ? `<form class="vh-plan__form" data-vh-planform="${car.id}:${i}" novalidate>
+            ${p.kind === 'reserve' ? `<label class="field"><span>${esc(t('fs.from'))}</span><input class="search" type="date" name="from" value="${esc(p.from || '')}"></label>` : ''}
+            <label class="field"><span>${esc(t(p.kind === 'rent' ? 'fs.until' : 'fs.to'))}</span><input class="search" type="date" name="to" value="${esc(p.to || '')}"></label>
+            <label class="field"><span>${esc(t('fs.client'))}</span><input class="search" name="clientName" value="${esc(p.client?.name || '')}" autocomplete="off"></label>
+            <label class="field"><span>${esc(t('fs.clientPhone'))}</span><input class="search" name="clientPhone" value="${esc(p.client?.phone || '')}" inputmode="tel" autocomplete="off"></label>
+            <div class="vh-actions"><button type="submit" class="btn btn--small btn--primary">${esc(t('fs.save'))}</button>
+              <button type="button" class="btn btn--small" data-vh-planclose>${esc(t('vh.cancel'))}</button></div>
+            ${p.src === 'group' ? `<p class="muted jr-small">${esc(t('fpl.groupFix'))}</p>` : ''}
+          </form>` : '';
+        return `<li class="vh-plan__item${p.conflict ? ' vh-plan__item--bad' : needClient ? ' vh-plan__item--warn' : ''}">
+          <div><span class="dot dot--${p.kind}"></span><b>${esc(ctx.statusName(p.kind))}</b> ${esc(span(p))}${p.active ? ` <span class="pill pill--free">${esc(t('fpl.now'))}</span>` : ''}
+            <span class="muted jr-small">· ${esc(t(SRC_KEY[p.src] || 'fpl.src.portal'))}${p.fixed ? ` · ${esc(t('fpl.fixed'))}` : ''}</span></div>
+          ${client ? `<div>👤 ${esc(client)}</div>` : ''}
+          ${others.length ? `<div class="vh-plan__err">⛔ ${esc(t('fpl.overlap', { with: others.map((o) => `${ctx.statusName(o.kind)} ${span(o)}${o.client?.name ? ` (${o.client.name})` : ''}`).join('; ') }))}</div>` : ''}
+          ${needClient ? `<div class="vh-plan__warn">⚠️ ${esc(t(p.src === 'ws' ? 'fpl.noClientWs' : 'fpl.noClient'))}</div>` : ''}
+          ${editable && !form ? `<button type="button" class="link jr-small" data-vh-planedit="${car.id}:${i}">✏️ ${esc(t('fpl.edit'))}</button>` : ''}
+          ${p.src === 'ws' && p.kind === 'reserve' && ctx.canBook?.() ? `<button type="button" class="link jr-small" data-vh-planws="${car.vehicleId}:${p.from}:${p.to}">＋ ${esc(t('fpl.toPortal'))}</button>` : ''}
+          ${form}
+        </li>`;
+      }).join('');
+      return `<div class="vh-plan"><b>${esc(t('fpl.title'))}</b>
+        ${plan.length ? `<ul class="vh-plan__list">${items}</ul>` : `<div class="muted">${esc(t('fpl.nothing'))}</div>`}
+      </div>`;
+    }
+
+    /** История оплат по технике — раскрывается, грузится при первом открытии */
+    const pays = new Map();
+    function paymentsBlock(car) {
+      if (!car.vehicleId || !ctx.canPayments?.()) return '';
+      const p = pays.get(car.vehicleId);
+      return `<details class="vh-hist vh-pay" data-vh-pay="${car.vehicleId}"${p?.open ? ' open' : ''}>
+        <summary>💰 ${esc(t('fpl.payTitle'))}</summary><div data-vh-paylist>${payList(car.vehicleId)}</div></details>`;
+    }
+    const PAY_KIND = { booking: 'fpl.pk.booking', booking_refund: 'fpl.pk.booking_refund', issue: 'fpl.pk.issue', extension: 'fpl.pk.extension', income: 'fpl.pk.income',
+      deposit_refund: 'fpl.pk.deposit_refund', expense: 'fpl.pk.expense', payment: 'fpl.pk.payment', return: 'fpl.pk.return', changed: 'fpl.pk.changed' };
+    function payList(id) {
+      const p = pays.get(id);
+      if (!p?.data) return p?.failed ? `<p class="muted">${esc(t('app.loadFailed'))}</p>` : `<p class="muted">${esc(t('app.loading'))}</p>`;
+      const d = p.data;
+      if (!d.items.length) return `<p class="muted">${esc(t('fpl.payNone'))}</p>`;
+      return `<p class="muted jr-small">${esc(t('fpl.paySum', { in: ctx.money(d.in), out: ctx.money(-d.out) }))}</p>
+        <ol class="vh-paylist">${d.items.map((x) => `<li><span class="${x.thb < 0 ? 'vh-pay--out' : 'vh-pay--in'}">${x.thb < 0 ? '−' : '+'}${esc(ctx.money(Math.abs(x.thb)))}</span>
+          <b>${esc(t(PAY_KIND[x.kind] || 'fpl.pk.payment'))}${x.category === 'deposit' ? ` · ${esc(t('fpl.deposit'))}` : ''}</b>
+          <span class="muted jr-small">${esc(ctx.dateTime(x.at))} · ${esc(t(x.src === 'group' ? 'fpl.src.group' : x.src === 'expense' ? 'fpl.src.expense' : 'fpl.src.portal'))}${x.who ? ` · ${esc(x.who)}` : ''}${x.method ? ` · ${esc(t(`op.pay.${x.method}`))}` : ''}${x.note ? ` · ${esc(x.note)}` : ''}</span></li>`).join('')}</ol>`;
+    }
+    async function loadPays(box) {
+      const id = Number(box.dataset.vhPay);
+      const p = pays.get(id) || {};
+      p.open = box.open;
+      pays.set(id, p);
+      if (!box.open || p.data) return;
+      try { p.data = await api(`/fleet/payments?vehicleId=${id}`); p.failed = false; } catch { p.failed = true; }
+      for (const list of document.querySelectorAll(`[data-vh-pay="${id}"] [data-vh-paylist]`)) list.innerHTML = payList(id);
+    }
+    document.addEventListener('toggle', (event) => {
+      const box = event.target.closest?.('[data-vh-pay]');
+      if (box) loadPays(box);
+    }, true);
 
     /** Архив фото техники (служебный, не сайт): выдачи, возвраты, замены, ремонт, чеки — по действиям */
     const media = new Map();
@@ -664,10 +742,13 @@
     /* ------------------------------------------------------- События */
 
     function onClick(event) {
-      const el = event.target.closest('[data-vh-new], [data-vh-edit], [data-vh-add-ws], [data-vh-archive], [data-vh-archive-edit], [data-vh-restore], [data-vh-delete], [data-vh-close], [data-vh-archive-box] > summary, [data-vh-view], [data-vh-onlyprob], [data-vh-onlycheck], [data-vh-check], [data-vh-status], [data-vh-kind], [data-vh-model], [data-vh-doc], [data-vh-client], [data-vh-newdoc]');
+      const el = event.target.closest('[data-vh-new], [data-vh-edit], [data-vh-add-ws], [data-vh-archive], [data-vh-archive-edit], [data-vh-restore], [data-vh-delete], [data-vh-close], [data-vh-archive-box] > summary, [data-vh-view], [data-vh-onlyprob], [data-vh-onlycheck], [data-vh-check], [data-vh-status], [data-vh-kind], [data-vh-model], [data-vh-doc], [data-vh-client], [data-vh-newdoc], [data-vh-planedit], [data-vh-planclose], [data-vh-planws]');
       if (!el) return false;
       const d = el.dataset;
       if (el.matches('summary')) { st.archiveOpen = !el.parentElement.open; return false; }
+      if (d.vhPlanedit) { const [carId, idx] = d.vhPlanedit.split(':'); st.planEdit = { carId, idx: Number(idx) }; ctx.rerender(); return true; }
+      if ('vhPlanclose' in d) { st.planEdit = null; ctx.rerender(); return true; }
+      if (d.vhPlanws) { const [vid, from, to] = d.vhPlanws.split(':'); ctx.openBooking({ vehicleId: Number(vid), bookFrom: from, bookTo: to }); return true; }
       if (d.vhView) {
         st.view = d.vhView;
         try { localStorage.setItem(VIEW_KEY, st.view); } catch { /* приватный режим */ }
@@ -731,7 +812,30 @@
       return true;
     }
 
+    /** Исправление брони или аренды из карточки */
+    async function savePlan(form) {
+      const [carId, idx] = form.dataset.vhPlanform.split(':');
+      const car = (fleet().cars || []).find((c) => String(c.id) === carId);
+      const p = car?.plan?.[Number(idx)];
+      if (!p) return;
+      const g = (n) => form.elements[n]?.value ?? undefined;
+      const btn = form.querySelector('button[type=submit]');
+      btn.disabled = true;
+      try {
+        await api('/fleet/plan/edit', { body: { src: p.src, ref: p.ref, kind: p.kind, from: g('from'), to: g('to') || null, clientName: g('clientName'), clientPhone: g('clientPhone') } });
+        st.planEdit = null;
+        st.msg = { kind: 'ok', text: t('fpl.saved') };
+        await ctx.reload();
+      } catch (err) {
+        btn.disabled = false;
+        const box = form.querySelector('.vh-plan__msg') || form.insertAdjacentElement('afterbegin', Object.assign(document.createElement('p'), { className: 'vh-plan__msg warn' }));
+        box.textContent = t(`fpl.err.${err.code}`) !== `fpl.err.${err.code}` ? t(`fpl.err.${err.code}`) : t('vh.err.failed');
+      }
+    }
+
     function onSubmit(event) {
+      const planForm = event.target.closest('[data-vh-planform]');
+      if (planForm) { event.preventDefault(); savePlan(planForm); return true; }
       const form = event.target.closest('[data-vh-form], [data-vh-archive-form], [data-vh-status-form], [data-vh-check-form]');
       if (!form) return false;
       event.preventDefault();
@@ -754,6 +858,9 @@
 
     return {
       cardBlock, toolbar, renderNotInWs, renderArchive, renderTable, problemBadges, wsLine, investorLine, lastLine, historyBlock, mediaBlock, statusText, filterProblems, view, afterRender,
+      planBlock, paymentsBlock,
+      /** Открыть карточку из другой вкладки (календарь): вид «карточки» без сохранения выбора */
+      showCards: () => { st.view = 'cards'; },
       renterLine: (car) => renterHtml(car),
       onClick, onSubmit, onChange, canEdit, dialogOpen: () => Boolean(st.dialog),
       /** Смена статуса из другой вкладки (CRM, договор): вид, даты, клиент заполнены; onSaved — после сохранения */

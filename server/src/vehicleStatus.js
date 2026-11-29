@@ -68,6 +68,17 @@ db.raw.exec(`
 `);
 
 // Клиент события (арендатор), договор, из которого выдали, и отмена события
+// Исправления к броням и арендам из отчётов группы (даты, клиент) — из карточки техники в «Парке»
+db.raw.exec(`CREATE TABLE IF NOT EXISTS status_fixes (
+  ref        TEXT PRIMARY KEY,
+  date_from  TEXT,
+  date_to    TEXT,
+  client_name  TEXT,
+  client_phone TEXT,
+  by_name    TEXT,
+  at         TEXT NOT NULL
+)`);
+
 // Операция «＋ Операция», которая поставила статус (по ней событие отменяют и меняют во вкладке «Операции»)
 for (const [col, type] of [['client_name', 'TEXT'], ['client_phone', 'TEXT'], ['doc_id', 'INTEGER'], ['undone_at', 'TEXT'], ['undone_by', 'TEXT'], ['op_id', 'INTEGER'], ['edited_at', 'TEXT']]) {
   if (!db.raw.prepare('PRAGMA table_info(vehicle_events)').all().some((c) => c.name === col)) db.raw.exec(`ALTER TABLE vehicle_events ADD COLUMN ${col} ${type}`);
@@ -92,6 +103,10 @@ const q = {
   setWa: db.raw.prepare('UPDATE vehicle_events SET wa_status = ?, wa_error = ? WHERE id = ?'),
   lastEvents: db.raw.prepare('SELECT * FROM vehicle_events WHERE plate_key = ? AND undone_at IS NULL ORDER BY id DESC LIMIT ?'),
   checks: db.raw.prepare('SELECT * FROM vehicle_checks ORDER BY id'),
+  fixes: db.raw.prepare('SELECT * FROM status_fixes'),
+  fixSet: db.raw.prepare(`INSERT INTO status_fixes (ref, date_from, date_to, client_name, client_phone, by_name, at) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(ref) DO UPDATE SET date_from = excluded.date_from, date_to = excluded.date_to, client_name = excluded.client_name,
+      client_phone = excluded.client_phone, by_name = excluded.by_name, at = excluded.at`),
   addCheck: db.raw.prepare(`INSERT INTO vehicle_checks (plate_key, status, choice, portal_sig, ws_sig, note, by_email, by_name, at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 };
@@ -107,12 +122,28 @@ const parseJson = (text) => { try { return JSON.parse(text || '{}'); } catch { r
 let cache = null;
 export const invalidateStatuses = () => { cache = null; };
 
+/** «Contact: +66 81 234 5678 Ivan» из отчёта группы → { name, phone } */
+export function contactOf(text) {
+  const s = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!s) return null;
+  const m = /(\+?\d[\d\s()-]{6,}\d)/.exec(s);
+  const phone = m ? m[1].replace(/[\s()-]/g, '') : '';
+  const name = (m ? s.replace(m[1], ' ') : s).replace(/@\S+/g, (x) => (phone ? '' : x)).replace(/\s+/g, ' ').trim();
+  return phone || name ? { name, phone } : null;
+}
+
 /** Все события по госномерам (отчёты группы + события портала) → состояние каждой техники */
 function histories() {
   const items = [];
+  // Исправления из карточки техники: даты и клиент брони или аренды из отчёта группы
+  const fixes = new Map(q.fixes.all().map((f) => [f.ref, f]));
   for (const r of q.reports.all(...REPORT_KINDS)) {
     const f = parseJson(r.data).fields || {};
-    items.push({ plate: r.plate, ts: Date.parse(r.ts), kind: r.kind, role: r.role, from: isIso(f.from) ? f.from : null, to: isIso(f.to) ? f.to : null, src: 'group', ref: r.id, by: r.author_name || null });
+    const fix = fixes.get(`group:${r.id}`);
+    const contact = fix && (fix.client_name || fix.client_phone) ? { name: fix.client_name || '', phone: fix.client_phone || '' } : contactOf(f.contact);
+    items.push({ plate: r.plate, ts: Date.parse(r.ts), kind: r.kind, role: r.role,
+      from: isIso(fix?.date_from) ? fix.date_from : isIso(f.from) ? f.from : null, to: isIso(fix?.date_to) ? fix.date_to : isIso(f.to) ? f.to : null,
+      src: 'group', ref: r.id, by: r.author_name || null, contact, fixed: Boolean(fix) });
   }
   for (const e of q.events.all()) {
     const client = e.client_name || e.client_phone ? { name: e.client_name || '', phone: e.client_phone || '' } : null;
@@ -128,11 +159,11 @@ function histories() {
   for (const it of items) {
     if (!it.plate) continue;
     const st = stateOf(it.plate);
-    const close = () => { if (st.rent) { st.rents.push({ from: st.rent.start, to: it.ts }); st.rent = null; } };
+    const close = () => { if (st.rent) { st.rents.push({ from: st.rent.start, to: it.ts, client: st.rent.client || st.rent.contact || null }); st.rent = null; } };
     const open = () => {
       close();
       // Кто арендует: событие портала (клиент, договор) или отчёт группы (клиент — по CRM)
-      st.rent = { start: it.ts, until: it.to, src: it.src, ref: it.ref, client: it.client || null, docId: it.docId || null };
+      st.rent = { start: it.ts, until: it.to, src: it.src, ref: it.ref, client: it.client || null, contact: it.contact || null, docId: it.docId || null, fixed: it.fixed || false };
       // Выдача по брони: бронь на эти дни выполнена
       const day = dayOf(it.ts);
       st.bookings = st.bookings.filter((b) => !(b.from <= addDays(day, 1) && b.to >= addDays(day, -1)));
@@ -140,7 +171,10 @@ function histories() {
     switch (it.kind) {
       case 'issue': case 'p_rent': open(); break;
       case 'extension': case 'payment': case 'pickup_task':
-        if (st.rent) { if (it.to && (!st.rent.until || it.to > st.rent.until)) st.rent.until = it.to; } else open();
+        if (st.rent) {
+          if (it.to && (!st.rent.until || it.to > st.rent.until)) st.rent.until = it.to;
+          if (!st.rent.client && !st.rent.contact && it.contact) st.rent.contact = it.contact;
+        } else open();
         break;
       case 'return': case 'p_free': close(); break;
       case 'changed':
@@ -150,7 +184,7 @@ function histories() {
       case 'booking': case 'p_reserve':
         if (it.role === 'main' || it.src === 'portal') {
           const from = it.from || dayOf(it.ts);
-          st.bookings.push({ from, to: it.to && it.to >= from ? it.to : from, at: it.ts, src: it.src, ref: it.ref, client: it.client || null, docId: it.docId || null });
+          st.bookings.push({ from, to: it.to && it.to >= from ? it.to : from, at: it.ts, src: it.src, ref: it.ref, client: it.client || null, contact: it.contact || null, docId: it.docId || null, fixed: it.fixed || false });
         }
         break;
       default: break;
@@ -183,7 +217,7 @@ export function portalSnapshot(units, now = Date.now()) {
   const cars = units.filter((u) => u.plate || u.model).map((u) => {
     const h = hist.get(keyOf(u.plate)) || { rent: null, rents: [], bookings: [], last: null, log: [] };
     const segments = [];
-    for (const r of h.rents) if (r.to > windowFrom) segments.push({ kind: 'rent', from: Math.max(r.from, windowFrom), to: r.to });
+    for (const r of h.rents) if (r.to > windowFrom) segments.push({ kind: 'rent', from: Math.max(r.from, windowFrom), to: r.to, client: r.client || null });
     let overdue = false;
     let until = null;
     if (h.rent) {
@@ -191,10 +225,10 @@ export function portalSnapshot(units, now = Date.now()) {
       const end = until ? dayStart(until) + DAY_MS : null;
       // Срок прошёл, а возврата нет — занята, пока не отметят возврат
       overdue = Boolean(until && until < today);
-      segments.push({ kind: 'rent', from: Math.max(h.rent.start, windowFrom), to: end && !overdue ? Math.min(end, windowTo) : windowTo });
+      segments.push({ kind: 'rent', from: Math.max(h.rent.start, windowFrom), to: end && !overdue ? Math.min(end, windowTo) : windowTo, client: h.rent.client || h.rent.contact || null });
     }
     const bookings = h.bookings.filter((b) => dayStart(b.to) + DAY_MS > now && dayStart(b.from) < windowTo).sort((a, b) => a.from.localeCompare(b.from));
-    for (const b of bookings) segments.push({ kind: 'reserve', from: Math.max(dayStart(b.from), windowFrom), to: Math.min(dayStart(b.to) + DAY_MS, windowTo) });
+    for (const b of bookings) segments.push({ kind: 'reserve', from: Math.max(dayStart(b.from), windowFrom), to: Math.min(dayStart(b.to) + DAY_MS, windowTo), client: b.client || b.contact || null });
     if (u.status === 'In Repair') segments.push({ kind: 'service', from: now - 60000, to: windowTo });
     segments.sort((a, b) => a.from - b.from);
     const portalStatus = statusOf(segments, now);
@@ -235,9 +269,10 @@ export function portalSnapshot(units, now = Date.now()) {
     const freeFrom = freeFromAt(effective, now, windowTo);
     // У кого техника: текущая аренда, иначе бронь сейчас или ближайшая
     const bookingNow = bookings.find((b) => dayStart(b.from) <= now) || null;
-    const holderOf = (x, kind, from) => (x ? { kind, from, to: x.until ?? x.to ?? null, src: x.src, ref: x.ref, client: x.client, docId: x.docId } : null);
+    const holderOf = (x, kind, from) => (x ? { kind, from, to: x.until ?? x.to ?? null, src: x.src, ref: x.ref, client: x.client, contact: x.contact || null, docId: x.docId } : null);
     const holder = h.rent ? holderOf(h.rent, 'rent', dayOf(h.rent.start))
       : holderOf(bookingNow || bookings.find((b) => dayStart(b.from) > now), 'reserve', (bookingNow || bookings.find((b) => dayStart(b.from) > now))?.from);
+    const { plan, conflicts } = planOf(h, bookings, u, wsSegs, now);
     return {
       id: u.id, vehicleId: u.id, plate: u.plate, model: u.model || '', wsModel: u.wsName || '', type: u.type || null,
       status, portalStatus, wsStatus, needsCheck,
@@ -249,12 +284,55 @@ export function portalSnapshot(units, now = Date.now()) {
       needsRepair: u.status === 'Needs Repair', overdue: overdue && status === 'rent', until,
       nextBooking: bookings.find((b) => dayStart(b.from) > now) || null,
       last: h.last, history: [...h.log].reverse(), deposit: null, tariffs: [], holder,
-      segments: effective.map((x) => ({ kind: x.kind, from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString() }))
+      segments: effective.map((x) => ({ kind: x.kind, from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString(), ...(x.client ? { client: x.client } : {}) })),
+      plan, conflicts
     };
   });
   const snapshot = { updatedAt: new Date(now).toISOString(), windowFrom: new Date(windowFrom).toISOString(), windowTo: new Date(windowTo).toISOString(), cars, source: 'portal' };
   cache = { at: now, units, ws, snapshot };
   return snapshot;
+}
+
+/**
+ * Всё, что у техники сейчас и впереди: текущая аренда, брони, ремонт — с клиентом и откуда
+ * (портал, отчёт группы, только WS). Бронь не может пересекаться с арендой или другой бронью —
+ * такие пары в conflicts (день смены — возврат утром, выдача днём — не пересечение).
+ */
+function planOf(h, bookings, u, wsSegs, now) {
+  const plan = [];
+  const today = dayOf(now);
+  const who = (x) => x.client || x.contact || null;
+  if (h.rent) plan.push({ kind: 'rent', from: dayOf(h.rent.start), to: h.rent.until || null, src: h.rent.src, ref: h.rent.ref, client: who(h.rent), docId: h.rent.docId || null, fixed: h.rent.fixed || false, active: true });
+  for (const b of bookings) plan.push({ kind: 'reserve', from: b.from, to: b.to, src: b.src, ref: b.ref, client: who(b), docId: b.docId || null, fixed: b.fixed || false, active: b.from <= today });
+  if (u.status === 'In Repair') plan.push({ kind: 'service', from: today, to: null, src: 'card', ref: null, client: null, active: true });
+  const days = (p) => [p.from, p.to || '9999-12-31'];
+  const cross = (a, b) => { const [af, at] = days(a); const [bf, bt] = days(b); return af < bt && bf < at; };
+  // Только в WS (в портале на эти дни ничего) — тоже показываем: клиента нет, бронь нужно внести в портал
+  for (const s of wsSegs) {
+    if (s.to <= now || !['rent', 'reserve', 'service'].includes(s.kind)) continue;
+    const item = { kind: s.kind, from: dayOf(Math.max(s.from, now - DAY_MS * 400)), to: dayOf(s.to - 1), src: 'ws', ref: null, client: null, active: s.from <= now };
+    if (!plan.some((p) => p.src !== 'ws' && (cross(p, item) || (p.from === item.from)))) plan.push(item);
+  }
+  plan.sort((a, b) => a.from.localeCompare(b.from) || (a.kind === 'rent' ? -1 : 1));
+  const conflicts = [];
+  for (let i = 0; i < plan.length; i++) {
+    for (let j = i + 1; j < plan.length; j++) {
+      const a = plan[i], b = plan[j];
+      if (a.kind === 'service' || b.kind === 'service' || a.src === 'ws' || b.src === 'ws') continue;
+      if (a.to && b.to && cross(a, b)) { conflicts.push([i, j]); a.conflict = true; b.conflict = true; }
+    }
+  }
+  return { plan, conflicts };
+}
+
+/** Исправить бронь или аренду из отчёта группы: даты и клиент (поверх отчёта, отчёт не меняется) */
+export function setStatusFix(ref, input, staff) {
+  const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) || null;
+  const from = isIso(input.from) ? input.from : null;
+  const to = isIso(input.to) ? input.to : null;
+  if (from && to && to < from) throw new StatusError('date_order');
+  q.fixSet.run(String(ref), from, to, clean(input.clientName, 100), clean(input.clientPhone, 40), staff.name || staff.email, new Date().toISOString());
+  invalidateStatuses();
 }
 
 /** Статус сейчас по занятости: аренда главнее ремонта, ремонт главнее брони */

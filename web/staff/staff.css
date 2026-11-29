@@ -1883,3 +1883,26 @@ button.gm-box:hover { background: rgba(40, 50, 66, .9); }
 .gm-log-list h4 { margin: 12px 8px 4px; font-size: 12px; color: #ffd38a; }
 .gm-log-list h4 small { color: var(--gm-muted); font-weight: 400; margin-left: 6px; }
 .gm-log-note { margin: 8px 10px; font-size: 12.5px; color: var(--gm-muted); }
+
+/* Календарь: строка — кнопка к карточке техники; клиент на полосе (на компьютере) */
+button.cal__label { border: 0; border-right: 1px solid var(--line); text-align: left; font: inherit; color: inherit; cursor: pointer; }
+button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
+.bar[data-cal-car] { cursor: pointer; overflow: hidden; }
+.bar__who { display: none; position: absolute; left: 6px; right: 4px; top: 50%; transform: translateY(-50%); font-size: 11px; font-weight: 600; line-height: 1; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; text-shadow: 0 1px 1px rgba(0,0,0,.25); }
+@media (min-width: 721px) { .bar__who { display: block; } }
+.bar--service .bar__who { color: var(--text); text-shadow: none; }
+
+/* Карточка техники: сейчас и впереди, оплаты */
+.vh-plan { margin-top: 6px; }
+.vh-plan__list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
+.vh-plan__item { padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; display: grid; gap: 3px; }
+.vh-plan__item--bad { border-color: var(--rent); background: var(--rent-bg); }
+.vh-plan__item--warn { border-color: var(--reserve); background: var(--reserve-bg); }
+.vh-plan__err { color: var(--rent); font-weight: 600; font-size: 13px; }
+.vh-plan__warn { color: var(--warn); font-size: 13px; }
+.vh-plan__form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px 10px; margin-top: 4px; }
+.vh-plan__form .vh-actions, .vh-plan__form p { grid-column: 1 / -1; margin: 0; }
+.vh-paylist { margin: 6px 0 0; padding-left: 18px; font-size: 14px; display: grid; gap: 4px; }
+.vh-paylist li span.muted { display: block; }
+.vh-pay--in { color: var(--free); font-weight: 700; margin-right: 6px; }
+.vh-pay--out { color: var(--rent); font-weight: 700; margin-right: 6px; }

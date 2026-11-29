@@ -46,8 +46,10 @@ export async function renterOf(car) {
   let client = null;
   if (h.client) client = await clientByContact(h.client.phone).catch(() => null);
   else if (h.src === 'group') client = await clientOfReport(h.ref).catch(() => null);
-  const name = contract?.name || h.client?.name || client?.name || '';
-  const phone = contract?.phone || h.client?.phone || client?.phone || '';
+  // Имя из строки Contact отчёта группы — если в CRM у клиента вместо имени телефон
+  const crmName = client?.name && /\p{L}/u.test(client.name) ? client.name : '';
+  const name = contract?.name || h.client?.name || crmName || h.contact?.name || client?.name || '';
+  const phone = contract?.phone || h.client?.phone || client?.phone || h.contact?.phone || '';
   if (!name && !phone) return contract ? { name: '', phone: '', source: 'contract', clientId: null, contract: { id: contract.id, number: contract.number }, kind: h.kind } : null;
   return {
     name, phone, kind: h.kind, clientId: client?.id || null,

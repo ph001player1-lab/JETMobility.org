@@ -52,10 +52,11 @@ import { resetCatalog } from './publicApi.js';
 import { collectProblems, bookingOutlook, requestStats, LIMITS } from './dashboard.js';
 import { roleOf, roleNameOf, permissionsOf, can, canAny } from './roles.js';
 import { accessOverview, saveRole, deleteRole, saveStaff, deleteStaff, importStaffList, AccessError } from './access.js';
-import { financeReport, saveLoans } from './finance.js';
+import { financeReport, saveLoans, moneyOf, currentRates } from './finance.js';
 import { soldList, markSold, unmarkSold, markSoldList, isSold, SoldError } from './sold.js';
 import { listVehicles, saveVehicle, deleteVehicle, fleetLog, getVehicle, setRepair, FleetError } from './fleetStore.js';
-import { addStatusEvent, eventReport, setEventWa, recentEvents, invalidateStatuses, sameModel, addCheck, StatusError } from './vehicleStatus.js';
+import { addStatusEvent, eventReport, setEventWa, recentEvents, invalidateStatuses, sameModel, addCheck, StatusError, editEvent, getEvent, setStatusFix } from './vehicleStatus.js';
+import { activeMoves } from './cashMoves.js';
 import { marketingReport, marketingDetails, saveSource, deleteSource, placeSource, saveSettings, allSources, MarketingError } from './marketing.js';
 import { crmList, crmClient, saveClient, setTags, addNote, mergeClients, importClients, CrmError } from './crm.js';
 import { recognizeContractPhotos, AiError } from './ai/recognize.js';
@@ -304,6 +305,11 @@ function vehicleIssues(car, { vehicle, entry, tariff, wsOn, today }) {
   const out = [];
   const add = (code, level, params = {}) => out.push({ code, level, ...params });
   if (car.overdue) add('overdue', 'error', { date: car.until });
+  // Бронь пересекается с арендой или другой бронью на те же даты — так быть не может
+  if ((car.conflicts || []).length) add('overlap', 'error', { n: car.conflicts.length });
+  // Аренда или бронь (сейчас или впереди) без клиента — внести в карточке
+  const noClient = (car.plan || []).filter((p) => (p.kind === 'rent' || p.kind === 'reserve') && !p.client && !p.docId);
+  if (noClient.length) add('no_client', 'warning', { n: noClient.length });
   if (car.needsRepair) add('needs_repair', 'warning');
   if (priceActive() && !tariff?.tiers?.some(Boolean)) add('no_price', 'error');
   if (vehicle) {
@@ -349,8 +355,12 @@ async function fleet(req, res) {
   const contacts = can(staff, 'clients.view');
   const renters = fleetView ? await Promise.all(cars.map((car) => renterOf(car).catch(() => null))) : [];
   const media = fleetView ? mediaCounts() : new Map();
+  // Телефоны клиентов в плане и на календаре — только тем, кому видны контакты клиентов
+  const hidePhone = (c) => (c && !contacts ? { ...c, phone: '' } : c);
   cars = cars.map((car, i) => ({
     ...car,
+    plan: (car.plan || []).map((p) => ({ ...p, client: hidePhone(p.client) })),
+    segments: (car.segments || []).map((x) => (x.client ? { ...x, client: hidePhone(x.client) } : x)),
     media: media.get(car.vehicleId) || 0,
     renter: renters[i] ? { ...renters[i], phone: contacts ? renters[i].phone : null } : null,
     problems: fleetView ? vehicleIssues(car, { vehicle: vehicleById.get(car.vehicleId), entry: catalog.get(car.model), tariff: prices.tariffs?.[car.id], wsOn, today }) : []
@@ -455,6 +465,70 @@ async function fleetCheckRoute(staff, req, res) {
  * POST /api/staff/fleet/status { vehicleId, kind: rent|free|reserve|service, from?, to?, note? } —
  * ручная смена статуса: событие в портале + сообщение ботом в рабочую группу (если включено)
  */
+/**
+ * POST /api/staff/fleet/plan/edit { src, ref, kind, from?, to?, clientName?, clientPhone? } — карточка
+ * техники: поправить бронь или аренду. Из портала — само событие; из отчёта группы — поверх
+ * отчёта (сам отчёт не меняется). Только WS — внести бронью в портал («＋ Операция»).
+ */
+async function fleetPlanEdit(staff, req, res) {
+  if (!can(staff, 'fleet.edit')) throw new HttpError(403, 'read_only');
+  const body = await readJson(req);
+  const input = { clientName: body.clientName, clientPhone: body.clientPhone };
+  if (body.kind === 'reserve') Object.assign(input, { from: body.from, to: body.to });
+  else if (body.to !== undefined) input.to = body.to;
+  try {
+    if (body.src === 'portal') {
+      const e = getEvent(body.ref);
+      if (!e || e.undone_at) throw new HttpError(404, 'not_found');
+      editEvent(e.id, input);
+    } else if (body.src === 'group') {
+      setStatusFix(`group:${Number(body.ref) || String(body.ref).slice(0, 80)}`, input, staff);
+    } else throw new HttpError(400, 'not_editable');
+  } catch (err) {
+    if (err instanceof StatusError) throw new HttpError(400, err.code);
+    throw err;
+  }
+  invalidateFleet();
+  console.log(`Fleet plan: ${body.src} ${body.ref} («${body.kind}») fixed by ${staff.email}`);
+  sendJson(res, 200, { ok: true });
+}
+
+/**
+ * GET /api/staff/fleet/payments?vehicleId= — история оплат по технике: деньги из портала
+ * («＋ Операция», выдача по договору), отчёты группы с деньгами по этому номеру и расходы на неё
+ */
+async function fleetPayments(staff, req, res, url) {
+  if (!can(staff, 'finance.view') && !can(staff, 'fleet.edit')) throw new HttpError(403, 'no_section_access');
+  const v = getVehicle(url.searchParams.get('vehicleId'));
+  if (!v) throw new HttpError(404, 'not_found');
+  const key = plateKey(v.plate);
+  const items = [];
+  for (const m of activeMoves()) {
+    if (m.vehicle_id !== v.id && plateKey(m.plate) !== key) continue;
+    items.push({ at: m.at, src: 'portal', kind: m.kind, category: m.category, thb: m.dir === 'in' ? m.thb : -m.thb, method: m.method, who: m.by_name || m.by_email, note: m.note || '' });
+  }
+  for (const e of db.raw.prepare('SELECT * FROM expenses WHERE deleted_at IS NULL AND (vehicle_id = ? OR plate = ?) ORDER BY id DESC LIMIT 200').all(v.id, v.plate)) {
+    items.push({ at: e.created_at, src: 'expense', kind: 'expense', category: e.category, thb: -e.thb, method: e.method, who: e.by_name || e.by_email, note: [e.vendor, e.note].filter(Boolean).join(' — ') });
+  }
+  const { rates } = currentRates();
+  const rows = db.raw.prepare(`SELECT m.id, m.ts, m.kind, m.author, m.author_name, m.text, m.data, p.plate FROM wa_message_plates p JOIN wa_messages m ON m.id = p.message_id
+    WHERE m.kind IN ('booking', 'issue', 'extension', 'payment', 'return', 'changed') AND m.status != 'ignored' AND instr(COALESCE(m.text, ''), '[portal ') = 0
+    ORDER BY m.ts DESC LIMIT 3000`).all();
+  for (const r of rows) {
+    if (plateKey(r.plate) !== key) continue;
+    let m = null;
+    try { m = moneyOf({ ...r, at: Date.parse(r.ts) }, rates); } catch { m = null; }
+    if (!m) continue;
+    const thb = (m.moneyIn || 0) - (m.moneyOut || 0);
+    if (!thb && !m.deposit && !m.prepaid) continue;
+    items.push({ at: r.ts, src: 'group', kind: r.kind, category: m.deposit && !m.revenue ? 'deposit' : 'rent', thb: thb || m.prepaid || 0, method: m.cashLike ? 'cash' : m.transferLike ? 'transfer' : null,
+      who: r.author_name || r.author, note: [m.revenue ? `выручка ${Math.round(m.revenue)}` : '', m.deposit ? `залог ${Math.round(m.deposit)}` : '', m.moneyOut ? `выдано ${Math.round(m.moneyOut)}` : ''].filter(Boolean).join(' · '), messageId: r.id });
+  }
+  items.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const sum = (f) => Math.round(items.filter(f).reduce((s2, x) => s2 + x.thb, 0));
+  sendJson(res, 200, { items: items.slice(0, 200), total: items.length, in: sum((x) => x.thb > 0), out: sum((x) => x.thb < 0) });
+}
+
 async function fleetStatusRoute(staff, req, res) {
   if (!can(staff, 'fleet.edit')) throw new HttpError(403, 'read_only');
   const body = await readJson(req);
@@ -893,6 +967,8 @@ const ROUTES = {
   'POST /api/staff/fleet/sold': signedIn(fleetSold),
   'POST /api/staff/fleet/vehicle': signedIn(fleetVehicle),
   'POST /api/staff/fleet/status': signedIn(fleetStatusRoute),
+  'POST /api/staff/fleet/plan/edit': signedIn(fleetPlanEdit),
+  'GET /api/staff/fleet/payments': signedIn(fleetPayments),
   'POST /api/staff/fleet/check': signedIn(fleetCheckRoute),
   'POST /api/staff/fleet/vehicle/delete': signedIn(fleetVehicleDelete),
   'POST /api/staff/finance/loans': signedIn(financeLoans),

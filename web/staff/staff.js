@@ -1639,6 +1639,8 @@
     api, t, esc, money, dateTime, pick,
     // Статус «Бронь» в «Парке» — форма брони с суммой и предоплатой
     canBook: () => mayOp('booking'),
+    // История оплат по технике в карточке — финансам и тем, кто меняет «Парк»
+    canPayments: () => can('finance.view') || can('fleet.edit'),
     openBooking: (prefill) => op.openBooking(prefill),
     shortDate: (iso) => shortDate(iso),
     today: bkkToday,
@@ -1687,6 +1689,7 @@
     state.filters = { q: String(plate || ''), type: 'all', status: 'all' };
     const car = cars().find((c) => c.plate === plate);
     if (car) state.expanded.add(car.id);
+    vehicles.showCards();
     setTab('fleet');
   }
 
@@ -1746,11 +1749,12 @@
               ${tiers ? `<dt>${esc(t('fleet.catalog'))}</dt><dd>${esc(tiers)}</dd>` : ''}
               <dt>${esc(t('fleet.next7'))}</dt><dd>${esc(t(car.freeWeek ? 'fleet.freeWeek' : 'fleet.busyWeek'))}</dd>
             </dl>
-            <div><b>${esc(t('fleet.next30'))}</b>
+            ${car.plan ? vehicles.planBlock(car) : `<div><b>${esc(t('fleet.next30'))}</b>
               ${upcoming.length ? `<ul class="seg-list">${upcoming.map((s) => `
                 <li><span class="dot dot--${s.kind}"></span>${esc(STATUS[s.kind])}: ${esc(dateTime(s.from))} → ${esc(dateTime(s.to))}</li>`).join('')}</ul>`
                 : `<div class="muted">${esc(t('fleet.nothing30'))}</div>`}
-            </div>
+            </div>`}
+            ${vehicles.paymentsBlock(car)}
             ${vehicles.historyBlock(car)}
             ${vehicles.mediaBlock(car)}
             ${vehicles.cardBlock(car)}
@@ -1823,13 +1827,15 @@
       <div class="cal__group" style="width:${width + 128}px">${esc(g.type ? TYPES[g.type] : t('cal.notMatched'))} · ${g.cars.length}</div>
       ${g.cars.map((car) => `
         <div class="cal__row">
-          <div class="cal__label"><b>${esc(carName(car))}</b><span class="muted">${esc(car.plate)}</span></div>
+          <button type="button" class="cal__label" data-cal-car="${esc(car.plate)}" title="${esc(t('cal.openCar'))}"><b>${esc(carName(car))}</b><span class="muted">${esc(car.plate)}</span></button>
           <div class="cal__track" style="width:${width}px">
             ${daysBg}
             ${car.segments.filter((s) => Date.parse(s.to) > start && Date.parse(s.from) < end).map((s) => {
               const left = x(Date.parse(s.from));
               const w = Math.max(x(Date.parse(s.to)) - left, 4);
-              return `<div class="bar bar--${s.kind}" style="left:${left}px;width:${w}px" title="${esc(`${STATUS[s.kind]}: ${dateTime(s.from)} → ${dateTime(s.to)}`)}"></div>`;
+              // Клиент — в подсказке; на компьютере ещё и подписью на полосе (если влезает)
+              const who = [s.client?.name, s.client?.phone].filter(Boolean).join(' · ');
+              return `<div class="bar bar--${s.kind}" data-cal-car="${esc(car.plate)}" style="left:${left}px;width:${w}px" title="${esc(`${STATUS[s.kind]}: ${dateTime(s.from)} → ${dateTime(s.to)}${who ? ` · ${who}` : ''}`)}">${who && w >= 46 ? `<span class="bar__who">${esc(s.client.name || s.client.phone)}</span>` : ''}</div>`;
             }).join('')}
             <div class="now-line" style="left:${nowX}px"></div>
           </div>
@@ -2508,6 +2514,9 @@
         state.calDays = Number(range.dataset.days);
         return render();
       }
+      // Календарь: строка техники — её карточка в «Парке»
+      const calCar = state.tab === 'calendar' && can('fleet.view') ? event.target.closest('[data-cal-car]') : null;
+      if (calCar) return openVehicle(calCar.dataset.calCar);
       const reqArchive = event.target.closest('[data-req-archive]');
       const reqDelete = event.target.closest('[data-req-delete]');
       if (reqArchive || reqDelete) {
