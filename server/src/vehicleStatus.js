@@ -99,6 +99,7 @@ const q = {
   redo: db.raw.prepare('UPDATE vehicle_events SET undone_at = NULL, undone_by = NULL WHERE id = ?'),
   editEvent: db.raw.prepare('UPDATE vehicle_events SET plate_key = ?, plate = ?, date_from = ?, date_to = ?, note = ?, client_name = ?, client_phone = ?, edited_at = ? WHERE id = ?'),
   between: db.raw.prepare('SELECT * FROM vehicle_events WHERE at >= ? AND at < ? ORDER BY at DESC'),
+  markFix: db.raw.prepare('UPDATE vehicle_events SET edited_at = ? WHERE id = ?'),
   undo: db.raw.prepare('UPDATE vehicle_events SET undone_at = ?, undone_by = ? WHERE id = ? AND undone_at IS NULL'),
   setWa: db.raw.prepare('UPDATE vehicle_events SET wa_status = ?, wa_error = ? WHERE id = ?'),
   lastEvents: db.raw.prepare('SELECT * FROM vehicle_events WHERE plate_key = ? AND undone_at IS NULL ORDER BY id DESC LIMIT ?'),
@@ -143,11 +144,14 @@ function histories() {
     const contact = fix && (fix.client_name || fix.client_phone) ? { name: fix.client_name || '', phone: fix.client_phone || '' } : contactOf(f.contact);
     items.push({ plate: r.plate, ts: Date.parse(r.ts), kind: r.kind, role: r.role,
       from: isIso(fix?.date_from) ? fix.date_from : isIso(f.from) ? f.from : null, to: isIso(fix?.date_to) ? fix.date_to : isIso(f.to) ? f.to : null,
-      src: 'group', ref: r.id, by: r.author_name || null, contact, fixed: Boolean(fix) });
+      src: 'group', ref: r.id, by: r.author_name || null, contact, fixed: Boolean(fix),
+      // Исправление из карточки: начало аренды и с какого момента прежние отчёты не меняют дату возврата
+      fixAt: fix ? Date.parse(fix.at) : null, fixFrom: isIso(fix?.date_from) ? fix.date_from : null });
   }
   for (const e of q.events.all()) {
     const client = e.client_name || e.client_phone ? { name: e.client_name || '', phone: e.client_phone || '' } : null;
-    items.push({ plate: e.plate_key, ts: Date.parse(e.at), kind: `p_${e.kind}`, role: 'main', from: e.date_from, to: e.date_to, src: 'portal', ref: e.id, by: e.by_name || e.by_email, client, docId: e.doc_id || null });
+    items.push({ plate: e.plate_key, ts: Date.parse(e.at), kind: `p_${e.kind}`, role: 'main', from: e.date_from, to: e.date_to, src: 'portal', ref: e.id, by: e.by_name || e.by_email, client, docId: e.doc_id || null,
+      fixed: Boolean(e.edited_at), fixAt: e.edited_at ? Date.parse(e.edited_at) : null, fixFrom: e.kind === 'rent' && isIso(e.date_from) ? e.date_from : null });
   }
   items.sort((a, b) => a.ts - b.ts);
 
@@ -163,20 +167,26 @@ function histories() {
     const open = () => {
       close();
       // Кто арендует: событие портала (клиент, договор) или отчёт группы (клиент — по CRM)
-      st.rent = { start: it.ts, until: it.to, src: it.src, ref: it.ref, client: it.client || null, contact: it.contact || null, docId: it.docId || null, fixed: it.fixed || false };
+      // Начало аренды — время отчёта или исправленная дата (полдень)
+      st.rent = { start: it.fixFrom ? dayStart(it.fixFrom) + 12 * 3600000 : it.ts, until: it.to, src: it.src, ref: it.ref, client: it.client || null, contact: it.contact || null,
+        docId: it.docId || null, fixed: it.fixed || false, fixAt: it.fixAt || null };
       // Выдача по брони: бронь на эти дни выполнена
       const day = dayOf(it.ts);
       st.bookings = st.bookings.filter((b) => !(b.from <= addDays(day, 1) && b.to >= addDays(day, -1)));
     };
     switch (it.kind) {
-      case 'issue': case 'p_rent': open(); break;
+      case 'issue': case 'p_rent': st.closedFix = null; open(); break;
       case 'extension': case 'payment': case 'pickup_task':
+        // Возврат отмечен в карточке задним числом — отчёты, написанные до исправления, аренду не открывают
+        if (!st.rent && st.closedFix && it.ts < st.closedFix) break;
         if (st.rent) {
-          if (it.to && (!st.rent.until || it.to > st.rent.until)) st.rent.until = it.to;
+          // Дату возврата, исправленную в карточке, меняют только отчёты после исправления
+          if (it.to && (!st.rent.until || it.to > st.rent.until) && !(st.rent.fixAt && it.ts < st.rent.fixAt)) st.rent.until = it.to;
           if (!st.rent.client && !st.rent.contact && it.contact) st.rent.contact = it.contact;
         } else open();
         break;
-      case 'return': case 'p_free': close(); break;
+      case 'return': close(); break;
+      case 'p_free': close(); st.closedFix = it.fixAt || null; break;
       case 'changed':
         if (it.role === 'from') close();
         else if (it.role === 'to') open();
@@ -237,7 +247,8 @@ export function portalSnapshot(units, now = Date.now()) {
     const key = keyOf(u.plate);
     const w = key ? wsByPlate.get(key) : null;
     const wsStatus = w ? w.status : null;
-    const wsSegs = w ? (w.segments || []).map((x) => ({ kind: x.kind, from: Date.parse(x.from), to: Date.parse(x.to) })) : [];
+    // Отрезки из WS помечены: в календаре они пунктиром — «только в Автопрокате»
+    const wsSegs = w ? (w.segments || []).map((x) => ({ kind: x.kind, from: Date.parse(x.from), to: Date.parse(x.to), ws: true })) : [];
     const portalHas = Boolean(h.last) || u.status === 'In Repair';
     const portalSig = `${h.last ? `${h.last.src}:${h.last.ref}` : 'none'}|${u.status}`;
     const wsSig = wsStatus || 'none';
@@ -272,7 +283,8 @@ export function portalSnapshot(units, now = Date.now()) {
     const holderOf = (x, kind, from) => (x ? { kind, from, to: x.until ?? x.to ?? null, src: x.src, ref: x.ref, client: x.client, contact: x.contact || null, docId: x.docId } : null);
     const holder = h.rent ? holderOf(h.rent, 'rent', dayOf(h.rent.start))
       : holderOf(bookingNow || bookings.find((b) => dayStart(b.from) > now), 'reserve', (bookingNow || bookings.find((b) => dayStart(b.from) > now))?.from);
-    const { plan, conflicts } = planOf(h, bookings, u, wsSegs, now);
+    // Отрезки WS — в плане, только пока они участвуют в занятости (проверка «верно: портал» их убирает)
+    const { plan, conflicts } = planOf(h, bookings, u, effective === segments ? [] : wsSegs, now);
     return {
       id: u.id, vehicleId: u.id, plate: u.plate, model: u.model || '', wsModel: u.wsName || '', type: u.type || null,
       status, portalStatus, wsStatus, needsCheck,
@@ -284,7 +296,7 @@ export function portalSnapshot(units, now = Date.now()) {
       needsRepair: u.status === 'Needs Repair', overdue: overdue && status === 'rent', until,
       nextBooking: bookings.find((b) => dayStart(b.from) > now) || null,
       last: h.last, history: [...h.log].reverse(), deposit: null, tariffs: [], holder,
-      segments: effective.map((x) => ({ kind: x.kind, from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString(), ...(x.client ? { client: x.client } : {}) })),
+      segments: effective.map((x) => ({ kind: x.kind, from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString(), ...(x.client ? { client: x.client } : {}), ...(x.ws ? { ws: true } : {}) })),
       plan, conflicts
     };
   });
@@ -302,7 +314,7 @@ function planOf(h, bookings, u, wsSegs, now) {
   const plan = [];
   const today = dayOf(now);
   const who = (x) => x.client || x.contact || null;
-  if (h.rent) plan.push({ kind: 'rent', from: dayOf(h.rent.start), to: h.rent.until || null, src: h.rent.src, ref: h.rent.ref, client: who(h.rent), docId: h.rent.docId || null, fixed: h.rent.fixed || false, active: true });
+  if (h.rent) plan.push({ kind: 'rent', from: dayOf(h.rent.start), to: h.rent.until || null, src: h.rent.src, ref: h.rent.ref, client: who(h.rent), docId: h.rent.docId || null, fixed: h.rent.fixed || false, active: true, startTs: h.rent.start });
   for (const b of bookings) plan.push({ kind: 'reserve', from: b.from, to: b.to, src: b.src, ref: b.ref, client: who(b), docId: b.docId || null, fixed: b.fixed || false, active: b.from <= today });
   if (u.status === 'In Repair') plan.push({ kind: 'service', from: today, to: null, src: 'card', ref: null, client: null, active: true });
   const days = (p) => [p.from, p.to || '9999-12-31'];
@@ -324,6 +336,9 @@ function planOf(h, bookings, u, wsSegs, now) {
   }
   return { plan, conflicts };
 }
+
+/** Событие — исправление из карточки (возврат задним числом): отмечаем, когда его сделали */
+export const markEventCorrection = (id) => { q.markFix.run(new Date().toISOString(), Number(id)); invalidateStatuses(); };
 
 /** Исправить бронь или аренду из отчёта группы: даты и клиент (поверх отчёта, отчёт не меняется) */
 export function setStatusFix(ref, input, staff) {

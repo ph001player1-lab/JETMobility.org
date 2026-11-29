@@ -1906,3 +1906,10 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 .vh-paylist li span.muted { display: block; }
 .vh-pay--in { color: var(--free); font-weight: 700; margin-right: 6px; }
 .vh-pay--out { color: var(--rent); font-weight: 700; margin-right: 6px; }
+.vh-plan__returned { grid-column: 1 / -1; font-weight: 600; }
+
+/* Календарь: только в Автопрокате (в портале на эти дни ничего) — пунктиром, до проверки */
+.bar--ws { background: transparent !important; border: 2px dashed var(--muted); }
+.bar--ws.bar--rent { border-color: var(--rent); }
+.bar--ws.bar--reserve { border-color: var(--reserve); }
+.bar--ws .bar__who { color: var(--text); text-shadow: none; }

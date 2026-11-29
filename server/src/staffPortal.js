@@ -55,7 +55,7 @@ import { accessOverview, saveRole, deleteRole, saveStaff, deleteStaff, importSta
 import { financeReport, saveLoans, moneyOf, currentRates } from './finance.js';
 import { soldList, markSold, unmarkSold, markSoldList, isSold, SoldError } from './sold.js';
 import { listVehicles, saveVehicle, deleteVehicle, fleetLog, getVehicle, setRepair, FleetError } from './fleetStore.js';
-import { addStatusEvent, eventReport, setEventWa, recentEvents, invalidateStatuses, sameModel, addCheck, StatusError, editEvent, getEvent, setStatusFix } from './vehicleStatus.js';
+import { addStatusEvent, eventReport, setEventWa, recentEvents, invalidateStatuses, sameModel, addCheck, StatusError, editEvent, getEvent, setStatusFix, markEventCorrection } from './vehicleStatus.js';
 import { activeMoves } from './cashMoves.js';
 import { marketingReport, marketingDetails, saveSource, deleteSource, placeSource, saveSettings, allSources, MarketingError } from './marketing.js';
 import { crmList, crmClient, saveClient, setTags, addNote, mergeClients, importClients, CrmError } from './crm.js';
@@ -474,8 +474,27 @@ async function fleetPlanEdit(staff, req, res) {
   if (!can(staff, 'fleet.edit')) throw new HttpError(403, 'read_only');
   const body = await readJson(req);
   const input = { clientName: body.clientName, clientPhone: body.clientPhone };
+  const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
   if (body.kind === 'reserve') Object.assign(input, { from: body.from, to: body.to });
-  else if (body.to !== undefined) input.to = body.to;
+  else {
+    if (isDay(body.from)) input.from = body.from;
+    // «Уже вернули» — аренда закрывается возвратом этой датой (ниже); дата возврата в аренде остаётся прежней
+    if (body.to !== undefined && !body.returned) input.to = body.to;
+  }
+  // Аренда закончилась: возврат задним числом (полдень дня возврата, не раньше начала аренды)
+  let closeAt = null;
+  let vehicle = null;
+  if (body.kind === 'rent' && body.returned) {
+    if (!isDay(body.to)) throw new HttpError(400, 'date_required');
+    vehicle = getVehicle(body.vehicleId);
+    if (!vehicle) throw new HttpError(404, 'not_found');
+    const car = (await getPortalSnapshot())?.cars.find((c) => c.vehicleId === vehicle.id);
+    const rent = car?.plan?.find((p) => p.kind === 'rent');
+    if (!rent) throw new HttpError(409, 'not_active');
+    const start = isDay(body.from) ? Date.parse(`${body.from}T12:00:00+07:00`) : rent.startTs;
+    if (Date.parse(`${body.to}T23:59:59+07:00`) < start) throw new HttpError(400, 'return_before_start');
+    closeAt = Math.min(Math.max(Date.parse(`${body.to}T12:00:00+07:00`), start + 60000), Date.now());
+  }
   try {
     if (body.src === 'portal') {
       const e = getEvent(body.ref);
@@ -484,12 +503,16 @@ async function fleetPlanEdit(staff, req, res) {
     } else if (body.src === 'group') {
       setStatusFix(`group:${Number(body.ref) || String(body.ref).slice(0, 80)}`, input, staff);
     } else throw new HttpError(400, 'not_editable');
+    if (closeAt) {
+      const ev = addStatusEvent(vehicle, { kind: 'free', note: `Возврат отмечен в карточке (исправление): ${body.to.split('-').reverse().join('.')}` }, staff, closeAt);
+      markEventCorrection(ev.id);
+    }
   } catch (err) {
     if (err instanceof StatusError) throw new HttpError(400, err.code);
     throw err;
   }
   invalidateFleet();
-  console.log(`Fleet plan: ${body.src} ${body.ref} («${body.kind}») fixed by ${staff.email}`);
+  console.log(`Fleet plan: ${body.src} ${body.ref} («${body.kind}») fixed by ${staff.email}${closeAt ? ', returned' : ''}`);
   sendJson(res, 200, { ok: true });
 }
 

@@ -1830,12 +1830,15 @@
           <button type="button" class="cal__label" data-cal-car="${esc(car.plate)}" title="${esc(t('cal.openCar'))}"><b>${esc(carName(car))}</b><span class="muted">${esc(car.plate)}</span></button>
           <div class="cal__track" style="width:${width}px">
             ${daysBg}
-            ${car.segments.filter((s) => Date.parse(s.to) > start && Date.parse(s.from) < end).map((s) => {
+            ${car.segments.filter((s) => Date.parse(s.to) > start && Date.parse(s.from) < end)
+              // Из Автопроката — только то, чего нет в портале на те же дни (иначе две полосы друг на друге)
+              .filter((s, _, all) => !s.ws || !all.some((o) => !o.ws && o.kind === s.kind && Date.parse(o.from) < Date.parse(s.to) && Date.parse(s.from) < Date.parse(o.to)))
+              .map((s) => {
               const left = x(Date.parse(s.from));
               const w = Math.max(x(Date.parse(s.to)) - left, 4);
               // Клиент — в подсказке; на компьютере ещё и подписью на полосе (если влезает)
               const who = [s.client?.name, s.client?.phone].filter(Boolean).join(' · ');
-              return `<div class="bar bar--${s.kind}" data-cal-car="${esc(car.plate)}" style="left:${left}px;width:${w}px" title="${esc(`${STATUS[s.kind]}: ${dateTime(s.from)} → ${dateTime(s.to)}${who ? ` · ${who}` : ''}`)}">${who && w >= 46 ? `<span class="bar__who">${esc(s.client.name || s.client.phone)}</span>` : ''}</div>`;
+              return `<div class="bar bar--${s.kind}${s.ws ? ' bar--ws' : ''}" data-cal-car="${esc(car.plate)}" style="left:${left}px;width:${w}px" title="${esc(`${STATUS[s.kind]}: ${dateTime(s.from)} → ${dateTime(s.to)}${who ? ` · ${who}` : ''}${s.ws ? ` · ${t('cal.wsOnly')}` : ''}`)}">${who && w >= 46 ? `<span class="bar__who">${esc(s.client.name || s.client.phone)}</span>` : ''}</div>`;
             }).join('')}
             <div class="now-line" style="left:${nowX}px"></div>
           </div>
@@ -1850,6 +1853,7 @@
       <div class="legend">
         <span><i style="background:var(--rent)"></i>${esc(t('cal.rental'))}</span>
         <span><i style="background:var(--reserve)"></i>${esc(t('cal.booking'))}</span>
+        <span><i style="background:transparent;border:2px dashed var(--muted)"></i>${esc(t('cal.wsOnly'))}</span>
         <span><i style="background:repeating-linear-gradient(135deg,var(--service),var(--service) 3px,transparent 3px,transparent 6px);border:1px solid var(--service)"></i>${esc(t('cal.service'))}</span>
         <span><i style="background:var(--brand);width:3px"></i>${esc(t('cal.now'))}</span>
       </div>`;

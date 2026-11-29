@@ -385,8 +385,9 @@
         const needClient = (p.kind === 'rent' || p.kind === 'reserve') && !p.client && !p.docId;
         const editable = canEdit() && (p.src === 'portal' || p.src === 'group') && p.kind !== 'service';
         const form = edit && edit.idx === i ? `<form class="vh-plan__form" data-vh-planform="${car.id}:${i}" novalidate>
-            ${p.kind === 'reserve' ? `<label class="field"><span>${esc(t('fs.from'))}</span><input class="search" type="date" name="from" value="${esc(p.from || '')}"></label>` : ''}
-            <label class="field"><span>${esc(t(p.kind === 'rent' ? 'fs.until' : 'fs.to'))}</span><input class="search" type="date" name="to" value="${esc(p.to || '')}"></label>
+            <label class="field"><span>${esc(t(p.kind === 'rent' ? 'fpl.rentFrom' : 'fs.from'))}</span><input class="search" type="date" name="from" value="${esc(p.from || '')}"></label>
+            <label class="field"><span>${esc(t(p.kind === 'rent' ? 'fpl.rentTo' : 'fs.to'))}</span><input class="search" type="date" name="to" value="${esc(p.to || '')}"></label>
+            ${p.kind === 'rent' ? `<label class="mk-check vh-plan__returned"><input type="checkbox" name="returned"${p.to && p.to < ctx.today() ? ' checked' : ''}> ${esc(t('fpl.returned'))}</label>` : ''}
             <label class="field"><span>${esc(t('fs.client'))}</span><input class="search" name="clientName" value="${esc(p.client?.name || '')}" autocomplete="off"></label>
             <label class="field"><span>${esc(t('fs.clientPhone'))}</span><input class="search" name="clientPhone" value="${esc(p.client?.phone || '')}" inputmode="tel" autocomplete="off"></label>
             <div class="vh-actions"><button type="submit" class="btn btn--small btn--primary">${esc(t('fs.save'))}</button>
@@ -822,7 +823,8 @@
       const btn = form.querySelector('button[type=submit]');
       btn.disabled = true;
       try {
-        await api('/fleet/plan/edit', { body: { src: p.src, ref: p.ref, kind: p.kind, from: g('from'), to: g('to') || null, clientName: g('clientName'), clientPhone: g('clientPhone') } });
+        await api('/fleet/plan/edit', { body: { src: p.src, ref: p.ref, kind: p.kind, vehicleId: car.vehicleId, from: p.kind === 'reserve' || (g('from') && g('from') !== p.from) ? g('from') : undefined, to: g('to') || null,
+          returned: Boolean(form.elements.returned?.checked), clientName: g('clientName'), clientPhone: g('clientPhone') } });
         st.planEdit = null;
         st.msg = { kind: 'ok', text: t('fpl.saved') };
         await ctx.reload();
@@ -849,6 +851,12 @@
 
     /** Цену продажи вводят только для «Продана» */
     function onChange(event) {
+      // Аренда: дата возврата сегодня или раньше — скорее всего, технику уже вернули
+      const planTo = event.target.closest?.('[data-vh-planform] [name="to"]');
+      if (planTo) {
+        const box = planTo.form.elements.returned;
+        if (box) box.checked = Boolean(planTo.value) && planTo.value <= ctx.today();
+      }
       const el = event.target;
       if (!el.matches('[data-vh-archive-form] [name=reason]')) return false;
       const price = el.form.querySelector('[name=price]');
