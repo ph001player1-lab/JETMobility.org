@@ -74,6 +74,7 @@ db.raw.exec(`
     created_at     TEXT NOT NULL,
     updated_at     TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS bot_ticket_files (ticket INTEGER NOT NULL,file TEXT NOT NULL,PRIMARY KEY(ticket,file));
   CREATE INDEX IF NOT EXISTS tickets_author ON tickets (author_email);
 `);
 
@@ -116,6 +117,7 @@ function publicTicket(row, viewer) {
   const own = row.author_email === viewer.email;
   return {
     id: row.id,
+    assistantFiles: db.raw.prepare('SELECT file FROM bot_ticket_files WHERE ticket=?').all(row.id).map(f=>f.file),
     kind: row.kind,
     category: row.category || null,
     text: row.text,
@@ -161,7 +163,11 @@ export function ticketsBadge(staff, req, res) {
 }
 
 export async function createTicket(staff, req, res) {
-  const body = await readJson(req);
+  const ticket=createTicketFromBody(staff,await readJson(req),req.headers['user-agent']);
+  sendJson(res,200,{ticket});
+}
+
+export function createTicketFromBody(staff,body,userAgent) {
   const kind = KINDS.includes(body.kind) ? body.kind : null;
   if (!kind) throw new HttpError(400, 'ticket_kind_required');
   const category = kind === 'bug' ? (CATEGORIES.includes(body.category) ? body.category : null) : null;
@@ -174,12 +180,12 @@ export async function createTicket(staff, req, res) {
   const device = cleanDevice(body.device);
   const at = now();
   const { lastInsertRowid } = q.insert.run(kind, category, text, staff.email, staff.name || staff.email, tab,
-    JSON.stringify(device), oneLine(req.headers['user-agent'], 300), at, at);
+    JSON.stringify(device), oneLine(userAgent, 300), at, at);
   const row = q.byId.get(Number(lastInsertRowid));
   console.log(`Ticket #${row.id} (${kind}${category ? `/${category}` : ''}) from ${staff.email}`);
   // Скриншот догружается отдельным запросом — оповещаем, когда тикет уже есть
   notifyHandlers(row, staff).catch((err) => console.error(`Ticket #${row.id} notify failed:`, err.message));
-  sendJson(res, 200, { ticket: publicTicket(row, staff) });
+  return publicTicket(row, staff);
 }
 
 /** Первые байты файла совпадают с заявленным типом картинки */
