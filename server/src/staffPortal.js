@@ -1,3 +1,4 @@
+import { botPortal } from './bots/portal.js';
 /**
  * ============================================================================
  * API сайта сотрудников (staff.jetmobility.org)
@@ -934,6 +935,21 @@ async function accessStaffDelete(staff, req, res) {
 const signedIn = (handler) => async (req, res, url) => handler(await requireStaff(req), req, res, url);
 
 const ROUTES = {
+  'GET /api/staff/bots/conversations': signedIn(botPortal),
+  'GET /api/staff/bots/thread': signedIn(botPortal),
+  'GET /api/staff/bots/groups': signedIn(botPortal),
+  'GET /api/staff/bots/threads': signedIn(botPortal),
+  'GET /api/staff/bots/report-image': signedIn(botPortal),
+  'GET /api/staff/bots/file': signedIn(botPortal),
+  'GET /api/staff/bots/inbox': signedIn(botPortal),
+  'GET /api/staff/bots/journal': signedIn(botPortal),
+  'GET /api/staff/bots/overview': signedIn(botPortal),
+  'GET /api/staff/bots/reconciliation': signedIn(botPortal),
+  'POST /api/staff/bots/helper': signedIn(botPortal),
+  'POST /api/staff/bots/act': signedIn(botPortal),
+  'POST /api/staff/bots/settings': signedIn(botPortal),
+  'POST /api/staff/bots/preview': signedIn(botPortal),
+
   'POST /api/staff/login': login,
   'POST /api/staff/verify': verify,
   'POST /api/staff/logout': logout,

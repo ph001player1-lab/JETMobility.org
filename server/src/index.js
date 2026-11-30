@@ -1,3 +1,6 @@
+import { markEventProcessed } from './db.js';
+import { startBotMonitor } from './bots/monitor.js';
+import { startFinanceReports } from './bots/finance.js';
 /**
  * ============================================================================
  * KOKON BOT — HTTP-сервер
@@ -65,6 +68,7 @@ async function handleTelegramWebhook(req, res) {
   // Отвечаем Telegram сразу, иначе при медленной обработке он пришлёт обновление повторно
   sendJson(res, 200, { ok: true });
 
+  if(update.update_id!=null && !markEventProcessed('tg:'+update.update_id)) return;
   handleUpdate(update).catch((err) => {
     console.error(`Telegram update ${update.update_id} failed:`, err);
   });
@@ -189,6 +193,8 @@ server.listen(config.port, () => {
   startJournal();
   // ИИ читает сообщения группы про деньги → «Финансы», раздел «ИИ-касса» (тест)
   startGroupFinance();
+  startFinanceReports();
+  startBotMonitor();
 
   if (telegramEnabled) {
     // Сразу после запуска контейнера сеть бывает ещё не готова — пробуем ещё 5 раз

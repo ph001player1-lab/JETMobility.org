@@ -105,7 +105,8 @@
   ICONS.docs = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 7V3.5L18.5 9H13zM8 13h8v2H8v-2zm0 4h8v2H8v-2zm0-8h3v2H8V9z"/></svg>';
   ICONS.ops = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5h2v2H3V5zm4 0h14v2H7V5zM3 11h2v2H3v-2zm4 0h14v2H7v-2zm-4 6h2v2H3v-2zm4 0h14v2H7v-2z"/></svg>';
   ICONS.game = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 6H3a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h18a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-10 7H8v3H6v-3H3v-2h3V8h2v3h3v2zm4.5 2a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm4-3a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>';
-  const ALL_TABS = ['cabinet', 'invest', 'overview', 'fleet', 'price', 'journal', 'calendar', 'requests', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'server', 'settings', 'access', 'tickets'];
+  ICONS.bots = ICONS.tickets;
+  const ALL_TABS = ['cabinet', 'invest', 'overview', 'fleet', 'price', 'journal', 'calendar', 'requests', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'server', 'settings', 'access', 'bots', 'tickets'];
   // Внизу на телефоне помещается 6 кнопок; если вкладок больше — последние уходят в «Ещё»
   const BOTTOM_MAX = 6;
   // Вкладка видна, если у роли есть хотя бы одно из этих прав (настраивает админ на вкладке «Доступы»)
@@ -117,7 +118,7 @@
     settings: ['access.admin', 'site.contacts'],
     // «Документы»: договоры, акты, квитанции
     docs: ['docs.view', 'docs.edit'],
-    tickets: ['tickets.view'],
+    bots: ['bots.admin'], tickets: ['tickets.view'],
     // «Операции»: кто проводит «＋ Операция» или меняет статусы в «Парке»
     ops: ['op_rent.edit', 'op_service.edit', 'op_money.edit', 'fleet.edit'],
     // «Игра» — режим наблюдателя (владелец и админ)
@@ -132,7 +133,7 @@
   const cabinetVisible = () => Boolean(state.user?.sourceId || state.cabinetPreview);
   const investVisible = () => Boolean(state.user?.investor || state.investorPreview);
   const tabs = () => ALL_TABS.filter((id) => (id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : TAB_PERMISSION[id].some(can)))
-    .map((id) => ({ id, title: t(`tab.${id}`) }));
+    .map((id) => ({ id, title: id === 'bots' ? 'Боты' : t(`tab.${id}`) }));
 
   const state = {
     user: null,
@@ -285,6 +286,7 @@
   /* ----------------------------------------------------------------- Вход */
 
   function showLogin(step = 'email', error = '') {
+    bots.reset();
     clearInterval(state.timer);
     $('#app').hidden = true;
     $('#login').hidden = false;
@@ -448,6 +450,7 @@
     loadServerAlert();
     loadTicketsBadge();
     renderOpButton();
+    bots.openLink();
     refreshOpBadge();
     clearInterval(state.alertTimer);
     state.alertTimer = setInterval(() => { loadServerAlert(); loadTicketsBadge(); refreshOpBadge(); }, 30 * 1000);
@@ -809,12 +812,13 @@
       view.innerHTML = renderCalendar();
       calendarAfterRender(left);
     }
+    if (state.tab === 'bots' && !view.querySelector('.bot-center')) bots.mount(view);
     if (state.tab === 'requests') view.innerHTML = renderRequests();
     if (state.tab === 'site') view.innerHTML = renderSite();
     if (state.tab === 'server') renderServer();
     if (state.tab === 'journal') renderJournal();
     if (state.tab === 'access') view.innerHTML = access.render();
-    if (state.tab === 'finance') view.innerHTML = finance.render();
+    if (state.tab === 'finance') view.innerHTML = '<button type="button" class="btn btn--small" data-bot="reports">Сверки бухгалтера</button>' + finance.render();
     if (state.tab === 'crm') view.innerHTML = crm.render();
     // Во время правки источника фоновое обновление вкладку не трогает (не теряем введённое)
     if (state.tab === 'marketing' && (!view.querySelector('.mk') || marketing.canRefresh())) { view.innerHTML = marketing.render(); marketing.mount(); }
@@ -1054,6 +1058,7 @@
 
   /* ------------------------------------------ Вкладка «Ошибки и предложения» */
 
+  const bots = window.createBotPortal({api,esc,can,currentTab:()=>state.tab,user:()=>state.user,openTab:setTab});
   const tickets = window.STAFF_TICKETS.create({
     api, t, esc, dateTime,
     apiBase: API,
@@ -1871,7 +1876,7 @@
       : !r.archived && (state.reqFilter === 'all' || r.status === state.reqFilter)));
 
     return `
-      <div class="chips" style="margin-bottom:12px">${filters}</div>
+      <div class="chips" style="margin-bottom:12px">${filters} ${can('bots.operate')?'<button type="button" class="chip" data-bot="inbox">Требуют внимания</button><button type="button" class="chip" data-bot="conversations">Переписки</button>':''}</div>
       ${state.reqMsg ? `<p class="md-status is-error" role="status">${esc(state.reqMsg)}</p>` : ''}
       ${state.reqFilter === 'archive' ? `<p class="muted" style="margin:0 0 10px">${esc(t('req.archiveHint'))}</p>` : ''}
       <div class="list">
@@ -1884,7 +1889,7 @@
     const what = r.kind === 'question' ? `💬 ${t('req.questionLine')}` : [TYPE_ONE[r.vehicleType], r.model].filter(Boolean).join(' · ');
     const days = r.dateFrom && r.dateTo ? daysBetween(r.dateFrom, r.dateTo) : null;
     return `
-      <article class="card req">
+      <article class="card req" data-request-card="${r.id}">
         <div class="req__head">
           <span class="req__id">#${r.id}</span>
           <span class="pill pill--${r.status === 'new' ? 'new' : 'taken'}">${esc(r.status === 'new' ? t('req.newPill') : t('req.takenBy', { name: r.takenBy || '' }))}</span>
@@ -1895,6 +1900,7 @@
         </div>
         ${what ? `<div class="req__line"><b>${esc(what)}</b></div>` : ''}
         ${r.dateFrom ? `<div class="req__line">📅 ${esc(shortDate(r.dateFrom))} – ${esc(shortDate(r.dateTo))} · ${esc(tn('n.days', days))}${r.estimateThb ? ` · ≈ ${esc(money(r.estimateThb))}` : ''}</div>` : ''}
+        ${can('bots.operate') && ['whatsapp','telegram'].includes(r.channel) ? `<button type="button" class="btn btn--small" data-bot="request" data-value="${r.id}">Переписка с клиентом</button>` : ''}
         <div class="req__line">👤 ${esc(r.clientName || '—')}${r.clientPhone ? ` · ${esc(r.clientPhone)}` : ''}</div>
         ${r.freeUnits ? `<div class="req__line muted">${esc(t('req.freePlates', { list: r.freeUnits }))}</div>` : ''}
         ${r.comment ? `<div class="req__line">💬 ${esc(r.comment).replace(/\n/g, '<br>')}</div>` : ''}

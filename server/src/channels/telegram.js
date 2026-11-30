@@ -1,3 +1,5 @@
+import { telegramAttachment } from '../bots/attachments.js';
+import { incoming } from '../bots/rental.js';
 /**
  * Адаптер Telegram для общего диалога с клиентом (client.js) и разбор
  * личных сообщений и нажатий кнопок в контекст чата.
@@ -56,14 +58,17 @@ function telegramChat(chatId, from, query = null) {
 export function handleTelegramPrivateMessage(msg) {
   const chat = telegramChat(msg.chat.id, msg.from);
   // Telegram присылает номер контакта без «+»: 66944688871 → +66944688871
+  chat.attachment=telegramAttachment(msg);
   const contact = msg.contact?.phone_number
     ? { phone: msg.contact.phone_number.replace(/^(?!\+)/, '+'), name: msg.contact.first_name }
     : null;
-  return handleClientText(chat, msg.text || '', contact);
+  const text = msg.text || contact?.phone || msg.caption || '';
+  return incoming(chat,text,c => handleClientText(c,text,contact));
 }
 
 export function handleTelegramClientCallback(query, action, value) {
   const chatId = query.message?.chat?.id;
   if (!chatId) return answerCallback(query);
-  return handleClientChoice(telegramChat(chatId, query.from, query), action, value);
+  const chat = telegramChat(chatId, query.from, query);
+  return incoming(chat,action+':'+value,c => handleClientChoice(c,action,value),{choice:true});
 }
