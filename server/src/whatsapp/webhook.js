@@ -1,6 +1,3 @@
-import { kapsoAttachment } from '../bots/attachments.js';
-import { externalReply } from '../bots/store.js';
-import { incoming } from '../bots/rental.js';
 /**
  * ============================================================================
  * Входящие вебхуки WhatsApp от Kapso
@@ -47,7 +44,7 @@ async function handleMessage(payload) {
   // Менеджер ответил клиенту сам из приложения — не мешаем ему
   if (direction === 'outbound' && origin === 'business_app') {
     const to = String(msg.to || payload.conversation?.phone_number || '').replace(/\D/g, '');
-    if (to && isAllowed(to)) externalReply({channel:'whatsapp',id:to,name:payload.conversation?.contact_name},msg.text?.body);
+    if (to) db.pauseChat(`wa:${to}`, new Date(Date.now() + config.whatsapp.pauseHours * 3600000).toISOString());
     return;
   }
   if (direction !== 'inbound') return;
@@ -57,7 +54,7 @@ async function handleMessage(payload) {
   if (!phone || !isAllowed(phone)) return;
 
   const key = `wa:${phone}`;
-  const paused = db.isChatPaused(key);
+  if (db.isChatPaused(key)) return;
   lastInboundAt = new Date().toISOString();
 
   const chat = {
@@ -73,14 +70,13 @@ async function handleMessage(payload) {
     const reply = msg.interactive?.button_reply || msg.interactive?.list_reply;
     if (!reply?.id) return;
     const [action, value] = String(reply.id).split(':');
-    return incoming(chat,reply.title || reply.id,c => handleClientChoice(c,action,value),{choice:true,paused});
+    return handleClientChoice(chat, action, value);
   }
 
-  if (msg.type === 'text') return incoming(chat,msg.text?.body || '',c => handleClientText(c,msg.text?.body || ''),{paused});
+  if (msg.type === 'text') return handleClientText(chat, msg.text?.body || '');
 
   // Голосовые, фото и прочее пока не разбираем
-  chat.attachment=kapsoAttachment(msg);
-  return incoming(chat,'['+msg.type+']',c => c.ui.send(t(db.getChatLanguage(key),'media_unsupported')),{choice:true,paused});
+  return sendText(phone, t(db.getChatLanguage(key), 'media_unsupported'));
 }
 
 /**

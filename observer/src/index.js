@@ -223,28 +223,7 @@ const toMs = (ts) => (typeof ts === 'number' ? ts : Number(ts?.toNumber?.() ?? t
 async function handleMessage(msg) {
   // Только выбранная рабочая группа. Сообщения «от себя» тоже берём: если
   // наблюдатель подключён к номеру сотрудника, его сообщения — часть журнала
-  const finance = Boolean(config.financeGroup && msg.key.remoteJid === config.financeGroup);
-  if (!finance && (!config.groupId || msg.key.remoteJid !== config.groupId)) return;
-  if (finance) {
-    const content = normalizeMessageContent(msg.message);
-    if (!content) return;
-    const protocol = content.protocolMessage;
-    if (protocol && ![0,14].includes(protocol.type)) return;
-    const payload = protocol?.type === 14 ? normalizeMessageContent(protocol.editedMessage) : content;
-    const report = {group:msg.key.remoteJid,id:protocol?.key?.id || msg.key.id,
-      op:protocol?.type===0?'revoke':protocol?'edit':'add',ts:new Date(toMs(msg.messageTimestamp)||Date.now()).toISOString(),
-      text:textOf(payload)};
-    const photo = payload?.imageMessage;
-    if (!report.text && !photo && !protocol) return;
-    enqueue(async () => {
-      if (photo && Number(photo.fileLength || 0) <= 5*1024*1024) {
-        const buffer = await downloadMediaMessage(msg,'buffer',{},{logger:quiet,reuploadRequest:sock.updateMediaMessage});
-        if (buffer.length <= 5*1024*1024) { report.image=buffer.toString('base64'); report.mime=photo.mimetype; }
-      }
-      await botRequest('/internal/wa/finance',report);
-    });
-    return;
-  }
+  if (!config.groupId || msg.key.remoteJid !== config.groupId) return;
   const id = msg.key.id;
   // Не расшифровалось: Baileys сам попросит отправителя прислать ещё раз.
   // Запоминаем — если так и не придёт, админ увидит это в журнале и предупреждениях
@@ -474,16 +453,10 @@ http.createServer(async (req, res) => {
       return res.end(recentLog(Math.min(10080, Number(url.searchParams.get('minutes')) || 60)));
     }
     if (req.method === 'POST' && url.pathname === '/config') {
-      const { groupId, financeGroup } = await readJson(req);
-      if (financeGroup !== undefined) {
-        if (financeGroup && (financeGroup === config.groupId || !state.groups.some(g=>g.id===financeGroup))) return send(res,400,{error:'invalid_finance_group'});
-        config.financeGroup=financeGroup; saveConfig();
-        return send(res,200,{ok:true});
-      }
-      if (groupId === config.financeGroup) return send(res,400,{error:'groups_must_differ'});
+      const { groupId } = await readJson(req);
       const group = state.groups.find((g) => g.id === groupId);
       if (!group) return send(res, 400, { error: 'unknown_group' });
-      config = { ...config, groupId: group.id, groupSubject: group.subject };
+      config = { groupId: group.id, groupSubject: group.subject };
       saveConfig();
       log(`watching group «${group.subject}»`);
       reportStatus();

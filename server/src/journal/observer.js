@@ -1,5 +1,3 @@
-import { heartbeat } from '../bots/store.js';
-import { receiveReport } from '../bots/finance.js';
 /**
  * ============================================================================
  * Связь бота с наблюдателем рабочей группы WhatsApp (контейнер observer)
@@ -84,10 +82,6 @@ async function handleInternal(req, res) {
   // WhatsApp-бот для клиентов (контейнер wabot) — тот же секрет, свой модуль
   if (url.pathname.startsWith('/internal/wabot/')) return handleWabotInternal(req, res, url);
 
-  if (url.pathname === '/internal/wa/finance') {
-    receiveReport(await readJson(req,8*1024*1024));
-    return sendJson(res,200,{ok:true});
-  }
   if (url.pathname === '/internal/wa/message') {
     const body = await readJson(req, MAX_MESSAGE_BYTES);
     if (body.op === 'revoke') return sendJson(res, 200, { ok: journal.revokeMessage(String(body.id)) });
@@ -123,7 +117,6 @@ async function handleInternal(req, res) {
 
   if (url.pathname === '/internal/wa/status') {
     const body = await readJson(req);
-    heartbeat('observer',Boolean(body.connected));
     Object.assign(status, {
       connected: Boolean(body.connected), status: String(body.status || ''), me: body.me || null,
       groupId: body.groupId || null, groupSubject: body.groupSubject || null, lastSeenAt: new Date().toISOString(),
@@ -161,7 +154,7 @@ export function startInternalServer() {
 
 /* ---------------------------------------------------- Админ: подключение */
 
-export async function observerCall(method, pathname, body) {
+async function observerCall(method, pathname, body) {
   if (!observerConfigured) throw new HttpError(503, 'observer_not_configured');
   let response;
   try {

@@ -1,5 +1,3 @@
-import { incoming } from './bots/rental.js';
-import { clientThread, getThread, canAuto, deliver, externalReply, event, requestThread, heartbeat, settings as botSettings } from './bots/store.js';
 /**
  * ============================================================================
  * WhatsApp-бот для клиентов: связь с контейнером wabot
@@ -80,7 +78,6 @@ export function saveWabotSettings(input) {
     : [...new Set(String(input.testNumbers).split(/[,;\n]+/).map(digits).filter((n) => n.length >= 8 && n.length <= 15))].slice(0, 20);
   const telegramCopy = typeof input.telegramCopy === 'boolean' ? input.telegramCopy : cur.telegramCopy;
   const eventsGroup = input.eventsGroup !== undefined ? validGroup(input.eventsGroup) : cur.eventsGroup;
-  if(eventsGroup && eventsGroup===botSettings().financeGroup) throw new HttpError(400,'groups_must_differ');
   db.setSetting('wabot_settings', JSON.stringify({ mode, testNumbers, telegramCopy, eventsGroup }));
   // «Маркетинг»: отвечает ли бот в WhatsApp — по этому режиму
   saveMarketingSettings({ bots: { wa: mode === 'on' } });
@@ -129,7 +126,6 @@ export function wabotStatus(now = Date.now()) {
 }
 
 function saveStatus(body) {
-  heartbeat('wabot',Boolean(body.connected));
   Object.assign(status, {
     connected: Boolean(body.connected), status: String(body.status || ''),
     me: body.me?.id ? { id: digits(body.me.id), name: body.me.name ? String(body.me.name).slice(0, 80) : null } : null,
@@ -204,10 +200,10 @@ export const wabotGroupFailure = () => groupFailure;
 /** Выбрана ли группа WhatsApp для заявок (по последнему отчёту бота) */
 export const waGroupChosen = () => Boolean(status.groupId);
 
-export async function wabotSend(to, text, quoted = null, requestId = null, guard = null) {
+export async function wabotSend(to, text, quoted = null) {
   if (String(to).endsWith('@g.us')) {
     try {
-      const id = (await wabotCall('POST', '/send', { to, text, quoted, requestId, guard })).id;
+      const id = (await wabotCall('POST', '/send', { to, text, quoted })).id;
       groupFailure = null;
       return id;
     } catch (err) {
@@ -215,7 +211,7 @@ export async function wabotSend(to, text, quoted = null, requestId = null, guard
       throw err;
     }
   }
-  return (await wabotCall('POST', '/send', { to, text, quoted, requestId, guard })).id;
+  return (await wabotCall('POST', '/send', { to, text, quoted })).id;
 }
 
 /** PDF клиенту в WhatsApp (договор, акт, квитанция) — номер компании */
@@ -371,9 +367,7 @@ async function statusReply(c, ui, thread, body) {
 }
 
 async function handleClient(c, body) {
-  const thread = clientThread({ channel: 'whatsapp', id: c.jid, name: c.name });
   const ui = wabotUi(c.key, async (text) => {
-    if (!canAuto(thread)) return;
     const last = lastReply.get(c.key);
     // Тот же вопрос дважды подряд не повторяем (кроме «передал менеджеру» — его клиент ждёт на каждое сообщение)
     if (!ui.allowRepeat && last && last.text === text && Date.now() - last.at < REPEAT_MS) {
@@ -382,14 +376,10 @@ async function handleClient(c, body) {
     }
     lastReply.set(c.key, { text, at: Date.now() });
     if (lastReply.size > 2000) lastReply.delete(lastReply.keys().next().value);
-    await deliver(thread,"ai","Менеджер аренды",text,()=>wabotSend(c.jid,text,null,null,{id:thread.id,epoch:thread.epoch}));
+    await wabotSend(c.jid, text);
   });
   const chat = {
     channel: 'whatsapp', key: c.key, id: c.jid, name: c.name, phone: c.phone ? `+${c.phone}` : null, ui,
-    attachment: body.media ? {
-      name: body.media,
-      load: () => wabotCall('POST', '/media', { id: body.id, jid: c.jid })
-    } : null,
     managerOption: true,
     // Новая заявка: клиент только что получил её номер — статус «ждёт менеджера» не повторяем
     afterRequest: (request) => db.setSetting(`wa_status:${c.key}`, statusSignature(request)),
@@ -397,31 +387,29 @@ async function handleClient(c, body) {
   };
   const text = String(body.text || '').trim();
   try {
-    return await incoming(chat,text || ("["+(body.media || "message")+"]"), async (chat) => {
-      const choice = text ? pickChoice(c.key, text) : null;
-      if (choice) return await handleClientChoice(chat, choice.action, choice.value);
-      // Язык — по первому сообщению (кириллица, тайский, китайский)
-      if (text && !db.getChatLanguage(c.key)) {
-        const lang = detectLanguage(text);
-        if (lang) {
-          db.setChatLanguage(c.key, lang);
-          if (db.getSession(c.key)?.step === 'lang') db.clearSession(c.key);
-        }
+    const choice = text ? pickChoice(c.key, text) : null;
+    if (choice) return await handleClientChoice(chat, choice.action, choice.value);
+    // Язык — по первому сообщению (кириллица, тайский, китайский)
+    if (text && !db.getChatLanguage(c.key)) {
+      const lang = detectLanguage(text);
+      if (lang) {
+        db.setChatLanguage(c.key, lang);
+        if (db.getSession(c.key)?.step === 'lang') db.clearSession(c.key);
       }
-      // Открытая заявка и не начат новый диалог: статус + сообщение — менеджеру.
-      // «старт», «0» или ссылка с сайта ([ref:…]) — новая заявка
-      const session = db.getSession(c.key);
-      const fresh = isRestartText(text) || text === '0' || /\[ref:/i.test(text);
-      if (!session && !fresh) {
-        const thread = openThread(c);
-        if (thread) return await statusReply(c, ui, thread, body);
-      }
-      if (!text && body.media) {
-        const lang = db.getChatLanguage(c.key);
-        if (lang && session) return await ui.send(t(lang, 'media_unsupported'));
-      }
-      return await handleClientText(chat, text);
-    }, { choice: !text });
+    }
+    // Открытая заявка и не начат новый диалог: статус + сообщение — менеджеру.
+    // «старт», «0» или ссылка с сайта ([ref:…]) — новая заявка
+    const session = db.getSession(c.key);
+    const fresh = isRestartText(text) || text === '0' || /\[ref:/i.test(text);
+    if (!session && !fresh) {
+      const thread = openThread(c);
+      if (thread) return await statusReply(c, ui, thread, body);
+    }
+    if (!text && body.media) {
+      const lang = db.getChatLanguage(c.key);
+      if (lang && session) return await ui.send(t(lang, 'media_unsupported'));
+    }
+    return await handleClientText(chat, text);
   } finally {
     await ui.flush();
   }
@@ -454,11 +442,8 @@ function htmlToWa(html) {
 /** Новая заявка → карточкой в рабочую группу WhatsApp; false — группа не выбрана или бот не на связи */
 export async function postRequestToWaGroup(request) {
   if (!wabotConfigured || !status.groupId || !wabotStatus().connected) return false;
-  const id = await wabotSend(status.groupId, `${htmlToWa(formatStaffRequest(request))}\n\n${g('wa.takeHint', { id: request.id })}`,null,request.id);
+  const id = await wabotSend(status.groupId, `${htmlToWa(formatStaffRequest(request))}\n\n${g('wa.takeHint', { id: request.id })}`);
   db.setWaGroupMessage(request.id, status.groupId, id);
-  db.setPostError(request.id,'wa',null);
-  if(request.client_chat_id && ['whatsapp','telegram'].includes(request.channel))
-    event(requestThread(request.id).id,'system','Рабочая группа WhatsApp',htmlToWa(formatStaffRequest(request))+'\n\n'+g('wa.takeHint',{id:request.id}),'sent',{request:request.id,recipient:status.groupId,message:id});
   return true;
 }
 
@@ -550,11 +535,6 @@ async function handleGroupReply(body) {
 /* ---------------------------------------------------- Внутренний API */
 
 export async function handleWabotInternal(req, res, url) {
-  if (url.pathname === '/internal/wabot/can-send') {
-    const {id,epoch,jid}=await readJson(req);
-    const t=getThread(Number(id));
-    return sendJson(res,200,{ok:Boolean(t && t.channel==='wabot' && t.address===jid && t.epoch===epoch && !t.manager)});
-  }
   if (url.pathname === '/internal/wabot/status') {
     saveStatus(await readJson(req));
     return sendJson(res, 200, { ok: true });
@@ -562,9 +542,8 @@ export async function handleWabotInternal(req, res, url) {
   if (url.pathname === '/internal/wabot/message') {
     const body = await readJson(req);
     if (body.kind === 'manual') {
-      const c = acceptClient(body);
-      if (c && (!body.id || db.markEventProcessed('manual:'+body.id)))
-        externalReply({channel:'whatsapp',id:c.jid,name:c.name},body.text);
+      // Кто-то написал клиенту с телефона бота — только отмечаем: бот не замолкает никогда
+      console.log(`WhatsApp bot: a message to ${digits(body.phone) ? `+${digits(body.phone)}` : body.jid} was typed on the bot phone`);
       return sendJson(res, 200, { ok: true });
     }
     if (body.kind === 'group') {
@@ -650,7 +629,6 @@ export async function wabotPortalSettings(staff, req, res) {
 export async function wabotPortalConfig(staff, req, res) {
   needEdit(staff);
   const { groupId } = await readJson(req);
-  if(groupId && groupId===botSettings().financeGroup) throw new HttpError(400,'groups_must_differ');
   const result = await wabotCall('POST', '/config', { groupId: groupId ? String(groupId) : null });
   status.groupId = result.groupId || null;
   status.groupSubject = result.groupSubject || null;

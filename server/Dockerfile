@@ -1,16 +1,8 @@
-FROM alpine:3.22 AS speech-build
-RUN apk add --no-cache git build-base cmake
-# CPU-only multilingual speech recognition. Disable host-specific instructions so the image is portable.
-RUN git init /src && cd /src && git fetch --depth 1 https://github.com/ggml-org/whisper.cpp.git a8d002cfd879315632a579e73f0148d06959de36 && git checkout --detach FETCH_HEAD && \
-    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DWHISPER_BUILD_TESTS=OFF && \
-    cmake --build build --target whisper-cli -j2
-
 FROM node:24-alpine
-COPY --from=speech-build /src/build/bin/whisper-cli /usr/local/bin/whisper-cli
 
 # Chromium — печать договоров, актов и квитанций в PDF (src/docs/pdf.js).
 # Шрифты (латиница, кириллица, тайский) встроены в сами документы — assets/fonts
-RUN apk add --no-cache chromium font-dejavu ffmpeg
+RUN apk add --no-cache chromium font-dejavu
 
 WORKDIR /app
 ENV NODE_ENV=production
