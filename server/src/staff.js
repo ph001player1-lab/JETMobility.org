@@ -1,4 +1,3 @@
-import { requestThread, event, deliver, canAuto } from './bots/store.js';
 /**
  * ============================================================================
  * Рабочая группа сотрудников (бот-ассистент)
@@ -70,8 +69,6 @@ function staffButtons(request) {
  * Возвращает false, если ни одна группа ещё не подключена.
  */
 export async function publishRequest(request) {
-  const conversation=['telegram','whatsapp'].includes(request.channel) && request.client_chat_id ? requestThread(request.id) : null;
-  if(conversation) event(conversation.id,'system','Портал','Заявка №'+request.id,'ok',{request:request.id});
   await mirrorNewRequest(request);
 
   // Каждый канал отдельно: не дошла — запоминаем причину (видно в «Обзоре»)
@@ -88,7 +85,6 @@ export async function publishRequest(request) {
 
   const chatId = getStaffChatId();
   if (!chatId) {
-    if (!inWhatsApp && conversation) db.setPostError(request.id,'wa','Рабочая группа не подключена');
     if (!inWhatsApp) console.warn(`Request #${request.id}: no staff group yet (choose a WhatsApp group or send /bind in Telegram)`);
     return inWhatsApp;
   }
@@ -122,22 +118,18 @@ export async function refreshStaffMessage(request) {
 
 async function notifyClientTaken(request) {
   if (!request.client_chat_id) return;
-  if (!['whatsapp','telegram'].includes(request.channel)) return;
-  const thread=requestThread(request.id);
-  if(!canAuto(thread)) return;
   if (request.channel === 'telegram') {
     const name = `<b>${escapeHtml(request.taken_by_name)}</b>`;
-    const text=t(request.lang, 'manager_taken', {id:request.id,name});
-    await deliver(thread,'ai','Заявку приняли',text,()=>sendMessage(request.client_chat_id,text));
+    await sendMessage(request.client_chat_id, t(request.lang, 'manager_taken', { id: request.id, name }));
   } else if (request.channel === 'whatsapp') {
     const name = `*${request.taken_by_name}*`;
     const text = t(request.lang, request.kind === 'question' ? 'manager_taken_question' : 'manager_taken', { id: request.id, name });
     // Клиент писал на номер компании (WhatsApp-бот) — у него в чате адрес вида …@s.whatsapp.net
     if (String(request.client_chat_id).includes('@')) {
-      await deliver(thread,'ai','Заявку приняли',text,()=>wabotSend(request.client_chat_id,text));
+      await wabotSend(request.client_chat_id, text);
       markStatusKnown(request);
     }
-    else await deliver(thread,'ai','Заявку приняли',text,()=>waSendText(request.client_chat_id,text));
+    else await waSendText(request.client_chat_id, text);
   }
 }
 

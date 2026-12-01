@@ -28,7 +28,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import makeWASocket, {
   useMultiFileAuthState, DisconnectReason, Browsers, normalizeMessageContent, getContentType, generateMessageIDV2,
-  WAMessageStubType, downloadMediaMessage
+  WAMessageStubType
 } from 'baileys';
 import QRCode from 'qrcode';
 
@@ -311,7 +311,7 @@ async function handleMessage(msg, type) {
   if (msg.key.fromMe) {
     if (sentIds.has(msg.key.id)) return;
     const phone = await phoneOf(jid, msg.key.remoteJidAlt);
-    enqueue(() => botRequest('/internal/wabot/message', { kind: 'manual', jid, phone, id:msg.key.id, text:textOf(content).slice(0,4000) }));
+    enqueue(() => botRequest('/internal/wabot/message', { kind: 'manual', jid, phone }));
     return;
   }
   // «append» без fromMe — сообщение клиента, пришедшее, пока бот был не на связи
@@ -356,7 +356,7 @@ async function rateLimit() {
 
 const toJid = (to) => (String(to).includes('@') ? String(to) : `${digits(to)}@s.whatsapp.net`);
 
-async function sendText(to, text, quoted = null, requestId=null, guard=null) {
+async function sendText(to, text, quoted = null) {
   if (state.status !== 'connected' || !sock) throw Object.assign(new Error('not connected'), { code: 'not_connected' });
   const jid = toJid(to);
   const body = String(text || '').slice(0, 4000);
@@ -368,11 +368,7 @@ async function sendText(to, text, quoted = null, requestId=null, guard=null) {
     try { await sock.sendPresenceUpdate('composing', jid); } catch { /* не важно */ }
     await sleep(Math.min(4000, 900 + body.length * 18));
   }
-  if(guard && personal) {
-    const result=await botRequest('/internal/wabot/can-send',{...guard,jid});
-    if(!result?.ok) throw Object.assign(new Error('handoff_cancelled'),{code:'handoff_cancelled'});
-  }
-  const messageId = requestId && !personal ? crypto.createHash('sha256').update([sock.user?.id,jid,'request',requestId].join('/')).digest('hex').slice(0,32).toUpperCase() : generateMessageIDV2(sock.user?.id);
+  const messageId = generateMessageIDV2(sock.user?.id);
   rememberSent(messageId);
   const options = { messageId };
   if (quoted?.id) {
@@ -630,9 +626,9 @@ http.createServer(async (req, res) => {
       return res.end(recentLog(Math.min(10080, Number(url.searchParams.get('minutes')) || 60)));
     }
     if (req.method === 'POST' && url.pathname === '/send') {
-      const { to, text, quoted, requestId, guard } = await readJson(req);
+      const { to, text, quoted } = await readJson(req);
       if (!to) return send(res, 400, { error: 'no_recipient' });
-      return send(res, 200, { id: await sendText(to, text, quoted,requestId,guard) });
+      return send(res, 200, { id: await sendText(to, text, quoted) });
     }
     if (req.method === 'POST' && url.pathname === '/send-document') {
       const { to, fileName, mimetype, data, caption } = await readJson(req, 12 * 1024 * 1024);
@@ -643,16 +639,6 @@ http.createServer(async (req, res) => {
       const { to, data, caption } = await readJson(req, 12 * 1024 * 1024);
       if (!to || !data) return send(res, 400, { error: 'bad_file' });
       return send(res, 200, { id: await sendImage(String(to), data, caption) });
-    }
-    if (req.method === 'POST' && url.pathname === '/media') {
-      const {id,jid}=await readJson(req);
-      const message=recentMsgs.get(id);
-      if(!message || message.key.remoteJid!==jid || !isPersonal(jid)) return send(res,404,{error:'not_found'});
-      const content=normalizeMessageContent(message.message), inner=content[getContentType(content)];
-      if(!inner?.fileLength || Number(inner.fileLength)>12*1024*1024) return send(res,413,{error:'file_too_large'});
-      const data=await downloadMediaMessage(message,'buffer',{},{logger:quiet,reuploadRequest:sock.updateMediaMessage});
-      if(data.length>12*1024*1024) return send(res,413,{error:'file_too_large'});
-      return send(res,200,{mime:inner.mimetype?.split(';')[0]||'application/octet-stream',name:inner.fileName||'Файл',data:data.toString('base64')});
     }
     if (req.method === 'POST' && url.pathname === '/forward') {
       const { id, to } = await readJson(req);
@@ -732,7 +718,6 @@ http.createServer(async (req, res) => {
     }
     return send(res, 404, { error: 'not_found' });
   } catch (err) {
-    if (err.code === 'handoff_cancelled') return send(res,409,{error:err.code});
     if (err.code === 'not_connected' || err.code === 'empty') return send(res, 409, { error: err.code });
     if (err.code === 'not_found') return send(res, 404, { error: 'not_found' });
     if (err.code === 'bad_file') return send(res, 400, { error: 'bad_file' });

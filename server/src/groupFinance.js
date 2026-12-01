@@ -272,13 +272,6 @@ function balancesOf(items) {
 }
 
 /** Остатки для «Игры»: сейфы и наличные сотрудников (ready — есть хоть одна разобранная запись) */
-export function closingOfficeBalance(day) {
-  const end=Date.parse(day+'T00:00:00+07:00')+86400000;
-  const names=activeStaff().map(s=>s.name).filter(Boolean);
-  const rows=allMoves(names,currentRates().rates).filter(row=>Date.parse(row.at)<end);
-  return rows.some(r=>r.balance?.type==='op') ? balancesOf(rows).op : null;
-}
-
 export function ledgerSnapshot() {
   const done = q.counts.all(since()).find((c) => c.status === 'done')?.n || 0;
   const staffNames = activeStaff().map((s) => s.name).filter((n) => /\p{L}/u.test(n || ''));

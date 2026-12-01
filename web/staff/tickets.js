@@ -184,7 +184,6 @@
             ${x.unseen ? `<span class="pill pill--new">${esc(t('tk.newAnswer'))}</span>` : ''}
           </header>
           <p class="tk-item__text">${esc(x.text)}</p>
-          ${(x.assistantFiles||[]).map(id=>`<a href="/api/staff/bots/file?id=${encodeURIComponent(id)}">Вложение помощника</a>`).join('')}
           ${x.hasShot ? `<a class="tk-item__shot" href="${esc(ctx.apiBase)}/tickets/shot?id=${x.id}" target="_blank" rel="noopener" title="${esc(t('tk.shotOpen'))}"><img loading="lazy" src="${esc(ctx.apiBase)}/tickets/shot?id=${x.id}" alt="${esc(t('tk.shotAlt'))}" /></a>` : ''}
           <p class="tk-item__meta">${esc(meta)}</p>
           ${history}

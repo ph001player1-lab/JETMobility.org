@@ -29,12 +29,10 @@ export function roleNameOf(staff) {
 export function permissionsOf(staff) {
   const role = roleOf(staff);
   // «Игра» (режим наблюдателя) и контакты сайта («Настройки» → «Сайт: контакты») — владелец и админ
-  if (role === ADMIN_ROLE) return [...adminPermissions(), 'game.view', 'site.contacts', 'bots.admin', 'bots.operate'];
+  if (role === ADMIN_ROLE) return [...adminPermissions(), 'game.view', 'site.contacts'];
   const found = getRole(role);
   const list = found ? permissionsFromLevels(found.perms) : [];
-  if (role === 'owner') return [...list, 'game.view', 'site.contacts', 'bots.admin', 'bots.operate'];
-  const managesRequests = list.includes('requests.edit') || (role === 'manager' && list.includes('requests.view'));
-  return managesRequests && list.includes('clients.view') ? [...list, 'bots.operate'] : list;
+  return role === 'owner' ? [...list, 'game.view', 'site.contacts'] : list;
 }
 
 /** Есть ли у сотрудника право perm */
