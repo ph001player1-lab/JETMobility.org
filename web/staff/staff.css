@@ -1493,6 +1493,17 @@ html:lang(my) .tabs button { font-size: 11px; line-height: 1.5; }
 
 /* Инвестор машины — в карточке под статусом, в таблице и в окне правки */
 .vh-inv { margin: 4px 0 0; font-size: 12px; font-weight: 600; color: var(--tickets); }
+/* Внешняя парковка (у знакомого): строка в карточке и окно со списком мест */
+.vh-park { margin: 4px 0 0; font-size: 12px; font-weight: 600; color: var(--muted); }
+.vh-park a { color: inherit; }
+.pk-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; }
+.pk-item { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: grid; gap: 4px; }
+.pk-item--off { opacity: .65; }
+.pk-item__head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.pk-item__btns { display: inline-flex; gap: 12px; }
+.pk-car { display: inline-flex; gap: 4px; align-items: center; margin: 2px 8px 2px 0; }
+.pk-check { flex-direction: row; align-items: center; gap: 8px; }
+.pk-arch summary { cursor: pointer; margin: 8px 0; }
 .vh-inv-td { font-size: 12px; color: var(--tickets); min-width: 100px; max-width: 170px; }
 
 .vh-inv--none { color: var(--muted); font-weight: 500; }

@@ -1730,6 +1730,7 @@
         </div>
         ${vehicles.wsLine(car)}
         ${vehicles.renterLine(car)}
+        ${vehicles.parkingLine(car)}
         ${vehicles.investorLine(car)}
         ${vehicles.problemBadges(car)}
         <div class="car__meta">
@@ -1827,7 +1828,7 @@
       <div class="cal__group" style="width:${width + 128}px">${esc(g.type ? TYPES[g.type] : t('cal.notMatched'))} · ${g.cars.length}</div>
       ${g.cars.map((car) => `
         <div class="cal__row">
-          <button type="button" class="cal__label" data-cal-car="${esc(car.plate)}" title="${esc(t('cal.openCar'))}"><b>${esc(carName(car))}</b><span class="muted">${esc(car.plate)}</span></button>
+          <button type="button" class="cal__label" data-cal-car="${esc(car.plate)}" title="${esc(t('cal.openCar'))}"><b>${esc(carName(car))}</b><span class="muted">${esc(car.plate)}${car.parking ? ` · 🅿 ${esc(car.parking.name)}` : ''}</span></button>
           <div class="cal__track" style="width:${width}px">
             ${daysBg}
             ${car.segments.filter((s) => Date.parse(s.to) > start && Date.parse(s.from) < end)

@@ -114,6 +114,8 @@ const isWater = (t) => t === T.SEA || t === T.SHALLOW;
   tFill(19, 17, 30, 23, T.LOT);
   tFill(18, 25, 30, 30, T.LOT);
   tFill(17, 24, 31, 24, T.ROAD); tFill(17, 25, 17, 30, T.ROAD);
+  // внешние парковки (у знакомых): площадка в городе у дороги к пляжу — за территорией компании
+  tFill(42, 21, 49, 23, T.LOT);
   for (const y of [18, 22, 27, 30]) tSet(31, y, T.ROAD);
 })();
 
@@ -836,6 +838,11 @@ for (const [y, lane] of [[17.6, 'AB'], [20.2, 'AB'], [21.7, 'C']]) for (let i = 
 const GWAIT = [{ x: 15.7, y: 21.0, dir: 'y' }, { x: 15.7, y: 23.5, dir: 'y' }, { x: 12.1, y: 23.9, dir: 'x' }]
   .concat([26.9, 29.2].flatMap((y) => [0, 1, 2, 3, 4].map((i) => ({ x: 11.7 + i * 1.15, y, dir: 'y', row: 'L' }))))
   .map((g) => ({ ...g, v: null }));
+// Внешние парковки (у знакомых): площадка в городе у дороги E2–E3, два ряда. Техника одного места — рядом
+const EXT = [];
+for (let i = 0; i < 8; i++) EXT.push({ x: 42.5 + i * 0.95, y: 23.35, v: null });
+for (let i = 0; i < 7; i++) EXT.push({ x: 42.97 + i * 0.95, y: 22.15, v: null });
+const EXT_ROAD_Y = 24.5;
 const STAFFPARK = [[9.95, 16.5], [9.95, 17.3], [9.95, 18.1], [9.95, 18.9], [10.75, 16.5], [10.75, 17.3], [10.75, 18.1], [10.75, 18.9], [9.95, 19.6], [10.75, 19.6]]
   .map((p) => ({ x: p[0], y: p[1], v: null }));
 const VEH = [];
@@ -860,7 +867,7 @@ function newVehicle(c) {
   return v;
 }
 function removeVehicle(v) {
-  leaveSlot(v); leaveGarage(v);
+  leaveSlot(v); leaveGarage(v); leaveExt(v);
   if (v.atHouse) v.atHouse.v = null;
   if (v.homeH && v.homeH.owner === v) v.homeH.owner = null;
   const i = VEH.indexOf(v); if (i >= 0) VEH.splice(i, 1);
@@ -870,6 +877,55 @@ const slotsFor = (v) => SLOTS[v.type] || SLOTS.scooter;
 const freeSlot = (v) => slotsFor(v).find((s) => !s.v) || null;
 function parkAt(v, s) { v.slot = s; s.v = v; v.x = s.x; v.y = s.y; v.dir = s.dir || 'y'; v.sgn = 1; v.ox = 0; v.oy = 0; v.path = []; v.hidden = false; v.cruise = false; }
 function leaveSlot(v) { if (v.slot) { v.slot.v = null; v.slot = null; } }
+/* --- внешняя парковка: где стоит, когда свободна (из «Парка»); знакомый днём иногда катается --- */
+const extOf = (v) => (v.data && v.data.parking) || null;
+function freeExt(v) {
+  const free = EXT.filter((s) => !s.v);
+  if (!free.length) return null;
+  const pid = extOf(v) ? extOf(v).id : null;
+  const mine = EXT.filter((s) => s.v && s.v !== v && extOf(s.v) && extOf(s.v).id === pid);
+  if (!mine.length) {
+    // новое место — подальше от чужих
+    const taken = EXT.filter((s) => s.v);
+    if (!taken.length) return free[0];
+    return free.slice().sort((a, b) => Math.min(...taken.map((t) => Math.abs(t.x - b.x))) - Math.min(...taken.map((t) => Math.abs(t.x - a.x))))[0];
+  }
+  const cx = mine.reduce((a, s) => a + s.x, 0) / mine.length;
+  return free.slice().sort((a, b) => Math.abs(a.x - cx) - Math.abs(b.x - cx))[0];
+}
+function leaveExt(v) { if (v.ext) { v.ext.v = null; v.ext = null; } if (v.mode === 'ext' || v.mode === 'toExt' || v.mode === 'friend') v.mode = null; }
+function parkExt(v, s) {
+  leaveSlot(v); leaveGarage(v);
+  if (v.atHouse) { v.atHouse.v = null; v.atHouse = null; }
+  if (v.ext && v.ext !== s) v.ext.v = null;
+  v.ext = s; s.v = v; v.mode = 'ext'; v.x = s.x; v.y = s.y; v.dir = 'y'; v.sgn = 1; v.ox = 0; v.oy = 0;
+  v.path = []; v.cb = null; v.cruise = false; v.hidden = false; v.rider = null;
+}
+function routeToExt(v, s) {
+  const pa = bfs(RE, v.node || 'E', 'E2'), pc = bfs(RE, v.node || 'E', 'E3');
+  const nodes = (pa.length <= pc.length ? pa : pc).slice(1).map((n) => RN[n].slice());
+  return [...nodes, [s.x, EXT_ROAD_Y], [s.x, s.y]];
+}
+function routeFromExt(v) {
+  const s = v.ext;
+  const [k, o] = Math.random() < 0.5 ? ['E2', 'E3'] : ['E3', 'E2'];
+  v.node = k; v.prev = o;
+  return [[s ? s.x : v.x, EXT_ROAD_Y], RN[k].slice()];
+}
+// Знакомый поехал по делам на нашей технике (она свободна и стоит у него)
+function friendDrive(v) {
+  const pts = routeFromExt(v);
+  leaveExt(v);
+  v.mode = 'friend'; v.friendUntil = S.gt + rnd(40, 120); v.cruise = false;
+  v.path = pts; v.cb = () => { v.cruise = true; cruiseNext(v); };
+}
+// Вернуться на свою внешнюю парковку (место занимаем сразу)
+function backToExt(v) {
+  const s = freeExt(v);
+  if (!s) { placeVehicle(v); return; }
+  s.v = v; v.ext = s; v.mode = 'toExt'; v.cruise = false;
+  v.path = routeToExt(v, s); v.cb = () => parkExt(v, s);
+}
 function leaveGarage(v) {
   if (v.gspot) { v.gspot.v = null; v.gspot = null; }
   if (LIFT.v === v) { LIFT.v = null; LIFT.target = 0; }
@@ -924,6 +980,10 @@ function leaveHouse(v, fn) {
 function cruiseNext(v) {
   const n = v.node;
   if (!v.cruise) return;
+  if (v.mode === 'friend' && (S.gt > v.friendUntil || isNight(v) || v.status !== 'free' || !extOf(v))) {
+    if (v.status === 'free' || v.status === 'reserve') { if (extOf(v)) backToExt(v); else { v.mode = null; v.cruise = false; placeVehicle(v); } return; }
+    v.mode = null;
+  }
   if (v.status === 'rent' && isNight(v) && goHouse(v, homeHouse(v), 'night')) return;
   if (n === 'BX' && !v.beachDone) { v.beachDone = true; v.park = S.gt + rnd(5, 14); return; }
   v.beachDone = false;
@@ -937,7 +997,7 @@ function cruiseNext(v) {
 }
 // Машина в аренде «катается» по острову (маршрут условный) или стоит у дома
 function startCruise(v, randomPlace) {
-  leaveSlot(v); leaveGarage(v);
+  leaveSlot(v); leaveGarage(v); leaveExt(v);
   v.hidden = false; v.park = 0; v.z = 0;
   if (randomPlace) {
     if (isNight(v)) { parkAtHouse(v, homeHouse(v), 'night'); return; }
@@ -950,6 +1010,9 @@ function startCruise(v, randomPlace) {
 // перехватить технику у «катания по острову»: fn вызовется, когда она доедет до узла дороги
 function takeControl(v, fn) {
   v.cruise = false;
+  // стоит на внешней парковке — сначала выезжает на дорогу
+  if (v.mode === 'ext' && v.ext) { const pts = routeFromExt(v); leaveExt(v); v.path = pts; v.cb = fn; return; }
+  if (v.mode === 'friend' || v.mode === 'toExt') leaveExt(v);
   if (v.mode === 'toHouse' && v.atHouse) { const h = v.atHouse, why = v.houseWhy; v.cb = () => { parkAtHouse(v, h, why); leaveHouse(v, fn); }; return; }
   if (v.mode === 'house' && v.atHouse) { leaveHouse(v, fn); return; }
   if (v.park) { v.park = 0; fn(); return; }
@@ -993,6 +1056,13 @@ function placeVehicle(v) {
   v.claim = false; v.rider = null; v.path = []; v.cb = null; v.cruise = false; v.hidden = false; v.park = 0; v.z = 0; v.sparks = false;
   if (v.status === 'rent') { if (v.atHouse) { v.atHouse.v = null; v.atHouse = null; } startCruise(v, true); return; }
   if (v.atHouse) { v.atHouse.v = null; v.atHouse = null; }
+  // свободна или в брони, место — внешняя парковка: стоит там (у знакомого)
+  if (v.status !== 'service' && extOf(v)) {
+    if (v.ext) { parkExt(v, v.ext); return; }
+    const se = freeExt(v);
+    if (se) { parkExt(v, se); return; }
+  }
+  leaveExt(v);
   v.mode = null;
   if (v.status === 'service') {
     leaveSlot(v);
@@ -1006,6 +1076,26 @@ function placeVehicle(v) {
   const s2 = freeSlot(v);
   if (s2) parkAt(v, s2); else parkAtHouse(v, HOUSES.find((h) => !h.v) || HOUSES[0], 'overflow');
 }
+// Площадка внешних парковок: синяя вывеска и подписи мест над техникой каждого места
+sign(45.9, 21.15, 67.0, 'P  PARKING', '#1f4e8c', '#ffffff', 34);
+addObj({ x: 45.9, y: 21.05, depth: 66.95, draw() {
+  const groups = new Map();
+  for (const s of EXT) {
+    const p = s.v && extOf(s.v);
+    if (!p) continue;
+    const g = groups.get(p.id) || { name: p.name, x: s.x };
+    g.x = Math.min(g.x, s.x);
+    groups.set(p.id, g);
+  }
+  b.font = '7px monospace';
+  for (const g of groups.values()) {
+    const [sx, sy] = iso(g.x - 0.3, 21.4);
+    const text = String(g.name).slice(0, 16);
+    const w = Math.ceil(b.measureText(text).width) + 6;
+    px(sx - 3, sy - 21, w, 10, 'rgba(255,255,255,.88)');
+    b.fillStyle = '#1f4e8c'; b.fillText(text, Math.round(sx), Math.round(sy - 13));
+  }
+} });
 
 /* ---------- люди ---------- */
 const PEOPLE = [];
@@ -1362,6 +1452,57 @@ function* returnScene(v, who) {
   yield walk(c, [ENTRY]);
   removePerson(c);
 }
+/* --- внешняя парковка: знакомый отдаёт технику клиенту; клиент возвращает её знакомому --- */
+function* issueExtScene(v) {
+  v.claim = true;
+  const p = extOf(v);
+  if (v.ext) {
+    const at = iso(v.x, v.y);
+    floatText([at[0], at[1] - 18], `🔑 ${p ? p.name : ''}`, '#ffd34d');
+    sound('blip');
+    yield wait(1.2);
+    const pts = routeFromExt(v);
+    leaveExt(v);
+    yield drive(v, pts);
+  } else if (v.mode === 'friend' || v.mode === 'toExt') { leaveExt(v); }
+  v.claim = false;
+  if (v.status === 'rent') startCruise(v, false); else placeVehicle(v);
+}
+function* returnExtScene(v) {
+  v.claim = true;
+  const ready = flag();
+  takeControl(v, () => { ready.done = true; });
+  yield ready.wait;
+  const s = freeExt(v);
+  if (!s || !extOf(v)) { v.claim = false; placeVehicle(v); return; }
+  s.v = v; v.ext = s; v.mode = 'toExt'; v.cruise = false;
+  if (v.rider) v.rider = null;
+  yield drive(v, routeToExt(v, s));
+  parkExt(v, s);
+  const at = iso(v.x, v.y);
+  floatText([at[0], at[1] - 18], `🅿 ${extOf(v) ? extOf(v).name : ''}`, '#7fd3ff');
+  v.claim = false;
+  if (v.status !== 'free' && v.status !== 'reserve') placeVehicle(v);
+}
+// Место стоянки сменили в «Парке»: перегнать со стоянки компании на внешнюю парковку или обратно
+function* moveHomeScene(v) {
+  v.claim = true;
+  if (v.slot) { const pts = routeFromSlot(v); leaveSlot(v); yield drive(v, pts); }
+  else { const ready = flag(); takeControl(v, () => { ready.done = true; }); yield ready.wait; }
+  v.cruise = false;
+  if (v.status === 'free' || v.status === 'reserve') {
+    if (extOf(v)) {
+      const s = freeExt(v);
+      if (s) { s.v = v; v.ext = s; v.mode = 'toExt'; yield drive(v, routeToExt(v, s)); parkExt(v, s); }
+      else placeVehicle(v);
+    } else {
+      const s = freeSlot(v);
+      if (s) { s.v = v; v.slot = s; yield drive(v, routeToSlot(v, s)); v.dir = s.dir || 'y'; v.ox = 0; v.oy = 0; }
+      else placeVehicle(v);
+    }
+  } else placeVehicle(v);
+  v.claim = false;
+}
 /* --- сервис: техника едет в гараж; на подъёмнике — искры, пока статус «в ремонте» --- */
 function* serviceIn(v) {
   v.claim = true;
@@ -1383,6 +1524,11 @@ function* serviceOut(v) {
   yield drive(v, pts);
   v.claim = false;
   if (v.status === 'rent') { startCruise(v, false); return; }
+  // из ремонта — к знакомому, если стоит на внешней парковке
+  if (extOf(v)) {
+    const se = freeExt(v);
+    if (se) { se.v = v; v.ext = se; v.mode = 'toExt'; v.claim = true; yield drive(v, routeToExt(v, se)); parkExt(v, se); v.claim = false; return; }
+  }
   const s = freeSlot(v);
   if (!s) { placeVehicle(v); return; }
   s.v = v; v.slot = s;
@@ -1548,9 +1694,14 @@ function fromService(v) { v.queuedMove = true; play('svcOut', [], () => { v.queu
  * сервиса или на подъёмнике — не на парковке компании; вышла из ремонта — уезжает из сервиса.
  * Нужно, если статус сменился, пока машина была занята в другой сцене (её как раз возвращали).
  */
+function moveHome(v) { v.queuedMove = true; play('moveHome', [], () => { v.queuedMove = false; return moveHomeScene(v); }); }
 function reconcileVehicles() {
   for (const v of VEH_BY_ID.values()) {
     if (v.claim || v.queuedMove) continue;
+    // место стоянки сменили: свободная техника переезжает на внешнюю парковку или обратно к компании
+    const parked = v.status === 'free' || v.status === 'reserve';
+    if (parked && extOf(v) && v.slot && EXT.some((s) => !s.v)) { moveHome(v); continue; }
+    if (parked && !extOf(v) && (v.ext || v.mode === 'friend') && v.mode !== 'toExt') { moveHome(v); continue; }
     const inService = Boolean(v.gspot) || LIFT.v === v;
     if (v.status === 'service' && !inService && (v.slot || GWAIT.some((g) => !g.v))) toService(v);
     else if (v.status !== 'service' && inService) fromService(v);
@@ -1559,7 +1710,10 @@ function reconcileVehicles() {
 function transition(v, from, to, who) {
   if (to === 'service') { toService(v); return; }
   if (from === 'service') { fromService(v); return; }
+  // на внешней парковке: знакомый отдаёт технику клиенту, клиент возвращает её знакомому
+  if (to === 'rent' && (v.ext || v.mode === 'friend' || v.mode === 'toExt')) { play('issueExt', [], () => issueExtScene(v)); return; }
   if (to === 'rent' && v.slot) { play('issue', [], () => issueScene(v, who)); return; }
+  if (from === 'rent' && (to === 'free' || to === 'reserve') && extOf(v)) { play('returnExt', [], () => returnExtScene(v)); return; }
   if (from === 'rent' && (to === 'free' || to === 'reserve')) { play('return', [], () => returnScene(v, who)); return; }
   placeVehicle(v);
 }
@@ -1707,6 +1861,14 @@ function updateVehicle(v, dt) {
     if ((v.houseWhy === 'visit' && S.gt > v.until) || (v.houseWhy === 'night' && !isNight(v)) || v.houseWhy === 'overflow') leaveHouse(v);
   }
   if (v.park && S.gt > v.park) { v.park = 0; cruiseNext(v); }
+  // свободна и стоит у знакомого, а он ею пользуется — днём иногда уезжает по делам и возвращается
+  if (v.mode === 'ext' && v.ext && !v.claim && !v.queuedMove && v.status === 'free' && dt > 0) {
+    const p = extOf(v);
+    if (p && p.inUse && !isNight(v)) {
+      if (!v.extNext) v.extNext = S.gt + rnd(20, 120);
+      else if (S.gt > v.extNext) { v.extNext = 0; friendDrive(v); }
+    }
+  }
   if (v.path.length && !v.hidden) {
     moveAlong(v, dt, v.speed);
     if (Math.abs(v.dirx || 0) > Math.abs(v.diry || 0)) { v.dir = 'x'; v.sgn = Math.sign(v.dirx) || 1; }
@@ -2194,13 +2356,14 @@ function cardHtml(sel) {
   const e = sel.e;
   if (sel.kind === 'veh') {
     const st = STATUS_RU[e.status] || e.status;
-    const where = e.slot ? 'стоянка компании' : e.gspot ? (e.gspot.row === 'L' ? 'стоянка сервиса' : 'в гараже') : LIFT.v === e ? 'на подъёмнике в сервисе' : e.park ? 'у пляжа'
+    const ext = extOf(e);
+    const where = e.ext && e.mode === 'ext' ? `внешняя парковка: ${ext ? ext.name : ''}` : e.mode === 'friend' ? `знакомый катается (${ext ? ext.name : ''})` : e.mode === 'toExt' ? 'едет на внешнюю парковку' : e.slot ? 'стоянка компании' : e.gspot ? (e.gspot.row === 'L' ? 'стоянка сервиса' : 'в гараже') : LIFT.v === e ? 'на подъёмнике в сервисе' : e.park ? 'у пляжа'
       : e.mode === 'house' ? ({ night: 'стоит у дома на ночь', visit: 'заехал к дому', overflow: 'у дома — стоянка заполнена' }[e.houseWhy] || 'у дома') : e.mode === 'toHouse' ? (e.houseWhy === 'night' ? 'едет домой на ночь' : 'едет к дому') : 'едет по острову';
     const d = e.data || {};
     return `${x}<div class="gm-sub">${TYPE_RU[e.type] || 'Техника'} · ${esc(e.plate)}</div><h2>${TYPE_ICON[e.type] || '🚗'} ${esc(e.model)}</h2>
       <span class="gm-pill gm-${e.status}">${esc(st)}</span>${e.err ? `<span class="gm-pill gm-${e.err.level === 'error' ? 'bad' : 'warn'}">⚠ ${esc(e.err.text)}</span>` : ''}
       <dl>${d.client ? `<dt>${d.holderKind === 'reserve' ? 'Бронь' : 'Клиент'}</dt><dd>${esc(d.client)}</dd>` : ''}${d.until ? `<dt>До</dt><dd>${esc(String(d.until).slice(0, 10))}</dd>` : ''}
-      <dt>Где</dt><dd>${where}</dd></dl>
+      <dt>Где</dt><dd>${esc(where)}</dd>${ext && (ext.person || ext.phone) ? `<dt>У кого</dt><dd>${esc([ext.person, ext.phone].filter(Boolean).join(' · '))}</dd>` : ''}</dl>
       <div class="gm-note2">${e.status === 'rent' ? 'Маршрут по острову условный — GPS-трекеров нет. ' : ''}Статус — из «Парка».</div>`;
   }
   if (sel.kind === 'safe') {
@@ -2562,7 +2725,8 @@ function mount(view) {
 const debugState = () => ({
   houses: HOUSES.length,
   vehicles: VEH.map((v) => ({ id: v.id, status: v.status, staff: Boolean(v.staffOf), mode: v.mode || null, why: v.houseWhy || null, hidden: Boolean(v.hidden),
-    slot: Boolean(v.slot), garage: Boolean(v.gspot) || LIFT.v === v, x: v.x, y: v.y, tile: tAt(Math.floor(v.x), Math.floor(v.y)) }))
+    slot: Boolean(v.slot), garage: Boolean(v.gspot) || LIFT.v === v, ext: Boolean(v.ext), parking: extOf(v) ? extOf(v).id : null,
+    x: v.x, y: v.y, tile: tAt(Math.floor(v.x), Math.floor(v.y)) }))
 });
 window.STAFF_GAME = { mount, debugState };
 })();

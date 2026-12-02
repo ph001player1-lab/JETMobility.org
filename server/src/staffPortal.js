@@ -55,6 +55,7 @@ import { accessOverview, saveRole, deleteRole, saveStaff, deleteStaff, importSta
 import { financeReport, saveLoans, moneyOf, currentRates } from './finance.js';
 import { soldList, markSold, unmarkSold, markSoldList, isSold, SoldError } from './sold.js';
 import { listVehicles, saveVehicle, deleteVehicle, fleetLog, getVehicle, setRepair, FleetError } from './fleetStore.js';
+import { listParkings, parkingMap, saveParking, archiveParking, ParkingError } from './parkings.js';
 import { addStatusEvent, eventReport, setEventWa, recentEvents, invalidateStatuses, sameModel, addCheck, StatusError, editEvent, getEvent, setStatusFix, markEventCorrection } from './vehicleStatus.js';
 import { activeMoves } from './cashMoves.js';
 import { marketingReport, marketingDetails, saveSource, deleteSource, placeSource, saveSettings, allSources, MarketingError } from './marketing.js';
@@ -312,6 +313,13 @@ function vehicleIssues(car, { vehicle, entry, tariff, wsOn, today }) {
   // Аренда или бронь (сейчас или впереди) без клиента — внести в карточке
   const noClient = (car.plan || []).filter((p) => (p.kind === 'rent' || p.kind === 'reserve') && !p.client && !p.docId);
   if (noClient.length) add('no_client', 'warning', { n: noClient.length });
+  // Стоит на внешней парковке (знакомый ею пользуется), а скоро аренда или бронь — предупредить, чтобы вернул
+  const ext = car.parking;
+  if (ext && ext.inUse && car.status !== 'rent') {
+    const soon = Date.now() + (ext.leadHours + 24) * 3600000;
+    const next = (car.plan || []).find((p) => (p.kind === 'reserve' || p.kind === 'rent') && p.src !== 'ws' && Date.parse(`${p.from}T10:00:00+07:00`) <= soon);
+    if (next) add('external_pickup', 'warning', { place: ext.name, date: next.from });
+  }
   if (car.needsRepair) add('needs_repair', 'warning');
   if (priceActive() && !tariff?.tiers?.some(Boolean)) add('no_price', 'error');
   if (vehicle) {
@@ -344,9 +352,15 @@ async function fleet(req, res) {
   const fleetView = can(staff, 'fleet.view');
   const vehicles = listVehicles().filter((v) => !isSold(v.plate));
   const vehicleById = new Map(vehicles.map((v) => [v.id, v]));
+  // Внешняя парковка: где стоит техника, когда свободна (у знакомого)
+  const parkings = parkingMap();
+  const parkingOf = (id) => {
+    const p = id ? parkings.get(id) : null;
+    return p ? { id: p.id, name: p.name, person: p.person, phone: p.phone, mapUrl: p.mapUrl, inUse: p.inUse, leadHours: p.leadHours } : null;
+  };
   let cars = (portal?.cars || []).map((car) => {
     const w = wsByPlate.get(plateKey(car.plate));
-    return { ...car, ws: w ? { id: w.id, status: w.status, model: w.wsModel, freeFrom: w.freeFrom } : null };
+    return { ...car, ws: w ? { id: w.id, status: w.status, model: w.wsModel, freeFrom: w.freeFrom } : null, parking: parkingOf(vehicleById.get(car.vehicleId)?.parkingId) };
   });
   const prices = await priceData(cars);
   let catalog = new Map();
@@ -385,6 +399,8 @@ async function fleet(req, res) {
     eventsToGroup: Boolean(wabotSettings().eventsGroup),
     // Карточки техники из портала (первоисточник) — тем, кому открыт «Парк»
     ...(fleetView ? { vehicles } : {}),
+    // Внешние парковки (у знакомых): список мест — для карточки, фильтра и календаря
+    parkings: [...parkings.values()],
     // Архив (продана, списана, другое) — тем, кто правит парк: поправить или вернуть в парк
     // Инвесторы — для поля «Инвестор» в карточке и просмотра их кабинетов
     ...(editFleet ? { sold: soldList(), fleetLog: fleetLog(20), investors: investorList() } : {}),
@@ -754,6 +770,41 @@ async function fleetVehicle(staff, req, res) {
   sendJson(res, 200, { vehicle });
 }
 
+/* -------------------------------------------------- Внешние парковки */
+
+const parkingCall = (fn) => {
+  try { return fn(); } catch (err) {
+    if (err instanceof ParkingError) throw new HttpError(err.code === 'not_found' ? 404 : 400, err.code);
+    throw err;
+  }
+};
+
+/** GET /api/staff/parkings — места (у знакомых) и сколько техники на каждом */
+async function parkingsRoute(staff, req, res) {
+  needAny(staff, ['fleet.view', 'calendar.view']);
+  const count = new Map();
+  for (const v of listVehicles()) if (v.parkingId && !isSold(v.plate)) count.set(v.parkingId, (count.get(v.parkingId) || 0) + 1);
+  sendJson(res, 200, { parkings: listParkings().map((p) => ({ ...p, vehicles: count.get(p.id) || 0 })), canEdit: can(staff, 'fleet.edit') });
+}
+
+/** POST /api/staff/parkings/save { id?, name, person, phone, mapUrl, note, inUse, leadHours } */
+async function parkingSave(staff, req, res) {
+  if (!can(staff, 'fleet.edit')) throw new HttpError(403, 'read_only');
+  const body = await readJson(req);
+  const parking = parkingCall(() => saveParking(body, staff.email));
+  invalidateFleet();
+  sendJson(res, 200, { parking });
+}
+
+/** POST /api/staff/parkings/archive { id, archived } — убрать место из списка (или вернуть) */
+async function parkingArchive(staff, req, res) {
+  if (!can(staff, 'fleet.edit')) throw new HttpError(403, 'read_only');
+  const { id, archived } = await readJson(req);
+  parkingCall(() => archiveParking(id, archived !== false, staff.email));
+  invalidateFleet();
+  sendJson(res, 200, { ok: true });
+}
+
 /** POST /api/staff/fleet/vehicle/delete { id } — убрать ошибочную карточку */
 async function fleetVehicleDelete(staff, req, res) {
   if (!can(staff, 'fleet.edit')) throw new HttpError(403, 'read_only');
@@ -996,6 +1047,9 @@ const ROUTES = {
   'GET /api/staff/fleet/payments': signedIn(fleetPayments),
   'POST /api/staff/fleet/check': signedIn(fleetCheckRoute),
   'POST /api/staff/fleet/vehicle/delete': signedIn(fleetVehicleDelete),
+  'GET /api/staff/parkings': signedIn(parkingsRoute),
+  'POST /api/staff/parkings/save': signedIn(parkingSave),
+  'POST /api/staff/parkings/archive': signedIn(parkingArchive),
   'POST /api/staff/finance/loans': signedIn(financeLoans),
   'GET /api/staff/marketing': signedIn(marketingRoute),
   'GET /api/staff/marketing/details': signedIn(async (staff, req, res, url) => {

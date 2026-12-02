@@ -23,6 +23,7 @@ import { activeStaff, getRole, ADMIN_ROLE } from './access.js';
 import { staffPhones } from './staffUsers.js';
 import { getPortalSnapshot } from './fleet.js';
 import { listVehicles } from './fleetStore.js';
+import { parkingMap } from './parkings.js';
 import { isSold } from './sold.js';
 import { financeReport, profitByDay } from './finance.js';
 import { allSources } from './marketing.js';
@@ -190,11 +191,19 @@ function staffView(idx, now, finance) {
 async function fleetView() {
   let snap = null;
   try { snap = await getPortalSnapshot(); } catch (err) { console.error('Game fleet failed:', err.message); }
-  const colors = new Map(listVehicles().map((v) => [v.id, v.color || '']));
+  const list = listVehicles();
+  const colors = new Map(list.map((v) => [v.id, v.color || '']));
+  // Внешняя парковка (у знакомого): где стоит, когда свободна
+  const places = parkingMap();
+  const parkingOf = new Map(list.filter((v) => v.parkingId && places.get(v.parkingId)).map((v) => {
+    const p = places.get(v.parkingId);
+    return [v.id, { id: p.id, name: p.name, person: p.person || '', phone: p.phone || '', inUse: p.inUse }];
+  }));
   return (snap?.cars || []).filter((c) => !isSold(c.plate)).map((c) => ({
     id: c.id, plate: c.plate || '', model: c.model || c.wsModel || '', type: normType(c.type), status: c.status || 'free',
     until: c.holder?.to || c.until || null, client: c.holder?.client || null, holderKind: c.holder?.kind || null,
-    overdue: Boolean(c.overdue), needsRepair: Boolean(c.needsRepair), color: colors.get(c.vehicleId) || ''
+    overdue: Boolean(c.overdue), needsRepair: Boolean(c.needsRepair), color: colors.get(c.vehicleId) || '',
+    parking: parkingOf.get(c.vehicleId) || null
   }));
 }
 
