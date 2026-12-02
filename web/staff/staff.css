@@ -1708,13 +1708,18 @@ li.fin-j--bad { border-radius: 8px; padding: 6px 8px; }
 @media (max-width: 640px) { .dc-span2 { grid-column: 1 / -1; } }
 
 /* «＋ Операция»: кнопка на всех вкладках и окно */
-.op-fab { position: fixed; right: 16px; bottom: calc(84px + var(--safe-bottom, 0px)); z-index: 30; display: inline-flex; align-items: center; gap: 6px;
-  min-height: 52px; padding: 0 18px; border: 0; border-radius: 26px; background: var(--brand); color: #fff; font: inherit; font-size: 18px; font-weight: 700;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, .25); cursor: pointer; }
-.op-fab__label { font-size: 15px; }
+.fab-dock { position: fixed; right: 16px; bottom: calc(84px + var(--safe-bottom, 0px)); z-index: 30; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+.fab-dock:empty { display: none; }
+.dock-btn { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 52px; padding: 0 18px; border: 0; border-radius: 26px;
+  font: inherit; font-size: 18px; font-weight: 700; color: #fff; box-shadow: 0 10px 30px rgba(0, 0, 0, .25); cursor: pointer; }
+.dock-btn__label { font-size: 15px; }
+.op-fab { background: var(--brand); }
+.as-fab { background: var(--navy); }
+.game-fab { background: #5b3fd1; }
 .op-fab__n { min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: #fff; color: var(--brand); font-size: 13px; line-height: 22px; text-align: center; }
-@media (min-width: 860px) { .op-fab { bottom: 24px; right: 24px; } }
-@media (max-width: 480px) { .op-fab__label { display: none; } .op-fab { width: 56px; justify-content: center; padding: 0; font-size: 26px; } .op-fab__n { position: absolute; top: -4px; right: -4px; } }
+@media (min-width: 860px) { .fab-dock { bottom: 24px; right: 24px; } }
+@media (max-width: 480px) { .dock-btn__label { display: none; } .dock-btn { width: 56px; justify-content: center; padding: 0; font-size: 24px; } .op-fab__n { position: absolute; top: -4px; right: -4px; } }
+@media (prefers-color-scheme: dark) { .as-fab { background: var(--surface-2); border: 1px solid var(--line); } }
 .op-sheet { width: min(720px, calc(100% - 16px)); }
 @media (max-width: 640px) { .op-sheet { width: 100%; max-width: 100%; height: 100%; max-height: 100%; margin: 0; border-radius: 0; } }
 .op { gap: 14px; }
@@ -2086,14 +2091,7 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 .rqc__due.is-late { color: var(--rent); font-weight: 700; }
 .rt-form textarea, .rq-lost textarea, .req-note-form textarea { font-family: inherit; font-size: 15px; }
 
-/* «Помощник» сотрудников: кнопка ✨ слева внизу и окно-чат (строка ввода — как в переписке с клиентом) */
-.as-fab { position: fixed; left: 16px; bottom: calc(84px + var(--safe-bottom, 0px)); z-index: 30; display: inline-flex; align-items: center; gap: 6px;
-  min-height: 52px; padding: 0 18px; border: 0; border-radius: 26px; background: var(--navy); color: #fff; font: inherit; font-size: 18px; font-weight: 700;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, .25); cursor: pointer; }
-.as-fab__label { font-size: 15px; }
-@media (min-width: 860px) { .as-fab { bottom: 24px; left: 24px; } }
-@media (max-width: 480px) { .as-fab__label { display: none; } .as-fab { width: 56px; justify-content: center; padding: 0; font-size: 24px; } }
-@media (prefers-color-scheme: dark) { .as-fab { background: var(--surface-2); border: 1px solid var(--line); } }
+/* «Помощник» сотрудников: окно-чат (кнопка ✨ — в стопке справа внизу, или строка ввода внизу экрана) */
 .as-head h2 { margin: 0; font-size: 20px; }
 .as-msg--user { align-self: flex-end; background: var(--reserve-bg); border-bottom-right-radius: 4px; }
 .as-msg--assistant { align-self: flex-start; background: var(--surface-2); border-bottom-left-radius: 4px; }
@@ -2107,3 +2105,23 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 .as-dots i:nth-child(3) { animation-delay: .4s; }
 @keyframes as-dot { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .as-dots i { animation: none; } }
+
+/* Помощник строкой: всегда внизу экрана по центру (личная настройка вида) */
+.as-dockbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: 24px; z-index: 29; width: min(640px, calc(100% - 48px)); }
+.as-dockbar__bar { background: var(--surface); border-color: var(--line); box-shadow: 0 6px 24px rgba(15, 27, 42, .18); }
+.as-dockbar__bar .bt-round--plus, .as-dockbar__bar .bt-round--mic { background: var(--surface-2); }
+.as-dockbar__chip { margin: 6px 12px 0; font-size: 13px; }
+.as-mode { margin-top: 4px; font-size: 13px; color: var(--muted); }
+body.as-barmode #view { padding-bottom: 90px; }
+/* Справа — стопка кнопок; на экранах уже 1000 px строка уступает им место */
+@media (max-width: 999px) {
+  .as-dockbar { left: 16px; right: 16px; transform: none; width: auto; }
+  body.has-dock .as-dockbar { right: 88px; }
+  body.as-barmode .dock-btn__label { display: none; }
+  body.as-barmode .dock-btn { width: 56px; justify-content: center; padding: 0; font-size: 24px; }
+  body.as-barmode .op-fab__n { position: absolute; top: -4px; right: -4px; }
+}
+/* Телефон: над нижним меню вкладок */
+@media (max-width: 859px) { .as-dockbar { bottom: calc(80px + var(--safe-bottom, 0px)); } }
+.set-look { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.set-look select { min-height: 40px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }

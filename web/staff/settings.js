@@ -10,7 +10,7 @@
 (function () {
   'use strict';
 
-  const VIEWS = [['links', trRu('🔌 Связь')], ['pay', trRu('💳 Сервисы и оплаты')], ['domains', trRu('🌐 Домены и сайты')], ['site', trRu('📞 Сайт: контакты')], ['keys', trRu('🔑 Ключи')], ['ai', trRu('🤖 Модель ИИ')], ['disc', trRu('💸 Скидки')], ['tasks', trRu('🗂 Внутренние заявки')]];
+  const VIEWS = [['links', trRu('🔌 Связь')], ['pay', trRu('💳 Сервисы и оплаты')], ['domains', trRu('🌐 Домены и сайты')], ['site', trRu('📞 Сайт: контакты')], ['keys', trRu('🔑 Ключи')], ['ai', trRu('🤖 Модель ИИ')], ['disc', trRu('💸 Скидки')], ['tasks', trRu('🗂 Внутренние заявки')], ['look', trRu('🎨 Вид портала')]];
   const KIND = { server: trRu('🖥 Сервер'), domain: trRu('🌐 Домен'), subscription: trRu('🔁 Подписка'), service: trRu('🧩 Сервис'), other: trRu('📦 Другое') };
   const PERIOD = { month: trRu('в месяц'), quarter: trRu('в квартал'), half: trRu('раз в полгода'), year: trRu('в год'), once: trRu('разово') };
   const AHEAD = { month: trRu('месяц'), quarter: trRu('квартал'), half: trRu('полгода'), year: trRu('год') };
@@ -65,8 +65,8 @@
           st.view = 'site';
           st.site = await api('/site-contacts');
         } else {
-          const [data, wabot, wa, site, tasks] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null)]);
-          Object.assign(st, { data, wabot, wa, site, tasks });
+          const [data, wabot, wa, site, tasks, look] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null), api('/prefs/staff').catch(() => null)]);
+          Object.assign(st, { data, wabot, wa, site, tasks, look });
         }
         st.failed = false;
       } catch {
@@ -133,6 +133,7 @@
       if (st.view === 'ai') body = renderAi();
       if (st.view === 'disc') body = renderDiscounts();
       if (st.view === 'tasks') body = renderTasks();
+      if (st.view === 'look') body = renderLook();
       return `<div class="set"><div class="chips set-views">${chips}</div>${body}</div>`;
     }
 
@@ -486,6 +487,23 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       </section>`;
     }
 
+    /* ------------------------------------------------- Вид портала */
+
+    /** Помощник у каждого сотрудника: кнопкой ✨ (над «＋ Операция») или строкой ввода внизу экрана */
+    function renderLook() {
+      const list = st.look?.staff;
+      if (!list) return `<section class="card set-sec"><p class="muted">${trRu('Загрузка…')}</p></section>`;
+      const rows = list.map((p) => `<label class="set-look"><span><b>${esc(p.name)}</b> <span class="muted jr-small">${esc(p.email)}</span></span>
+          <select name="${esc(p.email)}" data-was="${esc(p.assistant)}">
+            <option value="button"${p.assistant === 'button' ? ' selected' : ''}>${trRu('✨ Кнопка над «＋ Операция»')}</option>
+            <option value="bar"${p.assistant === 'bar' ? ' selected' : ''}>${trRu('⌨️ Строка ввода внизу экрана')}</option>
+          </select></label>`).join('');
+      return `<section class="card set-sec"><h3>🎨 ${trRu('Вид портала у сотрудников')}</h3>
+        <p class="mk-text">${trRu('Помощник: кнопкой ✨ или строкой ввода, которая всегда видна внизу экрана. Сотрудник может поменять и сам — в окне помощника.')}</p>
+        <form class="mk-form" data-set-look>${rows}
+          <button type="submit" class="btn btn--primary btn--small">${trRu('Сохранить')}</button>${status(st.msg)}</form></section>`;
+    }
+
     /* ------------------------------------------------- Внутренние заявки */
 
     /** Куда сообщать о внутренних заявках: лично в Telegram, в рабочие группы Telegram и WhatsApp */
@@ -703,6 +721,15 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       if (form.matches('[data-set-paid]')) {
         const body = { id: Number(form.dataset.setPaid), amount: f.get('amount'), currency: f.get('currency'), paidOn: f.get('paidOn'), note: f.get('note') };
         act(() => api('/settings/service/paid', { body }), trRu('Оплата записана, дата следующей оплаты перенесена.')).then((ok) => { if (ok) st.paying = null; return ok ? reloadAll() : ctx.rerender(); });
+        return true;
+      }
+      if (form.matches('[data-set-look]')) {
+        const changed = [...form.querySelectorAll('select')].filter((s) => s.value !== s.dataset.was);
+        act(async () => {
+          for (const s of changed) st.look = await api('/prefs/staff', { body: { email: s.name, assistant: s.value } });
+          // Себе поменял — сразу на экране
+          ctx.refreshMe?.();
+        }, trRu('Сохранено.')).then(() => ctx.rerender());
         return true;
       }
       if (form.matches('[data-set-tasks]')) {

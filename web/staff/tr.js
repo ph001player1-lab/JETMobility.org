@@ -28,6 +28,12 @@
   window.STAFF_LOCALE = { en: 'en-GB', ru: 'ru-RU', th: 'th-TH-u-ca-gregory' }[lang];
 
   const D = {
+    // «Настройки» → «Вид портала»
+    "🎨 Вид портала": ["🎨 Portal look", "🎨 รูปแบบพอร์ทัล"],
+    "Вид портала у сотрудников": ["Portal look for staff", "รูปแบบพอร์ทัลของพนักงาน"],
+    "✨ Кнопка над «＋ Операция»": ["✨ Button above «＋ Operation»", "✨ ปุ่มเหนือ «＋ Operation»"],
+    "⌨️ Строка ввода внизу экрана": ["⌨️ Input bar at the bottom of the screen", "⌨️ ช่องพิมพ์ด้านล่างหน้าจอ"],
+    "Помощник: кнопкой ✨ или строкой ввода, которая всегда видна внизу экрана. Сотрудник может поменять и сам — в окне помощника.": ["Assistant: a ✨ button or an input bar always visible at the bottom of the screen. Staff can change it themselves in the assistant window.", "ผู้ช่วย: ปุ่ม ✨ หรือช่องพิมพ์ที่แสดงด้านล่างหน้าจอเสมอ พนักงานเปลี่ยนเองได้ในหน้าต่างผู้ช่วย"],
     // «Настройки» → «Внутренние заявки»
     "🗂 Внутренние заявки": ["🗂 Internal requests", "🗂 คำขอภายใน"],
     "Внутренние заявки: куда сообщать": ["Internal requests: where to notify", "คำขอภายใน: แจ้งเตือนที่ไหน"],

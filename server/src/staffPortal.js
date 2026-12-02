@@ -72,7 +72,8 @@ import { botsOverview, botsChats, botsChat, botsChatSend, botsChatHold, botsSett
 import { chatForRequest } from './botChats.js';
 import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm } from './requestDeals.js';
 import { tasksRoute, tasksSave, tasksStage, tasksComment, tasksNotifyRoute } from './internalRequests.js';
-import { assistantRoute, assistantAsk, assistantClear } from './assistant.js';
+import { assistantRoute, assistantAsk, assistantClear, assistantLog } from './assistant.js';
+import { prefsOf, prefsSelf, prefsStaff } from './staffPrefs.js';
 import { opDrafts, opDraftCreate, opDraftGet, opDraftPhotoAdd, opDraftPhotoGet, opDraftPhotoDelete, opDraftUpdate, opDraftCancel, opDraftRecognize, opDraftManual,
   opDraftApply, opDraftAttach, opVehicle, opQuote, expensesList, expensePhoto, expenseDelete, moneyDelete, allowedOps } from './operations.js';
 import { opsList, opsOne, opsCancel, opsEdit, opsBookings } from './opsRegistry.js';
@@ -239,7 +240,9 @@ function publicUser(staff) {
     // Агент: к какому источнику привязан его «Кабинет»
     sourceId: staff.sourceId || null,
     // Инвестор: есть ли у него кабинет инвестора
-    investor: staff.investorPercent !== null && staff.investorPercent !== undefined
+    investor: staff.investorPercent !== null && staff.investorPercent !== undefined,
+    // Личный вид портала: помощник кнопкой или строкой ввода
+    prefs: prefsOf(staff.email)
   };
 }
 
@@ -1128,6 +1131,9 @@ const ROUTES = {
   'GET /api/staff/assistant': signedIn(assistantRoute),
   'POST /api/staff/assistant/ask': signedIn(assistantAsk),
   'POST /api/staff/assistant/clear': signedIn(assistantClear),
+  'POST /api/staff/prefs': signedIn(prefsSelf),
+  'GET /api/staff/prefs/staff': signedIn(prefsStaff),
+  'POST /api/staff/prefs/staff': signedIn(prefsStaff),
   'POST /api/staff/settings/tasks': signedIn(tasksNotifyRoute),
   // «Боты»: сводка, диалоги, чат с клиентом из портала, стиль общения
   'GET /api/staff/bots': signedIn(botsOverview),
@@ -1137,6 +1143,8 @@ const ROUTES = {
   'POST /api/staff/bots/chat/take': signedIn((staff, req, res) => botsChatHold(staff, req, res, true)),
   'POST /api/staff/bots/chat/release': signedIn((staff, req, res) => botsChatHold(staff, req, res, false)),
   'GET /api/staff/bots/settings': signedIn(botsSettings),
+  // Журнал разговоров сотрудников с «Помощником» (владелец и админ)
+  'GET /api/staff/bots/assistant': signedIn(assistantLog),
   'POST /api/staff/bots/settings': signedIn(botsSettings),
   'POST /api/staff/bots/reminders/run': signedIn(botsRemindersRun),
   'GET /api/staff/price': signedIn(priceRoute),

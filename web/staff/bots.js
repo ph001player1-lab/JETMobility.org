@@ -29,9 +29,10 @@
 
     async function load() {
       try {
-        const [data, chats] = await Promise.all([api('/bots'), api(`/bots/chats?filter=${st.filter}&q=${encodeURIComponent(st.q)}`)]);
+        // «✨ Помощник» — журнал разговоров сотрудников с помощником вместо диалогов с клиентами
+        const [data, chats] = await Promise.all([api('/bots'), st.filter === 'assistant' ? api('/bots/assistant') : api(`/bots/chats?filter=${st.filter}&q=${encodeURIComponent(st.q)}`)]);
         st.data = data;
-        st.chats = chats.chats || [];
+        if (st.filter === 'assistant') { st.people = chats.people || []; st.chats = []; } else st.chats = chats.chats || [];
         st.failed = false;
       } catch {
         st.failed = true;
@@ -105,8 +106,48 @@
         </div>`;
     }
 
+    /** Журнал «Помощника»: кто из сотрудников что спрашивал (видно владельцу и админу) */
+    function peopleView(filters) {
+      const list = st.people;
+      const rows = !list ? `<div class="empty">${esc(t('app.loading'))}</div>` : !list.length ? `<div class="empty">${esc(t('bt.asNone'))}</div>`
+        : `<ul class="bt-chats">${list.map((p) => `<li><button type="button" class="bt-chat-row" data-bt-staff="${esc(p.staff)}">
+            <span class="bt-chat-row__top"><b>✨ ${esc(p.name)}</b> <span class="muted">${esc(t('bt.asCount', { n: p.questions, today: p.today }))}</span>
+              <span class="bt-chat-row__time muted">${esc(when(p.lastAt))}</span></span>
+            <span class="bt-chat-row__text muted">🧑‍💼 ${esc(p.lastQuestion)}</span>
+          </button></li>`).join('')}</ul>`;
+      return `<div class="toolbar bt-toolbar"><div class="chips">${filters}</div></div><p class="muted jr-small">${esc(t('bt.asTip'))}</p>${rows}`;
+    }
+
+    async function openStaffLog(email) {
+      let dlg = document.getElementById('bt-staff-dialog');
+      if (!dlg) {
+        dlg = document.createElement('dialog');
+        dlg.id = 'bt-staff-dialog';
+        dlg.className = 'sheet bt-sheet';
+        document.body.append(dlg);
+        dlg.addEventListener('click', (e) => { if (e.target.closest('[data-bt-staff-close]')) dlg.close(); });
+      }
+      const head = (name) => `<div class="sheet__head bt-head"><div><div class="muted">✨ ${esc(t('bt.asLog'))}</div><h2>${esc(name)}</h2></div>
+        <div class="bt-head__btns"><button type="button" class="icon-btn icon-btn--plain" data-bt-staff-close aria-label="${esc(t('bt.close'))}">×</button></div></div>`;
+      dlg.innerHTML = `<div class="sheet__body bt-sheet__body">${head(email)}<div class="bt-msgs"><p class="muted bt-empty">${esc(t('app.loading'))}</p></div></div>`;
+      if (!dlg.open) dlg.showModal();
+      try {
+        const r = await api(`/bots/assistant?staff=${encodeURIComponent(email)}`);
+        const done = (d) => (d.type === 'task' ? t('as.task', { id: d.id }) : d.type === 'ticket' ? t('as.ticket', { id: d.id }) : t('as.comment', { id: d.id }));
+        const bubbles = r.messages.map((m) => `<div class="bt-msg ${m.role === 'user' ? 'bt-msg--client' : 'bt-msg--bot'}">
+            <div class="bt-msg__meta">${esc(m.role === 'user' ? `🧑‍💼 ${r.name}` : `✨ ${t('as.title')}`)} · ${esc(when(m.at))}</div>
+            <div class="bt-msg__text">${m.image ? '📷 ' : ''}${esc(m.text).replace(/\n/g, '<br>')}${m.done?.length ? `<br><span class="muted">→ ${esc(m.done.map(done).join(', '))}</span>` : ''}</div></div>`).join('');
+        dlg.innerHTML = `<div class="sheet__body bt-sheet__body">${head(r.name)}<div class="bt-msgs">${bubbles || `<p class="muted bt-empty">${esc(t('bt.noMessages'))}</p>`}</div></div>`;
+        const box = dlg.querySelector('.bt-msgs');
+        box.scrollTop = box.scrollHeight;
+      } catch {
+        dlg.querySelector('.bt-msgs').innerHTML = `<p class="md-status is-error">${esc(t('bt.failed'))}</p>`;
+      }
+    }
+
     function chatsView() {
-      const filters = ['all', 'waiting', 'held', 'wa', 'tg'].map((f) => `<button type="button" class="chip" data-bt-filter="${f}" aria-pressed="${st.filter === f}">${esc(t(`bt.f.${f}`))}</button>`).join('');
+      const filters = ['all', 'waiting', 'held', 'wa', 'tg', 'assistant'].map((f) => `<button type="button" class="chip" data-bt-filter="${f}" aria-pressed="${st.filter === f}">${esc(t(`bt.f.${f}`))}</button>`).join('');
+      if (st.filter === 'assistant') return peopleView(filters);
       const list = st.chats;
       const rows = !list ? `<div class="empty">${esc(t('app.loading'))}</div>` : !list.length ? `<div class="empty">${esc(t('bt.noChats'))}</div>`
         : `<ul class="bt-chats">${list.map((c) => `<li><button type="button" class="bt-chat-row${c.waiting ? ' bt-chat-row--wait' : ''}" data-bt-chat="${esc(c.key)}">
@@ -459,7 +500,9 @@
         return true;
       }
       const filter = el.closest('[data-bt-filter]');
-      if (filter) { st.filter = filter.dataset.btFilter; st.chats = null; ctx.rerender(); load(); return true; }
+      if (filter) { st.filter = filter.dataset.btFilter; st.chats = null; st.people = null; ctx.rerender(); load(); return true; }
+      const staffRow = el.closest('[data-bt-staff]');
+      if (staffRow) { openStaffLog(staffRow.dataset.btStaff); return true; }
       const chat = el.closest('[data-bt-chat]');
       if (chat) { openChat({ key: chat.dataset.btChat }); return true; }
       const req = el.closest('[data-bt-request]');

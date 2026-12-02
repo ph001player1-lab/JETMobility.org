@@ -1,0 +1,67 @@
+/**
+ * ============================================================================
+ * Личные настройки вида портала (у каждого сотрудника свои)
+ * ============================================================================
+ *   assistant: 'button' — кнопка ✨ справа внизу (над «＋ Операция»);
+ *              'bar'    — строка ввода помощника всегда внизу экрана по центру
+ *                         (＋ скриншот · «Зажмите и говорите» · 🎙 · ↑).
+ * Меняет сам сотрудник (в окне помощника) или админ — любому («Настройки» →
+ * «Вид портала»).
+ * ============================================================================
+ */
+
+import * as db from './db.js';
+import { HttpError, sendJson, readJson } from './http.js';
+import { can } from './roles.js';
+import { assignees } from './internalRequests.js';
+
+const ASSISTANT = ['button', 'bar'];
+
+db.raw.exec(`
+  CREATE TABLE IF NOT EXISTS staff_prefs (
+    email      TEXT PRIMARY KEY,
+    prefs      TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL,
+    updated_by TEXT
+  );
+`);
+const q = {
+  get: db.raw.prepare('SELECT prefs FROM staff_prefs WHERE email = ?'),
+  set: db.raw.prepare(`INSERT INTO staff_prefs (email, prefs, updated_at, updated_by) VALUES (?, ?, ?, ?)
+    ON CONFLICT(email) DO UPDATE SET prefs = excluded.prefs, updated_at = excluded.updated_at, updated_by = excluded.updated_by`)
+};
+
+export function prefsOf(email) {
+  let saved = {};
+  try { saved = JSON.parse(q.get.get(String(email || '').toLowerCase())?.prefs || '{}') || {}; } catch { /* по умолчанию */ }
+  return { assistant: ASSISTANT.includes(saved.assistant) ? saved.assistant : 'button' };
+}
+
+function save(email, input, by) {
+  const next = { ...prefsOf(email) };
+  if (input.assistant !== undefined) {
+    if (!ASSISTANT.includes(input.assistant)) throw new HttpError(400, 'bad_value');
+    next.assistant = input.assistant;
+  }
+  q.set.run(String(email).toLowerCase(), JSON.stringify(next), new Date().toISOString(), by);
+  return next;
+}
+
+/** POST /api/staff/prefs { assistant } — свои настройки вида */
+export async function prefsSelf(staff, req, res) {
+  const body = await readJson(req);
+  sendJson(res, 200, { prefs: save(staff.email, body, staff.email) });
+}
+
+/** GET|POST /api/staff/prefs/staff — админ: вид портала у каждого сотрудника ({ email, assistant }) */
+export async function prefsStaff(staff, req, res) {
+  if (!can(staff, 'access.admin')) throw new HttpError(403, 'admin_only');
+  if (req.method === 'POST') {
+    const body = await readJson(req);
+    const email = String(body.email || '').toLowerCase();
+    if (!assignees().some((a) => a.email === email)) throw new HttpError(404, 'not_found');
+    save(email, body, staff.email);
+    console.log(`View settings of ${email} changed by ${staff.email}: ${JSON.stringify(prefsOf(email))}`);
+  }
+  sendJson(res, 200, { staff: assignees().map((a) => ({ ...a, ...prefsOf(a.email) })) });
+}

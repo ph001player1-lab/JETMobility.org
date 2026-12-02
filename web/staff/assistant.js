@@ -18,6 +18,12 @@
 
     /* ------------------------------------------------------- Кнопка */
 
+    /**
+     * Помощник на экране — по личной настройке сотрудника:
+     *   'button' — кнопка ✨ в стопке справа внизу (над «＋ Операция»), её ставит staff.js в dock;
+     *   'bar'    — строка ввода всегда внизу экрана по центру: ＋ · «Зажмите и говорите» · 🎙 · ↑.
+     * Возвращает кнопку для стопки (или null, если выбрана строка).
+     */
     function renderButton() {
       // Другой сотрудник вошёл (или вышел) — его разговор свой, прежний не показываем
       const who = ctx.user();
@@ -25,18 +31,64 @@
         Object.assign(st, { who, messages: null, loaded: false, image: null, msg: null, busy: false });
         document.getElementById('as-dialog')?.remove();
       }
-      let btn = document.getElementById('as-fab');
-      if (!ctx.signedIn()) { btn?.remove(); return; }
-      if (!btn) {
-        btn = document.createElement('button');
-        btn.type = 'button';
-        btn.id = 'as-fab';
-        btn.className = 'as-fab';
-        btn.addEventListener('click', open);
-        document.body.appendChild(btn);
-      }
-      btn.innerHTML = `✨ <span class="as-fab__label">${esc(t('as.title'))}</span>`;
+      const barMode = ctx.signedIn() && ctx.mode() === 'bar';
+      document.body.classList.toggle('as-barmode', barMode);
+      renderBar(barMode);
+      if (!ctx.signedIn() || barMode) return null;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'as-fab';
+      btn.className = 'dock-btn as-fab';
+      btn.addEventListener('click', open);
+      btn.innerHTML = `✨ <span class="dock-btn__label">${esc(t('as.title'))}</span>`;
       btn.setAttribute('aria-label', t('as.title'));
+      return btn;
+    }
+
+    /** Строка помощника внизу экрана (вид «строка»): пишете или говорите — ответ откроется в окне помощника */
+    function renderBar(show) {
+      let el = document.getElementById('as-dockbar');
+      if (!show) { el?.remove(); return; }
+      if (el) return;
+      el = document.createElement('div');
+      el.id = 'as-dockbar';
+      el.className = 'as-dockbar';
+      el.innerHTML = `<form class="bt-bar as-dockbar__bar" data-as-dock autocomplete="off">
+          <label class="bt-round bt-round--plus" title="${esc(t('bt.photo'))}" aria-label="${esc(t('bt.photo'))}">＋<input type="file" accept="image/*" data-as-photo hidden></label>
+          <textarea class="bt-bar__text" name="text" rows="1" placeholder="${esc(t(Rec ? 'bt.mic' : 'as.placeholder'))}" aria-label="${esc(t('as.title'))}"></textarea>
+          ${Rec ? `<button type="button" class="bt-round bt-round--mic" data-as-mic aria-label="${esc(t('bt.mic'))}" title="${esc(t('bt.mic'))}">🎙</button>` : ''}
+          <button type="submit" class="bt-round bt-round--send" aria-label="${esc(t('bt.send'))}" disabled>↑</button>
+        </form>
+        <div class="as-dockbar__chip" data-as-dockchip hidden></div>`;
+      document.body.appendChild(el);
+      const ta = el.querySelector('.bt-bar__text');
+      const sendBtn = el.querySelector('[type=submit]');
+      const sync = () => { grow(ta); sendBtn.disabled = !ta.value.trim() && !st.image; };
+      el.addEventListener('input', sync);
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey && !phone() && e.target === ta) { e.preventDefault(); el.querySelector('form').requestSubmit(); }
+      });
+      el.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const text = ta.value.trim();
+        if (!text && !st.image) return;
+        ta.value = '';
+        sync();
+        // Вопрос — в окне помощника (там и ответ, и весь разговор)
+        open().then(() => send(text)).finally(() => showChip());
+      });
+      el.addEventListener('change', async (e) => { await onPhoto(e, { repaint: false }); showChip(); sync(); });
+      el.addEventListener('click', (e) => { if (e.target.closest('[data-as-chipdrop]')) { st.image = null; showChip(); sync(); } });
+      bindMic(el);
+    }
+
+    /** Под строкой: прикреплённый скриншот (или ошибка) */
+    function showChip() {
+      const chip = document.querySelector('#as-dockbar [data-as-dockchip]');
+      if (!chip) return;
+      const text = st.image ? `📷 ${esc(st.image.name)} <button type="button" class="link" data-as-chipdrop>${esc(t('bt.remove'))}</button>` : st.msg ? `<span class="md-status is-${st.msg.kind}">${esc(st.msg.text)}</span>` : '';
+      chip.innerHTML = text;
+      chip.hidden = !text;
     }
 
     /* --------------------------------------------------------- Окно */
@@ -98,7 +150,8 @@
       const dlg = dialogEl();
       if (!dlg.querySelector('.bt-sheet__body')) {
         dlg.innerHTML = `<div class="sheet__body bt-sheet__body">
-          <div class="sheet__head as-head"><div><h2>✨ ${esc(t('as.title'))}</h2><div class="muted jr-small">${esc(t('as.sub'))}</div></div>
+          <div class="sheet__head as-head"><div><h2>✨ ${esc(t('as.title'))}</h2><div class="muted jr-small">${esc(t('as.sub'))}</div>
+              <div class="as-mode">${esc(t('as.modeLabel'))} <button type="button" class="link" data-as-mode="${ctx.mode() === 'bar' ? 'button' : 'bar'}">${esc(t(ctx.mode() === 'bar' ? 'as.modeToButton' : 'as.modeToBar'))}</button></div></div>
             <div class="bt-head__btns"><button type="button" class="btn btn--small" data-as-clear>${esc(t('as.new'))}</button>
             <button type="button" class="icon-btn icon-btn--plain" data-as-close aria-label="${esc(t('bt.close'))}">×</button></div></div>
           <div class="bt-msgs as-msgs" data-as-msgs></div><div class="bt-barbox" data-as-bar></div></div>`;
@@ -170,6 +223,12 @@
     function onClick(event) {
       const el = event.target;
       if (el.closest('[data-as-close]')) { dialogEl().close(); return; }
+      const mode = el.closest('[data-as-mode]');
+      if (mode) {
+        // Свой вид: кнопка ✨ или строка внизу экрана (сохраняется на сервере — так же на телефоне и на компьютере)
+        ctx.setMode(mode.dataset.asMode).then(() => { dialogEl().querySelector('.bt-sheet__body')?.remove(); paint(); });
+        return;
+      }
       if (el.closest('[data-as-clear]')) {
         api('/assistant/clear', { method: 'POST' }).then(() => { st.messages = []; paint(); }).catch(() => null);
         return;
@@ -189,7 +248,7 @@
     }
 
     /** Скриншот или фото: уменьшаем до 1600 px, JPEG */
-    async function onPhoto(event) {
+    async function onPhoto(event, { repaint = true } = {}) {
       const input = event.target.closest('[data-as-photo]');
       const file = input?.files?.[0];
       if (!file) return;
@@ -210,7 +269,7 @@
       } catch {
         st.msg = { kind: 'error', text: t('bt.badPhoto') };
       }
-      paint();
+      if (repaint) paint();
     }
 
     /** 🎙 Зажмите и говорите — распознавание речи браузера, текст в поле */
@@ -222,13 +281,13 @@
         const btn = event.target.closest('[data-as-mic]');
         if (!btn || rec) return;
         event.preventDefault();
-        const ta = dlg.querySelector('.bt-bar__text');
+        const ta = btn.closest('form').querySelector('.bt-bar__text');
         base = ta.value ? `${ta.value.trimEnd()} ` : '';
         rec = new Rec();
         rec.lang = ctx.speechLang();
         rec.interimResults = true;
         rec.continuous = true;
-        rec.onresult = (e) => { let s = ''; for (const r of e.results) s += r[0].transcript; ta.value = base + s; grow(ta); };
+        rec.onresult = (e) => { let s = ''; for (const r of e.results) s += r[0].transcript; ta.value = base + s; grow(ta); ta.dispatchEvent(new Event('input', { bubbles: true })); };
         rec.onend = () => { rec = null; btn.classList.remove('is-on'); };
         try { rec.start(); btn.classList.add('is-on'); } catch { rec = null; }
       });

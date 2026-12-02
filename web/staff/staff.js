@@ -1244,26 +1244,60 @@
     api, t, esc,
     signedIn: () => Boolean(state.user),
     user: () => state.user?.email || null,
+    // Личный вид: помощник кнопкой ✨ или строкой ввода внизу экрана
+    mode: () => state.user?.prefs?.assistant || 'button',
+    setMode: async (mode) => {
+      const r = await api('/prefs', { body: { assistant: mode } });
+      if (state.user) state.user.prefs = r.prefs;
+      renderOpButton();
+    },
     tab: () => state.tab,
     speechLang: () => ({ en: 'en-US', ru: 'ru-RU', th: 'th-TH' }[lang] || 'en-US'),
     setTab: (tab) => setTab(tab),
     reload: () => loadData()
   });
 
-  /** Кнопка «＋ Операция»: на всех вкладках; число — открытые операции (например, начатые на телефоне) */
+  /**
+   * Кнопки справа внизу — на всех вкладках, стопкой сверху вниз:
+   *   🎮 «Гейм-мод» (кому открыта «Игра») · ✨ «Помощник» (если он кнопкой, а не строкой) · ＋ «Операция».
+   * Число на «＋» — открытые операции (например, начатые на телефоне).
+   */
   function renderOpButton() {
-    assistant.renderButton();
-    let btn = document.getElementById('op-fab');
-    if (!state.user || !anyOp()) { btn?.remove(); return; }
-    if (!btn) {
-      btn = document.createElement('button');
+    let dock = document.getElementById('fab-dock');
+    if (!dock) {
+      dock = document.createElement('div');
+      dock.id = 'fab-dock';
+      dock.className = 'fab-dock';
+      document.body.appendChild(dock);
+    }
+    const asBtn = assistant.renderButton();
+    if (!state.user) { dock.innerHTML = ''; return; }
+    const buttons = [];
+    if (can('game.view')) {
+      const game = document.createElement('button');
+      game.type = 'button';
+      game.id = 'game-fab';
+      game.className = 'dock-btn game-fab';
+      game.innerHTML = `🎮 <span class="dock-btn__label">${esc(t('gm.mode'))}</span>`;
+      game.setAttribute('aria-label', t('gm.mode'));
+      game.addEventListener('click', () => setTab('game'));
+      buttons.push(game);
+    }
+    if (asBtn) buttons.push(asBtn);
+    if (anyOp()) {
+      const btn = document.createElement('button');
       btn.type = 'button';
       btn.id = 'op-fab';
-      btn.className = 'op-fab';
+      btn.className = 'dock-btn op-fab';
       btn.addEventListener('click', () => op.open());
-      document.body.appendChild(btn);
+      btn.innerHTML = `＋ <span class="dock-btn__label op-fab__label">${esc(t('op.title'))}</span><span class="op-fab__n" hidden></span>`;
+      btn.setAttribute('aria-label', t('op.title'));
+      buttons.push(btn);
     }
-    btn.innerHTML = `＋ <span class="op-fab__label">${esc(t('op.title'))}</span><span class="op-fab__n" hidden></span>`;
+    dock.replaceChildren(...buttons);
+    // Есть кнопки справа — строка помощника (если она) оставляет им место
+    document.body.classList.toggle('has-dock', buttons.length > 0);
+    refreshOpBadge();
   }
   async function refreshOpBadge() {
     const btn = document.getElementById('op-fab');
@@ -1293,6 +1327,8 @@
   const settings = window.STAFF_SETTINGS.create({
     api, esc, dateTime,
     isAdmin: () => can('access.admin'),
+    // Поменяли вид портала себе — обновить профиль и кнопки
+    refreshMe: async () => { try { const r = await api('/me'); state.user = r.user; renderOpButton(); } catch { /* в следующий раз */ } },
     rerender: () => { if (state.tab === 'settings') $('#view').innerHTML = settings.render(); }
   });
 

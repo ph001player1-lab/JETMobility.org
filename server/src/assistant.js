@@ -50,10 +50,18 @@ db.raw.exec(`
   );
   CREATE INDEX IF NOT EXISTS assistant_messages_staff ON assistant_messages (staff, id);
 `);
+// «Новый разговор» только убирает сообщения с экрана сотрудника — в журнале («Боты» → «Диалоги») они остаются
+if (!db.raw.prepare('PRAGMA table_info(assistant_messages)').all().some((c) => c.name === 'cleared')) {
+  db.raw.exec('ALTER TABLE assistant_messages ADD COLUMN cleared INTEGER NOT NULL DEFAULT 0');
+}
 const q = {
   add: db.raw.prepare('INSERT INTO assistant_messages (staff, at, role, text, image, done) VALUES (?, ?, ?, ?, ?, ?)'),
-  last: db.raw.prepare('SELECT * FROM assistant_messages WHERE staff = ? ORDER BY id DESC LIMIT ?'),
-  clear: db.raw.prepare('DELETE FROM assistant_messages WHERE staff = ?')
+  last: db.raw.prepare('SELECT * FROM assistant_messages WHERE staff = ? AND cleared = 0 ORDER BY id DESC LIMIT ?'),
+  clear: db.raw.prepare('UPDATE assistant_messages SET cleared = 1 WHERE staff = ?'),
+  people: db.raw.prepare(`SELECT staff, COUNT(*) n, SUM(CASE WHEN role = 'user' THEN 1 ELSE 0 END) questions, MAX(at) last,
+      SUM(CASE WHEN role = 'user' AND at >= ? THEN 1 ELSE 0 END) today FROM assistant_messages GROUP BY staff ORDER BY last DESC`),
+  lastQuestion: db.raw.prepare("SELECT text, at FROM assistant_messages WHERE staff = ? AND role = 'user' ORDER BY id DESC LIMIT 1"),
+  of: db.raw.prepare('SELECT * FROM assistant_messages WHERE staff = ? ORDER BY id DESC LIMIT ?')
 };
 
 const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
@@ -390,6 +398,25 @@ export async function assistantAsk(staff, req, res) {
   q.add.run(staff.email, new Date().toISOString(), 'assistant', out.reply, 0, out.done.length ? json(out.done) : null);
   console.log(`Assistant: ${staff.email} (${roleNameOf(staff)}) — ${Date.now() - started} ms${out.done.length ? `, did: ${out.done.map((d) => `${d.type}#${d.id}`).join(', ')}` : ''}`);
   sendJson(res, 200, { reply: out.reply, done: out.done, messages: history(staff).map(view) });
+}
+
+/* ------------------------------------- Журнал для владельца и админа */
+
+/** GET /api/staff/bots/assistant[?staff=email] — кто и что спрашивал у помощника (владелец и админ) */
+export async function assistantLog(staff, req, res, url) {
+  if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'owner_only');
+  const names = new Map(assignees().map((a) => [a.email, a.name]));
+  const who = String(url.searchParams.get('staff') || '').toLowerCase();
+  if (who) {
+    const list = q.of.all(who, 300).reverse().map(view);
+    return sendJson(res, 200, { staff: who, name: names.get(who) || who, messages: list });
+  }
+  const dayStart = new Date(Date.parse(`${new Date(Date.now() + BKK_MS).toISOString().slice(0, 10)}T00:00:00+07:00`)).toISOString();
+  const people = q.people.all(dayStart).map((p) => {
+    const last = q.lastQuestion.get(p.staff);
+    return { staff: p.staff, name: names.get(p.staff) || p.staff, questions: p.questions || 0, today: p.today || 0, lastAt: p.last, lastQuestion: last?.text || '' };
+  });
+  sendJson(res, 200, { people });
 }
 
 /** POST /api/staff/assistant/clear — новый разговор */
