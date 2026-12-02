@@ -17,7 +17,7 @@
   function create(ctx) {
     const { api, t, esc } = ctx;
     const st = {
-      view: 'summary', data: null, chats: null, filter: 'all', q: '', style: null, styleMsg: null, aiMsg: null, failed: false,
+      view: 'summary', data: null, chats: null, filter: 'all', q: '', style: null, styleMsg: null, aiMsg: null, remMsg: null, failed: false,
       chat: null, chatOpen: null, chatMsg: null, sending: false, image: null, timer: null, chatTimer: null
     };
     const when = (iso) => (iso ? ctx.dateTime(iso) : '—');
@@ -82,7 +82,8 @@
           ${card('🤖', t('bt.clientBot'), [
             ['WhatsApp', esc(wa)], [t('bt.mode'), esc(t(`bt.mode.${c.mode}`))], ['Telegram', esc(c.telegram ? `✅ ${t('bt.on')}` : `⚪ ${t('bt.off')}`)],
             [t('bt.today'), esc(t('bt.todayLine', { chats: c.today.chats, client: c.today.client, bot: c.today.bot, manager: c.today.manager }))],
-            [t('bt.ai'), aiLine(c.ai)]
+            [t('bt.ai'), aiLine(c.ai)],
+            [t('bt.voice'), esc(c.voice ? `✅ ${t('bt.voiceOn')}` : `⚪ ${t('bt.voiceOff')}`)]
           ], esc(t('bt.clientTip')))}
           ${card('👀', t('bt.observer'), [
             [t('bt.workGroup'), esc(o.groupSubject ? `${o.connected ? '✅' : '🟠'} ${o.groupSubject}` : '—')],
@@ -130,10 +131,33 @@
         </form></section>`;
     }
 
+    /** Напоминания клиентам: включить, что уйдёт завтра (по статусам портала), что уже ушло */
+    function remindersView(s) {
+      const r = s.reminders;
+      if (!r) return '';
+      const kind = (k) => t(`bt.rk.${k}`);
+      const status = (x) => ({ planned: `🕕 ${t('bt.rs.planned')}`, sent: `✅ ${t('bt.rs.sent')}`, failed: `⚠️ ${t('bt.rs.failed')}`, no_phone: `⚪ ${t('bt.rs.noPhone')}`, blocked: `⚪ ${t('bt.rs.blocked')}` }[x] || x);
+      const up = r.upcoming.length ? `<ul class="bt-rem">${r.upcoming.map((x) => `<li>${esc(kind(x.kind))} · <b>${esc(x.what)}</b> · ${esc(x.name || '—')}${x.phone ? ` · ${esc(x.phone)}` : ''} — ${esc(status(x.status))}</li>`).join('')}</ul>`
+        : `<p class="muted">${esc(t('bt.remNone'))}</p>`;
+      const sent = r.recent.length ? `<details class="bt-rem-sent"><summary>${esc(t('bt.remSent', { n: r.recent.length }))}</summary><ul class="bt-rem">${r.recent.map((x) => `<li>${esc(when(x.at))} · ${esc(kind(x.kind))}${x.what ? ` · ${esc(x.what)}` : ''} · ${esc(x.name || x.phone || '—')} — ${esc(status(x.status))}${x.error ? ` (${esc(x.error)})` : ''}</li>`).join('')}</ul></details>` : '';
+      return `<section class="card bt-card">
+        <h3>⏰ ${esc(t('bt.remTitle'))}</h3>
+        <p class="muted jr-small">${esc(t('bt.remTip'))}</p>
+        <form class="bt-style" data-bt-rem-form>
+          <label class="check"><input type="checkbox" name="pickup"${r.pickup ? ' checked' : ''}> ${esc(t('bt.remPickup'))}</label>
+          <label class="check"><input type="checkbox" name="return"${r.return ? ' checked' : ''}> ${esc(t('bt.remReturn'))}</label>
+          <label class="check"><input type="checkbox" name="nudge"${r.nudge ? ' checked' : ''}> ${esc(t('bt.remNudge'))}</label>
+          <div class="bt-actions"><button type="submit" class="btn btn--primary">${esc(t('bt.save'))}</button>
+            <button type="button" class="btn" data-bt-rem-run>${esc(t('bt.remRun'))}</button></div>
+          ${st.remMsg ? `<p class="md-status is-${st.remMsg.kind}" role="status">${esc(st.remMsg.text)}</p>` : ''}
+        </form>
+        <h4 class="bt-sub">${esc(t('bt.remTomorrow'))}</h4>${up}${sent}</section>`;
+    }
+
     function styleView() {
       const s = st.style;
       if (!s) return `<div class="empty">${esc(t('app.loading'))}</div>`;
-      return `${aiView(s)}<section class="card bt-card">
+      return `${aiView(s)}${remindersView(s)}<section class="card bt-card">
         <h3>🗣 ${esc(t('bt.styleTitle'))}</h3>
         <p class="muted jr-small">${esc(t('bt.styleTip'))}</p>
         <form class="bt-style" data-bt-style-form>
@@ -152,7 +176,10 @@
     }
 
     /** Фоновое обновление не трогает вкладку, пока правят настройки ИИ или стиль общения */
-    const canRefresh = () => !(st.view === 'style' && document.querySelector('.bt form:focus-within'));
+    const canRefresh = () => {
+      const el = document.activeElement;
+      return !(st.view === 'style' && el?.closest?.('.bt form') && /^(TEXTAREA|SELECT)$|^INPUT$/.test(el.tagName) && el.type !== 'checkbox');
+    };
 
     /* -------------------------------------------------- Окно переписки */
 
@@ -431,6 +458,13 @@
       if (req) { ctx.openRequests(); return true; }
       const tab = el.closest('[data-bt-tab]');
       if (tab) { event.preventDefault(); ctx.setTab(tab.dataset.btTab); return true; }
+      if (el.closest('[data-bt-rem-run]')) {
+        if (!window.confirm(t('bt.remRunAsk'))) return true;
+        api('/bots/reminders/run', { method: 'POST' })
+          .then((r) => { st.style = { ...st.style, reminders: r.reminders }; st.remMsg = { kind: 'ok', text: t('bt.remRunDone', { n: r.sent }) }; ctx.rerender(); })
+          .catch(() => { st.remMsg = { kind: 'error', text: t('bt.failed') }; ctx.rerender(); });
+        return true;
+      }
       if (el.closest('[data-bt-style-reset]')) {
         if (!window.confirm(t('bt.styleResetAsk'))) return true;
         api('/bots/settings', { body: { style: '' } }).then((s) => { st.style = s; st.styleMsg = { kind: 'ok', text: t('bt.styleSaved') }; ctx.rerender(); }).catch(() => null);
@@ -450,6 +484,15 @@
     }
 
     function onSubmit(event) {
+      const remForm = event.target.closest?.('[data-bt-rem-form]');
+      if (remForm) {
+        event.preventDefault();
+        const el = remForm.elements;
+        api('/bots/settings', { body: { reminders: { pickup: el.pickup.checked, return: el.return.checked, nudge: el.nudge.checked } } })
+          .then((s) => { st.style = s; st.remMsg = { kind: 'ok', text: t('bt.styleSaved') }; ctx.rerender(); })
+          .catch(() => { st.remMsg = { kind: 'error', text: t('bt.failed') }; ctx.rerender(); });
+        return true;
+      }
       const aiForm = event.target.closest?.('[data-bt-ai-form]');
       if (aiForm) {
         event.preventDefault();

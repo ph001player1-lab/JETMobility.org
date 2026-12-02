@@ -35,6 +35,14 @@ export function sendMessage(chatId, text, extra = {}) {
   return tg('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', ...extra });
 }
 
+/** Файл из Telegram (голосовое клиента) по file_id → Buffer; null — не удалось или больше 20 МБ */
+export async function downloadFile(fileId) {
+  const file = await tg('getFile', { file_id: fileId });
+  if (!file?.file_path || (file.file_size && file.file_size > 20 * 1024 * 1024)) return null;
+  const response = await fetch(`${config.telegram.apiBase}/file/bot${config.telegram.token}/${file.file_path}`, { signal: AbortSignal.timeout(30000) });
+  return response.ok ? Buffer.from(await response.arrayBuffer()) : null;
+}
+
 /** Фото (из портала: менеджер клиенту) — файлом, с подписью в HTML */
 export async function sendPhoto(chatId, buffer, caption = '', mime = 'image/jpeg') {
   const form = new FormData();

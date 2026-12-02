@@ -31,7 +31,8 @@ import { wabotUi, pickChoice } from './channels/wabot.js';
 import { formatStaffRequest, formatShortDate, escapeHtml } from './format.js';
 import { t, normalizeLanguage } from './i18n.js';
 import { g } from './groupTexts.js';
-import { logClientIn, logOut, heldBy, waKey } from './botChats.js';
+import { logClientIn, logOut, heldBy, waKey, noteTranscript } from './botChats.js';
+import { sttConfigured, transcribe } from './stt.js';
 import { staffPhones } from './staffUsers.js';
 import { observerGroup } from './journal/observer.js';
 import { marketingSettings, saveSettings as saveMarketingSettings, chatRefOf } from './marketing.js';
@@ -381,7 +382,24 @@ async function statusReply(c, ui, thread, body) {
   await ui.send(parts.join('\n\n'));
 }
 
-async function handleClient(c, body) {
+/** Голосовое клиента → текст (внешний сервис, stt.js): бот отвечает на него, как на обычное сообщение */
+async function withTranscript(c, body) {
+  if (body.media !== 'voice' || String(body.text || '').trim() || !body.id || !sttConfigured()) return body;
+  try {
+    const media = await wabotCall('POST', '/media', { id: body.id });
+    const text = await transcribe(Buffer.from(String(media.data || ''), 'base64'), media.mime || 'audio/ogg');
+    if (!text) return body;
+    noteTranscript(c.key, body.id, text);
+    console.log(`WhatsApp bot: voice from ${c.key} recognized (${text.length} chars)`);
+    return { ...body, text };
+  } catch (err) {
+    console.error(`WhatsApp bot: voice from ${c.key} not recognized:`, err.code || err.message);
+    return body;
+  }
+}
+
+async function handleClient(c, rawBody) {
+  const body = await withTranscript(c, rawBody);
   const ui = wabotUi(c.key, async (text) => {
     const last = lastReply.get(c.key);
     // Тот же вопрос дважды подряд не повторяем (кроме «передал менеджеру» — его клиент ждёт на каждое сообщение)
@@ -585,7 +603,11 @@ export async function handleWabotInternal(req, res, url) {
         // Разговор ведёт менеджер из портала — бот молчит; сообщение уже видно в портале (и в группе — по заявке)
         console.log(`WhatsApp bot: ${key} is handled by «${held.name}» in the portal — bot is silent`);
         const thread = openThread(c);
-        if (thread) forwardToGroup(c, thread, body).catch((err) => console.error('WhatsApp bot: forwarding failed:', err.message));
+        // Голосовое — тоже текстом (менеджер прочитает его в портале и в группе)
+        inChat(c.key, async () => {
+          const withText = await withTranscript(c, body);
+          if (thread) await forwardToGroup(c, thread, withText).catch((err) => console.error('WhatsApp bot: forwarding failed:', err.message));
+        });
         return undefined;
       }
       if (c) inChat(c.key, () => handleClient(c, body));

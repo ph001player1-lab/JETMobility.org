@@ -68,7 +68,7 @@ import { financeAiLog, financeAiIgnore, financeAiRetry } from './groupFinance.js
 import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored as finIgnore, finMessages, parsing as finParsing, moneyJournal } from './finbot.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, notesOf, WorkError } from './requestWork.js';
-import { botsOverview, botsChats, botsChat, botsChatSend, botsChatHold, botsSettings } from './botsPortal.js';
+import { botsOverview, botsChats, botsChat, botsChatSend, botsChatHold, botsSettings, botsRemindersRun } from './botsPortal.js';
 import { chatForRequest } from './botChats.js';
 import { opDrafts, opDraftCreate, opDraftGet, opDraftPhotoAdd, opDraftPhotoGet, opDraftPhotoDelete, opDraftUpdate, opDraftCancel, opDraftRecognize, opDraftManual,
   opDraftApply, opDraftAttach, opVehicle, opQuote, expensesList, expensePhoto, expenseDelete, moneyDelete, allowedOps } from './operations.js';
@@ -1106,6 +1106,7 @@ const ROUTES = {
   'POST /api/staff/bots/chat/release': signedIn((staff, req, res) => botsChatHold(staff, req, res, false)),
   'GET /api/staff/bots/settings': signedIn(botsSettings),
   'POST /api/staff/bots/settings': signedIn(botsSettings),
+  'POST /api/staff/bots/reminders/run': signedIn(botsRemindersRun),
   'GET /api/staff/price': signedIn(priceRoute),
   'GET /api/staff/server/status': signedIn(serverStatusRoute),
   'POST /api/staff/price/save': signedIn(priceSave),

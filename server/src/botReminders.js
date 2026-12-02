@@ -1,0 +1,182 @@
+/**
+ * ============================================================================
+ * Напоминания клиентам (клиентский бот, номер компании в WhatsApp)
+ * ============================================================================
+ *   pickup — накануне выдачи по брони (вечером, с 18:00 по Пхукету)
+ *   return — накануне возврата по текущей аренде (тоже вечером)
+ *   nudge  — клиент пропал посреди оформления (бот спросил даты или модель,
+ *            клиент молчит 3 часа): одно ненавязчивое «аренда ещё актуальна?»
+ * Брони и аренды — из статусов портала (отчёты группы и события портала):
+ * телефон клиента там должен быть. Каждое напоминание — один раз (bot_reminders).
+ * Включает владелец или админ: «Боты» → «ИИ и стиль» → «Напоминания» (по
+ * умолчанию выключены); там же список — что уйдёт завтра и что уже ушло.
+ * Режим бота «тест» — только тестовым номерам; «выключен» — никому.
+ * ============================================================================
+ */
+
+import * as db from './db.js';
+import { t, normalizeLanguage } from './i18n.js';
+import { getPortalSnapshot } from './fleet.js';
+import { wabotSend, wabotSettings, wabotStatus } from './wabot.js';
+import { listChats, heldBy } from './botChats.js';
+
+const KEY = 'bots.reminders';
+const TICK_MS = 10 * 60000;
+const BKK_MS = 7 * 3600000;
+const DAY_MS = 86400000;
+const EVENING_FROM = 18;
+const EVENING_TO = 21;
+const NUDGE_AFTER_MS = 3 * 3600000;
+const LOCALES = { en: 'en-GB', ru: 'ru-RU', th: 'th-TH-u-ca-gregory', zh: 'zh-CN' };
+const digits = (s) => String(s || '').replace(/\D/g, '');
+
+db.raw.exec(`
+  CREATE TABLE IF NOT EXISTS bot_reminders (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    ref      TEXT NOT NULL UNIQUE,
+    kind     TEXT NOT NULL,
+    at       TEXT NOT NULL,
+    phone    TEXT,
+    name     TEXT,
+    what     TEXT,
+    day      TEXT,
+    status   TEXT NOT NULL,
+    error    TEXT
+  );
+`);
+const q = {
+  get: db.raw.prepare('SELECT * FROM bot_reminders WHERE ref = ?'),
+  add: db.raw.prepare('INSERT OR IGNORE INTO bot_reminders (ref, kind, at, phone, name, what, day, status, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+  recent: db.raw.prepare('SELECT * FROM bot_reminders ORDER BY id DESC LIMIT ?')
+};
+
+export function reminderSettings() {
+  let saved = {};
+  try { saved = JSON.parse(db.getSetting(KEY) || '{}') || {}; } catch { /* по умолчанию — выключены */ }
+  return { pickup: saved.pickup === true, return: saved.return === true, nudge: saved.nudge === true };
+}
+
+export function saveReminderSettings(input) {
+  const cur = reminderSettings();
+  const next = {
+    pickup: input.pickup === undefined ? cur.pickup : Boolean(input.pickup),
+    return: input.return === undefined ? cur.return : Boolean(input.return),
+    nudge: input.nudge === undefined ? cur.nudge : Boolean(input.nudge)
+  };
+  db.setSetting(KEY, JSON.stringify(next));
+  return next;
+}
+
+const bkkDay = (ms) => new Date(ms + BKK_MS).toISOString().slice(0, 10);
+const bkkHour = (ms) => new Date(ms + BKK_MS).getUTCHours();
+const addDays = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+
+/** Язык клиента: как он говорил с ботом; нет — по имени (кириллица — русский), иначе английский */
+function langOf(phone, name) {
+  const saved = db.getChatLanguage(`wa:${digits(phone)}`);
+  if (saved) return normalizeLanguage(saved);
+  if (/[Ѐ-ӿ]/.test(name || '')) return 'ru';
+  if (/[฀-๿]/.test(name || '')) return 'th';
+  return 'en';
+}
+
+const longDate = (iso, lang) => new Date(`${iso}T12:00:00Z`).toLocaleDateString(LOCALES[lang] || 'en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' });
+
+/** Кому бот может написать сейчас: режим «включён» — всем, «тест» — только тестовым номерам */
+function allowedPhone(phone) {
+  const { mode, testNumbers } = wabotSettings();
+  const d = digits(phone);
+  if (mode === 'off' || d.length < 8) return false;
+  return mode === 'on' || testNumbers.includes(d);
+}
+
+/** Что уйдёт завтра (выдачи и возвраты на завтра): [{ ref, kind, day, phone, name, what, plate }] */
+export async function upcomingReminders(now = Date.now()) {
+  const snap = await getPortalSnapshot().catch(() => null);
+  const tomorrow = addDays(bkkDay(now), 1);
+  const out = [];
+  for (const car of snap?.cars || []) {
+    for (const p of car.plan || []) {
+      const client = p.client || null;
+      const what = car.model || car.plate;
+      if (p.kind === 'reserve' && p.from === tomorrow) out.push({ ref: `pickup:${p.src}:${p.ref}:${p.from}`, kind: 'pickup', day: p.from, phone: client?.phone || '', name: client?.name || '', what, plate: car.plate });
+      if (p.kind === 'rent' && p.active && p.to === tomorrow) out.push({ ref: `return:${p.src}:${p.ref}:${p.to}`, kind: 'return', day: p.to, phone: client?.phone || '', name: client?.name || '', what, plate: car.plate });
+    }
+  }
+  return out.map((r) => {
+    const sent = q.get.get(r.ref);
+    return { ...r, status: sent ? sent.status : !digits(r.phone) ? 'no_phone' : allowedPhone(r.phone) ? 'planned' : 'blocked', sentAt: sent?.at || null };
+  });
+}
+
+export const recentReminders = (n = 30) => q.recent.all(n).map((r) => ({ kind: r.kind, at: r.at, phone: r.phone, name: r.name, what: r.what, day: r.day, status: r.status, error: r.error }));
+
+async function sendOne(r, text) {
+  const jid = `${digits(r.phone)}@s.whatsapp.net`;
+  try {
+    await wabotSend(jid, text);
+    q.add.run(r.ref, r.kind, new Date().toISOString(), r.phone, r.name || null, r.what || null, r.day || null, 'sent', null);
+    console.log(`Reminder ${r.kind} sent to +${digits(r.phone)} (${r.what || ''} ${r.day || ''})`);
+  } catch (err) {
+    q.add.run(r.ref, r.kind, new Date().toISOString(), r.phone, r.name || null, r.what || null, r.day || null, 'failed', String(err.code || err.message).slice(0, 120));
+    console.error(`Reminder ${r.kind} to +${digits(r.phone)} failed:`, err.code || err.message);
+  }
+}
+
+/** Накануне выдачи и возврата — вечером */
+async function eveningReminders(now, force) {
+  const s = reminderSettings();
+  if (!s.pickup && !s.return) return 0;
+  const hour = bkkHour(now);
+  if (!force && (hour < EVENING_FROM || hour >= EVENING_TO)) return 0;
+  let n = 0;
+  for (const r of await upcomingReminders(now)) {
+    if (r.status !== 'planned' || !s[r.kind]) continue;
+    const lang = langOf(r.phone, r.name);
+    await sendOne(r, t(lang, r.kind === 'pickup' ? 'remind_pickup' : 'remind_return', { date: longDate(r.day, lang), what: r.what }));
+    n += 1;
+  }
+  return n;
+}
+
+/** Клиент пропал посреди оформления: бот спросил даты или модель, клиент молчит 3 часа — одно напоминание */
+async function nudges(now, force) {
+  if (!reminderSettings().nudge) return 0;
+  const hour = bkkHour(now);
+  if (!force && (hour < 10 || hour >= 20)) return 0;
+  let n = 0;
+  for (const c of listChats(300)) {
+    if (c.channel !== 'whatsapp' || c.last_who !== 'bot' || !c.last_client_at) continue;
+    const quiet = now - Date.parse(c.last_at);
+    if (quiet < NUDGE_AFTER_MS || quiet > DAY_MS) continue;
+    const session = db.getSession(c.chat_key);
+    if (!session || !['dates', 'model'].includes(session.step) || heldBy(c.chat_key)) continue;
+    const phone = c.phone || (/^wa:\d+$/.test(c.chat_key) ? c.chat_key.slice(3) : '');
+    if (!allowedPhone(phone)) continue;
+    const ref = `nudge:${c.chat_key}:${c.last_client_at}`;
+    if (q.get.get(ref)) continue;
+    const lang = normalizeLanguage(db.getChatLanguage(c.chat_key) || 'en');
+    await sendOne({ ref, kind: 'nudge', phone, name: c.name, what: null, day: null }, t(lang, 'remind_nudge'));
+    n += 1;
+  }
+  return n;
+}
+
+let running = false;
+/** Проверка напоминаний (раз в 10 минут). force — «Отправить сейчас» из портала: без окна по времени */
+export async function remindersTick(now = Date.now(), { force = false } = {}) {
+  if (running || !wabotStatus().connected) return 0;
+  running = true;
+  try {
+    return (await eveningReminders(now, force)) + (await nudges(now, force));
+  } catch (err) {
+    console.error('Reminders failed:', err.message);
+    return 0;
+  } finally {
+    running = false;
+  }
+}
+
+export function startReminders() {
+  setInterval(() => remindersTick(), TICK_MS).unref();
+}

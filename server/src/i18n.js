@@ -243,6 +243,25 @@ const TEXTS = {
     th: '📋 คุณขอให้เจ้าหน้าที่ติดต่อกลับ — เราจำได้ค่ะ เจ้าหน้าที่จะติดต่อคุณทันทีที่ว่าง',
     zh: '📋 您已请求客服联系您——我们记着呢，客服一有空就会联系您。'
   },
+  // Напоминания клиентам (botReminders.js): накануне выдачи, накануне возврата, «пропал посреди оформления»
+  remind_pickup: {
+    en: 'Hi! This is the JET Mobility virtual assistant. A quick reminder: your {what} rental starts tomorrow, {date}. If the time is not agreed yet or your plans change, please message us.',
+    ru: 'Здравствуйте! Это виртуальный помощник JET Mobility. Напоминаю: завтра, {date}, выдача {what}. Если время ещё не согласовано или планы изменились, напишите, пожалуйста.',
+    th: 'สวัสดีค่ะ ผู้ช่วยเสมือนของ JET Mobility ขอแจ้งเตือนว่า พรุ่งนี้ {date} รับรถ {what} ค่ะ หากยังไม่ได้นัดเวลาหรือแผนเปลี่ยน กรุณาแจ้งเราค่ะ',
+    zh: '您好！我是 JET Mobility 的虚拟助手。提醒您：明天（{date}）取车 {what}。如果时间还没约好或计划有变，请给我们留言。'
+  },
+  remind_return: {
+    en: 'Hi! This is the JET Mobility virtual assistant. A quick reminder that your {what} is due back tomorrow, {date}. If you would like to extend the rental or your plans change, please let us know in advance.',
+    ru: 'Здравствуйте! Это виртуальный помощник JET Mobility. Напоминаю: завтра, {date}, возврат {what}. Если хотите продлить аренду или время меняется, напишите, пожалуйста, заранее.',
+    th: 'สวัสดีค่ะ ผู้ช่วยเสมือนของ JET Mobility ขอแจ้งเตือนว่า พรุ่งนี้ {date} ครบกำหนดคืน {what} ค่ะ หากต้องการต่อสัญญาหรือเวลาเปลี่ยน กรุณาแจ้งล่วงหน้าค่ะ',
+    zh: '您好！我是 JET Mobility 的虚拟助手。提醒您：明天（{date}）需归还 {what}。如需续租或时间有变，请提前告诉我们。'
+  },
+  remind_nudge: {
+    en: 'Hi! Are you still looking for a rental? Just reply here and I will continue with your request.',
+    ru: 'Здравствуйте! Подскажите, аренда ещё актуальна? Если да, просто ответьте здесь — продолжу оформление.',
+    th: 'สวัสดีค่ะ ยังต้องการเช่ารถอยู่ไหมคะ? ตอบกลับที่นี่ได้เลย แล้วเราจะดำเนินการต่อค่ะ',
+    zh: '您好！您还需要租车吗？直接在这里回复，我会继续为您办理。'
+  },
   // Сообщение менеджера из портала — подпись, чтобы клиент видел, что пишет человек
   manager_sign: {
     en: '👤 {name}, JET Mobility manager:',

@@ -4,9 +4,10 @@
  */
 
 import { escapeHtml } from '../format.js';
-import { tg, sendMessage, inlineKeyboard, answerCallback } from '../telegram/api.js';
+import { tg, sendMessage, inlineKeyboard, answerCallback, downloadFile } from '../telegram/api.js';
+import { sttConfigured, transcribe } from '../stt.js';
 import { handleClientText, handleClientChoice } from '../client.js';
-import { logClientIn, logOut, heldBy } from '../botChats.js';
+import { logClientIn, logOut, heldBy, noteTranscript } from '../botChats.js';
 
 function contactKeyboard(buttonText, backText) {
   return {
@@ -58,7 +59,22 @@ function telegramChat(chatId, from, query = null) {
   };
 }
 
-export function handleTelegramPrivateMessage(msg) {
+/** Голосовое клиента → текст (stt.js); null — нет ключа или не распознали */
+async function voiceText(chat, msg) {
+  const voice = msg.voice || msg.audio;
+  if (!voice?.file_id || !sttConfigured()) return null;
+  try {
+    const buffer = await downloadFile(voice.file_id);
+    const text = buffer ? await transcribe(buffer, voice.mime_type || 'audio/ogg') : null;
+    if (text) noteTranscript(chat.key, String(msg.message_id), text);
+    return text;
+  } catch (err) {
+    console.error(`Telegram: voice from ${chat.key} not recognized:`, err.message);
+    return null;
+  }
+}
+
+export async function handleTelegramPrivateMessage(msg) {
   const chat = telegramChat(msg.chat.id, msg.from);
   // Telegram присылает номер контакта без «+»: 66944688871 → +66944688871
   const contact = msg.contact?.phone_number
@@ -66,10 +82,12 @@ export function handleTelegramPrivateMessage(msg) {
     : null;
   const media = msg.photo ? 'photo' : msg.voice ? 'voice' : msg.video ? 'video' : msg.document ? 'document' : msg.location ? 'location' : null;
   logClientIn({ channel: 'telegram', key: chat.key, address: msg.chat.id, name: [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(' '),
-    phone: contact?.phone || null, text: msg.text || msg.caption || (contact ? `📇 ${contact.phone}` : ''), media });
+    phone: contact?.phone || null, text: msg.text || msg.caption || (contact ? `📇 ${contact.phone}` : ''), media, extId: String(msg.message_id || '') });
+  // Голосовое — текстом (видно и менеджеру в портале)
+  const spoken = media === 'voice' || msg.audio ? await voiceText(chat, msg) : null;
   // Разговор ведёт менеджер из портала — бот молчит
   if (heldBy(chat.key)) return undefined;
-  return handleClientText(chat, msg.text || '', contact);
+  return handleClientText(chat, msg.text || spoken || '', contact);
 }
 
 export function handleTelegramClientCallback(query, action, value) {

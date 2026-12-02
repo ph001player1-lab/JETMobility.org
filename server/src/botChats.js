@@ -79,7 +79,9 @@ const q = {
   list: db.raw.prepare('SELECT * FROM bot_chats ORDER BY last_at DESC LIMIT ?'),
   hold: db.raw.prepare('UPDATE bot_chats SET handled_by = ?, handled_email = ?, handled_until = ? WHERE chat_key = ?'),
   countSince: db.raw.prepare('SELECT who, COUNT(*) n, COUNT(DISTINCT chat_key) chats FROM bot_messages WHERE at >= ? GROUP BY who'),
-  waiting: db.raw.prepare(`SELECT * FROM bot_chats WHERE last_who = 'client' AND last_client_at >= ? ORDER BY last_client_at`)
+  waiting: db.raw.prepare(`SELECT * FROM bot_chats WHERE last_who = 'client' AND last_client_at >= ? ORDER BY last_client_at`),
+  transcript: db.raw.prepare('UPDATE bot_messages SET text = ? WHERE chat_key = ? AND ext_id = ?'),
+  transcriptLast: db.raw.prepare(`UPDATE bot_chats SET last_text = ? WHERE chat_key = ? AND last_who = 'client'`)
 };
 
 const nowIso = () => new Date().toISOString();
@@ -105,6 +107,17 @@ export function logClientIn({ channel, key, address, name = '', phone = null, te
     record(key, 'client', text, { media, extId });
   } catch (err) {
     console.error('Chat log (in) failed:', err.message);
+  }
+}
+
+/** Голосовое клиента распознано — текст в переписку (вместо пустого «🎤 голосовое») */
+export function noteTranscript(key, extId, text) {
+  try {
+    const body = clean(text);
+    q.transcript.run(body, key, String(extId));
+    q.transcriptLast.run(`🎤 ${body}`.slice(0, 200), key);
+  } catch (err) {
+    console.error('Chat log (voice) failed:', err.message);
   }
 }
 

@@ -27,6 +27,8 @@ import {
 } from './botChats.js';
 import { CLIENT_STYLE_DEFAULT } from './botStyle.js';
 import { botAiSettings, saveBotAiSettings, botAiToday } from './botAi.js';
+import { sttConfigured } from './stt.js';
+import { reminderSettings, saveReminderSettings, upcomingReminders, recentReminders, remindersTick } from './botReminders.js';
 import { aiSettings, aiAllowed, AI_MODELS } from './itSettings.js';
 
 const STYLE_KEY = 'bots.client.style';
@@ -81,7 +83,8 @@ export async function botsOverview(staff, req, res) {
     client: {
       wa: { configured: wa.configured, connected: wa.connected, status: wa.status, me: wa.me || null, group: wa.groupSubject || null },
       telegram: Boolean(config.telegram.token), mode: wabotSettings().mode, today: todayCounts(),
-      ai: { on: botAiSettings().on, allowed: aiAllowed().ok, reason: aiAllowed().code || null, ...botAiToday() }
+      ai: { on: botAiSettings().on, allowed: aiAllowed().ok, reason: aiAllowed().code || null, ...botAiToday() },
+      voice: sttConfigured()
     },
     observer: observerStatus(),
     finance: { group: observerStatus().financeGroupSubject || null, messages: finMessages(8) },
@@ -193,6 +196,10 @@ export async function botsSettings(staff, req, res) {
       db.setSetting(STYLE_KEY, style.trim() ? style : '');
       console.log(`Client bot style ${style.trim() ? 'saved' : 'reset to default'} by ${staff.email}`);
     }
+    if (body.reminders && typeof body.reminders === 'object') {
+      saveReminderSettings(body.reminders);
+      console.log(`Client reminders saved by ${staff.email}: ${JSON.stringify(reminderSettings())}`);
+    }
     if (body.ai && typeof body.ai === 'object') {
       saveBotAiSettings({ on: Boolean(body.ai.on), model: String(body.ai.model || ''), facts: String(body.ai.facts ?? '') });
       console.log(`Client bot AI settings saved by ${staff.email}: ${body.ai.on ? 'on' : 'off'}`);
@@ -201,8 +208,17 @@ export async function botsSettings(staff, req, res) {
   const saved = db.getSetting(STYLE_KEY) || '';
   sendJson(res, 200, {
     style: saved || CLIENT_STYLE_DEFAULT, custom: Boolean(saved), defaultLength: CLIENT_STYLE_DEFAULT.length,
-    ai: { ...botAiSettings(), models: AI_MODELS.map((m) => ({ id: m.id, name: m.name })), defaultModel: aiSettings().model, allowed: aiAllowed().ok, reason: aiAllowed().code || null }
+    ai: { ...botAiSettings(), models: AI_MODELS.map((m) => ({ id: m.id, name: m.name })), defaultModel: aiSettings().model, allowed: aiAllowed().ok, reason: aiAllowed().code || null },
+    reminders: { ...reminderSettings(), upcoming: await upcomingReminders(), recent: recentReminders(20) }
   });
+}
+
+/** POST /api/staff/bots/reminders/run — «Отправить сейчас»: включённые напоминания, не дожидаясь вечера */
+export async function botsRemindersRun(staff, req, res) {
+  needBoss(staff);
+  const sent = await remindersTick(Date.now(), { force: true });
+  console.log(`Reminders sent now by ${staff.email}: ${sent}`);
+  sendJson(res, 200, { ok: true, sent, reminders: { ...reminderSettings(), upcoming: await upcomingReminders(), recent: recentReminders(20) } });
 }
 
 /** Стиль общения для ИИ-менеджера: сохранённый в портале или стандартный (руководство Алексея) */

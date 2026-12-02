@@ -27,7 +27,7 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import makeWASocket, {
-  useMultiFileAuthState, DisconnectReason, Browsers, normalizeMessageContent, getContentType, generateMessageIDV2,
+  useMultiFileAuthState, DisconnectReason, Browsers, normalizeMessageContent, getContentType, generateMessageIDV2, downloadMediaMessage,
   WAMessageStubType,
   fetchLatestWaWebVersion, fetchLatestBaileysVersion
 } from 'baileys';
@@ -671,6 +671,16 @@ http.createServer(async (req, res) => {
       const { to, data, caption } = await readJson(req, 12 * 1024 * 1024);
       if (!to || !data) return send(res, 400, { error: 'bad_file' });
       return send(res, 200, { id: await sendImage(String(to), data, caption) });
+    }
+    // Вложение клиента (голосовое — для распознавания речи): из последних сообщений
+    if (req.method === 'POST' && url.pathname === '/media') {
+      const { id } = await readJson(req);
+      const msg = recentMsgs.get(String(id || ''));
+      if (!msg || !sock) return send(res, 404, { error: 'not_found' });
+      const content = normalizeMessageContent(msg.message);
+      const media = content?.[getContentType(content)] || {};
+      const buffer = await downloadMediaMessage(msg, 'buffer', {}, { logger: quiet, reuploadRequest: sock.updateMediaMessage });
+      return send(res, 200, { mime: media.mimetype || null, seconds: Number(media.seconds) || null, data: buffer.toString('base64') });
     }
     if (req.method === 'POST' && url.pathname === '/forward') {
       const { id, to } = await readJson(req);
