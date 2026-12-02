@@ -481,7 +481,8 @@ export function moneyByDay({ from, to }, now = Date.now()) {
     d.depositsIn += m.deposit;
     d.depositsOut += m.moneyOut;
     d.ops.push({ id: row.id, at: isoOf(row.at), kind: row.kind, plates: m.plates.map((x) => x.plate), revenue: round(m.revenue), prepaid: round(prepaid),
-      deposit: round(m.deposit), out: round(m.moneyOut), portal: Boolean(row.portal) });
+      deposit: round(m.deposit), out: round(m.moneyOut), moneyIn: round(m.moneyIn), cash: Boolean(m.cashLike), transfer: Boolean(m.transferLike),
+      portal: Boolean(row.portal), author: row.author_name || row.author || null, text: String(row.text || '').slice(0, 600) });
   }
   const cashMeta = cashbookMeta();
   const notes = groupCashNotes(rates);
@@ -495,6 +496,13 @@ export function moneyByDay({ from, to }, now = Date.now()) {
     });
   }
   return days;
+}
+
+/** Сообщения группы «Expense:» и «Cash handover:» за [a, b) — для журнала денег */
+export function cashNotesBetween(a, b) {
+  const { rates } = currentRates();
+  return groupCashNotes(rates).filter((n) => n.at >= a && n.at < b)
+    .map((n) => ({ id: n.id, at: isoOf(n.at), type: n.type, thb: round(n.thb), text: n.text, plate: n.plate, category: n.category ? CATEGORY_LABEL[n.category] : null, author: n.author_name || n.author || null }));
 }
 
 /* -------------------------------------------------------------- Отчёт */

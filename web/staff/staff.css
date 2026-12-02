@@ -932,6 +932,20 @@ html:lang(my) .tabs button { font-size: 11px; line-height: 1.5; }
 .fin-recon__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; text-align: left; background: none; border: 0; padding: 4px 0; color: inherit; font: inherit; cursor: pointer; }
 .fin-recon--none .fin-recon__head { cursor: default; }
 .fin-recon h4 { margin: 12px 0 6px; }
+/* Журнал денег: метки источника, строки с расхождением, переключатели дня */
+.fin-src { display: inline-block; font-size: 12px; font-weight: 700; padding: 1px 6px; border-radius: 6px; }
+.fin-src--grp { background: var(--free-bg); color: var(--free); }
+.fin-src--acc { background: #efe7fb; color: #6b3fb0; }
+.fin-j--bad { background: var(--rent-bg); }
+li.fin-j--bad { border-radius: 8px; padding: 6px 8px; }
+.fin-jbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.fin-jdate { width: auto; max-width: 170px; }
+.fin-jcell { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.fin-jpairs td { vertical-align: top; }
+.fin-now { margin-bottom: 12px; }
+.fin-tile--bad .stat__value { color: var(--rent); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .fin-src--acc { background: #3a2a55; color: #d6c2ff; } }
+:root[data-theme="dark"] .fin-src--acc { background: #3a2a55; color: #d6c2ff; }
 .fin-more { color: var(--warn); }
 .fin-less { color: var(--rent); }
 .fin-list { list-style: none; padding: 0; margin: 0 0 10px; display: grid; gap: 8px; font-size: 14px; }

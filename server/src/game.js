@@ -310,6 +310,11 @@ function gameFinance(finance, now) {
   return { source: 'report', cashToday: finance.cashToday, depositsHeld: finance.depositsHeld, wallets: [], ...common };
 }
 
+/** Кассы и прибыль «сейчас» — как в игре (для «Финансов»): операционная, залоговая, прибыль за день и месяц */
+export async function moneyNow(now = Date.now()) {
+  return gameFinance(await financeNow(now), now);
+}
+
 /** GET /api/staff/game/state?since=ISO */
 export async function gameState(staff, req, res, url) {
   if (!can(staff, 'game.view')) throw new HttpError(403, 'no_section_access');

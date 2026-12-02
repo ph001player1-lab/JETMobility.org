@@ -63,9 +63,9 @@ import { crmList, crmClient, saveClient, setTags, addNote, mergeClients, importC
 import { recognizeContractPhotos, AiError } from './ai/recognize.js';
 import { renterOf, parsePhotos, contractProposal } from './ai/proposal.js';
 import { mediaCounts, fleetMediaList, fleetMediaFile } from './vehicleMedia.js';
-import { gameState, gameLog } from './game.js';
+import { gameState, gameLog, moneyNow } from './game.js';
 import { financeAiLog, financeAiIgnore, financeAiRetry } from './groupFinance.js';
-import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored as finIgnore, finMessages, parsing as finParsing } from './finbot.js';
+import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored as finIgnore, finMessages, parsing as finParsing, moneyJournal } from './finbot.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { opDrafts, opDraftCreate, opDraftGet, opDraftPhotoAdd, opDraftPhotoGet, opDraftPhotoDelete, opDraftUpdate, opDraftCancel, opDraftRecognize, opDraftManual,
   opDraftApply, opDraftAttach, opVehicle, opQuote, expensesList, expensePhoto, expenseDelete, moneyDelete, allowedOps } from './operations.js';
@@ -793,6 +793,20 @@ async function finReconRoute(staff, req, res, url) {
   });
 }
 
+/** GET /api/staff/finance/journal?day= — журнал денег за день: рабочая группа и отчёт бухгалтера */
+async function finJournalRoute(staff, req, res, url) {
+  needAny(staff, ['finance.view']);
+  const today = todayIso();
+  const day = isDayStr(url.searchParams.get('day')) && url.searchParams.get('day') <= today ? url.searchParams.get('day') : today;
+  sendJson(res, 200, moneyJournal(day));
+}
+
+/** GET /api/staff/finance/now — кассы и прибыль сейчас (как в игре) */
+async function finNowRoute(staff, req, res) {
+  needAny(staff, ['finance.view']);
+  sendJson(res, 200, await moneyNow());
+}
+
 /** GET /api/staff/finance/recon/file?id= — фото или файл отчёта */
 async function finReconFile(staff, req, res, url) {
   needAny(staff, ['finance.view']);
@@ -1094,6 +1108,8 @@ const ROUTES = {
   // «ИИ-касса»: сообщения группы про деньги, разобранные ИИ (тест)
   'GET /api/staff/finance/ai-log': signedIn(financeAiLog),
   'GET /api/staff/finance/recon': signedIn(finReconRoute),
+  'GET /api/staff/finance/journal': signedIn(finJournalRoute),
+  'GET /api/staff/finance/now': signedIn(finNowRoute),
   'GET /api/staff/finance/recon/file': signedIn(finReconFile),
   'POST /api/staff/finance/recon/upload': signedIn(finReconUpload),
   'POST /api/staff/finance/recon/reparse': signedIn(finReconReparse),
@@ -1208,7 +1224,7 @@ const DEV_STAFF = { email: 'developer@diag', name: 'Developer (read-only)', role
 export const DEV_PATHS = ['/fleet', '/fleet/payments', '/dashboard', '/requests', '/finance', '/finance/ai-log', '/journal', '/journal/reconcile',
   '/journal/timesheet', '/crm', '/crm/client', '/tickets', '/ops', '/ops/one', '/ops/bookings', '/expenses', '/game/state', '/game/log',
   '/price', '/price/quote', '/server', '/server/status', '/wabot', '/wa', '/docs', '/docs/one', '/marketing', '/marketing/details',
-  '/discounts', '/models', '/site-contacts', '/parkings', '/finance/recon'];
+  '/discounts', '/models', '/site-contacts', '/parkings', '/finance/recon', '/finance/journal', '/finance/now'];
 
 /** GET-запрос портала от имени «разработчика»: { status, body } (JSON как у портала) */
 export async function developerGet(pathname, params) {

@@ -15,7 +15,7 @@
     booking: 'Бронь', issue: 'Выдача', return: 'Возврат', extension: 'Продление', payment: 'Оплата', changed: 'Замена', pickup_task: 'Забрать (задание)'
   };
   const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
-  const SECTIONS = [['recon', 'Сверка с бухгалтером'], ['sum', 'Сводка'], ['disc', 'Скидки'], ['cash', 'Касса'], ['ai', 'ИИ-касса'], ['dep', 'Залоги'], ['debt', 'Долги'], ['cars', 'Машины'], ['exp', 'Расходы'], ['fc', 'Прогноз'], ['ws', 'Сверка']];
+  const SECTIONS = [['recon', 'Сверка с бухгалтером'], ['journal', 'Журнал денег'], ['sum', 'Сводка'], ['disc', 'Скидки'], ['cash', 'Касса'], ['ai', 'ИИ-касса'], ['dep', 'Залоги'], ['debt', 'Долги'], ['cars', 'Машины'], ['exp', 'Расходы'], ['fc', 'Прогноз'], ['ws', 'Сверка']];
   const ERRORS = {
     not_cashbook: 'Это не выгрузка «Касса» из WS: нужен файл .xlsx с колонками «Дата», «Назначение платежа», «Приход», «Расход».',
     admin_only: 'Это может только админ.',
@@ -29,8 +29,14 @@
   const RECON_KEYS = { revenue: 'Выручка (аренда и услуги)', prepaid: 'Предоплаты броней', depositsIn: 'Залоги — взяли', depositsOut: 'Залоги — вернули', expenses: 'Расходы' };
   const RECON_CAR = {
     ok: ['✓ сходится', 'fin-ok'], diff: ['⚠ суммы разные', 'fin-less'], not_in_portal: ['⛔ нет в портале', 'fin-less'],
-    not_in_report: ['⛔ нет у бухгалтера', 'fin-less'], other_day: ['↔ в портале соседним днём', 'fin-ok']
+    not_in_report: ['⛔ нет у бухгалтера', 'fin-less'], other_day: ['↔ соседним днём', 'fin-ok'], plate_typo: ['≈ опечатка в номере?', 'fin-less']
   };
+  // Журнал денег: метка строки (есть в обоих чатах, только в одном…)
+  const J_STATUS = {
+    ok: ['✓ есть в обоих', 'fin-ok'], diff: ['≠ суммы разные', 'fin-less'], only_group: ['⚠ только в группе', 'fin-less'], only_acc: ['⚠ только у бухгалтера', 'fin-less'],
+    other_day: ['↔ соседним днём', 'fin-ok'], typo: ['≈ опечатка в номере?', 'fin-less'], info: ['ℹ не выручка', 'fin-ok'], no_report: ['отчёта бухгалтера нет', 'fin-ok']
+  };
+  const J_BAD = new Set(['diff', 'only_group', 'only_acc', 'typo']);
   const RECON_SELF = {
     income_sum: (x) => `Приход в отчёте не сходится: касса на начало + строки = ${x.expected}, в итоговой строке ${x.actual}.`,
     expenses_sum: (x) => `Расходы в отчёте не сходятся: сумма строк ${x.expected}, в итоговой строке ${x.actual}.`,
@@ -50,7 +56,8 @@
       preset: 'month', data: null, failed: false, loading: false, sort: 'revenue', opsAll: false, upload: null,
       wsOnlyAll: false, groupOnlyAll: false, debtsAll: false, withheldAll: false, loansOpen: false, loansMsg: null,
       disc: null, discAll: false, discMsg: null, receipts: null, receiptsAll: false, ai: null, aiAll: false, aiPortalAll: false,
-      recon: null, reconMsg: null, reconOpen: new Set()
+      recon: null, reconMsg: null, reconOpen: new Set(),
+      now: null, journal: null, jDay: null, jMode: 'feed', jOnlyBad: false, jType: 'all', jLoading: false
     };
 
     // Даты и числа — всегда по-русски, время по Бангкоку
@@ -103,6 +110,10 @@
           api(`/finance/recon?from=${from}&to=${to}`).catch(() => null)]);
         st.data = data;
         st.recon = recon;
+        // Журнал денег: по умолчанию — последний день с отчётом бухгалтера (иначе вчера)
+        if (!st.jDay) st.jDay = recon?.days?.find((x) => x.report)?.day || bkk(Date.now() - DAY_MS);
+        api('/finance/now').then((x) => { st.now = x; ctx.rerender(); }).catch(() => null);
+        loadJournal();
         st.ai = ai;
         st.disc = disc;
         st.receipts = receipts;
@@ -586,6 +597,103 @@
         ${a.portal.length ? `<h4>Из «＋ Операция» (без ИИ)</h4><ul class="fin-ops">${portalItems}</ul>${showAll('aiPortalAll', a.portal.length, 10)}` : ''}`, intro);
     }
 
+    /* ------------------------------------------- Сейчас: кассы и прибыль */
+
+    function renderNow() {
+      const f = st.now;
+      if (!f) return '';
+      const ai = f.source === 'ai';
+      const p = f.profit || {};
+      const today = p.today || {};
+      const month = p.total || {};
+      const monthLabel = p.month ? monthName(p.month) : 'этот месяц';
+      return `<div class="stats fin-tiles fin-now">
+        ${tile('💰 Операционная касса', baht(f.cashToday), ai ? `в сейфе офиса ${baht(f.office?.op)}, на руках у сотрудников ${baht(f.onHand?.op)}` : 'наличный приход за сегодня (ИИ-касса ещё не заполнена)')}
+        ${tile('🔒 Залоговая касса', baht(f.depositsHeld), ai ? `в залоговом сейфе ${baht(f.office?.dep)}, на руках ${baht(f.onHand?.dep)}` : 'залоги на руках по отчётам группы')}
+        ${tile('📈 Прибыль сегодня', `${today.profit >= 0 ? '+' : ''}${baht(today.profit)}`, `выручка ${baht(today.revenue)} − расходы ${baht(today.expenses)}${today.expensesKnown ? '' : ' (расходов за день нет)'}`, today.profit < 0 ? 'bad' : '')}
+        ${tile(`📅 Прибыль: ${monthLabel}`, `${month.profit >= 0 ? '+' : ''}${baht(month.profit)}`, `выручка ${baht(month.revenue)} − расходы ${baht(month.expenses)}${f.audit && !f.audit.done ? ' · ⚠ не сверено' : ''}`, month.profit < 0 ? 'bad' : '')}
+      </div>`;
+    }
+
+    /* --------------------------------------------- Журнал денег за день */
+
+    async function loadJournal() {
+      if (!st.jDay) return;
+      st.jLoading = true;
+      try {
+        st.journal = await api(`/finance/journal?day=${st.jDay}`);
+      } catch {
+        st.journal = null;
+      }
+      st.jLoading = false;
+      ctx.rerender();
+    }
+
+    const shiftDay = (d, n) => bkk(Date.parse(`${d}T12:00:00+07:00`) + n * DAY_MS);
+    const jMoney = (x) => {
+      if (x.src === 'acc') {
+        const foreign = x.currency && x.currency !== 'THB' ? ` ≈ ${baht(x.thb)}` : '';
+        const how = x.type === 'expense' ? '' : x.inCash ? ' · в кассу' : x.method === 'transfer' ? ' · перевод' : '';
+        return `${num(x.amount)} ${x.currency || 'THB'}${foreign}${how}`;
+      }
+      if (x.money) {
+        const m = x.money;
+        const parts = [m.revenue && `выручка ${baht(m.revenue)}`, m.prepaid && `предоплата ${baht(m.prepaid)}`, m.deposit && `залог ${baht(m.deposit)}`,
+          m.returned && `вернули ${baht(m.returned)}`, m.received && !m.revenue && !m.prepaid && !m.deposit && `получено ${baht(m.received)}`].filter(Boolean);
+        return `${parts.join(' · ') || '—'}${x.method === 'cash' ? ' · наличные' : x.method === 'transfer' ? ' · перевод' : ''}`;
+      }
+      return baht(x.thb);
+    };
+    const jSrc = (x) => (x.src === 'acc' ? '<span class="fin-src fin-src--acc">🟣 Бухгалтер</span>' : `<span class="fin-src fin-src--grp">🟢 ${x.portal ? 'Портал' : 'Группа'}</span>`);
+    const jBadge = (status) => (J_STATUS[status] ? `<span class="jr-small ${J_STATUS[status][1]}">${esc(J_STATUS[status][0])}</span>` : '');
+    const jPass = (x) => (!st.jOnlyBad || J_BAD.has(x.status)) && (st.jType === 'all' || (st.jType === 'vehicle' ? x.type === 'vehicle' : st.jType === 'expense' ? x.type === 'expense' : true));
+    function jItem(x) {
+      const what = [x.title, x.category, x.vehicle].filter(Boolean).join(' · ');
+      const src = x.src === 'group' && x.text ? `<details class="fin-ai-src"><summary>текст</summary><pre class="fin-template">${esc(x.text)}</pre></details>` : x.text && x.src === 'acc' ? `<span class="muted jr-small">«${esc(x.text)}»</span>` : '';
+      return `<li class="fin-j${J_BAD.has(x.status) ? ' fin-j--bad' : ''}">
+        <div>${jSrc(x)} <span class="muted jr-small">${x.src === 'acc' ? 'из отчёта за день' : esc(when(x.at))}${x.author && x.src === 'group' ? ` · ${esc(x.author)}` : ''}</span> ${plates(x.plates)} ${jBadge(x.status)}</div>
+        <div><b>${esc(what)}</b> — ${esc(jMoney(x))}${x.src === 'group' && x.plates?.[0] && !x.portal ? journalLink(x.plates[0]) : ''}</div>${src}
+      </li>`;
+    }
+    function renderJournal() {
+      const j = st.journal;
+      const d = st.jDay;
+      if (!d) return '';
+      const today = bkk(Date.now());
+      const chip = (key, val, label) => `<button type="button" class="chip" data-fin-j="${key}:${val}" aria-pressed="${String(st[key]) === String(val)}">${esc(label)}</button>`;
+      const head = `<div class="fin-jbar">
+          <button type="button" class="btn btn--small" data-fin-jday="-1" aria-label="Предыдущий день">←</button>
+          <input class="search fin-jdate" type="date" value="${esc(d)}" max="${esc(today)}" data-fin-jdate>
+          <button type="button" class="btn btn--small" data-fin-jday="1" aria-label="Следующий день"${d >= today ? ' disabled' : ''}>→</button>
+          <div class="chips">${chip('jMode', 'feed', 'Лента')}${chip('jMode', 'pairs', 'Парами')}</div>
+          <div class="chips">${chip('jOnlyBad', false, 'Все строки')}${chip('jOnlyBad', true, 'Только расхождения')}</div>
+          <div class="chips">${chip('jType', 'all', 'Все статьи')}${chip('jType', 'vehicle', 'Машины')}${chip('jType', 'expense', 'Расходы')}</div>
+        </div>`;
+      if (!j || j.day !== d) return section('journal', 'Журнал денег', `${head}<p class="muted">${st.jLoading ? 'Загружаем…' : 'Нет данных.'}</p>`);
+      const r = j.report;
+      const info = r ? `<p class="muted jr-small">🟣 Отчёт бухгалтера: ${esc(r.author || '—')}, ${esc(when(r.at))}${r.file ? ` · <a href="/api/staff/finance/recon/file?id=${r.id}" target="_blank" rel="noopener">открыть отчёт</a>` : ''} · касса ${esc(baht(r.vault))} → ${esc(baht(r.closing))}</p>`
+        : '<p class="muted jr-small">🟣 Отчёта бухгалтера за этот день нет — видно только рабочую группу.</p>';
+      let body;
+      if (st.jMode === 'pairs') {
+        const rows = j.rows.filter((row) => (!st.jOnlyBad || J_BAD.has(row.status)) && (st.jType === 'all' || row.type === st.jType));
+        const cell = (list) => (list.length ? `<ul class="fin-jcell">${list.map((x) => `<li>${esc([x.title, x.category].filter(Boolean).join(' · '))}: <b>${esc(jMoney(x))}</b>${x.src === 'group' ? ` <span class="muted jr-small">${esc(when(x.at))}${x.author ? ` · ${esc(x.author)}` : ''}</span>` : ''}</li>`).join('')}</ul>` : '<span class="muted">—</span>');
+        body = rows.length ? `<div class="table-wrap"><table class="fin-table fin-jpairs"><thead><tr><th>Машина / статья</th><th>🟢 Рабочая группа</th><th>🟣 Бухгалтер</th><th></th></tr></thead><tbody>
+          ${rows.map((row) => `<tr class="${J_BAD.has(row.status) ? 'fin-j--bad' : ''}"><td>${row.type === 'vehicle' ? `${plates(row.plates)}${row.otherPlate ? ' <span class="muted jr-small">(номер расходится)</span>' : ''} ` : ''}${esc(row.title || '')}</td>
+            <td>${cell(row.group)}</td><td>${cell(row.acc)}</td><td>${jBadge(row.status)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Ничего не найдено.</p>';
+      } else {
+        const list = j.feed.filter(jPass);
+        body = list.length ? `<ul class="fin-ops">${list.map(jItem).join('')}</ul>` : '<p class="muted">Ничего не найдено.</p>';
+      }
+      const totals = j.totals ? `<details class="fin-ai-src"><summary>Итоги дня (как в «Сверке»)</summary><div class="table-wrap"><table class="fin-table"><tbody>
+        ${j.totals.map((t) => `<tr><td>${esc(RECON_KEYS[t.key] || t.key)}</td><td class="fin-num">🟣 ${esc(baht(t.accountant))}</td><td class="fin-num">🟢 ${esc(baht(t.portal))}</td><td class="fin-num ${t.ok ? 'fin-ok' : 'fin-less'}">${t.ok ? '✓' : esc(signed(t.diff))}</td></tr>`).join('')}
+        </tbody></table></div></details>` : '';
+      const intro = 'Все движения денег за день из обоих чатов: 🟢 рабочая группа (отчёты с деньгами, «Expense:», сдача кассы, «＋ Операция» и чеки) и 🟣 отчёт бухгалтера. '
+        + 'У каждой строки метка: есть в обоих, только в одном, суммы разные. «Парами» — рядом то, что совпало.';
+      return section('journal', `Журнал денег — ${day(d)}`, `${head}${info}
+        <p class="muted jr-small">В группе: ${j.counts.group} · у бухгалтера: ${j.counts.acc}${j.counts.diff ? ` · <b class="fin-less">расхождений: ${j.counts.diff}</b>` : ''}</p>
+        ${body}${totals}`, intro);
+    }
+
     /* ---------------------------------------- Сверка с отчётом бухгалтера */
 
     async function uploadReport(file) {
@@ -627,7 +735,7 @@
           <td class="fin-num ${t.ok ? 'fin-ok' : 'fin-less'}">${t.ok ? '✓' : esc(signed(t.diff))}</td></tr>`).join('')}</tbody></table></div>`;
       const amt = (o) => (o ? [o.revenue && `выручка ${baht(o.revenue)}`, o.prepaid && `предоплата ${baht(o.prepaid)}`, o.deposit && `залог ${baht(o.deposit)}`, o.returned && `вернули ${baht(o.returned)}`].filter(Boolean).join(' · ') || '—' : '—');
       const cars = x.vehicles.length ? `<h4>По машинам</h4><div class="table-wrap"><table class="fin-table"><thead><tr><th>Машина</th><th>У бухгалтера</th><th>В портале</th><th></th></tr></thead><tbody>
-        ${x.vehicles.map((v) => `<tr><td><span class="plate">#${esc(v.plate)}</span> ${esc(v.name)}</td><td>${esc(amt(v.accountant))}${v.lines.length ? `<div class="muted jr-small">${esc(v.lines.join(' · '))}</div>` : ''}</td>
+        ${x.vehicles.map((v) => `<tr><td><span class="plate">#${esc(v.plate)}</span>${v.otherPlate ? ` → <span class="plate">#${esc(v.otherPlate)}</span> <span class="muted jr-small">у бухгалтера → в портале${v.portalName ? ` (${esc(v.portalName)})` : ''}</span>` : ''} ${esc(v.name)}${v.combined ? ' <span class="muted jr-small">(в группе одним отчётом)</span>' : ''}</td><td>${esc(amt(v.accountant))}${v.lines.length ? `<div class="muted jr-small">${esc(v.lines.join(' · '))}</div>` : ''}</td>
           <td>${esc(amt(v.portal))}</td><td class="${RECON_CAR[v.status][1]}">${esc(RECON_CAR[v.status][0])}${v.status !== 'ok' ? journalLink(v.plate) : ''}</td></tr>`).join('')}</tbody></table></div>` : '';
       const self = x.self.length ? `<div class="fin-warn">⚠️ <b>Ошибки в самом отчёте</b><ul>${x.self.map((i) => `<li>${esc(RECON_SELF[i.code] ? RECON_SELF[i.code]({ ...i, expected: baht(i.expected), actual: baht(i.actual) }) : i.code)}</li>`).join('')}</ul></div>` : '';
       const unsure = r.unsure.length ? `<p class="muted jr-small">❓ ИИ не уверен: ${esc(r.unsure.join(' · '))}</p>` : '';
@@ -708,11 +816,13 @@
       const nav = SECTIONS.map(([id, label]) => `<button type="button" class="link" data-fin-go="${id}">${esc(label)}</button>`).join('');
       return `
         <div class="fin${st.loading ? ' fin--loading' : ''}">
+          ${renderNow()}
           <div class="chips">${presets}</div>
           <p class="muted jr-small">${esc(day(d.period.from))} — ${esc(day(d.period.to))} (${d.period.days} дн.) · всё в батах, валюты ${d.rates.approximate ? 'по примерному курсу' : `по курсу на ${esc(when(d.rates.at))}`}: ${esc(rates)}</p>
           <nav class="fin-nav" aria-label="Разделы">${nav}</nav>
           ${renderDuplicates(d)}
           ${renderRecon()}
+          ${renderJournal()}
           ${renderSummary(d)}
           ${renderDiscounts()}
           ${renderCash(d)}
@@ -767,6 +877,15 @@
         send('/expenses/delete', JSON.stringify({ id: Number(expDel.dataset.finExpdel) }), 'application/json').then(load).catch(() => null);
         return true;
       }
+      const jday = el.closest('[data-fin-jday]');
+      if (jday) { st.jDay = shiftDay(st.jDay, Number(jday.dataset.finJday)); loadJournal(); return true; }
+      const jopt = el.closest('[data-fin-j]');
+      if (jopt) {
+        const [key, val] = jopt.dataset.finJ.split(':');
+        st[key] = val === 'true' ? true : val === 'false' ? false : val;
+        ctx.rerender();
+        return true;
+      }
       const rec = el.closest('[data-fin-recon]');
       if (rec) {
         const d = rec.dataset.finRecon;
@@ -796,6 +915,8 @@
     }
 
     function onChange(event) {
+      const jdate = event.target.closest?.('[data-fin-jdate]');
+      if (jdate) { if (/^\d{4}-\d{2}-\d{2}$/.test(jdate.value)) { st.jDay = jdate.value; loadJournal(); } return true; }
       const report = event.target.closest?.('[data-fin-recon-upload]');
       if (report) { uploadReport(report.files?.[0]); report.value = ''; return true; }
       const input = event.target.closest?.('[data-fin-cashbook]');
