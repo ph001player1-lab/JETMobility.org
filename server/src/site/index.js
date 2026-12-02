@@ -189,7 +189,7 @@ export async function handleSite(req, res, url) {
     return true;
   }
 
-  // Ссылки старого сайта jetrental.click: ?lang=ru → /ru/…
+  // Ссылки старого сайта: ?lang=ru → /ru/…
   const queryLang = url.searchParams.get('lang');
   let target = null;
   if (queryLang && SITE_LANGS.includes(queryLang)) target = withLang(pathname, queryLang);
