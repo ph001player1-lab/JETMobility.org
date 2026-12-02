@@ -387,7 +387,7 @@ async function withTranscript(c, body) {
   if (body.media !== 'voice' || String(body.text || '').trim() || !body.id || !sttConfigured()) return body;
   try {
     const media = await wabotCall('POST', '/media', { id: body.id });
-    const text = await transcribe(Buffer.from(String(media.data || ''), 'base64'), media.mime || 'audio/ogg');
+    const text = await transcribe(Buffer.from(String(media.data || ''), 'base64'), media.mime || 'audio/ogg', db.getChatLanguage(c.key));
     if (!text) return body;
     noteTranscript(c.key, body.id, text);
     console.log(`WhatsApp bot: voice from ${c.key} recognized (${text.length} chars)`);

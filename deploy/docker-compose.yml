@@ -6,6 +6,7 @@
 #   bot   — наш Node.js-сервер (папка server/)
 #   observer — наблюдатель рабочей группы WhatsApp (папка observer/)
 #   wabot — WhatsApp-бот для клиентов на номере компании (папка wabot/)
+#   stt   — распознавание голосовых клиентов на этом сервере (папка stt/)
 #
 # Секреты (токены, ключи) — только в /opt/kokon/.env на сервере, НЕ в git.
 # Запуск и обновление: bash /opt/kokon/app/deploy/update.sh
@@ -48,6 +49,8 @@ services:
       # Страницы сайта собирает бот: тексты (i18n.js) и версии файлов — отсюда
       SITE_DIR: /srv/web/site
       UPLOADS_DIR: /uploads
+      # Голосовые клиентов → текст: сервис stt (ниже), только внутри Docker
+      STT_URL: http://stt:8000
       # Версия кода для вкладки «Сервер» — задаёт update.sh
       APP_VERSION: ${APP_VERSION:-dev}
       APP_VERSION_DATE: ${APP_VERSION_DATE:-}
@@ -102,6 +105,21 @@ services:
     depends_on:
       - bot
 
+  # Распознавание голосовых клиентов (stt/): модель Whisper на процессоре этого
+  # сервера, голос никуда не уходит. Без секретов и без портов наружу — к нему
+  # обращается только бот. Модель скачивается при первом запуске в том stt_models.
+  # Низкий приоритет процессора и предел памяти — чтобы не мешать боту и сайту.
+  stt:
+    build: ../stt
+    restart: unless-stopped
+    environment:
+      STT_MODEL: ${STT_MODEL:-small}
+      STT_THREADS: "2"
+    volumes:
+      - stt_models:/models
+    cpu_shares: 256
+    mem_limit: 2g
+
 volumes:
   caddy_data:
   caddy_config:
@@ -110,3 +128,4 @@ volumes:
   site_uploads:
   observer_data:
   wabot_data:
+  stt_models:

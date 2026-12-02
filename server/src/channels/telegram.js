@@ -3,6 +3,7 @@
  * личных сообщений и нажатий кнопок в контекст чата.
  */
 
+import * as db from '../db.js';
 import { escapeHtml } from '../format.js';
 import { tg, sendMessage, inlineKeyboard, answerCallback, downloadFile } from '../telegram/api.js';
 import { sttConfigured, transcribe } from '../stt.js';
@@ -65,7 +66,7 @@ async function voiceText(chat, msg) {
   if (!voice?.file_id || !sttConfigured()) return null;
   try {
     const buffer = await downloadFile(voice.file_id);
-    const text = buffer ? await transcribe(buffer, voice.mime_type || 'audio/ogg') : null;
+    const text = buffer ? await transcribe(buffer, voice.mime_type || 'audio/ogg', db.getChatLanguage(chat.key)) : null;
     if (text) noteTranscript(chat.key, String(msg.message_id), text);
     return text;
   } catch (err) {

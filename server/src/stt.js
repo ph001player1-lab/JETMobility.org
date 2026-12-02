@@ -1,53 +1,60 @@
 /**
  * ============================================================================
- * Голосовые сообщения клиентов → текст (внешний сервис распознавания речи)
+ * Голосовые сообщения клиентов → текст (на нашем сервере)
  * ============================================================================
  * Клиент прислал голосовое в WhatsApp или Telegram — бот переводит его в текст
  * и отвечает, как на обычное сообщение (обычный бот или ИИ). Текст виден и в
  * переписке во вкладке «Боты» («🎤 …»).
  *
- * Сервис — любой с API «audio/transcriptions» как у OpenAI (OpenAI, Groq и др.):
- *   STT_API_KEY — ключ (bash /opt/kokon/app/deploy/set-secret.sh STT_API_KEY)
- *   STT_API_URL — адрес (по умолчанию OpenAI)
- *   STT_MODEL   — модель (по умолчанию gpt-4o-mini-transcribe)
- * Ключа нет — голосовые, как раньше, пересылаются менеджеру.
+ * Распознаёт сервис stt (папка stt/, модель Whisper на процессоре этого же
+ * сервера): голос никуда не уходит, ключи не нужны. Адрес — STT_URL (в
+ * docker-compose: http://stt:8000). Сервис недоступен или модель ещё
+ * загружается — голосовые, как раньше, пересылаются менеджеру.
  * ============================================================================
  */
 
-const DEFAULT_URL = 'https://api.openai.com/v1/audio/transcriptions';
-const DEFAULT_MODEL = 'gpt-4o-mini-transcribe';
 const MAX_BYTES = 20 * 1024 * 1024;
-const TIMEOUT_MS = 40000;
-const EXT = { 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/wav': 'wav', 'audio/webm': 'webm', 'audio/x-m4a': 'm4a' };
+// Распознавание на процессоре: минутное голосовое — до минуты; дольше не ждём
+const TIMEOUT_MS = 90000;
+const base = () => String(process.env.STT_URL || '').replace(/\/+$/, '');
 
-export const sttConfigured = () => Boolean(process.env.STT_API_KEY);
+export const sttConfigured = () => Boolean(base());
 
-/** Текст голосового или null (нет ключа, слишком большое, ошибка сервиса) */
-export async function transcribe(buffer, mime = 'audio/ogg') {
+/** Текст голосового или null (сервиса нет, файл большой, не распознали). lang — язык чата, если известен */
+export async function transcribe(buffer, mime = 'audio/ogg', lang = null) {
   if (!sttConfigured() || !buffer?.length || buffer.length > MAX_BYTES) return null;
-  const type = String(mime || 'audio/ogg').split(';')[0].trim().toLowerCase();
-  const form = new FormData();
-  form.set('file', new Blob([buffer], { type }), `voice.${EXT[type] || 'ogg'}`);
-  form.set('model', process.env.STT_MODEL || DEFAULT_MODEL);
-  form.set('response_format', 'json');
   const started = Date.now();
   try {
-    const response = await fetch(process.env.STT_API_URL || DEFAULT_URL, {
+    const response = await fetch(`${base()}/transcribe`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${process.env.STT_API_KEY}` },
-      body: form,
+      headers: { 'Content-Type': String(mime || 'audio/ogg').split(';')[0], ...(lang ? { 'X-Language': String(lang).slice(0, 5) } : {}) },
+      body: buffer,
       signal: AbortSignal.timeout(TIMEOUT_MS)
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      console.error(`Speech-to-text failed: HTTP ${response.status} ${data?.error?.message || ''}`.trim());
+      console.error(`Speech-to-text failed: HTTP ${response.status} ${data.error || ''}`.trim());
       return null;
     }
     const text = String(data.text || '').replace(/\s+/g, ' ').trim();
-    console.log(`Speech-to-text: ${Math.round(buffer.length / 1024)} KB → ${text.length} chars (${Date.now() - started} ms)`);
+    console.log(`Speech-to-text: ${data.seconds ?? '?'} s of audio (${data.language || '?'}) → ${text.length} chars in ${Date.now() - started} ms`);
     return text || null;
   } catch (err) {
     console.error('Speech-to-text failed:', err.name === 'TimeoutError' ? 'timeout' : err.message);
     return null;
   }
+}
+
+/** Для вкладки «Боты»: сервис на связи, модель загружена? { ready, model, error } или null (недоступен) */
+let health = { at: 0, value: null };
+export async function sttHealth() {
+  if (!sttConfigured()) return null;
+  if (Date.now() - health.at < 60000) return health.value;
+  let value = null;
+  try {
+    const response = await fetch(`${base()}/health`, { signal: AbortSignal.timeout(3000) });
+    if (response.ok) value = await response.json();
+  } catch { /* недоступен */ }
+  health = { at: Date.now(), value };
+  return value;
 }

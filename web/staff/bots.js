@@ -68,6 +68,14 @@
       return `✅ ${esc(t('bt.aiLine', { calls: ai.ok, manager: ai.manager, usd: ai.usd.toFixed(2) }))}${err}`;
     }
 
+    /** Голосовые: распознаются на нашем сервере / модель загружается / сервис недоступен */
+    function voiceLine(v) {
+      if (!v?.on) return `⚪ ${esc(t('bt.voiceOff'))}`;
+      if (v.ready) return `✅ ${esc(t('bt.voiceOn', { model: v.model || '' }))}`;
+      if (v.error) return `🔴 ${esc(t('bt.voiceFailed', { error: v.error }))}`;
+      return v.down ? `🟠 ${esc(t('bt.voiceDown'))}` : `🟠 ${esc(t('bt.voiceLoading'))}`;
+    }
+
     function summary() {
       const d = st.data;
       if (!d) return `<div class="empty">${esc(t(st.failed ? 'app.loadFailed' : 'app.loading'))}</div>`;
@@ -83,7 +91,7 @@
             ['WhatsApp', esc(wa)], [t('bt.mode'), esc(t(`bt.mode.${c.mode}`))], ['Telegram', esc(c.telegram ? `✅ ${t('bt.on')}` : `⚪ ${t('bt.off')}`)],
             [t('bt.today'), esc(t('bt.todayLine', { chats: c.today.chats, client: c.today.client, bot: c.today.bot, manager: c.today.manager }))],
             [t('bt.ai'), aiLine(c.ai)],
-            [t('bt.voice'), esc(c.voice ? `✅ ${t('bt.voiceOn')}` : `⚪ ${t('bt.voiceOff')}`)]
+            [t('bt.voice'), voiceLine(c.voice)]
           ], esc(t('bt.clientTip')))}
           ${card('👀', t('bt.observer'), [
             [t('bt.workGroup'), esc(o.groupSubject ? `${o.connected ? '✅' : '🟠'} ${o.groupSubject}` : '—')],

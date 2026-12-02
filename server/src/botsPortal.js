@@ -27,7 +27,7 @@ import {
 } from './botChats.js';
 import { CLIENT_STYLE_DEFAULT } from './botStyle.js';
 import { botAiSettings, saveBotAiSettings, botAiToday } from './botAi.js';
-import { sttConfigured } from './stt.js';
+import { sttHealth } from './stt.js';
 import { reminderSettings, saveReminderSettings, upcomingReminders, recentReminders, remindersTick } from './botReminders.js';
 import { aiSettings, aiAllowed, AI_MODELS } from './itSettings.js';
 
@@ -84,7 +84,7 @@ export async function botsOverview(staff, req, res) {
       wa: { configured: wa.configured, connected: wa.connected, status: wa.status, me: wa.me || null, group: wa.groupSubject || null },
       telegram: Boolean(config.telegram.token), mode: wabotSettings().mode, today: todayCounts(),
       ai: { on: botAiSettings().on, allowed: aiAllowed().ok, reason: aiAllowed().code || null, ...botAiToday() },
-      voice: sttConfigured()
+      voice: await sttHealth().then((h) => ({ on: Boolean(process.env.STT_URL), ready: Boolean(h?.ready), model: h?.model || null, error: h?.error || null, down: !h }))
     },
     observer: observerStatus(),
     finance: { group: observerStatus().financeGroupSubject || null, messages: finMessages(8) },
