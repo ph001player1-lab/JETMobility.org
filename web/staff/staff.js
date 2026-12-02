@@ -1238,8 +1238,21 @@
     onChanged: () => { loadData(); }
   });
 
+  /* ------------------------------------------- «Помощник» сотрудников (кнопка ✨) */
+
+  const assistant = window.STAFF_ASSISTANT.create({
+    api, t, esc,
+    signedIn: () => Boolean(state.user),
+    user: () => state.user?.email || null,
+    tab: () => state.tab,
+    speechLang: () => ({ en: 'en-US', ru: 'ru-RU', th: 'th-TH' }[lang] || 'en-US'),
+    setTab: (tab) => setTab(tab),
+    reload: () => loadData()
+  });
+
   /** Кнопка «＋ Операция»: на всех вкладках; число — открытые операции (например, начатые на телефоне) */
   function renderOpButton() {
+    assistant.renderButton();
     let btn = document.getElementById('op-fab');
     if (!state.user || !anyOp()) { btn?.remove(); return; }
     if (!btn) {

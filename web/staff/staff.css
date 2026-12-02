@@ -2085,3 +2085,25 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 .rqc__due { margin-left: auto; color: var(--muted); }
 .rqc__due.is-late { color: var(--rent); font-weight: 700; }
 .rt-form textarea, .rq-lost textarea, .req-note-form textarea { font-family: inherit; font-size: 15px; }
+
+/* «Помощник» сотрудников: кнопка ✨ слева внизу и окно-чат (строка ввода — как в переписке с клиентом) */
+.as-fab { position: fixed; left: 16px; bottom: calc(84px + var(--safe-bottom, 0px)); z-index: 30; display: inline-flex; align-items: center; gap: 6px;
+  min-height: 52px; padding: 0 18px; border: 0; border-radius: 26px; background: var(--navy); color: #fff; font: inherit; font-size: 18px; font-weight: 700;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .25); cursor: pointer; }
+.as-fab__label { font-size: 15px; }
+@media (min-width: 860px) { .as-fab { bottom: 24px; left: 24px; } }
+@media (max-width: 480px) { .as-fab__label { display: none; } .as-fab { width: 56px; justify-content: center; padding: 0; font-size: 24px; } }
+@media (prefers-color-scheme: dark) { .as-fab { background: var(--surface-2); border: 1px solid var(--line); } }
+.as-head h2 { margin: 0; font-size: 20px; }
+.as-msg--user { align-self: flex-end; background: var(--reserve-bg); border-bottom-right-radius: 4px; }
+.as-msg--assistant { align-self: flex-start; background: var(--surface-2); border-bottom-left-radius: 4px; }
+.as-done { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.as-hello { margin: auto 0; padding: 12px 4px; }
+.as-hello p { margin: 0 0 6px; }
+.as-suggest { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.as-dots { display: inline-flex; gap: 3px; margin-left: 6px; }
+.as-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: as-dot 1.2s infinite; }
+.as-dots i:nth-child(2) { animation-delay: .2s; }
+.as-dots i:nth-child(3) { animation-delay: .4s; }
+@keyframes as-dot { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .as-dots i { animation: none; } }

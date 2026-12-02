@@ -182,6 +182,31 @@ export async function createTicket(staff, req, res) {
   sendJson(res, 200, { ticket: publicTicket(row, staff) });
 }
 
+/**
+ * Тикет от помощника портала: то же, что кнопка «Ошибка / предложение», плюс картинка из чата
+ * помощника (скриншот). Возвращает строку тикета; ошибки — HttpError.
+ */
+export async function createTicketFromAssistant(staff, { kind, category, text: body, tab }, shot = null) {
+  const k = KINDS.includes(kind) ? kind : 'idea';
+  const cat = k === 'bug' ? (CATEGORIES.includes(category) ? category : 'other') : null;
+  const text = clip(body, MAX_TEXT).trim();
+  if (text.length < 3) throw new HttpError(400, 'ticket_text_required');
+  if (!createLimiter.hit(staff.email)) throw new HttpError(429, 'too_many_requests');
+  const at = now();
+  const place = /^[a-z]{2,20}$/.test(String(tab || '')) ? tab : null;
+  const { lastInsertRowid } = q.insert.run(k, cat, text, staff.email, staff.name || staff.email, place, JSON.stringify({ type: 'assistant' }), 'assistant', at, at);
+  const row = q.byId.get(Number(lastInsertRowid));
+  if (shot?.buffer && IMAGE_TYPES[shot.mime] && shot.buffer.length <= MAX_SHOT_BYTES && looksLike(shot.buffer, IMAGE_TYPES[shot.mime])) {
+    fs.mkdirSync(SHOTS_DIR, { recursive: true });
+    const name = `${row.id}-${crypto.randomBytes(6).toString('hex')}.${IMAGE_TYPES[shot.mime]}`;
+    fs.writeFileSync(path.join(SHOTS_DIR, name), shot.buffer);
+    q.setShot.run(name, now(), row.id);
+  }
+  console.log(`Ticket #${row.id} (${k}${cat ? `/${cat}` : ''}) from ${staff.email} via the assistant`);
+  notifyHandlers(row, staff).catch((err) => console.error(`Ticket #${row.id} notify failed:`, err.message));
+  return q.byId.get(row.id);
+}
+
 /** Первые байты файла совпадают с заявленным типом картинки */
 function looksLike(buffer, ext) {
   if (ext === 'jpg') return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;

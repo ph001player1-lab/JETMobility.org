@@ -72,6 +72,7 @@ import { botsOverview, botsChats, botsChat, botsChatSend, botsChatHold, botsSett
 import { chatForRequest } from './botChats.js';
 import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm } from './requestDeals.js';
 import { tasksRoute, tasksSave, tasksStage, tasksComment, tasksNotifyRoute } from './internalRequests.js';
+import { assistantRoute, assistantAsk, assistantClear } from './assistant.js';
 import { opDrafts, opDraftCreate, opDraftGet, opDraftPhotoAdd, opDraftPhotoGet, opDraftPhotoDelete, opDraftUpdate, opDraftCancel, opDraftRecognize, opDraftManual,
   opDraftApply, opDraftAttach, opVehicle, opQuote, expensesList, expensePhoto, expenseDelete, moneyDelete, allowedOps } from './operations.js';
 import { opsList, opsOne, opsCancel, opsEdit, opsBookings } from './opsRegistry.js';
@@ -1123,6 +1124,10 @@ const ROUTES = {
   'POST /api/staff/tasks/stage': signedIn(tasksStage),
   'POST /api/staff/tasks/comment': signedIn(tasksComment),
   'GET /api/staff/settings/tasks': signedIn(tasksNotifyRoute),
+  // «Помощник» — помощник сотрудников (в рамках роли)
+  'GET /api/staff/assistant': signedIn(assistantRoute),
+  'POST /api/staff/assistant/ask': signedIn(assistantAsk),
+  'POST /api/staff/assistant/clear': signedIn(assistantClear),
   'POST /api/staff/settings/tasks': signedIn(tasksNotifyRoute),
   // «Боты»: сводка, диалоги, чат с клиентом из портала, стиль общения
   'GET /api/staff/bots': signedIn(botsOverview),

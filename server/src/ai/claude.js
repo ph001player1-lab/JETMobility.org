@@ -18,6 +18,9 @@ const claude = () => {
   return client;
 };
 
+/** Клиент Claude (для помощника портала — цикл с инструментами) */
+export const claudeClient = () => claude();
+
 /** Фото (по порядку, с подписью «Photo N») и текст → content для запроса */
 export function photoContent(images, text) {
   const content = [];
