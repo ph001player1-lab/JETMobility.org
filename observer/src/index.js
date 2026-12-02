@@ -24,7 +24,8 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import makeWASocket, {
   useMultiFileAuthState, DisconnectReason, Browsers, normalizeMessageContent, getContentType, downloadMediaMessage,
-  WAMessageStubType
+  WAMessageStubType,
+  fetchLatestWaWebVersion, fetchLatestBaileysVersion
 } from 'baileys';
 import QRCode from 'qrcode';
 
@@ -339,10 +340,38 @@ async function refreshGroups() {
 let sock = null;
 let retryMs = 2000;
 
+/**
+ * Версия WhatsApp Web, которой представляемся. Зашитая в библиотеку со временем устаревает —
+ * тогда WhatsApp закрывает каждое подключение с кодом 405 и номер не может войти. Берём
+ * актуальную с web.whatsapp.com (запасной путь — из репозитория Baileys), помним 6 часов;
+ * после 405 — спрашиваем заново. Не удалось узнать — остаётся версия библиотеки.
+ */
+let waVersion = null;
+let waVersionAt = 0;
+let versionStale = false;
+async function currentWaVersion() {
+  if (!versionStale && waVersion && Date.now() - waVersionAt < 6 * 3600 * 1000) return waVersion;
+  for (const get of [fetchLatestWaWebVersion, fetchLatestBaileysVersion]) {
+    try {
+      const r = await get({ signal: AbortSignal.timeout(15000) });
+      if (r?.isLatest && Array.isArray(r.version) && r.version.length === 3) {
+        if (String(r.version) !== String(waVersion)) log(`WhatsApp Web version ${r.version.join('.')}`);
+        waVersion = r.version;
+        waVersionAt = Date.now();
+        versionStale = false;
+        return waVersion;
+      }
+    } catch { /* следующий источник */ }
+  }
+  return waVersion;
+}
+
 async function start() {
   fs.mkdirSync(AUTH_DIR, { recursive: true });
   const { state: auth, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+  const version = await currentWaVersion();
   sock = makeWASocket({
+    ...(version ? { version } : {}),
     auth,
     logger: quiet,
     browser: Browsers.ubuntu('JetRental Journal'),
@@ -391,6 +420,8 @@ async function start() {
       }
       state.status = 'reconnecting';
       reportStatus();
+      // 405 — WhatsApp не принимает версию: узнаём актуальную и пробуем почти сразу
+      if (code === 405 && !versionStale) { versionStale = true; retryMs = Math.min(retryMs, 10000); }
       log(`connection closed (${code || 'no code'}), retry in ${Math.round(retryMs / 1000)} s`);
       setTimeout(start, retryMs);
       retryMs = Math.min(retryMs * 2, 5 * 60 * 1000);
