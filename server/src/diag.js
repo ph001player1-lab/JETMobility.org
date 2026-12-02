@@ -11,6 +11,8 @@
  *   GET /diag/chat?key=wa:66…               — состояние диалога бота с клиентом
  *   GET /diag/media?days=60&kind=issue&q=текст&limit=50 — фото наблюдателя (список)
  *   GET /diag/media/file?id=N               — само фото (для поиска образцов документов)
+ *   GET /diag/portal?path=/fleet&…          — данные портала только для чтения (как у админа),
+ *                                             имена и телефоны клиентов, почта скрыты
  * ============================================================================
  */
 
@@ -25,6 +27,7 @@ import { observerStatus } from './journal/observer.js';
 import { getStaffChatId } from './staff.js';
 import { version } from './serverStats.js';
 import { mediaFile } from './journal/journal.js';
+import { developerGet } from './staffPortal.js';
 
 const TOKEN = process.env.DIAG_TOKEN || '';
 const botHost = (() => { try { return new URL(config.publicBaseUrl).host.toLowerCase(); } catch { return ''; } })();
@@ -75,6 +78,43 @@ async function containerLog(base, minutes, q, limit) {
   } catch (err) {
     return `(не отвечает: ${err.message})`;
   }
+}
+
+/* ------------------------------------------ Скрыть личные данные клиентов */
+
+// Ключи с личными данными — значение скрываем целиком
+const PERSONAL_KEY = /phone|email|telegram|whatsapp|passport|licen[cs]e|address|birth|contact|clientName|client_name|renter|fullName|full_name|driver|chat_?id|jid/i;
+// Внутри этих ключей (клиент, арендатор…) скрываем и имя
+const CLIENT_KEY = /client|renter|customer|holder|person|investor/i;
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}/;
+
+/** «Oleg Petrov» → «O•••»; номер — без последних 4 цифр */
+function hide(value) {
+  const s = String(value);
+  if (!s.trim()) return s;
+  if ((s.match(/\d/g) || []).length >= 7 && !/\p{L}{3}/u.test(s)) return mask(s);
+  return `${[...s.trim()][0]}•••`;
+}
+
+/** Свободный текст: телефоны, почта и строки «Contact: …» */
+function maskText(s) {
+  return s
+    .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '•@•')
+    .replace(/((?:contact|контакт|client|клиент|customer)\s*:\s*)[^\n]*/gi, '$1•••')
+    .replace(/\+?\d[\d\s()-]{6,}\d/g, (m) => (ISO_DAY.test(m) || (m.match(/\d/g) || []).length < 8 ? m : mask(m)));
+}
+
+/** Ответ портала без личных данных клиентов */
+export function scrub(value, key = '', inClient = false) {
+  if (Array.isArray(value)) return value.map((x) => scrub(x, key, inClient));
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = scrub(v, k, inClient || CLIENT_KEY.test(k));
+    return out;
+  }
+  if (typeof value !== 'string') return value;
+  if (PERSONAL_KEY.test(key) || (inClient && (/name|^client$|^renter$|^who$/i.test(key)))) return hide(value);
+  return maskText(value);
 }
 
 /** Номер без последних 4 цифр: «+66 81 999 0000» → «+•• •• ••• 0000» */
@@ -157,6 +197,11 @@ export async function handleDiag(req, res, url) {
           text: String(r.report_text || r.text || '').replace(/\+?\d[\d\s-]{7,}\d/g, '…').slice(0, 120)
         }));
       return sendJson(res, 200, list);
+    }
+    case '/diag/portal': {
+      const params = [...url.searchParams].filter(([k]) => k !== 'path');
+      const { status, body } = await developerGet(String(url.searchParams.get('path') || ''), params);
+      return sendJson(res, status, scrub(body));
     }
     case '/diag/media/file': {
       const file = mediaFile(url.searchParams.get('id'));

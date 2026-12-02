@@ -241,6 +241,8 @@ function needAny(staff, perms) {
 
 /** Сотрудник текущего запроса; 401, если не вошёл или доступ отозван */
 async function requireStaff(req) {
+  // Просмотр для разработчика (/diag/portal, ключ диагностики): только чтение, такой запрос не приходит из сети
+  if (req[DEV_VIEW]) return DEV_STAFF;
   const token = parseCookies(req)[COOKIE];
   if (!token) throw new HttpError(401, 'not_signed_in');
   const tokenHash = sha256(token);
@@ -1083,6 +1085,41 @@ const ROUTES = {
   'POST /api/staff/settings/ai': signedIn(settingsAi),
   'POST /api/staff/settings/domains/check': signedIn(settingsDomainsCheck)
 };
+
+/* ------------------------------------------- Просмотр для разработчика */
+
+const DEV_VIEW = Symbol('developer view');
+const DEV_STAFF = { email: 'developer@diag', name: 'Developer (read-only)', role: 'admin', readOnly: true };
+// Только чтение: без «Доступов», «Настроек» (ключи) и файлов (фото, документы клиентов)
+export const DEV_PATHS = ['/fleet', '/fleet/payments', '/dashboard', '/requests', '/finance', '/finance/ai-log', '/journal', '/journal/reconcile',
+  '/journal/timesheet', '/crm', '/crm/client', '/tickets', '/ops', '/ops/one', '/ops/bookings', '/expenses', '/game/state', '/game/log',
+  '/price', '/price/quote', '/server', '/server/status', '/wabot', '/wa', '/docs', '/docs/one', '/marketing', '/marketing/details',
+  '/discounts', '/models', '/site-contacts', '/parkings'];
+
+/** GET-запрос портала от имени «разработчика»: { status, body } (JSON как у портала) */
+export async function developerGet(pathname, params) {
+  if (!DEV_PATHS.includes(pathname)) return { status: 404, body: { error: 'not_allowed', allowed: DEV_PATHS } };
+  const handler = ROUTES[`GET /api/staff${pathname}`];
+  if (!handler) return { status: 404, body: { error: 'not_found' } };
+  const url = new URL(`http://developer/api/staff${pathname}`);
+  for (const [k, v] of params) url.searchParams.set(k, v);
+  const req = { method: 'GET', headers: {}, url: `${url.pathname}${url.search}`, [DEV_VIEW]: true };
+  let status = 200;
+  let text = '';
+  let type = '';
+  const res = {
+    headersSent: false,
+    setHeader() {}, writeHead(code, headers = {}) { status = code; type = headers['Content-Type'] || ''; this.headersSent = true; },
+    end(chunk) { if (chunk) text += String(chunk); }, write(chunk) { text += String(chunk); }
+  };
+  try {
+    await handler(req, res, url);
+  } catch (err) {
+    return { status: err instanceof HttpError ? err.status : 500, body: { error: err instanceof HttpError ? err.code || err.message : 'internal_error' } };
+  }
+  if (!/json/.test(type)) return { status: 415, body: { error: 'not_json' } };
+  return { status, body: JSON.parse(text || 'null') };
+}
 
 /** Обработчик для пути /api/staff/*; null — такого маршрута нет */
 export function staffRoute(method, pathname) {
