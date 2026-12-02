@@ -7,7 +7,8 @@
  * INTERNAL_SECRET в заголовке X-Internal-Secret.
  *   POST /internal/wa/message  { op: add | edit | revoke, … } — сообщение группы
  *   POST /internal/wa/media?id=…&mime=…   тело — фото / видео
- *   POST /internal/wa/status   { connected, status, me, groupId, unreadable, today } — раз в 2 минуты
+ *   POST /internal/wa/status   { connected, status, me, groupId, financeGroupId, unreadable, today } — раз в 2 минуты
+ *   POST /internal/fin/…       группа бухгалтера (финансовые отчёты) — finbot.js
  * Для админа на сайте сотрудников (вкладка «Журнал» → WhatsApp):
  *   GET  /api/staff/wa          — состояние, QR-код, список групп
  *   POST /api/staff/wa/config   { groupId } — какую группу читать
@@ -24,6 +25,7 @@ import { can } from '../roles.js';
 import * as db from '../db.js';
 import * as journal from './journal.js';
 import { handleWabotInternal } from '../wabot.js';
+import { handleFinInternal } from '../finbot.js';
 
 const MAX_MESSAGE_BYTES = 256 * 1024;
 const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
@@ -34,6 +36,8 @@ export const observerConfigured = Boolean(config.internal.secret);
 
 const status = {
   connected: false, status: null, me: null, groupId: null, groupSubject: null, lastSeenAt: null, lastMessageAt: null,
+  // Группа бухгалтера (финансовые отчёты) — читается отдельно от рабочей
+  financeGroupId: null, financeGroupSubject: null,
   // Сообщения группы, которые наблюдатель не смог расшифровать: [{ id, ts, author, reason }]
   unreadable: [],
   today: null
@@ -63,6 +67,7 @@ export function observerStatus(now = Date.now()) {
     lastSeenAt: status.lastSeenAt,
     lastMessageAt: status.lastMessageAt,
     groupChosen: Boolean(status.groupId),
+    financeGroupSubject: status.financeGroupSubject || null,
     unreadable: openUnreadable(status.unreadable),
     today: status.today,
     // Подключали ли хоть раз (тогда «не на связи» — это авария, а не «ещё не настроен»)
@@ -81,6 +86,8 @@ async function handleInternal(req, res) {
   if (req.method !== 'POST' || !authorized(req)) return sendJson(res, 403, { error: 'forbidden' });
   // WhatsApp-бот для клиентов (контейнер wabot) — тот же секрет, свой модуль
   if (url.pathname.startsWith('/internal/wabot/')) return handleWabotInternal(req, res, url);
+  // Группа бухгалтера: отчёты кассы для сверки (финансовый бот)
+  if (url.pathname.startsWith('/internal/fin/')) return handleFinInternal(req, res, url);
 
   if (url.pathname === '/internal/wa/message') {
     const body = await readJson(req, MAX_MESSAGE_BYTES);
@@ -120,6 +127,7 @@ async function handleInternal(req, res) {
     Object.assign(status, {
       connected: Boolean(body.connected), status: String(body.status || ''), me: body.me || null,
       groupId: body.groupId || null, groupSubject: body.groupSubject || null, lastSeenAt: new Date().toISOString(),
+      financeGroupId: body.financeGroupId || null, financeGroupSubject: body.financeGroupSubject || null,
       unreadable: Array.isArray(body.unreadable) ? body.unreadable.slice(-50).map((u) => ({
         id: String(u.id || '').slice(0, 64), ts: String(u.ts || ''), author: String(u.author || '').slice(0, 40), reason: String(u.reason || '').slice(0, 80)
       })) : [],
@@ -198,6 +206,8 @@ export async function waStatus(staff, req, res) {
     groups: observer.groups,
     groupId: observer.groupId,
     groupSubject: observer.groupSubject,
+    financeGroupId: observer.financeGroupId || null,
+    financeGroupSubject: observer.financeGroupSubject || null,
     lastMessageAt: observer.lastMessageAt,
     live: journal.liveSince() ? new Date(journal.liveSince()).toISOString() : null
   });
@@ -205,8 +215,13 @@ export async function waStatus(staff, req, res) {
 
 export async function waConfig(staff, req, res) {
   needAdmin(staff);
-  const { groupId } = await readJson(req);
-  sendJson(res, 200, await observerCall('POST', '/config', { groupId: String(groupId || '') }));
+  const body = await readJson(req);
+  // Группа бухгалтера (финансовые отчёты) — отдельно от рабочей; пусто — не читать
+  if ('financeGroupId' in body) {
+    console.log(`WhatsApp observer finance group ${body.financeGroupId ? 'set' : 'cleared'} by ${staff.email}`);
+    return sendJson(res, 200, await observerCall('POST', '/config', { financeGroupId: String(body.financeGroupId || '') }));
+  }
+  sendJson(res, 200, await observerCall('POST', '/config', { groupId: String(body.groupId || '') }));
 }
 
 export async function waPair(staff, req, res) {

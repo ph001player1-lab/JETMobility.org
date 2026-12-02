@@ -925,6 +925,13 @@ html:lang(my) .tabs button { font-size: 11px; line-height: 1.5; }
 .fin-sec > p.muted.jr-small { margin: 0 0 10px; }
 .fin-table tfoot td { border-bottom: 0; border-top: 2px solid var(--line); }
 .fin-ok { color: var(--muted); }
+/* Сверка с отчётом бухгалтера: день — строка, раскрывается */
+.fin-recon-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.fin-recon { border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; }
+.fin-recon--open { padding-bottom: 12px; }
+.fin-recon__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; text-align: left; background: none; border: 0; padding: 4px 0; color: inherit; font: inherit; cursor: pointer; }
+.fin-recon--none .fin-recon__head { cursor: default; }
+.fin-recon h4 { margin: 12px 0 6px; }
 .fin-more { color: var(--warn); }
 .fin-less { color: var(--rent); }
 .fin-list { list-style: none; padding: 0; margin: 0 0 10px; display: grid; gap: 8px; font-size: 14px; }

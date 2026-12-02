@@ -65,6 +65,8 @@ import { renterOf, parsePhotos, contractProposal } from './ai/proposal.js';
 import { mediaCounts, fleetMediaList, fleetMediaFile } from './vehicleMedia.js';
 import { gameState, gameLog } from './game.js';
 import { financeAiLog, financeAiIgnore, financeAiRetry } from './groupFinance.js';
+import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored as finIgnore, finMessages, parsing as finParsing } from './finbot.js';
+import { isOwnerOrAdmin } from './opPerms.js';
 import { opDrafts, opDraftCreate, opDraftGet, opDraftPhotoAdd, opDraftPhotoGet, opDraftPhotoDelete, opDraftUpdate, opDraftCancel, opDraftRecognize, opDraftManual,
   opDraftApply, opDraftAttach, opVehicle, opQuote, expensesList, expensePhoto, expenseDelete, moneyDelete, allowedOps } from './operations.js';
 import { opsList, opsOne, opsCancel, opsEdit, opsBookings } from './opsRegistry.js';
@@ -78,7 +80,7 @@ import { investorCabinet, investorPayout, investorPayoutDelete, investorList } f
 import { g } from './groupTexts.js';
 import { escapeHtml } from './format.js';
 import { getJournal, fixEvent, getTimesheet, getReconcile, getMedia, importHistory } from './journal/api.js';
-import { waStatus, waConfig, waPair, waLogout } from './journal/observer.js';
+import { waStatus, waConfig, waPair, waLogout, observerStatus } from './journal/observer.js';
 import { wabotPortalStatus, wabotPortalSettings, wabotPortalConfig, wabotPortalPair, wabotPortalLogout, wabotSettings, postFleetEvent } from './wabot.js';
 import { groupStatusByPlate } from './journal/reconcile.js';
 import { discountsReport, discountsDecide, discountsSettingsRoute } from './discounts.js';
@@ -770,6 +772,59 @@ async function fleetVehicle(staff, req, res) {
   sendJson(res, 200, { vehicle });
 }
 
+/* ------------------------------------- Сверка с отчётом бухгалтера */
+
+const isDayStr = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+
+/** GET /api/staff/finance/recon?from=&to= — дни: отчёт бухгалтера и «Финансы», разница, машины */
+async function finReconRoute(staff, req, res, url) {
+  needAny(staff, ['finance.view']);
+  const today = todayIso();
+  let to = isDayStr(url.searchParams.get('to')) ? url.searchParams.get('to') : today;
+  if (to > today) to = today;
+  let from = isDayStr(url.searchParams.get('from')) ? url.searchParams.get('from') : null;
+  const span = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
+  if (!from || from > to || span(from, to) > 62) from = new Date(Date.parse(`${to}T12:00:00Z`) - 13 * 86400000).toISOString().slice(0, 10);
+  const manage = isOwnerOrAdmin(staff);
+  sendJson(res, 200, {
+    from, to, ...reconcile({ from, to }), parsing: finParsing(), canManage: manage,
+    group: observerStatus().financeGroupSubject || null,
+    messages: manage ? finMessages(30) : []
+  });
+}
+
+/** GET /api/staff/finance/recon/file?id= — фото или файл отчёта */
+async function finReconFile(staff, req, res, url) {
+  needAny(staff, ['finance.view']);
+  const file = reportFile(url.searchParams.get('id'));
+  if (!file) throw new HttpError(404, 'not_found');
+  res.writeHead(200, { 'Content-Type': file.mime, 'Cache-Control': 'private, max-age=3600' });
+  fs.createReadStream(file.path).pipe(res);
+}
+
+/** POST /api/staff/finance/recon/upload { file: data URL, name, note } — отчёт вручную */
+async function finReconUpload(staff, req, res) {
+  if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'owner_only');
+  const body = await readJson(req, 20 * 1024 * 1024);
+  sendJson(res, 200, { id: uploadReport(body, staff) });
+}
+
+/** POST /api/staff/finance/recon/reparse { id } — разобрать заново */
+async function finReconReparse(staff, req, res) {
+  if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'owner_only');
+  const { id } = await readJson(req);
+  finReparse(id);
+  sendJson(res, 200, { ok: true });
+}
+
+/** POST /api/staff/finance/recon/ignore { id, ignored } — это не отчёт (или вернуть) */
+async function finReconIgnore(staff, req, res) {
+  if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'owner_only');
+  const { id, ignored } = await readJson(req);
+  finIgnore(id, ignored !== false);
+  sendJson(res, 200, { ok: true });
+}
+
 /* -------------------------------------------------- Внешние парковки */
 
 const parkingCall = (fn) => {
@@ -1038,6 +1093,11 @@ const ROUTES = {
   'POST /api/staff/finance/cashbook': signedIn(financeCashbook),
   // «ИИ-касса»: сообщения группы про деньги, разобранные ИИ (тест)
   'GET /api/staff/finance/ai-log': signedIn(financeAiLog),
+  'GET /api/staff/finance/recon': signedIn(finReconRoute),
+  'GET /api/staff/finance/recon/file': signedIn(finReconFile),
+  'POST /api/staff/finance/recon/upload': signedIn(finReconUpload),
+  'POST /api/staff/finance/recon/reparse': signedIn(finReconReparse),
+  'POST /api/staff/finance/recon/ignore': signedIn(finReconIgnore),
   'POST /api/staff/finance/ai-log/ignore': signedIn(financeAiIgnore),
   'POST /api/staff/finance/ai-log/retry': signedIn(financeAiRetry),
   'POST /api/staff/fleet/sold': signedIn(fleetSold),
@@ -1148,7 +1208,7 @@ const DEV_STAFF = { email: 'developer@diag', name: 'Developer (read-only)', role
 export const DEV_PATHS = ['/fleet', '/fleet/payments', '/dashboard', '/requests', '/finance', '/finance/ai-log', '/journal', '/journal/reconcile',
   '/journal/timesheet', '/crm', '/crm/client', '/tickets', '/ops', '/ops/one', '/ops/bookings', '/expenses', '/game/state', '/game/log',
   '/price', '/price/quote', '/server', '/server/status', '/wabot', '/wa', '/docs', '/docs/one', '/marketing', '/marketing/details',
-  '/discounts', '/models', '/site-contacts', '/parkings'];
+  '/discounts', '/models', '/site-contacts', '/parkings', '/finance/recon'];
 
 /** GET-запрос портала от имени «разработчика»: { status, body } (JSON как у портала) */
 export async function developerGet(pathname, params) {

@@ -15,14 +15,30 @@
     booking: 'Бронь', issue: 'Выдача', return: 'Возврат', extension: 'Продление', payment: 'Оплата', changed: 'Замена', pickup_task: 'Забрать (задание)'
   };
   const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
-  const SECTIONS = [['sum', 'Сводка'], ['disc', 'Скидки'], ['cash', 'Касса'], ['ai', 'ИИ-касса'], ['dep', 'Залоги'], ['debt', 'Долги'], ['cars', 'Машины'], ['exp', 'Расходы'], ['fc', 'Прогноз'], ['ws', 'Сверка']];
+  const SECTIONS = [['recon', 'Сверка с бухгалтером'], ['sum', 'Сводка'], ['disc', 'Скидки'], ['cash', 'Касса'], ['ai', 'ИИ-касса'], ['dep', 'Залоги'], ['debt', 'Долги'], ['cars', 'Машины'], ['exp', 'Расходы'], ['fc', 'Прогноз'], ['ws', 'Сверка']];
   const ERRORS = {
     not_cashbook: 'Это не выгрузка «Касса» из WS: нужен файл .xlsx с колонками «Дата», «Назначение платежа», «Приход», «Расход».',
     admin_only: 'Это может только админ.',
     owner_or_admin_only: 'Одобрить скидку может только владелец или админ.',
     already_decided: 'По этой скидке уже решили.',
-    body_too_large: 'Файл слишком большой (больше 20 МБ).'
+    body_too_large: 'Файл слишком большой (больше 20 МБ).',
+    bad_file: 'Нужно фото (JPG, PNG), PDF или таблица Excel (.xlsx) отчёта.',
+    owner_only: 'Это может только владелец или админ.'
   };
+  // Сверка с отчётом бухгалтера: статьи и что значит статус машины
+  const RECON_KEYS = { revenue: 'Выручка (аренда и услуги)', prepaid: 'Предоплаты броней', depositsIn: 'Залоги — взяли', depositsOut: 'Залоги — вернули', expenses: 'Расходы' };
+  const RECON_CAR = {
+    ok: ['✓ сходится', 'fin-ok'], diff: ['⚠ суммы разные', 'fin-less'], not_in_portal: ['⛔ нет в портале', 'fin-less'],
+    not_in_report: ['⛔ нет у бухгалтера', 'fin-less'], other_day: ['↔ в портале соседним днём', 'fin-ok']
+  };
+  const RECON_SELF = {
+    income_sum: (x) => `Приход в отчёте не сходится: касса на начало + строки = ${x.expected}, в итоговой строке ${x.actual}.`,
+    expenses_sum: (x) => `Расходы в отчёте не сходятся: сумма строк ${x.expected}, в итоговой строке ${x.actual}.`,
+    returned_sum: (x) => `Возвраты в отчёте не сходятся: сумма строк ${x.expected}, в итоговой строке ${x.actual}.`,
+    closing: (x) => `Итог дня (Total) не сходится: должно быть ${x.expected}, в отчёте ${x.actual}.`,
+    vault_chain: (x) => `Касса на начало дня (${x.actual}) не равна итогу прошлого дня (${x.expected}).`
+  };
+  const RECON_MSG = { waiting_file: '⏳ ждём файл', pending: '🔁 разбирается', parsed: '✓ отчёт', not_report: 'не отчёт', note: 'сообщение', error: '⚠ не разобрался', ignored: '🚫 не учитывается', deleted: 'удалено' };
   const TEMPLATES = {
     expense: 'Expense: 1,200 THB — Fuel — Honda ADV350 #5951 (cash)',
     handover: 'Cash handover: 20,000 THB to @Alexey'
@@ -33,7 +49,8 @@
     const st = {
       preset: 'month', data: null, failed: false, loading: false, sort: 'revenue', opsAll: false, upload: null,
       wsOnlyAll: false, groupOnlyAll: false, debtsAll: false, withheldAll: false, loansOpen: false, loansMsg: null,
-      disc: null, discAll: false, discMsg: null, receipts: null, receiptsAll: false, ai: null, aiAll: false, aiPortalAll: false
+      disc: null, discAll: false, discMsg: null, receipts: null, receiptsAll: false, ai: null, aiAll: false, aiPortalAll: false,
+      recon: null, reconMsg: null, reconOpen: new Set()
     };
 
     // Даты и числа — всегда по-русски, время по Бангкоку
@@ -81,9 +98,11 @@
       st.loading = true;
       ctx.rerender();
       try {
-        const [data, disc, receipts, ai] = await Promise.all([api(`/finance?from=${from}&to=${to}`), api(`/discounts?from=${from}&to=${to}`).catch(() => null),
-          api(`/expenses?from=${from}&to=${to}`).catch(() => null), api(`/finance/ai-log?from=${from}&to=${to}`).catch(() => null)]);
+        const [data, disc, receipts, ai, recon] = await Promise.all([api(`/finance?from=${from}&to=${to}`), api(`/discounts?from=${from}&to=${to}`).catch(() => null),
+          api(`/expenses?from=${from}&to=${to}`).catch(() => null), api(`/finance/ai-log?from=${from}&to=${to}`).catch(() => null),
+          api(`/finance/recon?from=${from}&to=${to}`).catch(() => null)]);
         st.data = data;
+        st.recon = recon;
         st.ai = ai;
         st.disc = disc;
         st.receipts = receipts;
@@ -567,6 +586,84 @@
         ${a.portal.length ? `<h4>Из «＋ Операция» (без ИИ)</h4><ul class="fin-ops">${portalItems}</ul>${showAll('aiPortalAll', a.portal.length, 10)}` : ''}`, intro);
     }
 
+    /* ---------------------------------------- Сверка с отчётом бухгалтера */
+
+    async function uploadReport(file) {
+      if (!file) return;
+      if (file.size > 15 * 1024 * 1024) { st.reconMsg = { kind: 'error', text: 'Файл больше 15 МБ.' }; ctx.rerender(); return; }
+      st.reconMsg = { kind: 'ok', text: 'Загружаем отчёт…' };
+      ctx.rerender();
+      try {
+        const dataUrl = await new Promise((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve(r.result);
+          r.onerror = reject;
+          r.readAsDataURL(file);
+        });
+        await send('/finance/recon/upload', JSON.stringify({ file: dataUrl, name: file.name }), 'application/json');
+        st.reconMsg = { kind: 'ok', text: '✓ Отчёт загружен — ИИ разбирает его (до минуты), сверка обновится сама.' };
+        ctx.rerender();
+        setTimeout(load, 15000);
+        setTimeout(load, 45000);
+      } catch (err) {
+        st.reconMsg = { kind: 'error', text: ERRORS[err.code] || 'Не удалось загрузить отчёт.' };
+        ctx.rerender();
+      }
+    }
+
+    function reconDay(x, canManage) {
+      const open = st.reconOpen.has(x.day);
+      if (x.status === 'no_report') {
+        return `<li class="fin-recon fin-recon--none"><div class="fin-recon__head"><b>${esc(day(x.day))}</b> <span class="pill">⏳ нет отчёта бухгалтера</span>
+          <span class="muted jr-small">в портале: выручка ${esc(baht(x.portal.revenue))}, расходы ${esc(baht(x.portal.expenses))}</span></div></li>`;
+      }
+      const r = x.report;
+      const bad = x.totals.filter((t) => !t.ok).length + x.vehicles.filter((v) => ['diff', 'not_in_portal', 'not_in_report'].includes(v.status)).length + x.self.length;
+      const head = `<b>${esc(day(x.day))}</b> ${x.status === 'ok' ? '<span class="pill pill--free">✅ сходится</span>' : `<span class="pill pill--rent">⚠️ расхождений: ${bad}</span>`}
+        <span class="muted jr-small">касса ${esc(baht(r.vault))} → ${esc(baht(r.closing))}${r.foreign.length ? ` · валюта: ${esc(r.foreign.map((f) => `${num(f.amount)} ${f.currency}`).join(', '))}` : ''}</span>`;
+      if (!open) return `<li class="fin-recon"><button type="button" class="fin-recon__head link-plain" data-fin-recon="${esc(x.day)}" aria-expanded="false">${head} <span class="muted">▸</span></button></li>`;
+      const totals = `<div class="table-wrap"><table class="fin-table"><thead><tr><th>Статья</th><th class="fin-num">Бухгалтер</th><th class="fin-num">Портал</th><th class="fin-num">Разница</th></tr></thead><tbody>
+        ${x.totals.map((t) => `<tr><td>${esc(RECON_KEYS[t.key] || t.key)}</td><td class="fin-num">${esc(baht(t.accountant))}</td><td class="fin-num">${esc(baht(t.portal))}</td>
+          <td class="fin-num ${t.ok ? 'fin-ok' : 'fin-less'}">${t.ok ? '✓' : esc(signed(t.diff))}</td></tr>`).join('')}</tbody></table></div>`;
+      const amt = (o) => (o ? [o.revenue && `выручка ${baht(o.revenue)}`, o.prepaid && `предоплата ${baht(o.prepaid)}`, o.deposit && `залог ${baht(o.deposit)}`, o.returned && `вернули ${baht(o.returned)}`].filter(Boolean).join(' · ') || '—' : '—');
+      const cars = x.vehicles.length ? `<h4>По машинам</h4><div class="table-wrap"><table class="fin-table"><thead><tr><th>Машина</th><th>У бухгалтера</th><th>В портале</th><th></th></tr></thead><tbody>
+        ${x.vehicles.map((v) => `<tr><td><span class="plate">#${esc(v.plate)}</span> ${esc(v.name)}</td><td>${esc(amt(v.accountant))}${v.lines.length ? `<div class="muted jr-small">${esc(v.lines.join(' · '))}</div>` : ''}</td>
+          <td>${esc(amt(v.portal))}</td><td class="${RECON_CAR[v.status][1]}">${esc(RECON_CAR[v.status][0])}${v.status !== 'ok' ? journalLink(v.plate) : ''}</td></tr>`).join('')}</tbody></table></div>` : '';
+      const self = x.self.length ? `<div class="fin-warn">⚠️ <b>Ошибки в самом отчёте</b><ul>${x.self.map((i) => `<li>${esc(RECON_SELF[i.code] ? RECON_SELF[i.code]({ ...i, expected: baht(i.expected), actual: baht(i.actual) }) : i.code)}</li>`).join('')}</ul></div>` : '';
+      const unsure = r.unsure.length ? `<p class="muted jr-small">❓ ИИ не уверен: ${esc(r.unsure.join(' · '))}</p>` : '';
+      const exp = r.expenses.length ? `<details class="fin-ai-src"><summary>Расходы из отчёта (${r.expenses.length})</summary><ul class="fin-list">${r.expenses.map((e) => `<li>${esc(e.category)} · ${esc(e.text)} — <b>${esc(`${num(e.amount)} ${e.currency}`)}</b></li>`).join('')}</ul></details>` : '';
+      const btns = canManage ? `<div class="fin-disc-btns"><button type="button" class="btn btn--small" data-fin-reparse="${r.id}">Разобрать заново</button>
+        <button type="button" class="btn btn--small" data-fin-notreport="${r.id}">Это не отчёт</button></div>` : '';
+      return `<li class="fin-recon fin-recon--open">
+        <button type="button" class="fin-recon__head link-plain" data-fin-recon="${esc(x.day)}" aria-expanded="true">${head} <span class="muted">▾</span></button>
+        <p class="muted jr-small">Отчёт: ${esc(r.author || '—')}, ${esc(when(r.at))}${r.source === 'upload' ? ' (загружен вручную)' : ''}${r.file ? ` · <a href="/api/staff/finance/recon/file?id=${r.id}" target="_blank" rel="noopener">открыть отчёт</a>` : ''}
+          · строк: приход ${r.counts.income}, возвраты ${r.counts.returned}, расходы ${r.counts.expenses}${r.handover ? ` · внесено в кассу не как выручка: ${esc(baht(r.handover))}` : ''}</p>
+        ${self}${totals}${cars}${unsure}${exp}${btns}
+      </li>`;
+    }
+
+    function renderRecon() {
+      const r = st.recon;
+      if (!r) return '';
+      const intro = 'Бухгалтер каждый день ставит отчёт кассы в свою группу WhatsApp. Наблюдатель читает её (только читает), ИИ разбирает отчёт в цифры, '
+        + 'а портал сверяет день с «Финансами»: выручку, предоплаты броней, залоги, расходы и каждую машину. Плюс проверяет сам отчёт: сходятся ли суммы и касса с прошлым днём. '
+        + 'Валюта — по курсу дня. Разница до 150 ฿ (или 3%) — не ошибка: это курс валют.';
+      const group = r.group ? `<p class="note">💰 Отчёты — из группы «${esc(r.group)}».</p>`
+        : `<p class="warn">Группа бухгалтера не выбрана — «Настройки» → «Наблюдатель» → «Группа бухгалтера». Пока можно загружать отчёты вручную.</p>`;
+      const upload = r.canManage ? `<label class="btn btn--small"><span>📤 Загрузить отчёт (фото, PDF, Excel)</span><input type="file" accept="image/*,.pdf,.xlsx,.csv" data-fin-recon-upload hidden></label>` : '';
+      const list = r.days.length ? `<ul class="fin-recon-list">${r.days.map((x) => reconDay(x, r.canManage)).join('')}</ul>`
+        : `<p class="muted">${r.firstReport ? 'За этот период отчётов бухгалтера нет.' : 'Отчётов бухгалтера ещё не было — первый появится, когда бухгалтер поставит его в группу (или загрузите вручную).'}</p>`;
+      const msgs = r.canManage && r.messages.length ? `<details class="fin-ai-src"><summary>Сообщения группы бухгалтера (${r.messages.length})</summary><ul class="fin-list">
+        ${r.messages.map((m) => `<li><span class="muted">${esc(when(m.at))} · ${esc(m.author || '—')}</span> <span class="pill">${esc(RECON_MSG[m.status] || m.status)}</span>${m.day ? ` за ${esc(day(m.day))}` : ''}
+          ${m.text ? `<span class="muted jr-small">${esc(m.text.slice(0, 120))}</span>` : ''}${m.error ? ` <span class="fin-less jr-small">${esc(m.error)}</span>` : ''}
+          ${m.status === 'error' || m.status === 'not_report' || m.status === 'ignored' ? `<button type="button" class="link jr-small" data-fin-reparse="${m.id}">разобрать заново</button>` : ''}</li>`).join('')}</ul></details>` : '';
+      return section('recon', 'Сверка с бухгалтером', `
+        ${group}
+        ${r.parsing ? `<p class="muted">🔁 Разбирается отчётов: ${r.parsing}…</p>` : ''}
+        <div class="fin-disc-btns">${upload}</div>${status(st.reconMsg)}
+        ${list}${msgs}`, intro);
+    }
+
     /* -------------------------------------------- Деньги в отчётах группы */
 
     function renderOperations(d) {
@@ -615,6 +712,7 @@
           <p class="muted jr-small">${esc(day(d.period.from))} — ${esc(day(d.period.to))} (${d.period.days} дн.) · всё в батах, валюты ${d.rates.approximate ? 'по примерному курсу' : `по курсу на ${esc(when(d.rates.at))}`}: ${esc(rates)}</p>
           <nav class="fin-nav" aria-label="Разделы">${nav}</nav>
           ${renderDuplicates(d)}
+          ${renderRecon()}
           ${renderSummary(d)}
           ${renderDiscounts()}
           ${renderCash(d)}
@@ -669,6 +767,27 @@
         send('/expenses/delete', JSON.stringify({ id: Number(expDel.dataset.finExpdel) }), 'application/json').then(load).catch(() => null);
         return true;
       }
+      const rec = el.closest('[data-fin-recon]');
+      if (rec) {
+        const d = rec.dataset.finRecon;
+        if (st.reconOpen.has(d)) st.reconOpen.delete(d); else st.reconOpen.add(d);
+        ctx.rerender();
+        return true;
+      }
+      const reparse = el.closest('[data-fin-reparse]');
+      if (reparse) {
+        reparse.disabled = true;
+        send('/finance/recon/reparse', JSON.stringify({ id: Number(reparse.dataset.finReparse) }), 'application/json')
+          .then(() => { st.reconMsg = { kind: 'ok', text: '🔁 Разбираем заново — сверка обновится через минуту.' }; ctx.rerender(); setTimeout(load, 20000); })
+          .catch(() => load());
+        return true;
+      }
+      const notReport = el.closest('[data-fin-notreport]');
+      if (notReport) {
+        if (!window.confirm('Это не отчёт кассы? Он не будет участвовать в сверке.')) return true;
+        send('/finance/recon/ignore', JSON.stringify({ id: Number(notReport.dataset.finNotreport), ignored: true }), 'application/json').then(load).catch(() => load());
+        return true;
+      }
       const contract = el.closest('[data-fin-contract]');
       if (contract) { ctx.openContract(Number(contract.dataset.finContract)); return true; }
       if (el.closest('[data-fin-loans-open]')) { st.loansOpen = true; st.loansMsg = null; ctx.rerender(); return true; }
@@ -677,6 +796,8 @@
     }
 
     function onChange(event) {
+      const report = event.target.closest?.('[data-fin-recon-upload]');
+      if (report) { uploadReport(report.files?.[0]); report.value = ''; return true; }
       const input = event.target.closest?.('[data-fin-cashbook]');
       if (!input) return false;
       uploadCashbook(input.files?.[0]);

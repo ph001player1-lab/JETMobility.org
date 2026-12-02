@@ -5,11 +5,13 @@
  * Подключается к номеру-наблюдателю как «связанное устройство»
  * (как WhatsApp Web) через библиотеку Baileys. Читает сообщения ОДНОЙ
  * выбранной группы и передаёт их боту (журнал на сайте сотрудников).
+ * Если админ выбрал и группу бухгалтера (финансовые отчёты) — читает и её,
+ * отдельно: отчёты кассы идут боту для сверки с «Финансами» (/internal/fin/…).
  *
  * Правила, которые нельзя нарушать:
  *   - никогда ничего не отправляем (в коде нет ни одного sendMessage);
  *   - не ставим «онлайн», не отмечаем прочитанным;
- *   - сообщения других чатов этого номера не читаем и никуда не передаём.
+ *   - сообщения других чатов этого номера (кроме двух выбранных групп) не читаем и никуда не передаём.
  *
  * Связь с ботом — только внутри Docker-сети, с общим секретом INTERNAL_SECRET:
  *   наблюдатель → бот:  http://bot:3001/internal/wa/{message,media,status}
@@ -78,7 +80,7 @@ function loadConfig() {
   try {
     return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
   } catch {
-    return { groupId: null, groupSubject: null };
+    return { groupId: null, groupSubject: null, financeGroupId: null, financeGroupSubject: null };
   }
 }
 
@@ -158,6 +160,8 @@ function reportStatus() {
     me: state.me,
     groupId: config.groupId,
     groupSubject: config.groupSubject,
+    financeGroupId: config.financeGroupId || null,
+    financeGroupSubject: config.financeGroupSubject || null,
     unreadable: state.unreadable,
     today: state.today
   }));
@@ -221,7 +225,49 @@ const SKIP_TYPES = new Set([
 
 const toMs = (ts) => (typeof ts === 'number' ? ts : Number(ts?.toNumber?.() ?? ts)) * 1000;
 
+/**
+ * Группа бухгалтера (финансовые отчёты): только читаем — текст, фото и файлы отчётов
+ * передаём боту для сверки с «Финансами». В журнал рабочей группы они не попадают.
+ */
+const FIN_DOC = /^(application\/pdf|application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet|text\/csv)$/;
+async function handleFinance(msg) {
+  if (!msg.message) return;
+  const content = normalizeMessageContent(msg.message);
+  if (!content) return;
+  const type = getContentType(content);
+  if (!type || SKIP_TYPES.has(type)) return;
+  if (type === 'protocolMessage') {
+    const pm = content.protocolMessage;
+    if (pm?.type === 0 && pm.key?.id) enqueue(() => botRequest('/internal/fin/message', { op: 'revoke', id: pm.key.id }));
+    return;
+  }
+  const image = type === 'imageMessage' ? content.imageMessage : null;
+  const doc = type === 'documentMessage' ? content.documentMessage
+    : type === 'documentWithCaptionMessage' ? content.documentWithCaptionMessage?.message?.documentMessage : null;
+  const mime = String((image || doc)?.mimetype || (image ? 'image/jpeg' : '')).split(';')[0].toLowerCase();
+  const file = image || (doc && FIN_DOC.test(mime) ? doc : null);
+  const message = {
+    op: 'add', id: msg.key.id, ts: new Date(toMs(msg.messageTimestamp) || Date.now()).toISOString(),
+    author: await authorOf(msg), authorName: msg.pushName || null, text: textOf(content),
+    kind: image ? 'image' : file ? 'document' : 'text', fileName: doc?.fileName || null
+  };
+  log(`finance group: ${message.kind} from +${message.author}`);
+  enqueue(async () => {
+    const ok = await botRequest('/internal/fin/message', message);
+    if (!ok || !file) return;
+    const size = Number(file.fileLength?.toNumber?.() ?? file.fileLength ?? 0);
+    if (size > MAX_MEDIA_BYTES) return;
+    try {
+      const buffer = await downloadMediaMessage(msg, 'buffer', {}, { logger: quiet, reuploadRequest: sock.updateMediaMessage });
+      await botRequest(`/internal/fin/media?id=${encodeURIComponent(message.id)}&mime=${encodeURIComponent(mime)}`, buffer, 'application/octet-stream');
+    } catch (err) {
+      log('finance media download failed:', err.message);
+    }
+  });
+}
+
 async function handleMessage(msg) {
+  if (config.financeGroupId && msg.key.remoteJid === config.financeGroupId) return handleFinance(msg);
   // Только выбранная рабочая группа. Сообщения «от себя» тоже берём: если
   // наблюдатель подключён к номеру сотрудника, его сообщения — часть журнала
   if (!config.groupId || msg.key.remoteJid !== config.groupId) return;
@@ -328,6 +374,11 @@ async function refreshGroups() {
     const current = state.groups.find((g) => g.id === config.groupId);
     if (current && current.subject !== config.groupSubject) {
       config.groupSubject = current.subject;
+      saveConfig();
+    }
+    const fin = config.financeGroupId && state.groups.find((g) => g.id === config.financeGroupId);
+    if (fin && fin.subject !== config.financeGroupSubject) {
+      config.financeGroupSubject = fin.subject;
       saveConfig();
     }
   } catch (err) {
@@ -477,17 +528,36 @@ http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://observer');
   try {
     if (req.method === 'GET' && url.pathname === '/status') {
-      return send(res, 200, { ...state, groupId: config.groupId, groupSubject: config.groupSubject });
+      return send(res, 200, { ...state, groupId: config.groupId, groupSubject: config.groupSubject,
+        financeGroupId: config.financeGroupId || null, financeGroupSubject: config.financeGroupSubject || null });
     }
     if (req.method === 'GET' && url.pathname === '/logs') {
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
       return res.end(recentLog(Math.min(10080, Number(url.searchParams.get('minutes')) || 60)));
     }
     if (req.method === 'POST' && url.pathname === '/config') {
-      const { groupId } = await readJson(req);
+      const body = await readJson(req);
+      // Группа бухгалтера (финансовые отчёты): пусто — больше не читать
+      if ('financeGroupId' in body) {
+        if (!body.financeGroupId) {
+          config = { ...config, financeGroupId: null, financeGroupSubject: null };
+          log('finance group: not watched');
+        } else {
+          const fin = state.groups.find((g) => g.id === body.financeGroupId);
+          if (!fin) return send(res, 400, { error: 'unknown_group' });
+          if (fin.id === config.groupId) return send(res, 400, { error: 'same_group' });
+          config = { ...config, financeGroupId: fin.id, financeGroupSubject: fin.subject };
+          log(`finance group «${fin.subject}»`);
+        }
+        saveConfig();
+        reportStatus();
+        return send(res, 200, { ok: true, financeGroupId: config.financeGroupId, financeGroupSubject: config.financeGroupSubject });
+      }
+      const { groupId } = body;
       const group = state.groups.find((g) => g.id === groupId);
       if (!group) return send(res, 400, { error: 'unknown_group' });
-      config = { groupId: group.id, groupSubject: group.subject };
+      if (group.id === config.financeGroupId) return send(res, 400, { error: 'same_group' });
+      config = { ...config, groupId: group.id, groupSubject: group.subject };
       saveConfig();
       log(`watching group «${group.subject}»`);
       reportStatus();

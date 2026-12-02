@@ -41,6 +41,7 @@ import { whatsappEnabled, knownPhoneNumberId } from './whatsapp/api.js';
 import { verifySignature, processWebhook, whatsappStatus } from './whatsapp/webhook.js';
 import { handleDiag } from './diag.js';
 import { startGroupFinance } from './groupFinance.js';
+import { startFinBot } from './finbot.js';
 
 const STARTED_AT = new Date();
 
@@ -189,6 +190,8 @@ server.listen(config.port, () => {
   startJournal();
   // ИИ читает сообщения группы про деньги → «Финансы», раздел «ИИ-касса» (тест)
   startGroupFinance();
+  // Финансовый бот: отчёты бухгалтера, не разобранные до перезапуска
+  startFinBot();
 
   if (telegramEnabled) {
     // Сразу после запуска контейнера сеть бывает ещё не готова — пробуем ещё 5 раз

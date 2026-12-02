@@ -453,6 +453,50 @@ export function profitByDay({ from, to }, now = Date.now()) {
   return days;
 }
 
+/**
+ * Деньги по дням для сверки с отчётом бухгалтера (finbot.js): выручка (аренда и услуги),
+ * предоплаты броней, залоги взятые и возвращённые, расходы — и операции по машинам.
+ * [{ day, revenue, prepaid, depositsIn, depositsOut, expenses, expensesAll, ops: [{ id, at, kind, plates, revenue, prepaid, deposit, out, portal }] }]
+ */
+export function moneyByDay({ from, to }, now = Date.now()) {
+  refreshRates();
+  const { rates } = currentRates();
+  const start = dayStart(from);
+  const end = Math.min(dayStart(to) + DAY_MS, dayStart(bangkokIso(now)) + DAY_MS);
+  if (end <= start) return [];
+  const rows = [...withoutRepeats(db.raw.prepare(`
+    SELECT id, ts, kind, author, author_name, text, data FROM wa_messages
+    WHERE kind IN (${MONEY_KINDS.map(() => '?').join(',')}) AND status != 'ignored' AND ts >= ? AND ts < ? AND instr(COALESCE(text, ''), '[portal ') = 0
+    ORDER BY ts`).all(...MONEY_KINDS, isoOf(start), isoOf(end))),
+  ...portalMoneyRows().filter((r) => r.at >= start && r.at < end)];
+  const byDay = new Map();
+  const dayOf = (d) => byDay.get(d) || byDay.set(d, { day: d, revenue: 0, prepaid: 0, depositsIn: 0, depositsOut: 0, ops: [] }).get(d);
+  for (const row of rows) {
+    const m = row.m || moneyOf(row, rates);
+    const prepaid = row.kind === 'booking' || row.kind === 'issue' ? m.prepaid : 0;
+    if (!m.revenue && !m.deposit && !m.moneyOut && !prepaid) continue;
+    const d = dayOf(bangkokIso(row.at));
+    d.revenue += m.revenue;
+    d.prepaid += prepaid;
+    d.depositsIn += m.deposit;
+    d.depositsOut += m.moneyOut;
+    d.ops.push({ id: row.id, at: isoOf(row.at), kind: row.kind, plates: m.plates.map((x) => x.plate), revenue: round(m.revenue), prepaid: round(prepaid),
+      deposit: round(m.deposit), out: round(m.moneyOut), portal: Boolean(row.portal) });
+  }
+  const cashMeta = cashbookMeta();
+  const notes = groupCashNotes(rates);
+  const days = [];
+  for (let t = start; t < end; t += DAY_MS) {
+    const d = dayOf(bangkokIso(t));
+    const exp = expensesFor(t, t + DAY_MS, cashMeta, notes);
+    days.push({
+      day: d.day, revenue: round(d.revenue), prepaid: round(d.prepaid), depositsIn: round(d.depositsIn), depositsOut: round(d.depositsOut),
+      expenses: round(exp.total), expensesAll: round(exp.total + exp.notOperating.reduce((s, c) => s + c.sum, 0)), ops: d.ops
+    });
+  }
+  return days;
+}
+
 /* -------------------------------------------------------------- Отчёт */
 
 const bangkokIso = (ms) => new Date(ms + BANGKOK_MS).toISOString().slice(0, 10);

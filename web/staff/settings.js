@@ -247,7 +247,12 @@
             <label class="field"><span>Какую группу читать</span><select class="search" name="groupId"><option value="">— выберите группу —</option>${groups}</select></label>
             <button type="submit" class="btn btn--small">Читать эту группу</button>
           </form>
-          <p class="mk-tip">Наблюдатель только читает выбранную группу и ничего не отправляет.</p>
+          <form class="mk-form" data-set-wa-fingroup>
+            <label class="field"><span>Группа бухгалтера (ежедневные отчёты кассы) — для сверки с «Финансами»</span><select class="search" name="financeGroupId"><option value="">— не читать —</option>${(w.groups || []).filter((g) => g.id !== w.groupId).map((g) => `<option value="${esc(g.id)}"${g.id === w.financeGroupId ? ' selected' : ''}>${esc(`${g.subject} (${g.size})`)}</option>`).join('')}</select></label>
+            <button type="submit" class="btn btn--small">Сохранить</button>
+          </form>
+          ${w.financeGroupId ? `<p class="note">💰 Отчёты бухгалтера — из группы «${esc(w.financeGroupSubject || '—')}». Сверка — во вкладке «Финансы».</p>` : ''}
+          <p class="mk-tip">Наблюдатель только читает выбранные группы и ничего не отправляет.</p>
           <button type="button" class="btn btn--small mk-danger" data-set-wa-logout>Отвязать номер</button>`;
       } else if (w.status === 'qr') {
         body = `
@@ -716,6 +721,11 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       }
       if (form.matches('[data-set-wabot-pair]')) { linkAction('/wabot/pair', { phone: f.get('phone') }); return true; }
       if (form.matches('[data-set-wa-group]')) { linkAction('/wa/config', { groupId: f.get('groupId') }, 'Наблюдатель читает эту группу.'); return true; }
+      if (form.matches('[data-set-wa-fingroup]')) {
+        const id = f.get('financeGroupId') || '';
+        linkAction('/wa/config', { financeGroupId: id }, id ? 'Отчёты бухгалтера из этой группы будут сверяться с «Финансами».' : 'Группу бухгалтера не читаем.');
+        return true;
+      }
       if (form.matches('[data-set-wa-pair]')) { linkAction('/wa/pair', { phone: f.get('phone') }); return true; }
       return false;
     }
