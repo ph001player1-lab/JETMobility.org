@@ -10,7 +10,7 @@
 (function () {
   'use strict';
 
-  const VIEWS = [['links', trRu('🔌 Связь')], ['pay', trRu('💳 Сервисы и оплаты')], ['domains', trRu('🌐 Домены и сайты')], ['site', trRu('📞 Сайт: контакты')], ['keys', trRu('🔑 Ключи')], ['ai', trRu('🤖 Модель ИИ')], ['disc', trRu('💸 Скидки')]];
+  const VIEWS = [['links', trRu('🔌 Связь')], ['pay', trRu('💳 Сервисы и оплаты')], ['domains', trRu('🌐 Домены и сайты')], ['site', trRu('📞 Сайт: контакты')], ['keys', trRu('🔑 Ключи')], ['ai', trRu('🤖 Модель ИИ')], ['disc', trRu('💸 Скидки')], ['tasks', trRu('🗂 Внутренние заявки')]];
   const KIND = { server: trRu('🖥 Сервер'), domain: trRu('🌐 Домен'), subscription: trRu('🔁 Подписка'), service: trRu('🧩 Сервис'), other: trRu('📦 Другое') };
   const PERIOD = { month: trRu('в месяц'), quarter: trRu('в квартал'), half: trRu('раз в полгода'), year: trRu('в год'), once: trRu('разово') };
   const AHEAD = { month: trRu('месяц'), quarter: trRu('квартал'), half: trRu('полгода'), year: trRu('год') };
@@ -65,8 +65,8 @@
           st.view = 'site';
           st.site = await api('/site-contacts');
         } else {
-          const [data, wabot, wa, site] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null)]);
-          Object.assign(st, { data, wabot, wa, site });
+          const [data, wabot, wa, site, tasks] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null)]);
+          Object.assign(st, { data, wabot, wa, site, tasks });
         }
         st.failed = false;
       } catch {
@@ -132,6 +132,7 @@
       if (st.view === 'keys') body = renderKeys();
       if (st.view === 'ai') body = renderAi();
       if (st.view === 'disc') body = renderDiscounts();
+      if (st.view === 'tasks') body = renderTasks();
       return `<div class="set"><div class="chips set-views">${chips}</div>${body}</div>`;
     }
 
@@ -485,6 +486,24 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       </section>`;
     }
 
+    /* ------------------------------------------------- Внутренние заявки */
+
+    /** Куда сообщать о внутренних заявках: лично в Telegram, в рабочие группы Telegram и WhatsApp */
+    function renderTasks() {
+      const n = st.tasks;
+      if (!n) return `<section class="card set-sec"><p class="muted">${trRu('Загрузка…')}</p></section>`;
+      const box = (name, on, label, note) => `<label class="check"><input type="checkbox" name="${name}"${on ? ' checked' : ''}> ${label}</label>${note ? `<p class="muted jr-small set-indent">${note}</p>` : ''}`;
+      return `<section class="card set-sec"><h3>🗂 ${trRu('Внутренние заявки: куда сообщать')}</h3>
+        <p class="mk-text">${trRu('Новая заявка, смена исполнителя, «выполнена» и «отменена». Комментарии — только лично.')}</p>
+        <form class="mk-form" data-set-tasks>
+          ${box('dm', n.dm, trRu('Лично в Telegram — исполнителю (и тому, кто поставил, когда готово)'), trRu('Придёт тем, у кого во вкладке «Доступы» указан Telegram ID и кто нажал «Старт» у бота.'))}
+          ${box('tg', n.tg, trRu('В рабочую группу Telegram'), n.tgGroup ? '' : esc(trRu('Рабочая группа Telegram не привязана (вкладка «Связь»).')))}
+          ${box('wa', n.wa, trRu('В рабочую группу WhatsApp'), n.waGroup ? `${trRu('Группа:')} «${esc(n.waGroup)}»${n.waConnected ? '' : ` — ${trRu('бот сейчас не на связи')}`}` : esc(trRu('Группа WhatsApp для заявок не выбрана (вкладка «Связь»).')))}
+          <button type="submit" class="btn btn--primary btn--small">${trRu('Сохранить')}</button>
+          ${status(st.msg)}
+        </form></section>`;
+    }
+
     /* ------------------------------------------------------------ Скидки */
 
     function renderDiscounts() {
@@ -684,6 +703,11 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       if (form.matches('[data-set-paid]')) {
         const body = { id: Number(form.dataset.setPaid), amount: f.get('amount'), currency: f.get('currency'), paidOn: f.get('paidOn'), note: f.get('note') };
         act(() => api('/settings/service/paid', { body }), trRu('Оплата записана, дата следующей оплаты перенесена.')).then((ok) => { if (ok) st.paying = null; return ok ? reloadAll() : ctx.rerender(); });
+        return true;
+      }
+      if (form.matches('[data-set-tasks]')) {
+        const body = { dm: form.elements.dm.checked, tg: form.elements.tg.checked, wa: form.elements.wa.checked };
+        act(async () => { st.tasks = await api('/settings/tasks', { body }); }, trRu('Сохранено.')).then(() => ctx.rerender());
         return true;
       }
       if (form.matches('[data-set-ai]')) {

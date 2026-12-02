@@ -28,6 +28,18 @@
   window.STAFF_LOCALE = { en: 'en-GB', ru: 'ru-RU', th: 'th-TH-u-ca-gregory' }[lang];
 
   const D = {
+    // «Настройки» → «Внутренние заявки»
+    "🗂 Внутренние заявки": ["🗂 Internal requests", "🗂 คำขอภายใน"],
+    "Внутренние заявки: куда сообщать": ["Internal requests: where to notify", "คำขอภายใน: แจ้งเตือนที่ไหน"],
+    "Новая заявка, смена исполнителя, «выполнена» и «отменена». Комментарии — только лично.": ["New request, new assignee, «done» and «cancelled». Comments go only personally.", "คำขอใหม่ เปลี่ยนผู้รับผิดชอบ «เสร็จ» และ «ยกเลิก» ความคิดเห็นส่งเป็นส่วนตัวเท่านั้น"],
+    "Лично в Telegram — исполнителю (и тому, кто поставил, когда готово)": ["Personally in Telegram — to the assignee (and to the author when it's done)", "ส่วนตัวใน Telegram — ถึงผู้รับผิดชอบ (และผู้สร้างเมื่อเสร็จ)"],
+    "Придёт тем, у кого во вкладке «Доступы» указан Telegram ID и кто нажал «Старт» у бота.": ["Reaches those who have a Telegram ID in «Access» and pressed «Start» in the bot.", "ส่งถึงผู้ที่มี Telegram ID ใน «สิทธิ์» และกด «Start» ในบอท"],
+    "В рабочую группу Telegram": ["To the Telegram work group", "ไปที่กลุ่มงาน Telegram"],
+    "Рабочая группа Telegram не привязана (вкладка «Связь»).": ["The Telegram work group is not linked («Connections»).", "ยังไม่ได้เชื่อมกลุ่มงาน Telegram («การเชื่อมต่อ»)"],
+    "В рабочую группу WhatsApp": ["To the WhatsApp work group", "ไปที่กลุ่มงาน WhatsApp"],
+    "Группа:": ["Group:", "กลุ่ม:"],
+    "бот сейчас не на связи": ["the bot is offline now", "บอทออฟไลน์อยู่"],
+    "Группа WhatsApp для заявок не выбрана (вкладка «Связь»).": ["The WhatsApp group for requests is not chosen («Connections»).", "ยังไม่ได้เลือกกลุ่ม WhatsApp สำหรับคำขอ («การเชื่อมต่อ»)"],
     // Надписи, которые приходят с сервера (статьи расходов, ИИ-касса, журнал денег)
     "Зарплата": ["Salary", "เงินเดือน"],
     "Налоги": ["Taxes", "ภาษี"],

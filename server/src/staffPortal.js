@@ -71,6 +71,7 @@ import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, n
 import { botsOverview, botsChats, botsChat, botsChatSend, botsChatHold, botsSettings, botsRemindersRun } from './botsPortal.js';
 import { chatForRequest } from './botChats.js';
 import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm } from './requestDeals.js';
+import { tasksRoute, tasksSave, tasksStage, tasksComment, tasksNotifyRoute } from './internalRequests.js';
 import { opDrafts, opDraftCreate, opDraftGet, opDraftPhotoAdd, opDraftPhotoGet, opDraftPhotoDelete, opDraftUpdate, opDraftCancel, opDraftRecognize, opDraftManual,
   opDraftApply, opDraftAttach, opVehicle, opQuote, expensesList, expensePhoto, expenseDelete, moneyDelete, allowedOps } from './operations.js';
 import { opsList, opsOne, opsCancel, opsEdit, opsBookings } from './opsRegistry.js';
@@ -604,7 +605,10 @@ async function fleetStatusRoute(staff, req, res) {
 
 async function requests(req, res) {
   const staff = await requireStaff(req);
-  needAny(staff, ['requests.view', 'overview.view']);
+  // Клиентские заявки — кому открыты «Заявки»; остальные видят во вкладке только свои внутренние (/tasks)
+  if (!can(staff, 'requests.view') && !can(staff, 'overview.view')) {
+    return sendJson(res, 200, { requests: [], canManage: false, canWork: false, canRelease: false, clientRequests: false });
+  }
   // Телефон клиента — только тем, кому открыты контакты клиентов
   const contacts = can(staff, 'clients.view');
   const ctx = await dealContext();
@@ -638,7 +642,7 @@ async function requests(req, res) {
     ...withDeal(r, ctx, staff)
   }));
   // Убрать в архив или удалить тестовую — только админ; взять, «не могу», комментарий — всем, кому открыты заявки
-  sendJson(res, 200, { requests: rows, canManage: can(staff, 'access.admin'), canWork: can(staff, 'requests.view'), canRelease: isOwnerOrAdmin(staff) });
+  sendJson(res, 200, { requests: rows, canManage: can(staff, 'access.admin'), canWork: can(staff, 'requests.view'), canRelease: isOwnerOrAdmin(staff), clientRequests: true });
 }
 
 function withDeal(r, ctx, staff) {
@@ -1113,6 +1117,13 @@ const ROUTES = {
   'GET /api/staff/requests/deal': signedIn(requestDealOptions),
   'GET /api/staff/requests/confirm': signedIn(requestConfirmPreview),
   'POST /api/staff/requests/confirm': signedIn(requestConfirm),
+  // Внутренние заявки (от коллег и руководства): видны свои, владельцу и админу — все
+  'GET /api/staff/tasks': signedIn(tasksRoute),
+  'POST /api/staff/tasks/save': signedIn(tasksSave),
+  'POST /api/staff/tasks/stage': signedIn(tasksStage),
+  'POST /api/staff/tasks/comment': signedIn(tasksComment),
+  'GET /api/staff/settings/tasks': signedIn(tasksNotifyRoute),
+  'POST /api/staff/settings/tasks': signedIn(tasksNotifyRoute),
   // «Боты»: сводка, диалоги, чат с клиентом из портала, стиль общения
   'GET /api/staff/bots': signedIn(botsOverview),
   'GET /api/staff/bots/chats': signedIn(botsChats),

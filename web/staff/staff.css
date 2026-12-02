@@ -2067,3 +2067,21 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 @media (min-width: 721px) {
   .rqb { width: calc(100vw - 48px); margin-left: 50%; transform: translateX(-50%); grid-auto-columns: minmax(180px, 1fr); }
 }
+.set-indent { margin: -4px 0 6px 28px; }
+/* Внутренние заявки (от коллег и руководства) */
+.rt-new { margin: 0 0 12px; }
+.rt-list { margin-bottom: 14px; }
+.req--task { border-left: 4px solid var(--tickets); }
+.req--late { border-left-color: var(--rent); }
+.rt-late { color: var(--rent); font-weight: 700; }
+.rq-pill--internal { background: var(--tickets-bg); color: var(--tickets); }
+.rt-form { display: grid; gap: 10px; }
+.rt-form textarea { min-height: 90px; padding: 10px 14px; }
+.rt-form select { min-height: 46px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-size: 15px; }
+.rt-form__row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.rqc--task { border-left-color: var(--tickets); }
+.rqc--prio-urgent { border-left-color: var(--rent); }
+.rqc--prio-high { border-left-color: var(--reserve); }
+.rqc__due { margin-left: auto; color: var(--muted); }
+.rqc__due.is-late { color: var(--rent); font-weight: 700; }
+.rt-form textarea, .rq-lost textarea, .req-note-form textarea { font-family: inherit; font-size: 15px; }

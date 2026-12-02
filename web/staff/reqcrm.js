@@ -85,15 +85,23 @@
         </article>`;
     }
 
-    function board(list) {
+    function board(list, tasks = []) {
       const old = (r) => ['done', 'lost'].includes(r.stage) && Date.now() - Date.parse(r.deal?.stageAt || r.createdAt) > OLD_MS;
+      const oldTask = (x) => ['done', 'lost'].includes(x.stage) && Date.now() - Date.parse(x.stageAt || x.createdAt) > OLD_MS;
       let hidden = 0;
       const cols = STAGES.map((s) => {
         let items = list.filter((r) => r.stage === s);
-        if (!st.showOld) { const before = items.length; items = items.filter((r) => !old(r)); hidden += before - items.length; }
+        let own = tasks.filter((x) => x.stage === s);
+        if (!st.showOld) {
+          const before = items.length + own.length;
+          items = items.filter((r) => !old(r));
+          own = own.filter((x) => !oldTask(x));
+          hidden += before - items.length - own.length;
+        }
+        const html = [...own.map(taskMini), ...items.map(card)].join('');
         return `<section class="rqb__col rqb__col--${s}" data-rq-col="${s}">
-            <h3 class="rqb__head">${esc(stageName(s))} <span class="muted">${items.length}</span></h3>
-            <div class="rqb__cards">${items.map(card).join('') || `<p class="muted rqb__empty">—</p>`}</div>
+            <h3 class="rqb__head">${esc(stageName(s))} <span class="muted">${items.length + own.length}</span></h3>
+            <div class="rqb__cards">${html || `<p class="muted rqb__empty">—</p>`}</div>
           </section>`;
       }).join('');
       return `<p class="muted rqb__hint">${esc(t('rq.boardHint'))}${hidden ? ` <button type="button" class="link" data-rq-old>${esc(t('rq.showOld', { n: hidden }))}</button>` : ''}</p>
@@ -116,6 +124,7 @@
 
     function paint() {
       const dlg = dialogEl();
+      if (String(st.mode || '').startsWith('task')) return paintTask(dlg);
       const r = reqById(st.id);
       if (!r) { if (dlg.open) dlg.close(); return; }
       const head = (title) => `<div class="sheet__head"><div><div class="muted">#${r.id} · ${esc(r.clientName || '—')}</div><h2>${esc(title)}</h2></div>
@@ -172,7 +181,179 @@
     /** После обновления списка — открытое окно с карточкой тоже обновить */
     function afterRender() {
       const dlg = document.getElementById('rq-dialog');
-      if (dlg?.open && st.mode === 'card' && !dlg.querySelector('form [name]:focus, textarea:focus')) paint();
+      if (dlg?.open && (st.mode === 'card' || st.mode === 'task') && !dlg.querySelector('form [name]:focus, textarea:focus, input:focus')) paint();
+    }
+
+    /* --------------------------------------- Внутренние заявки (от коллег) */
+
+    const TASK_COLS = ['new', 'work', 'done', 'lost'];
+    const taskById = (id) => ctx.tasks().find((x) => x.id === Number(id)) || null;
+    const taskNo = (x) => t('rt.no', { id: x.id });
+    /** Срок: до конца дня (или до указанного времени) по Пхукету */
+    const dueMs = (due) => (due ? Date.parse(due.length > 10 ? `${due}:00+07:00` : `${due}T23:59:59+07:00`) : null);
+    const overdue = (x) => ['new', 'work'].includes(x.stage) && x.due && dueMs(x.due) < Date.now();
+    const dueText = (due) => (due ? `${ctx.shortDate(due.slice(0, 10))}${due.length > 10 ? ` ${due.slice(11, 16)}` : ''}` : '');
+    const prioPill = (x) => (x.priority === 'urgent' ? `<span class="pill rq-pill--lost">🔥 ${esc(t('rt.p.urgent'))}</span>` : x.priority === 'high' ? `<span class="pill rq-pill--booked">❗ ${esc(t('rt.p.high'))}</span>` : '');
+    const taskStageName = (s) => t(`rt.stage.${s}`);
+
+    function taskNotes(x) {
+      const list = (x.notes || []).filter((n) => n.kind !== 'create');
+      if (!list.length) return '';
+      const what = (n) => (n.kind === 'comment' ? `💬 ${esc(n.text)}` : `${esc(t(`rt.note.${n.kind}`))}${n.text ? ` (${esc(n.text)})` : ''}`);
+      return `<ul class="req-notes">${list.map((n) => `<li><span class="muted">${esc(ctx.dateTime(n.at))} · ${esc(n.by || '—')}:</span> ${what(n)}</li>`).join('')}</ul>`;
+    }
+
+    function taskButtons(x) {
+      const a = x.actions || {};
+      const b = [];
+      if (a.start) b.push(`<button type="button" class="btn btn--small btn--primary" data-rt-stage="work" data-rt-id="${x.id}">▶ ${esc(t('rt.start'))}</button>`);
+      if (a.done) b.push(`<button type="button" class="btn btn--small${a.start ? '' : ' btn--primary'}" data-rt-done="${x.id}">✔ ${esc(t('rt.done'))}</button>`);
+      if (a.edit) b.push(`<button type="button" class="btn btn--small" data-rt-edit="${x.id}">✏ ${esc(t('rt.edit'))}</button>`);
+      if (a.reopen) b.push(`<button type="button" class="btn btn--small" data-rt-stage="work" data-rt-id="${x.id}">↩ ${esc(t('rt.reopen'))}</button>`);
+      if (st.taskComment !== x.id) b.push(`<button type="button" class="btn btn--small" data-rt-comment="${x.id}">💬 ${esc(t('req.comment'))}</button>`);
+      if (a.cancel) b.push(`<button type="button" class="btn btn--small btn--danger-text" data-rt-cancel="${x.id}">✖ ${esc(t('rt.cancel'))}</button>`);
+      const form = st.taskComment === x.id ? `<form class="req-note-form" data-rt-comment-form="${x.id}">
+          <textarea class="search" name="text" rows="2" maxlength="2000" required placeholder="${esc(t('rt.commentPh'))}"></textarea>
+          <div class="req__actions"><button type="submit" class="btn btn--small btn--primary">${esc(t('req.commentSave'))}</button>
+          <button type="button" class="btn btn--small" data-rt-comment-cancel>${esc(t('req.cancel'))}</button></div></form>` : '';
+      return `<div class="req__actions rq-actions">${b.join('')}</div>${form}`;
+    }
+
+    /** Карточка внутренней заявки (список и окно) */
+    function taskCard(x) {
+      const late = overdue(x);
+      return `<article class="card req req--task${late ? ' req--late' : ''}" data-rt-card="${x.id}">
+          <div class="req__head">
+            <span class="req__id">${esc(taskNo(x))}</span>
+            <span class="pill rq-pill rq-pill--${x.stage === 'lost' ? 'lost' : x.stage}">${esc(taskStageName(x.stage))}</span>
+            <span class="pill rq-pill--internal">🗂 ${esc(t('rt.internal'))}</span>
+            ${prioPill(x)}
+            <span class="req__time">${esc(ctx.dateTime(x.createdAt))}</span>
+          </div>
+          <div class="req__line"><b>${esc(x.title)}</b></div>
+          ${x.details ? `<div class="req__line">${esc(x.details).replace(/\n/g, '<br>')}</div>` : ''}
+          <div class="req__line">👤 ${esc(x.from)} → <b>${esc(x.to || t('rt.nobody'))}</b></div>
+          ${x.due ? `<div class="req__line${late ? ' rt-late' : ''}">⏰ ${esc(t(late ? 'rt.overdue' : 'rt.dueLine', { due: dueText(x.due) }))}</div>` : ''}
+          ${taskNotes(x)}
+          ${taskButtons(x)}
+        </article>`;
+    }
+
+    function taskMini(x) {
+      const late = overdue(x);
+      return `<article class="rqc rqc--task rqc--${x.stage} rqc--prio-${x.priority}" data-rq-task="${x.id}"${x.actions?.move ? ' draggable="true"' : ''} tabindex="0">
+          <div class="rqc__top"><b>🗂 ${esc(taskNo(x))}</b>${x.priority === 'urgent' ? ' 🔥' : x.priority === 'high' ? ' ❗' : ''}${x.due ? ` <span class="rqc__due${late ? ' is-late' : ''}">⏰ ${esc(dueText(x.due))}</span>` : ''}</div>
+          <div class="rqc__who">${esc(x.title)}</div>
+          <div class="rqc__by muted">→ ${esc(x.to || t('rt.nobody'))}</div>
+        </article>`;
+    }
+
+    function taskForm(x) {
+      const list = ctx.assignees();
+      const me = ctx.me();
+      const due = x?.due || '';
+      const opts = [`<option value="">${esc(t('rt.nobody'))}</option>`, ...list.map((a) => `<option value="${esc(a.email)}"${(x ? x.toEmail === a.email : false) ? ' selected' : ''}>${esc(a.name)}${a.email === me ? ` (${esc(t('rt.me'))})` : ''}</option>`)].join('');
+      return `<form class="rt-form" data-rt-form="${x?.id || ''}">
+          <label class="field">${esc(t('rt.title'))}<input class="search" name="title" maxlength="200" required value="${esc(x?.title || '')}" placeholder="${esc(t('rt.titlePh'))}"></label>
+          <label class="field">${esc(t('rt.details'))}<textarea class="search" name="details" rows="4" maxlength="3000" placeholder="${esc(t('rt.detailsPh'))}">${esc(x?.details || '')}</textarea></label>
+          <label class="field">${esc(t('rt.to'))}<select name="assignee">${opts}</select></label>
+          <div class="rt-form__row">
+            <label class="field">${esc(t('rt.due'))}<input class="search" type="date" name="dueDate" value="${esc(due.slice(0, 10))}"></label>
+            <label class="field">${esc(t('rt.dueTime'))}<input class="search" type="time" name="dueTime" value="${esc(due.slice(11, 16))}"></label>
+            <label class="field">${esc(t('rt.priority'))}<select name="priority">${['normal', 'high', 'urgent'].map((p) => `<option value="${p}"${(x?.priority || 'normal') === p ? ' selected' : ''}>${esc(t(`rt.p.${p}`))}</option>`).join('')}</select></label>
+          </div>
+          <p class="muted">${esc(t('rt.notifyNote'))}</p>
+          <div class="md-buttons"><button type="button" class="btn" data-rq-close>${esc(t('rq.cancel'))}</button>
+            <button type="submit" class="btn btn--primary"${st.busy ? ' disabled' : ''}>${esc(t(x ? 'rt.save' : 'rt.create'))}</button></div>
+        </form>`;
+    }
+
+    function paintTask(dlg) {
+      const x = st.mode === 'taskNew' ? null : taskById(st.id);
+      if (st.mode !== 'taskNew' && !x) { if (dlg.open) dlg.close(); return; }
+      const head = (title, sub) => `<div class="sheet__head"><div><div class="muted">${esc(sub || '')}</div><h2>${esc(title)}</h2></div>
+        <button type="button" class="icon-btn icon-btn--plain" data-rq-close aria-label="${esc(t('rq.close'))}">×</button></div>`;
+      const msg = st.msg ? `<p class="md-status is-${st.msg.kind}" role="status">${esc(st.msg.text)}</p>` : '';
+      let body = '';
+      if (st.mode === 'task') body = `${head(t('rt.cardTitle'), taskNo(x))}${taskCard(x)}${msg}`;
+      else if (st.mode === 'taskNew' || st.mode === 'taskEdit') body = `${head(t(x ? 'rt.editTitle' : 'rt.newTitle'), x ? taskNo(x) : '')}${taskForm(x)}${msg}`;
+      else if (st.mode === 'taskDone' || st.mode === 'taskCancel') {
+        const done = st.mode === 'taskDone';
+        body = `${head(t(done ? 'rt.doneTitle' : 'rt.cancelTitle'), taskNo(x))}
+          <p><b>${esc(x.title)}</b></p>
+          <form class="rq-lost" data-rt-close-form="${done ? 'done' : 'lost'}">
+            <textarea class="search" name="note" rows="3" maxlength="500" placeholder="${esc(t(done ? 'rt.doneNote' : 'rt.cancelNote'))}"></textarea>
+            <p class="muted">${esc(t(x.own ? 'rt.closeNoteSelf' : 'rt.closeNoteOther', { name: x.from }))}</p>
+            <div class="md-buttons"><button type="button" class="btn" data-rq-close>${esc(t('rq.cancel'))}</button>
+              <button type="submit" class="btn ${done ? 'btn--primary' : 'btn--danger'}"${st.busy ? ' disabled' : ''}>${esc(t(done ? 'rt.doneDo' : 'rt.cancelDo'))}</button></div>${msg}
+          </form>`;
+      } else if (st.mode === 'taskMove') {
+        body = `${head(t('rq.moveTitle'), taskNo(x))}
+          <p>${esc(t('rt.moveAsk', { no: taskNo(x), from: taskStageName(x.stage), to: taskStageName(st.stage) }))}</p>
+          <div class="md-buttons"><button type="button" class="btn" data-rq-close>${esc(t('rq.cancel'))}</button>
+            <button type="button" class="btn btn--primary" data-rt-move-do${st.busy ? ' disabled' : ''}>${esc(t('rq.moveDo'))}</button></div>${msg}`;
+      }
+      dlg.innerHTML = `<div class="sheet__body">${body}</div>`;
+      if (!dlg.open) dlg.showModal();
+    }
+
+    async function taskCall(path, body, okText) {
+      st.busy = true;
+      if (dialogEl().open) paint();
+      try {
+        await api(path, { body });
+        st.busy = false;
+        st.taskComment = null;
+        if (dialogEl().open && st.mode !== 'task') dialogEl().close();
+        if (okText) ctx.flash(okText);
+        await ctx.reload();
+        return true;
+      } catch (err) {
+        st.busy = false;
+        const text = t(err.code === 'title_required' ? 'rt.titleRequired' : err.code === 'not_yours' || err.code === 'read_only' ? 'req.notYours' : 'rq.failed');
+        if (dialogEl().open) { st.msg = { kind: 'error', text }; paint(); } else ctx.flash(text);
+        return false;
+      }
+    }
+
+    function readTaskForm(form) {
+      const e = form.elements;
+      const date = e.dueDate.value;
+      return {
+        id: Number(form.dataset.rtForm) || undefined, title: e.title.value, details: e.details.value, assigneeEmail: e.assignee.value,
+        due: date ? (e.dueTime.value ? `${date}T${e.dueTime.value}` : date) : '', priority: e.priority.value
+      };
+    }
+
+    function taskClick(el) {
+      let b;
+      if (el.closest('[data-rt-new]')) { Object.assign(st, { mode: 'taskNew', id: null, msg: null, busy: false }); paint(); return true; }
+      if ((b = el.closest('[data-rq-task]')) && !el.closest('button, a')) { Object.assign(st, { mode: 'task', id: Number(b.dataset.rqTask), msg: null }); paint(); return true; }
+      if ((b = el.closest('[data-rt-edit]'))) { Object.assign(st, { mode: 'taskEdit', id: Number(b.dataset.rtEdit), msg: null, busy: false }); paint(); return true; }
+      if ((b = el.closest('[data-rt-done]'))) { Object.assign(st, { mode: 'taskDone', id: Number(b.dataset.rtDone), msg: null, busy: false }); paint(); return true; }
+      if ((b = el.closest('[data-rt-cancel]'))) { Object.assign(st, { mode: 'taskCancel', id: Number(b.dataset.rtCancel), msg: null, busy: false }); paint(); return true; }
+      if ((b = el.closest('[data-rt-stage]'))) { b.disabled = true; taskCall('/tasks/stage', { id: Number(b.dataset.rtId), stage: b.dataset.rtStage }); return true; }
+      if ((b = el.closest('[data-rt-comment]'))) { st.taskComment = Number(b.dataset.rtComment); if (dialogEl().open && st.mode === 'task') paint(); else ctx.rerender(); return true; }
+      if (el.closest('[data-rt-comment-cancel]')) { st.taskComment = null; if (dialogEl().open && st.mode === 'task') paint(); else ctx.rerender(); return true; }
+      if (el.closest('[data-rt-move-do]')) { taskCall('/tasks/stage', { id: st.id, stage: st.stage }); return true; }
+      return false;
+    }
+
+    function taskSubmit(event) {
+      const form = event.target.closest?.('[data-rt-form], [data-rt-close-form], [data-rt-comment-form]');
+      if (!form) return false;
+      event.preventDefault();
+      if (form.matches('[data-rt-form]')) {
+        const body = readTaskForm(form);
+        taskCall('/tasks/save', body, t(body.id ? 'rt.saved' : 'rt.created'));
+      } else if (form.matches('[data-rt-close-form]')) {
+        const stage = form.dataset.rtCloseForm;
+        taskCall('/tasks/stage', { id: st.id, stage, note: form.elements.note.value }, t(stage === 'done' ? 'rt.doneOk' : 'rt.cancelOk'));
+      } else {
+        const text = form.elements.text.value.trim();
+        if (text) taskCall('/tasks/comment', { id: Number(form.dataset.rtCommentForm), text });
+      }
+      return true;
     }
 
     /* ------------------------------------------------------ Действия */
@@ -266,6 +447,7 @@
       const pick = (sel) => el.closest(sel);
       let b;
       if (pick('[data-rq-close]')) { dialogEl().close(); return true; }
+      if (taskClick(el)) return true;
       if ((b = pick('[data-rq-card]')) && !pick('button, a')) { openMode('card', b.dataset.rqCard); return true; }
       if ((b = pick('[data-rq-book]'))) { const r = reqById(b.dataset.rqBook); if (r) bookThis(r); return true; }
       if ((b = pick('[data-rq-book-other]'))) { const r = reqById(b.dataset.rqBookOther); if (r) bookOther(r); return true; }
@@ -282,6 +464,7 @@
     }
 
     function onSubmit(event) {
+      if (taskSubmit(event)) return true;
       const form = event.target.closest?.('[data-rq-lost-form]');
       if (!form) return false;
       event.preventDefault();
@@ -293,15 +476,17 @@
 
     function bindDrag() {
       document.addEventListener('dragstart', (e) => {
-        const c = e.target.closest?.('[data-rq-card]');
+        const task = e.target.closest?.('[data-rq-task]');
+        const c = task || e.target.closest?.('[data-rq-card]');
         if (!c) return;
-        st.drag = Number(c.dataset.rqCard);
+        st.dragTask = Boolean(task);
+        st.drag = Number(task ? task.dataset.rqTask : c.dataset.rqCard);
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', String(st.drag));
         c.classList.add('is-drag');
       });
       document.addEventListener('dragend', (e) => {
-        e.target.closest?.('[data-rq-card]')?.classList.remove('is-drag');
+        e.target.closest?.('[data-rq-card], [data-rq-task]')?.classList.remove('is-drag');
         document.querySelectorAll('.rqb__col.is-over').forEach((x) => x.classList.remove('is-over'));
       });
       document.addEventListener('dragover', (e) => {
@@ -316,9 +501,20 @@
         if (!col || !st.drag) return;
         e.preventDefault();
         col.classList.remove('is-over');
+        const stage = col.dataset.rqCol;
+        if (st.dragTask) {
+          const x = taskById(st.drag);
+          st.drag = null;
+          if (!x || x.stage === stage) return;
+          // Внутренняя заявка: только «новая», «в работе», «выполнена», «отменена»
+          if (!TASK_COLS.includes(stage)) { ctx.flash(t('rt.noSuchStage')); return; }
+          if (stage === 'done' || stage === 'lost') Object.assign(st, { mode: stage === 'done' ? 'taskDone' : 'taskCancel', id: x.id, msg: null, busy: false });
+          else Object.assign(st, { mode: 'taskMove', id: x.id, stage, msg: null, busy: false });
+          paint();
+          return;
+        }
         const r = reqById(st.drag);
         st.drag = null;
-        const stage = col.dataset.rqCol;
         if (!r || r.stage === stage) return;
         if (stage === 'lost') openMode('lost', r.id);
         else openMode('move', r.id, { stage, reopen: false });
@@ -326,7 +522,7 @@
     }
     bindDrag();
 
-    return { stagePill, cardBlock, board, onClick, onSubmit, afterRender, openCard: (id) => openMode('card', id) };
+    return { stagePill, cardBlock, board, taskCard, onClick, onSubmit, afterRender, openCard: (id) => openMode('card', id), overdue };
   }
 
   window.STAFF_REQCRM = { create };

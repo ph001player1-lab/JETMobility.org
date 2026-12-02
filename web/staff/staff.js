@@ -137,7 +137,8 @@
   /** Вкладки, доступные роли вошедшего сотрудника */
   const cabinetVisible = () => Boolean(state.user?.sourceId || state.cabinetPreview);
   const investVisible = () => Boolean(state.user?.investor || state.investorPreview);
-  const tabs = () => ALL_TABS.filter((id) => (id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : TAB_PERMISSION[id].some(can)))
+  // «Заявки» — всем: у каждого есть свои внутренние заявки (клиентские — по правам)
+  const tabs = () => ALL_TABS.filter((id) => (id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' ? Boolean(state.user) : TAB_PERMISSION[id].some(can)))
     .map((id) => ({ id, title: t(`tab.${id}`) }));
 
   const state = {
@@ -471,12 +472,15 @@
     try {
       // Загружаем только то, что роли разрешено видеть
       const empty = (value) => Promise.resolve(value);
-      const [fleet, requests, dashboard] = await Promise.all([
+      const [fleet, requests, dashboard, tasks] = await Promise.all([
         can('fleet.view') || can('calendar.view') || can('overview.view') ? api('/fleet') : empty({ cars: [], group: {} }),
         can('requests.view') || can('overview.view') ? api('/requests') : empty({ requests: [] }),
         // Без проблем и прогноза обзор всё равно покажем
-        can('overview.view') ? api(`/dashboard?lang=${lang}`).catch((err) => (err.status === 401 ? Promise.reject(err) : null)) : empty(null)
+        can('overview.view') ? api(`/dashboard?lang=${lang}`).catch((err) => (err.status === 401 ? Promise.reject(err) : null)) : empty(null),
+        // Внутренние заявки — у всех свои (владелец и админ видят все)
+        api('/tasks').catch((err) => (err.status === 401 ? Promise.reject(err) : null))
       ]);
+      if (tasks) { state.tasks = tasks.tasks || []; state.assignees = tasks.assignees || []; }
       state.fleet = fleet;
       state.requests = requests.requests || [];
       state.canManageRequests = Boolean(requests.canManage);
@@ -503,7 +507,9 @@
   }
 
   function newRequestsCount() {
-    return state.requests.filter((r) => r.status === 'new' && !r.archived).length;
+    // Новые клиентские и новые внутренние, поставленные мне
+    return state.requests.filter((r) => r.status === 'new' && !r.archived).length
+      + (state.tasks || []).filter((x) => x.stage === 'new' && x.mine).length;
   }
 
   /** Имя и роль в строке состояния: «Николай · Админ» */
@@ -1207,6 +1213,9 @@
     api, t, esc, dateTime, money,
     shortDate: (iso) => shortDate(iso),
     requests: () => state.requests || [],
+    tasks: () => state.tasks || [],
+    assignees: () => state.assignees || [],
+    me: () => state.user?.email || '',
     renderCard: (r) => renderRequest(r),
     openBooking: (prefill) => op.openBooking(prefill),
     newContract: (prefill) => newContract(prefill),
@@ -1935,18 +1944,35 @@
       : !r.archived && (board || state.reqFilter === 'all' || r.status === state.reqFilter)));
 
     const flash = state.reqFlash ? `<p class="md-status is-ok" role="status">${esc(state.reqFlash)}</p>` : '';
+    // Клиентские и внутренние (от коллег) — вместе; у кого нет доступа к клиентским — только свои внутренние
+    const client = can('requests.view') || can('overview.view');
+    const type = client ? state.reqType || 'all' : 'internal';
+    const types = client ? ['all', 'client', 'internal'].map((x) => `<button type="button" class="chip" data-rq-type="${x}" aria-pressed="${type === x}">${esc(t(`rt.type.${x}`))}</button>`).join('') : '';
+    const newTask = `<button type="button" class="btn btn--small btn--primary rt-new" data-rt-new>＋ ${esc(t('rt.new'))}</button>`;
+    const shown = type === 'internal' ? [] : list;
+    const statusOk = (x) => (state.reqFilter === 'new' ? x.stage === 'new' : state.reqFilter === 'taken' ? x.stage === 'work' : state.reqFilter === 'archive' ? false : true);
+    const tasks = type === 'client' ? [] : (state.tasks || []).filter((x) => (!state.reqMine || x.mine) && (board || statusOk(x)));
     if (board) {
-      return `<div class="chips rq-bar">${views}${mine}</div>${flash}
+      return `<div class="chips rq-bar">${views}${mine}${types ? `<span class="rq-bar__sep"></span>${types}` : ''}</div>${newTask}${flash}
         ${state.reqMsg ? `<p class="md-status is-error" role="status">${esc(state.reqMsg)}</p>` : ''}
-        ${reqcrm.board(list)}`;
+        ${reqcrm.board(shown, tasks)}`;
+    }
+    // Список: сначала открытые внутренние (просроченные — первыми), потом клиентские
+    const open = tasks.filter((x) => x.stage === 'new' || x.stage === 'work').sort((a, b) => Number(reqcrm.overdue(b)) - Number(reqcrm.overdue(a)) || (a.due || '9').localeCompare(b.due || '9'));
+    const closed = tasks.filter((x) => x.stage === 'done' || x.stage === 'lost');
+    const taskHtml = [...open, ...(state.reqFilter === 'all' ? closed.slice(0, 10) : [])].map(reqcrm.taskCard).join('');
+    if (!client) {
+      return `<div class="chips rq-bar">${views}${mine}</div>${newTask}${flash}
+        <div class="list">${taskHtml || `<div class="empty">${esc(t('rt.none'))}</div>`}</div>`;
     }
     return `
-      <div class="chips rq-bar">${views}${mine}<span class="rq-bar__sep"></span>${filters}</div>${flash}
+      <div class="chips rq-bar">${views}${mine}<span class="rq-bar__sep"></span>${types}<span class="rq-bar__sep"></span>${filters}</div>${newTask}${flash}
       ${state.reqMsg ? `<p class="md-status is-error" role="status">${esc(state.reqMsg)}</p>` : ''}
+      ${taskHtml ? `<div class="list rt-list">${taskHtml}</div>` : ''}
       ${state.reqFilter === 'archive' ? `<p class="muted" style="margin:0 0 10px">${esc(t('req.archiveHint'))}</p>` : ''}
-      <div class="list">
-        ${list.length ? list.map(renderRequest).join('') : `<div class="empty">${esc(t('req.none'))}</div>`}
-      </div>`;
+      ${type === 'internal' ? (taskHtml ? '' : `<div class="empty">${esc(t('rt.none'))}</div>`) : `<div class="list">
+        ${shown.length ? shown.map(renderRequest).join('') : `<div class="empty">${esc(t('req.none'))}</div>`}
+      </div>`}`;
   }
 
   function renderRequest(r) {
@@ -2669,6 +2695,8 @@
         return render();
       }
       if (event.target.closest('[data-rq-mine]')) { state.reqMine = !state.reqMine; return render(); }
+      const rqType = event.target.closest('[data-rq-type]');
+      if (rqType) { state.reqType = rqType.dataset.rqType; return render(); }
       const chatReq = event.target.closest('[data-req-chat]');
       if (chatReq) { bots.openChat({ request: Number(chatReq.dataset.reqChat) }); return undefined; }
       const take = event.target.closest('[data-req-take]');
