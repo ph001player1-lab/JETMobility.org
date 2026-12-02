@@ -25,10 +25,11 @@ const TEXTS = {
   cmd_start: { en: 'New rental request', ru: 'Новая заявка на аренду', th: 'คำขอเช่าใหม่', zh: '新的租车申请' },
   cmd_lang: { en: 'Change language', ru: 'Сменить язык', th: 'เปลี่ยนภาษา', zh: '更换语言' },
   greeting: {
-    en: 'Hello! 👋 I\'ll help you find a vehicle to rent.\n\nWhat would you like to rent?',
-    ru: 'Здравствуйте! 👋 Помогу подобрать технику в аренду.\n\nЧто хотите арендовать?',
-    th: 'สวัสดีค่ะ! 👋 เราช่วยคุณเลือกรถเช่าได้\n\nต้องการเช่าอะไรคะ?',
-    zh: '您好！👋 我来帮您挑选租赁车辆。\n\n您想租什么？'
+    // Бот честно говорит, что он виртуальный помощник
+    en: 'Hello! 👋 I\'m the JET Mobility virtual assistant — I\'ll help you find a vehicle to rent.\n\nWhat would you like to rent?',
+    ru: 'Здравствуйте! 👋 Я виртуальный помощник JET Mobility — помогу подобрать технику в аренду.\n\nЧто хотите арендовать?',
+    th: 'สวัสดีค่ะ! 👋 ฉันคือผู้ช่วยเสมือนของ JET Mobility ช่วยคุณเลือกรถเช่าได้ค่ะ\n\nต้องการเช่าอะไรคะ?',
+    zh: '您好！👋 我是 JET Mobility 的虚拟助手，帮您挑选租赁车辆。\n\n您想租什么？'
   },
   // После выбора языка: кто ещё не выбрал модель — на сайт (фото и свободные даты)
   site_hint: {

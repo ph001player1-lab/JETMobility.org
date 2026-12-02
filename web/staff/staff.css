@@ -2011,3 +2011,5 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
   .bt-barbox { order: 1; }
   .bt-msgs { order: 2; }
 }
+.bt-style__text--facts { min-height: 160px; font-family: inherit; font-size: 14px; }
+.bt-style select { width: 100%; max-width: 420px; min-height: 44px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-size: 15px; font-weight: 400; }

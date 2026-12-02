@@ -21,6 +21,7 @@ import { publishRequest } from './staff.js';
 import { rememberChatRef, chatRefOf, chatSourceKnown, heardOptions, resolveHeard, rememberHeard } from './marketing.js';
 import { LANGUAGES, LANGUAGE_PROMPT, LANGUAGE_LIST_BUTTON, normalizeLanguage, t } from './i18n.js';
 import { noteBotChat } from './gameLive.js';
+import { aiTurn, aiWanted, validDates } from './botAi.js';
 
 // В списке WhatsApp максимум 10 строк: 9 моделей + «Помогите выбрать»
 const MAX_MODEL_OPTIONS = 9;
@@ -39,6 +40,7 @@ const LANGUAGE_OPTIONS = Object.entries(LANGUAGES).map(([code, l]) => ({ id: `la
 const WANTED_MS = 24 * 3600000;
 const wanted = new Map();
 const wantedOf = (key) => { const w = wanted.get(key); return w && Date.now() - w.at < WANTED_MS ? w : null; };
+const scriptLang = (text) => (/[Ѐ-ӿ]/.test(text) ? 'ru' : /[฀-๿]/.test(text) ? 'th' : /[一-鿿]/.test(text) ? 'zh' : /[a-z]{2,}\s+[a-z]{2,}/i.test(text) ? 'en' : null);
 async function rememberWanted(chat, text) {
   if (String(text || '').length < 8) return;
   const found = await modelInText(text).catch(() => null);
@@ -313,9 +315,16 @@ export async function handleClientText(chat, text, contact = null) {
   const session = db.getSession(chat.key);
   if (session?.step === 'lang') {
     const code = languageFromText(text);
-    return code ? chooseLanguage(chat, code) : askLanguage(chat);
+    if (code) return chooseLanguage(chat, code);
+    // Написал не язык, а вопрос («Hi, need a scooter for a week») — ИИ поймёт язык и ответит
+    if (await tryAi(chat, text, session)) return undefined;
+    return askLanguage(chat);
   }
-  if (RESTART_WORDS.includes(word) || !session || !chatLanguage(chat)) return startFlow(chat);
+  if (RESTART_WORDS.includes(word)) return startFlow(chat);
+  if (!session || !chatLanguage(chat)) {
+    if (await tryAi(chat, text, session)) return undefined;
+    return startFlow(chat);
+  }
 
   const lang = normalizeLanguage(chatLanguage(chat));
   if (isBackText(text)) return goBack(chat, lang, session);
@@ -323,17 +332,21 @@ export async function handleClientText(chat, text, contact = null) {
   switch (session.step) {
 
     case 'type':
+      if (await tryAi(chat, text, session)) return undefined;
       return chat.ui.choices(t(lang, 'choose_please'), withLanguage(lang, typeOptions(lang, chat)));
 
     case 'dates': {
       const result = parseDateRange(text);
       if (result.error) {
+        // «на неделю с завтра», «а сколько стоит?» — ИИ
+        if (await tryAi(chat, text, session)) return undefined;
         return chat.ui.send(t(lang, `date_${result.error}`, { example: chat.ui.b(DATE_EXAMPLE) }));
       }
       return offerModels(chat, lang, { ...session, dateFrom: result.from, dateTo: result.to });
     }
 
     case 'model':
+      if (await tryAi(chat, text, session)) return undefined;
       return chat.ui.send(t(lang, 'choose_model_above'));
 
     case 'heard':
@@ -355,6 +368,78 @@ export async function handleClientText(chat, text, contact = null) {
   }
 }
 
+/* ---------------------------------------------- ИИ на нестандартные сообщения */
+
+/**
+ * Клиент написал что-то нестандартное — отвечает ИИ (botAi.js), дальше снова обычный бот.
+ * false — ИИ не звали или он недоступен: отвечает обычный бот, как раньше.
+ */
+async function tryAi(chat, text, session) {
+  if (!aiWanted(text)) return false;
+  const current = chatLanguage(chat);
+  const r = await aiTurn(chat, { session, lang: current, text });
+  if (!r) return false;
+  // Язык: не выбран — берём язык сообщения; клиент перешёл на другой язык — продолжаем на нём
+  let lang = normalizeLanguage(current || r.language);
+  if (!current || (r.language !== current && scriptLang(text) === r.language)) {
+    db.setChatLanguage(chat.key, r.language);
+    lang = r.language;
+  }
+  const { ui } = chat;
+  const reply = r.reply ? ui.esc(r.reply) : '';
+  const base = session?.step === 'lang' ? null : session;
+
+  if (r.intent === 'manager') {
+    db.clearSession(chat.key);
+    if (chat.onManager) await chat.onManager(lang, { reply, note: r.managerNote });
+    else {
+      // Telegram: вопрос менеджеру — карточкой в рабочую группу, как в WhatsApp
+      const question = db.createRequest({
+        channel: chat.channel, kind: 'question', clientChatId: chat.id, clientName: chat.name, clientPhone: chat.phone || null,
+        lang, sourceRef: chatRefOf(chat.key) || null, comment: r.managerNote || null
+      });
+      await ui.send(reply || t(lang, 'manager_soon'));
+      await publishRequest(question).catch((err) => console.error(`Question #${question.id}: publishing failed:`, err.message));
+    }
+    return true;
+  }
+  if (r.intent === 'restart') {
+    if (reply) await ui.send(reply);
+    db.clearSession(chat.key);
+    await startFlow(chat);
+    return true;
+  }
+  if (r.intent === 'booking') {
+    const type = VEHICLE_TYPES[r.vehicleType] ? r.vehicleType : base?.vehicleType || null;
+    const dates = validDates(r.dateFrom, r.dateTo) || validDates(base?.dateFrom, base?.dateTo);
+    if (r.model) wanted.set(chat.key, { model: r.model, type, at: Date.now() });
+    if (type && dates) {
+      if (reply) await ui.send(reply);
+      await offerModels(chat, lang, { ...(base || {}), step: 'model', options: undefined, vehicleType: type, dateFrom: dates.from, dateTo: dates.to });
+      return true;
+    }
+    if (type) {
+      db.saveSession(chat.key, { step: 'dates', vehicleType: type });
+      await askText(chat, lang, reply || t(lang, 'ask_dates', { example: ui.b(DATE_EXAMPLE) }));
+      return true;
+    }
+    if (dates) {
+      db.saveSession(chat.key, { step: 'type', dateFrom: dates.from, dateTo: dates.to });
+      await ui.choices(reply || t(lang, 'choose_please'), withLanguage(lang, typeOptions(lang, chat)));
+      return true;
+    }
+  }
+  if (!reply) return false;
+  // Ответ на вопрос — и снова меню текущего шага (даты, список моделей или «что арендовать»)
+  if (base?.step === 'dates') await askText(chat, lang, reply);
+  else if (base?.step === 'model') await ui.send(reply);
+  else {
+    db.saveSession(chat.key, { ...(base?.step === 'type' ? base : {}), step: 'type' });
+    await ui.choices(reply, withLanguage(lang, typeOptions(lang, chat)));
+  }
+  return true;
+}
+
 async function chooseLanguage(chat, code) {
   if (!LANGUAGES[code]) return chat.ui.ack();
   db.setChatLanguage(chat.key, code);
@@ -366,6 +451,13 @@ async function chooseLanguage(chat, code) {
 async function chooseType(chat, lang, vehicleType) {
   if (!VEHICLE_TYPES[vehicleType]) return chat.ui.ack();
 
+  // Даты клиент уже назвал (понял ИИ) — сразу свободные модели
+  const known = db.getSession(chat.key);
+  if (known?.step === 'type' && validDates(known.dateFrom, known.dateTo)) {
+    await chat.ui.ack();
+    await chat.ui.closeChoices(t(lang, 'you_chose', { what: t(lang, `type_${vehicleType}`) }));
+    return offerModels(chat, lang, { vehicleType, dateFrom: known.dateFrom, dateTo: known.dateTo });
+  }
   db.saveSession(chat.key, { step: 'dates', vehicleType });
   await chat.ui.ack();
   await chat.ui.closeChoices(t(lang, 'you_chose', { what: t(lang, `type_${vehicleType}`) }));

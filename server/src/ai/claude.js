@@ -58,10 +58,10 @@ export async function askStructured({ system, content, schema, purpose, staff, m
     }
     throw err;
   }
-  const usd = recordAiUsage({
-    model, inputTokens: response.usage?.input_tokens || 0, outputTokens: response.usage?.output_tokens || 0,
-    purpose, by: staff?.email || null
-  });
+  // Кэш подсказки: запись — ×1.25 цены входа, чтение — ×0.1 (считаем как «обычные» токены по цене)
+  const u = response.usage || {};
+  const inputTokens = (u.input_tokens || 0) + Math.round((u.cache_creation_input_tokens || 0) * 1.25) + Math.round((u.cache_read_input_tokens || 0) * 0.1);
+  const usd = recordAiUsage({ model, inputTokens, outputTokens: u.output_tokens || 0, purpose, by: staff?.email || null });
   if (response.stop_reason === 'refusal') throw new AiError('ai_refused');
   if (response.stop_reason === 'max_tokens') throw new AiError('ai_failed');
   const text = response.content.filter((b) => b.type === 'text').map((b) => b.text).join('');

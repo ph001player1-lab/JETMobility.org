@@ -365,6 +365,20 @@ function loadedUnits() {
   return cache.activeUnits;
 }
 
+/** Парк для ИИ клиентского бота: модели, тип, сколько единиц и госномера (для цен) */
+export async function botCatalog() {
+  await loadFleet();
+  const out = new Map();
+  for (const u of loadedUnits()) {
+    if (!u.model) continue;
+    const row = out.get(u.model) || { model: u.model, type: u.type || null, plates: [] };
+    if (!row.type && u.type) row.type = u.type;
+    if (u.plate) row.plates.push(plateKey(u.plate));
+    out.set(u.model, row);
+  }
+  return [...out.values()].sort((a, b) => (a.type || '').localeCompare(b.type || '') || a.model.localeCompare(b.model));
+}
+
 /** Снимок статусов портала (с загрузкой парка) */
 export async function getPortalSnapshot() {
   await loadFleet();

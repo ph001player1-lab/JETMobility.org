@@ -26,6 +26,8 @@ import {
   managerSign, todayCounts, waitingClients, workingMinutes, logOut
 } from './botChats.js';
 import { CLIENT_STYLE_DEFAULT } from './botStyle.js';
+import { botAiSettings, saveBotAiSettings, botAiToday } from './botAi.js';
+import { aiSettings, aiAllowed, AI_MODELS } from './itSettings.js';
 
 const STYLE_KEY = 'bots.client.style';
 const NOT_TAKEN_MIN = 15;
@@ -78,7 +80,8 @@ export async function botsOverview(staff, req, res) {
   sendJson(res, 200, {
     client: {
       wa: { configured: wa.configured, connected: wa.connected, status: wa.status, me: wa.me || null, group: wa.groupSubject || null },
-      telegram: Boolean(config.telegram.token), mode: wabotSettings().mode, today: todayCounts()
+      telegram: Boolean(config.telegram.token), mode: wabotSettings().mode, today: todayCounts(),
+      ai: { on: botAiSettings().on, allowed: aiAllowed().ok, reason: aiAllowed().code || null, ...botAiToday() }
     },
     observer: observerStatus(),
     finance: { group: observerStatus().financeGroupSubject || null, messages: finMessages(8) },
@@ -185,12 +188,21 @@ export async function botsSettings(staff, req, res) {
   needBoss(staff);
   if (req.method === 'POST') {
     const body = await readJson(req, 256 * 1024);
-    const style = String(body.style ?? '').slice(0, 60000);
-    db.setSetting(STYLE_KEY, style.trim() ? style : '');
-    console.log(`Client bot style ${style.trim() ? 'saved' : 'reset to default'} by ${staff.email}`);
+    if ('style' in body) {
+      const style = String(body.style ?? '').slice(0, 60000);
+      db.setSetting(STYLE_KEY, style.trim() ? style : '');
+      console.log(`Client bot style ${style.trim() ? 'saved' : 'reset to default'} by ${staff.email}`);
+    }
+    if (body.ai && typeof body.ai === 'object') {
+      saveBotAiSettings({ on: Boolean(body.ai.on), model: String(body.ai.model || ''), facts: String(body.ai.facts ?? '') });
+      console.log(`Client bot AI settings saved by ${staff.email}: ${body.ai.on ? 'on' : 'off'}`);
+    }
   }
   const saved = db.getSetting(STYLE_KEY) || '';
-  sendJson(res, 200, { style: saved || CLIENT_STYLE_DEFAULT, custom: Boolean(saved), defaultLength: CLIENT_STYLE_DEFAULT.length });
+  sendJson(res, 200, {
+    style: saved || CLIENT_STYLE_DEFAULT, custom: Boolean(saved), defaultLength: CLIENT_STYLE_DEFAULT.length,
+    ai: { ...botAiSettings(), models: AI_MODELS.map((m) => ({ id: m.id, name: m.name })), defaultModel: aiSettings().model, allowed: aiAllowed().ok, reason: aiAllowed().code || null }
+  });
 }
 
 /** Стиль общения для ИИ-менеджера: сохранённый в портале или стандартный (руководство Алексея) */

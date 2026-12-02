@@ -286,12 +286,14 @@ function openThread(c) {
  * «Связаться с менеджером» — вопрос: карточкой в рабочую группу, берут «+» как заявку.
  * Уже есть открытый вопрос — новый не создаём.
  */
-async function askManager(c, lang) {
+async function askManager(c, lang, { reply = '', note = '' } = {}) {
+  // Ответ ИИ (если вопрос понял он) — вместо стандартного «менеджер скоро свяжется»
+  const answer = `${reply || t(lang, 'manager_soon')}\n\n${t(lang, 'new_request_hint')}`;
   const open = openThread(c)?.request;
-  if (open?.kind === 'question') return `${t(lang, 'manager_soon')}\n\n${t(lang, 'new_request_hint')}`;
+  if (open?.kind === 'question') return answer;
   const question = db.createRequest({
     channel: 'whatsapp', kind: 'question', clientChatId: c.jid, clientName: c.name,
-    clientPhone: c.phone ? `+${c.phone}` : null, lang, sourceRef: chatRefOf(c.key) || null
+    clientPhone: c.phone ? `+${c.phone}` : null, lang, sourceRef: chatRefOf(c.key) || null, comment: note || null
   });
   console.log(`WhatsApp bot: ${c.key} asked for a manager — question #${question.id}`);
   try {
@@ -301,7 +303,7 @@ async function askManager(c, lang) {
   }
   // Статус «ждёт менеджера» клиент уже услышал — не повторяем его на следующем сообщении
   db.setSetting(`wa_status:${c.key}`, statusSignature(question));
-  return `${t(lang, 'manager_soon')}\n\n${t(lang, 'new_request_hint')}`;
+  return answer;
 }
 
 const MEDIA_KEYS = { photo: 'wa.media.photo', video: 'wa.media.video', voice: 'wa.media.voice', document: 'wa.media.document', sticker: 'wa.media.sticker', location: 'wa.media.location', contact: 'wa.media.contact' };
@@ -396,7 +398,7 @@ async function handleClient(c, body) {
     managerOption: true,
     // Новая заявка: клиент только что получил её номер — статус «ждёт менеджера» не повторяем
     afterRequest: (request) => db.setSetting(`wa_status:${c.key}`, statusSignature(request)),
-    onManager: async (lang) => ui.send(await askManager(c, lang))
+    onManager: async (lang, ai = {}) => ui.send(await askManager(c, lang, ai))
   };
   const text = String(body.text || '').trim();
   try {

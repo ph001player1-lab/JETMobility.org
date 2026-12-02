@@ -17,7 +17,7 @@
   function create(ctx) {
     const { api, t, esc } = ctx;
     const st = {
-      view: 'summary', data: null, chats: null, filter: 'all', q: '', style: null, styleMsg: null, failed: false,
+      view: 'summary', data: null, chats: null, filter: 'all', q: '', style: null, styleMsg: null, aiMsg: null, failed: false,
       chat: null, chatOpen: null, chatMsg: null, sending: false, image: null, timer: null, chatTimer: null
     };
     const when = (iso) => (iso ? ctx.dateTime(iso) : '—');
@@ -59,6 +59,15 @@
       </li>`).join('')}</ul>`;
     }
 
+    /** Строка «Ответы ИИ» в сводке: включён ли, сколько ответил сегодня, к менеджеру, расход, последняя ошибка */
+    function aiLine(ai) {
+      if (!ai) return '—';
+      if (!ai.on) return `⚪ ${esc(t('bt.aiOff'))}`;
+      if (!ai.allowed) return `🟠 ${esc(t(ai.reason === 'ai_limit' ? 'bt.aiLimit' : 'bt.aiNoKey'))}`;
+      const err = ai.lastError && Date.now() - Date.parse(ai.lastError.at) < 86400000 ? `<br><span class="muted">⚠️ ${esc(t('bt.aiErr', { time: when(ai.lastError.at), error: ai.lastError.error }))}</span>` : '';
+      return `✅ ${esc(t('bt.aiLine', { calls: ai.ok, manager: ai.manager, usd: ai.usd.toFixed(2) }))}${err}`;
+    }
+
     function summary() {
       const d = st.data;
       if (!d) return `<div class="empty">${esc(t(st.failed ? 'app.loadFailed' : 'app.loading'))}</div>`;
@@ -73,7 +82,7 @@
           ${card('🤖', t('bt.clientBot'), [
             ['WhatsApp', esc(wa)], [t('bt.mode'), esc(t(`bt.mode.${c.mode}`))], ['Telegram', esc(c.telegram ? `✅ ${t('bt.on')}` : `⚪ ${t('bt.off')}`)],
             [t('bt.today'), esc(t('bt.todayLine', { chats: c.today.chats, client: c.today.client, bot: c.today.bot, manager: c.today.manager }))],
-            [t('bt.ai'), esc(t('bt.aiSoon'))]
+            [t('bt.ai'), aiLine(c.ai)]
           ], esc(t('bt.clientTip')))}
           ${card('👀', t('bt.observer'), [
             [t('bt.workGroup'), esc(o.groupSubject ? `${o.connected ? '✅' : '🟠'} ${o.groupSubject}` : '—')],
@@ -100,10 +109,31 @@
       return `<div class="toolbar bt-toolbar"><input class="search" type="search" placeholder="${esc(t('bt.search'))}" value="${esc(st.q)}" data-bt-search autocomplete="off"><div class="chips">${filters}</div></div>${rows}`;
     }
 
+    function aiView(s) {
+      const ai = s.ai;
+      if (!ai) return '';
+      const defName = ai.models.find((m) => m.id === ai.defaultModel)?.name || ai.defaultModel;
+      const models = [`<option value="">${esc(t('bt.aiModelDefault', { name: defName }))}</option>`,
+        ...ai.models.map((m) => `<option value="${esc(m.id)}"${ai.model === m.id ? ' selected' : ''}>${esc(m.name)}</option>`)].join('');
+      return `<section class="card bt-card">
+        <h3>🤖 ${esc(t('bt.aiTitle'))}</h3>
+        <p class="muted jr-small">${esc(t('bt.aiTip'))}</p>
+        ${!ai.keySet ? `<p class="md-status is-error">${esc(t('bt.aiNoKey'))}</p>` : ai.reason === 'ai_limit' ? `<p class="md-status is-error">${esc(t('bt.aiLimit'))}</p>` : ''}
+        <form class="bt-style" data-bt-ai-form>
+          <label class="check"><input type="checkbox" name="on"${ai.on ? ' checked' : ''}> ${esc(t('bt.aiOn'))}</label>
+          <label class="field">${esc(t('bt.aiModel'))}<select name="model">${models}</select></label>
+          <label class="field">${esc(t('bt.aiFacts'))}
+            <textarea class="search bt-style__text bt-style__text--facts" name="facts" rows="8" placeholder="${esc(t('bt.aiFactsPh'))}">${esc(ai.facts)}</textarea></label>
+          <p class="muted jr-small">${esc(t('bt.aiFactsTip'))}</p>
+          <div class="bt-actions"><button type="submit" class="btn btn--primary">${esc(t('bt.save'))}</button></div>
+          ${st.aiMsg ? `<p class="md-status is-${st.aiMsg.kind}" role="status">${esc(st.aiMsg.text)}</p>` : ''}
+        </form></section>`;
+    }
+
     function styleView() {
       const s = st.style;
       if (!s) return `<div class="empty">${esc(t('app.loading'))}</div>`;
-      return `<section class="card bt-card">
+      return `${aiView(s)}<section class="card bt-card">
         <h3>🗣 ${esc(t('bt.styleTitle'))}</h3>
         <p class="muted jr-small">${esc(t('bt.styleTip'))}</p>
         <form class="bt-style" data-bt-style-form>
@@ -121,8 +151,8 @@
       return `<div class="bt"><div class="chips bt-views">${views}</div>${body}</div>`;
     }
 
-    /** Фоновое обновление не трогает вкладку, пока правят стиль общения */
-    const canRefresh = () => !(st.view === 'style' && document.querySelector('[data-bt-style-form]')?.contains(document.activeElement));
+    /** Фоновое обновление не трогает вкладку, пока правят настройки ИИ или стиль общения */
+    const canRefresh = () => !(st.view === 'style' && document.querySelector('.bt form:focus-within'));
 
     /* -------------------------------------------------- Окно переписки */
 
@@ -420,6 +450,15 @@
     }
 
     function onSubmit(event) {
+      const aiForm = event.target.closest?.('[data-bt-ai-form]');
+      if (aiForm) {
+        event.preventDefault();
+        const el = aiForm.elements;
+        api('/bots/settings', { body: { ai: { on: el.on.checked, model: el.model.value, facts: el.facts.value } } })
+          .then((s) => { st.style = s; st.aiMsg = { kind: 'ok', text: t('bt.styleSaved') }; document.activeElement?.blur(); ctx.rerender(); load(); })
+          .catch(() => { st.aiMsg = { kind: 'error', text: t('bt.failed') }; ctx.rerender(); });
+        return true;
+      }
       const form = event.target.closest?.('[data-bt-style-form]');
       if (!form) return false;
       event.preventDefault();
