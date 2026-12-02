@@ -35,6 +35,21 @@ export function sendMessage(chatId, text, extra = {}) {
   return tg('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', ...extra });
 }
 
+/** Фото (из портала: менеджер клиенту) — файлом, с подписью в HTML */
+export async function sendPhoto(chatId, buffer, caption = '', mime = 'image/jpeg') {
+  const form = new FormData();
+  form.set('chat_id', String(chatId));
+  if (caption) {
+    form.set('caption', caption.slice(0, 1024));
+    form.set('parse_mode', 'HTML');
+  }
+  form.set('photo', new Blob([buffer], { type: mime }), mime === 'image/png' ? 'photo.png' : 'photo.jpg');
+  const response = await fetch(`${config.telegram.apiBase}/bot${config.telegram.token}/sendPhoto`, { method: 'POST', body: form });
+  const data = await response.json().catch(() => ({}));
+  if (!data.ok) throw new Error(`Telegram sendPhoto failed: ${data.description || response.status}`);
+  return data.result;
+}
+
 export function inlineKeyboard(rows) {
   return { inline_keyboard: rows };
 }

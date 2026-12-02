@@ -108,7 +108,8 @@
   ICONS.docs = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 7V3.5L18.5 9H13zM8 13h8v2H8v-2zm0 4h8v2H8v-2zm0-8h3v2H8V9z"/></svg>';
   ICONS.ops = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5h2v2H3V5zm4 0h14v2H7V5zM3 11h2v2H3v-2zm4 0h14v2H7v-2zm-4 6h2v2H3v-2zm4 0h14v2H7v-2z"/></svg>';
   ICONS.game = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 6H3a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h18a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-10 7H8v3H6v-3H3v-2h3V8h2v3h3v2zm4.5 2a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm4-3a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>';
-  const ALL_TABS = ['cabinet', 'invest', 'overview', 'fleet', 'price', 'journal', 'calendar', 'requests', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'server', 'settings', 'access', 'tickets'];
+  ICONS.bots = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a2 2 0 0 1 1 3.73V7h5a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-8a3 3 0 0 1 3-3h5V5.73A2 2 0 0 1 12 2zM8.5 11a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm7 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM8 16v2h8v-2H8z"/></svg>';
+  const ALL_TABS = ['cabinet', 'invest', 'overview', 'fleet', 'price', 'journal', 'calendar', 'requests', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'bots', 'server', 'settings', 'access', 'tickets'];
   // Внизу на телефоне помещается 6 кнопок; если вкладок больше — последние уходят в «Ещё»
   const BOTTOM_MAX = 6;
   // Вкладка видна, если у роли есть хотя бы одно из этих прав (настраивает админ на вкладке «Доступы»)
@@ -125,6 +126,8 @@
     ops: ['op_rent.edit', 'op_service.edit', 'op_money.edit', 'fleet.edit'],
     // «Игра» — режим наблюдателя (владелец и админ)
     game: ['game.view'],
+    // «Боты» — клиентский бот, наблюдатель, финансовый бот, все диалоги с клиентами (владелец и админ)
+    bots: ['bots.view'],
     // «Кабинет» — по привязке к источнику агента (не по роли) или просмотр из «Маркетинга»
     cabinet: [],
     // «Инвестор» — у кого в «Доступах» есть доля, или просмотр владельцем/админом
@@ -440,6 +443,7 @@
     if (state.tab === 'journal') journal.show();
     if (state.tab === 'access') access.load();
     if (state.tab === 'finance') finance.load();
+    if (state.tab === 'bots') bots.load();
     if (state.tab === 'crm') crm.load();
     if (state.tab === 'marketing') marketing.load();
     if (state.tab === 'price') price.load();
@@ -761,6 +765,7 @@
     if (tab === 'journal') journal.show();
     if (tab === 'access') access.load();
     if (tab === 'finance') finance.load();
+    if (tab === 'bots') bots.load();
     if (tab === 'crm') crm.load();
     if (tab === 'marketing') marketing.load();
     if (tab === 'price') price.load();
@@ -825,6 +830,7 @@
     if (state.tab === 'journal') renderJournal();
     if (state.tab === 'access') view.innerHTML = access.render();
     if (state.tab === 'finance') view.innerHTML = finance.render();
+    if (state.tab === 'bots' && (!view.querySelector('.bt') || bots.canRefresh())) view.innerHTML = bots.render();
     if (state.tab === 'crm') view.innerHTML = crm.render();
     // Во время правки источника фоновое обновление вкладку не трогает (не теряем введённое)
     if (state.tab === 'marketing' && (!view.querySelector('.mk') || marketing.canRefresh())) { view.innerHTML = marketing.render(); marketing.mount(); }
@@ -1006,6 +1012,32 @@
     errorText: (err) => ERRORS[err.code] || t('app.loadFailed'),
     openContract: (id) => openContract(id),
     rerender: () => { if (state.tab === 'finance') $('#view').innerHTML = finance.render(); }
+  });
+
+  /* -------------------------------------------- Вкладка «Боты» и переписка */
+
+  /** Язык распознавания речи для 🎙 — язык портала */
+  const SPEECH_LANG = { en: 'en-US', ru: 'ru-RU', th: 'th-TH' };
+  const bots = window.STAFF_BOTS.create({
+    api, t, esc, dateTime,
+    shortDate: (iso) => shortDate(iso),
+    active: () => state.tab === 'bots' && !document.hidden,
+    speechLang: () => SPEECH_LANG[lang] || 'en-US',
+    setTab: (tab) => setTab(tab),
+    openRequests: () => setTab('requests'),
+    rerender: () => {
+      if (state.tab !== 'bots') return;
+      const view = $('#view');
+      // Поиск по диалогам: после перерисовки — курсор на месте
+      const search = document.activeElement?.matches?.('[data-bt-search]') ? document.activeElement.selectionStart : null;
+      if (view.querySelector('.bt') && !bots.canRefresh()) return;
+      view.innerHTML = bots.render();
+      if (search !== null) {
+        const input = view.querySelector('[data-bt-search]');
+        input?.focus();
+        input?.setSelectionRange(search, search);
+      }
+    }
   });
 
   /* ---------------------------------------------------- Вкладка «Маркетинг» */
@@ -1928,7 +1960,9 @@
    * Взяли здесь — бот пишет в группы WhatsApp и Telegram, клиенту — кто им занимается.
    */
   function reqWorkBlock(r) {
-    if (!state.canWorkRequests || r.archived) return (r.notes || []).length ? reqNotes(r) : '';
+    // «Переписка»: что клиент писал боту и менеджеру; ответить клиенту прямо отсюда
+    const chatBtn = r.hasChat ? `<button type="button" class="btn btn--small" data-req-chat="${r.id}">🗨 ${esc(t('req.chat'))}</button>` : '';
+    if (!state.canWorkRequests || r.archived) return `${reqNotes(r)}${chatBtn ? `<div class="req__actions req__work">${chatBtn}</div>` : ''}`;
     const btns = [];
     if (r.status === 'new') {
       btns.push(`<button type="button" class="btn btn--small btn--primary" data-req-take="${r.id}">✋ ${esc(t('req.take'))}</button>`);
@@ -1937,6 +1971,7 @@
       btns.push(`<button type="button" class="btn btn--small" data-req-release="${r.id}">↩ ${esc(t('req.release'))}</button>`);
     }
     if (state.reqComment !== r.id) btns.push(`<button type="button" class="btn btn--small" data-req-comment="${r.id}">💬 ${esc(t('req.comment'))}</button>`);
+    if (chatBtn) btns.push(chatBtn);
     const form = state.reqComment === r.id ? `
       <form class="req-note-form" data-req-note-form="${r.id}">
         <textarea class="search" name="text" rows="2" maxlength="2000" placeholder="${esc(t('req.commentPh'))}" required></textarea>
@@ -2513,6 +2548,7 @@
       if (state.tab === 'journal' && journal.onClick(event)) return;
       if (state.tab === 'access' && access.onClick(event)) return;
       if (state.tab === 'finance' && finance.onClick(event)) return;
+      if (state.tab === 'bots' && bots.onClick(event)) return;
       if (state.tab === 'crm' && crm.onClick(event)) return;
       if (state.tab === 'marketing' && marketing.onClick(event)) return;
       if (state.tab === 'price' && price.onClick(event)) return;
@@ -2591,6 +2627,8 @@
           .catch(() => { state.reqMsg = t('req.actionFailed'); render(); });
         return undefined;
       }
+      const chatReq = event.target.closest('[data-req-chat]');
+      if (chatReq) { bots.openChat({ request: Number(chatReq.dataset.reqChat) }); return undefined; }
       const take = event.target.closest('[data-req-take]');
       if (take) { take.disabled = true; reqWork('take', Number(take.dataset.reqTake)); return undefined; }
       const decline = event.target.closest('[data-req-decline]');
@@ -2655,6 +2693,7 @@
     document.addEventListener('input', (event) => {
       if (state.tab === 'journal' && journal.onInput(event)) return;
       if (state.tab === 'crm' && crm.onInput(event)) return;
+      if (state.tab === 'bots' && bots.onInput(event)) return;
       if (state.tab === 'price' && price.onInput(event)) return;
       if (state.tab === 'tickets' && tickets.onInput(event)) return;
       if (state.tab === 'cabinet' && cabinet.onInput(event)) return;
@@ -2686,6 +2725,7 @@
       if (state.tab === 'journal' && journal.onSubmit(event)) return;
       if (state.tab === 'access' && access.onSubmit(event)) return;
       if (state.tab === 'finance' && finance.onSubmit(event)) return;
+      if (state.tab === 'bots' && bots.onSubmit(event)) return;
       if (state.tab === 'crm' && crm.onSubmit(event)) return;
       if (state.tab === 'marketing' && marketing.onSubmit(event)) return;
       if (state.tab === 'price' && price.onSubmit(event)) return;

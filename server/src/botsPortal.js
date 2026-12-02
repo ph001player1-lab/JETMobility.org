@@ -1,0 +1,199 @@
+/**
+ * ============================================================================
+ * Вкладка «Боты» и чат с клиентом из портала
+ * ============================================================================
+ * Владелец и админ: сводка по ботам (клиентский бот WhatsApp и Telegram,
+ * наблюдатель рабочей группы, финансовый бот), «Внимание» (заявки, которые
+ * никто не взял; клиенты, которые ждут ответа человека), все диалоги
+ * с клиентами и настройки (стиль общения для ИИ-менеджера).
+ * Менеджер (кому открыты заявки): переписка по заявке — читать и писать
+ * клиенту прямо из портала (с номера компании, с подписью «👤 Антон, менеджер»).
+ * ============================================================================
+ */
+
+import * as db from './db.js';
+import { HttpError, sendJson, readJson } from './http.js';
+import { can } from './roles.js';
+import { isOwnerOrAdmin } from './opPerms.js';
+import { config } from './config.js';
+import { sendMessage, sendPhoto } from './telegram/api.js';
+import { escapeHtml } from './format.js';
+import { wabotStatus, wabotSettings, wabotSend, wabotSendImage } from './wabot.js';
+import { observerStatus } from './journal/observer.js';
+import { finMessages } from './finbot.js';
+import {
+  chatByKey, chatForRequest, chatView, messagesOf, listChats, holdChat, releaseChat, heldBy,
+  managerSign, todayCounts, waitingClients, workingMinutes, logOut
+} from './botChats.js';
+import { CLIENT_STYLE_DEFAULT } from './botStyle.js';
+
+const STYLE_KEY = 'bots.client.style';
+const NOT_TAKEN_MIN = 15;
+const WAITING_MIN = 20;
+const digits = (s) => String(s || '').replace(/\D/g, '');
+
+const needBoss = (staff) => { if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'owner_only'); };
+
+/** Открытая заявка клиента этого диалога (новая или взятая за 3 дня) */
+function openRequestFor(c) {
+  const since = new Date(Date.now() - 3 * 86400000).toISOString();
+  const phone = c.phone || (/^wa:\d+$/.test(c.chat_key) ? `+${c.chat_key.slice(3)}` : null);
+  return db.raw.prepare(`SELECT * FROM requests WHERE archived_at IS NULL AND channel != 'test'
+      AND (client_chat_id = ? OR (? IS NOT NULL AND client_phone = ?))
+      AND ((status = 'new' AND created_at >= ?) OR (status = 'taken' AND taken_at >= ?))
+    ORDER BY id DESC LIMIT 1`).get(String(c.address), phone, phone, since, since) || null;
+}
+
+/** Заявки клиента (для шапки чата): последние 10 */
+function requestsOf(c) {
+  const phone = c.phone || (/^wa:\d+$/.test(c.chat_key) ? `+${c.chat_key.slice(3)}` : null);
+  return db.raw.prepare(`SELECT id, created_at, status, kind, model, vehicle_type, date_from, date_to, taken_by_name FROM requests
+    WHERE channel != 'test' AND (client_chat_id = ? OR (? IS NOT NULL AND client_phone = ?)) ORDER BY id DESC LIMIT 10`)
+    .all(String(c.address), phone, phone)
+    .map((r) => ({ id: r.id, at: r.created_at, status: r.status, kind: r.kind || null, what: r.model || r.vehicle_type || '', from: r.date_from, to: r.date_to, takenBy: r.taken_by_name || null }));
+}
+
+/** «Внимание»: заявки, которые никто не взял; клиенты, которые ждут ответа человека */
+export function attentionList(now = Date.now()) {
+  const out = [];
+  for (const r of db.listActiveRequests()) {
+    if (r.status !== 'new') continue;
+    const minutes = workingMinutes(Date.parse(r.created_at), now);
+    if (minutes >= NOT_TAKEN_MIN) out.push({ kind: 'not_taken', level: minutes >= 60 ? 'error' : 'warning', minutes, requestId: r.id, client: r.client_name || '', at: r.created_at });
+  }
+  for (const w of waitingClients(openRequestFor, now)) {
+    if (w.minutes < WAITING_MIN) continue;
+    out.push({
+      kind: 'client_waiting', level: w.minutes >= 120 ? 'error' : 'warning', minutes: w.minutes, chatKey: w.chat.chat_key,
+      client: w.chat.name || '', requestId: w.request?.id || null, heldBy: w.held?.name || w.request?.taken_by_name || null, at: w.chat.last_client_at
+    });
+  }
+  return out.sort((a, b) => (a.level === b.level ? b.minutes - a.minutes : a.level === 'error' ? -1 : 1));
+}
+
+/** GET /api/staff/bots — сводка, «Внимание», последние диалоги */
+export async function botsOverview(staff, req, res) {
+  needBoss(staff);
+  const wa = wabotStatus();
+  sendJson(res, 200, {
+    client: {
+      wa: { configured: wa.configured, connected: wa.connected, status: wa.status, me: wa.me || null, group: wa.groupSubject || null },
+      telegram: Boolean(config.telegram.token), mode: wabotSettings().mode, today: todayCounts()
+    },
+    observer: observerStatus(),
+    finance: { group: observerStatus().financeGroupSubject || null, messages: finMessages(8) },
+    attention: attentionList(),
+    styleSet: Boolean(db.getSetting(STYLE_KEY))
+  });
+}
+
+/** GET /api/staff/bots/chats?filter=all|waiting|held|wa|tg&q= */
+export async function botsChats(staff, req, res, url) {
+  needBoss(staff);
+  const filter = String(url.searchParams.get('filter') || 'all');
+  const q = String(url.searchParams.get('q') || '').trim().toLowerCase().slice(0, 60);
+  const waiting = new Set(waitingClients(openRequestFor).filter((w) => w.minutes >= 0).map((w) => w.chat.chat_key));
+  const list = listChats(500)
+    .filter((c) => (filter === 'waiting' ? waiting.has(c.chat_key) : filter === 'held' ? Boolean(heldBy(c.chat_key))
+      : filter === 'wa' ? c.channel === 'whatsapp' : filter === 'tg' ? c.channel === 'telegram' : true))
+    .filter((c) => !q || [c.name, c.phone, c.chat_key, c.last_text].some((x) => String(x || '').toLowerCase().includes(q)))
+    .slice(0, 200)
+    .map((c) => ({ ...chatView(c), waiting: waiting.has(c.chat_key), request: openRequestFor(c)?.id || null }));
+  sendJson(res, 200, { chats: list });
+}
+
+/** Чат по ключу (владелец/админ) или по заявке (кому открыты заявки) */
+function resolveChat(staff, { key, request }) {
+  const boss = isOwnerOrAdmin(staff);
+  if (request) {
+    if (!boss && !can(staff, 'requests.view')) throw new HttpError(403, 'no_section_access');
+    const r = db.getRequest(Number(request));
+    if (!r) throw new HttpError(404, 'not_found');
+    const c = chatForRequest(r);
+    return { chat: c, request: r };
+  }
+  if (!boss) {
+    // Менеджер — только диалоги, у которых есть заявка
+    const c = chatByKey(key);
+    if (!c || !can(staff, 'requests.view') || !requestsOf(c).length) throw new HttpError(403, 'owner_only');
+    return { chat: c, request: null };
+  }
+  return { chat: chatByKey(key), request: null };
+}
+
+/** GET /api/staff/bots/chat?key= | ?request= — переписка */
+export async function botsChat(staff, req, res, url) {
+  const { chat, request } = resolveChat(staff, { key: url.searchParams.get('key'), request: url.searchParams.get('request') });
+  if (!chat) {
+    // Заявка с сайта или клиент ещё не писал боту — переписки нет
+    return sendJson(res, 200, { chat: null, messages: [], requests: [], canWrite: false, reason: request ? (request.channel === 'site' ? 'site' : 'no_chat') : 'not_found' });
+  }
+  const contacts = can(staff, 'clients.view');
+  sendJson(res, 200, {
+    chat: chatView(chat, { contacts }), messages: messagesOf(chat.chat_key), requests: requestsOf(chat),
+    canWrite: (chat.channel === 'whatsapp' && wabotStatus().connected) || (chat.channel === 'telegram' && Boolean(config.telegram.token))
+  });
+}
+
+/** POST /api/staff/bots/chat/send { key | request, text, image } — сообщение клиенту от менеджера */
+export async function botsChatSend(staff, req, res) {
+  const body = await readJson(req, 12 * 1024 * 1024);
+  const { chat } = resolveChat(staff, body);
+  if (!chat) throw new HttpError(404, 'no_chat');
+  const text = String(body.text || '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]+/g, ' ').trim().slice(0, 3000);
+  const imageType = /^data:image\/(jpeg|png|webp);base64,/.exec(String(body.image || ''))?.[1] || null;
+  const image = imageType ? String(body.image).split(',')[1] : null;
+  if (!text && !image) throw new HttpError(400, 'empty');
+  const lang = db.getChatLanguage(chat.chat_key) || 'en';
+  // Клиенту — только имя (без почты); нет имени в «Доступах» — просто «менеджер JET Mobility»
+  const fullName = String(staff.name || '').trim();
+  const sign = managerSign(lang, fullName.includes('@') ? '' : fullName.split(/\s+/)[0]);
+  const meta = { who: 'manager', staff, logText: text };
+  try {
+    if (chat.channel === 'whatsapp') {
+      if (image) await wabotSendImage(chat.address, image, [`*${sign}*`, text].filter(Boolean).join('\n'), meta);
+      else await wabotSend(chat.address, `*${sign}*\n${text}`, null, meta);
+    } else {
+      const html = `<b>${escapeHtml(sign)}</b>${text ? `\n${escapeHtml(text)}` : ''}`;
+      if (image) await sendPhoto(chat.address, Buffer.from(image, 'base64'), html, `image/${imageType}`);
+      else await sendMessage(chat.address, html);
+      // Telegram: журнал пишем здесь (бот-адаптер пишет только свои ответы)
+      logOut({ key: chat.chat_key, text, who: 'manager', staff, media: image ? 'photo' : null });
+    }
+  } catch (err) {
+    console.error(`Chat ${chat.chat_key}: manager message failed:`, err.code || err.message);
+    throw new HttpError(502, 'send_failed');
+  }
+  // Ответил человек — разговор ведёт он (бот молчит 12 часов, каждое сообщение продлевает)
+  holdChat(chat.chat_key, staff);
+  console.log(`Chat ${chat.chat_key}: message from «${staff.name || staff.email}» (portal)`);
+  sendJson(res, 200, { ok: true, messages: messagesOf(chat.chat_key), chat: chatView(chatByKey(chat.chat_key), { contacts: can(staff, 'clients.view') }) });
+}
+
+/** POST /api/staff/bots/chat/take | release { key | request } — взять разговор / вернуть боту */
+export async function botsChatHold(staff, req, res, take) {
+  const body = await readJson(req);
+  const { chat } = resolveChat(staff, body);
+  if (!chat) throw new HttpError(404, 'no_chat');
+  if (take) holdChat(chat.chat_key, staff); else releaseChat(chat.chat_key);
+  console.log(`Chat ${chat.chat_key}: ${take ? 'taken' : 'returned to the bot'} by «${staff.name || staff.email}»`);
+  sendJson(res, 200, { ok: true, chat: chatView(chatByKey(chat.chat_key), { contacts: can(staff, 'clients.view') }) });
+}
+
+/** GET /api/staff/bots/settings — стиль общения клиентского бота (для ИИ-менеджера) */
+export async function botsSettings(staff, req, res) {
+  needBoss(staff);
+  if (req.method === 'POST') {
+    const body = await readJson(req, 256 * 1024);
+    const style = String(body.style ?? '').slice(0, 60000);
+    db.setSetting(STYLE_KEY, style.trim() ? style : '');
+    console.log(`Client bot style ${style.trim() ? 'saved' : 'reset to default'} by ${staff.email}`);
+  }
+  const saved = db.getSetting(STYLE_KEY) || '';
+  sendJson(res, 200, { style: saved || CLIENT_STYLE_DEFAULT, custom: Boolean(saved), defaultLength: CLIENT_STYLE_DEFAULT.length });
+}
+
+/** Стиль общения для ИИ-менеджера: сохранённый в портале или стандартный (руководство Алексея) */
+export const clientStyle = () => db.getSetting(STYLE_KEY) || CLIENT_STYLE_DEFAULT;
+
+export { digits as _digits };

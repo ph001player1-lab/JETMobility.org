@@ -31,6 +31,7 @@ import { wabotUi, pickChoice } from './channels/wabot.js';
 import { formatStaffRequest, formatShortDate, escapeHtml } from './format.js';
 import { t, normalizeLanguage } from './i18n.js';
 import { g } from './groupTexts.js';
+import { logClientIn, logOut, heldBy, waKey } from './botChats.js';
 import { staffPhones } from './staffUsers.js';
 import { observerGroup } from './journal/observer.js';
 import { marketingSettings, saveSettings as saveMarketingSettings, chatRefOf } from './marketing.js';
@@ -200,7 +201,7 @@ export const wabotGroupFailure = () => groupFailure;
 /** Выбрана ли группа WhatsApp для заявок (по последнему отчёту бота) */
 export const waGroupChosen = () => Boolean(status.groupId);
 
-export async function wabotSend(to, text, quoted = null) {
+export async function wabotSend(to, text, quoted = null, meta = {}) {
   if (String(to).endsWith('@g.us')) {
     try {
       const id = (await wabotCall('POST', '/send', { to, text, quoted })).id;
@@ -211,14 +212,26 @@ export async function wabotSend(to, text, quoted = null) {
       throw err;
     }
   }
-  return (await wabotCall('POST', '/send', { to, text, quoted })).id;
+  // Клиенту: в журнал переписки (вкладка «Боты») — бот, менеджер из портала (без подписи: имя видно в журнале)
+  const id = (await wabotCall('POST', '/send', { to, text, quoted })).id;
+  logOut({ address: to, channel: 'whatsapp', text: meta.logText ?? text, who: meta.who || 'bot', staff: meta.staff || null });
+  return id;
 }
 
 /** PDF клиенту в WhatsApp (договор, акт, квитанция) — номер компании */
 export async function wabotSendDocument(to, fileName, buffer, caption = '') {
-  return (await wabotCall('POST', '/send-document', {
+  const id = (await wabotCall('POST', '/send-document', {
     to, fileName, mimetype: 'application/pdf', data: buffer.toString('base64'), caption
   })).id;
+  if (!String(to).endsWith('@g.us')) logOut({ address: to, channel: 'whatsapp', text: caption || fileName, who: 'bot', media: 'document' });
+  return id;
+}
+
+/** Фото клиенту (менеджер из портала): JPEG/PNG в base64, подпись */
+export async function wabotSendImage(to, data, caption = '', meta = {}) {
+  const id = (await wabotCall('POST', '/send-image', { to, data, caption })).id;
+  logOut({ address: to, channel: 'whatsapp', text: meta.logText ?? caption, who: meta.who || 'bot', staff: meta.staff || null, media: 'photo' });
+  return id;
 }
 
 /* ------------------------------------------------- Диалог с клиентом */
@@ -544,6 +557,8 @@ export async function handleWabotInternal(req, res, url) {
     if (body.kind === 'manual') {
       // Кто-то написал клиенту с телефона бота — только отмечаем: бот не замолкает никогда
       console.log(`WhatsApp bot: a message to ${digits(body.phone) ? `+${digits(body.phone)}` : body.jid} was typed on the bot phone`);
+      // В журнал переписки — от «📱 WhatsApp» (написали с телефона компании или из WhatsApp Web)
+      if (body.jid) logOut({ key: waKey(body.phone, body.jid), address: body.jid, channel: 'whatsapp', text: body.text || '', media: body.media || null, who: 'manager', staff: { name: '📱 WhatsApp' } });
       return sendJson(res, 200, { ok: true });
     }
     if (body.kind === 'group') {
@@ -557,9 +572,20 @@ export async function handleWabotInternal(req, res, url) {
         console.log(`WhatsApp bot: message ${body.id} already handled`);
         return sendJson(res, 200, { ok: true, read: false });
       }
+      // Каждое сообщение клиента — в журнал переписки (даже если бот этому номеру не отвечает)
+      const key = waKey(body.phone, body.jid);
+      if (body.jid) logClientIn({ channel: 'whatsapp', key, address: body.jid, name: body.name || '', phone: digits(body.phone) ? `+${digits(body.phone)}` : null, text: body.text || '', media: body.media || null, extId: body.id || null });
+      const held = heldBy(key);
       const c = acceptClient(body);
       // Отвечаем сразу: что бот ответит клиенту, решено; сам ответ — следом
       sendJson(res, 200, { ok: true, read: Boolean(c) });
+      if (c && held) {
+        // Разговор ведёт менеджер из портала — бот молчит; сообщение уже видно в портале (и в группе — по заявке)
+        console.log(`WhatsApp bot: ${key} is handled by «${held.name}» in the portal — bot is silent`);
+        const thread = openThread(c);
+        if (thread) forwardToGroup(c, thread, body).catch((err) => console.error('WhatsApp bot: forwarding failed:', err.message));
+        return undefined;
+      }
       if (c) inChat(c.key, () => handleClient(c, body));
       return undefined;
     }

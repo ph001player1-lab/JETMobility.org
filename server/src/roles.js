@@ -28,11 +28,11 @@ export function roleNameOf(staff) {
 /** Список прав сотрудника */
 export function permissionsOf(staff) {
   const role = roleOf(staff);
-  // «Игра» (режим наблюдателя) и контакты сайта («Настройки» → «Сайт: контакты») — владелец и админ
-  if (role === ADMIN_ROLE) return [...adminPermissions(), 'game.view', 'site.contacts'];
+  // «Игра» (режим наблюдателя), «Боты» и контакты сайта («Настройки» → «Сайт: контакты») — владелец и админ
+  if (role === ADMIN_ROLE) return [...adminPermissions(), 'game.view', 'site.contacts', 'bots.view'];
   const found = getRole(role);
   const list = found ? permissionsFromLevels(found.perms) : [];
-  return role === 'owner' ? [...list, 'game.view', 'site.contacts'] : list;
+  return role === 'owner' ? [...list, 'game.view', 'site.contacts', 'bots.view'] : list;
 }
 
 /** Есть ли у сотрудника право perm */

@@ -25,6 +25,7 @@ import { sendMorningSummary } from './morning.js';
 import { g } from './groupTexts.js';
 import { postRequestToWaGroup, noteTakenInWaGroup, wabotSend, wabotSettings, waGroupChosen, markStatusKnown, wordOf } from './wabot.js';
 import { staffNameByTelegram } from './staffUsers.js';
+import { logOut } from './botChats.js';
 
 export function getStaffChatId() {
   return config.telegram.staffChatId || db.getSetting('staff_chat_id');
@@ -127,7 +128,9 @@ async function notifyClientTaken(request) {
   if (!request.client_chat_id) return;
   if (request.channel === 'telegram') {
     const name = `<b>${escapeHtml(request.taken_by_name)}</b>`;
-    await sendMessage(request.client_chat_id, t(request.lang, 'manager_taken', { id: request.id, name }));
+    const text = t(request.lang, 'manager_taken', { id: request.id, name });
+    await sendMessage(request.client_chat_id, text);
+    logOut({ address: request.client_chat_id, channel: 'telegram', text });
   } else if (request.channel === 'whatsapp') {
     const name = `*${request.taken_by_name}*`;
     const text = t(request.lang, request.kind === 'question' ? 'manager_taken_question' : 'manager_taken', { id: request.id, name });

@@ -6,6 +6,7 @@
 import { escapeHtml } from '../format.js';
 import { tg, sendMessage, inlineKeyboard, answerCallback } from '../telegram/api.js';
 import { handleClientText, handleClientChoice } from '../client.js';
+import { logClientIn, logOut, heldBy } from '../botChats.js';
 
 function contactKeyboard(buttonText, backText) {
   return {
@@ -16,16 +17,20 @@ function contactKeyboard(buttonText, backText) {
 }
 
 function telegramUi(chatId, query = null) {
+  // Всё, что бот пишет клиенту, — и в журнал переписки (вкладка «Боты»)
+  const log = (text, extra = '') => logOut({ key: `tg:${chatId}`, text: [text, extra].filter(Boolean).join('\n') });
   return {
     b: (text) => `<b>${escapeHtml(text)}</b>`,
     esc: escapeHtml,
-    send: (text, { removeKeyboard = false } = {}) => (
-      sendMessage(chatId, text, removeKeyboard ? { reply_markup: { remove_keyboard: true } } : {})
-    ),
-    choices: (text, options) => sendMessage(chatId, text, {
-      reply_markup: inlineKeyboard(options.map((o) => [{ text: o.title, callback_data: o.id }]))
-    }),
-    askPhone: (text, buttonText, backText) => sendMessage(chatId, text, { reply_markup: contactKeyboard(buttonText, backText) }),
+    send: (text, { removeKeyboard = false } = {}) => {
+      log(text);
+      return sendMessage(chatId, text, removeKeyboard ? { reply_markup: { remove_keyboard: true } } : {});
+    },
+    choices: (text, options) => {
+      log(text, options.map((o) => `▫️ ${o.title}`).join('\n'));
+      return sendMessage(chatId, text, { reply_markup: inlineKeyboard(options.map((o) => [{ text: o.title, callback_data: o.id }])) });
+    },
+    askPhone: (text, buttonText, backText) => { log(text); return sendMessage(chatId, text, { reply_markup: contactKeyboard(buttonText, backText) }); },
     ack: (text) => (query ? answerCallback(query, text) : Promise.resolve()),
     // Убираем кнопки у сообщения, на котором нажали, и пишем, что выбрано
     closeChoices: async (note) => {
@@ -36,7 +41,7 @@ function telegramUi(chatId, query = null) {
           reply_markup: { inline_keyboard: [] }
         });
       }
-      if (note) await sendMessage(chatId, note);
+      if (note) { log(note); await sendMessage(chatId, note); }
     },
     restartHint: () => '/start'
   };
@@ -59,11 +64,19 @@ export function handleTelegramPrivateMessage(msg) {
   const contact = msg.contact?.phone_number
     ? { phone: msg.contact.phone_number.replace(/^(?!\+)/, '+'), name: msg.contact.first_name }
     : null;
+  const media = msg.photo ? 'photo' : msg.voice ? 'voice' : msg.video ? 'video' : msg.document ? 'document' : msg.location ? 'location' : null;
+  logClientIn({ channel: 'telegram', key: chat.key, address: msg.chat.id, name: [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(' '),
+    phone: contact?.phone || null, text: msg.text || msg.caption || (contact ? `📇 ${contact.phone}` : ''), media });
+  // Разговор ведёт менеджер из портала — бот молчит
+  if (heldBy(chat.key)) return undefined;
   return handleClientText(chat, msg.text || '', contact);
 }
 
 export function handleTelegramClientCallback(query, action, value) {
   const chatId = query.message?.chat?.id;
   if (!chatId) return answerCallback(query);
+  const title = query.message?.reply_markup?.inline_keyboard?.flat().find((b) => b.callback_data === query.data)?.text;
+  logClientIn({ channel: 'telegram', key: `tg:${chatId}`, address: chatId, name: query.from?.first_name || '', text: `🔘 ${title || value || action}` });
+  if (heldBy(`tg:${chatId}`)) return answerCallback(query);
   return handleClientChoice(telegramChat(chatId, query.from, query), action, value);
 }

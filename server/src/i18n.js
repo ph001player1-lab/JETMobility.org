@@ -242,6 +242,13 @@ const TEXTS = {
     th: '📋 คุณขอให้เจ้าหน้าที่ติดต่อกลับ — เราจำได้ค่ะ เจ้าหน้าที่จะติดต่อคุณทันทีที่ว่าง',
     zh: '📋 您已请求客服联系您——我们记着呢，客服一有空就会联系您。'
   },
+  // Сообщение менеджера из портала — подпись, чтобы клиент видел, что пишет человек
+  manager_sign: {
+    en: '👤 {name}, JET Mobility manager:',
+    ru: '👤 {name}, менеджер JET Mobility:',
+    th: '👤 {name} ผู้จัดการ JET Mobility:',
+    zh: '👤 {name}，JET Mobility 客户经理：'
+  },
   forwarded: {
     en: 'I passed your message to the manager ✅',
     ru: 'Ваше сообщение я передал менеджеру ✅',

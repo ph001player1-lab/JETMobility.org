@@ -312,7 +312,8 @@ async function handleMessage(msg, type) {
   if (msg.key.fromMe) {
     if (sentIds.has(msg.key.id)) return;
     const phone = await phoneOf(jid, msg.key.remoteJidAlt);
-    enqueue(() => botRequest('/internal/wabot/message', { kind: 'manual', jid, phone }));
+    // Текст — для журнала переписки в портале (вкладка «Боты»)
+    enqueue(() => botRequest('/internal/wabot/message', { kind: 'manual', jid, phone, text: textOf(content).slice(0, 4000), media: MEDIA_NAMES[kind] || null }));
     return;
   }
   // «append» без fromMe — сообщение клиента, пришедшее, пока бот был не на связи

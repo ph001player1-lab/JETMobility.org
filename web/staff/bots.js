@@ -1,0 +1,436 @@
+/*
+ * Вкладка «Боты» (владелец и админ) и окно переписки с клиентом (из вкладки и из заявки).
+ *   Сводка — клиентский бот (WhatsApp, Telegram), наблюдатель, финансовый бот, «Внимание»
+ *   Диалоги — все переписки клиентов: что писал клиент, что ответил бот и менеджер
+ *   Стиль общения — руководство для ИИ-менеджера (можно править)
+ * Окно переписки: менеджер пишет клиенту прямо из портала — с номера компании, с подписью
+ * «👤 Антон, менеджер JET Mobility». «Взять разговор» — бот в этом чате молчит,
+ * «Вернуть боту» — бот снова отвечает. Строка ввода: ＋ фото · текст · 🎤 (зажмите и говорите) · ➤.
+ * На телефоне строка ввода сверху, на компьютере — снизу.
+ */
+(function () {
+  'use strict';
+
+  const POLL_TAB_MS = 30000;
+  const POLL_CHAT_MS = 5000;
+
+  function create(ctx) {
+    const { api, t, esc } = ctx;
+    const st = {
+      view: 'summary', data: null, chats: null, filter: 'all', q: '', style: null, styleMsg: null, failed: false,
+      chat: null, chatOpen: null, chatMsg: null, sending: false, image: null, timer: null, chatTimer: null
+    };
+    const when = (iso) => (iso ? ctx.dateTime(iso) : '—');
+    const ago = (min) => (min >= 60 ? t('bt.hours', { n: Math.floor(min / 60), m: min % 60 }) : t('bt.minutes', { n: min }));
+    const chIcon = (ch) => (ch === 'telegram' ? '✈️' : '🟢');
+    const phone = () => window.matchMedia('(max-width: 720px)').matches;
+
+    /* ---------------------------------------------------------- Загрузка */
+
+    async function load() {
+      try {
+        const [data, chats] = await Promise.all([api('/bots'), api(`/bots/chats?filter=${st.filter}&q=${encodeURIComponent(st.q)}`)]);
+        st.data = data;
+        st.chats = chats.chats || [];
+        st.failed = false;
+      } catch {
+        st.failed = true;
+      }
+      ctx.rerender();
+      clearTimeout(st.timer);
+      st.timer = setTimeout(() => { if (ctx.active()) load(); }, POLL_TAB_MS);
+    }
+
+    async function loadStyle() {
+      try { st.style = await api('/bots/settings'); } catch { st.style = { style: '', custom: false }; }
+      ctx.rerender();
+    }
+
+    /* --------------------------------------------------------- Вкладка */
+
+    function attention(list) {
+      if (!list?.length) return `<p class="muted">✅ ${esc(t('bt.allGood'))}</p>`;
+      return `<ul class="bt-att">${list.map((a) => `<li class="bt-att__i bt-att__i--${a.level}">
+        ${a.kind === 'not_taken'
+          ? `⏰ ${esc(t('bt.notTaken', { id: a.requestId, time: ago(a.minutes) }))}${a.client ? ` · ${esc(a.client)}` : ''}
+             <button type="button" class="btn btn--small" data-bt-request="${a.requestId}">${esc(t('bt.openRequest'))}</button>`
+          : `💬 ${esc(t('bt.waiting', { name: a.client || '—', time: ago(a.minutes) }))}${a.heldBy ? ` · ${esc(t('bt.handles', { name: a.heldBy }))}` : ''}${a.requestId ? ` · #${a.requestId}` : ''}
+             <button type="button" class="btn btn--small btn--primary" data-bt-chat="${esc(a.chatKey)}">${esc(t('bt.answer'))}</button>`}
+      </li>`).join('')}</ul>`;
+    }
+
+    function summary() {
+      const d = st.data;
+      if (!d) return `<div class="empty">${esc(t(st.failed ? 'app.loadFailed' : 'app.loading'))}</div>`;
+      const c = d.client;
+      const wa = !c.wa.configured ? `⚪ ${t('bt.waNone')}` : c.wa.connected ? `✅ ${t('bt.online')}${c.wa.me?.id ? ` · +${c.wa.me.id}` : ''}` : `🟠 ${t('bt.offline')}`;
+      const o = d.observer;
+      const card = (icon, title, rows, note = '') => `<section class="card bt-card"><h3>${icon} ${esc(title)}</h3><dl class="bt-dl">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>${note ? `<p class="muted jr-small">${note}</p>` : ''}</section>`;
+      return `
+        <section class="card bt-card bt-card--att"><h3>⚠️ ${esc(t('bt.attention'))}</h3>${attention(d.attention)}
+          <p class="muted jr-small">${esc(t('bt.attentionTip'))}</p></section>
+        <div class="bt-grid">
+          ${card('🤖', t('bt.clientBot'), [
+            ['WhatsApp', esc(wa)], [t('bt.mode'), esc(t(`bt.mode.${c.mode}`))], ['Telegram', esc(c.telegram ? `✅ ${t('bt.on')}` : `⚪ ${t('bt.off')}`)],
+            [t('bt.today'), esc(t('bt.todayLine', { chats: c.today.chats, client: c.today.client, bot: c.today.bot, manager: c.today.manager }))],
+            [t('bt.ai'), esc(t('bt.aiSoon'))]
+          ], esc(t('bt.clientTip')))}
+          ${card('👀', t('bt.observer'), [
+            [t('bt.workGroup'), esc(o.groupSubject ? `${o.connected ? '✅' : '🟠'} ${o.groupSubject}` : '—')],
+            [t('bt.todayMsgs'), esc(String(o.today?.received ?? 0))],
+            [t('bt.finGroup'), esc(d.finance.group || '—')]
+          ], esc(t('bt.observerTip')))}
+          ${card('💰', t('bt.finBot'), [
+            [t('bt.lastReports'), d.finance.messages.filter((m) => m.status === 'parsed').slice(0, 3).map((m) => esc(`${ctx.shortDate(m.day)} · ${when(m.at)}`)).join('<br>') || '—']
+          ], `${esc(t('bt.finTip'))} <a href="#finance" data-bt-tab="finance">${esc(t('bt.toFinance'))}</a>`)}
+          ${card('🧑‍💻', t('bt.assistant'), [[t('bt.status'), esc(t('bt.assistantSoon'))]], esc(t('bt.assistantTip')))}
+        </div>`;
+    }
+
+    function chatsView() {
+      const filters = ['all', 'waiting', 'held', 'wa', 'tg'].map((f) => `<button type="button" class="chip" data-bt-filter="${f}" aria-pressed="${st.filter === f}">${esc(t(`bt.f.${f}`))}</button>`).join('');
+      const list = st.chats;
+      const rows = !list ? `<div class="empty">${esc(t('app.loading'))}</div>` : !list.length ? `<div class="empty">${esc(t('bt.noChats'))}</div>`
+        : `<ul class="bt-chats">${list.map((c) => `<li><button type="button" class="bt-chat-row${c.waiting ? ' bt-chat-row--wait' : ''}" data-bt-chat="${esc(c.key)}">
+            <span class="bt-chat-row__top"><b>${chIcon(c.channel)} ${esc(c.name || c.phone || c.key)}</b>${c.phone && c.name ? ` <span class="muted">${esc(c.phone)}</span>` : ''}
+              <span class="bt-chat-row__time muted">${esc(when(c.lastAt))}</span></span>
+            <span class="bt-chat-row__text muted">${esc({ client: '👤', bot: '🤖', manager: '🧑‍💼' }[c.lastWho] || '')} ${esc(c.lastText)}</span>
+            <span class="bt-chat-row__tags">${c.waiting ? `<span class="pill pill--rent">${esc(t('bt.waitsReply'))}</span>` : ''}${c.heldBy ? `<span class="pill">${esc(t('bt.handles', { name: c.heldBy.name }))}</span>` : ''}${c.request ? `<span class="pill">#${c.request}</span>` : ''}</span>
+          </button></li>`).join('')}</ul>`;
+      return `<div class="toolbar bt-toolbar"><input class="search" type="search" placeholder="${esc(t('bt.search'))}" value="${esc(st.q)}" data-bt-search autocomplete="off"><div class="chips">${filters}</div></div>${rows}`;
+    }
+
+    function styleView() {
+      const s = st.style;
+      if (!s) return `<div class="empty">${esc(t('app.loading'))}</div>`;
+      return `<section class="card bt-card">
+        <h3>🗣 ${esc(t('bt.styleTitle'))}</h3>
+        <p class="muted jr-small">${esc(t('bt.styleTip'))}</p>
+        <form class="bt-style" data-bt-style-form>
+          <textarea class="search bt-style__text" name="style" rows="22">${esc(s.style)}</textarea>
+          <div class="bt-actions"><button type="submit" class="btn btn--primary">${esc(t('bt.save'))}</button>
+            ${s.custom ? `<button type="button" class="btn" data-bt-style-reset>${esc(t('bt.styleReset'))}</button>` : ''}
+            <span class="muted jr-small">${esc(t(s.custom ? 'bt.styleCustom' : 'bt.styleDefault'))}</span></div>
+          ${st.styleMsg ? `<p class="md-status is-${st.styleMsg.kind}" role="status">${esc(st.styleMsg.text)}</p>` : ''}
+        </form></section>`;
+    }
+
+    function render() {
+      const views = ['summary', 'chats', 'style'].map((v) => `<button type="button" class="chip" data-bt-view="${v}" aria-pressed="${st.view === v}">${esc(t(`bt.v.${v}`))}${v === 'summary' && st.data?.attention?.length ? ` · ⚠️ ${st.data.attention.length}` : ''}</button>`).join('');
+      const body = st.view === 'chats' ? chatsView() : st.view === 'style' ? styleView() : summary();
+      return `<div class="bt"><div class="chips bt-views">${views}</div>${body}</div>`;
+    }
+
+    /** Фоновое обновление не трогает вкладку, пока правят стиль общения */
+    const canRefresh = () => !(st.view === 'style' && document.querySelector('[data-bt-style-form]')?.contains(document.activeElement));
+
+    /* -------------------------------------------------- Окно переписки */
+
+    function dialogEl() {
+      let dlg = document.getElementById('bt-dialog');
+      if (!dlg) {
+        dlg = document.createElement('dialog');
+        dlg.id = 'bt-dialog';
+        dlg.className = 'sheet bt-sheet';
+        document.body.append(dlg);
+        dlg.addEventListener('close', () => { st.chatOpen = null; st.chat = null; st.image = null; clearTimeout(st.chatTimer); });
+        dlg.addEventListener('click', onDialogClick);
+        dlg.addEventListener('submit', onDialogSubmit);
+        dlg.addEventListener('change', onDialogChange);
+        dlg.addEventListener('input', onDialogInput);
+        bindMic(dlg);
+      }
+      return dlg;
+    }
+
+    function bubbles(list) {
+      if (!list.length) return `<p class="muted bt-empty">${esc(t('bt.noMessages'))}</p>`;
+      const media = { photo: '📷', voice: '🎤', video: '🎬', document: '📄', location: '📍', sticker: '🙂', contact: '📇' };
+      return list.map((m) => `<div class="bt-msg bt-msg--${m.who}">
+          <div class="bt-msg__meta">${esc({ client: t('bt.who.client'), bot: `🤖 ${t('bt.who.bot')}`, manager: `🧑‍💼 ${m.by || t('bt.who.manager')}`, system: t('bt.who.system') }[m.who] || m.who)} · ${esc(when(m.at))}</div>
+          <div class="bt-msg__text">${m.media ? `${media[m.media] || '📎'} ${esc(t(`bt.media.${m.media}`))}${m.text ? '<br>' : ''}` : ''}${esc(m.text).replace(/\n/g, '<br>')}</div>
+        </div>`).join('');
+    }
+
+    function chatHead() {
+      const d = st.chat;
+      if (!d?.chat) return '';
+      const c = d.chat;
+      const held = c.heldBy;
+      const reqs = (d.requests || []).slice(0, 4).map((r) => `<span class="pill pill--taken">#${r.id} ${esc(r.what || (r.kind === 'question' ? t('bt.question') : ''))}${r.takenBy ? ` · ${esc(r.takenBy)}` : ''}</span>`).join(' ');
+      return `<div class="sheet__head bt-head">
+          <div><div class="muted">${chIcon(c.channel)} ${esc(c.channel === 'telegram' ? 'Telegram' : 'WhatsApp')}${c.phone ? ` · ${esc(c.phone)}` : ''}</div><h2>${esc(c.name || c.phone || c.key)}</h2>
+            <div class="bt-head__state">${held ? `🧑‍💼 ${esc(t('bt.heldBy', { name: held.name, until: ctx.dateTime(held.until) }))}` : `🤖 ${esc(t('bt.botAnswers'))}`}</div>
+            ${reqs ? `<div class="bt-head__reqs">${reqs}</div>` : ''}</div>
+          <div class="bt-head__btns">
+            ${held ? `<button type="button" class="btn btn--small" data-bt-release>🤖 ${esc(t('bt.toBot'))}</button>` : `<button type="button" class="btn btn--small" data-bt-take>🧑‍💼 ${esc(t('bt.take'))}</button>`}
+            <button type="button" class="icon-btn icon-btn--plain" data-bt-close aria-label="${esc(t('bt.close'))}">×</button>
+          </div></div>`;
+    }
+
+    function inputBar() {
+      const d = st.chat;
+      if (!d?.canWrite) return `<p class="muted bt-nowrite">${esc(t(d?.chat ? 'bt.cantWrite' : 'bt.noChat'))}</p>`;
+      return `<form class="bt-bar" data-bt-send autocomplete="off">
+          <label class="bt-round bt-round--plus" title="${esc(t('bt.photo'))}" aria-label="${esc(t('bt.photo'))}">＋<input type="file" accept="image/*" data-bt-photo hidden></label>
+          <textarea class="bt-bar__text" name="text" rows="1" placeholder="${esc(t(window.SpeechRecognition || window.webkitSpeechRecognition ? 'bt.mic' : 'bt.typeHere'))}"></textarea>
+          ${window.SpeechRecognition || window.webkitSpeechRecognition ? `<button type="button" class="bt-round bt-round--mic" data-bt-mic aria-label="${esc(t('bt.mic'))}" title="${esc(t('bt.mic'))}">🎙</button>` : ''}
+          <button type="submit" class="bt-round bt-round--send" aria-label="${esc(t('bt.send'))}" disabled>↑</button>
+        </form>
+        <div class="bt-bar__note">${st.image ? `📷 ${esc(st.image.name)} <button type="button" class="link" data-bt-photo-drop>${esc(t('bt.remove'))}</button> · ` : ''}<span class="muted jr-small">${esc(t('bt.signNote'))}</span>
+          ${st.chatMsg ? `<span class="md-status is-${st.chatMsg.kind}">${esc(st.chatMsg.text)}</span>` : ''}</div>`;
+    }
+
+    /**
+     * Перерисовать окно. Шапка и сообщения — всегда; строка ввода — только когда нужно (full, bar
+     * или поменялось «можно писать»), введённый текст при этом сохраняется. Строку ввода рисуем
+     * до сообщений: от её высоты зависит, куда прокручивать.
+     */
+    function paintChat({ full = false, bar = false } = {}) {
+      const dlg = dialogEl();
+      const oldForm = dlg.querySelector('[data-bt-send]');
+      const typed = oldForm?.elements.text.value || '';
+      const hadFocus = Boolean(oldForm?.contains(document.activeElement));
+      if (full || !dlg.querySelector('.bt-sheet__body')) {
+        dlg.innerHTML = `<div class="sheet__body bt-sheet__body"><div data-bt-headbox></div><div class="bt-msgs" data-bt-msgs></div><div class="bt-barbox" data-bt-barbox></div></div>`;
+      }
+      dlg.querySelector('[data-bt-headbox]').innerHTML = chatHead();
+      const barBox = dlg.querySelector('[data-bt-barbox]');
+      const form = barBox.querySelector('[data-bt-send]');
+      if (!form || bar || Boolean(st.chat?.canWrite) !== Boolean(form)) {
+        barBox.innerHTML = inputBar();
+        const ta = barBox.querySelector('.bt-bar__text');
+        if (ta) {
+          ta.value = typed;
+          updateSend(ta);
+          if (hadFocus) ta.focus();
+        }
+      } else {
+        const note = barBox.querySelector('.bt-bar__note');
+        if (note) note.outerHTML = inputBar().split('</form>')[1] || '';
+      }
+      const box = dlg.querySelector('[data-bt-msgs]');
+      // Телефон: строка ввода сверху — новые сообщения сразу под ней (сверху вниз от нового к старому).
+      // Компьютер: строка ввода снизу — как в мессенджере, новые внизу.
+      const top = phone();
+      const atEdge = top ? box.scrollTop < 60 : box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+      const list = st.chat?.messages || [];
+      box.innerHTML = st.chat ? bubbles(top ? [...list].reverse() : list) : `<p class="muted bt-empty">${esc(t('app.loading'))}</p>`;
+      if (atEdge || full || bar) box.scrollTop = top ? 0 : box.scrollHeight;
+    }
+
+    async function fetchChat() {
+      if (!st.chatOpen) return;
+      const q = st.chatOpen.key ? `key=${encodeURIComponent(st.chatOpen.key)}` : `request=${st.chatOpen.request}`;
+      try {
+        st.chat = await api(`/bots/chat?${q}`);
+        if (st.chat.chat && !st.chatOpen.key) st.chatOpen.key = st.chat.chat.key;
+      } catch {
+        st.chat = st.chat || { chat: null, messages: [], canWrite: false };
+      }
+      if (document.getElementById('bt-dialog')?.open) paintChat();
+      clearTimeout(st.chatTimer);
+      st.chatTimer = setTimeout(fetchChat, POLL_CHAT_MS);
+    }
+
+    function openChat(target) {
+      st.chatOpen = target;
+      st.chat = null;
+      st.chatMsg = null;
+      st.image = null;
+      const dlg = dialogEl();
+      paintChat({ full: true });
+      if (!dlg.open) dlg.showModal();
+      fetchChat();
+    }
+
+    const chatTarget = () => (st.chatOpen?.key ? { key: st.chatOpen.key } : { request: st.chatOpen?.request });
+
+    async function send(form) {
+      const text = form.elements.text.value.trim();
+      if ((!text && !st.image) || st.sending) return;
+      st.sending = true;
+      form.querySelector('[type=submit]').disabled = true;
+      try {
+        const r = await api('/bots/chat/send', { body: { ...chatTarget(), text, image: st.image?.data || null } });
+        st.chat = { ...st.chat, messages: r.messages, chat: r.chat };
+        form.elements.text.value = '';
+        st.image = null;
+        st.chatMsg = null;
+        paintChat({ bar: true });
+        document.querySelector('#bt-dialog .bt-bar__text')?.focus();
+      } catch (err) {
+        st.chatMsg = { kind: 'error', text: t(err.code === 'send_failed' ? 'bt.sendFailed' : 'bt.failed') };
+        paintChat();
+      }
+      st.sending = false;
+    }
+
+    function updateSend(ta) {
+      const btn = ta.form?.querySelector('[type=submit]');
+      if (btn) btn.disabled = !ta.value.trim() && !st.image;
+      // Высота — по тексту (до 160 px); пустое поле — в одну строку
+      ta.style.height = 'auto';
+      if (ta.value) ta.style.height = `${Math.min(160, ta.scrollHeight)}px`;
+    }
+
+    function onDialogInput(event) {
+      const ta = event.target.closest('.bt-bar__text');
+      if (ta) updateSend(ta);
+    }
+
+    function onDialogSubmit(event) {
+      const form = event.target.closest('[data-bt-send]');
+      if (!form) return;
+      event.preventDefault();
+      send(form);
+    }
+
+    /** Картинка из файла: createImageBitmap, иначе через data: (blob: в портале запрещён политикой безопасности) */
+    async function decodePhoto(file) {
+      if (window.createImageBitmap) {
+        try { return await createImageBitmap(file); } catch { /* ниже — запасной способ */ }
+      }
+      const url = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = reject;
+        img.src = url;
+      });
+    }
+
+    /** Фото клиенту: уменьшаем до 1600 px и переводим в JPEG (так проходит любое фото с телефона, в т.ч. HEIC) */
+    async function onDialogChange(event) {
+      const input = event.target.closest('[data-bt-photo]');
+      const file = input?.files?.[0];
+      if (!file) return;
+      input.value = '';
+      if (file.size > 25 * 1024 * 1024) { st.chatMsg = { kind: 'error', text: t('bt.tooBig') }; paintChat(); return; }
+      try {
+        const src = await decodePhoto(file);
+        const w = src.width || src.naturalWidth;
+        const h = src.height || src.naturalHeight;
+        const scale = Math.min(1, 1600 / Math.max(w, h));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(w * scale));
+        canvas.height = Math.max(1, Math.round(h * scale));
+        const g = canvas.getContext('2d');
+        g.fillStyle = '#ffffff';
+        g.fillRect(0, 0, canvas.width, canvas.height);
+        g.drawImage(src, 0, 0, canvas.width, canvas.height);
+        src.close?.();
+        st.image = { name: file.name, data: canvas.toDataURL('image/jpeg', 0.85) };
+        st.chatMsg = null;
+      } catch {
+        st.chatMsg = { kind: 'error', text: t('bt.badPhoto') };
+      }
+      paintChat({ bar: true });
+    }
+
+    async function hold(take) {
+      try {
+        const r = await api(`/bots/chat/${take ? 'take' : 'release'}`, { body: chatTarget() });
+        st.chat = { ...st.chat, chat: r.chat };
+      } catch { st.chatMsg = { kind: 'error', text: t('bt.failed') }; }
+      paintChat();
+    }
+
+    function onDialogClick(event) {
+      const el = event.target;
+      if (el.closest('[data-bt-close]')) { dialogEl().close(); return; }
+      if (el.closest('[data-bt-take]')) { hold(true); return; }
+      if (el.closest('[data-bt-release]')) { hold(false); return; }
+      if (el.closest('[data-bt-photo-drop]')) { st.image = null; paintChat({ bar: true }); }
+    }
+
+    /** 🎙 Зажмите и говорите: распознавание речи браузера (на телефоне — встроенное), текст — в поле */
+    function bindMic(dlg) {
+      const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!Rec) return;
+      let rec = null;
+      let base = '';
+      const start = (event) => {
+        const btn = event.target.closest('[data-bt-mic]');
+        if (!btn || rec) return;
+        event.preventDefault();
+        const ta = dlg.querySelector('.bt-bar__text');
+        base = ta.value ? `${ta.value.trimEnd()} ` : '';
+        rec = new Rec();
+        rec.lang = ctx.speechLang();
+        rec.interimResults = true;
+        rec.continuous = true;
+        rec.onresult = (e) => {
+          let text = '';
+          for (const r of e.results) text += r[0].transcript;
+          ta.value = base + text;
+          updateSend(ta);
+        };
+        rec.onend = () => { rec = null; btn.classList.remove('is-on'); ta.placeholder = t('bt.mic'); };
+        try { rec.start(); btn.classList.add('is-on'); ta.placeholder = t('bt.speak'); } catch { rec = null; }
+      };
+      const stop = () => { if (rec) { try { rec.stop(); } catch { /* уже остановлен */ } } };
+      dlg.addEventListener('pointerdown', start);
+      dlg.addEventListener('pointerup', stop);
+      dlg.addEventListener('pointercancel', stop);
+      dlg.addEventListener('pointerleave', stop);
+      dlg.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-bt-mic]')) e.preventDefault(); });
+    }
+
+    /* --------------------------------------------------------- События вкладки */
+
+    function onClick(event) {
+      const el = event.target;
+      const view = el.closest('[data-bt-view]');
+      if (view) {
+        st.view = view.dataset.btView;
+        if (st.view === 'style' && !st.style) loadStyle();
+        ctx.rerender();
+        return true;
+      }
+      const filter = el.closest('[data-bt-filter]');
+      if (filter) { st.filter = filter.dataset.btFilter; st.chats = null; ctx.rerender(); load(); return true; }
+      const chat = el.closest('[data-bt-chat]');
+      if (chat) { openChat({ key: chat.dataset.btChat }); return true; }
+      const req = el.closest('[data-bt-request]');
+      if (req) { ctx.openRequests(); return true; }
+      const tab = el.closest('[data-bt-tab]');
+      if (tab) { event.preventDefault(); ctx.setTab(tab.dataset.btTab); return true; }
+      if (el.closest('[data-bt-style-reset]')) {
+        if (!window.confirm(t('bt.styleResetAsk'))) return true;
+        api('/bots/settings', { body: { style: '' } }).then((s) => { st.style = s; st.styleMsg = { kind: 'ok', text: t('bt.styleSaved') }; ctx.rerender(); }).catch(() => null);
+        return true;
+      }
+      return false;
+    }
+
+    let searchTimer = null;
+    function onInput(event) {
+      const search = event.target.closest?.('[data-bt-search]');
+      if (!search) return false;
+      st.q = search.value;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(load, 300);
+      return true;
+    }
+
+    function onSubmit(event) {
+      const form = event.target.closest?.('[data-bt-style-form]');
+      if (!form) return false;
+      event.preventDefault();
+      api('/bots/settings', { body: { style: form.elements.style.value } })
+        .then((s) => { st.style = s; st.styleMsg = { kind: 'ok', text: t('bt.styleSaved') }; document.activeElement?.blur(); ctx.rerender(); })
+        .catch(() => { st.styleMsg = { kind: 'error', text: t('bt.failed') }; ctx.rerender(); });
+      return true;
+    }
+
+    return { load, render, onClick, onInput, onSubmit, canRefresh, openChat };
+  }
+
+  window.STAFF_BOTS = { create };
+})();

@@ -68,6 +68,8 @@ import { financeAiLog, financeAiIgnore, financeAiRetry } from './groupFinance.js
 import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored as finIgnore, finMessages, parsing as finParsing, moneyJournal } from './finbot.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, notesOf, WorkError } from './requestWork.js';
+import { botsOverview, botsChats, botsChat, botsChatSend, botsChatHold, botsSettings } from './botsPortal.js';
+import { chatForRequest } from './botChats.js';
 import { opDrafts, opDraftCreate, opDraftGet, opDraftPhotoAdd, opDraftPhotoGet, opDraftPhotoDelete, opDraftUpdate, opDraftCancel, opDraftRecognize, opDraftManual,
   opDraftApply, opDraftAttach, opVehicle, opQuote, expensesList, expensePhoto, expenseDelete, moneyDelete, allowedOps } from './operations.js';
 import { opsList, opsOne, opsCancel, opsEdit, opsBookings } from './opsRegistry.js';
@@ -627,7 +629,9 @@ async function requests(req, res) {
     kind: r.kind || null,
     // Взял(а) этот сотрудник в портале — может вернуть в новые; комментарии и действия из портала
     mine: r.taken_by_id === `portal:${staff.email}` || (Boolean(staff.name) && r.taken_by_name === staff.name),
-    notes: notesOf(r.id)
+    notes: notesOf(r.id),
+    // Есть переписка с клиентом (WhatsApp / Telegram-бот) — её можно открыть и ответить из портала
+    hasChat: Boolean(chatForRequest(r))
   }));
   // Убрать в архив или удалить тестовую — только админ; взять, «не могу», комментарий — всем, кому открыты заявки
   sendJson(res, 200, { requests: rows, canManage: can(staff, 'access.admin'), canWork: can(staff, 'requests.view'), canRelease: isOwnerOrAdmin(staff) });
@@ -1093,6 +1097,15 @@ const ROUTES = {
   'POST /api/staff/requests/decline': signedIn((staff, req, res) => requestWork(staff, req, res, 'decline')),
   'POST /api/staff/requests/release': signedIn((staff, req, res) => requestWork(staff, req, res, 'release')),
   'POST /api/staff/requests/comment': signedIn((staff, req, res) => requestWork(staff, req, res, 'comment')),
+  // «Боты»: сводка, диалоги, чат с клиентом из портала, стиль общения
+  'GET /api/staff/bots': signedIn(botsOverview),
+  'GET /api/staff/bots/chats': signedIn(botsChats),
+  'GET /api/staff/bots/chat': signedIn(botsChat),
+  'POST /api/staff/bots/chat/send': signedIn(botsChatSend),
+  'POST /api/staff/bots/chat/take': signedIn((staff, req, res) => botsChatHold(staff, req, res, true)),
+  'POST /api/staff/bots/chat/release': signedIn((staff, req, res) => botsChatHold(staff, req, res, false)),
+  'GET /api/staff/bots/settings': signedIn(botsSettings),
+  'POST /api/staff/bots/settings': signedIn(botsSettings),
   'GET /api/staff/price': signedIn(priceRoute),
   'GET /api/staff/server/status': signedIn(serverStatusRoute),
   'POST /api/staff/price/save': signedIn(priceSave),
