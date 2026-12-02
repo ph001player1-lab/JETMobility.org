@@ -193,6 +193,7 @@
       const err = new Error(data.error || `HTTP ${response.status}`);
       err.status = response.status;
       err.code = data.error;
+      err.data = data;
       throw err;
     }
     return data;
@@ -472,6 +473,9 @@
       state.fleet = fleet;
       state.requests = requests.requests || [];
       state.canManageRequests = Boolean(requests.canManage);
+      // Взять в работу, «не могу», комментарий — всем, кому открыты заявки; вернуть в новые — свою или владелец/админ
+      state.canWorkRequests = Boolean(requests.canWork);
+      state.canReleaseRequests = Boolean(requests.canRelease);
       if (dashboard) state.dashboard = dashboard;
       state.dashboardFailed = !dashboard;
       state.offline = false;
@@ -1906,6 +1910,7 @@
         ${r.freeUnits ? `<div class="req__line muted">${esc(t('req.freePlates', { list: r.freeUnits }))}</div>` : ''}
         ${r.comment ? `<div class="req__line">💬 ${esc(r.comment).replace(/\n/g, '<br>')}</div>` : ''}
         ${r.declinedBy.length ? `<div class="req__line muted">${esc(t('req.cant', { names: r.declinedBy.join(', ') }))}</div>` : ''}
+        ${reqWorkBlock(r)}
         ${phoneDigits || state.canManageRequests ? `
           <div class="req__actions">
             ${phoneDigits ? `<a class="btn btn--small" href="tel:+${phoneDigits}">${esc(t('req.call'))}</a>
@@ -1917,6 +1922,53 @@
       </article>`;
   }
 
+
+  /**
+   * Работа с заявкой из портала: взять в работу, «не могу», вернуть в новые, комментарий.
+   * Взяли здесь — бот пишет в группы WhatsApp и Telegram, клиенту — кто им занимается.
+   */
+  function reqWorkBlock(r) {
+    if (!state.canWorkRequests || r.archived) return (r.notes || []).length ? reqNotes(r) : '';
+    const btns = [];
+    if (r.status === 'new') {
+      btns.push(`<button type="button" class="btn btn--small btn--primary" data-req-take="${r.id}">✋ ${esc(t('req.take'))}</button>`);
+      if (!r.declinedBy.includes(state.user?.name)) btns.push(`<button type="button" class="btn btn--small" data-req-decline="${r.id}">🙅 ${esc(t('req.decline'))}</button>`);
+    } else if (r.status === 'taken' && (r.mine || state.canReleaseRequests)) {
+      btns.push(`<button type="button" class="btn btn--small" data-req-release="${r.id}">↩ ${esc(t('req.release'))}</button>`);
+    }
+    if (state.reqComment !== r.id) btns.push(`<button type="button" class="btn btn--small" data-req-comment="${r.id}">💬 ${esc(t('req.comment'))}</button>`);
+    const form = state.reqComment === r.id ? `
+      <form class="req-note-form" data-req-note-form="${r.id}">
+        <textarea class="search" name="text" rows="2" maxlength="2000" placeholder="${esc(t('req.commentPh'))}" required></textarea>
+        <div class="req__actions"><button type="submit" class="btn btn--small btn--primary">${esc(t('req.commentSave'))}</button>
+          <button type="button" class="btn btn--small" data-req-comment-cancel>${esc(t('req.cancel'))}</button></div>
+      </form>` : '';
+    const msg = state.reqWorkMsg?.id === r.id ? `<p class="md-status is-${state.reqWorkMsg.kind}" role="status">${esc(state.reqWorkMsg.text)}</p>` : '';
+    return `${reqNotes(r)}<div class="req__actions req__work">${btns.join('')}</div>${form}${msg}`;
+  }
+
+  function reqNotes(r) {
+    const list = r.notes || [];
+    if (!list.length) return '';
+    const what = (n) => (n.kind === 'comment' ? n.text : t(`req.note.${n.kind}`) + (n.text ? ` (${n.text})` : ''));
+    return `<ul class="req-notes">${list.map((n) => `<li><span class="muted">${esc(dateTime(n.at))} · ${esc(n.by || '—')}:</span> ${n.kind === 'comment' ? '💬 ' : ''}${esc(what(n))}</li>`).join('')}</ul>`;
+  }
+
+  async function reqWork(action, id, body = {}) {
+    state.reqWorkMsg = null;
+    try {
+      await api(`/requests/${action}`, { body: { id, ...body } });
+      if (action === 'comment') state.reqComment = null;
+      const text = { take: t('req.tookOk', { id }), decline: t('req.declinedOk'), release: t('req.releasedOk'), comment: t('req.commentOk') }[action];
+      state.reqWorkMsg = { id, kind: 'ok', text };
+    } catch (err) {
+      const text = err.code === 'already_taken' ? t('req.alreadyTaken', { name: err.data?.by || '—' })
+        : err.code === 'not_yours' ? t('req.notYours') : err.code === 'not_new' || err.code === 'not_taken' ? t('req.changed') : t('req.actionFailed');
+      state.reqWorkMsg = { id, kind: 'error', text };
+    }
+    await loadData();
+    render();
+  }
 
   /* --------------------------------------------- Website: фото и описания */
 
@@ -2539,6 +2591,25 @@
           .catch(() => { state.reqMsg = t('req.actionFailed'); render(); });
         return undefined;
       }
+      const take = event.target.closest('[data-req-take]');
+      if (take) { take.disabled = true; reqWork('take', Number(take.dataset.reqTake)); return undefined; }
+      const decline = event.target.closest('[data-req-decline]');
+      if (decline) { decline.disabled = true; reqWork('decline', Number(decline.dataset.reqDecline)); return undefined; }
+      const release = event.target.closest('[data-req-release]');
+      if (release) {
+        if (!window.confirm(t('req.releaseConfirm', { id: release.dataset.reqRelease }))) return undefined;
+        release.disabled = true;
+        reqWork('release', Number(release.dataset.reqRelease));
+        return undefined;
+      }
+      const comment = event.target.closest('[data-req-comment]');
+      if (comment) {
+        state.reqComment = Number(comment.dataset.reqComment);
+        render();
+        document.querySelector(`[data-req-note-form="${state.reqComment}"] textarea`)?.focus();
+        return undefined;
+      }
+      if (event.target.closest('[data-req-comment-cancel]')) { state.reqComment = null; return render(); }
       const req = event.target.closest('[data-req]');
       if (req) {
         state.reqFilter = req.dataset.req;
@@ -2605,6 +2676,13 @@
       if (state.tab === 'journal') journal.load();
     });
     document.addEventListener('submit', (event) => {
+      const noteForm = event.target.closest?.('[data-req-note-form]');
+      if (noteForm) {
+        event.preventDefault();
+        const text = noteForm.elements.text.value.trim();
+        if (text) { noteForm.querySelector('button[type=submit]').disabled = true; reqWork('comment', Number(noteForm.dataset.reqNoteForm), { text }); }
+        return;
+      }
       if (state.tab === 'journal' && journal.onSubmit(event)) return;
       if (state.tab === 'access' && access.onSubmit(event)) return;
       if (state.tab === 'finance' && finance.onSubmit(event)) return;

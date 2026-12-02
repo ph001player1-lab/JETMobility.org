@@ -23,7 +23,7 @@ import { sendText as waSendText } from './whatsapp/api.js';
 import { tg, sendMessage, inlineKeyboard, answerCallback, displayName, parseCommand } from './telegram/api.js';
 import { sendMorningSummary } from './morning.js';
 import { g } from './groupTexts.js';
-import { postRequestToWaGroup, noteTakenInWaGroup, wabotSend, wabotSettings, waGroupChosen, markStatusKnown } from './wabot.js';
+import { postRequestToWaGroup, noteTakenInWaGroup, wabotSend, wabotSettings, waGroupChosen, markStatusKnown, wordOf } from './wabot.js';
 import { staffNameByTelegram } from './staffUsers.js';
 
 export function getStaffChatId() {
@@ -100,6 +100,13 @@ export async function publishRequest(request) {
   }
 }
 
+/** Сообщение в группе Telegram ответом на карточку заявки (действие из портала) */
+export async function noteInTgGroup(request, text) {
+  if (!request?.staff_chat_id || !request.staff_message_id) return false;
+  await sendMessage(request.staff_chat_id, escapeHtml(text), { reply_to_message_id: request.staff_message_id });
+  return true;
+}
+
 export async function refreshStaffMessage(request) {
   if (!request?.staff_chat_id || !request.staff_message_id) return;
   try {
@@ -146,7 +153,9 @@ export async function onRequestTaken(request, via) {
     ['Telegram card refresh', () => refreshStaffMessage(request)],
     ['client notice', () => notifyClientTaken(request)],
     ['sheet mirror', () => mirrorRequestStatus(request)],
-    ...(via !== 'wa' ? [['WhatsApp group note', () => noteTakenInWaGroup(request)]] : []),
+    ...(via !== 'wa' ? [['WhatsApp group note', () => noteTakenInWaGroup(request, via)]] : []),
+    // Взяли в портале — в группе Telegram ответом на карточку (карточка тоже обновится)
+    ...(via === 'portal' ? [['Telegram group note', () => noteInTgGroup(request, g('wa.takenInPortal', { what: wordOf(request, true), id: request.id, name: request.taken_by_name }))]] : []),
     ...takenListeners.map((fn) => ['taken listener', () => fn(request)])
   ];
   for (const [what, step] of steps) {

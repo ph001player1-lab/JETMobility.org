@@ -1945,3 +1945,8 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 .bar--ws.bar--rent { border-color: var(--rent); }
 .bar--ws.bar--reserve { border-color: var(--reserve); }
 .bar--ws .bar__who { color: var(--text); text-shadow: none; }
+
+/* Заявка: работа из портала — кнопки, комментарии и действия */
+.req__work { margin-top: 8px; }
+.req-notes { list-style: none; margin: 8px 0 0; padding: 8px 10px; border-radius: 10px; background: var(--chip, rgba(127,127,127,.08)); display: grid; gap: 4px; font-size: 13px; }
+.req-note-form { display: grid; gap: 6px; margin-top: 8px; }

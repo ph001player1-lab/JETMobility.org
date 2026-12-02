@@ -67,6 +67,7 @@ import { gameState, gameLog, moneyNow } from './game.js';
 import { financeAiLog, financeAiIgnore, financeAiRetry } from './groupFinance.js';
 import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored as finIgnore, finMessages, parsing as finParsing, moneyJournal } from './finbot.js';
 import { isOwnerOrAdmin } from './opPerms.js';
+import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, notesOf, WorkError } from './requestWork.js';
 import { opDrafts, opDraftCreate, opDraftGet, opDraftPhotoAdd, opDraftPhotoGet, opDraftPhotoDelete, opDraftUpdate, opDraftCancel, opDraftRecognize, opDraftManual,
   opDraftApply, opDraftAttach, opVehicle, opQuote, expensesList, expensePhoto, expenseDelete, moneyDelete, allowedOps } from './operations.js';
 import { opsList, opsOne, opsCancel, opsEdit, opsBookings } from './opsRegistry.js';
@@ -623,10 +624,13 @@ async function requests(req, res) {
     declinedBy: r.declined_by ? r.declined_by.split('\n') : [],
     archived: Boolean(r.archived_at),
     // 'question' — клиент просил связаться с менеджером (не заявка на аренду)
-    kind: r.kind || null
+    kind: r.kind || null,
+    // Взял(а) этот сотрудник в портале — может вернуть в новые; комментарии и действия из портала
+    mine: r.taken_by_id === `portal:${staff.email}` || (Boolean(staff.name) && r.taken_by_name === staff.name),
+    notes: notesOf(r.id)
   }));
-  // Убрать в архив или удалить тестовую — только админ
-  sendJson(res, 200, { requests: rows, canManage: can(staff, 'access.admin') });
+  // Убрать в архив или удалить тестовую — только админ; взять, «не могу», комментарий — всем, кому открыты заявки
+  sendJson(res, 200, { requests: rows, canManage: can(staff, 'access.admin'), canWork: can(staff, 'requests.view'), canRelease: isOwnerOrAdmin(staff) });
 }
 
 /* ------------------------------------------------------------- Прайс */
@@ -702,6 +706,25 @@ async function priceQuote(staff, req, res, url) {
     .map((u) => quotePlate(pricing, plateKey(u.plate), from, to)).filter(Boolean)
     .sort((a, b) => a.total - b.total);
   sendJson(res, 200, { model, from, to, days: Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1, quote: quotes[0] || null });
+}
+
+/* ------------------------------------------- Заявки: работа из портала */
+
+async function requestWork(staff, req, res, action) {
+  if (!can(staff, 'requests.view')) throw new HttpError(403, 'no_section_access');
+  const body = await readJson(req, 64 * 1024);
+  try {
+    if (action === 'take') await takeFromPortal(body.id, staff);
+    else if (action === 'decline') await declineFromPortal(body.id, staff);
+    else if (action === 'release') await releaseFromPortal(body.id, staff, isOwnerOrAdmin(staff));
+    else commentRequest(body.id, staff, body.text);
+  } catch (err) {
+    if (err instanceof WorkError) {
+      return sendJson(res, err.code === 'not_found' ? 404 : 409, { error: err.code, by: err.by || null });
+    }
+    throw err;
+  }
+  sendJson(res, 200, { ok: true, notes: notesOf(body.id) });
 }
 
 /** Админ: заявку в архив (убрать из работы, в статистике остаётся) или обратно */
@@ -1066,6 +1089,10 @@ const ROUTES = {
   'GET /api/staff/game/log': signedIn(gameLog),
   'GET /api/staff/requests': requests,
   'POST /api/staff/requests/archive': signedIn(requestArchive),
+  'POST /api/staff/requests/take': signedIn((staff, req, res) => requestWork(staff, req, res, 'take')),
+  'POST /api/staff/requests/decline': signedIn((staff, req, res) => requestWork(staff, req, res, 'decline')),
+  'POST /api/staff/requests/release': signedIn((staff, req, res) => requestWork(staff, req, res, 'release')),
+  'POST /api/staff/requests/comment': signedIn((staff, req, res) => requestWork(staff, req, res, 'comment')),
   'GET /api/staff/price': signedIn(priceRoute),
   'GET /api/staff/server/status': signedIn(serverStatusRoute),
   'POST /api/staff/price/save': signedIn(priceSave),

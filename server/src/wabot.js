@@ -260,7 +260,7 @@ function inChat(key, task) {
 
 const whoOf = (c) => [c.name, c.phone ? `+${c.phone}` : null].filter(Boolean).join(' · ') || c.jid;
 /** «Заявка» / «Вопрос» (и «Заявку» — для «уже взял(а)») */
-const wordOf = (r, acc = false) => g(r?.kind === 'question' ? (acc ? 'word.questionAcc' : 'word.question') : (acc ? 'word.requestAcc' : 'word.request'));
+export const wordOf = (r, acc = false) => g(r?.kind === 'question' ? (acc ? 'word.questionAcc' : 'word.question') : (acc ? 'word.requestAcc' : 'word.request'));
 
 /** Открытое обращение клиента: заявка или вопрос — новые или взятые за последние 3 дня */
 function openThread(c) {
@@ -448,9 +448,9 @@ export async function postRequestToWaGroup(request) {
 }
 
 /** Заявку взяли в Telegram или на сайте — пишем об этом и в группу WhatsApp (ответом на карточку) */
-export async function noteTakenInWaGroup(request) {
+export async function noteTakenInWaGroup(request, via = 'tg') {
   if (!request.wa_group_id || !request.wa_group_message_id || !wabotStatus().connected) return;
-  await wabotSend(request.wa_group_id, g('wa.takenElsewhere', { what: wordOf(request, true), id: request.id, name: request.taken_by_name }),
+  await wabotSend(request.wa_group_id, g(via === 'portal' ? 'wa.takenInPortal' : 'wa.takenElsewhere', { what: wordOf(request, true), id: request.id, name: request.taken_by_name }),
     { id: request.wa_group_message_id, fromMe: true, text: g('card.title', { id: request.id }).replace(/<[^>]+>/g, '') });
 }
 
@@ -647,4 +647,11 @@ export async function wabotPortalLogout(staff, req, res) {
   // Отвязали нарочно — оповещение «бот не на связи» не нужно
   db.setSetting('wabot_last_ok', '');
   sendJson(res, 200, await wabotCall('POST', '/logout'));
+}
+
+/** Сообщение в рабочей группе WhatsApp ответом на карточку заявки (действие из портала) */
+export async function noteInWaGroup(request, text) {
+  if (!request?.wa_group_id || !request.wa_group_message_id || !wabotStatus().connected) return false;
+  await wabotSend(request.wa_group_id, text, { id: request.wa_group_message_id, fromMe: true, text: g('card.title', { id: request.id }).replace(/<[^>]+>/g, '') });
+  return true;
 }
