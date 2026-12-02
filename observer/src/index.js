@@ -69,7 +69,11 @@ const quiet = {
   level: 'warn',
   child() { return quiet; },
   trace() {}, debug() {}, info() {},
-  warn(obj, msg) { console.warn('[wa]', msg || '', typeof obj === 'string' ? obj : obj?.err?.message || ''); },
+  warn(obj, msg) {
+    console.warn('[wa]', msg || '', typeof obj === 'string' ? obj : obj?.err?.message || '');
+    // Запрос к WhatsApp не дождался ответа — сессия могла «подвиснуть» (сообщения перестают приходить)
+    if (/timed out waiting for message/i.test(String(msg || obj || ''))) kick('a WhatsApp request timed out');
+  },
   error(obj, msg) { console.error('[wa]', msg || '', typeof obj === 'string' ? obj : obj?.err?.message || ''); },
   fatal(obj, msg) { console.error('[wa:fatal]', msg || '', obj?.err?.message || ''); }
 };
@@ -231,7 +235,11 @@ const toMs = (ts) => (typeof ts === 'number' ? ts : Number(ts?.toNumber?.() ?? t
  */
 const FIN_DOC = /^(application\/pdf|application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet|text\/csv)$/;
 async function handleFinance(msg) {
-  if (!msg.message) return;
+  if (!msg.message) {
+    // Не расшифровалось: Baileys сам попросит прислать ещё раз — пишем в журнал, чтобы было видно
+    if (msg.messageStubType === WAMessageStubType.CIPHERTEXT) log(`finance group: message ${msg.key.id} not decrypted yet — waiting for WhatsApp to resend`);
+    return;
+  }
   const content = normalizeMessageContent(msg.message);
   if (!content) return;
   const type = getContentType(content);
@@ -392,6 +400,27 @@ let sock = null;
 let retryMs = 2000;
 
 /**
+ * Сторож соединения. Бывает, что WhatsApp держит связь (пинги идут), но сообщения не доставляет
+ * до следующего подключения: так отчёты бухгалтера пришли на 40 минут позже, сразу после того,
+ * как WhatsApp сам оборвал связь. Поэтому переподключаемся сами (это 2–3 секунды, сообщения
+ * за это время WhatsApp досылает): если запрос к WhatsApp не дождался ответа или если
+ * днём 45 минут не пришло ни одного сообщения. Не чаще раза в 10 минут.
+ */
+let lastUpsertAt = Date.now();
+let lastKick = 0;
+function kick(reason) {
+  if (!sock || state.status !== 'connected' || Date.now() - lastKick < 10 * 60000) return;
+  lastKick = Date.now();
+  log(`reconnecting: ${reason}`);
+  try { sock.end(new Error(`reconnect: ${reason}`)); } catch { /* уже закрыто */ }
+}
+setInterval(() => {
+  const hour = new Date(Date.now() + 7 * 3600000).getUTCHours();
+  const connectedFor = state.connectedAt ? Date.now() - Date.parse(state.connectedAt) : 0;
+  if (hour >= 9 && hour < 23 && connectedFor > 30 * 60000 && Date.now() - lastUpsertAt > 45 * 60000) kick('no messages for 45 minutes');
+}, 5 * 60000).unref();
+
+/**
  * Версия WhatsApp Web, которой представляемся. Зашитая в библиотеку со временем устаревает —
  * тогда WhatsApp закрывает каждое подключение с кодом 405 и номер не может войти. Берём
  * актуальную с web.whatsapp.com (запасной путь — из репозитория Baileys), помним 6 часов;
@@ -447,6 +476,7 @@ async function start() {
     }
     if (update.connection === 'open') {
       retryMs = 2000;
+      lastUpsertAt = Date.now();
       Object.assign(state, {
         status: 'connected', qrSvg: null, pairingCode: null, error: null,
         connectedAt: new Date().toISOString(),
@@ -480,6 +510,7 @@ async function start() {
   });
 
   current.ev.on('messages.upsert', ({ messages, type }) => {
+    lastUpsertAt = Date.now();
     if (type !== 'notify' && type !== 'append') return;
     for (const msg of messages) {
       handleMessage(msg).catch((err) => log('message failed:', err.message));
