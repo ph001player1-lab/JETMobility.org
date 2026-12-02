@@ -28,6 +28,7 @@ const BANGKOK_MS = 7 * 3600000;
 const LOST_DAYS = 90;
 const NEW_DAYS = 30;
 const SHARED_PHONE = 4;
+const MAX_DUPES = 20;
 const MATCH_MS = 3 * DAY_MS;
 const CACHE_MS = 60000;
 const REPORT_KINDS = ['booking', 'issue', 'extension', 'payment', 'return', 'changed'];
@@ -80,6 +81,38 @@ const q = {
   moveNotes: db.raw.prepare('UPDATE crm_notes SET client_id = ? WHERE client_id = ?'),
   noteCounts: db.raw.prepare("SELECT client_id, COUNT(*) n FROM crm_notes WHERE kind = 'note' GROUP BY client_id")
 };
+
+/**
+ * Уборка копий от старой ошибки: клиент из отчёта группы или заявки с «общим» номером
+ * заводился заново при каждой пересборке CRM. Удаляем только нетронутые копии
+ * (без заметок, тегов, объединений) — самая ранняя запись остаётся.
+ */
+function removeLeakedCopies() {
+  const rows = db.raw.prepare(`SELECT id, name, phones, telegram, chat, source FROM crm_clients
+    WHERE source IN ('group', 'request') AND merged_into IS NULL AND ws_name IS NULL AND tags = '[]' ORDER BY id`).all();
+  if (rows.length < 2) return;
+  const withNotes = new Set(db.raw.prepare('SELECT DISTINCT client_id FROM crm_notes').all().map((r) => r.client_id));
+  const targets = new Set(db.raw.prepare('SELECT DISTINCT merged_into FROM crm_clients WHERE merged_into IS NOT NULL').all().map((r) => r.merged_into));
+  const seen = new Set();
+  const extra = [];
+  for (const r of rows) {
+    const key = JSON.stringify([r.source, r.name, r.phones, r.telegram || null, r.chat || null]);
+    if (!seen.has(key)) seen.add(key);
+    else if (!withNotes.has(r.id) && !targets.has(r.id)) extra.push(r.id);
+  }
+  if (!extra.length) return;
+  const del = db.raw.prepare('DELETE FROM crm_clients WHERE id = ?');
+  db.raw.exec('BEGIN');
+  try {
+    for (const id of extra) del.run(id);
+    db.raw.exec('COMMIT');
+  } catch (err) {
+    db.raw.exec('ROLLBACK');
+    throw err;
+  }
+  console.log(`CRM: removed ${extra.length} repeated copies of the same client (old bug)`);
+}
+try { removeLeakedCopies(); } catch (err) { console.error('CRM cleanup failed:', err.message); }
 
 export class CrmError extends Error {
   constructor(code) {
@@ -214,12 +247,26 @@ function lookupMaps(rows) {
 function syncContacts() {
   const rows = q.all.all().map(rowOf);
   const maps = lookupMaps(rows);
+  const byId = new Map(rows.map((r) => [r.id, r]));
   const reports = db.raw.prepare(`SELECT data FROM wa_messages WHERE kind IN (${REPORT_KINDS.map(() => '?').join(',')}) AND status != 'ignored' ORDER BY ts`).all(...REPORT_KINDS);
   let added = 0;
+  // Всё, что уже записано в CRM, — и «общие» номера (у 4+ клиентов), по которым клиента не найти.
+  // Нового клиента заводим, только если в контакте есть что-то новое: иначе отчёт с общим
+  // номером давал ещё одного клиента при каждой пересборке (тысячи копий — бот падал по памяти)
+  const known = { phones: new Set(), tg: new Set(), chat: new Set() };
+  const know = (keys) => {
+    for (const p of keys.phones) { const k = phoneKey(p); if (k) known.phones.add(k); }
+    if (keys.telegram) known.tg.add(keys.telegram);
+    if (keys.chat) known.chat.add(keys.chat);
+  };
+  for (const r of rows) know(r);
+  const isNew = (keys) => keys.phones.some((p) => { const k = phoneKey(p); return k && !known.phones.has(k); })
+    || Boolean(keys.telegram && !known.tg.has(keys.telegram)) || Boolean(keys.chat && !known.chat.has(keys.chat));
   const remember = (id, keys) => {
     for (const p of keys.phones) { const k = phoneKey(p); if (k && !maps.shared.has(k) && !maps.byPhone.has(k)) maps.byPhone.set(k, id); }
     if (keys.telegram && !maps.byTg.has(keys.telegram)) maps.byTg.set(keys.telegram, id);
     if (keys.chat && !maps.byChat.has(keys.chat)) maps.byChat.set(keys.chat, id);
+    know(keys);
   };
   for (const r of reports) {
     const contact = parseJson(r.data, {}).fields?.contact;
@@ -229,14 +276,16 @@ function syncContacts() {
     const found = maps.match(keys);
     if (found) {
       // Нашли по телефону, а в отчёте ещё и telegram — запомним его у клиента
-      const row = rows.find((x) => x.id === found);
+      const row = byId.get(found);
       if (keys.telegram && row && !row.telegram && !maps.byTg.has(keys.telegram)) {
         q.setTelegram.run(keys.telegram, nowIso(), found);
         row.telegram = keys.telegram;
         maps.byTg.set(keys.telegram, found);
+        know(keys);
       }
       continue;
     }
+    if (!isNew(keys)) continue;
     const id = addClient({ name: keys.telegram || keys.phones[0], phones: keys.phones, telegram: keys.telegram, source: 'group' });
     remember(id, keys);
     added++;
@@ -245,7 +294,7 @@ function syncContacts() {
   for (const r of db.raw.prepare('SELECT client_name, client_phone, channel, client_chat_id FROM requests ORDER BY id').all()) {
     const keys = { phones: splitPhones(r.client_phone).filter((p) => digits(p).length >= 8), telegram: null, chat: r.client_chat_id ? `${r.channel}:${r.client_chat_id}` : null };
     if (!keys.phones.length && !keys.chat) continue;
-    if (maps.match(keys)) continue;
+    if (maps.match(keys) || !isNew(keys)) continue;
     const id = addClient({ name: r.client_name || keys.phones[0] || 'Клиент из заявки', phones: keys.phones, chat: keys.chat, source: 'request' });
     remember(id, keys);
     added++;
@@ -517,7 +566,9 @@ async function buildIndex(now = Date.now()) {
   }
   const dupes = new Map();
   for (const [key, ids] of groups) {
-    if (ids.size < 2) continue;
+    // Больше 20 с одним номером или именем — это заглушка («Client», номер отеля), а не дубли;
+    // пары «каждый с каждым» на тысячах записей съедали всю память
+    if (ids.size < 2 || ids.size > MAX_DUPES) continue;
     for (const id of ids) {
       const set = dupes.get(id) || dupes.set(id, new Map()).get(id);
       for (const other of ids) if (other !== id) set.set(other, key.startsWith('p:') ? 'phone' : 'name');
