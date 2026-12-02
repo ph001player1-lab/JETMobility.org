@@ -2,7 +2,11 @@ FROM node:24-alpine
 
 # Chromium — печать договоров, актов и квитанций в PDF (src/docs/pdf.js).
 # Шрифты (латиница, кириллица, тайский) встроены в сами документы — assets/fonts
-RUN apk add --no-cache chromium font-dejavu
+# Сервер пакетов Alpine иногда отвечает ошибкой (TLS) — пробуем ещё раз, а не роняем всю выкатку
+RUN for i in 1 2 3 4 5; do \
+      apk add --no-cache chromium font-dejavu && exit 0; \
+      echo "apk: не скачалось, попытка $i из 5 — повтор через $((i * 10)) с"; sleep $((i * 10)); \
+    done; exit 1
 
 WORKDIR /app
 ENV NODE_ENV=production
