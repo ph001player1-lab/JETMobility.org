@@ -47,13 +47,13 @@
       }
     }
 
-    const roleName = (id) => (id === 'admin' ? t('role.admin') : st.data?.roles.find((r) => r.id === id)?.name || id);
+    const roleName = (id) => (id === 'admin' ? t('role.admin') : trRu(st.data?.roles.find((r) => r.id === id)?.name || id));
 
     /* ---------------------------------------------------------- Сотрудники */
 
     function staffForm(s) {
       const roles = `<option value="admin"${s.roleId === 'admin' ? ' selected' : ''}>👑 ${esc(t('role.admin'))}</option>`
-        + st.data.roles.map((r) => `<option value="${esc(r.id)}"${r.id === s.roleId ? ' selected' : ''}>${esc(r.name)}</option>`).join('');
+        + st.data.roles.map((r) => `<option value="${esc(r.id)}"${r.id === s.roleId ? ' selected' : ''}>${esc(trRu(r.name))}</option>`).join('');
       const sources = (st.data.sources || []).map((x) => `<option value="${x.id}"${x.id === s.sourceId ? ' selected' : ''}>${esc(x.name)}${x.active ? '' : ` (${esc(t('ac.f.sourceOff'))})`}</option>`).join('');
       return `
         <form class="ac-form card" data-ac-staff="${esc(s.id || '')}">
@@ -94,7 +94,7 @@
       const d = st.data;
       // «Админ» — все права; назначает и снимает только админ (последнего админа снять нельзя)
       const roleOptions = (current) => `<option value="admin"${current === 'admin' ? ' selected' : ''}>👑 ${esc(t('role.admin'))}</option>`
-        + d.roles.map((r) => `<option value="${esc(r.id)}"${r.id === current ? ' selected' : ''}>${esc(r.name)}</option>`).join('');
+        + d.roles.map((r) => `<option value="${esc(r.id)}"${r.id === current ? ' selected' : ''}>${esc(trRu(r.name))}</option>`).join('');
       // Главные админы — из настроек сервера (их нельзя снять в портале)
       const admins = d.admins.map((a) => `<li>👑 <b>${esc(a.email)}</b> <span class="muted">${esc(t('ac.mainAdmin'))}</span></li>`).join('');
       // Без почты — «не подключён»: подсвечиваем, чтобы админ видел, кому ещё нужна почта
@@ -176,7 +176,7 @@
       const d = st.data;
       const role = d.roles.find((r) => r.id === st.pick) || d.roles[0];
       if (!role) return '';
-      const chips = d.roles.map((r) => `<button type="button" class="chip" data-ac-pick="${esc(r.id)}" aria-pressed="${r.id === role.id}">${esc(r.name)}</button>`).join('');
+      const chips = d.roles.map((r) => `<button type="button" class="chip" data-ac-pick="${esc(r.id)}" aria-pressed="${r.id === role.id}">${esc(trRu(r.name))}</button>`).join('');
       const sections = d.sections.map((sec) => `
         <li>
           <div class="ac-phone-sec"><b>${esc(t(`ac.s.${sec.id}`))}</b><div class="muted jr-small">${esc(t(`ac.h.${sec.id}`))}</div></div>

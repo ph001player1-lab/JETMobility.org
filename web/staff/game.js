@@ -587,8 +587,8 @@ for (const v of DISPLAY) addObj({ x: v.x, y: v.y, draw() {
 // Финансы: два больших сейфа с монетами и суммой над ними
 const SAFES_OBJ = {};
 const SAFES = {
-  op: { x: 20.4, y: 11.0, title: 'Касса: приход сегодня', note: 'Наличные, полученные сегодня (аренда, доплаты) — из «Финансов».' },
-  dep: { x: 22.5, y: 11.0, title: 'Залоговая касса', note: 'Залоги клиентов на руках сейчас — из «Финансов».' }
+  op: { x: 20.4, y: 11.0, title: trRu('Касса: приход сегодня'), note: trRu('Наличные, полученные сегодня (аренда, доплаты) — из «Финансов».') },
+  dep: { x: 22.5, y: 11.0, title: trRu('Залоговая касса'), note: trRu('Залоги клиентов на руках сейчас — из «Финансов».') }
 };
 for (const id of ['op', 'dep']) {
   const s = SAFES[id];
@@ -858,7 +858,7 @@ function colorOf(c) {
 const SPEED = { car: 1.9, moto: 2.1, scooter: 1.6 };
 function newVehicle(c) {
   const v = {
-    id: c.id, model: c.model || 'Техника', type: c.type, color: colorOf(c), plate: c.plate || '',
+    id: c.id, model: c.model || trRu('Техника'), type: c.type, color: colorOf(c), plate: c.plate || '',
     x: RN.E[0], y: RN.E[1], ox: 0, oy: 0, dir: 'y', sgn: 1, z: 0, path: [], cb: null, node: null, prev: null,
     speed: SPEED[c.type] || 1.6, status: c.status, slot: null, gspot: null, err: null,
     cruise: false, mode: null, atHouse: null, park: 0, hidden: false, rider: null, claim: false, data: c
@@ -1113,7 +1113,7 @@ function newPerson(o) {
 /* ---------- сотрудники: вид, места, скутеры ---------- */
 const STAFF = new Map(); // id сотрудника в портале → персонаж
 const ROLE_SHIRT = { manager: '#2f6fd0', owner: '#c9a227', finance: '#2e9a6a', service: '#e57a1e', marketing: '#8e44ad', delivery: '#17a2a2' };
-const ROLE_RU = { manager: 'менеджер', owner: 'владелец', finance: 'финансист', service: 'сервис', marketing: 'маркетинг', delivery: 'выдача и приём' };
+const ROLE_RU = { manager: trRu('менеджер'), owner: trRu('владелец'), finance: trRu('финансист'), service: trRu('сервис'), marketing: trRu('маркетинг'), delivery: trRu('выдача и приём') };
 const ROLE_ICON = { manager: '🧑‍💼', owner: '👑', finance: '🧮', service: '🔧', marketing: '📣', delivery: '🔑' };
 const SKINS = ['#e0ac7e', '#c68a5e', '#f1c9a5', '#efc29a', '#b97a52', '#f3c7a1', '#8d5a3b'];
 const HAIRS = ['#1b1410', '#0e0b09', '#7a4a22', '#c9a15a', '#3b2a1a', '#16100c', '#5a3a1a'];
@@ -1142,7 +1142,7 @@ function assignHomes() {
 function staffBike(a) {
   let v = VEH.find((x) => x.staffOf === a);
   if (v) return v;
-  v = { id: `bike${a.sid}`, model: `скутер: ${a.name}`, type: 'scooter', color: BIKES[a.sid % BIKES.length], plate: '', x: 0, y: 0, ox: 0, oy: 0,
+  v = { id: `bike${a.sid}`, model: `${trRu('скутер:')} ${a.name}`, type: 'scooter', color: BIKES[a.sid % BIKES.length], plate: '', x: 0, y: 0, ox: 0, oy: 0,
     dir: 'x', sgn: 1, z: 0, path: [], cb: null, node: null, prev: null, speed: 1.9, status: 'staff', staffOf: a, slot: null, pslot: null, atHouse: null, hidden: false, rider: null };
   VEH.push(v);
   return v;
@@ -1196,7 +1196,7 @@ function stampOf(at) {
   if (!Number.isFinite(ms)) return clockStr();
   const d = bkkDayOf(ms);
   if (d === bkkDayOf(nowMs())) return timeOf(at);
-  return d === bkkDayOf(nowMs() - 86400000) ? `вчера ${timeOf(at)}` : `${d.slice(8, 10)}.${d.slice(5, 7)} ${timeOf(at)}`;
+  return d === bkkDayOf(nowMs() - 86400000) ? `${trRu('вчера')} ${timeOf(at)}` : `${d.slice(8, 10)}.${d.slice(5, 7)} ${timeOf(at)}`;
 }
 function feed(text, src, icon, at) {
   const item = { time: at ? stampOf(at) : clockStr(), text, src, icon, at };
@@ -1272,7 +1272,7 @@ const CLIENT_LOOKS = [
 ];
 const ENTRY = [36.5, 24.6];
 function newClient(extra = {}) {
-  return newPerson({ kind: 'client', name: 'Клиент', look: pick(CLIENT_LOOKS), speed: 1.15, present: true, x: ENTRY[0], y: ENTRY[1], ...extra });
+  return newPerson({ kind: 'client', name: trRu('Клиент'), look: pick(CLIENT_LOOKS), speed: 1.15, present: true, x: ENTRY[0], y: ENTRY[1], ...extra });
 }
 function removePerson(a) { a.gone = true; const i = PEOPLE.indexOf(a); if (i >= 0) PEOPLE.splice(i, 1); }
 const SHOWROOM = [[13.0, 12.6], [14.3, 14.3], [15.2, 13.3], [12.5, 12.2], [16.6, 13.8], [12.4, 14.9]];
@@ -1306,7 +1306,7 @@ function* arrive(a) {
   yield walk(a, walkRoute([a.x, a.y], a.home.p, a.home.via));
   a.carry = null; a.pose = a.home.pose; a.face = a.home.face; a.back = false;
   a.state = 'work';
-  feed(`${a.name} на рабочем месте`, 'анимация прихода', '💼');
+  feed(`${a.name} ${trRu('на рабочем месте')}`, trRu('анимация прихода'), '💼');
 }
 function* leave(a) {
   a.state = 'leaving';
@@ -1362,7 +1362,7 @@ function* issueDesk(m, v, c, who) {
   bubble(m, '✍️'); m.carry = 'doc'; yield wait(1.6);
   const p = iso(m.home.client[0], m.home.client[1] - 0.6);
   burst([p[0], p[1] - 10], ['#ffd34d', '#ffffff', '#4ee07a'], 18);
-  floatText([p[0], p[1] - 16], '✓ договор', '#7dff9b');
+  floatText([p[0], p[1] - 16], trRu('✓ договор'), '#7dff9b');
   sound('stamp');
   m.carry = null; m.pose = 'sit';
   yield wait(1);
@@ -1370,7 +1370,7 @@ function* issueDesk(m, v, c, who) {
 }
 function* issueScene(v, who) {
   v.claim = true;
-  const c = newClient({ name: v.data?.client || 'Клиент' });
+  const c = newClient({ name: v.data?.client || trRu('Клиент') });
   yield* visit(c);
   const m = freeManager(who);
   if (m) {
@@ -1416,7 +1416,7 @@ function* returnScene(v, who) {
   yield drive(v, routeToSlot(v, s));
   v.dir = s.dir || 'y'; v.ox = 0; v.oy = 0; v.cruise = false;
   const np = nearPoint(v);
-  const c = newClient({ name: v.data?.client || 'Клиент', x: np[0], y: np[1] });
+  const c = newClient({ name: v.data?.client || trRu('Клиент'), x: np[0], y: np[1] });
   if (v.rider) { c.look = v.rider.look; v.rider = null; }
   bubble(c, '🙋', 3);
   const helper = freeHelper();
@@ -1437,7 +1437,7 @@ function* returnScene(v, who) {
       bubble(m, '✍️'); m.carry = 'doc'; yield wait(1.6);
       const p = iso(m.home.client[0], m.home.client[1] - 0.6);
       burst([p[0], p[1] - 10], ['#ffd34d', '#ffffff', '#7fd3ff'], 14); sound('stamp');
-      floatText([p[0], p[1] - 16], '✓ акт', '#7fd3ff');
+      floatText([p[0], p[1] - 16], trRu('✓ акт'), '#7fd3ff');
       flyCoins(anchor(SAFES_OBJ.dep, 0), anchor(c, 10), 5);
       m.carry = null; m.pose = 'sit';
       yield wait(1);
@@ -1548,7 +1548,7 @@ function* toLift(v) {
 const GUESTS = [];
 const GUEST_SPOTS = [[13.0, 12.6], [14.3, 14.3], [15.2, 13.3], [12.5, 12.2], [16.6, 13.8], [11.95, 13.2], [12.4, 14.9], [21.2, 18.9], [24.6, 18.9], [27.4, 18.9], [22.0, 22.95], [26.0, 22.95], [23.4, 24.5], [21.0, 27.45]];
 function spawnGuest(source) {
-  const g = newPerson({ kind: 'guest', name: 'Гость', source: source || '', look: pick(CLIENT_LOOKS), present: true, x: ENTRY[0], y: ENTRY[1], speed: rnd(0.95, 1.3) });
+  const g = newPerson({ kind: 'guest', name: trRu('Гость'), source: source || '', look: pick(CLIENT_LOOKS), present: true, x: ENTRY[0], y: ENTRY[1], speed: rnd(0.95, 1.3) });
   GUESTS.push(g);
   play('guest', [g], () => guestLife(g));
   return g;
@@ -1579,7 +1579,7 @@ function guestRequest(m) {
     const target = m ? m.home.client : [16.5, 13.2];
     yield walk(g, walkRoute([g.x, g.y], target));
     if (m) { g.pose = 'sit'; g.back = true; }
-    bubble(g, '📝 заявка', 3); if (m) bubble(m, '❗', 2);
+    bubble(g, trRu('📝 заявка'), 3); if (m) bubble(m, '❗', 2);
     yield wait(3.2);
     g.pose = 'stand'; g.back = false;
   };
@@ -1618,17 +1618,17 @@ const LATER = [];
 function later(sec, fn) { LATER.push({ at: S.gt + sec, fn }); }
 
 /* ---------- данные портала → мир ---------- */
-const KIND_RU = { booking: 'бронь', issue: 'выдача', return: 'возврат', pickup_task: 'забрать технику', change_task: 'замена', changed: 'замена', reschedule: 'перенос', extension: 'продление', payment: 'оплата', service: 'сервис' };
-const STATUS_RU = { rent: 'в аренде', free: 'свободна', reserve: 'бронь', service: 'в ремонте' };
-const STATUS_ACT = { rent: 'Выдача', free: 'Возврат', reserve: 'Бронь', service: 'В ремонт' };
-const CH_RU = { site: 'с сайта', web: 'с сайта', telegram: 'из Telegram', tg: 'из Telegram', whatsapp: 'из WhatsApp', wa: 'из WhatsApp', wabot: 'из WhatsApp', agent: 'от агента', partner: 'от партнёра' };
+const KIND_RU = { booking: trRu('бронь'), issue: trRu('выдача'), return: trRu('возврат'), pickup_task: trRu('забрать технику'), change_task: trRu('замена'), changed: trRu('замена'), reschedule: trRu('перенос'), extension: trRu('продление'), payment: trRu('оплата'), service: trRu('сервис') };
+const STATUS_RU = { rent: trRu('в аренде'), free: trRu('свободна'), reserve: trRu('бронь'), service: trRu('в ремонте') };
+const STATUS_ACT = { rent: trRu('Выдача'), free: trRu('Возврат'), reserve: trRu('Бронь'), service: trRu('В ремонт') };
+const CH_RU = { site: trRu('с сайта'), web: trRu('с сайта'), telegram: trRu('из Telegram'), tg: trRu('из Telegram'), whatsapp: trRu('из WhatsApp'), wa: trRu('из WhatsApp'), wabot: trRu('из WhatsApp'), agent: trRu('от агента'), partner: trRu('от партнёра') };
 const CH_ICON = { site: '✉️', web: '✉️', telegram: '✈️', tg: '✈️', whatsapp: '💬', wa: '💬', wabot: '💬', agent: '🤝', partner: '🤝' };
-const DOC_RU = { contract: 'договор', act: 'акт', addendum: 'дополнение', receipt: 'квитанция' };
-const PAY_RU = { cash: 'наличные', transfer: 'перевод', card: 'карта' };
-const CAT_RU = { fuel: 'топливо', repair: 'ремонт', wash: 'мойка', delivery: 'доставка, такси', office: 'офис', insurance: 'страховка', tax: 'налоги', ads: 'реклама',
-  it: 'IT', salary: 'зарплата', owners: 'выплата владельцу', refunds: 'возврат', vehicles: 'покупка техники', personal: 'личные', other: 'прочее',
-  rent: 'аренда', extras: 'доп. услуги', deposit: 'залог', damage: 'ущерб' };
-const TYPE_RU = { car: 'Автомобиль', scooter: 'Скутер', moto: 'Мотоцикл' };
+const DOC_RU = { contract: trRu('договор'), act: trRu('акт'), addendum: trRu('дополнение'), receipt: trRu('квитанция') };
+const PAY_RU = { cash: trRu('наличные'), transfer: trRu('перевод'), card: trRu('карта') };
+const CAT_RU = { fuel: trRu('топливо'), repair: trRu('ремонт'), wash: trRu('мойка'), delivery: trRu('доставка, такси'), office: trRu('офис'), insurance: trRu('страховка'), tax: trRu('налоги'), ads: trRu('реклама'),
+  it: 'IT', salary: trRu('зарплата'), owners: trRu('выплата владельцу'), refunds: trRu('возврат'), vehicles: trRu('покупка техники'), personal: trRu('личные'), other: trRu('прочее'),
+  rent: trRu('аренда'), extras: trRu('доп. услуги'), deposit: trRu('залог'), damage: trRu('ущерб') };
+const TYPE_RU = { car: trRu('Автомобиль'), scooter: trRu('Скутер'), moto: trRu('Мотоцикл') };
 const TYPE_ICON = { car: '🚗', scooter: '🛵', moto: '🏍' };
 const plateKey = (p) => String(p || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const recentWho = new Map();   // госномер → { staffId, name }
@@ -1645,17 +1645,17 @@ function eventText(e) {
   const who = e.who ? ` · ${e.who}` : '';
   if (e.type === 'status') {
     const v = [...VEH_BY_ID.values()].find((x) => plateKey(x.plate) === plateKey(e.plate));
-    return [`${STATUS_ACT[e.status] || e.status}: ${v ? v.model : ''} (${e.plate})${who}${e.cancelled ? ' · отменено' : ''}`, 'Парк: статус', { rent: '🔑', free: '↩️', reserve: '🔖', service: '🔧' }[e.status] || '🚗'];
+    return [`${STATUS_ACT[e.status] || e.status}: ${v ? v.model : ''} (${e.plate})${who}${e.cancelled ? trRu(' · отменено') : ''}`, trRu('Парк: статус'), { rent: '🔑', free: '↩️', reserve: '🔖', service: '🔧' }[e.status] || '🚗'];
   }
-  if (e.type === 'shift_start') return [`${e.who || 'Сотрудник'}: отметка «на месте»`, 'группа WhatsApp → табель', '📲'];
-  if (e.type === 'shift_end') return [`${e.who || 'Сотрудник'}: отметка «ушёл»`, 'группа WhatsApp → табель', '🏁'];
-  if (e.type === 'group') return [`Группа: ${KIND_RU[e.kind] || e.kind}${e.plates.length ? ` ${e.plates.join(', ')}` : ''}${who}`, 'рабочая группа WhatsApp', '📲'];
-  if (e.type === 'doc') return [`${DOC_RU[e.kind] || 'Документ'}${e.number ? ` №${e.number}` : ''}${who}`, 'Документы', '✍️'];
-  if (e.type === 'money') return [`${e.dir === 'out' ? 'Выдали' : 'Приход'} ${money(e.thb)}${e.method ? ` (${PAY_RU[e.method] || e.method})` : ''}${who}`, 'Финансы · «＋ Операция»', e.dir === 'out' ? '💵' : '💰'];
-  if (e.type === 'expense') return [`Расход ${money(e.thb)}${e.category ? ` — ${CAT_RU[e.category] || e.category}` : ''}${who}`, 'Финансы · чек', '🧾'];
-  if (e.type === 'request') return [`Новая заявка ${CH_RU[e.channel] || e.channel}${e.what ? `: ${e.what}` : ''}`, 'Заявки', CH_ICON[e.channel] || '📨'];
-  if (e.type === 'request_taken') return [`Заявку взяли в работу${who}`, 'Заявки', '✅'];
-  if (e.type === 'chat') return [`Клиент пишет боту ${/tele|tg/i.test(e.channel) ? 'в Telegram' : 'в WhatsApp'}`, 'клиентский бот', '💬'];
+  if (e.type === 'shift_start') return [`${e.who || trRu('Сотрудник')}: ${trRu('отметка «на месте»')}`, trRu('группа WhatsApp → табель'), '📲'];
+  if (e.type === 'shift_end') return [`${e.who || trRu('Сотрудник')}: ${trRu('отметка «ушёл»')}`, trRu('группа WhatsApp → табель'), '🏁'];
+  if (e.type === 'group') return [`${trRu('Группа:')} ${KIND_RU[e.kind] || e.kind}${e.plates.length ? ` ${e.plates.join(', ')}` : ''}${who}`, trRu('рабочая группа WhatsApp'), '📲'];
+  if (e.type === 'doc') return [`${DOC_RU[e.kind] || trRu('Документ')}${e.number ? ` №${e.number}` : ''}${who}`, trRu('Документы'), '✍️'];
+  if (e.type === 'money') return [`${e.dir === 'out' ? trRu('Выдали') : trRu('Приход')} ${money(e.thb)}${e.method ? ` (${PAY_RU[e.method] || e.method})` : ''}${who}`, trRu('Финансы · «＋ Операция»'), e.dir === 'out' ? '💵' : '💰'];
+  if (e.type === 'expense') return [`${trRu('Расход')} ${money(e.thb)}${e.category ? ` — ${CAT_RU[e.category] || e.category}` : ''}${who}`, trRu('Финансы · чек'), '🧾'];
+  if (e.type === 'request') return [`${trRu('Новая заявка')} ${CH_RU[e.channel] || e.channel}${e.what ? `: ${e.what}` : ''}`, trRu('Заявки'), CH_ICON[e.channel] || '📨'];
+  if (e.type === 'request_taken') return [`${trRu('Заявку взяли в работу')}${who}`, trRu('Заявки'), '✅'];
+  if (e.type === 'chat') return [`${trRu('Клиент пишет боту')} ${/tele|tg/i.test(e.channel) ? trRu('в Telegram') : trRu('в WhatsApp')}`, trRu('клиентский бот'), '💬'];
   return [e.type, '', '•'];
 }
 function playEvent(e) {
@@ -1665,7 +1665,7 @@ function playEvent(e) {
     bubble(a, '✍️');
     const p = anchor(a, 10);
     burst([p[0], p[1] + 4], ['#ffd34d', '#ffffff', '#4ee07a'], 12);
-    floatText([p[0], p[1] - 4], `✓ ${DOC_RU[e.kind] || 'документ'}`, '#7dff9b');
+    floatText([p[0], p[1] - 4], `✓ ${DOC_RU[e.kind] || trRu('документ')}`, '#7dff9b');
     sound('stamp');
   } else if (e.type === 'money') {
     const safe = /deposit|залог/i.test(e.kind || '') ? SAFES_OBJ.dep : SAFES_OBJ.op;
@@ -1679,7 +1679,7 @@ function playEvent(e) {
     floatText(from, `−${money(e.thb)}`, '#ff8a80');
     if (here) bubble(a, '📸');
   } else if (e.type === 'request_taken' && here) {
-    bubble(a, '✅ взял заявку', 2.6);
+    bubble(a, trRu('✅ взял заявку'), 2.6);
   } else if (e.type === 'group' && here) {
     bubble(a, '📲', 2);
   } else if (e.type === 'chat') {
@@ -1772,7 +1772,7 @@ function applyState(st) {
     let v = VEH_BY_ID.get(c.id);
     if (!v) { v = newVehicle(c); placeVehicle(v); continue; }
     v.data = c; v.model = c.model || v.model; v.plate = c.plate || v.plate;
-    v.err = c.overdue ? { level: 'error', text: 'Срок аренды прошёл — возврат не отмечен' } : c.needsRepair ? { level: 'warning', text: 'Нужен ремонт' } : null;
+    v.err = c.overdue ? { level: 'error', text: trRu('Срок аренды прошёл — возврат не отмечен') } : c.needsRepair ? { level: 'warning', text: trRu('Нужен ремонт') } : null;
     if (v.status === c.status) continue;
     const old = v.status;
     v.status = c.status;
@@ -1833,11 +1833,11 @@ async function poll() {
   if (!running) return;
   try {
     const res = await fetch(`/api/staff/game/state${cursor ? `?since=${encodeURIComponent(cursor)}` : ''}`, { credentials: 'same-origin', cache: 'no-store' });
-    if (res.status === 401 || res.status === 403) { syncError = 'Нет доступа к «Игре» (только владелец и админ).'; return; }
+    if (res.status === 401 || res.status === 403) { syncError = trRu('Нет доступа к «Игре» (только владелец и админ).'); return; }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     applyState(await res.json());
   } catch (err) {
-    syncError = 'Нет связи с порталом — повторю через несколько секунд.';
+    syncError = trRu('Нет связи с порталом — повторю через несколько секунд.');
   }
   if (running) pollTimer = setTimeout(poll, firstSync ? 3000 : 6000);
 }
@@ -1887,7 +1887,7 @@ function updateVehicle(v, dt) {
   }
 }
 const atHome = (a) => a.home && Math.hypot(a.x - a.home.p[0], a.y - a.home.p[1]) < 0.06;
-const SHOUTS = ['📣 Скутеры от 250 ฿!', '📣 Rent a car!', '📣 เช่ารถ ราคาดี!', '📣 Доставка в отель!'];
+const SHOUTS = [trRu('📣 Скутеры от 250 ฿!'), '📣 Rent a car!', '📣 เช่ารถ ราคาดี!', trRu('📣 Доставка в отель!')];
 const REST_MS = 30 * 60000;
 function updatePerson(a, dt) {
   if (!a.present || a.hidden) { a.moving = false; return; }
@@ -1935,7 +1935,7 @@ function updateWorld(dt) {
   // задачи над головами: заявки — менеджерам по очереди, техника в ремонте — сервису
   const ms = managers().sort((p, q) => p.sid - q.sid);
   for (const a of staffList()) a.tasks = [];
-  REQ.forEach((r, i) => { if (ms.length) ms[i % ms.length].tasks.push({ kind: 'req', icon: CH_ICON[r.channel] || '📨', what: `Заявка ${CH_RU[r.channel] || r.channel}${r.what ? `: ${r.what}` : ''}`, at: r.at, late: nowMs() - Date.parse(r.at) > 20 * 60000 }); });
+  REQ.forEach((r, i) => { if (ms.length) ms[i % ms.length].tasks.push({ kind: 'req', icon: CH_ICON[r.channel] || '📨', what: `${trRu('Заявка')} ${CH_RU[r.channel] || r.channel}${r.what ? `: ${r.what}` : ''}`, at: r.at, late: nowMs() - Date.parse(r.at) > 20 * 60000 }); });
   const mechs = staffList().filter((a) => a.role === 'service' && a.present);
   if (mechs.length) for (const v of VEH) if (v.status === 'service' && !v.staffOf) mechs[0].tasks.push({ kind: 'svc', icon: '🔧', what: `${v.model} (${v.plate})`, late: false });
   for (const a of staffList()) if (a.state === 'rest' && a.role === 'service' && VEH.some((v) => v.gspot && v.status === 'service')) a.wanted = true;
@@ -2155,13 +2155,13 @@ function overlay() {
     for (const id of ['op', 'dep']) {
       const o = SAFES_OBJ[id]; if (!o.hit) continue;
       const [sx, sy] = scr([o.sx, o.headY]);
-      labels.push({ x: sx, y: sy, text: `${id === 'op' ? (finSource() === 'ai' ? '💰 операционные' : '💰 сегодня') : '🔒 залоги'} ${money(S.safes[id])}`, bg: 'rgba(20,24,32,.94)', fg: '#ffe7b0', font: small });
+      labels.push({ x: sx, y: sy, text: `${id === 'op' ? (finSource() === 'ai' ? trRu('💰 операционные') : trRu('💰 сегодня')) : trRu('🔒 залоги')} ${money(S.safes[id])}`, bg: 'rgba(20,24,32,.94)', fg: '#ffe7b0', font: small });
     }
     const pf = finInfo && finInfo.profit;
     if (pf && TV.hit) {
       const [sx, sy] = scr([TV.sx, TV.headY]);
       const sign = (n) => `${n < 0 ? '−' : '+'}${money(Math.abs(n))}`;
-      labels.push({ x: sx, y: sy, text: `📺 прибыль: сегодня ${sign(pf.today.profit)} · месяц ${sign(pf.total.profit)}`, bg: 'rgba(10,40,30,.95)', fg: '#9ff0c4', font: small, owner: TV,
+      labels.push({ x: sx, y: sy, text: `📺 ${trRu('прибыль: сегодня')} ${sign(pf.today.profit)} · ${trRu('месяц')} ${sign(pf.total.profit)}`, bg: 'rgba(10,40,30,.95)', fg: '#9ff0c4', font: small, owner: TV,
         warn: !(finInfo.audit && finInfo.audit.done) });
     }
     for (const a of staffList()) {
@@ -2299,14 +2299,14 @@ function clickAt(mx, my) {
 let tipEl = null;
 function sourcesHtml() {
   const list = COUNTER.sources || [];
-  return list.length ? list.map((s) => `<li><span>${esc(s.name)}</span><b>${s.n}</b></li>`).join('') : '<li><span>сейчас никого</span></li>';
+  return list.length ? list.map((s) => `<li><span>${esc(s.name)}</span><b>${s.n}</b></li>`).join('') : ('<li><span>' + trRu('сейчас никого') + '</span></li>');
 }
 function hover(mx, my) {
   const wx = S.camX + mx / S.zoom, wy = S.camY + my / S.zoom;
   const overTv = inside(TV.hit, wx, wy) || (TV.labelRect && mx >= TV.labelRect[0] && mx <= TV.labelRect[2] && my >= TV.labelRect[1] - 22 && my <= TV.labelRect[3]);
   if (overTv && finInfo && finInfo.profit) {
     cv.style.cursor = 'help';
-    tipEl.innerHTML = `<b>Прибыль</b><small>${auditNote()}</small><ul><li><span>сегодня</span><b>${esc(signedMoney(finInfo.profit.today.profit))}</b></li><li><span>${esc(monthRu(finInfo.profit.month))}</span><b>${esc(signedMoney(finInfo.profit.total.profit))}</b></li></ul><small>Без залогов. Нажмите — подробно.</small>`;
+    tipEl.innerHTML = `<b>${trRu('Прибыль')}</b><small>${auditNote()}</small><ul><li><span>${trRu('сегодня')}</span><b>${esc(signedMoney(finInfo.profit.today.profit))}</b></li><li><span>${esc(monthRu(finInfo.profit.month))}</span><b>${esc(signedMoney(finInfo.profit.total.profit))}</b></li></ul><small>${trRu('Без залогов. Нажмите — подробно.')}</small>`;
     tipEl.hidden = false;
     tipEl.style.left = `${Math.min(mx + 14, cssW - 250)}px`;
     tipEl.style.top = `${Math.max(8, my - 10)}px`;
@@ -2314,7 +2314,7 @@ function hover(mx, my) {
   }
   if (!inside(COUNTER.hit, wx, wy)) { tipHide(); cv.style.cursor = ''; return; }
   cv.style.cursor = 'help';
-  tipEl.innerHTML = `<b>На сайте сейчас: ${COUNTER.n}</b><small>Открывали страницы за последние 5 минут. Откуда пришли:</small><ul>${sourcesHtml()}</ul>`;
+  tipEl.innerHTML = `<b>${trRu('На сайте сейчас:')} ${COUNTER.n}</b><small>${trRu('Открывали страницы за последние 5 минут. Откуда пришли:')}</small><ul>${sourcesHtml()}</ul>`;
   tipEl.hidden = false;
   tipEl.style.left = `${Math.min(mx + 14, cssW - 250)}px`;
   tipEl.style.top = `${Math.max(8, my - 10)}px`;
@@ -2336,90 +2336,90 @@ function skipIntro() { if (S.intro) S.intro.t = S.intro.dur; }
 
 /* ---------- карточки ---------- */
 let card = null, cardTimer = 0;
-const DOING = { arrive: 'идёт на работу', leave: 'уходит домой', rest: 'отдыхает', issueDesk: 'оформляет договор', returnDesk: 'принимает возврат',
-  keys: 'отдаёт ключи', inspect: 'осматривает технику', toLift: 'ставит на подъёмник' };
-const HOME_DOING = { manager: 'за своим столом', owner: 'в офисе', finance: 'в финансах', service: 'в гараже', marketing: 'зазывает клиентов 📣', delivery: 'у будки выдачи' };
+const DOING = { arrive: trRu('идёт на работу'), leave: trRu('уходит домой'), rest: trRu('отдыхает'), issueDesk: trRu('оформляет договор'), returnDesk: trRu('принимает возврат'),
+  keys: trRu('отдаёт ключи'), inspect: trRu('осматривает технику'), toLift: trRu('ставит на подъёмник') };
+const HOME_DOING = { manager: trRu('за своим столом'), owner: trRu('в офисе'), finance: trRu('в финансах'), service: trRu('в гараже'), marketing: trRu('зазывает клиентов 📣'), delivery: trRu('у будки выдачи') };
 const hm = (iso) => (iso ? timeOf(iso) : '');
 function idleMin(a) { const s = a.lastAction || (a.since ? Date.parse(a.since) : null); return s ? Math.max(0, Math.round((nowMs() - s) / 60000)) : null; }
 function unitStatus(a) {
-  if (a.state === 'off' || (!a.present && a.state !== 'queued')) return a.left ? [`ушёл в ${hm(a.left)}`, ''] : ['не на смене', ''];
-  if (a.state === 'queued' || a.state === 'arriving') return ['идёт на работу', 'info'];
-  if (a.state === 'leaving') return ['уходит', ''];
-  if (a.state === 'rest') return [`${a.pose === 'swim' ? 'купается' : 'на пляже'} · ${idleMin(a) ?? '—'} мин без дел${a.tasks.length ? ` · очередь ${a.tasks.length}` : ''}`, a.tasks.length ? 'warn' : 'ok'];
-  if (a.busy) return [DOING[a.busy.name] || 'занят', 'info'];
-  if (a.pose === 'sad') return ['скучает: клиентов нет', ''];
-  if (a.role === 'service' && LIFT.v && LIFT.v.status === 'service') return ['ремонтирует', 'info'];
-  return [HOME_DOING[a.role] || 'на месте', 'ok'];
+  if (a.state === 'off' || (!a.present && a.state !== 'queued')) return a.left ? [`${trRu('ушёл в')} ${hm(a.left)}`, ''] : [trRu('не на смене'), ''];
+  if (a.state === 'queued' || a.state === 'arriving') return [trRu('идёт на работу'), 'info'];
+  if (a.state === 'leaving') return [trRu('уходит'), ''];
+  if (a.state === 'rest') return [`${a.pose === 'swim' ? trRu('купается') : trRu('на пляже')} · ${idleMin(a) ?? '—'} ${trRu('мин без дел')}${a.tasks.length ? ` · ${trRu('очередь')} ${a.tasks.length}` : ''}`, a.tasks.length ? 'warn' : 'ok'];
+  if (a.busy) return [DOING[a.busy.name] || trRu('занят'), 'info'];
+  if (a.pose === 'sad') return [trRu('скучает: клиентов нет'), ''];
+  if (a.role === 'service' && LIFT.v && LIFT.v.status === 'service') return [trRu('ремонтирует'), 'info'];
+  return [HOME_DOING[a.role] || trRu('на месте'), 'ok'];
 }
 function cardHtml(sel) {
-  const x = '<button type="button" class="gm-x" data-gm-close aria-label="Закрыть">×</button>';
+  const x = ('<button type="button" class="gm-x" data-gm-close aria-label="' + trRu('Закрыть') + '">×</button>');
   const e = sel.e;
   if (sel.kind === 'veh') {
     const st = STATUS_RU[e.status] || e.status;
     const ext = extOf(e);
-    const where = e.ext && e.mode === 'ext' ? `внешняя парковка: ${ext ? ext.name : ''}` : e.mode === 'friend' ? `знакомый катается (${ext ? ext.name : ''})` : e.mode === 'toExt' ? 'едет на внешнюю парковку' : e.slot ? 'стоянка компании' : e.gspot ? (e.gspot.row === 'L' ? 'стоянка сервиса' : 'в гараже') : LIFT.v === e ? 'на подъёмнике в сервисе' : e.park ? 'у пляжа'
-      : e.mode === 'house' ? ({ night: 'стоит у дома на ночь', visit: 'заехал к дому', overflow: 'у дома — стоянка заполнена' }[e.houseWhy] || 'у дома') : e.mode === 'toHouse' ? (e.houseWhy === 'night' ? 'едет домой на ночь' : 'едет к дому') : 'едет по острову';
+    const where = e.ext && e.mode === 'ext' ? `${trRu('внешняя парковка:')} ${ext ? ext.name : ''}` : e.mode === 'friend' ? `${trRu('знакомый катается')} (${ext ? ext.name : ''})` : e.mode === 'toExt' ? trRu('едет на внешнюю парковку') : e.slot ? trRu('стоянка компании') : e.gspot ? (e.gspot.row === 'L' ? trRu('стоянка сервиса') : trRu('в гараже')) : LIFT.v === e ? trRu('на подъёмнике в сервисе') : e.park ? trRu('у пляжа')
+      : e.mode === 'house' ? ({ night: trRu('стоит у дома на ночь'), visit: trRu('заехал к дому'), overflow: trRu('у дома — стоянка заполнена') }[e.houseWhy] || trRu('у дома')) : e.mode === 'toHouse' ? (e.houseWhy === 'night' ? trRu('едет домой на ночь') : trRu('едет к дому')) : trRu('едет по острову');
     const d = e.data || {};
-    return `${x}<div class="gm-sub">${TYPE_RU[e.type] || 'Техника'} · ${esc(e.plate)}</div><h2>${TYPE_ICON[e.type] || '🚗'} ${esc(e.model)}</h2>
+    return `${x}<div class="gm-sub">${TYPE_RU[e.type] || trRu('Техника')} · ${esc(e.plate)}</div><h2>${TYPE_ICON[e.type] || '🚗'} ${esc(e.model)}</h2>
       <span class="gm-pill gm-${e.status}">${esc(st)}</span>${e.err ? `<span class="gm-pill gm-${e.err.level === 'error' ? 'bad' : 'warn'}">⚠ ${esc(e.err.text)}</span>` : ''}
-      <dl>${d.client ? `<dt>${d.holderKind === 'reserve' ? 'Бронь' : 'Клиент'}</dt><dd>${esc(d.client)}</dd>` : ''}${d.until ? `<dt>До</dt><dd>${esc(String(d.until).slice(0, 10))}</dd>` : ''}
-      <dt>Где</dt><dd>${esc(where)}</dd>${ext && (ext.person || ext.phone) ? `<dt>У кого</dt><dd>${esc([ext.person, ext.phone].filter(Boolean).join(' · '))}</dd>` : ''}</dl>
-      <div class="gm-note2">${e.status === 'rent' ? 'Маршрут по острову условный — GPS-трекеров нет. ' : ''}Статус — из «Парка».</div>`;
+      <dl>${d.client ? `<dt>${d.holderKind === 'reserve' ? trRu('Бронь') : trRu('Клиент')}</dt><dd>${esc(d.client)}</dd>` : ''}${d.until ? `<dt>${trRu('До')}</dt><dd>${esc(String(d.until).slice(0, 10))}</dd>` : ''}
+      <dt>${trRu('Где')}</dt><dd>${esc(where)}</dd>${ext && (ext.person || ext.phone) ? `<dt>${trRu('У кого')}</dt><dd>${esc([ext.person, ext.phone].filter(Boolean).join(' · '))}</dd>` : ''}</dl>
+      <div class="gm-note2">${e.status === 'rent' ? trRu('Маршрут по острову условный — GPS-трекеров нет. ') : ''}${trRu('Статус — из «Парка».')}</div>`;
   }
   if (sel.kind === 'safe') {
     const s = SAFES[sel.id];
     const ai = finSource() === 'ai';
-    if (!ai) return `${x}<div class="gm-sub">Финансы · сейф</div><h2>🔒 ${esc(s.title)}</h2><dl><dt>Сейчас</dt><dd><b>${money(S.safes[sel.id])}</b></dd></dl><div class="gm-note2">${esc(s.note)}</div>`;
+    if (!ai) return `${x}<div class="gm-sub">${trRu('Финансы · сейф')}</div><h2>🔒 ${esc(s.title)}</h2><dl><dt>${trRu('Сейчас')}</dt><dd><b>${money(S.safes[sel.id])}</b></dd></dl><div class="gm-note2">${esc(s.note)}</div>`;
     const office = finInfo.office ? finInfo.office[sel.id] : null;
     const hand = finInfo.onHand ? finInfo.onHand[sel.id] : null;
-    const title = sel.id === 'op' ? 'Все операционные деньги' : 'Все залоги';
-    return `${x}<div class="gm-sub">Финансы · сейф</div><h2>${sel.id === 'op' ? '💰' : '🔒'} ${esc(title)}</h2>
-      <dl><dt>Всего</dt><dd><b>${money(S.safes[sel.id])}</b></dd>${office !== null ? `<dt>В сейфе офиса</dt><dd>${money(office)}</dd>` : ''}${hand !== null ? `<dt>На руках у сотрудников</dt><dd>${money(hand)}</dd>` : ''}</dl>
-      <div class="gm-note2">Один «сейф» в игре — это все такие деньги компании: и в офисе, и у сотрудников с собой (у курьера в кармане может быть и аренда, и залог). По «ИИ-кассе» — сообщения группы и «＋ Операция»; это тест, сверяйте с «Финансами».</div>`;
+    const title = sel.id === 'op' ? trRu('Все операционные деньги') : trRu('Все залоги');
+    return `${x}<div class="gm-sub">${trRu('Финансы · сейф')}</div><h2>${sel.id === 'op' ? '💰' : '🔒'} ${esc(title)}</h2>
+      <dl><dt>${trRu('Всего')}</dt><dd><b>${money(S.safes[sel.id])}</b></dd>${office !== null ? `<dt>${trRu('В сейфе офиса')}</dt><dd>${money(office)}</dd>` : ''}${hand !== null ? `<dt>${trRu('На руках у сотрудников')}</dt><dd>${money(hand)}</dd>` : ''}</dl>
+      <div class="gm-note2">${trRu('Один «сейф» в игре — это все такие деньги компании: и в офисе, и у сотрудников с собой (у курьера в кармане может быть и аренда, и залог). По «ИИ-кассе» — сообщения группы и «＋ Операция»; это тест, сверяйте с «Финансами».')}</div>`;
   }
-  if (sel.kind === 'profit') return `${x}<div class="gm-sub">Финансы · экран в бухгалтерии</div><h2>📈 Прибыль</h2>${profitHtml()}`;
+  if (sel.kind === 'profit') return `${x}<div class="gm-sub">${trRu('Финансы · экран в бухгалтерии')}</div><h2>📈 ${trRu('Прибыль')}</h2>${profitHtml()}`;
   if (sel.kind === 'tasks') {
-    const items = e.tasks.map((t) => `<li>${t.icon} ${esc(t.what)}${t.at ? ` · ${Math.max(1, Math.round((nowMs() - Date.parse(t.at)) / 60000))} мин` : ''}${t.late ? ' <span class="gm-pill gm-bad">без ответа 20+ мин</span>' : ''}</li>`).join('');
-    return `${x}<div class="gm-sub">Очередь · ${esc(e.name)}</div><h2>📨 Задачи (${e.tasks.length})</h2><ul>${items || '<li>Пусто</li>'}</ul>
-      <div class="gm-note2">Новые заявки делятся между менеджерами на месте; у сервиса — техника в ремонте.</div>`;
+    const items = e.tasks.map((t) => `<li>${t.icon} ${esc(t.what)}${t.at ? ` · ${Math.max(1, Math.round((nowMs() - Date.parse(t.at)) / 60000))} ${trRu('мин')}` : ''}${t.late ? (' <span class="gm-pill gm-bad">' + trRu('без ответа 20+ мин') + '</span>') : ''}</li>`).join('');
+    return `${x}<div class="gm-sub">${trRu('Очередь')} · ${esc(e.name)}</div><h2>📨 ${trRu('Задачи')} (${e.tasks.length})</h2><ul>${items || ('<li>' + trRu('Пусто') + '</li>')}</ul>
+      <div class="gm-note2">${trRu('Новые заявки делятся между менеджерами на месте; у сервиса — техника в ремонте.')}</div>`;
   }
   if (sel.kind === 'counter') {
-    return `${x}<div class="gm-sub">Табло у входа</div><h2>👥 На сайте сейчас: ${COUNTER.n}</h2><ul class="gm-src">${sourcesHtml()}</ul>
-      <div class="gm-note2">Посетители jetmobility.org и kokoncar.com, открывавшие страницы за последние 5 минут (без имён и адресов). Столько же гостей гуляет по шоуруму.</div>`;
+    return `${x}<div class="gm-sub">${trRu('Табло у входа')}</div><h2>👥 ${trRu('На сайте сейчас:')} ${COUNTER.n}</h2><ul class="gm-src">${sourcesHtml()}</ul>
+      <div class="gm-note2">${trRu('Посетители jetmobility.org и kokoncar.com, открывавшие страницы за последние 5 минут (без имён и адресов). Столько же гостей гуляет по шоуруму.')}</div>`;
   }
-  if (e.kind === 'guest') return `${x}<div class="gm-sub">Посетитель сайта</div><h2>🧳 Гость</h2><p>Смотрит сайт прямо сейчас${e.source ? ` · пришёл: ${esc(e.source)}` : ''}. Без имени и контактов.</p>`;
-  if (e.kind === 'client') return `${x}<div class="gm-sub">Клиент</div><h2>🧍 ${esc(e.name)}</h2><p>Анимация выдачи или возврата по статусу техники.</p>`;
+  if (e.kind === 'guest') return `${x}<div class="gm-sub">${trRu('Посетитель сайта')}</div><h2>🧳 ${trRu('Гость')}</h2><p>${trRu('Смотрит сайт прямо сейчас')}${e.source ? ` · ${trRu('пришёл:')} ${esc(e.source)}` : ''}. ${trRu('Без имени и контактов.')}</p>`;
+  if (e.kind === 'client') return `${x}<div class="gm-sub">${trRu('Клиент')}</div><h2>🧍 ${esc(e.name)}</h2><p>${trRu('Анимация выдачи или возврата по статусу техники.')}</p>`;
   const [st, cls] = unitStatus(e);
   const idle = idleMin(e);
   const tasks = e.tasks.map((t) => `<li>${t.icon} ${esc(t.what)}${t.late ? ' ⚠' : ''}</li>`).join('');
   return `${x}<div class="gm-sub">${esc(e.roleName || ROLE_RU[e.role] || '')}</div><h2>${ROLE_ICON[e.role] || '🙂'} ${esc(e.name)}</h2>
     <span class="gm-pill gm-${cls || 'off'}">${esc(st)}</span>
-    <dl>${e.since ? `<dt>На месте с</dt><dd>${hm(e.since)}</dd>` : ''}${e.left ? `<dt>Ушёл</dt><dd>${hm(e.left)}</dd>` : ''}
-    <dt>Последнее действие</dt><dd>${e.lastAction ? `${timeOf(new Date(e.lastAction).toISOString())}${idle !== null ? ` (${idle} мин назад)` : ''}` : 'сегодня не было'}</dd>
-    <dt>Очередь</dt><dd>${e.tasks.length || 'пусто'}</dd></dl>${tasks ? `<ul>${tasks}</ul>` : ''}
-    <div class="gm-note2">Приход и уход — отметки в группе WhatsApp (как табель). Действия — группа, статусы, документы, деньги, «＋ Операция». 30 минут без действий — отдых на пляже.</div>`;
+    <dl>${e.since ? `<dt>${trRu('На месте с')}</dt><dd>${hm(e.since)}</dd>` : ''}${e.left ? `<dt>${trRu('Ушёл')}</dt><dd>${hm(e.left)}</dd>` : ''}
+    <dt>${trRu('Последнее действие')}</dt><dd>${e.lastAction ? `${timeOf(new Date(e.lastAction).toISOString())}${idle !== null ? ` (${idle} ${trRu('мин назад')})` : ''}` : trRu('сегодня не было')}</dd>
+    <dt>${trRu('Очередь')}</dt><dd>${e.tasks.length || trRu('пусто')}</dd></dl>${tasks ? `<ul>${tasks}</ul>` : ''}
+    <div class="gm-note2">${trRu('Приход и уход — отметки в группе WhatsApp (как табель). Действия — группа, статусы, документы, деньги, «＋ Операция». 30 минут без действий — отдых на пляже.')}</div>`;
 }
 function openCard(sel) { S.selected = sel; card.innerHTML = cardHtml(sel); card.classList.add('gm-open'); cardTimer = S.rt; tipHide(); }
 function closeCard() { S.selected = null; if (card) card.classList.remove('gm-open'); }
 
 /* ---------- прибыль: экран в бухгалтерии, карточка, график ---------- */
-const MONTHS_RU = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
-const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+const MONTHS_RU = [trRu('январь'), trRu('февраль'), trRu('март'), trRu('апрель'), trRu('май'), trRu('июнь'), trRu('июль'), trRu('август'), trRu('сентябрь'), trRu('октябрь'), trRu('ноябрь'), trRu('декабрь')];
+const MONTHS_GEN = [trRu('января'), trRu('февраля'), trRu('марта'), trRu('апреля'), trRu('мая'), trRu('июня'), trRu('июля'), trRu('августа'), trRu('сентября'), trRu('октября'), trRu('ноября'), trRu('декабря')];
 const monthRu = (ym) => (ym ? `${MONTHS_RU[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}` : '');
 const dayRu = (d) => `${Number(d.slice(8, 10))} ${MONTHS_GEN[Number(d.slice(5, 7)) - 1]}`;
 const signedMoney = (n) => `${n < 0 ? '−' : '+'}${money(Math.abs(n))}`;
 function auditNote() {
   const a = finInfo && finInfo.audit;
   if (!a) return '';
-  if (a.done) return `✅ Сверено бухгалтерией: ${esc(dayRu(new Date(Date.parse(a.last) + 7 * 3600000).toISOString().slice(0, 10)))}.`;
-  return `⚠ Данные за ${esc(monthRu(a.month))} не прошли проверку бухгалтерией${a.last ? ` (последняя сверка — ${esc(dayRu(new Date(Date.parse(a.last) + 7 * 3600000).toISOString().slice(0, 10)))})` : ' — сверок ещё не было'}. Надо проверить.`;
+  if (a.done) return `✅ ${trRu('Сверено бухгалтерией:')} ${esc(dayRu(new Date(Date.parse(a.last) + 7 * 3600000).toISOString().slice(0, 10)))}.`;
+  return `⚠ ${trRu('Данные за')} ${esc(monthRu(a.month))} ${trRu('не прошли проверку бухгалтерией')}${a.last ? ` (${trRu('последняя сверка')} — ${esc(dayRu(new Date(Date.parse(a.last) + 7 * 3600000).toISOString().slice(0, 10)))})` : trRu(' — сверок ещё не было')}. ${trRu('Надо проверить.')}`;
 }
 function profitHtml() {
   const p = finInfo && finInfo.profit;
-  if (!p) return '<p>Данных о прибыли пока нет.</p>';
-  const row = (title, v) => `<dt>${title}</dt><dd><b style="color:${v.profit < 0 ? '#ff8a80' : '#7dff9b'}">${signedMoney(v.profit)}</b><br><small>выручка ${money(v.revenue)} − расходы ${money(v.expenses)}${v.expensesKnown ? '' : ' (расходов не внесено)'}</small></dd>`;
-  return `<dl>${row('Сегодня', p.today)}${row(esc(monthRu(p.month)), p.total)}</dl>
-    <div class="gm-note2">${auditNote()}<br>Прибыль = выручка (аренда, доплаты, ущерб) − операционные расходы, как в «Финансах». Залоги не входят.</div>`;
+  if (!p) return ('<p>' + trRu('Данных о прибыли пока нет.') + '</p>');
+  const row = (title, v) => `<dt>${title}</dt><dd><b style="color:${v.profit < 0 ? '#ff8a80' : '#7dff9b'}">${signedMoney(v.profit)}</b><br><small>${trRu('выручка')} ${money(v.revenue)} − ${trRu('расходы')} ${money(v.expenses)}${v.expensesKnown ? '' : trRu(' (расходов не внесено)')}</small></dd>`;
+  return `<dl>${row(trRu('Сегодня'), p.today)}${row(esc(monthRu(p.month)), p.total)}</dl>
+    <div class="gm-note2">${auditNote()}<br>${trRu('Прибыль = выручка (аренда, доплаты, ущерб) − операционные расходы, как в «Финансах». Залоги не входят.')}</div>`;
 }
 let chartKey = '';
 function chartOpen() { try { return localStorage.getItem('gm.chart') !== 'closed'; } catch (e) { return true; } }
@@ -2448,23 +2448,23 @@ function renderChart() {
     const x0 = pad + i * step + (step - bw) / 2;
     const y0 = d.profit >= 0 ? zero - h : zero;
     const label = Number(d.day.slice(8, 10));
-    return `<rect x="${x0.toFixed(1)}" y="${y0.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" fill="${d.profit >= 0 ? '#4ee07a' : '#ff6b5e'}"><title>${esc(dayRu(d.day))}: прибыль ${esc(signedMoney(d.profit))} (выручка ${esc(money(d.revenue))}, расходы ${esc(money(d.expenses))})</title></rect>`
+    return `<rect x="${x0.toFixed(1)}" y="${y0.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" fill="${d.profit >= 0 ? '#4ee07a' : '#ff6b5e'}"><title>${esc(dayRu(d.day))}: ${trRu('прибыль')} ${esc(signedMoney(d.profit))} (${trRu('выручка')} ${esc(money(d.revenue))}, ${trRu('расходы')} ${esc(money(d.expenses))})</title></rect>`
       + (label === 1 || label % 5 === 0 || i === days.length - 1 ? `<text x="${(x0 + bw / 2).toFixed(1)}" y="${H - 2}" text-anchor="middle">${label}</text>` : '');
   }).join('');
   const done = finInfo.audit && finInfo.audit.done;
-  box.innerHTML = `<div class="gm-chart-head"><b>📈 Прибыль по дням · ${esc(monthRu(p.month))}</b><button type="button" class="gm-chart-x" data-gm-act="chart-close" aria-label="Свернуть график">–</button></div>
-    <div class="gm-chart-sum">за месяц <b style="color:${p.total.profit < 0 ? '#ff8a80' : '#7dff9b'}">${esc(signedMoney(p.total.profit))}</b> · сегодня ${esc(signedMoney(p.today.profit))}${done ? '' : ' · <span class="gm-chart-warn" title="Данные за месяц не прошли проверку бухгалтерией">⚠ не сверено</span>'}</div>
-    <svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Прибыль по дням за ${esc(monthRu(p.month))}">
+  box.innerHTML = `<div class="gm-chart-head"><b>📈 ${trRu('Прибыль по дням')} · ${esc(monthRu(p.month))}</b><button type="button" class="gm-chart-x" data-gm-act="chart-close" aria-label="${trRu('Свернуть график')}">–</button></div>
+    <div class="gm-chart-sum">${trRu('за месяц')} <b style="color:${p.total.profit < 0 ? '#ff8a80' : '#7dff9b'}">${esc(signedMoney(p.total.profit))}</b> · ${trRu('сегодня')} ${esc(signedMoney(p.today.profit))}${done ? '' : (' · <span class="gm-chart-warn" title="' + trRu('Данные за месяц не прошли проверку бухгалтерией') + '">⚠ ' + trRu('не сверено') + '</span>')}</div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="${trRu('Прибыль по дням за')} ${esc(monthRu(p.month))}">
       <line x1="${pad}" x2="${W - 2}" y1="${zero}" y2="${zero}" stroke="rgba(255,255,255,.25)" />
       <text x="2" y="${(zero - max * scale + 8).toFixed(1)}">${esc(shortMoney(max))}</text>${hasNeg ? `<text x="2" y="${(zero + max * scale).toFixed(1)}">−${esc(shortMoney(max))}</text>` : ''}
       ${bars}
     </svg>`;
 }
-const shortMoney = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}м` : n >= 1000 ? `${Math.round(n / 1000)}к` : String(Math.round(n)));
+const shortMoney = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}${trRu('м')}` : n >= 1000 ? `${Math.round(n / 1000)}${trRu('к')}` : String(Math.round(n)));
 
 /* ---------- панель справа: команда, парк, сайт, касса; лента ---------- */
 let panelTab = 'team', panelKey = '';
-const TYPES_ROWS = [['scooter', 'Скутеры'], ['moto', 'Мотоциклы'], ['car', 'Автомобили']];
+const TYPES_ROWS = [['scooter', trRu('Скутеры')], ['moto', trRu('Мотоциклы')], ['car', trRu('Автомобили')]];
 function teamHtml() {
   const order = { manager: 1, owner: 0, finance: 2, service: 3, delivery: 4, marketing: 5 };
   const list = staffList().sort((p, q) => (q.present ? 1 : 0) - (p.present ? 1 : 0) || (order[p.role] ?? 9) - (order[q.role] ?? 9) || p.name.localeCompare(q.name));
@@ -2473,20 +2473,20 @@ function teamHtml() {
     const [st, cls] = unitStatus(a);
     const extra = a.tasks.length ? `📨${a.tasks.length}` : '';
     return `<li class="gm-unit${a.present ? '' : ' gm-away'}" data-gm-unit="${a.sid}"><i style="background:${a.look.shirt}"></i>
-      <div><b>${esc(a.name)}</b> <small>${esc(ROLE_RU[a.role] || '')}</small><span class="gm-ust gm-${cls || 'off'}">${esc(st)}${a.since && a.present ? ` · с ${hm(a.since)}` : ''}</span></div>${extra ? `<span class="gm-ux">${extra}</span>` : ''}</li>`;
+      <div><b>${esc(a.name)}</b> <small>${esc(ROLE_RU[a.role] || '')}</small><span class="gm-ust gm-${cls || 'off'}">${esc(st)}${a.since && a.present ? ` · ${trRu('с')} ${hm(a.since)}` : ''}</span></div>${extra ? `<span class="gm-ux">${extra}</span>` : ''}</li>`;
   }).join('');
   const count = (type, status) => carsData.filter((c) => c.type === type && (!status || c.status === status)).length;
   const all = (status) => carsData.filter((c) => !status || c.status === status).length;
   const rows = TYPES_ROWS.map(([t, l]) => `<tr><td>${l}</td><td><b>${count(t)}</b></td><td>${count(t, 'free')}</td><td>${count(t, 'rent')}</td><td>${count(t, 'service')}</td><td>${count(t, 'reserve')}</td></tr>`).join('');
   const src = (siteInfo.sources || []).slice(0, 4).map((s) => `${esc(s.name)} ${s.n}`).join(', ');
-  return `<section><h4>Команда · на месте ${here} из ${list.length}</h4><ul class="gm-units">${units || '<li class="gm-empty">Сотрудников в «Доступах» нет</li>'}</ul></section>
-    <section><h4>Парк — как в «Обзоре»</h4><table class="gm-fleet"><thead><tr><th></th><th>всего</th><th>своб.</th><th>аренда</th><th>ремонт</th><th>бронь</th></tr></thead>
-      <tbody>${rows}</tbody><tfoot><tr><td>Итого</td><td><b>${all()}</b></td><td>${all('free')}</td><td>${all('rent')}</td><td>${all('service')}</td><td>${all('reserve')}</td></tr></tfoot></table></section>
-    <section><h4>Сайт и боты</h4><p>🌐 На сайте сейчас: <b>${siteInfo.online || 0}</b>${src ? ` <small>(${src})</small>` : ''}<br>💬 Пишут ботам (10 мин): <b>${chatInfo.active || 0}</b><br>📨 Новых заявок: <b>${REQ.length}</b></p></section>
-    <section><h4>Касса${finSource() === 'ai' ? ' · ИИ-касса (тест)' : ''}</h4><p>${finSource() === 'ai'
-      ? `💰 Операционные: <b>${money(S.safes.op)}</b> <small>(в офисе ${money(finInfo.office.op)}, у сотрудников ${money(finInfo.onHand.op)})</small><br>🔒 Залоги: <b>${money(S.safes.dep)}</b> <small>(в офисе ${money(finInfo.office.dep)}, у сотрудников ${money(finInfo.onHand.dep)})</small>`
-      : `💰 Приход наличными сегодня: <b>${money(S.safes.op)}</b><br>🔒 Залоги на руках: <b>${money(S.safes.dep)}</b>`}</p></section>
-    ${finInfo && finInfo.profit ? `<section><h4>Прибыль${finInfo.audit && finInfo.audit.done ? '' : ' · ⚠ не сверено'}</h4><p>📈 Сегодня: <b>${signedMoney(finInfo.profit.today.profit)}</b><br>📅 ${esc(monthRu(finInfo.profit.month))}: <b>${signedMoney(finInfo.profit.total.profit)}</b></p></section>` : ''}`;
+  return `<section><h4>${trRu('Команда · на месте')} ${here} ${trRu('из')} ${list.length}</h4><ul class="gm-units">${units || ('<li class="gm-empty">' + trRu('Сотрудников в «Доступах» нет') + '</li>')}</ul></section>
+    <section><h4>${trRu('Парк — как в «Обзоре»')}</h4><table class="gm-fleet"><thead><tr><th></th><th>${trRu('всего')}</th><th>${trRu('своб.')}</th><th>${trRu('аренда')}</th><th>${trRu('ремонт')}</th><th>${trRu('бронь')}</th></tr></thead>
+      <tbody>${rows}</tbody><tfoot><tr><td>${trRu('Итого')}</td><td><b>${all()}</b></td><td>${all('free')}</td><td>${all('rent')}</td><td>${all('service')}</td><td>${all('reserve')}</td></tr></tfoot></table></section>
+    <section><h4>${trRu('Сайт и боты')}</h4><p>🌐 ${trRu('На сайте сейчас:')} <b>${siteInfo.online || 0}</b>${src ? ` <small>(${src})</small>` : ''}<br>💬 ${trRu('Пишут ботам (10 мин):')} <b>${chatInfo.active || 0}</b><br>📨 ${trRu('Новых заявок:')} <b>${REQ.length}</b></p></section>
+    <section><h4>${trRu('Касса')}${finSource() === 'ai' ? trRu(' · ИИ-касса (тест)') : ''}</h4><p>${finSource() === 'ai'
+      ? `💰 ${trRu('Операционные:')} <b>${money(S.safes.op)}</b> <small>(${trRu('в офисе')} ${money(finInfo.office.op)}, ${trRu('у сотрудников')} ${money(finInfo.onHand.op)})</small><br>🔒 ${trRu('Залоги:')} <b>${money(S.safes.dep)}</b> <small>(${trRu('в офисе')} ${money(finInfo.office.dep)}, ${trRu('у сотрудников')} ${money(finInfo.onHand.dep)})</small>`
+      : `💰 ${trRu('Приход наличными сегодня:')} <b>${money(S.safes.op)}</b><br>🔒 ${trRu('Залоги на руках:')} <b>${money(S.safes.dep)}</b>`}</p></section>
+    ${finInfo && finInfo.profit ? `<section><h4>${trRu('Прибыль')}${finInfo.audit && finInfo.audit.done ? '' : trRu(' · ⚠ не сверено')}</h4><p>📈 ${trRu('Сегодня:')} <b>${signedMoney(finInfo.profit.today.profit)}</b><br>📅 ${esc(monthRu(finInfo.profit.month))}: <b>${signedMoney(finInfo.profit.total.profit)}</b></p></section>` : ''}`;
 }
 function renderPanel() {
   if (panelTab !== 'team') return;
@@ -2517,18 +2517,18 @@ function setPanelTab(tab) {
 
 /* ---------- журнал игры: все события за любой период (владелец и админ) ---------- */
 const LOG = { from: null, to: null, kind: '', data: null, busy: false, error: null };
-const LOG_KINDS = [['', 'все события'], ['status', '🚗 Парк: статусы'], ['group', '📲 группа WhatsApp'], ['doc', '✍️ документы'], ['money', '💰 деньги и расходы'], ['request', '📨 заявки и чаты']];
+const LOG_KINDS = [['', trRu('все события')], ['status', trRu('🚗 Парк: статусы')], ['group', trRu('📲 группа WhatsApp')], ['doc', trRu('✍️ документы')], ['money', trRu('💰 деньги и расходы')], ['request', trRu('📨 заявки и чаты')]];
 const logKindOf = (e) => (e.type === 'shift_start' || e.type === 'shift_end' ? 'group' : e.type === 'expense' ? 'money' : ['request_taken', 'chat'].includes(e.type) ? 'request' : e.type);
 const bkkToday = () => bkkDayOf(nowMs());
 const dayShift = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const dmyOf = (d) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
-const WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+const WD = [trRu('вс'), trRu('пн'), trRu('вт'), trRu('ср'), trRu('чт'), trRu('пт'), trRu('сб')];
 function logHtml() {
   const t = bkkToday();
-  const presets = [['today', 'Сегодня', t, t], ['yesterday', 'Вчера', dayShift(t, -1), dayShift(t, -1)], ['7', '7 дней', dayShift(t, -6), t], ['30', '30 дней', dayShift(t, -29), t]];
+  const presets = [['today', trRu('Сегодня'), t, t], ['yesterday', trRu('Вчера'), dayShift(t, -1), dayShift(t, -1)], ['7', trRu('7 дней'), dayShift(t, -6), t], ['30', trRu('30 дней'), dayShift(t, -29), t]];
   const chips = presets.map(([id, label, f, to]) => `<button type="button" class="gm-chip" data-gm-logp="${f}|${to}" aria-pressed="${LOG.from === f && LOG.to === to}">${label}</button>`).join('');
   let body = '';
-  if (LOG.busy) body = '<p class="gm-log-note">Загружаю…</p>';
+  if (LOG.busy) body = ('<p class="gm-log-note">' + trRu('Загружаю…') + '</p>');
   else if (LOG.error) body = `<p class="gm-log-note">${esc(LOG.error)}</p>`;
   else if (LOG.data) {
     const list = LOG.data.events.filter((e) => !LOG.kind || logKindOf(e) === LOG.kind);
@@ -2541,15 +2541,15 @@ function logHtml() {
     body = list.length ? [...days].map(([d, items]) => `<h4>${dmyOf(d)} · ${WD[new Date(`${d}T00:00:00Z`).getUTCDay()]} <small>${items.length}</small></h4><ol class="gm-feed">${items.map((e) => {
       const [text, src, icon] = eventText(e);
       return `<li><time>${esc(timeOf(e.at))}</time>${esc(icon)} ${esc(text)}<small>${esc(src)}</small></li>`;
-    }).join('')}</ol>`).join('') : '<p class="gm-log-note">За этот период событий нет.</p>';
-    body = `<p class="gm-log-note">Событий: <b>${list.length}</b>${LOG.data.more ? ' — показаны последние 3 000, выберите период короче' : ''}</p>${body}`;
+    }).join('')}</ol>`).join('') : ('<p class="gm-log-note">' + trRu('За этот период событий нет.') + '</p>');
+    body = `<p class="gm-log-note">${trRu('Событий:')} <b>${list.length}</b>${LOG.data.more ? trRu(' — показаны последние 3 000, выберите период короче') : ''}</p>${body}`;
   }
-  return `<div class="gm-log-head"><b>📜 Журнал игры</b><button type="button" class="gm-logx" data-gm-act="log-close" aria-label="Закрыть">✕</button></div>
+  return `<div class="gm-log-head"><b>📜 ${trRu('Журнал игры')}</b><button type="button" class="gm-logx" data-gm-act="log-close" aria-label="${trRu('Закрыть')}">✕</button></div>
     <div class="gm-log-bar">${chips}
-      <label>с <input type="date" data-gm-logfrom value="${esc(LOG.from || t)}" max="${t}"></label>
-      <label>по <input type="date" data-gm-logto value="${esc(LOG.to || t)}" max="${t}"></label>
-      <button type="button" class="gm-chip gm-chip--go" data-gm-act="log-load">Показать</button>
-      <select data-gm-logkind aria-label="Что показать">${LOG_KINDS.map(([id, label]) => `<option value="${id}"${LOG.kind === id ? ' selected' : ''}>${label}</option>`).join('')}</select>
+      <label>${trRu('с')} <input type="date" data-gm-logfrom value="${esc(LOG.from || t)}" max="${t}"></label>
+      <label>${trRu('по')} <input type="date" data-gm-logto value="${esc(LOG.to || t)}" max="${t}"></label>
+      <button type="button" class="gm-chip gm-chip--go" data-gm-act="log-load">${trRu('Показать')}</button>
+      <select data-gm-logkind aria-label="${trRu('Что показать')}">${LOG_KINDS.map(([id, label]) => `<option value="${id}"${LOG.kind === id ? ' selected' : ''}>${label}</option>`).join('')}</select>
     </div>
     <div class="gm-log-list" data-gm-loglist>${body}</div>`;
 }
@@ -2565,7 +2565,7 @@ async function loadLog(from, to) {
     LOG.data = await res.json();
   } catch (err) {
     LOG.data = null;
-    LOG.error = 'Не удалось загрузить журнал. Попробуйте ещё раз.';
+    LOG.error = trRu('Не удалось загрузить журнал. Попробуйте ещё раз.');
   }
   LOG.busy = false; renderLog();
 }
@@ -2579,10 +2579,10 @@ let hudT = 0;
 function hud() {
   root.querySelector('[data-gm-clock]').textContent = clockStr();
   const syncEl = root.querySelector('[data-gm-sync]');
-  syncEl.textContent = syncError || (firstSync ? 'загружаю…' : '');
+  syncEl.textContent = syncError || (firstSync ? trRu('загружаю…') : '');
   syncEl.hidden = !syncEl.textContent;
   const c = (st) => carsData.filter((x) => x.status === st).length;
-  root.querySelector('[data-gm-stats]').innerHTML = `<span>🅿️ свободно <b>${c('free')}</b></span><span>🛵 в аренде <b>${c('rent')}</b></span><span>🔧 ремонт <b>${c('service')}</b></span><span>👥 на месте <b>${staffList().filter((a) => a.present && a.state !== 'leaving').length}/${STAFF.size}</b></span><span>🌐 на сайте <b>${siteInfo.online || 0}</b></span>`;
+  root.querySelector('[data-gm-stats]').innerHTML = `<span>🅿️ ${trRu('свободно')} <b>${c('free')}</b></span><span>🛵 ${trRu('в аренде')} <b>${c('rent')}</b></span><span>🔧 ${trRu('ремонт')} <b>${c('service')}</b></span><span>👥 ${trRu('на месте')} <b>${staffList().filter((a) => a.present && a.state !== 'leaving').length}/${STAFF.size}</b></span><span>🌐 ${trRu('на сайте')} <b>${siteInfo.online || 0}</b></span>`;
   renderPanel();
   if (S.selected && card.classList.contains('gm-open') && S.rt - cardTimer > 1 && !card.contains(document.activeElement)) {
     const sel = S.selected;
@@ -2610,33 +2610,33 @@ function frame(ts) {
 /* ---------- сборка и подключение к вкладке ---------- */
 const TEMPLATE = `
   <div class="gm-stage">
-    <canvas class="gm-cv" aria-label="Мир компании: офис и шоурум, стоянки, сервис, финансы, пляж, дороги острова"></canvas>
+    <canvas class="gm-cv" aria-label="${trRu('Мир компании: офис и шоурум, стоянки, сервис, финансы, пляж, дороги острова')}"></canvas>
     <div class="gm-hud gm-top">
       <div class="gm-box gm-clock"><b data-gm-clock>--:--</b><span data-gm-sync hidden></span></div>
       <div class="gm-box gm-stats" data-gm-stats></div>
       <div class="gm-grow"></div>
-      <button type="button" class="gm-box" data-gm-act="office" title="К офису" aria-label="К офису">🏢</button>
-      <button type="button" class="gm-box" data-gm-act="finance" title="К финансам" aria-label="К финансам">💰</button>
-      <button type="button" class="gm-box" data-gm-act="sound" aria-pressed="false" title="Звук" aria-label="Звук">🔇</button>
+      <button type="button" class="gm-box" data-gm-act="office" title="${trRu('К офису')}" aria-label="${trRu('К офису')}">🏢</button>
+      <button type="button" class="gm-box" data-gm-act="finance" title="${trRu('К финансам')}" aria-label="${trRu('К финансам')}">💰</button>
+      <button type="button" class="gm-box" data-gm-act="sound" aria-pressed="false" title="${trRu('Звук')}" aria-label="${trRu('Звук')}">🔇</button>
     </div>
     <aside class="gm-hud gm-box gm-panel" data-gm-panel>
-      <div class="gm-ptabs"><button type="button" data-gm-ptab="team" aria-pressed="true">👥 Команда</button><button type="button" data-gm-ptab="feed" aria-pressed="false">📜 Лента</button></div>
+      <div class="gm-ptabs"><button type="button" data-gm-ptab="team" aria-pressed="true">👥 ${trRu('Команда')}</button><button type="button" data-gm-ptab="feed" aria-pressed="false">📜 ${trRu('Лента')}</button></div>
       <div class="gm-team" data-gm-team></div>
-      <div class="gm-feedhead" data-gm-feedhead hidden><span>за 48 часов</span><button type="button" class="gm-chip" data-gm-act="log">📜 Весь журнал</button></div>
+      <div class="gm-feedhead" data-gm-feedhead hidden><span>${trRu('за 48 часов')}</span><button type="button" class="gm-chip" data-gm-act="log">📜 ${trRu('Весь журнал')}</button></div>
       <ol class="gm-feed" data-gm-feed hidden></ol>
     </aside>
-    <div class="gm-hud gm-box gm-log" data-gm-log role="dialog" aria-label="Журнал игры" hidden></div>
-    <div class="gm-hud gm-box gm-card" data-gm-card role="dialog" aria-label="Карточка"></div>
+    <div class="gm-hud gm-box gm-log" data-gm-log role="dialog" aria-label="${trRu('Журнал игры')}" hidden></div>
+    <div class="gm-hud gm-box gm-card" data-gm-card role="dialog" aria-label="${trRu('Карточка')}"></div>
     <div class="gm-tip" data-gm-tip hidden></div>
     <div class="gm-hud gm-box gm-chart" data-gm-chart hidden></div>
     <div class="gm-hud gm-zoom">
-      <button type="button" class="gm-box gm-ptoggle" data-gm-act="panel" aria-label="Команда и лента">👥</button>
-      <button type="button" class="gm-box" data-gm-act="chart" title="График прибыли" aria-label="Показать график прибыли" hidden>📈</button>
-      <button type="button" class="gm-box" data-gm-act="zin" aria-label="Крупнее">＋</button>
-      <button type="button" class="gm-box" data-gm-act="zout" aria-label="Мельче">－</button>
+      <button type="button" class="gm-box gm-ptoggle" data-gm-act="panel" aria-label="${trRu('Команда и лента')}">👥</button>
+      <button type="button" class="gm-box" data-gm-act="chart" title="${trRu('График прибыли')}" aria-label="${trRu('Показать график прибыли')}" hidden>📈</button>
+      <button type="button" class="gm-box" data-gm-act="zin" aria-label="${trRu('Крупнее')}">＋</button>
+      <button type="button" class="gm-box" data-gm-act="zout" aria-label="${trRu('Мельче')}">－</button>
     </div>
-    <div class="gm-hint">Наблюдатель: только смотрим. Маршруты машин в аренде условные.</div>
-    <button type="button" class="gm-skip" data-gm-act="skip">Пропустить ▸</button>
+    <div class="gm-hint">${trRu('Наблюдатель: только смотрим. Маршруты машин в аренде условные.')}</div>
+    <button type="button" class="gm-skip" data-gm-act="skip">${trRu('Пропустить')} ▸</button>
   </div>`;
 function build() {
   root = document.createElement('div');

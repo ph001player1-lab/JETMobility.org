@@ -28,14 +28,17 @@
 
   const I18N = window.STAFF_I18N;
   const LANG_KEY = 'jr_staff_lang';
-  const LANG_NAMES = { en: 'English', ru: 'Русский', th: 'ไทย', my: 'မြန်မာ' };
-  const LANG_SHORT = { en: 'EN', ru: 'RU', th: 'ไทย', my: 'MY' };
+  // Портал — на трёх языках; бирманский пока в архиве (тексты в i18n.js остаются, в переключателе его нет)
+  const LANG_NAMES = { en: 'English', ru: 'Русский', th: 'ไทย' };
+  const LANG_SHORT = { en: 'EN', ru: 'RU', th: 'ไทย' };
   // Тайская локаль — с обычным календарём (по умолчанию в ней буддийский год);
   // бирманская — с привычными цифрами 0–9 (по умолчанию в ней бирманские ၀–၉)
   const LOCALES = { en: 'en-GB', ru: 'ru-RU', th: 'th-TH-u-ca-gregory', my: 'my-MM-u-nu-latn' };
 
   /** Язык: выбранный раньше → язык браузера (если он из трёх) → английский */
   function detectLang() {
+    // Язык уже выбран в tr.js (тот же порядок: сохранённый → язык браузера → английский)
+    if (window.STAFF_LANG && I18N[window.STAFF_LANG] && LANG_NAMES[window.STAFF_LANG]) return window.STAFF_LANG;
     try {
       const saved = localStorage.getItem(LANG_KEY);
       if (I18N[saved]) return saved;
@@ -267,9 +270,12 @@
   }
 
   function setLang(code) {
-    if (!I18N[code] || code === lang) return;
+    if (!I18N[code] || !LANG_NAMES[code] || code === lang) return;
     lang = code;
     try { localStorage.setItem(LANG_KEY, code); } catch { /* хранилище недоступно */ }
+    // Разделы с переводом через trRu (Финансы, Настройки, Маркетинг, CRM, Игра) собирают тексты
+    // при загрузке — перезагружаем страницу (вкладка в адресе, откроется та же)
+    if (state.user) { location.reload(); return; }
     setFormats();
     applyStatic();
     if (!$('#code-form').hidden) renderCodeLead();
@@ -494,7 +500,7 @@
     const user = state.user;
     if (!user) return;
     const role = user.role === 'admin' ? 'admin' : 'staff';
-    const name = user.role === 'admin' ? t('role.admin') : user.roleName || t('role.viewer');
+    const name = user.role === 'admin' ? t('role.admin') : (user.roleName ? trRu(user.roleName) : t('role.viewer'));
     $('#who').innerHTML = `${esc(user.name || user.email)} <span class="role role--${role}">${esc(name)}</span>`;
   }
 
@@ -780,7 +786,7 @@
     if (gameLoading) return;
     gameLoading = true;
     const script = document.createElement('script');
-    script.src = 'game.js?v=6';
+    script.src = 'game.js?v=7';
     script.onload = () => { gameLoading = false; if (state.tab === 'game' && window.STAFF_GAME) window.STAFF_GAME.mount($('#view')); };
     script.onerror = () => { gameLoading = false; if (state.tab === 'game') $('#view').innerHTML = `<div class="empty">${esc(t('app.loadFailed'))}</div>`; };
     document.head.append(script);

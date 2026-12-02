@@ -240,8 +240,8 @@
       const list = st.data.history || [];
       if (!list.length) return '';
       return `<section class="card pr-history"><h3>${esc(t('pr.history'))}</h3><ul>${list.map((h) => `<li>
-        <span class="muted">${esc(ctx.dateTime(h.at))} · ${esc(h.by)}</span>
-        <span>${esc(h.summary || '')}</span>
+        <span class="muted">${esc(ctx.dateTime(h.at))} · ${esc(trRu(h.by || ''))}</span>
+        <span>${esc(trRu(h.summary || ''))}</span>
         ${h.revertedAt ? `<span class="pill">${esc(t('pr.reverted'))}</span>` : canEdit() && h.changes.length ? `<button type="button" class="link" data-pr-revert="${h.id}">${esc(t('pr.revert'))}</button>` : ''}
       </li>`).join('')}</ul></section>`;
     }

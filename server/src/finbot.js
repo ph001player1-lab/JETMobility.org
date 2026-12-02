@@ -460,7 +460,7 @@ export function moneyJournal(day, now = Date.now()) {
   }
   for (const e of portalExpensesBetween(a, b)) {
     const it = { src: 'group', at: new Date(e.at).toISOString(), id: null, type: 'expense', title: 'Чек (＋ Операция)', portal: true, plates: e.plate ? [digits(e.plate)] : [],
-      author: e.by, text: e.text, category: e.category, thb: round(e.thb), status: null };
+      author: e.by, text: e.text, category: String(e.text || '').split(' — ')[0] || null, thb: round(e.thb), status: null };
     group.push(it);
     groupExpenses.push(it);
   }
@@ -480,7 +480,7 @@ export function moneyJournal(day, now = Date.now()) {
     for (const x of data.returned || []) {
       const pl = digits(x.plate);
       const st = pl ? plateStatus.get(pl) : null;
-      acc.push({ src: 'acc', at, type: 'vehicle', title: `возврат: ${ITEM_RU[x.item] || x.item}`, vehicle: x.vehicle, plates: pl ? [pl] : [], text: x.text,
+      acc.push({ src: 'acc', at, type: 'vehicle', title: { deposit: 'возврат залога', refund: 'возврат за аренду' }[x.item] || 'возврат', vehicle: x.vehicle, plates: pl ? [pl] : [], text: x.text,
         amount: x.amount, currency: x.currency, thb: thb(x.amount, x.currency), returned: true, status: pl ? st?.status || 'only_acc' : 'info', row: st?.row || pl });
     }
     for (const x of data.expenses || []) {
