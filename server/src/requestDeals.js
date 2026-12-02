@@ -1,0 +1,293 @@
+/**
+ * ============================================================================
+ * Заявка как сделка: этапы (как в CRM) и действия из карточки заявки
+ * ============================================================================
+ * Этапы: new (новая) → work (в работе) → booked (бронь) → confirmed (бронь
+ * подтверждена клиенту) → rent (в аренде) → done (завершена); lost — отказ.
+ *
+ * Этап считается по тому, что реально сделано, — ничего не надо отмечать руками:
+ *   - бронь «＋ Операция» из заявки (в форме брони requestId) → «Бронь»;
+ *   - «Подтвердить бронь» (сообщение клиенту) → «Подтверждена»;
+ *   - договор по заявке (или по её брони) выдан → «В аренде»;
+ *   - техника вернулась (аренда по договору закончилась) → «Завершена»;
+ *   - бронь отменили → снова «В работе».
+ * Руками (перетащили на доске) — тоже можно: ручной этап главнее, пока после
+ * него не случилось новое событие (бронь, выдача).
+ * Отказ — с причиной (дорого, нет техники, не отвечает, передумал, другое).
+ * ============================================================================
+ */
+
+import * as db from './db.js';
+import { HttpError, sendJson, readJson } from './http.js';
+import { can } from './roles.js';
+import { isOwnerOrAdmin, mayKind } from './opPerms.js';
+import { bookingsByRequest } from './opsRegistry.js';
+import { getEvent, freeOnDates } from './vehicleStatus.js';
+import { getPortalSnapshot, getFleet, plateKey } from './fleet.js';
+import { formatShortDate, rentalDays, formatThb, escapeHtml } from './format.js';
+import { t, normalizeLanguage } from './i18n.js';
+import { wabotSend, wabotStatus } from './wabot.js';
+import { sendMessage } from './telegram/api.js';
+import { chatForRequest, managerSign, logOut, holdChat } from './botChats.js';
+import { takeFromPortal, WorkError } from './requestWork.js';
+import { config } from './config.js';
+
+export const STAGES = ['new', 'work', 'booked', 'confirmed', 'rent', 'done', 'lost'];
+export const LOST_REASONS = ['expensive', 'no_vehicle', 'no_answer', 'changed_mind', 'other'];
+const DAY_MS = 86400000;
+const digits = (s) => String(s || '').replace(/\D/g, '');
+
+db.raw.exec(`
+  CREATE TABLE IF NOT EXISTS request_stages (
+    request_id    INTEGER PRIMARY KEY,
+    stage         TEXT,
+    stage_at      TEXT,
+    stage_by      TEXT,
+    lost_reason   TEXT,
+    lost_note     TEXT,
+    confirmed_at  TEXT,
+    confirmed_by  TEXT,
+    confirmed_op  INTEGER
+  );
+`);
+const q = {
+  get: db.raw.prepare('SELECT * FROM request_stages WHERE request_id = ?'),
+  all: db.raw.prepare('SELECT * FROM request_stages'),
+  ensure: db.raw.prepare('INSERT OR IGNORE INTO request_stages (request_id) VALUES (?)'),
+  setStage: db.raw.prepare('UPDATE request_stages SET stage = ?, stage_at = ?, stage_by = ?, lost_reason = ?, lost_note = ? WHERE request_id = ?'),
+  confirm: db.raw.prepare('UPDATE request_stages SET confirmed_at = ?, confirmed_by = ?, confirmed_op = ? WHERE request_id = ?'),
+  contracts: db.raw.prepare(`SELECT id, number, event_id, data FROM documents WHERE kind = 'contract' AND json_extract(data, '$.requestId') IS NOT NULL`),
+  contract: db.raw.prepare("SELECT id, number, event_id, data FROM documents WHERE id = ? AND kind = 'contract'"),
+  note: db.raw.prepare('INSERT INTO request_notes (request_id, at, by_email, by_name, kind, text) VALUES (?, ?, ?, ?, ?, ?)')
+};
+
+const nameOf = (staff) => String(staff.name || staff.email || '').slice(0, 80);
+const parse = (s) => { try { return JSON.parse(s); } catch { return {}; } };
+const later = (...xs) => xs.filter(Boolean).sort().pop() || null;
+
+/* -------------------------------------------------------- Этап заявки */
+
+/** Всё, что нужно для этапов списка заявок: брони по заявкам, договоры, снимок парка */
+export async function dealContext() {
+  const contracts = new Map();
+  for (const row of q.contracts.all()) {
+    const id = Number(parse(row.data).requestId) || 0;
+    if (id) contracts.set(id, row);
+  }
+  const snap = await getPortalSnapshot().catch(() => null);
+  const holders = new Map();
+  for (const car of snap?.cars || []) {
+    if (car.holder?.src === 'portal' && car.holder.kind === 'rent') holders.set(Number(car.holder.ref), car);
+  }
+  return { bookings: bookingsByRequest(), contracts, holders, snapOk: Boolean(snap), stages: new Map(q.all.all().map((s) => [s.request_id, s])) };
+}
+
+/** Договор выдан: аренда (идёт или закончилась) или бронь по договору */
+function issueOf(contractRow, ctx) {
+  if (!contractRow?.event_id) return null;
+  const e = getEvent(contractRow.event_id);
+  if (!e || e.undone_at) return null;
+  const active = e.kind === 'rent' && (!ctx.snapOk || ctx.holders.has(e.id));
+  return { kind: e.kind, eventId: e.id, at: e.at, from: e.date_from, to: e.date_to, active };
+}
+
+/**
+ * Этап и сделка заявки: { stage, stageAt, manual, booking, contract, issue, confirmed, lost }
+ */
+export function dealOf(r, ctx) {
+  const s = ctx.stages.get(r.id) || null;
+  const list = ctx.bookings.get(r.id) || [];
+  // Последняя бронь: действующая или выданная главнее отменённой
+  const booking = [...list].reverse().find((b) => b.active || b.state === 'issued') || list[list.length - 1] || null;
+  let contractRow = ctx.contracts.get(r.id) || null;
+  if (!contractRow && booking?.state === 'issued' && booking.stateInfo?.docId) contractRow = q.contract.get(booking.stateInfo.docId) || null;
+  const issue = issueOf(contractRow, ctx);
+  const confirmed = s?.confirmed_at && booking && Number(s.confirmed_op) === booking.opId ? { at: s.confirmed_at, by: s.confirmed_by } : null;
+
+  let stage = r.status === 'new' ? 'new' : 'work';
+  let dataAt = null;
+  if (booking?.active) { stage = confirmed ? 'confirmed' : 'booked'; dataAt = booking.at; }
+  if (booking?.state === 'cancelled') dataAt = booking.stateAt;
+  if (issue?.kind === 'reserve') { stage = confirmed ? 'confirmed' : 'booked'; dataAt = later(dataAt, issue.at); }
+  if (issue?.kind === 'rent') { stage = issue.active ? 'rent' : 'done'; dataAt = later(dataAt, issue.at); }
+  if (confirmed) dataAt = later(dataAt, confirmed.at);
+  // Ручной этап (доска, «Отказ») — главнее, пока после него не было нового события
+  const manual = s?.stage && STAGES.includes(s.stage) && (!dataAt || s.stage_at > dataAt);
+  if (manual) stage = s.stage;
+  return {
+    stage, stageAt: manual ? s.stage_at : dataAt || r.taken_at || r.created_at, manual: Boolean(manual), manualBy: manual ? s.stage_by : null,
+    booking: booking ? { opId: booking.opId, vehicleId: booking.vehicleId, plate: booking.plate, vehicle: booking.vehicle, from: booking.from, to: booking.to,
+      total: booking.total, prepaid: booking.prepaid, state: booking.state || (booking.active ? 'active' : 'gone'), at: booking.at,
+      clientName: booking.clientName || '', clientPhone: booking.clientPhone || '' } : null,
+    contract: contractRow ? { id: contractRow.id, number: contractRow.number } : null,
+    issue: issue ? { kind: issue.kind, from: issue.from, to: issue.to, active: issue.active } : null,
+    confirmed,
+    lost: stage === 'lost' ? { reason: s?.lost_reason || 'other', note: s?.lost_note || '' } : null
+  };
+}
+
+/* ------------------------------------------------------------ Права */
+
+const isMine = (r, staff) => r.taken_by_id === `portal:${staff.email}` || (Boolean(staff.name) && r.taken_by_name === staff.name);
+
+/** Кто может вести сделку: взявший заявку, владелец и админ; новую — любой, кому открыты заявки (возьмёт её) */
+function mayWork(r, staff) {
+  return isOwnerOrAdmin(staff) || isMine(r, staff) || (r.status === 'new' && can(staff, 'requests.view'));
+}
+
+/** Какие кнопки показать в карточке */
+export function dealActions(r, deal, staff) {
+  const work = mayWork(r, staff) && r.kind !== 'question' && !r.archived_at;
+  const open = !['rent', 'done', 'lost'].includes(deal.stage);
+  return {
+    book: work && open && !deal.booking?.state?.match(/active|issued/) && mayKind(staff, 'booking'),
+    confirm: work && Boolean(deal.booking?.state === 'active') && deal.stage !== 'lost',
+    issue: work && open && can(staff, 'docs.edit'),
+    lose: mayWork(r, staff) && deal.stage !== 'lost' && deal.stage !== 'done',
+    reopen: mayWork(r, staff) && deal.stage === 'lost',
+    move: mayWork(r, staff)
+  };
+}
+
+/* ----------------------------------------------------- Изменения */
+
+function requestOr404(id) {
+  const r = db.getRequest(Number(id));
+  if (!r || r.channel === 'test') throw new HttpError(404, 'not_found');
+  return r;
+}
+
+/** Новую заявку, с которой начали работать, — сначала взять (в группы уходит «взял(а) … в портале») */
+async function takeIfNew(r, staff) {
+  if (r.status !== 'new') return r;
+  try {
+    return await takeFromPortal(r.id, staff);
+  } catch (err) {
+    if (err instanceof WorkError && err.code === 'already_taken') throw new HttpError(409, 'already_taken');
+    throw err;
+  }
+}
+
+const addNote = (id, staff, kind, text = null) => q.note.run(Number(id), new Date().toISOString(), staff.email || null, nameOf(staff), kind, text);
+
+/** POST /api/staff/requests/stage { id, stage, reason?, note? } — перенести на этап (доска, «Отказ», «Вернуть в работу») */
+export async function requestStage(staff, req, res) {
+  const body = await readJson(req, 16 * 1024);
+  let r = requestOr404(body.id);
+  if (!mayWork(r, staff)) throw new HttpError(403, 'not_yours');
+  const stage = STAGES.includes(body.stage) ? body.stage : null;
+  if (!stage) throw new HttpError(400, 'bad_stage');
+  if (stage === 'new') {
+    // «Новая» — значит, никто не ведёт: вернуть в новые (как «вернуть» в карточке)
+    if (r.status === 'taken') db.raw.prepare("UPDATE requests SET status = 'new', taken_by_id = NULL, taken_by_name = NULL, taken_at = NULL WHERE id = ?").run(r.id);
+  } else {
+    r = await takeIfNew(r, staff);
+  }
+  const reason = stage === 'lost' ? (LOST_REASONS.includes(body.reason) ? body.reason : 'other') : null;
+  const note = stage === 'lost' ? String(body.note || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 300) : null;
+  q.ensure.run(r.id);
+  // «Вернуть в работу» после отказа и «Новая» — просто снимаем ручной этап
+  const manual = stage === 'new' || (stage === 'work' && body.reopen) ? null : stage;
+  q.setStage.run(manual, new Date().toISOString(), nameOf(staff), reason, note, r.id);
+  addNote(r.id, staff, stage === 'lost' ? 'lost' : 'stage', stage === 'lost' ? [reason, note].filter(Boolean).join(': ') : stage);
+  console.log(`Request #${r.id}: stage → ${stage}${reason ? ` (${reason})` : ''} by ${staff.email}`);
+  sendJson(res, 200, { ok: true });
+}
+
+/** GET /api/staff/requests/deal?id= — для «Забронировать этот авто»: свободные единицы модели из заявки на её даты */
+export async function requestDealOptions(staff, req, res, url) {
+  const r = requestOr404(url.searchParams.get('id'));
+  if (!can(staff, 'requests.view')) throw new HttpError(403, 'no_section_access');
+  const model = String(r.model || '').replace(/\s*\(.*$/, '').trim();
+  const out = [];
+  if (model && r.date_from && r.date_to) {
+    const snap = await getPortalSnapshot().catch(() => null);
+    const { units } = await getFleet();
+    const unitByPlate = new Map(units.map((u) => [plateKey(u.plate), u]));
+    for (const car of snap?.cars || []) {
+      const u = unitByPlate.get(plateKey(car.plate));
+      if (!u || String(u.model || '').toLowerCase() !== model.toLowerCase()) continue;
+      if (freeOnDates(car, r.date_from, r.date_to)) out.push({ vehicleId: car.vehicleId, plate: car.plate, model: u.model });
+    }
+  }
+  sendJson(res, 200, {
+    model, from: r.date_from, to: r.date_to, free: out,
+    client: { name: r.client_name || '', phone: can(staff, 'clients.view') || mayWork(r, staff) ? r.client_phone || '' : '' }
+  });
+}
+
+/* --------------------------------------------- Подтверждение брони клиенту */
+
+/** Куда писать клиенту: переписка с ботом (WhatsApp / Telegram) или WhatsApp по телефону из заявки */
+function clientTarget(r) {
+  const chat = chatForRequest(r);
+  if (chat) return { channel: chat.channel, address: chat.address, key: chat.chat_key, label: chat.channel === 'telegram' ? 'Telegram' : `WhatsApp ${chat.phone || ''}`.trim() };
+  const d = digits(r.client_phone);
+  if (d.length >= 8) return { channel: 'whatsapp', address: `${d}@s.whatsapp.net`, key: `wa:${d}`, label: `WhatsApp +${d}` };
+  return null;
+}
+
+const canReach = (target) => Boolean(target) && (target.channel === 'telegram' ? Boolean(config.telegram.token) : wabotStatus().connected);
+
+/** Текст подтверждения на языке клиента: техника, даты, сумма, предоплата, остаток */
+function confirmText(r, booking) {
+  const lang = normalizeLanguage(r.lang || 'en');
+  const days = booking.from && booking.to ? rentalDays(booking.from, booking.to) : null;
+  const total = booking.total || 0;
+  const prepaid = booking.prepaid || 0;
+  const money = total
+    ? t(lang, prepaid ? 'deal_confirm_money_paid' : 'deal_confirm_money', { total: formatThb(total), prepaid: formatThb(prepaid), rest: formatThb(Math.max(0, total - prepaid)) })
+    : '';
+  return t(lang, 'deal_confirm', {
+    what: booking.vehicle || r.model || '', from: formatShortDate(booking.from), to: formatShortDate(booking.to), days: days ?? '—', money
+  }).replace(/\n{3,}/g, '\n\n').replace(/\n+$/, '');
+}
+
+async function confirmState(r, staff) {
+  const ctx = await dealContext();
+  const deal = dealOf(r, ctx);
+  if (!deal.booking || deal.booking.state !== 'active') throw new HttpError(409, 'no_booking');
+  if (!dealActions(r, deal, staff).confirm) throw new HttpError(403, 'not_yours');
+  return { deal, target: clientTarget(r) };
+}
+
+/** GET /api/staff/requests/confirm?id= — что уйдёт клиенту (портал показывает и просит подтвердить) */
+export async function requestConfirmPreview(staff, req, res, url) {
+  const r = requestOr404(url.searchParams.get('id'));
+  const { deal, target } = await confirmState(r, staff);
+  const sign = managerSign(r.lang || 'en', signName(staff));
+  sendJson(res, 200, { text: confirmText(r, deal.booking), sign, to: target?.label || null, canSend: canReach(target), already: Boolean(deal.confirmed) });
+}
+
+const signName = (staff) => { const n = String(staff.name || '').trim(); return n.includes('@') ? '' : n.split(/\s+/)[0]; };
+
+/** POST /api/staff/requests/confirm { id, text } — отправить клиенту подтверждение брони (после «Вы уверены?») */
+export async function requestConfirm(staff, req, res) {
+  const body = await readJson(req, 16 * 1024);
+  const r = requestOr404(body.id);
+  const { deal, target } = await confirmState(r, staff);
+  if (!canReach(target)) throw new HttpError(409, 'no_channel');
+  const text = String(body.text || confirmText(r, deal.booking)).replace(/[\u0000-\u0008\u000b-\u001f\u007f]+/g, ' ').trim().slice(0, 2000);
+  if (!text) throw new HttpError(400, 'empty');
+  const sign = managerSign(r.lang || 'en', signName(staff));
+  try {
+    if (target.channel === 'telegram') {
+      await sendMessage(target.address, `<b>${escapeHtml(sign)}</b>\n${escapeHtml(text)}`);
+      logOut({ key: target.key, address: target.address, channel: 'telegram', text, who: 'manager', staff });
+    } else {
+      await wabotSend(target.address, `*${sign}*\n${text}`, null, { who: 'manager', staff, logText: text });
+    }
+  } catch (err) {
+    console.error(`Request #${r.id}: booking confirmation not sent:`, err.code || err.message);
+    throw new HttpError(502, 'send_failed');
+  }
+  q.ensure.run(r.id);
+  q.confirm.run(new Date().toISOString(), nameOf(staff), deal.booking.opId, r.id);
+  addNote(r.id, staff, 'confirm', `${deal.booking.vehicle || ''} ${formatShortDate(deal.booking.from)}–${formatShortDate(deal.booking.to)}`.trim());
+  // Менеджер ответил сам — бот в этом чате пока молчит (как при сообщении из портала)
+  holdChat(target.key, staff);
+  console.log(`Request #${r.id}: booking op${deal.booking.opId} confirmed to the client by ${staff.email}`);
+  sendJson(res, 200, { ok: true });
+}
+
+export { isMine, mayWork, DAY_MS as _DAY_MS };

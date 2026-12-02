@@ -148,6 +148,9 @@
     filters: { q: '', type: 'all', status: 'all' },
     calDays: 14,
     reqFilter: 'all',
+    // Заявки: список или доска по этапам; «мои» — только взятые мной
+    reqView: (() => { try { return localStorage.getItem('jr_req_view') === 'board' ? 'board' : 'list'; } catch { return 'list'; } })(),
+    reqMine: false,
     expanded: new Set(),
     loginEmail: '',
     timer: null,
@@ -824,7 +827,7 @@
       view.innerHTML = renderCalendar();
       calendarAfterRender(left);
     }
-    if (state.tab === 'requests') view.innerHTML = renderRequests();
+    if (state.tab === 'requests') { view.innerHTML = renderRequests(); reqcrm.afterRender(); }
     if (state.tab === 'site') view.innerHTML = renderSite();
     if (state.tab === 'server') renderServer();
     if (state.tab === 'journal') renderJournal();
@@ -1196,6 +1199,21 @@
     // Подтвердили — статусы и документы поменялись
     onApplied: () => { loadData(); if (state.tab === 'docs') docs.load(); if (state.tab === 'finance') finance.load(); },
     onClosed: () => refreshOpBadge()
+  });
+
+  /* ------------------------------------- Заявка как сделка: этапы, кнопки, доска */
+
+  const reqcrm = window.STAFF_REQCRM.create({
+    api, t, esc, dateTime, money,
+    shortDate: (iso) => shortDate(iso),
+    requests: () => state.requests || [],
+    renderCard: (r) => renderRequest(r),
+    openBooking: (prefill) => op.openBooking(prefill),
+    newContract: (prefill) => newContract(prefill),
+    openContract: (id) => openContract(id),
+    reload: async () => { await loadData(); render(); },
+    rerender: () => render(),
+    flash: (text) => { state.reqFlash = text; render(); setTimeout(() => { if (state.reqFlash === text) { state.reqFlash = null; render(); } }, 6000); }
   });
 
   /* ------------------------------------------------------ «Операции» */
@@ -1906,15 +1924,24 @@
 
   function renderRequests() {
     const archivedCount = state.requests.filter((r) => r.archived).length;
-    const filters = ['all', 'new', 'taken', ...(archivedCount ? ['archive'] : [])].map((id) =>
+    const board = state.reqView === 'board';
+    const views = ['list', 'board'].map((v) => `<button type="button" class="chip" data-rq-view="${v}" aria-pressed="${state.reqView === v}">${v === 'list' ? '☰' : '▦'} ${esc(t(`rq.${v}`))}</button>`).join('');
+    const mine = `<button type="button" class="chip" data-rq-mine aria-pressed="${state.reqMine}">👤 ${esc(t('rq.mine'))}</button>`;
+    const filters = board ? '' : ['all', 'new', 'taken', ...(archivedCount ? ['archive'] : [])].map((id) =>
       `<button type="button" class="chip" data-req="${id}" aria-pressed="${state.reqFilter === id}">${esc(t(`req.${id}`))}${id === 'new' && newRequestsCount() ? ` · ${newRequestsCount()}` : id === 'archive' ? ` · ${archivedCount}` : ''}</button>`).join('');
-    // Архив — отдельно; в остальных списках заявок из архива нет
-    const list = state.requests.filter((r) => (state.reqFilter === 'archive'
+    // Архив — отдельно; в остальных списках (и на доске) заявок из архива нет
+    const list = state.requests.filter((r) => (!state.reqMine || r.mine) && (state.reqFilter === 'archive' && !board
       ? r.archived
-      : !r.archived && (state.reqFilter === 'all' || r.status === state.reqFilter)));
+      : !r.archived && (board || state.reqFilter === 'all' || r.status === state.reqFilter)));
 
+    const flash = state.reqFlash ? `<p class="md-status is-ok" role="status">${esc(state.reqFlash)}</p>` : '';
+    if (board) {
+      return `<div class="chips rq-bar">${views}${mine}</div>${flash}
+        ${state.reqMsg ? `<p class="md-status is-error" role="status">${esc(state.reqMsg)}</p>` : ''}
+        ${reqcrm.board(list)}`;
+    }
     return `
-      <div class="chips" style="margin-bottom:12px">${filters}</div>
+      <div class="chips rq-bar">${views}${mine}<span class="rq-bar__sep"></span>${filters}</div>${flash}
       ${state.reqMsg ? `<p class="md-status is-error" role="status">${esc(state.reqMsg)}</p>` : ''}
       ${state.reqFilter === 'archive' ? `<p class="muted" style="margin:0 0 10px">${esc(t('req.archiveHint'))}</p>` : ''}
       <div class="list">
@@ -1930,7 +1957,8 @@
       <article class="card req">
         <div class="req__head">
           <span class="req__id">#${r.id}</span>
-          <span class="pill pill--${r.status === 'new' ? 'new' : 'taken'}">${esc(r.status === 'new' ? t('req.newPill') : t('req.takenBy', { name: r.takenBy || '' }))}</span>
+          ${r.stage ? reqcrm.stagePill(r) : ''}
+          ${r.status === 'taken' ? `<span class="pill pill--taken">${esc(t('req.takenBy', { name: r.takenBy || '' }))}</span>` : r.stage ? '' : `<span class="pill pill--new">${esc(t('req.newPill'))}</span>`}
           ${r.kind === 'question' ? `<span class="pill">${esc(t('ov.question'))}</span>` : ''}
           ${r.archived ? `<span class="pill">${esc(t('req.archivedPill'))}</span>` : ''}
           <span class="muted" style="font-size:13px">${esc(CHANNELS[r.channel] || r.channel)}${r.lang ? ` · ${esc(LANGS[r.lang] || r.lang)}` : ''}</span>
@@ -1942,6 +1970,7 @@
         ${r.freeUnits ? `<div class="req__line muted">${esc(t('req.freePlates', { list: r.freeUnits }))}</div>` : ''}
         ${r.comment ? `<div class="req__line">💬 ${esc(r.comment).replace(/\n/g, '<br>')}</div>` : ''}
         ${r.declinedBy.length ? `<div class="req__line muted">${esc(t('req.cant', { names: r.declinedBy.join(', ') }))}</div>` : ''}
+        ${r.stage && !r.archived ? reqcrm.cardBlock(r) : ''}
         ${reqWorkBlock(r)}
         ${phoneDigits || state.canManageRequests ? `
           <div class="req__actions">
@@ -1985,7 +2014,11 @@
   function reqNotes(r) {
     const list = r.notes || [];
     if (!list.length) return '';
-    const what = (n) => (n.kind === 'comment' ? n.text : t(`req.note.${n.kind}`) + (n.text ? ` (${n.text})` : ''));
+    const lostText = (x) => { const [k, ...rest] = String(x || '').split(': '); return [I18N.en[`rq.lost.${k}`] ? t(`rq.lost.${k}`) : k, ...rest].filter(Boolean).join(': '); };
+    const what = (n) => (n.kind === 'comment' ? n.text
+      : n.kind === 'stage' ? `${t('req.note.stage')} → «${t(`rq.stage.${n.text}`)}»`
+        : n.kind === 'lost' ? `${t('req.note.lost')}${n.text ? ` (${lostText(n.text)})` : ''}`
+          : t(`req.note.${n.kind}`) + (n.text ? ` (${n.text})` : ''));
     return `<ul class="req-notes">${list.map((n) => `<li><span class="muted">${esc(dateTime(n.at))} · ${esc(n.by || '—')}:</span> ${n.kind === 'comment' ? '💬 ' : ''}${esc(what(n))}</li>`).join('')}</ul>`;
   }
 
@@ -2627,6 +2660,15 @@
           .catch(() => { state.reqMsg = t('req.actionFailed'); render(); });
         return undefined;
       }
+      // Сделка: кнопки карточки, доска, окна подтверждения
+      if (reqcrm.onClick(event)) return undefined;
+      const rqView = event.target.closest('[data-rq-view]');
+      if (rqView) {
+        state.reqView = rqView.dataset.rqView === 'board' ? 'board' : 'list';
+        try { localStorage.setItem('jr_req_view', state.reqView); } catch { /* хранилище недоступно */ }
+        return render();
+      }
+      if (event.target.closest('[data-rq-mine]')) { state.reqMine = !state.reqMine; return render(); }
       const chatReq = event.target.closest('[data-req-chat]');
       if (chatReq) { bots.openChat({ request: Number(chatReq.dataset.reqChat) }); return undefined; }
       const take = event.target.closest('[data-req-take]');
@@ -2715,6 +2757,7 @@
       if (state.tab === 'journal') journal.load();
     });
     document.addEventListener('submit', (event) => {
+      if (reqcrm.onSubmit(event)) return;
       const noteForm = event.target.closest?.('[data-req-note-form]');
       if (noteForm) {
         event.preventDefault();

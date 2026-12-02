@@ -70,6 +70,7 @@ import { isOwnerOrAdmin } from './opPerms.js';
 import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, notesOf, WorkError } from './requestWork.js';
 import { botsOverview, botsChats, botsChat, botsChatSend, botsChatHold, botsSettings, botsRemindersRun } from './botsPortal.js';
 import { chatForRequest } from './botChats.js';
+import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm } from './requestDeals.js';
 import { opDrafts, opDraftCreate, opDraftGet, opDraftPhotoAdd, opDraftPhotoGet, opDraftPhotoDelete, opDraftUpdate, opDraftCancel, opDraftRecognize, opDraftManual,
   opDraftApply, opDraftAttach, opVehicle, opQuote, expensesList, expensePhoto, expenseDelete, moneyDelete, allowedOps } from './operations.js';
 import { opsList, opsOne, opsCancel, opsEdit, opsBookings } from './opsRegistry.js';
@@ -606,6 +607,7 @@ async function requests(req, res) {
   needAny(staff, ['requests.view', 'overview.view']);
   // Телефон клиента — только тем, кому открыты контакты клиентов
   const contacts = can(staff, 'clients.view');
+  const ctx = await dealContext();
   const rows = db.listRecentRequests(100).map((r) => ({
     id: r.id,
     createdAt: r.created_at,
@@ -631,10 +633,19 @@ async function requests(req, res) {
     mine: r.taken_by_id === `portal:${staff.email}` || (Boolean(staff.name) && r.taken_by_name === staff.name),
     notes: notesOf(r.id),
     // Есть переписка с клиентом (WhatsApp / Telegram-бот) — её можно открыть и ответить из портала
-    hasChat: Boolean(chatForRequest(r))
+    hasChat: Boolean(chatForRequest(r)),
+    // Этап сделки (новая → в работе → бронь → подтверждена → в аренде → завершена / отказ) и что по ней сделано
+    ...withDeal(r, ctx, staff)
   }));
   // Убрать в архив или удалить тестовую — только админ; взять, «не могу», комментарий — всем, кому открыты заявки
   sendJson(res, 200, { requests: rows, canManage: can(staff, 'access.admin'), canWork: can(staff, 'requests.view'), canRelease: isOwnerOrAdmin(staff) });
+}
+
+function withDeal(r, ctx, staff) {
+  const deal = dealOf(r, ctx);
+  // Телефон клиента в брони — как в заявке: только тем, кому открыты контакты
+  if (deal.booking && !can(staff, 'clients.view')) deal.booking.clientPhone = '';
+  return { stage: deal.stage, deal, actions: dealActions(r, deal, staff) };
 }
 
 /* ------------------------------------------------------------- Прайс */
@@ -1097,6 +1108,11 @@ const ROUTES = {
   'POST /api/staff/requests/decline': signedIn((staff, req, res) => requestWork(staff, req, res, 'decline')),
   'POST /api/staff/requests/release': signedIn((staff, req, res) => requestWork(staff, req, res, 'release')),
   'POST /api/staff/requests/comment': signedIn((staff, req, res) => requestWork(staff, req, res, 'comment')),
+  // Сделка: этап (доска, отказ), варианты техники для брони, подтверждение брони клиенту
+  'POST /api/staff/requests/stage': signedIn(requestStage),
+  'GET /api/staff/requests/deal': signedIn(requestDealOptions),
+  'GET /api/staff/requests/confirm': signedIn(requestConfirmPreview),
+  'POST /api/staff/requests/confirm': signedIn(requestConfirm),
   // «Боты»: сводка, диалоги, чат с клиентом из портала, стиль общения
   'GET /api/staff/bots': signedIn(botsOverview),
   'GET /api/staff/bots/chats': signedIn(botsChats),

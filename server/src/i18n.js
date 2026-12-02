@@ -243,6 +243,25 @@ const TEXTS = {
     th: '📋 คุณขอให้เจ้าหน้าที่ติดต่อกลับ — เราจำได้ค่ะ เจ้าหน้าที่จะติดต่อคุณทันทีที่ว่าง',
     zh: '📋 您已请求客服联系您——我们记着呢，客服一有空就会联系您。'
   },
+  // Подтверждение брони клиенту из карточки заявки (requestDeals.js); менеджер видит и может поправить перед отправкой
+  deal_confirm: {
+    en: '✅ Your booking is confirmed\n{what}\n📅 {from} – {to} ({days} days)\n{money}\n\nSee you soon! If your plans change, please let us know.',
+    ru: '✅ Бронь подтверждена\n{what}\n📅 {from} – {to} ({days} дн.)\n{money}\n\nДо встречи! Если планы изменятся, напишите, пожалуйста.',
+    th: '✅ ยืนยันการจองแล้วค่ะ\n{what}\n📅 {from} – {to} ({days} วัน)\n{money}\n\nแล้วพบกันค่ะ หากแผนเปลี่ยน กรุณาแจ้งเราค่ะ',
+    zh: '✅ 您的预订已确认\n{what}\n📅 {from} – {to}（{days} 天）\n{money}\n\n期待见到您！如计划有变，请告诉我们。'
+  },
+  deal_confirm_money: {
+    en: '💰 Rental: {total}',
+    ru: '💰 Аренда: {total}',
+    th: '💰 ค่าเช่า: {total}',
+    zh: '💰 租金：{total}'
+  },
+  deal_confirm_money_paid: {
+    en: '💰 Rental: {total} · booking payment received: {prepaid} · due at pickup: {rest}',
+    ru: '💰 Аренда: {total} · предоплата получена: {prepaid} · при получении: {rest}',
+    th: '💰 ค่าเช่า: {total} · ได้รับเงินจองแล้ว: {prepaid} · ชำระเมื่อรับรถ: {rest}',
+    zh: '💰 租金：{total} · 已收定金：{prepaid} · 取车时支付：{rest}'
+  },
   // Напоминания клиентам (botReminders.js): накануне выдачи, накануне возврата, «пропал посреди оформления»
   remind_pickup: {
     en: 'Hi! This is the JET Mobility virtual assistant. A quick reminder: your {what} rental starts tomorrow, {date}. If the time is not agreed yet or your plans change, please message us.',

@@ -2017,3 +2017,53 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 .bt-rem { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 4px; font-size: 14px; }
 .bt-rem-sent { margin-top: 10px; font-size: 14px; }
 .bt-rem-sent summary { cursor: pointer; color: var(--muted); }
+
+/* Заявка как сделка: этапы, что сделано, кнопки; доска по этапам */
+.rq-bar { margin-bottom: 12px; align-items: center; }
+.rq-bar__sep { flex: none; width: 1px; align-self: stretch; background: var(--line); margin: 0 2px; }
+.rq-pill--new { background: var(--rent); color: #fff; }
+.rq-pill--work { background: var(--service-bg); color: var(--service); }
+.rq-pill--booked { background: var(--reserve-bg); color: var(--reserve); }
+.rq-pill--confirmed { background: var(--tickets-bg); color: var(--tickets); }
+.rq-pill--rent { background: var(--free-bg); color: var(--free); }
+.rq-pill--done { background: var(--surface-2); color: var(--muted); }
+.rq-pill--lost { background: var(--rent-bg); color: var(--rent); }
+.rqp { display: flex; gap: 3px; margin: 8px 0 2px; }
+.rqp__s { flex: 1; height: 5px; border-radius: 3px; background: var(--line); }
+.rqp__s.is-done { background: var(--free); }
+.rqp__s.is-now { background: var(--brand); }
+.rqp--lost .rqp__s { background: var(--rent-bg); }
+.rq-deal { display: grid; gap: 3px; margin-top: 6px; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); font-size: 14px; }
+.rq-actions { margin-top: 8px; }
+.rqb__hint { margin: 0 0 8px; font-size: 13px; }
+.rqb { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(230px, 1fr); gap: 10px; overflow-x: auto; padding-bottom: 8px; scroll-snap-type: x proximity; }
+.rqb__col { display: flex; flex-direction: column; gap: 8px; min-height: 220px; padding: 8px; border-radius: 14px; background: var(--surface-2); scroll-snap-align: start; }
+.rqb__col.is-over { outline: 2px dashed var(--brand); outline-offset: -2px; }
+.rqb__head { display: flex; justify-content: space-between; margin: 2px 4px; font-size: 14px; }
+.rqb__cards { display: grid; gap: 8px; align-content: start; }
+.rqb__empty { margin: 4px; }
+.rqc { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 12px; background: var(--surface); font-size: 13px; cursor: pointer; }
+.rqc:hover, .rqc:focus-visible { border-color: var(--brand); }
+.rqc[draggable="true"] { cursor: grab; }
+.rqc.is-drag { opacity: .5; }
+.rqc--new { border-left-color: var(--rent); }
+.rqc--work { border-left-color: var(--service); }
+.rqc--booked { border-left-color: var(--reserve); }
+.rqc--confirmed { border-left-color: var(--tickets); }
+.rqc--rent { border-left-color: var(--free); }
+.rqc--lost, .rqc--done { opacity: .8; }
+.rqc__top { display: flex; align-items: center; gap: 6px; }
+.rqc__wait { margin-left: auto; color: var(--rent); font-weight: 700; }
+.rqc__who { font-size: 14px; font-weight: 700; }
+.rq-sheet { width: min(640px, calc(100% - 16px)); }
+.rq-warn { margin: 0; padding: 8px 10px; border-radius: 10px; background: var(--reserve-bg); color: var(--warn); font-weight: 600; }
+.rq-preview { display: grid; gap: 6px; }
+.rq-preview__text { min-height: 170px; padding: 10px 12px; font-size: 15px; line-height: 1.45; resize: vertical; }
+.rq-lost, .rq-pick { display: grid; gap: 8px; }
+.rq-lost textarea { min-height: 64px; padding: 8px 12px; }
+@media (max-width: 720px) { .rqb { grid-auto-columns: 82vw; } }
+.btn--danger { background: var(--rent); color: #fff; border-color: transparent; }
+/* Доска на компьютере — на всю ширину экрана: видно все 7 этапов */
+@media (min-width: 721px) {
+  .rqb { width: calc(100vw - 48px); margin-left: 50%; transform: translateX(-50%); grid-auto-columns: minmax(180px, 1fr); }
+}

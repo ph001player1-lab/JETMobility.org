@@ -679,7 +679,8 @@
         await ensureDraft();
         setDraft((await api('/op/draft/manual', { body: { id: st.draft.id, kind: 'booking' } })).draft);
         const f = st.draft.form;
-        for (const k of ['vehicleId', 'bookFrom', 'bookTo', 'clientName', 'clientPhone']) if (prefill[k]) f[k] = prefill[k];
+        // requestId — бронь из карточки заявки: заявка перейдёт на этап «Бронь»
+        for (const k of ['vehicleId', 'bookFrom', 'bookTo', 'clientName', 'clientPhone', 'requestId']) if (prefill[k]) f[k] = prefill[k];
         st.dirty = true;
         await flushSave();
       });

@@ -68,6 +68,8 @@
       if (!st.form.from) st.form.from = `${now.slice(0, 10)}T12:00`;
       // Техника уже выбрана — подставим её данные и цену, как только форма появится
       st.pendingQuote = Boolean(prefill.vehicleId);
+      // Из карточки заявки без брони — клиент, даты и язык из заявки
+      st.pendingRequest = prefill.requestId && !prefill.vehicleId ? prefill.requestId : null;
       ctx.rerender();
     }
 
@@ -691,6 +693,16 @@
       if (st.view === 'edit' && st.pendingQuote) {
         st.pendingQuote = false;
         setTimeout(() => { const form = document.querySelector('[data-dc-form]'); if (form) refreshQuote(form, true); }, 0);
+      }
+      if (st.view === 'edit' && st.pendingRequest) {
+        const id = st.pendingRequest;
+        st.pendingRequest = null;
+        setTimeout(() => {
+          const form = document.querySelector('[data-dc-form]');
+          if (!form) return;
+          if (form.elements.requestId && [...form.elements.requestId.options].some((o) => o.value === String(id))) form.elements.requestId.value = String(id);
+          fillFromRequest(form, id);
+        }, 0);
       }
       return st.view === 'edit' ? renderEditor() : renderList();
     }

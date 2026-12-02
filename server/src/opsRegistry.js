@@ -415,6 +415,33 @@ export function activeBookings(vehicleId = null) {
 
 export const bookingForContract = (opId) => activeBookings().find((b) => b.opId === Number(opId)) || null;
 
+/**
+ * Брони «＋ Операция», сделанные по заявке (в форме брони — requestId): для этапов заявки.
+ * Map(requestId → [{ opId, at, state, stateAt, stateInfo, vehicleId, plate, vehicle, from, to, clientName, clientPhone, total, prepaid, active }])
+ */
+export function bookingsByRequest(since = new Date(Date.now() - 400 * DAY_MS).toISOString()) {
+  const out = new Map();
+  const rows = db.raw.prepare(`SELECT * FROM op_drafts WHERE status = 'done' AND COALESCE(done_at, updated_at) >= ?
+    AND json_extract(form, '$.kind') = 'booking' AND json_extract(form, '$.requestId') IS NOT NULL ORDER BY id`).all(since);
+  for (const r of rows) {
+    const form = parse(r.form, {}) || {};
+    const requestId = Number(form.requestId) || 0;
+    if (!requestId) continue;
+    const ev = eventsOfOp(r.id).filter((e) => e.kind === 'reserve').pop();
+    const v = ev ? vehicleByPlate(ev.plate) : null;
+    const b = bookingMoney(movesOfOp(r.id));
+    const item = {
+      opId: r.id, at: r.done_at || r.updated_at, state: r.state || null, stateAt: r.state_at || null, stateInfo: parse(r.state_info, null),
+      vehicleId: v?.id || null, plate: ev?.plate || '', vehicle: nameOf(v), from: ev?.date_from || form.bookFrom || null, to: ev?.date_to || form.bookTo || null,
+      clientName: ev?.client_name || form.clientName || '', clientPhone: ev?.client_phone || form.clientPhone || '',
+      total: int(form.total), prepaid: b.prepaid - b.refunded, active: !r.state && Boolean(ev && !ev.undone_at)
+    };
+    if (!out.has(requestId)) out.set(requestId, []);
+    out.get(requestId).push(item);
+  }
+  return out;
+}
+
 /** Договор по брони выдан: бронь — «выдана», её статус снимаем (дальше — аренда по договору) */
 export function markBookingIssued(opId, doc, staff) {
   const r = qq().op.get(Number(opId) || 0);
