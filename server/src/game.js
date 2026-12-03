@@ -94,16 +94,27 @@ async function financeNow(now) {
 
 /* ------------------------------------------------------------ Сотрудники */
 
+/** Запрос, который готовится при первом вызове; нет таблицы — пусто (не роняем игру) */
+function later(sql) {
+  let stmt = null;
+  return { all: (...args) => { try { stmt ||= db.raw.prepare(sql); return stmt.all(...args); } catch (err) { console.error('Game query failed:', err.message); return []; } } };
+}
+
 const q = {
   shifts: db.raw.prepare(`SELECT id, ts, author, author_name, kind FROM wa_messages
     WHERE kind IN ('shift_start', 'shift_end') AND status != 'ignored' AND ts >= ? ORDER BY ts`),
-  groupLast: db.raw.prepare(`SELECT author, author_name, MAX(ts) ts FROM wa_messages WHERE ts >= ? AND kind != 'media' GROUP BY author`),
-  eventsBy: db.raw.prepare('SELECT by_email email, by_name name, MAX(at) at FROM vehicle_events WHERE at >= ? GROUP BY by_email, by_name'),
-  docsBy: db.raw.prepare('SELECT created_by email, created_name name, MAX(created_at) at FROM documents WHERE created_at >= ? GROUP BY created_by, created_name'),
-  movesBy: db.raw.prepare('SELECT by_email email, by_name name, MAX(at) at FROM cash_moves WHERE at >= ? AND deleted_at IS NULL GROUP BY by_email, by_name'),
-  expensesBy: db.raw.prepare('SELECT by_email email, by_name name, MAX(created_at) at FROM expenses WHERE created_at >= ? AND deleted_at IS NULL GROUP BY by_email, by_name'),
-  draftsBy: db.raw.prepare('SELECT staff_email email, NULL name, MAX(updated_at) at FROM op_drafts WHERE updated_at >= ? GROUP BY staff_email'),
-  takenBy: db.raw.prepare("SELECT NULL email, taken_by_name name, MAX(taken_at) at FROM requests WHERE taken_at >= ? GROUP BY taken_by_name"),
+  // действия за сегодня: первое (first) и последнее (at) — в группе и в портале
+  groupLast: db.raw.prepare(`SELECT author, author_name, MIN(ts) first, MAX(ts) ts FROM wa_messages WHERE ts >= ? AND kind != 'media' GROUP BY author`),
+  eventsBy: db.raw.prepare('SELECT by_email email, by_name name, MIN(at) first, MAX(at) at FROM vehicle_events WHERE at >= ? GROUP BY by_email, by_name'),
+  docsBy: db.raw.prepare('SELECT created_by email, created_name name, MIN(created_at) first, MAX(created_at) at FROM documents WHERE created_at >= ? GROUP BY created_by, created_name'),
+  movesBy: db.raw.prepare('SELECT by_email email, by_name name, MIN(at) first, MAX(at) at FROM cash_moves WHERE at >= ? AND deleted_at IS NULL GROUP BY by_email, by_name'),
+  expensesBy: db.raw.prepare('SELECT by_email email, by_name name, MIN(created_at) first, MAX(created_at) at FROM expenses WHERE created_at >= ? AND deleted_at IS NULL GROUP BY by_email, by_name'),
+  draftsBy: db.raw.prepare('SELECT staff_email email, NULL name, MIN(updated_at) first, MAX(updated_at) at FROM op_drafts WHERE updated_at >= ? GROUP BY staff_email'),
+  takenBy: db.raw.prepare("SELECT NULL email, taken_by_name name, MIN(taken_at) first, MAX(taken_at) at FROM requests WHERE taken_at >= ? GROUP BY taken_by_name"),
+  // таблицы других модулей (заявки, задачи, «Парк») — готовим при первом запросе: их создают при загрузке тех модулей
+  notesBy: later('SELECT by_email email, by_name name, MIN(at) first, MAX(at) at FROM request_notes WHERE at >= ? GROUP BY by_email, by_name'),
+  tasksBy: later('SELECT by_email email, by_name name, MIN(at) first, MAX(at) at FROM internal_notes WHERE at >= ? GROUP BY by_email, by_name'),
+  fleetBy: later(`SELECT "by" email, NULL name, MIN(at) first, MAX(at) at FROM fleet_log WHERE at >= ? AND "by" NOT LIKE 'auto%' GROUP BY "by"`),
   // события для ленты и анимаций: (from, to], самые новые первыми
   evStatus: db.raw.prepare('SELECT id, plate, kind, by_email, by_name, at, undone_at FROM vehicle_events WHERE at > ? AND at <= ? ORDER BY at DESC LIMIT ?'),
   evGroup: db.raw.prepare(`SELECT m.id, m.ts, m.kind, m.author, m.author_name, GROUP_CONCAT(p.plate) plates FROM wa_messages m
@@ -166,11 +177,23 @@ function staffView(idx, now, finance) {
     else { st.present = false; st.left = row.ts; }
     shifts.set(s.id, st);
   }
-  const last = new Map();
-  const bump = (s, at) => { if (s && at && (!last.has(s.id) || at > last.get(s.id))) last.set(s.id, at); };
-  for (const row of q.groupLast.all(start)) bump(idx.byAuthor(row.author, row.author_name), row.ts);
-  for (const stmt of [q.eventsBy, q.docsBy, q.movesBy, q.expensesBy, q.draftsBy, q.takenBy]) {
-    for (const row of stmt.all(start)) bump(idx.byWho(row.email, row.name), row.at);
+  const last = new Map(), first = new Map();
+  const bump = (s, from, at) => {
+    if (!s || !at) return;
+    if (!last.has(s.id) || at > last.get(s.id)) last.set(s.id, at);
+    if (from && (!first.has(s.id) || from < first.get(s.id))) first.set(s.id, from);
+  };
+  for (const row of q.groupLast.all(start)) bump(idx.byAuthor(row.author, row.author_name), row.first, row.ts);
+  for (const stmt of [q.eventsBy, q.docsBy, q.movesBy, q.expensesBy, q.draftsBy, q.takenBy, q.notesBy, q.tasksBy, q.fleetBy]) {
+    for (const row of stmt.all(start)) bump(idx.byWho(row.email, row.name), row.first, row.at);
+  }
+  // Активная смена: отметка «на месте» в группе или хоть одно действие сегодня (в портале или в рабочей группе).
+  // Отметился «ушёл» после последнего действия — не на смене
+  for (const [id, at] of last) {
+    const st = shifts.get(id);
+    if (st?.present) continue;
+    if (st?.left && st.left >= at) continue;
+    shifts.set(id, { since: st?.since && st.since < first.get(id) ? st.since : first.get(id) || at, left: null, present: true, byAction: true });
   }
   const wallets = new Map();
   for (const h of finance?.holders || []) {
@@ -181,8 +204,8 @@ function staffView(idx, now, finance) {
   return idx.list.map((s) => {
     const sh = shifts.get(s.id);
     let role = gameRole(s.roleId);
-    // Владелец, админ и роли без персонажа — в игре только если отметились на смене
-    if (!role || role === 'owner' || role === 'admin') { if (!sh) return null; role = role === 'owner' ? 'owner' : 'manager'; }
+    // Владелец и админ — в игре, только если на смене (отметка или действия сегодня); роли без персонажа — только по отметке
+    if (!role || role === 'owner' || role === 'admin') { if (!sh || (!role && sh.byAction)) return null; role = role === 'owner' ? 'owner' : 'manager'; }
     return {
       id: s.id, name: displayName(s, idx.lids), role, roleName: s.roleId === ADMIN_ROLE ? 'Админ' : getRole(s.roleId)?.name || s.roleId,
       present: Boolean(sh?.present), since: sh?.since || null, left: sh?.left || null,

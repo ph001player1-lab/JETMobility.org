@@ -1968,7 +1968,7 @@ body.in-game .dock-btn { width: 52px; justify-content: center; padding: 0; font-
 .fin-ai-src > summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .fin-ops .fin-ai-moves li { display: block; border: 0; padding: 0; }
 /* «Игра», владелец и админ: блоки слева — прибыль по дням и парк; любой раздел сворачивается */
-.gm-side { left: 58px; top: var(--gm-headh, 112px); width: 330px; max-height: calc(100% - var(--gm-headh, 112px) - var(--gm-dashh, 116px)); overflow-y: auto; display: flex; flex-direction: column; gap: 8px; pointer-events: none; scrollbar-width: none; }
+.gm-side { left: 10px; top: var(--gm-headh, 112px); width: 330px; max-height: calc(100% - var(--gm-headh, 112px) - var(--gm-dashh, 116px)); overflow-y: auto; display: flex; flex-direction: column; gap: 8px; pointer-events: none; scrollbar-width: none; }
 .gm-side::-webkit-scrollbar { display: none; }
 .gm-sblock { pointer-events: auto; padding: 2px 10px 8px; flex: none; }
 .gm-sblock .gm-fold.gm-shut { margin-bottom: -6px; }

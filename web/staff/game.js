@@ -2700,7 +2700,7 @@ function unitStatus(a) {
   if (a.state === 'off' || (!a.present && a.state !== 'queued')) return a.left ? [`${trRu('ушёл в')} ${hm(a.left)}`, ''] : [trRu('не на смене'), ''];
   if (a.state === 'queued' || a.state === 'arriving') return [trRu('идёт на работу'), 'info'];
   if (a.state === 'leaving') return [trRu('уходит'), ''];
-  if (a.state === 'rest') return [`${a.pose === 'swim' ? trRu('купается') : trRu('на пляже')} · ${idleMin(a) ?? '—'} ${trRu('мин без дел')}${a.tasks.length ? ` · ${trRu('очередь')} ${a.tasks.length}` : ''}`, a.tasks.length ? 'warn' : 'ok'];
+  if (a.state === 'rest') return [`${a.pose === 'swim' ? trRu('купается') : trRu('на пляже')} · ${ageStr(idleMin(a))} ${trRu('без дел')}${a.tasks.length ? ` · ${trRu('очередь')} ${a.tasks.length}` : ''}`, a.tasks.length ? 'warn' : 'ok'];
   if (a.busy) return [DOING[a.busy.name] || trRu('занят'), 'info'];
   if (a.pose === 'sad') return [trRu('скучает: клиентов нет'), ''];
   if (a.role === 'service' && LIFT.v && LIFT.v.status === 'service') return [trRu('ремонтирует'), 'info'];
@@ -2756,7 +2756,7 @@ function cardHtml(sel) {
   }
   if (sel.kind === 'profit') return `${x}<div class="gm-sub">${trRu('Финансы · экран в бухгалтерии')}</div><h2>📈 ${trRu('Прибыль')}</h2>${profitHtml()}`;
   if (sel.kind === 'tasks') {
-    const items = e.tasks.map((t) => `<li>${t.icon} ${esc(t.what)}${t.at ? ` · ${Math.max(1, Math.round((nowMs() - Date.parse(t.at)) / 60000))} ${trRu('мин')}` : ''}${t.late ? (' <span class="gm-pill gm-bad">' + trRu('без ответа 20+ мин') + '</span>') : ''}</li>`).join('');
+    const items = e.tasks.map((t) => `<li>${t.icon} ${esc(t.what)}${t.at ? ` · ${ageStr(Math.max(1, Math.round((nowMs() - Date.parse(t.at)) / 60000)))}` : ''}${t.late ? (' <span class="gm-pill gm-bad">' + trRu('без ответа 20+ мин') + '</span>') : ''}</li>`).join('');
     return `${x}<div class="gm-sub">${trRu('Очередь')} · ${esc(e.name)}</div><h2>📨 ${trRu('Задачи')} (${e.tasks.length})</h2><ul>${items || ('<li>' + trRu('Пусто') + '</li>')}</ul>
       <div class="gm-note2">${trRu('Новые заявки делятся между менеджерами на месте; у сервиса — техника в ремонте.')}</div>`;
   }
@@ -2772,10 +2772,10 @@ function cardHtml(sel) {
   return `${x}<div class="gm-sub">${esc(e.roleName || ROLE_RU[e.role] || '')}</div><h2>${ROLE_ICON[e.role] || '🙂'} ${esc(e.name)}</h2>
     <span class="gm-pill gm-${cls || 'off'}">${esc(st)}</span>
     <dl>${e.since ? `<dt>${trRu('На месте с')}</dt><dd>${hm(e.since)}</dd>` : ''}${e.left ? `<dt>${trRu('Ушёл')}</dt><dd>${hm(e.left)}</dd>` : ''}
-    <dt>${trRu('Последнее действие')}</dt><dd>${e.lastAction ? `${timeOf(new Date(e.lastAction).toISOString())}${idle !== null ? ` (${idle} ${trRu('мин назад')})` : ''}` : trRu('сегодня не было')}</dd>
+    <dt>${trRu('Последнее действие')}</dt><dd>${e.lastAction ? `${timeOf(new Date(e.lastAction).toISOString())}${idle !== null ? ` (${ageStr(idle)} ${trRu('назад')})` : ''}` : trRu('сегодня не было')}</dd>
     <dt>${trRu('Очередь')}</dt><dd>${e.tasks.length || trRu('пусто')}</dd></dl>${tasks ? `<ul>${tasks}</ul>` : ''}
     ${e.kind === 'staff' && mayGiveTask() ? `<div class="gm-vacts"><button type="button" class="gm-act gm-act--task" data-gm-task="${e.sid}">📝 ${trRu('Дать задачу')}</button></div>` : ''}
-    <div class="gm-note2">${trRu('Приход и уход — отметки в группе WhatsApp (как табель). Действия — группа, статусы, документы, деньги, «＋ Операция». 30 минут без действий — отдых на пляже.')}</div>`;
+    <div class="gm-note2">${trRu('На смене — отметка «на месте» в группе WhatsApp или любое действие сегодня (в группе или в портале: статусы, документы, деньги, заявки, задачи, «＋ Операция»). Отметка «ушёл» — смена закончена. 30 минут без действий — отдых на пляже.')}</div>`;
 }
 /* ---------- задачи (внутренние заявки) из игры ---------- */
 // Давать задачи может любой сотрудник (как «＋ Задача» в «Заявках»), кроме агента и инвестора
@@ -3479,8 +3479,6 @@ const TEMPLATE = `
     <div class="gm-tip" data-gm-tip hidden></div>
     <div class="gm-hud gm-zoom">
       <button type="button" class="gm-box gm-ptoggle" data-gm-act="panel" aria-label="${trRu('Панель роли')}">🧰</button>
-      <button type="button" class="gm-box" data-gm-act="zin" aria-label="${trRu('Крупнее')}">＋</button>
-      <button type="button" class="gm-box" data-gm-act="zout" aria-label="${trRu('Мельче')}">－</button>
     </div>
     <button type="button" class="gm-skip" data-gm-act="skip">${trRu('Пропустить')} ▸</button>
     <div class="gm-rotate" role="dialog" aria-label="${trRu('Поверните телефон')}">
@@ -3529,8 +3527,6 @@ function build() {
     if (!act) return;
     const k = act.dataset.gmAct;
     if (k === 'skip') skipIntro();
-    else if (k === 'zin') zoomAt(cssW / 2, cssH / 2, S.zoom * 1.35);
-    else if (k === 'zout') zoomAt(cssW / 2, cssH / 2, S.zoom / 1.35);
     else if (k === 'office') centerOn(16, 14);
     else if (k === 'finance') { if (S.zoom < 2) zoomAt(cssW / 2, cssH / 2, 2); centerOn(23.5, 13.4); }
     else if (k === 'panel') root.querySelector('[data-gm-panel]').classList.toggle('gm-open');
