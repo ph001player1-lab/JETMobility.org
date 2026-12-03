@@ -2463,8 +2463,8 @@ body.in-game.as-barmode:not(.gm-full) .gm-stage { height: calc(100dvh - 216px); 
 /* Линия «сегодня» — под вагончиками (не перечёркивает текст), подпись — в шапке над ними */
 .dl-today { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--brand); z-index: 0; pointer-events: none; }
 .dl-today span { position: absolute; top: 24px; left: 4px; padding: 0 6px; border-radius: 999px; background: var(--brand); color: var(--brand-ink); font-size: 11px; font-weight: 700; line-height: 18px; white-space: nowrap; }
-.dl-blk { position: absolute; height: 54px; display: grid; align-content: center; gap: 1px; padding: 4px 8px 7px; overflow: hidden; border: 1px solid var(--k, var(--line)); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; z-index: 1; }
-.dl-blk b, .dl-blk span, .dl-blk small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dl-blk { position: absolute; height: 60px; display: grid; align-content: center; gap: 0; padding: 3px 8px 7px; overflow: hidden; border: 1px solid var(--k, var(--line)); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; z-index: 1; }
+.dl-blk b, .dl-blk span, .dl-blk small { display: block; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dl-blk b { font-size: 13px; }
 .dl-blk span { font-size: 12px; }
 .dl-blk small { font-size: 11px; color: var(--muted); }

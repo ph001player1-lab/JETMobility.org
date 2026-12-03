@@ -18,7 +18,7 @@
   const DAY = 86400000;
   const PX_DAY = 14;
   const MIN_W = 150;
-  const LANE_H = 62;
+  const LANE_H = 68;
   const HEAD_H = 46;
   const PAST_SHOWN = 5;
   const STALE_MS = 15000;
