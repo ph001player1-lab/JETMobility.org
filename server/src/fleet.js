@@ -10,7 +10,7 @@
  */
 
 import { getRows, getValues, sheetsEnabled as googleEnabled } from './google/sheets.js';
-import { fleetMoved, importFromSheet, markMovedWithoutSheet, vehicleUnits, catalogMap } from './fleetStore.js';
+import { fleetMoved, importFromSheet, markMovedWithoutSheet, vehicleUnits, catalogMap, setRepair } from './fleetStore.js';
 import { parsePrice, buildPricing, priceSheetNames, SEASONS_SHEET, quotePlate } from './pricing.js';
 import { priceActive, importFromSheets, buildPortalPricing, priceFromByModel } from './price.js';
 import { listActiveRequests } from './db.js';
@@ -353,7 +353,20 @@ export function invalidateFleet() {
 
 /** Снимок статусов портала прямо сейчас (для «Обзора», сводки, сайта); null — парк ещё не загружен */
 export function portalSnapshotNow() {
-  return cache ? portalSnapshot(loadedUnits()) : null;
+  if (!cache) return null;
+  const snap = portalSnapshot(loadedUnits());
+  settleRepairs(snap);
+  return snap;
+}
+
+/** Техника с «Нужен ремонт» заехала в сервис (из портала, отчёта группы или проверки по WS) — флажок в карточке снимаем */
+function settleRepairs(snap) {
+  const done = (snap?.cars || []).filter((c) => c.repairDone && c.vehicleId);
+  if (!done.length) return;
+  for (const c of done) {
+    try { setRepair(c.vehicleId, 'ok', 'auto: в сервисе'); } catch (err) { console.error(`Repair flag ${c.plate}:`, err.message); }
+  }
+  invalidateFleet();
 }
 
 /** Парк без архива из уже загруженных данных */

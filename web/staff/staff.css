@@ -1820,7 +1820,7 @@ button.gm-box:hover { background: rgba(40, 50, 66, .9); }
 .gm-panel { right: 10px; top: var(--gm-headh, 112px); bottom: 206px; width: 320px; display: flex; flex-direction: column; overflow: hidden; }
 .gm-ptabs { display: flex; gap: 4px; padding: 8px 8px 4px; }
 .gm-ptabs button { flex: 1; border: 1px solid var(--gm-line); background: rgba(255,255,255,.06); border-radius: 9px; padding: 5px 8px; font-size: 12.5px; }
-.gm-team { overflow-y: auto; padding: 0 10px 10px; flex: 1; }
+.gm-team { overflow-y: auto; overflow-x: hidden; padding: 0 10px 10px; flex: 1; min-width: 0; overflow-wrap: anywhere; scrollbar-width: thin; }
 .gm-team h4 { margin: 10px 0 6px; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--gm-muted); }
 .gm-team p { margin: 0; font-size: 12.5px; line-height: 1.6; }
 .gm-team small { color: var(--gm-muted); }
@@ -1840,7 +1840,7 @@ button.gm-box:hover { background: rgba(40, 50, 66, .9); }
 .gm-fleet th:first-child, .gm-fleet td:first-child { text-align: left; }
 .gm-fleet thead th { border-top: 0; color: var(--gm-muted); font-weight: 600; font-size: 11px; }
 .gm-fleet tfoot td { font-weight: 700; }
-.gm-feed { list-style: none; margin: 0; padding: 0 8px 10px; overflow-y: auto; flex: 1; }
+.gm-feed { list-style: none; margin: 0; padding: 0 8px 10px; overflow-y: auto; overflow-x: hidden; flex: 1; min-width: 0; overflow-wrap: anywhere; scrollbar-width: thin; }
 .gm-feed li { padding: 7px 6px; border-top: 1px solid var(--gm-line); font-size: 12.5px; line-height: 1.4; }
 .gm-feed li:first-child { border-top: 0; }
 .gm-feed time { color: #ffd38a; font-variant-numeric: tabular-nums; margin-right: 6px; }
@@ -1874,9 +1874,9 @@ button.gm-box:hover { background: rgba(40, 50, 66, .9); }
 .gm-seg { margin-left: auto; display: inline-flex; gap: 2px; }
 .gm-seg button { border: 1px solid var(--gm-line); background: rgba(255,255,255,.06); border-radius: 7px; padding: 2px 7px; font-size: 11px; text-transform: none; letter-spacing: 0; }
 .gm-lamps { display: grid; grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); gap: 4px; margin-bottom: 6px; }
-.gm-lamp { display: flex; flex-direction: column; align-items: center; padding: 5px 2px 4px; border-radius: 8px; background: rgba(255,255,255,.05); border: 1px solid var(--gm-line); }
+.gm-lamp { display: flex; flex-direction: column; align-items: center; min-width: 0; padding: 5px 2px 4px; border-radius: 8px; background: rgba(255,255,255,.05); border: 1px solid var(--gm-line); }
 .gm-lamp b { font-family: "Press Start 2P", monospace; font-size: 11px; font-weight: 400; color: #8b9097; }
-.gm-lamp small { font-size: 10px; color: var(--gm-muted); margin-top: 3px; white-space: nowrap; }
+.gm-lamp small { font-size: 10px; color: var(--gm-muted); margin-top: 3px; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .gm-lamp.gm-on { border-color: rgba(255,211,138,.6); box-shadow: inset 0 0 12px rgba(255,211,138,.15); }
 .gm-lamp.gm-on b { color: #ffd38a; }
 .gm-list { list-style: none; margin: 0; padding: 0; }

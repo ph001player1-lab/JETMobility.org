@@ -250,10 +250,12 @@ export function portalSnapshot(units, now = Date.now()) {
     // Отрезки из WS помечены: в календаре они пунктиром — «только в Автопрокате»
     const wsSegs = w ? (w.segments || []).map((x) => ({ kind: x.kind, from: Date.parse(x.from), to: Date.parse(x.to), ws: true })) : [];
     const portalHas = Boolean(h.last) || u.status === 'In Repair';
-    const portalSig = `${h.last ? `${h.last.src}:${h.last.ref}` : 'none'}|${u.status}`;
+    // «Нужен ремонт» на занятость не влияет (в отличие от «В ремонте») — подпись проверки от него не зависит:
+    // снятый флажок (техника заехала в сервис) проверку не сбрасывает. Старые подписи с «Needs Repair» — то же, что «Free»
+    const portalSig = `${h.last ? `${h.last.src}:${h.last.ref}` : 'none'}|${u.status === 'In Repair' ? 'In Repair' : 'Free'}`;
     const wsSig = wsStatus || 'none';
     const chk = checks.get(key);
-    const checked = chk && chk.portal_sig === portalSig && chk.ws_sig === wsSig ? chk : null;
+    const checked = chk && String(chk.portal_sig).replace(/\|Needs Repair$/, '|Free') === portalSig && chk.ws_sig === wsSig ? chk : null;
     const both = () => [...segments, ...wsSegs].sort((a, b) => a.from - b.from);
     let status = portalStatus;
     let effective = segments;
@@ -304,7 +306,8 @@ export function portalSnapshot(units, now = Date.now()) {
       source, portalSig, wsSig,
       freeFrom: freeFrom === null ? null : freeFrom === Infinity ? 'later' : new Date(freeFrom).toISOString(),
       freeWeek: isFreeBetween(effective, now, now + 7 * DAY_MS),
-      needsRepair: u.status === 'Needs Repair', overdue: Boolean(rentNow) && overdue && status === 'rent', until: rentNow ? until : null,
+      // Заехала в сервис (и это не под вопросом) — «нужен ремонт» выполнен: предупреждение не показываем, флажок снимается (repairDone)
+      needsRepair: u.status === 'Needs Repair' && !(status === 'service' && !needsCheck), repairDone: u.status === 'Needs Repair' && status === 'service' && !needsCheck, overdue: Boolean(rentNow) && overdue && status === 'rent', until: rentNow ? until : null,
       nextBooking: live.find((b) => dayStart(b.from) > now) || null,
       last: h.last, history: [...h.log].reverse(), deposit: null, tariffs: [], holder,
       segments: effective.map((x) => ({ kind: x.kind, from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString(), ...(x.client ? { client: x.client } : {}), ...(x.ws ? { ws: true } : {}), ...(x.ok ? { ok: true } : {}) })),

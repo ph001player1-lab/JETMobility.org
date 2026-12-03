@@ -81,6 +81,7 @@ const tAt = (x, y) => (x < 0 || y < 0 || x >= MW || y >= MH ? T.SEA : map[y * MW
 const tSet = (x, y, t) => { if (x >= 0 && y >= 0 && x < MW && y < MH) map[y * MW + x] = t; };
 const tFill = (x0, y0, x1, y1, t) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) tSet(x, y, t); };
 const isWater = (t) => t === T.SEA || t === T.SHALLOW;
+const GATES = [18, 22, 25, 28, 31, 33];   // ворота территории на восточной стороне кольца (ряд плиток x = 31)
 (function buildMap() {
   for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
     const dx = (x + 0.5 - 33) / 32, dy = (y + 0.5 - 29) / 28;
@@ -104,23 +105,26 @@ const isWater = (t) => t === T.SEA || t === T.SHALLOW;
     }
   }
   // кольцевая дорога, выезды «в город», к пляжу
-  tFill(8, 7, 32, 7, T.ROAD); tFill(8, 31, 32, 31, T.ROAD); tFill(8, 7, 8, 31, T.ROAD); tFill(32, 7, 32, 31, T.ROAD);
+  // кольцо — общественная дорога вокруг территории компании; внутри территории своих проездов нет — только площадки
+  tFill(8, 7, 32, 7, T.ROAD); tFill(8, 36, 32, 36, T.ROAD); tFill(8, 7, 8, 36, T.ROAD); tFill(32, 7, 32, 36, T.ROAD);
   // город вокруг: дороги-кольца без тупиков в море (техника всегда на виду)
   tFill(3, 19, 7, 19, T.ROAD); tFill(22, 3, 22, 6, T.ROAD); tFill(14, 3, 40, 3, T.ROAD);
-  tFill(33, 7, 50, 7, T.ROAD); tFill(33, 24, 58, 24, T.ROAD); tFill(33, 31, 40, 31, T.ROAD);
+  tFill(33, 7, 50, 7, T.ROAD); tFill(33, 24, 58, 24, T.ROAD); tFill(33, 36, 40, 36, T.ROAD);
   tFill(40, 3, 40, 50, T.ROAD); tFill(50, 7, 50, 50, T.ROAD); tFill(3, 13, 3, 40, T.ROAD);
-  tFill(3, 40, 50, 40, T.ROAD); tFill(14, 50, 50, 50, T.ROAD); tFill(14, 32, 14, 50, T.ROAD); tFill(26, 32, 26, 50, T.ROAD);
+  tFill(3, 40, 50, 40, T.ROAD); tFill(14, 50, 50, 50, T.ROAD); tFill(14, 37, 14, 50, T.ROAD); tFill(26, 37, 26, 50, T.ROAD);
   // зоны компании: офис и финансы, гараж и стоянка сервиса, стоянки машин и байков
   tFill(9, 16, 18, 19, T.PAVE); tFill(19, 16, 26, 16, T.PAVE); tFill(17, 20, 18, 23, T.PAVE); tFill(11, 25, 16, 25, T.PAVE);
   tFill(11, 10, 18, 15, T.WOOD); tFill(19, 10, 25, 15, T.CARPET);
   tFill(11, 20, 16, 24, T.CONC);
   tFill(11, 26, 16, 30, T.LOT);
   tFill(19, 17, 30, 23, T.LOT);
-  tFill(18, 25, 30, 30, T.LOT);
-  tFill(17, 24, 31, 24, T.ROAD); tFill(17, 25, 17, 30, T.ROAD);
+  // стоянка байков (вдвое больше прежней) сразу за машинами — без дороги между ними; слева — свой проезд к сервису (x = 17)
+  tFill(17, 24, 30, 35, T.LOT);
   // внешние парковки (у знакомых): площадка в городе у дороги к пляжу — за территорией компании
   tFill(42, 21, 49, 23, T.LOT);
-  for (const y of [18, 22, 27, 30]) tSet(31, y, T.ROAD);
+  // ворота на кольцо: у каждого проезда стоянки свои; калитка для пешеходов — напротив дороги к пляжу
+  for (const y of GATES) tSet(31, y, T.LOT);
+  tSet(31, 24, T.PAVE);
 })();
 
 /* ---------- плитки ---------- */
@@ -225,8 +229,12 @@ function buildStatic() {
   }
   for (let i = 0; i <= 20; i++) {
     const sx = 18.9 + i * 0.55 - 0.275;
-    for (const y of [25.7, 26.6, 28.3, 29.2]) line(sx, y - 0.3, sx, y + 0.3);
+    for (const [y] of BIKE_ROWS) line(sx, y - 0.3, sx, y + 0.3);
   }
+  // проезды внутри территории — пунктир, чтобы было видно, куда выезжать (это не улица)
+  const dash = (x0, y0, x1, y1) => { const n = Math.max(1, Math.round(Math.hypot(x1 - x0, y1 - y0) / 0.7)); for (let i = 0; i < n; i += 2) { const a = iso(lerp(x0, x1, i / n), lerp(y0, y1, i / n)), c = iso(lerp(x0, x1, (i + 1) / n), lerp(y0, y1, (i + 1) / n)); pline(g, a[0], a[1], c[0], c[1], 'rgba(242,194,48,.55)'); } };
+  for (const L of Object.values(LANE)) dash(L.k === 'car' ? 19.2 : 18.6, L.y, 31.9, L.y);
+  dash(17.5, 25.9, 17.5, 35.9);
   for (let i = 0; i <= 5; i++) {
     const sx = 11.7 + i * 1.15 - 0.575;
     line(sx, 26.4, sx, 27.4); line(sx, 28.7, sx, 29.7);
@@ -766,15 +774,7 @@ for (const [x, y] of [[11.45, 10.45], [11.4, 15.4]]) addObj({ x, y, draw() {
   const [sx, sy] = iso(x, y);
   for (let i = 0; i < 9; i++) px(sx - 4 + (i % 3) * 3, sy - 12 + Math.floor(i / 3) * 2 - (i % 2), 3, 2, i % 2 ? '#3f9b3a' : '#2f7d2c');
 } });
-// витрина шоурума (украшение)
-const DISPLAY = [
-  { type: 'car', color: '#f5f5f2', x: 13.2, y: 13.6, dir: 'y', sgn: 1, ox: 0, oy: 0, z: 0 },
-  { type: 'scooter', color: '#2f74c0', x: 15.6, y: 14.5, dir: 'x', sgn: -1, ox: 0, oy: 0, z: 2 }
-];
-for (const v of DISPLAY) addObj({ x: v.x, y: v.y, draw() {
-  if (v.z) isoBox(v.x, v.y, 0.85, 0.6, 2, '#ebe5d6', '#d1cab8', '#bcb4a1');
-  drawVehicle(v);
-} });
+// в шоуруме техники-украшений нет: в игре только настоящая техника из «Парка» (не путает при инвентаризации)
 
 // Финансы: два больших сейфа с монетами и суммой над ними
 const SAFES_OBJ = {};
@@ -875,18 +875,18 @@ addObj({ x: 31.45, y: 20.1, draw() {
 } });
 
 /* ---------- дороги: граф ---------- */
-// Кольцо вокруг территории компании, съезды к рядам стоянок (R1–R4), подъезд (E→DW), дорога к сервису (DW–G)
+// Кольцо вокруг территории компании (общественная дорога), ворота к проездам стоянок (R1–R6), к сервису — от узла G на южной стороне
 // и город вокруг: кольца и улицы. Тупиков в море нет — техника всегда на виду.
 const RN = {
-  A: [8.5, 7.5], N: [22.5, 7.5], B: [32.5, 7.5], R1: [32.5, 18.9], R2: [32.5, 22.95], E: [32.5, 24.5], R3: [32.5, 27.45], R4: [32.5, 30.2],
-  C: [32.5, 31.5], K: [26.5, 31.5], G: [17.5, 31.5], S: [14.5, 31.5], D: [8.5, 31.5], Wn: [8.5, 19.5], DW: [17.5, 24.5],
+  A: [8.5, 7.5], N: [22.5, 7.5], B: [32.5, 7.5], R1: [32.5, 18.9], R2: [32.5, 22.95], E: [32.5, 24.5], R3: [32.5, 25.85], R4: [32.5, 28.55],
+  R5: [32.5, 31.25], R6: [32.5, 33.95], C: [32.5, 36.5], K: [26.5, 36.5], G: [17.5, 36.5], S: [14.5, 36.5], D: [8.5, 36.5], Wn: [8.5, 19.5],
   N3: [22.5, 3.5], NW3: [14.5, 3.5], NE3: [40.5, 3.5], B2: [40.5, 7.5], B3: [50.5, 7.5], E2: [40.5, 24.5], E3: [50.5, 24.5], BX: [58.5, 24.5],
-  C2: [40.5, 31.5], W3n: [3.5, 13.5], W3: [3.5, 19.5], W40: [3.5, 40.5], S4: [14.5, 40.5], M40: [26.5, 40.5], E40: [40.5, 40.5], F40: [50.5, 40.5],
+  C2: [40.5, 36.5], W3n: [3.5, 13.5], W3: [3.5, 19.5], W40: [3.5, 40.5], S4: [14.5, 40.5], M40: [26.5, 40.5], E40: [40.5, 40.5], F40: [50.5, 40.5],
   S5: [14.5, 50.5], M50: [26.5, 50.5], E50: [40.5, 50.5], F50: [50.5, 50.5]
 };
 const RE = {
-  A: ['N', 'Wn'], N: ['A', 'B', 'N3'], B: ['N', 'R1', 'B2'], R1: ['B', 'R2'], R2: ['R1', 'E'], E: ['R2', 'R3', 'DW', 'E2'], R3: ['E', 'R4'], R4: ['R3', 'C'],
-  C: ['R4', 'K', 'C2'], K: ['C', 'G', 'M40'], G: ['K', 'S', 'DW'], S: ['G', 'D', 'S4'], D: ['S', 'Wn'], Wn: ['D', 'A', 'W3'], DW: ['E', 'G'],
+  A: ['N', 'Wn'], N: ['A', 'B', 'N3'], B: ['N', 'R1', 'B2'], R1: ['B', 'R2'], R2: ['R1', 'E'], E: ['R2', 'R3', 'E2'], R3: ['E', 'R4'], R4: ['R3', 'R5'],
+  R5: ['R4', 'R6'], R6: ['R5', 'C'], C: ['R6', 'K', 'C2'], K: ['C', 'G', 'M40'], G: ['K', 'S'], S: ['G', 'D', 'S4'], D: ['S', 'Wn'], Wn: ['D', 'A', 'W3'],
   N3: ['N', 'NW3', 'NE3'], NW3: ['N3'], NE3: ['N3', 'B2'], B2: ['B', 'NE3', 'B3', 'E2'], B3: ['B2', 'E3'], E2: ['E', 'B2', 'E3', 'C2'], E3: ['E2', 'B3', 'BX', 'F40'],
   BX: ['E3'], C2: ['C', 'E2', 'E40'], W3n: ['W3'], W3: ['W3n', 'Wn', 'W40'], W40: ['W3', 'S4'], S4: ['S', 'W40', 'M40', 'S5'], M40: ['K', 'S4', 'E40', 'M50'],
   E40: ['C2', 'M40', 'F40', 'E50'], F40: ['E3', 'E40', 'F50'], S5: ['S4', 'M50'], M50: ['M40', 'S5', 'E50'], E50: ['E40', 'M50', 'F50'], F50: ['F40', 'E50']
@@ -902,11 +902,11 @@ function bfs(graph, from, to) {
 }
 const EDGES = [];
 for (const [a, list] of Object.entries(RE)) for (const c of list) if (a < c) EDGES.push([a, c]);
-// катается по кольцу и улицам; подъезд к стоянкам (DW) — только по делу
-const CRUISE_EDGES = EDGES.filter(([a, c]) => a !== 'DW' && c !== 'DW');
+// катается по кольцу и улицам; на территорию компании заезжает только по делу (через свои ворота)
+const CRUISE_EDGES = EDGES;
 
 /* ---------- город: дома вдоль улиц (у каждого — место для машины) и природа ---------- */
-const inYard = (x, y) => x > 7.2 && x < 33.8 && y > 6.2 && y < 32.8;
+const inYard = (x, y) => x > 7.2 && x < 33.8 && y > 6.2 && y < 37.8;
 const HOUSES = [];
 (function town() {
   const ROOF = ['#c0392b', '#d35400', '#16a085', '#2c3e50', '#8e44ad', '#b9770e'];
@@ -943,7 +943,7 @@ const HOUSES = [];
     else if (t === T.GRASS && r < 0.22) addObj({ x: jx, y: jy, draw: drawTree });
     else if (t === T.GRASS && r < 0.36) addObj({ x: jx, y: jy, h: 16 + Math.floor(r * 20), lean: r > 0.3 ? -1 : 1, seed: r * 9, draw: drawPalm });
   }
-  for (const [x, y] of [[27.5, 11.5], [29.6, 13.6], [28.4, 15.2], [9.8, 23.4], [9.6, 26.8], [9.8, 29.8]]) {
+  for (const [x, y] of [[27.5, 11.5], [29.6, 13.6], [28.4, 15.2], [9.8, 23.4], [9.6, 26.8], [9.8, 29.8], [10.2, 32.4], [12.9, 33.5], [15.3, 32.2], [10.6, 34.9], [14.2, 35.0]]) {
     addObj({ x, y, h: 17 + Math.floor(hash(x * 7, y) * 8), lean: hash(y, x) > 0.5 ? 1 : -1, seed: x, draw: drawPalm });
   }
 })();
@@ -960,13 +960,15 @@ for (const p of [[66.3, 17.5], [66.6, 22.5], [66.4, 28.5], [66.1, 33.5]]) BEACH.
 /* ---------- пешеходные точки ---------- */
 const WN = {
   DO: [16.5, 16.75], CW: [10.3, 18.4], CE: [17.8, 16.9], GS: [17.75, 21.3], LW: [18.5, 18.9], CWl: [18.5, 22.95], DWW: [17.8, 23.6],
-  GAS: [17.5, 25.6], GA: [13.5, 25.6], S1: [31.35, 18.9], BK: [31.4, 21.0], S2: [31.35, 23.4], GT: [31.35, 24.5], MK: [31.4, 25.8],
-  BL1: [31.35, 27.45], BL2: [31.35, 30.2], BW1: [18.35, 27.45], BW2: [18.35, 30.2], RX: [33.6, 24.5], BE: [58.9, 24.5]
+  GAS: [17.5, 25.6], GA: [13.5, 25.6], S1: [31.35, 18.9], BK: [31.4, 21.0], S2: [31.35, 23.4], GT: [31.35, 24.5], MK: [31.4, 26.5],
+  BL1: [31.35, 25.85], BL2: [31.35, 28.55], BL3: [31.35, 31.25], BL4: [31.35, 33.95],
+  BW1: [18.35, 25.85], BW2: [18.35, 28.55], BW3: [18.35, 31.25], BW4: [18.35, 33.95], RX: [33.6, 24.5], BE: [58.9, 24.5]
 };
 const WE = {
   DO: ['CW', 'CE'], CW: ['DO'], CE: ['DO', 'GS', 'LW'], GS: ['CE', 'LW', 'CWl', 'DWW'], LW: ['CE', 'GS', 'S1'], CWl: ['GS', 'DWW', 'S2'],
-  DWW: ['GS', 'CWl', 'GAS', 'GT', 'BW1'], GAS: ['DWW', 'GA'], GA: ['GAS'], S1: ['LW', 'BK'], BK: ['S1', 'S2'], S2: ['BK', 'CWl', 'GT'],
-  GT: ['S2', 'DWW', 'MK', 'RX', 'BL1'], MK: ['GT'], BL1: ['GT', 'BL2', 'BW1'], BL2: ['BL1', 'BW2'], BW1: ['DWW', 'BL1', 'BW2'], BW2: ['BW1', 'BL2'],
+  DWW: ['GS', 'CWl', 'GAS', 'BW1'], GAS: ['DWW', 'GA', 'BW1'], GA: ['GAS'], S1: ['LW', 'BK'], BK: ['S1', 'S2'], S2: ['BK', 'CWl', 'GT'],
+  GT: ['S2', 'MK', 'RX', 'BL1'], MK: ['GT', 'BL1'], BL1: ['GT', 'MK', 'BL2', 'BW1'], BL2: ['BL1', 'BL3', 'BW2'], BL3: ['BL2', 'BL4', 'BW3'], BL4: ['BL3', 'BW4'],
+  BW1: ['DWW', 'GAS', 'BL1', 'BW2'], BW2: ['BW1', 'BL2', 'BW3'], BW3: ['BW2', 'BL3', 'BW4'], BW4: ['BW3', 'BL4'],
   RX: ['GT', 'BE'], BE: ['RX']
 };
 const zoneOf = (p) => (p[0] >= 11 && p[0] < 26 && p[1] >= 10 && p[1] < 16 ? 'office'
@@ -1017,14 +1019,19 @@ function walkRoute(from, to, via) {
 }
 
 /* ---------- техника ---------- */
-// Стоянки: у каждого вида — свои места, с запасом: машины 30 (3 ряда), скутеры 50 и мотоциклы 30 (4 ряда байков).
-// Каждый ряд выходит на свой проезд (lane), проезды — на кольцо у въезда.
-const LANE = { AB: { y: 18.9, node: 'R1' }, C: { y: 22.95, node: 'R2' }, D: { y: 24.5, node: 'E' }, F: { y: 27.45, node: 'R3' }, H: { y: 30.2, node: 'R4' } };
+// Стоянки: у каждого вида — свои места, с запасом: машины 30 (3 ряда), скутеры 100 и мотоциклы 60 (8 рядов байков).
+// Каждый ряд выходит на свой проезд (lane) внутри территории, проезды — через свои ворота на кольцо.
+const LANE = {
+  AB: { y: 18.9, node: 'R1', k: 'car' }, C: { y: 22.95, node: 'R2', k: 'car' },
+  B1: { y: 25.85, node: 'R3' }, B2: { y: 28.55, node: 'R4' }, B3: { y: 31.25, node: 'R5' }, B4: { y: 33.95, node: 'R6' }
+};
+// ряды байков: спина к спине по два, лицом к своему проезду (первый ряд — к проезду машин)
+const BIKE_ROWS = [[24.05, 'C'], [24.95, 'B1'], [26.75, 'B1'], [27.65, 'B2'], [29.45, 'B2'], [30.35, 'B3'], [32.15, 'B3'], [33.05, 'B4']];
 const SLOTS = { car: [], moto: [], scooter: [] };
 for (const [y, lane] of [[17.6, 'AB'], [20.2, 'AB'], [21.7, 'C']]) for (let i = 0; i < 10; i++) SLOTS.car.push({ x: 19.6 + i * 1.15, y, lane, v: null });
 {
   let k = 0;
-  for (const [y, lane] of [[25.7, 'D'], [26.6, 'F'], [28.3, 'F'], [29.2, 'H']]) for (let i = 0; i < 20; i++) (k++ < 50 ? SLOTS.scooter : SLOTS.moto).push({ x: 18.9 + i * 0.55, y, lane, v: null });
+  for (const [y, lane] of BIKE_ROWS) for (let i = 0; i < 20; i++) (k++ < 100 ? SLOTS.scooter : SLOTS.moto).push({ x: 18.9 + i * 0.55, y, lane, v: null });
 }
 // Сервис: подъёмник, 3 места в гараже и стоянка сервиса на 10 мест перед ним
 const GWAIT = [{ x: 15.7, y: 21.0, dir: 'y' }, { x: 15.7, y: 23.5, dir: 'y' }, { x: 12.1, y: 23.9, dir: 'x' }]
@@ -1193,8 +1200,8 @@ function cruiseNext(v) {
     const free = HOUSES.filter((h) => !h.v && !h.owner);
     if (free.length && goHouse(v, pick(free), 'visit')) return;
   }
-  const opts = RE[n].filter((m) => m !== v.prev && m !== 'DW');
-  const next = pick(opts.length ? opts : RE[n].filter((m) => m !== 'DW'));
+  const opts = RE[n].filter((m) => m !== v.prev);
+  const next = pick(opts.length ? opts : RE[n]);
   v.prev = n; v.node = next; v.path = [RN[next].slice()]; v.cb = () => cruiseNext(v);
 }
 // Машина в аренде «катается» по острову (маршрут условный) или стоит у дома
@@ -1207,7 +1214,7 @@ function startCruise(v, randomPlace) {
     const t = Math.random();
     v.x = lerp(RN[a][0], RN[c][0], t); v.y = lerp(RN[a][1], RN[c][1], t);
     setCruise(v, a, c);
-  } else setCruise(v, v.prev || 'DW', v.node || 'E');
+  } else setCruise(v, v.prev || 'R2', v.node || 'E');
 }
 // перехватить технику у «катания по острову»: fn вызовется, когда она доедет до узла дороги
 function takeControl(v, fn) {
@@ -1228,24 +1235,24 @@ function routeToSlot(v, s) {
 }
 function routeFromSlot(v) {
   const s = v.slot;
-  const L = LANE[s ? s.lane : 'D'];
+  const L = LANE[s ? s.lane : 'C'];
   v.node = L.node;
-  v.prev = L.node === 'E' ? 'DW' : pick(RE[L.node]);
+  v.prev = pick(RE[L.node]);
   return [[s ? s.x : v.x, L.y], [31.6, L.y], RN[L.node].slice()];
 }
-// гараж: въезд и выезд по дороге сервиса (x = 17.5) к узлу G на кольце
+// гараж: въезд и выезд по своему проезду сервиса (x = 17.5) через ворота к узлу G на кольце
 function routeFromGarage(v) {
   let pts;
   if (LIFT.v === v) pts = [[LIFT.x, 23.3], [13.5, 25.4], [17.5, 25.5]];
   else if (v.gspot && v.gspot.row === 'L') pts = [[v.x, 28.05], [17.5, 28.05]];
   else pts = [[v.x, Math.min(v.y + 0.6, 24.6)], [13.5, 25.4], [17.5, 25.5]];
-  v.node = 'G'; v.prev = 'DW';
-  return [...pts, RN.G.slice()];
+  v.node = 'G'; v.prev = null;
+  return [...pts, [17.5, 35.6], RN.G.slice()];
 }
 function routeToGarage(v, spot) {
   const nodes = bfs(RE, v.node || 'E', 'G').slice(1).map((n) => RN[n].slice());
-  if (spot.row === 'L') return [...nodes, [17.5, 28.05], [spot.x, 28.05], [spot.x, spot.y]];
-  return [...nodes, [17.5, 25.5], [13.5, 25.4], [spot.x, Math.min(spot.y + 0.6, 24.6)], [spot.x, spot.y]];
+  if (spot.row === 'L') return [...nodes, [17.5, 35.6], [17.5, 28.05], [spot.x, 28.05], [spot.x, spot.y]];
+  return [...nodes, [17.5, 35.6], [17.5, 25.5], [13.5, 25.4], [spot.x, Math.min(spot.y + 0.6, 24.6)], [spot.x, spot.y]];
 }
 function nearPoint(v) {
   const s = v.slot;
@@ -1337,7 +1344,7 @@ function assignHomes() {
     a.home = i === 0 ? { p: [21.4, 12.45], via: [20.0, 12.45], pose: 'sit', face: 1, desk: 'fd', client: [21.4, 13.75] } : { p: [22.6 + (i - 1) * 0.5, 14.4], pose: 'stand', face: 1, client: [22.6 + (i - 1) * 0.5, 14.9] };
   });
   (groups.service || []).forEach((a, i) => { a.home = { p: i === 0 ? [12.55, 22.45] : [14.7, 24.0 - i * 0.55], pose: 'stand', face: 1 }; });
-  (groups.marketing || []).forEach((a, i) => { a.home = { p: [31.4, 25.8 + i * 0.4], pose: 'megaphone', face: 1 }; });
+  (groups.marketing || []).forEach((a, i) => { a.home = { p: [31.4, 26.5 + i * 0.4], pose: 'megaphone', face: 1 }; });
   (groups.delivery || []).forEach((a, i) => { a.home = { p: [31.4, 20.9 + i * 0.35], pose: 'stand', face: -1 }; });
 }
 // Скутер сотрудника: на работе — на стоянке сотрудников, вне смены — у его дома на острове
@@ -1599,7 +1606,7 @@ function* issueScene(v, who) {
   if (v.slot) { pts = routeFromSlot(v); leaveSlot(v); }
   else if (v.gspot || LIFT.v === v) { pts = routeFromGarage(v); leaveGarage(v); }
   else if (v.atHouse) { const h = v.atHouse; h.v = null; v.atHouse = null; v.mode = null; v.node = h.edge[0]; v.prev = h.edge[1]; pts = [h.road.slice(), RN[h.edge[0]].slice()]; }
-  else { v.node = 'E'; v.prev = 'DW'; pts = [RN.E.slice()]; }
+  else { v.node = 'R2'; v.prev = 'R1'; pts = [[31.6, 22.95], RN.R2.slice()]; }
   v.z = 0;
   yield drive(v, pts);
   v.claim = false;
@@ -2482,6 +2489,7 @@ function drawCallout(c) {
 function callouts() {
   CALLOUTS.length = 0;
   TV.labelRect = null;
+  if (S.noLabels) return;   // только для снимков карты в тестах
   const items = calloutItems();
   calloutLayout(items);
   // Важные — поверх: рисуем от неважных к важным
@@ -3177,7 +3185,7 @@ function planLi(x) {
 function bossPanel(p) {
   const f = p.funnel[DESK.period] || p.funnel.day;
   const seg = ['day', 'week', 'month'].map((k) => `<button type="button" data-gm-period="${k}" aria-pressed="${DESK.period === k}">${{ day: trRu('день'), week: trRu('неделя'), month: trRu('месяц') }[k]}</button>`).join('');
-  const lamps = ['new', 'work', 'booked', 'confirmed', 'rent', 'done'].map((k) => `<span class="gm-lamp${f.counts[k] ? ' gm-on' : ''}"><b>${f.counts[k] || 0}</b><small>${esc(STAGE_RU[k])}</small></span>`).join('');
+  const lamps = ['new', 'work', 'booked', 'confirmed', 'rent', 'done'].map((k) => `<span class="gm-lamp${f.counts[k] ? ' gm-on' : ''}" title="${esc(STAGE_RU[k])}"><b>${f.counts[k] || 0}</b><small>${esc(STAGE_RU[k])}</small></span>`).join('');
   const lost = Object.entries(f.lost).map(([k, n]) => `${LOST_RU[k] || k} ${n}`).join(', ');
   const team = teamTable();
   return fold('funnel', trRu('Воронка'), `<div class="gm-lamps">${lamps}</div>
@@ -3187,7 +3195,7 @@ function bossPanel(p) {
     + `<p class="gm-links"><button type="button" class="gm-chip" data-gm-ptab="feed">📜 ${trRu('Лента за 48 ч')}</button></p>`;
 }
 function managerPanel(p) {
-  const counts = ['new', 'work', 'booked', 'confirmed'].map((k) => `<span class="gm-lamp${p.counts[k] ? ' gm-on' : ''}"><b>${p.counts[k] || 0}</b><small>${esc(STAGE_RU[k])}</small></span>`).join('');
+  const counts = ['new', 'work', 'booked', 'confirmed'].map((k) => `<span class="gm-lamp${p.counts[k] ? ' gm-on' : ''}" title="${esc(STAGE_RU[k])}"><b>${p.counts[k] || 0}</b><small>${esc(STAGE_RU[k])}</small></span>`).join('');
   const cards = p.mine.map((r) => `<li class="gm-rq" data-gm-rq="${r.id}"><div><b>№${r.id}</b> · ${esc(CH_SHORT[r.channel] || r.channel)} ${stagePill(r.stage)}<small> · ${ageStr(r.age)}</small></div>
       <div>${esc(r.what || trRu('без модели'))}${r.from ? ` · ${dmShort(r.from)}${r.to ? `–${dmShort(r.to)}` : ''}` : ''}${r.by ? ` · <small>${esc(r.by)}</small>` : ''}</div>
       ${r.booking ? `<small>${esc(r.booking.vehicle)}${r.booking.prepaid ? ` · ${trRu('предоплата')} ${money(r.booking.prepaid)}` : ''}</small>` : ''}</li>`).join('');
@@ -3565,7 +3573,7 @@ function mount(view, api) {
     buildStatic();
     if (document.fonts && document.fonts.load) document.fonts.load('8px "Press Start 2P"').then(buildStatic).catch(() => {});
     S.zoom = cssW >= 1250 ? 2 : cssW >= 700 ? 1.5 : 1;
-    if (cssW >= 1000) centerOn(25, 19.5); else if (cssW >= 700) centerOn(21, 19); else centerOn(18, 16);
+    if (cssW >= 1000) centerOn(24, 21.5); else if (cssW >= 700) centerOn(21, 20); else centerOn(18, 16);
     let seen = false;
     try { seen = localStorage.getItem('gm.introSeen') === '1'; } catch (e) { /* без хранилища */ }
     startIntro(seen);
@@ -3586,5 +3594,5 @@ const debugState = () => ({
   bubbles: PEOPLE.filter((a) => a.bubble && a.bubble.until > S.rt).map((a) => ({ sid: a.sid || null, text: a.bubble.text }))
 });
 // focus — открыть карточку машины по номеру (для тестов и ссылок из портала)
-window.STAFF_GAME = { mount, debugState, focus: (plate) => focusVehicle(plate), debugSprite: (body, color, dir, sgn, r) => vehSprite(body, color, dir, sgn, r).toDataURL() };
+window.STAFF_GAME = { mount, debugState, focus: (plate) => focusVehicle(plate), debugView: (x, y, z, clean) => { S.zoom = clamp(z || S.zoom, 1, 4); S.noLabels = Boolean(clean); centerOn(x, y); }, debugTile: (x, y) => tAt(x, y), debugSprite: (body, color, dir, sgn, r) => vehSprite(body, color, dir, sgn, r).toDataURL() };
 })();
