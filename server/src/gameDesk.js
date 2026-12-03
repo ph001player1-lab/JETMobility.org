@@ -28,7 +28,7 @@ import { listVehicles } from './fleetStore.js';
 import { isSold } from './sold.js';
 import { dealContext, dealOf, isMine } from './requestDeals.js';
 import { tasksFor } from './internalRequests.js';
-import { collectProblems } from './dashboard.js';
+import { collectProblems, workingMinutes } from './dashboard.js';
 import { moneyJournal } from './finbot.js';
 import { marketingReport, allSources } from './marketing.js';
 import { agentCabinetData } from './agent.js';
@@ -135,7 +135,8 @@ function todayPlan(cars, now, withClients) {
     for (const s of c.segments || []) {
       const from = Date.parse(s.from);
       const to = Date.parse(s.to);
-      const client = withClients ? s.client || null : null;
+      // Клиент в статусе — объект { name, phone }: во «Входящие» и в план — только имя
+      const client = withClients ? (typeof s.client === 'string' ? s.client : s.client?.name) || null : null;
       if (s.kind === 'reserve' && from >= a && from < b) {
         out.push({ kind: 'pickup', at: s.from, allDay: from === a, ...carBase(c), client, done: c.status === 'rent' });
       }
@@ -250,8 +251,9 @@ async function managerDesk(staff, ctx) {
   const counts = { new: 0, work: 0, booked: 0, confirmed: 0 };
   for (const x of mine) counts[x.deal.stage] = (counts[x.deal.stage] || 0) + 1;
   const takenToday = deals.filter((x) => mineOf(x) && x.r.taken_at && Date.parse(x.r.taken_at) >= today);
+  // Ответ клиенту — только рабочие часы (10:00–19:00), как в «Обзоре»: заявка, пришедшая ночью и взятая утром, — не «10 часов ожидания»
   const answer = takenToday.length
-    ? Math.round(takenToday.reduce((s, x) => s + (Date.parse(x.r.taken_at) - Date.parse(x.r.created_at)), 0) / takenToday.length / 60000) : null;
+    ? Math.round(takenToday.reduce((s, x) => s + workingMinutes(Date.parse(x.r.created_at), Date.parse(x.r.taken_at)), 0) / takenToday.length) : null;
   const bookedToday = deals.filter((x) => mineOf(x) && x.deal.booking?.at && Date.parse(x.deal.booking.at) >= today).length;
   const free = { car: 0, scooter: 0, moto: 0 };
   for (const c of cars) if (c.status === 'free') free[typeOf(c.type)]++;

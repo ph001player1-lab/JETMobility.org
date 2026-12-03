@@ -68,7 +68,8 @@ import { gameDesk } from './gameDesk.js';
 import { financeAiLog, financeAiIgnore, financeAiRetry } from './groupFinance.js';
 import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored as finIgnore, finMessages, parsing as finParsing, moneyJournal } from './finbot.js';
 import { isOwnerOrAdmin } from './opPerms.js';
-import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, notesOf, WorkError } from './requestWork.js';
+import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, directRequest, notesOf, WorkError } from './requestWork.js';
+import { directAll } from './requestDirect.js';
 import { botsOverview, botsChats, botsChat, botsChatSend, botsChatHold, botsSettings, botsRemindersRun } from './botsPortal.js';
 import { chatForRequest } from './botChats.js';
 import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm } from './requestDeals.js';
@@ -668,6 +669,7 @@ async function requests(req, res) {
   // Телефон клиента — только тем, кому открыты контакты клиентов
   const contacts = can(staff, 'clients.view');
   const ctx = await dealContext();
+  const directs = directAll();
   const rows = db.listRecentRequests(100).map((r) => ({
     id: r.id,
     createdAt: r.created_at,
@@ -694,6 +696,8 @@ async function requests(req, res) {
     notes: notesOf(r.id),
     // Есть переписка с клиентом (WhatsApp / Telegram-бот) — её можно открыть и ответить из портала
     hasChat: Boolean(chatForRequest(r)),
+    // Менеджер ведёт клиента со своего номера (личный WhatsApp, Telegram, звонки) — кто и откуда
+    direct: directs.get(r.id) || null,
     // Этап сделки (новая → в работе → бронь → подтверждена → в аренде → завершена / отказ) и что по ней сделано
     ...withDeal(r, ctx, staff)
   }));
@@ -792,6 +796,7 @@ async function requestWork(staff, req, res, action) {
     if (action === 'take') await takeFromPortal(body.id, staff);
     else if (action === 'decline') await declineFromPortal(body.id, staff);
     else if (action === 'release') await releaseFromPortal(body.id, staff, isOwnerOrAdmin(staff));
+    else if (action === 'direct') directRequest(body.id, staff, body, isOwnerOrAdmin(staff));
     else commentRequest(body.id, staff, body.text);
   } catch (err) {
     if (err instanceof WorkError) {
@@ -1170,6 +1175,7 @@ const ROUTES = {
   'POST /api/staff/requests/decline': signedIn((staff, req, res) => requestWork(staff, req, res, 'decline')),
   'POST /api/staff/requests/release': signedIn((staff, req, res) => requestWork(staff, req, res, 'release')),
   'POST /api/staff/requests/comment': signedIn((staff, req, res) => requestWork(staff, req, res, 'comment')),
+  'POST /api/staff/requests/direct': signedIn((staff, req, res) => requestWork(staff, req, res, 'direct')),
   // Сделка: этап (доска, отказ), варианты техники для брони, подтверждение брони клиенту
   'POST /api/staff/requests/stage': signedIn(requestStage),
   'GET /api/staff/requests/deal': signedIn(requestDealOptions),

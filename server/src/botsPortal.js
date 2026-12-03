@@ -26,6 +26,7 @@ import {
   managerSign, todayCounts, waitingClients, workingMinutes, logOut
 } from './botChats.js';
 import { CLIENT_STYLE_DEFAULT } from './botStyle.js';
+import { directOf } from './requestDirect.js';
 import { botAiSettings, saveBotAiSettings, botAiToday } from './botAi.js';
 import { sttHealth } from './stt.js';
 import { reminderSettings, saveReminderSettings, upcomingReminders, recentReminders, remindersTick } from './botReminders.js';
@@ -67,6 +68,8 @@ export function attentionList(now = Date.now()) {
   }
   for (const w of waitingClients(openRequestFor, now)) {
     if (w.minutes < WAITING_MIN) continue;
+    // Менеджер ведёт этого клиента со своего номера — ответ идёт там, не в чате бота
+    if (w.request && directOf(w.request.id)) continue;
     out.push({
       kind: 'client_waiting', level: w.minutes >= 120 ? 'error' : 'warning', minutes: w.minutes, chatKey: w.chat.chat_key,
       client: w.chat.name || '', requestId: w.request?.id || null, heldBy: w.held?.name || w.request?.taken_by_name || null, at: w.chat.last_client_at

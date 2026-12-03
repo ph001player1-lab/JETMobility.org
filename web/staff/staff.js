@@ -2186,7 +2186,7 @@
   function reqWorkBlock(r) {
     // «Переписка»: что клиент писал боту и менеджеру; ответить клиенту прямо отсюда
     const chatBtn = r.hasChat ? `<button type="button" class="btn btn--small" data-req-chat="${r.id}">🗨 ${esc(t('req.chat'))}</button>` : '';
-    if (!state.canWorkRequests || r.archived) return `${reqNotes(r)}${chatBtn ? `<div class="req__actions req__work">${chatBtn}</div>` : ''}`;
+    if (!state.canWorkRequests || r.archived) return `${directLine(r)}${reqNotes(r)}${chatBtn ? `<div class="req__actions req__work">${chatBtn}</div>` : ''}`;
     const btns = [];
     if (r.status === 'new') {
       btns.push(`<button type="button" class="btn btn--small btn--primary" data-req-take="${r.id}">✋ ${esc(t('req.take'))}</button>`);
@@ -2196,6 +2196,22 @@
     }
     if (state.reqComment !== r.id) btns.push(`<button type="button" class="btn btn--small" data-req-comment="${r.id}">💬 ${esc(t('req.comment'))}</button>`);
     if (chatBtn) btns.push(chatBtn);
+    // «📱 Веду с личного номера» — кто взял заявку (или владелец и админ); снять — он же
+    const mayDirect = r.status === 'taken' && (r.mine || state.canReleaseRequests);
+    if (mayDirect && !r.direct && state.reqDirect !== r.id) btns.push(`<button type="button" class="btn btn--small" data-req-direct="${r.id}">📱 ${esc(t('req.direct'))}</button>`);
+    if (r.direct && (mayDirect || r.direct.byEmail === state.user?.email)) btns.push(`<button type="button" class="btn btn--small" data-req-direct-off="${r.id}">🤖 ${esc(t('req.directOff'))}</button>`);
+    const directForm = state.reqDirect === r.id ? `
+      <form class="req-note-form req-direct-form" data-req-direct-form="${r.id}">
+        <p class="muted">${esc(t('req.directHint'))}</p>
+        <div class="req__actions">
+          <select class="search" name="channel" aria-label="${esc(t('req.directWhere'))}">
+            <option value="whatsapp">💬 WhatsApp</option><option value="telegram">✈️ Telegram</option><option value="phone">📞 ${esc(t('req.direct.phone'))}</option>
+          </select>
+          <input class="search" name="contact" maxlength="60" autocomplete="off" placeholder="${esc(t('req.directPh'))}" aria-label="${esc(t('req.directPh'))}">
+        </div>
+        <div class="req__actions"><button type="submit" class="btn btn--small btn--primary">${esc(t('req.directSave'))}</button>
+          <button type="button" class="btn btn--small" data-req-direct-cancel>${esc(t('req.cancel'))}</button></div>
+      </form>` : '';
     const form = state.reqComment === r.id ? `
       <form class="req-note-form" data-req-note-form="${r.id}">
         <textarea class="search" name="text" rows="2" maxlength="2000" placeholder="${esc(t('req.commentPh'))}" required></textarea>
@@ -2203,7 +2219,16 @@
           <button type="button" class="btn btn--small" data-req-comment-cancel>${esc(t('req.cancel'))}</button></div>
       </form>` : '';
     const msg = state.reqWorkMsg?.id === r.id ? `<p class="md-status is-${state.reqWorkMsg.kind}" role="status">${esc(state.reqWorkMsg.text)}</p>` : '';
-    return `${reqNotes(r)}<div class="req__actions req__work">${btns.join('')}</div>${form}${msg}`;
+    return `${directLine(r)}${reqNotes(r)}<div class="req__actions req__work">${btns.join('')}</div>${form}${directForm}${msg}`;
+  }
+
+  /** Менеджер ведёт клиента со своего номера: кто, откуда, с какого времени */
+  const DIRECT_ICON = { whatsapp: '💬 WhatsApp', telegram: '✈️ Telegram', phone: '📞' };
+  function directLine(r) {
+    const d = r.direct;
+    if (!d) return '';
+    const where = d.channel === 'phone' ? `📞 ${t('req.direct.phone')}` : DIRECT_ICON[d.channel] || d.channel;
+    return `<div class="req__line req-direct">📱 ${esc(t('req.directLine', { name: d.by || '—', where: `${where}${d.contact ? ` ${d.contact}` : ''}`, time: dateTime(d.at) }))}</div>`;
   }
 
   function reqNotes(r) {
@@ -2213,6 +2238,8 @@
     const what = (n) => (n.kind === 'comment' ? n.text
       : n.kind === 'stage' ? `${t('req.note.stage')} → «${t(`rq.stage.${n.text}`)}»`
         : n.kind === 'lost' ? `${t('req.note.lost')}${n.text ? ` (${lostText(n.text)})` : ''}`
+          : n.kind === 'direct' ? `📱 ${t('req.note.direct')}${n.text ? ` (${String(n.text).replace(/^phone/, t('req.direct.phone')).replace(/^whatsapp/, 'WhatsApp').replace(/^telegram/, 'Telegram')})` : ''}`
+            : n.kind === 'direct_off' ? `🤖 ${t('req.note.direct_off')}`
           : t(`req.note.${n.kind}`) + (n.text ? ` (${n.text})` : ''));
     return `<ul class="req-notes">${list.map((n) => `<li><span class="muted">${esc(dateTime(n.at))} · ${esc(n.by || '—')}:</span> ${n.kind === 'comment' ? '💬 ' : ''}${esc(what(n))}</li>`).join('')}</ul>`;
   }
@@ -2222,11 +2249,13 @@
     try {
       await api(`/requests/${action}`, { body: { id, ...body } });
       if (action === 'comment') state.reqComment = null;
-      const text = { take: t('req.tookOk', { id }), decline: t('req.declinedOk'), release: t('req.releasedOk'), comment: t('req.commentOk') }[action];
+      if (action === 'direct') state.reqDirect = null;
+      const text = { take: t('req.tookOk', { id }), decline: t('req.declinedOk'), release: t('req.releasedOk'), comment: t('req.commentOk'), direct: body.off ? t('req.directOffOk') : t('req.directOk') }[action];
       state.reqWorkMsg = { id, kind: 'ok', text };
     } catch (err) {
       const text = err.code === 'already_taken' ? t('req.alreadyTaken', { name: err.data?.by || '—' })
-        : err.code === 'not_yours' ? t('req.notYours') : err.code === 'not_new' || err.code === 'not_taken' ? t('req.changed') : t('req.actionFailed');
+        : err.code === 'not_yours' ? t('req.notYours') : err.code === 'not_new' || err.code === 'not_taken' ? t('req.changed')
+          : err.code === 'take_first' ? t('req.directTakeFirst') : t('req.actionFailed');
       state.reqWorkMsg = { id, kind: 'error', text };
     }
     await loadData();
@@ -2887,6 +2916,20 @@
         return undefined;
       }
       if (event.target.closest('[data-req-comment-cancel]')) { state.reqComment = null; return render(); }
+      const direct = event.target.closest('[data-req-direct]');
+      if (direct) {
+        state.reqDirect = Number(direct.dataset.reqDirect);
+        render();
+        document.querySelector(`[data-req-direct-form="${state.reqDirect}"] select`)?.focus();
+        return undefined;
+      }
+      if (event.target.closest('[data-req-direct-cancel]')) { state.reqDirect = null; return render(); }
+      const directOff = event.target.closest('[data-req-direct-off]');
+      if (directOff) {
+        directOff.disabled = true;
+        reqWork('direct', Number(directOff.dataset.reqDirectOff), { off: true });
+        return undefined;
+      }
       const req = event.target.closest('[data-req]');
       if (req) {
         state.reqFilter = req.dataset.req;
@@ -2960,6 +3003,13 @@
         event.preventDefault();
         const text = noteForm.elements.text.value.trim();
         if (text) { noteForm.querySelector('button[type=submit]').disabled = true; reqWork('comment', Number(noteForm.dataset.reqNoteForm), { text }); }
+        return;
+      }
+      const directForm = event.target.closest?.('[data-req-direct-form]');
+      if (directForm) {
+        event.preventDefault();
+        directForm.querySelector('button[type=submit]').disabled = true;
+        reqWork('direct', Number(directForm.dataset.reqDirectForm), { channel: directForm.elements.channel.value, contact: directForm.elements.contact.value.trim() });
         return;
       }
       if (state.tab === 'journal' && journal.onSubmit(event)) return;
