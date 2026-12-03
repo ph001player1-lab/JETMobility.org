@@ -849,8 +849,8 @@
     if (tab === 'cabinet') cabinet.load(state.cabinetPreview);
     if (tab === 'invest') investor.load(state.investorPreview);
     if (tab === 'site' && !state.models) loadModels();
-    // «Парк»: свежие данные при входе (новый инвестор, правки на другой вкладке) — не ждём таймера
-    if (tab === 'fleet') loadData();
+    // «Парк» и календарь: свежие данные при входе (новый инвестор, статус поменяли на другой вкладке или на телефоне)
+    if (tab === 'fleet' || tab === 'calendar') loadData();
     if (tab === 'server') startServerPolling();
     else stopServerPolling();
     if (fromHistory) { /* шаг уже в истории */ } else if (changed && !replace) historyPush({ tab });
@@ -2071,7 +2071,8 @@
               const w = Math.max(x(Date.parse(s.to)) - left, 4);
               // Клиент — в подсказке; на компьютере ещё и подписью на полосе (если влезает)
               const who = [s.client?.name, s.client?.phone].filter(Boolean).join(' · ');
-              return `<div class="bar bar--${s.kind}${s.ws ? ' bar--ws' : ''}" data-cal-car="${esc(car.plate)}" style="left:${left}px;width:${w}px" title="${esc(`${STATUS[s.kind]}: ${dateTime(s.from)} → ${dateTime(s.to)}${who ? ` · ${who}` : ''}${s.ws ? ` · ${t('cal.wsOnly')}` : ''}`)}">${who && w >= 46 ? `<span class="bar__who">${esc(s.client.name || s.client.phone)}</span>` : ''}</div>`;
+              // Из Автопроката: не проверено — пунктиром «нужна проверка»; проверили «Верно: Автопрокат» — обычной полосой
+              return `<div class="bar bar--${s.kind}${s.ws && !s.ok ? ' bar--ws' : ''}" data-cal-car="${esc(car.plate)}" style="left:${left}px;width:${w}px" title="${esc(`${STATUS[s.kind]}: ${dateTime(s.from)} → ${dateTime(s.to)}${who ? ` · ${who}` : ''}${s.ws ? ` · ${t(s.ok ? 'cal.wsChecked' : 'cal.wsOnly')}` : ''}`)}">${who && w >= 46 ? `<span class="bar__who">${esc(s.client.name || s.client.phone)}</span>` : ''}</div>`;
             }).join('')}
             <div class="now-line" style="left:${nowX}px"></div>
           </div>

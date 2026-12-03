@@ -239,7 +239,7 @@ export function portalSnapshot(units, now = Date.now()) {
     }
     const bookings = h.bookings.filter((b) => dayStart(b.to) + DAY_MS > now && dayStart(b.from) < windowTo).sort((a, b) => a.from.localeCompare(b.from));
     for (const b of bookings) segments.push({ kind: 'reserve', from: Math.max(dayStart(b.from), windowFrom), to: Math.min(dayStart(b.to) + DAY_MS, windowTo), client: b.client || b.contact || null });
-    if (u.status === 'In Repair') segments.push({ kind: 'service', from: now - 60000, to: windowTo });
+    if (u.status === 'In Repair') segments.push({ kind: 'service', from: now - 60000, to: windowTo, card: true });
     segments.sort((a, b) => a.from - b.from);
     const portalStatus = statusOf(segments, now);
 
@@ -259,10 +259,17 @@ export function portalSnapshot(units, now = Date.now()) {
     let effective = segments;
     let needsCheck = false;
     let source = h.last ? { kind: h.last.src, by: h.last.by, at: h.last.at } : { kind: 'none' };
+    // «Верно: WS»: что было в портале на момент проверки — неверно (аренда без возврата, бронь, ремонт из карточки
+    // обрезаем на проверке), занятость из WS — подтверждена: в календаре сплошной полосой, без «нужна проверка»
+    const wsRightAt = checked && checked.status !== portalStatus ? Date.parse(checked.at) : null;
     if (checked) {
       status = checked.status;
-      // «Верно: портал» — занятость по порталу; «Верно: WS» — по обоим (что-то из WS ещё не внесено в портал)
-      effective = checked.status === portalStatus ? segments : both();
+      // «Верно: портал» — занятость по порталу; «Верно: WS» — по WS и тому, что в портале впереди
+      if (wsRightAt === null) effective = segments;
+      else {
+        const cut = segments.flatMap((x) => (x.card ? [] : x.from <= wsRightAt && wsRightAt < x.to ? (x.from < wsRightAt ? [{ ...x, to: wsRightAt }] : []) : [x]));
+        effective = [...cut, ...wsSegs.map((x) => ({ ...x, ok: true }))].sort((a, b) => a.from - b.from);
+      }
       source = { kind: 'check', by: checked.by_name || checked.by_email, at: checked.at, choice: checked.choice };
     } else if (portalHas) {
       if (wsStatus && wsStatus !== portalStatus) { needsCheck = true; effective = both(); }
@@ -279,12 +286,16 @@ export function portalSnapshot(units, now = Date.now()) {
     }
     const freeFrom = freeFromAt(effective, now, windowTo);
     // У кого техника: текущая аренда, иначе бронь сейчас или ближайшая
-    const bookingNow = bookings.find((b) => dayStart(b.from) <= now) || null;
+    // «Верно: WS» — аренда и бронь портала, шедшие в момент проверки, не считаются
+    const stale = (from, to) => wsRightAt !== null && from <= wsRightAt && wsRightAt < to;
+    const rentNow = h.rent && !stale(h.rent.start, Infinity) ? h.rent : null;
+    const live = bookings.filter((b) => !stale(dayStart(b.from), dayStart(b.to) + DAY_MS));
+    const bookingNow = live.find((b) => dayStart(b.from) <= now) || null;
     const holderOf = (x, kind, from) => (x ? { kind, from, to: x.until ?? x.to ?? null, src: x.src, ref: x.ref, client: x.client, contact: x.contact || null, docId: x.docId } : null);
-    const holder = h.rent ? holderOf(h.rent, 'rent', dayOf(h.rent.start))
-      : holderOf(bookingNow || bookings.find((b) => dayStart(b.from) > now), 'reserve', (bookingNow || bookings.find((b) => dayStart(b.from) > now))?.from);
+    const holder = rentNow ? holderOf(rentNow, 'rent', dayOf(rentNow.start))
+      : holderOf(bookingNow || live.find((b) => dayStart(b.from) > now), 'reserve', (bookingNow || live.find((b) => dayStart(b.from) > now))?.from);
     // Отрезки WS — в плане, только пока они участвуют в занятости (проверка «верно: портал» их убирает)
-    const { plan, conflicts } = planOf(h, bookings, u, effective === segments ? [] : wsSegs, now);
+    const { plan, conflicts } = planOf(h, bookings, u, effective === segments ? [] : wsSegs, now, wsRightAt);
     return {
       id: u.id, vehicleId: u.id, plate: u.plate, model: u.model || '', wsModel: u.wsName || '', type: u.type || null,
       status, portalStatus, wsStatus, needsCheck,
@@ -293,10 +304,10 @@ export function portalSnapshot(units, now = Date.now()) {
       source, portalSig, wsSig,
       freeFrom: freeFrom === null ? null : freeFrom === Infinity ? 'later' : new Date(freeFrom).toISOString(),
       freeWeek: isFreeBetween(effective, now, now + 7 * DAY_MS),
-      needsRepair: u.status === 'Needs Repair', overdue: overdue && status === 'rent', until,
-      nextBooking: bookings.find((b) => dayStart(b.from) > now) || null,
+      needsRepair: u.status === 'Needs Repair', overdue: Boolean(rentNow) && overdue && status === 'rent', until: rentNow ? until : null,
+      nextBooking: live.find((b) => dayStart(b.from) > now) || null,
       last: h.last, history: [...h.log].reverse(), deposit: null, tariffs: [], holder,
-      segments: effective.map((x) => ({ kind: x.kind, from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString(), ...(x.client ? { client: x.client } : {}), ...(x.ws ? { ws: true } : {}) })),
+      segments: effective.map((x) => ({ kind: x.kind, from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString(), ...(x.client ? { client: x.client } : {}), ...(x.ws ? { ws: true } : {}), ...(x.ok ? { ok: true } : {}) })),
       plan, conflicts
     };
   });
@@ -310,13 +321,18 @@ export function portalSnapshot(units, now = Date.now()) {
  * (портал, отчёт группы, только WS). Бронь не может пересекаться с арендой или другой бронью —
  * такие пары в conflicts (день смены — возврат утром, выдача днём — не пересечение).
  */
-function planOf(h, bookings, u, wsSegs, now) {
+function planOf(h, bookings, u, wsSegs, now, wsRightAt = null) {
   const plan = [];
   const today = dayOf(now);
   const who = (x) => x.client || x.contact || null;
-  if (h.rent) plan.push({ kind: 'rent', from: dayOf(h.rent.start), to: h.rent.until || null, src: h.rent.src, ref: h.rent.ref, client: who(h.rent), docId: h.rent.docId || null, fixed: h.rent.fixed || false, active: true, startTs: h.rent.start });
+  // Проверили «Верно: WS» — аренда, брони и ремонт портала, что шли в момент проверки, в плане не показываем
+  const wrong = (from, to) => wsRightAt !== null && from <= wsRightAt && wsRightAt < to;
+  if (wsRightAt !== null) {
+    bookings = bookings.filter((b) => !wrong(dayStart(b.from), dayStart(b.to) + DAY_MS));
+  }
+  if (h.rent && !wrong(h.rent.start, Infinity)) plan.push({ kind: 'rent', from: dayOf(h.rent.start), to: h.rent.until || null, src: h.rent.src, ref: h.rent.ref, client: who(h.rent), docId: h.rent.docId || null, fixed: h.rent.fixed || false, active: true, startTs: h.rent.start });
   for (const b of bookings) plan.push({ kind: 'reserve', from: b.from, to: b.to, src: b.src, ref: b.ref, client: who(b), docId: b.docId || null, fixed: b.fixed || false, active: b.from <= today });
-  if (u.status === 'In Repair') plan.push({ kind: 'service', from: today, to: null, src: 'card', ref: null, client: null, active: true });
+  if (u.status === 'In Repair' && wsRightAt === null) plan.push({ kind: 'service', from: today, to: null, src: 'card', ref: null, client: null, active: true });
   const days = (p) => [p.from, p.to || '9999-12-31'];
   const cross = (a, b) => { const [af, at] = days(a); const [bf, bt] = days(b); return af < bt && bf < at; };
   // Только в WS (в портале на эти дни ничего) — тоже показываем: клиента нет, бронь нужно внести в портал
