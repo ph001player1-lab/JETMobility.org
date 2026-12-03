@@ -22,7 +22,7 @@
 
 import { bodyOf, learnBodies } from './vehicleLook.js';
 import * as db from './db.js';
-import { HttpError, sendJson } from './http.js';
+import { HttpError, sendJson, readJson } from './http.js';
 import { can, roleOf } from './roles.js';
 import { activeStaff, getRole, ADMIN_ROLE } from './access.js';
 import { staffPhones } from './staffUsers.js';
@@ -42,6 +42,8 @@ const EVENTS_BACK_MS = 48 * 3600000;
 const FEED_LIMIT = 400;
 const LOG_LIMIT = 3000;
 const FINANCE_CACHE_MS = 60000;
+// «☕ Перерыв» в игре: дольше двух часов — уже не перерыв (забыли вернуться)
+const BREAK_MAX_MS = 2 * 3600000;
 
 const iso = (ms) => new Date(ms).toISOString();
 const bangkokDay = (ms) => new Date(ms + BANGKOK_MS).toISOString().slice(0, 10);
@@ -100,7 +102,13 @@ function later(sql) {
   return { all: (...args) => { try { stmt ||= db.raw.prepare(sql); return stmt.all(...args); } catch (err) { console.error('Game query failed:', err.message); return []; } } };
 }
 
+// Перерыв сотрудника (кнопка «☕ Перерыв» в своей карточке в игре): начало и возвращение
+db.raw.exec(`CREATE TABLE IF NOT EXISTS game_breaks (email TEXT PRIMARY KEY, since TEXT NOT NULL, ended_at TEXT)`);
+
 const q = {
+  breaks: db.raw.prepare('SELECT email, since, ended_at FROM game_breaks WHERE since >= ? OR ended_at >= ?'),
+  breakOn: db.raw.prepare('INSERT INTO game_breaks (email, since, ended_at) VALUES (?, ?, NULL) ON CONFLICT(email) DO UPDATE SET since = excluded.since, ended_at = NULL'),
+  breakOff: db.raw.prepare('UPDATE game_breaks SET ended_at = ? WHERE email = ? AND ended_at IS NULL'),
   shifts: db.raw.prepare(`SELECT id, ts, author, author_name, kind FROM wa_messages
     WHERE kind IN ('shift_start', 'shift_end') AND status != 'ignored' AND ts >= ? ORDER BY ts`),
   // действия за сегодня: первое (first) и последнее (at) — в группе и в портале
@@ -117,16 +125,21 @@ const q = {
   fleetBy: later(`SELECT "by" email, NULL name, MIN(at) first, MAX(at) at FROM fleet_log WHERE at >= ? AND "by" NOT LIKE 'auto%' GROUP BY "by"`),
   // события для ленты и анимаций: (from, to], самые новые первыми
   evStatus: db.raw.prepare('SELECT id, plate, kind, by_email, by_name, at, undone_at FROM vehicle_events WHERE at > ? AND at <= ? ORDER BY at DESC LIMIT ?'),
-  evGroup: db.raw.prepare(`SELECT m.id, m.ts, m.kind, m.author, m.author_name, GROUP_CONCAT(p.plate) plates FROM wa_messages m
+  // trip — доставка или забор у клиента (курьер едет за край карты)
+  evGroup: db.raw.prepare(`SELECT m.id, m.ts, m.kind, m.author, m.author_name, GROUP_CONCAT(p.plate) plates,
+    (instr(lower(m.text), 'deliver') > 0 OR instr(lower(m.text), 'pick up') > 0 OR instr(lower(m.text), 'pickup') > 0) trip FROM wa_messages m
     LEFT JOIN wa_message_plates p ON p.message_id = m.id AND p.role IN ('main', 'to')
     WHERE m.ts > ? AND m.ts <= ? AND m.status != 'ignored' AND m.kind IN (${[...OPERATION_KINDS, 'shift_start', 'shift_end'].map((k) => `'${k}'`).join(',')})
       AND instr(COALESCE(m.text, ''), '[portal ') = 0
     GROUP BY m.id ORDER BY m.ts DESC LIMIT ?`),
   evDocs: db.raw.prepare('SELECT id, kind, number, created_at, created_by, created_name FROM documents WHERE created_at > ? AND created_at <= ? ORDER BY created_at DESC LIMIT ?'),
-  evMoves: db.raw.prepare('SELECT id, at, dir, kind, thb, method, by_email, by_name FROM cash_moves WHERE at > ? AND at <= ? AND deleted_at IS NULL ORDER BY at DESC LIMIT ?'),
+  evMoves: db.raw.prepare('SELECT id, at, dir, kind, thb, method, plate, by_email, by_name FROM cash_moves WHERE at > ? AND at <= ? AND deleted_at IS NULL ORDER BY at DESC LIMIT ?'),
   evExpenses: db.raw.prepare('SELECT id, created_at, thb, category, method, by_email, by_name FROM expenses WHERE created_at > ? AND created_at <= ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT ?'),
-  evRequests: db.raw.prepare("SELECT id, created_at, channel, kind, model, vehicle_type FROM requests WHERE created_at > ? AND created_at <= ? AND channel != 'test' ORDER BY created_at DESC LIMIT ?"),
-  evTaken: db.raw.prepare("SELECT id, taken_at, taken_by_name, channel FROM requests WHERE taken_at > ? AND taken_at <= ? AND channel != 'test' ORDER BY taken_at DESC LIMIT ?"),
+  evRequests: db.raw.prepare("SELECT id, created_at, channel, kind, model, vehicle_type, source_ref FROM requests WHERE created_at > ? AND created_at <= ? AND channel != 'test' ORDER BY created_at DESC LIMIT ?"),
+  evTaken: db.raw.prepare("SELECT id, taken_at, taken_by_name, channel, source_ref FROM requests WHERE taken_at > ? AND taken_at <= ? AND channel != 'test' ORDER BY taken_at DESC LIMIT ?"),
+  // комиссия агенту начислена; новый источник в «Маркетинге» (пост, реклама, партнёр)
+  evCommissions: later('SELECT key, source_id, request_id, amount, accrued_at FROM agent_commissions WHERE accrued_at > ? AND accrued_at <= ? ORDER BY accrued_at DESC LIMIT ?'),
+  evPosts: later('SELECT id, name, kind, created_at FROM marketing_sources WHERE created_at > ? AND created_at <= ? ORDER BY created_at DESC LIMIT ?'),
   openRequests: db.raw.prepare(`SELECT id, created_at, channel, kind, model, vehicle_type, date_from, date_to, source_ref, site_host, status, taken_by_name, taken_at
     FROM requests WHERE channel != 'test' AND archived_at IS NULL AND (status = 'new' OR (status = 'taken' AND taken_at >= ?)) ORDER BY created_at DESC LIMIT 60`)
 };
@@ -187,6 +200,14 @@ function staffView(idx, now, finance) {
   for (const stmt of [q.eventsBy, q.docsBy, q.movesBy, q.expensesBy, q.draftsBy, q.takenBy, q.notesBy, q.tasksBy, q.fleetBy]) {
     for (const row of stmt.all(start)) bump(idx.byWho(row.email, row.name), row.first, row.at);
   }
+  // Перерыв: начало и возвращение — тоже действия (человек на работе); идёт сейчас — «☕ на перерыве»
+  const breaks = new Map();
+  for (const row of q.breaks.all(start, start)) {
+    const s = idx.byWho(row.email, null);
+    if (!s) continue;
+    bump(s, row.since, row.ended_at || row.since);
+    if (!row.ended_at && now - Date.parse(row.since) < BREAK_MAX_MS) breaks.set(s.id, row.since);
+  }
   // Активная смена: отметка «на месте» в группе или хоть одно действие сегодня (в портале или в рабочей группе).
   // Отметился «ушёл» после последнего действия — не на смене
   for (const [id, at] of last) {
@@ -209,7 +230,8 @@ function staffView(idx, now, finance) {
     return {
       id: s.id, name: displayName(s, idx.lids), role, roleName: s.roleId === ADMIN_ROLE ? 'Админ' : getRole(s.roleId)?.name || s.roleId,
       present: Boolean(sh?.present), since: sh?.since || null, left: sh?.left || null,
-      lastAction: last.get(s.id) || null, wallet: wallets.has(s.id) ? wallets.get(s.id) : null
+      lastAction: last.get(s.id) || null, wallet: wallets.has(s.id) ? wallets.get(s.id) : null,
+      onBreak: sh?.present && breaks.has(s.id) ? breaks.get(s.id) : null
     };
   }).filter(Boolean);
 }
@@ -264,13 +286,15 @@ function eventsBetween(idx, fromMs, toMs, limit) {
   for (const r of q.evStatus.all(...a)) out.push({ id: `ve${r.id}`, at: r.at, type: 'status', status: r.kind, plate: r.plate, ...(r.undone_at ? { cancelled: true } : {}), ...who(idx.byWho(r.by_email, r.by_name)) });
   for (const r of q.evGroup.all(...a)) {
     const s = idx.byAuthor(r.author, r.author_name);
-    out.push({ id: `wa${r.id}`, at: r.ts, type: r.kind === 'shift_start' || r.kind === 'shift_end' ? r.kind : 'group', kind: r.kind, plates: r.plates ? String(r.plates).split(',') : [], ...who(s), who: s?.name || r.author_name || null });
+    out.push({ id: `wa${r.id}`, at: r.ts, type: r.kind === 'shift_start' || r.kind === 'shift_end' ? r.kind : 'group', kind: r.kind, plates: r.plates ? String(r.plates).split(',') : [], ...(r.trip ? { trip: true } : {}), ...who(s), who: s?.name || r.author_name || null });
   }
   for (const r of q.evDocs.all(...a)) out.push({ id: `dc${r.id}`, at: r.created_at, type: 'doc', kind: r.kind, number: r.number, ...who(idx.byWho(r.created_by, r.created_name)) });
-  for (const r of q.evMoves.all(...a)) out.push({ id: `cm${r.id}`, at: r.at, type: 'money', dir: r.dir, kind: r.kind, thb: Math.round(r.thb || 0), method: r.method, ...who(idx.byWho(r.by_email, r.by_name)) });
+  for (const r of q.evMoves.all(...a)) out.push({ id: `cm${r.id}`, at: r.at, type: 'money', dir: r.dir, kind: r.kind, thb: Math.round(r.thb || 0), method: r.method, plate: r.plate || null, ...who(idx.byWho(r.by_email, r.by_name)) });
   for (const r of q.evExpenses.all(...a)) out.push({ id: `ex${r.id}`, at: r.created_at, type: 'expense', thb: Math.round(r.thb || 0), category: r.category, method: r.method, ...who(idx.byWho(r.by_email, r.by_name)) });
-  for (const r of q.evRequests.all(...a)) out.push({ id: `rq${r.id}`, at: r.created_at, type: 'request', requestId: r.id, channel: r.channel, kind: r.kind || null, what: r.model || r.vehicle_type || '' });
-  for (const r of q.evTaken.all(...a)) out.push({ id: `rt${r.id}`, at: r.taken_at, type: 'request_taken', requestId: r.id, channel: r.channel, ...who(idx.byWho(null, r.taken_by_name)), who: r.taken_by_name || null });
+  for (const r of q.evRequests.all(...a)) out.push({ id: `rq${r.id}`, at: r.created_at, type: 'request', requestId: r.id, channel: r.channel, kind: r.kind || null, what: r.model || r.vehicle_type || '', src: r.source_ref || null });
+  for (const r of q.evTaken.all(...a)) out.push({ id: `rt${r.id}`, at: r.taken_at, type: 'request_taken', requestId: r.id, channel: r.channel, src: r.source_ref || null, ...who(idx.byWho(null, r.taken_by_name)), who: r.taken_by_name || null });
+  for (const r of q.evCommissions.all(...a)) out.push({ id: `ac${r.key}`, at: r.accrued_at, type: 'commission', thb: Math.round(r.amount || 0), sourceId: r.source_id, requestId: r.request_id });
+  for (const r of q.evPosts.all(...a)) out.push({ id: `ms${r.id}`, at: r.created_at, type: 'post', name: r.name, kind: r.kind });
   for (const c of botChatsSince(fromMs)) if (c.at <= toMs) out.push({ id: `ch${c.at}${c.key}`, at: iso(c.at), type: 'chat', channel: c.channel, key: c.key });
   return out.sort((x, y) => String(x.at).localeCompare(String(y.at)));
 }
@@ -399,8 +423,27 @@ export function worldScope(staff, deskRole, plates = [], viewAs = false) {
   };
 }
 
-const MONEY_EVENTS = new Set(['money', 'expense']);
+const MONEY_EVENTS = new Set(['money', 'expense', 'commission']);
 const REQUEST_EVENTS = new Set(['request', 'request_taken', 'chat']);
+const SITE_EVENTS = new Set(['post']);
+/**
+ * Агент и инвестор видят в анимациях только своё: агент — своих клиентов (заявки по его ссылке,
+ * «взяли в работу», начисленная комиссия), инвестор — оплаты аренды своей техники (без сумм и имён)
+ */
+function outsiderEvents(events, scope, mine) {
+  const out = [];
+  const src = low(scope.source);
+  for (const e of events) {
+    if (src && (e.type === 'request' || e.type === 'request_taken') && low(e.src) === src) {
+      out.push({ id: e.id, at: e.at, type: e.type, requestId: e.requestId, channel: e.channel, kind: e.kind || null, what: e.what || '', mine: true });
+    } else if (scope.sourceId && e.type === 'commission' && e.sourceId === scope.sourceId) {
+      out.push({ id: e.id, at: e.at, type: 'commission', thb: e.thb, requestId: e.requestId, mine: true });
+    } else if (e.type === 'money' && e.dir === 'in' && e.plate && mine.has(low(e.plate))) {
+      out.push({ id: e.id, at: e.at, type: 'money', dir: 'in', plate: e.plate, mine: true });
+    }
+  }
+  return out;
+}
 /** Снимок мира — только то, что положено роли (scope из worldScope) */
 function worldFor(world, scope, me) {
   if (scope.full) return world;
@@ -418,7 +461,9 @@ function worldFor(world, scope, me) {
     finance: scope.cash ? world.finance : { source: 'none', hidden: true, cashToday: 0, depositsHeld: 0, wallets: [] },
     site: scope.site ? world.site : { online: 0, sources: [], sites: [], devices: [] },
     chats: scope.requests ? world.chats : { active: 0, byChannel: {} },
-    events: scope.outsider ? [] : world.events.filter((e) => (scope.cash || !MONEY_EVENTS.has(e.type)) && (scope.requests || !REQUEST_EVENTS.has(e.type)))
+    events: scope.outsider ? outsiderEvents(world.events, scope, mine)
+      : world.events.filter((e) => (scope.cash || !MONEY_EVENTS.has(e.type)) && (scope.requests || !REQUEST_EVENTS.has(e.type)) && (scope.site || !SITE_EVENTS.has(e.type)))
+        .map(({ src, sourceId, ...e }) => e)
   };
 }
 
@@ -456,3 +501,12 @@ export async function gameState(staff, req, res, url) {
   }, scope, meId));
 }
 
+
+/** POST /api/staff/game/break { on } — свой «☕ Перерыв»: персонаж идёт на диван или шезлонг, «Вернулся» — снова за работу */
+export async function gameBreak(staff, req, res) {
+  needGame(staff);
+  const body = await readJson(req);
+  const at = iso(Date.now());
+  if (body.on) q.breakOn.run(low(staff.email), at); else q.breakOff.run(at, low(staff.email));
+  sendJson(res, 200, { ok: true, onBreak: body.on ? at : null });
+}

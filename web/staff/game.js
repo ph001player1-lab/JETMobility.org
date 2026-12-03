@@ -61,7 +61,10 @@ const S = {
   selected: null,
   sound: false,
   safes: { op: 0, dep: 0 },
-  quietSince: 0     // когда последний раз были клиенты или гости (реальные мс)
+  quietSince: 0,    // когда последний раз были клиенты или гости (реальные мс)
+  anim: 'all',      // анимации: все / только важные (important) / выкл. (off) — личная настройка
+  lastEventAt: 0,   // когда пришло последнее событие портала (реальные мс) — «тихо» для обхода владельца
+  ownerNext: 90     // когда владелец в следующий раз обойдёт офис (S.gt)
 };
 const nowMs = () => Date.now() + S.offset;
 function phuketMinutes() { const d = new Date(nowMs() + 7 * 3600000); return d.getUTCHours() * 60 + d.getUTCMinutes() + d.getUTCSeconds() / 60; }
@@ -769,6 +772,19 @@ addObj({ x: 11.75, y: 13.6, draw() {                                // дива�
   isoBox(11.8, 13.6, 0.5, 1.5, 4, '#c0563d', '#a8472f', '#8f3c28');
   isoBox(11.5, 13.6, 0.14, 1.5, 9, '#c0563d', '#a8472f', '#8f3c28');
 } });
+// Бот — робот у входа: клиентские боты WhatsApp и Telegram (клиент пишет — бот отвечает пузырём)
+addObj({ x: 18.15, y: 15.35, draw() {
+  const x = 18.15, y = 15.35, talk = BOT.bubble && BOT.bubble.until > S.rt;
+  isoBox(x, y, 0.26, 0.26, 2, '#5a6573', '#4b5563', '#3f4753');                       // колёсная база
+  isoBox(x, y, 0.22, 0.22, 7, '#d7dee8', '#b4bfcc', '#97a3b2', 2);                    // корпус
+  isoBox(x, y, 0.3, 0.26, 6, '#eef3f8', '#c9d3de', '#aab6c4', 9);                     // голова
+  const [sx, sy] = iso(x, y);
+  const eye = talk ? '#4ee07a' : (Math.sin(S.rt * 0.9) > 0.97 ? '#1e3a5f' : '#2b8cd6');
+  px(sx - 3, sy - 13, 2, 2, eye); px(sx + 1, sy - 13, 2, 2, eye);
+  px(sx, sy - 18, 1, 3, '#5a6573'); px(sx - 1, sy - 19, 3, 1, talk ? '#ff5a4e' : '#f2c94c');
+  BOT.sx = sx; BOT.sy = sy - 18;
+  BOT.hit = [sx - 6, sy - 20, sx + 6, sy + 2];
+} });
 for (const [x, y] of [[11.45, 10.45], [11.4, 15.4]]) addObj({ x, y, draw() {
   isoBox(x, y, 0.22, 0.22, 4, '#b5651d', '#9c561a', '#844816');
   const [sx, sy] = iso(x, y);
@@ -1413,22 +1429,311 @@ function feed(text, src, icon, at) {
   if (FEED.length > 500) FEED.pop();
   feedAdd(item);
 }
-function bubble(a, text, sec = 2.6) { if (a) a.bubble = { text, until: S.rt + sec }; }
+function bubble(a, text, sec = 2.6) { if (a && S.anim !== 'off') a.bubble = { text, until: S.rt + sec }; }
 const FX = [], FLY = [], FLOAT = [];
 function anchor(e, lift = 16) {
   if (e.hit) return [(e.hit[0] + e.hit[2]) / 2, (e.headY ?? e.hit[1]) + 2];
   const p = iso(e.x, e.y); return [p[0], p[1] - lift];
 }
 function flyCoins(from, to, n, onEnd) {
+  if (S.anim === 'off') { if (onEnd) onEnd(); return; }
   for (let i = 0; i < n; i++) FLY.push({ kind: 'coin', a: from, b: to, t: -i * 0.07, dur: 0.85, h: 22, onEnd: i === n - 1 ? onEnd : null });
   sound('coin');
 }
-function flyIcon(icon, from, to, onEnd, dur = 1.6) { FLY.push({ kind: 'icon', icon, a: from, b: to, t: 0, dur, h: 40, onEnd }); }
-function floatText(at, text, color) { FLOAT.push({ at, text, color, t: 0, dur: 2.2 }); }
+function flyIcon(icon, from, to, onEnd, dur = 1.6) { if (S.anim === 'off') { if (onEnd) onEnd(); return; } FLY.push({ kind: 'icon', icon, a: from, b: to, t: 0, dur, h: 40, onEnd }); }
+function floatText(at, text, color) { if (S.anim !== 'off') FLOAT.push({ at, text, color, t: 0, dur: 2.2 }); }
 function burst(p, colors, n = 14, spread = 1.4) {
+  if (S.anim === 'off') return;
   for (let i = 0; i < (reduced ? n / 3 : n); i++) FX.push({ x: p[0], y: p[1], vx: rnd(-30, 30) * spread, vy: rnd(-60, -15) * spread, life: 0, max: rnd(0.4, 0.8), c: pick(colors), g: 140 });
 }
 const doorPoint = () => { const p = iso(DOOR.out[0], DOOR.out[1]); return [p[0], p[1] - 12]; };
+
+/* ---------- библиотека анимаций ----------
+ * Короткие (1–2 с) и только по настоящим событиям портала. У каждого своя настройка: все / только важные / выкл.
+ * (кнопка 🎬 в шапке игры; админ — «Настройки» → «Вид портала»). Важные — деньги, ошибки, клиенты агентов,
+ * оплаты инвесторам, новые заявки. Много событий сразу — очередь: сначала ошибки, потом деньги; одинаковые
+ * склеиваются («×3»). Клики идут сквозь анимации — они никогда не мешают работать.
+ *   agent   — агент привёз клиента: синяя машина агента, клиент с табличкой «№…» идёт в офис и ждёт на диване;
+ *             заявку взяли — садится к менеджеру; комиссия начислена — монеты «+฿» агенту;
+ *   safe    — деньги в сейф: пачка наличных (или монеты) летит в кассу, «×3» — несколько сразу;
+ *   invest  — монеты инвестору: оплата аренды его техники, «+฿» над машиной (видит инвестор);
+ *   lift    — ремонт на подъёмнике: искры, пока механик работает;
+ *   courier — курьер уехал / вернулся: доставка или забор у клиента, по дороге за край карты;
+ *   owner   — владелец обходит офис: когда тихо, раз в 2–3 минуты;
+ *   photo   — вспышка фото: у маркетолога новый пост (новый источник в «Маркетинге»);
+ *   bot     — бот отвечает: клиент написал боту — пузырь чата над роботом у входа;
+ *   alarm   — тревога: просрочка, «нужен ремонт», ошибка во «Входящих», заявка ждёт 20 минут — красная табличка;
+ *   rest    — перерыв: «☕ Перерыв» в своей карточке — на диван или шезлонг (и отдых после 30 минут без дел).
+ */
+const ANIMS = {
+  alarm: { pri: 0, important: true }, safe: { pri: 1, important: true }, invest: { pri: 1, important: true },
+  agent: { pri: 2, important: true }, request: { pri: 2, important: true },
+  lift: { pri: 3 }, courier: { pri: 3 }, photo: { pri: 3 }, bot: { pri: 3 }, doc: { pri: 3 }, misc: { pri: 3 }, owner: { pri: 4 }, rest: { pri: 4 }
+};
+const ANIM_MODES = { all: ['🎬', trRu('Анимации: все')], important: ['⭐', trRu('Анимации: только важные')], off: ['⏸', trRu('Анимации: выкл.')] };
+const ANIM_NEXT = { all: 'important', important: 'off', off: 'all' };
+function animOn(name) { return S.anim === 'all' || (S.anim === 'important' && Boolean(ANIMS[name] && ANIMS[name].important)); }
+const AQ = [], ANIM_LOG = [];
+let aqAt = 0, aqSeq = 0;
+/** В очередь: key — что склеивать (такое же событие ещё ждёт → «×N»), item — данные события */
+function anim(name, key, item, run) {
+  if (!animOn(name)) return false;
+  const same = key ? AQ.find((q) => q.name === name && q.key === key) : null;
+  if (same) { same.items.push(item); return true; }
+  // очередь переполнена — выбрасываем самое неважное и старое
+  if (AQ.length >= 40) {
+    let worst = 0;
+    for (let i = 1; i < AQ.length; i++) if (AQ[i].pri >= AQ[worst].pri) worst = i;
+    if (AQ[worst].pri < ANIMS[name].pri) return false;
+    AQ.splice(worst, 1);
+  }
+  AQ.push({ name, key, items: [item], run, pri: ANIMS[name].pri, seq: aqSeq++ });
+  return true;
+}
+function pumpAnims() {
+  if (!AQ.length || S.rt < aqAt) return;
+  let best = 0;
+  for (let i = 1; i < AQ.length; i++) if (AQ[i].pri < AQ[best].pri || (AQ[i].pri === AQ[best].pri && AQ[i].seq < AQ[best].seq)) best = i;
+  const q = AQ.splice(best, 1)[0];
+  ANIM_LOG.push({ name: q.name, n: q.items.length }); if (ANIM_LOG.length > 60) ANIM_LOG.shift();
+  if (animOn(q.name)) { try { q.run(q.items); } catch (e) { console.warn('anim', q.name, e); } }
+  aqAt = S.rt + (AQ.length > 8 ? 0.3 : 0.7);
+}
+const xN = (items) => (items.length > 1 ? ` ×${items.length}` : '');
+const sumThb = (items) => items.reduce((n, x) => n + (Number(x.thb) || 0), 0);
+const hereStaff = (id) => { const a = id ? STAFF.get(id) : null; return a && a.present && !a.hidden ? a : null; };
+
+/* --- тревога: красная табличка мигает над техникой, человеком или у входа --- */
+const ALARMS = [];
+function alarmAt(target, text) {
+  const k = target && (target.id || target.sid) ? target : null;
+  const old = ALARMS.find((x) => x.target === target && k);
+  if (old) { old.until = S.rt + 6; return; }
+  ALARMS.push({ target, text: text || '', until: S.rt + 6 });
+  sound('alarm');
+}
+function alarmPoint(al) {
+  const e = al.target;
+  if (!e) return doorPoint();
+  if (e.hidden || e.present === false || e.gone) return null;
+  if (e.hit) return [(e.hit[0] + e.hit[2]) / 2, (e.headY ?? e.hit[1]) - 4];
+  return up(iso(e.x, e.y), 22);
+}
+function drawAlarm(al) {
+  const p = alarmPoint(al);
+  if (!p) return;
+  const [rx, ry] = scr(p);
+  const z = clamp(S.zoom, 1.2, 3);
+  const on = Math.sin(S.rt * 11) > -0.25;
+  const ph = (S.rt * 1.5) % 1;
+  // кольцо — у самой машины (человека), табличка — над его подписью, чтобы её не закрывать
+  ctx.strokeStyle = `rgba(239,68,68,${(0.75 * (1 - ph)).toFixed(3)})`; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.ellipse(rx, ry + 6 * z, (5 + ph * 12) * z, (2.5 + ph * 6) * z, 0, 0, Math.PI * 2); ctx.stroke();
+  const e = al.target;
+  const co = e ? CALLOUTS.find((c) => c.key === (e.sid ? `s${e.sid}` : `v${e.id}`)) : null;
+  const cx = co ? co.x + co.w / 2 : rx, cy = co ? co.y - 2 : ry;
+  const w = 11 * z, h = 11 * z, y0 = cy - h - 4 * z;
+  ctx.fillStyle = 'rgba(0,0,0,.35)'; roundRect(cx - w / 2 + 1.5, y0 + 1.5, w, h, 2.5 * z); ctx.fill();
+  ctx.fillStyle = on ? '#ef4444' : '#7f1d1d'; roundRect(cx - w / 2, y0, w, h, 2.5 * z); ctx.fill();
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2; ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.font = `900 ${Math.round(8.5 * z)}px system-ui, sans-serif`;
+  ctx.fillText('!', cx, y0 + h * 0.82);
+  if (al.text && z >= 1.5) {
+    ctx.font = '700 11px system-ui, sans-serif';
+    const tw = ctx.measureText(al.text).width + 10;
+    ctx.fillStyle = on ? 'rgba(185,28,28,.95)' : 'rgba(127,29,29,.95)'; roundRect(cx - tw / 2, y0 - 19, tw, 16, 4); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.fillText(al.text, cx, y0 - 7);
+  }
+  ctx.textAlign = 'left';
+}
+
+/* --- вспышка фото у маркетолога --- */
+const FLASH = [];
+function drawFlash(f) {
+  const [sx, sy] = scr(f.at);
+  const u = clamp(f.t / 0.6, 0, 1);
+  const r = (14 + u * 50) * Math.max(1, S.zoom / 2);
+  const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+  g.addColorStop(0, `rgba(255,255,255,${(0.95 * (1 - u)).toFixed(3)})`);
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = `rgba(255,240,200,${(1 - u).toFixed(3)})`; ctx.lineWidth = 2;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2, r0 = r * 0.35, r1 = r * (0.55 + (i % 2) * 0.25);
+    ctx.beginPath(); ctx.moveTo(sx + Math.cos(a) * r0, sy + Math.sin(a) * r0); ctx.lineTo(sx + Math.cos(a) * r1, sy + Math.sin(a) * r1); ctx.stroke();
+  }
+}
+
+/* --- бот: робот у входа в офис; клиент пишет боту — бот отвечает пузырём --- */
+const BOT = { x: 18.15, y: 15.35, bubble: null, hit: null };
+
+/* --- 1. агент привёз клиента --- */
+const AGENT_WAIT = new Map(); // № заявки → клиент агента (ждёт на диване, пока заявку не возьмут)
+const SOFA = [{ p: [12.2, 13.25], who: null }, { p: [12.2, 13.95], who: null }];
+const AGENT_LOOK = { skin: '#e0ac7e', hair: '#1b1410', shirt: '#2f6fd0', pants: '#2c3e50' };
+function agentArrive(items) {
+  const e = items[0];
+  const v = { id: `agent${e.requestId}`, model: trRu('машина агента'), type: 'car', body: 'sedan', color: '#2f6fd0', plate: '', x: RN.E3[0], y: RN.E3[1], ox: 0, oy: 0,
+    dir: 'x', sgn: -1, z: 0, path: [], cb: null, node: null, prev: null, speed: 1.9, status: 'agent', temp: true, hidden: false, rider: null, claim: true };
+  VEH.push(v);
+  play('agentCar', [], () => agentScene(v, e, items.length));
+}
+function* agentScene(v, e, n) {
+  yield drive(v, [RN.E2.slice(), [34.6, 24.5]]);
+  v.dir = 'x'; v.sgn = -1;
+  const tag = `№${e.requestId}${n > 1 ? ` ×${n}` : ''}`;
+  const ag = newPerson({ kind: 'agentp', name: trRu('Агент'), look: AGENT_LOOK, present: true, x: 34.45, y: 24.95, speed: 1.1, req: e.requestId });
+  const c = newClient({ x: 34.1, y: 24.15, req: e.requestId });
+  bubble(ag, '👋', 2.6); bubble(c, tag, 90);
+  AGENT_WAIT.set(e.requestId, c);
+  const seat = SOFA.find((x) => !x.who) || SOFA[0];
+  seat.who = c;
+  const w = walk(c, walkRoute([c.x, c.y], seat.p));
+  yield wait(1.6);
+  bubble(ag, '🙂', 1.6);
+  yield wait(1.2);
+  removePerson(ag);
+  play('agentAway', [], function* () {
+    yield drive(v, [RN.E2.slice(), RN.E3.slice()]);
+    const i = VEH.indexOf(v); if (i >= 0) VEH.splice(i, 1);
+  });
+  yield w;
+  c.pose = 'sit'; c.face = 1; c.back = false;
+  const until = S.gt + 180;
+  while (!c.taken && S.gt < until) { bubble(c, tag, 3.2); yield wait(3); }
+  if (seat.who === c) seat.who = null;
+  c.pose = 'stand';
+  AGENT_WAIT.delete(e.requestId);
+  const m = c.taken ? (c.taker && c.taker.home && c.taker.home.client ? c.taker : freeManager()) : null;
+  if (m && m.present && !m.hidden) {
+    yield walk(c, walkRoute([c.x, c.y], m.home.client));
+    c.pose = 'sit'; c.back = true; c.face = 1;
+    for (let i = 0; i < 2; i++) { bubble(c, '💬', 1.4); yield wait(1.4); bubble(m, '💬', 1.4); yield wait(1.4); }
+    floatText(anchor(c, 12), trRu('✓ в работе'), '#7fd3ff');
+    yield wait(0.8);
+    c.pose = 'stand'; c.back = false;
+  } else bubble(c, c.taken ? '✅' : '⏳', 2);
+  yield walk(c, walkRoute([c.x, c.y], WN.GT));
+  yield walk(c, [ENTRY]);
+  removePerson(c);
+}
+function agentCoins(items) {
+  const gate = up(iso(34.2, 24.5), 10);
+  flyCoins(anchor(SAFES_OBJ.op, 0), gate, Math.min(9, 4 + items.length));
+  floatText(gate, `+${money(sumThb(items))} 🤝${xN(items)}`, '#7dff9b');
+}
+
+/* --- 2. деньги в сейф --- */
+function safeAnim(items) {
+  const e = items[0];
+  const id = /deposit|залог/i.test(e.kind || '') ? 'dep' : 'op';
+  const safe = anchor(SAFES_OBJ[id], 0);
+  const a = hereStaff(e.staffId);
+  const who = a ? anchor(a, 8) : doorPoint();
+  const sum = sumThb(items);
+  if (e.dir === 'out') { flyCoins(safe, who, 5); floatText(safe, `−${money(sum)}${xN(items)}`, '#ff8a80'); return; }
+  if (!e.method || e.method === 'cash') {
+    flyIcon(items.length > 1 ? '💵💵' : '💵', who, safe, () => { burst(safe, ['#7dff9b', '#f2c94c', '#ffffff'], 10); sound('coin'); }, 1.1);
+  } else flyCoins(who, safe, 5);
+  floatText(who, `+${money(sum)}${xN(items)}`, '#7dff9b');
+  if (a) bubble(a, '💰', 1.4);
+}
+
+/* --- 3. монеты инвестору: над его машиной --- */
+function investAnim(items) {
+  const v = vehByPlate(items[0].plate);
+  if (!v || v.hidden || !v.hit) return;
+  const p = [v.sx, v.headY];
+  for (let i = 0; i < 5; i++) FLY.push({ kind: 'coin', a: [p[0] + rnd(-6, 6), p[1] + 8], b: [p[0] + rnd(-4, 4), p[1] - 16], t: -i * 0.12, dur: 0.9, h: 10, onEnd: null });
+  floatText([p[0], p[1] - 6], `+฿${xN(items)}`, '#ffd34d');
+  sound('coin');
+}
+
+/* --- 5. курьер: доставка или забор у клиента — за край карты и обратно --- */
+const COURIER_END = ['NW3', 'W40', 'S5', 'F50', 'BX'];
+function courierAnim(items) {
+  const e = items[0];
+  // курьер отдыхает — его позовут (с пляжа или с перерыва), потом поедет
+  const list = staffList().filter((x) => x.role === 'delivery' && present(x) && ['work', 'rest', 'break'].includes(x.state) && !queued(x));
+  const a = list.find((x) => e.staffId && x.sid === e.staffId) || list.find((x) => !x.busy) || list[0];
+  if (!a) return;
+  play('courier', [a], () => courierTrip(a, e, items.length));
+}
+function* courierTrip(a, e, n) {
+  const pickup = e.kind === 'pickup_task' || e.kind === 'return';
+  const v = staffBike(a);
+  if (!v.pslot) bikeToPark(v);
+  const slot = v.pslot;
+  bubble(a, `🛵 ${pickup ? trRu('забрать технику') : trRu('доставка')}${n > 1 ? ` ×${n}` : ''}`, 2.4);
+  yield walk(a, walkRoute([a.x, a.y], [v.x + 0.55, v.y + 0.2]));
+  a.hidden = true; v.rider = a;
+  const route = [[9.6, v.y], [9.3, 19.5], ...bfs(RE, 'Wn', pick(COURIER_END)).map((k) => RN[k].slice())];
+  yield drive(v, route);
+  v.hidden = true;
+  yield wait(rnd(12, 22));
+  v.hidden = false;
+  yield drive(v, [...route.slice(0, -1).reverse(), slot ? [slot.x, slot.y] : [9.95, 16.5]]);
+  v.rider = null; v.dir = 'x'; v.sgn = 1;
+  a.hidden = false; a.x = v.x + 0.55; a.y = v.y + 0.2;
+  bubble(a, pickup ? '🔑' : '✅', 2);
+  yield walk(a, walkRoute([a.x, a.y], a.home.p, a.home.via));
+  a.pose = a.home.pose; a.face = a.home.face;
+}
+
+/* --- 6. владелец обходит офис, когда тихо --- */
+function* ownerTour(o) {
+  const stops = [...managers().filter((m) => m !== o && m.home.client).map((m) => m.home.client), [20.0, 13.3], [17.2, 15.3]];
+  const route = stops.sort(() => Math.random() - 0.5).slice(0, 3);
+  bubble(o, '👣', 1.4);
+  for (const p of route) {
+    yield walk(o, walkRoute([o.x, o.y], p), 0.85);
+    bubble(o, pick(['👀', '👍', '🙂', '☕', '✔️']), 1.6);
+    yield wait(rnd(1.2, 2));
+  }
+  yield walk(o, walkRoute([o.x, o.y], o.home.p, o.home.via), 0.85);
+  o.pose = o.home.pose; o.face = o.home.face;
+}
+
+/* --- 7. вспышка фото: новый пост у маркетолога --- */
+function photoFlash(items) {
+  const mk = staffList().find((x) => x.role === 'marketing' && x.present && !x.hidden);
+  const at = mk ? anchor(mk, 8) : doorPoint();
+  FLASH.push({ at, t: 0 });
+  if (mk) bubble(mk, `📸 ${trRu('новый пост')}${xN(items)}`, 2.8);
+  floatText([at[0], at[1] - 8], `✨ ${String(items[0].name || '').slice(0, 24)}`, '#ffd6ff');
+  sound('blip');
+}
+
+/* --- 8. бот отвечает клиенту --- */
+function botReply(items) {
+  guestChat(items[0].channel);
+  later(1.3, () => {
+    if (S.anim === 'off') return;
+    BOT.bubble = { text: `💬 ${trRu('бот ответил')}${xN(items)}`, until: S.rt + 2.8 };
+    sound('blip');
+  });
+}
+
+/* --- 10. перерыв: на диван в офисе или на шезлонг --- */
+function* takeBreak(a) {
+  a.state = 'break';
+  if (a.home.desk) DESKS[a.home.desk].on = false;
+  const sofa = SOFA.find((x) => !x.who);
+  const lounger = BEACH.filter((x) => x.kind === 'lie' && !x.who);
+  const spot = sofa || (lounger.length ? pick(lounger) : null);
+  if (spot) spot.who = a;
+  a.pose = 'stand';
+  bubble(a, '☕', 2);
+  if (spot) yield stroll(a, walkRoute([a.x, a.y], spot.p));
+  a.pose = spot && spot.kind === 'lie' ? 'lie' : 'sit'; a.face = 1; a.back = false;
+  yield () => a.wanted || !a.present || !a.onBreak;
+  if (spot && spot.who === a) spot.who = null;
+  a.pose = 'stand';
+  if (!a.present) return;
+  bubble(a, '💪', 1.5);
+  yield stroll(a, walkRoute([a.x, a.y], a.home.p, a.home.via), 1.6);
+  a.pose = a.home.pose; a.face = a.home.face; a.state = 'work';
+}
 
 /* ---------- сценарии ---------- */
 const RUN = [], QUEUE = [];
@@ -1441,7 +1746,7 @@ function tryStart() {
       const sc = { name: q.name, actors: q.need, gen: q.make(), wait: null };
       q.need.forEach((a) => { a.busy = sc; a.wanted = false; });
       RUN.push(sc);
-    } else q.need.forEach((a) => { if (a.busy && a.busy.name === 'rest') a.wanted = true; });
+    } else q.need.forEach((a) => { if (a.busy && (a.busy.name === 'rest' || a.busy.name === 'break')) a.wanted = true; });
   }
 }
 function stepScenarios() {
@@ -1457,8 +1762,12 @@ function stepScenarios() {
   }
 }
 const wait = (sec) => { const end = S.gt + sec; return () => S.gt >= end; };
-const walk = (a, pts, mul = 1) => { a.path = pts.map((p) => p.slice()); a.speedMul = mul; return () => !a.path.length; };
-const drive = (v, pts) => { v.cb = null; v.path = pts.map((p) => p.slice()); return () => !v.path.length; };
+// Анимации выключены — сотрудники и их скутеры сразу на месте (без прогулок)
+const jump = (e, pts) => { const p = pts[pts.length - 1]; if (p) { e.x = p[0]; e.y = p[1]; } e.path = []; return () => true; };
+const walk = (a, pts, mul = 1) => { if (S.anim === 'off' && a.kind === 'staff') return jump(a, pts); a.path = pts.map((p) => p.slice()); a.speedMul = mul; return () => !a.path.length; };
+const drive = (v, pts) => { if (S.anim === 'off' && v.staffOf) return jump(v, pts); v.cb = null; v.path = pts.map((p) => p.slice()); return () => !v.path.length; };
+// Перерыв и отдых — «не важные» анимации: при «только важные» человек сразу на диване или шезлонге
+const stroll = (a, pts, mul = 1) => (animOn('rest') ? walk(a, pts, mul) : jump(a, pts));
 const both = (...ws) => () => ws.every((w) => w());
 const flag = () => { const f = { done: false }; f.wait = () => f.done; return f; };
 
@@ -1543,7 +1852,7 @@ function* rest(a) {
   spot.who = a;
   if (a.home.desk) DESKS[a.home.desk].on = false;
   a.pose = 'stand';
-  yield walk(a, walkRoute([a.x, a.y], spot.p));
+  yield stroll(a, walkRoute([a.x, a.y], spot.p));
   a.pose = spot.kind === 'swim' ? 'swim' : 'lie';
   if (spot.kind === 'swim') sound('splash');
   yield () => a.wanted || !a.present;
@@ -1551,7 +1860,7 @@ function* rest(a) {
   a.pose = 'stand';
   if (!a.present) return;
   bubble(a, '🏃', 1.5);
-  yield walk(a, walkRoute([a.x, a.y], a.home.p, a.home.via), 2.2);
+  yield stroll(a, walkRoute([a.x, a.y], a.home.p, a.home.via), 2.2);
   a.pose = a.home.pose; a.face = a.home.face; a.state = 'work';
 }
 
@@ -1817,7 +2126,7 @@ let cssW = 800, cssH = 600, DPR = 1, running = false, started = false;
 let AC = null;
 function sound(kind) {
   if (!S.sound || !AC) return;
-  const P = { coin: [988, 1480, 'square', 0.1], ding: [1046, 784, 'triangle', 0.3], stamp: [160, 70, 'square', 0.14], blip: [660, 990, 'square', 0.07], splash: [420, 120, 'sawtooth', 0.2] }[kind] || [440, 440, 'square', 0.1];
+  const P = { coin: [988, 1480, 'square', 0.1], ding: [1046, 784, 'triangle', 0.3], stamp: [160, 70, 'square', 0.14], blip: [660, 990, 'square', 0.07], splash: [420, 120, 'sawtooth', 0.2], alarm: [880, 440, 'square', 0.28] }[kind] || [440, 440, 'square', 0.1];
   const t = AC.currentTime, o = AC.createOscillator(), g = AC.createGain();
   o.type = P[2]; o.frequency.setValueAtTime(P[0], t); o.frequency.exponentialRampToValueAtTime(P[1], t + P[3]);
   g.gain.setValueAtTime(0.045, t); g.gain.exponentialRampToValueAtTime(0.0001, t + P[3] + 0.05);
@@ -1860,50 +2169,65 @@ function eventText(e) {
   if (e.type === 'shift_end') return [`${e.who || trRu('Сотрудник')}: ${trRu('отметка «ушёл»')}`, trRu('группа WhatsApp → табель'), '🏁'];
   if (e.type === 'group') return [`${trRu('Группа:')} ${KIND_RU[e.kind] || e.kind}${e.plates.length ? ` ${e.plates.join(', ')}` : ''}${who}`, trRu('рабочая группа WhatsApp'), '📲'];
   if (e.type === 'doc') return [`${DOC_RU[e.kind] || trRu('Документ')}${e.number ? ` №${e.number}` : ''}${who}`, trRu('Документы'), '✍️'];
+  if (e.type === 'money' && e.thb === undefined) return [`${trRu('Оплата аренды вашей техники')}${e.plate ? ` (${e.plate})` : ''}`, trRu('Инвестор'), '🪙'];
   if (e.type === 'money') return [`${e.dir === 'out' ? trRu('Выдали') : trRu('Приход')} ${money(e.thb)}${e.method ? ` (${PAY_RU[e.method] || e.method})` : ''}${who}`, trRu('Финансы · «＋ Операция»'), e.dir === 'out' ? '💵' : '💰'];
   if (e.type === 'expense') return [`${trRu('Расход')} ${money(e.thb)}${e.category ? ` — ${CAT_RU[e.category] || e.category}` : ''}${who}`, trRu('Финансы · чек'), '🧾'];
   if (e.type === 'request') return [`${trRu('Новая заявка')} ${CH_RU[e.channel] || e.channel}${e.what ? `: ${e.what}` : ''}`, trRu('Заявки'), CH_ICON[e.channel] || '📨'];
   if (e.type === 'request_taken') return [`${trRu('Заявку взяли в работу')}${who}`, trRu('Заявки'), '✅'];
+  if (e.type === 'commission') return [`${trRu('Комиссия агенту')} ${money(e.thb)}${e.requestId ? ` · ${trRu('заявка')} №${e.requestId}` : ''}`, trRu('Агенты'), '🤝'];
+  if (e.type === 'post') return [`${trRu('Новый пост / источник:')} ${e.name || ''}`, trRu('Маркетинг'), '📸'];
   if (e.type === 'chat') return [`${trRu('Клиент пишет боту')} ${/tele|tg/i.test(e.channel) ? trRu('в Telegram') : trRu('в WhatsApp')}`, trRu('клиентский бот'), '💬'];
   return [e.type, '', '•'];
 }
 function playEvent(e) {
-  const a = e.staffId ? STAFF.get(e.staffId) : null;
-  const here = a && a.present && !a.hidden;
-  if (e.type === 'doc' && here) {
-    bubble(a, '✍️');
-    const p = anchor(a, 10);
-    burst([p[0], p[1] + 4], ['#ffd34d', '#ffffff', '#4ee07a'], 12);
-    floatText([p[0], p[1] - 4], `✓ ${DOC_RU[e.kind] || trRu('документ')}`, '#7dff9b');
-    sound('stamp');
+  const a = hereStaff(e.staffId);
+  if (e.type === 'doc' && a) {
+    anim('doc', null, e, () => {
+      bubble(a, '✍️');
+      const p = anchor(a, 10);
+      burst([p[0], p[1] + 4], ['#ffd34d', '#ffffff', '#4ee07a'], 12);
+      floatText([p[0], p[1] - 4], `✓ ${DOC_RU[e.kind] || trRu('документ')}`, '#7dff9b');
+      sound('stamp');
+    });
   } else if (e.type === 'money') {
-    const safe = /deposit|залог/i.test(e.kind || '') ? SAFES_OBJ.dep : SAFES_OBJ.op;
-    const who = here ? anchor(a, 8) : doorPoint();
-    if (e.dir === 'out') flyCoins(anchor(safe, 0), who, 5); else flyCoins(who, anchor(safe, 0), 5);
-    floatText(e.dir === 'out' ? anchor(safe, 0) : who, `${e.dir === 'out' ? '−' : '+'}${money(e.thb)}`, e.dir === 'out' ? '#ff8a80' : '#7dff9b');
+    // инвестор: оплата аренды его техники — монеты над машиной; остальным — деньги летят в сейф
+    if (e.mine && e.plate) anim('invest', plateKey(e.plate), e, investAnim);
+    else if (e.thb !== undefined) anim('safe', `${/deposit|залог/i.test(e.kind || '') ? 'dep' : 'op'}:${e.dir}`, e, safeAnim);
   } else if (e.type === 'expense') {
-    const from = here ? anchor(a, 8) : doorPoint();
-    const fin = staffList().find((x) => x.role === 'finance' && x.present && !x.hidden);
-    flyIcon('🧾', from, fin ? anchor(fin, 8) : anchor(SAFES_OBJ.op, 0), null, 1.4);
-    floatText(from, `−${money(e.thb)}`, '#ff8a80');
-    if (here) bubble(a, '📸');
-  } else if (e.type === 'request_taken' && here) {
-    bubble(a, trRu('✅ взял заявку'), 2.6);
-  } else if (e.type === 'group' && here) {
-    bubble(a, '📲', 2);
+    anim('misc', null, e, () => {
+      const from = a ? anchor(a, 8) : doorPoint();
+      const fin = staffList().find((x) => x.role === 'finance' && x.present && !x.hidden);
+      flyIcon('🧾', from, fin ? anchor(fin, 8) : anchor(SAFES_OBJ.op, 0), null, 1.4);
+      floatText(from, `−${money(e.thb)}`, '#ff8a80');
+      if (a) bubble(a, '📸');
+    });
+  } else if (e.type === 'request' && /agent|partner/i.test(e.channel || '')) {
+    anim('agent', `req${e.requestId}`, e, agentArrive);
+  } else if (e.type === 'request_taken') {
+    // клиент агента ждёт на диване — идёт к тому, кто взял заявку
+    const c = AGENT_WAIT.get(e.requestId);
+    if (c && !c.gone) { c.taken = true; c.taker = a; }
+    if (a) anim('misc', null, e, () => bubble(a, trRu('✅ взял заявку'), 2.6));
+  } else if (e.type === 'commission') {
+    anim('agent', 'commission', e, agentCoins);
+  } else if (e.type === 'group') {
+    if (e.trip) anim('courier', `trip:${e.kind}`, e, courierAnim);
+    if (a) anim('misc', null, e, () => bubble(a, '📲', 2));
+  } else if (e.type === 'post') {
+    anim('photo', 'post', e, photoFlash);
   } else if (e.type === 'chat') {
-    guestChat(e.channel);
+    anim('bot', `chat:${e.channel}`, e, botReply);
   }
 }
 // Перегон в сервис и из сервиса: пока сцена ждёт очереди — машина помечена, второй раз не ставим
-function toService(v) { v.queuedMove = true; play('svcIn', [], () => { v.queuedMove = false; return serviceIn(v); }); }
-function fromService(v) { v.queuedMove = true; play('svcOut', [], () => { v.queuedMove = false; return serviceOut(v); }); }
+function toService(v) { if (S.anim === 'off') { placeVehicle(v); return; } v.queuedMove = true; play('svcIn', [], () => { v.queuedMove = false; return serviceIn(v); }); }
+function fromService(v) { if (S.anim === 'off') { placeVehicle(v); return; } v.queuedMove = true; play('svcOut', [], () => { v.queuedMove = false; return serviceOut(v); }); }
 /**
  * Порядок на стоянках (раз в несколько секунд): техника «в ремонте» стоит только на парковке
  * сервиса или на подъёмнике — не на парковке компании; вышла из ремонта — уезжает из сервиса.
  * Нужно, если статус сменился, пока машина была занята в другой сцене (её как раз возвращали).
  */
-function moveHome(v) { v.queuedMove = true; play('moveHome', [], () => { v.queuedMove = false; return moveHomeScene(v); }); }
+function moveHome(v) { if (S.anim === 'off') { placeVehicle(v); return; } v.queuedMove = true; play('moveHome', [], () => { v.queuedMove = false; return moveHomeScene(v); }); }
 function reconcileVehicles() {
   for (const v of VEH_BY_ID.values()) {
     if (v.claim || v.queuedMove) continue;
@@ -1917,6 +2241,8 @@ function reconcileVehicles() {
   }
 }
 function transition(v, from, to, who) {
+  // анимации выключены — техника сразу на новом месте
+  if (S.anim === 'off') { placeVehicle(v); return; }
   if (to === 'service') { toService(v); return; }
   if (from === 'service') { fromService(v); return; }
   // на внешней парковке: знакомый отдаёт технику клиенту, клиент возвращает её знакомому
@@ -1939,6 +2265,8 @@ function applyState(st) {
   cursor = st.cursor;
   // 1) события: лента и «кто это сделал»
   const fresh = (st.events || []).filter((e) => !SEEN.has(e.id));
+  if (fresh.length && !silent) S.lastEventAt = nowMs();
+  const moneyNow = fresh.some((e) => e.type === 'money');
   for (const e of fresh) {
     SEEN.add(e.id);
     if (e.type === 'chat') {
@@ -1950,6 +2278,9 @@ function applyState(st) {
     const [text, src, icon] = eventText(e);
     feed(text, src, icon, e.at);
     if (!silent) playEvent(e);
+    // открыли игру сразу после заявки агента (5 минут) — клиент всё равно приезжает и ждёт, пока её возьмут
+    else if (firstSync && e.type === 'request' && /agent|partner/i.test(e.channel || '') && nowMs() - Date.parse(e.at) < 5 * 60000
+      && !fresh.some((x) => x.type === 'request_taken' && x.requestId === e.requestId)) playEvent(e);
   }
   // 2) сотрудники (на смене — по табелю группы)
   const ids = new Set();
@@ -1967,16 +2298,20 @@ function applyState(st) {
     if (a.state === 'rest' && la && la > (a.restAt || 0)) a.wanted = true;
     a.lastAction = la;
     a.onShift = s.present;
+    // «☕ Перерыв»: что-то сделал после начала — перерыв закончился
+    a.onBreak = s.onBreak && !(la && la > Date.parse(s.onBreak)) ? s.onBreak : null;
   }
   for (const [id, a] of STAFF) if (!ids.has(id)) { removePerson(a); dropStaffBike(a); STAFF.delete(id); homesDirty = true; }
   if (homesDirty) assignHomes();
   for (const a of staffList()) {
-    if (silent || a.fresh) { a.fresh = false; if (!a.busy) { a.present = a.onShift; placeStaff(a); } continue; }
-    if (a.onShift && a.state === 'off' && !a.busy && !queued(a)) { a.state = 'queued'; play('arrive', [a], () => arrive(a)); }
-    else if (!a.onShift && ['work', 'rest'].includes(a.state)) {
-      if (a.state === 'rest') a.wanted = true;
+    if (silent || a.fresh) { a.fresh = false; if (!a.busy) { a.present = a.onShift; placeStaff(a); } }
+    else if (a.onShift && a.state === 'off' && !a.busy && !queued(a)) { a.state = 'queued'; play('arrive', [a], () => arrive(a)); }
+    else if (!a.onShift && ['work', 'rest', 'break'].includes(a.state)) {
+      if (a.state === 'rest' || a.state === 'break') a.wanted = true;
       play('leave', [a], function* () { yield* leave(a); a.present = false; dropStaffBike(a); });
     }
+    // «☕ Перерыв» — идёт на диван или шезлонг
+    if (a.onBreak && a.onShift && a.state === 'work' && !a.busy && !queued(a)) play('break', [a], () => takeBreak(a));
   }
   // 3) техника
   carsData = st.cars || [];
@@ -1988,7 +2323,11 @@ function applyState(st) {
     v.data = c; v.model = c.model || v.model; v.plate = c.plate || v.plate;
     // Цвет и кузов поменяли в «Парке» — картинка меняется сразу
     v.color = colorOf(c); v.body = c.body || v.body;
+    const wasErr = v.err ? v.err.text : null;
     v.err = c.overdue ? { level: 'error', text: trRu('Срок аренды прошёл — возврат не отмечен') } : c.needsRepair ? { level: 'warning', text: trRu('Нужен ремонт') } : null;
+    // новая просрочка или «нужен ремонт» — тревога над машиной
+    if (!silent && v.synced && v.err && v.err.text !== wasErr) anim('alarm', `veh${v.id}`, v, () => alarmAt(v, c.overdue ? trRu('просрочка') : trRu('нужен ремонт')));
+    v.synced = true;
     if (v.status === c.status) continue;
     const old = v.status;
     v.status = c.status;
@@ -2000,17 +2339,19 @@ function applyState(st) {
   for (const v of [...VEH_BY_ID.values()]) if (!carIds.has(v.id)) removeVehicle(v);
   // 4) заявки: новые — письмо к менеджеру; с сайта — гость садится к менеджеру
   REQ = (st.requests || []).filter((r) => r.status === 'new');
+  // уже ждут дольше 20 минут, когда открыли игру (или после перерыва связи) — без тревоги
+  if (silent) for (const r of REQ) if (nowMs() - Date.parse(r.at) > 20 * 60000) LATE_SEEN.add(r.id);
   for (const r of st.requests || []) {
     if (r.status === 'new' && !reqSeen.has(r.id)) {
       reqSeen.add(r.id);
-      if (!silent) {
+      if (!silent) anim('request', `rq${r.id}`, r, () => {
         const m = freeManager();
         const icon = CH_ICON[r.channel] || '📨';
-        flyIcon(icon, [S.camX + 30 / S.zoom, S.camY + 30 / S.zoom], () => (m ? anchor(m, 2) : doorPoint()), () => { if (m) bubble(m, '❗', 1.4); sound('blip'); });
+        flyIcon(icon, [S.camX + 30 / S.zoom, S.camY + 30 / S.zoom], () => (m ? anchor(m, 2) : doorPoint()), () => { if (m) bubble(m, '❗', 1.4); sound('ding'); });
         if (/site|web/.test(r.channel)) guestRequest(m);
         const mk = staffList().find((x) => x.role === 'marketing' && x.present && !x.hidden && !x.busy);
         if (mk) bubble(mk, '🎉', 1.6);
-      }
+      });
     }
     if (r.status === 'taken') reqTaken.add(r.id);
   }
@@ -2018,10 +2359,11 @@ function applyState(st) {
   if (st.finance && !st.finance.hidden) {
     const was = { ...S.safes };
     S.safes = { op: st.finance.cashToday || 0, dep: st.finance.depositsHeld || 0 };
-    if (!silent && finInfo) {
+    // сейф изменился без движения денег в ленте (например, сверка «Финансов») — монеты сами по себе
+    if (!silent && finInfo && !moneyNow) {
       for (const id of ['op', 'dep']) {
         const d = S.safes[id] - was[id];
-        if (Math.abs(d) >= 1) { if (d > 0) flyCoins(doorPoint(), anchor(SAFES_OBJ[id], 0), 5); else flyCoins(anchor(SAFES_OBJ[id], 0), doorPoint(), 4); floatText(anchor(SAFES_OBJ[id], 0), `${d > 0 ? '+' : '−'}${money(Math.abs(d))}`, d > 0 ? '#7dff9b' : '#ff8a80'); }
+        if (Math.abs(d) >= 1) anim('safe', `delta:${id}`, { d }, () => { if (d > 0) flyCoins(doorPoint(), anchor(SAFES_OBJ[id], 0), 5); else flyCoins(anchor(SAFES_OBJ[id], 0), doorPoint(), 4); floatText(anchor(SAFES_OBJ[id], 0), `${d > 0 ? '+' : '−'}${money(Math.abs(d))}`, d > 0 ? '#7dff9b' : '#ff8a80'); });
       }
     }
     finInfo = st.finance;
@@ -2102,7 +2444,7 @@ function updateVehicle(v, dt) {
   v.ox += (tx - v.ox) * k; v.oy += (ty - v.oy) * k;
   v.z = LIFT.v === v && Math.hypot(v.x - LIFT.x, v.y - LIFT.y) < 0.05 ? LIFT.h + 2 : 0;
   v.sparks = LIFT.v === v && v.status === 'service' && LIFT.h > 5 && mechanicWorking();
-  if (v.sparks && Math.random() < (reduced ? 0.15 : 0.6) && dt > 0) {
+  if (v.sparks && animOn('lift') && Math.random() < (reduced ? 0.15 : 0.6) && dt > 0) {
     const p = up(iso(LIFT.x + 0.25, LIFT.y + 0.3), LIFT.h + 6);
     FX.push({ x: p[0], y: p[1], vx: rnd(-45, 45), vy: rnd(-70, -20), life: 0, max: rnd(0.25, 0.5), c: pick(['#fff6a8', '#ffd34d', '#ff9f1a', '#ffffff']), g: 220 });
   }
@@ -2130,9 +2472,9 @@ function updatePerson(a, dt) {
   if (a.home.desk) DESKS[a.home.desk].on = true;
   if ((a.role === 'manager' || a.role === 'owner') && TUMBLE.active && !a.tasks.length) {
     a.pose = 'sad';
-    if (!a.bubble || a.bubble.until < S.rt - 4) bubble(a, pick(['…', '😴', '🥱', '…']), 1.6);
+    if (S.anim === 'all' && (!a.bubble || a.bubble.until < S.rt - 4)) bubble(a, pick(['…', '😴', '🥱', '…']), 1.6);
   }
-  if (a.role === 'marketing' && (!a.bubble || a.bubble.until < S.rt - 3)) bubble(a, pick(SHOUTS), 2.4);
+  if (a.role === 'marketing' && S.anim === 'all' && (!a.bubble || a.bubble.until < S.rt - 3)) bubble(a, pick(SHOUTS), 2.4);
   if (queued(a)) return;
   // механик сам ставит на подъёмник следующую технику из очереди
   if (a.role === 'service' && !LIFT.v) {
@@ -2144,6 +2486,7 @@ function updatePerson(a, dt) {
   if (idleSince && nowMs() - idleSince > REST_MS) { a.restAt = nowMs(); play('rest', [a], () => rest(a)); }
 }
 const TUMBLE = { x: 11.6, y: 15.2, ph: 0, active: false };
+const LATE_SEEN = new Set();
 function updateWorld(dt) {
   S.rt += dt;
   S.sim = phuketMinutes();
@@ -2156,12 +2499,25 @@ function updateWorld(dt) {
   // задачи над головами: заявки — менеджерам по очереди, техника в ремонте — сервису
   const ms = managers().sort((p, q) => p.sid - q.sid);
   for (const a of staffList()) a.tasks = [];
-  REQ.forEach((r, i) => { if (ms.length) ms[i % ms.length].tasks.push({ kind: 'req', icon: CH_ICON[r.channel] || '📨', what: `${trRu('Заявка')} ${CH_RU[r.channel] || r.channel}${r.what ? `: ${r.what}` : ''}`, at: r.at, late: nowMs() - Date.parse(r.at) > 20 * 60000 }); });
+  REQ.forEach((r, i) => { if (ms.length) ms[i % ms.length].tasks.push({ kind: 'req', id: r.id, icon: CH_ICON[r.channel] || '📨', what: `${trRu('Заявка')} ${CH_RU[r.channel] || r.channel}${r.what ? `: ${r.what}` : ''}`, at: r.at, late: nowMs() - Date.parse(r.at) > 20 * 60000 }); });
   const mechs = staffList().filter((a) => a.role === 'service' && a.present);
   if (mechs.length) for (const v of VEH) if (v.status === 'service' && !v.staffOf) mechs[0].tasks.push({ kind: 'svc', icon: '🔧', what: `${v.model} (${v.plate})`, late: false });
   for (const a of staffList()) if (a.state === 'rest' && a.role === 'service' && VEH.some((v) => v.gspot && v.status === 'service')) a.wanted = true;
   for (const a of PEOPLE.slice()) updatePerson(a, t);
   if (!firstSync && S.rt - (S.fixT || 0) > 3) { S.fixT = S.rt; reconcileVehicles(); }
+  // заявка ждёт дольше 20 минут — тревога над менеджером (один раз на заявку)
+  for (const a of staffList()) for (const t of a.tasks) {
+    if (t.kind !== 'req' || !t.late || LATE_SEEN.has(t.id)) continue;
+    LATE_SEEN.add(t.id);
+    if (!firstSync && a.present && !a.hidden) anim('alarm', `late${t.id}`, a, () => alarmAt(a, trRu('заявка ждёт')));
+  }
+  // владелец обходит офис, когда тихо (раз в 2–3 минуты)
+  if (S.gt > S.ownerNext) {
+    S.ownerNext = S.gt + rnd(120, 180);
+    const o = staffList().find((x) => x.role === 'owner' && present(x) && x.state === 'work' && !x.busy && !queued(x) && atHome(x));
+    if (o && nowMs() - S.lastEventAt > 90000 && !PEOPLE.some((p) => p.kind === 'client')) anim('owner', 'walk', o, () => { if (!o.busy) play('ownerWalk', [o], () => ownerTour(o)); });
+  }
+  pumpAnims();
   tryStart();
   stepScenarios();
   for (let i = 0; i < LATER.length; i++) if (S.gt >= LATER[i].at) { const f = LATER[i].fn; LATER.splice(i--, 1); f(); }
@@ -2178,6 +2534,8 @@ function updateFx(dt) {
   for (let i = 0; i < FX.length; i++) { const p = FX[i]; p.life += dt; p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.life > p.max) FX.splice(i--, 1); }
   for (let i = 0; i < FLY.length; i++) { const f = FLY[i]; f.t += dt; if (f.t >= f.dur) { FLY.splice(i--, 1); if (f.onEnd) f.onEnd(); } }
   for (let i = 0; i < FLOAT.length; i++) { const f = FLOAT[i]; f.t += dt; if (f.t > f.dur) FLOAT.splice(i--, 1); }
+  for (let i = 0; i < FLASH.length; i++) { FLASH[i].t += dt; if (FLASH[i].t > 0.6) FLASH.splice(i--, 1); }
+  for (let i = 0; i < ALARMS.length; i++) if (ALARMS[i].until < S.rt) ALARMS.splice(i--, 1);
 }
 function flyPos(f) {
   const u = clamp(f.t / f.dur, 0, 1);
@@ -2358,7 +2716,7 @@ function calloutItems() {
   const investor = isOutsider() && deskRole() === 'investor';
   const near = (x, y) => x > -160 && x < cssW + 160 && y > -80 && y < cssH + 200;
   for (const v of VEH) {
-    if (v.hidden || !v.hit || v.staffOf) continue;
+    if (v.hidden || !v.hit || v.staffOf || v.temp) continue;
     if (investor && !(v.data && v.data.mine)) continue;
     const [ax, ay] = scr([v.sx, v.headY]);
     if (!near(ax, ay)) continue;
@@ -2540,6 +2898,9 @@ function overlay() {
       }
       if (a.bubble && a.bubble.until > S.rt) drawBubble(head[0], top, a.bubble.text, a.role === 'marketing');
     }
+    if (BOT.bubble && BOT.bubble.until > S.rt && BOT.sx !== undefined) { const p = scr([BOT.sx, BOT.sy]); drawBubble(p[0], p[1], BOT.bubble.text, true); }
+    for (const f of FLASH) drawFlash(f);
+    for (const al of ALARMS) drawAlarm(al);
     ctx.font = '18px system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif';
     ctx.textAlign = 'center';
     for (const f of FLY) {
@@ -2637,7 +2998,7 @@ function pickAt(mx, my) {
   if (co) return co.pick;
   const wx = S.camX + mx / S.zoom, wy = S.camY + my / S.zoom;
   let best = null, bd = -Infinity;
-  for (const v of VEH) if (!v.hidden && inside(v.hit, wx, wy) && v.x + v.y > bd) { best = v.staffOf ? { kind: 'person', e: v.staffOf } : { kind: 'veh', e: v }; bd = v.x + v.y; }
+  for (const v of VEH) if (!v.hidden && !v.temp && inside(v.hit, wx, wy) && v.x + v.y > bd) { best = v.staffOf ? { kind: 'person', e: v.staffOf } : { kind: 'veh', e: v }; bd = v.x + v.y; }
   for (const a of PEOPLE) if (a.present && !a.hidden && inside(a.hit, wx, wy) && a.x + a.y + 0.5 > bd) { best = { kind: 'person', e: a }; bd = a.x + a.y + 0.5; }
   for (const id of finInfo ? ['op', 'dep'] : []) if (inside(SAFES_OBJ[id].hit, wx, wy)) { best = { kind: 'safe', id, e: SAFES_OBJ[id] }; bd = 99; }
   if (finInfo && inside(TV.hit, wx, wy) || (TV.labelRect && mx >= TV.labelRect[0] && mx <= TV.labelRect[2] && my >= TV.labelRect[1] - 22 && my <= TV.labelRect[3])) { best = { kind: 'profit', e: TV }; bd = 150; }
@@ -2692,7 +3053,8 @@ function skipIntro() { if (S.intro) S.intro.t = S.intro.dur + S.intro.hold; }
 /* ---------- карточки ---------- */
 let card = null, cardTimer = 0;
 const DOING = { arrive: trRu('идёт на работу'), leave: trRu('уходит домой'), rest: trRu('отдыхает'), issueDesk: trRu('оформляет договор'), returnDesk: trRu('принимает возврат'),
-  keys: trRu('отдаёт ключи'), inspect: trRu('осматривает технику'), toLift: trRu('ставит на подъёмник') };
+  keys: trRu('отдаёт ключи'), inspect: trRu('осматривает технику'), toLift: trRu('ставит на подъёмник'),
+  courier: trRu('в дороге: доставка или забор'), ownerWalk: trRu('обходит офис'), break: trRu('на перерыве') };
 const HOME_DOING = { manager: trRu('за своим столом'), owner: trRu('в офисе'), finance: trRu('в финансах'), service: trRu('в гараже'), marketing: trRu('зазывает клиентов 📣'), delivery: trRu('у будки выдачи') };
 const hm = (iso) => (iso ? timeOf(iso) : '');
 function idleMin(a) { const s = a.lastAction || (a.since ? Date.parse(a.since) : null); return s ? Math.max(0, Math.round((nowMs() - s) / 60000)) : null; }
@@ -2700,6 +3062,7 @@ function unitStatus(a) {
   if (a.state === 'off' || (!a.present && a.state !== 'queued')) return a.left ? [`${trRu('ушёл в')} ${hm(a.left)}`, ''] : [trRu('не на смене'), ''];
   if (a.state === 'queued' || a.state === 'arriving') return [trRu('идёт на работу'), 'info'];
   if (a.state === 'leaving') return [trRu('уходит'), ''];
+  if (a.state === 'break') return [`☕ ${trRu('перерыв')}${a.onBreak ? ` · ${ageStr(Math.max(0, Math.round((nowMs() - Date.parse(a.onBreak)) / 60000)))}` : ''}${a.tasks.length ? ` · ${trRu('очередь')} ${a.tasks.length}` : ''}`, a.tasks.length ? 'warn' : 'ok'];
   if (a.state === 'rest') return [`${a.pose === 'swim' ? trRu('купается') : trRu('на пляже')} · ${ageStr(idleMin(a))} ${trRu('без дел')}${a.tasks.length ? ` · ${trRu('очередь')} ${a.tasks.length}` : ''}`, a.tasks.length ? 'warn' : 'ok'];
   if (a.busy) return [DOING[a.busy.name] || trRu('занят'), 'info'];
   if (a.pose === 'sad') return [trRu('скучает: клиентов нет'), ''];
@@ -2765,6 +3128,8 @@ function cardHtml(sel) {
       <div class="gm-note2">${trRu('Посетители jetmobility.org и kokoncar.com, открывавшие страницы за последние 5 минут (без имён и адресов). Столько же гостей гуляет по шоуруму.')}</div>`;
   }
   if (e.kind === 'guest') return `${x}<div class="gm-sub">${trRu('Посетитель сайта')}</div><h2>🧳 ${trRu('Гость')}</h2><p>${trRu('Смотрит сайт прямо сейчас')}${e.source ? ` · ${trRu('пришёл:')} ${esc(e.source)}` : ''}. ${trRu('Без имени и контактов.')}</p>`;
+  if (e.kind === 'agentp') return `${x}<div class="gm-sub">${trRu('Агент')}</div><h2>🤝 ${trRu('Агент привёз клиента')}</h2><p>${trRu('Заявка')} №${esc(e.req)}. ${trRu('Без имени и контактов.')}</p>`;
+  if (e.kind === 'client' && e.req) return `${x}<div class="gm-sub">${trRu('Клиент агента')}</div><h2>🧍 ${trRu('Заявка')} №${esc(e.req)}</h2><p>${e.taken ? trRu('Заявку взяли в работу.') : trRu('Ждёт, пока заявку возьмут в работу (кнопка «Взять» во «Входящих»).')}</p>`;
   if (e.kind === 'client') return `${x}<div class="gm-sub">${trRu('Клиент')}</div><h2>🧍 ${esc(e.name)}</h2><p>${trRu('Анимация выдачи или возврата по статусу техники.')}</p>`;
   const [st, cls] = unitStatus(e);
   const idle = idleMin(e);
@@ -2774,12 +3139,24 @@ function cardHtml(sel) {
     <dl>${e.since ? `<dt>${trRu('На месте с')}</dt><dd>${hm(e.since)}</dd>` : ''}${e.left ? `<dt>${trRu('Ушёл')}</dt><dd>${hm(e.left)}</dd>` : ''}
     <dt>${trRu('Последнее действие')}</dt><dd>${e.lastAction ? `${timeOf(new Date(e.lastAction).toISOString())}${idle !== null ? ` (${ageStr(idle)} ${trRu('назад')})` : ''}` : trRu('сегодня не было')}</dd>
     <dt>${trRu('Очередь')}</dt><dd>${e.tasks.length || trRu('пусто')}</dd></dl>${tasks ? `<ul>${tasks}</ul>` : ''}
-    ${e.kind === 'staff' && mayGiveTask() ? `<div class="gm-vacts"><button type="button" class="gm-act gm-act--task" data-gm-task="${e.sid}">📝 ${trRu('Дать задачу')}</button></div>` : ''}
-    <div class="gm-note2">${trRu('На смене — отметка «на месте» в группе WhatsApp или любое действие сегодня (в группе или в портале: статусы, документы, деньги, заявки, задачи, «＋ Операция»). Отметка «ушёл» — смена закончена. 30 минут без действий — отдых на пляже.')}</div>`;
+    ${e.kind === 'staff' && (mayGiveTask() || mayBreak(e)) ? `<div class="gm-vacts">${mayGiveTask() ? `<button type="button" class="gm-act gm-act--task" data-gm-task="${e.sid}">📝 ${trRu('Дать задачу')}</button>` : ''}${mayBreak(e) ? `<button type="button" class="gm-act" data-gm-break="${e.onBreak ? 'off' : 'on'}">${e.onBreak ? `↩️ ${trRu('Вернулся с перерыва')}` : `☕ ${trRu('Перерыв')}`}</button>` : ''}</div>` : ''}
+    <div class="gm-note2">${trRu('На смене — отметка «на месте» в группе WhatsApp или любое действие сегодня (в группе или в портале: статусы, документы, деньги, заявки, задачи, «＋ Операция»). Отметка «ушёл» — смена закончена. 30 минут без действий — отдых на пляже. «☕ Перерыв» — кнопкой в своей карточке.')}</div>`;
 }
 /* ---------- задачи (внутренние заявки) из игры ---------- */
 // Давать задачи может любой сотрудник (как «＋ Задача» в «Заявках»), кроме агента и инвестора
 const mayGiveTask = () => Boolean(portal && portal.newTask && portal.canTask && portal.canTask()) && !isOutsider();
+// «☕ Перерыв» — только в своей карточке и только на смене (при «смотреть как» — нет)
+const mayBreak = (e) => Boolean(portal && portal.setBreak) && scope.me && e.sid === scope.me && e.onShift && !(DESK.as);
+async function setBreak(on) {
+  const a = scope.me ? STAFF.get(scope.me) : null;
+  if (!a || !portal || !portal.setBreak) return;
+  try { await portal.setBreak(on); } catch (err) { return; }
+  a.onBreak = on ? new Date(nowMs()).toISOString() : null;
+  if (!on && a.state === 'break') a.wanted = true;
+  if (on && a.state === 'work' && !a.busy && !queued(a)) play('break', [a], () => takeBreak(a));
+  if (S.selected && S.selected.e === a) openCard(S.selected);
+  setTimeout(poll, 600);
+}
 function giveTask(sid) {
   if (!mayGiveTask()) return;
   portal.newTask({
@@ -3052,6 +3429,15 @@ async function pollDesk() {
     }
     DESK.data = await res.json();
     DESK.error = null;
+    // новая ошибка во «Входящих» — тревога: над машиной, если ошибка про неё, иначе у входа в офис
+    const errs = (DESK.data.inbox || []).filter((x) => x.kind === 'error' && x.level === 'error');
+    const keys = errs.map((x) => `${x.code || x.title}|${x.plate || ''}`);
+    if (DESK.errKeys) errs.forEach((x, i) => {
+      if (DESK.errKeys.has(keys[i])) return;
+      const v = x.plate ? vehByPlate(x.plate) : null;
+      anim('alarm', v ? `veh${v.id}` : `err${keys[i]}`, x, () => alarmAt(v, v ? trRu('просрочка') : String(inboxText(x)[2] || trRu('ошибка')).slice(0, 28)));
+    });
+    DESK.errKeys = new Set(keys);
     if (DESK.data.who) DESK.who = DESK.data.who.id;
   } catch (err) {
     DESK.error = trRu('Рабочее место не загрузилось — повторю через минуту.');
@@ -3064,6 +3450,7 @@ function setViewAs(role) {
   DESK.as = d && role === d.own ? null : role;
   DESK.who = null;
   DESK.key = '';
+  DESK.errKeys = null;
   pollDesk();
   resyncWorld();
 }
@@ -3461,7 +3848,9 @@ const TEMPLATE = `
       <div class="gm-box gm-clock"><b data-gm-clock>--:--</b><span data-gm-sync hidden></span></div>
       <button type="button" class="gm-box gm-ico" data-gm-act="office" title="${trRu('К офису')}" aria-label="${trRu('К офису')}">🏢</button>
       <button type="button" class="gm-box gm-ico" data-gm-act="finance" title="${trRu('К финансам')}" aria-label="${trRu('К финансам')}" hidden>💰</button>
+      <button type="button" class="gm-box gm-ico" data-gm-act="anim" title="${trRu('Анимации: все')}" aria-label="${trRu('Анимации: все')}">🎬</button>
       <button type="button" class="gm-box gm-ico" data-gm-act="sound" aria-pressed="false" title="${trRu('Звук')}" aria-label="${trRu('Звук')}">🔇</button>
+      <div class="gm-toast" data-gm-toast hidden></div>
     </div>
     <div class="gm-inbox" data-gm-inbox aria-label="${trRu('Входящие')}"></div>
     </div>
@@ -3509,6 +3898,8 @@ function build() {
     if (va) { vehAction(va.dataset.gmVact); return; }
     const gt = e.target.closest('[data-gm-task]');
     if (gt) { giveTask(Number(gt.dataset.gmTask) || null); return; }
+    const gb = e.target.closest('[data-gm-break]');
+    if (gb) { setBreak(gb.dataset.gmBreak === 'on'); return; }
     if (deskClick(e)) return;
     const tabBtn = e.target.closest('[data-gm-ptab]');
     if (tabBtn) { setPanelTab(tabBtn.dataset.gmPtab); return; }
@@ -3539,6 +3930,11 @@ function build() {
       const t = root.querySelector('[data-gm-logto]').value;
       if (f && t) loadLog(f <= t ? f : t, f <= t ? t : f);
     }
+    else if (k === 'anim') {
+      // все → только важные → выкл. → все; сохраняется в личных настройках («Вид портала»)
+      setAnimMode(ANIM_NEXT[S.anim] || 'all', true);
+      if (portal && portal.setAnimMode) portal.setAnimMode(S.anim).catch(() => {});
+    }
     else if (k === 'sound') {
       S.sound = !S.sound;
       if (S.sound && !AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (err) { S.sound = false; } }
@@ -3557,11 +3953,27 @@ function build() {
   if ('ResizeObserver' in window) new ResizeObserver(resize).observe(stage);
   else window.addEventListener('resize', resize);
 }
+/** Режим анимаций: кнопка 🎬 в шапке; toast — коротко показать, что выбрано */
+function setAnimMode(mode, toast) {
+  S.anim = ANIM_MODES[mode] ? mode : 'all';
+  if (S.anim === 'off') { AQ.length = 0; FLY.length = 0; FX.length = 0; FLOAT.length = 0; FLASH.length = 0; for (const a of PEOPLE) a.bubble = null; BOT.bubble = null; }
+  if (!root) return;
+  const btn = root.querySelector('[data-gm-act="anim"]');
+  const [icon, label] = ANIM_MODES[S.anim];
+  if (btn) { btn.textContent = icon; btn.title = label; btn.setAttribute('aria-label', label); }
+  const t = root.querySelector('[data-gm-toast]');
+  if (t && toast) {
+    t.textContent = `${icon} ${label}`; t.hidden = false;
+    clearTimeout(setAnimMode.timer);
+    setAnimMode.timer = setTimeout(() => { t.hidden = true; }, 1800);
+  }
+}
 function mount(view, api) {
   if (api) portal = api;
   try { if (localStorage.getItem('gm.portraitOk') === '1') document.body.classList.add('gm-portrait-ok'); } catch (e) { /* без хранилища */ }
   if (!root) build();
   if (root.parentNode !== view) { view.innerHTML = ''; view.append(root); }
+  setAnimMode(portal && portal.animMode ? portal.animMode() : S.anim, false);
   resize();
   layoutHud();
   if (!started) {
@@ -3587,8 +3999,13 @@ const debugState = () => ({
     x: v.x, y: v.y, tile: tAt(Math.floor(v.x), Math.floor(v.y)), body: v.staffOf ? null : bodyOf(v), color: v.color })),
   res: RES, zoom: S.zoom,
   callouts: CALLOUTS.map((c) => ({ key: c.key, x: c.x, y: c.y, w: c.w, h: c.h, faded: Boolean(c.faded), compact: Boolean(c.compact), l1: c.l1, lines: c.lines })),
-  bubbles: PEOPLE.filter((a) => a.bubble && a.bubble.until > S.rt).map((a) => ({ sid: a.sid || null, text: a.bubble.text }))
+  bubbles: PEOPLE.filter((a) => a.bubble && a.bubble.until > S.rt).map((a) => ({ sid: a.sid || null, kind: a.kind, text: a.bubble.text })),
+  anim: S.anim, anims: ANIM_LOG.slice(), queue: AQ.map((q) => ({ name: q.name, n: q.items.length })), alarms: ALARMS.map((al) => al.text),
+  bot: BOT.bubble && BOT.bubble.until > S.rt ? BOT.bubble.text : null, flashes: FLASH.length, fly: FLY.length,
+  people: PEOPLE.filter((a) => a.present && !a.hidden).map((a) => ({ kind: a.kind, sid: a.sid || null, state: a.state, pose: a.pose, busy: a.busy ? a.busy.name : null, x: +a.x.toFixed(2), y: +a.y.toFixed(2), req: a.req || null })),
+  temp: VEH.filter((v) => v.temp).map((v) => ({ id: v.id, x: +v.x.toFixed(2), y: +v.y.toFixed(2) }))
 });
 // focus — открыть карточку машины по номеру (для тестов и ссылок из портала)
-window.STAFF_GAME = { mount, debugState, focus: (plate) => focusVehicle(plate), debugView: (x, y, z, clean) => { S.zoom = clamp(z || S.zoom, 1, 4); S.noLabels = Boolean(clean); centerOn(x, y); }, debugTile: (x, y) => tAt(x, y), debugSprite: (body, color, dir, sgn, r) => vehSprite(body, color, dir, sgn, r).toDataURL() };
+// debugOwner — для тестов: «тихо давно», владелец сразу идёт обходить офис
+window.STAFF_GAME = { mount, debugState, focus: (plate) => focusVehicle(plate), debugOwner: () => { S.ownerNext = 0; S.lastEventAt = 0; }, debugView: (x, y, z, clean) => { S.zoom = clamp(z || S.zoom, 1, 4); S.noLabels = Boolean(clean); centerOn(x, y); }, debugTile: (x, y) => tAt(x, y), debugSprite: (body, color, dir, sgn, r) => vehSprite(body, color, dir, sgn, r).toDataURL() };
 })();

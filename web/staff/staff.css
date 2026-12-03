@@ -1779,8 +1779,12 @@ button.gm-box { padding: 6px 10px; }
 button.gm-box:hover { background: rgba(40, 50, 66, .9); }
 .gm button[aria-pressed="true"] { background: #ff8547; color: #1a0f08; border-color: #ff8547; font-weight: 700; }
 .gm-head { left: 10px; right: 10px; top: 10px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
-.gm-top { display: flex; gap: 6px; align-items: stretch; flex-wrap: wrap; }
+.gm-top { display: flex; gap: 6px; align-items: stretch; flex-wrap: wrap; position: relative; }
 .gm-top > *, .gm-inbox > * { pointer-events: auto; }
+/* выбор анимаций (кнопка 🎬): коротко под шапкой — что включено */
+.gm-top > .gm-toast { position: absolute; right: 0; top: calc(100% + 6px); z-index: 6; pointer-events: none; padding: 6px 10px; border-radius: 8px;
+  background: rgba(20, 24, 32, .92); color: #ffe7b0; font: 600 13px system-ui, sans-serif; white-space: nowrap; box-shadow: 0 4px 14px rgba(0, 0, 0, .3); }
+.gm-top > .gm-toast[hidden] { display: none; }
 .gm-top .gm-grow { flex: 1; pointer-events: none; }
 /* Верхняя строка: роль, «смотреть как», деньги, время */
 .gm-me { display: flex; align-items: center; gap: 10px; padding: 0 12px; min-height: 38px; white-space: nowrap; }
@@ -2346,6 +2350,7 @@ body.as-barmode .as-mini { bottom: 104px; }
 body.gm-full .as-mini { top: max(6px, env(safe-area-inset-top)); bottom: auto; left: max(8px, env(safe-area-inset-left)); right: auto; width: min(300px, 42vw); }
 body.gm-full .as-mini__text { max-height: 22vh; -webkit-line-clamp: unset; display: block; }
 .set-look { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.set-look__sel { display: flex; flex-wrap: wrap; gap: 6px; }
 .set-look select { min-height: 40px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
 
 /* «Игра» на телефоне: на весь экран, горизонтально; кнопки справа — 🎮/✕, ✨, ＋ */

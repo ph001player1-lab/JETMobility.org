@@ -67,14 +67,20 @@ export function deskRoleOf(staff) {
 const isBoss = (role) => role === 'owner' || role === 'admin';
 
 // Мир игры (game.js) спрашивает отсюда, что видно роли — так нет круговых импортов
+// Агенту в анимациях — только свои клиенты: заявки по его ссылке (код источника) и его комиссия
+const agentOf = (sourceId) => {
+  const s = sourceId ? allSources().find((x) => x.id === Number(sourceId)) : null;
+  return s ? { source: s.code, sourceId: s.id } : {};
+};
 setScopeResolver((staff, as = null, who = null) => {
   const own = deskRoleOf(staff);
   if (isBoss(own) && DESK_ROLES.includes(as) && as !== own && !(own === 'admin' && as === 'owner')) {
     const inv = as === 'investor' ? (who || investorList()[0]?.id || 0) : 0;
-    return { ...worldScope(staff, as, inv ? investorPlates(inv) : [], true), viewAs: true };
+    const agent = as === 'agent' ? agentOf(who || agentSources()[0]?.id) : {};
+    return { ...worldScope(staff, as, inv ? investorPlates(inv) : [], true), ...agent, viewAs: true };
   }
   const plates = own === 'investor' && staff.staffId ? investorPlates(staff.staffId) : [];
-  return worldScope(staff, own, plates);
+  return { ...worldScope(staff, own, plates), ...(own === 'agent' ? agentOf(staff.sourceId) : {}) };
 });
 
 /* ------------------------------------------------------------ Кэш */

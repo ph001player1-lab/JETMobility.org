@@ -489,17 +489,25 @@ bash /opt/kokon/app/deploy/update.sh</pre>
 
     /* ------------------------------------------------- Вид портала */
 
-    /** Помощник у каждого сотрудника: кнопкой ✨ (над «＋ Операция») или строкой ввода внизу экрана */
+    /** Помощник у каждого сотрудника (кнопкой ✨ или строкой ввода) и анимации в «Игре» (все, важные, выкл.) */
     function renderLook() {
       const list = st.look?.staff;
       if (!list) return `<section class="card set-sec"><p class="muted">${trRu('Загрузка…')}</p></section>`;
-      const rows = list.map((p) => `<label class="set-look"><span><b>${esc(p.name)}</b> <span class="muted jr-small">${esc(p.email)}</span></span>
-          <select name="${esc(p.email)}" data-was="${esc(p.assistant)}">
+      const anim = (p) => p.anim || 'all';
+      const rows = list.map((p) => `<div class="set-look"><span><b>${esc(p.name)}</b> <span class="muted jr-small">${esc(p.email)}</span></span>
+          <span class="set-look__sel">
+          <select name="${esc(p.email)}" data-pref="assistant" data-was="${esc(p.assistant)}" aria-label="${esc(trRu('Помощник'))}">
             <option value="button"${p.assistant === 'button' ? ' selected' : ''}>${trRu('✨ Кнопка над «＋ Операция»')}</option>
             <option value="bar"${p.assistant === 'bar' ? ' selected' : ''}>${trRu('⌨️ Строка ввода внизу экрана')}</option>
-          </select></label>`).join('');
+          </select>
+          <select name="${esc(p.email)}" data-pref="anim" data-was="${esc(anim(p))}" aria-label="${esc(trRu('Анимации в «Игре»'))}">
+            <option value="all"${anim(p) === 'all' ? ' selected' : ''}>${trRu('🎬 Анимации: все')}</option>
+            <option value="important"${anim(p) === 'important' ? ' selected' : ''}>${trRu('⭐ Анимации: только важные')}</option>
+            <option value="off"${anim(p) === 'off' ? ' selected' : ''}>${trRu('⏸ Анимации: выкл.')}</option>
+          </select></span></div>`).join('');
       return `<section class="card set-sec"><h3>🎨 ${trRu('Вид портала у сотрудников')}</h3>
         <p class="mk-text">${trRu('Помощник: кнопкой ✨ или строкой ввода, которая всегда видна внизу экрана. Сотрудник может поменять и сам — в окне помощника.')}</p>
+        <p class="mk-text">${trRu('Анимации в «Игре»: все; только важные (деньги, ошибки, клиенты агентов, оплаты инвесторам); выкл. — техника и люди сразу на своих местах. Сотрудник может поменять и сам — кнопкой 🎬 в игре.')}</p>
         <form class="mk-form" data-set-look>${rows}
           <button type="submit" class="btn btn--primary btn--small">${trRu('Сохранить')}</button>${status(st.msg)}</form></section>`;
     }
@@ -726,7 +734,7 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       if (form.matches('[data-set-look]')) {
         const changed = [...form.querySelectorAll('select')].filter((s) => s.value !== s.dataset.was);
         act(async () => {
-          for (const s of changed) st.look = await api('/prefs/staff', { body: { email: s.name, assistant: s.value } });
+          for (const s of changed) st.look = await api('/prefs/staff', { body: { email: s.name, [s.dataset.pref]: s.value } });
           // Себе поменял — сразу на экране
           ctx.refreshMe?.();
         }, trRu('Сохранено.')).then(() => ctx.rerender());

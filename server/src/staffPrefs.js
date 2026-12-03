@@ -5,6 +5,9 @@
  *   assistant: 'bar'    — строка ввода помощника всегда внизу экрана по центру
  *                         (＋ скриншот · вопрос · 🎙 · ↑) — так у всех по умолчанию;
  *              'button' — кнопка ✨ справа внизу (над «＋ Операция»).
+ *   anim:      'all'       — все анимации в «Игре» (по умолчанию);
+ *              'important' — только важные: деньги, ошибки, клиенты агентов, оплаты инвесторам;
+ *              'off'       — без анимаций: техника и люди сразу на своих местах.
  * Меняет сам сотрудник (в окне помощника) или админ — любому («Настройки» →
  * «Вид портала»).
  * ============================================================================
@@ -16,6 +19,7 @@ import { can } from './roles.js';
 import { assignees } from './internalRequests.js';
 
 const ASSISTANT = ['button', 'bar'];
+const ANIM = ['all', 'important', 'off'];
 
 db.raw.exec(`
   CREATE TABLE IF NOT EXISTS staff_prefs (
@@ -34,7 +38,7 @@ const q = {
 export function prefsOf(email) {
   let saved = {};
   try { saved = JSON.parse(q.get.get(String(email || '').toLowerCase())?.prefs || '{}') || {}; } catch { /* по умолчанию */ }
-  return { assistant: ASSISTANT.includes(saved.assistant) ? saved.assistant : 'bar' };
+  return { assistant: ASSISTANT.includes(saved.assistant) ? saved.assistant : 'bar', anim: ANIM.includes(saved.anim) ? saved.anim : 'all' };
 }
 
 // Один раз (декабрь 2026): помощник у всех — строкой ввода. Кто захочет кнопку — вернёт её
@@ -58,17 +62,21 @@ function save(email, input, by) {
     if (!ASSISTANT.includes(input.assistant)) throw new HttpError(400, 'bad_value');
     next.assistant = input.assistant;
   }
+  if (input.anim !== undefined) {
+    if (!ANIM.includes(input.anim)) throw new HttpError(400, 'bad_value');
+    next.anim = input.anim;
+  }
   q.set.run(String(email).toLowerCase(), JSON.stringify(next), new Date().toISOString(), by);
   return next;
 }
 
-/** POST /api/staff/prefs { assistant } — свои настройки вида */
+/** POST /api/staff/prefs { assistant, anim } — свои настройки вида */
 export async function prefsSelf(staff, req, res) {
   const body = await readJson(req);
   sendJson(res, 200, { prefs: save(staff.email, body, staff.email) });
 }
 
-/** GET|POST /api/staff/prefs/staff — админ: вид портала у каждого сотрудника ({ email, assistant }) */
+/** GET|POST /api/staff/prefs/staff — админ: вид портала у каждого сотрудника ({ email, assistant, anim }) */
 export async function prefsStaff(staff, req, res) {
   if (!can(staff, 'access.admin')) throw new HttpError(403, 'admin_only');
   if (req.method === 'POST') {
