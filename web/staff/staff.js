@@ -124,8 +124,8 @@
     tickets: ['tickets.view'],
     // «Операции»: кто проводит «＋ Операция» или меняет статусы в «Парке»
     ops: ['op_rent.edit', 'op_service.edit', 'op_money.edit', 'fleet.edit'],
-    // «Игра» — режим наблюдателя (владелец и админ)
-    game: ['game.view'],
+    // «Игра» — всем: мир компании и рабочее место своей роли (целиком, с журналом — владелец и админ)
+    game: [],
     // «Боты» — клиентский бот, наблюдатель, финансовый бот, все диалоги с клиентами (владелец и админ)
     bots: ['bots.view'],
     // «Кабинет» — по привязке к источнику агента (не по роли) или просмотр из «Маркетинга»
@@ -138,7 +138,7 @@
   const cabinetVisible = () => Boolean(state.user?.sourceId || state.cabinetPreview);
   const investVisible = () => Boolean(state.user?.investor || state.investorPreview);
   // «Заявки» — всем: у каждого есть свои внутренние заявки (клиентские — по правам)
-  const tabs = () => ALL_TABS.filter((id) => (id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' ? Boolean(state.user) : TAB_PERMISSION[id].some(can)))
+  const tabs = () => ALL_TABS.filter((id) => (id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' || id === 'game' ? Boolean(state.user) : TAB_PERMISSION[id].some(can)))
     .map((id) => ({ id, title: t(`tab.${id}`) }));
 
   const state = {
@@ -798,14 +798,33 @@
 
   /** «Игра»: модуль большой, грузим только когда открыли вкладку */
   let gameLoading = false;
+  // Что игра может делать в портале: кнопки рабочего места ведут в разделы и «＋ Операция»
+  const gamePortal = {
+    can,
+    mayOp: (kind) => mayOp(kind),
+    hasTab: (id) => tabs().some((x) => x.id === id),
+    setTab: (tab) => setTab(tab),
+    openOp: (kind) => (kind ? op.openKind(kind) : op.open()),
+    newContract: () => newContract({}),
+    openRequests: (filter = 'all') => { state.reqFilter = filter; setTab('requests'); },
+    openTarget: (target) => {
+      if (!target?.tab) return;
+      if (target.tab === 'price') { price.show({ q: target.q || '' }); return setTab('price'); }
+      if (target.tab === 'journal') { setTab('journal'); return journal.show({ plate: target.q || '' }); }
+      state.filters = { q: target.q || '', type: 'all', status: 'all' };
+      if (target.tab === 'requests') state.reqFilter = 'new';
+      return setTab(target.tab);
+    },
+    takeRequest: async (id) => { await api('/requests/take', { body: { id } }); loadData(); }
+  };
   function mountGame(view) {
-    if (window.STAFF_GAME) { window.STAFF_GAME.mount(view); return; }
+    if (window.STAFF_GAME) { window.STAFF_GAME.mount(view, gamePortal); return; }
     view.innerHTML = loadingBox();
     if (gameLoading) return;
     gameLoading = true;
     const script = document.createElement('script');
-    script.src = 'game.js?v=7';
-    script.onload = () => { gameLoading = false; if (state.tab === 'game' && window.STAFF_GAME) window.STAFF_GAME.mount($('#view')); };
+    script.src = 'game.js?v=9';
+    script.onload = () => { gameLoading = false; if (state.tab === 'game' && window.STAFF_GAME) window.STAFF_GAME.mount($('#view'), gamePortal); };
     script.onerror = () => { gameLoading = false; if (state.tab === 'game') $('#view').innerHTML = `<div class="empty">${esc(t('app.loadFailed'))}</div>`; };
     document.head.append(script);
   }
@@ -824,6 +843,8 @@
     const view = $('#view');
     // «Игра» — на всю ширину экрана
     view.classList.toggle('view--wide', state.tab === 'game');
+    // В «Игре» кнопки справа внизу — компактные, не закрывают приборы
+    document.body.classList.toggle('in-game', state.tab === 'game');
     if (state.tab === 'overview') view.innerHTML = renderOverview();
     if (state.tab === 'fleet') { view.innerHTML = renderFleet(); vehicles.afterRender(); }
     if (state.tab === 'calendar') {
@@ -1273,7 +1294,8 @@
     const asBtn = assistant.renderButton();
     if (!state.user) { dock.innerHTML = ''; return; }
     const buttons = [];
-    if (can('game.view')) {
+    // 🎮 — у всех: у каждой роли своё рабочее место в игре
+    {
       const game = document.createElement('button');
       game.type = 'button';
       game.id = 'game-fab';

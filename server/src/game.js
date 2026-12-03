@@ -1,7 +1,11 @@
 /**
  * ============================================================================
- * Вкладка «Игра» — режим наблюдателя (владелец и админ)
+ * Вкладка «Игра» — мир компании для всех сотрудников
  * ============================================================================
+ * Владелец и админ видят всё (режим наблюдателя). Остальные — тот же мир, но
+ * только то, что им положено по правам (worldFor): деньги компании — тем, кто
+ * с ними работает; агенту и инвестору — только техника без номеров (инвестору —
+ * свои машины целиком). Рабочее место роли — gameDesk.js.
  * Ничего не меняет — только читает то, что уже есть в портале, и отдаёт
  * «снимок мира» для анимации:
  *   — сотрудники: кто на работе (отметки «на месте» / «ушёл» в группе WhatsApp —
@@ -45,7 +49,7 @@ const low = (s) => String(s || '').trim().toLowerCase();
 const digits = (s) => String(s || '').replace(/\D/g, '');
 
 /** Роль в игре по роли в «Доступах» (свои роли — по названию); null — не персонаж */
-function gameRole(roleId) {
+export function gameRole(roleId) {
   if (roleId === ADMIN_ROLE) return 'admin';
   const text = `${roleId} ${getRole(roleId)?.name || ''}`.toLowerCase();
   if (/owner|владел/.test(text)) return 'owner';
@@ -315,19 +319,76 @@ export async function moneyNow(now = Date.now()) {
   return gameFinance(await financeNow(now), now);
 }
 
-/** GET /api/staff/game/state?since=ISO */
+/** Наличные на руках у сотрудника (по имени, как в «Финансах»); null — не известно */
+export async function walletOf(name, now = Date.now()) {
+  const finance = await financeNow(now);
+  const h = (finance?.holders || []).find((x) => low(x.name) === low(name));
+  return h && h.onHand !== null && h.onHand !== undefined ? h.onHand : null;
+}
+
+/**
+ * Что из мира видит роль (рабочее место сотрудника — gameDesk.js):
+ *   full — владелец и админ, всё;
+ *   cash — деньги компании (сейфы, прибыль, движения денег);
+ *   requests — клиентские заявки и чаты ботов; site — посетители сайта;
+ *   outsider — агент и инвестор: ни сотрудников, ни заявок, техника без номеров;
+ *   plates — номера своих машин инвестора (их видно целиком).
+ */
+export function worldScope(staff, deskRole, plates = []) {
+  if (can(staff, 'game.view')) return { full: true, cash: true, requests: true, site: true, outsider: false, plates: [] };
+  const outsider = deskRole === 'agent' || deskRole === 'investor';
+  return {
+    full: false,
+    outsider,
+    cash: !outsider && (['finance', 'manager'].includes(deskRole) || can(staff, 'finance.view')),
+    requests: !outsider && can(staff, 'requests.view'),
+    site: !outsider && (deskRole === 'marketing' || can(staff, 'marketing.view')),
+    plates: plates.map(low)
+  };
+}
+
+const MONEY_EVENTS = new Set(['money', 'expense']);
+const REQUEST_EVENTS = new Set(['request', 'request_taken', 'chat']);
+/** Снимок мира — только то, что положено роли (scope из worldScope) */
+function worldFor(world, scope, me) {
+  if (scope.full) return world;
+  const mine = new Set(scope.plates);
+  const cars = world.cars.map((c) => {
+    if (!scope.outsider || mine.has(low(c.plate))) return { ...c, client: scope.outsider ? null : c.client, ...(mine.has(low(c.plate)) ? { mine: true } : {}) };
+    // Чужая техника для агента и инвестора: только вид, цвет и статус
+    return { id: c.id, plate: '', model: '', type: c.type, status: c.status, until: null, client: null, holderKind: null, overdue: false, needsRepair: false, color: c.color, parking: null };
+  });
+  return {
+    ...world,
+    staff: scope.outsider ? [] : world.staff.map((s) => (scope.cash || s.id === me ? s : { ...s, wallet: null })),
+    cars,
+    requests: scope.requests ? world.requests : [],
+    finance: scope.cash ? world.finance : { source: 'none', hidden: true, cashToday: 0, depositsHeld: 0, wallets: [] },
+    site: scope.site ? world.site : { online: 0, sources: [], sites: [], devices: [] },
+    chats: scope.requests ? world.chats : { active: 0, byChannel: {} },
+    events: scope.outsider ? [] : world.events.filter((e) => (scope.cash || !MONEY_EVENTS.has(e.type)) && (scope.requests || !REQUEST_EVENTS.has(e.type)))
+  };
+}
+
+// Рабочее место (gameDesk.js) подключает роль и свои машины инвестора, чтобы не было круговых импортов
+let scopeOf = (staff) => worldScope(staff, null);
+export const setScopeResolver = (fn) => { scopeOf = fn; };
+
+/** GET /api/staff/game/state?since=ISO — мир игры (всем сотрудникам, по правам роли) */
 export async function gameState(staff, req, res, url) {
-  if (!can(staff, 'game.view')) throw new HttpError(403, 'no_section_access');
   const now = Date.now();
   const sinceParam = Date.parse(url.searchParams.get('since') || '');
   const sinceMs = Number.isFinite(sinceParam) ? Math.max(sinceParam, now - EVENTS_BACK_MS) : now - EVENTS_BACK_MS;
   const idx = await staffIndex();
   const [finance, cars] = await Promise.all([financeNow(now), fleetView()]);
   const todayStart = iso(dayStartMs(now));
-  sendJson(res, 200, {
+  const scope = await scopeOf(staff);
+  const meId = idx.list.find((s) => low(s.email) === low(staff.email))?.id ?? null;
+  sendJson(res, 200, worldFor({
     now: iso(now),
     cursor: iso(now),
     day: bangkokDay(now),
+    scope: { full: scope.full, cash: scope.cash, requests: scope.requests, outsider: scope.outsider, me: meId },
     staff: staffView(idx, now, finance),
     cars,
     requests: q.openRequests.all(todayStart).map((r) => ({
@@ -338,6 +399,6 @@ export async function gameState(staff, req, res, url) {
     site: siteView(now),
     chats: botChatsActive(now),
     events: eventsBetween(idx, sinceMs, now, FEED_LIMIT)
-  });
+  }, scope, meId));
 }
 

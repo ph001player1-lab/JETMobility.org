@@ -252,6 +252,14 @@ function balanceOf(staffId) {
 }
 
 export async function investorCabinet(staff, req, res, url) {
+  sendJson(res, 200, await investorCabinetData(staff, url));
+}
+
+/** Номера машин инвестора (в «Игре» он видит только свои) */
+export const investorPlates = (staffId) => vehiclesOf(staffId).filter((v) => !isSold(v.plate)).map((v) => v.plate);
+
+/** Данные кабинета инвестора (вкладка «Инвестор» и рабочее место инвестора в «Игре») */
+export async function investorCabinetData(staff, url) {
   const { person, preview } = cabinetPerson(staff, url);
   const lang = String(url.searchParams.get('lang') || '');
   if (!preview && TEXTS[lang]) db.setSetting(`investor_lang:${person.email}`, lang);
@@ -300,7 +308,7 @@ export async function investorCabinet(staff, req, res, url) {
     : (await monthRows(person, current)).reduce((s, r) => s + r.amount, 0);
   const byMonth = new Map();
   for (const a of accruals) byMonth.set(a.month, (byMonth.get(a.month) || 0) + a.amount);
-  sendJson(res, 200, {
+  return {
     preview, canPay: preview && canManage(staff),
     investor: { id: person.id, name: person.name, percent: person.investorPercent, negative: person.investorNegative, since },
     months, month, closed, current,
@@ -310,7 +318,7 @@ export async function investorCabinet(staff, req, res, url) {
     money: { accrued, paid, balance, expected: expected === null ? null : round(expected) },
     history: [...byMonth].map(([m, amount]) => ({ month: m, amount: round(amount) })),
     payouts: payouts.map((p) => ({ id: p.id, amount: p.amount, date: p.paid_on, method: p.method || '', note: p.note || '', by: p.by_name || p.by_email || '' }))
-  });
+  };
 }
 
 /** Список инвесторов — владельцу и админу (выбор в карточке техники, просмотр кабинетов) */

@@ -271,6 +271,11 @@ async function pricesForAgent() {
 }
 
 export async function agentCabinet(staff, req, res, url) {
+  sendJson(res, 200, await agentCabinetData(staff, url));
+}
+
+/** Данные кабинета агента (вкладка «Кабинет» и рабочее место агента в «Игре») */
+export async function agentCabinetData(staff, url) {
   const { source: s, preview } = cabinetSource(staff, url);
   const lang = String(url.searchParams.get('lang') || '');
   if (!preview && TEXTS[lang]) db.setSetting(`agent_lang:${staff.email}`, lang);
@@ -301,7 +306,7 @@ export async function agentCabinet(staff, req, res, url) {
     };
   });
   const since30 = new Date(Date.now() - 30 * DAY_MS + 7 * 3600000).toISOString().slice(0, 10);
-  sendJson(res, 200, {
+  return {
     preview,
     canPay: preview && can(staff, 'marketing.edit'),
     canRequest: !preview,
@@ -313,8 +318,8 @@ export async function agentCabinet(staff, req, res, url) {
     accruals: accruals.map((a) => ({ requestId: a.request_id, model: a.model, from: a.date_from, to: a.date_to, sum: a.sum, percent: a.percent, amount: a.amount, at: a.accrued_at })),
     payouts: payouts.map((p) => ({ id: p.id, amount: p.amount, date: p.paid_on, method: p.method || '', note: p.note || '', by: p.by_name || p.by_email || '' })),
     requests,
-    prices: await pricesForAgent()
-  });
+    prices: url.searchParams.get('prices') === '0' ? null : await pricesForAgent()
+  };
 }
 
 /** POST …/agent/request { name, phone, type, model, from, to, comment } — заявка от агента */

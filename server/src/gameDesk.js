@@ -1,0 +1,551 @@
+/**
+ * ============================================================================
+ * «Игра» — рабочее место роли
+ * ============================================================================
+ * Мир игры у всех один (game.js), а рабочее место у каждой роли своё:
+ *   — деньги в верхней строке: касса и залоги (кто работает с деньгами компании),
+ *     «на руках» (курьер), расход на ремонт (сервис), на рекламу (маркетолог),
+ *     личный доход (агент, инвестор);
+ *   — «Входящие» — одна очередь: ошибки, новые заявки клиентов, внутренние
+ *     заявки мне, выдачи и возвраты сегодня, ремонт, новости агента и инвестора;
+ *   — панель роли справа и приборы внизу.
+ * Владелец и админ могут «смотреть как» любая роль (агент и инвестор — выбранный).
+ * Ничего не меняет: только собирает то, что уже есть в портале.
+ * Тексты — коды и цифры; подписи на языке портала собирает game.js (кроме
+ * «Обзора»: его проблемы уже переведены на сервере).
+ *
+ * GET /api/staff/game/desk?as=<роль>&who=<id>&lang=<en|ru|th>
+ * ============================================================================
+ */
+
+import * as db from './db.js';
+import { HttpError, sendJson } from './http.js';
+import { can, roleOf } from './roles.js';
+import { ADMIN_ROLE } from './access.js';
+import { gameRole, moneyNow, walletOf, worldScope, setScopeResolver } from './game.js';
+import { getPortalSnapshot } from './fleet.js';
+import { listVehicles } from './fleetStore.js';
+import { isSold } from './sold.js';
+import { dealContext, dealOf, isMine } from './requestDeals.js';
+import { tasksFor } from './internalRequests.js';
+import { collectProblems } from './dashboard.js';
+import { moneyJournal } from './finbot.js';
+import { marketingReport, allSources } from './marketing.js';
+import { agentCabinetData } from './agent.js';
+import { investorCabinetData, investorList, investorPlates } from './investor.js';
+import { attentionList } from './botsPortal.js';
+import { botChatsActive } from './gameLive.js';
+
+const BKK = 7 * 3600000;
+const DAY = 86400000;
+const INBOX_MAX = 14;
+// Заявка ждёт дольше — карточка во «Входящих» мигает
+const URGENT_MIN = 10;
+// «Скоро ТО»: осталось меньше стольких км или дней
+const SERVICE_KM = 500;
+const SERVICE_DAYS = 7;
+
+/** Роли рабочих мест (порядок — как в «Смотреть как») */
+export const DESK_ROLES = ['owner', 'manager', 'finance', 'service', 'delivery', 'agent', 'investor', 'marketing'];
+
+const bkkDay = (ms) => new Date(ms + BKK).toISOString().slice(0, 10);
+const dayStart = (ms) => Date.parse(`${bkkDay(ms)}T00:00:00+07:00`);
+const low = (s) => String(s || '').trim().toLowerCase();
+const minutesSince = (at, now) => Math.max(0, Math.round((now - Date.parse(at)) / 60000));
+const round = (n) => Math.round(Number(n) || 0);
+const typeOf = (t) => (/car|авто|машин/i.test(t || '') ? 'car' : /moto|мото|bike/i.test(t || '') ? 'moto' : 'scooter');
+
+/** Рабочее место сотрудника: роль из «Доступов»; агент и инвестор — по привязке */
+export function deskRoleOf(staff) {
+  if (roleOf(staff) === ADMIN_ROLE) return 'admin';
+  const r = gameRole(roleOf(staff));
+  if (r) return r;
+  if (staff.sourceId) return 'agent';
+  if (staff.investorPercent !== null && staff.investorPercent !== undefined) return 'investor';
+  return 'viewer';
+}
+const isBoss = (role) => role === 'owner' || role === 'admin';
+
+// Мир игры (game.js) спрашивает отсюда, что видно роли — так нет круговых импортов
+setScopeResolver((staff) => {
+  const role = deskRoleOf(staff);
+  const plates = role === 'investor' && staff.staffId ? investorPlates(staff.staffId) : [];
+  return worldScope(staff, role, plates);
+});
+
+/* ------------------------------------------------------------ Кэш */
+
+const memo = new Map();
+async function cached(key, ms, fn) {
+  const hit = memo.get(key);
+  const now = Date.now();
+  if (hit && now - hit.at < ms) return hit.value;
+  const value = await fn();
+  memo.set(key, { at: now, value });
+  return value;
+}
+async function safe(label, fn, fallback = null) {
+  try { return await fn(); } catch (err) { console.error(`Game desk: ${label} failed:`, err.message); return fallback; }
+}
+
+// Запросы готовятся при первом обращении: таблицы помощника и расходов создают свои модули,
+// а порядок импорта на чистой базе может быть любым
+const SQL = {
+  recent: `SELECT id, created_at, channel, kind, model, vehicle_type, date_from, date_to, status, taken_by_id, taken_by_name, taken_at,
+      archived_at, client_name, source_ref
+    FROM requests WHERE channel != 'test' AND created_at >= ? ORDER BY created_at DESC LIMIT 800`,
+  expensesDay: 'SELECT category, SUM(thb) thb FROM expenses WHERE deleted_at IS NULL AND date = ? GROUP BY category',
+  askedSince: "SELECT COUNT(*) n FROM assistant_messages WHERE role = 'user' AND at >= ?"
+};
+const prepared = {};
+const q = new Proxy({}, { get: (_, k) => (prepared[k] ||= db.raw.prepare(SQL[k])) });
+
+/** Заявки за 31 день с этапом сделки (как в «Заявках») */
+const dealsNow = (now) => cached('deals', 30000, async () => {
+  const ctx = await dealContext();
+  return q.recent.all(new Date(now - 31 * DAY).toISOString()).map((r) => ({ r, deal: dealOf(r, ctx) }));
+});
+
+/** Техника сейчас (без проданной) */
+const fleetNow = () => cached('fleet', 15000, async () => {
+  const snap = await getPortalSnapshot().catch(() => null);
+  return (snap?.cars || []).filter((c) => !isSold(c.plate));
+});
+
+const problemsNow = (lang, now) => cached(`problems:${lang}`, 60000, () => collectProblems(now, lang));
+
+const expensesToday = (now) => Object.fromEntries(q.expensesDay.all(bkkDay(now)).map((r) => [r.category, round(r.thb)]));
+
+const carBase = (c) => ({ plate: c.plate || '', model: c.model || c.wsModel || '', type: typeOf(c.type) });
+
+/** Выдачи и возвраты сегодня — из статусов портала (бронь начинается, аренда заканчивается) */
+function todayPlan(cars, now, withClients) {
+  const a = dayStart(now);
+  const b = a + DAY;
+  const out = [];
+  for (const c of cars) {
+    for (const s of c.segments || []) {
+      const from = Date.parse(s.from);
+      const to = Date.parse(s.to);
+      const client = withClients ? s.client || null : null;
+      if (s.kind === 'reserve' && from >= a && from < b) {
+        out.push({ kind: 'pickup', at: s.from, allDay: from === a, ...carBase(c), client, done: c.status === 'rent' });
+      }
+      if (s.kind === 'rent' && to >= a && to < b) {
+        out.push({ kind: 'return', at: s.to, allDay: false, ...carBase(c), client, done: c.status !== 'rent' });
+      }
+    }
+  }
+  return out.sort((x, y) => x.at.localeCompare(y.at));
+}
+
+/* ------------------------------------------------------------ Воронка */
+
+const OPEN_STAGES = ['new', 'work', 'booked', 'confirmed'];
+const WON = new Set(['booked', 'confirmed', 'rent', 'done']);
+function funnelOf(list, fromMs) {
+  const counts = { new: 0, work: 0, booked: 0, confirmed: 0, rent: 0, done: 0, lost: 0 };
+  const lost = {};
+  let all = 0;
+  for (const { r, deal } of list) {
+    if (r.kind === 'question' || Date.parse(r.created_at) < fromMs) continue;
+    all++;
+    counts[deal.stage] = (counts[deal.stage] || 0) + 1;
+    if (deal.stage === 'lost') { const k = deal.lost?.reason || 'other'; lost[k] = (lost[k] || 0) + 1; }
+  }
+  const won = [...WON].reduce((s, k) => s + (counts[k] || 0), 0);
+  return { all, counts, lost, conv: all ? Math.round((won / all) * 100) : null };
+}
+
+/* ------------------------------------------------------------ Входящие */
+
+const URGENCY = { error: 0, overdue: 1, request: 2, task: 3, repair: 4, pickup: 5, return: 5, warning: 6, info: 7 };
+function sortInbox(list) {
+  const rank = (x) => (x.kind === 'error' ? (x.level === 'error' ? 0 : URGENCY.warning)
+    : x.kind === 'request' ? (x.urgent ? 1 : URGENCY.request)
+      : x.kind === 'task' ? (x.urgent ? 1 : URGENCY.task) : URGENCY[x.kind] ?? 9);
+  return list.sort((a, b) => rank(a) - rank(b) || String(a.at || '').localeCompare(String(b.at || ''))).slice(0, INBOX_MAX);
+}
+
+function requestItems(deals, now, canTake) {
+  return deals.filter(({ r }) => r.status === 'new' && !r.archived_at).slice(0, 8).map(({ r }) => {
+    const age = minutesSince(r.created_at, now);
+    return { kind: 'request', id: r.id, at: r.created_at, channel: r.channel, question: r.kind === 'question', what: r.model || r.vehicle_type || '',
+      from: r.date_from || null, to: r.date_to || null, age, urgent: age >= URGENT_MIN, take: canTake };
+  });
+}
+
+function taskItems(staff, now) {
+  return tasksFor(staff).filter((t) => t.mine && (t.stage === 'new' || t.stage === 'work')).slice(0, 6).map((t) => {
+    const overdue = Boolean(t.due && Date.parse(t.due.length <= 10 ? `${t.due}T23:59:59+07:00` : t.due) < now);
+    return { kind: 'task', id: t.id, at: t.createdAt, title: t.title, from: t.from, due: t.due, stage: t.stage, urgent: overdue || t.priority === 'urgent', priority: t.priority };
+  });
+}
+
+function problemItems(problems, categories, max = 3) {
+  return problems.filter((p) => !categories || categories.includes(p.category)).slice(0, max)
+    .map((p) => ({ kind: 'error', level: p.level === 'error' ? 'error' : 'warning', title: p.title, detail: p.detail || '', target: p.target || null }));
+}
+
+function soonItems(plan, now, hours = 4) {
+  const until = now + hours * 3600000;
+  return plan.filter((x) => !x.done && (x.allDay || Date.parse(x.at) <= until)).slice(0, 4).map((x) => ({ ...x }));
+}
+
+/* ------------------------------------------------------------ Рабочие места */
+
+async function bossDesk(staff, ctx) {
+  const { now, lang, cars, deals, scope } = ctx;
+  const problems = await safe('problems', () => problemsNow(lang, now), []);
+  const plan = todayPlan(cars, now, false);
+  const monthFrom = Date.parse(`${bkkDay(now).slice(0, 8)}01T00:00:00+07:00`);
+  const rent = cars.filter((c) => c.status === 'rent').length;
+  const money = scope.cash ? await safe('money', () => moneyNow(now)) : null;
+  const errors = problems.filter((p) => p.level === 'error').length;
+  const today = dayStart(now);
+  return {
+    inbox: [
+      ...problemItems(problems.filter((p) => p.level === 'error'), null, 3),
+      ...requestItems(deals, now, false),
+      ...taskItems(staff, now),
+      ...soonItems(plan, now)
+    ],
+    panel: {
+      kind: 'boss',
+      funnel: {
+        day: funnelOf(deals, today),
+        week: funnelOf(deals, now - 7 * DAY),
+        month: funnelOf(deals, monthFrom)
+      },
+      bots: {
+        chats: botChatsActive(now).active,
+        attention: (await safe('attention', () => attentionList(now), [])).length,
+        asked: await safe('asked', () => q.askedSince.get(new Date(today).toISOString()).n, 0)
+      }
+    },
+    gauges: [
+      { k: 'occupancy', v: cars.length ? Math.round((rent / cars.length) * 100) : 0, n: rent, of: cars.length },
+      ...(money ? [
+        { k: 'revenueToday', v: round(money.profit?.today?.revenue) },
+        { k: 'profitMonth', v: round(money.profit?.total?.profit), today: round(money.profit?.today?.profit) }
+      ] : []),
+      { k: 'lamps', errors, overdue: cars.filter((c) => c.overdue).length, bots: botChatsActive(now).active }
+    ]
+  };
+}
+
+async function managerDesk(staff, ctx) {
+  const { now, cars, deals, viewAs } = ctx;
+  const today = dayStart(now);
+  const mineOf = ({ r }) => (viewAs ? r.status === 'taken' : isMine(r, staff));
+  const mine = deals.filter((x) => !x.r.archived_at && x.r.kind !== 'question' && (x.r.status === 'new' || (mineOf(x) && OPEN_STAGES.includes(x.deal.stage))));
+  const counts = { new: 0, work: 0, booked: 0, confirmed: 0 };
+  for (const x of mine) counts[x.deal.stage] = (counts[x.deal.stage] || 0) + 1;
+  const takenToday = deals.filter((x) => mineOf(x) && x.r.taken_at && Date.parse(x.r.taken_at) >= today);
+  const answer = takenToday.length
+    ? Math.round(takenToday.reduce((s, x) => s + (Date.parse(x.r.taken_at) - Date.parse(x.r.created_at)), 0) / takenToday.length / 60000) : null;
+  const bookedToday = deals.filter((x) => mineOf(x) && x.deal.booking?.at && Date.parse(x.deal.booking.at) >= today).length;
+  const free = { car: 0, scooter: 0, moto: 0 };
+  for (const c of cars) if (c.status === 'free') free[typeOf(c.type)]++;
+  const plan = todayPlan(cars, now, can(staff, 'clients.view'));
+  const canTake = !viewAs && can(staff, 'requests.view');
+  return {
+    inbox: [
+      ...requestItems(deals, now, canTake),
+      ...taskItems(staff, now),
+      ...cars.filter((c) => c.overdue).slice(0, 2).map((c) => ({ kind: 'error', level: 'error', code: 'overdue', ...carBase(c) })),
+      ...soonItems(plan, now)
+    ],
+    panel: {
+      kind: 'manager',
+      all: viewAs,
+      counts,
+      mine: mine.slice(0, 12).map(({ r, deal }) => ({
+        id: r.id, channel: r.channel, what: r.model || r.vehicle_type || '', from: r.date_from || null, to: r.date_to || null,
+        stage: deal.stage, age: minutesSince(r.created_at, now), by: viewAs ? r.taken_by_name || null : null,
+        booking: deal.booking ? { vehicle: deal.booking.vehicle || '', prepaid: round(deal.booking.prepaid) } : null
+      })),
+      today: plan.slice(0, 8),
+      free
+    },
+    gauges: [
+      { k: 'answer', v: answer },
+      { k: 'bookedToday', v: bookedToday, of: takenToday.length },
+      { k: 'free', ...free }
+    ]
+  };
+}
+
+async function financeDesk(staff, ctx) {
+  const { now, cars } = ctx;
+  const day = bkkDay(now);
+  const money = await safe('money', () => moneyNow(now));
+  const j = await safe('journal', () => cached('journal', 60000, () => moneyJournal(day, now)));
+  const groupItems = (j?.feed || []).filter((x) => x.src === 'group');
+  const income = groupItems.filter((x) => x.type === 'vehicle' && x.money && (x.money.received || x.money.revenue || x.money.deposit))
+    .map((x) => ({ at: x.at, title: x.title, plates: x.plates, sum: round(x.money.received || (x.money.revenue + x.money.deposit)), deposit: round(x.money.deposit), method: x.method }));
+  const returned = groupItems.filter((x) => x.type === 'vehicle' && x.money && x.money.returned)
+    .map((x) => ({ at: x.at, title: x.title, plates: x.plates, sum: round(x.money.returned) }));
+  const expenses = groupItems.filter((x) => x.type === 'expense').map((x) => ({ at: x.at, title: x.category || x.title, plates: x.plates, sum: round(x.thb) }));
+  const sum = (list) => list.reduce((s, x) => s + x.sum, 0);
+  const plan = todayPlan(cars, now, false);
+  return {
+    inbox: [
+      ...(j && j.counts?.diff ? [{ kind: 'error', level: 'error', code: 'recon', n: j.counts.diff }] : []),
+      ...taskItems(staff, now),
+      ...soonItems(plan.filter((x) => x.kind === 'return'), now)
+    ],
+    panel: {
+      kind: 'finance',
+      day,
+      status: j?.status || 'no_report',
+      income: income.slice(-12),
+      returned: returned.slice(-8),
+      expenses: expenses.slice(-8),
+      totals: { income: sum(income), returned: sum(returned), expenses: sum(expenses) },
+      diff: j?.counts?.diff || 0,
+      source: money?.source || 'none'
+    },
+    gauges: money ? [
+      { k: 'safeOp', v: round(money.cashToday) },
+      { k: 'safeDep', v: round(money.depositsHeld) },
+      { k: 'profitToday', v: round(money.profit?.today?.profit) },
+      { k: 'profitMonth', v: round(money.profit?.total?.profit) }
+    ] : []
+  };
+}
+
+async function serviceDesk(staff, ctx) {
+  const { now, cars } = ctx;
+  const repairs = cars.filter((c) => c.status === 'service' || c.needsRepair).map((c) => {
+    const seg = (c.segments || []).find((s) => s.kind === 'service' && Date.parse(s.from) <= now);
+    return { ...carBase(c), status: c.status, needs: Boolean(c.needsRepair) && c.status !== 'service', since: seg ? seg.from : null };
+  });
+  const soonDate = bkkDay(now + SERVICE_DAYS * DAY);
+  const maintenance = listVehicles().filter((v) => !isSold(v.plate)).map((v) => {
+    const kmLeft = v.nextServiceKm && v.mileage !== null ? v.nextServiceKm - v.mileage : null;
+    const date = v.nextServiceDate || null;
+    return { plate: v.plate, model: v.clientModel || [v.brand, v.model].filter(Boolean).join(' '), type: typeOf(v.type), kmLeft, date };
+  }).filter((v) => (v.kmLeft !== null && v.kmLeft <= SERVICE_KM) || (v.date && v.date <= soonDate))
+    .sort((a, b) => (a.kmLeft ?? 1e9) - (b.kmLeft ?? 1e9)).slice(0, 6);
+  const plan = todayPlan(cars, now, false);
+  const exp = expensesToday(now);
+  return {
+    inbox: [
+      ...repairs.filter((r) => r.needs).slice(0, 3).map((r) => ({ kind: 'repair', ...r })),
+      ...taskItems(staff, now),
+      ...soonItems(plan.filter((x) => x.kind === 'return'), now),
+      ...maintenance.filter((m) => m.kmLeft !== null && m.kmLeft <= 0).slice(0, 2).map((m) => ({ kind: 'error', level: 'warning', code: 'service_due', ...m }))
+    ],
+    panel: { kind: 'service', repairs, maintenance, returns: plan.filter((x) => x.kind === 'return').slice(0, 6) },
+    money: [{ k: 'repairToday', v: exp.repair || 0 }],
+    gauges: [
+      { k: 'onLine', v: cars.filter((c) => c.status !== 'service').length, of: cars.length },
+      { k: 'inRepair', v: cars.filter((c) => c.status === 'service').length },
+      { k: 'needsRepair', v: repairs.filter((r) => r.needs).length },
+      { k: 'serviceSoon', v: maintenance.length }
+    ]
+  };
+}
+
+async function deliveryDesk(staff, ctx) {
+  const { now, cars, viewAs } = ctx;
+  const plan = todayPlan(cars, now, can(staff, 'clients.view'));
+  const wallet = viewAs ? null : await safe('wallet', () => walletOf(staff.name, now));
+  const done = plan.filter((x) => x.done).length;
+  return {
+    inbox: [...taskItems(staff, now), ...soonItems(plan, now)],
+    panel: { kind: 'delivery', route: plan.slice(0, 12) },
+    money: [{ k: 'wallet', v: wallet }],
+    gauges: [
+      { k: 'route', v: done, of: plan.length },
+      { k: 'wallet', v: wallet }
+    ]
+  };
+}
+
+async function marketingDesk(staff, ctx) {
+  const { now, deals } = ctx;
+  const report = await safe('marketing', () => cached('mkt', 300000, () => marketingReport('week', now)));
+  const sources = (report?.sources || []).filter((s) => s.active && (s.metrics.leads || s.metrics.cost))
+    .sort((a, b) => b.metrics.leads - a.metrics.leads).slice(0, 6)
+    .map((s) => ({ name: s.name, kind: s.kind, leads: s.metrics.leads, booked: s.metrics.booked, cost: round(s.metrics.cost) }));
+  const week = deals.filter(({ r }) => r.kind !== 'question' && Date.parse(r.created_at) >= now - 7 * DAY);
+  const asks = new Map();
+  for (const { r } of week) { const k = String(r.model || r.vehicle_type || '').trim(); if (k) asks.set(k, (asks.get(k) || 0) + 1); }
+  const f = funnelOf(deals, now - 7 * DAY);
+  const won = [...WON].reduce((s, k) => s + (f.counts[k] || 0), 0);
+  const cost = (report?.sources || []).reduce((s, x) => s + (x.active ? x.metrics.cost || 0 : 0), 0);
+  const today = dayStart(now);
+  const exp = expensesToday(now);
+  return {
+    inbox: [...taskItems(staff, now), ...problemItems(await safe('problems', () => problemsNow(ctx.lang, now), []), ['marketing'], 3)],
+    panel: {
+      kind: 'marketing',
+      sources,
+      asks: [...asks].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([what, n]) => ({ what, n })),
+      lostExpensive: f.lost.expensive || 0
+    },
+    money: [{ k: 'adsToday', v: exp.ads || 0 }],
+    gauges: [
+      { k: 'leadsToday', v: deals.filter(({ r }) => r.kind !== 'question' && Date.parse(r.created_at) >= today).length },
+      { k: 'conv', v: f.conv },
+      { k: 'costPerBooking', v: won && cost ? round(cost / won) : null }
+    ]
+  };
+}
+
+/** Кого смотреть: агент — источник, инвестор — сотрудник с долей */
+function agentSources() {
+  return allSources().filter((s) => s.active && ['agent', 'partner', 'agency'].includes(s.kind)).map((s) => ({ id: s.id, name: s.name }));
+}
+
+async function agentDesk(staff, ctx) {
+  const { now, viewAs, who } = ctx;
+  const url = new URL('http://desk/?prices=0');
+  if (viewAs) url.searchParams.set('source', String(who));
+  const d = await agentCabinetData(staff, url);
+  const month = bkkDay(now).slice(0, 7);
+  const day = bkkDay(now);
+  const accMonth = d.accruals.filter((a) => bkkDay(Date.parse(a.at)).slice(0, 7) === month);
+  const income = accMonth.reduce((s, a) => s + a.amount, 0);
+  const todayIncome = d.accruals.filter((a) => bkkDay(Date.parse(a.at)) === day).reduce((s, a) => s + a.amount, 0);
+  const clients = d.requests.slice(0, 8).map((r) => ({
+    id: r.id, name: r.clientName || '', what: r.model || r.vehicleType || '', stage: r.stage,
+    earned: round(r.rentals.filter((x) => x.accrued).reduce((s, x) => s + x.commission, 0)),
+    waiting: round(r.rentals.filter((x) => !x.accrued).reduce((s, x) => s + x.commission, 0))
+  }));
+  const fresh = d.accruals.filter((a) => now - Date.parse(a.at) < 2 * DAY).slice(0, 3)
+    .map((a) => ({ kind: 'info', code: 'accrued', at: a.at, what: a.model, sum: round(a.amount) }));
+  const newToday = d.requests.filter((r) => bkkDay(Date.parse(r.createdAt)) === day).length;
+  const won = d.requests.filter((r) => ['rental', 'booked'].includes(r.stage)).length;
+  return {
+    inbox: [
+      ...fresh,
+      ...(newToday ? [{ kind: 'info', code: 'leads', n: newToday }] : []),
+      ...(d.commission.balance > 0 ? [{ kind: 'info', code: 'balance', sum: round(d.commission.balance) }] : [])
+    ],
+    panel: {
+      kind: 'agent', source: d.source.name, percent: d.commission.percent, income: round(income), balance: round(d.commission.balance),
+      pending: round(d.commission.pending), clients, visits: d.visits.days30, rentals: accMonth.length,
+      byMonth: lastMonths(d.accruals.map((a) => ({ month: bkkDay(Date.parse(a.at)).slice(0, 7), amount: a.amount })), month)
+    },
+    money: [{ k: 'income', v: round(income) }, { k: 'today', v: round(todayIncome) }],
+    gauges: [
+      { k: 'today', v: round(todayIncome) },
+      { k: 'conv', v: d.requests.length ? Math.round((won / d.requests.length) * 100) : null },
+      { k: 'percent', v: d.commission.percent }
+    ]
+  };
+}
+
+/** Суммы за последние 3 месяца (для столбиков дохода) */
+function lastMonths(items, current) {
+  const months = [];
+  for (let i = 2; i >= 0; i--) {
+    const [y, m] = current.split('-').map(Number);
+    const d = new Date(Date.UTC(y, m - 1 - i, 1));
+    months.push(d.toISOString().slice(0, 7));
+  }
+  return months.map((month) => ({ month, amount: round(items.filter((x) => x.month === month).reduce((s, x) => s + x.amount, 0)) }));
+}
+
+async function investorDesk(staff, ctx) {
+  const { now, viewAs, who } = ctx;
+  const url = new URL('http://desk/');
+  if (viewAs) url.searchParams.set('staff', String(who));
+  const d = await investorCabinetData(staff, url);
+  const byPlate = new Map(d.rows.map((r) => [low(r.plate), r]));
+  const cars = d.fleet.map((v) => {
+    const r = byPlate.get(low(v.plate)) || {};
+    return { plate: v.plate, model: v.model, type: typeOf(v.type), status: v.status, until: v.until || null, revenue: round(r.revenue), amount: round(r.amount) };
+  });
+  const month = bkkDay(now).slice(0, 7);
+  return {
+    inbox: [
+      ...cars.filter((c) => c.status === 'service').map((c) => ({ kind: 'info', code: 'repair', plate: c.plate, model: c.model })),
+      ...cars.filter((c) => c.status === 'rent' && c.until).slice(0, 3).map((c) => ({ kind: 'info', code: 'rented', plate: c.plate, model: c.model, until: c.until })),
+      ...(d.money.balance > 0 ? [{ kind: 'info', code: 'balance', sum: round(d.money.balance) }] : [])
+    ],
+    panel: {
+      kind: 'investor', name: d.investor.name, percent: d.investor.percent, expected: round(d.money.expected), balance: round(d.money.balance),
+      cars, byMonth: lastMonths(d.history, month).map((x) => (x.month === month ? { ...x, amount: round(d.money.expected) } : x))
+    },
+    money: [{ k: 'income', v: round(d.money.expected) }, { k: 'balance', v: round(d.money.balance) }],
+    gauges: [
+      { k: 'busy', v: cars.length ? Math.round((cars.filter((c) => c.status === 'rent').length / cars.length) * 100) : 0, n: cars.filter((c) => c.status === 'rent').length, of: cars.length },
+      { k: 'income', v: round(d.money.expected) },
+      { k: 'balance', v: round(d.money.balance) }
+    ]
+  };
+}
+
+/** «Просмотр»: роль без места в игре (например, агент без источника) — только мир и занятость парка, без заявок, ошибок и денег */
+async function viewerDesk(staff, { cars }) {
+  const rent = cars.filter((c) => c.status === 'rent').length;
+  return {
+    inbox: [{ kind: 'info', code: 'no_role' }],
+    panel: { kind: 'viewer' },
+    gauges: [{ k: 'occupancy', v: cars.length ? Math.round((rent / cars.length) * 100) : 0, n: rent, of: cars.length }]
+  };
+}
+
+const DESKS = {
+  owner: bossDesk, admin: bossDesk, viewer: viewerDesk,
+  manager: managerDesk, finance: financeDesk, service: serviceDesk, delivery: deliveryDesk, marketing: marketingDesk,
+  agent: agentDesk, investor: investorDesk
+};
+
+/** Касса и залоги — в верхней строке у тех, кто работает с деньгами компании */
+async function cashMoney(now) {
+  const m = await safe('money', () => moneyNow(now));
+  return m ? [{ k: 'cash', v: round(m.cashToday) }, { k: 'deps', v: round(m.depositsHeld) }] : [];
+}
+
+/** GET /api/staff/game/desk?as=&who=&lang= */
+export async function gameDesk(staff, req, res, url) {
+  const now = Date.now();
+  const own = deskRoleOf(staff);
+  const boss = isBoss(own);
+  const asked = url.searchParams.get('as');
+  const role = boss && DESK_ROLES.includes(asked) ? asked : own;
+  const viewAs = role !== own && !(own === 'admin' && role === 'owner');
+  const lang = ['en', 'ru', 'th'].includes(url.searchParams.get('lang')) ? url.searchParams.get('lang') : 'en';
+
+  // Агент и инвестор при «смотреть как» — выбранный (по умолчанию первый)
+  let who = null;
+  if (viewAs && role === 'agent') {
+    const list = agentSources();
+    const id = Number(url.searchParams.get('who')) || list[0]?.id || 0;
+    if (!list.some((s) => s.id === id)) throw new HttpError(404, 'no_agents');
+    who = { id, list };
+  }
+  if (viewAs && role === 'investor') {
+    const list = investorList().map((p) => ({ id: p.id, name: p.name }));
+    const id = Number(url.searchParams.get('who')) || list[0]?.id || 0;
+    if (!list.some((p) => p.id === id)) throw new HttpError(404, 'no_investors');
+    who = { id, list };
+  }
+
+  const scope = worldScope(staff, own, []);
+  const outsider = role === 'agent' || role === 'investor';
+  const [cars, deals] = outsider ? [[], []] : await Promise.all([fleetNow(), safe('deals', () => dealsNow(now), [])]);
+  const ctx = { now, lang, cars, deals, scope, viewAs, who: who?.id ?? null };
+  const desk = await DESKS[role](staff, ctx);
+
+  // Деньги в верхней строке: касса — руководству, финансисту и менеджеру (если им видны деньги компании)
+  let money = desk.money || [];
+  if (['owner', 'admin', 'viewer', 'finance', 'manager'].includes(role)) money = (boss || scope.cash) ? await cashMoney(now) : [];
+
+  sendJson(res, 200, {
+    role, own, boss, viewAs,
+    // «Смотреть как» агента и инвестора — только когда в портале есть хоть один
+    roles: boss ? DESK_ROLES.filter((r) => !(r === 'agent' && !agentSources().length) && !(r === 'investor' && !investorList().length)) : [],
+    who: who ? { id: who.id, list: who.list } : null,
+    me: { name: staff.name || staff.email || '' },
+    money,
+    inbox: sortInbox(desk.inbox || []),
+    panel: desk.panel,
+    gauges: desk.gauges || []
+  });
+}

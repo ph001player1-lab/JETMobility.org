@@ -64,6 +64,7 @@ import { recognizeContractPhotos, AiError } from './ai/recognize.js';
 import { renterOf, parsePhotos, contractProposal } from './ai/proposal.js';
 import { mediaCounts, fleetMediaList, fleetMediaFile } from './vehicleMedia.js';
 import { gameState, gameLog, moneyNow } from './game.js';
+import { gameDesk } from './gameDesk.js';
 import { financeAiLog, financeAiIgnore, financeAiRetry } from './groupFinance.js';
 import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored as finIgnore, finMessages, parsing as finParsing, moneyJournal } from './finbot.js';
 import { isOwnerOrAdmin } from './opPerms.js';
@@ -1110,6 +1111,7 @@ const ROUTES = {
   // «Игра» — режим наблюдателя (владелец и админ)
   'GET /api/staff/game/state': signedIn(gameState),
   'GET /api/staff/game/log': signedIn(gameLog),
+  'GET /api/staff/game/desk': signedIn(gameDesk),
   'GET /api/staff/requests': requests,
   'POST /api/staff/requests/archive': signedIn(requestArchive),
   'POST /api/staff/requests/take': signedIn((staff, req, res) => requestWork(staff, req, res, 'take')),
@@ -1303,7 +1305,7 @@ const DEV_VIEW = Symbol('developer view');
 const DEV_STAFF = { email: 'developer@diag', name: 'Developer (read-only)', role: 'admin', readOnly: true };
 // Только чтение: без «Доступов», «Настроек» (ключи) и файлов (фото, документы клиентов)
 export const DEV_PATHS = ['/fleet', '/fleet/payments', '/dashboard', '/requests', '/finance', '/finance/ai-log', '/journal', '/journal/reconcile',
-  '/journal/timesheet', '/crm', '/crm/client', '/tickets', '/ops', '/ops/one', '/ops/bookings', '/expenses', '/game/state', '/game/log',
+  '/journal/timesheet', '/crm', '/crm/client', '/tickets', '/ops', '/ops/one', '/ops/bookings', '/expenses', '/game/state', '/game/log', '/game/desk',
   '/price', '/price/quote', '/server', '/server/status', '/wabot', '/wa', '/docs', '/docs/one', '/marketing', '/marketing/details',
   '/discounts', '/models', '/site-contacts', '/parkings', '/finance/recon', '/finance/journal', '/finance/now'];
 
