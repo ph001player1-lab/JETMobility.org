@@ -11,7 +11,8 @@
  * поставить внутреннюю заявку коллеге, создать тикет «Ошибка / предложение»
  * (со скриншотом из чата), оставить комментарий к клиентской заявке.
  * Брони, выдачи, деньги и сообщения клиентам — не делает: подсказывает кнопку.
- * Разговор (только текст) хранится на сервере у каждого сотрудника своим.
+ * Разговор хранится на сервере у каждого сотрудника своим — с вложениями (скриншоты, фото,
+ * PDF): последние вложения помощник видит и в следующих вопросах, не только в первом.
  * ============================================================================
  */
 
@@ -50,6 +51,32 @@ db.raw.exec(`
   );
   CREATE INDEX IF NOT EXISTS assistant_messages_staff ON assistant_messages (staff, id);
 `);
+// Вложения к вопросам: скриншоты, фото (JPEG/PNG/WebP/GIF) и PDF — до 4 штук в вопросе.
+// Хранятся 60 дней; помощнику с историей уходят последние FILES_IN_HISTORY вопросов с вложениями.
+db.raw.exec(`
+  CREATE TABLE IF NOT EXISTS assistant_files (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    msg_id     INTEGER NOT NULL,
+    staff      TEXT NOT NULL,
+    name       TEXT,
+    mime       TEXT NOT NULL,
+    size       INTEGER NOT NULL,
+    data       BLOB NOT NULL,
+    at         TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS assistant_files_msg ON assistant_files (msg_id);
+`);
+const MAX_FILES = 4;
+const FILES_IN_HISTORY = 3;
+const FILE_DAYS = 60;
+const FILE_TYPES = {
+  'image/jpeg': { max: 5 * 1024 * 1024, ok: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+  'image/png': { max: 5 * 1024 * 1024, ok: (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) },
+  'image/webp': { max: 5 * 1024 * 1024, ok: (b) => b.subarray(0, 4).toString('ascii') === 'RIFF' && b.subarray(8, 12).toString('ascii') === 'WEBP' },
+  'image/gif': { max: 5 * 1024 * 1024, ok: (b) => b.subarray(0, 4).toString('ascii') === 'GIF8' },
+  'application/pdf': { max: 12 * 1024 * 1024, ok: (b) => b.subarray(0, 5).toString('ascii') === '%PDF-' }
+};
+
 // «Новый разговор» только убирает сообщения с экрана сотрудника — в журнале («Боты» → «Диалоги») они остаются
 if (!db.raw.prepare('PRAGMA table_info(assistant_messages)').all().some((c) => c.name === 'cleared')) {
   db.raw.exec('ALTER TABLE assistant_messages ADD COLUMN cleared INTEGER NOT NULL DEFAULT 0');
@@ -61,8 +88,37 @@ const q = {
   people: db.raw.prepare(`SELECT staff, COUNT(*) n, SUM(CASE WHEN role = 'user' THEN 1 ELSE 0 END) questions, MAX(at) last,
       SUM(CASE WHEN role = 'user' AND at >= ? THEN 1 ELSE 0 END) today FROM assistant_messages GROUP BY staff ORDER BY last DESC`),
   lastQuestion: db.raw.prepare("SELECT text, at FROM assistant_messages WHERE staff = ? AND role = 'user' ORDER BY id DESC LIMIT 1"),
-  of: db.raw.prepare('SELECT * FROM assistant_messages WHERE staff = ? ORDER BY id DESC LIMIT ?')
+  of: db.raw.prepare('SELECT * FROM assistant_messages WHERE staff = ? ORDER BY id DESC LIMIT ?'),
+  addFile: db.raw.prepare('INSERT INTO assistant_files (msg_id, staff, name, mime, size, data, at) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+  filesFrom: db.raw.prepare('SELECT id, msg_id, name, mime, size FROM assistant_files WHERE staff = ? AND msg_id >= ? ORDER BY id'),
+  fileData: db.raw.prepare('SELECT data FROM assistant_files WHERE id = ?'),
+  file: db.raw.prepare('SELECT * FROM assistant_files WHERE id = ?'),
+  oldFiles: db.raw.prepare('DELETE FROM assistant_files WHERE at < ?')
 };
+
+/**
+ * Вложения вопроса: [{ name, data: 'data:<mime>;base64,…' }] (старый вид — одно поле image).
+ * Только картинки и PDF, тип проверяем и по первым байтам; лишнее — ошибка, а не тихий пропуск.
+ */
+function filesOf(body) {
+  const list = Array.isArray(body.files) ? body.files : body.image ? [{ name: 'screenshot.jpg', data: body.image }] : [];
+  if (list.length > MAX_FILES) throw new HttpError(400, 'too_many_files');
+  return list.map((f) => {
+    const m = /^data:([a-z]+\/[a-z0-9.+-]+);base64,(.+)$/s.exec(String(f?.data || ''));
+    const type = m && FILE_TYPES[m[1]];
+    if (!type) throw new HttpError(415, 'file_type');
+    const buffer = Buffer.from(m[2], 'base64');
+    if (!buffer.length || buffer.length > type.max) throw new HttpError(413, 'file_too_big');
+    if (!type.ok(buffer)) throw new HttpError(415, 'file_type');
+    const name = String(f.name || '').replace(/[\u0000-\u001f\u007f/\\]+/g, ' ').trim().slice(0, 120) || (m[1] === 'application/pdf' ? 'document.pdf' : 'image');
+    return { name, mime: m[1], buffer };
+  });
+}
+
+/** Блок для Claude: картинка или PDF */
+const fileBlock = (f) => (f.mime === 'application/pdf'
+  ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: f.buffer.toString('base64') }, title: f.name }
+  : { type: 'image', source: { type: 'base64', media_type: f.mime, data: f.buffer.toString('base64') } });
 
 const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 const json = (v) => JSON.stringify(v);
@@ -246,7 +302,7 @@ function toolsFor(staff, ctx) {
   }));
   tools.push(betaTool({
     name: 'create_ticket',
-    description: `Create a ticket «Ошибка / предложение» for the portal developers: kind bug or idea; for a bug — category (${CATEGORIES.join(', ')}); text in the person's words with what happened and where; attach_image=true attaches the image the person sent in this message. Only when the person reports a problem or a suggestion and agrees to send it.`,
+    description: `Create a ticket «Ошибка / предложение» for the portal developers: kind bug or idea; for a bug — category (${CATEGORIES.join(', ')}); text in the person's words with what happened and where; attach_image=true attaches the latest screenshot the person sent in this conversation. Only when the person reports a problem or a suggestion and agrees to send it.`,
     inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['bug', 'idea'] }, category: { type: 'string', enum: CATEGORIES }, text: { type: 'string' }, tab: { type: 'string' }, attach_image: { type: 'boolean' } }, required: ['kind', 'text'], additionalProperties: false },
     run: async ({ kind, category, text, tab, attach_image: attach = false }) => {
       try {
@@ -311,23 +367,42 @@ function history(staff) {
 }
 
 /** Один вопрос сотрудника → ответ помощника (цикл с инструментами). image — data:image/jpeg;base64,… или null */
-async function ask(staff, { text, image, tab }) {
+async function ask(staff, { text, files = [], tab }) {
   const ctx = { done: [], tab: /^[a-z]{2,20}$/.test(String(tab || '')) ? tab : null, image: null };
-  const m = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/s.exec(String(image || ''));
-  if (m) ctx.image = { mime: m[1], buffer: Buffer.from(m[2], 'base64') };
-  const past = history(staff).map((h) => ({ role: h.role, content: h.text }));
+  const rows = history(staff);
+  const byMsg = filesByMsg(staff.email, rows);
+  // Вложения прежних вопросов: последние FILES_IN_HISTORY вопросов — сами файлы, раньше — только упоминание
+  const withFiles = rows.filter((h) => h.role === 'user' && byMsg.get(h.id)?.length).map((h) => h.id);
+  const sendIds = new Set(withFiles.slice(-FILES_IN_HISTORY));
+  const past = rows.map((h) => {
+    const att = byMsg.get(h.id) || [];
+    const blocks = [];
+    for (const f of att) {
+      if (sendIds.has(h.id)) {
+        const row = q.fileData.get(f.id);
+        if (row) blocks.push(fileBlock({ ...f, buffer: row.data }));
+      }
+    }
+    const note = att.length && !sendIds.has(h.id) ? `[attached earlier: ${att.map((f) => f.name).join(', ')} — no longer shown]\n` : '';
+    blocks.push({ type: 'text', text: `${note}${h.text}` });
+    return { role: h.role, content: blocks };
+  });
+  // Скриншот для тикета: из этого вопроса, а если в нём нет — последний присланный в разговоре
+  const firstImage = (list) => list.find((f) => /^image\/(jpeg|png|webp)$/.test(f.mime));
+  const shot = firstImage(files) || [...withFiles].reverse().map((id) => firstImage(byMsg.get(id))).find(Boolean);
+  if (shot) ctx.image = { mime: shot.mime, buffer: shot.buffer || q.fileData.get(shot.id)?.data };
   // История — строго чередуется: user, assistant, user… (если вдруг нет — склеиваем подряд идущие)
   const messages = [];
   for (const h of past) {
-    if (messages.length && messages[messages.length - 1].role === h.role) messages[messages.length - 1].content += `\n\n${h.content}`;
+    if (messages.length && messages[messages.length - 1].role === h.role) messages[messages.length - 1].content.push(...h.content);
     else messages.push({ ...h });
   }
   if (messages.length && messages[0].role === 'assistant') messages.shift();
   if (messages.length && messages[messages.length - 1].role === 'user') messages.pop();
   const now = `[Now in Phuket: ${bkkNow()}, ${new Date(Date.now() + BKK_MS).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' })}. Open tab: ${ctx.tab || '—'}]`;
-  const content = [];
-  if (ctx.image) content.push({ type: 'image', source: { type: 'base64', media_type: ctx.image.mime, data: m[2] } });
-  content.push({ type: 'text', text: `${now}\n${text || (ctx.image ? '(screenshot)' : '')}` });
+  const content = files.map(fileBlock);
+  const names = files.length ? `[attached: ${files.map((f) => f.name).join(', ')}]\n` : '';
+  content.push({ type: 'text', text: `${now}\n${names}${text || (files.length ? '(see the attachment)' : '')}` });
   messages.push({ role: 'user', content });
 
   const model = aiSettings().model;
@@ -366,26 +441,41 @@ async function ask(staff, { text, image, tab }) {
 
 /* ------------------------------------------------------------------ API */
 
-const view = (h) => ({ id: h.id, at: h.at, role: h.role, text: h.text, image: Boolean(h.image), done: parse(h.done) || [] });
+/** Вложения сообщений из списка (по id сообщения) */
+function filesByMsg(staff, rows) {
+  const map = new Map();
+  if (!rows.length) return map;
+  const from = Math.min(...rows.map((h) => h.id));
+  for (const f of q.filesFrom.all(staff, from)) {
+    if (!map.has(f.msg_id)) map.set(f.msg_id, []);
+    map.get(f.msg_id).push(f);
+  }
+  return map;
+}
+
+const view = (byMsg) => (h) => ({ id: h.id, at: h.at, role: h.role, text: h.text, image: Boolean(h.image), done: parse(h.done) || [],
+  files: (byMsg.get(h.id) || []).map((f) => ({ id: f.id, name: f.name, mime: f.mime, size: f.size })) });
+const viewAll = (staff, rows) => rows.map(view(filesByMsg(staff, rows)));
 
 /** GET /api/staff/assistant — разговор и можно ли спрашивать */
 export async function assistantRoute(staff, req, res) {
   const allowed = aiAllowed();
-  sendJson(res, 200, { ready: allowed.ok, reason: allowed.code || null, messages: history(staff).map(view) });
+  sendJson(res, 200, { ready: allowed.ok, reason: allowed.code || null, messages: viewAll(staff.email, history(staff)) });
 }
 
-/** POST /api/staff/assistant/ask { text, image, tab } */
+/** POST /api/staff/assistant/ask { text, files: [{ name, data }], tab } (старый вид: image) */
 export async function assistantAsk(staff, req, res) {
-  const body = await readJson(req, 8 * 1024 * 1024);
+  const body = await readJson(req, 40 * 1024 * 1024);
   const text = String(body.text || '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]+/g, ' ').trim().slice(0, 4000);
-  if (!text && !body.image) throw new HttpError(400, 'empty');
+  const files = filesOf(body);
+  if (!text && !files.length) throw new HttpError(400, 'empty');
   const allowed = aiAllowed();
   if (!allowed.ok) throw new HttpError(503, allowed.code);
   if (!limiter.hit(staff.email)) throw new HttpError(429, 'too_many_requests');
   const started = Date.now();
   let out;
   try {
-    out = await ask(staff, { text, image: body.image, tab: body.tab });
+    out = await ask(staff, { text, files, tab: body.tab });
   } catch (err) {
     if (err instanceof HttpError) throw err;
     if (err instanceof Anthropic.RateLimitError) throw new HttpError(503, 'ai_busy');
@@ -394,10 +484,12 @@ export async function assistantAsk(staff, req, res) {
     throw new HttpError(502, 'ai_failed');
   }
   const at = new Date().toISOString();
-  q.add.run(staff.email, at, 'user', text || '📷', body.image ? 1 : 0, null);
+  const msg = q.add.run(staff.email, at, 'user', text || (files.length ? '📎' : ''), files.length ? 1 : 0, null);
+  for (const f of files) q.addFile.run(Number(msg.lastInsertRowid), staff.email, f.name, f.mime, f.buffer.length, f.buffer, at);
+  if (files.length) q.oldFiles.run(new Date(Date.now() - FILE_DAYS * 86400000).toISOString());
   q.add.run(staff.email, new Date().toISOString(), 'assistant', out.reply, 0, out.done.length ? json(out.done) : null);
   console.log(`Assistant: ${staff.email} (${roleNameOf(staff)}) — ${Date.now() - started} ms${out.done.length ? `, did: ${out.done.map((d) => `${d.type}#${d.id}`).join(', ')}` : ''}`);
-  sendJson(res, 200, { reply: out.reply, done: out.done, messages: history(staff).map(view) });
+  sendJson(res, 200, { reply: out.reply, done: out.done, messages: viewAll(staff.email, history(staff)) });
 }
 
 /* ------------------------------------- Журнал для владельца и админа */
@@ -408,7 +500,8 @@ export async function assistantLog(staff, req, res, url) {
   const names = new Map(assignees().map((a) => [a.email, a.name]));
   const who = String(url.searchParams.get('staff') || '').toLowerCase();
   if (who) {
-    const list = q.of.all(who, 300).reverse().map(view);
+    const rows = q.of.all(who, 300).reverse();
+    const list = viewAll(who, rows);
     return sendJson(res, 200, { staff: who, name: names.get(who) || who, messages: list });
   }
   const dayStart = new Date(Date.parse(`${new Date(Date.now() + BKK_MS).toISOString().slice(0, 10)}T00:00:00+07:00`)).toISOString();
@@ -417,6 +510,22 @@ export async function assistantLog(staff, req, res, url) {
     return { staff: p.staff, name: names.get(p.staff) || p.staff, questions: p.questions || 0, today: p.today || 0, lastAt: p.last, lastQuestion: last?.text || '' };
   });
   sendJson(res, 200, { people });
+}
+
+/** GET /api/staff/assistant/file?id= — вложение: своё; владелец и админ — любое (журнал разговоров) */
+export async function assistantFile(staff, req, res, url) {
+  const f = q.file.get(Number(url.searchParams.get('id')) || 0);
+  if (!f || (f.staff !== staff.email && !isOwnerOrAdmin(staff))) throw new HttpError(404, 'not_found');
+  res.writeHead(200, {
+    'Content-Type': f.mime,
+    'Content-Length': f.data.length,
+    'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.name || 'file')}`,
+    'Cache-Control': 'private, max-age=86400',
+    'X-Content-Type-Options': 'nosniff',
+    // Картинка открывается сама по себе; PDF — во встроенном просмотрщике браузера
+    ...(f.mime === 'application/pdf' ? {} : { 'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'" })
+  });
+  res.end(f.data);
 }
 
 /** POST /api/staff/assistant/clear — новый разговор */

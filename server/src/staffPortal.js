@@ -73,7 +73,7 @@ import { botsOverview, botsChats, botsChat, botsChatSend, botsChatHold, botsSett
 import { chatForRequest } from './botChats.js';
 import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm } from './requestDeals.js';
 import { tasksRoute, tasksSave, tasksStage, tasksComment, tasksNotifyRoute } from './internalRequests.js';
-import { assistantRoute, assistantAsk, assistantClear, assistantLog } from './assistant.js';
+import { assistantRoute, assistantAsk, assistantClear, assistantLog, assistantFile } from './assistant.js';
 import { prefsOf, prefsSelf, prefsStaff } from './staffPrefs.js';
 import { sttConfigured, staffVoice } from './stt.js';
 import { opDrafts, opDraftCreate, opDraftGet, opDraftPhotoAdd, opDraftPhotoGet, opDraftPhotoDelete, opDraftUpdate, opDraftCancel, opDraftRecognize, opDraftManual,
@@ -1138,6 +1138,7 @@ const ROUTES = {
   'GET /api/staff/assistant': signedIn(assistantRoute),
   'POST /api/staff/assistant/ask': signedIn(assistantAsk),
   'POST /api/staff/assistant/clear': signedIn(assistantClear),
+  'GET /api/staff/assistant/file': signedIn(assistantFile),
   'POST /api/staff/prefs': signedIn(prefsSelf),
   'POST /api/staff/voice': signedIn(staffVoice),
   'GET /api/staff/prefs/staff': signedIn(prefsStaff),

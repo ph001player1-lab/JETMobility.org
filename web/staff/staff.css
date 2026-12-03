@@ -2281,6 +2281,47 @@ body.as-barmode #view { padding-bottom: 90px; }
 }
 /* Телефон: над нижним меню вкладок */
 @media (max-width: 859px) { .as-dockbar { bottom: calc(80px + var(--safe-bottom, 0px)); } }
+
+/* Вложения помощника: значки над строкой ввода и в сообщении (картинка — миниатюрой, PDF — 📄 с именем) */
+.as-files, .as-msg__files { display: flex; flex-wrap: wrap; gap: 8px; }
+.as-files { padding: 8px 10px 4px; }
+.as-msg__files { margin-bottom: 6px; }
+.as-file { position: relative; display: inline-flex; align-items: center; gap: 6px; width: 64px; height: 64px; border-radius: 10px; overflow: hidden;
+  background: var(--surface); border: 1px solid var(--line); color: var(--text); text-decoration: none; flex: none; }
+.as-file img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.as-msg__files .as-file { width: 120px; height: 90px; }
+.as-file--pdf, .as-msg__files .as-file--pdf { width: auto; max-width: 220px; height: 44px; padding: 0 12px 0 8px; }
+.as-file__pdf { font-size: 22px; }
+.as-file__name { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.as-file__x { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border: 0; border-radius: 50%; padding: 0;
+  background: rgba(15, 27, 42, .72); color: #fff; font-size: 15px; line-height: 22px; cursor: pointer; }
+.as-file--pdf .as-file__x { position: static; flex: none; background: var(--surface-2); color: var(--text); }
+.as-dockbar__chip .as-files { padding: 0; }
+.as-sheet.as-drop .bt-sheet__body { outline: 3px dashed var(--rent); outline-offset: -8px; }
+.as-minbtn { font-weight: 700; }
+
+/* Свёрнутый помощник: карточка слева внизу с последним ответом; нажали — разговор снова открыт */
+.as-mini { position: fixed; left: 24px; bottom: 24px; z-index: 31; width: min(380px, calc(100% - 140px)); display: flex; flex-direction: column;
+  background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 8px 28px rgba(15, 27, 42, .22); }
+.as-mini__head { display: flex; align-items: center; gap: 2px; padding: 4px 4px 4px 6px; }
+.as-mini__title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 6px; border: 0; background: none; color: inherit;
+  font: inherit; font-size: 14px; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; }
+.as-mini__state { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.as-mini__new { color: var(--rent); }
+.as-mini__btn { width: 34px; height: 34px; font-size: 18px; }
+.as-mini__text { max-height: min(34vh, 260px); overflow: auto; padding: 0 14px 12px; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; border-top: 1px solid var(--line); padding-top: 10px; }
+.as-mini--new { border-color: var(--rent); box-shadow: 0 0 0 3px rgba(240, 90, 40, .25), 0 8px 28px rgba(15, 27, 42, .22); }
+body.as-barmode .as-mini { bottom: 104px; }
+@media (max-width: 999px) { body.as-barmode .as-mini { bottom: 96px; } }
+/* Телефон: одной строкой над нижним меню (и над строкой помощника), нажали — окно */
+@media (max-width: 859px) {
+  .as-mini { left: 16px; bottom: calc(84px + var(--safe-bottom, 0px)); width: auto; right: 88px; }
+  body.as-barmode .as-mini { bottom: calc(150px + var(--safe-bottom, 0px)); }
+  .as-mini__text { max-height: none; padding: 0 12px 8px; border-top: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
+}
+/* «Игра» на весь экран: вверху слева, компактно */
+body.gm-full .as-mini { top: max(6px, env(safe-area-inset-top)); bottom: auto; left: max(8px, env(safe-area-inset-left)); right: auto; width: min(300px, 42vw); }
+body.gm-full .as-mini__text { max-height: 22vh; -webkit-line-clamp: unset; display: block; }
 .set-look { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 0; border-top: 1px solid var(--line); }
 .set-look select { min-height: 40px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
 
