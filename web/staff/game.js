@@ -345,72 +345,260 @@ function drawCarry(kind, x, y) {
   else if (kind === 'phone') { px(x, y, 2, 3, '#22252b'); px(x, y, 2, 1, '#7fd3ff'); }
 }
 
+/* ---------- техника: кузов по модели и настоящий цвет ----------
+ * Каждая машина и байк — из простых объёмов (низ кузова, салон, колёса, фары, окна) в своих
+ * координатах: u — вдоль (вперёд), w — поперёк, h — высота в пикселях. Рисуем один раз в картинку
+ * (спрайт) для кузова, цвета, направления и чёткости RES и берём из кэша — без потери скорости.
+ * RES — сколько точек экрана на пиксель мира: 1–2 обычно, 4 при сильном приближении (×16 деталей). */
+let RES = 1;
+const HZ = 18;                                   // пикселей высоты на плитку — для колёс и света
+const LIGHT = [0.267, 0.533, 0.9];               // свет: сверху-слева (как у домиков)
+const ROTS = { x1: [1, 0, 0, 1], 'x-1': [-1, 0, 0, -1], y1: [0, -1, 1, 0], 'y-1': [0, 1, -1, 0] };
+const VCOL = { dark: '#2a2c31', seat: '#26272b', metal: '#7d838c', chrome: '#c9ced6', glass: '#9ccbe3', case: '#3a3d44', bed: '#45484f', tire: '#17171a', hub: '#c3c8cf', clad: '#3b3d43' };
+const SPR_W = 48, SPR_H = 40, SPR_OX = 24, SPR_OY = 31;
+const CAR_BODY = {
+  sedan: { L: 0.96, W: 0.5, wr: 2.4, wu: 0.29, ch: [2, 6.2], cab: { u: [-0.24, 0.17], tu: [-0.15, 0.06], w: 0.44, tw: 0.37, h: 4.4 }, win: 2 },
+  hatchback: { L: 0.84, W: 0.48, wr: 2.3, wu: 0.26, ch: [2, 6.2], cab: { u: [-0.4, 0.14], tu: [-0.36, 0.03], w: 0.42, tw: 0.36, h: 4.6 }, win: 2 },
+  crossover: { L: 0.96, W: 0.52, wr: 2.8, wu: 0.3, ch: [2.6, 7.2], clad: true, rails: true, cab: { u: [-0.38, 0.15], tu: [-0.33, 0.04], w: 0.46, tw: 0.4, h: 4.2 }, win: 2 },
+  suv: { L: 0.98, W: 0.54, wr: 3, wu: 0.31, ch: [2.8, 8], clad: true, rack: true, spare: true, cab: { u: [-0.47, 0.13], tu: [-0.46, 0.06], w: 0.5, tw: 0.45, h: 4.6 }, win: 3 },
+  minivan: { L: 1.0, W: 0.52, wr: 2.5, wu: 0.33, ch: [2.2, 7], cab: { u: [-0.48, 0.3], tu: [-0.47, 0.1], w: 0.48, tw: 0.43, h: 5.6 }, win: 3 },
+  pickup: { L: 1.04, W: 0.52, wr: 2.9, wu: 0.33, ch: [2.6, 7], clad: true, bed: true, cab: { u: [-0.06, 0.24], tu: [-0.05, 0.14], w: 0.48, tw: 0.42, h: 4.4 }, win: 1 }
+};
+const BIKE_BODY = {
+  scooter: { L: 0.5, wr: 2.1, wu: 0.19, seat: 7, parts: [
+    { u: [-0.08, 0.11], w: 0.13, h: [1.7, 2.7], c: 'body' },
+    { u: [-0.25, -0.02], tu: [-0.23, -0.04], w: 0.16, tw: 0.14, h: [2.4, 6], c: 'body', tail: true },
+    { u: [-0.23, -0.01], w: 0.12, h: [6, 7], c: 'seat' },
+    { u: [0.1, 0.18], tu: [0.12, 0.17], w: 0.16, tw: 0.13, h: [1.9, 7.4], c: 'body', head: true },
+    { u: [0.145, 0.175], w: 0.04, h: [7.4, 9], c: 'dark' },
+    { u: [0.14, 0.18], w: 0.24, h: [9, 9.8], c: 'dark' }] },
+  moto: { L: 0.62, wr: 2.6, wu: 0.24, seat: 6.6, parts: [
+    { u: [-0.09, 0.1], w: 0.12, h: [2, 4.6], c: 'metal' },
+    { u: [0, 0.16], tu: [0.02, 0.14], w: 0.15, tw: 0.1, h: [4.6, 7.1], c: 'body' },
+    { u: [-0.2, 0], w: 0.12, h: [4.8, 6.6], c: 'seat' },
+    { u: [-0.3, -0.2], tu: [-0.29, -0.21], w: 0.1, tw: 0.08, h: [4.6, 6.6], c: 'body', tail: true },
+    { u: [0.17, 0.21], w: 0.06, h: [2.6, 8], c: 'chrome' },
+    { u: [0.21, 0.25], w: 0.07, h: [6.2, 7.6], c: 'dark', head: true },
+    { u: [0.16, 0.19], w: 0.26, h: [8, 8.8], c: 'dark' }] },
+  bigbike: { L: 0.72, wr: 3.1, wu: 0.29, seat: 7.8, parts: [
+    { u: [-0.12, 0.14], w: 0.16, h: [2.4, 5.4], c: 'metal' },
+    { u: [0, 0.21], tu: [0.02, 0.18], w: 0.19, tw: 0.13, h: [5.4, 8.6], c: 'body' },
+    { u: [-0.24, 0], w: 0.14, h: [5.8, 7.8], c: 'seat' },
+    { u: [-0.36, -0.24], tu: [-0.35, -0.25], w: 0.13, tw: 0.1, h: [5.4, 8], c: 'body', tail: true },
+    { u: [-0.34, -0.12], w: [-0.17, -0.1], h: [3.4, 6.6], c: 'case' },
+    { u: [-0.34, -0.12], w: [0.1, 0.17], h: [3.4, 6.6], c: 'case' },
+    { u: [0.21, 0.26], w: 0.07, h: [3, 9.2], c: 'chrome' },
+    { u: [0.22, 0.27], tu: [0.2, 0.25], w: 0.12, tw: 0.1, h: [9.2, 12], c: 'glass' },
+    { u: [0.26, 0.3], w: 0.08, h: [7.2, 8.8], c: 'dark', head: true },
+    { u: [0.2, 0.23], w: 0.3, h: [9, 9.8], c: 'dark' }] }
+};
+const BODY_OF = { car: 'sedan', scooter: 'scooter', moto: 'moto' };
+const bodyOf = (v) => (v.type === 'car' ? (CAR_BODY[v.body] ? v.body : 'sedan') : (BIKE_BODY[v.body] ? v.body : BODY_OF[v.type] || 'scooter'));
+/** Окна на длинной стороне: n штук со стойками между ними */
+function winSpans(n) {
+  const out = [], gap = 0.05, a0 = 0.07, a1 = 0.93, w = (a1 - a0 - gap * (n - 1)) / n;
+  for (let i = 0; i < n; i++) out.push([a0 + i * (w + gap), a0 + i * (w + gap) + w]);
+  return out;
+}
+/** Модель: коробки (с сужением кверху), наклейки на гранях (окна, фары), колёса */
+const MODELS = new Map();
+function vehModel(body) {
+  if (MODELS.has(body)) return MODELS.get(body);
+  const parts = [];
+  const box = (o) => {
+    const [w0, w1] = Array.isArray(o.w) ? o.w : [-o.w / 2, o.w / 2];
+    const tw = o.tw === undefined ? null : Array.isArray(o.tw) ? o.tw : [-o.tw / 2, o.tw / 2];
+    const p = { u0: o.u[0], u1: o.u[1], w0, w1, h0: o.h[0], h1: o.h[1], tu0: (o.tu || o.u)[0], tu1: (o.tu || o.u)[1], tw0: tw ? tw[0] : w0, tw1: tw ? tw[1] : w1, c: o.c, dec: o.dec || [] };
+    if (o.head) p.dec.push({ f: 'u1', s: [0.2, 0.8], t: o.c === 'body' ? [0.68, 0.9] : [0.15, 0.85], c: '#fff4b8' });
+    if (o.tail) p.dec.push({ f: 'u0', s: [0.25, 0.75], t: [0.55, 0.85], c: '#e0322a' });
+    parts.push(p);
+    return p;
+  };
+  let m;
+  const car = CAR_BODY[body];
+  if (car) {
+    const { L, W } = car, hw = W / 2, [c0, c1] = car.ch;
+    const dec = [
+      { f: 'u1', s: [0.06, 0.25], t: [0.5, 0.86], c: '#fff4b8' }, { f: 'u1', s: [0.75, 0.94], t: [0.5, 0.86], c: '#fff4b8' },
+      { f: 'u1', s: [0.31, 0.69], t: [0.3, 0.72], c: '#24262b' },
+      { f: 'u0', s: [0.05, 0.22], t: [0.55, 0.86], c: '#d42a22' }, { f: 'u0', s: [0.78, 0.95], t: [0.55, 0.86], c: '#d42a22' },
+      { f: 'u0', s: [0.38, 0.62], t: [0.22, 0.52], c: '#f4f1e6' }
+    ];
+    if (car.clad) dec.push({ f: 'w', s: [0, 1], t: [0, 0.32], c: VCOL.clad }, { f: 'u1', s: [0, 1], t: [0, 0.2], c: VCOL.clad }, { f: 'u0', s: [0, 1], t: [0, 0.2], c: VCOL.clad });
+    if (car.spare) dec.push({ f: 'u0', e: [0.5, 0.6, 0.27, 0.46], c: VCOL.tire, c2: '#8a9098' });
+    if (car.bed) dec.push({ f: 'top', s: [0.02, (car.cab.u[0] + L / 2) / L], t: [0.08, 0.92], c: VCOL.bed });
+    box({ u: [-L / 2, L / 2], tu: [-L / 2 + 0.01, L / 2 - 0.03], w: W, tw: W - 0.024, h: [c0, c1], c: 'body', dec });
+    const cb = car.cab;
+    const cdec = winSpans(car.win).map((s) => ({ f: 'w', s, t: [0.14, 0.9], c: 'glass' }));
+    cdec.push({ f: 'u1', s: [0.08, 0.92], t: [0.1, 0.92], c: 'glass' });
+    cdec.push({ f: 'u0', s: [0.1, 0.9], t: car.bed ? [0.38, 0.9] : [0.14, 0.9], c: 'glass' });
+    box({ u: cb.u, tu: cb.tu, w: cb.w, tw: cb.tw, h: [c1, c1 + cb.h], c: 'body', dec: cdec });
+    const roof = c1 + cb.h;
+    if (car.rack) { box({ u: [cb.tu[0] + 0.02, cb.tu[1] - 0.01], w: [-cb.tw / 2, -cb.tw / 2 + 0.03], h: [roof, roof + 0.9], c: 'dark' }); box({ u: [cb.tu[0] + 0.02, cb.tu[1] - 0.01], w: [cb.tw / 2 - 0.03, cb.tw / 2], h: [roof, roof + 0.9], c: 'dark' }); }
+    if (car.rails) { box({ u: [cb.tu[0] + 0.03, cb.tu[1] - 0.02], w: [-cb.tw / 2 + 0.01, -cb.tw / 2 + 0.035], h: [roof, roof + 0.6], c: 'chrome' }); box({ u: [cb.tu[0] + 0.03, cb.tu[1] - 0.02], w: [cb.tw / 2 - 0.035, cb.tw / 2 - 0.01], h: [roof, roof + 0.6], c: 'chrome' }); }
+    if (car.bed) {
+      const bu1 = cb.u[0] - 0.005;
+      box({ u: [-L / 2 + 0.01, bu1], w: [-hw, -hw + 0.035], h: [c1, c1 + 2], c: 'body' });
+      box({ u: [-L / 2 + 0.01, bu1], w: [hw - 0.035, hw], h: [c1, c1 + 2], c: 'body' });
+      box({ u: [-L / 2, -L / 2 + 0.035], w: [-hw + 0.035, hw - 0.035], h: [c1, c1 + 2], c: 'body', dec: [{ f: 'u0', s: [0.35, 0.65], t: [0.3, 0.7], c: '#f4f1e6' }] });
+    }
+    const wheels = [];
+    for (const su of [-1, 1]) for (const sw of [-1, 1]) wheels.push({ u: su * car.wu, w: sw * (hw + 0.012), side: sw, r: car.wr, bike: false });
+    m = { parts, wheels, L, W, top: roof + (car.rack ? 1 : 0) };
+  } else {
+    const bk = BIKE_BODY[body] || BIKE_BODY.scooter;
+    for (const o of bk.parts) box(o);
+    m = { parts, wheels: [{ u: -bk.wu, w: 0, r: bk.wr, bike: true }, { u: bk.wu, w: 0, r: bk.wr, bike: true }], L: bk.L, W: 0.2, seat: bk.seat, top: Math.max(...parts.map((p) => p.h1)) };
+  }
+  for (const wl of m.wheels) {
+    const rt = wl.r / HZ, th = wl.bike ? 0.035 : 0.03;
+    parts.push({ wheel: wl, u0: wl.u - rt, u1: wl.u + rt, w0: wl.bike ? -th : wl.side > 0 ? wl.w - 0.012 : wl.w - th + 0.012, w1: wl.bike ? th : wl.side > 0 ? wl.w + th - 0.012 : wl.w + 0.012, h0: 0, h1: wl.r * 2 });
+  }
+  // Колёса машины снаружи кузова — сортировка их правильно разведёт
+  for (const p of parts) if (p.wheel && !p.wheel.bike) { if (p.wheel.side > 0) p.w0 = Math.max(p.w0, m.W / 2); else p.w1 = Math.min(p.w1, -m.W / 2); }
+  MODELS.set(body, m);
+  return m;
+}
+/**
+ * Что рисовать раньше: −1 — A, 1 — B, 0 — всё равно (не перекрываются на экране).
+ * Разделены по высоте, вдоль или поперёк — дальнее раньше; если оси «спорят», детали
+ * на экране не пересекаются. Пересекаются сами (колесо в арке) — нижнее, потом дальнее.
+ */
+function drawOrder(A, B, vu, vw) {
+  const e = 1e-6;
+  let r = 0;
+  const vote = (v) => { r = r === 0 ? v : r === v ? r : 2; };
+  if (A.h1 <= B.h0 + e) vote(-1); else if (B.h1 <= A.h0 + e) vote(1);
+  if (A.u1 <= B.u0 + e) vote(vu > 0 ? -1 : 1); else if (B.u1 <= A.u0 + e) vote(vu > 0 ? 1 : -1);
+  if (A.w1 <= B.w0 + e) vote(vw > 0 ? -1 : 1); else if (B.w1 <= A.w0 + e) vote(vw > 0 ? 1 : -1);
+  if (r === 2) return 0;
+  if (r) return r;
+  if (A.h0 !== B.h0) return A.h0 < B.h0 ? -1 : 1;
+  return (A.u0 + A.u1) * vu + (A.w0 + A.w1) * vw <= (B.u0 + B.u1) * vu + (B.w0 + B.w1) * vw ? -1 : 1;
+}
+function orderParts(parts, vu, vw) {
+  const left = parts.slice(), out = [];
+  while (left.length) {
+    let i = left.findIndex((p) => left.every((q) => q === p || drawOrder(q, p, vu, vw) !== -1));
+    if (i < 0) i = 0;
+    out.push(left.splice(i, 1)[0]);
+  }
+  return out;
+}
+const SPR = new Map();
+function vehSprite(body, color, dir, sgn, R) {
+  const key = `${body}|${color}|${dir}${sgn}|${R}`;
+  let spr = SPR.get(key);
+  if (spr) return spr;
+  if (SPR.size > 900) SPR.clear();
+  const m = vehModel(body);
+  const [ra, rb, rc, rd] = ROTS[`${dir}${sgn > 0 ? 1 : -1}`] || ROTS.x1;
+  // В своих координатах: где зритель (дальнее рисуем раньше)
+  const vu = ra + rc > 0 ? 1 : -1, vw = rb + rd > 0 ? 1 : -1;
+  const P = (q) => { const dx = ra * q[0] + rb * q[1], dy = rc * q[0] + rd * q[1]; return [((dx - dy) * HW + SPR_OX) * R, ((dx + dy) * HH - q[2] + SPR_OY) * R]; };
+  const area = (pts) => { let s = 0; for (let i = 0; i < pts.length; i++) { const a = pts[i], c = pts[(i + 1) % pts.length]; s += a[0] * c[1] - c[0] * a[1]; } return s / 2; };
+  const ref = Math.sign(area([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]].map(P)));
+  const light = (q) => {
+    const a = q[0], b1 = q[1], c = q[2];
+    const e1 = [(b1[0] - a[0]) * HZ, (b1[1] - a[1]) * HZ, b1[2] - a[2]], e2 = [(c[0] - a[0]) * HZ, (c[1] - a[1]) * HZ, c[2] - a[2]];
+    let n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    const len = Math.hypot(n[0], n[1], n[2]) || 1; n = n.map((x) => x / len);
+    const nx = ra * n[0] + rb * n[1], ny = rc * n[0] + rd * n[1];
+    return clamp(0.5 + 0.6 * Math.max(0, nx * LIGHT[0] + ny * LIGHT[1] + n[2] * LIGHT[2]), 0.45, 1.12);
+  };
+  const body0 = document.createElement('canvas');
+  body0.width = SPR_W * R; body0.height = SPR_H * R;
+  const g = body0.getContext('2d');
+  const fill = (pts, col) => { g.fillStyle = col; g.beginPath(); g.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]); g.closePath(); g.fill(); };
+  const lerp2 = (a, c, t) => [a[0] + (c[0] - a[0]) * t, a[1] + (c[1] - a[1]) * t];
+  const Q = (f, s, t) => lerp2(lerp2(f[0], f[1], s), lerp2(f[3], f[2], s), t);
+  const colOf = (c) => (c === 'body' ? color : VCOL[c] || c);
+  const ellipse = (cx, cw, ch, r, col, wOff = 0) => {
+    const pts = [];
+    for (let i = 0; i < 18; i++) { const a = (i / 18) * Math.PI * 2; pts.push(P([cx + Math.cos(a) * r / HZ, cw + wOff, ch + Math.sin(a) * r])); }
+    fill(pts, col);
+  };
+  for (const p of orderParts(m.parts, vu, vw)) {
+    if (p.wheel) {
+      const wl = p.wheel;
+      if (wl.bike) {
+        for (const o of [-0.03, 0, 0.03]) ellipse(wl.u, 0, wl.r, wl.r, VCOL.tire, o * -vw);
+        ellipse(wl.u, 0, wl.r, wl.r * 0.42, VCOL.hub, 0.035 * vw);
+      } else {
+        const near = wl.side * vw > 0;
+        // Дальние колёса — чуть под кузовом: видна только нижняя часть
+        const pw = near ? wl.w : wl.w - wl.side * 0.13;
+        ellipse(wl.u, pw - wl.side * 0.03, wl.r, wl.r, VCOL.tire);
+        ellipse(wl.u, pw, wl.r, wl.r, VCOL.tire);
+        if (near) { ellipse(wl.u, wl.w + wl.side * 0.004, wl.r, wl.r * 0.52, VCOL.hub); ellipse(wl.u, wl.w + wl.side * 0.006, wl.r, wl.r * 0.18, '#5b6068'); }
+      }
+      continue;
+    }
+    const B = [[p.u0, p.w0, p.h0], [p.u1, p.w0, p.h0], [p.u1, p.w1, p.h0], [p.u0, p.w1, p.h0]];
+    const T = [[p.tu0, p.tw0, p.h1], [p.tu1, p.tw0, p.h1], [p.tu1, p.tw1, p.h1], [p.tu0, p.tw1, p.h1]];
+    const faces = { w0: [B[0], B[1], T[1], T[0]], u1: [B[1], B[2], T[2], T[1]], w1: [B[2], B[3], T[3], T[2]], u0: [B[3], B[0], T[0], T[3]], top: [T[0], T[1], T[2], T[3]] };
+    const base = colOf(p.c);
+    for (const name of ['w0', 'u1', 'w1', 'u0', 'top']) {
+      const q = faces[name], pts = q.map(P);
+      const a = area(pts);
+      if (Math.abs(a) < 0.05 * R * R || Math.sign(a) !== ref) continue;
+      const f = light(q);
+      fill(pts, shade(base, f));
+      if (R >= 2) { g.strokeStyle = shade(base, f * 0.8); g.lineWidth = 0.3 * R; g.lineJoin = 'round'; g.stroke(); }
+      for (const d of p.dec) {
+        if (d.f !== name && !(d.f === 'w' && (name === 'w0' || name === 'w1'))) continue;
+        if (d.e) {
+          const [cs, ct, rs, rt] = d.e, ring = [], hub = [];
+          for (let i = 0; i < 18; i++) { const an = (i / 18) * Math.PI * 2; ring.push(Q(pts, cs + Math.cos(an) * rs, ct + Math.sin(an) * rt)); hub.push(Q(pts, cs + Math.cos(an) * rs * 0.45, ct + Math.sin(an) * rt * 0.45)); }
+          fill(ring, shade(d.c, f)); fill(hub, shade(d.c2, f));
+          continue;
+        }
+        const quad = [Q(pts, d.s[0], d.t[0]), Q(pts, d.s[1], d.t[0]), Q(pts, d.s[1], d.t[1]), Q(pts, d.s[0], d.t[1])];
+        if (d.c === 'glass') {
+          fill(quad, shade(VCOL.glass, clamp(f * 0.95, 0.5, 1.05)));
+          // блик на стекле
+          const sw = (d.s[1] - d.s[0]);
+          fill([Q(pts, d.s[0] + sw * 0.18, d.t[1]), Q(pts, d.s[0] + sw * 0.34, d.t[1]), Q(pts, d.s[0] + sw * 0.2, d.t[0]), Q(pts, d.s[0] + sw * 0.04, d.t[0])], 'rgba(255,255,255,.35)');
+        } else fill(quad, d.c.startsWith('#') ? shade(d.c, d.c === '#fff4b8' || d.c === '#d42a22' || d.c === '#e0322a' ? 1 : f) : d.c);
+      }
+    }
+  }
+  // Тёмный контур по силуэту — комикс-стиль, техника читается на любом фоне
+  const sil = document.createElement('canvas');
+  sil.width = body0.width; sil.height = body0.height;
+  const sg = sil.getContext('2d');
+  sg.drawImage(body0, 0, 0);
+  sg.globalCompositeOperation = 'source-in';
+  sg.fillStyle = 'rgba(22,20,26,.92)'; sg.fillRect(0, 0, sil.width, sil.height);
+  spr = document.createElement('canvas');
+  spr.width = body0.width; spr.height = body0.height;
+  const og = spr.getContext('2d');
+  const t = Math.max(1, Math.round(R / 2));
+  for (const [ox, oy] of [[-t, 0], [t, 0], [0, -t], [0, t], [-t, -t], [t, -t], [-t, t], [t, t]]) og.drawImage(sil, ox, oy);
+  og.drawImage(body0, 0, 0);
+  SPR.set(key, spr);
+  return spr;
+}
 function drawVehicle(v) {
   if (v.hidden) return;
-  if (v.type === 'car') drawCar(v); else drawBike(v);
-  const top = iso(v.x + v.ox, v.y + v.oy);
-  const h = v.type === 'car' ? 15 : 13;
-  v.hit = [top[0] - 13, top[1] - h - (v.z || 0) - 4, top[0] + 13, top[1] + 4];
-  v.headY = top[1] - h - (v.z || 0);
-  v.sx = top[0];
-}
-function lights(v, x, y, lx, ly, z) {
-  const ax = v.dir === 'x';
-  const front = (v.sgn || 1) > 0;
-  b.fillStyle = front ? '#fff3a6' : '#ff5a4f';
-  for (const s of [-1, 1]) {
-    const p = ax ? iso(x + lx / 2, y + s * ly * 0.3) : iso(x + s * lx * 0.3, y + ly / 2);
-    b.fillRect(Math.round(p[0]), Math.round(p[1]) - z - 5, 1, 1);
-  }
-}
-function drawCar(v) {
   const x = v.x + v.ox, y = v.y + v.oy, z = v.z || 0, ax = v.dir === 'x';
-  const lx = ax ? 0.95 : 0.5, ly = ax ? 0.5 : 0.95;
-  if (!z) shadowBox(x, y, lx + 0.1, ly + 0.1);
-  b.fillStyle = '#1b1b1f';
-  const wp = ax ? [[x - 0.3, y + ly / 2], [x + 0.3, y + ly / 2], [x + lx / 2, y + 0.15]] : [[x + lx / 2, y - 0.3], [x + lx / 2, y + 0.3], [x + 0.15, y + ly / 2]];
-  for (const [wx, wy] of wp) { const p = iso(wx, wy); b.fillRect(Math.round(p[0]) - 1, Math.round(p[1]) - 3 - z, 3, 3); }
-  isoBox(x, y, lx, ly, 5, shade(v.color, 1.04), shade(v.color, 0.82), shade(v.color, 0.66), z + 2);
-  const off = 0.09 * (v.sgn || 1);
-  const cx = ax ? x - off : x, cy = ax ? y : y - off;
-  isoBox(cx, cy, ax ? 0.5 : 0.42, ax ? 0.42 : 0.5, 4, shade(v.color, 1.14), '#7eb3cf', '#5b8fac', z + 7);
-  lights(v, x, y, lx, ly, z);
-}
-function drawBike(v) {
-  const x = v.x + v.ox, y = v.y + v.oy, z = v.z || 0, ax = v.dir === 'x';
-  const moto = v.type === 'moto';
-  const L = moto ? 0.62 : 0.5, Wd = moto ? 0.2 : 0.16;
-  const lx = ax ? L : Wd, ly = ax ? Wd : L;
-  shadowBox(x, y, lx + 0.06, ly + 0.06);
-  b.fillStyle = '#1b1b1f';
-  for (const s of [-1, 1]) {
-    const p = iso(ax ? x + s * L * 0.42 : x, ax ? y : y + s * L * 0.42);
-    b.fillRect(Math.round(p[0]) - 1, Math.round(p[1]) - 3 - z, 3, 3);
-  }
-  isoBox(x, y, lx, ly, moto ? 4 : 3, shade(v.color, 1.04), shade(v.color, 0.8), shade(v.color, 0.64), z + 2);
-  const so = -0.08 * (v.sgn || 1);
-  isoBox(ax ? x + so : x, ax ? y : y + so, ax ? L * 0.45 : Wd, ax ? Wd : L * 0.45, 1, '#2a2a2e', '#222226', '#1a1a1d', z + (moto ? 6 : 5));
-  const fo = L * 0.38 * (v.sgn || 1);
-  const h = iso(ax ? x + fo : x, ax ? y : y + fo);
-  px(h[0], h[1] - 9 - z, 1, 5, '#3a3a40'); px(h[0] - 2, h[1] - 10 - z, 5, 1, '#3a3a40'); px(h[0], h[1] - 7 - z, 1, 1, '#fff6b0');
+  const body = bodyOf(v), m = vehModel(body);
+  const L = m.L + 0.08, W = (v.type === 'car' ? m.W : 0.16) + 0.08;
+  if (!z || v.type !== 'car') shadowBox(x, y, ax ? L : W, ax ? W : L);
+  const p = iso(x, y);
+  const spr = vehSprite(body, v.color, ax ? 'x' : 'y', v.sgn || 1, RES);
+  const sx = Math.round((p[0] - SPR_OX) * RES) / RES, sy = Math.round((p[1] - z - SPR_OY) * RES) / RES;
+  b.drawImage(spr, sx, sy, SPR_W, SPR_H);
   if (v.rider) {
-    const p = iso(x, y);
     v.rider.pose = 'ride';
     v.rider.face = (ax ? 1 : -1) * (v.sgn || 1);
     v.rider.back = (v.sgn || 1) < 0;
-    drawPerson(v.rider, p[0], p[1] - 4 - z);
+    drawPerson(v.rider, p[0], p[1] - Math.round(m.seat - 2.5) - z);
   }
-}
-function drawWarn(cx, cy, level) {
-  const w = Math.round(Math.abs(Math.cos(S.rt * 3)) * 8) + 1;
-  const bob = Math.round(Math.sin(S.rt * 4) * 1.5);
-  const col = level === 'error' ? '#ff4d3d' : '#ffc21a';
-  for (let r = 0; r < 8; r++) {
-    const ww = Math.max(1, Math.round(((r + 1) / 8) * w));
-    b.fillStyle = r === 7 ? shade(level === 'error' ? '#ff4d3d' : '#ffc21a', 0.7) : col;
-    b.fillRect(Math.round(cx - ww / 2), Math.round(cy - 9 + r + bob), ww, 1);
-  }
-  if (w > 4) { px(cx - 0.5, cy - 6 + bob, 1, 3, '#2a1a10'); px(cx - 0.5, cy - 2 + bob, 1, 1, '#2a1a10'); }
+  const h = v.type === 'car' ? Math.round(m.top) + 3 : 13;
+  v.hit = [p[0] - 13, p[1] - h - z - 4, p[0] + 13, p[1] + 4];
+  v.headY = p[1] - h - z;
+  v.sx = p[0];
 }
 function drawPalm(o) {
   const [sx, sy] = iso(o.x, o.y);
@@ -851,18 +1039,28 @@ const STAFFPARK = [[9.95, 16.5], [9.95, 17.3], [9.95, 18.1], [9.95, 18.9], [10.7
   .map((p) => ({ x: p[0], y: p[1], v: null }));
 const VEH = [];
 const VEH_BY_ID = new Map();
-const COLOR_WORDS = [[/бел|white/i, '#ecebe6'], [/ч[её]рн|black/i, '#2b2d31'], [/красн|red/i, '#c0392b'], [/син|голуб|blue/i, '#2f6db5'],
-  [/сер|grey|gray|silver|сталь/i, '#9aa3ad'], [/зел|green/i, '#3c8d2f'], [/ж[её]лт|yellow/i, '#f1c40f'], [/оранж|orange/i, '#e67e22'],
-  [/розов|pink/i, '#f4a6b7'], [/корич|brown|беж|beige/i, '#8a5a2b'], [/бирюз|teal|turq|мят|mint/i, '#16a085'], [/фиол|purple|violet/i, '#8e44ad']];
+// Цвет из карточки «Парка»: #hex или слово (рус., англ., тайский); оттенки — раньше основных
+const COLOR_WORDS = [
+  [/т[её]мно[-\s]?син|navy|dark blue|น้ำเงินเข้ม|กรมท่า/i, '#1f3a66'], [/т[её]мно[-\s]?сер|графит|dark gr[ae]y|graphite|gunmetal|เทาเข้ม/i, '#4b5058'],
+  [/т[её]мно[-\s]?зел|dark green|เขียวเข้ม/i, '#25553a'], [/т[её]мно[-\s]?красн|бордо|вишн|maroon|burgundy|wine|เลือดหมู/i, '#7d1f2a'],
+  [/светло[-\s]?син|голуб|light blue|sky|ฟ้า/i, '#6fa8dc'], [/светло[-\s]?зел|салат|lime|เขียวอ่อน/i, '#8bc34a'],
+  [/серебр|silver|metallic|เงิน|บรอนซ์เงิน/i, '#c3c8ce'], [/золот|gold|champagne|шампан|ทอง/i, '#c9a64a'], [/бронз|bronze|copper|медн|ทองแดง/i, '#9c6b3c'],
+  [/крем|cream|ivory|ครีม/i, '#efe6cf'], [/беж|beige|sand|песоч|เบจ/i, '#d9c7a3'], [/жемчуж|pearl|มุก/i, '#f2efe8'],
+  [/бел|white|ขาว/i, '#ecebe6'], [/ч[её]рн|black|ดำ/i, '#2b2d31'], [/красн|red|แดง/i, '#c0392b'], [/син|blue|น้ำเงิน/i, '#2f6db5'],
+  [/сер|grey|gray|сталь|steel|เทา/i, '#8e969f'], [/зел|green|เขียว/i, '#3c8d2f'], [/ж[её]лт|yellow|เหลือง/i, '#f1c40f'], [/оранж|orange|ส้ม/i, '#e67e22'],
+  [/розов|pink|ชมพู/i, '#f4a6b7'], [/корич|brown|шокол|น้ำตาล/i, '#7a4f2a'], [/бирюз|teal|turq|мят|mint|เขียวมิ้นท์/i, '#16a085'], [/фиол|сирен|purple|violet|ม่วง/i, '#8e44ad']];
 const PALETTE = ['#ecebe6', '#c0392b', '#9aa3ad', '#2f6db5', '#3b3f45', '#d7263d', '#1f4e8c', '#7ac2b0', '#f4a6b7', '#2d2d2d', '#8a5a2b'];
 function colorOf(c) {
-  for (const [re, hex] of COLOR_WORDS) if (re.test(c.color || '')) return hex;
+  const raw = String(c.color || '').trim();
+  const hex = raw.match(/^#?([0-9a-f]{6}|[0-9a-f]{3})$/i);
+  if (hex) { const h = hex[1]; return `#${(h.length === 3 ? h.split('').map((x) => x + x).join('') : h).toLowerCase()}`; }
+  for (const [re, col] of COLOR_WORDS) if (re.test(raw)) return col;
   return PALETTE[Math.floor(hash(Number(c.id) * 7 || 1, 3) * PALETTE.length)];
 }
 const SPEED = { car: 1.9, moto: 2.1, scooter: 1.6 };
 function newVehicle(c) {
   const v = {
-    id: c.id, model: c.model || trRu('Техника'), type: c.type, color: colorOf(c), plate: c.plate || '',
+    id: c.id, model: c.model || trRu('Техника'), type: c.type, body: c.body || null, color: colorOf(c), plate: c.plate || '',
     x: RN.E[0], y: RN.E[1], ox: 0, oy: 0, dir: 'y', sgn: 1, z: 0, path: [], cb: null, node: null, prev: null,
     speed: SPEED[c.type] || 1.6, status: c.status, slot: null, gspot: null, err: null,
     cruise: false, mode: null, atHouse: null, park: 0, hidden: false, rider: null, claim: false, data: c
@@ -1781,6 +1979,8 @@ function applyState(st) {
     let v = VEH_BY_ID.get(c.id);
     if (!v) { v = newVehicle(c); placeVehicle(v); continue; }
     v.data = c; v.model = c.model || v.model; v.plate = c.plate || v.plate;
+    // Цвет и кузов поменяли в «Парке» — картинка меняется сразу
+    v.color = colorOf(c); v.body = c.body || v.body;
     v.err = c.overdue ? { level: 'error', text: trRu('Срок аренды прошёл — возврат не отмечен') } : c.needsRepair ? { level: 'warning', text: trRu('Нужен ремонт') } : null;
     if (v.status === c.status) continue;
     const old = v.status;
@@ -1988,7 +2188,7 @@ function nightAlpha() {
   return 0;
 }
 function introDrop(x, y, kind) {
-  const p = S.intro.t / S.intro.dur;
+  const p = Math.min(1, S.intro.t / S.intro.dur);
   const d = clamp(Math.hypot(x - 20, y - 17) / 24, 0, 1);
   const start = kind === 'tile' ? d * 0.42 : 0.36 + d * 0.3;
   const local = clamp((p - start) / 0.2, 0, 1);
@@ -1997,13 +2197,16 @@ function introDrop(x, y, kind) {
 }
 function render() {
   const z = S.zoom;
+  // Чёткость: сколько точек на пиксель мира (не больше, чем на экране; ×4 по стороне — при сильном приближении)
+  RES = clamp(Math.floor(z * DPR + 0.01), 1, z >= 3 ? 4 : 2);
   const bw = Math.ceil(cssW / z) + 2, bh = Math.ceil(cssH / z) + 2;
-  if (buf.width !== bw || buf.height !== bh) { buf.width = bw; buf.height = bh; }
+  const pw = bw * RES, ph = bh * RES;
+  if (buf.width !== pw || buf.height !== ph) { buf.width = pw; buf.height = ph; }
   const cx = Math.floor(S.camX), cy = Math.floor(S.camY);
   b.setTransform(1, 0, 0, 1, 0, 0);
   b.imageSmoothingEnabled = false;
-  b.fillStyle = '#17698c'; b.fillRect(0, 0, bw, bh);
-  b.setTransform(1, 0, 0, 1, -cx, -cy);
+  b.fillStyle = '#17698c'; b.fillRect(0, 0, pw, ph);
+  b.setTransform(RES, 0, 0, RES, -cx * RES, -cy * RES);
   const vis = (sx, sy, m = 90) => sx > cx - m && sx < cx + bw + m && sy > cy - m && sy < cy + bh + m;
   for (const w of waves) {
     if (!vis(w.x, w.y, 10)) continue;
@@ -2052,11 +2255,6 @@ function render() {
   }
   dropOff = 0;
   if (!S.intro) {
-    for (const v of VEH) {
-      if (v.hidden || !v.hit || v.staffOf) continue;
-      if (v.err) drawWarn(v.sx, v.headY - 3, v.err.level);
-      else if (v.status === 'reserve') { px(v.sx, v.headY - 10, 1, 8, '#ddd'); px(v.sx + 1, v.headY - 10, 5, 3, '#3b82f6'); }
-    }
     for (const a of staffList()) {
       if (!a.present || a.hidden || !a.hit) continue;
       const n = Math.min(4, a.tasks.length);
@@ -2067,7 +2265,6 @@ function render() {
         px(sx - 3 + i, hy - 7 - i * 2, 7, 1, t.late ? '#e74c3c' : t.kind === 'svc' ? '#e67e22' : '#3b82f6');
       }
       a.taskHit = n ? [sx - 9, hy - 18, sx + 9, hy - 1] : null;
-      if (a.tasks.some((t) => t.late)) drawWarn(sx + 8, hy - 8, 'error');
     }
     for (const f of FLY) {
       if (f.t < 0 || f.kind !== 'coin') continue;
@@ -2090,7 +2287,7 @@ function render() {
   ctx.imageSmoothingEnabled = false;
   ctx.clearRect(0, 0, cv.width, cv.height);
   const k = z * DPR;
-  ctx.drawImage(buf, 0, 0, bw, bh, Math.round(-(S.camX - cx) * k), Math.round(-(S.camY - cy) * k), Math.round(bw * k), Math.round(bh * k));
+  ctx.drawImage(buf, 0, 0, pw, ph, Math.round(-(S.camX - cx) * k), Math.round(-(S.camY - cy) * k), Math.round(bw * k), Math.round(bh * k));
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   overlay();
 }
@@ -2120,34 +2317,189 @@ function warnOverlay(cx, cy) {
   }
   if (w > 4) { ctx.fillStyle = '#2a1a10'; ctx.fillRect(Math.round(cx - z / 2), Math.round(cy - 6 * z + bob), Math.ceil(z), Math.ceil(3 * z)); ctx.fillRect(Math.round(cx - z / 2), Math.round(cy - 2 * z + bob), Math.ceil(z), Math.ceil(z)); }
 }
-// Подписи (имена, суммы) раскладываем без наложений: занятое место поднимает подпись выше
-function layoutLabels(list) {
-  const placed = [];
-  for (const l of list) {
-    ctx.font = `${l.font} system-ui, -apple-system, "Segoe UI", sans-serif`;
-    l.w = Math.ceil(ctx.measureText(l.text).width) + 10;
-    let shift = 0;
-    for (let i = 0; i < 8; i++) {
-      const r = [l.x - l.w / 2, l.y - 15 - shift, l.x + l.w / 2, l.y - shift];
-      if (!placed.some((p) => r[0] < p[2] + 2 && r[2] > p[0] - 2 && r[1] < p[3] + 1 && r[3] > p[1] - 1)) { placed.push(r); break; }
-      shift += 16;
-    }
-    l.shift = shift;
+/* ---------- подписи-комиксы: над техникой, сотрудниками, сейфами и экраном прибыли ----------
+ * Белая рамка с контуром и хвостиком, сверху крупно (номер, имя, сейф), ниже мелко (модель, роль,
+ * сумма), слева полоска цвета статуса. Видны всегда; отдалили — меньше и в одну строку.
+ * Наложились — подпись уходит выше или вбок (с линией к своему объекту); нажатие — карточка. */
+const CALLOUTS = [];
+const CO_PREF = new Map();
+const TW = new Map();
+const CO_FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+const ST_STRIPE = { free: '#22c55e', rent: '#f05a28', reserve: '#3b82f6', service: '#f59e0b' };
+const CO_TRY = [[0, 0], [0, 1], [0.62, 0], [-0.62, 0], [0, 2], [0.62, 1], [-0.62, 1], [1.24, 0], [-1.24, 0], [0, 3], [0.62, 2], [-0.62, 2], [0, 4]];
+function textW(font, text) {
+  const k = `${font}|${text}`;
+  let w = TW.get(k);
+  if (w === undefined) { ctx.font = font; w = ctx.measureText(text).width; if (TW.size > 5000) TW.clear(); TW.set(k, w); }
+  return w;
+}
+/** Длинную модель — в две строки примерно поровну (чтобы рамка была ближе к 16:9) */
+function wrap2(font, text, max) {
+  if (textW(font, text) <= max || !/\s/.test(text)) return [text];
+  const words = text.split(/\s+/);
+  let best = [text], bw = Infinity;
+  for (let i = 1; i < words.length; i++) {
+    const a = words.slice(0, i).join(' '), c = words.slice(i).join(' ');
+    const w = Math.max(textW(font, a), textW(font, c));
+    if (w < bw) { bw = w; best = [a, c]; }
   }
-  for (const l of list) {
-    if (l.shift) { ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(l.x, l.y); ctx.lineTo(l.x, l.y - l.shift); ctx.stroke(); }
-    tag(l.x, l.y - l.shift, l.text, l.bg, l.fg, l.font);
-    if (l.owner) l.owner.labelTop = l.y - l.shift - 17;
-    if (l.owner === TV) TV.labelRect = [l.x - l.w / 2, l.y - l.shift - 15, l.x + l.w / 2, l.y - l.shift];
-    if (l.warn) warnOverlay(l.x, l.y - l.shift - 19);
+  return best;
+}
+const signMoney = (n) => `${n < 0 ? '−' : '+'}${money(Math.abs(n))}`;
+function calloutItems() {
+  const out = [], sel = S.selected && S.selected.e;
+  const investor = isOutsider() && deskRole() === 'investor';
+  const near = (x, y) => x > -160 && x < cssW + 160 && y > -80 && y < cssH + 200;
+  for (const v of VEH) {
+    if (v.hidden || !v.hit || v.staffOf) continue;
+    if (investor && !(v.data && v.data.mine)) continue;
+    const [ax, ay] = scr([v.sx, v.headY]);
+    if (!near(ax, ay)) continue;
+    out.push({ key: `v${v.id}`, ax, ay, l1: v.plate || '—', l2: v.model || '', stripe: ST_STRIPE[v.status] || '#94a3b8', veh: true,
+      prio: sel === v ? 0 : v.err ? 3 : v.path.length ? 4 : 5, pick: { kind: 'veh', e: v }, warn: v.err ? v.err.level : null, on: sel === v });
+  }
+  for (const a of staffList()) {
+    if (!a.present || a.hidden || !a.hit) continue;
+    const [ax, ay] = scr([(a.hit[0] + a.hit[2]) / 2, a.headY - (a.tasks.length ? 7 : 0)]);
+    if (!near(ax, ay)) continue;
+    const late = a.tasks.some((t) => t.late);
+    out.push({ key: `s${a.sid}`, ax, ay, l1: a.name.split(/\s+/)[0], l2: String(ROLE_RU[a.role] || a.roleName || '').toLowerCase(), stripe: ROLE_SHIRT[a.role] || '#64748b',
+      prio: sel === a ? 0 : 1, pick: { kind: 'person', e: a }, badge: a.tasks.length, warn: late ? 'error' : null, owner: a, on: sel === a, gold: a.role === 'owner' });
+  }
+  for (const id of finInfo ? ['op', 'dep'] : []) {
+    const o = SAFES_OBJ[id]; if (!o.hit) continue;
+    const [ax, ay] = scr([o.sx, o.headY]);
+    out.push({ key: `safe${id}`, ax, ay, l1: `${id === 'op' ? '💰' : '🔒'} ${trRu('Сейф')}`, l2: [id === 'op' ? (finSource() === 'ai' ? trRu('операционный') : trRu('приход сегодня')) : trRu('залоги'), money(S.safes[id])], big2: true,
+      stripe: '#c9a227', prio: 2, pick: { kind: 'safe', id, e: o }, on: sel === o });
+  }
+  const pf = finInfo && finInfo.profit;
+  if (pf && TV.hit) {
+    const [ax, ay] = scr([TV.sx, TV.headY]);
+    out.push({ key: 'tv', ax, ay, l1: `📺 ${trRu('Прибыль')}`, l2: `${trRu('сегодня')} ${signMoney(pf.today.profit)} · ${trRu('месяц')} ${signMoney(pf.total.profit)}`,
+      stripe: pf.total.profit < 0 ? '#ef4444' : '#22c55e', prio: 2, pick: { kind: 'profit', e: TV }, warn: finInfo.audit && finInfo.audit.done ? null : 'warning', owner: TV, on: sel === TV });
+  }
+  return out;
+}
+/** Размер рамки: полная (2–3 строки, около 16:9) или короткая (одна строка) */
+function calloutSize(c, s, compact) {
+  const f1 = `800 ${Math.round(11.5 * s)}px ${CO_FONT}`, f2 = `${c.big2 ? 800 : 600} ${Math.round(10.5 * s)}px ${CO_FONT}`;
+  const pad = Math.round(5 * s), strip = Math.max(3, Math.round(4 * s)), lh1 = Math.round(13 * s), lh2 = Math.round(12 * s);
+  c.f1 = f1; c.f2 = f2; c.pad = pad; c.strip = strip; c.lh1 = lh1; c.lh2 = lh2; c.compact = compact;
+  if (compact || !c.l2) { c.lines = []; c.w = Math.ceil(textW(f1, c.l1)) + pad * 2 + strip; c.h = lh1 + pad + 2; return; }
+  const w1 = textW(f1, c.l1);
+  const fl = `600 ${Math.round(10.5 * s)}px ${CO_FONT}`;
+  if (Array.isArray(c.l2)) {
+    // Готовые строки (сейф: вид и сумма — сумма жирная)
+    c.lines = c.l2;
+    c.w = Math.ceil(Math.max(w1, ...c.lines.map((l, i) => textW(i === c.lines.length - 1 ? f2 : fl, l)))) + pad * 2 + strip;
+    c.h = lh1 + lh2 * c.lines.length + pad * 2 - 2;
+    return;
+  }
+  // Модель в одну строку или в две — что ближе к 16:9
+  let best = null;
+  for (const lines of [[c.l2], wrap2(f2, c.l2, Math.max(w1, 40 * s))]) {
+    const w = Math.ceil(Math.max(w1, ...lines.map((l) => textW(f2, l)))) + pad * 2 + strip;
+    const h0 = lh1 + lh2 * lines.length + pad * 2 - 2;
+    const h = Math.round(Math.max(h0, Math.min(h0 + 6, (w * 9) / 16)));
+    const score = Math.abs(Math.log(w / h / (16 / 9)));
+    if (!best || score < best.score - 0.05) best = { lines, w, h, score };
+  }
+  c.lines = best.lines; c.w = best.w; c.h = best.h;
+}
+function calloutLayout(items) {
+  // Мельче при отдалении; у техники ещё мельче — чтобы подписи не закрывали саму технику
+  const z = S.zoom, s = clamp(0.72 + (z - 1) * 0.22, 0.72, 1), sv = clamp(0.66 + (z - 1) * 0.15, 0.66, 0.94);
+  const compactAll = z < 1.5;
+  items.sort((p, q) => p.prio - q.prio || q.ay - p.ay);
+  // Занятые места — по клеткам 64×64, чтобы проверка была быстрой при сотне подписей
+  const grid = new Map();
+  const cells = (r, fn) => { for (let gx = Math.floor(r[0] / 64); gx <= Math.floor(r[2] / 64); gx++) for (let gy = Math.floor(r[1] / 64); gy <= Math.floor(r[3] / 64); gy++) if (fn(`${gx},${gy}`)) return true; return false; };
+  const busy = (r) => cells(r, (k) => (grid.get(k) || []).some((p) => r[0] < p[2] + 2 && r[2] > p[0] - 2 && r[1] < p[3] + 2 && r[3] > p[1] - 2));
+  const take = (r) => cells(r, (k) => { if (!grid.has(k)) grid.set(k, []); grid.get(k).push(r); return false; });
+  const rectAt = (c, i) => {
+    const [fx, row] = CO_TRY[i];
+    const x = Math.round(c.ax - c.w / 2 + fx * (c.w + 4)), y = Math.round(c.ay - 6 - c.h - row * (c.h + 4));
+    return [x, y, x + c.w, y + c.h];
+  };
+  for (const c of items) {
+    const pref = CO_PREF.get(c.key) || { i: 0, t: S.rt, compact: false };
+    let placed = null;
+    for (const compact of c.veh && !compactAll && c.prio > 0 ? [false, true] : [c.veh && compactAll && c.prio > 0]) {
+      calloutSize(c, c.veh ? sv : s, compact);
+      // Сначала прежнее место (подпись не прыгает); через секунду — пробуем вернуть на место
+      const order = [pref.i !== 0 && S.rt - pref.t > 1.2 ? 0 : pref.i, ...CO_TRY.keys()];
+      for (const i of order) { const r = rectAt(c, i); if (!busy(r)) { placed = { r, i }; break; } }
+      if (placed) break;
+    }
+    if (!placed) { placed = { r: rectAt(c, 0), i: 0 }; c.faded = true; }
+    if (placed.i !== pref.i) CO_PREF.set(c.key, { i: placed.i, t: S.rt }); else if (!CO_PREF.has(c.key)) CO_PREF.set(c.key, pref);
+    [c.x, c.y] = placed.r;
+    take(placed.r);
+  }
+  if (CO_PREF.size > 3000) CO_PREF.clear();
+}
+function drawCallout(c) {
+  const { x, y, w, h } = c;
+  ctx.globalAlpha = c.faded ? 0.45 : 1;
+  const tx = clamp(c.ax, x + 7, x + w - 7);
+  const ink = c.on ? '#ff8547' : '#1d1b16';
+  // Хвостик (или линия, если подпись ушла в сторону)
+  if (c.ay - (y + h) > 12 || Math.abs(c.ax - tx) > 4) {
+    ctx.strokeStyle = 'rgba(20,18,24,.8)'; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(tx, y + h); ctx.lineTo(c.ax, c.ay); ctx.stroke();
+    ctx.fillStyle = ink; ctx.beginPath(); ctx.arc(c.ax, c.ay, 2, 0, 7); ctx.fill();
+  } else {
+    ctx.beginPath(); ctx.moveTo(tx - 4, y + h - 1); ctx.lineTo(c.ax, c.ay); ctx.lineTo(tx + 4, y + h - 1); ctx.closePath();
+    ctx.fillStyle = '#fffdf6'; ctx.fill(); ctx.strokeStyle = ink; ctx.lineWidth = 1.3; ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(0,0,0,.3)'; roundRect(x + 2, y + 2, w, h, 3); ctx.fill();
+  ctx.fillStyle = c.gold ? '#fff6dc' : '#fffdf6'; roundRect(x, y, w, h, 3); ctx.fill();
+  ctx.strokeStyle = ink; ctx.lineWidth = c.on ? 2.4 : 1.4; ctx.stroke();
+  ctx.fillStyle = c.stripe; ctx.fillRect(x + 1.5, y + 1.5, c.strip, h - 3);
+  ctx.textBaseline = 'top'; ctx.textAlign = 'left';
+  const tx0 = x + c.strip + c.pad - 1;
+  ctx.font = c.f1; ctx.fillStyle = '#15130e';
+  ctx.fillText(c.l1, tx0, y + (c.lines.length ? c.pad - 1 : Math.round((h - c.lh1) / 2) + 1));
+  if (c.lines.length) {
+    const top = y + c.pad - 1 + c.lh1 + Math.max(0, Math.round((h - (c.lh1 + c.lh2 * c.lines.length + c.pad * 2 - 2)) / 2));
+    c.lines.forEach((l, i) => {
+      const money2 = c.big2 && i === c.lines.length - 1;
+      ctx.font = money2 || !c.big2 ? c.f2 : c.f2.replace(/^800 /, '600 ');
+      ctx.fillStyle = money2 ? '#0f5132' : '#4a4538';
+      ctx.fillText(l, tx0, top + i * c.lh2);
+    });
+  }
+  ctx.textBaseline = 'alphabetic';
+  if (c.badge) {
+    const bx = x + w - 1, by = y + 1, r = 7;
+    ctx.fillStyle = '#e74c3c'; ctx.beginPath(); ctx.arc(bx, by, r, 0, 7); ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = `800 10px ${CO_FONT}`; ctx.textAlign = 'center'; ctx.fillText(String(c.badge), bx, by + 3.5); ctx.textAlign = 'left';
+  }
+  ctx.globalAlpha = 1;
+  if (c.warn) warnOverlay(c.badge ? x + w - 16 : x + w - 2, y + 4);
+}
+function callouts() {
+  CALLOUTS.length = 0;
+  TV.labelRect = null;
+  const items = calloutItems();
+  calloutLayout(items);
+  // Важные — поверх: рисуем от неважных к важным
+  for (let i = items.length - 1; i >= 0; i--) {
+    const c = items[i];
+    drawCallout(c);
+    CALLOUTS.push(c);
+    if (c.owner) c.owner.labelTop = c.y - 2;
+    if (c.owner === TV) TV.labelRect = [c.x, c.y, c.x + c.w, c.y + c.h];
   }
 }
-function tag(sx, sy, text, bg, fg = '#fff', font = '700 11px') {
-  ctx.font = `${font} system-ui, -apple-system, "Segoe UI", sans-serif`;
-  const w = Math.ceil(ctx.measureText(text).width) + 10;
-  ctx.fillStyle = bg; roundRect(Math.round(sx - w / 2), Math.round(sy - 15), w, 15, 7); ctx.fill();
-  ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.fillText(text, Math.round(sx), Math.round(sy - 4)); ctx.textAlign = 'left';
-  return 17;
+/** Подпись под пальцем или мышью — сверху вниз (последняя нарисованная — сверху) */
+function calloutAt(mx, my) {
+  for (let i = CALLOUTS.length - 1; i >= 0; i--) {
+    const c = CALLOUTS[i];
+    if (mx >= c.x - 2 && mx <= c.x + c.w + 2 && my >= c.y - 2 && my <= c.y + c.h + 4) return c;
+  }
+  return null;
 }
 function overlay() {
   const z = S.zoom;
@@ -2164,33 +2516,8 @@ function overlay() {
       }
       ctx.globalAlpha = 1;
     }
-    // подписи: суммы над сейфами и кошельками, имена над сотрудниками — всегда, без наложений
-    const small = z >= 1.5 ? '700 11px' : '700 10px';
-    const labels = [];
-    for (const id of finInfo ? ['op', 'dep'] : []) {
-      const o = SAFES_OBJ[id]; if (!o.hit) continue;
-      const [sx, sy] = scr([o.sx, o.headY]);
-      labels.push({ x: sx, y: sy, text: `${id === 'op' ? (finSource() === 'ai' ? trRu('💰 операционные') : trRu('💰 сегодня')) : trRu('🔒 залоги')} ${money(S.safes[id])}`, bg: 'rgba(20,24,32,.94)', fg: '#ffe7b0', font: small });
-    }
-    const pf = finInfo && finInfo.profit;
-    if (pf && TV.hit) {
-      const [sx, sy] = scr([TV.sx, TV.headY]);
-      const sign = (n) => `${n < 0 ? '−' : '+'}${money(Math.abs(n))}`;
-      labels.push({ x: sx, y: sy, text: `📺 ${trRu('прибыль: сегодня')} ${sign(pf.today.profit)} · ${trRu('месяц')} ${sign(pf.total.profit)}`, bg: 'rgba(10,40,30,.95)', fg: '#9ff0c4', font: small, owner: TV,
-        warn: !(finInfo.audit && finInfo.audit.done) });
-    }
-    for (const a of staffList()) {
-      if (!a.present || a.hidden || !a.hit) continue;
-      const head = scr([(a.hit[0] + a.hit[2]) / 2, a.headY]);
-      if (a.tasks.length > 1) {
-        const [bx, by] = scr([(a.hit[0] + a.hit[2]) / 2 + 6, a.headY - 14]);
-        ctx.fillStyle = '#e74c3c'; ctx.beginPath(); ctx.arc(bx, by, 7, 0, 7); ctx.fill();
-        ctx.fillStyle = '#fff'; ctx.font = '700 10px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillText(String(a.tasks.length), bx, by + 3.5); ctx.textAlign = 'left';
-      }
-      labels.push({ x: head[0], y: head[1] - (a.tasks.length ? 8 * z : 0) - 1, text: a.name.split(/\s+/)[0], bg: 'rgba(10,16,26,.78)', fg: a.role === 'owner' ? '#ffd38a' : '#ffffff', font: '600 11px', owner: a });
-    }
-    labels.sort((p, q) => q.y - p.y);
-    layoutLabels(labels);
+    // подписи-комиксы: техника, сотрудники, сейфы, экран прибыли — всегда, без наложений
+    callouts();
     veilLabels();
     // пузыри — над подписью
     for (const a of PEOPLE) {
@@ -2221,7 +2548,7 @@ function overlay() {
     }
     ctx.globalAlpha = 1; ctx.textAlign = 'left';
   }
-  const p = S.intro ? S.intro.t / S.intro.dur : 1 + (S.rt - S.introEnd) / 0.7;
+  const p = S.intro ? Math.min(1, S.intro.t / S.intro.dur) : 1 + (S.rt - S.introEnd) / 0.7;
   if (p > 0.45 && p < 2) {
     const alpha = p <= 1 ? clamp((p - 0.45) / 0.15, 0, 1) : clamp(2 - p, 0, 1) * (p < 1.9 ? 1 : 0);
     const size = Math.round(clamp(cssW / 13, 16, 46));
@@ -2236,7 +2563,7 @@ function overlay() {
     ctx.fillStyle = '#7a2c0c'; ctx.fillText(word.slice(0, shown), cx0 + 4, cy0 + 4);
     ctx.fillStyle = '#ff8547'; ctx.fillText(word.slice(0, shown), cx0, cy0);
     ctx.font = `${Math.max(7, Math.round(size / 3.6))}px "Press Start 2P", monospace`;
-    ctx.fillStyle = '#ffe7b0'; ctx.fillText('JET MOBILITY · KOKONCAR · PHUKET', cx0, cy0 + size * 0.85);
+    ctx.fillStyle = '#ffe7b0'; ctx.fillText('JET MOBILITY · PHUKET', cx0, cy0 + size * 0.85);
     ctx.globalAlpha = 1; ctx.textAlign = 'left';
   }
 }
@@ -2298,6 +2625,8 @@ function wireCanvas() {
 }
 const inside = (h, wx, wy) => h && wx >= h[0] && wx <= h[2] && wy >= h[1] && wy <= h[3];
 function pickAt(mx, my) {
+  const co = calloutAt(mx, my);
+  if (co) return co.pick;
   const wx = S.camX + mx / S.zoom, wy = S.camY + my / S.zoom;
   let best = null, bd = -Infinity;
   for (const v of VEH) if (!v.hidden && inside(v.hit, wx, wy) && v.x + v.y > bd) { best = v.staffOf ? { kind: 'person', e: v.staffOf } : { kind: 'veh', e: v }; bd = v.x + v.y; }
@@ -2329,7 +2658,7 @@ function hover(mx, my) {
     tipEl.style.top = `${Math.max(8, my - 10)}px`;
     return;
   }
-  if (!inside(COUNTER.hit, wx, wy)) { tipHide(); cv.style.cursor = ''; return; }
+  if (!inside(COUNTER.hit, wx, wy)) { tipHide(); cv.style.cursor = pickAt(mx, my) ? 'pointer' : ''; return; }
   cv.style.cursor = 'help';
   tipEl.innerHTML = `<b>${trRu('На сайте сейчас:')} ${COUNTER.n}</b><small>${trRu('Открывали страницы за последние 5 минут. Откуда пришли:')}</small><ul>${sourcesHtml()}</ul>`;
   tipEl.hidden = false;
@@ -2341,7 +2670,8 @@ function tipHide() { if (tipEl) tipEl.hidden = true; }
 /* ---------- интро ---------- */
 function startIntro(short) {
   if (reduced) { S.introEnd = S.rt - 5; return; }
-  S.intro = { t: 0, dur: short ? 1.1 : 2.6 };
+  // hold — заставка «GAME MODE» висит ещё 3 секунды после того, как мир собрался (нажатие — пропустить)
+  S.intro = { t: 0, dur: short ? 1.1 : 2.6, hold: 3 };
   stage.classList.add('gm-intro');
 }
 function endIntro() {
@@ -2349,7 +2679,7 @@ function endIntro() {
   stage.classList.remove('gm-intro');
   try { localStorage.setItem('gm.introSeen', '1'); } catch (e) { /* без хранилища — не страшно */ }
 }
-function skipIntro() { if (S.intro) S.intro.t = S.intro.dur; }
+function skipIntro() { if (S.intro) S.intro.t = S.intro.dur + S.intro.hold; }
 
 /* ---------- карточки ---------- */
 let card = null, cardTimer = 0;
@@ -2436,7 +2766,19 @@ function cardHtml(sel) {
     <dl>${e.since ? `<dt>${trRu('На месте с')}</dt><dd>${hm(e.since)}</dd>` : ''}${e.left ? `<dt>${trRu('Ушёл')}</dt><dd>${hm(e.left)}</dd>` : ''}
     <dt>${trRu('Последнее действие')}</dt><dd>${e.lastAction ? `${timeOf(new Date(e.lastAction).toISOString())}${idle !== null ? ` (${idle} ${trRu('мин назад')})` : ''}` : trRu('сегодня не было')}</dd>
     <dt>${trRu('Очередь')}</dt><dd>${e.tasks.length || trRu('пусто')}</dd></dl>${tasks ? `<ul>${tasks}</ul>` : ''}
+    ${e.kind === 'staff' && mayGiveTask() ? `<div class="gm-vacts"><button type="button" class="gm-act gm-act--task" data-gm-task="${e.sid}">📝 ${trRu('Дать задачу')}</button></div>` : ''}
     <div class="gm-note2">${trRu('Приход и уход — отметки в группе WhatsApp (как табель). Действия — группа, статусы, документы, деньги, «＋ Операция». 30 минут без действий — отдых на пляже.')}</div>`;
+}
+/* ---------- задачи (внутренние заявки) из игры ---------- */
+// Давать задачи может любой сотрудник (как «＋ Задача» в «Заявках»), кроме агента и инвестора
+const mayGiveTask = () => Boolean(portal && portal.newTask && portal.canTask && portal.canTask()) && !isOutsider();
+function giveTask(sid) {
+  if (!mayGiveTask()) return;
+  portal.newTask({
+    staffId: sid || null,
+    // Поставили — персонаж исполнителя (если он в игре) говорит «новая задача»
+    onSaved: (r) => { const a = r && r.staffId ? STAFF.get(r.staffId) : null; if (a && a.present && !a.hidden) bubble(a, `📝 ${trRu('Новая задача!')}`, 5); }
+  });
 }
 function openCard(sel) { S.selected = sel; card.innerHTML = cardHtml(sel); card.classList.add('gm-open'); cardTimer = S.rt; tipHide(); }
 function closeCard() { S.selected = null; if (card) card.classList.remove('gm-open'); }
@@ -2946,7 +3288,7 @@ function gaugeHtml(g) {
 const tabAct = (tab, icon, label) => ({ id: `tab:${tab}`, icon, label, ok: () => portal && portal.hasTab(tab), run: () => portal.setTab(tab) });
 const opAct = (kind, icon, label) => ({ id: `op:${kind}`, icon, label, ok: () => portal && portal.mayOp(kind), run: () => (kind === 'issue' ? portal.newContract() : portal.openOp(kind)) });
 const ACTIONS = {
-  boss: [tabAct('finance', '💰', trRu('Финансы')), tabAct('requests', '📨', trRu('Заявки')), tabAct('overview', '🧭', trRu('Обзор')),
+  boss: [{ id: 'task', icon: '📝', label: trRu('Поставить задачу'), big: true, ok: () => mayGiveTask(), run: () => giveTask(null) }, tabAct('finance', '💰', trRu('Финансы')), tabAct('requests', '📨', trRu('Заявки')), tabAct('overview', '🧭', trRu('Обзор')),
     { id: 'log', icon: '📜', label: trRu('Журнал игры'), ok: () => scope.full, run: () => openLog() }, tabAct('access', '🔐', trRu('Доступы')), tabAct('settings', '⚙️', trRu('Настройки'))],
   manager: [opAct('booking', '📅', trRu('Новая бронь')), opAct('issue', '🔑', trRu('Выдать')), opAct('return', '↩️', trRu('Принять возврат')), opAct('extend', '⏩', trRu('Продлить')),
     tabAct('requests', '📨', trRu('Заявки')), tabAct('fleet', '🅿️', trRu('Свободная техника'))],
@@ -2963,7 +3305,7 @@ const actionsFor = (role) => (ACTIONS[role === 'owner' || role === 'admin' ? 'bo
 function dashHtml() {
   const d = DESK.data;
   if (!d) return '';
-  const acts = actionsFor(d.role).map((a) => `<button type="button" class="gm-act" data-gm-do="${esc(a.id)}"><span>${a.icon}</span>${esc(a.label)}</button>`).join('');
+  const acts = actionsFor(d.role).map((a) => `<button type="button" class="gm-act${a.big ? ' gm-act--big' : ''}" data-gm-do="${esc(a.id)}"><span>${a.icon}</span>${esc(a.label)}</button>`).join('');
   return `<div class="gm-gauges">${d.gauges.map(gaugeHtml).join('')}</div><div class="gm-acts">${acts}</div>`;
 }
 
@@ -3046,7 +3388,7 @@ function drawVeil() {
     }
   } else {
     // Инвестор: всё в тени, кроме своих машин
-    const W = buf.width, H = buf.height, cx = Math.floor(S.camX), cy = Math.floor(S.camY);
+    const W = buf.width / RES, H = buf.height / RES, cx = Math.floor(S.camX), cy = Math.floor(S.camY);
     b.fillStyle = 'rgba(8,12,20,.5)';
     b.beginPath();
     b.rect(cx, cy, W, H);
@@ -3091,7 +3433,7 @@ function frame(ts) {
   const dt = Math.min(0.05, last ? now - last : 0.016);
   last = now;
   if (document.hidden) return;
-  if (S.intro) { S.intro.t += dt; if (S.intro.t >= S.intro.dur) endIntro(); }
+  if (S.intro) { S.intro.t += dt; if (S.intro.t >= S.intro.dur + S.intro.hold) endIntro(); }
   updateWorld(dt);
   updateFx(dt);
   render();
@@ -3159,6 +3501,8 @@ function build() {
     if (e.target.closest('[data-gm-close]')) { closeCard(); return; }
     const va = e.target.closest('[data-gm-vact]');
     if (va) { vehAction(va.dataset.gmVact); return; }
+    const gt = e.target.closest('[data-gm-task]');
+    if (gt) { giveTask(Number(gt.dataset.gmTask) || null); return; }
     if (deskClick(e)) return;
     const tabBtn = e.target.closest('[data-gm-ptab]');
     if (tabBtn) { setPanelTab(tabBtn.dataset.gmPtab); return; }
@@ -3236,8 +3580,11 @@ const debugState = () => ({
   houses: HOUSES.length,
   vehicles: VEH.map((v) => ({ id: v.id, status: v.status, staff: Boolean(v.staffOf), mode: v.mode || null, why: v.houseWhy || null, hidden: Boolean(v.hidden),
     slot: Boolean(v.slot), garage: Boolean(v.gspot) || LIFT.v === v, ext: Boolean(v.ext), parking: extOf(v) ? extOf(v).id : null,
-    x: v.x, y: v.y, tile: tAt(Math.floor(v.x), Math.floor(v.y)) }))
+    x: v.x, y: v.y, tile: tAt(Math.floor(v.x), Math.floor(v.y)), body: v.staffOf ? null : bodyOf(v), color: v.color })),
+  res: RES, zoom: S.zoom,
+  callouts: CALLOUTS.map((c) => ({ key: c.key, x: c.x, y: c.y, w: c.w, h: c.h, faded: Boolean(c.faded), compact: Boolean(c.compact), l1: c.l1, lines: c.lines })),
+  bubbles: PEOPLE.filter((a) => a.bubble && a.bubble.until > S.rt).map((a) => ({ sid: a.sid || null, text: a.bubble.text }))
 });
 // focus — открыть карточку машины по номеру (для тестов и ссылок из портала)
-window.STAFF_GAME = { mount, debugState, focus: (plate) => focusVehicle(plate) };
+window.STAFF_GAME = { mount, debugState, focus: (plate) => focusVehicle(plate), debugSprite: (body, color, dir, sgn, r) => vehSprite(body, color, dir, sgn, r).toDataURL() };
 })();

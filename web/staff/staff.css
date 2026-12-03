@@ -1926,6 +1926,15 @@ button.gm-box:hover { background: rgba(40, 50, 66, .9); }
 .gm-act { display: inline-flex; align-items: center; gap: 6px; border: 1px solid rgba(255,133,71,.5); background: rgba(255,133,71,.14); border-radius: 9px; padding: 7px 11px; font-size: 12.5px !important; white-space: nowrap; }
 .gm-act:hover { background: rgba(255,133,71,.3); }
 .gm-act span { font-size: 14px; }
+/* «Поставить задачу» у владельца и админа — большая яркая, первая в ряду */
+.gm-act--big { flex-basis: 100%; justify-content: center; border: 0; background: linear-gradient(135deg, #ffd23f, #ff8a3d 55%, #ff5e7e); color: #1a1208 !important; font-weight: 800; font-size: 14.5px !important; padding: 10px 16px; box-shadow: 0 4px 14px rgba(255,138,61,.45), inset 0 -2px 0 rgba(0,0,0,.15); animation: gm-big-glow 2.4s ease-in-out infinite; }
+.gm-act--big:hover { background: linear-gradient(135deg, #ffe066, #ff9a52 55%, #ff7090); }
+.gm-act--big span { font-size: 18px; }
+@keyframes gm-big-glow { 0%, 100% { box-shadow: 0 4px 14px rgba(255,138,61,.45), inset 0 -2px 0 rgba(0,0,0,.15); } 50% { box-shadow: 0 4px 22px rgba(255,210,63,.75), inset 0 -2px 0 rgba(0,0,0,.15); } }
+@media (prefers-reduced-motion: reduce) { .gm-act--big { animation: none; } }
+/* Телефон: кнопки в один ряд с прокруткой — большая первой, не на всю ширину */
+@media (max-width: 760px), (max-height: 520px) and (min-width: 600px) { .gm-act.gm-act--big { flex: 0 0 auto; padding: 7px 13px; font-size: 13px !important; } }
+.gm-act--task { border-color: #ffd23f; background: rgba(255,210,63,.18); font-weight: 700; }
 /* Агент и инвестор: служебная зона и чужая техника в тени */
 .gm-outsider .gm-zoom [data-gm-act="chart"] { display: none; }
 /* В «Игре» кнопки справа внизу — круглые, без подписей: не закрывают приборы */

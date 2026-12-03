@@ -20,6 +20,7 @@
  * ============================================================================
  */
 
+import { bodyOf, learnBodies } from './vehicleLook.js';
 import * as db from './db.js';
 import { HttpError, sendJson } from './http.js';
 import { can, roleOf } from './roles.js';
@@ -197,6 +198,9 @@ async function fleetView() {
   try { snap = await getPortalSnapshot(); } catch (err) { console.error('Game fleet failed:', err.message); }
   const list = listVehicles();
   const colors = new Map(list.map((v) => [v.id, v.color || '']));
+  // Кузов для картинки: выбран в «Парке» или по модели; незнакомые модели — раз в час спросим у ИИ (в фоне)
+  const bodies = new Map(list.map((v) => [v.id, v.body || v.bodyAuto]));
+  learnBodies(list.map((v) => ({ type: v.type, model: v.clientModel || `${v.brand} ${v.model}`.trim() }))).catch(() => {});
   // Внешняя парковка (у знакомого): где стоит, когда свободна
   const places = parkingMap();
   const parkingOf = new Map(list.filter((v) => v.parkingId && places.get(v.parkingId)).map((v) => {
@@ -207,6 +211,7 @@ async function fleetView() {
     id: c.id, vehicleId: c.vehicleId || null, plate: c.plate || '', model: c.model || c.wsModel || '', type: normType(c.type), status: c.status || 'free',
     until: c.holder?.to || c.until || null, client: c.holder?.client || null, holderKind: c.holder?.kind || null,
     overdue: Boolean(c.overdue), needsRepair: Boolean(c.needsRepair), color: colors.get(c.vehicleId) || '',
+    body: bodies.get(c.vehicleId) || bodyOf(normType(c.type), c.model || c.wsModel || '', null),
     parking: parkingOf.get(c.vehicleId) || null
   }));
 }

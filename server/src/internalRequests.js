@@ -77,7 +77,7 @@ const boss = (staff) => isOwnerOrAdmin(staff);
 export function assignees() {
   const list = new Map();
   for (const email of config.staff.extraEmails) list.set(email, { email, name: email });
-  for (const s of activeStaff()) if (s.email) list.set(s.email, { email: s.email, name: s.name || s.email });
+  for (const s of activeStaff()) if (s.email) list.set(s.email, { email: s.email, name: s.name || s.email, id: s.id });
   return [...list.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 

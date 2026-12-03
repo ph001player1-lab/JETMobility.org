@@ -15,6 +15,7 @@
  */
 
 import * as db from './db.js';
+import { BODIES, guessBody } from './vehicleLook.js';
 
 export const TYPES = ['scooter', 'motorcycle', 'car'];
 export const REPAIR = ['ok', 'needs_repair', 'in_repair'];
@@ -78,7 +79,8 @@ db.raw.exec(`
 // Чья машина (кабинет инвестора) и особая доля для этой машины (пусто — доля инвестора)
 // investor_negative — особое условие для машины: минус учитывать ('carry') или обнулять ('zero'); пусто — как у инвестора
 // parking_id — где стоит, когда свободна: внешняя парковка (parkings.js); пусто — у офиса
-for (const [col, type] of [['investor_id', 'INTEGER'], ['investor_percent', 'REAL'], ['investor_negative', 'TEXT'], ['parking_id', 'INTEGER']]) {
+// body — кузов для «Игры» (vehicleLook.js); пусто — по модели
+for (const [col, type] of [['investor_id', 'INTEGER'], ['investor_percent', 'REAL'], ['investor_negative', 'TEXT'], ['parking_id', 'INTEGER'], ['body', 'TEXT']]) {
   if (!db.raw.prepare('PRAGMA table_info(fleet_vehicles)').all().some((c) => c.name === col)) db.raw.exec(`ALTER TABLE fleet_vehicles ADD COLUMN ${col} ${type}`);
 }
 
@@ -86,6 +88,7 @@ const q = {
   setInvestor: db.raw.prepare('UPDATE fleet_vehicles SET investor_id = ?, investor_percent = ? WHERE id = ?'),
   setNegative: db.raw.prepare('UPDATE fleet_vehicles SET investor_negative = ? WHERE id = ?'),
   setParking: db.raw.prepare('UPDATE fleet_vehicles SET parking_id = ? WHERE id = ?'),
+  setBody: db.raw.prepare('UPDATE fleet_vehicles SET body = ? WHERE id = ?'),
   vehicles: db.raw.prepare('SELECT * FROM fleet_vehicles ORDER BY type, client_model, plate'),
   vehicle: db.raw.prepare('SELECT * FROM fleet_vehicles WHERE id = ?'),
   byKey: db.raw.prepare('SELECT * FROM fleet_vehicles WHERE plate_key = ?'),
@@ -141,6 +144,8 @@ const publicVehicle = (v) => ({
   investorId: v.investor_id || null, investorPercent: v.investor_percent ?? null,
   investorNegative: ['carry', 'zero'].includes(v.investor_negative) ? v.investor_negative : null,
   parkingId: v.parking_id || null,
+  // Кузов в «Игре»: выбран вручную (body) и как определили по модели (bodyAuto)
+  body: BODIES.includes(v.body) ? v.body : '', bodyAuto: guessBody(v.type, v.client_model || `${v.brand || ''} ${v.model || ''}`.trim()).body,
   updatedAt: v.updated_at, updatedBy: v.updated_by || ''
 });
 
@@ -248,6 +253,8 @@ export function saveVehicle(input, by) {
     if (parkingId && !parkingOk(parkingId)) throw new FleetError('bad_parking');
   }
   const parkingName = (id) => (id ? parkingOk(id)?.name || `#${id}` : 'office');
+  // Кузов в «Игре»: один из BODIES или '' — по модели; не передан — прежний
+  const body = input.body === undefined ? undefined : (BODIES.includes(input.body) ? input.body : null);
   const same = q.byKey.get(plateKey);
   if (input.id) {
     const old = q.vehicle.get(Number(input.id));
@@ -266,6 +273,10 @@ export function saveVehicle(input, by) {
         q.log.run(row.at, by, plate, 'investor', JSON.stringify({ investor: `${old.investor_id || '—'} → ${nextId || '—'}`, percent: `${old.investor_percent ?? '—'} → ${nextPct ?? '—'}` }));
       }
     }
+    if (body !== undefined && (old.body || null) !== body) {
+      q.setBody.run(body, old.id);
+      q.log.run(row.at, by, plate, 'update', JSON.stringify({ body: `${old.body || 'auto'} → ${body || 'auto'}` }));
+    }
     if (parkingId !== undefined && (old.parking_id || null) !== parkingId) {
       q.setParking.run(parkingId, old.id);
       q.log.run(row.at, by, plate, 'parking', JSON.stringify({ parking: `${parkingName(old.parking_id)} → ${parkingName(parkingId)}` }));
@@ -282,6 +293,7 @@ export function saveVehicle(input, by) {
   if (investorId || investorPct !== undefined) q.setInvestor.run(investorId || null, investorPct ?? null, Number(info.lastInsertRowid));
   if (negative) q.setNegative.run(negative, Number(info.lastInsertRowid));
   if (parkingId) q.setParking.run(parkingId, Number(info.lastInsertRowid));
+  if (body) q.setBody.run(body, Number(info.lastInsertRowid));
   q.log.run(row.at, by, plate, 'create', JSON.stringify({ model: clientModel, type }));
   ensureCatalogModel(clientModel, type);
   console.log(`Fleet: ${plate} (${clientModel}) added by ${by}`);

@@ -117,7 +117,7 @@
         dlg.id = 'rq-dialog';
         dlg.className = 'sheet rq-sheet';
         document.body.append(dlg);
-        dlg.addEventListener('close', () => { st.mode = null; st.id = null; st.msg = null; });
+        dlg.addEventListener('close', () => { st.mode = null; st.id = null; st.msg = null; st.prefill = null; });
       }
       return dlg;
     }
@@ -252,7 +252,7 @@
       const list = ctx.assignees();
       const me = ctx.me();
       const due = x?.due || '';
-      const opts = [`<option value="">${esc(t('rt.nobody'))}</option>`, ...list.map((a) => `<option value="${esc(a.email)}"${(x ? x.toEmail === a.email : false) ? ' selected' : ''}>${esc(a.name)}${a.email === me ? ` (${esc(t('rt.me'))})` : ''}</option>`)].join('');
+      const opts = [`<option value="">${esc(t('rt.nobody'))}</option>`, ...list.map((a) => `<option value="${esc(a.email)}"${(x ? x.toEmail === a.email : st.prefill?.assigneeEmail === a.email) ? ' selected' : ''}>${esc(a.name)}${a.email === me ? ` (${esc(t('rt.me'))})` : ''}</option>`)].join('');
       return `<form class="rt-form" data-rt-form="${x?.id || ''}">
           <label class="field">${esc(t('rt.title'))}<input class="search" name="title" maxlength="200" required value="${esc(x?.title || '')}" placeholder="${esc(t('rt.titlePh'))}"></label>
           <label class="field">${esc(t('rt.details'))}<textarea class="search" name="details" rows="4" maxlength="3000" placeholder="${esc(t('rt.detailsPh'))}">${esc(x?.details || '')}</textarea></label>
@@ -301,9 +301,12 @@
       st.busy = true;
       if (dialogEl().open) paint();
       try {
-        await api(path, { body });
+        const r = await api(path, { body });
+        // Поставили из «Игры» — игре сказать, кому (персонаж покажет «новая задача»)
+        const after = path === '/tasks/save' && !body.id ? st.prefill?.onSaved : null;
         st.busy = false;
         st.taskComment = null;
+        if (after) after({ id: r.id, assigneeEmail: body.assigneeEmail || '' });
         if (dialogEl().open && st.mode !== 'task') dialogEl().close();
         if (okText) ctx.flash(okText);
         await ctx.reload();
@@ -522,7 +525,15 @@
     }
     bindDrag();
 
-    return { stagePill, cardBlock, board, taskCard, onClick, onSubmit, afterRender, openCard: (id) => openMode('card', id), overdue };
+    /** Новая внутренняя заявка окном (из «Игры»): prefill { assigneeEmail, onSaved } */
+    function newTask(prefill = {}) {
+      Object.assign(st, { mode: 'taskNew', id: null, msg: null, busy: false, prefill });
+      paint();
+      const form = dialogEl().querySelector('[data-rt-form] [name="title"]');
+      if (form) setTimeout(() => form.focus(), 50);
+    }
+
+    return { stagePill, cardBlock, board, taskCard, onClick, onSubmit, afterRender, openCard: (id) => openMode('card', id), newTask, overdue };
   }
 
   window.STAFF_REQCRM = { create };

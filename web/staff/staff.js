@@ -887,7 +887,18 @@
       return setTab(target.tab, { viaGame: true });
     },
     exitFull: () => leaveGame(),
-    takeRequest: async (id) => { await api('/requests/take', { body: { id } }); loadData(); }
+    takeRequest: async (id) => { await api('/requests/take', { body: { id } }); loadData(); },
+    // Внутренняя заявка (задача) окном поверх игры — как «＋ Задача» в «Заявках»; staffId — кому (из игры)
+    canTask: () => Boolean(state.user),
+    assigneeOf: (staffId) => (state.assignees || []).find((a) => a.id === Number(staffId)) || null,
+    newTask: async ({ staffId = null, onSaved = null } = {}) => {
+      if (!(state.assignees || []).length) {
+        try { const r = await api('/tasks'); state.tasks = r.tasks || []; state.assignees = r.assignees || []; } catch { /* окно всё равно откроем */ }
+      }
+      const who = staffId ? (state.assignees || []).find((a) => a.id === Number(staffId)) : null;
+      const done = onSaved ? (r) => onSaved({ ...r, staffId: (state.assignees || []).find((a) => a.email === r.assigneeEmail)?.id ?? null }) : null;
+      reqcrm.newTask({ assigneeEmail: who ? who.email : '', onSaved: done });
+    }
   };
   function mountGame(view) {
     if (window.STAFF_GAME) { window.STAFF_GAME.mount(view, gamePortal); return; }
@@ -895,7 +906,7 @@
     if (gameLoading) return;
     gameLoading = true;
     const script = document.createElement('script');
-    script.src = 'game.js?v=11';
+    script.src = 'game.js?v=12';
     script.onload = () => { gameLoading = false; if (state.tab === 'game' && window.STAFF_GAME) window.STAFF_GAME.mount($('#view'), gamePortal); };
     script.onerror = () => { gameLoading = false; if (state.tab === 'game') $('#view').innerHTML = `<div class="empty">${esc(t('app.loadFailed'))}</div>`; };
     document.head.append(script);

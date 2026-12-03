@@ -12,9 +12,12 @@
   const TYPE_ICON = { scooter: '🛵', motorcycle: '🏍', car: '🚗' };
   const REPAIR = ['ok', 'needs_repair', 'in_repair'];
   const REASONS = ['sold', 'written_off', 'other'];
+  // Кузов в «Игре» (картинка техники): пусто — по модели
+  const CAR_BODIES = ['sedan', 'hatchback', 'suv', 'crossover', 'minivan', 'pickup'];
+  const BIKE_BODIES = ['scooter', 'moto', 'bigbike'];
   const FIELDS = [
     ['plate', 'text', 20], ['type', 'type'], ['brand', 'text', 40], ['model', 'text', 60], ['clientModel', 'text', 60],
-    ['year', 'text', 10], ['color', 'text', 30], ['vin', 'text', 40], ['mileage', 'num'], ['repair', 'repair'],
+    ['year', 'text', 10], ['color', 'text', 30], ['body', 'body'], ['vin', 'text', 40], ['mileage', 'num'], ['repair', 'repair'],
     ['serviceDate', 'date'], ['serviceKm', 'num'], ['nextServiceDate', 'date'], ['nextServiceKm', 'num'],
     ['responsible', 'text', 60], ['inventoryDate', 'date'], ['comment', 'area', 2000]
   ];
@@ -219,7 +222,8 @@
     function details(v) {
       const rows = [
         [t('vh.f.brandModel'), `${v.brand} ${v.model}`.trim()],
-        [t('vh.f.year'), v.year], [t('vh.f.color'), v.color], [t('vh.f.vin'), v.vin],
+        [t('vh.f.year'), v.year], [t('vh.f.color'), v.color],
+        [t('vh.f.body'), v.body ? t(`body.${v.body}`) : v.bodyAuto ? t('vh.body.auto', { name: t(`body.${v.bodyAuto}`) }) : ''], [t('vh.f.vin'), v.vin],
         [t('vh.f.mileage'), v.mileage !== null ? `${num(v.mileage)} ${t('vh.km')}` : ''],
         [t('vh.f.service'), [v.serviceDate && ctx.shortDate(v.serviceDate), v.serviceKm !== null && `${num(v.serviceKm)} ${t('vh.km')}`].filter(Boolean).join(' · ')],
         [t('vh.f.nextService'), [v.nextServiceDate && ctx.shortDate(v.nextServiceDate), v.nextServiceKm !== null && `${num(v.nextServiceKm)} ${t('vh.km')}`].filter(Boolean).join(' · ')],
@@ -342,6 +346,13 @@
       }
       if (kind === 'repair') {
         return `<label class="field">${label}<select class="search" name="repair">${REPAIR.map((x) => `<option value="${x}"${x === (value || 'ok') ? ' selected' : ''}>${esc(t(`vh.repair.${x}`))}</option>`).join('')}</select></label>`;
+      }
+      if (kind === 'body') {
+        const opt = (x) => `<option value="${x}"${x === value ? ' selected' : ''}>${esc(t(`body.${x}`))}</option>`;
+        const auto = v.bodyAuto ? t('vh.body.auto', { name: t(`body.${v.bodyAuto}`) }) : t('vh.body.autoNew');
+        return `<label class="field">${label}<select class="search" name="body"><option value=""${value ? '' : ' selected'}>${esc(auto)}</option>
+          <optgroup label="${esc(t('vh.body.cars'))}">${CAR_BODIES.map(opt).join('')}</optgroup>
+          <optgroup label="${esc(t('vh.body.bikes'))}">${BIKE_BODIES.map(opt).join('')}</optgroup></select></label>`;
       }
       if (kind === 'area') return `<label class="field vh-wide">${label}<textarea class="search" name="${name}" rows="3" maxlength="${max}">${esc(value)}</textarea></label>`;
       const type = kind === 'date' ? 'date' : 'text';
