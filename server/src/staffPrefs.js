@@ -20,6 +20,8 @@ import { assignees } from './internalRequests.js';
 
 const ASSISTANT = ['button', 'bar'];
 const ANIM = ['all', 'important', 'off'];
+// Таблички над техникой и людьми в «Игре» (кнопка 🏷️): все / скрыты / только важные (по умолчанию)
+const LABELS = ['all', 'off', 'important'];
 
 db.raw.exec(`
   CREATE TABLE IF NOT EXISTS staff_prefs (
@@ -38,7 +40,7 @@ const q = {
 export function prefsOf(email) {
   let saved = {};
   try { saved = JSON.parse(q.get.get(String(email || '').toLowerCase())?.prefs || '{}') || {}; } catch { /* по умолчанию */ }
-  return { assistant: ASSISTANT.includes(saved.assistant) ? saved.assistant : 'bar', anim: ANIM.includes(saved.anim) ? saved.anim : 'all' };
+  return { assistant: ASSISTANT.includes(saved.assistant) ? saved.assistant : 'bar', anim: ANIM.includes(saved.anim) ? saved.anim : 'all', labels: LABELS.includes(saved.labels) ? saved.labels : 'important' };
 }
 
 // Один раз (декабрь 2026): помощник у всех — строкой ввода. Кто захочет кнопку — вернёт её
@@ -66,11 +68,15 @@ function save(email, input, by) {
     if (!ANIM.includes(input.anim)) throw new HttpError(400, 'bad_value');
     next.anim = input.anim;
   }
+  if (input.labels !== undefined) {
+    if (!LABELS.includes(input.labels)) throw new HttpError(400, 'bad_value');
+    next.labels = input.labels;
+  }
   q.set.run(String(email).toLowerCase(), JSON.stringify(next), new Date().toISOString(), by);
   return next;
 }
 
-/** POST /api/staff/prefs { assistant, anim } — свои настройки вида */
+/** POST /api/staff/prefs { assistant, anim, labels } — свои настройки вида */
 export async function prefsSelf(staff, req, res) {
   const body = await readJson(req);
   sendJson(res, 200, { prefs: save(staff.email, body, staff.email) });

@@ -62,7 +62,8 @@ const S = {
   sound: false,
   safes: { op: 0, dep: 0 },
   quietSince: 0,    // когда последний раз были клиенты или гости (реальные мс)
-  anim: 'all',      // анимации: все / только важные (important) / выкл. (off) — личная настройка
+  anim: 'all',      // анимации: все / только важные (important) / выкл. (off) — личная настройка (задаёт админ в «Настройках»)
+  labels: 'important', // таблички над техникой и людьми: только важные (по умолчанию) / все / скрыты (off) — кнопка в шапке
   lastEventAt: 0,   // когда пришло последнее событие портала (реальные мс) — «тихо» для обхода владельца
   ownerNext: 90     // когда владелец в следующий раз обойдёт офис (S.gt)
 };
@@ -1337,13 +1338,15 @@ function newPerson(o) {
 
 /* ---------- сотрудники: вид, места, скутеры ---------- */
 const STAFF = new Map(); // id сотрудника в портале → персонаж
-const ROLE_SHIRT = { manager: '#2f6fd0', owner: '#c9a227', finance: '#2e9a6a', service: '#e57a1e', marketing: '#8e44ad', delivery: '#17a2a2' };
-const ROLE_RU = { manager: trRu('менеджер'), owner: trRu('владелец'), finance: trRu('финансист'), service: trRu('сервис'), marketing: trRu('маркетинг'), delivery: trRu('выдача и приём') };
-const ROLE_ICON = { manager: '🧑‍💼', owner: '👑', finance: '🧮', service: '🔧', marketing: '📣', delivery: '🔑' };
+const ROLE_SHIRT = { manager: '#2f6fd0', owner: '#c9a227', admin: '#5b3fd1', finance: '#2e9a6a', service: '#e57a1e', marketing: '#8e44ad', delivery: '#17a2a2' };
+const ROLE_RU = { manager: trRu('менеджер'), owner: trRu('владелец'), admin: trRu('админ'), finance: trRu('финансист'), service: trRu('сервис'), marketing: trRu('маркетинг'), delivery: trRu('выдача и приём') };
+const ROLE_ICON = { manager: '🧑‍💼', owner: '👑', admin: '🛡️', finance: '🧮', service: '🔧', marketing: '📣', delivery: '🔑' };
 const SKINS = ['#e0ac7e', '#c68a5e', '#f1c9a5', '#efc29a', '#b97a52', '#f3c7a1', '#8d5a3b'];
 const HAIRS = ['#1b1410', '#0e0b09', '#7a4a22', '#c9a15a', '#3b2a1a', '#16100c', '#5a3a1a'];
 const BIKES = ['#f2c14e', '#27ae60', '#e84393', '#e67e22', '#9b59b6', '#16a085', '#c0392b', '#2980b9'];
 const staffList = () => [...STAFF.values()];
+// Владелец и админ сидят в офисе вместе с менеджерами и принимают клиентов так же
+const officeRole = (r) => r === 'manager' || r === 'owner' || r === 'admin';
 function lookFor(s) {
   const h = (k) => Math.floor(hash(Number(s.id) * 13 + k, 7) * 1000);
   const shirt = ROLE_SHIRT[s.role] || ROLE_SHIRT.manager;
@@ -1351,7 +1354,7 @@ function lookFor(s) {
 }
 function assignHomes() {
   const groups = {};
-  for (const a of staffList().sort((p, q) => p.sid - q.sid)) (groups[a.role === 'owner' ? 'manager' : a.role] ||= []).push(a);
+  for (const a of staffList().sort((p, q) => p.sid - q.sid)) (groups[officeRole(a.role) ? 'manager' : a.role] ||= []).push(a);
   (groups.manager || []).forEach((a, i) => {
     if (i < DESK_X.length) { const x = DESK_X[i]; a.home = { p: [x, 10.8], via: [deskGap(x), 10.95], pose: 'sit', face: i % 2 ? -1 : 1, desk: `d${i + 1}`, client: [x, 12.2] }; }
     else { const x = 14.4 + (i - 3) * 1.2; a.home = { p: [x, 13.75], pose: 'stand', face: 1, client: [x + 0.4, 14.3] }; }
@@ -1471,7 +1474,9 @@ const ANIMS = {
   lift: { pri: 3 }, courier: { pri: 3 }, photo: { pri: 3 }, bot: { pri: 3 }, doc: { pri: 3 }, misc: { pri: 3 }, owner: { pri: 4 }, rest: { pri: 4 }
 };
 const ANIM_MODES = { all: ['🎬', trRu('Анимации: все')], important: ['⭐', trRu('Анимации: только важные')], off: ['⏸', trRu('Анимации: выкл.')] };
-const ANIM_NEXT = { all: 'important', important: 'off', off: 'all' };
+// Таблички: все → скрыть → только важные (с задачами, ошибками и предупреждениями) → все
+const LABEL_MODES = { all: ['🏷️', trRu('Таблички: все')], off: ['🚫', trRu('Таблички: скрыты')], important: ['⚠️', trRu('Таблички: только важные')] };
+const LABEL_NEXT = { all: 'off', off: 'important', important: 'all' };
 function animOn(name) { return S.anim === 'all' || (S.anim === 'important' && Boolean(ANIMS[name] && ANIMS[name].important)); }
 const AQ = [], ANIM_LOG = [];
 let aqAt = 0, aqSeq = 0;
@@ -1772,9 +1777,9 @@ const both = (...ws) => () => ws.every((w) => w());
 const flag = () => { const f = { done: false }; f.wait = () => f.done; return f; };
 
 const present = (a) => a && a.present && a.state !== 'leaving' && a.state !== 'off';
-const managers = () => staffList().filter((a) => (a.role === 'manager' || a.role === 'owner') && present(a));
+const managers = () => staffList().filter((a) => officeRole(a.role) && present(a));
 function freeManager(prefer) {
-  if (prefer && (prefer.role === 'manager' || prefer.role === 'owner') && present(prefer)) return prefer;
+  if (prefer && officeRole(prefer.role) && present(prefer)) return prefer;
   const ms = managers();
   if (!ms.length) return null;
   return ms.slice().sort((p, q) => (p.busy ? 1 : 0) - (q.busy ? 1 : 0) || p.tasks.length - q.tasks.length)[0];
@@ -2470,7 +2475,7 @@ function updatePerson(a, dt) {
   a.pose = a.role === 'service' ? (repairing ? 'repair' : 'stand') : a.home.pose;
   a.face = a.home.face; a.back = false;
   if (a.home.desk) DESKS[a.home.desk].on = true;
-  if ((a.role === 'manager' || a.role === 'owner') && TUMBLE.active && !a.tasks.length) {
+  if (officeRole(a.role) && TUMBLE.active && !a.tasks.length) {
     a.pose = 'sad';
     if (S.anim === 'all' && (!a.bubble || a.bubble.until < S.rt - 4)) bubble(a, pick(['…', '😴', '🥱', '…']), 1.6);
   }
@@ -2713,32 +2718,34 @@ function wrap2(font, text, max) {
 const signMoney = (n) => `${n < 0 ? '−' : '+'}${money(Math.abs(n))}`;
 function calloutItems() {
   const out = [], sel = S.selected && S.selected.e;
+  // Режим табличек: выбранное — всегда; «только важные» — с задачами, ошибками и предупреждениями
+  const want = (on, important) => on || S.labels === 'all' || (S.labels === 'important' && important);
   const investor = isOutsider() && deskRole() === 'investor';
   const near = (x, y) => x > -160 && x < cssW + 160 && y > -80 && y < cssH + 200;
   for (const v of VEH) {
     if (v.hidden || !v.hit || v.staffOf || v.temp) continue;
     if (investor && !(v.data && v.data.mine)) continue;
     const [ax, ay] = scr([v.sx, v.headY]);
-    if (!near(ax, ay)) continue;
+    if (!near(ax, ay) || !want(sel === v, Boolean(v.err))) continue;
     out.push({ key: `v${v.id}`, ax, ay, l1: v.plate || '—', l2: v.model || '', stripe: ST_STRIPE[v.status] || '#94a3b8', veh: true,
       prio: sel === v ? 0 : v.err ? 3 : v.path.length ? 4 : 5, pick: { kind: 'veh', e: v }, warn: v.err ? v.err.level : null, on: sel === v });
   }
   for (const a of staffList()) {
     if (!a.present || a.hidden || !a.hit) continue;
     const [ax, ay] = scr([(a.hit[0] + a.hit[2]) / 2, a.headY - (a.tasks.length ? 7 : 0)]);
-    if (!near(ax, ay)) continue;
     const late = a.tasks.some((t) => t.late);
+    if (!near(ax, ay) || !want(sel === a, a.tasks.length > 0 || late)) continue;
     out.push({ key: `s${a.sid}`, ax, ay, l1: a.name.split(/\s+/)[0], l2: String(ROLE_RU[a.role] || a.roleName || '').toLowerCase(), stripe: ROLE_SHIRT[a.role] || '#64748b',
       prio: sel === a ? 0 : 1, pick: { kind: 'person', e: a }, badge: a.tasks.length, warn: late ? 'error' : null, owner: a, on: sel === a, gold: a.role === 'owner' });
   }
   for (const id of finInfo ? ['op', 'dep'] : []) {
-    const o = SAFES_OBJ[id]; if (!o.hit) continue;
+    const o = SAFES_OBJ[id]; if (!o.hit || !want(sel === o, false)) continue;
     const [ax, ay] = scr([o.sx, o.headY]);
     out.push({ key: `safe${id}`, ax, ay, l1: `${id === 'op' ? '💰' : '🔒'} ${trRu('Сейф')}`, l2: [id === 'op' ? (finSource() === 'ai' ? trRu('операционный') : trRu('приход сегодня')) : trRu('залоги'), money(S.safes[id])], big2: true,
       stripe: '#c9a227', prio: 2, pick: { kind: 'safe', id, e: o }, on: sel === o });
   }
   const pf = finInfo && finInfo.profit;
-  if (pf && TV.hit) {
+  if (pf && TV.hit && want(sel === TV, !(finInfo.audit && finInfo.audit.done))) {
     const [ax, ay] = scr([TV.sx, TV.headY]);
     out.push({ key: 'tv', ax, ay, l1: `📺 ${trRu('Прибыль')}`, l2: `${trRu('сегодня')} ${signMoney(pf.today.profit)} · ${trRu('месяц')} ${signMoney(pf.total.profit)}`,
       stripe: pf.total.profit < 0 ? '#ef4444' : '#22c55e', prio: 2, pick: { kind: 'profit', e: TV }, warn: finInfo.audit && finInfo.audit.done ? null : 'warning', owner: TV, on: sel === TV });
@@ -3140,7 +3147,7 @@ function cardHtml(sel) {
     <dt>${trRu('Последнее действие')}</dt><dd>${e.lastAction ? `${timeOf(new Date(e.lastAction).toISOString())}${idle !== null ? ` (${ageStr(idle)} ${trRu('назад')})` : ''}` : trRu('сегодня не было')}</dd>
     <dt>${trRu('Очередь')}</dt><dd>${e.tasks.length || trRu('пусто')}</dd></dl>${tasks ? `<ul>${tasks}</ul>` : ''}
     ${e.kind === 'staff' && (mayGiveTask() || mayBreak(e)) ? `<div class="gm-vacts">${mayGiveTask() ? `<button type="button" class="gm-act gm-act--task" data-gm-task="${e.sid}">📝 ${trRu('Дать задачу')}</button>` : ''}${mayBreak(e) ? `<button type="button" class="gm-act" data-gm-break="${e.onBreak ? 'off' : 'on'}">${e.onBreak ? `↩️ ${trRu('Вернулся с перерыва')}` : `☕ ${trRu('Перерыв')}`}</button>` : ''}</div>` : ''}
-    <div class="gm-note2">${trRu('На смене — отметка «на месте» в группе WhatsApp или любое действие сегодня (в группе или в портале: статусы, документы, деньги, заявки, задачи, «＋ Операция»). Отметка «ушёл» — смена закончена. 30 минут без действий — отдых на пляже. «☕ Перерыв» — кнопкой в своей карточке.')}</div>`;
+    <div class="gm-note2">${trRu('На смене — отметка «на месте» или любое сообщение в группе WhatsApp (и просто фото), или любое действие сегодня в портале: статусы, документы, деньги, заявки, задачи, «＋ Операция». Отметка «ушёл» — смена закончена. В 19:00 все уходят домой; кто работает позже — на месте, пока что-то делает, и уходит через 30 минут после последнего действия. 30 минут без действий днём — отдых на пляже. «☕ Перерыв» — кнопкой в своей карточке. Владелец и админ видны час после каждого своего действия.')}</div>`;
 }
 /* ---------- задачи (внутренние заявки) из игры ---------- */
 // Давать задачи может любой сотрудник (как «＋ Задача» в «Заявках»), кроме агента и инвестора
@@ -3713,9 +3720,12 @@ function layoutHud() {
   // Сколько снизу занимают приборы — блоки слева и панель на телефоне кончаются выше
   const dash = root.querySelector('[data-gm-dash]');
   const low = dash && dash.offsetHeight ? Math.round(stage.clientHeight - dash.offsetTop + 8) : 16;
-  stage.style.setProperty('--gm-dashh', `${low}px`);
-  // Строка помощника (она вне игры) на телефоне вертикально — сразу над приборами
+  // Строка помощника (она вне игры) на телефоне — сразу над приборами
   document.body.style.setProperty('--gm-dashb', `${low}px`);
+  // …и блоки слева («Прибыль по дням», «Парк») кончаются выше неё
+  const asb = document.body.classList.contains('gm-full') ? document.getElementById('as-dockbar') : null;
+  const asr = asb && asb.offsetParent !== null ? asb.getBoundingClientRect() : null;
+  stage.style.setProperty('--gm-dashh', `${asr && asr.top > stage.clientHeight / 2 ? Math.round(stage.clientHeight - asr.top + 6) : low}px`);
 }
 /** Перерисовать рабочее место (по ключу — чтобы не сбивать наведение и фокус без нужды) */
 function renderDesk() {
@@ -3848,7 +3858,7 @@ const TEMPLATE = `
       <div class="gm-box gm-clock"><b data-gm-clock>--:--</b><span data-gm-sync hidden></span></div>
       <button type="button" class="gm-box gm-ico" data-gm-act="office" title="${trRu('К офису')}" aria-label="${trRu('К офису')}">🏢</button>
       <button type="button" class="gm-box gm-ico" data-gm-act="finance" title="${trRu('К финансам')}" aria-label="${trRu('К финансам')}" hidden>💰</button>
-      <button type="button" class="gm-box gm-ico" data-gm-act="anim" title="${trRu('Анимации: все')}" aria-label="${trRu('Анимации: все')}">🎬</button>
+      <button type="button" class="gm-box gm-ico" data-gm-act="labels" title="${trRu('Таблички: только важные')}" aria-label="${trRu('Таблички: только важные')}">⚠️</button>
       <button type="button" class="gm-box gm-ico" data-gm-act="sound" aria-pressed="false" title="${trRu('Звук')}" aria-label="${trRu('Звук')}">🔇</button>
       <div class="gm-toast" data-gm-toast hidden></div>
     </div>
@@ -3930,10 +3940,10 @@ function build() {
       const t = root.querySelector('[data-gm-logto]').value;
       if (f && t) loadLog(f <= t ? f : t, f <= t ? t : f);
     }
-    else if (k === 'anim') {
-      // все → только важные → выкл. → все; сохраняется в личных настройках («Вид портала»)
-      setAnimMode(ANIM_NEXT[S.anim] || 'all', true);
-      if (portal && portal.setAnimMode) portal.setAnimMode(S.anim).catch(() => {});
+    else if (k === 'labels') {
+      // все → скрыть → только важные → все; сохраняется в личных настройках
+      setLabelsMode(LABEL_NEXT[S.labels] || 'important', true);
+      if (portal && portal.setLabelsMode) portal.setLabelsMode(S.labels).catch(() => {});
     }
     else if (k === 'sound') {
       S.sound = !S.sound;
@@ -3953,19 +3963,23 @@ function build() {
   if ('ResizeObserver' in window) new ResizeObserver(resize).observe(stage);
   else window.addEventListener('resize', resize);
 }
-/** Режим анимаций: кнопка 🎬 в шапке; toast — коротко показать, что выбрано */
-function setAnimMode(mode, toast) {
+/** Режим анимаций — из личных настроек (их задаёт админ в «Настройках» → «Вид портала») */
+function setAnimMode(mode) {
   S.anim = ANIM_MODES[mode] ? mode : 'all';
   if (S.anim === 'off') { AQ.length = 0; FLY.length = 0; FX.length = 0; FLOAT.length = 0; FLASH.length = 0; for (const a of PEOPLE) a.bubble = null; BOT.bubble = null; }
+}
+/** Таблички: кнопка 🏷️ в шапке; toast — коротко показать, что выбрано */
+function setLabelsMode(mode, toast) {
+  S.labels = LABEL_MODES[mode] ? mode : 'important';
   if (!root) return;
-  const btn = root.querySelector('[data-gm-act="anim"]');
-  const [icon, label] = ANIM_MODES[S.anim];
-  if (btn) { btn.textContent = icon; btn.title = label; btn.setAttribute('aria-label', label); }
+  const btn = root.querySelector('[data-gm-act="labels"]');
+  const [icon, label] = LABEL_MODES[S.labels];
+  if (btn) { btn.textContent = icon; btn.title = label; btn.setAttribute('aria-label', label); btn.dataset.mode = S.labels; }
   const t = root.querySelector('[data-gm-toast]');
   if (t && toast) {
     t.textContent = `${icon} ${label}`; t.hidden = false;
-    clearTimeout(setAnimMode.timer);
-    setAnimMode.timer = setTimeout(() => { t.hidden = true; }, 1800);
+    clearTimeout(setLabelsMode.timer);
+    setLabelsMode.timer = setTimeout(() => { t.hidden = true; }, 1800);
   }
 }
 function mount(view, api) {
@@ -3973,7 +3987,8 @@ function mount(view, api) {
   try { if (localStorage.getItem('gm.portraitOk') === '1') document.body.classList.add('gm-portrait-ok'); } catch (e) { /* без хранилища */ }
   if (!root) build();
   if (root.parentNode !== view) { view.innerHTML = ''; view.append(root); }
-  setAnimMode(portal && portal.animMode ? portal.animMode() : S.anim, false);
+  setAnimMode(portal && portal.animMode ? portal.animMode() : S.anim);
+  setLabelsMode(portal && portal.labelsMode ? portal.labelsMode() : S.labels, false);
   resize();
   layoutHud();
   if (!started) {
@@ -4000,7 +4015,7 @@ const debugState = () => ({
   res: RES, zoom: S.zoom,
   callouts: CALLOUTS.map((c) => ({ key: c.key, x: c.x, y: c.y, w: c.w, h: c.h, faded: Boolean(c.faded), compact: Boolean(c.compact), l1: c.l1, lines: c.lines })),
   bubbles: PEOPLE.filter((a) => a.bubble && a.bubble.until > S.rt).map((a) => ({ sid: a.sid || null, kind: a.kind, text: a.bubble.text })),
-  anim: S.anim, anims: ANIM_LOG.slice(), queue: AQ.map((q) => ({ name: q.name, n: q.items.length })), alarms: ALARMS.map((al) => al.text),
+  anim: S.anim, labels: S.labels, anims: ANIM_LOG.slice(), queue: AQ.map((q) => ({ name: q.name, n: q.items.length })), alarms: ALARMS.map((al) => al.text),
   bot: BOT.bubble && BOT.bubble.until > S.rt ? BOT.bubble.text : null, flashes: FLASH.length, fly: FLY.length,
   people: PEOPLE.filter((a) => a.present && !a.hidden).map((a) => ({ kind: a.kind, sid: a.sid || null, state: a.state, pose: a.pose, busy: a.busy ? a.busy.name : null, x: +a.x.toFixed(2), y: +a.y.toFixed(2), req: a.req || null })),
   temp: VEH.filter((v) => v.temp).map((v) => ({ id: v.id, x: +v.x.toFixed(2), y: +v.y.toFixed(2) }))

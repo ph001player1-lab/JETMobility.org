@@ -35,6 +35,7 @@ import { allSources } from './marketing.js';
 import { lidPhones, OPERATION_KINDS } from './journal/journal.js';
 import { siteOnline, botChatsSince, botChatsActive } from './gameLive.js';
 import { ledgerSnapshot } from './groupFinance.js';
+import { LIMITS } from './dashboard.js';
 
 const BANGKOK_MS = 7 * 3600000;
 // Лента игры — за последние 48 часов (старые события только в ленте, без анимаций)
@@ -44,6 +45,11 @@ const LOG_LIMIT = 3000;
 const FINANCE_CACHE_MS = 60000;
 // «☕ Перерыв» в игре: дольше двух часов — уже не перерыв (забыли вернуться)
 const BREAK_MAX_MS = 2 * 3600000;
+// Конец рабочего дня — 19:00 для всех (как в «Обзоре»). Позже на работе — только кто что-то делает:
+// уходит через 30 минут после последнего действия
+const EVENING_GRACE_MS = 30 * 60000;
+// Владелец и админ в игре — только около своих действий: час после каждого
+const BOSS_WINDOW_MS = 60 * 60000;
 
 const iso = (ms) => new Date(ms).toISOString();
 const bangkokDay = (ms) => new Date(ms + BANGKOK_MS).toISOString().slice(0, 10);
@@ -111,8 +117,9 @@ const q = {
   breakOff: db.raw.prepare('UPDATE game_breaks SET ended_at = ? WHERE email = ? AND ended_at IS NULL'),
   shifts: db.raw.prepare(`SELECT id, ts, author, author_name, kind FROM wa_messages
     WHERE kind IN ('shift_start', 'shift_end') AND status != 'ignored' AND ts >= ? ORDER BY ts`),
-  // действия за сегодня: первое (first) и последнее (at) — в группе и в портале
-  groupLast: db.raw.prepare(`SELECT author, author_name, MIN(ts) first, MAX(ts) ts FROM wa_messages WHERE ts >= ? AND kind != 'media' GROUP BY author`),
+  // действия за сегодня: первое (first) и последнее (at) — в группе и в портале.
+  // В группе — любое сообщение, и просто фото тоже: утром часто присылают только фото
+  groupLast: db.raw.prepare('SELECT author, author_name, MIN(ts) first, MAX(ts) ts FROM wa_messages WHERE ts >= ? GROUP BY author'),
   eventsBy: db.raw.prepare('SELECT by_email email, by_name name, MIN(at) first, MAX(at) at FROM vehicle_events WHERE at >= ? GROUP BY by_email, by_name'),
   docsBy: db.raw.prepare('SELECT created_by email, created_name name, MIN(created_at) first, MAX(created_at) at FROM documents WHERE created_at >= ? GROUP BY created_by, created_name'),
   movesBy: db.raw.prepare('SELECT by_email email, by_name name, MIN(at) first, MAX(at) at FROM cash_moves WHERE at >= ? AND deleted_at IS NULL GROUP BY by_email, by_name'),
@@ -222,14 +229,31 @@ function staffView(idx, now, finance) {
     const s = idx.byWho(null, h.name);
     if (s) wallets.set(s.id, h.onHand);
   }
+  // 19:00 — все домой. Кто что-то делал после 19:00 — на месте, уходит через 30 минут после последнего действия
+  const endMs = dayStartMs(now) + LIMITS.workToHour * 3600000;
+  if (now >= endMs) {
+    for (const [id, st] of shifts) {
+      if (!st.present) continue;
+      const lastMs = last.has(id) ? Date.parse(last.get(id)) : 0;
+      if (lastMs >= endMs && now - lastMs < EVENING_GRACE_MS) continue;
+      st.present = false;
+      st.left = iso(lastMs >= endMs ? lastMs + EVENING_GRACE_MS : endMs);
+      st.home = true;
+    }
+  }
   return idx.list.map((s) => {
     const sh = shifts.get(s.id);
-    let role = gameRole(s.roleId);
-    // Владелец и админ — в игре, только если на смене (отметка или действия сегодня); роли без персонажа — только по отметке
-    if (!role || role === 'owner' || role === 'admin') { if (!sh || (!role && sh.byAction)) return null; role = role === 'owner' ? 'owner' : 'manager'; }
+    const role = gameRole(s.roleId);
+    // Роли без персонажа — только по отметке «на месте» в группе
+    if (!role && (!sh || sh.byAction)) return null;
+    // Владелец и админ — свои фигурки, только около своих действий (час после каждого; после 19:00 — как все)
+    if (role === 'owner' || role === 'admin') {
+      const lastMs = last.has(s.id) ? Date.parse(last.get(s.id)) : 0;
+      if (!sh?.present || now - lastMs > BOSS_WINDOW_MS) return null;
+    }
     return {
-      id: s.id, name: displayName(s, idx.lids), role, roleName: s.roleId === ADMIN_ROLE ? 'Админ' : getRole(s.roleId)?.name || s.roleId,
-      present: Boolean(sh?.present), since: sh?.since || null, left: sh?.left || null,
+      id: s.id, name: displayName(s, idx.lids), role: role || 'manager', roleName: s.roleId === ADMIN_ROLE ? 'Админ' : getRole(s.roleId)?.name || s.roleId,
+      present: Boolean(sh?.present), since: sh?.since || null, left: sh?.left || null, home: Boolean(sh?.home),
       lastAction: last.get(s.id) || null, wallet: wallets.has(s.id) ? wallets.get(s.id) : null,
       onBreak: sh?.present && breaks.has(s.id) ? breaks.get(s.id) : null
     };
@@ -465,6 +489,11 @@ function worldFor(world, scope, me) {
       : world.events.filter((e) => (scope.cash || !MONEY_EVENTS.has(e.type)) && (scope.requests || !REQUEST_EVENTS.has(e.type)) && (scope.site || !SITE_EVENTS.has(e.type)))
         .map(({ src, sourceId, ...e }) => e)
   };
+}
+
+/** Кто на смене в момент now (для тестов и проверок) */
+export async function staffNow(now = Date.now()) {
+  return staffView(await staffIndex(), now, null);
 }
 
 // Рабочее место (gameDesk.js) подключает роль и свои машины инвестора, чтобы не было круговых импортов

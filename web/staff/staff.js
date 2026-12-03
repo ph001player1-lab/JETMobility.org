@@ -890,6 +890,8 @@
     // Анимации в игре: все / только важные / выкл. — личная настройка (как вид помощника)
     animMode: () => state.user?.prefs?.anim || 'all',
     setAnimMode: async (mode) => { const r = await api('/prefs', { body: { anim: mode } }); if (state.user) state.user.prefs = r.prefs; },
+    labelsMode: () => state.user?.prefs?.labels || 'important',
+    setLabelsMode: async (mode) => { const r = await api('/prefs', { body: { labels: mode } }); if (state.user) state.user.prefs = r.prefs; },
     // «☕ Перерыв» — свой: персонаж идёт отдохнуть, «Вернулся» — снова за работу
     setBreak: (on) => api('/game/break', { body: { on: Boolean(on) } }),
     takeRequest: async (id) => { await api('/requests/take', { body: { id } }); loadData(); },
@@ -911,7 +913,7 @@
     if (gameLoading) return;
     gameLoading = true;
     const script = document.createElement('script');
-    script.src = 'game.js?v=15';
+    script.src = 'game.js?v=16';
     script.onload = () => { gameLoading = false; if (state.tab === 'game' && window.STAFF_GAME) window.STAFF_GAME.mount($('#view'), gamePortal); };
     script.onerror = () => { gameLoading = false; if (state.tab === 'game') $('#view').innerHTML = `<div class="empty">${esc(t('app.loadFailed'))}</div>`; };
     document.head.append(script);
