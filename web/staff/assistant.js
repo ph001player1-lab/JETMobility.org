@@ -25,7 +25,8 @@
 
   function create(ctx) {
     const { api, t, esc } = ctx;
-    const st = { messages: null, ready: true, reason: null, busy: false, files: [], msg: null, loaded: false, min: store.get(MIN_KEY) === '1', unread: false };
+    const st = { messages: null, ready: true, reason: null, busy: false, files: [], msg: null, loaded: false, min: store.get(MIN_KEY) === '1', unread: false,
+      fixEdit: null, fixBusy: null, fixMsg: {} };
     const phone = () => window.matchMedia('(max-width: 720px)').matches;
     // 🎙 — общий микрофон портала (mic.js): нажали — слушаю, ещё раз — готово
     const Rec = () => Boolean(ctx.mic && ctx.mic.available());
@@ -241,9 +242,75 @@
 
     const textHtml = (s) => esc(s).replace(/\n/g, '<br>');
 
+    /* ---------------------------------- Правка «Парка» по предложению помощника */
+
+    const dmy = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(iso || '') ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}` : iso || '');
+    /** Значение поля карточки: статус — словом, даты — ДД.ММ.ГГГГ, бронь — «с – по» */
+    function fixValue(field, v) {
+      if (!v) return '—';
+      if (field === 'status') return t(`status.${v}`);
+      if (field === 'booking') { const [a, b] = v.split('|'); return `${dmy(a)} – ${dmy(b)}`; }
+      if (['from', 'to', 'returned'].includes(field)) return dmy(v);
+      return v;
+    }
+    const FIX_FIELDS = { fix_rent: ['from', 'to', 'clientName', 'clientPhone'], set_rent: ['from', 'to', 'clientName', 'clientPhone'],
+      fix_booking: ['from', 'to', 'clientName', 'clientPhone'], new_booking: ['from', 'to', 'clientName', 'clientPhone'], set_free: ['returnDate'] };
+    const FIX_LABEL = { from: 'fx.f.from', to: 'fx.f.to', clientName: 'fx.f.client', clientPhone: 'fx.f.phone', returnDate: 'fx.f.returned' };
+
+    /**
+     * Карточка «было → станет» под ответом помощника: ✓ Подтвердить · ✎ Поправить (даты, клиент) · Отмена.
+     * Правку вносит только кнопка — тем же путём, что ручная правка в карточке техники.
+     */
+    function fixCard(f) {
+      if (!f) return '';
+      const pending = f.status === 'pending';
+      const edit = pending && st.fixEdit === f.id;
+      const busy = st.fixBusy === f.id;
+      const err = st.fixMsg[f.id];
+      const head = `<div class="as-fix__head">🛠 <b>${esc(t('fx.title'))}</b> · ${esc(f.name)} · <span class="plate">${esc(f.plate)}</span></div>
+        <div class="as-fix__what">${esc(t(`fx.change.${f.change}`))}${f.note ? ` <span class="muted">· ${esc(f.note)}</span>` : ''}</div>`;
+      const body = edit
+        ? `<div class="as-fix__form">${FIX_FIELDS[f.change].map((k) => `<label class="as-fix__field"><span>${esc(t(FIX_LABEL[k]))}</span>
+            <input name="${k}" ${['from', 'to', 'returnDate'].includes(k) ? 'type="date"' : k === 'clientPhone' ? 'type="tel" inputmode="tel"' : 'type="text"'} value="${esc(f.values?.[k] || '')}"></label>`).join('')}</div>`
+        : `<table class="as-fix__rows"><tbody>${f.rows.map((r) => `<tr><th>${esc(t(`fx.f.${r.field}`))}</th>
+            <td class="as-fix__was">${esc(fixValue(r.field, r.before))}</td><td class="as-fix__arrow">→</td><td class="as-fix__new">${esc(fixValue(r.field, r.after))}</td></tr>`).join('')}</tbody></table>`;
+      const foot = pending
+        ? `<div class="as-fix__btns">
+            <button type="button" class="btn btn--primary btn--small" data-as-fix-ok="${f.id}"${busy ? ' disabled' : ''}>${esc(t('fx.ok'))}</button>
+            ${edit ? `<button type="button" class="btn btn--small" data-as-fix-back="${f.id}"${busy ? ' disabled' : ''}>${esc(t('fx.back'))}</button>`
+              : `<button type="button" class="btn btn--small" data-as-fix-edit="${f.id}"${busy ? ' disabled' : ''}>${esc(t('fx.edit'))}</button>`}
+            <button type="button" class="btn btn--small as-fix__cancel" data-as-fix-cancel="${f.id}"${busy ? ' disabled' : ''}>${esc(t('fx.cancel'))}</button></div>`
+        : `<div class="as-fix__state as-fix__state--${f.status}">${esc(f.status === 'done' ? t('fx.done', { who: f.doneBy || '', at: f.doneAt ? new Date(f.doneAt).toLocaleString(undefined, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '' })
+          : f.status === 'cancelled' ? t('fx.cancelled') : t('fx.expired'))}</div>`;
+      return `<div class="as-fix as-fix--${f.status}" data-as-fix="${f.id}">${head}${body}${err ? `<p class="md-status is-error">${esc(err)}</p>` : ''}${foot}</div>`;
+    }
+
+    /** Подтвердить (с правками из «✎ Поправить») или отменить — карточка обновляется в разговоре */
+    async function fixAction(id, action) {
+      const card = document.querySelector(`#as-dialog [data-as-fix="${id}"]`);
+      const edits = {};
+      if (action === 'confirm' && st.fixEdit === id && card) for (const el of card.querySelectorAll('.as-fix__form input')) edits[el.name] = el.value.trim();
+      st.fixBusy = id;
+      delete st.fixMsg[id];
+      paint({ keepBar: true, keepScroll: true });
+      try {
+        const r = await api('/assistant/fix', { body: { id, action, edits } });
+        for (const m of st.messages || []) for (const d of m.done || []) if (d.type === 'fix' && d.id === id) d.fix = r.proposal;
+        st.fixEdit = null;
+        if (action === 'confirm') ctx.reload();
+      } catch (err) {
+        const key = `fx.err.${err.code}`;
+        const text = t(key);
+        st.fixMsg[id] = text && text !== key ? text : t('fx.err.failed');
+      }
+      st.fixBusy = null;
+      paint({ keepBar: true, keepScroll: true });
+    }
+
     function doneLinks(done) {
       if (!done?.length) return '';
-      return `<div class="as-done">${done.map((d) => (d.type === 'task' ? `<button type="button" class="chip" data-as-go="requests">🗂 ${esc(t('as.task', { id: d.id }))}</button>`
+      const cards = done.filter((d) => d.type === 'fix').map((d) => fixCard(d.fix)).join('');
+      return `${cards}<div class="as-done">${done.map((d) => (d.type === 'task' ? `<button type="button" class="chip" data-as-go="requests">🗂 ${esc(t('as.task', { id: d.id }))}</button>`
         : d.type === 'ticket' ? `<button type="button" class="chip" data-as-go="tickets">🐞 ${esc(t('as.ticket', { id: d.id }))}</button>`
           : d.type === 'request_comment' ? `<button type="button" class="chip" data-as-go="requests">💬 ${esc(t('as.comment', { id: d.id }))}</button>` : '')).join('')}</div>`;
     }
@@ -289,7 +356,7 @@
           ${st.msg ? `<span class="md-status is-${st.msg.kind}">${esc(st.msg.text)}</span>` : ''}</div>`;
     }
 
-    function paint({ keepBar = false } = {}) {
+    function paint({ keepBar = false, keepScroll = false } = {}) {
       const dlg = dialogEl();
       if (!dlg.querySelector('.bt-sheet__body')) {
         dlg.innerHTML = `<div class="sheet__body bt-sheet__body">
@@ -313,8 +380,10 @@
         if (sendBtn) sendBtn.disabled = st.busy;
       }
       const box = dlg.querySelector('[data-as-msgs]');
+      const prev = box.scrollTop;
       box.innerHTML = st.messages === null ? `<p class="muted bt-empty">${esc(t('app.loading'))}</p>` : bubbles();
-      box.scrollTop = phone() ? 0 : box.scrollHeight;
+      // Карточка правки — прокрутка остаётся на месте; новые сообщения — к последнему
+      box.scrollTop = keepScroll ? prev : phone() ? 0 : box.scrollHeight;
     }
 
     function grow(ta) {
@@ -446,7 +515,15 @@
       // Ссылка на заявку или тикет — помощник сворачивается, к разговору можно вернуться
       if (go) { minimize(); ctx.setTab(go.dataset.asGo); return; }
       const drop = el.closest('[data-as-fdrop]');
-      if (drop) { st.files.splice(Number(drop.dataset.asFdrop), 1); filesChanged(); }
+      if (drop) { st.files.splice(Number(drop.dataset.asFdrop), 1); filesChanged(); return; }
+      const fx = el.closest('[data-as-fix-ok], [data-as-fix-edit], [data-as-fix-back], [data-as-fix-cancel]');
+      if (fx) {
+        const d = fx.dataset;
+        if (d.asFixEdit) { st.fixEdit = Number(d.asFixEdit); paint({ keepBar: true, keepScroll: true }); }
+        else if (d.asFixBack) { st.fixEdit = null; paint({ keepBar: true, keepScroll: true }); }
+        else if (d.asFixOk) fixAction(Number(d.asFixOk), 'confirm');
+        else if (d.asFixCancel) fixAction(Number(d.asFixCancel), 'cancel');
+      }
     }
 
     function onSubmit(event) {

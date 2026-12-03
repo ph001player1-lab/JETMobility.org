@@ -74,6 +74,7 @@ import { chatForRequest } from './botChats.js';
 import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm } from './requestDeals.js';
 import { tasksRoute, tasksSave, tasksStage, tasksComment, tasksNotifyRoute } from './internalRequests.js';
 import { assistantRoute, assistantAsk, assistantClear, assistantLog, assistantFile } from './assistant.js';
+import { getProposal, proposalView, prepareFix, closeProposal, ProposalError } from './fleetProposals.js';
 import { prefsOf, prefsSelf, prefsStaff } from './staffPrefs.js';
 import { sttConfigured, staffVoice } from './stt.js';
 import { opDrafts, opDraftCreate, opDraftGet, opDraftPhotoAdd, opDraftPhotoGet, opDraftPhotoDelete, opDraftUpdate, opDraftCancel, opDraftRecognize, opDraftManual,
@@ -507,7 +508,12 @@ async function fleetCheckRoute(staff, req, res) {
  */
 async function fleetPlanEdit(staff, req, res) {
   if (!can(staff, 'fleet.edit')) throw new HttpError(403, 'read_only');
-  const body = await readJson(req);
+  await fleetPlanApply(staff, await readJson(req));
+  sendJson(res, 200, { ok: true });
+}
+
+/** Правка брони или аренды (карточка техники и подтверждение предложения помощника) */
+async function fleetPlanApply(staff, body) {
   const input = { clientName: body.clientName, clientPhone: body.clientPhone };
   const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
   if (body.kind === 'reserve') Object.assign(input, { from: body.from, to: body.to });
@@ -548,7 +554,6 @@ async function fleetPlanEdit(staff, req, res) {
   }
   invalidateFleet();
   console.log(`Fleet plan: ${body.src} ${body.ref} («${body.kind}») fixed by ${staff.email}${closeAt ? ', returned' : ''}`);
-  sendJson(res, 200, { ok: true });
 }
 
 /**
@@ -589,7 +594,11 @@ async function fleetPayments(staff, req, res, url) {
 
 async function fleetStatusRoute(staff, req, res) {
   if (!can(staff, 'fleet.edit')) throw new HttpError(403, 'read_only');
-  const body = await readJson(req);
+  sendJson(res, 200, { ok: true, ...(await fleetStatusApply(staff, await readJson(req))) });
+}
+
+/** Смена статуса: событие портала + отчёт в рабочую группу (карточка техники и предложение помощника) */
+async function fleetStatusApply(staff, body) {
   const vehicle = getVehicle(body.vehicleId);
   if (!vehicle || isSold(vehicle.plate)) throw new HttpError(404, 'not_found');
   let event;
@@ -610,7 +619,43 @@ async function fleetStatusRoute(staff, req, res) {
   const name = vehicle.clientModel || `${vehicle.brand} ${vehicle.model}`.trim();
   const wa = await postFleetEvent(eventReport(event, name));
   setEventWa(event.id, wa.status, wa.error || null);
-  sendJson(res, 200, { ok: true, event: { id: event.id, kind: event.kind }, wa: wa.status, events: recentEvents(vehicle.plate) });
+  return { event: { id: event.id, kind: event.kind }, wa: wa.status, events: recentEvents(vehicle.plate) };
+}
+
+/**
+ * POST /api/staff/assistant/fix { id, action: confirm|cancel, edits?: { from, to, clientName, clientPhone, returnDate } } —
+ * карточка «было → станет» от помощника: подтвердить (с правкой дат и клиента) или отменить.
+ * Подтверждает тот, кто спрашивал, если ему можно менять «Парк».
+ */
+async function assistantFixRoute(staff, req, res) {
+  if (!can(staff, 'fleet.edit')) throw new HttpError(403, 'read_only');
+  const body = await readJson(req);
+  const row = getProposal(body.id);
+  if (!row || row.staff !== staff.email) throw new HttpError(404, 'not_found');
+  if (body.action === 'cancel') {
+    if (row.status === 'pending') closeProposal(row.id, 'cancelled', staff);
+    return sendJson(res, 200, { ok: true, proposal: proposalView(row.id) });
+  }
+  let plan;
+  try {
+    plan = await prepareFix(row, body.edits && typeof body.edits === 'object' ? body.edits : {});
+  } catch (err) {
+    if (err instanceof ProposalError) throw new HttpError(409, err.code);
+    throw err;
+  }
+  let result;
+  if (plan.op === 'plan') {
+    await fleetPlanApply(staff, plan.body);
+    result = { op: 'plan' };
+  } else {
+    const r = await fleetStatusApply(staff, plan.body);
+    // Аренда началась раньше сегодняшнего дня — дата начала в событии (как исправление в карточке)
+    if (plan.fromFix) { editEvent(r.event.id, { from: plan.fromFix }); invalidateStatuses(); invalidateFleet(); }
+    result = { op: 'status', event: r.event.id, wa: r.wa };
+  }
+  closeProposal(row.id, 'done', staff, result, plan.params);
+  console.log(`Assistant fix #${row.id} (${row.change}, ${row.plate}) confirmed by ${staff.email}`);
+  sendJson(res, 200, { ok: true, proposal: proposalView(row.id) });
 }
 
 async function requests(req, res) {
@@ -1139,6 +1184,7 @@ const ROUTES = {
   'POST /api/staff/assistant/ask': signedIn(assistantAsk),
   'POST /api/staff/assistant/clear': signedIn(assistantClear),
   'GET /api/staff/assistant/file': signedIn(assistantFile),
+  'POST /api/staff/assistant/fix': signedIn(assistantFixRoute),
   'POST /api/staff/prefs': signedIn(prefsSelf),
   'POST /api/staff/voice': signedIn(staffVoice),
   'GET /api/staff/prefs/staff': signedIn(prefsStaff),
