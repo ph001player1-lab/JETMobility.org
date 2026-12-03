@@ -603,7 +603,9 @@ export function bookingOutlook(now = Date.now()) {
   for (const { segments } of cars) {
     for (const s of segments) {
       if (s.kind === 'reserve' && s.from >= todayStart && s.from < todayEnd) today.pickups++;
-      if (s.kind === 'rent' && s.to >= todayStart && s.to < todayEnd) today.returns++;
+      // Аренда, которая сразу продолжается (обрезка проверкой «Верно: WS»), — не возврат
+      const goesOn = segments.some((o) => o !== s && o.kind === 'rent' && o.from <= s.to + 60000 && o.to > s.to);
+      if (s.kind === 'rent' && s.to >= todayStart && s.to < todayEnd && !goesOn) today.returns++;
     }
   }
 

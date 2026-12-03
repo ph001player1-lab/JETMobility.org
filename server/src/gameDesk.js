@@ -126,6 +126,8 @@ const problemsNow = (lang, now) => cached(`problems:${lang}`, 60000, () => colle
 
 const carBase = (c) => ({ plate: c.plate || '', model: c.model || c.wsModel || '', type: typeOf(c.type) });
 
+const rentGoesOn = (segs, s, to) => segs.some((o) => o !== s && o.kind === 'rent' && Date.parse(o.from) <= to + 60000 && Date.parse(o.to) > to);
+
 /** Выдачи и возвраты сегодня — из статусов портала (бронь начинается, аренда заканчивается) */
 function todayPlan(cars, now, withClients) {
   const a = dayStart(now);
@@ -140,7 +142,8 @@ function todayPlan(cars, now, withClients) {
       if (s.kind === 'reserve' && from >= a && from < b) {
         out.push({ kind: 'pickup', at: s.from, allDay: from === a, ...carBase(c), client, done: c.status === 'rent' });
       }
-      if (s.kind === 'rent' && to >= a && to < b) {
+      // Аренда продолжается сразу (проверка «Верно: WS» обрезает аренду портала, дальше идёт аренда из WS) — это не возврат
+      if (s.kind === 'rent' && to >= a && to < b && !rentGoesOn(c.segments, s, to)) {
         out.push({ kind: 'return', at: s.to, allDay: false, ...carBase(c), client, done: c.status !== 'rent' });
       }
     }
@@ -172,7 +175,7 @@ const URGENCY = { error: 0, overdue: 1, request: 2, task: 3, repair: 4, pickup: 
 function sortInbox(list) {
   const rank = (x) => (x.kind === 'error' ? (x.level === 'error' ? 0 : URGENCY.warning)
     : x.kind === 'request' ? (x.urgent ? 1 : URGENCY.request)
-      : x.kind === 'task' ? (x.urgent ? 1 : URGENCY.task) : URGENCY[x.kind] ?? 9);
+      : x.kind === 'task' ? (x.urgent ? 1 : URGENCY.task) : x.kind === 'return' && x.late ? 1 : URGENCY[x.kind] ?? 9);
   return list.sort((a, b) => rank(a) - rank(b) || String(a.at || '').localeCompare(String(b.at || ''))).slice(0, INBOX_MAX);
 }
 
@@ -198,7 +201,10 @@ function problemItems(problems, categories, max = 3) {
 
 function soonItems(plan, now, hours = 4) {
   const until = now + hours * 3600000;
-  return plan.filter((x) => !x.done && (x.allDay || Date.parse(x.at) <= until)).slice(0, 4).map((x) => ({ ...x }));
+  // Возврат: время прошло, а техника всё ещё «в аренде» — опаздывает (клиент не вернул, продлили без отметки
+  // или вернули, но не отметили). Красным, вверху; завтра станет «Срок аренды прошёл»
+  return plan.filter((x) => !x.done && (x.allDay || Date.parse(x.at) <= until)).slice(0, 4)
+    .map((x) => (x.kind === 'return' && Date.parse(x.at) < now ? { ...x, late: true, urgent: true, lateMin: Math.round((now - Date.parse(x.at)) / 60000) } : { ...x }));
 }
 
 /* ------------------------------------------------------------ Рабочие места */

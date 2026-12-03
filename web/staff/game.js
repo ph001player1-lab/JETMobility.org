@@ -1474,7 +1474,7 @@ const ANIMS = {
   lift: { pri: 3 }, courier: { pri: 3 }, photo: { pri: 3 }, bot: { pri: 3 }, doc: { pri: 3 }, misc: { pri: 3 }, owner: { pri: 4 }, rest: { pri: 4 }
 };
 const ANIM_MODES = { all: ['🎬', trRu('Анимации: все')], important: ['⭐', trRu('Анимации: только важные')], off: ['⏸', trRu('Анимации: выкл.')] };
-// Таблички: все → скрыть → только важные (с задачами, ошибками и предупреждениями) → все
+// Таблички: все → скрыть → только важные (сотрудники, ошибки и предупреждения) → все
 const LABEL_MODES = { all: ['🏷️', trRu('Таблички: все')], off: ['🚫', trRu('Таблички: скрыты')], important: ['⚠️', trRu('Таблички: только важные')] };
 const LABEL_NEXT = { all: 'off', off: 'important', important: 'all' };
 function animOn(name) { return S.anim === 'all' || (S.anim === 'important' && Boolean(ANIMS[name] && ANIMS[name].important)); }
@@ -2718,7 +2718,7 @@ function wrap2(font, text, max) {
 const signMoney = (n) => `${n < 0 ? '−' : '+'}${money(Math.abs(n))}`;
 function calloutItems() {
   const out = [], sel = S.selected && S.selected.e;
-  // Режим табличек: выбранное — всегда; «только важные» — с задачами, ошибками и предупреждениями
+  // Режим табличек: выбранное — всегда; «только важные» — сотрудники, техника с ошибками и предупреждениями
   const want = (on, important) => on || S.labels === 'all' || (S.labels === 'important' && important);
   const investor = isOutsider() && deskRole() === 'investor';
   const near = (x, y) => x > -160 && x < cssW + 160 && y > -80 && y < cssH + 200;
@@ -2734,7 +2734,7 @@ function calloutItems() {
     if (!a.present || a.hidden || !a.hit) continue;
     const [ax, ay] = scr([(a.hit[0] + a.hit[2]) / 2, a.headY - (a.tasks.length ? 7 : 0)]);
     const late = a.tasks.some((t) => t.late);
-    if (!near(ax, ay) || !want(sel === a, a.tasks.length > 0 || late)) continue;
+    if (!near(ax, ay) || !want(sel === a, true)) continue;   // сотрудники — и в «только важные»
     out.push({ key: `s${a.sid}`, ax, ay, l1: a.name.split(/\s+/)[0], l2: String(ROLE_RU[a.role] || a.roleName || '').toLowerCase(), stripe: ROLE_SHIRT[a.role] || '#64748b',
       prio: sel === a ? 0 : 1, pick: { kind: 'person', e: a }, badge: a.tasks.length, warn: late ? 'error' : null, owner: a, on: sel === a, gold: a.role === 'owner' });
   }
@@ -2964,6 +2964,7 @@ function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 2.5);
   cv.width = Math.round(cssW * DPR); cv.height = Math.round(cssH * DPR);
   clampCam();
+  fitHud();
   layoutHud();
 }
 const pointers = new Map();
@@ -3482,7 +3483,9 @@ function asHtml() {
   const pill = (role, label) => `<button type="button" class="gm-as" data-gm-as="${role}" aria-pressed="${d.role === role || (role === d.own && !d.viewAs)}">${esc(label)}</button>`;
   const who = d.who && d.who.list.length > 1
     ? `<select class="gm-who" data-gm-who aria-label="${trRu('Кого смотреть')}">${d.who.list.map((x) => `<option value="${x.id}"${x.id === d.who.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>` : '';
-  return `<span class="gm-asl">${trRu('Смотреть как:')}</span>${pill(d.own, trRu('Я'))}${d.roles.filter((r) => r !== 'owner').map((r) => pill(r, DESK_TITLE[r])).join('')}${who}`;
+  // Не влезает в строку — вместо ряда кнопок одна «👁 Я ▾» со списком (fitHud)
+  const now = d.viewAs ? DESK_TITLE[d.role] || d.role : trRu('Я');
+  return `<button type="button" class="gm-as gm-asdd" data-gm-open="as" aria-haspopup="true">👁 ${esc(now)} ▾</button><span class="gm-asl">${trRu('Смотреть как:')}</span>${pill(d.own, trRu('Я'))}${d.roles.filter((r) => r !== 'owner').map((r) => pill(r, DESK_TITLE[r])).join('')}${who}`;
 }
 const MONEY_LABEL = { cash: trRu('Касса'), deps: trRu('Залоги'), wallet: trRu('На руках'), walletOp: trRu('У меня на руках'), walletDep: trRu('Залоги на руках'), repairToday: trRu('Ремонт сегодня'), adsToday: trRu('Реклама сегодня'),
   income: trRu('Мой доход за месяц'), today: trRu('сегодня'), balance: trRu('К выплате') };
@@ -3507,6 +3510,7 @@ function inboxText(x) {
   }
   if (x.kind === 'task') return ['🗂', '#6d4bd8', x.title, `${trRu('от')} ${x.from || '—'}${x.due ? ` · ${trRu('срок')} ${dmShort(x.due)}` : ''}`];
   if (x.kind === 'pickup') return ['🔑', '#1f8f84', `${x.allDay ? trRu('Сегодня') : hhmm(x.at)} · ${trRu('выдача')}`, `${car}${x.client ? ` · ${x.client}` : ''}`];
+  if (x.kind === 'return' && x.late) return ['↩️', '#d6453d', `${trRu('Возврат опаздывает')} · ${ageStr(x.lateMin)}`, `${trRu('был в')} ${hhmm(x.at)} · ${car}${x.client ? ` · ${x.client}` : ''}`];
   if (x.kind === 'return') return ['↩️', '#2f6fd0', `${hhmm(x.at)} · ${trRu('возврат')}`, `${car}${x.client ? ` · ${x.client}` : ''}`];
   if (x.kind === 'repair') return ['🔧', '#e57a1e', trRu('Нужен ремонт'), car];
   if (x.code === 'no_role') return ['ℹ️', '#8b9097', trRu('Ваша роль ещё не настроена для игры'), trRu('Попросите админа указать её в «Доступах»')];
@@ -3526,12 +3530,13 @@ function inboxHtml() {
 }
 function inboxList(d) {
   if (!d.inbox.length) return `<div class="gm-in gm-in--empty">✓ ${trRu('Входящих нет')}</div>`;
+  // Последней — «🔔 ещё N ▾»: что не влезло в строку, уходит в список (fitHud)
   return d.inbox.map((x, i) => {
     const [icon, color, title, sub] = inboxText(x);
     const hot = x.urgent || (x.kind === 'error' && x.level === 'error');
     return `<button type="button" class="gm-in${hot ? ' gm-hot' : ''}" data-gm-in="${i}" title="${esc(`${title} — ${sub}`)}">
       <i style="background:${color}">${icon}</i><span><b>${esc(title)}</b><small>${esc(sub)}</small></span>${x.take ? `<span class="gm-take" data-gm-take="${x.id}">${trRu('Взять')}</span>` : ''}</button>`;
-  }).join('');
+  }).join('') + `<button type="button" class="gm-inmore" data-gm-open="inbox" aria-haspopup="true" hidden></button>`;
 }
 function vehByPlate(plate) {
   const k = plateKey(plate);
@@ -3708,7 +3713,8 @@ function dashHtml() {
   const d = DESK.data;
   if (!d) return '';
   const acts = actionsFor(d.role).map((a) => `<button type="button" class="gm-act${a.big ? ' gm-act--big' : ''}" data-gm-do="${esc(a.id)}"><span>${a.icon}</span>${esc(a.label)}</button>`).join('');
-  return `<div class="gm-gauges">${d.gauges.map(gaugeHtml).join('')}</div><div class="gm-acts">${acts}</div>`;
+  // «☰ Ещё ▾» — кнопки, которые не влезли в строку (fitHud)
+  return `<div class="gm-gauges">${d.gauges.map(gaugeHtml).join('')}</div><div class="gm-acts">${acts}<button type="button" class="gm-act gm-more" data-gm-open="more" aria-haspopup="true" hidden>☰ ${trRu('Ещё')} ▾</button></div>`;
 }
 
 /** Панель, карточка и кнопки масштаба — под верхней строкой и «Входящими» (они могут переноситься) */
@@ -3726,6 +3732,75 @@ function layoutHud() {
   const asb = document.body.classList.contains('gm-full') ? document.getElementById('as-dockbar') : null;
   const asr = asb && asb.offsetParent !== null ? asb.getBoundingClientRect() : null;
   stage.style.setProperty('--gm-dashh', `${asr && asr.top > stage.clientHeight / 2 ? Math.round(stage.clientHeight - asr.top + 6) : low}px`);
+}
+/* --- Без горизонтальной прокрутки: что не влезло в строку — в выпадающий список --- */
+/** Прячет с конца ряда то, что не влезает; more — кнопка списка (её подпись — label(сколько спрятано)) */
+function fitRow(row, items, more, label, keep = 1) {
+  if (!row) return;
+  items.forEach((x) => x.classList.remove('gm-off'));
+  if (more) more.hidden = true;
+  const over = () => row.scrollWidth > row.clientWidth + 1;
+  if (!over()) return;
+  if (more) { more.hidden = false; more.textContent = label(1); }
+  let n = 0;
+  for (let i = items.length - 1; i >= keep && over(); i--) {
+    items[i].classList.add('gm-off'); n++;
+    if (more) more.textContent = label(n);
+  }
+  if (more && !n) more.hidden = true;
+}
+function fitHud() {
+  if (!root) return;
+  const as = root.querySelector('[data-gm-asbar]');
+  if (as && !as.hidden) { as.classList.remove('gm-compact'); if (as.scrollWidth > as.clientWidth + 1) as.classList.add('gm-compact'); }
+  const inbox = root.querySelector('[data-gm-inbox]');
+  fitRow(inbox, [...inbox.querySelectorAll('.gm-in[data-gm-in]')], inbox.querySelector('[data-gm-open="inbox"]'), (n) => `🔔 ${trRu('ещё')} ${n} ▾`);
+  const acts = root.querySelector('.gm-acts');
+  if (acts) fitRow(acts, [...acts.querySelectorAll('.gm-act[data-gm-do]:not(.gm-act--big)')], acts.querySelector('[data-gm-open="more"]'), () => `☰ ${trRu('Ещё')} ▾`, 0);
+  // Приборы: что не влезло — просто не показываем (они есть в «Обзоре» и на рабочем месте)
+  const g = root.querySelector('.gm-gauges');
+  if (g) fitRow(g, [...g.children], null, null);
+  if (MENU.kind) fillMenu();
+}
+const MENU = { kind: null, anchor: null };
+function fillMenu() {
+  const m = root.querySelector('[data-gm-menu]');
+  let html = '';
+  if (MENU.kind === 'as') {
+    html = `<small>${trRu('Смотреть как')}</small>${[...root.querySelectorAll('[data-gm-asbar] .gm-as[data-gm-as]')]
+      .map((x) => `<button type="button" data-gm-as="${esc(x.dataset.gmAs)}" aria-pressed="${x.getAttribute('aria-pressed')}">${esc(x.textContent)}</button>`).join('')}`;
+  } else if (MENU.kind === 'more') {
+    html = [...root.querySelectorAll('.gm-acts .gm-off[data-gm-do]')].map((x) => `<button type="button" data-gm-do="${esc(x.dataset.gmDo)}">${x.innerHTML}</button>`).join('');
+  } else if (MENU.kind === 'inbox') {
+    html = [...root.querySelectorAll('[data-gm-inbox] .gm-off[data-gm-in]')].map((x) => x.outerHTML.replace(/\bgm-off\b/, '')).join('');
+  }
+  if (!html) { closeMenu(); return; }
+  m.innerHTML = html;
+}
+function openMenu(kind, btn) {
+  const m = root.querySelector('[data-gm-menu]');
+  if (MENU.kind === kind) { closeMenu(); return; }
+  MENU.kind = kind;
+  fillMenu();
+  if (!MENU.kind) return;
+  // Рядом с кнопкой: у кнопок внизу — над ней, у кнопок вверху — под ней
+  const sr = stage.getBoundingClientRect(), br = btn.getBoundingClientRect();
+  m.hidden = false;
+  m.style.width = kind === 'inbox' ? `${Math.min(320, sr.width - 16)}px` : '';
+  const w = m.offsetWidth;
+  const low = br.top - sr.top > sr.height / 2;
+  const left = clamp(low ? br.right - sr.left - w : br.left - sr.left, 8, sr.width - w - 8);
+  m.style.left = `${left}px`;
+  m.style.top = low ? '' : `${br.bottom - sr.top + 6}px`;
+  m.style.bottom = low ? `${sr.bottom - br.top + 6}px` : '';
+  m.style.maxHeight = `${Math.max(120, low ? br.top - sr.top - 14 : sr.bottom - br.bottom - 14)}px`;
+  btn.setAttribute('aria-expanded', 'true');
+}
+function closeMenu() {
+  if (!root || !MENU.kind) return;
+  MENU.kind = null;
+  root.querySelector('[data-gm-menu]').hidden = true;
+  root.querySelectorAll('[data-gm-open][aria-expanded]').forEach((x) => x.removeAttribute('aria-expanded'));
 }
 /** Перерисовать рабочее место (по ключу — чтобы не сбивать наведение и фокус без нужды) */
 function renderDesk() {
@@ -3753,6 +3828,7 @@ function renderDesk() {
   root.querySelectorAll('[data-gm-act="finance"]').forEach((b2) => { b2.hidden = !scope.cash || isOutsider(); });
   if (panelTab === 'desk') root.querySelector('[data-gm-desk]').innerHTML = panelHtml();
   renderSide();
+  fitHud();
   layoutHud();
 }
 function deskClick(e) {
@@ -3873,6 +3949,7 @@ const TEMPLATE = `
       <ol class="gm-feed" data-gm-feed hidden></ol>
     </aside>
     <div class="gm-hud gm-box gm-dash" data-gm-dash></div>
+    <div class="gm-hud gm-box gm-menu" data-gm-menu role="menu" hidden></div>
     <div class="gm-hud gm-box gm-log" data-gm-log role="dialog" aria-label="${trRu('Журнал игры')}" hidden></div>
     <div class="gm-hud gm-box gm-card" data-gm-card role="dialog" aria-label="${trRu('Карточка')}"></div>
     <div class="gm-tip" data-gm-tip hidden></div>
@@ -3903,6 +3980,10 @@ function build() {
     if (e.target.matches('[data-gm-who]')) { DESK.who = Number(e.target.value) || null; DESK.key = ''; pollDesk(); resyncWorld(); }
   });
   root.addEventListener('click', (e) => {
+    const op = e.target.closest('[data-gm-open]');
+    if (op) { openMenu(op.dataset.gmOpen, op); return; }
+    // Любое нажатие закрывает список (нажатие по пункту списка ниже ещё сработает)
+    closeMenu();
     if (e.target.closest('[data-gm-close]')) { closeCard(); return; }
     const va = e.target.closest('[data-gm-vact]');
     if (va) { vehAction(va.dataset.gmVact); return; }
@@ -3956,7 +4037,7 @@ function build() {
   document.addEventListener('keydown', (e) => {
     if (!root.isConnected || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || '')) return;
     if (S.intro) { skipIntro(); return; }
-    if (e.key === 'Escape') { if (!root.querySelector('[data-gm-log]').hidden) closeLog(); else closeCard(); }
+    if (e.key === 'Escape') { if (MENU.kind) closeMenu(); else if (!root.querySelector('[data-gm-log]').hidden) closeLog(); else closeCard(); }
     else if (e.key === '+' || e.key === '=') zoomAt(cssW / 2, cssH / 2, S.zoom * 1.35);
     else if (e.key === '-') zoomAt(cssW / 2, cssH / 2, S.zoom / 1.35);
   });
