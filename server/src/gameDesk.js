@@ -22,7 +22,7 @@ import * as db from './db.js';
 import { HttpError, sendJson } from './http.js';
 import { can, roleOf } from './roles.js';
 import { ADMIN_ROLE } from './access.js';
-import { gameRole, moneyNow, walletOf, worldScope, setScopeResolver } from './game.js';
+import { gameAllowed, gameRole, moneyNow, walletOf, worldScope, setScopeResolver } from './game.js';
 import { getPortalSnapshot } from './fleet.js';
 import { listVehicles } from './fleetStore.js';
 import { isSold } from './sold.js';
@@ -504,6 +504,7 @@ async function cashMoney(now) {
 
 /** GET /api/staff/game/desk?as=&who=&lang= */
 export async function gameDesk(staff, req, res, url) {
+  if (!gameAllowed(staff)) throw new HttpError(403, 'no_game');
   const now = Date.now();
   const own = deskRoleOf(staff);
   const boss = isBoss(own);

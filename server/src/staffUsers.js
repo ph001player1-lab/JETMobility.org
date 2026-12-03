@@ -86,7 +86,7 @@ export async function findStaff(email) {
   const staff = staffByEmail(key);
   return staff ? {
     email: staff.email, name: staff.name, role: staff.roleId, telegramId: staff.telegramId, staffId: staff.id, sourceId: staff.sourceId,
-    investorPercent: staff.investorPercent
+    investorPercent: staff.investorPercent, game: staff.game
   } : null;
 }
 

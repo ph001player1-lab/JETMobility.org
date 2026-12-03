@@ -104,6 +104,8 @@
           <td class="ac-email">${s.connected ? esc(s.email) : `<span class="ac-badge">${esc(t('ac.notConnected'))}</span>`}</td>
           <td><select class="search ac-select" data-ac-role="${s.id}" aria-label="${esc(t('ac.f.role'))}">${roleOptions(s.roleId)}</select></td>
           <td><label class="ac-switch"><input type="checkbox" data-ac-active="${s.id}"${s.active ? ' checked' : ''}> ${esc(t(s.active ? 'ac.active' : 'ac.inactive'))}</label></td>
+          <td>${s.roleId === 'admin' ? `<span class="muted jr-small">🎮 ${esc(t('ac.gameAdmin'))}</span>`
+            : `<label class="ac-switch"><input type="checkbox" data-ac-game="${s.id}"${s.game !== false ? ' checked' : ''}> 🎮 ${esc(t(s.game !== false ? 'ac.gameOn' : 'ac.gameOff'))}</label>`}</td>
           <td class="ac-actions">
             ${s.investorPercent !== null && s.investorPercent !== undefined ? `<button type="button" class="link" data-ac-invest="${s.id}">📈 ${esc(t('ac.investCabinet'))}</button>` : ''}
             <button type="button" class="link" data-ac-edit="${s.id}">${esc(t('ac.edit'))}</button>
@@ -120,9 +122,10 @@
             <span class="jr-count jr-count--${d.staff.some((s) => !s.connected) ? 'late' : 'zero'}">${esc(t('ac.notConnectedN', { n: d.staff.filter((s) => !s.connected).length }))}</span>
           </p>
           <p class="muted jr-small">${esc(t('ac.staff.adminsNote'))}</p>
+          <p class="muted jr-small">${esc(t('ac.gameNote'))}</p>
           <ul class="ac-admins">${admins}</ul>
           ${d.staff.length ? `<div class="table-wrap"><table class="ac-table">
-            <thead><tr><th>${esc(t('ac.f.name'))}</th><th>${esc(t('ac.f.email'))}</th><th>${esc(t('ac.f.role'))}</th><th>${esc(t('ac.f.access'))}</th><th></th></tr></thead>
+            <thead><tr><th>${esc(t('ac.f.name'))}</th><th>${esc(t('ac.f.email'))}</th><th>${esc(t('ac.f.role'))}</th><th>${esc(t('ac.f.access'))}</th><th>${esc(t('ac.f.game'))}</th><th></th></tr></thead>
             <tbody>${rows}</tbody></table></div>` : `<p class="empty">${esc(t('ac.staff.none'))}</p>`}
           ${editing || `<button type="button" class="btn btn--small" data-ac-add>＋ ${esc(t('ac.staff.add'))}</button>`}
           <details class="ac-bulk"${st.bulkOpen ? ' open' : ''} data-ac-bulkbox>
@@ -295,6 +298,11 @@
       if (el.dataset.acActive) {
         const s = staffById(el.dataset.acActive);
         if (s) call('/access/staff', { ...s, active: el.checked });
+        return true;
+      }
+      if (el.dataset.acGame) {
+        const s = staffById(el.dataset.acGame);
+        if (s) call('/access/staff', { ...s, game: el.checked });
         return true;
       }
       if (el.dataset.acPerm) {

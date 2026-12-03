@@ -138,7 +138,9 @@
   const cabinetVisible = () => Boolean(state.user?.sourceId || state.cabinetPreview);
   const investVisible = () => Boolean(state.user?.investor || state.investorPreview);
   // «Заявки» — всем: у каждого есть свои внутренние заявки (клиентские — по правам)
-  const tabs = () => ALL_TABS.filter((id) => (id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' || id === 'game' ? Boolean(state.user) : TAB_PERMISSION[id].some(can)))
+  // «Игра» — у всех, кому админ не выключил её в «Доступах»
+  const gameOn = () => Boolean(state.user) && state.user.game !== false;
+  const tabs = () => ALL_TABS.filter((id) => (id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' ? Boolean(state.user) : id === 'game' ? gameOn() : TAB_PERMISSION[id].some(can)))
     .map((id) => ({ id, title: t(`tab.${id}`) }));
 
   const state = {
@@ -1294,8 +1296,8 @@
     const asBtn = assistant.renderButton();
     if (!state.user) { dock.innerHTML = ''; return; }
     const buttons = [];
-    // 🎮 — у всех: у каждой роли своё рабочее место в игре
-    {
+    // 🎮 — у всех, кому открыта «Игра»: у каждой роли своё рабочее место
+    if (gameOn()) {
       const game = document.createElement('button');
       game.type = 'button';
       game.id = 'game-fab';

@@ -63,7 +63,7 @@ import { crmList, crmClient, saveClient, setTags, addNote, mergeClients, importC
 import { recognizeContractPhotos, AiError } from './ai/recognize.js';
 import { renterOf, parsePhotos, contractProposal } from './ai/proposal.js';
 import { mediaCounts, fleetMediaList, fleetMediaFile } from './vehicleMedia.js';
-import { gameState, gameLog, moneyNow } from './game.js';
+import { gameState, gameLog, moneyNow, gameAllowed } from './game.js';
 import { gameDesk } from './gameDesk.js';
 import { financeAiLog, financeAiIgnore, financeAiRetry } from './groupFinance.js';
 import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored as finIgnore, finMessages, parsing as finParsing, moneyJournal } from './finbot.js';
@@ -242,6 +242,8 @@ function publicUser(staff) {
     sourceId: staff.sourceId || null,
     // Инвестор: есть ли у него кабинет инвестора
     investor: staff.investorPercent !== null && staff.investorPercent !== undefined,
+    // «Игра» (гейм-мод): админ включает или выключает каждому сотруднику в «Доступах»
+    game: gameAllowed(staff),
     // Личный вид портала: помощник кнопкой или строкой ввода
     prefs: prefsOf(staff.email)
   };

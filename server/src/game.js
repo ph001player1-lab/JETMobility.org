@@ -22,7 +22,7 @@
 
 import * as db from './db.js';
 import { HttpError, sendJson } from './http.js';
-import { can } from './roles.js';
+import { can, roleOf } from './roles.js';
 import { activeStaff, getRole, ADMIN_ROLE } from './access.js';
 import { staffPhones } from './staffUsers.js';
 import { getPortalSnapshot } from './fleet.js';
@@ -251,7 +251,12 @@ function eventsBetween(idx, fromMs, toMs, limit) {
  * GET /api/staff/game/log?from=YYYY-MM-DD&to=YYYY-MM-DD — журнал игры за любой период (по дням
  * Бангкока): всё, что видно в ленте, новые сверху. Владелец и админ.
  */
+/** «Игра» открыта: админу — всегда, остальным — если админ не снял галочку «Игра» в «Доступах» */
+export const gameAllowed = (staff) => Boolean(staff) && (roleOf(staff) === ADMIN_ROLE || staff.game !== false);
+const needGame = (staff) => { if (!gameAllowed(staff)) throw new HttpError(403, 'no_game'); };
+
 export async function gameLog(staff, req, res, url) {
+  needGame(staff);
   if (!can(staff, 'game.view')) throw new HttpError(403, 'no_section_access');
   const day = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? v : null);
   const now = Date.now();
@@ -376,6 +381,7 @@ export const setScopeResolver = (fn) => { scopeOf = fn; };
 
 /** GET /api/staff/game/state?since=ISO — мир игры (всем сотрудникам, по правам роли) */
 export async function gameState(staff, req, res, url) {
+  needGame(staff);
   const now = Date.now();
   const sinceParam = Date.parse(url.searchParams.get('since') || '');
   const sinceMs = Number.isFinite(sinceParam) ? Math.max(sinceParam, now - EVENTS_BACK_MS) : now - EVENTS_BACK_MS;

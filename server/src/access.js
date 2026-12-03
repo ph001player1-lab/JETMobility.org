@@ -120,7 +120,8 @@ if (!db.raw.prepare('PRAGMA table_info(access_staff)').all().some((c) => c.name 
 }
 // Инвестор: доля, % от прибыли его машин (null — не инвестор) и с какого месяца считаем
 // investor_negative — минус по машине за месяц: 'carry' — учитывать в выплатах, 'zero' — обнулять
-for (const [col, type] of [['investor_percent', 'REAL'], ['investor_since', 'TEXT'], ['investor_negative', "TEXT NOT NULL DEFAULT 'carry'"]]) {
+// game — «Игра» (гейм-мод) открыта сотруднику: 1 — да (по умолчанию), 0 — админ выключил
+for (const [col, type] of [['investor_percent', 'REAL'], ['investor_since', 'TEXT'], ['investor_negative', "TEXT NOT NULL DEFAULT 'carry'"], ['game', 'INTEGER NOT NULL DEFAULT 1']]) {
   if (!db.raw.prepare('PRAGMA table_info(access_staff)').all().some((c) => c.name === col)) db.raw.exec(`ALTER TABLE access_staff ADD COLUMN ${col} ${type}`);
 }
 
@@ -144,6 +145,7 @@ const q = {
   setSource: db.raw.prepare('UPDATE access_staff SET source_id = ? WHERE id = ?'),
   setInvestor: db.raw.prepare('UPDATE access_staff SET investor_percent = ?, investor_since = COALESCE(investor_since, ?) WHERE id = ?'),
   setNegative: db.raw.prepare('UPDATE access_staff SET investor_negative = ? WHERE id = ?'),
+  setGame: db.raw.prepare('UPDATE access_staff SET game = ? WHERE id = ?'),
   bySource: db.raw.prepare('SELECT * FROM access_staff WHERE source_id = ? AND active = 1'),
   deleteStaff: db.raw.prepare('DELETE FROM access_staff WHERE id = ?'),
   log: db.raw.prepare('INSERT INTO access_log (at, by, action, details) VALUES (?, ?, ?, ?)'),
@@ -291,7 +293,9 @@ const publicStaff = (row) => ({
   sourceId: row.source_id || null,
   // Инвестор: доля, % от прибыли машины (null — не инвестор)
   investorPercent: row.investor_percent ?? null, investorSince: row.investor_since || null,
-  investorNegative: row.investor_negative === 'zero' ? 'zero' : 'carry'
+  investorNegative: row.investor_negative === 'zero' ? 'zero' : 'carry',
+  // «Игра» открыта (админу — всегда, галочка у него не действует)
+  game: row.game !== 0
 });
 
 /** Сотрудник по id (кабинет инвестора, уведомления) или null */
@@ -452,6 +456,8 @@ export function saveStaff(input, by, { isAdminEmail }) {
   if (investorPercent !== undefined && investorPercent !== null && !(investorPercent >= 0 && investorPercent <= 100)) throw new AccessError('bad_percent');
   // Минус по машине за месяц: учитывать в выплатах или обнулять (не передано — прежнее)
   const investorNegative = ['carry', 'zero'].includes(input.investorNegative) ? input.investorNegative : undefined;
+  // «Игра» для сотрудника: включена или нет (не передано — прежнее)
+  const game = input.game === undefined ? undefined : (input.game === false || input.game === 0 || input.game === '0' ? 0 : 1);
   const month = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 7);
   if (input.id) {
     const old = q.staffById.get(Number(input.id));
@@ -464,7 +470,9 @@ export function saveStaff(input, by, { isAdminEmail }) {
     if (sourceId !== undefined) q.setSource.run(sourceId, old.id);
     if (investorPercent !== undefined) q.setInvestor.run(investorPercent, investorPercent === null ? null : month, old.id);
     if (investorNegative !== undefined) q.setNegative.run(investorNegative, old.id);
+    if (game !== undefined) q.setGame.run(game, old.id);
     const changes = {};
+    if (game !== undefined && (old.game ?? 1) !== game) changes.game = game ? 'on' : 'off';
     if (sourceId !== undefined && (old.source_id || null) !== sourceId) changes.source = `${old.source_id || '—'} → ${sourceId || '—'}`;
     if (investorPercent !== undefined && (old.investor_percent ?? null) !== investorPercent) changes.investor = `${old.investor_percent ?? '—'} → ${investorPercent ?? '—'}%`;
     if (investorNegative !== undefined && (old.investor_negative || 'carry') !== investorNegative) changes.negative = `${old.investor_negative || 'carry'} → ${investorNegative}`;
@@ -483,6 +491,7 @@ export function saveStaff(input, by, { isAdminEmail }) {
   if (sourceId) q.setSource.run(sourceId, Number(info.lastInsertRowid));
   if (investorPercent !== undefined && investorPercent !== null) q.setInvestor.run(investorPercent, month, Number(info.lastInsertRowid));
   if (investorNegative !== undefined) q.setNegative.run(investorNegative, Number(info.lastInsertRowid));
+  if (game === 0) q.setGame.run(0, Number(info.lastInsertRowid));
   logChange(by, 'staff.create', { staff: name, role: role.name });
   return publicStaff(q.staffById.get(Number(info.lastInsertRowid)));
 }
