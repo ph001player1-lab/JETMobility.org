@@ -108,12 +108,14 @@
       return dlg;
     }
 
-    async function openCard(id) {
+    /** mode: 'edit' | 'cancel' — сразу правка или отмена (кнопки в карточке брони), если это можно */
+    async function openCard(id, { mode = 'view' } = {}) {
       ensureDialog();
       st.mode = 'view';
       st.msg = null;
       try {
         st.card = (await api(`/ops/one?id=${encodeURIComponent(id)}`)).item;
+        if ((mode === 'edit' && st.card.canEdit) || (mode === 'cancel' && st.card.canCancel)) st.mode = mode;
       } catch (err) {
         st.card = null;
         st.msg = { kind: 'error', text: errText(err) };

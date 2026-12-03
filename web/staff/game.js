@@ -3496,6 +3496,8 @@ function moneyHtml() {
 }
 
 /* --- «Входящие»: одна очередь на всё --- */
+// Номер карточки брони или аренды: « · А-0412»
+const dealNo = (x) => (x.dealCard?.num && portal?.dealNo ? ` · ${portal.dealNo(x.dealCard)}` : '');
 function inboxText(x) {
   const car = carStr(x);
   if (x.kind === 'error') {
@@ -3509,9 +3511,9 @@ function inboxText(x) {
     return ['📨', '#ff8547', `${x.question ? trRu('Вопрос') : trRu('Заявка')} №${x.id} · ${CH_SHORT[x.channel] || x.channel}`, `${x.what || trRu('без модели')}${dates} · ${trRu('ждёт')} ${ageStr(x.age)}`];
   }
   if (x.kind === 'task') return ['🗂', '#6d4bd8', x.title, `${trRu('от')} ${x.from || '—'}${x.due ? ` · ${trRu('срок')} ${dmShort(x.due)}` : ''}`];
-  if (x.kind === 'pickup') return ['🔑', '#1f8f84', `${x.allDay ? trRu('Сегодня') : hhmm(x.at)} · ${trRu('выдача')}`, `${car}${x.client ? ` · ${x.client}` : ''}`];
-  if (x.kind === 'return' && x.late) return ['↩️', '#d6453d', `${trRu('Возврат опаздывает')} · ${ageStr(x.lateMin)}`, `${trRu('был в')} ${hhmm(x.at)} · ${car}${x.client ? ` · ${x.client}` : ''}`];
-  if (x.kind === 'return') return ['↩️', '#2f6fd0', `${hhmm(x.at)} · ${trRu('возврат')}`, `${car}${x.client ? ` · ${x.client}` : ''}`];
+  if (x.kind === 'pickup') return ['🔑', '#1f8f84', `${x.allDay ? trRu('Сегодня') : hhmm(x.at)} · ${trRu('выдача')}${dealNo(x)}`, `${car}${x.client ? ` · ${x.client}` : ''}`];
+  if (x.kind === 'return' && x.late) return ['↩️', '#d6453d', `${trRu('Возврат опаздывает')}${dealNo(x)} · ${ageStr(x.lateMin)}`, `${trRu('был в')} ${hhmm(x.at)} · ${car}${x.client ? ` · ${x.client}` : ''}`];
+  if (x.kind === 'return') return ['↩️', '#2f6fd0', `${hhmm(x.at)} · ${trRu('возврат')}${dealNo(x)}`, `${car}${x.client ? ` · ${x.client}` : ''}`];
   if (x.kind === 'repair') return ['🔧', '#e57a1e', trRu('Нужен ремонт'), car];
   if (x.code === 'no_role') return ['ℹ️', '#8b9097', trRu('Ваша роль ещё не настроена для игры'), trRu('Попросите админа указать её в «Доступах»')];
   if (x.code === 'accrued') return ['＋', '#3ccf6e', `${trRu('Начислено')} ${money(x.sum)}`, x.what || ''];
@@ -3555,6 +3557,12 @@ async function inboxClick(x) {
   if (x.kind === 'task') return portal.openRequests('all');
   if (x.kind === 'error' && x.target) return portal.openTarget(x.target);
   if (x.code === 'recon') return portal.hasTab('finance') && portal.setTab('finance');
+  // Выдача и возврат — карточка брони или аренды (там «Принять возврат», «Выдать»), машина — в центре карты
+  if ((x.kind === 'return' || x.kind === 'pickup') && x.dealCard && portal.openDeal) {
+    const v = x.plate ? vehByPlate(x.plate) : null;
+    if (v && !v.hidden) centerOn(v.x, v.y);
+    return portal.openDeal(x.dealCard.id);
+  }
   if (x.plate && focusVehicle(x.plate)) return;
   if (x.kind === 'info') { if (deskRole() === 'agent' && portal.hasTab('cabinet')) portal.setTab('cabinet'); else if (deskRole() === 'investor' && portal.hasTab('invest')) portal.setTab('invest'); }
 }
@@ -3579,7 +3587,7 @@ function bars(list, color) {
 }
 function stagePill(stage) { return `<span class="gm-pill gm-st-${stage}">${esc(STAGE_RU[stage] || stage)}</span>`; }
 function planLi(x) {
-  return `<li class="gm-li${x.done ? ' gm-done' : ''}" data-gm-plate="${esc(x.plate)}"><time>${x.allDay ? trRu('день') : hhmm(x.at)}</time>${x.kind === 'pickup' ? '🔑' : '↩️'} ${x.kind === 'pickup' ? trRu('выдача') : trRu('возврат')} · ${esc(carStr(x))}${x.client ? ` · <small>${esc(x.client)}</small>` : ''}${x.done ? ' ✓' : ''}</li>`;
+  return `<li class="gm-li${x.done ? ' gm-done' : ''}" data-gm-plate="${esc(x.plate)}"><time>${x.allDay ? trRu('день') : hhmm(x.at)}</time>${x.kind === 'pickup' ? '🔑' : '↩️'} ${x.kind === 'pickup' ? trRu('выдача') : trRu('возврат')}${esc(dealNo(x))} · ${esc(carStr(x))}${x.client ? ` · <small>${esc(x.client)}</small>` : ''}${x.done ? ' ✓' : ''}</li>`;
 }
 function bossPanel(p) {
   const f = p.funnel[DESK.period] || p.funnel.day;

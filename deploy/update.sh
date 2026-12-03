@@ -16,6 +16,15 @@ main() {
 
   cd "$app_dir"
   if [[ "${KOKON_PULLED:-}" != "1" ]]; then
+    # Репозиторий переехал: Kokon-Car-Bike-Service → JETMobility.org (адрес меняем один раз,
+    # способ входа — https или ssh — остаётся прежним)
+    local origin_url new_url
+    origin_url="$(git remote get-url origin 2>/dev/null || true)"
+    new_url="$(printf '%s' "$origin_url" | sed -E 's#[Kk]okon-[Cc]ar-[Bb]ike-[Ss]ervice#JETMobility.org#')"
+    if [[ -n "$origin_url" && "$new_url" != "$origin_url" ]]; then
+      git remote set-url origin "$new_url"
+      echo "Адрес репозитория обновлён: JETMobility.org"
+    fi
     git pull --ff-only
     # Свежий код мог изменить и этот скрипт — дальше работает уже новая версия,
     # иначе новые шаги (например, установка программ) сработали бы только со

@@ -495,10 +495,11 @@
     }
 
     /** Выбрали технику вручную — подтянуть её статус и договор */
-    async function vehicleChanged(pathStr, id) {
+    async function vehicleChanged(pathStr, id, contractId = 0) {
       if (pathStr !== 'vehicleId' || !id) return;
       try {
-        const v = await api(`/op/vehicle?id=${id}&lang=${lang()}`);
+        // contractId — из карточки аренды: договор именно этой аренды
+        const v = await api(`/op/vehicle?id=${id}&lang=${lang()}${contractId ? `&contractId=${contractId}` : ''}`);
         const p = st.draft.proposal;
         Object.assign(p, { vehicle: v.vehicle, status: v.status, holder: v.holder, renter: v.renter, contract: v.contract });
         st.draft.form.contractId = v.contract?.id || null;
@@ -689,7 +690,8 @@
     }
 
     /** Сразу пустая форма нужной операции (кнопки рабочего места в «Игре»); выдача — через договор */
-    /** prefill.vehicleId — техника уже выбрана (кнопка в карточке машины в «Игре») */
+    /** prefill.vehicleId — техника уже выбрана (кнопка в карточке машины в «Игре»);
+     *  prefill.contractId и prefill.form — из карточки аренды или сервиса (договор, что сделано, статья расхода) */
     async function openKind(kind, prefill = {}) {
       if (kind === 'booking') return openBooking(prefill);
       if (!ctx.mayOp(kind) || kind === 'issue') return open();
@@ -706,16 +708,21 @@
         await ensureDraft();
         setDraft((await api('/op/draft/manual', { body: { id: st.draft.id, kind } })).draft);
         const vid = Number(prefill.vehicleId) || 0;
+        const f = st.draft.form;
+        for (const [k, v] of Object.entries(prefill.form || {})) {
+          f[k] = v && typeof v === 'object' && !Array.isArray(v) ? { ...(f[k] || {}), ...v } : v;
+        }
         if (vid) {
-          const f = st.draft.form;
           f.vehicleId = vid;
           if (f.expense) f.expense.vehicleId = vid;
           if (f.income) f.income.vehicleId = vid;
+        }
+        if (vid || prefill.form) {
           st.dirty = true;
           await flushSave();
         }
       });
-      if (Number(prefill.vehicleId)) await vehicleChanged('vehicleId', Number(prefill.vehicleId));
+      if (Number(prefill.vehicleId)) await vehicleChanged('vehicleId', Number(prefill.vehicleId), Number(prefill.contractId) || 0);
     }
 
     return { open, openBooking, openKind, count, isOpen: () => st.open };

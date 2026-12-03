@@ -173,6 +173,17 @@ function itemById(id, staff, full) {
   return { event: e, item: eventItem(e, staff, full) };
 }
 
+/** Права на операцию (кнопки в карточке брони): { id, canCancel, canEdit } или null */
+export function opsRights(id, staff) {
+  try {
+    if (!mayOpen(staff)) return null;
+    const { item } = itemById(id, staff, false);
+    return { id: item.id, canCancel: Boolean(item.canCancel), canEdit: Boolean(item.canEdit) };
+  } catch {
+    return null;
+  }
+}
+
 /* ------------------------------------------------------------ Список */
 
 export async function opsList(staff, req, res, url) {

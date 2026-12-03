@@ -37,6 +37,7 @@ import { contractFor, contractById, contractDocs } from './documents.js';
 import { vehiclePayments } from './vehiclePay.js';
 import { clientByContact } from './crm.js';
 import { todayIso } from './dates.js';
+import { opsRights } from './opsRegistry.js';
 
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
@@ -557,16 +558,28 @@ async function full(c, { contacts, money, now = Date.now() }) {
   }
   // Бронь из «＋ Операция»: сумма брони (предоплата — в деньгах)
   const last = c.parts[c.parts.length - 1];
+  // Откуда карточка (кнопки этапа 2: отмена и правка брони — через «Операции»)
+  out.src = last.src || null;
+  out.ref = last.ref ?? null;
+  out.opId = last.opId || null;
   const bookingTotal = c.kind === 'booking' && last.opId ? Number(parse(qq().op.get(last.opId)?.form, {})?.total) || null : null;
-  if (money) {
+  // Закрытая аренда за последние 60 дней — залог ещё у нас? (кнопка «Вернуть залог»; сумма — только с правом на деньги)
+  const recentClosed = c.kind === 'rent' && !c.open && (c.end ?? now) > now - 60 * DAY_MS;
+  if (money || recentClosed) {
     const items = [];
     for (const vid of new Set(c.parts.map((p) => p.v.id))) {
       const v = getVehicle(vid);
       if (v) items.push(...(moneyByCard(v, (build().byVehicle.get(vid) || []), now).get(c.id) || []));
     }
     items.sort((a, b) => String(b.at).localeCompare(String(a.at)));
-    out.money = { ...moneySum(c, items, contract, bookingTotal), items: items.map(({ moveId, opId, eventId, contractId, expenseId, messageId, ...x }) => x) };
-    if (out.money.debt > 50) out.problems.push({ level: 'warn', code: 'debt', sum: out.money.debt });
+    const sum = moneySum(c, items, contract, bookingTotal);
+    if (recentClosed && contract) {
+      out.depositHeld = sum.depositIn > 0 ? sum.depositIn - sum.depositOut > 50 : Number(contract.data?.deposit) > 0 && !sum.depositOut;
+    }
+    if (money) {
+      out.money = { ...sum, items: items.map(({ moveId, opId, eventId, contractId, expenseId, messageId, ...x }) => x) };
+      if (out.money.debt > 50) out.problems.push({ level: 'warn', code: 'debt', sum: out.money.debt });
+    }
   }
   // Клиент в CRM — ссылкой
   if (c.client?.phone) {
@@ -712,7 +725,8 @@ export function presetSwapMode(eventId, plate, mode, staff) {
 /* ------------------------------------------------------------ Маршруты */
 
 const mayView = (staff) => can(staff, 'fleet.view') || can(staff, 'fleet.edit') || can(staff, 'crm.view') || can(staff, 'docs.view') || can(staff, 'docs.edit');
-const opts = (staff) => ({ contacts: can(staff, 'clients.view'), money: can(staff, 'finance.view') || can(staff, 'fleet.edit') });
+// Деньги сделки видят все, кто работает с клиентами (менеджер, курьер, финансист, владелец); общие кассы — нет
+const opts = (staff) => ({ contacts: can(staff, 'clients.view'), money: can(staff, 'finance.view') || can(staff, 'fleet.edit') || can(staff, 'clients.view') });
 const need = (staff) => { if (!mayView(staff)) throw new HttpError(403, 'no_section_access'); };
 
 /** GET /api/staff/deals?vehicleId= */
@@ -729,7 +743,10 @@ export async function dealRoute(staff, req, res, url) {
   const id = url.searchParams.get('id');
   const c = id ? dealById(id) : dealByNo(url.searchParams.get('no'));
   if (!c) throw new HttpError(404, 'not_found');
-  sendJson(res, 200, { card: await full(c, opts(staff)), canMoney: opts(staff).money, canEdit: can(staff, 'fleet.edit') });
+  const card = await full(c, opts(staff));
+  // Бронь из портала: отменить и поменять технику — как во вкладке «Операции» (те же права)
+  if (card.kind === 'booking' && card.src === 'portal' && ['planned', 'waiting', 'missed'].includes(card.state)) card.ops = opsRights(`ev${card.ref}`, staff);
+  sendJson(res, 200, { card, canMoney: opts(staff).money, canEdit: can(staff, 'fleet.edit') });
 }
 
 /** GET /api/staff/deals/find?q= */

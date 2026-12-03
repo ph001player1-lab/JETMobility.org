@@ -2460,7 +2460,8 @@ body.in-game.as-barmode:not(.gm-full) .gm-stage { height: calc(100dvh - 216px); 
 .dl-line { overflow-x: auto; overflow-y: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); scrollbar-width: thin; }
 .dl-track { position: relative; }
 .dl-month { position: absolute; top: 0; bottom: 0; padding: 5px 6px; border-left: 1px dashed var(--line); font-size: 12px; font-weight: 700; color: var(--muted); white-space: nowrap; text-transform: capitalize; pointer-events: none; }
-.dl-today { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--brand); z-index: 3; pointer-events: none; }
+/* Линия «сегодня» — под вагончиками (не перечёркивает текст), подпись — в шапке над ними */
+.dl-today { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--brand); z-index: 0; pointer-events: none; }
 .dl-today span { position: absolute; top: 24px; left: 4px; padding: 0 6px; border-radius: 999px; background: var(--brand); color: var(--brand-ink); font-size: 11px; font-weight: 700; line-height: 18px; white-space: nowrap; }
 .dl-blk { position: absolute; height: 54px; display: grid; align-content: center; gap: 1px; padding: 4px 8px 7px; overflow: hidden; border: 1px solid var(--k, var(--line)); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; z-index: 1; }
 .dl-blk b, .dl-blk span, .dl-blk small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2482,7 +2483,7 @@ body.in-game.as-barmode:not(.gm-full) .gm-stage { height: calc(100dvh - 216px); 
 .dl-blk--plan { border-style: dashed; background: transparent; cursor: default; }
 .dl-blk--ws { border: 1px dashed var(--muted); background: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--muted) 14%, transparent) 6px 12px); cursor: default; }
 .dl-blk--ws::after { display: none; }
-.dl-blk--ws.dl-blk--act { cursor: pointer; }
+.dl-blk--ws.dl-blk--act, .dl-blk--plan.dl-blk--act { cursor: pointer; }
 .dl-blk .dl-blk__act { color: var(--brand); font-weight: 700; }
 .dl-legend { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
 .dl-key { display: inline-block; width: 16px; height: 10px; border-radius: 3px; border: 1px solid var(--line); vertical-align: middle; }
@@ -2568,6 +2569,11 @@ button.dl-doc:hover { border-color: var(--brand); }
 .dl-form .vh-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .dl-hist ol { display: grid; gap: 3px; margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
 .dl-card > .btn { justify-self: start; }
+/* Этап 2: кнопки действий в карточке */
+.dl-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.dl-acts .btn { min-height: 38px; }
+.dl-danger { color: var(--rent); border-color: color-mix(in srgb, var(--rent) 45%, var(--line)); }
+@media (max-width: 520px) { .dl-acts .btn { flex: 1 1 calc(50% - 6px); justify-content: center; } }
 @media (max-width: 520px) {
   .dl-dl { grid-template-columns: 1fr; gap: 0; }
   .dl-dl dd { margin-bottom: 6px; }

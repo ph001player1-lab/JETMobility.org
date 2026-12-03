@@ -150,8 +150,9 @@
       groups.now.sort((a, b) => a.span.from.localeCompare(b.span.from));
       groups.future.sort((a, b) => a.span.from.localeCompare(b.span.from));
       groups.past.sort((a, b) => (b.end || b.span.to).localeCompare(a.end || a.span.to));
+      const planBtn = ctx.mayOp?.('service') ? `<button type="button" class="link jr-small" data-dl-plan="${data.vehicleId}">🔧 ${esc(tr('В ремонт / ТО'))}</button>` : '';
       const plan = data.plan ? `<div class="dl-row dl-row--future dl-row--plan"><span class="dl-ic dl-ic--service">${ICON.service_plan}</span>
-        <span class="dl-row__main"><b>${esc(tr('ТО по плану'))}</b><span class="dl-row__sub">${esc([d(data.plan.from), data.plan.km ? `${data.plan.km} km` : ''].filter(Boolean).join(' · '))}</span></span></div>` : '';
+        <span class="dl-row__main"><b>${esc(tr('ТО по плану'))}</b><span class="dl-row__sub">${esc([d(data.plan.from), data.plan.km ? `${data.plan.km} km` : ''].filter(Boolean).join(' · '))}</span>${planBtn}</span></div>` : '';
       const ws = data.wsOnly.map((w) => `<div class="dl-row dl-row--ws"><span class="dl-ic">🗂</span>
         <span class="dl-row__main"><b>${esc(tr('Только в Автопрокате'))}: ${esc(ctx.statusName(w.kind))}</b><span class="dl-row__sub">${esc(`${d(w.from)} → ${d(w.to)}`)} · ${esc(tr('в портале на эти дни ничего'))}</span>
         ${w.kind === 'reserve' && ctx.canBook?.() ? `<button type="button" class="link jr-small" data-vh-planws="${data.vehicleId}:${w.from}:${w.to}">＋ ${esc(tr('Внести бронь в портал'))}</button>` : ''}</span></div>`).join('');
@@ -207,7 +208,9 @@
         const top = HEAD_H + it.lane * LANE_H;
         const box = `left:${it.left}px;width:${Math.max(it.w, MIN_W)}px;top:${top}px;--d:${it.w}px`;
         if (it.plan) {
-          return `<div class="dl-blk dl-blk--plan" style="${box}" title="${esc(tr('ТО по плану'))}"><b>${ICON.service_plan} ${esc(tr('ТО по плану'))}</b><small>${esc(d(it.plan.from))}</small></div>`;
+          const act = ctx.mayOp?.('service') ? ` data-dl-plan="${data.vehicleId}"` : '';
+          const tag = act ? 'button type="button"' : 'div';
+          return `<${tag} class="dl-blk dl-blk--plan${act ? ' dl-blk--act' : ''}"${act} style="${box}" title="${esc(tr('ТО по плану'))}"><b>${ICON.service_plan} ${esc(tr('ТО по плану'))}</b><small>${esc(d(it.plan.from))}</small>${act ? `<small class="dl-blk__act">🔧 ${esc(tr('В ремонт / ТО'))}</small>` : ''}</${act ? 'button' : 'div'}>`;
         }
         if (it.ws) {
           // Бронь только в Автопрокате — кнопкой «Внести бронь в портал» (форма брони с этой техникой и датами)
@@ -445,7 +448,7 @@
     function editHtml(c) {
       const e = c.edit;
       if (!e || !st.canEdit) return '';
-      if (!st.edit) return `<button type="button" class="btn btn--small" data-dl-edit>✏️ ${esc(tr('Изменить даты и клиента'))}</button>`;
+      if (!st.edit) return '';
       const isRent = e.kind === 'rent';
       return `<form class="dl-form" data-dl-form novalidate>
         <div class="dl-form__row">
@@ -461,6 +464,52 @@
         <div class="vh-actions"><button type="submit" class="btn btn--small btn--primary"${st.saving ? ' disabled' : ''}>${esc(tr('Сохранить'))}</button>
           <button type="button" class="btn btn--small" data-dl-editclose>${esc(tr('Отмена'))}</button></div>
       </form>`;
+    }
+
+    /* ---------------------------------------------- Этап 2: кнопки действий */
+
+    /** Что можно сделать с карточкой сейчас — готовые формы «＋ Операция», договор, «Операции» */
+    function actionsHtml(c) {
+      const may = (kind) => Boolean(ctx.mayOp?.(kind));
+      const btn = (act, icon, label, cls = '') => `<button type="button" class="btn btn--small${cls}" data-dl-act="${act}">${icon} ${esc(tr(label))}</button>`;
+      const b = [];
+      if (c.kind === 'rent') {
+        if (c.state === 'active' || c.state === 'overdue') {
+          if (may('return')) b.push(btn('return', '↩️', 'Принять возврат', ' btn--primary'));
+          if (c.contract && may('extend')) b.push(btn('extend', '📅', 'Продлить'));
+          if (c.contract && may('swap')) b.push(btn('swap', '🔁', 'Замена техники'));
+          if (may('income')) b.push(btn('income', '💰', 'Оплата'));
+        } else if (c.depositHeld && may('deposit_refund')) b.push(btn('deposit_refund', '💵', 'Вернуть залог', ' btn--primary'));
+      } else if (c.kind === 'booking' && ['planned', 'waiting', 'missed'].includes(c.state)) {
+        if (ctx.canIssue?.()) b.push(btn('issue', '🔑', 'Выдать', ' btn--primary'));
+        if (c.ops?.canEdit) b.push(btn('other', '🔁', 'Другая машина'));
+        if (c.ops?.canCancel) b.push(btn('cancel', '✖', 'Отменить', ' dl-danger'));
+      } else if (c.kind === 'service' && c.state === 'active') {
+        if (may('service')) b.push(btn('ready', '✅', 'Готово — из ремонта', ' btn--primary'));
+        if (may('expense')) b.push(btn('expense', '🧾', 'Расход на ремонт'));
+      }
+      if (c.edit && st.canEdit && !st.edit) b.push(btn('edit', '✏️', 'Даты и клиент'));
+      return b.length ? `<div class="dl-acts">${b.join('')}</div>` : '';
+    }
+
+    /** Кнопка карточки: окно карточки закрываем — дальше своя форма (после неё «Парк» и карточки обновятся) */
+    function doAct(a) {
+      const c = st.card;
+      if (!c) return;
+      if (a === 'edit') { st.edit = true; st.msg = null; paint(); return; }
+      const vehicleId = c.vehicleId;
+      const forOp = { vehicleId, contractId: c.contract?.id || 0 };
+      close();
+      forget();
+      if (['return', 'extend', 'swap', 'deposit_refund'].includes(a)) ctx.openOp(a, forOp);
+      else if (a === 'income') ctx.openOp('income', { ...forOp, form: { income: { category: 'rent' } } });
+      else if (a === 'ready') ctx.openOp('service', { vehicleId, form: { action: 'from_repair' } });
+      else if (a === 'expense') ctx.openOp('expense', { vehicleId, form: { expense: { category: 'repair' } } });
+      else if (a === 'issue') {
+        ctx.newContract({ vehicleId, from: c.from ? `${c.from}T12:00` : undefined, to: c.to ? `${c.to}T12:00` : undefined,
+          ...(c.opId ? { bookingOpId: c.opId } : {}), renter: { name: c.client?.name || '', phone: c.client?.phone || '' } });
+      } else if (a === 'other' && c.ops) ctx.openOpsCard(c.ops.id, 'edit');
+      else if (a === 'cancel' && c.ops) ctx.openOpsCard(c.ops.id, 'cancel');
     }
 
     function cardHtml(c) {
@@ -485,6 +534,7 @@
           <button type="button" class="icon-btn icon-btn--plain" data-dl-close aria-label="×">×</button>
         </div>
         ${stepsOf(c)}
+        ${actionsHtml(c)}
         <dl class="dl-dl">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>
         ${probs.length ? `<div class="dl-probs"><b>${esc(tr('Ошибки этой карточки'))}</b>${probs.map(problemHtml).join('')}</div>` : ''}
         ${swapsHtml(c)}
@@ -567,7 +617,7 @@
 
     function onClick(event) {
       const t = event.target;
-      const el = t.closest('[data-dl-open], [data-dl-view], [data-dl-more], [data-dl-close], [data-dl-back], [data-dl-edit], [data-dl-editclose], [data-dl-swap], [data-dl-doc], [data-dl-client], [data-dl-vehicle]');
+      const el = t.closest('[data-dl-open], [data-dl-view], [data-dl-more], [data-dl-close], [data-dl-back], [data-dl-edit], [data-dl-editclose], [data-dl-swap], [data-dl-doc], [data-dl-client], [data-dl-vehicle], [data-dl-act], [data-dl-plan]');
       if (!el) return false;
       const ds = el.dataset;
       const inDialog = Boolean(el.closest('#dl-dialog'));
@@ -592,6 +642,9 @@
       if (ds.dlDoc) { close(); ctx.openContract(Number(ds.dlDoc)); return true; }
       if (ds.dlClient) { close(); ctx.openClient(Number(ds.dlClient)); return true; }
       if (ds.dlVehicle) { close(); ctx.openVehicle(ds.dlVehicle); return true; }
+      if (ds.dlAct) { doAct(ds.dlAct); return true; }
+      // ТО по плану: форма «Сервис» с этой техникой
+      if (ds.dlPlan) { forget(); ctx.openOp('service', { vehicleId: Number(ds.dlPlan), form: { action: 'maintenance' } }); return true; }
       return false;
     }
 

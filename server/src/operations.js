@@ -184,7 +184,13 @@ export async function opVehicle(staff, req, res, url) {
   if (!anyKind(staff)) throw new HttpError(403, 'no_section_access');
   const v = getVehicle(url.searchParams.get('id'));
   if (!v) throw new HttpError(404, 'not_found');
-  sendJson(res, 200, await vehicleState({ plate: v.plate, plateNumber: v.plate.replace(/\D/g, ''), model: vehicleName(v) }, url.searchParams.get('lang') === 'en' ? 'en' : 'ru'));
+  const lang = url.searchParams.get('lang') === 'en' ? 'en' : 'ru';
+  const state = await vehicleState({ plate: v.plate, plateNumber: v.plate.replace(/\D/g, ''), model: vehicleName(v) }, lang);
+  // Из карточки аренды: договор этой аренды (возврат залога после возврата техники, замена, продление)
+  const cid = Number(url.searchParams.get('contractId')) || 0;
+  const chosen = cid ? contractById(cid) : null;
+  if (chosen) state.contract = contractView(chosen, lang);
+  sendJson(res, 200, state);
 }
 
 /** GET /api/staff/op/quote?vehicleId=&from=&to= — цена брони по «Прайсу» (сутки, сумма, залог) */

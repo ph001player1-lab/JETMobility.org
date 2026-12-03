@@ -871,6 +871,9 @@
     // Операция — окном поверх игры: сохранили и закрыли — снова в игре на том же месте
     openOp: (kind, prefill = {}) => (kind ? op.openKind(kind, prefill) : op.open()),
     newContract: (prefill = {}) => { setTab('docs', { viaGame: true }); docs.openNew(prefill); },
+    // Карточка брони или аренды — окном поверх игры («Входящие»: выдача и возврат)
+    openDeal: (id) => deals.open(Number(id)),
+    dealNo: (d) => deals.noOf(d),
     openRequests: (filter = 'all') => { state.reqFilter = filter; setTab('requests', { viaGame: true }); },
     // Карточка заявки — окном поверх игры (бронь из неё — тоже окном)
     openRequest: (id) => {
@@ -913,7 +916,7 @@
     if (gameLoading) return;
     gameLoading = true;
     const script = document.createElement('script');
-    script.src = 'game.js?v=18';
+    script.src = 'game.js?v=19';
     script.onload = () => { gameLoading = false; if (state.tab === 'game' && window.STAFF_GAME) window.STAFF_GAME.mount($('#view'), gamePortal); };
     script.onerror = () => { gameLoading = false; if (state.tab === 'game') $('#view').innerHTML = `<div class="empty">${esc(t('app.loadFailed'))}</div>`; };
     document.head.append(script);
@@ -1322,7 +1325,7 @@
     newContractFromDraft: (draft) => { setTab('docs'); docs.openNewFromDraft(draft); },
     openContract: (id) => openContract(id),
     // Подтвердили — статусы и документы поменялись
-    onApplied: () => { loadData(); if (state.tab === 'docs') docs.load(); if (state.tab === 'finance') finance.load(); },
+    onApplied: () => { deals.forget(); loadData(); if (state.tab === 'docs') docs.load(); if (state.tab === 'finance') finance.load(); },
     onClosed: () => refreshOpBadge()
   });
 
@@ -1354,7 +1357,7 @@
     newContract: (prefill) => newContract(prefill),
     canDocs: () => can('docs.edit'),
     // Отменили или поменяли — статусы и деньги поменялись
-    onChanged: () => { loadData(); }
+    onChanged: () => { deals.forget(); loadData(); }
   });
 
   /* ------------------------------------------- «Помощник» сотрудников (кнопка ✨) */
@@ -1464,7 +1467,13 @@
     openContract: (id) => openContract(id),
     openClient: (id) => openClient(id),
     openVehicle: (plate) => openVehicle(plate),
-    reloadFleet: async () => { await loadData(); render(); }
+    reloadFleet: async () => { await loadData(); render(); },
+    // Этап 2 — кнопки в карточке: готовые формы «＋ Операция», договор, «Операции»
+    mayOp: (kind) => mayOp(kind),
+    canIssue: () => can('docs.edit'),
+    openOp: (kind, prefill) => op.openKind(kind, prefill),
+    newContract: (prefill) => newContract(prefill),
+    openOpsCard: (id, mode) => ops.openCard(id, { mode })
   });
 
   /* ---------------------------------------------------------- Вкладка «CRM» */
