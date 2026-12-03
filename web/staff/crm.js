@@ -332,6 +332,7 @@
           </section>
           <section class="card fin-sec"><h3>${trRu('Сейчас')}</h3>${nowBlock(card)}${actionsBlock(card)}</section>
           ${contractsBlock(card)}
+          ${ctx.dealsBlock ? ctx.dealsBlock(card.deals || []) : ''}
           <section class="card fin-sec"><h3>${trRu('Итоги')}</h3>
             <div class="stats crm-stats">
               <div class="stat"><div class="stat__label">${trRu('Аренд')}</div><div class="stat__value">${esc(num(s.rentals))}</div></div>

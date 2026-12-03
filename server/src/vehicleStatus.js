@@ -121,7 +121,15 @@ const parseJson = (text) => { try { return JSON.parse(text || '{}'); } catch { r
 /* ------------------------------------------------------- Хронология техники */
 
 let cache = null;
-export const invalidateStatuses = () => { cache = null; };
+let histCache = null;
+export const invalidateStatuses = () => { cache = null; histCache = null; };
+
+/** Хронология всей техники (для карточек брони, аренды, сервиса): та же, по которой считаются статусы */
+export function statusHistories(now = Date.now()) {
+  if (histCache && now - histCache.at < CACHE_MS) return histCache.value;
+  histCache = { at: now, value: histories() };
+  return histCache.value;
+}
 
 /** «Contact: +66 81 234 5678 Ivan» из отчёта группы → { name, phone } */
 export function contactOf(text) {
@@ -151,28 +159,38 @@ function histories() {
   for (const e of q.events.all()) {
     const client = e.client_name || e.client_phone ? { name: e.client_name || '', phone: e.client_phone || '' } : null;
     items.push({ plate: e.plate_key, ts: Date.parse(e.at), kind: `p_${e.kind}`, role: 'main', from: e.date_from, to: e.date_to, src: 'portal', ref: e.id, by: e.by_name || e.by_email, client, docId: e.doc_id || null,
-      fixed: Boolean(e.edited_at), fixAt: e.edited_at ? Date.parse(e.edited_at) : null, fixFrom: e.kind === 'rent' && isIso(e.date_from) ? e.date_from : null });
+      fixed: Boolean(e.edited_at), fixAt: e.edited_at ? Date.parse(e.edited_at) : null, fixFrom: e.kind === 'rent' && isIso(e.date_from) ? e.date_from : null,
+      opId: e.op_id || null, note: e.note || null });
   }
   items.sort((a, b) => a.ts - b.ts);
 
   const byPlate = new Map();
   const stateOf = (plate) => {
-    if (!byPlate.has(plate)) byPlate.set(plate, { rent: null, rents: [], bookings: [], last: null, log: [] });
+    if (!byPlate.has(plate)) byPlate.set(plate, { rent: null, rents: [], bookings: [], allBookings: [], last: null, log: [] });
     return byPlate.get(plate);
   };
+  // Шаг для карточек брони, аренды и сервиса: что было, когда, кто, откуда
+  const stepOf = (it) => ({ kind: it.kind, ts: it.ts, src: it.src, ref: it.ref, by: it.by || null, to: it.to || null, role: it.role, opId: it.opId || null, note: it.note || null });
   for (const it of items) {
     if (!it.plate) continue;
     const st = stateOf(it.plate);
-    const close = () => { if (st.rent) { st.rents.push({ from: st.rent.start, to: it.ts, client: st.rent.client || st.rent.contact || null }); st.rent = null; } };
+    // Закрытая аренда: для занятости — с/по и клиент; для карточек — вся аренда (откуда, шаги, чем закрыли)
+    const close = () => {
+      if (!st.rent) return;
+      st.rents.push({ ...st.rent, from: st.rent.start, to: it.ts, client: st.rent.client || st.rent.contact || null, end: it.ts, closedBy: stepOf(it) });
+      st.rent = null;
+    };
     const open = () => {
       close();
       // Кто арендует: событие портала (клиент, договор) или отчёт группы (клиент — по CRM)
       // Начало аренды — время отчёта или исправленная дата (полдень)
       st.rent = { start: it.fixFrom ? dayStart(it.fixFrom) + 12 * 3600000 : it.ts, until: it.to, src: it.src, ref: it.ref, client: it.client || null, contact: it.contact || null,
-        docId: it.docId || null, fixed: it.fixed || false, fixAt: it.fixAt || null };
+        docId: it.docId || null, fixed: it.fixed || false, fixAt: it.fixAt || null, opener: stepOf(it), steps: [stepOf(it)], bookings: [] };
       // Выдача по брони: бронь на эти дни выполнена
       const day = dayOf(it.ts);
-      st.bookings = st.bookings.filter((b) => !(b.from <= addDays(day, 1) && b.to >= addDays(day, -1)));
+      const done = st.bookings.filter((b) => b.from <= addDays(day, 1) && b.to >= addDays(day, -1));
+      for (const b of done) { b.issued = { ts: it.ts, src: it.src, ref: it.ref }; st.rent.bookings.push(b); }
+      st.bookings = st.bookings.filter((b) => !done.includes(b));
     };
     switch (it.kind) {
       case 'issue': case 'p_rent': st.closedFix = null; open(); break;
@@ -183,6 +201,7 @@ function histories() {
           // Дату возврата, исправленную в карточке, меняют только отчёты после исправления
           if (it.to && (!st.rent.until || it.to > st.rent.until) && !(st.rent.fixAt && it.ts < st.rent.fixAt)) st.rent.until = it.to;
           if (!st.rent.client && !st.rent.contact && it.contact) st.rent.contact = it.contact;
+          st.rent.steps.push(stepOf(it));
         } else open();
         break;
       case 'return': close(); break;
@@ -194,7 +213,10 @@ function histories() {
       case 'booking': case 'p_reserve':
         if (it.role === 'main' || it.src === 'portal') {
           const from = it.from || dayOf(it.ts);
-          st.bookings.push({ from, to: it.to && it.to >= from ? it.to : from, at: it.ts, src: it.src, ref: it.ref, client: it.client || null, contact: it.contact || null, docId: it.docId || null, fixed: it.fixed || false });
+          const b = { from, to: it.to && it.to >= from ? it.to : from, at: it.ts, src: it.src, ref: it.ref, client: it.client || null, contact: it.contact || null, docId: it.docId || null, fixed: it.fixed || false,
+            by: it.by || null, opId: it.opId || null, note: it.note || null };
+          st.bookings.push(b);
+          st.allBookings.push(b);
         }
         break;
       default: break;
@@ -220,7 +242,9 @@ export function portalSnapshot(units, now = Date.now()) {
   if (cache && now - cache.at < CACHE_MS && cache.units === units && cache.ws === ws) return cache.snapshot;
   const windowFrom = now - WINDOW_BACK_DAYS * DAY_MS;
   const windowTo = now + WINDOW_DAYS * DAY_MS;
+  // Статусы — по свежей хронологии (как раньше); её же берут карточки брони, аренды и сервиса
   const hist = histories();
+  histCache = { at: now, value: hist };
   const today = dayOf(now);
   const wsByPlate = new Map((ws?.cars || []).map((c) => [keyOf(c.plate), c]));
   const checks = new Map(q.checks.all().map((c) => [c.plate_key, c]));

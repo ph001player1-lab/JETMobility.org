@@ -2445,3 +2445,131 @@ body.in-game.as-barmode:not(.gm-full) .gm-stage { height: calc(100dvh - 216px); 
   body.gm-full .as-dockbar .bt-bar__text { padding: 5px 4px; font-size: 15px; line-height: 20px; max-height: 80px; }
 }
 .set-bad { color: var(--rent); font-weight: 600; }
+
+/* ==== Карточки брони, аренды и сервиса (Б-0431, А-0412, С-0077) ==== */
+.dl-row--rent, .dl-blk--rent, .dl-ic--rent, .dl-card--rent, .dl-key--now { --k: var(--rent); --kb: var(--rent-bg); }
+.dl-row--booking, .dl-blk--booking, .dl-ic--booking, .dl-card--booking { --k: var(--reserve); --kb: var(--reserve-bg); }
+.dl-row--service, .dl-blk--service, .dl-ic--service, .dl-card--service, .dl-row--plan, .dl-blk--plan { --k: var(--service); --kb: var(--service-bg); }
+.dl-sec { display: grid; gap: 8px; margin-top: 4px; min-width: 0; }
+.dl-sec__head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dl-views { display: flex; gap: 6px; margin-left: auto; }
+.dl-views .chip { min-height: 30px; padding: 0 10px; font-size: 13px; }
+.dl-errpill { background: var(--rent-bg); color: var(--rent); }
+
+/* Лента дат (компьютер) */
+.dl-line { overflow-x: auto; overflow-y: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); scrollbar-width: thin; }
+.dl-track { position: relative; }
+.dl-month { position: absolute; top: 0; bottom: 0; padding: 5px 6px; border-left: 1px dashed var(--line); font-size: 12px; font-weight: 700; color: var(--muted); white-space: nowrap; text-transform: capitalize; pointer-events: none; }
+.dl-today { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--brand); z-index: 3; pointer-events: none; }
+.dl-today span { position: absolute; top: 24px; left: 4px; padding: 0 6px; border-radius: 999px; background: var(--brand); color: var(--brand-ink); font-size: 11px; font-weight: 700; line-height: 18px; white-space: nowrap; }
+.dl-blk { position: absolute; height: 54px; display: grid; align-content: center; gap: 1px; padding: 4px 8px 7px; overflow: hidden; border: 1px solid var(--k, var(--line)); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; z-index: 1; }
+.dl-blk b, .dl-blk span, .dl-blk small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dl-blk b { font-size: 13px; }
+.dl-blk span { font-size: 12px; }
+.dl-blk small { font-size: 11px; color: var(--muted); }
+/* Полоска снизу — настоящая длина по датам (вагончик бывает шире — чтобы подпись читалась) */
+.dl-blk::after { content: ""; position: absolute; left: 0; bottom: 0; height: 4px; width: var(--d, 100%); background: var(--k, var(--muted)); }
+.dl-blk:hover, .dl-blk:focus-visible { z-index: 4; box-shadow: 0 4px 14px rgba(15, 27, 42, .18); }
+.dl-blk--past { background: var(--surface-2); color: var(--muted); border-color: var(--line); }
+.dl-blk--past b { color: var(--text); opacity: .8; }
+.dl-blk--past::after { opacity: .45; }
+.dl-blk--now { background: var(--kb); border-width: 2px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--k) 25%, transparent); z-index: 2; }
+.dl-blk--future { border-style: dashed; }
+.dl-blk--warn { border-color: var(--reserve); border-width: 2px; }
+.dl-blk--bad { border-color: var(--rent); border-width: 2px; background: var(--rent-bg); }
+.dl-blk--off { opacity: .55; }
+.dl-blk--off b { text-decoration: line-through; }
+.dl-blk--plan { border-style: dashed; background: transparent; cursor: default; }
+.dl-blk--ws { border: 1px dashed var(--muted); background: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--muted) 14%, transparent) 6px 12px); cursor: default; }
+.dl-blk--ws::after { display: none; }
+.dl-blk--ws.dl-blk--act { cursor: pointer; }
+.dl-blk .dl-blk__act { color: var(--brand); font-weight: 700; }
+.dl-legend { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+.dl-key { display: inline-block; width: 16px; height: 10px; border-radius: 3px; border: 1px solid var(--line); vertical-align: middle; }
+.dl-key--past { background: var(--surface-2); }
+.dl-key--now { background: var(--kb); border: 2px solid var(--k); }
+.dl-key--future { background: var(--surface); border: 1px dashed var(--muted); }
+.dl-errs { display: grid; gap: 6px; }
+.dl-errs__row { padding: 4px 0 4px 10px; border-left: 3px solid var(--rent); }
+.dl-errs__row .link { padding: 0; }
+
+/* Список (телефон и «Список») */
+.dl-list { display: grid; gap: 6px; }
+.dl-grp { margin-top: 6px; font-size: 12px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.dl-grp:first-child { margin-top: 0; }
+.dl-row { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text); cursor: pointer; min-width: 0; }
+.dl-row:hover { border-color: var(--k, var(--muted)); }
+.dl-row:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.dl-row--now { border-color: var(--k); background: var(--kb); box-shadow: inset 4px 0 0 var(--k); }
+.dl-row--future { border-style: dashed; border-color: var(--k, var(--line)); }
+.dl-row--past { background: var(--surface-2); }
+.dl-row--warn { border-color: var(--reserve); }
+.dl-row--bad { border-color: var(--rent); border-width: 2px; }
+.dl-row--plan, .dl-row--ws { cursor: default; }
+.dl-row--ws { border-style: dashed; background: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--muted) 12%, transparent) 6px 12px); }
+.dl-ic { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--kb, var(--surface-2)); font-size: 17px; font-weight: 800; }
+.dl-row--ws .dl-ic { font-size: 11px; color: var(--muted); }
+.dl-row__main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.dl-row__sub { display: block; font-size: 13px; color: var(--muted); }
+.dl-go { flex: none; align-self: center; font-size: 22px; line-height: 1; color: var(--muted); }
+.dl-prob { margin-top: 3px; font-size: 13px; font-weight: 600; }
+.dl-prob--bad { color: var(--rent); }
+.dl-prob--warn { color: var(--warn); }
+.dl-prob--info { color: var(--muted); font-weight: 400; }
+.dl-prob .link { padding: 0; }
+.dl-more { justify-self: start; }
+.dl-hits { margin: 0 0 10px; }
+.dl-client .dl-list { margin-top: 4px; }
+
+/* Окно карточки */
+.dl-sheet { width: min(660px, calc(100% - 16px)); overflow: hidden; }
+.dl-sheet .sheet__body { max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
+.dl-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.dl-state { background: var(--kb, var(--surface-2)); color: var(--k, var(--text)); }
+.dl-state--past { background: var(--surface-2); color: var(--muted); }
+.dl-state--bad { background: var(--rent-bg); color: var(--rent); }
+.dl-back { padding: 0 0 4px; font-size: 13px; }
+.dl-steps { display: flex; margin: 4px 0 0; padding: 8px 0 0; list-style: none; overflow-x: auto; scrollbar-width: none; }
+.dl-steps::-webkit-scrollbar { display: none; }
+.dl-steps li { position: relative; flex: 1 0 92px; padding: 10px 4px 0; border-top: 3px solid var(--line); text-align: center; font-size: 13px; }
+.dl-steps li::before { content: ""; position: absolute; top: -8px; left: 50%; width: 13px; height: 13px; margin-left: -6.5px; border-radius: 50%; background: var(--surface); border: 2px solid var(--line); }
+.dl-steps li b, .dl-steps li small { display: block; }
+.dl-steps li small { color: var(--muted); font-size: 12px; }
+.dl-steps li .link { padding: 0; font: inherit; color: inherit; }
+.dl-steps li .link b { color: var(--brand); }
+.dl-steps li.is-done { border-top-color: var(--k, var(--free)); }
+.dl-steps li.is-done::before { background: var(--k, var(--free)); border-color: var(--k, var(--free)); }
+.dl-steps li.is-cur::before { background: var(--surface); border-color: var(--brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 25%, transparent); }
+.dl-steps li.is-cur b { color: var(--brand); }
+.dl-steps li.is-bad { border-top-color: var(--rent); }
+.dl-steps li.is-bad::before { border-color: var(--rent); background: var(--rent-bg); }
+.dl-steps li.is-bad b { color: var(--rent); }
+.dl-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 14px; }
+.dl-dl dt { color: var(--muted); font-size: 13px; }
+.dl-dl dd { margin: 0; overflow-wrap: anywhere; }
+.dl-dl .link { padding: 0; }
+.dl-probs { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--rent); border-radius: 12px; background: var(--rent-bg); }
+.dl-block { display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+.dl-money { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px; }
+.dl-m { display: grid; gap: 2px; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); font-size: 12px; color: var(--muted); }
+.dl-m b { font-size: 16px; color: var(--text); }
+.dl-m--bad { background: var(--rent-bg); }
+.dl-m--bad b { color: var(--rent); }
+.dl-pays summary, .dl-hist summary { cursor: pointer; font-weight: 700; font-size: 14px; }
+.dl-docs { display: flex; gap: 6px; flex-wrap: wrap; }
+.dl-doc { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; }
+button.dl-doc { cursor: pointer; }
+button.dl-doc:hover { border-color: var(--brand); }
+.dl-swap { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.dl-swap__btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.dl-swap__btns .chip { min-height: 32px; font-size: 13px; }
+.dl-form { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.dl-form__row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 10px; }
+.dl-form .vh-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.dl-hist ol { display: grid; gap: 3px; margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
+.dl-card > .btn { justify-self: start; }
+@media (max-width: 520px) {
+  .dl-dl { grid-template-columns: 1fr; gap: 0; }
+  .dl-dl dd { margin-bottom: 6px; }
+  .dl-sheet { width: 100%; max-height: 100%; border-radius: 16px 16px 0 0; margin-bottom: 0; }
+}

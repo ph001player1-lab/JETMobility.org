@@ -1,0 +1,749 @@
+/**
+ * ============================================================================
+ * Карточки: бронь (Б-0431), аренда (А-0412), сервис (С-0077)
+ * ============================================================================
+ * Каждая бронь, аренда и ремонт техники — своя карточка со сквозным номером
+ * (свой счётчик у каждого вида): даты, клиент, откуда взялась, шаги, договор
+ * и документы, деньги, история, ошибки. Руками карточки не заполняют — их
+ * собирают из того, что уже есть в портале:
+ *   — события статусов портала и «＋ Операция» (выдача, бронь, возврат, замена);
+ *   — отчёты рабочей группы WhatsApp (выдача, продление, оплата, возврат, замена, бронь);
+ *   — ремонт из карточки техники (журнал изменений «Парка»).
+ * Хранится только «паспорт» карточки: номер, откуда она (первое событие) и выбор
+ * при замене техники. Статусы, календарь, сайт и боты считаются как раньше.
+ *
+ * Замена техники посреди аренды — на выбор (в карточке аренды или в «＋ Операция»):
+ *   continue — та же аренда продолжается на новой технике (одна карточка у обеих машин);
+ *   new      — новая аренда со своим номером (ссылки «замена: из А-… / на А-…»).
+ *
+ * Ошибки — у своей карточки (прошлой, текущей или будущей): пересечение дат
+ * (с какой карточкой), срок прошёл, бронь не выдана, нет клиента, возврат не
+ * отмечен, нет акта возврата, долг по договору (суммы — тем, кому открыты оплаты).
+ *
+ *   GET  /api/staff/deals?vehicleId=        — карточки техники (было, сейчас, впереди)
+ *   GET  /api/staff/deal?id= | ?no=А-0412   — карточка целиком
+ *   GET  /api/staff/deals/find?q=           — поиск: номер, клиент, телефон, госномер
+ *   POST /api/staff/deal/swap { id, mode }  — замена: та же аренда или новая
+ * ============================================================================
+ */
+import * as db from './db.js';
+import { HttpError, sendJson, readJson } from './http.js';
+import { can } from './roles.js';
+import { statusHistories } from './vehicleStatus.js';
+import { listVehicles, getVehicle } from './fleetStore.js';
+import { isSold } from './sold.js';
+import { plateKey, portalSnapshotNow, invalidateFleet } from './fleet.js';
+import { contractFor, contractById, contractDocs } from './documents.js';
+import { vehiclePayments } from './vehiclePay.js';
+import { clientByContact } from './crm.js';
+import { todayIso } from './dates.js';
+
+const DAY_MS = 86400000;
+const BANGKOK_MS = 7 * 3600000;
+const CACHE_MS = 20 * 1000;
+export const DEAL_KINDS = ['rent', 'booking', 'service'];
+const SWAP_MODES = ['continue', 'new'];
+// Прошлые ошибки «бронь не выдана» — только свежие (старые отчёты группы без пары не шумят)
+const MISSED_DAYS = 14;
+
+db.raw.exec(`
+  CREATE TABLE IF NOT EXISTS deal_cards (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind       TEXT NOT NULL,
+    num        INTEGER,
+    origin     TEXT NOT NULL UNIQUE,
+    plate_key  TEXT,
+    start_at   TEXT,
+    swap_mode  TEXT,
+    swap_by    TEXT,
+    swap_at    TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS deal_cards_num ON deal_cards (kind, num);
+`);
+
+let Q = null;
+// Запросы к таблицам других модулей (op_drafts, expenses) — при первом вызове, когда они уже созданы
+const qq = () => Q || (Q = {
+  rows: db.raw.prepare('SELECT * FROM deal_cards'),
+  ins: db.raw.prepare('INSERT INTO deal_cards (kind, num, origin, plate_key, start_at, swap_mode, swap_by, swap_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+  setNum: db.raw.prepare('UPDATE deal_cards SET num = ? WHERE id = ?'),
+  max: db.raw.prepare('SELECT COALESCE(MAX(num), 0) n FROM deal_cards WHERE kind = ?'),
+  setSwap: db.raw.prepare('UPDATE deal_cards SET swap_mode = ?, swap_by = ?, swap_at = ? WHERE id = ?'),
+  byOrigin: db.raw.prepare('SELECT * FROM deal_cards WHERE origin = ?'),
+  repairs: db.raw.prepare(`SELECT id, at, by, plate, details FROM fleet_log WHERE action = 'update' AND instr(details, '"repair"') > 0 ORDER BY id`),
+  undoneReserves: db.raw.prepare("SELECT * FROM vehicle_events WHERE kind = 'reserve' AND undone_at IS NOT NULL ORDER BY at"),
+  serviceNotes: db.raw.prepare("SELECT * FROM vehicle_events WHERE kind IN ('service', 'free') AND undone_at IS NULL ORDER BY at"),
+  op: db.raw.prepare('SELECT id, form, state, state_at, state_by, state_reason, state_info FROM op_drafts WHERE id = ?')
+});
+
+const dayOf = (ms) => new Date(ms + BANGKOK_MS).toISOString().slice(0, 10);
+const dayStart = (iso) => Date.parse(`${iso}T00:00:00+07:00`);
+const iso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
+const parse = (text, fallback = null) => { try { return JSON.parse(text || 'null') ?? fallback; } catch { return fallback; } };
+const digits = (s) => String(s || '').replace(/\D/g, '');
+const phoneTail = (s) => digits(s).slice(-9);
+const normName = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+const clientOf = (c) => {
+  if (!c) return null;
+  const name = String(c.name || '').trim();
+  const phone = String(c.phone || '').trim();
+  return name || phone ? { name, phone } : null;
+};
+
+/* ------------------------------------------------------------------ Сбор */
+
+/** Все брони, аренды и ремонты из хронологии техники — «эпизоды» (у каждого своё происхождение) */
+function collect(now) {
+  const hist = statusHistories(now);
+  const vehicles = listVehicles().filter((v) => !isSold(v.plate));
+  const byKey = new Map();
+  for (const v of vehicles) { const k = plateKey(v.plate); if (k) byKey.set(k, v); }
+  const eps = [];
+
+  for (const [key, h] of hist) {
+    const v = byKey.get(key);
+    if (!v) continue;
+    const rents = [...h.rents, ...(h.rent ? [{ ...h.rent, end: null }] : [])];
+    for (const r of rents) {
+      if (!r.opener) continue;
+      eps.push({
+        kind: 'rent', origin: `rent:${r.src}:${r.ref}:${key}`, key, v, start: r.start, end: r.end ?? null, until: r.until || null,
+        src: r.src, ref: r.ref, client: clientOf(r.client || r.contact), docId: r.docId || null, fixed: Boolean(r.fixed),
+        opener: r.opener, steps: r.steps || [r.opener], closedBy: r.closedBy || null,
+        bookingOrigins: (r.bookings || []).map((b) => `booking:${b.src}:${b.ref}:${key}`)
+      });
+    }
+    for (const b of h.allBookings || []) {
+      eps.push({
+        kind: 'booking', origin: `booking:${b.src}:${b.ref}:${key}`, key, v, start: b.at, from: b.from, to: b.to, src: b.src, ref: b.ref,
+        client: clientOf(b.client || b.contact), docId: b.docId || null, fixed: Boolean(b.fixed), by: b.by || null, opId: b.opId || null, note: b.note || null,
+        issued: b.issued ? { ts: b.issued.ts, origin: `rent:${b.issued.src}:${b.issued.ref}:${key}` } : null, cancelled: null
+      });
+    }
+  }
+
+  // Брони портала, снятые отменой операции — «отменена»; выдачей по договору — «выдана»
+  for (const e of qq().undoneReserves.all()) {
+    const v = byKey.get(e.plate_key);
+    if (!v) continue;
+    const op = e.op_id ? qq().op.get(e.op_id) : null;
+    const info = parse(op?.state_info, {}) || {};
+    const issuedDoc = op?.state === 'issued' ? Number(info.docId) || null : null;
+    eps.push({
+      kind: 'booking', origin: `booking:portal:${e.id}:${e.plate_key}`, key: e.plate_key, v, start: Date.parse(e.at), from: e.date_from, to: e.date_to || e.date_from,
+      src: 'portal', ref: e.id, client: clientOf({ name: e.client_name, phone: e.client_phone }), docId: e.doc_id || null, fixed: Boolean(e.edited_at),
+      by: e.by_name || e.by_email || null, opId: e.op_id || null, note: e.note || null,
+      issued: issuedDoc ? { ts: Date.parse(op.state_at || e.undone_at), docId: issuedDoc, origin: null } : null,
+      cancelled: issuedDoc ? null : { ts: Date.parse(e.undone_at), by: op?.state_by || e.undone_by || null, reason: op?.state_reason || null }
+    });
+  }
+
+  // Ремонт: «в ремонте» в карточке техники (журнал «Парка») — от входа до выхода
+  const open = new Map();
+  const notes = qq().serviceNotes.all();
+  for (const r of qq().repairs.all()) {
+    const m = /^(\S+)\s*→\s*(\S+)$/.exec(String(parse(r.details, {})?.repair || ''));
+    const key = plateKey(r.plate);
+    const v = byKey.get(key);
+    if (!m || !v) continue;
+    const ts = Date.parse(r.at);
+    if (m[2] === 'in_repair' && !open.has(key)) {
+      const ep = { kind: 'service', origin: `service:log:${r.id}:${key}`, key, v, start: ts, end: null, by: r.by, steps: [{ kind: 'repair_in', ts, by: r.by }] };
+      open.set(key, ep);
+      eps.push(ep);
+    } else if (m[1] === 'in_repair' && m[2] !== 'in_repair') {
+      const ep = open.get(key) || (() => {
+        // Ремонт начался до журнала (перенос из таблицы) — начало неизвестно
+        const x = { kind: 'service', origin: `service:card:${key}:${v.id}`, key, v, start: null, end: null, steps: [] };
+        eps.push(x);
+        return x;
+      })();
+      ep.end = ts;
+      ep.steps.push({ kind: 'repair_out', ts, by: r.by });
+      open.delete(key);
+    }
+  }
+  for (const [key, v] of byKey) {
+    if (v.repair === 'in_repair' && !open.has(key) && !eps.some((e) => e.origin === `service:card:${key}:${v.id}`)) {
+      eps.push({ kind: 'service', origin: `service:card:${key}:${v.id}`, key, v, start: null, end: null, steps: [] });
+    }
+  }
+  // Что делали в ремонте: записки статусов «в ремонт» / «из ремонта»
+  for (const ep of eps) {
+    if (ep.kind !== 'service') continue;
+    const a = (ep.start ?? 0) - 60000;
+    const b = (ep.end ?? now) + 60000;
+    for (const e of notes) {
+      const ts = Date.parse(e.at);
+      if (e.plate_key !== ep.key || ts < a || ts > b || !e.note) continue;
+      ep.steps.push({ kind: e.kind === 'service' ? 'p_service' : 'p_free', ts, by: e.by_name || e.by_email, note: e.note, src: 'portal', ref: e.id, opId: e.op_id || null });
+      if (e.kind === 'service' && !ep.what) ep.what = e.note;
+    }
+    ep.steps.sort((x, y) => x.ts - y.ts);
+  }
+
+  // Бронь, выданная договором, → аренда по этому договору
+  for (const b of eps) {
+    if (b.kind !== 'booking' || !b.issued?.docId) continue;
+    const r = eps.find((x) => x.kind === 'rent' && x.docId === b.issued.docId && x.start >= (b.start ?? 0) - DAY_MS);
+    if (r) { b.issued.origin = r.origin; r.bookingOrigins.push(b.origin); }
+  }
+
+  // Продление или новая дата в портале во время аренды — новое событие «аренда» закрывает прежнее.
+  // Тот же договор, тот же клиент (или без клиента) — это та же аренда: часть той же карточки
+  const closedByEvent = new Map();
+  for (const a of eps) if (a.kind === 'rent' && a.closedBy?.kind === 'p_rent') closedByEvent.set(`${a.key}:${a.closedBy.ref}`, a);
+  for (const b of eps) {
+    if (b.kind !== 'rent' || b.opener.kind !== 'p_rent') continue;
+    const a = closedByEvent.get(`${b.key}:${b.opener.ref}`);
+    if (a && sameRental(a, b)) b.extends = a;
+  }
+
+  // Замена посреди аренды: старую аренду закрыла та же замена, что открыла новую
+  const closedByRef = new Map();
+  for (const a of eps) {
+    if (a.kind !== 'rent' || !a.closedBy) continue;
+    if (a.closedBy.kind === 'changed') closedByRef.set(`g:${a.closedBy.ref}`, a);
+    if (a.closedBy.kind === 'p_free' && a.closedBy.opId) closedByRef.set(`op:${a.closedBy.opId}`, a);
+  }
+  for (const b of eps) {
+    if (b.kind !== 'rent') continue;
+    const o = b.opener;
+    const a = o.kind === 'changed' && o.role === 'to' ? closedByRef.get(`g:${o.ref}`)
+      : o.kind === 'p_rent' && o.opId ? closedByRef.get(`op:${o.opId}`) : null;
+    if (a && a !== b && a.key !== b.key) { b.swapFrom = a; a.swapTo = b; }
+  }
+  return eps;
+}
+
+/** Та же аренда: тот же договор, продление из «＋ Операция» или тот же клиент (у новой записи клиента нет — тоже она) */
+function sameRental(a, b) {
+  if (a.docId && b.docId) return a.docId === b.docId;
+  if (/^Extension\b/.test(String(b.opener.note || ''))) return true;
+  if (!b.client || !a.client) return true;
+  const pa = phoneTail(a.client.phone);
+  const pb = phoneTail(b.client.phone);
+  if (pa && pb) return pa === pb;
+  return normName(a.client.name) === normName(b.client.name);
+}
+
+/** Паспорта карточек: новым эпизодам — номер по порядку (старые — по дате начала) */
+function sync(eps) {
+  const rows = new Map(qq().rows.all().map((r) => [r.origin, r]));
+  const fresh = eps.filter((e) => !rows.has(e.origin)).sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
+  // Замена «новой арендой», а номера ещё нет (раньше была «та же аренда»)
+  const needNum = eps.filter((e) => e.kind === 'rent' && e.swapFrom && rows.get(e.origin)?.swap_mode === 'new' && rows.get(e.origin)?.num == null);
+  if (!fresh.length && !needNum.length) return rows;
+  const now = new Date().toISOString();
+  db.raw.exec('BEGIN');
+  try {
+    const next = Object.fromEntries(DEAL_KINDS.map((k) => [k, qq().max.get(k).n]));
+    for (const e of fresh) {
+      // Аренда после замены — по умолчанию та же аренда (без своего номера); продление — всегда часть аренды
+      const merged = e.kind === 'rent' && (e.swapFrom || e.extends);
+      const num = merged ? null : ++next[e.kind];
+      const info = qq().ins.run(e.kind, num, e.origin, e.key, iso(e.start), null, null, null, now);
+      rows.set(e.origin, { id: Number(info.lastInsertRowid), kind: e.kind, num, origin: e.origin, swap_mode: null });
+    }
+    for (const e of needNum) {
+      const r = rows.get(e.origin);
+      r.num = ++next.rent;
+      qq().setNum.run(r.num, r.id);
+    }
+    db.raw.exec('COMMIT');
+  } catch (err) {
+    db.raw.exec('ROLLBACK');
+    throw err;
+  }
+  return rows;
+}
+
+let cache = null;
+export const invalidateDeals = () => { cache = null; };
+
+/** Все карточки: Map(id → карточка), по технике, по номеру */
+function build(now = Date.now()) {
+  const hist = statusHistories(now);
+  const snap = portalSnapshotNow();
+  if (cache && cache.hist === hist && cache.snap === snap && now - cache.at < CACHE_MS) return cache.value;
+  const eps = collect(now);
+  const rows = sync(eps);
+  for (const e of eps) {
+    const r = rows.get(e.origin);
+    e.id = r.id;
+    e.num = r.num;
+    e.swapMode = r.swap_mode === 'new' ? 'new' : 'continue';
+  }
+  const byOrigin = new Map(eps.map((e) => [e.origin, e]));
+  // Аренда после замены «той же арендой» — часть карточки прежней аренды
+  const rootOf = (e) => {
+    let x = e;
+    while (x.kind === 'rent' && (x.extends || (x.swapFrom && x.swapMode === 'continue'))) x = x.extends || x.swapFrom;
+    return x;
+  };
+  const cards = new Map();
+  for (const e of [...eps].sort((a, b) => (a.start ?? 0) - (b.start ?? 0))) {
+    const root = rootOf(e);
+    let c = cards.get(root.id);
+    if (!c) { c = { id: root.id, kind: e.kind, num: root.num, parts: [] }; cards.set(root.id, c); }
+    c.parts.push(e);
+    e.card = c;
+  }
+  const today = dayOf(now);
+  for (const c of cards.values()) shape(c, { today, now, byOrigin });
+  checkWs(cards, snap);
+  overlaps(cards, today);
+  for (const c of cards.values()) problems(c, { today, now });
+
+  const byVehicle = new Map();
+  for (const c of cards.values()) {
+    for (const vid of new Set(c.parts.map((p) => p.v.id))) {
+      if (!byVehicle.has(vid)) byVehicle.set(vid, []);
+      byVehicle.get(vid).push(c);
+    }
+  }
+  const value = { cards, byVehicle, at: now };
+  cache = { hist, snap, at: now, value };
+  return value;
+}
+
+/** Поля карточки из её частей: даты, клиент, состояние, связи */
+function shape(c, { today, now, byOrigin }) {
+  const first = c.parts[0];
+  const last = c.parts[c.parts.length - 1];
+  c.vehicleId = last.v.id;
+  c.client = last.client || c.parts.map((p) => p.client).find(Boolean) || null;
+  c.docId = last.docId || c.parts.map((p) => p.docId).find(Boolean) || null;
+  c.start = first.start;
+  if (c.kind === 'rent') {
+    c.end = last.end;
+    c.until = last.until;
+    c.open = last.end === null;
+    c.overdueDays = c.open && c.until && c.until < today ? Math.round((dayStart(today) - dayStart(c.until)) / DAY_MS) : 0;
+    const swappedOut = last.swapTo && last.swapTo.swapMode === 'new' ? last.swapTo : null;
+    c.state = c.open ? (c.overdueDays ? 'overdue' : 'active') : swappedOut ? 'swapped' : 'closed';
+    c.swapFrom = first.swapFrom && first.swapMode === 'new' ? first.swapFrom : null;
+    c.swapTo = swappedOut;
+    c.bookings = c.parts.flatMap((p) => p.bookingOrigins).map((o) => byOrigin.get(o)).filter(Boolean);
+    // Аренду закрыла следующая выдача, а не возврат — возврат не отметили
+    c.noReturn = !c.open && ['issue', 'p_rent'].includes(last.closedBy?.kind) && !swappedOut;
+  } else if (c.kind === 'booking') {
+    c.from = last.from;
+    c.to = last.to;
+    c.issuedTo = last.issued?.origin ? byOrigin.get(last.issued.origin) || null : null;
+    c.state = last.cancelled ? 'cancelled' : last.issued ? 'issued' : last.to < today ? 'missed' : last.from <= today ? 'waiting' : 'planned';
+    c.end = last.cancelled ? last.cancelled.ts : last.issued ? last.issued.ts : null;
+  } else {
+    c.end = last.end;
+    c.open = last.end === null;
+    c.state = c.open ? 'active' : 'done';
+    c.what = c.parts.map((p) => p.what).find(Boolean) || '';
+  }
+  // Время на технике: для ленты дат (у каждой части — своя техника)
+  for (const p of c.parts) p.span = spanOf(c, p, now);
+  c.from = c.from || dayOf(c.parts[0].span.from);
+}
+
+/** С какого по какое карточка занимает технику (для ленты дат) */
+function spanOf(c, p, now) {
+  if (c.kind === 'booking') return { from: dayStart(p.from), to: dayStart(p.to) + DAY_MS };
+  if (c.kind === 'service') {
+    const end = p.end ?? now;
+    return { from: p.start ?? end - DAY_MS, to: Math.max(end, (p.start ?? end) + 3600000) };
+  }
+  if (p.end !== null) return { from: p.start, to: Math.max(p.end, p.start + 3600000) };
+  // Идёт: до конца дня возврата; срок прошёл — до сейчас
+  const planned = p.until ? dayStart(p.until) + DAY_MS : now;
+  return { from: p.start, to: Math.max(planned, now, p.start + 3600000) };
+}
+
+/** «Верно: WS» — запись портала, которую проверка не учитывает (в занятости её нет) */
+function checkWs(cards, snap) {
+  if (!snap) return;
+  const plans = new Map(snap.cars.map((car) => [car.vehicleId, new Set((car.plan || []).map((x) => `${x.kind}:${x.src}:${x.ref}`))]));
+  for (const c of cards.values()) {
+    const p = c.parts[c.parts.length - 1];
+    const live = (c.kind === 'rent' && c.open) || (c.kind === 'booking' && ['planned', 'waiting'].includes(c.state));
+    const plan = plans.get(p.v.id);
+    if (!live || !plan) continue;
+    const k = `${c.kind === 'rent' ? 'rent' : 'reserve'}:${p.src}:${p.ref}`;
+    if (!plan.has(k)) c.wsOverride = true;
+  }
+}
+
+/** Пересечения: брони и аренда одной техники на одни дни (день смены — не пересечение) */
+function overlaps(cards, today) {
+  const byVeh = new Map();
+  for (const c of cards.values()) {
+    if (c.wsOverride) continue;
+    const p = c.parts[c.parts.length - 1];
+    let range = null;
+    if (c.kind === 'rent' && c.open) range = [dayOf(p.start), c.until || '9999-12-31'];
+    if (c.kind === 'booking' && ['planned', 'waiting'].includes(c.state)) range = [c.from, c.to];
+    if (!range) continue;
+    if (!byVeh.has(p.v.id)) byVeh.set(p.v.id, []);
+    byVeh.get(p.v.id).push({ c, range });
+  }
+  for (const list of byVeh.values()) {
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        // Как в «Сейчас и впереди»: день возврата и выдачи — не пересечение
+        const [af, at] = list[i].range;
+        const [bf, bt] = list[j].range;
+        if (!(af < bt && bf < at)) continue;
+        (list[i].c.overlaps ||= []).push(list[j].c);
+        (list[j].c.overlaps ||= []).push(list[i].c);
+      }
+    }
+  }
+}
+
+/** Ошибки и предупреждения карточки (без денег: долг считается в деньгах) */
+function problems(c, { today, now }) {
+  const out = [];
+  const live = (c.kind === 'rent' && c.open) || (c.kind === 'booking' && ['planned', 'waiting'].includes(c.state)) || (c.kind === 'service' && c.open);
+  for (const o of c.overlaps || []) out.push({ level: 'bad', code: 'overlap', with: o.id });
+  if (c.kind === 'rent' && c.overdueDays) out.push({ level: 'bad', code: 'overdue', days: c.overdueDays });
+  if (c.kind === 'booking' && c.state === 'waiting' && c.from < today) out.push({ level: 'bad', code: 'not_issued', since: c.from });
+  if (c.kind === 'booking' && c.state === 'missed' && dayStart(c.to) > now - MISSED_DAYS * DAY_MS) out.push({ level: 'warn', code: 'missed' });
+  if (live && c.kind !== 'service' && !c.client && !c.docId) out.push({ level: 'warn', code: 'no_client' });
+  if (c.kind === 'rent' && c.noReturn) out.push({ level: 'warn', code: 'no_return' });
+  if (c.wsOverride) out.push({ level: 'info', code: 'ws_override' });
+  c.problems = out;
+}
+
+/* ----------------------------------------------------------- Деньги */
+
+/** Деньги техники → по карточкам: по операции, событию, договору, отчёту группы, иначе по времени */
+function moneyByCard(vehicle, cards, now) {
+  const parts = cards.flatMap((c) => c.parts.filter((p) => p.v.id === vehicle.id).map((p) => ({ c, p })));
+  const out = new Map(cards.map((c) => [c.id, []]));
+  const inSteps = (p, f) => (p.steps || []).some(f) || (p.closedBy && f(p.closedBy));
+  for (const item of vehiclePayments(vehicle)) {
+    const t = Date.parse(item.at);
+    let hit = null;
+    if (item.src === 'expense') {
+      hit = parts.find(({ c, p }) => c.kind === 'service' && t >= (p.span.from - DAY_MS) && t <= (p.end ?? now) + 2 * DAY_MS);
+    } else {
+      hit = parts.find(({ c, p }) => (item.opId && (p.opId === item.opId || inSteps(p, (s) => s.opId === item.opId)))
+        || (item.eventId && p.src === 'portal' && (p.ref === item.eventId || inSteps(p, (s) => s.src === 'portal' && s.ref === item.eventId)))
+        || (item.messageId && ((p.src === 'group' && p.ref === item.messageId) || inSteps(p, (s) => s.src === 'group' && s.ref === item.messageId)))
+        || (item.contractId && c.kind === 'rent' && c.docId === item.contractId));
+      if (!hit) {
+        const booking = ['booking', 'booking_refund'].includes(item.kind);
+        const fits = parts.filter(({ c, p }) => (booking ? c.kind === 'booking' : c.kind === 'rent')
+          && (booking ? t >= p.start - 3600000 && t <= (c.end ?? p.span.to) + DAY_MS : t >= p.start - 6 * 3600000 && t <= (p.end ?? now) + 18 * 3600000));
+        // Несколько подходят (возврат и выдача в один день) — та, что началась ближе к оплате
+        hit = fits.sort((a, b) => Math.abs(t - a.p.start) - Math.abs(t - b.p.start))[0] || null;
+      }
+    }
+    if (hit) out.get(hit.c.id).push(item);
+  }
+  return out;
+}
+
+/** Итоги денег карточки: пришло, ушло, залог, сумма и долг по договору, бронь — сумма и предоплата */
+function moneySum(c, items, contract, bookingTotal) {
+  const sum = (f) => Math.round(items.filter(f).reduce((s, x) => s + x.thb, 0));
+  const m = {
+    in: sum((x) => x.thb > 0), out: -sum((x) => x.thb < 0),
+    depositIn: sum((x) => x.thb > 0 && x.category === 'deposit'), depositOut: -sum((x) => x.thb < 0 && x.category === 'deposit'),
+    expenses: -sum((x) => x.src === 'expense')
+  };
+  if (c.kind === 'booking') {
+    m.total = bookingTotal || null;
+    m.prepaid = sum((x) => ['booking', 'booking_refund'].includes(x.kind) || (x.src === 'group' && x.kind === 'booking'));
+  }
+  if (c.kind === 'rent' && contract) {
+    const d = contract.data || {};
+    m.total = Number(d.total) || null;
+    m.deposit = Number(d.deposit) || null;
+    m.discount = d.baseTotal && d.total && d.baseTotal > d.total ? Math.round(d.baseTotal - d.total) : null;
+    // Долг по договору: сумма минус оплаты аренды по договору и предоплата брони (если её платили не по договору)
+    if (m.total) {
+      const byContract = items.filter((x) => x.src === 'portal' && x.contractId === contract.id && x.category === 'rent' && x.thb > 0);
+      const prepaidOutside = byContract.some((x) => x.kind === 'booking') ? 0 : Number(d.prepaid) || 0;
+      const paid = byContract.reduce((s, x) => s + x.thb, 0) + prepaidOutside;
+      m.paidRent = Math.round(paid);
+      m.debt = Math.max(0, Math.round(m.total - paid));
+    }
+  }
+  return m;
+}
+
+/* -------------------------------------------------------------- Вид */
+
+const linkOf = (c) => (c ? { id: c.id, kind: c.kind, num: c.num, plate: c.parts[c.parts.length - 1].v.plate } : null);
+
+/** Техника карточки по порядку: части подряд на одной машине (продления) — один отрезок */
+function segmentsOf(parts) {
+  const out = [];
+  for (const p of parts) {
+    const prev = out[out.length - 1];
+    if (prev && prev.vehicleId === p.v.id) { prev.to = Math.max(prev.to, p.span.to); continue; }
+    out.push({ vehicleId: p.v.id, plate: p.v.plate, from: p.span.from, to: p.span.to });
+  }
+  return out.map((x) => ({ ...x, from: iso(x.from), to: iso(x.to) }));
+}
+
+/** Строка карточки (лента и список в карточке техники, поиск, клиент) */
+function brief(c, { vehicleId = null, contacts = false } = {}) {
+  const parts = vehicleId ? c.parts.filter((p) => p.v.id === vehicleId) : c.parts;
+  const span = { from: Math.min(...parts.map((p) => p.span.from)), to: Math.max(...parts.map((p) => p.span.to)) };
+  const last = c.parts[c.parts.length - 1];
+  return {
+    id: c.id, kind: c.kind, num: c.num, state: c.state,
+    vehicleId: last.v.id, plate: last.v.plate, model: last.v.clientModel || `${last.v.brand} ${last.v.model}`.trim(),
+    // Аренда на нескольких машинах (замена той же арендой): здесь — часть на этой технике
+    vehicles: segmentsOf(c.parts),
+    span: { from: iso(span.from), to: iso(span.to) },
+    start: iso(c.start), end: iso(c.end ?? null), until: c.until || null, from: c.from || null, to: c.to || null,
+    overdueDays: c.overdueDays || 0, what: c.what || '',
+    client: c.client ? { name: c.client.name, phone: contacts ? c.client.phone : '' } : null,
+    docId: c.docId || null,
+    swapFrom: linkOf(c.swapFrom?.card), swapTo: linkOf(c.swapTo?.card),
+    issuedTo: linkOf(c.issuedTo?.card), bookings: (c.bookings || []).map((b) => linkOf(b.card)),
+    problems: (c.problems || []).map((x) => ({ ...x, with: x.with ? linkOf(build().cards.get(x.with)) : undefined })),
+    wsOverride: Boolean(c.wsOverride)
+  };
+}
+
+/** История карточки: шаги всех частей, по времени */
+function historyOf(c) {
+  const rows = [];
+  for (const p of c.parts) {
+    if (c.kind === 'booking') {
+      rows.push({ at: iso(p.start), kind: 'booked', by: p.by, src: p.src, from: p.from, to: p.to, note: p.note || '' });
+      if (p.issued) rows.push({ at: iso(p.issued.ts), kind: 'issued', src: p.src });
+      if (p.cancelled) rows.push({ at: iso(p.cancelled.ts), kind: 'cancelled', by: p.cancelled.by, note: p.cancelled.reason || '' });
+      continue;
+    }
+    // Первый шаг части: продление той же аренды или выдача другой техники по замене («та же аренда»)
+    const swapIn = p.swapFrom && c.parts.includes(p.swapFrom);
+    (p.steps || []).forEach((s, i) => rows.push({ at: iso(s.ts), kind: i === 0 && p.extends ? 'p_extend' : i === 0 && swapIn ? 'swap_in' : s.kind,
+      by: s.by || null, src: s.src || null, to: s.to || null, note: s.note || '', plate: p.v.plate, ref: s.ref ?? null }));
+    // Часть закрыло продление (следующая часть той же аренды) — это не конец аренды; замену — «эту технику сдали»
+    const next = c.parts[c.parts.indexOf(p) + 1];
+    if (p.closedBy && !(next && next.extends === p)) {
+      rows.push({ at: iso(p.closedBy.ts), kind: next && next.swapFrom === p ? 'end_changed' : `end_${p.closedBy.kind}`, by: p.closedBy.by || null, src: p.closedBy.src || null, note: p.closedBy.note || '', plate: p.v.plate });
+    }
+  }
+  return rows.filter((r) => r.at).sort((a, b) => b.at.localeCompare(a.at));
+}
+
+/** Договор аренды: по ссылке из события, иначе — договор этой техники на эти даты */
+function contractOfCard(c) {
+  if (c.kind !== 'rent') return null;
+  if (c.docId) return contractById(c.docId);
+  const p = c.parts[0];
+  const brief = contractFor(p.v.plate, dayOf(p.start), c.until || dayOf(c.end ?? Date.now()));
+  // По датам — только если договор начинается в день выдачи (± сутки)
+  if (!brief || !brief.from || Math.abs(dayStart(brief.from.slice(0, 10)) - dayStart(dayOf(p.start))) > DAY_MS) return null;
+  return contractById(brief.id);
+}
+
+/** Карточка целиком: всё из строки + история, договор и документы, деньги, ошибки по деньгам */
+async function full(c, { contacts, money, now = Date.now() }) {
+  const out = brief(c, { contacts });
+  out.history = historyOf(c);
+  const contract = contractOfCard(c);
+  if (contract) {
+    out.contract = { id: contract.id, number: contract.number, from: contract.data.from || null, to: contract.data.to || null, end: contract.end, returned: contract.returned,
+      docs: contractDocs(contract.id) };
+    if (c.kind === 'rent' && !c.open && !contract.returned && c.parts[c.parts.length - 1].closedBy?.kind !== 'changed') {
+      out.problems.push({ level: 'warn', code: 'no_act' });
+    }
+  }
+  // Бронь из «＋ Операция»: сумма брони (предоплата — в деньгах)
+  const last = c.parts[c.parts.length - 1];
+  const bookingTotal = c.kind === 'booking' && last.opId ? Number(parse(qq().op.get(last.opId)?.form, {})?.total) || null : null;
+  if (money) {
+    const items = [];
+    for (const vid of new Set(c.parts.map((p) => p.v.id))) {
+      const v = getVehicle(vid);
+      if (v) items.push(...(moneyByCard(v, (build().byVehicle.get(vid) || []), now).get(c.id) || []));
+    }
+    items.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    out.money = { ...moneySum(c, items, contract, bookingTotal), items: items.map(({ moveId, opId, eventId, contractId, expenseId, messageId, ...x }) => x) };
+    if (out.money.debt > 50) out.problems.push({ level: 'warn', code: 'debt', sum: out.money.debt });
+  }
+  // Клиент в CRM — ссылкой
+  if (c.client?.phone) {
+    try { out.crmId = (await clientByContact(c.client.phone))?.id || null; } catch { out.crmId = null; }
+  }
+  // Поправить даты и клиента — как в карточке техники (бронь или аренда из портала или отчёта группы)
+  out.edit = c.kind !== 'service' && ['portal', 'group'].includes(last.src) && !(c.kind === 'booking' && ['cancelled', 'issued'].includes(c.state))
+    ? { src: last.src, ref: last.ref, kind: c.kind === 'rent' ? 'rent' : 'reserve', vehicleId: last.v.id, open: c.kind === 'rent' ? c.open : true,
+      from: c.kind === 'rent' ? dayOf(last.start) : c.from, to: c.kind === 'rent' ? c.until : c.to }
+    : null;
+  // Замены техники в этой аренде: «та же аренда» (части карточки) или «новая» (ссылки на соседнюю карточку).
+  // id — паспорт аренды после замены: по нему переключают выбор
+  const swaps = [];
+  if (c.kind === 'rent') {
+    c.parts.forEach((p, i) => { if (i > 0 && p.swapFrom) swaps.push(p); });
+    if (c.parts[0].swapFrom && c.parts[0].swapMode === 'new') swaps.unshift(c.parts[0]);
+    if (last.swapTo && last.swapTo.swapMode === 'new') swaps.push(last.swapTo);
+  }
+  out.swaps = swaps.map((p) => ({ id: p.id, mode: p.swapMode, from: p.swapFrom.v.plate, to: p.v.plate, at: iso(p.start) }));
+  return out;
+}
+
+/** Ошибки по деньгам и акту — в строке тоже (лента и список техники) */
+function briefWithMoney(c, opts, moneyMap) {
+  const out = brief(c, opts);
+  if (moneyMap) {
+    const items = moneyMap.get(c.id) || [];
+    const m = moneySum(c, items, null, null);
+    out.money = { in: m.in, out: m.out };
+  }
+  return out;
+}
+
+/* ---------------------------------------------------------- Выборки */
+
+/** Карточки техники: от новых к старым; плюс плановое ТО и записи только из WS */
+export function dealsOfVehicle(vehicleId, { contacts = false, money = false, now = Date.now() } = {}) {
+  const v = getVehicle(vehicleId);
+  if (!v) return null;
+  const { byVehicle } = build(now);
+  const list = byVehicle.get(v.id) || [];
+  const moneyMap = money ? moneyByCard(v, list, now) : null;
+  const cards = list.map((c) => briefWithMoney(c, { vehicleId: v.id, contacts }, moneyMap))
+    .sort((a, b) => b.span.from.localeCompare(a.span.from));
+  // Плановое ТО (дата в карточке техники) — впереди, без номера
+  const plan = v.nextServiceDate && v.nextServiceDate > todayIso() && v.repair !== 'in_repair'
+    ? { kind: 'service_plan', from: v.nextServiceDate, km: v.nextServiceKm ?? null } : null;
+  // Только в WS: на эти дни в портале ничего (как «Сейчас и впереди»)
+  const car = portalSnapshotNow()?.cars.find((x) => x.vehicleId === v.id);
+  const wsOnly = (car?.plan || []).filter((p) => p.src === 'ws').map((p) => ({ kind: p.kind, from: p.from, to: p.to, active: p.active }));
+  return { vehicleId: v.id, plate: v.plate, now: iso(now), cards, plan, wsOnly };
+}
+
+/** Номер «А-0412», «R-412», «b431», «С-77» → { kind, num } */
+export function parseDealNo(text) {
+  const m = /^\s*([А-ЯA-Z])\s*[-–—№#]?\s*0*(\d{1,7})\s*$/i.exec(String(text || ''));
+  if (!m) return null;
+  const letter = m[1].toUpperCase();
+  const kind = 'АAR'.includes(letter) ? 'rent' : 'БB'.includes(letter) ? 'booking' : 'СCS'.includes(letter) ? 'service' : null;
+  return kind ? { kind, num: Number(m[2]) } : null;
+}
+
+export function dealById(id, now = Date.now()) {
+  const { cards } = build(now);
+  const c = cards.get(Number(id));
+  if (c) return c;
+  // Часть «той же аренды» после замены — открываем всю аренду
+  for (const x of cards.values()) if (x.parts.some((p) => p.id === Number(id))) return x;
+  return null;
+}
+
+export function dealByNo(text, now = Date.now()) {
+  const n = parseDealNo(text);
+  if (!n) return null;
+  for (const c of build(now).cards.values()) if (c.kind === n.kind && c.num === n.num) return c;
+  return null;
+}
+
+/** Поиск карточек: номер, имя клиента, телефон, госномер */
+export function findDeals(text, { contacts = false, limit = 20, now = Date.now() } = {}) {
+  const s = String(text || '').trim();
+  if (s.length < 2) return [];
+  const byNo = dealByNo(s, now);
+  if (byNo) return [brief(byNo, { contacts })];
+  const name = normName(s);
+  const tail = digits(s);
+  const out = [];
+  for (const c of build(now).cards.values()) {
+    const hit = (c.client?.name && name.length >= 3 && normName(c.client.name).includes(name))
+      || (tail.length >= 4 && contacts && c.client?.phone && digits(c.client.phone).includes(tail))
+      || (tail.length >= 3 && c.parts.some((p) => digits(p.v.plate) === tail));
+    if (hit) out.push(c);
+  }
+  return out.sort((a, b) => (b.start ?? 0) - (a.start ?? 0)).slice(0, limit).map((c) => brief(c, { contacts }));
+}
+
+/** Карточки клиента (CRM): по телефонам и имени */
+export function dealsOfClient(phones = [], name = '', { contacts = false, now = Date.now() } = {}) {
+  const tails = new Set(phones.map(phoneTail).filter((p) => p.length >= 8));
+  const nm = normName(name);
+  const out = [];
+  for (const c of build(now).cards.values()) {
+    if (!c.client) continue;
+    const t = phoneTail(c.client.phone);
+    if ((t && tails.has(t)) || (!t && nm.length > 3 && normName(c.client.name) === nm)) out.push(c);
+  }
+  return out.sort((a, b) => (b.start ?? 0) - (a.start ?? 0)).slice(0, 60).map((c) => brief(c, { contacts }));
+}
+
+/** Карточка на технике в этот момент (для «Игры» и календаря): аренда или бронь */
+export function dealAt(vehicleId, kind, at, now = Date.now()) {
+  const list = build(now).byVehicle.get(Number(vehicleId)) || [];
+  const t = Date.parse(at);
+  const k = kind === 'reserve' ? 'booking' : kind;
+  const hit = list.find((c) => c.kind === k && c.parts.some((p) => p.v.id === Number(vehicleId) && t >= p.span.from - 3600000 && t <= p.span.to + 3600000));
+  return hit ? { id: hit.id, kind: hit.kind, num: hit.num } : null;
+}
+
+/** Замена посреди аренды: та же аренда (continue) или новая (new) — по паспорту аренды после замены */
+export function setSwapMode(partId, mode, staff) {
+  if (!SWAP_MODES.includes(mode)) throw new HttpError(400, 'bad_mode');
+  const { cards } = build();
+  let part = null;
+  for (const c of cards.values()) for (const p of c.parts) if (p.id === Number(partId) && p.swapFrom) part = p;
+  if (!part) throw new HttpError(404, 'not_found');
+  qq().setSwap.run(mode, staff.name || staff.email, new Date().toISOString(), part.id);
+  invalidateDeals();
+  return dealById(part.id);
+}
+
+/** «＋ Операция» → Замена: выбор записываем в паспорт новой аренды сразу (до первого показа) */
+export function presetSwapMode(eventId, plate, mode, staff) {
+  if (!SWAP_MODES.includes(mode)) return;
+  const key = plateKey(plate);
+  const origin = `rent:portal:${eventId}:${key}`;
+  const row = qq().byOrigin.get(origin);
+  const now = new Date().toISOString();
+  if (row) qq().setSwap.run(mode, staff.name || staff.email, now, row.id);
+  else qq().ins.run('rent', mode === 'new' ? qq().max.get('rent').n + 1 : null, origin, key, now, mode, staff.name || staff.email, now, now);
+  invalidateDeals();
+}
+
+/* ------------------------------------------------------------ Маршруты */
+
+const mayView = (staff) => can(staff, 'fleet.view') || can(staff, 'fleet.edit') || can(staff, 'crm.view') || can(staff, 'docs.view') || can(staff, 'docs.edit');
+const opts = (staff) => ({ contacts: can(staff, 'clients.view'), money: can(staff, 'finance.view') || can(staff, 'fleet.edit') });
+const need = (staff) => { if (!mayView(staff)) throw new HttpError(403, 'no_section_access'); };
+
+/** GET /api/staff/deals?vehicleId= */
+export async function dealsRoute(staff, req, res, url) {
+  need(staff);
+  const data = dealsOfVehicle(url.searchParams.get('vehicleId'), opts(staff));
+  if (!data) throw new HttpError(404, 'not_found');
+  sendJson(res, 200, { ...data, canMoney: opts(staff).money, canEdit: can(staff, 'fleet.edit') });
+}
+
+/** GET /api/staff/deal?id= | ?no= */
+export async function dealRoute(staff, req, res, url) {
+  need(staff);
+  const id = url.searchParams.get('id');
+  const c = id ? dealById(id) : dealByNo(url.searchParams.get('no'));
+  if (!c) throw new HttpError(404, 'not_found');
+  sendJson(res, 200, { card: await full(c, opts(staff)), canMoney: opts(staff).money, canEdit: can(staff, 'fleet.edit') });
+}
+
+/** GET /api/staff/deals/find?q= */
+export async function dealsFindRoute(staff, req, res, url) {
+  need(staff);
+  sendJson(res, 200, { items: findDeals(url.searchParams.get('q'), opts(staff)) });
+}
+
+/** POST /api/staff/deal/swap { id, mode } — id: паспорт аренды после замены */
+export async function dealSwapRoute(staff, req, res) {
+  if (!can(staff, 'fleet.edit')) throw new HttpError(403, 'read_only');
+  const body = await readJson(req);
+  const c = setSwapMode(body.id, body.mode, staff);
+  invalidateFleet();
+  console.log(`Deal swap ${body.id}: «${body.mode}» by ${staff.email}`);
+  sendJson(res, 200, { ok: true, id: c?.id || null });
+}

@@ -51,6 +51,7 @@ import { archivePhotos } from './vehicleMedia.js';
 import { currentRates } from './finance.js';
 import { addCashMove, moveById, cancelMove } from './cashMoves.js';
 import { opScope, currentOpId } from './opContext.js';
+import { presetSwapMode } from './deals.js';
 import { recognizeOperation, OP_KINDS, SERVICE_ACTIONS, EXPENSE_CATEGORIES, PAY_METHODS, INCOME_CATEGORIES } from './ai/operation.js';
 import { AiError } from './ai/claude.js';
 import { vehicleByPhoto, carNow, contractProposal, photoList, vehicleName, dayPart, VEHICLE_CAPTION } from './ai/proposal.js';
@@ -575,7 +576,10 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     archivePhotos(oldV, vehiclePhotos, { kind: 'swap', ref: add.number, staff });
     archivePhotos(newV, vehiclePhotos, { kind: 'swap', ref: add.number, staff });
     done.push(await setStatus(oldV, { kind: 'free', note: `${contract.number} · ${add.number}` }, staff, all));
-    done.push(await setStatus(newV, { kind: 'rent', to, clientName: contract.data.renter?.name, clientPhone: contract.data.renter?.phone, note: `${contract.number} · ${add.number}`, docId: contract.id }, staff));
+    const rentNew = await setStatus(newV, { kind: 'rent', to, clientName: contract.data.renter?.name, clientPhone: contract.data.renter?.phone, note: `${contract.number} · ${add.number}`, docId: contract.id }, staff);
+    done.push(rentNew);
+    // Карточка аренды: та же аренда продолжается на новой технике или новая аренда — как выбрали в форме
+    if (['continue', 'new'].includes(f.swapMode)) presetSwapMode(rentNew.eventId, newV.plate, f.swapMode, staff);
     updateVehicleStats(oldV.id, { mileage: int(f.mileage) }, staff.email);
     updateVehicleStats(newV.id, { mileage: int(f.newMileage) }, staff.email);
   }

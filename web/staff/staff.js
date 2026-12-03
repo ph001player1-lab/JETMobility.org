@@ -937,7 +937,7 @@
     document.body.classList.toggle('in-game', state.tab === 'game');
     syncGameDock();
     if (state.tab === 'overview') view.innerHTML = renderOverview();
-    if (state.tab === 'fleet') { view.innerHTML = renderFleet(); vehicles.afterRender(); }
+    if (state.tab === 'fleet') { view.innerHTML = renderFleet(); vehicles.afterRender(); deals.afterRender(); }
     if (state.tab === 'calendar') {
       // Фоновое обновление не сбрасывает прокрутку календаря
       const old = view.querySelector('.cal');
@@ -1453,9 +1453,25 @@
     rerender: () => { if (state.tab === 'settings') $('#view').innerHTML = settings.render(); }
   });
 
+  /* ------------------------- Карточки брони, аренды и сервиса (deals.js) */
+
+  const deals = window.STAFF_DEALS.create({
+    api, esc, money, dateTime,
+    statusName: (status) => STATUS[status] || status,
+    canBook: () => mayOp('booking'),
+    canDocs: () => can('docs.view') || can('docs.edit'),
+    canCrm: () => can('crm.view'),
+    openContract: (id) => openContract(id),
+    openClient: (id) => openClient(id),
+    openVehicle: (plate) => openVehicle(plate),
+    reloadFleet: async () => { await loadData(); render(); }
+  });
+
   /* ---------------------------------------------------------- Вкладка «CRM» */
 
   const crm = window.STAFF_CRM.create({
+    // Брони и аренды клиента — карточками
+    dealsBlock: (list) => deals.clientBlock(list),
     api, esc, can, pushStep, popStep,
     today: () => bkkToday(),
     canSetStatus: () => Boolean(state.fleet?.canSetStatus),
@@ -1865,6 +1881,7 @@
       ${vehicles.toolbar(cars())}
       ${renderFilters({ withStatus: true })}
       <div class="result-count">${esc(t('fleet.count', { n: list.length, total: cars().length }))}</div>
+      ${deals.searchHits(state.filters.q)}
       ${vehicles.view() === 'table'
         ? (list.length ? vehicles.renderTable(list) : nothingFound())
         : `<div class="list" style="margin-top:10px">${list.length ? list.map(renderCar).join('') : nothingFound()}</div>`}
@@ -1989,7 +2006,7 @@
               ${tiers ? `<dt>${esc(t('fleet.catalog'))}</dt><dd>${esc(tiers)}</dd>` : ''}
               <dt>${esc(t('fleet.next7'))}</dt><dd>${esc(t(car.freeWeek ? 'fleet.freeWeek' : 'fleet.busyWeek'))}</dd>
             </dl>
-            ${car.plan ? vehicles.planBlock(car) : `<div><b>${esc(t('fleet.next30'))}</b>
+            ${car.vehicleId ? deals.section(car) : car.plan ? vehicles.planBlock(car) : `<div><b>${esc(t('fleet.next30'))}</b>
               ${upcoming.length ? `<ul class="seg-list">${upcoming.map((s) => `
                 <li><span class="dot dot--${s.kind}"></span>${esc(STATUS[s.kind])}: ${esc(dateTime(s.from))} → ${esc(dateTime(s.to))}</li>`).join('')}</ul>`
                 : `<div class="muted">${esc(t('fleet.nothing30'))}</div>`}
@@ -2079,7 +2096,8 @@
               // Клиент — в подсказке; на компьютере ещё и подписью на полосе (если влезает)
               const who = [s.client?.name, s.client?.phone].filter(Boolean).join(' · ');
               // Из Автопроката: не проверено — пунктиром «нужна проверка»; проверили «Верно: Автопрокат» — обычной полосой
-              return `<div class="bar bar--${s.kind}${s.ws && !s.ok ? ' bar--ws' : ''}" data-cal-car="${esc(car.plate)}" style="left:${left}px;width:${w}px" title="${esc(`${STATUS[s.kind]}: ${dateTime(s.from)} → ${dateTime(s.to)}${who ? ` · ${who}` : ''}${s.ws ? ` · ${t(s.ok ? 'cal.wsChecked' : 'cal.wsOnly')}` : ''}`)}">${who && w >= 46 ? `<span class="bar__who">${esc(s.client.name || s.client.phone)}</span>` : ''}</div>`;
+              const seg = car.vehicleId && !s.ws && ['rent', 'reserve', 'service'].includes(s.kind) ? ` data-cal-seg="${car.vehicleId}|${s.kind}|${esc(s.from)}|${esc(s.to)}"` : '';
+              return `<div class="bar bar--${s.kind}${s.ws && !s.ok ? ' bar--ws' : ''}" data-cal-car="${esc(car.plate)}"${seg} style="left:${left}px;width:${w}px" title="${esc(`${STATUS[s.kind]}: ${dateTime(s.from)} → ${dateTime(s.to)}${who ? ` · ${who}` : ''}${s.ws ? ` · ${t(s.ok ? 'cal.wsChecked' : 'cal.wsOnly')}` : ''}`)}">${who && w >= 46 ? `<span class="bar__who">${esc(s.client.name || s.client.phone)}</span>` : ''}</div>`;
             }).join('')}
             <div class="now-line" style="left:${nowX}px"></div>
           </div>
@@ -2804,6 +2822,8 @@
 
   function bindApp() {
     document.addEventListener('click', (event) => {
+      // Карточки брони, аренды и сервиса — в «Парке», CRM, календаре и окне карточки
+      if (deals.onClick(event)) return;
       if (state.tab === 'journal' && journal.onClick(event)) return;
       if (state.tab === 'access' && access.onClick(event)) return;
       if (state.tab === 'finance' && finance.onClick(event)) return;
@@ -2874,6 +2894,12 @@
       }
       // Календарь: строка техники — её карточка в «Парке»
       const calCar = state.tab === 'calendar' && can('fleet.view') ? event.target.closest('[data-cal-car]') : null;
+      // Полоса аренды или брони — её карточка; строка техники — карточка техники
+      if (calCar?.dataset.calSeg) {
+        const [vehicleId, kind, from, to] = calCar.dataset.calSeg.split('|');
+        deals.openAt(Number(vehicleId), kind, from, to).then((ok) => { if (!ok) openVehicle(calCar.dataset.calCar); });
+        return undefined;
+      }
       if (calCar) return openVehicle(calCar.dataset.calCar);
       const reqArchive = event.target.closest('[data-req-archive]');
       const reqDelete = event.target.closest('[data-req-delete]');
@@ -2942,7 +2968,7 @@
       if (state.tab === 'fleet' && vehicles.onClick(event)) return;
       // Формы, поля, кнопки и раскрывающиеся блоки (история, оплаты, архив фото, «Сейчас и впереди»)
       // внутри карточки машины не сворачивают её
-      if (event.target.closest('.vh-actions, .car details, .car form, .car input, .car select, .car textarea, .car label, .car button, .vh-plan')) return;
+      if (event.target.closest('.vh-actions, .car details, .car form, .car input, .car select, .car textarea, .car label, .car button, .vh-plan, .dl-sec')) return;
       const car = event.target.closest('[data-car]');
       if (car && !event.target.closest('a')) {
         const id = Number(car.dataset.car);

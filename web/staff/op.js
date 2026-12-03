@@ -329,7 +329,8 @@
         <div class="dc-grid">${fld(t('dc.mileage'), inp('mileage', f.mileage, 'inputmode="numeric"', unsure('mileage')))}${fld(t('dc.fuel'), fuelSel('fuel', f.fuel))}</div>
         <div class="dc-grid">${fld(t('op.newVehicle'), vehicleSel('newVehicleId', f.newVehicleId, true), 'dc-wide')}</div>
         <div class="dc-grid">${fld(t('dc.mileage'), inp('newMileage', f.newMileage, 'inputmode="numeric"', unsure('newMileage')))}${fld(t('dc.fuel'), fuelSel('newFuel', f.newFuel))}</div>
-        ${fld(t('dc.reason'), inp('reason', f.reason))}`;
+        ${fld(t('dc.reason'), inp('reason', f.reason))}
+        ${fld(t('op.swapMode'), `<select class="search" data-op-f="swapMode">${['continue', 'new'].map((m) => `<option value="${m}"${(f.swapMode || 'continue') === m ? ' selected' : ''}>${esc(t(`op.swapMode.${m}`))}</option>`).join('')}</select>`, 'dc-wide')}`;
     }
 
     function receiptSel(f) {

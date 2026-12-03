@@ -1,0 +1,52 @@
+/**
+ * ============================================================================
+ * Деньги по технике: оплаты из портала, отчёты группы с деньгами, расходы
+ * ============================================================================
+ * Одна выборка для двух мест:
+ *   — «💰 Оплаты» в карточке техники (вся история по госномеру);
+ *   — карточки брони, аренды и сервиса (каждая оплата — в своей карточке:
+ *     по операции, событию или отчёту группы, иначе — по времени).
+ * ============================================================================
+ */
+import * as db from './db.js';
+import { activeMoves } from './cashMoves.js';
+import { moneyOf, currentRates } from './finance.js';
+import { plateKey } from './fleet.js';
+
+let groupRows = null;
+const groupStmt = () => groupRows || (groupRows = db.raw.prepare(`SELECT m.id, m.ts, m.kind, m.author, m.author_name, m.text, m.data, p.plate FROM wa_message_plates p JOIN wa_messages m ON m.id = p.message_id
+    WHERE m.kind IN ('booking', 'issue', 'extension', 'payment', 'return', 'changed') AND m.status != 'ignored' AND instr(COALESCE(m.text, ''), '[portal ') = 0
+    ORDER BY m.ts DESC LIMIT 3000`));
+let expenseRows = null;
+// Таблица расходов создаётся в operations.js — запрос готовим при первом вызове
+const expenseStmt = () => expenseRows || (expenseRows = db.raw.prepare('SELECT * FROM expenses WHERE deleted_at IS NULL AND (vehicle_id = ? OR plate = ?) ORDER BY id DESC LIMIT 200'));
+
+/**
+ * Все деньги по технике (новые сверху): { at, src: portal|group|expense, kind, category, thb (+ пришло, − ушло),
+ * method, who, note, moveId?, opId?, eventId?, messageId?, expenseId? }
+ */
+export function vehiclePayments(v) {
+  const key = plateKey(v.plate);
+  const items = [];
+  for (const m of activeMoves()) {
+    if (m.vehicle_id !== v.id && plateKey(m.plate) !== key) continue;
+    items.push({ at: m.at, src: 'portal', kind: m.kind, category: m.category, thb: m.dir === 'in' ? m.thb : -m.thb, method: m.method, who: m.by_name || m.by_email, note: m.note || '',
+      moveId: m.id, opId: m.op_id || null, eventId: m.event_id || null, contractId: m.contract_id || null });
+  }
+  for (const e of expenseStmt().all(v.id, v.plate)) {
+    items.push({ at: e.created_at, src: 'expense', kind: 'expense', category: e.category, thb: -e.thb, method: e.method, who: e.by_name || e.by_email, note: [e.vendor, e.note].filter(Boolean).join(' — '), expenseId: e.id });
+  }
+  const { rates } = currentRates();
+  for (const r of groupStmt().all()) {
+    if (plateKey(r.plate) !== key) continue;
+    let m = null;
+    try { m = moneyOf({ ...r, at: Date.parse(r.ts) }, rates); } catch { m = null; }
+    if (!m) continue;
+    const thb = (m.moneyIn || 0) - (m.moneyOut || 0);
+    if (!thb && !m.deposit && !m.prepaid) continue;
+    items.push({ at: r.ts, src: 'group', kind: r.kind, category: m.deposit && !m.revenue ? 'deposit' : 'rent', thb: thb || m.prepaid || 0, method: m.cashLike ? 'cash' : m.transferLike ? 'transfer' : null,
+      who: r.author_name || r.author, note: [m.revenue ? `выручка ${Math.round(m.revenue)}` : '', m.deposit ? `залог ${Math.round(m.deposit)}` : '', m.moneyOut ? `выдано ${Math.round(m.moneyOut)}` : ''].filter(Boolean).join(' · '), messageId: r.id });
+  }
+  items.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  return items;
+}

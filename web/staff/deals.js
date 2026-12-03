@@ -1,0 +1,626 @@
+/*
+ * Карточки брони, аренды и сервиса (Б-0431, А-0412, С-0077).
+ *   — Раздел «Брони · аренды · сервис» в карточке техники. На компьютере — лента дат по
+ *     месяцам: прошлые карточки уходят влево «паровозиком», текущая выделена цветом,
+ *     будущие — справа. На телефоне (и кнопкой «Список») — «Сейчас / Впереди / Было».
+ *   — Окно карточки: шаги, клиент, даты, техника (замены), ошибки этой карточки, деньги
+ *     (тем, кому открыты оплаты), договор и документы, история, «Изменить даты и клиента»,
+ *     выбор при замене техники (та же аренда или новая).
+ *   — Карточки клиента (CRM), поиск по номеру в «Парке», переход из календаря.
+ * Тексты — trRu (tr.js).
+ */
+(function () {
+  'use strict';
+
+  const ICON = { rent: '🔑', booking: '📅', service: '🔧', service_plan: '🛠' };
+  const PFX = { ru: { rent: 'А', booking: 'Б', service: 'С' }, other: { rent: 'R', booking: 'B', service: 'S' } };
+  const VIEW_KEY = 'jm_deals_view';
+  const DAY = 86400000;
+  const PX_DAY = 14;
+  const MIN_W = 150;
+  const LANE_H = 62;
+  const HEAD_H = 46;
+  const PAST_SHOWN = 5;
+  const STALE_MS = 15000;
+
+  function create(ctx) {
+    const { api, esc } = ctx;
+    const tr = (s, p) => window.trRu(s, p);
+    const pfx = (window.STAFF_LANG || 'en') === 'ru' ? PFX.ru : PFX.other;
+    const locale = window.STAFF_LOCALE || 'en-GB';
+    const savedView = () => { try { return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'line'; } catch { return 'line'; } };
+    const st = { byVeh: new Map(), loading: new Set(), failed: new Set(), view: savedView(), more: new Set(), scroll: new Map(),
+      stack: [], card: null, canEdit: false, canMoney: false, edit: false, msg: null, saving: false, hits: null, hitsFor: '' };
+
+    /* ------------------------------------------------------------ Общее */
+
+    const noOf = (c) => (c && c.num ? `${pfx[c.kind]}-${String(c.num).padStart(4, '0')}` : '—');
+    const KIND = { rent: () => tr('Аренда'), booking: () => tr('Бронь'), service: () => tr('Сервис') };
+    const titleOf = (c) => `${KIND[c.kind]()} ${noOf(c)}`;
+    // Даты — по Пхукету (как во всём портале), а не по часам телефона или компьютера
+    const timeZone = 'Asia/Bangkok';
+    const BKK = 7 * 3600000;
+    const yearOf = (t) => new Date(t + BKK).getUTCFullYear();
+    const thisYear = yearOf(Date.now());
+    const fmtD = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone });
+    const fmtDY = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric', timeZone });
+    const fmtMonth = new Intl.DateTimeFormat(locale, { month: 'long', timeZone });
+    const fmtMonthY = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone });
+    // Начало месяца в Пхукете: monthStart(t, +1) — следующего
+    const monthStart = (t, add = 0) => { const x = new Date(t + BKK); return Date.UTC(x.getUTCFullYear(), x.getUTCMonth() + add, 1) - BKK; };
+    // «2026-12-07» — день в Бангкоке; ISO со временем — момент
+    const dateOf = (v) => (v ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v}T12:00:00+07:00` : v) : null);
+    const d = (v) => { const x = dateOf(v); return x ? (yearOf(x.getTime()) === thisYear ? fmtD : fmtDY).format(x) : '?'; };
+    const money = (n) => ctx.money(Math.round(n || 0));
+    const isWide = () => window.matchMedia('(min-width: 900px)').matches;
+
+    const STATE = {
+      rent: { active: 'идёт', overdue: 'срок прошёл', closed: 'закрыта', swapped: 'замена — новая аренда' },
+      booking: { planned: 'впереди', waiting: 'ждёт выдачи', issued: 'выдана', cancelled: 'отменена', missed: 'не выдана' },
+      service: { active: 'в ремонте', done: 'готово' }
+    };
+    const stateText = (c) => tr(STATE[c.kind]?.[c.state] || c.state);
+
+    /** Где карточка: сейчас, впереди или в прошлом */
+    function phaseOf(c) {
+      if (c.kind === 'rent') return c.state === 'active' || c.state === 'overdue' ? 'now' : 'past';
+      if (c.kind === 'booking') return c.state === 'waiting' ? 'now' : c.state === 'planned' ? 'future' : 'past';
+      return c.state === 'active' ? 'now' : 'past';
+    }
+    const worst = (c) => ((c.problems || []).some((p) => p.level === 'bad') ? 'bad' : (c.problems || []).some((p) => p.level === 'warn') ? 'warn' : '');
+
+    /** Даты карточки одной строкой */
+    function datesText(c) {
+      if (c.kind === 'booking') return `${d(c.from)} → ${d(c.to)}`;
+      if (c.kind === 'service') return `${c.start ? d(c.start) : '?'} → ${c.end ? d(c.end) : tr('сейчас')}`;
+      const end = c.end ? d(c.end) : c.until ? `${d(c.until)}${c.state === 'overdue' ? '' : ` (${tr('план')})`}` : '…';
+      return `${d(c.start)} → ${end}`;
+    }
+    function daysOf(c) {
+      if (c.kind !== 'rent') return 0;
+      const a = Date.parse(c.start);
+      const b = c.end ? Date.parse(c.end) : c.until ? Date.parse(`${c.until}T12:00:00+07:00`) : Date.now();
+      return Math.max(1, Math.round((b - a) / DAY));
+    }
+
+    /** Ошибка карточки текстом; ссылка на другую карточку — кнопкой */
+    function problemHtml(p) {
+      const link = p.with ? `<button type="button" class="link" data-dl-open="${p.with.id}">${esc(titleOf(p.with))}</button>` : '';
+      const text = {
+        overlap: () => `${esc(tr('Даты пересекаются:'))} ${link}`,
+        overdue: () => esc(tr('Срок аренды прошёл {n} дн. — возврата нет', { n: p.days })),
+        not_issued: () => esc(tr('Бронь не выдана: выдача была {date}', { date: d(p.since) })),
+        missed: () => esc(tr('Бронь не выдана — отмените её или отметьте выдачу')),
+        no_client: () => esc(tr('Нет клиента')),
+        no_return: () => esc(tr('Возврат не отмечен: аренду закрыла следующая выдача')),
+        no_act: () => esc(tr('Нет акта возврата по договору')),
+        debt: () => esc(tr('Долг по договору: {sum}', { sum: money(p.sum) })),
+        ws_override: () => esc(tr('Проверка «Верно: Автопрокат»: эта запись портала не учитывается'))
+      }[p.code];
+      const icon = p.level === 'bad' ? '⛔' : p.level === 'warn' ? '⚠️' : 'ℹ️';
+      return `<div class="dl-prob dl-prob--${p.level}">${icon} ${text ? text() : esc(p.code)}</div>`;
+    }
+
+    /* ------------------------------------------- Раздел в карточке техники */
+
+    /** Раздел в раскрытой карточке техники (данные — из памяти, обновление — после отрисовки) */
+    function section(car) {
+      if (!car?.vehicleId) return '';
+      const data = st.byVeh.get(car.vehicleId);
+      return `<div class="dl-sec" data-dl-veh="${car.vehicleId}">${data ? sectionInner(data.data) : sectionLoading(car.vehicleId)}</div>`;
+    }
+    const sectionLoading = (id) => `<div class="dl-sec__head"><b>${esc(tr('Брони · аренды · сервис'))}</b></div>
+      <div class="muted">${esc(st.failed.has(id) ? tr('Не удалось загрузить карточки') : tr('Загружаю…'))}</div>`;
+
+    function sectionInner(data) {
+      const wide = isWide();
+      const view = wide ? st.view : 'list';
+      const errs = data.cards.filter((c) => phaseOf(c) !== 'past' || recent(c, data)).reduce((n, c) => n + (c.problems || []).filter((p) => p.level !== 'info').length, 0);
+      const toggle = wide ? `<span class="dl-views">
+          <button type="button" class="chip" data-dl-view="line" aria-pressed="${view === 'line'}">📆 ${esc(tr('Лента'))}</button>
+          <button type="button" class="chip" data-dl-view="list" aria-pressed="${view === 'list'}">☰ ${esc(tr('Список'))}</button></span>` : '';
+      return `<div class="dl-sec__head"><b>${esc(tr('Брони · аренды · сервис'))}</b>${errs ? ` <span class="pill dl-errpill">⚠️ ${esc(tr('ошибок: {n}', { n: errs }))}</span>` : ''}${toggle}</div>
+        ${data.cards.length || data.plan || data.wsOnly.length ? (view === 'line' ? timeline(data) : listHtml(data)) : `<div class="muted">${esc(tr('Пока нет ни броней, ни аренд, ни ремонтов.'))}</div>`}`;
+    }
+    // Прошлые ошибки, которые ещё важны: последние 30 дней
+    const recent = (c, data) => Date.parse(c.end || c.span.to) > Date.parse(data.now) - 30 * DAY;
+
+    /** Строка карточки: список в технике, клиент, поиск */
+    function rowHtml(c, { withPlate = false } = {}) {
+      const phase = phaseOf(c);
+      const who = c.kind === 'service' ? c.what : c.client?.name || c.client?.phone || '';
+      const sub = [datesText(c), who, c.kind === 'rent' ? tr('{n} дн.', { n: daysOf(c) }) : '', c.money?.in ? tr('оплачено {sum}', { sum: money(c.money.in) }) : '',
+        withPlate ? `${c.model} · ${c.plate}` : ''].filter(Boolean).join(' · ');
+      const links = [
+        c.swapFrom ? `${tr('замена: из')} ${titleOf(c.swapFrom)}` : '', c.swapTo ? `${tr('замена: на')} ${titleOf(c.swapTo)}` : '',
+        c.issuedTo ? `→ ${titleOf(c.issuedTo)}` : '', ...(c.bookings || []).map((b) => `${tr('из брони')} ${titleOf(b)}`),
+        c.vehicles.length > 1 ? c.vehicles.map((v) => v.plate).join(' → ') : ''
+      ].filter(Boolean).join(' · ');
+      return `<div class="dl-row dl-row--${phase} dl-row--${c.kind}${worst(c) ? ` dl-row--${worst(c)}` : ''}" data-dl-open="${c.id}" role="button" tabindex="0">
+        <span class="dl-ic dl-ic--${c.kind}">${ICON[c.kind]}</span>
+        <span class="dl-row__main"><b>${esc(titleOf(c))}</b> <span class="muted">· ${esc(stateText(c))}</span>
+          <span class="dl-row__sub">${esc(sub)}</span>${links ? `<span class="dl-row__sub">${esc(links)}</span>` : ''}
+          ${(c.problems || []).map(problemHtml).join('')}</span>
+        <span class="dl-go">›</span></div>`;
+    }
+
+    function listHtml(data) {
+      const groups = { now: [], future: [], past: [] };
+      for (const c of data.cards) groups[phaseOf(c)].push(c);
+      groups.now.sort((a, b) => a.span.from.localeCompare(b.span.from));
+      groups.future.sort((a, b) => a.span.from.localeCompare(b.span.from));
+      groups.past.sort((a, b) => (b.end || b.span.to).localeCompare(a.end || a.span.to));
+      const plan = data.plan ? `<div class="dl-row dl-row--future dl-row--plan"><span class="dl-ic dl-ic--service">${ICON.service_plan}</span>
+        <span class="dl-row__main"><b>${esc(tr('ТО по плану'))}</b><span class="dl-row__sub">${esc([d(data.plan.from), data.plan.km ? `${data.plan.km} km` : ''].filter(Boolean).join(' · '))}</span></span></div>` : '';
+      const ws = data.wsOnly.map((w) => `<div class="dl-row dl-row--ws"><span class="dl-ic">🗂</span>
+        <span class="dl-row__main"><b>${esc(tr('Только в Автопрокате'))}: ${esc(ctx.statusName(w.kind))}</b><span class="dl-row__sub">${esc(`${d(w.from)} → ${d(w.to)}`)} · ${esc(tr('в портале на эти дни ничего'))}</span>
+        ${w.kind === 'reserve' && ctx.canBook?.() ? `<button type="button" class="link jr-small" data-vh-planws="${data.vehicleId}:${w.from}:${w.to}">＋ ${esc(tr('Внести бронь в портал'))}</button>` : ''}</span></div>`).join('');
+      const showAll = st.more.has(data.vehicleId);
+      const past = showAll ? groups.past : groups.past.slice(0, PAST_SHOWN);
+      const block = (title, html) => (html ? `<div class="dl-grp">${esc(title)}</div>${html}` : '');
+      return `<div class="dl-list">
+        ${block(tr('Сейчас'), groups.now.map((c) => rowHtml(c)).join(''))}
+        ${block(tr('Впереди'), groups.future.map((c) => rowHtml(c)).join('') + plan + ws)}
+        ${block(tr('Было'), past.map((c) => rowHtml(c)).join(''))}
+        ${groups.past.length > PAST_SHOWN ? `<button type="button" class="link dl-more" data-dl-more="${data.vehicleId}">${esc(showAll ? tr('Свернуть') : tr('Показать ещё {n}', { n: groups.past.length - PAST_SHOWN }))}</button>` : ''}
+      </div>`;
+    }
+
+    /** Лента дат: месяцы сверху, карточки — вагончиками по времени, «сегодня» — линией */
+    function timeline(data) {
+      const now = Date.parse(data.now);
+      const items = [];
+      for (const c of data.cards) {
+        // Выданная бронь — внутри своей аренды (шаг «Бронь»), на ленте её не дублируем
+        if (c.kind === 'booking' && c.state === 'issued') continue;
+        // Часть на этой технике (аренда с заменой — на другой технике дальше или раньше)
+        const mine = c.vehicles.filter((v) => v.vehicleId === data.vehicleId);
+        const from = mine.length ? Math.min(...mine.map((v) => Date.parse(v.from))) : Date.parse(c.span.from);
+        const to = mine.length ? Math.max(...mine.map((v) => Date.parse(v.to))) : Date.parse(c.span.to);
+        items.push({ c, from, to });
+      }
+      if (data.plan) items.push({ plan: data.plan, from: Date.parse(`${data.plan.from}T00:00:00+07:00`), to: Date.parse(`${data.plan.from}T00:00:00+07:00`) + DAY });
+      for (const w of data.wsOnly) items.push({ ws: w, from: Date.parse(`${w.from}T00:00:00+07:00`), to: Date.parse(`${w.to}T00:00:00+07:00`) + DAY });
+      const minFrom = Math.max(Math.min(now - 45 * DAY, ...items.map((x) => x.from)), now - 400 * DAY);
+      const maxTo = Math.max(now + 40 * DAY, ...items.map((x) => x.to));
+      const start = monthStart(minFrom);
+      const end = monthStart(maxTo, 1);
+      const x = (t) => Math.round(((t - start) / DAY) * PX_DAY);
+      const width = x(end);
+      // Дорожки: вагончик не наезжает на соседний (подпись видна целиком)
+      const lanes = [];
+      const placed = items.filter((it) => it.to > start).sort((a, b) => a.from - b.from).map((it) => {
+        const left = Math.max(0, x(it.from));
+        const w = Math.max(x(it.to) - left, 6);
+        const right = left + Math.max(w, MIN_W);
+        let lane = lanes.findIndex((r) => r + 6 <= left);
+        if (lane < 0) { lane = lanes.length; lanes.push(0); }
+        lanes[lane] = right;
+        return { ...it, left, w, lane };
+      });
+      const months = [];
+      for (let m = start; m < end; m = monthStart(m, 1)) {
+        const label = (new Date(m + BKK).getUTCMonth() === 0 || months.length === 0 ? fmtMonthY : fmtMonth).format(new Date(m));
+        months.push(`<div class="dl-month" style="left:${x(m)}px">${esc(label)}</div>`);
+      }
+      const blocks = placed.map((it) => {
+        const top = HEAD_H + it.lane * LANE_H;
+        const box = `left:${it.left}px;width:${Math.max(it.w, MIN_W)}px;top:${top}px;--d:${it.w}px`;
+        if (it.plan) {
+          return `<div class="dl-blk dl-blk--plan" style="${box}" title="${esc(tr('ТО по плану'))}"><b>${ICON.service_plan} ${esc(tr('ТО по плану'))}</b><small>${esc(d(it.plan.from))}</small></div>`;
+        }
+        if (it.ws) {
+          // Бронь только в Автопрокате — кнопкой «Внести бронь в портал» (форма брони с этой техникой и датами)
+          const act = it.ws.kind === 'reserve' && ctx.canBook?.() ? ` data-vh-planws="${data.vehicleId}:${it.ws.from}:${it.ws.to}"` : '';
+          const tag = act ? 'button type="button"' : 'div';
+          return `<${tag} class="dl-blk dl-blk--ws${act ? ' dl-blk--act' : ''}"${act} style="${box}" title="${esc(tr('в портале на эти дни ничего'))}"><b>${esc(tr('Автопрокат'))} · ${esc(ctx.statusName(it.ws.kind))}</b><small>${esc(`${d(it.ws.from)} → ${d(it.ws.to)}`)}</small>${act ? `<small class="dl-blk__act">＋ ${esc(tr('Внести бронь в портал'))}</small>` : ''}</${act ? 'button' : 'div'}>`;
+        }
+        const c = it.c;
+        const who = c.kind === 'service' ? c.what : c.client?.name || c.client?.phone || '';
+        const bad = worst(c);
+        const tip = [titleOf(c), stateText(c), datesText(c), who].filter(Boolean).join(' · ');
+        return `<button type="button" class="dl-blk dl-blk--${c.kind} dl-blk--${phaseOf(c)}${bad ? ` dl-blk--${bad}` : ''}${c.state === 'cancelled' ? ' dl-blk--off' : ''}" data-dl-open="${c.id}"
+          style="${box}" title="${esc(tip)}">
+          <b>${bad === 'bad' ? '⛔ ' : bad === 'warn' ? '⚠️ ' : ''}${ICON[c.kind]} ${esc(noOf(c))}</b><span>${esc(who || stateText(c))}</span><small>${esc(datesText(c))}</small></button>`;
+      }).join('');
+      const height = HEAD_H + Math.max(1, lanes.length) * LANE_H + 4;
+      // Ошибки — списком под лентой (по карточкам, с переходом)
+      const errs = data.cards.filter((c) => (c.problems || []).some((p) => p.level !== 'info') && (phaseOf(c) !== 'past' || recent(c, data)));
+      return `<div class="dl-line" data-dl-line="${data.vehicleId}" data-dl-today="${x(now)}">
+          <div class="dl-track" style="width:${width}px;height:${height}px">${months.join('')}
+            <div class="dl-today" style="left:${x(now)}px"><span>${esc(tr('сегодня'))}</span></div>${blocks}</div></div>
+        <div class="dl-legend"><span class="dl-key dl-key--past"></span>${esc(tr('было'))} <span class="dl-key dl-key--now"></span>${esc(tr('сейчас'))} <span class="dl-key dl-key--future"></span>${esc(tr('впереди'))}
+          · ${ICON.rent} ${esc(tr('аренда'))} · ${ICON.booking} ${esc(tr('бронь'))} · ${ICON.service} ${esc(tr('сервис'))}</div>
+        ${errs.length ? `<div class="dl-errs">${errs.map((c) => `<div class="dl-errs__row"><button type="button" class="link" data-dl-open="${c.id}">${esc(titleOf(c))}</button>
+          ${(c.problems || []).filter((p) => p.level !== 'info').map(problemHtml).join('')}</div>`).join('')}</div>` : ''}`;
+    }
+
+    /** После отрисовки «Парка»: загрузить разделы, ленту — к «сегодня» (или туда, где её оставили) */
+    function afterRender() {
+      for (const box of document.querySelectorAll('[data-dl-veh]')) {
+        const id = Number(box.dataset.dlVeh);
+        const have = st.byVeh.get(id);
+        if (!have || Date.now() - have.at > STALE_MS) load(id);
+      }
+      for (const line of document.querySelectorAll('[data-dl-line]')) placeLine(line);
+    }
+    /** Лента — к «сегодня» (или туда, где её оставили); запоминать прокрутку */
+    function placeLine(line) {
+      const id = Number(line.dataset.dlLine);
+      const saved = st.scroll.get(id);
+      line.scrollLeft = saved !== undefined ? saved : Math.max(0, Number(line.dataset.dlToday) - line.clientWidth * 0.62);
+      if (line.dataset.dlBound) return;
+      line.dataset.dlBound = '1';
+      line.addEventListener('scroll', () => st.scroll.set(id, line.scrollLeft), { passive: true });
+    }
+
+    async function load(vehicleId) {
+      if (st.loading.has(vehicleId)) return;
+      st.loading.add(vehicleId);
+      try {
+        const data = await api(`/deals?vehicleId=${vehicleId}`);
+        st.byVeh.set(vehicleId, { data, at: Date.now() });
+        st.failed.delete(vehicleId);
+      } catch {
+        st.failed.add(vehicleId);
+      }
+      st.loading.delete(vehicleId);
+      for (const box of document.querySelectorAll(`[data-dl-veh="${vehicleId}"]`)) {
+        const have = st.byVeh.get(vehicleId);
+        box.innerHTML = have ? sectionInner(have.data) : sectionLoading(vehicleId);
+      }
+      afterRenderLines(vehicleId);
+    }
+    function afterRenderLines(vehicleId) {
+      for (const line of document.querySelectorAll(`[data-dl-line="${vehicleId}"]`)) placeLine(line);
+    }
+    const forget = () => { st.byVeh.clear(); };
+
+    /** Клик по полосе календаря: открыть карточку этой техники, которая больше всего совпадает по датам */
+    async function openAt(vehicleId, kind, from, to) {
+      const have = st.byVeh.get(vehicleId);
+      if (!have || Date.now() - have.at > STALE_MS) await load(vehicleId);
+      const data = st.byVeh.get(vehicleId)?.data;
+      if (!data?.cards) return false;
+      const k = kind === 'reserve' ? 'booking' : kind;
+      const a = Date.parse(from);
+      const b = Date.parse(to) || a + 86400000;
+      if (!Number.isFinite(a)) return false;
+      let best = null;
+      let bestOv = -Infinity;
+      for (const c of data.cards) {
+        if (c.kind !== k) continue;
+        for (const v of c.vehicles || []) {
+          if (v.vehicleId !== vehicleId) continue;
+          const vf = Date.parse(v.from);
+          const vt = Date.parse(v.to) || Date.now();
+          const ov = Math.min(b, vt) - Math.max(a, vf);
+          if (ov > bestOv) { bestOv = ov; best = c; }
+        }
+      }
+      // Совсем не пересекаются (больше суток зазора) — это не та карточка
+      if (!best || bestOv < -86400000) return false;
+      open(best.id);
+      return true;
+    }
+
+    /** Карточки клиента — блок в CRM */
+    function clientBlock(list) {
+      if (!list?.length) return '';
+      return `<section class="card fin-sec dl-client"><h3>${esc(tr('Брони и аренды'))}</h3><div class="dl-list">${list.map((c) => rowHtml(c, { withPlate: true })).join('')}</div></section>`;
+    }
+
+    /* ------------------------------------------------------- Окно карточки */
+
+    function dialogEl() {
+      let dlg = document.getElementById('dl-dialog');
+      if (!dlg) {
+        dlg = document.createElement('dialog');
+        dlg.id = 'dl-dialog';
+        dlg.className = 'sheet dl-sheet';
+        document.body.append(dlg);
+        dlg.addEventListener('close', () => { st.card = null; st.stack = []; st.edit = false; });
+      }
+      return dlg;
+    }
+
+    /** Открыть карточку: id или номер («А-0412»); push — из другой карточки (кнопка «‹») */
+    async function open(ref, { push = false } = {}) {
+      const dlg = dialogEl();
+      if (push && st.card) st.stack.push(st.card.id);
+      else if (!push) st.stack = [];
+      st.edit = false;
+      st.msg = null;
+      dlg.innerHTML = `<div class="sheet__body"><div class="muted">${esc(tr('Загружаю…'))}</div></div>`;
+      if (!dlg.open) dlg.showModal();
+      try {
+        const q = typeof ref === 'object' && ref.no ? `no=${encodeURIComponent(ref.no)}` : `id=${encodeURIComponent(ref)}`;
+        const data = await api(`/deal?${q}`);
+        st.card = data.card;
+        st.canEdit = data.canEdit;
+        st.canMoney = data.canMoney;
+        paint();
+      } catch (err) {
+        dlg.innerHTML = `<div class="sheet__body"><div class="sheet__head"><h2>${esc(tr('Карточка'))}</h2>
+          <button type="button" class="icon-btn icon-btn--plain" data-dl-close aria-label="×">×</button></div>
+          <p class="warn">${esc(err.status === 404 ? tr('Карточка не найдена') : tr('Не удалось загрузить карточку'))}</p></div>`;
+      }
+    }
+
+    function paint() {
+      const dlg = dialogEl();
+      const keep = dlg.querySelector('.sheet__body')?.scrollTop || 0;
+      dlg.innerHTML = cardHtml(st.card);
+      if (keep) dlg.querySelector('.sheet__body').scrollTop = keep;
+    }
+
+    /** Шаги карточки: что уже было, где сейчас, что впереди */
+    function stepsOf(c) {
+      const s = [];
+      if (c.kind === 'rent') {
+        for (const b of c.bookings || []) s.push({ t: tr('Бронь'), sub: noOf(b), done: true, open: b.id });
+        if (c.swapFrom) s.push({ t: tr('Замена'), sub: `${tr('из')} ${noOf(c.swapFrom)}`, done: true, open: c.swapFrom.id });
+        s.push({ t: tr('Выдача'), sub: d(c.start), done: true });
+        const ext = (c.history || []).filter((h) => h.kind === 'extension' || h.kind === 'p_extend').length;
+        if (ext) s.push({ t: tr('Продление'), sub: `×${ext}`, done: true });
+        for (const sw of c.swaps || []) if (sw.mode === 'continue') s.push({ t: tr('Замена'), sub: `${sw.from} → ${sw.to}`, done: true });
+        if (c.swapTo) s.push({ t: tr('Замена'), sub: `→ ${noOf(c.swapTo)}`, done: true, open: c.swapTo.id });
+        else s.push({ t: tr('Возврат'), sub: c.end ? d(c.end) : c.until ? d(c.until) : '?', done: Boolean(c.end), cur: !c.end, bad: c.state === 'overdue' });
+      } else if (c.kind === 'booking') {
+        s.push({ t: tr('Бронь'), sub: d(c.start), done: true });
+        if (c.money?.prepaid > 0) s.push({ t: tr('Предоплата'), sub: money(c.money.prepaid), done: true });
+        if (c.state === 'cancelled') s.push({ t: tr('Отменена'), sub: d(c.end), done: true, bad: true });
+        else if (c.state === 'issued') {
+          s.push({ t: tr('Выдача'), sub: d(c.end || c.from), done: true });
+          if (c.issuedTo) s.push({ t: `→ ${tr('Аренда')}`, sub: noOf(c.issuedTo), done: true, open: c.issuedTo.id });
+        } else {
+          s.push({ t: tr('Выдача'), sub: d(c.from), cur: true, bad: c.state === 'missed' || (c.problems || []).some((p) => p.code === 'not_issued') });
+          s.push({ t: `→ ${tr('Аренда')}`, sub: '' });
+        }
+      } else {
+        s.push({ t: tr('В ремонт'), sub: c.start ? d(c.start) : '?', done: true });
+        s.push({ t: tr('Готово'), sub: c.end ? d(c.end) : '', done: Boolean(c.end), cur: !c.end });
+      }
+      return `<ol class="dl-steps">${s.map((x) => `<li class="${x.done ? 'is-done' : ''}${x.cur ? ' is-cur' : ''}${x.bad ? ' is-bad' : ''}">
+        ${x.open ? `<button type="button" class="link" data-dl-open="${x.open}">` : '<span>'}<b>${esc(x.t)}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ''}${x.open ? '</button>' : '</span>'}</li>`).join('')}</ol>`;
+    }
+
+    const HIST = {
+      issue: 'Выдача (отчёт группы)', p_rent: 'Аренда (портал)', p_extend: 'Продление (портал)', extension: 'Продление', payment: 'Оплата', pickup_task: 'Забрать технику',
+      changed: 'Замена техники', swap_in: 'Замена: выдана эта техника', end_return: 'Возврат', end_p_free: 'Возврат (портал)', end_changed: 'Замена: эту технику сдали',
+      end_issue: 'Закрыта следующей выдачей (возврат не отмечен)', end_p_rent: 'Закрыта следующей выдачей (возврат не отмечен)',
+      booked: 'Бронь', issued: 'Бронь выдана', cancelled: 'Бронь отменена',
+      repair_in: 'В ремонт', repair_out: 'Из ремонта', p_service: 'Статус «В ремонте»', p_free: 'Статус «Свободна»'
+    };
+    function historyHtml(c) {
+      if (!c.history?.length) return '';
+      return `<details class="dl-hist" open><summary>${esc(tr('История'))}</summary><ol>${c.history.map((h) => {
+        const extra = [h.to && ['extension', 'p_rent', 'p_extend', 'issue', 'payment'].includes(h.kind) ? `${tr('до')} ${d(h.to)}` : '', h.from && h.kind === 'booked' ? `${d(h.from)} → ${d(h.to)}` : '',
+          h.note, c.vehicles.length > 1 && h.plate ? h.plate : '', h.by, h.src === 'group' ? tr('отчёт группы') : ''].filter(Boolean).join(' · ');
+        return `<li>${esc(ctx.dateTime(h.at))} · <b>${esc(tr(HIST[h.kind] || h.kind))}</b>${extra ? ` · ${esc(extra)}` : ''}</li>`;
+      }).join('')}</ol></details>`;
+    }
+
+    const DOC = { contract: '📄', addendum: '📎', photos: '📷', return: '↩️', receipt: '🧾' };
+    const DOC_NAME = { addendum: 'Дополнение', photos: 'Фото при выдаче', return: 'Акт возврата', receipt: 'Квитанция' };
+    function docsHtml(c) {
+      if (!c.contract) return '';
+      const can = ctx.canDocs();
+      const chip = (id, icon, text) => (can ? `<button type="button" class="dl-doc" data-dl-doc="${id}">${icon} ${esc(text)}</button>` : `<span class="dl-doc">${icon} ${esc(text)}</span>`);
+      return `<div class="dl-block"><b>${esc(tr('Договор и документы'))}</b><div class="dl-docs">
+        ${chip(c.contract.id, DOC.contract, `${tr('Договор')} ${c.contract.number}`)}
+        ${(c.contract.docs || []).map((x) => chip(c.contract.id, DOC[x.kind] || '📄', `${tr(DOC_NAME[x.kind] || x.kind)} ${x.number}`)).join('')}</div></div>`;
+    }
+
+    function moneyHtml(c) {
+      const m = c.money;
+      if (!m) return '';
+      const tile = (label, value, cls = '') => (value ? `<div class="dl-m${cls ? ` ${cls}` : ''}">${esc(tr(label))}<b>${esc(value)}</b></div>` : '');
+      let tiles = '';
+      if (c.kind === 'rent') {
+        tiles = tile('Сумма', m.total ? money(m.total) : '') + tile('Оплачено', m.in ? money(m.in) : '') + tile('Долг', m.debt > 50 ? money(m.debt) : '', 'dl-m--bad')
+          + tile('Залог взят', m.depositIn ? money(m.depositIn) : '') + tile('Залог вернули', m.depositOut ? money(m.depositOut) : '') + tile('Скидка', m.discount ? `−${money(m.discount)}` : '')
+          + tile('Вернули клиенту', m.out && m.out !== m.depositOut ? money(m.out - m.depositOut) : '');
+      } else if (c.kind === 'booking') {
+        tiles = tile('Сумма брони', m.total ? money(m.total) : '') + tile('Предоплата', m.prepaid ? money(m.prepaid) : '');
+      } else tiles = tile('Расходы', m.expenses ? money(m.expenses) : '');
+      const items = (m.items || []).map((x) => `<li><span class="${x.thb < 0 ? 'vh-pay--out' : 'vh-pay--in'}">${x.thb < 0 ? '−' : '+'}${esc(money(Math.abs(x.thb)))}</span>
+        · ${esc(ctx.dateTime(x.at))}${x.category === 'deposit' ? ` · ${esc(tr('залог'))}` : ''}${x.method ? ` · ${esc(x.method)}` : ''}${x.who ? ` · ${esc(x.who)}` : ''}${x.note ? ` · ${esc(x.note)}` : ''}${x.src === 'group' ? ` · ${esc(tr('отчёт группы'))}` : ''}</li>`).join('');
+      return `<div class="dl-block"><b>💰 ${esc(tr('Деньги'))}</b>
+        ${tiles ? `<div class="dl-money">${tiles}</div>` : `<div class="muted jr-small">${esc(tr('Оплат по этой карточке нет.'))}</div>`}
+        ${items ? `<details class="dl-pays"><summary>${esc(tr('Оплаты: {n}', { n: m.items.length }))}</summary><ol class="vh-paylist">${items}</ol></details>` : ''}</div>`;
+    }
+
+    function swapsHtml(c) {
+      if (!c.swaps?.length) return '';
+      return `<div class="dl-block"><b>🔁 ${esc(tr('Замена техники'))}</b>${c.swaps.map((sw) => `<div class="dl-swap">
+        <div>${esc(`${sw.from} → ${sw.to}`)} · ${esc(d(sw.at))}</div>
+        ${st.canEdit ? `<div class="dl-swap__btns">
+          <button type="button" class="chip" data-dl-swap="${sw.id}:continue" aria-pressed="${sw.mode === 'continue'}">${esc(tr('Та же аренда'))}</button>
+          <button type="button" class="chip" data-dl-swap="${sw.id}:new" aria-pressed="${sw.mode === 'new'}">${esc(tr('Новая аренда'))}</button></div>`
+          : `<div class="muted jr-small">${esc(tr(sw.mode === 'new' ? 'Новая аренда' : 'Та же аренда'))}</div>`}
+        <div class="muted jr-small">${esc(tr(sw.mode === 'new' ? 'После замены — новая аренда со своим номером.' : 'Аренда продолжается на новой технике: одна карточка у обеих машин.'))}</div></div>`).join('')}</div>`;
+    }
+
+    function editHtml(c) {
+      const e = c.edit;
+      if (!e || !st.canEdit) return '';
+      if (!st.edit) return `<button type="button" class="btn btn--small" data-dl-edit>✏️ ${esc(tr('Изменить даты и клиента'))}</button>`;
+      const isRent = e.kind === 'rent';
+      return `<form class="dl-form" data-dl-form novalidate>
+        <div class="dl-form__row">
+          <label class="field"><span>${esc(tr(isRent ? 'Выдана' : 'С'))}</span><input class="search" type="date" name="from" value="${esc(e.from || '')}"></label>
+          <label class="field"><span>${esc(tr(isRent ? 'Вернуть' : 'По'))}</span><input class="search" type="date" name="to" value="${esc(e.to || '')}"></label>
+        </div>
+        ${isRent && e.open ? `<label class="mk-check"><input type="checkbox" name="returned"> ${esc(tr('Уже вернули (дата возврата — «Вернуть»)'))}</label>` : ''}
+        <div class="dl-form__row">
+          <label class="field"><span>${esc(tr('Клиент'))}</span><input class="search" name="clientName" value="${esc(c.client?.name || '')}" autocomplete="off"></label>
+          <label class="field"><span>${esc(tr('Телефон'))}</span><input class="search" name="clientPhone" value="${esc(c.client?.phone || '')}" inputmode="tel" autocomplete="off"></label>
+        </div>
+        ${e.src === 'group' ? `<p class="muted jr-small">${esc(tr('Запись из отчёта группы: правка ложится поверх, сам отчёт не меняется.'))}</p>` : ''}
+        <div class="vh-actions"><button type="submit" class="btn btn--small btn--primary"${st.saving ? ' disabled' : ''}>${esc(tr('Сохранить'))}</button>
+          <button type="button" class="btn btn--small" data-dl-editclose>${esc(tr('Отмена'))}</button></div>
+      </form>`;
+    }
+
+    function cardHtml(c) {
+      const client = c.client ? [c.client.name, c.client.phone].filter(Boolean).join(' · ') : '';
+      const crm = c.crmId && ctx.canCrm() ? ` <button type="button" class="link" data-dl-client="${c.crmId}">${esc(tr('карточка клиента'))} ›</button>` : '';
+      const vehicles = c.vehicles.map((v) => `<button type="button" class="link" data-dl-vehicle="${esc(v.plate)}">${esc(v.plate)}</button>`).join(' → ');
+      const rows = [
+        [tr('Клиент'), client ? `${esc(client)}${crm}` : `<span class="muted">—</span>`],
+        [tr('Техника'), `${esc(c.model)} · ${vehicles}`],
+        [tr('Даты'), esc(`${datesText(c)}${c.kind === 'rent' ? ` · ${tr('{n} дн.', { n: daysOf(c) })}` : ''}`)],
+        c.kind === 'service' && c.what ? [tr('Что делали'), esc(c.what)] : null,
+        c.issuedTo ? [tr('Выдана'), `<button type="button" class="link" data-dl-open="${c.issuedTo.id}">${esc(titleOf(c.issuedTo))}</button>`] : null,
+        c.swapFrom ? [tr('Замена: из'), `<button type="button" class="link" data-dl-open="${c.swapFrom.id}">${esc(titleOf(c.swapFrom))}</button> · ${esc(c.swapFrom.plate)}`] : null,
+        c.swapTo ? [tr('Замена: на'), `<button type="button" class="link" data-dl-open="${c.swapTo.id}">${esc(titleOf(c.swapTo))}</button> · ${esc(c.swapTo.plate)}`] : null
+      ].filter(Boolean);
+      const probs = c.problems || [];
+      return `<div class="sheet__body dl-card dl-card--${c.kind}">
+        <div class="sheet__head">
+          <div>${st.stack.length ? `<button type="button" class="link dl-back" data-dl-back>‹ ${esc(tr('Назад'))}</button> ` : ''}<div class="muted">${esc(c.model)} · ${esc(c.plate)}</div>
+            <h2>${ICON[c.kind]} ${esc(titleOf(c))}</h2>
+            <div class="dl-chips"><span class="pill dl-state dl-state--${c.kind} dl-state--${phaseOf(c)}">● ${esc(stateText(c))}</span>${c.overdueDays ? ` <span class="pill dl-state--bad">${esc(tr('{n} дн. просрочки', { n: c.overdueDays }))}</span>` : ''}</div></div>
+          <button type="button" class="icon-btn icon-btn--plain" data-dl-close aria-label="×">×</button>
+        </div>
+        ${stepsOf(c)}
+        <dl class="dl-dl">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>
+        ${probs.length ? `<div class="dl-probs"><b>${esc(tr('Ошибки этой карточки'))}</b>${probs.map(problemHtml).join('')}</div>` : ''}
+        ${swapsHtml(c)}
+        ${moneyHtml(c)}
+        ${docsHtml(c)}
+        ${st.msg ? `<p class="vh-msg vh-msg--${st.msg.kind}" role="status">${esc(st.msg.text)}</p>` : ''}
+        ${editHtml(c)}
+        ${historyHtml(c)}
+      </div>`;
+    }
+
+    async function saveEdit(form) {
+      const e = st.card.edit;
+      const f = new FormData(form);
+      const body = { src: e.src, ref: e.ref, kind: e.kind, vehicleId: e.vehicleId, from: f.get('from') || undefined, to: f.get('to') || undefined,
+        returned: f.get('returned') === 'on', clientName: f.get('clientName') || '', clientPhone: f.get('clientPhone') || '' };
+      st.saving = true;
+      paint();
+      try {
+        await api('/fleet/plan/edit', { body });
+        st.saving = false;
+        st.edit = false;
+        st.msg = { kind: 'ok', text: tr('Сохранено') };
+        await refresh();
+      } catch (err) {
+        st.saving = false;
+        st.msg = { kind: 'error', text: tr('Не сохранилось: {e}', { e: err.code || err.message }) };
+        paint();
+      }
+    }
+
+    /** Карточка и «Парк» после изменений */
+    async function refresh(id = st.card?.id) {
+      forget();
+      await ctx.reloadFleet?.();
+      try {
+        const data = await api(`/deal?id=${id}`);
+        st.card = data.card;
+      } catch { /* карточку убрали — остаётся прежний вид */ }
+      paint();
+    }
+
+    async function setSwap(id, mode) {
+      try {
+        const r = await api('/deal/swap', { body: { id, mode } });
+        st.msg = { kind: 'ok', text: tr(mode === 'new' ? 'Теперь это новая аренда.' : 'Теперь это та же аренда.') };
+        await refresh(st.card.vehicles.length > 1 || mode === 'continue' ? r.id || st.card.id : st.card.id);
+      } catch (err) {
+        st.msg = { kind: 'error', text: tr('Не сохранилось: {e}', { e: err.code || err.message }) };
+        paint();
+      }
+    }
+
+    function close() { const dlg = document.getElementById('dl-dialog'); if (dlg?.open) dlg.close(); }
+
+    /* ---------------------------------------------------- Поиск в «Парке» */
+
+    /** Номер карточки в строке поиска «Парка» — сама карточка над списком */
+    const NO_RE = /^\s*[АAБBСCRS]\s*[-–№#]?\s*\d{1,7}\s*$/i;
+    function searchHits(q) {
+      const text = String(q || '').trim();
+      if (!NO_RE.test(text)) { st.hits = null; st.hitsFor = ''; return ''; }
+      if (st.hitsFor !== text) {
+        st.hitsFor = text;
+        st.hits = null;
+        api(`/deals/find?q=${encodeURIComponent(text)}`).then((r) => {
+          if (st.hitsFor !== text) return;
+          st.hits = r.items || [];
+          const box = document.querySelector('[data-dl-hits]');
+          if (box) box.innerHTML = hitsInner();
+        }).catch(() => { st.hits = []; });
+      }
+      return `<div class="dl-hits" data-dl-hits>${hitsInner()}</div>`;
+    }
+    const hitsInner = () => (st.hits === null ? `<div class="muted jr-small">${esc(tr('Ищу карточку…'))}</div>`
+      : st.hits.length ? `<div class="dl-list">${st.hits.map((c) => rowHtml(c, { withPlate: true })).join('')}</div>`
+        : `<div class="muted jr-small">${esc(tr('Карточка с таким номером не найдена'))}</div>`);
+
+    /* -------------------------------------------------------------- Клики */
+
+    function onClick(event) {
+      const t = event.target;
+      const el = t.closest('[data-dl-open], [data-dl-view], [data-dl-more], [data-dl-close], [data-dl-back], [data-dl-edit], [data-dl-editclose], [data-dl-swap], [data-dl-doc], [data-dl-client], [data-dl-vehicle]');
+      if (!el) return false;
+      const ds = el.dataset;
+      const inDialog = Boolean(el.closest('#dl-dialog'));
+      if (ds.dlOpen) { open(Number(ds.dlOpen), { push: inDialog }); return true; }
+      if (ds.dlView) {
+        st.view = ds.dlView === 'list' ? 'list' : 'line';
+        try { localStorage.setItem(VIEW_KEY, st.view); } catch { /* хранилище недоступно */ }
+        repaintSections();
+        return true;
+      }
+      if (ds.dlMore) {
+        const id = Number(ds.dlMore);
+        if (st.more.has(id)) st.more.delete(id); else st.more.add(id);
+        repaintSections();
+        return true;
+      }
+      if ('dlClose' in ds) { close(); return true; }
+      if ('dlBack' in ds) { const id = st.stack.pop(); if (id) { open(id, { push: false }).then(() => {}); } return true; }
+      if ('dlEdit' in ds) { st.edit = true; st.msg = null; paint(); return true; }
+      if ('dlEditclose' in ds) { st.edit = false; paint(); return true; }
+      if (ds.dlSwap) { const [id, mode] = ds.dlSwap.split(':'); setSwap(Number(id), mode); return true; }
+      if (ds.dlDoc) { close(); ctx.openContract(Number(ds.dlDoc)); return true; }
+      if (ds.dlClient) { close(); ctx.openClient(Number(ds.dlClient)); return true; }
+      if (ds.dlVehicle) { close(); ctx.openVehicle(ds.dlVehicle); return true; }
+      return false;
+    }
+
+    function repaintSections() {
+      for (const box of document.querySelectorAll('[data-dl-veh]')) {
+        const have = st.byVeh.get(Number(box.dataset.dlVeh));
+        if (have) box.innerHTML = sectionInner(have.data);
+        afterRenderLines(Number(box.dataset.dlVeh));
+      }
+    }
+
+    document.addEventListener('submit', (event) => {
+      const form = event.target.closest?.('[data-dl-form]');
+      if (!form) return;
+      event.preventDefault();
+      saveEdit(form);
+    });
+    // Строка-карточка — с клавиатуры тоже
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter') return;
+      const row = event.target.closest?.('.dl-row[data-dl-open]');
+      if (row) { event.preventDefault(); open(Number(row.dataset.dlOpen)); }
+    });
+    // Ширина экрана изменилась (поворот, окно) — лента или список
+    let resizeTimer = null;
+    window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(repaintSections, 150); });
+
+    return { section, afterRender, onClick, open, openAt, clientBlock, searchHits, forget, noOf };
+  }
+
+  window.STAFF_DEALS = { create };
+})();

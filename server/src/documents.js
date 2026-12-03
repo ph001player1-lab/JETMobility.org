@@ -615,6 +615,11 @@ export function contractRenters(query, limit = 10) {
   return out;
 }
 
+/** Документы к договору (дополнения, фото, акт возврата, квитанции) — для карточки аренды */
+export function contractDocs(id) {
+  return q.children.all(Number(id) || 0).map((r) => ({ id: r.id, kind: r.kind, number: r.number, at: r.created_at }));
+}
+
 /** Договор целиком — для «＋ Операция»: номер, язык, данные, оборудование с подписями */
 export function contractById(id) {
   const row = getDoc(id);
