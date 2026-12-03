@@ -140,6 +140,59 @@
   // «Заявки» — всем: у каждого есть свои внутренние заявки (клиентские — по правам)
   // «Игра» — у всех, кому админ не выключил её в «Доступах»
   const gameOn = () => Boolean(state.user) && state.user.game !== false;
+  /*
+   * «Игра» на телефоне — на весь экран и горизонтально (Android поворачивает сам; на iPhone — подсказка
+   * повернуть). Кнопка игры (🎮/✕) — войти и выйти. Из игры в раздел портала — с кнопкой «← В игру».
+   */
+  const gameFull = { on: false };
+  function isPhone() {
+    try { return window.matchMedia('(pointer: coarse)').matches && Math.min(window.screen.width, window.screen.height) < 600; } catch { return false; }
+  }
+  function lockLandscape() {
+    try { const p = window.screen.orientation && window.screen.orientation.lock && window.screen.orientation.lock('landscape'); if (p && p.catch) p.catch(() => {}); } catch { /* нельзя — подскажем повернуть */ }
+  }
+  function enterGameFull() {
+    gameFull.on = true;
+    const el = document.documentElement;
+    if (!document.fullscreenElement && el.requestFullscreen) el.requestFullscreen({ navigationUI: 'hide' }).then(lockLandscape).catch(() => {});
+    else lockLandscape();
+  }
+  function exitGameFull() {
+    gameFull.on = false;
+    try { window.screen.orientation?.unlock?.(); } catch { /* не было блокировки */ }
+    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+  }
+  /** ✕ в стопке кнопок: выйти из игры туда, откуда пришли */
+  function leaveGame() {
+    exitGameFull();
+    const back = state.beforeGame && state.beforeGame !== 'game' && tabs().some((x) => x.id === state.beforeGame) ? state.beforeGame : tabs().find((x) => x.id !== 'game')?.id;
+    setTab(back || 'overview');
+  }
+  /** Кнопка игры (🎮 или ✕) и «← В игру» на других разделах */
+  function syncGameDock() {
+    const btn = document.getElementById('game-fab');
+    const full = state.tab === 'game' && gameFull.on;
+    if (btn && btn.dataset.full !== String(full)) {
+      btn.dataset.full = String(full);
+      btn.innerHTML = `${full ? '✕' : '🎮'} <span class="dock-btn__label">${esc(t(full ? 'gm.exit' : 'gm.mode'))}</span>`;
+      btn.setAttribute('aria-label', t(full ? 'gm.exit' : 'gm.mode'));
+    }
+    document.body.classList.toggle('gm-full', full);
+    let back = document.getElementById('gm-back');
+    const show = Boolean(state.fromGame && state.tab !== 'game' && gameOn());
+    if (show && !back) {
+      back = document.createElement('div');
+      back.id = 'gm-back';
+      back.className = 'gm-back';
+      back.innerHTML = `<button type="button" class="dock-btn gm-back__go" data-gm-back>🎮 ← ${esc(t('gm.back'))}</button><button type="button" class="gm-back__x" data-gm-backx aria-label="${esc(t('gm.backHide'))}">×</button>`;
+      back.addEventListener('click', (e) => {
+        if (e.target.closest('[data-gm-backx]')) { state.fromGame = false; syncGameDock(); return; }
+        if (e.target.closest('[data-gm-back]')) setTab('game');
+      });
+      document.body.append(back);
+    }
+    if (back) back.hidden = !show;
+  }
   const tabs = () => ALL_TABS.filter((id) => (id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' ? Boolean(state.user) : id === 'game' ? gameOn() : TAB_PERMISSION[id].some(can)))
     .map((id) => ({ id, title: t(`tab.${id}`) }));
 
@@ -766,9 +819,18 @@
     if (tab !== state.tab && tabs().some((x) => x.id === tab)) setTab(tab, { fromHistory: true });
   });
 
-  function setTab(tab, { fromHistory = false, replace = false } = {}) {
+  function setTab(tab, { fromHistory = false, replace = false, viaGame = false } = {}) {
     if (!tabs().some((x) => x.id === tab)) tab = tabs()[0]?.id || 'overview';
     const changed = tab !== state.tab;
+    // «Игра»: на телефоне — на весь экран; ушли из неё её кнопкой — показываем дорогу обратно
+    if (tab === 'game') {
+      if (changed) state.beforeGame = state.tab;
+      state.fromGame = false;
+      if (isPhone()) enterGameFull();
+    } else if (changed && state.tab === 'game') {
+      if (viaGame) state.fromGame = true;
+      else if (gameFull.on) exitGameFull();
+    }
     // Для тикета запоминаем, на какой вкладке был сотрудник
     if (tab === 'tickets' && state.tab !== 'tickets') state.prevTab = state.tab;
     state.tab = tab;
@@ -805,18 +867,26 @@
     can,
     mayOp: (kind) => mayOp(kind),
     hasTab: (id) => tabs().some((x) => x.id === id),
-    setTab: (tab) => setTab(tab),
-    openOp: (kind) => (kind ? op.openKind(kind) : op.open()),
-    newContract: () => newContract({}),
-    openRequests: (filter = 'all') => { state.reqFilter = filter; setTab('requests'); },
+    setTab: (tab) => setTab(tab, { viaGame: true }),
+    // Операция — окном поверх игры: сохранили и закрыли — снова в игре на том же месте
+    openOp: (kind, prefill = {}) => (kind ? op.openKind(kind, prefill) : op.open()),
+    newContract: (prefill = {}) => { setTab('docs', { viaGame: true }); docs.openNew(prefill); },
+    openRequests: (filter = 'all') => { state.reqFilter = filter; setTab('requests', { viaGame: true }); },
+    // Карточка заявки — окном поверх игры (бронь из неё — тоже окном)
+    openRequest: (id) => {
+      if ((state.requests || []).some((r) => r.id === Number(id))) return reqcrm.openCard(Number(id));
+      state.reqFilter = 'all';
+      return setTab('requests', { viaGame: true });
+    },
     openTarget: (target) => {
       if (!target?.tab) return;
-      if (target.tab === 'price') { price.show({ q: target.q || '' }); return setTab('price'); }
-      if (target.tab === 'journal') { setTab('journal'); return journal.show({ plate: target.q || '' }); }
+      if (target.tab === 'price') { price.show({ q: target.q || '' }); return setTab('price', { viaGame: true }); }
+      if (target.tab === 'journal') { setTab('journal', { viaGame: true }); return journal.show({ plate: target.q || '' }); }
       state.filters = { q: target.q || '', type: 'all', status: 'all' };
       if (target.tab === 'requests') state.reqFilter = 'new';
-      return setTab(target.tab);
+      return setTab(target.tab, { viaGame: true });
     },
+    exitFull: () => leaveGame(),
     takeRequest: async (id) => { await api('/requests/take', { body: { id } }); loadData(); }
   };
   function mountGame(view) {
@@ -825,7 +895,7 @@
     if (gameLoading) return;
     gameLoading = true;
     const script = document.createElement('script');
-    script.src = 'game.js?v=9';
+    script.src = 'game.js?v=10';
     script.onload = () => { gameLoading = false; if (state.tab === 'game' && window.STAFF_GAME) window.STAFF_GAME.mount($('#view'), gamePortal); };
     script.onerror = () => { gameLoading = false; if (state.tab === 'game') $('#view').innerHTML = `<div class="empty">${esc(t('app.loadFailed'))}</div>`; };
     document.head.append(script);
@@ -847,6 +917,7 @@
     view.classList.toggle('view--wide', state.tab === 'game');
     // В «Игре» кнопки справа внизу — компактные, не закрывают приборы
     document.body.classList.toggle('in-game', state.tab === 'game');
+    syncGameDock();
     if (state.tab === 'overview') view.innerHTML = renderOverview();
     if (state.tab === 'fleet') { view.innerHTML = renderFleet(); vehicles.afterRender(); }
     if (state.tab === 'calendar') {
@@ -1304,7 +1375,7 @@
       game.className = 'dock-btn game-fab';
       game.innerHTML = `🎮 <span class="dock-btn__label">${esc(t('gm.mode'))}</span>`;
       game.setAttribute('aria-label', t('gm.mode'));
-      game.addEventListener('click', () => setTab('game'));
+      game.addEventListener('click', () => (state.tab === 'game' && gameFull.on ? leaveGame() : setTab('game')));
       buttons.push(game);
     }
     if (asBtn) buttons.push(asBtn);
@@ -1319,6 +1390,7 @@
       buttons.push(btn);
     }
     dock.replaceChildren(...buttons);
+    syncGameDock();
     // Есть кнопки справа — строка помощника (если она) оставляет им место
     document.body.classList.toggle('has-dock', buttons.length > 0);
     refreshOpBadge();

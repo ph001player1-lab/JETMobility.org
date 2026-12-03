@@ -204,7 +204,7 @@ async function fleetView() {
     return [v.id, { id: p.id, name: p.name, person: p.person || '', phone: p.phone || '', inUse: p.inUse }];
   }));
   return (snap?.cars || []).filter((c) => !isSold(c.plate)).map((c) => ({
-    id: c.id, plate: c.plate || '', model: c.model || c.wsModel || '', type: normType(c.type), status: c.status || 'free',
+    id: c.id, vehicleId: c.vehicleId || null, plate: c.plate || '', model: c.model || c.wsModel || '', type: normType(c.type), status: c.status || 'free',
     until: c.holder?.to || c.until || null, client: c.holder?.client || null, holderKind: c.holder?.kind || null,
     overdue: Boolean(c.overdue), needsRepair: Boolean(c.needsRepair), color: colors.get(c.vehicleId) || '',
     parking: parkingOf.get(c.vehicleId) || null
@@ -324,11 +324,23 @@ export async function moneyNow(now = Date.now()) {
   return gameFinance(await financeNow(now), now);
 }
 
-/** Наличные на руках у сотрудника (по имени, как в «Финансах»); null — не известно */
+/**
+ * Кошелёк сотрудника — сколько у него на руках: { op, dep } (операционные и залоги) или null,
+ * если он с деньгами не работает. По «ИИ-кассе» — раздельно; по отчёту бухгалтера — только операционные.
+ */
 export async function walletOf(name, now = Date.now()) {
+  const key = low(name);
+  if (!key) return null;
+  try {
+    const ai = ledgerSnapshot();
+    if (ai?.ready) {
+      const p = (ai.staff || []).find((x) => low(x.name) === key);
+      return p ? { op: Math.round(p.op), dep: Math.round(p.dep) } : null;
+    }
+  } catch (err) { console.error('Game wallet (ledger) failed:', err.message); }
   const finance = await financeNow(now);
-  const h = (finance?.holders || []).find((x) => low(x.name) === low(name));
-  return h && h.onHand !== null && h.onHand !== undefined ? h.onHand : null;
+  const h = (finance?.holders || []).find((x) => low(x.name) === key);
+  return h && h.onHand !== null && h.onHand !== undefined ? { op: h.onHand, dep: null } : null;
 }
 
 /**
@@ -339,13 +351,20 @@ export async function walletOf(name, now = Date.now()) {
  *   outsider — агент и инвестор: ни сотрудников, ни заявок, техника без номеров;
  *   plates — номера своих машин инвестора (их видно целиком).
  */
-export function worldScope(staff, deskRole, plates = []) {
+export function worldScope(staff, deskRole, plates = [], viewAs = false) {
+  // «Смотреть как»: мир глазами роли — по самой роли, без прав того, кто смотрит
+  if (viewAs) {
+    if (deskRole === 'owner' || deskRole === 'admin') return { full: true, cash: true, requests: true, site: true, outsider: false, plates: [] };
+    const out = deskRole === 'agent' || deskRole === 'investor';
+    return { full: false, outsider: out, cash: deskRole === 'finance', requests: !out && deskRole !== 'viewer', site: deskRole === 'marketing', plates: plates.map(low) };
+  }
   if (can(staff, 'game.view')) return { full: true, cash: true, requests: true, site: true, outsider: false, plates: [] };
   const outsider = deskRole === 'agent' || deskRole === 'investor';
   return {
     full: false,
     outsider,
-    cash: !outsider && (['finance', 'manager'].includes(deskRole) || can(staff, 'finance.view')),
+    // Деньги компании (сейфы, выручка, прибыль, движения денег) — только владельцу, админу и финансисту
+    cash: !outsider && deskRole === 'finance',
     requests: !outsider && can(staff, 'requests.view'),
     site: !outsider && (deskRole === 'marketing' || can(staff, 'marketing.view')),
     plates: plates.map(low)
@@ -388,8 +407,9 @@ export async function gameState(staff, req, res, url) {
   const idx = await staffIndex();
   const [finance, cars] = await Promise.all([financeNow(now), fleetView()]);
   const todayStart = iso(dayStartMs(now));
-  const scope = await scopeOf(staff);
-  const meId = idx.list.find((s) => low(s.email) === low(staff.email))?.id ?? null;
+  // as, who — «смотреть как» у владельца и админа (тот же выбор, что на рабочем месте)
+  const scope = await scopeOf(staff, url.searchParams.get('as'), Number(url.searchParams.get('who')) || null);
+  const meId = scope.viewAs ? null : idx.list.find((s) => low(s.email) === low(staff.email))?.id ?? null;
   sendJson(res, 200, worldFor({
     now: iso(now),
     cursor: iso(now),

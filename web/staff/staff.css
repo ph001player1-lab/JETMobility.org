@@ -2244,3 +2244,63 @@ body.as-barmode #view { padding-bottom: 90px; }
 @media (max-width: 859px) { .as-dockbar { bottom: calc(80px + var(--safe-bottom, 0px)); } }
 .set-look { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 0; border-top: 1px solid var(--line); }
 .set-look select { min-height: 40px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
+
+/* «Игра» на телефоне: на весь экран, горизонтально; кнопки справа — 🎮/✕, ✨, ＋ */
+body.gm-full { overflow: hidden; }
+body.gm-full .gm-stage { position: fixed; inset: 0; z-index: 25; width: 100vw; height: 100dvh; min-height: 0; border-radius: 0; }
+body.gm-full .fab-dock { right: max(8px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); gap: 6px; }
+body.gm-full .dock-btn { width: 44px; min-height: 44px; font-size: 19px; }
+body.gm-full .as-dockbar { display: none; }
+body.gm-full .game-fab { background: #3a3f47; }
+/* Телефон вертикально — подсказка повернуть (iPhone сам не поворачивает) */
+.gm-rotate { display: none; }
+@media (orientation: portrait) {
+  body.gm-full:not(.gm-portrait-ok) .gm-rotate { position: absolute; inset: 0; z-index: 9; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+    background: rgba(8, 14, 22, .94); color: var(--gm-text); text-align: center; padding: 24px; }
+}
+.gm-rotate b { font-size: 20px; }
+.gm-rotate span { color: var(--gm-muted); font-size: 14px; }
+.gm-rotate .gm-box { margin-top: 10px; padding: 10px 16px; font-size: 14px; }
+.gm-rotate__no { border: 0; background: none; color: var(--gm-muted); text-decoration: underline; font-size: 14px; padding: 8px; }
+.gm-rotate__ico { font-size: 56px; animation: gm-turn 2.4s ease-in-out infinite; }
+@keyframes gm-turn { 0%, 30% { transform: rotate(0); } 55%, 85% { transform: rotate(-90deg); } 100% { transform: rotate(0); } }
+@media (prefers-reduced-motion: reduce) { .gm-rotate__ico { animation: none; transform: rotate(-90deg); } }
+/* Из игры в раздел портала — дорога обратно */
+.gm-back { position: fixed; left: 16px; bottom: calc(84px + var(--safe-bottom, 0px)); z-index: 30; display: flex; align-items: center; gap: 4px; }
+.gm-back[hidden] { display: none; }
+.gm-back__go { background: #5b3fd1; color: #fff; }
+.gm-back__x { width: 30px; height: 30px; border-radius: 50%; border: 0; background: rgba(15, 27, 42, .7); color: #fff; font-size: 18px; line-height: 1; cursor: pointer; }
+@media (min-width: 860px) { .gm-back { left: 24px; bottom: 24px; } }
+/* Карточка машины: что можно сделать прямо отсюда */
+.gm-vacts { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 2px; }
+.gm-vacts .gm-act { padding: 6px 10px; }
+/* Низкий экран (телефон горизонтально): шапка в одну строку, панель роли — шторкой справа, внизу — кнопки */
+@media (max-height: 520px) and (min-width: 600px) {
+  .gm-head { left: 8px; right: 60px; top: 6px; gap: 4px; }
+  .gm-top { flex-wrap: nowrap; gap: 4px; }
+  .gm-me { min-height: 32px; padding: 0 8px; }
+  .gm-logo { display: none; }
+  .gm-asbar { flex: 1 1 auto; min-width: 0; padding: 2px 6px; }
+  .gm-asbar:not([hidden]) ~ .gm-grow { display: none; }
+  .gm-money { gap: 8px; padding: 0 8px; }
+  .gm-m b { font-size: 9px; } .gm-m b.gm-big { font-size: 11px; }
+  .gm-clock { padding: 4px 8px; }
+  .gm-ico { min-width: 32px; min-height: 32px; font-size: 14px; padding: 0 4px; }
+  .gm-inbox { margin-right: 0; gap: 6px; }
+  .gm-in { height: 38px; max-width: 230px; }
+  .gm-in > i { width: 20px; height: 20px; font-size: 11px; }
+  .gm-panel { display: none; left: auto; right: 60px; top: 6px; bottom: 6px; width: 300px; height: auto; z-index: 4; }
+  .gm-panel.gm-open { display: flex; }
+  .gm-ptoggle { display: inline-block; }
+  .gm-zoom { left: 8px; }
+  .gm-zoom .gm-box { min-width: 34px; min-height: 32px; }
+  .gm-side { left: 50px; width: 300px; }
+  .gm-dash { left: 8px; right: 60px; bottom: 6px; min-height: 0; padding: 5px; gap: 6px; }
+  .gm-gauges { flex: 0 1 auto; }
+  .gm-gauges .gm-g:nth-child(n+3) { display: none; }
+  .gm-g { min-width: 0; padding: 3px 8px; }
+  .gm-g--dial svg { width: 44px; height: 27px; }
+  .gm-acts { max-width: none; flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; scrollbar-width: none; }
+  .gm-act { padding: 5px 9px; font-size: 12px !important; }
+  .gm-card { left: auto; right: 60px; top: 6px; bottom: auto; width: 280px; max-height: calc(100% - 12px); overflow: auto; }
+}

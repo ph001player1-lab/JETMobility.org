@@ -67,10 +67,14 @@ export function deskRoleOf(staff) {
 const isBoss = (role) => role === 'owner' || role === 'admin';
 
 // Мир игры (game.js) спрашивает отсюда, что видно роли — так нет круговых импортов
-setScopeResolver((staff) => {
-  const role = deskRoleOf(staff);
-  const plates = role === 'investor' && staff.staffId ? investorPlates(staff.staffId) : [];
-  return worldScope(staff, role, plates);
+setScopeResolver((staff, as = null, who = null) => {
+  const own = deskRoleOf(staff);
+  if (isBoss(own) && DESK_ROLES.includes(as) && as !== own && !(own === 'admin' && as === 'owner')) {
+    const inv = as === 'investor' ? (who || investorList()[0]?.id || 0) : 0;
+    return { ...worldScope(staff, as, inv ? investorPlates(inv) : [], true), viewAs: true };
+  }
+  const plates = own === 'investor' && staff.staffId ? investorPlates(staff.staffId) : [];
+  return worldScope(staff, own, plates);
 });
 
 /* ------------------------------------------------------------ Кэш */
@@ -94,7 +98,6 @@ const SQL = {
   recent: `SELECT id, created_at, channel, kind, model, vehicle_type, date_from, date_to, status, taken_by_id, taken_by_name, taken_at,
       archived_at, client_name, source_ref
     FROM requests WHERE channel != 'test' AND created_at >= ? ORDER BY created_at DESC LIMIT 800`,
-  expensesDay: 'SELECT category, SUM(thb) thb FROM expenses WHERE deleted_at IS NULL AND date = ? GROUP BY category',
   askedSince: "SELECT COUNT(*) n FROM assistant_messages WHERE role = 'user' AND at >= ?"
 };
 const prepared = {};
@@ -114,7 +117,6 @@ const fleetNow = () => cached('fleet', 15000, async () => {
 
 const problemsNow = (lang, now) => cached(`problems:${lang}`, 60000, () => collectProblems(now, lang));
 
-const expensesToday = (now) => Object.fromEntries(q.expensesDay.all(bkkDay(now)).map((r) => [r.category, round(r.thb)]));
 
 const carBase = (c) => ({ plate: c.plate || '', model: c.model || c.wsModel || '', type: typeOf(c.type) });
 
@@ -329,7 +331,6 @@ async function serviceDesk(staff, ctx) {
   }).filter((v) => (v.kmLeft !== null && v.kmLeft <= SERVICE_KM) || (v.date && v.date <= soonDate))
     .sort((a, b) => (a.kmLeft ?? 1e9) - (b.kmLeft ?? 1e9)).slice(0, 6);
   const plan = todayPlan(cars, now, false);
-  const exp = expensesToday(now);
   return {
     inbox: [
       ...repairs.filter((r) => r.needs).slice(0, 3).map((r) => ({ kind: 'repair', ...r })),
@@ -338,7 +339,6 @@ async function serviceDesk(staff, ctx) {
       ...maintenance.filter((m) => m.kmLeft !== null && m.kmLeft <= 0).slice(0, 2).map((m) => ({ kind: 'error', level: 'warning', code: 'service_due', ...m }))
     ],
     panel: { kind: 'service', repairs, maintenance, returns: plan.filter((x) => x.kind === 'return').slice(0, 6) },
-    money: [{ k: 'repairToday', v: exp.repair || 0 }],
     gauges: [
       { k: 'onLine', v: cars.filter((c) => c.status !== 'service').length, of: cars.length },
       { k: 'inRepair', v: cars.filter((c) => c.status === 'service').length },
@@ -356,10 +356,9 @@ async function deliveryDesk(staff, ctx) {
   return {
     inbox: [...taskItems(staff, now), ...soonItems(plan, now)],
     panel: { kind: 'delivery', route: plan.slice(0, 12) },
-    money: [{ k: 'wallet', v: wallet }],
     gauges: [
       { k: 'route', v: done, of: plan.length },
-      { k: 'wallet', v: wallet }
+      { k: 'wallet', v: wallet ? wallet.op : null, dep: wallet ? wallet.dep : null }
     ]
   };
 }
@@ -377,7 +376,6 @@ async function marketingDesk(staff, ctx) {
   const won = [...WON].reduce((s, k) => s + (f.counts[k] || 0), 0);
   const cost = (report?.sources || []).reduce((s, x) => s + (x.active ? x.metrics.cost || 0 : 0), 0);
   const today = dayStart(now);
-  const exp = expensesToday(now);
   return {
     inbox: [...taskItems(staff, now), ...problemItems(await safe('problems', () => problemsNow(ctx.lang, now), []), ['marketing'], 3)],
     panel: {
@@ -386,7 +384,6 @@ async function marketingDesk(staff, ctx) {
       asks: [...asks].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([what, n]) => ({ what, n })),
       lostExpensive: f.lost.expensive || 0
     },
-    money: [{ k: 'adsToday', v: exp.ads || 0 }],
     gauges: [
       { k: 'leadsToday', v: deals.filter(({ r }) => r.kind !== 'question' && Date.parse(r.created_at) >= today).length },
       { k: 'conv', v: f.conv },
@@ -496,7 +493,15 @@ const DESKS = {
   agent: agentDesk, investor: investorDesk
 };
 
-/** Касса и залоги — в верхней строке у тех, кто работает с деньгами компании */
+/** Свой кошелёк — сколько на руках операционных денег и залогов (кто с деньгами не работает — пусто) */
+async function walletMoney(staff, viewAs, now) {
+  if (viewAs) return [];
+  const w = await safe('wallet', () => walletOf(staff.name, now));
+  if (!w) return [];
+  return [{ k: 'walletOp', v: round(w.op) }, ...(w.dep === null || w.dep === undefined ? [] : [{ k: 'walletDep', v: round(w.dep) }])];
+}
+
+/** Касса и залоги компании — в верхней строке у владельца, админа и финансиста */
 async function cashMoney(now) {
   const m = await safe('money', () => moneyNow(now));
   return m ? [{ k: 'cash', v: round(m.cashToday) }, { k: 'deps', v: round(m.depositsHeld) }] : [];
@@ -535,8 +540,11 @@ export async function gameDesk(staff, req, res, url) {
   const desk = await DESKS[role](staff, ctx);
 
   // Деньги в верхней строке: касса — руководству, финансисту и менеджеру (если им видны деньги компании)
+  // Деньги в верхней строке: касса и залоги компании — владельцу, админу и финансисту;
+  // остальным сотрудникам — только свой кошелёк; агенту и инвестору — свой доход (из их рабочего места)
   let money = desk.money || [];
-  if (['owner', 'admin', 'viewer', 'finance', 'manager'].includes(role)) money = (boss || scope.cash) ? await cashMoney(now) : [];
+  if (['owner', 'admin', 'finance'].includes(role)) money = await cashMoney(now);
+  else if (!['agent', 'investor'].includes(role)) money = await walletMoney(staff, viewAs, now);
 
   sendJson(res, 200, {
     role, own, boss, viewAs,

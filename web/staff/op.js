@@ -688,8 +688,9 @@
     }
 
     /** Сразу пустая форма нужной операции (кнопки рабочего места в «Игре»); выдача — через договор */
-    async function openKind(kind) {
-      if (kind === 'booking') return openBooking({});
+    /** prefill.vehicleId — техника уже выбрана (кнопка в карточке машины в «Игре») */
+    async function openKind(kind, prefill = {}) {
+      if (kind === 'booking') return openBooking(prefill);
       if (!ctx.mayOp(kind) || kind === 'issue') return open();
       ensureDialog();
       st.open = true;
@@ -703,7 +704,17 @@
       await act('save', async () => {
         await ensureDraft();
         setDraft((await api('/op/draft/manual', { body: { id: st.draft.id, kind } })).draft);
+        const vid = Number(prefill.vehicleId) || 0;
+        if (vid) {
+          const f = st.draft.form;
+          f.vehicleId = vid;
+          if (f.expense) f.expense.vehicleId = vid;
+          if (f.income) f.income.vehicleId = vid;
+          st.dirty = true;
+          await flushSave();
+        }
       });
+      if (Number(prefill.vehicleId)) await vehicleChanged('vehicleId', Number(prefill.vehicleId));
     }
 
     return { open, openBooking, openKind, count, isOpen: () => st.open };

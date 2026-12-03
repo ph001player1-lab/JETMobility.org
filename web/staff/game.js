@@ -1841,7 +1841,12 @@ async function poll() {
   clearTimeout(pollTimer);
   if (!running) return;
   try {
-    const res = await fetch(`/api/staff/game/state${cursor ? `?since=${encodeURIComponent(cursor)}` : ''}`, { credentials: 'same-origin', cache: 'no-store' });
+    // «Смотреть как» — мир тоже глазами выбранной роли
+    const qs = new URLSearchParams();
+    if (cursor) qs.set('since', cursor);
+    if (DESK.as) qs.set('as', DESK.as);
+    if (DESK.as && DESK.who) qs.set('who', String(DESK.who));
+    const res = await fetch(`/api/staff/game/state${qs.toString() ? `?${qs}` : ''}`, { credentials: 'same-origin', cache: 'no-store' });
     if (res.status === 401 || res.status === 403) { syncError = trRu('Нет доступа к «Игре».'); return; }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     applyState(await res.json());
@@ -2363,6 +2368,27 @@ function unitStatus(a) {
   if (a.role === 'service' && LIFT.v && LIFT.v.status === 'service') return [trRu('ремонтирует'), 'info'];
   return [HOME_DOING[a.role] || trRu('на месте'), 'ok'];
 }
+/** Кнопки в карточке машины — по её статусу и правам: бронь, выдача, возврат, продление, ремонт, «Парк» */
+function vehActs(e) {
+  const vid = e.data && e.data.vehicleId;
+  if (!portal || isOutsider() || !vid) return '';
+  const list = [];
+  const op = (kind, icon, label) => { if (portal.mayOp(kind)) list.push(`<button type="button" class="gm-act" data-gm-vact="${kind}">${icon} ${esc(label)}</button>`); };
+  if (e.status === 'free') { op('booking', '📅', trRu('Бронь')); op('issue', '🔑', trRu('Выдать')); op('service', '🔧', trRu('В ремонт')); }
+  if (e.status === 'reserve') op('issue', '🔑', trRu('Выдать'));
+  if (e.status === 'rent') { op('return', '↩️', trRu('Принять возврат')); op('extend', '⏩', trRu('Продлить')); }
+  if (e.status === 'service') { op('service', '🔧', trRu('Ремонт и ТО')); op('expense', '🧾', trRu('Расход на ремонт')); }
+  if (portal.hasTab('fleet')) list.push(`<button type="button" class="gm-act" data-gm-vact="fleet">🅿️ ${trRu('В «Парке»')}</button>`);
+  return list.length ? `<div class="gm-vacts">${list.join('')}</div>` : '';
+}
+function vehAction(kind) {
+  const sel = S.selected;
+  const vid = sel && sel.kind === 'veh' && sel.e.data && sel.e.data.vehicleId;
+  if (!portal || !vid) return;
+  if (kind === 'fleet') return portal.openTarget({ tab: 'fleet', q: sel.e.plate });
+  if (kind === 'issue') return portal.newContract({ vehicleId: vid });
+  return portal.openOp(kind, { vehicleId: vid });
+}
 function cardHtml(sel) {
   const x = ('<button type="button" class="gm-x" data-gm-close aria-label="' + trRu('Закрыть') + '">×</button>');
   const e = sel.e;
@@ -2376,6 +2402,7 @@ function cardHtml(sel) {
       <span class="gm-pill gm-${e.status}">${esc(st)}</span>${e.err ? `<span class="gm-pill gm-${e.err.level === 'error' ? 'bad' : 'warn'}">⚠ ${esc(e.err.text)}</span>` : ''}
       <dl>${d.client ? `<dt>${d.holderKind === 'reserve' ? trRu('Бронь') : trRu('Клиент')}</dt><dd>${esc(d.client)}</dd>` : ''}${d.until ? `<dt>${trRu('До')}</dt><dd>${esc(String(d.until).slice(0, 10))}</dd>` : ''}
       <dt>${trRu('Где')}</dt><dd>${esc(where)}</dd>${ext && (ext.person || ext.phone) ? `<dt>${trRu('У кого')}</dt><dd>${esc([ext.person, ext.phone].filter(Boolean).join(' · '))}</dd>` : ''}</dl>
+      ${vehActs(e)}
       <div class="gm-note2">${e.status === 'rent' ? trRu('Маршрут по острову условный — GPS-трекеров нет. ') : ''}${trRu('Статус — из «Парка».')}</div>`;
   }
   if (sel.kind === 'safe') {
@@ -2493,7 +2520,7 @@ function renderSide() {
   let html = '';
   if (bossView()) {
     const p = finInfo && finInfo.profit;
-    const small = cssW < 760;
+    const small = cssW < 760 || cssH < 520;
     html = `<div class="gm-box gm-sblock">${fold('chart', `📈 ${trRu('Прибыль по дням')}${p ? ` · ${esc(monthRu(p.month))}` : ''}`, p ? chartHtml(p) : `<p class="gm-empty">${trRu('Данных о прибыли пока нет.')}</p>`, '', small)}</div>`
       + `<div class="gm-box gm-sblock">${fold('fleet', `🅿️ ${trRu('Парк — как в «Обзоре»')}`, fleetTable(), '', small)}</div>`;
   }
@@ -2668,6 +2695,7 @@ async function pollDesk() {
         const d = DESK.data;
         DESK.as = d && d.viewAs && d.role !== DESK.as ? d.role : null;
         DESK.who = DESK.as && d.who ? d.who.id : null;
+        resyncWorld();
         return pollDesk();
       }
       throw new Error(`HTTP ${res.status}`);
@@ -2687,6 +2715,14 @@ function setViewAs(role) {
   DESK.who = null;
   DESK.key = '';
   pollDesk();
+  resyncWorld();
+}
+/** Другая роль в «смотреть как» — мир заново и без анимаций: лента, деньги, люди — как у этой роли */
+function resyncWorld() {
+  firstSync = true; cursor = null;
+  SEEN.clear(); FEED.length = 0;
+  if (root) root.querySelector('[data-gm-feed]').innerHTML = '';
+  poll();
 }
 
 /* --- верхняя строка: кто я, «смотреть как», деньги --- */
@@ -2704,7 +2740,7 @@ function asHtml() {
     ? `<select class="gm-who" data-gm-who aria-label="${trRu('Кого смотреть')}">${d.who.list.map((x) => `<option value="${x.id}"${x.id === d.who.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>` : '';
   return `<span class="gm-asl">${trRu('Смотреть как:')}</span>${pill(d.own, trRu('Я'))}${d.roles.filter((r) => r !== 'owner').map((r) => pill(r, DESK_TITLE[r])).join('')}${who}`;
 }
-const MONEY_LABEL = { cash: trRu('Касса'), deps: trRu('Залоги'), wallet: trRu('На руках'), repairToday: trRu('Ремонт сегодня'), adsToday: trRu('Реклама сегодня'),
+const MONEY_LABEL = { cash: trRu('Касса'), deps: trRu('Залоги'), wallet: trRu('На руках'), walletOp: trRu('У меня на руках'), walletDep: trRu('Залоги на руках'), repairToday: trRu('Ремонт сегодня'), adsToday: trRu('Реклама сегодня'),
   income: trRu('Мой доход за месяц'), today: trRu('сегодня'), balance: trRu('К выплате') };
 function moneyHtml() {
   const d = DESK.data;
@@ -2766,7 +2802,7 @@ function focusVehicle(plate) {
 }
 async function inboxClick(x) {
   if (!portal) return;
-  if (x.kind === 'request') return portal.openRequests(x.question ? 'all' : 'new');
+  if (x.kind === 'request') return portal.openRequest ? portal.openRequest(x.id) : portal.openRequests(x.question ? 'all' : 'new');
   if (x.kind === 'task') return portal.openRequests('all');
   if (x.kind === 'error' && x.target) return portal.openTarget(x.target);
   if (x.code === 'recon') return portal.hasTab('finance') && portal.setTab('finance');
@@ -2896,7 +2932,7 @@ function gaugeHtml(g) {
     case 'inRepair': return num(trRu('В ремонте'), `${g.v}`);
     case 'needsRepair': return num(trRu('Нужен ремонт'), `${g.v}`, '', g.v ? 'gm-neg' : '');
     case 'serviceSoon': return num(trRu('Скоро ТО'), `${g.v}`);
-    case 'wallet': return num(trRu('Деньги на руках'), moneyOr(g.v), g.v ? trRu('сдать в кассу') : '');
+    case 'wallet': return num(trRu('Деньги на руках'), moneyOr(g.v), g.dep ? `${trRu('и залоги')} ${money(g.dep)}` : g.v ? trRu('сдать в кассу') : '');
     case 'leadsToday': return num(trRu('Заявок сегодня'), `${g.v}`);
     case 'costPerBooking': return num(trRu('Бронь стоит'), moneyOr(g.v));
     case 'today': return num(trRu('Сегодня заработал'), `+${money(g.v)}`, '', 'gm-pos');
@@ -2984,7 +3020,7 @@ function deskClick(e) {
   const act = e.target.closest('[data-gm-do]');
   if (act) { const a = actionsFor(deskRole()).find((x) => x.id === act.dataset.gmDo); if (a) a.run(); return true; }
   const rq = e.target.closest('[data-gm-rq]');
-  if (rq && portal) { portal.openRequests('all'); return true; }
+  if (rq && portal) { if (portal.openRequest) portal.openRequest(Number(rq.dataset.gmRq)); else portal.openRequests('all'); return true; }
   const pl = e.target.closest('[data-gm-plate]');
   if (pl) { focusVehicle(pl.dataset.gmPlate); return true; }
   return false;
@@ -3095,6 +3131,13 @@ const TEMPLATE = `
       <button type="button" class="gm-box" data-gm-act="zout" aria-label="${trRu('Мельче')}">－</button>
     </div>
     <button type="button" class="gm-skip" data-gm-act="skip">${trRu('Пропустить')} ▸</button>
+    <div class="gm-rotate" role="dialog" aria-label="${trRu('Поверните телефон')}">
+      <div class="gm-rotate__ico" aria-hidden="true">📱</div>
+      <b>${trRu('Поверните телефон')}</b>
+      <span>${trRu('Игра откроется на весь экран')}</span>
+      <button type="button" class="gm-box" data-gm-act="rotate-stay">${trRu('Играть вертикально')}</button>
+      <button type="button" class="gm-rotate__no" data-gm-act="rotate-cancel">${trRu('Отмена')}</button>
+    </div>
   </div>`;
 function build() {
   root = document.createElement('div');
@@ -3108,10 +3151,12 @@ function build() {
   wireCanvas();
   root.addEventListener('change', (e) => {
     if (e.target.matches('[data-gm-logkind]')) { LOG.kind = e.target.value; renderLog(); }
-    if (e.target.matches('[data-gm-who]')) { DESK.who = Number(e.target.value) || null; DESK.key = ''; pollDesk(); }
+    if (e.target.matches('[data-gm-who]')) { DESK.who = Number(e.target.value) || null; DESK.key = ''; pollDesk(); resyncWorld(); }
   });
   root.addEventListener('click', (e) => {
     if (e.target.closest('[data-gm-close]')) { closeCard(); return; }
+    const va = e.target.closest('[data-gm-vact]');
+    if (va) { vehAction(va.dataset.gmVact); return; }
     if (deskClick(e)) return;
     const tabBtn = e.target.closest('[data-gm-ptab]');
     if (tabBtn) { setPanelTab(tabBtn.dataset.gmPtab); return; }
@@ -3135,6 +3180,8 @@ function build() {
     else if (k === 'office') centerOn(16, 14);
     else if (k === 'finance') { if (S.zoom < 2) zoomAt(cssW / 2, cssH / 2, 2); centerOn(23.5, 13.4); }
     else if (k === 'panel') root.querySelector('[data-gm-panel]').classList.toggle('gm-open');
+    else if (k === 'rotate-cancel') { if (portal && portal.exitFull) portal.exitFull(); }
+    else if (k === 'rotate-stay') { document.body.classList.add('gm-portrait-ok'); try { localStorage.setItem('gm.portraitOk', '1'); } catch (err) { /* без хранилища */ } }
     else if (k === 'log') openLog();
     else if (k === 'log-close') closeLog();
     else if (k === 'log-load') {
@@ -3162,6 +3209,7 @@ function build() {
 }
 function mount(view, api) {
   if (api) portal = api;
+  try { if (localStorage.getItem('gm.portraitOk') === '1') document.body.classList.add('gm-portrait-ok'); } catch (e) { /* без хранилища */ }
   if (!root) build();
   if (root.parentNode !== view) { view.innerHTML = ''; view.append(root); }
   resize();
@@ -3188,5 +3236,6 @@ const debugState = () => ({
     slot: Boolean(v.slot), garage: Boolean(v.gspot) || LIFT.v === v, ext: Boolean(v.ext), parking: extOf(v) ? extOf(v).id : null,
     x: v.x, y: v.y, tile: tAt(Math.floor(v.x), Math.floor(v.y)) }))
 });
-window.STAFF_GAME = { mount, debugState };
+// focus — открыть карточку машины по номеру (для тестов и ссылок из портала)
+window.STAFF_GAME = { mount, debugState, focus: (plate) => focusVehicle(plate) };
 })();
