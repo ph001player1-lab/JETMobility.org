@@ -2424,3 +2424,4 @@ body.in-game.as-barmode:not(.gm-full) .gm-stage { height: calc(100dvh - 216px); 
   body.gm-full.as-barmode .gm-head { right: calc(min(340px, 40vw) + 16px); }
   body.gm-full.as-barmode .gm-panel, body.gm-full.as-barmode .gm-card { top: 52px; max-height: calc(100% - 58px); }
 }
+.set-bad { color: var(--rent); font-weight: 600; }

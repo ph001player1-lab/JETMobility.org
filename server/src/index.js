@@ -35,6 +35,7 @@ import { startServerStats, recordRequest, version } from './serverStats.js';
 import { startAgents } from './agent.js';
 import { startInvestors } from './investor.js';
 import { startItSettings } from './itSettings.js';
+import { startBackups } from './backup.js';
 import { handleSignPage } from './documents.js';
 import { startJournal } from './journal/start.js';
 import { whatsappEnabled, knownPhoneNumberId } from './whatsapp/api.js';
@@ -188,6 +189,7 @@ server.listen(config.port, () => {
   startAgents();
   startInvestors();
   startItSettings();
+  startBackups();
   startJournal();
   // ИИ читает сообщения группы про деньги → «Финансы», раздел «ИИ-касса» (тест)
   startGroupFinance();

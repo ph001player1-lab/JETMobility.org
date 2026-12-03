@@ -94,6 +94,7 @@ import { waStatus, waConfig, waPair, waLogout, observerStatus } from './journal/
 import { wabotPortalStatus, wabotPortalSettings, wabotPortalConfig, wabotPortalPair, wabotPortalLogout, wabotSettings, postFleetEvent } from './wabot.js';
 import { groupStatusByPlate } from './journal/reconcile.js';
 import { discountsReport, discountsDecide, discountsSettingsRoute } from './discounts.js';
+import { backupRoute, backupDownload, backupSendNow } from './backup.js';
 import { settingsRoute, settingsService, settingsServiceDelete, settingsPaid, settingsPaymentDelete, settingsAi, settingsDomainsCheck } from './itSettings.js';
 import { docsList, docsOne, docsPrefill, docsSave, docsDelete, docsPdf, docsSign, docsUnsign, docsLink, docsSend, docsPhotoUpload, docsPhotoGet, docsPhotoDelete, contractFor, contractsOfClient, docsIssue, docsUnissue, contractRenters, docsPendingPhoto } from './documents.js';
 
@@ -1191,6 +1192,10 @@ const ROUTES = {
   'GET /api/staff/prefs/staff': signedIn(prefsStaff),
   'POST /api/staff/prefs/staff': signedIn(prefsStaff),
   'POST /api/staff/settings/tasks': signedIn(tasksNotifyRoute),
+  // Резервная копия базы (владелец и админ): скачать, отправить на почту сейчас
+  'GET /api/staff/backup': signedIn(backupRoute),
+  'GET /api/staff/backup/download': signedIn(backupDownload),
+  'POST /api/staff/backup/send': signedIn(backupSendNow),
   // «Боты»: сводка, диалоги, чат с клиентом из портала, стиль общения
   'GET /api/staff/bots': signedIn(botsOverview),
   'GET /api/staff/bots/chats': signedIn(botsChats),

@@ -10,7 +10,9 @@
 (function () {
   'use strict';
 
-  const VIEWS = [['links', trRu('🔌 Связь')], ['pay', trRu('💳 Сервисы и оплаты')], ['domains', trRu('🌐 Домены и сайты')], ['site', trRu('📞 Сайт: контакты')], ['keys', trRu('🔑 Ключи')], ['ai', trRu('🤖 Модель ИИ')], ['disc', trRu('💸 Скидки')], ['tasks', trRu('🗂 Внутренние заявки')], ['look', trRu('🎨 Вид портала')]];
+  const VIEWS = [['links', trRu('🔌 Связь')], ['pay', trRu('💳 Сервисы и оплаты')], ['domains', trRu('🌐 Домены и сайты')], ['site', trRu('📞 Сайт: контакты')], ['keys', trRu('🔑 Ключи')], ['ai', trRu('🤖 Модель ИИ')], ['disc', trRu('💸 Скидки')], ['tasks', trRu('🗂 Внутренние заявки')], ['look', trRu('🎨 Вид портала')], ['backup', trRu('💾 Резервная копия')]];
+  // Владелец (не админ) видит в «Настройках» только контакты сайта и резервную копию базы
+  const OWNER_VIEWS = ['site', 'backup'];
   const KIND = { server: trRu('🖥 Сервер'), domain: trRu('🌐 Домен'), subscription: trRu('🔁 Подписка'), service: trRu('🧩 Сервис'), other: trRu('📦 Другое') };
   const PERIOD = { month: trRu('в месяц'), quarter: trRu('в квартал'), half: trRu('раз в полгода'), year: trRu('в год'), once: trRu('разово') };
   const AHEAD = { month: trRu('месяц'), quarter: trRu('квартал'), half: trRu('полгода'), year: trRu('год') };
@@ -31,6 +33,9 @@
     bad_telegram: trRu('Telegram — имя без @ (латиница, цифры, _; от 5 символов).'), bad_map: trRu('Точка на карте: широта и долгота числами.'),
     map_not_found: trRu('Не нашёл точку в ссылке. Откройте место в Google Maps, нажмите «Поделиться» и вставьте ссылку — или впишите широту и долготу.'),
     owner_or_admin_only: trRu('Только владелец и админ.'),
+    mail_off: trRu('Почта портала не настроена (ключ Resend) — письмо не ушло. Скачайте копию кнопкой.'),
+    no_recipients: trRu('Ни у одного владельца или админа не указана почта в «Доступах».'),
+    send_failed: trRu('Письмо не ушло — подробности в истории ниже. Скачайте копию кнопкой.'),
     bad_model: trRu('Выберите модель из списка.'), bad_limit: trRu('Лимит — числом (0 — без лимита).'), admin_only: trRu('Только для админа.'),
     bad_invite: trRu('Это не ссылка-приглашение WhatsApp (нужна https://chat.whatsapp.com/…) или она уже не действует.'),
     join_failed: trRu('Бот не смог вступить в группу: ссылку сбросили или в группу пускают только по одобрению админа.'),
@@ -56,17 +61,18 @@
     const groupName = (list, id) => (list || []).find((g) => g.id === id)?.subject || null;
     const staleNote = (w) => (w?.groupsStale ? ('<p class="note">⏳ WhatsApp ' + trRu('временно не отдаёт список групп (так бывает после перезапуска). Показан последний известный список — настройки на месте, список обновится сам.') + '</p>') : '');
 
-    // Владелец видит в «Настройках» только контакты сайта; админ — всё
+    // Владелец видит в «Настройках» только контакты сайта и резервную копию; админ — всё
     const onlySite = () => !ctx.isAdmin();
 
     async function load() {
       try {
         if (onlySite()) {
-          st.view = 'site';
-          st.site = await api('/site-contacts');
+          if (!OWNER_VIEWS.includes(st.view)) st.view = 'site';
+          const [site, backup] = await Promise.all([api('/site-contacts'), api('/backup').catch(() => null)]);
+          Object.assign(st, { site, backup });
         } else {
-          const [data, wabot, wa, site, tasks, look] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null), api('/prefs/staff').catch(() => null)]);
-          Object.assign(st, { data, wabot, wa, site, tasks, look });
+          const [data, wabot, wa, site, tasks, look, backup] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null), api('/prefs/staff').catch(() => null), api('/backup').catch(() => null)]);
+          Object.assign(st, { data, wabot, wa, site, tasks, look, backup });
         }
         st.failed = false;
       } catch {
@@ -112,7 +118,11 @@
 
     function render() {
       if (st.failed) return ('<div class="set"><div class="card empty">' + trRu('Не удалось загрузить настройки. Обновите страницу.') + '</div></div>');
-      if (onlySite()) return st.site ? `<div class="set">${renderSite()}</div>` : ('<div class="set"><div class="card empty">' + trRu('Загрузка…') + '</div></div>');
+      if (onlySite()) {
+        if (!st.site) return ('<div class="set"><div class="card empty">' + trRu('Загрузка…') + '</div></div>');
+        const own = VIEWS.filter(([id]) => OWNER_VIEWS.includes(id)).map(([id, title]) => `<button type="button" class="chip" data-set-view="${id}" aria-pressed="${st.view === id}">${esc(title)}</button>`).join('');
+        return `<div class="set"><div class="chips set-views">${own}</div>${st.view === 'backup' ? renderBackup() : renderSite()}</div>`;
+      }
       if (!st.data) return ('<div class="set"><div class="card empty">' + trRu('Загрузка…') + '</div></div>');
       const d = st.data;
       const overdue = d.services.filter((s) => s.state === 'overdue').length;
@@ -134,6 +144,7 @@
       if (st.view === 'disc') body = renderDiscounts();
       if (st.view === 'tasks') body = renderTasks();
       if (st.view === 'look') body = renderLook();
+      if (st.view === 'backup') body = renderBackup();
       return `<div class="set"><div class="chips set-views">${chips}</div>${body}</div>`;
     }
 
@@ -487,6 +498,48 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       </section>`;
     }
 
+    /* ------------------------------------------------- Резервная копия базы */
+
+    const mb = (n) => (!n ? '—' : n < 1048576 ? `${num(Math.max(1, Math.round(n / 1024)))} ${trRu('КБ')}` : `${num(n / 1048576, 1)} ${trRu('МБ')}`);
+    const dt = (iso) => (iso ? new Date(iso).toLocaleString(window.STAFF_LOCALE || 'ru-RU', { timeZone: 'Asia/Bangkok', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
+    const BK_KIND = { auto: trRu('📅 по расписанию на почту'), send: trRu('✉️ кнопкой на почту'), download: trRu('⬇️ скачана') };
+    function bkResult(r) {
+      if (r.status === 'ok') return r.kind === 'download' ? `✓ ${esc(r.by || '')}` : `✓ ${trRu('отправлена:')} ${esc(r.to)}`;
+      if (r.status === 'too_big') return `⚠ ${trRu('большая для письма — ушло письмо без вложения')}`;
+      return `<span class="set-bad">✗ ${esc(ERR[r.error] || r.error || trRu('ошибка'))}</span>`;
+    }
+
+    /** Скачать базу кнопкой, отправить на почту сейчас; раз в неделю — сама на почту владельцам и админам */
+    function renderBackup() {
+      const b = st.backup;
+      if (!b) return `<section class="card set-sec"><p class="muted">${trRu('Не удалось загрузить сведения о резервной копии. Обновите страницу.')}</p></section>`;
+      const last = b.lastAuto;
+      const rows = b.history.map((r) => `<tr><td>${esc(dt(r.at))}</td><td>${esc(BK_KIND[r.kind] || r.kind)}${r.kind !== 'download' && r.by ? ` <small class="muted">${esc(r.by)}</small>` : ''}</td><td class="fin-num">${mb(r.gzBytes)}</td><td>${bkResult(r)}</td></tr>`).join('');
+      const warn = [
+        !b.mail ? trRu('⚠️ Почта портала не настроена (ключ Resend) — по расписанию письма не уйдут. Скачивайте копию кнопкой.') : '',
+        b.mail && !b.to.length ? trRu('⚠️ Ни у одного владельца или админа нет почты в «Доступах» — отправлять некому.') : ''
+      ].filter(Boolean).map((t) => `<p class="note">${esc(t)}</p>`).join('');
+      return `<section class="card set-sec"><h3>💾 ${trRu('Резервная копия базы')}</h3>
+        <p>${trRu('База сейчас:')} <b>${mb(b.bytes)}</b>. ${trRu('Копия — сжатый файл (.db.gz): заявки, клиенты, парк, брони, деньги, журнал, настройки. Фото техники и файлы наблюдателя хранятся отдельно и в копию не входят.')}</p>
+        <div class="set-actions"><a class="btn btn--primary" href="/api/staff/backup/download" download data-set-bkdl>⬇️ ${trRu('Скачать базу')}</a>
+          <button type="button" class="btn" data-set-bksend${st.busy ? ' disabled' : ''}>✉️ ${trRu('Отправить на почту сейчас')}</button></div>
+        ${status(st.bkMsg)}${warn}
+        <ul class="set-list">
+          <li>📅 ${trRu('Раз в неделю, по понедельникам в 03:00, копия сама уходит на почту:')} <b>${b.to.length ? esc(b.to.join(', ')) : '—'}</b></li>
+          <li>✈️ ${trRu('Бот в Telegram пишет владельцам и админам, что копия отправлена')} (${trRu('у кого указан Telegram ID в «Доступах»:')} ${b.telegram})</li>
+          <li>⏭ ${trRu('Следующая отправка:')} <b>${Date.parse(b.next) <= Date.now() + 60000 ? trRu('в ближайшие полчаса') : esc(dt(b.next))}</b>${last ? ` · ${trRu('последняя по расписанию:')} ${esc(dt(last.at))} — ${bkResult(last)}` : ''}</li>
+        </ul>
+        <p class="mk-tip">${trRu('Почту получателей меняют во «Доступах»: туда уходят все владельцы и админы. Храните письма с копиями — из них можно восстановить портал.')}</p>
+      </section>
+      <section class="card set-sec"><h3>🗒 ${trRu('История копий')}</h3>
+        ${rows ? `<div class="table-wrap"><table class="fin-table"><thead><tr><th>${trRu('Когда')}</th><th>${trRu('Что')}</th><th class="fin-num">${trRu('Размер')}</th><th>${trRu('Итог')}</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="muted">${trRu('Копий ещё не было.')}</p>`}
+      </section>`;
+    }
+    async function reloadBackup() {
+      st.backup = await api('/backup').catch(() => st.backup);
+      ctx.rerender();
+    }
+
     /* ------------------------------------------------- Вид портала */
 
     /** Помощник у каждого сотрудника (кнопкой ✨ или строкой ввода) и анимации в «Игре» (все, важные, выкл.) */
@@ -640,6 +693,24 @@ bash /opt/kokon/app/deploy/update.sh</pre>
           })
           .catch((err) => { st.siteMsg = { kind: 'error', text: errText(err) }; })
           .finally(showSiteMsg);
+        return true;
+      }
+      if (el.closest('[data-set-bkdl]')) {
+        // Скачивание идёт обычной ссылкой; историю обновим, когда сервер соберёт копию
+        st.bkMsg = { kind: 'ok', text: trRu('Собираю копию — скачивание начнётся через несколько секунд.') };
+        setTimeout(() => ctx.rerender(), 0);
+        setTimeout(reloadBackup, 4000);
+        return false;
+      }
+      if (el.closest('[data-set-bksend]')) {
+        if (st.busy) return true;
+        st.busy = true;
+        st.bkMsg = { kind: 'ok', text: trRu('Отправляю копию на почту…') };
+        ctx.rerender();
+        api('/backup/send', { method: 'POST' })
+          .then((r) => { st.bkMsg = { kind: 'ok', text: r.status === 'too_big' ? trRu('Копия больше предела для письма — ушло письмо без вложения. Скачайте копию кнопкой.') : `${trRu('Копия отправлена:')} ${r.to.join(', ')}` }; })
+          .catch((err) => { st.bkMsg = { kind: 'error', text: errText(err) }; })
+          .finally(() => { st.busy = false; reloadBackup(); });
         return true;
       }
       const view = el.closest('[data-set-view]');

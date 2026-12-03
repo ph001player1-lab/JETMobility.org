@@ -13,7 +13,8 @@ export const mailEnabled = Boolean(config.mail.resendApiKey);
 let lastFailure = null;
 export const mailFailure = () => lastFailure;
 
-export async function sendMail({ to, subject, text, html }) {
+/** to — адрес или список адресов; attachments — [{ filename, content: base64 }] */
+export async function sendMail({ to, subject, text, html, attachments }) {
   if (!mailEnabled) throw new Error('Mail is not configured: RESEND_API_KEY is not set');
   const response = await fetch(`${config.mail.apiBase}/emails`, {
     method: 'POST',
@@ -21,7 +22,7 @@ export async function sendMail({ to, subject, text, html }) {
       Authorization: `Bearer ${config.mail.resendApiKey}`,
       'Content-Type': 'application/json'
     },
-    body: JSON.stringify({ from: config.mail.from, to: [to], subject, text, html })
+    body: JSON.stringify({ from: config.mail.from, to: Array.isArray(to) ? to : [to], subject, text, html, ...(attachments?.length ? { attachments } : {}) })
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
