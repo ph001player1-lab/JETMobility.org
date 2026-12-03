@@ -75,6 +75,7 @@ import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, req
 import { tasksRoute, tasksSave, tasksStage, tasksComment, tasksNotifyRoute } from './internalRequests.js';
 import { assistantRoute, assistantAsk, assistantClear, assistantLog } from './assistant.js';
 import { prefsOf, prefsSelf, prefsStaff } from './staffPrefs.js';
+import { sttConfigured, staffVoice } from './stt.js';
 import { opDrafts, opDraftCreate, opDraftGet, opDraftPhotoAdd, opDraftPhotoGet, opDraftPhotoDelete, opDraftUpdate, opDraftCancel, opDraftRecognize, opDraftManual,
   opDraftApply, opDraftAttach, opVehicle, opQuote, expensesList, expensePhoto, expenseDelete, moneyDelete, allowedOps } from './operations.js';
 import { opsList, opsOne, opsCancel, opsEdit, opsBookings } from './opsRegistry.js';
@@ -245,7 +246,9 @@ function publicUser(staff) {
     // «Игра» (гейм-мод): админ включает или выключает каждому сотруднику в «Доступах»
     game: gameAllowed(staff),
     // Личный вид портала: помощник кнопкой или строкой ввода
-    prefs: prefsOf(staff.email)
+    prefs: prefsOf(staff.email),
+    // 🎙 на телефоне: голос распознаёт наш сервер (Whisper)
+    voice: sttConfigured()
   };
 }
 
@@ -1136,6 +1139,7 @@ const ROUTES = {
   'POST /api/staff/assistant/ask': signedIn(assistantAsk),
   'POST /api/staff/assistant/clear': signedIn(assistantClear),
   'POST /api/staff/prefs': signedIn(prefsSelf),
+  'POST /api/staff/voice': signedIn(staffVoice),
   'GET /api/staff/prefs/staff': signedIn(prefsStaff),
   'POST /api/staff/prefs/staff': signedIn(prefsStaff),
   'POST /api/staff/settings/tasks': signedIn(tasksNotifyRoute),

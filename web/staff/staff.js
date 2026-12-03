@@ -895,7 +895,7 @@
     if (gameLoading) return;
     gameLoading = true;
     const script = document.createElement('script');
-    script.src = 'game.js?v=10';
+    script.src = 'game.js?v=11';
     script.onload = () => { gameLoading = false; if (state.tab === 'game' && window.STAFF_GAME) window.STAFF_GAME.mount($('#view'), gamePortal); };
     script.onerror = () => { gameLoading = false; if (state.tab === 'game') $('#view').innerHTML = `<div class="empty">${esc(t('app.loadFailed'))}</div>`; };
     document.head.append(script);
@@ -1121,8 +1121,15 @@
 
   /** Язык распознавания речи для 🎙 — язык портала */
   const SPEECH_LANG = { en: 'en-US', ru: 'ru-RU', th: 'th-TH' };
+  /** 🎙 — один на портал (помощник и переписка): на телефоне голос распознаёт наш сервер */
+  const mic = window.STAFF_MIC.create({
+    api, t, esc,
+    server: () => Boolean(state.user && state.user.voice),
+    speechLang: () => SPEECH_LANG[lang] || 'en-US',
+    voiceLang: () => (SPEECH_LANG[lang] ? lang : null)
+  });
   const bots = window.STAFF_BOTS.create({
-    api, t, esc, dateTime,
+    api, t, esc, dateTime, mic,
     shortDate: (iso) => shortDate(iso),
     active: () => state.tab === 'bots' && !document.hidden,
     speechLang: () => SPEECH_LANG[lang] || 'en-US',
@@ -1335,11 +1342,11 @@
   /* ------------------------------------------- «Помощник» сотрудников (кнопка ✨) */
 
   const assistant = window.STAFF_ASSISTANT.create({
-    api, t, esc,
+    api, t, esc, mic,
     signedIn: () => Boolean(state.user),
     user: () => state.user?.email || null,
     // Личный вид: помощник кнопкой ✨ или строкой ввода внизу экрана
-    mode: () => state.user?.prefs?.assistant || 'button',
+    mode: () => state.user?.prefs?.assistant || 'bar',
     setMode: async (mode) => {
       const r = await api('/prefs', { body: { assistant: mode } });
       if (state.user) state.user.prefs = r.prefs;

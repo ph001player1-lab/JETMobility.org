@@ -2119,13 +2119,43 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 .bt-barbox { flex: none; }
 .bt-bar { display: flex; align-items: flex-end; gap: 6px; padding: 6px; border: 1px solid var(--line); border-radius: 26px; background: var(--surface-2); }
 .bt-bar:focus-within { border-color: var(--brand); }
-.bt-bar__text { flex: 1; min-width: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 16px; line-height: 22px; padding: 8px 6px; resize: none; max-height: 160px; outline: none; }
+.bt-bar__text { flex: 1; min-width: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 16px; line-height: 22px; padding: 8px 6px; resize: none; max-height: 160px; outline: none;
+  scrollbar-width: none; }
+/* Без полосы прокрутки (на телефонах она серой чертой стояла у 🎙); подсказка — в одну строку */
+.bt-bar__text::-webkit-scrollbar { display: none; }
+.bt-bar__text::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bt-round { flex: none; width: 38px; height: 38px; border-radius: 50%; display: inline-grid; place-items: center; border: 0; background: var(--surface); color: var(--text); font-size: 20px; line-height: 1; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; }
 .bt-round--send { background: var(--brand); color: var(--brand-ink); font-weight: 800; }
 .bt-round--send:disabled { background: var(--line); color: var(--muted); cursor: default; }
-.bt-round--mic.is-on { background: var(--rent); color: #fff; animation: bt-pulse 1s infinite; }
-@keyframes bt-pulse { 50% { box-shadow: 0 0 0 6px rgba(224, 83, 61, .25); } }
-@media (prefers-reduced-motion: reduce) { .bt-round--mic.is-on { animation: none; } }
+/* 🎙 слушаю: кнопка пульсирует зелёным, строка в зелёной рамке, над ней — «Слушаю» и уровень звука */
+.bt-bar { position: relative; }
+.bt-bar.is-listening { border-color: #16a34a; box-shadow: 0 0 0 3px rgba(22, 163, 74, .25); }
+.bt-round--mic.is-on, .as-dockbar__bar .bt-round--mic.is-on { background: #16a34a; color: #fff; animation: mic-pulse 1.2s ease-out infinite; }
+@keyframes mic-pulse { 0% { box-shadow: 0 0 0 0 rgba(22, 163, 74, .6); } 70%, 100% { box-shadow: 0 0 0 12px rgba(22, 163, 74, 0); } }
+.mic-live { position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 8px;
+  max-width: calc(100% - 8px); padding: 6px 12px; border-radius: 999px; background: #16a34a; color: #fff; font-size: 13px; line-height: 1.25;
+  white-space: nowrap; box-shadow: 0 4px 14px rgba(0, 0, 0, .22); pointer-events: none; }
+.mic-live--below { bottom: auto; top: calc(100% + 8px); }
+.mic-live b { font-weight: 700; }
+.mic-live small { font-size: 12px; opacity: .9; overflow: hidden; text-overflow: ellipsis; }
+.mic-live--busy { background: #2f6fd6; }
+.mic-live--error { background: #b42318; white-space: normal; text-align: center; border-radius: 14px; width: max-content; max-width: min(360px, calc(100% - 8px)); }
+.mic-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #fff; animation: mic-blink 1s steps(2) infinite; }
+@keyframes mic-blink { 50% { opacity: .25; } }
+.mic-lvl { flex: none; display: inline-flex; align-items: center; gap: 2px; height: 16px; }
+.mic-lvl i { width: 3px; height: 100%; border-radius: 2px; background: #fff; transform: scaleY(calc(.2 + var(--lv, .3) * .8)); transition: transform .08s linear; }
+.mic-lvl i:nth-child(1), .mic-lvl i:nth-child(5) { transform: scaleY(calc(.15 + var(--lv, .3) * .45)); }
+.mic-lvl i:nth-child(2), .mic-lvl i:nth-child(4) { transform: scaleY(calc(.2 + var(--lv, .3) * .65)); }
+/* Распознавание браузера уровень не отдаёт — столбики просто «играют» */
+.mic-live:not([style*="--lv"]) .mic-lvl i { animation: mic-eq .9s ease-in-out infinite; }
+.mic-live:not([style*="--lv"]) .mic-lvl i:nth-child(2) { animation-delay: .15s; }
+.mic-live:not([style*="--lv"]) .mic-lvl i:nth-child(3) { animation-delay: .3s; }
+.mic-live:not([style*="--lv"]) .mic-lvl i:nth-child(4) { animation-delay: .45s; }
+.mic-live:not([style*="--lv"]) .mic-lvl i:nth-child(5) { animation-delay: .6s; }
+@keyframes mic-eq { 0%, 100% { transform: scaleY(.25); } 50% { transform: scaleY(1); } }
+.mic-spin { flex: none; width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: mic-rot .8s linear infinite; }
+@keyframes mic-rot { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .bt-round--mic.is-on, .mic-dot, .mic-lvl i, .mic-live .mic-lvl i, .mic-spin { animation: none !important; } }
 .bt-bar__note { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 4px 10px 0; font-size: 12px; }
 .bt-nowrite { margin: 0; padding: 10px; text-align: center; }
 /* Телефон: окно на весь экран, строка ввода сверху (под шапкой), новые сообщения сразу под ней */
@@ -2250,7 +2280,8 @@ body.gm-full { overflow: hidden; }
 body.gm-full .gm-stage { position: fixed; inset: 0; z-index: 25; width: 100vw; height: 100dvh; min-height: 0; border-radius: 0; }
 body.gm-full .fab-dock { right: max(8px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); gap: 6px; }
 body.gm-full .dock-btn { width: 44px; min-height: 44px; font-size: 19px; }
-body.gm-full .as-dockbar { display: none; }
+/* Строка помощника и в игре: вертикально — над приборами, горизонтально — вверху справа (ниже) */
+body.gm-full .as-dockbar { left: 8px; right: 64px; bottom: calc(var(--gm-dashb, 150px) + 4px); transform: none; width: auto; }
 body.gm-full .game-fab { background: #3a3f47; }
 /* Телефон вертикально — подсказка повернуть (iPhone сам не поворачивает) */
 .gm-rotate { display: none; }
@@ -2271,6 +2302,10 @@ body.gm-full .game-fab { background: #3a3f47; }
 .gm-back__go { background: #5b3fd1; color: #fff; }
 .gm-back__x { width: 30px; height: 30px; border-radius: 50%; border: 0; background: rgba(15, 27, 42, .7); color: #fff; font-size: 18px; line-height: 1; cursor: pointer; }
 @media (min-width: 860px) { .gm-back { left: 24px; bottom: 24px; } }
+/* Строка помощника внизу — «← В игру» над ней, игра — короче на её высоту */
+body.as-barmode .gm-back { bottom: calc(144px + var(--safe-bottom, 0px)); }
+@media (min-width: 860px) { body.as-barmode .gm-back { bottom: 92px; } }
+body.in-game.as-barmode:not(.gm-full) .gm-stage { height: calc(100dvh - 216px); }
 /* Карточка машины: что можно сделать прямо отсюда */
 .gm-vacts { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 2px; }
 .gm-vacts .gm-act { padding: 6px 10px; }
@@ -2303,4 +2338,11 @@ body.gm-full .game-fab { background: #3a3f47; }
   .gm-acts { max-width: none; flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; scrollbar-width: none; }
   .gm-act { padding: 5px 9px; font-size: 12px !important; }
   .gm-card { left: auto; right: 60px; top: 6px; bottom: auto; width: 280px; max-height: calc(100% - 12px); overflow: auto; }
+  /* Строка помощника — вверху справа, шапка, панель роли и карточка уступают ей место */
+  body.gm-full .as-dockbar { top: max(6px, env(safe-area-inset-top)); bottom: auto; left: auto; right: max(8px, env(safe-area-inset-right)); width: min(340px, 40vw); }
+  body.gm-full .as-dockbar .bt-bar { padding: 3px; gap: 4px; }
+  body.gm-full .as-dockbar .bt-round { width: 32px; height: 32px; font-size: 17px; }
+  body.gm-full .as-dockbar .bt-bar__text { padding: 5px 4px; font-size: 15px; line-height: 20px; max-height: 80px; }
+  body.gm-full.as-barmode .gm-head { right: calc(min(340px, 40vw) + 16px); }
+  body.gm-full.as-barmode .gm-panel, body.gm-full.as-barmode .gm-card { top: 52px; max-height: calc(100% - 58px); }
 }

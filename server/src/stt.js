@@ -13,6 +13,8 @@
  * ============================================================================
  */
 
+import { HttpError, sendJson, readJson, rateLimiter } from './http.js';
+
 const MAX_BYTES = 20 * 1024 * 1024;
 // Распознавание на процессоре: минутное голосовое — до минуты; дольше не ждём
 const TIMEOUT_MS = 90000;
@@ -57,4 +59,27 @@ export async function sttHealth() {
   } catch { /* недоступен */ }
   health = { at: Date.now(), value };
   return value;
+}
+
+/*
+ * 🎙 в портале сотрудников (помощник, переписка с клиентом): на телефоне голос
+ * записывает браузер, а текст получаем здесь — тем же Whisper, что и голосовые клиентов.
+ */
+const VOICE_JSON_BYTES = 8 * 1024 * 1024;   // ~ минута речи в base64 с большим запасом
+const voiceLimiter = rateLimiter(60 * 1000, 20);
+const VOICE_LANGS = ['ru', 'en', 'th'];
+
+/** POST /api/staff/voice { audio: base64, mime, lang } → { text } («» — ничего не разобрали) */
+export async function staffVoice(staff, req, res) {
+  if (!sttConfigured()) throw new HttpError(503, 'stt_off');
+  if (!voiceLimiter.hit(staff.email)) throw new HttpError(429, 'too_many_requests');
+  const body = await readJson(req, VOICE_JSON_BYTES);
+  const mime = String(body.mime || 'audio/webm').split(';')[0].trim().toLowerCase();
+  if (!/^audio\/[a-z0-9.+-]{2,20}$/.test(mime)) throw new HttpError(400, 'bad_audio');
+  const audio = Buffer.from(String(body.audio || ''), 'base64');
+  if (audio.length < 1000) throw new HttpError(400, 'too_short');
+  const health = await sttHealth();
+  if (!health?.ready) throw new HttpError(503, health ? 'stt_loading' : 'stt_down');
+  const text = await transcribe(audio, mime, VOICE_LANGS.includes(body.lang) ? body.lang : null);
+  sendJson(res, 200, { text: text || '' });
 }

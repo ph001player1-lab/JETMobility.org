@@ -2,9 +2,9 @@
  * ============================================================================
  * Личные настройки вида портала (у каждого сотрудника свои)
  * ============================================================================
- *   assistant: 'button' — кнопка ✨ справа внизу (над «＋ Операция»);
- *              'bar'    — строка ввода помощника всегда внизу экрана по центру
- *                         (＋ скриншот · «Зажмите и говорите» · 🎙 · ↑).
+ *   assistant: 'bar'    — строка ввода помощника всегда внизу экрана по центру
+ *                         (＋ скриншот · вопрос · 🎙 · ↑) — так у всех по умолчанию;
+ *              'button' — кнопка ✨ справа внизу (над «＋ Операция»).
  * Меняет сам сотрудник (в окне помощника) или админ — любому («Настройки» →
  * «Вид портала»).
  * ============================================================================
@@ -34,7 +34,22 @@ const q = {
 export function prefsOf(email) {
   let saved = {};
   try { saved = JSON.parse(q.get.get(String(email || '').toLowerCase())?.prefs || '{}') || {}; } catch { /* по умолчанию */ }
-  return { assistant: ASSISTANT.includes(saved.assistant) ? saved.assistant : 'button' };
+  return { assistant: ASSISTANT.includes(saved.assistant) ? saved.assistant : 'bar' };
+}
+
+// Один раз (декабрь 2026): помощник у всех — строкой ввода. Кто захочет кнопку — вернёт её
+// сам (в окне помощника) или админ («Настройки» → «Вид портала»)
+if (db.getSetting('prefs_assistant_bar') !== '1') {
+  let moved = 0;
+  for (const row of db.raw.prepare('SELECT email, prefs FROM staff_prefs').all()) {
+    let p = {};
+    try { p = JSON.parse(row.prefs || '{}') || {}; } catch { /* испорчено — запишем заново */ }
+    if (p.assistant === 'bar') continue;
+    q.set.run(row.email, JSON.stringify({ ...p, assistant: 'bar' }), new Date().toISOString(), 'default');
+    moved++;
+  }
+  db.setSetting('prefs_assistant_bar', '1');
+  if (moved) console.log(`View settings: assistant switched to the input bar for ${moved} staff`);
 }
 
 function save(email, input, by) {

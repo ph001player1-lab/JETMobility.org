@@ -2977,6 +2977,8 @@ function layoutHud() {
   const dash = root.querySelector('[data-gm-dash]');
   const low = dash && dash.offsetHeight ? Math.round(stage.clientHeight - dash.offsetTop + 8) : 16;
   stage.style.setProperty('--gm-dashh', `${low}px`);
+  // Строка помощника (она вне игры) на телефоне вертикально — сразу над приборами
+  document.body.style.setProperty('--gm-dashb', `${low}px`);
 }
 /** Перерисовать рабочее место (по ключу — чтобы не сбивать наведение и фокус без нужды) */
 function renderDesk() {

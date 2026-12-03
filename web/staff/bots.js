@@ -279,8 +279,8 @@
       if (!d?.canWrite) return `<p class="muted bt-nowrite">${esc(t(d?.chat ? 'bt.cantWrite' : 'bt.noChat'))}</p>`;
       return `<form class="bt-bar" data-bt-send autocomplete="off">
           <label class="bt-round bt-round--plus" title="${esc(t('bt.photo'))}" aria-label="${esc(t('bt.photo'))}">＋<input type="file" accept="image/*" data-bt-photo hidden></label>
-          <textarea class="bt-bar__text" name="text" rows="1" placeholder="${esc(t(window.SpeechRecognition || window.webkitSpeechRecognition ? 'bt.mic' : 'bt.typeHere'))}"></textarea>
-          ${window.SpeechRecognition || window.webkitSpeechRecognition ? `<button type="button" class="bt-round bt-round--mic" data-bt-mic aria-label="${esc(t('bt.mic'))}" title="${esc(t('bt.mic'))}">🎙</button>` : ''}
+          <textarea class="bt-bar__text" name="text" rows="1" placeholder="${esc(t(ctx.mic && ctx.mic.available() ? 'bt.mic' : 'bt.typeHere'))}"></textarea>
+          ${ctx.mic && ctx.mic.available() ? `<button type="button" class="bt-round bt-round--mic" data-bt-mic aria-label="${esc(t('bt.mic'))}" title="${esc(t('bt.mic'))}">🎙</button>` : ''}
           <button type="submit" class="bt-round bt-round--send" aria-label="${esc(t('bt.send'))}" disabled>↑</button>
         </form>
         <div class="bt-bar__note">${st.image ? `📷 ${esc(st.image.name)} <button type="button" class="link" data-bt-photo-drop>${esc(t('bt.remove'))}</button> · ` : ''}<span class="muted jr-small">${esc(t('bt.signNote'))}</span>
@@ -455,37 +455,9 @@
       if (el.closest('[data-bt-photo-drop]')) { st.image = null; paintChat({ bar: true }); }
     }
 
-    /** 🎙 Зажмите и говорите: распознавание речи браузера (на телефоне — встроенное), текст — в поле */
+    /** 🎙 Нажмите и говорите (mic.js): текст — в поле */
     function bindMic(dlg) {
-      const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!Rec) return;
-      let rec = null;
-      let base = '';
-      const start = (event) => {
-        const btn = event.target.closest('[data-bt-mic]');
-        if (!btn || rec) return;
-        event.preventDefault();
-        const ta = dlg.querySelector('.bt-bar__text');
-        base = ta.value ? `${ta.value.trimEnd()} ` : '';
-        rec = new Rec();
-        rec.lang = ctx.speechLang();
-        rec.interimResults = true;
-        rec.continuous = true;
-        rec.onresult = (e) => {
-          let text = '';
-          for (const r of e.results) text += r[0].transcript;
-          ta.value = base + text;
-          updateSend(ta);
-        };
-        rec.onend = () => { rec = null; btn.classList.remove('is-on'); ta.placeholder = t('bt.mic'); };
-        try { rec.start(); btn.classList.add('is-on'); ta.placeholder = t('bt.speak'); } catch { rec = null; }
-      };
-      const stop = () => { if (rec) { try { rec.stop(); } catch { /* уже остановлен */ } } };
-      dlg.addEventListener('pointerdown', start);
-      dlg.addEventListener('pointerup', stop);
-      dlg.addEventListener('pointercancel', stop);
-      dlg.addEventListener('pointerleave', stop);
-      dlg.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-bt-mic]')) e.preventDefault(); });
+      if (ctx.mic) ctx.mic.bind(dlg, '[data-bt-mic]');
     }
 
     /* --------------------------------------------------------- События вкладки */

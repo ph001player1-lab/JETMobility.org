@@ -14,7 +14,8 @@
     const { api, t, esc } = ctx;
     const st = { messages: null, ready: true, reason: null, busy: false, image: null, msg: null, loaded: false };
     const phone = () => window.matchMedia('(max-width: 720px)').matches;
-    const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    // 🎙 — общий микрофон портала (mic.js): нажали — слушаю, ещё раз — готово
+    const Rec = () => Boolean(ctx.mic && ctx.mic.available());
 
     /* ------------------------------------------------------- Кнопка */
 
@@ -55,8 +56,8 @@
       el.className = 'as-dockbar';
       el.innerHTML = `<form class="bt-bar as-dockbar__bar" data-as-dock autocomplete="off">
           <label class="bt-round bt-round--plus" title="${esc(t('bt.photo'))}" aria-label="${esc(t('bt.photo'))}">＋<input type="file" accept="image/*" data-as-photo hidden></label>
-          <textarea class="bt-bar__text" name="text" rows="1" placeholder="${esc(t(Rec ? 'bt.mic' : 'as.placeholder'))}" aria-label="${esc(t('as.title'))}"></textarea>
-          ${Rec ? `<button type="button" class="bt-round bt-round--mic" data-as-mic aria-label="${esc(t('bt.mic'))}" title="${esc(t('bt.mic'))}">🎙</button>` : ''}
+          <textarea class="bt-bar__text" name="text" rows="1" placeholder="${esc(t('as.short'))}" aria-label="${esc(t('as.title'))}"></textarea>
+          ${Rec() ? `<button type="button" class="bt-round bt-round--mic" data-as-mic aria-label="${esc(t('bt.mic'))}" title="${esc(t('bt.mic'))}">🎙</button>` : ''}
           <button type="submit" class="bt-round bt-round--send" aria-label="${esc(t('bt.send'))}" disabled>↑</button>
         </form>
         <div class="as-dockbar__chip" data-as-dockchip hidden></div>`;
@@ -138,8 +139,8 @@
       if (!st.ready) return `<p class="md-status is-error bt-nowrite">${esc(t(st.reason === 'ai_limit' ? 'as.limit' : 'as.noKey'))}</p>`;
       return `<form class="bt-bar" data-as-form autocomplete="off">
           <label class="bt-round bt-round--plus" title="${esc(t('bt.photo'))}" aria-label="${esc(t('bt.photo'))}">＋<input type="file" accept="image/*" data-as-photo hidden></label>
-          <textarea class="bt-bar__text" name="text" rows="1" placeholder="${esc(t(Rec ? 'as.placeholderMic' : 'as.placeholder'))}"></textarea>
-          ${Rec ? `<button type="button" class="bt-round bt-round--mic" data-as-mic aria-label="${esc(t('bt.mic'))}" title="${esc(t('bt.mic'))}">🎙</button>` : ''}
+          <textarea class="bt-bar__text" name="text" rows="1" placeholder="${esc(t(Rec() ? 'as.placeholderMic' : 'as.placeholder'))}"></textarea>
+          ${Rec() ? `<button type="button" class="bt-round bt-round--mic" data-as-mic aria-label="${esc(t('bt.mic'))}" title="${esc(t('bt.mic'))}">🎙</button>` : ''}
           <button type="submit" class="bt-round bt-round--send" aria-label="${esc(t('bt.send'))}"${st.busy ? ' disabled' : ''}>↑</button>
         </form>
         <div class="bt-bar__note">${st.image ? `📷 ${esc(st.image.name)} <button type="button" class="link" data-as-photo-drop>${esc(t('bt.remove'))}</button>` : `<span class="muted jr-small">${esc(t('as.note'))}</span>`}
@@ -272,29 +273,9 @@
       if (repaint) paint();
     }
 
-    /** 🎙 Зажмите и говорите — распознавание речи браузера, текст в поле */
-    function bindMic(dlg) {
-      if (!Rec) return;
-      let rec = null;
-      let base = '';
-      dlg.addEventListener('pointerdown', (event) => {
-        const btn = event.target.closest('[data-as-mic]');
-        if (!btn || rec) return;
-        event.preventDefault();
-        const ta = btn.closest('form').querySelector('.bt-bar__text');
-        base = ta.value ? `${ta.value.trimEnd()} ` : '';
-        rec = new Rec();
-        rec.lang = ctx.speechLang();
-        rec.interimResults = true;
-        rec.continuous = true;
-        rec.onresult = (e) => { let s = ''; for (const r of e.results) s += r[0].transcript; ta.value = base + s; grow(ta); ta.dispatchEvent(new Event('input', { bubbles: true })); };
-        rec.onend = () => { rec = null; btn.classList.remove('is-on'); };
-        try { rec.start(); btn.classList.add('is-on'); } catch { rec = null; }
-      });
-      const stop = () => { if (rec) { try { rec.stop(); } catch { /* уже остановлен */ } } };
-      dlg.addEventListener('pointerup', stop);
-      dlg.addEventListener('pointercancel', stop);
-      dlg.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-as-mic]')) e.preventDefault(); });
+    /** 🎙 — нажмите и говорите (mic.js), текст — в поле */
+    function bindMic(el) {
+      if (ctx.mic) ctx.mic.bind(el, '[data-as-mic]');
     }
 
     return { renderButton, open };
