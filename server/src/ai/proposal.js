@@ -27,7 +27,7 @@ const isoDay = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? v : '');
 export const VEHICLE_CAPTION = { vehicle_front: 'front', vehicle_rear: 'rear', vehicle_left: 'left', vehicle_right: 'right', dashboard: 'dashboard', interior: 'interior', damage: 'damage' };
 export const vehicleName = (x) => [x.brand, x.model].filter(Boolean).join(' ') || x.clientModel || '';
 
-/** Фото из запроса: до 8, JPEG / PNG / WebP в base64 */
+/** Фото из запроса: до 8 по умолчанию (договор — до 20), JPEG / PNG / WebP в base64 */
 export function parsePhotos(body, max = 8) {
   const photos = Array.isArray(body.photos) ? body.photos.slice(0, max) : [];
   return photos.map((ph) => {

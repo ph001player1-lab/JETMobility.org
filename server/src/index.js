@@ -99,7 +99,8 @@ async function handleApi(handler, req, res, url) {
     await handler(req, res, url);
   } catch (err) {
     if (res.headersSent) return;
-    if (err instanceof HttpError) return sendJson(res, err.status, { error: err.code });
+    // detail — пояснение (например, текст ошибки от ИИ), если есть
+    if (err instanceof HttpError) return sendJson(res, err.status, { error: err.code, ...(err.detail ? { detail: err.detail } : {}) });
     console.error(`${req.method} ${url.pathname} failed:`, err);
     sendJson(res, 500, { error: 'internal_error' });
   }

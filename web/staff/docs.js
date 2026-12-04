@@ -19,9 +19,11 @@
     const dt = (v) => (v ? `${dmy(v.slice(0, 10))} ${v.slice(11, 16)}` : '');
     const money = (n) => (n || n === 0 ? ctx.money(n) : '—');
     const canEdit = () => Boolean(st.list?.canEdit);
+    // Ошибка ИИ — ещё и его ответ (по нему видно, что не так: фото, запрос, ключ)
+    const aiDetail = (err) => (String(err?.code || '').startsWith('ai_') && err?.data?.detail ? ` ${t('dc.err.ai_detail')}: «${err.data.detail}»` : '');
     const errText = (err) => {
       const own = t(`dc.err.${err?.code}`);
-      return own === `dc.err.${err?.code}` ? t('dc.err.failed') : own;
+      return (own === `dc.err.${err?.code}` ? t('dc.err.failed') : own) + aiDetail(err);
     };
     const days = (from, to) => (from && to && to.slice(0, 10) >= from.slice(0, 10)
       ? Math.round((Date.parse(`${to.slice(0, 10)}T00:00:00Z`) - Date.parse(`${from.slice(0, 10)}T00:00:00Z`)) / 86400000) + 1 : '');
@@ -422,7 +424,7 @@
 
     async function addAiFiles(files) {
       for (const file of files) {
-        if (st.ai.files.length >= 8) break;
+        if (st.ai.files.length >= 20) break;
         try {
           const blob = await ctx.prepareShot(file);
           // Превью — data:-ссылкой: blob: сайт сотрудников не показывает (Content-Security-Policy)
@@ -510,7 +512,7 @@
     /** После сохранения нового договора: фото техники с ИИ-подписями — в «Фото при выдаче» */
     async function attachAiPhotos(contractId) {
       const r = st.ai?.result;
-      const list = r ? (r.photos || []).filter((p) => p.caption && st.ai.files[p.index]).slice(0, 9) : [];
+      const list = r ? (r.photos || []).filter((p) => p.caption && st.ai.files[p.index]).slice(0, 20) : [];
       let n = 0;
       const fromDraft = [];
       // Фото документов (свои, не из «＋ Операция») — только в отчёт о выдаче в WhatsApp, потом удаляются
@@ -645,8 +647,8 @@
       const count = doc?.photos || 0;
       const thumbs = doc ? Array.from({ length: count }, (_, i) => `<figure class="dc-thumb"><img src="/api/staff/docs/photo?id=${doc.id}&i=${i}" alt="">
         ${canEdit() ? `<button type="button" class="icon-btn" data-dc-photodel="${doc.id}:${i}" aria-label="${esc(t('dc.delete'))}">✕</button>` : ''}</figure>`).join('') : '';
-      return `<section class="card dc-sec"><h3>📷 ${esc(t('dc.kind.photos'))} <span class="muted jr-small">${count}/9</span></h3>
-        ${canEdit() && count < 9 ? `<div class="dc-row">
+      return `<section class="card dc-sec"><h3>📷 ${esc(t('dc.kind.photos'))} <span class="muted jr-small">${count}/20</span></h3>
+        ${canEdit() && count < 20 ? `<div class="dc-row">
           ${fld(t('dc.photoWhat'), `<select class="search" data-dc-caption>${st.pre.photoCaptions.map((p) => `<option value="${p.key}"${p.key === st.photoCaption ? ' selected' : ''}>${esc(label(p))}</option>`).join('')}</select>`)}
           <label class="btn btn--small"><span>📷 ${esc(t('dc.addPhoto'))}</span><input type="file" accept="image/*" multiple data-dc-photos hidden></label>
         </div>` : ''}

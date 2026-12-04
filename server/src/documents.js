@@ -58,7 +58,8 @@ import { computeDiscount, syncContractDiscount, activeDiscount, dropDocDiscounts
 const DOCS_DIR = path.join(config.dataDir, 'docs');
 const KINDS = ['contract', 'photos', 'return', 'receipt', 'addendum'];
 const SIGN_DAYS = 3;
-const MAX_PHOTOS = 9;
+// Фото при выдаче и при возврате — до 20 (в PDF — по 9 на страницу)
+const MAX_PHOTOS = 20;
 // Фото документов клиента для отчёта о выдаче в WhatsApp: лежат только до «Выдать технику» (не дольше 3 дней)
 const PENDING_DIR = path.join(config.dataDir, 'pending-wa');
 const PENDING_DAYS = 3;

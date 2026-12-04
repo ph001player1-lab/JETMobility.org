@@ -166,7 +166,7 @@ export async function wabotJoinGroup(invite) {
 
 /** Фото (JPEG-буферы) по одному в группу; ошибка с одним фото не мешает остальным */
 async function sendImagesTo(group, images) {
-  for (const buffer of images.slice(0, 12)) {
+  for (const buffer of images.slice(0, 20)) {
     try {
       await wabotCall('POST', '/send-image', { to: group, data: Buffer.from(buffer).toString('base64') });
     } catch (err) {

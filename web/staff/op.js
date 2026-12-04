@@ -32,11 +32,13 @@
     const dm = (iso) => (iso ? `${String(iso).slice(8, 10)}.${String(iso).slice(5, 7)}` : '');
     const vehicles = () => (ctx.vehicles() || []).filter((v) => v.id);
     const vName = (v) => [v.brand, v.model].filter(Boolean).join(' ') || v.clientModel || v.plate;
+    // Ошибка ИИ — ещё и его ответ (по нему видно, что не так: фото, запрос, ключ)
+    const aiDetail = (err) => (String(err?.code || '').startsWith('ai_') && err?.data?.detail ? ` ${t('dc.err.ai_detail')}: «${err.data.detail}»` : '');
     const errText = (err) => {
       const own = t(`op.err.${err?.code}`);
       if (own !== `op.err.${err?.code}`) return own;
       const dc = t(`dc.err.${err?.code}`);
-      return dc !== `dc.err.${err?.code}` ? dc : t('op.err.failed');
+      return (dc !== `dc.err.${err?.code}` ? dc : t('op.err.failed')) + aiDetail(err);
     };
     const allowed = () => st.allowed.length ? st.allowed : KINDS.filter((k) => ctx.mayOp(k));
 

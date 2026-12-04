@@ -222,17 +222,23 @@ function contract(d, lang) {
 
 /* ------------------------------------------------- Приложение: фото при выдаче */
 
+// На странице — 9 фото (3 × 3); до 20 фото — до трёх страниц, подписи — на последней
+const PHOTOS_PER_PAGE = 9;
+
 function photos(d, lang) {
-  const cells = (d.photos || []).map((p, i) => `<figure><div class="ph">${p.src ? `<img src="${p.src}">` : `<span>${i + 1}</span>`}</div>
-    <figcaption>${esc(p.caption || '')}${p.at ? ` · ${esc(p.at)}` : ''}</figcaption></figure>`).join('');
-  return `<section class="page">
+  const all = d.photos || [];
+  const cell = (p, i) => `<figure><div class="ph">${p.src ? `<img src="${p.src}">` : `<span>${i + 1}</span>`}</div>
+    <figcaption>${i + 1}. ${esc(p.caption || '')}${p.at ? ` · ${esc(p.at)}` : ''}</figcaption></figure>`;
+  const pages = [];
+  for (let i = 0; i < Math.max(all.length, 1); i += PHOTOS_PER_PAGE) pages.push(all.slice(i, i + PHOTOS_PER_PAGE).map((p, k) => cell(p, i + k)).join(''));
+  return pages.map((cells, n) => `<section class="page">
     ${head(L.photosTitle, lang, noBox(lang, d.no, d.date), d)}
-    <p class="note">${esc(L.photosNote[lang])}<small>${esc(L.photosNote.th)}</small></p>
-    <div class="grid g3 sm">${field('model', d.vehicle.model, lang)}${field('plate', d.vehicle.plate, lang)}${field('mileage', num(d.handover.mileage), lang)}</div>
+    ${n === 0 ? `<p class="note">${esc(L.photosNote[lang])}<small>${esc(L.photosNote.th)}</small></p>
+    <div class="grid g3 sm">${field('model', d.vehicle.model, lang)}${field('plate', d.vehicle.plate, lang)}${field('mileage', num(d.handover.mileage), lang)}</div>` : ''}
     <div class="photos">${cells}</div>
-    ${signs(lang, d)}
+    ${n === pages.length - 1 ? signs(lang, d) : ''}
     ${foot()}
-  </section>`;
+  </section>`).join('');
 }
 
 /* ------------------------------------------------------------- Акт возврата */

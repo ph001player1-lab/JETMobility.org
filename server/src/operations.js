@@ -58,7 +58,8 @@ import { vehicleByPhoto, carNow, contractProposal, photoList, vehicleName, dayPa
 
 const EXPENSES_DIR = path.join(config.dataDir, 'expenses');
 const DRAFTS_DIR = path.join(config.dataDir, 'op-drafts');
-const MAX_DRAFT_PHOTOS = 10;
+// Фото в «＋ Операция» на любом шаге (бронь, выдача, возврат…) — до 20
+const MAX_DRAFT_PHOTOS = 20;
 const DRAFT_DAYS = 7;
 
 db.raw.exec(`
@@ -420,7 +421,7 @@ export async function opDraftRecognize(staff, req, res) {
   try {
     ai = await recognizeOperation(images, row.note, row.hint, staff, todayIso());
   } catch (err) {
-    if (err instanceof AiError) throw new HttpError(['ai_no_key', 'ai_limit'].includes(err.code) ? 409 : 502, err.code);
+    if (err instanceof AiError) throw Object.assign(new HttpError(['ai_no_key', 'ai_limit'].includes(err.code) ? 409 : 502, err.code), { detail: err.detail || '' });
     throw err;
   }
   const r = ai.result;

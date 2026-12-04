@@ -465,19 +465,19 @@ async function clientsPickRoute(staff, req, res, url) {
 /* ------------------------------------------- ИИ: договор по фото */
 
 /**
- * POST /api/staff/docs/recognize { photos: [{ data: base64, type }] } — ИИ читает фото (до 8),
+ * POST /api/staff/docs/recognize { photos: [{ data: base64, type }] } — ИИ читает фото (до 20),
  * портал подбирает технику из «Парка», клиента из CRM, бронь и заявку. Менеджер только проверяет.
  */
 async function docsRecognizeRoute(staff, req, res) {
   if (!can(staff, 'docs.edit')) throw new HttpError(403, 'read_only');
-  const body = await readJson(req, 24 * 1024 * 1024);
-  const images = parsePhotos(body);
+  const body = await readJson(req, 32 * 1024 * 1024);
+  const images = parsePhotos(body, 20);
   if (!images.length) throw new HttpError(400, 'no_photos');
   let ai;
   try {
     ai = await recognizeContractPhotos(images, staff, todayIso());
   } catch (err) {
-    if (err instanceof AiError) throw new HttpError(['ai_no_key', 'ai_limit'].includes(err.code) ? 409 : 502, err.code);
+    if (err instanceof AiError) throw Object.assign(new HttpError(['ai_no_key', 'ai_limit'].includes(err.code) ? 409 : 502, err.code), { detail: err.detail || '' });
     throw err;
   }
   sendJson(res, 200, { ...(await contractProposal(ai.result, images.length)), model: ai.model, usd: Math.round(ai.usd * 1000) / 1000 });

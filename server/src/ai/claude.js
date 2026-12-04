@@ -8,8 +8,14 @@ import Anthropic from '@anthropic-ai/sdk';
 import { aiSettings, aiAllowed, recordAiUsage } from '../itSettings.js';
 
 export class AiError extends Error {
-  constructor(code) { super(code); this.code = code; }
+  /** detail — текст ошибки от Claude (показываем сотруднику: по нему понятно, что не так) */
+  constructor(code, detail = '') { super(code); this.code = code; this.detail = detail; }
 }
+
+// Запрос к Claude — не больше 32 МБ: фото сверх ~20 МБ не отправляем (до 20 фото с телефона по 2000 px влезают);
+// одно фото — не больше 5 МБ
+const MAX_PHOTOS_B64 = 20 * 1024 * 1024;
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 
 let client = null;
 const claude = () => {
@@ -24,12 +30,42 @@ export const claudeClient = () => claude();
 /** Фото (по порядку, с подписью «Photo N») и текст → content для запроса */
 export function photoContent(images, text) {
   const content = [];
+  let total = 0;
   images.forEach((img, i) => {
+    const size = String(img.data || '').length;
+    // Номер фото — прежний (по нему ИИ подписывает, что на каком фото); слишком большое — без картинки
+    if (!size || size * 0.75 > MAX_PHOTO_BYTES || total + size > MAX_PHOTOS_B64) {
+      content.push({ type: 'text', text: `Photo ${i}: not sent (too large).` });
+      return;
+    }
+    total += size;
     content.push({ type: 'text', text: `Photo ${i}:` });
     content.push({ type: 'image', source: { type: 'base64', media_type: img.type, data: img.data } });
   });
   content.push({ type: 'text', text });
   return content;
+}
+
+/** Текст ошибки от Claude — без лишнего (код, тип) */
+function apiMessage(err) {
+  const msg = err?.error?.error?.message || err?.message || '';
+  return String(msg).replace(/\s+/g, ' ').trim().slice(0, 300);
+}
+
+/** Ошибка SDK → AiError с понятным кодом и текстом от Claude */
+function aiErrorOf(err) {
+  if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) return new AiError('ai_bad_key');
+  if (err instanceof Anthropic.RateLimitError) return new AiError('ai_busy');
+  if (err instanceof Anthropic.APIConnectionError) return new AiError('ai_unreachable');
+  if (err instanceof Anthropic.APIError) {
+    const detail = apiMessage(err);
+    console.error(`Claude error ${err.status}: ${detail}`);
+    // 400 — «не принял фото» только если Claude говорит про картинку; иначе — общий отказ с его текстом
+    if (err.status === 400) return new AiError(/image/i.test(detail) ? 'ai_bad_photo' : 'ai_bad_request', detail);
+    if (err.status === 413) return new AiError('ai_too_big', detail);
+    return new AiError('ai_failed', detail);
+  }
+  return err;
 }
 
 /** Запрос → разобранный JSON. Возвращает { result, model, usd } */
@@ -45,21 +81,24 @@ export async function askStructured({ system, content, schema, purpose, staff, m
     output_config: { effort, format: { type: 'json_schema', schema } },
     messages: [{ role: 'user', content }]
   };
+  // Opus и Sonnet: если фильтр безопасности ошибочно откажет — тот же запрос выполнит запасная модель
+  const withFallback = model !== 'claude-haiku-5-5';
+  const send = (fallback) => (fallback
+    ? claude().beta.messages.create({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' })
+    : claude().messages.create(params));
   let response;
   try {
-    // Opus и Sonnet: если фильтр безопасности ошибочно откажет — тот же запрос выполнит запасная модель
-    response = model === 'claude-haiku-5-5'
-      ? await claude().messages.create(params)
-      : await claude().beta.messages.create({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
+    response = await send(withFallback);
   } catch (err) {
-    if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) throw new AiError('ai_bad_key');
-    if (err instanceof Anthropic.RateLimitError) throw new AiError('ai_busy');
-    if (err instanceof Anthropic.APIConnectionError) throw new AiError('ai_unreachable');
-    if (err instanceof Anthropic.APIError) {
-      console.error(`Claude error ${err.status}: ${err.message}`);
-      throw new AiError(err.status === 400 ? 'ai_bad_photo' : 'ai_failed');
+    // Запрос с запасной моделью отклонён (400) — ещё раз тот же запрос без неё: эта возможность
+    // может быть недоступна для ключа или модели
+    if (!(withFallback && err instanceof Anthropic.BadRequestError)) throw aiErrorOf(err);
+    console.error(`Claude 400 with fallbacks (${apiMessage(err)}) — retrying without`);
+    try {
+      response = await send(false);
+    } catch (err2) {
+      throw aiErrorOf(err2);
     }
-    throw err;
   }
   // Кэш подсказки: запись — ×1.25 цены входа, чтение — ×0.1 (считаем как «обычные» токены по цене)
   const u = response.usage || {};
