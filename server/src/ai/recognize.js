@@ -13,6 +13,7 @@
  */
 
 import { askStructured, photoContent, AiError } from './claude.js';
+import { langLine } from './aiLang.js';
 
 export { AiError };
 
@@ -58,7 +59,7 @@ export const FIELD_RULES = `- Copy only what you can actually read. Never guess 
 - vehicle.model: make and model if readable. vehicle.color: in English.
 - vehicle.mileage: the odometer reading in km, digits only (not the trip meter). vehicle.fuel: the fuel level in eighths, "0" to "8", or "" if the gauge is not visible.
 - photos: one entry per photo, in the order given (the first photo is index 0), saying what it shows. For the vehicle, choose the side it is photographed from.
-- warnings: short notes in Russian for the manager about problems you see, for example: the passport or licence has expired, the licence has no category A while the vehicle is a motorbike or scooter, the name on the licence differs from the passport, a photo is too blurry to read. An empty array if there are none.`;
+- warnings: short notes in the staff language named in the message for the manager about problems you see, for example: the passport or licence has expired, the licence has no category A while the vehicle is a motorbike or scooter, the name on the licence differs from the passport, a photo is too blurry to read. An empty array if there are none.`;
 
 const SYSTEM = `You read photos that staff of a scooter, motorbike and car rental company in Phuket, Thailand take when a client rents a vehicle, and fill the fields of the rental contract.
 
@@ -71,10 +72,10 @@ ${FIELD_RULES}`;
  * Фото → поля договора. images — [{ data: base64, type: 'image/jpeg' | 'image/png' | 'image/webp' }]
  * Возвращает { result, model, usd }.
  */
-export async function recognizeContractPhotos(images, staff, today) {
+export async function recognizeContractPhotos(images, staff, today, lang = 'ru') {
   const out = await askStructured({
     system: SYSTEM, schema: SCHEMA, purpose: 'contract_photos', staff,
-    content: photoContent(images, `Today is ${today}. Fill the contract fields from these ${images.length} photo(s).`)
+    content: photoContent(images, `Today is ${today}. ${langLine(lang)} Fill the contract fields from these ${images.length} photo(s).`)
   });
   console.log(`AI read ${images.length} photo(s) for a contract (${out.model}, ${out.usd.toFixed(3)} USD) by ${staff?.email}`);
   return out;

@@ -1749,6 +1749,13 @@ li.fin-j--bad { border-radius: 8px; padding: 6px 8px; }
 .op-vpick { display: grid; gap: 6px; }
 .op-vpick .pick-list:empty { display: none; }
 .op-newclient { align-items: center; }
+/* Карточка клиента: обязательное не заполнено — красная рамка */
+.op-missing { border-color: var(--rent) !important; box-shadow: 0 0 0 1px var(--rent); }
+.op-clientcard { padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.op-clientcard .dc-ai-warn { margin: 0; }
+.op-dupe { display: grid; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--reserve-bg); }
+.op-dupe p { margin: 0; }
+.op-needphone { margin-top: 6px; }
 .set-aicheck { margin: 0; padding-left: 4px; list-style: none; display: grid; gap: 4px; }
 
 /* Просмотр фото крупно */

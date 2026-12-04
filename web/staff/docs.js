@@ -447,7 +447,7 @@
           const blob = f.blob || await (await fetch(f.url, { credentials: 'same-origin' })).blob();
           return { type: blob.type || 'image/jpeg', data: await toBase64(blob) };
         }));
-        const r = await api('/docs/recognize', { body: { photos } });
+        const r = await api('/docs/recognize', { body: { photos, lang: uiLang() } });
         st.ai.busy = false;
         const current = document.querySelector('[data-dc-form]');
         st.ai.result = await applyAi(current || form, r);
@@ -779,6 +779,10 @@
       form.elements.to.value = `${b.to}T${timeOf(form.elements.to.value)}`;
       if (!form.elements.r_name.value && b.clientName) form.elements.r_name.value = b.clientName;
       if (!form.elements.r_phone.value && b.clientPhone) form.elements.r_phone.value = b.clientPhone;
+      // Паспорт и права, внесённые при брони
+      for (const [el, v] of [['r_passport', b.clientPassport], ['r_nationality', b.clientNationality], ['r_license', b.clientLicense], ['r_address', b.clientAddress]]) {
+        if (v && form.elements[el] && !form.elements[el].value) form.elements[el].value = v;
+      }
       const out = form.querySelector('[data-dc-days]');
       const n = Number(days(form.elements.from.value, form.elements.to.value)) || 0;
       if (out) out.textContent = days(form.elements.from.value, form.elements.to.value);

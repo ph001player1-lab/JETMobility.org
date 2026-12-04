@@ -11,6 +11,7 @@ import { listVehicles } from '../fleetStore.js';
 import { isSold } from '../sold.js';
 import { clientOfReport, clientByContact, clientsByName } from '../crm.js';
 import { contractFor } from '../documents.js';
+import { warnText } from './aiLang.js';
 
 const nameWords = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter((w) => w.length >= 2);
 /** Одно имя похоже на другое: два общих слова или все слова короткого имени */
@@ -84,7 +85,7 @@ export async function carNow(vehicleId) {
  * Прочитанное для договора (renter, vehicle, booking, photos, unsure, warnings) → ответ
  * для формы договора: поля, техника, клиент, бронь, заявка, подписи фото.
  */
-export async function contractProposal(r, photoCount) {
+export async function contractProposal(r, photoCount, lang = 'ru') {
   const warnings = Array.isArray(r.warnings) ? r.warnings.map(String).slice(0, 8) : [];
   const fields = {
     name: r.renter?.name || '', passport: r.renter?.passport || '', nationality: r.renter?.nationality || '',
@@ -99,7 +100,7 @@ export async function contractProposal(r, photoCount) {
   if (vehicle) {
     const { holder: h, renter } = await carNow(vehicle.id);
     if (h?.kind === 'reserve') fleetBooking = { from: dayPart(h.from), to: dayPart(h.to), name: renter?.name || '', phone: renter?.phone || '', source: 'fleet' };
-    if (h?.kind === 'rent') warnings.push(`Эта техника сейчас в аренде${renter?.name ? ` у ${renter.name}` : ''}${h.to ? ` до ${dayPart(h.to)}` : ''}. Проверьте номер.`);
+    if (h?.kind === 'rent') warnings.push(warnText(lang, 'rentNow', { name: renter?.name || '', to: h.to ? dayPart(h.to) : '' }));
   }
   // Клиент в CRM: по телефону со скриншота, иначе по имени из паспорта
   let client = fields.phone ? await clientByContact(fields.phone).catch(() => null) : null;
@@ -120,13 +121,13 @@ export async function contractProposal(r, photoCount) {
   // Бронь: на эту технику и этого клиента → заявка → CRM → даты со скриншота
   let booking = null;
   if (fleetBooking && (!fields.name || !fleetBooking.name || sameName(fleetBooking.name, fields.name))) booking = fleetBooking;
-  else if (fleetBooking) warnings.push(`Эта техника забронирована на другого клиента: ${fleetBooking.name} (${fleetBooking.from} – ${fleetBooking.to}).`);
+  else if (fleetBooking) warnings.push(warnText(lang, 'bookedOther', fleetBooking));
   if (!booking && request?.from) booking = { from: request.from, to: request.to, name: request.name, source: 'request', requestId: request.id };
   if (!booking && crmBooking) booking = crmBooking;
   if (!booking && (isoDay(r.booking?.from) || isoDay(r.booking?.to))) booking = { from: isoDay(r.booking.from), to: isoDay(r.booking.to), source: 'photo' };
   if (!fields.phone) fields.phone = booking?.phone || client?.phone || '';
   const unsure = Array.isArray(r.unsure) ? [...new Set(r.unsure.map(String))] : [];
-  if (!vehicle && fields.plate) warnings.push(candidates.length ? `Номер ${fields.plate} подходит к нескольким машинам — выберите технику.` : `Техники с номером ${fields.plate} нет в «Парке» — выберите вручную.`);
+  if (!vehicle && fields.plate) warnings.push(warnText(lang, candidates.length ? 'plateMany' : 'plateNone', { plate: fields.plate }));
   return {
     fields, unsure, warnings,
     photos: photoList(r.photos, photoCount),

@@ -418,6 +418,8 @@ export function activeBookings(vehicleId = null) {
     out.push({
       opId: r.id, vehicleId: v?.id || null, plate: ev.plate, vehicle: nameOf(v), from: ev.date_from, to: ev.date_to,
       clientName: ev.client_name || '', clientPhone: ev.client_phone || '', total: int(form.total), prepaid: b.prepaid - b.refunded, method: b.method,
+      // Документы клиента из брони (паспорт, права) — договор при выдаче заполнится сам
+      clientPassport: form.clientPassport || '', clientNationality: form.clientNationality || '', clientLicense: form.clientLicense || '', clientAddress: form.clientAddress || '',
       by: r.staff_name || r.staff_email, at: r.done_at || r.updated_at
     });
   }

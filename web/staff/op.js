@@ -46,7 +46,8 @@
     let pollTimer = null;
     let noteTimer = null;
 
-    const lang = () => (ctx.lang() === 'en' ? 'en' : 'ru');
+    // Язык интерфейса: на нём сервер и ИИ пишут предупреждения и описания
+    const lang = () => (['en', 'ru', 'th'].includes(ctx.lang()) ? ctx.lang() : 'en');
     const dm = (iso) => (iso ? `${String(iso).slice(8, 10)}.${String(iso).slice(5, 7)}` : '');
     const vehicles = () => (ctx.vehicles() || []).filter((v) => v.id);
     const vName = (v) => [v.brand, v.model].filter(Boolean).join(' ') || v.clientModel || v.plate;
@@ -105,7 +106,7 @@
     }
 
     /** Другой черновик — поиск и выбор в «С кем» с чистого листа */
-    function resetSubject() { st.vq = ''; st.vstate = null; st.vKey = null; st.clientEdit = false; }
+    function resetSubject() { st.vq = ''; st.vstate = null; st.vKey = null; st.clientEdit = false; st.clientTried = false; st.clientDupe = null; }
 
     async function openDraft(id) {
       resetSubject();
@@ -190,7 +191,7 @@
             ${hint !== 'issue' && !p ? `<button type="button" class="btn btn--small" data-op-manual${busy || !ready ? ' disabled' : ''}>✍️ ${esc(t('op.manual'))}</button>` : ''}
             ${hint === 'issue' && !p ? `<button type="button" class="btn btn--small" data-op-issue${busy || !ready ? ' disabled' : ''}>📄 ${esc(t('op.openContract'))}</button>` : ''}
           </div>
-          ${ready ? '' : `<p class="muted jr-small" data-op-need>⬆️ ${esc(t(needKey(hint, f)))}</p>`}
+          <p class="muted jr-small" data-op-need${ready ? ' hidden' : ''}>⬆️ ${esc(t(needKey(hint, f)))}</p>
         </section>
         ${st.busy === 'ai' ? `<p class="dc-ai-busy">⏳ ${esc(t('dc.ai.busy'))}</p>` : ''}
         ${p ? proposalHtml(p) : ''}
@@ -200,9 +201,13 @@
     /* ------------------------------------------------------- Шаг «С кем» */
 
     /** Выбрано всё, без чего операцию не провести */
+    const phoneOk = (v) => String(v || '').replace(/\D/g, '').length >= 6;
+    // Клиент выбран: есть имя и телефон, карточка клиента закрыта («Готово»)
+    const clientReady = (f) => Boolean(f?.clientName) && phoneOk(f?.clientPhone) && !st.clientEdit;
     function subjectReady(kind, f) {
       const s = SUBJECT[kind] || {};
-      return (s.vehicle !== 'need' || Boolean(f?.vehicleId)) && (s.client !== 'need' || Boolean(f?.clientName));
+      // Выдача: клиент необязателен, но начатую карточку нужно закончить
+      return (s.vehicle !== 'need' || Boolean(f?.vehicleId)) && (s.client !== 'need' || clientReady(f)) && !(s.client === 'opt' && st.clientEdit);
     }
     function needKey(kind, f) {
       const s = SUBJECT[kind] || {};
@@ -210,6 +215,8 @@
       const noClient = s.client === 'need' && !f?.clientName;
       if (noVehicle && noClient) return 'op.need.both';
       if (noClient) return 'op.need.client';
+      if (st.clientEdit && (s.client === 'need' || s.client === 'opt')) return 'op.need.clientDone';
+      if (s.client === 'need' && !phoneOk(f?.clientPhone)) return 'op.need.phone';
       return s.client === 'find' ? 'op.need.vehicleOrClient' : 'op.need.vehicle';
     }
 
@@ -283,35 +290,84 @@
       return `<span class="pill pill--free">✓ ${esc(t('op.st.free'))}</span>`;
     }
 
+    // Что ИИ отметил «не уверен» → поле карточки клиента
+    const CLIENT_UNSURE = { clientName: ['name'], clientPhone: ['phone'], clientPassport: ['passport'], clientNationality: ['nationality'], clientLicense: ['license', 'licenseCategories', 'licenseValidTo'] };
+    const clientUnsure = (f, key) => ((CLIENT_UNSURE[key] || []).some((x) => (f.clientRead?.unsure || []).includes(x)) ? ' op-unsure' : '');
+
     function clientBlock(kind, f) {
       const s = SUBJECT[kind] || {};
       const canNew = s.client === 'need' || s.client === 'opt';
+      const r = f.clientRead;
+      const notes = `${r?.known ? `<p class="muted jr-small">✓ ${esc(t('op.client.known', { name: r.known.name }))}</p>` : ''}
+        ${(r?.warnings || []).length ? `<ul class="dc-ai-warn">${r.warnings.map((w) => `<li>⚠️ ${esc(w)}</li>`).join('')}</ul>` : ''}`;
       if (f.clientName && !st.clientEdit) {
-        const r = f.clientRead;
+        // Телефон обязателен: у клиента из базы его может не быть — вписать здесь
+        const askPhone = canNew && !phoneOk(f.clientPhone);
         return `<div class="op-chosen" data-op-chosen="client"><span>👤 <b>${esc(f.clientName)}</b>${f.clientPhone ? ` · ${esc(f.clientPhone)}` : ''}${f.clientPassport ? ` · 🛂 ${esc(f.clientPassport)}` : ''}
             <span class="pill${f.clientId ? ' pill--free' : ''}">${esc(t(f.clientId ? 'op.client.base' : 'op.client.new'))}</span></span>
             <span>${!f.clientId && canNew ? `<button type="button" class="link jr-small" data-op-clientedit aria-label="${esc(t('op.client.newTitle'))}">✏️</button> ` : ''}<button type="button" class="link jr-small" data-op-unpick="client">${esc(t('op.change'))}</button></span></div>
-          ${r?.known ? `<p class="muted jr-small">✓ ${esc(t('op.client.known', { name: r.known.name }))}</p>` : ''}
-          ${(r?.warnings || []).length ? `<ul class="dc-ai-warn">${r.warnings.map((w) => `<li>⚠️ ${esc(w)}</li>`).join('')}</ul>` : ''}`;
+          ${askPhone ? fld(`📞 ${t('op.client.phoneNeed')}`, inp('clientPhone', f.clientPhone, 'type="tel" inputmode="tel" autocomplete="off" placeholder="+66 81 234 5678"', ' op-missing'), 'op-needphone') : ''}
+          ${notes}`;
       }
-      if (st.clientEdit && canNew) {
-        return `<div class="op-sub" data-op-newclientbox><b>👤 ${esc(t('op.client.newTitle'))}</b>
-          <div class="dc-grid">
-            ${fld(t('op.clientName'), inp('clientName', f.clientName, 'autocomplete="off"'))}
-            ${fld(t('dc.phone'), inp('clientPhone', f.clientPhone, 'type="tel" autocomplete="off"'))}
-          </div>
-          <div class="dc-actions"><button type="button" class="btn btn--small btn--primary" data-op-clientdone>✓ ${esc(t('op.client.done'))}</button>
-            <button type="button" class="link jr-small" data-op-clientcancel>${esc(t('op.client.cancel'))}</button></div></div>`;
-      }
+      if (st.clientEdit && canNew) return clientCard(f, notes);
       const busy = Boolean(st.busy);
-      // С фото: фото уже есть — читаем их; нет — сначала снять (после загрузки ИИ прочитает сам)
-      const fromPhoto = st.draft?.photos?.length
-        ? `<button type="button" class="btn btn--small" data-op-clientai${busy ? ' disabled' : ''}>🤖 ${esc(t('op.client.fromPhoto'))}</button>`
-        : `<label class="btn btn--small${busy ? ' is-disabled' : ''}"><span>🤖 ${esc(t('op.client.fromPhoto'))}</span><input type="file" accept="image/*" multiple data-op-files data-op-then="client" hidden></label>`;
+      const dis = busy ? ' is-disabled' : '';
+      // Документ клиента: снять камерой или взять из галереи — ИИ прочитает и заполнит карточку
+      const docBtns = `<label class="btn btn--small${dis}"><span>📷 ${esc(t('op.camera'))}</span><input type="file" accept="image/*" capture="environment" data-op-files data-op-then="client" hidden></label>
+        <label class="btn btn--small${dis}"><span>🖼 ${esc(t('op.gallery'))}</span><input type="file" accept="image/*" multiple data-op-files data-op-then="client" hidden></label>
+        ${st.draft?.photos?.length ? `<button type="button" class="btn btn--small" data-op-clientai${busy ? ' disabled' : ''}>🤖 ${esc(t('op.client.readAttached'))}</button>` : ''}`;
       return `${ctx.pick ? ctx.pick.clientBox('op-client', t(s.client === 'find' ? 'op.client.find' : 'pick.client')) : ''}
         ${canNew ? `<div class="dc-actions op-newclient"><span class="muted jr-small">${esc(t('op.client.notInBase'))}</span>
-          <button type="button" class="btn btn--small" data-op-newclient${busy ? ' disabled' : ''}>✍️ ${esc(t('op.client.manual'))}</button>${fromPhoto}</div>` : ''}
+          <button type="button" class="btn btn--small" data-op-newclient${busy ? ' disabled' : ''}>✍️ ${esc(t('op.client.manual'))}</button></div>
+          <div class="dc-actions op-newclient"><span class="muted jr-small">${esc(t('op.client.doc'))}</span>${docBtns}</div>` : ''}
         ${st.busy === 'client' ? `<p class="dc-ai-busy">⏳ ${esc(t('op.client.reading'))}</p>` : ''}`;
+    }
+
+    /** Карточка нового клиента: все поля, имя и телефон — обязательно; после ИИ — заполнена, всё можно поправить */
+    function clientCard(f, notes) {
+      // Красным — только обязательные: имя и телефон
+      const miss = (key) => (st.clientTried && ((key === 'clientPhone' && !phoneOk(f[key])) || (key === 'clientName' && !String(f[key] || '').trim())) ? ' op-missing' : '');
+      const field = (label, key, attrs = '', cls = '') => fld(label, inp(key, f[key], `autocomplete="off" ${attrs}`, `${clientUnsure(f, key)}${miss(key)}`), cls);
+      const dupe = st.clientDupe;
+      return `<div class="op-sub op-clientcard" data-op-newclientbox><b>👤 ${esc(t(f.clientRead ? 'op.client.checkTitle' : 'op.client.newTitle'))}</b>
+          ${notes}
+          <div class="dc-grid">
+            ${field(`${t('op.clientName')} *`, 'clientName', '', 'dc-wide')}
+            ${field(`${t('dc.phone')} *`, 'clientPhone', 'type="tel" inputmode="tel" placeholder="+66 81 234 5678"')}
+            ${field(t('dc.passport'), 'clientPassport')}
+            ${field(t('dc.nationality'), 'clientNationality')}
+            ${field(t('dc.license'), 'clientLicense')}
+            ${field(t('dc.address'), 'clientAddress', '', 'dc-wide')}
+          </div>
+          <p class="muted jr-small">* ${esc(t('op.client.required'))}</p>
+          ${dupe ? `<div class="op-dupe" data-op-dupe><p>☝️ ${esc(t('op.client.dupe', { name: dupe.name, phone: dupe.phone }))}</p>
+            <div class="dc-actions"><button type="button" class="btn btn--small btn--primary" data-op-dupeuse>${esc(t('op.client.dupeUse'))}</button>
+            <button type="button" class="btn btn--small" data-op-dupenew>${esc(t('op.client.dupeNew'))}</button></div></div>`
+          : `<div class="dc-actions"><button type="button" class="btn btn--small btn--primary" data-op-clientdone${st.busy ? ' disabled' : ''}>✓ ${esc(t('op.client.done'))}</button>
+            <button type="button" class="link jr-small" data-op-clientcancel>${esc(t('op.client.cancel'))}</button></div>`}
+        </div>`;
+    }
+
+    /** «Готово» в карточке: имя и телефон есть; телефон уже в базе — спросить, тот ли это клиент */
+    async function clientDone() {
+      const f = st.draft?.form || {};
+      st.clientTried = true;
+      if (!String(f.clientName || '').trim()) { st.msg = { kind: 'error', text: t('op.client.nameFirst') }; render(); dlg.querySelector('[data-op-f="clientName"]')?.focus(); return; }
+      if (!phoneOk(f.clientPhone)) { st.msg = { kind: 'error', text: t('op.client.phoneFirst') }; render(); dlg.querySelector('[data-op-newclientbox] [data-op-f="clientPhone"]')?.focus(); return; }
+      st.msg = null;
+      if (!f.clientId) {
+        const tail = String(f.clientPhone).replace(/\D/g, '').slice(-8);
+        try {
+          const items = (await api(`/clients/pick?q=${tail}`)).items || [];
+          const same = items.find((x) => x.clientId && String(x.phone || '').replace(/\D/g, '').slice(-8) === tail);
+          if (same) { st.clientDupe = same; render(); return; }
+        } catch { /* без проверки — как новый */ }
+      }
+      closeClientCard();
+    }
+    function closeClientCard() {
+      st.clientEdit = false; st.clientTried = false; st.clientDupe = null; st.msg = null;
+      st.dirty = true; flushSave(); render();
     }
 
     function proposalHtml(p) {
@@ -325,7 +381,7 @@
       const FORMS = { booking: bookingHtml, return: returnHtml, swap: swapHtml, extend: extendHtml, service: serviceHtml, expense: expenseHtml, income: incomeHtml, deposit_refund: refundHtml, payout: payoutHtml };
       const form = FORMS[kind](p, f);
       return `${head}<form class="op-form" data-op-form data-nodraft novalidate>${form}
-        <div class="dc-actions"><button type="submit" class="btn btn--primary"${st.busy ? ' disabled' : ''}>✓ ${esc(t('op.confirm'))}</button></div></form>`;
+        <div class="dc-actions"><button type="submit" class="btn btn--primary"${st.busy || !subjectReady(st.draft.hint || kind, f) ? ' disabled' : ''}>✓ ${esc(t('op.confirm'))}</button></div></form>`;
     }
 
     const unsure = (name) => (st.draft?.proposal?.unsure || []).includes(name) ? ' op-unsure' : '';
@@ -705,7 +761,7 @@
       } else {
         for (const k of CLIENT_KEYS) f[k] = k === 'clientRead' ? null : '';
         f.clientId = null;
-        st.clientEdit = false;
+        st.clientEdit = false; st.clientTried = false; st.clientDupe = null;
       }
       st.dirty = true;
       scheduleSave();
@@ -717,8 +773,9 @@
       act('client', async () => {
         await flushNote();
         await flushSave();
-        setDraft((await api('/op/draft/client', { body: { id: st.draft.id } })).draft);
-        st.clientEdit = false;
+        setDraft((await api('/op/draft/client', { body: { id: st.draft.id, lang: lang() } })).draft);
+        // Прочитанное — в карточку: проверить, дописать телефон, поправить
+        st.clientEdit = true; st.clientTried = false; st.clientDupe = null;
       });
     }
 
@@ -758,11 +815,15 @@
         dlg.querySelector('[data-op-f="clientName"]')?.focus();
         return;
       }
-      if (el.closest('[data-op-clientdone]')) {
-        if (!String(st.draft.form?.clientName || '').trim()) { st.msg = { kind: 'error', text: t('op.client.nameFirst') }; render(); return; }
-        st.clientEdit = false; st.msg = null; st.dirty = true; flushSave(); render();
+      if (el.closest('[data-op-clientdone]')) { clientDone(); return; }
+      // Телефон уже в базе: взять того клиента (документы из карточки остаются) или оставить новым
+      if (el.closest('[data-op-dupeuse]')) {
+        const dupe = st.clientDupe;
+        if (dupe) Object.assign(st.draft.form, { clientId: dupe.clientId, clientName: dupe.name || st.draft.form.clientName, clientPhone: dupe.phone || st.draft.form.clientPhone });
+        closeClientCard();
         return;
       }
+      if (el.closest('[data-op-dupenew]')) { closeClientCard(); return; }
       if (el.closest('[data-op-clientcancel]')) { unpick('client'); return; }
       if (el.closest('[data-op-clientai]')) { clientFromPhotos(); return; }
       const del = el.closest('[data-op-photodel]');
@@ -827,7 +888,24 @@
         if (el.dataset.opF === 'total') st.draft.form.totalAuto = false;
         if (['total', 'paid'].includes(el.dataset.opF)) bookInfo();
         if (['bookFrom', 'bookTo'].includes(el.dataset.opF)) { clearTimeout(quoteTimer); quoteTimer = setTimeout(bookingQuote, 400); }
+        if (el.dataset.opF === 'clientPhone' && !st.clientEdit) updateGate();
       }
+    }
+
+    /** Кнопки «Распознать», «Заполнить вручную», «Подтвердить» — по выбранному в «С кем», без перерисовки */
+    function updateGate() {
+      const d = st.draft;
+      if (!d || !dlg) return;
+      const f = d.form || {};
+      const ready = subjectReady(d.hint, f);
+      const run = dlg.querySelector('[data-op-run]');
+      if (run) run.disabled = Boolean(st.busy) || !ready || !(d.photos.length || d.note);
+      for (const sel of ['[data-op-manual]', '[data-op-issue]', '[data-op-form] button[type=submit]']) {
+        const b = dlg.querySelector(sel);
+        if (b) b.disabled = Boolean(st.busy) || !ready;
+      }
+      const need = dlg.querySelector('[data-op-need]');
+      if (need) { need.hidden = ready; need.textContent = `⬆️ ${t(needKey(d.hint, f))}`; }
     }
 
     /** Продление: сколько суток и сколько к доплате — без перерисовки формы */

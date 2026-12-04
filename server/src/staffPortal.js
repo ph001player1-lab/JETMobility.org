@@ -63,6 +63,7 @@ import { dealsRoute, dealRoute, dealsFindRoute, dealSwapRoute, dealsOfClient } f
 import { marketingReport, marketingDetails, saveSource, deleteSource, placeSource, saveSettings, allSources, MarketingError } from './marketing.js';
 import { crmList, crmClient, saveClient, setTags, addNote, mergeClients, importClients, CrmError } from './crm.js';
 import { recognizeContractPhotos, AiError } from './ai/recognize.js';
+import { aiLang } from './ai/aiLang.js';
 import { renterOf, parsePhotos, contractProposal } from './ai/proposal.js';
 import { mediaCounts, fleetMediaList, fleetMediaFile } from './vehicleMedia.js';
 import { gameState, gameLog, gameBreak, moneyNow, gameAllowed } from './game.js';
@@ -476,12 +477,12 @@ async function docsRecognizeRoute(staff, req, res) {
   if (!images.length) throw new HttpError(400, 'no_photos');
   let ai;
   try {
-    ai = await recognizeContractPhotos(images, staff, todayIso());
+    ai = await recognizeContractPhotos(images, staff, todayIso(), aiLang(body.lang));
   } catch (err) {
     if (err instanceof AiError) throw Object.assign(new HttpError(['ai_no_key', 'ai_limit'].includes(err.code) ? 409 : 502, err.code), { detail: err.detail || '' });
     throw err;
   }
-  sendJson(res, 200, { ...(await contractProposal(ai.result, images.length)), model: ai.model, usd: Math.round(ai.usd * 1000) / 1000 });
+  sendJson(res, 200, { ...(await contractProposal(ai.result, images.length, aiLang(body.lang))), model: ai.model, usd: Math.round(ai.usd * 1000) / 1000 });
 }
 
 /** POST /api/staff/settings/ai/check — «Проверить ИИ»: все анкеты Claude без фото (админ) */

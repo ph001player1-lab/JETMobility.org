@@ -57,6 +57,7 @@ import { presetSwapMode } from './deals.js';
 import { recognizeOperation, OP_KINDS, SERVICE_ACTIONS, EXPENSE_CATEGORIES, PAY_METHODS, INCOME_CATEGORIES } from './ai/operation.js';
 import { AiError } from './ai/claude.js';
 import { vehicleByPhoto, carNow, contractProposal, photoList, vehicleName, dayPart, sameName, VEHICLE_CAPTION } from './ai/proposal.js';
+import { aiLang, warnText } from './ai/aiLang.js';
 import { saveClient, clientByContact } from './crm.js';
 
 const EXPENSES_DIR = path.join(config.dataDir, 'expenses');
@@ -205,7 +206,7 @@ async function stateById(id, contractId, lang) {
 /** GET /api/staff/op/vehicle?id=&lang=&contractId= — что с техникой сейчас (её выбрали вручную; без id — техника договора) */
 export async function opVehicle(staff, req, res, url) {
   if (!anyKind(staff)) throw new HttpError(403, 'no_section_access');
-  const lang = url.searchParams.get('lang') === 'en' ? 'en' : 'ru';
+  const lang = aiLang(url.searchParams.get('lang'));
   // Клиента выбрали без текущей аренды — техника из его договора
   const cid = Number(url.searchParams.get('contractId')) || 0;
   const id = Number(url.searchParams.get('id')) || (cid ? Number(contractById(cid)?.data.vehicleId) || 0 : 0);
@@ -360,14 +361,14 @@ async function proposalFor(r, kind, count, staff, lang, subject = {}) {
   const chosenV = subject.vehicleId ? getVehicle(subject.vehicleId) : null;
   if (chosenV) {
     const seen = vehicleByPhoto(r.vehicle || {}).vehicle;
-    if (seen && seen.id !== chosenV.id) out.warnings.push(`На фото номер ${r.vehicle?.plate || seen.plate}, а выбрана ${vehicleName(chosenV)} ${chosenV.plate} — проверьте.`);
+    if (seen && seen.id !== chosenV.id) out.warnings.push(warnText(lang, 'plateMismatch', { seen: r.vehicle?.plate || seen.plate, chosen: `${vehicleName(chosenV)} ${chosenV.plate}` }));
   }
   if (kind === 'issue') {
     const read = chosenV ? { ...r, vehicle: { ...(r.vehicle || {}), plate: chosenV.plate, plateNumber: chosenV.plate.replace(/\D/g, ''), model: vehicleName(chosenV) } } : r;
-    const c = await contractProposal(read, count);
+    const c = await contractProposal(read, count, lang);
     // Клиента выбрали: данные из базы главнее, с фото — то, чего в базе нет
     if (subject.clientName) {
-      if (c.fields.name && !sameName(c.fields.name, subject.clientName)) c.warnings.push(`В документах ${c.fields.name}, а выбран клиент ${subject.clientName} — проверьте.`);
+      if (c.fields.name && !sameName(c.fields.name, subject.clientName)) c.warnings.push(warnText(lang, 'nameMismatch', { doc: c.fields.name, chosen: subject.clientName }));
       const base = { name: subject.clientName, phone: subject.clientPhone, passport: subject.clientPassport, nationality: subject.clientNationality, license: subject.clientLicense, address: subject.clientAddress };
       for (const [k, v] of Object.entries(base)) if (v) c.fields[k] = v;
       if (subject.clientId) c.client = { id: subject.clientId, name: subject.clientName, phone: subject.clientPhone || '' };
@@ -418,11 +419,11 @@ async function proposalFor(r, kind, count, staff, lang, subject = {}) {
     out.fields.newMileage = String(r.newVehicle?.mileage || '').replace(/\D/g, '');
     out.fields.newFuel = fuel(r.newVehicle?.fuel);
   }
-  if ((kind === 'return' || kind === 'swap') && out.vehicle && !out.contract) out.warnings.push('Договор на эту технику не нашёл: будет только статус «Свободна».');
-  if (kind === 'return' && out.contract?.returned) out.warnings.push(`По договору ${out.contract.number} акт возврата уже есть.`);
-  if (kind === 'extend' && out.vehicle && !out.contract) out.warnings.push('Договор на эту технику не нашёл — продлить можно только по договору.');
+  if ((kind === 'return' || kind === 'swap') && out.vehicle && !out.contract) out.warnings.push(warnText(lang, 'noContractReturn'));
+  if (kind === 'return' && out.contract?.returned) out.warnings.push(warnText(lang, 'returnedAlready', { number: out.contract.number }));
+  if (kind === 'extend' && out.vehicle && !out.contract) out.warnings.push(warnText(lang, 'noContractExtend'));
   if (kind === 'booking' && out.holder && out.fields.bookFrom && out.holder.to && out.fields.bookFrom <= out.holder.to && (!out.holder.from || !out.fields.bookTo || out.fields.bookTo >= out.holder.from)) {
-    out.warnings.push(`Эта техника ${out.holder.kind === 'rent' ? 'в аренде' : 'уже в брони'} до ${out.holder.to.split('-').reverse().join('.')} — даты пересекаются.`);
+    out.warnings.push(warnText(lang, 'overlap', { rent: out.holder.kind === 'rent', to: out.holder.to.split('-').reverse().join('.') }));
   }
   return out;
 }
@@ -497,8 +498,9 @@ export async function opDraftRecognize(staff, req, res) {
   if (!images.length && !row.note) throw new HttpError(400, 'no_photos');
   const old = parse(row.form, null);
   const subject = subjectOf(old);
-  const ai = await aiCall(() => recognizeOperation(images, row.note, kind, staff, todayIso(), chosenFor(subject)));
-  const proposal = { ...(await proposalFor(ai.result, kind, images.length, staff, body.lang === 'en' ? 'en' : 'ru', subject)), model: ai.model, usd: Math.round(ai.usd * 1000) / 1000 };
+  const lang = aiLang(body.lang);
+  const ai = await aiCall(() => recognizeOperation(images, row.note, kind, staff, todayIso(), chosenFor(subject), lang));
+  const proposal = { ...(await proposalFor(ai.result, kind, images.length, staff, lang, subject)), model: ai.model, usd: Math.round(ai.usd * 1000) / 1000 };
   const form = mergeForm(old, formFrom(proposal));
   sendJson(res, 200, { draft: draftView(saveDraft(row, { proposal: JSON.stringify(proposal), form: JSON.stringify(form) })) });
 }
@@ -511,7 +513,7 @@ export async function opDraftManual(staff, req, res) {
   if (!kind || kind === 'issue') throw new HttpError(400, 'bad_kind');
   const old = parse(row.form, null);
   const subject = subjectOf(old);
-  const state = subject.vehicleId ? await stateById(subject.vehicleId, subject.contractId, body.lang === 'en' ? 'en' : 'ru') : null;
+  const state = subject.vehicleId ? await stateById(subject.vehicleId, subject.contractId, aiLang(body.lang)) : null;
   const proposal = { kind, allowed: allowedOps(staff), unsure: [], warnings: [], photos: [], manual: true, ...(state || {}) };
   const form = mergeForm(old, formFrom(proposal));
   sendJson(res, 200, { draft: draftView(saveDraft(row, { hint: kind, proposal: JSON.stringify(proposal), form: JSON.stringify(form) })) });
@@ -526,7 +528,7 @@ export async function opDraftClient(staff, req, res) {
   const row = myDraft(staff, body.id);
   const images = draftImages(row);
   if (!images.length) throw new HttpError(400, 'no_photos');
-  const ai = await aiCall(() => recognizeOperation(images, row.note, 'client', staff, todayIso()));
+  const ai = await aiCall(() => recognizeOperation(images, row.note, 'client', staff, todayIso(), {}, aiLang(body.lang)));
   const r = ai.result.renter || {};
   const read = {
     clientName: text(r.name, 100), clientPhone: text(r.phone, 40), clientPassport: text(r.passport, 40), clientNationality: text(r.nationality, 60),
@@ -776,6 +778,9 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     if (to < today) throw new HttpError(400, 'booking_past');
     const name = text(f.clientName, 100);
     const phone = text(f.clientPhone, 40);
+    // Бронь — на клиента: имя и телефон обязательны
+    if (!name) throw new HttpError(400, 'client_required');
+    if (phone.replace(/\D/g, '').length < 6) throw new HttpError(400, 'phone_required');
     const paid = num(f.paid) || 0;
     const total = int(f.total) || 0;
     if (total && paid > total) throw new HttpError(400, 'prepaid_over_total');
