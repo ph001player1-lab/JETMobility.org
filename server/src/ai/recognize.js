@@ -42,6 +42,9 @@ const SCHEMA = obj({
   warnings: { type: 'array', items: str }
 });
 
+// Анкета договора — для «Проверить ИИ» в «Настройках»
+export { SCHEMA as CONTRACT_SCHEMA };
+
 export const PHOTO_TYPES = `The photos can show: the client's passport (any country), driving licence (national licence or International Driving Permit), ID card, the vehicle with its Thai licence plate, the dashboard (odometer, fuel gauge), existing damage, a screenshot of a booking or a chat with rental dates and a phone number.`;
 
 export const FIELD_RULES = `- Copy only what you can actually read. Never guess or make values up: if a field is not visible, leave it as an empty string. If you filled a field but some characters are uncertain (blur, glare, cut off, handwriting), add the field name to "unsure".

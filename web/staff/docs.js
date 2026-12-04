@@ -540,7 +540,13 @@
       if (!st.pre) {
         try { st.pre = await api('/docs/prefill'); } catch { /* форма без подсказок */ }
       }
-      openNew({});
+      // Выдача из «＋ Операция»: техника и клиент, выбранные в шаге «С кем»
+      const f = draft.form || {};
+      const renter = f.clientName ? {
+        name: f.clientName, phone: f.clientPhone || '', passport: f.clientPassport || '', nationality: f.clientNationality || '',
+        license: f.clientLicense || '', address: f.clientAddress || ''
+      } : undefined;
+      openNew({ vehicleId: f.vehicleId || undefined, renter });
       st.ai = {
         files: (draft.photos || []).map((p) => ({ url: `/api/staff/op/draft/photo?id=${draft.id}&i=${p.i}&k=${p.key}`, draftIndex: p.i })),
         busy: false, result: null, error: null, draftId: draft.id

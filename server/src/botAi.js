@@ -189,6 +189,8 @@ const SCHEMA = {
     managerNote: { type: 'string' }
   }
 };
+// Анкета ответа — для «Проверить ИИ» в «Настройках»
+export { SCHEMA as BOT_SCHEMA };
 
 const STEP_TEXT = {
   lang: 'the bot asked the client to choose a language',

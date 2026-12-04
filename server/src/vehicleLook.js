@@ -17,6 +17,11 @@ import { aiAllowed } from './itSettings.js';
 export const CAR_BODIES = ['sedan', 'hatchback', 'suv', 'crossover', 'minivan', 'pickup'];
 export const BIKE_BODIES = ['scooter', 'moto', 'bigbike'];
 export const BODIES = [...CAR_BODIES, ...BIKE_BODIES];
+// Анкета ответа ИИ (тип кузова по модели) — она же в «Проверить ИИ»
+export const BODY_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['items'],
+  properties: { items: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'body'], properties: { id: { type: 'integer' }, body: { type: 'string', enum: BODIES } } } } }
+};
 
 /* Известные модели (Таиланд, прокат): часть названия → кузов. Порядок важен: точнее — выше */
 const RULES = [
@@ -111,10 +116,7 @@ export async function learnBodies(list) {
     const { result } = await askStructured({
       system: 'You classify rental vehicles in Thailand by body type for a game picture. Answer for every item, keep the given id.',
       content: [{ type: 'text', text: `Body types for cars: ${CAR_BODIES.join(', ')}. For motorbikes: scooter (step-through, incl. maxi-scooters), moto (ordinary motorcycle up to ~400 cc), bigbike (500 cc and more, adventure/touring/sport).\n\n${items.map((x, i) => `${i}. ${x.type === 'car' ? 'car' : 'motorbike'}: ${x.model}`).join('\n')}` }],
-      schema: {
-        type: 'object', additionalProperties: false, required: ['items'],
-        properties: { items: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'body'], properties: { id: { type: 'integer' }, body: { type: 'string', enum: BODIES } } } } }
-      },
+      schema: BODY_SCHEMA,
       purpose: 'vehicle_body',
       model: 'claude-haiku-5-5',
       effort: 'low'

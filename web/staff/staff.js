@@ -1317,6 +1317,8 @@
     mayOp,
     vehicles: () => state.fleet?.vehicles || [],
     freeToday: () => freeVehicles(bkkToday(), bkkToday()),
+    // Что с техникой сейчас (статус, арендатор) — для поиска в «С кем»
+    car: (vehicleId) => cars().find((c) => c.vehicleId === vehicleId) || null,
     prepareShot: async (file) => {
       const canvas = toCanvas(await decodeFile(file), 1600);
       return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));

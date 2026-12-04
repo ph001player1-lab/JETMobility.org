@@ -30,6 +30,9 @@ const SCHEMA = obj({
   question: str
 });
 
+// Анкета — для «Проверить ИИ» в «Настройках»
+export { SCHEMA as LEDGER_SCHEMA };
+
 const SYSTEM = `You keep the cash ledger of a scooter, motorbike and car rental company in Phuket, Thailand. Staff write in the company's WhatsApp work group in Russian, English or Thai, often briefly. For ONE message, decide whether it is about money and list every money movement as a double entry "from → to".
 
 Accounts:

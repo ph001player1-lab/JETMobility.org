@@ -80,7 +80,7 @@ import { assistantRoute, assistantAsk, assistantClear, assistantLog, assistantFi
 import { getProposal, proposalView, prepareFix, closeProposal, ProposalError } from './fleetProposals.js';
 import { prefsOf, prefsSelf, prefsStaff } from './staffPrefs.js';
 import { sttConfigured, staffVoice } from './stt.js';
-import { opDrafts, opDraftCreate, opDraftGet, opDraftPhotoAdd, opDraftPhotoGet, opDraftPhotoDelete, opDraftUpdate, opDraftCancel, opDraftRecognize, opDraftManual,
+import { opDrafts, opDraftCreate, opDraftGet, opDraftPhotoAdd, opDraftPhotoGet, opDraftPhotoDelete, opDraftUpdate, opDraftCancel, opDraftRecognize, opDraftManual, opDraftClient,
   opDraftApply, opDraftAttach, opVehicle, opQuote, expensesList, expensePhoto, expenseDelete, moneyDelete, allowedOps } from './operations.js';
 import { opsList, opsOne, opsCancel, opsEdit, opsBookings } from './opsRegistry.js';
 import { siteContactsRoute, siteContactsSave, siteContactsResolve } from './siteContacts.js';
@@ -99,6 +99,7 @@ import { groupStatusByPlate } from './journal/reconcile.js';
 import { discountsReport, discountsDecide, discountsSettingsRoute } from './discounts.js';
 import { backupRoute, backupDownload, backupSendNow } from './backup.js';
 import { settingsRoute, settingsService, settingsServiceDelete, settingsPaid, settingsPaymentDelete, settingsAi, settingsDomainsCheck } from './itSettings.js';
+import { checkAiSchemas } from './aiCheck.js';
 import { docsList, docsOne, docsPrefill, docsSave, docsDelete, docsPdf, docsSign, docsUnsign, docsLink, docsSend, docsPhotoUpload, docsPhotoGet, docsPhotoDelete, contractFor, contractsOfClient, docsIssue, docsUnissue, contractRenters, docsPendingPhoto } from './documents.js';
 
 const COOKIE = 'jr_staff';
@@ -481,6 +482,12 @@ async function docsRecognizeRoute(staff, req, res) {
     throw err;
   }
   sendJson(res, 200, { ...(await contractProposal(ai.result, images.length)), model: ai.model, usd: Math.round(ai.usd * 1000) / 1000 });
+}
+
+/** POST /api/staff/settings/ai/check — «Проверить ИИ»: все анкеты Claude без фото (админ) */
+async function settingsAiCheck(staff, req, res) {
+  if (!can(staff, 'access.admin')) throw new HttpError(403, 'admin_only');
+  sendJson(res, 200, { items: await checkAiSchemas(staff) });
 }
 
 /** POST /api/staff/fleet/check { vehicleId, choice: portal|ws, note? } — проверка расхождения (владелец, админ) */
@@ -1326,6 +1333,7 @@ const ROUTES = {
   'POST /api/staff/op/draft/cancel': signedIn(opDraftCancel),
   'POST /api/staff/op/draft/recognize': signedIn(opDraftRecognize),
   'POST /api/staff/op/draft/manual': signedIn(opDraftManual),
+  'POST /api/staff/op/draft/client': signedIn(opDraftClient),
   'POST /api/staff/op/draft/apply': signedIn(opDraftApply),
   'POST /api/staff/op/draft/attach': signedIn(opDraftAttach),
   'GET /api/staff/op/vehicle': signedIn(opVehicle),
@@ -1351,6 +1359,7 @@ const ROUTES = {
   'POST /api/staff/settings/service/paid': signedIn(settingsPaid),
   'POST /api/staff/settings/payment/delete': signedIn(settingsPaymentDelete),
   'POST /api/staff/settings/ai': signedIn(settingsAi),
+  'POST /api/staff/settings/ai/check': signedIn(settingsAiCheck),
   'POST /api/staff/settings/domains/check': signedIn(settingsDomainsCheck)
 };
 

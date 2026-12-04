@@ -1,7 +1,8 @@
 /*
- * «＋ Операция» — кнопка на всех вкладках. Сотрудник фотографирует (камера телефона
- * или файлы), пишет пару слов; ИИ понимает, что произошло, и заполняет форму:
- * выдача (дальше — договор), возврат (акт), замена (дополнение), сервис, расход по чеку.
+ * «＋ Операция» — кнопка на всех вкладках. По шагам: 1) что делаем (бронь, выдача, возврат…);
+ * 2) с кем — техника (поиск по номеру или модели) и/или клиент (поиск в базе; нового —
+ * вручную или с фото документов); 3) фото (камера телефона или файлы) и пара слов;
+ * «Распознать» — ИИ заполняет поля этой операции, или «Заполнить вручную».
  * Человек проверяет и подтверждает.
  *
  * Операция — черновик на сервере (operations.js): фото с телефона сразу видны на
@@ -18,10 +19,27 @@
   const ACTIONS = ['to_repair', 'from_repair', 'maintenance', 'mileage'];
   const METHODS = ['cash', 'transfer', 'card'];
   const POLL_MS = 4000;
+  // Шаг «С кем»: vehicle — техника нужна / можно / нет; client: need — нужен (бронь), opt — можно (выдача),
+  // find — клиент как способ найти технику (его аренда или договор); sort — какие машины в поиске сверху
+  const SUBJECT = {
+    booking: { vehicle: 'need', client: 'need', sort: 'free' },
+    issue: { vehicle: 'need', client: 'opt', sort: 'free' },
+    return: { vehicle: 'need', client: 'find', sort: 'rent', contract: true },
+    swap: { vehicle: 'need', client: 'find', sort: 'rent', contract: true },
+    extend: { vehicle: 'need', client: 'find', sort: 'rent', contract: true },
+    deposit_refund: { vehicle: 'need', client: 'find', sort: 'rent', contract: true },
+    income: { vehicle: 'opt', client: 'find', sort: 'rent', contract: true },
+    service: { vehicle: 'need', client: null, sort: 'all' },
+    expense: { vehicle: 'opt', client: null, sort: 'all' },
+    payout: { vehicle: null, client: null }
+  };
+  const CLIENT_KEYS = ['clientId', 'clientName', 'clientPhone', 'clientPassport', 'clientNationality', 'clientLicense', 'clientAddress', 'clientRead'];
+  const plateDigits = (p) => String(p || '').replace(/\D/g, '');
 
   function create(ctx) {
     const { api, t, esc } = ctx;
-    const st = { open: false, view: 'list', drafts: [], allowed: [], draft: null, busy: null, msg: null, uploading: null, remote: false, done: null, bookQuote: null };
+    const st = { open: false, view: 'list', drafts: [], allowed: [], draft: null, busy: null, msg: null, uploading: null, remote: false, done: null, bookQuote: null,
+      vq: '', vstate: null, vKey: null, clientEdit: false };
     let dlg = null;
     let quoteTimer = null;
     let saveTimer = null;
@@ -53,6 +71,12 @@
       dlg.addEventListener('click', onClick);
       dlg.addEventListener('change', onChange);
       dlg.addEventListener('input', onInput);
+      // Enter в поиске техники — первая из списка
+      dlg.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' || !event.target.matches?.('[data-op-vq]')) return;
+        event.preventDefault();
+        dlg.querySelector('[data-op-vpick]')?.click();
+      });
       document.body.appendChild(dlg);
       return dlg;
     }
@@ -68,7 +92,7 @@
       if (st.draft && st.drafts.some((d) => d.id === st.draft.id)) await openDraft(st.draft.id);
       else if (st.drafts.length === 1) await openDraft(st.drafts[0].id);
       else if (st.drafts.length > 1) { st.view = 'list'; st.draft = null; }
-      else { st.view = 'draft'; st.draft = null; }
+      else { st.view = 'draft'; st.draft = null; resetSubject(); }
       render();
     }
 
@@ -80,7 +104,11 @@
       } catch { /* список не нужен для новой операции */ }
     }
 
+    /** Другой черновик — поиск и выбор в «С кем» с чистого листа */
+    function resetSubject() { st.vq = ''; st.vstate = null; st.vKey = null; st.clientEdit = false; }
+
     async function openDraft(id) {
+      resetSubject();
       st.draft = (await api(`/op/draft?id=${id}`)).draft;
       st.view = 'draft';
       st.remote = false;
@@ -95,6 +123,12 @@
         const key = `${bf.vehicleId}|${bf.bookFrom}|${bf.bookTo}`;
         if (key !== st.bookKey) { st.bookKey = key; st.bookQuote = null; setTimeout(bookingQuote, 0); }
       }
+      // Техника выбрана, а что с ней (аренда, договор) ещё не знаем — подтянуть один раз
+      const vf = st.view === 'draft' && !st.done ? st.draft?.form : null;
+      if (vf?.vehicleId && !vstateOf(vf)) {
+        const key = `${st.draft.id}|${vf.vehicleId}|${vf.contractId || 0}`;
+        if (key !== st.vKey) { st.vKey = key; setTimeout(() => loadVState(vf.vehicleId, vf.contractId), 0); }
+      }
       const body = st.view === 'list' ? listHtml() : st.done ? doneHtml() : draftHtml();
       dlg.innerHTML = `<div class="sheet__body op">
         <div class="sheet__head"><div><div class="muted">${esc(t('op.subtitle'))}</div><h2>＋ ${esc(t('op.title'))}</h2></div>
@@ -106,7 +140,7 @@
 
     /* --------------------------------------------------- Список черновиков */
 
-    function kindLabel(kind) { return kind && KINDS.includes(kind) ? `${ICON[kind]} ${t(`op.kind.${kind}`)}` : `🤖 ${t('op.kind.auto')}`; }
+    function kindLabel(kind) { return kind && KINDS.includes(kind) ? `${ICON[kind]} ${t(`op.kind.${kind}`)}` : `❔ ${t('op.kind.none')}`; }
 
     function listHtml() {
       const rows = st.drafts.map((d) => `<button type="button" class="op-draft" data-op-draft="${d.id}">
@@ -124,33 +158,160 @@
       const d = st.draft;
       const hint = d?.hint || null;
       const kinds = allowed();
-      const chips = [`<button type="button" class="chip" data-op-hint="" aria-pressed="${!hint}">🤖 ${esc(t('op.kind.auto'))}</button>`,
-        ...kinds.map((k) => `<button type="button" class="chip" data-op-hint="${k}" aria-pressed="${hint === k}">${ICON[k]} ${esc(t(`op.kind.${k}`))}</button>`)].join('');
-      const photos = (d?.photos || []).map((p) => `<figure class="dc-thumb"><img src="/api/staff/op/draft/photo?id=${d.id}&i=${p.i}&k=${p.key}" alt="" loading="lazy">
-        <button type="button" class="icon-btn" data-op-photodel="${p.i}" aria-label="${esc(t('dc.delete'))}">✕</button></figure>`).join('');
+      const chips = kinds.map((k) => `<button type="button" class="chip" data-op-hint="${k}" aria-pressed="${hint === k}">${ICON[k]} ${esc(t(`op.kind.${k}`))}</button>`).join('');
       const p = d?.proposal;
+      const f = d?.form || {};
       const busy = Boolean(st.busy);
-      return `${st.drafts.length ? `<button type="button" class="link jr-small op-back" data-op-list>← ${esc(t('op.all'))} (${st.drafts.length})</button>` : ''}
+      const head = `${st.drafts.length ? `<button type="button" class="link jr-small op-back" data-op-list>← ${esc(t('op.all'))} (${st.drafts.length})</button>` : ''}
         ${st.remote ? `<p class="op-remote">🔄 ${esc(t('op.remote'))} <button type="button" class="link" data-op-reload>${esc(t('op.reload'))}</button></p>` : ''}
-        <div class="chips op-kinds" role="group">${chips}</div>
-        <div class="op-photos">
-          ${photos ? `<div class="dc-thumbs">${photos}</div>` : `<p class="muted jr-small">${esc(t('op.photosHint'))}</p>`}
-          <div class="dc-actions">
-            <label class="btn btn--small${busy ? ' is-disabled' : ''}"><span>📷 ${esc(t('op.camera'))}</span><input type="file" accept="image/*" capture="environment" data-op-files hidden></label>
-            <label class="btn btn--small${busy ? ' is-disabled' : ''}"><span>🖼 ${esc(t('op.gallery'))}</span><input type="file" accept="image/*" multiple data-op-files hidden></label>
-            ${st.uploading ? `<span class="muted jr-small">⏳ ${esc(st.uploading)}</span>` : ''}
+        <section class="op-step"><h3 class="op-step__h">1. ${esc(t('op.step.what'))}</h3><div class="chips op-kinds" role="group">${chips}</div></section>`;
+      const foot = d ? `<p class="op-foot"><button type="button" class="link jr-small dc-del" data-op-cancel>🗑 ${esc(t('op.cancel'))}</button>
+          <span class="muted jr-small">🔒 ${esc(t('op.private'))}</span></p>` : '';
+      // Сначала — что делаем; без этого дальше не идём
+      if (!hint) return `${head}<p class="muted jr-small">⬆️ ${esc(t('op.pickKind'))}</p>${foot}`;
+      const who = subjectHtml(hint, f);
+      const ready = subjectReady(hint, f);
+      const photos = (d?.photos || []).map((ph) => `<figure class="dc-thumb"><img src="/api/staff/op/draft/photo?id=${d.id}&i=${ph.i}&k=${ph.key}" alt="" loading="lazy">
+        <button type="button" class="icon-btn" data-op-photodel="${ph.i}" aria-label="${esc(t('dc.delete'))}">✕</button></figure>`).join('');
+      return `${head}
+        ${who ? `<section class="op-step"><h3 class="op-step__h">2. ${esc(t('op.step.who'))}</h3>${who}</section>` : ''}
+        <section class="op-step"><h3 class="op-step__h">${who ? 3 : 2}. ${esc(t('op.step.photos'))}</h3>
+          <div class="op-photos">
+            ${photos ? `<div class="dc-thumbs">${photos}</div>` : `<p class="muted jr-small">${esc(t('op.photosHint'))}</p>`}
+            <div class="dc-actions">
+              <label class="btn btn--small${busy ? ' is-disabled' : ''}"><span>📷 ${esc(t('op.camera'))}</span><input type="file" accept="image/*" capture="environment" data-op-files hidden></label>
+              <label class="btn btn--small${busy ? ' is-disabled' : ''}"><span>🖼 ${esc(t('op.gallery'))}</span><input type="file" accept="image/*" multiple data-op-files hidden></label>
+              ${st.uploading ? `<span class="muted jr-small">⏳ ${esc(st.uploading)}</span>` : ''}
+            </div>
           </div>
-        </div>
-        <label class="field"><span>${esc(t('op.note'))}</span><textarea class="search op-note" rows="2" data-op-note placeholder="${esc(t('op.noteHint'))}">${esc(d?.note || '')}</textarea></label>
-        <div class="dc-actions">
-          <button type="button" class="btn btn--primary btn--small" data-op-run${busy || !(d?.photos?.length || d?.note) ? ' disabled' : ''}>🤖 ${esc(t('op.run'))}</button>
-          ${hint && hint !== 'issue' && !p ? `<button type="button" class="btn btn--small" data-op-manual${busy ? ' disabled' : ''}>✍️ ${esc(t('op.manual'))}</button>` : ''}
-          ${hint === 'issue' && !p ? `<button type="button" class="btn btn--small" data-op-issue${busy ? ' disabled' : ''}>📄 ${esc(t('op.openContract'))}</button>` : ''}
-        </div>
+          <label class="field"><span>${esc(t('op.note'))}</span><textarea class="search op-note" rows="2" data-op-note placeholder="${esc(t('op.noteHint'))}">${esc(d?.note || '')}</textarea></label>
+          <div class="dc-actions">
+            <button type="button" class="btn btn--primary btn--small" data-op-run${busy || !ready || !(d?.photos?.length || d?.note) ? ' disabled' : ''}>🤖 ${esc(t('op.run'))}</button>
+            ${hint !== 'issue' && !p ? `<button type="button" class="btn btn--small" data-op-manual${busy || !ready ? ' disabled' : ''}>✍️ ${esc(t('op.manual'))}</button>` : ''}
+            ${hint === 'issue' && !p ? `<button type="button" class="btn btn--small" data-op-issue${busy || !ready ? ' disabled' : ''}>📄 ${esc(t('op.openContract'))}</button>` : ''}
+          </div>
+          ${ready ? '' : `<p class="muted jr-small" data-op-need>⬆️ ${esc(t(needKey(hint, f)))}</p>`}
+        </section>
         ${st.busy === 'ai' ? `<p class="dc-ai-busy">⏳ ${esc(t('dc.ai.busy'))}</p>` : ''}
         ${p ? proposalHtml(p) : ''}
-        ${d ? `<p class="op-foot"><button type="button" class="link jr-small dc-del" data-op-cancel>🗑 ${esc(t('op.cancel'))}</button>
-          <span class="muted jr-small">🔒 ${esc(t('op.private'))}</span></p>` : ''}`;
+        ${foot}`;
+    }
+
+    /* ------------------------------------------------------- Шаг «С кем» */
+
+    /** Выбрано всё, без чего операцию не провести */
+    function subjectReady(kind, f) {
+      const s = SUBJECT[kind] || {};
+      return (s.vehicle !== 'need' || Boolean(f?.vehicleId)) && (s.client !== 'need' || Boolean(f?.clientName));
+    }
+    function needKey(kind, f) {
+      const s = SUBJECT[kind] || {};
+      const noVehicle = s.vehicle === 'need' && !f?.vehicleId;
+      const noClient = s.client === 'need' && !f?.clientName;
+      if (noVehicle && noClient) return 'op.need.both';
+      if (noClient) return 'op.need.client';
+      return s.client === 'find' ? 'op.need.vehicleOrClient' : 'op.need.vehicle';
+    }
+
+    /** Что с выбранной техникой (аренда, бронь, договор): из распознанного или подтянутое отдельно */
+    function vstateOf(f) {
+      const p = st.draft?.proposal;
+      if (p?.vehicle?.id && p.vehicle.id === f.vehicleId) return p;
+      return st.vstate?.vehicle?.id === f.vehicleId ? st.vstate : null;
+    }
+    async function loadVState(id, contractId) {
+      try {
+        st.vstate = await api(`/op/vehicle?id=${id}&lang=${lang()}${contractId ? `&contractId=${contractId}` : ''}`);
+        render();
+      } catch { /* без подсказки */ }
+    }
+
+    function subjectHtml(kind, f) {
+      const s = SUBJECT[kind] || {};
+      const parts = [];
+      if (s.vehicle) parts.push(vehicleBlock(kind, f));
+      // Клиент: бронь и выдача — выбрать или добавить; аренда — клиент как поиск техники (пока она не выбрана)
+      if (s.client === 'need' || s.client === 'opt') parts.push(clientBlock(kind, f));
+      else if (s.client === 'find' && (f.clientName || !f.vehicleId)) parts.push(clientBlock(kind, f));
+      return parts.join('');
+    }
+
+    const vIcon = (v) => (v?.type === 'car' ? '🚗' : '🛵');
+    function vehicleBlock(kind, f) {
+      const v = f.vehicleId ? vehicles().find((x) => x.id === f.vehicleId) : null;
+      if (f.vehicleId) {
+        const vs = vstateOf(f);
+        const name = v ? `${vName(v)} · ${v.plate}` : vs?.vehicle ? `${vs.vehicle.model} · ${vs.vehicle.plate}` : `#${f.vehicleId}`;
+        return `<div class="op-chosen" data-op-chosen="vehicle"><span>${vIcon(v)} <b>${esc(name)}</b></span>
+            <button type="button" class="link jr-small" data-op-unpick="vehicle">${esc(t('op.change'))}</button></div>
+          ${vs ? `${statusLine(vs)}${SUBJECT[kind]?.contract ? contractLine(vs) : ''}` : ''}`;
+      }
+      return `<div class="op-vpick">
+          <label class="field"><span>🔎 ${esc(t(SUBJECT[kind]?.vehicle === 'opt' ? 'op.vehicleOpt' : 'op.vehicle'))}</span>
+            <input class="search" type="search" data-op-vq value="${esc(st.vq || '')}" placeholder="${esc(t('op.vehicleHint'))}" autocomplete="off" enterkeyhint="search"></label>
+          <div class="pick-list" data-op-vlist>${vehicleItems(kind)}</div>
+        </div>`;
+    }
+
+    /** Поиск техники: номер (цифры), модель или имя арендатора; для возврата и т. п. — сразу те, что в аренде */
+    function vehicleItems(kind) {
+      const q = String(st.vq || '').trim().toLowerCase();
+      const digits = q.replace(/\D/g, '');
+      const sort = SUBJECT[kind]?.sort || 'all';
+      let list = vehicles().map((v) => ({ v, car: ctx.car?.(v.id) || null }));
+      if (q) {
+        list = list.filter(({ v, car }) => (digits.length >= 2 && plateDigits(v.plate).includes(digits))
+          || vName(v).toLowerCase().includes(q) || String(v.plate).toLowerCase().includes(q) || String(car?.renter?.name || '').toLowerCase().includes(q));
+      } else if (sort === 'rent') {
+        list = list.filter(({ car }) => car?.status === 'rent');
+      } else {
+        return '';
+      }
+      const rank = ({ car }) => (sort === 'rent' ? (car?.status === 'rent' ? 0 : 1) : sort === 'free' ? (car?.status === 'free' ? 0 : car?.status === 'service' ? 2 : 1) : 0);
+      list.sort((a, b) => rank(a) - rank(b) || vName(a.v).localeCompare(vName(b.v)));
+      if (!list.length) return `<p class="muted jr-small">${esc(t('op.vehicleNone'))}</p>`;
+      return list.slice(0, 8).map(({ v, car }) => `<button type="button" class="pick-item" data-op-vpick="${v.id}">
+          <span>${vIcon(v)} <b>${esc(vName(v))}</b> <span class="muted">${esc(v.plate)}</span></span>
+          <span class="pick-badges">${carBadge(car)}</span></button>`).join('');
+    }
+    function carBadge(car) {
+      if (!car) return '';
+      const who = car.renter?.name ? ` · ${esc(car.renter.name)}` : '';
+      if (car.status === 'rent') return `<span class="pill pill--rent">${esc(t('op.st.rent', { to: dm(car.holder?.to || car.freeFrom) }))}${who}</span>`;
+      if (car.status === 'reserve' || car.holder?.kind === 'reserve') return `<span class="pill pill--reserve">${esc(t('op.st.reserve', { from: dm(car.holder?.from) }))}${who}</span>`;
+      if (car.status === 'service') return `<span class="pill pill--service">${esc(t('op.st.service'))}</span>`;
+      return `<span class="pill pill--free">✓ ${esc(t('op.st.free'))}</span>`;
+    }
+
+    function clientBlock(kind, f) {
+      const s = SUBJECT[kind] || {};
+      const canNew = s.client === 'need' || s.client === 'opt';
+      if (f.clientName && !st.clientEdit) {
+        const r = f.clientRead;
+        return `<div class="op-chosen" data-op-chosen="client"><span>👤 <b>${esc(f.clientName)}</b>${f.clientPhone ? ` · ${esc(f.clientPhone)}` : ''}${f.clientPassport ? ` · 🛂 ${esc(f.clientPassport)}` : ''}
+            <span class="pill${f.clientId ? ' pill--free' : ''}">${esc(t(f.clientId ? 'op.client.base' : 'op.client.new'))}</span></span>
+            <span>${!f.clientId && canNew ? `<button type="button" class="link jr-small" data-op-clientedit aria-label="${esc(t('op.client.newTitle'))}">✏️</button> ` : ''}<button type="button" class="link jr-small" data-op-unpick="client">${esc(t('op.change'))}</button></span></div>
+          ${r?.known ? `<p class="muted jr-small">✓ ${esc(t('op.client.known', { name: r.known.name }))}</p>` : ''}
+          ${(r?.warnings || []).length ? `<ul class="dc-ai-warn">${r.warnings.map((w) => `<li>⚠️ ${esc(w)}</li>`).join('')}</ul>` : ''}`;
+      }
+      if (st.clientEdit && canNew) {
+        return `<div class="op-sub" data-op-newclientbox><b>👤 ${esc(t('op.client.newTitle'))}</b>
+          <div class="dc-grid">
+            ${fld(t('op.clientName'), inp('clientName', f.clientName, 'autocomplete="off"'))}
+            ${fld(t('dc.phone'), inp('clientPhone', f.clientPhone, 'type="tel" autocomplete="off"'))}
+          </div>
+          <div class="dc-actions"><button type="button" class="btn btn--small btn--primary" data-op-clientdone>✓ ${esc(t('op.client.done'))}</button>
+            <button type="button" class="link jr-small" data-op-clientcancel>${esc(t('op.client.cancel'))}</button></div></div>`;
+      }
+      const busy = Boolean(st.busy);
+      // С фото: фото уже есть — читаем их; нет — сначала снять (после загрузки ИИ прочитает сам)
+      const fromPhoto = st.draft?.photos?.length
+        ? `<button type="button" class="btn btn--small" data-op-clientai${busy ? ' disabled' : ''}>🤖 ${esc(t('op.client.fromPhoto'))}</button>`
+        : `<label class="btn btn--small${busy ? ' is-disabled' : ''}"><span>🤖 ${esc(t('op.client.fromPhoto'))}</span><input type="file" accept="image/*" multiple data-op-files data-op-then="client" hidden></label>`;
+      return `${ctx.pick ? ctx.pick.clientBox('op-client', t(s.client === 'find' ? 'op.client.find' : 'pick.client')) : ''}
+        ${canNew ? `<div class="dc-actions op-newclient"><span class="muted jr-small">${esc(t('op.client.notInBase'))}</span>
+          <button type="button" class="btn btn--small" data-op-newclient${busy ? ' disabled' : ''}>✍️ ${esc(t('op.client.manual'))}</button>${fromPhoto}</div>` : ''}
+        ${st.busy === 'client' ? `<p class="dc-ai-busy">⏳ ${esc(t('op.client.reading'))}</p>` : ''}`;
     }
 
     function proposalHtml(p) {
@@ -201,9 +362,6 @@
     function returnHtml(p, f) {
       const eq = (p.contract?.equipment || []).map((e, i) => e.given ? `<label class="mk-check"><input type="checkbox" data-op-f="equipment.${i}"${f.equipment?.[i] !== false ? ' checked' : ''}> ${esc(e.label)}</label>` : '').join('');
       return `<div class="dc-grid">
-          ${fld(t('dc.vehicle'), vehicleSel('vehicleId', f.vehicleId), 'dc-wide')}
-        </div>${statusLine(p)}${contractLine(p)}
-        <div class="dc-grid">
           ${fld(t('op.at'), inp('at', f.at, 'type="datetime-local"'), 'dc-span2')}
           ${fld(t('dc.mileage'), inp('mileage', f.mileage, 'inputmode="numeric"', unsure('mileage')))}${fld(t('dc.fuel'), fuelSel('fuel', f.fuel))}
         </div>
@@ -221,8 +379,7 @@
       const end = p.contract?.to ? String(p.contract.to).slice(0, 10) : '';
       const days = end && /^\d{4}-\d{2}-\d{2}$/.test(f.newTo || '') ? Math.round((Date.parse(`${f.newTo}T00:00:00Z`) - Date.parse(`${end}T00:00:00Z`)) / 86400000) : null;
       const auto = days > 0 && Number(f.perDay) > 0 ? days * Number(f.perDay) : null;
-      return `<div class="dc-grid">${fld(t('dc.vehicle'), vehicleSel('vehicleId', f.vehicleId), 'dc-wide')}</div>${statusLine(p)}${contractLine(p)}
-        <div class="dc-grid">
+      return `<div class="dc-grid">
           ${fld(t('op.newTo'), inp('newTo', f.newTo, `type="date"${end ? ` min="${end}"` : ''}`, unsure('to')))}
           ${fld(t('dc.perDay'), inp('perDay', f.perDay, 'inputmode="numeric"'))}
           ${fld(t('op.extraPrice'), inp('extraPrice', f.extraPrice ?? '', `inputmode="numeric" placeholder="${auto ? esc(ctx.money(auto)) : '฿'}"`))}
@@ -231,18 +388,12 @@
         <div class="dc-grid">${fld(t('op.paidNow'), inp('paid', f.paid, 'inputmode="numeric" placeholder="฿"'))}${fld(t('op.method'), paySel('payMethod', f.payMethod))}</div>`;
     }
 
-    /** Бронь: техника на будущие даты, клиент (из базы или вручную), предоплата */
+    /** Бронь: даты и предоплата (техника и клиент — в шаге «С кем») */
     function bookingHtml(p, f) {
       const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
-      return `<div class="dc-grid">${fld(t('dc.vehicle'), vehicleSel('vehicleId', f.vehicleId), 'dc-wide')}</div>${statusLine(p)}
-        <div class="dc-grid">
+      return `<div class="dc-grid">
           ${fld(t('op.bookFrom'), inp('bookFrom', f.bookFrom, `type="date" min="${today}"`, unsure('from')))}
           ${fld(t('op.bookTo'), inp('bookTo', f.bookTo, `type="date" min="${today}"`, unsure('to')))}
-        </div>
-        ${ctx.pick ? ctx.pick.clientBox('op-client', t('pick.client')) : ''}
-        <div class="dc-grid">
-          ${fld(t('op.clientName'), inp('clientName', f.clientName, 'autocomplete="off"', unsure('name')))}
-          ${fld(t('dc.phone'), inp('clientPhone', f.clientPhone, 'type="tel" autocomplete="off"', unsure('phone')))}
         </div>
         <div class="dc-grid">
           ${fld(t('op.total'), inp('total', f.total, 'inputmode="numeric" placeholder="฿"'))}
@@ -283,19 +434,41 @@
         bookInfo();
       } catch { /* сумму впишут вручную */ }
     }
-    // Клиента выбрали из базы — имя и телефон в форму (без перерисовки: остаётся отметка «выбран»)
+    // Клиента выбрали из базы — он в шаге «С кем»; для возврата, продления и т. п. — сразу и его техника
     ctx.pick?.on('op-client', (c) => {
-      const f = st.draft?.form;
-      if (!f) return;
-      f.clientName = c.name || '';
-      f.clientPhone = c.phone || '';
-      for (const k of ['clientName', 'clientPhone']) {
-        const el = dlg?.querySelector(`[data-op-f="${k}"]`);
-        if (el) { el.value = f[k]; el.classList.remove('op-unsure'); }
-      }
+      const d = st.draft;
+      if (!d) return;
+      const f = d.form || (d.form = { kind: d.hint });
+      Object.assign(f, {
+        clientId: c.clientId || null, clientName: c.name || '', clientPhone: c.phone || '', clientPassport: c.passport || '',
+        clientNationality: c.nationality || '', clientLicense: c.license || '', clientAddress: c.address || '', clientRead: null
+      });
+      if (f.income && !f.income.payer) f.income.payer = f.clientName;
+      st.clientEdit = false;
       st.dirty = true;
       scheduleSave();
+      if (SUBJECT[d.hint]?.client === 'find' && !f.vehicleId) {
+        const plate = plateDigits(c.rent?.plates?.[0]);
+        const v = plate.length >= 3 ? vehicles().find((x) => plateDigits(x.plate) === plate || plateDigits(x.plate).endsWith(plate)) : null;
+        if (v) { pickVehicle(v.id); return; }
+        if (c.contract?.id) { pickVehicle(0, c.contract.id); return; }
+        if (SUBJECT[d.hint].vehicle === 'need') st.msg = { kind: 'ok', text: t('op.client.noRental') };
+      }
+      render();
     });
+
+    /** Выбрали технику (из поиска, по клиенту или по договору) — в форму и что с ней сейчас */
+    async function pickVehicle(id, contractId = 0) {
+      const d = st.draft;
+      if (!d) return;
+      const f = d.form || (d.form = { kind: d.hint });
+      st.vq = '';
+      st.msg = null;
+      if (id) f.vehicleId = id;
+      st.dirty = true;
+      render();
+      await vehicleChanged('vehicleId', id, contractId);
+    }
 
     /** Приход: оплата аренды, доп. услуг, залог, компенсация ущерба */
     function incomeHtml(p, f) {
@@ -306,28 +479,24 @@
           ${fld(t('op.category'), `<select class="search" data-op-f="income.category"><option value="">—</option>${INCOME_CATEGORIES.map((c) => `<option value="${c}"${i.category === c ? ' selected' : ''}>${esc(t(`op.inc.${c}`))}</option>`).join('')}</select>`)}
           ${fld(t('op.method'), paySel('income.method', i.method))}
           ${fld(t('op.payer'), inp('income.payer', i.payer))}
-          ${fld(t('op.forVehicle'), vehicleSel('income.vehicleId', i.vehicleId), 'dc-wide')}
           ${fld(t('op.what'), inp('income.note', i.note), 'dc-wide')}
         </div>`;
     }
 
     /** Возврат залога отдельно от возврата техники */
     function refundHtml(p, f) {
-      return `<div class="dc-grid">${fld(t('dc.vehicle'), vehicleSel('vehicleId', f.vehicleId), 'dc-wide')}</div>${contractLine(p)}
-        ${refundFields(f)}
+      return `${refundFields(f)}
         <div class="op-sub"><b>${esc(t('op.deductions'))}</b>${moneyRows('deductions', f.deductions, t('op.deduction'))}</div>
         ${fld(t('op.what'), inp('note', f.note))}`;
     }
 
     /** Выплата: зарплата, владельцу техники — расход со статьёй и «кому» */
     function payoutHtml(p, f) {
-      return `<div class="dc-grid">${fld(t('op.payee'), inp('payee', f.payee), 'dc-wide')}</div>${expenseFields(f, false)}`;
+      return `<div class="dc-grid">${fld(t('op.payee'), inp('payee', f.payee), 'dc-wide')}</div>${expenseFields(f)}`;
     }
 
     function swapHtml(p, f) {
-      return `<div class="dc-grid">
-          ${fld(t('op.oldVehicle'), vehicleSel('vehicleId', f.vehicleId), 'dc-wide')}
-        </div>${contractLine(p)}
+      return `<div class="mk-label">↩️ ${esc(t('op.oldVehicle'))}</div>
         <div class="dc-grid">${fld(t('dc.mileage'), inp('mileage', f.mileage, 'inputmode="numeric"', unsure('mileage')))}${fld(t('dc.fuel'), fuelSel('fuel', f.fuel))}</div>
         <div class="dc-grid">${fld(t('op.newVehicle'), vehicleSel('newVehicleId', f.newVehicleId, true), 'dc-wide')}</div>
         <div class="dc-grid">${fld(t('dc.mileage'), inp('newMileage', f.newMileage, 'inputmode="numeric"', unsure('newMileage')))}${fld(t('dc.fuel'), fuelSel('newFuel', f.newFuel))}</div>
@@ -341,7 +510,7 @@
       return fld(t('op.receipt'), `<select class="search" data-op-f="receipt"><option value="">—</option>${photos.map((ph) => `<option value="${ph.i}"${String(f.receipt) === String(ph.i) ? ' selected' : ''}>${esc(t('op.photoN', { n: ph.i + 1 }))}</option>`).join('')}</select>`);
     }
 
-    function expenseFields(f, withVehicle) {
+    function expenseFields(f) {
       const e = f.expense || {};
       return `<div class="dc-grid">
           ${fld(t('op.amount'), inp('expense.amount', e.amount, 'inputmode="decimal"', unsure('amount')))}
@@ -350,7 +519,6 @@
           ${fld(t('op.category'), `<select class="search${unsure('category')}" data-op-f="expense.category"><option value="">—</option>${CATEGORIES.map((c) => `<option value="${c}"${e.category === c ? ' selected' : ''}>${esc(t(`op.cat.${c}`))}</option>`).join('')}</select>`)}
           ${fld(t('op.method'), `<select class="search" data-op-f="expense.method"><option value="">—</option>${METHODS.map((m) => `<option value="${m}"${e.method === m ? ' selected' : ''}>${esc(t(`op.pay.${m}`))}</option>`).join('')}</select>`)}
           ${fld(t('op.vendor'), inp('expense.vendor', e.vendor))}
-          ${withVehicle ? fld(t('op.forVehicle'), vehicleSel('expense.vehicleId', e.vehicleId), 'dc-wide') : ''}
           ${fld(t('op.what'), inp('expense.note', e.note), 'dc-wide')}
           ${receiptSel(f)}
         </div>`;
@@ -358,14 +526,13 @@
 
     function serviceHtml(p, f) {
       const radios = ACTIONS.map((a) => `<label class="mk-radio"><input type="radio" name="op-action" value="${a}" data-op-f="action"${f.action === a ? ' checked' : ''}> ${esc(t(`op.action.${a}`))}</label>`).join('');
-      return `<div class="dc-grid">${fld(t('dc.vehicle'), vehicleSel('vehicleId', f.vehicleId), 'dc-wide')}</div>${statusLine(p)}
-        <div class="op-sub"><b>${esc(t('op.whatDone'))}</b>${radios}</div>
+      return `<div class="op-sub"><b>${esc(t('op.whatDone'))}</b>${radios}</div>
         <div class="dc-grid">${fld(t('dc.mileage'), inp('mileage', f.mileage, 'inputmode="numeric"', unsure('mileage')))}${fld(t('op.serviceNote'), inp('note', f.note), 'dc-span2')}</div>
-        <details class="op-sub"${f.expense?.amount ? ' open' : ''}><summary><b>🧾 ${esc(t('op.serviceCost'))}</b></summary>${expenseFields(f, false)}</details>`;
+        <details class="op-sub"${f.expense?.amount ? ' open' : ''}><summary><b>🧾 ${esc(t('op.serviceCost'))}</b></summary>${expenseFields(f)}</details>`;
     }
 
     function expenseHtml(p, f) {
-      return expenseFields(f, true);
+      return expenseFields(f);
     }
 
     function issueHtml(p) {
@@ -385,6 +552,7 @@
         if (x.type === 'status') return `<li>🚗 ${esc(t(`op.done.status.${x.kind}`, { plate: x.plate }))}${x.wa === 'sent' ? ` · 💬 ${esc(t('op.toGroup'))}` : ''}</li>`;
         if (x.type === 'expense') return `<li>🧾 ${esc(t('op.done.expense', { sum: ctx.money(x.thb), cat: t(`op.cat.${x.category}`) }))}${x.wa === 'sent' ? ` · 💬 ${esc(t('op.toGroup'))}` : ''}</li>`;
         if (x.type === 'mileage' || x.type === 'maintenance') return `<li>🔧 ${esc(t(`op.done.${x.type}`, { plate: x.plate, km: x.mileage ?? '' }))}</li>`;
+        if (x.type === 'client') return `<li>👤 ${esc(t('op.done.client', { name: x.name }))}</li>`;
         if (x.type === 'money') return `<li>${x.dir === 'in' ? '💰' : '💵'} ${esc(t(`op.done.money.${x.kind}`, { sum: ctx.money(x.thb) }))}${x.wa === 'sent' ? ` · 💬 ${esc(t('op.toGroup'))}` : ''}</li>`;
         return '';
       }).join('');
@@ -496,23 +664,73 @@
       return el.value;
     }
 
-    /** Выбрали технику вручную — подтянуть её статус и договор */
+    /** Выбрали технику (или договор клиента) — подтянуть её статус и договор, поля формы по договору */
     async function vehicleChanged(pathStr, id, contractId = 0) {
-      if (pathStr !== 'vehicleId' || !id) return;
+      if (pathStr !== 'vehicleId' || (!id && !contractId)) return;
       try {
-        // contractId — из карточки аренды: договор именно этой аренды
-        const v = await api(`/op/vehicle?id=${id}&lang=${lang()}${contractId ? `&contractId=${contractId}` : ''}`);
-        const p = st.draft.proposal;
-        Object.assign(p, { vehicle: v.vehicle, status: v.status, holder: v.holder, renter: v.renter, contract: v.contract });
-        st.draft.form.contractId = v.contract?.id || null;
-        if (!st.draft.form.perDay && v.contract?.perDay) st.draft.form.perDay = v.contract.perDay;
-        st.draft.form.equipment = (v.contract?.equipment || []).map((e) => e.given);
-        if (!st.draft.form.mileage && v.vehicle?.mileage) st.draft.form.mileage = String(v.vehicle.mileage);
+        // contractId — из карточки аренды или договор клиента: договор именно этой аренды
+        const v = await api(`/op/vehicle?id=${id || ''}&lang=${lang()}${contractId ? `&contractId=${contractId}` : ''}`);
+        const d = st.draft;
+        if (!d || !v.vehicle) return;
+        const f = d.form || (d.form = { kind: d.hint });
+        f.vehicleId = v.vehicle.id;
+        st.vstate = v;
+        const p = d.proposal;
+        if (p) Object.assign(p, { vehicle: v.vehicle, status: v.status, holder: v.holder, renter: v.renter, contract: v.contract });
+        f.contractId = v.contract?.id || null;
+        if (!f.perDay && v.contract?.perDay) f.perDay = v.contract.perDay;
+        f.equipment = (v.contract?.equipment || []).map((e) => e.given);
+        if (!f.mileage && v.vehicle?.mileage) f.mileage = String(v.vehicle.mileage);
+        if (f.expense) f.expense.vehicleId = f.vehicleId;
+        if (f.income) Object.assign(f.income, { vehicleId: f.vehicleId, contractId: f.contractId });
         st.dirty = true;
         scheduleSave();
         render();
-        if (st.draft.form.kind === 'booking') bookingQuote();
+        if (d.hint === 'booking') bookingQuote();
       } catch { /* без подсказки */ }
+    }
+
+    /** Убрать выбранное в «С кем»: технику (и её договор) или клиента */
+    function unpick(what) {
+      const f = st.draft?.form;
+      if (!f) return;
+      if (what === 'vehicle') {
+        Object.assign(f, { vehicleId: null, contractId: null });
+        if (f.expense) f.expense.vehicleId = null;
+        if (f.income) Object.assign(f.income, { vehicleId: null, contractId: null });
+        const p = st.draft.proposal;
+        if (p) Object.assign(p, { vehicle: null, holder: null, renter: null, contract: null, status: null });
+        st.vstate = null;
+        st.vq = '';
+      } else {
+        for (const k of CLIENT_KEYS) f[k] = k === 'clientRead' ? null : '';
+        f.clientId = null;
+        st.clientEdit = false;
+      }
+      st.dirty = true;
+      scheduleSave();
+      render();
+    }
+
+    /** Клиента нет в базе: ИИ читает его документы с фото черновика */
+    function clientFromPhotos() {
+      act('client', async () => {
+        await flushNote();
+        await flushSave();
+        setDraft((await api('/op/draft/client', { body: { id: st.draft.id } })).draft);
+        st.clientEdit = false;
+      });
+    }
+
+    /** Выбрали вид операции: черновик с этим видом (выбранное в «С кем» и поля остаются) */
+    function setKind(hint) {
+      act('save', async () => {
+        if (!st.draft) st.pendingHint = hint;
+        await ensureDraft();
+        await flushSave();
+        const form = { ...(st.draft.form || {}), kind: hint };
+        setDraft((await api('/op/draft/update', { body: { id: st.draft.id, hint, form } })).draft);
+      });
     }
 
     /* ---------------------------------------------------------- События */
@@ -523,28 +741,41 @@
       if (el.closest('[data-op-close]')) { dlg.close(); return; }
       const draftBtn = el.closest('[data-op-draft]');
       if (draftBtn) { act('load', () => openDraft(Number(draftBtn.dataset.opDraft))); return; }
-      if (el.closest('[data-op-new]')) { stopPoll(); st.draft = null; st.done = null; st.view = 'draft'; st.msg = null; render(); return; }
+      if (el.closest('[data-op-new]')) { stopPoll(); resetSubject(); st.draft = null; st.done = null; st.view = 'draft'; st.msg = null; render(); return; }
       if (el.closest('[data-op-list]')) { flushSave(); stopPoll(); act('load', async () => { await loadList(); st.view = 'list'; st.draft = null; }); return; }
       if (el.closest('[data-op-reload]')) { act('load', () => openDraft(st.draft.id)); return; }
       const hintBtn = el.closest('[data-op-hint]');
-      if (hintBtn) {
-        const hint = hintBtn.dataset.opHint || null;
-        if (!st.draft) { st.pendingHint = hint; act('save', async () => { await ensureDraft(); setDraft((await api('/op/draft/update', { body: { id: st.draft.id, hint } })).draft); }); return; }
-        // Уже распознано, но это другая операция — та же форма, другой вид (поля и техника остаются)
-        const form = st.draft.form && hint && hint !== st.draft.form.kind ? { ...st.draft.form, kind: hint } : undefined;
-        act('save', async () => setDraft((await api('/op/draft/update', { body: { id: st.draft.id, hint, ...(form ? { form } : {}) } })).draft));
+      if (hintBtn) { if (hintBtn.dataset.opHint && hintBtn.dataset.opHint !== st.draft?.hint) setKind(hintBtn.dataset.opHint); return; }
+      const vpick = el.closest('[data-op-vpick]');
+      if (vpick) { pickVehicle(Number(vpick.dataset.opVpick)); return; }
+      const un = el.closest('[data-op-unpick]');
+      if (un) { unpick(un.dataset.opUnpick); return; }
+      if (el.closest('[data-op-newclient]') || el.closest('[data-op-clientedit]')) {
+        st.clientEdit = true;
+        if (!st.draft.form) st.draft.form = { kind: st.draft.hint };
+        if (el.closest('[data-op-newclient]')) Object.assign(st.draft.form, { clientId: null, clientRead: null });
+        render();
+        dlg.querySelector('[data-op-f="clientName"]')?.focus();
         return;
       }
+      if (el.closest('[data-op-clientdone]')) {
+        if (!String(st.draft.form?.clientName || '').trim()) { st.msg = { kind: 'error', text: t('op.client.nameFirst') }; render(); return; }
+        st.clientEdit = false; st.msg = null; st.dirty = true; flushSave(); render();
+        return;
+      }
+      if (el.closest('[data-op-clientcancel]')) { unpick('client'); return; }
+      if (el.closest('[data-op-clientai]')) { clientFromPhotos(); return; }
       const del = el.closest('[data-op-photodel]');
       if (del) { act('save', async () => setDraft((await api('/op/draft/photo/delete', { body: { id: st.draft.id, index: Number(del.dataset.opPhotodel) } })).draft)); return; }
       if (el.closest('[data-op-run]')) {
-        act('ai', async () => { await flushNote(); setDraft((await api('/op/draft/recognize', { body: { id: st.draft.id, lang: lang() } })).draft); });
+        act('ai', async () => { await flushNote(); await flushSave(); setDraft((await api('/op/draft/recognize', { body: { id: st.draft.id, lang: lang() } })).draft); });
         return;
       }
-      if (el.closest('[data-op-manual]')) { act('save', async () => setDraft((await api('/op/draft/manual', { body: { id: st.draft.id, kind: st.draft.hint } })).draft)); return; }
+      if (el.closest('[data-op-manual]')) { act('save', async () => { await flushSave(); setDraft((await api('/op/draft/manual', { body: { id: st.draft.id, kind: st.draft.hint, lang: lang() } })).draft); }); return; }
       if (el.closest('[data-op-issue]')) {
         // Выдача — дальше договор: данные с фото уже в нём, фото техники — в «Фото при выдаче»
         const d = st.draft;
+        flushSave();
         dlg.close();
         ctx.newContractFromDraft(d);
         return;
@@ -576,6 +807,12 @@
 
     function onInput(event) {
       const el = event.target;
+      if (el.matches('[data-op-vq]')) {
+        st.vq = el.value;
+        const list = dlg.querySelector('[data-op-vlist]');
+        if (list) list.innerHTML = vehicleItems(st.draft?.hint);
+        return;
+      }
       if (el.matches('[data-op-note]')) {
         clearTimeout(noteTimer);
         noteTimer = setTimeout(flushNote, 800);
@@ -616,15 +853,17 @@
       await ensureDraft();
       try { setDraft((await api('/op/draft/update', { body: { id: st.draft.id, note } })).draft); } catch { /* в следующий раз */ }
       const run = dlg.querySelector('[data-op-run]');
-      if (run) run.disabled = Boolean(st.busy) || !(st.draft.photos.length || st.draft.note);
+      if (run) run.disabled = Boolean(st.busy) || !subjectReady(st.draft.hint, st.draft.form || {}) || !(st.draft.photos.length || st.draft.note);
     }
 
     function onChange(event) {
       const el = event.target;
       if (el.matches('[data-op-files]')) {
         const files = [...el.files];
+        const then = el.dataset.opThen;
         el.value = '';
-        if (files.length) addFiles(files);
+        // «Клиент с фото», а фото ещё не было: сначала загрузить, потом ИИ читает документы
+        if (files.length) addFiles(files).then(() => { if (then === 'client' && st.draft?.photos?.length) clientFromPhotos(); });
         return;
       }
       if (el.dataset.opF && st.draft?.form && (el.tagName === 'SELECT' || el.type === 'checkbox' || el.type === 'radio')) {
@@ -677,6 +916,7 @@
       if (!dlg.open) dlg.showModal();
       st.view = 'draft';
       st.draft = null;
+      resetSubject();
       st.pendingHint = 'booking';
       render();
       await act('save', async () => {
@@ -704,6 +944,7 @@
       if (!dlg.open) dlg.showModal();
       st.view = 'draft';
       st.draft = null;
+      resetSubject();
       st.pendingHint = kind;
       render();
       await act('save', async () => {

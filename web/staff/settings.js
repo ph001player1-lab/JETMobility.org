@@ -495,8 +495,28 @@ bash /opt/kokon/app/deploy/update.sh</pre>
           ${status(st.msg)}
         </form>
         <p class="mk-tip">${trRu('Модель выбирается здесь: сервер передаёт её в каждом запросе к Claude, в настройках соединения или ключа её менять не нужно. При 80% и 100% лимита админам придёт оповещение в Telegram; после 100% распознавание останавливается до следующего месяца или до нового лимита.')}</p>
+        ${renderAiCheck()}
       </section>`;
     }
+
+    /** «Проверить ИИ»: каждая анкета, по которой портал спрашивает Claude, — ✅ или ❌ с причиной */
+    function renderAiCheck() {
+      const c = st.aiCheck;
+      const rows = (c?.items || []).map((x) => `<li>${x.ok ? '✅' : '❌'} ${esc(trRu(x.label))}${x.ok ? ` <span class="muted jr-small">${esc(num(x.ms / 1000, 1))} ${trRu('сек')}</span>`
+        : ` — <span class="warn">${esc(aiErrText(x.error))}${x.detail ? ` «${esc(x.detail)}»` : ''}</span>`}</li>`).join('');
+      const bad = (c?.items || []).filter((x) => !x.ok).length;
+      return `<div class="mk-label">${trRu('Проверка ИИ')}</div>
+        <p class="muted jr-small">${trRu('Отправляет Claude каждую анкету портала (операции, договор, финансы, бот) без фото и показывает, принял ли он её. Стоит копейки.')}</p>
+        <button type="button" class="btn btn--small" data-set-aicheck${c?.busy ? ' disabled' : ''}>🤖 ${c?.busy ? trRu('Проверяю…') : trRu('Проверить ИИ')}</button>
+        ${c?.error ? `<p class="md-status is-error" role="status">${esc(c.error)}</p>` : ''}
+        ${c?.items ? `<p class="md-status is-${bad ? 'error' : 'ok'}" role="status">${bad ? `${trRu('Есть ошибки:')} ${bad}` : trRu('Все анкеты работают.')}</p><ul class="set-aicheck">${rows}</ul>` : ''}`;
+    }
+    const AI_ERR = {
+      ai_no_key: 'Ключ ANTHROPIC_API_KEY не задан.', ai_bad_key: 'Ключ ИИ не подходит.', ai_limit: 'Достигнут месячный лимит расходов.',
+      ai_busy: 'ИИ перегружен — попробуйте позже.', ai_unreachable: 'Нет связи с ИИ.', ai_bad_request: 'ИИ не принял анкету.',
+      ai_too_big: 'Слишком большой запрос.', ai_refused: 'ИИ отказался отвечать.'
+    };
+    const aiErrText = (code) => trRu(AI_ERR[code] || 'Не получилось. Попробуйте ещё раз.');
 
     /* ------------------------------------------------- Резервная копия базы */
 
@@ -676,6 +696,16 @@ bash /opt/kokon/app/deploy/update.sh</pre>
     function onClick(event) {
       const el = event.target;
       if (!el.closest('.set')) return false;
+      if (el.closest('[data-set-aicheck]')) {
+        if (st.aiCheck?.busy) return true;
+        st.aiCheck = { busy: true, items: null, error: null };
+        ctx.rerender();
+        api('/settings/ai/check', { body: {} })
+          .then((r) => { st.aiCheck = { busy: false, items: r.items, error: null }; })
+          .catch((err) => { st.aiCheck = { busy: false, items: null, error: errText(err) }; })
+          .finally(() => ctx.rerender());
+        return true;
+      }
       if (el.closest('[data-set-phoneadd]')) {
         const box = document.querySelector('[data-set-phones]');
         if (box && box.children.length < 6) box.insertAdjacentHTML('beforeend', phoneRow({ number: '', header: true }, box.children.length));

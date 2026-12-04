@@ -1,7 +1,8 @@
 /**
  * ============================================================================
- * «＋ Операция» — сотрудник загружает фото (и пишет пару слов), ИИ понимает, что
- * произошло, портал предлагает готовое действие; человек проверяет и подтверждает.
+ * «＋ Операция» — сотрудник выбирает, что делает (бронь, выдача, возврат…) и с кем (техника
+ * или клиент из базы; нового клиента — вручную или с фото документов), прикладывает фото и
+ * пару слов; ИИ заполняет поля этой операции, человек проверяет и подтверждает.
  * ============================================================================
  *   Выдача  — новый договор с данными с фото («Документы»), дальше «Выдать технику»
  *   Возврат — акт возврата к договору (пробег, топливо, повреждения, удержания,
@@ -23,7 +24,8 @@
  *   POST /api/staff/op/draft { hint }         — новая · GET /api/staff/op/draft?id=
  *   POST /api/staff/op/draft/photo?id=        — фото (JPEG) · GET …/photo?id=&i= · POST …/photo/delete
  *   POST /api/staff/op/draft/update           — записка, вид, поля формы
- *   POST /api/staff/op/draft/recognize        — ИИ по фото и записке
+ *   POST /api/staff/op/draft/recognize        — ИИ по фото и записке (анкета выбранного вида)
+ *   POST /api/staff/op/draft/client           — клиента нет в базе: ИИ читает его документы с фото
  *   POST /api/staff/op/draft/apply            — подтвердить · POST …/cancel · POST …/attach (выдача → договор)
  *   GET  /api/staff/op/vehicle?id=            — техника, её статус и договор
  *   GET  /api/staff/expenses?from=&to= · GET /api/staff/expenses/photo?id= · POST /api/staff/expenses/delete
@@ -54,7 +56,8 @@ import { opScope, currentOpId } from './opContext.js';
 import { presetSwapMode } from './deals.js';
 import { recognizeOperation, OP_KINDS, SERVICE_ACTIONS, EXPENSE_CATEGORIES, PAY_METHODS, INCOME_CATEGORIES } from './ai/operation.js';
 import { AiError } from './ai/claude.js';
-import { vehicleByPhoto, carNow, contractProposal, photoList, vehicleName, dayPart, VEHICLE_CAPTION } from './ai/proposal.js';
+import { vehicleByPhoto, carNow, contractProposal, photoList, vehicleName, dayPart, sameName, VEHICLE_CAPTION } from './ai/proposal.js';
+import { saveClient, clientByContact } from './crm.js';
 
 const EXPENSES_DIR = path.join(config.dataDir, 'expenses');
 const DRAFTS_DIR = path.join(config.dataDir, 'op-drafts');
@@ -180,17 +183,34 @@ async function vehicleState(read, lang) {
   };
 }
 
-/** GET /api/staff/op/vehicle?id=&lang= — что с техникой сейчас (когда её выбрали вручную) */
+/** Техника, которую выбрал сотрудник: что с ней сейчас; contractId — договор именно этой аренды (из карточки) */
+async function stateById(id, contractId, lang) {
+  const v = getVehicle(id);
+  if (!v) return null;
+  const state = await vehicleState({ plate: v.plate, plateNumber: v.plate.replace(/\D/g, ''), model: vehicleName(v) }, lang);
+  // vehicleState ищет по номеру — при похожих номерах берём именно выбранную
+  if (state.vehicle?.id !== v.id) {
+    const { car, holder, renter } = await carNow(v.id);
+    Object.assign(state, {
+      vehicle: { id: v.id, plate: v.plate, model: vehicleName(v), type: v.type, mileage: v.mileage ?? null }, candidates: [],
+      status: car?.status || null, holder: holder ? { kind: holder.kind, from: dayPart(holder.from), to: dayPart(holder.to) } : null,
+      renter: renter ? { name: renter.name, phone: renter.phone } : null, contract: contractView(activeContract(v, holder), lang)
+    });
+  }
+  const chosen = Number(contractId) ? contractById(Number(contractId)) : null;
+  if (chosen) state.contract = contractView(chosen, lang);
+  return state;
+}
+
+/** GET /api/staff/op/vehicle?id=&lang=&contractId= — что с техникой сейчас (её выбрали вручную; без id — техника договора) */
 export async function opVehicle(staff, req, res, url) {
   if (!anyKind(staff)) throw new HttpError(403, 'no_section_access');
-  const v = getVehicle(url.searchParams.get('id'));
-  if (!v) throw new HttpError(404, 'not_found');
   const lang = url.searchParams.get('lang') === 'en' ? 'en' : 'ru';
-  const state = await vehicleState({ plate: v.plate, plateNumber: v.plate.replace(/\D/g, ''), model: vehicleName(v) }, lang);
-  // Из карточки аренды: договор этой аренды (возврат залога после возврата техники, замена, продление)
+  // Клиента выбрали без текущей аренды — техника из его договора
   const cid = Number(url.searchParams.get('contractId')) || 0;
-  const chosen = cid ? contractById(cid) : null;
-  if (chosen) state.contract = contractView(chosen, lang);
+  const id = Number(url.searchParams.get('id')) || (cid ? Number(contractById(cid)?.data.vehicleId) || 0 : 0);
+  const state = await stateById(id, cid, lang);
+  if (!state) throw new HttpError(404, 'not_found');
   sendJson(res, 200, state);
 }
 
@@ -329,18 +349,35 @@ const draftBuffers = (row) => parse(row.photos, []).map((p) => {
 /* --------------------------------------------------------- Распознать */
 
 /** Предложение по прочитанному: что за операция, техника, договор, поля */
-async function proposalFor(r, kind, count, staff, lang) {
+async function proposalFor(r, kind, count, staff, lang, subject = {}) {
   const out = {
     kind, allowed: allowedOps(staff),
     unsure: Array.isArray(r.unsure) ? [...new Set(r.unsure.map(String))] : [],
     warnings: Array.isArray(r.warnings) ? r.warnings.map(String).slice(0, 8) : [],
     photos: photoList(r.photos, count)
   };
+  // Технику выбрал сотрудник — ИИ её не меняет; на фото другой номер — только предупреждение
+  const chosenV = subject.vehicleId ? getVehicle(subject.vehicleId) : null;
+  if (chosenV) {
+    const seen = vehicleByPhoto(r.vehicle || {}).vehicle;
+    if (seen && seen.id !== chosenV.id) out.warnings.push(`На фото номер ${r.vehicle?.plate || seen.plate}, а выбрана ${vehicleName(chosenV)} ${chosenV.plate} — проверьте.`);
+  }
   if (kind === 'issue') {
-    out.contract = await contractProposal(r, count);
+    const read = chosenV ? { ...r, vehicle: { ...(r.vehicle || {}), plate: chosenV.plate, plateNumber: chosenV.plate.replace(/\D/g, ''), model: vehicleName(chosenV) } } : r;
+    const c = await contractProposal(read, count);
+    // Клиента выбрали: данные из базы главнее, с фото — то, чего в базе нет
+    if (subject.clientName) {
+      if (c.fields.name && !sameName(c.fields.name, subject.clientName)) c.warnings.push(`В документах ${c.fields.name}, а выбран клиент ${subject.clientName} — проверьте.`);
+      const base = { name: subject.clientName, phone: subject.clientPhone, passport: subject.clientPassport, nationality: subject.clientNationality, license: subject.clientLicense, address: subject.clientAddress };
+      for (const [k, v] of Object.entries(base)) if (v) c.fields[k] = v;
+      if (subject.clientId) c.client = { id: subject.clientId, name: subject.clientName, phone: subject.clientPhone || '' };
+    }
+    c.warnings = [...new Set([...out.warnings, ...c.warnings])];
+    out.warnings = c.warnings;
+    out.contract = c;
     return out;
   }
-  Object.assign(out, await vehicleState(r.vehicle, lang));
+  Object.assign(out, chosenV ? await stateById(chosenV.id, subject.contractId, lang) : await vehicleState(r.vehicle, lang));
   out.fields = {
     mileage: String(r.vehicle?.mileage || '').replace(/\D/g, ''), fuel: fuel(r.vehicle?.fuel),
     damages: money(r.damages), deductions: money(r.deductions),
@@ -412,33 +449,103 @@ function formFrom(p) {
   };
 }
 
-export async function opDraftRecognize(staff, req, res) {
-  const body = await readJson(req);
-  const row = myDraft(staff, body.id);
-  const images = draftImages(row);
-  if (!images.length && !row.note) throw new HttpError(400, 'no_photos');
-  let ai;
+/** Что сотрудник выбрал в шаге «С кем» (техника, договор, клиент) — распознавание это не меняет */
+const SUBJECT_KEYS = ['vehicleId', 'contractId', 'clientId', 'clientName', 'clientPhone', 'clientPassport', 'clientNationality', 'clientLicense', 'clientAddress'];
+const blank = (v) => v === '' || v === null || v === undefined || (Array.isArray(v) && !v.length);
+const subjectOf = (form) => Object.fromEntries(SUBJECT_KEYS.filter((k) => !blank(form?.[k])).map((k) => [k, form[k]]));
+
+const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+function mergeFields(old, fresh) {
+  const out = { ...(old || {}) };
+  for (const [k, v] of Object.entries(fresh)) {
+    if (isObj(v)) out[k] = mergeFields(isObj(old?.[k]) ? old[k] : null, v);
+    else if (!blank(v) || !(k in out)) out[k] = v;
+  }
+  return out;
+}
+/** Распознанное — поверх формы: пустое не затирает введённое, выбранное в «С кем» остаётся */
+function mergeForm(old, fresh) {
+  if (!old) return fresh;
+  return { ...mergeFields(old, fresh), kind: fresh.kind, ...(old.at ? { at: old.at } : {}), ...subjectOf(old) };
+}
+
+/** Ошибка ИИ → понятный ответ (с текстом от Claude) */
+async function aiCall(fn) {
   try {
-    ai = await recognizeOperation(images, row.note, row.hint, staff, todayIso());
+    return await fn();
   } catch (err) {
     if (err instanceof AiError) throw Object.assign(new HttpError(['ai_no_key', 'ai_limit'].includes(err.code) ? 409 : 502, err.code), { detail: err.detail || '' });
     throw err;
   }
-  const r = ai.result;
-  const kind = OP_KINDS.includes(r.kind) ? r.kind : row.hint || 'unknown';
-  const proposal = { ...(await proposalFor(r, kind, images.length, staff, body.lang === 'en' ? 'en' : 'ru')), model: ai.model, usd: Math.round(ai.usd * 1000) / 1000 };
-  const form = kind === 'unknown' ? null : formFrom(proposal);
-  sendJson(res, 200, { draft: draftView(saveDraft(row, { proposal: JSON.stringify(proposal), form: form ? JSON.stringify(form) : null })) });
 }
 
-/** POST /api/staff/op/draft/manual { id, kind } — без ИИ: пустая форма выбранной операции */
+const chosenFor = (subject) => {
+  const v = subject.vehicleId ? getVehicle(subject.vehicleId) : null;
+  return { vehicle: v ? `${vehicleName(v)} ${v.plate}`.trim() : '', client: subject.clientName || '' };
+};
+const photoKindsOf = (photos) => Object.fromEntries((Array.isArray(photos) ? photos : [])
+  .filter((p) => Number.isInteger(p?.index) && typeof p.kind === 'string').map((p) => [p.index, p.kind]));
+
+/** POST /api/staff/op/draft/recognize { id, lang } — ИИ заполняет поля выбранной операции */
+export async function opDraftRecognize(staff, req, res) {
+  const body = await readJson(req);
+  const row = myDraft(staff, body.id);
+  // Вид операции выбирает сотрудник — ИИ получает анкету только этого вида
+  const kind = OP_KINDS.includes(row.hint) ? row.hint : null;
+  if (!kind) throw new HttpError(400, 'kind_required');
+  const images = draftImages(row);
+  if (!images.length && !row.note) throw new HttpError(400, 'no_photos');
+  const old = parse(row.form, null);
+  const subject = subjectOf(old);
+  const ai = await aiCall(() => recognizeOperation(images, row.note, kind, staff, todayIso(), chosenFor(subject)));
+  const proposal = { ...(await proposalFor(ai.result, kind, images.length, staff, body.lang === 'en' ? 'en' : 'ru', subject)), model: ai.model, usd: Math.round(ai.usd * 1000) / 1000 };
+  const form = mergeForm(old, formFrom(proposal));
+  sendJson(res, 200, { draft: draftView(saveDraft(row, { proposal: JSON.stringify(proposal), form: JSON.stringify(form) })) });
+}
+
+/** POST /api/staff/op/draft/manual { id, kind, lang } — без ИИ: пустая форма выбранной операции (выбранное в «С кем» остаётся) */
 export async function opDraftManual(staff, req, res) {
   const body = await readJson(req);
   const row = myDraft(staff, body.id);
   const kind = OP_KINDS.includes(body.kind) ? body.kind : null;
   if (!kind || kind === 'issue') throw new HttpError(400, 'bad_kind');
-  const proposal = { kind, allowed: allowedOps(staff), unsure: [], warnings: [], photos: [], manual: true };
-  sendJson(res, 200, { draft: draftView(saveDraft(row, { hint: kind, proposal: JSON.stringify(proposal), form: JSON.stringify(formFrom(proposal)) })) });
+  const old = parse(row.form, null);
+  const subject = subjectOf(old);
+  const state = subject.vehicleId ? await stateById(subject.vehicleId, subject.contractId, body.lang === 'en' ? 'en' : 'ru') : null;
+  const proposal = { kind, allowed: allowedOps(staff), unsure: [], warnings: [], photos: [], manual: true, ...(state || {}) };
+  const form = mergeForm(old, formFrom(proposal));
+  sendJson(res, 200, { draft: draftView(saveDraft(row, { hint: kind, proposal: JSON.stringify(proposal), form: JSON.stringify(form) })) });
+}
+
+/**
+ * POST /api/staff/op/draft/client { id } — клиента нет в базе: ИИ читает паспорт, права или скриншот брони
+ * с фото черновика → поля клиента в форме. Телефон уже есть в базе — это тот клиент.
+ */
+export async function opDraftClient(staff, req, res) {
+  const body = await readJson(req);
+  const row = myDraft(staff, body.id);
+  const images = draftImages(row);
+  if (!images.length) throw new HttpError(400, 'no_photos');
+  const ai = await aiCall(() => recognizeOperation(images, row.note, 'client', staff, todayIso()));
+  const r = ai.result.renter || {};
+  const read = {
+    clientName: text(r.name, 100), clientPhone: text(r.phone, 40), clientPassport: text(r.passport, 40), clientNationality: text(r.nationality, 60),
+    clientLicense: text([r.license, r.licenseCategories ? `(${r.licenseCategories})` : ''].filter(Boolean).join(' '), 80), clientAddress: text(r.address, 200)
+  };
+  if (!read.clientName && !read.clientPhone && !read.clientPassport) throw new HttpError(422, 'client_not_read');
+  const known = read.clientPhone ? await clientByContact(read.clientPhone).catch(() => null) : null;
+  const old = parse(row.form, null) || { kind: row.hint || null };
+  const form = {
+    ...old, ...read, clientId: known?.id || null, clientName: read.clientName || known?.name || '',
+    // Что на каком фото: паспорт и права не уйдут в архив техники
+    photoKinds: { ...(old.photoKinds || {}), ...photoKindsOf(ai.result.photos) },
+    clientRead: {
+      unsure: Array.isArray(ai.result.unsure) ? ai.result.unsure.map(String) : [],
+      warnings: Array.isArray(ai.result.warnings) ? ai.result.warnings.map(String).slice(0, 6) : [],
+      known: known ? { id: known.id, name: known.name } : null, usd: Math.round(ai.usd * 1000) / 1000
+    }
+  };
+  sendJson(res, 200, { draft: draftView(saveDraft(row, { form: JSON.stringify(form) })) });
 }
 
 /* --------------------------------------------------------- Применить */
@@ -693,6 +800,21 @@ async function applyOp(kind, f, buffers, kinds, staff) {
   return done;
 }
 
+/** Новый клиент из операции — в базу клиентов (CRM), если его телефона там ещё нет */
+async function newClient(form, staff) {
+  const name = text(form.clientName, 100);
+  const phone = text(form.clientPhone, 40);
+  if (!name) return null;
+  try {
+    if (phone && await clientByContact(phone)) return null;
+    const id = saveClient({ name, phones: phone }, staff.email);
+    return { type: 'client', id, name };
+  } catch (err) {
+    console.error('Operation: new client not saved:', err.code || err.message);
+    return null;
+  }
+}
+
 /** POST /api/staff/op/draft/apply { id, form } — подтвердить: выполнить, черновик закрыть, фото удалить */
 export async function opDraftApply(staff, req, res) {
   const body = await readJson(req, 256 * 1024);
@@ -704,7 +826,22 @@ export async function opDraftApply(staff, req, res) {
   const proposal = parse(row.proposal, {});
   const kinds = [];
   for (const p of proposal.photos || []) kinds[p.index] = p.kind;
+  // Фото документов, найденные при «клиент с фото», — тоже не в архив техники
+  for (const [i, k] of Object.entries(form.photoKinds || {})) if (DOC_KINDS.has(k) || !kinds[Number(i)]) kinds[Number(i)] = k;
+  // Техника и клиент из шага «С кем» — они же у расхода и прихода
+  // (уже указанные в форме техника и договор — например, из «Помощника» — не затираем)
+  if (['expense', 'service'].includes(kind)) form.expense = { ...(form.expense || {}), vehicleId: form.vehicleId || form.expense?.vehicleId || null };
+  if (kind === 'income') {
+    const inc = form.income || {};
+    form.income = { ...inc, vehicleId: form.vehicleId || inc.vehicleId || null, contractId: form.contractId || inc.contractId || null };
+    if (!form.income.payer && form.clientName) form.income.payer = form.clientName;
+  }
   const done = await opScope.run({ opId: row.id }, () => applyOp(kind, form, draftBuffers(row), kinds, staff));
+  // Бронь на нового клиента (не из базы) — клиент в базу
+  if (kind === 'booking' && !form.clientId) {
+    const added = await newClient(form, staff);
+    if (added) done.push(added);
+  }
   q.markDone.run(new Date().toISOString(), staff.name || staff.email, row.id);
   removeDraftFiles(row.id);
   const saved = saveDraft(row, { status: 'done', form: JSON.stringify(form), result: JSON.stringify(done), photos: '[]' });

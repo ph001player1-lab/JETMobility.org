@@ -164,6 +164,9 @@ const SCHEMA = obj({
   unsure: { type: 'array', items: str }
 });
 
+// Анкета отчёта — для «Проверить ИИ» в «Настройках»
+export { SCHEMA as FINBOT_SCHEMA };
+
 const SYSTEM = `You read the daily cash report of a scooter, motorbike and car rental company in Phuket, Thailand. The accountant posts it every day, usually as a photo of a spreadsheet titled «Daily Report».
 
 Layout of the sheet:

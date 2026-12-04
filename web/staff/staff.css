@@ -1740,6 +1740,16 @@ li.fin-j--bad { border-radius: 8px; padding: 6px 8px; }
 .op-unsure { background: var(--reserve-bg) !important; border-color: var(--reserve) !important; box-shadow: 0 0 0 1px var(--reserve); }
 .op-done { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
 .op-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin: 0; }
+/* Шаги операции: что делаем → с кем → фото */
+.op-step { display: grid; gap: 8px; }
+.op-step__h { margin: 0; font-size: 15px; font-weight: 700; color: var(--muted); }
+.op-chosen { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.op-chosen > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.op-chosen + p { margin: 0; }
+.op-vpick { display: grid; gap: 6px; }
+.op-vpick .pick-list:empty { display: none; }
+.op-newclient { align-items: center; }
+.set-aicheck { margin: 0; padding-left: 4px; list-style: none; display: grid; gap: 4px; }
 
 /* Просмотр фото крупно */
 .dc-thumb img, img[data-zoom] { cursor: zoom-in; }
