@@ -17,6 +17,7 @@ import { rememberPhoneNumberId, sendText } from './api.js';
 import { whatsappUi } from '../channels/whatsapp.js';
 import { handleClientText, handleClientChoice } from '../client.js';
 import { t } from '../i18n.js';
+import { inChatOrder } from '../chatQueue.js';
 
 let lastInboundAt = null;
 
@@ -94,7 +95,10 @@ export async function processWebhook(headers, body) {
   const payloads = isBatch ? body.data || [] : [body];
   for (const payload of payloads) {
     try {
-      await handleMessage(payload);
+      // Сообщения одного клиента — по очереди, даже если Kapso прислал их разными запросами
+      const m = payload.message;
+      const phone = String((m?.kapso?.direction === 'outbound' ? m?.to : m?.from) || payload.conversation?.phone_number || '').replace(/\D/g, '');
+      await inChatOrder(phone ? `wa:${phone}` : null, () => handleMessage(payload));
     } catch (err) {
       console.error('WhatsApp message handling failed:', err.message);
     }

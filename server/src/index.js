@@ -27,6 +27,7 @@ import { handleSite } from './site/index.js';
 import { mailEnabled } from './mail.js';
 import { telegramEnabled, webhookSecret, setupTelegram } from './telegram/api.js';
 import { handleUpdate } from './telegram/handler.js';
+import { inChatOrder } from './chatQueue.js';
 import { getStaffChatId } from './staff.js';
 import { fleetStatus, warmUpFleet } from './fleet.js';
 import { applyPhotoFixes } from './photoFixes.js';
@@ -69,7 +70,9 @@ async function handleTelegramWebhook(req, res) {
   // Отвечаем Telegram сразу, иначе при медленной обработке он пришлёт обновление повторно
   sendJson(res, 200, { ok: true });
 
-  handleUpdate(update).catch((err) => {
+  // Сообщения одного чата — по очереди (быстрые сообщения клиента не перемешиваются)
+  const chatId = update.message?.chat?.id ?? update.callback_query?.message?.chat?.id ?? update.callback_query?.from?.id ?? update.my_chat_member?.chat?.id;
+  inChatOrder(chatId != null ? `tg:${chatId}` : null, () => handleUpdate(update)).catch((err) => {
     console.error(`Telegram update ${update.update_id} failed:`, err);
   });
 }
