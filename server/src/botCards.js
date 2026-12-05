@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { config } from './config.js';
-import { chromiumPath } from './docs/pdf.js';
+import { chromiumPath, inChromium } from './docs/pdf.js';
 import { slugify } from './site/urls.js';
 
 const CARD_VERSION = 'v1';
@@ -92,13 +92,9 @@ img.src = ${JSON.stringify(dataUrl)};
 </script></body></html>`;
 }
 
-let queue = Promise.resolve();
-
-/** Нарисовать карточку в Chromium (по одной за раз) → Buffer JPEG или null */
+/** Нарисовать карточку в Chromium (общая очередь с PDF — по одному запуску) → Buffer JPEG или null */
 function render(dataUrl, title) {
-  const run = queue.then(() => renderNow(dataUrl, title));
-  queue = run.catch(() => {});
-  return run;
+  return inChromium(() => renderNow(dataUrl, title));
 }
 
 async function renderNow(dataUrl, title) {

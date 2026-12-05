@@ -14,10 +14,19 @@
 
 name: kokon
 
+# Журналы контейнеров (docker logs): не больше 3 файлов по 10 МБ на сервис —
+# иначе за месяцы они съедают диск
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    logging: *logging
     ports:
       - "80:80"
       - "443:443"
@@ -43,6 +52,10 @@ services:
   bot:
     build: ../server
     restart: unless-stopped
+    logging: *logging
+    # Предел памяти: Node и Chromium (PDF, карточки бота) не отнимут память у
+    # остальных сервисов; при превышении Docker перезапустит только бота
+    mem_limit: 1536m
     environment:
       PORT: "3000"
       DATA_DIR: /data
@@ -81,6 +94,7 @@ services:
   observer:
     build: ../observer
     restart: unless-stopped
+    logging: *logging
     environment:
       DATA_DIR: /data
       BOT_INTERNAL_URL: http://bot:3001
@@ -96,6 +110,7 @@ services:
   wabot:
     build: ../wabot
     restart: unless-stopped
+    logging: *logging
     environment:
       DATA_DIR: /data
       BOT_INTERNAL_URL: http://bot:3001
@@ -112,6 +127,7 @@ services:
   stt:
     build: ../stt
     restart: unless-stopped
+    logging: *logging
     environment:
       STT_MODEL: ${STT_MODEL:-small}
       STT_THREADS: "2"

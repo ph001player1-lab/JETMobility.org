@@ -32,11 +32,19 @@ export function chromiumPath() {
 
 let queue = Promise.resolve();
 
-/** HTML страницы A4 → Buffer с PDF (по одному документу за раз) */
-export function htmlToPdf(html) {
-  const run = queue.then(() => print(html));
+/**
+ * Chromium запускаем строго по одному: документы (PDF) и карточки бота — общая очередь.
+ * Каждый запуск — несколько сотен МБ памяти; два-три сразу могли бы её исчерпать.
+ */
+export function inChromium(task) {
+  const run = queue.then(task);
   queue = run.catch(() => {});
   return run;
+}
+
+/** HTML страницы A4 → Buffer с PDF (по одному документу за раз) */
+export function htmlToPdf(html) {
+  return inChromium(() => print(html));
 }
 
 async function print(html) {
