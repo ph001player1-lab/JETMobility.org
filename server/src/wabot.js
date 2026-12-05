@@ -26,7 +26,8 @@ import { config } from './config.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can } from './roles.js';
 import * as db from './db.js';
-import { handleClientText, handleClientChoice, isRestartText } from './client.js';
+import { handleClientText, handleClientChoice, isRestartText, answerInThread } from './client.js';
+import { aiReady } from './botAi.js';
 import { wabotUi, pickChoice } from './channels/wabot.js';
 import { formatStaffRequest, formatShortDate, escapeHtml } from './format.js';
 import { t, normalizeLanguage } from './i18n.js';
@@ -245,6 +246,15 @@ function detectLanguage(text) {
   return null;
 }
 
+// Явно английская фраза (а не просто «Ford Ranger» латиницей)
+const ENGLISH = /\b(the|is|are|how|what|much|price|prices|cost|can|could|you|we|do|does|for|please|need|want|have|has|hi|hello|thanks|thank|when|where|which|available|rent|book|day|days|week|month|ok|okay|yes|no)\b/i;
+
+/** Язык этого сообщения (не первого): ru/th/zh по письму, en — по английским словам; иначе null */
+function messageLang(text) {
+  const v = String(text || '');
+  return detectLanguage(v) || (/[a-z]{2,}\s+[a-z]{2,}/i.test(v) && ENGLISH.test(v) ? 'en' : null);
+}
+
 /** Отвечает ли бот этому клиенту; null — нет (тогда отвечают люди с телефона) */
 function acceptClient(body) {
   const phone = digits(body.phone);
@@ -314,12 +324,18 @@ const MEDIA_KEYS = { photo: 'wa.media.photo', video: 'wa.media.video', voice: 'w
  * Фото, видео, голосовые, файлы, геопозицию бот пересылает следом — менеджеры
  * видят их прямо в группе (телефон бота им недоступен).
  */
-async function forwardToGroup(c, thread, body) {
+async function forwardToGroup(c, thread, body, { bot = '', note = '' } = {}) {
   const text = String(body.text || '').trim();
   const label = body.media ? g(MEDIA_KEYS[body.media] || 'wa.media.other') : '';
   const what = [label, text ? `«${text.slice(0, 1000)}»` : ''].filter(Boolean).join(' ') || '…';
   const r = thread.request;
-  const line = g('wa.clientWrote', { id: r.id, who: whoOf(c), text: what });
+  const cut = (v, n) => (v.length > n ? `${v.slice(0, n - 1)}…` : v);
+  const line = [
+    g('wa.clientWrote', { id: r.id, who: whoOf(c), text: what }),
+    // Ответ ИИ — менеджеры видят, что клиенту уже сказали
+    bot ? g('wa.botReplied', { text: `«${cut(String(bot).replace(/\*/g, '').trim(), 600)}»` }) : '',
+    note ? g('wa.needsManager', { note: cut(String(note).trim(), 300) }) : ''
+  ].filter(Boolean).join('\n');
   if (status.groupId && wabotStatus().connected) {
     const quoted = r.wa_group_id === status.groupId && r.wa_group_message_id
       ? { id: r.wa_group_message_id, fromMe: true, text: g(r.kind === 'question' ? 'card.question' : 'card.title', { id: r.id }).replace(/<[^>]+>/g, '') } : null;
@@ -353,6 +369,17 @@ export function markStatusKnown(request) {
  * Николай») — только если для клиента это новость: первый раз и когда он изменился.
  * Иначе — «передал менеджеру ✅». Сообщение клиента — в группу.
  */
+/** Статус обращения — если для клиента это новость (первый раз или изменился); иначе '' */
+function statusNews(c, r, lang) {
+  const signature = statusSignature(r);
+  if (db.getSetting(`wa_status:${c.key}`) === signature) return '';
+  db.setSetting(`wa_status:${c.key}`, signature);
+  const name = `*${r.taken_by_name}*`;
+  if (r.kind === 'question') return r.status === 'taken' ? t(lang, 'status_question_taken', { name }) : t(lang, 'status_manager');
+  const what = [t(lang, `type_${r.vehicle_type}`), r.date_from && r.date_to ? `${formatShortDate(r.date_from)} – ${formatShortDate(r.date_to)}` : null].filter(Boolean).join(', ');
+  return r.status === 'taken' ? t(lang, 'status_taken', { id: r.id, what, name }) : t(lang, 'status_new', { id: r.id, what });
+}
+
 async function statusReply(c, ui, thread, body) {
   const r = thread.request;
   const lang = normalizeLanguage(db.getChatLanguage(c.key) || r.lang);
@@ -364,22 +391,56 @@ async function statusReply(c, ui, thread, body) {
     console.error(`WhatsApp bot: forwarding ${c.key} to the group failed:`, err.message);
   }
   const parts = [];
-  const signature = statusSignature(r);
-  const news = db.getSetting(`wa_status:${c.key}`) !== signature;
-  if (news) {
-    const name = `*${r.taken_by_name}*`;
-    if (r.kind === 'question') parts.push(r.status === 'taken' ? t(lang, 'status_question_taken', { name }) : t(lang, 'status_manager'));
-    else {
-      const what = [t(lang, `type_${r.vehicle_type}`), r.date_from && r.date_to ? `${formatShortDate(r.date_from)} – ${formatShortDate(r.date_to)}` : null].filter(Boolean).join(', ');
-      parts.push(r.status === 'taken' ? t(lang, 'status_taken', { id: r.id, what, name }) : t(lang, 'status_new', { id: r.id, what }));
-    }
-    db.setSetting(`wa_status:${c.key}`, signature);
-  }
+  const statusLine = statusNews(c, r, lang);
+  const news = Boolean(statusLine);
+  if (news) parts.push(statusLine);
   if (forwarded) parts.push(t(lang, 'forwarded'));
   parts.push(t(lang, 'new_request_hint'));
   console.log(`WhatsApp bot: ${c.key} has open ${r.kind === 'question' ? 'question' : 'request'} #${r.id} (${r.status}) — ${news ? 'status sent' : 'short reply'}, message ${forwarded ? 'forwarded' : 'NOT forwarded'}`);
   ui.allowRepeat = true;
   await ui.send(parts.join('\n\n'));
+}
+
+/**
+ * Клиенту с открытой заявкой или вопросом отвечает ИИ: цены, условия, модели — сам,
+ * к менеджеру — только когда нужен человек. Сообщение клиента и ответ бота — в группу.
+ * ИИ выключен или не нужен (цифра, «ок», фото) — как раньше: «передал менеджеру».
+ */
+async function threadReply(c, ui, chat, thread, body) {
+  const r = thread.request;
+  const text = String(body.text || '').trim();
+  // Отвечаем на языке последнего сообщения клиента, а не первого
+  const said = messageLang(text);
+  if (said && said !== db.getChatLanguage(c.key)) db.setChatLanguage(c.key, said);
+  if (!text || !aiReady()) return statusReply(c, ui, thread, body);
+
+  // Ответ ИИ — сначала в буфер: перед ним, если это новость, статус обращения
+  const held = [];
+  const { send, choices } = ui;
+  ui.send = async (v) => { held.push({ text: v }); };
+  ui.choices = async (v, options) => { held.push({ text: v, options }); };
+  let ai = false;
+  try {
+    ai = await answerInThread(chat, text, { kind: r.kind, id: r.id, takenBy: r.status === 'taken' ? r.taken_by_name : null });
+  } catch (err) {
+    console.error(`WhatsApp bot: AI in open thread of ${c.key} failed:`, err.message);
+  } finally {
+    ui.send = send;
+    ui.choices = choices;
+  }
+  if (!ai || !held.length) return statusReply(c, ui, thread, body);
+
+  const lang = normalizeLanguage(db.getChatLanguage(c.key) || r.lang);
+  const statusLine = statusNews(c, r, lang);
+  if (statusLine) await send(statusLine);
+  for (const m of held) await (m.options ? choices(m.text, m.options) : send(m.text));
+  if (ai.intent === 'manager') await send(t(lang, 'new_request_hint'));
+  try {
+    await forwardToGroup(c, thread, body, { bot: held.map((m) => m.text).join('\n'), note: ai.intent === 'manager' ? ai.managerNote || '' : '' });
+  } catch (err) {
+    console.error(`WhatsApp bot: forwarding ${c.key} to the group failed:`, err.message);
+  }
+  console.log(`WhatsApp bot: ${c.key} has open ${r.kind === 'question' ? 'question' : 'request'} #${r.id} — AI answered (${ai.intent})`);
 }
 
 /** Голосовое клиента → текст (внешний сервис, stt.js): бот отвечает на него, как на обычное сообщение */
@@ -436,7 +497,7 @@ async function handleClient(c, rawBody) {
     const fresh = isRestartText(text) || text === '0' || /\[ref:/i.test(text);
     if (!session && !fresh) {
       const thread = openThread(c);
-      if (thread) return await statusReply(c, ui, thread, body);
+      if (thread) return await threadReply(c, ui, chat, thread, body);
     }
     if (!text && body.media) {
       const lang = db.getChatLanguage(c.key);

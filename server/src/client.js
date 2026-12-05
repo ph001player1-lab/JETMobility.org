@@ -371,13 +371,25 @@ export async function handleClientText(chat, text, contact = null) {
 /* ---------------------------------------------- ИИ на нестандартные сообщения */
 
 /**
+ * У клиента открытая заявка или вопрос у менеджеров (WhatsApp). ИИ всё равно отвечает
+ * сам, что может (цены, условия, модели); к менеджеру — только когда нужен человек.
+ * thread — { kind, id, takenBy }. Ответ: результат ИИ или false (тогда — короткое
+ * «передал менеджеру», как раньше).
+ */
+export async function answerInThread(chat, text, thread) {
+  if (!aiWanted(text)) return false;
+  return tryAi(chat, text, null, { thread });
+}
+
+/**
  * Клиент написал что-то нестандартное — отвечает ИИ (botAi.js), дальше снова обычный бот.
  * false — ИИ не звали или он недоступен: отвечает обычный бот, как раньше.
+ * Иначе — результат ИИ (intent, reply, managerNote).
  */
-async function tryAi(chat, text, session) {
+async function tryAi(chat, text, session, { thread = null } = {}) {
   if (!aiWanted(text)) return false;
   const current = chatLanguage(chat);
-  const r = await aiTurn(chat, { session, lang: current, text });
+  const r = await aiTurn(chat, { session, lang: current, text, thread });
   if (!r) return false;
   // Язык: не выбран — берём язык сообщения; клиент перешёл на другой язык — продолжаем на нём
   let lang = normalizeLanguage(current || r.language);
@@ -390,6 +402,11 @@ async function tryAi(chat, text, session) {
   const base = session?.step === 'lang' ? null : session;
 
   if (r.intent === 'manager') {
+    // Обращение уже у менеджеров: сообщение клиента они видят в группе — новый вопрос не нужен
+    if (thread) {
+      await ui.send(reply || t(lang, 'forwarded'));
+      return r;
+    }
     db.clearSession(chat.key);
     if (chat.onManager) await chat.onManager(lang, { reply, note: r.managerNote });
     else {
@@ -401,13 +418,13 @@ async function tryAi(chat, text, session) {
       await ui.send(reply || t(lang, 'manager_soon'));
       await publishRequest(question).catch((err) => console.error(`Question #${question.id}: publishing failed:`, err.message));
     }
-    return true;
+    return r;
   }
   if (r.intent === 'restart') {
     if (reply) await ui.send(reply);
     db.clearSession(chat.key);
     await startFlow(chat);
-    return true;
+    return r;
   }
   if (r.intent === 'booking') {
     const type = VEHICLE_TYPES[r.vehicleType] ? r.vehicleType : base?.vehicleType || null;
@@ -416,20 +433,25 @@ async function tryAi(chat, text, session) {
     if (type && dates) {
       if (reply) await ui.send(reply);
       await offerModels(chat, lang, { ...(base || {}), step: 'model', options: undefined, vehicleType: type, dateFrom: dates.from, dateTo: dates.to });
-      return true;
+      return r;
     }
     if (type) {
       db.saveSession(chat.key, { step: 'dates', vehicleType: type });
       await askText(chat, lang, reply || t(lang, 'ask_dates', { example: ui.b(DATE_EXAMPLE) }));
-      return true;
+      return r;
     }
     if (dates) {
       db.saveSession(chat.key, { step: 'type', dateFrom: dates.from, dateTo: dates.to });
       await ui.choices(reply || t(lang, 'choose_please'), withLanguage(lang, typeOptions(lang, chat)));
-      return true;
+      return r;
     }
   }
   if (!reply) return false;
+  // Обращение у менеджеров — просто ответ, без меню «что арендовать»
+  if (thread) {
+    await ui.send(reply);
+    return r;
+  }
   // Ответ на вопрос — и снова меню текущего шага (даты, список моделей или «что арендовать»)
   if (base?.step === 'dates') await askText(chat, lang, reply);
   else if (base?.step === 'model') await ui.send(reply);
@@ -437,7 +459,7 @@ async function tryAi(chat, text, session) {
     db.saveSession(chat.key, { ...(base?.step === 'type' ? base : {}), step: 'type' });
     await ui.choices(reply, withLanguage(lang, typeOptions(lang, chat)));
   }
-  return true;
+  return r;
 }
 
 async function chooseLanguage(chat, code) {

@@ -209,6 +209,16 @@
       return `${aiView(s)}${remindersView(s)}<section class="card bt-card">
         <h3>🗣 ${esc(t('bt.styleTitle'))}</h3>
         <p class="muted jr-small">${esc(t('bt.styleTip'))}</p>
+        ${s.ai ? `<form class="bt-style" data-bt-handoff-form>
+          <label class="field">${esc(t('bt.handoff'))}
+            <textarea class="search bt-style__text bt-style__text--facts" name="handoff" rows="14">${esc(s.ai.handoff)}</textarea></label>
+          <p class="muted jr-small">${esc(t('bt.handoffTip'))}</p>
+          <div class="bt-actions"><button type="submit" class="btn btn--primary">${esc(t('bt.save'))}</button>
+            ${s.ai.handoffCustom ? `<button type="button" class="btn" data-bt-handoff-reset>${esc(t('bt.styleReset'))}</button>` : ''}
+            <span class="muted jr-small">${esc(t(s.ai.handoffCustom ? 'bt.styleCustom' : 'bt.styleDefault'))}</span></div>
+          ${st.handoffMsg ? `<p class="md-status is-${st.handoffMsg.kind}" role="status">${esc(st.handoffMsg.text)}</p>` : ''}
+        </form>
+        <h4 class="bt-sub">${esc(t('bt.styleText'))}</h4>` : ''}
         <form class="bt-style" data-bt-style-form>
           <textarea class="search bt-style__text" name="style" rows="22">${esc(s.style)}</textarea>
           <div class="bt-actions"><button type="submit" class="btn btn--primary">${esc(t('bt.save'))}</button>
@@ -488,6 +498,11 @@
           .catch(() => { st.remMsg = { kind: 'error', text: t('bt.failed') }; ctx.rerender(); });
         return true;
       }
+      if (el.closest('[data-bt-handoff-reset]')) {
+        if (!window.confirm(t('bt.styleResetAsk'))) return true;
+        api('/bots/settings', { body: { handoff: '' } }).then((s) => { st.style = s; st.handoffMsg = { kind: 'ok', text: t('bt.styleSaved') }; ctx.rerender(); }).catch(() => null);
+        return true;
+      }
       if (el.closest('[data-bt-style-reset]')) {
         if (!window.confirm(t('bt.styleResetAsk'))) return true;
         api('/bots/settings', { body: { style: '' } }).then((s) => { st.style = s; st.styleMsg = { kind: 'ok', text: t('bt.styleSaved') }; ctx.rerender(); }).catch(() => null);
@@ -523,6 +538,14 @@
         api('/bots/settings', { body: { ai: { on: el.on.checked, model: el.model.value, facts: el.facts.value } } })
           .then((s) => { st.style = s; st.aiMsg = { kind: 'ok', text: t('bt.styleSaved') }; document.activeElement?.blur(); ctx.rerender(); load(); })
           .catch(() => { st.aiMsg = { kind: 'error', text: t('bt.failed') }; ctx.rerender(); });
+        return true;
+      }
+      const handoffForm = event.target.closest?.('[data-bt-handoff-form]');
+      if (handoffForm) {
+        event.preventDefault();
+        api('/bots/settings', { body: { handoff: handoffForm.elements.handoff.value } })
+          .then((s) => { st.style = s; st.handoffMsg = { kind: 'ok', text: t('bt.styleSaved') }; document.activeElement?.blur(); ctx.rerender(); })
+          .catch(() => { st.handoffMsg = { kind: 'error', text: t('bt.failed') }; ctx.rerender(); });
         return true;
       }
       const form = event.target.closest?.('[data-bt-style-form]');

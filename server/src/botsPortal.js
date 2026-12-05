@@ -203,6 +203,11 @@ export async function botsSettings(staff, req, res) {
       saveReminderSettings(body.reminders);
       console.log(`Client reminders saved by ${staff.email}: ${JSON.stringify(reminderSettings())}`);
     }
+    if ('handoff' in body) {
+      // «Когда передавать менеджеру» — пусто: стандартный список
+      saveBotAiSettings({ handoff: String(body.handoff ?? '') });
+      console.log(`Client bot hand-off rules ${botAiSettings().handoffCustom ? 'saved' : 'reset to default'} by ${staff.email}`);
+    }
     if (body.ai && typeof body.ai === 'object') {
       saveBotAiSettings({ on: Boolean(body.ai.on), model: String(body.ai.model || ''), facts: String(body.ai.facts ?? '') });
       console.log(`Client bot AI settings saved by ${staff.email}: ${body.ai.on ? 'on' : 'off'}`);
