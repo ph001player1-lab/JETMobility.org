@@ -22,7 +22,9 @@ export async function sendMail({ to, subject, text, html, attachments }) {
       Authorization: `Bearer ${config.mail.resendApiKey}`,
       'Content-Type': 'application/json'
     },
-    body: JSON.stringify({ from: config.mail.from, to: Array.isArray(to) ? to : [to], subject, text, html, ...(attachments?.length ? { attachments } : {}) })
+    body: JSON.stringify({ from: config.mail.from, to: Array.isArray(to) ? to : [to], subject, text, html, ...(attachments?.length ? { attachments } : {}) }),
+    // Письмо с резервной копией базы — побольше
+    signal: AbortSignal.timeout(attachments?.length ? 120000 : 30000)
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {

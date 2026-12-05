@@ -18,17 +18,32 @@ export const webhookSecret = telegramEnabled
   ? crypto.createHash('sha256').update(`webhook:${config.telegram.token}`).digest('hex').slice(0, 48)
   : '';
 
-export async function tg(method, payload = {}) {
-  const response = await fetch(`${config.telegram.apiBase}/bot${config.telegram.token}/${method}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!data.ok) {
+const TIMEOUT_MS = 20000;
+const PHOTO_TIMEOUT_MS = 60000;
+const MAX_RETRY_AFTER_S = 30;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Запрос к Telegram с таймаутом. 429 «слишком часто»: Telegram сам говорит, через сколько
+ * секунд можно снова (retry_after) — ждём и повторяем, до 2 раз и не дольше 30 с.
+ */
+async function call(method, init, timeoutMs = TIMEOUT_MS) {
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetch(`${config.telegram.apiBase}/bot${config.telegram.token}/${method}`, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    const data = await response.json().catch(() => ({}));
+    if (data.ok) return data.result;
+    const wait = Number(data.parameters?.retry_after || 0);
+    if ((response.status === 429 || data.error_code === 429) && attempt < 2 && wait > 0 && wait <= MAX_RETRY_AFTER_S) {
+      console.warn(`Telegram ${method}: too many requests, retry in ${wait} s`);
+      await sleep(wait * 1000);
+      continue;
+    }
     throw new Error(`Telegram ${method} failed: ${data.description || response.status}`);
   }
-  return data.result;
+}
+
+export function tg(method, payload = {}) {
+  return call(method, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
 }
 
 export function sendMessage(chatId, text, extra = {}) {
@@ -53,10 +68,7 @@ export async function sendPhoto(chatId, buffer, caption = '', mime = 'image/jpeg
     form.set('parse_mode', 'HTML');
   }
   form.set('photo', new Blob([buffer], { type: mime }), mime === 'image/png' ? 'photo.png' : 'photo.jpg');
-  const response = await fetch(`${config.telegram.apiBase}/bot${config.telegram.token}/sendPhoto`, { method: 'POST', body: form });
-  const data = await response.json().catch(() => ({}));
-  if (!data.ok) throw new Error(`Telegram sendPhoto failed: ${data.description || response.status}`);
-  return data.result;
+  return call('sendPhoto', { method: 'POST', body: form }, PHOTO_TIMEOUT_MS);
 }
 
 export function inlineKeyboard(rows) {

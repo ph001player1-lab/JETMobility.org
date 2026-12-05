@@ -32,7 +32,7 @@ import { fleetStatus, warmUpFleet } from './fleet.js';
 import { applyPhotoFixes } from './photoFixes.js';
 import { startWsSync, wsSyncStatus } from './ws/sync.js';
 import { startMorningSummary } from './morning.js';
-import { startServerStats, recordRequest, version } from './serverStats.js';
+import { startServerStats, recordRequest, version, alertAdminsOnce } from './serverStats.js';
 import { startAgents } from './agent.js';
 import { startInvestors } from './investor.js';
 import { startItSettings } from './itSettings.js';
@@ -218,3 +218,17 @@ server.listen(config.port, () => {
 
 // Docker останавливает контейнер сигналом SIGTERM — закрываемся аккуратно
 process.on('SIGTERM', () => server.close(() => process.exit(0)));
+
+// Ошибка в фоне, которую никто не поймал (промис без catch): в журнал и админам (раз в 6 ч), сервер
+// работает дальше — без этого Node остановил бы весь сервер
+process.on('unhandledRejection', (err) => {
+  console.error('Unhandled rejection:', err?.stack || err);
+  alertAdminsOnce('unhandled_rejection', `⚠️ Сервер: необработанная ошибка в фоне — ${String(err?.message || err).slice(0, 200)}. Сервер работает дальше, подробности — в журнале («Сервер» → логи).`, 6 * 3600000).catch(() => null);
+});
+// Неожиданное исключение: состояние сервера неизвестно — пишем в журнал и выходим,
+// Docker сразу перезапустит (restart: unless-stopped)
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught exception — restarting:', err?.stack || err);
+  // Пауза — чтобы строка успела записаться в файл журнала
+  setTimeout(() => process.exit(1), 300);
+});

@@ -777,3 +777,6 @@ start().catch((err) => {
   process.exit(1);
 });
 process.on('SIGTERM', () => process.exit(0));
+// Ошибка в фоне без catch — в журнал, работаем дальше; неожиданное исключение — выходим, Docker перезапустит
+process.on('unhandledRejection', (err) => log('unhandled rejection:', err?.stack || err));
+process.on('uncaughtException', (err) => { log('uncaught exception — restarting:', err?.stack || err); process.exit(1); });

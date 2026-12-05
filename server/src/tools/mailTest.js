@@ -20,7 +20,8 @@ console.log(`RESEND_API_KEY: ${config.mail.resendApiKey ? `задан (${config.
   const response = await fetch(`${config.mail.apiBase}/emails`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${config.mail.resendApiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from, to: [to], subject: 'Jet Mobility: тест почты', text: `Тестовое письмо, отправитель ${from}` })
+    body: JSON.stringify({ from, to: [to], subject: 'Jet Mobility: тест почты', text: `Тестовое письмо, отправитель ${from}` }),
+    signal: AbortSignal.timeout(30000)
   });
   const data = await response.json().catch(() => ({}));
   console.log(`\nОтправитель: ${from}\nОтвет: HTTP ${response.status} ${JSON.stringify(data)}`);

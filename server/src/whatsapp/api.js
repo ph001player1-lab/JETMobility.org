@@ -40,7 +40,8 @@ async function send(to, payload) {
   const response = await fetch(`${config.whatsapp.apiBase}/${phoneNumberId}/messages`, {
     method: 'POST',
     headers: { 'X-API-Key': config.whatsapp.apiKey, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messaging_product: 'whatsapp', to: String(to), ...payload })
+    body: JSON.stringify({ messaging_product: 'whatsapp', to: String(to), ...payload }),
+    signal: AbortSignal.timeout(20000)
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {

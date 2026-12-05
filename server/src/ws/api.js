@@ -31,7 +31,8 @@ async function signin() {
       UserName: config.ws.user,
       PasswordHash: crypto.createHash('sha512').update(config.ws.password, 'utf8').digest('hex'),
       LongToken: true
-    })
+    }),
+    signal: AbortSignal.timeout(30000)
   });
   const text = await response.text();
   let data = {};
@@ -61,7 +62,7 @@ async function dataRequest(method, params = {}, retry = true) {
     Object.entries(params).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v)])
   );
   const url = `${config.ws.baseUrl}/data_api/${method}${query.size ? `?${query}` : ''}`;
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${await getToken()}` } });
+  const response = await fetch(url, { headers: { Authorization: `Bearer ${await getToken()}` }, signal: AbortSignal.timeout(60000) });
 
   // Токен отозван или устарел — входим заново один раз
   if (response.status === 401 && retry) {
