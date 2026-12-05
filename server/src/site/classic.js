@@ -305,17 +305,36 @@ ${reviews()}`;
  * Внизу страницы раздела — крупные кнопки на два других раздела (долистал до низа
  * мотоциклов — сразу видно скутеры и автомобили). На кнопке — фото одной модели раздела.
  */
+/**
+ * До n моделей категории разного класса — от самой доступной до самой дорогой
+ * (маленький скутер и большой Forza, компактная машина и минивэн). Вырезанные
+ * фото на прозрачном фоне — в приоритете: в ряду они смотрятся ровнее.
+ */
+function lineup(list, n) {
+  const cut = list.filter((m) => !isFullPhoto(m.photo));
+  const pool = cut.length >= 2 ? cut : list;
+  const priced = pool.filter((m) => m.priceFrom).sort((a, b) => a.priceFrom - b.priceFrom);
+  const base = priced.length >= n ? priced : [...priced, ...pool.filter((m) => !m.priceFrom)];
+  if (base.length <= n) return base;
+  const picks = [];
+  for (let i = 0; i < n; i += 1) picks.push(base[Math.round((i * (base.length - 1)) / (n - 1))]);
+  return [...new Set(picks)];
+}
+
 function otherCategories(ctx, data, type) {
   const { lang, t } = ctx;
   const tiles = NAV_ORDER.filter((x) => x !== type).map((other) => {
     const list = (data.models || []).filter((m) => m.type === other && !m.soldOut && m.photo);
-    // Фото на прозрачном фоне смотрится лучше, свободная сейчас — лучше занятой
-    const pick = list.find((m) => !isFullPhoto(m.photo) && m.availableNow !== false) || list.find((m) => !isFullPhoto(m.photo)) || list[0];
+    const picks = lineup(list, 4);
+    const full = picks.length > 0 && picks.every((m) => isFullPhoto(m.photo));
     const category = CATEGORY_BY_TYPE[other];
+    const row = picks.length
+      ? picks.map((m) => `<span class="cl-other__pic">${photoTag(m, { width: 200, height: 140 })}</span>`).join('')
+      : `<span class="cl-other__pic">${photoTag({ type: other })}</span>`;
     return `
           <a class="cl-other" href="${pagePath(lang, { kind: 'category', type: other })}" data-reveal>
             <span class="cl-other__text"><b>${esc(t(NAV_KEY[other]))} <span aria-hidden="true">→</span></b><small>${esc(t(`sec.${category}`))}</small></span>
-            <span class="cl-other__media${pick && isFullPhoto(pick.photo) ? ' is-photo' : ''}" aria-hidden="true">${photoTag(pick || { type: other }, { width: 320, height: 220 })}</span>
+            <span class="cl-other__row${other === 'car' ? ' is-car' : ''}${full ? ' is-photo' : ''}" aria-hidden="true">${row}</span>
           </a>`;
   }).join('');
   return `
