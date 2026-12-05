@@ -24,7 +24,8 @@ x-logging: &logging
 
 services:
   caddy:
-    image: caddy:2-alpine
+    # Точная версия: обновление Caddy — только осознанно, правкой этой строки
+    image: caddy:2.11.9-alpine
     restart: unless-stopped
     logging: *logging
     ports:

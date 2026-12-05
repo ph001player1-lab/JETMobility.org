@@ -97,6 +97,7 @@
     return list;
   }
   const REFS = referrals();
+  const PAGE_OPENED_AT = Date.now();
 
   /* ------------------------------------------------------------------ API */
 
@@ -349,7 +350,7 @@
 
   function openBooking(model, typeHint) {
     const info = state.catalog.get(model) || { model, type: typeHint };
-    state.booking = { model, type: info.type || typeHint };
+    state.booking = { model, type: info.type || typeHint, openedAt: Date.now() };
 
     $('#book-title').textContent = model;
     const photo = $('#book-photo');
@@ -458,7 +459,9 @@
           to: bookForm.to.value,
           lang: state.lang,
           refs: REFS,
-          website: bookForm.website.value
+          website: bookForm.website.value,
+          // Сколько заполняли форму: мгновенная отправка — признак робота
+          ms: Date.now() - (state.booking.openedAt || PAGE_OPENED_AT)
         });
         state.booking.requestId = result.id || null;
         $('#done-title').textContent = result.id ? t('done.title', { id: result.id }) : t('done.titleNoId');
@@ -492,7 +495,8 @@
           message: form.message.value,
           lang: state.lang,
           refs: REFS,
-          website: form.website.value
+          website: form.website.value,
+          ms: Date.now() - PAGE_OPENED_AT
         });
         form.reset();
         setStatus(form, t('form.thanks'), 'ok');

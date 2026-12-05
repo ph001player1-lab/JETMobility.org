@@ -1,5 +1,5 @@
 # Caddy сам получает и продлевает HTTPS-сертификаты (Let's Encrypt).
-#   bot.jetmobility.org   — вебхуки ботов и /health → контейнер bot
+#   bot.jetmobility.org   — вебхуки ботов, /health и диагностика → контейнер bot
 #   staff.jetmobility.org — сайт сотрудников и приложение (web/staff) + /api/staff/* → bot
 #   jetmobility.org       — сайт аренды Jet Mobility: страницы собирает bot,
 #                           картинки, стили и скрипты — из web/site. Закрыт от
@@ -43,6 +43,17 @@
 	handle /api/public/* {
 		reverse_proxy bot:3000
 	}
+	# Служебные адреса бота с сайта не открываются: API сотрудников — только
+	# на staff-домене, вебхуки и диагностика — только на домене бота
+	handle /api/staff/* {
+		respond 404
+	}
+	handle /webhooks/* {
+		respond 404
+	}
+	handle /diag/* {
+		respond 404
+	}
 	# Фото, загруженные через сайт сотрудников (том site_uploads)
 	handle /uploads/* {
 		root * /srv
@@ -59,10 +70,24 @@
 	}
 }
 
+# Домен бота: только вебхуки, /health и диагностика по ключу. Страницы сайта
+# и API сотрудников здесь не открываются (404)
 {$BOT_DOMAIN} {
 	import access_log
 	encode gzip
-	reverse_proxy bot:3000
+	header -Server
+	handle /webhooks/* {
+		reverse_proxy bot:3000
+	}
+	handle /health {
+		reverse_proxy bot:3000
+	}
+	handle /diag/* {
+		reverse_proxy bot:3000
+	}
+	handle {
+		respond 404
+	}
 }
 
 {$STAFF_DOMAIN} {

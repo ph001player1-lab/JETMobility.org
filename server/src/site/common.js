@@ -5,6 +5,7 @@
  * (как на старом kokoncar.com на Wix).
  */
 
+import crypto from 'node:crypto';
 import { LOCALES, OG_LOCALES, SITE_LANGS } from './texts.js';
 import { pagePath, TYPE_ORDER } from './urls.js';
 
@@ -37,9 +38,32 @@ const THEMES = {
     themeColor: '#080d11',
     // Блоки «выезжают» при прокрутке (site.js). Если скрипт не загрузился —
     // через 2,5 с показываем всё, чтобы страница не осталась пустой
-    boot: "<script>document.documentElement.classList.add('js');setTimeout(function(){if(!window.__reveal)document.documentElement.classList.add('reveal-all')},2500)</script>"
+    boot: "document.documentElement.classList.add('js');setTimeout(function(){if(!window.__reveal)document.documentElement.classList.add('reveal-all')},2500)"
   }
 };
+
+/**
+ * Политика безопасности страниц сайта (заголовок Content-Security-Policy):
+ * скрипты — только свои файлы и короткий boot выше (по его хешу), запросы — к
+ * своему API, рамка — только карта Google, шрифты — Google Fonts. Чужой
+ * вставленный скрипт браузер не выполнит. Новый внешний сервис на сайте —
+ * добавить его адрес сюда.
+ */
+const sha256 = (text) => `'sha256-${crypto.createHash('sha256').update(text).digest('base64')}'`;
+export const SITE_CSP = [
+  "default-src 'self'",
+  `script-src 'self' ${Object.values(THEMES).filter((th) => th.boot).map((th) => sha256(th.boot)).join(' ')}`,
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com",
+  // Фото моделей бывают и по внешней ссылке (https)
+  "img-src 'self' data: https:",
+  'frame-src https://www.google.com https://maps.google.com',
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'self'"
+].join('; ');
 
 export function jsonLd(data) {
   // «</» внутри строк не должно закрыть тег script
@@ -69,7 +93,7 @@ export function head(ctx, meta) {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  ${theme.boot || ''}
+  ${theme.boot ? `<script>${theme.boot}</script>` : ''}
   <title>${esc(meta.title)}</title>
   <meta name="description" content="${esc(meta.description)}" />
   ${noindex ? '<meta name="robots" content="noindex, nofollow" />' : ''}

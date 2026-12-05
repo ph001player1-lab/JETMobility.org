@@ -31,6 +31,10 @@ const MAX_RENTAL_DAYS = 365;
 
 const availabilityLimiter = rateLimiter(60 * 1000, 30);
 const requestLimiter = rateLimiter(60 * 60 * 1000, 5);
+// С одного номера телефона — не больше 3 заявок в час (с любых адресов)
+const phoneLimiter = rateLimiter(60 * 60 * 1000, 3);
+// Форму заполнили быстрее 2 секунд — так отправляет робот; человек просто нажмёт ещё раз
+const MIN_FILL_MS = 2000;
 const visitLimiter = rateLimiter(60 * 60 * 1000, 60);
 // Домены сайтов: по ним заявка без реферального кода относится к своему сайту
 const SITE_HOSTS = ['jetmobility.org', 'kokoncar.com'];
@@ -210,7 +214,11 @@ async function createSiteRequest(req, res) {
   const hasDates = Boolean(body.from || body.to);
   if (hasDates) checkDates(body.from, body.to);
   if (!hasDates && !message && !model) throw new HttpError(400, 'message_required');
+  // Время заполнения присылает сайт (site.js); старые открытые страницы его не знают — пропускаем
+  const fillMs = Number(body.ms);
+  if (body.ms != null && Number.isFinite(fillMs) && fillMs < MIN_FILL_MS) throw new HttpError(400, 'too_fast');
   if (!requestLimiter.hit(clientIp(req))) throw new HttpError(429, 'too_many_requests');
+  if (!phoneLimiter.hit(digits)) throw new HttpError(429, 'too_many_requests');
 
   // Оценка и свободные госномера — для карточки в рабочей группе
   let estimateThb = null;

@@ -205,14 +205,14 @@ async function login(req, res) {
   if (staff) {
     const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
     db.saveLoginCode(email, hmac(`${email}:${code}`), expiresAt);
-    try {
-      await sendMail({ to: email, ...codeEmail(code, staff.name || email, lang) });
-    } catch (err) {
+    // Письмо уходит в фоне: ответ приходит сразу и одинаково быстро для любой
+    // почты — по времени ответа нельзя понять, есть ли такой сотрудник.
+    // Не ушло — в журнал и предупреждение админам (код можно запросить ещё раз)
+    sendMail({ to: email, ...codeEmail(code, staff.name || email, lang) }).catch((err) => {
       console.error('Login code email failed:', err.message);
       alertAdminsOnce('login_mail', g('alert.loginMail', { error: escapeHtml(err.message).slice(0, 300) }))
         .catch((e) => console.error('Admin alert failed:', e.message));
-      throw new HttpError(502, 'mail_failed');
-    }
+    });
   }
   sendJson(res, 200, { ok: true });
 }

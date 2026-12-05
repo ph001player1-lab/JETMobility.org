@@ -25,7 +25,7 @@ import { contactsVersion } from '../siteContacts.js';
 import { legacyTarget } from './legacy.js';
 import * as modern from './render.js';
 import * as classic from './classic.js';
-import { esc } from './common.js';
+import { esc, SITE_CSP } from './common.js';
 
 const PAGE_CACHE_MS = 60 * 1000;
 const pageCache = new Map();
@@ -69,6 +69,7 @@ function sendHtml(req, res, status, html, brand) {
   res.writeHead(status, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': status === 200 ? 'public, max-age=60' : 'no-store',
+    'Content-Security-Policy': SITE_CSP,
     ...(brand.indexable ? {} : { 'X-Robots-Tag': 'noindex, nofollow' })
   });
   res.end(req.method === 'HEAD' ? undefined : html);
