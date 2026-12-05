@@ -2373,7 +2373,13 @@ function applyState(st) {
     }
     finInfo = st.finance;
     renderSide();
-  } else if (st.finance) finInfo = null;
+  } else if (st.finance) {
+    // Деньги компании этой роли не видны («смотреть как» менеджера и т. п.): сейфы пустые, без монет и подписей
+    const had = finInfo !== null || S.safes.op || S.safes.dep;
+    finInfo = null;
+    S.safes = { op: 0, dep: 0 };
+    if (had) renderSide();
+  }
   // 6) сайт и боты: гости в шоуруме = посетители сайта сейчас
   siteInfo = st.site || siteInfo;
   chatInfo = st.chats || chatInfo;
@@ -4107,7 +4113,8 @@ const debugState = () => ({
   anim: S.anim, labels: S.labels, anims: ANIM_LOG.slice(), queue: AQ.map((q) => ({ name: q.name, n: q.items.length })), alarms: ALARMS.map((al) => al.text),
   bot: BOT.bubble && BOT.bubble.until > S.rt ? BOT.bubble.text : null, flashes: FLASH.length, fly: FLY.length,
   people: PEOPLE.filter((a) => a.present && !a.hidden).map((a) => ({ kind: a.kind, sid: a.sid || null, state: a.state, pose: a.pose, busy: a.busy ? a.busy.name : null, x: +a.x.toFixed(2), y: +a.y.toFixed(2), req: a.req || null })),
-  temp: VEH.filter((v) => v.temp).map((v) => ({ id: v.id, x: +v.x.toFixed(2), y: +v.y.toFixed(2) }))
+  temp: VEH.filter((v) => v.temp).map((v) => ({ id: v.id, x: +v.x.toFixed(2), y: +v.y.toFixed(2) })),
+  safes: { ...S.safes }, money: Boolean(finInfo)
 });
 // focus — открыть карточку машины по номеру (для тестов и ссылок из портала)
 // debugOwner — для тестов: «тихо давно», владелец сразу идёт обходить офис
