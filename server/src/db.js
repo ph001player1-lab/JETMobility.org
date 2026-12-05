@@ -184,6 +184,8 @@ for (const [name, type] of [
   ['source_ref', 'TEXT'], ['site_host', 'TEXT'],
   // Ответ клиента боту «откуда вы о нас узнали», если источник не определился
   ['heard_from', 'TEXT'],
+  // Ник клиента в Telegram (без телефона менеджер пишет ему по нику или из портала)
+  ['client_username', 'TEXT'],
   // Карточка заявки в рабочей группе WhatsApp (на неё отвечают «+», чтобы взять)
   ['wa_group_id', 'TEXT'], ['wa_group_message_id', 'TEXT'],
   // В архиве: убрана из работы админом (в статистике остаётся); кто и когда
@@ -246,8 +248,8 @@ export function createRequest(data) {
   const result = db.prepare(`
     INSERT INTO requests
       (created_at, channel, client_chat_id, client_name, client_phone, vehicle_type, date_from, date_to, comment,
-       model, estimate_thb, free_units, lang, source_ref, site_host, heard_from, kind)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       model, estimate_thb, free_units, lang, source_ref, site_host, heard_from, kind, client_username)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     nowIso(),
     data.channel,
@@ -265,7 +267,8 @@ export function createRequest(data) {
     data.sourceRef || null,
     data.siteHost || null,
     data.heardFrom || null,
-    data.kind || null
+    data.kind || null,
+    data.clientUsername ? String(data.clientUsername).replace(/^@/, '').slice(0, 64) : null
   );
   return getRequest(Number(result.lastInsertRowid));
 }

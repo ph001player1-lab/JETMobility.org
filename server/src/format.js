@@ -68,7 +68,7 @@ export function formatStaffRequest(request) {
   if (request.estimate_thb) lines.push(g('card.total', { sum: formatThb(request.estimate_thb) }));
   if (request.free_units) lines.push(g('card.free', { plates: escapeHtml(request.free_units) }));
 
-  const contact = [request.client_name, request.client_phone].filter(Boolean).map(escapeHtml).join(' · ');
+  const contact = [request.client_name, request.client_phone, request.client_username ? `@${request.client_username}` : null].filter(Boolean).map(escapeHtml).join(' · ');
   if (contact) lines.push(`👤 ${contact}`);
   if (request.comment) lines.push(`💬 ${escapeHtml(request.comment)}`);
   const lang = LANGUAGES[request.lang];

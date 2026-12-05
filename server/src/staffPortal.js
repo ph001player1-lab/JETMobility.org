@@ -663,6 +663,8 @@ async function requests(req, res) {
     channel: r.channel,
     clientName: r.client_name,
     clientPhone: contacts ? r.client_phone : null,
+    // Ник в Telegram (телефон там не спрашиваем)
+    clientUsername: contacts ? r.client_username || null : null,
     vehicleType: r.vehicle_type,
     model: r.model,
     dateFrom: r.date_from,

@@ -18,8 +18,6 @@ export function whatsappUi(phone) {
         ? wa.sendButtons(phone, text, options)
         : wa.sendList(phone, text, listButton, options, sectionTitle);
     },
-    // Номер клиента в WhatsApp известен, отдельно его не спрашиваем
-    askPhone: (text) => wa.sendText(phone, text),
     // Выбор клиента WhatsApp сам показывает его ответом в чате
     ack: async () => {},
     closeChoices: async () => {},

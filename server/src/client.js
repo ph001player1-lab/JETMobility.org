@@ -3,12 +3,13 @@
  * Диалог с клиентом — общий для Telegram и WhatsApp
  * ============================================================================
  * Шаги: язык (EN / RU / TH / ZH, запоминается для чата) → тип техники →
- * даты → свободные модели с ценами → телефон (только в Telegram; в WhatsApp
- * номер уже известен) → заявка в рабочую группу и в Google-таблицу.
+ * даты → свободные модели с ценами → «откуда узнали» (один раз) → заявка в
+ * рабочую группу и в Google-таблицу. Телефон не спрашиваем: в WhatsApp он
+ * известен, в Telegram менеджер пишет по нику или из портала.
  *
  * Канал передаётся объектом chat:
  *   { channel, key (ключ сессии), id (куда отвечать), name, phone, ui }
- * где ui умеет: b(), esc(), send(), choices(), askPhone(), ack(),
+ * где ui умеет: b(), esc(), send(), choices(), ack(), photo(),
  * closeChoices(), restartHint(lang).
  * ============================================================================
  */
@@ -125,10 +126,6 @@ async function startFlow(chat) {
   await chat.ui.choices([hello, hint, ...rest].join('\n\n'), withLanguage(lang, typeOptions(lang, chat)));
 }
 
-function askPhone(chat, lang) {
-  return chat.ui.askPhone(t(lang, 'ask_phone'), t(lang, 'phone_button'), t(lang, 'back'));
-}
-
 /** Шаг назад: тип → язык, даты → тип, модели → даты, «откуда узнали» → модели или даты… */
 async function goBack(chat, lang, session) {
   switch (session?.step) {
@@ -184,9 +181,7 @@ async function chooseHeard(chat, lang, key) {
 
 function afterModel(chat, lang, session) {
   if (!session.heardAsked && !chatSourceKnown(chat.key)) return askHeard(chat, lang, session);
-  if (chat.phone) return finishRequest(chat, lang, session, chat.phone);
-  db.saveSession(chat.key, { ...session, step: 'contact' });
-  return askPhone(chat, lang);
+  return finishRequest(chat, lang, session, chat.phone || null);
 }
 
 /**
@@ -279,6 +274,7 @@ async function finishRequest(chat, lang, session, phone, name = chat.name) {
     clientChatId: chat.id,
     clientName: name,
     clientPhone: phone,
+    clientUsername: chat.username || null,
     vehicleType: session.vehicleType,
     dateFrom: session.dateFrom,
     dateTo: session.dateTo,
@@ -320,7 +316,7 @@ export async function handleClientText(chat, text, contact = null) {
 
   const session = db.getSession(chat.key);
   // ИИ ведёт весь разговор (botAi.js); не смог — дальше обычный бот
-  if (leadOn(chat) && !RESTART_WORDS.includes(word) && await aiLead(chat, text, session, contact)) return undefined;
+  if (leadOn(chat) && !RESTART_WORDS.includes(word) && await aiLead(chat, text, session)) return undefined;
   if (session?.step === 'lang') {
     const code = languageFromText(text);
     if (code) return chooseLanguage(chat, code);
@@ -372,11 +368,9 @@ export async function handleClientText(chat, text, contact = null) {
       db.saveSession(chat.key, { step: 'type' });
       return chat.ui.choices(t(lang, 'choose_please'), withLanguage(lang, typeOptions(lang, chat)));
 
-    case 'contact': {
-      const phone = contact?.phone || extractPhone(text);
-      if (!phone) return askPhone(chat, lang);
-      return finishRequest(chat, lang, session, phone, contact?.name || chat.name);
-    }
+    case 'contact':
+      // Шаг «телефон» остался от старых версий бота — заявку оформляем и без номера
+      return finishRequest(chat, lang, session, contact?.phone || extractPhone(text) || chat.phone || null, contact?.name || chat.name);
 
     default:
       return startFlow(chat);
@@ -477,7 +471,7 @@ async function handOver(chat, lang, reply, note) {
   if (chat.onManager) return chat.onManager(lang, { reply, note });
   const question = db.createRequest({
     channel: chat.channel, kind: 'question', clientChatId: chat.id, clientName: chat.name, clientPhone: chat.phone || null,
-    lang, sourceRef: chatRefOf(chat.key) || null, comment: note || null
+    clientUsername: chat.username || null, lang, sourceRef: chatRefOf(chat.key) || null, comment: note || null
   });
   await chat.ui.send(reply || t(lang, 'manager_soon'));
   await publishRequest(question).catch((err) => console.error(`Question #${question.id}: publishing failed:`, err.message));
@@ -489,7 +483,7 @@ async function handOver(chat, lang, reply, note) {
 const LEAD_PAUSE_MS = 10 * 60000;
 const LEAD_STATE_MS = 24 * 3600000;
 // Шаги, на которых разговор может вести ИИ (ответ «откуда узнали» словами — у обычного бота)
-const LEAD_STEPS = new Set(['ai', 'lang', 'type', 'dates', 'model', 'contact']);
+const LEAD_STEPS = new Set(['ai', 'lang', 'type', 'dates', 'model']);
 const leadPaused = new Map();
 const MAX_FREE_FOR_AI = 12;
 const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
@@ -508,7 +502,6 @@ function pauseLead(chat) {
 /** Что известно о брони: из разговора с ИИ (за сутки) или из шагов обычного бота */
 function leadState(session) {
   if (session?.step === 'ai') return Date.now() - Date.parse(session.at || 0) < LEAD_STATE_MS ? { ...session } : { step: 'ai' };
-  if (session?.step === 'contact' && session.lead) return { ...session, step: 'ai' };
   const out = { step: 'ai' };
   if (session?.vehicleType && VEHICLE_TYPES[session.vehicleType]) out.vehicleType = session.vehicleType;
   if (validDates(session?.dateFrom, session?.dateTo)) Object.assign(out, { dateFrom: session.dateFrom, dateTo: session.dateTo });
@@ -549,13 +542,11 @@ const heardList = () => heardOptions().map((o) => ({ key: o.key, label: typeof o
  * свободные модели фото с суммой и залогом, принимает выбор словами и передаёт заявку.
  * false — ИИ не смог (тогда отвечает обычный бот).
  */
-async function aiLead(chat, text, session, contact) {
+async function aiLead(chat, text, session) {
   if (!String(text || '').trim()) return false;
   if (session && !LEAD_STEPS.has(session.step)) return false;
   // Язык словом на шаге «язык» — обычный бот (ИИ не нужен)
   if (session?.step === 'lang' && languageFromText(text)) return false;
-  // Telegram: прислал номер — заявку оформит обычный бот
-  if (session?.step === 'contact' && (contact?.phone || extractPhone(text))) return false;
 
   const current = chatLanguage(chat);
   const state = leadState(session);
@@ -706,11 +697,9 @@ async function bookModel(chat, lang, state, pick, r) {
   return finishLead(chat, lang, next);
 }
 
-/** Заявка менеджерам: в WhatsApp номер известен, в Telegram сначала спрашиваем телефон */
+/** Заявка менеджерам (телефон не спрашиваем: в WhatsApp он известен, в Telegram — ник и чат в портале) */
 function finishLead(chat, lang, state) {
-  if (chat.phone) return finishRequest(chat, lang, state, chat.phone);
-  db.saveSession(chat.key, { ...state, step: 'contact', lead: true, heardAsked: true });
-  return askPhone(chat, lang);
+  return finishRequest(chat, lang, state, chat.phone || null);
 }
 
 /** Кнопка «Хочу этот» под фото (Telegram) */

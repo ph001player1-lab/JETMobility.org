@@ -10,14 +10,6 @@ import { sttConfigured, transcribe } from '../stt.js';
 import { handleClientText, handleClientChoice } from '../client.js';
 import { logClientIn, logOut, heldBy, noteTranscript } from '../botChats.js';
 
-function contactKeyboard(buttonText, backText) {
-  return {
-    keyboard: [[{ text: buttonText, request_contact: true }], ...(backText ? [[{ text: backText }]] : [])],
-    resize_keyboard: true,
-    one_time_keyboard: true
-  };
-}
-
 function telegramUi(chatId, query = null) {
   // Всё, что бот пишет клиенту, — и в журнал переписки (вкладка «Боты»)
   const log = (text, extra = '', media = null) => logOut({ key: `tg:${chatId}`, text: [text, extra].filter(Boolean).join('\n'), media });
@@ -48,7 +40,6 @@ function telegramUi(chatId, query = null) {
       log(caption, button ? `▫️ ${button.title}` : '');
       return sendMessage(chatId, caption, markup);
     },
-    askPhone: (text, buttonText, backText) => { log(text); return sendMessage(chatId, text, { reply_markup: contactKeyboard(buttonText, backText) }); },
     ack: (text) => (query ? answerCallback(query, text) : Promise.resolve()),
     // Убираем кнопки у сообщения, на котором нажали, и пишем, что выбрано
     closeChoices: async (note) => {
@@ -71,6 +62,8 @@ function telegramChat(chatId, from, query = null) {
     key: `tg:${chatId}`,
     id: chatId,
     name: from?.first_name || '',
+    // Ник (@…) — в заявку: телефон в Telegram не спрашиваем
+    username: from?.username || null,
     phone: null,
     ui: telegramUi(chatId, query)
   };

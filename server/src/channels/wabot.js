@@ -92,8 +92,6 @@ export function wabotUi(chatKey, send, sendPhoto = null) {
       const hint = lang() ? t(lang(), 'reply_number') : `${t('en', 'reply_number').replace(/\s*👆$/u, '')} · ${t('ru', 'reply_number')}`;
       out.push([text, lines.join('\n'), main.length ? hint : ''].filter(Boolean).join('\n\n'));
     },
-    // Номер телефона в WhatsApp обычно известен; если нет — клиент пишет его сообщением
-    askPhone: async (text, buttonText, backText) => { out.push(backText ? `${text}\n\n0️⃣ ${backText}` : String(text)); },
     ack: async () => {},
     // «Вы выбрали: …» — подтверждение в начале следующего ответа
     closeChoices: async (note) => { if (note) out.push(String(note)); },
