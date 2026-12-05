@@ -2397,6 +2397,60 @@
     return { hasAlpha: transparent > (data.length / 28) * 0.01, whiteCorners: corners >= 3 };
   }
 
+  /* «Белый» — все каналы светлые и почти без цвета (фон студийного или вырезанного фото) */
+  const WHITE_MIN = 228;
+  const WHITE_SAT = 22;
+  const isWhitePx = (d, i) => {
+    if (d[i + 3] === 0) return false;
+    const lo = Math.min(d[i], d[i + 1], d[i + 2]);
+    return lo >= WHITE_MIN && Math.max(d[i], d[i + 1], d[i + 2]) - lo < WHITE_SAT;
+  };
+
+  /** Край рядом с убранным фоном: снимаем примесь белого — пиксель темнеет до цвета техники
+      и становится полупрозрачным, без светлой каймы на тёмном сайте */
+  function defringe(d, w, h, cleared, width) {
+    const n = w * h;
+    const ring = new Uint8Array(n);
+    let edge = cleared;
+    for (let step = 0; step < width; step++) {
+      const next = new Uint8Array(n);
+      for (let p = 0; p < n; p++) {
+        if (!edge[p]) continue;
+        const x = p % w;
+        if (x > 0) next[p - 1] = 1;
+        if (x < w - 1) next[p + 1] = 1;
+        if (p >= w) next[p - w] = 1;
+        if (p < n - w) next[p + w] = 1;
+      }
+      for (let p = 0; p < n; p++) if (next[p] && !cleared[p] && d[p * 4 + 3] > 0) ring[p] = 1;
+      edge = next;
+    }
+    // Самый тёмный канал каждого пикселя техники (убранное и прозрачное — 255)
+    const lo = new Uint8Array(n);
+    for (let p = 0; p < n; p++) {
+      const i = p * 4;
+      lo[p] = cleared[p] || d[i + 3] === 0 ? 255 : Math.min(d[i], d[i + 1], d[i + 2]);
+    }
+    for (let p = 0; p < n; p++) {
+      if (!ring[p]) continue;
+      const x = p % w;
+      const y = (p - x) / w;
+      // Цвет техники рядом — самый тёмный пиксель в окне 5×5
+      let ref = 255;
+      for (let yy = Math.max(0, y - 2); yy <= Math.min(h - 1, y + 2); yy++) {
+        for (let xx = Math.max(0, x - 2); xx <= Math.min(w - 1, x + 2); xx++) ref = Math.min(ref, lo[yy * w + xx]);
+      }
+      const span = 255 - ref;
+      if (span < 40) continue; // светлая деталь — не трогаем
+      const i = p * 4;
+      const k = 1 - Math.min(1, Math.max(0, (lo[p] - ref) / span));
+      if (k >= 0.999) continue;
+      if (k < 0.04) { d[i + 3] = 0; continue; }
+      for (let c = 0; c < 3; c++) d[i + c] = Math.max(0, Math.min(255, Math.round((d[i + c] - (1 - k) * 255) / k)));
+      d[i + 3] = Math.round(d[i + 3] * k);
+    }
+  }
+
   /** Белый фон, соединённый с краями, становится прозрачным (заливка от краёв) */
   function removeWhite(canvas) {
     const ctx = canvas.getContext('2d');
@@ -2424,14 +2478,56 @@
       if (p >= w) visit(p - w);
       if (p < w * (h - 1)) visit(p + w);
     }
-    for (let p = 0; p < w * h; p++) {
-      if (bg[p]) { d[p * 4 + 3] = 0; continue; }
-      // Мягкий край: светлые пиксели рядом с вырезанным фоном — полупрозрачные
-      const x = p % w;
-      const nearBg = (x > 0 && bg[p - 1]) || (x < w - 1 && bg[p + 1]) || (p >= w && bg[p - w]) || (p < w * (h - 1) && bg[p + w]);
-      if (nearBg && (d[p * 4] + d[p * 4 + 1] + d[p * 4 + 2]) / 3 > 200) d[p * 4 + 3] = Math.round(d[p * 4 + 3] * 0.5);
-    }
+    for (let p = 0; p < w * h; p++) if (bg[p]) d[p * 4 + 3] = 0;
+    defringe(d, w, h, bg, 2);
     ctx.putImageData(img, 0, 0);
+  }
+
+  /**
+   * Белое пятно внутри техники (между спицами, у руля), куда заливка от краёв не дошла:
+   * нажали на пятно — оно и светлая кайма вокруг становятся прозрачными.
+   * reach — сколько пикселей вокруг точки искать белое (палец неточный).
+   */
+  function eraseSpot(canvas, x0, y0, reach) {
+    const ctx = canvas.getContext('2d');
+    const { width: w, height: h } = canvas;
+    const img = ctx.getImageData(0, 0, w, h);
+    const d = img.data;
+    let seed = -1;
+    let best = Infinity;
+    for (let dy = -reach; dy <= reach; dy++) {
+      for (let dx = -reach; dx <= reach; dx++) {
+        const x = x0 + dx;
+        const y = y0 + dy;
+        const dist = dx * dx + dy * dy;
+        if (x < 0 || y < 0 || x >= w || y >= h || dist > reach * reach || dist >= best) continue;
+        if (isWhitePx(d, (y * w + x) * 4)) { best = dist; seed = y * w + x; }
+      }
+    }
+    if (seed < 0) return { removed: 0 };
+    const spot = new Uint8Array(w * h);
+    const queue = new Int32Array(w * h);
+    let head = 0;
+    let tail = 0;
+    spot[seed] = 1;
+    queue[tail++] = seed;
+    while (head < tail) {
+      const p = queue[head++];
+      const x = p % w;
+      for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
+        if (q < 0 || q >= w * h || spot[q] || !isWhitePx(d, q * 4)) continue;
+        spot[q] = 1;
+        queue[tail++] = q;
+      }
+    }
+    // Огромное белое место — это, скорее, белая деталь (крыло, бак, кузов), а не фон
+    let solid = 0;
+    for (let p = 0; p < w * h; p++) if (d[p * 4 + 3] > 0) solid++;
+    if (tail > solid * 0.2) return { removed: 0, tooBig: true };
+    for (let p = 0; p < w * h; p++) if (spot[p]) d[p * 4 + 3] = 0;
+    defringe(d, w, h, spot, 2);
+    ctx.putImageData(img, 0, 0);
+    return { removed: tail };
   }
 
   /** Обрезать прозрачные края и оставить 3% воздуха вокруг техники */
@@ -2478,6 +2574,8 @@
       const work = toCanvas(ed.source, MAX_SOURCE);
       if (ed.removeWhite && !ed.info.hasAlpha) removeWhite(work);
       result = fitInto(trim(work), CUTOUT_BOX.w, CUTOUT_BOX.h);
+      // Убранные нажатием белые пятна — заново на свежем результате
+      for (const spot of ed.spots || []) eraseSpot(result, spot.x, spot.y, spot.reach);
     } else {
       // Фото на всю карточку — без прозрачности, на белом фоне
       const work = toCanvas(ed.source, MAX_SOURCE);
@@ -2501,6 +2599,75 @@
     $('#md-frame').classList.toggle('is-photo', ed.mode === 'photo');
     document.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === ed.mode)));
     $('#md-white-wrap').hidden = ed.mode !== 'cutout' || ed.info.hasAlpha;
+    showSpotTools();
+  }
+
+  /* Белые пятна внутри техники: подсказка, «Отменить» и кнопка для уже сохранённого фото */
+  function showSpotTools() {
+    const ed = state.editing;
+    const erasing = Boolean(ed?.result && ed.mode === 'cutout');
+    $('#md-spots').hidden = !erasing;
+    $('#md-spots-undo').hidden = !erasing || !ed.spots?.length;
+    $('#md-frame').classList.toggle('is-erasing', erasing);
+    // Сохранённое вырезанное фото можно почистить, не выбирая файл заново
+    $('#md-clean').hidden = !ed || Boolean(ed.source) || !ed.main || ed.main.full || !isLocal(ed.main.src);
+  }
+
+  function onPreviewTap(event) {
+    const ed = state.editing;
+    if (!ed?.result || ed.mode !== 'cutout') return;
+    const canvas = $('#md-canvas');
+    const box = canvas.getBoundingClientRect();
+    // Картинка вписана в рамку (object-fit: contain): находим её на экране
+    const scale = Math.min(box.width / canvas.width, box.height / canvas.height);
+    const left = box.left + (box.width - canvas.width * scale) / 2;
+    const top = box.top + (box.height - canvas.height * scale) / 2;
+    const x = Math.round((event.clientX - left) / scale);
+    const y = Math.round((event.clientY - top) / scale);
+    if (x < 0 || y < 0 || x >= canvas.width || y >= canvas.height) return;
+    const spot = { x, y, reach: Math.max(3, Math.round(12 / scale)) };
+    const done = eraseSpot(ed.result, spot.x, spot.y, spot.reach);
+    if (!done.removed) {
+      setModelStatus(t(done.tooBig ? 'md.spotTooBig' : 'md.spotNone'), 'error');
+      return;
+    }
+    ed.spots = [...(ed.spots || []), spot];
+    canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+    canvas.getContext('2d').drawImage(ed.result, 0, 0);
+    setModelStatus(t('md.spotDone'), 'ok');
+    showSpotTools();
+  }
+
+  function undoSpot() {
+    const ed = state.editing;
+    if (!ed?.spots?.length) return;
+    ed.spots = ed.spots.slice(0, -1);
+    processPhoto();
+    setModelStatus('');
+  }
+
+  /** Почистить уже сохранённое фото: берём его с сервера как новый файл */
+  async function cleanCurrentPhoto() {
+    const ed = state.editing;
+    if (!ed?.main || ed.main.full) return;
+    setModelStatus(t('md.preparing'));
+    try {
+      const res = await fetch(ed.main.src, { credentials: 'same-origin' });
+      if (!res.ok) throw new Error('fetch');
+      const source = await decodeFile(await res.blob());
+      if (state.editing !== ed) return;
+      ed.source = source;
+      ed.info = analyze(toCanvas(source, 400));
+      ed.mode = 'cutout';
+      ed.removeWhite = true;
+      ed.spots = [];
+      $('#md-white').checked = true;
+      $('#md-options').hidden = false;
+      processPhoto();
+      setModelStatus(t('md.spotStart'));
+    } catch {
+      setModelStatus(t('md.badFile'), 'error');
+    }
   }
 
   function encode(canvas, mode, quality = 0.86) {
@@ -2548,6 +2715,7 @@
     if (!ed) return;
     const last = ed.gallery.length - 1;
     $('#md-gcount').textContent = t('md.count', { n: ed.gallery.length, max: state.maxGallery || 12 });
+    $('#md-ggrid').dataset.empty = t('md.noGallery');
     $('#md-ggrid').innerHTML = ed.gallery.map((item, i) => {
       const src = itemImage(item);
       const picture = item.preview || isLocal(src)
@@ -2576,6 +2744,7 @@
     $('#md-canvas').hidden = true;
     $('#md-empty').hidden = Boolean(src);
     $('#md-frame').classList.toggle('is-photo', Boolean(ed.main?.full));
+    showSpotTools();
   }
 
   async function addGalleryFiles(files) {
@@ -2707,7 +2876,7 @@
     const m = (state.models || []).find((x) => x.model === name);
     if (!m) return;
     state.editing = {
-      model: m.model, source: null, result: null, mode: 'cutout', removeWhite: true, info: null,
+      model: m.model, source: null, result: null, mode: 'cutout', removeWhite: true, info: null, spots: [],
       main: m.photo ? { src: m.photo, full: isPhotoFill(m.photo) } : null,
       gallery: (m.gallery || []).map((src) => ({ src, full: isPhotoFill(src) })),
       galleryChanged: false
@@ -2736,6 +2905,7 @@
       // Прозрачный или белый фон — техника целиком в рамке, иначе — фото на всю карточку
       ed.mode = ed.info.hasAlpha || ed.info.whiteCorners ? 'cutout' : 'photo';
       ed.removeWhite = true;
+      ed.spots = [];
       $('#md-white').checked = true;
       $('#md-options').hidden = false;
       processPhoto();
@@ -2797,10 +2967,14 @@
       const mode = event.target.closest('[data-mode]');
       if (mode && state.editing?.source) {
         state.editing.mode = mode.dataset.mode;
+        state.editing.spots = [];
         processPhoto();
       }
     });
     $('#md-file').addEventListener('change', (event) => choosePhoto(event.target.files[0]));
+    $('#md-canvas').addEventListener('click', onPreviewTap);
+    $('#md-spots-undo').addEventListener('click', undoSpot);
+    $('#md-clean').addEventListener('click', cleanCurrentPhoto);
     $('#md-gfile').addEventListener('change', (event) => {
       const files = [...event.target.files];
       event.target.value = ''; // те же файлы можно будет выбрать ещё раз
@@ -2817,6 +2991,7 @@
     $('#md-white').addEventListener('change', (event) => {
       if (!state.editing) return;
       state.editing.removeWhite = event.target.checked;
+      state.editing.spots = [];
       processPhoto();
     });
     $('#model-form').addEventListener('submit', (event) => {

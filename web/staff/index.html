@@ -21,7 +21,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="JM Staff" />
-  <link rel="stylesheet" href="staff.css?v=110" />
+  <link rel="stylesheet" href="staff.css?v=111" />
 </head>
 <body>
   <!-- Вход -->
@@ -124,7 +124,14 @@
       <p class="md-caption muted" data-i18n="md.caption">Main photo — this is how it looks on the website card.</p>
 
       <div class="md-photo">
-        <label class="btn"><span data-i18n="md.choose">📷 Choose photo</span><input id="md-file" type="file" accept="image/*" hidden /></label>
+        <div class="md-photo__buttons">
+          <label class="btn"><span data-i18n="md.choose">📷 Choose photo</span><input id="md-file" type="file" accept="image/*" hidden /></label>
+          <button type="button" class="btn" id="md-clean" data-i18n="md.clean" hidden>🧽 Remove white spots</button>
+        </div>
+        <div id="md-spots" class="md-spots" hidden>
+          <p class="muted md-hint" data-i18n="md.spotsHint">White spots left inside (in the wheels, by the handlebar)? Tap a spot on the photo — it becomes transparent.</p>
+          <button type="button" class="btn btn--small" id="md-spots-undo" data-i18n="md.spotsUndo" hidden>↩ Undo</button>
+        </div>
         <div id="md-options" hidden>
           <div class="chips">
             <button type="button" class="chip" data-mode="cutout" data-i18n="md.fit">Fit — vehicle only</button>
@@ -165,7 +172,7 @@
     </form>
   </dialog>
 
-  <script src="i18n.js?v=90"></script>
+  <script src="i18n.js?v=91"></script>
   <script src="tr.js?v=18"></script>
   <script src="specs.js?v=6"></script>
   <script src="cockpit.js?v=4"></script>
@@ -190,6 +197,6 @@
   <script src="deals.js?v=3"></script>
   <script src="reqcrm.js?v=6"></script>
   <script src="assistant.js?v=5"></script>
-  <script src="staff.js?v=85"></script>
+  <script src="staff.js?v=86"></script>
 </body>
 </html>

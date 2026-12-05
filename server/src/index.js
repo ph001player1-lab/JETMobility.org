@@ -29,6 +29,7 @@ import { telegramEnabled, webhookSecret, setupTelegram } from './telegram/api.js
 import { handleUpdate } from './telegram/handler.js';
 import { getStaffChatId } from './staff.js';
 import { fleetStatus, warmUpFleet } from './fleet.js';
+import { applyPhotoFixes } from './photoFixes.js';
 import { startWsSync, wsSyncStatus } from './ws/sync.js';
 import { startMorningSummary } from './morning.js';
 import { startServerStats, recordRequest, version } from './serverStats.js';
@@ -183,6 +184,8 @@ const server = http.createServer((req, res) => {
 
 server.listen(config.port, () => {
   console.log(`kokon-bot listening on port ${config.port}`);
+  // Очищенные копии загруженных фото моделей (белый фон между спицами и у руля)
+  try { applyPhotoFixes(); } catch (err) { console.error('Photo fixes failed:', err.message); }
   warmUpFleet();
   startWsSync();
   startMorningSummary();

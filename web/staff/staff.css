@@ -444,10 +444,11 @@ button.problem:hover { background: var(--surface-2); }
 .mgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin-top: 10px; }
 @media (max-width: 520px) { .mgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } }
 .mcard { overflow: hidden; display: flex; flex-direction: column; }
-/* Рамка как на сайте: светлый фон, вырезанная техника — целиком, фото с фоном — на всю карточку */
+/* Рамка как на сайте: тёмный фон со светлым пятном (на нём видны остатки белого фона),
+   вырезанная техника — целиком, фото с фоном — на всю карточку */
 .mframe, .md-frame {
-  position: relative; aspect-ratio: 16 / 11; display: grid; place-items: center; padding: 10px;
-  background: radial-gradient(circle at 50% 70%, #ffffff 0, #eef3f7 70%); overflow: hidden;
+  position: relative; aspect-ratio: 16 / 11; display: grid; place-items: center; padding: 10px; overflow: hidden;
+  background: radial-gradient(closest-side, rgba(255, 255, 255, .26), rgba(255, 255, 255, .06) 62%, rgba(255, 255, 255, 0) 100%), #080d11;
 }
 .mframe img, .md-frame img, .md-frame canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
 .mframe.is-photo, .md-frame.is-photo { padding: 0; }
@@ -470,6 +471,10 @@ button.problem:hover { background: var(--surface-2); }
 .md-caption { margin: -4px 0 0; font-size: 12px; }
 .md-photo { display: grid; gap: 10px; }
 .md-photo > .btn { justify-self: start; cursor: pointer; }
+.md-photo__buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.md-photo__buttons .btn { cursor: pointer; }
+.md-spots { display: grid; gap: 6px; justify-items: start; }
+.md-frame.is-erasing canvas { cursor: crosshair; touch-action: manipulation; }
 #md-options { display: grid; gap: 8px; }
 .check { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; }
 .check input { width: 18px; height: 18px; }
@@ -497,7 +502,7 @@ button.problem:hover { background: var(--surface-2); }
 .md-gallery__head h3 { margin: 0; font-size: 15px; }
 .md-gallery__head .btn { cursor: pointer; }
 .md-ggrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
-.md-ggrid:empty::before { content: "No extra photos yet"; color: var(--muted); font-size: 13px; }
+.md-ggrid:empty::before { content: attr(data-empty); color: var(--muted); font-size: 13px; }
 .md-gitem { position: relative; border-radius: 12px; overflow: hidden; background: var(--surface-2); }
 .md-gitem .mframe { padding: 6px; }
 .md-gitem .mframe.is-photo { padding: 0; }
