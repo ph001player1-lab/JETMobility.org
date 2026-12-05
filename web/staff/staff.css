@@ -2154,6 +2154,7 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 .bt-chat-row__tags:empty { display: none; }
 .bt-style { display: grid; gap: 10px; }
 .bt-style__text { width: 100%; min-height: 320px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 1.45; resize: vertical; }
+.bt-budget { max-width: 12rem; }
 .bt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 
 /* Окно переписки с клиентом: сообщения пузырями, строка ввода ＋ · текст · 🎙 · ↑ */

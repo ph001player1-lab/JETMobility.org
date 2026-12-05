@@ -23,7 +23,8 @@
 
 import * as db from './db.js';
 import { askStructured } from './ai/claude.js';
-import { aiAllowed, aiSettings, AI_MODELS } from './itSettings.js';
+import { aiAllowed, aiSettings, aiMonthOf, AI_MODELS } from './itSettings.js';
+import { alertAdminsOnce } from './serverStats.js';
 import { botCatalog } from './fleet.js';
 import { listSeasons, allRates } from './price.js';
 import { applySiteContacts } from './siteContacts.js';
@@ -38,6 +39,11 @@ const AI_KEY = 'bots.client.ai';
 const MODEL_KEY = 'bots.client.model';
 const HANDOFF_KEY = 'bots.client.handoff';
 const LEAD_KEY = 'bots.client.lead';
+const BUDGET_KEY = 'bots.client.ai_budget_usd';
+// Свой месячный бюджет клиентского бота, $ (внутри общего лимита ИИ из «Настроек»); 0 — без своего
+const DEFAULT_BUDGET_USD = 20;
+// Ответов ИИ одному чату: больше — отвечает обычный бот (спам, зацикливание)
+export const CHAT_LIMIT = { hour: 30, day: 100 };
 
 /** Когда передавать менеджеру — список владельца («Боты» → ИИ-менеджер), здесь — стандартный */
 export const HANDOFF_DEFAULT = `Передавай менеджеру (intent «manager») только когда нужен человек:
@@ -74,11 +80,13 @@ db.raw.exec(`
     model     TEXT
   );
   CREATE INDEX IF NOT EXISTS bot_ai_log_at ON bot_ai_log (at);
+  CREATE INDEX IF NOT EXISTS bot_ai_log_chat ON bot_ai_log (chat_key, at);
 `);
 const q = {
   add: db.raw.prepare('INSERT INTO bot_ai_log (at, chat_key, step, intent, ok, error, ms, usd, model) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
   since: db.raw.prepare('SELECT COUNT(*) n, SUM(ok) ok, SUM(usd) usd, SUM(CASE WHEN intent = \'manager\' THEN 1 ELSE 0 END) manager FROM bot_ai_log WHERE at >= ?'),
-  lastError: db.raw.prepare('SELECT at, error FROM bot_ai_log WHERE ok = 0 ORDER BY id DESC LIMIT 1')
+  lastError: db.raw.prepare('SELECT at, error FROM bot_ai_log WHERE ok = 0 ORDER BY id DESC LIMIT 1'),
+  ofChat: db.raw.prepare('SELECT COUNT(*) n FROM bot_ai_log WHERE chat_key = ? AND at >= ?')
 };
 
 /* ---------------------------------------------------------- Настройки */
@@ -87,6 +95,7 @@ const q = {
 export function botAiSettings() {
   const model = db.getSetting(MODEL_KEY) || '';
   const handoff = db.getSetting(HANDOFF_KEY) || '';
+  const budget = Number(db.getSetting(BUDGET_KEY));
   return {
     on: db.getSetting(AI_KEY) !== 'off',
     model: AI_MODELS.some((m) => m.id === model) ? model : '',
@@ -96,12 +105,18 @@ export function botAiSettings() {
     handoffCustom: Boolean(handoff),
     // ИИ ведёт весь разговор (подбор с фото); выключено — обычный бот с меню, ИИ только на нестандартное
     lead: db.getSetting(LEAD_KEY) !== 'script',
+    budgetUsd: db.getSetting(BUDGET_KEY) !== null && Number.isFinite(budget) && budget >= 0 ? budget : DEFAULT_BUDGET_USD,
+    chatLimit: CHAT_LIMIT,
     keySet: Boolean(process.env.ANTHROPIC_API_KEY)
   };
 }
 
-export function saveBotAiSettings({ on, model, facts, handoff, lead }) {
+export function saveBotAiSettings({ on, model, facts, handoff, lead, budgetUsd }) {
   if (on !== undefined) db.setSetting(AI_KEY, on ? 'on' : 'off');
+  if (budgetUsd !== undefined && budgetUsd !== '') {
+    const v = Number(String(budgetUsd).replace(/[\s,]/g, ''));
+    if (Number.isFinite(v) && v >= 0 && v <= 100000) db.setSetting(BUDGET_KEY, String(Math.round(v * 100) / 100));
+  }
   if (lead !== undefined) db.setSetting(LEAD_KEY, lead ? 'ai' : 'script');
   if (model !== undefined) db.setSetting(MODEL_KEY, AI_MODELS.some((m) => m.id === model) ? model : '');
   if (facts !== undefined) db.setSetting(FACTS_KEY, String(facts || '').slice(0, 20000));
@@ -135,9 +150,59 @@ export function aiWanted(text) {
   return !GREETING.test(v);
 }
 
-/** Можно ли звать ИИ сейчас: включён во вкладке «Боты», есть ключ, не исчерпан лимит */
+/** Свой бюджет клиентского бота за месяц: потрачено, бюджет (0 — без своего), можно ли ещё */
+export function botBudget(now = Date.now()) {
+  const limit = botAiSettings().budgetUsd;
+  const { month, usd } = aiMonthOf('client_bot', now);
+  return { month, usd, limit, ok: !(limit > 0 && usd >= limit) };
+}
+
+/** Почему ИИ бота сейчас не отвечает: null — может; ai_no_key / ai_limit (общий) / bot_ai_budget (свой) */
+export function botAiBlock() {
+  const common = aiAllowed();
+  if (!common.ok) return common.code;
+  return botBudget().ok ? null : 'bot_ai_budget';
+}
+
+/** Можно ли звать ИИ сейчас: включён во вкладке «Боты», есть ключ, не исчерпан общий лимит и свой бюджет */
 export function aiReady() {
-  return botAiSettings().on && aiAllowed().ok;
+  return botAiSettings().on && !botAiBlock();
+}
+
+const chatNoted = new Map();
+
+/**
+ * Не слишком ли часто ИИ отвечает этому чату (за час и за сутки). Больше — отвечает обычный
+ * бот; админам — одно оповещение в сутки на чат.
+ */
+function chatWithinLimit(chat, now = Date.now()) {
+  const hour = q.ofChat.get(chat.key, new Date(now - 3600000).toISOString()).n;
+  const day = hour >= CHAT_LIMIT.hour ? hour : q.ofChat.get(chat.key, new Date(now - DAY_MS).toISOString()).n;
+  if (hour < CHAT_LIMIT.hour && day < CHAT_LIMIT.day) return true;
+  const noted = chatNoted.get(chat.key);
+  if (!noted || now - noted > 3600000) {
+    chatNoted.set(chat.key, now);
+    if (chatNoted.size > 2000) chatNoted.delete(chatNoted.keys().next().value);
+    const perHour = hour >= CHAT_LIMIT.hour;
+    console.log(`Client bot AI: ${chat.key} hit the per-chat limit (${perHour ? `${hour}/h` : `${day}/day`}) — the scripted bot answers`);
+    const who = `«${chat.name || chat.key}» (${chat.channel === 'telegram' ? 'Telegram' : 'WhatsApp'})`;
+    alertAdminsOnce(`bot_ai_chat_${chat.key}`, perHour
+      ? `🤖 Клиентский бот: чат ${who} — ${hour} ответов ИИ за час (предел ${CHAT_LIMIT.hour}). Похоже на спам или зацикливание: этому чату пока отвечает обычный бот с меню, ИИ вернётся сам через час.`
+      : `🤖 Клиентский бот: чат ${who} — ${day} ответов ИИ за сутки (предел ${CHAT_LIMIT.day}). Этому чату пока отвечает обычный бот с меню, ИИ вернётся сам.`, DAY_MS).catch(() => null);
+  }
+  return false;
+}
+
+/** Оповещение админам при 80 % и 100 % своего бюджета бота (по разу в месяц) */
+function checkBudget() {
+  const b = botBudget();
+  if (!(b.limit > 0)) return;
+  const pct = b.usd >= b.limit ? 100 : b.usd >= b.limit * 0.8 ? 80 : 0;
+  if (!pct) return;
+  const where = 'Бюджет: портал → «Боты» → «ИИ и стиль».';
+  alertAdminsOnce(`bot_ai_${pct}_${b.month}`, pct === 100
+    ? `🤖 Клиентский бот: бюджет ИИ ${b.limit} $ на месяц исчерпан (потрачено ${b.usd} $) — до следующего месяца клиентам отвечает обычный бот с меню. ${where}`
+    : `🤖 Клиентский бот: расход ИИ за месяц ${b.usd} $ — это 80% его бюджета ${b.limit} $. ${where}`, 40 * DAY_MS).catch(() => null);
 }
 
 /** Ведёт ли ИИ весь разговор (иначе — обычный бот с меню, ИИ только на нестандартное) */
@@ -318,6 +383,7 @@ const cleanReply = (v) => String(v || '').replace(/\*\*/g, '').trim().slice(0, 1
  * bot_ai_log (расход, ошибки). Ошибка, таймаут, лимит — null: отвечает обычный бот.
  */
 async function runAi(chat, step, rules, content, schema, normalize) {
+  if (!chatWithinLimit(chat)) return null;
   const started = Date.now();
   const system = [
     { type: 'text', text: `${rules}\n\n# When to hand over to a manager (owner's list)\n\n${botAiSettings().handoff}\n\n# Owner's style guide\n\n${style()}` },
@@ -340,6 +406,7 @@ async function runAi(chat, step, rules, content, schema, normalize) {
     return null;
   } finally {
     clearTimeout(timer);
+    try { checkBudget(); } catch (err) { console.error('Client bot AI budget check failed:', err.message); }
   }
 }
 

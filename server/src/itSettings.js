@@ -119,7 +119,8 @@ const q = {
   reminded: db.raw.prepare('SELECT 1 FROM it_reminders WHERE key = ?'),
   remind: db.raw.prepare('INSERT OR IGNORE INTO it_reminders (key, at) VALUES (?, ?)'),
   aiInsert: db.raw.prepare('INSERT INTO ai_usage (at, model, input_tokens, output_tokens, usd, purpose, by_email) VALUES (?, ?, ?, ?, ?, ?, ?)'),
-  aiMonth: db.raw.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(usd), 0) AS usd, COALESCE(SUM(input_tokens), 0) AS input, COALESCE(SUM(output_tokens), 0) AS output FROM ai_usage WHERE at >= ? AND at < ?')
+  aiMonth: db.raw.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(usd), 0) AS usd, COALESCE(SUM(input_tokens), 0) AS input, COALESCE(SUM(output_tokens), 0) AS output FROM ai_usage WHERE at >= ? AND at < ?'),
+  aiMonthOf: db.raw.prepare('SELECT COALESCE(SUM(usd), 0) AS usd FROM ai_usage WHERE at >= ? AND at < ? AND purpose = ?')
 };
 
 export class SettingsError extends Error {
@@ -455,13 +456,25 @@ export function aiSettings() {
   };
 }
 
-/** Расход на ИИ за текущий месяц (по Бангкоку) */
-export function aiMonth(now = Date.now()) {
+// Границы текущего месяца по Бангкоку (ISO)
+function monthBounds(now) {
   const month = bangkokToday(now).slice(0, 7);
   const from = new Date(Date.parse(`${month}-01T00:00:00Z`) - BANGKOK_MS).toISOString();
   const to = new Date(Date.parse(`${addMonths(`${month}-01`, 1)}T00:00:00Z`) - BANGKOK_MS).toISOString();
+  return { month, from, to };
+}
+
+/** Расход на ИИ за текущий месяц (по Бангкоку) */
+export function aiMonth(now = Date.now()) {
+  const { month, from, to } = monthBounds(now);
   const r = q.aiMonth.get(from, to);
   return { month, requests: r.n, usd: Math.round(r.usd * 100) / 100, inputTokens: r.input, outputTokens: r.output };
+}
+
+/** Расход на ИИ за текущий месяц по одной задаче (например, 'client_bot') */
+export function aiMonthOf(purpose, now = Date.now()) {
+  const { month, from, to } = monthBounds(now);
+  return { month, usd: Math.round(q.aiMonthOf.get(from, to, purpose).usd * 100) / 100 };
 }
 
 // Цена Claude за миллион токенов, $ (вход / выход) — для учёта расходов и лимита
@@ -486,7 +499,7 @@ export function recordAiUsage({ model, inputTokens = 0, outputTokens = 0, purpos
     const pct = m.usd >= limitUsd ? 100 : m.usd >= limitUsd * 0.8 ? 80 : 0;
     if (pct) {
       const text = pct === 100
-        ? `🤖 ИИ: расход за месяц ${m.usd} $ — лимит ${limitUsd} $ исчерпан, распознавание фото остановлено до следующего месяца. Поднять лимит: «Настройки» → «Модель ИИ».`
+        ? `🤖 ИИ: расход за месяц ${m.usd} $ — лимит ${limitUsd} $ исчерпан, ИИ остановлен до следующего месяца (фото, клиентский бот, помощник). Поднять лимит: «Настройки» → «Модель ИИ».`
         : `🤖 ИИ: расход за месяц ${m.usd} $ — это 80% лимита ${limitUsd} $.`;
       alertAdminsOnce(`ai_${pct}_${m.month}`, text, 40 * 86400000).catch(() => null);
     }

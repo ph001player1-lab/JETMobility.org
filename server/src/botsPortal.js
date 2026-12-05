@@ -27,10 +27,10 @@ import {
 } from './botChats.js';
 import { CLIENT_STYLE_DEFAULT } from './botStyle.js';
 import { directOf } from './requestDirect.js';
-import { botAiSettings, saveBotAiSettings, botAiToday } from './botAi.js';
+import { botAiSettings, saveBotAiSettings, botAiToday, botAiBlock, botBudget } from './botAi.js';
 import { sttHealth } from './stt.js';
 import { reminderSettings, saveReminderSettings, upcomingReminders, recentReminders, remindersTick } from './botReminders.js';
-import { aiSettings, aiAllowed, AI_MODELS } from './itSettings.js';
+import { aiSettings, AI_MODELS } from './itSettings.js';
 
 const STYLE_KEY = 'bots.client.style';
 const NOT_TAKEN_MIN = 15;
@@ -86,7 +86,7 @@ export async function botsOverview(staff, req, res) {
     client: {
       wa: { configured: wa.configured, connected: wa.connected, status: wa.status, me: wa.me || null, group: wa.groupSubject || null },
       telegram: Boolean(config.telegram.token), mode: wabotSettings().mode, today: todayCounts(),
-      ai: { on: botAiSettings().on, allowed: aiAllowed().ok, reason: aiAllowed().code || null, ...botAiToday() },
+      ai: { on: botAiSettings().on, allowed: !botAiBlock(), reason: botAiBlock(), ...botAiToday() },
       voice: await sttHealth().then((h) => ({ on: Boolean(process.env.STT_URL), ready: Boolean(h?.ready), model: h?.model || null, error: h?.error || null, down: !h }))
     },
     observer: observerStatus(),
@@ -209,14 +209,14 @@ export async function botsSettings(staff, req, res) {
       console.log(`Client bot hand-off rules ${botAiSettings().handoffCustom ? 'saved' : 'reset to default'} by ${staff.email}`);
     }
     if (body.ai && typeof body.ai === 'object') {
-      saveBotAiSettings({ on: Boolean(body.ai.on), model: String(body.ai.model || ''), facts: String(body.ai.facts ?? ''), ...('lead' in body.ai ? { lead: Boolean(body.ai.lead) } : {}) });
-      console.log(`Client bot AI settings saved by ${staff.email}: ${body.ai.on ? 'on' : 'off'}${body.ai.lead === false ? ', scripted menu' : ''}`);
+      saveBotAiSettings({ on: Boolean(body.ai.on), model: String(body.ai.model || ''), facts: String(body.ai.facts ?? ''), ...('lead' in body.ai ? { lead: Boolean(body.ai.lead) } : {}), ...('budgetUsd' in body.ai ? { budgetUsd: String(body.ai.budgetUsd ?? '') } : {}) });
+      console.log(`Client bot AI settings saved by ${staff.email}: ${body.ai.on ? 'on' : 'off'}${body.ai.lead === false ? ', scripted menu' : ''}, budget ${botAiSettings().budgetUsd} $`);
     }
   }
   const saved = db.getSetting(STYLE_KEY) || '';
   sendJson(res, 200, {
     style: saved || CLIENT_STYLE_DEFAULT, custom: Boolean(saved), defaultLength: CLIENT_STYLE_DEFAULT.length,
-    ai: { ...botAiSettings(), models: AI_MODELS.map((m) => ({ id: m.id, name: m.name })), defaultModel: aiSettings().model, allowed: aiAllowed().ok, reason: aiAllowed().code || null },
+    ai: { ...botAiSettings(), models: AI_MODELS.map((m) => ({ id: m.id, name: m.name })), defaultModel: aiSettings().model, allowed: !botAiBlock(), reason: botAiBlock(), spentUsd: botBudget().usd, commonLimitUsd: aiSettings().limitUsd },
     reminders: { ...reminderSettings(), upcoming: await upcomingReminders(), recent: recentReminders(20) }
   });
 }

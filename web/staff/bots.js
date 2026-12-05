@@ -60,11 +60,14 @@
       </li>`).join('')}</ul>`;
     }
 
+    /** Почему ИИ бота не отвечает — ключ перевода */
+    const blockKey = (reason) => ({ ai_limit: 'bt.aiLimit', bot_ai_budget: 'bt.aiBudgetOut' }[reason] || 'bt.aiNoKey');
+
     /** Строка «Ответы ИИ» в сводке: включён ли, сколько ответил сегодня, к менеджеру, расход, последняя ошибка */
     function aiLine(ai) {
       if (!ai) return '—';
       if (!ai.on) return `⚪ ${esc(t('bt.aiOff'))}`;
-      if (!ai.allowed) return `🟠 ${esc(t(ai.reason === 'ai_limit' ? 'bt.aiLimit' : 'bt.aiNoKey'))}`;
+      if (!ai.allowed) return `🟠 ${esc(t(blockKey(ai.reason)))}`;
       const err = ai.lastError && Date.now() - Date.parse(ai.lastError.at) < 86400000 ? `<br><span class="muted">⚠️ ${esc(t('bt.aiErr', { time: when(ai.lastError.at), error: ai.lastError.error }))}</span>` : '';
       return `✅ ${esc(t('bt.aiLine', { calls: ai.ok, manager: ai.manager, usd: ai.usd.toFixed(2) }))}${err}`;
     }
@@ -168,12 +171,14 @@
       return `<section class="card bt-card">
         <h3>🤖 ${esc(t('bt.aiTitle'))}</h3>
         <p class="muted jr-small">${esc(t('bt.aiTip'))}</p>
-        ${!ai.keySet ? `<p class="md-status is-error">${esc(t('bt.aiNoKey'))}</p>` : ai.reason === 'ai_limit' ? `<p class="md-status is-error">${esc(t('bt.aiLimit'))}</p>` : ''}
+        ${!ai.keySet ? `<p class="md-status is-error">${esc(t('bt.aiNoKey'))}</p>` : ai.reason ? `<p class="md-status is-error">${esc(t(blockKey(ai.reason)))}</p>` : ''}
         <form class="bt-style" data-bt-ai-form>
           <label class="check"><input type="checkbox" name="on"${ai.on ? ' checked' : ''}> ${esc(t('bt.aiOn'))}</label>
           <label class="check"><input type="checkbox" name="lead"${ai.lead ? ' checked' : ''}> ${esc(t('bt.aiLead'))}</label>
           <p class="muted jr-small">${esc(t('bt.aiLeadTip'))}</p>
           <label class="field">${esc(t('bt.aiModel'))}<select name="model">${models}</select></label>
+          <label class="field">${esc(t('bt.aiBudget'))}<input class="search bt-budget" type="number" name="budgetUsd" min="0" max="100000" step="1" inputmode="decimal" value="${esc(String(ai.budgetUsd ?? ''))}"></label>
+          <p class="muted jr-small">${esc(t('bt.aiBudgetTip', { spent: Number(ai.spentUsd || 0).toFixed(2), common: ai.commonLimitUsd ?? '—', hour: ai.chatLimit?.hour ?? '—', day: ai.chatLimit?.day ?? '—' }))}</p>
           <label class="field">${esc(t('bt.aiFacts'))}
             <textarea class="search bt-style__text bt-style__text--facts" name="facts" rows="8" placeholder="${esc(t('bt.aiFactsPh'))}">${esc(ai.facts)}</textarea></label>
           <p class="muted jr-small">${esc(t('bt.aiFactsTip'))}</p>
@@ -537,7 +542,7 @@
       if (aiForm) {
         event.preventDefault();
         const el = aiForm.elements;
-        api('/bots/settings', { body: { ai: { on: el.on.checked, lead: el.lead.checked, model: el.model.value, facts: el.facts.value } } })
+        api('/bots/settings', { body: { ai: { on: el.on.checked, lead: el.lead.checked, model: el.model.value, facts: el.facts.value, budgetUsd: el.budgetUsd.value } } })
           .then((s) => { st.style = s; st.aiMsg = { kind: 'ok', text: t('bt.styleSaved') }; document.activeElement?.blur(); ctx.rerender(); load(); })
           .catch(() => { st.aiMsg = { kind: 'error', text: t('bt.failed') }; ctx.rerender(); });
         return true;
