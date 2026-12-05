@@ -304,8 +304,8 @@ ${reviews()}`;
 /**
  * Ряд моделей на кнопке раздела — разные типы техники, а не только разные цены:
  * у скутеров маленький Filano, средний Click, большой ADV и длинный Forza; у машин
- * седан, пикап (оранжевый Ford Ranger), внедорожник (Deepal) и минивэн; у мотоциклов
- * дорожный, кроссовый, чоппер и «монстр». На каждом месте — первая модель парка,
+ * Haval (нет его — седан), пикап (оранжевый Ford Ranger), внедорожник (Deepal) и минивэн;
+ * у мотоциклов дорожный, Suzuki Boulevard, Harley и «монстр». На каждом месте — первая модель парка,
  * подходящая под образцы (адрес модели на сайте), по порядку.
  */
 const LINEUP_SLOTS = {
@@ -316,15 +316,15 @@ const LINEUP_SLOTS = {
     [/forza-350/, /forza|xmax|tmax/]
   ],
   car: [
-    [/corolla/, /sylphy|civic|camry|city|cruze|almera|yaris|mg3/],
+    [/haval/, /corolla|sylphy|civic|camry|city|cruze|almera|yaris|mg3/],
     [/ford-ranger-4wd/, /ranger|hilux|navara|triton|d-max/],
-    [/deepal/, /everest|fortuner|captiva|haval|cr-v|mg-hs|c-hr|ecosport|mg-zs|byd/],
+    [/deepal/, /everest|fortuner|captiva|cr-v|mg-hs|c-hr|ecosport|mg-zs|byd/],
     [/staria/, /veloz|innova|alphard|carnival|xpander/]
   ],
   motorcycle: [
     [/tracer/, /versys|niken|cbr|ninja|cb650|cb500|trident|xsr/],
-    [/hypermotard/, /crf|klx|ktm|enduro|scrambler/],
-    [/harley/, /boulevard|vulcan|rebel|bobber|meteor/],
+    [/boulevard/, /hypermotard|crf|klx|ktm|enduro|scrambler/],
+    [/harley/, /vulcan|rebel|bobber|meteor/],
     [/monster/, /diavel|streetfighter|mt-|z900/]
   ]
 };
