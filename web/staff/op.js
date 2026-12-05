@@ -957,6 +957,8 @@
     function onSubmit(event) {
       if (!event.target.matches?.('#op-dialog [data-op-form]')) return;
       event.preventDefault();
+      // Уже отправлено — второй раз не жмём (повтор сервер всё равно не выполнит)
+      if (st.busy) return;
       clearTimeout(saveTimer);
       act('apply', async () => {
         const r = await api('/op/draft/apply', { body: { id: st.draft.id, form: st.draft.form } });

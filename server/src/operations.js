@@ -41,17 +41,17 @@ import { HttpError, sendJson, readJson, readBody } from './http.js';
 import { can } from './roles.js';
 import { isOwnerOrAdmin, mayKind, anyKind, allowedOps } from './opPerms.js';
 import { todayIso } from './dates.js';
-import { getVehicle, updateVehicleStats, setRepair } from './fleetStore.js';
+import { getVehicle, vehicleByPlate, updateVehicleStats, setRepair } from './fleetStore.js';
 import { isSold } from './sold.js';
 import { invalidateFleet, getPortalSnapshot, getFleet, plateKey } from './fleet.js';
 import { quotePlate } from './pricing.js';
 import { rentalDays } from './format.js';
-import { addStatusEvent, eventReport, setEventWa, invalidateStatuses, addCheck, StatusError } from './vehicleStatus.js';
+import { addStatusEvent, eventReport, setEventWa, invalidateStatuses, addCheck, StatusError, eventsOfOp, undoEvent } from './vehicleStatus.js';
 import { postFleetEvent } from './wabot.js';
-import { saveDocument, contractFor, contractById, addDocPhotos, docBrief, savePendingPhotos, DocError } from './documents.js';
+import { saveDocument, deleteDocument, contractFor, contractById, addDocPhotos, docBrief, savePendingPhotos, DocError } from './documents.js';
 import { archivePhotos } from './vehicleMedia.js';
 import { currentRates } from './finance.js';
-import { addCashMove, moveById, cancelMove } from './cashMoves.js';
+import { addCashMove, moveById, cancelMove, movesOfOp } from './cashMoves.js';
 import { opScope, currentOpId } from './opContext.js';
 import { presetSwapMode } from './deals.js';
 import { recognizeOperation, OP_KINDS, SERVICE_ACTIONS, EXPENSE_CATEGORIES, PAY_METHODS, INCOME_CATEGORIES } from './ai/operation.js';
@@ -65,6 +65,11 @@ const DRAFTS_DIR = path.join(config.dataDir, 'op-drafts');
 // Фото в «＋ Операция» на любом шаге (бронь, выдача, возврат…) — до 20
 const MAX_DRAFT_PHOTOS = 20;
 const DRAFT_DAYS = 7;
+// Подтверждение, которое идёт дольше 15 минут, считаем прерванным
+const STUCK_MS = 15 * 60000;
+// Повтор того же подтверждения в течение 10 минут — тот же ответ, без второй операции
+const REPLAY_MS = 10 * 60000;
+const SYSTEM = { email: 'system', name: 'Система' };
 
 db.raw.exec(`
   CREATE TABLE IF NOT EXISTS expenses (
@@ -127,7 +132,13 @@ const q = {
   draft: db.raw.prepare('SELECT * FROM op_drafts WHERE id = ?'),
   myOpen: db.raw.prepare("SELECT * FROM op_drafts WHERE staff_email = ? AND status = 'open' ORDER BY updated_at DESC LIMIT 20"),
   oldOpen: db.raw.prepare("SELECT id FROM op_drafts WHERE status = 'open' AND updated_at < ?"),
-  draftSave: db.raw.prepare('UPDATE op_drafts SET hint = ?, note = ?, photos = ?, proposal = ?, form = ?, status = ?, result = ?, version = version + 1, updated_at = ? WHERE id = ?')
+  draftSave: db.raw.prepare('UPDATE op_drafts SET hint = ?, note = ?, photos = ?, proposal = ?, form = ?, status = ?, result = ?, version = version + 1, updated_at = ? WHERE id = ?'),
+  // Подтверждение: черновик «захватывается» одной командой — второй такой же запрос его уже не получит
+  claim: db.raw.prepare("UPDATE op_drafts SET status = 'applying', updated_at = ? WHERE id = ? AND status = 'open'"),
+  release: db.raw.prepare("UPDATE op_drafts SET status = 'open', updated_at = ? WHERE id = ? AND status = 'applying'"),
+  stuck: db.raw.prepare("SELECT * FROM op_drafts WHERE status = 'applying' AND updated_at < ?"),
+  expOfOp: db.raw.prepare('SELECT id FROM expenses WHERE op_id = ? AND deleted_at IS NULL'),
+  expDrop: db.raw.prepare('UPDATE expenses SET deleted_at = ?, deleted_by = ?, deleted_reason = ? WHERE id = ? AND deleted_at IS NULL')
 };
 
 const CATEGORY_RU = {
@@ -265,6 +276,12 @@ function cleanupDrafts() {
     removeDraftFiles(id);
   }
   if (old.length) console.log(`Operation drafts: ${old.length} old draft(s) removed`);
+  // Подтверждение прервалось (перезапуск сервера посреди операции): записанное — отменить, черновик — снова открыть
+  for (const row of q.stuck.all(new Date(Date.now() - STUCK_MS).toISOString())) {
+    rollbackOp(row, [], SYSTEM, 'операция прервана перезапуском сервера')
+      .catch((err) => console.error(`Operation #${row.id} rollback failed:`, err.message))
+      .finally(() => q.release.run(new Date().toISOString(), row.id));
+  }
 }
 setInterval(() => { try { cleanupDrafts(); } catch (err) { console.error('Draft cleanup failed:', err.message); } }, 3600000).unref();
 
@@ -574,7 +591,10 @@ async function setStatus(vehicle, input, staff, images = []) {
 
 const docCall = (fn) => {
   try {
-    return fn();
+    const id = fn();
+    // Документы, созданные операцией, — чтобы удалить их, если операция не дойдёт до конца
+    opScope.getStore()?.docs?.push(id);
+    return id;
   } catch (err) {
     if (err instanceof DocError) throw new HttpError(400, err.code);
     throw err;
@@ -820,10 +840,62 @@ async function newClient(form, staff) {
   }
 }
 
+/**
+ * Операция упала на середине: отменить всё, что она успела записать, — как «Отменить»
+ * во вкладке «Операции»: деньги и расходы помечаются отменёнными, статусы снимаются,
+ * созданные документы удаляются. Если в группу уже ушёл отчёт — туда же «Cancelled».
+ */
+async function rollbackOp(row, docs, staff, reason) {
+  const kind = parse(row.form, {})?.kind || '';
+  const at = new Date().toISOString();
+  let posted = false;
+  let undone = 0;
+  for (const m of movesOfOp(row.id)) if (!m.deleted_at && cancelMove(m.id, staff, reason)) undone += 1;
+  for (const x of q.expOfOp.all(row.id)) {
+    undone += q.expDrop.run(at, staff.name || staff.email, reason, x.id).changes;
+    posted = true;
+  }
+  for (const e of eventsOfOp(row.id).filter((x) => !x.undone_at)) {
+    try {
+      undoEvent(e.id, staff);
+      undone += 1;
+      posted ||= e.wa_status === 'sent';
+    } catch (err) {
+      console.error(`Operation #${row.id} rollback: status #${e.id} not undone:`, err.code || err.message);
+    }
+    // Ремонт — как было до операции
+    const v = vehicleByPlate(e.plate);
+    if (v && e.kind === 'service') setRepair(v.id, 'ok', staff.email);
+    if (v && kind === 'service' && e.kind === 'free') setRepair(v.id, 'in_repair', staff.email);
+  }
+  for (const id of docs) {
+    try {
+      deleteDocument(id, staff);
+      undone += 1;
+    } catch (err) {
+      console.error(`Operation #${row.id} rollback: document #${id} not removed:`, err.code || err.message);
+    }
+  }
+  invalidateFleet();
+  invalidateStatuses();
+  if (posted) {
+    await postFleetEvent(['Cancelled', `Operation «${kind}» not completed — nothing is recorded`, `[portal #op${row.id} · ${staff.name || staff.email}]`].join('\n'))
+      .catch((err) => console.error(`Operation #${row.id} rollback: group not told:`, err.message));
+  }
+  if (undone) console.log(`Operation #${row.id} («${kind}») rolled back: ${undone} record(s) — ${reason}`);
+}
+
 /** POST /api/staff/op/draft/apply { id, form } — подтвердить: выполнить, черновик закрыть, фото удалить */
 export async function opDraftApply(staff, req, res) {
   const body = await readJson(req, 256 * 1024);
-  const row = myDraft(staff, body.id);
+  const row = myDraft(staff, body.id, false);
+  // Тот же запрос ещё раз (двойное нажатие, повтор после обрыва связи) — тот же ответ, без второй операции
+  if (row.status === 'done' && row.done_at && Date.now() - Date.parse(row.done_at) < REPLAY_MS) {
+    const form = parse(row.form, {});
+    return sendJson(res, 200, { ok: true, kind: form.kind, done: parse(row.result, []), draft: draftView(row), repeated: true });
+  }
+  if (row.status === 'applying') throw new HttpError(409, 'op_in_progress');
+  if (row.status !== 'open') throw new HttpError(409, 'draft_closed');
   const form = body.form || parse(row.form, null);
   const kind = OP_KINDS.includes(form?.kind) ? form.kind : null;
   if (!kind || kind === 'issue') throw new HttpError(400, 'bad_kind');
@@ -841,7 +913,18 @@ export async function opDraftApply(staff, req, res) {
     form.income = { ...inc, vehicleId: form.vehicleId || inc.vehicleId || null, contractId: form.contractId || inc.contractId || null };
     if (!form.income.payer && form.clientName) form.income.payer = form.clientName;
   }
-  const done = await opScope.run({ opId: row.id }, () => applyOp(kind, form, draftBuffers(row), kinds, staff));
+  if (!q.claim.run(new Date().toISOString(), row.id).changes) throw new HttpError(409, 'op_in_progress');
+  const docs = [];
+  let done;
+  try {
+    done = await opScope.run({ opId: row.id, docs }, () => applyOp(kind, form, draftBuffers(row), kinds, staff));
+  } catch (err) {
+    // Ничего не должно остаться наполовину: записанное — отменить, черновик — снова открыть
+    await rollbackOp({ ...row, form: JSON.stringify(form) }, docs, staff, `операция не завершена: ${err.code || err.message}`)
+      .catch((e) => console.error(`Operation #${row.id} rollback failed:`, e.message));
+    q.release.run(new Date().toISOString(), row.id);
+    throw err;
+  }
   // Бронь на нового клиента (не из базы) — клиент в базу
   if (kind === 'booking' && !form.clientId) {
     const added = await newClient(form, staff);
