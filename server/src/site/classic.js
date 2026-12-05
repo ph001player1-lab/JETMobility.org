@@ -301,6 +301,33 @@ ${reviews()}`;
   return layout(ctx, homeMeta(ctx), main);
 }
 
+/**
+ * Внизу страницы раздела — крупные кнопки на два других раздела (долистал до низа
+ * мотоциклов — сразу видно скутеры и автомобили). На кнопке — фото одной модели раздела.
+ */
+function otherCategories(ctx, data, type) {
+  const { lang, t } = ctx;
+  const tiles = NAV_ORDER.filter((x) => x !== type).map((other) => {
+    const list = (data.models || []).filter((m) => m.type === other && !m.soldOut && m.photo);
+    // Фото на прозрачном фоне смотрится лучше, свободная сейчас — лучше занятой
+    const pick = list.find((m) => !isFullPhoto(m.photo) && m.availableNow !== false) || list.find((m) => !isFullPhoto(m.photo)) || list[0];
+    const category = CATEGORY_BY_TYPE[other];
+    return `
+          <a class="cl-other" href="${pagePath(lang, { kind: 'category', type: other })}" data-reveal>
+            <span class="cl-other__text"><b>${esc(t(NAV_KEY[other]))} <span aria-hidden="true">→</span></b><small>${esc(t(`sec.${category}`))}</small></span>
+            <span class="cl-other__media${pick && isFullPhoto(pick.photo) ? ' is-photo' : ''}" aria-hidden="true">${photoTag(pick || { type: other }, { width: 320, height: 220 })}</span>
+          </a>`;
+  }).join('');
+  return `
+    <section class="cl-section cl-others-wrap">
+      <div class="cl-wrap">
+        <h2 class="cl-others__title" data-reveal>${esc(t('others.title'))}</h2>
+        <div class="cl-others">${tiles}
+        </div>
+      </div>
+    </section>`;
+}
+
 export function renderCategory(ctx, data, type) {
   const { t } = ctx;
   const category = CATEGORY_BY_TYPE[type];
@@ -321,6 +348,7 @@ ${search(ctx, type, true)}
         ${data.error || !items.length ? emptyText(ctx, data.error) : `<div class="cl-grid">${items.map((item) => card(ctx, item)).join('')}\n        </div>`}
       </div>
     </section>
+${otherCategories(ctx, data, type)}
 ${services(ctx)}
 ${contact(ctx)}
 ${reviews()}`;
