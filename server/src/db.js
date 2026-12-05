@@ -357,7 +357,9 @@ export function archiveRequest(id, archived, by) {
 export function markEventProcessed(key) {
   const result = db.prepare('INSERT OR IGNORE INTO processed_events (key, processed_at) VALUES (?, ?)').run(String(key), nowIso());
   if (Math.random() < 0.01) {
-    db.prepare("DELETE FROM processed_events WHERE processed_at < datetime('now', '-3 days')").run();
+    // processed_at — ISO-строка из JS; границу считаем так же (datetime() SQLite дал бы
+    // другой формат, и строки сравнивались бы неверно)
+    db.prepare('DELETE FROM processed_events WHERE processed_at < ?').run(new Date(Date.now() - 3 * 86400000).toISOString());
   }
   return result.changes === 1;
 }

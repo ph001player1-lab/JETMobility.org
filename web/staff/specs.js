@@ -82,7 +82,7 @@
   /** Русская форма слова после числа: 1 место, 2 места, 5 мест */
   function ruForm(term, prevNumber) {
     if (!term.ruForms || !prevNumber) return term.ru;
-    const n = Number(String(prevNumber).split(/[–\-]/).pop().replace(',', '.'));
+    const n = Number(String(prevNumber).split(/[–-]/).pop().replace(',', '.'));
     if (!Number.isFinite(n) || !Number.isInteger(n)) return term.ruForms.few;
     return term.ruForms[new Intl.PluralRules('ru').select(n)] || term.ru;
   }

@@ -652,7 +652,6 @@ function needVehicle(id) {
   return v;
 }
 
-const VEHICLE_KINDS = new Set(Object.keys(VEHICLE_CAPTION));
 // Фото документов клиента: в группу WhatsApp — да, в архив техники и на сервер — нет
 const DOC_KINDS = new Set(['passport', 'licence', 'id_card', 'booking']);
 

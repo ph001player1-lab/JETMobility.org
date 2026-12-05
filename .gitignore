@@ -1,2 +1,17 @@
 # Зависимости (ставятся npm install / npm ci)
 node_modules/
+
+# Python: скомпилированные файлы (stt/)
+__pycache__/
+*.py[cod]
+
+# Секреты — только на сервере в /opt/kokon/.env, никогда в git
+.env
+.env.*
+*.pem
+google-sa*.json
+
+# Мусор систем и редакторов
+.DS_Store
+Thumbs.db
+*.log

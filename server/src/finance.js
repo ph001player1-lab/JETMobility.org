@@ -97,7 +97,6 @@ export function valueOf(line, rates) {
 }
 
 // Статьи: начислено клиенту (выручка), получено, депозиты, возвраты, ожидается
-const REVENUE_KEYS = ['rent', 'rent_delivery', 'delivery', 'pickup_fee', 'helmet_fee', 'box', 'child_seat', 'overtime', 'fuel_fee', 'extension'];
 const REVENUE_KINDS = new Set(['issue', 'extension', 'payment', 'changed']);
 const IN_KEYS = ['booking_received', 'received', 'extra_received'];
 const OUT_KEYS = ['returned', 'return_deposit'];

@@ -18,7 +18,7 @@ const rules = {
 };
 
 export default [
-  { ignores: ['**/node_modules/**', 'app.js', 'web/site/vendor/**', 'web/staff/qrcode.js'] },
+  { ignores: ['**/node_modules/**', 'web/site/vendor/**', 'web/staff/qrcode.js'] },
   {
     // Сервер, наблюдатель, WhatsApp-бот, тесты, служебные скрипты — Node, ES-модули
     files: ['server/**/*.js', 'observer/**/*.js', 'wabot/**/*.js', 'tools/**/*.js', 'eslint.config.js'],
