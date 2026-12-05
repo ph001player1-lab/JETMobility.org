@@ -13,6 +13,49 @@
   const STAGES = ['new', 'taken', 'booked', 'rental'];
   const LINKS = ['site', 'tg', 'wa'];
 
+  /* ------------------------------------------------------------ QR-код */
+
+  function qrOf(text) {
+    const qr = window.qrcode(0, 'M');
+    qr.addData(text);
+    qr.make();
+    return qr;
+  }
+
+  function qrSvg(text) {
+    try {
+      return qrOf(text).createSvgTag({ cellSize: 6, margin: 4, scalable: true });
+    } catch {
+      return '';
+    }
+  }
+
+  /** PNG для печати: 1024 px, белое поле вокруг */
+  function downloadQr(text, name) {
+    const qr = qrOf(text);
+    const n = qr.getModuleCount();
+    const margin = 4;
+    const cell = Math.floor(1024 / (n + margin * 2));
+    const size = cell * (n + margin * 2);
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, size, size);
+    g.fillStyle = '#000';
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) g.fillRect((c + margin) * cell, (r + margin) * cell, cell, cell);
+    const a = document.createElement('a');
+    a.href = canvas.toDataURL('image/png');
+    a.download = `${name}.png`;
+    document.body.append(a);
+    a.click();
+    a.remove();
+  }
+
+  // Те же QR-коды — в «Маркетинге» (ссылки источника)
+  window.JR_QR = { svg: qrSvg, download: downloadQr };
+
   function create(ctx) {
     const { api, t, esc } = ctx;
     const st = {
@@ -41,46 +84,6 @@
         st.failed = err.code === 'no_cabinet' ? t('cab.noCabinet') : t('cab.loadFailed');
       }
       ctx.rerender();
-    }
-
-    /* ------------------------------------------------------------ QR-код */
-
-    function qrOf(text) {
-      const qr = window.qrcode(0, 'M');
-      qr.addData(text);
-      qr.make();
-      return qr;
-    }
-
-    function qrSvg(text) {
-      try {
-        return qrOf(text).createSvgTag({ cellSize: 6, margin: 4, scalable: true });
-      } catch {
-        return '';
-      }
-    }
-
-    /** PNG для печати: 1024 px, белое поле вокруг */
-    function downloadQr(text, name) {
-      const qr = qrOf(text);
-      const n = qr.getModuleCount();
-      const margin = 4;
-      const cell = Math.floor(1024 / (n + margin * 2));
-      const size = cell * (n + margin * 2);
-      const canvas = document.createElement('canvas');
-      canvas.width = size;
-      canvas.height = size;
-      const g = canvas.getContext('2d');
-      g.fillStyle = '#fff';
-      g.fillRect(0, 0, size, size);
-      g.fillStyle = '#000';
-      for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) g.fillRect((c + margin) * cell, (r + margin) * cell, cell, cell);
-      const a = document.createElement('a');
-      a.href = canvas.toDataURL('image/png');
-      a.download = `${name}.png`;
-      document.body.append(a);
-      a.click();
-      a.remove();
     }
 
     /* ------------------------------------------------------------ Экран */

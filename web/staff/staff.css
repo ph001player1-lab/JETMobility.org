@@ -1100,6 +1100,9 @@ li.fin-j--bad { border-radius: 8px; padding: 6px 8px; }
 .mk-link { display: grid; gap: 3px; font-size: 13px; color: var(--muted); }
 .mk-link div { display: flex; gap: 6px; }
 .mk-link input { flex: 1; min-width: 0; font-size: 13px; }
+.mk-link div.mk-link__btns { flex-wrap: wrap; }
+.mk-link div.mk-qr { display: block; width: min(220px, 100%); padding: 8px; background: #fff; border-radius: 12px; border: 1px solid var(--line); }
+.mk-qr svg { display: block; width: 100%; height: auto; }
 .mk-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .mk-form { display: grid; gap: 10px; }
 .mk-form textarea { width: 100%; resize: vertical; }

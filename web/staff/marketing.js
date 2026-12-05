@@ -61,7 +61,7 @@
     const { api, esc } = ctx;
     const st = {
       period: 'month', data: null, failed: null, view: 'map', selected: 'hq', editing: null, placing: null, msg: null,
-      sky: 'auto', hover: null, delAsk: false, wabot: null
+      sky: 'auto', hover: null, delAsk: false, wabot: null, qr: null
     };
     const canEdit = () => Boolean(st.data?.canEdit);
     const sources = () => (st.data?.sources || []);
@@ -1092,9 +1092,16 @@
     const status = () => (st.msg ? `<p class="md-status is-${st.msg.kind === 'error' ? 'error' : 'ok'}" role="status">${esc(st.msg.text)}</p>` : '');
 
     function linksBlock(s) {
-      const items = [[trRu('Ссылка на сайт'), s.links.site], [trRu('Ссылка на Telegram-бота'), s.links.tg], [trRu('Ссылка на WhatsApp'), s.links.wa]].filter(([, v]) => v);
-      return `<div class="mk-links">${items.map(([l, v]) => `
-        <div class="mk-link"><span>${l}</span><div><input class="search" readonly value="${esc(v)}" aria-label="${esc(l)}"><button type="button" class="btn btn--small" data-mk-copy="${esc(v)}">${trRu('Копировать')}</button></div></div>`).join('')}
+      const items = [['site', trRu('Ссылка на сайт'), s.links.site], ['tg', trRu('Ссылка на Telegram-бота'), s.links.tg], ['wa', trRu('Ссылка на WhatsApp'), s.links.wa]].filter(([, , v]) => v);
+      // У каждой ссылки — QR-код: показать и скачать картинкой (для печати, визиток, стоек)
+      return `<div class="mk-links">${items.map(([k, l, v]) => {
+        const open = st.qr === `${s.id}:${k}`;
+        return `
+        <div class="mk-link"><span>${l}</span><div><input class="search" readonly value="${esc(v)}" aria-label="${esc(l)}"><button type="button" class="btn btn--small" data-mk-copy="${esc(v)}">${trRu('Копировать')}</button></div>
+          <div class="mk-link__btns"><button type="button" class="btn btn--small" data-mk-qr="${k}" aria-expanded="${open}">${open ? trRu('Скрыть QR') : trRu('QR-код')}</button>
+            <button type="button" class="btn btn--small" data-mk-qrdl="${k}">⬇ ${trRu('Скачать QR')}</button></div>
+          ${open && window.JR_QR ? `<div class="mk-qr">${window.JR_QR.svg(v)}</div>` : ''}</div>`;
+      }).join('')}
         ${!s.links.tg || !s.links.wa ? ('<p class="mk-tip">' + trRu('Ссылки на ботов появятся, когда в настройках (кнопка «Офис» на карте) будут номер WhatsApp и имя Telegram-бота.') + '</p>') : ''}</div>`;
     }
 
@@ -1385,6 +1392,18 @@
       if (el.closest('[data-mk-delask]')) { st.delAsk = true; refreshPanel(); return true; }
       const del = el.closest('[data-mk-delete]');
       if (del) { const id = Number(del.dataset.mkDelete); st.editing = null; st.delAsk = false; st.selected = 'hq'; call('/marketing/source/delete', { id }, trRu('Источник удалён.')); return true; }
+      // QR-код ссылки выбранного источника: показать / скачать PNG
+      const qrBtn = el.closest('[data-mk-qr], [data-mk-qrdl]');
+      if (qrBtn) {
+        const src = byId(st.selected);
+        const key = qrBtn.dataset.mkQr || qrBtn.dataset.mkQrdl;
+        const url = src?.links?.[key];
+        if (!url || !window.JR_QR) return true;
+        if (qrBtn.dataset.mkQrdl) { window.JR_QR.download(url, `qr-${src.code}-${key}`); return true; }
+        st.qr = st.qr === `${src.id}:${key}` ? null : `${src.id}:${key}`;
+        refreshPanel();
+        return true;
+      }
       const copy = el.closest('[data-mk-copy]');
       if (copy) {
         const text = copy.dataset.mkCopy;
