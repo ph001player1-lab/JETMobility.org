@@ -471,7 +471,7 @@ async function handleClient(c, rawBody) {
     lastReply.set(c.key, { text, at: Date.now() });
     if (lastReply.size > 2000) lastReply.delete(lastReply.keys().next().value);
     await wabotSend(c.jid, text);
-  });
+  }, (photo, caption) => wabotSendImage(c.jid, photo.toString('base64'), caption));
   const chat = {
     channel: 'whatsapp', key: c.key, id: c.jid, name: c.name, phone: c.phone ? `+${c.phone}` : null, ui,
     managerOption: true,

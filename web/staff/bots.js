@@ -171,6 +171,8 @@
         ${!ai.keySet ? `<p class="md-status is-error">${esc(t('bt.aiNoKey'))}</p>` : ai.reason === 'ai_limit' ? `<p class="md-status is-error">${esc(t('bt.aiLimit'))}</p>` : ''}
         <form class="bt-style" data-bt-ai-form>
           <label class="check"><input type="checkbox" name="on"${ai.on ? ' checked' : ''}> ${esc(t('bt.aiOn'))}</label>
+          <label class="check"><input type="checkbox" name="lead"${ai.lead ? ' checked' : ''}> ${esc(t('bt.aiLead'))}</label>
+          <p class="muted jr-small">${esc(t('bt.aiLeadTip'))}</p>
           <label class="field">${esc(t('bt.aiModel'))}<select name="model">${models}</select></label>
           <label class="field">${esc(t('bt.aiFacts'))}
             <textarea class="search bt-style__text bt-style__text--facts" name="facts" rows="8" placeholder="${esc(t('bt.aiFactsPh'))}">${esc(ai.facts)}</textarea></label>
@@ -535,7 +537,7 @@
       if (aiForm) {
         event.preventDefault();
         const el = aiForm.elements;
-        api('/bots/settings', { body: { ai: { on: el.on.checked, model: el.model.value, facts: el.facts.value } } })
+        api('/bots/settings', { body: { ai: { on: el.on.checked, lead: el.lead.checked, model: el.model.value, facts: el.facts.value } } })
           .then((s) => { st.style = s; st.aiMsg = { kind: 'ok', text: t('bt.styleSaved') }; document.activeElement?.blur(); ctx.rerender(); load(); })
           .catch(() => { st.aiMsg = { kind: 'error', text: t('bt.failed') }; ctx.rerender(); });
         return true;

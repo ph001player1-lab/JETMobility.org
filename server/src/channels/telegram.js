@@ -5,7 +5,7 @@
 
 import * as db from '../db.js';
 import { escapeHtml } from '../format.js';
-import { tg, sendMessage, inlineKeyboard, answerCallback, downloadFile } from '../telegram/api.js';
+import { tg, sendMessage, sendPhoto, inlineKeyboard, answerCallback, downloadFile } from '../telegram/api.js';
 import { sttConfigured, transcribe } from '../stt.js';
 import { handleClientText, handleClientChoice } from '../client.js';
 import { logClientIn, logOut, heldBy, noteTranscript } from '../botChats.js';
@@ -20,7 +20,7 @@ function contactKeyboard(buttonText, backText) {
 
 function telegramUi(chatId, query = null) {
   // Всё, что бот пишет клиенту, — и в журнал переписки (вкладка «Боты»)
-  const log = (text, extra = '') => logOut({ key: `tg:${chatId}`, text: [text, extra].filter(Boolean).join('\n') });
+  const log = (text, extra = '', media = null) => logOut({ key: `tg:${chatId}`, text: [text, extra].filter(Boolean).join('\n'), media });
   return {
     b: (text) => `<b>${escapeHtml(text)}</b>`,
     esc: escapeHtml,
@@ -31,6 +31,22 @@ function telegramUi(chatId, query = null) {
     choices: (text, options) => {
       log(text, options.map((o) => `▫️ ${o.title}`).join('\n'));
       return sendMessage(chatId, text, { reply_markup: inlineKeyboard(options.map((o) => [{ text: o.title, callback_data: o.id }])) });
+    },
+    // Фото техники; button {id, title} — кнопка под фото («Хочу этот»)
+    photos: true,
+    photo: async (buffer, caption = '', { button = null } = {}) => {
+      const markup = button ? { reply_markup: inlineKeyboard([[{ text: button.title, callback_data: button.id }]]) } : {};
+      if (buffer) {
+        try {
+          const sent = await sendPhoto(chatId, buffer, caption, 'image/jpeg', markup);
+          log(caption, button ? `▫️ ${button.title}` : '', 'photo');
+          return sent;
+        } catch (err) {
+          console.error(`Telegram bot: photo to ${chatId} not sent:`, err.message);
+        }
+      }
+      log(caption, button ? `▫️ ${button.title}` : '');
+      return sendMessage(chatId, caption, markup);
     },
     askPhone: (text, buttonText, backText) => { log(text); return sendMessage(chatId, text, { reply_markup: contactKeyboard(buttonText, backText) }); },
     ack: (text) => (query ? answerCallback(query, text) : Promise.resolve()),

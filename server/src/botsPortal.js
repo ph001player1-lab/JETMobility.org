@@ -209,8 +209,8 @@ export async function botsSettings(staff, req, res) {
       console.log(`Client bot hand-off rules ${botAiSettings().handoffCustom ? 'saved' : 'reset to default'} by ${staff.email}`);
     }
     if (body.ai && typeof body.ai === 'object') {
-      saveBotAiSettings({ on: Boolean(body.ai.on), model: String(body.ai.model || ''), facts: String(body.ai.facts ?? '') });
-      console.log(`Client bot AI settings saved by ${staff.email}: ${body.ai.on ? 'on' : 'off'}`);
+      saveBotAiSettings({ on: Boolean(body.ai.on), model: String(body.ai.model || ''), facts: String(body.ai.facts ?? ''), ...('lead' in body.ai ? { lead: Boolean(body.ai.lead) } : {}) });
+      console.log(`Client bot AI settings saved by ${staff.email}: ${body.ai.on ? 'on' : 'off'}${body.ai.lead === false ? ', scripted menu' : ''}`);
     }
   }
   const saved = db.getSetting(STYLE_KEY) || '';

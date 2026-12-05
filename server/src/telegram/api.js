@@ -43,10 +43,11 @@ export async function downloadFile(fileId) {
   return response.ok ? Buffer.from(await response.arrayBuffer()) : null;
 }
 
-/** Фото (из портала: менеджер клиенту) — файлом, с подписью в HTML */
-export async function sendPhoto(chatId, buffer, caption = '', mime = 'image/jpeg') {
+/** Фото (менеджер из портала, бот — техника) — файлом, с подписью в HTML; extra — reply_markup и т. п. */
+export async function sendPhoto(chatId, buffer, caption = '', mime = 'image/jpeg', extra = {}) {
   const form = new FormData();
   form.set('chat_id', String(chatId));
+  for (const [key, value] of Object.entries(extra)) form.set(key, typeof value === 'string' ? value : JSON.stringify(value));
   if (caption) {
     form.set('caption', caption.slice(0, 1024));
     form.set('parse_mode', 'HTML');

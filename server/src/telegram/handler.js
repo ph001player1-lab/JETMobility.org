@@ -23,7 +23,7 @@ export async function handleUpdate(update) {
 async function handleCallbackQuery(query) {
   const [action, value] = String(query.data || '').split(':');
 
-  if (['lang', 'type', 'model', 'heard', 'back'].includes(action)) return handleTelegramClientCallback(query, action, value);
+  if (['lang', 'type', 'model', 'heard', 'back', 'pick'].includes(action)) return handleTelegramClientCallback(query, action, value);
   if (action === 'take' || action === 'decline') return handleStaffCallback(query, action, Number(value));
   // Скидки: disc:ok:12 / disc:no:12 — одобряют владелец и админ
   if (action === 'disc') return handleDiscountCallback(query, value, String(query.data).split(':')[2]);

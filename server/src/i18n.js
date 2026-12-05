@@ -316,6 +316,45 @@ const TEXTS = {
     th: '📋 คำถามของคุณดูแลโดยเจ้าหน้าที่ {name} — จะติดต่อคุณทาง WhatsApp ค่ะ',
     zh: '📋 您的问题由客服 {name} 负责，会通过 WhatsApp 联系您。'
   },
+  // ИИ ведёт разговор: приветствие на /start и «меню» (без меню-кнопок), подписи под фото моделей
+  lead_hello: {
+    en: 'Hello! 👋 I\'m the virtual manager of JET Mobility. What would you like to rent — a scooter, a motorbike or a car — and for which dates?',
+    ru: 'Здравствуйте! 👋 Я виртуальный менеджер JET Mobility. Что хотите арендовать — скутер, мотоцикл или машину — и на какие даты?',
+    th: 'สวัสดีค่ะ! 👋 ฉันคือผู้จัดการเสมือนของ JET Mobility ต้องการเช่าอะไรคะ — สกู๊ตเตอร์ มอเตอร์ไซค์ หรือรถยนต์ — และวันไหนบ้างคะ?',
+    zh: '您好！👋 我是 JET Mobility 的虚拟经理。您想租什么——踏板车、摩托车还是汽车？租哪几天？'
+  },
+  lead_ask: {
+    en: 'What would you like to rent — a scooter, a motorbike or a car — and for which dates?',
+    ru: 'Что хотите арендовать — скутер, мотоцикл или машину — и на какие даты?',
+    th: 'ต้องการเช่าอะไรคะ — สกู๊ตเตอร์ มอเตอร์ไซค์ หรือรถยนต์ — และวันไหนบ้างคะ?',
+    zh: '您想租什么——踏板车、摩托车还是汽车？租哪几天？'
+  },
+  pick_taken: {
+    en: '😔 {model} has just been booked for these dates. Write to me and I\'ll find a similar one.',
+    ru: '😔 {model} на эти даты только что забронировали. Напишите — подберу похожий вариант.',
+    th: '😔 {model} เพิ่งถูกจองในวันดังกล่าว พิมพ์มาได้เลย เดี๋ยวช่วยหารุ่นใกล้เคียงให้ค่ะ',
+    zh: '😔 {model} 这几天刚被预订了。给我留言，我帮您找类似的车。'
+  },
+  card_price: {
+    en: '{total} for {days} days · {perDay}/day',
+    ru: '{total} за {days} дн. · {perDay}/день',
+    th: '{total} สำหรับ {days} วัน · {perDay}/วัน',
+    zh: '{days} 天共 {total} · {perDay}/天'
+  },
+  card_deposit: { en: 'Deposit {sum}', ru: 'Залог {sum}', th: 'มัดจำ {sum}', zh: '押金 {sum}' },
+  want_this: { en: '✅ I want this one', ru: '✅ Хочу этот', th: '✅ เอาคันนี้', zh: '✅ 就要这辆' },
+  pick_more: {
+    en: 'Which one do you like? Or should I show something else?',
+    ru: 'Какой нравится? Или показать что-то ещё?',
+    th: 'ชอบคันไหนคะ? หรือให้แนะนำรุ่นอื่นเพิ่มไหมคะ?',
+    zh: '您喜欢哪一辆？还是再给您看看别的？'
+  },
+  no_photos: {
+    en: 'More photos of every model are on our website https://jetmobility.org/',
+    ru: 'Больше фото каждой модели — на нашем сайте https://jetmobility.org/',
+    th: 'รูปเพิ่มเติมของทุกรุ่นอยู่บนเว็บไซต์ https://jetmobility.org/ ค่ะ',
+    zh: '每款车的更多照片请看我们的网站 https://jetmobility.org/'
+  },
   manager_taken: {
     en: '👋 Manager {name} is handling your request #{id}. We\'ll contact you soon!',
     ru: '👋 Вашей заявкой #{id} занимается менеджер {name}. Скоро свяжемся с вами!',

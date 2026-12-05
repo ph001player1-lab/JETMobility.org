@@ -4,7 +4,8 @@
  *
  * В неофициальном WhatsApp нет кнопок, поэтому варианты — нумерованным
  * списком, клиент отвечает цифрой или словом. Всё, что бот хочет сказать в
- * ответ на одно сообщение клиента, уходит ОДНИМ сообщением — как у человека.
+ * ответ на одно сообщение клиента, уходит ОДНИМ сообщением — как у человека
+ * (фото техники — отдельными сообщениями между текстом).
  */
 
 import * as db from '../db.js';
@@ -63,7 +64,11 @@ export function pickChoice(chatKey, text) {
   return { action: String(found.id).slice(0, at), value: String(found.id).slice(at + 1) };
 }
 
-export function wabotUi(chatKey, send) {
+/**
+ * sendPhoto(buffer JPEG, caption) — фото техники от бота; без него фото
+ * уходят подписью (текстом).
+ */
+export function wabotUi(chatKey, send, sendPhoto = null) {
   const out = [];
   let footer = '';
   const lang = () => db.getChatLanguage(chatKey);
@@ -73,6 +78,9 @@ export function wabotUi(chatKey, send) {
     b: (text) => `*${String(text ?? '')}*`,
     esc: (text) => String(text ?? ''),
     send: async (text) => { out.push(String(text)); },
+    // Фото — отдельным сообщением в том же порядке, что и текст
+    photos: Boolean(sendPhoto),
+    photo: async (buffer, caption = '') => { out.push(sendPhoto && buffer ? { photo: buffer, caption: String(caption) } : String(caption)); },
     choices: async (text, options) => {
       // «Назад» — всегда «0», остальные варианты по порядку с 1
       const main = options.filter((o) => !o.back);
@@ -91,12 +99,27 @@ export function wabotUi(chatKey, send) {
     closeChoices: async (note) => { if (note) out.push(String(note)); },
     restartHint: (l) => t(l, 'restart_whatsapp'),
     setFooter: (text) => { footer = text; },
-    /** Отправить накопленное одним сообщением */
+    /** Отправить накопленное: текст подряд — одним сообщением, фото — каждое отдельно */
     flush: async () => {
       if (!out.length) return;
-      const message = [...out.splice(0), footer].filter(Boolean).join('\n\n');
+      const items = [...out.splice(0), footer].filter(Boolean);
       footer = '';
-      await send(message);
+      let text = [];
+      const sendText = async () => {
+        if (text.length) await send(text.join('\n\n'));
+        text = [];
+      };
+      for (const item of items) {
+        if (typeof item === 'string') { text.push(item); continue; }
+        await sendText();
+        try {
+          await sendPhoto(item.photo, item.caption);
+        } catch (err) {
+          console.error(`WhatsApp bot: photo to ${chatKey} not sent:`, err.code || err.message);
+          if (item.caption) await send(item.caption);
+        }
+      }
+      await sendText();
     }
   };
 }
