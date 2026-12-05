@@ -14,6 +14,7 @@
  * ============================================================================
  */
 
+import { nowIso } from './util.js';
 import * as db from './db.js';
 import { BODIES, guessBody } from './vehicleLook.js';
 
@@ -114,7 +115,6 @@ const q = {
 // Таблица мест — в parkings.js (загружается позже): запрос готовим при вызове
 const parkingOk = (id) => db.raw.prepare('SELECT id, name FROM parkings WHERE id = ? AND archived = 0').get(id);
 
-const nowIso = () => new Date().toISOString();
 export const keyOf = (plate) => String(plate || '').replace(/\D/g, '');
 
 /** Парк уже в портале (перенесён или Google-таблицы на сервере нет) */

@@ -23,6 +23,7 @@
  * ============================================================================
  */
 
+import { bangkokDay as dayOf } from './util.js';
 import * as db from './db.js';
 import { freeFromAt, isFreeBetween } from './ws/timeline.js';
 import { getWsSnapshot } from './ws/sync.js';
@@ -114,7 +115,6 @@ const q = {
 
 const keyOf = (plate) => String(plate || '').replace(/\D/g, '');
 const dayStart = (iso) => Date.parse(`${iso}T00:00:00+07:00`);
-const dayOf = (ms) => new Date(ms + BANGKOK_MS).toISOString().slice(0, 10);
 const isIso = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && !Number.isNaN(Date.parse(v));
 const parseJson = (text) => { try { return JSON.parse(text || '{}'); } catch { return {}; } };
 

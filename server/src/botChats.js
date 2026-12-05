@@ -14,6 +14,7 @@
  * ============================================================================
  */
 
+import { digits, nowIso } from './util.js';
 import * as db from './db.js';
 import { t, normalizeLanguage } from './i18n.js';
 
@@ -30,7 +31,6 @@ function workingMinutes(from, to) {
   }
   return Math.floor(total / 60000);
 }
-const digits = (s) => String(s || '').replace(/\D/g, '');
 
 db.raw.exec(`
   CREATE TABLE IF NOT EXISTS bot_chats (
@@ -84,7 +84,6 @@ const q = {
   transcriptLast: db.raw.prepare(`UPDATE bot_chats SET last_text = ? WHERE chat_key = ? AND last_who = 'client'`)
 };
 
-const nowIso = () => new Date().toISOString();
 const clean = (text, max = 4000) => String(text ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]+/g, ' ').trim().slice(0, max);
 /** HTML Telegram → обычный текст для журнала */
 const plain = (html) => String(html || '').replace(/<br\s*\/?>/g, '\n').replace(/<[^>]+>/g, '')

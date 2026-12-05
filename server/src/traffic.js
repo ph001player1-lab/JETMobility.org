@@ -14,6 +14,7 @@
  * ============================================================================
  */
 
+import { bangkokDay as bangkokDate } from './util.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -33,7 +34,6 @@ const BANGKOK_MS = 7 * 3600000;
 export const DEFAULT_LIMIT_GB = Number(process.env.TRAFFIC_LIMIT_GB) || 500;
 const BASES = ['out', 'total'];
 
-const bangkokDate = (ms) => new Date(ms + BANGKOK_MS).toISOString().slice(0, 10);
 
 /* ----------------------------------------------------------- Настройки */
 

@@ -21,6 +21,7 @@
  * ============================================================================
  */
 
+import { digits } from './util.js';
 import { handleDiscountWaReply, discountWaGroup } from './discounts.js';
 import { config } from './config.js';
 import { HttpError, sendJson, readJson } from './http.js';
@@ -52,7 +53,6 @@ const status = {
   members: new Set(), lastSeenAt: null, lastInboundAt: null, today: null, undecrypted: []
 };
 
-const digits = (v) => String(v || '').replace(/\D/g, '');
 
 /* ---------------------------------------------------------- Настройки */
 

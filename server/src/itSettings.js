@@ -26,6 +26,7 @@
  * ============================================================================
  */
 
+import { escapeHtml as esc, bangkokDay as bangkokToday } from './util.js';
 import tls from 'node:tls';
 import fs from 'node:fs';
 import * as db from './db.js';
@@ -41,7 +42,6 @@ import { discountSettingsView } from './discounts.js';
 
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
-const bangkokToday = (now = Date.now()) => new Date(now + BANGKOK_MS).toISOString().slice(0, 10);
 const daysBetween = (fromIso, toIso) => Math.round((Date.parse(`${toIso}T00:00:00Z`) - Date.parse(`${fromIso}T00:00:00Z`)) / DAY_MS);
 
 db.raw.exec(`
@@ -557,7 +557,6 @@ export function dueItems(now = Date.now()) {
   return items;
 }
 
-const esc = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
 /** Автопродление: в день оплаты (и позже, если сервер был выключен) записываем оплату сами */
 function autoRenew(now) {

@@ -17,6 +17,7 @@
  * ============================================================================
  */
 
+import { digits } from './util.js';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can } from './roles.js';
@@ -100,7 +101,6 @@ export function looksLikeMoney(row) {
 /* ------------------------------------------------------------ Кто есть кто */
 
 const low = (s) => String(s || '').trim().toLowerCase();
-const digits = (s) => String(s || '').replace(/\D/g, '');
 async function people() {
   const list = activeStaff().filter((s) => s.active !== false);
   const phones = await staffPhones();

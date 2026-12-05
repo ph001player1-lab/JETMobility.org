@@ -26,6 +26,7 @@
  *   POST /api/staff/deal/swap { id, mode }  — замена: та же аренда или новая
  * ============================================================================
  */
+import { digits, bangkokDay as dayOf } from './util.js';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can } from './roles.js';
@@ -40,7 +41,6 @@ import { todayIso } from './dates.js';
 import { opsRights } from './opsRegistry.js';
 
 const DAY_MS = 86400000;
-const BANGKOK_MS = 7 * 3600000;
 const CACHE_MS = 20 * 1000;
 export const DEAL_KINDS = ['rent', 'booking', 'service'];
 const SWAP_MODES = ['continue', 'new'];
@@ -78,11 +78,9 @@ const qq = () => Q || (Q = {
   op: db.raw.prepare('SELECT id, form, state, state_at, state_by, state_reason, state_info FROM op_drafts WHERE id = ?')
 });
 
-const dayOf = (ms) => new Date(ms + BANGKOK_MS).toISOString().slice(0, 10);
 const dayStart = (iso) => Date.parse(`${iso}T00:00:00+07:00`);
 const iso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
 const parse = (text, fallback = null) => { try { return JSON.parse(text || 'null') ?? fallback; } catch { return fallback; } };
-const digits = (s) => String(s || '').replace(/\D/g, '');
 const phoneTail = (s) => digits(s).slice(-9);
 const normName = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
 const clientOf = (c) => {

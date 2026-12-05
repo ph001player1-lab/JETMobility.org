@@ -21,6 +21,7 @@
  * ============================================================================
  */
 
+import { bangkokDay as bkkToday } from './util.js';
 import * as db from './db.js';
 import { askStructured } from './ai/claude.js';
 import { aiAllowed, aiSettings, aiMonthOf, AI_MODELS } from './itSettings.js';
@@ -308,7 +309,6 @@ const STEP_TEXT = {
   none: 'no booking in progress (new conversation or after a finished request)'
 };
 
-const bkkToday = (now = Date.now()) => new Date(now + BKK_MS).toISOString().slice(0, 10);
 const weekday = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
 const short = (iso) => new Date(Date.parse(iso) + BKK_MS).toISOString().slice(5, 16).replace('T', ' ');
 

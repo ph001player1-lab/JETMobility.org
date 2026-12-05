@@ -25,6 +25,7 @@
  * ============================================================================
  */
 
+import { nowIso } from './util.js';
 import * as db from './db.js';
 import { config } from './config.js';
 import { HttpError, sendJson, readJson, rateLimiter } from './http.js';
@@ -88,7 +89,6 @@ const q = {
   visits: db.raw.prepare('SELECT COALESCE(SUM(n), 0) n FROM marketing_visits WHERE code = ? AND day >= ?')
 };
 
-const nowIso = () => new Date().toISOString();
 const round = (n) => Math.round(Number(n) || 0);
 const percentOf = (s) => (s?.costType === 'commission' ? Number(s.costValue) || 0 : 0);
 const phoneTail = (phone) => {

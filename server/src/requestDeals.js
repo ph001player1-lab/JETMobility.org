@@ -17,6 +17,7 @@
  * ============================================================================
  */
 
+import { digits } from './util.js';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can } from './roles.js';
@@ -35,7 +36,6 @@ import { config } from './config.js';
 export const STAGES = ['new', 'work', 'booked', 'confirmed', 'rent', 'done', 'lost'];
 export const LOST_REASONS = ['expensive', 'no_vehicle', 'no_answer', 'changed_mind', 'other'];
 const DAY_MS = 86400000;
-const digits = (s) => String(s || '').replace(/\D/g, '');
 
 db.raw.exec(`
   CREATE TABLE IF NOT EXISTS request_stages (

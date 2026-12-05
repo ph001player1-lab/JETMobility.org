@@ -15,6 +15,7 @@
  * ============================================================================
  */
 
+import { bangkokDay as bangkokDate } from '../util.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -512,7 +513,6 @@ export function fixMessage(id, change, staff) {
 
 /* ------------------------------------------------------------- Табель */
 
-const bangkokDate = (ms) => new Date(ms + BANGKOK_MS).toISOString().slice(0, 10);
 
 /**
  * Табель за месяц ('2026-11'): по каждому сотруднику и дню — первая отметка

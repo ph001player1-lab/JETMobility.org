@@ -13,6 +13,7 @@
  * ============================================================================
  */
 
+import { digits } from './util.js';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can } from './roles.js';
@@ -24,7 +25,6 @@ export const ADDRESS_LANGS = ['en', 'ru', 'th', 'zh'];
 const DEFAULT_MAP = { lat: 7.9392713, lng: 98.3952487, link: 'https://maps.app.goo.gl/Wp95vyvqTmxvvsWX6' };
 
 const text = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
-const digits = (v) => String(v || '').replace(/\D/g, '');
 
 let cache = null;
 function saved() {

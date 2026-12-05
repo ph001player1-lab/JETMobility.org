@@ -16,6 +16,8 @@
  * ============================================================================
  */
 
+import { addDaysIso as addDays } from './util.js';
+
 const SEASONS_SHEET = 'Сезоны';
 // Верхние границы ступеней прайса (дней): 1–2, 3–6, 7–13, 14–27, 28+
 export const TIER_MAX = [2, 6, 13, 27, Infinity];
@@ -106,7 +108,6 @@ export function seasonFor(pricing, isoDate) {
   return pricing?.seasons.find((s) => (s.from <= s.to ? s.from <= md && md <= s.to : md >= s.from || md <= s.to)) || null;
 }
 
-const addDays = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
 /**
  * Точная стоимость аренды единицы (госномер — только цифры) на даты с from

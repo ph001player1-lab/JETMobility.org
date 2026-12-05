@@ -20,6 +20,7 @@
  * ============================================================================
  */
 
+import { digits } from './util.js';
 import { bodyOf, learnBodies } from './vehicleLook.js';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
@@ -55,7 +56,6 @@ const iso = (ms) => new Date(ms).toISOString();
 const bangkokDay = (ms) => new Date(ms + BANGKOK_MS).toISOString().slice(0, 10);
 const dayStartMs = (ms) => Date.parse(`${bangkokDay(ms)}T00:00:00+07:00`);
 const low = (s) => String(s || '').trim().toLowerCase();
-const digits = (s) => String(s || '').replace(/\D/g, '');
 
 /** Роль в игре по роли в «Доступах» (свои роли — по названию); null — не персонаж */
 export function gameRole(roleId) {

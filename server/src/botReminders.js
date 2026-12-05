@@ -14,6 +14,7 @@
  * ============================================================================
  */
 
+import { digits, addDaysIso as addDays } from './util.js';
 import * as db from './db.js';
 import { t, normalizeLanguage } from './i18n.js';
 import { getPortalSnapshot } from './fleet.js';
@@ -28,7 +29,6 @@ const EVENING_FROM = 18;
 const EVENING_TO = 21;
 const NUDGE_AFTER_MS = 3 * 3600000;
 const LOCALES = { en: 'en-GB', ru: 'ru-RU', th: 'th-TH-u-ca-gregory', zh: 'zh-CN' };
-const digits = (s) => String(s || '').replace(/\D/g, '');
 
 db.raw.exec(`
   CREATE TABLE IF NOT EXISTS bot_reminders (
@@ -69,7 +69,6 @@ export function saveReminderSettings(input) {
 
 const bkkDay = (ms) => new Date(ms + BKK_MS).toISOString().slice(0, 10);
 const bkkHour = (ms) => new Date(ms + BKK_MS).getUTCHours();
-const addDays = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 
 /** Язык клиента: как он говорил с ботом; нет — по имени (кириллица — русский), иначе английский */
 function langOf(phone, name) {

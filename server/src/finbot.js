@@ -17,6 +17,7 @@
  * ============================================================================
  */
 
+import { digits } from './util.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -38,7 +39,6 @@ const BANGKOK_MS = 7 * 3600000;
 const bangkokDay = (ms) => new Date(ms + BANGKOK_MS).toISOString().slice(0, 10);
 const addDays = (day, n) => bangkokDay(Date.parse(`${day}T12:00:00+07:00`) + n * DAY_MS);
 const round = (n) => Math.round(Number(n) || 0);
-const digits = (s) => String(s || '').replace(/\D/g, '');
 
 db.raw.exec(`
   CREATE TABLE IF NOT EXISTS fin_reports (

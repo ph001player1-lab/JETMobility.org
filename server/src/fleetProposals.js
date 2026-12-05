@@ -17,6 +17,7 @@
  * ============================================================================
  */
 
+import { bangkokDay as today } from './util.js';
 import * as db from './db.js';
 import { getPortalSnapshot } from './fleet.js';
 import { vehicleByPlate } from './fleetStore.js';
@@ -43,7 +44,6 @@ db.raw.exec(`
 
 export const CHANGES = ['fix_rent', 'fix_booking', 'set_free', 'set_rent', 'new_booking'];
 const LIFE_MS = 24 * 3600 * 1000;
-const BKK_MS = 7 * 3600000;
 
 const q = {
   add: db.raw.prepare(`INSERT INTO fleet_proposals (staff, vehicle_id, plate, name, change, params, before, note, created_at)
@@ -58,7 +58,6 @@ export class ProposalError extends Error {
 
 const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && !Number.isNaN(Date.parse(v));
-const today = () => new Date(Date.now() + BKK_MS).toISOString().slice(0, 10);
 const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 const clientOf = (p) => {
   const c = p?.client;

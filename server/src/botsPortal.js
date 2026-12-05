@@ -11,6 +11,7 @@
  * ============================================================================
  */
 
+import { digits } from './util.js';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can } from './roles.js';
@@ -35,7 +36,6 @@ import { aiSettings, AI_MODELS } from './itSettings.js';
 const STYLE_KEY = 'bots.client.style';
 const NOT_TAKEN_MIN = 15;
 const WAITING_MIN = 20;
-const digits = (s) => String(s || '').replace(/\D/g, '');
 
 const needBoss = (staff) => { if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'owner_only'); };
 

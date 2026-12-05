@@ -20,6 +20,7 @@
  * ============================================================================
  */
 
+import { escapeHtml as esc } from './util.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -146,7 +147,6 @@ async function tellTelegram(chats, text) {
   return n;
 }
 
-const esc = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 const dmyhm = (ms) => { const d = bkk(ms).toISOString(); return `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)} ${d.slice(11, 16)}`; };
 
 /**

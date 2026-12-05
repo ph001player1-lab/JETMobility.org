@@ -4,6 +4,7 @@
  */
 
 import { config } from './config.js';
+import { escapeHtml } from './util.js';
 import { LANGUAGES, t } from './i18n.js';
 import { g, gn, groupLang } from './groupTexts.js';
 
@@ -18,12 +19,8 @@ export function vehicleTypeLabel(type) {
   return VEHICLE_TYPES[type] ? t(groupLang, `type_${type}`) : '—';
 }
 
-export function escapeHtml(text) {
-  return String(text ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
+// Экранирование для HTML и Telegram — общее, в util.js (здесь — для старых импортов)
+export { escapeHtml };
 
 /** '2026-11-05' → '05.11' */
 export function formatShortDate(isoDate) {

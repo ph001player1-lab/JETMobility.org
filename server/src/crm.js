@@ -16,6 +16,7 @@
  * ============================================================================
  */
 
+import { digits, nowIso, bangkokDay as bangkokIso } from './util.js';
 import * as db from './db.js';
 import { readFirstSheet } from './xlsx.js';
 import { moneyOf, withoutRepeats, findDebts, currentRates } from './finance.js';
@@ -24,7 +25,6 @@ import { getFleet, plateKey } from './fleet.js';
 import { staffPhones } from './staffUsers.js';
 
 const DAY_MS = 86400000;
-const BANGKOK_MS = 7 * 3600000;
 const LOST_DAYS = 90;
 const NEW_DAYS = 30;
 const SHARED_PHONE = 4;
@@ -123,8 +123,6 @@ export class CrmError extends Error {
 
 /* ---------------------------------------------------------- Телефоны и страны */
 
-const nowIso = () => new Date().toISOString();
-const digits = (s) => String(s || '').replace(/\D/g, '');
 export const phoneKey = (s) => {
   const d = digits(s);
   return d.length >= 8 ? d.slice(-9) : null;
@@ -364,7 +362,6 @@ export function importClients(buffer, by) {
 
 let cache = null;
 const invalidate = () => { cache = null; };
-const bangkokIso = (ms) => new Date(ms + BANGKOK_MS).toISOString().slice(0, 10);
 const dayStart = (iso) => Date.parse(`${iso}T00:00:00+07:00`);
 
 /**

@@ -8,6 +8,7 @@
  * ============================================================================
  */
 
+import { nowIso } from './util.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -198,7 +199,6 @@ for (const [name, type] of [
   if (!requestColumns.includes(name)) db.exec(`ALTER TABLE requests ADD COLUMN ${name} ${type}`);
 }
 
-const nowIso = () => new Date().toISOString();
 
 /* --- Настройки --- */
 
