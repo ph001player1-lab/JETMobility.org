@@ -1,0 +1,29 @@
+# Проверка кода при каждой отправке в GitHub: синтаксис всех файлов, автотесты
+# (цены, деньги, статусы) и ESLint. Красный крестик у коммита — что-то сломано,
+# подробности — во вкладке Actions репозитория.
+name: Проверка кода
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Инструменты проверки
+        run: npm ci --no-audit --no-fund
+      - name: Зависимости сервера
+        run: npm ci --no-audit --no-fund --ignore-scripts
+        working-directory: server
+      - name: Синтаксис
+        run: npm run check
+      - name: Автотесты
+        run: npm test
+      - name: ESLint
+        run: npm run lint

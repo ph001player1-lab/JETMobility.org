@@ -1,0 +1,74 @@
+// Статусы техники в портале: свободна → бронь → аренда → возврат; ремонт; свободна ли на даты
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { tempDataDir } from './helpers.js';
+
+tempDataDir();
+const { addStatusEvent, portalSnapshot, freeOnDates, undoEvent } = await import('../src/vehicleStatus.js');
+
+const DAY = 86400000;
+const day = (ms) => new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
+const staff = { email: 'boss@test', name: 'Boss' };
+const vehicle = { id: 1, plate: '1124' };
+const t0 = Date.now();
+const today = day(t0);
+const plus = (n) => day(t0 + n * DAY);
+let tick = 0;
+const at = () => t0 + ++tick * 1000;
+const car = (status = 'Free') => portalSnapshot([{ id: 1, plate: '1124', model: 'Honda Click 160', status }], at()).cars[0];
+const code = (fn) => { try { fn(); return null; } catch (err) { return err.code; } };
+
+test('ошибки ввода', () => {
+  assert.equal(code(() => addStatusEvent(vehicle, { kind: 'sold' }, staff)), 'bad_status');
+  assert.equal(code(() => addStatusEvent({ id: 2, plate: '' }, { kind: 'free' }, staff)), 'plate_required');
+  assert.equal(code(() => addStatusEvent(vehicle, { kind: 'rent' }, staff)), 'date_required');
+  assert.equal(code(() => addStatusEvent(vehicle, { kind: 'rent', to: plus(-1) }, staff)), 'date_past');
+  assert.equal(code(() => addStatusEvent(vehicle, { kind: 'reserve', from: plus(5), to: plus(3) }, staff)), 'date_order');
+});
+
+test('новая техника без событий — свободна', () => {
+  const c = car();
+  assert.equal(c.status, 'free');
+  assert.equal(c.freeWeek, true);
+});
+
+test('бронь на будущее: сейчас свободна, на даты брони — занята', () => {
+  addStatusEvent(vehicle, { kind: 'reserve', from: plus(10), to: plus(12), clientName: 'Иван' }, staff, at());
+  const c = car();
+  assert.equal(c.status, 'free');
+  assert.equal(c.nextBooking.from, plus(10));
+  assert.equal(freeOnDates(c, plus(11), plus(11)), false);
+  assert.equal(freeOnDates(c, plus(2), plus(5)), true);
+  assert.equal(freeOnDates(c, plus(5), plus(10)), false, 'захватывает первый день брони');
+});
+
+test('аренда до даты: статус «в аренде», день возврата тоже занят', () => {
+  const e = addStatusEvent(vehicle, { kind: 'rent', to: plus(3), clientName: 'Анна' }, staff, at());
+  const c = car();
+  assert.equal(c.status, 'rent');
+  assert.equal(c.until, plus(3));
+  assert.equal(c.holder.client.name, 'Анна');
+  assert.equal(freeOnDates(c, plus(3), plus(3)), false);
+  assert.equal(freeOnDates(c, plus(5), plus(6)), true);
+  // Отмена выдачи — снова свободна
+  undoEvent(e.id, staff);
+  assert.equal(car().status, 'free');
+});
+
+test('аренда и возврат: после «free» свободна, бронь осталась', () => {
+  addStatusEvent(vehicle, { kind: 'rent', to: plus(2) }, staff, at());
+  assert.equal(car().status, 'rent');
+  addStatusEvent(vehicle, { kind: 'free' }, staff, at());
+  const c = car();
+  assert.equal(c.status, 'free');
+  assert.equal(c.nextBooking.from, plus(10));
+});
+
+test('«В ремонте» в карточке — статус «ремонт», на даты не свободна', () => {
+  const c = car('In Repair');
+  assert.equal(c.status, 'service');
+  assert.equal(freeOnDates(c, plus(1), plus(2)), false);
+  assert.equal(car('Needs Repair').needsRepair, true);
+  assert.equal(freeOnDates(car('Needs Repair'), plus(1), plus(2)), false);
+  assert.equal(today, day(t0));
+});

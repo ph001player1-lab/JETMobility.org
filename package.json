@@ -1,0 +1,16 @@
+{
+  "name": "kokon-tools",
+  "private": true,
+  "description": "Проверки кода (не для сервера): синтаксис, автотесты, ESLint. Запускает GitHub при каждой отправке",
+  "type": "module",
+  "scripts": {
+    "check": "node tools/check-syntax.js",
+    "test": "cd server && node --test test/*.test.js",
+    "lint": "eslint server/src server/test observer/src wabot/src web/staff web/site tools"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "globals": "^15.15.0"
+  }
+}

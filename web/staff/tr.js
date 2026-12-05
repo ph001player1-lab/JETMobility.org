@@ -1456,7 +1456,6 @@
     "отметка «на месте»": ["check-in «on site»", "ลงชื่อ «มาถึงแล้ว»"],
     "группа WhatsApp → табель": ["WhatsApp group → timesheet", "กลุ่ม WhatsApp → ตารางเวลา"],
     "отметка «ушёл»": ["check-out «left»", "ลงชื่อ «กลับแล้ว»"],
-    "Группа:": ["Group:", "กลุ่ม:"],
     "рабочая группа WhatsApp": ["WhatsApp work group", "กลุ่มทำงาน WhatsApp"],
     "Документ": ["Document", "เอกสาร"],
     "Документы": ["Documents", "เอกสาร"],
