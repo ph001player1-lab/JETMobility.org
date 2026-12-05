@@ -419,7 +419,7 @@ async function buildIndex(now = Date.now()) {
     }
     if (row.kind === 'issue' && client) {
       rental = {
-        clientId: client.id, source: 'group', plates, model, from: m.from, to: m.to, startTs: row.ts, revenue: 0, paid: 0, deposit: 0, returned: 0,
+        clientId: client.id, source: 'group', plates, model, from: m.from, to: m.to, startTs: row.ts, revenue: 0, rent: 0, paid: 0, deposit: 0, returned: 0,
         withheld: 0, issuedBy: who(row), active: true, reports: []
       };
       client.rentals.push(rental);
@@ -430,7 +430,7 @@ async function buildIndex(now = Date.now()) {
       if (chain && (!client || chain.client.id === client.id)) rental = chain.rental;
       else if (client && plates.length) {
         // Выдача была до начала журнала — аренда начинается с этого отчёта
-        rental = { clientId: client.id, source: 'group', plates, model, from: m.from, to: m.to, startTs: row.ts, revenue: 0, paid: 0, deposit: 0, returned: 0, withheld: 0, issuedBy: null, active: true, reports: [] };
+        rental = { clientId: client.id, source: 'group', plates, model, from: m.from, to: m.to, startTs: row.ts, revenue: 0, rent: 0, paid: 0, deposit: 0, returned: 0, withheld: 0, issuedBy: null, active: true, reports: [] };
         client.rentals.push(rental);
         // Последний отчёт по машине главнее: прошлая аренда этой машины закончилась
         for (const p of plates) {
@@ -444,6 +444,8 @@ async function buildIndex(now = Date.now()) {
     reportClient.set(row.id, rental.clientId);
     rental.reports.push({ id: row.id, ts: row.ts, kind: row.kind });
     rental.revenue += m.revenue;
+    // Только аренда и продление — база комиссии агента (без доставки, топлива, шлемов…)
+    rental.rent += m.rent;
     rental.paid += m.moneyIn;
     if (m.deposit) rental.deposit = Math.max(rental.deposit, m.deposit);
     if (m.to && (!rental.to || m.to > rental.to)) rental.to = m.to;
@@ -498,12 +500,12 @@ async function buildIndex(now = Date.now()) {
       const b = r.to ? dayStart(r.to) + DAY_MS : Date.parse(r.returnedAt || r.startTs);
       return t0 <= b + MATCH_MS && t1 >= a - MATCH_MS;
     })());
-    const info = { booking: w.booking, vehicle: w.vehicle, sum: Math.round(sum), deposit: Math.round(w.depositIn), depositBack: Math.round(w.depositOut) };
+    const info = { booking: w.booking, vehicle: w.vehicle, sum: Math.round(sum), rent: Math.max(0, Math.round(w.rent + w.prepaid - w.refund)), deposit: Math.round(w.depositIn), depositBack: Math.round(w.depositOut) };
     if (same) same.ws = info;
     else {
       w.client.rentals.push({
         source: 'ws', plates: w.plate ? [w.plate] : [], model: w.vehicle?.replace(/\s*\(\d+\)\s*$/, '') || models.get(w.plate) || null,
-        from: bangkokIso(t0), to: bangkokIso(t1), startTs: w.first, revenue: 0, paid: 0, deposit: 0, returned: 0, withheld: 0, active: false, reports: [], ws: info
+        from: bangkokIso(t0), to: bangkokIso(t1), startTs: w.first, revenue: 0, rent: 0, paid: 0, deposit: 0, returned: 0, withheld: 0, active: false, reports: [], ws: info
       });
     }
   }
@@ -860,7 +862,7 @@ export function blacklistReports(now = Date.now()) {
 /* ------------------------------------------- Итог заявок (для «Маркетинга») */
 
 /**
- * Чем закончилась каждая заявка: { booked, paid, revenue } по id заявки.
+ * Чем закончилась каждая заявка: { booked, paid, revenue, rent } по id заявки (rent — только аренда).
  * Аренда клиента относится к его последней заявке, сделанной не раньше чем
  * за 60 дней до начала аренды (и не позже дня начала), — без двойного счёта.
  */
@@ -890,7 +892,8 @@ export async function requestOutcomes(now = Date.now()) {
     out.set(id, {
       booked: x.booked || x.rentals.length > 0,
       paid: x.rentals.length > 0,
-      revenue: x.rentals.reduce((sum, r) => sum + r.sum, 0)
+      revenue: x.rentals.reduce((sum, r) => sum + r.sum, 0),
+      rent: x.rentals.reduce((sum, r) => sum + r.rent, 0)
     });
   }
   return out;
@@ -898,7 +901,7 @@ export async function requestOutcomes(now = Date.now()) {
 
 /**
  * Аренды и брони по каждой заявке (для кабинета агента): requestId →
- * { booked, rentals: [{ key, model, plates, from, to, startTs, sum, active, ended }] }.
+ * { booked, rentals: [{ key, model, plates, from, to, startTs, sum, rent, active, ended }] }.
  * Сумма — без залога; аренда «закончилась», когда машину вернули или прошёл её последний день.
  */
 export async function requestRentals(now = Date.now()) {
@@ -924,6 +927,8 @@ export async function requestRentals(now = Date.now()) {
         key: `${rental.plates[0] || rental.model || 'unit'}|${from}`,
         model: rental.model || null, plates: rental.plates, from, to: rental.to || null, startTs: rental.startTs,
         sum: rental.ws ? rental.ws.sum : Math.round(rental.revenue),
+        // База комиссии агента — только аренда
+        rent: rental.ws ? rental.ws.rent : Math.round(rental.rent || 0),
         active: Boolean(rental.active),
         ended: !rental.active && Boolean(rental.returnedAt || !rental.to || rental.to < today)
       });

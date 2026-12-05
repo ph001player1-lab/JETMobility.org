@@ -188,14 +188,15 @@ async function doAccrue(now) {
   for (const s of sources) {
     for (const r of q.requests.all(s.code)) {
       for (const rental of rentals.get(r.id)?.rentals || []) {
-        if (!rental.ended || rental.sum <= 0) continue;
+        // Комиссия — только с суммы аренды: доставка, топливо, ремонт и другие доп. услуги не в счёт
+        if (!rental.ended || rental.rent <= 0) continue;
         const percent = percentOf(s);
-        const amount = round((rental.sum * percent) / 100);
+        const amount = round((rental.rent * percent) / 100);
         const key = `${s.id}|${rental.key}`;
-        const info = q.accrue.run(key, s.id, r.id, rental.model, rental.plates.join(', '), rental.from, rental.to, rental.sum, percent, amount, nowIso());
+        const info = q.accrue.run(key, s.id, r.id, rental.model, rental.plates.join(', '), rental.from, rental.to, rental.rent, percent, amount, nowIso());
         if (!info.changes) continue;
         if (!fresh.has(s.id)) fresh.set(s.id, []);
-        fresh.get(s.id).push({ ...rental, amount });
+        fresh.get(s.id).push({ ...rental, sum: rental.rent, amount });
       }
     }
   }
@@ -294,9 +295,9 @@ export async function agentCabinetData(staff, url) {
     const x = rentals.get(r.id) || { booked: false, rentals: [] };
     const list = x.rentals.map((rental) => {
       const done = accruedKeys.has(`${s.id}|${rental.key}`);
-      const amount = round((rental.sum * percent) / 100);
+      const amount = round((rental.rent * percent) / 100);
       if (!done && !rental.ended) pending += amount;
-      return { model: rental.model, from: rental.from, to: rental.to, sum: rental.sum, active: rental.active, ended: rental.ended, accrued: done, commission: amount };
+      return { model: rental.model, from: rental.from, to: rental.to, sum: rental.rent, active: rental.active, ended: rental.ended, accrued: done, commission: amount };
     });
     const stage = list.length ? 'rental' : x.booked ? 'booked' : r.status === 'taken' ? 'taken' : 'new';
     return {

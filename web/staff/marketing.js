@@ -1015,7 +1015,7 @@
           .map((s) => ({ pick: s.id, c: [esc(s.name), esc(costLabel(s)), baht(s.metrics.cost), baht(s.metrics.revenue), roiText(roiOf(s.metrics))] }));
         return sec(trRu('По источникам'), grid([trRu('Источник'), trRu('Как считаем'), trRu('Расходы'), trRu('Выручка'), trRu('Окупаемость')], rows,
           { left: 2, foot: [trRu('Всего'), '', baht(t.cost), baht(t.revenue), roiText(t.cost ? t.revenue / t.cost : null)] }),
-        trRu('Расходы задаются в карточке источника («Изменить»): бюджет в месяц (за неделю или день — его доля) или комиссия, % от выручки.'));
+        trRu('Расходы задаются в карточке источника («Изменить»): бюджет в месяц (за неделю или день — его доля) или комиссия, % от суммы аренды.'));
       }
       if (metric === 'roi') {
         const rows = list.filter((s) => s.metrics.cost || s.metrics.revenue).sort((a, b) => (roiOf(b.metrics) ?? 1e9) - (roiOf(a.metrics) ?? 1e9))
@@ -1088,7 +1088,7 @@
         <div><span>${trRu('Цена продажи')}</span><b>${m.paid && m.cost ? baht(m.cost / m.paid) : '—'}</b></div>
       </div>`;
     }
-    const costLabel = (s) => (s.costType === 'budget' ? `${trRu('бюджет')} ${baht(s.costValue)} ${trRu('в месяц')}` : s.costType === 'commission' ? `${trRu('комиссия')} ${s.costValue}% ${trRu('от выручки')}` : trRu('без затрат'));
+    const costLabel = (s) => (s.costType === 'budget' ? `${trRu('бюджет')} ${baht(s.costValue)} ${trRu('в месяц')}` : s.costType === 'commission' ? `${trRu('комиссия')} ${s.costValue}% ${trRu('от аренды')}` : trRu('без затрат'));
     const status = () => (st.msg ? `<p class="md-status is-${st.msg.kind === 'error' ? 'error' : 'ok'}" role="status">${esc(st.msg.text)}</p>` : '');
 
     function linksBlock(s) {
@@ -1241,7 +1241,7 @@
             <label class="field"><span>${trRu('Расходы')}</span><select class="search" name="costType">
               <option value="none"${v.costType === 'none' ? ' selected' : ''}>${trRu('без затрат')}</option>
               <option value="budget"${v.costType === 'budget' ? ' selected' : ''}>${trRu('бюджет в месяц,')} ฿</option>
-              <option value="commission"${v.costType === 'commission' ? ' selected' : ''}>${trRu('комиссия, % от выручки')}</option></select></label>
+              <option value="commission"${v.costType === 'commission' ? ' selected' : ''}>${trRu('комиссия, % от аренды (без доп. услуг)')}</option></select></label>
             <label class="field"><span>${trRu('Сумма или')} %</span><input class="search" name="costValue" inputmode="decimal" value="${v.costValue || ''}" placeholder="0"></label>
           </div>
           <div class="mk-row">

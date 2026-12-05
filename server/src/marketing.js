@@ -438,7 +438,7 @@ function rangeOf(period, now) {
   return { from: startOf(fromDay), to: now, days: Number(today.slice(8, 10)), fromDay, toDay: today };
 }
 
-const zero = () => ({ visits: 0, refVisits: 0, views: 0, visitors: 0, leads: 0, answered: 0, booked: 0, paid: 0, revenue: 0, cost: 0 });
+const zero = () => ({ visits: 0, refVisits: 0, views: 0, visitors: 0, leads: 0, answered: 0, booked: 0, paid: 0, revenue: 0, rent: 0, cost: 0 });
 
 /**
  * Просмотры сайтов по дням: подробная статистика (только открытые страницы, без
@@ -515,6 +515,7 @@ export async function marketingReport(period = 'month', now = Date.now()) {
       if (o.booked) x.period.booked++;
       if (o.paid) x.period.paid++;
       x.period.revenue += o.revenue;
+      x.period.rent += o.rent || 0;
     }
     if (at >= today.from) x.today.leads++;
     if (at >= month.from) { x.month.leads++; x.month.revenue += o.revenue; if (o.paid) x.month.paid++; }
@@ -540,11 +541,12 @@ export async function marketingReport(period = 'month', now = Date.now()) {
       x.month.paid += man.paid;
       x.month.revenue += man.revenue;
       if (range.from === month.from) {
-        p.leads += man.leads; p.answered += man.leads; p.booked += man.paid; p.paid += man.paid; p.revenue += man.revenue;
+        p.leads += man.leads; p.answered += man.leads; p.booked += man.paid; p.paid += man.paid; p.revenue += man.revenue; p.rent += man.revenue;
       }
     }
     if (s.costType === 'budget') p.cost = (s.costValue * range.days) / 30;
-    if (s.costType === 'commission') p.cost = (p.revenue * s.costValue) / 100;
+    // Комиссия агента — % только от аренды (доставка, топливо и другие доп. услуги не в счёт)
+    if (s.costType === 'commission') p.cost = (p.rent * s.costValue) / 100;
     const round = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'number' ? Math.round(v) : v]));
     return {
       ...s,
