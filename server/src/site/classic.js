@@ -11,7 +11,7 @@
 
 import { SITE_LANGS } from './texts.js';
 import { siteSourceCode } from '../marketing.js';
-import { pagePath, langPrefix, CATEGORY_BY_TYPE } from './urls.js';
+import { pagePath, langPrefix, CATEGORY_BY_TYPE, slugify } from './urls.js';
 import {
   NAV_KEY, esc, icon, isFullPhoto, waLink, tgLink, head, SPRITE, LOCK, crumbs, search,
   modelUrl, badge, photoTag, galleryBlock, descOf, REVIEWS, bookingDialog, dayMonth, homeMeta, categoryMeta, modelCrumbs, modelMeta, notFoundMeta,
@@ -302,30 +302,70 @@ ${reviews()}`;
 }
 
 /**
- * Внизу страницы раздела — крупные кнопки на два других раздела (долистал до низа
- * мотоциклов — сразу видно скутеры и автомобили). На кнопке — фото одной модели раздела.
+ * Ряд моделей на кнопке раздела — разные типы техники, а не только разные цены:
+ * у скутеров маленький Filano, средний Click, большой ADV и длинный Forza; у машин
+ * седан, пикап (оранжевый Ford Ranger), внедорожник (Deepal) и минивэн; у мотоциклов
+ * дорожный, кроссовый, чоппер и «монстр». На каждом месте — первая модель парка,
+ * подходящая под образцы (адрес модели на сайте), по порядку.
  */
+const LINEUP_SLOTS = {
+  scooter: [
+    [/filano/, /fino|scoopy|giorno|fascino/],
+    [/click/, /vario|pcx|nmax|aerox|lambretta/],
+    [/^honda-adv-350/, /^(?!.*x-adv).*adv-\d/],
+    [/forza-350/, /forza|xmax|tmax/]
+  ],
+  car: [
+    [/corolla/, /sylphy|civic|camry|city|cruze|almera|yaris|mg3/],
+    [/ford-ranger-4wd/, /ranger|hilux|navara|triton|d-max/],
+    [/deepal/, /everest|fortuner|captiva|haval|cr-v|mg-hs|c-hr|ecosport|mg-zs|byd/],
+    [/staria/, /veloz|innova|alphard|carnival|xpander/]
+  ],
+  motorcycle: [
+    [/tracer/, /versys|niken|cbr|ninja|cb650|cb500|trident|xsr/],
+    [/hypermotard/, /crf|klx|ktm|enduro|scrambler/],
+    [/harley/, /boulevard|vulcan|rebel|bobber|meteor/],
+    [/monster/, /diavel|streetfighter|mt-|z900/]
+  ]
+};
+
 /**
- * До n моделей категории разного класса — от самой доступной до самой дорогой
- * (маленький скутер и большой Forza, компактная машина и минивэн). Вырезанные
- * фото на прозрачном фоне — в приоритете: в ряду они смотрятся ровнее.
+ * До n моделей раздела для ряда на кнопке: сначала по местам из LINEUP_SLOTS;
+ * не нашлось модели на место (нет в парке) — добираем остальными с разбросом
+ * по цене. Вырезанные фото на прозрачном фоне — в приоритете: в ряду они смотрятся ровнее.
  */
-function lineup(list, n) {
+function lineup(list, n, type) {
   const cut = list.filter((m) => !isFullPhoto(m.photo));
   const pool = cut.length >= 2 ? cut : list;
-  const priced = pool.filter((m) => m.priceFrom).sort((a, b) => a.priceFrom - b.priceFrom);
-  const base = priced.length >= n ? priced : [...priced, ...pool.filter((m) => !m.priceFrom)];
-  if (base.length <= n) return base;
+  const slugOf = (m) => m.slug || slugify(m.model);
   const picks = [];
-  for (let i = 0; i < n; i += 1) picks.push(base[Math.round((i * (base.length - 1)) / (n - 1))]);
-  return [...new Set(picks)];
+  for (const slot of LINEUP_SLOTS[type] || []) {
+    if (picks.length >= n) break;
+    for (const re of slot) {
+      const m = pool.find((x) => !picks.includes(x) && re.test(slugOf(x)));
+      if (m) { picks.push(m); break; }
+    }
+  }
+  const need = n - picks.length;
+  if (need <= 0) return picks;
+  const rest = pool.filter((m) => !picks.includes(m));
+  const priced = rest.filter((m) => m.priceFrom).sort((a, b) => a.priceFrom - b.priceFrom);
+  const base = [...priced, ...rest.filter((m) => !m.priceFrom)];
+  if (base.length <= need) return [...picks, ...base];
+  const spread = [];
+  for (let i = 0; i < need; i += 1) spread.push(base[need === 1 ? 0 : Math.round((i * (base.length - 1)) / (need - 1))]);
+  return [...picks, ...new Set(spread)];
 }
 
+/**
+ * Внизу страницы раздела — крупные кнопки на два других раздела (долистал до низа
+ * мотоциклов — сразу видно скутеры и автомобили). На кнопке — ряд моделей раздела.
+ */
 function otherCategories(ctx, data, type) {
   const { lang, t } = ctx;
   const tiles = NAV_ORDER.filter((x) => x !== type).map((other) => {
     const list = (data.models || []).filter((m) => m.type === other && !m.soldOut && m.photo);
-    const picks = lineup(list, 4);
+    const picks = lineup(list, 4, other);
     const full = picks.length > 0 && picks.every((m) => isFullPhoto(m.photo));
     const category = CATEGORY_BY_TYPE[other];
     const row = picks.length
