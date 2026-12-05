@@ -237,12 +237,22 @@ const PURPOSE_CATEGORY = {
 const categoryOfText = (text) => CATEGORIES.find(([, , re]) => re.test(text))[0];
 const isoOf = (ms) => new Date(ms).toISOString();
 
-/** Сообщения «Expense:» и «Cash handover:» из группы (по разбору это обычная переписка) */
-function groupCashNotes(rates) {
-  const rows = db.raw.prepare(`SELECT id, ts, kind, author, author_name, text FROM wa_messages
+const REPEAT_MS = 6 * 3600000;
+const CASH_NOTES_SQL = `SELECT id, ts, kind, author, author_name, text FROM wa_messages
     WHERE kind = 'note' AND status != 'ignored'
-      AND (text LIKE '%expense%' OR text LIKE '%hand%over%' OR text LIKE '%расход%' OR text LIKE '%Расход%' OR text LIKE '%сда%' OR text LIKE '%Сда%')
-    ORDER BY ts`).all();
+      AND (text LIKE '%expense%' OR text LIKE '%hand%over%' OR text LIKE '%расход%' OR text LIKE '%Расход%' OR text LIKE '%сда%' OR text LIKE '%Сда%')`;
+const q = {
+  cashNotesAll: db.raw.prepare(`${CASH_NOTES_SQL} ORDER BY ts`),
+  cashNotesBetween: db.raw.prepare(`${CASH_NOTES_SQL} AND ts >= ? AND ts < ? ORDER BY ts`)
+};
+
+/**
+ * Сообщения «Expense:» и «Cash handover:» из группы (по разбору это обычная переписка).
+ * from/to (мс) — только за эти даты (по индексу, не вся история); повторы ищутся на 6 ч
+ * в обе стороны — поэтому берём с запасом, лишнее отсекает вызывающий по датам.
+ */
+function groupCashNotes(rates, from = null, to = null) {
+  const rows = from === null ? q.cashNotesAll.all() : q.cashNotesBetween.all(isoOf(from - REPEAT_MS), isoOf(to + REPEAT_MS));
   const notes = [];
   for (const row of withoutRepeats(rows)) {
     const body = String(row.text || '').replace(/[\p{Extended_Pictographic}️‎‏⁨⁩]/gu, '').trim();
@@ -441,7 +451,7 @@ export function profitByDay({ from, to }, now = Date.now()) {
     revenue.set(d, (revenue.get(d) || 0) + (m.revenue || 0));
   }
   const cashMeta = cashbookMeta();
-  const notes = groupCashNotes(rates);
+  const notes = groupCashNotes(rates, start, end);
   const days = [];
   for (let t = start; t < end; t += DAY_MS) {
     const d = bangkokIso(t);
@@ -485,7 +495,7 @@ export function moneyByDay({ from, to }, now = Date.now()) {
       portal: Boolean(row.portal), author: row.author_name || row.author || null, text: String(row.text || '').slice(0, 600) });
   }
   const cashMeta = cashbookMeta();
-  const notes = groupCashNotes(rates);
+  const notes = groupCashNotes(rates, start, end);
   const days = [];
   for (let t = start; t < end; t += DAY_MS) {
     const d = dayOf(bangkokIso(t));
@@ -501,7 +511,7 @@ export function moneyByDay({ from, to }, now = Date.now()) {
 /** Сообщения группы «Expense:» и «Cash handover:» за [a, b) — для журнала денег */
 export function cashNotesBetween(a, b) {
   const { rates } = currentRates();
-  return groupCashNotes(rates).filter((n) => n.at >= a && n.at < b)
+  return groupCashNotes(rates, a, b).filter((n) => n.at >= a && n.at < b)
     .map((n) => ({ id: n.id, at: isoOf(n.at), type: n.type, thb: round(n.thb), text: n.text, plate: n.plate, category: n.category ? CATEGORY_LABEL[n.category] : null, author: n.author_name || n.author || null }));
 }
 

@@ -2397,9 +2397,12 @@ function syncGuests() {
   else for (const g of live.slice(target)) g.leaving = true;
 }
 let pollTimer = null;
+// Вкладка скрыта — сервер не опрашиваем (раз в 30 с только проверяем, не вернулись ли)
+const HIDDEN_CHECK_MS = 30000;
 async function poll() {
   clearTimeout(pollTimer);
   if (!running) return;
+  if (document.hidden) { pollTimer = setTimeout(poll, HIDDEN_CHECK_MS); return; }
   try {
     // «Смотреть как» — мир тоже глазами выбранной роли
     const qs = new URLSearchParams();
@@ -2415,6 +2418,9 @@ async function poll() {
   }
   if (running) pollTimer = setTimeout(poll, firstSync ? 3000 : 6000);
 }
+
+// Вернулись на вкладку — сразу свежие данные (после долгой паузы мир догоняет без анимаций)
+document.addEventListener('visibilitychange', () => { if (!document.hidden && running) { poll(); pollDesk(); } });
 
 /* ---------- обновление мира ---------- */
 function moveAlong(e, dt, speed) {
@@ -3423,6 +3429,7 @@ const NO_ONE = { no_agents: trRu('Агентов в портале пока не
 async function pollDesk() {
   clearTimeout(DESK.timer);
   if (!running) return;
+  if (document.hidden) { DESK.timer = setTimeout(pollDesk, HIDDEN_CHECK_MS); return; }
   const p = new URLSearchParams({ lang: window.STAFF_LANG || 'en' });
   if (DESK.as) p.set('as', DESK.as);
   if (DESK.who) p.set('who', String(DESK.who));
