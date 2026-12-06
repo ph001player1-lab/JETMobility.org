@@ -8,6 +8,10 @@
  *            клиент молчит 3 часа): одно ненавязчивое «аренда ещё актуальна?»
  * Брони и аренды — из статусов портала (отчёты группы и события портала):
  * телефон клиента там должен быть. Каждое напоминание — один раз (bot_reminders).
+ * «Только тем, кто уже писал» (по умолчанию включено): первыми не пишем — только
+ * клиентам, у которых есть чат с номером компании (журнал переписки ведётся
+ * с подключения бота); напоминание уходит в этот чат. Местный тайский номер
+ * (0XX…) — с кодом страны 66.
  * Включает владелец или админ: «Боты» → «ИИ и стиль» → «Напоминания» (по
  * умолчанию выключены); там же список — что уйдёт завтра и что уже ушло.
  * Режим бота «тест» — только тестовым номерам; «выключен» — никому.
@@ -31,6 +35,8 @@ const NUDGE_AFTER_MS = 3 * 3600000;
 const LOCALES = { en: 'en-GB', ru: 'ru-RU', th: 'th-TH-u-ca-gregory', zh: 'zh-CN' };
 
 const q = {
+  // Клиенты, которые сами писали на номер компании (журнал переписки, botChats.js)
+  knownChats: db.raw.prepare("SELECT chat_key, address, phone FROM bot_chats WHERE channel = 'whatsapp' AND last_client_at IS NOT NULL"),
   get: db.raw.prepare('SELECT * FROM bot_reminders WHERE ref = ?'),
   add: db.raw.prepare('INSERT OR IGNORE INTO bot_reminders (ref, kind, at, phone, name, what, day, status, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
   recent: db.raw.prepare('SELECT * FROM bot_reminders ORDER BY id DESC LIMIT ?')
@@ -39,7 +45,7 @@ const q = {
 export function reminderSettings() {
   let saved = {};
   try { saved = JSON.parse(db.getSetting(KEY) || '{}') || {}; } catch { /* по умолчанию — выключены */ }
-  return { pickup: saved.pickup === true, return: saved.return === true, nudge: saved.nudge === true };
+  return { pickup: saved.pickup === true, return: saved.return === true, nudge: saved.nudge === true, onlyKnown: saved.onlyKnown !== false };
 }
 
 export function saveReminderSettings(input) {
@@ -47,7 +53,8 @@ export function saveReminderSettings(input) {
   const next = {
     pickup: input.pickup === undefined ? cur.pickup : Boolean(input.pickup),
     return: input.return === undefined ? cur.return : Boolean(input.return),
-    nudge: input.nudge === undefined ? cur.nudge : Boolean(input.nudge)
+    nudge: input.nudge === undefined ? cur.nudge : Boolean(input.nudge),
+    onlyKnown: input.onlyKnown === undefined ? cur.onlyKnown : Boolean(input.onlyKnown)
   };
   db.setSetting(KEY, JSON.stringify(next));
   return next;
@@ -56,9 +63,30 @@ export function saveReminderSettings(input) {
 const bkkDay = (ms) => new Date(ms + BKK_MS).toISOString().slice(0, 10);
 const bkkHour = (ms) => new Date(ms + BKK_MS).getUTCHours();
 
+/** Номер для WhatsApp: местный тайский (0XX…, 9–10 цифр) — с кодом страны 66 */
+const waNumber = (phone) => {
+  const d = digits(phone);
+  return /^0\d{8,9}$/.test(d) ? `66${d.slice(1)}` : d;
+};
+/** Ключ для сравнения номеров: последние 9 цифр (как в CRM) — «081…» и «+6681…» совпадут */
+const phoneTail = (phone) => {
+  const d = digits(phone);
+  return d.length >= 8 ? d.slice(-9) : '';
+};
+
+/** Чаты клиентов, которые сами писали на номер компании: последние 9 цифр номера → чат */
+function knownChats() {
+  const map = new Map();
+  for (const c of q.knownChats.all()) {
+    const tail = phoneTail(c.phone || (/^wa:\d+$/.test(c.chat_key) ? c.chat_key.slice(3) : ''));
+    if (tail) map.set(tail, c);
+  }
+  return map;
+}
+
 /** Язык клиента: как он говорил с ботом; нет — по имени (кириллица — русский), иначе английский */
-function langOf(phone, name) {
-  const saved = db.getChatLanguage(`wa:${digits(phone)}`);
+function langOf(phone, name, chatKey = null) {
+  const saved = db.getChatLanguage(chatKey || `wa:${waNumber(phone)}`);
   if (saved) return normalizeLanguage(saved);
   if (/[Ѐ-ӿ]/.test(name || '')) return 'ru';
   if (/[฀-๿]/.test(name || '')) return 'th';
@@ -70,12 +98,16 @@ const longDate = (iso, lang) => new Date(`${iso}T12:00:00Z`).toLocaleDateString(
 /** Кому бот может написать сейчас: режим «включён» — всем, «тест» — только тестовым номерам */
 function allowedPhone(phone) {
   const { mode, testNumbers } = wabotSettings();
-  const d = digits(phone);
+  const d = waNumber(phone);
   if (mode === 'off' || d.length < 8) return false;
   return mode === 'on' || testNumbers.includes(d);
 }
 
-/** Что уйдёт завтра (выдачи и возвраты на завтра): [{ ref, kind, day, phone, name, what, plate }] */
+/**
+ * Что уйдёт завтра (выдачи и возвраты на завтра): [{ ref, kind, day, phone, name, what, plate, status, jid }]
+ * status: planned — уйдёт вечером; unknown — клиент нам не писал (включено «только тем, кто писал»);
+ * no_phone, blocked (бот выключен или тестовый режим), sent, failed. jid — чат клиента, если он писал.
+ */
 export async function upcomingReminders(now = Date.now()) {
   const snap = await getPortalSnapshot().catch(() => null);
   const tomorrow = addDays(bkkDay(now), 1);
@@ -88,23 +120,28 @@ export async function upcomingReminders(now = Date.now()) {
       if (p.kind === 'rent' && p.active && p.to === tomorrow) out.push({ ref: `return:${p.src}:${p.ref}:${p.to}`, kind: 'return', day: p.to, phone: client?.phone || '', name: client?.name || '', what, plate: car.plate });
     }
   }
+  const { onlyKnown } = reminderSettings();
+  const known = knownChats();
   return out.map((r) => {
     const sent = q.get.get(r.ref);
-    return { ...r, status: sent ? sent.status : !digits(r.phone) ? 'no_phone' : allowedPhone(r.phone) ? 'planned' : 'blocked', sentAt: sent?.at || null };
+    const chat = known.get(phoneTail(r.phone)) || null;
+    const status = sent ? sent.status : !digits(r.phone) ? 'no_phone' : !allowedPhone(r.phone) ? 'blocked' : onlyKnown && !chat ? 'unknown' : 'planned';
+    return { ...r, status, sentAt: sent?.at || null, jid: chat?.address || null, chatKey: chat?.chat_key || null };
   });
 }
 
 export const recentReminders = (n = 30) => q.recent.all(n).map((r) => ({ kind: r.kind, at: r.at, phone: r.phone, name: r.name, what: r.what, day: r.day, status: r.status, error: r.error }));
 
 async function sendOne(r, text) {
-  const jid = `${digits(r.phone)}@s.whatsapp.net`;
+  // Клиент писал — в его чат; нет — по номеру (местный — с кодом 66)
+  const jid = r.jid || `${waNumber(r.phone)}@s.whatsapp.net`;
   try {
     await wabotSend(jid, text);
     q.add.run(r.ref, r.kind, new Date().toISOString(), r.phone, r.name || null, r.what || null, r.day || null, 'sent', null);
-    console.log(`Reminder ${r.kind} sent to +${digits(r.phone)} (${r.what || ''} ${r.day || ''})`);
+    console.log(`Reminder ${r.kind} sent to +${waNumber(r.phone)} (${r.what || ''} ${r.day || ''})`);
   } catch (err) {
     q.add.run(r.ref, r.kind, new Date().toISOString(), r.phone, r.name || null, r.what || null, r.day || null, 'failed', String(err.code || err.message).slice(0, 120));
-    console.error(`Reminder ${r.kind} to +${digits(r.phone)} failed:`, err.code || err.message);
+    console.error(`Reminder ${r.kind} to +${waNumber(r.phone)} failed:`, err.code || err.message);
   }
 }
 
@@ -117,7 +154,7 @@ async function eveningReminders(now, force) {
   let n = 0;
   for (const r of await upcomingReminders(now)) {
     if (r.status !== 'planned' || !s[r.kind]) continue;
-    const lang = langOf(r.phone, r.name);
+    const lang = langOf(r.phone, r.name, r.chatKey);
     await sendOne(r, t(lang, r.kind === 'pickup' ? 'remind_pickup' : 'remind_return', { date: longDate(r.day, lang), what: r.what }));
     n += 1;
   }

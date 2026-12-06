@@ -192,7 +192,7 @@
       const r = s.reminders;
       if (!r) return '';
       const kind = (k) => t(`bt.rk.${k}`);
-      const status = (x) => ({ planned: `🕕 ${t('bt.rs.planned')}`, sent: `✅ ${t('bt.rs.sent')}`, failed: `⚠️ ${t('bt.rs.failed')}`, no_phone: `⚪ ${t('bt.rs.noPhone')}`, blocked: `⚪ ${t('bt.rs.blocked')}` }[x] || x);
+      const status = (x) => ({ planned: `🕕 ${t('bt.rs.planned')}`, sent: `✅ ${t('bt.rs.sent')}`, failed: `⚠️ ${t('bt.rs.failed')}`, no_phone: `⚪ ${t('bt.rs.noPhone')}`, blocked: `⚪ ${t('bt.rs.blocked')}`, unknown: `🚫 ${t('bt.rs.unknown')}` }[x] || x);
       const up = r.upcoming.length ? `<ul class="bt-rem">${r.upcoming.map((x) => `<li>${esc(kind(x.kind))} · <b>${esc(x.what)}</b> · ${esc(x.name || '—')}${x.phone ? ` · ${esc(x.phone)}` : ''} — ${esc(status(x.status))}</li>`).join('')}</ul>`
         : `<p class="muted">${esc(t('bt.remNone'))}</p>`;
       const sent = r.recent.length ? `<details class="bt-rem-sent"><summary>${esc(t('bt.remSent', { n: r.recent.length }))}</summary><ul class="bt-rem">${r.recent.map((x) => `<li>${esc(when(x.at))} · ${esc(kind(x.kind))}${x.what ? ` · ${esc(x.what)}` : ''} · ${esc(x.name || x.phone || '—')} — ${esc(status(x.status))}${x.error ? ` (${esc(x.error)})` : ''}</li>`).join('')}</ul></details>` : '';
@@ -203,6 +203,7 @@
           <label class="check"><input type="checkbox" name="pickup"${r.pickup ? ' checked' : ''}> ${esc(t('bt.remPickup'))}</label>
           <label class="check"><input type="checkbox" name="return"${r.return ? ' checked' : ''}> ${esc(t('bt.remReturn'))}</label>
           <label class="check"><input type="checkbox" name="nudge"${r.nudge ? ' checked' : ''}> ${esc(t('bt.remNudge'))}</label>
+          <label class="check"><input type="checkbox" name="onlyKnown"${r.onlyKnown ? ' checked' : ''}> ${esc(t('bt.remOnlyKnown'))}</label>
           <div class="bt-actions"><button type="submit" class="btn btn--primary">${esc(t('bt.save'))}</button>
             <button type="button" class="btn" data-bt-rem-run>${esc(t('bt.remRun'))}</button></div>
           ${st.remMsg ? `<p class="md-status is-${st.remMsg.kind}" role="status">${esc(st.remMsg.text)}</p>` : ''}
@@ -533,7 +534,7 @@
       if (remForm) {
         event.preventDefault();
         const el = remForm.elements;
-        api('/bots/settings', { body: { reminders: { pickup: el.pickup.checked, return: el.return.checked, nudge: el.nudge.checked } } })
+        api('/bots/settings', { body: { reminders: { pickup: el.pickup.checked, return: el.return.checked, nudge: el.nudge.checked, onlyKnown: el.onlyKnown.checked } } })
           .then((s) => { st.style = s; st.remMsg = { kind: 'ok', text: t('bt.styleSaved') }; ctx.rerender(); })
           .catch(() => { st.remMsg = { kind: 'error', text: t('bt.failed') }; ctx.rerender(); });
         return true;
