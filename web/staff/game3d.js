@@ -809,6 +809,28 @@ totalEmissiveRadiance += diffuseColor.rgb * texture2D(uLamp, vLamp.xy).rgb * uLa
       paintGeo(g, '#232326'); put(g, mats.paint);
     }
   }
+  // кофе и курилка у боковой двери сервиса: аппарат (лицом на восток), урна-пепельница, скамейка у стены
+  function chill3(d) {
+    const [mx, my] = d.machine, fl = floorAt(mx, my), hh = H(15), fx = mx + 0.13;
+    bx(0.26, hh, 0.4, mx, fl, my, '#2b2f36', { r: 0.02, mat: mats.gloss });
+    bx(0.012, H(1.4), 0.34, fx, fl + H(12.6), my, '#f97316', { r: 0 });                          // фирменная полоса
+    const scr = new THREE.Mesh(new THREE.BoxGeometry(0.008, H(2), 0.13), std({ color: '#0c2230', emissive: '#7dd3fc', emissiveIntensity: 1.2 }));
+    scr.position.set(fx + 0.004, fl + H(10.4), my - 0.06); root.add(scr);
+    const led = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.016, 0.016), std({ color: '#000', emissive: '#4ade80', emissiveIntensity: 2 }));
+    led.position.set(fx + 0.004, fl + H(10.4), my + 0.1); root.add(led);
+    bx(0.03, H(5.2), 0.2, fx - 0.012, fl + H(2.4), my, '#111318', { r: 0.004 });                // ниша
+    bx(0.07, 0.012, 0.18, fx + 0.02, fl + H(2.4), my, '#9ca3af', { r: 0.002, mat: mats.gloss });  // подставка
+    // стопка стаканчиков сверху
+    const cups = place(cyl(0.03, 0.024, 0.09, 12), mx - 0.02, fl + hh + 0.045, my + 0.11); paintGeo(cups, '#f4f1ea'); put(cups, mats.paint);
+    // урна-пепельница: металлический цилиндр, сверху песок
+    const [ux, uy] = d.urn, uf = floorAt(ux, uy);
+    const urn = place(cyl(0.065, 0.075, H(9), 16), ux, uf + H(9) / 2, uy); paintGeo(urn, '#b6bcc4'); put(urn, mats.gloss);
+    const sand = place(cyl(0.06, 0.06, 0.006, 16), ux, uf + H(9) + 0.003, uy); paintGeo(sand, '#57534e'); put(sand, mats.paint, false);
+    // скамейка: доски на двух металлических опорах
+    const [bxx, by] = d.bench, bf = floorAt(bxx, by);
+    for (const dy of [-0.33, 0.33]) bx(0.18, H(4), 0.05, bxx, bf, by + dy, '#374151', { r: 0.006, mat: mats.gloss });
+    for (const dx of [-0.07, 0, 0.07]) bx(0.06, H(1), 0.8, bxx + dx, bf + H(4), by, null, { r: 0.006, mat: mats.wood });
+  }
   function beam3() {
     const y = 25, cap = '#80868d';
     bx(3.06, H(4), 0.16, 13.5, H(18), y, cap, { r: 0 });
@@ -983,12 +1005,15 @@ totalEmissiveRadiance += diffuseColor.rgb * texture2D(uLamp, vLamp.xy).rgb * uLa
     tr.position.set((d.d0 + d.d1) / 2, fl + DH + H(1) + (HH - DH - H(1)) / 2, d.y1); root.add(tr); glass.push(tr);
     const pivot = new THREE.Group(); pivot.position.set(d.d0 + 0.03, fl, d.y1); root.add(pivot);
     const L = dw - 0.06, lh = DH - H(0.5);
-    const leaf = new THREE.Mesh(new THREE.BoxGeometry(L, lh, 0.04), std({ color: '#5b6b80', roughness: 0.5 }));
-    leaf.position.set(L / 2, lh / 2, 0); leaf.castShadow = true; pivot.add(leaf);
-    const win = new THREE.Mesh(new THREE.BoxGeometry(L * 0.4, lh * 0.25, 0.045), std({ color: '#9fd3ea', roughness: 0.1, metalness: 0.2 }));
-    win.position.set(L / 2, lh * 0.7, 0); pivot.add(win);
-    const knob = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.02, 0.07), std({ color: '#e5e7eb', roughness: 0.3, metalness: 0.6 }));
-    knob.position.set(L - 0.07, lh * 0.45, 0); pivot.add(knob);
+    // стеклянная дверь в раме, как стенки: сквозь неё видно админа за компьютером
+    const frameM = std({ color: '#4b5563', roughness: 0.45, metalness: 0.35 });
+    for (const [w, h, x, y] of [[0.05, lh, 0.025, lh / 2], [0.05, lh, L - 0.025, lh / 2], [L, 0.06, L / 2, lh - 0.03], [L, 0.12, L / 2, 0.06]]) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.045), frameM); m.position.set(x, y, 0); m.castShadow = true; pivot.add(m);
+    }
+    const glassLeaf = new THREE.Mesh(new THREE.BoxGeometry(L - 0.1, lh - 0.18, 0.02), mats.doorGlass);
+    glassLeaf.position.set(L / 2, 0.12 + (lh - 0.18) / 2, 0); glassLeaf.renderOrder = 2; pivot.add(glassLeaf);
+    const knob = new THREE.Mesh(new THREE.BoxGeometry(0.025, lh * 0.3, 0.06), std({ color: '#e5e7eb', roughness: 0.3, metalness: 0.6 }));
+    knob.position.set(L - 0.1, lh * 0.48, 0); pivot.add(knob);
     dyn.sdoor = { pivot, v: -1 };
     // табличка над дверью — стоит на раме
     const tex = textTex(d.text, { bg: '#1d4ed8', fg: '#ffffff', w: 560, h: 128, size: 72 });
@@ -1022,7 +1047,7 @@ totalEmissiveRadiance += diffuseColor.rgb * texture2D(uLamp, vLamp.xy).rgb * uLa
     L.tex.needsUpdate = true;
   }
   const BUILD = { server: server3, wall: wall3, door: door3, sign: sign3, box: box3, desk: desk3, sofa: sofa3, plant: plant3, bot: bot3, safe: safe3, tv: tv3,
-    counter: counter3, lift: lift3, chair: chair3, cabinet: cabinet3, partition: partition3, shelf: shelf3, tires: tires3, beam: beam3, booth: booth3, house: house3, palm: palm3, tree: tree3, umbrella: umbrella3 };
+    counter: counter3, lift: lift3, chair: chair3, cabinet: cabinet3, partition: partition3, shelf: shelf3, tires: tires3, chill: chill3, beam: beam3, booth: booth3, house: house3, palm: palm3, tree: tree3, umbrella: umbrella3 };
   for (const d of W.items) { const fn = BUILD[d.t]; if (fn) fn(d); }
 
   /* ---------- офис как в первом макете: вывеска JET MOBILITY, логотип на стене, оранжевая полоса,
@@ -1587,6 +1612,7 @@ totalEmissiveRadiance += diffuseColor.rgb * texture2D(uLamp, vLamp.xy).rgb * uLa
     doc: merged([[new THREE.BoxGeometry(0.1, 0.075, 0.01).translate(0.03, -0.02, 0.03), '#fbfbf6'], [new THREE.BoxGeometry(0.06, 0.005, 0.012).translate(0.04, -0.02, 0.031), '#9aa6aa']]),
     receipt: merged([[new THREE.BoxGeometry(0.085, 0.045, 0.008).translate(0.03, -0.015, 0.03), '#ffffff']]),
     cup: merged([[new THREE.CylinderGeometry(0.027, 0.022, 0.065, 12).rotateZ(-Math.PI / 2).translate(0.01, -0.02, 0.035), '#f4f1ea'], [new THREE.CylinderGeometry(0.024, 0.024, 0.004, 12).rotateZ(-Math.PI / 2).translate(0.044, -0.02, 0.035), '#6b3e1f']]),
+    cig: merged([[new THREE.CylinderGeometry(0.006, 0.006, 0.05, 6).rotateX(Math.PI / 2).translate(0, -0.01, 0.045), '#f5f5f4'], [new THREE.CylinderGeometry(0.0065, 0.0065, 0.01, 6).rotateX(Math.PI / 2).translate(0, -0.01, 0.073), '#f97316']]),
     bag: merged([[RB(0.09, 0.08, 0.05, 0.02).translate(-0.04, -0.01, 0.035), '#a2702f'], [new THREE.CylinderGeometry(0.018, 0.018, 0.006, 10).rotateX(Math.PI / 2).translate(-0.04, -0.01, 0.062), '#ffd34d']]),
     keys: merged([[new THREE.TorusGeometry(0.016, 0.005, 6, 12).translate(0, -0.02, 0.03), '#ffd34d'], [new THREE.BoxGeometry(0.008, 0.04, 0.006).translate(0, -0.05, 0.03), '#c9ced6']]),
     tool: merged([[new THREE.BoxGeometry(0.014, 0.13, 0.014).translate(0, -0.06, 0.02), '#b9c0c8'], [new THREE.BoxGeometry(0.03, 0.018, 0.04).translate(0, -0.125, 0.02), '#8d949c']]),
@@ -1650,13 +1676,21 @@ totalEmissiveRadiance += diffuseColor.rgb * texture2D(uLamp, vLamp.xy).rgb * uLa
       if (e.moving) { o.ra = 0.28; o.re = 1.3; } else { o.ra = 0.42; o.re = 2.5; o.rabd = -0.18; }
     } else if (p === 'megaphone' && !e.moving) {
       o.item = 'megaphone'; o.frame = 'head'; o.ra = 1.25; o.re = 1.25; o.rabd = -0.12;
+    } else if (p === 'press' && !e.moving) {
+      // нажимает кнопки на панели стойки
+      const tap = Math.sin(rt * 6 + sd) > 0.55 ? 1 : 0;
+      o.ra = 1.35 + 0.12 * tap; o.re = 0.35 - 0.2 * tap; o.rabd = -0.12; o.head = -0.06;
+    } else if ((p === 'sip' || p === 'smoke') && !e.moving) {
+      // стакан или сигарета: то у рта (как в 2D — mouthUp), то в опущенной руке
+      if ((rt * 0.22 + sd) % 1 < 0.28) { o.ra = 0.42; o.re = 2.5; o.rabd = -0.18; o.head = 0.08; } else { o.ra = 0.35; o.re = 1.15; }
+      o.hold = true;
     } else if (p === 'cable' && !e.moving) {
       const w = Math.sin(rt * 5 + sd);
       o.ra = 2.25 + 0.25 * w; o.la = 2.25 - 0.25 * w; o.re = o.le = 0.55; o.rabd = o.labd = -0.05; o.head = -0.12;
     } else if (p === 'repair') {
       o.item = 'tool'; o.ra = 1.0 + 0.45 * Math.sin(rt * 9 + sd); o.re = 0.55; o.lean = 0.12;
     }
-    if (o.item && o.item !== 'phone' && o.item !== 'tool' && o.item !== 'megaphone') { o.ra = 0.45; o.re = 1.05; }
+    if (o.item && !o.hold && o.item !== 'phone' && o.item !== 'tool' && o.item !== 'megaphone') { o.ra = 0.45; o.re = 1.05; }
     return o;
   }
   /** Расставить людей; true — кто-то сдвинулся или пошевелился (тень) */

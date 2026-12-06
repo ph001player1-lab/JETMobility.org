@@ -330,11 +330,22 @@ function drawPerson(a, sx, sy) {
   px(sx - 3, waist - 6 + slump, 7, 6 - slump, L.shirt);
   let swing = walking ? (k ? 1 : -1) : 0;
   if (pose === 'repair') swing = Math.sin(S.gt * 9 + a.seed) > 0 ? -2 : 0;
+  const mouth = (pose === 'sip' || pose === 'smoke') && !walking && a.carry && mouthUp(a, S.rt);
   if (pose === 'cable' && !walking) {
     // руки подняты к стойке: по очереди вынимает и вставляет кабель
     const t = Math.sin(S.gt * 5 + a.seed) > 0 ? 1 : 0;
     px(sx - 4, waist - 8 + t, 1, 3, L.shirt); px(sx + 4, waist - 7 - t, 1, 3, L.shirt);
     px(sx - 4, waist - 10 + t, 1, 2, L.skin); px(sx + 4, waist - 9 - t, 1, 2, L.skin);
+  } else if (pose === 'press' && !walking) {
+    // правая рука у панели стойки: пару раз нажимает кнопку
+    const t = Math.sin(S.gt * 6 + a.seed) > 0.55 ? 1 : 0;
+    px(sx - 4, waist - 6, 1, 3, L.shirt); px(sx - 4, waist - 3, 1, 2, L.skin);
+    px(sx + 4, waist - 8, 1, 3, L.shirt); px(sx + 4, waist - 10 + t, 1, 2, L.skin);
+  } else if (mouth) {
+    // рука со стаканом или сигаретой — у рта
+    const hx = f > 0 ? sx + 4 : sx - 4, ox = f > 0 ? sx - 4 : sx + 4;
+    px(ox, waist - 6, 1, 3, L.shirt); px(ox, waist - 3, 1, 2, L.skin);
+    px(hx, waist - 6, 1, 2, L.shirt); px(hx - f, waist - 8, 1, 2, L.skin);
   } else {
     px(sx - 4, waist - 6 + slump, 1, 3, L.shirt); px(sx + 4, waist - 6 + slump, 1, 3, L.shirt);
     px(sx - 4, waist - 3 + slump + swing, 1, 2, L.skin); px(sx + 4, waist - 3 + slump - swing, 1, 2, L.skin);
@@ -357,7 +368,8 @@ function drawPerson(a, sx, sy) {
     const phx = sx + (f > 0 ? 3 : -4), phy = walking ? waist - 4 : hy + 3;
     if (!walking) px(sx + (f > 0 ? 4 : -5), hy + 5, 1, 3, L.skin);
     px(phx, phy, 2, 3, '#22252b'); px(phx, phy, 2, 1, '#7fd3ff');
-  } else if (a.carry) drawCarry(a.carry, hand[0], hand[1]);
+  } else if (mouth) drawCarry(a.carry, sx + (f > 0 ? 2 : -4), waist - 10);
+  else if (a.carry) drawCarry(a.carry, hand[0], hand[1]);
   if (pose === 'repair') { px(sx + (f > 0 ? 5 : -7), waist - 5 + swing, 3, 1, '#bfc5cc'); px(sx + (f > 0 ? 7 : -7), waist - 6 + swing, 1, 3, '#bfc5cc'); }
   a.hit = [sx - 6, hy - 3, sx + 6, sy + 1];
   a.headY = hy - 2;
@@ -370,6 +382,7 @@ function drawCarry(kind, x, y) {
   else if (kind === 'receipt') { px(x, y, 2, 4, '#ffffff'); }
   else if (kind === 'phone') { px(x, y, 2, 3, '#22252b'); px(x, y, 2, 1, '#7fd3ff'); }
   else if (kind === 'cup') { px(x, y, 3, 3, '#f4f1ea'); px(x, y, 3, 1, '#6b3e1f'); px(x + 3, y + 1, 1, 1, '#f4f1ea'); }
+  else if (kind === 'cig') { px(x, y + 1, 2, 1, '#f5f5f4'); px(x + 2, y + 1, 1, 1, '#f97316'); }
 }
 
 /* ---------- техника: кузов по модели и настоящий цвет ----------
@@ -748,14 +761,16 @@ addObj({
 
 /* ---------- серверная в дальнем углу офиса (x 11–12.8, y 10–12.1) ----------
  * Стены офиса — её задние стены; к залу — стеклянные стенки и дверь с табличкой «СЕРВЕРНАЯ» (SERVER), крыши нет.
- * Внутри: три стойки с огоньками, кабельный лоток, стол с монитором, кондиционер, ИБП. Первый админ работает здесь —
- * переключает кабели в стойке (искры, как у механика). Дверь закрыта: открывается, когда кто-то проходит,
- * и когда владелец или админ нажимает на неё — тогда «город модулей» (части системы и связи). */
+ * Внутри: три стойки с огоньками, кабельный лоток, стол с монитором, кондиционер, ИБП. Первый админ работает здесь:
+ * сидит за компьютером, время от времени подходит к стойке — нажимает пару кнопок или переключает кабель — и снова
+ * садится. Дверь закрыта: открывается, когда кто-то проходит, и когда владелец или админ нажимает на неё —
+ * тогда «город модулей» (части системы и связи). */
 const SRV = { x0: 11, x1: 12.8, y0: 10, y1: 12.1, d0: 12.0, d1: 12.7, h: 22, open: 0, hold: 0, hit: null, sx: 0, headY: 0 };
 const SRV_DOOR = [(SRV.d0 + SRV.d1) / 2, SRV.y1];        // середина двери
 const SRV_RACKS = [11.4, 11.92, 12.44];                   // стойки у задней стены, лицом в комнату
 const SRV_RACK = { y: 10.3, lx: 0.46, ly: 0.42, h: 24 };
-const SRV_ADMIN = [11.92, 10.88];                         // здесь админ работает с кабелями (спиной к нам)
+const SRV_SEAT = [11.64, 11.55];                          // стул у стола: админ сидит лицом к монитору (спиной к нам)
+const SRV_FRONT = 10.8;                                   // перед стойками: здесь админ нажимает кнопки
 const srvText = () => trRu('СЕРВЕРНАЯ');
 const inServerP = (p) => p[0] > SRV.x0 && p[0] < SRV.x1 && p[1] > SRV.y0 && p[1] < SRV.y1;
 const inServer = (a) => inServerP([a.x, a.y]);
@@ -815,11 +830,11 @@ SRV_RACKS.forEach((rx, ri) => addObj({ x: rx, y: SRV_RACK.y, k3: null, draw() {
   srvLine(up(iso(rx - lx / 2, y + 0.06), h + 4.2), up(iso(rx + lx / 2 + 0.03, y + 0.06), h + 4.2), '#f59e0b');
   for (const col of ['#2563eb', '#f59e0b']) { const p = up(iso(rx + (col === '#2563eb' ? -0.1 : 0.1), y), h + 3); px(p[0], p[1], 1, 3, col); }
 } }));
-// кабель в руках у админа: от стойки к рукам (когда он работает у стойки)
-addObj({ x: SRV_ADMIN[0], y: SRV_ADMIN[1] - 0.2, k3: null, draw() {
+// кабель в руках у админа: от стойки к рукам (когда он переключает кабель)
+addObj({ x: 11.92, y: SRV_FRONT - 0.2, k3: null, draw() {
   const a = srvAdmin();
-  if (!a || a.moving || Math.hypot(a.x - SRV_ADMIN[0], a.y - SRV_ADMIN[1]) > 0.1) return;
-  const p = up(iso(SRV_ADMIN[0] + 0.05, SRV_RACK.y + SRV_RACK.ly / 2), 15);
+  if (!a || a.moving || a.pose !== 'cable' || !inServer(a)) return;
+  const p = up(iso(a.x + 0.05, SRV_RACK.y + SRV_RACK.ly / 2), 15);
   const q = up(iso(a.x + 0.1, a.y - 0.05), 13 + (Math.sin(S.gt * 5 + a.seed) > 0 ? 1 : 0));
   srvLine(p, [(p[0] + q[0]) / 2, Math.max(p[1], q[1]) + 3], '#facc15');
   srvLine([(p[0] + q[0]) / 2, Math.max(p[1], q[1]) + 3], q, '#facc15');
@@ -852,11 +867,13 @@ addObj({
     // полотно: петли слева, открывается в зал
     const ang = SRV.open * 1.35, L = SRV.d1 - SRV.d0 - 0.04;
     const h0 = iso(SRV.d0 + 0.02, y + 0.01), h1 = iso(SRV.d0 + 0.02 + L * Math.cos(ang), y + 0.01 + L * Math.sin(ang));
-    poly([h0, h1, up(h1, H2 - 0.5), up(h0, H2 - 0.5)], SRV.open > 0.5 ? '#4f5d70' : '#5b6b80');
-    const w0 = [lerp(h0[0], h1[0], 0.3), lerp(h0[1], h1[1], 0.3)], w1 = [lerp(h0[0], h1[0], 0.7), lerp(h0[1], h1[1], 0.7)];
-    poly([up(w0, 11), up(w1, 11), up(w1, 16), up(w0, 16)], '#9fd3ea');                          // окошко
+    // стеклянное полотно в раме (сквозь него видно админа за компьютером)
+    b.globalAlpha = 0.28; poly([h0, h1, up(h1, H2 - 0.5), up(h0, H2 - 0.5)], '#bfe6f5'); b.globalAlpha = 1;
+    poly([h0, h1, up(h1, 2.5), up(h0, 2.5)], '#4b5563');
+    poly([up(h0, H2 - 1.5), up(h1, H2 - 1.5), up(h1, H2 - 0.5), up(h0, H2 - 0.5)], '#4b5563');
+    px(h0[0] - 0.5, h0[1] - H2 + 0.5, 1, H2 - 0.5, '#4b5563'); px(h1[0] - 0.5, h1[1] - H2 + 0.5, 1, H2 - 0.5, '#4b5563');
     const hd = [lerp(h0[0], h1[0], 0.85), lerp(h0[1], h1[1], 0.85)];
-    px(hd[0], hd[1] - 9, 1, 2, '#e5e7eb');                                                       // ручка
+    px(hd[0], hd[1] - 11, 1, 5, '#e5e7eb');                                                      // ручка
     // табличка над дверью — на раме
     const mid = iso(SRV_DOOR[0], y), text = srvText();
     b.font = 'bold 5px sans-serif';
@@ -1024,6 +1041,38 @@ addObj({ x: 11.25, y: 21.6, k3: { t: 'shelf', x: 11.25, y: 21.6 }, draw() {
 } });
 box(16.3, 24.45, 0.35, 0.35, 6, '#262629').k3 = { t: 'tires', x: 16.3, y: 24.45 }; box(16.3, 24.45, 0.35, 0.35, 3, '#38383c', 6).k3 = null;
 box(16.25, 20.6, 0.4, 0.25, 5, '#c0392b');
+/* ---------- кофе и курилка у боковой двери сервиса (снаружи, у восточной стены) ----------
+ * Кофейный аппарат, урна-пепельница, скамейка. Сюда иногда выходят админ, механик и менеджер — это просто жизнь
+ * на карте, не факт из портала: статус в «Команде» не меняется, любое настоящее дело зовёт их обратно. */
+const CHILL = {
+  machine: [17.22, 22.35], use: [17.6, 22.36], urn: [17.3, 22.95], bench: [17.21, 23.6],
+  spots: [[17.55, 22.55], [18.25, 22.6], [17.6, 23.35]], mid: [17.8, 22.83], brew: 0, busyTill: 0
+};
+addObj({ x: CHILL.machine[0], y: CHILL.machine[1], k3: { t: 'chill', machine: CHILL.machine, urn: CHILL.urn, bench: CHILL.bench }, draw() {
+  const [x, y] = CHILL.machine, brewing = S.gt < CHILL.brew;
+  isoBox(x, y, 0.26, 0.4, 15, '#3a3f47', '#2b2f36', '#23272e');
+  // лицевая сторона смотрит на восток (+x): фирменная полоса, экранчик, ниша с подставкой для стакана
+  const at = (v, z) => up(iso(x + 0.133, y - 0.2 + v * 0.4), z);
+  const face = (v0, v1, z0, z1, c) => poly([at(v0, z0), at(v1, z0), at(v1, z1), at(v0, z1)], c);
+  face(0.08, 0.92, 12.6, 14, '#f97316');
+  face(0.2, 0.55, 9.4, 11.4, brewing ? '#fde68a' : '#7dd3fc');
+  const led = at(0.75, 10.4);
+  px(led[0], led[1], 1, 1, brewing ? '#f97316' : '#4ade80');
+  face(0.25, 0.75, 2.4, 7.6, '#111318');
+  face(0.28, 0.72, 2.4, 3, '#9ca3af');
+  if (brewing) { const c = at(0.5, 3); px(c[0] - 1, c[1] - 2, 2, 2, '#f4f1ea'); }
+} });
+addObj({ x: CHILL.urn[0], y: CHILL.urn[1], k3: null, draw() {
+  const [x, y] = CHILL.urn;
+  isoBox(x, y, 0.13, 0.13, 9, '#c3c8cf', '#9aa1a9', '#7d838c');
+  const t = up(iso(x, y), 9);
+  px(t[0] - 1, t[1] - 1, 3, 1, '#57534e');
+} });
+addObj({ x: CHILL.bench[0], y: CHILL.bench[1], k3: null, draw() {
+  const [x, y] = CHILL.bench;
+  for (const dy of [-0.33, 0.33]) isoBox(x, y + dy, 0.18, 0.06, 4, '#4b5563', '#374151', '#1f2937');
+  isoBox(x, y, 0.22, 0.8, 1, '#c08a4a', '#a8743a', '#8f622f', 4);
+} });
 // гаражные ворота: балка над проёмом
 addObj({ x: 13.5, y: 25, depth: 38.6, k3: { t: 'beam' }, draw() {
   const p1 = iso(12, 25), p2 = iso(15, 25);
@@ -1122,14 +1171,14 @@ for (const p of [[66.3, 17.5], [66.6, 22.5], [66.4, 28.5], [66.1, 33.5]]) BEACH.
 
 /* ---------- пешеходные точки ---------- */
 const WN = {
-  DO: [16.5, 16.75], CW: [10.3, 18.4], CE: [17.8, 16.9], GS: [17.75, 21.3], LW: [18.5, 18.9], CWl: [18.5, 22.95], DWW: [17.8, 23.6],
+  DO: [16.5, 16.75], CW: [10.3, 18.4], CE: [17.8, 16.9], GS: [17.75, 21.3], LW: [18.5, 18.9], CWl: [18.5, 22.95], DWW: [17.8, 23.6], CF: [17.72, 22.4],
   GAS: [17.5, 25.6], GA: [13.5, 25.6], S1: [31.35, 18.9], BK: [31.4, 21.0], S2: [31.35, 23.4], GT: [31.35, 24.5], MK: [31.4, 26.5],
   BL1: [31.35, 25.85], BL2: [31.35, 28.55], BL3: [31.35, 31.25], BL4: [31.35, 33.95],
   BW1: [18.35, 25.85], BW2: [18.35, 28.55], BW3: [18.35, 31.25], BW4: [18.35, 33.95], RX: [33.6, 24.5], BE: [58.9, 24.5]
 };
 const WE = {
-  DO: ['CW', 'CE'], CW: ['DO'], CE: ['DO', 'GS', 'LW'], GS: ['CE', 'LW', 'CWl', 'DWW'], LW: ['CE', 'GS', 'S1'], CWl: ['GS', 'DWW', 'S2'],
-  DWW: ['GS', 'CWl', 'GAS', 'BW1'], GAS: ['DWW', 'GA', 'BW1'], GA: ['GAS'], S1: ['LW', 'BK'], BK: ['S1', 'S2'], S2: ['BK', 'CWl', 'GT'],
+  DO: ['CW', 'CE'], CW: ['DO'], CE: ['DO', 'GS', 'LW'], GS: ['CE', 'LW', 'CWl', 'DWW', 'CF'], LW: ['CE', 'GS', 'S1'], CWl: ['GS', 'DWW', 'S2'],
+  DWW: ['GS', 'CWl', 'GAS', 'BW1', 'CF'], CF: ['GS', 'DWW'], GAS: ['DWW', 'GA', 'BW1'], GA: ['GAS'], S1: ['LW', 'BK'], BK: ['S1', 'S2'], S2: ['BK', 'CWl', 'GT'],
   GT: ['S2', 'MK', 'RX', 'BL1'], MK: ['GT', 'BL1'], BL1: ['GT', 'MK', 'BL2', 'BW1'], BL2: ['BL1', 'BL3', 'BW2'], BL3: ['BL2', 'BL4', 'BW3'], BL4: ['BL3', 'BW4'],
   BW1: ['DWW', 'GAS', 'BL1', 'BW2'], BW2: ['BW1', 'BL2', 'BW3'], BW3: ['BW2', 'BL3', 'BW4'], BW4: ['BW3', 'BL4'],
   RX: ['GT', 'BE'], BE: ['RX']
@@ -1162,6 +1211,8 @@ function officeOut(from) { return [...officeToAisle(from), DOOR.in.slice(), DOOR
 function officeIn(to, via) { return [DOOR.in.slice(), ...officeToAisle(to).reverse(), ...(via ? [via.slice()] : []), to.slice()]; }
 
 function walkRoute(from, to, via) {
+  // внутри серверной: от стула к стойке и обратно — в обход стола
+  if (inServerP(from) && inServerP(to)) return [[11.98, 11.22], ...(via ? [via.slice()] : []), to.slice()];
   const zf = zoneOf(from), zt = zoneOf(to);
   if (zf === zt && zf !== 'out') {
     const inner = zf === 'office' ? [...officeToAisle(from), ...officeToAisle(to).reverse()] : [];
@@ -1502,9 +1553,9 @@ function lookFor(s) {
 }
 function assignHomes() {
   const groups = {};
-  // Первый админ работает в серверной (дальний угол офиса): у стойки, спиной к нам, переключает кабели; в зал выходит по своим делам
+  // Первый админ работает в серверной (дальний угол офиса): за компьютером, спиной к нам; иногда — к стойке, на кофе или в курилку
   const srvA = staffList().filter((a) => a.role === 'admin').sort((p, q) => p.sid - q.sid)[0] || null;
-  if (srvA) srvA.home = { p: SRV_ADMIN.slice(), pose: 'cable', face: 1, back: true, server: true };
+  if (srvA) srvA.home = { p: SRV_SEAT.slice(), pose: 'sit', face: -1, back: true, server: true };
   for (const a of staffList().sort((p, q) => p.sid - q.sid)) if (a !== srvA) (groups[officeRole(a.role) ? 'manager' : a.role] ||= []).push(a);
   (groups.manager || []).forEach((a, i) => {
     if (i < DESK_X.length) { const x = DESK_X[i]; a.home = { p: [x, 10.8], via: [deskGap(x), 10.95], pose: 'sit', face: i % 2 ? -1 : 1, desk: `d${i + 1}`, client: [x, 12.2] }; }
@@ -1623,7 +1674,7 @@ const doorPoint = () => { const p = iso(DOOR.out[0], DOOR.out[1]); return [p[0],
 const ANIMS = {
   alarm: { pri: 0, important: true }, safe: { pri: 1, important: true }, invest: { pri: 1, important: true },
   agent: { pri: 2, important: true }, request: { pri: 2, important: true },
-  lift: { pri: 3 }, server: { pri: 3 }, courier: { pri: 3 }, photo: { pri: 3 }, bot: { pri: 3 }, doc: { pri: 3 }, misc: { pri: 3 }, owner: { pri: 4 }, rest: { pri: 4 }, act: { pri: 3 }
+  lift: { pri: 3 }, server: { pri: 3 }, courier: { pri: 3 }, photo: { pri: 3 }, bot: { pri: 3 }, doc: { pri: 3 }, misc: { pri: 3 }, owner: { pri: 4 }, rest: { pri: 4 }, pause: { pri: 4 }, act: { pri: 3 }
 };
 const ANIM_MODES = { all: ['🎬', trRu('Анимации: все')], important: ['⭐', trRu('Анимации: только важные')], off: ['⏸', trRu('Анимации: выкл.')] };
 // Таблички: все → скрыть → только важные (сотрудники, ошибки и предупреждения) → все
@@ -1881,7 +1932,9 @@ function* takeBreak(a) {
 /* ---------- сценарии ---------- */
 const RUN = [], QUEUE = [];
 // Эти сцены уступают человека любой другой: отдых, перерыв, ожидание, прогулка с телефоном, дело у техники
-const SOFT_SCENES = new Set(['rest', 'break', 'idle', 'roam', 'act']);
+const SOFT_SCENES = new Set(['rest', 'break', 'idle', 'roam', 'act', 'rack', 'pause']);
+// Просто жизнь на карте, не факт из портала: в «Команде» за них статус не показываем
+const DECOR_SCENES = new Set(['rack', 'pause']);
 function play(name, need, make) { QUEUE.push({ name, need: [...new Set(need.filter(Boolean))], make }); }
 function tryStart() {
   for (let i = 0; i < QUEUE.length; i++) {
@@ -2065,6 +2118,83 @@ function* roam(a) {
   }
   a.pose = 'stand';
   if (a.present) a.state = 'work';
+}
+
+/* --- админ в серверной: сидит за компьютером; время от времени — к стойке, иногда — на кофе или в курилку ---
+ * Подход к стойке — когда он на месте (за ПК, портал открыт или работает вне портала). Кофе и курилка — только
+ * когда он не печатает в портале прямо сейчас и у него нет задач; с ним идут свободные механик и менеджер
+ * (тоже без задач и не за порталом). Анимации «только важные» или выключены — сидит на месте. */
+function srvRoutine(a, m) {
+  if (a.srvNext === undefined) { a.srvNext = S.gt + rnd(8, 20); a.pauseNext = S.gt + rnd(90, 200); }
+  if (S.gt >= a.pauseNext && animOn('pause') && (a.pauseKind || ['work', 'still'].includes(m)) && !a.tasks.length) {
+    a.pauseNext = S.gt + rnd(360, 600);
+    const crew = pauseCrew(a), kind = a.pauseKind || pick(['coffee', 'smoke']);
+    a.pauseKind = null;
+    play('pause', crew, () => pauseScene(kind, crew));
+    return;
+  }
+  if (S.gt >= a.srvNext && animOn('server')) {
+    a.srvNext = S.gt + rnd(25, 60);
+    play('rack', [a], () => rackScene(a));
+  }
+}
+function* rackScene(a) {
+  a.state = 'rack';
+  const stop = () => a.wanted || !a.present || !a.onShift;
+  const rx = pick(SRV_RACKS);
+  a.pose = 'stand';
+  yield* walkUntil(a, walkRoute([a.x, a.y], [rx, SRV_FRONT]), 0.8, stop);
+  if (!stop()) {
+    // лицом к стойке: обычно нажимает пару кнопок, иногда переключает кабель (искры у разъёма)
+    a.face = 1; a.back = true;
+    const cable = Math.random() < 0.3;
+    a.pose = cable ? 'cable' : 'press';
+    const until = S.gt + (cable ? rnd(3, 5) : rnd(2.2, 3.6));
+    yield () => S.gt >= until || stop();
+  }
+  a.pose = 'stand';
+  if (a.state === 'rack') a.state = 'work';   // на стул вернётся сам (updatePerson)
+}
+function pauseCrew(a) {
+  // у механика в очереди почти всегда техника — это не повод не выйти; менеджер с заявками остаётся
+  const free = (x) => x !== a && present(x) && x.state === 'work' && !x.busy && !queued(x) && !x.onBreak && (x.role === 'service' || !x.tasks.length)
+    && atHome(x) && ['work', 'still'].includes(modeOf(x));
+  const crew = [a];
+  const mech = staffList().find((x) => x.role === 'service' && free(x));
+  const mgrs = staffList().filter((x) => x.role === 'manager' && free(x));
+  if (mech) crew.push(mech);
+  if (mgrs.length) crew.push(pick(mgrs));
+  return crew;
+}
+const faceMid = (x) => faceTo(x, { x: CHILL.mid[0], y: CHILL.mid[1] });
+// Кофе: по очереди к аппарату (1,6 секунды наливает), со стаканом — обратно к своим
+function coffeeStep(p) {
+  const x = p.x;
+  if (p.step === 0 && S.gt >= p.at && S.gt >= CHILL.busyTill) { CHILL.busyTill = S.gt + 3.6; x.pose = 'stand'; p.w = walk(x, [CHILL.use.slice()], 0.8); p.step = 1; }
+  else if (p.step === 1 && p.w()) { x.face = -1; x.back = true; CHILL.brew = S.gt + 1.6; p.t = S.gt + 1.6; p.step = 2; }
+  else if (p.step === 2 && S.gt >= p.t) { x.carry = 'cup'; p.w = walk(x, [p.spot.slice()], 0.8); p.step = 3; }
+  else if (p.step === 3 && p.w()) { faceMid(x); x.pose = 'sip'; p.step = 4; }
+}
+function* pauseScene(kind, crew) {
+  const stop = () => crew.some((x) => x.wanted || !x.present || !x.onShift);
+  for (const x of crew) { x.state = 'pause'; x.pose = 'stand'; x.carry = null; if (x.home.desk) DESKS[x.home.desk].on = false; }
+  bubble(crew[0], kind === 'smoke' ? '🚬' : '☕', 2);
+  const legs = crew.map((x, i) => walk(x, [...walkRoute([x.x, x.y], WN.CF), CHILL.spots[i].slice()], 0.9));
+  yield () => stop() || legs.every((w) => w());
+  if (!stop()) {
+    // курят не все: кто-то берёт кофе
+    const plan = crew.map((x, i) => ({ x, spot: CHILL.spots[i], step: 0, w: null, t: 0, at: S.gt + 0.4 + i * 1.2,
+      smoke: kind === 'smoke' && (i === 0 || Math.random() < 0.7) }));
+    for (const p of plan) { faceMid(p.x); if (p.smoke) { p.x.carry = 'cig'; p.x.pose = 'smoke'; p.step = 4; } }
+    const until = S.gt + rnd(40, 60);
+    while (!stop() && S.gt < until) {
+      for (const p of plan) coffeeStep(p);
+      if (crew.length > 1 && Math.random() < 0.025) bubble(pick(crew), pick(['😄', '💬', '👍', '😂', '🙂']), 1.6);
+      yield wait(0.2);
+    }
+  }
+  // обратно на свои места — сами (updatePerson), стаканчик и окурок — в урну
+  for (const x of crew) { x.path = []; x.carry = null; x.pose = 'stand'; if (x.state === 'pause') x.state = 'work'; }
 }
 
 /* --- дело у техники и у стойки (act): что человек делает прямо сейчас --- */
@@ -2640,7 +2770,7 @@ function applyState(st) {
   for (const a of staffList()) {
     if (silent || a.fresh) { a.fresh = false; if (!a.busy) { a.present = a.onShift; placeStaff(a); } }
     else if (a.onShift && a.state === 'off' && !a.busy && !queued(a)) { a.state = 'queued'; play('arrive', [a], () => arrive(a)); }
-    else if (!a.onShift && ['work', 'rest', 'break', 'wait', 'roam', 'act'].includes(a.state)) {
+    else if (!a.onShift && ['work', 'rest', 'break', 'wait', 'roam', 'act', 'rack', 'pause'].includes(a.state)) {
       if (a.state !== 'work') a.wanted = true;
       play('leave', [a], function* () { yield* leave(a); a.present = false; dropStaffBike(a); });
     }
@@ -2808,7 +2938,7 @@ const atHome = (a) => a.home && Math.hypot(a.x - a.home.p[0], a.y - a.home.p[1])
 function updatePerson(a, dt) {
   if (!a.present || a.hidden) { a.moving = false; return; }
   if (a.path.length) {
-    if (['sit', 'sad', 'lie', 'repair', 'cable'].includes(a.pose)) a.pose = 'stand';
+    if (['sit', 'sad', 'lie', 'repair', 'cable', 'press', 'sip', 'smoke'].includes(a.pose)) a.pose = 'stand';
     const moved = moveAlong(a, dt, a.speed * (a.speedMul || 1));
     a.moving = moved > 0;
     a.step += moved * 2.4;
@@ -2833,15 +2963,44 @@ function updatePerson(a, dt) {
   if (m === 'away') { a.restAt = nowMs(); play('rest', [a], () => rest(a)); }
   else if (m === 'wait') play('idle', [a], () => waitScene(a));
   else if (m === 'phone') play('roam', [a], () => roam(a));
+  else if (a.home.server) srvRoutine(a, m);
 }
-/** Админ у стойки переключает кабели: время от времени — короткая вспышка искр у разъёма (как у механика) */
-function srvSparks(dt) {
+/** Админ у стойки: нажал кнопку — мигнул огонёк; переключает кабель — короткая вспышка искр у разъёма (как у механика) */
+function srvLife(dt) {
   const a = srvAdmin();
-  if (!dt || !a || !a.present || a.hidden || a.moving || a.pose !== 'cable' || !animOn('server')) return;
-  if (S.gt < (SRV.zapAt || 0)) return;
-  SRV.zapAt = S.gt + rnd(1.6, 4.2);
-  const p = up(iso(SRV_ADMIN[0] + 0.05, SRV_RACK.y + SRV_RACK.ly / 2), 17);
-  for (let i = 0; i < (reduced ? 2 : 6); i++) FX.push({ x: p[0], y: p[1], vx: rnd(-30, 30), vy: rnd(-50, -10), life: 0, max: rnd(0.2, 0.45), c: pick(['#e0f2fe', '#7dd3fc', '#fef08a', '#ffffff']), g: 200 });
+  if (!dt || !a || !a.present || a.hidden || a.moving || !inServer(a) || !animOn('server')) return;
+  const at = (z) => up(iso(a.x + 0.05, SRV_RACK.y + SRV_RACK.ly / 2), z);
+  if (a.pose === 'press') {
+    const tap = Math.sin(S.gt * 6 + a.seed) > 0.55;
+    if (tap && !a.tapped) {
+      const p = at(rnd(11, 15));
+      for (let i = 0; i < 2; i++) FX.push({ x: p[0] + rnd(-2, 2), y: p[1], vx: rnd(-5, 5), vy: rnd(-10, -3), life: 0, max: 0.35, c: pick(['#4ade80', '#bbf7d0', '#ffffff']), g: 0 });
+    }
+    a.tapped = tap;
+  } else if (a.pose === 'cable' && S.gt >= (SRV.zapAt || 0)) {
+    SRV.zapAt = S.gt + rnd(1.2, 2.4);
+    const p = at(17);
+    for (let i = 0; i < (reduced ? 2 : 6); i++) FX.push({ x: p[0], y: p[1], vx: rnd(-30, 30), vy: rnd(-50, -10), life: 0, max: rnd(0.2, 0.45), c: pick(['#e0f2fe', '#7dd3fc', '#fef08a', '#ffffff']), g: 200 });
+  }
+}
+// Рука у рта (затяжка, глоток): около 1,3 секунды каждые 4,5 секунды — одинаково в 2D и 3D
+const mouthUp = (a, t) => (t * 0.22 + (a.seed || 0)) % 1 < 0.28;
+/** Кофе и курилка: дымок после затяжки, пар над стаканом и над аппаратом, пока наливает */
+function chillFx(dt) {
+  if (!dt || !animOn('pause')) return;
+  if (S.gt < CHILL.brew && Math.random() < dt * 6) {
+    const p = up(iso(CHILL.machine[0] + 0.14, CHILL.machine[1]), 7);
+    FX.push({ x: p[0] + rnd(-1, 1), y: p[1], vx: rnd(-3, 3), vy: rnd(-14, -8), life: 0, max: 0.9, c: '#f8fafc', g: 0, a: 0.7 });
+  }
+  for (const a of PEOPLE) {
+    if (!a.present || a.hidden || a.moving || (a.pose !== 'smoke' && a.pose !== 'sip')) continue;
+    const upNow = mouthUp(a, S.rt), f = a.face >= 0 ? 1 : -1, base = iso(a.x, a.y);
+    if (a.pose === 'smoke' && a.wasUp && !upNow) {
+      for (let i = 0; i < (reduced ? 2 : 4); i++) FX.push({ x: base[0] + f * 3 + rnd(-1, 1), y: base[1] - 13, vx: f * rnd(3, 9) + rnd(-2, 2), vy: rnd(-10, -3), life: 0, max: rnd(1.3, 1.9), c: pick(['#e5e7eb', '#d1d5db', '#f3f4f6']), g: -3, s: 2, a: 0.75 });
+    }
+    a.wasUp = upNow;
+    if (a.pose === 'sip' && !upNow && Math.random() < dt * 0.8) FX.push({ x: base[0] + f * 5, y: base[1] - 11, vx: rnd(-2, 2), vy: rnd(-8, -5), life: 0, max: 0.8, c: '#ffffff', g: 0, a: 0.6 });
+  }
 }
 const TUMBLE = { x: 11.6, y: 15.2, ph: 0, active: false };
 const LATE_SEEN = new Set();
@@ -2853,7 +3012,8 @@ function updateWorld(dt) {
   DOOR.open += ((PEOPLE.some((p) => p.present && !p.hidden && Math.hypot(p.x - 16.5, p.y - 16) < 0.95) || S.gt < DOOR.hold ? 1 : 0) - DOOR.open) * Math.min(1, dt * 8);
   // дверь серверной: открыта, пока кто-то проходит или владелец/админ входит в «город модулей»
   SRV.open += ((PEOPLE.some((p) => p.present && !p.hidden && Math.hypot(p.x - SRV_DOOR[0], p.y - SRV_DOOR[1]) < 0.7) || S.gt < SRV.hold ? 1 : 0) - SRV.open) * Math.min(1, dt * 6);
-  srvSparks(t);
+  srvLife(t);
+  chillFx(t);
   LIFT.h += (LIFT.target - LIFT.h) * Math.min(1, t * 3);
   for (const v of VEH) updateVehicle(v, S.intro ? dt * 0.8 : t);
   if (S.intro) return;
@@ -2939,7 +3099,7 @@ function start3d() {
   if (!webglOk()) { G3.state = 'failed'; G3.why = 'webgl'; gfxButton(); return; }
   G3.state = 'loading';
   gfxButton();
-  import('./game3d.js?v=7').then((m) => {
+  import('./game3d.js?v=8').then((m) => {
     if (!G3.want || G3.state !== 'loading' || !stage) { if (G3.state === 'loading') G3.state = 'off'; gfxButton(); return; }
     G3.mod = m.create3d({ stage, before: cv, world: world3d(), onLost: () => fail3d('lost') });
     G3.mod.resize(cssW, cssH, DPR);
@@ -2985,7 +3145,7 @@ function people3d() {
     const L = a.look || {}, h = heading3d(a);
     out.push({ id: a.id, x: a.x, y: a.y, hx: h[0], hy: h[1], pose, moving: Boolean(a.moving), step: a.step || 0, seed: a.seed || 0, carry: a.carry || null,
       skin: L.skin, hair: L.hair, shirt: L.shirt, pants: L.pants, hat: L.hat || null, glasses: Boolean(L.glasses),
-      desk: Boolean(a.home && a.home.desk && pose === 'sit' && atHome(a) && DESKS[a.home.desk].on), ...extra });
+      desk: Boolean(a.home && pose === 'sit' && atHome(a) && (a.home.server || (a.home.desk && DESKS[a.home.desk].on))), ...extra });
   };
   for (const a of PEOPLE) if (a.present && !a.hidden) put(a, isWater(tAt(Math.floor(a.x), Math.floor(a.y))) ? 'swim' : a.pose);
   for (const v of VEH) if (!v.hidden && v.rider) put(v.rider, 'ride', { ride: v.id, moving: false });
@@ -3094,7 +3254,7 @@ function render() {
       const [x, y] = flyPos(f);
       px(x - 2, y - 2, 4, 4, '#f2c94c'); px(x - 2, y - 2, 2, 1, '#fff6c8'); px(x + 1, y + 1, 1, 1, '#b8871f');
     }
-    for (const p of FX) { b.globalAlpha = clamp(1 - p.life / p.max, 0, 1); px(p.x, p.y, 1, 1, p.c); }
+    for (const p of FX) { b.globalAlpha = clamp(1 - p.life / p.max, 0, 1) * (p.a || 1); px(p.x, p.y, p.s || 1, p.s || 1, p.c); }
     b.globalAlpha = 1;
     const sel = S.selected && S.selected.e;
     if (sel && sel.x !== undefined && !sel.hidden && sel.present !== false) {
@@ -3553,7 +3713,7 @@ function unitStatus(a) {
   if (a.state === 'wait') return [`☕ ${trRu('ждёт')} · ${ageStr(idleMin(a))} ${trRu('без дел')}${queue}`, a.tasks.length ? 'warn' : 'ok'];
   if (a.state === 'roam') return [`📱 ${trRu('работает в портале с телефона')}`, 'info'];
   if (a.state === 'act' && a.actNow) return [actText(a.actNow), 'info'];
-  if (a.busy) return [DOING[a.busy.name] || trRu('занят'), 'info'];
+  if (a.busy && !DECOR_SCENES.has(a.busy.name)) return [DOING[a.busy.name] || trRu('занят'), 'info'];
   if (a.live && a.live.active) return [a.live.dev === 'phone' ? `📱 ${trRu('работает в портале с телефона')}` : `💻 ${trRu('работает в портале с ПК')}`, 'ok'];
   return [trRu('на месте'), 'ok'];
 }
@@ -5113,7 +5273,7 @@ function enterCity() {
   if (!webglOk()) { gameToast(`⚠️ ${trRu('Город модулей работает только в 3D — открываю «Схему»')}`); portal.setTab('scheme'); return; }
   CITY.loading = true;
   gameToast(`🚪 ${trRu('Заходим в серверную…')}`);
-  import('./gamecity.js?v=2').then((m) => {
+  import('./gamecity.js?v=3').then((m) => {
     CITY.loading = false;
     if (!root || !root.isConnected) return;
     closeMenu(); closeCard();
@@ -5490,7 +5650,7 @@ function mount(view, api) {
 }
 // для тестов: где сейчас техника (без личных данных)
 const debugState = () => ({
-  houses: HOUSES.length,
+  houses: HOUSES.length, gt: S.gt,
   vehicles: VEH.map((v) => ({ id: v.id, status: v.status, staff: Boolean(v.staffOf), mode: v.mode || null, why: v.houseWhy || null, hidden: Boolean(v.hidden),
     slot: Boolean(v.slot), garage: Boolean(v.gspot) || LIFT.v === v, ext: Boolean(v.ext), parking: extOf(v) ? extOf(v).id : null,
     x: v.x, y: v.y, tile: tAt(Math.floor(v.x), Math.floor(v.y)), body: v.staffOf ? null : bodyOf(v), color: v.color })),
@@ -5503,9 +5663,10 @@ const debugState = () => ({
   people: PEOPLE.filter((a) => a.present && !a.hidden).map((a) => ({ kind: a.kind, sid: a.sid || null, state: a.state, pose: a.pose, busy: a.busy ? a.busy.name : null, x: +a.x.toFixed(2), y: +a.y.toFixed(2), req: a.req || null })),
   temp: VEH.filter((v) => v.temp).map((v) => ({ id: v.id, x: +v.x.toFixed(2), y: +v.y.toFixed(2) })),
   safes: { ...S.safes }, money: Boolean(finInfo),
-  server: { door: SRV.hit, open: SRV.open, admin: srvAdminHere() }, city: CITY.open && CITY.mod ? CITY.mod.info() : null,
+  server: { door: SRV.hit, open: SRV.open, admin: srvAdminHere() },
+    chill: { brew: S.gt < CHILL.brew, at: PEOPLE.filter((a) => a.present && !a.hidden && a.state === 'pause').map((a) => ({ name: a.name, pose: a.pose, carry: a.carry || null, moving: Boolean(a.moving) })) }, city: CITY.open && CITY.mod ? CITY.mod.info() : null,
   emo: { mode: EMO.mode, ready: Boolean(EMO.mod), playing: EMO.mod ? EMO.mod.kind() : null, queue: EMO.queue.map((q) => q.kind), log: EMO.log.slice() }
 });
 // focus — открыть карточку машины по номеру (для тестов и ссылок из портала)
-window.STAFF_GAME = { mount, debugState, debugEmo: (kind, data) => emo(kind, { key: `dbg${++EMO.dbg}`, ...(data || {}) }), debugEmoStill: (kind, data, k) => (EMO.mod ? EMO.mod.still(kind, { key: 'still', ...(data || {}) }, emoWhere(data || {}), k) : false), debugCity: (open) => (open ? enterCity() : exitCity()), debugServerPoint: () => { const h = SRV.hit; return h ? scr([(h[0] + h[2]) / 2, (h[1] + h[3]) / 2]) : null; }, focus: (plate) => focusVehicle(plate), debugView: (x, y, z, clean) => { S.zoom = clamp(z || S.zoom, 1, 4); S.noLabels = Boolean(clean); centerOn(x, y); }, debugTile: (x, y) => tAt(x, y), debugSprite: (body, color, dir, sgn, r) => vehSprite(body, color, dir, sgn, r).toDataURL() };
+window.STAFF_GAME = { mount, debugState, debugEmo: (kind, data) => emo(kind, { key: `dbg${++EMO.dbg}`, ...(data || {}) }), debugEmoStill: (kind, data, k) => (EMO.mod ? EMO.mod.still(kind, { key: 'still', ...(data || {}) }, emoWhere(data || {}), k) : false), debugCity: (open) => (open ? enterCity() : exitCity()), debugServerPoint: () => { const h = SRV.hit; return h ? scr([(h[0] + h[2]) / 2, (h[1] + h[3]) / 2]) : null; }, debugSrv: (what, kind) => { const a = srvAdmin(); if (!a) return false; if (what === 'rack') a.srvNext = 0; else { a.pauseNext = 0; a.pauseKind = kind || 'smoke'; } return true; }, focus: (plate) => focusVehicle(plate), debugView: (x, y, z, clean) => { S.zoom = clamp(z || S.zoom, 1, 4); S.noLabels = Boolean(clean); centerOn(x, y); }, debugTile: (x, y) => tAt(x, y), debugSprite: (body, color, dir, sgn, r) => vehSprite(body, color, dir, sgn, r).toDataURL() };
 })();

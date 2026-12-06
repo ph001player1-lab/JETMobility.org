@@ -91,7 +91,7 @@ const R = [
 export function createCity({ host, model, onExit, onTab, adminHere }) {
   const { t, esc } = model;
   const st = { range: 'hour', selected: null, timer: 0, raf: 0, last: 0, cars: [], prevTotals: null, dirty: true, failed: false, gone: false,
-    zoom: 1, panX: 0, panY: 0, compact: false };
+    zoom: 1, panX: 0, panY: 0, compact: false, view: 0, az: THREE.MathUtils.degToRad(45), turn: null };
 
   /* ---------- разметка поверх игры ---------- */
   const el = document.createElement('div');
@@ -103,6 +103,11 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
       <button type="button" class="gc-back" data-gc-back>${esc(t('city.back'))}</button>
       <span class="gc-title">${esc(t('city.title'))}</span>
       <div class="gc-chips" role="group">${RANGES.map((r) => `<button type="button" class="gc-chip" data-gc-range="${r}" aria-pressed="${r === st.range}">${esc(t(`sch.range.${r}`))}</button>`).join('')}</div>
+      <div class="gc-rot" role="group" aria-label="${esc(t('city.view'))}">
+        <button type="button" class="gc-rot__btn" data-gc-rot="-1" title="${esc(t('city.rotLeft'))}" aria-label="${esc(t('city.rotLeft'))}">◀</button>
+        <span class="gc-rot__n" data-gc-view>${esc(t('city.view'))} 1/4</span>
+        <button type="button" class="gc-rot__btn" data-gc-rot="1" title="${esc(t('city.rotRight'))}" aria-label="${esc(t('city.rotRight'))}">▶</button>
+      </div>
     </div>
     <div class="gc-note" data-gc-note>${esc(t('city.legend'))}</div>
     <div class="gc-card sch-card" data-gc-card hidden></div>`;
@@ -120,8 +125,15 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#1f2937');
   const camera = new THREE.OrthographicCamera(-10, 10, 10, -10, 1, 600);
-  const elev = THREE.MathUtils.degToRad(32), azim = THREE.MathUtils.degToRad(45);
-  const dirV = new THREE.Vector3(Math.sin(azim) * Math.cos(elev), Math.sin(elev), Math.cos(azim) * Math.cos(elev));
+  // взгляд сверху под углом; азимут меняется стрелками: 4 вида через 90°
+  const elev = THREE.MathUtils.degToRad(32), AZ0 = THREE.MathUtils.degToRad(45);
+  const dirV = new THREE.Vector3(), right = new THREE.Vector3(), upV = new THREE.Vector3();
+  function setAzim(a) {
+    dirV.set(Math.sin(a) * Math.cos(elev), Math.sin(elev), Math.cos(a) * Math.cos(elev));
+    right.set(Math.cos(a), 0, -Math.sin(a));
+    upV.crossVectors(dirV, right).negate();
+  }
+  setAzim(AZ0);
   scene.add(new THREE.HemisphereLight('#dbeafe', '#6b5b45', 1.1));
   const sun = new THREE.DirectionalLight('#fff1d6', 2.6);
   sun.position.set(-20, 40, 26);
@@ -161,11 +173,14 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
     const tx = keep(new THREE.CanvasTexture(c)); tx.colorSpace = THREE.SRGBColorSpace;
     return tx;
   }
-  // табличка на фасаде, лицом к камере (+z)
-  function sign(text, bg, x, y, z, w = 1.6, parent = scene) {
+  // табличка на фасаде (+z); zb — та же табличка сзади (−z), чтобы её было видно и после поворота города
+  function sign(text, bg, x, y, z, w = 1.6, parent = scene, zb = null) {
     const tex = signTex(text, bg);
-    const m = new THREE.Mesh(keep(new THREE.PlaneGeometry(w, w / 4)), keep(new THREE.MeshStandardMaterial({ map: tex, emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: 0.25, roughness: 0.5 })));
+    const geo = keep(new THREE.PlaneGeometry(w, w / 4));
+    const mat = keep(new THREE.MeshStandardMaterial({ map: tex, emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: 0.25, roughness: 0.5 }));
+    const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z); parent.add(m);
+    if (zb !== null) { const b = new THREE.Mesh(geo, mat); b.position.set(x, y, zb); b.rotation.y = Math.PI; parent.add(b); }
     return m;
   }
 
@@ -181,8 +196,10 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
   const anchors = {};    // точки подписей
   const groups = {};     // группа здания (подсветка состояния)
   const rings = {};      // кольцо под зданием: красное / жёлтое / серое
+  const FOOT = {};       // площадка здания: дороги объезжают чужие
   function base(id, w, d) {
     const [x, z] = P(...BY[id].at);
+    FOOT[id] = { x, z, hw: w / 2 + 0.2, hd: d / 2 + 0.2 };
     const g = new THREE.Group(); g.userData.id = id; scene.add(g); groups[id] = g;
     box(w + 0.4, 0.12, d + 0.4, '#e5e7eb', x, 0, z, { r: 0.08, cast: false, parent: g });
     const ring = new THREE.Mesh(keep(new THREE.RingGeometry(Math.max(w, d) * 0.72, Math.max(w, d) * 0.72 + 0.22, 40)), keep(new THREE.MeshBasicMaterial({ color: '#dc2626', transparent: true, opacity: 0.9 })));
@@ -200,7 +217,7 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
       box(2.2, 0.25, 1.4, '#334155', x, 1.52, z - 0.3, { parent: g });
       box(0.25, 0.9, 0.25, '#f59e0b', x - 0.8, 0.12, z + 0.7, { parent: g });
       box(1.7, 0.1, 0.1, '#ef4444', x + 0.1, 0.85, z + 0.7, { parent: g });
-      sign('CADDY', '#334155', x, 1.05, z + 0.31, 1.3, g);
+      sign('CADDY', '#334155', x, 1.05, z + 0.31, 1.3, g, z - 0.91);
       mark(id, x, 2.4, z);
     },
     booth(id) {   // голос → текст: будка с «волной»
@@ -215,7 +232,7 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
       box(1.2, 0.7, 1.2, '#f8f5ee', x, 2.1, z, { parent: g });
       const clock = cyl(0.32, 0.32, 0.08, '#111827', x, 2.4, z + 0.62, { parent: g }); clock.rotation.x = Math.PI / 2;
       for (const dx of [-0.9, 0, 0.9]) box(0.5, 0.8, 0.05, '#93c5fd', x + dx, 0.5, z + 1.21, { r: 0, parent: g });
-      sign(t('city.sign.bot'), '#111827', x, 1.4, z + 1.22, 1.4, g);
+      sign(t('city.sign.bot'), '#111827', x, 1.4, z + 1.22, 1.4, g, z - 1.22);
       mark(id, x, 3.3, z);
     },
     gate(id) {   // ворота канала: арка с цветной крышей
@@ -223,14 +240,14 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
       const [x, z, g] = base(id, 1.8, 1.8);
       for (const [dx, dz] of [[-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7], [0.7, 0.7]]) box(0.35, 1.8, 0.35, '#f8fafc', x + dx, 0.12, z + dz, { parent: g });
       box(2.0, 0.45, 2.0, b.color, x, 1.92, z, { r: 0.12, parent: g });
-      sign(b.text, b.color, x, 1.55, z + 1.02, 1.5, g);
+      sign(b.text, b.color, x, 1.55, z + 1.02, 1.5, g, z - 1.02);
       mark(id, x, 2.7, z);
     },
     kiosk(id) {   // переводчик: киоск с двумя табличками языков
       const [x, z, g] = base(id, 1.4, 1.2);
       box(1.4, 1.1, 1.2, '#f5f3ff', x, 0.12, z, { parent: g }); box(1.6, 0.22, 1.4, '#8b5cf6', x, 1.22, z, { parent: g });
       box(0.5, 0.36, 0.06, '#c4b5fd', x - 0.35, 1.5, z + 0.2, { parent: g }); box(0.5, 0.36, 0.06, '#a78bfa', x + 0.35, 1.5, z + 0.2, { parent: g });
-      sign('A ⇄ Я', '#6d28d9', x, 0.78, z + 0.61, 1.0, g);
+      sign('A ⇄ Я', '#6d28d9', x, 0.78, z + 0.61, 1.0, g, z - 0.61);
       mark(id, x, 2.4, z);
     },
     office(id) {   // портал: стеклянный офис
@@ -238,7 +255,7 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
       box(2.6, 2.4, 2.2, '#bfdbfe', x, 0.12, z, { o: { r: 0.15, m: 0.3 }, parent: g });
       for (let k = 0; k < 4; k++) box(2.66, 0.07, 2.26, '#f8fafc', x, 0.5 + k * 0.55, z, { r: 0, parent: g });
       box(2.7, 0.25, 2.3, '#f97316', x, 2.52, z, { parent: g });
-      sign(t('city.sign.portal'), '#f97316', x, 2.1, z + 1.13, 1.5, g);
+      sign(t('city.sign.portal'), '#f97316', x, 2.1, z + 1.13, 1.5, g, z - 1.13);
       mark(id, x, 3.3, z);
     },
     tower(id) {   // наблюдатель: смотровая вышка (только смотрит)
@@ -252,7 +269,7 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
       const b = BY[id];
       const [x, z, g] = base(id, 1.3, 1.1);
       box(1.3, 1.1, 1.1, '#f0fdfa', x, 0.12, z, { parent: g }); box(1.4, 0.2, 1.2, b.color, x, 1.22, z, { parent: g });
-      sign(b.text, '#0f766e', x, 0.8, z + 0.56, 1.1, g);
+      sign(b.text, '#0f766e', x, 0.8, z + 0.56, 1.1, g, z - 0.56);
       mark(id, x, 1.9, z);
     },
     bank(id) {   // финансы: банк с колоннами
@@ -260,14 +277,14 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
       box(2.6, 0.25, 2, '#e7e5e4', x, 0.12, z, { parent: g }); box(2.4, 1.6, 1.6, '#fafaf9', x, 0.37, z - 0.15, { parent: g });
       for (const dx of [-1, -0.33, 0.33, 1]) cyl(0.12, 0.12, 1.6, '#f5f5f4', x + dx, 0.37, z + 0.8, { parent: g });
       box(2.7, 0.3, 2.1, '#14b8a6', x, 1.97, z, { parent: g });
-      sign(t('city.sign.fin'), '#0f766e', x, 1.7, z + 1.06, 1.5, g);
+      sign(t('city.sign.fin'), '#0f766e', x, 1.7, z + 1.06, 1.5, g, z - 0.96);
       mark(id, x, 2.8, z);
     },
     store(id) {   // база: склад с воротами-роллетами
       const [x, z, g] = base(id, 3.4, 2.6);
       box(3.4, 1.5, 2.6, '#9ca3af', x, 0.12, z, { parent: g }); box(3.5, 0.35, 2.7, '#4b5563', x, 1.62, z, { parent: g });
       for (const dx of [-1, 0, 1]) box(0.8, 1.0, 0.05, '#6b7280', x + dx, 0.12, z + 1.31, { r: 0, parent: g });
-      sign(t('city.sign.db'), '#374151', x, 1.32, z + 1.33, 1.4, g);
+      sign(t('city.sign.db'), '#374151', x, 1.32, z + 1.33, 1.4, g, z - 1.33);
       mark(id, x, 2.5, z);
     },
     mast(id) {   // пуши: мачта-антенна
@@ -287,7 +304,7 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
       const [x, z, g] = base(id, 2, 1.4);
       box(2, 1.2, 1.4, '#fff7ed', x, 0.12, z, { parent: g }); box(1.6, 0.7, 0.05, '#bae6fd', x, 0.3, z + 0.71, { r: 0, parent: g });
       box(2.2, 0.25, 1.6, '#f97316', x, 1.32, z, { parent: g });
-      sign(t('city.sign.site'), '#c2410c', x, 1.1, z + 0.72, 1.2, g);
+      sign(t('city.sign.site'), '#c2410c', x, 1.1, z + 0.72, 1.2, g, z - 0.72);
       mark(id, x, 2.1, z);
     },
     crane(id) {   // обновление: площадка сборки с краном (update.sh собирает контейнеры)
@@ -302,7 +319,7 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
       const [x, z, g] = base(id, 1.8, 0.6);
       box(0.1, 1.1, 0.1, '#57534e', x - 0.75, 0.12, z, { r: 0, parent: g }); box(0.1, 1.1, 0.1, '#57534e', x + 0.75, 0.12, z, { r: 0, parent: g });
       box(1.9, 0.55, 0.08, '#111827', x, 0.9, z, { r: 0.03, parent: g });
-      sign('VPS · OVH', '#111827', x, 1.17, z + 0.05, 1.7, g);
+      sign('VPS · OVH', '#111827', x, 1.17, z + 0.05, 1.7, g, z - 0.05);
       mark(id, x, 1.8, z);
     },
     aitower(id) {   // ИИ: башня со светящейся верхушкой — чужой сервис
@@ -310,7 +327,7 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
       box(1.6, 3.0, 1.6, '#ede9fe', x, 0.12, z, { parent: g });
       box(1.7, 0.6, 1.7, '#8b5cf6', x, 3.12, z, { o: { e: '#8b5cf6', ei: 0.5 }, parent: g });
       cyl(0.05, 0.05, 0.8, '#6b7280', x, 3.7, z, { parent: g });
-      sign(t('city.sign.ai'), '#8b5cf6', x, 2.5, z + 0.82, 1.4, g);
+      sign(t('city.sign.ai'), '#8b5cf6', x, 2.5, z + 0.82, 1.4, g, z - 0.82);
       mark(id, x, 4.7, z);
     },
     board(id) {   // группа в мессенджере: доска объявлений
@@ -318,7 +335,7 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
       const [x, z, g] = base(id, 1.2, 0.6);
       box(0.1, 1.2, 0.1, '#57534e', x - 0.45, 0.12, z, { r: 0, parent: g }); box(0.1, 1.2, 0.1, '#57534e', x + 0.45, 0.12, z, { r: 0, parent: g });
       box(1.05, 0.75, 0.08, b.color, x, 0.75, z, { r: 0.03, parent: g });
-      sign(b.text, b.color, x, 1.1, z + 0.05, 0.7, g);
+      sign(b.text, b.color, x, 1.1, z + 0.05, 0.7, g, z - 0.05);
       mark(id, x, 1.9, z);
     },
     phonemast(id) {   // WhatsApp Web: телефон компании на подставке и антенна связи
@@ -342,7 +359,7 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
       const b = BY[id];
       const [x, z, g] = base(id, 2.0, 1.6);
       box(2.0, 1.2, 1.4, '#e2e8f0', x, 0.12, z, { parent: g }); box(2.1, 0.2, 1.5, '#475569', x, 1.32, z, { parent: g });
-      sign(b.text, '#475569', x, 0.8, z + 0.71, 1.2, g);
+      sign(b.text, '#475569', x, 0.8, z + 0.71, 1.2, g, z - 0.71);
       mark(id, x, 2.1, z);
     },
     mailbox(id) {   // почта Resend: синий ящик-домик
@@ -354,26 +371,119 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
   };
   for (const b of B) KINDS[b.kind](b.id);
 
-  // дорога: асфальт и цветная разметка (цвет — как линия на «Схеме»)
-  const roads = R.map((r) => {
-    const [x0, z0] = P(...BY[r.a].at), [x1, z1] = P(...BY[r.b].at);
-    const dx = x1 - x0, dz = z1 - z0, len = Math.hypot(dx, dz), ry = Math.atan2(-dz, dx);
-    const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
-    box(len, 0.06, 0.62, '#3a3f47', cx, 0.04, cz, { r: 0, ry, cast: false });
-    if (r.dash) {
-      for (let k = 0.5; k < len - 0.5; k += 0.9) {
-        const f = k / len;
-        box(0.45, 0.02, 0.12, r.c, x0 + dx * f, 0.1, z0 + dz * f, { r: 0, ry, cast: false });
+  /* ---------- дороги под прямым углом: как улицы, кабели и трубы ----------
+   * Каждая связь — ломаная только вдоль сторон участка (повороты — 90°). Прокладываем по очереди, длинные первыми;
+   * у каждой — варианты: «Г» или «ступенька», выход с разных сторон здания, все линии — на сетке с шагом в полосу.
+   * Цена варианта: длина, повороты, наложение на уже проложенные (ближе полосы — очень дорого), пересечения, чужие
+   * здания по пути. Соседние дороги ложатся параллельными полосами — проспект из нескольких цветных линий. */
+  const LANE = 0.42, ROAD_W = 0.5;
+  const snap = (v) => Math.round(v / LANE) * LANE;
+  const segOf = (p, q) => (Math.abs(p[1] - q[1]) < 1e-6
+    ? { ax: 'x', c: p[1], a0: Math.min(p[0], q[0]), a1: Math.max(p[0], q[0]) }
+    : { ax: 'z', c: p[0], a0: Math.min(p[1], q[1]), a1: Math.max(p[1], q[1]) });
+  // сколько отрезка лежит на площадке здания f (с пересечением [o0, o1] по оси)
+  function onFoot(f, sg, o0 = sg.a0, o1 = sg.a1) {
+    if (!f) return 0;
+    const [across, half, along, halfA] = sg.ax === 'x' ? [f.z, f.hd, f.x, f.hw] : [f.x, f.hw, f.z, f.hd];
+    if (Math.abs(sg.c - across) >= half) return 0;
+    return Math.max(0, Math.min(o1, along + halfA) - Math.max(o0, along - halfA));
+  }
+  function clean(pts) {
+    const out = [];
+    for (const p of pts) {
+      const q = out[out.length - 1];
+      if (q && Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-6) continue;
+      // три точки на одной прямой — средняя лишняя
+      const r = out[out.length - 2];
+      if (q && r && ((Math.abs(r[0] - q[0]) < 1e-6 && Math.abs(q[0] - p[0]) < 1e-6) || (Math.abs(r[1] - q[1]) < 1e-6 && Math.abs(q[1] - p[1]) < 1e-6))) out.pop();
+      out.push(p);
+    }
+    return out;
+  }
+  function route(def, placed) {
+    const [ax, az] = P(...BY[def.a].at), [bx, bz] = P(...BY[def.b].at);
+    const fa = FOOT[def.a], fb = FOOT[def.b];
+    const cost = (pts) => {
+      let c = 0;
+      const segs = [];
+      for (let i = 1; i < pts.length; i++) segs.push(segOf(pts[i - 1], pts[i]));
+      segs.forEach((sg, i) => {
+        c += sg.a1 - sg.a0;
+        if (i) c += 0.8;
+        for (const o of placed) {
+          if (o.ax === sg.ax) {
+            const dc = Math.abs(o.c - sg.c);
+            if (dc > LANE * 0.95) continue;
+            const o0 = Math.max(o.a0, sg.a0), o1 = Math.min(o.a1, sg.a1);
+            if (o1 <= o0) continue;
+            // на площадке своего здания общий выход не считается
+            const ov = (o1 - o0) - onFoot(fa, sg, o0, o1) - onFoot(fb, sg, o0, o1);
+            if (ov > 0.01) c += ov * 14;
+          } else if (sg.c > o.a0 + 0.01 && sg.c < o.a1 - 0.01 && o.c > sg.a0 + 0.01 && o.c < sg.a1 - 0.01) c += 0.9;
+        }
+        for (const [id, f] of Object.entries(FOOT)) {
+          const inside = onFoot(f, sg);
+          if (!inside) continue;
+          if ((id === def.a && i === 0) || (id === def.b && i === segs.length - 1)) continue;
+          c += inside * 30;
+        }
+      });
+      return c;
+    };
+    const ports = [0, -LANE, LANE];
+    let best = null, bc = Infinity;
+    const tryPts = (pts) => { const q = clean(pts); const v = cost(q); if (v < bc) { bc = v; best = q; } };
+    for (const sa of ports) for (const sb of ports) {
+      // «Г»: сначала вдоль x, потом вдоль z — и наоборот
+      tryPts([[ax, snap(az) + sa], [snap(bx) + sb, snap(az) + sa], [snap(bx) + sb, bz]]);
+      tryPts([[snap(ax) + sa, az], [snap(ax) + sa, snap(bz) + sb], [bx, snap(bz) + sb]]);
+      // «ступенька»: x — z — x и z — x — z, средняя линия m — на сетке
+      for (let m = snap(Math.min(ax, bx) - 2.5); m <= Math.max(ax, bx) + 2.5; m += LANE) {
+        tryPts([[ax, snap(az) + sa], [m, snap(az) + sa], [m, snap(bz) + sb], [bx, snap(bz) + sb]]);
       }
-    } else box(len, 0.02, 0.1, r.c, cx, 0.1, cz, { r: 0, ry, cast: false, o: { e: r.c, ei: 0.4 } });
-    return { def: r, x0, z0, x1, z1, len, ry };
+      for (let m = snap(Math.min(az, bz) - 2.5); m <= Math.max(az, bz) + 2.5; m += LANE) {
+        tryPts([[snap(ax) + sa, az], [snap(ax) + sa, m], [snap(bx) + sb, m], [snap(bx) + sb, bz]]);
+      }
+    }
+    for (let i = 1; i < best.length; i++) placed.push(segOf(best[i - 1], best[i]));
+    return best;
+  }
+  const order = R.map((r, i) => {
+    const [ax, az] = P(...BY[r.a].at), [bx, bz] = P(...BY[r.b].at);
+    return { i, d: Math.abs(ax - bx) + Math.abs(az - bz) };
+  }).sort((p, q) => q.d - p.d);
+  const placedSegs = [], paths = [];
+  for (const { i } of order) paths[i] = route(R[i], placedSegs);
+
+  // асфальт и цветная разметка (цвет — как линия на «Схеме»); на поворотах — муфта, как у трубы
+  const roads = R.map((r, ri) => {
+    const pts = paths[ri], segs = [];
+    let total = 0;
+    const lift = (ri % 6) * 0.004;   // чуть разная высота — соседние полосы не мерцают
+    for (let i = 1; i < pts.length; i++) {
+      const [x0, z0] = pts[i - 1], [x1, z1] = pts[i];
+      const dx = x1 - x0, dz = z1 - z0, len = Math.hypot(dx, dz), ry = Math.atan2(-dz, dx);
+      const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+      box(len + ROAD_W, 0.06, ROAD_W, '#3a3f47', cx, 0.04 + lift, cz, { r: 0, ry, cast: false });
+      if (r.dash) {
+        for (let k = 0.3; k < len - 0.2; k += 0.6) {
+          const f = (k + 0.15) / len;
+          box(0.3, 0.02, 0.1, r.c, x0 + dx * f, 0.1 + lift, z0 + dz * f, { r: 0, ry, cast: false });
+        }
+      } else box(len + 0.1, 0.02, 0.1, r.c, cx, 0.1 + lift, cz, { r: 0, ry, cast: false, o: { e: r.c, ei: 0.4 } });
+      if (i > 1) box(0.2, 0.07, 0.2, r.c, x0, 0.08 + lift, z0, { r: 0.03, cast: false, o: { e: r.c, ei: 0.25 } });
+      segs.push({ x0, z0, x1, z1, len, ry, at: total });
+      total += len;
+    }
+    return { def: r, pts, segs, len: total };
   });
 
   // дверь «назад в офис» и админ рядом, если он сейчас в серверной
   const DOOR = P(-2.6, -11.0);
   box(1.2, 2.0, 0.2, '#4a5059', DOOR[0], 0, DOOR[1], { r: 0 });
   box(0.85, 1.7, 0.05, '#3d5a80', DOOR[0], 0.1, DOOR[1] + 0.12);
-  sign(t('city.door'), '#b91c1c', DOOR[0], 2.2, DOOR[1] + 0.12, 1.1);
+  box(0.85, 1.7, 0.05, '#3d5a80', DOOR[0], 0.1, DOOR[1] - 0.12);
+  sign(t('city.door'), '#b91c1c', DOOR[0], 2.2, DOOR[1] + 0.12, 1.1, scene, DOOR[1] - 0.12);
   const admin = new THREE.Group(); scene.add(admin);
   {
     const [x, z] = [DOOR[0] + 0.9, DOOR[1] + 0.9];
@@ -390,7 +500,7 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
     const g = new THREE.Group();
     const body = new THREE.Mesh(carGeo, M(road.def.c)); body.position.y = 0.2; body.castShadow = true;
     const cab = new THREE.Mesh(cabGeo, M('#e5e7eb')); cab.position.y = 0.36;
-    g.add(body, cab); g.rotation.y = road.ry + (back ? Math.PI : 0); g.visible = false;
+    g.add(body, cab); g.visible = false;
     scene.add(g);
     st.cars.push({ g, road, back, t: -delay });
   }
@@ -492,13 +602,12 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
 
   /* ---------- камера: весь город в кадре; колёсико и два пальца — ближе, тянуть — сдвиг ---------- */
   const center = new THREE.Vector3(...(() => { const [x, z] = P(0.6, -1.6); return [x, 0, z]; })());
-  // границы города на экране (в единицах мира): основания и верхушки зданий, углы участка
-  const right = new THREE.Vector3(Math.cos(azim), 0, -Math.sin(azim));
-  const upV = new THREE.Vector3().crossVectors(dirV, right).negate();
-  const span = (() => {
-    const pts = [...Object.values(anchors)];
-    for (const b of B) { const [x, z] = P(...b.at); pts.push(new THREE.Vector3(x, 0, z)); }
-    for (const [a, c] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) pts.push(new THREE.Vector3(a * HALF, 0, c * HALF));
+  // границы города на экране (в единицах мира): основания и верхушки зданий, углы участка — для текущего вида
+  const spanPts = [...Object.values(anchors)];
+  for (const b of B) { const [x, z] = P(...b.at); spanPts.push(new THREE.Vector3(x, 0, z)); }
+  for (const [a, c] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) spanPts.push(new THREE.Vector3(a * HALF, 0, c * HALF));
+  function calcSpan() {
+    const pts = spanPts;
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     const d = new THREE.Vector3();
     for (const p of pts) {
@@ -507,12 +616,13 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
       x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy);
     }
     return { x0, x1, y0, y1 };
-  })();
+  }
   function fitCamera() {
+    const span = calcSpan();
     const w = Math.max(1, cv.clientWidth), h = Math.max(1, cv.clientHeight), aspect = w / h;
-    // поля в пикселях: сверху — кнопки и подписи, по бокам — половина подписи
+    // поля в пикселях: сверху — кнопки и подписи, снизу — легенда, по бокам — половина подписи
     const small = st.compact;
-    const mt = small ? 88 : 118, mb = small ? 10 : 24, mx = small ? 60 : 96;
+    const mt = small ? 88 : 118, mb = small ? 10 : 44, mx = small ? 60 : 96;
     const u = Math.max((span.x1 - span.x0) / Math.max(80, w - 2 * mx), (span.y1 - span.y0) / Math.max(80, h - mt - mb));
     const fh = (h * u) / st.zoom;
     camera.left = (-fh * aspect) / 2; camera.right = (fh * aspect) / 2; camera.top = fh / 2; camera.bottom = -fh / 2;
@@ -611,8 +721,39 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
     cardEl.innerHTML = model.cardBody(id, { close: true });
   }
 
+  /* ---------- поворот города: ◀ ▶ и стрелки на клавиатуре, плавно за полсекунды ---------- */
+  const TURN_S = 0.5;
+  function rotate(dir) {
+    st.view = (st.view + dir + 4) % 4;
+    // ▶ — город поворачивается вправо: камера обходит его влево
+    const to = (st.turn ? st.turn.to : st.az) - dir * Math.PI / 2;
+    st.turn = { from: st.az, to, t: 0 };
+    st.panX = 0; st.panY = 0;
+    const n = el.querySelector('[data-gc-view]');
+    if (n) n.textContent = `${t('city.view')} ${st.view + 1}/4`;
+    st.dirty = true;
+  }
+  function stepTurn(dt) {
+    const tr = st.turn;
+    tr.t = Math.min(1, tr.t + dt / TURN_S);
+    const k = tr.t < 0.5 ? 4 * tr.t ** 3 : 1 - (-2 * tr.t + 2) ** 3 / 2;
+    st.az = tr.from + (tr.to - tr.from) * k;
+    if (tr.t >= 1) { st.az = tr.to; st.turn = null; }
+    setAzim(st.az);
+    fitCamera();
+  }
+  function onKey(e) {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (!el.isConnected || !el.offsetParent) return;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); rotate(e.key === 'ArrowRight' ? 1 : -1); }
+  }
+  document.addEventListener('keydown', onKey);
+
   el.addEventListener('click', (e) => {
     if (e.target.closest('[data-gc-back]')) { onExit(); return; }
+    const rb = e.target.closest('[data-gc-rot]');
+    if (rb) { rotate(Number(rb.dataset.gcRot)); return; }
     const r = e.target.closest('[data-gc-range]');
     if (r) {
       if (r.dataset.gcRange !== st.range) {
@@ -668,11 +809,13 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
       if (c.t < 0) return true;
       const p = (c.t * CAR_SPEED) / c.road.len;
       if (p >= 1) { scene.remove(c.g); return false; }
-      const f = c.back ? 1 - p : p;
-      const r = c.road;
-      // правая сторона дороги
-      const nx = -(r.z1 - r.z0) / r.len, nz = (r.x1 - r.x0) / r.len, side = c.back ? -0.16 : 0.16;
-      c.g.position.set(r.x0 + (r.x1 - r.x0) * f + nx * side, 0.02, r.z0 + (r.z1 - r.z0) * f + nz * side);
+      // по ломаной: на каком отрезке, правая сторона дороги, поворот кузова — по отрезку
+      const dist = (c.back ? 1 - p : p) * c.road.len;
+      const sg = c.road.segs.find((q) => dist <= q.at + q.len) || c.road.segs[c.road.segs.length - 1];
+      const f = sg.len ? clamp((dist - sg.at) / sg.len, 0, 1) : 0;
+      const nx = -(sg.z1 - sg.z0) / (sg.len || 1), nz = (sg.x1 - sg.x0) / (sg.len || 1), side = c.back ? -0.13 : 0.13;
+      c.g.position.set(sg.x0 + (sg.x1 - sg.x0) * f + nx * side, 0.02, sg.z0 + (sg.z1 - sg.z0) * f + nz * side);
+      c.g.rotation.y = sg.ry + (c.back ? Math.PI : 0);
       c.g.visible = true;
       return true;
     });
@@ -685,6 +828,7 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
     const dt = Math.min(0.05, st.last ? now - st.last : 0.016);
     st.last = now;
     if (document.hidden) return;
+    if (st.turn) stepTurn(dt);
     const busy = st.cars.length > 0;
     if (busy) moveCars(dt);
     if (busy || st.dirty) { renderer.render(scene, camera); st.dirty = false; }
@@ -700,6 +844,7 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
     st.gone = true;
     clearInterval(st.timer);
     cancelAnimationFrame(st.raf);
+    document.removeEventListener('keydown', onKey);
     if (ro) ro.disconnect(); else window.removeEventListener('resize', resize);
     for (const x of disposables) { try { x.dispose(); } catch { /* уже освобождено */ } }
     renderer.dispose();
@@ -709,6 +854,7 @@ export function createCity({ host, model, onExit, onTab, adminHere }) {
   // для тестов: что сейчас видно
   function info() {
     return { selected: st.selected, cars: st.cars.length, range: st.range, failed: st.failed, loaded: Boolean(model.st.data),
+      view: st.view, turning: Boolean(st.turn), roads: roads.map((r) => ({ a: r.def.a, b: r.def.b, pts: r.pts.map(([x, z]) => [+x.toFixed(3), +z.toFixed(3)]) })),
       labels: Object.fromEntries(Object.entries(labels).filter(([, d]) => !d.hidden).map(([id, d]) => [id, { text: d.textContent, state: d.dataset.state }])) };
   }
   return { dispose, info, select };

@@ -2902,6 +2902,10 @@ button.dl-doc:hover { border-color: var(--brand); }
 .gc-chips { display: flex; gap: 4px; background: rgba(17, 24, 39, .86); padding: 4px; border-radius: 12px; }
 .gc-chip { background: transparent; color: #d1d5db; border: 0; border-radius: 9px; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; }
 .gc-chip[aria-pressed="true"] { background: #f97316; color: #fff; font-weight: 700; }
+.gc-rot { margin-left: auto; display: flex; align-items: center; gap: 2px; background: rgba(17, 24, 39, .86); padding: 4px; border-radius: 12px; }
+.gc-rot__btn { background: rgba(255, 255, 255, .1); color: #fff; border: 0; border-radius: 9px; width: 34px; height: 30px; font: inherit; font-size: 14px; cursor: pointer; }
+.gc-rot__btn:hover { background: #f97316; }
+.gc-rot__n { min-width: 52px; text-align: center; font-size: 12px; color: #d1d5db; white-space: nowrap; }
 .gc-note { position: absolute; left: 12px; bottom: 12px; max-width: min(640px, calc(100% - 24px)); background: rgba(17, 24, 39, .86); color: #d1d5db;
   padding: 7px 11px; border-radius: 10px; font-size: 12px; pointer-events: none; }
 .gc .gc-card { position: absolute; z-index: 3; left: auto; right: 12px; bottom: 12px; width: min(360px, calc(100% - 24px)); max-height: calc(100% - 80px); overflow: auto;
@@ -2920,6 +2924,8 @@ body.gm-incity .as-dockbar { display: none; }
 .gc--compact .gc-top { left: 8px; right: 8px; top: 6px; gap: 6px; }
 .gc--compact .gc-back { padding: 6px 11px; font-size: 13px; }
 .gc--compact .gc-chip { padding: 4px 8px; font-size: 12px; }
+.gc--compact .gc-rot__btn { width: 30px; height: 26px; font-size: 12px; }
+.gc--compact .gc-rot__n { min-width: 40px; font-size: 11px; }
 .gc.gc--compact .gc-lb { padding: 1px 6px 2px; border-left-width: 3px; border-radius: 6px; max-width: 150px; }
 .gc--compact .gc-lb b { font-size: 10.5px; }
 .gc--compact .gc-lb i { font-size: 9.5px; }
