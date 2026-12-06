@@ -173,7 +173,7 @@ export async function botsChatSend(staff, req, res) {
     console.error(`Chat ${chat.chat_key}: manager message failed:`, err.code || err.message);
     throw new HttpError(502, 'send_failed');
   }
-  // Ответил человек — разговор ведёт он (бот молчит 12 часов, каждое сообщение продлевает)
+  // Ответил человек — разговор ведёт он (бот молчит 2 часа, каждое сообщение продлевает)
   holdChat(chat.chat_key, staff);
   console.log(`Chat ${chat.chat_key}: message from «${staff.name || staff.email}» (portal)`);
   sendJson(res, 200, { ok: true, messages: messagesOf(chat.chat_key), chat: chatView(chatByKey(chat.chat_key), { contacts: can(staff, 'clients.view') }) });

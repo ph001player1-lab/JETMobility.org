@@ -1,0 +1,142 @@
+// Уведомления на устройства: шифрование по RFC 8291, подпись VAPID, кому и когда уходит уведомление
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import http from 'node:http';
+import { tempDataDir } from './helpers.js';
+
+tempDataDir();
+const push = await import('../src/push.js');
+const db = await import('../src/db.js');
+const { logClientIn, logOut, holdChat } = await import('../src/botChats.js');
+
+const b64u = (s) => Buffer.from(s, 'base64url');
+
+test('шифрование совпадает с примером из RFC 8291 (приложение A)', () => {
+  const body = push.encryptPayload(
+    { keys: { p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' } },
+    'When I grow up, I want to be a watermelon',
+    { salt: b64u('DGv6ra1nlYgDCS1FRnbzlw'), serverKey: b64u('yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw') }
+  );
+  assert.equal(body.toString('base64url'),
+    'DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN');
+});
+
+test('подпись VAPID: JWT ES256, адресат — служба уведомлений, ключ — открытый ключ сервера', () => {
+  const h = push.vapidHeader('https://fcm.googleapis.com/fcm/send/abc');
+  const [, jwt, k] = h.match(/^vapid t=([^,]+), k=(.+)$/);
+  const [head, body, sig] = jwt.split('.');
+  const claims = JSON.parse(b64u(body).toString());
+  assert.equal(claims.aud, 'https://fcm.googleapis.com');
+  assert.match(claims.sub, /^https:\/\//);
+  assert.ok(claims.exp > Date.now() / 1000 && claims.exp <= Date.now() / 1000 + 24 * 3600);
+  const raw = b64u(k);
+  const pub = crypto.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: raw.subarray(1, 33).toString('base64url'), y: raw.subarray(33).toString('base64url') }, format: 'jwk' });
+  assert.ok(crypto.verify('sha256', Buffer.from(`${head}.${body}`), { key: pub, dsaEncoding: 'ieee-p1363' }, b64u(sig)));
+  // Ключи создаются один раз
+  assert.equal(push.vapidKeys().pub, k);
+});
+
+/* ---- устройство-приёмник: расшифровывает, что пришло ---- */
+function device() {
+  const ecdh = crypto.createECDH('prime256v1');
+  ecdh.generateKeys();
+  const auth = crypto.randomBytes(16);
+  return { ecdh, auth, keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: auth.toString('base64url') } };
+}
+function decrypt(dev, body) {
+  const salt = body.subarray(0, 16);
+  const idlen = body[20];
+  const asPublic = body.subarray(21, 21 + idlen);
+  const shared = dev.ecdh.computeSecret(asPublic);
+  const hk = (ikm, s, info, len) => Buffer.from(crypto.hkdfSync('sha256', ikm, s, info, len));
+  const ikm = hk(shared, dev.auth, Buffer.concat([Buffer.from('WebPush: info\0'), dev.ecdh.getPublicKey(), asPublic]), 32);
+  const d = crypto.createDecipheriv('aes-128-gcm', hk(ikm, salt, Buffer.from('Content-Encoding: aes128gcm\0'), 16), hk(ikm, salt, Buffer.from('Content-Encoding: nonce\0'), 12));
+  const data = body.subarray(21 + idlen);
+  d.setAuthTag(data.subarray(data.length - 16));
+  const plain = Buffer.concat([d.update(data.subarray(0, data.length - 16)), d.final()]);
+  return JSON.parse(plain.subarray(0, plain.lastIndexOf(2)).toString());
+}
+
+test('новая заявка — менеджеру сразу, админу через 15 минут; ответ клиента — менеджеру, который писал', async () => {
+  const got = [];
+  let status = 201;
+  const server = http.createServer((req, res) => {
+    const parts = [];
+    req.on('data', (c) => parts.push(c));
+    req.on('end', () => { got.push({ path: req.url, headers: req.headers, body: Buffer.concat(parts) }); res.writeHead(status); res.end(); });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const devs = { m: device(), b: device(), x: device() };
+  const staff = { 'm@test': { email: 'm@test', name: 'Nic', role: 'manager' }, 'b@test': { email: 'b@test', name: 'Boss', role: 'admin' }, 'x@test': { email: 'x@test', name: 'Mech', role: 'service' } };
+  push._test.setStaffLookup(async (email) => staff[email] || null);
+  const add = db.raw.prepare('INSERT INTO push_subs (endpoint, email, p256dh, auth, lang, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+  for (const [k, email, lang] of [['m', 'm@test', 'ru'], ['b', 'b@test', 'en'], ['x', 'x@test', 'ru']]) add.run(`${base}/${k}`, email, devs[k].keys.p256dh, devs[k].keys.auth, lang, new Date().toISOString());
+  const take = () => got.splice(0).map((g) => ({ to: g.path.slice(1), headers: g.headers, data: decrypt(devs[g.path.slice(1)], g.body) }));
+
+  await push.scan();
+  assert.deepEqual(take(), [], 'старых заявок и сообщений нет — тихо');
+
+  const r = db.createRequest({ channel: 'whatsapp', clientName: 'Anna', model: 'Honda ADV 350', dateFrom: '2026-12-08', dateTo: '2026-12-15' });
+  await push.scan();
+  let sent = take();
+  assert.equal(sent.length, 1, 'только менеджеру');
+  assert.equal(sent[0].to, 'm');
+  assert.equal(sent[0].data.title, `📨 Новая заявка №${r.id}`);
+  assert.equal(sent[0].data.body, 'WhatsApp · Honda ADV 350 · 8.12–15.12 · Anna');
+  assert.equal(sent[0].data.url, '/?open=requests');
+  assert.equal(sent[0].headers['content-encoding'], 'aes128gcm');
+  assert.match(sent[0].headers.authorization, /^vapid t=.+, k=.+/);
+  assert.ok(Number(sent[0].headers.ttl) > 0);
+
+  await push.scan();
+  assert.deepEqual(take(), [], 'повторно не присылаем');
+
+  await push.scan(Date.now() + 16 * 60000);
+  sent = take();
+  assert.equal(sent.length, 1, 'через 15 минут — админу');
+  assert.equal(sent[0].to, 'b');
+  assert.equal(sent[0].data.title, `⏰ Request #${r.id} not taken for 16 min`);
+
+  // Менеджер написал клиенту из портала, клиент ответил — уведомление этому менеджеру
+  logClientIn({ channel: 'whatsapp', key: 'wa:66123', address: '66123@s.whatsapp.net', name: 'Rico', text: 'Hi' });
+  await push.scan();
+  assert.deepEqual(take(), [], 'клиент пишет боту — менеджеру не шлём');
+  logOut({ key: 'wa:66123', text: 'Hello, this is Nic', who: 'manager', staff: staff['m@test'] });
+  logClientIn({ channel: 'whatsapp', key: 'wa:66123', address: '66123@s.whatsapp.net', name: 'Rico', text: 'Great, can I take it tomorrow?' });
+  await push.scan();
+  sent = take();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].to, 'm');
+  assert.equal(sent[0].data.title, '💬 Клиент ответил: Rico');
+  assert.equal(sent[0].data.body, 'Great, can I take it tomorrow?');
+  assert.equal(sent[0].data.url, `/?open=${encodeURIComponent('chat:wa:66123')}`);
+  logClientIn({ channel: 'whatsapp', key: 'wa:66123', address: '66123@s.whatsapp.net', name: 'Rico', text: 'And helmets?' });
+  await push.scan();
+  assert.deepEqual(take(), [], 'пишет подряд — одно уведомление в 3 минуты');
+
+  // На вкладке: у менеджера — новая заявка и ответ клиента; у механика — ничего
+  const att = push.attentionFor(staff['m@test']);
+  assert.equal(att.requests, 1);
+  assert.deepEqual(att.replies.map((x) => x.key), ['wa:66123']);
+  assert.equal(push.attentionFor(staff['b@test']).replies.length, 0);
+  assert.equal(push.attentionFor(staff['x@test']).total, 0);
+
+  // Админ взял разговор — дальше сообщения клиента приходят и ему
+  logClientIn({ channel: 'whatsapp', key: 'wa:7777', address: '7777@s.whatsapp.net', name: 'Tom', text: '', media: 'photo' });
+  holdChat('wa:7777', staff['b@test']);
+  await push.scan();
+  sent = take();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].to, 'b');
+  assert.equal(sent[0].data.body, '📷 photo');
+
+  // Устройство отписалось (410) — подписку убираем
+  status = 410;
+  db.createRequest({ channel: 'telegram', clientName: 'Bo', kind: 'question' });
+  await push.scan();
+  assert.equal(take().length, 1);
+  assert.equal(db.raw.prepare('SELECT COUNT(*) n FROM push_subs WHERE email = ?').get('m@test').n, 0);
+  server.close();
+});

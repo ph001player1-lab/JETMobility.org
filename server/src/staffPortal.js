@@ -89,6 +89,7 @@ import { jetmobilityDefaults } from './site/brands.js';
 import { importCashbook } from './cashbook.js';
 import { serverReport, serverStatusRoute, saveServerSettings, alertAdminsOnce } from './serverStats.js';
 import { listTickets, ticketsBadge, createTicket, uploadShot, getShot, setTicketStatus, markSeen, deleteTicket } from './tickets.js';
+import { pushKey, pushSubscribe, pushUnsubscribe, attention } from './push.js';
 import { agentCabinet, agentRequest, agentPayout, agentPayoutDelete } from './agent.js';
 import { investorCabinet, investorPayout, investorPayoutDelete, investorList } from './investor.js';
 import { g } from './groupTexts.js';
@@ -1302,6 +1303,11 @@ const ROUTES = {
   'POST /api/staff/crm/import': signedIn(crmImport),
   'GET /api/staff/tickets': signedIn(listTickets),
   'GET /api/staff/tickets/badge': signedIn(ticketsBadge),
+  // Уведомления на устройство (новая заявка, ответ клиента) и «внимание» на вкладке браузера
+  'GET /api/staff/push/key': signedIn(pushKey),
+  'POST /api/staff/push/subscribe': signedIn(pushSubscribe),
+  'POST /api/staff/push/unsubscribe': signedIn(pushUnsubscribe),
+  'GET /api/staff/attention': signedIn(attention),
   'POST /api/staff/tickets': signedIn(createTicket),
   'GET /api/staff/tickets/shot': signedIn(getShot),
   'POST /api/staff/tickets/shot': signedIn(uploadShot),

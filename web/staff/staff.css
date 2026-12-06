@@ -734,6 +734,7 @@ button.problem:hover { background: var(--surface-2); }
 .install__body span { color: var(--muted); }
 .install__share { width: 18px; height: 18px; vertical-align: -3px; color: var(--brand); }
 .install__actions { grid-column: 1 / -1; display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.pushbar__bell { display: grid; place-items: center; font-size: 24px; background: var(--surface-2); }
 @media (min-width: 640px) {
   .install { grid-template-columns: auto minmax(0, 1fr) auto; max-width: 1068px; margin: 10px auto 0; }
   .install__actions { grid-column: auto; }

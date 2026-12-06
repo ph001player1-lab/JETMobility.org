@@ -7,7 +7,7 @@
  * и админ видели все диалоги, а менеджер отвечал клиенту прямо из портала.
  *   bot_chats    — диалог: канал, адрес (jid / chat id), имя, телефон, кто ведёт
  *   bot_messages — сообщения: кто (client / bot / manager / system), текст, время
- * «Взять разговор» — бот в этом чате молчит (до 12 часов или пока не вернут боту):
+ * «Взять разговор» — бот в этом чате молчит (2 часа или пока не вернут боту):
  * сообщения клиента видны в портале (и, если есть открытая заявка, в группе).
  * Сообщение менеджера уходит с номера компании (или из Telegram-бота) с подписью
  * «👤 Антон, менеджер JET Mobility» — клиент видит, что пишет человек.
@@ -18,7 +18,7 @@ import { digits, nowIso } from './util.js';
 import * as db from './db.js';
 import { t, normalizeLanguage } from './i18n.js';
 
-const HOLD_MS = 12 * 3600000;
+const HOLD_MS = 2 * 3600000;
 const DAY_MS = 86400000;
 const BKK_MS = 7 * 3600000;
 /** Рабочие минуты (10:00–19:00 по Бангкоку) между from и to — как в «Обзоре» */
@@ -112,7 +112,7 @@ export function heldBy(key) {
   return { name: c.handled_by, email: c.handled_email, until: c.handled_until };
 }
 
-/** Взять разговор: бот молчит 12 часов (каждое сообщение менеджера продлевает) */
+/** Взять разговор: бот молчит 2 часа (каждое сообщение менеджера продлевает) */
 export function holdChat(key, staff) {
   q.hold.run(String(staff.name || staff.email), staff.email, new Date(Date.now() + HOLD_MS).toISOString(), key);
 }

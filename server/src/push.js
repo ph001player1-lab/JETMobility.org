@@ -1,0 +1,348 @@
+/**
+ * ============================================================================
+ * Уведомления на телефон и компьютер (Web Push) и «внимание» на вкладке браузера
+ * ============================================================================
+ * Сотрудник один раз нажимает в портале «🔔 Включить» — устройство подписывается
+ * (на телефоне — в установленном приложении портала). Дальше уведомления приходят,
+ * даже когда портал закрыт:
+ *   • новая заявка — менеджерам сразу; админу и владельцу — если 15 минут никто не взял
+ *     (как плашка в «Игре»);
+ *   • клиент написал после сообщения менеджера (или пока менеджер ведёт разговор) —
+ *     этому менеджеру.
+ * Нажали на уведомление — открывается портал: заявки или переписка с клиентом.
+ *
+ * Ключи VAPID (подпись сервера для служб уведомлений Google, Apple, Mozilla) создаются
+ * один раз и хранятся в базе — настраивать ничего не нужно. Шифрование — по стандарту
+ * Web Push (RFC 8291, aes128gcm) встроенным crypto, без сторонних библиотек.
+ *
+ * Раз в 15 секунд смотрим новые заявки и новые сообщения клиентов. Что уже отправлено —
+ * в push_sent (после перезапуска не повторяем).
+ *
+ *   GET  /api/staff/push/key          — открытый ключ для подписки
+ *   POST /api/staff/push/subscribe    — { subscription, lang } — подписать это устройство
+ *   POST /api/staff/push/unsubscribe  — { endpoint }
+ *   GET  /api/staff/attention         — для заголовка вкладки: новые заявки и мои ответы клиентов
+ * ============================================================================
+ */
+
+import crypto from 'node:crypto';
+import { config } from './config.js';
+import * as db from './db.js';
+import { nowIso } from './util.js';
+import { HttpError, sendJson, readJson } from './http.js';
+import { can, roleOf } from './roles.js';
+import { findStaff } from './staffUsers.js';
+import { heldBy } from './botChats.js';
+
+const SCAN_MS = 15 * 1000;
+const BOSS_AFTER_MIN = 15;          // админу и владельцу — если заявку не взяли 15 минут
+const NEW_REQUEST_FRESH_MS = 2 * 3600000;   // старые заявки (сервер был выключен) не присылаем
+const REPLY_GAP_MS = 3 * 60000;     // клиент пишет подряд — одно уведомление в 3 минуты на чат
+const REPLY_WINDOW_MS = 24 * 3600000;       // «мои ответы клиентов» на вкладке — за сутки
+const MANAGER_FRESH_MS = 3 * 86400000;      // сообщение менеджера старше 3 дней — уже не «после менеджера»
+const TTL_S = 6 * 3600;
+
+const q = {
+  subs: db.raw.prepare('SELECT * FROM push_subs'),
+  subsOf: db.raw.prepare('SELECT * FROM push_subs WHERE email = ?'),
+  upsert: db.raw.prepare(`INSERT INTO push_subs (endpoint, email, p256dh, auth, lang, ua, created_at)
+    VALUES (:endpoint, :email, :p256dh, :auth, :lang, :ua, :at)
+    ON CONFLICT(endpoint) DO UPDATE SET email = excluded.email, p256dh = excluded.p256dh, auth = excluded.auth,
+      lang = excluded.lang, ua = excluded.ua, fails = 0`),
+  drop: db.raw.prepare('DELETE FROM push_subs WHERE endpoint = ?'),
+  dropOwn: db.raw.prepare('DELETE FROM push_subs WHERE endpoint = ? AND email = ?'),
+  ok: db.raw.prepare('UPDATE push_subs SET last_ok = ?, fails = 0 WHERE endpoint = ?'),
+  fail: db.raw.prepare('UPDATE push_subs SET fails = fails + 1 WHERE endpoint = ?'),
+  sent: db.raw.prepare('SELECT at FROM push_sent WHERE key = ?'),
+  mark: db.raw.prepare('INSERT INTO push_sent (key, at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET at = excluded.at'),
+  prune: db.raw.prepare('DELETE FROM push_sent WHERE at < ?'),
+  newRequests: db.raw.prepare(`SELECT id, created_at, channel, kind, model, vehicle_type, date_from, date_to, client_name
+    FROM requests WHERE status = 'new' AND archived_at IS NULL AND channel != 'test' AND created_at >= ? ORDER BY id`),
+  newCount: db.raw.prepare(`SELECT COUNT(*) n FROM requests WHERE status = 'new' AND archived_at IS NULL AND channel != 'test'`),
+  maxMsg: db.raw.prepare('SELECT COALESCE(MAX(id), 0) id FROM bot_messages'),
+  clientMsgs: db.raw.prepare(`SELECT id, chat_key, at, text, media FROM bot_messages WHERE who = 'client' AND id > ? ORDER BY id LIMIT 300`),
+  before: db.raw.prepare(`SELECT who, by_email, by_name, at FROM bot_messages WHERE chat_key = ? AND id < ? AND who != 'client' ORDER BY id DESC LIMIT 1`),
+  lastStaffMsg: db.raw.prepare(`SELECT who, by_email, at FROM bot_messages WHERE chat_key = ? AND who != 'client' ORDER BY id DESC LIMIT 1`),
+  chat: db.raw.prepare('SELECT chat_key, name, phone, channel FROM bot_chats WHERE chat_key = ?'),
+  waiting: db.raw.prepare(`SELECT chat_key, name, phone, channel, last_client_at, last_text FROM bot_chats WHERE last_who = 'client' AND last_client_at >= ? ORDER BY last_client_at DESC LIMIT 200`)
+};
+
+/* ------------------------------------------------------------------ Тексты */
+
+const TEXTS = {
+  ru: {
+    newRequest: '📨 Новая заявка №{id}', newQuestion: '❓ Вопрос клиента №{id}', late: '⏰ Заявку №{id} не взяли {min} мин',
+    reply: '💬 Клиент ответил: {name}', client: 'клиент', on: '✅ Уведомления включены',
+    onBody: 'Сюда будут приходить новые заявки и ответы клиентов.', site: 'Сайт', agent: 'Агент', photo: '📷 фото', voice: '🎤 голосовое', file: '📎 файл'
+  },
+  en: {
+    newRequest: '📨 New request #{id}', newQuestion: '❓ Client question #{id}', late: '⏰ Request #{id} not taken for {min} min',
+    reply: '💬 Client replied: {name}', client: 'client', on: '✅ Notifications are on',
+    onBody: 'New requests and client replies will come here.', site: 'Website', agent: 'Agent', photo: '📷 photo', voice: '🎤 voice message', file: '📎 file'
+  },
+  th: {
+    newRequest: '📨 คำขอใหม่ #{id}', newQuestion: '❓ คำถามจากลูกค้า #{id}', late: '⏰ คำขอ #{id} ยังไม่มีคนรับ {min} นาที',
+    reply: '💬 ลูกค้าตอบกลับ: {name}', client: 'ลูกค้า', on: '✅ เปิดการแจ้งเตือนแล้ว',
+    onBody: 'คำขอใหม่และคำตอบจากลูกค้าจะมาที่นี่', site: 'เว็บไซต์', agent: 'ตัวแทน', photo: '📷 รูปภาพ', voice: '🎤 ข้อความเสียง', file: '📎 ไฟล์'
+  }
+};
+const T = (lang, key, vars = {}) => (TEXTS[lang] || TEXTS.ru)[key].replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ''));
+const CH = { whatsapp: 'WhatsApp', telegram: 'Telegram', web: 'site', site: 'site', agent: 'agent', partner: 'agent' };
+const dm = (d) => (d ? `${Number(d.slice(8, 10))}.${d.slice(5, 7)}` : '');
+
+function requestPayload(r, lang, late = 0) {
+  const ch = CH[r.channel] || r.channel || '';
+  const parts = [ch === 'site' || ch === 'agent' ? T(lang, ch) : ch, r.model || r.vehicle_type || '', r.date_from ? `${dm(r.date_from)}–${dm(r.date_to)}` : '', r.client_name || ''];
+  return {
+    title: late ? T(lang, 'late', { id: r.id, min: late }) : T(lang, r.kind === 'question' ? 'newQuestion' : 'newRequest', { id: r.id }),
+    body: parts.filter(Boolean).join(' · '),
+    tag: `rq${r.id}`,
+    url: '/?open=requests'
+  };
+}
+
+function replyPayload(chat, m, lang) {
+  const media = { photo: 'photo', image: 'photo', voice: 'voice', audio: 'voice' }[m.media] || (m.media ? 'file' : null);
+  const text = String(m.text || '').replace(/\s+/g, ' ').trim();
+  return {
+    title: T(lang, 'reply', { name: chat?.name || chat?.phone || T(lang, 'client') }),
+    body: (text || (media ? T(lang, media) : '')).slice(0, 160),
+    tag: `chat:${m.chat_key}`,
+    url: `/?open=${encodeURIComponent(`chat:${m.chat_key}`)}`
+  };
+}
+
+/* ------------------------------------------------------------- VAPID и шифрование */
+
+const b64u = (buf) => Buffer.from(buf).toString('base64url');
+const fromB64u = (s) => Buffer.from(String(s || ''), 'base64url');
+
+let keys = null;
+/** Ключи сервера: создаются один раз, хранятся в базе */
+export function vapidKeys() {
+  if (keys) return keys;
+  let saved = null;
+  try { saved = JSON.parse(db.getSetting('push_vapid') || 'null'); } catch { saved = null; }
+  if (!saved?.pub || !saved?.priv) {
+    const pair = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const jwk = pair.publicKey.export({ format: 'jwk' });
+    saved = { pub: b64u(Buffer.concat([Buffer.from([4]), fromB64u(jwk.x), fromB64u(jwk.y)])), priv: b64u(pair.privateKey.export({ format: 'der', type: 'pkcs8' })) };
+    db.setSetting('push_vapid', JSON.stringify(saved));
+  }
+  keys = { pub: saved.pub, priv: crypto.createPrivateKey({ key: fromB64u(saved.priv), format: 'der', type: 'pkcs8' }) };
+  return keys;
+}
+
+/** Подпись запроса к службе уведомлений (RFC 8292): JWT ES256 на 12 часов */
+export function vapidHeader(endpoint, now = Date.now()) {
+  const k = vapidKeys();
+  const head = b64u(JSON.stringify({ typ: 'JWT', alg: 'ES256' }));
+  const body = b64u(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(now / 1000) + 12 * 3600, sub: config.staff.url }));
+  const sig = crypto.sign('sha256', Buffer.from(`${head}.${body}`), { key: k.priv, dsaEncoding: 'ieee-p1363' });
+  return `vapid t=${head}.${body}.${b64u(sig)}, k=${k.pub}`;
+}
+
+/**
+ * Шифрование сообщения для устройства (RFC 8291 + RFC 8188, aes128gcm, одна запись).
+ * salt и serverKey — только для проверки по примеру из RFC; обычно создаются заново.
+ */
+export function encryptPayload(sub, payload, { salt = crypto.randomBytes(16), serverKey = null } = {}) {
+  const uaPublic = fromB64u(sub.keys.p256dh);
+  const authSecret = fromB64u(sub.keys.auth);
+  if (uaPublic.length !== 65 || authSecret.length < 16) throw new Error('bad subscription keys');
+  const ecdh = crypto.createECDH('prime256v1');
+  if (serverKey) ecdh.setPrivateKey(serverKey); else ecdh.generateKeys();
+  const asPublic = ecdh.getPublicKey();
+  const shared = ecdh.computeSecret(uaPublic);
+  const hkdf = (ikm, s, info, len) => Buffer.from(crypto.hkdfSync('sha256', ikm, s, info, len));
+  const ikm = hkdf(shared, authSecret, Buffer.concat([Buffer.from('WebPush: info\0'), uaPublic, asPublic]), 32);
+  const cek = hkdf(ikm, salt, Buffer.from('Content-Encoding: aes128gcm\0'), 16);
+  const nonce = hkdf(ikm, salt, Buffer.from('Content-Encoding: nonce\0'), 12);
+  const cipher = crypto.createCipheriv('aes-128-gcm', cek, nonce);
+  // Одна (последняя) запись: текст + разделитель 0x02
+  const sealed = Buffer.concat([cipher.update(Buffer.concat([Buffer.from(payload), Buffer.from([2])])), cipher.final(), cipher.getAuthTag()]);
+  const head = Buffer.alloc(21);
+  salt.copy(head, 0);
+  head.writeUInt32BE(4096, 16);
+  head.writeUInt8(asPublic.length, 20);
+  return Buffer.concat([head, asPublic, sealed]);
+}
+
+/** Отправить одно уведомление на одно устройство; устройство отписалось — убрать подписку */
+async function sendOne(sub, data) {
+  try {
+    const body = encryptPayload({ keys: { p256dh: sub.p256dh, auth: sub.auth } }, JSON.stringify(data));
+    const res = await fetch(sub.endpoint, {
+      method: 'POST',
+      headers: { TTL: String(TTL_S), Urgency: 'high', 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', Authorization: vapidHeader(sub.endpoint) },
+      body,
+      signal: AbortSignal.timeout(15000)
+    });
+    if (res.status === 404 || res.status === 410) { q.drop.run(sub.endpoint); console.log(`Push: device of ${sub.email} unsubscribed — removed`); return false; }
+    if (!res.ok) { q.fail.run(sub.endpoint); console.error(`Push to ${sub.email} failed: HTTP ${res.status}`); return false; }
+    q.ok.run(nowIso(), sub.endpoint);
+    return true;
+  } catch (err) {
+    q.fail.run(sub.endpoint);
+    console.error(`Push to ${sub.email} failed:`, err.message);
+    return false;
+  }
+}
+
+/** Всем устройствам сотрудника; make(lang) — текст на языке устройства */
+async function sendTo(email, make) {
+  const subs = q.subsOf.all(email);
+  await Promise.all(subs.map((s) => sendOne(s, make(s.lang || 'ru'))));
+  return subs.length;
+}
+
+/* ----------------------------------------------------------------- Кому */
+
+const staffCache = new Map();   // почта → { staff, at }: роль читаем не чаще раза в минуту
+let lookup = findStaff;
+async function staffOf(email) {
+  const hit = staffCache.get(email);
+  if (hit && Date.now() - hit.at < 60000) return hit.staff;
+  let staff = null;
+  try { staff = await lookup(email); } catch { staff = hit?.staff || null; }
+  staffCache.set(email, { staff, at: Date.now() });
+  return staff;
+}
+const isBoss = (staff) => ['admin', 'owner'].includes(roleOf(staff)) || can(staff, 'access.admin');
+const seesRequests = (staff) => isBoss(staff) || can(staff, 'requests.view');
+
+/** Подписанные сотрудники по ролям: менеджеры (сразу) и админ с владельцем (через 15 минут) */
+async function subscribers() {
+  const emails = [...new Set(q.subs.all().map((s) => s.email))];
+  const out = { managers: [], bosses: [] };
+  for (const email of emails) {
+    const staff = await staffOf(email);
+    if (!staff) continue;
+    if (roleOf(staff) === 'manager' && can(staff, 'requests.view')) out.managers.push(email);
+    else if (isBoss(staff)) out.bosses.push(email);
+  }
+  return out;
+}
+
+const wasSent = (key) => Boolean(q.sent.get(key));
+const markSent = (key) => q.mark.run(key, nowIso());
+
+/* ---------------------------------------------------------------- Обход */
+
+let busy = false;
+export async function scan(now = Date.now()) {
+  if (busy) return;
+  busy = true;
+  try {
+    if (!q.subs.all().length) {
+      // Подписок нет — только сдвигаем «последнее сообщение» и отмечаем заявки, чтобы потом не прислать старое
+      const max = String(q.maxMsg.get().id);
+      if (db.getSetting('push_msg_id') !== max) db.setSetting('push_msg_id', max);
+      for (const r of q.newRequests.all(new Date(now - NEW_REQUEST_FRESH_MS).toISOString())) { markSent(`rq:${r.id}`); if (now - Date.parse(r.created_at) >= BOSS_AFTER_MIN * 60000) markSent(`rqb:${r.id}`); }
+      return;
+    }
+    const who = await subscribers();
+    // 1) новые заявки
+    for (const r of q.newRequests.all(new Date(now - NEW_REQUEST_FRESH_MS).toISOString())) {
+      if (!wasSent(`rq:${r.id}`)) {
+        markSent(`rq:${r.id}`);
+        for (const email of who.managers) await sendTo(email, (lang) => requestPayload(r, lang));
+      }
+      const age = Math.floor((now - Date.parse(r.created_at)) / 60000);
+      if (age >= BOSS_AFTER_MIN && !wasSent(`rqb:${r.id}`)) {
+        markSent(`rqb:${r.id}`);
+        for (const email of who.bosses) await sendTo(email, (lang) => requestPayload(r, lang, age));
+      }
+    }
+    // 2) клиент написал после менеджера (или пока менеджер ведёт разговор) — этому менеджеру
+    const saved = db.getSetting('push_msg_id');
+    let last = saved != null && Number.isFinite(Number(saved)) ? Number(saved) : q.maxMsg.get().id;
+    const first = last;
+    const msgs = q.clientMsgs.all(last);
+    for (const m of msgs) {
+      last = m.id;
+      const to = new Set();
+      const prev = q.before.get(m.chat_key, m.id);
+      if (prev?.who === 'manager' && prev.by_email && now - Date.parse(prev.at) < MANAGER_FRESH_MS) to.add(prev.by_email);
+      const held = heldBy(m.chat_key);
+      if (held?.email) to.add(held.email);
+      if (!to.size) continue;
+      const chat = q.chat.get(m.chat_key);
+      for (const email of to) {
+        const key = `cm:${m.chat_key}:${email}`;
+        const at = q.sent.get(key)?.at;
+        if (at && now - Date.parse(at) < REPLY_GAP_MS) continue;
+        markSent(key);
+        await sendTo(email, (lang) => replyPayload(chat, m, lang));
+      }
+    }
+    if (last !== first || saved == null) db.setSetting('push_msg_id', String(last));
+    q.prune.run(new Date(now - 3 * 86400000).toISOString());
+  } catch (err) {
+    console.error('Push scan failed:', err.message);
+  } finally {
+    busy = false;
+  }
+}
+
+let timer = null;
+export function startPush() {
+  if (timer) return;
+  vapidKeys();
+  timer = setInterval(() => { scan(); }, SCAN_MS);
+  timer.unref?.();
+}
+
+/* ------------------------------------------------------------- Для портала */
+
+/** GET /api/staff/push/key */
+export async function pushKey(staff, req, res) {
+  sendJson(res, 200, { key: vapidKeys().pub });
+}
+
+/** POST /api/staff/push/subscribe { subscription, lang } — и сразу пробное уведомление */
+export async function pushSubscribe(staff, req, res) {
+  const body = await readJson(req);
+  const sub = body.subscription || {};
+  const endpoint = String(sub.endpoint || '');
+  if (!/^https:\/\/[^\s]+$/.test(endpoint) || endpoint.length > 1000 || !sub.keys?.p256dh || !sub.keys?.auth) throw new HttpError(400, 'bad_subscription');
+  if (fromB64u(sub.keys.p256dh).length !== 65 || fromB64u(sub.keys.auth).length < 16) throw new HttpError(400, 'bad_subscription');
+  const lang = TEXTS[body.lang] ? body.lang : 'ru';
+  const fresh = !q.subsOf.all(staff.email).some((s) => s.endpoint === endpoint);
+  q.upsert.run({ endpoint, email: staff.email, p256dh: String(sub.keys.p256dh), auth: String(sub.keys.auth), lang, ua: String(req.headers['user-agent'] || '').slice(0, 200), at: nowIso() });
+  let ok = true;
+  if (fresh || body.test) ok = await sendOne({ endpoint, email: staff.email, p256dh: String(sub.keys.p256dh), auth: String(sub.keys.auth) }, { title: T(lang, 'on'), body: T(lang, 'onBody'), tag: 'push-on', always: true, url: '/' });
+  if (fresh) console.log(`Push: ${staff.email} turned notifications on (${ok ? 'test sent' : 'test failed'})`);
+  sendJson(res, 200, { ok: true, test: ok });
+}
+
+/** POST /api/staff/push/unsubscribe { endpoint } */
+export async function pushUnsubscribe(staff, req, res) {
+  const body = await readJson(req);
+  q.dropOwn.run(String(body.endpoint || ''), staff.email);
+  sendJson(res, 200, { ok: true });
+}
+
+/**
+ * GET /api/staff/attention — что ждёт этого сотрудника (для заголовка вкладки и значка приложения):
+ * requests — новые заявки (как число на вкладке «Заявки»), replies — клиенты, которые ответили ему
+ * (после его сообщения или пока он ведёт разговор) и ещё ждут ответа
+ */
+export async function attention(staff, req, res) {
+  sendJson(res, 200, attentionFor(staff));
+}
+
+export function attentionFor(staff, now = Date.now()) {
+  const requests = seesRequests(staff) ? q.newCount.get().n : 0;
+  const replies = [];
+  for (const c of q.waiting.all(new Date(now - REPLY_WINDOW_MS).toISOString())) {
+    const held = heldBy(c.chat_key);
+    const last = q.lastStaffMsg.get(c.chat_key);
+    const mine = (held && held.email === staff.email) || (last?.who === 'manager' && last.by_email === staff.email && now - Date.parse(last.at) < MANAGER_FRESH_MS);
+    if (mine) replies.push({ key: c.chat_key, name: c.name || c.phone || '', at: c.last_client_at });
+  }
+  return { requests, replies, total: requests + replies.length };
+}
+
+/** Для тестов: кто есть кто (вместо доступов из базы и таблицы) */
+export const _test = { setStaffLookup(fn) { lookup = fn; staffCache.clear(); } };

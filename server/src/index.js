@@ -43,6 +43,7 @@ import { handleDiag } from './diag.js';
 import { startGroupFinance } from './groupFinance.js';
 import { startFinBot } from './finbot.js';
 import { startReminders } from './botReminders.js';
+import { startPush } from './push.js';
 
 const STARTED_AT = new Date();
 
@@ -167,6 +168,7 @@ server.listen(config.port, () => {
   // Финансовый бот: отчёты бухгалтера, не разобранные до перезапуска
   startFinBot();
   startReminders();
+  startPush();
 
   if (telegramEnabled) {
     // Сразу после запуска контейнера сеть бывает ещё не готова — пробуем ещё 5 раз

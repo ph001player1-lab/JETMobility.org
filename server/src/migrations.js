@@ -1124,9 +1124,32 @@ function gameTimeIndexes(db) {
   }
 }
 
+/** Миграция 3: уведомления на устройства (push.js) — подписки устройств и что уже отправлено */
+function pushTables(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS push_subs (
+      endpoint   TEXT PRIMARY KEY,
+      email      TEXT NOT NULL,
+      p256dh     TEXT NOT NULL,
+      auth       TEXT NOT NULL,
+      lang       TEXT,
+      ua         TEXT,
+      created_at TEXT NOT NULL,
+      last_ok    TEXT,
+      fails      INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS push_subs_email ON push_subs (email);
+    CREATE TABLE IF NOT EXISTS push_sent (
+      key TEXT PRIMARY KEY,
+      at  TEXT NOT NULL
+    );
+  `);
+}
+
 export const MIGRATIONS = [
   { version: 1, name: 'схема на декабрь 2026', up: schema2026 },
-  { version: 2, name: 'индексы по времени для игры', up: gameTimeIndexes }
+  { version: 2, name: 'индексы по времени для игры', up: gameTimeIndexes },
+  { version: 3, name: 'уведомления на устройства', up: pushTables }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

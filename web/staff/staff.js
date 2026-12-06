@@ -401,6 +401,8 @@
 
   function showLogin(step = 'email', error = '') {
     clearInterval(state.timer);
+    clearInterval(state.alertTimer);
+    showAttention(0);
     $('#app').hidden = true;
     $('#login').hidden = false;
     $('#email-form').hidden = step !== 'email';
@@ -538,10 +540,14 @@
     renderWho();
     const fromHash = location.hash.slice(1);
     if (tabs().some((tab) => tab.id === fromHash)) state.tab = fromHash;
+    // Открыли из уведомления: /?open=requests или /?open=chat:<ключ>
+    const opening = new URLSearchParams(location.search).get('open') || '';
+    if (opening === 'requests' && tabs().some((tab) => tab.id === 'requests')) state.tab = 'requests';
     if (!tabs().some((tab) => tab.id === state.tab)) state.tab = tabs()[0]?.id || 'overview';
     renderTabs();
     render();
-    history.replaceState({ jm: 1, tab: state.tab }, '', `#${state.tab}`);
+    history.replaceState({ jm: 1, tab: state.tab }, '', `${location.pathname}#${state.tab}`);
+    if (opening.startsWith('chat:')) bots.openChat({ key: opening.slice(5) });
     loadData();
     if (state.tab === 'site') loadModels();
     if (state.tab === 'server') startServerPolling();
@@ -565,8 +571,11 @@
     loadTicketsBadge();
     renderOpButton();
     refreshOpBadge();
+    loadAttention();
+    renderPushBar();
+    keepPush();
     clearInterval(state.alertTimer);
-    state.alertTimer = setInterval(() => { loadServerAlert(); loadTicketsBadge(); refreshOpBadge(); pulse.tick(); }, 30 * 1000);
+    state.alertTimer = setInterval(() => { loadServerAlert(); loadTicketsBadge(); refreshOpBadge(); loadAttention(); pulse.tick(); }, 30 * 1000);
   }
 
   async function loadData() {
@@ -811,6 +820,190 @@
     if (state.user) renderTabs();
   });
 
+  /* ------------------------ Внимание: число на вкладке браузера и уведомления */
+
+  // Новые заявки и клиенты, которые ответили этому сотруднику, — число в заголовке
+  // вкладки «(3) Jet Mobility Staff», красный кружок на значке вкладки и на значке
+  // приложения. Сообщения на телефон присылает сервер (Web Push), даже когда портал закрыт.
+  const TITLE = document.title;
+  const PUSH_LATER_KEY = 'jm_staff_push_later';
+  const PUSH_PAUSE_MS = 7 * 24 * 3600 * 1000;
+  const attn = { total: 0, icons: null, img: null, push: { busy: false, note: '' } };
+
+  async function loadAttention() {
+    if (!state.user) return;
+    try {
+      const data = await api('/attention');
+      showAttention(Number(data.total) || 0);
+    } catch { /* нет связи — оставляем как было */ }
+  }
+
+  function showAttention(total) {
+    if (total === attn.total) return;
+    attn.total = total;
+    document.title = total ? `(${total > 99 ? '99+' : total}) ${TITLE}` : TITLE;
+    paintFavicon(total);
+    try {
+      if (total && navigator.setAppBadge) navigator.setAppBadge(total).catch(() => {});
+      if (!total && navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});
+    } catch { /* браузер не умеет значок приложения */ }
+  }
+
+  function paintFavicon(total) {
+    if (!attn.icons) attn.icons = [...document.querySelectorAll('link[rel="icon"]')].map((link) => ({ link, href: link.getAttribute('href') }));
+    if (!total) {
+      for (const { link, href } of attn.icons) link.setAttribute('href', href);
+      return;
+    }
+    const draw = () => {
+      if (attn.total !== total) return;
+      const size = 64;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const g = canvas.getContext('2d');
+      g.drawImage(attn.img, 0, 0, size, size);
+      // Красный кружок с числом — в правом верхнем углу, крупно: вкладка показывает значок в 16 точек
+      g.fillStyle = '#e5322d';
+      g.strokeStyle = '#fff';
+      g.lineWidth = 4;
+      g.beginPath();
+      g.arc(42, 22, 20, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+      const label = total > 9 ? '9+' : String(total);
+      g.fillStyle = '#fff';
+      g.font = `bold ${label.length > 1 ? 26 : 32}px system-ui, sans-serif`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(label, 42, 24);
+      const url = canvas.toDataURL('image/png');
+      for (const { link } of attn.icons) link.setAttribute('href', url);
+    };
+    if (attn.img?.complete && attn.img.naturalWidth) return draw();
+    attn.img = new Image();
+    attn.img.onload = draw;
+    attn.img.src = 'icon-192.png?v=2';
+    return undefined;
+  }
+
+  /* Плашка «Включить уведомления» — тем, кто работает с заявками, и админу с владельцем */
+  const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const pushForMe = () => Boolean(state.user) && !state.user.readOnly && (can('requests.view') || ['admin', 'owner'].includes(state.user.role));
+  const b64uToBytes = (text) => {
+    const raw = atob(text.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (text.length % 4)) % 4));
+    return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+  };
+  const bytesToB64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const swReady = () => Promise.race([navigator.serviceWorker.ready, new Promise((_, reject) => setTimeout(() => reject(new Error('no_sw')), 10000))]);
+
+  function pushPaused() {
+    try {
+      return Date.now() - Number(localStorage.getItem(PUSH_LATER_KEY) || 0) < PUSH_PAUSE_MS;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Подписать это устройство (или обновить подписку) и отдать её серверу */
+  async function subscribePush({ test = false } = {}) {
+    const reg = await swReady();
+    const { key } = await api('/push/key');
+    let sub = await reg.pushManager.getSubscription();
+    // Подписка на другой ключ сервера (переустановили) — заменяем
+    const old = sub?.options?.applicationServerKey;
+    if (sub && old && bytesToB64u(old) !== key) {
+      await sub.unsubscribe().catch(() => {});
+      sub = null;
+    }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(key) });
+    return api('/push/subscribe', { body: { subscription: sub.toJSON(), lang, test } });
+  }
+
+  /** При входе: разрешение уже дано — тихо проверяем, что подписка на месте и на этого сотрудника */
+  function keepPush() {
+    if (!pushForMe() || !pushSupported() || Notification.permission !== 'granted') return;
+    subscribePush().catch(() => {});
+  }
+
+  /** При выходе: это устройство больше не получает уведомления этого сотрудника */
+  async function dropPush() {
+    if (!pushSupported()) return;
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = await reg?.pushManager.getSubscription();
+      if (sub) await api('/push/unsubscribe', { body: { endpoint: sub.endpoint } });
+    } catch { /* нет связи — сервер сам уберёт подписку, когда она перестанет работать */ }
+  }
+
+  function renderPushBar() {
+    const box = $('#pushbar');
+    if (!box) return;
+    const note = attn.push.note;
+    // На iPhone уведомления работают только в установленном приложении — там плашка «Установить»
+    const show = pushForMe() && pushSupported() && !(isIos() && !isStandalone())
+      && (note || (Notification.permission === 'default' && !pushPaused()));
+    box.hidden = !show;
+    if (!show) return;
+    box.innerHTML = `
+      <span class="install__icon pushbar__bell" aria-hidden="true">🔔</span>
+      <div class="install__body">
+        <b>${esc(t('push.title'))}</b>
+        <span>${esc(note ? t(note) : t('push.text'))}</span>
+      </div>
+      <div class="install__actions">
+        ${note ? `<button type="button" class="btn btn--small" data-push="close">${esc(t('install.ok'))}</button>` : `
+        <button type="button" class="btn btn--primary btn--small" data-push="on" ${attn.push.busy ? 'disabled' : ''}>${esc(t('push.on'))}</button>
+        <button type="button" class="btn btn--small" data-push="later">${esc(t('install.later'))}</button>`}
+      </div>`;
+  }
+
+  async function onPush(action) {
+    if (action === 'later') {
+      try { localStorage.setItem(PUSH_LATER_KEY, String(Date.now())); } catch { /* приватный режим */ }
+      return renderPushBar();
+    }
+    if (action === 'close') {
+      attn.push.note = '';
+      return renderPushBar();
+    }
+    attn.push.busy = true;
+    renderPushBar();
+    try {
+      const answer = await Notification.requestPermission();
+      if (answer === 'granted') {
+        const r = await subscribePush({ test: true });
+        attn.push.note = r.test ? 'push.done' : 'push.noTest';
+      } else {
+        attn.push.note = answer === 'denied' ? 'push.denied' : '';
+      }
+    } catch {
+      attn.push.note = 'push.failed';
+    }
+    attn.push.busy = false;
+    return renderPushBar();
+  }
+
+  /** Ссылка из уведомления: /?open=requests — вкладка «Заявки», /?open=chat:<ключ> — разговор с клиентом */
+  function openFromLink(url) {
+    let target = '';
+    try { target = new URL(url, location.origin).searchParams.get('open') || ''; } catch { return; }
+    if (target === 'requests' && tabs().some((x) => x.id === 'requests')) setTab('requests');
+    else if (target.startsWith('chat:')) bots.openChat({ key: target.slice(5) });
+  }
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      const msg = event.data || {};
+      if (!state.user) return;
+      if (msg.type === 'push') {
+        loadAttention();
+        if (!document.hidden) loadData();
+      }
+      if (msg.type === 'open') openFromLink(msg.url);
+    });
+  }
+
   /* ------------------------------------ Кнопка «Назад» как в приложении */
   // Вкладки, карточки и окна — шаги истории: «Назад» закрывает окно, выходит из карточки,
   // возвращает на прошлую вкладку (а не уходит из портала)
@@ -975,6 +1168,7 @@
     const fleet = state.fleet;
     renderWho();
     renderInstall();
+    renderPushBar();
     $('#updated').innerHTML = fleet?.updatedAt
       ? esc(t('app.dataAt', { time: '\u0001' })).replace('\u0001', `<b>${esc(fmtTime.format(new Date(fleet.updatedAt)))}</b>`)
       : esc(fleet ? (fleet.enabled ? t('app.loadingWs') : t('app.wsOff')) : t('app.loading'));
@@ -3078,6 +3272,8 @@
       }
       const install = event.target.closest('[data-install]');
       if (install) return onInstall(install.dataset.install);
+      const pushBtn = event.target.closest('[data-push]');
+      if (pushBtn) return onPush(pushBtn.dataset.push);
       if (state.moreOpen && !event.target.closest('.tabs-more')) {
         state.moreOpen = false;
         renderTabs();
@@ -3296,6 +3492,7 @@
     bindModelDialog();
     bindDrafts();
     $('#logout').addEventListener('click', async () => {
+      await dropPush();
       await api('/logout', { method: 'POST' }).catch(() => {});
       // Черновики форм остаются только у вошедшего сотрудника
       dropAllDrafts();
