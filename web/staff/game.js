@@ -207,8 +207,11 @@ function drawTile(g, x, y) {
   const [sx, sy] = iso(x, y);
   g.drawImage(tileImg[t][Math.floor(hash(x, y) * 4)], Math.round(sx) - 16, Math.round(sy));
 }
+// Разметка стоянок и проездов — для новой графики (3D): [x0, y0, x1, y1, 'w' — линия | 'y' — жёлтый пунктир]
+const MARKS = [];
 function buildStatic() {
   const g = stat.getContext('2d');
+  const mark = !MARKS.length;
   g.clearRect(0, 0, WORLD_W, WORLD_H);
   const keep = dropOff; dropOff = 0;
   forTiles((x, y) => drawTile(g, x, y));
@@ -226,7 +229,7 @@ function buildStatic() {
     if (!r(x + 1, y)) edge(iso(x + 1, y), iso(x + 1, y + 1));
   });
   // разметка стоянок
-  const line = (x0, y0, x1, y1) => { const a = iso(x0, y0), c = iso(x1, y1); pline(g, a[0], a[1], c[0], c[1], '#e6e3d6'); };
+  const line = (x0, y0, x1, y1) => { if (mark) MARKS.push([x0, y0, x1, y1, 'w']); const a = iso(x0, y0), c = iso(x1, y1); pline(g, a[0], a[1], c[0], c[1], '#e6e3d6'); };
   for (let i = 0; i <= 10; i++) {
     const sx = 19.6 + i * 1.15 - 0.575;
     line(sx, 17.1, sx, 18.1); line(sx, 19.7, sx, 20.7); line(sx, 21.2, sx, 22.2);
@@ -236,7 +239,7 @@ function buildStatic() {
     for (const [y] of BIKE_ROWS) line(sx, y - 0.3, sx, y + 0.3);
   }
   // проезды внутри территории — пунктир, чтобы было видно, куда выезжать (это не улица)
-  const dash = (x0, y0, x1, y1) => { const n = Math.max(1, Math.round(Math.hypot(x1 - x0, y1 - y0) / 0.7)); for (let i = 0; i < n; i += 2) { const a = iso(lerp(x0, x1, i / n), lerp(y0, y1, i / n)), c = iso(lerp(x0, x1, (i + 1) / n), lerp(y0, y1, (i + 1) / n)); pline(g, a[0], a[1], c[0], c[1], 'rgba(242,194,48,.55)'); } };
+  const dash = (x0, y0, x1, y1) => { if (mark) MARKS.push([x0, y0, x1, y1, 'y']); const n = Math.max(1, Math.round(Math.hypot(x1 - x0, y1 - y0) / 0.7)); for (let i = 0; i < n; i += 2) { const a = iso(lerp(x0, x1, i / n), lerp(y0, y1, i / n)), c = iso(lerp(x0, x1, (i + 1) / n), lerp(y0, y1, (i + 1) / n)); pline(g, a[0], a[1], c[0], c[1], 'rgba(242,194,48,.55)'); } };
   for (const L of Object.values(LANE)) dash(L.k === 'car' ? 19.2 : 18.6, L.y, 31.9, L.y);
   dash(17.5, 25.9, 17.5, 35.9);
   for (let i = 0; i <= 5; i++) {
@@ -690,6 +693,7 @@ const GARAGE_C = { L: '#cdd2d8', R: '#b0b6bd', cap: '#80868d' };
 function wall(x0, y0, x1, y1, h, color, cap, depth, extra = {}) {
   return addObj({
     x: (x0 + x1) / 2, y: (y0 + y1) / 2, depth, h, color, cap, ...extra,
+    k3: { t: 'wall', x0, y0, x1, y1, h, color, cap, window: Boolean(extra.window) },
     draw(o) {
       const p1 = iso(x0, y0), p2 = iso(x1, y1);
       poly([p1, p2, up(p2, o.h), up(p1, o.h)], o.color);
@@ -717,7 +721,7 @@ for (const y of [20, 22, 23, 24]) wall(17, y, 17, y + 1, 7, GARAGE_C.R, GARAGE_C
 /* ---------- дверь офиса (стеклянная, раздвижная) ---------- */
 const DOOR = { out: [16.5, 16.75], in: [16.5, 15.3], open: 0, hold: 0 };
 addObj({
-  x: 16.5, y: 16, depth: 32.5,
+  x: 16.5, y: 16, depth: 32.5, k3: { t: 'door' },
   draw() {
     const p1 = iso(16, 16), p2 = iso(17, 16), mid = [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2];
     const o = DOOR.open;
@@ -735,7 +739,7 @@ addObj({
 /* ---------- вывеска сервиса ---------- */
 function sign(x, y, depth, text, bg, fg, h) {
   return addObj({
-    x, y, depth,
+    x, y, depth, k3: { t: 'sign', x, y, text, bg, fg, h },
     draw() {
       const [sx, sy] = iso(x, y);
       b.font = '8px "Press Start 2P", monospace';
@@ -751,7 +755,7 @@ sign(14, 20, 36.6, 'SERVICE', '#3a2a1d', '#ffb26b', 40);
 
 /* ---------- мебель и предметы ---------- */
 function box(x, y, lx, ly, h, c, z = 0, depth) {
-  return addObj({ x, y, depth, draw() { isoBox(x, y, lx, ly, h, c, shade(c, 0.84), shade(c, 0.7), z); } });
+  return addObj({ x, y, depth, k3: { t: 'box', x, y, lx, ly, h, c, z }, draw() { isoBox(x, y, lx, ly, h, c, shade(c, 0.84), shade(c, 0.7), z); } });
 }
 // Столы у задней стены: за столом — место сотрудника, перед ним — стул клиента
 const DESK_X = [13.6, 15.4, 17.2];
@@ -760,7 +764,7 @@ const DESKS = {};
 function desk(id, x, y) {
   DESKS[id] = { x, y, on: false };
   addObj({
-    x, y,
+    x, y, k3: { t: 'desk', id, x, y },
     draw() {
       isoBox(x, y, 0.9, 0.45, 6, '#c58d55', '#a87442', '#8e6136');
       isoBox(x, y - 0.12, 0.34, 0.07, 6, '#2b2f36', '#24282e', '#1d2126', 6);
@@ -775,12 +779,12 @@ DESK_X.forEach((x, i) => { desk(`d${i + 1}`, x, 11.3); box(x, 12.15, 0.32, 0.3, 
 desk('fd', 21.4, 13.0);
 box(18.25, 10.45, 0.5, 0.3, 13, '#8a6a46');                         // шкаф с документами
 box(19.05, 11.95, 0.2, 3.9, 8, '#efe7d6');                          // стойка финансов
-addObj({ x: 11.75, y: 13.6, draw() {                                // диван для клиентов
+addObj({ x: 11.75, y: 13.6, k3: { t: 'sofa', x: 11.8, y: 13.6 }, draw() {   // диван для клиентов
   isoBox(11.8, 13.6, 0.5, 1.5, 4, '#c0563d', '#a8472f', '#8f3c28');
   isoBox(11.5, 13.6, 0.14, 1.5, 9, '#c0563d', '#a8472f', '#8f3c28');
 } });
 // Бот — робот у входа: клиентские боты WhatsApp и Telegram (клиент пишет — бот отвечает пузырём)
-addObj({ x: 18.15, y: 15.35, draw() {
+const BOT_OBJ = addObj({ x: 18.15, y: 15.35, k3: { t: 'bot', x: 18.15, y: 15.35 }, hit2d: true, draw() {
   const x = 18.15, y = 15.35, talk = BOT.bubble && BOT.bubble.until > S.rt;
   isoBox(x, y, 0.26, 0.26, 2, '#5a6573', '#4b5563', '#3f4753');                       // колёсная база
   isoBox(x, y, 0.22, 0.22, 7, '#d7dee8', '#b4bfcc', '#97a3b2', 2);                    // корпус
@@ -792,7 +796,7 @@ addObj({ x: 18.15, y: 15.35, draw() {
   BOT.sx = sx; BOT.sy = sy - 18;
   BOT.hit = [sx - 6, sy - 20, sx + 6, sy + 2];
 } });
-for (const [x, y] of [[11.45, 10.45], [11.4, 15.4]]) addObj({ x, y, draw() {
+for (const [x, y] of [[11.45, 10.45], [11.4, 15.4]]) addObj({ x, y, k3: { t: 'plant', x, y }, draw() {
   isoBox(x, y, 0.22, 0.22, 4, '#b5651d', '#9c561a', '#844816');
   const [sx, sy] = iso(x, y);
   for (let i = 0; i < 9; i++) px(sx - 4 + (i % 3) * 3, sy - 12 + Math.floor(i / 3) * 2 - (i % 2), 3, 2, i % 2 ? '#3f9b3a' : '#2f7d2c');
@@ -808,7 +812,7 @@ const SAFES = {
 for (const id of ['op', 'dep']) {
   const s = SAFES[id];
   SAFES_OBJ[id] = addObj({
-    x: s.x, y: s.y, kind: 'safe', id,
+    x: s.x, y: s.y, kind: 'safe', id, k3: { t: 'safe', id, x: s.x, y: s.y }, hit2d: true,
     draw(o) {
       isoBox(s.x, s.y, 0.93, 0.75, 21, '#6b7480', '#5a626d', '#4b525c');
       const f = iso(s.x, s.y + 0.375);
@@ -829,7 +833,7 @@ for (const id of ['op', 'dep']) {
 // Экран на стене финансовой комнаты: прибыль за сегодня и за месяц (цифры — подписью рядом, ⚠ — если не было сверки)
 const TV = { x0: 23.25, x1: 25.55, hit: null, sx: 0, headY: 0 };
 addObj({
-  x: 24.4, y: 10, depth: 35.6,
+  x: 24.4, y: 10, depth: 35.6, k3: { t: 'tv', x0: TV.x0, x1: TV.x1 }, hit2d: true,
   draw() {
     const p1 = iso(TV.x0, 10), p2 = iso(TV.x1, 10);
     poly([up(p1, 9), up(p2, 9), up(p2, 25), up(p1, 25)], '#1c1f24');
@@ -854,7 +858,7 @@ addObj({
 // Табло посетителей сайта над входом: сколько сейчас на сайте (наведите — откуда)
 const COUNTER = { n: 0, sources: [], hit: null };
 addObj({
-  x: 16.5, y: 16, depth: 32.6,
+  x: 16.5, y: 16, depth: 32.6, k3: { t: 'counter', x: 16.5, y: 16 }, hit2d: true,
   draw() {
     const p = iso(16.5, 16);
     const text = String(COUNTER.n);
@@ -876,23 +880,23 @@ addObj({
 // гараж: подъёмник, стеллаж, шины, ящик
 const LIFT = { x: 13.4, y: 21.7, v: null, h: 0, target: 0 };
 box(12.75, 21.2, 0.12, 0.12, 20, '#d4a72c'); box(14.05, 21.2, 0.12, 0.12, 20, '#d4a72c');
-addObj({ x: LIFT.x, y: LIFT.y - 0.01, draw() { isoBox(LIFT.x, LIFT.y, 1.1, 0.62, 2, '#cfa22a', '#b38b22', '#99761c', LIFT.h); } });
-addObj({ x: 11.25, y: 21.6, draw() {
+addObj({ x: LIFT.x, y: LIFT.y - 0.01, k3: { t: 'lift', x: LIFT.x, y: LIFT.y }, draw() { isoBox(LIFT.x, LIFT.y, 1.1, 0.62, 2, '#cfa22a', '#b38b22', '#99761c', LIFT.h); } });
+addObj({ x: 11.25, y: 21.6, k3: { t: 'shelf', x: 11.25, y: 21.6 }, draw() {
   isoBox(11.25, 21.6, 0.15, 1.6, 16, '#7c5a3a', '#6a4c31', '#5a4029');
   const p = iso(11.33, 21.2);
   const cols = ['#e74c3c', '#3498db', '#f1c40f', '#bdc3c7', '#2ecc71'];
   for (let i = 0; i < 5; i++) px(p[0] + i * 3, p[1] - 12 + i, 2, 4, cols[i]);
 } });
-box(16.3, 24.45, 0.35, 0.35, 6, '#262629'); box(16.3, 24.45, 0.35, 0.35, 3, '#38383c', 6);
+box(16.3, 24.45, 0.35, 0.35, 6, '#262629').k3 = { t: 'tires', x: 16.3, y: 24.45 }; box(16.3, 24.45, 0.35, 0.35, 3, '#38383c', 6).k3 = null;
 box(16.25, 20.6, 0.4, 0.25, 5, '#c0392b');
 // гаражные ворота: балка над проёмом
-addObj({ x: 13.5, y: 25, depth: 38.6, draw() {
+addObj({ x: 13.5, y: 25, depth: 38.6, k3: { t: 'beam' }, draw() {
   const p1 = iso(12, 25), p2 = iso(15, 25);
   poly([up(p1, 18), up(p2, 18), up(p2, 22), up(p1, 22)], GARAGE_C.cap);
   px(p1[0], p1[1] - 22, 2, 22, '#80868d'); px(p2[0] - 2, p2[1] - 22, 2, 22, '#80868d');
 } });
 // будка выдачи у въезда
-addObj({ x: 31.45, y: 20.1, draw() {
+addObj({ x: 31.45, y: 20.1, k3: { t: 'booth', x: 31.45, y: 20.1 }, draw() {
   isoBox(31.45, 20.1, 0.6, 0.45, 9, '#f4efe4', '#ddd6c6', '#c7c0b0');
   isoBox(31.45, 20.1, 0.8, 0.62, 2, '#e74c3c', '#c0392b', '#a93226', 12);
 } });
@@ -930,6 +934,7 @@ const CRUISE_EDGES = EDGES;
 
 /* ---------- город: дома вдоль улиц (у каждого — место для машины) и природа ---------- */
 const inYard = (x, y) => x > 7.2 && x < 33.8 && y > 6.2 && y < 37.8;
+const palmAt = (x, y, h, lean, seed) => addObj({ x, y, h, lean, seed, k3: { t: 'palm', x, y, h, lean, seed }, draw: drawPalm });
 const HOUSES = [];
 (function town() {
   const ROOF = ['#c0392b', '#d35400', '#16a085', '#2c3e50', '#8e44ad', '#b9770e'];
@@ -955,26 +960,26 @@ const HOUSES = [];
       }
     }
   }
-  for (const h of HOUSES) addObj({ x: h.x, y: h.y, c: h.c, roof: h.roof, draw: drawHouse });
+  for (const h of HOUSES) addObj({ x: h.x, y: h.y, c: h.c, roof: h.roof, k3: { t: 'house', x: h.x, y: h.y, c: h.c, roof: h.roof }, draw: drawHouse });
   const nearRoad = (x, y) => { for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) if (tAt(Math.floor(x) + k, Math.floor(y) + j) === T.ROAD) return true; return false; };
   for (let y = 1; y < MH - 1; y += 2.2) for (let x = 1; x < MW - 1; x += 2.2) {
     const jx = x + hash(Math.round(x * 10), Math.round(y * 10)) * 1.3, jy = y + hash(Math.round(y * 10), Math.round(x * 10)) * 1.3;
     const t = tAt(Math.floor(jx), Math.floor(jy));
     if (inYard(jx, jy) || nearRoad(jx, jy) || HOUSES.some((h) => Math.hypot(h.x - jx, h.y - jy) < 1.6)) continue;
     const r = hash(Math.round(jx * 7), Math.round(jy * 5));
-    if (t === T.SAND && jx > 57 && r < 0.3) addObj({ x: jx, y: jy, h: 17 + Math.floor(r * 30), lean: r > 0.15 ? 1 : -1, seed: r * 9, draw: drawPalm });
-    else if (t === T.GRASS && r < 0.22) addObj({ x: jx, y: jy, draw: drawTree });
-    else if (t === T.GRASS && r < 0.36) addObj({ x: jx, y: jy, h: 16 + Math.floor(r * 20), lean: r > 0.3 ? -1 : 1, seed: r * 9, draw: drawPalm });
+    if (t === T.SAND && jx > 57 && r < 0.3) palmAt(jx, jy, 17 + Math.floor(r * 30), r > 0.15 ? 1 : -1, r * 9);
+    else if (t === T.GRASS && r < 0.22) addObj({ x: jx, y: jy, k3: { t: 'tree', x: jx, y: jy }, draw: drawTree });
+    else if (t === T.GRASS && r < 0.36) palmAt(jx, jy, 16 + Math.floor(r * 20), r > 0.3 ? -1 : 1, r * 9);
   }
   for (const [x, y] of [[27.5, 11.5], [29.6, 13.6], [28.4, 15.2], [9.8, 23.4], [9.6, 26.8], [9.8, 29.8], [10.2, 32.4], [12.9, 33.5], [15.3, 32.2], [10.6, 34.9], [14.2, 35.0]]) {
-    addObj({ x, y, h: 17 + Math.floor(hash(x * 7, y) * 8), lean: hash(y, x) > 0.5 ? 1 : -1, seed: x, draw: drawPalm });
+    palmAt(x, y, 17 + Math.floor(hash(x * 7, y) * 8), hash(y, x) > 0.5 ? 1 : -1, x);
   }
 })();
 
 // пляж на восточном берегу: зонтики, шезлонги, места для купания
 const BEACH = [];
 for (const [x, y, c] of [[60.5, 12.8, '#e74c3c'], [61.0, 16.4, '#2e86de'], [60.6, 20.6, '#f39c12'], [61.2, 28.2, '#16a085'], [60.8, 32.4, '#8e44ad'], [61.0, 36.6, '#e67e22']]) {
-  addObj({ x, y, draw() { drawUmbrella({ x, y, c }); } });
+  addObj({ x, y, k3: { t: 'umbrella', x, y, c }, draw() { drawUmbrella({ x, y, c }); } });
   box(x - 0.6, y + 0.4, 0.75, 0.3, 2, '#f3efe6');
   BEACH.push({ p: [x - 0.6, y + 0.35], kind: 'lie', who: null });
 }
@@ -2774,19 +2779,73 @@ function introDrop(x, y, kind) {
   if (local <= 0) return null;
   return (1 - (1 - Math.pow(1 - local, 3))) * 70;
 }
-function render() {
-  const z = S.zoom;
-  // Чёткость: сколько точек на пиксель мира (не больше, чем на экране; ×4 по стороне — при сильном приближении)
-  RES = clamp(Math.floor(z * DPR + 0.01), 1, z >= 3 ? 4 : 2);
-  const bw = Math.ceil(cssW / z) + 2, bh = Math.ceil(cssH / z) + 2;
-  const pw = bw * RES, ph = bh * RES;
-  if (buf.width !== pw || buf.height !== ph) { buf.width = pw; buf.height = ph; }
-  const cx = Math.floor(S.camX), cy = Math.floor(S.camY);
-  b.setTransform(1, 0, 0, 1, 0, 0);
-  b.imageSmoothingEnabled = false;
-  b.fillStyle = '#17698c'; b.fillRect(0, 0, pw, ph);
-  b.setTransform(RES, 0, 0, RES, -cx * RES, -cy * RES);
-  const vis = (sx, sy, m = 90) => sx > cx - m && sx < cx + bw + m && sy > cy - m && sy < cy + bh + m;
+/* ---------- новая графика (3D): загрузка по кнопке 3D/2D, выключение, данные для кадра ----------
+ * game3d.js и three.js грузятся только здесь — во вкладке «Игра» и только если выбрана новая графика.
+ * Нет WebGL, файл не загрузился, видеокарта сбросилась — сама возвращается старая графика (2D). */
+const G3 = { want: store.get('gm.gfx') !== '2d', state: 'off', mod: null, why: '' };
+const NULL_CTX = (() => { const c = document.createElement('canvas'); c.width = 1; c.height = 1; return c.getContext('2d'); })();
+const BUF_CTX = buf.getContext('2d');
+let frameDt = 1 / 60;
+function webglOk() {
+  try { const c = document.createElement('canvas'); return Boolean(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; }
+}
+function world3d() {
+  return { MW, MH, map, T, OX, OY, marks: MARKS, wallFix: { [OFFICE.R]: OFFICE.L, [GARAGE_C.R]: GARAGE_C.L },
+    items: objs.filter((o) => o.k3).map((o) => o.k3) };
+}
+function start3d() {
+  if (!G3.want || G3.state !== 'off' || !stage) return;
+  if (!webglOk()) { G3.state = 'failed'; G3.why = 'webgl'; gfxButton(); return; }
+  G3.state = 'loading';
+  gfxButton();
+  import('./game3d.js?v=1').then((m) => {
+    if (!G3.want || G3.state !== 'loading' || !stage) { if (G3.state === 'loading') G3.state = 'off'; gfxButton(); return; }
+    G3.mod = m.create3d({ stage, before: cv, world: world3d(), onLost: () => fail3d('lost') });
+    G3.mod.resize(cssW, cssH, DPR);
+    G3.state = 'on';
+    stage.classList.add('gm-3d');
+    gfxButton();
+  }).catch((err) => fail3d(String((err && err.message) || err).slice(0, 200)));
+}
+function stop3d() {
+  if (G3.mod) { try { G3.mod.dispose(); } catch (e) { /* уже освобождено */ } }
+  G3.mod = null;
+  if (stage) stage.classList.remove('gm-3d');
+}
+function fail3d(why) {
+  stop3d();
+  G3.state = 'failed'; G3.why = why;
+  gfxButton();
+  gameToast(`⚠️ ${trRu('3D не запустилась — включена старая графика')}`);
+}
+function setGfx(want) {
+  G3.want = want;
+  store.set('gm.gfx', want ? '3d' : '2d');
+  if (want) { G3.state = 'off'; start3d(); } else { stop3d(); G3.state = 'off'; }
+  gfxButton();
+}
+function gfxButton() {
+  const btn = root && root.querySelector('[data-gm-act="gfx"]');
+  if (!btn) return;
+  btn.textContent = G3.state === 'loading' ? '…' : G3.state === 'on' ? '3D' : '2D';
+  btn.setAttribute('aria-pressed', String(G3.state === 'on'));
+}
+/** Что нужно 3D в этом кадре: камера, время Пхукета, двери, подъёмник, сейфы, экраны */
+function view3d() {
+  const desks = {};
+  for (const id of Object.keys(DESKS)) desks[id] = DESKS[id].on;
+  const days = (finInfo && finInfo.profit && finInfo.profit.days) || [];
+  return { camX: S.camX, camY: S.camY, zoom: S.zoom, w: cssW, h: cssH, dt: frameDt, rt: S.rt, sim: S.sim,
+    intro: S.intro ? Math.min(1, S.intro.t / S.intro.dur) : null, door: DOOR.open, lift: LIFT.h, desks, safes: S.safes,
+    counter: COUNTER.n, tv: days.slice(-10).map((d) => d.profit), bot: Boolean(BOT.bubble && BOT.bubble.until > S.rt) };
+}
+/** В 3D сейфы, экран прибыли, табло и робот рисуются там; здесь только считаем, куда нажимать */
+function hits3d() {
+  setCtx(NULL_CTX);
+  try { for (const o of objs) if (o.hit2d) o.draw(o); } finally { setCtx(BUF_CTX); }
+}
+/** Старая графика: море с волнами, земля (готовая картинка или падающие плитки в заставке), пена */
+function drawGround2d(cx, cy, bw, bh, vis) {
   for (const w of waves) {
     if (!vis(w.x, w.y, 10)) continue;
     const a = (Math.sin(S.rt * w.s + w.p) + 1) / 2;
@@ -2812,8 +2871,28 @@ function render() {
     for (const t of [0.2, 0.5, 0.8]) b.fillRect(Math.round(lerp(f.a[0], f.b[0], t)), Math.round(lerp(f.a[1], f.b[1], t) + Math.sin(S.rt * 2 + f.p) * 1.2), 2, 1);
   }
   b.globalAlpha = 1;
+}
+function render() {
+  const z = S.zoom;
+  const d3 = G3.state === 'on' && G3.mod;
+  if (d3) G3.mod.frame(view3d());
+  // Чёткость: сколько точек на пиксель мира (не больше, чем на экране; ×4 по стороне — при сильном приближении)
+  RES = clamp(Math.floor(z * DPR + 0.01), 1, z >= 3 ? 4 : 2);
+  const bw = Math.ceil(cssW / z) + 2, bh = Math.ceil(cssH / z) + 2;
+  const pw = bw * RES, ph = bh * RES;
+  if (buf.width !== pw || buf.height !== ph) { buf.width = pw; buf.height = ph; }
+  const cx = Math.floor(S.camX), cy = Math.floor(S.camY);
+  b.setTransform(1, 0, 0, 1, 0, 0);
+  b.imageSmoothingEnabled = false;
+  // В 3D земля, море и здания — на холсте под этим; здесь только техника, люди, подписи
+  if (d3) b.clearRect(0, 0, pw, ph);
+  else { b.fillStyle = '#17698c'; b.fillRect(0, 0, pw, ph); }
+  b.setTransform(RES, 0, 0, RES, -cx * RES, -cy * RES);
+  const vis = (sx, sy, m = 90) => sx > cx - m && sx < cx + bw + m && sy > cy - m && sy < cy + bh + m;
+  if (!d3) drawGround2d(cx, cy, bw, bh, vis);
+  else hits3d();
   const list = [];
-  for (const o of objs) { const p = iso(o.x, o.y); if (vis(p[0], p[1])) list.push({ d: o.depth, o }); }
+  for (const o of objs) { if (d3 && o.k3 !== undefined) continue; const p = iso(o.x, o.y); if (vis(p[0], p[1])) list.push({ d: o.depth, o }); }
   for (const v of VEH) if (!v.hidden) list.push({ d: v.x + v.y + (LIFT.v === v ? 0.3 : 0), v });
   for (const a of PEOPLE) if (a.present && !a.hidden) list.push({ d: a.x + a.y + 0.02, a });
   if (TUMBLE.active) list.push({ d: TUMBLE.x + TUMBLE.y, t: TUMBLE });
@@ -2861,7 +2940,12 @@ function render() {
   }
   drawVeil();
   const night = nightAlpha();
-  if (night > 0) { b.fillStyle = `rgba(18,22,64,${night})`; b.fillRect(cx, cy, bw, bh); }
+  if (night > 0) {
+    // В 3D ночь делает свет сцены; здесь темнеют только техника и люди поверх
+    if (d3) b.globalCompositeOperation = 'source-atop';
+    b.fillStyle = `rgba(18,22,64,${night})`; b.fillRect(cx, cy, bw, bh);
+    b.globalCompositeOperation = 'source-over';
+  }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = false;
   ctx.clearRect(0, 0, cv.width, cv.height);
@@ -3172,6 +3256,7 @@ function resize() {
   cssW = r.width; cssH = r.height;
   DPR = Math.min(window.devicePixelRatio || 1, 2.5);
   cv.width = Math.round(cssW * DPR); cv.height = Math.round(cssH * DPR);
+  if (G3.mod) G3.mod.resize(cssW, cssH, DPR);
   clampCam();
   fitHud();
   layoutHud();
@@ -4158,6 +4243,7 @@ function frame(ts) {
   const now = ts / 1000;
   const dt = Math.min(0.05, last ? now - last : 0.016);
   last = now;
+  frameDt = dt;
   if (document.hidden) return;
   if (S.intro) { S.intro.t += dt; if (S.intro.t >= S.intro.dur + S.intro.hold) endIntro(); }
   updateWorld(dt);
@@ -4180,6 +4266,7 @@ const TEMPLATE = `
       <button type="button" class="gm-box gm-ico" data-gm-act="office" title="${trRu('К офису')}" aria-label="${trRu('К офису')}">🏢</button>
       <button type="button" class="gm-box gm-ico" data-gm-act="finance" title="${trRu('К финансам')}" aria-label="${trRu('К финансам')}" hidden>💰</button>
       <button type="button" class="gm-box gm-ico" data-gm-act="labels" title="${trRu('Таблички: только важные')}" aria-label="${trRu('Таблички: только важные')}">⚠️</button>
+      <button type="button" class="gm-box gm-ico gm-gfx" data-gm-act="gfx" aria-pressed="false" title="${trRu('Графика: новая (3D) или старая (2D)')}" aria-label="${trRu('Графика: новая (3D) или старая (2D)')}">2D</button>
       <button type="button" class="gm-box gm-ico" data-gm-act="sound" aria-pressed="false" title="${trRu('Звук')}" aria-label="${trRu('Звук')}">🔇</button>
       <div class="gm-toast" data-gm-toast hidden></div>
     </div>
@@ -4266,6 +4353,11 @@ function build() {
       const t = root.querySelector('[data-gm-logto]').value;
       if (f && t) loadLog(f <= t ? f : t, f <= t ? t : f);
     }
+    else if (k === 'gfx') {
+      const on = G3.state !== 'on' && G3.state !== 'loading';
+      setGfx(on);
+      gameToast(on ? `🧊 ${trRu('Новая графика (3D)')}` : `🗺️ ${trRu('Старая графика (2D)')}`);
+    }
     else if (k === 'labels') {
       // все → скрыть → только важные → все; сохраняется в личных настройках
       setLabelsMode(LABEL_NEXT[S.labels] || 'important', true);
@@ -4301,12 +4393,15 @@ function setLabelsMode(mode, toast) {
   const btn = root.querySelector('[data-gm-act="labels"]');
   const [icon, label] = LABEL_MODES[S.labels];
   if (btn) { btn.textContent = icon; btn.title = label; btn.setAttribute('aria-label', label); btn.dataset.mode = S.labels; }
-  const t = root.querySelector('[data-gm-toast]');
-  if (t && toast) {
-    t.textContent = `${icon} ${label}`; t.hidden = false;
-    clearTimeout(setLabelsMode.timer);
-    setLabelsMode.timer = setTimeout(() => { t.hidden = true; }, 1800);
-  }
+  if (toast) gameToast(`${icon} ${label}`);
+}
+/** Короткая надпись под шапкой (что выбрали кнопкой) */
+function gameToast(text) {
+  const t = root && root.querySelector('[data-gm-toast]');
+  if (!t) return;
+  t.textContent = text; t.hidden = false;
+  clearTimeout(gameToast.timer);
+  gameToast.timer = setTimeout(() => { t.hidden = true; }, 1800);
 }
 function mount(view, api) {
   if (api) portal = api;
@@ -4329,6 +4424,8 @@ function mount(view, api) {
     S.quietSince = nowMs();
   }
   if (!running) { running = true; poll(); pollDesk(); }
+  start3d();
+  gfxButton();
   renderSide();
   if (!looping) { looping = true; last = 0; requestAnimationFrame(frame); }
 }
@@ -4339,6 +4436,7 @@ const debugState = () => ({
     slot: Boolean(v.slot), garage: Boolean(v.gspot) || LIFT.v === v, ext: Boolean(v.ext), parking: extOf(v) ? extOf(v).id : null,
     x: v.x, y: v.y, tile: tAt(Math.floor(v.x), Math.floor(v.y)), body: v.staffOf ? null : bodyOf(v), color: v.color })),
   res: RES, zoom: S.zoom,
+  gfx: { want: G3.want, state: G3.state, why: G3.why, info: G3.mod ? G3.mod.info() : null },
   callouts: CALLOUTS.map((c) => ({ key: c.key, x: c.x, y: c.y, w: c.w, h: c.h, faded: Boolean(c.faded), compact: Boolean(c.compact), l1: c.l1, lines: c.lines })),
   bubbles: PEOPLE.filter((a) => a.bubble && a.bubble.until > S.rt).map((a) => ({ sid: a.sid || null, kind: a.kind, text: a.bubble.text })),
   anim: S.anim, labels: S.labels, anims: ANIM_LOG.slice(), queue: AQ.map((q) => ({ name: q.name, n: q.items.length })), alarms: ALARMS.map((al) => al.text),

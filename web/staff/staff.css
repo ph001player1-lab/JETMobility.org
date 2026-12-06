@@ -1796,6 +1796,8 @@ li.fin-j--bad { border-radius: 8px; padding: 6px 8px; }
   touch-action: none; user-select: none; -webkit-user-select: none; color: var(--gm-text); font-size: 13px; }
 .gm-cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; image-rendering: pixelated; cursor: grab; }
 .gm-cv.gm-dragging { cursor: grabbing; }
+/* Новая графика (3D): мир — на холсте под слоем 2D (техника, люди, подписи, нажатия) */
+.gm-cv3 { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
 .gm-hud { position: absolute; z-index: 2; transition: opacity .4s; }
 .gm-stage.gm-intro .gm-hud, .gm-stage.gm-intro .gm-hint { opacity: 0; pointer-events: none; }
 .gm-box { background: var(--gm-hud); border: 1px solid var(--gm-line); border-radius: 11px; color: var(--gm-text); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
@@ -1843,6 +1845,8 @@ button.gm-box:hover { background: rgba(40, 50, 66, .9); }
 .gm-m b { font-family: "Press Start 2P", monospace; font-size: 10px; font-weight: 400; color: #ffd38a; }
 .gm-m b.gm-big { font-size: 13px; color: #7dff9b; }
 .gm-ico { min-width: 38px; font-size: 16px; padding: 0 6px; }
+.gm-gfx { font-size: 13px; font-weight: 800; letter-spacing: .02em; }
+.gm-gfx[aria-pressed="true"] { color: #ff8547; }
 /* «Входящие»: одна очередь на всё, самое срочное — первым и мигает */
 .gm-inbox { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin-right: 330px; }
 .gm-inbox::-webkit-scrollbar { display: none; }
