@@ -9,8 +9,8 @@
  * Роль (Admin / Editor / Viewer) и её права приходят с сервера в /api/staff/me.
  * Данные: GET /api/staff/fleet (снимок Автопроката, обновляется на сервере
  * раз в 10 минут), GET /api/staff/requests, GET /api/staff/models.
- * Время показываем по Бангкоку. Языки: английский, русский, тайский, бирманский
- * (тексты — i18n.js; по умолчанию язык браузера, иначе английский).
+ * Время показываем по Бангкоку. Языки: английский, русский, тайский
+ * (тексты — i18n.<язык>.js, грузит lang.js; по умолчанию язык браузера, иначе английский).
  * ============================================================================
  */
 (() => {
@@ -28,26 +28,18 @@
 
   const I18N = window.STAFF_I18N;
   const LANG_KEY = 'jr_staff_lang';
-  // Портал — на трёх языках; бирманский пока в архиве (тексты в i18n.js остаются, в переключателе его нет)
+  // Портал — на трёх языках; бирманский пока в архиве (тексты в i18n.my.js остаются, в переключателе его нет)
   const LANG_NAMES = { en: 'English', ru: 'Русский', th: 'ไทย' };
   const LANG_SHORT = { en: 'EN', ru: 'RU', th: 'ไทย' };
   // Тайская локаль — с обычным календарём (по умолчанию в ней буддийский год);
   // бирманская — с привычными цифрами 0–9 (по умолчанию в ней бирманские ၀–၉)
   const LOCALES = { en: 'en-GB', ru: 'ru-RU', th: 'th-TH-u-ca-gregory', my: 'my-MM-u-nu-latn' };
 
-  /** Язык: выбранный раньше → язык браузера (если он из трёх) → английский */
+  /** Язык выбран в lang.js: выбранный раньше → язык браузера (если он из трёх) → английский */
   function detectLang() {
-    // Язык уже выбран в tr.js (тот же порядок: сохранённый → язык браузера → английский)
-    if (window.STAFF_LANG && I18N[window.STAFF_LANG] && LANG_NAMES[window.STAFF_LANG]) return window.STAFF_LANG;
-    try {
-      const saved = localStorage.getItem(LANG_KEY);
-      if (I18N[saved]) return saved;
-    } catch { /* хранилище недоступно */ }
-    for (const code of navigator.languages || [navigator.language || '']) {
-      const short = String(code).toLowerCase().slice(0, 2);
-      if (I18N[short]) return short;
-    }
-    return 'en';
+    const code = window.STAFF_LANG;
+    // Словарь языка не загрузился (сеть) — английский
+    return LANG_NAMES[code] && I18N[code] ? code : 'en';
   }
 
   let lang = detectLang();
@@ -332,23 +324,26 @@
     renderLangSwitches();
   }
 
+  let wantedLang = null;
   function setLang(code) {
-    if (!I18N[code] || !LANG_NAMES[code] || code === lang) return;
-    lang = code;
+    if (!LANG_NAMES[code]) return;
+    wantedLang = code;
     try { localStorage.setItem(LANG_KEY, code); } catch { /* хранилище недоступно */ }
+    if (code === lang) return;
     // Разделы с переводом через trRu (Финансы, Настройки, Маркетинг, CRM, Игра) собирают тексты
     // при загрузке — перезагружаем страницу (вкладка в адресе, откроется та же)
     if (state.user) { location.reload(); return; }
-    setFormats();
-    applyStatic();
-    if (!$('#code-form').hidden) renderCodeLead();
-    resendText();
-    if (state.user) {
-      render();
-      if (state.editing) renderGallery();
-      // Тексты проблем собирает сервер — берём их на новом языке
-      loadData();
-    }
+    // Экран входа — меняем на месте: словари нового языка догружает lang.js
+    window.STAFF_LOAD_LANG(code, (ok) => {
+      // Пока грузилось, выбрали другой язык — этот уже не нужен
+      if (!ok || wantedLang !== code || state.user) return;
+      lang = code;
+      window.STAFF_USE_LANG(code);
+      setFormats();
+      applyStatic();
+      if (!$('#code-form').hidden) renderCodeLead();
+      resendText();
+    });
   }
 
   /* ----------------------------------------------------------------- Вход */
