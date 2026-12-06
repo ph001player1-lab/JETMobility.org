@@ -2609,7 +2609,7 @@ function guestChat(channel) {
       if (!g.gone && !g.leaving) {
         faceTo(g, { x: spot.p[0], y: 14.3 });
         bubble(g, icon, 3);
-        const t = wait(rnd(5, 8));
+        const t = wait(rnd(8, 14));   // переписывается с ботом
         yield () => g.gone || t();
       }
     } finally { if (spot.who === g) spot.who = null; g.carry = null; }
