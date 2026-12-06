@@ -27,7 +27,8 @@ import { config } from './config.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can } from './roles.js';
 import * as db from './db.js';
-import { handleClientText, handleClientChoice, isRestartText, answerInThread, tWork, hoursNote, withHours } from './client.js';
+import { handleClientText, handleClientChoice, isRestartText, isCommandText, answerInThread, tWork, hoursNote, withHours } from './client.js';
+import { collectBurst, flushBurst } from './burst.js';
 import { aiReady } from './botAi.js';
 import { wabotUi, pickChoice } from './channels/wabot.js';
 import { formatStaffRequest, formatShortDate, escapeHtml } from './format.js';
@@ -280,6 +281,25 @@ function inChat(key, task) {
   chains.set(key, next);
   next.finally(() => { if (chains.get(key) === next) chains.delete(key); });
   return next;
+}
+
+/**
+ * Несколько сообщений подряд — один ответ на все (burst.js): обычный текст копим, пока клиент
+ * пишет; цифру варианта, «старт», ссылку с сайта, фото и голосовое — сразу, но после накопленного
+ */
+function receiveClient(c, body) {
+  const text = String(body.text || '').trim();
+  const answer = (bodies) => inChat(c.key, () => {
+    // Пока клиент писал, разговор взял менеджер из портала — бот молчит (сообщения уже в портале)
+    if (heldBy(c.key)) return undefined;
+    return handleClient(c, bodies.length === 1 ? bodies[0] : { ...bodies[bodies.length - 1], text: bodies.map((b) => String(b.text || '').trim()).join('\n') });
+  });
+  if (text && !body.media && !isCommandText(text) && !/\[ref:/i.test(text)) {
+    collectBurst(c.key, body, answer);
+    return;
+  }
+  flushBurst(c.key);
+  inChat(c.key, () => handleClient(c, body));
 }
 
 const whoOf = (c) => [c.name, c.phone ? `+${c.phone}` : null].filter(Boolean).join(' · ') || c.jid;
@@ -675,7 +695,7 @@ export async function handleWabotInternal(req, res, url) {
         });
         return undefined;
       }
-      if (c) inChat(c.key, () => handleClient(c, body));
+      if (c) receiveClient(c, body);
       return undefined;
     }
     return sendJson(res, 400, { error: 'bad_kind' });

@@ -68,6 +68,15 @@ export function isRestartText(text) {
   return RESTART_WORDS.includes(firstWord(text));
 }
 
+/**
+ * Короткая команда — цифра варианта, «старт», «назад», «язык»: бот отвечает на неё сразу,
+ * не дожидаясь, допишет ли клиент ещё (см. burst.js), и не склеивает с другими сообщениями
+ */
+export function isCommandText(text) {
+  const v = String(text || '').trim();
+  return /^(\d{1,2}|🔟|\d\uFE0F?\u20E3)\s*[.)]?$/u.test(v) || isRestartText(v) || isBackText(v) || LANGUAGE_WORDS.includes(firstWord(v));
+}
+
 function isBackText(text) {
   return BACK_WORDS.includes(String(text || '').toLowerCase().replace(/[^\p{L}\p{N}/]+/gu, ' ').trim());
 }

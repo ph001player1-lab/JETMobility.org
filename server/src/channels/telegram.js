@@ -7,7 +7,9 @@ import * as db from '../db.js';
 import { escapeHtml } from '../format.js';
 import { tg, sendMessage, sendPhoto, inlineKeyboard, answerCallback, downloadFile } from '../telegram/api.js';
 import { sttConfigured, transcribe } from '../stt.js';
-import { handleClientText, handleClientChoice } from '../client.js';
+import { handleClientText, handleClientChoice, isCommandText } from '../client.js';
+import { collectBurst, flushBurst } from '../burst.js';
+import { inChatOrder } from '../chatQueue.js';
 import { logClientIn, logOut, heldBy, noteTranscript } from '../botChats.js';
 
 function telegramUi(chatId, query = null) {
@@ -97,6 +99,17 @@ export async function handleTelegramPrivateMessage(msg) {
   const spoken = media === 'voice' || msg.audio ? await voiceText(chat, msg) : null;
   // Разговор ведёт менеджер из портала — бот молчит
   if (heldBy(chat.key)) return undefined;
+  // Несколько сообщений подряд — один ответ на все (burst.js); команды, номер, голосовое — сразу,
+  // но сначала ответ на уже накопленное (мы уже в очереди этого чата — отвечаем без очереди)
+  const text = String(msg.text || '').trim();
+  if (text && !media && !contact && !text.startsWith('/') && !isCommandText(text)) {
+    collectBurst(chat.key, text, (parts, direct) => {
+      const go = () => (heldBy(chat.key) ? undefined : handleClientText(chat, parts.join('\n')));
+      return direct ? go() : inChatOrder(chat.key, go);
+    });
+    return undefined;
+  }
+  await flushBurst(chat.key, true);
   return handleClientText(chat, msg.text || spoken || '', contact);
 }
 
@@ -106,5 +119,5 @@ export function handleTelegramClientCallback(query, action, value) {
   const title = query.message?.reply_markup?.inline_keyboard?.flat().find((b) => b.callback_data === query.data)?.text;
   logClientIn({ channel: 'telegram', key: `tg:${chatId}`, address: chatId, name: query.from?.first_name || '', text: `🔘 ${title || value || action}` });
   if (heldBy(`tg:${chatId}`)) return answerCallback(query);
-  return handleClientChoice(telegramChat(chatId, query.from, query), action, value);
+  return Promise.resolve(flushBurst(`tg:${chatId}`, true)).then(() => handleClientChoice(telegramChat(chatId, query.from, query), action, value));
 }
