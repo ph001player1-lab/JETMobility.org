@@ -617,7 +617,8 @@ function drawVehicle(v, d3) {
     v.rider.pose = 'ride';
     v.rider.face = (ax ? 1 : -1) * (v.sgn || 1);
     v.rider.back = (v.sgn || 1) < 0;
-    drawPerson(v.rider, p[0], p[1] - Math.round(m.seat - 2.5) - z);
+    if (d3) setCtx(NULL_CTX);
+    try { drawPerson(v.rider, p[0], p[1] - Math.round(m.seat - 2.5) - z); } finally { if (d3) setCtx(BUF_CTX); }
   }
   const h = v.type === 'car' ? Math.round(m.top) + 3 : 13;
   v.hit = [p[0] - 13, p[1] - h - z - 4, p[0] + 13, p[1] + 4];
@@ -2801,7 +2802,7 @@ function start3d() {
   if (!webglOk()) { G3.state = 'failed'; G3.why = 'webgl'; gfxButton(); return; }
   G3.state = 'loading';
   gfxButton();
-  import('./game3d.js?v=2').then((m) => {
+  import('./game3d.js?v=3').then((m) => {
     if (!G3.want || G3.state !== 'loading' || !stage) { if (G3.state === 'loading') G3.state = 'off'; gfxButton(); return; }
     G3.mod = m.create3d({ stage, before: cv, world: world3d(), onLost: () => fail3d('lost') });
     G3.mod.resize(cssW, cssH, DPR);
@@ -2833,7 +2834,27 @@ function gfxButton() {
   btn.textContent = G3.state === 'loading' ? '…' : G3.state === 'on' ? '3D' : '2D';
   btn.setAttribute('aria-pressed', String(G3.state === 'on'));
 }
-/** Что нужно 3D в этом кадре: камера, время Пхукета, двери, подъёмник, сейфы, экраны, техника */
+/** Куда смотрит человек в 3D: идёт — по ходу; за столом — к столу; иначе — как в 2D (лицом/спиной, влево/вправо) */
+function heading3d(a) {
+  if (a.moving && (a.dirx || a.diry)) return [a.dirx || 0, a.diry || 0];
+  if ((a.pose === 'sit' || a.pose === 'sad') && a.home && a.home.desk && atHome(a)) return [0, 1];
+  const f = a.face >= 0;
+  return a.back ? (f ? [0, -1] : [-1, 0]) : (f ? [1, 0] : [0, 1]);
+}
+/** Люди для 3D: вид, поза, вещь в руке; седок — на своей технике */
+function people3d() {
+  const out = [];
+  const put = (a, pose, extra) => {
+    const L = a.look || {}, h = heading3d(a);
+    out.push({ id: a.id, x: a.x, y: a.y, hx: h[0], hy: h[1], pose, moving: Boolean(a.moving), step: a.step || 0, seed: a.seed || 0, carry: a.carry || null,
+      skin: L.skin, hair: L.hair, shirt: L.shirt, pants: L.pants, hat: L.hat || null, glasses: Boolean(L.glasses),
+      desk: Boolean(a.home && a.home.desk && pose === 'sit' && atHome(a) && DESKS[a.home.desk].on), ...extra });
+  };
+  for (const a of PEOPLE) if (a.present && !a.hidden) put(a, isWater(tAt(Math.floor(a.x), Math.floor(a.y))) ? 'swim' : a.pose);
+  for (const v of VEH) if (!v.hidden && v.rider) put(v.rider, 'ride', { ride: v.id, moving: false });
+  return out;
+}
+/** Что нужно 3D в этом кадре: камера, время Пхукета, двери, подъёмник, сейфы, экраны, техника, люди */
 function view3d() {
   const desks = {};
   for (const id of Object.keys(DESKS)) desks[id] = DESKS[id].on;
@@ -2841,7 +2862,8 @@ function view3d() {
   return { camX: S.camX, camY: S.camY, zoom: S.zoom, w: cssW, h: cssH, dt: frameDt, rt: S.rt, sim: S.sim,
     intro: S.intro ? Math.min(1, S.intro.t / S.intro.dur) : null, door: DOOR.open, lift: LIFT.h, desks, safes: S.safes,
     counter: COUNTER.n, tv: days.slice(-10).map((d) => d.profit), bot: Boolean(BOT.bubble && BOT.bubble.until > S.rt),
-    veh: VEH.filter((v) => !v.hidden).map((v) => ({ id: v.id, body: bodyOf(v), color: v.color, x: v.x + v.ox, y: v.y + v.oy, z: v.z || 0, dir: v.dir, sgn: v.sgn || 1 })) };
+    veh: VEH.filter((v) => !v.hidden).map((v) => ({ id: v.id, body: bodyOf(v), color: v.color, x: v.x + v.ox, y: v.y + v.oy, z: v.z || 0, dir: v.dir, sgn: v.sgn || 1 })),
+    people: people3d() };
 }
 /** В 3D сейфы, экран прибыли, табло и робот рисуются там; здесь только считаем, куда нажимать */
 function hits3d() {
@@ -2910,7 +2932,9 @@ function render() {
       const p = iso(it.a.x, it.a.y);
       const keep = it.a.pose;
       if (isWater(tAt(Math.floor(it.a.x), Math.floor(it.a.y)))) it.a.pose = 'swim';
-      drawPerson(it.a, p[0], p[1]);
+      // в 3D человек нарисован там; здесь только где он на экране (нажатия, пузыри)
+      if (d3) setCtx(NULL_CTX);
+      try { drawPerson(it.a, p[0], p[1]); } finally { if (d3) setCtx(BUF_CTX); }
       it.a.pose = keep;
     } else drawTumble(it.t);
     dropOff = 0;

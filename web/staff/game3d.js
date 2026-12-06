@@ -7,11 +7,13 @@
  * vendor/) землю, море, дороги и стоянки, офис, гараж, дома, деревья, пляж.
  *
  * Камера — та же изометрия, что у старой графики: точка мира попадает ровно
- * в тот же пиксель экрана. Поэтому подписи, пузыри, нажатия, а пока и люди
- * (их 3D — следующий этап) остаются поверх 3D на своих местах.
+ * в тот же пиксель экрана. Поэтому подписи, пузыри и нажатия остаются поверх
+ * 3D на своих местах.
  *
  * Техника (машины, скутеры, мотоциклы) — 3D из тех же деталей, что у старой
  * графики (vehModel в game.js): кузов, кабина, окна, фары, колёса.
+ * Люди — фигурки из частей (ноги, туловище, руки, голова) с теми же позами,
+ * что у старой графики: стоит, идёт, сидит, с телефоном, чинит, на скутере…
  *
  * Свет — по времени Пхукета: утро, день, закат, вечер, ночь (светятся окна
  * и вывески). Качество подбирается само (телефон — проще), а если кадры
@@ -475,6 +477,7 @@ export function create3d({ stage, world: W, before, onLost }) {
   };
   const topAt = (x, y) => { const s = SURF[tAt(x, y)]; return s ? s[0] : 0; };
   const floorAt = (x, z) => topAt(Math.floor(x), Math.floor(z));
+  const groundAt = (x, z) => (SURF[tAt(Math.floor(x), Math.floor(z))] ? floorAt(x, z) : Math.max(heightOf(land(x, z)), WY - 0.05));
   {
     const per = new Map();
     for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
@@ -617,6 +620,12 @@ export function create3d({ stage, world: W, before, onLost }) {
     bx(0.36, 0.22, 0.03, d.x, top + 0.08, d.y - 0.12, '#2b2f36', { r: 0.008 });
     bx(0.22, 0.012, 0.08, d.x + 0.02, top, d.y - 0.22, '#3a3f47', { r: 0 });                 // клавиатура
     bx(0.13, 0.006, 0.17, d.x - 0.3, top, d.y + 0.06, '#fbfbf6', { r: 0, cast: false });     // бумаги
+    // стул сотрудника (сидит спиной к стене, лицом к столу и к нам)
+    const cz = d.y - 0.64;
+    bx(0.06, 0.09, 0.06, d.x, fl + 0.02, cz, '#3b3f46', { r: 0, mat: mats.gloss });
+    bx(0.3, 0.02, 0.3, d.x, fl, cz, '#2b2f36', { r: 0.01, mat: mats.gloss });
+    bx(0.28, 0.05, 0.26, d.x, fl + 0.11, cz, '#30343c', { r: 0.02 });
+    bx(0.28, 0.26, 0.05, d.x, fl + 0.15, cz - 0.14, '#30343c', { r: 0.02 });
     const led = std({ color: '#0d2230', emissive: '#4fd2ff', emissiveIntensity: 0 });
     const m = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.02, 0.006), led);
     m.position.set(d.x + 0.1, top + 0.24, d.y - 0.12 + 0.017);
@@ -1055,7 +1064,7 @@ export function create3d({ stage, world: W, before, onLost }) {
   const VT = new Map();        // кузов → { m, g, cap, meshes, n }
   const vst = new Map();       // id техники → { yaw, fy, x, z, f } — плавный поворот и подъём на бордюр
   const vcols = new Map();
-  const blob = { mesh: null, cap: 0 };
+  const blob = { mesh: null, cap: 0, list: [] };   // пятна-тени: [x, y, z, длина, ширина, поворот]
   const YAW = { x1: 0, 'x-1': Math.PI, y1: -Math.PI / 2, 'y-1': Math.PI / 2 };
   const _vq = new THREE.Quaternion(), _vp = new THREE.Vector3(), _vs = new THREE.Vector3(), _vup = new THREE.Vector3(0, 1, 0);
   let vframe = 0;
@@ -1089,13 +1098,6 @@ export function create3d({ stage, world: W, before, onLost }) {
     for (const [body, n] of counts) grow(vehType(body), n);
     for (const t of VT.values()) t.n = 0;
     const blobs = !renderer.shadowMap.enabled;
-    if (blobs && blob.cap < list.length) {
-      if (blob.mesh) { root.remove(blob.mesh); blob.mesh.dispose(); }
-      blob.cap = Math.max(16, 2 ** Math.ceil(Math.log2(list.length)));
-      blob.mesh = instanced(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), vm.blob, blob.cap, false);
-      blob.mesh.receiveShadow = false;
-    }
-    let nb = 0;
     const kYaw = 1 - Math.exp(-(dt || 0) * 12), kY = 1 - Math.exp(-(dt || 0) * 16);
     for (const e of list) {
       const t = vehType(e.body), i = t.n++;
@@ -1115,20 +1117,211 @@ export function create3d({ stage, world: W, before, onLost }) {
       if (!c) { c = new THREE.Color(e.color || '#cccccc'); vcols.set(e.color, c); }
       const bm = t.meshes.find((ms) => ms.userData.k === 'body');
       if (bm) bm.setColorAt(i, c);
-      if (blobs && !e.z) {
-        const L = t.m.L + 0.12, Wd = (t.m.W > 0.25 ? t.m.W : 0.16) + 0.12;
-        _mat4.compose(_vp.set(e.x, fyy + 0.004, e.y), _vq, _vs.set(L, 1, Wd));
-        blob.mesh.setMatrixAt(nb++, _mat4);
-      }
+      st.seat = (t.m.seat || 6) * PX;
+      if (blobs && !e.z) blob.list.push([e.x, fyy + 0.004, e.y, t.m.L + 0.12, (t.m.W > 0.25 ? t.m.W : 0.16) + 0.12, yaw]);
     }
     for (const t of VT.values()) for (const ms of t.meshes) {
       if (ms.count !== t.n) moved = true;
-      ms.count = t.n;
+      ms.count = t.n; ms.visible = t.n > 0;
       ms.instanceMatrix.needsUpdate = true;
       if (ms.instanceColor) ms.instanceColor.needsUpdate = true;
     }
-    if (blob.mesh) { blob.mesh.count = blobs ? nb : 0; blob.mesh.instanceMatrix.needsUpdate = true; }
     for (const [id, st] of vst) if (st.f !== vframe) vst.delete(id);   // уехала из игры
+    return moved;
+  }
+  function flushBlobs() {
+    const n = blob.list.length;
+    if (n > blob.cap) {
+      if (blob.mesh) { root.remove(blob.mesh); blob.mesh.dispose(); }
+      blob.cap = Math.max(32, 2 ** Math.ceil(Math.log2(n)));
+      blob.mesh = instanced(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), vm.blob, blob.cap, false);
+      blob.mesh.receiveShadow = false;
+    }
+    if (!blob.mesh) return;
+    blob.list.forEach(([x, y, z, l, w, yaw], i) => {
+      _vq.setFromAxisAngle(_vup, yaw);
+      _mat4.compose(_vp.set(x, y, z), _vq, _vs.set(l, 1, w));
+      blob.mesh.setMatrixAt(i, _mat4);
+    });
+    blob.mesh.count = n; blob.mesh.visible = n > 0;
+    blob.mesh.instanceMatrix.needsUpdate = true;
+    blob.list.length = 0;
+  }
+
+  /* ---------- люди: сотрудники, клиенты, гости, седоки ----------
+   * Фигурка смотрит вдоль +x (как техника), «правая» рука — со стороны +z, в ней вещь.
+   * Каждая часть тела — пачка копий на всех людей; цвет кожи и одежды у каждого свой.
+   * Позы — как в старой графике (drawPerson в game.js). */
+  const SC = 1.1;                                          // голова на той же высоте, что у старой фигурки
+  const PD = { hip: 0.27, thigh: 0.13, shin: 0.12, legZ: 0.048, torsoH: 0.3, shY: 0.265, shZ: 0.142, upper: 0.13, fore: 0.14 };
+  const pmat = std({ color: '#ffffff', roughness: 0.78 });
+  const pdark = std({ color: '#241a14', roughness: 0.5 });
+  const pitem = std({ vertexColors: true, roughness: 0.5, metalness: 0.1 });
+  const down = (g, len) => g.translate(0, -len / 2, 0);   // конечность висит от сустава вниз
+  const merged = (parts) => merge(parts.map(([g, c]) => paintGeo(g.index ? g.toNonIndexed() : g, c)));
+  const PG = {
+    thigh: down(RB(0.078, PD.thigh + 0.02, 0.078, 0.022), PD.thigh - 0.02),
+    shin: down(RB(0.066, PD.shin, 0.066, 0.02), PD.shin),
+    shoe: RB(0.105, 0.045, 0.072, 0.016).translate(0.016, -PD.shin + 0.003, 0),
+    torso: RB(0.135, PD.torsoH, 0.22, 0.038).translate(0, PD.torsoH / 2 - 0.02, 0),
+    upper: down(RB(0.064, PD.upper + 0.025, 0.064, 0.022), PD.upper - 0.025),
+    fore: down(RB(0.054, PD.fore, 0.054, 0.02), PD.fore),
+    head: RB(0.2, 0.19, 0.19, 0.06).translate(0, 0.1, 0),
+    hair: merge([RB(0.212, 0.075, 0.2, 0.03).translate(-0.004, 0.185, 0), RB(0.06, 0.14, 0.2, 0.025).translate(-0.078, 0.12, 0)].map((g) => (g.index ? g.toNonIndexed() : g))),
+    hat: merge([RB(0.218, 0.065, 0.205, 0.026).translate(-0.004, 0.205, 0), new THREE.BoxGeometry(0.1, 0.014, 0.17).translate(0.13, 0.18, 0)].map((g) => (g.index ? g.toNonIndexed() : g))),
+    eyes: merge([-1, 1].map((k) => new THREE.BoxGeometry(0.01, 0.032, 0.026).translate(0.101, 0.105, k * 0.045).toNonIndexed())),
+    glasses: merge([new THREE.BoxGeometry(0.012, 0.012, 0.16).translate(0.106, 0.118, 0).toNonIndexed(),
+      ...[-1, 1].map((k) => new THREE.BoxGeometry(0.01, 0.042, 0.055).translate(0.104, 0.105, k * 0.045).toNonIndexed())])
+  };
+  // вещи в руке: рука — в начале координат, предплечье уходит вверх (+y); «вверх» для вещи — +x
+  const IG = {
+    phone: merged([[RB(0.045, 0.075, 0.017, 0.006).translate(0.01, -0.02, 0.012), '#22252b'], [new THREE.BoxGeometry(0.036, 0.06, 0.004).translate(0.01, -0.02, 0.022), '#7fd3ff']]),
+    doc: merged([[new THREE.BoxGeometry(0.1, 0.075, 0.01).translate(0.03, -0.02, 0.03), '#fbfbf6'], [new THREE.BoxGeometry(0.06, 0.005, 0.012).translate(0.04, -0.02, 0.031), '#9aa6aa']]),
+    receipt: merged([[new THREE.BoxGeometry(0.085, 0.045, 0.008).translate(0.03, -0.015, 0.03), '#ffffff']]),
+    cup: merged([[new THREE.CylinderGeometry(0.027, 0.022, 0.065, 12).rotateZ(-Math.PI / 2).translate(0.01, -0.02, 0.035), '#f4f1ea'], [new THREE.CylinderGeometry(0.024, 0.024, 0.004, 12).rotateZ(-Math.PI / 2).translate(0.044, -0.02, 0.035), '#6b3e1f']]),
+    bag: merged([[RB(0.09, 0.08, 0.05, 0.02).translate(-0.04, -0.01, 0.035), '#a2702f'], [new THREE.CylinderGeometry(0.018, 0.018, 0.006, 10).rotateX(Math.PI / 2).translate(-0.04, -0.01, 0.062), '#ffd34d']]),
+    keys: merged([[new THREE.TorusGeometry(0.016, 0.005, 6, 12).translate(0, -0.02, 0.03), '#ffd34d'], [new THREE.BoxGeometry(0.008, 0.04, 0.006).translate(0, -0.05, 0.03), '#c9ced6']]),
+    tool: merged([[new THREE.BoxGeometry(0.014, 0.13, 0.014).translate(0, -0.06, 0.02), '#b9c0c8'], [new THREE.BoxGeometry(0.03, 0.018, 0.04).translate(0, -0.125, 0.02), '#8d949c']]),
+    megaphone: merged([[new THREE.CylinderGeometry(0.05, 0.016, 0.12, 14, 1, true).rotateZ(-Math.PI / 2).translate(0.17, 0.075, 0), '#c9ced6'], [new THREE.TorusGeometry(0.05, 0.007, 6, 16).rotateY(Math.PI / 2).translate(0.23, 0.075, 0), '#e8ecf1']]),
+    towel: merged([[new THREE.BoxGeometry(1, 0.01, 0.42), '#ffffff'], ...[-0.3, 0, 0.3].map((x) => [new THREE.BoxGeometry(0.1, 0.012, 0.42).translate(x, 0, 0), '#e8505b'])]),
+    ring: merged([[new THREE.TorusGeometry(0.2, 0.018, 6, 24).rotateX(Math.PI / 2), '#eafcff']])
+  };
+  IG.ring.computeBoundingSphere();
+  const PPARTS = { thigh: pmat, shin: pmat, shoe: pmat, torso: pmat, upper: pmat, fore: pmat, head: pmat, hair: pmat, hat: pmat, eyes: pdark, glasses: pdark };
+  const pm = { cap: 0, meshes: {}, n: {} };
+  function pgrow(need) {
+    if (pm.cap >= need) return;
+    for (const ms of Object.values(pm.meshes)) { root.remove(ms); ms.dispose(); }
+    pm.cap = Math.max(16, 2 ** Math.ceil(Math.log2(need)));
+    for (const k of Object.keys(PPARTS)) pm.meshes[k] = instanced(PG[k], PPARTS[k], pm.cap * (['thigh', 'shin', 'shoe', 'upper', 'fore'].includes(k) ? 2 : 1), true);
+    for (const k of Object.keys(IG)) pm.meshes[`i_${k}`] = instanced(IG[k], pitem, pm.cap, k !== 'ring' && k !== 'towel');
+  }
+  const pst = new Map();       // id человека → { yaw, fy, x, z, f }
+  const _B = new THREE.Matrix4(), _T = new THREE.Matrix4(), _H = new THREE.Matrix4(), _L = new THREE.Matrix4(), _A = new THREE.Matrix4(), _K = new THREE.Matrix4(), _r = new THREE.Matrix4();
+  const TOWELS = ['#e8505b', '#2f6db5', '#f39c12', '#16a085', '#8e44ad'];
+  let pframe = 0;
+  const pcols = new Map();
+  const pcolor = (hex) => { let c = pcols.get(hex); if (!c) { c = new THREE.Color(hex || '#888888'); pcols.set(hex, c); } return c; };
+  function putPart(k, m, color) {
+    const ms = pm.meshes[k], i = pm.n[k]++;
+    ms.setMatrixAt(i, m);
+    if (color) ms.setColorAt(i, pcolor(color));
+  }
+  // m = parent · сдвиг · поворот вокруг оси z (вперёд — +), затем вокруг x (в сторону)
+  function joint(out, parent, x, y, z, rz, rx = 0) {
+    out.copy(parent).multiply(_r.makeTranslation(x, y, z));
+    if (rz) out.multiply(_r.makeRotationZ(rz));
+    if (rx) out.multiply(_r.makeRotationX(rx));
+    return out;
+  }
+  /** Поза: углы суставов (рад). Вперёд — плюс; колени сгибаются минусом, локти — плюсом */
+  function poseOf(e, rt) {
+    const o = { hipX: 0, hipY: PD.hip, lean: 0, head: 0, lt: 0, rt: 0, lk: 0, rk: 0, la: 0.04, ra: 0.04, le: 0.12, re: 0.12, rabd: 0.1, labd: 0.1, item: e.carry || null, frame: 'hand' };
+    const sd = e.seed || 0;
+    if (e.moving) {
+      const ph = ((e.step || 0) / 2.4) * (Math.PI * 2 / 0.62);
+      o.lt = 0.5 * Math.sin(ph); o.rt = -o.lt;
+      o.lk = -0.75 * Math.max(0, Math.sin(ph - 1.2)); o.rk = -0.75 * Math.max(0, Math.sin(ph + Math.PI - 1.2));
+      o.la = -0.45 * Math.sin(ph); o.ra = -o.la; o.le = o.re = 0.3;
+      o.hipY += 0.012 * Math.abs(Math.cos(ph));
+    } else {
+      // дышит и чуть покачивает руками
+      o.la = 0.05 + 0.03 * Math.sin(rt * 1.3 + sd); o.ra = 0.05 + 0.03 * Math.sin(rt * 1.3 + sd + 1);
+    }
+    const p = e.pose;
+    if (p === 'sit' || p === 'sad') {
+      o.hipX = -0.1; o.hipY = 0.185; o.lt = o.rt = Math.PI / 2; o.lk = o.rk = -Math.PI / 2 + 0.05;
+      if (e.desk) {   // за компьютером: руки на клавиатуре, печатает
+        o.lean = 0.12; o.la = o.ra = 0.8; o.le = 0.65 + 0.07 * Math.sin(rt * 15 + sd); o.re = 0.65 + 0.07 * Math.sin(rt * 15 + sd + 2.1);
+      } else { o.la = o.ra = 0.42; o.le = o.re = 0.75; }
+      if (p === 'sad') { o.lean = 0.32; o.head = 0.38; o.la = o.ra = 0.3; o.le = o.re = 0.5; }
+    } else if (p === 'ride') {
+      o.hipX = -0.05; o.hipY = 0.02; o.lt = o.rt = 1.25; o.lk = o.rk = -1.1; o.la = o.ra = 1.05; o.le = o.re = 0.35; o.lean = 0.12; o.rabd = o.labd = 0.05;
+    } else if (p === 'phone') {
+      o.item = 'phone';
+      if (e.moving) { o.ra = 0.28; o.re = 1.3; } else { o.ra = 0.42; o.re = 2.5; o.rabd = -0.18; }
+    } else if (p === 'megaphone' && !e.moving) {
+      o.item = 'megaphone'; o.frame = 'head'; o.ra = 1.25; o.re = 1.25; o.rabd = -0.12;
+    } else if (p === 'repair') {
+      o.item = 'tool'; o.ra = 1.0 + 0.45 * Math.sin(rt * 9 + sd); o.re = 0.55; o.lean = 0.12;
+    }
+    if (o.item && o.item !== 'phone' && o.item !== 'tool' && o.item !== 'megaphone') { o.ra = 0.45; o.re = 1.05; }
+    return o;
+  }
+  /** Расставить людей; true — кто-то сдвинулся или пошевелился (тень) */
+  function people(list, dt, rt) {
+    pframe++;
+    pgrow(list.length + 1);
+    for (const k of Object.keys(pm.meshes)) pm.n[k] = 0;
+    const blobs = !renderer.shadowMap.enabled;
+    const kYaw = 1 - Math.exp(-(dt || 0) * 10), kY = 1 - Math.exp(-(dt || 0) * 16);
+    let moved = false;
+    for (const e of list) {
+      let x = e.x, z = e.y, target = Math.atan2(-(e.hy || 0), e.hx || 1);
+      const ride = e.ride != null ? vst.get(e.ride) : null;
+      if (e.ride != null && !ride) continue;
+      if (ride) { x = ride.x; z = ride.z; target = ride.yaw; }
+      const swim = e.pose === 'swim';
+      // седок — бёдра на сиденье; пловец — по плечи в воде
+      const fy = ride ? ride.y + ride.seat : swim ? WY - 0.53 : groundAt(x, z);
+      let st = pst.get(e.id);
+      if (!st) { st = { yaw: target, fy }; pst.set(e.id, st); }
+      let dy = target - st.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+      const yaw = ride || Math.abs(dy) < 1e-3 ? target : st.yaw + dy * kYaw;
+      const fyy = ride || swim || Math.abs(fy - st.fy) < 1e-3 ? fy : st.fy + (fy - st.fy) * kY;
+      if (yaw !== st.yaw || fyy !== st.fy || x !== st.x || z !== st.z || e.moving) moved = true;
+      Object.assign(st, { yaw, fy: fyy, x, z, f: pframe });
+      let by = fyy;
+      const o = poseOf(e, rt);
+      if (swim) { by += 0.015 * Math.sin(rt * 3 + (e.seed || 0)); const up = Math.sin(rt * 4 + (e.seed || 0)) > 0.6; o.la = o.ra = up ? 2.7 : 0.8; o.le = o.re = up ? 0.2 : 0.6; }
+      // основа: место, поворот, масштаб
+      _B.compose(_vp.set(x, by, z), _vq.setFromAxisAngle(_vup, yaw), _vs.set(SC, SC, SC));
+      if (e.pose === 'lie') {
+        // лежит на спине на полотенце, голова — назад (−x)
+        _K.compose(_vp.set(x, by + 0.003, z), _vq, _vs.set(1, 1, 1)).multiply(_r.makeTranslation(-0.12, 0, 0));
+        putPart('i_towel', _K);
+        pm.meshes.i_towel.setColorAt(pm.n.i_towel - 1, pcolor(TOWELS[Math.floor((e.seed || 0) * 10) % TOWELS.length]));
+        _B.multiply(_r.makeTranslation(0, 0.065, 0)).multiply(_r.makeRotationZ(Math.PI / 2)).multiply(_r.makeTranslation(0, -PD.hip, 0));
+        o.la = o.ra = 0.02; o.le = o.re = 0; o.labd = o.rabd = 0.18; o.item = null;
+      }
+      // бёдра и ноги
+      for (const [side, t, k] of [[-1, o.lt, o.lk], [1, o.rt, o.rk]]) {
+        joint(_L, _B, o.hipX, o.hipY, side * PD.legZ, t);
+        putPart('thigh', _L, e.pants);
+        joint(_K, _L, 0, -PD.thigh, 0, k);
+        putPart('shin', _K, e.pants);
+        putPart('shoe', _K, '#1c1a18');
+      }
+      // туловище, голова, руки
+      joint(_T, _B, o.hipX, o.hipY, 0, -o.lean);
+      putPart('torso', _T, e.shirt);
+      joint(_H, _T, 0.005, PD.torsoH - 0.015, 0, -o.head);
+      putPart('head', _H, e.skin);
+      putPart('hair', _H, e.hair);
+      putPart('eyes', _H);
+      if (e.hat) putPart('hat', _H, e.hat);
+      if (e.glasses) putPart('glasses', _H);
+      for (const [side, a, el, ab] of [[-1, o.la, o.le, o.labd], [1, o.ra, o.re, o.rabd]]) {
+        joint(_A, _T, 0, PD.shY, side * PD.shZ, a, -side * ab);
+        putPart('upper', _A, e.shirt);
+        joint(_K, _A, 0, -PD.upper, 0, el);
+        putPart('fore', _K, e.skin);
+        if (side > 0 && o.item && IG[o.item]) {
+          if (o.frame === 'head') putPart(`i_${o.item}`, _H);
+          else { _L.copy(_K).multiply(_r.makeTranslation(0, -PD.fore, 0)); putPart(`i_${o.item}`, _L); }
+        }
+      }
+      if (swim) { _K.compose(_vp.set(x, WY + 0.004, z), _vq.identity(), _vs.set(1, 1, 1)); putPart('i_ring', _K); }
+      if (blobs && !swim && !ride) blob.list.push([x, by + 0.005, z, e.pose === 'lie' ? 0.9 : 0.32, e.pose === 'lie' ? 0.4 : 0.32, yaw]);
+    }
+    for (const [k, ms] of Object.entries(pm.meshes)) {
+      const n = pm.n[k] || 0;
+      if (ms.count !== n) moved = true;
+      ms.count = n; ms.visible = n > 0;
+      ms.instanceMatrix.needsUpdate = true;
+      if (ms.instanceColor) ms.instanceColor.needsUpdate = true;
+    }
+    for (const [id, st] of pst) if (st.f !== pframe) pst.delete(id);
     return moved;
   }
 
@@ -1172,6 +1365,8 @@ export function create3d({ stage, world: W, before, onLost }) {
       dyn.bot.tip.emissive.set(v.bot ? '#ff5a4e' : '#f2c94c');
     }
     if (vehicles(v.veh || [], v.dt) && !dirty) dirty = 'v';
+    if (people(v.people || [], v.dt, v.rt) && !dirty) dirty = 'p';
+    flushBlobs();
     tx.waterN.offset.set(v.rt * 0.012, v.rt * 0.007);
     // тень: пересчитать, только если что-то сдвинулось
     if (renderer.shadowMap.enabled) {
@@ -1203,7 +1398,7 @@ export function create3d({ stage, world: W, before, onLost }) {
     const i = renderer.info.render;
     let veh = 0;
     for (const t of VT.values()) veh += t.n;
-    return { tier, pr, shadows: renderer.shadowMap.enabled ? sun.shadow.mapSize.x : 0, calls: i.calls, triangles: i.triangles, night: Math.round(light.night * 100) / 100, veh, bodies: VT.size };
+    return { tier, pr, shadows: renderer.shadowMap.enabled ? sun.shadow.mapSize.x : 0, calls: i.calls, triangles: i.triangles, night: Math.round(light.night * 100) / 100, veh, bodies: VT.size, people: pm.n.torso || 0 };
   }
   applyLight(720);
   return { frame, resize, dispose, info };
