@@ -18,8 +18,6 @@ import * as db from './db.js';
 import { formatStaffRequest, escapeHtml } from './format.js';
 import { t } from './i18n.js';
 import { todayIso } from './dates.js';
-import { mirrorNewRequest, mirrorRequestStatus } from './sheetsSync.js';
-import { sendText as waSendText } from './whatsapp/api.js';
 import { tg, sendMessage, inlineKeyboard, answerCallback, displayName, parseCommand } from './telegram/api.js';
 import { sendMorningSummary } from './morning.js';
 import { g } from './groupTexts.js';
@@ -63,15 +61,13 @@ function staffButtons(request) {
 }
 
 /**
- * Новая заявка уходит в рабочую группу и копией в Google-таблицу. Одно место
+ * Новая заявка уходит в рабочую группу. Одно место
  * для заявок: если выбрана группа WhatsApp (бот компании) — туда, а в
  * Telegram-группу только при включённом «Дублировать заявки в Telegram»;
  * не ушла в WhatsApp (бот не на связи) — в Telegram, чтобы не потерялась.
  * Возвращает false, если ни одна группа ещё не подключена.
  */
 export async function publishRequest(request) {
-  await mirrorNewRequest(request);
-
   // Каждый канал отдельно: не дошла — запоминаем причину (видно в «Обзоре»)
   let inWhatsApp = false;
   if (waGroupChosen()) {
@@ -134,12 +130,12 @@ async function notifyClientTaken(request) {
   } else if (request.channel === 'whatsapp') {
     const name = `*${request.taken_by_name}*`;
     const text = t(request.lang, request.kind === 'question' ? 'manager_taken_question' : 'manager_taken', { id: request.id, name });
-    // Клиент писал на номер компании (WhatsApp-бот) — у него в чате адрес вида …@s.whatsapp.net
+    // Клиент писал на номер компании (WhatsApp-бот) — у него в чате адрес вида …@s.whatsapp.net.
+    // Старые заявки через Kapso (только номер) — ответить уже некуда
     if (String(request.client_chat_id).includes('@')) {
       await wabotSend(request.client_chat_id, text);
       markStatusKnown(request);
     }
-    else await waSendText(request.client_chat_id, text);
   }
 }
 
@@ -155,7 +151,6 @@ export async function onRequestTaken(request, via) {
   const steps = [
     ['Telegram card refresh', () => refreshStaffMessage(request)],
     ['client notice', () => notifyClientTaken(request)],
-    ['sheet mirror', () => mirrorRequestStatus(request)],
     ...(via !== 'wa' ? [['WhatsApp group note', () => noteTakenInWaGroup(request, via)]] : []),
     // Взяли в портале — в группе Telegram ответом на карточку (карточка тоже обновится)
     ...(via === 'portal' ? [['Telegram group note', () => noteInTgGroup(request, g('wa.takenInPortal', { what: wordOf(request, true), id: request.id, name: request.taken_by_name }))]] : []),

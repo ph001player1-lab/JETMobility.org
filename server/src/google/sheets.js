@@ -98,35 +98,7 @@ export async function getRows(sheetName) {
     .map((row) => Object.fromEntries(header.map((col, i) => [String(col).trim(), row[i] ?? ''])));
 }
 
-/** Дописывает строку в конец листа. Возвращает номер строки в таблице. */
-export async function appendRow(sheetName, values) {
-  const data = await sheetsRequest(
-    'POST',
-    `/values/${encodeRange(`'${sheetName}'!A1`)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
-    { values: [values] }
-  );
-  const match = /![A-Z]+(\d+)/.exec(data.updates?.updatedRange || '');
-  return match ? Number(match[1]) : null;
-}
-
-/** raw: true — записать текст как есть (без формул и автоформата: «=…» не станет формулой) */
-export async function updateRange(range, values, { raw = false } = {}) {
-  await sheetsRequest('PUT', `/values/${encodeRange(range)}?valueInputOption=${raw ? 'RAW' : 'USER_ENTERED'}`, { values });
-}
-
 export async function clearRange(range) {
   await sheetsRequest('POST', `/values/${encodeRange(range)}:clear`, {});
 }
 
-/** Создаёт лист с заголовками, если его ещё нет */
-export async function ensureSheet(sheetName, headers) {
-  const meta = await sheetsRequest('GET', '?fields=sheets.properties.title');
-  const exists = (meta.sheets || []).some((s) => s.properties.title === sheetName);
-  if (exists) return false;
-
-  await sheetsRequest('POST', ':batchUpdate', {
-    requests: [{ addSheet: { properties: { title: sheetName, gridProperties: { frozenRowCount: 1 } } } }]
-  });
-  await updateRange(`'${sheetName}'!A1`, [headers]);
-  return true;
-}

@@ -27,7 +27,6 @@ import { getCatalog } from './publicApi.js';
 import { getStaffChatId, staffGroupFailure } from './staff.js';
 import { mailEnabled, mailFailure } from './mail.js';
 import { telegramEnabled } from './telegram/api.js';
-import { whatsappEnabled } from './whatsapp/api.js';
 import { wabotStatus, wabotSettings, wabotGroupFailure, waGroupChosen } from './wabot.js';
 import { dashboardTranslator } from './dashboardTexts.js';
 import { reconcile } from './journal/reconcile.js';
@@ -546,7 +545,7 @@ const wabotLinked = () => { const b = wabotStatus(); return b.connected || Boole
 const REQUEST_SOURCES = [
   { id: 'telegram', connected: () => telegramEnabled, error: () => Boolean(staffGroupFailure()) || (!getStaffChatId() && telegramNeeded()) },
   { id: 'site', connected: () => true },
-  { id: 'whatsapp', connected: () => whatsappEnabled || wabotLinked(), error: () => wabotLinked() && (!wabotStatus().connected || Boolean(wabotGroupFailure())) },
+  { id: 'whatsapp', connected: () => wabotLinked(), error: () => wabotLinked() && (!wabotStatus().connected || Boolean(wabotGroupFailure())) },
   { id: 'instagram', connected: () => false },
   { id: 'facebook', connected: () => false }
 ];

@@ -6,7 +6,6 @@
  *                              Telegram, рабочая группа, Google-таблица,
  *                              WS.Автопрокат
  *   POST /webhooks/telegram  — обновления от Telegram (проверяется секрет)
- *   POST /webhooks/whatsapp  — сообщения WhatsApp от Kapso (проверяется подпись)
  *   /api/staff/*             — сайт сотрудников (staffPortal.js)
  *   /diag/*                  — служебная диагностика по ключу DIAG_TOKEN (diag.js)
  *   /api/public/*            — открытое API сайта (publicApi.js)
@@ -40,8 +39,6 @@ import { startItSettings } from './itSettings.js';
 import { startBackups } from './backup.js';
 import { handleSignPage } from './documents.js';
 import { startJournal } from './journal/start.js';
-import { whatsappEnabled, knownPhoneNumberId } from './whatsapp/api.js';
-import { verifySignature, processWebhook, whatsappStatus } from './whatsapp/webhook.js';
 import { handleDiag } from './diag.js';
 import { startGroupFinance } from './groupFinance.js';
 import { startFinBot } from './finbot.js';
@@ -75,26 +72,6 @@ async function handleTelegramWebhook(req, res) {
   inChatOrder(chatId != null ? `tg:${chatId}` : null, () => handleUpdate(update)).catch((err) => {
     console.error(`Telegram update ${update.update_id} failed:`, err);
   });
-}
-
-async function handleWhatsAppWebhook(req, res) {
-  if (!whatsappEnabled) return sendJson(res, 404, { error: 'Not found' });
-
-  const rawBody = await readBody(req);
-  if (!verifySignature(rawBody, req.headers['x-webhook-signature'])) {
-    return sendJson(res, 401, { error: 'Invalid signature' });
-  }
-
-  let body;
-  try {
-    body = JSON.parse(rawBody.toString('utf8'));
-  } catch {
-    return sendJson(res, 400, { error: 'Bad request' });
-  }
-
-  // Kapso ждёт ответ в течение 10 секунд — отвечаем сразу, обрабатываем после
-  sendJson(res, 200, { ok: true });
-  processWebhook(req.headers, body).catch((err) => console.error('WhatsApp webhook failed:', err));
 }
 
 /** Обработчик API: ошибки HttpError превращаются в JSON { error: код } */
@@ -141,20 +118,7 @@ const server = http.createServer((req, res) => {
       telegram: { enabled: telegramEnabled, staffGroupBound: Boolean(getStaffChatId()) },
       sheets: fleetStatus(),
       avtoprokat: wsSyncStatus(),
-      mail: { enabled: mailEnabled },
-      whatsapp: {
-        enabled: whatsappEnabled,
-        phoneNumberKnown: Boolean(knownPhoneNumberId()),
-        testMode: config.whatsapp.allowedNumbers.length > 0,
-        ...whatsappStatus()
-      }
-    });
-  }
-
-  if (req.method === 'POST' && pathname === '/webhooks/whatsapp') {
-    return handleWhatsAppWebhook(req, res).catch((err) => {
-      console.error('WhatsApp webhook error:', err);
-      if (!res.headersSent) sendJson(res, 500, { error: 'Internal error' });
+      mail: { enabled: mailEnabled }
     });
   }
 

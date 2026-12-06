@@ -338,10 +338,6 @@ export function addDecline(id, userName) {
   return getRequest(id);
 }
 
-export function setSheetRow(id, row) {
-  db.prepare('UPDATE requests SET sheet_row = ? WHERE id = ?').run(Number(row), Number(id));
-}
-
 /** Заявки, которые ещё «держат» технику: новые и взятые в работу */
 export function listActiveRequests() {
   return db.prepare("SELECT * FROM requests WHERE status IN ('new', 'taken') AND channel != 'test' AND archived_at IS NULL").all();
@@ -441,10 +437,6 @@ export function requestsByStatus(status) {
   return db.prepare('SELECT * FROM requests WHERE status = ? ORDER BY id').all(String(status));
 }
 
-/** Забыть строки листа Requests (после ручной чистки листа номера строк сдвинулись) */
-export function clearSheetRows() {
-  return Number(db.prepare('UPDATE requests SET sheet_row = NULL WHERE sheet_row IS NOT NULL').run().changes);
-}
 
 /** Удаление заявок (тестовых) по номерам */
 export function deleteRequests(ids) {
