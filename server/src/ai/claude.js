@@ -73,6 +73,8 @@ function aiErrorOf(err) {
 export function aiMetricKey(purpose) {
   if (purpose === 'client_bot') return 'ai.bot';
   if (purpose === 'group_finance' || purpose === 'finance_report') return 'ai.fin';
+  // Переводчик переписки: сообщения клиентов — на язык сотрудника, ответы — на язык клиента
+  if (purpose === 'chat_translate') return 'ai.tr';
   return 'ai.portal';
 }
 

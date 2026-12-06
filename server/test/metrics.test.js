@@ -73,6 +73,7 @@ test('станции: Caddy по домену, ИИ по задаче, неве�
   assert.equal(aiMetricKey('finance_report'), 'ai.fin');
   assert.equal(aiMetricKey('group_finance'), 'ai.fin');
   assert.equal(aiMetricKey('translate'), 'ai.portal');
+  assert.equal(aiMetricKey('chat_translate'), 'ai.tr');
 
   m.count('Bad Key!');
   m.count('');

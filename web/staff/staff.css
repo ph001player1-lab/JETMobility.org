@@ -2128,8 +2128,8 @@ section > .gm-awayline { margin-top: 4px; }
 /* Агент и инвестор: служебная зона и чужая техника в тени */
 .gm-outsider .gm-zoom [data-gm-act="chart"] { display: none; }
 /* В «Игре» кнопки справа внизу — круглые, без подписей: не закрывают приборы */
-body.in-game .dock-btn__label { display: none; }
-body.in-game .dock-btn { width: 52px; justify-content: center; padding: 0; font-size: 22px; }
+body.in-game .dock-btn__label, body.in-scheme .dock-btn__label { display: none; }
+body.in-game .dock-btn, body.in-scheme .dock-btn { width: 52px; justify-content: center; padding: 0; font-size: 22px; }
 .gm-ptoggle { display: none; }
 .gm-hint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 1; font-size: 11px; color: var(--gm-muted); background: rgba(0,0,0,.35); padding: 3px 10px; border-radius: 99px; pointer-events: none; white-space: nowrap; transition: opacity .4s; }
 .gm-skip { position: absolute; right: 14px; bottom: 14px; z-index: 5; display: none; background: rgba(0,0,0,.55); border: 1px solid rgba(255,255,255,.3); border-radius: 9px; padding: 8px 12px; font-size: 13px; }
@@ -2807,11 +2807,13 @@ button.dl-doc:hover { border-color: var(--brand); }
 .sch-dotlegend--slow { border-color: #d97706; background: rgba(217, 119, 6, .2); }
 @media (min-width: 1280px) {
   .sch-body { grid-template-columns: minmax(0, 1fr) 340px; align-items: start; }
-  .sch-side { position: sticky; top: 76px; }
+  /* Колонка справа не уходит под кнопки внизу — длинная прокручивается внутри */
+  .sch-side { position: sticky; top: 76px; max-height: calc(100dvh - 300px); overflow-y: auto; overscroll-behavior: contain; }
 }
 /* Узкий экран: карточка станции — поверх схемы снизу */
 @media (max-width: 1279px) {
-  .sch-card { position: fixed; z-index: 25; right: 16px; bottom: 16px; width: min(400px, calc(100vw - 32px)); max-height: 60vh; overflow: auto; }
+  /* Поверх кнопок и строки помощника, пока открыта; закрывается крестиком */
+  .sch-card { position: fixed; z-index: 40; right: 16px; bottom: 16px; width: min(400px, calc(100vw - 32px)); max-height: 60vh; overflow: auto; box-shadow: 0 -6px 28px rgba(0, 0, 0, .28); }
 }
 @media (max-width: 859px) {
   .sch-card { left: 8px; right: 8px; width: auto; bottom: calc(68px + var(--safe-bottom)); max-height: 55vh; }

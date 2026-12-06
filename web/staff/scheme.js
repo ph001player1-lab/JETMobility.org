@@ -58,12 +58,14 @@
     portal: { x: 880, y: 470, hub: true, keys: ['portal.api'], tabs: ['server'] },
     db: { x: 860, y: 760, hub: true, fact: 'db', tabs: ['settings', 'server'] },
     fin: { x: 1060, y: 520, hub: true, keys: ['ai.fin'], tabs: ['finance'] },
-    ai: { x: 900, y: 90, hub: true, keys: ['ai.bot', 'ai.portal', 'ai.fin'], tabs: ['settings'] },
+    ai: { x: 900, y: 90, hub: true, keys: ['ai.bot', 'ai.portal', 'ai.tr', 'ai.fin'], tabs: ['settings'] },
     stt: { x: 780, y: 240, pos: 'r', sub: true, keys: ['stt'], tabs: ['bots'] },
     site: { x: 760, y: 590, pos: 'r', sub: true, keys: ['site.page', 'site.api'] },
     morn: { x: 525, y: 284, pos: 'b', small: C.st, keys: ['morning'] },
     aibot: { x: 680, y: 240, pos: 'l', small: C.ai, keys: ['ai.bot'], tabs: ['bots'] },
     aiport: { x: 950, y: 390, pos: 'l', small: C.ai, keys: ['ai.portal'] },
+    // Переводчик переписки: сообщения клиентов — на язык сотрудника, ответы — на язык клиента
+    tr: { x: 950, y: 300, pos: 'l', sub: true, keys: ['ai.tr'], tabs: ['bots'] },
     aifin: { x: 1130, y: 180, pos: 'l', small: C.ai, two: true, keys: ['ai.fin'], tabs: ['finance'] },
     jour: { x: 1100, y: 280, pos: 'l', keys: ['obs.msg', 'obs.media'], tabs: ['journal'] },
     finbot: { x: 1080, y: 620, pos: 'b', sub: true, keys: ['obs.fin'], tabs: ['finance'] },
@@ -96,7 +98,7 @@
     { c: C.ext, keys: ['caddy.site'], pts: [P('vis'), P('site'), [760, 700], [800, 740]] },
     { c: C.ext, keys: ['stt'], pts: [P('stt'), [716, 304]] },
     { c: C.ai, keys: ['ai.bot'], pts: [P('bot'), [680, 200], [790, 90], P('ai')] },
-    { c: C.ai, keys: ['ai.portal'], pts: [P('portal'), [950, 470], [950, 200], [860, 110]] },
+    { c: C.ai, keys: ['ai.portal', 'ai.tr'], pts: [P('portal'), [950, 470], [950, 200], [860, 110]] },
     { c: C.ai, keys: ['ai.fin'], pts: [P('ai'), [1130, 90], [1130, 520]] },
     { c: C.fin, keys: ['obs.msg'], pts: [P('wag'), [1160, 280], P('jour'), [1100, 520]] },
     { c: C.fin, keys: ['obs.fin'], pts: [P('acc'), [1160, 620], P('finbot'), [1080, 520]] },
@@ -232,7 +234,7 @@
       if (!s.keys) {
         if (s.fact === 'db') {
           const b = facts.lastBackup;
-          return t('sch.fact.dbLine', { size: size(facts.dbBytes), date: b ? dateTime(b.at) : t('sch.fact.backupNone') });
+          return t('sch.fact.dbLine', { size: size(facts.dbBytes), date: b ? dateTime(b.at) : t('sch.fact.backupNo') });
         }
         if (s.fact === 'code') return t('sch.fact.versionLine', { v: facts.version?.commit || '—' });
         if (s.fact === 'started') return t('sch.fact.startedLine', { date: dateTime(facts.startedAt) });
@@ -244,6 +246,16 @@
     }
 
     /* ------------------------------------------------------------ Рисунок */
+
+    /** Пересадка шире, если строка цифр под именем длиннее рамки */
+    function fitHub(e) {
+      let need = 0;
+      try { need = Math.ceil(e.cnt.getComputedTextLength()) + 32; } catch { /* не нарисовано — оставляем как есть */ }
+      const w = Math.max(e.hub.w, need);
+      e.shape.setAttribute('x', e.hub.x - w / 2);
+      e.shape.setAttribute('width', w);
+      e.ring = [e.hub.x - w / 2 - 8, e.ring[1], w + 16, e.ring[3]];
+    }
 
     function el(parent, tag, attrs, text) {
       const e = document.createElementNS(NS, tag);
@@ -305,7 +317,7 @@
           const shape = el(g, 'rect', { x: x - w / 2, y: y - 26, width: w, height: 52, rx: 14, class: 'sch-shape' });
           el(g, 'text', { x, y: y - 3, 'text-anchor': 'middle', class: 'sch-t', 'font-size': 19, 'font-weight': 800 }, name);
           const cnt = el(g, 'text', { x, y: y + 16, 'text-anchor': 'middle', class: 'sch-c' }, '');
-          st.els[id] = { g, shape, cnt, ring: [x - w / 2 - 8, y - 34, w + 16, 68] };
+          st.els[id] = { g, shape, cnt, hub: { x, w }, ring: [x - w / 2 - 8, y - 34, w + 16, 68] };
           continue;
         }
         let shape;
@@ -413,6 +425,7 @@
           el(e.cnt, 'tspan', { x: e.cnt.getAttribute('x'), dy: 16 }, sum.errors ? tn('sch.errors', sum.errors) : t('sch.noErrors'));
         } else {
           e.cnt.textContent = S[id].small && text === t('sch.noCalls') ? '' : text;
+          if (e.hub) fitHub(e);
         }
       }
 
