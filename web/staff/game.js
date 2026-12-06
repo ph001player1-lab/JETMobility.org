@@ -4365,7 +4365,13 @@ function fitRow(row, items, more, label, keep = 1) {
 function fitHud() {
   if (!root) return;
   const as = root.querySelector('[data-gm-asbar]');
-  if (as && !as.hidden) { as.classList.remove('gm-compact'); if (as.scrollWidth > as.clientWidth + 1) as.classList.add('gm-compact'); }
+  if (as && !as.hidden) {
+    as.classList.remove('gm-compact');
+    // Не влезает сама или переносит часы и кнопки на вторую строку — одна кнопка «👁 … ▾»
+    const row = [...as.parentElement.children].filter((x) => x.offsetParent !== null && !x.matches('.gm-toast, .gm-grow'));
+    const wraps = row.some((x) => x.offsetTop > row[0].offsetTop + 4);
+    if (as.scrollWidth > as.clientWidth + 1 || wraps) as.classList.add('gm-compact');
+  }
   const inbox = root.querySelector('[data-gm-inbox]');
   fitRow(inbox, [...inbox.querySelectorAll('.gm-in[data-gm-in]')], inbox.querySelector('[data-gm-open="inbox"]'), (n) => `🔔 ${trRu('ещё')} ${n} ▾`);
   const acts = root.querySelector('.gm-acts');
@@ -4579,7 +4585,6 @@ const TEMPLATE = `
     <div class="gm-top">
       <div class="gm-box gm-me" data-gm-me><span class="gm-logo">JET</span></div>
       <div class="gm-box gm-asbar" data-gm-asbar hidden></div>
-      <div class="gm-grow"></div>
       <div class="gm-box gm-money" data-gm-money hidden></div>
       <div class="gm-box gm-clock"><b data-gm-clock>--:--</b><span data-gm-sync hidden></span></div>
       <button type="button" class="gm-box gm-ico" data-gm-act="office" title="${trRu('К офису')}" aria-label="${trRu('К офису')}">🏢</button>
@@ -4587,6 +4592,7 @@ const TEMPLATE = `
       <button type="button" class="gm-box gm-ico" data-gm-act="labels" title="${trRu('Таблички: только важные')}" aria-label="${trRu('Таблички: только важные')}">⚠️</button>
       <button type="button" class="gm-box gm-ico gm-gfx" data-gm-act="gfx" aria-pressed="false" title="${trRu('Графика: новая (3D) или старая (2D)')}" aria-label="${trRu('Графика: новая (3D) или старая (2D)')}">2D</button>
       <button type="button" class="gm-box gm-ico" data-gm-act="sound" aria-pressed="false" title="${trRu('Звук')}" aria-label="${trRu('Звук')}">🔇</button>
+      <div class="gm-grow"></div>
       <div class="gm-toast" data-gm-toast hidden></div>
     </div>
     <div class="gm-inbox" data-gm-inbox aria-label="${trRu('Входящие')}"></div>

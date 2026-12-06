@@ -1807,10 +1807,11 @@ button.gm-box { padding: 6px 10px; }
 button.gm-box:hover { background: rgba(40, 50, 66, .9); }
 .gm button[aria-pressed="true"] { background: #ff8547; color: #1a0f08; border-color: #ff8547; font-weight: 700; }
 .gm-head { left: 10px; right: 10px; top: 10px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
-.gm-top { display: flex; gap: 6px; align-items: stretch; flex-wrap: wrap; position: relative; }
+/* Верхняя строка — слева (часы и кнопки сразу за деньгами); справа от неё — панель роли на всю высоту */
+.gm-top { display: flex; gap: 6px; align-items: stretch; flex-wrap: wrap; position: relative; margin-right: 330px; }
 .gm-top > *, .gm-inbox > * { pointer-events: auto; }
 /* выбор анимаций (кнопка 🎬): коротко под шапкой — что включено */
-.gm-top > .gm-toast { position: absolute; right: 0; top: calc(100% + 6px); z-index: 6; pointer-events: none; padding: 6px 10px; border-radius: 8px;
+.gm-top > .gm-toast { position: absolute; left: 0; top: calc(100% + 6px); z-index: 6; pointer-events: none; padding: 6px 10px; border-radius: 8px;
   background: rgba(20, 24, 32, .92); color: #ffe7b0; font: 600 13px system-ui, sans-serif; white-space: nowrap; box-shadow: 0 4px 14px rgba(0, 0, 0, .3); }
 .gm-top > .gm-toast[hidden] { display: none; }
 .gm-top .gm-grow { flex: 1; pointer-events: none; }
@@ -1868,7 +1869,7 @@ button.gm-box:hover { background: rgba(40, 50, 66, .9); }
 .gm-clock span { font-size: 12px; color: #ffb3a7; }
 .gm-stats { padding: 7px 11px; display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--gm-muted); }
 .gm-stats b { color: var(--gm-text); }
-.gm-panel { right: 10px; top: var(--gm-headh, 112px); bottom: var(--gm-dashh, 206px); width: 320px; display: flex; flex-direction: column; overflow: hidden; }
+.gm-panel { right: 10px; top: 10px; bottom: var(--gm-dashh, 206px); width: 320px; display: flex; flex-direction: column; overflow: hidden; }
 .gm-ptabs { display: flex; gap: 4px; padding: 8px 8px 4px; }
 .gm-ptabs button { flex: 1; border: 1px solid var(--gm-line); background: rgba(255,255,255,.06); border-radius: 9px; padding: 5px 8px; font-size: 12.5px; }
 .gm-team { overflow-y: auto; overflow-x: hidden; padding: 0 10px 10px; flex: 1; min-width: 0; overflow-wrap: anywhere; scrollbar-width: thin; }
@@ -2079,6 +2080,7 @@ body.in-game .dock-btn { width: 52px; justify-content: center; padding: 0; font-
   .gm { margin: 0 -8px; }
   .gm-stage { height: calc(100dvh - 230px); min-height: 440px; border-radius: 10px; }
   .gm-head { left: 8px; right: 8px; top: 8px; }
+  .gm-top { margin-right: 0; }
   .gm-top .gm-grow { display: none; }
   .gm-asbar { order: 9; flex-basis: 100%; }
   .gm-inbox { margin-right: 0; }
@@ -2528,7 +2530,7 @@ body.in-game.as-barmode:not(.gm-full) .gm-stage { height: calc(100dvh - 216px); 
 /* Низкий экран (телефон горизонтально): шапка в одну строку, панель роли — шторкой справа, внизу — кнопки */
 @media (max-height: 520px) and (min-width: 540px) {
   .gm-head { left: 8px; right: 56px; top: 6px; gap: 4px; }
-  .gm-top { flex-wrap: nowrap; gap: 4px; }
+  .gm-top { flex-wrap: nowrap; gap: 4px; margin-right: 0; }
   .gm-me { min-height: 32px; padding: 0 8px; flex: 0 1 auto; min-width: 0; overflow: hidden; }
   .gm-role { min-width: 0; overflow: hidden; text-overflow: ellipsis; display: block; white-space: nowrap; }
   .gm-role i { display: inline-block; margin-right: 6px; }
