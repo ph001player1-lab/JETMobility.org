@@ -17,6 +17,7 @@
 import { digits, nowIso } from './util.js';
 import * as db from './db.js';
 import { t, normalizeLanguage } from './i18n.js';
+import { saveChatImage } from './chatMedia.js';
 
 const HOLD_MS = 2 * 3600000;
 const DAY_MS = 86400000;
@@ -42,7 +43,9 @@ const q = {
   touch: db.raw.prepare(`UPDATE bot_chats SET last_at = :at, last_who = :who, last_text = :text,
     last_client_at = CASE WHEN :who = 'client' THEN :at ELSE last_client_at END,
     last_human_at = CASE WHEN :who = 'manager' THEN :at ELSE last_human_at END WHERE chat_key = :key`),
-  add: db.raw.prepare('INSERT INTO bot_messages (chat_key, at, who, by_email, by_name, text, media, ext_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
+  add: db.raw.prepare('INSERT INTO bot_messages (chat_key, at, who, by_email, by_name, text, media, ext_id, media_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+  setRef: db.raw.prepare('UPDATE bot_messages SET media_ref = ? WHERE id = ?'),
+  one: db.raw.prepare('SELECT id, chat_key, media, media_ref FROM bot_messages WHERE id = ?'),
   messages: db.raw.prepare('SELECT * FROM bot_messages WHERE chat_key = ? ORDER BY id DESC LIMIT ?'),
   list: db.raw.prepare('SELECT * FROM bot_chats ORDER BY last_at DESC LIMIT ?'),
   hold: db.raw.prepare('UPDATE bot_chats SET handled_by = ?, handled_email = ?, handled_until = ? WHERE chat_key = ?'),
@@ -60,20 +63,39 @@ const plain = (html) => String(html || '').replace(/<br\s*\/?>/g, '\n').replace(
 /** Ключ диалога WhatsApp — как у бота: по телефону, иначе по адресу */
 export const waKey = (phone, jid) => (digits(phone) ? `wa:${digits(phone)}` : `wa:${jid}`);
 
-function record(key, who, text, { media = null, staff = null, extId = null } = {}) {
+/** Записать сообщение; ответ — его номер (к нему потом можно приложить фото) */
+function record(key, who, text, { media = null, staff = null, extId = null, image = null } = {}) {
   const at = nowIso();
   const body = clean(text);
-  q.add.run(key, at, who, staff?.email || null, staff ? String(staff.name || staff.email) : null, body, media, extId);
+  const ref = image ? saveChatImage(image) : null;
+  const id = Number(q.add.run(key, at, who, staff?.email || null, staff ? String(staff.name || staff.email) : null, body, media, extId, ref).lastInsertRowid);
   q.touch.run({ key, at, who, text: (body || (media ? `[${media}]` : '')).slice(0, 200) });
+  return id;
 }
+
+/**
+ * Фото к уже записанному сообщению: load() скачивает его (из Telegram или WhatsApp-бота)
+ * — в фоне, ответ клиенту не ждёт. Не скачалось — в переписке останется «📷 фото».
+ */
+export function attachImageLater(messageId, load, what = 'photo') {
+  if (!messageId) return;
+  Promise.resolve().then(load).then((buffer) => {
+    const ref = buffer ? saveChatImage(buffer) : null;
+    if (ref) q.setRef.run(ref, Number(messageId));
+  }).catch((err) => console.error(`Chat ${what} not downloaded:`, err.code || err.message));
+}
+
+/** Сообщение с фото: чат и ссылка на файл (для портала) */
+export const messageMedia = (id) => q.one.get(Number(id)) || null;
 
 /** Сообщение клиента (WhatsApp или Telegram) */
 export function logClientIn({ channel, key, address, name = '', phone = null, text = '', media = null, extId = null }) {
   try {
     q.upsert.run({ key, channel, address: String(address), name: clean(name, 80), phone: phone ? clean(phone, 30) : null, at: nowIso() });
-    record(key, 'client', text, { media, extId });
+    return record(key, 'client', text, { media, extId });
   } catch (err) {
     console.error('Chat log (in) failed:', err.message);
+    return null;
   }
 }
 
@@ -88,20 +110,24 @@ export function noteTranscript(key, extId, text) {
   }
 }
 
-/** Ответ клиенту: бот (по умолчанию), менеджер из портала или служебное сообщение */
-export function logOut({ key = null, address = null, channel = null, text, who = 'bot', staff = null, media = null }) {
+/**
+ * Ответ клиенту: бот (по умолчанию), менеджер из портала или служебное сообщение.
+ * image — фото (Buffer), если ушло фото: сохраним, в переписке будет миниатюра. Ответ — номер сообщения
+ */
+export function logOut({ key = null, address = null, channel = null, text, who = 'bot', staff = null, media = null, image = null }) {
   try {
     let chatKey = key;
     if (!chatKey && address) chatKey = q.byAddress.get(String(address))?.chat_key || null;
     if (!chatKey && address && channel) {
       chatKey = channel === 'telegram' ? `tg:${address}` : waKey(String(address).endsWith('@s.whatsapp.net') ? String(address).split('@')[0] : null, address);
     }
-    if (!chatKey) return;
+    if (!chatKey) return null;
     // Первым написали мы (клиент ещё не писал) — диалог заводим здесь
     if (!q.chat.get(chatKey) && address && channel) q.upsert.run({ key: chatKey, channel, address: String(address), name: '', phone: null, at: nowIso() });
-    record(chatKey, who, plain(text), { staff, media });
+    return record(chatKey, who, plain(text), { staff, media, image });
   } catch (err) {
     console.error('Chat log (out) failed:', err.message);
+    return null;
   }
 }
 
@@ -142,7 +168,9 @@ export const chatView = (c, { contacts = true } = {}) => (c ? {
 
 export function messagesOf(key, limit = 300) {
   return q.messages.all(String(key), Math.min(1000, limit)).reverse().map((m) => ({
-    id: m.id, at: m.at, who: m.who, by: m.by_name || null, text: m.text || '', media: m.media || null
+    id: m.id, at: m.at, who: m.who, by: m.by_name || null, text: m.text || '', media: m.media || null,
+    // Фото сохранено — портал покажет миниатюру (GET /api/staff/bots/photo?id=)
+    photo: Boolean(m.media_ref)
   }));
 }
 

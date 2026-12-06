@@ -1934,6 +1934,7 @@ window.STAFF_TR.en = {
   "Беру": "Take",
   "Дальше": "Next",
   "Заявок на этом этапе нет": "No requests at this stage",
+  "В «смотреть как» — у каждого сотрудника свои заявки": "In “view as”, each employee has their own requests",
   "за выбранный период": "for the chosen period",
   "пришло": "came in",
   "в бронь": "to booking",

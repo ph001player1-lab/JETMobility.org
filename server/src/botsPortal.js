@@ -11,6 +11,7 @@
  * ============================================================================
  */
 
+import fs from 'node:fs';
 import { digits } from './util.js';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
@@ -24,8 +25,9 @@ import { observerStatus } from './journal/observer.js';
 import { finMessages } from './finbot.js';
 import {
   chatByKey, chatForRequest, chatView, messagesOf, listChats, holdChat, releaseChat, heldBy,
-  managerSign, todayCounts, waitingClients, workingMinutes, logOut
+  managerSign, todayCounts, waitingClients, workingMinutes, logOut, messageMedia
 } from './botChats.js';
+import { chatImageFile } from './chatMedia.js';
 import { CLIENT_STYLE_DEFAULT } from './botStyle.js';
 import { directOf } from './requestDirect.js';
 import { botAiSettings, saveBotAiSettings, botAiToday, botAiBlock, botBudget } from './botAi.js';
@@ -144,6 +146,21 @@ export async function botsChat(staff, req, res, url) {
   });
 }
 
+/** GET /api/staff/bots/photo?id= — фото из переписки (кому открыт этот чат) */
+export async function botsPhoto(staff, req, res, url) {
+  const m = messageMedia(url.searchParams.get('id'));
+  if (!m?.media_ref) throw new HttpError(404, 'not_found');
+  if (!isOwnerOrAdmin(staff)) {
+    // Менеджер — только диалоги, у которых есть заявка (как сама переписка)
+    const c = chatByKey(m.chat_key);
+    if (!c || !can(staff, 'requests.view') || !requestsOf(c).length) throw new HttpError(403, 'owner_only');
+  }
+  const file = chatImageFile(m.media_ref);
+  if (!file) throw new HttpError(404, 'not_found');
+  res.writeHead(200, { 'Content-Type': file.mime, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+  fs.createReadStream(file.path).pipe(res);
+}
+
 /** POST /api/staff/bots/chat/send { key | request, text, image } — сообщение клиенту от менеджера */
 export async function botsChatSend(staff, req, res) {
   const body = await readJson(req, 12 * 1024 * 1024);
@@ -167,7 +184,7 @@ export async function botsChatSend(staff, req, res) {
       if (image) await sendPhoto(chat.address, Buffer.from(image, 'base64'), html, `image/${imageType}`);
       else await sendMessage(chat.address, html);
       // Telegram: журнал пишем здесь (бот-адаптер пишет только свои ответы)
-      logOut({ key: chat.chat_key, text, who: 'manager', staff, media: image ? 'photo' : null });
+      logOut({ key: chat.chat_key, text, who: 'manager', staff, media: image ? 'photo' : null, image: image ? Buffer.from(image, 'base64') : null });
     }
   } catch (err) {
     console.error(`Chat ${chat.chat_key}: manager message failed:`, err.code || err.message);

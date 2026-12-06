@@ -74,9 +74,10 @@ import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored 
 import { isOwnerOrAdmin } from './opPerms.js';
 import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, directRequest, notesOf, WorkError } from './requestWork.js';
 import { directAll } from './requestDirect.js';
-import { botsOverview, botsChats, botsChat, botsChatSend, botsChatHold, botsSettings, botsRemindersRun } from './botsPortal.js';
+import { botsOverview, botsChats, botsChat, botsChatSend, botsChatHold, botsSettings, botsRemindersRun, botsPhoto } from './botsPortal.js';
 import { chatForRequest } from './botChats.js';
 import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm } from './requestDeals.js';
+import { mergeCandidates, mergeRequests, MergeError } from './requestMerge.js';
 import { tasksRoute, tasksSave, tasksStage, tasksComment, tasksNotifyRoute } from './internalRequests.js';
 import { assistantRoute, assistantAsk, assistantClear, assistantLog, assistantFile } from './assistant.js';
 import { getProposal, proposalView, prepareFix, closeProposal, ProposalError } from './fleetProposals.js';
@@ -717,6 +718,8 @@ async function requests(req, res) {
     takenAt: r.taken_at,
     declinedBy: r.declined_by ? r.declined_by.split('\n') : [],
     archived: Boolean(r.archived_at),
+    // Объединена с другой заявкой (дубль) — номер главной
+    mergedInto: r.merged_into || null,
     // 'question' — клиент просил связаться с менеджером (не заявка на аренду)
     kind: r.kind || null,
     // Взял(а) этот сотрудник в портале — может вернуть в новые; комментарии и действия из портала
@@ -833,6 +836,30 @@ async function requestWork(staff, req, res, action) {
     throw err;
   }
   sendJson(res, 200, { ok: true, notes: notesOf(body.id) });
+}
+
+/** «🔗 Объединить»: другие заявки того же клиента за 30 дней — кандидаты в дубли */
+async function requestMergeOptions(staff, req, res, url) {
+  if (!can(staff, 'requests.view')) throw new HttpError(403, 'no_section_access');
+  try {
+    sendJson(res, 200, { candidates: await mergeCandidates(Number(url.searchParams.get('id'))) });
+  } catch (err) {
+    if (err instanceof MergeError) return sendJson(res, 404, { error: err.code });
+    throw err;
+  }
+}
+
+/** Присоединить заявку other к заявке id: дубль — в архив «объединена в #id», его данные и комментарии — в id */
+async function requestMerge(staff, req, res) {
+  if (!can(staff, 'requests.view')) throw new HttpError(403, 'no_section_access');
+  const body = await readJson(req);
+  try {
+    await mergeRequests(Number(body.id), Number(body.other), staff);
+  } catch (err) {
+    if (err instanceof MergeError) return sendJson(res, err.code === 'not_found' ? 404 : 409, { error: err.code });
+    throw err;
+  }
+  sendJson(res, 200, { ok: true, notes: notesOf(Number(body.id)) });
 }
 
 /** Админ: заявку в архив (убрать из работы, в статистике остаётся) или обратно */
@@ -1219,6 +1246,8 @@ const ROUTES = {
   // Сделка: этап (доска, отказ), варианты техники для брони, подтверждение брони клиенту
   'POST /api/staff/requests/stage': signedIn(requestStage),
   'GET /api/staff/requests/deal': signedIn(requestDealOptions),
+  'GET /api/staff/requests/merge': signedIn(requestMergeOptions),
+  'POST /api/staff/requests/merge': signedIn(requestMerge),
   'GET /api/staff/requests/confirm': signedIn(requestConfirmPreview),
   'POST /api/staff/requests/confirm': signedIn(requestConfirm),
   // Внутренние заявки (от коллег и руководства): видны свои, владельцу и админу — все
@@ -1247,6 +1276,7 @@ const ROUTES = {
   'GET /api/staff/bots/chats': signedIn(botsChats),
   'GET /api/staff/bots/chat': signedIn(botsChat),
   'POST /api/staff/bots/chat/send': signedIn(botsChatSend),
+  'GET /api/staff/bots/photo': signedIn(botsPhoto),
   'POST /api/staff/bots/chat/take': signedIn((staff, req, res) => botsChatHold(staff, req, res, true)),
   'POST /api/staff/bots/chat/release': signedIn((staff, req, res) => botsChatHold(staff, req, res, false)),
   'GET /api/staff/bots/settings': signedIn(botsSettings),

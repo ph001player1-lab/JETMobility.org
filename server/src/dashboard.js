@@ -19,6 +19,7 @@
  */
 
 import * as db from './db.js';
+import { workingMinutes } from './util.js';
 import { getWsSnapshot, wsSyncStatus } from './ws/sync.js';
 import { wsEnabled } from './ws/api.js';
 import { getFleet, fleetStatus, sheetsEnabled, plateKey, portalSnapshotNow } from './fleet.js';
@@ -59,17 +60,8 @@ const DESCRIPTION_LANGS = ['en', 'ru', 'th', 'zh'];
 export const bangkokDayStart = (ms) => Math.floor((ms + BANGKOK_MS) / DAY_MS) * DAY_MS - BANGKOK_MS;
 const bangkokIso = (ms) => new Date(ms + BANGKOK_MS).toISOString().slice(0, 10);
 
-/** Минуты рабочего времени (10:00–19:00 по Бангкоку) между from и to */
-export function workingMinutes(from, to) {
-  let total = 0;
-  // Дальше двух недель не считаем: такая заявка и так давно просрочена
-  for (let day = bangkokDayStart(Math.max(from, to - 14 * DAY_MS)); day < to; day += DAY_MS) {
-    const start = Math.max(from, day + LIMITS.workFromHour * HOUR_MS);
-    const end = Math.min(to, day + LIMITS.workToHour * HOUR_MS);
-    if (end > start) total += end - start;
-  }
-  return Math.floor(total / 60000);
-}
+/** Минуты рабочего времени (10:00–19:00 по Бангкоку) между from и to — util.js */
+export { workingMinutes };
 
 /**
  * Расхождение портала и WS ещё «ждёт WS»: WS вносят с опозданием, поэтому ошибкой оно станет

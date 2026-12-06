@@ -5,8 +5,8 @@
  * Сотрудник один раз нажимает в портале «🔔 Включить» — устройство подписывается
  * (на телефоне — в установленном приложении портала). Дальше уведомления приходят,
  * даже когда портал закрыт:
- *   • новая заявка — менеджерам сразу; админу и владельцу — если 15 минут никто не взял
- *     (как плашка в «Игре»);
+ *   • новая заявка — менеджерам сразу; админу и владельцу — если 15 минут рабочего времени
+ *     (10:00–19:00) никто не взял: ночная заявка ждёт до утра, напоминание — в 10:15;
  *   • клиент написал после сообщения менеджера (или пока менеджер ведёт разговор) —
  *     этому менеджеру.
  * Нажали на уведомление — открывается портал: заявки или переписка с клиентом.
@@ -28,15 +28,16 @@
 import crypto from 'node:crypto';
 import { config } from './config.js';
 import * as db from './db.js';
-import { nowIso } from './util.js';
+import { nowIso, workingMinutes } from './util.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can, roleOf } from './roles.js';
 import { findStaff } from './staffUsers.js';
 import { heldBy } from './botChats.js';
 
 const SCAN_MS = 15 * 1000;
-const BOSS_AFTER_MIN = 15;          // админу и владельцу — если заявку не взяли 15 минут
+const BOSS_AFTER_MIN = 15;          // админу и владельцу — если заявку не взяли 15 минут рабочего времени
 const NEW_REQUEST_FRESH_MS = 2 * 3600000;   // старые заявки (сервер был выключен) не присылаем
+const LATE_WINDOW_MS = 24 * 3600000;   // ночную заявку, которую так и не взяли, напоминаем утром (10:15)
 const REPLY_GAP_MS = 3 * 60000;     // клиент пишет подряд — одно уведомление в 3 минуты на чат
 const REPLY_WINDOW_MS = 24 * 3600000;       // «мои ответы клиентов» на вкладке — за сутки
 const MANAGER_FRESH_MS = 3 * 86400000;      // сообщение менеджера старше 3 дней — уже не «после менеджера»
@@ -238,17 +239,20 @@ export async function scan(now = Date.now()) {
       // Подписок нет — только сдвигаем «последнее сообщение» и отмечаем заявки, чтобы потом не прислать старое
       const max = String(q.maxMsg.get().id);
       if (db.getSetting('push_msg_id') !== max) db.setSetting('push_msg_id', max);
-      for (const r of q.newRequests.all(new Date(now - NEW_REQUEST_FRESH_MS).toISOString())) { markSent(`rq:${r.id}`); if (now - Date.parse(r.created_at) >= BOSS_AFTER_MIN * 60000) markSent(`rqb:${r.id}`); }
+      for (const r of q.newRequests.all(new Date(now - LATE_WINDOW_MS).toISOString())) { markSent(`rq:${r.id}`); if (workingMinutes(Date.parse(r.created_at), now) >= BOSS_AFTER_MIN) markSent(`rqb:${r.id}`); }
       return;
     }
     const who = await subscribers();
     // 1) новые заявки
-    for (const r of q.newRequests.all(new Date(now - NEW_REQUEST_FRESH_MS).toISOString())) {
+    for (const r of q.newRequests.all(new Date(now - LATE_WINDOW_MS).toISOString())) {
       if (!wasSent(`rq:${r.id}`)) {
+        // Старые (сервер был выключен) — не присылаем, только отмечаем
+        if (now - Date.parse(r.created_at) > NEW_REQUEST_FRESH_MS) { markSent(`rq:${r.id}`); continue; }
         markSent(`rq:${r.id}`);
         for (const email of who.managers) await sendTo(email, (lang) => requestPayload(r, lang));
       }
-      const age = Math.floor((now - Date.parse(r.created_at)) / 60000);
+      // Ждёт ли заявка дольше 15 минут — по рабочему времени: ночью и до 10:00 не напоминаем
+      const age = workingMinutes(Date.parse(r.created_at), now);
       if (age >= BOSS_AFTER_MIN && !wasSent(`rqb:${r.id}`)) {
         markSent(`rqb:${r.id}`);
         for (const email of who.bosses) await sendTo(email, (lang) => requestPayload(r, lang, age));

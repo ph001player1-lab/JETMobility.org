@@ -105,7 +105,7 @@ async function safe(label, fn, fallback = null) {
 const SQL = {
   recent: `SELECT id, created_at, channel, kind, model, vehicle_type, date_from, date_to, status, taken_by_id, taken_by_name, taken_at,
       archived_at, client_name, source_ref
-    FROM requests WHERE channel != 'test' AND (created_at >= ? OR archived_at IS NULL) ORDER BY created_at DESC LIMIT 800`,
+    FROM requests WHERE channel != 'test' AND merged_into IS NULL AND (created_at >= ? OR archived_at IS NULL) ORDER BY created_at DESC LIMIT 800`,
   // Последний комментарий или отметка по заявке — тоже «движение» (для зависших заявок)
   lastNote: 'SELECT request_id id, MAX(at) at FROM request_notes GROUP BY request_id',
   askedSince: "SELECT COUNT(*) n FROM assistant_messages WHERE role = 'user' AND at >= ?"
@@ -244,8 +244,10 @@ export function crmOf(staff, ctx) {
     today: bkkDay(now),
     funnel: { all: funnel(deals), mine: viewAs ? null : funnel(mineDeals) },
     canTake: !viewAs && can(staff, 'requests.view'),
-    // В «смотреть как» переключателя «Мои / Все» нет — видно всё
+    // «Мои / Все» — у каждого (по умолчанию «Все»: менеджеры взаимозаменяемы). В «смотреть как»
+    // переключатель виден, но «Мои» не нажать — свои заявки у каждого сотрудника свои
     mineToggle: !viewAs,
+    mineShow: true,
     alertMin: ALERT_BOSS_MIN
   };
 }

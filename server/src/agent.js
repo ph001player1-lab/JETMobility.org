@@ -48,7 +48,7 @@ const MAX_RENTAL_DAYS = 365;
 const requestLimiter = rateLimiter(60 * 60 * 1000, 30);
 
 const q = {
-  requests: db.raw.prepare(`SELECT * FROM requests WHERE source_ref = ? AND (kind IS NULL OR kind != 'question')
+  requests: db.raw.prepare(`SELECT * FROM requests WHERE source_ref = ? AND (kind IS NULL OR kind != 'question') AND merged_into IS NULL
     ORDER BY id DESC LIMIT 500`),
   accruals: db.raw.prepare('SELECT * FROM agent_commissions WHERE source_id = ? ORDER BY date_to DESC, accrued_at DESC'),
   accrue: db.raw.prepare(`INSERT OR IGNORE INTO agent_commissions (key, source_id, request_id, model, plates, date_from, date_to, sum, percent, amount, accrued_at)

@@ -78,8 +78,12 @@ test('новая заявка — менеджеру сразу, админу ч
   await push.scan();
   assert.deepEqual(take(), [], 'старых заявок и сообщений нет — тихо');
 
+  // Время заявки — рабочее (понедельник, 11:00 по Пхукету): «15 минут» считаются по рабочему времени
+  const T = Date.parse('2026-12-07T11:00:00+07:00');
+  const setAt = db.raw.prepare('UPDATE requests SET created_at = ? WHERE id = ?');
   const r = db.createRequest({ channel: 'whatsapp', clientName: 'Anna', model: 'Honda ADV 350', dateFrom: '2026-12-08', dateTo: '2026-12-15' });
-  await push.scan();
+  setAt.run(new Date(T).toISOString(), r.id);
+  await push.scan(T + 60000);
   let sent = take();
   assert.equal(sent.length, 1, 'только менеджеру');
   assert.equal(sent[0].to, 'm');
@@ -90,14 +94,30 @@ test('новая заявка — менеджеру сразу, админу ч
   assert.match(sent[0].headers.authorization, /^vapid t=.+, k=.+/);
   assert.ok(Number(sent[0].headers.ttl) > 0);
 
-  await push.scan();
+  await push.scan(T + 2 * 60000);
   assert.deepEqual(take(), [], 'повторно не присылаем');
 
-  await push.scan(Date.now() + 16 * 60000);
+  await push.scan(T + 16 * 60000);
   sent = take();
   assert.equal(sent.length, 1, 'через 15 минут — админу');
   assert.equal(sent[0].to, 'b');
   assert.equal(sent[0].data.title, `⏰ Request #${r.id} not taken for 16 min`);
+
+  // Заявка ночью (20:00): менеджеру сразу, админу — не через 15 минут, а утром, в 10:15
+  const N = Date.parse('2026-12-07T20:00:00+07:00');
+  const night = db.createRequest({ channel: 'telegram', clientName: 'Lee', model: 'MG ZS', dateFrom: '2026-12-10', dateTo: '2026-12-12' });
+  setAt.run(new Date(N).toISOString(), night.id);
+  await push.scan(N + 60000);
+  assert.deepEqual(take().map((x) => x.to), ['m'], 'ночью — менеджеру');
+  await push.scan(N + 3 * 3600000);
+  assert.deepEqual(take(), [], 'в 23:00 админу не шлём — нерабочее время');
+  await push.scan(Date.parse('2026-12-08T10:10:00+07:00'));
+  assert.deepEqual(take(), [], 'в 10:10 рабочих минут ещё 10');
+  await push.scan(Date.parse('2026-12-08T10:16:00+07:00'));
+  sent = take();
+  assert.equal(sent.length, 1, 'утром, в 10:15, — админу');
+  assert.equal(sent[0].to, 'b');
+  assert.equal(sent[0].data.title, `⏰ Request #${night.id} not taken for 16 min`);
 
   // Менеджер написал клиенту из портала, клиент ответил — уведомление этому менеджеру
   logClientIn({ channel: 'whatsapp', key: 'wa:66123', address: '66123@s.whatsapp.net', name: 'Rico', text: 'Hi' });
@@ -116,9 +136,9 @@ test('новая заявка — менеджеру сразу, админу ч
   await push.scan();
   assert.deepEqual(take(), [], 'пишет подряд — одно уведомление в 3 минуты');
 
-  // На вкладке: у менеджера — новая заявка и ответ клиента; у механика — ничего
+  // На вкладке: у менеджера — новые заявки (дневная и ночная) и ответ клиента; у механика — ничего
   const att = push.attentionFor(staff['m@test']);
-  assert.equal(att.requests, 1);
+  assert.equal(att.requests, 2);
   assert.deepEqual(att.replies.map((x) => x.key), ['wa:66123']);
   assert.equal(push.attentionFor(staff['b@test']).replies.length, 0);
   assert.equal(push.attentionFor(staff['x@test']).total, 0);

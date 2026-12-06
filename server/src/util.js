@@ -33,6 +33,18 @@ export function offHoursSince(ms = Date.now()) {
   return close - BANGKOK_MS;
 }
 
+/** Минуты рабочего времени (10:00–19:00 по Бангкоку) между from и to (мс); дальше двух недель назад не считаем */
+export function workingMinutes(from, to) {
+  let total = 0;
+  for (let local = Math.floor((Math.max(from, to - 14 * DAY_MS) + BANGKOK_MS) / DAY_MS) * DAY_MS; local - BANGKOK_MS < to; local += DAY_MS) {
+    const day = local - BANGKOK_MS;
+    const start = Math.max(from, day + WORK_FROM_H * 3600000);
+    const end = Math.min(to, day + WORK_TO_H * 3600000);
+    if (end > start) total += end - start;
+  }
+  return Math.floor(total / 60000);
+}
+
 /** Календарная дата ± n дней: addDaysIso('2026-12-30', 3) → '2027-01-02' */
 export const addDaysIso = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 

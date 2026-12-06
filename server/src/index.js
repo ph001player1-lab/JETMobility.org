@@ -44,6 +44,7 @@ import { startGroupFinance } from './groupFinance.js';
 import { startFinBot } from './finbot.js';
 import { startReminders } from './botReminders.js';
 import { startPush } from './push.js';
+import { startOneOffFixes } from './oneOffFixes.js';
 
 const STARTED_AT = new Date();
 
@@ -169,6 +170,7 @@ server.listen(config.port, () => {
   startFinBot();
   startReminders();
   startPush();
+  startOneOffFixes();
 
   if (telegramEnabled) {
     // Сразу после запуска контейнера сеть бывает ещё не готова — пробуем ещё 5 раз

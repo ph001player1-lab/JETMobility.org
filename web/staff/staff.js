@@ -1169,7 +1169,7 @@
     if (gameLoading) return;
     gameLoading = true;
     const script = document.createElement('script');
-    script.src = 'game.js?v=35';
+    script.src = 'game.js?v=36';
     script.onload = () => { gameLoading = false; if (state.tab === 'game' && window.STAFF_GAME) window.STAFF_GAME.mount($('#view'), gamePortal); };
     script.onerror = () => { gameLoading = false; if (state.tab === 'game') $('#view').innerHTML = `<div class="empty">${esc(t('app.loadFailed'))}</div>`; };
     document.head.append(script);
@@ -2430,8 +2430,12 @@
       </div>`}`;
   }
 
+  /** Ник Telegram клиента без @ (только допустимые символы) или '' */
+  const tgNick = (r) => { const u = String(r.clientUsername || '').trim().replace(/^@/, ''); return /^\w{3,32}$/.test(u) ? u : ''; };
+
   function renderRequest(r) {
     const phoneDigits = String(r.clientPhone || '').replace(/\D/g, '');
+    const nick = tgNick(r);
     const what = r.kind === 'question' ? `💬 ${t('req.questionLine')}` : [TYPE_ONE[r.vehicleType], r.model].filter(Boolean).join(' · ');
     const days = r.dateFrom && r.dateTo ? daysBetween(r.dateFrom, r.dateTo) : null;
     return `
@@ -2441,22 +2445,23 @@
           ${r.stage ? reqcrm.stagePill(r) : ''}
           ${r.status === 'taken' ? `<span class="pill pill--taken">${esc(t('req.takenBy', { name: r.takenBy || '' }))}</span>` : r.stage ? '' : `<span class="pill pill--new">${esc(t('req.newPill'))}</span>`}
           ${r.kind === 'question' ? `<span class="pill">${esc(t('ov.question'))}</span>` : ''}
-          ${r.archived ? `<span class="pill">${esc(t('req.archivedPill'))}</span>` : ''}
+          ${r.mergedInto ? `<span class="pill">🔗 ${esc(t('req.mergedPill', { id: r.mergedInto }))}</span>` : r.archived ? `<span class="pill">${esc(t('req.archivedPill'))}</span>` : ''}
           <span class="muted" style="font-size:13px">${esc(CHANNELS[r.channel] || r.channel)}${r.lang ? ` · ${esc(LANGS[r.lang] || r.lang)}` : ''}</span>
           <span class="req__time">${esc(dateTime(r.createdAt))}</span>
         </div>
         ${what ? `<div class="req__line"><b>${esc(what)}</b></div>` : ''}
         ${r.dateFrom ? `<div class="req__line">📅 ${esc(shortDate(r.dateFrom))} – ${esc(shortDate(r.dateTo))} · ${esc(tn('n.days', days))}${r.estimateThb ? ` · ≈ ${esc(money(r.estimateThb))}` : ''}</div>` : ''}
-        <div class="req__line">👤 ${esc(r.clientName || '—')}${r.clientPhone ? ` · ${esc(r.clientPhone)}` : ''}</div>
+        <div class="req__line">👤 ${esc(r.clientName || '—')}${r.clientPhone ? ` · ${esc(r.clientPhone)}` : ''}${nick ? ` · <a href="https://t.me/${nick}" target="_blank" rel="noopener">@${esc(nick)}</a>` : ''}</div>
         ${r.freeUnits ? `<div class="req__line muted">${esc(t('req.freePlates', { list: r.freeUnits }))}</div>` : ''}
         ${r.comment ? `<div class="req__line">💬 ${esc(r.comment).replace(/\n/g, '<br>')}</div>` : ''}
         ${r.declinedBy.length ? `<div class="req__line muted">${esc(t('req.cant', { names: r.declinedBy.join(', ') }))}</div>` : ''}
         ${r.stage && !r.archived ? reqcrm.cardBlock(r) : ''}
         ${reqWorkBlock(r)}
-        ${phoneDigits || state.canManageRequests ? `
+        ${phoneDigits || nick || state.canManageRequests ? `
           <div class="req__actions">
             ${phoneDigits ? `<a class="btn btn--small" href="tel:+${phoneDigits}">${esc(t('req.call'))}</a>
             <a class="btn btn--small" href="https://wa.me/${phoneDigits}" target="_blank" rel="noopener">💬 WhatsApp</a>` : ''}
+            ${nick ? `<a class="btn btn--small" href="https://t.me/${nick}" target="_blank" rel="noopener">✈️ Telegram</a>` : ''}
             ${state.canManageRequests ? `
             <button type="button" class="btn btn--small" data-req-archive="${r.id}" data-on="${r.archived ? '0' : '1'}">${esc(r.archived ? t('req.restore') : t('req.toArchive'))}</button>
             <button type="button" class="btn btn--small btn--danger-text" data-req-delete="${r.id}">${esc(t('req.delete'))}</button>` : ''}
@@ -2482,6 +2487,7 @@
     }
     if (state.reqComment !== r.id) btns.push(`<button type="button" class="btn btn--small" data-req-comment="${r.id}">💬 ${esc(t('req.comment'))}</button>`);
     if (chatBtn) btns.push(chatBtn);
+    if (state.reqMerge?.id !== r.id) btns.push(`<button type="button" class="btn btn--small" data-req-merge="${r.id}">🔗 ${esc(t('req.merge'))}</button>`);
     // «📱 Веду с личного номера» — кто взял заявку (или владелец и админ); снять — он же
     const mayDirect = r.status === 'taken' && (r.mine || state.canReleaseRequests);
     if (mayDirect && !r.direct && state.reqDirect !== r.id) btns.push(`<button type="button" class="btn btn--small" data-req-direct="${r.id}">📱 ${esc(t('req.direct'))}</button>`);
@@ -2505,7 +2511,60 @@
           <button type="button" class="btn btn--small" data-req-comment-cancel>${esc(t('req.cancel'))}</button></div>
       </form>` : '';
     const msg = state.reqWorkMsg?.id === r.id ? `<p class="md-status is-${state.reqWorkMsg.kind}" role="status">${esc(state.reqWorkMsg.text)}</p>` : '';
-    return `${directLine(r)}${reqNotes(r)}<div class="req__actions req__work">${btns.join('')}</div>${form}${directForm}${msg}`;
+    return `${directLine(r)}${reqNotes(r)}<div class="req__actions req__work">${btns.join('')}</div>${form}${directForm}${mergeForm(r)}${msg}`;
+  }
+
+  /**
+   * «🔗 Объединить»: другие заявки того же клиента за 30 дней (или номер вручную) —
+   * выбранная присоединяется к этой: её данные и комментарии сюда, она — в архив.
+   */
+  function mergeForm(r) {
+    const m = state.reqMerge;
+    if (m?.id !== r.id) return '';
+    const list = m.list == null ? `<p class="muted">…</p>`
+      : m.list.length ? `<div class="req__actions">${m.list.map((c) => `
+          <button type="button" class="btn btn--small" data-req-merge-do="${r.id}" data-other="${c.id}">#${c.id} · ${esc(dateTime(c.createdAt))} · ${c.kind === 'question' ? `💬 ${esc(t('ov.question'))}: ` : ''}${esc(c.line || '—')}${c.stage ? ` · ${esc(t(`rq.stage.${c.stage}`))}` : ''}</button>`).join('')}</div>`
+        : `<p class="muted">${esc(t('req.mergeNone'))}</p>`;
+    return `
+      <form class="req-note-form" data-req-merge-form="${r.id}">
+        <p class="muted">${esc(t('req.mergeHint', { id: r.id }))}</p>
+        ${list}
+        <div class="req__actions">
+          <input class="search" name="other" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off" placeholder="${esc(t('req.mergePh'))}" aria-label="${esc(t('req.mergePh'))}">
+          <button type="submit" class="btn btn--small btn--primary">${esc(t('req.mergeDo'))}</button>
+          <button type="button" class="btn btn--small" data-req-merge-cancel>${esc(t('req.cancel'))}</button>
+        </div>
+      </form>`;
+  }
+
+  async function openMerge(id) {
+    state.reqMerge = { id, list: null };
+    state.reqWorkMsg = null;
+    render();
+    try {
+      const data = await api(`/requests/merge?id=${id}`);
+      if (state.reqMerge?.id === id) state.reqMerge.list = data.candidates || [];
+    } catch {
+      if (state.reqMerge?.id === id) state.reqMerge.list = [];
+    }
+    render();
+  }
+
+  async function doMerge(id, other) {
+    if (!other || other === id) return;
+    if (!window.confirm(t('req.mergeConfirm', { id, other }))) return;
+    try {
+      await api('/requests/merge', { body: { id, other } });
+      state.reqMerge = null;
+      state.reqWorkMsg = { id, kind: 'ok', text: t('req.mergedOk', { id, other }) };
+    } catch (err) {
+      const text = err.code === 'not_found' ? t('req.mergeNotFound', { other })
+        : err.code === 'already_merged' ? t('req.mergeAlready')
+          : err.code === 'other_has_deal' ? t('req.mergeHasDeal', { other }) : t('req.actionFailed');
+      state.reqWorkMsg = { id, kind: 'error', text };
+    }
+    await loadData();
+    render();
   }
 
   /** Менеджер ведёт клиента со своего номера: кто, откуда, с какого времени */
@@ -2521,13 +2580,13 @@
     const list = r.notes || [];
     if (!list.length) return '';
     const lostText = (x) => { const [k, ...rest] = String(x || '').split(': '); return [I18N.en[`rq.lost.${k}`] ? t(`rq.lost.${k}`) : k, ...rest].filter(Boolean).join(': '); };
-    const what = (n) => (n.kind === 'comment' ? n.text
+    const what = (n) => (n.kind === 'comment' || n.kind === 'bot' || n.kind === 'merge' ? n.text
       : n.kind === 'stage' ? `${t('req.note.stage')} → «${t(`rq.stage.${n.text}`)}»`
         : n.kind === 'lost' ? `${t('req.note.lost')}${n.text ? ` (${lostText(n.text)})` : ''}`
           : n.kind === 'direct' ? `📱 ${t('req.note.direct')}${n.text ? ` (${String(n.text).replace(/^phone/, t('req.direct.phone')).replace(/^whatsapp/, 'WhatsApp').replace(/^telegram/, 'Telegram')})` : ''}`
             : n.kind === 'direct_off' ? `🤖 ${t('req.note.direct_off')}`
           : t(`req.note.${n.kind}`) + (n.text ? ` (${n.text})` : ''));
-    return `<ul class="req-notes">${list.map((n) => `<li><span class="muted">${esc(dateTime(n.at))} · ${esc(n.by || '—')}:</span> ${n.kind === 'comment' ? '💬 ' : ''}${esc(what(n))}</li>`).join('')}</ul>`;
+    return `<ul class="req-notes">${list.map((n) => `<li><span class="muted">${esc(dateTime(n.at))} · ${esc(n.by || '—')}:</span> ${{ comment: '💬 ', bot: '🤖 ', merge: '🔗 ' }[n.kind] || ''}${esc(what(n))}</li>`).join('')}</ul>`;
   }
 
   async function reqWork(action, id, body = {}) {
@@ -3387,6 +3446,11 @@
         return undefined;
       }
       if (event.target.closest('[data-req-comment-cancel]')) { state.reqComment = null; return render(); }
+      const merge = event.target.closest('[data-req-merge]');
+      if (merge) { openMerge(Number(merge.dataset.reqMerge)); return undefined; }
+      const mergeDo = event.target.closest('[data-req-merge-do]');
+      if (mergeDo) { doMerge(Number(mergeDo.dataset.reqMergeDo), Number(mergeDo.dataset.other)); return undefined; }
+      if (event.target.closest('[data-req-merge-cancel]')) { state.reqMerge = null; return render(); }
       const direct = event.target.closest('[data-req-direct]');
       if (direct) {
         state.reqDirect = Number(direct.dataset.reqDirect);
@@ -3474,6 +3538,12 @@
         event.preventDefault();
         const text = noteForm.elements.text.value.trim();
         if (text) { noteForm.querySelector('button[type=submit]').disabled = true; reqWork('comment', Number(noteForm.dataset.reqNoteForm), { text }); }
+        return;
+      }
+      const mergeF = event.target.closest?.('[data-req-merge-form]');
+      if (mergeF) {
+        event.preventDefault();
+        doMerge(Number(mergeF.dataset.reqMergeForm), Number(String(mergeF.elements.other.value).replace(/\D/g, '')));
         return;
       }
       const directForm = event.target.closest?.('[data-req-direct-form]');

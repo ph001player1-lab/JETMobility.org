@@ -289,7 +289,8 @@
       const media = { photo: '📷', voice: '🎤', video: '🎬', document: '📄', location: '📍', sticker: '🙂', contact: '📇' };
       return list.map((m) => `<div class="bt-msg bt-msg--${m.who}">
           <div class="bt-msg__meta">${esc({ client: t('bt.who.client'), bot: `🤖 ${t('bt.who.bot')}`, manager: `🧑‍💼 ${m.by || t('bt.who.manager')}`, system: t('bt.who.system') }[m.who] || m.who)} · ${esc(when(m.at))}</div>
-          <div class="bt-msg__text">${m.media ? `${media[m.media] || '📎'} ${esc(t(`bt.media.${m.media}`))}${m.text ? '<br>' : ''}` : ''}${esc(m.text).replace(/\n/g, '<br>')}</div>
+          ${m.photo ? `<img class="bt-msg__photo" src="/api/staff/bots/photo?id=${m.id}" alt="${esc(t('bt.media.photo'))}" loading="lazy" data-zoom>` : ''}
+          <div class="bt-msg__text">${m.media && !m.photo ? `${media[m.media] || '📎'} ${esc(t(`bt.media.${m.media}`))}${m.text ? '<br>' : ''}` : ''}${esc(m.text).replace(/\n/g, '<br>')}</div>
         </div>`).join('');
     }
 
@@ -333,7 +334,7 @@
       const typed = oldForm?.elements.text.value || '';
       const hadFocus = Boolean(oldForm?.contains(document.activeElement));
       if (full || !dlg.querySelector('.bt-sheet__body')) {
-        dlg.innerHTML = `<div class="sheet__body bt-sheet__body"><div data-bt-headbox></div><div class="bt-msgs" data-bt-msgs></div><div class="bt-barbox" data-bt-barbox></div></div>`;
+        dlg.innerHTML = `<div class="sheet__body bt-sheet__body"><div data-bt-headbox></div><div class="bt-msgs" data-bt-msgs data-zoom-group></div><div class="bt-barbox" data-bt-barbox></div></div>`;
       }
       dlg.querySelector('[data-bt-headbox]').innerHTML = chatHead();
       const barBox = dlg.querySelector('[data-bt-barbox]');
@@ -354,7 +355,9 @@
       // Как в мессенджере (и на телефоне, и на компьютере): строка ввода внизу, новые сообщения внизу
       const atEdge = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
       const list = st.chat?.messages || [];
-      box.innerHTML = st.chat ? bubbles(list) : `<p class="muted bt-empty">${esc(t('app.loading'))}</p>`;
+      // Перерисовываем только при изменениях — миниатюры фото не мигают каждые 5 секунд
+      const html = st.chat ? bubbles(list) : `<p class="muted bt-empty">${esc(t('app.loading'))}</p>`;
+      if (html !== box.btHtml) { box.innerHTML = html; box.btHtml = html; }
       if (atEdge || full || bar) box.scrollTop = box.scrollHeight;
     }
 

@@ -34,12 +34,13 @@ import { wabotUi, pickChoice } from './channels/wabot.js';
 import { formatStaffRequest, formatShortDate, escapeHtml } from './format.js';
 import { t, normalizeLanguage } from './i18n.js';
 import { g } from './groupTexts.js';
-import { logClientIn, logOut, heldBy, waKey, noteTranscript } from './botChats.js';
+import { logClientIn, logOut, heldBy, waKey, noteTranscript, attachImageLater } from './botChats.js';
 import { sttConfigured, transcribe } from './stt.js';
 import { staffPhones } from './staffUsers.js';
 import { observerGroup } from './journal/observer.js';
 import { marketingSettings, saveSettings as saveMarketingSettings, chatRefOf } from './marketing.js';
 import { onRequestTaken, refreshStaffMessage, getStaffChatId, sendToStaffGroup, publishRequest } from './staff.js';
+import { questionToOpen } from './requestMerge.js';
 
 export const wabotConfigured = Boolean(config.internal.secret);
 const STALE_MS = 6 * 60 * 1000;
@@ -230,10 +231,16 @@ export async function wabotSendDocument(to, fileName, buffer, caption = '') {
   return id;
 }
 
+/** Вложение сообщения (фото) из WhatsApp-бота: Buffer или null */
+async function waMedia(id) {
+  const media = await wabotCall('POST', '/media', { id });
+  return media?.data ? Buffer.from(String(media.data), 'base64') : null;
+}
+
 /** Фото клиенту (менеджер из портала): JPEG/PNG в base64, подпись */
 export async function wabotSendImage(to, data, caption = '', meta = {}) {
   const id = (await wabotCall('POST', '/send-image', { to, data, caption })).id;
-  logOut({ address: to, channel: 'whatsapp', text: meta.logText ?? caption, who: meta.who || 'bot', staff: meta.staff || null, media: 'photo' });
+  logOut({ address: to, channel: 'whatsapp', text: meta.logText ?? caption, who: meta.who || 'bot', staff: meta.staff || null, media: 'photo', image: Buffer.from(String(data), 'base64') });
   return id;
 }
 
@@ -320,8 +327,13 @@ function openThread(c) {
 async function askManager(c, lang, { reply = '', note = '' } = {}) {
   // Ответ ИИ (если вопрос понял он) — вместо стандартного «менеджер скоро свяжется»
   const answer = `${reply ? withHours(c.key, lang, reply) : tWork(c.key, lang, 'manager_soon')}\n\n${t(lang, 'new_request_hint')}`;
-  const open = openThread(c)?.request;
-  if (open?.kind === 'question') return answer;
+  // Открытая заявка или вопрос клиента — вопрос комментарием в неё (новой карточки нет, requestMerge.js)
+  const open = await questionToOpen({ channel: 'whatsapp', chatId: c.jid, phone: c.phone ? `+${c.phone}` : null }, note)
+    .catch((err) => { console.error(`WhatsApp bot: question of ${c.key} not added to the open request:`, err.message); return null; });
+  if (open) {
+    db.setSetting(`wa_status:${c.key}`, statusSignature(open));
+    return answer;
+  }
   const question = db.createRequest({
     channel: 'whatsapp', kind: 'question', clientChatId: c.jid, clientName: c.name,
     clientPhone: c.phone ? `+${c.phone}` : null, lang, sourceRef: chatRefOf(c.key) || null, comment: note || null
@@ -549,7 +561,7 @@ const DECLINE_ONLY = new RegExp(`^\\s*${DECLINE_WORD}${NUM}$`, 'i');
 const OPEN_HOURS = 3;
 
 /** Карточка заявки из HTML Telegram → разметка WhatsApp */
-function htmlToWa(html) {
+export function htmlToWa(html) {
   return String(html)
     .replace(/<b>([\s\S]*?)<\/b>/g, '*$1*')
     .replace(/<i>([\s\S]*?)<\/i>/g, '_$1_')
@@ -663,7 +675,10 @@ export async function handleWabotInternal(req, res, url) {
       // Кто-то написал клиенту с телефона бота — только отмечаем: бот не замолкает никогда
       console.log(`WhatsApp bot: a message to ${digits(body.phone) ? `+${digits(body.phone)}` : body.jid} was typed on the bot phone`);
       // В журнал переписки — от «📱 WhatsApp» (написали с телефона компании или из WhatsApp Web)
-      if (body.jid) logOut({ key: waKey(body.phone, body.jid), address: body.jid, channel: 'whatsapp', text: body.text || '', media: body.media || null, who: 'manager', staff: { name: '📱 WhatsApp' } });
+      if (body.jid) {
+        const logged = logOut({ key: waKey(body.phone, body.jid), address: body.jid, channel: 'whatsapp', text: body.text || '', media: body.media || null, who: 'manager', staff: { name: '📱 WhatsApp' } });
+        if (body.media === 'photo' && body.id) attachImageLater(logged, () => waMedia(body.id), 'photo (company phone)');
+      }
       return sendJson(res, 200, { ok: true });
     }
     if (body.kind === 'group') {
@@ -679,7 +694,11 @@ export async function handleWabotInternal(req, res, url) {
       }
       // Каждое сообщение клиента — в журнал переписки (даже если бот этому номеру не отвечает)
       const key = waKey(body.phone, body.jid);
-      if (body.jid) logClientIn({ channel: 'whatsapp', key, address: body.jid, name: body.name || '', phone: digits(body.phone) ? `+${digits(body.phone)}` : null, text: body.text || '', media: body.media || null, extId: body.id || null });
+      if (body.jid) {
+        const logged = logClientIn({ channel: 'whatsapp', key, address: body.jid, name: body.name || '', phone: digits(body.phone) ? `+${digits(body.phone)}` : null, text: body.text || '', media: body.media || null, extId: body.id || null });
+        // Фото клиента — сохраняем, пока WhatsApp-бот его помнит (в портале — миниатюра)
+        if (body.media === 'photo' && body.id) attachImageLater(logged, () => waMedia(body.id), `photo from ${key}`);
+      }
       const held = heldBy(key);
       const c = acceptClient(body);
       // Отвечаем сразу: что бот ответит клиенту, решено; сам ответ — следом

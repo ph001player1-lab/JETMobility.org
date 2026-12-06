@@ -4136,7 +4136,8 @@ function crmPart(c) {
   }).join('');
   const seg = ['day', 'week', 'month'].map((k) => `<button type="button" data-gm-period="${k}" aria-pressed="${DESK.period === k}">${{ day: trRu('день'), week: trRu('неделя'), month: trRu('месяц') }[k]}</button>`).join('');
   const stat = `<div class="gm-crm-stat" title="${trRu('Накопительно за выбранный период')}">${PER_RU[DESK.period] || PER_RU.day}: ${trRu('пришло')} <b>${f.counts.new}</b> · ${trRu('взяли')} <b>${f.counts.work}</b> · ${trRu('брони')} <b>${f.counts.booked}</b> · ${trRu('выдано')} <b>${f.counts.rent}</b>${f.conv === null ? '' : ` · <b>${f.conv}%</b> ${trRu('в бронь')}`}</div>`;
-  const tog = c.mineToggle ? `<span class="gm-seg"><button type="button" data-gm-crm-mine="1" aria-pressed="${mineOn}">${trRu('Мои')}</button><button type="button" data-gm-crm-mine="0" aria-pressed="${!mineOn}">${trRu('Все')}</button></span>` : '';
+  // «Мои / Все» — у всех, по умолчанию «Все»; в «смотреть как» «Мои» не нажать (свои у каждого)
+  const tog = c.mineToggle || c.mineShow ? `<span class="gm-seg"><button type="button" data-gm-crm-mine="1" aria-pressed="${mineOn}"${c.mineToggle ? '' : ` disabled title="${trRu('В «смотреть как» — у каждого сотрудника свои заявки')}"`}>${trRu('Мои')}</button><button type="button" data-gm-crm-mine="0" aria-pressed="${!mineOn}">${trRu('Все')}</button></span>` : '';
   const bar = `<div class="gm-crm-bar"><h4>${trRu('Заявки')}</h4>${tog}<span class="gm-seg">${seg}</span></div>`;
   // Не влезает без прокрутки: сначала короче список, потом без строки воронки, без заголовка списка, плитки ниже (fitDesk)
   return part('crm', '', (lim, lvl = 0) => `${bar}<div class="gm-crm-tiles${lvl >= 3 ? ' gm-tight' : ''}">${tiles}</div>${lvl < 1 ? stat : ''}${crmList(list, lim, c, tile, lvl < 2)}`, { keep: true, bare: true, n: list.length, shrink: 3 });

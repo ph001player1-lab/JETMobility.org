@@ -375,6 +375,56 @@ const TEXTS = {
   },
   card_deposit: { en: 'Deposit {sum}', ru: 'Залог {sum}', th: 'มัดจำ {sum}', zh: '押金 {sum}' },
   want_this: { en: '✅ I want this one', ru: '✅ Хочу этот', th: '✅ เอาคันนี้', zh: '✅ 就要这辆' },
+  /* Подтверждение заявки клиентом: без «Да» заявка менеджерам не уходит */
+  confirm_title: {
+    en: 'Please check the request for the manager:',
+    ru: 'Проверьте, пожалуйста, заявку для менеджера:',
+    th: 'กรุณาตรวจสอบคำขอก่อนส่งให้เจ้าหน้าที่ค่ะ:',
+    zh: '请核对要发给客服的申请：'
+  },
+  confirm_period: { en: '{period} ({days} days)', ru: '{period} ({days} дн.)', th: '{period} ({days} วัน)', zh: '{period}（{days}天）' },
+  confirm_any_model: { en: 'the manager will pick a model', ru: 'модель подберёт менеджер', th: 'เจ้าหน้าที่จะช่วยเลือกรุ่นให้', zh: '车型由客服挑选' },
+  confirm_ask: {
+    en: 'Is everything correct? Shall I send it to a manager?',
+    ru: 'Всё верно? Отправляю менеджеру?',
+    th: 'ถูกต้องไหมคะ? ส่งให้เจ้าหน้าที่เลยไหมคะ?',
+    zh: '信息正确吗？要发给客服吗？'
+  },
+  confirm_yes: { en: '✅ Yes, send', ru: '✅ Да, отправить', th: '✅ ใช่ ส่งเลย', zh: '✅ 是的，发送' },
+  confirm_edit: { en: '✏️ Change', ru: '✏️ Изменить', th: '✏️ แก้ไข', zh: '✏️ 修改' },
+  confirm_manager: { en: '🙋 Talk to a manager', ru: '🙋 Позвать менеджера', th: '🙋 คุยกับผู้จัดการ', zh: '🙋 联系经理' },
+  confirm_has_open: {
+    en: 'You already have request #{id}: {what}.',
+    ru: 'У вас уже есть заявка #{id}: {what}.',
+    th: 'คุณมีคำขอ #{id} อยู่แล้ว: {what}',
+    zh: '您已有申请 #{id}：{what}。'
+  },
+  confirm_ask_open: {
+    en: 'Replace it with this one, or do you need one more?',
+    ru: 'Заменить её на эту или нужна ещё одна?',
+    th: 'ต้องการแทนที่คำขอเดิม หรือต้องการเพิ่มอีกคันคะ?',
+    zh: '要用这个替换原申请，还是再加一辆？'
+  },
+  confirm_replace: { en: '🔄 Replace in #{id}', ru: '🔄 Заменить в #{id}', th: '🔄 แทนที่ใน #{id}', zh: '🔄 替换 #{id}' },
+  confirm_another: { en: '➕ I need one more', ru: '➕ Нужна ещё одна', th: '➕ ต้องการอีกคัน', zh: '➕ 再要一辆' },
+  confirm_edit_ask: {
+    en: 'Sure! Tell me what to change: another model, the dates or the vehicle type.',
+    ru: 'Хорошо! Напишите, что поменять: другую модель, даты или вид транспорта.',
+    th: 'ได้เลยค่ะ! บอกได้เลยว่าต้องการเปลี่ยนอะไร: รุ่นอื่น วันที่ หรือประเภทรถ',
+    zh: '好的！请告诉我要修改什么：换车型、日期还是车辆类型。'
+  },
+  request_updated_title: {
+    en: 'Request #{id} updated!',
+    ru: 'Заявка #{id} обновлена!',
+    th: 'อัปเดตคำขอ #{id} แล้ว!',
+    zh: '申请 #{id} 已更新！'
+  },
+  request_exists: {
+    en: 'This request is already with a manager — #{id}: {what}. They will contact you 👍',
+    ru: 'Эта заявка уже у менеджера — #{id}: {what}. Менеджер свяжется с вами 👍',
+    th: 'คำขอนี้อยู่กับเจ้าหน้าที่แล้ว — #{id}: {what} เจ้าหน้าที่จะติดต่อกลับค่ะ 👍',
+    zh: '该申请已在客服处 — #{id}：{what}。客服会联系您 👍'
+  },
   pick_more: {
     en: 'Which one do you like? Or should I show something else?',
     ru: 'Какой нравится? Или показать что-то ещё?',

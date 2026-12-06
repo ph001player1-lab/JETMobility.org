@@ -1,0 +1,247 @@
+/**
+ * ============================================================================
+ * Один клиент — одна открытая заявка
+ * ============================================================================
+ * Клиента узнаём по переписке (тот же чат в Telegram или WhatsApp), по телефону
+ * (последние 9 цифр) или по нику в Telegram. Открытая заявка — не в архиве, не
+ * объединена с другой, за последние 30 дней и по этапу ещё не «В аренде»,
+ * не «Завершена» и не «Отказ».
+ *
+ * Бот, когда клиент подтвердил бронь:
+ *   - открыт вопрос клиента → вопрос становится заявкой (тот же номер), вопрос — в истории;
+ *   - открыта бронь → клиент сам выбрал: «Заменить» (заявка обновляется, в истории
+ *     «было → стало») или «Ещё одна машина» (вторая заявка со ссылкой на первую);
+ *   - открытых нет → новая заявка.
+ * Вопрос к менеджеру при открытой заявке — комментарием в неё, новой карточки нет.
+ * В группе — не новая карточка, а «Заявка #N обновлена» ответом на её карточку.
+ *
+ * Портал: «🔗 Объединить» — присоединить дубль к этой заявке. Данные дубля
+ * дополняют пустые поля, комментарии переезжают, дубль уходит в архив с
+ * пометкой «объединена в #N» (в статистике не считается).
+ * ============================================================================
+ */
+
+import * as db from './db.js';
+import { digits } from './util.js';
+import { formatShortDate, formatStaffRequest, formatThb, rentalDays, vehicleTypeLabel } from './format.js';
+import { g, gn } from './groupTexts.js';
+import { config } from './config.js';
+import { noteInWaGroup, htmlToWa } from './wabot.js';
+import { refreshStaffMessage, noteInTgGroup, publishRequest } from './staff.js';
+
+const OPEN_DAYS = 30;
+const OPEN_STAGES = new Set(['new', 'work', 'booked', 'confirmed']);
+
+const q = {
+  recent: db.raw.prepare(`SELECT * FROM requests WHERE archived_at IS NULL AND merged_into IS NULL AND channel != 'test'
+    AND created_at >= ? ORDER BY id DESC LIMIT 400`),
+  note: db.raw.prepare('INSERT INTO request_notes (request_id, at, by_email, by_name, kind, text) VALUES (?, ?, ?, ?, ?, ?)'),
+  upgrade: db.raw.prepare(`UPDATE requests SET kind = NULL, vehicle_type = ?, date_from = ?, date_to = ?, model = ?, estimate_thb = ?,
+    free_units = ?, heard_from = COALESCE(heard_from, ?), source_ref = COALESCE(source_ref, ?), lang = COALESCE(?, lang) WHERE id = ?`),
+  replace: db.raw.prepare(`UPDATE requests SET vehicle_type = ?, date_from = ?, date_to = ?, model = ?, estimate_thb = ?, free_units = ?,
+    heard_from = COALESCE(heard_from, ?), source_ref = COALESCE(source_ref, ?) WHERE id = ?`),
+  moveNotes: db.raw.prepare('UPDATE request_notes SET request_id = ? WHERE request_id = ?'),
+  mergedInto: db.raw.prepare('UPDATE requests SET merged_into = ?, archived_at = ?, archived_by = ? WHERE id = ?'),
+  fill: db.raw.prepare(`UPDATE requests SET
+      kind = CASE WHEN kind = 'question' AND ? IS NULL AND ? IS NOT NULL THEN NULL ELSE kind END,
+      vehicle_type = COALESCE(vehicle_type, ?), date_from = COALESCE(date_from, ?), date_to = COALESCE(date_to, ?),
+      model = COALESCE(model, ?), estimate_thb = COALESCE(estimate_thb, ?), free_units = COALESCE(free_units, ?),
+      client_phone = COALESCE(client_phone, ?), client_username = COALESCE(client_username, ?),
+      heard_from = COALESCE(heard_from, ?), source_ref = COALESCE(source_ref, ?), comment = ?
+    WHERE id = ?`)
+};
+
+export class MergeError extends Error {
+  constructor(code) { super(code); this.code = code; }
+}
+
+const nowIso = () => new Date().toISOString();
+/** '06.12 21:17' по Бангкоку */
+const localTime = (iso) => new Intl.DateTimeFormat('ru-RU', { timeZone: config.timezone, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+  .format(new Date(iso)).replace(',', '');
+const BOT = { email: null, name: 'Бот' };
+const addNote = (id, who, kind, text) => q.note.run(Number(id), nowIso(), who.email || null, String(who.name || who.email || '').slice(0, 80), kind, text ? String(text).slice(0, 2000) : null);
+
+/* ------------------------------------------------------------ Тот же клиент */
+
+const phoneTail = (p) => { const d = digits(p); return d.length >= 8 ? d.slice(-9) : ''; };
+const nick = (u) => String(u || '').trim().replace(/^@/, '').toLowerCase();
+
+/** who: { channel, chatId, phone, username } — тот же клиент, что в заявке r */
+export function sameClient(r, who) {
+  if (!r || !who) return false;
+  if (who.chatId != null && who.chatId !== '' && r.channel === who.channel && String(r.client_chat_id || '') === String(who.chatId)) return true;
+  const tail = phoneTail(who.phone);
+  if (tail && phoneTail(r.client_phone) === tail) return true;
+  const u = nick(who.username);
+  return Boolean(u) && nick(r.client_username) === u;
+}
+
+/** Кто клиент заявки (для поиска его других заявок) */
+export const whoOf = (r) => ({ channel: r.channel, chatId: r.client_chat_id, phone: r.client_phone, username: r.client_username });
+
+/** Этап заявки по сделке (бронь, выдача) — модуль сделок грузим по требованию (он сам зависит от ботов) */
+async function stagesOf(rows) {
+  if (!rows.length) return new Map();
+  try {
+    const { dealContext, dealOf } = await import('./requestDeals.js');
+    const ctx = await dealContext();
+    return new Map(rows.map((r) => [r.id, dealOf(r, ctx).stage]));
+  } catch (err) {
+    console.error('Open request check: deal stages failed:', err.message);
+    return new Map(rows.map((r) => [r.id, r.status === 'new' ? 'new' : 'work']));
+  }
+}
+
+/** Заявки этого клиента за 30 дней (не в архиве, не объединённые), новые первыми — с этапом */
+export async function clientRequests(who, { exceptId = null } = {}) {
+  const since = new Date(Date.now() - OPEN_DAYS * 86400000).toISOString();
+  const rows = q.recent.all(since).filter((r) => r.id !== Number(exceptId) && sameClient(r, who));
+  const stages = await stagesOf(rows);
+  return rows.map((r) => ({ ...r, stage: stages.get(r.id) || 'new' }));
+}
+
+/** Открытая заявка клиента (последняя) или null */
+export async function openRequestOf(who) {
+  return (await clientRequests(who)).find((r) => OPEN_STAGES.has(r.stage)) || null;
+}
+
+/* ------------------------------------------------------------ Тексты */
+
+/** «MG ZS, 23.01 – 06.02 (15 дн.), ≈ 12 750 ฿» — для истории заявки и группы */
+export function bookingLine(r) {
+  const what = r.model || (r.vehicle_type ? vehicleTypeLabel(r.vehicle_type) : '') || '—';
+  const days = r.date_from && r.date_to ? rentalDays(r.date_from, r.date_to) : null;
+  const when = days ? `${formatShortDate(r.date_from)} – ${formatShortDate(r.date_to)} (${gn('card.days', days)})` : '';
+  return [what, when, r.estimate_thb ? `≈ ${formatThb(r.estimate_thb)}` : ''].filter(Boolean).join(', ');
+}
+
+/** В группы: строка о том, что случилось, — ответом на карточку заявки; карточка Telegram обновляется */
+export async function announce(request, line, { withCard = true } = {}) {
+  const r = db.getRequest(request.id) || request;
+  const card = withCard ? `\n\n${formatStaffRequest(r)}` : '';
+  let posted = false;
+  try {
+    posted = await noteInWaGroup(r, `${line}${card ? htmlToWa(card) : ''}`);
+  } catch (err) {
+    console.error(`Request #${r.id}: WhatsApp group note failed:`, err.message);
+  }
+  try {
+    await refreshStaffMessage(r);
+    posted = (await noteInTgGroup(r, line)) || posted;
+  } catch (err) {
+    console.error(`Request #${r.id}: Telegram group note failed:`, err.message);
+  }
+  // Карточки в группах не было (группа не была подключена) — публикуем как новую
+  if (!posted && !r.wa_group_message_id && !r.staff_message_id) await publishRequest(r).catch((err) => console.error(`Request #${r.id}: publishing failed:`, err.message));
+}
+
+/* ------------------------------------------------------------ Бот */
+
+/**
+ * Клиент подтвердил в боте бронь. data — поля заявки (как для db.createRequest).
+ * mode: 'auto' — открытый вопрос становится заявкой, открытая бронь с другими данными
+ * заменяется; 'replace' — заменить открытую бронь; 'another' — ещё одна заявка.
+ * Ответ: { request, how: 'new' | 'upgraded' | 'replaced' | 'same' | 'another', prev, post }:
+ * база уже записана, post() — сообщения в группы (зовут после ответа клиенту).
+ */
+export async function placeBooking(who, data, { mode = 'auto' } = {}) {
+  const open = await openRequestOf(who);
+  if (!open || mode === 'another') {
+    const prev = open && open.kind !== 'question' ? open : null;
+    const request = db.createRequest({ ...data, comment: prev ? g('merge.anotherComment', { id: prev.id }) : data.comment || null });
+    if (prev) addNote(prev.id, BOT, 'bot', g('merge.anotherNote', { id: request.id, line: bookingLine(request) }));
+    const post = async () => {
+      await publishRequest(request);
+      if (prev) await announce(prev, g('merge.anotherGroup', { id: prev.id, newId: request.id }), { withCard: false });
+    };
+    return { request, how: prev ? 'another' : 'new', prev, post };
+  }
+  const fields = [data.vehicleType || null, data.dateFrom || null, data.dateTo || null, data.model || null, data.estimateThb || null, data.freeUnits || null];
+  if (open.kind === 'question') {
+    q.upgrade.run(...fields, data.heardFrom || null, data.sourceRef || null, data.lang || null, open.id);
+    const request = db.getRequest(open.id);
+    addNote(open.id, BOT, 'bot', g('merge.upgradedNote', { line: bookingLine(request) }));
+    console.log(`Request #${open.id}: question became a booking (client confirmed in the bot)`);
+    return { request, how: 'upgraded', prev: open, post: () => announce(request, g('merge.upgradedGroup', { id: open.id })) };
+  }
+  const was = bookingLine(open);
+  const same = open.model === (data.model || null) && open.date_from === data.dateFrom && open.date_to === data.dateTo;
+  if (same) return { request: open, how: 'same', prev: open, post: async () => {} };
+  q.replace.run(...fields, data.heardFrom || null, data.sourceRef || null, open.id);
+  const request = db.getRequest(open.id);
+  const now = bookingLine(request);
+  addNote(open.id, BOT, 'bot', g('merge.replacedNote', { was, now }));
+  console.log(`Request #${open.id}: the client changed the booking in the bot`);
+  return { request, how: 'replaced', prev: open, post: () => announce(request, g('merge.replacedGroup', { id: open.id, was, now })) };
+}
+
+/** Та же бронь (модель и даты), что в открытой заявке */
+export const sameBooking = (r, s) => Boolean(r) && r.kind !== 'question' && (r.model || null) === (s.model || null) && r.date_from === s.dateFrom && r.date_to === s.dateTo;
+
+/**
+ * Вопрос к менеджеру: открытая заявка клиента есть — вопрос комментарием в неё и в группу
+ * (ответом на её карточку). Ответ: заявка, куда записали, или null (открытой нет).
+ */
+export async function questionToOpen(who, note) {
+  const open = await openRequestOf(who);
+  if (!open) return null;
+  const text = String(note || '').trim() || g('merge.questionEmpty');
+  addNote(open.id, BOT, 'bot', g('merge.questionNote', { text }));
+  console.log(`Request #${open.id}: the client's question added to the open ${open.kind === 'question' ? 'question' : 'request'}`);
+  await announce(open, g('merge.questionGroup', { id: open.id, text }), { withCard: false });
+  return open;
+}
+
+/* ------------------------------------------------------------ Портал: «Объединить» */
+
+/** Кандидаты для «Объединить» в карточке заявки: другие заявки того же клиента за 30 дней */
+export async function mergeCandidates(id) {
+  const main = db.getRequest(Number(id));
+  if (!main) throw new MergeError('not_found');
+  return (await clientRequests(whoOf(main), { exceptId: main.id })).map((r) => ({
+    id: r.id, createdAt: r.created_at, kind: r.kind || null, stage: r.stage, status: r.status,
+    line: r.kind === 'question' ? String(r.comment || '').slice(0, 140) : bookingLine(r)
+  }));
+}
+
+/**
+ * Присоединить заявку otherId к mainId: пустые поля главной — из дубля, комментарии
+ * переезжают, дубль — в архив «объединена в #main». У дубля бронь или договор — нельзя
+ * (тогда главной надо выбрать его).
+ */
+export async function mergeRequests(mainId, otherId, staff) {
+  const main = db.getRequest(Number(mainId));
+  const other = db.getRequest(Number(otherId));
+  if (!main || !other || main.channel === 'test' || other.channel === 'test') throw new MergeError('not_found');
+  if (main.id === other.id) throw new MergeError('same');
+  if (main.merged_into || other.merged_into) throw new MergeError('already_merged');
+  const stage = (await stagesOf([other])).get(other.id);
+  if (['booked', 'confirmed', 'rent', 'done'].includes(stage)) throw new MergeError('other_has_deal');
+
+  const otherBooking = other.kind !== 'question' && (other.model || other.date_from);
+  const comment = [main.comment, other.comment && other.comment !== main.comment ? `#${other.id}: ${other.comment}` : null].filter(Boolean).join('\n') || null;
+  db.raw.exec('BEGIN');
+  try {
+    q.fill.run(main.model || main.date_from ? main.model || 'x' : null, otherBooking ? 1 : null,
+      other.vehicle_type, other.date_from, other.date_to, other.model, other.estimate_thb, other.free_units,
+      other.client_phone, other.client_username, other.heard_from, other.source_ref, comment, main.id);
+    q.moveNotes.run(main.id, other.id);
+    addNote(main.id, staff, 'merge', g('merge.mainNote', { id: other.id, what: other.kind === 'question' ? g('word.question') : g('word.request'),
+      time: localTime(other.created_at), line: other.kind === 'question' ? String(other.comment || '—').slice(0, 300) : bookingLine(other) }));
+    addNote(other.id, staff, 'merge', g('merge.otherNote', { id: main.id }));
+    q.mergedInto.run(main.id, nowIso(), String(staff.email || staff.name || ''), other.id);
+    db.raw.exec('COMMIT');
+  } catch (err) {
+    db.raw.exec('ROLLBACK');
+    throw err;
+  }
+  console.log(`Request #${other.id} merged into #${main.id} by ${staff.email || staff.name}`);
+  const fresh = db.getRequest(main.id);
+  const by = String(staff.name || staff.email || '').slice(0, 80);
+  await announce(db.getRequest(other.id), g('merge.otherGroup', { id: other.id, mainId: main.id, name: by }), { withCard: false });
+  await announce(fresh, g('merge.mainGroup', { id: main.id, otherId: other.id, name: by }));
+  return fresh;
+}
+
+export { BOT as _BOT };

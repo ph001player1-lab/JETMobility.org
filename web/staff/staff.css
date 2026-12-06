@@ -2319,6 +2319,8 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 .bt-msg--manager { align-self: flex-end; background: var(--free-bg); border-bottom-right-radius: 4px; }
 .bt-msg--system { align-self: center; color: var(--muted); font-size: 13px; }
 .bt-msg__meta { font-size: 11px; color: var(--muted); margin-bottom: 2px; font-weight: 600; }
+/* Фото в переписке — миниатюрой постоянной высоты (лента не прыгает), нажал — крупно */
+.bt-msg__photo { display: block; height: 150px; width: auto; max-width: 100%; object-fit: cover; border-radius: 10px; margin: 4px 0; cursor: zoom-in; background: var(--surface-2); }
 .bt-empty { margin: auto; text-align: center; }
 .bt-barbox { flex: none; }
 .bt-bar { display: flex; align-items: flex-end; gap: 6px; padding: 6px; border: 1px solid var(--line); border-radius: 26px; background: var(--surface-2); }

@@ -1160,11 +1160,25 @@ function gameLayouts(db) {
   `);
 }
 
+/** Миграция 5: заявка, объединённая с другой (requestMerge.js), — куда; в статистике не считается */
+function requestMerged(db) {
+  const cols = db.prepare('PRAGMA table_info(requests)').all().map((c) => c.name);
+  if (!cols.includes('merged_into')) db.exec('ALTER TABLE requests ADD COLUMN merged_into INTEGER');
+}
+
+/** Фото в переписке: ссылка на файл (сохранённое фото клиента, бота или менеджера) */
+function chatMediaRef(db) {
+  const cols = db.prepare('PRAGMA table_info(bot_messages)').all().map((c) => c.name);
+  if (!cols.includes('media_ref')) db.exec('ALTER TABLE bot_messages ADD COLUMN media_ref TEXT');
+}
+
 export const MIGRATIONS = [
   { version: 1, name: 'схема на декабрь 2026', up: schema2026 },
   { version: 2, name: 'индексы по времени для игры', up: gameTimeIndexes },
   { version: 3, name: 'уведомления на устройства', up: pushTables },
-  { version: 4, name: 'расстановка блоков игры', up: gameLayouts }
+  { version: 4, name: 'расстановка блоков игры', up: gameLayouts },
+  { version: 5, name: 'объединённые заявки', up: requestMerged },
+  { version: 6, name: 'фото в переписке', up: chatMediaRef }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

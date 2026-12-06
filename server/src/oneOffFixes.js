@@ -1,0 +1,118 @@
+/**
+ * ============================================================================
+ * Разовые исправления данных на сервере
+ * ============================================================================
+ * Выполняются один раз после выкатки (через полторы минуты после старта, когда
+ * парк и боты загружены). Каждое — со строгой проверкой, что данные именно те,
+ * которые надо исправить, и с отметкой в настройках: второй раз не выполнится.
+ * Персональных данных клиентов в коде нет — только номера заявок и машины.
+ * ============================================================================
+ */
+
+import * as db from './db.js';
+import { config } from './config.js';
+import { formatShortDate, rentalDays } from './format.js';
+import { findAvailableModels } from './fleet.js';
+import { mergeRequests } from './requestMerge.js';
+import { telegramEnabled, sendMessage } from './telegram/api.js';
+import { logOut } from './botChats.js';
+
+const START_DELAY_MS = 90 * 1000;
+const FIXER = { email: null, name: 'Бот (исправление)' };
+
+const addNote = (id, kind, text) => db.raw.prepare('INSERT INTO request_notes (request_id, at, by_email, by_name, kind, text) VALUES (?, ?, ?, ?, ?, ?)')
+  .run(Number(id), new Date().toISOString(), null, FIXER.name, kind, text);
+
+/** «15 дней», «1 день», «3 дня» */
+function ruDays(n) {
+  const word = n % 10 === 1 && n % 100 !== 11 ? 'день' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'дня' : 'дней';
+  return `${n} ${word}`;
+}
+
+/** Час по Бангкоку — «когда свяжется менеджер» */
+function whenManager(now = new Date()) {
+  const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: config.timezone, hour: '2-digit', hourCycle: 'h23' }).format(now));
+  if (hour < 10) return 'сегодня после 10:00';
+  if (hour < 19) return 'сегодня';
+  return 'завтра после 10:00';
+}
+
+/**
+ * Заявки #46 и #47 одного клиента (Telegram), 06.12.2026: бот записал в #47 не ту машину
+ * (Ford вместо выбранной MG ZS), а вопрос про подачу к пирсу Донсак создал отдельной
+ * заявкой #46. Исправляем: #47 → MG ZS, #46 присоединяем к #47 (вопрос — комментарием),
+ * клиенту — сообщение в его чат (видно в «Переписке» заявки).
+ */
+async function fixRequest47() {
+  const FLAG = 'fix:req47-mgzs';
+  if (db.getSetting(FLAG)) return;
+  const main = db.getRequest(47);
+  const dup = db.getRequest(46);
+  const fits = main && dup && main.channel === 'telegram' && dup.channel === 'telegram'
+    && main.client_chat_id && String(main.client_chat_id) === String(dup.client_chat_id)
+    && dup.kind === 'question' && !dup.merged_into && !main.merged_into && !main.archived_at
+    && /ford/i.test(String(main.model || '')) && main.date_from === '2027-01-23' && main.date_to === '2027-02-06';
+  if (!fits) {
+    console.log('One-off fix #47: data is not as expected — skipped');
+    db.setSetting(FLAG, `skipped ${new Date().toISOString()}`);
+    return;
+  }
+  db.setSetting(FLAG, `started ${new Date().toISOString()}`);
+
+  // 1. Машина: MG ZS, цена и свободные номера — как бот посчитал бы сейчас
+  const MODEL = 'MG ZS';
+  let estimate = null;
+  let plates = null;
+  try {
+    const fit = (await findAvailableModels('car', main.date_from, main.date_to)).find((o) => String(o.model).trim().toLowerCase() === MODEL.toLowerCase());
+    estimate = fit?.price?.total || null;
+    plates = fit?.freePlates?.join(', ') || null;
+  } catch (err) {
+    console.error('One-off fix #47: availability failed:', err.message);
+  }
+  const wasModel = main.model;
+  db.raw.prepare('UPDATE requests SET model = ?, vehicle_type = ?, estimate_thb = COALESCE(?, estimate_thb), free_units = ? WHERE id = ?')
+    .run(MODEL, 'car', estimate, plates, main.id);
+  addNote(main.id, 'bot', `Машина исправлена: было ${wasModel} → стало ${MODEL} (клиент выбрал MG ZS, бот записал не ту машину)`);
+
+  // 2. #46 (вопрос про подачу) — в #47: вопрос комментарием, #46 в архив «объединена в #47»
+  try {
+    await mergeRequests(main.id, dup.id, FIXER);
+  } catch (err) {
+    console.error('One-off fix #47: merge failed:', err.message);
+  }
+
+  // 3. Клиенту — что заявка исправлена и менеджер свяжется по доставке
+  const r = db.getRequest(main.id);
+  const days = rentalDays(r.date_from, r.date_to);
+  const text = [
+    `Здравствуйте! Мы исправили вашу заявку <b>#${r.id}</b>: в ней теперь <b>${MODEL}</b>, ${formatShortDate(r.date_from)} – ${formatShortDate(r.date_to)} (${ruDays(days)}). Извините за путаницу.`,
+    `По доставке к пирсу Донсак с вами свяжется менеджер ${whenManager()}.`
+  ].join('\n\n');
+  if (telegramEnabled) {
+    try {
+      await sendMessage(r.client_chat_id, text);
+      logOut({ address: r.client_chat_id, channel: 'telegram', text });
+      addNote(r.id, 'bot', 'Клиенту отправлено: заявка исправлена на MG ZS, менеджер свяжется по доставке');
+    } catch (err) {
+      console.error('One-off fix #47: message to the client failed:', err.message);
+      addNote(r.id, 'bot', `Сообщение клиенту не отправилось (${String(err.message).slice(0, 120)}) — напишите ему сами`);
+    }
+  }
+  db.setSetting(FLAG, `done ${new Date().toISOString()}`);
+  console.log('One-off fix #47: done');
+}
+
+const FIXES = [fixRequest47];
+
+export function startOneOffFixes() {
+  setTimeout(async () => {
+    for (const fix of FIXES) {
+      try {
+        await fix();
+      } catch (err) {
+        console.error(`One-off fix ${fix.name} failed:`, err.message);
+      }
+    }
+  }, START_DELAY_MS).unref?.();
+}

@@ -10,11 +10,11 @@ import { sttConfigured, transcribe } from '../stt.js';
 import { handleClientText, handleClientChoice, isCommandText } from '../client.js';
 import { collectBurst, flushBurst } from '../burst.js';
 import { inChatOrder } from '../chatQueue.js';
-import { logClientIn, logOut, heldBy, noteTranscript } from '../botChats.js';
+import { logClientIn, logOut, heldBy, noteTranscript, attachImageLater } from '../botChats.js';
 
 function telegramUi(chatId, query = null) {
   // Всё, что бот пишет клиенту, — и в журнал переписки (вкладка «Боты»)
-  const log = (text, extra = '', media = null) => logOut({ key: `tg:${chatId}`, text: [text, extra].filter(Boolean).join('\n'), media });
+  const log = (text, extra = '', media = null, image = null) => logOut({ key: `tg:${chatId}`, text: [text, extra].filter(Boolean).join('\n'), media, image });
   return {
     b: (text) => `<b>${escapeHtml(text)}</b>`,
     esc: escapeHtml,
@@ -33,7 +33,7 @@ function telegramUi(chatId, query = null) {
       if (buffer) {
         try {
           const sent = await sendPhoto(chatId, buffer, caption, 'image/jpeg', markup);
-          log(caption, button ? `▫️ ${button.title}` : '', 'photo');
+          log(caption, button ? `▫️ ${button.title}` : '', 'photo', buffer);
           return sent;
         } catch (err) {
           console.error(`Telegram bot: photo to ${chatId} not sent:`, err.message);
@@ -43,6 +43,8 @@ function telegramUi(chatId, query = null) {
       return sendMessage(chatId, caption, markup);
     },
     ack: (text) => (query ? answerCallback(query, text) : Promise.resolve()),
+    // Подпись или текст сообщения, на кнопке которого нажали (модель под фото — первая строка)
+    pressedText: () => String(query?.message?.caption || query?.message?.text || ''),
     // Убираем кнопки у сообщения, на котором нажали, и пишем, что выбрано
     closeChoices: async (note) => {
       if (query?.message) {
@@ -86,6 +88,17 @@ async function voiceText(chat, msg) {
   }
 }
 
+/** file_id фото клиента: самый крупный размер до 1280 px; картинка, присланная файлом, — до 10 МБ */
+function photoFileId(msg) {
+  if (Array.isArray(msg.photo) && msg.photo.length) {
+    const sizes = [...msg.photo].sort((a, b) => (a.width || 0) - (b.width || 0));
+    return (sizes.filter((p) => (p.width || 0) <= 1280).pop() || sizes[0]).file_id;
+  }
+  const d = msg.document;
+  if (d && /^image\/(jpeg|png|webp|gif)$/.test(String(d.mime_type || '')) && (!d.file_size || d.file_size <= 10 * 1024 * 1024)) return d.file_id;
+  return null;
+}
+
 export async function handleTelegramPrivateMessage(msg) {
   const chat = telegramChat(msg.chat.id, msg.from);
   // Telegram присылает номер контакта без «+»: 66944688871 → +66944688871
@@ -93,8 +106,11 @@ export async function handleTelegramPrivateMessage(msg) {
     ? { phone: msg.contact.phone_number.replace(/^(?!\+)/, '+'), name: msg.contact.first_name }
     : null;
   const media = msg.photo ? 'photo' : msg.voice ? 'voice' : msg.video ? 'video' : msg.document ? 'document' : msg.location ? 'location' : null;
-  logClientIn({ channel: 'telegram', key: chat.key, address: msg.chat.id, name: [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(' '),
+  const logged = logClientIn({ channel: 'telegram', key: chat.key, address: msg.chat.id, name: [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(' '),
     phone: contact?.phone || null, text: msg.text || msg.caption || (contact ? `📇 ${contact.phone}` : ''), media, extId: String(msg.message_id || '') });
+  // Фото клиента (или картинка файлом) — скачиваем и сохраняем: в портале видна миниатюра
+  const imageId = photoFileId(msg);
+  if (imageId) attachImageLater(logged, () => downloadFile(imageId), `photo from ${chat.key}`);
   // Голосовое — текстом (видно и менеджеру в портале)
   const spoken = media === 'voice' || msg.audio ? await voiceText(chat, msg) : null;
   // Разговор ведёт менеджер из портала — бот молчит

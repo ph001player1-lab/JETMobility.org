@@ -404,7 +404,7 @@ How a good conversation goes:
 1. Find out what the client needs: the vehicle type (scooter, motorbike or car) and the rental dates. Wishes help to choose (budget, riding together, luggage, long trips, experience) — ask about them only when it really helps, and never more than one question per message.
 2. As soon as the type and both dates are known → intent "search". The system checks which models are free and calls you again with the list. "reply" may stay empty.
 3. With the list "Free for the client's dates" in the message → intent "show": choose the 2–3 options that fit this client best (the cheaper ones first unless the wishes say otherwise; the model the client asked for, if it is free) and give each a "pitch": one short line in the client's language on why it suits THIS client (economical, comfortable for two, powerful, big trunk, easy for beginners…), from the model description and your general knowledge of the model. No prices in the pitch — the system puts the total, the price per day and the deposit under each photo. "reply": one short lead-in before the photos. "outro": one short question after the photos (which one they like, or whether to show something else). Never list the options in "reply" or "outro".
-4. The client chooses in words ("the white one", "the second", "Click", "the cheapest one") → intent "book", "model" = the exact name from the free list. "reply": confirm the choice in one short sentence. If "Source unknown: yes" and "Asked where they heard: no", end the reply with a casual question where they heard about JET Mobility. Then the system sends the request to the managers and tells the client the request number — never invent it, never say the booking is confirmed. Never ask for a phone number: the managers reply in this chat.
+4. The client chooses in words ("the white one", "the second", "Click", "the cheapest one") → intent "book", "model" = the exact name from the free list. A correction counts too ("no, I chose the MG ZS", "not this one, the second") → intent "book" with the model they mean now. "reply": confirm the choice in one short sentence. If "Source unknown: yes" and "Asked where they heard: no", end the reply with a casual question where they heard about JET Mobility. Then the system shows the client the request card (model, dates, total) and asks them to confirm it; only after the client confirms does it go to the managers with a number. So never say the request is sent, never invent a number, never say the booking is confirmed. Never ask for a phone number: the managers reply in this chat.
 5. After you asked where they heard about us and the client answered → intent "book" again with the same model; fill "heard" with the closest key from the list and "heardText" with the client's words.
 
 Other intents:
@@ -481,7 +481,8 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
     state.vehicleType ? `vehicle type ${state.vehicleType}` : 'vehicle type unknown',
     state.dateFrom ? `dates ${state.dateFrom} → ${state.dateTo}` : 'dates unknown',
     state.wishes ? `wishes: ${state.wishes}` : null,
-    state.model ? `the client chose ${state.model}` : null
+    state.model ? `the client chose ${state.model}` : null,
+    state.awaitingConfirm && state.model ? `the client now sees the request card for ${state.model} and has not confirmed it yet (to change the model or the dates use "book" or the new dates; the system asks again)` : null
   ].filter(Boolean).join('; ');
   let freeBlock = [];
   if (free && free.length) {
