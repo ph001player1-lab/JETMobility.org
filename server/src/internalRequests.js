@@ -9,6 +9,8 @@
  * поставил, и владелец/админ; вести (в работу, готово) — исполнитель.
  * Исполнителю — личное сообщение в Telegram (если в «Доступах» указан его
  * Telegram); готово или отменено — сообщение тому, кто поставил.
+ * Владелец и админ могут убрать заявку в архив (и вернуть) или удалить совсем.
+ * Архивные — только во вкладке «Заявки» → «Архив»: в игре и у помощника их нет.
  * Отдельная таблица: в статистику клиентских заявок, маркетинг и игру не попадает.
  * ============================================================================
  */
@@ -35,6 +37,9 @@ const q = {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?)`),
   update: db.raw.prepare('UPDATE internal_requests SET assignee_email = ?, assignee_name = ?, title = ?, details = ?, due = ?, priority = ?, updated_at = ? WHERE id = ?'),
   stage: db.raw.prepare('UPDATE internal_requests SET stage = ?, stage_at = ?, stage_by = ?, updated_at = ? WHERE id = ?'),
+  archive: db.raw.prepare('UPDATE internal_requests SET archived_at = ?, updated_at = ? WHERE id = ?'),
+  remove: db.raw.prepare('DELETE FROM internal_requests WHERE id = ?'),
+  removeNotes: db.raw.prepare('DELETE FROM internal_notes WHERE task_id = ?'),
   notes: db.raw.prepare('SELECT * FROM internal_notes WHERE task_id = ? ORDER BY id'),
   note: db.raw.prepare('INSERT INTO internal_notes (task_id, at, by_email, by_name, kind, text) VALUES (?, ?, ?, ?, ?, ?)')
 };
@@ -58,15 +63,20 @@ const visible = (row, staff) => boss(staff) || row.assignee_email === staff.emai
 function rights(row, staff) {
   const own = row.created_by_email === staff.email;
   const mine = row.assignee_email === staff.email;
-  const open = row.stage === 'new' || row.stage === 'work';
+  // В архиве — только «из архива», «удалить» и комментарий
+  const open = !row.archived_at && (row.stage === 'new' || row.stage === 'work');
   return {
     edit: open && (boss(staff) || own),
     start: row.stage === 'new' && (mine || boss(staff)),
     done: open && (mine || own || boss(staff)),
     cancel: open && (own || boss(staff)),
-    reopen: !open && (own || mine || boss(staff)),
+    reopen: !open && !row.archived_at && (own || mine || boss(staff)),
     comment: true,
-    move: boss(staff) || own || mine
+    move: !row.archived_at && (boss(staff) || own || mine),
+    // Архив и удаление — владелец и админ
+    archive: boss(staff) && !row.archived_at,
+    restore: boss(staff) && Boolean(row.archived_at),
+    remove: boss(staff)
   };
 }
 
@@ -75,20 +85,24 @@ export function taskView(row, staff) {
     id: row.id, internal: true, createdAt: row.created_at, from: row.created_by_name || row.created_by_email, fromEmail: row.created_by_email,
     to: row.assignee_name || row.assignee_email || null, toEmail: row.assignee_email || null,
     title: row.title, details: row.details || '', due: row.due || null, priority: row.priority, stage: row.stage, stageAt: row.stage_at,
+    archived: Boolean(row.archived_at),
     mine: row.assignee_email === staff.email, own: row.created_by_email === staff.email,
     notes: q.notes.all(row.id).map((n) => ({ at: n.at, by: n.by_name || n.by_email, kind: n.kind, text: n.text || '' })),
     actions: rights(row, staff)
   };
 }
 
-/** Внутренние заявки, которые видит сотрудник: открытые и закрытые за последние 30 дней */
-export function tasksFor(staff) {
+/**
+ * Внутренние заявки, которые видит сотрудник: открытые и закрытые за последние 30 дней.
+ * Архивные — только если попросили (вкладка «Заявки» → «Архив»)
+ */
+export function tasksFor(staff, { archived = false } = {}) {
   const since = new Date(Date.now() - 30 * 86400000).toISOString();
-  return q.recent.all(since).filter((r) => visible(r, staff)).map((r) => taskView(r, staff));
+  return q.recent.all(since).filter((r) => visible(r, staff) && (archived || !r.archived_at)).map((r) => taskView(r, staff));
 }
 
 /** Новых (ещё не взятых) мне — для значка на вкладке */
-export const myNewTasks = (staff) => q.recent.all(now()).filter((r) => r.stage === 'new' && r.assignee_email === staff.email).length;
+export const myNewTasks = (staff) => q.recent.all(now()).filter((r) => r.stage === 'new' && !r.archived_at && r.assignee_email === staff.email).length;
 
 /* ------------------------------------------------------------ Оповещения */
 
@@ -228,6 +242,34 @@ export async function commentTask(staff, body) {
   return row;
 }
 
+/** В архив / из архива (владелец и админ) */
+export function archiveTask(staff, body) {
+  const row = rowFor(staff, body.id);
+  const on = body.archived !== false;
+  if (!(on ? rights(row, staff).archive : rights(row, staff).restore)) throw new TaskError('not_yours', 403);
+  q.archive.run(on ? now() : null, now(), row.id);
+  q.note.run(row.id, now(), staff.email, nameOf(staff), on ? 'archive' : 'restore', null);
+  console.log(`Internal request T-${row.id}: ${on ? 'archived' : 'restored'} by ${staff.email}`);
+  return q.get.get(row.id);
+}
+
+/** Удалить совсем (владелец и админ): заявку и её историю */
+export function deleteTask(staff, body) {
+  const row = rowFor(staff, body.id);
+  if (!rights(row, staff).remove) throw new TaskError('not_yours', 403);
+  db.raw.exec('BEGIN');
+  try {
+    q.removeNotes.run(row.id);
+    q.remove.run(row.id);
+    db.raw.exec('COMMIT');
+  } catch (err) {
+    db.raw.exec('ROLLBACK');
+    throw err;
+  }
+  console.log(`Internal request T-${row.id} deleted by ${staff.email}`);
+  return { id: row.id };
+}
+
 /* ------------------------------------------------------------ API */
 
 async function handle(res, fn) {
@@ -242,7 +284,7 @@ async function handle(res, fn) {
 
 /** GET /api/staff/tasks — мои внутренние заявки (владелец/админ — все) и кому можно поставить */
 export async function tasksRoute(staff, req, res) {
-  sendJson(res, 200, { tasks: tasksFor(staff), assignees: assignees(), me: staff.email, all: boss(staff) });
+  sendJson(res, 200, { tasks: tasksFor(staff, { archived: true }), assignees: assignees(), me: staff.email, all: boss(staff) });
 }
 export const tasksSave = async (staff, req, res) => { const body = await readJson(req, 32 * 1024); return handle(res, () => (body.id ? updateTask(staff, body) : createTask(staff, body))); };
 export const tasksStage = async (staff, req, res) => { const body = await readJson(req, 16 * 1024); return handle(res, () => stageTask(staff, body)); };
@@ -258,4 +300,6 @@ export async function tasksNotifyRoute(staff, req, res) {
   sendJson(res, 200, { ...taskNotify(), tgGroup: Boolean(telegramEnabled && getStaffChatId()), waGroup: wa.groupSubject || null, waConnected: Boolean(wa.connected) });
 }
 
+export const tasksArchive = async (staff, req, res) => { const body = await readJson(req, 4 * 1024); return handle(res, () => archiveTask(staff, body)); };
+export const tasksDelete = async (staff, req, res) => { const body = await readJson(req, 4 * 1024); return handle(res, () => deleteTask(staff, body)); };
 export const tasksComment = async (staff, req, res) => { const body = await readJson(req, 16 * 1024); return handle(res, () => commentTask(staff, body)); };

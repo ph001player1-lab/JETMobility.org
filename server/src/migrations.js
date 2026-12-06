@@ -1182,6 +1182,11 @@ function chatTranslations(db) {
   )`);
 }
 
+function internalArchive(db) {
+  const cols = db.prepare('PRAGMA table_info(internal_requests)').all().map((c) => c.name);
+  if (!cols.includes('archived_at')) db.exec('ALTER TABLE internal_requests ADD COLUMN archived_at TEXT');
+}
+
 export const MIGRATIONS = [
   { version: 1, name: 'схема на декабрь 2026', up: schema2026 },
   { version: 2, name: 'индексы по времени для игры', up: gameTimeIndexes },
@@ -1189,7 +1194,8 @@ export const MIGRATIONS = [
   { version: 4, name: 'расстановка блоков игры', up: gameLayouts },
   { version: 5, name: 'объединённые заявки', up: requestMerged },
   { version: 6, name: 'фото в переписке', up: chatMediaRef },
-  { version: 7, name: 'перевод переписки', up: chatTranslations }
+  { version: 7, name: 'перевод переписки', up: chatTranslations },
+  { version: 8, name: 'архив внутренних заявок', up: internalArchive }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

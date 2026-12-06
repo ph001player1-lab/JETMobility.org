@@ -78,7 +78,7 @@ import { botsOverview, botsChats, botsChat, botsChatSend, botsChatHold, botsChat
 import { chatForRequest } from './botChats.js';
 import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm } from './requestDeals.js';
 import { mergeCandidates, mergeRequests, MergeError } from './requestMerge.js';
-import { tasksRoute, tasksSave, tasksStage, tasksComment, tasksNotifyRoute } from './internalRequests.js';
+import { tasksRoute, tasksSave, tasksStage, tasksComment, tasksArchive, tasksDelete, tasksNotifyRoute } from './internalRequests.js';
 import { assistantRoute, assistantAsk, assistantClear, assistantLog, assistantFile } from './assistant.js';
 import { getProposal, proposalView, prepareFix, closeProposal, ProposalError } from './fleetProposals.js';
 import { prefsOf, prefsSelf, prefsStaff } from './staffPrefs.js';
@@ -1255,6 +1255,8 @@ const ROUTES = {
   'POST /api/staff/tasks/save': signedIn(tasksSave),
   'POST /api/staff/tasks/stage': signedIn(tasksStage),
   'POST /api/staff/tasks/comment': signedIn(tasksComment),
+  'POST /api/staff/tasks/archive': signedIn(tasksArchive),
+  'POST /api/staff/tasks/delete': signedIn(tasksDelete),
   'GET /api/staff/settings/tasks': signedIn(tasksNotifyRoute),
   // «Помощник» — помощник сотрудников (в рамках роли)
   'GET /api/staff/assistant': signedIn(assistantRoute),

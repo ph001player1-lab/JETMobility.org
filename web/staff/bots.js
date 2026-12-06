@@ -343,7 +343,7 @@
           <label class="bt-round bt-round--plus" title="${esc(t('bt.photo'))}" aria-label="${esc(t('bt.photo'))}">＋<input type="file" accept="image/*" data-bt-photo hidden></label>
           <textarea class="bt-bar__text" name="text" rows="1" placeholder="${esc(t(ctx.mic && ctx.mic.available() ? 'bt.mic' : 'bt.typeHere'))}"></textarea>
           ${ctx.mic && ctx.mic.available() ? `<button type="button" class="bt-round bt-round--mic" data-bt-mic aria-label="${esc(t('bt.mic'))}" title="${esc(t('bt.mic'))}">🎙</button>` : ''}
-          <button type="submit" class="bt-round bt-round--send" aria-label="${esc(t('bt.send'))}" disabled>↑</button>
+          <button type="submit" class="bt-round bt-round--send" aria-label="${esc(t(st.preview?.text ? 'bt.tr.sendTr' : 'bt.send'))}" title="${esc(t(st.preview?.text ? 'bt.tr.sendTr' : 'bt.send'))}" disabled>↑</button>
         </form>
         <div class="bt-bar__note">${st.image ? `📷 ${esc(st.image.name)} <button type="button" class="link" data-bt-photo-drop>${esc(t('bt.remove'))}</button> · ` : ''}<span class="muted jr-small">${esc(t('bt.signNote'))}</span>
           ${st.chatMsg ? `<span class="md-status is-${st.chatMsg.kind}">${esc(st.chatMsg.text)}</span>` : ''}</div>`;
@@ -358,7 +358,7 @@
           <div class="bt-preview__head">🌐 ${esc(p.text ? t('bt.tr.willSend', { lang: p.language || '?' }) : t('bt.tr.failed'))}</div>
           ${p.text ? `<div class="bt-preview__text" lang="">${esc(p.text).replace(/\n/g, '<br>')}</div>` : ''}
           <div class="bt-preview__btns">
-            ${p.text ? `<button type="button" class="btn btn--small btn--primary" data-bt-tr-send>${esc(t('bt.tr.sendTr'))}</button>` : ''}
+            ${p.text ? `<button type="button" class="btn btn--small btn--primary" data-bt-tr-send>${esc(t('bt.tr.sendTr'))} ↑</button>` : ''}
             <button type="button" class="btn btn--small" data-bt-tr-asis>${esc(t('bt.tr.asIs'))}</button>
             <button type="button" class="btn btn--small" data-bt-tr-cancel>${esc(t('bt.tr.cancel'))}</button>
           </div></div>`;

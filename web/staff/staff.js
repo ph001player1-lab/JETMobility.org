@@ -620,7 +620,7 @@
   function newRequestsCount() {
     // Новые клиентские и новые внутренние, поставленные мне
     return state.requests.filter((r) => r.status === 'new' && !r.archived).length
-      + (state.tasks || []).filter((x) => x.stage === 'new' && x.mine).length;
+      + (state.tasks || []).filter((x) => x.stage === 'new' && x.mine && !x.archived).length;
   }
 
   /** Имя и роль в строке состояния: «Николай · Админ» */
@@ -2387,7 +2387,7 @@
   /* -------------------------------------------------------------- Requests */
 
   function renderRequests() {
-    const archivedCount = state.requests.filter((r) => r.archived).length;
+    const archivedCount = state.requests.filter((r) => r.archived).length + (state.tasks || []).filter((x) => x.archived).length;
     const board = state.reqView === 'board';
     const views = ['list', 'board'].map((v) => `<button type="button" class="chip" data-rq-view="${v}" aria-pressed="${state.reqView === v}">${v === 'list' ? '☰' : '▦'} ${esc(t(`rq.${v}`))}</button>`).join('');
     const mine = `<button type="button" class="chip" data-rq-mine aria-pressed="${state.reqMine}">👤 ${esc(t('rq.mine'))}</button>`;
@@ -2405,8 +2405,10 @@
     const types = client ? ['all', 'client', 'internal'].map((x) => `<button type="button" class="chip" data-rq-type="${x}" aria-pressed="${type === x}">${esc(t(`rt.type.${x}`))}</button>`).join('') : '';
     const newTask = `<button type="button" class="btn btn--small btn--primary rt-new" data-rt-new>＋ ${esc(t('rt.new'))}</button>`;
     const shown = type === 'internal' ? [] : list;
-    const statusOk = (x) => (state.reqFilter === 'new' ? x.stage === 'new' : state.reqFilter === 'taken' ? x.stage === 'work' : state.reqFilter === 'archive' ? false : true);
-    const tasks = type === 'client' ? [] : (state.tasks || []).filter((x) => (!state.reqMine || x.mine) && (board || statusOk(x)));
+    const archiveView = state.reqFilter === 'archive' && !board;
+    const statusOk = (x) => (state.reqFilter === 'new' ? x.stage === 'new' : state.reqFilter === 'taken' ? x.stage === 'work' : true);
+    // Внутренние в архиве — только в «Архиве»; в остальных списках и на доске их нет
+    const tasks = type === 'client' ? [] : (state.tasks || []).filter((x) => (!state.reqMine || x.mine) && (archiveView ? x.archived : !x.archived && (board || statusOk(x))));
     if (board) {
       return `<div class="chips rq-bar">${views}${mine}${types ? `<span class="rq-bar__sep"></span>${types}` : ''}</div>${newTask}${flash}
         ${state.reqMsg ? `<p class="md-status is-error" role="status">${esc(state.reqMsg)}</p>` : ''}
@@ -2415,7 +2417,7 @@
     // Список: сначала открытые внутренние (просроченные — первыми), потом клиентские
     const open = tasks.filter((x) => x.stage === 'new' || x.stage === 'work').sort((a, b) => Number(reqcrm.overdue(b)) - Number(reqcrm.overdue(a)) || (a.due || '9').localeCompare(b.due || '9'));
     const closed = tasks.filter((x) => x.stage === 'done' || x.stage === 'lost');
-    const taskHtml = [...open, ...(state.reqFilter === 'all' ? closed.slice(0, 10) : [])].map(reqcrm.taskCard).join('');
+    const taskHtml = (archiveView ? tasks : [...open, ...(state.reqFilter === 'all' ? closed.slice(0, 10) : [])]).map(reqcrm.taskCard).join('');
     if (!client) {
       return `<div class="chips rq-bar">${views}${mine}</div>${newTask}${flash}
         <div class="list">${taskHtml || `<div class="empty">${esc(t('rt.none'))}</div>`}</div>`;

@@ -212,6 +212,10 @@
       if (a.reopen) b.push(`<button type="button" class="btn btn--small" data-rt-stage="work" data-rt-id="${x.id}">↩ ${esc(t('rt.reopen'))}</button>`);
       if (st.taskComment !== x.id) b.push(`<button type="button" class="btn btn--small" data-rt-comment="${x.id}">💬 ${esc(t('req.comment'))}</button>`);
       if (a.cancel) b.push(`<button type="button" class="btn btn--small btn--danger-text" data-rt-cancel="${x.id}">✖ ${esc(t('rt.cancel'))}</button>`);
+      // Владелец и админ: в архив / из архива, удалить совсем
+      if (a.archive) b.push(`<button type="button" class="btn btn--small" data-rt-archive="${x.id}" data-on="1">${esc(t('req.toArchive'))}</button>`);
+      if (a.restore) b.push(`<button type="button" class="btn btn--small" data-rt-archive="${x.id}" data-on="0">${esc(t('req.restore'))}</button>`);
+      if (a.remove) b.push(`<button type="button" class="btn btn--small btn--danger-text" data-rt-delete="${x.id}">${esc(t('req.delete'))}</button>`);
       const form = st.taskComment === x.id ? `<form class="req-note-form" data-rt-comment-form="${x.id}">
           <textarea class="search" name="text" rows="2" maxlength="2000" required placeholder="${esc(t('rt.commentPh'))}"></textarea>
           <div class="req__actions"><button type="submit" class="btn btn--small btn--primary">${esc(t('req.commentSave'))}</button>
@@ -227,6 +231,7 @@
             <span class="req__id">${esc(taskNo(x))}</span>
             <span class="pill rq-pill rq-pill--${x.stage === 'lost' ? 'lost' : x.stage}">${esc(taskStageName(x.stage))}</span>
             <span class="pill rq-pill--internal">🗂 ${esc(t('rt.internal'))}</span>
+            ${x.archived ? `<span class="pill">${esc(t('req.archivedPill'))}</span>` : ''}
             ${prioPill(x)}
             <span class="req__time">${esc(ctx.dateTime(x.createdAt))}</span>
           </div>
@@ -335,6 +340,19 @@
       if ((b = el.closest('[data-rt-edit]'))) { Object.assign(st, { mode: 'taskEdit', id: Number(b.dataset.rtEdit), msg: null, busy: false }); paint(); return true; }
       if ((b = el.closest('[data-rt-done]'))) { Object.assign(st, { mode: 'taskDone', id: Number(b.dataset.rtDone), msg: null, busy: false }); paint(); return true; }
       if ((b = el.closest('[data-rt-cancel]'))) { Object.assign(st, { mode: 'taskCancel', id: Number(b.dataset.rtCancel), msg: null, busy: false }); paint(); return true; }
+      if ((b = el.closest('[data-rt-archive]'))) {
+        const on = b.dataset.on === '1';
+        b.disabled = true;
+        taskCall('/tasks/archive', { id: Number(b.dataset.rtArchive), archived: on }, t(on ? 'rt.archivedOk' : 'rt.restoredOk')).then((ok) => { if (ok && dialogEl().open && st.mode === 'task') dialogEl().close(); });
+        return true;
+      }
+      if ((b = el.closest('[data-rt-delete]'))) {
+        const x = taskById(Number(b.dataset.rtDelete));
+        if (!window.confirm(t('rt.deleteConfirm', { no: x ? taskNo(x) : b.dataset.rtDelete }))) return true;
+        b.disabled = true;
+        taskCall('/tasks/delete', { id: Number(b.dataset.rtDelete) }, t('rt.deletedOk')).then((ok) => { if (ok && dialogEl().open) dialogEl().close(); });
+        return true;
+      }
       if ((b = el.closest('[data-rt-stage]'))) { b.disabled = true; taskCall('/tasks/stage', { id: Number(b.dataset.rtId), stage: b.dataset.rtStage }); return true; }
       if ((b = el.closest('[data-rt-comment]'))) { st.taskComment = Number(b.dataset.rtComment); if (dialogEl().open && st.mode === 'task') paint(); else ctx.rerender(); return true; }
       if (el.closest('[data-rt-comment-cancel]')) { st.taskComment = null; if (dialogEl().open && st.mode === 'task') paint(); else ctx.rerender(); return true; }
