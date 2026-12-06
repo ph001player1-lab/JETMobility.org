@@ -68,7 +68,7 @@
       dlg = document.createElement('dialog');
       dlg.id = 'op-dialog';
       dlg.className = 'sheet op-sheet';
-      dlg.addEventListener('close', () => { st.open = false; stopPoll(); flushSave(); ctx.onClosed?.(); });
+      dlg.addEventListener('close', () => { st.open = false; stopPoll(); flushSave(); ctx.onContext?.(null); ctx.onClosed?.(); });
       dlg.addEventListener('click', onClick);
       dlg.addEventListener('change', onChange);
       dlg.addEventListener('input', onInput);
@@ -118,6 +118,9 @@
 
     function render() {
       if (!dlg) return;
+      // Для «Игры»: какая операция открыта и с какой техникой (персонаж идёт к ней)
+      const cf = st.open && st.view === 'draft' && !st.done ? st.draft?.form : null;
+      ctx.onContext?.(st.open && st.view === 'draft' && !st.done ? { kind: cf?.kind || st.draft?.hint || null, vehicleId: cf?.vehicleId || null } : null);
       // Бронь: техника и даты известны — цена по «Прайсу» (один раз на каждую новую пару)
       const bf = st.view === 'draft' && !st.done ? st.draft?.form : null;
       if (bf?.kind === 'booking') {

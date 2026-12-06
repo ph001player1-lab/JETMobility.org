@@ -283,7 +283,7 @@ const foam = [];
 
 /* ---------- спрайты ---------- */
 const LOOK_SHOES = '#1c1a18';
-// Человечек ~16 пикселей: ноги, тело, руки, голова; позы: stand, walk, sit, sad, ride, repair, megaphone, lie, swim
+// Человечек ~16 пикселей: ноги, тело, руки, голова; позы: stand, walk, sit, sad, ride, repair, megaphone, phone, lie, swim
 function drawPerson(a, sx, sy) {
   const L = a.look;
   sx = Math.round(sx); sy = Math.round(sy);
@@ -343,6 +343,11 @@ function drawPerson(a, sx, sy) {
   if (pose === 'megaphone' && !walking) {
     const mx = sx + (f > 0 ? 4 : -9), my = hy + 2;
     px(mx, my, 6, 3, '#c9ced6'); px(f > 0 ? mx + 5 : mx - 1, my - 1, 2, 5, '#e8ecf1'); px(f > 0 ? mx - 1 : mx + 5, my + 1, 1, 1, '#3a3f47');
+  } else if (pose === 'phone') {
+    // телефон: стоит — у лица (снимает или говорит), идёт — в руке перед собой
+    const phx = sx + (f > 0 ? 3 : -4), phy = walking ? waist - 4 : hy + 3;
+    if (!walking) px(sx + (f > 0 ? 4 : -5), hy + 5, 1, 3, L.skin);
+    px(phx, phy, 2, 3, '#22252b'); px(phx, phy, 2, 1, '#7fd3ff');
   } else if (a.carry) drawCarry(a.carry, hand[0], hand[1]);
   if (pose === 'repair') { px(sx + (f > 0 ? 5 : -7), waist - 5 + swing, 3, 1, '#bfc5cc'); px(sx + (f > 0 ? 7 : -7), waist - 6 + swing, 1, 3, '#bfc5cc'); }
   a.hit = [sx - 6, hy - 3, sx + 6, sy + 1];
@@ -355,6 +360,7 @@ function drawCarry(kind, x, y) {
   else if (kind === 'keys') { px(x, y, 2, 2, '#ffd34d'); px(x + 2, y + 1, 2, 1, '#c9ced6'); }
   else if (kind === 'receipt') { px(x, y, 2, 4, '#ffffff'); }
   else if (kind === 'phone') { px(x, y, 2, 3, '#22252b'); px(x, y, 2, 1, '#7fd3ff'); }
+  else if (kind === 'cup') { px(x, y, 3, 3, '#f4f1ea'); px(x, y, 3, 1, '#6b3e1f'); px(x + 3, y + 1, 1, 1, '#f4f1ea'); }
 }
 
 /* ---------- техника: кузов по модели и настоящий цвет ----------
@@ -1466,12 +1472,13 @@ const doorPoint = () => { const p = iso(DOOR.out[0], DOOR.out[1]); return [p[0],
  *   photo   — вспышка фото: у маркетолога новый пост (новый источник в «Маркетинге»);
  *   bot     — бот отвечает: клиент написал боту — пузырь чата над роботом у входа;
  *   alarm   — тревога: просрочка, «нужен ремонт», ошибка во «Входящих», заявка ждёт 20 минут — красная табличка;
- *   rest    — перерыв: «☕ Перерыв» в своей карточке — на диван или шезлонг (и отдых после 30 минут без дел).
+ *   rest    — перерыв: «☕ Перерыв» в своей карточке — на диван или шезлонг; 15 минут без дел — кофе, 45 — пляж;
+ *   act     — дело у техники: вспышки фото, «🔍» осмотр, «🔧» ремонт, клиент у стойки (сама фигурка идёт туда всегда).
  */
 const ANIMS = {
   alarm: { pri: 0, important: true }, safe: { pri: 1, important: true }, invest: { pri: 1, important: true },
   agent: { pri: 2, important: true }, request: { pri: 2, important: true },
-  lift: { pri: 3 }, courier: { pri: 3 }, photo: { pri: 3 }, bot: { pri: 3 }, doc: { pri: 3 }, misc: { pri: 3 }, owner: { pri: 4 }, rest: { pri: 4 }
+  lift: { pri: 3 }, courier: { pri: 3 }, photo: { pri: 3 }, bot: { pri: 3 }, doc: { pri: 3 }, misc: { pri: 3 }, owner: { pri: 4 }, rest: { pri: 4 }, act: { pri: 3 }
 };
 const ANIM_MODES = { all: ['🎬', trRu('Анимации: все')], important: ['⭐', trRu('Анимации: только важные')], off: ['⏸', trRu('Анимации: выкл.')] };
 // Таблички: все → скрыть → только важные (сотрудники, ошибки и предупреждения) → все
@@ -1659,7 +1666,7 @@ const COURIER_END = ['NW3', 'W40', 'S5', 'F50', 'BX'];
 function courierAnim(items) {
   const e = items[0];
   // курьер отдыхает — его позовут (с пляжа или с перерыва), потом поедет
-  const list = staffList().filter((x) => x.role === 'delivery' && present(x) && ['work', 'rest', 'break'].includes(x.state) && !queued(x));
+  const list = staffList().filter((x) => x.role === 'delivery' && present(x) && ['work', 'rest', 'break', 'wait', 'roam', 'act'].includes(x.state) && !queued(x));
   const a = list.find((x) => e.staffId && x.sid === e.staffId) || list.find((x) => !x.busy) || list[0];
   if (!a) return;
   play('courier', [a], () => courierTrip(a, e, items.length));
@@ -1742,6 +1749,8 @@ function* takeBreak(a) {
 
 /* ---------- сценарии ---------- */
 const RUN = [], QUEUE = [];
+// Эти сцены уступают человека любой другой: отдых, перерыв, ожидание, прогулка с телефоном, дело у техники
+const SOFT_SCENES = new Set(['rest', 'break', 'idle', 'roam', 'act']);
 function play(name, need, make) { QUEUE.push({ name, need: [...new Set(need.filter(Boolean))], make }); }
 function tryStart() {
   for (let i = 0; i < QUEUE.length; i++) {
@@ -1751,7 +1760,7 @@ function tryStart() {
       const sc = { name: q.name, actors: q.need, gen: q.make(), wait: null };
       q.need.forEach((a) => { a.busy = sc; a.wanted = false; });
       RUN.push(sc);
-    } else q.need.forEach((a) => { if (a.busy && (a.busy.name === 'rest' || a.busy.name === 'break')) a.wanted = true; });
+    } else q.need.forEach((a) => { if (a.busy && SOFT_SCENES.has(a.busy.name)) a.wanted = true; });
   }
 }
 function stepScenarios() {
@@ -1848,7 +1857,7 @@ function* leave(a) {
   parkAtHouse(v, h, 'home');
   a.hidden = true; a.state = 'off';
 }
-/* --- отдых: 30 минут без действий — санук, на пляж (очередь задач видна над головой) --- */
+/* --- «вне зоны»: 45 минут без действий — санук, на пляж (очередь задач видна над головой) --- */
 const BEACH_SPOTS = () => BEACH;
 function* rest(a) {
   a.state = 'rest';
@@ -1867,6 +1876,175 @@ function* rest(a) {
   bubble(a, '🏃', 1.5);
   yield stroll(a, walkRoute([a.x, a.y], a.home.p, a.home.via), 2.2);
   a.pose = a.home.pose; a.face = a.home.face; a.state = 'work';
+}
+
+/* --- «живой» персонаж: режим по работе в портале (сервер: mode, act, live) ---
+ * pc — за своим местом; phone — с телефоном ходит по территории; still и work — на своём месте;
+ * wait — 15 минут без действий: кофе на диване или в шоуруме; away — 45 минут: «вне зоны», пляж.
+ * Дело (act) — фото техники, осмотр повреждений, ремонт, клиент у стойки — важнее режима:
+ * не меньше 20 секунд и не дольше 3 минут, потом персонаж возвращается к своему режиму. */
+const MODE_STATE = { away: 'rest', wait: 'wait', phone: 'roam' };
+const ACT_MIN_S = 20, ACT_FACT_S = 26, ACT_MAX_S = 180;
+function modeOf(a) {
+  if (a.mode) return a.mode;
+  // сервер без режима (старая версия): по времени без действий
+  const idle = idleMin(a);
+  return idle === null ? 'work' : idle >= 45 ? 'away' : idle >= 15 ? 'wait' : 'work';
+}
+function* waitScene(a) {
+  a.state = 'wait';
+  if (a.home.desk) DESKS[a.home.desk].on = false;
+  const sofa = SOFA.find((x) => !x.who);
+  if (sofa) sofa.who = a;
+  a.pose = 'stand'; a.carry = 'cup';
+  bubble(a, '☕', 2);
+  yield stroll(a, walkRoute([a.x, a.y], sofa ? sofa.p : pick(SHOWROOM)));
+  a.pose = sofa ? 'sit' : 'stand'; a.face = 1; a.back = false;
+  yield () => a.wanted || !a.present || modeOf(a) !== 'wait';
+  if (sofa && sofa.who === a) sofa.who = null;
+  a.pose = 'stand'; a.carry = null;
+  if (!a.present) return;
+  // ещё дольше без дел — сразу на пляж, не заходя на своё место; иначе — снова за работу (на место идёт сам)
+  if (!a.wanted && modeOf(a) === 'away') { a.restAt = nowMs(); yield* rest(a); return; }
+  a.state = 'work';
+}
+function roamPoints(a) {
+  const pts = VEH.filter((v) => v.slot && !v.claim && !v.hidden && !v.path.length).slice(0, 40).map(nearPoint);
+  if (a.role === 'service') pts.push([11.75, 21.3], [12.6, 21.3]);
+  pts.push(DOOR.out.slice(), ...SHOWROOM.slice(0, 3));
+  return pts;
+}
+// Идти, пока не позвали: позвали (дело, уход, режим сменился) — останавливается сразу, а не в конце пути
+function* walkUntil(a, pts, mul, stop) {
+  const done = walk(a, pts, mul);
+  yield () => done() || stop();
+  if (stop()) a.path = [];
+}
+function* roam(a) {
+  a.state = 'roam';
+  if (a.home.desk) DESKS[a.home.desk].on = false;
+  a.pose = 'phone';
+  bubble(a, '📱', 1.6);
+  const stop = () => a.wanted || !a.present || modeOf(a) !== 'phone';
+  for (let i = 0; i < 40 && !stop(); i++) {
+    yield* walkUntil(a, walkRoute([a.x, a.y], pick(roamPoints(a))), 0.75, stop);
+    if (stop()) break;
+    a.pose = 'phone';
+    if (Math.random() < 0.45) bubble(a, pick(['📱', '💬', '📋', '👍']), 1.6);
+    const until = S.gt + rnd(6, 12);
+    yield () => S.gt >= until || stop();
+  }
+  a.pose = 'stand';
+  if (a.present) a.state = 'work';
+}
+
+/* --- дело у техники и у стойки (act): что человек делает прямо сейчас --- */
+const ACT_DONE = new Map();   // сотрудник → дело, которое уже показали
+const SHOTS = new Map();      // госномер → когда снимали (фото выдачи и приёма — вспышки в сцене)
+const recentShots = (v) => Math.abs(nowMs() - (SHOTS.get(plateKey(v.plate)) || 0)) < 10 * 60000;
+function actVehicle(act) {
+  const v = act.plate ? VEH.find((x) => plateKey(x.plate) === plateKey(act.plate))
+    : act.vehicleId ? VEH.find((x) => x.data && x.data.vehicleId === act.vehicleId) : null;
+  // подойти можно только к технике на территории: стоянка, гараж, подъёмник
+  return v && !v.hidden && !v.claim && !v.path.length && (v.slot || v.gspot || LIFT.v === v) ? v : null;
+}
+function besideVeh(v, k = 0) {
+  const p = v.slot ? nearPoint(v) : [v.x + 0.55, v.y + 0.35];
+  const d = [0, 0.3, -0.3][k % 3];
+  return v.slot ? [p[0] + d, p[1]] : [p[0] + d, p[1] + d / 2];
+}
+function faceTo(a, v) {
+  const dx = v.x - a.x, dy = v.y - a.y;
+  a.face = dx - dy >= 0 ? 1 : -1; a.back = dx + dy < -0.2;
+}
+const actFlash = (at) => { if (animOn('act')) FLASH.push({ at, t: 0 }); };
+function startAct(a, act) {
+  if (!act || ACT_DONE.get(a.sid) === act.id) return;
+  if (!a.onShift || !present(a) || ['queued', 'arriving', 'leaving', 'off'].includes(a.state)) return;
+  ACT_DONE.set(a.sid, act.id);
+  // игру открыли позже: факт старше 2 минут уже закончился
+  if (act.fact && nowMs() - Date.parse(act.at) > 2 * 60000) return;
+  play('act', [a], () => actScene(a, act));
+}
+function* actScene(a, act) {
+  const start = S.gt;
+  a.state = 'act'; a.actNow = act;
+  if (a.home.desk) DESKS[a.home.desk].on = false;
+  // время дела — с момента, когда дошёл до места (more.here()): факт — около 25 секунд;
+  // намерение (открыта «＋ Операция») — пока открыта, не меньше 20 секунд; всё вместе — не дольше 3 минут
+  let t0 = null;
+  const more = () => {
+    if (!a.present || a.wanted || S.gt - start > ACT_MAX_S) return false;
+    const t = t0 === null ? 0 : S.gt - t0;
+    if (t < ACT_MIN_S) return true;
+    return act.fact ? t < ACT_FACT_S : Boolean(a.act && a.act.id === act.id);
+  };
+  more.here = () => { if (t0 === null) t0 = S.gt; };
+  try {
+    if (act.kind === 'counter') yield* counterAct(a, act, more);
+    else if (act.kind === 'service') yield* serviceAct(a, actVehicle(act), more);
+    else yield* vehicleAct(a, act, actVehicle(act), more);
+  } finally {
+    a.actNow = null; a.carry = null;
+    if (a.pose === 'phone' || a.pose === 'repair') a.pose = 'stand';
+    if (a.state === 'act') a.state = 'work';
+  }
+}
+// Фото и осмотр: идёт к технике, снимает со вспышкой, обходит её; повреждение — «🔍» и красная надпись
+function* vehicleAct(a, act, v, more) {
+  const damage = act.kind === 'damage';
+  bubble(a, act.fact ? (damage ? '⚠️' : '📸') : '📋', 2);
+  // техники на территории нет (в аренде, у знакомого) — снимает у входа
+  yield walk(a, walkRoute([a.x, a.y], v ? besideVeh(v) : DOOR.out.slice()), 1.3);
+  more.here();
+  a.pose = 'phone';
+  if (damage) floatText(anchor(v || a, 10), `⚠ ${trRu('повреждение')}${act.plate ? ` ${act.plate}` : ''}`, '#ff8a80');
+  let k = 0;
+  while (more()) {
+    if (v) faceTo(a, v);
+    if (damage && k % 2 === 0) bubble(a, '🔍', 1.6);
+    actFlash(v ? anchor(v, 6) : anchor(a, 6));
+    yield wait(rnd(2.4, 3.6));
+    k++;
+    if (v && k % 3 === 0 && more()) { yield walk(a, [besideVeh(v, k / 3)], 0.6); a.pose = 'phone'; }
+  }
+}
+// Ремонт: механик — у техники с ключом; остальные (расход на ремонт) — с чеком у гаража
+function* serviceAct(a, v, more) {
+  const mech = a.role === 'service';
+  bubble(a, '🔧', 2);
+  yield walk(a, walkRoute([a.x, a.y], v ? besideVeh(v) : [11.75, 21.3]), 1.3);
+  more.here();
+  a.carry = mech ? 'tool' : 'receipt';
+  if (v) faceTo(a, v);
+  a.pose = mech ? 'repair' : 'phone';
+  while (more()) {
+    if (animOn('act') && Math.random() < 0.35) bubble(a, pick(mech ? ['🔧', '🔩', '🛠️'] : ['🧾', '📸', '🔧']), 1.6);
+    yield wait(rnd(3, 5));
+  }
+}
+// Бронь: клиент садится к столу (без стола — встреча в шоуруме), разговор, клиент уходит
+function* counterAct(a, act, more) {
+  const desk = a.home && a.home.client;
+  const place = desk ? a.home.p : SHOWROOM[0];
+  bubble(a, act.fact ? '📅' : '📋', 2);
+  yield walk(a, walkRoute([a.x, a.y], place, desk ? a.home.via : undefined), 1.3);
+  a.pose = desk ? a.home.pose : 'stand'; a.face = desk ? a.home.face : 1; a.back = false;
+  if (a.home.desk) DESKS[a.home.desk].on = true;
+  const c = newClient({ x: DOOR.out[0], y: DOOR.out[1] });
+  bubble(c, '🙋', 2);
+  yield walk(c, walkRoute([c.x, c.y], desk || [place[0] + 0.5, place[1] + 0.2]));
+  if (desk) { c.pose = 'sit'; c.back = true; c.face = 1; }
+  more.here();
+  bubble(a, '🙂', 1.6); bubble(c, pick(['📅?', '🛵?', '🚗?']), 2);
+  let k = 0;
+  while (more()) {
+    yield wait(rnd(3.5, 5));
+    if (animOn('act')) bubble(k % 2 ? c : a, pick(k % 2 ? ['👍', '🤔', '🙂', '💬'] : ['📅', '💬', '✍️', '🧾']), 1.8);
+    k++;
+  }
+  c.pose = 'stand'; c.back = false; bubble(c, '🙏', 1.6);
+  play('clientOut', [], function* () { yield walk(c, walkRoute([c.x, c.y], ENTRY)); removePerson(c); });
 }
 
 /* --- выдача: клиент смотрит технику, договор за столом, ключи у стоянки, уезжает --- */
@@ -1901,12 +2079,14 @@ function* issueScene(v, who) {
     play('issueDesk', [m], function* () { yield* issueDesk(m, v, c, who); done.done = true; });
     yield done.wait;
   }
-  const helper = freeHelper();
+  // ключи у техники отдаёт тот, кто оформил выдачу (иначе — свободный сотрудник выдачи); снимали — вспышки фото
+  const helper = (who && present(who) ? who : null) || freeHelper();
   const near = nearPoint(v);
   if (helper && v.slot) {
     const got = flag();
     play('keys', [helper], function* () {
       yield walk(helper, walkRoute([helper.x, helper.y], [near[0] + 0.35, near[1] + 0.2]));
+      if (recentShots(v)) { helper.pose = 'phone'; faceTo(helper, v); for (let i = 0; i < 2; i++) { actFlash(anchor(v, 6)); yield wait(0.8); } helper.pose = 'stand'; }
       bubble(helper, '🔑'); helper.carry = 'keys'; yield wait(1); helper.carry = null; got.done = true;
     });
     yield walk(c, walkRoute([c.x, c.y], near));
@@ -1942,12 +2122,16 @@ function* returnScene(v, who) {
   const c = newClient({ name: v.data?.client || trRu('Клиент'), x: np[0], y: np[1] });
   if (v.rider) { c.look = v.rider.look; v.rider = null; }
   bubble(c, '🙋', 3);
-  const helper = freeHelper();
+  // осматривает тот, кто принял возврат (иначе — свободный сотрудник выдачи); снимали — вспышки фото
+  const helper = (who && present(who) ? who : null) || freeHelper();
   if (helper) {
     const seen = flag();
     play('inspect', [helper], function* () {
       yield walk(helper, walkRoute([helper.x, helper.y], [np[0] + 0.3, np[1]]));
-      bubble(helper, '🔍', 2); yield wait(1.5); bubble(helper, '👍'); seen.done = true;
+      faceTo(helper, v);
+      bubble(helper, '🔍', 2);
+      if (recentShots(v)) { helper.pose = 'phone'; for (let i = 0; i < 3; i++) { actFlash(anchor(v, 6)); yield wait(0.9); } helper.pose = 'stand'; } else yield wait(1.5);
+      bubble(helper, '👍'); seen.done = true;
     });
     yield seen.wait;
   }
@@ -2164,6 +2348,7 @@ let cursor = null, lastSync = 0, firstSync = true, siteInfo = { online: 0, sourc
 let syncError = null;
 const finSource = () => (finInfo && finInfo.source) || 'report';
 
+const MEDIA_RU = { issue: trRu('выдача'), return: trRu('возврат'), swap: trRu('замена'), service: trRu('сервис'), expense: trRu('расход'), extend: trRu('продление'), other: trRu('прочее') };
 function eventText(e) {
   const who = e.who ? ` · ${e.who}` : '';
   if (e.type === 'status') {
@@ -2182,6 +2367,9 @@ function eventText(e) {
   if (e.type === 'commission') return [`${trRu('Комиссия агенту')} ${money(e.thb)}${e.requestId ? ` · ${trRu('заявка')} №${e.requestId}` : ''}`, trRu('Агенты'), '🤝'];
   if (e.type === 'post') return [`${trRu('Новый пост / источник:')} ${e.name || ''}`, trRu('Маркетинг'), '📸'];
   if (e.type === 'chat') return [`${trRu('Клиент пишет боту')} ${/tele|tg/i.test(e.channel) ? trRu('в Telegram') : trRu('в WhatsApp')}`, trRu('клиентский бот'), '💬'];
+  if (e.type === 'photo') return [`${trRu('Фото техники')}${e.plate ? ` ${e.plate}` : ''}${e.n > 1 ? ` ×${e.n}` : ''}${MEDIA_RU[e.kind] ? ` · ${MEDIA_RU[e.kind]}` : ''}${who}`, trRu('Парк · фотоархив'), '📸'];
+  if (e.type === 'reply') return [`${trRu('Ответ клиенту')} ${/tele|tg/i.test(e.channel) ? trRu('в Telegram') : trRu('в WhatsApp')}${e.n > 1 ? ` ×${e.n}` : ''}${who}`, trRu('Боты · чат из портала'), '💬'];
+  if (e.type === 'stage') return [`${trRu('Сделка')} №${e.requestId}: ${STAGE_RU[e.stage] || e.stage}${who}`, trRu('Заявки · этап'), '📊'];
   return [e.type, '', '•'];
 }
 function playEvent(e) {
@@ -2280,6 +2468,7 @@ function applyState(st) {
       if (Date.parse(e.at) - last < 10 * 60000) { if (!silent) playEvent(e); continue; }
     }
     if ((e.type === 'status' || e.type === 'group') && e.staffId) for (const p of e.plates || [e.plate]) recentWho.set(plateKey(p), e.staffId);
+    if (e.type === 'photo' && e.plate) SHOTS.set(plateKey(e.plate), Date.parse(e.at));
     const [text, src, icon] = eventText(e);
     feed(text, src, icon, e.at);
     if (!silent) playEvent(e);
@@ -2303,6 +2492,9 @@ function applyState(st) {
     if (a.state === 'rest' && la && la > (a.restAt || 0)) a.wanted = true;
     a.lastAction = la;
     a.onShift = s.present;
+    // «живой» режим и дело — с сервера (по работе в портале); режим сменился — уходит с дивана, пляжа, прогулки
+    a.mode = s.mode || null; a.act = s.act || null; a.live = s.live || null;
+    if (['rest', 'wait', 'roam'].includes(a.state) && a.state !== (MODE_STATE[modeOf(a)] || 'work')) a.wanted = true;
     // «☕ Перерыв»: что-то сделал после начала — перерыв закончился
     a.onBreak = s.onBreak && !(la && la > Date.parse(s.onBreak)) ? s.onBreak : null;
   }
@@ -2311,12 +2503,14 @@ function applyState(st) {
   for (const a of staffList()) {
     if (silent || a.fresh) { a.fresh = false; if (!a.busy) { a.present = a.onShift; placeStaff(a); } }
     else if (a.onShift && a.state === 'off' && !a.busy && !queued(a)) { a.state = 'queued'; play('arrive', [a], () => arrive(a)); }
-    else if (!a.onShift && ['work', 'rest', 'break'].includes(a.state)) {
-      if (a.state === 'rest' || a.state === 'break') a.wanted = true;
+    else if (!a.onShift && ['work', 'rest', 'break', 'wait', 'roam', 'act'].includes(a.state)) {
+      if (a.state !== 'work') a.wanted = true;
       play('leave', [a], function* () { yield* leave(a); a.present = false; dropStaffBike(a); });
     }
     // «☕ Перерыв» — идёт на диван или шезлонг
     if (a.onBreak && a.onShift && a.state === 'work' && !a.busy && !queued(a)) play('break', [a], () => takeBreak(a));
+    // дело у техники или у стойки (фото, повреждение, ремонт, бронь)
+    else if (a.act && !a.onBreak) startAct(a, a.act);
   }
   // 3) техника
   carsData = st.cars || [];
@@ -2409,7 +2603,8 @@ async function poll() {
     if (cursor) qs.set('since', cursor);
     if (DESK.as) qs.set('as', DESK.as);
     if (DESK.as && DESK.who) qs.set('who', String(DESK.who));
-    const res = await fetch(`/api/staff/game/state${qs.toString() ? `?${qs}` : ''}`, { credentials: 'same-origin', cache: 'no-store' });
+    const pulseHeader = window.STAFF_PULSE ? { 'X-Staff-Pulse': window.STAFF_PULSE.header() } : {};
+    const res = await fetch(`/api/staff/game/state${qs.toString() ? `?${qs}` : ''}`, { credentials: 'same-origin', cache: 'no-store', headers: pulseHeader });
     if (res.status === 401 || res.status === 403) { syncError = trRu('Нет доступа к «Игре».'); return; }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     applyState(await res.json());
@@ -2468,7 +2663,6 @@ function updateVehicle(v, dt) {
 }
 const atHome = (a) => a.home && Math.hypot(a.x - a.home.p[0], a.y - a.home.p[1]) < 0.06;
 const SHOUTS = [trRu('📣 Скутеры от 250 ฿!'), '📣 Rent a car!', '📣 เช่ารถ ราคาดี!', trRu('📣 Доставка в отель!')];
-const REST_MS = 30 * 60000;
 function updatePerson(a, dt) {
   if (!a.present || a.hidden) { a.moving = false; return; }
   if (a.path.length) {
@@ -2499,8 +2693,11 @@ function updatePerson(a, dt) {
     if (w) { play('toLift', [], () => toLift(w)); return; }
   }
   if (repairing) return;
-  const idleSince = a.lastAction || (a.since ? Date.parse(a.since) : null);
-  if (idleSince && nowMs() - idleSince > REST_MS) { a.restAt = nowMs(); play('rest', [a], () => rest(a)); }
+  // режим: 45 минут без дел — пляж, 15 — кофе, портал с телефона — ходит по территории
+  const m = modeOf(a);
+  if (m === 'away') { a.restAt = nowMs(); play('rest', [a], () => rest(a)); }
+  else if (m === 'wait') play('idle', [a], () => waitScene(a));
+  else if (m === 'phone') play('roam', [a], () => roam(a));
 }
 const TUMBLE = { x: 11.6, y: 15.2, ph: 0, active: false };
 const LATE_SEEN = new Set();
@@ -3074,7 +3271,8 @@ function skipIntro() { if (S.intro) S.intro.t = S.intro.dur + S.intro.hold; }
 let card = null, cardTimer = 0;
 const DOING = { arrive: trRu('идёт на работу'), leave: trRu('уходит домой'), rest: trRu('отдыхает'), issueDesk: trRu('оформляет договор'), returnDesk: trRu('принимает возврат'),
   keys: trRu('отдаёт ключи'), inspect: trRu('осматривает технику'), toLift: trRu('ставит на подъёмник'),
-  courier: trRu('в дороге: доставка или забор'), ownerWalk: trRu('обходит офис'), break: trRu('на перерыве') };
+  courier: trRu('в дороге: доставка или забор'), ownerWalk: trRu('обходит офис'), break: trRu('на перерыве'),
+  idle: trRu('ждёт'), roam: trRu('с телефоном по территории'), act: trRu('занят техникой'), clientOut: trRu('провожает клиента') };
 const HOME_DOING = { manager: trRu('за своим столом'), owner: trRu('в офисе'), finance: trRu('в финансах'), service: trRu('в гараже'), marketing: trRu('зазывает клиентов 📣'), delivery: trRu('у будки выдачи') };
 const hm = (iso) => (iso ? timeOf(iso) : '');
 function idleMin(a) { const s = a.lastAction || (a.since ? Date.parse(a.since) : null); return s ? Math.max(0, Math.round((nowMs() - s) / 60000)) : null; }
@@ -3083,11 +3281,36 @@ function unitStatus(a) {
   if (a.state === 'queued' || a.state === 'arriving') return [trRu('идёт на работу'), 'info'];
   if (a.state === 'leaving') return [trRu('уходит'), ''];
   if (a.state === 'break') return [`☕ ${trRu('перерыв')}${a.onBreak ? ` · ${ageStr(Math.max(0, Math.round((nowMs() - Date.parse(a.onBreak)) / 60000)))}` : ''}${a.tasks.length ? ` · ${trRu('очередь')} ${a.tasks.length}` : ''}`, a.tasks.length ? 'warn' : 'ok'];
-  if (a.state === 'rest') return [`${a.pose === 'swim' ? trRu('купается') : trRu('на пляже')} · ${ageStr(idleMin(a))} ${trRu('без дел')}${a.tasks.length ? ` · ${trRu('очередь')} ${a.tasks.length}` : ''}`, a.tasks.length ? 'warn' : 'ok'];
+  const queue = a.tasks.length ? ` · ${trRu('очередь')} ${a.tasks.length}` : '';
+  if (a.state === 'rest') return [`🏖 ${trRu('вне зоны')} · ${ageStr(idleMin(a))} ${trRu('без дел')}${queue}`, a.tasks.length ? 'warn' : 'ok'];
+  if (a.state === 'wait') return [`☕ ${trRu('ждёт')} · ${ageStr(idleMin(a))} ${trRu('без дел')}${queue}`, a.tasks.length ? 'warn' : 'ok'];
+  if (a.state === 'roam') return [`📱 ${trRu('с телефоном по территории')}`, 'info'];
+  if (a.state === 'act' && a.actNow) return [actText(a.actNow), 'info'];
   if (a.busy) return [DOING[a.busy.name] || trRu('занят'), 'info'];
   if (a.pose === 'sad') return [trRu('скучает: клиентов нет'), ''];
   if (a.role === 'service' && LIFT.v && LIFT.v.status === 'service') return [trRu('ремонтирует'), 'info'];
+  if (a.live && a.live.active) return [`${a.live.dev === 'phone' ? '📱' : '💻'} ${HOME_DOING[a.role] || trRu('на месте')}`, 'ok'];
   return [HOME_DOING[a.role] || trRu('на месте'), 'ok'];
+}
+/* Факт и условность: что точно видно по порталу — и как это показано на карте */
+const ACT_ICON = { photo: '📸', damage: '⚠️', service: '🔧', counter: '📅' };
+const ACT_RU = { photo: trRu('фотографирует технику'), damage: trRu('фиксирует повреждение'), service: trRu('ремонт и ТО'), counter: trRu('бронь: клиент у стойки') };
+const OP_RU = { booking: trRu('бронь'), issue: trRu('выдача'), return: trRu('возврат'), swap: trRu('замена'), extend: trRu('продление'), service: trRu('ремонт'),
+  expense: trRu('расход'), income: trRu('приход'), deposit_refund: trRu('возврат залога'), payout: trRu('выплата') };
+const vehLabel = (vehicleId) => { const v = vehicleId ? VEH.find((x) => x.data && x.data.vehicleId === vehicleId) : null; return v ? ` ${v.plate || v.model}` : ''; };
+function actText(act) {
+  const plate = act.plate ? ` ${act.plate}` : vehLabel(act.vehicleId);
+  return `${ACT_ICON[act.kind] || '•'} ${ACT_RU[act.kind] || act.kind}${plate}${act.fact ? '' : ' ≈'}`;
+}
+function liveFacts(a) {
+  const out = [];
+  const L = a.live;
+  const dev = L ? (L.dev === 'phone' ? '📱' : '💻') : '';
+  if (L && L.active) out.push(`${dev} ${L.dev === 'phone' ? trRu('работает в портале с телефона') : trRu('работает в портале с ПК')}${L.tab && portal && portal.tabName ? ` · «${portal.tabName(L.tab)}»` : ''}`);
+  else if (L) out.push(`${dev} ${trRu('портал: последнее касание')} ${ageStr(Math.round(L.idleSec / 60))} ${trRu('назад')}`);
+  if (L && L.op) out.push(`📋 ${trRu('открыта «＋ Операция»:')} ${OP_RU[L.op.kind] || L.op.kind}${vehLabel(L.op.vehicleId)}`);
+  if (a.act && a.act.fact) out.push(`${ACT_ICON[a.act.kind] || '•'} ${ACT_RU[a.act.kind] || a.act.kind}${a.act.plate ? ` ${a.act.plate}` : ''} · ${timeOf(a.act.at)}`);
+  return out;
 }
 /** Кнопки в карточке машины — по её статусу и правам: бронь, выдача, возврат, продление, ремонт, «Парк» */
 function vehActs(e) {
@@ -3158,9 +3381,10 @@ function cardHtml(sel) {
     <span class="gm-pill gm-${cls || 'off'}">${esc(st)}</span>
     <dl>${e.since ? `<dt>${trRu('На месте с')}</dt><dd>${hm(e.since)}</dd>` : ''}${e.left ? `<dt>${trRu('Ушёл')}</dt><dd>${hm(e.left)}</dd>` : ''}
     <dt>${trRu('Последнее действие')}</dt><dd>${e.lastAction ? `${timeOf(new Date(e.lastAction).toISOString())}${idle !== null ? ` (${ageStr(idle)} ${trRu('назад')})` : ''}` : trRu('сегодня не было')}</dd>
-    <dt>${trRu('Очередь')}</dt><dd>${e.tasks.length || trRu('пусто')}</dd></dl>${tasks ? `<ul>${tasks}</ul>` : ''}
+    <dt>${trRu('Очередь')}</dt><dd>${e.tasks.length || trRu('пусто')}</dd>
+    ${e.kind === 'staff' && e.present ? `<dt>${trRu('Факт')}</dt><dd>${liveFacts(e).map(esc).join('<br>') || esc(trRu('портала сейчас не видно'))}</dd><dt>${trRu('На карте ≈')}</dt><dd>${esc(st)}</dd>` : ''}</dl>${tasks ? `<ul>${tasks}</ul>` : ''}
     ${e.kind === 'staff' && (mayGiveTask() || mayBreak(e)) ? `<div class="gm-vacts">${mayGiveTask() ? `<button type="button" class="gm-act gm-act--task" data-gm-task="${e.sid}">📝 ${trRu('Дать задачу')}</button>` : ''}${mayBreak(e) ? `<button type="button" class="gm-act" data-gm-break="${e.onBreak ? 'off' : 'on'}">${e.onBreak ? `↩️ ${trRu('Вернулся с перерыва')}` : `☕ ${trRu('Перерыв')}`}</button>` : ''}</div>` : ''}
-    <div class="gm-note2">${trRu('На смене — отметка «на месте» или любое сообщение в группе WhatsApp (и просто фото), или любое действие сегодня в портале: статусы, документы, деньги, заявки, задачи, «＋ Операция». Отметка «ушёл» — смена закончена. В 19:00 все уходят домой; кто работает позже — на месте, пока что-то делает, и уходит через 30 минут после последнего действия. 30 минут без действий днём — отдых на пляже. «☕ Перерыв» — кнопкой в своей карточке. Владелец и админ видны час после каждого своего действия.')}</div>`;
+    <div class="gm-note2">${trRu('На смене — отметка «на месте» или любое сообщение в группе WhatsApp (и просто фото), или любое действие сегодня в портале: статусы, документы, деньги, заявки, задачи, фото техники, ответы клиентам, «＋ Операция», работа в открытом портале. Отметка «ушёл» — смена закончена. В 19:00 все уходят домой; кто работает позже — на месте, пока что-то делает, и уходит через 30 минут после последнего действия.')}<br>${trRu('«Факт» — что точно видно по порталу сейчас. «На карте ≈» — как это показано в игре (условно). Работает в портале с ПК — на своём месте, с телефона — ходит по территории. Фото, повреждение, ремонт, бронь — идёт к технике или к стойке. 15 минут без действий — ждёт с кофе, 45 минут — «вне зоны» (пляж). «☕ Перерыв» — кнопкой в своей карточке. Владелец и админ видны час после каждого своего действия.')}</div>`;
 }
 /* ---------- задачи (внутренние заявки) из игры ---------- */
 // Давать задачи может любой сотрудник (как «＋ Задача» в «Заявках»), кроме агента и инвестора

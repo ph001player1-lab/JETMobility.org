@@ -1107,8 +1107,26 @@ function schema2026(db) {
   addColumns(db, 'vehicle_events', [['client_name', 'TEXT'], ['client_phone', 'TEXT'], ['doc_id', 'INTEGER'], ['undone_at', 'TEXT'], ['undone_by', 'TEXT'], ['op_id', 'INTEGER'], ['edited_at', 'TEXT']]);
 }
 
+/**
+ * Миграция 2: индексы по времени для «живой» игры — она каждые 6 с спрашивает
+ * «кто что сделал сегодня» по многим таблицам; без индекса каждый запрос читает таблицу целиком
+ */
+function gameTimeIndexes(db) {
+  const idx = [
+    ['vehicle_events', 'at'], ['vehicle_media', 'at'], ['bot_messages', 'at'], ['request_stages', 'stage_at'],
+    ['vehicle_checks', 'at'], ['crm_notes', 'at'], ['documents', 'created_at'], ['expenses', 'created_at'],
+    ['op_drafts', 'updated_at'], ['requests', 'taken_at'], ['request_notes', 'at'], ['internal_notes', 'at'], ['fleet_log', 'at']
+  ];
+  // Таблицы или колонки нет (очень старая база) — этот индекс пропускаем
+  const has = (table, column) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column);
+  for (const [table, column] of idx) {
+    if (has(table, column)) db.exec(`CREATE INDEX IF NOT EXISTS ${table}_${column}_time ON ${table} (${column})`);
+  }
+}
+
 export const MIGRATIONS = [
-  { version: 1, name: 'схема на декабрь 2026', up: schema2026 }
+  { version: 1, name: 'схема на декабрь 2026', up: schema2026 },
+  { version: 2, name: 'индексы по времени для игры', up: gameTimeIndexes }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

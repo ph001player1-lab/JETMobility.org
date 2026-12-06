@@ -37,6 +37,7 @@ import { lidPhones, OPERATION_KINDS } from './journal/journal.js';
 import { siteOnline, botChatsSince, botChatsActive } from './gameLive.js';
 import { ledgerSnapshot } from './groupFinance.js';
 import { LIMITS } from './dashboard.js';
+import { presenceOf } from './presence.js';
 
 const BANGKOK_MS = 7 * 3600000;
 // Лента игры — за последние 48 часов (старые события только в ленте, без анимаций)
@@ -51,6 +52,18 @@ const BREAK_MAX_MS = 2 * 3600000;
 const EVENING_GRACE_MS = 30 * 60000;
 // Владелец и админ в игре — только около своих действий: час после каждого
 const BOSS_WINDOW_MS = 60 * 60000;
+// «Живой» персонаж: 15 минут без действий — ждёт (☕), 45 минут — «вне зоны» (пляж)
+const WAIT_MS = 15 * 60000;
+const AWAY_MS = 45 * 60000;
+// Работает в портале сейчас: вкладка на экране, пульс не старше 90 с, касание не старше 2 минут
+const LIVE_PULSE_MS = 90000;
+const LIVE_INPUT_MS = 2 * 60000;
+// Текущее дело персонажа (фото техники, повреждение, сервис, клиент у стойки) — за последние 3 минуты
+const ACT_MS = 3 * 60000;
+// Фото выдачи и приёма рядом со сменой статуса (±5 минут) — это сама выдача, отдельной съёмкой не считаем
+const PHOTO_NEAR_STATUS_MS = 5 * 60000;
+// Сотрудники считаются раз в 3 секунды на всех (игру смотрят несколько человек сразу)
+const STAFF_CACHE_MS = 3000;
 
 const iso = (ms) => new Date(ms).toISOString();
 const bangkokDay = (ms) => new Date(ms + BANGKOK_MS).toISOString().slice(0, 10);
@@ -127,6 +140,17 @@ const q = {
   notesBy: later('SELECT by_email email, by_name name, MIN(at) first, MAX(at) at FROM request_notes WHERE at >= ? GROUP BY by_email, by_name'),
   tasksBy: later('SELECT by_email email, by_name name, MIN(at) first, MAX(at) at FROM internal_notes WHERE at >= ? GROUP BY by_email, by_name'),
   fleetBy: later(`SELECT "by" email, NULL name, MIN(at) first, MAX(at) at FROM fleet_log WHERE at >= ? AND "by" NOT LIKE 'auto%' GROUP BY "by"`),
+  // фото техники в архив, ответы клиентам из портала, этапы сделок, проверки статусов, заметки в CRM
+  mediaBy: later('SELECT NULL email, by_name name, MIN(at) first, MAX(at) at FROM vehicle_media WHERE at >= ? GROUP BY by_name'),
+  repliesBy: later("SELECT by_email email, by_name name, MIN(at) first, MAX(at) at FROM bot_messages WHERE who = 'manager' AND at >= ? GROUP BY by_email, by_name"),
+  stagesBy: later('SELECT stage_by email, stage_by name, MIN(stage_at) first, MAX(stage_at) at FROM request_stages WHERE stage_at >= ? GROUP BY stage_by'),
+  checksBy: later('SELECT by_email email, by_name name, MIN(at) first, MAX(at) at FROM vehicle_checks WHERE at >= ? GROUP BY by_email, by_name'),
+  crmBy: later('SELECT "by" email, NULL name, MIN(at) first, MAX(at) at FROM crm_notes WHERE at >= ? GROUP BY "by"'),
+  // текущие дела (за последние минуты): что снимали, повреждения, ремонт, бронь у стойки
+  actMedia: later('SELECT MIN(id) id, plate, kind, by_name, MAX(at) at, COUNT(*) n FROM vehicle_media WHERE at >= ? GROUP BY vehicle_id, kind, by_name ORDER BY at DESC LIMIT 40'),
+  actMoves: db.raw.prepare("SELECT id, at, plate, by_email, by_name FROM cash_moves WHERE at >= ? AND category = 'damage' AND plate IS NOT NULL AND deleted_at IS NULL ORDER BY at DESC LIMIT 20"),
+  actExpenses: db.raw.prepare("SELECT id, created_at at, plate, by_email, by_name FROM expenses WHERE created_at >= ? AND category IN ('repair', 'wash') AND plate IS NOT NULL AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 20"),
+  actStatus: db.raw.prepare('SELECT id, plate, kind, by_email, by_name, at FROM vehicle_events WHERE at >= ? AND undone_at IS NULL ORDER BY at DESC LIMIT 60'),
   // события для ленты и анимаций: (from, to], самые новые первыми
   evStatus: db.raw.prepare('SELECT id, plate, kind, by_email, by_name, at, undone_at FROM vehicle_events WHERE at > ? AND at <= ? ORDER BY at DESC LIMIT ?'),
   // trip — доставка или забор у клиента (курьер едет за край карты)
@@ -144,6 +168,11 @@ const q = {
   // комиссия агенту начислена; новый источник в «Маркетинге» (пост, реклама, партнёр)
   evCommissions: later('SELECT key, source_id, request_id, amount, accrued_at FROM agent_commissions WHERE accrued_at > ? AND accrued_at <= ? ORDER BY accrued_at DESC LIMIT ?'),
   evPosts: later('SELECT id, name, kind, created_at FROM marketing_sources WHERE created_at > ? AND created_at <= ? ORDER BY created_at DESC LIMIT ?'),
+  // фото техники — одной пачкой (одна операция); ответы клиентам — по чату за 10 минут; этап сделки
+  evMedia: later('SELECT MIN(id) id, plate, kind, by_name, at, COUNT(*) n FROM vehicle_media WHERE at > ? AND at <= ? GROUP BY vehicle_id, kind, at, by_name ORDER BY at DESC LIMIT ?'),
+  evReplies: later(`SELECT MIN(id) id, chat_key, by_email, by_name, MAX(at) at, COUNT(*) n FROM bot_messages
+    WHERE who = 'manager' AND at > ? AND at <= ? GROUP BY chat_key, by_email, substr(at, 1, 15) ORDER BY at DESC LIMIT ?`),
+  evStages: later('SELECT request_id, stage, stage_at, stage_by FROM request_stages WHERE stage_at > ? AND stage_at <= ? ORDER BY stage_at DESC LIMIT ?'),
   openRequests: db.raw.prepare(`SELECT id, created_at, channel, kind, model, vehicle_type, date_from, date_to, source_ref, site_host, status, taken_by_name, taken_at
     FROM requests WHERE channel != 'test' AND archived_at IS NULL AND (status = 'new' OR (status = 'taken' AND taken_at >= ?)) ORDER BY created_at DESC LIMIT 60`)
 };
@@ -201,8 +230,19 @@ function staffView(idx, now, finance) {
     if (from && (!first.has(s.id) || from < first.get(s.id))) first.set(s.id, from);
   };
   for (const row of q.groupLast.all(start)) bump(idx.byAuthor(row.author, row.author_name), row.first, row.ts);
-  for (const stmt of [q.eventsBy, q.docsBy, q.movesBy, q.expensesBy, q.draftsBy, q.takenBy, q.notesBy, q.tasksBy, q.fleetBy]) {
+  for (const stmt of [q.eventsBy, q.docsBy, q.movesBy, q.expensesBy, q.draftsBy, q.takenBy, q.notesBy, q.tasksBy, q.fleetBy,
+    q.mediaBy, q.repliesBy, q.stagesBy, q.checksBy, q.crmBy]) {
     for (const row of stmt.all(start)) bump(idx.byWho(row.email, row.name), row.first, row.at);
+  }
+  // Касание портала (клик, клавиша, палец) в рабочий день — тоже действие: человек работает.
+  // После 19:00 — нет: вечером смотрят портал из дома, это не работа в офисе
+  const endMs = dayStartMs(now) + LIMITS.workToHour * 3600000;
+  const presence = new Map();
+  for (const s of idx.list) {
+    const p = presenceOf(s.email, now);
+    if (!p) continue;
+    presence.set(s.id, p);
+    if (p.inputAt >= Date.parse(start) && p.inputAt < endMs && p.inputAt <= now) bump(s, iso(Math.max(p.firstInputAt, Date.parse(start))), iso(p.inputAt));
   }
   // Перерыв: начало и возвращение — тоже действия (человек на работе); идёт сейчас — «☕ на перерыве»
   const breaks = new Map();
@@ -227,7 +267,6 @@ function staffView(idx, now, finance) {
     if (s) wallets.set(s.id, h.onHand);
   }
   // 19:00 — все домой. Кто что-то делал после 19:00 — на месте, уходит через 30 минут после последнего действия
-  const endMs = dayStartMs(now) + LIMITS.workToHour * 3600000;
   if (now >= endMs) {
     for (const [id, st] of shifts) {
       if (!st.present) continue;
@@ -238,6 +277,7 @@ function staffView(idx, now, finance) {
       st.home = true;
     }
   }
+  const acts = actsNow(idx, now, presence);
   return idx.list.map((s) => {
     const sh = shifts.get(s.id);
     const role = gameRole(s.roleId);
@@ -252,9 +292,82 @@ function staffView(idx, now, finance) {
       id: s.id, name: displayName(s, idx.lids), role: role || 'manager', roleName: s.roleId === ADMIN_ROLE ? 'Админ' : getRole(s.roleId)?.name || s.roleId,
       present: Boolean(sh?.present), since: sh?.since || null, left: sh?.left || null, home: Boolean(sh?.home),
       lastAction: last.get(s.id) || null, wallet: wallets.has(s.id) ? wallets.get(s.id) : null,
-      onBreak: sh?.present && breaks.has(s.id) ? breaks.get(s.id) : null
+      onBreak: sh?.present && breaks.has(s.id) ? breaks.get(s.id) : null,
+      ...liveMode({ present: Boolean(sh?.present), since: sh?.since, onBreak: sh?.present && breaks.has(s.id), lastAction: last.get(s.id) }, presence.get(s.id), acts.get(s.id), now)
     };
   }).filter(Boolean);
+}
+
+/**
+ * Режим персонажа — что он делает «вообще» (база), и текущее дело (act), если есть:
+ *   break — ☕ перерыв (сам нажал); pc / phone — работает в портале с ПК / с телефона;
+ *   still — портал открыт на экране, но давно не трогали (читает, разговаривает);
+ *   work — делает что-то вне портала (группа WhatsApp, техника), портала не видно;
+ *   wait — 15 минут без действий; away — 45 минут без действий.
+ * live — что известно точно о портале (устройство, вкладка на экране, сколько секунд без касания,
+ * раздел и открытая «＋ Операция»). act — дело за последние 3 минуты: fact — по записи в базе,
+ * иначе только намерение (открыта «＋ Операция» с этой техникой).
+ */
+export function liveMode(st, p, act, now) {
+  const live = p ? {
+    dev: p.dev,
+    active: p.vis && now - p.at < LIVE_PULSE_MS && now - p.inputAt < LIVE_INPUT_MS,
+    open: p.vis && now - p.at < LIVE_PULSE_MS,
+    idleSec: Math.max(0, Math.round((now - p.inputAt) / 1000)),
+    tab: p.tab || null,
+    op: p.op && p.vis && now - p.at < LIVE_PULSE_MS ? { kind: p.op.kind, vehicleId: p.op.vehicleId } : null
+  } : null;
+  if (!st.present) return { live, mode: 'home', act: null, idleMin: null };
+  const times = [st.lastAction, st.since].map((x) => (x ? Date.parse(x) : 0));
+  if (p) times.push(Math.min(p.inputAt, now));
+  const lastMs = Math.max(...times);
+  const idleMs = lastMs ? Math.max(0, now - lastMs) : 0;
+  const idleMin = Math.floor(idleMs / 60000);
+  let mode;
+  if (st.onBreak) mode = 'break';
+  else if (live?.active) mode = live.dev;
+  else if (idleMs >= AWAY_MS) mode = 'away';
+  else if (idleMs >= WAIT_MS) mode = 'wait';
+  else if (live?.open) mode = 'still';
+  else mode = 'work';
+  // Дело важнее режима: только когда человек не на перерыве и не «вне зоны»
+  const { open, ...pub } = live || {};
+  return { live: live ? pub : null, mode, act: mode === 'break' || mode === 'away' ? null : act || null, idleMin };
+}
+
+/** Текущие дела сотрудников (за последние 3 минуты): id → { id, kind, plate, at, fact } — самое свежее */
+function actsNow(idx, now, presence) {
+  const from = iso(now - ACT_MS);
+  const out = new Map();
+  const put = (s, act) => {
+    if (!s) return;
+    const prev = out.get(s.id);
+    // факт важнее намерения; из двух фактов — свежее
+    if (!prev || (act.fact && !prev.fact) || (act.fact === prev.fact && act.at > prev.at)) out.set(s.id, act);
+  };
+  // Смена статуса рядом с фото: такие фото — часть выдачи / приёма, их показывает сама сцена выдачи
+  const statuses = q.actStatus.all(iso(now - ACT_MS - PHOTO_NEAR_STATUS_MS));
+  const nearStatus = (plate, at) => statuses.some((e) => low(e.plate) === low(plate) && Math.abs(Date.parse(e.at) - Date.parse(at)) <= PHOTO_NEAR_STATUS_MS);
+  for (const r of q.actMedia.all(from)) {
+    if (!r.plate) continue;
+    if ((r.kind === 'issue' || r.kind === 'return') && nearStatus(r.plate, r.at)) continue;
+    put(idx.byWho(null, r.by_name), { id: `vm${r.id}`, kind: r.kind === 'service' ? 'service' : 'photo', plate: r.plate, at: r.at, fact: true, n: r.n });
+  }
+  for (const r of q.actMoves.all(from)) put(idx.byWho(r.by_email, r.by_name), { id: `cm${r.id}`, kind: 'damage', plate: r.plate, at: r.at, fact: true });
+  for (const r of q.actExpenses.all(from)) put(idx.byWho(r.by_email, r.by_name), { id: `ex${r.id}`, kind: 'service', plate: r.plate, at: r.at, fact: true });
+  for (const e of statuses) {
+    if (e.kind !== 'reserve' || e.at < from) continue;
+    put(idx.byWho(e.by_email, e.by_name), { id: `ve${e.id}`, kind: 'counter', plate: e.plate, at: e.at, fact: true });
+  }
+  // Открыта «＋ Операция»: бронь — клиент у стойки; с техникой — осматривает и снимает её (условно, пока не подтвердили)
+  for (const s of idx.list) {
+    const p = presence.get(s.id);
+    if (!p?.op || !p.vis || now - p.at > LIVE_PULSE_MS) continue;
+    const kind = p.op.kind === 'booking' ? 'counter' : p.op.kind === 'service' ? 'service' : p.op.vehicleId ? 'photo' : null;
+    if (!kind) continue;
+    put(s, { id: `op:${p.op.kind}:${p.op.vehicleId || 0}:${p.opAt}`, kind, op: p.op.kind, vehicleId: p.op.vehicleId, plate: null, at: iso(p.opAt), fact: false });
+  }
+  return out;
 }
 
 /* ------------------------------------------------------------ Техника */
@@ -317,6 +430,12 @@ function eventsBetween(idx, fromMs, toMs, limit) {
   for (const r of q.evCommissions.all(...a)) out.push({ id: `ac${r.key}`, at: r.accrued_at, type: 'commission', thb: Math.round(r.amount || 0), sourceId: r.source_id, requestId: r.request_id });
   for (const r of q.evPosts.all(...a)) out.push({ id: `ms${r.id}`, at: r.created_at, type: 'post', name: r.name, kind: r.kind });
   for (const c of botChatsSince(fromMs)) if (c.at <= toMs) out.push({ id: `ch${c.at}${c.key}`, at: iso(c.at), type: 'chat', channel: c.channel, key: c.key });
+  for (const r of q.evMedia.all(...a)) out.push({ id: `vm${r.id}`, at: r.at, type: 'photo', kind: r.kind, plate: r.plate || null, n: r.n, ...who(idx.byWho(null, r.by_name)), who: idx.byWho(null, r.by_name)?.name || r.by_name || null });
+  for (const r of q.evReplies.all(...a)) {
+    const channel = String(r.chat_key || '').startsWith('tg:') ? 'telegram' : 'whatsapp';
+    out.push({ id: `bm${r.id}`, at: r.at, type: 'reply', channel, n: r.n, ...who(idx.byWho(r.by_email, r.by_name)), who: idx.byWho(r.by_email, r.by_name)?.name || r.by_name || null });
+  }
+  for (const r of q.evStages.all(...a)) out.push({ id: `rs${r.request_id}:${r.stage_at}`, at: r.stage_at, type: 'stage', requestId: r.request_id, stage: r.stage, ...who(idx.byWho(r.stage_by, r.stage_by)), who: idx.byWho(r.stage_by, r.stage_by)?.name || r.stage_by || null });
   return out.sort((x, y) => String(x.at).localeCompare(String(y.at)));
 }
 
@@ -445,7 +564,7 @@ export function worldScope(staff, deskRole, plates = [], viewAs = false) {
 }
 
 const MONEY_EVENTS = new Set(['money', 'expense', 'commission']);
-const REQUEST_EVENTS = new Set(['request', 'request_taken', 'chat']);
+const REQUEST_EVENTS = new Set(['request', 'request_taken', 'chat', 'reply', 'stage']);
 const SITE_EVENTS = new Set(['post']);
 /**
  * Агент и инвестор видят в анимациях только своё: агент — своих клиентов (заявки по его ссылке,
@@ -476,7 +595,8 @@ function worldFor(world, scope, me) {
   });
   return {
     ...world,
-    staff: scope.outsider ? [] : world.staff.map((s) => (scope.cash || s.id === me ? s : { ...s, wallet: null })),
+    // Раздел портала, где сейчас сотрудник, — только владельцу и админу
+    staff: scope.outsider ? [] : world.staff.map((s) => ({ ...s, wallet: scope.cash || s.id === me ? s.wallet : null, live: s.live ? { ...s.live, tab: null } : null })),
     cars,
     requests: scope.requests ? world.requests : [],
     finance: scope.cash ? world.finance : { source: 'none', hidden: true, cashToday: 0, depositsHeld: 0, wallets: [] },
@@ -486,6 +606,14 @@ function worldFor(world, scope, me) {
       : world.events.filter((e) => (scope.cash || !MONEY_EVENTS.has(e.type)) && (scope.requests || !REQUEST_EVENTS.has(e.type)) && (scope.site || !SITE_EVENTS.has(e.type)))
         .map(({ src, sourceId, ...e }) => e)
   };
+}
+
+let staffCache = null;
+function staffCached(idx, now, finance) {
+  if (staffCache && now - staffCache.at < STAFF_CACHE_MS && now >= staffCache.at) return staffCache.data;
+  const data = staffView(idx, now, finance);
+  staffCache = { at: now, data };
+  return data;
 }
 
 /** Кто на смене в момент now (для тестов и проверок) */
@@ -514,7 +642,7 @@ export async function gameState(staff, req, res, url) {
     cursor: iso(now),
     day: bangkokDay(now),
     scope: { full: scope.full, cash: scope.cash, requests: scope.requests, outsider: scope.outsider, me: meId },
-    staff: staffView(idx, now, finance),
+    staff: staffCached(idx, now, finance),
     cars,
     requests: q.openRequests.all(todayStart).map((r) => ({
       id: r.id, at: r.created_at, channel: r.channel, kind: r.kind || null, what: r.model || r.vehicle_type || '',

@@ -66,6 +66,7 @@ import { aiLang } from './ai/aiLang.js';
 import { renterOf, parsePhotos, contractProposal } from './ai/proposal.js';
 import { mediaCounts, fleetMediaList, fleetMediaFile } from './vehicleMedia.js';
 import { gameState, gameLog, gameBreak, moneyNow, gameAllowed } from './game.js';
+import { notePulse } from './presence.js';
 import { gameDesk } from './gameDesk.js';
 import { financeAiLog, financeAiIgnore, financeAiRetry } from './groupFinance.js';
 import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored as finIgnore, finMessages, parsing as finParsing, moneyJournal } from './finbot.js';
@@ -277,7 +278,15 @@ async function requireStaff(req) {
     db.deleteStaffSession(tokenHash);
     throw new HttpError(401, 'no_access');
   }
+  // Присутствие для игры: устройство, вкладка на экране, последнее касание (presence.js, только в памяти)
+  const pulse = req.headers?.['x-staff-pulse'];
+  if (pulse) notePulse(staff.email, pulse);
   return { ...staff, sessionExpiresAt: session.expires_at };
+}
+
+/** POST /api/staff/pulse — «я здесь», когда портал давно ничего не спрашивал (сам пульс — в заголовке) */
+async function pulseRoute(staff, req, res) {
+  sendJson(res, 200, { ok: true });
 }
 
 async function logout(req, res) {
@@ -1164,6 +1173,7 @@ const ROUTES = {
   'GET /api/staff/game/log': signedIn(gameLog),
   'GET /api/staff/game/desk': signedIn(gameDesk),
   'POST /api/staff/game/break': signedIn(gameBreak),
+  'POST /api/staff/pulse': signedIn(pulseRoute),
   'GET /api/staff/requests': requests,
   'POST /api/staff/requests/archive': signedIn(requestArchive),
   'POST /api/staff/requests/take': signedIn((staff, req, res) => requestWork(staff, req, res, 'take')),

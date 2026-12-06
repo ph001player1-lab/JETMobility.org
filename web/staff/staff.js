@@ -228,8 +228,59 @@
 
   /* ------------------------------------------------------------------ API */
 
+  /* ------------------------------------------- Присутствие (для «Игры») */
+  // Портал сообщает серверу: устройство (ПК или телефон), вкладка на экране или свёрнута, сколько секунд
+  // назад трогали экран, какой раздел открыт и какая «＋ Операция» (вид и техника). Только в заголовке
+  // своих запросов; если их не было 25 с — короткий «я здесь» раз в 30 с (пока вкладка на экране).
+  // Что нажимали и что вводили — не отправляется. Сервер держит это в памяти (presence.js).
+  const PULSE_IDLE_MS = 2 * 60 * 1000;
+  const pulse = {
+    inputAt: Date.now(),
+    sentAt: 0,
+    op: null,
+    timer: null,
+    device: () => (window.matchMedia?.('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 820 ? 'phone' : 'pc'),
+    header(visible = !document.hidden) {
+      pulse.sentAt = Date.now();
+      const parts = [`d=${pulse.device()}`, `v=${visible ? 1 : 0}`, `i=${Math.round((Date.now() - pulse.inputAt) / 1000)}`];
+      if (state.user && /^[a-z][a-z0-9_-]{0,23}$/.test(state.tab || '')) parts.push(`t=${state.tab}`);
+      if (pulse.op?.kind) parts.push(`o=${pulse.op.kind}:${pulse.op.vehicleId || ''}`);
+      return parts.join(';');
+    },
+    // «я здесь» — не чаще раза в 10 с (переход в операцию, вернулись к экрану после паузы)
+    soon() {
+      if (!state.user || document.hidden) return;
+      clearTimeout(pulse.timer);
+      pulse.timer = setTimeout(() => { api('/pulse', { method: 'POST' }).catch(() => {}); }, Math.max(0, 10000 - (Date.now() - pulse.sentAt)));
+    },
+    // раз в 30 с: портал давно ничего не спрашивал — напомнить, что вкладка открыта
+    tick() {
+      if (state.user && !document.hidden && Date.now() - pulse.sentAt > 25000) api('/pulse', { method: 'POST' }).catch(() => {});
+    },
+    setOp(ctx) {
+      const next = ctx?.kind ? { kind: ctx.kind, vehicleId: ctx.vehicleId || null } : null;
+      if (next?.kind === pulse.op?.kind && next?.vehicleId === pulse.op?.vehicleId) return;
+      pulse.op = next;
+      pulse.soon();
+    }
+  };
+  const touched = () => {
+    const idle = Date.now() - pulse.inputAt > PULSE_IDLE_MS;
+    pulse.inputAt = Date.now();
+    if (idle) pulse.soon();
+  };
+  for (const type of ['pointerdown', 'keydown', 'wheel', 'touchstart']) window.addEventListener(type, touched, { capture: true, passive: true });
+  document.addEventListener('visibilitychange', () => {
+    if (!state.user) return;
+    // Свернули — сразу сказать «не на экране» (запрос дойдёт и при закрытии вкладки)
+    if (document.hidden) fetch(`${API}/pulse`, { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-Staff-Pulse': pulse.header(false) }, body: '{}' }).catch(() => {});
+    else pulse.soon();
+  });
+  // Игра опрашивает сервер сама — тот же заголовок
+  window.STAFF_PULSE = { header: () => pulse.header() };
+
   async function api(path, options = {}) {
-    const init = { credentials: 'same-origin', headers: {} };
+    const init = { credentials: 'same-origin', headers: { 'X-Staff-Pulse': pulse.header() } };
     if (options.body) {
       init.method = 'POST';
       init.headers['Content-Type'] = 'application/json';
@@ -515,7 +566,7 @@
     renderOpButton();
     refreshOpBadge();
     clearInterval(state.alertTimer);
-    state.alertTimer = setInterval(() => { loadServerAlert(); loadTicketsBadge(); refreshOpBadge(); }, 30 * 1000);
+    state.alertTimer = setInterval(() => { loadServerAlert(); loadTicketsBadge(); refreshOpBadge(); pulse.tick(); }, 30 * 1000);
   }
 
   async function loadData() {
@@ -862,6 +913,8 @@
     can,
     mayOp: (kind) => mayOp(kind),
     hasTab: (id) => tabs().some((x) => x.id === id),
+    // Название раздела портала на языке сотрудника (в карточке: где сейчас работает человек)
+    tabName: (id) => (ALL_TABS.includes(id) ? t(`tab.${id}`) : id),
     setTab: (tab) => setTab(tab, { viaGame: true }),
     // Операция — окном поверх игры: сохранили и закрыли — снова в игре на том же месте
     openOp: (kind, prefill = {}) => (kind ? op.openKind(kind, prefill) : op.open()),
@@ -911,7 +964,7 @@
     if (gameLoading) return;
     gameLoading = true;
     const script = document.createElement('script');
-    script.src = 'game.js?v=21';
+    script.src = 'game.js?v=22';
     script.onload = () => { gameLoading = false; if (state.tab === 'game' && window.STAFF_GAME) window.STAFF_GAME.mount($('#view'), gamePortal); };
     script.onerror = () => { gameLoading = false; if (state.tab === 'game') $('#view').innerHTML = `<div class="empty">${esc(t('app.loadFailed'))}</div>`; };
     document.head.append(script);
@@ -1323,7 +1376,8 @@
     openContract: (id) => openContract(id),
     // Подтвердили — статусы и документы поменялись
     onApplied: () => { deals.forget(); loadData(); if (state.tab === 'docs') docs.load(); if (state.tab === 'finance') finance.load(); },
-    onClosed: () => refreshOpBadge()
+    onClosed: () => refreshOpBadge(),
+    onContext: (c) => pulse.setOp(c)
   });
 
   /* ------------------------------------- Заявка как сделка: этапы, кнопки, доска */
