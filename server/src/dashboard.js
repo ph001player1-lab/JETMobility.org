@@ -362,7 +362,7 @@ function requestProblems(tx, now) {
 
 function systemProblems(tx, now) {
   const problems = [];
-  const add = (level, key, detail) => problems.push({ group: 'system', level, title: tx.t(`${key}.title`, detail?.title), detail: detail?.text ?? tx.t(`${key}.detail`) });
+  const add = (level, key, detail) => problems.push({ group: 'system', code: key, level, title: tx.t(`${key}.title`, detail?.title), detail: detail?.text ?? tx.t(`${key}.detail`) });
   const failure = (f) => ({ text: tx.t('failure.detail', { when: tx.dateTime(Date.parse(f.at)), error: f.message }) });
   const sync = wsSyncStatus();
   if (!wsEnabled) {
@@ -398,7 +398,7 @@ function wabotProblems(tx, now) {
   // Ни разу не подключали — нечего проверять
   if (!bot.configured || (!bot.connected && !bot.lastOkAt)) return [];
   const target = { tab: 'marketing' };
-  const add = (level, key, params = {}, detail = null) => ({ group: 'system', level, target, title: tx.t(`${key}.title`, params), detail: detail ?? tx.t(`${key}.detail`, params) });
+  const add = (level, key, params = {}, detail = null) => ({ group: 'system', code: key, level, target, title: tx.t(`${key}.title`, params), detail: detail ?? tx.t(`${key}.detail`, params) });
   if (!bot.connected) return [['qr', 'logged_out'].includes(bot.status) ? add('error', 'wabotUnlinked') : add('error', 'wabotDown')];
   const problems = [];
   if (!bot.groupId) problems.push(add('warning', 'wabotNoGroup'));
@@ -416,7 +416,7 @@ export function whatsappProblems(tx, now = Date.now()) {
   if (!observerConfigured || !wa.everLinked) return [];
   const target = { tab: 'journal' };
   if (!wa.connected) {
-    return [{ group: 'system', level: 'error', target, title: tx.t('waDown.title'), detail: tx.t('waDown.detail') }];
+    return [{ group: 'system', code: 'waDown', level: 'error', target, title: tx.t('waDown.title'), detail: tx.t('waDown.detail') }];
   }
   const problems = [];
   const stuck = (wa.unreadable || []).filter((u) => now - Date.parse(u.ts) >= LIMITS.waUnreadableMinutes * 60000);

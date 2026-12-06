@@ -254,9 +254,10 @@ function safeRows(fn) {
 /* ------------------------------------------------------------ Входящие */
 
 const URGENCY = { error: 0, overdue: 1, request: 2, task: 3, repair: 4, pickup: 5, return: 5, warning: 6, info: 7 };
-function sortInbox(list) {
+/** requestsFirst — у менеджера заявки клиентов впереди ошибок: клиент ждёт ответа, ошибку можно поправить после */
+function sortInbox(list, { requestsFirst = false } = {}) {
   const rank = (x) => (x.kind === 'error' ? (x.level === 'error' ? 0 : URGENCY.warning)
-    : x.kind === 'request' ? (x.urgent ? 1 : URGENCY.request)
+    : x.kind === 'request' ? (requestsFirst ? -1 : x.urgent ? 1 : URGENCY.request)
       : x.kind === 'task' ? (x.urgent ? 1 : URGENCY.task) : x.kind === 'return' && x.late ? 1 : URGENCY[x.kind] ?? 9);
   return list.sort((a, b) => rank(a) - rank(b) || String(a.at || '').localeCompare(String(b.at || ''))).slice(0, INBOX_MAX);
 }
@@ -275,6 +276,17 @@ function taskItems(staff, now) {
     return { kind: 'task', id: t.id, at: t.createdAt, title: t.title, from: t.from, due: t.due, stage: t.stage, urgent: overdue || t.priority === 'urgent', priority: t.priority };
   });
 }
+
+/** Лампочки «ошибки · просрочено · боты»: боты — по факту (бот WhatsApp, наблюдатель группы, рабочая группа) */
+const BOT_DOWN = new Set(['wabotDown', 'wabotUnlinked', 'wabotGroupFailed', 'waDown', 'groupFailed']);
+const lampsOf = (problems, cars) => ({
+  k: 'lamps',
+  errors: problems.filter((p) => p.level === 'error').length,
+  overdue: cars.filter((c) => c.overdue).length,
+  botsOk: !problems.some((p) => BOT_DOWN.has(p.code))
+});
+/** Ошибки, которые надо исправить (заявки — не здесь: они у менеджера отдельными карточками) */
+const errorItems = (problems) => problemItems(problems.filter((p) => p.level === 'error' && p.group !== 'requests'), null, 3);
 
 function problemItems(problems, categories, max = 3) {
   return problems.filter((p) => !categories || categories.includes(p.category)).slice(0, max)
@@ -297,12 +309,11 @@ async function bossDesk(staff, ctx) {
   const plan = todayPlan(cars, now, false);
   const rent = cars.filter((c) => c.status === 'rent').length;
   const money = scope.cash ? await safe('money', () => moneyNow(now)) : null;
-  const errors = problems.filter((p) => p.level === 'error').length;
   const today = dayStart(now);
   return {
     // Заявки (новые и «нет ответа») разбирает менеджер — у админа и владельца их во «Входящих» нет
     inbox: [
-      ...problemItems(problems.filter((p) => p.level === 'error' && p.group !== 'requests'), null, 3),
+      ...errorItems(problems),
       ...taskItems(staff, now),
       ...soonItems(plan, now)
     ],
@@ -322,7 +333,7 @@ async function bossDesk(staff, ctx) {
         { k: 'revenueToday', v: round(money.profit?.today?.revenue) },
         { k: 'profitMonth', v: round(money.profit?.total?.profit), today: round(money.profit?.today?.profit) }
       ] : []),
-      { k: 'lamps', errors, overdue: cars.filter((c) => c.overdue).length, bots: botChatsActive(now).active }
+      lampsOf(problems, cars)
     ]
   };
 }
@@ -330,6 +341,8 @@ async function bossDesk(staff, ctx) {
 async function managerDesk(staff, ctx) {
   const { now, cars, deals, viewAs } = ctx;
   const today = dayStart(now);
+  // Ошибки — как у админа: менеджер их и исправляет (бронь не выдана, нужна проверка статуса…)
+  const problems = await safe('problems', () => problemsNow(ctx.lang, now), []);
   const mineOf = ({ r }) => (viewAs ? r.status === 'taken' : isMine(r, staff));
   const takenToday = deals.filter((x) => mineOf(x) && x.r.taken_at && Date.parse(x.r.taken_at) >= today);
   // Ответ клиенту — только рабочие часы (10:00–19:00), как в «Обзоре»: заявка, пришедшая ночью и взятая утром, — не «10 часов ожидания»
@@ -348,6 +361,7 @@ async function managerDesk(staff, ctx) {
       ...requestItems(deals, now, canTake),
       ...taskItems(staff, now),
       ...cars.filter((c) => c.overdue).slice(0, 2).map((c) => ({ kind: 'error', level: 'error', code: 'overdue', ...carBase(c) })),
+      ...errorItems(problems),
       ...soonItems(plan, now)
     ],
     panel: {
@@ -359,7 +373,8 @@ async function managerDesk(staff, ctx) {
     gauges: [
       { k: 'answer', v: answer },
       { k: 'bookedToday', v: bookedToday, of: takenToday.length },
-      { k: 'free', ...free },
+      // «Свободно сейчас» убрали: оно есть в блоке «Парк» слева; вместо — общая цифра ошибок
+      lampsOf(problems, cars),
       { k: 'ahead', days: ahead }
     ]
   };
@@ -641,7 +656,7 @@ export async function gameDesk(staff, req, res, url) {
     who: who ? { id: who.id, list: who.list } : null,
     me: { name: staff.name || staff.email || '' },
     money,
-    inbox: sortInbox(desk.inbox || []),
+    inbox: sortInbox(desk.inbox || [], { requestsFirst: role === 'manager' }),
     panel: desk.panel,
     gauges: desk.gauges || []
   });

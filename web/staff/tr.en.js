@@ -1805,6 +1805,7 @@ window.STAFF_TR.en = {
   "Сейф 2 · залоги": "Safe 2 · deposits",
   "ошибки": "errors",
   "боты работают": "bots are working",
+  "боты: сбой": "bots: failure",
   "Ответ клиенту": "Reply to client",
   "цель — до 10 мин": "target — under 10 min",
   "Брони сегодня": "Bookings today",

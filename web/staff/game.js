@@ -4268,7 +4268,7 @@ function gaugeHtml(g) {
     case 'profitToday': return num(trRu('Прибыль сегодня'), signedMoney(g.v), '', g.v < 0 ? 'gm-neg' : 'gm-pos');
     case 'safeOp': return num(trRu('Сейф 1 · касса'), money(g.v));
     case 'safeDep': return num(trRu('Сейф 2 · залоги'), money(g.v));
-    case 'lamps': return `<div class="gm-g gm-g--lamps"><span class="gm-l${g.errors ? ' gm-l--bad' : ''}"><i></i>${trRu('ошибки')} ${g.errors}</span><span class="gm-l${g.overdue ? ' gm-l--bad' : ''}"><i></i>${trRu('просрочено')} ${g.overdue}</span><span class="gm-l gm-l--ok"><i></i>${trRu('боты работают')}</span></div>`;
+    case 'lamps': return `<div class="gm-g gm-g--lamps"><span class="gm-l${g.errors ? ' gm-l--bad' : ''}"><i></i>${trRu('ошибки')} ${g.errors}</span><span class="gm-l${g.overdue ? ' gm-l--bad' : ''}"><i></i>${trRu('просрочено')} ${g.overdue}</span>${g.botsOk === false ? `<span class="gm-l gm-l--bad"><i></i>${trRu('боты: сбой')}</span>` : `<span class="gm-l gm-l--ok"><i></i>${trRu('боты работают')}</span>`}</div>`;
     case 'answer': return num(trRu('Ответ клиенту'), g.v === null ? '—' : ageStr(g.v), trRu('цель — до 10 мин'), g.v !== null && g.v > 10 ? 'gm-neg' : 'gm-pos');
     case 'bookedToday': return num(trRu('Брони сегодня'), `${g.v}`, g.of ? `${trRu('из взятых')} ${g.of}` : '');
     case 'free': return num(trRu('Свободно сейчас'), `${g.car + g.scooter + g.moto}`, `🚗 ${g.car} · 🛵 ${g.scooter} · 🏍 ${g.moto}`);
@@ -4373,7 +4373,7 @@ function fitHud() {
   // Приборы: что не влезло — просто не показываем (они есть в «Обзоре» и на рабочем месте)
   const g = root.querySelector('.gm-gauges');
   if (g) {
-    // План на 2 дня важнее «Свободно сейчас» (оно есть в блоке «Парк» слева): не влезло — прячем сначала «Свободно»
+    // План на 2 дня важнее остальных приборов: ставим его третьим, чтобы не влезшее пряталось после него
     const kids = [...g.children];
     const ah = kids.find((x) => x.classList.contains('gm-g--ahead'));
     if (ah) { kids.splice(kids.indexOf(ah), 1); kids.splice(Math.min(2, kids.length), 0, ah); }
