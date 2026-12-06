@@ -101,7 +101,7 @@ import { wabotPortalStatus, wabotPortalSettings, wabotPortalConfig, wabotPortalP
 import { groupStatusByPlate } from './journal/reconcile.js';
 import { discountsReport, discountsDecide, discountsSettingsRoute } from './discounts.js';
 import { backupRoute, backupDownload, backupSendNow } from './backup.js';
-import { settingsRoute, settingsService, settingsServiceDelete, settingsPaid, settingsPaymentDelete, settingsAi, settingsDomainsCheck } from './itSettings.js';
+import { settingsRoute, settingsService, settingsServiceDelete, settingsPaid, settingsPaymentDelete, settingsAi, settingsDomainsCheck, settingsCheckout } from './itSettings.js';
 import { checkAiSchemas } from './aiCheck.js';
 import { docsList, docsOne, docsPrefill, docsSave, docsDelete, docsPdf, docsSign, docsUnsign, docsLink, docsSend, docsPhotoUpload, docsPhotoGet, docsPhotoDelete, contractsOfClient, docsIssue, docsUnissue, contractRenters, docsPendingPhoto } from './documents.js';
 
@@ -1383,6 +1383,7 @@ const ROUTES = {
   'POST /api/staff/settings/payment/delete': signedIn(settingsPaymentDelete),
   'POST /api/staff/settings/ai': signedIn(settingsAi),
   'POST /api/staff/settings/ai/check': signedIn(settingsAiCheck),
+  'POST /api/staff/settings/checkout': signedIn(settingsCheckout),
   'POST /api/staff/settings/domains/check': signedIn(settingsDomainsCheck)
 };
 

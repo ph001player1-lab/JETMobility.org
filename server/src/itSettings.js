@@ -39,6 +39,7 @@ import { telegramEnabled, telegramBotUsername, tg } from './telegram/api.js';
 import { getStaffChatId } from './staff.js';
 import { activeStaff, ADMIN_ROLE } from './access.js';
 import { discountSettingsView } from './discounts.js';
+import { checkoutTime, setCheckoutTime } from './rentRules.js';
 
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
@@ -572,6 +573,7 @@ export async function settingsRoute(staff, req, res) {
     payments: q.payments.all(30).map(paymentView),
     ai: { ...aiSettings(), models: AI_MODELS, keySet: Boolean(process.env.ANTHROPIC_API_KEY), month: aiMonth() },
     discounts: await discountSettingsView(),
+    checkout: { time: checkoutTime() },
     options: { kinds: KINDS, periods: Object.keys(PERIODS), currencies: CURRENCIES }
   });
 }
@@ -602,6 +604,17 @@ export const settingsAi = async (staff, req, res) => {
   needAdmin(staff);
   const body = await readJson(req);
   sendJson(res, 200, { ai: await call(() => saveAi(body)) });
+};
+/** POST /api/staff/settings/checkout { time: 'ЧЧ:ММ' } — расчётный час (rentRules.js) */
+export const settingsCheckout = async (staff, req, res) => {
+  needAdmin(staff);
+  const { time } = await readJson(req);
+  try {
+    sendJson(res, 200, { checkout: { time: setCheckoutTime(time) } });
+  } catch (err) {
+    if (err.code === 'bad_time') throw new HttpError(400, 'bad_time');
+    throw err;
+  }
 };
 export const settingsDomainsCheck = async (staff, req, res) => {
   needAdmin(staff);

@@ -27,6 +27,7 @@ import { bangkokDay as dayOf } from './util.js';
 import * as db from './db.js';
 import { freeFromAt, isFreeBetween } from './ws/timeline.js';
 import { getWsSnapshot } from './ws/sync.js';
+import { rentEndMs, isOverdue } from './rentRules.js';
 
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
@@ -197,7 +198,6 @@ export function portalSnapshot(units, now = Date.now()) {
   // Статусы — по свежей хронологии (как раньше); её же берут карточки брони, аренды и сервиса
   const hist = histories();
   histCache = { at: now, value: hist };
-  const today = dayOf(now);
   const wsByPlate = new Map((ws?.cars || []).map((c) => [keyOf(c.plate), c]));
   const checks = new Map(q.checks.all().map((c) => [c.plate_key, c]));
   const cars = units.filter((u) => u.plate || u.model).map((u) => {
@@ -206,12 +206,22 @@ export function portalSnapshot(units, now = Date.now()) {
     for (const r of h.rents) if (r.to > windowFrom) segments.push({ kind: 'rent', from: Math.max(r.from, windowFrom), to: r.to, client: r.client || null });
     let overdue = false;
     let until = null;
+    let planEnd = null;
     if (h.rent) {
       until = h.rent.until;
-      const end = until ? dayStart(until) + DAY_MS : null;
-      // Срок прошёл, а возврата нет — занята, пока не отметят возврат
-      overdue = Boolean(until && until < today);
-      segments.push({ kind: 'rent', from: Math.max(h.rent.start, windowFrom), to: end && !overdue ? Math.min(end, windowTo) : windowTo, client: h.rent.client || h.rent.contact || null });
+      // Конец по плану — последний день в расчётный час (или время из договора), rentRules.js
+      const end = rentEndMs(until, h.rent.docId);
+      planEnd = end;
+      const from = Math.max(h.rent.start, windowFrom);
+      const client = h.rent.client || h.rent.contact || null;
+      overdue = isOverdue(end, now);
+      if (end !== null && now >= end) {
+        // Срок прошёл, а возврата нет — занята по факту, пока не отметят возврат: план до срока, дальше — «после срока»
+        if (end > from) segments.push({ kind: 'rent', from, to: end, client });
+        segments.push({ kind: 'rent', from: Math.max(end, from), to: windowTo, client, late: true });
+      } else {
+        segments.push({ kind: 'rent', from, to: end !== null ? Math.min(end, windowTo) : windowTo, client });
+      }
     }
     const bookings = h.bookings.filter((b) => dayStart(b.to) + DAY_MS > now && dayStart(b.from) < windowTo).sort((a, b) => a.from.localeCompare(b.from));
     for (const b of bookings) segments.push({ kind: 'reserve', from: Math.max(dayStart(b.from), windowFrom), to: Math.min(dayStart(b.to) + DAY_MS, windowTo), client: b.client || b.contact || null });
@@ -284,9 +294,11 @@ export function portalSnapshot(units, now = Date.now()) {
       freeWeek: isFreeBetween(effective, now, now + 7 * DAY_MS),
       // Заехала в сервис (и это не под вопросом) — «нужен ремонт» выполнен: предупреждение не показываем, флажок снимается (repairDone)
       needsRepair: u.status === 'Needs Repair' && !(status === 'service' && !needsCheck), repairDone: u.status === 'Needs Repair' && status === 'service' && !needsCheck, overdue: Boolean(rentNow) && overdue && status === 'rent', until: rentNow ? until : null,
+      // Возврат по плану (последний день в расчётный час или время из договора)
+      returnAt: rentNow && planEnd !== null ? new Date(planEnd).toISOString() : null,
       nextBooking: live.find((b) => dayStart(b.from) > now) || null,
       last: h.last, history: [...h.log].reverse(), deposit: null, tariffs: [], holder,
-      segments: effective.map((x) => ({ kind: x.kind, from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString(), ...(x.client ? { client: x.client } : {}), ...(x.ws ? { ws: true } : {}), ...(x.ok ? { ok: true } : {}) })),
+      segments: effective.map((x) => ({ kind: x.kind, from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString(), ...(x.client ? { client: x.client } : {}), ...(x.ws ? { ws: true } : {}), ...(x.ok ? { ok: true } : {}), ...(x.late ? { late: true } : {}) })),
       plan, conflicts
     };
   });

@@ -73,7 +73,9 @@
     function datesText(c) {
       if (c.kind === 'booking') return `${d(c.from)} → ${d(c.to)}`;
       if (c.kind === 'service') return `${c.start ? d(c.start) : '?'} → ${c.end ? d(c.end) : tr('сейчас')}`;
-      const end = c.end ? d(c.end) : c.until ? `${d(c.until)}${c.state === 'overdue' ? '' : ` (${tr('план')})`}` : '…';
+      // Возврат по плану — с часом (расчётный час или время из договора)
+      const planHm = c.planEnd ? ` ${new Date(Date.parse(c.planEnd) + 7 * 3600000).toISOString().slice(11, 16)}` : '';
+      const end = c.end ? d(c.end) : c.until ? `${d(c.until)}${planHm}${c.state === 'overdue' ? '' : ` (${tr('план')})`}` : '…';
       return `${d(c.start)} → ${end}`;
     }
     function daysOf(c) {

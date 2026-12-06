@@ -10,7 +10,7 @@
 (function () {
   'use strict';
 
-  const VIEWS = [['links', trRu('🔌 Связь')], ['pay', trRu('💳 Сервисы и оплаты')], ['domains', trRu('🌐 Домены и сайты')], ['site', trRu('📞 Сайт: контакты')], ['keys', trRu('🔑 Ключи')], ['ai', trRu('🤖 Модель ИИ')], ['disc', trRu('💸 Скидки')], ['tasks', trRu('🗂 Внутренние заявки')], ['look', trRu('🎨 Вид портала')], ['backup', trRu('💾 Резервная копия')]];
+  const VIEWS = [['links', trRu('🔌 Связь')], ['pay', trRu('💳 Сервисы и оплаты')], ['domains', trRu('🌐 Домены и сайты')], ['site', trRu('📞 Сайт: контакты')], ['keys', trRu('🔑 Ключи')], ['ai', trRu('🤖 Модель ИИ')], ['disc', trRu('💸 Скидки')], ['rent', trRu('🕓 Расчётный час')], ['tasks', trRu('🗂 Внутренние заявки')], ['look', trRu('🎨 Вид портала')], ['backup', trRu('💾 Резервная копия')]];
   // Владелец (не админ) видит в «Настройках» только контакты сайта и резервную копию базы
   const OWNER_VIEWS = ['site', 'backup'];
   const KIND = { server: trRu('🖥 Сервер'), domain: trRu('🌐 Домен'), subscription: trRu('🔁 Подписка'), service: trRu('🧩 Сервис'), other: trRu('📦 Другое') };
@@ -143,6 +143,7 @@
       if (st.view === 'ai') body = renderAi();
       if (st.view === 'disc') body = renderDiscounts();
       if (st.view === 'tasks') body = renderTasks();
+      if (st.view === 'rent') body = renderCheckout();
       if (st.view === 'look') body = renderLook();
       if (st.view === 'backup') body = renderBackup();
       return `<div class="set"><div class="chips set-views">${chips}</div>${body}</div>`;
@@ -603,6 +604,19 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         ${btn}${status(st.officeMsg)}</section>`;
     }
 
+    /* ------------------------------------------------- Расчётный час */
+
+    /** До какого часа возвращают технику в последний день аренды (план; факт — возврат в портале или в группе) */
+    function renderCheckout() {
+      const time = st.data.checkout?.time || '16:00';
+      return `<section class="card set-sec"><h3>🕓 ${trRu('Расчётный час')}</h3>
+        <p class="mk-text">${trRu('До какого часа клиент возвращает технику в последний день аренды. По нему — план выдач и возвратов в «Игре» («Завтра 16:00 ↩»), «освободится» в «Парке» и «просрочено». Если в договоре указано время возврата на этот день — берётся время из договора.')}</p>
+        <p class="mk-text">${trRu('Это план. Свободной технику делает только факт — возврат в портале или отчёт в рабочей группе. Срок прошёл, а возврата нет — техника занята дальше, через 30 минут — «просрочено». День возврата для новых броней занят: сайт и боты не предлагают технику с этого дня.')}</p>
+        <form class="mk-form" data-set-checkout>
+          <label class="field"><span>${trRu('Расчётный час')}</span><input class="search" type="time" name="time" value="${esc(time)}" step="900" required></label>
+          <button type="submit" class="btn btn--primary btn--small">${trRu('Сохранить')}</button>${status(st.msg)}</form></section>`;
+    }
+
     /* ------------------------------------------------- Внутренние заявки */
 
     /** Куда сообщать о внутренних заявках: лично в Telegram, в рабочие группы Telegram и WhatsApp */
@@ -863,6 +877,10 @@ bash /opt/kokon/app/deploy/update.sh</pre>
           // Себе поменял — сразу на экране
           ctx.refreshMe?.();
         }, trRu('Сохранено.')).then(() => ctx.rerender());
+        return true;
+      }
+      if (form.matches('[data-set-checkout]')) {
+        act(async () => { const r = await api('/settings/checkout', { body: { time: form.elements.time.value } }); st.data.checkout = r.checkout; }, trRu('Сохранено.')).then(() => ctx.rerender());
         return true;
       }
       if (form.matches('[data-set-tasks]')) {

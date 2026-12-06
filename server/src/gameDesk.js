@@ -130,7 +130,8 @@ const problemsNow = (lang, now) => cached(`problems:${lang}`, 60000, () => colle
 
 const carBase = (c) => ({ plate: c.plate || '', model: c.model || c.wsModel || '', type: typeOf(c.type) });
 
-const rentGoesOn = (segs, s, to) => segs.some((o) => o !== s && o.kind === 'rent' && Date.parse(o.from) <= to + 60000 && Date.parse(o.to) > to);
+// «После срока» (late) — та же аренда без возврата, не продолжение: возврат по плану в своё время виден
+const rentGoesOn = (segs, s, to) => segs.some((o) => o !== s && !o.late && o.kind === 'rent' && Date.parse(o.from) <= to + 60000 && Date.parse(o.to) > to);
 
 // Карточка брони или аренды для строки «Входящих» («возврат · А-0412» — открыть карточку)
 const cardOf = (c, kind, at) => {
@@ -153,7 +154,7 @@ function dayPlan(cars, now, withClients, offset = 0) {
         out.push({ kind: 'pickup', at: s.from, allDay: from === a, ...carBase(c), client, done: !offset && c.status === 'rent', dealCard: cardOf(c, 'reserve', s.from) });
       }
       // Аренда продолжается сразу (проверка «Верно: WS» обрезает аренду портала, дальше идёт аренда из WS) — это не возврат
-      if (s.kind === 'rent' && to >= a && to < b && !rentGoesOn(c.segments, s, to)) {
+      if (s.kind === 'rent' && !s.late && to >= a && to < b && !rentGoesOn(c.segments, s, to)) {
         out.push({ kind: 'return', at: s.to, allDay: false, ...carBase(c), client, done: !offset && c.status !== 'rent', dealCard: cardOf(c, 'rent', s.to) });
       }
     }

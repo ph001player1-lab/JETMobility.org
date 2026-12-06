@@ -39,6 +39,7 @@ import { vehiclePayments } from './vehiclePay.js';
 import { clientByContact } from './crm.js';
 import { todayIso } from './dates.js';
 import { opsRights } from './opsRegistry.js';
+import { rentEndMs, isOverdue } from './rentRules.js';
 
 const DAY_MS = 86400000;
 const CACHE_MS = 20 * 1000;
@@ -303,7 +304,10 @@ function shape(c, { today, now, byOrigin }) {
     c.end = last.end;
     c.until = last.until;
     c.open = last.end === null;
-    c.overdueDays = c.open && c.until && c.until < today ? Math.round((dayStart(today) - dayStart(c.until)) / DAY_MS) : 0;
+    // Конец по плану — последний день в расчётный час (или время из договора); «просрочено» — через 30 минут после.
+    // Дни просрочки — каждый начатый день после срока
+    c.planEnd = c.open && c.until ? rentEndMs(c.until, c.docId) : null;
+    c.overdueDays = c.open && isOverdue(c.planEnd, now) ? Math.max(1, Math.ceil((now - c.planEnd) / DAY_MS)) : 0;
     const swappedOut = last.swapTo && last.swapTo.swapMode === 'new' ? last.swapTo : null;
     c.state = c.open ? (c.overdueDays ? 'overdue' : 'active') : swappedOut ? 'swapped' : 'closed';
     c.swapFrom = first.swapFrom && first.swapMode === 'new' ? first.swapFrom : null;
@@ -482,7 +486,7 @@ function brief(c, { vehicleId = null, contacts = false } = {}) {
     vehicles: segmentsOf(c.parts),
     span: { from: iso(span.from), to: iso(span.to) },
     start: iso(c.start), end: iso(c.end ?? null), until: c.until || null, from: c.from || null, to: c.to || null,
-    overdueDays: c.overdueDays || 0, what: c.what || '',
+    overdueDays: c.overdueDays || 0, planEnd: iso(c.planEnd ?? null), what: c.what || '',
     client: c.client ? { name: c.client.name, phone: contacts ? c.client.phone : '' } : null,
     docId: c.docId || null,
     swapFrom: linkOf(c.swapFrom?.card), swapTo: linkOf(c.swapTo?.card),

@@ -1967,5 +1967,9 @@ window.STAFF_TR.en = {
   "Сеть офиса не задана — вечером «на месте» все, кто работает в портале.": "The office network is not set — in the evening everyone working in the portal is «here».",
   "Сеть убрана.": "Network removed.",
   "Сеть офиса сохранена.": "Office network saved.",
-  "На связи вне офиса:": "Online outside the office:"
+  "На связи вне офиса:": "Online outside the office:",
+  "🕓 Расчётный час": "🕓 Check-out time",
+  "Расчётный час": "Check-out time",
+  "До какого часа клиент возвращает технику в последний день аренды. По нему — план выдач и возвратов в «Игре» («Завтра 16:00 ↩»), «освободится» в «Парке» и «просрочено». Если в договоре указано время возврата на этот день — берётся время из договора.": "By what time the client returns the vehicle on the last day of the rental. It drives the plan of pickups and returns in the «Game» («Tomorrow 16:00 ↩»), «free from» in «Fleet» and «overdue». If the contract has a return time for that day, the contract time is used.",
+  "Это план. Свободной технику делает только факт — возврат в портале или отчёт в рабочей группе. Срок прошёл, а возврата нет — техника занята дальше, через 30 минут — «просрочено». День возврата для новых броней занят: сайт и боты не предлагают технику с этого дня.": "This is the plan. Only a fact makes the vehicle free — a return in the portal or a report in the work group. If the time has passed and there is no return, the vehicle stays busy; after 30 minutes it is «overdue». The return day is busy for new bookings: the website and bots do not offer the vehicle from that day."
 };

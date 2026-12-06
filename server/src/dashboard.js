@@ -72,7 +72,7 @@ export function workingMinutes(from, to) {
 }
 
 const carName = (car) => `${car.model || car.wsModel || 'Vehicle'} · ${car.plate}`;
-const parsed = (car) => car.segments.map((s) => ({ kind: s.kind, from: Date.parse(s.from), to: Date.parse(s.to) }));
+const parsed = (car) => car.segments.map((s) => ({ kind: s.kind, from: Date.parse(s.from), to: Date.parse(s.to), late: Boolean(s.late) }));
 
 /* ---------------------------------------------------------------- Проверки */
 
@@ -104,7 +104,7 @@ function vehicleProblems(tx, snapshot, now) {
       problems.push({
         group: 'bookings', level: 'error', target,
         title: tx.t('rentOverdue.title', { car: carName(car) }),
-        detail: tx.t('rentOverdue.detail', { date: `${car.until.slice(8, 10)}.${car.until.slice(5, 7)}` })
+        detail: tx.t('rentOverdue.detail', { date: `${car.until.slice(8, 10)}.${car.until.slice(5, 7)}${car.returnAt ? ` ${new Date(Date.parse(car.returnAt) + 7 * 3600000).toISOString().slice(11, 16)}` : ''}` })
       });
     }
     if (current.kind === 'service') {
@@ -603,8 +603,9 @@ export function bookingOutlook(now = Date.now()) {
     for (const s of segments) {
       if (s.kind === 'reserve' && s.from >= todayStart && s.from < todayEnd) today.pickups++;
       // Аренда, которая сразу продолжается (обрезка проверкой «Верно: WS»), — не возврат
-      const goesOn = segments.some((o) => o !== s && o.kind === 'rent' && o.from <= s.to + 60000 && o.to > s.to);
-      if (s.kind === 'rent' && s.to >= todayStart && s.to < todayEnd && !goesOn) today.returns++;
+      // «После срока» (late) — та же аренда без возврата: возврат по плану сегодня считаем
+      const goesOn = segments.some((o) => o !== s && !o.late && o.kind === 'rent' && o.from <= s.to + 60000 && o.to > s.to);
+      if (s.kind === 'rent' && !s.late && s.to >= todayStart && s.to < todayEnd && !goesOn) today.returns++;
     }
   }
 
