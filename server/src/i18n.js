@@ -241,6 +241,18 @@ const TEXTS = {
     th: 'กรุณาเลือกรุ่นจากรายการด้านบน 👆 หรือกด “ช่วยแนะนำ”',
     zh: '请在上方列表中选择车型 👆，或点击“帮我挑选”。'
   },
+  photo_forwarded: {
+    en: 'Got your photo — passed it to the manager ✅',
+    ru: 'Фото получили, передали менеджеру ✅',
+    th: 'ได้รับรูปแล้ว ส่งให้เจ้าหน้าที่แล้วค่ะ ✅',
+    zh: '照片已收到，已转交给客服 ✅'
+  },
+  media_forwarded: {
+    en: 'Received — passed it to the manager ✅',
+    ru: 'Получили, передали менеджеру ✅',
+    th: 'ได้รับแล้ว ส่งให้เจ้าหน้าที่แล้วค่ะ ✅',
+    zh: '已收到，已转交给客服 ✅'
+  },
   media_unsupported: {
     en: 'For now I understand only text 🙏 Please type your answer as a message.',
     ru: 'Пока я понимаю только текст 🙏 Напишите, пожалуйста, ответ сообщением.',

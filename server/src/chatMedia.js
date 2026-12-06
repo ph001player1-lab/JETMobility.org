@@ -22,7 +22,7 @@ const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'im
 const MIME = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif' };
 
 /** Тип картинки по первым байтам (не верим подписи файла) */
-function sniff(b) {
+export function imageMime(b) {
   if (b.length < 12) return null;
   if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
   if (b[0] === 0x89 && b.toString('ascii', 1, 4) === 'PNG') return 'image/png';
@@ -35,7 +35,7 @@ function sniff(b) {
 export function saveChatImage(buffer) {
   try {
     if (!Buffer.isBuffer(buffer) || !buffer.length || buffer.length > MAX_BYTES) return null;
-    const type = sniff(buffer);
+    const type = imageMime(buffer);
     if (!type) return null;
     const name = `${crypto.createHash('sha1').update(buffer).digest('hex').slice(0, 32)}.${EXT[type]}`;
     fs.mkdirSync(DIR, { recursive: true });

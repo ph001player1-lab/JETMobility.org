@@ -103,7 +103,46 @@ async function fixRequest47() {
   console.log('One-off fix #47: done');
 }
 
-const FIXES = [fixRequest47];
+/**
+ * Заявки #48, #49, #50 одного клиента (Telegram), 06.12.2026: старый бот создал два вопроса
+ * (#48, #49 — мотоцикл ~500 cc, подача на пляж Сурин) и заявку #50 (Honda CBR500R).
+ * Присоединяем вопросы к #50; клиенту ничего не пишем. Текст клиента, который бот записал
+ * в «откуда узнали» («покажите ещё варианты…»), — это пожелание: переносим в историю заявки.
+ */
+async function mergeRequests48to50() {
+  const FLAG = 'fix:req48-50-merge';
+  if (db.getSetting(FLAG)) return;
+  const main = db.getRequest(50);
+  const dups = [db.getRequest(48), db.getRequest(49)];
+  const fits = main && main.channel === 'telegram' && main.client_chat_id && !main.merged_into && !main.archived_at
+    && /cbr\s*500/i.test(String(main.model || '')) && main.date_from === '2026-12-07'
+    && dups.every((d) => d && d.channel === 'telegram' && String(d.client_chat_id) === String(main.client_chat_id)
+      && d.kind === 'question' && !d.merged_into && !d.archived_at);
+  if (!fits) {
+    console.log('One-off fix #48–#50: data is not as expected — skipped');
+    db.setSetting(FLAG, `skipped ${new Date().toISOString()}`);
+    return;
+  }
+  db.setSetting(FLAG, `started ${new Date().toISOString()}`);
+  const heard = String(main.heard_from || '');
+  const wish = /^другое:\s*Покажите/i.test(heard) ? heard.replace(/^другое:\s*/i, '').trim() : '';
+  if (wish) {
+    db.raw.prepare('UPDATE requests SET heard_from = NULL WHERE id = ?').run(main.id);
+    addNote(main.id, 'bot', `Клиент написал: «${wish}» (бот по ошибке записал это в «откуда узнали»)`);
+  }
+  for (const d of dups) {
+    try {
+      await mergeRequests(main.id, d.id, FIXER);
+    } catch (err) {
+      console.error(`One-off fix #48–#50: merge of #${d.id} failed:`, err.message);
+    }
+  }
+  db.setSetting(FLAG, `done ${new Date().toISOString()}`);
+  console.log('One-off fix #48–#50: done');
+}
+
+const FIXES = [fixRequest47, mergeRequests48to50];
+export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {
   setTimeout(async () => {

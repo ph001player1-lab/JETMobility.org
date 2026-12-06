@@ -804,6 +804,13 @@ export async function wabotPortalLogout(staff, req, res) {
 }
 
 /** Сообщение в рабочей группе WhatsApp ответом на карточку заявки (действие из портала) */
+/** Фото клиента (например, из Telegram) — в WhatsApp-группу заявки */
+export async function imageInWaGroup(request, buffer) {
+  if (!request?.wa_group_id || !request.wa_group_message_id || !buffer || !wabotStatus().connected) return false;
+  await wabotCall('POST', '/send-image', { to: request.wa_group_id, data: buffer.toString('base64'), caption: '' });
+  return true;
+}
+
 export async function noteInWaGroup(request, text) {
   if (!request?.wa_group_id || !request.wa_group_message_id || !wabotStatus().connected) return false;
   await wabotSend(request.wa_group_id, text, { id: request.wa_group_message_id, fromMe: true, text: g('card.title', { id: request.id }).replace(/<[^>]+>/g, '') });

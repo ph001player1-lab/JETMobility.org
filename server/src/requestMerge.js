@@ -26,8 +26,9 @@ import { digits } from './util.js';
 import { formatShortDate, formatStaffRequest, formatThb, rentalDays, vehicleTypeLabel } from './format.js';
 import { g, gn } from './groupTexts.js';
 import { config } from './config.js';
-import { noteInWaGroup, htmlToWa } from './wabot.js';
-import { refreshStaffMessage, noteInTgGroup, publishRequest } from './staff.js';
+import { noteInWaGroup, imageInWaGroup, htmlToWa } from './wabot.js';
+import { refreshStaffMessage, noteInTgGroup, imageInTgGroup, publishRequest } from './staff.js';
+import { imageMime } from './chatMedia.js';
 
 const OPEN_DAYS = 30;
 const OPEN_STAGES = new Set(['new', 'work', 'booked', 'confirmed']);
@@ -191,6 +192,23 @@ export async function questionToOpen(who, note) {
   console.log(`Request #${open.id}: the client's question added to the open ${open.kind === 'question' ? 'question' : 'request'}`);
   await announce(open, g('merge.questionGroup', { id: open.id, text }), { withCard: false });
   return open;
+}
+
+/**
+ * Фото, видео, файл или геопозиция клиента к открытой заявке (бот их не читает): запись
+ * в заявку, сообщение в группы и сами фото (до 10) — ответом на карточку заявки.
+ * what — «📷 фото (3)», caption — подпись клиента.
+ */
+export async function mediaToOpen(open, { what, caption = '', images = [] }) {
+  const text = caption ? `${what}: «${String(caption).slice(0, 500)}»` : what;
+  addNote(open.id, BOT, 'bot', g('merge.mediaNote', { text }));
+  console.log(`Request #${open.id}: the client sent ${images.length ? `${images.length} photo(s)` : 'an attachment'}`);
+  await announce(open, g('merge.mediaGroup', { id: open.id, text }), { withCard: false });
+  const r = db.getRequest(open.id) || open;
+  for (const image of images.slice(0, 10)) {
+    await imageInTgGroup(r, image, imageMime(image) || 'image/jpeg').catch((err) => console.error(`Request #${r.id}: photo to the Telegram group failed:`, err.message));
+    await imageInWaGroup(r, image).catch((err) => console.error(`Request #${r.id}: photo to the WhatsApp group failed:`, err.message));
+  }
 }
 
 /* ------------------------------------------------------------ Портал: «Объединить» */

@@ -18,7 +18,7 @@ import * as db from './db.js';
 import { formatStaffRequest, escapeHtml } from './format.js';
 import { t } from './i18n.js';
 import { todayIso } from './dates.js';
-import { tg, sendMessage, inlineKeyboard, answerCallback, displayName, parseCommand } from './telegram/api.js';
+import { tg, sendMessage, sendPhoto, inlineKeyboard, answerCallback, displayName, parseCommand } from './telegram/api.js';
 import { sendMorningSummary } from './morning.js';
 import { g } from './groupTexts.js';
 import { postRequestToWaGroup, noteTakenInWaGroup, wabotSend, wabotSettings, waGroupChosen, markStatusKnown, wordOf } from './wabot.js';
@@ -101,6 +101,13 @@ export async function publishRequest(request) {
 export async function noteInTgGroup(request, text) {
   if (!request?.staff_chat_id || !request.staff_message_id) return false;
   await sendMessage(request.staff_chat_id, escapeHtml(text), { reply_to_message_id: request.staff_message_id });
+  return true;
+}
+
+/** Фото клиента — в Telegram-группу ответом на карточку заявки */
+export async function imageInTgGroup(request, buffer, mime = 'image/jpeg') {
+  if (!request?.staff_chat_id || !request.staff_message_id || !buffer) return false;
+  await sendPhoto(request.staff_chat_id, buffer, '', mime, { reply_to_message_id: String(request.staff_message_id) });
   return true;
 }
 

@@ -31,7 +31,7 @@ import { noteBotChat } from './gameLive.js';
 import { aiTurn, aiWanted, validDates, aiLeads, aiLeadTurn } from './botAi.js';
 import { modelPhoto, moreModelPhotos, modelInfo } from './botCards.js';
 import { offHoursSince } from './util.js';
-import { placeBooking, questionToOpen, openRequestOf, sameBooking, bookingLine } from './requestMerge.js';
+import { placeBooking, questionToOpen, mediaToOpen, openRequestOf, sameBooking, bookingLine } from './requestMerge.js';
 import { g } from './groupTexts.js';
 
 // В списке WhatsApp максимум 10 строк: 9 моделей + «Помогите выбрать»
@@ -701,6 +701,50 @@ async function handOver(chat, lang, reply, note, keep = null) {
     clientUsername: chat.username || null, lang, sourceRef: chatRefOf(chat.key) || null, comment: note || null
   });
   await publishRequest(question).catch((err) => console.error(`Question #${question.id}: publishing failed:`, err.message));
+}
+
+/* ------------------------------------------------ Фото и файлы к открытой заявке */
+
+const MEDIA_QUIET_MS = 3000;
+const mediaBatches = new Map();
+
+/**
+ * Фото, видео, файл или геопозиция от клиента с открытой заявкой (права, паспорт, место
+ * подачи): бот их не читает — отдаём менеджеру (запись в заявку, сообщение и фото в группу)
+ * и отвечаем «Фото получили, передали менеджеру». Альбом из нескольких фото — один ответ.
+ * Клиент посреди нового оформления (меню, даты, подтверждение) или открытой заявки нет — false.
+ * item: { media: 'photo' | 'video' | 'document' | 'location', caption, image: Promise<Buffer|null> }.
+ * Для каналов, где ui.send отправляет сразу (Telegram).
+ */
+export async function mediaForManager(chat, item) {
+  const session = db.getSession(chat.key);
+  if (session && session.step !== 'ai') return false;
+  let batch = mediaBatches.get(chat.key);
+  if (!batch) {
+    batch = { items: [], timer: null, open: openRequestOf(whoOfChat(chat)).catch(() => null) };
+    mediaBatches.set(chat.key, batch);
+  }
+  batch.items.push(item);
+  const open = await batch.open;
+  clearTimeout(batch.timer);
+  batch.timer = setTimeout(() => {
+    if (mediaBatches.get(chat.key) === batch) mediaBatches.delete(chat.key);
+    if (open) mediaToManager(chat, batch.items, open).catch((err) => console.error(`Media of ${chat.key} not passed to the manager:`, err.message));
+  }, MEDIA_QUIET_MS);
+  batch.timer.unref?.();
+  return Boolean(open);
+}
+
+async function mediaToManager(chat, items, open) {
+  const lang = normalizeLanguage(chatLanguage(chat) || open.lang);
+  const photos = items.filter((i) => i.media === 'photo').length;
+  await chat.ui.send(withHours(chat.key, lang, t(lang, photos === items.length ? 'photo_forwarded' : 'media_forwarded'), { once: true }));
+  const kinds = new Map();
+  for (const i of items) kinds.set(i.media, (kinds.get(i.media) || 0) + 1);
+  const what = [...kinds].map(([kind, n]) => `${g(`wa.media.${kind}`)}${n > 1 ? ` (${n})` : ''}`).join(', ');
+  const caption = [...new Set(items.map((i) => String(i.caption || '').trim()).filter(Boolean))].join(' / ');
+  const images = (await Promise.all(items.map((i) => Promise.resolve(i.image).catch(() => null)))).filter(Boolean);
+  await mediaToOpen(open, { what, caption, images });
 }
 
 /* ------------------------------------------------ ИИ ведёт весь разговор */

@@ -7,7 +7,7 @@ import * as db from '../db.js';
 import { escapeHtml } from '../format.js';
 import { tg, sendMessage, sendPhoto, inlineKeyboard, answerCallback, downloadFile } from '../telegram/api.js';
 import { sttConfigured, transcribe } from '../stt.js';
-import { handleClientText, handleClientChoice, isCommandText } from '../client.js';
+import { handleClientText, handleClientChoice, isCommandText, mediaForManager } from '../client.js';
 import { collectBurst, flushBurst } from '../burst.js';
 import { inChatOrder } from '../chatQueue.js';
 import { logClientIn, logOut, heldBy, noteTranscript, attachImageLater } from '../botChats.js';
@@ -110,7 +110,8 @@ export async function handleTelegramPrivateMessage(msg) {
     phone: contact?.phone || null, text: msg.text || msg.caption || (contact ? `📇 ${contact.phone}` : ''), media, extId: String(msg.message_id || '') });
   // Фото клиента (или картинка файлом) — скачиваем и сохраняем: в портале видна миниатюра
   const imageId = photoFileId(msg);
-  if (imageId) attachImageLater(logged, () => downloadFile(imageId), `photo from ${chat.key}`);
+  const image = imageId ? downloadFile(imageId).catch(() => null) : null;
+  if (image) attachImageLater(logged, () => image, `photo from ${chat.key}`);
   // Голосовое — текстом (видно и менеджеру в портале)
   const spoken = media === 'voice' || msg.audio ? await voiceText(chat, msg) : null;
   // Разговор ведёт менеджер из портала — бот молчит
@@ -126,7 +127,9 @@ export async function handleTelegramPrivateMessage(msg) {
     return undefined;
   }
   await flushBurst(chat.key, true);
-  return handleClientText(chat, msg.text || spoken || '', contact);
+  // Фото (права, паспорт), видео, файл, геопозиция при открытой заявке — «получили, передали менеджеру»
+  if (['photo', 'video', 'document', 'location'].includes(media) && await mediaForManager(chat, { media, caption: msg.caption || '', image })) return undefined;
+  return handleClientText(chat, msg.text || msg.caption || spoken || '', contact);
 }
 
 export function handleTelegramClientCallback(query, action, value) {
