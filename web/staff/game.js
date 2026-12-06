@@ -3598,7 +3598,7 @@ function renderSide() {
   // всё равно не влезло — самые длинные списки в открытых блоках короче (не меньше 2 строк)
   box.classList.remove('gm-2col');
   const over = () => overflows(box) || box.scrollWidth > box.clientWidth + 1;
-  if (!box.hidden && over() && cssW >= 1100) box.classList.add('gm-2col');
+  if (!box.hidden && over() && (isFree() ? box.offsetWidth >= LAY_2COL : cssW >= 1100)) box.classList.add('gm-2col');
   for (let i = 0; i < 40 && !box.hidden && over(); i++) {
     const longest = DESK.parts.filter((p) => isLeft(p) && !foldShut(p.id, smallHud()) && limOf(p) > 2).sort((x, y) => limOf(y) - limOf(x))[0];
     if (!longest) break;
@@ -3820,6 +3820,8 @@ async function pollDesk() {
   if (running) DESK.timer = setTimeout(pollDesk, DESK.error ? 60000 : 20000);
 }
 function setViewAs(role) {
+  // Другая роль — своя расстановка: режим расстановки закрываем без сохранения
+  if (LAY.edit) layExit();
   const d = DESK.data;
   DESK.as = d && role === d.own ? null : role;
   DESK.who = null;
@@ -4330,15 +4332,266 @@ function dashHtml() {
   return `<div class="gm-gauges">${d.gauges.map(gaugeHtml).join('')}</div><div class="gm-acts">${acts}<button type="button" class="gm-act gm-more" data-gm-open="more" aria-haspopup="true" hidden>☰ ${trRu('Ещё')} ▾</button></div>`;
 }
 
+/* ---------- расстановка блоков (компьютер): своя у сотрудника, стандарт роли — от админа и владельца ----------
+ * Кнопка ✥ — режим расстановки: блоки тянут мышью, угол ◢ — размер, края прилипают к краям игры и к соседям.
+ * Раскладка { W, H, b: { блок: [x, y, w, h] } } — в точках при экране W×H; на другом экране каждая сторона
+ * блока держится за ближний край игры (панель от верха до низа так и останется на всю высоту).
+ * Своя раскладка — для роли, которую смотрю; нет своей — стандарт роли; нет и его — обычная. На телефоне — обычная. */
+const LAY_BLOCKS = ['top', 'inbox', 'panel', 'side', 'dash'];
+const LAY_SEL = { top: '.gm-top', inbox: '[data-gm-inbox]', panel: '[data-gm-panel]', side: '[data-gm-side]', dash: '[data-gm-dash]' };
+const LAY_RESIZE = { top: '', inbox: 'x', panel: 'xy', side: 'xy', dash: 'x' };
+const LAY_MIN = { top: [120, 30], inbox: [200, 36], panel: [260, 220], side: [240, 120], dash: [320, 60] };
+const LAY_TITLE = { top: trRu('Часы и кнопки'), inbox: trRu('Входящие'), panel: trRu('Рабочее место'), side: trRu('Блоки слева'), dash: trRu('Приборы и кнопки') };
+const LAY_PROPS = ['left', 'right', 'top', 'bottom', 'width', 'height', 'maxHeight'];
+const LAY = { edit: false, draft: null, drag: null, busy: false };
+const LAY_2COL = 660; // блоки слева шире — в две колонки
+
+const layOn = () => Boolean(root) && !smallHud() && docked();
+const laySaved = () => { const l = DESK.data && DESK.data.layout; return l ? l.mine || l.role || null : null; };
+const layCurrent = () => (LAY.edit ? LAY.draft : laySaved());
+const isFree = () => Boolean(root) && root.classList.contains('gm-free');
+const layEl = (id) => root.querySelector(LAY_SEL[id]);
+const layShown = (el) => Boolean(el) && el.offsetParent !== null && el.offsetWidth > 0 && el.offsetHeight > 0;
+
+/** Где стоит блок на этом экране: стороны — от ближнего края игры (как было при сохранении) */
+function layPlace(l, id) {
+  const [x, y, w, h] = l.b[id];
+  const map = (a, S, S2) => (a <= S / 2 ? a : S2 - (S - a));
+  const [mw, mh] = LAY_MIN[id];
+  const out = {};
+  let x1 = map(x, l.W, cssW), x2 = map(x + w, l.W, cssW), y1 = map(y, l.H, cssH), y2 = map(y + h, l.H, cssH);
+  if (LAY_RESIZE[id].includes('x')) {
+    const ww = clamp(x2 - x1, mw, Math.max(mw, cssW - 8));
+    x1 = clamp(x1, 4, Math.max(4, cssW - ww - 4));
+    Object.assign(out, { left: x1, width: ww });
+  } else if (x + w / 2 <= l.W / 2) out.left = clamp(x1, 4, Math.max(4, cssW - mw));
+  else out.right = clamp(cssW - x2, 4, Math.max(4, cssW - mw));
+  if (LAY_RESIZE[id].includes('y')) {
+    const hh = clamp(y2 - y1, mh, Math.max(mh, cssH - 8));
+    y1 = clamp(y1, 4, Math.max(4, cssH - hh - 4));
+    out.top = y1;
+    // Блоки слева — по содержимому, но не выше заданного; в режиме расстановки — вся отведённая высота
+    // Широкие (две колонки) — высота нужна точная, иначе колонки не разложатся
+    if (id === 'side') { out.maxHeight = hh; if (LAY.edit || out.width >= LAY_2COL) out.height = hh; } else out.height = hh;
+  } else if (y + h / 2 <= l.H / 2) out.top = clamp(y1, 4, Math.max(4, cssH - mh));
+  else out.bottom = clamp(cssH - y2, 4, Math.max(4, cssH - mh));
+  return out;
+}
+/** Блока нет в раскладке (старая раскладка) — часы и «Входящие» на обычных местах */
+function layFallback(id) {
+  if (id === 'top') return { left: 10, top: 10 };
+  if (id === 'inbox') return { left: 10, top: 56, width: Math.max(200, cssW - 360) };
+  return null;
+}
+function applyLayout() {
+  if (!root) return;
+  const on = layOn();
+  if (!on && LAY.edit) layExit();
+  const l = on ? layCurrent() : null;
+  root.classList.toggle('gm-free', Boolean(l));
+  root.classList.toggle('gm-laying', LAY.edit);
+  for (const id of LAY_BLOCKS) {
+    const el = layEl(id);
+    if (!el) continue;
+    const pos = l ? (l.b[id] ? layPlace(l, id) : layFallback(id)) : null;
+    for (const k of LAY_PROPS) el.style[k] = pos ? (pos[k] !== undefined ? `${Math.round(pos[k])}px` : k === 'maxHeight' ? 'none' : 'auto') : '';
+  }
+  const btn = root.querySelector('[data-gm-act="layout"]');
+  if (btn) { btn.hidden = !on; btn.setAttribute('aria-pressed', String(LAY.edit)); }
+  if (LAY.edit) paintGrabs();
+}
+
+/** Где блоки стоят сейчас (точки игры); скрытый блок — по раскладке или на обычном месте */
+function layMeasure() {
+  const sr = stage.getBoundingClientRect();
+  const headh = parseFloat(stage.style.getPropertyValue('--gm-headh')) || 112;
+  const dashh = parseFloat(stage.style.getPropertyValue('--gm-dashh')) || 116;
+  const prev = LAY.draft || laySaved();
+  const b = {};
+  for (const id of LAY_BLOCKS) {
+    const el = layEl(id);
+    if (layShown(el)) {
+      const r = el.getBoundingClientRect();
+      let h = r.height;
+      // Блоки слева: место под них — до приборов (обычная расстановка) или сколько отвели
+      if (id === 'side') h = Math.max(h, isFree() ? parseFloat(el.style.maxHeight) || 0 : cssH - (r.top - sr.top) - dashh);
+      b[id] = [r.left - sr.left, r.top - sr.top, r.width, h].map((v) => Math.max(0, Math.round(v)));
+    } else if (prev && prev.b[id]) {
+      const p = layPlace(prev, id);
+      b[id] = [p.left ?? 10, p.top ?? 10, p.width ?? LAY_MIN[id][0], p.height ?? p.maxHeight ?? LAY_MIN[id][1]].map((v) => Math.max(0, Math.round(v)));
+    } else {
+      const def = {
+        top: [10, 10, 400, 38], inbox: [10, 56, Math.max(200, cssW - 360), 44], panel: [cssW - 330, 10, 320, cssH - 10 - dashh],
+        side: [10, headh, 330, Math.max(120, cssH - headh - dashh)], dash: [10, cssH - 102, Math.max(320, cssW - 102), 92]
+      }[id];
+      b[id] = def.map((v) => Math.max(0, Math.round(v)));
+    }
+  }
+  return { W: Math.round(cssW), H: Math.round(cssH), b };
+}
+
+/** Рамки поверх блоков в режиме расстановки: за рамку тянут, за угол ◢ — размер */
+function paintGrabs() {
+  const layer = root.querySelector('[data-gm-laylayer]');
+  if (!layer) return;
+  if (!layer.childElementCount) {
+    layer.innerHTML = LAY_BLOCKS.map((id) => `<div class="gm-grab" data-gm-grab="${id}"><span>⠿ ${esc(LAY_TITLE[id])}</span>${LAY_RESIZE[id] ? `<i data-gm-size="${id}" title="${esc(trRu('Потяните — размер'))}"></i>` : ''}</div>`).join('');
+  }
+  const sr = stage.getBoundingClientRect();
+  for (const g of layer.children) {
+    const id = g.dataset.gmGrab;
+    const el = layEl(id);
+    let box;
+    if (layShown(el)) { const r = el.getBoundingClientRect(); box = [r.left - sr.left, r.top - sr.top, r.width, r.height]; }
+    else box = LAY.draft && LAY.draft.b[id] ? LAY.draft.b[id] : [10, 10, 200, 60];
+    g.classList.toggle('gm-grab--empty', !layShown(el));
+    Object.assign(g.style, { left: `${Math.round(box[0])}px`, top: `${Math.round(box[1])}px`, width: `${Math.round(Math.max(box[2], 60))}px`, height: `${Math.round(Math.max(box[3], 30))}px` });
+  }
+}
+function paintLayBar() {
+  const bar = root.querySelector('[data-gm-laybar]');
+  if (!bar) return;
+  bar.hidden = !LAY.edit;
+  if (!LAY.edit) return;
+  const d = DESK.data || {};
+  const roleName = ROLE_RU[d.role] || (d.role === 'agent' ? trRu('агент') : d.role === 'investor' ? trRu('инвестор') : d.role || '');
+  const hasRole = Boolean(d.layout && d.layout.role);
+  bar.innerHTML = `<b>✥ ${trRu('Расстановка блоков')}</b><span>${trRu('Тяните блок мышью, угол ◢ — размер. Блоки прилипают к краям и друг к другу.')}</span>
+    <div class="gm-laybar__b">
+      <button type="button" class="gm-act gm-act--big" data-gm-lay="done" ${LAY.busy ? 'disabled' : ''}>✓ ${trRu('Готово')}</button>
+      <button type="button" class="gm-act" data-gm-lay="reset" ${LAY.busy ? 'disabled' : ''}>↺ ${trRu('Как было')}</button>
+      ${d.boss ? `<button type="button" class="gm-act" data-gm-lay="role" ${LAY.busy ? 'disabled' : ''} title="${esc(trRu('Эту расстановку увидят все с этой ролью, пока не расставят по-своему'))}">💾 ${trRu('Стандарт для роли')} «${esc(roleName)}»</button>` : ''}
+      ${d.boss && hasRole ? `<button type="button" class="gm-act" data-gm-lay="unrole" ${LAY.busy ? 'disabled' : ''}>🗑 ${trRu('Убрать стандарт роли')}</button>` : ''}
+      <button type="button" class="gm-act" data-gm-lay="cancel" ${LAY.busy ? 'disabled' : ''}>${trRu('Отмена')}</button>
+    </div>`;
+}
+function layEnter() {
+  if (!layOn() || LAY.edit) return;
+  LAY.draft = layMeasure();
+  LAY.edit = true;
+  closeMenu();
+  applyLayout();
+  // Высота блоков слева в режиме расстановки — вся отведённая: пересчитать рамки
+  LAY.draft = layMeasure();
+  applyLayout();
+  paintLayBar();
+}
+function layExit() {
+  LAY.edit = false; LAY.draft = null; LAY.drag = null;
+  const layer = root && root.querySelector('[data-gm-laylayer]');
+  if (layer) layer.innerHTML = '';
+  if (root) { root.classList.remove('gm-laying'); paintLayBar(); }
+  layRefit();
+}
+/** После перестановки — заново подогнать содержимое блоков под их размер */
+function layRefit() {
+  if (!root) return;
+  DESK.key = ''; panelKey = ''; sideFit = '';
+  renderPanel(); renderDesk();
+}
+async function laySave(action) {
+  const d = DESK.data;
+  if (!d || !portal || LAY.busy) return;
+  if (action === 'cancel') { layExit(); return; }
+  LAY.busy = true; paintLayBar();
+  try {
+    let r = null;
+    if (action === 'done') r = await portal.saveLayout(d.role, layMeasure());
+    if (action === 'reset') r = await portal.saveLayout(d.role, null);
+    if (action === 'role') { const l = layMeasure(); await portal.saveLayout(d.role, l); r = await portal.saveRoleLayout(d.role, l); }
+    if (action === 'unrole') r = await portal.saveRoleLayout(d.role, null);
+    if (r && r.layout) d.layout = r.layout;
+    gameToast({ done: `✓ ${trRu('Расстановка сохранена')}`, reset: `↺ ${trRu('Обычная расстановка')}`, role: `💾 ${trRu('Стандарт роли сохранён')}`, unrole: `🗑 ${trRu('Стандарт роли убран')}` }[action]);
+    LAY.busy = false;
+    if (action === 'unrole') { paintLayBar(); return; }
+    layExit();
+  } catch (err) {
+    LAY.busy = false; paintLayBar();
+    gameToast(`⚠️ ${trRu('Не сохранилось — попробуйте ещё раз')}`);
+  }
+}
+/** Прилипание: к краям игры (отступ 10) и к соседним блокам (вровень или через 8) */
+function laySnap(id, x, y, w, h) {
+  const others = LAY_BLOCKS.filter((k) => k !== id && layShown(layEl(k)) && LAY.draft.b[k]).map((k) => LAY.draft.b[k]);
+  const pick = (cands, a) => cands.reduce((best, c) => (Math.abs(c - a) < Math.abs(best - a) ? c : best), Infinity) - a;
+  const fit = (d1, d2) => [d1, d2].filter((d) => Math.abs(d) <= 10).sort((p, q) => Math.abs(p) - Math.abs(q))[0] || 0;
+  const dx = fit(pick([10, ...others.flatMap(([bx, , bw]) => [bx, bx + bw + 8])], x), pick([cssW - 10, ...others.flatMap(([bx, , bw]) => [bx + bw, bx - 8])], x + w));
+  const dy = fit(pick([10, ...others.flatMap(([, by, , bh]) => [by, by + bh + 8])], y), pick([cssH - 10, ...others.flatMap(([, by, , bh]) => [by + bh, by - 8])], y + h));
+  return [x + dx, y + dy];
+}
+function wireLayout() {
+  const layer = root.querySelector('[data-gm-laylayer]');
+  layer.addEventListener('pointerdown', (e) => {
+    const g = e.target.closest('[data-gm-grab]');
+    if (!g || !LAY.edit) return;
+    e.preventDefault();
+    LAY.draft = layMeasure();
+    const id = g.dataset.gmGrab;
+    LAY.drag = { id, size: Boolean(e.target.closest('[data-gm-size]')), sx: e.clientX, sy: e.clientY, r: LAY.draft.b[id].slice() };
+    layer.setPointerCapture(e.pointerId);
+    g.classList.add('gm-grab--on');
+  });
+  layer.addEventListener('pointermove', (e) => {
+    const d = LAY.drag;
+    if (!d) return;
+    let [x, y, w, h] = d.r;
+    const dx = e.clientX - d.sx, dy = e.clientY - d.sy;
+    if (d.size) {
+      if (LAY_RESIZE[d.id].includes('x')) w = clamp(w + dx, LAY_MIN[d.id][0], cssW - x - 4);
+      if (LAY_RESIZE[d.id].includes('y')) h = clamp(h + dy, LAY_MIN[d.id][1], cssH - y - 4);
+      // Правый и нижний край тоже прилипают — к краю игры и к соседям
+      const others = LAY_BLOCKS.filter((k) => k !== d.id && layShown(layEl(k)) && LAY.draft.b[k]).map((k) => LAY.draft.b[k]);
+      const near = (a, cands) => { const c = cands.reduce((best, v) => (Math.abs(v - a) < Math.abs(best - a) ? v : best), Infinity); return Math.abs(c - a) <= 10 ? c : a; };
+      if (LAY_RESIZE[d.id].includes('x')) w = near(x + w, [cssW - 10, ...others.flatMap(([bx, , bw]) => [bx + bw, bx - 8])]) - x;
+      if (LAY_RESIZE[d.id].includes('y')) h = near(y + h, [cssH - 10, ...others.flatMap(([, by, , bh]) => [by + bh, by - 8])]) - y;
+    } else {
+      x = clamp(x + dx, 0, Math.max(0, cssW - w));
+      y = clamp(y + dy, 0, Math.max(0, cssH - h));
+      [x, y] = laySnap(d.id, x, y, w, h);
+      x = clamp(x, 0, Math.max(0, cssW - w));
+      y = clamp(y, 0, Math.max(0, cssH - h));
+    }
+    LAY.draft = { ...LAY.draft, W: Math.round(cssW), H: Math.round(cssH), b: { ...LAY.draft.b, [d.id]: [x, y, w, h].map(Math.round) } };
+    applyLayout();
+  });
+  const end = () => {
+    if (!LAY.drag) return;
+    const g = layer.querySelector('.gm-grab--on');
+    if (g) g.classList.remove('gm-grab--on');
+    LAY.drag = null;
+    layRefit();
+    LAY.draft = layMeasure();
+    paintGrabs();
+  };
+  layer.addEventListener('pointerup', end);
+  layer.addEventListener('pointercancel', end);
+  root.querySelector('[data-gm-laybar]').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-gm-lay]');
+    if (b) laySave(b.dataset.gmLay);
+  });
+}
+
 /** Панель, карточка и кнопки масштаба — под верхней строкой и «Входящими» (они могут переноситься) */
 function layoutHud() {
   if (!root) return;
+  applyLayout();
   const head = root.querySelector('[data-gm-head]');
-  const top = Math.round(head.offsetTop + head.offsetHeight + 8);
-  stage.style.setProperty('--gm-headh', `${top}px`);
-  // Сколько снизу занимают приборы — блоки слева и панель на телефоне кончаются выше
   const dash = root.querySelector('[data-gm-dash]');
-  const low = dash && dash.offsetHeight ? Math.round(stage.clientHeight - dash.offsetTop + 8) : 16;
+  let top, low;
+  if (isFree()) {
+    // Блоки расставлены сотрудником: «шапка» — нижний край часов и «Входящих», если они наверху; низ — приборы, если они внизу
+    const sr = stage.getBoundingClientRect();
+    const rel = (el) => { if (!layShown(el)) return null; const r = el.getBoundingClientRect(); return { top: r.top - sr.top, bottom: r.bottom - sr.top }; };
+    const ups = [rel(layEl('top')), rel(layEl('inbox'))].filter((r) => r && r.top < cssH * 0.35);
+    top = Math.round(ups.length ? Math.max(...ups.map((r) => r.bottom)) + 8 : 10);
+    const dr = rel(dash);
+    low = dr && dr.top > cssH / 2 ? Math.round(cssH - dr.top + 8) : 16;
+  } else {
+    top = Math.round(head.offsetTop + head.offsetHeight + 8);
+    // Сколько снизу занимают приборы — блоки слева и панель на телефоне кончаются выше
+    low = dash && dash.offsetHeight ? Math.round(stage.clientHeight - dash.offsetTop + 8) : 16;
+  }
+  stage.style.setProperty('--gm-headh', `${top}px`);
   // Строка помощника (она вне игры) на телефоне — сразу над приборами
   document.body.style.setProperty('--gm-dashb', `${low}px`);
   // …и блоки слева («Прибыль по дням», «Парк») кончаются выше неё
@@ -4370,7 +4623,8 @@ function fitHud() {
     // Не влезает сама или переносит часы и кнопки на вторую строку — одна кнопка «👁 … ▾»
     const row = [...as.parentElement.children].filter((x) => x.offsetParent !== null && !x.matches('.gm-toast, .gm-grow'));
     const wraps = row.some((x) => x.offsetTop > row[0].offsetTop + 4);
-    if (as.scrollWidth > as.clientWidth + 1 || wraps) as.classList.add('gm-compact');
+    // Блоки расставлены — строка с часами короткая: «👁 … ▾» всегда
+    if (as.scrollWidth > as.clientWidth + 1 || wraps || isFree()) as.classList.add('gm-compact');
   }
   const inbox = root.querySelector('[data-gm-inbox]');
   fitRow(inbox, [...inbox.querySelectorAll('.gm-in[data-gm-in]')], inbox.querySelector('[data-gm-open="inbox"]'), (n) => `🔔 ${trRu('ещё')} ${n} ▾`);
@@ -4592,6 +4846,7 @@ const TEMPLATE = `
       <button type="button" class="gm-box gm-ico" data-gm-act="labels" title="${trRu('Таблички: только важные')}" aria-label="${trRu('Таблички: только важные')}">⚠️</button>
       <button type="button" class="gm-box gm-ico gm-gfx" data-gm-act="gfx" aria-pressed="false" title="${trRu('Графика: новая (3D) или старая (2D)')}" aria-label="${trRu('Графика: новая (3D) или старая (2D)')}">2D</button>
       <button type="button" class="gm-box gm-ico" data-gm-act="sound" aria-pressed="false" title="${trRu('Звук')}" aria-label="${trRu('Звук')}">🔇</button>
+      <button type="button" class="gm-box gm-ico" data-gm-act="layout" aria-pressed="false" title="${trRu('Расставить блоки')}" aria-label="${trRu('Расставить блоки')}" hidden>✥</button>
       <div class="gm-grow"></div>
       <div class="gm-toast" data-gm-toast hidden></div>
     </div>
@@ -4607,6 +4862,8 @@ const TEMPLATE = `
       <ol class="gm-feed" data-gm-feed hidden></ol>
     </aside>
     <div class="gm-hud gm-box gm-dash" data-gm-dash></div>
+    <div class="gm-hud gm-laylayer" data-gm-laylayer></div>
+    <div class="gm-hud gm-box gm-laybar" data-gm-laybar role="dialog" aria-label="${trRu('Расстановка блоков')}" hidden></div>
     <div class="gm-hud gm-box gm-menu" data-gm-menu role="menu" hidden></div>
     <div class="gm-hud gm-box gm-log" data-gm-log role="dialog" aria-label="${trRu('Журнал игры')}" hidden></div>
     <div class="gm-hud gm-box gm-card" data-gm-card role="dialog" aria-label="${trRu('Карточка')}"></div>
@@ -4633,6 +4890,7 @@ function build() {
   card = root.querySelector('[data-gm-card]');
   tipEl = root.querySelector('[data-gm-tip]');
   wireCanvas();
+  wireLayout();
   root.addEventListener('change', (e) => {
     if (e.target.matches('[data-gm-logkind]')) { LOG.kind = e.target.value; renderLog(); }
     if (e.target.matches('[data-gm-who]')) { DESK.who = Number(e.target.value) || null; DESK.key = ''; pollDesk(); resyncWorld(); }
@@ -4668,6 +4926,7 @@ function build() {
     const k = act.dataset.gmAct;
     if (k === 'skip') skipIntro();
     else if (k === 'office') centerOn(16.5, 13.5);
+    else if (k === 'layout') { if (LAY.edit) layExit(); else layEnter(); }
     else if (k === 'finance') { if (S.zoom < 2) zoomAt(cssW / 2, cssH / 2, 2); centerOn(26.5, 13.4); }
     else if (k === 'panel') root.querySelector('[data-gm-panel]').classList.toggle('gm-open');
     else if (k === 'rotate-cancel') { if (portal && portal.exitFull) portal.exitFull(); }
@@ -4700,7 +4959,7 @@ function build() {
   document.addEventListener('keydown', (e) => {
     if (!root.isConnected || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || '')) return;
     if (S.intro) { skipIntro(); return; }
-    if (e.key === 'Escape') { if (MENU.kind) closeMenu(); else if (!root.querySelector('[data-gm-log]').hidden) closeLog(); else closeCard(); }
+    if (e.key === 'Escape') { if (LAY.edit) layExit(); else if (MENU.kind) closeMenu(); else if (!root.querySelector('[data-gm-log]').hidden) closeLog(); else closeCard(); }
     else if (e.key === '+' || e.key === '=') zoomAt(cssW / 2, cssH / 2, S.zoom * 1.35);
     else if (e.key === '-') zoomAt(cssW / 2, cssH / 2, S.zoom / 1.35);
   });

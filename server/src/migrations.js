@@ -1146,10 +1146,25 @@ function pushTables(db) {
   `);
 }
 
+/** Миграция 4: расстановка блоков «Игры» (gameLayout.js) — своя у сотрудника и стандарт роли от админа */
+function gameLayouts(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS game_layouts (
+      owner      TEXT NOT NULL,
+      role       TEXT NOT NULL,
+      layout     TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      updated_by TEXT,
+      PRIMARY KEY (owner, role)
+    );
+  `);
+}
+
 export const MIGRATIONS = [
   { version: 1, name: 'схема на декабрь 2026', up: schema2026 },
   { version: 2, name: 'индексы по времени для игры', up: gameTimeIndexes },
-  { version: 3, name: 'уведомления на устройства', up: pushTables }
+  { version: 3, name: 'уведомления на устройства', up: pushTables },
+  { version: 4, name: 'расстановка блоков игры', up: gameLayouts }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

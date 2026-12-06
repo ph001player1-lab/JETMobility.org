@@ -1109,6 +1109,9 @@
     // Название раздела портала на языке сотрудника (в карточке: где сейчас работает человек)
     tabName: (id) => (ALL_TABS.includes(id) ? t(`tab.${id}`) : id),
     setTab: (tab) => setTab(tab, { viaGame: true }),
+    // Расстановка блоков игры: своя (для роли, которую смотрю) и стандарт роли (админ, владелец)
+    saveLayout: (role, layout) => api('/game/layout', { body: { role, layout } }),
+    saveRoleLayout: (role, layout) => api('/game/layout/role', { body: { role, layout } }),
     // Операция — окном поверх игры: сохранили и закрыли — снова в игре на том же месте
     openOp: (kind, prefill = {}) => (kind ? op.openKind(kind, prefill) : op.open()),
     newContract: (prefill = {}) => { setTab('docs', { viaGame: true }); docs.openNew(prefill); },
@@ -1157,7 +1160,7 @@
     if (gameLoading) return;
     gameLoading = true;
     const script = document.createElement('script');
-    script.src = 'game.js?v=32';
+    script.src = 'game.js?v=33';
     script.onload = () => { gameLoading = false; if (state.tab === 'game' && window.STAFF_GAME) window.STAFF_GAME.mount($('#view'), gamePortal); };
     script.onerror = () => { gameLoading = false; if (state.tab === 'game') $('#view').innerHTML = `<div class="empty">${esc(t('app.loadFailed'))}</div>`; };
     document.head.append(script);

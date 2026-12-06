@@ -1815,6 +1815,28 @@ button.gm-box:hover { background: rgba(40, 50, 66, .9); }
   background: rgba(20, 24, 32, .92); color: #ffe7b0; font: 600 13px system-ui, sans-serif; white-space: nowrap; box-shadow: 0 4px 14px rgba(0, 0, 0, .3); }
 .gm-top > .gm-toast[hidden] { display: none; }
 .gm-top .gm-grow { flex: 1; pointer-events: none; }
+/* Расставленные сотрудником блоки (кнопка ✥): места задаёт игра — шапка на весь экран, часы и «Входящие» — где поставили */
+.gm-free .gm-head { left: 0; right: 0; top: 0; bottom: 0; }
+.gm-free .gm-top, .gm-free .gm-inbox { position: absolute; margin: 0; }
+.gm-free .gm-top { flex-wrap: nowrap; }
+.gm-free .gm-top .gm-grow { display: none; }
+.gm-free .gm-side.gm-2col { width: auto; }
+.gm-laylayer { inset: 0; z-index: 7; pointer-events: none; }
+.gm-laying .gm-laylayer { pointer-events: auto; }
+.gm-grab { position: absolute; box-sizing: border-box; border: 2px dashed #ff8547; border-radius: 12px; background: rgba(255, 133, 71, .14);
+  cursor: move; touch-action: none; display: flex; align-items: flex-start; justify-content: center; }
+.gm-grab:hover, .gm-grab--on { background: rgba(255, 133, 71, .26); border-style: solid; }
+.gm-grab--empty { background: rgba(255, 133, 71, .07); }
+.gm-grab span { margin-top: 4px; padding: 3px 10px; border-radius: 8px; background: #ff8547; color: #1a0f08; font: 700 12px system-ui, sans-serif; white-space: nowrap; pointer-events: none; }
+.gm-grab i { position: absolute; right: -2px; bottom: -2px; width: 22px; height: 22px; cursor: nwse-resize; border-radius: 0 0 12px 0;
+  background: linear-gradient(135deg, transparent 50%, #ff8547 50%); }
+.gm-grab[data-gm-grab="inbox"] i, .gm-grab[data-gm-grab="dash"] i { cursor: ew-resize; }
+.gm-laybar { left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 8; width: min(560px, calc(100% - 40px)); padding: 14px 16px; box-sizing: border-box;
+  display: flex; flex-direction: column; gap: 8px; box-shadow: 0 10px 40px rgba(0, 0, 0, .45); }
+.gm-laybar[hidden] { display: none; }
+.gm-laybar b { font-size: 15px; }
+.gm-laybar span { font-size: 13px; color: var(--gm-muted); }
+.gm-laybar__b { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 /* Верхняя строка: роль, «смотреть как», деньги, время */
 .gm-me { display: flex; align-items: center; gap: 10px; padding: 0 12px; min-height: 38px; white-space: nowrap; }
 .gm-logo { font-family: "Press Start 2P", monospace; font-size: 11px; color: #ff8547; }

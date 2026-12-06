@@ -36,6 +36,7 @@ import { investorCabinetData, investorList, investorPlates } from './investor.js
 import { attentionList } from './botsPortal.js';
 import { botChatsActive } from './gameLive.js';
 import { dealAt } from './deals.js';
+import { layoutsFor, saveMyLayout, saveRoleLayout } from './gameLayout.js';
 
 const BKK = 7 * 3600000;
 const DAY = 86400000;
@@ -627,6 +628,19 @@ async function cashMoney(now) {
 }
 
 /** GET /api/staff/game/desk?as=&who=&lang= */
+/** POST /api/staff/game/layout — своя расстановка блоков: для своей роли, у админа и владельца — и для «смотреть как» */
+export async function gameLayoutSave(staff, req, res) {
+  if (!gameAllowed(staff)) throw new HttpError(403, 'no_game');
+  const own = deskRoleOf(staff);
+  return saveMyLayout(staff, req, res, { allowed: (role) => role === own || (isBoss(own) && DESK_ROLES.includes(role)) });
+}
+
+/** POST /api/staff/game/layout/role — стандарт расстановки для роли (админ и владелец) */
+export async function gameLayoutRole(staff, req, res) {
+  if (!gameAllowed(staff)) throw new HttpError(403, 'no_game');
+  return saveRoleLayout(staff, req, res, { boss: isBoss(deskRoleOf(staff)) });
+}
+
 export async function gameDesk(staff, req, res, url) {
   if (!gameAllowed(staff)) throw new HttpError(403, 'no_game');
   const now = Date.now();
@@ -673,6 +687,8 @@ export async function gameDesk(staff, req, res, url) {
     me: { name: staff.name || staff.email || '' },
     money,
     inbox: sortInbox(desk.inbox || [], { requestsFirst: role === 'manager' }),
+    // Расстановка блоков на компьютере: своя (для этой роли) и стандарт роли
+    layout: layoutsFor(staff, role),
     panel: desk.panel,
     gauges: desk.gauges || []
   });
