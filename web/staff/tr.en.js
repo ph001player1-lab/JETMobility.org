@@ -1892,7 +1892,7 @@ window.STAFF_TR.en = {
   "открыта «＋ Операция»:": "«＋ Operation» open:",
   "Факт": "Fact",
   "портала сейчас не видно": "not in the portal right now",
-  "На смене — отметка «на месте» или любое сообщение в группе WhatsApp (и просто фото), или любое действие сегодня в портале: статусы, документы, деньги, заявки, задачи, фото техники, ответы клиентам, «＋ Операция», работа в открытом портале. Отметка «ушёл» — смена закончена. В 19:00 все уходят домой; кто работает позже — на месте, пока что-то делает, и уходит через 30 минут после последнего действия.": "On shift — a «here» mark or any message in the WhatsApp group (even just a photo), or any action in the portal today: statuses, documents, money, requests, tasks, vehicle photos, replies to clients, «＋ Operation», work in an open portal. A «left» mark ends the shift. At 19:00 everyone goes home; whoever works later stays while doing something and leaves 30 minutes after the last action.",
+  "На смене — отметка «на месте» или любое сообщение в группе WhatsApp (и просто фото), или любое действие сегодня в портале: статусы, документы, деньги, заявки, задачи, фото техники, ответы клиентам, «＋ Операция», работа в открытом портале. Отметка «ушёл» — смена закончена. Ушёл и по факту: 2 часа без единого действия, после 19:00 — 30 минут. До 10:00 и после 19:00, если в «Настройках» задана сеть офиса, работа в портале не из сети офиса — «📱 на связи вне офиса».": "On shift — a «here» mark or any message in the WhatsApp group (even just a photo), or any action in the portal today: statuses, documents, money, requests, tasks, vehicle photos, replies to clients, «＋ Operation», work in an open portal. A «left» mark ends the shift. Also left by fact: 2 hours without a single action, after 19:00 — 30 minutes. Before 10:00 and after 19:00, if the office network is set in «Settings», work in the portal from another network — «📱 online outside the office».",
   /* Игра: новая графика (3D) */
   "Графика: новая (3D) или старая (2D)": "Graphics: new (3D) or classic (2D)",
   "Новая графика (3D)": "New graphics (3D)",
@@ -1951,5 +1951,21 @@ window.STAFF_TR.en = {
   "выдач и возвратов нет": "no pickups or returns",
   "План на 2 дня": "Plan for 2 days",
   "ещё новых:": "more new:",
-  "Игра показывает только факты из портала: выдачу, возврат, фото, ремонт, бронь на карте делает тот, кто это отметил. Никто не отметил — людей в сцене нет. Работает в портале с ПК — на своём месте, с телефона — ходит с телефоном по территории. 15 минут без действий — ждёт с кофе, 45 минут — «не на связи» (пляж). «☕ Перерыв» — кнопкой в своей карточке. Владелец и админ видны час после каждого своего действия.": "The game shows only facts from the portal: an issue, return, photo, repair or booking is done on the map by the person who recorded it. Nobody recorded it — no people in the scene. Working in the portal on a PC — at their place; on a phone — walks around with the phone. 15 minutes without actions — waits with coffee, 45 minutes — «not reachable» (beach). «☕ Break» — with the button in your own card. The owner and admin are visible for an hour after each of their actions."
+  "Игра показывает только факты из портала: выдачу, возврат, фото, ремонт, бронь на карте делает тот, кто это отметил. Никто не отметил — людей в сцене нет. Работает в портале с ПК — на своём месте, с телефона — ходит с телефоном по территории. 15 минут без действий — ждёт с кофе, 45 минут — «не на связи» (пляж). «☕ Перерыв» — кнопкой в своей карточке. Владелец и админ видны час после каждого своего действия.": "The game shows only facts from the portal: an issue, return, photo, repair or booking is done on the map by the person who recorded it. Nobody recorded it — no people in the scene. Working in the portal on a PC — at their place; on a phone — walks around with the phone. 15 minutes without actions — waits with coffee, 45 minutes — «not reachable» (beach). «☕ Break» — with the button in your own card. The owner and admin are visible for an hour after each of their actions.",
+  "на связи вне офиса": "online outside the office",
+  "работает в портале": "working in the portal",
+  "вы сейчас в этой сети": "you are on this network now",
+  "сохранил": "saved by",
+  "последний раз в сети:": "last seen on this network:",
+  "после перезапуска сервера ещё не видели": "not seen since the server restart",
+  "забыть": "forget",
+  "Вы сейчас в сети офиса.": "You are on the office network now.",
+  "Мы сейчас в офисе — запомнить эту сеть": "We are in the office now — remember this network",
+  "Сеть офиса — для «Игры»": "Office network — for the «Game»",
+  "С 10:00 до 19:00 любое действие в портале — «на месте», сеть не важна. До 10:00 и после 19:00 «на месте» только те, кто работает в портале через интернет офиса (Wi-Fi). Остальные — «📱 на связи вне офиса»: в «Команде» есть, в офисе фигурки нет.": "From 10:00 to 19:00 any action in the portal means «here», the network does not matter. Before 10:00 and after 19:00 only those working in the portal through the office internet (Wi-Fi) are «here». Others are «📱 online outside the office»: listed in «Team», but no figure in the office.",
+  "Нажмите кнопку, когда вы в офисе и подключены к Wi-Fi офиса. Сменился интернет офиса (роутер, провайдер) — нажмите ещё раз. Адреса сотрудников не сохраняются.": "Press the button when you are in the office and connected to the office Wi-Fi. If the office internet changes (router, provider), press it again. Staff addresses are not stored.",
+  "Сеть офиса не задана — вечером «на месте» все, кто работает в портале.": "The office network is not set — in the evening everyone working in the portal is «here».",
+  "Сеть убрана.": "Network removed.",
+  "Сеть офиса сохранена.": "Office network saved.",
+  "На связи вне офиса:": "Online outside the office:"
 };

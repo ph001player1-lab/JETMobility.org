@@ -71,8 +71,8 @@
           const [site, backup] = await Promise.all([api('/site-contacts'), api('/backup').catch(() => null)]);
           Object.assign(st, { site, backup });
         } else {
-          const [data, wabot, wa, site, tasks, look, backup] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null), api('/prefs/staff').catch(() => null), api('/backup').catch(() => null)]);
-          Object.assign(st, { data, wabot, wa, site, tasks, look, backup });
+          const [data, wabot, wa, site, tasks, look, backup, office] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null), api('/prefs/staff').catch(() => null), api('/backup').catch(() => null), api('/office-net').catch(() => null)]);
+          Object.assign(st, { data, wabot, wa, site, tasks, look, backup, office });
         }
         st.failed = false;
       } catch {
@@ -582,7 +582,25 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         <p class="mk-text">${trRu('Помощник: кнопкой ✨ или строкой ввода, которая всегда видна внизу экрана. Сотрудник может поменять и сам — в окне помощника.')}</p>
         <p class="mk-text">${trRu('Анимации в «Игре»: все; только важные (деньги, ошибки, клиенты агентов, оплаты инвесторам); выкл. — техника и люди сразу на своих местах. Сотрудник может поменять и сам — кнопкой 🎬 в игре.')}</p>
         <form class="mk-form" data-set-look>${rows}
-          <button type="submit" class="btn btn--primary btn--small">${trRu('Сохранить')}</button>${status(st.msg)}</form></section>`;
+          <button type="submit" class="btn btn--primary btn--small">${trRu('Сохранить')}</button>${status(st.msg)}</form></section>${renderOffice()}`;
+    }
+
+    /** Сеть офиса — для «Игры»: вне рабочего времени «на месте» только те, кто работает через интернет офиса */
+    function renderOffice() {
+      const o = st.office;
+      if (!o) return '';
+      const when = (iso) => (iso ? new Date(iso).toLocaleString(window.STAFF_LOCALE || 'ru-RU', { timeZone: 'Asia/Bangkok', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
+      const rows = o.nets.map((n) => `<li><code>${esc(n.net)}</code>${n.here ? ` <b>· ${trRu('вы сейчас в этой сети')}</b>` : ''}
+          <span class="muted jr-small">· ${trRu('сохранил')} ${esc(n.by || '')} ${when(n.at)} · ${trRu('последний раз в сети:')} ${n.seenAt ? when(n.seenAt) : trRu('после перезапуска сервера ещё не видели')}</span>
+          <button type="button" class="link jr-small" data-set-office-del="${esc(n.net)}">${trRu('забыть')}</button></li>`).join('');
+      const btn = o.hereSaved
+        ? `<p class="mk-text">✓ ${trRu('Вы сейчас в сети офиса.')}</p>`
+        : `<button type="button" class="btn btn--primary btn--small" data-set-office-add>📍 ${trRu('Мы сейчас в офисе — запомнить эту сеть')}</button>`;
+      return `<section class="card set-sec"><h3>📍 ${trRu('Сеть офиса — для «Игры»')}</h3>
+        <p class="mk-text">${trRu('С 10:00 до 19:00 любое действие в портале — «на месте», сеть не важна. До 10:00 и после 19:00 «на месте» только те, кто работает в портале через интернет офиса (Wi-Fi). Остальные — «📱 на связи вне офиса»: в «Команде» есть, в офисе фигурки нет.')}</p>
+        <p class="mk-text">${trRu('Нажмите кнопку, когда вы в офисе и подключены к Wi-Fi офиса. Сменился интернет офиса (роутер, провайдер) — нажмите ещё раз. Адреса сотрудников не сохраняются.')}</p>
+        ${rows ? `<ul class="set-list">${rows}</ul>` : `<p class="muted">${trRu('Сеть офиса не задана — вечером «на месте» все, кто работает в портале.')}</p>`}
+        ${btn}${status(st.officeMsg)}</section>`;
     }
 
     /* ------------------------------------------------- Внутренние заявки */
@@ -741,6 +759,12 @@ bash /opt/kokon/app/deploy/update.sh</pre>
           .then((r) => { st.bkMsg = { kind: 'ok', text: r.status === 'too_big' ? trRu('Копия больше предела для письма — ушло письмо без вложения. Скачайте копию кнопкой.') : `${trRu('Копия отправлена:')} ${r.to.join(', ')}` }; })
           .catch((err) => { st.bkMsg = { kind: 'error', text: errText(err) }; })
           .finally(() => { st.busy = false; reloadBackup(); });
+        return true;
+      }
+      const offDel = el.closest('[data-set-office-del]');
+      if (el.closest('[data-set-office-add]') || offDel) {
+        const body = offDel ? { action: 'remove', net: offDel.dataset.setOfficeDel } : { action: 'add' };
+        act(async () => { st.office = await api('/office-net', { body }); }, offDel ? trRu('Сеть убрана.') : trRu('Сеть офиса сохранена.'), 'officeMsg').then(() => ctx.rerender());
         return true;
       }
       const view = el.closest('[data-set-view]');

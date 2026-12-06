@@ -9,8 +9,11 @@
  * Ничего не меняет — только читает то, что уже есть в портале, и отдаёт
  * «снимок мира» для анимации:
  *   — сотрудники: кто на работе (отметки «на месте» / «ушёл» в группе WhatsApp —
- *     как табель), когда было последнее действие (группа, статусы, документы,
- *     деньги, «＋ Операция»), кошелёк (наличные на руках — из «Финансов»);
+ *     как табель, и по факту действий: пришёл — первое действие, ушёл — нет действий
+ *     2 часа днём или 30 минут после 19:00), когда было последнее действие (группа,
+ *     статусы, документы, деньги, «＋ Операция», касание портала), кошелёк (наличные
+ *     на руках — из «Финансов»); вне рабочего времени касание портала не из сети
+ *     офиса — «вне офиса» (officeNet.js);
  *   — техника и статусы (как «Парк» и «Обзор»);
  *   — открытые заявки (без имён и телефонов клиентов);
  *   — касса: наличный приход за сегодня и залоги на руках (из «Финансов»);
@@ -37,7 +40,8 @@ import { lidPhones, OPERATION_KINDS } from './journal/journal.js';
 import { siteOnline, botChatsSince, botChatsActive } from './gameLive.js';
 import { ledgerSnapshot } from './groupFinance.js';
 import { LIMITS } from './dashboard.js';
-import { presenceOf } from './presence.js';
+import { presenceOf, workTouches } from './presence.js';
+import { officeNets, isWorkTime } from './officeNet.js';
 
 const BANGKOK_MS = 7 * 3600000;
 // Лента игры — за последние 48 часов (старые события только в ленте, без анимаций)
@@ -47,17 +51,19 @@ const LOG_LIMIT = 3000;
 const FINANCE_CACHE_MS = 60000;
 // «☕ Перерыв» в игре: дольше двух часов — уже не перерыв (забыли вернуться)
 const BREAK_MAX_MS = 2 * 3600000;
-// Конец рабочего дня — 19:00 для всех (как в «Обзоре»). Позже на работе — только кто что-то делает:
-// уходит через 30 минут после последнего действия
+// Уход — по факту: днём (до 19:00) — 2 часа без единого действия, после 19:00 — 30 минут
+// (считая с 19:00 или с последнего действия, что позже). Время ухода — последнее действие
+const DAY_IDLE_MS = 2 * 3600000;
 const EVENING_GRACE_MS = 30 * 60000;
 // Владелец и админ в игре — только около своих действий: час после каждого
 const BOSS_WINDOW_MS = 60 * 60000;
 // «Живой» персонаж: 15 минут без действий — ждёт (☕), 45 минут — «не на связи» (пляж)
 const WAIT_MS = 15 * 60000;
 const AWAY_MS = 45 * 60000;
-// Работает в портале сейчас: вкладка на экране, пульс не старше 90 с, касание не старше 2 минут
+// Работает в портале сейчас: вкладка на экране, пульс не старше 90 с, касание (клик, палец, клавиша,
+// прокрутка, смена раздела) не старше минуты
 const LIVE_PULSE_MS = 90000;
-const LIVE_INPUT_MS = 2 * 60000;
+const LIVE_INPUT_MS = 60000;
 // Текущее дело персонажа (фото техники, повреждение, сервис, клиент у стойки) — за последние 3 минуты
 const ACT_MS = 3 * 60000;
 // Фото выдачи и приёма рядом со сменой статуса (±5 минут) — это сама выдача, отдельной съёмкой не считаем
@@ -234,15 +240,22 @@ function staffView(idx, now, finance) {
     q.mediaBy, q.repliesBy, q.stagesBy, q.checksBy, q.crmBy]) {
     for (const row of stmt.all(start)) bump(idx.byWho(row.email, row.name), row.first, row.at);
   }
-  // Касание портала (клик, клавиша, палец) в рабочий день — тоже действие: человек работает.
-  // После 19:00 — нет: вечером смотрят портал из дома, это не работа в офисе
+  // Касание портала (клик, клавиша, палец, прокрутка, смена раздела) — тоже действие: человек работает.
+  // Вне рабочего времени (до 10:00 и после 19:00), когда сеть офиса задана, — только из сети офиса:
+  // касание из другой сети — «вне офиса» (дома, в дороге), в офисе его нет
   const endMs = dayStartMs(now) + LIMITS.workToHour * 3600000;
+  const officeKnown = officeNets().length > 0;
   const presence = new Map();
+  const remote = new Set();
   for (const s of idx.list) {
     const p = presenceOf(s.email, now);
-    if (!p) continue;
-    presence.set(s.id, p);
-    if (p.inputAt >= Date.parse(start) && p.inputAt < endMs && p.inputAt <= now) bump(s, iso(Math.max(p.firstInputAt, Date.parse(start))), iso(p.inputAt));
+    if (p) presence.set(s.id, p);
+    // Касания, которые считаются работой, помнятся и после того, как вкладку закрыли (presence.js)
+    const w = workTouches(s.email);
+    if (w?.lastAt && w.lastAt >= Date.parse(start) && w.lastAt <= now) bump(s, iso(Math.max(w.firstAt || w.lastAt, Date.parse(start))), iso(w.lastAt));
+    // Сейчас работает в портале не из сети офиса вне рабочего времени и из офиса полчаса ничего не трогал — вне офиса
+    const inOffice = w?.inAt && now - w.inAt < EVENING_GRACE_MS;
+    if (officeKnown && p && p.office === false && !isWorkTime(p.inputAt) && now - p.inputAt < EVENING_GRACE_MS && !inOffice) remote.add(s.id);
   }
   // Перерыв: начало и возвращение — тоже действия (человек на работе); идёт сейчас — «☕ на перерыве»
   const breaks = new Map();
@@ -266,16 +279,16 @@ function staffView(idx, now, finance) {
     const s = idx.byWho(null, h.name);
     if (s) wallets.set(s.id, h.onHand);
   }
-  // 19:00 — все домой. Кто что-то делал после 19:00 — на месте, уходит через 30 минут после последнего действия
-  if (now >= endMs) {
-    for (const [id, st] of shifts) {
-      if (!st.present) continue;
-      const lastMs = last.has(id) ? Date.parse(last.get(id)) : 0;
-      if (lastMs >= endMs && now - lastMs < EVENING_GRACE_MS) continue;
-      st.present = false;
-      st.left = iso(lastMs >= endMs ? lastMs + EVENING_GRACE_MS : endMs);
-      st.home = true;
-    }
+  // Уход по факту: днём 2 часа без действий, после 19:00 — 30 минут. Время ухода — последнее действие.
+  // Работает вне офиса (портал не из сети офиса вне рабочего времени) — в офисе его нет
+  for (const [id, st] of shifts) {
+    if (!st.present) continue;
+    const lastMs = Math.max(last.has(id) ? Date.parse(last.get(id)) : 0, st.since ? Date.parse(st.since) : 0);
+    const leaveAt = Math.min(lastMs + DAY_IDLE_MS, Math.max(lastMs, endMs) + EVENING_GRACE_MS);
+    if (now < leaveAt && !remote.has(id)) continue;
+    st.present = false;
+    st.left = iso(lastMs);
+    st.home = true;
   }
   const acts = actsNow(idx, now, presence);
   return idx.list.map((s) => {
@@ -290,7 +303,7 @@ function staffView(idx, now, finance) {
     }
     return {
       id: s.id, name: displayName(s, idx.lids), role: role || 'manager', roleName: s.roleId === ADMIN_ROLE ? 'Админ' : getRole(s.roleId)?.name || s.roleId,
-      present: Boolean(sh?.present), since: sh?.since || null, left: sh?.left || null, home: Boolean(sh?.home),
+      present: Boolean(sh?.present), since: sh?.since || null, left: sh?.left || null, home: Boolean(sh?.home), remote: remote.has(s.id),
       lastAction: last.get(s.id) || null, wallet: wallets.has(s.id) ? wallets.get(s.id) : null,
       onBreak: sh?.present && breaks.has(s.id) ? breaks.get(s.id) : null,
       ...liveMode({ present: Boolean(sh?.present), since: sh?.since, onBreak: sh?.present && breaks.has(s.id), lastAction: last.get(s.id) }, presence.get(s.id), acts.get(s.id), now)

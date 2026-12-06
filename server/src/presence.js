@@ -11,6 +11,8 @@
  * Если запросов не было 25 с — портал шлёт POST /api/staff/pulse (раз в 30 с,
  * только пока вкладка на экране). Ничего не пишется на диск: после перезапуска
  * сервера присутствие появится снова через полминуты.
+ * office — пульс пришёл из сети офиса (true / false; null — сеть офиса не задана):
+ * сам адрес не хранится (officeNet.js).
  * Игра (game.js) по этим данным решает: человек за ПК, с телефоном, читает
  * экран, ждёт или его нет.
  * ============================================================================
@@ -53,8 +55,12 @@ export function parsePulse(header) {
   };
 }
 
-/** Отметить пульс сотрудника (после входа в портал); true — принят */
-export function notePulse(email, header, now = Date.now()) {
+/**
+ * Отметить пульс сотрудника (после входа в портал); true — принят.
+ * office — из сети офиса (true/false; null — сеть офиса не задана); workTime(ms) — рабочее ли время.
+ * Касание «считается» (человек на работе): днём — любое, вне рабочего времени — не из чужой сети
+ */
+export function notePulse(email, header, now = Date.now(), { office = null, workTime = () => true } = {}) {
   const key = low(email);
   const p = key ? parsePulse(header) : null;
   if (!p) return false;
@@ -64,6 +70,13 @@ export function notePulse(email, header, now = Date.now()) {
   // касание — не раньше прошлого известного (часы телефона и задержки сети не откатывают его назад)
   const inputAt = Math.max(now - p.idleSec * 1000, prev?.inputAt || 0);
   if (rec.firstDay !== bkkDay(inputAt) || inputAt < rec.firstInputAt) { rec.firstDay = bkkDay(inputAt); rec.firstInputAt = inputAt; }
+  // Последнее касание из сети офиса (с любого устройства) — «в офисе», даже если телефон на мобильном интернете
+  if (office === true) rec.inAt = Math.max(rec.inAt || 0, inputAt);
+  // Касания, которые считаются работой: первое за день и последнее (помнятся и после того, как пульс устарел)
+  if (office !== false || workTime(inputAt)) {
+    if (rec.countDay !== bkkDay(inputAt) || inputAt < rec.firstCountAt) { rec.countDay = bkkDay(inputAt); rec.firstCountAt = inputAt; }
+    rec.countAt = Math.max(rec.countAt || 0, inputAt);
+  }
   rec[p.dev] = {
     at: now,
     vis: p.vis,
@@ -72,7 +85,8 @@ export function notePulse(email, header, now = Date.now()) {
     op: p.op,
     // с какого момента открыта эта операция (та же — время не сбрасываем)
     opAt: p.op ? (prev?.opKey === opKey && prev.opAt ? prev.opAt : now) : null,
-    opKey
+    opKey,
+    office: office === true || office === false ? office : null
   };
   store.set(key, rec);
   return true;
@@ -80,7 +94,7 @@ export function notePulse(email, header, now = Date.now()) {
 
 /**
  * Присутствие сейчас: устройство с самым свежим касанием (пульс не старше 15 минут) или null.
- * { dev, at, vis, inputAt, tab, op, opAt, firstInputAt } — firstInputAt: первое касание за день
+ * { dev, at, vis, inputAt, tab, op, opAt, office, firstInputAt } — firstInputAt: первое касание за день
  */
 export function presenceOf(email, now = Date.now()) {
   const rec = store.get(low(email));
@@ -92,6 +106,16 @@ export function presenceOf(email, now = Date.now()) {
     if (!best || e.inputAt > best.inputAt || (e.inputAt === best.inputAt && e.at > best.at)) best = { dev, ...e };
   }
   return best && { ...best, firstInputAt: rec.firstDay === bkkDay(best.inputAt) ? rec.firstInputAt : best.inputAt };
+}
+
+/**
+ * Касания портала, которые считаются работой: { firstAt, lastAt } — первое и последнее за день (мс),
+ * inAt — последнее касание из сети офиса; ничего — null
+ */
+export function workTouches(email) {
+  const rec = store.get(low(email));
+  if (!rec) return null;
+  return { firstAt: rec.firstCountAt || null, lastAt: rec.countAt || null, inAt: rec.inAt || null };
 }
 
 /** Для тестов: забыть всех */

@@ -108,3 +108,64 @@ test('сервер: пульс и фото техники → режим «за 
   assert.equal(later.mode, 'away');
   assert.equal(later.act, null);
 });
+
+test('сеть офиса: адрес → сеть (IPv4 целиком, IPv6 — первые 4 группы)', async () => {
+  const { netKey } = await import('../src/officeNet.js');
+  assert.equal(netKey('203.0.113.7'), '203.0.113.7');
+  assert.equal(netKey('::ffff:203.0.113.7'), '203.0.113.7');
+  assert.equal(netKey('2001:DB8:0a:1::5'), '2001:db8:a:1::/64');
+  assert.equal(netKey('2001:db8:a:1:aaaa:bbbb:cccc:dddd'), '2001:db8:a:1::/64');
+  assert.equal(netKey('fe80::1'), 'fe80:0:0:0::/64');
+  assert.equal(netKey('999.1.1.1'), null);
+  assert.equal(netKey('unknown'), null);
+  assert.equal(netKey(''), null);
+});
+
+test('приход и уход по факту: днём 2 часа без действий, после 19:00 — 30 минут; вне офиса — не в офисе', async () => {
+  _resetPresence();
+  const { saveStaff } = await import('../src/access.js');
+  const db = await import('../src/db.js');
+  const { staffNow } = await import('../src/game.js');
+  const { isWorkTime, _resetOfficeNets } = await import('../src/officeNet.js');
+  _resetOfficeNets();
+  const day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+  const at = (hm) => Date.parse(`${day}T${hm}:00+07:00`);
+  const who = async (name, t) => (await staffNow(t)).find((x) => x.name === name);
+  const touch = (email, t, office = null) => notePulse(email, 'd=pc;v=1;i=0', t, { office, workTime: isWorkTime });
+  for (const [name, email] of [['Пим', 'pim@kokon.test'], ['Джо', 'jo@kokon.test'], ['Мэй', 'may@kokon.test'], ['Тан', 'tan@kokon.test']]) {
+    saveStaff({ name, email, roleId: 'manager' }, 'test', { isAdminEmail: () => false });
+  }
+
+  // Днём: работал в портале в 12:00 и закрыл — на месте до 14:00, потом ушёл (время ухода — последнее действие)
+  touch('pim@kokon.test', at('12:00'));
+  assert.equal((await who('Пим', at('13:59'))).present, true);
+  const gone = await who('Пим', at('14:01'));
+  assert.equal(gone.present, false);
+  assert.equal(gone.left, new Date(at('12:00')).toISOString());
+
+  // Вечер: последнее действие в 18:50 — на месте до 19:30, не «все домой в 19:00»
+  touch('jo@kokon.test', at('18:50'));
+  assert.equal((await who('Джо', at('19:20'))).present, true);
+  assert.equal((await who('Джо', at('19:31'))).present, false);
+  // работает в портале в 20:00 (сеть офиса не задана) — на месте ещё 30 минут
+  touch('jo@kokon.test', at('20:00'));
+  assert.equal((await who('Джо', at('20:10'))).present, true);
+  assert.equal((await who('Джо', at('20:31'))).present, false);
+
+  // Сеть офиса задана: вечером из другой сети — «вне офиса», из сети офиса — на месте
+  db.setSetting('office_nets', JSON.stringify([{ net: '203.0.113.7', by: 'test', at: new Date().toISOString() }]));
+  touch('may@kokon.test', at('20:00'), false);
+  const out = await who('Мэй', at('20:05'));
+  assert.equal(out.present, false);
+  assert.equal(out.remote, true);
+  touch('tan@kokon.test', at('19:50'), true);
+  touch('tan@kokon.test', at('20:00'), false);   // телефон на мобильном интернете, но ПК в офисе трогал 10 минут назад
+  const tan = await who('Тан', at('20:05'));
+  assert.equal(tan.present, true);
+  assert.equal(tan.remote, false);
+  // Днём сеть не важна (новый день: касания не уходят назад во времени)
+  _resetPresence();
+  touch('may@kokon.test', at('11:00'), false);
+  assert.equal((await who('Мэй', at('11:05'))).present, true);
+  _resetOfficeNets();
+});

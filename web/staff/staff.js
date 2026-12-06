@@ -233,7 +233,8 @@
   // назад трогали экран, какой раздел открыт и какая «＋ Операция» (вид и техника). Только в заголовке
   // своих запросов; если их не было 25 с — короткий «я здесь» раз в 30 с (пока вкладка на экране).
   // Что нажимали и что вводили — не отправляется. Сервер держит это в памяти (presence.js).
-  const PULSE_IDLE_MS = 2 * 60 * 1000;
+  // Минута без касаний — уже «не за компьютером»: первое касание после паузы сразу сообщаем серверу
+  const PULSE_IDLE_MS = 60 * 1000;
   const pulse = {
     inputAt: Date.now(),
     sentAt: 0,
@@ -1160,7 +1161,7 @@
     if (gameLoading) return;
     gameLoading = true;
     const script = document.createElement('script');
-    script.src = 'game.js?v=33';
+    script.src = 'game.js?v=34';
     script.onload = () => { gameLoading = false; if (state.tab === 'game' && window.STAFF_GAME) window.STAFF_GAME.mount($('#view'), gamePortal); };
     script.onerror = () => { gameLoading = false; if (state.tab === 'game') $('#view').innerHTML = `<div class="empty">${esc(t('app.loadFailed'))}</div>`; };
     document.head.append(script);

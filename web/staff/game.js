@@ -2481,7 +2481,7 @@ function applyState(st) {
       STAFF.set(s.id, a); homesDirty = true;
     }
     if (a.role !== s.role) { a.role = s.role; a.look = lookFor(s); homesDirty = true; }
-    a.name = s.name; a.roleName = s.roleName; a.since = s.since; a.left = s.left;
+    a.name = s.name; a.roleName = s.roleName; a.since = s.since; a.left = s.left; a.remote = Boolean(s.remote);
     const la = s.lastAction ? Date.parse(s.lastAction) : null;
     if (a.state === 'rest' && la && la > (a.restAt || 0)) a.wanted = true;
     a.lastAction = la;
@@ -3038,7 +3038,7 @@ function calloutItems() {
     const [ax, ay] = scr([(a.hit[0] + a.hit[2]) / 2, a.headY - (a.tasks.length ? 7 : 0)]);
     const late = a.tasks.some((t) => t.late);
     if (!near(ax, ay) || !want(sel === a, true)) continue;   // сотрудники — и в «только важные»
-    out.push({ key: `s${a.sid}`, ax, ay, l1: a.name.split(/\s+/)[0], l2: String(ROLE_RU[a.role] || a.roleName || '').toLowerCase(), stripe: ROLE_SHIRT[a.role] || '#64748b',
+    out.push({ key: `s${a.sid}`, ax, ay, l1: shortName(a), l2: String(ROLE_RU[a.role] || a.roleName || '').toLowerCase(), stripe: ROLE_SHIRT[a.role] || '#64748b',
       prio: sel === a ? 0 : 1, pick: { kind: 'person', e: a }, badge: a.tasks.length, warn: late ? 'error' : null, owner: a, on: sel === a, gold: a.role === 'owner' });
   }
   for (const id of finInfo ? ['op', 'dep'] : []) {
@@ -3373,7 +3373,11 @@ const DOING = { arrive: trRu('идёт на работу'), leave: trRu('ухо�
 const hm = (iso) => (iso ? timeOf(iso) : '');
 function idleMin(a) { const s = a.lastAction || (a.since ? Date.parse(a.since) : null); return s ? Math.max(0, Math.round((nowMs() - s) / 60000)) : null; }
 function unitStatus(a) {
-  if (a.state === 'off' || (!a.present && a.state !== 'queued')) return a.left ? [`${trRu('ушёл в')} ${hm(a.left)}`, ''] : [trRu('не на смене'), ''];
+  if (a.state === 'off' || (!a.present && a.state !== 'queued')) {
+    // Вне рабочего времени работает в портале не из сети офиса — дома или в дороге
+    if (a.remote) return [`📱 ${trRu('на связи вне офиса')}${a.live && a.live.active ? ` · ${trRu('работает в портале')}` : ''}`, 'info'];
+    return a.left ? [`${trRu('ушёл в')} ${hm(a.left)}`, ''] : [trRu('не на смене'), ''];
+  }
   if (a.state === 'queued' || a.state === 'arriving') return [trRu('идёт на работу'), 'info'];
   if (a.state === 'leaving') return [trRu('уходит'), ''];
   if (a.state === 'break') return [`☕ ${trRu('перерыв')}${a.onBreak ? ` · ${ageStr(Math.max(0, Math.round((nowMs() - Date.parse(a.onBreak)) / 60000)))}` : ''}${a.tasks.length ? ` · ${trRu('очередь')} ${a.tasks.length}` : ''}`, a.tasks.length ? 'warn' : 'ok'];
@@ -3478,7 +3482,7 @@ function cardHtml(sel) {
     <dt>${trRu('Очередь')}</dt><dd>${e.tasks.length || trRu('пусто')}</dd>
     ${e.kind === 'staff' && e.present ? `<dt>${trRu('Факт')}</dt><dd>${liveFacts(e).map(esc).join('<br>') || esc(trRu('портала сейчас не видно'))}</dd>` : ''}</dl>${tasks ? `<ul>${tasks}</ul>` : ''}
     ${e.kind === 'staff' && (mayGiveTask() || mayBreak(e)) ? `<div class="gm-vacts">${mayGiveTask() ? `<button type="button" class="gm-act gm-act--task" data-gm-task="${e.sid}">📝 ${trRu('Дать задачу')}</button>` : ''}${mayBreak(e) ? `<button type="button" class="gm-act" data-gm-break="${e.onBreak ? 'off' : 'on'}">${e.onBreak ? `↩️ ${trRu('Вернулся с перерыва')}` : `☕ ${trRu('Перерыв')}`}</button>` : ''}</div>` : ''}
-    <div class="gm-note2">${trRu('На смене — отметка «на месте» или любое сообщение в группе WhatsApp (и просто фото), или любое действие сегодня в портале: статусы, документы, деньги, заявки, задачи, фото техники, ответы клиентам, «＋ Операция», работа в открытом портале. Отметка «ушёл» — смена закончена. В 19:00 все уходят домой; кто работает позже — на месте, пока что-то делает, и уходит через 30 минут после последнего действия.')}<br>${trRu('Игра показывает только факты из портала: выдачу, возврат, фото, ремонт, бронь на карте делает тот, кто это отметил. Никто не отметил — людей в сцене нет. Работает в портале с ПК — на своём месте, с телефона — ходит с телефоном по территории. 15 минут без действий — ждёт с кофе, 45 минут — «не на связи» (пляж). «☕ Перерыв» — кнопкой в своей карточке. Владелец и админ видны час после каждого своего действия.')}</div>`;
+    <div class="gm-note2">${trRu('На смене — отметка «на месте» или любое сообщение в группе WhatsApp (и просто фото), или любое действие сегодня в портале: статусы, документы, деньги, заявки, задачи, фото техники, ответы клиентам, «＋ Операция», работа в открытом портале. Отметка «ушёл» — смена закончена. Ушёл и по факту: 2 часа без единого действия, после 19:00 — 30 минут. До 10:00 и после 19:00, если в «Настройках» задана сеть офиса, работа в портале не из сети офиса — «📱 на связи вне офиса».')}<br>${trRu('Игра показывает только факты из портала: выдачу, возврат, фото, ремонт, бронь на карте делает тот, кто это отметил. Никто не отметил — людей в сцене нет. Работает в портале с ПК — на своём месте, с телефона — ходит с телефоном по территории. 15 минут без действий — ждёт с кофе, 45 минут — «не на связи» (пляж). «☕ Перерыв» — кнопкой в своей карточке. Владелец и админ видны час после каждого своего действия.')}</div>`;
 }
 /* ---------- задачи (внутренние заявки) из игры ---------- */
 // Давать задачи может любой сотрудник (как «＋ Задача» в «Заявках»), кроме агента и инвестора
@@ -3614,6 +3618,11 @@ const shortMoney = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}${trRu('м')}` : n
 /* ---------- панель справа: команда, парк, сайт, касса; лента ---------- */
 let panelTab = 'desk', panelKey = '';
 const TEAM_ORDER = { manager: 1, owner: 0, finance: 2, service: 3, delivery: 4, marketing: 5 };
+/** Короткое имя — первое слово; у кого-то ещё такое же первое слово («Nic» и «Nic Jet») — имя целиком */
+function shortName(a) {
+  const first = (n) => String(n || '').split(/\s+/)[0].toLowerCase();
+  return staffList().some((b) => b !== a && first(b.name) === first(a.name)) ? a.name : a.name.split(/\s+/)[0];
+}
 const teamSorted = () => staffList().sort((p, q) => (q.present ? 1 : 0) - (p.present ? 1 : 0) || (TEAM_ORDER[p.role] ?? 9) - (TEAM_ORDER[q.role] ?? 9) || p.name.localeCompare(q.name));
 /** Команда одной таблицей (у владельца — вместо фигурок): кто, роль, чем занят; lim — сколько строк (на месте — первыми) */
 function teamTable(lim = Infinity) {
@@ -3623,7 +3632,7 @@ function teamTable(lim = Infinity) {
   const rows = list.slice(0, n).map((a) => {
     const [st, cls] = unitStatus(a);
     return `<tr class="${a.present ? '' : 'gm-away'}" data-gm-unit="${a.sid}"><td><i style="background:${a.look.shirt}"></i>${esc(a.name)}</td><td>${esc(ROLE_RU[a.role] || '')}</td><td class="gm-ust gm-${cls || 'off'}">${esc(st)}</td><td>${a.tasks.length ? `📨${a.tasks.length}` : ''}</td></tr>`;
-  }).join('') + (n < list.length ? `<tr class="gm-away"><td colspan="4" class="gm-more">${moreRow(list.length - n)}: ${esc(list.slice(n).map((a) => a.name.split(/\s+/)[0]).join(', '))}</td></tr>` : '');
+  }).join('') + (n < list.length ? `<tr class="gm-away"><td colspan="4" class="gm-more">${moreRow(list.length - n)}: ${esc(list.slice(n).map(shortName).join(', '))}</td></tr>` : '');
   return { here, total: list.length, html: rows ? `<table class="gm-tt"><tbody>${rows}</tbody></table>` : `<p class="gm-empty">${trRu('Сотрудников в «Доступах» нет')}</p>` };
 }
 /** Вкладка «Команда»: compact — кого нет на месте, одной строкой; extras — сколько доп. разделов показать */
@@ -3637,7 +3646,10 @@ function teamHtml({ compact = false, extras = 9, rows = false } = {}) {
       <div><b>${esc(a.name)}</b> <small>${esc(ROLE_RU[a.role] || '')}</small><span class="gm-ust gm-${cls || 'off'}">${esc(st)}${a.since && a.present ? ` · ${trRu('с')} ${hm(a.since)}` : ''}</span></div>${extra ? `<span class="gm-ux">${extra}</span>` : ''}</li>`;
   };
   const away = list.filter((a) => !a.present);
-  const awayLine = `<div><small>${trRu('Нет на месте:')}</small> ${away.map((a) => `<span data-gm-unit="${a.sid}">${esc(a.name.split(/\s+/)[0])}</span>`).join(', ')}</div>`;
+  // Работают в портале вне офиса (вне рабочего времени, не из сети офиса) — отдельной строкой
+  const names = (xs) => xs.map((a) => `<span data-gm-unit="${a.sid}">${esc(shortName(a))}</span>`).join(', ');
+  const gone = away.filter((a) => !a.remote), remoteNow = away.filter((a) => a.remote);
+  const awayLine = `<div>${gone.length ? `<small>${trRu('Нет на месте:')}</small> ${names(gone)}` : ''}${remoteNow.length ? `${gone.length ? '<br>' : ''}<small>📱 ${trRu('На связи вне офиса:')}</small> ${names(remoteNow)}` : ''}</div>`;
   const units = (compact ? list.filter((a) => a.present) : list).map(unit).join('')
     + (compact && away.length ? `<li class="gm-unit gm-away gm-awayline">${awayLine}</li>` : '');
   // Совсем мало места — одной строкой на человека (как таблица у админа), отсутствующие — строкой ниже
