@@ -225,6 +225,12 @@ export function startBackups() {
 
 const view = (r) => ({ id: r.id, at: r.at, kind: r.kind, by: r.by_email || null, bytes: r.bytes, gzBytes: r.gz_bytes, to: r.sent_to || '', status: r.status, error: r.error || null });
 
+/** Последняя копия (любая: по расписанию или по кнопке) — для вкладки «Схема»: когда и как ушла */
+export function lastBackup() {
+  const r = q.last.all(1)[0];
+  return r ? { at: r.at, kind: r.kind, status: r.status } : null;
+}
+
 export async function backupRoute(staff, req, res) {
   needBoss(staff);
   const now = Date.now();

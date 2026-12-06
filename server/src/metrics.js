@@ -47,6 +47,9 @@ export const RANGES = { hour: 60, day: 24 * 60, week: 7 * 24 * 60 };
 const live = new Map();
 // key → последняя ошибка, ещё не записанная в базу
 const pendingErrors = new Map();
+// key → сколько вызовов с запуска сервера: портал по разнице видит каждый новый вызов
+const totals = new Map();
+const BOOT = new Date().toISOString();
 
 /** Текст ошибки без личного и секретного: ключ бота, почта, телефоны, длинные числа */
 export function cleanError(value) {
@@ -81,6 +84,7 @@ export function count(key, { ok = true, ms = null, error = null, at = Date.now()
   if (!b) live.set(id, (b = { key, minute, calls: 0, errors: 0, msSum: 0, msN: 0, msMax: 0 }));
   b.calls++;
   if (!ok) b.errors++;
+  totals.set(key, (totals.get(key) || 0) + 1);
   if (typeof ms === 'number' && Number.isFinite(ms) && ms >= 0) {
     b.msSum += ms;
     b.msN++;
@@ -212,6 +216,11 @@ export function metricsSummary(range = 'hour', now = Date.now()) {
   return { range: RANGES[range] ? range : 'hour', from: new Date((fromMinute + 1) * 60000).toISOString(), to: new Date(now).toISOString(), since: countingSince(), stations };
 }
 
+/** Вызовы с запуска сервера (boot — когда запущен: после перезапуска счёт с нуля) */
+export function metricsTotals() {
+  return { boot: BOOT, counts: Object.fromEntries(totals) };
+}
+
 /** С какого момента сервер считает (первый запуск с этим модулем) */
 function countingSince() {
   let since = db.getSetting('metrics_since');
@@ -244,4 +253,5 @@ export function startMetrics() {
 export function _resetLive() {
   live.clear();
   pendingErrors.clear();
+  totals.clear();
 }

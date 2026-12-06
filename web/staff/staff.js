@@ -80,6 +80,7 @@
     site: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2zM8.5 13.5l2.5 3 3.5-4.5 4.5 6H5l3.5-4.5z"/></svg>',
     server: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 4a10 10 0 0 0-8.66 15h17.32A10 10 0 0 0 12 4zm0 2a8 8 0 0 1 7.42 11H4.58A8 8 0 0 1 12 6zm-1 1.5v2h2v-2h-2zM6.4 9.2 5 10.6l1.4 1.4 1.4-1.4-1.4-1.4zm11.2 0-4.47 4.47a2 2 0 1 0 1.41 1.41L19 10.6l-1.4-1.4z"/></svg>'
   };
+  ICONS.scheme = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 3a3 3 0 0 1 1 5.83V11h6a1 1 0 0 1 1 1v3.17A3 3 0 1 1 11 18c0-1.3.84-2.4 2-2.83V13H6v2.17a3 3 0 1 1-2 0V8.83A3 3 0 0 1 5 3zm14 0a3 3 0 0 1 1 5.83V12h-2V8.83A3 3 0 0 1 19 3zM5 5a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm14 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM5 17a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm9 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/></svg>';
   ICONS.journal = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zM7 7h10v2H7V7zm0 4h10v2H7v-2zm0 4h7v2H7v-2z"/></svg>';
   ICONS.install = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17 1H7a2 2 0 0 0-2 2v18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3a2 2 0 0 0-2-2zm0 18H7V5h10v14zm-4-7V7h-2v5H8l4 4 4-4h-3z"/></svg>';
   // Значок «Поделиться» Safari — для подсказки на iPhone
@@ -102,6 +103,7 @@
   ICONS.game = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 6H3a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h18a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-10 7H8v3H6v-3H3v-2h3V8h2v3h3v2zm4.5 2a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm4-3a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>';
   ICONS.bots = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a2 2 0 0 1 1 3.73V7h5a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-8a3 3 0 0 1 3-3h5V5.73A2 2 0 0 1 12 2zM8.5 11a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm7 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM8 16v2h8v-2H8z"/></svg>';
   const ALL_TABS = ['cabinet', 'invest', 'overview', 'fleet', 'price', 'journal', 'calendar', 'requests', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'bots', 'server', 'settings', 'access', 'tickets'];
+  // «Схема» (scheme) — в работе: в список вкладок добавим вместе с её текстами на трёх языках
   // Внизу на телефоне помещается 6 кнопок; если вкладок больше — последние уходят в «Ещё»
   const BOTTOM_MAX = 6;
   // Вкладка видна, если у роли есть хотя бы одно из этих прав (настраивает админ на вкладке «Доступы»)
@@ -109,6 +111,8 @@
     overview: ['overview.view'], fleet: ['fleet.view'], price: ['price.view'], calendar: ['calendar.view'], requests: ['requests.view'],
     journal: ['journal.view', 'timesheet.view', 'reconcile.view', 'whatsapp.view'],
     crm: ['crm.view'], marketing: ['marketing.view'], finance: ['finance.view'], site: ['site.view'], server: ['server.view'], access: ['access.admin'],
+    // «Схема» — весь проект картой метро с живыми счётчиками (владелец и админ)
+    scheme: ['server.view'],
     // «Настройки» (связь, домены, ключи, оплаты сервисов, модель ИИ) — админ; владелец видит только контакты сайта
     settings: ['access.admin', 'site.contacts'],
     // «Документы»: договоры, акты, квитанции
@@ -552,6 +556,7 @@
     loadData();
     if (state.tab === 'site') loadModels();
     if (state.tab === 'server') startServerPolling();
+    if (state.tab === 'scheme') scheme.start();
     if (state.tab === 'journal') journal.show();
     if (state.tab === 'access') access.load();
     if (state.tab === 'finance') finance.load();
@@ -1093,6 +1098,8 @@
     if (tab === 'fleet' || tab === 'calendar') loadData();
     if (tab === 'server') startServerPolling();
     else stopServerPolling();
+    // «Схема» сама обновляет цифры раз в 15 секунд, пока открыта
+    if (tab === 'scheme') { if (changed) scheme.start(); } else scheme.stop();
     if (fromHistory) { /* шаг уже в истории */ } else if (changed && !replace) historyPush({ tab });
     else history.replaceState({ jm: 1, tab }, '', `#${tab}`);
     renderTabs();
@@ -1189,7 +1196,7 @@
     if (background && formsDirty()) return;
     const view = $('#view');
     // «Игра» — на всю ширину экрана
-    view.classList.toggle('view--wide', state.tab === 'game');
+    view.classList.toggle('view--wide', state.tab === 'game' || state.tab === 'scheme');
     // В «Игре» кнопки справа внизу — компактные, не закрывают приборы
     document.body.classList.toggle('in-game', state.tab === 'game');
     syncGameDock();
@@ -1205,6 +1212,7 @@
     if (state.tab === 'requests') { view.innerHTML = renderRequests(); reqcrm.afterRender(); }
     if (state.tab === 'site') view.innerHTML = renderSite();
     if (state.tab === 'server') renderServer();
+    if (state.tab === 'scheme') scheme.mount(view);
     if (state.tab === 'journal') renderJournal();
     if (state.tab === 'access') view.innerHTML = access.render();
     if (state.tab === 'finance') view.innerHTML = finance.render();
@@ -1497,6 +1505,19 @@
     onBadge: (count, handler) => setTicketsBadge(count, handler),
     rerender: () => { if (state.tab === 'tickets') $('#view').innerHTML = tickets.render(); }
   });
+
+  /* ------------------------------------------------ Вкладка «Схема» */
+
+  const scheme = window.STAFF_SCHEME.create({
+    api, t, tn, esc, dateTime,
+    lang: () => lang,
+    hasTab: (id) => tabs().some((x) => x.id === id),
+    tabName: (id) => t(`tab.${id}`),
+    setTab: (id) => setTab(id),
+    onAuth: (err) => showLogin('email', err.code === 'no_access' ? ERRORS.no_access : '')
+  });
+  // Станция с клавиатуры: Enter / пробел открывают её карточку
+  document.addEventListener('keydown', (event) => { if (state.tab === 'scheme') scheme.onKey(event); });
 
   /* -------------------------------------------- Просмотр фото крупно */
 
@@ -3334,6 +3355,7 @@
       if (state.tab === 'marketing' && marketing.onClick(event)) return;
       if (state.tab === 'price' && price.onClick(event)) return;
       if (state.tab === 'tickets' && tickets.onClick(event)) return;
+      if (state.tab === 'scheme' && scheme.onClick(event)) return;
       if (state.tab === 'ops' && ops.onClick(event)) return;
       if (state.tab === 'cabinet' && cabinet.onClick(event)) return;
       if (state.tab === 'invest' && investor.onClick(event)) return;
@@ -3531,6 +3553,7 @@
       loadData();
       if (state.tab === 'site') loadModels();
       if (state.tab === 'server') loadServer();
+      if (state.tab === 'scheme') scheme.load();
       if (state.tab === 'journal') journal.load();
     });
     document.addEventListener('submit', (event) => {

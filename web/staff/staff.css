@@ -2783,3 +2783,91 @@ button.dl-doc:hover { border-color: var(--brand); }
   .gm-al-h { font-size: 9px; } .gm-al-m { font-size: 12.5px; margin-top: 2px; } .gm-al-s { font-size: 11px; }
   .gm-al-bt .gm-take, .gm-al-open { padding: 4px 9px; font-size: 12px; }
 }
+
+/* ------------------------------------------------ «Схема»: проект как карта метро */
+.sch { display: grid; gap: 10px; }
+.sch-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.sch-title { margin: 0; font-size: 20px; }
+.sch-chips { display: flex; gap: 6px; }
+.sch-note { color: var(--muted); font-size: 13px; }
+.sch-note--err { color: var(--rent); font-weight: 600; }
+.sch-body { display: grid; gap: 12px; }
+.sch-map { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.sch-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.sch-svg { display: block; width: 100%; min-width: 980px; height: auto; font-family: inherit; }
+.sch-side { display: grid; gap: 12px; align-content: start; }
+.sch-card, .sch-legend { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 14px 16px; }
+.sch-legend h3 { margin: 0 0 8px; font-size: 16px; }
+.sch-legend p { margin: 8px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.sch-li { display: flex; align-items: center; gap: 10px; margin: 4px 0; font-size: 14px; }
+.sch-sw { width: 34px; height: 8px; border-radius: 4px; flex: none; }
+.sch-sw--frame { height: 12px; background: var(--surface-2); border: 2px dashed var(--muted); }
+.sch-dotlegend { width: 16px; height: 16px; margin: 0 9px; border-radius: 50%; border: 4px solid; flex: none; box-sizing: border-box; }
+.sch-dotlegend--err { border-color: #dc2626; background: rgba(220, 38, 38, .18); }
+.sch-dotlegend--slow { border-color: #d97706; background: rgba(217, 119, 6, .2); }
+@media (min-width: 1280px) {
+  .sch-body { grid-template-columns: minmax(0, 1fr) 340px; align-items: start; }
+  .sch-side { position: sticky; top: 76px; }
+}
+/* Узкий экран: карточка станции — поверх схемы снизу */
+@media (max-width: 1279px) {
+  .sch-card { position: fixed; z-index: 25; right: 16px; bottom: 16px; width: min(400px, calc(100vw - 32px)); max-height: 60vh; overflow: auto; }
+}
+@media (max-width: 859px) {
+  .sch-card { left: 8px; right: 8px; width: auto; bottom: calc(68px + var(--safe-bottom)); max-height: 55vh; }
+}
+.sch-card__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.sch-card h3 { margin: 0; font-size: 18px; }
+.sch-card__sub { color: var(--muted); font-size: 13px; }
+.sch-close { border: 0; background: var(--surface-2); color: var(--text); width: 32px; height: 32px; border-radius: 50%; font-size: 15px; cursor: pointer; flex: none; }
+.sch-card__what { margin: 8px 0; font-size: 14px; line-height: 1.4; }
+.sch-card__range { margin-top: 6px; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+.sch-state { display: inline-block; margin-top: 8px; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--free-bg); color: var(--free); }
+.sch-state--err { background: var(--rent-bg); color: var(--rent); }
+.sch-state--slow { background: var(--reserve-bg); color: var(--reserve); }
+.sch-state--off { background: var(--surface-2); color: var(--muted); }
+.sch-row { padding: 7px 0; border-bottom: 1px solid var(--line); }
+.sch-row__name { font-size: 14px; }
+.sch-row__nums { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; color: var(--muted); }
+.sch-row__nums span:first-child { color: var(--text); font-weight: 700; }
+.sch-bad { color: var(--rent) !important; font-weight: 700; }
+.sch-slow { color: var(--reserve); font-weight: 700; }
+.sch-facts { margin-top: 6px; }
+.sch-fact { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.sch-fact span { color: var(--muted); }
+.sch-fact b { text-align: right; overflow-wrap: anywhere; }
+.sch-err { margin-top: 10px; font-size: 13px; color: var(--muted); }
+.sch-err__head { color: var(--rent); font-weight: 700; }
+.sch-err__text { margin-top: 2px; color: var(--text); overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.sch-card__btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+
+/* Рисунок схемы (SVG): цвета — из темы портала */
+.sch-frame { fill: var(--surface-2); stroke: var(--muted); stroke-width: 3; stroke-dasharray: 12 8; }
+.sch-t { fill: var(--text); }
+.sch-t--frame { font-size: 18px; font-weight: 800; }
+.sch-m { fill: var(--muted); }
+.sch-dom { font-size: 10.5px; font-weight: 600; }
+.sch-c { fill: var(--muted); font-size: 12px; }
+.sch-c--small { font-size: 11px; }
+.sch-small { font-size: 14px; font-weight: 600; fill: #7c3aed; }
+.sch-small--st { font-size: 13px; fill: #c2410c; }
+.sch-line { fill: none; stroke-linejoin: round; stroke-linecap: round; transition: stroke-width .4s; }
+.sch-line--idle { opacity: .35; }
+.sch-dot { fill: #fff; stroke: #111827; stroke-width: 2.5; pointer-events: none; }
+.sch-st { cursor: pointer; outline: none; }
+.sch-shape { fill: var(--surface); stroke: var(--text); stroke-width: 4; transition: fill .3s, stroke .3s; }
+.sch-shape--small { stroke-width: 3; }
+.sch-hit { fill: transparent; }
+.sch-st:hover .sch-shape, .sch-st:focus-visible .sch-shape { stroke-width: 6; }
+.sch-st[data-state="err"] .sch-shape { stroke: #dc2626; fill: rgba(220, 38, 38, .18); }
+.sch-st[data-state="err"] .sch-c { fill: #dc2626; font-weight: 700; }
+.sch-st[data-state="slow"] .sch-shape { stroke: #d97706; fill: rgba(217, 119, 6, .2); }
+.sch-st[data-state="slow"] .sch-c { fill: #b45309; font-weight: 700; }
+.sch-st[data-state="off"] .sch-shape { stroke: var(--muted); stroke-dasharray: 5 4; }
+.sch-ring { fill: none; stroke: var(--brand); stroke-width: 3; stroke-dasharray: 6 5; pointer-events: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .sch-small { fill: #c4a5ff; }
+  :root:not([data-theme="light"]) .sch-small--st { fill: #fb923c; }
+}
+:root[data-theme="dark"] .sch-small { fill: #c4a5ff; }
+:root[data-theme="dark"] .sch-small--st { fill: #fb923c; }
