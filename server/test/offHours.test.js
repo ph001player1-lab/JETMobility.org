@@ -1,41 +1,38 @@
-// Автоответ ночью: только в нерабочее время, один раз за ночь, на языке клиента
+// Ночью (19:00–10:00 по Бангкоку) бот консультирует как обычно; при передаче менеджеру и после
+// заявки — «работаем с 10 до 19, свяжемся в рабочее время» вместо «скоро свяжемся»
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tempDataDir } from './helpers.js';
 
 tempDataDir();
-const db = await import('../src/db.js');
-const { offHoursNotice } = await import('../src/client.js');
+const { tWork, hoursNote, withHours } = await import('../src/client.js');
 
-const chat = (key) => {
-  const sent = [];
-  return { sent, c: { channel: 'whatsapp', key, id: key, name: '', ui: { send: async (text) => { sent.push(text); } } } };
-};
 const ms = (iso) => Date.parse(iso);
+const DAY = ms('2026-12-06T05:00:00Z');     // 12:00 по Бангкоку
+const NIGHT = ms('2026-12-06T14:00:00Z');   // 21:00
 
-test('днём автоответа нет', async () => {
-  const { sent, c } = chat('wa:day');
-  assert.equal(await offHoursNotice(c, 'Привет', ms('2026-12-06T05:00:00Z')), false);   // 12:00
-  assert.equal(sent.length, 0);
+test('днём — обычные тексты, без часов работы', () => {
+  assert.match(tWork('wa:1', 'ru', 'request_next', { restart: '0' }, DAY), /^Менеджер скоро свяжется/);
+  assert.match(tWork('wa:1', 'ru', 'manager_soon', {}, DAY), /как только освободится/);
+  assert.equal(hoursNote('wa:1', 'ru', 'Передал менеджеру', { now: DAY }), '');
+  assert.equal(withHours('wa:1', 'ru', 'Передал менеджеру', { now: DAY }), 'Передал менеджеру');
 });
 
-test('ночью — один раз за ночь, следующей ночью — снова', async () => {
-  const { sent, c } = chat('wa:night');
-  db.setChatLanguage('wa:night', 'ru');
-  assert.equal(await offHoursNotice(c, 'Есть скутер?', ms('2026-12-06T12:30:00Z')), true);    // 19:30
-  assert.match(sent[0], /с 10:00 до 19:00 по времени Таиланда/);
-  assert.equal(await offHoursNotice(c, 'Ау', ms('2026-12-06T16:00:00Z')), false);             // 23:00
-  assert.equal(await offHoursNotice(c, 'Доброе утро', ms('2026-12-07T01:00:00Z')), false);    // 08:00
-  assert.equal(await offHoursNotice(c, 'Спасибо', ms('2026-12-07T05:00:00Z')), false);        // 12:00 — день
-  assert.equal(await offHoursNotice(c, 'Ещё вопрос', ms('2026-12-07T13:00:00Z')), true);      // 20:00 — новая ночь
-  assert.equal(sent.length, 2);
+test('ночью заявка и «нужен менеджер» — свяжемся в рабочее время, на языке клиента', () => {
+  assert.match(tWork('wa:2', 'ru', 'request_next', { restart: '0' }, NIGHT), /ежедневно с 10:00 до 19:00 по времени Таиланда — менеджер свяжется с вами и подтвердит бронь, как только начнётся рабочий день\. Новая заявка: 0$/);
+  assert.match(tWork('wa:2', 'en', 'manager_soon', {}, NIGHT), /^Got it! We work daily from 10:00 to 19:00 Thailand time/);
+  assert.match(tWork('wa:2', 'th', 'status_new', { id: 5, what: 'x' }, NIGHT), /10:00–19:00/);
+  assert.match(tWork('wa:2', 'zh', 'status_manager', {}, NIGHT), /10:00 至 19:00/);
 });
 
-test('язык: выбранный в чате, иначе по письму, иначе английский', async () => {
-  const th = chat('wa:th');
-  await offHoursNotice(th.c, 'สวัสดีค่ะ', ms('2026-12-06T14:00:00Z'));
-  assert.match(th.sent[0], /ขอบคุณ/);
-  const en = chat('wa:en');
-  await offHoursNotice(en.c, 'ok', ms('2026-12-06T14:00:00Z'));
-  assert.match(en.sent[0], /^Thank you for your message! We work daily from 10:00 to 19:00 Thailand time/);
+test('ответ ИИ при передаче менеджеру: ночью добавляем часы, если их нет; в открытой заявке — раз за ночь', () => {
+  assert.equal(withHours('wa:3', 'ru', 'Передал вопрос менеджеру.', { now: NIGHT }),
+    'Передал вопрос менеджеру.\n\nМы работаем ежедневно с 10:00 до 19:00 по времени Таиланда — менеджер свяжется с вами, как только начнётся рабочий день.');
+  // ИИ сам сказал про 10:00 — не повторяем
+  assert.equal(withHours('wa:4', 'en', 'A manager will contact you tomorrow after 10:00.', { now: NIGHT }), 'A manager will contact you tomorrow after 10:00.');
+  // открытая заявка: первое сообщение ночью — с часами, следующие — без; следующей ночью — снова
+  assert.notEqual(hoursNote('wa:5', 'ru', '', { once: true, now: NIGHT }), '');
+  assert.equal(hoursNote('wa:5', 'ru', '', { once: true, now: NIGHT + 3600000 }), '');
+  assert.equal(hoursNote('wa:5', 'ru', '', { once: true, now: ms('2026-12-07T02:00:00Z') }), '');   // 09:00 той же ночи
+  assert.notEqual(hoursNote('wa:5', 'ru', '', { once: true, now: ms('2026-12-07T13:00:00Z') }), ''); // 20:00 следующего дня
 });

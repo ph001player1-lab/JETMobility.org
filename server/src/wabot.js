@@ -27,7 +27,7 @@ import { config } from './config.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can } from './roles.js';
 import * as db from './db.js';
-import { handleClientText, handleClientChoice, isRestartText, answerInThread, offHoursNotice } from './client.js';
+import { handleClientText, handleClientChoice, isRestartText, answerInThread, tWork, hoursNote, withHours } from './client.js';
 import { aiReady } from './botAi.js';
 import { wabotUi, pickChoice } from './channels/wabot.js';
 import { formatStaffRequest, formatShortDate, escapeHtml } from './format.js';
@@ -299,7 +299,7 @@ function openThread(c) {
  */
 async function askManager(c, lang, { reply = '', note = '' } = {}) {
   // Ответ ИИ (если вопрос понял он) — вместо стандартного «менеджер скоро свяжется»
-  const answer = `${reply || t(lang, 'manager_soon')}\n\n${t(lang, 'new_request_hint')}`;
+  const answer = `${reply ? withHours(c.key, lang, reply) : tWork(c.key, lang, 'manager_soon')}\n\n${t(lang, 'new_request_hint')}`;
   const open = openThread(c)?.request;
   if (open?.kind === 'question') return answer;
   const question = db.createRequest({
@@ -375,9 +375,9 @@ function statusNews(c, r, lang) {
   if (db.getSetting(`wa_status:${c.key}`) === signature) return '';
   db.setSetting(`wa_status:${c.key}`, signature);
   const name = `*${r.taken_by_name}*`;
-  if (r.kind === 'question') return r.status === 'taken' ? t(lang, 'status_question_taken', { name }) : t(lang, 'status_manager');
+  if (r.kind === 'question') return r.status === 'taken' ? t(lang, 'status_question_taken', { name }) : tWork(c.key, lang, 'status_manager');
   const what = [t(lang, `type_${r.vehicle_type}`), r.date_from && r.date_to ? `${formatShortDate(r.date_from)} – ${formatShortDate(r.date_to)}` : null].filter(Boolean).join(', ');
-  return r.status === 'taken' ? t(lang, 'status_taken', { id: r.id, what, name }) : t(lang, 'status_new', { id: r.id, what });
+  return r.status === 'taken' ? t(lang, 'status_taken', { id: r.id, what, name }) : tWork(c.key, lang, 'status_new', { id: r.id, what });
 }
 
 async function statusReply(c, ui, thread, body) {
@@ -394,7 +394,8 @@ async function statusReply(c, ui, thread, body) {
   const statusLine = statusNews(c, r, lang);
   const news = Boolean(statusLine);
   if (news) parts.push(statusLine);
-  if (forwarded) parts.push(t(lang, 'forwarded'));
+  // Ночью — «свяжемся в рабочее время» (раз за ночь; в новости о статусе часы уже могут быть)
+  if (forwarded) parts.push(withHours(c.key, lang, t(lang, 'forwarded'), { once: true }));
   parts.push(t(lang, 'new_request_hint'));
   console.log(`WhatsApp bot: ${c.key} has open ${r.kind === 'question' ? 'question' : 'request'} #${r.id} (${r.status}) — ${news ? 'status sent' : 'short reply'}, message ${forwarded ? 'forwarded' : 'NOT forwarded'}`);
   ui.allowRepeat = true;
@@ -434,7 +435,10 @@ async function threadReply(c, ui, chat, thread, body) {
   const statusLine = statusNews(c, r, lang);
   if (statusLine) await send(statusLine);
   for (const m of held) await (m.options ? choices(m.text, m.options) : send(m.text));
-  if (ai.intent === 'manager') await send(t(lang, 'new_request_hint'));
+  if (ai.intent === 'manager') {
+    const hours = hoursNote(c.key, lang, held.map((m) => m.text).join('\n'), { once: true });
+    await send(hours ? `${hours}\n\n${t(lang, 'new_request_hint')}` : t(lang, 'new_request_hint'));
+  }
   try {
     await forwardToGroup(c, thread, body, { bot: held.map((m) => m.text).join('\n'), note: ai.intent === 'manager' ? ai.managerNote || '' : '' });
   } catch (err) {
@@ -491,8 +495,6 @@ async function handleClient(c, rawBody) {
         if (db.getSession(c.key)?.step === 'lang') db.clearSession(c.key);
       }
     }
-    // Ночью (19:00–10:00) — сначала «работаем с 10 до 19, ответим утром», раз за ночь
-    if (text || body.media) await offHoursNotice(chat, text);
     // Открытая заявка и не начат новый диалог: статус + сообщение — менеджеру.
     // «старт», «0» или ссылка с сайта ([ref:…]) — новая заявка
     const session = db.getSession(c.key);

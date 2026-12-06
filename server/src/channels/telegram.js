@@ -7,7 +7,7 @@ import * as db from '../db.js';
 import { escapeHtml } from '../format.js';
 import { tg, sendMessage, sendPhoto, inlineKeyboard, answerCallback, downloadFile } from '../telegram/api.js';
 import { sttConfigured, transcribe } from '../stt.js';
-import { handleClientText, handleClientChoice, offHoursNotice } from '../client.js';
+import { handleClientText, handleClientChoice } from '../client.js';
 import { logClientIn, logOut, heldBy, noteTranscript } from '../botChats.js';
 
 function telegramUi(chatId, query = null) {
@@ -97,8 +97,6 @@ export async function handleTelegramPrivateMessage(msg) {
   const spoken = media === 'voice' || msg.audio ? await voiceText(chat, msg) : null;
   // Разговор ведёт менеджер из портала — бот молчит
   if (heldBy(chat.key)) return undefined;
-  // Ночью (19:00–10:00) — сначала «работаем с 10 до 19, ответим утром», раз за ночь
-  await offHoursNotice(chat, msg.text || spoken || '');
   return handleClientText(chat, msg.text || spoken || '', contact);
 }
 

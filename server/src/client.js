@@ -110,23 +110,38 @@ async function askLanguage(chat) {
   await chat.ui.choices(LANGUAGE_PROMPT, LANGUAGE_OPTIONS, { listButton: LANGUAGE_LIST_BUTTON, sectionTitle: 'Languages' });
 }
 
-/**
- * Клиент пишет в нерабочее время (19:00–10:00 по Бангкоку) — сначала короткое «работаем
- * ежедневно с 10 до 19, ответим утром». Один раз за ночь на чат; днём — ничего.
- * Язык — выбранный в чате, иначе по письму сообщения, иначе английский.
- * true — сообщение отправлено.
- */
-export async function offHoursNotice(chat, text, now = Date.now()) {
+/* ------------------------------------------------ Ночью (19:00–10:00 по Бангкоку)
+ * Бот консультирует круглые сутки. Только когда клиента передают менеджеру или отправлена
+ * заявка, ночью вместо «скоро свяжемся» — «работаем с 10 до 19, свяжемся в рабочее время». */
+
+const told = (chatKey, now) => db.setSetting(`offhours:${chatKey}`, new Date(now).toISOString());
+/** Про часы работы этой ночью клиенту уже говорили */
+function toldTonight(chatKey, now) {
   const since = offHoursSince(now);
-  if (since === null) return false;
-  const key = `offhours:${chat.key}`;
-  const last = Date.parse(db.getSetting(key) || '');
-  if (Number.isFinite(last) && last >= since) return false;
-  db.setSetting(key, new Date(now).toISOString());
-  const lang = normalizeLanguage(chatLanguage(chat) || scriptLang(String(text || '')) || 'en');
-  await chat.ui.send(t(lang, 'off_hours'));
-  return true;
+  const last = Date.parse(db.getSetting(`offhours:${chatKey}`) || '');
+  return since !== null && Number.isFinite(last) && last >= since;
 }
+
+/** Текст «свяжемся»: ночью — его вариант с часами работы (key_night) */
+export function tWork(chatKey, lang, key, vars = {}, now = Date.now()) {
+  if (offHoursSince(now) === null) return t(lang, key, vars);
+  told(chatKey, now);
+  return t(lang, `${key}_night`, vars);
+}
+
+/**
+ * Строка «работаем с 10 до 19, свяжемся в рабочее время» к ответу о передаче менеджеру
+ * (ответ ИИ или «передал менеджеру»): днём и если в ответе часы уже есть — пусто.
+ * once — не чаще раза за ночь (клиент пишет в открытую заявку несколько сообщений подряд).
+ */
+export function hoursNote(chatKey, lang, said = '', { once = false, now = Date.now() } = {}) {
+  if (offHoursSince(now) === null) return '';
+  if (/10[:.]00/.test(said)) { told(chatKey, now); return ''; }
+  if (once && toldTonight(chatKey, now)) return '';
+  told(chatKey, now);
+  return t(lang, 'hours_line');
+}
+export const withHours = (chatKey, lang, reply, opts) => { const h = hoursNote(chatKey, lang, reply, opts); return h ? `${reply}\n\n${h}` : reply; };
 
 /** Начало диалога: язык спрашиваем один раз, дальше он запомнен для этого чата */
 async function startFlow(chat) {
@@ -313,7 +328,7 @@ async function finishRequest(chat, lang, session, phone, name = chat.name) {
   await ui.send(
     `✅ ${ui.b(t(lang, 'request_title', { id: request.id }))}\n` +
       `${t(lang, 'request_summary', { what, period, days: rentalDays(request.date_from, request.date_to) })}\n\n` +
-      t(lang, 'request_next', { restart: ui.restartHint(lang) }),
+      tWork(chat.key, lang, 'request_next', { restart: ui.restartHint(lang) }),
     { removeKeyboard: true }
   );
 
@@ -427,7 +442,7 @@ async function tryAi(chat, text, session, { thread = null } = {}) {
   if (r.intent === 'manager') {
     // Обращение уже у менеджеров: сообщение клиента они видят в группе — новый вопрос не нужен
     if (thread) {
-      await ui.send(reply || t(lang, 'forwarded'));
+      await ui.send(withHours(chat.key, lang, reply || t(lang, 'forwarded'), { once: true }));
       return r;
     }
     await handOver(chat, lang, reply, r.managerNote);
@@ -492,7 +507,7 @@ async function handOver(chat, lang, reply, note) {
     channel: chat.channel, kind: 'question', clientChatId: chat.id, clientName: chat.name, clientPhone: chat.phone || null,
     clientUsername: chat.username || null, lang, sourceRef: chatRefOf(chat.key) || null, comment: note || null
   });
-  await chat.ui.send(reply || t(lang, 'manager_soon'));
+  await chat.ui.send(reply ? withHours(chat.key, lang, reply) : tWork(chat.key, lang, 'manager_soon'));
   await publishRequest(question).catch((err) => console.error(`Question #${question.id}: publishing failed:`, err.message));
 }
 

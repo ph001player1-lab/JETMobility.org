@@ -9,6 +9,8 @@
  *   GET /diag/logs?service=bot|wabot|observer&minutes=60&q=текст&limit=500
  *   GET /diag/requests?limit=10             — последние заявки: кто и как взял
  *   GET /diag/chat?key=wa:66…               — состояние диалога бота с клиентом
+ *   GET /diag/chats?hours=24&limit=30       — переписки клиентов с ботом за последние часы (только текст;
+ *                                             имена, телефоны и номера в тексте скрыты)
  *   GET /diag/media?days=60&kind=issue&q=текст&limit=50 — фото наблюдателя (список)
  *   GET /diag/media/file?id=N               — само фото (для поиска образцов документов)
  *   GET /diag/portal?path=/fleet&…          — данные портала только для чтения (как у админа),
@@ -28,6 +30,7 @@ import { getStaffChatId } from './staff.js';
 import { version } from './serverStats.js';
 import { mediaFile } from './journal/journal.js';
 import { developerGet } from './staffPortal.js';
+import { listChats, chatView, messagesOf } from './botChats.js';
 
 const TOKEN = process.env.DIAG_TOKEN || '';
 const botHost = (() => { try { return new URL(config.publicBaseUrl).host.toLowerCase(); } catch { return ''; } })();
@@ -85,7 +88,7 @@ async function containerLog(base, minutes, q, limit) {
 // Ключи с личными данными — значение скрываем целиком
 const PERSONAL_KEY = /phone|email|telegram|whatsapp|passport|licen[cs]e|address|birth|contact|clientName|client_name|renter|fullName|full_name|driver|chat_?id|jid/i;
 // Внутри этих ключей (клиент, арендатор…) скрываем и имя
-const CLIENT_KEY = /client|renter|customer|holder|person|investor/i;
+const CLIENT_KEY = /client|renter|customer|holder|person|investor|^chats?$/i;   // chat(s) — диалоги бота с клиентами
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}/;
 
 /** «Oleg Petrov» → «O•••»; номер — без последних 4 цифр */
@@ -173,6 +176,19 @@ export async function handleDiag(req, res, url) {
         key, language: db.getChatLanguage(key), session: db.getSession(key), pausedUntil: setting(`pause:${key}`) || null,
         pendingChoices: choices, source: ref
       });
+    }
+    case '/diag/chats': {
+      // Переписки клиентов с ботом: кто писал (client / bot / manager), когда и что — без имён и номеров
+      const hours = Math.min(168, Math.max(1, Number(url.searchParams.get('hours')) || 24));
+      const since = new Date(Date.now() - hours * 3600000).toISOString();
+      const chats = listChats(500).filter((c) => c.last_at >= since).slice(0, Math.min(60, limit));
+      return sendJson(res, 200, scrub({
+        since,
+        chats: chats.map((c) => ({
+          ...chatView(c),
+          messages: messagesOf(c.chat_key, 150).filter((m) => m.at >= since).map((m) => ({ at: m.at, from: m.who, by: m.by, text: m.text, media: m.media }))
+        }))
+      }));
     }
     case '/diag/media': {
       // Список фото из рабочей группы: когда, к какому отчёту, начало подписи
