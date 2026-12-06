@@ -2535,7 +2535,11 @@ function* guestLife(g) {
   const pause = (a, b) => { const t = wait(rnd(a, b)); return () => stop() || t(); };
   let next = null;   // после прохода по офису — снова на парковку
   while (!g.gone) {
-    if (g.job) { const job = g.job; g.job = null; yield* job(); continue; }
+    if (g.job) {   // пока выполняет — занят: второе сообщение боту достанется другому гостю
+      const job = g.job; g.job = null; g.doing = true;
+      try { yield* job(); } finally { g.doing = false; }
+      continue;
+    }
     if (g.leaving) break;
     const r = next === 'lot' ? 1 : Math.random();
     next = null;
@@ -2584,7 +2588,7 @@ function* guestLife(g) {
 }
 // Заявка с сайта: посетитель подходит к офису — «оставил заявку» (ни к кому не садится: заявку ещё никто не взял)
 function guestRequest() {
-  const g = GUESTS.find((x) => !x.job && !x.leaving) || spawnGuest('');
+  const g = GUESTS.find((x) => !x.job && !x.doing && !x.leaving && !x.gone) || spawnGuest('');
   g.job = function* () {
     g.where = 'office';
     yield walk(g, walkRoute([g.x, g.y], [16.5, 13.2]));
@@ -2595,7 +2599,7 @@ function guestRequest() {
 // Посетитель пишет боту: достаёт телефон («💬 WhatsApp» / «✈️ Telegram») и идёт к стойке ресепшн
 function guestChat(channel) {
   const icon = /tele|tg/i.test(channel) ? '✈️ Telegram' : '💬 WhatsApp';
-  const free = GUESTS.filter((x) => !x.job && !x.leaving && !x.gone);
+  const free = GUESTS.filter((x) => !x.job && !x.doing && !x.leaving && !x.gone);
   if (!free.length) return;
   const g = free.sort((p, q) => dist([p.x, p.y], DOOR.in) - dist([q.x, q.y], DOOR.in))[0];   // кто ближе к офису
   g.job = function* () {
