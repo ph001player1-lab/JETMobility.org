@@ -33,6 +33,7 @@ import { roleOf } from './roles.js';
 import { ADMIN_ROLE, activeStaff } from './access.js';
 import { mailEnabled, sendMail } from './mail.js';
 import { telegramEnabled, sendMessage } from './telegram/api.js';
+import { stopwatch } from './metrics.js';
 
 const gzip = promisify(zlib.gzip);
 const BKK = 7 * 3600000;
@@ -139,6 +140,20 @@ const dmyhm = (ms) => { const d = bkk(ms).toISOString(); return `${d.slice(8, 10
  * Отметка в портале и сообщение в Telegram — в любом случае (и об ошибке тоже)
  */
 export async function sendBackup(kind, by = null, now = Date.now()) {
+  // Счётчик схемы: копия ушла (или была слишком большой для письма) / не ушла
+  const done = stopwatch('backup');
+  let result;
+  try {
+    result = await sendBackupOnce(kind, by, now);
+  } catch (err) {
+    done(false, err);
+    throw err;
+  }
+  done(result.status !== 'failed', result.error || result.code || null);
+  return result;
+}
+
+async function sendBackupOnce(kind, by, now) {
   const { emails, chats } = recipients();
   const week = kind === 'auto' ? weekOf(now) : null;
   const link = `${config.staff.url}/#settings`;

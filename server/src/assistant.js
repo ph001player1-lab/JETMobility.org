@@ -37,6 +37,7 @@ import { createTicketFromAssistant, CATEGORIES } from './tickets.js';
 import { crmList } from './crm.js';
 import { moneyNow } from './game.js';
 import { proposeFix, proposalView, ProposalError } from './fleetProposals.js';
+import { stopwatch } from './metrics.js';
 
 const HISTORY = 16;
 const MAX_ITER = 8;
@@ -427,12 +428,20 @@ async function ask(staff, { text, files = [], tab }) {
   let last = null;
   let inTok = 0;
   let outTok = 0;
-  for await (const message of runner) {
-    last = message;
-    const u = message.usage || {};
-    inTok += (u.input_tokens || 0) + Math.round((u.cache_creation_input_tokens || 0) * 1.25) + Math.round((u.cache_read_input_tokens || 0) * 0.1);
-    outTok += u.output_tokens || 0;
+  // Счётчик схемы: один вопрос помощнику — один вызов «ИИ · портал» (сколько бы шагов он ни сделал)
+  const done = stopwatch('ai.portal');
+  try {
+    for await (const message of runner) {
+      last = message;
+      const u = message.usage || {};
+      inTok += (u.input_tokens || 0) + Math.round((u.cache_creation_input_tokens || 0) * 1.25) + Math.round((u.cache_read_input_tokens || 0) * 0.1);
+      outTok += u.output_tokens || 0;
+    }
+  } catch (err) {
+    done(false, err);
+    throw err;
   }
+  done(Boolean(last) && last.stop_reason !== 'refusal', !last ? 'ai_failed' : last.stop_reason === 'refusal' ? 'ai_refused' : null);
   recordAiUsage({ model, inputTokens: inTok, outputTokens: outTok, purpose: 'assistant', by: staff.email });
   if (!last) throw new HttpError(502, 'ai_failed');
   if (last.stop_reason === 'refusal') throw new HttpError(502, 'ai_refused');

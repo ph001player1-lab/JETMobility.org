@@ -21,6 +21,7 @@ import { getPortalSnapshot } from './fleet.js';
 import { wsEnabled } from './ws/api.js';
 import { telegramEnabled } from './telegram/api.js';
 import { g, gn, groupLang, groupLocale } from './groupTexts.js';
+import { timed } from './metrics.js';
 
 const SEND_HOUR = 10;
 // Сразу после перезапуска ждём данные Автопроката, но не дольше этой минуты
@@ -77,7 +78,12 @@ export function formatSummary(problems, outlook, snapshot, now = Date.now()) {
   return lines.join('\n');
 }
 
-export async function sendMorningSummary() {
+export function sendMorningSummary() {
+  // Счётчик схемы: сводка собрана и ушла в группу
+  return timed('morning', sendSummaryOnce);
+}
+
+async function sendSummaryOnce() {
   const now = Date.now();
   // Статусы парка — из портала (WS только сверяется)
   const portal = await getPortalSnapshot().catch(() => null);

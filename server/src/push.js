@@ -33,6 +33,7 @@ import { HttpError, sendJson, readJson } from './http.js';
 import { can, roleOf } from './roles.js';
 import { findStaff } from './staffUsers.js';
 import { heldBy } from './botChats.js';
+import { stopwatch } from './metrics.js';
 
 const SCAN_MS = 15 * 1000;
 const BOSS_AFTER_MIN = 15;          // админу и владельцу — если заявку не взяли 15 минут рабочего времени
@@ -171,6 +172,8 @@ export function encryptPayload(sub, payload, { salt = crypto.randomBytes(16), se
 
 /** Отправить одно уведомление на одно устройство; устройство отписалось — убрать подписку */
 async function sendOne(sub, data) {
+  // Счётчик схемы: устройство отписалось (404/410) — не ошибка сервера
+  const done = stopwatch('push');
   try {
     const body = encryptPayload({ keys: { p256dh: sub.p256dh, auth: sub.auth } }, JSON.stringify(data));
     const res = await fetch(sub.endpoint, {
@@ -179,11 +182,13 @@ async function sendOne(sub, data) {
       body,
       signal: AbortSignal.timeout(15000)
     });
-    if (res.status === 404 || res.status === 410) { q.drop.run(sub.endpoint); console.log(`Push: device of ${sub.email} unsubscribed — removed`); return false; }
-    if (!res.ok) { q.fail.run(sub.endpoint); console.error(`Push to ${sub.email} failed: HTTP ${res.status}`); return false; }
+    if (res.status === 404 || res.status === 410) { done(true); q.drop.run(sub.endpoint); console.log(`Push: device of ${sub.email} unsubscribed — removed`); return false; }
+    if (!res.ok) { done(false, `HTTP ${res.status}`); q.fail.run(sub.endpoint); console.error(`Push to ${sub.email} failed: HTTP ${res.status}`); return false; }
+    done(true);
     q.ok.run(nowIso(), sub.endpoint);
     return true;
   } catch (err) {
+    done(false, err);
     q.fail.run(sub.endpoint);
     console.error(`Push to ${sub.email} failed:`, err.message);
     return false;

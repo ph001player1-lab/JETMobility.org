@@ -45,6 +45,7 @@ import { startFinBot } from './finbot.js';
 import { startReminders } from './botReminders.js';
 import { startPush } from './push.js';
 import { startOneOffFixes } from './oneOffFixes.js';
+import { count, stopwatch, startMetrics } from './metrics.js';
 
 const STARTED_AT = new Date();
 
@@ -71,7 +72,19 @@ async function handleTelegramWebhook(req, res) {
 
   // Сообщения одного чата — по очереди (быстрые сообщения клиента не перемешиваются)
   const chatId = update.message?.chat?.id ?? update.callback_query?.message?.chat?.id ?? update.callback_query?.from?.id ?? update.my_chat_member?.chat?.id;
-  inChatOrder(chatId != null ? `tg:${chatId}` : null, () => handleUpdate(update)).catch((err) => {
+  // Счётчик схемы: из лички (клиенты и сотрудники) или из групп; время — обработка обновления
+  const chatType = update.message?.chat?.type ?? update.callback_query?.message?.chat?.type ?? update.my_chat_member?.chat?.type ?? 'private';
+  const metricKey = chatType === 'private' ? 'tg.in.client' : 'tg.in.group';
+  inChatOrder(chatId != null ? `tg:${chatId}` : null, async () => {
+    const done = stopwatch(metricKey);
+    try {
+      await handleUpdate(update);
+      done(true);
+    } catch (err) {
+      done(false, err);
+      throw err;
+    }
+  }).catch((err) => {
     console.error(`Telegram update ${update.update_id} failed:`, err);
   });
 }
@@ -89,13 +102,25 @@ async function handleApi(handler, req, res, url) {
   }
 }
 
-const server = http.createServer((req, res) => {
-  // Запросы в минуту и время ответа — для вкладки «Сервер»
-  const started = process.hrtime.bigint();
-  res.on('finish', () => recordRequest(Number(process.hrtime.bigint() - started) / 1e6, res.statusCode));
+/** Станция схемы для запроса: портал, открытое API, страницы сайта; служебные — не считаем */
+function metricKeyOf(method, pathname) {
+  if (pathname.startsWith('/api/staff/')) return 'portal.api';
+  if (pathname.startsWith('/api/public/')) return 'site.api';
+  if (pathname.startsWith('/webhooks/') || pathname.startsWith('/diag/') || pathname === '/health') return null;
+  return method === 'GET' || method === 'HEAD' ? 'site.page' : null;
+}
 
+const server = http.createServer((req, res) => {
+  // Запросы в минуту и время ответа — для вкладки «Сервер»; портал и сайт — ещё и для «Схемы»
+  const started = process.hrtime.bigint();
   const url = new URL(req.url, 'http://localhost');
   const { pathname } = url;
+  const metricKey = metricKeyOf(req.method, pathname);
+  res.on('finish', () => {
+    const ms = Number(process.hrtime.bigint() - started) / 1e6;
+    recordRequest(ms, res.statusCode);
+    if (metricKey) count(metricKey, { ok: res.statusCode < 500, ms, error: res.statusCode >= 500 ? `HTTP ${res.statusCode} ${req.method} ${pathname.slice(0, 60)}` : null });
+  });
 
   if (pathname.startsWith('/api/staff/') || pathname.startsWith('/api/public/')) {
     const handler = pathname.startsWith('/api/staff/') ? staffRoute(req.method, pathname) : publicRoute(req.method, pathname);
@@ -159,6 +184,7 @@ server.listen(config.port, () => {
   startWsSync();
   startMorningSummary();
   startServerStats();
+  startMetrics();
   startAgents();
   startInvestors();
   startItSettings();

@@ -38,6 +38,7 @@ import { logClientIn, logOut, heldBy, waKey, noteTranscript, attachImageLater } 
 import { sttConfigured, transcribe } from './stt.js';
 import { staffPhones } from './staffUsers.js';
 import { observerGroup } from './journal/observer.js';
+import { count, timed } from './metrics.js';
 import { marketingSettings, saveSettings as saveMarketingSettings, chatRefOf } from './marketing.js';
 import { onRequestTaken, refreshStaffMessage, getStaffChatId, sendToStaffGroup, publishRequest } from './staff.js';
 import { questionToOpen } from './requestMerge.js';
@@ -180,8 +181,18 @@ async function sendImagesTo(group, images) {
 
 /* --------------------------------------------------- Запросы к wabot */
 
-async function wabotCall(method, pathname, body) {
-  if (!wabotConfigured) throw new HttpError(503, 'wabot_not_configured');
+/** Счётчик схемы: отправка клиенту / в группу, остальное — прочие запросы к боту */
+function wabotMetricKey(pathname, body) {
+  if (!pathname.startsWith('/send')) return 'wa.call';
+  return String(body?.to || '').endsWith('@g.us') ? 'wa.out.group' : 'wa.out.client';
+}
+
+function wabotCall(method, pathname, body) {
+  if (!wabotConfigured) return Promise.reject(new HttpError(503, 'wabot_not_configured'));
+  return timed(wabotMetricKey(pathname, body), () => wabotRequest(method, pathname, body));
+}
+
+async function wabotRequest(method, pathname, body) {
   let response;
   try {
     response = await fetch(`${config.internal.wabotUrl}${pathname}`, {
@@ -671,6 +682,7 @@ export async function handleWabotInternal(req, res, url) {
   }
   if (url.pathname === '/internal/wabot/message') {
     const body = await readJson(req);
+    if (['client', 'group', 'manual'].includes(body.kind)) count(`wa.in.${body.kind}`);
     if (body.kind === 'manual') {
       // Кто-то написал клиенту с телефона бота — только отмечаем: бот не замолкает никогда
       console.log(`WhatsApp bot: a message to ${digits(body.phone) ? `+${digits(body.phone)}` : body.jid} was typed on the bot phone`);

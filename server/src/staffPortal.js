@@ -18,6 +18,7 @@
  *                                               для сайта (staffCatalog.js)
  *   GET  /api/staff/server                    — нагрузка и трафик (только Admin,
  *   POST /api/staff/server/settings             serverStats.js)
+ *   GET  /api/staff/metrics?range=hour|day|week — счётчики станций схемы (metrics.js)
  *   /api/staff/journal…                       — журнал рабочей группы WhatsApp,
  *                                               табель, сверка с WS (journal/api.js)
  *   /api/staff/wa…                            — подключение наблюдателя (Admin)
@@ -90,6 +91,7 @@ import { siteContactsRoute, siteContactsSave, siteContactsResolve } from './site
 import { jetmobilityDefaults } from './site/brands.js';
 import { importCashbook } from './cashbook.js';
 import { serverReport, serverStatusRoute, saveServerSettings, alertAdminsOnce } from './serverStats.js';
+import { metricsRoute } from './metrics.js';
 import { listTickets, ticketsBadge, createTicket, uploadShot, getShot, setTicketStatus, markSeen, deleteTicket } from './tickets.js';
 import { pushKey, pushSubscribe, pushUnsubscribe, attention } from './push.js';
 import { agentCabinet, agentRequest, agentPayout, agentPayoutDelete } from './agent.js';
@@ -1301,6 +1303,7 @@ const ROUTES = {
   'POST /api/staff/models/thumb': signedIn(uploadThumb),
   'POST /api/staff/models/gallery': signedIn(saveGallery),
   'GET /api/staff/server': signedIn(serverReport),
+  'GET /api/staff/metrics': signedIn(metricsRoute),
   'POST /api/staff/server/settings': signedIn(saveServerSettings),
   'GET /api/staff/journal': signedIn(getJournal),
   'POST /api/staff/journal/fix': signedIn(fixEvent),
@@ -1456,7 +1459,7 @@ const DEV_STAFF = { email: 'developer@diag', name: 'Developer (read-only)', role
 // Только чтение: без «Доступов», «Настроек» (ключи) и файлов (фото, документы клиентов)
 export const DEV_PATHS = ['/fleet', '/fleet/payments', '/deals', '/deal', '/deals/find', '/dashboard', '/requests', '/finance', '/finance/ai-log', '/journal', '/journal/reconcile',
   '/journal/timesheet', '/crm', '/crm/client', '/tickets', '/ops', '/ops/one', '/ops/bookings', '/expenses', '/game/state', '/game/log', '/game/desk',
-  '/price', '/price/quote', '/server', '/server/status', '/wabot', '/wa', '/docs', '/docs/one', '/marketing', '/marketing/details',
+  '/price', '/price/quote', '/server', '/server/status', '/metrics', '/wabot', '/wa', '/docs', '/docs/one', '/marketing', '/marketing/details',
   '/discounts', '/models', '/site-contacts', '/parkings', '/finance/recon', '/finance/journal', '/finance/now'];
 
 /** GET-запрос портала от имени «разработчика»: { status, body } (JSON как у портала) */

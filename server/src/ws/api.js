@@ -13,6 +13,7 @@
 
 import crypto from 'node:crypto';
 import { config } from '../config.js';
+import { timed } from '../metrics.js';
 
 export const wsEnabled = Boolean(config.ws.baseUrl && config.ws.user && config.ws.password);
 
@@ -57,7 +58,12 @@ function getToken() {
   return pendingSignin;
 }
 
-async function dataRequest(method, params = {}, retry = true) {
+/** Запрос к WS.Автопрокат; счётчик схемы — один вызов (вместе с повторным входом) */
+function dataRequest(method, params = {}) {
+  return timed('ws', () => dataRequestOnce(method, params, true));
+}
+
+async function dataRequestOnce(method, params = {}, retry = true) {
   const query = new URLSearchParams(
     Object.entries(params).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v)])
   );
@@ -67,7 +73,7 @@ async function dataRequest(method, params = {}, retry = true) {
   // Токен отозван или устарел — входим заново один раз
   if (response.status === 401 && retry) {
     accessToken = null;
-    return dataRequest(method, params, false);
+    return dataRequestOnce(method, params, false);
   }
 
   const data = await response.json().catch(() => ({}));

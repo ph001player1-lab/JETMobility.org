@@ -6,6 +6,7 @@
 
 import Anthropic from '@anthropic-ai/sdk';
 import { aiSettings, aiAllowed, recordAiUsage } from '../itSettings.js';
+import { timed } from '../metrics.js';
 
 export class AiError extends Error {
   /** detail — текст ошибки от Claude (показываем сотруднику: по нему понятно, что не так) */
@@ -68,10 +69,22 @@ function aiErrorOf(err) {
   return err;
 }
 
+/** Станция схемы по задаче: ответы клиентам, деньги, остальное — портал */
+export function aiMetricKey(purpose) {
+  if (purpose === 'client_bot') return 'ai.bot';
+  if (purpose === 'group_finance' || purpose === 'finance_report') return 'ai.fin';
+  return 'ai.portal';
+}
+
 /** Запрос → разобранный JSON. Возвращает { result, model, usd } */
-export async function askStructured({ system, content, schema, purpose, staff, model: wanted = null, effort = 'medium' }) {
+export async function askStructured(opts) {
   const allowed = aiAllowed();
   if (!allowed.ok) throw new AiError(allowed.code);
+  // Счётчик схемы: только запросы, ушедшие в Claude (выключенный ИИ — не вызов)
+  return timed(aiMetricKey(opts.purpose), () => askOnce(opts));
+}
+
+async function askOnce({ system, content, schema, purpose, staff, model: wanted = null, effort = 'medium' }) {
   // Модель — из «Настроек»; задача может попросить свою (например, подешевле для текста)
   const model = wanted || aiSettings().model;
   const params = {

@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { LANGUAGES, t } from '../i18n.js';
 import { g } from '../groupTexts.js';
+import { timed } from '../metrics.js';
 
 export const telegramEnabled = Boolean(config.telegram.token);
 
@@ -27,7 +28,18 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * Запрос к Telegram с таймаутом. 429 «слишком часто»: Telegram сам говорит, через сколько
  * секунд можно снова (retry_after) — ждём и повторяем, до 2 раз и не дольше 30 с.
  */
-async function call(method, init, timeoutMs = TIMEOUT_MS) {
+/** Счётчик схемы: в личку (id > 0) или в группу (id < 0); без чата — прочие запросы */
+function metricKey(chatId) {
+  const id = Number(chatId);
+  if (chatId == null || !Number.isFinite(id) || id === 0) return 'tg.out';
+  return id < 0 ? 'tg.out.group' : 'tg.out.client';
+}
+
+function call(method, init, timeoutMs = TIMEOUT_MS, chatId = null) {
+  return timed(metricKey(chatId), () => callOnce(method, init, timeoutMs));
+}
+
+async function callOnce(method, init, timeoutMs) {
   for (let attempt = 0; ; attempt++) {
     const response = await fetch(`${config.telegram.apiBase}/bot${config.telegram.token}/${method}`, { ...init, signal: AbortSignal.timeout(timeoutMs) });
     const data = await response.json().catch(() => ({}));
@@ -43,7 +55,7 @@ async function call(method, init, timeoutMs = TIMEOUT_MS) {
 }
 
 export function tg(method, payload = {}) {
-  return call(method, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  return call(method, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }, TIMEOUT_MS, payload.chat_id);
 }
 
 export function sendMessage(chatId, text, extra = {}) {
@@ -68,7 +80,7 @@ export async function sendPhoto(chatId, buffer, caption = '', mime = 'image/jpeg
     form.set('parse_mode', 'HTML');
   }
   form.set('photo', new Blob([buffer], { type: mime }), mime === 'image/png' ? 'photo.png' : 'photo.jpg');
-  return call('sendPhoto', { method: 'POST', body: form }, PHOTO_TIMEOUT_MS);
+  return call('sendPhoto', { method: 'POST', body: form }, PHOTO_TIMEOUT_MS, chatId);
 }
 
 export function inlineKeyboard(rows) {

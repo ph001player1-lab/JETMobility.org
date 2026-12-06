@@ -25,6 +25,7 @@ import { can } from '../roles.js';
 import * as db from '../db.js';
 import * as journal from './journal.js';
 import { handleWabotInternal } from '../wabot.js';
+import { stopwatch } from '../metrics.js';
 import { handleFinInternal } from '../finbot.js';
 
 const MAX_MESSAGE_BYTES = 256 * 1024;
@@ -147,7 +148,14 @@ export function startInternalServer() {
     return;
   }
   http.createServer((req, res) => {
+    // Счётчик схемы: что прислал наблюдатель (WhatsApp-бот считает себя сам — wabot.js)
+    const path = String(req.url || '').split('?')[0];
+    const key = path === '/internal/wa/message' ? 'obs.msg' : path === '/internal/wa/media' ? 'obs.media' : path.startsWith('/internal/fin/') ? 'obs.fin' : null;
+    const done = key ? stopwatch(key) : null;
+    let failure = null;
+    if (done) res.on('finish', () => done(res.statusCode < 500, failure || (res.statusCode >= 500 ? `HTTP ${res.statusCode}` : null)));
     handleInternal(req, res).catch((err) => {
+      failure = err;
       if (res.headersSent) return;
       if (err instanceof HttpError) return sendJson(res, err.status, { error: err.code });
       console.error('Internal request failed:', err);

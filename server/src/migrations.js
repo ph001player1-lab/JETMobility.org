@@ -1187,6 +1187,39 @@ function internalArchive(db) {
   if (!cols.includes('archived_at')) db.exec('ALTER TABLE internal_requests ADD COLUMN archived_at TEXT');
 }
 
+/** Миграция 9: счётчики станций для вкладки «Схема» (metrics.js) */
+function metricsTables(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS metrics_minute (
+      key     TEXT NOT NULL,
+      minute  INTEGER NOT NULL,
+      calls   INTEGER NOT NULL DEFAULT 0,
+      errors  INTEGER NOT NULL DEFAULT 0,
+      ms_sum  REAL NOT NULL DEFAULT 0,
+      ms_n    INTEGER NOT NULL DEFAULT 0,
+      ms_max  REAL NOT NULL DEFAULT 0,
+      PRIMARY KEY (key, minute)
+    );
+    CREATE INDEX IF NOT EXISTS metrics_minute_time ON metrics_minute (minute);
+    CREATE TABLE IF NOT EXISTS metrics_hour (
+      key     TEXT NOT NULL,
+      hour    INTEGER NOT NULL,
+      calls   INTEGER NOT NULL DEFAULT 0,
+      errors  INTEGER NOT NULL DEFAULT 0,
+      ms_sum  REAL NOT NULL DEFAULT 0,
+      ms_n    INTEGER NOT NULL DEFAULT 0,
+      ms_max  REAL NOT NULL DEFAULT 0,
+      PRIMARY KEY (key, hour)
+    );
+    CREATE INDEX IF NOT EXISTS metrics_hour_time ON metrics_hour (hour);
+    CREATE TABLE IF NOT EXISTS metrics_error (
+      key      TEXT PRIMARY KEY,
+      at       TEXT NOT NULL,
+      message  TEXT NOT NULL
+    );
+  `);
+}
+
 export const MIGRATIONS = [
   { version: 1, name: 'схема на декабрь 2026', up: schema2026 },
   { version: 2, name: 'индексы по времени для игры', up: gameTimeIndexes },
@@ -1195,7 +1228,8 @@ export const MIGRATIONS = [
   { version: 5, name: 'объединённые заявки', up: requestMerged },
   { version: 6, name: 'фото в переписке', up: chatMediaRef },
   { version: 7, name: 'перевод переписки', up: chatTranslations },
-  { version: 8, name: 'архив внутренних заявок', up: internalArchive }
+  { version: 8, name: 'архив внутренних заявок', up: internalArchive },
+  { version: 9, name: 'счётчики станций схемы', up: metricsTables }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

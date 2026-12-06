@@ -6,6 +6,7 @@
  */
 
 import { config } from './config.js';
+import { timed } from './metrics.js';
 
 export const mailEnabled = Boolean(config.mail.resendApiKey);
 
@@ -14,8 +15,13 @@ let lastFailure = null;
 export const mailFailure = () => lastFailure;
 
 /** to — адрес или список адресов; attachments — [{ filename, content: base64 }] */
-export async function sendMail({ to, subject, text, html, attachments }) {
-  if (!mailEnabled) throw new Error('Mail is not configured: RESEND_API_KEY is not set');
+export function sendMail(opts) {
+  if (!mailEnabled) return Promise.reject(new Error('Mail is not configured: RESEND_API_KEY is not set'));
+  // Счётчик схемы: письмо через Resend — вызов, время, ошибка
+  return timed('mail', () => sendOnce(opts));
+}
+
+async function sendOnce({ to, subject, text, html, attachments }) {
   const response = await fetch(`${config.mail.apiBase}/emails`, {
     method: 'POST',
     headers: {

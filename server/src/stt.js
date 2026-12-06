@@ -14,6 +14,7 @@
  */
 
 import { HttpError, sendJson, readJson, rateLimiter } from './http.js';
+import { count } from './metrics.js';
 
 const MAX_BYTES = 20 * 1024 * 1024;
 // Распознавание на процессоре: минутное голосовое — до минуты; дольше не ждём
@@ -36,13 +37,16 @@ export async function transcribe(buffer, mime = 'audio/ogg', lang = null) {
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       console.error(`Speech-to-text failed: HTTP ${response.status} ${data.error || ''}`.trim());
+      count('stt', { ok: false, ms: Date.now() - started, error: `HTTP ${response.status} ${data.error || ''}` });
       return null;
     }
+    count('stt', { ms: Date.now() - started });
     const text = String(data.text || '').replace(/\s+/g, ' ').trim();
     console.log(`Speech-to-text: ${data.seconds ?? '?'} s of audio (${data.language || '?'}) → ${text.length} chars in ${Date.now() - started} ms`);
     return text || null;
   } catch (err) {
     console.error('Speech-to-text failed:', err.name === 'TimeoutError' ? 'timeout' : err.message);
+    count('stt', { ok: false, ms: Date.now() - started, error: err.name === 'TimeoutError' ? 'timeout' : err });
     return null;
   }
 }

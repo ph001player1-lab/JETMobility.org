@@ -21,6 +21,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as db from './db.js';
 import { createAcc, addEntry, saveAcc, pruneSiteStats } from './siteStats.js';
+import { count } from './metrics.js';
 
 const VNSTAT_DB = process.env.VNSTAT_DB || '/host/vnstat/vnstat.db';
 const CADDY_LOG = process.env.CADDY_ACCESS_LOG || '/caddy-logs/access.log';
@@ -113,8 +114,21 @@ export function categoryOf(uri) {
   return 'pages';
 }
 
-/** Строки журнала → суммы по ключу «день|домен|вид» */
-export function aggregateLines(lines, into = new Map(), site = null) {
+/** Счётчик схемы: запрос через Caddy — по домену (bot., staff., сайт); ошибка — ответ 5xx */
+export function caddyMetric(entry, host) {
+  const key = host.startsWith('bot.') ? 'caddy.bot' : host.startsWith('staff.') ? 'caddy.staff' : 'caddy.site';
+  const status = Number(entry.status) || 0;
+  const seconds = Number(entry.duration);
+  count(key, {
+    ok: status < 500,
+    ms: Number.isFinite(seconds) ? seconds * 1000 : null,
+    error: status >= 500 ? `HTTP ${status} ${String(entry.request?.uri || '').split('?')[0].slice(0, 60)}` : null,
+    at: Number(entry.ts) * 1000
+  });
+}
+
+/** Строки журнала → суммы по ключу «день|домен|вид»; metric — счётчик схемы на каждую строку */
+export function aggregateLines(lines, into = new Map(), site = null, metric = null) {
   for (const line of lines) {
     if (!line) continue;
     let entry;
@@ -129,6 +143,7 @@ export function aggregateLines(lines, into = new Map(), site = null) {
     const day = bangkokDate(entry.ts * 1000);
     // Подробности по сайтам (страницы, откуда пришли, посетители) — для «Маркетинга»
     if (site) addEntry(site, entry, day);
+    if (metric) metric(entry, host);
     const key = `${day}|${host}|${categoryOf(request.uri)}`;
     let sum = into.get(key);
     if (!sum) into.set(key, (sum = { requests: 0, out: 0, in: 0, botRequests: 0, botOut: 0 }));
@@ -194,7 +209,7 @@ function readCaddyLog() {
       for (const name of fs.readdirSync(dir)) {
         const full = path.join(dir, name);
         const s = fs.statSync(full);
-        if (s.ino === pos.ino && s.size > pos.offset) aggregateLines(readFrom(full, pos.offset, s.size).lines, sums, site);
+        if (s.ino === pos.ino && s.size > pos.offset) aggregateLines(readFrom(full, pos.offset, s.size).lines, sums, site, caddyMetric);
       }
     } catch { /* старый файл уже удалён */ }
     pos.offset = 0;
@@ -206,7 +221,7 @@ function readCaddyLog() {
   for (let i = 0; i < 8 && offset < stat.size; i++) {
     const chunk = readFrom(CADDY_LOG, offset, stat.size);
     if (chunk.offset === offset) break;
-    aggregateLines(chunk.lines, sums, site);
+    aggregateLines(chunk.lines, sums, site, caddyMetric);
     offset = chunk.offset;
   }
 
