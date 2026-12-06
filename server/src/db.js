@@ -3,8 +3,9 @@
  * Локальная база бота (SQLite, файл /data/kokon.db в Docker-томе)
  * ============================================================================
  * Здесь живёт то, что нужно боту для работы: заявки, состояние диалогов,
- * настройки (например, какая Telegram-группа — рабочая). Позже заявки будут
- * дублироваться в Google Sheets, чтобы их видели люди.
+ * настройки (например, какая Telegram-группа — рабочая).
+ * Таблицы всех модулей и их колонки — в migrations.js (нумерованные миграции,
+ * номер применённой — в PRAGMA user_version); здесь они применяются при запуске.
  * ============================================================================
  */
 
@@ -13,192 +14,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { config } from './config.js';
+import { migrate } from './migrations.js';
 
 fs.mkdirSync(config.dataDir, { recursive: true });
 
 const db = new DatabaseSync(path.join(config.dataDir, 'kokon.db'));
 
-db.exec(`
-  PRAGMA journal_mode = WAL;
-
-  CREATE TABLE IF NOT EXISTS settings (
-    key   TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS sessions (
-    chat_id    TEXT PRIMARY KEY,
-    state      TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS requests (
-    id               INTEGER PRIMARY KEY AUTOINCREMENT,
-    created_at       TEXT NOT NULL,
-    channel          TEXT NOT NULL,
-    client_chat_id   TEXT,
-    client_name      TEXT,
-    client_phone     TEXT,
-    vehicle_type     TEXT,
-    date_from        TEXT,
-    date_to          TEXT,
-    comment          TEXT,
-    status           TEXT NOT NULL DEFAULT 'new',
-    taken_by_id      TEXT,
-    taken_by_name    TEXT,
-    taken_at         TEXT,
-    declined_by      TEXT NOT NULL DEFAULT '',
-    staff_chat_id    TEXT,
-    staff_message_id INTEGER
-  );
-`);
-
-// Уже обработанные вебхуки (защита от повторной доставки)
-db.exec(`
-  CREATE TABLE IF NOT EXISTS processed_events (
-    key          TEXT PRIMARY KEY,
-    processed_at TEXT NOT NULL
-  );
-`);
-
-// Сайт сотрудников: коды входа из писем и сессии (храним только хэши)
-db.exec(`
-  CREATE TABLE IF NOT EXISTS login_codes (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    email      TEXT NOT NULL,
-    code_hash  TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    expires_at TEXT NOT NULL,
-    attempts   INTEGER NOT NULL DEFAULT 0
-  );
-  CREATE INDEX IF NOT EXISTS login_codes_email ON login_codes (email);
-
-  CREATE TABLE IF NOT EXISTS staff_sessions (
-    token_hash TEXT PRIMARY KEY,
-    email      TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    expires_at TEXT NOT NULL
-  );
-`);
-
-// Кто и когда менял фото и описания моделей через сайт сотрудников
-db.exec(`
-  CREATE TABLE IF NOT EXISTS catalog_changes (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    created_at TEXT NOT NULL,
-    model      TEXT NOT NULL,
-    field      TEXT NOT NULL,
-    old_value  TEXT,
-    new_value  TEXT,
-    by_email   TEXT NOT NULL,
-    by_name    TEXT
-  );
-  CREATE INDEX IF NOT EXISTS catalog_changes_model ON catalog_changes (model);
-`);
-
-// Трафик сайтов и вебхуков по журналу Caddy (traffic.js): по дням Бангкока
-db.exec(`
-  CREATE TABLE IF NOT EXISTS web_traffic (
-    day          TEXT NOT NULL,
-    host         TEXT NOT NULL,
-    category     TEXT NOT NULL,
-    requests     INTEGER NOT NULL DEFAULT 0,
-    bytes_out    INTEGER NOT NULL DEFAULT 0,
-    bytes_in     INTEGER NOT NULL DEFAULT 0,
-    bot_requests INTEGER NOT NULL DEFAULT 0,
-    bot_bytes    INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (day, host, category)
-  );
-`);
-
-// Рабочая группа WhatsApp (journal/): сообщения и разбор, фото, история статусов WS
-db.exec(`
-  CREATE TABLE IF NOT EXISTS wa_messages (
-    id          TEXT PRIMARY KEY,
-    source      TEXT NOT NULL,
-    ts          TEXT NOT NULL,
-    author      TEXT NOT NULL,
-    author_name TEXT,
-    text        TEXT NOT NULL DEFAULT '',
-    media_count INTEGER NOT NULL DEFAULT 0,
-    quoted_id   TEXT,
-    album_id    TEXT,
-    kind        TEXT NOT NULL,
-    status      TEXT NOT NULL,
-    data        TEXT,
-    parser      INTEGER NOT NULL DEFAULT 0,
-    edited_by   TEXT,
-    edited_at   TEXT
-  );
-  CREATE INDEX IF NOT EXISTS wa_messages_ts ON wa_messages (ts);
-  CREATE INDEX IF NOT EXISTS wa_messages_kind ON wa_messages (kind, ts);
-
-  CREATE TABLE IF NOT EXISTS wa_message_plates (
-    message_id TEXT NOT NULL,
-    plate      TEXT NOT NULL,
-    role       TEXT NOT NULL,
-    PRIMARY KEY (message_id, plate, role)
-  );
-  CREATE INDEX IF NOT EXISTS wa_message_plates_plate ON wa_message_plates (plate);
-
-  CREATE TABLE IF NOT EXISTS wa_media (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    message_id   TEXT NOT NULL,
-    report_id    TEXT,
-    file         TEXT NOT NULL,
-    mime         TEXT,
-    bytes        INTEGER,
-    created_at   TEXT NOT NULL,
-    sensitive    INTEGER NOT NULL DEFAULT 0,
-    delete_after TEXT
-  );
-  CREATE INDEX IF NOT EXISTS wa_media_message ON wa_media (message_id);
-  CREATE INDEX IF NOT EXISTS wa_media_report ON wa_media (report_id);
-
-  CREATE TABLE IF NOT EXISTS ws_car_state (
-    car_id     TEXT PRIMARY KEY,
-    plate      TEXT,
-    signature  TEXT NOT NULL,
-    status     TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS ws_history (
-    id      INTEGER PRIMARY KEY AUTOINCREMENT,
-    car_id  TEXT NOT NULL,
-    plate   TEXT,
-    at      TEXT NOT NULL,
-    status  TEXT NOT NULL,
-    seg_from TEXT,
-    seg_to   TEXT
-  );
-  CREATE INDEX IF NOT EXISTS ws_history_plate ON ws_history (plate, at);
-`);
+db.exec('PRAGMA journal_mode = WAL');
+// Таблицы и колонки — нумерованные миграции (migrations.js): к загрузке модулей схема готова
+migrate(db);
 
 /** Прямой доступ к базе для модулей с большим числом своих запросов (journal/) */
 export const raw = db;
-
-// Колонки, добавленные после первого запуска: дописываем в существующую базу
-const requestColumns = db.prepare('PRAGMA table_info(requests)').all().map((c) => c.name);
-for (const [name, type] of [
-  ['model', 'TEXT'], ['estimate_thb', 'INTEGER'], ['free_units', 'TEXT'], ['sheet_row', 'INTEGER'], ['lang', 'TEXT'],
-  // Откуда пришёл клиент: код реферальной ссылки и домен сайта (вкладка «Маркетинг»)
-  ['source_ref', 'TEXT'], ['site_host', 'TEXT'],
-  // Ответ клиента боту «откуда вы о нас узнали», если источник не определился
-  ['heard_from', 'TEXT'],
-  // Ник клиента в Telegram (без телефона менеджер пишет ему по нику или из портала)
-  ['client_username', 'TEXT'],
-  // Карточка заявки в рабочей группе WhatsApp (на неё отвечают «+», чтобы взять)
-  ['wa_group_id', 'TEXT'], ['wa_group_message_id', 'TEXT'],
-  // В архиве: убрана из работы админом (в статистике остаётся); кто и когда
-  ['archived_at', 'TEXT'], ['archived_by', 'TEXT'],
-  // Не дошла до группы: текст ошибки по каналу (для «Обзора»)
-  ['wa_post_error', 'TEXT'], ['tg_post_error', 'TEXT'],
-  // Вид: null — заявка на аренду; 'question' — клиент просил связаться с менеджером
-  ['kind', 'TEXT']
-]) {
-  if (!requestColumns.includes(name)) db.exec(`ALTER TABLE requests ADD COLUMN ${name} ${type}`);
-}
-
 
 /* --- Настройки --- */
 
@@ -436,7 +263,6 @@ export function requestsForStats(sinceIso) {
 export function requestsByStatus(status) {
   return db.prepare('SELECT * FROM requests WHERE status = ? ORDER BY id').all(String(status));
 }
-
 
 /** Удаление заявок (тестовых) по номерам */
 export function deleteRequests(ids) {

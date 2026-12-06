@@ -65,36 +65,6 @@ const PENDING_DIR = path.join(config.dataDir, 'pending-wa');
 const PENDING_DAYS = 3;
 const BANGKOK_MS = 7 * 3600000;
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS documents (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind         TEXT NOT NULL,
-    number       TEXT NOT NULL,
-    contract_id  INTEGER,
-    lang         TEXT NOT NULL DEFAULT 'en',
-    data         TEXT NOT NULL DEFAULT '{}',
-    signatures   TEXT NOT NULL DEFAULT '{}',
-    sign_token   TEXT,
-    sign_expires TEXT,
-    sent_at      TEXT,
-    sent_to      TEXT,
-    created_at   TEXT NOT NULL,
-    created_by   TEXT,
-    created_name TEXT,
-    updated_at   TEXT NOT NULL,
-    updated_by   TEXT
-  );
-  CREATE INDEX IF NOT EXISTS documents_contract ON documents (contract_id);
-  CREATE UNIQUE INDEX IF NOT EXISTS documents_token ON documents (sign_token);
-  CREATE TABLE IF NOT EXISTS doc_counters (
-    key TEXT PRIMARY KEY,
-    n   INTEGER NOT NULL
-  );
-`);
-
-// Выдача по договору: событие статуса «В аренде» / «Бронь», которое поставили из договора
-if (!db.raw.prepare('PRAGMA table_info(documents)').all().some((c) => c.name === 'event_id')) db.raw.exec('ALTER TABLE documents ADD COLUMN event_id INTEGER');
-
 const q = {
   contracts: db.raw.prepare("SELECT * FROM documents WHERE kind = 'contract' ORDER BY id DESC LIMIT ?"),
   children: db.raw.prepare('SELECT * FROM documents WHERE contract_id = ? ORDER BY id'),

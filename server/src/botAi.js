@@ -67,22 +67,6 @@ const TYPES = ['scooter', 'motorcycle', 'car'];
 const DAY_MS = 86400000;
 const BKK_MS = 7 * 3600000;
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS bot_ai_log (
-    id        INTEGER PRIMARY KEY AUTOINCREMENT,
-    at        TEXT NOT NULL,
-    chat_key  TEXT NOT NULL,
-    step      TEXT,
-    intent    TEXT,
-    ok        INTEGER NOT NULL,
-    error     TEXT,
-    ms        INTEGER,
-    usd       REAL,
-    model     TEXT
-  );
-  CREATE INDEX IF NOT EXISTS bot_ai_log_at ON bot_ai_log (at);
-  CREATE INDEX IF NOT EXISTS bot_ai_log_chat ON bot_ai_log (chat_key, at);
-`);
 const q = {
   add: db.raw.prepare('INSERT INTO bot_ai_log (at, chat_key, step, intent, ok, error, ms, usd, model) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
   since: db.raw.prepare('SELECT COUNT(*) n, SUM(ok) ok, SUM(usd) usd, SUM(CASE WHEN intent = \'manager\' THEN 1 ELSE 0 END) manager FROM bot_ai_log WHERE at >= ?'),

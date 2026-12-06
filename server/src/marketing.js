@@ -46,47 +46,6 @@ export const REF_DAYS = [0, 30, 60, 90, 180, 365];
 // Агент и партнёр важнее рекламы и соцсетей: их клиент остаётся за ними
 const isAgentKind = (kind) => kind === 'agent' || kind === 'partner';
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS marketing_sources (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    name       TEXT NOT NULL,
-    kind       TEXT NOT NULL,
-    code       TEXT NOT NULL UNIQUE,
-    host       TEXT,
-    contact    TEXT,
-    channels   TEXT NOT NULL DEFAULT '[]',
-    cost_type  TEXT NOT NULL DEFAULT 'none',
-    cost_value REAL NOT NULL DEFAULT 0,
-    badge      TEXT,
-    color      TEXT,
-    notes      TEXT,
-    col        INTEGER,
-    row        INTEGER,
-    active     INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS marketing_visits (
-    day  TEXT NOT NULL,
-    code TEXT NOT NULL,
-    n    INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (day, code)
-  );
-  CREATE TABLE IF NOT EXISTS marketing_manual (
-    source_id INTEGER NOT NULL,
-    month     TEXT NOT NULL,
-    leads     INTEGER NOT NULL DEFAULT 0,
-    paid      INTEGER NOT NULL DEFAULT 0,
-    revenue   REAL NOT NULL DEFAULT 0,
-    PRIMARY KEY (source_id, month)
-  );
-  CREATE TABLE IF NOT EXISTS chat_refs (
-    chat_key TEXT PRIMARY KEY,
-    code     TEXT NOT NULL,
-    at       TEXT NOT NULL
-  );
-`);
-
 const q = {
   all: db.raw.prepare('SELECT * FROM marketing_sources ORDER BY id'),
   byId: db.raw.prepare('SELECT * FROM marketing_sources WHERE id = ?'),

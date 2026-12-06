@@ -46,21 +46,6 @@ const RETRY_MS = 6 * 3600000;
 const MAIL_MAX_BYTES = 15 * 1024 * 1024;
 const HISTORY = 12;
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS db_backups (
-    id       INTEGER PRIMARY KEY AUTOINCREMENT,
-    at       TEXT NOT NULL,
-    kind     TEXT NOT NULL,
-    by_email TEXT,
-    week     TEXT,
-    bytes    INTEGER,
-    gz_bytes INTEGER,
-    sent_to  TEXT,
-    status   TEXT NOT NULL,
-    error    TEXT
-  );
-`);
-
 const q = {
   add: db.raw.prepare('INSERT INTO db_backups (at, kind, by_email, week, bytes, gz_bytes, sent_to, status, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
   last: db.raw.prepare('SELECT * FROM db_backups ORDER BY id DESC LIMIT ?'),

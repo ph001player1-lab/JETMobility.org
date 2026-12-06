@@ -21,23 +21,6 @@ import { noteSiteHit } from './gameLive.js';
 export const SITE_HOSTS = ['jetmobility.org', 'kokoncar.com'];
 const BOT_UA = /bot|crawl|spider|slurp|preview|scan|python|curl|wget|httpclient|go-http|java\/|headless|lighthouse/i;
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS web_stats (
-    day   TEXT NOT NULL,
-    host  TEXT NOT NULL,
-    dim   TEXT NOT NULL,
-    value TEXT NOT NULL,
-    n     INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (day, host, dim, value)
-  );
-  CREATE TABLE IF NOT EXISTS web_visitors (
-    day  TEXT NOT NULL,
-    host TEXT NOT NULL,
-    hash TEXT NOT NULL,
-    PRIMARY KEY (day, host, hash)
-  );
-`);
-
 const q = {
   add: db.raw.prepare(`INSERT INTO web_stats (day, host, dim, value, n) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(day, host, dim, value) DO UPDATE SET n = n + excluded.n`),

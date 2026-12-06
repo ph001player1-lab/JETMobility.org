@@ -22,21 +22,6 @@ import { can } from './roles.js';
 const DIR = path.join(config.dataDir, 'vehicle-media');
 export const MEDIA_KINDS = ['issue', 'return', 'swap', 'service', 'expense', 'extend', 'other'];
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS vehicle_media (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    vehicle_id  INTEGER NOT NULL,
-    plate       TEXT,
-    at          TEXT NOT NULL,
-    kind        TEXT NOT NULL,
-    ref         TEXT,
-    caption     TEXT,
-    file        TEXT NOT NULL,
-    by_name     TEXT
-  );
-  CREATE INDEX IF NOT EXISTS vehicle_media_vehicle ON vehicle_media (vehicle_id, at);
-`);
-
 const q = {
   add: db.raw.prepare('INSERT INTO vehicle_media (vehicle_id, plate, at, kind, ref, caption, file, by_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
   list: db.raw.prepare('SELECT * FROM vehicle_media WHERE vehicle_id = ? ORDER BY at DESC, id ASC LIMIT 500'),

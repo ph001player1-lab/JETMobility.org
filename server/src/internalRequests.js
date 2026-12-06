@@ -28,35 +28,6 @@ import { wabotSend, wabotStatus } from './wabot.js';
 export const TASK_STAGES = ['new', 'work', 'done', 'lost'];
 export const PRIORITIES = ['normal', 'high', 'urgent'];
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS internal_requests (
-    id               INTEGER PRIMARY KEY AUTOINCREMENT,
-    created_at       TEXT NOT NULL,
-    created_by_email TEXT NOT NULL,
-    created_by_name  TEXT,
-    assignee_email   TEXT,
-    assignee_name    TEXT,
-    title            TEXT NOT NULL,
-    details          TEXT,
-    due              TEXT,
-    priority         TEXT NOT NULL DEFAULT 'normal',
-    stage            TEXT NOT NULL DEFAULT 'new',
-    stage_at         TEXT,
-    stage_by         TEXT,
-    updated_at       TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS internal_notes (
-    id        INTEGER PRIMARY KEY AUTOINCREMENT,
-    task_id   INTEGER NOT NULL,
-    at        TEXT NOT NULL,
-    by_email  TEXT,
-    by_name   TEXT,
-    kind      TEXT NOT NULL,
-    text      TEXT
-  );
-  CREATE INDEX IF NOT EXISTS internal_notes_task ON internal_notes (task_id);
-`);
-
 const q = {
   get: db.raw.prepare('SELECT * FROM internal_requests WHERE id = ?'),
   recent: db.raw.prepare("SELECT * FROM internal_requests WHERE stage IN ('new', 'work') OR updated_at >= ? ORDER BY id DESC LIMIT 300"),

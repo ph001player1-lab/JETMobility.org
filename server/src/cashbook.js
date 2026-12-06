@@ -12,24 +12,6 @@
 import * as db from './db.js';
 import { readFirstSheet } from './xlsx.js';
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS fin_cashbook (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    ts          TEXT NOT NULL,
-    booking     TEXT,
-    client      TEXT,
-    purpose     TEXT NOT NULL,
-    account     TEXT,
-    vehicle     TEXT,
-    plate       TEXT,
-    income      REAL NOT NULL DEFAULT 0,
-    expense     REAL NOT NULL DEFAULT 0,
-    description TEXT,
-    status      TEXT
-  );
-  CREATE INDEX IF NOT EXISTS fin_cashbook_ts ON fin_cashbook (ts);
-`);
-
 /** Назначение платежа → статья сверки */
 export const PURPOSE_GROUP = {
   'Оплата за аренду': 'rent',

@@ -37,19 +37,6 @@ export const STAGES = ['new', 'work', 'booked', 'confirmed', 'rent', 'done', 'lo
 export const LOST_REASONS = ['expensive', 'no_vehicle', 'no_answer', 'changed_mind', 'other'];
 const DAY_MS = 86400000;
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS request_stages (
-    request_id    INTEGER PRIMARY KEY,
-    stage         TEXT,
-    stage_at      TEXT,
-    stage_by      TEXT,
-    lost_reason   TEXT,
-    lost_note     TEXT,
-    confirmed_at  TEXT,
-    confirmed_by  TEXT,
-    confirmed_op  INTEGER
-  );
-`);
 const q = {
   get: db.raw.prepare('SELECT * FROM request_stages WHERE request_id = ?'),
   all: db.raw.prepare('SELECT * FROM request_stages'),

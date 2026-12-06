@@ -40,31 +40,6 @@ const bangkokDay = (ms) => new Date(ms + BANGKOK_MS).toISOString().slice(0, 10);
 const addDays = (day, n) => bangkokDay(Date.parse(`${day}T12:00:00+07:00`) + n * DAY_MS);
 const round = (n) => Math.round(Number(n) || 0);
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS fin_reports (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    message_id  TEXT UNIQUE,
-    source      TEXT NOT NULL,
-    ts          TEXT NOT NULL,
-    author      TEXT,
-    author_name TEXT,
-    text        TEXT,
-    kind        TEXT NOT NULL,
-    file_name   TEXT,
-    file        TEXT,
-    mime        TEXT,
-    status      TEXT NOT NULL,
-    day         TEXT,
-    data        TEXT,
-    error       TEXT,
-    model       TEXT,
-    usd         REAL,
-    parsed_at   TEXT,
-    by          TEXT
-  );
-  CREATE INDEX IF NOT EXISTS fin_reports_day ON fin_reports (day);
-`);
-
 const q = {
   insert: db.raw.prepare(`INSERT OR IGNORE INTO fin_reports (message_id, source, ts, author, author_name, text, kind, file_name, status, by)
     VALUES (:message_id, :source, :ts, :author, :author_name, :text, :kind, :file_name, :status, :by)`),

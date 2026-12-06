@@ -17,35 +17,6 @@ import { currentRates } from './finance.js';
 import { PAY_METHODS } from './ai/operation.js';
 import { currentOpId } from './opContext.js';
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS cash_moves (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    at          TEXT NOT NULL,
-    dir         TEXT NOT NULL,
-    kind        TEXT NOT NULL,
-    category    TEXT NOT NULL,
-    amount      REAL NOT NULL,
-    currency    TEXT NOT NULL,
-    thb         INTEGER NOT NULL,
-    method      TEXT,
-    plate       TEXT,
-    vehicle_id  INTEGER,
-    contract_id INTEGER,
-    party       TEXT,
-    note        TEXT,
-    by_email    TEXT,
-    by_name     TEXT,
-    deleted_at  TEXT,
-    deleted_by  TEXT
-  );
-  CREATE INDEX IF NOT EXISTS cash_moves_at ON cash_moves (at);
-`);
-// Операция и событие выдачи, причина отмены, когда меняли
-for (const [col, type] of [['op_id', 'INTEGER'], ['event_id', 'INTEGER'], ['deleted_reason', 'TEXT'], ['edited_at', 'TEXT']]) {
-  if (!db.raw.prepare('PRAGMA table_info(cash_moves)').all().some((c) => c.name === col)) db.raw.exec(`ALTER TABLE cash_moves ADD COLUMN ${col} ${type}`);
-}
-db.raw.exec('CREATE INDEX IF NOT EXISTS cash_moves_op ON cash_moves (op_id)');
-
 const q = {
   add: db.raw.prepare(`INSERT INTO cash_moves (at, dir, kind, category, amount, currency, thb, method, plate, vehicle_id, contract_id, party, note, by_email, by_name, op_id, event_id)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),

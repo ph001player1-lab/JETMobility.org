@@ -15,22 +15,6 @@
 
 import * as db from './db.js';
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS fleet_sold (
-    plate    TEXT PRIMARY KEY,
-    model    TEXT,
-    ws_model TEXT,
-    sold_on  TEXT,
-    price    REAL,
-    by       TEXT NOT NULL,
-    at       TEXT NOT NULL
-  );
-`);
-
-// Причина и заметка появились позже (раньше в архиве были только проданные)
-for (const [col, type] of [['reason', "TEXT NOT NULL DEFAULT 'sold'"], ['note', 'TEXT']]) {
-  if (!db.raw.prepare('PRAGMA table_info(fleet_sold)').all().some((c) => c.name === col)) db.raw.exec(`ALTER TABLE fleet_sold ADD COLUMN ${col} ${type}`);
-}
 export const REASONS = ['sold', 'written_off', 'other'];
 
 const q = {

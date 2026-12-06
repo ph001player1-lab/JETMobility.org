@@ -24,67 +24,6 @@ const SHEET_TYPES = { car: 'car', motorcycle: 'motorcycle', scooter: 'scooter' }
 // Статус из таблицы → «ремонт»; аренду и свободу берём из WS и журнала
 const SHEET_REPAIR = { 'needs repair': 'needs_repair', 'in repair': 'in_repair' };
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS fleet_vehicles (
-    id                INTEGER PRIMARY KEY AUTOINCREMENT,
-    plate             TEXT NOT NULL DEFAULT '',
-    plate_key         TEXT UNIQUE,
-    type              TEXT,
-    brand             TEXT,
-    model             TEXT,
-    client_model      TEXT,
-    year              TEXT,
-    vin               TEXT,
-    color             TEXT,
-    mileage           INTEGER,
-    service_date      TEXT,
-    service_km        INTEGER,
-    next_service_km   INTEGER,
-    next_service_date TEXT,
-    repair            TEXT NOT NULL DEFAULT 'ok',
-    responsible       TEXT,
-    inventory_date    TEXT,
-    photo             TEXT,
-    comment           TEXT,
-    sheet_id          TEXT,
-    created_at        TEXT NOT NULL,
-    updated_at        TEXT NOT NULL,
-    updated_by        TEXT
-  );
-  CREATE TABLE IF NOT EXISTS catalog_models (
-    model       TEXT PRIMARY KEY,
-    type        TEXT,
-    price_from  REAL,
-    price_day   REAL,
-    price_week  REAL,
-    price_month REAL,
-    deposit     REAL,
-    desc_en     TEXT NOT NULL DEFAULT '',
-    desc_ru     TEXT NOT NULL DEFAULT '',
-    desc_th     TEXT NOT NULL DEFAULT '',
-    desc_zh     TEXT NOT NULL DEFAULT '',
-    photo       TEXT NOT NULL DEFAULT '',
-    gallery     TEXT NOT NULL DEFAULT '',
-    updated_at  TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS fleet_log (
-    id      INTEGER PRIMARY KEY AUTOINCREMENT,
-    at      TEXT NOT NULL,
-    by      TEXT NOT NULL,
-    plate   TEXT,
-    action  TEXT NOT NULL,
-    details TEXT
-  );
-`);
-
-// Чья машина (кабинет инвестора) и особая доля для этой машины (пусто — доля инвестора)
-// investor_negative — особое условие для машины: минус учитывать ('carry') или обнулять ('zero'); пусто — как у инвестора
-// parking_id — где стоит, когда свободна: внешняя парковка (parkings.js); пусто — у офиса
-// body — кузов для «Игры» (vehicleLook.js); пусто — по модели
-for (const [col, type] of [['investor_id', 'INTEGER'], ['investor_percent', 'REAL'], ['investor_negative', 'TEXT'], ['parking_id', 'INTEGER'], ['body', 'TEXT']]) {
-  if (!db.raw.prepare('PRAGMA table_info(fleet_vehicles)').all().some((c) => c.name === col)) db.raw.exec(`ALTER TABLE fleet_vehicles ADD COLUMN ${col} ${type}`);
-}
-
 const q = {
   setInvestor: db.raw.prepare('UPDATE fleet_vehicles SET investor_id = ?, investor_percent = ? WHERE id = ?'),
   setNegative: db.raw.prepare('UPDATE fleet_vehicles SET investor_negative = ? WHERE id = ?'),

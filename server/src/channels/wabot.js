@@ -14,14 +14,6 @@ import { t } from '../i18n.js';
 const KEYCAPS = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣', '🔟'];
 const CHOICE_TTL_MS = 24 * 3600 * 1000;
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS wa_choices (
-    chat_key TEXT PRIMARY KEY,
-    options  TEXT NOT NULL,
-    at       TEXT NOT NULL
-  );
-`);
-
 const q = {
   get: db.raw.prepare('SELECT options, at FROM wa_choices WHERE chat_key = ?'),
   set: db.raw.prepare(`INSERT INTO wa_choices (chat_key, options, at) VALUES (?, ?, ?)

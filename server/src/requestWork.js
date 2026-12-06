@@ -17,19 +17,6 @@ import { noteInWaGroup } from './wabot.js';
 import { DIRECT_CHANNELS, setDirect, clearDirect, directOf } from './requestDirect.js';
 import { staffByEmail } from './access.js';
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS request_notes (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    request_id  INTEGER NOT NULL,
-    at          TEXT NOT NULL,
-    by_email    TEXT,
-    by_name     TEXT,
-    kind        TEXT NOT NULL,
-    text        TEXT
-  );
-  CREATE INDEX IF NOT EXISTS request_notes_req ON request_notes (request_id);
-`);
-
 const q = {
   add: db.raw.prepare('INSERT INTO request_notes (request_id, at, by_email, by_name, kind, text) VALUES (?, ?, ?, ?, ?, ?)'),
   of: db.raw.prepare('SELECT * FROM request_notes WHERE request_id = ? ORDER BY id'),

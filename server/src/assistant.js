@@ -43,33 +43,6 @@ const MAX_ITER = 8;
 const BKK_MS = 7 * 3600000;
 const limiter = rateLimiter(60 * 60 * 1000, 60);
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS assistant_messages (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    staff      TEXT NOT NULL,
-    at         TEXT NOT NULL,
-    role       TEXT NOT NULL,
-    text       TEXT NOT NULL,
-    image      INTEGER NOT NULL DEFAULT 0,
-    done       TEXT
-  );
-  CREATE INDEX IF NOT EXISTS assistant_messages_staff ON assistant_messages (staff, id);
-`);
-// Вложения к вопросам: скриншоты, фото (JPEG/PNG/WebP/GIF) и PDF — до 4 штук в вопросе.
-// Хранятся 60 дней; помощнику с историей уходят последние FILES_IN_HISTORY вопросов с вложениями.
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS assistant_files (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    msg_id     INTEGER NOT NULL,
-    staff      TEXT NOT NULL,
-    name       TEXT,
-    mime       TEXT NOT NULL,
-    size       INTEGER NOT NULL,
-    data       BLOB NOT NULL,
-    at         TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS assistant_files_msg ON assistant_files (msg_id);
-`);
 const MAX_FILES = 4;
 const FILES_IN_HISTORY = 3;
 const FILE_DAYS = 60;
@@ -81,10 +54,6 @@ const FILE_TYPES = {
   'application/pdf': { max: 12 * 1024 * 1024, ok: (b) => b.subarray(0, 5).toString('ascii') === '%PDF-' }
 };
 
-// «Новый разговор» только убирает сообщения с экрана сотрудника — в журнале («Боты» → «Диалоги») они остаются
-if (!db.raw.prepare('PRAGMA table_info(assistant_messages)').all().some((c) => c.name === 'cleared')) {
-  db.raw.exec('ALTER TABLE assistant_messages ADD COLUMN cleared INTEGER NOT NULL DEFAULT 0');
-}
 const q = {
   add: db.raw.prepare('INSERT INTO assistant_messages (staff, at, role, text, image, done) VALUES (?, ?, ?, ?, ?, ?)'),
   last: db.raw.prepare('SELECT * FROM assistant_messages WHERE staff = ? AND cleared = 0 ORDER BY id DESC LIMIT ?'),

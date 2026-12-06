@@ -41,32 +41,6 @@ export const TAGS = [
 ];
 const TAG_IDS = TAGS.map(([id]) => id);
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS crm_clients (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    name        TEXT NOT NULL,
-    phones      TEXT NOT NULL DEFAULT '[]',
-    telegram    TEXT,
-    chat        TEXT,
-    ws_name     TEXT,
-    tags        TEXT NOT NULL DEFAULT '[]',
-    source      TEXT NOT NULL,
-    merged_into INTEGER,
-    created_at  TEXT NOT NULL,
-    updated_at  TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS crm_clients_ws ON crm_clients (ws_name);
-  CREATE TABLE IF NOT EXISTS crm_notes (
-    id        INTEGER PRIMARY KEY AUTOINCREMENT,
-    client_id INTEGER NOT NULL,
-    at        TEXT NOT NULL,
-    by        TEXT NOT NULL,
-    kind      TEXT NOT NULL DEFAULT 'note',
-    text      TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS crm_notes_client ON crm_notes (client_id);
-`);
-
 const q = {
   all: db.raw.prepare('SELECT * FROM crm_clients ORDER BY id'),
   byId: db.raw.prepare('SELECT * FROM crm_clients WHERE id = ?'),

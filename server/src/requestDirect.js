@@ -15,17 +15,6 @@
 
 import * as db from './db.js';
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS request_direct (
-    request_id INTEGER PRIMARY KEY,
-    channel    TEXT NOT NULL,
-    contact    TEXT,
-    by_email   TEXT,
-    by_name    TEXT,
-    at         TEXT NOT NULL
-  );
-`);
-
 const q = {
   get: db.raw.prepare('SELECT * FROM request_direct WHERE request_id = ?'),
   all: db.raw.prepare('SELECT * FROM request_direct'),

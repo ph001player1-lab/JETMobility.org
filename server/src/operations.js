@@ -71,55 +71,6 @@ const STUCK_MS = 15 * 60000;
 const REPLAY_MS = 10 * 60000;
 const SYSTEM = { email: 'system', name: 'Система' };
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS expenses (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    date        TEXT NOT NULL,
-    amount      REAL NOT NULL,
-    currency    TEXT NOT NULL,
-    thb         INTEGER NOT NULL,
-    category    TEXT NOT NULL,
-    plate       TEXT,
-    vehicle_id  INTEGER,
-    method      TEXT,
-    vendor      TEXT,
-    note        TEXT,
-    receipt     TEXT,
-    by_email    TEXT,
-    by_name     TEXT,
-    created_at  TEXT NOT NULL,
-    deleted_at  TEXT,
-    deleted_by  TEXT
-  );
-  CREATE INDEX IF NOT EXISTS expenses_date ON expenses (date);
-  CREATE TABLE IF NOT EXISTS op_drafts (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    staff_email TEXT NOT NULL,
-    hint        TEXT,
-    note        TEXT,
-    photos      TEXT NOT NULL DEFAULT '[]',
-    proposal    TEXT,
-    form        TEXT,
-    status      TEXT NOT NULL DEFAULT 'open',
-    result      TEXT,
-    version     INTEGER NOT NULL DEFAULT 1,
-    created_at  TEXT NOT NULL,
-    updated_at  TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS op_drafts_staff ON op_drafts (staff_email, status);
-`);
-
-// Расход знает свою операцию; отменённый — с причиной
-for (const [col, type] of [['op_id', 'INTEGER'], ['deleted_reason', 'TEXT']]) {
-  if (!db.raw.prepare('PRAGMA table_info(expenses)').all().some((c) => c.name === col)) db.raw.exec(`ALTER TABLE expenses ADD COLUMN ${col} ${type}`);
-}
-// Выполненная операция: кто, когда; состояние (отменена, выдана по брони), история правок — вкладка «Операции»
-for (const [col, type] of [['staff_name', 'TEXT'], ['done_at', 'TEXT'], ['state', 'TEXT'], ['state_at', 'TEXT'], ['state_by', 'TEXT'],
-  ['state_reason', 'TEXT'], ['state_info', 'TEXT'], ['edited_at', 'TEXT'], ['history', 'TEXT']]) {
-  if (!db.raw.prepare('PRAGMA table_info(op_drafts)').all().some((c) => c.name === col)) db.raw.exec(`ALTER TABLE op_drafts ADD COLUMN ${col} ${type}`);
-}
-db.raw.exec('CREATE INDEX IF NOT EXISTS op_drafts_done ON op_drafts (status, done_at)');
-
 const q = {
   insert: db.raw.prepare(`INSERT INTO expenses (date, amount, currency, thb, category, plate, vehicle_id, method, vendor, note, by_email, by_name, created_at, op_id)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
@@ -631,7 +582,6 @@ async function addExpense(e, staff, receipt = null) {
 
 const PAY_EN = { cash: 'cash', transfer: 'transfer', card: 'card' };
 const moneyText = (amount, currency) => `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(amount)} ${currency}`;
-
 
 export { portalMoneyRows } from './cashMoves.js';
 

@@ -55,28 +55,6 @@ const CONTENT_TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' 
 
 const createLimiter = rateLimiter(60 * 60 * 1000, 15);
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS tickets (
-    id             INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind           TEXT NOT NULL,
-    category       TEXT,
-    text           TEXT NOT NULL,
-    status         TEXT NOT NULL DEFAULT 'new',
-    author_email   TEXT NOT NULL,
-    author_name    TEXT,
-    tab            TEXT,
-    device         TEXT,
-    user_agent     TEXT,
-    shot           TEXT,
-    history        TEXT NOT NULL DEFAULT '[]',
-    answered_at    TEXT,
-    author_seen_at TEXT,
-    created_at     TEXT NOT NULL,
-    updated_at     TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS tickets_author ON tickets (author_email);
-`);
-
 const q = {
   insert: db.raw.prepare(`INSERT INTO tickets (kind, category, text, author_email, author_name, tab, device, user_agent, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),

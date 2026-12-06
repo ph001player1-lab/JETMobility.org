@@ -15,23 +15,6 @@ import * as db from './db.js';
 // Колонка parking_id у техники создаётся там — до запросов ниже
 import './fleetStore.js';
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS parkings (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    name        TEXT NOT NULL,
-    person      TEXT,
-    phone       TEXT,
-    map_url     TEXT,
-    note        TEXT,
-    in_use      INTEGER NOT NULL DEFAULT 1,
-    lead_hours  INTEGER NOT NULL DEFAULT 24,
-    archived    INTEGER NOT NULL DEFAULT 0,
-    created_at  TEXT NOT NULL,
-    updated_at  TEXT NOT NULL,
-    updated_by  TEXT
-  );
-`);
-
 const q = {
   all: db.raw.prepare('SELECT * FROM parkings ORDER BY archived, name COLLATE NOCASE'),
   one: db.raw.prepare('SELECT * FROM parkings WHERE id = ?'),

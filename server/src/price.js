@@ -18,37 +18,6 @@
 import * as db from './db.js';
 import { TIER_LABELS, hasTypo } from './pricing.js';
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS price_seasons (
-    id       INTEGER PRIMARY KEY AUTOINCREMENT,
-    name     TEXT NOT NULL,
-    color    TEXT,
-    sort     INTEGER NOT NULL DEFAULT 0,
-    verified INTEGER NOT NULL DEFAULT 1,
-    periods  TEXT NOT NULL DEFAULT '[]'
-  );
-  CREATE TABLE IF NOT EXISTS price_rates (
-    season_id INTEGER NOT NULL,
-    scope     TEXT NOT NULL,
-    key       TEXT NOT NULL,
-    model     TEXT,
-    tiers     TEXT NOT NULL,
-    deposit   INTEGER,
-    over_km   INTEGER,
-    PRIMARY KEY (season_id, scope, key)
-  );
-  CREATE TABLE IF NOT EXISTS price_history (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    at          TEXT NOT NULL,
-    by_email    TEXT,
-    by_name     TEXT,
-    summary     TEXT,
-    changes     TEXT NOT NULL,
-    reverted_at TEXT,
-    reverted_by TEXT
-  );
-`);
-
 const q = {
   seasons: db.raw.prepare('SELECT * FROM price_seasons ORDER BY sort, id'),
   season: db.raw.prepare('SELECT * FROM price_seasons WHERE id = ?'),

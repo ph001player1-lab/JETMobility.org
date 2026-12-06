@@ -47,22 +47,6 @@ const SWAP_MODES = ['continue', 'new'];
 // Прошлые ошибки «бронь не выдана» — только свежие (старые отчёты группы без пары не шумят)
 const MISSED_DAYS = 14;
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS deal_cards (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind       TEXT NOT NULL,
-    num        INTEGER,
-    origin     TEXT NOT NULL UNIQUE,
-    plate_key  TEXT,
-    start_at   TEXT,
-    swap_mode  TEXT,
-    swap_by    TEXT,
-    swap_at    TEXT,
-    created_at TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS deal_cards_num ON deal_cards (kind, num);
-`);
-
 let Q = null;
 // Запросы к таблицам других модулей (op_drafts, expenses) — при первом вызове, когда они уже созданы
 const qq = () => Q || (Q = {

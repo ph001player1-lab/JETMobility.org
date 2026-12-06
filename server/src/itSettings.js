@@ -44,61 +44,6 @@ const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
 const daysBetween = (fromIso, toIso) => Math.round((Date.parse(`${toIso}T00:00:00Z`) - Date.parse(`${fromIso}T00:00:00Z`)) / DAY_MS);
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS it_services (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    name        TEXT NOT NULL,
-    kind        TEXT NOT NULL DEFAULT 'service',
-    cost        REAL,
-    currency    TEXT NOT NULL DEFAULT 'USD',
-    period      TEXT NOT NULL DEFAULT 'month',
-    next_date   TEXT,
-    how_to_pay  TEXT,
-    auto_renew  INTEGER NOT NULL DEFAULT 0,
-    responsible TEXT,
-    note        TEXT,
-    url         TEXT,
-    domain      TEXT,
-    active      INTEGER NOT NULL DEFAULT 1,
-    created_at  TEXT NOT NULL,
-    created_by  TEXT,
-    updated_at  TEXT,
-    updated_by  TEXT
-  );
-  CREATE TABLE IF NOT EXISTS it_payments (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    service_id   INTEGER NOT NULL,
-    service_name TEXT NOT NULL,
-    amount       REAL NOT NULL,
-    currency     TEXT NOT NULL,
-    thb          REAL NOT NULL,
-    paid_on      TEXT NOT NULL,
-    for_date     TEXT,
-    prev_next    TEXT,
-    auto         INTEGER NOT NULL DEFAULT 0,
-    note         TEXT,
-    by_email     TEXT,
-    by_name      TEXT,
-    created_at   TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS it_payments_paid ON it_payments (paid_on);
-  CREATE TABLE IF NOT EXISTS it_reminders (
-    key TEXT PRIMARY KEY,
-    at  TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS ai_usage (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    at            TEXT NOT NULL,
-    model         TEXT NOT NULL,
-    input_tokens  INTEGER NOT NULL DEFAULT 0,
-    output_tokens INTEGER NOT NULL DEFAULT 0,
-    usd           REAL NOT NULL DEFAULT 0,
-    purpose       TEXT,
-    by_email      TEXT
-  );
-  CREATE INDEX IF NOT EXISTS ai_usage_at ON ai_usage (at);
-`);
-
 const q = {
   services: db.raw.prepare('SELECT * FROM it_services ORDER BY active DESC, next_date IS NULL, next_date, name'),
   service: db.raw.prepare('SELECT * FROM it_services WHERE id = ?'),
@@ -556,7 +501,6 @@ export function dueItems(now = Date.now()) {
   }
   return items;
 }
-
 
 /** Автопродление: в день оплаты (и позже, если сервер был выключен) записываем оплату сами */
 function autoRenew(now) {

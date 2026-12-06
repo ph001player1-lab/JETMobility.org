@@ -37,54 +37,6 @@ export const EVENT_KINDS = ['rent', 'free', 'reserve', 'service'];
 const REPORT_KINDS = ['issue', 'return', 'changed', 'extension', 'payment', 'pickup_task', 'booking'];
 export const PORTAL_MARK = '[portal #';
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS vehicle_events (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    plate_key  TEXT NOT NULL,
-    plate      TEXT,
-    kind       TEXT NOT NULL,
-    date_from  TEXT,
-    date_to    TEXT,
-    note       TEXT,
-    by_email   TEXT,
-    by_name    TEXT,
-    at         TEXT NOT NULL,
-    wa_status  TEXT,
-    wa_error   TEXT
-  );
-  CREATE INDEX IF NOT EXISTS vehicle_events_plate ON vehicle_events (plate_key);
-  CREATE TABLE IF NOT EXISTS vehicle_checks (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    plate_key  TEXT NOT NULL,
-    status     TEXT NOT NULL,
-    choice     TEXT NOT NULL,
-    portal_sig TEXT NOT NULL,
-    ws_sig     TEXT NOT NULL,
-    note       TEXT,
-    by_email   TEXT,
-    by_name    TEXT,
-    at         TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS vehicle_checks_plate ON vehicle_checks (plate_key);
-`);
-
-// Клиент события (арендатор), договор, из которого выдали, и отмена события
-// Исправления к броням и арендам из отчётов группы (даты, клиент) — из карточки техники в «Парке»
-db.raw.exec(`CREATE TABLE IF NOT EXISTS status_fixes (
-  ref        TEXT PRIMARY KEY,
-  date_from  TEXT,
-  date_to    TEXT,
-  client_name  TEXT,
-  client_phone TEXT,
-  by_name    TEXT,
-  at         TEXT NOT NULL
-)`);
-
-// Операция «＋ Операция», которая поставила статус (по ней событие отменяют и меняют во вкладке «Операции»)
-for (const [col, type] of [['client_name', 'TEXT'], ['client_phone', 'TEXT'], ['doc_id', 'INTEGER'], ['undone_at', 'TEXT'], ['undone_by', 'TEXT'], ['op_id', 'INTEGER'], ['edited_at', 'TEXT']]) {
-  if (!db.raw.prepare('PRAGMA table_info(vehicle_events)').all().some((c) => c.name === col)) db.raw.exec(`ALTER TABLE vehicle_events ADD COLUMN ${col} ${type}`);
-}
-
 const q = {
   reports: db.raw.prepare(`
     SELECT m.id, m.ts, m.kind, m.data, m.author_name, p.plate, p.role

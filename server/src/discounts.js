@@ -32,38 +32,6 @@ import { getStaffChatId } from './staff.js';
 import { wabotSend, syncWatch, wabotJoinGroup } from './wabot.js';
 import { escapeHtml } from './format.js';
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS discounts (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    doc_id      INTEGER NOT NULL,
-    number      TEXT,
-    plate       TEXT,
-    model       TEXT,
-    client      TEXT,
-    base_total  INTEGER NOT NULL,
-    kind        TEXT NOT NULL,
-    value       REAL NOT NULL,
-    final_total INTEGER NOT NULL,
-    percent     REAL NOT NULL,
-    reason      TEXT NOT NULL,
-    comment     TEXT,
-    status      TEXT NOT NULL,
-    by_email    TEXT,
-    by_name     TEXT,
-    at          TEXT NOT NULL,
-    decided_by  TEXT,
-    decided_at  TEXT,
-    decided_via TEXT,
-    tg_chat     TEXT,
-    tg_msg      INTEGER,
-    wa_group    TEXT,
-    wa_msg      TEXT,
-    active      INTEGER NOT NULL DEFAULT 1
-  );
-  CREATE INDEX IF NOT EXISTS discounts_doc ON discounts (doc_id, active);
-  CREATE INDEX IF NOT EXISTS discounts_wa ON discounts (wa_msg);
-`);
-
 const q = {
   // Отклонённая скидка остаётся в отчёте («кто просил»), но к договору уже не относится
   active: db.raw.prepare("SELECT * FROM discounts WHERE doc_id = ? AND active = 1 AND status != 'rejected' ORDER BY id DESC LIMIT 1"),

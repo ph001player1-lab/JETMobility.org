@@ -1,0 +1,1134 @@
+/**
+ * ============================================================================
+ * Схема базы: нумерованные миграции
+ * ============================================================================
+ * Номер последней применённой миграции хранится в самой базе (PRAGMA user_version).
+ * При запуске db.js применяет недостающие по порядку, каждую целиком или никак
+ * (в одной транзакции). Модули таблиц сами не создают: к их загрузке схема готова.
+ *
+ * Как поменять схему: добавить в конец MIGRATIONS следующий номер, например
+ *   { version: 2, name: 'Заметка к расходу', up: (db) => db.exec('ALTER TABLE expenses ADD COLUMN memo TEXT') }
+ * Выпущенные миграции не правим: на сервере они уже применены.
+ *
+ * Миграция 1 — вся схема на декабрь 2026 (раньше каждый модуль создавал свои
+ * таблицы при запуске). Годится для базы любого возраста: создаёт то, чего нет
+ * (CREATE … IF NOT EXISTS), дописывает недостающие колонки, данные не трогает.
+ * ============================================================================
+ */
+
+/** Колонки, добавленные к таблице позже: дописать те, которых в базе нет */
+function addColumns(db, table, columns) {
+  const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+  for (const [name, type] of columns) {
+    if (!have.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+  }
+}
+
+/** Миграция 1: схема на декабрь 2026 */
+function schema2026(db) {
+  /* ---- Основа (db.js): настройки, диалоги, заявки, вход в портал, правки моделей, трафик, рабочая группа WhatsApp ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS settings (
+      key   TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      chat_id    TEXT PRIMARY KEY,
+      state      TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS requests (
+      id               INTEGER PRIMARY KEY AUTOINCREMENT,
+      created_at       TEXT NOT NULL,
+      channel          TEXT NOT NULL,
+      client_chat_id   TEXT,
+      client_name      TEXT,
+      client_phone     TEXT,
+      vehicle_type     TEXT,
+      date_from        TEXT,
+      date_to          TEXT,
+      comment          TEXT,
+      status           TEXT NOT NULL DEFAULT 'new',
+      taken_by_id      TEXT,
+      taken_by_name    TEXT,
+      taken_at         TEXT,
+      declined_by      TEXT NOT NULL DEFAULT '',
+      staff_chat_id    TEXT,
+      staff_message_id INTEGER
+    );
+  `);
+  // Уже обработанные вебхуки (защита от повторной доставки)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS processed_events (
+      key          TEXT PRIMARY KEY,
+      processed_at TEXT NOT NULL
+    );
+  `);
+  // Сайт сотрудников: коды входа из писем и сессии (храним только хэши)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS login_codes (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      email      TEXT NOT NULL,
+      code_hash  TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      attempts   INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS login_codes_email ON login_codes (email);
+
+    CREATE TABLE IF NOT EXISTS staff_sessions (
+      token_hash TEXT PRIMARY KEY,
+      email      TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL
+    );
+  `);
+  // Кто и когда менял фото и описания моделей через сайт сотрудников
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS catalog_changes (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      created_at TEXT NOT NULL,
+      model      TEXT NOT NULL,
+      field      TEXT NOT NULL,
+      old_value  TEXT,
+      new_value  TEXT,
+      by_email   TEXT NOT NULL,
+      by_name    TEXT
+    );
+    CREATE INDEX IF NOT EXISTS catalog_changes_model ON catalog_changes (model);
+  `);
+  // Трафик сайтов и вебхуков по журналу Caddy (traffic.js): по дням Бангкока
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS web_traffic (
+      day          TEXT NOT NULL,
+      host         TEXT NOT NULL,
+      category     TEXT NOT NULL,
+      requests     INTEGER NOT NULL DEFAULT 0,
+      bytes_out    INTEGER NOT NULL DEFAULT 0,
+      bytes_in     INTEGER NOT NULL DEFAULT 0,
+      bot_requests INTEGER NOT NULL DEFAULT 0,
+      bot_bytes    INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (day, host, category)
+    );
+  `);
+  // Рабочая группа WhatsApp (journal/): сообщения и разбор, фото, история статусов WS
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS wa_messages (
+      id          TEXT PRIMARY KEY,
+      source      TEXT NOT NULL,
+      ts          TEXT NOT NULL,
+      author      TEXT NOT NULL,
+      author_name TEXT,
+      text        TEXT NOT NULL DEFAULT '',
+      media_count INTEGER NOT NULL DEFAULT 0,
+      quoted_id   TEXT,
+      album_id    TEXT,
+      kind        TEXT NOT NULL,
+      status      TEXT NOT NULL,
+      data        TEXT,
+      parser      INTEGER NOT NULL DEFAULT 0,
+      edited_by   TEXT,
+      edited_at   TEXT
+    );
+    CREATE INDEX IF NOT EXISTS wa_messages_ts ON wa_messages (ts);
+    CREATE INDEX IF NOT EXISTS wa_messages_kind ON wa_messages (kind, ts);
+
+    CREATE TABLE IF NOT EXISTS wa_message_plates (
+      message_id TEXT NOT NULL,
+      plate      TEXT NOT NULL,
+      role       TEXT NOT NULL,
+      PRIMARY KEY (message_id, plate, role)
+    );
+    CREATE INDEX IF NOT EXISTS wa_message_plates_plate ON wa_message_plates (plate);
+
+    CREATE TABLE IF NOT EXISTS wa_media (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      message_id   TEXT NOT NULL,
+      report_id    TEXT,
+      file         TEXT NOT NULL,
+      mime         TEXT,
+      bytes        INTEGER,
+      created_at   TEXT NOT NULL,
+      sensitive    INTEGER NOT NULL DEFAULT 0,
+      delete_after TEXT
+    );
+    CREATE INDEX IF NOT EXISTS wa_media_message ON wa_media (message_id);
+    CREATE INDEX IF NOT EXISTS wa_media_report ON wa_media (report_id);
+
+    CREATE TABLE IF NOT EXISTS ws_car_state (
+      car_id     TEXT PRIMARY KEY,
+      plate      TEXT,
+      signature  TEXT NOT NULL,
+      status     TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ws_history (
+      id      INTEGER PRIMARY KEY AUTOINCREMENT,
+      car_id  TEXT NOT NULL,
+      plate   TEXT,
+      at      TEXT NOT NULL,
+      status  TEXT NOT NULL,
+      seg_from TEXT,
+      seg_to   TEXT
+    );
+    CREATE INDEX IF NOT EXISTS ws_history_plate ON ws_history (plate, at);
+  `);
+  // Колонки заявок, добавленные после первого запуска
+  addColumns(db, 'requests', [
+    // sheet_row — строка в Google-таблице заявок (больше не пишется, колонка осталась)
+    ['model', 'TEXT'], ['estimate_thb', 'INTEGER'], ['free_units', 'TEXT'], ['sheet_row', 'INTEGER'], ['lang', 'TEXT'],
+    // Откуда пришёл клиент: код реферальной ссылки и домен сайта (вкладка «Маркетинг»)
+    ['source_ref', 'TEXT'], ['site_host', 'TEXT'],
+    // Ответ клиента боту «откуда вы о нас узнали», если источник не определился
+    ['heard_from', 'TEXT'],
+    // Ник клиента в Telegram (без телефона менеджер пишет ему по нику или из портала)
+    ['client_username', 'TEXT'],
+    // Карточка заявки в рабочей группе WhatsApp (на неё отвечают «+», чтобы взять)
+    ['wa_group_id', 'TEXT'], ['wa_group_message_id', 'TEXT'],
+    // В архиве: убрана из работы админом (в статистике остаётся); кто и когда
+    ['archived_at', 'TEXT'], ['archived_by', 'TEXT'],
+    // Не дошла до группы: текст ошибки по каналу (для «Обзора»)
+    ['wa_post_error', 'TEXT'], ['tg_post_error', 'TEXT'],
+    // Вид: null — заявка на аренду; 'question' — клиент просил связаться с менеджером
+    ['kind', 'TEXT']
+  ]);
+
+  /* ---- Доступы (access.js): роли, сотрудники, журнал ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS access_roles (
+      id         TEXT PRIMARY KEY,
+      name       TEXT NOT NULL,
+      perms      TEXT NOT NULL,
+      sort       INTEGER NOT NULL DEFAULT 100,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS access_staff (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      name        TEXT NOT NULL,
+      email       TEXT UNIQUE,
+      telegram_id TEXT,
+      whatsapp    TEXT,
+      role_id     TEXT NOT NULL,
+      active      INTEGER NOT NULL DEFAULT 1,
+      created_at  TEXT NOT NULL,
+      updated_at  TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS access_log (
+      id      INTEGER PRIMARY KEY AUTOINCREMENT,
+      at      TEXT NOT NULL,
+      by      TEXT NOT NULL,
+      action  TEXT NOT NULL,
+      details TEXT
+    );
+  `);
+  // rate — ставка в час (зарплата по табелю в «Финансах»);
+  // source_id — агент или партнёр: к какому источнику из «Маркетинга» привязан его кабинет;
+  // investor_percent — инвестор: доля, % от прибыли его машин (null — не инвестор), investor_since — с какого месяца;
+  // investor_negative — минус по машине за месяц: 'carry' — учитывать в выплатах, 'zero' — обнулять;
+  // game — «Игра» открыта сотруднику: 1 — да (по умолчанию), 0 — админ выключил
+  addColumns(db, 'access_staff', [['rate', 'REAL'], ['source_id', 'INTEGER'], ['investor_percent', 'REAL'], ['investor_since', 'TEXT'],
+    ['investor_negative', "TEXT NOT NULL DEFAULT 'carry'"], ['game', 'INTEGER NOT NULL DEFAULT 1']]);
+
+  /* ---- Кабинет агента (agent.js): комиссии и выплаты ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS agent_commissions (
+      key        TEXT PRIMARY KEY,
+      source_id  INTEGER NOT NULL,
+      request_id INTEGER NOT NULL,
+      model      TEXT,
+      plates     TEXT,
+      date_from  TEXT,
+      date_to    TEXT,
+      sum        REAL NOT NULL,
+      percent    REAL NOT NULL,
+      amount     REAL NOT NULL,
+      accrued_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS agent_commissions_source ON agent_commissions (source_id);
+    CREATE TABLE IF NOT EXISTS agent_payouts (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_id  INTEGER NOT NULL,
+      amount     REAL NOT NULL,
+      paid_on    TEXT NOT NULL,
+      method     TEXT,
+      note       TEXT,
+      by_email   TEXT,
+      by_name    TEXT,
+      created_at TEXT NOT NULL
+    );
+  `);
+
+  /* ---- «Помощник» в портале (assistant.js): сообщения и вложения ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS assistant_messages (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      staff      TEXT NOT NULL,
+      at         TEXT NOT NULL,
+      role       TEXT NOT NULL,
+      text       TEXT NOT NULL,
+      image      INTEGER NOT NULL DEFAULT 0,
+      done       TEXT
+    );
+    CREATE INDEX IF NOT EXISTS assistant_messages_staff ON assistant_messages (staff, id);
+  `);
+  // Вложения к вопросам: скриншоты, фото (JPEG/PNG/WebP/GIF) и PDF — до 4 штук в вопросе.
+  // Хранятся 60 дней; помощнику с историей уходят последние FILES_IN_HISTORY вопросов с вложениями.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS assistant_files (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      msg_id     INTEGER NOT NULL,
+      staff      TEXT NOT NULL,
+      name       TEXT,
+      mime       TEXT NOT NULL,
+      size       INTEGER NOT NULL,
+      data       BLOB NOT NULL,
+      at         TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS assistant_files_msg ON assistant_files (msg_id);
+  `);
+  // cleared — «Новый разговор» только убирает сообщения с экрана сотрудника; в журнале («Боты» → «Диалоги») они остаются
+  addColumns(db, 'assistant_messages', [['cleared', 'INTEGER NOT NULL DEFAULT 0']]);
+
+  /* ---- Резервные копии базы (backup.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS db_backups (
+      id       INTEGER PRIMARY KEY AUTOINCREMENT,
+      at       TEXT NOT NULL,
+      kind     TEXT NOT NULL,
+      by_email TEXT,
+      week     TEXT,
+      bytes    INTEGER,
+      gz_bytes INTEGER,
+      sent_to  TEXT,
+      status   TEXT NOT NULL,
+      error    TEXT
+    );
+  `);
+
+  /* ---- ИИ клиентского бота (botAi.js): журнал вызовов ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS bot_ai_log (
+      id        INTEGER PRIMARY KEY AUTOINCREMENT,
+      at        TEXT NOT NULL,
+      chat_key  TEXT NOT NULL,
+      step      TEXT,
+      intent    TEXT,
+      ok        INTEGER NOT NULL,
+      error     TEXT,
+      ms        INTEGER,
+      usd       REAL,
+      model     TEXT
+    );
+    CREATE INDEX IF NOT EXISTS bot_ai_log_at ON bot_ai_log (at);
+    CREATE INDEX IF NOT EXISTS bot_ai_log_chat ON bot_ai_log (chat_key, at);
+  `);
+
+  /* ---- Переписка клиентов с ботами и менеджерами (botChats.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS bot_chats (
+      chat_key      TEXT PRIMARY KEY,
+      channel       TEXT NOT NULL,
+      address       TEXT NOT NULL,
+      name          TEXT,
+      phone         TEXT,
+      created_at    TEXT NOT NULL,
+      last_at       TEXT NOT NULL,
+      last_who      TEXT,
+      last_text     TEXT,
+      last_client_at TEXT,
+      last_human_at TEXT,
+      handled_by    TEXT,
+      handled_email TEXT,
+      handled_until TEXT
+    );
+    CREATE INDEX IF NOT EXISTS bot_chats_addr ON bot_chats (address);
+    CREATE TABLE IF NOT EXISTS bot_messages (
+      id        INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_key  TEXT NOT NULL,
+      at        TEXT NOT NULL,
+      who       TEXT NOT NULL,
+      by_email  TEXT,
+      by_name   TEXT,
+      text      TEXT,
+      media     TEXT,
+      ext_id    TEXT
+    );
+    CREATE INDEX IF NOT EXISTS bot_messages_chat ON bot_messages (chat_key, id);
+  `);
+
+  /* ---- Напоминания клиентам (botReminders.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS bot_reminders (
+      id       INTEGER PRIMARY KEY AUTOINCREMENT,
+      ref      TEXT NOT NULL UNIQUE,
+      kind     TEXT NOT NULL,
+      at       TEXT NOT NULL,
+      phone    TEXT,
+      name     TEXT,
+      what     TEXT,
+      day      TEXT,
+      status   TEXT NOT NULL,
+      error    TEXT
+    );
+  `);
+
+  /* ---- Касса портала (cashMoves.js): приход и выдача денег ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS cash_moves (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      at          TEXT NOT NULL,
+      dir         TEXT NOT NULL,
+      kind        TEXT NOT NULL,
+      category    TEXT NOT NULL,
+      amount      REAL NOT NULL,
+      currency    TEXT NOT NULL,
+      thb         INTEGER NOT NULL,
+      method      TEXT,
+      plate       TEXT,
+      vehicle_id  INTEGER,
+      contract_id INTEGER,
+      party       TEXT,
+      note        TEXT,
+      by_email    TEXT,
+      by_name     TEXT,
+      deleted_at  TEXT,
+      deleted_by  TEXT
+    );
+    CREATE INDEX IF NOT EXISTS cash_moves_at ON cash_moves (at);
+  `);
+  // Операция и событие выдачи, причина отмены, когда меняли
+  addColumns(db, 'cash_moves', [['op_id', 'INTEGER'], ['event_id', 'INTEGER'], ['deleted_reason', 'TEXT'], ['edited_at', 'TEXT']]);
+  db.exec('CREATE INDEX IF NOT EXISTS cash_moves_op ON cash_moves (op_id)');
+
+  /* ---- Касса WS для сверки (cashbook.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS fin_cashbook (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      ts          TEXT NOT NULL,
+      booking     TEXT,
+      client      TEXT,
+      purpose     TEXT NOT NULL,
+      account     TEXT,
+      vehicle     TEXT,
+      plate       TEXT,
+      income      REAL NOT NULL DEFAULT 0,
+      expense     REAL NOT NULL DEFAULT 0,
+      description TEXT,
+      status      TEXT
+    );
+    CREATE INDEX IF NOT EXISTS fin_cashbook_ts ON fin_cashbook (ts);
+  `);
+
+  /* ---- WhatsApp-бот: выбор клиента (channels/wabot.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS wa_choices (
+      chat_key TEXT PRIMARY KEY,
+      options  TEXT NOT NULL,
+      at       TEXT NOT NULL
+    );
+  `);
+
+  /* ---- CRM (crm.js): клиенты, метки, заметки ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS crm_clients (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      name        TEXT NOT NULL,
+      phones      TEXT NOT NULL DEFAULT '[]',
+      telegram    TEXT,
+      chat        TEXT,
+      ws_name     TEXT,
+      tags        TEXT NOT NULL DEFAULT '[]',
+      source      TEXT NOT NULL,
+      merged_into INTEGER,
+      created_at  TEXT NOT NULL,
+      updated_at  TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS crm_clients_ws ON crm_clients (ws_name);
+    CREATE TABLE IF NOT EXISTS crm_notes (
+      id        INTEGER PRIMARY KEY AUTOINCREMENT,
+      client_id INTEGER NOT NULL,
+      at        TEXT NOT NULL,
+      by        TEXT NOT NULL,
+      kind      TEXT NOT NULL DEFAULT 'note',
+      text      TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS crm_notes_client ON crm_notes (client_id);
+  `);
+
+  /* ---- Карточки броней, аренд и сервиса (deals.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS deal_cards (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind       TEXT NOT NULL,
+      num        INTEGER,
+      origin     TEXT NOT NULL UNIQUE,
+      plate_key  TEXT,
+      start_at   TEXT,
+      swap_mode  TEXT,
+      swap_by    TEXT,
+      swap_at    TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS deal_cards_num ON deal_cards (kind, num);
+  `);
+
+  /* ---- Скидки (discounts.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS discounts (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      doc_id      INTEGER NOT NULL,
+      number      TEXT,
+      plate       TEXT,
+      model       TEXT,
+      client      TEXT,
+      base_total  INTEGER NOT NULL,
+      kind        TEXT NOT NULL,
+      value       REAL NOT NULL,
+      final_total INTEGER NOT NULL,
+      percent     REAL NOT NULL,
+      reason      TEXT NOT NULL,
+      comment     TEXT,
+      status      TEXT NOT NULL,
+      by_email    TEXT,
+      by_name     TEXT,
+      at          TEXT NOT NULL,
+      decided_by  TEXT,
+      decided_at  TEXT,
+      decided_via TEXT,
+      tg_chat     TEXT,
+      tg_msg      INTEGER,
+      wa_group    TEXT,
+      wa_msg      TEXT,
+      active      INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE INDEX IF NOT EXISTS discounts_doc ON discounts (doc_id, active);
+    CREATE INDEX IF NOT EXISTS discounts_wa ON discounts (wa_msg);
+  `);
+
+  /* ---- Документы (documents.js): договоры, акты, квитанции ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS documents (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind         TEXT NOT NULL,
+      number       TEXT NOT NULL,
+      contract_id  INTEGER,
+      lang         TEXT NOT NULL DEFAULT 'en',
+      data         TEXT NOT NULL DEFAULT '{}',
+      signatures   TEXT NOT NULL DEFAULT '{}',
+      sign_token   TEXT,
+      sign_expires TEXT,
+      sent_at      TEXT,
+      sent_to      TEXT,
+      created_at   TEXT NOT NULL,
+      created_by   TEXT,
+      created_name TEXT,
+      updated_at   TEXT NOT NULL,
+      updated_by   TEXT
+    );
+    CREATE INDEX IF NOT EXISTS documents_contract ON documents (contract_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS documents_token ON documents (sign_token);
+    CREATE TABLE IF NOT EXISTS doc_counters (
+      key TEXT PRIMARY KEY,
+      n   INTEGER NOT NULL
+    );
+  `);
+  // Выдача по договору: событие статуса «В аренде» / «Бронь», которое поставили из договора
+  addColumns(db, 'documents', [['event_id', 'INTEGER']]);
+
+  /* ---- Финансовый бот (finbot.js): отчёты бухгалтера ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS fin_reports (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      message_id  TEXT UNIQUE,
+      source      TEXT NOT NULL,
+      ts          TEXT NOT NULL,
+      author      TEXT,
+      author_name TEXT,
+      text        TEXT,
+      kind        TEXT NOT NULL,
+      file_name   TEXT,
+      file        TEXT,
+      mime        TEXT,
+      status      TEXT NOT NULL,
+      day         TEXT,
+      data        TEXT,
+      error       TEXT,
+      model       TEXT,
+      usd         REAL,
+      parsed_at   TEXT,
+      by          TEXT
+    );
+    CREATE INDEX IF NOT EXISTS fin_reports_day ON fin_reports (day);
+  `);
+
+  /* ---- Правки «Парка» по предложению помощника (fleetProposals.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS fleet_proposals (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      staff      TEXT NOT NULL,
+      vehicle_id INTEGER NOT NULL,
+      plate      TEXT NOT NULL,
+      name       TEXT,
+      change     TEXT NOT NULL,
+      params     TEXT NOT NULL,
+      before     TEXT NOT NULL,
+      note       TEXT,
+      status     TEXT NOT NULL DEFAULT 'pending',
+      created_at TEXT NOT NULL,
+      done_at    TEXT,
+      done_by    TEXT,
+      result     TEXT
+    );
+  `);
+
+  /* ---- Парк и каталог моделей (fleetStore.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS fleet_vehicles (
+      id                INTEGER PRIMARY KEY AUTOINCREMENT,
+      plate             TEXT NOT NULL DEFAULT '',
+      plate_key         TEXT UNIQUE,
+      type              TEXT,
+      brand             TEXT,
+      model             TEXT,
+      client_model      TEXT,
+      year              TEXT,
+      vin               TEXT,
+      color             TEXT,
+      mileage           INTEGER,
+      service_date      TEXT,
+      service_km        INTEGER,
+      next_service_km   INTEGER,
+      next_service_date TEXT,
+      repair            TEXT NOT NULL DEFAULT 'ok',
+      responsible       TEXT,
+      inventory_date    TEXT,
+      photo             TEXT,
+      comment           TEXT,
+      sheet_id          TEXT,
+      created_at        TEXT NOT NULL,
+      updated_at        TEXT NOT NULL,
+      updated_by        TEXT
+    );
+    CREATE TABLE IF NOT EXISTS catalog_models (
+      model       TEXT PRIMARY KEY,
+      type        TEXT,
+      price_from  REAL,
+      price_day   REAL,
+      price_week  REAL,
+      price_month REAL,
+      deposit     REAL,
+      desc_en     TEXT NOT NULL DEFAULT '',
+      desc_ru     TEXT NOT NULL DEFAULT '',
+      desc_th     TEXT NOT NULL DEFAULT '',
+      desc_zh     TEXT NOT NULL DEFAULT '',
+      photo       TEXT NOT NULL DEFAULT '',
+      gallery     TEXT NOT NULL DEFAULT '',
+      updated_at  TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS fleet_log (
+      id      INTEGER PRIMARY KEY AUTOINCREMENT,
+      at      TEXT NOT NULL,
+      by      TEXT NOT NULL,
+      plate   TEXT,
+      action  TEXT NOT NULL,
+      details TEXT
+    );
+  `);
+  // Чья машина (кабинет инвестора) и особая доля для этой машины (пусто — доля инвестора)
+  // investor_negative — особое условие для машины: минус учитывать ('carry') или обнулять ('zero'); пусто — как у инвестора
+  // parking_id — где стоит, когда свободна: внешняя парковка (parkings.js); пусто — у офиса
+  // body — кузов для «Игры» (vehicleLook.js); пусто — по модели
+  addColumns(db, 'fleet_vehicles', [['investor_id', 'INTEGER'], ['investor_percent', 'REAL'], ['investor_negative', 'TEXT'], ['parking_id', 'INTEGER'], ['body', 'TEXT']]);
+
+  /* ---- «Игра» (game.js) ---- */
+  // Перерыв сотрудника (кнопка «☕ Перерыв» в своей карточке в игре): начало и возвращение
+  db.exec(`CREATE TABLE IF NOT EXISTS game_breaks (email TEXT PRIMARY KEY, since TEXT NOT NULL, ended_at TEXT)`);
+
+  /* ---- Касса по сообщениям группы (groupFinance.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS fin_ai (
+      message_id TEXT PRIMARY KEY,
+      ts         TEXT NOT NULL,
+      author     TEXT,
+      author_name TEXT,
+      who        TEXT,
+      kind       TEXT,
+      text       TEXT,
+      status     TEXT NOT NULL,
+      result     TEXT,
+      model      TEXT,
+      usd        REAL,
+      error      TEXT,
+      attempts   INTEGER NOT NULL DEFAULT 0,
+      ignored_by TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS fin_ai_ts ON fin_ai (ts);
+    CREATE INDEX IF NOT EXISTS fin_ai_status ON fin_ai (status);
+  `);
+
+  /* ---- Внутренние заявки (internalRequests.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS internal_requests (
+      id               INTEGER PRIMARY KEY AUTOINCREMENT,
+      created_at       TEXT NOT NULL,
+      created_by_email TEXT NOT NULL,
+      created_by_name  TEXT,
+      assignee_email   TEXT,
+      assignee_name    TEXT,
+      title            TEXT NOT NULL,
+      details          TEXT,
+      due              TEXT,
+      priority         TEXT NOT NULL DEFAULT 'normal',
+      stage            TEXT NOT NULL DEFAULT 'new',
+      stage_at         TEXT,
+      stage_by         TEXT,
+      updated_at       TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS internal_notes (
+      id        INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id   INTEGER NOT NULL,
+      at        TEXT NOT NULL,
+      by_email  TEXT,
+      by_name   TEXT,
+      kind      TEXT NOT NULL,
+      text      TEXT
+    );
+    CREATE INDEX IF NOT EXISTS internal_notes_task ON internal_notes (task_id);
+  `);
+
+  /* ---- Кабинет инвестора (investor.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS investor_accruals (
+      id        INTEGER PRIMARY KEY AUTOINCREMENT,
+      staff_id  INTEGER NOT NULL,
+      month     TEXT NOT NULL,
+      plate     TEXT NOT NULL,
+      model     TEXT,
+      revenue   REAL NOT NULL,
+      repair    REAL NOT NULL,
+      other     REAL NOT NULL,
+      loan      REAL NOT NULL,
+      profit    REAL NOT NULL,
+      percent   REAL NOT NULL,
+      amount    REAL NOT NULL,
+      at        TEXT NOT NULL,
+      UNIQUE (staff_id, month, plate)
+    );
+    CREATE TABLE IF NOT EXISTS investor_payouts (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      staff_id   INTEGER NOT NULL,
+      amount     REAL NOT NULL,
+      paid_on    TEXT NOT NULL,
+      method     TEXT,
+      note       TEXT,
+      by_email   TEXT,
+      by_name    TEXT,
+      created_at TEXT NOT NULL
+    );
+  `);
+  // Рассчитанная доля (может быть с минусом) и условие, по которому начислили, — для прозрачности
+  addColumns(db, 'investor_accruals', [['share', 'REAL'], ['rule', 'TEXT']]);
+
+  /* ---- «Настройки» (itSettings.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS it_services (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      name        TEXT NOT NULL,
+      kind        TEXT NOT NULL DEFAULT 'service',
+      cost        REAL,
+      currency    TEXT NOT NULL DEFAULT 'USD',
+      period      TEXT NOT NULL DEFAULT 'month',
+      next_date   TEXT,
+      how_to_pay  TEXT,
+      auto_renew  INTEGER NOT NULL DEFAULT 0,
+      responsible TEXT,
+      note        TEXT,
+      url         TEXT,
+      domain      TEXT,
+      active      INTEGER NOT NULL DEFAULT 1,
+      created_at  TEXT NOT NULL,
+      created_by  TEXT,
+      updated_at  TEXT,
+      updated_by  TEXT
+    );
+    CREATE TABLE IF NOT EXISTS it_payments (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      service_id   INTEGER NOT NULL,
+      service_name TEXT NOT NULL,
+      amount       REAL NOT NULL,
+      currency     TEXT NOT NULL,
+      thb          REAL NOT NULL,
+      paid_on      TEXT NOT NULL,
+      for_date     TEXT,
+      prev_next    TEXT,
+      auto         INTEGER NOT NULL DEFAULT 0,
+      note         TEXT,
+      by_email     TEXT,
+      by_name      TEXT,
+      created_at   TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS it_payments_paid ON it_payments (paid_on);
+    CREATE TABLE IF NOT EXISTS it_reminders (
+      key TEXT PRIMARY KEY,
+      at  TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ai_usage (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      at            TEXT NOT NULL,
+      model         TEXT NOT NULL,
+      input_tokens  INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      usd           REAL NOT NULL DEFAULT 0,
+      purpose       TEXT,
+      by_email      TEXT
+    );
+    CREATE INDEX IF NOT EXISTS ai_usage_at ON ai_usage (at);
+  `);
+
+  /* ---- Маркетинг (marketing.js): источники и аналитика ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS marketing_sources (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      name       TEXT NOT NULL,
+      kind       TEXT NOT NULL,
+      code       TEXT NOT NULL UNIQUE,
+      host       TEXT,
+      contact    TEXT,
+      channels   TEXT NOT NULL DEFAULT '[]',
+      cost_type  TEXT NOT NULL DEFAULT 'none',
+      cost_value REAL NOT NULL DEFAULT 0,
+      badge      TEXT,
+      color      TEXT,
+      notes      TEXT,
+      col        INTEGER,
+      row        INTEGER,
+      active     INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS marketing_visits (
+      day  TEXT NOT NULL,
+      code TEXT NOT NULL,
+      n    INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (day, code)
+    );
+    CREATE TABLE IF NOT EXISTS marketing_manual (
+      source_id INTEGER NOT NULL,
+      month     TEXT NOT NULL,
+      leads     INTEGER NOT NULL DEFAULT 0,
+      paid      INTEGER NOT NULL DEFAULT 0,
+      revenue   REAL NOT NULL DEFAULT 0,
+      PRIMARY KEY (source_id, month)
+    );
+    CREATE TABLE IF NOT EXISTS chat_refs (
+      chat_key TEXT PRIMARY KEY,
+      code     TEXT NOT NULL,
+      at       TEXT NOT NULL
+    );
+  `);
+
+  /* ---- «＋ Операция» (operations.js): черновики операций и расходы ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS expenses (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      date        TEXT NOT NULL,
+      amount      REAL NOT NULL,
+      currency    TEXT NOT NULL,
+      thb         INTEGER NOT NULL,
+      category    TEXT NOT NULL,
+      plate       TEXT,
+      vehicle_id  INTEGER,
+      method      TEXT,
+      vendor      TEXT,
+      note        TEXT,
+      receipt     TEXT,
+      by_email    TEXT,
+      by_name     TEXT,
+      created_at  TEXT NOT NULL,
+      deleted_at  TEXT,
+      deleted_by  TEXT
+    );
+    CREATE INDEX IF NOT EXISTS expenses_date ON expenses (date);
+    CREATE TABLE IF NOT EXISTS op_drafts (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      staff_email TEXT NOT NULL,
+      hint        TEXT,
+      note        TEXT,
+      photos      TEXT NOT NULL DEFAULT '[]',
+      proposal    TEXT,
+      form        TEXT,
+      status      TEXT NOT NULL DEFAULT 'open',
+      result      TEXT,
+      version     INTEGER NOT NULL DEFAULT 1,
+      created_at  TEXT NOT NULL,
+      updated_at  TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS op_drafts_staff ON op_drafts (staff_email, status);
+  `);
+  // Расход знает свою операцию; отменённый — с причиной
+  addColumns(db, 'expenses', [['op_id', 'INTEGER'], ['deleted_reason', 'TEXT']]);
+  // Выполненная операция: кто, когда; состояние (отменена, выдана по брони), история правок — вкладка «Операции»
+  addColumns(db, 'op_drafts', [['staff_name', 'TEXT'], ['done_at', 'TEXT'], ['state', 'TEXT'], ['state_at', 'TEXT'], ['state_by', 'TEXT'],
+    ['state_reason', 'TEXT'], ['state_info', 'TEXT'], ['edited_at', 'TEXT'], ['history', 'TEXT']]);
+  db.exec('CREATE INDEX IF NOT EXISTS op_drafts_done ON op_drafts (status, done_at)');
+
+  /* ---- Внешние парковки (parkings.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS parkings (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      name        TEXT NOT NULL,
+      person      TEXT,
+      phone       TEXT,
+      map_url     TEXT,
+      note        TEXT,
+      in_use      INTEGER NOT NULL DEFAULT 1,
+      lead_hours  INTEGER NOT NULL DEFAULT 24,
+      archived    INTEGER NOT NULL DEFAULT 0,
+      created_at  TEXT NOT NULL,
+      updated_at  TEXT NOT NULL,
+      updated_by  TEXT
+    );
+  `);
+
+  /* ---- Прайс (price.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS price_seasons (
+      id       INTEGER PRIMARY KEY AUTOINCREMENT,
+      name     TEXT NOT NULL,
+      color    TEXT,
+      sort     INTEGER NOT NULL DEFAULT 0,
+      verified INTEGER NOT NULL DEFAULT 1,
+      periods  TEXT NOT NULL DEFAULT '[]'
+    );
+    CREATE TABLE IF NOT EXISTS price_rates (
+      season_id INTEGER NOT NULL,
+      scope     TEXT NOT NULL,
+      key       TEXT NOT NULL,
+      model     TEXT,
+      tiers     TEXT NOT NULL,
+      deposit   INTEGER,
+      over_km   INTEGER,
+      PRIMARY KEY (season_id, scope, key)
+    );
+    CREATE TABLE IF NOT EXISTS price_history (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      at          TEXT NOT NULL,
+      by_email    TEXT,
+      by_name     TEXT,
+      summary     TEXT,
+      changes     TEXT NOT NULL,
+      reverted_at TEXT,
+      reverted_by TEXT
+    );
+  `);
+
+  /* ---- Заявка как сделка (requestDeals.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS request_stages (
+      request_id    INTEGER PRIMARY KEY,
+      stage         TEXT,
+      stage_at      TEXT,
+      stage_by      TEXT,
+      lost_reason   TEXT,
+      lost_note     TEXT,
+      confirmed_at  TEXT,
+      confirmed_by  TEXT,
+      confirmed_op  INTEGER
+    );
+  `);
+
+  /* ---- Заявка: менеджер со своего номера (requestDirect.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS request_direct (
+      request_id INTEGER PRIMARY KEY,
+      channel    TEXT NOT NULL,
+      contact    TEXT,
+      by_email   TEXT,
+      by_name    TEXT,
+      at         TEXT NOT NULL
+    );
+  `);
+
+  /* ---- Заявки в портале: взять, «не могу», комментарии (requestWork.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS request_notes (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      request_id  INTEGER NOT NULL,
+      at          TEXT NOT NULL,
+      by_email    TEXT,
+      by_name     TEXT,
+      kind        TEXT NOT NULL,
+      text        TEXT
+    );
+    CREATE INDEX IF NOT EXISTS request_notes_req ON request_notes (request_id);
+  `);
+
+  /* ---- Статистика сайтов (siteStats.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS web_stats (
+      day   TEXT NOT NULL,
+      host  TEXT NOT NULL,
+      dim   TEXT NOT NULL,
+      value TEXT NOT NULL,
+      n     INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (day, host, dim, value)
+    );
+    CREATE TABLE IF NOT EXISTS web_visitors (
+      day  TEXT NOT NULL,
+      host TEXT NOT NULL,
+      hash TEXT NOT NULL,
+      PRIMARY KEY (day, host, hash)
+    );
+  `);
+
+  /* ---- Архив техники (sold.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS fleet_sold (
+      plate    TEXT PRIMARY KEY,
+      model    TEXT,
+      ws_model TEXT,
+      sold_on  TEXT,
+      price    REAL,
+      by       TEXT NOT NULL,
+      at       TEXT NOT NULL
+    );
+  `);
+  // Причина и заметка появились позже (раньше в архиве были только проданные)
+  addColumns(db, 'fleet_sold', [['reason', "TEXT NOT NULL DEFAULT 'sold'"], ['note', 'TEXT']]);
+
+  /* ---- Личные настройки вида портала (staffPrefs.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS staff_prefs (
+      email      TEXT PRIMARY KEY,
+      prefs      TEXT NOT NULL DEFAULT '{}',
+      updated_at TEXT NOT NULL,
+      updated_by TEXT
+    );
+  `);
+
+  /* ---- «Ошибки и предложения» (tickets.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS tickets (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind           TEXT NOT NULL,
+      category       TEXT,
+      text           TEXT NOT NULL,
+      status         TEXT NOT NULL DEFAULT 'new',
+      author_email   TEXT NOT NULL,
+      author_name    TEXT,
+      tab            TEXT,
+      device         TEXT,
+      user_agent     TEXT,
+      shot           TEXT,
+      history        TEXT NOT NULL DEFAULT '[]',
+      answered_at    TEXT,
+      author_seen_at TEXT,
+      created_at     TEXT NOT NULL,
+      updated_at     TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS tickets_author ON tickets (author_email);
+  `);
+
+  /* ---- Кузов техники для «Игры» (vehicleLook.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS model_bodies (
+      model TEXT PRIMARY KEY,
+      body  TEXT,
+      at    TEXT NOT NULL
+    );
+  `);
+
+  /* ---- Архив фото техники (vehicleMedia.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS vehicle_media (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      vehicle_id  INTEGER NOT NULL,
+      plate       TEXT,
+      at          TEXT NOT NULL,
+      kind        TEXT NOT NULL,
+      ref         TEXT,
+      caption     TEXT,
+      file        TEXT NOT NULL,
+      by_name     TEXT
+    );
+    CREATE INDEX IF NOT EXISTS vehicle_media_vehicle ON vehicle_media (vehicle_id, at);
+  `);
+
+  /* ---- Статусы техники (vehicleStatus.js) ---- */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS vehicle_events (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      plate_key  TEXT NOT NULL,
+      plate      TEXT,
+      kind       TEXT NOT NULL,
+      date_from  TEXT,
+      date_to    TEXT,
+      note       TEXT,
+      by_email   TEXT,
+      by_name    TEXT,
+      at         TEXT NOT NULL,
+      wa_status  TEXT,
+      wa_error   TEXT
+    );
+    CREATE INDEX IF NOT EXISTS vehicle_events_plate ON vehicle_events (plate_key);
+    CREATE TABLE IF NOT EXISTS vehicle_checks (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      plate_key  TEXT NOT NULL,
+      status     TEXT NOT NULL,
+      choice     TEXT NOT NULL,
+      portal_sig TEXT NOT NULL,
+      ws_sig     TEXT NOT NULL,
+      note       TEXT,
+      by_email   TEXT,
+      by_name    TEXT,
+      at         TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS vehicle_checks_plate ON vehicle_checks (plate_key);
+  `);
+  // Исправления к броням и арендам из отчётов группы (даты, клиент) — из карточки техники в «Парке»
+  db.exec(`
+  CREATE TABLE IF NOT EXISTS status_fixes (
+    ref        TEXT PRIMARY KEY,
+    date_from  TEXT,
+    date_to    TEXT,
+    client_name  TEXT,
+    client_phone TEXT,
+    by_name    TEXT,
+    at         TEXT NOT NULL
+  )
+  `);
+  // Клиент события (арендатор), договор, из которого выдали, отмена события и
+  // операция «＋ Операция», которая поставила статус (по ней событие отменяют и меняют во вкладке «Операции»)
+  addColumns(db, 'vehicle_events', [['client_name', 'TEXT'], ['client_phone', 'TEXT'], ['doc_id', 'INTEGER'], ['undone_at', 'TEXT'], ['undone_by', 'TEXT'], ['op_id', 'INTEGER'], ['edited_at', 'TEXT']]);
+}
+
+export const MIGRATIONS = [
+  { version: 1, name: 'схема на декабрь 2026', up: schema2026 }
+];
+
+/** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */
+export function migrate(db, list = MIGRATIONS) {
+  list.forEach((m, i) => {
+    if (m.version !== i + 1) throw new Error(`migrations.js: миграция №${i + 1} записана с номером ${m.version}`);
+  });
+  const current = db.prepare('PRAGMA user_version').get().user_version;
+  // База новее кода (откатили версию бота): не трогаем, работаем как есть
+  if (current > list.length) console.warn(`База: версия схемы ${current}, код знает только до ${list.length}`);
+  for (const m of list.slice(current)) {
+    db.exec('BEGIN');
+    try {
+      m.up(db);
+      db.exec(`PRAGMA user_version = ${m.version}`);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw new Error(`База: миграция ${m.version} («${m.name}») не применилась: ${err.message}`);
+    }
+    console.log(`База: миграция ${m.version} — ${m.name}`);
+  }
+}

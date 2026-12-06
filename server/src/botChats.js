@@ -32,38 +32,6 @@ function workingMinutes(from, to) {
   return Math.floor(total / 60000);
 }
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS bot_chats (
-    chat_key      TEXT PRIMARY KEY,
-    channel       TEXT NOT NULL,
-    address       TEXT NOT NULL,
-    name          TEXT,
-    phone         TEXT,
-    created_at    TEXT NOT NULL,
-    last_at       TEXT NOT NULL,
-    last_who      TEXT,
-    last_text     TEXT,
-    last_client_at TEXT,
-    last_human_at TEXT,
-    handled_by    TEXT,
-    handled_email TEXT,
-    handled_until TEXT
-  );
-  CREATE INDEX IF NOT EXISTS bot_chats_addr ON bot_chats (address);
-  CREATE TABLE IF NOT EXISTS bot_messages (
-    id        INTEGER PRIMARY KEY AUTOINCREMENT,
-    chat_key  TEXT NOT NULL,
-    at        TEXT NOT NULL,
-    who       TEXT NOT NULL,
-    by_email  TEXT,
-    by_name   TEXT,
-    text      TEXT,
-    media     TEXT,
-    ext_id    TEXT
-  );
-  CREATE INDEX IF NOT EXISTS bot_messages_chat ON bot_messages (chat_key, id);
-`);
-
 const q = {
   chat: db.raw.prepare('SELECT * FROM bot_chats WHERE chat_key = ?'),
   byAddress: db.raw.prepare('SELECT * FROM bot_chats WHERE address = ? ORDER BY last_at DESC LIMIT 1'),

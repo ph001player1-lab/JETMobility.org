@@ -81,50 +81,6 @@ const DEFAULT_ROLES = [
 ];
 export const DEFAULT_ROLE = 'viewer';
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS access_roles (
-    id         TEXT PRIMARY KEY,
-    name       TEXT NOT NULL,
-    perms      TEXT NOT NULL,
-    sort       INTEGER NOT NULL DEFAULT 100,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS access_staff (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    name        TEXT NOT NULL,
-    email       TEXT UNIQUE,
-    telegram_id TEXT,
-    whatsapp    TEXT,
-    role_id     TEXT NOT NULL,
-    active      INTEGER NOT NULL DEFAULT 1,
-    created_at  TEXT NOT NULL,
-    updated_at  TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS access_log (
-    id      INTEGER PRIMARY KEY AUTOINCREMENT,
-    at      TEXT NOT NULL,
-    by      TEXT NOT NULL,
-    action  TEXT NOT NULL,
-    details TEXT
-  );
-`);
-
-// Ставка в час (для зарплаты по табелю в «Финансах») — колонка добавлена позже
-if (!db.raw.prepare('PRAGMA table_info(access_staff)').all().some((c) => c.name === 'rate')) {
-  db.raw.exec('ALTER TABLE access_staff ADD COLUMN rate REAL');
-}
-// Агент или партнёр: к какому источнику из «Маркетинга» привязан его кабинет
-if (!db.raw.prepare('PRAGMA table_info(access_staff)').all().some((c) => c.name === 'source_id')) {
-  db.raw.exec('ALTER TABLE access_staff ADD COLUMN source_id INTEGER');
-}
-// Инвестор: доля, % от прибыли его машин (null — не инвестор) и с какого месяца считаем
-// investor_negative — минус по машине за месяц: 'carry' — учитывать в выплатах, 'zero' — обнулять
-// game — «Игра» (гейм-мод) открыта сотруднику: 1 — да (по умолчанию), 0 — админ выключил
-for (const [col, type] of [['investor_percent', 'REAL'], ['investor_since', 'TEXT'], ['investor_negative', "TEXT NOT NULL DEFAULT 'carry'"], ['game', 'INTEGER NOT NULL DEFAULT 1']]) {
-  if (!db.raw.prepare('PRAGMA table_info(access_staff)').all().some((c) => c.name === col)) db.raw.exec(`ALTER TABLE access_staff ADD COLUMN ${col} ${type}`);
-}
-
 const now = () => new Date().toISOString();
 
 const q = {

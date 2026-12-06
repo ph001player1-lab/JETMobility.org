@@ -23,25 +23,6 @@ import { getPortalSnapshot } from './fleet.js';
 import { vehicleByPlate } from './fleetStore.js';
 import { isSold } from './sold.js';
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS fleet_proposals (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    staff      TEXT NOT NULL,
-    vehicle_id INTEGER NOT NULL,
-    plate      TEXT NOT NULL,
-    name       TEXT,
-    change     TEXT NOT NULL,
-    params     TEXT NOT NULL,
-    before     TEXT NOT NULL,
-    note       TEXT,
-    status     TEXT NOT NULL DEFAULT 'pending',
-    created_at TEXT NOT NULL,
-    done_at    TEXT,
-    done_by    TEXT,
-    result     TEXT
-  );
-`);
-
 export const CHANGES = ['fix_rent', 'fix_booking', 'set_free', 'set_rent', 'new_booking'];
 const LIFE_MS = 24 * 3600 * 1000;
 

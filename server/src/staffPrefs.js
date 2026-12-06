@@ -23,14 +23,6 @@ const ANIM = ['all', 'important', 'off'];
 // Таблички над техникой и людьми в «Игре» (кнопка 🏷️): все / скрыты / только важные (по умолчанию)
 const LABELS = ['all', 'off', 'important'];
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS staff_prefs (
-    email      TEXT PRIMARY KEY,
-    prefs      TEXT NOT NULL DEFAULT '{}',
-    updated_at TEXT NOT NULL,
-    updated_by TEXT
-  );
-`);
 const q = {
   get: db.raw.prepare('SELECT prefs FROM staff_prefs WHERE email = ?'),
   set: db.raw.prepare(`INSERT INTO staff_prefs (email, prefs, updated_at, updated_by) VALUES (?, ?, ?, ?)

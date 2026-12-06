@@ -46,41 +46,6 @@ const BANGKOK_MS = 7 * 3600000;
 const ACCRUE_EVERY_MS = 3 * 3600000;
 const REPORT_CACHE_MS = 5 * 60000;
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS investor_accruals (
-    id        INTEGER PRIMARY KEY AUTOINCREMENT,
-    staff_id  INTEGER NOT NULL,
-    month     TEXT NOT NULL,
-    plate     TEXT NOT NULL,
-    model     TEXT,
-    revenue   REAL NOT NULL,
-    repair    REAL NOT NULL,
-    other     REAL NOT NULL,
-    loan      REAL NOT NULL,
-    profit    REAL NOT NULL,
-    percent   REAL NOT NULL,
-    amount    REAL NOT NULL,
-    at        TEXT NOT NULL,
-    UNIQUE (staff_id, month, plate)
-  );
-  CREATE TABLE IF NOT EXISTS investor_payouts (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    staff_id   INTEGER NOT NULL,
-    amount     REAL NOT NULL,
-    paid_on    TEXT NOT NULL,
-    method     TEXT,
-    note       TEXT,
-    by_email   TEXT,
-    by_name    TEXT,
-    created_at TEXT NOT NULL
-  );
-`);
-
-// Рассчитанная доля (может быть с минусом) и условие, по которому начислили, — для прозрачности
-for (const [col, type] of [['share', 'REAL'], ['rule', 'TEXT']]) {
-  if (!db.raw.prepare('PRAGMA table_info(investor_accruals)').all().some((c) => c.name === col)) db.raw.exec(`ALTER TABLE investor_accruals ADD COLUMN ${col} ${type}`);
-}
-
 const q = {
   accruals: db.raw.prepare('SELECT * FROM investor_accruals WHERE staff_id = ? ORDER BY month DESC, plate'),
   monthRows: db.raw.prepare('SELECT * FROM investor_accruals WHERE staff_id = ? AND month = ?'),

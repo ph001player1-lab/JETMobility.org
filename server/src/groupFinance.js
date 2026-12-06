@@ -28,29 +28,6 @@ import { currentRates } from './finance.js';
 import { aiSettings } from './itSettings.js';
 import { readGroupFinance } from './ai/groupFinance.js';
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS fin_ai (
-    message_id TEXT PRIMARY KEY,
-    ts         TEXT NOT NULL,
-    author     TEXT,
-    author_name TEXT,
-    who        TEXT,
-    kind       TEXT,
-    text       TEXT,
-    status     TEXT NOT NULL,
-    result     TEXT,
-    model      TEXT,
-    usd        REAL,
-    error      TEXT,
-    attempts   INTEGER NOT NULL DEFAULT 0,
-    ignored_by TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS fin_ai_ts ON fin_ai (ts);
-  CREATE INDEX IF NOT EXISTS fin_ai_status ON fin_ai (status);
-`);
-
 const SCAN_MS = 30 * 1000;
 const BACKFILL_DAYS = 3;
 const MAX_ATTEMPTS = 3;

@@ -30,20 +30,6 @@ const EVENING_TO = 21;
 const NUDGE_AFTER_MS = 3 * 3600000;
 const LOCALES = { en: 'en-GB', ru: 'ru-RU', th: 'th-TH-u-ca-gregory', zh: 'zh-CN' };
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS bot_reminders (
-    id       INTEGER PRIMARY KEY AUTOINCREMENT,
-    ref      TEXT NOT NULL UNIQUE,
-    kind     TEXT NOT NULL,
-    at       TEXT NOT NULL,
-    phone    TEXT,
-    name     TEXT,
-    what     TEXT,
-    day      TEXT,
-    status   TEXT NOT NULL,
-    error    TEXT
-  );
-`);
 const q = {
   get: db.raw.prepare('SELECT * FROM bot_reminders WHERE ref = ?'),
   add: db.raw.prepare('INSERT OR IGNORE INTO bot_reminders (ref, kind, at, phone, name, what, day, status, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),

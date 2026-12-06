@@ -50,13 +50,6 @@ export function ruleBody(type, model) {
   return null;
 }
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS model_bodies (
-    model TEXT PRIMARY KEY,
-    body  TEXT,
-    at    TEXT NOT NULL
-  );
-`);
 const q = {
   all: db.raw.prepare('SELECT model, body FROM model_bodies'),
   put: db.raw.prepare('INSERT INTO model_bodies (model, body, at) VALUES (?, ?, ?) ON CONFLICT(model) DO UPDATE SET body = excluded.body, at = excluded.at')

@@ -108,9 +108,6 @@ function later(sql) {
   return { all: (...args) => { try { stmt ||= db.raw.prepare(sql); return stmt.all(...args); } catch (err) { console.error('Game query failed:', err.message); return []; } } };
 }
 
-// Перерыв сотрудника (кнопка «☕ Перерыв» в своей карточке в игре): начало и возвращение
-db.raw.exec(`CREATE TABLE IF NOT EXISTS game_breaks (email TEXT PRIMARY KEY, since TEXT NOT NULL, ended_at TEXT)`);
-
 const q = {
   breaks: db.raw.prepare('SELECT email, since, ended_at FROM game_breaks WHERE since >= ? OR ended_at >= ?'),
   breakOn: db.raw.prepare('INSERT INTO game_breaks (email, since, ended_at) VALUES (?, ?, NULL) ON CONFLICT(email) DO UPDATE SET since = excluded.since, ended_at = NULL'),
@@ -529,7 +526,6 @@ export async function gameState(staff, req, res, url) {
     events: eventsBetween(idx, sinceMs, now, FEED_LIMIT)
   }, scope, meId));
 }
-
 
 /** POST /api/staff/game/break { on } — свой «☕ Перерыв»: персонаж идёт на диван или шезлонг, «Вернулся» — снова за работу */
 export async function gameBreak(staff, req, res) {

@@ -47,34 +47,6 @@ const ACCRUE_EVERY_MS = 60 * 60 * 1000;
 const MAX_RENTAL_DAYS = 365;
 const requestLimiter = rateLimiter(60 * 60 * 1000, 30);
 
-db.raw.exec(`
-  CREATE TABLE IF NOT EXISTS agent_commissions (
-    key        TEXT PRIMARY KEY,
-    source_id  INTEGER NOT NULL,
-    request_id INTEGER NOT NULL,
-    model      TEXT,
-    plates     TEXT,
-    date_from  TEXT,
-    date_to    TEXT,
-    sum        REAL NOT NULL,
-    percent    REAL NOT NULL,
-    amount     REAL NOT NULL,
-    accrued_at TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS agent_commissions_source ON agent_commissions (source_id);
-  CREATE TABLE IF NOT EXISTS agent_payouts (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    source_id  INTEGER NOT NULL,
-    amount     REAL NOT NULL,
-    paid_on    TEXT NOT NULL,
-    method     TEXT,
-    note       TEXT,
-    by_email   TEXT,
-    by_name    TEXT,
-    created_at TEXT NOT NULL
-  );
-`);
-
 const q = {
   requests: db.raw.prepare(`SELECT * FROM requests WHERE source_ref = ? AND (kind IS NULL OR kind != 'question')
     ORDER BY id DESC LIMIT 500`),
