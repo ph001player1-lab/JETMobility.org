@@ -2516,6 +2516,7 @@ function applyState(st) {
     if (e.type === 'photo' && e.plate) SHOTS.set(plateKey(e.plate), Date.parse(e.at));
     const [text, src, icon] = eventText(e);
     feed(text, src, icon, e.at);
+    if (!silent) emoEvent(e, fresh);
     if (!silent) playEvent(e);
     // открыли игру сразу после заявки агента (5 минут) — клиент всё равно приезжает и ждёт, пока её возьмут
     else if (firstSync && e.type === 'request' && /agent|partner/i.test(e.channel || '') && nowMs() - Date.parse(e.at) < 5 * 60000
@@ -3884,10 +3885,12 @@ async function pollDesk() {
     const keys = errs.map((x) => `${x.code || x.title}|${x.plate || ''}`);
     if (DESK.errKeys) errs.forEach((x, i) => {
       if (DESK.errKeys.has(keys[i])) return;
+      emo('error', { key: 'error' });
       const v = x.plate ? vehByPlate(x.plate) : null;
       anim('alarm', v ? `veh${v.id}` : `err${keys[i]}`, x, () => alarmAt(v, v ? trRu('просрочка') : String(inboxText(x)[2] || trRu('ошибка')).slice(0, 28)));
     });
     DESK.errKeys = new Set(keys);
+    emoDesk(DESK.data);
     if (DESK.data.who) DESK.who = DESK.data.who.id;
   } catch (err) {
     DESK.error = trRu('Рабочее место не загрузилось — повторю через минуту.');
@@ -3903,6 +3906,7 @@ function setViewAs(role) {
   DESK.who = null;
   DESK.key = '';
   DESK.errKeys = null;
+  EMO.taskKeys = null; EMO.waitSeen = null;
   ALERT.seen = null;
   pollDesk();
   resyncWorld();
@@ -5022,6 +5026,140 @@ function exitCity() {
   centerOn(ANNEX.x, 10.6);
 }
 
+/* ---------- «эмоциональный режим»: сценки с персонажами поверх блоков (emo.js) ----------
+ * Переключатель в шапке вместо «к офису»; выбор хранится у каждого сотрудника (личные настройки).
+ * Только настоящие события: новая заявка, заявку взяли, задача мне, заявка ждёт 15 / 40 / 60 мин, новая ошибка,
+ * выдача, возврат. Одна сценка за раз; событий много — показываем самое важное, лишние не копятся.
+ * Частота — как у анимаций: все / только важные / выкл.; на телефоне — короче и мельче. */
+const EMO = { mode: 'standard', mod: null, loading: false, failed: false, queue: [], playing: null, log: [], taskKeys: null, waitSeen: null, dbg: 0 };
+const EMO_PRI = { error: 0, new: 1, task: 2, taken: 3, done: 4, issue: 5, wait: 6 };
+const EMO_IMPORTANT = { error: true, new: true, task: true, done: true };
+const EMO_TTL = 90e3;     // не успели показать за полторы минуты — уже не новость
+const emoOn = () => EMO.mode === 'emotional' && S.anim !== 'off';
+function setEmoMode(mode, save) {
+  EMO.mode = mode === 'emotional' ? 'emotional' : 'standard';
+  const btn = root && root.querySelector('[data-gm-act="emo"]');
+  if (btn) btn.setAttribute('aria-pressed', String(EMO.mode === 'emotional'));
+  if (EMO.mode === 'emotional') emoLoad();
+  else { EMO.queue.length = 0; if (EMO.mod) EMO.mod.stop(); }
+  if (!save) return;
+  gameToast(EMO.mode === 'emotional' ? `🎭 ${trRu('Эмоциональный режим: сценки по настоящим событиям портала')}` : `📋 ${trRu('Стандартный режим')}`);
+  if (portal && portal.setEmoMode) portal.setEmoMode(EMO.mode).catch(() => {});
+}
+function emoLoad() {
+  if (EMO.mod || EMO.loading || EMO.failed || !root) return;
+  EMO.loading = true;
+  import('./emo.js?v=1').then((m) => {
+    EMO.loading = false;
+    if (!root) return;
+    EMO.mod = m.createEmo({ host: root.querySelector('.gm-stage') || root, phone: PHONE });
+    emoPump();
+  }).catch(() => { EMO.loading = false; EMO.failed = true; });
+}
+/** В очередь: key — одно и то же событие (новая заявка → её взяли: остаётся последнее) */
+function emo(kind, data = {}) {
+  if (!emoOn() || (S.anim === 'important' && !EMO_IMPORTANT[kind])) return false;
+  const key = data.key || kind;
+  const i = EMO.queue.findIndex((q) => q.key === key);
+  if (i >= 0) EMO.queue.splice(i, 1);
+  EMO.queue.push({ kind, key, data, at: Date.now() });
+  EMO.queue.sort((a, b) => EMO_PRI[a.kind] - EMO_PRI[b.kind] || a.at - b.at);
+  if (EMO.queue.length > 3) EMO.queue.length = 3;
+  emoPump();
+  return true;
+}
+function emoPump() {
+  if (EMO.playing || !EMO.queue.length || !emoOn()) return;
+  if (!EMO.mod) { emoLoad(); return; }
+  if (document.hidden || CITY.open || !root || !root.isConnected) return;
+  const now = Date.now();
+  const fresh = EMO.queue.filter((q) => now - q.at <= EMO_TTL);
+  EMO.queue.length = 0;
+  EMO.queue.push(...fresh);
+  const q = EMO.queue.shift();
+  if (!q) return;
+  EMO.playing = q.kind;
+  EMO.log.push(q.kind); if (EMO.log.length > 30) EMO.log.shift();
+  EMO.mod.play(q.kind, q.data, emoWhere(q.data)).then(() => { EMO.playing = null; setTimeout(emoPump, 400); });
+}
+/** Где сейчас блоки — прямоугольники относительно сцены игры (невидимое — null) */
+function emoWhere(d = {}) {
+  const stage = root.querySelector('.gm-stage');
+  const sr = stage.getBoundingClientRect();
+  const rel = (el) => {
+    if (!el || el.closest('[hidden]')) return null;
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return null;
+    const o = { left: r.left - sr.left, top: r.top - sr.top, width: r.width, height: r.height };
+    o.right = o.left + o.width; o.bottom = o.top + o.height;
+    return o.right < 0 || o.left > sr.width || o.bottom < 0 || o.top > sr.height ? null : o;
+  };
+  const q = (sel) => rel(root.querySelector(sel));
+  const panel = q('[data-gm-panel]');
+  // плитка или карточка в прокрутке панели — только если видна в её окне
+  const inPanel = (sel) => { const r = q(sel); return r && panel && r.top >= panel.top - 2 && r.bottom <= panel.bottom + 2 ? r : null; };
+  const tile = {};
+  for (const k of ['new', 'work', 'rent', 'done']) tile[k] = inPanel(`[data-gm-panel] [data-gm-crm-tile="${k}"]`);
+  // «Входящие»: от первой до последней видимой плашки
+  const ins = [...root.querySelectorAll('[data-gm-inbox] .gm-in')].map(rel).filter(Boolean);
+  const inbox = ins.length ? ins.reduce((a, b) => { const o = { left: Math.min(a.left, b.left), top: Math.min(a.top, b.top), right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom) }; o.width = o.right - o.left; o.height = o.bottom - o.top; return o; }) : null;
+  let door = null;
+  if (ANNEX.hit) {
+    const cr = root.querySelector('.gm-cv').getBoundingClientRect();
+    const p = scr([ANNEX.sx, ANNEX.hit[3]]);
+    door = { x: cr.left - sr.left + p[0], y: cr.top - sr.top + p[1] };
+  }
+  return {
+    W: sr.width, H: sr.height, panel, tile, inbox, door,
+    head: q('.gm-top'), dash: q('[data-gm-dash]'), list: q('[data-gm-panel] .gm-crm-list'),
+    card: d.id ? inPanel(`[data-gm-panel] [data-gm-rq="${d.id}"]`) : null,
+    lamps: q('[data-gm-dash] .gm-g--lamps'),
+    money: scope.cash ? q('[data-gm-money]') : null   // деньги в сценке — только тем, кому они видны
+  };
+}
+const crmItem = (id) => (DESK.data && DESK.data.panel && DESK.data.panel.crm ? DESK.data.panel.crm.items.find((x) => x.id === id) : null);
+function emoCard(id, ch, what) {
+  const x = crmItem(id);
+  return { id, no: `№${id}`, ch: `${CH_SHORT[ch] || ch || ''}${x && x.client ? ` · ${x.client}` : ''}`, what: (x && x.what) || what || trRu('без модели') };
+}
+/** События ленты → сценки (зовётся до playEvent: у машины ещё прежний статус) */
+function emoEvent(e, batch) {
+  if (!emoOn()) return;
+  if (e.type === 'request') emo('new', { key: `rq${e.requestId}`, ...emoCard(e.requestId, e.channel, e.what) });
+  else if (e.type === 'request_taken') emo('taken', { key: `rq${e.requestId}`, ...emoCard(e.requestId, e.channel, '') });
+  else if (e.type === 'status' && !e.cancelled && e.status === 'rent') emo('issue', { key: `veh${plateKey(e.plate)}` });
+  else if (e.type === 'status' && !e.cancelled && e.status === 'free') {
+    const v = vehByPlate(e.plate);
+    if (v && v.status !== 'rent') return;    // из ремонта или снятая бронь — это не возврат
+    // деньги этой машины в той же пачке событий — монеты в кассу (только если деньги видны)
+    const thb = scope.cash ? batch.filter((m) => m.type === 'money' && m.dir !== 'out' && m.plate && plateKey(m.plate) === plateKey(e.plate)).reduce((n, m) => n + (Number(m.thb) || 0), 0) : 0;
+    emo('done', { key: `veh${plateKey(e.plate)}`, thb, thbText: thb ? `+${money(thb)}` : '' });
+  }
+}
+/** Рабочее место обновилось: новая задача мне, заявка ждёт 15 / 40 / 60 минут */
+function emoDesk(d) {
+  const tasks = (d.inbox || []).filter((x) => x.kind === 'task');
+  if (EMO.taskKeys) {
+    const nt = tasks.find((x) => !EMO.taskKeys.has(String(x.id)));
+    if (nt) emo('task', { key: `task${nt.id}`, to: d.role === 'service' ? 'mech' : 'manager',
+      paper: [`${trRu('Задача')}${nt.from ? ` · ${trRu('от')} ${nt.from}` : ''}`, nt.title || '', nt.due ? `${trRu('срок')} ${dmShort(nt.due)}` : ''] });
+  }
+  EMO.taskKeys = new Set(tasks.map((x) => String(x.id)));
+  const c = d.panel && d.panel.crm;
+  const waiting = c ? c.items.filter((x) => x.stage === 'new') : [];
+  const lvl = (age) => (age >= 60 ? 3 : age >= 40 ? 2 : age >= 15 ? 1 : 0);
+  const seen = EMO.waitSeen;
+  if (seen) {
+    let best = null;
+    for (const x of waiting) {
+      const l = lvl(x.age);
+      if (l > (seen.get(x.id) || 0) && (!best || l > best.l || (l === best.l && x.age > best.x.age))) best = { x, l };
+    }
+    if (best) emo('wait', { key: `wait${best.x.id}`, id: best.x.id, level: best.l, ageText: `${trRu('ждёт')} ${ageStr(best.x.age)}` });
+  }
+  EMO.waitSeen = new Map(waiting.map((x) => [x.id, Math.max(lvl(x.age), (seen && seen.get(x.id)) || 0)]));
+}
+
 /* ---------- кадр ---------- */
 let last = 0, looping = false;
 /** Телефон в 3D и всё спокойно — этот кадр пропускаем (рисуем через один) */
@@ -5045,7 +5183,7 @@ function frame(ts) {
   updateFx(dt);
   if (CITY.open) return;   // в серверной карта игры не рисуется
   render();
-  if (S.rt - hudT > 0.5) { hudT = S.rt; hud(); }
+  if (S.rt - hudT > 0.5) { hudT = S.rt; hud(); if (EMO.queue.length && !EMO.playing) emoPump(); }
 }
 
 /* ---------- сборка и подключение к вкладке ---------- */
@@ -5058,7 +5196,7 @@ const TEMPLATE = `
       <div class="gm-box gm-asbar" data-gm-asbar hidden></div>
       <div class="gm-box gm-money" data-gm-money hidden></div>
       <div class="gm-box gm-clock"><b data-gm-clock>--:--</b><span data-gm-sync hidden></span></div>
-      <button type="button" class="gm-box gm-ico" data-gm-act="office" title="${trRu('К офису')}" aria-label="${trRu('К офису')}">🏢</button>
+      <button type="button" class="gm-box gm-emo" data-gm-act="emo" aria-pressed="false" title="${trRu('Режим: стандартный или эмоциональный — сценки с персонажами по настоящим событиям портала')}"><span class="gm-emo-a">📋<b> ${trRu('Стандартный')}</b></span><span class="gm-emo-b">🎭<b> ${trRu('Эмоциональный')}</b></span></button>
       <button type="button" class="gm-box gm-ico" data-gm-act="finance" title="${trRu('К финансам')}" aria-label="${trRu('К финансам')}" hidden>💰</button>
       <button type="button" class="gm-box gm-ico" data-gm-act="labels" title="${trRu('Таблички: только важные')}" aria-label="${trRu('Таблички: только важные')}">⚠️</button>
       <button type="button" class="gm-box gm-ico gm-gfx" data-gm-act="gfx" aria-pressed="false" title="${trRu('Графика: новая (3D) или старая (2D)')}" aria-label="${trRu('Графика: новая (3D) или старая (2D)')}">2D</button>
@@ -5147,7 +5285,7 @@ function build() {
     if (!act) return;
     const k = act.dataset.gmAct;
     if (k === 'skip') skipIntro();
-    else if (k === 'office') centerOn(16.5, 13.5);
+    else if (k === 'emo') setEmoMode(EMO.mode === 'emotional' ? 'standard' : 'emotional', true);
     else if (k === 'layout') { if (LAY.edit) layExit(); else layEnter(); }
     else if (k === 'finance') { if (S.zoom < 2) zoomAt(cssW / 2, cssH / 2, 2); centerOn(26.5, 13.4); }
     else if (k === 'panel') root.querySelector('[data-gm-panel]').classList.toggle('gm-open');
@@ -5192,6 +5330,7 @@ function build() {
 /** Режим анимаций — из личных настроек (их задаёт админ в «Настройках» → «Вид портала») */
 function setAnimMode(mode) {
   S.anim = ANIM_MODES[mode] ? mode : 'all';
+  if (S.anim === 'off') { EMO.queue.length = 0; if (EMO.mod) EMO.mod.stop(); }
   if (S.anim === 'off') { AQ.length = 0; FLY.length = 0; FX.length = 0; FLOAT.length = 0; FLASH.length = 0; for (const a of PEOPLE) a.bubble = null; BOT.bubble = null; }
 }
 /** Таблички: кнопка 🏷️ в шапке; toast — коротко показать, что выбрано */
@@ -5218,6 +5357,7 @@ function mount(view, api) {
   if (root.parentNode !== view) { view.innerHTML = ''; view.append(root); }
   setAnimMode(portal && portal.animMode ? portal.animMode() : S.anim);
   setLabelsMode(portal && portal.labelsMode ? portal.labelsMode() : S.labels, false);
+  setEmoMode(portal && portal.emoMode ? portal.emoMode() : EMO.mode, false);
   resize();
   layoutHud();
   if (!started) {
@@ -5252,8 +5392,9 @@ const debugState = () => ({
   people: PEOPLE.filter((a) => a.present && !a.hidden).map((a) => ({ kind: a.kind, sid: a.sid || null, state: a.state, pose: a.pose, busy: a.busy ? a.busy.name : null, x: +a.x.toFixed(2), y: +a.y.toFixed(2), req: a.req || null })),
   temp: VEH.filter((v) => v.temp).map((v) => ({ id: v.id, x: +v.x.toFixed(2), y: +v.y.toFixed(2) })),
   safes: { ...S.safes }, money: Boolean(finInfo),
-  annex: { door: ANNEX.hit, admin: annexAdminHere() }, city: CITY.open && CITY.mod ? CITY.mod.info() : null
+  annex: { door: ANNEX.hit, admin: annexAdminHere() }, city: CITY.open && CITY.mod ? CITY.mod.info() : null,
+  emo: { mode: EMO.mode, ready: Boolean(EMO.mod), playing: EMO.mod ? EMO.mod.kind() : null, queue: EMO.queue.map((q) => q.kind), log: EMO.log.slice() }
 });
 // focus — открыть карточку машины по номеру (для тестов и ссылок из портала)
-window.STAFF_GAME = { mount, debugState, debugCity: (open) => (open ? enterCity() : exitCity()), debugAnnexPoint: () => { const h = ANNEX.hit; return h ? scr([(h[0] + h[2]) / 2, (h[1] + h[3]) / 2]) : null; }, focus: (plate) => focusVehicle(plate), debugView: (x, y, z, clean) => { S.zoom = clamp(z || S.zoom, 1, 4); S.noLabels = Boolean(clean); centerOn(x, y); }, debugTile: (x, y) => tAt(x, y), debugSprite: (body, color, dir, sgn, r) => vehSprite(body, color, dir, sgn, r).toDataURL() };
+window.STAFF_GAME = { mount, debugState, debugEmo: (kind, data) => emo(kind, { key: `dbg${++EMO.dbg}`, ...(data || {}) }), debugEmoStill: (kind, data, k) => (EMO.mod ? EMO.mod.still(kind, { key: 'still', ...(data || {}) }, emoWhere(data || {}), k) : false), debugCity: (open) => (open ? enterCity() : exitCity()), debugAnnexPoint: () => { const h = ANNEX.hit; return h ? scr([(h[0] + h[2]) / 2, (h[1] + h[3]) / 2]) : null; }, focus: (plate) => focusVehicle(plate), debugView: (x, y, z, clean) => { S.zoom = clamp(z || S.zoom, 1, 4); S.noLabels = Boolean(clean); centerOn(x, y); }, debugTile: (x, y) => tAt(x, y), debugSprite: (body, color, dir, sgn, r) => vehSprite(body, color, dir, sgn, r).toDataURL() };
 })();

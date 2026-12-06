@@ -34,7 +34,7 @@ export default [
   },
   {
     // Новая графика игры — ES-модуль (грузится через import() только во вкладке «Игра»)
-    files: ['web/staff/game3d.js', 'web/staff/gamecity.js'],
+    files: ['web/staff/game3d.js', 'web/staff/gamecity.js', 'web/staff/emo.js'],
     languageOptions: { ecmaVersion: 2025, sourceType: 'module', globals: { ...globals.browser } },
     rules
   }

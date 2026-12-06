@@ -8,6 +8,8 @@
  *   anim:      'all'       — все анимации в «Игре» (по умолчанию);
  *              'important' — только важные: деньги, ошибки, клиенты агентов, оплаты инвесторам;
  *              'off'       — без анимаций: техника и люди сразу на своих местах.
+ *   emo:       'standard'  — обычная «Игра» (по умолчанию);
+ *              'emotional' — сценки с персонажами поверх блоков по настоящим событиям (переключатель в шапке игры).
  * Меняет сам сотрудник (в окне помощника) или админ — любому («Настройки» →
  * «Вид портала»).
  * ============================================================================
@@ -22,6 +24,8 @@ const ASSISTANT = ['button', 'bar'];
 const ANIM = ['all', 'important', 'off'];
 // Таблички над техникой и людьми в «Игре» (кнопка 🏷️): все / скрыты / только важные (по умолчанию)
 const LABELS = ['all', 'off', 'important'];
+// «Игра»: стандартный вид или эмоциональный (сценки по событиям)
+const EMO = ['standard', 'emotional'];
 
 const q = {
   get: db.raw.prepare('SELECT prefs FROM staff_prefs WHERE email = ?'),
@@ -32,7 +36,8 @@ const q = {
 export function prefsOf(email) {
   let saved = {};
   try { saved = JSON.parse(q.get.get(String(email || '').toLowerCase())?.prefs || '{}') || {}; } catch { /* по умолчанию */ }
-  return { assistant: ASSISTANT.includes(saved.assistant) ? saved.assistant : 'bar', anim: ANIM.includes(saved.anim) ? saved.anim : 'all', labels: LABELS.includes(saved.labels) ? saved.labels : 'important' };
+  return { assistant: ASSISTANT.includes(saved.assistant) ? saved.assistant : 'bar', anim: ANIM.includes(saved.anim) ? saved.anim : 'all', labels: LABELS.includes(saved.labels) ? saved.labels : 'important',
+    emo: EMO.includes(saved.emo) ? saved.emo : 'standard' };
 }
 
 // Один раз (декабрь 2026): помощник у всех — строкой ввода. Кто захочет кнопку — вернёт её
@@ -64,11 +69,15 @@ function save(email, input, by) {
     if (!LABELS.includes(input.labels)) throw new HttpError(400, 'bad_value');
     next.labels = input.labels;
   }
+  if (input.emo !== undefined) {
+    if (!EMO.includes(input.emo)) throw new HttpError(400, 'bad_value');
+    next.emo = input.emo;
+  }
   q.set.run(String(email).toLowerCase(), JSON.stringify(next), new Date().toISOString(), by);
   return next;
 }
 
-/** POST /api/staff/prefs { assistant, anim, labels } — свои настройки вида */
+/** POST /api/staff/prefs { assistant, anim, labels, emo } — свои настройки вида */
 export async function prefsSelf(staff, req, res) {
   const body = await readJson(req);
   sendJson(res, 200, { prefs: save(staff.email, body, staff.email) });

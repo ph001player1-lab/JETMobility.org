@@ -1156,6 +1156,9 @@
     setAnimMode: async (mode) => { const r = await api('/prefs', { body: { anim: mode } }); if (state.user) state.user.prefs = r.prefs; },
     labelsMode: () => state.user?.prefs?.labels || 'important',
     setLabelsMode: async (mode) => { const r = await api('/prefs', { body: { labels: mode } }); if (state.user) state.user.prefs = r.prefs; },
+    // «Игра»: стандартный или эмоциональный режим (сценки) — у каждого сотрудника свой
+    emoMode: () => state.user?.prefs?.emo || 'standard',
+    setEmoMode: async (mode) => { const r = await api('/prefs', { body: { emo: mode } }); if (state.user) state.user.prefs = r.prefs; },
     // «☕ Перерыв» — свой: персонаж идёт отдохнуть, «Вернулся» — снова за работу
     setBreak: (on) => api('/game/break', { body: { on: Boolean(on) } }),
     takeRequest: async (id) => { await api('/requests/take', { body: { id } }); loadData(); },
@@ -1177,7 +1180,7 @@
     if (gameLoading) return;
     gameLoading = true;
     const script = document.createElement('script');
-    script.src = 'game.js?v=37';
+    script.src = 'game.js?v=38';
     script.onload = () => { gameLoading = false; if (state.tab === 'game' && window.STAFF_GAME) window.STAFF_GAME.mount($('#view'), gamePortal); };
     script.onerror = () => { gameLoading = false; if (state.tab === 'game') $('#view').innerHTML = `<div class="empty">${esc(t('app.loadFailed'))}</div>`; };
     document.head.append(script);

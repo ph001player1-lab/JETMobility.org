@@ -1996,5 +1996,11 @@ window.STAFF_TR.en = {
   "серверная — только для владельца и админа": "server room — owner and admin only",
   "Город модулей работает только в 3D — открываю «Схему»": "The module city needs 3D — opening the \"Scheme\" tab",
   "Заходим в серверную…": "Entering the server room…",
-  "Серверная не открылась": "The server room did not open"
+  "Серверная не открылась": "The server room did not open",
+  "Задача": "Task",
+  "Стандартный": "Standard",
+  "Эмоциональный": "Emotional",
+  "Стандартный режим": "Standard mode",
+  "Эмоциональный режим: сценки по настоящим событиям портала": "Emotional mode: little scenes for real portal events",
+  "Режим: стандартный или эмоциональный — сценки с персонажами по настоящим событиям портала": "Mode: standard or emotional — character scenes for real portal events"
 };
