@@ -279,12 +279,28 @@ function taskItems(staff, now) {
 
 /** Лампочки «ошибки · просрочено · боты»: боты — по факту (бот WhatsApp, наблюдатель группы, рабочая группа) */
 const BOT_DOWN = new Set(['wabotDown', 'wabotUnlinked', 'wabotGroupFailed', 'waDown', 'groupFailed']);
-const lampsOf = (problems, cars) => ({
+const lampsOf = (problems, cars, { bots = true } = {}) => ({
   k: 'lamps',
   errors: problems.filter((p) => p.level === 'error').length,
   overdue: cars.filter((c) => c.overdue).length,
-  botsOk: !problems.some((p) => BOT_DOWN.has(p.code))
+  // Сбой ботов — дело админа и владельца; менеджеру лампочку не показываем
+  ...(bots ? { botsOk: !problems.some((p) => BOT_DOWN.has(p.code)) } : {})
 });
+
+/* Брони и аренды за сегодня — по фактам: брони «＋ Операция» (не отменённые) и выданные договоры */
+let QT = null;
+const qt = () => QT || (QT = {
+  bookings: db.raw.prepare(`SELECT staff_email AS email FROM op_drafts WHERE status = 'done' AND COALESCE(done_at, updated_at) >= ?
+    AND json_extract(form, '$.kind') = 'booking' AND (state IS NULL OR state = 'issued')`),
+  rents: db.raw.prepare(`SELECT e.by_email AS email FROM vehicle_events e JOIN documents d ON d.kind = 'contract' AND d.event_id = e.id
+    WHERE e.kind = 'rent' AND e.undone_at IS NULL AND e.at >= ?`)
+});
+/** email — чьи (null — всех: «смотреть как менеджер») */
+export function dealsToday(since, email = null) {
+  const mine = (rows) => rows.filter((r) => !email || String(r.email || '').toLowerCase() === email.toLowerCase()).length;
+  const from = new Date(since).toISOString();
+  return { bookings: mine(qt().bookings.all(from)), rents: mine(qt().rents.all(from)) };
+}
 /** Ошибки, которые надо исправить (заявки — не здесь: они у менеджера отдельными карточками) */
 const errorItems = (problems) => problemItems(problems.filter((p) => p.level === 'error' && p.group !== 'requests'), null, 3);
 
@@ -348,7 +364,7 @@ async function managerDesk(staff, ctx) {
   // Ответ клиенту — только рабочие часы (10:00–19:00), как в «Обзоре»: заявка, пришедшая ночью и взятая утром, — не «10 часов ожидания»
   const answer = takenToday.length
     ? Math.round(takenToday.reduce((s, x) => s + workingMinutes(Date.parse(x.r.created_at), Date.parse(x.r.taken_at)), 0) / takenToday.length) : null;
-  const bookedToday = deals.filter((x) => mineOf(x) && x.deal.booking?.at && Date.parse(x.deal.booking.at) >= today).length;
+  const made = await safe('dealsToday', () => dealsToday(today, viewAs ? null : staff.email), { bookings: 0, rents: 0 });
   const free = { car: 0, scooter: 0, moto: 0 };
   for (const c of cars) if (c.status === 'free') free[typeOf(c.type)]++;
   const withClients = can(staff, 'clients.view');
@@ -372,9 +388,9 @@ async function managerDesk(staff, ctx) {
     },
     gauges: [
       { k: 'answer', v: answer },
-      { k: 'bookedToday', v: bookedToday, of: takenToday.length },
+      { k: 'bookedToday', v: made.bookings, rent: made.rents },
       // «Свободно сейчас» убрали: оно есть в блоке «Парк» слева; вместо — общая цифра ошибок
-      lampsOf(problems, cars),
+      lampsOf(problems, cars, { bots: false }),
       { k: 'ahead', days: ahead }
     ]
   };

@@ -1809,6 +1809,8 @@ window.STAFF_TR.en = {
   "Ответ клиенту": "Reply to client",
   "цель — до 10 мин": "target — under 10 min",
   "Брони сегодня": "Bookings today",
+  "Брони и аренды сегодня": "Bookings and rentals today",
+  "аренды": "rentals",
   "из взятых": "of taken",
   "В ремонте": "In repair",
   "Деньги на руках": "Cash on hand",

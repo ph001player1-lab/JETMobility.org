@@ -4268,9 +4268,9 @@ function gaugeHtml(g) {
     case 'profitToday': return num(trRu('Прибыль сегодня'), signedMoney(g.v), '', g.v < 0 ? 'gm-neg' : 'gm-pos');
     case 'safeOp': return num(trRu('Сейф 1 · касса'), money(g.v));
     case 'safeDep': return num(trRu('Сейф 2 · залоги'), money(g.v));
-    case 'lamps': return `<div class="gm-g gm-g--lamps"><span class="gm-l${g.errors ? ' gm-l--bad' : ''}"><i></i>${trRu('ошибки')} ${g.errors}</span><span class="gm-l${g.overdue ? ' gm-l--bad' : ''}"><i></i>${trRu('просрочено')} ${g.overdue}</span>${g.botsOk === false ? `<span class="gm-l gm-l--bad"><i></i>${trRu('боты: сбой')}</span>` : `<span class="gm-l gm-l--ok"><i></i>${trRu('боты работают')}</span>`}</div>`;
+    case 'lamps': return `<div class="gm-g gm-g--lamps"><span class="gm-l${g.errors ? ' gm-l--bad' : ''}"><i></i>${trRu('ошибки')} ${g.errors}</span><span class="gm-l${g.overdue ? ' gm-l--bad' : ''}"><i></i>${trRu('просрочено')} ${g.overdue}</span>${g.botsOk === undefined ? '' : g.botsOk ? `<span class="gm-l gm-l--ok"><i></i>${trRu('боты работают')}</span>` : `<span class="gm-l gm-l--bad"><i></i>${trRu('боты: сбой')}</span>`}</div>`;
     case 'answer': return num(trRu('Ответ клиенту'), g.v === null ? '—' : ageStr(g.v), trRu('цель — до 10 мин'), g.v !== null && g.v > 10 ? 'gm-neg' : 'gm-pos');
-    case 'bookedToday': return num(trRu('Брони сегодня'), `${g.v}`, g.of ? `${trRu('из взятых')} ${g.of}` : '');
+    case 'bookedToday': return num(trRu('Брони и аренды сегодня'), `${g.v} · ${g.rent ?? 0}`, `${trRu('брони')} ${g.v} · ${trRu('аренды')} ${g.rent ?? 0}`);
     case 'free': return num(trRu('Свободно сейчас'), `${g.car + g.scooter + g.moto}`, `🚗 ${g.car} · 🛵 ${g.scooter} · 🏍 ${g.moto}`);
     case 'ahead': return aheadHtml(g);
     case 'inRepair': return num(trRu('В ремонте'), `${g.v}`);

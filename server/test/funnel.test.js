@@ -38,3 +38,24 @@ test('за неделю попадает и позавчерашнее', () => {
   assert.equal(f.counts.new, 4);
   assert.equal(f.counts.work, 3);
 });
+
+test('«Брони и аренды сегодня» — по фактам: брони «＋ Операция» без отменённых, выданные договоры; продление не считаем', async () => {
+  const db = await import('../src/db.js');
+  const { dealsToday } = await import('../src/gameDesk.js');
+  const op = db.raw.prepare("INSERT INTO op_drafts (staff_email, form, status, created_at, updated_at, done_at, state) VALUES (?, ?, 'done', ?, ?, ?, ?)");
+  const booking = JSON.stringify({ kind: 'booking' });
+  op.run('nic@test', booking, t(3), t(3), t(3), null);          // бронь сегодня
+  op.run('nic@test', booking, t(4), t(4), t(4), 'issued');      // бронь сегодня, уже выдана — тоже бронь дня
+  op.run('nic@test', booking, t(5), t(5), t(5), 'cancelled');   // отменена — не считаем
+  op.run('nic@test', booking, y, y, y, null);                   // позавчера
+  op.run('bo@test', booking, t(6), t(6), t(6), null);           // бронь другого менеджера
+  op.run('nic@test', JSON.stringify({ kind: 'extend' }), t(6), t(6), t(6), null);
+  const ev = db.raw.prepare("INSERT INTO vehicle_events (plate_key, plate, kind, by_email, at, undone_at) VALUES ('1', '1', ?, ?, ?, ?)");
+  const doc = db.raw.prepare("INSERT INTO documents (kind, number, created_at, updated_at, event_id) VALUES ('contract', ?, ?, ?, ?)");
+  doc.run('C-1', t(3), t(3), Number(ev.run('rent', 'nic@test', t(3), null).lastInsertRowid));   // выдал сегодня
+  doc.run('C-2', t(4), t(4), Number(ev.run('rent', 'nic@test', t(4), t(5)).lastInsertRowid));   // выдачу отменили
+  doc.run('C-3', y, y, Number(ev.run('rent', 'bo@test', t(5), null).lastInsertRowid));       // выдал другой
+  ev.run('rent', 'nic@test', t(6), null);                                                   // продление: событие без своего договора
+  assert.deepEqual(dealsToday(from, 'nic@test'), { bookings: 2, rents: 1 });
+  assert.deepEqual(dealsToday(from), { bookings: 3, rents: 2 }, '«смотреть как менеджер» — все');
+});
