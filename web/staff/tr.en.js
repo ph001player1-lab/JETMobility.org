@@ -1988,5 +1988,13 @@ window.STAFF_TR.en = {
   "Открыть карточку": "Open the card",
   "Сохранено: статус проверен": "Saved: status checked",
   "выдач": "pickups",
-  "возвратов": "returns"
+  "возвратов": "returns",
+  "в пристройке": "in the annex",
+  "серверная": "server room",
+  "Здесь работает админ. Внутри — «город модулей»: части системы, связи и настоящие вызовы. Нажмите — войти.": "The admin works here. Inside is the \"module city\": parts of the system, links and real calls. Click to enter.",
+  "Вход только для владельца и админа.": "Owner and admin only.",
+  "серверная — только для владельца и админа": "server room — owner and admin only",
+  "Город модулей работает только в 3D — открываю «Схему»": "The module city needs 3D — opening the \"Scheme\" tab",
+  "Заходим в серверную…": "Entering the server room…",
+  "Серверная не открылась": "The server room did not open"
 };

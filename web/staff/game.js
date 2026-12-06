@@ -711,7 +711,7 @@ function wall(x0, y0, x1, y1, h, color, cap, depth, extra = {}) {
   });
 }
 // офис (x 11–21) и финансы (x 22–28): задние стены высокие, передние — низкие (разрез, как в «домиках»)
-for (let x = 11; x <= 28; x++) wall(x, 10, x + 1, 10, 30, OFFICE.L, OFFICE.cap, x + 10.45, { window: x === 12 || x === 18 });
+for (let x = 11; x <= 28; x++) if (x !== 19) wall(x, 10, x + 1, 10, 30, OFFICE.L, OFFICE.cap, x + 10.45, { window: x === 12 || x === 18 });
 for (let y = 10; y <= 15; y++) wall(11, y, 11, y + 1, 30, OFFICE.R, OFFICE.cap, 11 + y + 0.45, { window: y === 12 });
 for (let x = 11; x <= 28; x++) if (x !== 16) wall(x, 16, x + 1, 16, 7, OFFICE.L, OFFICE.cap, x + 16.5);
 for (let y = 10; y <= 15; y++) wall(29, y, 29, y + 1, 7, OFFICE.R, OFFICE.cap, 29 + y + 0.5);
@@ -736,6 +736,47 @@ addObj({
     b.globalAlpha = 1;
     poly([up(p1, 22), up(p2, 22), up(p2, 26), up(p1, 26)], OFFICE.cap);
     px(p1[0], p1[1] - 26, 2, 26, '#8d7a5a'); px(p2[0] - 2, p2[1] - 26, 2, 26, '#8d7a5a');
+  }
+});
+
+/* ---------- пристройка админа за задней стеной и дверь «STAFF ONLY» в стене зала (x 19–20) ----------
+ * Админ работает там (его не видно), в зал выходит через эту дверь по своим делам.
+ * Нажали на дверь — владелец и админ попадают в «город модулей» (серверная: части системы и связи). */
+const ANNEX = { x: 19.5, y: 9.0, lx: 2.4, ly: 1.9, h: 40, hit: null, sx: 0, headY: 0 };
+const inAnnexP = (p) => p[1] < 9.99 && p[1] > 7.9 && p[0] > ANNEX.x - ANNEX.lx / 2 - 0.1 && p[0] < ANNEX.x + ANNEX.lx / 2 + 0.1;
+const inAnnex = (a) => inAnnexP([a.x, a.y]);
+addObj({ x: ANNEX.x, y: ANNEX.y, depth: 27.6, k3: { t: 'annex', x: ANNEX.x, y: ANNEX.y, lx: ANNEX.lx, ly: ANNEX.ly, h: ANNEX.h }, draw() {
+  isoBox(ANNEX.x, ANNEX.y, ANNEX.lx, ANNEX.ly, ANNEX.h, '#d6cfc1', '#e9e2d4', '#cfc6b4');
+  isoBox(ANNEX.x, ANNEX.y, ANNEX.lx + 0.1, ANNEX.ly + 0.1, 2.5, OFFICE.cap, shade(OFFICE.cap, 0.84), shade(OFFICE.cap, 0.7), ANNEX.h);
+} });
+addObj({
+  x: 19.5, y: 10, depth: 29.45, k3: { t: 'staffdoor', x0: 19, x1: 20, y: 10, h: 30 }, hit2d: true,
+  draw() {
+    const p1 = iso(19, 10), p2 = iso(20, 10);
+    const at = (k) => [lerp(p1[0], p2[0], k), lerp(p1[1], p2[1], k)];
+    poly([p1, p2, up(p2, 30), up(p1, 30)], OFFICE.L);
+    poly([up(p1, 30), up(p2, 30), up(p2, 32), up(p1, 32)], OFFICE.cap);
+    // проём: за дверью тёмная комната, светится экран
+    const a = at(0.1), c = at(0.9);
+    poly([a, c, up(c, 22), up(a, 22)], '#0d1219');
+    const s0 = at(0.5), s1 = at(0.72);
+    poly([up(s0, 9), up(s1, 9), up(s1, 13), up(s0, 13)], '#38bdf8');
+    // дверь открыта в зал
+    const h0 = iso(19.1, 10.02), h1 = iso(19.28, 10.82);
+    poly([h0, h1, up(h1, 22), up(h0, 22)], '#3d5a80');
+    px(a[0] - 1, a[1] - 23, 2, 23, '#4a5059'); px(c[0] - 1, c[1] - 23, 2, 23, '#4a5059');
+    // табличка над дверью
+    const mid = at(0.5);
+    // две строки — табличка не шире двери
+    b.font = 'bold 5px sans-serif';
+    const w = Math.ceil(Math.max(b.measureText('STAFF').width, b.measureText('ONLY').width)) + 5;
+    const x0 = Math.round(mid[0] - w / 2), y0 = Math.round(mid[1] - 35);
+    px(x0, y0, w, 12, '#b91c1c');
+    b.fillStyle = '#fff'; b.textAlign = 'center';
+    b.fillText('STAFF', mid[0], y0 + 5.5); b.fillText('ONLY', mid[0], y0 + 10.8);
+    b.textAlign = 'left';
+    ANNEX.sx = mid[0]; ANNEX.headY = y0 - 2;
+    ANNEX.hit = [Math.min(p1[0], x0) - 2, y0 - 2, Math.max(p2[0], x0 + w) + 2, Math.max(p1[1], p2[1]) + 2];
   }
 });
 
@@ -1002,7 +1043,7 @@ const WE = {
   BW1: ['DWW', 'GAS', 'BL1', 'BW2'], BW2: ['BW1', 'BL2', 'BW3'], BW3: ['BW2', 'BL3', 'BW4'], BW4: ['BW3', 'BL4'],
   RX: ['GT', 'BE'], BE: ['RX']
 };
-const zoneOf = (p) => (p[0] >= 11 && p[0] < 29 && p[1] >= 10 && p[1] < 16 ? 'office'
+const zoneOf = (p) => ((p[0] >= 11 && p[0] < 29 && p[1] >= 10 && p[1] < 16) || inAnnexP(p) ? 'office'
   : p[0] >= 11 && p[0] < 17 && p[1] >= 20 && p[1] < 25 ? 'garage'
     : p[0] >= 58.5 ? 'beach' : 'out');
 function nearestWN(p) {
@@ -1019,6 +1060,8 @@ function deskGap(x) {
 // Внутри офиса ходим через проход (y = 12.65), а не сквозь столы и стойку
 function officeToAisle(p) {
   const pts = [];
+  // из пристройки — через дверь «STAFF ONLY» прямо в проход
+  if (inAnnexP(p)) return [[ANNEX.x, 9.7], [ANNEX.x, 12.65]];
   if (p[0] > 21.9) { if (p[1] < 14.2) pts.push([23.0, p[1]]); pts.push([22.8, 14.75], [21.6, 15.1]); }
   else if (p[1] < 11.15) { const x = deskGap(p[0]); pts.push([x, 10.95], [x, 12.65]); }
   else if (p[1] < 12.4) pts.push([p[0] + 0.6 > 21.4 ? p[0] - 0.6 : p[0] + 0.6, 12.65]);
@@ -1368,7 +1411,10 @@ function lookFor(s) {
 }
 function assignHomes() {
   const groups = {};
-  for (const a of staffList().sort((p, q) => p.sid - q.sid)) (groups[officeRole(a.role) ? 'manager' : a.role] ||= []).push(a);
+  // Первый админ работает в пристройке за дверью «STAFF ONLY»; в зал выходит по своим делам
+  const annexAdmin = staffList().filter((a) => a.role === 'admin').sort((p, q) => p.sid - q.sid)[0] || null;
+  if (annexAdmin) annexAdmin.home = { p: [ANNEX.x + 0.3, ANNEX.y + 0.2], pose: 'stand', face: 1, annex: true };
+  for (const a of staffList().sort((p, q) => p.sid - q.sid)) if (a !== annexAdmin) (groups[officeRole(a.role) ? 'manager' : a.role] ||= []).push(a);
   (groups.manager || []).forEach((a, i) => {
     if (i < DESK_X.length) { const x = DESK_X[i]; a.home = { p: [x, 10.8], via: [deskGap(x), 10.95], pose: 'sit', face: i % 2 ? -1 : 1, desk: `d${i + 1}`, client: [x, 12.2] }; }
     else { const x = 19.1 + ((i - 3) % 2) * 0.6; a.home = { p: [x, 13.75], pose: 'stand', face: 1, client: [x, 14.95] }; }   // за стойкой ресепшн
@@ -2789,7 +2835,7 @@ function start3d() {
   if (!webglOk()) { G3.state = 'failed'; G3.why = 'webgl'; gfxButton(); return; }
   G3.state = 'loading';
   gfxButton();
-  import('./game3d.js?v=4').then((m) => {
+  import('./game3d.js?v=6').then((m) => {
     if (!G3.want || G3.state !== 'loading' || !stage) { if (G3.state === 'loading') G3.state = 'off'; gfxButton(); return; }
     G3.mod = m.create3d({ stage, before: cv, world: world3d(), onLost: () => fail3d('lost') });
     G3.mod.resize(cssW, cssH, DPR);
@@ -2837,7 +2883,7 @@ function people3d() {
       skin: L.skin, hair: L.hair, shirt: L.shirt, pants: L.pants, hat: L.hat || null, glasses: Boolean(L.glasses),
       desk: Boolean(a.home && a.home.desk && pose === 'sit' && atHome(a) && DESKS[a.home.desk].on), ...extra });
   };
-  for (const a of PEOPLE) if (a.present && !a.hidden) put(a, isWater(tAt(Math.floor(a.x), Math.floor(a.y))) ? 'swim' : a.pose);
+  for (const a of PEOPLE) if (a.present && !a.hidden && !inAnnex(a)) put(a, isWater(tAt(Math.floor(a.x), Math.floor(a.y))) ? 'swim' : a.pose);
   for (const v of VEH) if (!v.hidden && v.rider) put(v.rider, 'ride', { ride: v.id, moving: false });
   return out;
 }
@@ -2907,7 +2953,7 @@ function render() {
   const list = [];
   for (const o of objs) { if (d3 && o.k3 !== undefined) continue; const p = iso(o.x, o.y); if (vis(p[0], p[1])) list.push({ d: o.depth, o }); }
   for (const v of VEH) if (!v.hidden) list.push({ d: v.x + v.y + (LIFT.v === v ? 0.3 : 0), v });
-  for (const a of PEOPLE) if (a.present && !a.hidden) list.push({ d: a.x + a.y + 0.02, a });
+  for (const a of PEOPLE) if (a.present && !a.hidden && !inAnnex(a)) list.push({ d: a.x + a.y + 0.02, a });
   if (TUMBLE.active) list.push({ d: TUMBLE.x + TUMBLE.y, t: TUMBLE });
   list.sort((p, q) => p.d - q.d);
   for (const it of list) {
@@ -3014,7 +3060,7 @@ function textW(font, text) {
 /** Длинную модель — в две строки примерно поровну (чтобы рамка была ближе к 16:9) */
 function wrap2(font, text, max) {
   if (textW(font, text) <= max || !/\s/.test(text)) return [text];
-  const words = text.split(/\s+/);
+  const words = text.split(/[ \t\n]+/);
   let best = [text], bw = Infinity;
   for (let i = 1; i < words.length; i++) {
     const a = words.slice(0, i).join(' '), c = words.slice(i).join(' ');
@@ -3039,11 +3085,14 @@ function calloutItems() {
       prio: sel === v ? 0 : v.err ? 3 : v.path.length ? 4 : 5, pick: { kind: 'veh', e: v }, warn: v.err ? v.err.level : null, on: sel === v });
   }
   for (const a of staffList()) {
-    if (!a.present || a.hidden || !a.hit) continue;
-    const [ax, ay] = scr([(a.hit[0] + a.hit[2]) / 2, a.headY - (a.tasks.length ? 7 : 0)]);
+    const inA = inAnnex(a);
+    if (!a.present || a.hidden || (!a.hit && !inA)) continue;
+    // админ в пристройке — его табличка над дверью «STAFF ONLY»
+    const [ax, ay] = inA ? scr([ANNEX.sx, ANNEX.headY]) : scr([(a.hit[0] + a.hit[2]) / 2, a.headY - (a.tasks.length ? 7 : 0)]);
     const late = a.tasks.some((t) => t.late);
     if (!near(ax, ay) || !want(sel === a, true)) continue;   // сотрудники — и в «только важные»
-    out.push({ key: `s${a.sid}`, ax, ay, l1: shortName(a), l2: String(ROLE_RU[a.role] || a.roleName || '').toLowerCase(), stripe: ROLE_SHIRT[a.role] || '#64748b',
+    const role = String(ROLE_RU[a.role] || a.roleName || '').toLowerCase();
+    out.push({ key: `s${a.sid}`, ax, ay, l1: shortName(a), l2: inA ? `${role} · ${trRu('в пристройке').replace(/ /g, '\u00a0')}` : role, stripe: ROLE_SHIRT[a.role] || '#64748b',
       prio: sel === a ? 0 : 1, pick: { kind: 'person', e: a }, badge: a.tasks.length, warn: late ? 'error' : null, owner: a, on: sel === a, gold: a.role === 'owner' });
   }
   for (const id of finInfo ? ['op', 'dep'] : []) {
@@ -3318,15 +3367,17 @@ function pickAt(mx, my) {
   const wx = S.camX + mx / S.zoom, wy = S.camY + my / S.zoom;
   let best = null, bd = -Infinity;
   for (const v of VEH) if (!v.hidden && !v.temp && inside(v.hit, wx, wy) && v.x + v.y > bd) { best = v.staffOf ? { kind: 'person', e: v.staffOf } : { kind: 'veh', e: v }; bd = v.x + v.y; }
-  for (const a of PEOPLE) if (a.present && !a.hidden && inside(a.hit, wx, wy) && a.x + a.y + 0.5 > bd) { best = { kind: 'person', e: a }; bd = a.x + a.y + 0.5; }
+  if (inside(ANNEX.hit, wx, wy)) { best = { kind: 'annex', e: ANNEX }; bd = 29.5; }
+  for (const a of PEOPLE) if (a.present && !a.hidden && !inAnnex(a) && inside(a.hit, wx, wy) && a.x + a.y + 0.5 > bd) { best = { kind: 'person', e: a }; bd = a.x + a.y + 0.5; }
   for (const id of finInfo ? ['op', 'dep'] : []) if (inside(SAFES_OBJ[id].hit, wx, wy)) { best = { kind: 'safe', id, e: SAFES_OBJ[id] }; bd = 99; }
   if (finInfo && inside(TV.hit, wx, wy) || (TV.labelRect && mx >= TV.labelRect[0] && mx <= TV.labelRect[2] && my >= TV.labelRect[1] - 22 && my <= TV.labelRect[3])) { best = { kind: 'profit', e: TV }; bd = 150; }
-  for (const a of staffList()) if (a.present && !a.hidden && a.taskHit && inside(a.taskHit, wx, wy)) { best = { kind: 'tasks', e: a }; bd = 199; }
+  for (const a of staffList()) if (a.present && !a.hidden && !inAnnex(a) && a.taskHit && inside(a.taskHit, wx, wy)) { best = { kind: 'tasks', e: a }; bd = 199; }
   if (inside(COUNTER.hit, wx, wy)) best = { kind: 'counter', e: COUNTER };
   return best;
 }
 function clickAt(mx, my) {
   const best = pickAt(mx, my);
+  if (best && best.kind === 'annex') { closeCard(); enterCity(); return; }
   if (best) openCard(best); else closeCard();
 }
 /* подсказка у табло посетителей: откуда пришли */
@@ -3341,6 +3392,14 @@ function hover(mx, my) {
   if (overTv && finInfo && finInfo.profit) {
     cv.style.cursor = 'help';
     tipEl.innerHTML = `<b>${trRu('Прибыль')}</b><small>${auditNote()}</small><ul><li><span>${trRu('сегодня')}</span><b>${esc(signedMoney(finInfo.profit.today.profit))}</b></li><li><span>${esc(monthRu(finInfo.profit.month))}</span><b>${esc(signedMoney(finInfo.profit.total.profit))}</b></li></ul><small>${trRu('Без залогов. Нажмите — подробно.')}</small>`;
+    tipEl.hidden = false;
+    tipEl.style.left = `${Math.min(mx + 14, cssW - 250)}px`;
+    tipEl.style.top = `${Math.max(8, my - 10)}px`;
+    return;
+  }
+  if (inside(ANNEX.hit, wx, wy) && (pickAt(mx, my) || {}).kind === 'annex') {
+    cv.style.cursor = 'pointer';
+    tipEl.innerHTML = `<b>STAFF ONLY · ${trRu('серверная')}</b><small>${cityAllowed() ? trRu('Здесь работает админ. Внутри — «город модулей»: части системы, связи и настоящие вызовы. Нажмите — войти.') : trRu('Вход только для владельца и админа.')}</small>`;
     tipEl.hidden = false;
     tipEl.style.left = `${Math.min(mx + 14, cssW - 250)}px`;
     tipEl.style.top = `${Math.max(8, my - 10)}px`;
@@ -4926,6 +4985,43 @@ function hud() {
   }
 }
 
+/* ---------- «город модулей» за дверью «STAFF ONLY» (владелец и админ) ----------
+ * Отдельный 3D-модуль поверх игры; пока он открыт, карта игры не рисуется (мир живёт дальше). */
+const CITY = { open: false, mod: null, loading: false };
+const cityAllowed = () => Boolean(portal && portal.can && portal.can('server.view') && portal.schemeModel && window.STAFF_SCHEME);
+function annexAdminHere() {
+  const a = staffList().find((x) => x.home && x.home.annex);
+  return a && a.present && !a.hidden && inAnnex(a) ? shortName(a) : null;
+}
+function enterCity() {
+  if (CITY.open || CITY.loading) return;
+  if (!cityAllowed()) { gameToast(`🔒 STAFF ONLY · ${trRu('серверная — только для владельца и админа')}`); return; }
+  if (!webglOk()) { gameToast(`⚠️ ${trRu('Город модулей работает только в 3D — открываю «Схему»')}`); portal.setTab('scheme'); return; }
+  CITY.loading = true;
+  gameToast(`🚪 ${trRu('Заходим в серверную…')}`);
+  import('./gamecity.js?v=2').then((m) => {
+    CITY.loading = false;
+    if (!root || !root.isConnected) return;
+    closeMenu(); closeCard();
+    CITY.mod = m.createCity({
+      host: root.querySelector('.gm-stage') || root, model: portal.schemeModel(),
+      onExit: exitCity,
+      onTab: (tab) => { exitCity(); portal.setTab(tab); },
+      adminHere: annexAdminHere
+    });
+    CITY.open = true;
+    root.classList.add('gm-incity'); document.body.classList.add('gm-incity');
+  }).catch((err) => { CITY.loading = false; gameToast(`⚠️ ${trRu('Серверная не открылась')}: ${String((err && err.message) || err).slice(0, 80)}`); });
+}
+function exitCity() {
+  if (CITY.mod) { try { CITY.mod.dispose(); } catch (e) { /* уже закрыт */ } }
+  CITY.mod = null; CITY.open = false;
+  if (root) root.classList.remove('gm-incity');
+  document.body.classList.remove('gm-incity');
+  // вышли из двери — камера на дверь
+  centerOn(ANNEX.x, 10.6);
+}
+
 /* ---------- кадр ---------- */
 let last = 0, looping = false;
 /** Телефон в 3D и всё спокойно — этот кадр пропускаем (рисуем через один) */
@@ -4936,7 +5032,7 @@ function calmPhone(now) {
   return now - G3.busyAt > 1.5 && now - last < 1 / 30 - 0.004;
 }
 function frame(ts) {
-  if (!root || !root.isConnected) { looping = false; running = false; clearTimeout(pollTimer); clearTimeout(DESK.timer); return; }
+  if (!root || !root.isConnected) { looping = false; running = false; clearTimeout(pollTimer); clearTimeout(DESK.timer); if (CITY.open) exitCity(); return; }
   requestAnimationFrame(frame);
   const now = ts / 1000;
   if (calmPhone(now)) { G3.skipped++; return; }
@@ -4947,6 +5043,7 @@ function frame(ts) {
   if (S.intro) { S.intro.t += dt; if (S.intro.t >= S.intro.dur + S.intro.hold) endIntro(); }
   updateWorld(dt);
   updateFx(dt);
+  if (CITY.open) return;   // в серверной карта игры не рисуется
   render();
   if (S.rt - hudT > 0.5) { hudT = S.rt; hud(); }
 }
@@ -5084,6 +5181,7 @@ function build() {
   document.addEventListener('keydown', (e) => {
     if (!root.isConnected || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || '')) return;
     if (S.intro) { skipIntro(); return; }
+    if (CITY.open) { if (e.key === 'Escape') exitCity(); return; }
     if (e.key === 'Escape') { if (LAY.edit) layExit(); else if (MENU.kind) closeMenu(); else if (!root.querySelector('[data-gm-log]').hidden) closeLog(); else closeCard(); }
     else if (e.key === '+' || e.key === '=') zoomAt(cssW / 2, cssH / 2, S.zoom * 1.35);
     else if (e.key === '-') zoomAt(cssW / 2, cssH / 2, S.zoom / 1.35);
@@ -5153,8 +5251,9 @@ const debugState = () => ({
   bot: BOT.bubble && BOT.bubble.until > S.rt ? BOT.bubble.text : null, flashes: FLASH.length, fly: FLY.length,
   people: PEOPLE.filter((a) => a.present && !a.hidden).map((a) => ({ kind: a.kind, sid: a.sid || null, state: a.state, pose: a.pose, busy: a.busy ? a.busy.name : null, x: +a.x.toFixed(2), y: +a.y.toFixed(2), req: a.req || null })),
   temp: VEH.filter((v) => v.temp).map((v) => ({ id: v.id, x: +v.x.toFixed(2), y: +v.y.toFixed(2) })),
-  safes: { ...S.safes }, money: Boolean(finInfo)
+  safes: { ...S.safes }, money: Boolean(finInfo),
+  annex: { door: ANNEX.hit, admin: annexAdminHere() }, city: CITY.open && CITY.mod ? CITY.mod.info() : null
 });
 // focus — открыть карточку машины по номеру (для тестов и ссылок из портала)
-window.STAFF_GAME = { mount, debugState, focus: (plate) => focusVehicle(plate), debugView: (x, y, z, clean) => { S.zoom = clamp(z || S.zoom, 1, 4); S.noLabels = Boolean(clean); centerOn(x, y); }, debugTile: (x, y) => tAt(x, y), debugSprite: (body, color, dir, sgn, r) => vehSprite(body, color, dir, sgn, r).toDataURL() };
+window.STAFF_GAME = { mount, debugState, debugCity: (open) => (open ? enterCity() : exitCity()), debugAnnexPoint: () => { const h = ANNEX.hit; return h ? scr([(h[0] + h[2]) / 2, (h[1] + h[3]) / 2]) : null; }, focus: (plate) => focusVehicle(plate), debugView: (x, y, z, clean) => { S.zoom = clamp(z || S.zoom, 1, 4); S.noLabels = Boolean(clean); centerOn(x, y); }, debugTile: (x, y) => tAt(x, y), debugSprite: (body, color, dir, sgn, r) => vehSprite(body, color, dir, sgn, r).toDataURL() };
 })();

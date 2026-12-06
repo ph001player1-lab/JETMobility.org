@@ -2873,3 +2873,57 @@ button.dl-doc:hover { border-color: var(--brand); }
 }
 :root[data-theme="dark"] .sch-small { fill: #c4a5ff; }
 :root[data-theme="dark"] .sch-small--st { fill: #fb923c; }
+
+/* ---------- «Игра»: «город модулей» за дверью «STAFF ONLY» (gamecity.js) ---------- */
+.gm { position: relative; }
+.gc { position: absolute; inset: 0; z-index: 60; background: #1f2937; overflow: hidden; border-radius: inherit; color: #f3f4f6; }
+.gc-cv { position: absolute; inset: 0; display: block; touch-action: none; cursor: grab; }
+.gc-labels { position: absolute; inset: 0; pointer-events: none; }
+.gc .gc-lb { position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; text-align: left; font: inherit; color: #111827;
+  background: rgba(255, 255, 255, .96); border: 0; border-left: 4px solid #f97316; border-radius: 8px; padding: 3px 8px 4px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .3); white-space: nowrap; max-width: 220px; }
+.gc-lb::before { content: ''; position: absolute; left: calc(50% + var(--ax, 0px)); top: 100%; width: 2px; margin-left: -1px; height: var(--lead, 0px); background: rgba(255, 255, 255, .75); }
+.gc-lb::after { content: ''; position: absolute; left: calc(50% + var(--ax, 0px)); bottom: -5px; margin-left: -5px; border: 5px solid transparent; border-bottom: 0; border-top-color: rgba(255, 255, 255, .96); }
+.gc-lb b { display: block; font-size: 12px; line-height: 1.2; color: #111827; }
+.gc-lb i { display: block; font-style: normal; font-size: 10.5px; color: #4b5563; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; }
+.gc-lb i.n { color: #6b7280; font-weight: 600; }
+.gc-lb[data-state="err"] { border-left-color: #dc2626; }
+.gc-lb[data-state="err"] i.n { color: #dc2626; }
+.gc-lb[data-state="slow"] { border-left-color: #d97706; }
+.gc-lb[data-state="slow"] i.n { color: #b45309; }
+.gc-lb[data-state="off"] { border-left-color: #9ca3af; opacity: .85; }
+.gc-lb[data-gc-st="admin"] { border-left-color: #5b3fd1; }
+.gc-lb--on { outline: 3px dashed #f97316; outline-offset: 3px; }
+.gc-lb[hidden] { display: none; }
+.gc-top { position: absolute; left: 12px; right: 12px; top: 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; pointer-events: none; }
+.gc-top > * { pointer-events: auto; }
+.gc-back { background: #b91c1c; color: #fff; border: 0; border-radius: 12px; padding: 9px 14px; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+.gc-title { background: rgba(17, 24, 39, .86); padding: 9px 13px; border-radius: 12px; font-size: 14px; font-weight: 700; }
+.gc-chips { display: flex; gap: 4px; background: rgba(17, 24, 39, .86); padding: 4px; border-radius: 12px; }
+.gc-chip { background: transparent; color: #d1d5db; border: 0; border-radius: 9px; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+.gc-chip[aria-pressed="true"] { background: #f97316; color: #fff; font-weight: 700; }
+.gc-note { position: absolute; left: 12px; bottom: 12px; max-width: min(640px, calc(100% - 24px)); background: rgba(17, 24, 39, .86); color: #d1d5db;
+  padding: 7px 11px; border-radius: 10px; font-size: 12px; pointer-events: none; }
+.gc .gc-card { position: absolute; z-index: 3; left: auto; right: 12px; bottom: 12px; width: min(360px, calc(100% - 24px)); max-height: calc(100% - 80px); overflow: auto;
+  background: rgba(17, 24, 39, .95); color: #f3f4f6; border: 1px solid rgba(255, 255, 255, .12); box-shadow: 0 8px 30px rgba(0, 0, 0, .4); }
+.gc .gc-card[hidden] { display: none; }
+.gc .sch-card__sub, .gc .sch-card__range, .gc .sch-row__nums, .gc .sch-fact span, .gc .sch-err { color: #9ca3af; }
+.gc .sch-row, .gc .sch-fact { border-bottom-color: rgba(255, 255, 255, .1); }
+.gc .sch-row__nums span:first-child, .gc .sch-err__text { color: #f3f4f6; }
+.gc .sch-close { background: rgba(255, 255, 255, .12); color: #fff; }
+.gc .sch-bad, .gc .sch-err__head { color: #f87171 !important; }
+.gm-incity .gm-tip { display: none; }
+.gc-lb--off { visibility: hidden; pointer-events: none; }
+body.gm-incity .as-dockbar { display: none; }
+/* маленький экран (телефон): компактные подписи, без легенды */
+.gc--compact .gc-title, .gc--compact .gc-note { display: none; }
+.gc--compact .gc-top { left: 8px; right: 8px; top: 6px; gap: 6px; }
+.gc--compact .gc-back { padding: 6px 11px; font-size: 13px; }
+.gc--compact .gc-chip { padding: 4px 8px; font-size: 12px; }
+.gc.gc--compact .gc-lb { padding: 1px 6px 2px; border-left-width: 3px; border-radius: 6px; max-width: 150px; }
+.gc--compact .gc-lb b { font-size: 10.5px; }
+.gc--compact .gc-lb i { font-size: 9.5px; }
+.gc.gc--compact .gc-card { right: 76px; bottom: 8px; top: 48px; max-height: none; width: min(340px, calc(100% - 84px)); }
+@media (max-width: 700px) {
+  .gc.gc--compact .gc-card { left: 8px; top: auto; width: auto; max-height: 60%; }
+}

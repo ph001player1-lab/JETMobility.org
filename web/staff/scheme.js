@@ -13,7 +13,7 @@
   'use strict';
 
   const NS = 'http://www.w3.org/2000/svg';
-  const VIEW = '0 0 1536 1126';
+  const VIEW = '0 0 1576 1126';
   const REFRESH_MS = 15000;
   const RANGES = ['hour', 'day', 'week'];
   const RANGE_KEY = 'jr_scheme_range';
@@ -104,75 +104,20 @@
     { c: C.fin, keys: ['obs.fin'], pts: [P('acc'), [1160, 620], P('finbot'), [1080, 520]] },
     { c: C.fin, keys: ['ai.fin'], pts: [[1000, 520], [1000, 700], [940, 760]] },
     { c: C.st, keys: ['push'], pts: [[900, 760], [900, 860], P('phones')] },
+    // Сотрудники пишут в рабочую группу WhatsApp со своих телефонов (её читает наблюдатель)
+    { c: C.st, keys: ['obs.msg', 'obs.media'], pts: [P('phones'), [1530, 860], [1530, 280], P('wag')] },
     { c: C.ext, keys: ['ws'], pts: [P('ws'), P('rec'), [700, 920], [780, 840], [780, 760]] },
     { c: C.ext, keys: ['backup', 'mail'], pts: [[820, 760], P('bak'), P('mail')] },
     { c: C.ext, keys: [], dash: '14 9', pts: [P('gh'), P('upd')] }
   ];
 
-  function create(ctx) {
-    const { api, t, tn, esc, dateTime } = ctx;
-    const st = {
-      data: null, failed: false, loading: false, again: false, range: readRange(), selected: null,
-      timer: null, raf: 0, dots: [], prevTotals: null, lang: null,
-      root: null, svg: null, lines: [], els: {}
-    };
+  /*
+   * Расчёты по данным сервера — общие для вкладки «Схема» и «города модулей» в игре.
+   * st — { data, range }: данные GET /api/staff/scheme и выбранный срок.
+   */
+  function model(ctx, st) {
+    const { t, tn, esc, dateTime } = ctx;
     const num = (n) => new Intl.NumberFormat(window.STAFF_LOCALE || 'en-GB').format(n);
-
-    function readRange() {
-      try {
-        const saved = localStorage.getItem(RANGE_KEY);
-        if (RANGES.includes(saved)) return saved;
-      } catch { /* хранилище недоступно */ }
-      return 'hour';
-    }
-    function saveRange(range) {
-      try { localStorage.setItem(RANGE_KEY, range); } catch { /* хранилище недоступно */ }
-    }
-
-    /* ------------------------------------------------------------ Данные */
-
-    async function load() {
-      // Загрузка уже идёт — повторим сразу после неё (сменили срок)
-      if (st.loading) { st.again = true; return; }
-      st.loading = true;
-      const range = st.range;
-      try {
-        const data = await api(`/scheme?range=${range}`);
-        if (range === st.range) {
-          spawnDots(data.totals);
-          st.data = data;
-          st.failed = false;
-        }
-      } catch (err) {
-        if (err.status === 401) { st.loading = false; return ctx.onAuth(err); }
-        st.failed = true;
-      }
-      st.loading = false;
-      update();
-      if (st.again || range !== st.range) {
-        st.again = false;
-        load();
-      }
-    }
-
-    function start() {
-      stop();
-      load();
-      st.timer = setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
-    }
-
-    function stop() {
-      clearInterval(st.timer);
-      st.timer = null;
-      cancelAnimationFrame(st.raf);
-      st.raf = 0;
-      for (const d of st.dots) d.el.remove();
-      st.dots = [];
-      // После возврата на вкладку точки не «догоняют» всё пропущенное разом
-      st.prevTotals = null;
-    }
-
-    /* ------------------------------------------------------------ Расчёты */
 
     /** Сумма счётчиков станции за срок: вызовы, ошибки, худшее среднее время, последняя ошибка */
     function stationSum(keys) {
@@ -243,6 +188,143 @@
       const sum = stationSum(s.keys);
       if (!sum.calls) return sum.lastError ? t('sch.lastErrAt', { date: dateTime(sum.lastError.at) }) : t('sch.noCalls');
       return sum.errors ? `${tn('sch.calls', sum.calls)} · ${tn('sch.errors', sum.errors)}` : tn('sch.calls', sum.calls);
+    }
+
+    /** Факты станции без счётчиков (связь, версия, база, копия) */
+    function factRows(s) {
+      const f = st.data?.facts;
+      if (!f) return [];
+      const rows = [];
+      const linkRow = (fact) => rows.push([t('sch.fact.link'), t(`sch.link.${linkState(fact) || 'off'}`)]);
+      if (s.fact === 'wabot') linkRow('wabot');
+      if (s.fact === 'observer' || s.fact === 'observerFin') linkRow(s.fact);
+      if (s.fact === 'telegram') rows.push([t('sch.fact.telegram'), t(f.links.telegram.enabled ? 'sch.on' : 'sch.off')]);
+      if (s.fact === 'tgGroup') rows.push([t('sch.fact.group'), t(f.links.telegram.group ? 'sch.fact.groupSet' : 'sch.fact.groupNone')]);
+      if (s.fact === 'mail') rows.push([t('sch.fact.mail'), t(f.links.mail ? 'sch.on' : 'sch.off')]);
+      if (s.fact === 'ws') {
+        rows.push([t('sch.fact.ws'), t(f.links.ws.enabled ? 'sch.on' : 'sch.off')]);
+        rows.push([t('sch.fact.wsSync'), f.links.ws.lastSyncAt ? dateTime(f.links.ws.lastSyncAt) : '—']);
+      }
+      if (s.fact === 'db' || s.fact === 'backup') {
+        if (s.fact === 'db') rows.push([t('sch.fact.dbSize'), size(f.dbBytes)]);
+        const b = f.lastBackup;
+        const how = b && (b.status === 'ok' ? 'ok' : b.status === 'too_big' ? 'tooBig' : 'failed');
+        rows.push([t('sch.fact.backup'), b ? `${dateTime(b.at)} · ${t(`sch.backup.${how}`)}` : t('sch.fact.backupNone')]);
+      }
+      if (s.fact === 'code' || s.fact === 'started') {
+        rows.push([t('sch.fact.version'), f.version?.commit || '—']);
+        if (f.version?.date) rows.push([t('sch.fact.versionDate'), dateTime(f.version.date)]);
+        rows.push([t('sch.fact.started'), dateTime(f.startedAt)]);
+      }
+      return rows;
+    }
+
+
+    /** Карточка станции: состояние, что делает, счётчики за срок, факты, последняя ошибка, кнопки в разделы */
+    function cardBody(id, { close = false } = {}) {
+      const s = S[id];
+      const name = t(`sch.s.${id}`).replace('\n', ' ');
+      const sub = s.sub ? t(`sch.s.${id}.sub`) : '';
+      const state = st.data ? stateOf(id) : null;
+      const rows = [];
+      const stations = st.data?.stations || {};
+      for (const key of s.keys || []) {
+        const x = stations[key];
+        rows.push(`<div class="sch-row">
+          <div class="sch-row__name">${esc(t(`sch.k.${key}`))}</div>
+          <div class="sch-row__nums">
+            <span>${x ? esc(tn('sch.calls', x.calls)) : esc(t('sch.noCalls'))}</span>
+            ${x?.errors ? `<span class="sch-bad">${esc(tn('sch.errors', x.errors))}</span>` : ''}
+            ${x?.avgMs != null ? `<span class="${x.avgMs > slowLimit(key) ? 'sch-slow' : ''}">${esc(t('sch.card.avg', { ms: fmtMs(x.avgMs), max: fmtMs(x.maxMs) }))}</span>` : ''}
+          </div>
+        </div>`);
+      }
+      const facts = factRows(s);
+      const sum = stationSum(s.keys);
+      const err = sum.lastError;
+      const tabs = (s.tabs || []).filter((tab) => ctx.hasTab(tab));
+      return `
+        <div class="sch-card__head">
+          <div>
+            <h3>${esc(name)}</h3>
+            ${sub ? `<div class="sch-card__sub">${esc(sub)}</div>` : ''}
+          </div>
+          ${close ? `<button type="button" class="sch-close" data-sch-close aria-label="${esc(t('sch.card.close'))}">✕</button>` : ''}
+        </div>
+        ${state ? `<div class="sch-state sch-state--${state}">${esc(t(`sch.state.${state}`))}</div>` : ''}
+        <p class="sch-card__what">${esc(t(`sch.what.${id}`))}</p>
+        ${s.keys ? `<div class="sch-card__range">${esc(t('sch.card.range', { range: t(`sch.range.${st.range}`) }))}</div>${rows.join('')}` : ''}
+        ${facts.length ? `<div class="sch-facts">${facts.map(([k, v]) => `<div class="sch-fact"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>` : ''}
+        ${s.keys ? `<div class="sch-err">${err
+    ? `<div class="sch-err__head">${esc(t('sch.card.lastError'))} · ${esc(dateTime(err.at))}</div><div class="sch-err__text">${esc(err.message)}</div>`
+    : esc(t('sch.card.noError'))}</div>` : ''}
+        ${tabs.length ? `<div class="sch-card__btns">${tabs.map((tab) => `<button type="button" class="btn" data-sch-tab="${esc(tab)}">${esc(ctx.tabName(tab))} →</button>`).join('')}</div>` : ''}`;
+    }
+
+    return { stationSum, linkState, stateOf, counterText, factRows, cardBody, pct, size };
+  }
+
+  function create(ctx) {
+    const { api, t, tn, esc, dateTime } = ctx;
+    const st = {
+      data: null, failed: false, loading: false, again: false, range: readRange(), selected: null,
+      timer: null, raf: 0, dots: [], prevTotals: null, lang: null,
+      root: null, svg: null, lines: [], els: {}
+    };
+    const { stationSum, stateOf, counterText, cardBody, pct } = model(ctx, st);
+
+    function readRange() {
+      try {
+        const saved = localStorage.getItem(RANGE_KEY);
+        if (RANGES.includes(saved)) return saved;
+      } catch { /* хранилище недоступно */ }
+      return 'hour';
+    }
+    function saveRange(range) {
+      try { localStorage.setItem(RANGE_KEY, range); } catch { /* хранилище недоступно */ }
+    }
+
+    /* ------------------------------------------------------------ Данные */
+
+    async function load() {
+      // Загрузка уже идёт — повторим сразу после неё (сменили срок)
+      if (st.loading) { st.again = true; return; }
+      st.loading = true;
+      const range = st.range;
+      try {
+        const data = await api(`/scheme?range=${range}`);
+        if (range === st.range) {
+          spawnDots(data.totals);
+          st.data = data;
+          st.failed = false;
+        }
+      } catch (err) {
+        if (err.status === 401) { st.loading = false; return ctx.onAuth(err); }
+        st.failed = true;
+      }
+      st.loading = false;
+      update();
+      if (st.again || range !== st.range) {
+        st.again = false;
+        load();
+      }
+    }
+
+    function start() {
+      stop();
+      load();
+      st.timer = setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
+    }
+
+    function stop() {
+      clearInterval(st.timer);
+      st.timer = null;
+      cancelAnimationFrame(st.raf);
+      st.raf = 0;
+      for (const d of st.dots) d.el.remove();
+      st.dots = [];
+      // После возврата на вкладку точки не «догоняют» всё пропущенное разом
+      st.prevTotals = null;
     }
 
     /* ------------------------------------------------------------ Рисунок */
@@ -461,71 +543,7 @@
       ring.setAttribute('height', r[3]);
       card.hidden = false;
       st.root.classList.add('sch--card');
-      const name = t(`sch.s.${id}`).replace('\n', ' ');
-      const sub = s.sub ? t(`sch.s.${id}.sub`) : '';
-      const state = st.data ? stateOf(id) : null;
-      const rows = [];
-      const stations = st.data?.stations || {};
-      for (const key of s.keys || []) {
-        const x = stations[key];
-        rows.push(`<div class="sch-row">
-          <div class="sch-row__name">${esc(t(`sch.k.${key}`))}</div>
-          <div class="sch-row__nums">
-            <span>${x ? esc(tn('sch.calls', x.calls)) : esc(t('sch.noCalls'))}</span>
-            ${x?.errors ? `<span class="sch-bad">${esc(tn('sch.errors', x.errors))}</span>` : ''}
-            ${x?.avgMs != null ? `<span class="${x.avgMs > slowLimit(key) ? 'sch-slow' : ''}">${esc(t('sch.card.avg', { ms: fmtMs(x.avgMs), max: fmtMs(x.maxMs) }))}</span>` : ''}
-          </div>
-        </div>`);
-      }
-      const facts = factRows(s);
-      const sum = stationSum(s.keys);
-      const err = sum.lastError;
-      const tabs = (s.tabs || []).filter((tab) => ctx.hasTab(tab));
-      card.innerHTML = `
-        <div class="sch-card__head">
-          <div>
-            <h3>${esc(name)}</h3>
-            ${sub ? `<div class="sch-card__sub">${esc(sub)}</div>` : ''}
-          </div>
-          <button type="button" class="sch-close" data-sch-close aria-label="${esc(t('sch.card.close'))}">✕</button>
-        </div>
-        ${state ? `<div class="sch-state sch-state--${state}">${esc(t(`sch.state.${state}`))}</div>` : ''}
-        <p class="sch-card__what">${esc(t(`sch.what.${id}`))}</p>
-        ${s.keys ? `<div class="sch-card__range">${esc(t('sch.card.range', { range: t(`sch.range.${st.range}`) }))}</div>${rows.join('')}` : ''}
-        ${facts.length ? `<div class="sch-facts">${facts.map(([k, v]) => `<div class="sch-fact"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>` : ''}
-        ${s.keys ? `<div class="sch-err">${err
-    ? `<div class="sch-err__head">${esc(t('sch.card.lastError'))} · ${esc(dateTime(err.at))}</div><div class="sch-err__text">${esc(err.message)}</div>`
-    : esc(t('sch.card.noError'))}</div>` : ''}
-        ${tabs.length ? `<div class="sch-card__btns">${tabs.map((tab) => `<button type="button" class="btn" data-sch-tab="${esc(tab)}">${esc(ctx.tabName(tab))} →</button>`).join('')}</div>` : ''}`;
-    }
-
-    /** Факты станции без счётчиков (связь, версия, база, копия) */
-    function factRows(s) {
-      const f = st.data?.facts;
-      if (!f) return [];
-      const rows = [];
-      const linkRow = (fact) => rows.push([t('sch.fact.link'), t(`sch.link.${linkState(fact) || 'off'}`)]);
-      if (s.fact === 'wabot') linkRow('wabot');
-      if (s.fact === 'observer' || s.fact === 'observerFin') linkRow(s.fact);
-      if (s.fact === 'telegram') rows.push([t('sch.fact.telegram'), t(f.links.telegram.enabled ? 'sch.on' : 'sch.off')]);
-      if (s.fact === 'tgGroup') rows.push([t('sch.fact.group'), t(f.links.telegram.group ? 'sch.fact.groupSet' : 'sch.fact.groupNone')]);
-      if (s.fact === 'mail') rows.push([t('sch.fact.mail'), t(f.links.mail ? 'sch.on' : 'sch.off')]);
-      if (s.fact === 'ws') {
-        rows.push([t('sch.fact.ws'), t(f.links.ws.enabled ? 'sch.on' : 'sch.off')]);
-        rows.push([t('sch.fact.wsSync'), f.links.ws.lastSyncAt ? dateTime(f.links.ws.lastSyncAt) : '—']);
-      }
-      if (s.fact === 'db' || s.fact === 'backup') {
-        if (s.fact === 'db') rows.push([t('sch.fact.dbSize'), size(f.dbBytes)]);
-        const b = f.lastBackup;
-        const how = b && (b.status === 'ok' ? 'ok' : b.status === 'too_big' ? 'tooBig' : 'failed');
-        rows.push([t('sch.fact.backup'), b ? `${dateTime(b.at)} · ${t(`sch.backup.${how}`)}` : t('sch.fact.backupNone')]);
-      }
-      if (s.fact === 'code' || s.fact === 'started') {
-        rows.push([t('sch.fact.version'), f.version?.commit || '—']);
-        if (f.version?.date) rows.push([t('sch.fact.versionDate'), dateTime(f.version.date)]);
-        rows.push([t('sch.fact.started'), dateTime(f.startedAt)]);
-      }
-      return rows;
+      card.innerHTML = cardBody(id, { close: true });
     }
 
     /* ------------------------------------------------------------ Точки */
@@ -608,5 +626,19 @@
     return { mount, start, stop, load, onClick, onKey };
   }
 
-  window.STAFF_SCHEME = { create, stations: S, lines: L };
+  /** Те же расчёты для «города модулей» в игре: свои данные и срок, загрузка — load(range) */
+  function standalone(ctx) {
+    const st = { data: null, range: 'hour' };
+    const m = model(ctx, st);
+    return {
+      ...m, st, t: ctx.t, tn: ctx.tn, esc: ctx.esc, dateTime: ctx.dateTime, hasTab: ctx.hasTab, tabName: ctx.tabName,
+      async load(range = st.range) {
+        const data = await ctx.api(`/scheme?range=${range}`);
+        st.data = data; st.range = range;
+        return data;
+      }
+    };
+  }
+
+  window.STAFF_SCHEME = { create, model: standalone, stations: S, lines: L, colors: C };
 })();
