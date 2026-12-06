@@ -1802,9 +1802,8 @@ function freeManager(prefer) {
   if (!ms.length) return null;
   return ms.slice().sort((p, q) => (p.busy ? 1 : 0) - (q.busy ? 1 : 0) || p.tasks.length - q.tasks.length)[0];
 }
-function freeHelper() {
-  return staffList().find((a) => a.role === 'delivery' && present(a) && a.state === 'work' && !a.busy && !queued(a)) || null;
-}
+/** За стол с клиентом садится только тот, кто действительно оформил (офисная роль и на месте) */
+const deskOf = (who) => (who && officeRole(who.role) && present(who) ? who : null);
 const queued = (a) => QUEUE.some((q) => q.need.includes(a));
 const CLIENT_LOOKS = [
   { skin: '#f1c9a5', hair: '#d9b25a', shirt: '#f39c12', pants: '#3b6ea5' }, { skin: '#e0ac7e', hair: '#1b1410', shirt: '#ffffff', pants: '#2c3e50' },
@@ -2082,14 +2081,14 @@ function* issueScene(v, who) {
   v.claim = true;
   const c = newClient({ name: v.data?.client || trRu('Клиент') });
   yield* visit(c);
-  const m = freeManager(who);
+  const m = deskOf(who);
   if (m) {
     const done = flag();
     play('issueDesk', [m], function* () { yield* issueDesk(m, v, c, who); done.done = true; });
     yield done.wait;
   }
-  // ключи у техники отдаёт тот, кто оформил выдачу (иначе — свободный сотрудник выдачи); снимали — вспышки фото
-  const helper = (who && present(who) ? who : null) || freeHelper();
+  // ключи у техники отдаёт тот, кто оформил выдачу (никто не отметил — клиент забирает сам); снимали — вспышки фото
+  const helper = who && present(who) ? who : null;
   const near = nearPoint(v);
   if (helper && v.slot) {
     const got = flag();
@@ -2131,8 +2130,8 @@ function* returnScene(v, who) {
   const c = newClient({ name: v.data?.client || trRu('Клиент'), x: np[0], y: np[1] });
   if (v.rider) { c.look = v.rider.look; v.rider = null; }
   bubble(c, '🙋', 3);
-  // осматривает тот, кто принял возврат (иначе — свободный сотрудник выдачи); снимали — вспышки фото
-  const helper = (who && present(who) ? who : null) || freeHelper();
+  // осматривает тот, кто принял возврат (никто не отметил — без осмотра и акта); снимали — вспышки фото
+  const helper = who && present(who) ? who : null;
   if (helper) {
     const seen = flag();
     play('inspect', [helper], function* () {
@@ -2144,7 +2143,7 @@ function* returnScene(v, who) {
     });
     yield seen.wait;
   }
-  const m = freeManager(who);
+  const m = deskOf(who);
   if (m) {
     const done = flag();
     play('returnDesk', [m], function* () {
@@ -2347,7 +2346,9 @@ const CAT_RU = { fuel: trRu('топливо'), repair: trRu('ремонт'), was
 const TYPE_RU = { car: trRu('Автомобиль'), scooter: trRu('Скутер'), moto: trRu('Мотоцикл') };
 const TYPE_ICON = { car: '🚗', scooter: '🛵', moto: '🏍' };
 const plateKey = (p) => String(p || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-const recentWho = new Map();   // госномер → { staffId, name }
+const recentWho = new Map();   // госномер → { id: staffId, at }: кто последним что-то сделал с техникой (по ленте)
+// Исполнитель — только если отметился недавно: иначе старый исполнитель «присвоил» бы себе новый возврат
+const WHO_FRESH_MS = 30 * 60000;
 const SEEN = new Set();
 const chatSeen = new Map();
 let REQ = [];
@@ -2476,7 +2477,7 @@ function applyState(st) {
       chatSeen.set(e.key, Date.parse(e.at));
       if (Date.parse(e.at) - last < 10 * 60000) { if (!silent) playEvent(e); continue; }
     }
-    if ((e.type === 'status' || e.type === 'group') && e.staffId) for (const p of e.plates || [e.plate]) recentWho.set(plateKey(p), e.staffId);
+    if ((e.type === 'status' || e.type === 'group') && e.staffId) for (const p of e.plates || [e.plate]) recentWho.set(plateKey(p), { id: e.staffId, at: Date.parse(e.at) || nowMs() });
     if (e.type === 'photo' && e.plate) SHOTS.set(plateKey(e.plate), Date.parse(e.at));
     const [text, src, icon] = eventText(e);
     feed(text, src, icon, e.at);
@@ -2541,7 +2542,10 @@ function applyState(st) {
     v.status = c.status;
     if (silent) { if (!v.claim) placeVehicle(v); continue; }
     if (v.claim) continue;
-    const whoId = recentWho.get(plateKey(c.plate));
+    // Кто сделал — только по факту (лента портала или группы). Статус сменился сам (кончился срок аренды,
+    // сверка с таблицей) — сцена без сотрудников: не приписываем действие тому, кто просто свободен в офисе
+    const w = recentWho.get(plateKey(c.plate));
+    const whoId = w && nowMs() - w.at < WHO_FRESH_MS ? w.id : null;
     transition(v, old, c.status, whoId ? STAFF.get(whoId) : null);
   }
   for (const v of [...VEH_BY_ID.values()]) if (!carIds.has(v.id)) removeVehicle(v);
@@ -2553,7 +2557,9 @@ function applyState(st) {
     if (r.status === 'new' && !reqSeen.has(r.id)) {
       reqSeen.add(r.id);
       if (!silent) anim('request', `rq${r.id}`, r, () => {
-        const m = freeManager();
+        // Заявки разбирают менеджеры по продажам — письмо летит к ним (нет на месте — к админу или владельцу)
+        const sales = managers().filter((a) => a.role === 'manager');
+        const m = sales.length ? sales.sort((p, q) => (p.busy ? 1 : 0) - (q.busy ? 1 : 0) || p.tasks.length - q.tasks.length)[0] : freeManager();
         const icon = CH_ICON[r.channel] || '📨';
         flyIcon(icon, [S.camX + 30 / S.zoom, S.camY + 30 / S.zoom], () => (m ? anchor(m, 2) : doorPoint()), () => { if (m) bubble(m, '❗', 1.4); sound('ding'); });
         if (/site|web/.test(r.channel)) guestRequest(m);
@@ -3619,7 +3625,7 @@ function renderSide() {
   };
   paint();
   const fitKey = `${sideKey}|${cssW}|${cssH}`;
-  if (fitKey === sideFit) return;
+  if (fitKey === sideFit) { placeAlert(); return; }
   // Слева тоже без прокрутки: не влезло, а окно широкое — блоки во вторую колонку;
   // всё равно не влезло — самые длинные списки в открытых блоках короче (не меньше 2 строк)
   box.classList.remove('gm-2col');
@@ -3632,6 +3638,7 @@ function renderSide() {
     paint();
   }
   sideFit = `${sideKey}|${cssW}|${cssH}`;
+  placeAlert();
 }
 let sideFit = '';
 const shortMoney = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}${trRu('м')}` : n >= 1000 ? `${Math.round(n / 1000)}${trRu('к')}` : String(Math.round(n)));
@@ -3850,6 +3857,7 @@ function setViewAs(role) {
   DESK.who = null;
   DESK.key = '';
   DESK.errKeys = null;
+  ALERT.seen = null;
   pollDesk();
   resyncWorld();
 }
@@ -3989,7 +3997,7 @@ function planLi(x) {
  * сворачивает раздел; bare — без заголовка.
  */
 const part = (id, title, body, o = {}) => ({ id, title, body: typeof body === 'function' ? body : () => body, ...o });
-const FIT = { left: new Set(), drop: new Set(), lim: {} };
+const FIT = { left: new Set(), drop: new Set(), lim: {}, lvl: {} };
 const limOf = (p) => (FIT.lim[p.id] ?? p.n ?? 0);
 const moreRow = (n) => `${trRu('и ещё')} ${n}`;
 /** Список: первые lim строк и «и ещё N» */
@@ -4004,44 +4012,174 @@ function rowsLim(rows, lim, cols, empty) {
   const n = Math.min(rows.length, lim ?? rows.length);
   return `${n < rows.length ? `<tr><td colspan="${cols}" class="gm-empty gm-more">${moreRow(rows.length - n)}</td></tr>` : ''}${rows.slice(rows.length - n).join('')}`;
 }
-const lampHtml = (n, label) => `<span class="gm-lamp${n ? ' gm-on' : ''}" title="${esc(label)}"><b>${n || 0}</b><small>${esc(label)}</small></span>`;
-// Воронка накопительная: сколько за период пришло, взяли, забронировали, подтвердили, выдали, завершили
-const FUNNEL_RU = { new: trRu('новые'), work: trRu('взяли'), booked: trRu('брони'), confirmed: trRu('подтв.'), rent: trRu('выдано'), done: trRu('заверш.') };
-function bossParts(p) {
-  const f = p.funnel[DESK.period] || p.funnel.day;
+/*
+ * Мини-CRM на рабочем месте — у менеджера, админа и владельца одинаково, как доска «Заявки»:
+ * плитки этапов (нажал — ниже заявки этого этапа), строка воронки за период, «Мои / Все»,
+ * карточки (нажал — открылась заявка, у новых — «✋ Беру»), листание стрелками вместо прокрутки.
+ * Плитки — что есть сейчас; «заверш.» и «отказ» — за выбранный период (день, неделя, месяц).
+ */
+const CRM_TILES = ['new', 'work', 'booked', 'confirmed', 'rent', 'done', 'lost', 'all'];
+const CRM_OPEN = ['new', 'work', 'booked', 'confirmed', 'rent'];
+const CRM_RU = { new: trRu('новые'), work: trRu('в работе'), booked: trRu('бронь'), confirmed: trRu('подтв.'), rent: trRu('в аренде'), done: trRu('заверш.'), lost: trRu('отказ'), all: trRu('все') };
+const CRM_HEAD = { new: trRu('Новые'), work: trRu('В работе'), booked: trRu('Бронь'), confirmed: trRu('Подтверждены'), rent: trRu('В аренде'), done: trRu('Завершены'), lost: trRu('Отказы'), all: trRu('Все заявки') };
+const CRM_SORT = { new: trRu('сначала давние'), work: trRu('сначала зависшие'), booked: trRu('ближайшая выдача — сверху'), confirmed: trRu('ближайшая выдача — сверху'),
+  rent: trRu('ближайший возврат — сверху'), done: trRu('сначала свежие'), lost: trRu('сначала свежие'), all: '' };
+const PER_RU = { day: trRu('За день'), week: trRu('За неделю'), month: trRu('За месяц') };
+const CRM = { tile: null, mine: store.get('gm.crm.mine') === '1', page: 0, pages: 1 };
+// «В работе» без движения дольше суток — зависла (красным и сверху); новая ждёт дольше 10 мин — красным
+const STALE_MIN = 24 * 60;
+const WAIT_MIN = 10;
+const CRM_ORDER = Object.fromEntries(CRM_TILES.map((k, i) => [k, i]));
+const tms = (d) => { const t = Date.parse(d || ''); return Number.isFinite(t) ? t : Infinity; };
+/** День «ГГГГ-ММ-ДД» по Пхукету: дата как есть, время — переводим */
+const dayKey = (d) => (!d ? '' : String(d).length <= 10 ? String(d) : bkkDayOf(Date.parse(d)));
+function idleStr(min) {
+  if (min < 60) return `${min} ${trRu('мин')}`;
+  if (min < 48 * 60) return `${Math.floor(min / 60)} ${trRu('ч')}`;
+  return `${Math.floor(min / 1440)} ${trRu('дн.')}`;
+}
+function crmSort(a, b) {
+  if (a.stage !== b.stage) return CRM_ORDER[a.stage] - CRM_ORDER[b.stage];
+  if (a.stage === 'new') return b.age - a.age;
+  if (a.stage === 'work') return b.idle - a.idle;
+  if (a.stage === 'booked' || a.stage === 'confirmed') return tms(a.from) - tms(b.from);
+  if (a.stage === 'rent') return tms(a.end) - tms(b.end);
+  return tms(b.closed) - tms(a.closed);
+}
+/** Заявки, которые сейчас на плитках: «Мои» (свои и новые) или все; завершённые и отказы — за период */
+function crmPool(c) {
+  const mine = CRM.mine && c.mineToggle;
+  const since = Date.parse(c.since[DESK.period] || c.since.day);
+  return c.items.filter((x) => (!mine || x.mine || x.stage === 'new') && (CRM_OPEN.includes(x.stage) || tms(x.closed) >= since));
+}
+/** Справа в карточке: сколько ждёт, сколько без движения, когда выдача или возврат */
+function crmMark(x, c) {
+  const bad = (t) => `<span class="gm-crm-m gm-bad">⚠ ${t}</span>`, warn = (t) => `<span class="gm-crm-m gm-warn">${t}</span>`, dim = (t) => `<small class="gm-crm-m">${t}</small>`;
+  if (x.stage === 'new') return x.age >= WAIT_MIN ? bad(`${trRu('ждёт')} ${ageStr(x.age)}`) : dim(ageStr(x.age));
+  if (x.stage === 'work') return x.idle >= STALE_MIN ? bad(`${idleStr(x.idle)} ${trRu('без движения')}`) : dim(idleStr(x.idle));
+  if (x.stage === 'booked' || x.stage === 'confirmed') {
+    const d = dayKey(x.from);
+    if (!d) return '';
+    return d < c.today ? bad(`${trRu('выдача была')} ${dmShort(d)}`) : d === c.today ? warn(trRu('выдача сегодня')) : dim(`${trRu('выдача')} ${dmShort(d)}`);
+  }
+  if (x.stage === 'rent') {
+    const d = dayKey(x.end);
+    if (!d) return '';
+    const late = String(x.end).length > 10 ? Date.parse(x.end) < nowMs() : d < c.today;
+    return late ? bad(trRu('возврат просрочен')) : d === c.today ? warn(trRu('возврат сегодня')) : dim(`${trRu('до')} ${dmShort(d)}`);
+  }
+  if (x.stage === 'done') return dim(`${trRu('вернули')} ${dmShort(dayKey(x.closed))}`);
+  return dim(`✖ ${esc(LOST_RU[x.lost] || LOST_RU.other)}`);
+}
+function crmCard(x, c, tile) {
+  const dates = x.from ? ` · ${dmShort(dayKey(x.from))}${x.to ? `–${dmShort(dayKey(x.to))}` : ''}` : '';
+  const what = x.q ? `💬 ${trRu('вопрос')}` : esc(x.what || trRu('без модели'));
+  const hot = (x.stage === 'new' && x.age >= WAIT_MIN) || (x.stage === 'work' && x.idle >= STALE_MIN);
+  const take = x.stage === 'new' && c.canTake ? `<button type="button" class="gm-take" data-gm-take="${x.id}">✋ ${trRu('Беру')}</button>` : '';
+  return `<li class="gm-crmc${hot ? ' gm-hotc' : ''}" data-gm-rq="${x.id}">
+    <div class="gm-crmc1"><b>№${x.id}</b><small>${esc(CH_SHORT[x.ch] || x.ch || '')}${x.client ? ` · ${esc(x.client)}` : ''}</small>${tile === 'all' ? stagePill(x.stage) : ''}<span class="gm-sp"></span>${crmMark(x, c)}</div>
+    <div class="gm-crmc2"><span>${what}${dates}${x.prepaid ? ` · <small>${trRu('предоплата')} ${money(x.prepaid)}</small>` : ''}${x.by ? ` <small>· ${esc(x.by)}</small>` : ''}</span>${take}</div></li>`;
+}
+/** Карточки этапа: столько, сколько влезает (lim), остальное — страницами «◀ 1 / 3 ▶» */
+function crmList(list, lim, c, tile, head = true) {
+  const n = Math.max(1, lim || list.length);
+  CRM.pages = Math.max(1, Math.ceil(list.length / n));
+  const page = Math.min(CRM.page, CRM.pages - 1);
+  const rows = list.slice(page * n, page * n + n).map((x) => crmCard(x, c, tile)).join('');
+  const pager = CRM.pages > 1 ? `<div class="gm-crm-pg"><button type="button" data-gm-crm-page="-1"${page ? '' : ' disabled'} aria-label="${trRu('Назад')}">◀</button><span>${page + 1} / ${CRM.pages}</span><button type="button" data-gm-crm-page="1"${page < CRM.pages - 1 ? '' : ' disabled'} aria-label="${trRu('Дальше')}">▶</button></div>` : '';
+  return `${head ? `<div class="gm-crm-lh"><span>${CRM_HEAD[tile]} · ${list.length}</span><small>${CRM_SORT[tile]}</small></div>` : ''}
+    <ul class="gm-list gm-crm-list">${rows || `<li class="gm-empty">${trRu('Заявок на этом этапе нет')}</li>`}</ul>${pager}`;
+}
+function crmPart(c) {
+  const pool = crmPool(c);
+  const counts = { all: pool.length };
+  CRM_TILES.forEach((k) => { if (k !== 'all') counts[k] = 0; });
+  pool.forEach((x) => { counts[x.stage] = (counts[x.stage] || 0) + 1; });
+  const tile = CRM_TILES.includes(CRM.tile) ? CRM.tile : counts.new ? 'new' : 'work';
+  const list = pool.filter((x) => tile === 'all' || x.stage === tile).sort(crmSort);
+  const mineOn = CRM.mine && c.mineToggle;
+  const fs = (mineOn && c.funnel.mine) || c.funnel.all;
+  const f = fs[DESK.period] || fs.day;
+  const tiles = CRM_TILES.map((k) => {
+    const per = k === 'done' || k === 'lost';
+    return `<button type="button" class="gm-crm-t${counts[k] ? ' gm-has' : ''}${k === 'new' && counts.new ? ' gm-hot' : ''}${per ? ' gm-per' : ''}" data-gm-crm-tile="${k}" aria-pressed="${k === tile}"${per ? ` title="${trRu('за выбранный период')}"` : ''}><b>${counts[k]}</b><small>${CRM_RU[k]}</small></button>`;
+  }).join('');
   const seg = ['day', 'week', 'month'].map((k) => `<button type="button" data-gm-period="${k}" aria-pressed="${DESK.period === k}">${{ day: trRu('день'), week: trRu('неделя'), month: trRu('месяц') }[k]}</button>`).join('');
-  const lamps = Object.keys(FUNNEL_RU).map((k) => lampHtml(f.counts[k], FUNNEL_RU[k])).join('');
-  const lost = Object.entries(f.lost).map(([k, n]) => `${LOST_RU[k] || k} ${n}`).join(', ');
-  const team = teamTable();
+  const stat = `<div class="gm-crm-stat" title="${trRu('Накопительно за выбранный период')}">${PER_RU[DESK.period] || PER_RU.day}: ${trRu('пришло')} <b>${f.counts.new}</b> · ${trRu('взяли')} <b>${f.counts.work}</b> · ${trRu('брони')} <b>${f.counts.booked}</b> · ${trRu('выдано')} <b>${f.counts.rent}</b>${f.conv === null ? '' : ` · <b>${f.conv}%</b> ${trRu('в бронь')}`}</div>`;
+  const tog = c.mineToggle ? `<span class="gm-seg"><button type="button" data-gm-crm-mine="1" aria-pressed="${mineOn}">${trRu('Мои')}</button><button type="button" data-gm-crm-mine="0" aria-pressed="${!mineOn}">${trRu('Все')}</button></span>` : '';
+  const bar = `<div class="gm-crm-bar"><h4>${trRu('Заявки')}</h4>${tog}<span class="gm-seg">${seg}</span></div>`;
+  // Не влезает без прокрутки: сначала короче список, потом без строки воронки, без заголовка списка, плитки ниже (fitDesk)
+  return part('crm', '', (lim, lvl = 0) => `${bar}<div class="gm-crm-tiles${lvl >= 3 ? ' gm-tight' : ''}">${tiles}</div>${lvl < 1 ? stat : ''}${crmList(list, lim, c, tile, lvl < 2)}`, { keep: true, bare: true, n: list.length, shrink: 3 });
+}
+function bossParts(p) {
   const fin = finInfo && finInfo.profit;
   return [
     ...(bossView() ? [
       part('chart', `📈 ${trRu('Прибыль по дням')}${fin ? ` · ${esc(monthRu(fin.month))}` : ''}`, () => (fin ? chartHtml(fin) : `<p class="gm-empty">${trRu('Данных о прибыли пока нет.')}</p>`), { left: true }),
       part('fleet', `🅿️ ${trRu('Парк — как в «Обзоре»')}`, () => fleetTable(), { left: true })
     ] : []),
-    part('funnel', trRu('Воронка'), `<div class="gm-lamps" title="${trRu('Накопительно за выбранный период')}">${lamps}</div>
-      <p>${trRu('Заявка → бронь')} <b>${f.conv === null ? '—' : `${f.conv}%`}</b> · ${trRu('отказов')} <b>${f.counts.lost || 0}</b>${lost ? ` <small>(${esc(lost)})</small>` : ''}</p>`,
-    { fold: true, keep: true, extra: `<span class="gm-seg">${seg}</span>` }),
-    part('team', `${trRu('Команда · на месте')} ${team.here} ${trRu('из')} ${team.total}`, (lim) => teamTable(lim).html, { fold: true, n: team.total, prio: 1 }),
-    part('bots', trRu('Боты и помощник'), `<p>💬 ${trRu('Пишут ботам сейчас:')} <b>${p.bots.chats}</b><br>⏳ ${trRu('Ждут ответа человека:')} <b>${p.bots.attention}</b><br>✨ ${trRu('Вопросов помощнику сегодня:')} <b>${p.bots.asked}</b></p>`, { fold: true, prio: 2 }),
-    part('feedlink', '', `<p class="gm-links"><button type="button" class="gm-chip" data-gm-ptab="feed">📜 ${trRu('Лента за 48 ч')}</button></p>`, { note: true, bare: true })
+    crmPart(p.crm),
+    // Команда — во вкладке «👥 Команда»; боты — блоком слева
+    part('bots', trRu('Боты и помощник'), `<p>💬 ${trRu('Пишут ботам сейчас:')} <b>${p.bots.chats}</b><br>⏳ ${trRu('Ждут ответа человека:')} <b>${p.bots.attention}</b><br>✨ ${trRu('Вопросов помощнику сегодня:')} <b>${p.bots.asked}</b></p>`, { left: true })
   ];
 }
 function managerParts(p) {
-  const counts = ['new', 'work', 'booked', 'confirmed'].map((k) => lampHtml(p.counts[k], STAGE_RU[k])).join('');
-  const cards = p.mine.map((r) => `<li class="gm-rq" data-gm-rq="${r.id}"><div><b>№${r.id}</b> · ${esc(CH_SHORT[r.channel] || r.channel)} ${stagePill(r.stage)}<small> · ${ageStr(r.age)}</small></div>
-      <div>${esc(r.what || trRu('без модели'))}${r.from ? ` · ${dmShort(r.from)}${r.to ? `–${dmShort(r.to)}` : ''}` : ''}${r.by ? ` · <small>${esc(r.by)}</small>` : ''}</div>
-      ${r.booking ? `<small>${esc(r.booking.vehicle)}${r.booking.prepaid ? ` · ${trRu('предоплата')} ${money(r.booking.prepaid)}` : ''}</small>` : ''}</li>`);
   const done = p.today.filter((x) => x.done).length;
   return [
-    part('m.req', p.all ? trRu('Заявки всех менеджеров') : trRu('Мои заявки'), (lim) => `<div class="gm-lamps">${counts}</div>${ul(cards, lim, trRu('Открытых заявок нет'))}`,
-      { keep: true, n: cards.length, extra: p.all ? '' : ` <small>${trRu('видно только мои')}</small>` }),
+    crmPart(p.crm),
     // Задачи на сегодня (выдачи и возвраты) и парк — отдельными блоками слева, как у админа
     part('m.today', `📋 ${trRu('Задачи на сегодня')}`, (lim) => ul(p.today.map(planLi), lim, trRu('Выдач и возвратов сегодня нет')),
       { left: true, n: p.today.length, extra: p.today.length ? ` <small>${done} ${trRu('из')} ${p.today.length}</small>` : '' }),
     part('fleet', `🅿️ ${trRu('Парк — как в «Обзоре»')}`, () => fleetTable(), { left: true })
   ];
 }
+
+/* --- Новая заявка — крупной плашкой сверху: менеджеру сразу, админу и владельцу — если 15 мин никто не взял --- */
+const ALERT = { seen: null, hidden: new Set() };
+const CH_BG = { whatsapp: '#25d366', wa: '#25d366', wabot: '#25d366', telegram: '#2aa3e0', tg: '#2aa3e0', site: '#ff8547', web: '#ff8547', agent: '#6d4bd8', partner: '#6d4bd8' };
+function alertList() {
+  const p = DESK.data && DESK.data.panel;
+  const c = p && (p.kind === 'boss' || p.kind === 'manager') ? p.crm : null;
+  if (!c) return [];
+  return c.items.filter((x) => x.stage === 'new' && (p.kind === 'manager' || x.age >= c.alertMin)).sort((a, b) => b.age - a.age);
+}
+function renderAlert() {
+  const el = root.querySelector('[data-gm-alert]');
+  const list = alertList();
+  const ids = list.map((x) => x.id);
+  // Звук — когда появилась новая (при первой загрузке — тихо)
+  if (ALERT.seen && ids.some((id) => !ALERT.seen.has(id))) { sound('ding'); later(0.35, () => sound('ding')); }
+  ALERT.seen = new Set(ids);
+  const show = list.filter((x) => !ALERT.hidden.has(x.id));
+  if (!show.length) { el.hidden = true; el.innerHTML = ''; return; }
+  const c = DESK.data.panel.crm, x = show[0], late = x.age >= c.alertMin;
+  const dates = x.from ? ` · ${dmShort(dayKey(x.from))}${x.to ? ` – ${dmShort(dayKey(x.to))}` : ''}` : '';
+  const what = x.q ? `💬 ${trRu('вопрос клиента')}` : esc(x.what || trRu('без модели'));
+  const sub = [esc(CH_SHORT[x.ch] || x.ch || ''), x.client ? esc(x.client) : '', late ? trRu('никто не взял') : trRu('ждёт менеджера'), show.length > 1 ? `${trRu('ещё новых:')} ${show.length - 1}` : ''].filter(Boolean).join(' · ');
+  el.classList.toggle('gm-alert--late', late);
+  el.innerHTML = `<div class="gm-al-ic" style="background:${CH_BG[x.ch] || '#ff8547'}">${CH_ICON[x.ch] || '📨'}</div>
+    <div class="gm-al-tx" data-gm-rq="${x.id}"><div class="gm-al-h">${late ? `⏰ ${trRu('Ждёт')} ${ageStr(x.age)}` : `🔔 ${trRu('Новая заявка')}`} <span>№${x.id}</span></div>
+      <div class="gm-al-m">${what}${dates}</div><div class="gm-al-s">${sub}</div></div>
+    <div class="gm-al-bt">${c.canTake ? `<button type="button" class="gm-take" data-gm-take="${x.id}">✋ ${trRu('Беру')}</button>` : ''}<button type="button" class="gm-al-open" data-gm-rq="${x.id}">${trRu('Открыть')}</button></div>
+    <button type="button" class="gm-al-x" data-gm-alert-x title="${trRu('Скрыть — покажу снова, когда придёт новая')}" aria-label="${trRu('Скрыть')}">✕</button>`;
+  el.hidden = false;
+}
+/** Плашка — посередине между блоками слева и панелью справа (не влезает — по центру поверх) */
+function placeAlert() {
+  const el = root && root.querySelector('[data-gm-alert]');
+  if (!el || el.hidden) return;
+  el.style.left = ''; el.style.width = ''; el.style.transform = '';
+  if (smallHud()) return;
+  const sr = stage.getBoundingClientRect();
+  const side = root.querySelector('[data-gm-side]');
+  const panel = root.querySelector('[data-gm-panel]');
+  const l = side && !side.hidden && side.offsetWidth ? side.getBoundingClientRect().right - sr.left + 10 : 10;
+  const r = panel && docked() && panel.offsetWidth ? panel.getBoundingClientRect().left - sr.left - 10 : sr.width - 10;
+  const w = Math.min(540, r - l);
+  if (w < 360) return;
+  el.style.left = `${Math.round(l + (r - l - w) / 2)}px`; el.style.width = `${Math.round(w)}px`; el.style.transform = 'none';
+}
+
 function financeParts(p) {
   const row = (x) => `<tr><td>${esc(x.title || '')}${x.plates && x.plates.length ? ` <small>${esc(x.plates.join(', '))}</small>` : ''}</td><td>${money(x.sum)}</td></tr>`;
   const st = { ok: trRu('сверено, всё совпало'), diff: trRu('есть расхождения'), no_report: trRu('отчёта бухгалтера за сегодня ещё нет'), parsed: trRu('отчёт получен, сверяю') }[p.status] || p.status;
@@ -4107,7 +4245,7 @@ const isLeft = (p) => Boolean(p.left) || FIT.left.has(p.id);
 const onRight = (p) => !isLeft(p) && !FIT.drop.has(p.id);
 const smallHud = () => cssW < 760 || cssH < 520;
 function partHtml(p, side = false) {
-  const body = p.body(limOf(p));
+  const body = p.body(limOf(p), FIT.lvl[p.id] || 0);
   if (side) return `<div class="gm-box gm-sblock">${fold(p.id, p.title, body, p.extra || '', smallHud())}</div>`;
   if (p.bare) return body;
   return p.fold ? fold(p.id, p.title, body, p.extra || '') : sec(p.title, body, p.extra || '');
@@ -4130,6 +4268,9 @@ function fitDesk() {
       paintDesk(); continue;
     }
     const longest = right.filter((p) => limOf(p) > 1).sort((a, b) => limOf(b) - limOf(a))[0];
+    // Список уже короткий (2 строки) — сначала убираем второстепенное в разделе (shrink — сколько ступеней)
+    const shrink = right.find((p) => p.shrink && (FIT.lvl[p.id] || 0) < p.shrink && (!longest || limOf(longest) <= 2));
+    if (shrink) { FIT.lvl[shrink.id] = (FIT.lvl[shrink.id] || 0) + 1; paintDesk(); continue; }
     if (!longest) break;
     FIT.lim[longest.id] = limOf(longest) - 1;
     paintDesk();
@@ -4163,6 +4304,7 @@ function gaugeHtml(g) {
     case 'answer': return num(trRu('Ответ клиенту'), g.v === null ? '—' : ageStr(g.v), trRu('цель — до 10 мин'), g.v !== null && g.v > 10 ? 'gm-neg' : 'gm-pos');
     case 'bookedToday': return num(trRu('Брони сегодня'), `${g.v}`, g.of ? `${trRu('из взятых')} ${g.of}` : '');
     case 'free': return num(trRu('Свободно сейчас'), `${g.car + g.scooter + g.moto}`, `🚗 ${g.car} · 🛵 ${g.scooter} · 🏍 ${g.moto}`);
+    case 'ahead': return aheadHtml(g);
     case 'inRepair': return num(trRu('В ремонте'), `${g.v}`);
     case 'needsRepair': return num(trRu('Нужен ремонт'), `${g.v}`, '', g.v ? 'gm-neg' : '');
     case 'serviceSoon': return num(trRu('Скоро ТО'), `${g.v}`);
@@ -4176,6 +4318,24 @@ function gaugeHtml(g) {
     default: return '';
   }
 }
+/* План на завтра и послезавтра (выдачи и возвраты, как «ближайшие 48 ч» в «Обзоре»): нажал строку — карточка брони или аренды */
+const AHEAD_RU = [trRu('Завтра'), trRu('Послезавтра')];
+const wdOf = (day) => WD[new Date(`${day}T00:00:00Z`).getUTCDay()];
+const aheadLine = (x) => `<time>${x.allDay ? trRu('день') : hhmm(x.at)}</time>${x.kind === 'pickup' ? '🔑' : '↩️'} <span>${esc(x.model || x.plate || '')}${x.client ? ` <small>· ${esc(x.client)}</small>` : ''}</span>`;
+function aheadHtml(g) {
+  const col = (d, di) => {
+    const show = d.items.length > 3 ? d.items.slice(0, 2) : d.items;
+    const rows = show.map((x, i) => `<button type="button" class="gm-ah-i" data-gm-ahead="${di}:${i}" title="${esc(`${x.kind === 'pickup' ? trRu('выдача') : trRu('возврат')} · ${carStr(x)}`)}">${aheadLine(x)}</button>`).join('');
+    const more = d.items.length > show.length ? `<button type="button" class="gm-ah-more" data-gm-open="ahead">${trRu('и ещё')} ${d.items.length - show.length} ▾</button>` : '';
+    return `<div class="gm-ah-col"><small><b>${AHEAD_RU[di]}</b> · ${esc(wdOf(d.day))} ${dmShort(d.day)}</small>${rows || `<span class="gm-ah-none">${trRu('выдач и возвратов нет')}</span>`}${more}</div>`;
+  };
+  return `<div class="gm-g gm-g--ahead" aria-label="${trRu('План на 2 дня')}">${g.days.map(col).join('')}</div>`;
+}
+const aheadItem = (key) => {
+  const [di, i] = String(key).split(':').map(Number);
+  const g = DESK.data && DESK.data.gauges.find((x) => x.k === 'ahead');
+  return (g && g.days[di] && g.days[di].items[i]) || null;
+};
 // Кнопки рабочего места: [ключ, подпись, что сделать]; показываем только то, что можно этому сотруднику
 const tabAct = (tab, icon, label) => ({ id: `tab:${tab}`, icon, label, ok: () => portal && portal.hasTab(tab), run: () => portal.setTab(tab) });
 const opAct = (kind, icon, label) => ({ id: `op:${kind}`, icon, label, ok: () => portal && portal.mayOp(kind), run: () => (kind === 'issue' ? portal.newContract() : portal.openOp(kind)) });
@@ -4244,7 +4404,13 @@ function fitHud() {
   if (acts) fitRow(acts, [...acts.querySelectorAll('.gm-act[data-gm-do]:not(.gm-act--big)')], acts.querySelector('[data-gm-open="more"]'), () => `☰ ${trRu('Ещё')} ▾`, 0);
   // Приборы: что не влезло — просто не показываем (они есть в «Обзоре» и на рабочем месте)
   const g = root.querySelector('.gm-gauges');
-  if (g) fitRow(g, [...g.children], null, null);
+  if (g) {
+    // План на 2 дня важнее «Свободно сейчас» (оно есть в блоке «Парк» слева): не влезло — прячем сначала «Свободно»
+    const kids = [...g.children];
+    const ah = kids.find((x) => x.classList.contains('gm-g--ahead'));
+    if (ah) { kids.splice(kids.indexOf(ah), 1); kids.splice(Math.min(2, kids.length), 0, ah); }
+    fitRow(g, kids, null, null);
+  }
   if (MENU.kind) fillMenu();
 }
 const MENU = { kind: null, anchor: null };
@@ -4256,6 +4422,9 @@ function fillMenu() {
       .map((x) => `<button type="button" data-gm-as="${esc(x.dataset.gmAs)}" aria-pressed="${x.getAttribute('aria-pressed')}">${esc(x.textContent)}</button>`).join('')}`;
   } else if (MENU.kind === 'more') {
     html = [...root.querySelectorAll('.gm-acts .gm-off[data-gm-do]')].map((x) => `<button type="button" data-gm-do="${esc(x.dataset.gmDo)}">${x.innerHTML}</button>`).join('');
+  } else if (MENU.kind === 'ahead') {
+    const g = DESK.data && DESK.data.gauges.find((x) => x.k === 'ahead');
+    html = g ? g.days.map((d, di) => `<small>${AHEAD_RU[di]} · ${esc(wdOf(d.day))} ${dmShort(d.day)}</small>${d.items.map((x, i) => `<button type="button" class="gm-ah-i" data-gm-ahead="${di}:${i}">${aheadLine(x)}</button>`).join('') || `<small>${trRu('выдач и возвратов нет')}</small>`}`).join('') : '';
   } else if (MENU.kind === 'inbox') {
     html = [...root.querySelectorAll('[data-gm-inbox] .gm-off[data-gm-in]')].map((x) => x.outerHTML.replace(/\bgm-off\b/, '')).join('');
   }
@@ -4271,7 +4440,7 @@ function openMenu(kind, btn) {
   // Рядом с кнопкой: у кнопок внизу — над ней, у кнопок вверху — под ней
   const sr = stage.getBoundingClientRect(), br = btn.getBoundingClientRect();
   m.hidden = false;
-  m.style.width = kind === 'inbox' ? `${Math.min(320, sr.width - 16)}px` : '';
+  m.style.width = kind === 'inbox' || kind === 'ahead' ? `${Math.min(320, sr.width - 16)}px` : '';
   const w = m.offsetWidth;
   const low = br.top - sr.top > sr.height / 2;
   const left = clamp(low ? br.right - sr.left - w : br.left - sr.left, 8, sr.width - w - 8);
@@ -4292,7 +4461,7 @@ function renderDesk() {
   if (!root) return;
   const d = DESK.data;
   const note = DESK.note && Date.now() < DESK.noteUntil ? DESK.note : '';
-  const key = JSON.stringify([d, DESK.error, note, DESK.period, scope.full, panelTab, bossView() && panelTab === 'desk' ? teamTable().html : '']);
+  const key = JSON.stringify([d, DESK.error, note, DESK.period, scope.full, panelTab, CRM.tile, CRM.mine, CRM.page, [...ALERT.hidden]]);
   if (key === DESK.key) return;
   DESK.key = key;
   const role = d ? d.role : '';
@@ -4305,6 +4474,7 @@ function renderDesk() {
   m.innerHTML = moneyHtml(); m.hidden = !m.innerHTML;
   root.querySelector('[data-gm-inbox]').innerHTML = inboxHtml();
   root.querySelector('[data-gm-dash]').innerHTML = dashHtml();
+  renderAlert();
   // Вкладки панели: «Рабочее место» у всех, «Команда» и «Лента» — у сотрудников (не у агента и инвестора)
   root.querySelector('[data-gm-ptab="desk"]').textContent = `${DESK_TITLE[role] ? '🧰 ' : ''}${trRu('Рабочее место')}`;
   root.querySelectorAll('[data-gm-ptab="team"], [data-gm-ptab="feed"]').forEach((b2) => { b2.hidden = isOutsider(); });
@@ -4315,7 +4485,7 @@ function renderDesk() {
   const refit = panelTab === 'desk';
   if (refit) {
     // Подгонка заново: что влезает справа, что уходит в блоки слева
-    FIT.left.clear(); FIT.drop.clear(); FIT.lim = {}; sideKey = '';
+    FIT.left.clear(); FIT.drop.clear(); FIT.lim = {}; FIT.lvl = {}; sideKey = '';
     paintDesk();
   }
   fitHud();
@@ -4334,7 +4504,17 @@ function deskClick(e) {
   const fb = e.target.closest('[data-gm-fold]');
   if (fb) { setFold(fb.dataset.gmFold, !foldShut(fb.dataset.gmFold)); DESK.key = ''; sideKey = ''; renderDesk(); return true; }
   const per = e.target.closest('[data-gm-period]');
-  if (per) { DESK.period = per.dataset.gmPeriod; renderDesk(); return true; }
+  if (per) { DESK.period = per.dataset.gmPeriod; CRM.page = 0; renderDesk(); return true; }
+  const ct = e.target.closest('[data-gm-crm-tile]');
+  if (ct) { CRM.tile = ct.dataset.gmCrmTile; CRM.page = 0; renderDesk(); return true; }
+  const cm = e.target.closest('[data-gm-crm-mine]');
+  if (cm) { CRM.mine = cm.dataset.gmCrmMine === '1'; store.set('gm.crm.mine', CRM.mine ? '1' : '0'); CRM.page = 0; renderDesk(); return true; }
+  const cp = e.target.closest('[data-gm-crm-page]');
+  if (cp) { CRM.page = clamp(Math.min(CRM.page, CRM.pages - 1) + Number(cp.dataset.gmCrmPage), 0, CRM.pages - 1); renderDesk(); return true; }
+  const ax = e.target.closest('[data-gm-alert-x]');
+  if (ax) { alertList().forEach((x) => ALERT.hidden.add(x.id)); renderDesk(); return true; }
+  const ah = e.target.closest('[data-gm-ahead]');
+  if (ah) { const x = aheadItem(ah.dataset.gmAhead); if (x) inboxClick(x); return true; }
   const act = e.target.closest('[data-gm-do]');
   if (act) { const a = actionsFor(deskRole()).find((x) => x.id === act.dataset.gmDo); if (a) a.run(); return true; }
   const rq = e.target.closest('[data-gm-rq]');
@@ -4444,6 +4624,7 @@ const TEMPLATE = `
     <div class="gm-inbox" data-gm-inbox aria-label="${trRu('Входящие')}"></div>
     </div>
     <div class="gm-hud gm-side" data-gm-side hidden></div>
+    <div class="gm-hud gm-alert" data-gm-alert role="alert" hidden></div>
     <aside class="gm-hud gm-box gm-panel" data-gm-panel>
       <div class="gm-ptabs"><button type="button" data-gm-ptab="desk" aria-pressed="true">${trRu('Рабочее место')}</button><button type="button" data-gm-ptab="team" aria-pressed="false">👥 ${trRu('Команда')}</button><button type="button" data-gm-ptab="feed" aria-pressed="false">📜 ${trRu('Лента')}</button></div>
       <div class="gm-team gm-desk" data-gm-desk></div>

@@ -104,13 +104,15 @@ async function safe(label, fn, fallback = null) {
 const SQL = {
   recent: `SELECT id, created_at, channel, kind, model, vehicle_type, date_from, date_to, status, taken_by_id, taken_by_name, taken_at,
       archived_at, client_name, source_ref
-    FROM requests WHERE channel != 'test' AND created_at >= ? ORDER BY created_at DESC LIMIT 800`,
+    FROM requests WHERE channel != 'test' AND (created_at >= ? OR archived_at IS NULL) ORDER BY created_at DESC LIMIT 800`,
+  // Последний комментарий или отметка по заявке — тоже «движение» (для зависших заявок)
+  lastNote: 'SELECT request_id id, MAX(at) at FROM request_notes GROUP BY request_id',
   askedSince: "SELECT COUNT(*) n FROM assistant_messages WHERE role = 'user' AND at >= ?"
 };
 const prepared = {};
 const q = new Proxy({}, { get: (_, k) => (prepared[k] ||= db.raw.prepare(SQL[k])) });
 
-/** Заявки за 31 день с этапом сделки (как в «Заявках») */
+/** Заявки за 31 день и все незакрытые в архив (как на доске «Заявки») — с этапом сделки */
 const dealsNow = (now) => cached('deals', 30000, async () => {
   const ctx = await dealContext();
   return q.recent.all(new Date(now - 31 * DAY).toISOString()).map((r) => ({ r, deal: dealOf(r, ctx) }));
@@ -135,9 +137,9 @@ const cardOf = (c, kind, at) => {
   try { return dealAt(c.vehicleId, kind, at); } catch { return null; }
 };
 
-/** Выдачи и возвраты сегодня — из статусов портала (бронь начинается, аренда заканчивается) */
-function todayPlan(cars, now, withClients) {
-  const a = dayStart(now);
+/** Выдачи и возвраты за день (0 — сегодня, 1 — завтра…) — из статусов портала (бронь начинается, аренда заканчивается) */
+function dayPlan(cars, now, withClients, offset = 0) {
+  const a = dayStart(now) + offset * DAY;
   const b = a + DAY;
   const out = [];
   for (const c of cars) {
@@ -147,20 +149,20 @@ function todayPlan(cars, now, withClients) {
       // Клиент в статусе — объект { name, phone }: во «Входящие» и в план — только имя
       const client = withClients ? (typeof s.client === 'string' ? s.client : s.client?.name) || null : null;
       if (s.kind === 'reserve' && from >= a && from < b) {
-        out.push({ kind: 'pickup', at: s.from, allDay: from === a, ...carBase(c), client, done: c.status === 'rent', dealCard: cardOf(c, 'reserve', s.from) });
+        out.push({ kind: 'pickup', at: s.from, allDay: from === a, ...carBase(c), client, done: !offset && c.status === 'rent', dealCard: cardOf(c, 'reserve', s.from) });
       }
       // Аренда продолжается сразу (проверка «Верно: WS» обрезает аренду портала, дальше идёт аренда из WS) — это не возврат
       if (s.kind === 'rent' && to >= a && to < b && !rentGoesOn(c.segments, s, to)) {
-        out.push({ kind: 'return', at: s.to, allDay: false, ...carBase(c), client, done: c.status !== 'rent', dealCard: cardOf(c, 'rent', s.to) });
+        out.push({ kind: 'return', at: s.to, allDay: false, ...carBase(c), client, done: !offset && c.status !== 'rent', dealCard: cardOf(c, 'rent', s.to) });
       }
     }
   }
   return out.sort((x, y) => x.at.localeCompare(y.at));
 }
+const todayPlan = (cars, now, withClients) => dayPlan(cars, now, withClients, 0);
 
 /* ------------------------------------------------------------ Воронка */
 
-const OPEN_STAGES = ['new', 'work', 'booked', 'confirmed'];
 const WON = new Set(['booked', 'confirmed', 'rent', 'done']);
 const inPeriod = (at, fromMs, now) => { const t = Date.parse(at || ''); return Number.isFinite(t) && t >= fromMs && t <= now; };
 /**
@@ -192,6 +194,61 @@ export function funnelOf(list, fromMs, now = Date.now()) {
     }
   }
   return { all, counts, lost, conv: all ? Math.round((won / all) * 100) : null };
+}
+
+/* ------------------------------------------------------------ Мини-CRM рабочего места */
+
+const CRM_OPEN = ['new', 'work', 'booked', 'confirmed', 'rent'];
+// Новая заявка столько ждёт — плашка краснеет; админу и владельцу она показывается только с этого момента
+export const ALERT_BOSS_MIN = 15;
+const monthStart = (now) => Date.parse(`${bkkDay(now).slice(0, 8)}01T00:00:00+07:00`);
+
+/**
+ * Заявки для плиток этапов (менеджер, админ, владелец — одинаково, как доска «Заявки»):
+ * открытые — все (кроме архива), завершённые и отказы — за последний месяц или неделю
+ * (плитки «заверш.» и «отказ» считаются за выбранный период — это делает game.js).
+ * moved — последнее движение по заявке (этап, бронь, выдача, комментарий): по нему
+ * видно зависшие. mine — моя заявка (взял я). Имя клиента — тем, кому открыты заявки.
+ */
+export function crmOf(staff, ctx) {
+  const { now, deals, viewAs } = ctx;
+  const today = dayStart(now);
+  const month = monthStart(now);
+  const since = Math.min(month, now - 7 * DAY);
+  const notes = new Map(safeRows(() => q.lastNote.all()).map((x) => [x.id, x.at]));
+  const clients = can(staff, 'requests.view');
+  const items = [];
+  for (const { r, deal } of deals) {
+    if (r.archived_at) continue;
+    const closed = deal.stage === 'done' ? deal.issue?.to || deal.stageAt : deal.stage === 'lost' ? deal.stageAt : null;
+    if (!CRM_OPEN.includes(deal.stage) && !(closed && Date.parse(closed) >= since)) continue;
+    const b = deal.booking && deal.booking.state !== 'cancelled' ? deal.booking : null;
+    const moved = [deal.stageAt, r.taken_at, r.created_at, notes.get(r.id)].filter(Boolean).sort().pop();
+    items.push({
+      id: r.id, ch: r.channel, q: r.kind === 'question', what: b?.vehicle || r.model || r.vehicle_type || '',
+      from: b?.from || r.date_from || null, to: b?.to || r.date_to || null,
+      stage: deal.stage, age: minutesSince(r.created_at, now), idle: minutesSince(moved, now),
+      by: r.taken_by_name || null, mine: !viewAs && isMine(r, staff), client: clients ? r.client_name || null : null,
+      end: deal.stage === 'rent' ? deal.issue?.to || null : null, closed,
+      prepaid: round(b?.prepaid), lost: deal.lost?.reason || null
+    });
+  }
+  const mineDeals = viewAs ? [] : deals.filter(({ r }) => isMine(r, staff));
+  const periods = { day: today, week: now - 7 * DAY, month };
+  const funnel = (list) => Object.fromEntries(Object.entries(periods).map(([k, from]) => [k, funnelOf(list, from, now)]));
+  return {
+    items,
+    since: Object.fromEntries(Object.entries(periods).map(([k, v]) => [k, new Date(v).toISOString()])),
+    today: bkkDay(now),
+    funnel: { all: funnel(deals), mine: viewAs ? null : funnel(mineDeals) },
+    canTake: !viewAs && can(staff, 'requests.view'),
+    // В «смотреть как» переключателя «Мои / Все» нет — видно всё
+    mineToggle: !viewAs,
+    alertMin: ALERT_BOSS_MIN
+  };
+}
+function safeRows(fn) {
+  try { return fn(); } catch (err) { console.error('Game desk: notes failed:', err.message); return []; }
 }
 
 /* ------------------------------------------------------------ Входящие */
@@ -235,10 +292,9 @@ function soonItems(plan, now, hours = 4) {
 /* ------------------------------------------------------------ Рабочие места */
 
 async function bossDesk(staff, ctx) {
-  const { now, lang, cars, deals, scope } = ctx;
+  const { now, lang, cars, scope } = ctx;
   const problems = await safe('problems', () => problemsNow(lang, now), []);
   const plan = todayPlan(cars, now, false);
-  const monthFrom = Date.parse(`${bkkDay(now).slice(0, 8)}01T00:00:00+07:00`);
   const rent = cars.filter((c) => c.status === 'rent').length;
   const money = scope.cash ? await safe('money', () => moneyNow(now)) : null;
   const errors = problems.filter((p) => p.level === 'error').length;
@@ -252,11 +308,8 @@ async function bossDesk(staff, ctx) {
     ],
     panel: {
       kind: 'boss',
-      funnel: {
-        day: funnelOf(deals, today, now),
-        week: funnelOf(deals, now - 7 * DAY, now),
-        month: funnelOf(deals, monthFrom, now)
-      },
+      // Заявки — мини-CRM, как у менеджера: плитки этапов, карточки; воронка — строкой за период
+      crm: crmOf(staff, ctx),
       bots: {
         chats: botChatsActive(now).active,
         attention: (await safe('attention', () => attentionList(now), [])).length,
@@ -278,9 +331,6 @@ async function managerDesk(staff, ctx) {
   const { now, cars, deals, viewAs } = ctx;
   const today = dayStart(now);
   const mineOf = ({ r }) => (viewAs ? r.status === 'taken' : isMine(r, staff));
-  const mine = deals.filter((x) => !x.r.archived_at && x.r.kind !== 'question' && (x.r.status === 'new' || (mineOf(x) && OPEN_STAGES.includes(x.deal.stage))));
-  const counts = { new: 0, work: 0, booked: 0, confirmed: 0 };
-  for (const x of mine) counts[x.deal.stage] = (counts[x.deal.stage] || 0) + 1;
   const takenToday = deals.filter((x) => mineOf(x) && x.r.taken_at && Date.parse(x.r.taken_at) >= today);
   // Ответ клиенту — только рабочие часы (10:00–19:00), как в «Обзоре»: заявка, пришедшая ночью и взятая утром, — не «10 часов ожидания»
   const answer = takenToday.length
@@ -288,8 +338,11 @@ async function managerDesk(staff, ctx) {
   const bookedToday = deals.filter((x) => mineOf(x) && x.deal.booking?.at && Date.parse(x.deal.booking.at) >= today).length;
   const free = { car: 0, scooter: 0, moto: 0 };
   for (const c of cars) if (c.status === 'free') free[typeOf(c.type)]++;
-  const plan = todayPlan(cars, now, can(staff, 'clients.view'));
+  const withClients = can(staff, 'clients.view');
+  const plan = todayPlan(cars, now, withClients);
   const canTake = !viewAs && can(staff, 'requests.view');
+  // План на завтра и послезавтра (как «ближайшие 48 ч» в «Обзоре») — внизу, рядом с приборами
+  const ahead = [1, 2].map((n) => ({ day: bkkDay(dayStart(now) + n * DAY), items: dayPlan(cars, now, withClients, n) }));
   return {
     inbox: [
       ...requestItems(deals, now, canTake),
@@ -299,20 +352,15 @@ async function managerDesk(staff, ctx) {
     ],
     panel: {
       kind: 'manager',
-      all: viewAs,
-      counts,
-      mine: mine.slice(0, 12).map(({ r, deal }) => ({
-        id: r.id, channel: r.channel, what: r.model || r.vehicle_type || '', from: r.date_from || null, to: r.date_to || null,
-        stage: deal.stage, age: minutesSince(r.created_at, now), by: viewAs ? r.taken_by_name || null : null,
-        booking: deal.booking ? { vehicle: deal.booking.vehicle || '', prepaid: round(deal.booking.prepaid) } : null
-      })),
+      crm: crmOf(staff, ctx),
       today: plan.slice(0, 8),
       free
     },
     gauges: [
       { k: 'answer', v: answer },
       { k: 'bookedToday', v: bookedToday, of: takenToday.length },
-      { k: 'free', ...free }
+      { k: 'free', ...free },
+      { k: 'ahead', days: ahead }
     ]
   };
 }
