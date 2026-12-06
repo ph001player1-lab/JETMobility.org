@@ -16,6 +16,23 @@ export const nowIso = () => new Date().toISOString();
 /** Дата в Бангкоке для момента времени (мс): 'YYYY-MM-DD'; без аргумента — сегодня */
 export const bangkokDay = (ms = Date.now()) => new Date(ms + BANGKOK_MS).toISOString().slice(0, 10);
 
+/** Рабочие часы компании по Бангкоку: ежедневно 10:00–19:00 */
+export const WORK_FROM_H = 10;
+export const WORK_TO_H = 19;
+
+/**
+ * Нерабочее время (по Бангкоку): null — сейчас рабочие часы; иначе начало этого
+ * нерабочего отрезка (мс) — вчера/сегодня 19:00. Ночь целиком — один отрезок.
+ */
+export function offHoursSince(ms = Date.now()) {
+  const local = ms + BANGKOK_MS;
+  const dayStart = local - (local % DAY_MS);
+  const hour = Math.floor((local - dayStart) / 3600000);
+  if (hour >= WORK_FROM_H && hour < WORK_TO_H) return null;
+  const close = hour >= WORK_TO_H ? dayStart + WORK_TO_H * 3600000 : dayStart - DAY_MS + WORK_TO_H * 3600000;
+  return close - BANGKOK_MS;
+}
+
 /** Календарная дата ± n дней: addDaysIso('2026-12-30', 3) → '2027-01-02' */
 export const addDaysIso = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 

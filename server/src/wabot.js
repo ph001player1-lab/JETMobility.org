@@ -27,7 +27,7 @@ import { config } from './config.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can } from './roles.js';
 import * as db from './db.js';
-import { handleClientText, handleClientChoice, isRestartText, answerInThread } from './client.js';
+import { handleClientText, handleClientChoice, isRestartText, answerInThread, offHoursNotice } from './client.js';
 import { aiReady } from './botAi.js';
 import { wabotUi, pickChoice } from './channels/wabot.js';
 import { formatStaffRequest, formatShortDate, escapeHtml } from './format.js';
@@ -491,6 +491,8 @@ async function handleClient(c, rawBody) {
         if (db.getSession(c.key)?.step === 'lang') db.clearSession(c.key);
       }
     }
+    // Ночью (19:00–10:00) — сначала «работаем с 10 до 19, ответим утром», раз за ночь
+    if (text || body.media) await offHoursNotice(chat, text);
     // Открытая заявка и не начат новый диалог: статус + сообщение — менеджеру.
     // «старт», «0» или ссылка с сайта ([ref:…]) — новая заявка
     const session = db.getSession(c.key);

@@ -24,6 +24,7 @@ import { LANGUAGES, LANGUAGE_PROMPT, LANGUAGE_LIST_BUTTON, normalizeLanguage, t 
 import { noteBotChat } from './gameLive.js';
 import { aiTurn, aiWanted, validDates, aiLeads, aiLeadTurn } from './botAi.js';
 import { modelPhoto, moreModelPhotos, modelInfo } from './botCards.js';
+import { offHoursSince } from './util.js';
 
 // В списке WhatsApp максимум 10 строк: 9 моделей + «Помогите выбрать»
 const MAX_MODEL_OPTIONS = 9;
@@ -107,6 +108,24 @@ function languageFromText(text) {
 async function askLanguage(chat) {
   db.saveSession(chat.key, { step: 'lang' });
   await chat.ui.choices(LANGUAGE_PROMPT, LANGUAGE_OPTIONS, { listButton: LANGUAGE_LIST_BUTTON, sectionTitle: 'Languages' });
+}
+
+/**
+ * Клиент пишет в нерабочее время (19:00–10:00 по Бангкоку) — сначала короткое «работаем
+ * ежедневно с 10 до 19, ответим утром». Один раз за ночь на чат; днём — ничего.
+ * Язык — выбранный в чате, иначе по письму сообщения, иначе английский.
+ * true — сообщение отправлено.
+ */
+export async function offHoursNotice(chat, text, now = Date.now()) {
+  const since = offHoursSince(now);
+  if (since === null) return false;
+  const key = `offhours:${chat.key}`;
+  const last = Date.parse(db.getSetting(key) || '');
+  if (Number.isFinite(last) && last >= since) return false;
+  db.setSetting(key, new Date(now).toISOString());
+  const lang = normalizeLanguage(chatLanguage(chat) || scriptLang(String(text || '')) || 'en');
+  await chat.ui.send(t(lang, 'off_hours'));
+  return true;
 }
 
 /** Начало диалога: язык спрашиваем один раз, дальше он запомнен для этого чата */

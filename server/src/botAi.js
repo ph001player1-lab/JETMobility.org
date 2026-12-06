@@ -235,7 +235,8 @@ function contactFacts() {
     phones.length ? `Phones: ${phones.join(', ')}` : null,
     b.whatsapp ? `WhatsApp: +${String(b.whatsapp).replace(/\D/g, '')}` : null,
     b.telegram ? `Telegram: ${b.telegram}` : null,
-    'Managers work 10:00–19:00 Phuket time (UTC+7); outside these hours they answer next morning.'
+    // График — только если клиент спросил: ночью система сама пишет «работаем 10–19, ответим утром»
+    'Managers work daily 10:00–19:00 Phuket time (UTC+7). Mention the working hours ONLY when the client asks about them: clients who write at night already get an automatic message about the hours from the system.'
   ].filter(Boolean).join('\n');
 }
 
@@ -248,7 +249,7 @@ A scripted bot does the standard booking steps: vehicle type → rental dates �
 What the system does with your answer (field "intent"):
 - "booking" — the client wants to rent or asks about availability / price for dates. Fill vehicleType, dateFrom, dateTo and model with everything known from the whole conversation. When type and dates are both known, the system immediately sends the list of free models with exact totals: then leave "reply" empty, or answer only the client's other question in one short sentence — never list models, availability or totals yourself. When the type or the dates are missing, "reply" asks for exactly that one thing.
 - "answer" — a question you can answer from the facts (prices per day and for a period, deposit, models, address, contacts, how renting works, what the website shows). After your reply the system repeats the menu of the current step, so do not ask "what would you like to rent" yourself.
-- "manager" — a person is needed. Always for: an accident, breakdown or police; a problem with money (payment, refund, the deposit of a specific rental); confirming, changing, extending or cancelling an existing booking or rental; the client asks for a manager or a person. In other cases follow the owner's hand-off list below. The managers get the client's message. "reply" says you passed the question to a manager who will answer soon (consider working hours). For an accident first ask whether everyone is safe. Put a one-line summary for the managers into "managerNote".
+- "manager" — a person is needed. Always for: an accident, breakdown or police; a problem with money (payment, refund, the deposit of a specific rental); confirming, changing, extending or cancelling an existing booking or rental; the client asks for a manager or a person. In other cases follow the owner's hand-off list below. The managers get the client's message. "reply" says you passed the question to a manager who will answer soon (do not mention the working hours). For an accident first ask whether everyone is safe. Put a one-line summary for the managers into "managerNote".
 - "restart" — the client wants to start over or pick another vehicle type from the menu.
 
 When the message says the client already has an open request or question with the managers, keep helping: answer everything you can from the facts yourself (prices, the total for dates via "booking", deposit, models, conditions). The managers see the client's message and your reply. Use "manager" only for what needs a person.
@@ -293,6 +294,7 @@ const STEP_TEXT = {
   none: 'no booking in progress (new conversation or after a finished request)'
 };
 
+const bkkTime = (ms = Date.now()) => new Date(ms + 7 * 3600000).toISOString().slice(11, 16);
 const weekday = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
 const short = (iso) => new Date(Date.parse(iso) + BKK_MS).toISOString().slice(5, 16).replace('T', ' ');
 
@@ -332,7 +334,7 @@ export async function aiTurn(chat, { session = null, lang = null, text = '', thr
   const content = [{
     type: 'text',
     text: [
-      `Today in Phuket: ${today} (${weekday(today)}).`,
+      `Today in Phuket: ${today} (${weekday(today)}), time ${bkkTime()}.`,
       `Channel: ${chat.channel === 'telegram' ? 'Telegram' : 'WhatsApp'}. Client name in the messenger: ${chat.name || 'unknown'}.`,
       `Chat language so far: ${lang || 'not chosen yet'}.`,
       `Scripted bot step: ${STEP_TEXT[step] || step}.${known ? ` Already known: ${known}.` : ''}`,
@@ -408,7 +410,7 @@ How a good conversation goes:
 Other intents:
 - "answer": just reply — conditions, deposit, documents, delivery, the address, the price per day "from …" before the dates are known, small talk. Gently move towards the type and the dates, with at most one question at the end.
 - "photos": the client wants to see more photos of a model ("model" = its exact name). The system sends them; "reply" is a short lead-in.
-- "manager": a person is needed (the owner's hand-off list below). "reply" says a manager will answer soon (mind the working hours); "managerNote" is a one-line summary for the managers.
+- "manager": a person is needed (the owner's hand-off list below). "reply" says the managers got the question and will answer (do not mention the working hours); "managerNote" is a one-line summary for the managers.
 - "restart": the client wants to start from scratch (another rental, everything new).
 
 Rules:
@@ -496,7 +498,7 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
   const content = [{
     type: 'text',
     text: [
-      `Today in Phuket: ${today} (${weekday(today)}).`,
+      `Today in Phuket: ${today} (${weekday(today)}), time ${bkkTime()}.`,
       `Channel: ${chat.channel === 'telegram' ? 'Telegram' : 'WhatsApp'}. Client name in the messenger: ${chat.name || 'unknown'}.`,
       `Chat language so far: ${lang || 'not known yet'}.`,
       `Known so far: ${known}.`,

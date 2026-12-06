@@ -24,6 +24,13 @@ const TEXTS = {
   // Описания команд в меню Telegram
   cmd_start: { en: 'New rental request', ru: 'Новая заявка на аренду', th: 'คำขอเช่าใหม่', zh: '新的租车申请' },
   cmd_lang: { en: 'Change language', ru: 'Сменить язык', th: 'เปลี่ยนภาษา', zh: '更换语言' },
+  // Клиент написал в нерабочее время (раз за ночь), перед обычным ответом бота
+  off_hours: {
+    en: 'Thank you for your message! We work daily from 10:00 to 19:00 Thailand time. We will definitely reply as soon as the working day begins.',
+    ru: 'Спасибо за ваше сообщение! Мы работаем ежедневно с 10:00 до 19:00 по времени Таиланда. Обязательно ответим вам, как только начнётся рабочий день.',
+    th: 'ขอบคุณสำหรับข้อความค่ะ! เราเปิดทำการทุกวัน เวลา 10:00–19:00 น. ตามเวลาประเทศไทย เราจะตอบกลับคุณทันทีที่เริ่มเวลาทำการค่ะ',
+    zh: '感谢您的留言！我们每天营业，时间为泰国时间 10:00 至 19:00。工作时间一开始，我们一定会尽快回复您。'
+  },
   greeting: {
     // Бот честно говорит, что он виртуальный помощник
     en: 'Hello! 👋 I\'m the JET Mobility virtual assistant — I\'ll help you find a vehicle to rent.\n\nWhat would you like to rent?',
