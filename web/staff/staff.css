@@ -2300,12 +2300,20 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) { .bt-round--mic.is-on, .mic-dot, .mic-lvl i, .mic-live .mic-lvl i, .mic-spin { animation: none !important; } }
 .bt-bar__note { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 4px 10px 0; font-size: 12px; }
 .bt-nowrite { margin: 0; padding: 10px; text-align: center; }
-/* Телефон: окно на весь экран, строка ввода сверху (под шапкой), новые сообщения сразу под ней */
+/* Телефон: окно на весь экран и строго по ширине (без сдвига вбок), строка ввода внизу — как в мессенджере.
+   Шапка: сверху канал и номер, справа кнопки; ниже — имя, кто ведёт и заявки (длинные — с «…») */
 @media (max-width: 720px) {
   .bt-sheet { width: 100%; height: 100%; max-width: 100%; max-height: 100%; border-radius: 0; margin: 0; }
-  .bt-sheet__body { padding: 10px 12px calc(10px + var(--safe-bottom)); }
-  .bt-barbox { order: 1; }
-  .bt-msgs { order: 2; }
+  .bt-sheet__body { padding: 10px 12px calc(10px + var(--safe-bottom)); overflow-x: hidden; }
+  .bt-sheet__body > * { min-width: 0; }
+  .bt-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: start; }
+  .bt-head > div:first-child { display: contents; }
+  .bt-head > div:first-child > .muted { grid-column: 1; grid-row: 1; min-width: 0; overflow-wrap: anywhere; align-self: center; font-size: 13px; }
+  .bt-head h2, .bt-head__state, .bt-head__reqs { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
+  .bt-head h2 { margin-top: 0; font-size: 19px; }
+  .bt-head__btns { grid-column: 2; grid-row: 1; gap: 6px; }
+  .bt-head__btns .btn { white-space: nowrap; }
+  .bt-head__reqs .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 .bt-style__text--facts { min-height: 160px; font-family: inherit; font-size: 14px; }
 .bt-style select { width: 100%; max-width: 420px; min-height: 44px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-size: 15px; font-weight: 400; }

@@ -64,8 +64,7 @@ const S = {
   quietSince: 0,    // когда последний раз были клиенты или гости (реальные мс)
   anim: 'all',      // анимации: все / только важные (important) / выкл. (off) — личная настройка (задаёт админ в «Настройках»)
   labels: 'important', // таблички над техникой и людьми: только важные (по умолчанию) / все / скрыты (off) — кнопка в шапке
-  lastEventAt: 0,   // когда пришло последнее событие портала (реальные мс) — «тихо» для обхода владельца
-  ownerNext: 90     // когда владелец в следующий раз обойдёт офис (S.gt)
+  lastEventAt: 0    // когда пришло последнее событие портала (реальные мс)
 };
 const nowMs = () => Date.now() + S.offset;
 function phuketMinutes() { const d = new Date(nowMs() + 7 * 3600000); return d.getUTCHours() * 60 + d.getUTCMinutes() + d.getUTCSeconds() / 60; }
@@ -1472,17 +1471,17 @@ const doorPoint = () => { const p = iso(DOOR.out[0], DOOR.out[1]); return [p[0],
  * оплаты инвесторам, новые заявки. Много событий сразу — очередь: сначала ошибки, потом деньги; одинаковые
  * склеиваются («×3»). Клики идут сквозь анимации — они никогда не мешают работать.
  *   agent   — агент привёз клиента: синяя машина агента, клиент с табличкой «№…» идёт в офис и ждёт на диване;
- *             заявку взяли — садится к менеджеру; комиссия начислена — монеты «+฿» агенту;
+ *             заявку взяли — садится к тому, кто взял; комиссия начислена — монеты «+฿» агенту;
  *   safe    — деньги в сейф: пачка наличных (или монеты) летит в кассу, «×3» — несколько сразу;
  *   invest  — монеты инвестору: оплата аренды его техники, «+฿» над машиной (видит инвестор);
- *   lift    — ремонт на подъёмнике: искры, пока механик работает;
- *   courier — курьер уехал / вернулся: доставка или забор у клиента, по дороге за край карты;
- *   owner   — владелец обходит офис: когда тихо, раз в 2–3 минуты;
+ *   lift    — ремонт на подъёмнике: искры, пока механик отмечает ремонт в портале;
+ *   courier — курьер уехал / вернулся: доставка или забор у клиента, по дороге за край карты (только тот, кто отметил);
  *   photo   — вспышка фото: у маркетолога новый пост (новый источник в «Маркетинге»);
  *   bot     — бот отвечает: клиент написал боту — пузырь чата над роботом у входа;
  *   alarm   — тревога: просрочка, «нужен ремонт», ошибка во «Входящих», заявка ждёт 20 минут — красная табличка;
  *   rest    — перерыв: «☕ Перерыв» в своей карточке — на диван или шезлонг; 15 минут без дел — кофе, 45 — пляж;
  *   act     — дело у техники: вспышки фото, «🔍» осмотр, «🔧» ремонт, клиент у стойки (сама фигурка идёт туда всегда).
+ * Только факты: каждое действие человека на карте — то, что он сам отметил в портале или в группе.
  */
 const ANIMS = {
   alarm: { pri: 0, important: true }, safe: { pri: 1, important: true }, invest: { pri: 1, important: true },
@@ -1625,7 +1624,7 @@ function* agentScene(v, e, n) {
   if (seat.who === c) seat.who = null;
   c.pose = 'stand';
   AGENT_WAIT.delete(e.requestId);
-  const m = c.taken ? (c.taker && c.taker.home && c.taker.home.client ? c.taker : freeManager()) : null;
+  const m = c.taken && deskOf(c.taker) && c.taker.home.client ? c.taker : null;
   if (m && m.present && !m.hidden) {
     yield walk(c, walkRoute([c.x, c.y], m.home.client));
     c.pose = 'sit'; c.back = true; c.face = 1;
@@ -1676,7 +1675,7 @@ function courierAnim(items) {
   const e = items[0];
   // курьер отдыхает — его позовут (с пляжа или с перерыва), потом поедет
   const list = staffList().filter((x) => x.role === 'delivery' && present(x) && ['work', 'rest', 'break', 'wait', 'roam', 'act'].includes(x.state) && !queued(x));
-  const a = list.find((x) => e.staffId && x.sid === e.staffId) || list.find((x) => !x.busy) || list[0];
+  const a = list.find((x) => e.staffId && x.sid === e.staffId);
   if (!a) return;
   play('courier', [a], () => courierTrip(a, e, items.length));
 }
@@ -1699,20 +1698,6 @@ function* courierTrip(a, e, n) {
   bubble(a, pickup ? '🔑' : '✅', 2);
   yield walk(a, walkRoute([a.x, a.y], a.home.p, a.home.via));
   a.pose = a.home.pose; a.face = a.home.face;
-}
-
-/* --- 6. владелец обходит офис, когда тихо --- */
-function* ownerTour(o) {
-  const stops = [...managers().filter((m) => m !== o && m.home.client).map((m) => m.home.client), [23.0, 13.3], [17.2, 15.3]];
-  const route = stops.sort(() => Math.random() - 0.5).slice(0, 3);
-  bubble(o, '👣', 1.4);
-  for (const p of route) {
-    yield walk(o, walkRoute([o.x, o.y], p), 0.85);
-    bubble(o, pick(['👀', '👍', '🙂', '☕', '✔️']), 1.6);
-    yield wait(rnd(1.2, 2));
-  }
-  yield walk(o, walkRoute([o.x, o.y], o.home.p, o.home.via), 0.85);
-  o.pose = o.home.pose; o.face = o.home.face;
 }
 
 /* --- 7. вспышка фото: новый пост у маркетолога --- */
@@ -1796,11 +1781,10 @@ const flag = () => { const f = { done: false }; f.wait = () => f.done; return f;
 
 const present = (a) => a && a.present && a.state !== 'leaving' && a.state !== 'off';
 const managers = () => staffList().filter((a) => officeRole(a.role) && present(a));
-function freeManager(prefer) {
-  if (prefer && officeRole(prefer.role) && present(prefer)) return prefer;
-  const ms = managers();
-  if (!ms.length) return null;
-  return ms.slice().sort((p, q) => (p.busy ? 1 : 0) - (q.busy ? 1 : 0) || p.tasks.length - q.tasks.length)[0];
+/** Кто разбирает новые заявки: менеджеры на месте (нет их — админ и владелец на месте) */
+function salesTeam() {
+  const sales = managers().filter((a) => a.role === 'manager');
+  return (sales.length ? sales : managers()).sort((p, q) => p.sid - q.sid);
 }
 /** За стол с клиентом садится только тот, кто действительно оформил (офисная роль и на месте) */
 const deskOf = (who) => (who && officeRole(who.role) && present(who) ? who : null);
@@ -1967,7 +1951,8 @@ function faceTo(a, v) {
 }
 const actFlash = (at) => { if (animOn('act')) FLASH.push({ at, t: 0 }); };
 function startAct(a, act) {
-  if (!act || ACT_DONE.get(a.sid) === act.id) return;
+  // Только факт (запись в базе): открытая «＋ Операция» — ещё не дело, человек остаётся на месте
+  if (!act || !act.fact || ACT_DONE.get(a.sid) === act.id) return;
   if (!a.onShift || !present(a) || ['queued', 'arriving', 'leaving', 'off'].includes(a.state)) return;
   ACT_DONE.set(a.sid, act.id);
   // игру открыли позже: факт старше 2 минут уже закончился
@@ -2287,16 +2272,13 @@ function* guestLife(g) {
   const i = GUESTS.indexOf(g); if (i >= 0) GUESTS.splice(i, 1);
   removePerson(g);
 }
-// Заявка с сайта: гость подходит к менеджеру и садится — «оставил заявку»
-function guestRequest(m) {
+// Заявка с сайта: посетитель подходит к офису — «оставил заявку» (ни к кому не садится: заявку ещё никто не взял)
+function guestRequest() {
   const g = GUESTS.find((x) => !x.job && !x.leaving) || spawnGuest('');
   g.job = function* () {
-    const target = m ? m.home.client : [16.5, 13.2];
-    yield walk(g, walkRoute([g.x, g.y], target));
-    if (m) { g.pose = 'sit'; g.back = true; }
-    bubble(g, trRu('📝 заявка'), 3); if (m) bubble(m, '❗', 2);
+    yield walk(g, walkRoute([g.x, g.y], [16.5, 13.2]));
+    bubble(g, trRu('📝 заявка'), 3);
     yield wait(3.2);
-    g.pose = 'stand'; g.back = false;
   };
 }
 // Посетитель пишет боту: достаёт телефон, пузырь «💬»
@@ -2450,9 +2432,11 @@ function transition(v, from, to, who) {
   if (from === 'service') { fromService(v); return; }
   // на внешней парковке: знакомый отдаёт технику клиенту, клиент возвращает её знакомому
   if (to === 'rent' && (v.ext || v.mode === 'friend' || v.mode === 'toExt')) { play('issueExt', [], () => issueExtScene(v)); return; }
-  if (to === 'rent' && v.slot) { play('issue', [], () => issueScene(v, who)); return; }
+  // Выдача и возврат — сценой с клиентом, только когда известно, кто это отметил. Статус сменился сам
+  // (по расписанию, из другой системы) — людей не рисуем: техника просто встаёт на своё место
+  if (to === 'rent' && v.slot && who) { play('issue', [], () => issueScene(v, who)); return; }
   if (from === 'rent' && (to === 'free' || to === 'reserve') && extOf(v)) { play('returnExt', [], () => returnExtScene(v)); return; }
-  if (from === 'rent' && (to === 'free' || to === 'reserve')) { play('return', [], () => returnScene(v, who)); return; }
+  if (from === 'rent' && (to === 'free' || to === 'reserve') && who) { play('return', [], () => returnScene(v, who)); return; }
   placeVehicle(v);
 }
 function applyState(st) {
@@ -2557,12 +2541,13 @@ function applyState(st) {
     if (r.status === 'new' && !reqSeen.has(r.id)) {
       reqSeen.add(r.id);
       if (!silent) anim('request', `rq${r.id}`, r, () => {
-        // Заявки разбирают менеджеры по продажам — письмо летит к ним (нет на месте — к админу или владельцу)
-        const sales = managers().filter((a) => a.role === 'manager');
-        const m = sales.length ? sales.sort((p, q) => (p.busy ? 1 : 0) - (q.busy ? 1 : 0) || p.tasks.length - q.tasks.length)[0] : freeManager();
+        // Уведомление получают все, кто разбирает заявки, — письмо летит к каждому (никого нет — к двери офиса)
         const icon = CH_ICON[r.channel] || '📨';
-        flyIcon(icon, [S.camX + 30 / S.zoom, S.camY + 30 / S.zoom], () => (m ? anchor(m, 2) : doorPoint()), () => { if (m) bubble(m, '❗', 1.4); sound('ding'); });
-        if (/site|web/.test(r.channel)) guestRequest(m);
+        const to = salesTeam().filter((a) => !a.hidden).slice(0, 4);
+        const from = [S.camX + 30 / S.zoom, S.camY + 30 / S.zoom];
+        if (!to.length) flyIcon(icon, from, () => doorPoint(), () => sound('ding'));
+        to.forEach((m, i) => flyIcon(icon, from, () => anchor(m, 2), () => { bubble(m, '❗', 1.4); if (!i) sound('ding'); }));
+        if (/site|web/.test(r.channel)) guestRequest();
         const mk = staffList().find((x) => x.role === 'marketing' && x.present && !x.hidden && !x.busy);
         if (mk) bubble(mk, '🎉', 1.6);
       });
@@ -2644,7 +2629,7 @@ function moveAlong(e, dt, speed) {
   }
   return moved;
 }
-const mechanicWorking = () => staffList().some((a) => a.role === 'service' && a.present && !a.hidden && a.state === 'work' && !a.busy && atHome(a));
+const mechanicWorking = () => staffList().some((a) => a.role === 'service' && a.present && !a.hidden && a.state === 'act' && a.actNow && a.actNow.kind === 'service');
 function updateVehicle(v, dt) {
   // у дома: в аренде — утром (или после короткой остановки) снова на дороги
   if (v.mode === 'house' && v.atHouse && !v.claim && v.status === 'rent' && !v.staffOf && dt > 0) {
@@ -2677,7 +2662,6 @@ function updateVehicle(v, dt) {
   }
 }
 const atHome = (a) => a.home && Math.hypot(a.x - a.home.p[0], a.y - a.home.p[1]) < 0.06;
-const SHOUTS = [trRu('📣 Скутеры от 250 ฿!'), '📣 Rent a car!', '📣 เช่ารถ ราคาดี!', trRu('📣 Доставка в отель!')];
 function updatePerson(a, dt) {
   if (!a.present || a.hidden) { a.moving = false; return; }
   if (a.path.length) {
@@ -2692,22 +2676,15 @@ function updatePerson(a, dt) {
   if (a.kind !== 'staff' || a.busy || a.state !== 'work') return;
   if (!a.path.length && !atHome(a)) { a.path = walkRoute([a.x, a.y], a.home.p, a.home.via); return; }
   if (a.path.length) return;
-  const repairing = a.role === 'service' && LIFT.v && LIFT.v.status === 'service';
-  a.pose = a.role === 'service' ? (repairing ? 'repair' : 'stand') : a.home.pose;
+  a.pose = a.role === 'service' ? 'stand' : a.home.pose;
   a.face = a.home.face; a.back = false;
   if (a.home.desk) DESKS[a.home.desk].on = true;
-  if (officeRole(a.role) && TUMBLE.active && !a.tasks.length) {
-    a.pose = 'sad';
-    if (S.anim === 'all' && (!a.bubble || a.bubble.until < S.rt - 4)) bubble(a, pick(['…', '😴', '🥱', '…']), 1.6);
-  }
-  if (a.role === 'marketing' && S.anim === 'all' && (!a.bubble || a.bubble.until < S.rt - 3)) bubble(a, pick(SHOUTS), 2.4);
   if (queued(a)) return;
   // механик сам ставит на подъёмник следующую технику из очереди
   if (a.role === 'service' && !LIFT.v) {
     const w = VEH.find((v) => v.gspot && v.status === 'service' && !v.claim && !v.path.length);
     if (w) { play('toLift', [], () => toLift(w)); return; }
   }
-  if (repairing) return;
   // режим: 45 минут без дел — пляж, 15 — кофе, портал с телефона — ходит по территории
   const m = modeOf(a);
   if (m === 'away') { a.restAt = nowMs(); play('rest', [a], () => rest(a)); }
@@ -2725,27 +2702,21 @@ function updateWorld(dt) {
   LIFT.h += (LIFT.target - LIFT.h) * Math.min(1, t * 3);
   for (const v of VEH) updateVehicle(v, S.intro ? dt * 0.8 : t);
   if (S.intro) return;
-  // задачи над головами: заявки — менеджерам по очереди (админ и владелец — только если менеджеров нет), ремонт — сервису
-  const sales = managers().filter((a) => a.role === 'manager');
-  const ms = (sales.length ? sales : managers()).sort((p, q) => p.sid - q.sid);
+  // задачи над головами: не взятая заявка — у всех менеджеров на месте (её видят все; нет менеджеров — у админа и владельца),
+  // техника в ремонте — у всех механиков на месте. Никого не назначаем сами
+  const ms = salesTeam();
   for (const a of staffList()) a.tasks = [];
-  REQ.forEach((r, i) => { if (ms.length) ms[i % ms.length].tasks.push({ kind: 'req', id: r.id, icon: CH_ICON[r.channel] || '📨', what: `${trRu('Заявка')} ${CH_RU[r.channel] || r.channel}${r.what ? `: ${r.what}` : ''}`, at: r.at, late: nowMs() - Date.parse(r.at) > 20 * 60000 }); });
+  for (const r of REQ) for (const a of ms) a.tasks.push({ kind: 'req', id: r.id, icon: CH_ICON[r.channel] || '📨', what: `${trRu('Заявка')} ${CH_RU[r.channel] || r.channel}${r.what ? `: ${r.what}` : ''}`, at: r.at, late: nowMs() - Date.parse(r.at) > 20 * 60000 });
   const mechs = staffList().filter((a) => a.role === 'service' && a.present);
-  if (mechs.length) for (const v of VEH) if (v.status === 'service' && !v.staffOf) mechs[0].tasks.push({ kind: 'svc', icon: '🔧', what: `${v.model} (${v.plate})`, late: false });
-  for (const a of staffList()) if (a.state === 'rest' && a.role === 'service' && VEH.some((v) => v.gspot && v.status === 'service')) a.wanted = true;
+  for (const v of VEH) if (v.status === 'service' && !v.staffOf) for (const a of mechs) a.tasks.push({ kind: 'svc', icon: '🔧', what: `${v.model} (${v.plate})`, late: false });
   for (const a of PEOPLE.slice()) updatePerson(a, t);
   if (!firstSync && S.rt - (S.fixT || 0) > 3) { S.fixT = S.rt; reconcileVehicles(); }
-  // заявка ждёт дольше 20 минут — тревога над менеджером (один раз на заявку)
-  for (const a of staffList()) for (const t of a.tasks) {
-    if (t.kind !== 'req' || !t.late || LATE_SEEN.has(t.id)) continue;
-    LATE_SEEN.add(t.id);
-    if (!firstSync && a.present && !a.hidden) anim('alarm', `late${t.id}`, a, () => alarmAt(a, trRu('заявка ждёт')));
-  }
-  // владелец обходит офис, когда тихо (раз в 2–3 минуты)
-  if (S.gt > S.ownerNext) {
-    S.ownerNext = S.gt + rnd(120, 180);
-    const o = staffList().find((x) => x.role === 'owner' && present(x) && x.state === 'work' && !x.busy && !queued(x) && atHome(x));
-    if (o && nowMs() - S.lastEventAt > 90000 && !PEOPLE.some((p) => p.kind === 'client')) anim('owner', 'walk', o, () => { if (!o.busy) play('ownerWalk', [o], () => ownerTour(o)); });
+  // заявка ждёт дольше 20 минут — тревога над всеми, у кого она в очереди (один раз на заявку)
+  for (const r of REQ) {
+    if (LATE_SEEN.has(r.id) || nowMs() - Date.parse(r.at) <= 20 * 60000) continue;
+    LATE_SEEN.add(r.id);
+    if (firstSync) continue;
+    for (const a of ms) if (!a.hidden) anim('alarm', `late${r.id}:${a.sid}`, a, () => alarmAt(a, trRu('заявка ждёт')));
   }
   pumpAnims();
   tryStart();
@@ -3397,9 +3368,8 @@ function skipIntro() { if (S.intro) S.intro.t = S.intro.dur + S.intro.hold; }
 let card = null, cardTimer = 0;
 const DOING = { arrive: trRu('идёт на работу'), leave: trRu('уходит домой'), rest: trRu('отдыхает'), issueDesk: trRu('оформляет договор'), returnDesk: trRu('принимает возврат'),
   keys: trRu('отдаёт ключи'), inspect: trRu('осматривает технику'), toLift: trRu('ставит на подъёмник'),
-  courier: trRu('в дороге: доставка или забор'), ownerWalk: trRu('обходит офис'), break: trRu('на перерыве'),
+  courier: trRu('в дороге: доставка или забор'), break: trRu('на перерыве'),
   idle: trRu('ждёт'), roam: trRu('с телефоном по территории'), act: trRu('занят техникой'), clientOut: trRu('провожает клиента') };
-const HOME_DOING = { manager: trRu('за своим столом'), owner: trRu('в офисе'), finance: trRu('в финансах'), service: trRu('в гараже'), marketing: trRu('зазывает клиентов 📣'), delivery: trRu('у будки выдачи') };
 const hm = (iso) => (iso ? timeOf(iso) : '');
 function idleMin(a) { const s = a.lastAction || (a.since ? Date.parse(a.since) : null); return s ? Math.max(0, Math.round((nowMs() - s) / 60000)) : null; }
 function unitStatus(a) {
@@ -3410,15 +3380,13 @@ function unitStatus(a) {
   const queue = a.tasks.length ? ` · ${trRu('очередь')} ${a.tasks.length}` : '';
   if (a.state === 'rest') return [`🏖 ${trRu('не на связи')} · ${ageStr(idleMin(a))} ${trRu('без дел')}${queue}`, a.tasks.length ? 'warn' : 'ok'];
   if (a.state === 'wait') return [`☕ ${trRu('ждёт')} · ${ageStr(idleMin(a))} ${trRu('без дел')}${queue}`, a.tasks.length ? 'warn' : 'ok'];
-  if (a.state === 'roam') return [`📱 ${trRu('с телефоном по территории')}`, 'info'];
+  if (a.state === 'roam') return [`📱 ${trRu('работает в портале с телефона')}`, 'info'];
   if (a.state === 'act' && a.actNow) return [actText(a.actNow), 'info'];
   if (a.busy) return [DOING[a.busy.name] || trRu('занят'), 'info'];
-  if (a.pose === 'sad') return [trRu('скучает: клиентов нет'), ''];
-  if (a.role === 'service' && LIFT.v && LIFT.v.status === 'service') return [trRu('ремонтирует'), 'info'];
-  if (a.live && a.live.active) return [`${a.live.dev === 'phone' ? '📱' : '💻'} ${HOME_DOING[a.role] || trRu('на месте')}`, 'ok'];
-  return [HOME_DOING[a.role] || trRu('на месте'), 'ok'];
+  if (a.live && a.live.active) return [a.live.dev === 'phone' ? `📱 ${trRu('работает в портале с телефона')}` : `💻 ${trRu('работает в портале с ПК')}`, 'ok'];
+  return [trRu('на месте'), 'ok'];
 }
-/* Факт и условность: что точно видно по порталу — и как это показано на карте */
+/* Только факты: что точно видно по порталу — то и показано на карте */
 const ACT_ICON = { photo: '📸', damage: '⚠️', service: '🔧', counter: '📅' };
 const ACT_RU = { photo: trRu('фотографирует технику'), damage: trRu('фиксирует повреждение'), service: trRu('ремонт и ТО'), counter: trRu('бронь: клиент у стойки') };
 const OP_RU = { booking: trRu('бронь'), issue: trRu('выдача'), return: trRu('возврат'), swap: trRu('замена'), extend: trRu('продление'), service: trRu('ремонт'),
@@ -3426,7 +3394,7 @@ const OP_RU = { booking: trRu('бронь'), issue: trRu('выдача'), return
 const vehLabel = (vehicleId) => { const v = vehicleId ? VEH.find((x) => x.data && x.data.vehicleId === vehicleId) : null; return v ? ` ${v.plate || v.model}` : ''; };
 function actText(act) {
   const plate = act.plate ? ` ${act.plate}` : vehLabel(act.vehicleId);
-  return `${ACT_ICON[act.kind] || '•'} ${ACT_RU[act.kind] || act.kind}${plate}${act.fact ? '' : ' ≈'}`;
+  return `${ACT_ICON[act.kind] || '•'} ${ACT_RU[act.kind] || act.kind}${plate}`;
 }
 function liveFacts(a) {
   const out = [];
@@ -3508,9 +3476,9 @@ function cardHtml(sel) {
     <dl>${e.since ? `<dt>${trRu('На месте с')}</dt><dd>${hm(e.since)}</dd>` : ''}${e.left ? `<dt>${trRu('Ушёл')}</dt><dd>${hm(e.left)}</dd>` : ''}
     <dt>${trRu('Последнее действие')}</dt><dd>${e.lastAction ? `${timeOf(new Date(e.lastAction).toISOString())}${idle !== null ? ` (${ageStr(idle)} ${trRu('назад')})` : ''}` : trRu('сегодня не было')}</dd>
     <dt>${trRu('Очередь')}</dt><dd>${e.tasks.length || trRu('пусто')}</dd>
-    ${e.kind === 'staff' && e.present ? `<dt>${trRu('Факт')}</dt><dd>${liveFacts(e).map(esc).join('<br>') || esc(trRu('портала сейчас не видно'))}</dd><dt>${trRu('На карте ≈')}</dt><dd>${esc(st)}</dd>` : ''}</dl>${tasks ? `<ul>${tasks}</ul>` : ''}
+    ${e.kind === 'staff' && e.present ? `<dt>${trRu('Факт')}</dt><dd>${liveFacts(e).map(esc).join('<br>') || esc(trRu('портала сейчас не видно'))}</dd>` : ''}</dl>${tasks ? `<ul>${tasks}</ul>` : ''}
     ${e.kind === 'staff' && (mayGiveTask() || mayBreak(e)) ? `<div class="gm-vacts">${mayGiveTask() ? `<button type="button" class="gm-act gm-act--task" data-gm-task="${e.sid}">📝 ${trRu('Дать задачу')}</button>` : ''}${mayBreak(e) ? `<button type="button" class="gm-act" data-gm-break="${e.onBreak ? 'off' : 'on'}">${e.onBreak ? `↩️ ${trRu('Вернулся с перерыва')}` : `☕ ${trRu('Перерыв')}`}</button>` : ''}</div>` : ''}
-    <div class="gm-note2">${trRu('На смене — отметка «на месте» или любое сообщение в группе WhatsApp (и просто фото), или любое действие сегодня в портале: статусы, документы, деньги, заявки, задачи, фото техники, ответы клиентам, «＋ Операция», работа в открытом портале. Отметка «ушёл» — смена закончена. В 19:00 все уходят домой; кто работает позже — на месте, пока что-то делает, и уходит через 30 минут после последнего действия.')}<br>${trRu('«Факт» — что точно видно по порталу сейчас. «На карте ≈» — как это показано в игре (условно). Работает в портале с ПК — на своём месте, с телефона — ходит по территории. Фото, повреждение, ремонт, бронь — идёт к технике или к стойке. 15 минут без действий — ждёт с кофе, 45 минут — «не на связи» (пляж). «☕ Перерыв» — кнопкой в своей карточке. Владелец и админ видны час после каждого своего действия.')}</div>`;
+    <div class="gm-note2">${trRu('На смене — отметка «на месте» или любое сообщение в группе WhatsApp (и просто фото), или любое действие сегодня в портале: статусы, документы, деньги, заявки, задачи, фото техники, ответы клиентам, «＋ Операция», работа в открытом портале. Отметка «ушёл» — смена закончена. В 19:00 все уходят домой; кто работает позже — на месте, пока что-то делает, и уходит через 30 минут после последнего действия.')}<br>${trRu('Игра показывает только факты из портала: выдачу, возврат, фото, ремонт, бронь на карте делает тот, кто это отметил. Никто не отметил — людей в сцене нет. Работает в портале с ПК — на своём месте, с телефона — ходит с телефоном по территории. 15 минут без действий — ждёт с кофе, 45 минут — «не на связи» (пляж). «☕ Перерыв» — кнопкой в своей карточке. Владелец и админ видны час после каждого своего действия.')}</div>`;
 }
 /* ---------- задачи (внутренние заявки) из игры ---------- */
 // Давать задачи может любой сотрудник (как «＋ Задача» в «Заявках»), кроме агента и инвестора
@@ -4798,6 +4766,5 @@ const debugState = () => ({
   safes: { ...S.safes }, money: Boolean(finInfo)
 });
 // focus — открыть карточку машины по номеру (для тестов и ссылок из портала)
-// debugOwner — для тестов: «тихо давно», владелец сразу идёт обходить офис
-window.STAFF_GAME = { mount, debugState, focus: (plate) => focusVehicle(plate), debugOwner: () => { S.ownerNext = 0; S.lastEventAt = 0; }, debugView: (x, y, z, clean) => { S.zoom = clamp(z || S.zoom, 1, 4); S.noLabels = Boolean(clean); centerOn(x, y); }, debugTile: (x, y) => tAt(x, y), debugSprite: (body, color, dir, sgn, r) => vehSprite(body, color, dir, sgn, r).toDataURL() };
+window.STAFF_GAME = { mount, debugState, focus: (plate) => focusVehicle(plate), debugView: (x, y, z, clean) => { S.zoom = clamp(z || S.zoom, 1, 4); S.noLabels = Boolean(clean); centerOn(x, y); }, debugTile: (x, y) => tAt(x, y), debugSprite: (body, color, dir, sgn, r) => vehSprite(body, color, dir, sgn, r).toDataURL() };
 })();

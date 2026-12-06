@@ -263,8 +263,25 @@
         dlg.addEventListener('change', onDialogChange);
         dlg.addEventListener('input', onDialogInput);
         bindMic(dlg);
+        // Телефон: окно — по видимой части экрана, чтобы строка ввода была над клавиатурой
+        if (window.visualViewport) {
+          window.visualViewport.addEventListener('resize', fitViewport);
+          window.visualViewport.addEventListener('scroll', fitViewport);
+        }
       }
       return dlg;
+    }
+
+    function fitViewport() {
+      const dlg = document.getElementById('bt-dialog');
+      const vv = window.visualViewport;
+      if (!dlg) return;
+      if (!dlg.open || !vv || !phone()) { dlg.style.height = ''; dlg.style.top = ''; return; }
+      const box = dlg.querySelector('[data-bt-msgs]');
+      const atEnd = box && box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+      dlg.style.height = `${Math.round(vv.height)}px`;
+      dlg.style.top = `${Math.round(vv.offsetTop)}px`;
+      if (box && atEnd) box.scrollTop = box.scrollHeight;
     }
 
     function bubbles(list) {
@@ -334,13 +351,11 @@
         if (note) note.outerHTML = inputBar().split('</form>')[1] || '';
       }
       const box = dlg.querySelector('[data-bt-msgs]');
-      // Телефон: строка ввода сверху — новые сообщения сразу под ней (сверху вниз от нового к старому).
-      // Компьютер: строка ввода снизу — как в мессенджере, новые внизу.
-      const top = phone();
-      const atEdge = top ? box.scrollTop < 60 : box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+      // Как в мессенджере (и на телефоне, и на компьютере): строка ввода внизу, новые сообщения внизу
+      const atEdge = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
       const list = st.chat?.messages || [];
-      box.innerHTML = st.chat ? bubbles(top ? [...list].reverse() : list) : `<p class="muted bt-empty">${esc(t('app.loading'))}</p>`;
-      if (atEdge || full || bar) box.scrollTop = top ? 0 : box.scrollHeight;
+      box.innerHTML = st.chat ? bubbles(list) : `<p class="muted bt-empty">${esc(t('app.loading'))}</p>`;
+      if (atEdge || full || bar) box.scrollTop = box.scrollHeight;
     }
 
     async function fetchChat() {
@@ -365,6 +380,7 @@
       const dlg = dialogEl();
       paintChat({ full: true });
       if (!dlg.open) dlg.showModal();
+      fitViewport();
       fetchChat();
     }
 

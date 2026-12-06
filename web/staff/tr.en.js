@@ -1872,9 +1872,7 @@ window.STAFF_TR.en = {
   "открыта «＋ Операция»:": "«＋ Operation» open:",
   "Факт": "Fact",
   "портала сейчас не видно": "not in the portal right now",
-  "На карте ≈": "On the map ≈",
   "На смене — отметка «на месте» или любое сообщение в группе WhatsApp (и просто фото), или любое действие сегодня в портале: статусы, документы, деньги, заявки, задачи, фото техники, ответы клиентам, «＋ Операция», работа в открытом портале. Отметка «ушёл» — смена закончена. В 19:00 все уходят домой; кто работает позже — на месте, пока что-то делает, и уходит через 30 минут после последнего действия.": "On shift — a «here» mark or any message in the WhatsApp group (even just a photo), or any action in the portal today: statuses, documents, money, requests, tasks, vehicle photos, replies to clients, «＋ Operation», work in an open portal. A «left» mark ends the shift. At 19:00 everyone goes home; whoever works later stays while doing something and leaves 30 minutes after the last action.",
-  "«Факт» — что точно видно по порталу сейчас. «На карте ≈» — как это показано в игре (условно). Работает в портале с ПК — на своём месте, с телефона — ходит по территории. Фото, повреждение, ремонт, бронь — идёт к технике или к стойке. 15 минут без действий — ждёт с кофе, 45 минут — «не на связи» (пляж). «☕ Перерыв» — кнопкой в своей карточке. Владелец и админ видны час после каждого своего действия.": "«Fact» — what the portal shows for sure right now. «On the map ≈» — how the game shows it (approximate). Working in the portal on a PC — at their place; on a phone — walking around the site. Photos, damage, repair, booking — goes to the vehicle or to the desk. 15 minutes without actions — waiting with a coffee; 45 minutes — «offline» (beach). «☕ Break» — the button in your own card. The owner and admin are visible for an hour after each of their actions.",
   /* Игра: новая графика (3D) */
   "Графика: новая (3D) или старая (2D)": "Graphics: new (3D) or classic (2D)",
   "Новая графика (3D)": "New graphics (3D)",
@@ -1932,5 +1930,6 @@ window.STAFF_TR.en = {
   "Послезавтра": "Day after",
   "выдач и возвратов нет": "no pickups or returns",
   "План на 2 дня": "Plan for 2 days",
-  "ещё новых:": "more new:"
+  "ещё новых:": "more new:",
+  "Игра показывает только факты из портала: выдачу, возврат, фото, ремонт, бронь на карте делает тот, кто это отметил. Никто не отметил — людей в сцене нет. Работает в портале с ПК — на своём месте, с телефона — ходит с телефоном по территории. 15 минут без действий — ждёт с кофе, 45 минут — «не на связи» (пляж). «☕ Перерыв» — кнопкой в своей карточке. Владелец и админ видны час после каждого своего действия.": "The game shows only facts from the portal: an issue, return, photo, repair or booking is done on the map by the person who recorded it. Nobody recorded it — no people in the scene. Working in the portal on a PC — at their place; on a phone — walks around with the phone. 15 minutes without actions — waits with coffee, 45 minutes — «not reachable» (beach). «☕ Break» — with the button in your own card. The owner and admin are visible for an hour after each of their actions."
 };
