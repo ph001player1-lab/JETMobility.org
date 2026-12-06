@@ -1846,6 +1846,20 @@ totalEmissiveRadiance += diffuseColor.rgb * texture2D(uLamp, vLamp.xy).rgb * uLa
     if (forced === null && age > 4 && dtAvg > 1 / 33) { slowFor += v.dt || 0; if (slowFor > 3 && tier > 0) { tier--; slowFor = 0; dtAvg = 1 / 60; applyTier(); } } else slowFor = 0;
   }
 
+  // перед первым показом: текстуры — на видеокарту, шейдеры — параллельно, если браузер умеет
+  // (тогда страница не замирает на компиляции). Не вышло — докомпилируется в первом кадре.
+  async function warm() {
+    if (lost) return;
+    try {
+      const seen = new Set();
+      scene.traverse((o) => {
+        for (const m of [].concat(o.material || [])) {
+          for (const k of ['map', 'emissiveMap', 'normalMap']) { const tx = m[k]; if (tx && tx.isTexture && !seen.has(tx)) { seen.add(tx); renderer.initTexture(tx); } }
+        }
+      });
+      if (renderer.compileAsync) await renderer.compileAsync(scene, cam);
+    } catch (e) { /* докомпилируется в первом кадре */ }
+  }
   function dispose() {
     lost = true; gone = true;
     scene.traverse((o) => {
@@ -1870,7 +1884,7 @@ totalEmissiveRadiance += diffuseColor.rgb * texture2D(uLamp, vLamp.xy).rgb * uLa
   for (const m of [mats.ground, mats.road, mats.lot, mats.pave, mats.wood, mats.carpet, mats.conc, mats.lines, mats.paint, mats.gloss, mats.bark, vm.body, vm.trim, pmat, pitem]) patch(m);
   patch(mats.palmBark, { sway: 'trunk' }); patch(mats.palmPaint, { sway: 'trunk' }); patch(mats.frond, { sway: 'frond' }); patch(mats.leaf, { sway: 'leaf' });
   applyLight(720);
-  return { frame, resize, dispose, info };
+  return { frame, resize, dispose, info, warm };
 }
 
 function shadeHex(hex, f) {

@@ -1686,6 +1686,9 @@ window.STAFF_TR.en = {
   "Мельче": "Zoom out",
   "Наблюдатель: только смотрим. Маршруты машин в аренде условные.": "Observer: view only. Routes of rented vehicles are approximate.",
   "Пропустить": "Skip",
+  "Загружаем 3D-графику…": "Loading 3D graphics…",
+  "Строим мир…": "Building the world…",
+  "Готовим свет и тени…": "Preparing light and shadows…",
   // «Игра»: рабочие места по ролям
   "В «Парке»": "In «Fleet»",
   "У меня на руках": "Cash on me",

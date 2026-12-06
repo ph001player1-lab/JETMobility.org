@@ -56,7 +56,8 @@ const S = {
   offset: 0,        // поправка часов браузера по серверу, мс
   mode: 'owner',
   zoom: 2, camX: 0, camY: 0,
-  intro: null,      // { t, dur }
+  intro: null,      // { t, dur, hold }
+  introPending: null, titleDom: false,
   introEnd: -10,
   selected: null,
   sound: false,
@@ -3007,7 +3008,8 @@ const LATE_SEEN = new Set();
 function updateWorld(dt) {
   S.rt += dt;
   S.sim = phuketMinutes();
-  const t = S.intro ? 0 : dt;
+  const drop = Boolean(S.intro && S.intro.t < S.intro.dur);   // мир падает на место — стоит; под надписью уже живёт
+  const t = drop ? 0 : dt;
   S.gt += t;
   DOOR.open += ((PEOPLE.some((p) => p.present && !p.hidden && Math.hypot(p.x - 16.5, p.y - 16) < 0.95) || S.gt < DOOR.hold ? 1 : 0) - DOOR.open) * Math.min(1, dt * 8);
   // дверь серверной: открыта, пока кто-то проходит или владелец/админ входит в «город модулей»
@@ -3015,8 +3017,8 @@ function updateWorld(dt) {
   srvLife(t);
   chillFx(t);
   LIFT.h += (LIFT.target - LIFT.h) * Math.min(1, t * 3);
-  for (const v of VEH) updateVehicle(v, S.intro ? dt * 0.8 : t);
-  if (S.intro) return;
+  for (const v of VEH) updateVehicle(v, drop ? dt * 0.8 : t);
+  if (drop) return;
   // задачи над головами: не взятая заявка — у всех менеджеров на месте (её видят все; нет менеджеров — у админа и владельца),
   // техника в ремонте — у всех механиков на месте. Никого не назначаем сами
   const ms = salesTeam();
@@ -3079,7 +3081,7 @@ function introDrop(x, y, kind) {
 /* ---------- новая графика (3D): загрузка по кнопке 3D/2D, выключение, данные для кадра ----------
  * game3d.js и three.js грузятся только здесь — во вкладке «Игра» и только если выбрана новая графика.
  * Нет WebGL, файл не загрузился, видеокарта сбросилась — сама возвращается старая графика (2D). */
-const G3 = { want: store.get('gm.gfx') !== '2d', state: 'off', mod: null, why: '', cam: '', busyAt: 0, skipped: 0 };
+const G3 = { want: store.get('gm.gfx') !== '2d', state: 'off', mod: null, why: '', cam: '', busyAt: 0, skipped: 0, token: 0 };
 // Телефон: в 3D, пока карту не трогают, — 30 кадров в секунду (меньше греется и садится батарея);
 // палец на экране, камера едет или идёт заставка — снова плавно
 const PHONE = Boolean((window.matchMedia && matchMedia('(pointer: coarse)').matches) || Math.min(screen.width || 9999, screen.height || 9999) < 700);
@@ -3094,24 +3096,45 @@ function world3d() {
   return { MW, MH, map, T, OX, OY, marks: MARKS, wallFix: { [OFFICE.R]: '#f4f1ea', [OFFICE.L]: '#f4f1ea', [OFFICE.cap]: '#e2dbcf', [GARAGE_C.R]: GARAGE_C.L },
     items: objs.filter((o) => o.k3).map((o) => o.k3), vehModel, VCOL };
 }
+/* Загрузка 3D: файл, сборка мира, шейдеры — страница бывает занята по секунде и больше. Всё это время
+ * поверх — заставка загрузки (её анимация — только CSS, браузер рисует её сам, она не замирает).
+ * Мир показываем и роняем на место, когда 3D уже собран и первый кадр нарисован под заставкой. */
 function start3d() {
   if (!G3.want || G3.state !== 'off' || !stage) return;
-  if (!webglOk()) { G3.state = 'failed'; G3.why = 'webgl'; gfxButton(); return; }
+  if (!webglOk()) { G3.state = 'failed'; G3.why = 'webgl'; gfxButton(); introGo(false); return; }
   G3.state = 'loading';
+  const tk = ++G3.token;
+  const alive = () => tk === G3.token && G3.want && G3.state === 'loading' && stage;
   gfxButton();
-  import('./game3d.js?v=8').then((m) => {
-    if (!G3.want || G3.state !== 'loading' || !stage) { if (G3.state === 'loading') G3.state = 'off'; gfxButton(); return; }
+  splashStep(1, trRu('Загружаем 3D-графику…'));
+  import('./game3d.js?v=9').then(async (m) => {
+    if (!alive()) return;
+    splashStep(2, trRu('Строим мир…'));
+    await paint();   // сначала надпись на экране, потом сборка (она занимает страницу)
+    if (!alive()) return;
     G3.mod = m.create3d({ stage, before: cv, world: world3d(), onLost: () => fail3d('lost') });
     G3.mod.resize(cssW, cssH, DPR);
+    splashStep(3, trRu('Готовим свет и тени…'));
+    await paint();
+    if (G3.mod.warm) await G3.mod.warm();
+    if (!alive() || !G3.mod) return;
+    G3.mod.frame(view3d());   // первый кадр — ещё под заставкой: что не успело — докомпилируется здесь
+    await paint();
+    if (!alive() || !G3.mod) return;
     G3.state = 'on';
     stage.classList.add('gm-3d');
     gfxButton();
-  }).catch((err) => fail3d(String((err && err.message) || err).slice(0, 200)));
+    splashReveal(Boolean(S.introPending));
+    introGo(true);
+  }).catch((err) => { if (tk === G3.token) fail3d(String((err && err.message) || err).slice(0, 200)); });
 }
 function stop3d() {
+  G3.token++;
   if (G3.mod) { try { G3.mod.dispose(); } catch (e) { /* уже освобождено */ } }
   G3.mod = null;
   if (stage) stage.classList.remove('gm-3d');
+  if (SPLASH.on) splashOut();
+  introGo(false);
 }
 function fail3d(why) {
   stop3d();
@@ -3124,6 +3147,54 @@ function setGfx(want) {
   store.set('gm.gfx', want ? '3d' : '2d');
   if (want) { G3.state = 'off'; start3d(); } else { stop3d(); G3.state = 'off'; }
   gfxButton();
+}
+
+/* ---------- заставка загрузки ---------- */
+// свой пиксельный скутер с водителем (прямоугольники 20×14)
+const SPLASH_BIKE = `<svg viewBox="0 0 20 14" shape-rendering="crispEdges">${[
+  [9, 0, 3, 1, '#f5f5f4'], [8, 1, 4, 2, '#f5f5f4'], [11, 1, 1, 1, '#1f2937'],
+  [8, 3, 3, 4, '#3b82f6'], [11, 4, 3, 1, '#e0b48a'], [13, 2, 3, 1, '#111827'],
+  [14, 3, 2, 6, '#f97316'], [16, 4, 1, 2, '#fde68a'], [5, 7, 3, 1, '#111827'], [8, 7, 4, 2, '#1f2937'],
+  [4, 8, 4, 3, '#f97316'], [8, 9, 8, 2, '#f97316'], [3, 8, 1, 1, '#ef4444'],
+  [4, 11, 4, 3, '#111827'], [5, 12, 2, 1, '#9ca3af'], [14, 11, 4, 3, '#111827'], [15, 12, 2, 1, '#9ca3af']
+].map(([x, y, w, h, c]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}"/>`).join('')}</svg>`;
+const SPLASH = { on: false, n: 0 };
+const paint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+function splashEl() { return root && root.querySelector('[data-gm-splash]'); }
+function splashStep(n, text) {
+  const el = splashEl();
+  if (!el || !stage) return;
+  if (!SPLASH.on) {
+    SPLASH.on = true; SPLASH.n++;
+    el.classList.remove('gm-splash--reveal', 'gm-splash--out');
+    // на низком экране (телефон боком) — мельче и выше: внизу строка помощника
+    el.style.setProperty('--gm-ts', `${Math.round(clamp(Math.min(cssW / 13, cssH / 11), 16, 46))}px`);
+    el.style.setProperty('--gm-ty', cssH < 520 ? '22%' : '36%');
+    el.hidden = false;
+    stage.classList.add('gm-loading');
+  }
+  el.dataset.step = String(n);
+  const s = el.querySelector('[data-gm-splash-step]');
+  if (s) s.textContent = text;
+}
+// 3D готов: фон и полоска загрузки тают; надпись остаётся до конца заставки (keepTitle) или тает вместе с ними
+function splashReveal(keepTitle) {
+  const el = splashEl();
+  SPLASH.on = false;
+  if (stage) stage.classList.remove('gm-loading');
+  if (!el || el.hidden) return;
+  if (!keepTitle) { splashOut(); return; }
+  S.titleDom = true;
+  el.classList.add('gm-splash--reveal');
+}
+function splashOut() {
+  const el = splashEl();
+  SPLASH.on = false;
+  if (stage) stage.classList.remove('gm-loading');
+  if (!el || el.hidden) return;
+  el.classList.add('gm-splash--out');
+  const n = ++SPLASH.n;
+  setTimeout(() => { if (n === SPLASH.n) { el.hidden = true; el.classList.remove('gm-splash--reveal', 'gm-splash--out'); } }, 700);
 }
 function gfxButton() {
   const btn = root && root.querySelector('[data-gm-act="gfx"]');
@@ -3545,7 +3616,7 @@ function overlay() {
     ctx.globalAlpha = 1; ctx.textAlign = 'left';
   }
   const p = S.intro ? Math.min(1, S.intro.t / S.intro.dur) : 1 + (S.rt - S.introEnd) / 0.7;
-  if (p > 0.45 && p < 2) {
+  if (p > 0.45 && p < 2 && !S.titleDom) {
     const alpha = p <= 1 ? clamp((p - 0.45) / 0.15, 0, 1) : clamp(2 - p, 0, 1) * (p < 1.9 ? 1 : 0);
     const size = Math.round(clamp(cssW / 13, 16, 46));
     ctx.globalAlpha = alpha;
@@ -3678,15 +3749,25 @@ function hover(mx, my) {
 function tipHide() { if (tipEl) tipEl.hidden = true; }
 
 /* ---------- интро ---------- */
+// Заставка ждёт, пока мир готов к показу (в 3D — пока он загрузится и соберётся), и только тогда мир падает на место
 function startIntro(short) {
   if (reduced) { S.introEnd = S.rt - 5; return; }
-  // hold — заставка «GAME MODE» висит ещё 3 секунды после того, как мир собрался (нажатие — пропустить)
-  S.intro = { t: 0, dur: short ? 1.1 : 2.6, hold: 3 };
+  S.introPending = { short };
   stage.classList.add('gm-intro');
+}
+// dom — надпись «GAME MODE» уже на экране (с заставки загрузки), холст её не рисует.
+// hold — надпись висит ещё 2 секунды после того, как мир собрался; мир под ней уже живёт (нажатие — пропустить)
+function introGo(dom) {
+  const p = S.introPending;
+  if (!p) return;
+  S.introPending = null;
+  S.titleDom = Boolean(dom);
+  S.intro = { t: 0, dur: p.short ? 1.1 : 2.6, hold: 2.2 };
 }
 function endIntro() {
   S.intro = null; S.introEnd = S.rt;
   stage.classList.remove('gm-intro');
+  if (S.titleDom) splashOut();
   try { localStorage.setItem('gm.introSeen', '1'); } catch (e) { /* без хранилища — не страшно */ }
 }
 function skipIntro() { if (S.intro) S.intro.t = S.intro.dur + S.intro.hold; }
@@ -5453,6 +5534,7 @@ function frame(ts) {
   updateWorld(dt);
   updateFx(dt);
   if (CITY.open) return;   // в серверной карта игры не рисуется
+  if (SPLASH.on) return;   // под заставкой загрузки рисовать нечего — не отнимаем время у сборки 3D
   render();
   if (S.rt - hudT > 0.5) { hudT = S.rt; hud(); if (EMO.queue.length && !EMO.playing) emoPump(); }
 }
@@ -5498,6 +5580,15 @@ const TEMPLATE = `
       <button type="button" class="gm-box gm-ptoggle" data-gm-act="panel" aria-label="${trRu('Панель роли')}">🧰</button>
     </div>
     <button type="button" class="gm-skip" data-gm-act="skip">${trRu('Пропустить')} ▸</button>
+    <div class="gm-splash" data-gm-splash data-step="0" hidden>
+      <div class="gm-splash__bg" aria-hidden="true"><i class="gm-splash__sea"></i></div>
+      <div class="gm-splash__title"><b>GAME MODE</b><span>JET MOBILITY · PHUKET</span></div>
+      <div class="gm-splash__load" role="status">
+        <div class="gm-splash__road" aria-hidden="true"><i class="gm-splash__dash"></i><i class="gm-splash__wind"></i><span class="gm-splash__bike">${SPLASH_BIKE}</span></div>
+        <div class="gm-splash__steps" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="gm-splash__step" data-gm-splash-step></div>
+      </div>
+    </div>
     <div class="gm-rotate" role="dialog" aria-label="${trRu('Поверните телефон')}">
       <div class="gm-rotate__ico" aria-hidden="true">📱</div>
       <b>${trRu('Поверните телефон')}</b>
@@ -5644,13 +5735,14 @@ function mount(view, api) {
   }
   if (!running) { running = true; poll(); pollDesk(); }
   start3d();
+  if (G3.state !== 'loading') introGo(false);   // 2D или 3D уже готов — мир падает сразу
   gfxButton();
   renderSide();
   if (!looping) { looping = true; last = 0; requestAnimationFrame(frame); }
 }
 // для тестов: где сейчас техника (без личных данных)
 const debugState = () => ({
-  houses: HOUSES.length, gt: S.gt,
+  houses: HOUSES.length, gt: S.gt, splash: SPLASH.on, introPending: Boolean(S.introPending), intro: S.intro ? Math.round(S.intro.t * 100) / 100 : null,
   vehicles: VEH.map((v) => ({ id: v.id, status: v.status, staff: Boolean(v.staffOf), mode: v.mode || null, why: v.houseWhy || null, hidden: Boolean(v.hidden),
     slot: Boolean(v.slot), garage: Boolean(v.gspot) || LIFT.v === v, ext: Boolean(v.ext), parking: extOf(v) ? extOf(v).id : null,
     x: v.x, y: v.y, tile: tAt(Math.floor(v.x), Math.floor(v.y)), body: v.staffOf ? null : bodyOf(v), color: v.color })),
