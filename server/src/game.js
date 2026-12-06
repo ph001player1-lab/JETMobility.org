@@ -52,7 +52,7 @@ const BREAK_MAX_MS = 2 * 3600000;
 const EVENING_GRACE_MS = 30 * 60000;
 // Владелец и админ в игре — только около своих действий: час после каждого
 const BOSS_WINDOW_MS = 60 * 60000;
-// «Живой» персонаж: 15 минут без действий — ждёт (☕), 45 минут — «вне зоны» (пляж)
+// «Живой» персонаж: 15 минут без действий — ждёт (☕), 45 минут — «не на связи» (пляж)
 const WAIT_MS = 15 * 60000;
 const AWAY_MS = 45 * 60000;
 // Работает в портале сейчас: вкладка на экране, пульс не старше 90 с, касание не старше 2 минут
@@ -330,7 +330,7 @@ export function liveMode(st, p, act, now) {
   else if (idleMs >= WAIT_MS) mode = 'wait';
   else if (live?.open) mode = 'still';
   else mode = 'work';
-  // Дело важнее режима: только когда человек не на перерыве и не «вне зоны»
+  // Дело важнее режима: только когда человек не на перерыве и не «не на связи»
   const { open, ...pub } = live || {};
   return { live: live ? pub : null, mode, act: mode === 'break' || mode === 'away' ? null : act || null, idleMin };
 }

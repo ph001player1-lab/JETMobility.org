@@ -618,7 +618,8 @@ async function aiLead(chat, text, session) {
       // Наличие не проверить — заявку подберёт менеджер
       db.saveSession(chat.key, next);
       if (r.reply) await ui.send(ui.esc(r.reply));
-      return finishLead(chat, lang, { ...next, model: null });
+      await finishLead(chat, lang, { ...next, model: null });
+      return true;
     }
     const intro = r.reply && r.intent !== 'search' ? r.reply : '';
     const second = await aiLeadTurn(chat, { ...ctx, lang, state: next, ...found, justSearched: true });
@@ -725,10 +726,13 @@ async function bookModel(chat, lang, state, pick, r) {
       await ui.send(ui.esc(r.reply));
       return true;
     }
-    return askHeard(chat, lang, { ...next, lead: true, heardAsked: false });
+    await askHeard(chat, lang, { ...next, lead: true, heardAsked: false });
+    return true;
   }
   if (r?.reply) await ui.send(ui.esc(r.reply));
-  return finishLead(chat, lang, next);
+  await finishLead(chat, lang, next);
+  // true обязательно: иначе aiLead вернёт пустое и обычный бот снова покажет список моделей (вторая заявка)
+  return true;
 }
 
 /** Заявка менеджерам (телефон не спрашиваем: в WhatsApp он известен, в Telegram — ник и чат в портале) */

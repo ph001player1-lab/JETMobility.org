@@ -107,7 +107,7 @@ export function dealOf(r, ctx) {
       total: booking.total, prepaid: booking.prepaid, state: booking.state || (booking.active ? 'active' : 'gone'), at: booking.at,
       clientName: booking.clientName || '', clientPhone: booking.clientPhone || '' } : null,
     contract: contractRow ? { id: contractRow.id, number: contractRow.number } : null,
-    issue: issue ? { kind: issue.kind, from: issue.from, to: issue.to, active: issue.active } : null,
+    issue: issue ? { kind: issue.kind, from: issue.from, to: issue.to, active: issue.active, at: issue.at } : null,
     confirmed,
     lost: stage === 'lost' ? { reason: s?.lost_reason || 'other', note: s?.lost_note || '' } : null
   };

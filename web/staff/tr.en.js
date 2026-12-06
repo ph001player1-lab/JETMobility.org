@@ -1859,7 +1859,7 @@ window.STAFF_TR.en = {
   "с телефоном по территории": "walking the site with a phone",
   "занят техникой": "busy with a vehicle",
   "провожает клиента": "seeing the client off",
-  "вне зоны": "away",
+  "не на связи": "offline",
   "фотографирует технику": "photographing a vehicle",
   "фиксирует повреждение": "recording damage",
   "ремонт и ТО": "repair and service",
@@ -1874,12 +1874,21 @@ window.STAFF_TR.en = {
   "портала сейчас не видно": "not in the portal right now",
   "На карте ≈": "On the map ≈",
   "На смене — отметка «на месте» или любое сообщение в группе WhatsApp (и просто фото), или любое действие сегодня в портале: статусы, документы, деньги, заявки, задачи, фото техники, ответы клиентам, «＋ Операция», работа в открытом портале. Отметка «ушёл» — смена закончена. В 19:00 все уходят домой; кто работает позже — на месте, пока что-то делает, и уходит через 30 минут после последнего действия.": "On shift — a «here» mark or any message in the WhatsApp group (even just a photo), or any action in the portal today: statuses, documents, money, requests, tasks, vehicle photos, replies to clients, «＋ Operation», work in an open portal. A «left» mark ends the shift. At 19:00 everyone goes home; whoever works later stays while doing something and leaves 30 minutes after the last action.",
-  "«Факт» — что точно видно по порталу сейчас. «На карте ≈» — как это показано в игре (условно). Работает в портале с ПК — на своём месте, с телефона — ходит по территории. Фото, повреждение, ремонт, бронь — идёт к технике или к стойке. 15 минут без действий — ждёт с кофе, 45 минут — «вне зоны» (пляж). «☕ Перерыв» — кнопкой в своей карточке. Владелец и админ видны час после каждого своего действия.": "«Fact» — what the portal shows for sure right now. «On the map ≈» — how the game shows it (approximate). Working in the portal on a PC — at their place; on a phone — walking around the site. Photos, damage, repair, booking — goes to the vehicle or to the desk. 15 minutes without actions — waiting with a coffee; 45 minutes — «away» (beach). «☕ Break» — the button in your own card. The owner and admin are visible for an hour after each of their actions.",
+  "«Факт» — что точно видно по порталу сейчас. «На карте ≈» — как это показано в игре (условно). Работает в портале с ПК — на своём месте, с телефона — ходит по территории. Фото, повреждение, ремонт, бронь — идёт к технике или к стойке. 15 минут без действий — ждёт с кофе, 45 минут — «не на связи» (пляж). «☕ Перерыв» — кнопкой в своей карточке. Владелец и админ видны час после каждого своего действия.": "«Fact» — what the portal shows for sure right now. «On the map ≈» — how the game shows it (approximate). Working in the portal on a PC — at their place; on a phone — walking around the site. Photos, damage, repair, booking — goes to the vehicle or to the desk. 15 minutes without actions — waiting with a coffee; 45 minutes — «offline» (beach). «☕ Break» — the button in your own card. The owner and admin are visible for an hour after each of their actions.",
   /* Игра: новая графика (3D) */
   "Графика: новая (3D) или старая (2D)": "Graphics: new (3D) or classic (2D)",
   "Новая графика (3D)": "New graphics (3D)",
   "Старая графика (2D)": "Classic graphics (2D)",
   "3D не запустилась — включена старая графика": "3D could not start — classic graphics are on",
   "СЕРВИС": "SERVICE",
-  "P  ПАРКОВКА": "P  PARKING"
+  "P  ПАРКОВКА": "P  PARKING",
+  "и ещё": "and",
+  "взяли": "taken",
+  "брони": "booked",
+  "выдано": "issued",
+  "заверш.": "finished",
+  "Накопительно за выбранный период": "Cumulative for the chosen period",
+  "отказов": "lost",
+  "Задачи на сегодня": "Today's tasks",
+  "Нет на месте:": "Away:"
 };

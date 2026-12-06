@@ -162,17 +162,35 @@ function todayPlan(cars, now, withClients) {
 
 const OPEN_STAGES = ['new', 'work', 'booked', 'confirmed'];
 const WON = new Set(['booked', 'confirmed', 'rent', 'done']);
-function funnelOf(list, fromMs) {
+const inPeriod = (at, fromMs, now) => { const t = Date.parse(at || ''); return Number.isFinite(t) && t >= fromMs && t <= now; };
+/**
+ * Воронка за период — накопительно, по событиям: сколько заявок пришло, сколько взяли
+ * в работу, сколько броней сделали, подтвердили, выдали, завершили и сколько отказов
+ * случилось за период (а не «сколько сейчас на каждом этапе»). conv — доля заявок
+ * периода, дошедших до брони и дальше.
+ */
+export function funnelOf(list, fromMs, now = Date.now()) {
   const counts = { new: 0, work: 0, booked: 0, confirmed: 0, rent: 0, done: 0, lost: 0 };
   const lost = {};
   let all = 0;
+  let won = 0;
   for (const { r, deal } of list) {
-    if (r.kind === 'question' || Date.parse(r.created_at) < fromMs) continue;
-    all++;
-    counts[deal.stage] = (counts[deal.stage] || 0) + 1;
-    if (deal.stage === 'lost') { const k = deal.lost?.reason || 'other'; lost[k] = (lost[k] || 0) + 1; }
+    if (r.kind === 'question') continue;
+    const fresh = inPeriod(r.created_at, fromMs, now);
+    if (fresh) { all++; if (WON.has(deal.stage)) won++; }
+    if (fresh) counts.new++;
+    if (inPeriod(r.taken_at, fromMs, now)) counts.work++;
+    const bookedAt = deal.booking?.at || (deal.issue?.kind === 'reserve' ? deal.issue.at : null);
+    if (inPeriod(bookedAt, fromMs, now)) counts.booked++;
+    if (inPeriod(deal.confirmed?.at, fromMs, now)) counts.confirmed++;
+    if (deal.issue?.kind === 'rent' && inPeriod(deal.issue.at, fromMs, now)) counts.rent++;
+    if (deal.stage === 'done' && inPeriod(deal.issue?.to, fromMs, now)) counts.done++;
+    if (deal.stage === 'lost' && inPeriod(deal.stageAt, fromMs, now)) {
+      counts.lost++;
+      const k = deal.lost?.reason || 'other';
+      lost[k] = (lost[k] || 0) + 1;
+    }
   }
-  const won = [...WON].reduce((s, k) => s + (counts[k] || 0), 0);
   return { all, counts, lost, conv: all ? Math.round((won / all) * 100) : null };
 }
 
@@ -226,18 +244,18 @@ async function bossDesk(staff, ctx) {
   const errors = problems.filter((p) => p.level === 'error').length;
   const today = dayStart(now);
   return {
+    // Заявки (новые и «нет ответа») разбирает менеджер — у админа и владельца их во «Входящих» нет
     inbox: [
-      ...problemItems(problems.filter((p) => p.level === 'error'), null, 3),
-      ...requestItems(deals, now, false),
+      ...problemItems(problems.filter((p) => p.level === 'error' && p.group !== 'requests'), null, 3),
       ...taskItems(staff, now),
       ...soonItems(plan, now)
     ],
     panel: {
       kind: 'boss',
       funnel: {
-        day: funnelOf(deals, today),
-        week: funnelOf(deals, now - 7 * DAY),
-        month: funnelOf(deals, monthFrom)
+        day: funnelOf(deals, today, now),
+        week: funnelOf(deals, now - 7 * DAY, now),
+        month: funnelOf(deals, monthFrom, now)
       },
       bots: {
         chats: botChatsActive(now).active,
@@ -393,8 +411,9 @@ async function marketingDesk(staff, ctx) {
   const week = deals.filter(({ r }) => r.kind !== 'question' && Date.parse(r.created_at) >= now - 7 * DAY);
   const asks = new Map();
   for (const { r } of week) { const k = String(r.model || r.vehicle_type || '').trim(); if (k) asks.set(k, (asks.get(k) || 0) + 1); }
-  const f = funnelOf(deals, now - 7 * DAY);
-  const won = [...WON].reduce((s, k) => s + (f.counts[k] || 0), 0);
+  const f = funnelOf(deals, now - 7 * DAY, now);
+  // Брони, сделанные за неделю (воронка накопительная: этапы не суммируем)
+  const won = f.counts.booked;
   const cost = (report?.sources || []).reduce((s, x) => s + (x.active ? x.metrics.cost || 0 : 0), 0);
   const today = dayStart(now);
   return {
