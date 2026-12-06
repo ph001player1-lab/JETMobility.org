@@ -932,7 +932,7 @@ DESK_X.forEach((x, i) => { desk(`d${i + 1}`, x, 11.3); box(x, 12.15, 0.32, 0.3, 
 desk('fd', 24.4, 13.0);
 box(21.6, 10.45, 0.5, 0.3, 13, '#8a6a46').k3 = { t: 'cabinet', x: 21.6, y: 10.45 };   // шкаф с документами
 box(22.05, 11.95, 0.2, 3.9, 8, '#efe7d6').k3 = { t: 'partition', x: 22.05, y: 11.95, ly: 3.9 };   // стойка финансов
-addObj({ x: 11.75, y: 13.6, k3: { t: 'sofa', x: 11.8, y: 13.6 }, draw() {   // диван для клиентов
+addObj({ x: 11.75, y: 13.6, depth: 24.8, k3: { t: 'sofa', x: 11.8, y: 13.6 }, draw() {   // диван для клиентов (рисуется под теми, кто сидит)
   isoBox(11.8, 13.6, 0.5, 1.5, 4, '#c0563d', '#a8472f', '#8f3c28');
   isoBox(11.5, 13.6, 0.14, 1.5, 9, '#c0563d', '#a8472f', '#8f3c28');
 } });
@@ -1778,7 +1778,7 @@ const BOT = { x: 18.15, y: 15.35, bubble: null, hit: null };
 
 /* --- 1. агент привёз клиента --- */
 const AGENT_WAIT = new Map(); // № заявки → клиент агента (ждёт на диване, пока заявку не возьмут)
-const SOFA = [{ p: [12.2, 13.25], who: null }, { p: [12.2, 13.95], who: null }];
+const SOFA = [{ p: [12.0, 13.28], who: null }, { p: [12.0, 13.92], who: null }];   // на подушках дивана
 const seatFree = (s) => !s.who || s.who.gone || !s.who.present;
 const AGENT_LOOK = { skin: '#e0ac7e', hair: '#1b1410', shirt: '#2f6fd0', pants: '#2c3e50' };
 function agentArrive(items) {
