@@ -600,16 +600,19 @@ function vehSprite(body, color, dir, sgn, R) {
   SPR.set(key, spr);
   return spr;
 }
-function drawVehicle(v) {
+/** d3 — новая графика: сама техника уже в 3D, здесь только седок и куда нажимать */
+function drawVehicle(v, d3) {
   if (v.hidden) return;
   const x = v.x + v.ox, y = v.y + v.oy, z = v.z || 0, ax = v.dir === 'x';
   const body = bodyOf(v), m = vehModel(body);
-  const L = m.L + 0.08, W = (v.type === 'car' ? m.W : 0.16) + 0.08;
-  if (!z || v.type !== 'car') shadowBox(x, y, ax ? L : W, ax ? W : L);
   const p = iso(x, y);
-  const spr = vehSprite(body, v.color, ax ? 'x' : 'y', v.sgn || 1, RES);
-  const sx = Math.round((p[0] - SPR_OX) * RES) / RES, sy = Math.round((p[1] - z - SPR_OY) * RES) / RES;
-  b.drawImage(spr, sx, sy, SPR_W, SPR_H);
+  if (!d3) {
+    const L = m.L + 0.08, W = (v.type === 'car' ? m.W : 0.16) + 0.08;
+    if (!z || v.type !== 'car') shadowBox(x, y, ax ? L : W, ax ? W : L);
+    const spr = vehSprite(body, v.color, ax ? 'x' : 'y', v.sgn || 1, RES);
+    const sx = Math.round((p[0] - SPR_OX) * RES) / RES, sy = Math.round((p[1] - z - SPR_OY) * RES) / RES;
+    b.drawImage(spr, sx, sy, SPR_W, SPR_H);
+  }
   if (v.rider) {
     v.rider.pose = 'ride';
     v.rider.face = (ax ? 1 : -1) * (v.sgn || 1);
@@ -2791,14 +2794,14 @@ function webglOk() {
 }
 function world3d() {
   return { MW, MH, map, T, OX, OY, marks: MARKS, wallFix: { [OFFICE.R]: OFFICE.L, [GARAGE_C.R]: GARAGE_C.L },
-    items: objs.filter((o) => o.k3).map((o) => o.k3) };
+    items: objs.filter((o) => o.k3).map((o) => o.k3), vehModel, VCOL };
 }
 function start3d() {
   if (!G3.want || G3.state !== 'off' || !stage) return;
   if (!webglOk()) { G3.state = 'failed'; G3.why = 'webgl'; gfxButton(); return; }
   G3.state = 'loading';
   gfxButton();
-  import('./game3d.js?v=1').then((m) => {
+  import('./game3d.js?v=2').then((m) => {
     if (!G3.want || G3.state !== 'loading' || !stage) { if (G3.state === 'loading') G3.state = 'off'; gfxButton(); return; }
     G3.mod = m.create3d({ stage, before: cv, world: world3d(), onLost: () => fail3d('lost') });
     G3.mod.resize(cssW, cssH, DPR);
@@ -2830,14 +2833,15 @@ function gfxButton() {
   btn.textContent = G3.state === 'loading' ? '…' : G3.state === 'on' ? '3D' : '2D';
   btn.setAttribute('aria-pressed', String(G3.state === 'on'));
 }
-/** Что нужно 3D в этом кадре: камера, время Пхукета, двери, подъёмник, сейфы, экраны */
+/** Что нужно 3D в этом кадре: камера, время Пхукета, двери, подъёмник, сейфы, экраны, техника */
 function view3d() {
   const desks = {};
   for (const id of Object.keys(DESKS)) desks[id] = DESKS[id].on;
   const days = (finInfo && finInfo.profit && finInfo.profit.days) || [];
   return { camX: S.camX, camY: S.camY, zoom: S.zoom, w: cssW, h: cssH, dt: frameDt, rt: S.rt, sim: S.sim,
     intro: S.intro ? Math.min(1, S.intro.t / S.intro.dur) : null, door: DOOR.open, lift: LIFT.h, desks, safes: S.safes,
-    counter: COUNTER.n, tv: days.slice(-10).map((d) => d.profit), bot: Boolean(BOT.bubble && BOT.bubble.until > S.rt) };
+    counter: COUNTER.n, tv: days.slice(-10).map((d) => d.profit), bot: Boolean(BOT.bubble && BOT.bubble.until > S.rt),
+    veh: VEH.filter((v) => !v.hidden).map((v) => ({ id: v.id, body: bodyOf(v), color: v.color, x: v.x + v.ox, y: v.y + v.oy, z: v.z || 0, dir: v.dir, sgn: v.sgn || 1 })) };
 }
 /** В 3D сейфы, экран прибыли, табло и робот рисуются там; здесь только считаем, куда нажимать */
 function hits3d() {
@@ -2901,7 +2905,7 @@ function render() {
     const e = it.o || it.v || it.a || it.t;
     if (S.intro) { const off = introDrop(e.x, e.y, 'obj'); if (off === null) continue; dropOff = off; }
     if (it.o) it.o.draw(it.o);
-    else if (it.v) drawVehicle(it.v);
+    else if (it.v) drawVehicle(it.v, d3);
     else if (it.a) {
       const p = iso(it.a.x, it.a.y);
       const keep = it.a.pose;

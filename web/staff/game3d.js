@@ -7,8 +7,11 @@
  * vendor/) землю, море, дороги и стоянки, офис, гараж, дома, деревья, пляж.
  *
  * Камера — та же изометрия, что у старой графики: точка мира попадает ровно
- * в тот же пиксель экрана. Поэтому подписи, пузыри, нажатия, а пока и техника
- * с людьми (их 3D — следующие этапы) остаются поверх 3D на своих местах.
+ * в тот же пиксель экрана. Поэтому подписи, пузыри, нажатия, а пока и люди
+ * (их 3D — следующий этап) остаются поверх 3D на своих местах.
+ *
+ * Техника (машины, скутеры, мотоциклы) — 3D из тех же деталей, что у старой
+ * графики (vehModel в game.js): кузов, кабина, окна, фары, колёса.
  *
  * Свет — по времени Пхукета: утро, день, закат, вечер, ночь (светятся окна
  * и вывески). Качество подбирается само (телефон — проще), а если кадры
@@ -178,6 +181,14 @@ function makeTextures() {
     return t;
   })();
   return T;
+}
+// Мягкое тёмное пятно — тень под техникой, когда настоящих теней нет (слабый телефон)
+function blobTex() {
+  return canvasTex(64, 64, (g, w, h) => {
+    const grd = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+    grd.addColorStop(0, 'rgba(0,0,0,1)'); grd.addColorStop(0.55, 'rgba(0,0,0,.8)'); grd.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grd; g.fillRect(0, 0, w, h);
+  }, { srgb: false });
 }
 function textTex(text, { w = 512, h = 128, bg = '#3a2a1d', fg = '#ffb26b', size = 78, border = null } = {}) {
   return canvasTex(w, h, (g) => {
@@ -859,6 +870,7 @@ export function create3d({ stage, world: W, before, onLost }) {
     scene.background = (scene.background || new THREE.Color()).copy(COL.bgDay).lerp(COL.bgNight, night);
     renderer.toneMappingExposure = lerp(1.0, 1.25, night);
     mats.glass.emissiveIntensity = 1.15 * night;
+    vm.lamp.color.setScalar(1 + 1.4 * night);   // фары и стоп-сигналы вечером ярче
     for (const m of glowMats) m.emissiveIntensity = (0.12 + 0.9 * night) * m.userData.glow;
     sun.position.copy(sunDir).multiplyScalar(150);
     light = { night, key: `${sunDir.x.toFixed(3)},${sunDir.y.toFixed(3)},${sunDir.z.toFixed(3)}` };
@@ -964,6 +976,162 @@ export function create3d({ stage, world: W, before, onLost }) {
     dyn.counter.tex.needsUpdate = true;
   }
 
+  /* ---------- техника: машины, скутеры, мотоциклы ----------
+   * Модель — из частей vehModel (game.js): u — вперёд, w — поперёк (в плитках), h — высота
+   * в «пикселях» старой графики. Один кузов — одна пачка копий (InstancedMesh): цвет у каждой
+   * машины свой, место и поворот — каждый кадр из игры. */
+  const vm = {
+    body: std({ color: '#ffffff', roughness: 0.3, metalness: 0.3, envMapIntensity: 1.2 }),
+    trim: std({ vertexColors: true, roughness: 0.62, metalness: 0.12 }),
+    glass: std({ color: '#5a86a3', roughness: 0.06, metalness: 0.5, envMapIntensity: 1.5 }),
+    lamp: new THREE.MeshBasicMaterial({ vertexColors: true }),
+    blob: new THREE.MeshBasicMaterial({ map: blobTex(), transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
+  };
+  const VPARTS = ['body', 'trim', 'glass', 'lamp'];
+  const LAMPS = new Set(['#fff4b8', '#d42a22', '#e0322a']);
+  const UV0 = [[0, 0], [0, 0], [0, 0], [0, 0]];
+  const vcolor = (c) => new THREE.Color((W.VCOL && W.VCOL[c]) || c);
+  const l3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  function vehGeos(m) {
+    const B = { body: new Builder(), trim: new Builder(), glass: new Builder(), lamp: new Builder() };
+    const extra = [];
+    const P3 = (u, w, h) => [u, h * PX, w];
+    // наклейка на грани: окно, фара, решётка, номер, запаска — чуть над гранью
+    const decal = (f, n, d) => {
+      const off = 0.004;
+      const Q = (s1, t1, o = off) => { const q = l3(l3(f[0], f[1], s1), l3(f[3], f[2], s1), t1); return [q[0] + n[0] * o, q[1] + n[1] * o, q[2] + n[2] * o]; };
+      if (d.e) {
+        const [cs, ct, rs, rt] = d.e, seg = 14;
+        for (const [k, col, o] of [[1, d.c, off * 1.5], [0.45, d.c2, off * 2.5]]) {
+          const c0 = Q(cs, ct, o), cc = vcolor(col);
+          for (let i = 0; i < seg; i++) {
+            const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
+            const p0 = Q(cs + Math.cos(a0) * rs * k, ct + Math.sin(a0) * rt * k, o), p1 = Q(cs + Math.cos(a1) * rs * k, ct + Math.sin(a1) * rt * k, o);
+            B.trim.quad(c0, p0, p1, p1, n, UV0, cc);
+          }
+        }
+        return;
+      }
+      const q = [Q(d.s[0], d.t[0]), Q(d.s[1], d.t[0]), Q(d.s[1], d.t[1]), Q(d.s[0], d.t[1])];
+      if (d.c === 'glass') B.glass.quad(q[0], q[1], q[2], q[3], n, UV0, null);
+      else if (LAMPS.has(d.c)) B.lamp.quad(q[0], q[1], q[2], q[3], n, UV0, new THREE.Color(d.c));
+      else B.trim.quad(q[0], q[1], q[2], q[3], n, UV0, vcolor(d.c));
+    };
+    for (const p of m.parts) {
+      if (p.wheel) continue;
+      const Bt = [P3(p.u0, p.w0, p.h0), P3(p.u1, p.w0, p.h0), P3(p.u1, p.w1, p.h0), P3(p.u0, p.w1, p.h0)];
+      const Tp = [P3(p.tu0, p.tw0, p.h1), P3(p.tu1, p.tw0, p.h1), P3(p.tu1, p.tw1, p.h1), P3(p.tu0, p.tw1, p.h1)];
+      const faces = { w0: [Bt[0], Bt[1], Tp[1], Tp[0]], u1: [Bt[1], Bt[2], Tp[2], Tp[1]], w1: [Bt[2], Bt[3], Tp[3], Tp[2]], u0: [Bt[3], Bt[0], Tp[0], Tp[3]], top: [Tp[0], Tp[1], Tp[2], Tp[3]] };
+      const cen = [0, 1, 2].map((i) => (Bt.reduce((a, q) => a + q[i], 0) + Tp.reduce((a, q) => a + q[i], 0)) / 8);
+      const kind = p.c === 'body' ? 'body' : p.c === 'glass' ? 'glass' : 'trim';
+      const col = kind === 'trim' ? vcolor(p.c) : null;
+      for (const name of Object.keys(faces)) {
+        const f = faces[name];
+        const e1 = [f[1][0] - f[0][0], f[1][1] - f[0][1], f[1][2] - f[0][2]], e2 = [f[3][0] - f[0][0], f[3][1] - f[0][1], f[3][2] - f[0][2]];
+        let n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+        const len = Math.hypot(n[0], n[1], n[2]);
+        if (len < 1e-9) continue;
+        n = n.map((x) => x / len);
+        const fc = [0, 1, 2].map((i) => (f[0][i] + f[1][i] + f[2][i] + f[3][i]) / 4);
+        if ((fc[0] - cen[0]) * n[0] + (fc[1] - cen[1]) * n[1] + (fc[2] - cen[2]) * n[2] < 0) n = n.map((x) => -x);
+        B[kind].quad(f[0], f[1], f[2], f[3], n, UV0, col);
+        for (const d of p.dec) if (d.f === name || (d.f === 'w' && (name === 'w0' || name === 'w1'))) decal(f, n, d);
+      }
+    }
+    // колёса: шина и диск; у машины — по бокам кузова, у байка — по центру
+    for (const wl of m.wheels) {
+      const r = wl.r * PX, wd = wl.bike ? 0.055 : 0.05, wz = wl.bike ? 0 : wl.side * (m.W / 2 - 0.008);
+      extra.push(paintGeo(place(new THREE.CylinderGeometry(r, r, wd, 16), wl.u, r, wz, 0, Math.PI / 2).toNonIndexed(), (W.VCOL && W.VCOL.tire) || '#17171a'));
+      extra.push(paintGeo(place(new THREE.CylinderGeometry(r * 0.52, r * 0.52, wd + 0.008, 12), wl.u, r, wz, 0, Math.PI / 2).toNonIndexed(), (W.VCOL && W.VCOL.hub) || '#c3c8cf'));
+    }
+    const out = {};
+    for (const k of VPARTS) {
+      const list = B[k].p.length ? [B[k].geo()] : [];
+      if (k === 'trim') list.push(...extra);
+      out[k] = list.length ? merge(list) : null;
+    }
+    return out;
+  }
+  const VT = new Map();        // кузов → { m, g, cap, meshes, n }
+  const vst = new Map();       // id техники → { yaw, fy, x, z, f } — плавный поворот и подъём на бордюр
+  const vcols = new Map();
+  const blob = { mesh: null, cap: 0 };
+  const YAW = { x1: 0, 'x-1': Math.PI, y1: -Math.PI / 2, 'y-1': Math.PI / 2 };
+  const _vq = new THREE.Quaternion(), _vp = new THREE.Vector3(), _vs = new THREE.Vector3(), _vup = new THREE.Vector3(0, 1, 0);
+  let vframe = 0;
+  function vehType(body) {
+    let t = VT.get(body);
+    if (!t) {
+      const m = W.vehModel(body);
+      t = { m, g: vehGeos(m), cap: 0, meshes: [], n: 0 };
+      VT.set(body, t);
+    }
+    return t;
+  }
+  function instanced(geo, mat, cap, cast) {
+    const ms = new THREE.InstancedMesh(geo, mat, cap);
+    ms.frustumCulled = false; ms.castShadow = cast; ms.receiveShadow = true; ms.count = 0;
+    root.add(ms);
+    return ms;
+  }
+  function grow(t, n) {
+    if (t.cap >= n) return;
+    for (const ms of t.meshes) { root.remove(ms); ms.dispose(); }
+    t.cap = Math.max(4, 2 ** Math.ceil(Math.log2(n)));
+    t.meshes = VPARTS.filter((k) => t.g[k]).map((k) => { const ms = instanced(t.g[k], vm[k], t.cap, k !== 'lamp'); ms.userData.k = k; return ms; });
+  }
+  /** Расставить технику; true — что-то сдвинулось (нужно пересчитать тень) */
+  function vehicles(list, dt) {
+    vframe++;
+    let moved = false;
+    const counts = new Map();
+    for (const e of list) counts.set(e.body, (counts.get(e.body) || 0) + 1);
+    for (const [body, n] of counts) grow(vehType(body), n);
+    for (const t of VT.values()) t.n = 0;
+    const blobs = !renderer.shadowMap.enabled;
+    if (blobs && blob.cap < list.length) {
+      if (blob.mesh) { root.remove(blob.mesh); blob.mesh.dispose(); }
+      blob.cap = Math.max(16, 2 ** Math.ceil(Math.log2(list.length)));
+      blob.mesh = instanced(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), vm.blob, blob.cap, false);
+      blob.mesh.receiveShadow = false;
+    }
+    let nb = 0;
+    const kYaw = 1 - Math.exp(-(dt || 0) * 12), kY = 1 - Math.exp(-(dt || 0) * 16);
+    for (const e of list) {
+      const t = vehType(e.body), i = t.n++;
+      const target = YAW[`${e.dir}${e.sgn < 0 ? -1 : 1}`] || 0, fy = floorAt(e.x, e.y);
+      let st = vst.get(e.id);
+      if (!st) { st = { yaw: target, fy, x: NaN, z: NaN }; vst.set(e.id, st); }
+      let dy = target - st.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+      const yaw = Math.abs(dy) < 1e-3 ? target : st.yaw + dy * kYaw;
+      const fyy = Math.abs(fy - st.fy) < 1e-3 ? fy : st.fy + (fy - st.fy) * kY;
+      const y = fyy + (e.z || 0) * PX;
+      if (yaw !== st.yaw || fyy !== st.fy || e.x !== st.x || e.y !== st.z || y !== st.y) moved = true;
+      Object.assign(st, { yaw, fy: fyy, x: e.x, z: e.y, y, f: vframe });
+      _vq.setFromAxisAngle(_vup, yaw);
+      _mat4.compose(_vp.set(e.x, y, e.y), _vq, _vs.set(1, 1, 1));
+      for (const ms of t.meshes) ms.setMatrixAt(i, _mat4);
+      let c = vcols.get(e.color);
+      if (!c) { c = new THREE.Color(e.color || '#cccccc'); vcols.set(e.color, c); }
+      const bm = t.meshes.find((ms) => ms.userData.k === 'body');
+      if (bm) bm.setColorAt(i, c);
+      if (blobs && !e.z) {
+        const L = t.m.L + 0.12, Wd = (t.m.W > 0.25 ? t.m.W : 0.16) + 0.12;
+        _mat4.compose(_vp.set(e.x, fyy + 0.004, e.y), _vq, _vs.set(L, 1, Wd));
+        blob.mesh.setMatrixAt(nb++, _mat4);
+      }
+    }
+    for (const t of VT.values()) for (const ms of t.meshes) {
+      if (ms.count !== t.n) moved = true;
+      ms.count = t.n;
+      ms.instanceMatrix.needsUpdate = true;
+      if (ms.instanceColor) ms.instanceColor.needsUpdate = true;
+    }
+    if (blob.mesh) { blob.mesh.count = blobs ? nb : 0; blob.mesh.instanceMatrix.needsUpdate = true; }
+    for (const [id, st] of vst) if (st.f !== vframe) vst.delete(id);   // уехала из игры
+    return moved;
+  }
+
   /* ---------- кадр ---------- */
   let lightT = -1, dtAvg = 1 / 60, slowFor = 0, age = 0, lastDyn = '';
   function frame(v) {
@@ -1003,6 +1171,7 @@ export function create3d({ stage, world: W, before, onLost }) {
       dyn.bot.eye.emissive.set(v.bot ? '#4ee07a' : Math.sin(v.rt * 0.9) > 0.97 ? '#0d1a2a' : '#2b8cd6');
       dyn.bot.tip.emissive.set(v.bot ? '#ff5a4e' : '#f2c94c');
     }
+    if (vehicles(v.veh || [], v.dt) && !dirty) dirty = 'v';
     tx.waterN.offset.set(v.rt * 0.012, v.rt * 0.007);
     // тень: пересчитать, только если что-то сдвинулось
     if (renderer.shadowMap.enabled) {
@@ -1032,7 +1201,9 @@ export function create3d({ stage, world: W, before, onLost }) {
   }
   function info() {
     const i = renderer.info.render;
-    return { tier, pr, shadows: renderer.shadowMap.enabled ? sun.shadow.mapSize.x : 0, calls: i.calls, triangles: i.triangles, night: Math.round(light.night * 100) / 100 };
+    let veh = 0;
+    for (const t of VT.values()) veh += t.n;
+    return { tier, pr, shadows: renderer.shadowMap.enabled ? sun.shadow.mapSize.x : 0, calls: i.calls, triangles: i.triangles, night: Math.round(light.night * 100) / 100, veh, bodies: VT.size };
   }
   applyLight(720);
   return { frame, resize, dispose, info };
