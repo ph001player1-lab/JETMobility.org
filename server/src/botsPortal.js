@@ -34,7 +34,7 @@ import { botAiSettings, saveBotAiSettings, botAiToday, botAiBlock, botBudget } f
 import { sttHealth } from './stt.js';
 import { reminderSettings, saveReminderSettings, upcomingReminders, recentReminders, remindersTick } from './botReminders.js';
 import { aiSettings, AI_MODELS } from './itSettings.js';
-import { STAFF_LANGS, translationsFor, replyLangOf, translateReply, rememberTranslation } from './chatTranslate.js';
+import { STAFF_LANGS, translationsFor, replyLangOf, translateForClient, rememberTranslation } from './chatTranslate.js';
 import { AiError } from './ai/claude.js';
 
 const STYLE_KEY = 'bots.client.style';
@@ -157,23 +157,6 @@ function translationView(chat, messages, tl, staff) {
   return { lang, ...translationsFor(messages, lang, staff), reply: replyLangOf(messages, db.getChatLanguage(chat.chat_key), lang) };
 }
 
-/** POST /api/staff/bots/chat/translate { key | request, text, tl } — ответ менеджера на язык клиента (показать перед отправкой) */
-export async function botsChatTranslate(staff, req, res) {
-  const body = await readJson(req);
-  const { chat } = resolveChat(staff, body);
-  if (!chat) throw new HttpError(404, 'no_chat');
-  const text = String(body.text || '').trim().slice(0, 3000);
-  if (!text) throw new HttpError(400, 'empty');
-  const staffLang = STAFF_LANGS.includes(body.tl) ? body.tl : 'ru';
-  try {
-    const out = await translateReply(text, { messages: messagesOf(chat.chat_key, 40), chatLang: db.getChatLanguage(chat.chat_key), staffLang, staff });
-    sendJson(res, 200, { ok: true, ...out });
-  } catch (err) {
-    if (err instanceof AiError) throw new HttpError(502, err.code);
-    throw err;
-  }
-}
-
 /** GET /api/staff/bots/photo?id= — фото из переписки (кому открыт этот чат) */
 export async function botsPhoto(staff, req, res, url) {
   const m = messageMedia(url.searchParams.get('id'));
@@ -189,12 +172,31 @@ export async function botsPhoto(staff, req, res, url) {
   fs.createReadStream(file.path).pipe(res);
 }
 
-/** POST /api/staff/bots/chat/send { key | request, text, image } — сообщение клиенту от менеджера */
+/**
+ * POST /api/staff/bots/chat/send { key | request, text, image, translate, tl } — сообщение клиенту
+ * от менеджера. translate — перевод включён: текст сначала переводим на язык клиента (менеджер
+ * пишет на любом языке), клиенту уходит перевод, в переписке под ним — написанное менеджером.
+ * Перевод не получился — ничего не отправляем (ошибка translate_failed).
+ */
 export async function botsChatSend(staff, req, res) {
   const body = await readJson(req, 12 * 1024 * 1024);
   const { chat } = resolveChat(staff, body);
   if (!chat) throw new HttpError(404, 'no_chat');
-  const text = String(body.text || '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]+/g, ' ').trim().slice(0, 3000);
+  let text = String(body.text || '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]+/g, ' ').trim().slice(0, 3000);
+  let original = '';
+  if (body.translate && text && STAFF_LANGS.includes(body.tl)) {
+    try {
+      const out = await translateForClient(text, { messages: messagesOf(chat.chat_key, 40), chatLang: db.getChatLanguage(chat.chat_key), staffLang: body.tl, staff });
+      if (out.translated) {
+        original = text;
+        text = out.text;
+      }
+    } catch (err) {
+      console.error(`Chat ${chat.chat_key}: reply translation failed:`, err.code || err.message);
+      if (err instanceof AiError) throw new HttpError(502, 'translate_failed');
+      throw err;
+    }
+  }
   const imageType = /^data:image\/(jpeg|png|webp);base64,/.exec(String(body.image || ''))?.[1] || null;
   const image = imageType ? String(body.image).split(',')[1] : null;
   if (!text && !image) throw new HttpError(400, 'empty');
@@ -219,8 +221,7 @@ export async function botsChatSend(staff, req, res) {
     throw new HttpError(502, 'send_failed');
   }
   // Отправлен перевод — в переписке под ним будет то, что менеджер написал на своём языке
-  const original = String(body.original || '').trim().slice(0, 3000);
-  if (text && original && original !== text && STAFF_LANGS.includes(body.tl)) rememberTranslation(text, body.tl, original);
+  if (original) rememberTranslation(text, body.tl, original);
   // Ответил человек — разговор ведёт он (бот молчит 2 часа, каждое сообщение продлевает)
   holdChat(chat.chat_key, staff);
   console.log(`Chat ${chat.chat_key}: message from «${staff.name || staff.email}» (portal)`);

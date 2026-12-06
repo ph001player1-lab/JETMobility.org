@@ -146,16 +146,21 @@ export function translationsFor(messages, lang, staff = null) {
 /** Последнее сообщение клиента с буквами — по нему узнаём язык клиента */
 const lastClientText = (messages) => [...messages].reverse().find((m) => m.who === 'client' && scriptOf(m.text))?.text || '';
 
+/** Письменность клиента: по его последнему сообщению, иначе по языку чата у бота; null — не знаем */
+function clientScriptOf(messages, chatLang) {
+  return scriptOf(lastClientText(messages)) || (chatLang === 'zh' ? 'zh' : chatLang === 'ru' ? 'ru' : chatLang === 'th' ? 'th' : chatLang ? 'latin' : null);
+}
+
 /**
- * Нужен ли перевод ответа менеджера: язык клиента (по его последнему сообщению, иначе язык
- * чата у бота) отличается от языка портала сотрудника
+ * Ответ менеджера и язык клиента: known — язык клиента известен (ответ переведём при отправке),
+ * differs — он отличается от языка портала сотрудника
  */
 export function replyLangOf(messages, chatLang, staffLang) {
-  const s = scriptOf(lastClientText(messages)) || (chatLang === 'zh' ? 'zh' : chatLang === 'ru' ? 'ru' : chatLang === 'th' ? 'th' : chatLang ? 'latin' : null);
-  if (!s || !STAFF_LANGS.includes(staffLang)) return { differs: false };
+  const s = clientScriptOf(messages, chatLang);
+  if (!s || !STAFF_LANGS.includes(staffLang)) return { known: Boolean(s), differs: false };
   // Латиница и английский портал — считаем, что одинаково (клиенту можно ответить по-английски)
   const differs = !(s === staffLang || (s === 'latin' && staffLang === 'en'));
-  return { differs };
+  return { known: true, differs };
 }
 
 const REPLY_SCHEMA = {
@@ -178,4 +183,20 @@ export async function translateReply(text, { messages, chatLang, staffLang, staf
     content: [{ type: 'text', text: `Manager's reply:\n${String(text).slice(0, 3000)}` }]
   });
   return { same: Boolean(result.same), language: String(result.language || '').slice(0, 40), text: String(result.text || '').trim().slice(0, 3000) };
+}
+
+/**
+ * Перевод включён: ответ менеджера (на любом языке) — на язык клиента перед отправкой.
+ * Без вызова ИИ, когда переводить нечего: язык клиента неизвестен, в ответе нет букв,
+ * ответ написан тем же письмом, что и у клиента (кириллица, тайский, китайский).
+ * Латиница — спрашиваем ИИ: английский и немецкий пишутся одинаково.
+ * Ответ: { text — что отправить, translated — переведено ли }. Ошибка ИИ — исключение.
+ */
+export async function translateForClient(text, { messages, chatLang, staffLang, staff }) {
+  const target = clientScriptOf(messages, chatLang);
+  const own = scriptOf(text);
+  if (!target || !own || (own === target && target !== 'latin')) return { text, translated: false };
+  const out = await translateReply(text, { messages, chatLang, staffLang, staff });
+  if (out.same || !out.text || out.text === text) return { text, translated: false };
+  return { text: out.text, translated: true };
 }

@@ -19,8 +19,9 @@
     const st = {
       view: 'summary', data: null, chats: null, filter: 'all', q: '', style: null, styleMsg: null, aiMsg: null, remMsg: null, failed: false,
       chat: null, chatOpen: null, chatMsg: null, sending: false, image: null, timer: null, chatTimer: null,
-      // Перевод переписки на язык портала (вкл. по умолчанию) и перевод ответа перед отправкой
-      trOn: readTr(), preview: null
+      // Перевод переписки на язык портала (вкл. по умолчанию); ответ менеджера — на язык клиента при отправке.
+      // pending — сообщение отправляется (переводится): видно внизу переписки, пока не ушло
+      trOn: readTr(), pending: null
     };
     const when = (iso) => (iso ? ctx.dateTime(iso) : '—');
     const ago = (min) => (min >= 60 ? t('bt.hours', { n: Math.floor(min / 60), m: min % 60 }) : t('bt.minutes', { n: min }));
@@ -339,29 +340,28 @@
     function inputBar() {
       const d = st.chat;
       if (!d?.canWrite) return `<p class="muted bt-nowrite">${esc(t(d?.chat ? 'bt.cantWrite' : 'bt.noChat'))}</p>`;
-      return `${previewBox()}<form class="bt-bar" data-bt-send autocomplete="off">
+      return `<form class="bt-bar" data-bt-send autocomplete="off">
           <label class="bt-round bt-round--plus" title="${esc(t('bt.photo'))}" aria-label="${esc(t('bt.photo'))}">＋<input type="file" accept="image/*" data-bt-photo hidden></label>
           <textarea class="bt-bar__text" name="text" rows="1" placeholder="${esc(t(ctx.mic && ctx.mic.available() ? 'bt.mic' : 'bt.typeHere'))}"></textarea>
           ${ctx.mic && ctx.mic.available() ? `<button type="button" class="bt-round bt-round--mic" data-bt-mic aria-label="${esc(t('bt.mic'))}" title="${esc(t('bt.mic'))}">🎙</button>` : ''}
-          <button type="submit" class="bt-round bt-round--send" aria-label="${esc(t(st.preview?.text ? 'bt.tr.sendTr' : 'bt.send'))}" title="${esc(t(st.preview?.text ? 'bt.tr.sendTr' : 'bt.send'))}" disabled>↑</button>
+          <button type="submit" class="bt-round bt-round--send" aria-label="${esc(t('bt.send'))}" title="${esc(t('bt.send'))}" disabled>↑</button>
         </form>
-        <div class="bt-bar__note">${st.image ? `📷 ${esc(st.image.name)} <button type="button" class="link" data-bt-photo-drop>${esc(t('bt.remove'))}</button> · ` : ''}<span class="muted jr-small">${esc(t('bt.signNote'))}</span>
+        <div class="bt-bar__note">${st.image ? `📷 ${esc(st.image.name)} <button type="button" class="link" data-bt-photo-drop>${esc(t('bt.remove'))}</button> · ` : ''}${willTranslate() ? `<span class="jr-small bt-trnote">🌐 ${esc(t('bt.trNote'))}</span> ` : ''}<span class="muted jr-small">${esc(t('bt.signNote'))}</span>
           ${st.chatMsg ? `<span class="md-status is-${st.chatMsg.kind}">${esc(st.chatMsg.text)}</span>` : ''}</div>`;
     }
 
-    /** Ответ менеджера в переводе на язык клиента: отправить перевод, свой текст как есть или отменить */
-    function previewBox() {
-      const p = st.preview;
+    /** Перевод включён и язык клиента известен — ответ уйдёт в переводе на его язык */
+    const willTranslate = () => Boolean(st.trOn && st.chat?.tr?.reply?.known);
+
+    /** Сообщение, которое сейчас переводится и отправляется: внизу переписки, пока не ушло */
+    function pendingBubble() {
+      const p = st.pending;
       if (!p) return '';
-      if (p.busy) return `<div class="bt-preview"><div class="bt-preview__head muted">🌐 ${esc(t('bt.tr.translating'))}</div></div>`;
-      return `<div class="bt-preview">
-          <div class="bt-preview__head">🌐 ${esc(p.text ? t('bt.tr.willSend', { lang: p.language || '?' }) : t('bt.tr.failed'))}</div>
-          ${p.text ? `<div class="bt-preview__text" lang="">${esc(p.text).replace(/\n/g, '<br>')}</div>` : ''}
-          <div class="bt-preview__btns">
-            ${p.text ? `<button type="button" class="btn btn--small btn--primary" data-bt-tr-send>${esc(t('bt.tr.sendTr'))} ↑</button>` : ''}
-            <button type="button" class="btn btn--small" data-bt-tr-asis>${esc(t('bt.tr.asIs'))}</button>
-            <button type="button" class="btn btn--small" data-bt-tr-cancel>${esc(t('bt.tr.cancel'))}</button>
-          </div></div>`;
+      return `<div class="bt-msg bt-msg--manager bt-msg--pending" aria-live="polite">
+          <div class="bt-msg__meta"><span class="bt-spin" aria-hidden="true"></span> ${esc(t(p.translating ? 'bt.trSending' : 'bt.sending'))}</div>
+          ${p.image ? `<div class="bt-msg__text">📷 ${esc(p.image)}</div>` : ''}
+          ${p.text ? `<div class="bt-msg__text">${esc(p.text).replace(/\n/g, '<br>')}</div>` : ''}
+        </div>`;
     }
 
     /**
@@ -397,7 +397,7 @@
       const atEdge = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
       const list = st.chat?.messages || [];
       // Перерисовываем только при изменениях — миниатюры фото не мигают каждые 5 секунд
-      const html = st.chat ? bubbles(list) : `<p class="muted bt-empty">${esc(t('app.loading'))}</p>`;
+      const html = st.chat ? bubbles(list) + pendingBubble() : `<p class="muted bt-empty">${esc(t('app.loading'))}</p>`;
       if (html !== box.btHtml) { box.innerHTML = html; box.btHtml = html; }
       if (atEdge || full || bar) box.scrollTop = box.scrollHeight;
     }
@@ -421,7 +421,7 @@
       st.chat = null;
       st.chatMsg = null;
       st.image = null;
-      st.preview = null;
+      st.pending = null;
       const dlg = dialogEl();
       paintChat({ full: true });
       if (!dlg.open) dlg.showModal();
@@ -432,58 +432,49 @@
     const chatTarget = () => (st.chatOpen?.key ? { key: st.chatOpen.key } : { request: st.chatOpen?.request });
 
     /**
-     * ↑ Отправить. Клиент пишет на другом языке и перевод включён — сначала перевод ответа на его
-     * язык (показываем, отправляет менеджер). Повторное ↑ при показанном переводе — отправить перевод.
+     * ↑ Отправить. Перевод включён — сервер сначала переводит текст на язык клиента (менеджер
+     * пишет на любом языке), потом отправляет; это несколько секунд. Как в мессенджере: строка
+     * ввода сразу пустая, сообщение — внизу переписки с пометкой «перевожу и отправляю…».
+     * Не ушло (перевод или доставка не получились) — текст возвращается в строку ввода.
      */
     async function send(form) {
       const text = form.elements.text.value.trim();
       if ((!text && !st.image) || st.sending) return;
-      if (st.preview?.text && st.preview.original === text) return deliver(form, st.preview.text, text);
-      if (text && st.trOn && st.chat?.tr?.reply?.differs) return translateDraft(form, text);
-      return deliver(form, text, '');
-    }
-
-    async function translateDraft(form, text) {
+      const translate = Boolean(text) && st.trOn;
+      const image = st.image;
+      const open = st.chatOpen;
       st.sending = true;
-      st.preview = { original: text, busy: true };
+      st.chatMsg = null;
+      st.pending = { text, image: image?.name || null, translating: translate && willTranslate() };
+      form.elements.text.value = '';
       paintChat({ bar: true });
       try {
-        const r = await api('/bots/chat/translate', { body: { ...chatTarget(), text, tl: uiLang() } });
+        const r = await api('/bots/chat/send', { body: { ...chatTarget(), text, translate, tl: uiLang(), image: image?.data || null } });
+        // Пока отправлялось, открыли другой чат — его переписку не трогаем
+        if (st.chatOpen === open) st.chat = { ...st.chat, messages: r.messages, chat: r.chat };
+        if (st.image === image) st.image = null;
+        st.pending = null;
         st.sending = false;
-        if (r.same) { st.preview = null; return deliver(document.querySelector('#bt-dialog [data-bt-send]') || form, text, ''); }
-        st.preview = { original: text, text: r.text, language: r.language };
-      } catch {
-        st.preview = { original: text, text: null };
-      }
-      st.sending = false;
-      paintChat({ bar: true });
-      return undefined;
-    }
-
-    async function deliver(form, text, original) {
-      st.sending = true;
-      const btn = form.querySelector('[type=submit]');
-      if (btn) btn.disabled = true;
-      try {
-        const r = await api('/bots/chat/send', { body: { ...chatTarget(), text, original: original || null, tl: uiLang(), image: st.image?.data || null } });
-        st.chat = { ...st.chat, messages: r.messages, chat: r.chat };
-        const box = document.querySelector('#bt-dialog [data-bt-send]');
-        if (box) box.elements.text.value = '';
-        st.image = null;
-        st.chatMsg = null;
-        st.preview = null;
         paintChat({ bar: true });
-        document.querySelector('#bt-dialog .bt-bar__text')?.focus();
       } catch (err) {
-        st.chatMsg = { kind: 'error', text: t(err.code === 'send_failed' ? 'bt.sendFailed' : 'bt.failed') };
-        paintChat();
+        st.pending = null;
+        st.sending = false;
+        if (st.chatOpen !== open) return;
+        st.chatMsg = { kind: 'error', text: t(err.code === 'translate_failed' ? 'bt.trFailed' : err.code === 'send_failed' ? 'bt.sendFailed' : 'bt.failed') };
+        paintChat({ bar: true });
+        const ta = document.querySelector('#bt-dialog .bt-bar__text');
+        if (ta && !ta.value.trim()) {
+          ta.value = text;
+          updateSend(ta);
+        }
       }
-      st.sending = false;
+      document.querySelector('#bt-dialog .bt-bar__text')?.focus();
     }
 
     function updateSend(ta) {
       const btn = ta.form?.querySelector('[type=submit]');
-      if (btn) btn.disabled = !ta.value.trim() && !st.image;
+      // Пока предыдущее сообщение переводится и уходит — ↑ ждёт
+      if (btn) btn.disabled = st.sending || (!ta.value.trim() && !st.image);
       // Высота — по тексту (до 160 px); пустое поле — в одну строку
       ta.style.height = 'auto';
       if (ta.value) ta.style.height = `${Math.min(160, ta.scrollHeight)}px`;
@@ -493,11 +484,6 @@
       const ta = event.target.closest('.bt-bar__text');
       if (!ta) return;
       updateSend(ta);
-      // Текст поменяли — показанный перевод устарел
-      if (st.preview && !st.preview.busy && ta.value.trim() !== st.preview.original) {
-        st.preview = null;
-        document.querySelector('#bt-dialog .bt-preview')?.remove();
-      }
     }
 
     function onDialogSubmit(event) {
@@ -571,15 +557,9 @@
       if (el.closest('[data-bt-tr]')) {
         st.trOn = !st.trOn;
         saveTr(st.trOn);
-        st.preview = null;
         paintChat({ bar: true });
         fetchChat();
-        return;
       }
-      const form = document.querySelector('#bt-dialog [data-bt-send]');
-      if (el.closest('[data-bt-tr-send]') && st.preview?.text && form && !st.sending) { deliver(form, st.preview.text, st.preview.original); return; }
-      if (el.closest('[data-bt-tr-asis]') && st.preview && form && !st.sending) { deliver(form, st.preview.original, ''); return; }
-      if (el.closest('[data-bt-tr-cancel]')) { st.preview = null; paintChat({ bar: true }); }
     }
 
     /** 🎙 Нажмите и говорите (mic.js): текст — в поле */

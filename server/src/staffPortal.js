@@ -75,7 +75,7 @@ import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored 
 import { isOwnerOrAdmin } from './opPerms.js';
 import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, directRequest, notesOf, WorkError } from './requestWork.js';
 import { directAll } from './requestDirect.js';
-import { botsOverview, botsChats, botsChat, botsChatSend, botsChatHold, botsChatTranslate, botsSettings, botsRemindersRun, botsPhoto } from './botsPortal.js';
+import { botsOverview, botsChats, botsChat, botsChatSend, botsChatHold, botsSettings, botsRemindersRun, botsPhoto } from './botsPortal.js';
 import { chatForRequest } from './botChats.js';
 import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm } from './requestDeals.js';
 import { mergeCandidates, mergeRequests, MergeError } from './requestMerge.js';
@@ -1280,7 +1280,6 @@ const ROUTES = {
   'GET /api/staff/bots/chats': signedIn(botsChats),
   'GET /api/staff/bots/chat': signedIn(botsChat),
   'POST /api/staff/bots/chat/send': signedIn(botsChatSend),
-  'POST /api/staff/bots/chat/translate': signedIn(botsChatTranslate),
   'GET /api/staff/bots/photo': signedIn(botsPhoto),
   'POST /api/staff/bots/chat/take': signedIn((staff, req, res) => botsChatHold(staff, req, res, true)),
   'POST /api/staff/bots/chat/release': signedIn((staff, req, res) => botsChatHold(staff, req, res, false)),

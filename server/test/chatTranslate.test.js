@@ -27,6 +27,24 @@ test('перевод ответа: язык клиента по его посл�
   // Клиент писал только эмодзи — по языку чата у бота
   assert.equal(tr.replyLangOf(msgs('👍'), 'th', 'ru').differs, true);
   assert.equal(tr.replyLangOf([], null, 'ru').differs, false);
+  // Язык клиента известен — ответ переводится при отправке
+  assert.equal(tr.replyLangOf(msgs('Можно доставку?'), 'ru', 'ru').known, true);
+  assert.equal(tr.replyLangOf([], null, 'ru').known, false);
+});
+
+test('ответ на язык клиента: без ИИ, когда переводить нечего; иначе — ИИ', async () => {
+  const msgs = (text) => [{ who: 'client', text }];
+  const opts = (text, chatLang = null) => ({ messages: msgs(text), chatLang, staffLang: 'en' });
+  // Клиент пишет кириллицей, менеджер тоже — уходит как есть
+  assert.deepEqual(await tr.translateForClient('Да, доставим', opts('Можно доставку?')), { text: 'Да, доставим', translated: false });
+  // Без букв (эмодзи, цифры) — как есть
+  assert.deepEqual(await tr.translateForClient('👍 500', opts('Можно доставку?')), { text: '👍 500', translated: false });
+  // Язык клиента неизвестен — как есть
+  assert.deepEqual(await tr.translateForClient('Thank you', { messages: [], chatLang: null, staffLang: 'en' }), { text: 'Thank you', translated: false });
+  // Нужен перевод, а ключа ИИ нет — ошибка (сообщение не уходит непереведённым)
+  await assert.rejects(tr.translateForClient('Thank you', opts('Можно доставку?')), (err) => err.code === 'ai_no_key');
+  // Латиница у обоих — решает ИИ (может быть немецкий)
+  await assert.rejects(tr.translateForClient('Thank you', opts('Danke schön')), (err) => err.code === 'ai_no_key');
 });
 
 test('переводы из базы; на своём языке — не переводим; без ключа ИИ — причина', () => {
