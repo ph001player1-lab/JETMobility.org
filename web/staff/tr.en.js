@@ -1879,5 +1879,7 @@ window.STAFF_TR.en = {
   "Графика: новая (3D) или старая (2D)": "Graphics: new (3D) or classic (2D)",
   "Новая графика (3D)": "New graphics (3D)",
   "Старая графика (2D)": "Classic graphics (2D)",
-  "3D не запустилась — включена старая графика": "3D could not start — classic graphics are on"
+  "3D не запустилась — включена старая графика": "3D could not start — classic graphics are on",
+  "СЕРВИС": "SERVICE",
+  "P  ПАРКОВКА": "P  PARKING"
 };

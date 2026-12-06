@@ -25,6 +25,7 @@
  */
 import * as THREE from './vendor/three.module.min.js';
 import { RoundedBoxGeometry } from './vendor/RoundedBoxGeometry.js';
+import { Font, JET_FONT } from './vendor/jetfont.js';
 
 const S2 = 16 * Math.SQRT2;              // пикселей экрана на единицу мира при zoom 1
 const PX = 1 / (S2 * Math.sqrt(3) / 2);  // единиц высоты на «пиксель» высоты старой графики
@@ -286,9 +287,13 @@ export function create3d({ stage, world: W, before, onLost }) {
   const coarse = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
   const small = Math.min(screen.width || 9999, screen.height || 9999) < 700;
   const cores = navigator.hardwareConcurrency || 4;
-  // 2 — ПК: чётко и мягкие тени; 1 — телефон или слабый ПК; 0 — без теней и в 1×
-  const TIERS = [{ pr: 1, shadow: 0 }, { pr: 1.5, shadow: 1024 }, { pr: 2, shadow: 2048 }];
-  let tier = coarse || small || cores <= 4 ? 1 : 2;
+  // 2 — ПК: чётко, мягкие тени, вечером — свечение огней; 1 — телефон или слабый ПК; 0 — без теней и в 1×
+  // (без свечения у фонарей — простой ореол: дёшево для телефона)
+  const TIERS = [{ pr: 1, shadow: 0, bloom: false }, { pr: 1.5, shadow: 1024, bloom: false }, { pr: 2, shadow: 2048, bloom: true }];
+  // для проверки и поддержки: localStorage gm.tier = 0 / 1 / 2 — качество зафиксировано, само не снижается
+  let forced = null;
+  try { const f = localStorage.getItem('gm.tier'); if (/^[012]$/.test(f || '')) forced = Number(f); } catch (e) { /* без хранилища */ }
+  let tier = forced ?? (coarse || small || cores <= 4 ? 1 : 2);
   let lost = false;
   let gone = false; // выгрузили сами — потеря контекста ожидаема, это не сбой
   canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); lost = true; if (!gone && onLost) onLost(); });
@@ -337,6 +342,54 @@ export function create3d({ stage, world: W, before, onLost }) {
     frond: std({ map: tx.frond, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.78 }),
     gold: std({ color: '#e7b53c', metalness: 1, roughness: 0.28 })
   };
+  mats.palmBark = mats.bark.clone();   // ствол пальмы качается на ветру (у деревьев — нет)
+  mats.leaf = mats.paint.clone();      // листва деревьев чуть шевелится
+  mats.palmPaint = mats.paint.clone(); // кокосы — вместе с макушкой пальмы
+  const lampMat = new THREE.MeshBasicMaterial({ color: '#cfcac0' });   // плафоны фонарей и лампочки у дверей: вечером горят
+
+  /* ---------- вечерний свет и ветер: добавки к шейдерам ----------
+   * Фонари и лампы в офисе не настоящие источники (их десятки — телефону тяжело), а «карта света»:
+   * тёплые пятна, нарисованные один раз сверху на всю карту. Вечером цвет поверхности под пятном
+   * добавляется к ней как свечение — асфальт, трава, машины и люди под фонарём становятся тёплыми.
+   * Ветер — сдвиг вершин пальм и листвы по синусу (чем выше, тем сильнее); тени остаются на месте. */
+  const LU = { uLamp: { value: null }, uLampK: { value: 0 }, uLampBox: { value: new THREE.Vector4() }, uLampY: { value: 0 }, uWind: { value: 0 } };
+  function patch(m, { lamp = true, sway = '' } = {}) {
+    m.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, LU);
+      let vs = sh.vertexShader, fs = sh.fragmentShader;
+      if (sway) {
+        vs = vs.replace('#include <common>', `#include <common>
+uniform float uWind;`).replace('#include <begin_vertex>', `#include <begin_vertex>
+{
+  float hg = max(transformed.y, 0.0), k = 0.08 * hg * hg / 9.0;
+  float ph = uWind * 1.15 + transformed.x * 0.35 + transformed.z * 0.27;
+  float gust = 0.6 + 0.4 * sin(uWind * 0.31 + transformed.x * 0.05);
+  transformed.x += k * gust * sin(ph);
+  transformed.z += k * gust * 0.45 * cos(ph * 0.83);
+${sway === 'frond' ? '  transformed.y += uv.y * uv.y * 0.035 * sin(uWind * 3.3 + transformed.x * 2.1 + transformed.z * 1.7);' : ''}
+${sway === 'leaf' ? '  transformed += 0.012 * sin(uWind * 2.6 + transformed.x * 3.1 + transformed.z * 2.5 + transformed.y * 4.0) * vec3(1.0, 0.5, 0.8);' : ''}
+}`);
+      }
+      if (lamp) {
+        vs = vs.replace('#include <common>', `#include <common>
+uniform vec4 uLampBox; uniform float uLampY; varying vec3 vLamp;`).replace('#include <fog_vertex>', `#include <fog_vertex>
+{
+  vec4 lw = vec4(transformed, 1.0);
+#ifdef USE_INSTANCING
+  lw = instanceMatrix * lw;
+#endif
+  lw = modelMatrix * lw;
+  vLamp = vec3((lw.x - uLampBox.x) * uLampBox.z, (lw.z - uLampBox.y) * uLampBox.w, lw.y - uLampY);
+}`);
+        fs = fs.replace('#include <common>', `#include <common>
+uniform sampler2D uLamp; uniform float uLampK; varying vec3 vLamp;`).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+totalEmissiveRadiance += diffuseColor.rgb * texture2D(uLamp, vLamp.xy).rgb * uLampK * (1.0 - smoothstep(1.4, 2.6, vLamp.y));`);
+      }
+      sh.vertexShader = vs; sh.fragmentShader = fs;
+    };
+    m.customProgramCacheKey = () => `kokon:${lamp ? 1 : 0}:${sway}`;
+    return m;
+  }
   const glowMats = [];   // светятся вечером: вывески, табло
   const glowMat = (map, k = 1) => { const m = std({ map, emissive: '#ffffff', emissiveMap: map, emissiveIntensity: 0, roughness: 0.5 }); m.userData.glow = k; glowMats.push(m); return m; };
 
@@ -540,16 +593,9 @@ export function create3d({ stage, world: W, before, onLost }) {
     const m = new THREE.Mesh(bl.geo(), mats.lines);
     m.receiveShadow = true;
     root.add(m);
-    // ковёр в шоуруме и буква P на стоянке
-    const rugTex = canvasTex(256, 320, (g, w, h, r) => {
-      g.fillStyle = '#a8402f'; g.fillRect(0, 0, w, h);
-      g.strokeStyle = '#e9c48a'; g.lineWidth = 10; g.strokeRect(14, 14, w - 28, h - 28);
-      g.strokeStyle = '#7d2b20'; g.lineWidth = 4; g.strokeRect(30, 30, w - 60, h - 60);
-      dots(g, w, h, r, 2500, ['#b84a37', '#933626'], 0.5, 1.2, 0.4, 0.8);
-    });
-    rugTex.wrapS = rugTex.wrapT = THREE.ClampToEdgeWrapping;
-    const rug = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 2.8).rotateX(-Math.PI / 2), std({ map: rugTex, roughness: 1 }));
-    rug.position.set(13.2, floorAt(13, 13) + 0.006, 13.5); rug.receiveShadow = true;
+    // круглый светлый ковёр у дивана (как в первом макете) и буква P на стоянке
+    const rug = new THREE.Mesh(new THREE.CircleGeometry(0.95, 40).rotateX(-Math.PI / 2), std({ color: '#e7d9c4', roughness: 1 }));
+    rug.position.set(12.75, floorAt(12, 13) + 0.006, 13.6); rug.receiveShadow = true;
     root.add(rug);
     const pTex = canvasTex(256, 256, (g, w, h) => {
       g.clearRect(0, 0, w, h); g.fillStyle = 'rgba(244,244,240,.9)';
@@ -567,7 +613,7 @@ export function create3d({ stage, world: W, before, onLost }) {
   const wallFix = W.wallFix || {};
   function wall3(d) {
     const ax = Math.abs(d.x1 - d.x0) > 0, len = Math.hypot(d.x1 - d.x0, d.y1 - d.y0);
-    const th = 0.14, L = len + th, HH = H(d.h), color = wallFix[d.color] || d.color;
+    const th = 0.14, L = len + th, HH = H(d.h), color = wallFix[d.color] || d.color, cap = wallFix[d.cap] || d.cap;
     const cx = (d.x0 + d.x1) / 2, cz = (d.y0 + d.y1) / 2;
     // u — вдоль стены (−L/2…L/2), y0…y1 — высота
     const seg = (u0, u1, y0, y1, col, mat = mats.paint, t = th) => {
@@ -582,20 +628,21 @@ export function create3d({ stage, world: W, before, onLost }) {
       seg(-L / 2, a, 0, HH, color); seg(b, L / 2, 0, HH, color);
       seg(a, b, 0, y0, color); seg(a, b, y1, HH, color);
       seg(a, b, y0, y1, null, mats.glass, 0.04);
-      seg(a - 0.02, b + 0.02, y0 - 0.02, y0 + H(1), d.cap, mats.paint, th + 0.07);   // подоконник
+      seg(a - 0.02, b + 0.02, y0 - 0.02, y0 + H(1), cap, mats.paint, th + 0.07);   // подоконник
     } else seg(-L / 2, L / 2, 0, HH, color);
-    seg(-L / 2 - 0.02, L / 2 + 0.02, HH, HH + H(2), d.cap, mats.paint, th + 0.04);   // верх стены
+    seg(-L / 2 - 0.02, L / 2 + 0.02, HH, HH + H(2), cap, mats.paint, th + 0.04);   // верх стены
   }
   function door3() {
-    const y = 16, top = H(22), cap = '#a8916b';
-    bx(0.06, H(26), 0.16, 16.02, 0, y, '#8d7a5a'); bx(0.06, H(26), 0.16, 16.98, 0, y, '#8d7a5a');
+    const y = 16, top = H(22), cap = wallFix['#a8916b'] || '#a8916b';
+    bx(0.06, H(26), 0.16, 16.02, 0, y, '#9aa1a9', { mat: mats.gloss }); bx(0.06, H(26), 0.16, 16.98, 0, y, '#9aa1a9', { mat: mats.gloss });
     bx(1, H(4), 0.18, 16.5, top, y, cap);
     const mk = () => { const m = new THREE.Mesh(new THREE.BoxGeometry(1, top, 0.03), mats.doorGlass); m.position.set(16.5, top / 2, y); root.add(m); return m; };
     dyn.door = { l: mk(), r: mk(), v: -1 };
   }
   function sign3(d) {
     const len = d.text.length;
-    const w = clamp(0.32 * len + 0.4, 1.2, 3.2), h = 0.48, y0 = Math.max(H(d.h - 13), 1.2), ry = Math.PI / 4;
+    // щит вдоль стены (к улице, лицом на юг), а не наискосок
+    const w = clamp(0.32 * len + 0.4, 1.2, 3.2), h = 0.48, y0 = Math.max(H(d.h - 13), 1.2), ry = 0;
     const tex = textTex(d.text, { bg: d.bg, fg: d.fg, w: Math.round((128 * w) / h), h: 128, size: 76 });
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), glowMat(tex, 0.9));
     m.position.set(d.x, y0 + h / 2, d.y); m.rotation.y = ry; m.castShadow = true;
@@ -611,42 +658,78 @@ export function create3d({ stage, world: W, before, onLost }) {
     bx(d.lx, H(d.h), d.ly, d.x, fl + H(d.z || 0), d.y, d.c, { r: Math.min(0.03, d.lx / 4, d.ly / 4) });
   }
   function desk3(d) {
+    // как в первом макете: светлая столешница, серые металлические боковины, большой монитор, кресло на крестовине
     const fl = floorAt(d.x, d.y), top = fl + H(6);
-    bx(0.9, 0.05, 0.45, d.x, top - 0.05, d.y, '#c58d55', { r: 0.012 });
-    for (const [ox, oz] of [[-0.41, -0.18], [0.41, -0.18], [-0.41, 0.18], [0.41, 0.18]]) bx(0.035, top - 0.05 - fl, 0.035, d.x + ox, fl, d.y + oz, '#3b3f46', { r: 0, mat: mats.gloss });
+    bx(0.92, 0.04, 0.46, d.x, top - 0.04, d.y, null, { r: 0.01, mat: mats.wood });
+    for (const ox of [-0.42, 0.42]) bx(0.03, top - 0.04 - fl, 0.4, d.x + ox, fl, d.y, '#c3c8cf', { r: 0.005, mat: mats.gloss });
+    bx(0.82, 0.12, 0.012, d.x, top - 0.17, d.y + 0.17, '#c3c8cf', { r: 0, mat: mats.gloss });   // панель спереди
     // монитор смотрит на сотрудника (к стене), к нам — его спина с огоньком
-    bx(0.12, 0.012, 0.08, d.x, top, d.y - 0.12, '#24282e', { r: 0 });
-    bx(0.025, 0.1, 0.025, d.x, top, d.y - 0.12, '#24282e', { r: 0 });
-    bx(0.36, 0.22, 0.03, d.x, top + 0.08, d.y - 0.12, '#2b2f36', { r: 0.008 });
-    bx(0.22, 0.012, 0.08, d.x + 0.02, top, d.y - 0.22, '#3a3f47', { r: 0 });                 // клавиатура
+    bx(0.14, 0.012, 0.09, d.x, top, d.y - 0.12, '#1b1e23', { r: 0 });
+    bx(0.025, 0.1, 0.025, d.x, top, d.y - 0.12, '#1b1e23', { r: 0 });
+    bx(0.42, 0.26, 0.025, d.x, top + 0.07, d.y - 0.12, '#15171b', { r: 0.008 });
+    bx(0.24, 0.012, 0.08, d.x + 0.02, top, d.y - 0.24, '#e5e7eb', { r: 0 });                 // клавиатура
     bx(0.13, 0.006, 0.17, d.x - 0.3, top, d.y + 0.06, '#fbfbf6', { r: 0, cast: false });     // бумаги
-    // стул сотрудника (сидит спиной к стене, лицом к столу и к нам)
+    // кресло сотрудника (сидит спиной к стене, лицом к столу и к нам): крестовина на колёсиках
     const cz = d.y - 0.64;
-    bx(0.06, 0.09, 0.06, d.x, fl + 0.02, cz, '#3b3f46', { r: 0, mat: mats.gloss });
-    bx(0.3, 0.02, 0.3, d.x, fl, cz, '#2b2f36', { r: 0.01, mat: mats.gloss });
-    bx(0.28, 0.05, 0.26, d.x, fl + 0.11, cz, '#30343c', { r: 0.02 });
-    bx(0.28, 0.26, 0.05, d.x, fl + 0.15, cz - 0.14, '#30343c', { r: 0.02 });
+    for (let k = 0; k < 5; k++) {
+      const a = k * 1.2566, g = place(new THREE.BoxGeometry(0.15, 0.018, 0.022), d.x + Math.cos(a) * 0.075, fl + 0.012, cz - Math.sin(a) * 0.075, a);
+      paintGeo(g, '#1b1e23'); put(g, mats.gloss);
+    }
+    bx(0.035, 0.1, 0.035, d.x, fl + 0.02, cz, '#9ca3af', { r: 0, mat: mats.gloss });
+    bx(0.28, 0.05, 0.26, d.x, fl + 0.115, cz, '#1f2937', { r: 0.02 });
+    bx(0.28, 0.27, 0.05, d.x, fl + 0.15, cz - 0.14, '#1f2937', { r: 0.02 });
     const led = std({ color: '#0d2230', emissive: '#4fd2ff', emissiveIntensity: 0 });
     const m = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.02, 0.006), led);
-    m.position.set(d.x + 0.1, top + 0.24, d.y - 0.12 + 0.017);
+    m.position.set(d.x + 0.12, top + 0.27, d.y - 0.12 + 0.015);
     root.add(m);
     dyn.desks[d.id] = led;
   }
+  // стул клиента перед столом: спинкой к нам
+  function chair3(d) {
+    const fl = floorAt(d.x, d.y);
+    for (const [ox, oz] of [[-0.1, -0.1], [0.1, -0.1], [-0.1, 0.1], [0.1, 0.1]]) bx(0.018, 0.17, 0.018, d.x + ox, fl, d.y + oz, '#9ca3af', { r: 0, mat: mats.gloss });
+    bx(0.25, 0.035, 0.24, d.x, fl + 0.17, d.y, '#f97316', { r: 0.012 });
+    bx(0.25, 0.2, 0.03, d.x, fl + 0.2, d.y + 0.11, '#f97316', { r: 0.012 });
+  }
+  // шкаф для документов: серый металл, ящики с ручками
+  function cabinet3(d) {
+    const fl = floorAt(d.x, d.y), h = H(13);
+    bx(0.5, h, 0.3, d.x, fl, d.y, '#9ca3af', { r: 0.01, mat: mats.gloss });
+    for (let k = 0; k < 3; k++) {
+      const y = fl + 0.06 + k * (h - 0.08) / 3;
+      bx(0.46, 0.006, 0.006, d.x, y + (h - 0.08) / 3 - 0.01, d.y + 0.152, '#6b7280', { r: 0, cast: false });
+      bx(0.12, 0.018, 0.016, d.x, y + 0.08, d.y + 0.155, '#e5e7eb', { r: 0, mat: mats.gloss, cast: false });
+    }
+  }
+  // перегородка между офисом и финансами: белая, со светлой деревянной крышкой
+  function partition3(d) {
+    const fl = floorAt(d.x, d.y), h = H(8);
+    bx(0.18, h, d.ly, d.x, fl, d.y, '#f7f5f0', { r: 0.02 });
+    bx(0.24, 0.035, d.ly + 0.04, d.x, fl + h, d.y, null, { r: 0.01, mat: mats.wood });
+  }
   function sofa3(d) {
-    const fl = floorAt(d.x, d.y), c = '#c0563d';
-    bx(0.5, H(4), 1.5, d.x, fl, d.y, c, { r: 0.06 });
+    // бирюзовый диван с подушками, как в первом макете
+    const fl = floorAt(d.x, d.y), c = '#0f766e', cu = '#14b8a6';
+    bx(0.5, H(3), 1.5, d.x, fl, d.y, c, { r: 0.05 });
     bx(0.14, H(9), 1.5, d.x - 0.3, fl, d.y, c, { r: 0.05 });
-    for (const k of [-1, 1]) bx(0.56, H(6), 0.12, d.x - 0.02, fl, d.y + k * 0.74, shadeHex(c, 0.9), { r: 0.04 });
+    for (const k of [-1, 1]) bx(0.56, H(6), 0.12, d.x - 0.02, fl, d.y + k * 0.74, c, { r: 0.04 });
+    for (const k of [-1, 1]) {
+      bx(0.42, 0.06, 0.66, d.x + 0.03, fl + H(3), d.y + k * 0.34, cu, { r: 0.03 });        // сиденье
+      bx(0.1, 0.2, 0.62, d.x - 0.18, fl + H(3) + 0.04, d.y + k * 0.34, cu, { r: 0.04 });   // спинка
+    }
   }
   function plant3(d) {
-    const fl = floorAt(d.x, d.y);
-    bx(0.22, H(4), 0.22, d.x, fl, d.y, '#b5651d', { r: 0.02 });
-    const r = rng(Math.round(d.x * 100 + d.y));
-    for (let i = 0; i < 5; i++) {
-      const g = new THREE.IcosahedronGeometry(0.09 + r() * 0.05, 1);
-      place(g, d.x + (r() - 0.5) * 0.18, fl + H(4) + 0.1 + r() * 0.16, d.y + (r() - 0.5) * 0.18);
-      paintGeo(g, ['#3f9b3a', '#2f7d2c', '#4caf50'][i % 3]);
-      put(g, mats.paint);
+    // белый горшок и длинные листья
+    const fl = floorAt(d.x, d.y), r = rng(Math.round(d.x * 100 + d.y));
+    const pot = place(cyl(0.11, 0.085, 0.2, 14), d.x, fl + 0.1, d.y); paintGeo(pot, '#f5f0e6'); put(pot, mats.paint);
+    const soil = place(cyl(0.1, 0.1, 0.01, 12), d.x, fl + 0.2, d.y); paintGeo(soil, '#4a3426'); put(soil, mats.paint);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + r() * 0.4, len = 0.22 + r() * 0.12;
+      const g = new THREE.SphereGeometry(1, 6, 4).scale(0.035, len, 0.09);
+      g.rotateX(0.55 + r() * 0.35).rotateY(a);
+      place(g, d.x + Math.sin(a) * 0.08, fl + 0.24 + len * 0.6, d.y + Math.cos(a) * 0.08);
+      paintGeo(g, ['#3f8a31', '#2f7d2c', '#4f9a3a'][i % 3]);
+      put(g, mats.leaf);
     }
   }
   function bot3(d) {
@@ -750,6 +833,7 @@ export function create3d({ stage, world: W, before, onLost }) {
     const trim = place(new THREE.BoxGeometry(1.52, 0.05, 1.52), d.x, 0.04 + hw + 0.01, d.y); paintGeo(trim, shadeHex(d.roof, 0.7)); put(trim, mats.paint);
     // дверь (к улице на юг) и окна
     bx(0.24, 0.48, 0.03, d.x - 0.2, 0.04, d.y + s / 2 + 0.01, '#5a3b22', { r: 0.01 });
+    put(place(new THREE.BoxGeometry(0.07, 0.035, 0.035), d.x - 0.2, 0.6, d.y + s / 2 + 0.03), lampMat, false, false);   // лампочка над дверью
     bx(0.3, 0.26, 0.03, d.x + 0.28, 0.36, d.y + s / 2 + 0.012, null, { mat: mats.glass, r: 0 });
     for (const oz of [-0.3, 0.3]) bx(0.03, 0.26, 0.3, d.x + s / 2 + 0.012, 0.36, d.y + oz, null, { mat: mats.glass, r: 0 });
     if (r() > 0.4) {   // кустик у дома
@@ -777,7 +861,7 @@ export function create3d({ stage, world: W, before, onLost }) {
     geo.computeVertexNormals();
     const uv = geo.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i), uv.getX(i) * h * 1.2);
-    put(place(geo, base.x, base.y, base.z), mats.bark);
+    put(place(geo, base.x, base.y, base.z), mats.palmBark);
     const top = curve.getPointAt(1).add(base);
     const n = 9;
     for (let i = 0; i < n; i++) {
@@ -795,7 +879,7 @@ export function create3d({ stage, world: W, before, onLost }) {
     }
     for (let i = 0; i < 3; i++) {
       const g = place(new THREE.SphereGeometry(0.06, 6, 4), top.x + Math.cos(i * 2.1) * 0.08, top.y - 0.08, top.z + Math.sin(i * 2.1) * 0.08);
-      paintGeo(g, '#5b4a1f'); put(g, mats.paint);
+      paintGeo(g, '#5b4a1f'); put(g, mats.palmPaint);
     }
   }
   function tree3(d) {
@@ -814,7 +898,7 @@ export function create3d({ stage, world: W, before, onLost }) {
       g.computeVertexNormals();
       place(g, d.x + (r() - 0.5) * 0.35, fl + th + 0.18 + r() * 0.32, d.y + (r() - 0.5) * 0.35);
       paintGeo(g, greens[Math.floor(r() * greens.length)]);
-      put(g, mats.paint);
+      put(g, mats.leaf);
     }
   }
   function umbrella3(d) {
@@ -829,8 +913,187 @@ export function create3d({ stage, world: W, before, onLost }) {
     }
   }
   const BUILD = { wall: wall3, door: door3, sign: sign3, box: box3, desk: desk3, sofa: sofa3, plant: plant3, bot: bot3, safe: safe3, tv: tv3,
-    counter: counter3, lift: lift3, shelf: shelf3, tires: tires3, beam: beam3, booth: booth3, house: house3, palm: palm3, tree: tree3, umbrella: umbrella3 };
+    counter: counter3, lift: lift3, chair: chair3, cabinet: cabinet3, partition: partition3, shelf: shelf3, tires: tires3, beam: beam3, booth: booth3, house: house3, palm: palm3, tree: tree3, umbrella: umbrella3 };
   for (const d of W.items) { const fn = BUILD[d.t]; if (fn) fn(d); }
+
+  /* ---------- офис как в первом макете: вывеска JET MOBILITY, логотип на стене, оранжевая полоса,
+   * стойка ресепшн, полки со шлемами, график на стене, кулер. Только украшения: там, где люди не ходят ---------- */
+  const brand = { jet: std({ color: '#f97316', roughness: 0.35, metalness: 0.1, emissive: '#ff6a10', emissiveIntensity: 0 }),
+    mob: std({ color: '#ffffff', roughness: 0.4, emissive: '#ffffff', emissiveIntensity: 0 }) };
+  if (W.items.some((d) => d.t === 'desk')) {
+    const fl = floorAt(14, 12), WT = H(30), IN = 10.07, INX = 11.07;   // высота задних стен, их внутренние стороны
+    // оранжевая полоса фирменного цвета и плинтус — по задней (офис и финансы) и левой стенам изнутри
+    for (const [y0, hh] of [[0.33, 0.05], [fl, 0.035]]) {
+      bx(17.86, hh, 0.012, 20, y0, IN + 0.006, '#f97316', { r: 0, cast: false });
+      bx(0.012, hh, 6, INX + 0.006, y0, 13, '#f97316', { r: 0, cast: false });
+    }
+    // большой логотип на задней стене над столами (между окнами)
+    const logo = canvasTex(1024, 340, (g, w, h) => {
+      g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h);
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillStyle = '#f97316'; g.font = 'italic 900 220px system-ui, -apple-system, "Segoe UI", sans-serif'; g.fillText('JET', w / 2, 132);
+      g.fillStyle = '#1f2937'; g.font = '700 60px system-ui, -apple-system, "Segoe UI", sans-serif'; g.fillText('M  O  B  I  L  I  T  Y', w / 2, 280);
+    }, { srgb: true });
+    logo.wrapS = logo.wrapT = THREE.ClampToEdgeWrapping;
+    const LX = 15.5, LW = 2.4, LH = 0.8, LY = 0.47;
+    bx(LW + 0.06, LH + 0.06, 0.02, LX, LY - 0.03, IN + 0.01, '#ffffff', { r: 0.008, cast: false });
+    const lm = new THREE.Mesh(new THREE.PlaneGeometry(LW, LH), glowMat(logo, 0.35));
+    lm.position.set(LX, LY + LH / 2, IN + 0.022); root.add(lm);
+    // объёмные буквы на крыше: большое оранжевое JET и белое MOBILITY (вечером светятся), по центру офиса
+    const font = new Font(JET_FONT), roof = WT + H(2);
+    const word = (text, size, depth, mat) => {
+      const g = new THREE.ExtrudeGeometry(font.generateShapes(text, size), { depth, curveSegments: 5, bevelEnabled: true, bevelThickness: depth * 0.12, bevelSize: size * 0.012, bevelSegments: 1 });
+      g.computeBoundingBox();
+      const bb = g.boundingBox;
+      g.translate(-bb.min.x, roof - bb.min.y, 10 - depth / 2);
+      return { g, w: bb.max.x - bb.min.x };
+    };
+    const wj = word('JET', 0.9, 0.18, brand.jet), wm = word('MOBILITY', 0.33, 0.08, brand.mob);
+    const x0 = 16.5 - (wj.w + 0.14 + wm.w) / 2;
+    wj.g.translate(x0, 0, 0); put(wj.g, brand.jet);
+    wm.g.translate(x0 + wj.w + 0.14, 0, 0); put(wm.g, brand.mob);
+    // стойка ресепшн буквой Г справа от входа: белая, сверху дерево, спереди — оранжевая панель JET;
+    // за ней стоят менеджеры без своего стола, перед ней — клиент
+    const rf = floorAt(19.6, 14), ch = 0.42;
+    bx(1.6, ch, 0.42, 19.6, rf, 14.35, '#f7f5f0', { r: 0.02 });
+    bx(0.42, ch, 0.9, 20.2, rf, 13.68, '#f7f5f0', { r: 0.02 });
+    bx(1.66, 0.035, 0.48, 19.6, rf + ch, 14.35, null, { r: 0.008, mat: mats.wood });
+    bx(0.48, 0.035, 0.94, 20.2, rf + ch, 13.68, null, { r: 0.008, mat: mats.wood });
+    const front = textTex('JET', { w: 512, h: 192, bg: '#f97316', fg: '#ffffff', size: 130 });
+    front.wrapS = front.wrapT = THREE.ClampToEdgeWrapping;
+    const fm = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.34), glowMat(front, 0.4));
+    fm.position.set(19.35, rf + 0.21, 14.565); root.add(fm);
+    for (const mx of [19.1, 19.7]) {                                                          // мониторы администраторов
+      bx(0.26, 0.012, 0.1, mx, rf + ch + 0.035, 14.28, '#1b1e23', { r: 0 });
+      bx(0.025, 0.08, 0.025, mx, rf + ch + 0.035, 14.3, '#1b1e23', { r: 0 });
+      bx(0.3, 0.19, 0.02, mx, rf + ch + 0.09, 14.3, '#15171b', { r: 0.006 });
+    }
+    bx(0.16, 0.07, 0.14, 20.2, rf + ch + 0.035, 13.5, '#374151', { r: 0.02, mat: mats.gloss });   // касса
+    bx(0.07, 0.03, 0.1, 20.25, rf + ch + 0.035, 13.85, '#111827', { r: 0.01, mat: mats.gloss });   // терминал
+    // полки со шлемами на задней стене в правом углу, над шкафом
+    const HC = ['#f97316', '#111827', '#e5e7eb', '#dc2626', '#0ea5e9', '#facc15'];
+    [0.86, 1.13].forEach((sy, row) => {
+      bx(1.4, 0.03, 0.17, 20.85, sy, IN + 0.085, null, { r: 0.006, mat: mats.wood });
+      for (let i = 0; i < 5; i++) {
+        const x = 20.33 + i * 0.26, c = HC[(i + row * 3) % HC.length];
+        const hm = place(new THREE.SphereGeometry(0.075, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), x, sy + 0.03, IN + 0.09, 0, 0, 0, 0.9, 1.05, 1);
+        paintGeo(hm, c); put(hm, mats.gloss);
+        const vis = place(new THREE.BoxGeometry(0.1, 0.035, 0.012), x, sy + 0.065, IN + 0.163); paintGeo(vis, '#1b2330'); put(vis, mats.gloss);
+      }
+    });
+    // график продаж на левой стене над диваном
+    const chart = canvasTex(320, 200, (g, w, h) => {
+      g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#e5e7eb'; for (let k = 1; k < 4; k++) g.fillRect(16, k * 44, w - 32, 2);
+      [0.35, 0.5, 0.42, 0.62, 0.55, 0.74, 0.68, 0.86].forEach((v, k) => {
+        g.fillStyle = k === 7 ? '#f97316' : '#94a3b8'; g.fillRect(24 + k * 36, h - 18 - v * (h - 40), 24, v * (h - 40));
+      });
+    }, { srgb: true });
+    chart.wrapS = chart.wrapT = THREE.ClampToEdgeWrapping;
+    bx(0.03, 0.5, 0.82, INX + 0.015, 0.62, 13.75, '#1f2937', { r: 0.006, cast: false });
+    const cm = new THREE.Mesh(new THREE.PlaneGeometry(0.74, 0.43), glowMat(chart, 0.3));
+    cm.rotation.y = Math.PI / 2; cm.position.set(INX + 0.032, 0.62 + 0.25, 13.75); root.add(cm);
+    // кулер с водой в углу у дивана
+    bx(0.2, 0.42, 0.2, 11.38, fl, 14.86, '#e5e7eb', { r: 0.02 });
+    const bottle = place(cyl(0.075, 0.075, 0.2, 14), 11.38, fl + 0.52, 14.86);
+    paintGeo(bottle, '#7dd3fc'); put(bottle, mats.gloss);
+    // столик у дивана
+    const tb = place(cyl(0.15, 0.15, 0.03, 16), 11.84, fl + 0.2, 12.55); put(tb, mats.wood);
+    const tl = place(cyl(0.02, 0.02, 0.2, 8), 11.84, fl + 0.1, 12.55); paintGeo(tl, '#9ca3af'); put(tl, mats.gloss);
+    // цветы у входа и в углу у ресепшн
+    for (const [x, y] of [[15.55, 15.68], [21.62, 15.62], [21.62, 11.95]]) plant3({ x, y });
+  }
+
+  /* ---------- уличные фонари: вдоль дорог примерно через 4 плитки, на обочине (трава, песок, тротуар) ----------
+   * Плафон — над краем дороги. Только в 3D: в старой графике фонарей нет. */
+  const POSTS = [], POLE = 1.45;
+  {
+    const road = (x, y) => tAt(x, y) === TT.ROAD;
+    const side = (t) => t === TT.GRASS || t === TT.SAND || t === TT.PAVE;
+    const R0 = { house: 1.47, palm: 0.55, tree: 0.65, umbrella: 0.8, booth: 0.8 };   // у дома — не напротив места для его машины
+    const obst = [];
+    for (const d of W.items) {
+      if (d.t === 'wall') obst.push([d.x0, d.y0, d.x1, d.y1, 0.35]);
+      else if (typeof d.x === 'number' && typeof d.y === 'number') obst.push([d.x, d.y, d.x, d.y, R0[d.t] || 0.5]);
+    }
+    const segDist = (px, pz, [x0, z0, x1, z1]) => {
+      const dx = x1 - x0, dz = z1 - z0, L2 = dx * dx + dz * dz;
+      const t = L2 ? clamp(((px - x0) * dx + (pz - z0) * dz) / L2, 0, 1) : 0;
+      return Math.hypot(px - (x0 + dx * t), pz - (z0 + dz * t));
+    };
+    const free = (x, z) => obst.every((o) => segDist(x, z, o) > o[4]) && POSTS.every((l) => Math.hypot(l.x - x, l.z - z) > 3.6);
+    for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
+      if (!road(x, y)) continue;
+      const h = road(x - 1, y) && road(x + 1, y) && !road(x, y - 1) && !road(x, y + 1);
+      const v = road(x, y - 1) && road(x, y + 1) && !road(x - 1, y) && !road(x + 1, y);
+      if (!h && !v) continue;   // перекрёстки и повороты — без фонаря
+      // примерно через 4 плитки, то с одной, то с другой стороны улицы
+      const opts = h ? [[0, -1], [0, 1]] : [[-1, 0], [1, 0]];
+      if (Math.floor((h ? x : y) / 4) % 2) opts.reverse();
+      for (const [nx, nz] of opts) {
+        if (!side(tAt(x + nx, y + nz))) continue;
+        const bxp = x + 0.5 + nx * 0.66, bzp = y + 0.5 + nz * 0.66;   // основание — чуть за краем дороги
+        if (!free(bxp, bzp)) continue;
+        POSTS.push({ x: bxp, z: bzp, hx: x + 0.5 + nx * 0.34, hz: y + 0.5 + nz * 0.34, fy: groundAt(bxp, bzp) });
+        break;
+      }
+    }
+    for (const l of POSTS) {
+      const ry = Math.atan2(-(l.hz - l.z), l.hx - l.x), top = l.fy + POLE;   // кронштейн — к дороге
+      bx(0.12, 0.07, 0.12, l.x, l.fy - 0.01, l.z, '#3a3f45', { r: 0.02, mat: mats.gloss });
+      const pole = place(cyl(0.018, 0.028, POLE, 8), l.x, l.fy + POLE / 2, l.z); paintGeo(pole, '#3a3f45'); put(pole, mats.gloss);
+      const arm = place(new THREE.BoxGeometry(0.36, 0.022, 0.022), (l.x + l.hx) / 2, top - 0.02, (l.z + l.hz) / 2, ry); paintGeo(arm, '#3a3f45'); put(arm, mats.gloss);
+      const head = place(RB(0.17, 0.05, 0.1, 0.02), l.hx, top - 0.055, l.hz, ry); paintGeo(head, '#2d3136'); put(head, mats.gloss);
+      put(place(new THREE.BoxGeometry(0.14, 0.016, 0.08), l.hx, top - 0.085, l.hz, ry), lampMat, false, false);
+    }
+  }
+  // Ореол у плафона — когда нет настоящего свечения (телефон): плоская картинка, повёрнутая к камере
+  const halo = (() => {
+    if (!POSTS.length) return null;
+    const tex = canvasTex(64, 64, (g, w, h) => {
+      const grd = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+      grd.addColorStop(0, 'rgba(255,255,255,1)'); grd.addColorStop(0.18, 'rgba(255,255,255,.55)'); grd.addColorStop(0.5, 'rgba(255,255,255,.12)'); grd.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = grd; g.fillRect(0, 0, w, h);
+    }, { srgb: false });
+    tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+    const mat = new THREE.MeshBasicMaterial({ map: tex, color: '#ffc68c', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    const ms = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), mat, POSTS.length);
+    const toCam = DIR.clone().normalize(), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), toCam), m4 = new THREE.Matrix4(), p = new THREE.Vector3(), sc = new THREE.Vector3(0.75, 0.75, 0.75);
+    POSTS.forEach((l, i) => { p.set(l.hx, l.fy + POLE - 0.1, l.hz).addScaledVector(toCam, 0.12); ms.setMatrixAt(i, m4.compose(p, q, sc)); });
+    ms.frustumCulled = false; ms.renderOrder = 3; ms.visible = false;
+    root.add(ms);
+    return ms;
+  })();
+
+  /* ---------- карта света: фонари, лампы в офисе и гараже, свет у дверей домов ---------- */
+  {
+    const P = 2, K = 8, X0 = -P, Z0 = -P, Wd = MW + 2 * P, Hd = MH + 2 * P;
+    const tex = canvasTex(Wd * K, Hd * K, (g, w, h) => {
+      g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
+      g.globalCompositeOperation = 'lighter';
+      const spot = (x, z, r, rgb, a) => {
+        const px = (x - X0) * K, pz = (z - Z0) * K, pr = r * K;
+        const grd = g.createRadialGradient(px, pz, 0, px, pz, pr);
+        grd.addColorStop(0, `rgba(${rgb},${a})`); grd.addColorStop(0.3, `rgba(${rgb},${a * 0.5})`); grd.addColorStop(0.65, `rgba(${rgb},${a * 0.15})`); grd.addColorStop(1, `rgba(${rgb},0)`);
+        g.fillStyle = grd; g.fillRect(px - pr, pz - pr, pr * 2, pr * 2);
+      };
+      for (const l of POSTS) spot(l.hx, l.hz, 2.2, '255,184,108', 1);
+      // офис, шоурум и гараж: ровный свет ламп под потолком; стоянки — прожекторы
+      for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
+        const t = tAt(x, y);
+        if (t === TT.WOOD || t === TT.CARPET || t === TT.CONC) spot(x + 0.5, y + 0.5, 1.7, '255,226,180', 0.2);
+        else if (t === TT.LOT) spot(x + 0.5, y + 0.5, 1.7, '236,232,255', 0.09);   // стоянки: ровный холодный свет прожекторов
+      }
+      for (const d of W.items) {
+        if (d.t === 'house') spot(d.x - 0.2, d.y + 0.95, 0.95, '255,190,120', 0.6);   // лампочка над дверью
+        if (d.t === 'booth') spot(d.x, d.y, 1.1, '255,214,160', 0.5);
+      }
+    }, { srgb: false });   // яркость — как нарисована (без пересчёта sRGB): слабая заливка стоянок видна
+    tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.flipY = false;
+    LU.uLamp.value = tex;
+    LU.uLampBox.value.set(X0, Z0, 1 / Wd, 1 / Hd);
+  }
   flush(root);
   // Ковёр, буква P и разметка уже в root; стекло двери — прозрачное, рисуется последним
   for (const k of ['l', 'r']) if (dyn.door) dyn.door[k].renderOrder = 2;
@@ -849,10 +1112,11 @@ export function create3d({ stage, world: W, before, onLost }) {
     sunDay: C('#fff2df'), sunLow: C('#ff9a50'), moon: C('#9db2ff'),
     skyDay: C('#d6ecff'), skyDusk: C('#ffb08a'), skyNight: C('#33427a'),
     gndDay: C('#7f7556'), gndNight: C('#1b1e2b'),
-    bgDay: C('#0b4a80'), bgNight: C('#071833')
+    bgDay: C('#0b4a80'), bgNight: C('#071833'),
+    bulbDay: C('#cfcac0'), bulbNight: C('#ffd9a6').multiplyScalar(4.5)
   };
   const sunDir = new THREE.Vector3(0, 1, 0);
-  let light = { night: 0, key: '' };
+  let light = { night: 0, lamps: 0, key: '' };
   function applyLight(sim) {
     const t = (sim || 720) / 60;
     // Пхукет зимой: восход ~6:25, закат ~18:20; солнце идёт с востока (+x) через юг (+z) на запад
@@ -881,8 +1145,13 @@ export function create3d({ stage, world: W, before, onLost }) {
     mats.glass.emissiveIntensity = 1.15 * night;
     vm.lamp.color.setScalar(1 + 1.4 * night);   // фары и стоп-сигналы вечером ярче
     for (const m of glowMats) m.emissiveIntensity = (0.12 + 0.9 * night) * m.userData.glow;
+    // фонари, лампы в офисе и у дверей загораются в сумерках
+    const lamps = smooth(0.05, 0.45, night);
+    LU.uLampK.value = 2.3 * lamps;
+    lampMat.color.copy(COL.bulbDay).lerp(COL.bulbNight, lamps);
+    brand.jet.emissiveIntensity = 1.6 * lamps; brand.mob.emissiveIntensity = 1.2 * lamps;   // буквы на крыше светятся
     sun.position.copy(sunDir).multiplyScalar(150);
-    light = { night, key: `${sunDir.x.toFixed(3)},${sunDir.y.toFixed(3)},${sunDir.z.toFixed(3)}` };
+    light = { night, lamps, key: `${sunDir.x.toFixed(3)},${sunDir.y.toFixed(3)},${sunDir.z.toFixed(3)}` };
   }
 
   /* ---------- камера: та же изометрия, что в 2D ---------- */
@@ -931,10 +1200,34 @@ export function create3d({ stage, world: W, before, onLost }) {
     }
     sun.castShadow = on;
     shadowKey = '';
+    sizePost();
   }
   function resize(w, h, devicePR) {
     cssW = w; cssH = h; dpr = devicePR || 1;
     applyTier();
+  }
+
+  /* ---------- свечение огней вечером (только ПК): ярче порога — светится ореолом ----------
+   * Файл со свечением грузится, только когда впервые понадобился. Не загрузился — без свечения. */
+  let post = null;   // null — ещё не грузили; false — грузится или не вышло; { composer, bloom } — готово
+  function loadPost() {
+    post = false;
+    import('./vendor/bloom.js').then((m) => {
+      if (gone) return;
+      const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+      const composer = new m.EffectComposer(renderer, rt);
+      composer.addPass(new m.RenderPass(scene, cam));
+      const bloom = new m.UnrealBloomPass(new THREE.Vector2(256, 256), 0.9, 0.5, 0.85);
+      composer.addPass(bloom);
+      composer.addPass(new m.OutputPass());
+      post = { composer, bloom };
+      sizePost();
+    }).catch(() => { post = false; });
+  }
+  function sizePost() {
+    if (!post || !cssW) return;
+    post.composer.setPixelRatio(pr);
+    post.composer.setSize(cssW, cssH);
   }
 
   /* ---------- живые предметы ---------- */
@@ -1064,6 +1357,7 @@ export function create3d({ stage, world: W, before, onLost }) {
   const VT = new Map();        // кузов → { m, g, cap, meshes, n }
   const vst = new Map();       // id техники → { yaw, fy, x, z, f } — плавный поворот и подъём на бордюр
   const vcols = new Map();
+  const LIT = new THREE.Color(1, 1, 1), unlit = new THREE.Color(1, 1, 1);
   const blob = { mesh: null, cap: 0, list: [] };   // пятна-тени: [x, y, z, длина, ширина, поворот]
   const YAW = { x1: 0, 'x-1': Math.PI, y1: -Math.PI / 2, 'y-1': Math.PI / 2 };
   const _vq = new THREE.Quaternion(), _vp = new THREE.Vector3(), _vs = new THREE.Vector3(), _vup = new THREE.Vector3(0, 1, 0);
@@ -1099,6 +1393,7 @@ export function create3d({ stage, world: W, before, onLost }) {
     for (const t of VT.values()) t.n = 0;
     const blobs = !renderer.shadowMap.enabled;
     const kYaw = 1 - Math.exp(-(dt || 0) * 12), kY = 1 - Math.exp(-(dt || 0) * 16);
+    unlit.setScalar(1 - 0.72 * light.night);
     for (const e of list) {
       const t = vehType(e.body), i = t.n++;
       const target = YAW[`${e.dir}${e.sgn < 0 ? -1 : 1}`] || 0, fy = floorAt(e.x, e.y);
@@ -1109,14 +1404,17 @@ export function create3d({ stage, world: W, before, onLost }) {
       const fyy = Math.abs(fy - st.fy) < 1e-3 ? fy : st.fy + (fy - st.fy) * kY;
       const y = fyy + (e.z || 0) * PX;
       if (yaw !== st.yaw || fyy !== st.fy || e.x !== st.x || e.y !== st.z || y !== st.y) moved = true;
+      // фары горят у едущих (и ещё пару секунд после остановки); у стоящих вечером — погашены
+      st.on = !Number.isNaN(st.x) && (e.x !== st.x || e.y !== st.z) ? 2.5 : Math.max(0, (st.on || 0) - (dt || 0));
       Object.assign(st, { yaw, fy: fyy, x: e.x, z: e.y, y, f: vframe });
       _vq.setFromAxisAngle(_vup, yaw);
       _mat4.compose(_vp.set(e.x, y, e.y), _vq, _vs.set(1, 1, 1));
       for (const ms of t.meshes) ms.setMatrixAt(i, _mat4);
       let c = vcols.get(e.color);
       if (!c) { c = new THREE.Color(e.color || '#cccccc'); vcols.set(e.color, c); }
-      const bm = t.meshes.find((ms) => ms.userData.k === 'body');
+      const bm = t.meshes.find((ms) => ms.userData.k === 'body'), lm = t.meshes.find((ms) => ms.userData.k === 'lamp');
       if (bm) bm.setColorAt(i, c);
+      if (lm) lm.setColorAt(i, st.on > 0 ? LIT : unlit);
       st.seat = (t.m.seat || 6) * PX;
       if (blobs && !e.z) blob.list.push([e.x, fyy + 0.004, e.y, t.m.L + 0.12, (t.m.W > 0.25 ? t.m.W : 0.16) + 0.12, yaw]);
     }
@@ -1326,7 +1624,7 @@ export function create3d({ stage, world: W, before, onLost }) {
   }
 
   /* ---------- кадр ---------- */
-  let lightT = -1, dtAvg = 1 / 60, slowFor = 0, age = 0, lastDyn = '';
+  let lightT = -1, dtAvg = 1 / 60, slowFor = 0, age = 0, lastDyn = '', glowing = false;
   function frame(v) {
     if (lost) return;
     age += v.dt || 0;
@@ -1368,6 +1666,8 @@ export function create3d({ stage, world: W, before, onLost }) {
     if (people(v.people || [], v.dt, v.rt) && !dirty) dirty = 'p';
     flushBlobs();
     tx.waterN.offset.set(v.rt * 0.012, v.rt * 0.007);
+    LU.uWind.value = v.rt;
+    LU.uLampY.value = root.position.y;
     // тень: пересчитать, только если что-то сдвинулось
     if (renderer.shadowMap.enabled) {
       const key = `${left.toFixed(2)}|${top.toFixed(2)}|${w.toFixed(2)}|${light.key}`;
@@ -1377,10 +1677,21 @@ export function create3d({ stage, world: W, before, onLost }) {
       }
       lastDyn = dirty;
     }
-    renderer.render(scene, cam);
+    const glow = TIERS[tier].bloom && light.night > 0.04;
+    if (glow && post === null) loadPost();
+    const usePost = Boolean(glow && post);
+    if (halo) {
+      halo.visible = !usePost && light.lamps > 0.01;
+      halo.material.opacity = 0.9 * light.lamps;
+    }
+    if (usePost) {
+      post.bloom.strength = 0.9 * smooth(0.04, 0.5, light.night);
+      post.composer.render(v.dt || 0);
+    } else renderer.render(scene, cam);
+    glowing = usePost;
     // если кадры медленные 3 секунды подряд — качество ниже (обратно не поднимаем)
     dtAvg = lerp(dtAvg, v.dt || 1 / 60, 0.05);
-    if (age > 4 && dtAvg > 1 / 33) { slowFor += v.dt || 0; if (slowFor > 3 && tier > 0) { tier--; slowFor = 0; dtAvg = 1 / 60; applyTier(); } } else slowFor = 0;
+    if (forced === null && age > 4 && dtAvg > 1 / 33) { slowFor += v.dt || 0; if (slowFor > 3 && tier > 0) { tier--; slowFor = 0; dtAvg = 1 / 60; applyTier(); } } else slowFor = 0;
   }
 
   function dispose() {
@@ -1390,6 +1701,8 @@ export function create3d({ stage, world: W, before, onLost }) {
       if (o.material) { for (const k of ['map', 'emissiveMap', 'normalMap']) if (o.material[k]) o.material[k].dispose(); o.material.dispose(); }
     });
     if (scene.environment) scene.environment.dispose();
+    if (LU.uLamp.value) LU.uLamp.value.dispose();
+    if (post) { post.bloom.dispose(); post.composer.dispose(); }
     renderer.dispose();
     renderer.forceContextLoss();
     canvas.remove();
@@ -1398,8 +1711,12 @@ export function create3d({ stage, world: W, before, onLost }) {
     const i = renderer.info.render;
     let veh = 0;
     for (const t of VT.values()) veh += t.n;
-    return { tier, pr, shadows: renderer.shadowMap.enabled ? sun.shadow.mapSize.x : 0, calls: i.calls, triangles: i.triangles, night: Math.round(light.night * 100) / 100, veh, bodies: VT.size, people: pm.n.torso || 0 };
+    return { tier, pr, shadows: renderer.shadowMap.enabled ? sun.shadow.mapSize.x : 0, calls: i.calls, triangles: i.triangles, night: Math.round(light.night * 100) / 100, veh, bodies: VT.size, people: pm.n.torso || 0,
+      lamps: POSTS.length, lampsOn: Math.round(light.lamps * 100) / 100, glow: glowing, halo: Boolean(halo && halo.visible), coarse, small };
   }
+  // вечерний свет — всему, что стоит на земле или ходит по ней; ветер — пальмам и листве
+  for (const m of [mats.ground, mats.road, mats.lot, mats.pave, mats.wood, mats.carpet, mats.conc, mats.lines, mats.paint, mats.gloss, mats.bark, vm.body, vm.trim, pmat, pitem]) patch(m);
+  patch(mats.palmBark, { sway: 'trunk' }); patch(mats.palmPaint, { sway: 'trunk' }); patch(mats.frond, { sway: 'frond' }); patch(mats.leaf, { sway: 'leaf' });
   applyLight(720);
   return { frame, resize, dispose, info };
 }

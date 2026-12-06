@@ -117,8 +117,8 @@ const GATES = [18, 22, 25, 28, 31, 33];   // ворота территории �
   tFill(40, 3, 40, 50, T.ROAD); tFill(50, 7, 50, 50, T.ROAD); tFill(3, 13, 3, 40, T.ROAD);
   tFill(3, 40, 50, 40, T.ROAD); tFill(14, 50, 50, 50, T.ROAD); tFill(14, 37, 14, 50, T.ROAD); tFill(26, 37, 26, 50, T.ROAD);
   // зоны компании: офис и финансы, гараж и стоянка сервиса, стоянки машин и байков
-  tFill(9, 16, 18, 19, T.PAVE); tFill(19, 16, 26, 16, T.PAVE); tFill(17, 20, 18, 23, T.PAVE); tFill(11, 25, 16, 25, T.PAVE);
-  tFill(11, 10, 18, 15, T.WOOD); tFill(19, 10, 25, 15, T.CARPET);
+  tFill(9, 16, 18, 19, T.PAVE); tFill(19, 16, 29, 16, T.PAVE); tFill(17, 20, 18, 23, T.PAVE); tFill(11, 25, 16, 25, T.PAVE);
+  tFill(11, 10, 21, 15, T.WOOD); tFill(22, 10, 28, 15, T.CARPET);
   tFill(11, 20, 16, 24, T.CONC);
   tFill(11, 26, 16, 30, T.LOT);
   tFill(19, 17, 30, 23, T.LOT);
@@ -711,11 +711,11 @@ function wall(x0, y0, x1, y1, h, color, cap, depth, extra = {}) {
     }
   });
 }
-// офис (x 11–18) и финансы (x 19–25): задние стены высокие, передние — низкие (разрез, как в «домиках»)
-for (let x = 11; x <= 25; x++) wall(x, 10, x + 1, 10, 30, OFFICE.L, OFFICE.cap, x + 10.45, { window: x % 3 === 0 && x !== 21 && x !== 24 });
+// офис (x 11–21) и финансы (x 22–28): задние стены высокие, передние — низкие (разрез, как в «домиках»)
+for (let x = 11; x <= 28; x++) wall(x, 10, x + 1, 10, 30, OFFICE.L, OFFICE.cap, x + 10.45, { window: x === 12 || x === 18 });
 for (let y = 10; y <= 15; y++) wall(11, y, 11, y + 1, 30, OFFICE.R, OFFICE.cap, 11 + y + 0.45, { window: y === 12 });
-for (let x = 11; x <= 25; x++) if (x !== 16) wall(x, 16, x + 1, 16, 7, OFFICE.L, OFFICE.cap, x + 16.5);
-for (let y = 10; y <= 15; y++) wall(26, y, 26, y + 1, 7, OFFICE.R, OFFICE.cap, 26 + y + 0.5);
+for (let x = 11; x <= 28; x++) if (x !== 16) wall(x, 16, x + 1, 16, 7, OFFICE.L, OFFICE.cap, x + 16.5);
+for (let y = 10; y <= 15; y++) wall(29, y, 29, y + 1, 7, OFFICE.R, OFFICE.cap, 29 + y + 0.5);
 // гараж
 for (let x = 11; x <= 16; x++) wall(x, 20, x + 1, 20, 22, GARAGE_C.L, GARAGE_C.cap, x + 20.45, { window: x === 14 });
 for (let y = 20; y <= 24; y++) wall(11, y, 11, y + 1, 22, GARAGE_C.R, GARAGE_C.cap, 11 + y + 0.45);
@@ -755,15 +755,15 @@ function sign(x, y, depth, text, bg, fg, h) {
     }
   });
 }
-sign(14, 20, 36.6, 'SERVICE', '#3a2a1d', '#ffb26b', 40);
+sign(14, 20, 36.6, trRu('СЕРВИС'), '#3a2a1d', '#ffb26b', 40);
 
 /* ---------- мебель и предметы ---------- */
 function box(x, y, lx, ly, h, c, z = 0, depth) {
   return addObj({ x, y, depth, k3: { t: 'box', x, y, lx, ly, h, c, z }, draw() { isoBox(x, y, lx, ly, h, c, shade(c, 0.84), shade(c, 0.7), z); } });
 }
 // Столы у задней стены: за столом — место сотрудника, перед ним — стул клиента
-const DESK_X = [13.6, 15.4, 17.2];
-const DESK_VIA = [12.85, 14.5, 16.3];
+const DESK_X = [13.9, 16.1, 18.3];
+const DESK_VIA = [13.0, 15.0, 17.2];
 const DESKS = {};
 function desk(id, x, y) {
   DESKS[id] = { x, y, on: false };
@@ -779,10 +779,10 @@ function desk(id, x, y) {
     }
   });
 }
-DESK_X.forEach((x, i) => { desk(`d${i + 1}`, x, 11.3); box(x, 12.15, 0.32, 0.3, 3, '#3e4552'); });
-desk('fd', 21.4, 13.0);
-box(18.25, 10.45, 0.5, 0.3, 13, '#8a6a46');                         // шкаф с документами
-box(19.05, 11.95, 0.2, 3.9, 8, '#efe7d6');                          // стойка финансов
+DESK_X.forEach((x, i) => { desk(`d${i + 1}`, x, 11.3); box(x, 12.15, 0.32, 0.3, 3, '#3e4552').k3 = { t: 'chair', x, y: 12.15 }; });
+desk('fd', 24.4, 13.0);
+box(21.6, 10.45, 0.5, 0.3, 13, '#8a6a46').k3 = { t: 'cabinet', x: 21.6, y: 10.45 };   // шкаф с документами
+box(22.05, 11.95, 0.2, 3.9, 8, '#efe7d6').k3 = { t: 'partition', x: 22.05, y: 11.95, ly: 3.9 };   // стойка финансов
 addObj({ x: 11.75, y: 13.6, k3: { t: 'sofa', x: 11.8, y: 13.6 }, draw() {   // диван для клиентов
   isoBox(11.8, 13.6, 0.5, 1.5, 4, '#c0563d', '#a8472f', '#8f3c28');
   isoBox(11.5, 13.6, 0.14, 1.5, 9, '#c0563d', '#a8472f', '#8f3c28');
@@ -810,8 +810,8 @@ for (const [x, y] of [[11.45, 10.45], [11.4, 15.4]]) addObj({ x, y, k3: { t: 'pl
 // Финансы: два больших сейфа с монетами и суммой над ними
 const SAFES_OBJ = {};
 const SAFES = {
-  op: { x: 20.4, y: 11.0, title: trRu('Касса: приход сегодня'), note: trRu('Наличные, полученные сегодня (аренда, доплаты) — из «Финансов».') },
-  dep: { x: 22.5, y: 11.0, title: trRu('Залоговая касса'), note: trRu('Залоги клиентов на руках сейчас — из «Финансов».') }
+  op: { x: 23.4, y: 11.0, title: trRu('Касса: приход сегодня'), note: trRu('Наличные, полученные сегодня (аренда, доплаты) — из «Финансов».') },
+  dep: { x: 25.5, y: 11.0, title: trRu('Залоговая касса'), note: trRu('Залоги клиентов на руках сейчас — из «Финансов».') }
 };
 for (const id of ['op', 'dep']) {
   const s = SAFES[id];
@@ -835,9 +835,9 @@ for (const id of ['op', 'dep']) {
   });
 }
 // Экран на стене финансовой комнаты: прибыль за сегодня и за месяц (цифры — подписью рядом, ⚠ — если не было сверки)
-const TV = { x0: 23.25, x1: 25.55, hit: null, sx: 0, headY: 0 };
+const TV = { x0: 26.25, x1: 28.55, hit: null, sx: 0, headY: 0 };
 addObj({
-  x: 24.4, y: 10, depth: 35.6, k3: { t: 'tv', x0: TV.x0, x1: TV.x1 }, hit2d: true,
+  x: 27.4, y: 10, depth: 38.6, k3: { t: 'tv', x0: TV.x0, x1: TV.x1 }, hit2d: true,
   draw() {
     const p1 = iso(TV.x0, 10), p2 = iso(TV.x1, 10);
     poly([up(p1, 9), up(p2, 9), up(p2, 25), up(p1, 25)], '#1c1f24');
@@ -975,7 +975,7 @@ const HOUSES = [];
     else if (t === T.GRASS && r < 0.22) addObj({ x: jx, y: jy, k3: { t: 'tree', x: jx, y: jy }, draw: drawTree });
     else if (t === T.GRASS && r < 0.36) palmAt(jx, jy, 16 + Math.floor(r * 20), r > 0.3 ? -1 : 1, r * 9);
   }
-  for (const [x, y] of [[27.5, 11.5], [29.6, 13.6], [28.4, 15.2], [9.8, 23.4], [9.6, 26.8], [9.8, 29.8], [10.2, 32.4], [12.9, 33.5], [15.3, 32.2], [10.6, 34.9], [14.2, 35.0]]) {
+  for (const [x, y] of [[30.5, 10.2], [30.7, 12.9], [30.4, 15.0], [9.8, 23.4], [9.6, 26.8], [9.8, 29.8], [10.2, 32.4], [12.9, 33.5], [15.3, 32.2], [10.6, 34.9], [14.2, 35.0]]) {
     palmAt(x, y, 17 + Math.floor(hash(x * 7, y) * 8), hash(y, x) > 0.5 ? 1 : -1, x);
   }
 })();
@@ -1003,7 +1003,7 @@ const WE = {
   BW1: ['DWW', 'GAS', 'BL1', 'BW2'], BW2: ['BW1', 'BL2', 'BW3'], BW3: ['BW2', 'BL3', 'BW4'], BW4: ['BW3', 'BL4'],
   RX: ['GT', 'BE'], BE: ['RX']
 };
-const zoneOf = (p) => (p[0] >= 11 && p[0] < 26 && p[1] >= 10 && p[1] < 16 ? 'office'
+const zoneOf = (p) => (p[0] >= 11 && p[0] < 29 && p[1] >= 10 && p[1] < 16 ? 'office'
   : p[0] >= 11 && p[0] < 17 && p[1] >= 20 && p[1] < 25 ? 'garage'
     : p[0] >= 58.5 ? 'beach' : 'out');
 function nearestWN(p) {
@@ -1014,15 +1014,15 @@ function nearestWN(p) {
 
 function deskGap(x) {
   let best = DESK_VIA[0];
-  for (const v of [...DESK_VIA, 17.95]) if (Math.abs(v - x) < Math.abs(best - x)) best = v;
+  for (const v of [...DESK_VIA, 19.2]) if (Math.abs(v - x) < Math.abs(best - x)) best = v;
   return best;
 }
 // Внутри офиса ходим через проход (y = 12.65), а не сквозь столы и стойку
 function officeToAisle(p) {
   const pts = [];
-  if (p[0] > 18.9) { if (p[1] < 14.2) pts.push([20.0, p[1]]); pts.push([19.8, 14.75], [18.6, 15.1]); }
+  if (p[0] > 21.9) { if (p[1] < 14.2) pts.push([23.0, p[1]]); pts.push([22.8, 14.75], [21.6, 15.1]); }
   else if (p[1] < 11.15) { const x = deskGap(p[0]); pts.push([x, 10.95], [x, 12.65]); }
-  else if (p[1] < 12.4) pts.push([p[0] + 0.6 > 18.4 ? p[0] - 0.6 : p[0] + 0.6, 12.65]);
+  else if (p[1] < 12.4) pts.push([p[0] + 0.6 > 21.4 ? p[0] - 0.6 : p[0] + 0.6, 12.65]);
   return pts;
 }
 function officeOut(from) { return [...officeToAisle(from), DOOR.in.slice(), DOOR.out.slice()]; }
@@ -1318,7 +1318,7 @@ function placeVehicle(v) {
   if (s2) parkAt(v, s2); else parkAtHouse(v, HOUSES.find((h) => !h.v) || HOUSES[0], 'overflow');
 }
 // Площадка внешних парковок: синяя вывеска и подписи мест над техникой каждого места
-sign(45.9, 21.15, 67.0, 'P  PARKING', '#1f4e8c', '#ffffff', 34);
+sign(45.9, 21.15, 67.0, trRu('P  ПАРКОВКА'), '#1f4e8c', '#ffffff', 34);
 addObj({ x: 45.9, y: 21.05, depth: 66.95, draw() {
   const groups = new Map();
   for (const s of EXT) {
@@ -1372,10 +1372,10 @@ function assignHomes() {
   for (const a of staffList().sort((p, q) => p.sid - q.sid)) (groups[officeRole(a.role) ? 'manager' : a.role] ||= []).push(a);
   (groups.manager || []).forEach((a, i) => {
     if (i < DESK_X.length) { const x = DESK_X[i]; a.home = { p: [x, 10.8], via: [deskGap(x), 10.95], pose: 'sit', face: i % 2 ? -1 : 1, desk: `d${i + 1}`, client: [x, 12.2] }; }
-    else { const x = 14.4 + (i - 3) * 1.2; a.home = { p: [x, 13.75], pose: 'stand', face: 1, client: [x + 0.4, 14.3] }; }
+    else { const x = 19.1 + ((i - 3) % 2) * 0.6; a.home = { p: [x, 13.75], pose: 'stand', face: 1, client: [x, 14.95] }; }   // за стойкой ресепшн
   });
   (groups.finance || []).forEach((a, i) => {
-    a.home = i === 0 ? { p: [21.4, 12.45], via: [20.0, 12.45], pose: 'sit', face: 1, desk: 'fd', client: [21.4, 13.75] } : { p: [22.6 + (i - 1) * 0.5, 14.4], pose: 'stand', face: 1, client: [22.6 + (i - 1) * 0.5, 14.9] };
+    a.home = i === 0 ? { p: [24.4, 12.45], via: [23.0, 12.45], pose: 'sit', face: 1, desk: 'fd', client: [24.4, 13.75] } : { p: [25.6 + (i - 1) * 0.5, 14.4], pose: 'stand', face: 1, client: [25.6 + (i - 1) * 0.5, 14.9] };
   });
   (groups.service || []).forEach((a, i) => { a.home = { p: i === 0 ? [12.55, 22.45] : [14.7, 24.0 - i * 0.55], pose: 'stand', face: 1 }; });
   (groups.marketing || []).forEach((a, i) => { a.home = { p: [31.4, 26.5 + i * 0.4], pose: 'megaphone', face: 1 }; });
@@ -1703,7 +1703,7 @@ function* courierTrip(a, e, n) {
 
 /* --- 6. владелец обходит офис, когда тихо --- */
 function* ownerTour(o) {
-  const stops = [...managers().filter((m) => m !== o && m.home.client).map((m) => m.home.client), [20.0, 13.3], [17.2, 15.3]];
+  const stops = [...managers().filter((m) => m !== o && m.home.client).map((m) => m.home.client), [23.0, 13.3], [17.2, 15.3]];
   const route = stops.sort(() => Math.random() - 0.5).slice(0, 3);
   bubble(o, '👣', 1.4);
   for (const p of route) {
@@ -1840,7 +1840,7 @@ function* arrive(a) {
     yield walk(a, walkRoute([a.x, a.y], DOOR.out));
     a.back = true; bubble(a, '🚪', 1.2); DOOR.hold = S.gt + 1.6; sound('ding');
     yield wait(0.9);
-    yield walk(a, [DOOR.in, [17.95, 11.2]]);
+    yield walk(a, [DOOR.in, [19.2, 11.2]]);
     a.back = true; yield wait(0.7);
     if (a.role === 'marketing') { bubble(a, '📣'); a.pose = 'megaphone'; } else a.carry = 'doc';
   }
@@ -2750,7 +2750,7 @@ function updateWorld(dt) {
   if (TUMBLE.active) {
     TUMBLE.ph += t * 1.4;
     const u = (Math.sin(TUMBLE.ph * 0.35) + 1) / 2;
-    TUMBLE.x = lerp(11.5, 18.6, u); TUMBLE.y = lerp(15.3, 12.7, u);
+    TUMBLE.x = lerp(11.5, 21.6, u); TUMBLE.y = lerp(15.3, 12.7, u);
   }
 }
 function updateFx(dt) {
@@ -2786,7 +2786,10 @@ function introDrop(x, y, kind) {
 /* ---------- новая графика (3D): загрузка по кнопке 3D/2D, выключение, данные для кадра ----------
  * game3d.js и three.js грузятся только здесь — во вкладке «Игра» и только если выбрана новая графика.
  * Нет WebGL, файл не загрузился, видеокарта сбросилась — сама возвращается старая графика (2D). */
-const G3 = { want: store.get('gm.gfx') !== '2d', state: 'off', mod: null, why: '' };
+const G3 = { want: store.get('gm.gfx') !== '2d', state: 'off', mod: null, why: '', cam: '', busyAt: 0, skipped: 0 };
+// Телефон: в 3D, пока карту не трогают, — 30 кадров в секунду (меньше греется и садится батарея);
+// палец на экране, камера едет или идёт заставка — снова плавно
+const PHONE = Boolean((window.matchMedia && matchMedia('(pointer: coarse)').matches) || Math.min(screen.width || 9999, screen.height || 9999) < 700);
 const NULL_CTX = (() => { const c = document.createElement('canvas'); c.width = 1; c.height = 1; return c.getContext('2d'); })();
 const BUF_CTX = buf.getContext('2d');
 let frameDt = 1 / 60;
@@ -2794,7 +2797,8 @@ function webglOk() {
   try { const c = document.createElement('canvas'); return Boolean(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; }
 }
 function world3d() {
-  return { MW, MH, map, T, OX, OY, marks: MARKS, wallFix: { [OFFICE.R]: OFFICE.L, [GARAGE_C.R]: GARAGE_C.L },
+  // в 3D офис — светлый, как в первом макете (белые стены, светлый карниз)
+  return { MW, MH, map, T, OX, OY, marks: MARKS, wallFix: { [OFFICE.R]: '#f4f1ea', [OFFICE.L]: '#f4f1ea', [OFFICE.cap]: '#e2dbcf', [GARAGE_C.R]: GARAGE_C.L },
     items: objs.filter((o) => o.k3).map((o) => o.k3), vehModel, VCOL };
 }
 function start3d() {
@@ -2802,7 +2806,7 @@ function start3d() {
   if (!webglOk()) { G3.state = 'failed'; G3.why = 'webgl'; gfxButton(); return; }
   G3.state = 'loading';
   gfxButton();
-  import('./game3d.js?v=3').then((m) => {
+  import('./game3d.js?v=4').then((m) => {
     if (!G3.want || G3.state !== 'loading' || !stage) { if (G3.state === 'loading') G3.state = 'off'; gfxButton(); return; }
     G3.mod = m.create3d({ stage, before: cv, world: world3d(), onLost: () => fail3d('lost') });
     G3.mod.resize(cssW, cssH, DPR);
@@ -4217,7 +4221,7 @@ function drawVeil() {
   if (role === 'agent') {
     // Офис, сейфы и гараж — «служебная зона»
     // Силуэт зоны со стенами: верх и бока подняты на высоту стен
-    for (const [x0, y0, x1, y1] of [[11, 10, 26, 16], [11, 20, 17, 25]]) {
+    for (const [x0, y0, x1, y1] of [[11, 10, 29, 16], [11, 20, 17, 25]]) {
       const [T, R, B, L] = [iso(x0, y0), iso(x1, y0), iso(x1, y1), iso(x0, y1)];
       const hgt = 44;
       b.fillStyle = 'rgba(8,12,20,.74)';
@@ -4243,7 +4247,7 @@ function drawVeil() {
 }
 function veilLabels() {
   if (!isOutsider() || S.intro || deskRole() !== 'agent') return;
-  const p = scr(iso(18.5, 13));
+  const p = scr(iso(20, 13));
   ctx.font = '600 12px system-ui, sans-serif'; ctx.textAlign = 'center';
   ctx.fillStyle = 'rgba(12,18,28,.9)'; roundRect(p[0] - 92, p[1] - 30, 184, 22, 8); ctx.fill();
   ctx.fillStyle = '#b9b2a5'; ctx.fillText(trRu('служебная зона'), p[0], p[1] - 15); ctx.textAlign = 'left';
@@ -4265,10 +4269,18 @@ function hud() {
 
 /* ---------- кадр ---------- */
 let last = 0, looping = false;
+/** Телефон в 3D и всё спокойно — этот кадр пропускаем (рисуем через один) */
+function calmPhone(now) {
+  if (!PHONE || G3.state !== 'on' || S.intro || pointers.size || !last) return false;
+  const cam = `${S.camX.toFixed(1)},${S.camY.toFixed(1)},${S.zoom.toFixed(3)}`;
+  if (cam !== G3.cam) { G3.cam = cam; G3.busyAt = now; }
+  return now - G3.busyAt > 1.5 && now - last < 1 / 30 - 0.004;
+}
 function frame(ts) {
   if (!root || !root.isConnected) { looping = false; running = false; clearTimeout(pollTimer); clearTimeout(DESK.timer); return; }
   requestAnimationFrame(frame);
   const now = ts / 1000;
+  if (calmPhone(now)) { G3.skipped++; return; }
   const dt = Math.min(0.05, last ? now - last : 0.016);
   last = now;
   frameDt = dt;
@@ -4369,8 +4381,8 @@ function build() {
     if (!act) return;
     const k = act.dataset.gmAct;
     if (k === 'skip') skipIntro();
-    else if (k === 'office') centerOn(16, 14);
-    else if (k === 'finance') { if (S.zoom < 2) zoomAt(cssW / 2, cssH / 2, 2); centerOn(23.5, 13.4); }
+    else if (k === 'office') centerOn(16.5, 13.5);
+    else if (k === 'finance') { if (S.zoom < 2) zoomAt(cssW / 2, cssH / 2, 2); centerOn(26.5, 13.4); }
     else if (k === 'panel') root.querySelector('[data-gm-panel]').classList.toggle('gm-open');
     else if (k === 'rotate-cancel') { if (portal && portal.exitFull) portal.exitFull(); }
     else if (k === 'rotate-stay') { document.body.classList.add('gm-portrait-ok'); try { localStorage.setItem('gm.portraitOk', '1'); } catch (err) { /* без хранилища */ } }
@@ -4464,7 +4476,7 @@ const debugState = () => ({
     slot: Boolean(v.slot), garage: Boolean(v.gspot) || LIFT.v === v, ext: Boolean(v.ext), parking: extOf(v) ? extOf(v).id : null,
     x: v.x, y: v.y, tile: tAt(Math.floor(v.x), Math.floor(v.y)), body: v.staffOf ? null : bodyOf(v), color: v.color })),
   res: RES, zoom: S.zoom,
-  gfx: { want: G3.want, state: G3.state, why: G3.why, info: G3.mod ? G3.mod.info() : null },
+  gfx: { want: G3.want, state: G3.state, why: G3.why, phone: PHONE, skipped: G3.skipped, info: G3.mod ? G3.mod.info() : null },
   callouts: CALLOUTS.map((c) => ({ key: c.key, x: c.x, y: c.y, w: c.w, h: c.h, faded: Boolean(c.faded), compact: Boolean(c.compact), l1: c.l1, lines: c.lines })),
   bubbles: PEOPLE.filter((a) => a.bubble && a.bubble.until > S.rt).map((a) => ({ sid: a.sid || null, kind: a.kind, text: a.bubble.text })),
   anim: S.anim, labels: S.labels, anims: ANIM_LOG.slice(), queue: AQ.map((q) => ({ name: q.name, n: q.items.length })), alarms: ALARMS.map((al) => al.text),
