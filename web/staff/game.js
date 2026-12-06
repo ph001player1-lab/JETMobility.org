@@ -1779,6 +1779,7 @@ const BOT = { x: 18.15, y: 15.35, bubble: null, hit: null };
 /* --- 1. агент привёз клиента --- */
 const AGENT_WAIT = new Map(); // № заявки → клиент агента (ждёт на диване, пока заявку не возьмут)
 const SOFA = [{ p: [12.2, 13.25], who: null }, { p: [12.2, 13.95], who: null }];
+const seatFree = (s) => !s.who || s.who.gone || !s.who.present;
 const AGENT_LOOK = { skin: '#e0ac7e', hair: '#1b1410', shirt: '#2f6fd0', pants: '#2c3e50' };
 function agentArrive(items) {
   const e = items[0];
@@ -1795,7 +1796,7 @@ function* agentScene(v, e, n) {
   const c = newClient({ x: 34.1, y: 24.15, req: e.requestId });
   bubble(ag, '👋', 2.6); bubble(c, tag, 90);
   AGENT_WAIT.set(e.requestId, c);
-  const seat = SOFA.find((x) => !x.who) || SOFA[0];
+  const seat = SOFA.find(seatFree) || SOFA[0];
   seat.who = c;
   const w = walk(c, walkRoute([c.x, c.y], seat.p));
   yield wait(1.6);
@@ -1913,7 +1914,7 @@ function botReply(items) {
 function* takeBreak(a) {
   a.state = 'break';
   if (a.home.desk) DESKS[a.home.desk].on = false;
-  const sofa = SOFA.find((x) => !x.who);
+  const sofa = SOFA.find(seatFree);
   const lounger = BEACH.filter((x) => x.kind === 'lie' && !x.who);
   const spot = sofa || (lounger.length ? pick(lounger) : null);
   if (spot) spot.who = a;
@@ -1990,7 +1991,9 @@ function newClient(extra = {}) {
   return newPerson({ kind: 'client', name: trRu('Клиент'), look: pick(CLIENT_LOOKS), speed: 1.15, present: true, x: ENTRY[0], y: ENTRY[1], ...extra });
 }
 function removePerson(a) { a.gone = true; const i = PEOPLE.indexOf(a); if (i >= 0) PEOPLE.splice(i, 1); }
-const SHOWROOM = [[13.0, 12.6], [14.3, 14.3], [15.2, 13.3], [12.5, 12.2], [16.6, 13.8], [12.4, 14.9]];
+// точки в зале офиса: не у двери серверной и не лицом в стену
+const SHOWROOM = [[14.3, 14.3], [15.2, 13.3], [16.6, 13.8], [13.7, 13.6], [17.3, 14.3]];
+const ROOM_MID = { x: 15.6, y: 13.6 };   // середина зала — туда и смотрят
 
 /* --- приход и уход (отметки в группе WhatsApp, как табель) --- */
 function* arrive(a) {
@@ -2077,12 +2080,13 @@ function modeOf(a) {
 function* waitScene(a) {
   a.state = 'wait';
   if (a.home.desk) DESKS[a.home.desk].on = false;
-  const sofa = SOFA.find((x) => !x.who);
+  const sofa = SOFA.find(seatFree);
   if (sofa) sofa.who = a;
   a.pose = 'stand'; a.carry = 'cup';
   bubble(a, '☕', 2);
   yield stroll(a, walkRoute([a.x, a.y], sofa ? sofa.p : pick(SHOWROOM)));
   a.pose = sofa ? 'sit' : 'stand'; a.face = 1; a.back = false;
+  if (!sofa) faceTo(a, ROOM_MID);
   yield () => a.wanted || !a.present || modeOf(a) !== 'wait';
   if (sofa && sofa.who === a) sofa.who = null;
   a.pose = 'stand'; a.carry = null;
@@ -2512,28 +2516,66 @@ function* toLift(v) {
   LIFT.target = 6; v.dir = 'x'; v.ox = 0; v.oy = 0; v.claim = false;
 }
 
-/* --- гости: посетители сайта гуляют по шоуруму; заявка — садятся к менеджеру; пишут боту — телефон --- */
+/* --- гости: посетители сайта прямо сейчас (без имён). Гуляют по парковке у техники, проходят по офису,
+ * присаживаются на диван (один гость за раз — второе место сотрудникам); пишут боту — идут с телефоном
+ * к стойке ресепшн; заявка с сайта — подходят к офису. В серверную и к стенам не ходят --- */
 const GUESTS = [];
-const GUEST_SPOTS = [[13.0, 12.6], [14.3, 14.3], [15.2, 13.3], [12.5, 12.2], [16.6, 13.8], [11.95, 13.2], [12.4, 14.9], [21.2, 18.9], [24.6, 18.9], [27.4, 18.9], [22.0, 22.95], [26.0, 22.95], [23.4, 24.5], [21.0, 27.45]];
+const LOT_SPOTS = [[21.2, 18.9], [24.6, 18.9], [27.4, 18.9], [22.0, 22.95], [26.0, 22.95], [23.4, 24.5], [21.0, 27.45]];
+const CHAT_SPOTS = [[18.95, 14.95], [19.45, 14.95], [19.95, 14.95]].map((p) => ({ p, who: null }));   // перед стойкой ресепшн
+const CHAT_VIA = [17.7, 14.7];   // от двери — мимо робота-бота
 function spawnGuest(source) {
-  const g = newPerson({ kind: 'guest', name: trRu('Гость'), source: source || '', look: pick(CLIENT_LOOKS), present: true, x: ENTRY[0], y: ENTRY[1], speed: rnd(0.95, 1.3) });
+  const g = newPerson({ kind: 'guest', name: trRu('Гость'), source: source || '', look: pick(CLIENT_LOOKS), present: true, x: ENTRY[0], y: ENTRY[1], speed: rnd(0.95, 1.3), where: 'lot' });
   GUESTS.push(g);
   play('guest', [g], () => guestLife(g));
   return g;
 }
 function* guestLife(g) {
+  const stop = () => g.gone || g.job || g.leaving;
+  const go = (to, via) => { const w = walk(g, walkRoute([g.x, g.y], to, via)); return () => stop() || w(); };
+  const pause = (a, b) => { const t = wait(rnd(a, b)); return () => stop() || t(); };
+  let next = null;   // после прохода по офису — снова на парковку
   while (!g.gone) {
     if (g.job) { const job = g.job; g.job = null; yield* job(); continue; }
     if (g.leaving) break;
-    const w = walk(g, walkRoute([g.x, g.y], pick(GUEST_SPOTS)));
-    yield () => g.gone || g.job || g.leaving || w();
-    if (g.gone) return;
-    if (g.job || g.leaving) continue;
-    if (Math.random() < 0.35) bubble(g, pick(['🤔', '😍', '📸', '🛵?', '🚗?']));
-    const t = wait(rnd(2.5, 6));
-    yield () => g.gone || g.job || g.leaving || t();
+    const r = next === 'lot' ? 1 : Math.random();
+    next = null;
+    const sofa = SOFA.find(seatFree);
+    const guestSits = SOFA.some((x) => !seatFree(x) && x.who.kind === 'guest');
+    const inOffice = GUESTS.filter((x) => x !== g && !x.gone && x.where === 'office').length;
+    if (r < 0.22 && sofa && !guestSits) {
+      // присесть на диван
+      sofa.who = g; g.where = 'office';
+      try {
+        yield go(sofa.p);
+        if (!stop()) {
+          g.pose = 'sit'; g.face = 1; g.back = false;
+          if (Math.random() < 0.5) bubble(g, pick(['📱', '😌', '🤔']));
+          yield pause(8, 18);
+        }
+      } finally { g.pose = 'stand'; if (sofa.who === g) sofa.who = null; }
+    } else if (r < 0.5 && inOffice < 3) {
+      // проход по офису: две точки в зале, смотрит в зал
+      g.where = 'office';
+      for (const p of [...SHOWROOM].sort(() => Math.random() - 0.5).slice(0, 2)) {
+        yield go(p);
+        if (stop()) break;
+        faceTo(g, ROOM_MID);
+        if (Math.random() < 0.4) bubble(g, pick(['🤔', '👀', '😍']));
+        yield pause(1.5, 3.5);
+        if (stop()) break;
+      }
+      next = 'lot';
+    } else {
+      // прогулка по парковке: подходит к технике, разглядывает
+      g.where = 'lot';
+      yield go(pick(LOT_SPOTS));
+      if (stop()) continue;
+      if (Math.random() < 0.35) bubble(g, pick(['🤔', '😍', '📸', '🛵?', '🚗?']));
+      yield pause(2.5, 6);
+    }
   }
   if (g.gone) return;
+  g.where = 'lot';
   const w2 = walk(g, walkRoute([g.x, g.y], WN.GT));
   yield () => g.gone || w2();
   yield walk(g, [ENTRY]);
@@ -2544,20 +2586,33 @@ function* guestLife(g) {
 function guestRequest() {
   const g = GUESTS.find((x) => !x.job && !x.leaving) || spawnGuest('');
   g.job = function* () {
+    g.where = 'office';
     yield walk(g, walkRoute([g.x, g.y], [16.5, 13.2]));
     bubble(g, trRu('📝 заявка'), 3);
     yield wait(3.2);
   };
 }
-// Посетитель пишет боту: достаёт телефон, пузырь «💬»
+// Посетитель пишет боту: достаёт телефон («💬 WhatsApp» / «✈️ Telegram») и идёт к стойке ресепшн
 function guestChat(channel) {
-  const g = GUESTS.length ? pick(GUESTS) : null;
   const icon = /tele|tg/i.test(channel) ? '✈️ Telegram' : '💬 WhatsApp';
-  if (!g || g.job) return;
+  const free = GUESTS.filter((x) => !x.job && !x.leaving && !x.gone);
+  if (!free.length) return;
+  const g = free.sort((p, q) => dist([p.x, p.y], DOOR.in) - dist([q.x, q.y], DOOR.in))[0];   // кто ближе к офису
   g.job = function* () {
-    g.carry = 'phone'; bubble(g, icon, 3);
-    yield wait(3);
-    g.carry = null;
+    g.carry = 'phone'; bubble(g, icon, 4);
+    const spot = CHAT_SPOTS.find(seatFree);
+    if (!spot) { yield wait(3); g.carry = null; return; }
+    spot.who = g; g.where = 'office';
+    try {
+      const w = walk(g, walkRoute([g.x, g.y], spot.p, CHAT_VIA));
+      yield () => g.gone || g.leaving || w();
+      if (!g.gone && !g.leaving) {
+        faceTo(g, { x: spot.p[0], y: 14.3 });
+        bubble(g, icon, 3);
+        const t = wait(rnd(5, 8));
+        yield () => g.gone || t();
+      }
+    } finally { if (spot.who === g) spot.who = null; g.carry = null; }
   };
 }
 
@@ -3309,17 +3364,7 @@ function render() {
   }
   dropOff = 0;
   if (!S.intro) {
-    for (const a of staffList()) {
-      if (!a.present || a.hidden || !a.hit) continue;
-      const n = Math.min(4, a.tasks.length);
-      const sx = (a.hit[0] + a.hit[2]) / 2, hy = a.headY;
-      for (let i = 0; i < n; i++) {
-        const t = a.tasks[i];
-        px(sx - 3 + i, hy - 7 - i * 2, 7, 5, '#fbfbf6');
-        px(sx - 3 + i, hy - 7 - i * 2, 7, 1, t.late ? '#e74c3c' : t.kind === 'svc' ? '#e67e22' : '#3b82f6');
-      }
-      a.taskHit = n ? [sx - 9, hy - 18, sx + 9, hy - 1] : null;
-    }
+    // очередь задач — цифрой на табличке человека (стопок над головой нет)
     for (const f of FLY) {
       if (f.t < 0 || f.kind !== 'coin') continue;
       const [x, y] = flyPos(f);
@@ -3422,7 +3467,7 @@ function calloutItems() {
   for (const a of staffList()) {
     if (!a.present || a.hidden || !a.hit) continue;
     const inS = inServer(a);
-    const [ax, ay] = scr([(a.hit[0] + a.hit[2]) / 2, a.headY - (a.tasks.length ? 7 : 0)]);
+    const [ax, ay] = scr([(a.hit[0] + a.hit[2]) / 2, a.headY]);
     const late = a.tasks.some((t) => t.late);
     if (!near(ax, ay) || !want(sel === a, true)) continue;   // сотрудники — и в «только важные»
     const role = String(ROLE_RU[a.role] || a.roleName || '').toLowerCase();
@@ -3705,7 +3750,6 @@ function pickAt(mx, my) {
   for (const a of PEOPLE) if (a.present && !a.hidden && inside(a.hit, wx, wy) && a.x + a.y + 0.5 > bd) { best = { kind: 'person', e: a }; bd = a.x + a.y + 0.5; }
   for (const id of finInfo ? ['op', 'dep'] : []) if (inside(SAFES_OBJ[id].hit, wx, wy)) { best = { kind: 'safe', id, e: SAFES_OBJ[id] }; bd = 99; }
   if (finInfo && inside(TV.hit, wx, wy) || (TV.labelRect && mx >= TV.labelRect[0] && mx <= TV.labelRect[2] && my >= TV.labelRect[1] - 22 && my <= TV.labelRect[3])) { best = { kind: 'profit', e: TV }; bd = 150; }
-  for (const a of staffList()) if (a.present && !a.hidden && a.taskHit && inside(a.taskHit, wx, wy)) { best = { kind: 'tasks', e: a }; bd = 199; }
   if (inside(COUNTER.hit, wx, wy)) best = { kind: 'counter', e: COUNTER };
   return best;
 }
@@ -3867,11 +3911,6 @@ function cardHtml(sel) {
       <div class="gm-note2">${trRu('Один «сейф» в игре — это все такие деньги компании: и в офисе, и у сотрудников с собой (у курьера в кармане может быть и аренда, и залог). По «ИИ-кассе» — сообщения группы и «＋ Операция»; это тест, сверяйте с «Финансами».')}</div>`;
   }
   if (sel.kind === 'profit') return `${x}<div class="gm-sub">${trRu('Финансы · экран в бухгалтерии')}</div><h2>📈 ${trRu('Прибыль')}</h2>${profitHtml()}`;
-  if (sel.kind === 'tasks') {
-    const items = e.tasks.map((t) => `<li>${t.icon} ${esc(t.what)}${t.at ? ` · ${ageStr(Math.max(1, Math.round((nowMs() - Date.parse(t.at)) / 60000)))}` : ''}${t.late ? (' <span class="gm-pill gm-bad">' + trRu('без ответа 20+ мин') + '</span>') : ''}</li>`).join('');
-    return `${x}<div class="gm-sub">${trRu('Очередь')} · ${esc(e.name)}</div><h2>📨 ${trRu('Задачи')} (${e.tasks.length})</h2><ul>${items || ('<li>' + trRu('Пусто') + '</li>')}</ul>
-      <div class="gm-note2">${trRu('Новые заявки делятся между менеджерами на месте; у сервиса — техника в ремонте.')}</div>`;
-  }
   if (sel.kind === 'counter') {
     return `${x}<div class="gm-sub">${trRu('Табло у входа')}</div><h2>👥 ${trRu('На сайте сейчас:')} ${COUNTER.n}</h2><ul class="gm-src">${sourcesHtml()}</ul>
       <div class="gm-note2">${trRu('Посетители jetmobility.org и kokoncar.com, открывавшие страницы за последние 5 минут (без имён и адресов). Столько же гостей гуляет по шоуруму.')}</div>`;
@@ -5756,6 +5795,7 @@ const debugState = () => ({
   temp: VEH.filter((v) => v.temp).map((v) => ({ id: v.id, x: +v.x.toFixed(2), y: +v.y.toFixed(2) })),
   safes: { ...S.safes }, money: Boolean(finInfo),
   server: { door: SRV.hit, open: SRV.open, admin: srvAdminHere() },
+  guests: GUESTS.filter((g) => !g.gone).map((g) => ({ x: +g.x.toFixed(2), y: +g.y.toFixed(2), pose: g.pose, where: g.where, carry: g.carry || null, moving: Boolean(g.moving), leaving: Boolean(g.leaving) })),
     chill: { brew: S.gt < CHILL.brew, at: PEOPLE.filter((a) => a.present && !a.hidden && a.state === 'pause').map((a) => ({ name: a.name, pose: a.pose, carry: a.carry || null, moving: Boolean(a.moving) })) }, city: CITY.open && CITY.mod ? CITY.mod.info() : null,
   emo: { mode: EMO.mode, ready: Boolean(EMO.mod), playing: EMO.mod ? EMO.mod.kind() : null, queue: EMO.queue.map((q) => q.kind), log: EMO.log.slice() }
 });
