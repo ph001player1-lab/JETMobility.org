@@ -912,36 +912,116 @@ totalEmissiveRadiance += diffuseColor.rgb * texture2D(uLamp, vLamp.xy).rgb * uLa
       put(g, mats.paint);
     }
   }
-  // Пристройка админа за задней стеной зала: свой блок, чуть выше стены зала
-  function annex3(d) {
-    const cap = wallFix['#a8916b'] || '#a8916b';
-    bx(d.lx, H(d.h), d.ly, d.x, 0, d.y, '#ece6da', { r: 0.02 });
-    bx(d.lx + 0.1, H(2.5), d.ly + 0.1, d.x, H(d.h), d.y, cap, { r: 0.01 });
-    // на крыше — блок кондиционера серверной
-    bx(0.5, H(5), 0.4, d.x + 0.6, H(d.h + 2.5), d.y - 0.2, '#c9ced6', { r: 0.03 });
+  // Серверная в дальнем углу офиса: фальшпол, стойки с огоньками, лоток с кабелями, стол с монитором, кондиционер, ИБП.
+  // Задние стены — стены офиса; к залу — стекло в раме и дверь (закрыта, открывается в зал), над дверью — табличка
+  function server3(d) {
+    const fl = floorAt((d.x0 + d.x1) / 2, (d.y0 + d.y1) / 2), IX = d.x0 + 0.07, IZ = d.y0 + 0.07;   // внутренние стороны стен офиса
+    const frame = '#4b5563', HH = H(d.h);
+    // фальшпол: светлые плиты 60×60
+    const ft = canvasTex(128, 128, (g, w, h) => {
+      g.fillStyle = '#cfd4da'; g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#9aa3ad'; g.lineWidth = 4; g.strokeRect(0, 0, w, h);
+    });
+    ft.repeat.set((d.x1 - IX) / 0.6, (d.y1 - IZ) / 0.6);
+    const fm = new THREE.Mesh(new THREE.PlaneGeometry(d.x1 - IX, d.y1 - IZ).rotateX(-Math.PI / 2), std({ map: ft, roughness: 0.7 }));
+    fm.position.set((IX + d.x1) / 2, fl + 0.006, (IZ + d.y1) / 2); fm.receiveShadow = true; root.add(fm);
+    // стойки
+    const R = d.rack, rh = H(R.h), front = R.y + R.ly / 2;
+    for (const rx of d.racks) {
+      bx(R.lx, rh, R.ly, rx, fl, R.y, '#1f242b', { mat: mats.gloss, r: 0.01 });
+      // патч-корды спереди
+      ['#3b82f6', '#facc15', '#ef4444', '#22c55e'].forEach((c, k) => bx(0.012, H(6), 0.012, rx - R.lx / 2 + 0.08 + k * 0.1, fl + H(15), front + 0.02 + (k % 2) * 0.012, c, { r: 0, cast: false }));
+    }
+    // огоньки: одна светящаяся картинка на все стойки, мигает (рисуется в кадре)
+    const left = d.racks[0] - R.lx / 2, span = d.racks[d.racks.length - 1] + R.lx / 2 - left;
+    const cv = document.createElement('canvas'); cv.width = 384; cv.height = 256;
+    const ltex = new THREE.CanvasTexture(cv); ltex.colorSpace = THREE.SRGBColorSpace;
+    const lm = new THREE.Mesh(new THREE.PlaneGeometry(span, rh - H(4)), std({ color: '#ffffff', map: ltex, emissive: '#ffffff', emissiveMap: ltex, emissiveIntensity: 1.1, roughness: 0.4 }));
+    lm.position.set(left + span / 2, fl + H(2) + (rh - H(4)) / 2, front + 0.004); root.add(lm);
+    dyn.leds = { cv, tex: ltex, t: -1, u: d.racks.map((rx) => [(rx - R.lx / 2 - left) / span, (rx + R.lx / 2 - left) / span]) };
+    // лоток над стойками и жгуты кабелей: к стойкам и по левой стене вниз к столу
+    const ty = fl + rh + H(3), cx = left + span / 2;
+    bx(span + 0.1, 0.02, 0.24, cx, ty, R.y, '#9ca3af', { mat: mats.gloss, r: 0 });
+    for (const k of [-1, 1]) bx(span + 0.1, 0.05, 0.015, cx, ty, R.y + k * 0.12, '#9ca3af', { mat: mats.gloss, r: 0 });
+    for (const [c, dz] of [['#2563eb', -0.05], ['#f59e0b', 0.05]]) {
+      const g = place(cyl(0.024, 0.024, span + 0.1 + (cx - IX), 8), (IX + cx + span / 2 + 0.05) / 2, ty + 0.04, R.y + dz, 0, 0, Math.PI / 2); paintGeo(g, c); put(g, mats.gloss);
+      for (const rx of d.racks) { const v = place(cyl(0.014, 0.014, H(3), 6), rx + dz, fl + rh + H(1.5), R.y + dz); paintGeo(v, c); put(v, mats.gloss); }
+      const dn = place(cyl(0.022, 0.022, ty - fl - H(6), 8), IX + 0.04, fl + H(6) + (ty - fl - H(6)) / 2, 11.2 + dz); paintGeo(dn, c); put(dn, mats.gloss);
+      const hz = place(cyl(0.022, 0.022, 11.2 - R.y, 8), IX + 0.04, ty + 0.04, (11.2 + R.y) / 2 + dz, 0, Math.PI / 2); paintGeo(hz, c); put(hz, mats.gloss);
+    }
+    // стол у левой стены, монитор смотрит в комнату; стул
+    const dz0 = 11.55;
+    bx(0.42, H(6), 0.85, 11.33, fl, dz0, '#e5e7eb', { r: 0.012 });
+    bx(0.04, H(6), 0.36, 11.2, fl + H(6), dz0, '#1f2329', { r: 0.006 });
+    const sc = new THREE.Mesh(new THREE.PlaneGeometry(0.32, H(5)).rotateY(Math.PI / 2), std({ color: '#000000', emissive: '#38bdf8', emissiveIntensity: 1.2, roughness: 0.3 }));
+    sc.position.set(11.222, fl + H(6) + H(3), dz0); root.add(sc);
+    bx(0.12, 0.012, 0.3, 11.45, fl + H(6), dz0, '#374151', { r: 0.004 });
+    bx(0.26, 0.035, 0.26, 11.74, fl + 0.17, dz0, '#3e4552', { r: 0.012 });
+    bx(0.03, 0.2, 0.26, 11.86, fl + 0.2, dz0, '#3e4552', { r: 0.012 });
+    bx(0.04, 0.17, 0.04, 11.74, fl, dz0, '#9ca3af', { r: 0, mat: mats.gloss });
+    // кондиционер на стене и ИБП в углу у стекла
+    bx(0.14, H(4), 0.62, IX + 0.07, fl + H(24), 11.15, '#f8fafc', { r: 0.02 });
+    bx(0.28, H(7), 0.3, 12.55, fl, 11.75, '#374151', { mat: mats.gloss, r: 0.01 });
+    const ups = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.02, 0.01), std({ color: '#000', emissive: '#4ade80', emissiveIntensity: 2 }));
+    ups.position.set(12.48, fl + H(5), 11.905); root.add(ups);
+    // стекло в раме: юг (от стены до двери и после двери) и восток
+    const glass = [];
+    const pane = (x0, z0, x1, z1) => {
+      const len = Math.hypot(x1 - x0, z1 - z0), ry = x1 !== x0 ? 0 : Math.PI / 2, mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
+      const m = new THREE.Mesh(new THREE.BoxGeometry(len, HH - H(2), 0.02), mats.doorGlass);
+      m.position.set(mx, fl + H(1) + (HH - H(2)) / 2, mz); m.rotation.y = ry; root.add(m); glass.push(m);
+      bx(len + 0.04, H(1), 0.06, mx, fl, mz, frame, { ry, mat: mats.gloss, r: 0 });
+      bx(len + 0.04, H(1.5), 0.06, mx, fl + HH, mz, frame, { ry, mat: mats.gloss, r: 0 });
+    };
+    pane(IX, d.y1, d.d0, d.y1); pane(d.d1, d.y1, d.x1, d.y1); pane(d.x1, IZ, d.x1, d.y1);
+    for (const [x, z] of [[d.x1, d.y1], [d.x1, (IZ + d.y1) / 2], [(IX + d.d0) / 2, d.y1]]) bx(0.05, HH, 0.05, x, fl, z, frame, { mat: mats.gloss, r: 0 });
+    // дверь: косяки, перемычка, фрамуга; полотно на петлях слева — поворачивается в кадре
+    const DH = H(19), dw = d.d1 - d.d0;
+    for (const x of [d.d0, d.d1]) bx(0.05, DH, 0.08, x, fl, d.y1, frame, { mat: mats.gloss, r: 0 });
+    bx(dw + 0.05, H(1), 0.08, (d.d0 + d.d1) / 2, fl + DH, d.y1, frame, { mat: mats.gloss, r: 0 });
+    const tr = new THREE.Mesh(new THREE.BoxGeometry(dw, HH - DH - H(1), 0.02), mats.doorGlass);
+    tr.position.set((d.d0 + d.d1) / 2, fl + DH + H(1) + (HH - DH - H(1)) / 2, d.y1); root.add(tr); glass.push(tr);
+    const pivot = new THREE.Group(); pivot.position.set(d.d0 + 0.03, fl, d.y1); root.add(pivot);
+    const L = dw - 0.06, lh = DH - H(0.5);
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(L, lh, 0.04), std({ color: '#5b6b80', roughness: 0.5 }));
+    leaf.position.set(L / 2, lh / 2, 0); leaf.castShadow = true; pivot.add(leaf);
+    const win = new THREE.Mesh(new THREE.BoxGeometry(L * 0.4, lh * 0.25, 0.045), std({ color: '#9fd3ea', roughness: 0.1, metalness: 0.2 }));
+    win.position.set(L / 2, lh * 0.7, 0); pivot.add(win);
+    const knob = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.02, 0.07), std({ color: '#e5e7eb', roughness: 0.3, metalness: 0.6 }));
+    knob.position.set(L - 0.07, lh * 0.45, 0); pivot.add(knob);
+    dyn.sdoor = { pivot, v: -1 };
+    // табличка над дверью — стоит на раме
+    const tex = textTex(d.text, { bg: '#1d4ed8', fg: '#ffffff', w: 560, h: 128, size: 72 });
+    tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+    const sw = Math.max(dw + 0.2, 0.9), sh = sw * 0.23;
+    bx(sw + 0.04, sh + 0.04, 0.03, (d.d0 + d.d1) / 2, fl + HH + H(1.5), d.y1, '#1e293b', { r: 0.006 });
+    const sg = new THREE.Mesh(new THREE.PlaneGeometry(sw, sh), glowMat(tex, 0.9));
+    sg.position.set((d.d0 + d.d1) / 2, fl + HH + H(1.5) + 0.02 + sh / 2, d.y1 + 0.017); root.add(sg);
+    dyn.srvGlass = glass;
   }
-  // Дверь «STAFF ONLY» в стене зала: проём, косяки, открытое полотно, табличка
-  function staffdoor3(d) {
-    const wc = wallFix['#f1e6cf'] || '#f1e6cf', cap = wallFix['#a8916b'] || '#a8916b', y = d.y, cx = (d.x0 + d.x1) / 2, w = d.x1 - d.x0;
-    const HH = H(d.h), top = H(22), th = 0.14;
-    bx(w + th, HH - top, th, cx, top, y, wc, { r: 0 });                       // стена над проёмом
-    bx(0.06, top, th, d.x0 + 0.03, 0, y, wc, { r: 0 }); bx(0.06, top, th, d.x1 - 0.03, 0, y, wc, { r: 0 });
-    bx(w + th + 0.04, H(2), th + 0.04, cx, HH, y, cap, { r: 0 });            // верх стены
-    for (const x of [d.x0 + 0.08, d.x1 - 0.08]) bx(0.07, top, 0.2, x, 0, y, '#4a5059', { r: 0 });
-    bx(w - 0.1, H(1.5), 0.2, cx, top - H(1.5), y, '#4a5059', { r: 0 });
-    // за проёмом — тёмная комната, светится экран
-    bx(w - 0.2, top, 0.02, cx, 0, y - 0.2, '#0d1219', { r: 0, cast: false });
-    const glow = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.2), std({ color: '#000', emissive: '#38bdf8', emissiveIntensity: 1.6 }));
-    glow.position.set(cx + 0.12, H(11), y - 0.18); root.add(glow);
-    // дверь открыта в зал
-    const leaf = new THREE.Mesh(new THREE.BoxGeometry(w - 0.14, top - 0.02, 0.05), std({ color: '#3d5a80', roughness: 0.5 }));
-    leaf.position.set(d.x0 + 0.1, top / 2, y + (w - 0.14) / 2 * 0.97); leaf.rotation.y = Math.PI / 2 + 0.25; leaf.castShadow = true; root.add(leaf);
-    // табличка над дверью
-    const tex = textTex('STAFF ONLY', { bg: '#b91c1c', fg: '#ffffff', w: 560, h: 128, size: 70 });
-    const sgn = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.04, (w - 0.04) * 0.24), glowMat(tex, 0.9));
-    sgn.position.set(cx, H(26.2), y + th / 2 + 0.01); root.add(sgn);
+  function drawLeds(rt) {
+    const L = dyn.leds, tick = Math.floor(rt * 4);
+    if (tick === L.t) return;
+    L.t = tick;
+    const g = L.cv.getContext('2d'), w = L.cv.width, h = L.cv.height;
+    g.fillStyle = '#05070a'; g.fillRect(0, 0, w, h);
+    const hv = (a, b2, c) => { const v = Math.sin(a * 127.1 + b2 * 311.7 + c * 74.7) * 43758.5453; return v - Math.floor(v); };
+    L.u.forEach(([u0, u1], r) => {
+      const x0 = u0 * w, x1 = u1 * w, rw = x1 - x0;
+      g.fillStyle = '#141820'; g.fillRect(x0, 0, rw, h);
+      for (let row = 0; row < 7; row++) {
+        const y = h - (row + 1) * (h / 7.4);
+        g.fillStyle = '#262c35'; g.fillRect(x0 + 5, y, rw - 10, 4);
+        for (let k = 0; k < 4; k++) {
+          const v = hv(r * 7 + row, k, tick + ((row + k) % 3));
+          g.fillStyle = v < 0.18 ? '#1f2937' : v < 0.85 ? '#4ade80' : '#fbbf24';
+          g.fillRect(x0 + 12 + k * ((rw - 30) / 3), y + 12, 7, 7);
+        }
+      }
+    });
+    L.tex.needsUpdate = true;
   }
-  const BUILD = { annex: annex3, staffdoor: staffdoor3, wall: wall3, door: door3, sign: sign3, box: box3, desk: desk3, sofa: sofa3, plant: plant3, bot: bot3, safe: safe3, tv: tv3,
+  const BUILD = { server: server3, wall: wall3, door: door3, sign: sign3, box: box3, desk: desk3, sofa: sofa3, plant: plant3, bot: bot3, safe: safe3, tv: tv3,
     counter: counter3, lift: lift3, chair: chair3, cabinet: cabinet3, partition: partition3, shelf: shelf3, tires: tires3, beam: beam3, booth: booth3, house: house3, palm: palm3, tree: tree3, umbrella: umbrella3 };
   for (const d of W.items) { const fn = BUILD[d.t]; if (fn) fn(d); }
 
@@ -1126,6 +1206,7 @@ totalEmissiveRadiance += diffuseColor.rgb * texture2D(uLamp, vLamp.xy).rgb * uLa
   flush(root);
   // Ковёр, буква P и разметка уже в root; стекло двери — прозрачное, рисуется последним
   for (const k of ['l', 'r']) if (dyn.door) dyn.door[k].renderOrder = 2;
+  for (const m of dyn.srvGlass || []) m.renderOrder = 2;
 
   /* ---------- свет ---------- */
   const hemi = new THREE.HemisphereLight('#d6ecff', '#7f7556', 0.7);
@@ -1569,6 +1650,9 @@ totalEmissiveRadiance += diffuseColor.rgb * texture2D(uLamp, vLamp.xy).rgb * uLa
       if (e.moving) { o.ra = 0.28; o.re = 1.3; } else { o.ra = 0.42; o.re = 2.5; o.rabd = -0.18; }
     } else if (p === 'megaphone' && !e.moving) {
       o.item = 'megaphone'; o.frame = 'head'; o.ra = 1.25; o.re = 1.25; o.rabd = -0.12;
+    } else if (p === 'cable' && !e.moving) {
+      const w = Math.sin(rt * 5 + sd);
+      o.ra = 2.25 + 0.25 * w; o.la = 2.25 - 0.25 * w; o.re = o.le = 0.55; o.rabd = o.labd = -0.05; o.head = -0.12;
     } else if (p === 'repair') {
       o.item = 'tool'; o.ra = 1.0 + 0.45 * Math.sin(rt * 9 + sd); o.re = 0.55; o.lean = 0.12;
     }
@@ -1679,6 +1763,11 @@ totalEmissiveRadiance += diffuseColor.rgb * texture2D(uLamp, vLamp.xy).rgb * uLa
         dyn.door.r.scale.x = wpane; dyn.door.r.position.x = 17 - wpane / 2;
       }
     }
+    if (dyn.sdoor) {
+      const o = Math.round(clamp(v.sdoor || 0, 0, 1) * 50) / 50;
+      if (o !== dyn.sdoor.v) { dyn.sdoor.v = o; dyn.sdoor.pivot.rotation.y = -o * 1.35; dirty += 'd'; }
+    }
+    if (dyn.leds) drawLeds(v.rt);
     if (dyn.lift) {
       const hh = Math.round((v.lift || 0) * 10) / 10;
       if (hh !== dyn.lift.h) { dyn.lift.h = hh; dyn.lift.m.position.set(dyn.lift.x, dyn.lift.fl + H(hh) + H(1), dyn.lift.z); dirty += 'l'; }

@@ -1149,7 +1149,7 @@
       return setTab(target.tab, { viaGame: true });
     },
     exitFull: () => leaveGame(),
-    // «Город модулей» за дверью «STAFF ONLY» (владелец и админ): те же цифры, что во вкладке «Схема»
+    // «Город модулей» за дверью серверной (владелец и админ): те же цифры, что во вкладке «Схема»
     schemeModel: () => window.STAFF_SCHEME.model({ api, t, tn, esc, dateTime, hasTab: (id) => tabs().some((x) => x.id === id), tabName: (id) => t(`tab.${id}`) }),
     // Анимации в игре: все / только важные / выкл. — личная настройка (как вид помощника)
     animMode: () => state.user?.prefs?.anim || 'all',
@@ -1180,7 +1180,7 @@
     if (gameLoading) return;
     gameLoading = true;
     const script = document.createElement('script');
-    script.src = 'game.js?v=38';
+    script.src = 'game.js?v=39';
     script.onload = () => { gameLoading = false; if (state.tab === 'game' && window.STAFF_GAME) window.STAFF_GAME.mount($('#view'), gamePortal); };
     script.onerror = () => { gameLoading = false; if (state.tab === 'game') $('#view').innerHTML = `<div class="empty">${esc(t('app.loadFailed'))}</div>`; };
     document.head.append(script);

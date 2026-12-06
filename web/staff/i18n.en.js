@@ -2255,7 +2255,7 @@ window.STAFF_I18N.en = {
   "sch.k.ws": "Calls to WS.Avtoprokat",
   "sch.k.backup": "Backups",
   "sch.k.morning": "Morning summaries",
-  /* «Игра»: город модулей за дверью «STAFF ONLY» */
+  /* «Игра»: город модулей за дверью серверной */
   "city.back": "← To the office",
   "city.title": "Server room · module city",
   "city.legend": "building — a part of the system · road — a link · car — one real call",
