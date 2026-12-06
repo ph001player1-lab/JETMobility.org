@@ -2362,6 +2362,11 @@ function eventText(e) {
   if (e.type === 'photo') return [`${trRu('Фото техники')}${e.plate ? ` ${e.plate}` : ''}${e.n > 1 ? ` ×${e.n}` : ''}${MEDIA_RU[e.kind] ? ` · ${MEDIA_RU[e.kind]}` : ''}${who}`, trRu('Парк · фотоархив'), '📸'];
   if (e.type === 'reply') return [`${trRu('Ответ клиенту')} ${/tele|tg/i.test(e.channel) ? trRu('в Telegram') : trRu('в WhatsApp')}${e.n > 1 ? ` ×${e.n}` : ''}${who}`, trRu('Боты · чат из портала'), '💬'];
   if (e.type === 'stage') return [`${trRu('Сделка')} №${e.requestId}: ${STAGE_RU[e.stage] || e.stage}${who}`, trRu('Заявки · этап'), '📊'];
+  if (e.type === 'check') {
+    const v = [...VEH_BY_ID.values()].find((x) => String(x.plate || '').replace(/\D/g, '') === String(e.plate || ''));
+    const side = e.side === 'ws' ? 'WS' : e.side === 'none' ? trRu('WS ошибается') : (CHECK_SIDE[e.side] || CHECK_SIDE.portal).toLowerCase();
+    return [`${trRu('Проверка статуса')}: ${v ? `${v.model} (${v.plate})` : e.plate} — ${e.side === 'none' ? side : `${trRu('верно:')} ${side}`} → ${STATUS_RU[e.status] || e.status}${who}`, trRu('Парк · проверка статуса'), '🔍'];
+  }
   return [e.type, '', '•'];
 }
 function playEvent(e) {
@@ -3879,6 +3884,44 @@ function moneyHtml() {
 /* --- «Входящие»: одна очередь на всё --- */
 // Номер карточки брони или аренды: « · А-0412»
 const dealNo = (x) => (x.dealCard?.num && portal?.dealNo ? ` · ${portal.dealNo(x.dealCard)}` : '');
+// Проверка статуса: чья версия в портале — отчёт группы, событие портала или карточка (ремонт)
+const CHECK_SIDE = { group: trRu('Группа'), portal: trRu('Портал'), card: trRu('Карточка'), ws: 'WS', none: trRu('Портал') };
+/** Версия статуса в карточке проверки: статус, даты, клиент, кто и когда */
+function checkVersion(title, v) {
+  if (!v) return '';
+  const dates = v.from || v.to ? ` · ${dmShort(v.from)}${v.to ? ` → ${dmShort(v.to)}` : ''}` : '';
+  const who = v.by || v.at ? `<small>${esc([v.by, v.at ? `${dmShort(String(v.at).slice(0, 10))} ${hhmm(v.at)}` : ''].filter(Boolean).join(' · '))}</small>` : '';
+  return `<div class="gm-ck-v"><small>${esc(title)}</small><b><span class="gm-pill gm-${esc(v.status)}">${esc(STATUS_RU[v.status] || v.status)}</span>${esc(dates)}${v.client ? ` · 👤 ${esc(v.client)}` : ''}</b>${who}</div>`;
+}
+/** Карточка проверки (выпадает из «Входящих»): обе версии и выбор, что верно */
+function checkHtml(x) {
+  const side = x.wsOnly ? '' : CHECK_SIDE[x.portal.side] || CHECK_SIDE.portal;
+  const btn = (choice, label, cls = '') => `<button type="button" class="gm-ck-btn${cls}" data-gm-check="${x.vehicleId}:${choice}">${esc(label)}</button>`;
+  const choose = !x.can ? `<small>${trRu('Выбрать могут владелец, админ и менеджер')}</small>`
+    : x.wsOnly ? btn('ws', `✓ ${trRu('Верно: WS')}`, ' gm-ck-ok') + btn('portal', `✗ ${trRu('WS ошибается')}`, ' gm-ck-no')
+      : btn('portal', `✓ ${trRu('Верно:')} ${side.toLowerCase()}`, ' gm-ck-ok') + btn('ws', `✓ ${trRu('Верно: WS')}`, ' gm-ck-ok');
+  return `<small>🔍 ${trRu('Проверка статуса')} · ${esc(carStr(x))}</small>
+    <div class="gm-ck">
+      ${x.wsOnly ? `<p>${trRu('В WS')} ${esc(STATUS_RU[x.ws.status] || x.ws.status)}, ${trRu('в группе отчёта нет')}</p>` : checkVersion(side, x.portal)}
+      ${checkVersion(trRu('Автопрокат (WS)'), x.ws)}
+      ${x.age !== null && x.age !== undefined ? `<small>${trRu('Не совпадает уже')} ${esc(ageStr(x.age))} ${trRu('рабочего времени')}</small>` : ''}
+      <div class="gm-ck-b">${choose}<button type="button" class="gm-ck-btn" data-gm-checkopen="${esc(x.plate)}">${trRu('Открыть карточку')}</button></div>
+    </div>`;
+}
+/** Выбор в карточке проверки: сохранить, что верно, и убрать карточку */
+async function saveCheck(vehicleId, choice, btn) {
+  if (!portal || !portal.checkStatus) return;
+  btn.disabled = true;
+  try {
+    await portal.checkStatus(vehicleId, choice);
+    sound('ding');
+    gameToast(`✓ ${trRu('Сохранено: статус проверен')}`);
+  } catch (err) {
+    gameToast(`⚠️ ${trRu('Не вышло')}: ${err.code || err.message || ''}`);
+  }
+  DESK.key = '';
+  pollDesk();
+}
 function inboxText(x) {
   const car = carStr(x);
   if (x.kind === 'error') {
@@ -3890,6 +3933,11 @@ function inboxText(x) {
   if (x.kind === 'request') {
     const dates = x.from ? ` · ${dmShort(x.from)}${x.to ? `–${dmShort(x.to)}` : ''}` : '';
     return ['📨', '#ff8547', `${x.question ? trRu('Вопрос') : trRu('Заявка')} №${x.id} · ${CH_SHORT[x.channel] || x.channel}`, `${x.what || trRu('без модели')}${dates} · ${trRu('ждёт')} ${ageStr(x.age)}`];
+  }
+  if (x.kind === 'check') {
+    return ['🔍', '#d6453d', `${trRu('Проверка статуса')} · ${car}`, x.wsOnly
+      ? `${trRu('В WS')} ${STATUS_RU[x.ws.status] || x.ws.status}, ${trRu('в группе отчёта нет')}`
+      : `${CHECK_SIDE[x.portal.side] || CHECK_SIDE.portal}: ${STATUS_RU[x.portal.status] || x.portal.status} · WS: ${STATUS_RU[x.ws.status] || x.ws.status}`];
   }
   if (x.kind === 'task') return ['🗂', '#6d4bd8', x.title, `${trRu('от')} ${x.from || '—'}${x.due ? ` · ${trRu('срок')} ${dmShort(x.due)}` : ''}`];
   if (x.kind === 'pickup') return ['🔑', '#1f8f84', `${x.allDay ? trRu('Сегодня') : hhmm(x.at)} · ${trRu('выдача')}${dealNo(x)}`, `${car}${x.client ? ` · ${x.client}` : ''}`];
@@ -4303,13 +4351,40 @@ function gaugeHtml(g) {
 /* План на завтра и послезавтра (выдачи и возвраты, как «ближайшие 48 ч» в «Обзоре»): нажал строку — карточка брони или аренды */
 const AHEAD_RU = [trRu('Завтра'), trRu('Послезавтра')];
 const wdOf = (day) => WD[new Date(`${day}T00:00:00Z`).getUTCDay()];
-const aheadLine = (x) => `<time>${x.allDay ? trRu('день') : hhmm(x.at)}</time>${x.kind === 'pickup' ? '🔑' : '↩️'} <span>${esc(x.model || x.plate || '')}${x.client ? ` <small>· ${esc(x.client)}</small>` : ''}</span>`;
+// В узком блоке — модель без марки («Click 160» вместо «Honda Click 160»); полное название — в подсказке и в списке
+const shortModel = (m) => { const w = String(m || '').trim().split(/\s+/); return w.length > 1 ? w.slice(1).join(' ') : w[0] || ''; };
+const aheadLine = (x, short = false) => `<time>${x.allDay ? trRu('день') : hhmm(x.at)}</time>${x.kind === 'pickup' ? '🔑' : '↩️'} <span>${esc((short ? shortModel(x.model) : x.model) || x.plate || '')}${x.client ? ` <small>· ${esc(x.client)}</small>` : ''}</span>`;
+/** Выдачи и возвраты в одно время — одной группой (порядок — по времени): [{ key, idx: [номера строк] }] */
+function aheadGroups(items) {
+  const out = [];
+  items.forEach((x, i) => {
+    const key = `${x.kind}|${x.allDay ? 'day' : hhmm(x.at)}`;
+    const g = out.find((y) => y.key === key);
+    if (g) g.idx.push(i); else out.push({ key, idx: [i] });
+  });
+  return out;
+}
+/** Итог дня в заголовке: «🔑 3 ↩ 7» */
+function aheadTotals(items) {
+  const n = (k) => items.filter((x) => x.kind === k).length;
+  return items.length ? `<span class="gm-ah-tot" title="${esc(`${trRu('выдач')} ${n('pickup')} · ${trRu('возвратов')} ${n('return')}`)}">🔑 ${n('pickup')} ↩ ${n('return')}</span>` : '';
+}
 function aheadHtml(g) {
   const col = (d, di) => {
-    const show = d.items.length > 3 ? d.items.slice(0, 2) : d.items;
-    const rows = show.map((x, i) => `<button type="button" class="gm-ah-i" data-gm-ahead="${di}:${i}" title="${esc(`${x.kind === 'pickup' ? trRu('выдача') : trRu('возврат')} · ${carStr(x)}`)}">${aheadLine(x)}</button>`).join('');
-    const more = d.items.length > show.length ? `<button type="button" class="gm-ah-more" data-gm-open="ahead">${trRu('и ещё')} ${d.items.length - show.length} ▾</button>` : '';
-    return `<div class="gm-ah-col"><small><b>${AHEAD_RU[di]}</b> · ${esc(wdOf(d.day))} ${dmShort(d.day)}</small>${rows || `<span class="gm-ah-none">${trRu('выдач и возвратов нет')}</span>`}${more}</div>`;
+    // Одно время — одна строка: первая машина (нажать — её карточка) и «+4 ▾» — остальные этого времени
+    const groups = aheadGroups(d.items);
+    const show = groups.length > 3 ? groups.slice(0, 2) : groups;
+    const rows = show.map((gr) => {
+      const i = gr.idx[0], x = d.items[i];
+      return `<div class="gm-ah-r"><button type="button" class="gm-ah-i" data-gm-ahead="${di}:${i}" title="${esc(`${x.kind === 'pickup' ? trRu('выдача') : trRu('возврат')} · ${carStr(x)}${x.client ? ` · ${x.client}` : ''}`)}">${aheadLine(x, true)}</button>${gr.idx.length > 1
+        ? `<button type="button" class="gm-ah-plus" data-gm-open="aheadg" data-gm-ahk="${di}|${esc(gr.key)}" aria-haspopup="true">+${gr.idx.length - 1} ▾</button>` : ''}</div>`;
+    }).join('');
+    const rest = groups.slice(show.length).reduce((s2, gr) => s2 + gr.idx.length, 0);
+    const more = rest ? `<button type="button" class="gm-ah-more" data-gm-open="ahead">${trRu('и ещё')} ${rest} ▾</button>` : '';
+    // Итог дня сразу за «Завтра» — при нехватке места обрезается дата, а не итог.
+    // Узкий блок: «Послезавтра» — только заголовок и «🔑 0 ↩ 1 ▾» (весь план — списком), место — «Завтра» (CSS)
+    return `<div class="gm-ah-col"><small><b>${AHEAD_RU[di]}</b> ${aheadTotals(d.items)}<span class="gm-ah-date"> · ${esc(wdOf(d.day))} ${dmShort(d.day)}</span></small>${rows || `<span class="gm-ah-none">${trRu('выдач и возвратов нет')}</span>`}${more}${di
+      ? `<button type="button" class="gm-ah-sum" data-gm-open="ahead" aria-haspopup="true">${esc(wdOf(d.day))} ${dmShort(d.day)}<br>${d.items.length ? `🔑 ${d.items.filter((x) => x.kind === 'pickup').length} ↩ ${d.items.filter((x) => x.kind === 'return').length}` : '—'} ▾</button>` : ''}</div>`;
   };
   return `<div class="gm-g gm-g--ahead" aria-label="${trRu('План на 2 дня')}">${g.days.map(col).join('')}</div>`;
 }
@@ -4653,7 +4728,7 @@ function fitHud() {
   }
   if (MENU.kind) fillMenu();
 }
-const MENU = { kind: null, anchor: null };
+const MENU = { kind: null, anchor: null, vehicleId: null, aheadKey: null };
 function fillMenu() {
   const m = root.querySelector('[data-gm-menu]');
   let html = '';
@@ -4664,9 +4739,22 @@ function fillMenu() {
     html = [...root.querySelectorAll('.gm-acts .gm-off[data-gm-do]')].map((x) => `<button type="button" data-gm-do="${esc(x.dataset.gmDo)}">${x.innerHTML}</button>`).join('');
   } else if (MENU.kind === 'ahead') {
     const g = DESK.data && DESK.data.gauges.find((x) => x.k === 'ahead');
-    html = g ? g.days.map((d, di) => `<small>${AHEAD_RU[di]} · ${esc(wdOf(d.day))} ${dmShort(d.day)}</small>${d.items.map((x, i) => `<button type="button" class="gm-ah-i" data-gm-ahead="${di}:${i}">${aheadLine(x)}</button>`).join('') || `<small>${trRu('выдач и возвратов нет')}</small>`}`).join('') : '';
+    html = g ? g.days.map((d, di) => `<small>${AHEAD_RU[di]} · ${esc(wdOf(d.day))} ${dmShort(d.day)} ${aheadTotals(d.items)}</small>${d.items.map((x, i) => `<button type="button" class="gm-ah-i" data-gm-ahead="${di}:${i}">${aheadLine(x)}</button>`).join('') || `<small>${trRu('выдач и возвратов нет')}</small>`}`).join('') : '';
+  } else if (MENU.kind === 'aheadg') {
+    // «+4 ▾»: все машины этого времени (нажать — карточка брони или аренды)
+    const g = DESK.data && DESK.data.gauges.find((x) => x.k === 'ahead');
+    const ak = String(MENU.aheadKey || '');
+    const di = Number(ak.slice(0, ak.indexOf('|')));
+    const key = ak.slice(ak.indexOf('|') + 1);
+    const d = g && g.days[di];
+    const gr = d ? aheadGroups(d.items).find((x) => x.key === key) : null;
+    html = gr ? `<small>${AHEAD_RU[di]} · ${esc(wdOf(d.day))} ${dmShort(d.day)} · ${gr.idx.length}</small>${gr.idx.map((i) => `<button type="button" class="gm-ah-i" data-gm-ahead="${di}:${i}">${aheadLine(d.items[i])}</button>`).join('')}` : '';
   } else if (MENU.kind === 'inbox') {
     html = [...root.querySelectorAll('[data-gm-inbox] .gm-off[data-gm-in]')].map((x) => x.outerHTML.replace(/\bgm-off\b/, '')).join('');
+  } else if (MENU.kind === 'check') {
+    // Проверку уже сделали (или WS внесли) — карточки во «Входящих» больше нет: список закрывается
+    const x = DESK.data && DESK.data.inbox.find((i) => i.kind === 'check' && i.vehicleId === MENU.vehicleId);
+    html = x ? checkHtml(x) : '';
   }
   if (!html) { closeMenu(); return; }
   m.innerHTML = html;
@@ -4680,14 +4768,18 @@ function openMenu(kind, btn) {
   // Рядом с кнопкой: у кнопок внизу — над ней, у кнопок вверху — под ней
   const sr = stage.getBoundingClientRect(), br = btn.getBoundingClientRect();
   m.hidden = false;
-  m.style.width = kind === 'inbox' || kind === 'ahead' ? `${Math.min(320, sr.width - 16)}px` : '';
+  m.style.width = kind === 'inbox' || kind === 'ahead' || kind === 'aheadg' || kind === 'check' ? `${Math.min(kind === 'check' ? 340 : 320, sr.width - 16)}px` : '';
   const w = m.offsetWidth;
   const low = br.top - sr.top > sr.height / 2;
   const left = clamp(low ? br.right - sr.left - w : br.left - sr.left, 8, sr.width - w - 8);
   m.style.left = `${left}px`;
   m.style.top = low ? '' : `${br.bottom - sr.top + 6}px`;
   m.style.bottom = low ? `${sr.bottom - br.top + 6}px` : '';
-  m.style.maxHeight = `${Math.max(120, low ? br.top - sr.top - 14 : sr.bottom - br.bottom - 14)}px`;
+  // Снизу не заходим под строку «Вопрос помощнику» (на телефоне она над приборами) — список прокручивается
+  const dock = document.querySelector('.as-dockbar');
+  const dr = dock && dock.getClientRects().length ? dock.getBoundingClientRect() : null;
+  const floor = !low && dr && dr.top > br.bottom && dr.left < sr.right && dr.right > sr.left ? Math.min(sr.bottom, dr.top) : sr.bottom;
+  m.style.maxHeight = `${Math.max(120, low ? br.top - sr.top - 14 : floor - br.bottom - 14)}px`;
   btn.setAttribute('aria-expanded', 'true');
 }
 function closeMenu() {
@@ -4737,8 +4829,23 @@ function renderDesk() {
 function deskClick(e) {
   const take = e.target.closest('[data-gm-take]');
   if (take) { e.stopPropagation(); takeRequest(Number(take.dataset.gmTake), take); return true; }
+  const ck = e.target.closest('[data-gm-check]');
+  if (ck) { const [vid, choice] = ck.dataset.gmCheck.split(':'); saveCheck(Number(vid), choice, ck); return true; }
+  const cko = e.target.closest('[data-gm-checkopen]');
+  if (cko) { if (portal && portal.openVehicle) portal.openVehicle(cko.dataset.gmCheckopen); return true; }
   const inb = e.target.closest('[data-gm-in]');
-  if (inb) { const x = DESK.data && DESK.data.inbox[Number(inb.dataset.gmIn)]; if (x) inboxClick(x); return true; }
+  if (inb) {
+    const x = DESK.data && DESK.data.inbox[Number(inb.dataset.gmIn)];
+    // Проверка статуса — карточка с выбором прямо у «Входящих» (из списка «ещё N» — у кнопки списка)
+    if (x && x.kind === 'check') {
+      const anchor = inb.closest('[data-gm-menu]') ? root.querySelector('[data-gm-inbox] [data-gm-open="inbox"]') || inb : inb;
+      MENU.vehicleId = x.vehicleId;
+      openMenu('check', anchor.offsetParent ? anchor : root.querySelector('[data-gm-inbox]'));
+      return true;
+    }
+    if (x) inboxClick(x);
+    return true;
+  }
   const as = e.target.closest('[data-gm-as]');
   if (as) { setViewAs(as.dataset.gmAs); return true; }
   const fb = e.target.closest('[data-gm-fold]');
@@ -4909,7 +5016,12 @@ function build() {
   });
   root.addEventListener('click', (e) => {
     const op = e.target.closest('[data-gm-open]');
-    if (op) { openMenu(op.dataset.gmOpen, op); return; }
+    if (op) {
+      // «+4 ▾» в плане на 2 дня: другая группа — переключить список, та же — закрыть
+      if (op.dataset.gmAhk) { if (MENU.kind === 'aheadg' && MENU.aheadKey !== op.dataset.gmAhk) closeMenu(); MENU.aheadKey = op.dataset.gmAhk; }
+      openMenu(op.dataset.gmOpen, op);
+      return;
+    }
     // Любое нажатие закрывает список (нажатие по пункту списка ниже ещё сработает)
     closeMenu();
     if (e.target.closest('[data-gm-close]')) { closeCard(); return; }

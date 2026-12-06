@@ -14,7 +14,7 @@ import { config } from './config.js';
 import * as db from './db.js';
 import { escapeHtml } from './format.js';
 import { todayIso } from './dates.js';
-import { collectProblems, bookingOutlook, CATEGORIES } from './dashboard.js';
+import { collectProblems, bookingOutlook, CATEGORIES, checkWaiting } from './dashboard.js';
 import { getStaffChatId, sendToStaffGroup } from './staff.js';
 import { getWsSnapshot } from './ws/sync.js';
 import { getPortalSnapshot } from './fleet.js';
@@ -47,8 +47,9 @@ export function formatSummary(problems, outlook, snapshot, now = Date.now()) {
     const count = (status) => snapshot.cars.filter((c) => c.status === status).length;
     lines.push(g('sum.fleet', { free: count('free'), rent: count('rent'), service: count('service') }));
   }
-  // Расхождения портала и WS, которые ждут проверки владельцем или админом — сколько и какие
-  const toCheck = (snapshot?.cars || []).filter((c) => c.needsCheck);
+  // Расхождения портала и WS, которые ждут проверки (владелец, админ, менеджер) — сколько и какие;
+  // первые 3 рабочих часа WS ещё могут внести — такие не считаем
+  const toCheck = (snapshot?.cars || []).filter((c) => c.needsCheck && !checkWaiting(c));
   if (toCheck.length) {
     lines.push('', g('sum.check', { n: toCheck.length }));
     for (const c of toCheck.slice(0, MAX_CHECK_LINES)) {

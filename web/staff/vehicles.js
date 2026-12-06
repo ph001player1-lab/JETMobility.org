@@ -446,7 +446,8 @@
       if (!list.length) return compact ? '<span class="vh-ok" title="OK">✓</span>' : '';
       return `<span class="vh-probs">${list.map((p) => {
         const name = (x) => (['free', 'rent', 'reserve', 'service'].includes(x) ? ctx.statusName(x) : x || '');
-        const code = p.code === 'needs_check' && !p.portal ? 'needs_check_ws' : p.code;
+        // Первые 3 рабочих часа расхождение «ждёт WS» (его вносят с опозданием) — жёлтым
+        const code = p.code === 'needs_check' ? `needs_check${p.portal ? '' : '_ws'}${p.wait ? '_wait' : ''}` : p.code;
         const text = t(`fp.${code}`, { date: dm(p.date), ws: name(p.ws), portal: name(p.portal), n: p.n ?? '', place: p.place || '' });
         const fix = ['no_photo', 'no_description'].includes(p.code) ? ` data-vh-model="${esc(car.model)}"` : '';
         return `<span class="vh-prob vh-prob--${p.level}"${fix} title="${esc(text)}">${p.level === 'error' ? '⛔' : '⚠️'} ${esc(text)}</span>`;
@@ -525,16 +526,20 @@
         const others = (car.conflicts || []).filter((pair) => pair.includes(i)).map((pair) => plan[pair[0] === i ? pair[1] : pair[0]]);
         const client = clientText(p.client);
         const needClient = (p.kind === 'rent' || p.kind === 'reserve') && !p.client && !p.docId;
-        const editable = canEdit() && (p.src === 'portal' || p.src === 'group') && p.kind !== 'service';
+        // Править даты и клиента — владелец, админ, менеджер; только из WS — внести в портал с этими данными
+        // (бронь из WS при праве на бронь вносят через «＋ Операция» — кнопка «Внести в портал» ниже)
+        const fromWs = p.src === 'ws' && (p.kind === 'rent' || (p.kind === 'reserve' && !ctx.canBook?.()));
+        const editable = canCheck() && (p.src === 'portal' || p.src === 'group' || fromWs) && p.kind !== 'service';
         const form = edit && edit.idx === i ? `<form class="vh-plan__form" data-vh-planform="${car.id}:${i}" novalidate>
             <label class="field"><span>${esc(t(p.kind === 'rent' ? 'fpl.rentFrom' : 'fs.from'))}</span><input class="search" type="date" name="from" value="${esc(p.from || '')}"></label>
             <label class="field"><span>${esc(t(p.kind === 'rent' ? 'fpl.rentTo' : 'fs.to'))}</span><input class="search" type="date" name="to" value="${esc(p.to || '')}"></label>
-            ${p.kind === 'rent' ? `<label class="mk-check vh-plan__returned"><input type="checkbox" name="returned"${p.to && p.to < ctx.today() ? ' checked' : ''}> ${esc(t('fpl.returned'))}</label>` : ''}
+            ${p.kind === 'rent' && p.src !== 'ws' ? `<label class="mk-check vh-plan__returned"><input type="checkbox" name="returned"${p.to && p.to < ctx.today() ? ' checked' : ''}> ${esc(t('fpl.returned'))}</label>` : ''}
             <label class="field"><span>${esc(t('fs.client'))}</span><input class="search" name="clientName" value="${esc(p.client?.name || '')}" autocomplete="off"></label>
             <label class="field"><span>${esc(t('fs.clientPhone'))}</span><input class="search" name="clientPhone" value="${esc(p.client?.phone || '')}" inputmode="tel" autocomplete="off"></label>
             <div class="vh-actions"><button type="submit" class="btn btn--small btn--primary">${esc(t('fs.save'))}</button>
               <button type="button" class="btn btn--small" data-vh-planclose>${esc(t('vh.cancel'))}</button></div>
             ${p.src === 'group' ? `<p class="muted jr-small">${esc(t('fpl.groupFix'))}</p>` : ''}
+            ${p.src === 'ws' ? `<p class="muted jr-small">${esc(t('fpl.wsFix'))}</p>` : ''}
           </form>` : '';
         return `<li class="vh-plan__item${p.conflict ? ' vh-plan__item--bad' : needClient ? ' vh-plan__item--warn' : ''}">
           <div><span class="dot dot--${p.kind}"></span><b>${esc(ctx.statusName(p.kind))}</b> ${esc(span(p))}${p.active ? ` <span class="pill pill--free">${esc(t('fpl.now'))}</span>` : ''}
@@ -542,7 +547,7 @@
           ${client ? `<div>👤 ${esc(client)}</div>` : ''}
           ${others.length ? `<div class="vh-plan__err">⛔ ${esc(t('fpl.overlap', { with: others.map((o) => `${ctx.statusName(o.kind)} ${span(o)}${o.client?.name ? ` (${o.client.name})` : ''}`).join('; ') }))}</div>` : ''}
           ${needClient ? `<div class="vh-plan__warn">⚠️ ${esc(t(p.src === 'ws' ? 'fpl.noClientWs' : 'fpl.noClient'))}</div>` : ''}
-          ${editable && !form ? `<button type="button" class="link jr-small" data-vh-planedit="${car.id}:${i}">✏️ ${esc(t('fpl.edit'))}</button>` : ''}
+          ${editable && !form ? `<button type="button" class="link jr-small" data-vh-planedit="${car.id}:${i}">✏️ ${esc(t(p.src === 'ws' ? 'fpl.toPortal' : 'fpl.edit'))}</button>` : ''}
           ${p.src === 'ws' && p.kind === 'reserve' && ctx.canBook?.() ? `<button type="button" class="link jr-small" data-vh-planws="${car.vehicleId}:${p.from}:${p.to}">＋ ${esc(t('fpl.toPortal'))}</button>` : ''}
           ${form}
         </li>`;
@@ -720,7 +725,7 @@
           <div class="vh-actions vh-check-actions">
             <button type="submit" class="btn btn--primary" name="choice" value="portal">✓ ${esc(t('ck.portal', { status: portalTxt }))}</button>
             <button type="submit" class="btn btn--primary" name="choice" value="ws">✓ ${esc(t('ck.ws', { status: ctx.statusName(car.wsStatus) }))}</button>
-            <button type="button" class="btn" data-vh-status="${car.vehicleId}">${esc(t('ck.other'))}</button>
+            ${ctx.canSetStatus() ? `<button type="button" class="btn" data-vh-status="${car.vehicleId}">${esc(t('ck.other'))}</button>` : ''}
           </div>
         </form>`;
     }
@@ -974,7 +979,7 @@
       const btn = form.querySelector('button[type=submit]');
       btn.disabled = true;
       try {
-        await api('/fleet/plan/edit', { body: { src: p.src, ref: p.ref, kind: p.kind, vehicleId: car.vehicleId, from: p.kind === 'reserve' || (g('from') && g('from') !== p.from) ? g('from') : undefined, to: g('to') || null,
+        await api('/fleet/plan/edit', { body: { src: p.src, ref: p.ref, kind: p.kind, vehicleId: car.vehicleId, from: p.kind === 'reserve' || p.src === 'ws' || (g('from') && g('from') !== p.from) ? g('from') : undefined, to: g('to') || null,
           returned: Boolean(form.elements.returned?.checked), clientName: g('clientName'), clientPhone: g('clientPhone') } });
         st.planEdit = null;
         st.msg = { kind: 'ok', text: t('fpl.saved') };

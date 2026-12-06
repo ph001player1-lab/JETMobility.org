@@ -29,7 +29,7 @@ import { mailEnabled, mailFailure } from './mail.js';
 import { telegramEnabled } from './telegram/api.js';
 import { wabotStatus, wabotSettings, wabotGroupFailure, waGroupChosen } from './wabot.js';
 import { dashboardTranslator } from './dashboardTexts.js';
-import { reconcile } from './journal/reconcile.js';
+import { reconcile, GRACE_WORK_MINUTES } from './journal/reconcile.js';
 import { observerStatus, observerConfigured } from './journal/observer.js';
 import { liveSince, lastLiveAt } from './journal/journal.js';
 import { staffPhones } from './staffUsers.js';
@@ -70,6 +70,13 @@ export function workingMinutes(from, to) {
   }
   return Math.floor(total / 60000);
 }
+
+/**
+ * Расхождение портала и WS ещё «ждёт WS»: WS вносят с опозданием, поэтому ошибкой оно станет
+ * через 3 рабочих часа (10:00–19:00) после последнего изменения в портале или в WS
+ */
+export const checkWaiting = (car, now = Date.now()) =>
+  Boolean(car?.needsCheck && car.checkSince) && workingMinutes(Date.parse(car.checkSince), now) < GRACE_WORK_MINUTES;
 
 const carName = (car) => `${car.model || car.wsModel || 'Vehicle'} · ${car.plate}`;
 const parsed = (car) => car.segments.map((s) => ({ kind: s.kind, from: Date.parse(s.from), to: Date.parse(s.to), late: Boolean(s.late) }));
@@ -448,20 +455,21 @@ function blacklistProblems(tx, now) {
   }));
 }
 
-/** Расхождения рабочей группы WhatsApp и WS (journal/reconcile.js) */
 /**
  * Сверка статусов портала с WS: «нужна проверка» (расхождение или статус только из WS —
- * проверяют владелец и админ) и «в WS другое» (проверено, но WS ещё не исправили).
+ * проверяют владелец, админ и менеджеры; первые 3 рабочих часа ждём WS) и «в WS другое»
+ * (проверено, но WS ещё не исправили).
  */
-function statusProblems(tx, portal) {
+function statusProblems(tx, portal, now) {
   const problems = [];
   const st = (s) => tx.t(`ws.${s}`);
   const srcName = (car) => (car.source?.kind === 'ws' ? tx.t('src.none') : tx.t(`src.${car.source?.kind || 'none'}`));
   for (const car of portal.cars) {
     const target = { tab: 'fleet', q: car.plate };
     if (car.needsCheck) {
+      if (checkWaiting(car, now)) continue;
       problems.push({
-        group: 'reconcile', level: 'error', target,
+        group: 'reconcile', level: 'error', target, code: 'needs_check', plate: car.plate,
         title: tx.t('needsCheck.title', { car: carName(car) }),
         detail: car.source?.kind === 'ws'
           ? tx.t('needsCheck.wsOnly', { ws: st(car.wsStatus) })
@@ -525,7 +533,7 @@ export async function collectProblems(now = Date.now(), lang = 'en') {
     ...(snapshot ? matchProblems(tx, snapshot, fleet) : []),
     ...priceProblems(tx, fleet),
     ...(await websiteProblems(tx, fleet).catch(() => [])),
-    ...(portal ? statusProblems(tx, portal) : [])
+    ...(portal ? statusProblems(tx, portal, now) : [])
   ];
   const level = (p) => (p.level === 'error' ? 0 : 1);
   return problems

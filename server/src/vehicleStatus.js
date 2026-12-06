@@ -16,8 +16,10 @@
  * Сверка с WS.Автопрокат (так решил владелец):
  *   - по технике нет данных в портале, а в WS она занята — статус из WS, «нужна проверка»;
  *   - портал и WS расходятся — «нужна проверка»;
- *   - проверяют владелец и админ: «Верно: портал» или «Верно: WS» (или ставят статус сами).
+ *   - проверяют владелец, админ и менеджеры: «Верно: портал» или «Верно: WS» (или ставят статус сами).
  *     Проверка действует, пока не изменится портал (отчёт, событие, ремонт) или статус в WS;
+ *   - WS вносят с опозданием: расхождение показываем как ошибку только через 3 рабочих часа
+ *     (10:00–19:00) после последнего изменения в портале или в WS — checkSince, dashboard.js;
  *   - проверка не снимает предупреждение «в WS другое»: оно висит, пока WS не исправят;
  *   - пока не проверили, сайт и боты не предлагают технику, если хоть где-то она занята.
  * ============================================================================
@@ -65,6 +67,17 @@ const q = {
   addCheck: db.raw.prepare(`INSERT INTO vehicle_checks (plate_key, status, choice, portal_sig, ws_sig, note, by_email, by_name, at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 };
+
+// Когда в WS последний раз менялся статус или период машины (journal/wsHistory.js) — таблицу создаёт миграция
+let wsChangedQ = null;
+function wsChangedAt() {
+  try {
+    wsChangedQ ||= db.raw.prepare('SELECT plate, MAX(updated_at) at FROM ws_car_state GROUP BY plate');
+    return new Map(wsChangedQ.all().map((r) => [String(r.plate || '').replace(/\D/g, ''), Date.parse(r.at)]));
+  } catch {
+    return new Map();
+  }
+}
 
 const keyOf = (plate) => String(plate || '').replace(/\D/g, '');
 const dayStart = (iso) => Date.parse(`${iso}T00:00:00+07:00`);
@@ -200,6 +213,7 @@ export function portalSnapshot(units, now = Date.now()) {
   histCache = { at: now, value: hist };
   const wsByPlate = new Map((ws?.cars || []).map((c) => [keyOf(c.plate), c]));
   const checks = new Map(q.checks.all().map((c) => [c.plate_key, c]));
+  const wsChanged = ws ? wsChangedAt() : new Map();
   const cars = units.filter((u) => u.plate || u.model).map((u) => {
     const h = hist.get(keyOf(u.plate)) || { rent: null, rents: [], bookings: [], last: null, log: [] };
     const segments = [];
@@ -272,6 +286,9 @@ export function portalSnapshot(units, now = Date.now()) {
       effective = both();
       if (wsStatus) source = { kind: 'ws' };
     }
+    // С какого момента расхождение: последнее изменение в портале (отчёт, событие) или в WS — позже
+    const checkSince = needsCheck
+      ? Math.max(h.last ? Date.parse(h.last.at) || 0 : 0, wsChanged.get(key) || 0) || null : null;
     const freeFrom = freeFromAt(effective, now, windowTo);
     // У кого техника: текущая аренда, иначе бронь сейчас или ближайшая
     // «Верно: WS» — аренда и бронь портала, шедшие в момент проверки, не считаются
@@ -286,7 +303,7 @@ export function portalSnapshot(units, now = Date.now()) {
     const { plan, conflicts } = planOf(h, bookings, u, effective === segments ? [] : wsSegs, now, wsRightAt);
     return {
       id: u.id, vehicleId: u.id, plate: u.plate, model: u.model || '', wsModel: u.wsName || '', type: u.type || null,
-      status, portalStatus, wsStatus, needsCheck,
+      status, portalStatus, wsStatus, needsCheck, checkSince: checkSince ? new Date(checkSince).toISOString() : null,
       // Проверили (или портал прав), а в WS всё ещё другое — пока WS не исправят
       wsMismatch: Boolean(wsStatus) && !needsCheck && status !== wsStatus,
       source, portalSig, wsSig,

@@ -20,7 +20,7 @@
 
 import * as db from './db.js';
 import { HttpError, sendJson } from './http.js';
-import { can, roleOf } from './roles.js';
+import { can, roleOf, canFixDeals } from './roles.js';
 import { ADMIN_ROLE } from './access.js';
 import { gameAllowed, gameRole, moneyNow, walletOf, worldScope, setScopeResolver } from './game.js';
 import { getPortalSnapshot } from './fleet.js';
@@ -28,7 +28,7 @@ import { listVehicles } from './fleetStore.js';
 import { isSold } from './sold.js';
 import { dealContext, dealOf, isMine } from './requestDeals.js';
 import { tasksFor } from './internalRequests.js';
-import { collectProblems, workingMinutes } from './dashboard.js';
+import { collectProblems, workingMinutes, checkWaiting } from './dashboard.js';
 import { moneyJournal } from './finbot.js';
 import { marketingReport, allSources } from './marketing.js';
 import { agentCabinetData } from './agent.js';
@@ -255,7 +255,7 @@ function safeRows(fn) {
 
 /* ------------------------------------------------------------ Входящие */
 
-const URGENCY = { error: 0, overdue: 1, request: 2, task: 3, repair: 4, pickup: 5, return: 5, warning: 6, info: 7 };
+const URGENCY = { error: 0, check: 0, overdue: 1, request: 2, task: 3, repair: 4, pickup: 5, return: 5, warning: 6, info: 7 };
 /** requestsFirst — у менеджера заявки клиентов впереди ошибок: клиент ждёт ответа, ошибку можно поправить после */
 function sortInbox(list, { requestsFirst = false } = {}) {
   const rank = (x) => (x.kind === 'error' ? (x.level === 'error' ? 0 : URGENCY.warning)
@@ -304,7 +304,33 @@ export function dealsToday(since, email = null) {
   return { bookings: mine(qt().bookings.all(from)), rents: mine(qt().rents.all(from)) };
 }
 /** Ошибки, которые надо исправить (заявки — не здесь: они у менеджера отдельными карточками) */
-const errorItems = (problems) => problemItems(problems.filter((p) => p.level === 'error' && p.group !== 'requests'), null, 3);
+// «Нужна проверка статуса» — своей карточкой с выбором (checkItems), не общей ошибкой
+const errorItems = (problems) => problemItems(problems.filter((p) => p.level === 'error' && p.group !== 'requests' && p.code !== 'needs_check'), null, 3);
+
+/**
+ * Проверка статуса: портал (отчёт группы или событие) и WS расходятся дольше 3 рабочих часов
+ * (или аренда только в WS, а отчёта в группе нет) — карточка с обеими версиями и выбором
+ * «Верно: группа / WS». Выбирают владелец, админ и менеджеры (can); остальным — только показ
+ */
+function checkItems(cars, now, { can: may = false, clients = false } = {}) {
+  // Сделка версии: что сейчас (или ближайшее) с этим статусом — даты и клиент
+  const dealOf = (c, status, ws) => {
+    if (!status || status === 'free') return {};
+    const list = (c.plan || []).filter((p) => p.kind === status && (p.src === 'ws') === ws);
+    const p = list.find((x) => x.active) || list[0];
+    return p ? { from: p.from || null, to: p.to || null, client: clients ? p.client?.name || null : null } : {};
+  };
+  return cars.filter((c) => c.needsCheck && !checkWaiting(c, now)).slice(0, 4).map((c) => {
+    const wsOnly = c.source?.kind === 'ws';
+    return {
+      kind: 'check', ...carBase(c), vehicleId: c.vehicleId, at: c.checkSince, wsOnly, can: may,
+      age: c.checkSince ? workingMinutes(Date.parse(c.checkSince), now) : null,
+      portal: wsOnly ? null : { status: c.portalStatus, side: c.source?.kind === 'group' ? 'group' : c.source?.kind === 'card' ? 'card' : 'portal',
+        by: c.source?.by || null, at: c.source?.at || null, ...dealOf(c, c.portalStatus, false) },
+      ws: { status: c.wsStatus, ...dealOf(c, c.wsStatus, true) }
+    };
+  });
+}
 
 function problemItems(problems, categories, max = 3) {
   return problems.filter((p) => !categories || categories.includes(p.category)).slice(0, max)
@@ -331,6 +357,7 @@ async function bossDesk(staff, ctx) {
   return {
     // Заявки (новые и «нет ответа») разбирает менеджер — у админа и владельца их во «Входящих» нет
     inbox: [
+      ...checkItems(cars, now, { can: canFixDeals(staff), clients: can(staff, 'clients.view') }),
       ...errorItems(problems),
       ...taskItems(staff, now),
       ...soonItems(plan, now)
@@ -379,6 +406,7 @@ async function managerDesk(staff, ctx) {
       ...requestItems(deals, now, canTake),
       ...taskItems(staff, now),
       ...cars.filter((c) => c.overdue).slice(0, 2).map((c) => ({ kind: 'error', level: 'error', code: 'overdue', ...carBase(c) })),
+      ...checkItems(cars, now, { can: canFixDeals(staff), clients: withClients }),
       ...errorItems(problems),
       ...soonItems(plan, now)
     ],

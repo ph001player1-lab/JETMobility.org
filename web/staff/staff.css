@@ -1862,6 +1862,27 @@ button.gm-box:hover { background: rgba(40, 50, 66, .9); }
 .gm-menu > small { padding: 4px 10px 2px; color: var(--gm-muted); font-size: 11px; }
 .gm-menu > .gm-in { max-width: none; width: 100%; height: auto; min-height: 46px; padding: 6px 10px 6px 8px; flex: none; }
 .gm-menu > .gm-in b, .gm-menu > .gm-in small { white-space: normal; }
+/* Проверка статуса (из «Входящих»): обе версии и выбор, что верно */
+.gm-ck { display: flex; flex-direction: column; gap: 6px; padding: 2px 6px 6px; font-size: 13px; }
+.gm-ck > p { margin: 0; font-weight: 600; }
+.gm-ck > small { color: var(--gm-muted); font-size: 11px; }
+.gm-ck-v { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: 8px; background: rgba(255, 255, 255, .06); }
+.gm-ck-v > small { color: var(--gm-muted); font-size: 11px; }
+.gm-ck-v > b { font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
+.gm-ck-v .gm-pill { margin-right: 4px; }
+.gm-ck-b { display: flex; flex-wrap: wrap; gap: 6px; }
+.gm .gm-ck-btn { flex: 1 1 auto; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .2); background: rgba(255, 255, 255, .08); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.gm .gm-ck-btn:hover { background: rgba(255, 255, 255, .16); }
+.gm .gm-ck-btn.gm-ck-ok { border-color: #3ccf6e; background: rgba(60, 207, 110, .18); }
+.gm .gm-ck-btn.gm-ck-no { border-color: #d6453d; background: rgba(214, 69, 61, .2); }
+.gm .gm-ck-btn:disabled { opacity: .5; }
+/* Телефон: карточка проверки плотнее — версии короче, кнопки в одну строку */
+@media (max-height: 520px), (max-width: 760px) {
+  .gm-ck { gap: 4px; padding: 0 4px 4px; font-size: 12px; }
+  .gm-ck-v { flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: 6px; padding: 4px 6px; }
+  .gm-ck-v > small:last-child { flex-basis: 100%; }
+  .gm .gm-ck-btn { padding: 6px 8px; font-size: 12px; }
+}
 .gm-who { background: rgba(255,255,255,.08); color: var(--gm-text); border: 1px solid var(--gm-line); border-radius: 8px; padding: 3px 6px; font: inherit; font-size: 12px; color-scheme: dark; max-width: 160px; }
 .gm-money { display: flex; align-items: center; gap: 14px; padding: 0 12px; white-space: nowrap; }
 /* Подпись и сумма — с промежутком, чтобы строки не слипались */
@@ -2031,7 +2052,7 @@ section > .gm-awayline { margin-top: 4px; }
 @keyframes gm-al-red { 0%, 100% { box-shadow: 0 0 0 4px rgba(255,90,74,.2), 0 10px 30px rgba(0,0,0,.5), 0 0 26px rgba(255,90,74,.4); } 50% { box-shadow: 0 0 0 7px rgba(255,90,74,.32), 0 10px 30px rgba(0,0,0,.5), 0 0 44px rgba(255,90,74,.7); } }
 @media (prefers-reduced-motion: reduce) { .gm-alert, .gm-crm-t.gm-hot::after { animation: none; } }
 /* План на завтра и послезавтра — внизу у менеджера, рядом с приборами */
-.gm-g.gm-g--ahead { flex: 1 1 auto; min-width: 236px; max-width: 480px; flex-direction: row; align-items: stretch; justify-content: flex-start; gap: 12px; padding: 5px 8px; }
+.gm-g.gm-g--ahead { flex: 1 1 400px; width: 400px; min-width: 236px; max-width: 480px; flex-direction: row; align-items: stretch; justify-content: flex-start; gap: 12px; padding: 5px 8px; }
 .gm-ah-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .gm-ah-col > small { font-size: 10.5px; color: var(--gm-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 1px; }
 .gm-ah-col > small b { color: var(--gm-text); font-weight: 700; }
@@ -2042,6 +2063,22 @@ section > .gm-awayline { margin-top: 4px; }
 .gm-ah-i small { color: var(--gm-muted); }
 .gm .gm-ah-more { align-self: flex-start; padding: 0 3px; border: 0; background: none; font-size: 11.5px; color: #ffb347; }
 .gm-ah-none { font-size: 11.5px; color: var(--gm-muted); padding: 1px 3px; }
+/* Одно время — одна строка: машина и «+4 ▾»; итог дня в заголовке «🔑 3 ↩ 7» */
+.gm-ah-r { display: flex; align-items: baseline; gap: 2px; min-width: 0; }
+.gm-ah-r > .gm-ah-i { flex: 0 1 auto; }
+.gm .gm-ah-plus { flex: none; padding: 0 4px; border: 0; border-radius: 5px; background: rgba(255, 179, 71, .16); color: #ffb347; font-size: 11.5px; font-weight: 700; line-height: 1.45; }
+.gm .gm-ah-plus:hover { background: rgba(255, 179, 71, .3); }
+.gm-ah-tot { color: var(--gm-text); font-weight: 600; white-space: nowrap; }
+.gm .gm-ah-sum { display: none; }
+/* Блок узкий — «Послезавтра» свёрнут: заголовок и «🔑 0 ↩ 1 ▾»; «Завтра» получает место для названий */
+.gm-g.gm-g--ahead { container-type: inline-size; }
+@container (max-width: 340px) {
+  .gm-ah-col + .gm-ah-col { flex: 0 0 auto; max-width: 88px; }
+  .gm-ah-col + .gm-ah-col > :not(small):not(.gm-ah-sum) { display: none; }
+  .gm-ah-col + .gm-ah-col > small .gm-ah-tot, .gm-ah-col + .gm-ah-col > small .gm-ah-date { display: none; }
+  .gm .gm-ah-col + .gm-ah-col > .gm-ah-sum { display: block; padding: 1px 3px; border: 0; border-radius: 5px; background: none; color: var(--gm-text); font-size: 11.5px; line-height: 1.45; text-align: left; white-space: nowrap; }
+  .gm .gm-ah-col + .gm-ah-col > .gm-ah-sum:hover { background: rgba(255, 255, 255, .08); }
+}
 .gm-menu > small + .gm-ah-i, .gm-menu > .gm-ah-i { width: 100%; }
 .gm-rep { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
 .gm-rep td { padding: 3px 2px; border-top: 1px solid var(--gm-line); }

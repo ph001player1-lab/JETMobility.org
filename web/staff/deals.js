@@ -30,7 +30,7 @@
     const locale = window.STAFF_LOCALE || 'en-GB';
     const savedView = () => { try { return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'line'; } catch { return 'line'; } };
     const st = { byVeh: new Map(), loading: new Set(), failed: new Set(), view: savedView(), more: new Set(), scroll: new Map(),
-      stack: [], card: null, canEdit: false, canMoney: false, edit: false, msg: null, saving: false, hits: null, hitsFor: '' };
+      stack: [], card: null, canEdit: false, canFix: false, canMoney: false, edit: false, msg: null, saving: false, hits: null, hitsFor: '' };
 
     /* ------------------------------------------------------------ Общее */
 
@@ -343,6 +343,7 @@
         const data = await api(`/deal?${q}`);
         st.card = data.card;
         st.canEdit = data.canEdit;
+        st.canFix = Boolean(data.canFix);
         st.canMoney = data.canMoney;
         paint();
       } catch (err) {
@@ -449,7 +450,8 @@
 
     function editHtml(c) {
       const e = c.edit;
-      if (!e || !st.canEdit) return '';
+      // Даты и клиента правят владелец, админ и менеджеры
+      if (!e || !st.canFix) return '';
       if (!st.edit) return '';
       const isRent = e.kind === 'rent';
       return `<form class="dl-form" data-dl-form novalidate>
@@ -490,7 +492,7 @@
         if (may('service')) b.push(btn('ready', '✅', 'Готово — из ремонта', ' btn--primary'));
         if (may('expense')) b.push(btn('expense', '🧾', 'Расход на ремонт'));
       }
-      if (c.edit && st.canEdit && !st.edit) b.push(btn('edit', '✏️', 'Даты и клиент'));
+      if (c.edit && st.canFix && !st.edit) b.push(btn('edit', '✏️', 'Даты и клиент'));
       return b.length ? `<div class="dl-acts">${b.join('')}</div>` : '';
     }
 

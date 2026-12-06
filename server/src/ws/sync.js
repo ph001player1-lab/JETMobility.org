@@ -104,6 +104,11 @@ export function getWsSnapshot() {
   return { ...snapshot, cars: snapshot.cars.filter((c) => !isSold(c.plate)) };
 }
 
+/** Для тестов: подставить снимок WS */
+export function _setWsSnapshot(value) {
+  snapshot = value;
+}
+
 export function startWsSync() {
   if (!ws.wsEnabled) {
     console.log('WS.Avtoprokat disabled: WS_API_URL / WS_API_USER / WS_API_PASSWORD are not set');

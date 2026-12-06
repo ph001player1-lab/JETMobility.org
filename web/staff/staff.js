@@ -1118,6 +1118,14 @@
     newContract: (prefill = {}) => { setTab('docs', { viaGame: true }); docs.openNew(prefill); },
     // Карточка брони или аренды — окном поверх игры («Входящие»: выдача и возврат)
     openDeal: (id) => deals.open(Number(id)),
+    // Карточка техники в «Парке» (проверка статуса: там правка дат и клиента сделки)
+    openVehicle: (plate) => openVehicle(plate, { viaGame: true }),
+    // Проверка статуса прямо из «Входящих» игры: что верно — портал (отчёт группы) или WS
+    checkStatus: async (vehicleId, choice) => {
+      const r = await api('/fleet/check', { body: { vehicleId, choice, note: 'выбрано в «Игре»' } });
+      loadData();
+      return r;
+    },
     dealNo: (d) => deals.noOf(d),
     openRequests: (filter = 'all') => { state.reqFilter = filter; setTab('requests', { viaGame: true }); },
     // Карточка заявки — окном поверх игры (бронь из неё — тоже окном)
@@ -1161,7 +1169,7 @@
     if (gameLoading) return;
     gameLoading = true;
     const script = document.createElement('script');
-    script.src = 'game.js?v=34';
+    script.src = 'game.js?v=35';
     script.onload = () => { gameLoading = false; if (state.tab === 'game' && window.STAFF_GAME) window.STAFF_GAME.mount($('#view'), gamePortal); };
     script.onerror = () => { gameLoading = false; if (state.tab === 'game') $('#view').innerHTML = `<div class="empty">${esc(t('app.loadFailed'))}</div>`; };
     document.head.append(script);
@@ -2199,12 +2207,12 @@
   }
 
   /** Карточка техники в «Парке»: только она в списке, раскрыта */
-  function openVehicle(plate) {
+  function openVehicle(plate, { viaGame = false } = {}) {
     state.filters = { q: String(plate || ''), type: 'all', status: 'all' };
     const car = cars().find((c) => c.plate === plate);
     if (car) state.expanded.add(car.id);
     vehicles.showCards();
-    setTab('fleet');
+    setTab('fleet', viaGame ? { viaGame: true } : undefined);
   }
 
 

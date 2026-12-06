@@ -179,6 +179,8 @@ const q = {
   evReplies: later(`SELECT MIN(id) id, chat_key, by_email, by_name, MAX(at) at, COUNT(*) n FROM bot_messages
     WHERE who = 'manager' AND at > ? AND at <= ? GROUP BY chat_key, by_email, substr(at, 1, 15) ORDER BY at DESC LIMIT ?`),
   evStages: later('SELECT request_id, stage, stage_at, stage_by FROM request_stages WHERE stage_at > ? AND stage_at <= ? ORDER BY stage_at DESC LIMIT ?'),
+  // проверка статуса: что верно — портал (отчёт группы, событие) или WS; кто и когда выбрал
+  evChecks: later('SELECT id, plate_key, status, choice, portal_sig, by_email, by_name, at FROM vehicle_checks WHERE at > ? AND at <= ? ORDER BY at DESC LIMIT ?'),
   openRequests: db.raw.prepare(`SELECT id, created_at, channel, kind, model, vehicle_type, date_from, date_to, source_ref, site_host, status, taken_by_name, taken_at
     FROM requests WHERE channel != 'test' AND archived_at IS NULL AND (status = 'new' OR (status = 'taken' AND taken_at >= ?)) ORDER BY created_at DESC LIMIT 60`)
 };
@@ -449,6 +451,11 @@ function eventsBetween(idx, fromMs, toMs, limit) {
     out.push({ id: `bm${r.id}`, at: r.at, type: 'reply', channel, n: r.n, ...who(idx.byWho(r.by_email, r.by_name)), who: idx.byWho(r.by_email, r.by_name)?.name || r.by_name || null });
   }
   for (const r of q.evStages.all(...a)) out.push({ id: `rs${r.request_id}:${r.stage_at}`, at: r.stage_at, type: 'stage', requestId: r.request_id, stage: r.stage, ...who(idx.byWho(r.stage_by, r.stage_by)), who: idx.byWho(r.stage_by, r.stage_by)?.name || r.stage_by || null });
+  for (const r of q.evChecks.all(...a)) {
+    // Чья версия была в портале: отчёт группы или событие портала (side — не src: src из ленты убирают)
+    const side = r.choice === 'ws' ? 'ws' : String(r.portal_sig || '').startsWith('group:') ? 'group' : String(r.portal_sig || '').startsWith('none') ? 'none' : 'portal';
+    out.push({ id: `vc${r.id}`, at: r.at, type: 'check', plate: r.plate_key, status: r.status, side, ...who(idx.byWho(r.by_email, r.by_name)), who: idx.byWho(r.by_email, r.by_name)?.name || r.by_name || null });
+  }
   return out.sort((x, y) => String(x.at).localeCompare(String(y.at)));
 }
 

@@ -49,8 +49,8 @@ import { runImport, ImportError } from './priceImport.js';
 import { todayIso } from './dates.js';
 import { canEdit, listModels, saveDescription, uploadPhoto, uploadThumb, saveGallery } from './staffCatalog.js';
 import { resetCatalog } from './publicApi.js';
-import { collectProblems, bookingOutlook, requestStats, LIMITS } from './dashboard.js';
-import { roleOf, roleNameOf, permissionsOf, can, canAny } from './roles.js';
+import { collectProblems, bookingOutlook, requestStats, LIMITS, checkWaiting } from './dashboard.js';
+import { roleOf, roleNameOf, permissionsOf, can, canAny, canFixDeals } from './roles.js';
 import { accessOverview, saveRole, deleteRole, saveStaff, deleteStaff, importStaffList, AccessError } from './access.js';
 import { financeReport, saveLoans } from './finance.js';
 import { soldList, markSold, unmarkSold, markSoldList, isSold, SoldError } from './sold.js';
@@ -367,8 +367,9 @@ function vehicleIssues(car, { vehicle, entry, tariff, wsOn, today }) {
     if (!car.ws) add('not_in_ws', 'warning');
     else if (!sameModel(car.ws.model, [car.wsModel, car.model])) add('model_diff', 'warning', { ws: car.ws.model });
   }
-  // Портал и WS расходятся (или статус только из WS) — нужна проверка владельцем или админом
-  if (car.needsCheck) add('needs_check', 'error', { portal: car.source?.kind === 'ws' ? null : car.portalStatus, ws: car.wsStatus });
+  // Портал и WS расходятся (или статус только из WS) — нужна проверка (владелец, админ, менеджер);
+  // первые 3 рабочих часа — «ждём WS»: его вносят с опозданием
+  if (car.needsCheck) add('needs_check', checkWaiting(car) ? 'warning' : 'error', { portal: car.source?.kind === 'ws' ? null : car.portalStatus, ws: car.wsStatus, ...(checkWaiting(car) ? { wait: true } : {}) });
   // Проверено, но в WS всё ещё другое — висит, пока WS не исправят
   else if (car.wsMismatch) add('ws_mismatch', 'warning', { ws: car.wsStatus });
   return out;
@@ -428,8 +429,8 @@ async function fleet(req, res) {
     canEditFleet: editFleet,
     // Менять статус вручную (позже — и менеджерам: бронь, приём машины)
     canSetStatus: editFleet,
-    // Проверять расхождения портала и WS — только владелец и админ
-    canCheck: editFleet,
+    // Проверять расхождения портала и WS и править даты и клиента сделки — владелец, админ, менеджеры
+    canCheck: canFixDeals(staff),
     eventsToGroup: Boolean(wabotSettings().eventsGroup),
     // Карточки техники из портала (первоисточник) — тем, кому открыт «Парк»
     ...(fleetView ? { vehicles } : {}),
@@ -501,9 +502,9 @@ async function settingsAiCheck(staff, req, res) {
   sendJson(res, 200, { items: await checkAiSchemas(staff) });
 }
 
-/** POST /api/staff/fleet/check { vehicleId, choice: portal|ws, note? } — проверка расхождения (владелец, админ) */
+/** POST /api/staff/fleet/check { vehicleId, choice: portal|ws, note? } — проверка расхождения (владелец, админ, менеджер) */
 async function fleetCheckRoute(staff, req, res) {
-  if (!can(staff, 'fleet.edit')) throw new HttpError(403, 'read_only');
+  if (!canFixDeals(staff)) throw new HttpError(403, 'read_only');
   const body = await readJson(req);
   const car = (await getPortalSnapshot())?.cars.find((c) => c.vehicleId === Number(body.vehicleId));
   if (!car) throw new HttpError(404, 'not_found');
@@ -524,12 +525,13 @@ async function fleetCheckRoute(staff, req, res) {
  * ручная смена статуса: событие в портале + сообщение ботом в рабочую группу (если включено)
  */
 /**
- * POST /api/staff/fleet/plan/edit { src, ref, kind, from?, to?, clientName?, clientPhone? } — карточка
- * техники: поправить бронь или аренду. Из портала — само событие; из отчёта группы — поверх
- * отчёта (сам отчёт не меняется). Только WS — внести бронью в портал («＋ Операция»).
+ * POST /api/staff/fleet/plan/edit { src, ref, kind, vehicleId, from?, to?, clientName?, clientPhone? } — карточка
+ * техники или сделки: поправить бронь или аренду (владелец, админ, менеджер). Из портала — само событие;
+ * из отчёта группы — поверх отчёта (сам отчёт не меняется); только из WS — вносим в портал
+ * исправлением (в рабочую группу не пишем).
  */
 async function fleetPlanEdit(staff, req, res) {
-  if (!can(staff, 'fleet.edit')) throw new HttpError(403, 'read_only');
+  if (!canFixDeals(staff)) throw new HttpError(403, 'read_only');
   await fleetPlanApply(staff, await readJson(req));
   sendJson(res, 200, { ok: true });
 }
@@ -565,6 +567,8 @@ async function fleetPlanApply(staff, body) {
       editEvent(e.id, input);
     } else if (body.src === 'group') {
       setStatusFix(`group:${Number(body.ref) || String(body.ref).slice(0, 80)}`, input, staff);
+    } else if (body.src === 'ws' && !body.returned) {
+      await addFromWs(staff, body);
     } else throw new HttpError(400, 'not_editable');
     if (closeAt) {
       const ev = addStatusEvent(vehicle, { kind: 'free', note: `Возврат отмечен в карточке (исправление): ${body.to.split('-').reverse().join('.')}` }, staff, closeAt);
@@ -576,6 +580,31 @@ async function fleetPlanApply(staff, body) {
   }
   invalidateFleet();
   console.log(`Fleet plan: ${body.src} ${body.ref} («${body.kind}») fixed by ${staff.email}${closeAt ? ', returned' : ''}`);
+}
+
+/**
+ * Аренда или бронь только из WS → событие портала с датами и клиентом (как исправление: без отчёта
+ * в группу). Аренда начинается в день «from» (не позже сейчас), бронь — на даты from–to.
+ * Портал и WS совпали — проверка расхождения больше не нужна
+ */
+async function addFromWs(staff, body) {
+  const vehicle = getVehicle(body.vehicleId);
+  if (!vehicle || isSold(vehicle.plate)) throw new HttpError(404, 'not_found');
+  const car = (await getPortalSnapshot())?.cars.find((c) => c.vehicleId === vehicle.id);
+  const ws = (car?.plan || []).find((p) => p.src === 'ws' && p.kind === body.kind);
+  if (!ws) throw new HttpError(409, 'not_in_ws');
+  const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+  const from = isDay(body.from) ? body.from : ws.from;
+  const to = isDay(body.to) ? body.to : ws.to;
+  const client = { clientName: body.clientName, clientPhone: body.clientPhone, note: 'Внесено из Автопроката (исправление)' };
+  const at = body.kind === 'rent' && isDay(from) ? Math.min(Date.parse(`${from}T12:00:00+07:00`), Date.now()) : Date.now();
+  const ev = body.kind === 'rent'
+    ? addStatusEvent(vehicle, { kind: 'rent', to, ...client }, staff, at)
+    : addStatusEvent(vehicle, { kind: 'reserve', from, to, ...client }, staff);
+  markEventCorrection(ev.id);
+  invalidateFleet();
+  const after = (await getPortalSnapshot().catch(() => null))?.cars.find((c) => c.vehicleId === vehicle.id);
+  if (after?.needsCheck) addCheck(after, 'portal', staff, 'внесено из Автопроката');
 }
 
 /**

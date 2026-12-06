@@ -44,3 +44,9 @@ export const canAny = (staff, perms) => {
   const list = permissionsOf(staff);
   return perms.some((p) => list.includes(p));
 };
+
+/**
+ * Проверка статуса (что верно — портал или WS) и правка дат и клиента сделки: владелец и админ
+ * («Парк: меняет») и менеджеры («＋ Операция: аренда» — кто оформляет брони и выдачи)
+ */
+export const canFixDeals = (staff) => canAny(staff, ['fleet.edit', 'op_rent.edit']);

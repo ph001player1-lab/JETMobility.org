@@ -29,7 +29,7 @@
 import { digits, bangkokDay as dayOf } from './util.js';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
-import { can } from './roles.js';
+import { can, canFixDeals } from './roles.js';
 import { statusHistories } from './vehicleStatus.js';
 import { listVehicles, getVehicle } from './fleetStore.js';
 import { isSold } from './sold.js';
@@ -720,7 +720,7 @@ export async function dealsRoute(staff, req, res, url) {
   need(staff);
   const data = dealsOfVehicle(url.searchParams.get('vehicleId'), opts(staff));
   if (!data) throw new HttpError(404, 'not_found');
-  sendJson(res, 200, { ...data, canMoney: opts(staff).money, canEdit: can(staff, 'fleet.edit') });
+  sendJson(res, 200, { ...data, canMoney: opts(staff).money, canEdit: can(staff, 'fleet.edit'), canFix: canFixDeals(staff) });
 }
 
 /** GET /api/staff/deal?id= | ?no= */
@@ -732,7 +732,7 @@ export async function dealRoute(staff, req, res, url) {
   const card = await full(c, opts(staff));
   // Бронь из портала: отменить и поменять технику — как во вкладке «Операции» (те же права)
   if (card.kind === 'booking' && card.src === 'portal' && ['planned', 'waiting', 'missed'].includes(card.state)) card.ops = opsRights(`ev${card.ref}`, staff);
-  sendJson(res, 200, { card, canMoney: opts(staff).money, canEdit: can(staff, 'fleet.edit') });
+  sendJson(res, 200, { card, canMoney: opts(staff).money, canEdit: can(staff, 'fleet.edit'), canFix: canFixDeals(staff) });
 }
 
 /** GET /api/staff/deals/find?q= */
