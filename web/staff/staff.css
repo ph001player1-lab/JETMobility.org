@@ -2321,6 +2321,13 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 .bt-msg__meta { font-size: 11px; color: var(--muted); margin-bottom: 2px; font-weight: 600; }
 /* Фото в переписке — миниатюрой постоянной высоты (лента не прыгает), нажал — крупно */
 .bt-msg__photo { display: block; height: 150px; width: auto; max-width: 100%; object-fit: cover; border-radius: 10px; margin: 4px 0; cursor: zoom-in; background: var(--surface-2); }
+/* Перевод на язык портала — серым под сообщением; ответ в переводе — над строкой ввода */
+.bt-msg__tr { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); color: var(--muted); font-size: 14px; }
+.bt-tr-toggle { font-size: 13px; }
+.bt-preview { display: grid; gap: 6px; margin-bottom: 6px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.bt-preview__head { font-size: 12px; font-weight: 600; color: var(--muted); }
+.bt-preview__text { font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; max-height: 30vh; overflow-y: auto; }
+.bt-preview__btns { display: flex; flex-wrap: wrap; gap: 6px; }
 .bt-empty { margin: auto; text-align: center; }
 .bt-barbox { flex: none; }
 .bt-bar { display: flex; align-items: flex-end; gap: 6px; padding: 6px; border: 1px solid var(--line); border-radius: 26px; background: var(--surface-2); }

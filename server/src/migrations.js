@@ -1172,13 +1172,24 @@ function chatMediaRef(db) {
   if (!cols.includes('media_ref')) db.exec('ALTER TABLE bot_messages ADD COLUMN media_ref TEXT');
 }
 
+function chatTranslations(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS chat_translations (
+    hash TEXT NOT NULL,
+    lang TEXT NOT NULL,
+    text TEXT NOT NULL,
+    at TEXT NOT NULL,
+    PRIMARY KEY (hash, lang)
+  )`);
+}
+
 export const MIGRATIONS = [
   { version: 1, name: 'схема на декабрь 2026', up: schema2026 },
   { version: 2, name: 'индексы по времени для игры', up: gameTimeIndexes },
   { version: 3, name: 'уведомления на устройства', up: pushTables },
   { version: 4, name: 'расстановка блоков игры', up: gameLayouts },
   { version: 5, name: 'объединённые заявки', up: requestMerged },
-  { version: 6, name: 'фото в переписке', up: chatMediaRef }
+  { version: 6, name: 'фото в переписке', up: chatMediaRef },
+  { version: 7, name: 'перевод переписки', up: chatTranslations }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

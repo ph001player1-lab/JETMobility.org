@@ -34,6 +34,8 @@ import { botAiSettings, saveBotAiSettings, botAiToday, botAiBlock, botBudget } f
 import { sttHealth } from './stt.js';
 import { reminderSettings, saveReminderSettings, upcomingReminders, recentReminders, remindersTick } from './botReminders.js';
 import { aiSettings, AI_MODELS } from './itSettings.js';
+import { STAFF_LANGS, translationsFor, replyLangOf, translateReply, rememberTranslation } from './chatTranslate.js';
+import { AiError } from './ai/claude.js';
 
 const STYLE_KEY = 'bots.client.style';
 const NOT_TAKEN_MIN = 15;
@@ -140,10 +142,36 @@ export async function botsChat(staff, req, res, url) {
     return sendJson(res, 200, { chat: null, messages: [], requests: [], canWrite: false, reason: request ? (request.channel === 'site' ? 'site' : 'no_chat') : 'not_found' });
   }
   const contacts = can(staff, 'clients.view');
+  const messages = messagesOf(chat.chat_key);
   sendJson(res, 200, {
-    chat: chatView(chat, { contacts }), messages: messagesOf(chat.chat_key), requests: requestsOf(chat),
-    canWrite: (chat.channel === 'whatsapp' && wabotStatus().connected) || (chat.channel === 'telegram' && Boolean(config.telegram.token))
+    chat: chatView(chat, { contacts }), messages, requests: requestsOf(chat),
+    canWrite: (chat.channel === 'whatsapp' && wabotStatus().connected) || (chat.channel === 'telegram' && Boolean(config.telegram.token)),
+    tr: translationView(chat, messages, url.searchParams.get('tl'), staff)
   });
+}
+
+/** Перевод переписки на язык портала сотрудника (tl): переводы сообщений и нужен ли перевод ответа */
+function translationView(chat, messages, tl, staff) {
+  const lang = String(tl || '');
+  if (!STAFF_LANGS.includes(lang)) return null;
+  return { lang, ...translationsFor(messages, lang, staff), reply: replyLangOf(messages, db.getChatLanguage(chat.chat_key), lang) };
+}
+
+/** POST /api/staff/bots/chat/translate { key | request, text, tl } — ответ менеджера на язык клиента (показать перед отправкой) */
+export async function botsChatTranslate(staff, req, res) {
+  const body = await readJson(req);
+  const { chat } = resolveChat(staff, body);
+  if (!chat) throw new HttpError(404, 'no_chat');
+  const text = String(body.text || '').trim().slice(0, 3000);
+  if (!text) throw new HttpError(400, 'empty');
+  const staffLang = STAFF_LANGS.includes(body.tl) ? body.tl : 'ru';
+  try {
+    const out = await translateReply(text, { messages: messagesOf(chat.chat_key, 40), chatLang: db.getChatLanguage(chat.chat_key), staffLang, staff });
+    sendJson(res, 200, { ok: true, ...out });
+  } catch (err) {
+    if (err instanceof AiError) throw new HttpError(502, err.code);
+    throw err;
+  }
 }
 
 /** GET /api/staff/bots/photo?id= — фото из переписки (кому открыт этот чат) */
@@ -190,6 +218,9 @@ export async function botsChatSend(staff, req, res) {
     console.error(`Chat ${chat.chat_key}: manager message failed:`, err.code || err.message);
     throw new HttpError(502, 'send_failed');
   }
+  // Отправлен перевод — в переписке под ним будет то, что менеджер написал на своём языке
+  const original = String(body.original || '').trim().slice(0, 3000);
+  if (text && original && original !== text && STAFF_LANGS.includes(body.tl)) rememberTranslation(text, body.tl, original);
   // Ответил человек — разговор ведёт он (бот молчит 2 часа, каждое сообщение продлевает)
   holdChat(chat.chat_key, staff);
   console.log(`Chat ${chat.chat_key}: message from «${staff.name || staff.email}» (portal)`);

@@ -18,12 +18,21 @@
     const { api, t, esc } = ctx;
     const st = {
       view: 'summary', data: null, chats: null, filter: 'all', q: '', style: null, styleMsg: null, aiMsg: null, remMsg: null, failed: false,
-      chat: null, chatOpen: null, chatMsg: null, sending: false, image: null, timer: null, chatTimer: null
+      chat: null, chatOpen: null, chatMsg: null, sending: false, image: null, timer: null, chatTimer: null,
+      // Перевод переписки на язык портала (вкл. по умолчанию) и перевод ответа перед отправкой
+      trOn: readTr(), preview: null
     };
     const when = (iso) => (iso ? ctx.dateTime(iso) : '—');
     const ago = (min) => (min >= 60 ? t('bt.hours', { n: Math.floor(min / 60), m: min % 60 }) : t('bt.minutes', { n: min }));
     const chIcon = (ch) => (ch === 'telegram' ? '✈️' : '🟢');
     const phone = () => window.matchMedia('(max-width: 720px)').matches;
+    const uiLang = () => (['ru', 'en', 'th'].includes(window.STAFF_LANG) ? window.STAFF_LANG : 'ru');
+    function readTr() {
+      try { return localStorage.getItem('bt.translate') !== '0'; } catch { return true; }
+    }
+    function saveTr(on) {
+      try { localStorage.setItem('bt.translate', on ? '1' : '0'); } catch { /* без памяти — только на этот раз */ }
+    }
 
     /* ---------------------------------------------------------- Загрузка */
 
@@ -291,7 +300,24 @@
           <div class="bt-msg__meta">${esc({ client: t('bt.who.client'), bot: `🤖 ${t('bt.who.bot')}`, manager: `🧑‍💼 ${m.by || t('bt.who.manager')}`, system: t('bt.who.system') }[m.who] || m.who)} · ${esc(when(m.at))}</div>
           ${m.photo ? `<img class="bt-msg__photo" src="/api/staff/bots/photo?id=${m.id}" alt="${esc(t('bt.media.photo'))}" loading="lazy" data-zoom>` : ''}
           <div class="bt-msg__text">${m.media && !m.photo ? `${media[m.media] || '📎'} ${esc(t(`bt.media.${m.media}`))}${m.text ? '<br>' : ''}` : ''}${esc(m.text).replace(/\n/g, '<br>')}</div>
+          ${trLine(m)}
         </div>`).join('');
+    }
+
+    /** Перевод сообщения на язык портала — серым под оригиналом */
+    function trLine(m) {
+      const tr = st.trOn ? st.chat?.tr : null;
+      const v = tr?.translations?.[m.id];
+      return v ? `<div class="bt-msg__tr" lang="${esc(tr.lang)}">🌐 ${esc(v).replace(/\n/g, '<br>')}</div>` : '';
+    }
+
+    /** «🌐 Перевод: вкл» в шапке и что с переводом сейчас (переводится, недоступен) */
+    function trState() {
+      const tr = st.chat?.tr;
+      const status = !st.trOn || !tr ? ''
+        : tr.error ? ` · <span class="muted">${esc(t(['ai_no_key', 'ai_limit'].includes(tr.error) ? 'bt.tr.noAi' : 'bt.tr.error'))}</span>`
+          : tr.pending ? ` · <span class="muted">${esc(t('bt.tr.pending'))}</span>` : '';
+      return `<button type="button" class="link bt-tr-toggle" data-bt-tr aria-pressed="${st.trOn}">🌐 ${esc(t(st.trOn ? 'bt.tr.on' : 'bt.tr.off'))}</button>${status}`;
     }
 
     function chatHead() {
@@ -302,7 +328,7 @@
       const reqs = (d.requests || []).slice(0, 4).map((r) => `<span class="pill pill--taken">#${r.id} ${esc(r.what || (r.kind === 'question' ? t('bt.question') : ''))}${r.takenBy ? ` · ${esc(r.takenBy)}` : ''}</span>`).join(' ');
       return `<div class="sheet__head bt-head">
           <div><div class="muted">${chIcon(c.channel)} ${esc(c.channel === 'telegram' ? 'Telegram' : 'WhatsApp')}${c.phone ? ` · ${esc(c.phone)}` : ''}</div><h2>${esc(c.name || c.phone || c.key)}</h2>
-            <div class="bt-head__state">${held ? `🧑‍💼 ${esc(t('bt.heldBy', { name: held.name, until: ctx.dateTime(held.until) }))}` : `🤖 ${esc(t('bt.botAnswers'))}`}</div>
+            <div class="bt-head__state">${held ? `🧑‍💼 ${esc(t('bt.heldBy', { name: held.name, until: ctx.dateTime(held.until) }))}` : `🤖 ${esc(t('bt.botAnswers'))}`} · ${trState()}</div>
             ${reqs ? `<div class="bt-head__reqs">${reqs}</div>` : ''}</div>
           <div class="bt-head__btns">
             ${held ? `<button type="button" class="btn btn--small" data-bt-release>🤖 ${esc(t('bt.toBot'))}</button>` : `<button type="button" class="btn btn--small" data-bt-take>🧑‍💼 ${esc(t('bt.take'))}</button>`}
@@ -313,7 +339,7 @@
     function inputBar() {
       const d = st.chat;
       if (!d?.canWrite) return `<p class="muted bt-nowrite">${esc(t(d?.chat ? 'bt.cantWrite' : 'bt.noChat'))}</p>`;
-      return `<form class="bt-bar" data-bt-send autocomplete="off">
+      return `${previewBox()}<form class="bt-bar" data-bt-send autocomplete="off">
           <label class="bt-round bt-round--plus" title="${esc(t('bt.photo'))}" aria-label="${esc(t('bt.photo'))}">＋<input type="file" accept="image/*" data-bt-photo hidden></label>
           <textarea class="bt-bar__text" name="text" rows="1" placeholder="${esc(t(ctx.mic && ctx.mic.available() ? 'bt.mic' : 'bt.typeHere'))}"></textarea>
           ${ctx.mic && ctx.mic.available() ? `<button type="button" class="bt-round bt-round--mic" data-bt-mic aria-label="${esc(t('bt.mic'))}" title="${esc(t('bt.mic'))}">🎙</button>` : ''}
@@ -321,6 +347,21 @@
         </form>
         <div class="bt-bar__note">${st.image ? `📷 ${esc(st.image.name)} <button type="button" class="link" data-bt-photo-drop>${esc(t('bt.remove'))}</button> · ` : ''}<span class="muted jr-small">${esc(t('bt.signNote'))}</span>
           ${st.chatMsg ? `<span class="md-status is-${st.chatMsg.kind}">${esc(st.chatMsg.text)}</span>` : ''}</div>`;
+    }
+
+    /** Ответ менеджера в переводе на язык клиента: отправить перевод, свой текст как есть или отменить */
+    function previewBox() {
+      const p = st.preview;
+      if (!p) return '';
+      if (p.busy) return `<div class="bt-preview"><div class="bt-preview__head muted">🌐 ${esc(t('bt.tr.translating'))}</div></div>`;
+      return `<div class="bt-preview">
+          <div class="bt-preview__head">🌐 ${esc(p.text ? t('bt.tr.willSend', { lang: p.language || '?' }) : t('bt.tr.failed'))}</div>
+          ${p.text ? `<div class="bt-preview__text" lang="">${esc(p.text).replace(/\n/g, '<br>')}</div>` : ''}
+          <div class="bt-preview__btns">
+            ${p.text ? `<button type="button" class="btn btn--small btn--primary" data-bt-tr-send>${esc(t('bt.tr.sendTr'))}</button>` : ''}
+            <button type="button" class="btn btn--small" data-bt-tr-asis>${esc(t('bt.tr.asIs'))}</button>
+            <button type="button" class="btn btn--small" data-bt-tr-cancel>${esc(t('bt.tr.cancel'))}</button>
+          </div></div>`;
     }
 
     /**
@@ -363,7 +404,7 @@
 
     async function fetchChat() {
       if (!st.chatOpen) return;
-      const q = st.chatOpen.key ? `key=${encodeURIComponent(st.chatOpen.key)}` : `request=${st.chatOpen.request}`;
+      const q = `${st.chatOpen.key ? `key=${encodeURIComponent(st.chatOpen.key)}` : `request=${st.chatOpen.request}`}${st.trOn ? `&tl=${uiLang()}` : ''}`;
       try {
         st.chat = await api(`/bots/chat?${q}`);
         if (st.chat.chat && !st.chatOpen.key) st.chatOpen.key = st.chat.chat.key;
@@ -380,6 +421,7 @@
       st.chat = null;
       st.chatMsg = null;
       st.image = null;
+      st.preview = null;
       const dlg = dialogEl();
       paintChat({ full: true });
       if (!dlg.open) dlg.showModal();
@@ -389,17 +431,47 @@
 
     const chatTarget = () => (st.chatOpen?.key ? { key: st.chatOpen.key } : { request: st.chatOpen?.request });
 
+    /**
+     * ↑ Отправить. Клиент пишет на другом языке и перевод включён — сначала перевод ответа на его
+     * язык (показываем, отправляет менеджер). Повторное ↑ при показанном переводе — отправить перевод.
+     */
     async function send(form) {
       const text = form.elements.text.value.trim();
       if ((!text && !st.image) || st.sending) return;
+      if (st.preview?.text && st.preview.original === text) return deliver(form, st.preview.text, text);
+      if (text && st.trOn && st.chat?.tr?.reply?.differs) return translateDraft(form, text);
+      return deliver(form, text, '');
+    }
+
+    async function translateDraft(form, text) {
       st.sending = true;
-      form.querySelector('[type=submit]').disabled = true;
+      st.preview = { original: text, busy: true };
+      paintChat({ bar: true });
       try {
-        const r = await api('/bots/chat/send', { body: { ...chatTarget(), text, image: st.image?.data || null } });
+        const r = await api('/bots/chat/translate', { body: { ...chatTarget(), text, tl: uiLang() } });
+        st.sending = false;
+        if (r.same) { st.preview = null; return deliver(document.querySelector('#bt-dialog [data-bt-send]') || form, text, ''); }
+        st.preview = { original: text, text: r.text, language: r.language };
+      } catch {
+        st.preview = { original: text, text: null };
+      }
+      st.sending = false;
+      paintChat({ bar: true });
+      return undefined;
+    }
+
+    async function deliver(form, text, original) {
+      st.sending = true;
+      const btn = form.querySelector('[type=submit]');
+      if (btn) btn.disabled = true;
+      try {
+        const r = await api('/bots/chat/send', { body: { ...chatTarget(), text, original: original || null, tl: uiLang(), image: st.image?.data || null } });
         st.chat = { ...st.chat, messages: r.messages, chat: r.chat };
-        form.elements.text.value = '';
+        const box = document.querySelector('#bt-dialog [data-bt-send]');
+        if (box) box.elements.text.value = '';
         st.image = null;
         st.chatMsg = null;
+        st.preview = null;
         paintChat({ bar: true });
         document.querySelector('#bt-dialog .bt-bar__text')?.focus();
       } catch (err) {
@@ -419,7 +491,13 @@
 
     function onDialogInput(event) {
       const ta = event.target.closest('.bt-bar__text');
-      if (ta) updateSend(ta);
+      if (!ta) return;
+      updateSend(ta);
+      // Текст поменяли — показанный перевод устарел
+      if (st.preview && !st.preview.busy && ta.value.trim() !== st.preview.original) {
+        st.preview = null;
+        document.querySelector('#bt-dialog .bt-preview')?.remove();
+      }
     }
 
     function onDialogSubmit(event) {
@@ -489,7 +567,19 @@
       if (el.closest('[data-bt-close]')) { dialogEl().close(); return; }
       if (el.closest('[data-bt-take]')) { hold(true); return; }
       if (el.closest('[data-bt-release]')) { hold(false); return; }
-      if (el.closest('[data-bt-photo-drop]')) { st.image = null; paintChat({ bar: true }); }
+      if (el.closest('[data-bt-photo-drop]')) { st.image = null; paintChat({ bar: true }); return; }
+      if (el.closest('[data-bt-tr]')) {
+        st.trOn = !st.trOn;
+        saveTr(st.trOn);
+        st.preview = null;
+        paintChat({ bar: true });
+        fetchChat();
+        return;
+      }
+      const form = document.querySelector('#bt-dialog [data-bt-send]');
+      if (el.closest('[data-bt-tr-send]') && st.preview?.text && form && !st.sending) { deliver(form, st.preview.text, st.preview.original); return; }
+      if (el.closest('[data-bt-tr-asis]') && st.preview && form && !st.sending) { deliver(form, st.preview.original, ''); return; }
+      if (el.closest('[data-bt-tr-cancel]')) { st.preview = null; paintChat({ bar: true }); }
     }
 
     /** 🎙 Нажмите и говорите (mic.js): текст — в поле */
