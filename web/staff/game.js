@@ -4625,7 +4625,7 @@ function rowsLim(rows, lim, cols, empty) {
 /*
  * Мини-CRM на рабочем месте — у менеджера, админа и владельца одинаково, как доска «Заявки»:
  * плитки этапов (нажал — ниже заявки этого этапа), строка воронки за период, «Мои / Все»,
- * карточки (нажал — открылась заявка, у новых — «✋ Беру»), листание стрелками вместо прокрутки.
+ * карточки (нажал — открылась заявка, у новых — «✋ Беру»): все заявки этапа, список прокручивается.
  * Плитки — что есть сейчас; «заверш.» и «отказ» — за выбранный период (день, неделя, месяц).
  */
 const CRM_TILES = ['new', 'work', 'booked', 'confirmed', 'rent', 'done', 'lost', 'all'];
@@ -4635,7 +4635,9 @@ const CRM_HEAD = { new: trRu('Новые'), work: trRu('В работе'), booke
 const CRM_SORT = { new: trRu('сначала давние'), work: trRu('сначала зависшие'), booked: trRu('ближайшая выдача — сверху'), confirmed: trRu('ближайшая выдача — сверху'),
   rent: trRu('ближайший возврат — сверху'), done: trRu('сначала свежие'), lost: trRu('сначала свежие'), all: '' };
 const PER_RU = { day: trRu('За день'), week: trRu('За неделю'), month: trRu('За месяц') };
-const CRM = { tile: null, mine: store.get('gm.crm.mine') === '1', page: 0, pages: 1 };
+const CRM = { tile: null, mine: store.get('gm.crm.mine') === '1', shown: '' };
+// что сейчас в списке: тот же этап, «Мои/Все» и период — прокрутка списка остаётся на месте при обновлении данных
+const crmView = () => `${CRM.tile}|${CRM.mine}|${DESK.period}`;
 // «В работе» без движения дольше суток — зависла (красным и сверху); новая ждёт дольше 10 мин — красным
 const STALE_MIN = 24 * 60;
 const WAIT_MIN = 10;
@@ -4690,15 +4692,11 @@ function crmCard(x, c, tile) {
     <div class="gm-crmc1"><b>№${x.id}</b><small>${esc(CH_SHORT[x.ch] || x.ch || '')}${x.client ? ` · ${esc(x.client)}` : ''}</small>${tile === 'all' ? stagePill(x.stage) : ''}<span class="gm-sp"></span>${crmMark(x, c)}</div>
     <div class="gm-crmc2"><span>${what}${dates}${x.prepaid ? ` · <small>${trRu('предоплата')} ${money(x.prepaid)}</small>` : ''}${x.by ? ` <small>· ${esc(x.by)}</small>` : ''}</span>${take}</div></li>`;
 }
-/** Карточки этапа: столько, сколько влезает (lim), остальное — страницами «◀ 1 / 3 ▶» */
-function crmList(list, lim, c, tile, head = true) {
-  const n = Math.max(1, lim || list.length);
-  CRM.pages = Math.max(1, Math.ceil(list.length / n));
-  const page = Math.min(CRM.page, CRM.pages - 1);
-  const rows = list.slice(page * n, page * n + n).map((x) => crmCard(x, c, tile)).join('');
-  const pager = CRM.pages > 1 ? `<div class="gm-crm-pg"><button type="button" data-gm-crm-page="-1"${page ? '' : ' disabled'} aria-label="${trRu('Назад')}">◀</button><span>${page + 1} / ${CRM.pages}</span><button type="button" data-gm-crm-page="1"${page < CRM.pages - 1 ? '' : ' disabled'} aria-label="${trRu('Дальше')}">▶</button></div>` : '';
+/** Карточки этапа: все, список прокручивается (без страниц) */
+function crmList(list, c, tile, head = true) {
+  const rows = list.map((x) => crmCard(x, c, tile)).join('');
   return `${head ? `<div class="gm-crm-lh"><span>${CRM_HEAD[tile]} · ${list.length}</span><small>${CRM_SORT[tile]}</small></div>` : ''}
-    <ul class="gm-list gm-crm-list">${rows || `<li class="gm-empty">${trRu('Заявок на этом этапе нет')}</li>`}</ul>${pager}`;
+    <ul class="gm-list gm-crm-list">${rows || `<li class="gm-empty">${trRu('Заявок на этом этапе нет')}</li>`}</ul>`;
 }
 function crmPart(c) {
   const pool = crmPool(c);
@@ -4719,8 +4717,9 @@ function crmPart(c) {
   // «Мои / Все» — у всех, по умолчанию «Все»; в «смотреть как» «Мои» не нажать (свои у каждого)
   const tog = c.mineToggle || c.mineShow ? `<span class="gm-seg"><button type="button" data-gm-crm-mine="1" aria-pressed="${mineOn}"${c.mineToggle ? '' : ` disabled title="${trRu('В «смотреть как» — у каждого сотрудника свои заявки')}"`}>${trRu('Мои')}</button><button type="button" data-gm-crm-mine="0" aria-pressed="${!mineOn}">${trRu('Все')}</button></span>` : '';
   const bar = `<div class="gm-crm-bar"><h4>${trRu('Заявки')}</h4>${tog}<span class="gm-seg">${seg}</span></div>`;
-  // Не влезает без прокрутки: сначала короче список, потом без строки воронки, без заголовка списка, плитки ниже (fitDesk)
-  return part('crm', '', (lim, lvl = 0) => `${bar}<div class="gm-crm-tiles${lvl >= 3 ? ' gm-tight' : ''}">${tiles}</div>${lvl < 1 ? stat : ''}${crmList(list, lim, c, tile, lvl < 2)}`, { keep: true, bare: true, n: list.length, shrink: 3 });
+  // Список заявок занимает всё место до низа панели и прокручивается. Совсем тесно — без строки воронки,
+  // без заголовка списка, плитки ниже (fitDesk)
+  return part('crm', '', (lim, lvl = 0) => `<div class="gm-crm">${bar}<div class="gm-crm-tiles${lvl >= 3 ? ' gm-tight' : ''}">${tiles}</div>${lvl < 1 ? stat : ''}${crmList(list, c, tile, lvl < 2)}</div>`, { keep: true, bare: true, shrink: 3 });
 }
 function bossParts(p) {
   const fin = finInfo && finInfo.profit;
@@ -4864,7 +4863,17 @@ function partHtml(p, side = false) {
 /** Панель справа видна всё время (на телефоне — отдельным окном по 🧰: там можно листать) */
 function docked() { const t = root && root.querySelector('.gm-ptoggle'); return !t || getComputedStyle(t).display === 'none'; }
 const overflows = (box) => box.scrollHeight > box.clientHeight + 1;
-function paintDesk() { root.querySelector('[data-gm-desk]').innerHTML = DESK.parts.filter(onRight).map((p) => partHtml(p)).join(''); }
+function paintDesk() {
+  const box = root.querySelector('[data-gm-desk]');
+  // мини-CRM: список заявок прокручивается; при обновлении — там же, где был (сменили этап или период — сверху)
+  const was = box.querySelector('.gm-crm-list');
+  const top = was && CRM.shown === crmView() ? was.scrollTop : 0;
+  box.innerHTML = DESK.parts.filter(onRight).map((p) => partHtml(p)).join('');
+  CRM.shown = crmView();
+  const list = box.querySelector('.gm-crm-list');
+  box.classList.toggle('gm-desk--crm', Boolean(list));
+  if (list && top) list.scrollTop = top;
+}
 /** Рабочее место без прокрутки: подсказки — прочь, разделы — влево, длинные списки — короче */
 function fitDesk() {
   const box = root.querySelector('[data-gm-desk]');
@@ -5374,7 +5383,7 @@ function renderDesk() {
   if (!root) return;
   const d = DESK.data;
   const note = DESK.note && Date.now() < DESK.noteUntil ? DESK.note : '';
-  const key = JSON.stringify([d, DESK.error, note, DESK.period, scope.full, panelTab, CRM.tile, CRM.mine, CRM.page, [...ALERT.hidden]]);
+  const key = JSON.stringify([d, DESK.error, note, DESK.period, scope.full, panelTab, CRM.tile, CRM.mine, [...ALERT.hidden]]);
   if (key === DESK.key) return;
   DESK.key = key;
   const role = d ? d.role : '';
@@ -5432,13 +5441,11 @@ function deskClick(e) {
   const fb = e.target.closest('[data-gm-fold]');
   if (fb) { setFold(fb.dataset.gmFold, !foldShut(fb.dataset.gmFold)); DESK.key = ''; sideKey = ''; renderDesk(); return true; }
   const per = e.target.closest('[data-gm-period]');
-  if (per) { DESK.period = per.dataset.gmPeriod; CRM.page = 0; renderDesk(); return true; }
+  if (per) { DESK.period = per.dataset.gmPeriod; renderDesk(); return true; }
   const ct = e.target.closest('[data-gm-crm-tile]');
-  if (ct) { CRM.tile = ct.dataset.gmCrmTile; CRM.page = 0; renderDesk(); return true; }
+  if (ct) { CRM.tile = ct.dataset.gmCrmTile; renderDesk(); return true; }
   const cm = e.target.closest('[data-gm-crm-mine]');
-  if (cm) { CRM.mine = cm.dataset.gmCrmMine === '1'; store.set('gm.crm.mine', CRM.mine ? '1' : '0'); CRM.page = 0; renderDesk(); return true; }
-  const cp = e.target.closest('[data-gm-crm-page]');
-  if (cp) { CRM.page = clamp(Math.min(CRM.page, CRM.pages - 1) + Number(cp.dataset.gmCrmPage), 0, CRM.pages - 1); renderDesk(); return true; }
+  if (cm) { CRM.mine = cm.dataset.gmCrmMine === '1'; store.set('gm.crm.mine', CRM.mine ? '1' : '0'); renderDesk(); return true; }
   const ax = e.target.closest('[data-gm-alert-x]');
   if (ax) { alertList().forEach((x) => ALERT.hidden.add(x.id)); renderDesk(); return true; }
   const ah = e.target.closest('[data-gm-ahead]');

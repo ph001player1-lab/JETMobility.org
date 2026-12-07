@@ -2028,9 +2028,12 @@ section > .gm-awayline { margin-top: 4px; }
 .gm-crmc2 > span { flex: 1; min-width: 0; }
 .gm-crmc2 small { color: var(--gm-muted); }
 .gm-crmc2 .gm-take { margin: 0; }
-.gm-crm-pg { display: flex; justify-content: center; align-items: center; gap: 10px; padding-top: 4px; font-size: 12px; color: var(--gm-muted); }
-.gm-crm-pg button { border: 1px solid var(--gm-line); background: rgba(255,255,255,.08); border-radius: 7px; padding: 2px 12px; }
-.gm-crm-pg button:disabled { opacity: .35; cursor: default; }
+/* Мини-CRM: список заявок занимает место до низа панели и прокручивается (без страниц) */
+.gm-desk--crm:not([hidden]) { display: flex; flex-direction: column; }
+.gm-desk--crm > * { flex: none; }
+.gm-desk--crm > .gm-crm { flex: 1 1 auto; display: flex; flex-direction: column; }
+.gm-crm > * { flex: none; }
+.gm-crm > .gm-crm-list { flex: 1 1 0; min-height: 150px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 /* Новая заявка — плашка сверху по центру; ждёт 15 мин — красная */
 .gm-alert { left: 50%; top: var(--gm-headh, 112px); transform: translateX(-50%); z-index: 6; width: min(540px, calc(100% - 20px)); display: flex; align-items: center; gap: 12px; padding: 10px 36px 10px 12px; box-sizing: border-box;
   border-radius: 14px; border: 2px solid #ff9a3d; color: var(--gm-text); background: linear-gradient(180deg, rgba(40,22,10,.97), rgba(22,14,8,.97));
