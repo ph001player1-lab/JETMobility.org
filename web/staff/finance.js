@@ -57,7 +57,7 @@
       wsOnlyAll: false, groupOnlyAll: false, debtsAll: false, withheldAll: false, loansOpen: false, loansMsg: null,
       disc: null, discAll: false, discMsg: null, receipts: null, receiptsAll: false, ai: null, aiAll: false, aiPortalAll: false,
       recon: null, reconMsg: null, reconOpen: new Set(),
-      now: null, journal: null, jDay: null, jMode: 'feed', jOnlyBad: false, jType: 'all', jLoading: false
+      now: null, journal: null, jDay: null, jPicked: false, jMode: 'feed', jOnlyBad: false, jType: 'all', jLoading: false
     };
 
     // Даты и числа — всегда по-русски, время по Бангкоку
@@ -110,8 +110,8 @@
           api(`/finance/recon?from=${from}&to=${to}`).catch(() => null)]);
         st.data = data;
         st.recon = recon;
-        // Журнал денег: по умолчанию — последний день с отчётом бухгалтера (иначе вчера)
-        if (!st.jDay) st.jDay = recon?.days?.find((x) => x.report)?.day || bkk(Date.now() - DAY_MS);
+        // Журнал денег: по умолчанию — сегодня (пока день не выбрали сами)
+        if (!st.jPicked) st.jDay = bkk(Date.now());
         api('/finance/now').then((x) => { st.now = x; ctx.rerender(); }).catch(() => null);
         loadJournal();
         st.ai = ai;
@@ -878,7 +878,7 @@
         return true;
       }
       const jday = el.closest('[data-fin-jday]');
-      if (jday) { st.jDay = shiftDay(st.jDay, Number(jday.dataset.finJday)); loadJournal(); return true; }
+      if (jday) { st.jDay = shiftDay(st.jDay, Number(jday.dataset.finJday)); st.jPicked = true; loadJournal(); return true; }
       const jopt = el.closest('[data-fin-j]');
       if (jopt) {
         const [key, val] = jopt.dataset.finJ.split(':');
@@ -916,7 +916,7 @@
 
     function onChange(event) {
       const jdate = event.target.closest?.('[data-fin-jdate]');
-      if (jdate) { if (/^\d{4}-\d{2}-\d{2}$/.test(jdate.value)) { st.jDay = jdate.value; loadJournal(); } return true; }
+      if (jdate) { if (/^\d{4}-\d{2}-\d{2}$/.test(jdate.value)) { st.jDay = jdate.value; st.jPicked = true; loadJournal(); } return true; }
       const report = event.target.closest?.('[data-fin-recon-upload]');
       if (report) { uploadReport(report.files?.[0]); report.value = ''; return true; }
       const input = event.target.closest?.('[data-fin-cashbook]');

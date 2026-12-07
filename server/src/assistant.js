@@ -38,6 +38,7 @@ import { crmList } from './crm.js';
 import { moneyNow } from './game.js';
 import { proposeFix, proposalView, ProposalError } from './fleetProposals.js';
 import { stopwatch } from './metrics.js';
+import { translationsFor, STAFF_LANGS } from './chatTranslate.js';
 
 const HISTORY = 16;
 const MAX_ITER = 8;
@@ -516,7 +517,12 @@ export async function assistantLog(staff, req, res, url) {
   if (who) {
     const rows = q.of.all(who, 300).reverse();
     const list = viewAll(who, rows);
-    return sendJson(res, 200, { staff: who, name: names.get(who) || who, messages: list });
+    // Перевод на язык портала того, кто читает (как в переписке с клиентами): чего нет — переводится в фоне
+    const tl = url.searchParams.get('tl');
+    const tr = STAFF_LANGS.includes(tl)
+      ? { lang: tl, ...translationsFor(list.map((m) => ({ id: m.id, who: m.role === 'user' ? 'client' : 'bot', text: m.text })), tl, staff) }
+      : null;
+    return sendJson(res, 200, { staff: who, name: names.get(who) || who, messages: list, tr });
   }
   const dayStart = new Date(Date.parse(`${new Date(Date.now() + BKK_MS).toISOString().slice(0, 10)}T00:00:00+07:00`)).toISOString();
   const people = q.people.all(dayStart).map((p) => {

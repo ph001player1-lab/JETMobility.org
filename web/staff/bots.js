@@ -131,30 +131,61 @@
       return `<div class="toolbar bt-toolbar"><div class="chips">${filters}</div></div><p class="muted jr-small">${esc(t('bt.asTip'))}</p>${rows}`;
     }
 
-    async function openStaffLog(email) {
+    // Журнал разговора с Помощником: перевод на язык портала (как в переписке с клиентами)
+    const staffLog = { email: null, timer: null, tries: 0 };
+    async function openStaffLog(email, again = false) {
       let dlg = document.getElementById('bt-staff-dialog');
       if (!dlg) {
         dlg = document.createElement('dialog');
         dlg.id = 'bt-staff-dialog';
         dlg.className = 'sheet bt-sheet';
         document.body.append(dlg);
-        dlg.addEventListener('click', (e) => { if (e.target.closest('[data-bt-staff-close]')) dlg.close(); });
+        dlg.addEventListener('click', (e) => {
+          if (e.target.closest('[data-bt-staff-close]')) dlg.close();
+          if (e.target.closest('[data-bt-staff-tr]')) { st.trOn = !st.trOn; saveTr(st.trOn); openStaffLog(staffLog.email, true); }
+        });
+        dlg.addEventListener('close', () => { clearTimeout(staffLog.timer); staffLog.email = null; });
       }
-      const head = (name) => `<div class="sheet__head bt-head"><div><div class="muted">✨ ${esc(t('bt.asLog'))}</div><h2>${esc(name)}</h2></div>
+      clearTimeout(staffLog.timer);
+      if (!again) staffLog.tries = 0;
+      staffLog.email = email;
+      const trBtn = (tr) => {
+        const status = !st.trOn || !tr ? ''
+          : tr.error ? ` · <span class="muted">${esc(t(['ai_no_key', 'ai_limit'].includes(tr.error) ? 'bt.tr.noAi' : 'bt.tr.error'))}</span>`
+            : tr.pending ? ` · <span class="muted">${esc(t('bt.tr.pending'))}</span>` : '';
+        return `<div class="bt-head__state"><button type="button" class="link bt-tr-toggle" data-bt-staff-tr aria-pressed="${st.trOn}">🌐 ${esc(t(st.trOn ? 'bt.tr.on' : 'bt.tr.off'))}</button>${status}</div>`;
+      };
+      const head = (name, tr) => `<div class="sheet__head bt-head"><div><div class="muted">✨ ${esc(t('bt.asLog'))}</div><h2>${esc(name)}</h2>${trBtn(tr)}</div>
         <div class="bt-head__btns"><button type="button" class="icon-btn icon-btn--plain" data-bt-staff-close aria-label="${esc(t('bt.close'))}">×</button></div></div>`;
-      dlg.innerHTML = `<div class="sheet__body bt-sheet__body">${head(email)}<div class="bt-msgs"><p class="muted bt-empty">${esc(t('app.loading'))}</p></div></div>`;
+      if (!again) dlg.innerHTML = `<div class="sheet__body bt-sheet__body">${head(email, null)}<div class="bt-msgs"><p class="muted bt-empty">${esc(t('app.loading'))}</p></div></div>`;
       if (!dlg.open) dlg.showModal();
       try {
-        const r = await api(`/bots/assistant?staff=${encodeURIComponent(email)}`);
+        const r = await api(`/bots/assistant?staff=${encodeURIComponent(email)}${st.trOn ? `&tl=${uiLang()}` : ''}`);
+        if (staffLog.email !== email || !dlg.open) return;
+        const tr = st.trOn ? r.tr : null;
         const done = (d) => (d.type === 'task' ? t('as.task', { id: d.id }) : d.type === 'ticket' ? t('as.ticket', { id: d.id }) : t('as.comment', { id: d.id }));
+        const trOf = (m) => {
+          const v = tr?.translations?.[m.id];
+          return v ? `<div class="bt-msg__tr" lang="${esc(tr.lang)}">🌐 ${esc(v).replace(/\n/g, '<br>')}</div>` : '';
+        };
         const bubbles = r.messages.map((m) => `<div class="bt-msg ${m.role === 'user' ? 'bt-msg--client' : 'bt-msg--bot'}">
             <div class="bt-msg__meta">${esc(m.role === 'user' ? `🧑‍💼 ${r.name}` : `✨ ${t('as.title')}`)} · ${esc(when(m.at))}</div>
-            <div class="bt-msg__text">${m.image ? '📷 ' : ''}${esc(m.text).replace(/\n/g, '<br>')}${m.done?.length ? `<br><span class="muted">→ ${esc(m.done.map(done).join(', '))}</span>` : ''}</div></div>`).join('');
-        dlg.innerHTML = `<div class="sheet__body bt-sheet__body">${head(r.name)}<div class="bt-msgs">${bubbles || `<p class="muted bt-empty">${esc(t('bt.noMessages'))}</p>`}</div></div>`;
+            <div class="bt-msg__text">${m.image ? '📷 ' : ''}${esc(m.text).replace(/\n/g, '<br>')}${m.done?.length ? `<br><span class="muted">→ ${esc(m.done.map(done).join(', '))}</span>` : ''}</div>
+            ${trOf(m)}</div>`).join('');
+        const old = dlg.querySelector('.bt-msgs');
+        const atEnd = !again || !old || old.scrollHeight - old.scrollTop - old.clientHeight < 60;
+        const keep = old ? old.scrollTop : 0;
+        dlg.innerHTML = `<div class="sheet__body bt-sheet__body">${head(r.name, tr)}<div class="bt-msgs">${bubbles || `<p class="muted bt-empty">${esc(t('bt.noMessages'))}</p>`}</div></div>`;
         const box = dlg.querySelector('.bt-msgs');
-        box.scrollTop = box.scrollHeight;
+        box.scrollTop = atEnd ? box.scrollHeight : keep;
+        // Перевод идёт в фоне — заберём его через несколько секунд (не дольше минуты)
+        if (tr?.pending && !tr.error && staffLog.tries < 12) {
+          staffLog.tries += 1;
+          staffLog.timer = setTimeout(() => { if (dlg.open && staffLog.email === email) openStaffLog(email, true); }, 5000);
+        }
       } catch {
-        dlg.querySelector('.bt-msgs').innerHTML = `<p class="md-status is-error">${esc(t('bt.failed'))}</p>`;
+        const box = dlg.querySelector('.bt-msgs');
+        if (box && !again) box.innerHTML = `<p class="md-status is-error">${esc(t('bt.failed'))}</p>`;
       }
     }
 
