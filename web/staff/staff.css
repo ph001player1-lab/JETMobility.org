@@ -2019,6 +2019,7 @@ section > .gm-awayline { margin-top: 4px; }
 .gm-crmc:hover { background: rgba(255,255,255,.06); }
 .gm-crmc.gm-hotc { box-shadow: inset 3px 0 0 #ff5a4a; }
 .gm-crmc1, .gm-crmc2 { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.gm-crmc1 > b { flex: none; white-space: nowrap; }   /* номер заявки не переносится («№4 / 7») */
 .gm-crmc1 > small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gm-muted); }
 .gm-crmc1 .gm-pill { margin: 0; flex: none; font-size: 10.5px; padding: 1px 6px; }
 .gm-sp { flex: 1; }
@@ -2033,7 +2034,7 @@ section > .gm-awayline { margin-top: 4px; }
 .gm-desk--crm > * { flex: none; }
 .gm-desk--crm > .gm-crm { flex: 1 1 auto; display: flex; flex-direction: column; }
 .gm-crm > * { flex: none; }
-.gm-crm > .gm-crm-list { flex: 1 1 0; min-height: 150px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.gm-crm > .gm-crm-list { flex: 1 1 0; min-height: 96px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 /* Новая заявка — плашка сверху по центру; ждёт 15 мин — красная */
 .gm-alert { left: 50%; top: var(--gm-headh, 112px); transform: translateX(-50%); z-index: 6; width: min(540px, calc(100% - 20px)); display: flex; align-items: center; gap: 12px; padding: 10px 36px 10px 12px; box-sizing: border-box;
   border-radius: 14px; border: 2px solid #ff9a3d; color: var(--gm-text); background: linear-gradient(180deg, rgba(40,22,10,.97), rgba(22,14,8,.97));
