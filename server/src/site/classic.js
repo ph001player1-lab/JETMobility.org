@@ -12,6 +12,10 @@
 import { SITE_LANGS } from './texts.js';
 import { siteSourceCode } from '../marketing.js';
 import { kbSite } from '../kb.js';
+import { DELIVERY_THB } from '../publicApi.js';
+import { TIER_LABELS, tierIndex } from '../pricing.js';
+import { todayIso } from '../dates.js';
+import { addDaysIso } from '../util.js';
 import { pagePath, langPrefix, CATEGORY_BY_TYPE, slugify } from './urls.js';
 import {
   NAV_KEY, esc, icon, isFullPhoto, waLink, tgLink, head, SPRITE, LOCK, crumbs, search,
@@ -435,30 +439,82 @@ ${reviews()}`;
   return layout(ctx, categoryMeta(ctx, data, type, category), main);
 }
 
-/** Бордовая таблица цен, как на старом сайте: ступени по дням, строки — сезоны */
-function priceBlock(ctx, item, tariffs) {
+/* ------------------------------------- Цена на даты (страница модели) */
+
+// Высота самого высокого столбика «ступеней», px; остальные — по цене относительно него
+const STAIR_PX = 140;
+const nf = (n) => new Intl.NumberFormat('en-US').format(n);
+// В блоке цены — как в расчёте (site.js): «10,000 ฿»
+const thb = (n) => `${nf(n)} ฿`;
+const inRange = (md, r) => (r.from <= r.to ? r.from <= md && md <= r.to : md >= r.from || md <= r.to);
+
+/**
+ * «Ступени» сезона: 5 столбиков — цена за сутки по длине аренды (чем дольше, тем ниже),
+ * «฿ за сутки» — один раз в заголовке. Все сезоны в разметке (видны поисковикам), на экране —
+ * один: сезон дня получения, другие — кнопками. Высота — от самой высокой цены модели.
+ */
+function stepsBlock(ctx, tariffs, current, tier) {
   const { lang, t } = ctx;
-  if (!tariffs.length) return `<p class="cl-muted">${esc(t('model.noPrices'))}</p>`;
-  const heads = [1, 2, 3, 4, 5].map((i) => `<th scope="col">${esc(t(`tier.${i}`))}</th>`).join('');
-  const rows = tariffs.map((s) => {
-    const label = s.key ? t(`season.${s.key}`) : s.name;
+  const max = Math.max(...tariffs.flatMap((s) => s.tiers.filter(Boolean)));
+  const chips = tariffs.map((s, i) => `<button class="cl-chip" type="button" data-season-chip="${i}" data-name="${esc(s.name)}" aria-pressed="${i === current}"><i class="cl-dot" style="background:${esc(s.color)}"></i>${esc(s.key ? t(`season.${s.key}`) : s.name)}</button>`).join('');
+  const seasons = tariffs.map((s, i) => {
     const ranges = s.ranges.map((r) => `${dayMonth(lang, r.from)} – ${dayMonth(lang, r.to)}`).join(', ');
-    const cells = s.tiers.map((price) => `<td>${price ? esc(t('cl.perDay', { price: baht(price) })) : '—'}</td>`).join('');
-    return `<tr><th scope="row">${esc(label)}<small>${esc(ranges)}</small></th>${cells}</tr>`;
-  }).join('\n              ');
-  const deposits = tariffs.map((s) => s.deposit).filter(Boolean);
+    const bars = s.tiers.map((price, j) => `
+              <div class="cl-st${j === tier ? ' is-on' : ''}" data-tier="${j}">
+                <em>${esc(t('steps.yours'))}</em>
+                <b>${price ? nf(price) : '—'}</b>
+                <i style="height:${price ? Math.max(8, Math.round((price / max) * STAIR_PX)) : 4}px"></i>
+                <small>${TIER_LABELS[j]}</small>
+              </div>`).join('');
+    return `
+            <div class="cl-steps__season" data-season="${i}"${i === current ? '' : ' hidden'}>
+              <p class="cl-steps__dates">${esc(ranges)}</p>
+              <div class="cl-stairs">${bars}
+              </div>
+              <p class="cl-steps__unit">${esc(t('steps.unit'))}</p>
+              <div class="cl-steps__facts">
+                ${s.deposit ? `<span>${t('steps.deposit', { amount: `<b>${thb(s.deposit)}</b>` })}</span>` : ''}
+                <span>${t('steps.delivery', { price: `<b>${thb(DELIVERY_THB)}</b>` })}</span>
+              </div>
+            </div>`;
+  }).join('');
   return `
-        <div class="cl-prices__wrap">
-          <table class="cl-prices">
-            <caption>${esc(t('model.pricesCaption', { model: item.model }))}</caption>
-            <thead><tr><th scope="col">${esc(t('model.season'))}</th>${heads}</tr></thead>
-            <tbody>
-              ${rows}
-            </tbody>
-          </table>
+          <div class="cl-steps">
+            <div class="cl-steps__head"><h3>${esc(t('steps.title'))}</h3><span>${esc(t('steps.lead'))}</span></div>
+            <div class="cl-chips" role="group" aria-label="${esc(t('steps.seasons'))}">${chips}</div>${seasons}
+          </div>`;
+}
+
+/**
+ * Цена на ваши даты: слева «ступени» сезона, справа карточка расчёта — даты, итог, сезоны
+ * по дням, доставка (привезти / забрать, за каждую поездку), залог, «Забронировать на эти даты».
+ * Считает сервер тем же кодом, что калькулятор портала (GET /api/public/quote, site.js).
+ */
+function priceBlock(ctx, item, tariffs) {
+  const { t } = ctx;
+  if (!tariffs.length) return `<p class="cl-muted">${esc(t('model.noPrices'))}</p>`;
+  // Без скрипта и до первого расчёта: получение завтра, неделя (как в окне брони)
+  const from = addDaysIso(todayIso(), 1);
+  const days = 8;
+  const current = Math.max(0, tariffs.findIndex((s) => s.ranges.some((r) => inRange(from.slice(5), r))));
+  const trip = `<b>+${thb(DELIVERY_THB)}</b>`;
+  return `
+        <div class="cl-calc" data-calc data-model="${esc(item.model)}" data-type="${esc(item.type)}" data-delivery="${DELIVERY_THB}">
+          ${stepsBlock(ctx, tariffs, current, tierIndex(days))}
+          <form class="cl-calc__box" novalidate>
+            <div class="cl-calc__dates">
+              <label><span>${esc(t('search.pickup'))}</span><input type="date" name="from" required /></label>
+              <label><span>${esc(t('search.return'))}</span><input type="date" name="to" required /></label>
+            </div>
+            <p class="cl-calc__hint">${esc(t('calc.hours'))}</p>
+            <div class="cl-calc__out" aria-live="polite"></div>
+            <label class="cl-calc__opt"><input type="checkbox" name="deliverTo" /><span>${esc(t('calc.deliverTo'))}</span>${trip}</label>
+            <label class="cl-calc__opt"><input type="checkbox" name="deliverBack" /><span>${esc(t('calc.deliverBack'))}</span>${trip}</label>
+            <p class="cl-calc__deposit" hidden></p>
+            <button class="cl-btn cl-calc__book" type="button" data-book="${esc(item.model)}" data-type="${esc(item.type)}">${esc(t('calc.book'))}</button>
+          </form>
         </div>
-        ${deposits.length ? `<p class="cl-prices__deposit">${esc(t('model.deposit', { amount: baht(Math.min(...deposits)) }))}</p>` : ''}
-        <p class="cl-muted">${esc(t('model.pricesLead'))} ${esc(t('model.note'))}</p>`;
+        <p class="cl-muted cl-calc__note">${esc(t('calc.note'))}</p>`;
 }
 
 export function renderModel(ctx, data, item, tariffs) {
@@ -476,7 +532,7 @@ export function renderModel(ctx, data, item, tariffs) {
             <h1><b>${esc(make)}</b>${name ? ` <span>${esc(name)}</span>` : ''}</h1>
             ${item.soldOut
               ? `<div class="cl-model__soldout"><b>${esc(t('model.soldOut'))}</b><p>${esc(t('model.soldOutText'))}</p></div>`
-              : `<p class="cl-model__from">${item.priceFrom ? esc(t('cl.from', { price: baht(item.priceFrom) })) : esc(t('card.ask'))}</p>`}
+              : `<p class="cl-model__from">${item.priceFrom ? esc(t('cl.from', { price: baht(item.priceFrom) })) : esc(t('card.ask'))}${tariffs.length ? ` <a class="cl-model__calc" href="#prices">${esc(t('calc.jump'))}</a>` : ''}</p>`}
             ${descOf(ctx, item) ? `<p class="cl-model__spec">${ICON_SPEC}<span>${esc(descOf(ctx, item))}</span></p>` : ''}
             <p class="cl-model__lead">${esc(t(`model.lead.${type}`, { model: item.model }))}</p>
             <div class="cl-model__actions">
@@ -494,7 +550,7 @@ export function renderModel(ctx, data, item, tariffs) {
 ${item.soldOut ? '' : `
     <section class="cl-section" id="prices">
       <div class="cl-wrap">
-        <div class="cl-head" data-reveal><h2>${esc(t('model.prices'))}</h2></div>
+        <div class="cl-head" data-reveal><h2>${esc(t('calc.title'))}</h2></div>
         ${priceBlock(ctx, item, tariffs)}
       </div>
     </section>`}

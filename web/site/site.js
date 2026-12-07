@@ -5,6 +5,8 @@
  * Страницы, тексты и каталог собирает сервер (server/src/site) — скрипт
  * добавляет то, что зависит от действий посетителя:
  * - подбор по датам: GET /api/public/availability;
+ * - калькулятор на странице модели: GET /api/public/quote (тот же расчёт, что
+ *   в портале), «ступени» сезона, доставка, даты идут дальше — в окно брони;
  * - окно брони и форма «Contact us»: POST /api/public/request → рабочая
  *   группа в Telegram с кнопками Take / Can't (с пометкой языка клиента);
  * - данные моделей для окна брони: GET /api/public/catalog.
@@ -39,7 +41,9 @@
     catalog: new Map(),
     search: null,
     results: null,
-    booking: null
+    booking: null,
+    // Карточка расчёта на странице модели: { preset(), setDates(from, to) }
+    calc: null
   };
 
   /* ---------------------------------------------------------------- Языки */
@@ -211,10 +215,10 @@
     const n = /^royal enfield/i.test(option.model) ? 2 : 1;
     const href = modelUrl(info);
     const baht = (v) => `${new Intl.NumberFormat('en-US').format(v)}฿`;
+    // Итог за выбранные даты — крупно, ниже срок и ≈ цена за сутки (без дат карточки — «от …»)
     const price = option.price?.total
-      ? `<li>${ICON_PRICE}<span>${esc(t('cl.perDay', { price: baht(option.price.perDay) }))}</span></li>`
+      ? `<li class="cl-card__quote">${ICON_PRICE}<span><b>${esc(money(option.price.total))}</b><small>${esc(daysText(search.days))} · ≈ ${esc(t('cl.perDay', { price: baht(option.price.perDay) }))}</small></span></li>`
       : `<li>${ICON_PRICE}<span>${option.price?.fromPerDay ? esc(t('cl.from', { price: baht(option.price.fromPerDay) })) : esc(t('card.ask'))}</span></li>`;
-    const total = option.price?.total ? `<li class="cl-card__total">${t('card.total', { total: money(option.price.total), days: esc(daysText(search.days)) })}</li>` : '';
     const photo = info.photo
       ? `<img src="${esc(info.photo)}" alt="${esc(option.model)}" loading="lazy" width="320" height="220" data-icon="${TYPE_ICON[info.type] || '🚘'}" />`
       : `<span class="vcard__placeholder" aria-hidden="true">${TYPE_ICON[info.type] || '🚘'}</span>`;
@@ -222,7 +226,7 @@
       <article class="cl-card">
         <${href ? `a href="${esc(href)}"` : 'div'} class="cl-card__media${isFullPhoto(info.photo) ? ' is-photo' : ''}"><span class="badge badge--free">${esc(t('badge.dates'))}</span>${photo}</${href ? 'a' : 'div'}>
         <h3 class="cl-card__title">${href ? `<a href="${esc(href)}">` : '<span>'}<b>${esc(words.slice(0, n).join(' '))}</b> <span>${esc(words.slice(n).join(' ')) || '&nbsp;'}</span>${href ? '</a>' : '</span>'}</h3>
-        <ul class="cl-card__pills">${descOf(info) ? `<li>${ICON_SPEC}<span>${esc(descOf(info))}</span></li>` : '<li class="is-empty" aria-hidden="true"></li>'}${price}${total}</ul>
+        <ul class="cl-card__pills">${descOf(info) ? `<li>${ICON_SPEC}<span>${esc(descOf(info))}</span></li>` : '<li class="is-empty" aria-hidden="true"></li>'}${price}</ul>
         <div class="cl-card__actions">
           <button class="cl-btn cl-btn--dark" type="button" data-book="${esc(option.model)}" data-type="${esc(search.type)}">${esc(t('card.book'))}</button>
           <a class="cl-btn cl-btn--wa cl-btn--round" href="${esc(waLink(waText))}" target="_blank" rel="noopener" aria-label="WhatsApp" title="WhatsApp">${icon('wa', 22)}</a>
@@ -264,6 +268,28 @@
 
   const todayIso = () => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
   const addDays = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+  const daysBetween = (from, to) => Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS) + 1;
+  const isIso = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+
+  // Даты, выбранные один раз (подбор, калькулятор, окно брони), идут дальше — на
+  // страницу модели и в «Забронировать»; помним 3 дня, прошедшие не предлагаем
+  const DATES_KEY = 'jm_dates';
+  function savedDates() {
+    try {
+      const d = JSON.parse(localStorage.getItem(DATES_KEY) || 'null');
+      if (d && isIso(d.from) && isIso(d.to) && d.from >= todayIso() && d.to > d.from && Date.now() - d.at < 3 * DAY_MS) return { from: d.from, to: d.to };
+    } catch { /* без памяти — даты по умолчанию */ }
+    return null;
+  }
+  function saveDates(from, to) {
+    if (!isIso(from) || !isIso(to) || to <= from) return;
+    try { localStorage.setItem(DATES_KEY, JSON.stringify({ from, to, at: Date.now() })); } catch { /* только эта страница */ }
+  }
+  // Как в окне брони: получение завтра, возврат через неделю
+  function defaultDates() {
+    const from = addDays(todayIso(), 1);
+    return { from, to: addDays(from, 7) };
+  }
 
   function setupDateInputs(fromInput, toInput, from, to) {
     fromInput.min = todayIso();
@@ -299,13 +325,14 @@
   function bindSearch() {
     const form = $('#search-form');
     if (!form) return; // на странице «не найдено» подбора нет
-    const start = addDays(todayIso(), 1);
-    setupDateInputs(form.from, form.to, start, addDays(start, 7));
+    const start = savedDates() || defaultDates();
+    setupDateInputs(form.from, form.to, start.from, start.to);
 
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const button = $('button[type="submit"]', form);
       const search = { type: form.type.value, from: form.from.value, to: form.to.value };
+      saveDates(search.from, search.to);
       $('#results').hidden = false;
       state.results = { search, models: null, error: null };
       renderResults();
@@ -330,6 +357,145 @@
     });
   }
 
+  /* ------------------------------------ Калькулятор на странице модели */
+
+  // Верхние границы ступеней прайса (дней) — как в server/src/pricing.js
+  const TIER_MAX = [2, 6, 13, 27, Infinity];
+  const TIER_TEXT = ['1–2', '3–6', '7–13', '14–27', '28+'];
+
+  function bindCalc() {
+    const box = $('[data-calc]');
+    if (!box) return;
+    const form = $('.cl-calc__box', box);
+    const out = $('.cl-calc__out', box);
+    const depositLine = $('.cl-calc__deposit', box);
+    const book = $('.cl-calc__book', box);
+    const model = box.dataset.model;
+    const deliveryThb = Number(box.dataset.delivery) || 0;
+    const chips = [...box.querySelectorAll('[data-season-chip]')];
+    const panels = [...box.querySelectorAll('.cl-steps__season')];
+    let last = null;
+    let timer = null;
+    let seq = 0;
+    // Сезон выбрали кнопкой — не переключаем его сами, пока не сменят дату получения
+    let picked = false;
+
+    const trips = () => [form.deliverTo.checked && 'to', form.deliverBack.checked && 'back'].filter(Boolean);
+
+    function showSeason(index) {
+      chips.forEach((chip, i) => chip.setAttribute('aria-pressed', String(i === index)));
+      panels.forEach((panel, i) => { panel.hidden = i !== index; });
+    }
+
+    function markTier(days) {
+      const tier = TIER_MAX.findIndex((max) => days <= max);
+      box.querySelectorAll('.cl-st').forEach((el) => el.classList.toggle('is-on', Number(el.dataset.tier) === tier));
+    }
+
+    const seasonName = (p) => (p.key && DICT.en[`season.${p.key}`] ? t(`season.${p.key}`) : p.name);
+    const span = (p) => (p.days === 1 ? niceDate(p.from) : `${niceDate(p.from)} – ${niceDate(p.to)}`);
+
+    function render() {
+      if (!last) return;
+      if (last.error) {
+        out.innerHTML = `<p class="cl-calc__err">${esc(last.error)}</p>`;
+        depositLine.hidden = true;
+        book.disabled = true;
+        return;
+      }
+      book.disabled = false;
+      const { data } = last;
+      const status = `<p class="cl-calc__status ${data.free ? 'is-ok' : 'is-warn'}">${esc(t(data.free ? 'calc.free' : 'calc.busy'))}</p>`;
+      const q = data.quote;
+      if (!q) {
+        out.innerHTML = `${status}<p class="cl-calc__ask">${esc(t('calc.noPrice'))}</p>`;
+        depositLine.hidden = true;
+        return;
+      }
+      const extra = trips().length * deliveryThb;
+      const rows = q.parts.map((p) => `
+        <li><i class="cl-dot" style="background:${esc(p.color)}"></i><span>${esc(span(p))}</span><b>${esc(money(p.sum))}</b>
+          <small>${esc(seasonName(p))} · ${esc(daysText(p.days))} × ${esc(money(p.price))}</small></li>`).join('');
+      const tripRows = trips().map((d) => `
+        <li><i class="cl-dot cl-dot--trip"></i><span>${esc(t(d === 'to' ? 'calc.deliverTo' : 'calc.deliverBack'))}</span><b>${esc(money(deliveryThb))}</b></li>`).join('');
+      out.innerHTML = `${status}
+        <div class="cl-calc__total">
+          <span>${esc(t('calc.days', { days: daysText(data.days), tier: TIER_TEXT[q.tier] }))}</span>
+          <b>${esc(money(q.total + extra))}</b>
+          <span>${esc(t('calc.perDay', { price: money(q.perDay) }))}${extra ? ` · ${esc(t('calc.withDelivery'))}` : ''}</span>
+        </div>
+        <div class="cl-calc__bar" aria-hidden="true">${q.parts.map((p) => `<i style="flex:${p.days};background:${esc(p.color)}"></i>`).join('')}</div>
+        <ul class="cl-calc__parts">${rows}${tripRows}</ul>`;
+      depositLine.hidden = !q.deposit;
+      depositLine.textContent = q.deposit ? t('calc.deposit', { amount: money(q.deposit) }) : '';
+    }
+
+    function recalc() {
+      clearTimeout(timer);
+      const from = form.from.value;
+      const to = form.to.value;
+      let error = null;
+      if (!isIso(from) || !isIso(to)) error = 'invalid_dates';
+      else if (from < todayIso()) error = 'date_past';
+      else if (to <= from) error = 'date_order';
+      else if (daysBetween(from, to) > 366) error = 'too_long';
+      if (error) {
+        seq += 1;
+        box.classList.remove('is-busy');
+        last = { error: t(`err.${error}`) };
+        render();
+        return;
+      }
+      saveDates(from, to);
+      markTier(daysBetween(from, to));
+      box.classList.add('is-busy');
+      const my = ++seq;
+      timer = setTimeout(async () => {
+        try {
+          const data = await api(`/quote?model=${encodeURIComponent(model)}&from=${from}&to=${to}`);
+          if (my !== seq) return;
+          last = { data };
+          if (!picked) {
+            const i = chips.findIndex((chip) => chip.dataset.name === data.season);
+            if (i >= 0) showSeason(i);
+          }
+        } catch (err) {
+          if (my !== seq) return;
+          last = { error: errorText(err, 'calc.fail') };
+        }
+        box.classList.remove('is-busy');
+        render();
+      }, 250);
+    }
+
+    const start = savedDates() || defaultDates();
+    setupDateInputs(form.from, form.to, start.from, start.to);
+    form.from.addEventListener('change', () => { picked = false; recalc(); });
+    form.to.addEventListener('change', recalc);
+    form.addEventListener('submit', (e) => e.preventDefault());
+    form.deliverTo.addEventListener('change', render);
+    form.deliverBack.addEventListener('change', render);
+    box.addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-season-chip]');
+      if (!chip) return;
+      picked = true;
+      showSeason(Number(chip.dataset.seasonChip));
+    });
+
+    state.calc = {
+      preset: () => ({ from: form.from.value, to: form.to.value, delivery: trips(), deliveryThb }),
+      setDates(from, to) {
+        if (!isIso(from) || !isIso(to) || (from === form.from.value && to === form.to.value)) return;
+        form.from.value = from;
+        form.to.min = addDays(from, 1);
+        form.to.value = to;
+        picked = false;
+        recalc();
+      }
+    };
+    recalc();
+  }
+
   /* --------------------------------------------------------- Бронирование */
 
   const dialog = $('#book-dialog');
@@ -348,9 +514,16 @@
     updateEstimate();
   }
 
-  function openBooking(model, typeHint) {
+  /** preset — из карточки расчёта: { from, to, delivery: ['to', 'back'], deliveryThb } */
+  function openBooking(model, typeHint, preset = null) {
     const info = state.catalog.get(model) || { model, type: typeHint };
-    state.booking = { model, type: info.type || typeHint, openedAt: Date.now() };
+    state.booking = {
+      model,
+      type: info.type || typeHint,
+      openedAt: Date.now(),
+      delivery: preset?.delivery || [],
+      deliveryThb: preset?.deliveryThb || 0
+    };
 
     $('#book-title').textContent = model;
     const photo = $('#book-photo');
@@ -358,8 +531,8 @@
     photo.classList.toggle('is-photo', isFullPhoto(info.photo));
     if (info.photo) photo.src = info.photo;
 
-    const from = state.search?.from || addDays(todayIso(), 1);
-    const to = state.search?.to || addDays(from, 7);
+    const dates = (preset?.from && preset.to > preset.from ? preset : null) || state.search || savedDates() || defaultDates();
+    const { from, to } = dates;
     bookForm.from.value = from;
     bookForm.to.value = to;
     bookForm.from.min = todayIso();
@@ -409,7 +582,9 @@
             box.textContent = similar ? `${t('est.busy')} ${t('est.similar', { list: similar })}` : t('est.none');
           }
         } else if (option.price?.total) {
-          box.textContent = t('est.price', { perDay: money(option.price.perDay), total: money(option.price.total), days: daysText(data.days) });
+          const trips = state.booking.delivery.length * state.booking.deliveryThb;
+          box.textContent = t('est.price', { perDay: money(option.price.perDay), total: money(option.price.total), days: daysText(data.days) })
+            + (trips ? t('est.delivery', { amount: money(trips) }) : '');
         } else {
           box.textContent = t('est.ok', { days: daysText(data.days) });
         }
@@ -428,20 +603,26 @@
   function bindBooking() {
     document.addEventListener('click', (e) => {
       const book = e.target.closest('[data-book]');
-      if (book) openBooking(book.dataset.book, book.dataset.type);
+      if (book) openBooking(book.dataset.book, book.dataset.type, book.closest('[data-calc]') && state.calc ? state.calc.preset() : null);
       if (e.target.closest('[data-close]')) dialog.close();
     });
     dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
 
+    // Новые даты в окне брони — запомнить и показать в карточке расчёта на странице
+    const datesChanged = () => {
+      saveDates(bookForm.from.value, bookForm.to.value);
+      state.calc?.setDates(bookForm.from.value, bookForm.to.value);
+      updateWaLink();
+      updateEstimate();
+    };
     bookForm.from.addEventListener('change', () => {
       if (bookForm.from.value) {
         bookForm.to.min = addDays(bookForm.from.value, 1);
         if (!bookForm.to.value || bookForm.to.value <= bookForm.from.value) bookForm.to.value = addDays(bookForm.from.value, 7);
       }
-      updateWaLink();
-      updateEstimate();
+      datesChanged();
     });
-    bookForm.to.addEventListener('change', () => { updateWaLink(); updateEstimate(); });
+    bookForm.to.addEventListener('change', datesChanged);
 
     bookForm.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -459,6 +640,8 @@
           to: bookForm.to.value,
           lang: state.lang,
           refs: REFS,
+          // Доставка из карточки расчёта: привезти / забрать в конце
+          delivery: state.booking.delivery,
           website: bookForm.website.value,
           // Сколько заполняли форму: мгновенная отправка — признак робота
           ms: Date.now() - (state.booking.openedAt || PAGE_OPENED_AT)
@@ -610,6 +793,7 @@
 
   bindHeader();
   bindSearch();
+  bindCalc();
   bindBooking();
   bindContact();
   bindReveal();

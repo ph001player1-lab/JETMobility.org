@@ -450,22 +450,79 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
   .gal__thumb { flex-basis: 74px; }
 }
 
-/* Бордовая таблица цен */
-.cl-prices__wrap { overflow-x: auto; background: var(--maroon); }
-.cl-prices { width: 100%; min-width: 760px; border-collapse: collapse; }
-.cl-prices caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-.cl-prices th, .cl-prices td { padding: 28px 18px; text-align: center; white-space: nowrap; }
-.cl-prices thead th { font: 600 26px var(--font); }
-.cl-prices thead th:first-child { font-size: 16px; color: #d8c4bd; text-align: left; }
-.cl-prices tbody th { text-align: left; font: 600 18px var(--font); }
-.cl-prices tbody th small { display: block; margin-top: 4px; font: 400 13px var(--font); color: #d8c4bd; }
-.cl-prices td { font: 700 26px var(--font); }
-.cl-prices tbody tr + tr th, .cl-prices tbody tr + tr td { border-top: 1px solid rgba(255, 255, 255, .12); }
-.cl-prices__deposit { margin: 18px 0 6px; font: 700 18px var(--font); }
+/* Цена на даты (страница модели): слева «ступени» сезона, справа карточка расчёта.
+   На телефоне карточка расчёта — первой: клиенту важнее итог за его даты */
+.cl-calc { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+.cl-steps, .cl-calc__box { border-radius: 16px; padding: 24px; }
+.cl-steps { background: var(--bg-2); border: 1px solid var(--line); }
+.cl-calc__box { margin: 0; background: var(--maroon); }
+.cl-steps__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-bottom: 16px; }
+.cl-steps__head h3 { font: 700 22px var(--font); }
+.cl-steps__head span { color: var(--muted); font-size: 14px; }
+.cl-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.cl-chip {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border: 1px solid rgba(255, 255, 255, .22);
+  border-radius: 999px; background: transparent; color: var(--text); font: 600 14px var(--font); cursor: pointer;
+}
+.cl-chip[aria-pressed="true"] { background: #fff; color: #0b0f14; border-color: #fff; }
+.cl-chip:focus-visible, .cl-calc__book:focus-visible, .cl-calc__opt input:focus-visible { outline: 2px solid var(--dot); outline-offset: 2px; }
+.cl-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.cl-steps__dates { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
+.cl-stairs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; align-items: end; }
+.cl-st { display: flex; flex-direction: column; justify-content: flex-end; min-width: 0; text-align: center; }
+.cl-st em { display: flex; align-items: flex-end; justify-content: center; min-height: 2.6em; font: normal 700 12px/1.2 var(--font); color: var(--accent-text, #f0a08f); visibility: hidden; }
+.cl-st.is-on em { visibility: visible; }
+.cl-st b { margin: 4px 0 6px; font: 700 18px var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cl-st i { display: block; border-radius: 8px 8px 3px 3px; background: rgba(255, 255, 255, .16); transition: background .2s; }
+.cl-st.is-on i { background: var(--dot); }
+.cl-st small { margin-top: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.cl-st.is-on small { color: var(--text); font-weight: 600; }
+.cl-steps__unit { margin: 4px 0 0; text-align: center; font-size: 13px; color: var(--muted); }
+.cl-steps__facts {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; margin-top: 16px; padding-top: 14px;
+  border-top: 1px solid var(--line); color: var(--muted); font-size: 14px;
+}
+.cl-steps__facts b { color: var(--text); }
+.cl-calc__dates { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.cl-calc__dates label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; color: rgba(255, 255, 255, .78); }
+.cl-calc__dates input {
+  width: 100%; min-height: 48px; padding: 10px; border: 1px solid rgba(255, 255, 255, .22); border-radius: 10px;
+  background: rgba(0, 0, 0, .35); color: var(--text); font: 600 16px var(--font); color-scheme: dark;
+}
+.cl-calc__hint { margin: 10px 0 16px; font-size: 13px; color: rgba(255, 255, 255, .72); }
+.cl-calc__out { min-height: 120px; transition: opacity .2s; }
+.cl-calc.is-busy .cl-calc__out { opacity: .55; }
+.cl-calc__status { margin: 0 0 10px; font-size: 14px; font-weight: 600; }
+.cl-calc__status.is-ok { color: #86efac; }
+.cl-calc__status.is-warn { color: #fcd34d; }
+.cl-calc__err { margin: 0; color: #fca5a5; font-weight: 600; }
+.cl-calc__ask { margin: 0 0 12px; }
+.cl-calc__total { display: grid; gap: 2px; margin-bottom: 12px; }
+.cl-calc__total span { font-size: 14px; color: rgba(255, 255, 255, .75); }
+.cl-calc__total b { font: 700 clamp(34px, 4vw, 44px)/1.08 var(--font); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.cl-calc__bar { display: flex; gap: 2px; height: 10px; margin-bottom: 12px; border-radius: 5px; overflow: hidden; }
+.cl-calc__bar i { display: block; min-width: 4px; }
+.cl-calc__parts { list-style: none; display: grid; gap: 8px; margin: 0 0 10px; padding: 0; font-size: 14px; }
+.cl-calc__parts li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 10px; align-items: baseline; }
+.cl-calc__parts .cl-dot { align-self: center; }
+.cl-calc__parts b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cl-calc__parts small { grid-column: 2 / -1; color: rgba(255, 255, 255, .7); font-size: 13px; }
+.cl-dot--trip { background: #fff; }
+.cl-calc__opt { display: flex; align-items: center; gap: 10px; padding: 12px 0; border-top: 1px solid rgba(255, 255, 255, .14); font-size: 15px; cursor: pointer; }
+.cl-calc__opt input { width: 20px; height: 20px; flex: none; margin: 0; accent-color: var(--dot); }
+.cl-calc__opt b { margin-left: auto; white-space: nowrap; }
+.cl-calc__deposit { margin: 0; padding: 12px 0 0; border-top: 1px solid rgba(255, 255, 255, .14); font-size: 14px; color: rgba(255, 255, 255, .82); }
+.cl-calc__book { width: 100%; margin-top: 14px; background: var(--red); color: var(--on-accent, #fff); font-size: 17px; }
+.cl-calc__book:disabled { opacity: .5; cursor: not-allowed; filter: none; }
+.cl-calc__note { margin: 16px 0 0; max-width: 880px; font-size: 14px; }
+.cl-model__calc { margin-left: 10px; font-size: 16px; font-weight: 600; color: var(--accent-text, #f0a08f); white-space: nowrap; }
+@media (max-width: 960px) { .cl-calc { grid-template-columns: 1fr; } .cl-calc__box { order: -1; } }
 @media (max-width: 640px) {
-  .cl-prices { min-width: 560px; }
-  .cl-prices th, .cl-prices td { padding: 16px 10px; }
-  .cl-prices thead th, .cl-prices td { font-size: 17px; }
+  .cl-steps, .cl-calc__box { padding: 18px 14px; }
+  .cl-stairs { gap: 5px; }
+  .cl-st b { font-size: 14px; }
+  .cl-st small { font-size: 12px; }
+  .cl-steps__head h3 { font-size: 19px; }
 }
 
 /* --- Подбор по датам и результаты (те же элементы, что в новом дизайне) --- */
@@ -513,6 +570,11 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
 @keyframes cl-shimmer { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
 .cl-card__total { margin: -2px 0 10px; text-align: center; color: var(--soft); font-size: 14px; }
 .cl-card__total b { color: var(--text); }
+/* Подбор по датам: итог за даты крупно, ниже срок и ≈ цена за сутки */
+.cl-card__pills li.cl-card__quote { padding-top: 6px; padding-bottom: 6px; }
+.cl-card__quote span { display: grid; gap: 1px; }
+.cl-card__quote b { font: 700 20px var(--font); font-variant-numeric: tabular-nums; }
+.cl-card__quote small { font-size: 12px; line-height: 1.3; color: var(--soft); }
 @media (max-width: 640px) {
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 12px; }
   .grid .cl-card__actions { gap: 4px; }

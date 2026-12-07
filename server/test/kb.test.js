@@ -15,7 +15,7 @@ test('миграция: три правила для ботов и сайта, �
   const items = kbList();
   assert.equal(items.length, 3);
   assert.ok(items.every((x) => x.client && x.staff && x.site));
-  assert.match(kbText('client'), /Доставка по Пхукету: Доставка по Пхукету — 500 ฿\./);
+  assert.match(kbText('client'), /Доставка по Пхукету: Доставка по Пхукету — 500 ฿ в одну сторону/);
   assert.match(kbText('staff'), /до 18:00/);
   for (const lang of ['ru', 'en', 'th', 'zh']) assert.equal(kbSite(lang).length, 3, lang);
   assert.match(kbSite('en')[0].body, /500 ฿/);

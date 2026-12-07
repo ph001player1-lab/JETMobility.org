@@ -1304,6 +1304,20 @@ function knowledgeBase(db) {
   db.prepare("DELETE FROM settings WHERE key = 'bots.client.facts'").run();
 }
 
+/**
+ * Миграция 17: доставка 500 ฿ — за одну поездку (привезти или забрать), так её считает
+ * калькулятор сайта. Текст правим, только если владелец его ещё не менял.
+ */
+function kbDeliveryOneWay(db) {
+  const row = db.prepare("SELECT id FROM kb_items WHERE body = 'Доставка по Пхукету — 500 ฿.'").get();
+  if (!row) return;
+  const tr = { en: { title: 'Delivery in Phuket', body: 'Delivery within Phuket — 500 ฿ each way: we bring the vehicle to you or pick it up from you at the end of the rental.' },
+    th: { title: 'ส่งรถในภูเก็ต', body: 'ค่าส่งรถในภูเก็ต 500 ฿ ต่อเที่ยว: นำรถไปส่งให้คุณ หรือไปรับรถคืนจากคุณเมื่อสิ้นสุดการเช่า' },
+    zh: { title: '普吉岛送车', body: '普吉岛内送车单程 500 ฿：送车上门或租期结束时上门取车，各算一次。' } };
+  db.prepare("UPDATE kb_items SET body = ?, site_tr = ?, updated_at = ?, updated_by = 'система' WHERE id = ?")
+    .run('Доставка по Пхукету — 500 ฿ в одну сторону: привезти технику вам или забрать её у вас в конце аренды.', JSON.stringify(tr), new Date().toISOString(), row.id);
+}
+
 export const MIGRATIONS = [
   { version: 1, name: 'схема на декабрь 2026', up: schema2026 },
   { version: 2, name: 'индексы по времени для игры', up: gameTimeIndexes },
@@ -1320,7 +1334,8 @@ export const MIGRATIONS = [
   { version: 13, name: 'сотрудник в выплате зарплаты', up: expenseStaff },
   { version: 14, name: 'ответ клиенту не нужен', up: chatNoReply },
   { version: 15, name: 'сверка с бухгалтером: отметки «сверено»', up: finChecks },
-  { version: 16, name: 'база знаний для ботов и сайта', up: knowledgeBase }
+  { version: 16, name: 'база знаний для ботов и сайта', up: knowledgeBase },
+  { version: 17, name: 'доставка 500 ฿ в одну сторону', up: kbDeliveryOneWay }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

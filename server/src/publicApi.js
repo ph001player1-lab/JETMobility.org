@@ -5,6 +5,8 @@
  *   GET  /api/public/catalog                         — модели, цены, фото,
  *                                                     свободна ли сейчас
  *   GET  /api/public/availability?type=&from=&to=   — что свободно на даты
+ *   GET  /api/public/quote?model=&from=&to=          — расчёт цены модели на даты
+ *                                                     (карточка на странице модели)
  *   POST /api/public/request                         — заявка с сайта
  *                                                     (уходит в рабочую группу)
  * Госномера и количество единиц наружу не отдаём.
@@ -14,7 +16,9 @@
 import { publicSign } from './documents.js';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson, clientIp, rateLimiter } from './http.js';
-import { findAvailableModels, getFleet, sheetsEnabled, portalSnapshotNow, wantedModelOffer } from './fleet.js';
+import { findAvailableModels, getFleet, sheetsEnabled, portalSnapshotNow, wantedModelOffer, plateKey } from './fleet.js';
+import { quoteDetail, seasonFor } from './pricing.js';
+import { seasonLook } from './site/data.js';
 import { soldList } from './sold.js';
 import { sourceByCode, countVisit, resolveSiteRefs } from './marketing.js';
 import { publishRequest } from './staff.js';
@@ -30,6 +34,11 @@ const AVAILABILITY_CACHE_MS = 2 * 60 * 1000;
 const MAX_RENTAL_DAYS = 365;
 
 const availabilityLimiter = rateLimiter(60 * 1000, 30);
+// Калькулятор на странице модели пересчитывает при каждой смене дат
+const quoteLimiter = rateLimiter(60 * 1000, 60);
+// Доставка по Пхукету — за одну поездку (привезти или забрать), ฿. Её показывает
+// калькулятор сайта и пишет в заявку; в базе знаний — тот же текст для клиентов
+export const DELIVERY_THB = 500;
 const requestLimiter = rateLimiter(60 * 60 * 1000, 5);
 // С одного номера телефона — не больше 3 заявок в час (с любых адресов)
 const phoneLimiter = rateLimiter(60 * 60 * 1000, 3);
@@ -192,6 +201,44 @@ async function availability(req, res, url) {
   });
 }
 
+/**
+ * Расчёт модели на даты для калькулятора сайта — тот же код, что у калькулятора портала
+ * (quoteDetail): ступень по всей длине, каждый день — по своему сезону, залог — по дню выдачи.
+ * Модель свободна — считаем по самой дешёвой свободной единице (как в подборе и заявке),
+ * занята — по самой дешёвой из всех и free: false. Госномера наружу не отдаём.
+ */
+async function quote(req, res, url) {
+  const model = String(url.searchParams.get('model') || '').trim().slice(0, 80);
+  const from = url.searchParams.get('from');
+  const to = url.searchParams.get('to');
+  const days = checkDates(from, to);
+  if (!quoteLimiter.hit(clientIp(req))) throw new HttpError(429, 'too_many_requests');
+  const { units, pricing } = await getFleet();
+  const mine = model ? units.filter((u) => u.model === model) : [];
+  if (!mine.length) throw new HttpError(404, 'unknown_model');
+  const option = (await availableOptions(mine[0].type, from, to).catch(() => [])).find((o) => o.model === model);
+  const plates = option?.freePlates?.length ? option.freePlates : mine.map((u) => u.plate);
+  const best = plates.map((p) => quoteDetail(pricing, plateKey(p), from, to)).filter(Boolean).sort((a, b) => a.total - b.total)[0] || null;
+  const look = seasonLook();
+  sendJson(res, 200, {
+    model,
+    from,
+    to,
+    days,
+    free: Boolean(option),
+    // Сезон дня выдачи — его «ступени» показывает страница
+    season: seasonFor(pricing, from)?.name || null,
+    delivery: DELIVERY_THB,
+    quote: best ? {
+      tier: best.tier,
+      total: best.total,
+      perDay: best.perDay,
+      deposit: best.deposit,
+      parts: best.parts.map((p) => ({ name: p.season, ...look(p.season, p.seasonId), from: p.from, to: p.to, days: p.days, price: p.price, sum: p.sum }))
+    } : null
+  });
+}
+
 const cleanText = (value, max) => String(value ?? '').replace(/[\u0000-\u0009\u000b-\u001f]/g, '').trim().slice(0, max);
 
 async function createSiteRequest(req, res) {
@@ -229,6 +276,12 @@ async function createSiteRequest(req, res) {
     freeUnits = match?.freePlates?.join(', ') || null;
   }
 
+  // Доставка из калькулятора сайта: привезти и/или забрать (за каждую поездку DELIVERY_THB)
+  const trips = Array.isArray(body.delivery) ? [...new Set(body.delivery.filter((d) => d === 'to' || d === 'back'))] : [];
+  const deliveryNote = trips.length
+    ? `🚚 Доставка: ${trips.map((d) => (d === 'to' ? 'привезти' : 'забрать в конце')).join(' и ')} (+${new Intl.NumberFormat('ru-RU').format(trips.length * DELIVERY_THB)} ฿)`
+    : null;
+
   const request = db.createRequest({
     channel: 'site',
     clientName: name,
@@ -239,7 +292,7 @@ async function createSiteRequest(req, res) {
     model,
     estimateThb,
     freeUnits,
-    comment: [email && `email: ${email}`, message].filter(Boolean).join('\n') || null,
+    comment: [email && `email: ${email}`, deliveryNote, message].filter(Boolean).join('\n') || null,
     lang: LANGUAGES[body.lang] ? body.lang : null,
     // Реферальный код (ссылка ?ref=… агента, рекламы, соцсети) и домен сайта
     // (сайт присылает все запомненные коды; агент важнее рекламы, срок — из настроек «Маркетинга»)
@@ -263,6 +316,7 @@ const ROUTES = {
   'POST /api/public/visit': visit,
   'GET /api/public/catalog': catalog,
   'GET /api/public/availability': availability,
+  'GET /api/public/quote': quote,
   'POST /api/public/request': createSiteRequest
 };
 
