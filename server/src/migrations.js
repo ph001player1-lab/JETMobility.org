@@ -1230,6 +1230,11 @@ function chatMessageDelete(db) {
   addColumns(db, 'bot_messages', [['ext_to', 'TEXT'], ['deleted_at', 'TEXT'], ['deleted_by', 'TEXT']]);
 }
 
+/** Миграция 12: внешность персонажа в «Игре» (фигура, кожа, волосы, одежда) — JSON, пусто — подбирает игра */
+function staffAvatar(db) {
+  addColumns(db, 'access_staff', [['avatar', 'TEXT']]);
+}
+
 export const MIGRATIONS = [
   { version: 1, name: 'схема на декабрь 2026', up: schema2026 },
   { version: 2, name: 'индексы по времени для игры', up: gameTimeIndexes },
@@ -1241,7 +1246,8 @@ export const MIGRATIONS = [
   { version: 8, name: 'архив внутренних заявок', up: internalArchive },
   { version: 9, name: 'счётчики станций схемы', up: metricsTables },
   { version: 10, name: 'время доставки или самовывоза в заявке', up: requestHandover },
-  { version: 11, name: 'удаление сообщений в переписке', up: chatMessageDelete }
+  { version: 11, name: 'удаление сообщений в переписке', up: chatMessageDelete },
+  { version: 12, name: 'внешность персонажей игры', up: staffAvatar }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

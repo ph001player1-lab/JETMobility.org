@@ -16,6 +16,9 @@ import { findAvailableModels } from './fleet.js';
 import { mergeRequests } from './requestMerge.js';
 import { telegramEnabled, sendMessage } from './telegram/api.js';
 import { logOut } from './botChats.js';
+import { activeStaff, setStaffAvatar } from './access.js';
+import { gameRole } from './game.js';
+import { cleanAvatar } from './avatars.js';
 
 const START_DELAY_MS = 90 * 1000;
 const FIXER = { email: null, name: 'Бот (исправление)' };
@@ -141,7 +144,36 @@ async function mergeRequests48to50() {
   console.log('One-off fix #48–#50: done');
 }
 
-const FIXES = [fixRequest47, mergeRequests48to50];
+/**
+ * Внешность в «Игре» по просьбе владельца (07.12.2026): Алексей (владелец) — светлая кожа и светлые
+ * волосы; Джеки и Панидак — женская фигура с длинными волосами (кожа и цвет волос — как были).
+ * Только тем, у кого внешность ещё не настроена; дальше — конфигуратор в «Игре».
+ */
+const AVATAR_PRESETS = [
+  { who: 'Алексей', name: /алекс|alex|aleks/i, owner: true, avatar: { body: 'm', skin: '#f6d7bf', hair: '#e6cf8b', hairLen: 'short' } },
+  { who: 'Джеки', name: /джеки|jackie|jacky|luckyjack/i, avatar: { body: 'f', hairLen: 'long' } },
+  { who: 'Панидак', name: /панидак|panidak|panida/i, avatar: { body: 'f', hairLen: 'long' } }
+];
+export function presetAvatars() {
+  const FLAG = 'fix:avatars-1';
+  if (db.getSetting(FLAG)) return;
+  const staff = activeStaff();
+  const done = [];
+  for (const p of AVATAR_PRESETS) {
+    let found = staff.filter((s) => p.name.test(s.name || ''));
+    // «Алексей, владелец»: если среди совпавших есть владелец — берём его
+    const owners = p.owner ? found.filter((s) => gameRole(s.roleId) === 'owner') : [];
+    if (owners.length) found = owners;
+    if (found.length !== 1) { console.log(`One-off avatars: ${p.who} — found ${found.length}, skipped (set in the Game configurator)`); continue; }
+    if (found[0].avatar) { console.log(`One-off avatars: ${p.who} — already set, kept`); continue; }
+    setStaffAvatar(found[0].id, cleanAvatar(p.avatar), 'system');
+    done.push(p.who);
+  }
+  db.setSetting(FLAG, `done ${new Date().toISOString()} ${done.join(', ')}`);
+  console.log(`One-off avatars: set for ${done.join(', ') || 'nobody'}`);
+}
+
+const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

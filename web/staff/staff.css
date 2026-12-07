@@ -1848,6 +1848,29 @@ button.gm-box:hover { background: rgba(40, 50, 66, .9); }
 .gm-logo { font-family: "Press Start 2P", monospace; font-size: 11px; color: #ff8547; }
 .gm-role { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; background: rgba(255,255,255,.08); border-radius: 8px; padding: 4px 9px; }
 .gm-role i { width: 9px; height: 9px; border-radius: 2px; }
+button.gm-role { border: 0; color: inherit; font-family: inherit; cursor: pointer; }
+button.gm-role:hover, button.gm-role:focus-visible { background: rgba(255,255,255,.18); }
+/* Конфигуратор внешности (кнопка «Роль · Имя») */
+.gm-av { bottom: auto; max-height: calc(100% - 70px); width: min(560px, calc(100% - 20px)); overflow: auto; }
+.gm-av-who { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 2px 12px 8px; font-size: 12px; color: var(--gm-muted); }
+.gm-av-who select { background: rgba(255,255,255,.08); color: var(--gm-text); border: 1px solid var(--gm-line); border-radius: 8px; padding: 4px 6px; font: inherit; color-scheme: dark; max-width: 100%; }
+.gm-av-body { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px; padding: 4px 12px 8px; }
+.gm-av-prev { display: grid; justify-items: center; align-content: start; gap: 4px; padding: 8px; border-radius: 12px; background: rgba(255,255,255,.06); font-size: 12px; color: var(--gm-muted); text-align: center; overflow-wrap: anywhere; }
+.gm-av-doll { width: 100px; height: 140px; }
+.gm-av-row { display: grid; gap: 5px; margin-bottom: 9px; }
+.gm-av-row small { font-size: 11px; color: var(--gm-muted); }
+.gm-av-row > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.gm-av-sw { width: 28px; height: 28px; padding: 0; border-radius: 50%; background: var(--c); border: 2px solid rgba(255,255,255,.28); cursor: pointer; }
+.gm .gm-av-sw[aria-pressed="true"] { background: var(--c); border-color: #fff; box-shadow: 0 0 0 2px #ffb347; }
+.gm-av-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px 12px; border-top: 1px solid var(--gm-line); }
+.gm-av-foot .gm-chip[disabled] { opacity: .5; cursor: default; }
+.gm-av-note { margin: 0; padding: 6px 12px; font-size: 12px; color: var(--gm-muted); }
+.gm-av-foot .gm-av-note { padding: 0; }
+@media (max-width: 480px) {
+  .gm-av-body { grid-template-columns: 1fr; }
+  .gm-av-prev { grid-template-columns: auto 1fr; align-items: center; justify-items: start; }
+  .gm-av-doll { width: 64px; height: 90px; }
+}
 .gm-asbar { display: flex; align-items: center; gap: 4px; padding: 4px 8px; overflow-x: auto; scrollbar-width: none; }
 .gm-asbar::-webkit-scrollbar { display: none; }
 .gm-asl { font-size: 11.5px; color: var(--gm-muted); margin-right: 2px; white-space: nowrap; }

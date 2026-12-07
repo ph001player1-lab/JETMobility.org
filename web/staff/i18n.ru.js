@@ -188,6 +188,7 @@ window.STAFF_I18N.ru = {
   'ac.l.none': "нет",
   'ac.confirmDelete': "Удалить {name}? Сотрудник потеряет доступ к порталу.",
   'ac.confirmRoleDelete': "Удалить роль «{name}»?",
+  'ac.a.staff.avatar': 'Внешность в игре',
   'ac.log.title': "История изменений",
   'ac.log.none': "Изменений пока нет.",
   'ac.system': "система",

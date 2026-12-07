@@ -102,6 +102,7 @@ const q = {
   setInvestor: db.raw.prepare('UPDATE access_staff SET investor_percent = ?, investor_since = COALESCE(investor_since, ?) WHERE id = ?'),
   setNegative: db.raw.prepare('UPDATE access_staff SET investor_negative = ? WHERE id = ?'),
   setGame: db.raw.prepare('UPDATE access_staff SET game = ? WHERE id = ?'),
+  setAvatar: db.raw.prepare('UPDATE access_staff SET avatar = ? WHERE id = ?'),
   bySource: db.raw.prepare('SELECT * FROM access_staff WHERE source_id = ? AND active = 1'),
   deleteStaff: db.raw.prepare('DELETE FROM access_staff WHERE id = ?'),
   log: db.raw.prepare('INSERT INTO access_log (at, by, action, details) VALUES (?, ?, ?, ?)'),
@@ -251,8 +252,24 @@ const publicStaff = (row) => ({
   investorPercent: row.investor_percent ?? null, investorSince: row.investor_since || null,
   investorNegative: row.investor_negative === 'zero' ? 'zero' : 'carry',
   // «Игра» открыта (админу — всегда, галочка у него не действует)
-  game: row.game !== 0
+  game: row.game !== 0,
+  // Внешность персонажа в «Игре» (avatars.js); null — подбирает игра
+  avatar: parseAvatar(row.avatar)
 });
+
+function parseAvatar(text) {
+  if (!text) return null;
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+/** Сохранить внешность персонажа (уже проверенную в avatars.js); null — снова «как подберёт игра» */
+export function setStaffAvatar(id, avatar, by) {
+  const row = q.staffById.get(Number(id) || 0);
+  if (!row) return false;
+  q.setAvatar.run(avatar ? JSON.stringify(avatar) : null, row.id);
+  logChange(by, 'staff.avatar', { staff: row.name });
+  return true;
+}
 
 /** Сотрудник по id (кабинет инвестора, уведомления) или null */
 export const staffById = (id) => { const r = q.staffById.get(Number(id) || 0); return r ? publicStaff(r) : null; };

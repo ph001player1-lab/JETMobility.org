@@ -306,7 +306,7 @@ function staffView(idx, now, finance) {
     return {
       id: s.id, name: displayName(s, idx.lids), role: role || 'manager', roleName: s.roleId === ADMIN_ROLE ? 'Админ' : getRole(s.roleId)?.name || s.roleId,
       present: Boolean(sh?.present), since: sh?.since || null, left: sh?.left || null, home: Boolean(sh?.home), remote: remote.has(s.id),
-      lastAction: last.get(s.id) || null, wallet: wallets.has(s.id) ? wallets.get(s.id) : null,
+      lastAction: last.get(s.id) || null, wallet: wallets.has(s.id) ? wallets.get(s.id) : null, avatar: s.avatar || null,
       onBreak: sh?.present && breaks.has(s.id) ? breaks.get(s.id) : null,
       ...liveMode({ present: Boolean(sh?.present), since: sh?.since, onBreak: sh?.present && breaks.has(s.id), lastAction: last.get(s.id) }, presence.get(s.id), acts.get(s.id), now)
     };

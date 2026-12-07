@@ -321,11 +321,16 @@ function drawPerson(a, sx, sy) {
     px(sx - 2, waist, 5, 2, L.pants);
   } else if (sit) {
     waist = sy - 4;
-    px(sx - 2, waist, 5, 2, L.pants); px(sx - 2, waist + 2, 2, 2, L.pants); px(sx + 1, waist + 2, 2, 2, L.pants);
+    // женская фигура — юбка и ноги без брюк
+    const leg = L.body === 'f' ? L.skin : L.pants;
+    px(sx - 2, waist, 5, 2, L.pants); px(sx - 2, waist + 2, 2, 2, leg); px(sx + 1, waist + 2, 2, 2, leg);
+    if (L.body === 'f') px(sx - 3, waist, 7, 2, L.pants);
   } else {
     waist = sy - 5 - (walking && k ? 1 : 0);
-    px(sx - 2, waist, 2, 5 - (k ? 1 : 0), L.pants); px(sx + 1, waist, 2, 5 - (k ? 0 : 1), L.pants);
+    const leg = L.body === 'f' ? L.skin : L.pants;
+    px(sx - 2, waist, 2, 5 - (k ? 1 : 0), leg); px(sx + 1, waist, 2, 5 - (k ? 0 : 1), leg);
     px(sx - 2, sy - 1 - (k ? 1 : 0), 2, 1, LOOK_SHOES); px(sx + 1, sy - 1 - (k ? 0 : 1), 2, 1, LOOK_SHOES);
+    if (L.body === 'f') px(sx - 3, waist, 7, 3, L.pants);
   }
   const slump = pose === 'sad' ? 1 : 0;
   px(sx - 3, waist - 6 + slump, 7, 6 - slump, L.shirt);
@@ -353,9 +358,15 @@ function drawPerson(a, sx, sy) {
   }
   const hy = waist - 11 + slump * 2;
   px(sx - 2, hy, 5, 5, L.skin);
-  if (a.back) px(sx - 2, hy - 1, 5, 5, L.hair);
+  // волосы: короткие / средние (до подбородка) / длинные (на плечи) / без волос
+  const len = L.hairLen || 'short';
+  if (len === 'none') { /* голова без волос */ } else if (a.back) px(sx - 2, hy - 1, 5, len === 'long' ? 9 : len === 'medium' ? 6 : 5, L.hair);
   else {
-    px(sx - 2, hy - 1, 5, 2, L.hair); px(f > 0 ? sx - 2 : sx + 2, hy, 1, 2, L.hair);
+    px(sx - 2, hy - 1, 5, 2, L.hair);
+    if (len === 'long') px(f > 0 ? sx - 3 : sx + 2, hy, 2, 8, L.hair);
+    else px(f > 0 ? sx - 2 : sx + 2, hy, 1, len === 'medium' ? 4 : 2, L.hair);
+  }
+  if (!a.back) {
     px(sx + (f > 0 ? 1 : -1), hy + 2 + slump, 1, 1, '#2a1d14');
     if (L.glasses) px(sx - 1, hy + 2, 4, 1, '#30343a');
   }
@@ -1547,10 +1558,22 @@ const BIKES = ['#f2c14e', '#27ae60', '#e84393', '#e67e22', '#9b59b6', '#16a085',
 const staffList = () => [...STAFF.values()];
 // Владелец и админ сидят в офисе вместе с менеджерами и принимают клиентов так же
 const officeRole = (r) => r === 'manager' || r === 'owner' || r === 'admin';
+// Конфигуратор внешности (кнопка «Роль · Имя» вверху): палитры кожи, волос и одежды
+const AV_SKIN = ['#f6d7bf', '#f1c9a5', '#e8b48c', '#e0ac7e', '#c68a5e', '#a86d47', '#8d5a3b', '#5e3a26'];
+const AV_HAIR = ['#0e0b09', '#3b2a1a', '#7a4a22', '#a0522d', '#c9a15a', '#e6cf8b', '#f3e7c0', '#9aa0a6'];
+const AV_SHIRT = ['#2f6fd0', '#c9a227', '#5b3fd1', '#2e9a6a', '#e57a1e', '#8e44ad', '#17a2a2', '#e84393', '#c0392b', '#f2f2f2', '#2b2f3a', '#f1c40f'];
+const AV_LEN = ['short', 'medium', 'long', 'none'];
+/** Вид человечка: настроенный в конфигураторе (s.avatar), остальное — подбирает игра по номеру сотрудника */
 function lookFor(s) {
   const h = (k) => Math.floor(hash(Number(s.id) * 13 + k, 7) * 1000);
-  const shirt = ROLE_SHIRT[s.role] || ROLE_SHIRT.manager;
-  return { skin: SKINS[h(1) % SKINS.length], hair: HAIRS[h(2) % HAIRS.length], shirt, pants: s.role === 'service' ? shirt : '#2b2f3a', hat: s.role === 'service' ? '#2b3a55' : null, glasses: s.role === 'finance' };
+  const av = s.avatar || {};
+  const body = av.body === 'f' ? 'f' : 'm';
+  const shirt = av.shirt || ROLE_SHIRT[s.role] || ROLE_SHIRT.manager;
+  return {
+    body, skin: av.skin || SKINS[h(1) % SKINS.length], hair: av.hair || HAIRS[h(2) % HAIRS.length],
+    hairLen: AV_LEN.includes(av.hairLen) ? av.hairLen : body === 'f' ? 'long' : 'short',
+    shirt, pants: s.role === 'service' ? shirt : '#2b2f3a', hat: s.role === 'service' ? '#2b3a55' : null, glasses: s.role === 'finance'
+  };
 }
 function assignHomes() {
   const groups = {};
@@ -2923,9 +2946,13 @@ function applyState(st) {
     let a = STAFF.get(s.id);
     if (!a) {
       a = newPerson({ kind: 'staff', sid: s.id, name: s.name, role: s.role, look: lookFor(s), present: false, state: 'off', hidden: true, fresh: true });
+      a.avKey = JSON.stringify(s.avatar || null);
       STAFF.set(s.id, a); homesDirty = true;
     }
     if (a.role !== s.role) { a.role = s.role; a.look = lookFor(s); homesDirty = true; }
+    // Внешность поменяли в конфигураторе (здесь или на другом устройстве)
+    const avKey = JSON.stringify(s.avatar || null);
+    if (a.avKey !== avKey) { a.avKey = avKey; a.look = lookFor(s); }
     a.name = s.name; a.roleName = s.roleName; a.since = s.since; a.left = s.left; a.remote = Boolean(s.remote);
     const la = s.lastAction ? Date.parse(s.lastAction) : null;
     if (a.state === 'rest' && la && la > (a.restAt || 0)) a.wanted = true;
@@ -3291,7 +3318,7 @@ function start3d() {
   const alive = () => tk === G3.token && G3.want && G3.state === 'loading' && stage;
   gfxButton();
   splashStep(1, trRu('Загружаем 3D-графику…'));
-  import('./game3d.js?v=9').then(async (m) => {
+  import('./game3d.js?v=10').then(async (m) => {
     if (!alive()) return;
     splashStep(2, trRu('Строим мир…'));
     await paint();   // сначала надпись на экране, потом сборка (она занимает страницу)
@@ -3399,7 +3426,7 @@ function people3d() {
   const put = (a, pose, extra) => {
     const L = a.look || {}, h = heading3d(a);
     out.push({ id: a.id, x: a.x, y: a.y, hx: h[0], hy: h[1], pose, moving: Boolean(a.moving), step: a.step || 0, seed: a.seed || 0, carry: a.carry || null,
-      skin: L.skin, hair: L.hair, shirt: L.shirt, pants: L.pants, hat: L.hat || null, glasses: Boolean(L.glasses),
+      skin: L.skin, hair: L.hair, hairLen: L.hairLen || 'short', body: L.body || 'm', shirt: L.shirt, pants: L.pants, hat: L.hat || null, glasses: Boolean(L.glasses),
       desk: Boolean(a.home && pose === 'sit' && atHome(a) && (a.home.server || (a.home.desk && DESKS[a.home.desk].on))), ...extra });
   };
   for (const a of PEOPLE) if (a.present && !a.hidden) put(a, isWater(tAt(Math.floor(a.x), Math.floor(a.y))) ? 'swim' : a.pose);
@@ -4345,6 +4372,106 @@ function openLog() {
   if (!LOG.data) { const t = bkkToday(); loadLog(t, t); } else renderLog();
 }
 function closeLog() { root.querySelector('[data-gm-log]').hidden = true; }
+
+/* ---------- конфигуратор внешности: своя (каждому), любая (владельцу и админу) ---------- */
+const AV = { list: null, me: null, all: false, id: null, draft: null, busy: false, note: '' };
+const AV_LEN_LABEL = { short: trRu('Короткие'), medium: trRu('Средние'), long: trRu('Длинные'), none: trRu('Без волос') };
+async function openAvatar() {
+  const box = root.querySelector('[data-gm-av]');
+  box.hidden = false;
+  AV.note = ''; AV.list = null;
+  renderAvatar();
+  try {
+    const r = await portal.avatars();
+    AV.list = r.list; AV.me = r.me; AV.all = r.all;
+    pickAvatar(AV.list.some((x) => x.id === AV.id) ? AV.id : r.me || (r.list[0] && r.list[0].id) || null);
+  } catch (err) {
+    AV.list = []; AV.note = trRu('Не загрузилось — попробуйте ещё раз');
+  }
+  renderAvatar();
+}
+function closeAvatar() { root.querySelector('[data-gm-av]').hidden = true; }
+/** Выбрать сотрудника: черновик — его нынешний вид (настроенный или подобранный игрой) */
+function pickAvatar(id) {
+  AV.id = id; AV.note = '';
+  const s = AV.list.find((x) => x.id === id);
+  if (!s) { AV.draft = null; return; }
+  const L = lookFor({ id: s.id, role: s.role, avatar: s.avatar });
+  AV.draft = { body: L.body, skin: L.skin, hair: L.hair, hairLen: L.hairLen, shirt: (s.avatar && s.avatar.shirt) || '' };
+}
+/** Человечек для предпросмотра (спереди) */
+function avatarSvg(d, role) {
+  const L = lookFor({ id: AV.id, role, avatar: { ...d, shirt: d.shirt || undefined } });
+  const f = L.body === 'f', leg = f ? L.skin : L.pants;
+  const back = L.hairLen === 'long' ? `<rect x="16" y="7" width="28" height="33" rx="7" fill="${L.hair}"/>`
+    : L.hairLen === 'medium' ? `<rect x="17" y="7" width="26" height="22" rx="7" fill="${L.hair}"/>` : '';
+  const top = L.hairLen === 'none' ? '' : `<path d="M19 17 Q19 5 30 5 Q41 5 41 17 L41 13 Q36 9 30 10 Q24 9 19 13 Z" fill="${L.hair}"/><rect x="19" y="6" width="22" height="7" rx="3.5" fill="${L.hair}"/>`;
+  return `<svg viewBox="0 0 60 84" class="gm-av-doll" role="img" aria-label="${esc(trRu('Внешность'))}">
+    <ellipse cx="30" cy="81" rx="15" ry="2.5" fill="rgba(0,0,0,.25)"/>
+    ${back}
+    <rect x="22" y="52" width="7" height="25" rx="2" fill="${leg}"/><rect x="31" y="52" width="7" height="25" rx="2" fill="${leg}"/>
+    <rect x="20" y="76" width="9" height="4" rx="2" fill="#1c1a18"/><rect x="31" y="76" width="9" height="4" rx="2" fill="#1c1a18"/>
+    ${f ? `<path d="M20 48 L40 48 L44 63 L16 63 Z" fill="${L.pants}"/>` : `<rect x="21" y="48" width="18" height="7" fill="${L.pants}"/>`}
+    <rect x="27" y="25" width="6" height="6" fill="${L.skin}"/>
+    <rect x="18" y="29" width="24" height="22" rx="5" fill="${L.shirt}"/>
+    <rect x="12" y="30" width="6" height="18" rx="3" fill="${L.shirt}"/><rect x="42" y="30" width="6" height="18" rx="3" fill="${L.shirt}"/>
+    <circle cx="15" cy="50" r="3" fill="${L.skin}"/><circle cx="45" cy="50" r="3" fill="${L.skin}"/>
+    <rect x="20" y="8" width="20" height="20" rx="7" fill="${L.skin}"/>
+    <rect x="24.5" y="16" width="2.4" height="3.2" rx="1" fill="#2a1d14"/><rect x="33" y="16" width="2.4" height="3.2" rx="1" fill="#2a1d14"/>
+    <path d="M26.5 23 Q30 25.5 33.5 23" stroke="#8a4b3a" stroke-width="1.2" fill="none" stroke-linecap="round"/>
+    ${top}
+  </svg>`;
+}
+function renderAvatar() {
+  const box = root && root.querySelector('[data-gm-av]');
+  if (!box || box.hidden) return;
+  const head = `<div class="gm-log-head"><b>🎨 ${trRu('Внешность в игре')}</b><button type="button" class="gm-logx" data-gm-act="av-close" aria-label="${trRu('Закрыть')}">✕</button></div>`;
+  if (!AV.list) { box.innerHTML = `${head}<p class="gm-av-note">${trRu('Загружаю…')}</p>`; return; }
+  const s = AV.list.find((x) => x.id === AV.id);
+  if (!s || !AV.draft) { box.innerHTML = `${head}<p class="gm-av-note">${esc(AV.note || trRu('Нет персонажа в игре'))}</p>`; return; }
+  const d = AV.draft;
+  const sw = (key, value, color, label) => `<button type="button" class="gm-av-sw" data-gm-avset="${key}|${value}" aria-pressed="${d[key] === value}" title="${esc(label || value)}" aria-label="${esc(label || value)}" style="--c:${color}"></button>`;
+  const chip = (key, value, label) => `<button type="button" class="gm-chip gm-av-chip" data-gm-avset="${key}|${value}" aria-pressed="${d[key] === value}">${esc(label)}</button>`;
+  const roleShirt = ROLE_SHIRT[s.role] || ROLE_SHIRT.manager;
+  const who = AV.all && AV.list.length > 1
+    ? `<label class="gm-av-who">${trRu('Кого настраиваем')} <select data-gm-avwho>${AV.list.map((x) => `<option value="${x.id}"${x.id === AV.id ? ' selected' : ''}>${esc(x.name)}${x.id === AV.me ? ` (${esc(trRu('я'))})` : ''}</option>`).join('')}</select></label>` : '';
+  box.innerHTML = `${head}${who}
+    <div class="gm-av-body">
+      <div class="gm-av-prev">${avatarSvg(d, s.role)}<span>${esc(s.name)}</span></div>
+      <div class="gm-av-opts">
+        <div class="gm-av-row"><small>${trRu('Фигура')}</small><div>${chip('body', 'm', trRu('Мужская'))}${chip('body', 'f', trRu('Женская'))}</div></div>
+        <div class="gm-av-row"><small>${trRu('Кожа')}</small><div>${AV_SKIN.map((c) => sw('skin', c, c)).join('')}</div></div>
+        <div class="gm-av-row"><small>${trRu('Волосы')}</small><div>${AV_HAIR.map((c) => sw('hair', c, c)).join('')}</div></div>
+        <div class="gm-av-row"><small>${trRu('Длина волос')}</small><div>${AV_LEN.map((k) => chip('hairLen', k, AV_LEN_LABEL[k])).join('')}</div></div>
+        <div class="gm-av-row"><small>${trRu('Одежда')}</small><div>${sw('shirt', '', roleShirt, trRu('Цвет роли'))}${AV_SHIRT.filter((c) => c !== roleShirt).map((c) => sw('shirt', c, c)).join('')}</div></div>
+      </div>
+    </div>
+    <div class="gm-av-foot">
+      <button type="button" class="gm-chip gm-chip--go" data-gm-act="av-save"${AV.busy ? ' disabled' : ''}>${trRu('Сохранить')}</button>
+      <button type="button" class="gm-chip" data-gm-act="av-auto"${AV.busy || !s.avatar ? ' disabled' : ''} title="${esc(trRu('Как было: внешность подбирает игра'))}">${trRu('Как подберёт игра')}</button>
+      <span class="gm-av-note" role="status">${esc(AV.note)}</span>
+    </div>`;
+}
+async function saveAvatar(reset) {
+  const s = AV.list && AV.list.find((x) => x.id === AV.id);
+  if (!s || AV.busy) return;
+  const d = AV.draft;
+  const avatar = reset ? null : { body: d.body, skin: d.skin, hair: d.hair, hairLen: d.hairLen, ...(d.shirt ? { shirt: d.shirt } : {}) };
+  AV.busy = true; AV.note = ''; renderAvatar();
+  try {
+    const r = await portal.saveAvatar(s.id, avatar);
+    s.avatar = r.avatar || null;
+    // человечек меняется сразу, не дожидаясь обновления мира
+    const a = STAFF.get(s.id);
+    if (a) { a.look = lookFor({ id: s.id, role: a.role, avatar: s.avatar }); a.avKey = JSON.stringify(s.avatar); }
+    pickAvatar(s.id);
+    AV.note = `✓ ${trRu('Сохранено')}`;
+  } catch (err) {
+    AV.note = trRu('Не сохранилось — попробуйте ещё раз');
+  }
+  AV.busy = false;
+  renderAvatar();
+}
 let hudT = 0;
 /* ---------- рабочее место роли: верхняя строка, «Входящие», панель, приборы (сервер — gameDesk.js) ---------- */
 let portal = null;   // что игра может в портале (staff.js): разделы, «＋ Операция», взять заявку
@@ -4441,7 +4568,8 @@ function meHtml() {
   const d = DESK.data;
   const role = d ? d.role : null;
   const title = role ? DESK_TITLE[role] || role : trRu('Игра');
-  return `<span class="gm-logo">JET</span><span class="gm-role"><i style="background:${DESK_COLOR[role] || '#8b9097'}"></i>${esc(title)}${d && !d.viewAs && d.me.name ? ` · ${esc(d.me.name.split(/\s+/)[0])}` : ''}</span>`;
+  // Нажать — настроить внешность своего человечка (владелец и админ — любого)
+  return `<span class="gm-logo">JET</span><button type="button" class="gm-role" data-gm-act="avatar" title="${esc(trRu('Настроить внешность'))}"><i style="background:${DESK_COLOR[role] || '#8b9097'}"></i>${esc(title)}${d && !d.viewAs && d.me.name ? ` · ${esc(d.me.name.split(/\s+/)[0])}` : ''}</button>`;
 }
 function asHtml() {
   const d = DESK.data;
@@ -5755,6 +5883,7 @@ const TEMPLATE = `
     <div class="gm-hud gm-box gm-laybar" data-gm-laybar role="dialog" aria-label="${trRu('Расстановка блоков')}" hidden></div>
     <div class="gm-hud gm-box gm-menu" data-gm-menu role="menu" hidden></div>
     <div class="gm-hud gm-box gm-log" data-gm-log role="dialog" aria-label="${trRu('Журнал игры')}" hidden></div>
+    <div class="gm-hud gm-box gm-log gm-av" data-gm-av role="dialog" aria-label="${trRu('Внешность в игре')}" hidden></div>
     <div class="gm-hud gm-box gm-card" data-gm-card role="dialog" aria-label="${trRu('Карточка')}"></div>
     <div class="gm-tip" data-gm-tip hidden></div>
     <div class="gm-hud gm-zoom">
@@ -5791,6 +5920,7 @@ function build() {
   wireLayout();
   root.addEventListener('change', (e) => {
     if (e.target.matches('[data-gm-logkind]')) { LOG.kind = e.target.value; renderLog(); }
+    if (e.target.matches('[data-gm-avwho]')) { pickAvatar(Number(e.target.value) || null); renderAvatar(); return; }
     if (e.target.matches('[data-gm-who]')) { DESK.who = Number(e.target.value) || null; DESK.key = ''; pollDesk(); resyncWorld(); }
   });
   root.addEventListener('click', (e) => {
@@ -5813,6 +5943,8 @@ function build() {
     if (deskClick(e)) return;
     const tabBtn = e.target.closest('[data-gm-ptab]');
     if (tabBtn) { setPanelTab(tabBtn.dataset.gmPtab); return; }
+    const avset = e.target.closest('[data-gm-avset]');
+    if (avset && AV.draft) { const [key, value] = avset.dataset.gmAvset.split('|'); AV.draft[key] = value; AV.note = ''; renderAvatar(); return; }
     const logp = e.target.closest('[data-gm-logp]');
     if (logp) { const [f, t] = logp.dataset.gmLogp.split('|'); loadLog(f, t); return; }
     const unit = e.target.closest('[data-gm-unit]');
@@ -5835,6 +5967,10 @@ function build() {
     else if (k === 'rotate-cancel') { if (portal && portal.exitFull) portal.exitFull(); }
     else if (k === 'rotate-stay') { document.body.classList.add('gm-portrait-ok'); try { localStorage.setItem('gm.portraitOk', '1'); } catch (err) { /* без хранилища */ } }
     else if (k === 'log') openLog();
+    else if (k === 'avatar') { if (portal && portal.avatars) openAvatar(); }
+    else if (k === 'av-close') closeAvatar();
+    else if (k === 'av-save') saveAvatar(false);
+    else if (k === 'av-auto') saveAvatar(true);
     else if (k === 'log-close') closeLog();
     else if (k === 'log-load') {
       const f = root.querySelector('[data-gm-logfrom]').value;
@@ -5863,7 +5999,7 @@ function build() {
     if (!root.isConnected || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || '')) return;
     if (S.intro) { skipIntro(); return; }
     if (CITY.open) { if (e.key === 'Escape') exitCity(); return; }
-    if (e.key === 'Escape') { if (LAY.edit) layExit(); else if (MENU.kind) closeMenu(); else if (!root.querySelector('[data-gm-log]').hidden) closeLog(); else closeCard(); }
+    if (e.key === 'Escape') { if (LAY.edit) layExit(); else if (MENU.kind) closeMenu(); else if (!root.querySelector('[data-gm-av]').hidden) closeAvatar(); else if (!root.querySelector('[data-gm-log]').hidden) closeLog(); else closeCard(); }
     else if (e.key === '+' || e.key === '=') zoomAt(cssW / 2, cssH / 2, S.zoom * 1.35);
     else if (e.key === '-') zoomAt(cssW / 2, cssH / 2, S.zoom / 1.35);
   });
@@ -5933,7 +6069,8 @@ const debugState = () => ({
   bubbles: PEOPLE.filter((a) => a.bubble && a.bubble.until > S.rt).map((a) => ({ sid: a.sid || null, kind: a.kind, text: a.bubble.text })),
   anim: S.anim, labels: S.labels, anims: ANIM_LOG.slice(), queue: AQ.map((q) => ({ name: q.name, n: q.items.length })), alarms: ALARMS.map((al) => al.text),
   bot: BOT.bubble && BOT.bubble.until > S.rt ? BOT.bubble.text : null, flashes: FLASH.length, fly: FLY.length,
-  people: PEOPLE.filter((a) => a.present && !a.hidden).map((a) => ({ kind: a.kind, sid: a.sid || null, state: a.state, pose: a.pose, busy: a.busy ? a.busy.name : null, x: +a.x.toFixed(2), y: +a.y.toFixed(2), req: a.req || null, ...(a.tasks ? { tasks: a.tasks.map((t) => t.kind) } : {}) })),
+  people: PEOPLE.filter((a) => a.present && !a.hidden).map((a) => ({ kind: a.kind, sid: a.sid || null, state: a.state, pose: a.pose, busy: a.busy ? a.busy.name : null, x: +a.x.toFixed(2), y: +a.y.toFixed(2), req: a.req || null, ...(a.tasks ? { tasks: a.tasks.map((t) => t.kind) } : {}),
+    ...(a.kind === 'staff' && a.look ? { look: { body: a.look.body, hairLen: a.look.hairLen, skin: a.look.skin, hair: a.look.hair, shirt: a.look.shirt } } : {}) })),
   temp: VEH.filter((v) => v.temp).map((v) => ({ id: v.id, x: +v.x.toFixed(2), y: +v.y.toFixed(2) })),
   safes: { ...S.safes }, money: Boolean(finInfo),
   server: { door: SRV.hit, open: SRV.open, admin: srvAdminHere() },

@@ -188,6 +188,7 @@ window.STAFF_I18N.th = {
   'ac.l.none': "ซ่อน",
   'ac.confirmDelete': "ลบ {name}? พนักงานจะเข้าพอร์ทัลไม่ได้อีก",
   'ac.confirmRoleDelete': "ลบบทบาท «{name}»?",
+  'ac.a.staff.avatar': 'รูปลักษณ์ในเกม',
   'ac.log.title': "ประวัติการเปลี่ยนแปลง",
   'ac.log.none': "ยังไม่มีการเปลี่ยนแปลง",
   'ac.system': "ระบบ",

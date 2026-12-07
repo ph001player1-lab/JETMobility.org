@@ -1207,6 +1207,9 @@
     setEmoMode: async (mode) => { const r = await api('/prefs', { body: { emo: mode } }); if (state.user) state.user.prefs = r.prefs; },
     // «☕ Перерыв» — свой: персонаж идёт отдохнуть, «Вернулся» — снова за работу
     setBreak: (on) => api('/game/break', { body: { on: Boolean(on) } }),
+    // Внешность персонажа: своя; владельцу и админу — любого
+    avatars: () => api('/avatars'),
+    saveAvatar: (id, avatar) => api('/avatar', { body: { id, avatar } }),
     takeRequest: async (id) => { await api('/requests/take', { body: { id } }); loadData(); },
     // Внутренняя заявка (задача) окном поверх игры — как «＋ Задача» в «Заявках»; staffId — кому (из игры)
     canTask: () => Boolean(state.user),
@@ -1226,7 +1229,7 @@
     if (gameLoading) return;
     gameLoading = true;
     const script = document.createElement('script');
-    script.src = 'game.js?v=48';
+    script.src = 'game.js?v=49';
     script.onload = () => { gameLoading = false; if (state.tab === 'game' && window.STAFF_GAME) window.STAFF_GAME.mount($('#view'), gamePortal); };
     script.onerror = () => { gameLoading = false; if (state.tab === 'game') $('#view').innerHTML = `<div class="empty">${esc(t('app.loadFailed'))}</div>`; };
     document.head.append(script);

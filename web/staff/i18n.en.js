@@ -188,6 +188,7 @@ window.STAFF_I18N.en = {
   'ac.l.none': "hidden",
   'ac.confirmDelete': "Delete {name}? They will lose access to the portal.",
   'ac.confirmRoleDelete': "Delete the role «{name}»?",
+  'ac.a.staff.avatar': 'Look in the game',
   'ac.log.title': "Change history",
   'ac.log.none': "No changes yet.",
   'ac.system': "system",

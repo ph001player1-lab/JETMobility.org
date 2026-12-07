@@ -2007,5 +2007,27 @@ window.STAFF_TR.en = {
   "Задача": "Task",
   "Стандартный режим": "Standard mode",
   "Эмоциональный режим: сценки по настоящим событиям портала": "Emotional mode: little scenes for real portal events",
-  "Режим: стандартный или эмоциональный — сценки с персонажами по настоящим событиям портала": "Mode: standard or emotional — character scenes for real portal events"
+  "Режим: стандартный или эмоциональный — сценки с персонажами по настоящим событиям портала": "Mode: standard or emotional — character scenes for real portal events",
+  /* Конфигуратор внешности в «Игре» */
+  "Внешность в игре": "Look in the game",
+  "Внешность": "Look",
+  "Настроить внешность": "Set up the look",
+  "Кого настраиваем": "Whose look",
+  "я": "me",
+  "Фигура": "Figure",
+  "Мужская": "Male",
+  "Женская": "Female",
+  "Кожа": "Skin",
+  "Волосы": "Hair",
+  "Длина волос": "Hair length",
+  "Короткие": "Short",
+  "Средние": "Medium",
+  "Длинные": "Long",
+  "Без волос": "No hair",
+  "Одежда": "Clothes",
+  "Цвет роли": "Role colour",
+  "Как подберёт игра": "Let the game pick",
+  "Как было: внешность подбирает игра": "As before: the game picks the look",
+  "Не загрузилось — попробуйте ещё раз": "Did not load — please try again",
+  "Нет персонажа в игре": "No character in the game"
 };

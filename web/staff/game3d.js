@@ -1601,6 +1601,13 @@ totalEmissiveRadiance += diffuseColor.rgb * texture2D(uLamp, vLamp.xy).rgb * uLa
     fore: down(RB(0.054, PD.fore, 0.054, 0.02), PD.fore),
     head: RB(0.2, 0.19, 0.19, 0.06).translate(0, 0.1, 0),
     hair: merge([RB(0.212, 0.075, 0.2, 0.03).translate(-0.004, 0.185, 0), RB(0.06, 0.14, 0.2, 0.025).translate(-0.078, 0.12, 0)].map((g) => (g.index ? g.toNonIndexed() : g))),
+    // средние — до подбородка (сзади и по бокам), длинные — на плечи и спину
+    hairM: merge([RB(0.212, 0.075, 0.2, 0.03).translate(-0.004, 0.185, 0), RB(0.07, 0.2, 0.21, 0.025).translate(-0.072, 0.095, 0),
+      ...[-1, 1].map((k) => RB(0.12, 0.13, 0.022, 0.008).translate(-0.035, 0.12, k * 0.103))].map((g) => (g.index ? g.toNonIndexed() : g))),
+    hairL: merge([RB(0.212, 0.075, 0.2, 0.03).translate(-0.004, 0.185, 0), RB(0.075, 0.36, 0.22, 0.03).translate(-0.075, 0.02, 0),
+      ...[-1, 1].map((k) => RB(0.13, 0.24, 0.024, 0.008).translate(-0.03, 0.065, k * 0.104))].map((g) => (g.index ? g.toNonIndexed() : g))),
+    // женская фигура: юбка у бёдер (ноги ниже колен — цвета кожи)
+    skirt: RB(0.165, 0.1, 0.255, 0.03).translate(0, -0.01, 0),
     hat: merge([RB(0.218, 0.065, 0.205, 0.026).translate(-0.004, 0.205, 0), new THREE.BoxGeometry(0.1, 0.014, 0.17).translate(0.13, 0.18, 0)].map((g) => (g.index ? g.toNonIndexed() : g))),
     eyes: merge([-1, 1].map((k) => new THREE.BoxGeometry(0.01, 0.032, 0.026).translate(0.101, 0.105, k * 0.045).toNonIndexed())),
     glasses: merge([new THREE.BoxGeometry(0.012, 0.012, 0.16).translate(0.106, 0.118, 0).toNonIndexed(),
@@ -1621,7 +1628,8 @@ totalEmissiveRadiance += diffuseColor.rgb * texture2D(uLamp, vLamp.xy).rgb * uLa
     ring: merged([[new THREE.TorusGeometry(0.2, 0.018, 6, 24).rotateX(Math.PI / 2), '#eafcff']])
   };
   IG.ring.computeBoundingSphere();
-  const PPARTS = { thigh: pmat, shin: pmat, shoe: pmat, torso: pmat, upper: pmat, fore: pmat, head: pmat, hair: pmat, hat: pmat, eyes: pdark, glasses: pdark };
+  const PPARTS = { thigh: pmat, shin: pmat, shoe: pmat, torso: pmat, skirt: pmat, upper: pmat, fore: pmat, head: pmat, hair: pmat, hairM: pmat, hairL: pmat, hat: pmat, eyes: pdark, glasses: pdark };
+  const HAIR_PART = { short: 'hair', medium: 'hairM', long: 'hairL', none: null };
   const pm = { cap: 0, meshes: {}, n: {} };
   function pgrow(need) {
     if (pm.cap >= need) return;
@@ -1734,15 +1742,17 @@ totalEmissiveRadiance += diffuseColor.rgb * texture2D(uLamp, vLamp.xy).rgb * uLa
         joint(_L, _B, o.hipX, o.hipY, side * PD.legZ, t);
         putPart('thigh', _L, e.pants);
         joint(_K, _L, 0, -PD.thigh, 0, k);
-        putPart('shin', _K, e.pants);
+        putPart('shin', _K, e.body === 'f' ? e.skin : e.pants);
         putPart('shoe', _K, '#1c1a18');
       }
       // туловище, голова, руки
       joint(_T, _B, o.hipX, o.hipY, 0, -o.lean);
       putPart('torso', _T, e.shirt);
+      if (e.body === 'f') putPart('skirt', _T, e.pants);
       joint(_H, _T, 0.005, PD.torsoH - 0.015, 0, -o.head);
       putPart('head', _H, e.skin);
-      putPart('hair', _H, e.hair);
+      const hairPart = HAIR_PART[e.hairLen] === undefined ? 'hair' : HAIR_PART[e.hairLen];
+      if (hairPart) putPart(hairPart, _H, e.hair);
       putPart('eyes', _H);
       if (e.hat) putPart('hat', _H, e.hat);
       if (e.glasses) putPart('glasses', _H);

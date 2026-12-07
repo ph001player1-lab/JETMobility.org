@@ -96,6 +96,7 @@ import { metricsRoute } from './metrics.js';
 import { schemeRoute } from './scheme.js';
 import { listTickets, ticketsBadge, createTicket, uploadShot, getShot, setTicketStatus, markSeen, deleteTicket } from './tickets.js';
 import { pushKey, pushSubscribe, pushUnsubscribe, pushDevices, attention } from './push.js';
+import { avatarsGet, avatarSave } from './avatars.js';
 import { agentCabinet, agentRequest, agentPayout, agentPayoutDelete } from './agent.js';
 import { investorCabinet, investorPayout, investorPayoutDelete, investorList } from './investor.js';
 import { g } from './groupTexts.js';
@@ -1387,6 +1388,8 @@ const ROUTES = {
   'GET /api/staff/tickets': signedIn(listTickets),
   'GET /api/staff/tickets/badge': signedIn(ticketsBadge),
   // Уведомления на устройство (новая заявка, ответ клиента) и «внимание» на вкладке браузера
+  'GET /api/staff/avatars': signedIn(avatarsGet),
+  'POST /api/staff/avatar': signedIn(avatarSave),
   'GET /api/staff/push/key': signedIn(pushKey),
   'POST /api/staff/push/subscribe': signedIn(pushSubscribe),
   'POST /api/staff/push/unsubscribe': signedIn(pushUnsubscribe),
