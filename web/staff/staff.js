@@ -955,8 +955,11 @@
     'push.failed': { again: 'push.again' }
   };
   /** Где разрешить уведомления на этом устройстве */
-  const pushHowKey = () => (isIos() ? 'push.howIos' : /android/i.test(navigator.userAgent) ? 'push.howAndroid' : 'push.howDesktop');
-  const pushHowList = () => `<ol class="pushbar__how">${t(pushHowKey()).split('\n').map((line) => `<li>${esc(line)}</li>`).join('')}</ol>`;
+  // Браузер Samsung Internet (и портал, установленный из него) — меню ≡ внизу и свои настройки уведомлений, не как в Chrome
+  const isSamsungBrowser = () => /SamsungBrowser\//.test(navigator.userAgent);
+  const pushHowKey = () => (isIos() ? 'push.howIos' : isSamsungBrowser() ? 'push.howSamsung'
+    : /android/i.test(navigator.userAgent) ? 'push.howAndroid' : 'push.howDesktop');
+  const pushHowList = () => `<ol class="pushbar__how">${t(pushHowKey(), { site: location.host }).split('\n').map((line) => `<li>${esc(line)}</li>`).join('')}</ol>`;
 
   function renderPushBar() {
     const box = $('#pushbar');

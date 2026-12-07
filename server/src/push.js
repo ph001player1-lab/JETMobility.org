@@ -330,13 +330,34 @@ export function pushDevices() {
   const out = new Map();
   for (const s of q.subs.all()) {
     const key = String(s.email).toLowerCase();
-    const d = out.get(key) || { devices: 0, lastOk: null, fails: 0 };
+    const d = out.get(key) || { devices: 0, lastOk: null, fails: 0, apps: [] };
     d.devices += 1;
     if (s.last_ok && (!d.lastOk || s.last_ok > d.lastOk)) d.lastOk = s.last_ok;
     d.fails = Math.max(d.fails, s.fails || 0);
+    const app = browserOf(s.ua);
+    if (app && !d.apps.includes(app)) d.apps.push(app);
     out.set(key, d);
   }
   return out;
+}
+
+/**
+ * Браузер устройства по его подписи (User-Agent) — чтобы админ видел, где включены уведомления:
+ * у Samsung Internet свои настройки уведомлений, не как в Chrome
+ */
+export function browserOf(ua = '') {
+  const s = String(ua || '');
+  if (!s) return '';
+  const os = /iphone|ipad|ipod/i.test(s) ? 'iPhone' : /android/i.test(s) ? 'Android'
+    : /windows/i.test(s) ? 'Windows' : /mac os x|macintosh/i.test(s) ? 'Mac' : /linux/i.test(s) ? 'Linux' : '';
+  const app = /SamsungBrowser\//.test(s) ? 'Samsung Internet'
+    : /EdgA?\/|EdgiOS\//.test(s) ? 'Edge'
+      : /OPR\/|Opera/.test(s) ? 'Opera'
+        : /YaBrowser\//.test(s) ? 'Yandex'
+          : /Firefox\/|FxiOS\//.test(s) ? 'Firefox'
+            : /CriOS\/|Chrome\//.test(s) ? 'Chrome'
+              : /Safari\//.test(s) ? 'Safari' : '';
+  return [app, os].filter(Boolean).join(' · ');
 }
 
 /** POST /api/staff/push/unsubscribe { endpoint } */

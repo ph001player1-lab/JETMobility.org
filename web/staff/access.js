@@ -94,7 +94,8 @@
     /** Включены ли у сотрудника уведомления на телефоне/компьютере и доходят ли они */
     function pushLine(p) {
       if (!p) return `<span class="ac-push ac-push--off">${esc(t('ac.pushNone'))}</span>`;
-      const bits = [t('ac.push', { n: p.devices })];
+      // Где включены: «Samsung Internet · Android», «Chrome · Android» — у Samsung Internet свои настройки
+      const bits = [t('ac.push', { n: p.devices }) + (p.apps?.length ? ` (${p.apps.join(', ')})` : '')];
       if (p.lastOk) bits.push(t('ac.pushLast', { time: ctx.dateTime(p.lastOk) }));
       const fails = p.fails > 0 ? ` <span class="ac-push--bad">${esc(t('ac.pushFails', { n: p.fails }))}</span>` : '';
       return `<span class="ac-push">${esc(bits.join(' · '))}${fails}</span>`;

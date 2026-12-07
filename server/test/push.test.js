@@ -161,13 +161,29 @@ test('новая заявка — менеджеру сразу, админу ч
   server.close();
 });
 
+const UA = {
+  samsung: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/27.0 Chrome/125.0.0.0 Mobile Safari/537.36',
+  chrome: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+  iphone: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+  edge: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0'
+};
+
 test('«Доступы»: у кого включены уведомления — сколько устройств, когда дошло последнее, сколько раз подряд не дошло', () => {
-  const add = db.raw.prepare('INSERT INTO push_subs (endpoint, email, p256dh, auth, created_at, last_ok, fails) VALUES (?, ?, ?, ?, ?, ?, ?)');
-  add.run('https://push.test/a1', 'Ann@Test', 'k', 'a', '2026-12-01T00:00:00Z', '2026-12-05T10:00:00Z', 0);
-  add.run('https://push.test/a2', 'ann@test', 'k', 'a', '2026-12-01T00:00:00Z', '2026-12-06T09:00:00Z', 2);
-  add.run('https://push.test/z1', 'zed@test', 'k', 'a', '2026-12-01T00:00:00Z', null, 3);
+  const add = db.raw.prepare('INSERT INTO push_subs (endpoint, email, p256dh, auth, created_at, last_ok, fails, ua) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+  add.run('https://push.test/a1', 'Ann@Test', 'k', 'a', '2026-12-01T00:00:00Z', '2026-12-05T10:00:00Z', 0, UA.samsung);
+  add.run('https://push.test/a2', 'ann@test', 'k', 'a', '2026-12-01T00:00:00Z', '2026-12-06T09:00:00Z', 2, UA.chrome);
+  add.run('https://push.test/z1', 'zed@test', 'k', 'a', '2026-12-01T00:00:00Z', null, 3, null);
   const d = push.pushDevices();
-  assert.deepEqual(d.get('ann@test'), { devices: 2, lastOk: '2026-12-06T09:00:00Z', fails: 2 });
-  assert.deepEqual(d.get('zed@test'), { devices: 1, lastOk: null, fails: 3 });
+  assert.deepEqual(d.get('ann@test'), { devices: 2, lastOk: '2026-12-06T09:00:00Z', fails: 2, apps: ['Samsung Internet · Android', 'Chrome · Android'] });
+  assert.deepEqual(d.get('zed@test'), { devices: 1, lastOk: null, fails: 3, apps: [] });
   assert.equal(d.get('nobody@test'), undefined);
+});
+
+test('браузер устройства: Samsung Internet отдельно от Chrome (у него свои настройки уведомлений)', () => {
+  assert.equal(push.browserOf(UA.samsung), 'Samsung Internet · Android');
+  assert.equal(push.browserOf(UA.chrome), 'Chrome · Android');
+  assert.equal(push.browserOf(UA.iphone), 'Safari · iPhone');
+  assert.equal(push.browserOf(UA.edge), 'Edge · Windows');
+  assert.equal(push.browserOf(''), '');
+  assert.equal(push.browserOf(null), '');
 });
