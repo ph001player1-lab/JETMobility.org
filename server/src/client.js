@@ -878,7 +878,8 @@ async function freeFor(state) {
         model: o.model, days,
         total: o.price?.total || null,
         perDay: o.price?.perDay || o.price?.fromPerDay || null,
-        deposit: info?.deposit || null,
+        // Залог — как в калькуляторе «Прайса»: по сезону дня выдачи; нет в прайсе — с карточки модели
+        deposit: o.price?.deposit || info?.deposit || null,
         units: o.freePlates.length,
         plates: o.freePlates,
         about: info?.description || ''

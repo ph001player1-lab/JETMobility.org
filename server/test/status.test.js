@@ -72,3 +72,23 @@ test('«В ремонте» в карточке — статус «ремонт�
   assert.equal(freeOnDates(car('Needs Repair'), plus(1), plus(2)), false);
   assert.equal(today, day(t0));
 });
+
+test('брони и аренды дальше окна календаря (30 дней) тоже занимают технику', () => {
+  const v = { id: 2, plate: '2233' };
+  const snap = () => portalSnapshot([{ id: 2, plate: '2233', model: 'Honda X-ADV 750', status: 'Free' }], at()).cars[0];
+  // Бронь начинается внутри окна и идёт дальше: хвост за окном тоже занят
+  addStatusEvent(v, { kind: 'reserve', from: plus(27), to: plus(55) }, staff, at());
+  // Бронь целиком за окном
+  addStatusEvent(v, { kind: 'reserve', from: plus(70), to: plus(80) }, staff, at());
+  const c = snap();
+  assert.equal(freeOnDates(c, plus(40), plus(50)), false, 'хвост брони за окном');
+  assert.equal(freeOnDates(c, plus(75), plus(76)), false, 'бронь целиком за окном');
+  assert.equal(freeOnDates(c, plus(60), plus(65)), true);
+  assert.equal(freeOnDates(c, plus(10), plus(100)), false, 'долгая аренда через обе брони');
+  // Аренда до даты за окном
+  const w = { id: 3, plate: '3344' };
+  addStatusEvent(w, { kind: 'rent', to: plus(45), clientName: 'Long' }, staff, at());
+  const r = portalSnapshot([{ id: 3, plate: '3344', model: 'Toyota Veloz', status: 'Free' }], at()).cars[0];
+  assert.equal(freeOnDates(r, plus(40), plus(41)), false);
+  assert.equal(freeOnDates(r, plus(47), plus(50)), true);
+});

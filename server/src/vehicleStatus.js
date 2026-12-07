@@ -299,6 +299,15 @@ export function portalSnapshot(units, now = Date.now()) {
     const holderOf = (x, kind, from) => (x ? { kind, from, to: x.until ?? x.to ?? null, src: x.src, ref: x.ref, client: x.client, contact: x.contact || null, docId: x.docId } : null);
     const holder = rentNow ? holderOf(rentNow, 'rent', dayOf(rentNow.start))
       : holderOf(bookingNow || live.find((b) => dayStart(b.from) > now), 'reserve', (bookingNow || live.find((b) => dayStart(b.from) > now))?.from);
+    // Занятость дальше окна календаря (аренда до даты позже окна, брони через месяц и больше) —
+    // для проверки «свободна ли на даты» (бот, заявки): календарь её не рисует, а занятость есть
+    const ahead = [];
+    if (rentNow && planEnd !== null && planEnd > windowTo && !overdue) ahead.push({ from: windowTo, to: planEnd });
+    for (const b of h.bookings) {
+      const from = dayStart(b.from);
+      const to = dayStart(b.to) + DAY_MS;
+      if (to > windowTo && to > now && !stale(from, to)) ahead.push({ from: Math.max(from, windowTo), to });
+    }
     // Отрезки WS — в плане, только пока они участвуют в занятости (проверка «верно: портал» их убирает)
     const { plan, conflicts } = planOf(h, bookings, u, effective === segments ? [] : wsSegs, now, wsRightAt);
     return {
@@ -316,6 +325,7 @@ export function portalSnapshot(units, now = Date.now()) {
       nextBooking: live.find((b) => dayStart(b.from) > now) || null,
       last: h.last, history: [...h.log].reverse(), deposit: null, tariffs: [], holder,
       segments: effective.map((x) => ({ kind: x.kind, from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString(), ...(x.client ? { client: x.client } : {}), ...(x.ws ? { ws: true } : {}), ...(x.ok ? { ok: true } : {}), ...(x.late ? { late: true } : {}) })),
+      ahead: ahead.map((x) => ({ from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString() })),
       plan, conflicts
     };
   });
@@ -403,7 +413,7 @@ export function freeOnDates(car, from, to) {
   if (car.needsRepair) return false;
   const a = dayStart(from);
   const b = dayStart(to) + DAY_MS;
-  return isFreeBetween(car.segments.map((s) => ({ from: Date.parse(s.from), to: Date.parse(s.to) })), a, b);
+  return isFreeBetween([...car.segments, ...(car.ahead || [])].map((s) => ({ from: Date.parse(s.from), to: Date.parse(s.to) })), a, b);
 }
 
 /** Модель для сравнения с WS: буквы и цифры без пробелов, без «(1019)» в конце названия */
