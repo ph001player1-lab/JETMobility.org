@@ -110,7 +110,7 @@ import { wabotPortalStatus, wabotPortalSettings, wabotPortalConfig, wabotPortalP
 import { groupStatusByPlate } from './journal/reconcile.js';
 import { discountsReport, discountsDecide, discountsSettingsRoute } from './discounts.js';
 import { backupRoute, backupDownload, backupSendNow } from './backup.js';
-import { kbRoute, kbSaveRoute, kbDeleteRoute, kbMoveRoute } from './kb.js';
+import { kbRoute, kbSaveRoute, kbDeleteRoute, kbMoveRoute, kbDeliveryRoute } from './kb.js';
 import { settingsRoute, settingsService, settingsServiceDelete, settingsPaid, settingsPaymentDelete, settingsAi, settingsDomainsCheck, settingsCheckout } from './itSettings.js';
 import { checkAiSchemas } from './aiCheck.js';
 import { docsList, docsOne, docsPrefill, docsSave, docsDelete, docsPdf, docsSign, docsUnsign, docsLink, docsSend, docsPhotoUpload, docsPhotoGet, docsPhotoDelete, contractsOfClient, docsIssue, docsUnissue, contractRenters, docsPendingPhoto } from './documents.js';
@@ -1540,6 +1540,7 @@ const ROUTES = {
   'POST /api/staff/kb/save': signedIn(kbSaveRoute),
   'POST /api/staff/kb/delete': signedIn(kbDeleteRoute),
   'POST /api/staff/kb/move': signedIn(kbMoveRoute),
+  'POST /api/staff/kb/delivery': signedIn(kbDeliveryRoute),
   'POST /api/staff/settings/domains/check': signedIn(settingsDomainsCheck)
 };
 

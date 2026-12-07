@@ -11,8 +11,7 @@
 
 import { SITE_LANGS } from './texts.js';
 import { siteSourceCode } from '../marketing.js';
-import { kbSite } from '../kb.js';
-import { DELIVERY_THB } from '../publicApi.js';
+import { kbSite, deliveryThb } from '../kb.js';
 import { TIER_LABELS, tierIndex } from '../pricing.js';
 import { todayIso } from '../dates.js';
 import { addDaysIso } from '../util.js';
@@ -474,7 +473,7 @@ function stepsBlock(ctx, tariffs, current, tier) {
               <p class="cl-steps__unit">${esc(t('steps.unit'))}</p>
               <div class="cl-steps__facts">
                 ${s.deposit ? `<span>${t('steps.deposit', { amount: `<b>${thb(s.deposit)}</b>` })}</span>` : ''}
-                <span>${t('steps.delivery', { price: `<b>${thb(DELIVERY_THB)}</b>` })}</span>
+                <span>${t('steps.delivery', { price: `<b>${thb(deliveryThb())}</b>` })}</span>
               </div>
             </div>`;
   }).join('');
@@ -497,9 +496,9 @@ function priceBlock(ctx, item, tariffs) {
   const from = addDaysIso(todayIso(), 1);
   const days = 8;
   const current = Math.max(0, tariffs.findIndex((s) => s.ranges.some((r) => inRange(from.slice(5), r))));
-  const trip = `<b>+${thb(DELIVERY_THB)}</b>`;
+  const trip = `<b>+${thb(deliveryThb())}</b>`;
   return `
-        <div class="cl-calc" data-calc data-model="${esc(item.model)}" data-type="${esc(item.type)}" data-delivery="${DELIVERY_THB}">
+        <div class="cl-calc" data-calc data-model="${esc(item.model)}" data-type="${esc(item.type)}" data-delivery="${deliveryThb()}">
           ${stepsBlock(ctx, tariffs, current, tierIndex(days))}
           <form class="cl-calc__box" novalidate>
             <div class="cl-calc__dates">

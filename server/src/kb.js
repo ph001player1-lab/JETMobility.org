@@ -64,7 +64,8 @@ export const kbVersion = () => version;
 /** Пункты для клиентского бота или «Помощника» — текстом для подсказки ИИ */
 export function kbText(where) {
   const key = where === 'staff' ? 'staff' : 'client';
-  return kbList().filter((x) => x[key]).map((x) => `- ${x.title}: ${x.body}`).join('\n');
+  const price = `- Цена доставки (из настроек, точная): ${priceText(deliveryThb(), 'ru')} ฿ за одну поездку — привезти технику или забрать её в конце аренды; туда и обратно — две поездки.`;
+  return [...kbList().filter((x) => x[key]).map((x) => `- ${x.title}: ${x.body}`), price].join('\n');
 }
 
 /** Пункты для сайта на языке страницы: [{ icon, title, body }] (нет перевода — пункта нет) */
@@ -165,6 +166,65 @@ export function kbMove(id, dir) {
   version++;
 }
 
+/* ------------------------------------------------- Цена доставки */
+
+const DELIVERY_KEY = 'delivery_thb';
+export const DELIVERY_DEFAULT = 500;
+const DELIVERY_MAX = 100000;
+
+/** Доставка по Пхукету, ฿ за одну поездку (привезти технику или забрать её в конце аренды) */
+export function deliveryThb() {
+  const v = db.getSetting(DELIVERY_KEY);
+  const n = v === null ? NaN : Number(v);
+  return Number.isInteger(n) && n >= 0 && n <= DELIVERY_MAX ? n : DELIVERY_DEFAULT;
+}
+
+/** «1500» в тексте: 1500, 1 500, 1,500 (перед ฿, THB, บาท, бат) */
+function priceRe(n) {
+  const groups = String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '|').split('|');
+  return new RegExp(`(?<![\\d.,])${groups.join('[\\s,.]?')}(?=\\s?(?:฿|THB|บาท|бат))`, 'g');
+}
+const priceText = (n, lang) => n.toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US');
+
+/**
+ * Новая цена доставки. Пункты базы знаний о доставке (в заголовке или тексте «доставк»)
+ * правим сами: старая цена → новая, по-русски и в переводах для сайта.
+ * Ответ: { price, kbUpdated: сколько пунктов поправлено, kbMissing: старой цены в них не нашли }
+ */
+export function setDeliveryThb(staff, value) {
+  const n = typeof value === 'string' && value.trim() === '' ? NaN : Number(value);
+  if (!Number.isInteger(n) || n < 0 || n > DELIVERY_MAX) throw new KbError('bad_price');
+  const old = deliveryThb();
+  if (n === old) return { price: n, kbUpdated: 0, kbMissing: false };
+  const re = priceRe(old);
+  const swap = (text, lang) => String(text || '').replace(re, priceText(n, lang));
+  const at = new Date().toISOString();
+  const by = staff?.name || staff?.email || null;
+  let kbUpdated = 0;
+  db.raw.exec('BEGIN');
+  try {
+    db.setSetting(DELIVERY_KEY, n);
+    for (const row of q.all.all()) {
+      if (!/доставк/i.test(`${row.title} ${row.body}`)) continue;
+      const tr = parse(row.site_tr);
+      const body = swap(row.body, 'ru');
+      const nextTr = Object.fromEntries(Object.entries(tr).map(([l, t]) => [l, { ...t, body: swap(t?.body, l) }]));
+      if (body === row.body && JSON.stringify(nextTr) === JSON.stringify(tr)) continue;
+      q.update.run({
+        id: row.id, icon: row.icon, title: row.title, body, client: row.for_client, staff: row.for_staff, site: row.for_site,
+        tr: JSON.stringify(nextTr), at, by
+      });
+      kbUpdated++;
+    }
+    db.raw.exec('COMMIT');
+  } catch (err) {
+    db.raw.exec('ROLLBACK');
+    throw err;
+  }
+  version++;
+  return { price: n, kbUpdated, kbMissing: kbUpdated === 0 };
+}
+
 /* ------------------------------------------------- Портал: владелец и админ */
 
 function needBoss(staff) {
@@ -180,7 +240,7 @@ async function guarded(fn) {
   }
 }
 
-const listBody = () => ({ items: kbList(), langs: KB_SITE_LANGS, ai: aiAllowed().ok });
+const listBody = () => ({ items: kbList(), langs: KB_SITE_LANGS, ai: aiAllowed().ok, delivery: deliveryThb() });
 
 /** GET /api/staff/kb — все пункты */
 export const kbRoute = async (staff, req, res) => {
@@ -210,4 +270,12 @@ export const kbMoveRoute = async (staff, req, res) => {
   const { id, dir } = await readJson(req);
   await guarded(() => kbMove(id, Number(dir)));
   sendJson(res, 200, listBody());
+};
+
+/** POST /api/staff/kb/delivery { price } — цена доставки за одну поездку */
+export const kbDeliveryRoute = async (staff, req, res) => {
+  needBoss(staff);
+  const { price } = await readJson(req);
+  const out = await guarded(() => setDeliveryThb(staff, price));
+  sendJson(res, 200, { kbUpdated: out.kbUpdated, kbMissing: out.kbMissing, ...listBody() });
 };

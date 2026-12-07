@@ -34,7 +34,7 @@
     bad_telegram: trRu('Telegram — имя без @ (латиница, цифры, _; от 5 символов).'), bad_map: trRu('Точка на карте: широта и долгота числами.'),
     map_not_found: trRu('Не нашёл точку в ссылке. Откройте место в Google Maps, нажмите «Поделиться» и вставьте ссылку — или впишите широту и долготу.'),
     owner_or_admin_only: trRu('Только владелец и админ.'),
-    title_required: trRu('Напишите заголовок.'), body_required: trRu('Напишите текст.'), unknown_item: trRu('Пункт не найден — обновите страницу.'), too_many: trRu('Пунктов уже 200 — удалите лишние.'),
+    title_required: trRu('Напишите заголовок.'), body_required: trRu('Напишите текст.'), unknown_item: trRu('Пункт не найден — обновите страницу.'), too_many: trRu('Пунктов уже 200 — удалите лишние.'), bad_price: trRu('Цена — целое число от 0 до 100 000.'),
     mail_off: trRu('Почта портала не настроена (ключ Resend) — письмо не ушло. Скачайте копию кнопкой.'),
     no_recipients: trRu('Ни у одного владельца или админа не указана почта в «Доступах».'),
     send_failed: trRu('Письмо не ушло — подробности в истории ниже. Скачайте копию кнопкой.'),
@@ -49,7 +49,7 @@
 
   function create(ctx) {
     const { api, esc } = ctx;
-    const st = { view: 'links', data: null, kb: null, kbEdit: null, kbMsg: null, wabot: null, wa: null, failed: false, editing: null, paying: null, msg: null, linkMsg: null, checking: false, busy: false };
+    const st = { view: 'links', data: null, kb: null, kbEdit: null, kbMsg: null, delMsg: null, wabot: null, wa: null, failed: false, editing: null, paying: null, msg: null, linkMsg: null, checking: false, busy: false };
     const num = (n, digits = 0) => new Intl.NumberFormat(window.STAFF_LOCALE || 'ru-RU', { maximumFractionDigits: digits }).format(n || 0);
     const dmy = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}` : '—');
     const phoneText = (id) => (id ? `+${String(id).split(/[:@]/)[0]}` : '—');
@@ -587,7 +587,18 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         ${st.kbEdit ? '' : status(st.kbMsg)}</section>`;
       const items = k.items.map((x, i) => (st.kbEdit === x.id ? kbForm(x) : kbCard(x, i, k.items.length))).join('');
       const empty = k.items.length ? '' : `<section class="card set-sec"><p class="muted">${trRu('Пунктов пока нет.')}</p></section>`;
-      return `${intro}${st.kbEdit === 'new' ? kbForm(null) : ''}${items}${empty}`;
+      return `${intro}${renderDelivery()}${st.kbEdit === 'new' ? kbForm(null) : ''}${items}${empty}`;
+    }
+
+    /** Цена доставки за одну поездку: калькулятор сайта, заявки с сайта, боты */
+    function renderDelivery() {
+      return `<section class="card set-sec"><h3>🚚 ${trRu('Доставка по Пхукету')}</h3>
+        <p class="mk-text">${trRu('Цена за одну поездку: привезти технику клиенту или забрать её в конце аренды (туда и обратно — две поездки). По ней считает калькулятор на сайте, её пишет заявка с сайта и называют боты.')}</p>
+        <form class="mk-form" data-set-delivery>
+          <label class="field"><span>${trRu('฿ за одну поездку')}</span><input class="search" type="number" name="price" min="0" max="100000" step="1" inputmode="numeric" required value="${esc(String(st.kb.delivery ?? 500))}"></label>
+          <button type="submit" class="btn btn--primary btn--small"${st.busy ? ' disabled' : ''}>${trRu('Сохранить')}</button>
+          <p class="mk-tip">${trRu('Пункт о доставке в базе знаний поправится сам: старая цена заменится на новую, и в переводах для сайта.')}</p>
+          ${status(st.delMsg)}</form></section>`;
     }
 
     function kbCard(x, i, total) {
@@ -887,7 +898,7 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         return true;
       }
       const view = el.closest('[data-set-view]');
-      if (view) { st.view = view.dataset.setView; st.msg = null; st.editing = null; st.paying = null; st.kbEdit = null; st.kbMsg = null; ctx.rerender(); return true; }
+      if (view) { st.view = view.dataset.setView; st.msg = null; st.editing = null; st.paying = null; st.kbEdit = null; st.kbMsg = null; st.delMsg = null; ctx.rerender(); return true; }
       const kbEdit = el.closest('[data-set-kb-edit]');
       if (kbEdit) { st.kbEdit = kbEdit.dataset.setKbEdit === 'new' ? 'new' : Number(kbEdit.dataset.setKbEdit); st.kbMsg = null; ctx.rerender(); return true; }
       if (el.closest('[data-set-kb-cancel]')) { st.kbEdit = null; st.kbMsg = null; ctx.rerender(); return true; }
@@ -970,6 +981,19 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       event.preventDefault();
       const f = new FormData(form);
       if (form.matches('[data-set-kb-form]')) { if (!st.busy) saveKb(form); return true; }
+      if (form.matches('[data-set-delivery]')) {
+        if (st.busy) return true;
+        st.busy = true;
+        api('/kb/delivery', { body: { price: Number(form.elements.price.value) } })
+          .then((r) => {
+            st.kb = r;
+            const kbNote = r.kbMissing ? trRu('Старую цену в базе знаний не нашёл — проверьте пункт о доставке сами.') : r.kbUpdated ? `${trRu('Пунктов базы знаний поправлено:')} ${r.kbUpdated}.` : '';
+            st.delMsg = { kind: r.kbMissing ? 'error' : 'ok', text: `${trRu('Сохранено. Боты берут новую цену сразу, сайт — в течение пары минут.')}${kbNote ? ` ${kbNote}` : ''}` };
+          })
+          .catch((err) => { st.delMsg = { kind: 'error', text: errText(err) }; })
+          .finally(() => { st.busy = false; ctx.rerender(); });
+        return true;
+      }
       if (form.matches('[data-set-sitecontacts]')) {
         const body = readSite(form);
         act(() => api('/site-contacts/save', { body }), trRu('Сохранено. На сайте — в течение минуты.'), 'siteMsg').then(async (ok) => {

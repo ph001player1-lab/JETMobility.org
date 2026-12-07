@@ -2146,5 +2146,13 @@ window.STAFF_TR.en = {
   "Перевести для сайта не получилось — сохраните ещё раз позже или впишите перевод руками.": "Could not translate for the website — save again later or type the translation by hand.",
   "Сохранено. Боты отвечают по новому тексту сразу, на сайте — в течение пары минут.": "Saved. The bots use the new text right away, the website within a couple of minutes.",
   "Удалить пункт? Боты и сайт перестанут о нём говорить.": "Delete the item? The bots and the website will stop mentioning it.",
-  "Пункт удалён.": "Item deleted."
+  "Пункт удалён.": "Item deleted.",
+  "Доставка по Пхукету": "Delivery in Phuket",
+  "Цена за одну поездку: привезти технику клиенту или забрать её в конце аренды (туда и обратно — две поездки). По ней считает калькулятор на сайте, её пишет заявка с сайта и называют боты.": "Price per trip: bringing the vehicle to the client or picking it up at the end of the rental (there and back is two trips). The website calculator uses it, website requests show it and the bots quote it.",
+  "฿ за одну поездку": "฿ per trip",
+  "Пункт о доставке в базе знаний поправится сам: старая цена заменится на новую, и в переводах для сайта.": "The delivery item in the knowledge base updates itself: the old price is replaced with the new one, in the website translations too.",
+  "Старую цену в базе знаний не нашёл — проверьте пункт о доставке сами.": "The old price was not found in the knowledge base — check the delivery item yourself.",
+  "Пунктов базы знаний поправлено:": "Knowledge base items updated:",
+  "Сохранено. Боты берут новую цену сразу, сайт — в течение пары минут.": "Saved. The bots use the new price right away, the website within a couple of minutes.",
+  "Цена — целое число от 0 до 100 000.": "The price must be a whole number from 0 to 100,000."
 };

@@ -6,7 +6,7 @@ import { tempDataDir } from './helpers.js';
 
 tempDataDir();
 delete process.env.ANTHROPIC_API_KEY;
-const { kbList, kbText, kbSite, kbSave, kbDelete, kbMove, kbVersion } = await import('../src/kb.js');
+const { kbList, kbText, kbSite, kbSave, kbDelete, kbMove, kbVersion, deliveryThb, setDeliveryThb } = await import('../src/kb.js');
 
 const boss = { email: 'boss@test', name: 'Boss' };
 const empty = { en: { title: '', body: '' }, th: { title: '', body: '' }, zh: { title: '', body: '' } };
@@ -65,4 +65,41 @@ test('ошибки, порядок, удаление', async () => {
   kbDelete(last);
   assert.ok(!kbList().some((x) => x.id === last));
   assert.throws(() => kbDelete(last), /unknown_item/);
+});
+
+test('цена доставки: по умолчанию 500, новая цена правит пункт о доставке и переводы', () => {
+  assert.equal(deliveryThb(), 500);
+  assert.match(kbText('client'), /Цена доставки \(из настроек, точная\): 500 ฿ за одну поездку/);
+  assert.throws(() => setDeliveryThb(boss, -1), /bad_price/);
+  assert.throws(() => setDeliveryThb(boss, 12.5), /bad_price/);
+  assert.throws(() => setDeliveryThb(boss, ''), /bad_price/);
+  assert.throws(() => setDeliveryThb(boss, 'abc'), /bad_price/);
+  assert.equal(deliveryThb(), 500);
+  const v = kbVersion();
+  const out = setDeliveryThb(boss, 1500);
+  assert.deepEqual(out, { price: 1500, kbUpdated: 1, kbMissing: false });
+  assert.equal(deliveryThb(), 1500);
+  assert.ok(kbVersion() > v);
+  const item = kbList().find((x) => /Доставка/.test(x.title));
+  assert.match(item.body, /^Доставка по Пхукету — 1\s500 ฿ в одну сторону/);
+  assert.match(item.tr.en.body, /1,500 ฿ each way/);
+  assert.match(item.tr.th.body, /1,500 ฿/);
+  assert.match(item.tr.zh.body, /1,500 ฿/);
+  assert.equal(item.updatedBy, 'Boss');
+  assert.match(kbText('client'), /1\s500 ฿ за одну поездку/);
+  // Обратно: «1 500» и «1,500» в тексте узнаются как старая цена
+  assert.deepEqual(setDeliveryThb(boss, '600'), { price: 600, kbUpdated: 1, kbMissing: false });
+  const back = kbList().find((x) => x.id === item.id);
+  assert.match(back.body, /— 600 ฿ в одну сторону/);
+  assert.match(back.tr.en.body, /600 ฿ each way/);
+  // Та же цена — ничего не меняем
+  assert.deepEqual(setDeliveryThb(boss, 600), { price: 600, kbUpdated: 0, kbMissing: false });
+});
+
+test('цена доставки: в базе знаний старой цены нет — сообщаем', async () => {
+  const item = kbList().find((x) => /Доставка/.test(x.title));
+  await kbSave(boss, { ...item, body: 'Доставка по Пхукету — уточняйте у менеджера.', tr: item.tr });
+  const out = setDeliveryThb(boss, 700);
+  assert.equal(out.kbMissing, true);
+  assert.equal(deliveryThb(), 700);
 });

@@ -28,6 +28,8 @@ import { LANGUAGES } from './i18n.js';
 import { isValidEmail } from './staffUsers.js';
 import { slugify, TYPE_ORDER } from './site/urls.js';
 import { safePhoto, photoExists, thumbOf, parseGallery, MAX_GALLERY } from './photos.js';
+// Доставка по Пхукету за одну поездку (привезти или забрать) — «Настройки» → «📚 База знаний»
+import { deliveryThb } from './kb.js';
 
 const CATALOG_CACHE_MS = 60 * 1000;
 const AVAILABILITY_CACHE_MS = 2 * 60 * 1000;
@@ -36,9 +38,6 @@ const MAX_RENTAL_DAYS = 365;
 const availabilityLimiter = rateLimiter(60 * 1000, 30);
 // Калькулятор на странице модели пересчитывает при каждой смене дат
 const quoteLimiter = rateLimiter(60 * 1000, 60);
-// Доставка по Пхукету — за одну поездку (привезти или забрать), ฿. Её показывает
-// калькулятор сайта и пишет в заявку; в базе знаний — тот же текст для клиентов
-export const DELIVERY_THB = 500;
 const requestLimiter = rateLimiter(60 * 60 * 1000, 5);
 // С одного номера телефона — не больше 3 заявок в час (с любых адресов)
 const phoneLimiter = rateLimiter(60 * 60 * 1000, 3);
@@ -228,7 +227,7 @@ async function quote(req, res, url) {
     free: Boolean(option),
     // Сезон дня выдачи — его «ступени» показывает страница
     season: seasonFor(pricing, from)?.name || null,
-    delivery: DELIVERY_THB,
+    delivery: deliveryThb(),
     quote: best ? {
       tier: best.tier,
       total: best.total,
@@ -276,10 +275,10 @@ async function createSiteRequest(req, res) {
     freeUnits = match?.freePlates?.join(', ') || null;
   }
 
-  // Доставка из калькулятора сайта: привезти и/или забрать (за каждую поездку DELIVERY_THB)
+  // Доставка из калькулятора сайта: привезти и/или забрать (за каждую поездку — цена из настроек)
   const trips = Array.isArray(body.delivery) ? [...new Set(body.delivery.filter((d) => d === 'to' || d === 'back'))] : [];
   const deliveryNote = trips.length
-    ? `🚚 Доставка: ${trips.map((d) => (d === 'to' ? 'привезти' : 'забрать в конце')).join(' и ')} (+${new Intl.NumberFormat('ru-RU').format(trips.length * DELIVERY_THB)} ฿)`
+    ? `🚚 Доставка: ${trips.map((d) => (d === 'to' ? 'привезти' : 'забрать в конце')).join(' и ')} (+${new Intl.NumberFormat('ru-RU').format(trips.length * deliveryThb())} ฿)`
     : null;
 
   const request = db.createRequest({
