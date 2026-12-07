@@ -1934,9 +1934,9 @@ function* takeBreak(a) {
 /* ---------- сценарии ---------- */
 const RUN = [], QUEUE = [];
 // Эти сцены уступают человека любой другой: отдых, перерыв, ожидание, прогулка с телефоном, дело у техники
-const SOFT_SCENES = new Set(['rest', 'break', 'idle', 'roam', 'act', 'rack', 'pause', 'fix']);
+const SOFT_SCENES = new Set(['rest', 'break', 'idle', 'roam', 'act', 'rack', 'pause', 'fix', 'stroll']);
 // Просто жизнь на карте, не факт из портала: в «Команде» за них статус не показываем
-const DECOR_SCENES = new Set(['rack', 'pause', 'fix']);
+const DECOR_SCENES = new Set(['rack', 'pause', 'fix', 'stroll']);
 function play(name, need, make) { QUEUE.push({ name, need: [...new Set(need.filter(Boolean))], make }); }
 function tryStart() {
   for (let i = 0; i < QUEUE.length; i++) {
@@ -2069,7 +2069,16 @@ function* rest(a) {
  * wait — 15 минут без действий: кофе на диване или в шоуруме; away — 45 минут: «не на связи», пляж.
  * Дело (act) — фото техники, осмотр повреждений, ремонт, клиент у стойки — важнее режима:
  * не меньше 20 секунд и не дольше 3 минут, потом персонаж возвращается к своему режиму. */
-const MODE_STATE = { away: 'rest', wait: 'wait', phone: 'roam' };
+// Куда человек идёт «по режиму». Есть задачи в очереди — на пляж не уходит и на диване не сидит: ждёт у своего места
+// (механик — в сервисе, админ — в серверной), иногда кофе и курилка с коллегами, прогулка по парковке и офису.
+// На пляж — только без дел и без задач. Механик и без задач не сидит на диване: его место — в сервисе
+function wantState(a) {
+  const m = modeOf(a), q = a.tasks.length > 0;
+  if (m === 'away') return q ? 'work' : 'rest';
+  if (m === 'wait') return q || a.role === 'service' ? 'work' : 'wait';
+  if (m === 'phone') return 'roam';
+  return 'work';
+}
 const ACT_MIN_S = 20, ACT_FACT_S = 26, ACT_MAX_S = 180;
 function modeOf(a) {
   if (a.mode) return a.mode;
@@ -2087,12 +2096,12 @@ function* waitScene(a) {
   yield stroll(a, walkRoute([a.x, a.y], sofa ? sofa.p : pick(SHOWROOM)));
   a.pose = sofa ? 'sit' : 'stand'; a.face = 1; a.back = false;
   if (!sofa) faceTo(a, ROOM_MID);
-  yield () => a.wanted || !a.present || modeOf(a) !== 'wait';
+  yield () => a.wanted || !a.present || wantState(a) !== 'wait';
   if (sofa && sofa.who === a) sofa.who = null;
   a.pose = 'stand'; a.carry = null;
   if (!a.present) return;
   // ещё дольше без дел — сразу на пляж, не заходя на своё место; иначе — снова за работу (на место идёт сам)
-  if (!a.wanted && modeOf(a) === 'away') { a.restAt = nowMs(); yield* rest(a); return; }
+  if (!a.wanted && wantState(a) === 'rest') { a.restAt = nowMs(); yield* rest(a); return; }
   a.state = 'work';
 }
 function roamPoints(a) {
@@ -2131,11 +2140,11 @@ function* roam(a) {
  * (тоже без задач и не за порталом). Анимации «только важные» или выключены — сидит на месте. */
 function srvRoutine(a, m) {
   if (a.srvNext === undefined) { a.srvNext = S.gt + rnd(8, 20); a.pauseNext = S.gt + rnd(90, 200); }
-  if (S.gt >= a.pauseNext && animOn('pause') && (a.pauseKind || ['work', 'still'].includes(m)) && !a.tasks.length) {
+  const mayPause = a.pauseKind || (['work', 'still'].includes(m) && !a.tasks.length) || IDLE_MODES.includes(m);
+  if (S.gt >= a.pauseNext && animOn('pause') && mayPause && (a.pauseKind || pauseFree())) {
     a.pauseNext = S.gt + rnd(360, 600);
-    const crew = pauseCrew(a), kind = a.pauseKind || pick(['coffee', 'smoke']);
+    startPause(a, a.pauseKind);
     a.pauseKind = null;
-    play('pause', crew, () => pauseScene(kind, crew));
     return;
   }
   if (S.gt >= a.srvNext && animOn('server')) {
@@ -2167,11 +2176,51 @@ const MECH_SPOTS = [
   { p: [11.7, 21.3], look: { x: 11.25, y: 21.3 }, pose: 'press', icon: ['🔧', '🔩'] },    // стеллаж: берёт инструмент
   { p: [15.9, 24.5], look: { x: 16.3, y: 24.45 }, pose: 'repair', icon: ['🛞', '🔧'] }     // шины
 ];
-function mechRoutine(a) {
-  if (a.fixNext === undefined) a.fixNext = S.gt + rnd(3, 8);
-  if (S.gt < a.fixNext || !animOn('lift')) return;
+function mechRoutine(a, m) {
+  if (a.fixNext === undefined) { a.fixNext = S.gt + rnd(3, 8); a.pauseNext = S.gt + rnd(120, 260); }
+  if (S.gt < a.fixNext) return;
+  // давно без действий в портале: иногда сам зовёт коллег на кофе или в курилку, иногда проходит по парковке
+  if (IDLE_MODES.includes(m) && animOn('pause') && S.gt >= a.pauseNext && pauseFree()) {
+    a.pauseNext = S.gt + rnd(300, 540); a.fixNext = S.gt + rnd(5, 12);
+    startPause(a);
+    return;
+  }
+  if (!animOn('lift')) return;
   a.fixNext = S.gt + rnd(5, 12);   // столько стоит у своего места между делами
+  if (IDLE_MODES.includes(m) && animOn('pause') && Math.random() < 0.12) { play('stroll', [a], () => strollScene(a, true)); return; }
   play('fix', [a], () => fixScene(a));
+}
+/* --- давно без действий в портале, но есть задачи: у своего места, иногда кофе и курилка с коллегами,
+ * иногда проходит по парковке или по офису и возвращается. Просто жизнь на карте: в «Команде» статус не меняется --- */
+const IDLE_MODES = ['wait', 'away'];
+function hangRoutine(a) {
+  if (a.hangNext === undefined) a.hangNext = S.gt + rnd(8, 20);
+  if (S.gt < a.hangNext || !animOn('pause')) return;
+  a.hangNext = S.gt + rnd(30, 60);
+  if (Math.random() < 0.35 && pauseFree()) startPause(a);
+  else play('stroll', [a], () => strollScene(a));
+}
+function* strollScene(a, lotOnly) {
+  a.state = 'stroll';
+  if (a.home.desk) DESKS[a.home.desk].on = false;
+  const stop = () => a.wanted || !a.present || !a.onShift;
+  const office = !lotOnly && Math.random() < 0.5;
+  const pts = office ? SHOWROOM : LOT_SPOTS;
+  a.pose = 'stand';
+  try {
+    for (const p of [...pts].sort(() => Math.random() - 0.5).slice(0, 2)) {
+      yield* walkUntil(a, walkRoute([a.x, a.y], p), 0.75, stop);
+      if (stop()) break;
+      faceTo(a, office ? ROOM_MID : { x: p[0], y: p[1] - 1 });
+      if (Math.random() < 0.3) bubble(a, pick(['🙂', '👀', '📱']), 1.4);
+      const until = S.gt + rnd(3, 6);
+      yield () => S.gt >= until || stop();
+      if (stop()) break;
+    }
+  } finally {
+    a.pose = 'stand';
+    if (a.state === 'stroll') a.state = 'work';   // на своё место вернётся сам (updatePerson)
+  }
 }
 function* fixScene(a) {
   a.state = 'fix';
@@ -2209,15 +2258,24 @@ function* fixScene(a) {
   }
 }
 function pauseCrew(a) {
-  // у механика в очереди почти всегда техника — это не повод не выйти; менеджер с заявками остаётся
-  const free = (x) => x !== a && present(x) && x.state === 'work' && !x.busy && !queued(x) && !x.onBreak && (x.role === 'service' || !x.tasks.length)
-    && atHome(x) && (x.role === 'service' || ['work', 'still'].includes(modeOf(x)));
+  // с кем выйти: кто на своём месте и не работает в портале прямо сейчас. С задачами — только если давно без
+  // действий (тогда он и так ждёт); у механика в очереди почти всегда техника — это не повод не выйти
+  const free = (x) => x !== a && present(x) && x.state === 'work' && !x.busy && !queued(x) && !x.onBreak && atHome(x)
+    && !['pc', 'phone', 'break'].includes(modeOf(x)) && (x.role === 'service' || !x.tasks.length || IDLE_MODES.includes(modeOf(x)));
   const crew = [a];
-  const mech = staffList().find((x) => x.role === 'service' && free(x));
-  const mgrs = staffList().filter((x) => x.role === 'manager' && free(x));
+  const others = staffList().filter(free);
+  const mech = a.role !== 'service' ? others.find((x) => x.role === 'service') : null;
   if (mech) crew.push(mech);
-  if (mgrs.length) crew.push(pick(mgrs));
+  const rest = others.filter((x) => !crew.includes(x));
+  if (rest.length) crew.push(pick(rest.filter((x) => x.role === 'manager').length ? rest.filter((x) => x.role === 'manager') : rest));
   return crew;
+}
+// В уголке у сервиса — одна компания за раз, и не подряд
+const pauseFree = () => S.gt >= (CHILL.next || 0) && !RUN.some((sc) => sc.name === 'pause') && !QUEUE.some((q) => q.name === 'pause');
+function startPause(a, kind) {
+  const crew = pauseCrew(a);
+  CHILL.next = S.gt + rnd(150, 300);
+  play('pause', crew, () => pauseScene(kind || pick(['coffee', 'smoke']), crew));
 }
 const faceMid = (x) => faceTo(x, { x: CHILL.mid[0], y: CHILL.mid[1] });
 // Кофе: по очереди к аппарату (1,6 секунды наливает), со стаканом — обратно к своим
@@ -2869,7 +2927,7 @@ function applyState(st) {
     a.onShift = s.present;
     // «живой» режим и дело — с сервера (по работе в портале); режим сменился — уходит с дивана, пляжа, прогулки
     a.mode = s.mode || null; a.act = s.act || null; a.live = s.live || null;
-    if (['rest', 'wait', 'roam'].includes(a.state) && a.state !== (MODE_STATE[modeOf(a)] || 'work')) a.wanted = true;
+    if (['rest', 'wait', 'roam'].includes(a.state) && a.state !== wantState(a)) a.wanted = true;
     // «☕ Перерыв»: что-то сделал после начала — перерыв закончился
     a.onBreak = s.onBreak && !(la && la > Date.parse(s.onBreak)) ? s.onBreak : null;
   }
@@ -2878,7 +2936,7 @@ function applyState(st) {
   for (const a of staffList()) {
     if (silent || a.fresh) { a.fresh = false; if (!a.busy) { a.present = a.onShift; placeStaff(a); } }
     else if (a.onShift && a.state === 'off' && !a.busy && !queued(a)) { a.state = 'queued'; play('arrive', [a], () => arrive(a)); }
-    else if (!a.onShift && ['work', 'rest', 'break', 'wait', 'roam', 'act', 'rack', 'pause', 'fix'].includes(a.state)) {
+    else if (!a.onShift && ['work', 'rest', 'break', 'wait', 'roam', 'act', 'rack', 'pause', 'fix', 'stroll'].includes(a.state)) {
       if (a.state !== 'work') a.wanted = true;
       play('leave', [a], function* () { yield* leave(a); a.present = false; dropStaffBike(a); });
     }
@@ -3067,14 +3125,15 @@ function updatePerson(a, dt) {
     const w = VEH.find((v) => v.gspot && v.status === 'service' && !v.claim && !v.path.length);
     if (w) { play('toLift', [], () => toLift(w)); return; }
   }
-  // режим: 45 минут без дел — пляж, 15 — кофе, портал с телефона — ходит по территории.
-  // Механик в портале бывает редко — он не уходит в офис и на пляж, а работает в гараже
-  const m = modeOf(a), mech = a.role === 'service';
-  if (m === 'away' && !mech) { a.restAt = nowMs(); play('rest', [a], () => rest(a)); }
-  else if (m === 'wait' && !mech) play('idle', [a], () => waitScene(a));
-  else if (m === 'phone') play('roam', [a], () => roam(a));
+  // режим: 45 минут без дел — пляж, 15 — кофе на диване, портал с телефона — ходит по территории.
+  // Есть задачи — ждёт у своего места (wantState); механик работает в гараже
+  const m = modeOf(a), want = wantState(a);
+  if (want === 'rest') { a.restAt = nowMs(); play('rest', [a], () => rest(a)); }
+  else if (want === 'wait') play('idle', [a], () => waitScene(a));
+  else if (want === 'roam') play('roam', [a], () => roam(a));
   else if (a.home.server) srvRoutine(a, m);
-  else if (mech) mechRoutine(a);
+  else if (a.role === 'service') mechRoutine(a, m);
+  else if (IDLE_MODES.includes(m)) hangRoutine(a);
 }
 /** Админ у стойки: нажал кнопку — мигнул огонёк; переключает кабель — короткая вспышка искр у разъёма (как у механика) */
 function srvLife(dt) {
@@ -3892,8 +3951,12 @@ function unitStatus(a) {
   if (a.state === 'rest') return [`🏖 ${trRu('не на связи')} · ${ageStr(idleMin(a))} ${trRu('без дел')}${queue}`, a.tasks.length ? 'warn' : 'ok'];
   if (a.state === 'wait') return [`☕ ${trRu('ждёт')} · ${ageStr(idleMin(a))} ${trRu('без дел')}${queue}`, a.tasks.length ? 'warn' : 'ok'];
   if (a.state === 'roam') return [`📱 ${trRu('работает в портале с телефона')}`, 'info'];
-  // механик не уходит из сервиса, но сколько он без действий в портале — тоже факт
-  if (a.role === 'service' && ['wait', 'away'].includes(modeOf(a)) && ['work', 'fix'].includes(a.state)) return [`🔧 ${trRu('в сервисе')} · ${ageStr(idleMin(a))} ${trRu('без дел')}${queue}`, a.tasks.length ? 'warn' : 'ok'];
+  // ждёт у своего места (есть задачи) или механик в сервисе: сколько без действий в портале — тоже факт
+  const im = modeOf(a);
+  if (IDLE_MODES.includes(im) && ['work', 'fix', 'stroll', 'rack', 'pause'].includes(a.state)) {
+    const head = a.role === 'service' ? `🔧 ${trRu('в сервисе')}` : im === 'away' ? `⏳ ${trRu('не на связи')}` : `☕ ${trRu('ждёт')}`;
+    return [`${head} · ${ageStr(idleMin(a))} ${trRu('без дел')}${queue}`, a.tasks.length ? 'warn' : 'ok'];
+  }
   if (a.state === 'act' && a.actNow) return [actText(a.actNow), 'info'];
   if (a.busy && !DECOR_SCENES.has(a.busy.name)) return [DOING[a.busy.name] || trRu('занят'), 'info'];
   if (a.live && a.live.active) return [a.live.dev === 'phone' ? `📱 ${trRu('работает в портале с телефона')}` : `💻 ${trRu('работает в портале с ПК')}`, 'ok'];
@@ -3986,7 +4049,7 @@ function cardHtml(sel) {
     <dt>${trRu('Очередь')}</dt><dd>${e.tasks.length || trRu('пусто')}</dd>
     ${e.kind === 'staff' && e.present ? `<dt>${trRu('Факт')}</dt><dd>${liveFacts(e).map(esc).join('<br>') || esc(trRu('портала сейчас не видно'))}</dd>` : ''}</dl>${tasks ? `<ul>${tasks}</ul>` : ''}
     ${e.kind === 'staff' && (mayGiveTask() || mayBreak(e)) ? `<div class="gm-vacts">${mayGiveTask() ? `<button type="button" class="gm-act gm-act--task" data-gm-task="${e.sid}">📝 ${trRu('Дать задачу')}</button>` : ''}${mayBreak(e) ? `<button type="button" class="gm-act" data-gm-break="${e.onBreak ? 'off' : 'on'}">${e.onBreak ? `↩️ ${trRu('Вернулся с перерыва')}` : `☕ ${trRu('Перерыв')}`}</button>` : ''}</div>` : ''}
-    <div class="gm-note2">${trRu('На смене — отметка «на месте» или любое сообщение в группе WhatsApp (и просто фото), или любое действие сегодня в портале: статусы, документы, деньги, заявки, задачи, фото техники, ответы клиентам, «＋ Операция», работа в открытом портале. Отметка «ушёл» — смена закончена. Ушёл и по факту: 2 часа без единого действия, после 19:00 — 30 минут. До 10:00 и после 19:00, если в «Настройках» задана сеть офиса, работа в портале не из сети офиса — «📱 на связи вне офиса».')}<br>${trRu('Игра показывает только факты из портала: выдачу, возврат, фото, ремонт, бронь на карте делает тот, кто это отметил. Никто не отметил — людей в сцене нет. Работает в портале с ПК — на своём месте, с телефона — ходит с телефоном по территории. 15 минут без действий — ждёт с кофе, 45 минут — «не на связи» (пляж). «☕ Перерыв» — кнопкой в своей карточке. Владелец и админ видны час после каждого своего действия.')}<br>${trRu('Механик всегда в сервисе: чинит технику со статусом «в сервисе», ходит к стеллажу с инструментом и к шинам. Свободную технику не трогает.')}</div>`;
+    <div class="gm-note2">${trRu('На смене — отметка «на месте» или любое сообщение в группе WhatsApp (и просто фото), или любое действие сегодня в портале: статусы, документы, деньги, заявки, задачи, фото техники, ответы клиентам, «＋ Операция», работа в открытом портале. Отметка «ушёл» — смена закончена. Ушёл и по факту: 2 часа без единого действия, после 19:00 — 30 минут. До 10:00 и после 19:00, если в «Настройках» задана сеть офиса, работа в портале не из сети офиса — «📱 на связи вне офиса».')}<br>${trRu('Игра показывает только факты из портала: выдачу, возврат, фото, ремонт, бронь на карте делает тот, кто это отметил. Никто не отметил — людей в сцене нет. Работает в портале с ПК — на своём месте, с телефона — ходит с телефоном по территории. 15 минут без действий — ждёт с кофе, 45 минут — «не на связи» (пляж). «☕ Перерыв» — кнопкой в своей карточке. Владелец и админ видны час после каждого своего действия.')}<br>${trRu('Есть задачи в очереди — на пляж не уходит и на диване не сидит: ждёт у своего места (механик — в сервисе, админ — в серверной), иногда пьёт кофе и курит с коллегами, гуляет по парковке и офису. На пляж — только без дел и без задач. Механик всегда в сервисе: чинит технику со статусом «в сервисе», ходит к стеллажу с инструментом и к шинам. Свободную технику не трогает.')}</div>`;
 }
 /* ---------- задачи (внутренние заявки) из игры ---------- */
 // Давать задачи может любой сотрудник (как «＋ Задача» в «Заявках»), кроме агента и инвестора

@@ -1487,7 +1487,7 @@ window.STAFF_TR.en = {
   "мин без дел": "min idle",
   "без дел": "idle",
   "в сервисе": "in the service",
-  "Механик всегда в сервисе: чинит технику со статусом «в сервисе», ходит к стеллажу с инструментом и к шинам. Свободную технику не трогает.": "The mechanic is always in the service: repairs vehicles with the «in service» status, goes to the tool shelf and the tyres. Free vehicles are not touched.",
+  "Есть задачи в очереди — на пляж не уходит и на диване не сидит: ждёт у своего места (механик — в сервисе, админ — в серверной), иногда пьёт кофе и курит с коллегами, гуляет по парковке и офису. На пляж — только без дел и без задач. Механик всегда в сервисе: чинит технику со статусом «в сервисе», ходит к стеллажу с инструментом и к шинам. Свободную технику не трогает.": "With tasks in the queue nobody goes to the beach or sits on the sofa: they wait at their place (the mechanic in the service, the admin in the server room), now and then have coffee or a smoke with colleagues, walk around the parking lot and the office. The beach — only with nothing to do and no tasks. The mechanic is always in the service: repairs vehicles with the «in service» status, goes to the tool shelf and the tyres. Free vehicles are not touched.",
   "очередь": "queue",
   "занят": "busy",
   "скучает: клиентов нет": "bored: no clients",
