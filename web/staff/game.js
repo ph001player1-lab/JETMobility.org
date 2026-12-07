@@ -3118,6 +3118,8 @@ function updatePerson(a, dt) {
     a.back = (a.dirx || 0) + (a.diry || 0) < -0.2;
   } else a.moving = false;
   if (a.kind !== 'staff' || a.busy || a.state !== 'work') return;
+  // пора на пляж (без задач и давно без дел) — идёт туда сразу, не заходя на своё место
+  if (!atHome(a) && !queued(a) && wantState(a) === 'rest') { a.restAt = nowMs(); play('rest', [a], () => rest(a)); return; }
   if (!a.path.length && !atHome(a)) { a.path = walkRoute([a.x, a.y], a.home.p, a.home.via); return; }
   if (a.path.length) return;
   a.pose = a.role === 'service' ? 'stand' : a.home.pose;
