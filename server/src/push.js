@@ -325,6 +325,20 @@ export async function pushSubscribe(staff, req, res) {
   sendJson(res, 200, { ok: true, test: ok });
 }
 
+/** Для «Доступов»: у кого из сотрудников включены уведомления — почта → { devices, lastOk, fails } */
+export function pushDevices() {
+  const out = new Map();
+  for (const s of q.subs.all()) {
+    const key = String(s.email).toLowerCase();
+    const d = out.get(key) || { devices: 0, lastOk: null, fails: 0 };
+    d.devices += 1;
+    if (s.last_ok && (!d.lastOk || s.last_ok > d.lastOk)) d.lastOk = s.last_ok;
+    d.fails = Math.max(d.fails, s.fails || 0);
+    out.set(key, d);
+  }
+  return out;
+}
+
 /** POST /api/staff/push/unsubscribe { endpoint } */
 export async function pushUnsubscribe(staff, req, res) {
   const body = await readJson(req);

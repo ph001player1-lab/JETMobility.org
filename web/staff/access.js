@@ -87,7 +87,17 @@
       const source = s.sourceId && (st.data.sources || []).find((x) => x.id === s.sourceId);
       if (source) parts.push(t('ac.cabinetOf', { name: source.name }));
       if (s.investorPercent !== null && s.investorPercent !== undefined) parts.push(`${t('ac.investorOf', { n: s.investorPercent })} · ${t(`ac.neg.${s.investorNegative || 'carry'}`)}`);
-      return parts.length ? `<div class="muted jr-small">${esc(parts.join(' · '))}</div>` : '';
+      const push = s.connected && s.pushFor ? pushLine(s.push) : '';
+      return parts.length || push ? `<div class="muted jr-small">${esc(parts.join(' · '))}${push}</div>` : '';
+    }
+
+    /** Включены ли у сотрудника уведомления на телефоне/компьютере и доходят ли они */
+    function pushLine(p) {
+      if (!p) return `<span class="ac-push ac-push--off">${esc(t('ac.pushNone'))}</span>`;
+      const bits = [t('ac.push', { n: p.devices })];
+      if (p.lastOk) bits.push(t('ac.pushLast', { time: ctx.dateTime(p.lastOk) }));
+      const fails = p.fails > 0 ? ` <span class="ac-push--bad">${esc(t('ac.pushFails', { n: p.fails }))}</span>` : '';
+      return `<span class="ac-push">${esc(bits.join(' · '))}${fails}</span>`;
     }
 
     function renderStaff() {
@@ -96,7 +106,7 @@
       const roleOptions = (current) => `<option value="admin"${current === 'admin' ? ' selected' : ''}>👑 ${esc(t('role.admin'))}</option>`
         + d.roles.map((r) => `<option value="${esc(r.id)}"${r.id === current ? ' selected' : ''}>${esc(trRu(r.name))}</option>`).join('');
       // Главные админы — из настроек сервера (их нельзя снять в портале)
-      const admins = d.admins.map((a) => `<li>👑 <b>${esc(a.email)}</b> <span class="muted">${esc(t('ac.mainAdmin'))}</span></li>`).join('');
+      const admins = d.admins.map((a) => `<li>👑 <b>${esc(a.email)}</b> <span class="muted">${esc(t('ac.mainAdmin'))}</span> <span class="muted jr-small">${a.pushFor ? pushLine(a.push) : ''}</span></li>`).join('');
       // Без почты — «не подключён»: подсвечиваем, чтобы админ видел, кому ещё нужна почта
       const rows = d.staff.map((s) => `
         <tr class="${s.active ? '' : 'ac-off'}${s.connected ? '' : ' ac-nomail'}">

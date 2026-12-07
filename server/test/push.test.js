@@ -160,3 +160,14 @@ test('новая заявка — менеджеру сразу, админу ч
   assert.equal(db.raw.prepare('SELECT COUNT(*) n FROM push_subs WHERE email = ?').get('m@test').n, 0);
   server.close();
 });
+
+test('«Доступы»: у кого включены уведомления — сколько устройств, когда дошло последнее, сколько раз подряд не дошло', () => {
+  const add = db.raw.prepare('INSERT INTO push_subs (endpoint, email, p256dh, auth, created_at, last_ok, fails) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  add.run('https://push.test/a1', 'Ann@Test', 'k', 'a', '2026-12-01T00:00:00Z', '2026-12-05T10:00:00Z', 0);
+  add.run('https://push.test/a2', 'ann@test', 'k', 'a', '2026-12-01T00:00:00Z', '2026-12-06T09:00:00Z', 2);
+  add.run('https://push.test/z1', 'zed@test', 'k', 'a', '2026-12-01T00:00:00Z', null, 3);
+  const d = push.pushDevices();
+  assert.deepEqual(d.get('ann@test'), { devices: 2, lastOk: '2026-12-06T09:00:00Z', fails: 2 });
+  assert.deepEqual(d.get('zed@test'), { devices: 1, lastOk: null, fails: 3 });
+  assert.equal(d.get('nobody@test'), undefined);
+});

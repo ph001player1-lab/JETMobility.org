@@ -95,7 +95,7 @@ import { serverReport, serverStatusRoute, saveServerSettings, alertAdminsOnce } 
 import { metricsRoute } from './metrics.js';
 import { schemeRoute } from './scheme.js';
 import { listTickets, ticketsBadge, createTicket, uploadShot, getShot, setTicketStatus, markSeen, deleteTicket } from './tickets.js';
-import { pushKey, pushSubscribe, pushUnsubscribe, attention } from './push.js';
+import { pushKey, pushSubscribe, pushUnsubscribe, pushDevices, attention } from './push.js';
 import { agentCabinet, agentRequest, agentPayout, agentPayoutDelete } from './agent.js';
 import { investorCabinet, investorPayout, investorPayoutDelete, investorList } from './investor.js';
 import { g } from './groupTexts.js';
@@ -1186,7 +1186,14 @@ async function accessGet(staff, req, res) {
   needAccessAdmin(staff);
   // Источники из «Маркетинга» — чтобы привязать агента к его кабинету
   const sources = allSources().map((x) => ({ id: x.id, name: x.name, kind: x.kind, active: x.active }));
-  sendJson(res, 200, accessOverview(await adminList(), sources));
+  const out = accessOverview(await adminList(), sources);
+  // У кого включены уведомления на телефоне/компьютере — видно админу (не пришло — проверить у сотрудника)
+  const devices = pushDevices();
+  const withPush = (x) => ({ ...x, push: x.email ? devices.get(String(x.email).toLowerCase()) || null : null });
+  // Плашку «Включить уведомления» видят те, кто работает с заявками, админ и владелец
+  out.staff = out.staff.map((x) => ({ ...withPush(x), pushFor: ['admin', 'owner'].includes(x.roleId) || can({ role: x.roleId }, 'requests.view') }));
+  out.admins = out.admins.map((x) => ({ ...withPush(x), pushFor: true }));
+  sendJson(res, 200, out);
 }
 
 async function accessRole(staff, req, res) {

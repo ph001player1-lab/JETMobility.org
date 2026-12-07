@@ -838,7 +838,7 @@
   const TITLE = document.title;
   const PUSH_LATER_KEY = 'jm_staff_push_later';
   const PUSH_PAUSE_MS = 7 * 24 * 3600 * 1000;
-  const attn = { total: 0, icons: null, img: null, push: { busy: false, note: '' } };
+  const attn = { total: 0, icons: null, img: null, push: { busy: false, note: '', code: '', run: 0 } };
 
   async function loadAttention() {
     if (!state.user) return;
@@ -946,51 +946,92 @@
     } catch { /* нет связи — сервер сам уберёт подписку, когда она перестанет работать */ }
   }
 
+  // Что показать после «Включить»: текст, кнопка «ещё раз» и подсказка, где разрешить вручную
+  const PUSH_NOTES = {
+    'push.done': { again: 'push.testAgain', how: 'fold' },
+    'push.noPrompt': { again: 'push.again', how: 'open' },
+    'push.denied': { again: 'push.check', how: 'open' },
+    'push.noTest': { again: 'push.again' },
+    'push.failed': { again: 'push.again' }
+  };
+  /** Где разрешить уведомления на этом устройстве */
+  const pushHowKey = () => (isIos() ? 'push.howIos' : /android/i.test(navigator.userAgent) ? 'push.howAndroid' : 'push.howDesktop');
+  const pushHowList = () => `<ol class="pushbar__how">${t(pushHowKey()).split('\n').map((line) => `<li>${esc(line)}</li>`).join('')}</ol>`;
+
   function renderPushBar() {
     const box = $('#pushbar');
     if (!box) return;
-    const note = attn.push.note;
+    const { code, busy } = attn.push;
+    // Раньше запретили на этом устройстве — тоже напоминаем (раз в неделю), как разрешить
+    const note = attn.push.note || (!busy && pushSupported() && Notification.permission === 'denied' && !pushPaused() ? 'push.denied' : '');
     // На iPhone уведомления работают только в установленном приложении — там плашка «Установить»
     const show = pushForMe() && pushSupported() && !(isIos() && !isStandalone())
-      && (note || (Notification.permission === 'default' && !pushPaused()));
+      && (note || busy || (Notification.permission === 'default' && !pushPaused()));
     box.hidden = !show;
     if (!show) return;
+    const how = PUSH_NOTES[note] || {};
+    const help = how.how === 'open' ? pushHowList()
+      : how.how === 'fold' ? `<details class="pushbar__more"><summary>${esc(t('push.notCame'))}</summary>${pushHowList()}</details>` : '';
+    // После неудачи — «ещё раз» и «позже»; после «готово» — «пробное ещё раз» и «понятно»
+    const closeBtn = note === 'push.done' || note === 'push.noTest'
+      ? `<button type="button" class="btn btn--small" data-push="close">${esc(t('install.ok'))}</button>`
+      : `<button type="button" class="btn btn--small" data-push="later">${esc(t('install.later'))}</button>`;
     box.innerHTML = `
       <span class="install__icon pushbar__bell" aria-hidden="true">🔔</span>
       <div class="install__body">
         <b>${esc(t('push.title'))}</b>
-        <span>${esc(note ? t(note) : t('push.text'))}</span>
+        <span>${esc(busy ? t('push.waiting') : note ? t(note) : t('push.text'))}${code ? ` <code class="pushbar__code">${esc(code)}</code>` : ''}</span>
+        ${busy ? '' : help}
       </div>
       <div class="install__actions">
-        ${note ? `<button type="button" class="btn btn--small" data-push="close">${esc(t('install.ok'))}</button>` : `
-        <button type="button" class="btn btn--primary btn--small" data-push="on" ${attn.push.busy ? 'disabled' : ''}>${esc(t('push.on'))}</button>
-        <button type="button" class="btn btn--small" data-push="later">${esc(t('install.later'))}</button>`}
+        <button type="button" class="btn btn--primary btn--small" data-push="on" ${busy ? 'disabled' : ''}>${esc(busy ? t('push.wait') : t(how.again || 'push.on'))}</button>
+        ${closeBtn}
       </div>`;
   }
 
   async function onPush(action) {
     if (action === 'later') {
       try { localStorage.setItem(PUSH_LATER_KEY, String(Date.now())); } catch { /* приватный режим */ }
+      Object.assign(attn.push, { note: '', code: '', busy: false });
+      attn.push.run += 1;
       return renderPushBar();
     }
     if (action === 'close') {
-      attn.push.note = '';
+      Object.assign(attn.push, { note: '', code: '' });
       return renderPushBar();
     }
-    attn.push.busy = true;
+    const run = ++attn.push.run;
+    Object.assign(attn.push, { busy: true, note: '', code: '' });
     renderPushBar();
+    // Телефон не показал окно разрешения и молчит — через 20 секунд подсказка, как разрешить вручную
+    // (ответ телефона всё равно примем, если он придёт позже)
+    let asking = true;
+    const slow = setTimeout(() => {
+      if (!asking || attn.push.run !== run || !attn.push.busy) return;
+      Object.assign(attn.push, { busy: false, note: 'push.noPrompt' });
+      renderPushBar();
+    }, 20000);
+    let note = '';
+    let code = '';
     try {
-      const answer = await Notification.requestPermission();
+      const answer = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+      asking = false;
       if (answer === 'granted') {
         const r = await subscribePush({ test: true });
-        attn.push.note = r.test ? 'push.done' : 'push.noTest';
+        note = r.test ? 'push.done' : 'push.noTest';
       } else {
-        attn.push.note = answer === 'denied' ? 'push.denied' : '';
+        // «default» — окно не показали или закрыли: Chrome так делает, если раньше запрос несколько раз закрывали
+        note = answer === 'denied' ? 'push.denied' : 'push.noPrompt';
       }
-    } catch {
-      attn.push.note = 'push.failed';
+    } catch (err) {
+      // Код ошибки — чтобы по снимку экрана было понятно, что сломалось
+      const name = err?.name && err.name !== 'Error' ? err.name : '';
+      code = [name, typeof err?.code === 'string' ? err.code : err?.message].filter(Boolean).join(': ').slice(0, 90);
+      note = err?.name === 'NotAllowedError' ? 'push.denied' : 'push.failed';
     }
-    attn.push.busy = false;
+    clearTimeout(slow);
+    if (attn.push.run !== run) return undefined;   // уже нажали «ещё раз» или «позже»
+    Object.assign(attn.push, { busy: false, note, code });
     return renderPushBar();
   }
 
