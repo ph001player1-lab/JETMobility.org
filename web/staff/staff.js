@@ -623,6 +623,8 @@
       // Взять в работу, «не могу», комментарий — всем, кому открыты заявки; вернуть в новые — свою или владелец/админ
       state.canWorkRequests = Boolean(requests.canWork);
       state.canReleaseRequests = Boolean(requests.canRelease);
+      // Кому можно передать заявку («🤝 Передать»)
+      state.team = requests.team || [];
       if (dashboard) state.dashboard = dashboard;
       state.dashboardFailed = !dashboard;
       state.offline = false;
@@ -1563,6 +1565,8 @@
     speechLang: () => SPEECH_LANG[lang] || 'en-US',
     setTab: (tab) => setTab(tab),
     openRequests: () => setTab('requests'),
+    // Заявку взяли себе из переписки — обновить список заявок
+    requestsChanged: () => { loadData(); },
     rerender: () => {
       if (state.tab !== 'bots') return;
       const view = $('#view');
@@ -2654,6 +2658,8 @@
     } else if (r.status === 'taken' && (r.mine || state.canReleaseRequests)) {
       btns.push(`<button type="button" class="btn btn--small" data-req-release="${r.id}">↩ ${esc(t('req.release'))}</button>`);
     }
+    // «🤝 Передать» — кто ведёт заявку; владелец и админ — любую (новую — сразу назначить)
+    if (mayHandover(r) && state.reqHand !== r.id) btns.push(`<button type="button" class="btn btn--small" data-req-hand="${r.id}">🤝 ${esc(t('req.pass'))}</button>`);
     if (state.reqComment !== r.id) btns.push(`<button type="button" class="btn btn--small" data-req-comment="${r.id}">💬 ${esc(t('req.comment'))}</button>`);
     if (chatBtn) btns.push(chatBtn);
     if (state.reqMerge?.id !== r.id) btns.push(`<button type="button" class="btn btn--small" data-req-merge="${r.id}">🔗 ${esc(t('req.merge'))}</button>`);
@@ -2680,7 +2686,33 @@
           <button type="button" class="btn btn--small" data-req-comment-cancel>${esc(t('req.cancel'))}</button></div>
       </form>` : '';
     const msg = state.reqWorkMsg?.id === r.id ? `<p class="md-status is-${state.reqWorkMsg.kind}" role="status">${esc(state.reqWorkMsg.text)}</p>` : '';
-    return `${directLine(r)}${reqNotes(r)}<div class="req__actions req__work">${btns.join('')}</div>${form}${directForm}${mergeForm(r)}${msg}`;
+    return `${directLine(r)}${reqNotes(r)}<div class="req__actions req__work">${btns.join('')}</div>${form}${directForm}${handForm(r)}${mergeForm(r)}${msg}`;
+  }
+
+  /** Кому можно передать: все из списка, кроме того, кто уже ведёт заявку */
+  const handTargets = (r) => (state.team || []).filter((x) => !(r.status === 'taken' && x.name === r.takenBy));
+  const mayHandover = (r) => (r.status === 'taken' ? r.mine || state.canReleaseRequests : r.status === 'new' && state.canReleaseRequests)
+    && handTargets(r).length > 0;
+
+  /**
+   * «🤝 Передать»: кому, что сделано и что осталось, сообщить ли клиенту. Вёл с личного номера —
+   * предупреждение: у клиента нет номера нового сотрудника, отметка снимется.
+   */
+  function handForm(r) {
+    if (state.reqHand !== r.id) return '';
+    const opts = handTargets(r).map((x) => `<option value="${esc(String(x.id))}">${esc(x.me ? t('req.passMe', { name: x.name }) : x.name)}</option>`).join('');
+    const d = r.direct;
+    const where = d ? `${d.channel === 'phone' ? `📞 ${t('req.direct.phone')}` : DIRECT_ICON[d.channel] || d.channel}${d.contact ? ` ${d.contact}` : ''}` : '';
+    return `
+      <form class="req-note-form req-hand-form" data-req-hand-form="${r.id}">
+        <p class="muted">${esc(t(r.status === 'new' ? 'req.passHintNew' : 'req.passHint', { id: r.id }))}</p>
+        ${d ? `<p class="md-status is-warn req-hand-warn">⚠️ ${esc(t('req.passDirect', { name: d.by || r.takenBy || '—', where }))}</p>` : ''}
+        <select class="search" name="to" required aria-label="${esc(t('req.passTo'))}"><option value="">${esc(t('req.passPick'))}</option>${opts}</select>
+        <textarea class="search" name="comment" rows="2" maxlength="500" placeholder="${esc(t('req.passComment'))}" aria-label="${esc(t('req.passComment'))}"></textarea>
+        ${r.hasChat ? `<label class="req-hand-tell"><input type="checkbox" name="tell" checked> <span>${esc(t('req.passTell'))}</span></label>` : ''}
+        <div class="req__actions"><button type="submit" class="btn btn--small btn--primary">🤝 ${esc(t('req.passDo'))}</button>
+          <button type="button" class="btn btn--small" data-req-hand-cancel>${esc(t('req.cancel'))}</button></div>
+      </form>`;
   }
 
   /**
@@ -2754,6 +2786,7 @@
         : n.kind === 'lost' ? `${t('req.note.lost')}${n.text ? ` (${lostText(n.text)})` : ''}`
           : n.kind === 'direct' ? `📱 ${t('req.note.direct')}${n.text ? ` (${String(n.text).replace(/^phone/, t('req.direct.phone')).replace(/^whatsapp/, 'WhatsApp').replace(/^telegram/, 'Telegram')})` : ''}`
             : n.kind === 'direct_off' ? `🤖 ${t('req.note.direct_off')}`
+              : n.kind === 'handover' ? `🤝 ${t('req.note.handover')}: ${n.text || ''}`
           : t(`req.note.${n.kind}`) + (n.text ? ` (${n.text})` : ''));
     return `<ul class="req-notes">${list.map((n) => `<li><span class="muted">${esc(dateTime(n.at))} · ${esc(n.by || '—')}:</span> ${{ comment: '💬 ', bot: '🤖 ', merge: '🔗 ' }[n.kind] || ''}${esc(what(n))}</li>`).join('')}</ul>`;
   }
@@ -2761,15 +2794,20 @@
   async function reqWork(action, id, body = {}) {
     state.reqWorkMsg = null;
     try {
-      await api(`/requests/${action}`, { body: { id, ...body } });
+      const out = await api(`/requests/${action}`, { body: { id, ...body } });
       if (action === 'comment') state.reqComment = null;
       if (action === 'direct') state.reqDirect = null;
-      const text = { take: t('req.tookOk', { id }), decline: t('req.declinedOk'), release: t('req.releasedOk'), comment: t('req.commentOk'), direct: body.off ? t('req.directOffOk') : t('req.directOk') }[action];
+      if (action === 'handover') state.reqHand = null;
+      const text = action === 'handover'
+        ? [t(out.told ? 'req.passOkTold' : 'req.passOk', { id, name: out.takenBy || '' }), out.directWas ? t('req.passDirectOk') : ''].filter(Boolean).join(' ')
+        : { take: t('req.tookOk', { id }), decline: t('req.declinedOk'), release: t('req.releasedOk'), comment: t('req.commentOk'), direct: body.off ? t('req.directOffOk') : t('req.directOk') }[action];
       state.reqWorkMsg = { id, kind: 'ok', text };
     } catch (err) {
       const text = err.code === 'already_taken' ? t('req.alreadyTaken', { name: err.data?.by || '—' })
         : err.code === 'not_yours' ? t('req.notYours') : err.code === 'not_new' || err.code === 'not_taken' ? t('req.changed')
-          : err.code === 'take_first' ? t('req.directTakeFirst') : t('req.actionFailed');
+          : err.code === 'take_first' ? t('req.directTakeFirst')
+            : err.code === 'same' ? t('req.passSame') : err.code === 'bad_target' ? t('req.passBad')
+              : err.code === 'archived' || err.code === 'changed' ? t('req.changed') : t('req.actionFailed');
       state.reqWorkMsg = { id, kind: 'error', text };
     }
     await loadData();
@@ -3629,6 +3667,15 @@
         return undefined;
       }
       if (event.target.closest('[data-req-direct-cancel]')) { state.reqDirect = null; return render(); }
+      const hand = event.target.closest('[data-req-hand]');
+      if (hand) {
+        state.reqHand = Number(hand.dataset.reqHand);
+        state.reqWorkMsg = null;
+        render();
+        document.querySelector(`[data-req-hand-form="${state.reqHand}"] select`)?.focus();
+        return undefined;
+      }
+      if (event.target.closest('[data-req-hand-cancel]')) { state.reqHand = null; return render(); }
       const directOff = event.target.closest('[data-req-direct-off]');
       if (directOff) {
         directOff.disabled = true;
@@ -3716,6 +3763,15 @@
       if (mergeF) {
         event.preventDefault();
         doMerge(Number(mergeF.dataset.reqMergeForm), Number(String(mergeF.elements.other.value).replace(/\D/g, '')));
+        return;
+      }
+      const handF = event.target.closest?.('[data-req-hand-form]');
+      if (handF) {
+        event.preventDefault();
+        const to = handF.elements.to.value;
+        if (!to) return;
+        handF.querySelector('button[type=submit]').disabled = true;
+        reqWork('handover', Number(handF.dataset.reqHandForm), { to: /^\d+$/.test(to) ? Number(to) : to, comment: handF.elements.comment.value.trim(), tell: handF.elements.tell ? handF.elements.tell.checked : false });
         return;
       }
       const directForm = event.target.closest?.('[data-req-direct-form]');

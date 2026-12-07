@@ -75,7 +75,7 @@ import { financeAiLog, financeAiIgnore, financeAiRetry } from './groupFinance.js
 import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored as finIgnore, finMessages, parsing as finParsing, moneyJournal, latestVault, reportDaysBetween } from './finbot.js';
 import { canCheck, checksBetween, checkedDaysOf, getCheck, setCheck, nextMonth, CheckError } from './finChecks.js';
 import { isOwnerOrAdmin } from './opPerms.js';
-import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, directRequest, notesOf, WorkError } from './requestWork.js';
+import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, directRequest, handoverRequest, handoverTeam, notesOf, WorkError } from './requestWork.js';
 import { directAll } from './requestDirect.js';
 import { botsOverview, botsChats, botsChat, botsChatSend, botsChatDelete, botsChatHold, botsSettings, botsRemindersRun, botsPhoto } from './botsPortal.js';
 import { chatForRequest } from './botChats.js';
@@ -746,7 +746,11 @@ async function requests(req, res) {
     ...withDeal(r, ctx, staff)
   }));
   // Убрать в архив или удалить тестовую — только админ; взять, «не могу», комментарий — всем, кому открыты заявки
-  sendJson(res, 200, { requests: rows, canManage: can(staff, 'access.admin'), canWork: can(staff, 'requests.view'), canRelease: isOwnerOrAdmin(staff), clientRequests: true });
+  // team — кому можно передать заявку («🤝 Передать»): у кого открыты «Заявки», админ и владелец
+  sendJson(res, 200, {
+    requests: rows, canManage: can(staff, 'access.admin'), canWork: can(staff, 'requests.view'), canRelease: isOwnerOrAdmin(staff), clientRequests: true,
+    team: can(staff, 'requests.view') ? handoverTeam(staff) : []
+  });
 }
 
 function withDeal(r, ctx, staff) {
@@ -836,8 +840,13 @@ async function priceQuote(staff, req, res, url) {
 async function requestWork(staff, req, res, action) {
   if (!can(staff, 'requests.view')) throw new HttpError(403, 'no_section_access');
   const body = await readJson(req, 64 * 1024);
+  let extra = {};
   try {
     if (action === 'take') await takeFromPortal(body.id, staff);
+    else if (action === 'handover') {
+      const out = await handoverRequest(body.id, staff, body, isOwnerOrAdmin(staff));
+      extra = { takenBy: out.request.taken_by_name, told: out.told, directWas: Boolean(out.directWas) };
+    }
     else if (action === 'decline') await declineFromPortal(body.id, staff);
     else if (action === 'release') await releaseFromPortal(body.id, staff, isOwnerOrAdmin(staff));
     else if (action === 'direct') directRequest(body.id, staff, body, isOwnerOrAdmin(staff));
@@ -848,7 +857,7 @@ async function requestWork(staff, req, res, action) {
     }
     throw err;
   }
-  sendJson(res, 200, { ok: true, notes: notesOf(body.id) });
+  sendJson(res, 200, { ok: true, notes: notesOf(body.id), ...extra });
 }
 
 /** «🔗 Объединить»: другие заявки того же клиента за 30 дней — кандидаты в дубли */
@@ -1296,6 +1305,7 @@ const ROUTES = {
   'POST /api/staff/requests/release': signedIn((staff, req, res) => requestWork(staff, req, res, 'release')),
   'POST /api/staff/requests/comment': signedIn((staff, req, res) => requestWork(staff, req, res, 'comment')),
   'POST /api/staff/requests/direct': signedIn((staff, req, res) => requestWork(staff, req, res, 'direct')),
+  'POST /api/staff/requests/handover': signedIn((staff, req, res) => requestWork(staff, req, res, 'handover')),
   // Сделка: этап (доска, отказ), варианты техники для брони, подтверждение брони клиенту
   'POST /api/staff/requests/stage': signedIn(requestStage),
   'GET /api/staff/requests/deal': signedIn(requestDealOptions),

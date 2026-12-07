@@ -287,6 +287,22 @@ export const staffRates = () => q.staff.all().filter((r) => r.active && r.rate >
 /** Почты сотрудников с ролью roleId (и уволенных — их записи в портале остаются), в нижнем регистре */
 export const staffEmailsWithRole = (roleId) => new Set(q.staff.all().filter((r) => r.role_id === roleId && r.email).map((r) => String(r.email).trim().toLowerCase()));
 
+/**
+ * Почта сотрудника, который ведёт заявку (или null): взял в портале — «portal:почта»,
+ * в группе Telegram — его Telegram ID, в группе WhatsApp — «wa:номер»; иначе — по имени
+ */
+export function takerEmail(takenById, takenByName) {
+  const id = String(takenById || '');
+  if (id.startsWith('portal:')) return id.slice(7) || null;
+  const rows = q.staff.all().filter((r) => r.active && r.email);
+  const tail = (s) => String(s || '').replace(/\D/g, '').slice(-9);
+  const row = (id.startsWith('wa:') && tail(id) && rows.find((r) => tail(r.whatsapp) === tail(id)))
+    || (id && !id.startsWith('wa:') && rows.find((r) => String(r.telegram_id || '') === id))
+    || (takenByName && rows.find((r) => r.name === takenByName))
+    || null;
+  return row ? row.email : null;
+}
+
 /** Активный сотрудник по почте (из базы) или null */
 export function staffByEmail(email) {
   const key = String(email || '').trim().toLowerCase();

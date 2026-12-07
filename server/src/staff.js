@@ -21,9 +21,9 @@ import { todayIso } from './dates.js';
 import { tg, sendMessage, sendPhoto, inlineKeyboard, answerCallback, displayName, parseCommand } from './telegram/api.js';
 import { sendMorningSummary } from './morning.js';
 import { g } from './groupTexts.js';
-import { postRequestToWaGroup, noteTakenInWaGroup, wabotSend, wabotSettings, waGroupChosen, markStatusKnown, wordOf } from './wabot.js';
+import { postRequestToWaGroup, noteTakenInWaGroup, noteInWaGroup, wabotSend, wabotSettings, waGroupChosen, markStatusKnown, wordOf } from './wabot.js';
 import { staffNameByTelegram } from './staffUsers.js';
-import { logOut } from './botChats.js';
+import { logOut, firstName } from './botChats.js';
 
 export function getStaffChatId() {
   return config.telegram.staffChatId || db.getSetting('staff_chat_id');
@@ -127,23 +127,36 @@ export async function refreshStaffMessage(request) {
   }
 }
 
-async function notifyClientTaken(request) {
-  if (!request.client_chat_id) return;
+/** Имя менеджера для клиента: первое слово («Джеки (LuckyJack)» → «Джеки»); нет имени — «JET Mobility» */
+const nameForClient = (full) => firstName(full) || 'JET Mobility';
+
+/**
+ * Клиенту в чат с ботом (Telegram или WhatsApp компании): кто им занимается. key — текст
+ * из i18n с {id} и {name}. true — ушло. Старые заявки через Kapso (только номер) — ответить некуда.
+ */
+async function tellClient(request, key) {
+  if (!request.client_chat_id) return false;
+  const name = nameForClient(request.taken_by_name);
   if (request.channel === 'telegram') {
-    const name = `<b>${escapeHtml(request.taken_by_name)}</b>`;
-    const text = t(request.lang, 'manager_taken', { id: request.id, name });
+    const text = t(request.lang, key, { id: request.id, name: `<b>${escapeHtml(name)}</b>` });
     await sendMessage(request.client_chat_id, text);
     logOut({ address: request.client_chat_id, channel: 'telegram', text });
-  } else if (request.channel === 'whatsapp') {
-    const name = `*${request.taken_by_name}*`;
-    const text = t(request.lang, request.kind === 'question' ? 'manager_taken_question' : 'manager_taken', { id: request.id, name });
-    // Клиент писал на номер компании (WhatsApp-бот) — у него в чате адрес вида …@s.whatsapp.net.
-    // Старые заявки через Kapso (только номер) — ответить уже некуда
-    if (String(request.client_chat_id).includes('@')) {
-      await wabotSend(request.client_chat_id, text);
-      markStatusKnown(request);
-    }
+    return true;
   }
+  // Клиент писал на номер компании (WhatsApp-бот) — у него в чате адрес вида …@s.whatsapp.net
+  if (request.channel === 'whatsapp' && String(request.client_chat_id).includes('@')) {
+    await wabotSend(request.client_chat_id, t(request.lang, key, { id: request.id, name: `*${name}*` }));
+    markStatusKnown(request);
+    return true;
+  }
+  return false;
+}
+
+const takenKey = (r) => (r.kind === 'question' ? 'manager_taken_question' : 'manager_taken');
+const handoverKey = (r) => (r.kind === 'question' ? 'manager_handover_question' : 'manager_handover');
+
+async function notifyClientTaken(request) {
+  await tellClient(request, takenKey(request));
 }
 
 /**
@@ -170,6 +183,32 @@ export async function onRequestTaken(request, via) {
       console.error(`Request #${request.id}: ${what} failed:`, err.message);
     }
   }
+}
+
+/**
+ * Заявку передали другому сотруднику (портал, «🤝 Передать»): карточка в группе Telegram,
+ * заметка в обеих группах; клиенту (если отметили) — кто теперь им занимается, переписка та же.
+ * Была новой (админ сразу назначил) — клиенту как при «взяли». Сбой отправки передаче не мешает.
+ * by — кто передал. Возвращает { told } — ушло ли клиенту.
+ */
+export async function onRequestHandedOver(request, { by, tell, wasNew }) {
+  let told = false;
+  const note = g('wa.handedOver', { what: wordOf(request, true), id: request.id, to: request.taken_by_name, by });
+  const steps = [
+    ['Telegram card refresh', () => refreshStaffMessage(request)],
+    ...(tell ? [['client notice', async () => { told = await tellClient(request, wasNew ? takenKey(request) : handoverKey(request)); }]] : []),
+    ['WhatsApp group note', () => noteInWaGroup(request, note)],
+    ['Telegram group note', () => noteInTgGroup(request, note)],
+    ...(wasNew ? takenListeners.map((fn) => ['taken listener', () => fn(request)]) : [])
+  ];
+  for (const [what, step] of steps) {
+    try {
+      await step();
+    } catch (err) {
+      console.error(`Request #${request.id}: ${what} failed:`, err.message);
+    }
+  }
+  return { told };
 }
 
 export async function handleStaffCallback(query, action, requestId) {

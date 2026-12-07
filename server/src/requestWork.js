@@ -12,15 +12,22 @@
 
 import * as db from './db.js';
 import { g } from './groupTexts.js';
-import { onRequestTaken, refreshStaffMessage, noteInTgGroup } from './staff.js';
+import { onRequestTaken, onRequestHandedOver, refreshStaffMessage, noteInTgGroup } from './staff.js';
 import { noteInWaGroup } from './wabot.js';
 import { DIRECT_CHANNELS, setDirect, clearDirect, directOf } from './requestDirect.js';
-import { staffByEmail } from './access.js';
+import { staffByEmail, staffById, activeStaff, takerEmail, ADMIN_ROLE } from './access.js';
+import { config } from './config.js';
+import { can } from './roles.js';
+import { isOwnerOrAdmin } from './opPerms.js';
+import { chatForRequest, holdChat } from './botChats.js';
+import { pushHandover } from './push.js';
 
 const q = {
   add: db.raw.prepare('INSERT INTO request_notes (request_id, at, by_email, by_name, kind, text) VALUES (?, ?, ?, ?, ?, ?)'),
   of: db.raw.prepare('SELECT * FROM request_notes WHERE request_id = ? ORDER BY id'),
-  release: db.raw.prepare("UPDATE requests SET status = 'new', taken_by_id = NULL, taken_by_name = NULL, taken_at = NULL WHERE id = ? AND status = 'taken'")
+  release: db.raw.prepare("UPDATE requests SET status = 'new', taken_by_id = NULL, taken_by_name = NULL, taken_at = NULL WHERE id = ? AND status = 'taken'"),
+  // Передать: «взял» — новый сотрудник; время «взяли» прежнее (скорость ответа клиенту считается от него)
+  assign: db.raw.prepare("UPDATE requests SET status = 'taken', taken_by_id = ?, taken_by_name = ?, taken_at = COALESCE(taken_at, ?) WHERE id = ? AND status = ?")
 };
 
 export class WorkError extends Error {
@@ -84,6 +91,89 @@ export async function releaseFromPortal(id, staff, isBoss) {
 
 const low = (s) => String(s || '').trim().toLowerCase();
 const clean = (s) => String(s || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+
+/** Ведёт ли сотрудник эту заявку (взял в портале, в группе Telegram или WhatsApp) */
+export function isLeader(r, staff) {
+  if (!r || r.status !== 'taken' || !staff) return false;
+  if (r.taken_by_id === `portal:${staff.email}` || (Boolean(staff.name) && r.taken_by_name === nameOf(staff))) return true;
+  const email = takerEmail(r.taken_by_id, r.taken_by_name);
+  return Boolean(email) && low(email) === low(staff.email);
+}
+
+/** Сотрудник из «Доступов» как вошедший в портал (для прав) */
+const asStaff = (s) => ({ email: s.email, name: s.name, role: s.roleId });
+/** Может вести заявки: открыты «Заявки» или админ и владелец */
+const mayLead = (s) => Boolean(s?.email) && (isOwnerOrAdmin(s) || can(s, 'requests.view'));
+
+/**
+ * Кому можно передать заявку: активные сотрудники с почтой (входят в портал), у кого открыты
+ * «Заявки», и админ с владельцем. Сам сотрудник — с пометкой me (в «Доступах» его может не быть).
+ */
+export function handoverTeam(staff) {
+  const rows = activeStaff();
+  const out = rows.filter((s) => mayLead(asStaff(s)))
+    .map((s) => ({ id: s.id, name: s.name || s.email, me: low(s.email) === low(staff.email) }));
+  // Главные админы из настроек сервера (их может не быть в «Доступах»): почту не показываем
+  mainAdmins().forEach((a, i) => {
+    if (!rows.some((s) => low(s.email) === low(a.email))) out.push({ id: `admin${i}`, name: ADMIN_LABEL, me: low(a.email) === low(staff.email) });
+  });
+  if (!out.some((x) => x.me)) out.push({ id: 'me', name: nameOf(staff), me: true });
+  return out.sort((a, b) => Number(b.me) - Number(a.me) || a.name.localeCompare(b.name));
+}
+
+const ADMIN_LABEL = 'Админ';
+const mainAdmins = () => (config.staff.extraEmails || []).map((email) => ({ email, name: ADMIN_LABEL, role: ADMIN_ROLE }));
+
+/** Кому передаём: 'me' — себе, 'adminN' — главный админ из настроек, число — сотрудник из «Доступов» */
+function targetOf(to, staff) {
+  if (to === 'me' || to === 'self') return { email: staff.email, name: nameOf(staff), role: staff.role };
+  const m = /^admin(\d+)$/.exec(String(to || ''));
+  if (m) return mainAdmins()[Number(m[1])] || null;
+  const s = staffById(Number(to));
+  return s && s.active ? asStaff(s) : null;
+}
+
+/**
+ * «🤝 Передать» { to, comment, tell }: заявку ведёт другой сотрудник. Передать может тот, кто её ведёт;
+ * владелец и админ — любую (и новую — сразу назначить), в том числе себе (to: 'me').
+ *   — заявка, разговор с клиентом (бот молчит, ответы клиента — новому) и уведомления — новому;
+ *   — в карточке: «Джеки → Николай: комментарий»; в группах — кто теперь ведёт;
+ *   — клиенту (tell) — одно сообщение от бота: «Теперь вашей заявкой занимается менеджер Николай»;
+ *   — вёл с личного номера — отметка снимается: у клиента нет номера нового сотрудника.
+ * Возвращает { request, told, directWas }.
+ */
+export async function handoverRequest(id, staff, body, isBoss) {
+  const r = requestOrFail(id);
+  if (r.merged_into || r.archived_at) throw new WorkError('archived');
+  if (r.status !== 'taken' && r.status !== 'new') throw new WorkError('changed');
+  if (!isBoss && !isLeader(r, staff)) throw new WorkError('not_yours');
+  const target = targetOf(body.to, staff);
+  if (!target || !mayLead(target)) throw new WorkError('bad_target');
+  if (isLeader(r, target)) throw new WorkError('same');
+  const comment = clean(body.comment).slice(0, 500);
+  const fromName = r.status === 'taken' ? r.taken_by_name || '' : '';
+  const fromEmail = r.status === 'taken' ? takerEmail(r.taken_by_id, r.taken_by_name) : null;
+  const toName = String(target.name || target.email).slice(0, 80);
+  if (!q.assign.run(`portal:${target.email}`, toName, new Date().toISOString(), r.id, r.status).changes) throw new WorkError('changed');
+  note(r.id, staff, 'handover', `${fromName || '—'} → ${toName}${comment ? `: ${comment}` : ''}`);
+  // Вёл с личного номера — у клиента нет номера нового сотрудника: отметку снимаем
+  const direct = directOf(r.id);
+  let directWas = null;
+  if (direct && low(direct.byEmail) !== low(target.email)) {
+    clearDirect(r.id);
+    note(r.id, staff, 'direct_off');
+    directWas = direct;
+  }
+  const fresh = db.getRequest(r.id);
+  // Разговор с клиентом — новому: бот молчит 2 часа, ответы клиента — ему
+  const chat = chatForRequest(fresh);
+  if (chat) holdChat(chat.chat_key, target);
+  console.log(`Request #${r.id} handed over: «${fromName || 'new'}» → «${toName}» by «${nameOf(staff)}» (portal)`);
+  const { told } = await onRequestHandedOver(fresh, { by: nameOf(staff), tell: body.tell !== false, wasNew: r.status === 'new' });
+  pushHandover(fresh, { to: target.email, from: fromEmail, by: staff.email, byName: nameOf(staff), comment })
+    .catch((err) => console.error(`Request #${r.id}: handover push failed:`, err.message));
+  return { request: fresh, told, directWas };
+}
 
 /**
  * «📱 Веду с личного номера»: менеджер говорит с клиентом со своего WhatsApp, Telegram или по телефону.

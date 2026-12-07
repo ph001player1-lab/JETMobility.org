@@ -370,6 +370,35 @@
           </div></div>`;
     }
 
+    /**
+     * Над строкой ввода: заявку клиента ведёт другой сотрудник — «Заявку #47 ведёт Джеки».
+     * Владелец и админ могут «Взять себе» (заявка и уведомления — им; Джеки узнает).
+     */
+    function leadLine() {
+      const l = st.chat?.lead;
+      if (!l || l.mine) return '';
+      return `<p class="bt-lead muted">👤 ${esc(t('bt.leadOther', { id: l.id, name: l.name || '—' }))}${l.canTake ? ` <button type="button" class="btn btn--small" data-bt-lead-take="${l.id}"${st.leadBusy ? ' disabled' : ''}>🤝 ${esc(t('bt.leadTake'))}</button>` : ''}</p>`;
+    }
+
+    /** «Взять себе» из переписки: заявку — себе; клиенту отдельно не пишем (имя видно в подписи) */
+    async function takeLead(id) {
+      const l = st.chat?.lead;
+      if (!l || st.leadBusy || !window.confirm(t('bt.leadTakeAsk', { id, name: l.name || '—' }))) return;
+      st.leadBusy = true;
+      st.chatMsg = null;
+      paintChat();
+      try {
+        await api('/requests/handover', { body: { id, to: 'me', tell: false } });
+        st.chatMsg = { kind: 'ok', text: t('bt.leadTookOk', { id }) };
+        if (ctx.requestsChanged) ctx.requestsChanged();
+      } catch {
+        st.chatMsg = { kind: 'error', text: t('bt.failed') };
+      }
+      st.leadBusy = false;
+      await fetchChat();
+      paintChat({ bar: true });
+    }
+
     function inputBar() {
       const d = st.chat;
       if (!d?.canWrite) return `<p class="muted bt-nowrite">${esc(t(d?.chat ? 'bt.cantWrite' : 'bt.noChat'))}</p>`;
@@ -408,9 +437,12 @@
       const typed = oldForm?.elements.text.value || '';
       const hadFocus = Boolean(oldForm?.contains(document.activeElement));
       if (full || !dlg.querySelector('.bt-sheet__body')) {
-        dlg.innerHTML = `<div class="sheet__body bt-sheet__body"><div data-bt-headbox></div><div class="bt-msgs" data-bt-msgs data-zoom-group></div><div class="bt-barbox" data-bt-barbox></div></div>`;
+        dlg.innerHTML = `<div class="sheet__body bt-sheet__body"><div data-bt-headbox></div><div class="bt-msgs" data-bt-msgs data-zoom-group></div><div data-bt-leadbox></div><div class="bt-barbox" data-bt-barbox></div></div>`;
       }
       dlg.querySelector('[data-bt-headbox]').innerHTML = chatHead();
+      const lead = leadLine();
+      const leadBox = dlg.querySelector('[data-bt-leadbox]');
+      if (leadBox.innerHTML !== lead) leadBox.innerHTML = lead;
       const barBox = dlg.querySelector('[data-bt-barbox]');
       const form = barBox.querySelector('[data-bt-send]');
       if (!form || bar || Boolean(st.chat?.canWrite) !== Boolean(form)) {
@@ -606,6 +638,8 @@
       if (el.closest('[data-bt-close]')) { dialogEl().close(); return; }
       const del = el.closest('[data-bt-del]');
       if (del) { removeMessage(Number(del.dataset.btDel)); return; }
+      const leadTake = el.closest('[data-bt-lead-take]');
+      if (leadTake) { takeLead(Number(leadTake.dataset.btLeadTake)); return; }
       if (el.closest('[data-bt-take]')) { hold(true); return; }
       if (el.closest('[data-bt-release]')) { hold(false); return; }
       if (el.closest('[data-bt-photo-drop]')) { st.image = null; paintChat({ bar: true }); return; }

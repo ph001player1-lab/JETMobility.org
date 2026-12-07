@@ -22,6 +22,7 @@ import * as db from './db.js';
 import { t, normalizeLanguage } from './i18n.js';
 import { saveChatImage } from './chatMedia.js';
 import { isThanks } from './thanksText.js';
+import { takerEmail } from './access.js';
 
 const HOLD_MS = 2 * 3600000;
 // Удалить у клиента можно своё сообщение не старше 48 часов (Telegram-бот дольше не может)
@@ -213,6 +214,27 @@ export function markDeleted(id, staff) {
 }
 
 export const listChats = (limit = 200) => q.list.all(Math.min(1000, limit));
+
+/** Имя сотрудника для клиента: первое слово, без почты и ника в скобках («Джеки (LuckyJack)» → «Джеки») */
+export const firstName = (full) => {
+  const s = String(full || '').trim();
+  return s.includes('@') ? '' : s.split(/\s+/)[0].replace(/[(),]/g, '');
+};
+
+const leaderQ = db.raw.prepare(`SELECT id, taken_by_id, taken_by_name FROM requests WHERE status = 'taken' AND archived_at IS NULL
+  AND merged_into IS NULL AND channel != 'test' AND (client_chat_id = ? OR (? IS NOT NULL AND client_phone = ?)) ORDER BY id DESC LIMIT 1`);
+
+/**
+ * Кто ведёт заявку клиента этого диалога (последняя взятая): { requestId, email, name } или null.
+ * Ему — уведомления об ответах клиента, даже если клиенту писал кто-то другой (админ) или заявку передали.
+ */
+export function leaderOf(key) {
+  const c = q.chat.get(String(key || ''));
+  if (!c) return null;
+  const phone = c.phone || (/^wa:\d+$/.test(c.chat_key) ? `+${c.chat_key.slice(3)}` : null);
+  const r = leaderQ.get(String(c.address || ''), phone, phone);
+  return r ? { requestId: r.id, email: takerEmail(r.taken_by_id, r.taken_by_name), name: r.taken_by_name || '' } : null;
+}
 
 /** Подпись менеджера на языке клиента: «👤 Антон, менеджер JET Mobility:» */
 export const managerSign = (lang, name) => (name

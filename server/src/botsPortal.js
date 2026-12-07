@@ -25,12 +25,13 @@ import { observerStatus } from './journal/observer.js';
 import { finMessages } from './finbot.js';
 import {
   chatByKey, chatForRequest, chatView, messagesOf, listChats, holdChat, releaseChat, heldBy,
-  managerSign, todayCounts, waitingClients, workingMinutes, logOut, messageMedia,
+  managerSign, firstName, leaderOf, todayCounts, waitingClients, workingMinutes, logOut, messageMedia,
   messageForDelete, canDeleteMessage, markDeleted, DELETE_MS
 } from './botChats.js';
 import { chatImageFile } from './chatMedia.js';
 import { CLIENT_STYLE_DEFAULT } from './botStyle.js';
 import { directOf } from './requestDirect.js';
+import { isLeader } from './requestWork.js';
 import { botAiSettings, saveBotAiSettings, botAiToday, botAiBlock, botBudget } from './botAi.js';
 import { sttHealth } from './stt.js';
 import { reminderSettings, saveReminderSettings, upcomingReminders, recentReminders, remindersTick } from './botReminders.js';
@@ -145,10 +146,22 @@ export async function botsChat(staff, req, res, url) {
   const contacts = can(staff, 'clients.view');
   const messages = messagesOf(chat.chat_key, 300, viewerOf(staff));
   sendJson(res, 200, {
-    chat: chatView(chat, { contacts }), messages, requests: requestsOf(chat),
+    chat: chatView(chat, { contacts }), messages, requests: requestsOf(chat), lead: leadView(chat, request, staff),
     canWrite: (chat.channel === 'whatsapp' && wabotStatus().connected) || (chat.channel === 'telegram' && Boolean(config.telegram.token)),
     tr: translationView(chat, messages, url.searchParams.get('tl'), staff)
   });
+}
+
+/**
+ * Кто ведёт заявку клиента (над строкой ввода: «Заявку #47 ведёт Джеки»): открыли из заявки —
+ * эту заявку, иначе — последнюю взятую. canTake — «Взять себе» (владелец и админ, если ведёт не он).
+ */
+function leadView(chat, request, staff) {
+  const lid = request ? (request.status === 'taken' ? request.id : null) : leaderOf(chat.chat_key)?.requestId;
+  const r = lid ? db.getRequest(lid) : null;
+  if (!r || r.status !== 'taken' || r.archived_at || r.merged_into) return null;
+  const mine = isLeader(r, staff);
+  return { id: r.id, name: r.taken_by_name || '', mine, canTake: !mine && isOwnerOrAdmin(staff) };
 }
 
 /** Перевод переписки на язык портала сотрудника (tl): переводы сообщений и нужен ли перевод ответа */
@@ -202,9 +215,8 @@ export async function botsChatSend(staff, req, res) {
   const image = imageType ? String(body.image).split(',')[1] : null;
   if (!text && !image) throw new HttpError(400, 'empty');
   const lang = db.getChatLanguage(chat.chat_key) || 'en';
-  // Клиенту — только имя (без почты); нет имени в «Доступах» — просто «менеджер JET Mobility»
-  const fullName = String(staff.name || '').trim();
-  const sign = managerSign(lang, fullName.includes('@') ? '' : fullName.split(/\s+/)[0]);
+  // Клиенту — только имя (без почты и ника); нет имени в «Доступах» — просто «менеджер JET Mobility»
+  const sign = managerSign(lang, firstName(staff.name));
   const meta = { who: 'manager', staff, logText: text };
   try {
     if (chat.channel === 'whatsapp') {

@@ -2403,6 +2403,12 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 .req__work { margin-top: 8px; }
 .req-notes { list-style: none; margin: 8px 0 0; padding: 8px 10px; border-radius: 10px; background: var(--chip, rgba(127,127,127,.08)); display: grid; gap: 4px; font-size: 13px; }
 .req-note-form { display: grid; gap: 6px; margin-top: 8px; }
+/* «🤝 Передать»: предупреждение «вёл с личного номера» и галочка «сообщить клиенту» */
+.req-hand-warn { color: var(--warn); font-weight: 500; }
+.req-hand-tell { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; line-height: 1.35; cursor: pointer; }
+.req-hand-tell input { margin-top: 2px; flex: none; }
+/* Чат: «Заявку #47 ведёт Джеки» над строкой ввода */
+.bt-lead { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 0 0 6px; font-size: 14px; }
 
 /* Вкладка «Боты»: сводка, «Внимание», диалоги, стиль общения */
 .bt { display: grid; gap: 12px; }

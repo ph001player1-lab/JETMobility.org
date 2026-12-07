@@ -8,7 +8,9 @@
  *   • новая заявка — менеджерам сразу; админу и владельцу — если 15 минут рабочего времени
  *     (10:00–19:00) никто не взял: ночная заявка ждёт до утра, напоминание — в 10:15;
  *   • клиент написал после сообщения менеджера (или пока менеджер ведёт разговор) —
- *     этому менеджеру.
+ *     этому менеджеру и тому, кто ведёт заявку клиента (если клиенту писал другой —
+ *     например, админ, — или заявку передали);
+ *   • заявку передали (портал, «🤝 Передать») — новому сотруднику; прежнему — кто теперь ведёт.
  * Нажали на уведомление — открывается портал: заявки или переписка с клиентом.
  *
  * Ключи VAPID (подпись сервера для служб уведомлений Google, Apple, Mozilla) создаются
@@ -32,7 +34,7 @@ import { nowIso, workingMinutes } from './util.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can, roleOf } from './roles.js';
 import { findStaff } from './staffUsers.js';
-import { heldBy, needsReply, markNoReply } from './botChats.js';
+import { heldBy, needsReply, markNoReply, leaderOf } from './botChats.js';
 import { isThanks } from './thanksText.js';
 import { stopwatch } from './metrics.js';
 
@@ -74,16 +76,19 @@ const q = {
 
 const TEXTS = {
   ru: {
+    handover: '🤝 Вам передали заявку №{id}', handoverQ: '🤝 Вам передали вопрос №{id}', handedAway: '↪️ Заявку №{id} теперь ведёт {name}',
     newRequest: '📨 Новая заявка №{id}', newQuestion: '❓ Вопрос клиента №{id}', late: '⏰ Заявку №{id} не взяли {min} мин',
     reply: '💬 Клиент ответил: {name}', client: 'клиент', on: '✅ Уведомления включены',
     onBody: 'Сюда будут приходить новые заявки и ответы клиентов.', site: 'Сайт', agent: 'Агент', photo: '📷 фото', voice: '🎤 голосовое', file: '📎 файл'
   },
   en: {
+    handover: '🤝 Request #{id} was handed over to you', handoverQ: '🤝 Question #{id} was handed over to you', handedAway: '↪️ Request #{id} is now handled by {name}',
     newRequest: '📨 New request #{id}', newQuestion: '❓ Client question #{id}', late: '⏰ Request #{id} not taken for {min} min',
     reply: '💬 Client replied: {name}', client: 'client', on: '✅ Notifications are on',
     onBody: 'New requests and client replies will come here.', site: 'Website', agent: 'Agent', photo: '📷 photo', voice: '🎤 voice message', file: '📎 file'
   },
   th: {
+    handover: '🤝 คุณได้รับคำขอ #{id}', handoverQ: '🤝 คุณได้รับคำถาม #{id}', handedAway: '↪️ ตอนนี้ {name} ดูแลคำขอ #{id}',
     newRequest: '📨 คำขอใหม่ #{id}', newQuestion: '❓ คำถามจากลูกค้า #{id}', late: '⏰ คำขอ #{id} ยังไม่มีคนรับ {min} นาที',
     reply: '💬 ลูกค้าตอบกลับ: {name}', client: 'ลูกค้า', on: '✅ เปิดการแจ้งเตือนแล้ว',
     onBody: 'คำขอใหม่และคำตอบจากลูกค้าจะมาที่นี่', site: 'เว็บไซต์', agent: 'ตัวแทน', photo: '📷 รูปภาพ', voice: '🎤 ข้อความเสียง', file: '📎 ไฟล์'
@@ -231,6 +236,9 @@ async function subscribers() {
   return out;
 }
 
+/** Одна и та же почта (регистр не важен) */
+const same = (a, b) => Boolean(a) && Boolean(b) && String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+
 const wasSent = (key) => Boolean(q.sent.get(key));
 const markSent = (key) => q.mark.run(key, nowIso());
 
@@ -275,10 +283,14 @@ export async function scan(now = Date.now()) {
       if (!m.media && isThanks(m.text)) continue;
       const to = new Set();
       const prev = q.before.get(m.chat_key, m.id);
-      if (prev?.who === 'manager' && prev.by_email && now - Date.parse(prev.at) < MANAGER_FRESH_MS) to.add(prev.by_email);
+      const afterManager = prev?.who === 'manager' && prev.by_email && now - Date.parse(prev.at) < MANAGER_FRESH_MS;
       const held = heldBy(m.chat_key);
+      if (!afterManager && !held?.email) continue;
+      // Заявку клиента ведёт сотрудник — ему всегда; писавшему — если он и ведёт (или ведёт разговор сейчас)
+      const lead = leaderOf(m.chat_key)?.email || null;
+      if (afterManager && (!lead || same(prev.by_email, lead))) to.add(prev.by_email);
       if (held?.email) to.add(held.email);
-      if (!to.size) continue;
+      if (lead && ![...to].some((e) => same(e, lead))) to.add(lead);
       const chat = q.chat.get(m.chat_key);
       for (const email of to) {
         const key = `cm:${m.chat_key}:${email}`;
@@ -386,7 +398,11 @@ export function attentionFor(staff, now = Date.now()) {
   for (const c of q.waiting.all(new Date(now - REPLY_WINDOW_MS).toISOString())) {
     const held = heldBy(c.chat_key);
     const last = q.lastStaffMsg.get(c.chat_key);
-    const mine = (held && held.email === staff.email) || (last?.who === 'manager' && last.by_email === staff.email && now - Date.parse(last.at) < MANAGER_FRESH_MS);
+    const afterManager = last?.who === 'manager' && last.by_email && now - Date.parse(last.at) < MANAGER_FRESH_MS;
+    if (!held && !afterManager) continue;
+    // Как уведомления: тот, кто ведёт разговор; кто ведёт заявку; писавший — если заявку ведёт он (или её никто не ведёт)
+    const lead = leaderOf(c.chat_key)?.email || null;
+    const mine = same(held?.email, staff.email) || same(lead, staff.email) || (afterManager && !lead && same(last.by_email, staff.email));
     if (mine && needsReply(c)) {
       replies.push({ key: c.chat_key, name: c.name || c.phone || '', channel: c.channel, at: c.last_client_at, text: String(c.last_text || '').slice(0, 120) });
     }
@@ -402,6 +418,25 @@ export async function attentionNoReply(staff, req, res) {
   const done = markNoReply(key, staff);
   if (done) console.log(`Chat ${key}: no reply needed (${staff.email})`);
   sendJson(res, 200, { ok: true, done, ...attentionFor(staff) });
+}
+
+/**
+ * Заявку передали (портал, «🤝 Передать»): новому сотруднику — «Вам передали заявку №…»
+ * (что за заявка, кто передал и комментарий); прежнему — кто её теперь ведёт. Себе не шлём.
+ */
+export async function pushHandover(request, { to, from, by, byName, comment }) {
+  const tasks = [];
+  if (to && !same(to, by)) {
+    tasks.push(sendTo(to, (lang) => {
+      const p = requestPayload(request, lang);
+      const note = [byName, comment].filter(Boolean).join(': ');
+      return { ...p, title: T(lang, request.kind === 'question' ? 'handoverQ' : 'handover', { id: request.id }), body: [p.body, note].filter(Boolean).join(' · ').slice(0, 160), tag: `rqh${request.id}` };
+    }));
+  }
+  if (from && !same(from, by) && !same(from, to)) {
+    tasks.push(sendTo(from, (lang) => ({ ...requestPayload(request, lang), title: T(lang, 'handedAway', { id: request.id, name: request.taken_by_name || '' }), tag: `rqh${request.id}` })));
+  }
+  await Promise.all(tasks);
 }
 
 /** Для тестов: кто есть кто (вместо доступов из базы и таблицы) */

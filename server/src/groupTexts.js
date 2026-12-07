@@ -49,6 +49,7 @@ const TEXTS = {
     'wa.takenInPortal': '✅ {what} #{id} взял(а): {name} (в портале)',
     'wa.releasedInPortal': '↩️ #{id} снова новая: {name} вернул(а) её в новые (в портале). Взять — «+{id}».',
     'wa.declinedInPortal': '👌 #{id}: {name} не может взять (в портале)',
+    'wa.handedOver': '🤝 {what} #{id} теперь ведёт {to} (передал(а) {by}, в портале)',
     'word.requestAcc': 'Заявку', 'word.questionAcc': 'Вопрос', 'word.request': 'Заявка', 'word.question': 'Вопрос',
     // Одна открытая заявка на клиента (requestMerge.js)
     'merge.anotherComment': 'Ещё одна заявка этого клиента; первая — #{id}',
@@ -194,6 +195,7 @@ const TEXTS = {
     'wa.takenInPortal': '✅ {what} #{id} taken by {name} (in the portal)',
     'wa.releasedInPortal': '↩️ #{id} is new again: {name} returned it (in the portal). To take it — “+{id}”.',
     'wa.declinedInPortal': '👌 #{id}: {name} can’t take it (in the portal)',
+    'wa.handedOver': '🤝 {what} #{id} is now handled by {to} (handed over by {by}, in the portal)',
     'word.requestAcc': 'Request', 'word.questionAcc': 'Question', 'word.request': 'Request', 'word.question': 'Question',
     'merge.anotherComment': 'One more request of this client; the first one is #{id}',
     'merge.anotherNote': 'The client placed one more request in the bot: #{id} — {line}',
