@@ -2372,6 +2372,14 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 .bt-tr-toggle { font-size: 13px; }
 /* Ответ переводится и отправляется: бледный пузырь с крутилкой, пока не ушёл */
 .bt-msg--pending { opacity: .7; outline: 1px dashed var(--free); outline-offset: -1px; }
+/* Сообщение удалено у клиента (менеджер ошибся): в переписке остаётся — зачёркнутым, с пометкой */
+.bt-msg--deleted { opacity: .75; }
+.bt-msg--deleted .bt-msg__text, .bt-msg--deleted .bt-msg__tr { text-decoration: line-through; color: var(--muted); }
+.bt-msg--deleted .bt-msg__photo { filter: grayscale(1); opacity: .5; }
+.bt-msg__del { font-size: 11px; font-weight: 700; color: var(--rent); margin-bottom: 2px; }
+.bt-msg__delbtn { border: 0; background: none; padding: 0 4px; margin-left: 4px; font: inherit; font-size: 12px; cursor: pointer; opacity: .6; vertical-align: baseline; }
+.bt-msg__delbtn:hover, .bt-msg__delbtn:focus-visible { opacity: 1; }
+.bt-msg__delbtn:disabled { cursor: default; opacity: .4; }
 .bt-msg--pending .bt-msg__meta { display: flex; align-items: center; gap: 6px; font-weight: 600; }
 .bt-spin { width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: bt-spin .8s linear infinite; flex: none; }
 @keyframes bt-spin { to { transform: rotate(360deg); } }

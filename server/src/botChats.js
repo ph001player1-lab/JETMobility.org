@@ -11,6 +11,9 @@
  * сообщения клиента видны в портале (и, если есть открытая заявка, в группе).
  * Сообщение менеджера уходит с номера компании (или из Telegram-бота) с подписью
  * «👤 Антон, менеджер JET Mobility» — клиент видит, что пишет человек.
+ * Ошибся — «🗑 Удалить» в портале (автор или владелец/админ, до 48 часов): сообщение
+ * удаляется у клиента (WhatsApp — «удалить у всех», Telegram — deleteMessage), а в
+ * переписке остаётся зачёркнутым с пометкой «удалено» (для журнала и разбора).
  * ============================================================================
  */
 
@@ -20,6 +23,8 @@ import { t, normalizeLanguage } from './i18n.js';
 import { saveChatImage } from './chatMedia.js';
 
 const HOLD_MS = 2 * 3600000;
+// Удалить у клиента можно своё сообщение не старше 48 часов (Telegram-бот дольше не может)
+export const DELETE_MS = 48 * 3600000;
 const DAY_MS = 86400000;
 const BKK_MS = 7 * 3600000;
 /** Рабочие минуты (10:00–19:00 по Бангкоку) между from и to — как в «Обзоре» */
@@ -43,7 +48,9 @@ const q = {
   touch: db.raw.prepare(`UPDATE bot_chats SET last_at = :at, last_who = :who, last_text = :text,
     last_client_at = CASE WHEN :who = 'client' THEN :at ELSE last_client_at END,
     last_human_at = CASE WHEN :who = 'manager' THEN :at ELSE last_human_at END WHERE chat_key = :key`),
-  add: db.raw.prepare('INSERT INTO bot_messages (chat_key, at, who, by_email, by_name, text, media, ext_id, media_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+  add: db.raw.prepare('INSERT INTO bot_messages (chat_key, at, who, by_email, by_name, text, media, ext_id, media_ref, ext_to) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+  forDelete: db.raw.prepare('SELECT id, chat_key, at, who, by_email, by_name, ext_id, ext_to, deleted_at FROM bot_messages WHERE id = ?'),
+  markDeleted: db.raw.prepare('UPDATE bot_messages SET deleted_at = ?, deleted_by = ? WHERE id = ? AND deleted_at IS NULL'),
   setRef: db.raw.prepare('UPDATE bot_messages SET media_ref = ? WHERE id = ?'),
   one: db.raw.prepare('SELECT id, chat_key, media, media_ref FROM bot_messages WHERE id = ?'),
   messages: db.raw.prepare('SELECT * FROM bot_messages WHERE chat_key = ? ORDER BY id DESC LIMIT ?'),
@@ -64,11 +71,12 @@ const plain = (html) => String(html || '').replace(/<br\s*\/?>/g, '\n').replace(
 export const waKey = (phone, jid) => (digits(phone) ? `wa:${digits(phone)}` : `wa:${jid}`);
 
 /** Записать сообщение; ответ — его номер (к нему потом можно приложить фото) */
-function record(key, who, text, { media = null, staff = null, extId = null, image = null } = {}) {
+function record(key, who, text, { media = null, staff = null, extId = null, extTo = null, image = null } = {}) {
   const at = nowIso();
   const body = clean(text);
   const ref = image ? saveChatImage(image) : null;
-  const id = Number(q.add.run(key, at, who, staff?.email || null, staff ? String(staff.name || staff.email) : null, body, media, extId, ref).lastInsertRowid);
+  const ext = extId != null && extId !== '' ? String(extId) : null;
+  const id = Number(q.add.run(key, at, who, staff?.email || null, staff ? String(staff.name || staff.email) : null, body, media, ext, ref, ext && extTo ? String(extTo) : null).lastInsertRowid);
   q.touch.run({ key, at, who, text: (body || (media ? `[${media}]` : '')).slice(0, 200) });
   return id;
 }
@@ -112,9 +120,10 @@ export function noteTranscript(key, extId, text) {
 
 /**
  * Ответ клиенту: бот (по умолчанию), менеджер из портала или служебное сообщение.
- * image — фото (Buffer), если ушло фото: сохраним, в переписке будет миниатюра. Ответ — номер сообщения
+ * image — фото (Buffer), если ушло фото: сохраним, в переписке будет миниатюра. Ответ — номер сообщения.
+ * extId — id сообщения в мессенджере, extTo — куда ушло (WhatsApp jid): по ним сообщение можно удалить у клиента
  */
-export function logOut({ key = null, address = null, channel = null, text, who = 'bot', staff = null, media = null, image = null }) {
+export function logOut({ key = null, address = null, channel = null, text, who = 'bot', staff = null, media = null, image = null, extId = null, extTo = null }) {
   try {
     let chatKey = key;
     if (!chatKey && address) chatKey = q.byAddress.get(String(address))?.chat_key || null;
@@ -124,7 +133,7 @@ export function logOut({ key = null, address = null, channel = null, text, who =
     if (!chatKey) return null;
     // Первым написали мы (клиент ещё не писал) — диалог заводим здесь
     if (!q.chat.get(chatKey) && address && channel) q.upsert.run({ key: chatKey, channel, address: String(address), name: '', phone: null, at: nowIso() });
-    return record(chatKey, who, plain(text), { staff, media, image });
+    return record(chatKey, who, plain(text), { staff, media, image, extId, extTo });
   } catch (err) {
     console.error('Chat log (out) failed:', err.message);
     return null;
@@ -166,12 +175,36 @@ export const chatView = (c, { contacts = true } = {}) => (c ? {
   heldBy: heldBy(c.chat_key)
 } : null);
 
-export function messagesOf(key, limit = 300) {
+/**
+ * Можно ли этому сотруднику удалить сообщение у клиента: сообщение менеджера из портала (есть id
+ * в мессенджере), ещё не удалено, не старше 48 часов; удаляет автор, владелец или админ (boss)
+ */
+export function canDeleteMessage(m, viewer, now = Date.now()) {
+  if (!m || !viewer || m.who !== 'manager' || !m.ext_id || m.deleted_at) return false;
+  if (now - Date.parse(m.at) > DELETE_MS) return false;
+  return Boolean(viewer.boss) || (Boolean(viewer.email) && m.by_email === viewer.email);
+}
+
+/**
+ * Переписка (старые первыми). viewer — { email, boss }: тогда у сообщений, которые он может
+ * удалить у клиента, canDelete. Удалённые остаются в истории: deleted — { at, by }.
+ */
+export function messagesOf(key, limit = 300, viewer = null) {
   return q.messages.all(String(key), Math.min(1000, limit)).reverse().map((m) => ({
     id: m.id, at: m.at, who: m.who, by: m.by_name || null, text: m.text || '', media: m.media || null,
     // Фото сохранено — портал покажет миниатюру (GET /api/staff/bots/photo?id=)
-    photo: Boolean(m.media_ref)
+    photo: Boolean(m.media_ref),
+    deleted: m.deleted_at ? { at: m.deleted_at, by: m.deleted_by || null } : null,
+    ...(viewer ? { canDelete: canDeleteMessage(m, viewer) } : {})
   }));
+}
+
+/** Сообщение для удаления: чат, автор, id в мессенджере (или null) */
+export const messageForDelete = (id) => q.forDelete.get(Number(id)) || null;
+
+/** Пометить «удалено» (текст и фото остаются для журнала); false — уже было удалено */
+export function markDeleted(id, staff) {
+  return q.markDeleted.run(nowIso(), String(staff?.name || staff?.email || '').slice(0, 80) || null, Number(id)).changes > 0;
 }
 
 export const listChats = (limit = 200) => q.list.all(Math.min(1000, limit));

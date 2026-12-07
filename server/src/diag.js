@@ -186,7 +186,7 @@ export async function handleDiag(req, res, url) {
         since,
         chats: chats.map((c) => ({
           ...chatView(c),
-          messages: messagesOf(c.chat_key, 150).filter((m) => m.at >= since).map((m) => ({ at: m.at, from: m.who, by: m.by, text: m.text, media: m.media }))
+          messages: messagesOf(c.chat_key, 150).filter((m) => m.at >= since).map((m) => ({ at: m.at, from: m.who, by: m.by, text: m.text, media: m.media, ...(m.deleted ? { deleted: m.deleted } : {}) }))
         }))
       }));
     }

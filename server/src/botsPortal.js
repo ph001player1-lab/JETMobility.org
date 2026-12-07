@@ -18,14 +18,15 @@ import { HttpError, sendJson, readJson } from './http.js';
 import { can } from './roles.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { config } from './config.js';
-import { sendMessage, sendPhoto } from './telegram/api.js';
+import { sendMessage, sendPhoto, tg } from './telegram/api.js';
 import { escapeHtml } from './format.js';
-import { wabotStatus, wabotSettings, wabotSend, wabotSendImage } from './wabot.js';
+import { wabotStatus, wabotSettings, wabotSend, wabotSendImage, wabotDelete } from './wabot.js';
 import { observerStatus } from './journal/observer.js';
 import { finMessages } from './finbot.js';
 import {
   chatByKey, chatForRequest, chatView, messagesOf, listChats, holdChat, releaseChat, heldBy,
-  managerSign, todayCounts, waitingClients, workingMinutes, logOut, messageMedia
+  managerSign, todayCounts, waitingClients, workingMinutes, logOut, messageMedia,
+  messageForDelete, canDeleteMessage, markDeleted, DELETE_MS
 } from './botChats.js';
 import { chatImageFile } from './chatMedia.js';
 import { CLIENT_STYLE_DEFAULT } from './botStyle.js';
@@ -142,7 +143,7 @@ export async function botsChat(staff, req, res, url) {
     return sendJson(res, 200, { chat: null, messages: [], requests: [], canWrite: false, reason: request ? (request.channel === 'site' ? 'site' : 'no_chat') : 'not_found' });
   }
   const contacts = can(staff, 'clients.view');
-  const messages = messagesOf(chat.chat_key);
+  const messages = messagesOf(chat.chat_key, 300, viewerOf(staff));
   sendJson(res, 200, {
     chat: chatView(chat, { contacts }), messages, requests: requestsOf(chat),
     canWrite: (chat.channel === 'whatsapp' && wabotStatus().connected) || (chat.channel === 'telegram' && Boolean(config.telegram.token)),
@@ -186,7 +187,7 @@ export async function botsChatSend(staff, req, res) {
   let original = '';
   if (body.translate && text && STAFF_LANGS.includes(body.tl)) {
     try {
-      const out = await translateForClient(text, { messages: messagesOf(chat.chat_key, 40), chatLang: db.getChatLanguage(chat.chat_key), staffLang: body.tl, staff });
+      const out = await translateForClient(text, { messages: messagesOf(chat.chat_key, 40).filter((m) => !m.deleted), chatLang: db.getChatLanguage(chat.chat_key), staffLang: body.tl, staff });
       if (out.translated) {
         original = text;
         text = out.text;
@@ -211,10 +212,9 @@ export async function botsChatSend(staff, req, res) {
       else await wabotSend(chat.address, `*${sign}*\n${text}`, null, meta);
     } else {
       const html = `<b>${escapeHtml(sign)}</b>${text ? `\n${escapeHtml(text)}` : ''}`;
-      if (image) await sendPhoto(chat.address, Buffer.from(image, 'base64'), html, `image/${imageType}`);
-      else await sendMessage(chat.address, html);
-      // Telegram: журнал пишем здесь (бот-адаптер пишет только свои ответы)
-      logOut({ key: chat.chat_key, text, who: 'manager', staff, media: image ? 'photo' : null, image: image ? Buffer.from(image, 'base64') : null });
+      const sent = image ? await sendPhoto(chat.address, Buffer.from(image, 'base64'), html, `image/${imageType}`) : await sendMessage(chat.address, html);
+      // Telegram: журнал пишем здесь (бот-адаптер пишет только свои ответы); id — чтобы можно было удалить
+      logOut({ key: chat.chat_key, text, who: 'manager', staff, media: image ? 'photo' : null, image: image ? Buffer.from(image, 'base64') : null, extId: sent?.message_id ?? null });
     }
   } catch (err) {
     console.error(`Chat ${chat.chat_key}: manager message failed:`, err.code || err.message);
@@ -225,7 +225,43 @@ export async function botsChatSend(staff, req, res) {
   // Ответил человек — разговор ведёт он (бот молчит 2 часа, каждое сообщение продлевает)
   holdChat(chat.chat_key, staff);
   console.log(`Chat ${chat.chat_key}: message from «${staff.name || staff.email}» (portal)`);
-  sendJson(res, 200, { ok: true, messages: messagesOf(chat.chat_key), chat: chatView(chatByKey(chat.chat_key), { contacts: can(staff, 'clients.view') }) });
+  sendJson(res, 200, { ok: true, messages: messagesOf(chat.chat_key, 300, viewerOf(staff)), chat: chatView(chatByKey(chat.chat_key), { contacts: can(staff, 'clients.view') }) });
+}
+
+/** Кто смотрит переписку — для «🗑 Удалить» у его сообщений (владелец и админ — у всех сообщений менеджеров) */
+const viewerOf = (staff) => ({ email: staff.email || null, boss: isOwnerOrAdmin(staff) });
+
+/**
+ * POST /api/staff/bots/chat/delete { key | request, id } — удалить у клиента сообщение менеджера
+ * (ошибся). Удалить можно своё (владелец, админ — любое) не старше 48 часов. У клиента сообщение
+ * пропадает (WhatsApp — «удалить у всех», Telegram — deleteMessage); в переписке остаётся
+ * с пометкой «удалено», кто и когда — для журнала и разбора. Не удалилось у клиента — пометки нет.
+ */
+export async function botsChatDelete(staff, req, res) {
+  const body = await readJson(req);
+  const { chat } = resolveChat(staff, body);
+  if (!chat) throw new HttpError(404, 'no_chat');
+  const m = messageForDelete(body.id);
+  if (!m || m.chat_key !== chat.chat_key) throw new HttpError(404, 'not_found');
+  if (m.deleted_at) throw new HttpError(409, 'already_deleted');
+  if (!canDeleteMessage(m, viewerOf(staff))) {
+    const late = m.who === 'manager' && m.ext_id && Date.now() - Date.parse(m.at) > DELETE_MS;
+    throw new HttpError(late ? 409 : 403, late ? 'too_old' : 'not_yours');
+  }
+  try {
+    if (chat.channel === 'whatsapp') await wabotDelete(m.ext_to || chat.address, m.ext_id);
+    else {
+      // Клиент сам уже удалил чат с ботом — у него сообщения и так нет
+      await tg('deleteMessage', { chat_id: chat.address, message_id: Number(m.ext_id) })
+        .catch((err) => { if (!/message to delete not found/i.test(err.message)) throw err; });
+    }
+  } catch (err) {
+    console.error(`Chat ${chat.chat_key}: message ${m.id} not deleted for the client:`, err.code || err.message);
+    throw new HttpError(502, 'delete_failed');
+  }
+  markDeleted(m.id, staff);
+  console.log(`Chat ${chat.chat_key}: message ${m.id} (by ${m.by_name || m.by_email}) deleted for the client by «${staff.name || staff.email}»`);
+  sendJson(res, 200, { ok: true, messages: messagesOf(chat.chat_key, 300, viewerOf(staff)) });
 }
 
 /** POST /api/staff/bots/chat/take | release { key | request } — взять разговор / вернуть боту */

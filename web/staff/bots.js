@@ -297,8 +297,10 @@
     function bubbles(list) {
       if (!list.length) return `<p class="muted bt-empty">${esc(t('bt.noMessages'))}</p>`;
       const media = { photo: '📷', voice: '🎤', video: '🎬', document: '📄', location: '📍', sticker: '🙂', contact: '📇' };
-      return list.map((m) => `<div class="bt-msg bt-msg--${m.who}">
-          <div class="bt-msg__meta">${esc({ client: t('bt.who.client'), bot: `🤖 ${t('bt.who.bot')}`, manager: `🧑‍💼 ${m.by || t('bt.who.manager')}`, system: t('bt.who.system') }[m.who] || m.who)} · ${esc(when(m.at))}</div>
+      return list.map((m) => `<div class="bt-msg bt-msg--${m.who}${m.deleted ? ' bt-msg--deleted' : ''}">
+          <div class="bt-msg__meta">${esc({ client: t('bt.who.client'), bot: `🤖 ${t('bt.who.bot')}`, manager: `🧑‍💼 ${m.by || t('bt.who.manager')}`, system: t('bt.who.system') }[m.who] || m.who)} · ${esc(when(m.at))}${m.canDelete
+            ? ` <button type="button" class="bt-msg__delbtn" data-bt-del="${m.id}" title="${esc(t('bt.del'))}" aria-label="${esc(t('bt.del'))}"${st.deleting ? ' disabled' : ''}>${st.deleting === m.id ? esc(t('bt.deleting')) : '🗑'}</button>` : ''}</div>
+          ${m.deleted ? `<div class="bt-msg__del">${esc(t('bt.deleted', { name: m.deleted.by || '—', time: when(m.deleted.at) }))}</div>` : ''}
           ${m.photo ? `<img class="bt-msg__photo" src="/api/staff/bots/photo?id=${m.id}" alt="${esc(t('bt.media.photo'))}" loading="lazy" data-zoom>` : ''}
           <div class="bt-msg__text">${m.media && !m.photo ? `${media[m.media] || '📎'} ${esc(t(`bt.media.${m.media}`))}${m.text ? '<br>' : ''}` : ''}${esc(m.text).replace(/\n/g, '<br>')}</div>
           ${trLine(m)}
@@ -548,9 +550,31 @@
       paintChat();
     }
 
+    /**
+     * «🗑» у своего сообщения (владелец и админ — у любого сообщения менеджера), до 48 часов:
+     * у клиента оно пропадает, в переписке остаётся зачёркнутым с пометкой «удалено»
+     */
+    async function removeMessage(id) {
+      if (st.deleting || !window.confirm(t('bt.delAsk'))) return;
+      const open = st.chatOpen;
+      st.deleting = id;
+      st.chatMsg = null;
+      paintChat({ bar: true });
+      try {
+        const r = await api('/bots/chat/delete', { body: { ...chatTarget(), id } });
+        if (st.chatOpen === open) st.chat = { ...st.chat, messages: r.messages };
+      } catch (err) {
+        if (st.chatOpen === open) st.chatMsg = { kind: 'error', text: t(err.code === 'too_old' ? 'bt.delTooOld' : err.code === 'delete_failed' ? 'bt.delFailed' : 'bt.failed') };
+      }
+      st.deleting = null;
+      paintChat({ bar: true });
+    }
+
     function onDialogClick(event) {
       const el = event.target;
       if (el.closest('[data-bt-close]')) { dialogEl().close(); return; }
+      const del = el.closest('[data-bt-del]');
+      if (del) { removeMessage(Number(del.dataset.btDel)); return; }
       if (el.closest('[data-bt-take]')) { hold(true); return; }
       if (el.closest('[data-bt-release]')) { hold(false); return; }
       if (el.closest('[data-bt-photo-drop]')) { st.image = null; paintChat({ bar: true }); return; }

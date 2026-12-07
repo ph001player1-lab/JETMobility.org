@@ -18,7 +18,7 @@
  *
  * Связь с ботом — только внутри Docker-сети, с общим секретом INTERNAL_SECRET:
  *   wabot → бот:  http://bot:3001/internal/wabot/{message,status}
- *   бот → wabot:  http://wabot:3200/{status,send,forward,react,config,pair,logout}
+ *   бот → wabot:  http://wabot:3200/{status,send,delete,forward,react,config,pair,logout}
  * ============================================================================
  */
 
@@ -388,6 +388,19 @@ async function sendText(to, text, quoted = null) {
   return messageId;
 }
 
+/**
+ * Удалить у клиента своё сообщение («удалить у всех») — менеджер ошибся и удалил его в портале.
+ * jid — тот же, куда сообщение ушло; WhatsApp сам не даёт удалить слишком старое.
+ */
+async function revoke(to, id) {
+  if (state.status !== 'connected' || !sock) throw Object.assign(new Error('not connected'), { code: 'not_connected' });
+  const jid = toJid(to);
+  await rateLimit();
+  await sock.sendMessage(jid, { delete: { remoteJid: jid, fromMe: true, id: String(id) } });
+  try { await sock.sendPresenceUpdate('unavailable'); } catch { /* не важно */ }
+  log(`message ${id} deleted for the client`);
+}
+
 /** Файл клиенту (PDF договора, акта, квитанции) — по кнопке сотрудника в портале */
 async function sendDocument(to, fileName, mimetype, data, caption) {
   if (state.status !== 'connected' || !sock) throw Object.assign(new Error('not connected'), { code: 'not_connected' });
@@ -663,6 +676,12 @@ http.createServer(async (req, res) => {
       const { to, text, quoted } = await readJson(req);
       if (!to) return send(res, 400, { error: 'no_recipient' });
       return send(res, 200, { id: await sendText(to, text, quoted) });
+    }
+    if (req.method === 'POST' && url.pathname === '/delete') {
+      const { to, id } = await readJson(req);
+      if (!to || !id) return send(res, 400, { error: 'bad_delete' });
+      await revoke(String(to), String(id));
+      return send(res, 200, { ok: true });
     }
     if (req.method === 'POST' && url.pathname === '/send-document') {
       const { to, fileName, mimetype, data, caption } = await readJson(req, 12 * 1024 * 1024);

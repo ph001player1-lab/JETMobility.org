@@ -229,8 +229,13 @@ export async function wabotSend(to, text, quoted = null, meta = {}) {
   }
   // Клиенту: в журнал переписки (вкладка «Боты») — бот, менеджер из портала (без подписи: имя видно в журнале)
   const id = (await wabotCall('POST', '/send', { to, text, quoted })).id;
-  logOut({ address: to, channel: 'whatsapp', text: meta.logText ?? text, who: meta.who || 'bot', staff: meta.staff || null });
+  logOut({ address: to, channel: 'whatsapp', text: meta.logText ?? text, who: meta.who || 'bot', staff: meta.staff || null, extId: id, extTo: to });
   return id;
+}
+
+/** Удалить у клиента сообщение номера компании («удалить у всех»): to — jid, куда оно ушло, id — его id */
+export async function wabotDelete(to, id) {
+  await wabotCall('POST', '/delete', { to, id });
 }
 
 /** PDF клиенту в WhatsApp (договор, акт, квитанция) — номер компании */
@@ -251,7 +256,7 @@ async function waMedia(id) {
 /** Фото клиенту (менеджер из портала): JPEG/PNG в base64, подпись */
 export async function wabotSendImage(to, data, caption = '', meta = {}) {
   const id = (await wabotCall('POST', '/send-image', { to, data, caption })).id;
-  logOut({ address: to, channel: 'whatsapp', text: meta.logText ?? caption, who: meta.who || 'bot', staff: meta.staff || null, media: 'photo', image: Buffer.from(String(data), 'base64') });
+  logOut({ address: to, channel: 'whatsapp', text: meta.logText ?? caption, who: meta.who || 'bot', staff: meta.staff || null, media: 'photo', image: Buffer.from(String(data), 'base64'), extId: id, extTo: to });
   return id;
 }
 

@@ -302,7 +302,8 @@ const short = (iso) => new Date(Date.parse(iso) + BKK_MS).toISOString().slice(5,
 
 function conversation(chatKey) {
   const since = Date.now() - 3 * DAY_MS;
-  const list = messagesOf(chatKey, HISTORY).filter((m) => Date.parse(m.at) >= since);
+  // Удалённое менеджером (ошибся) клиент уже не видит — ИИ тоже
+  const list = messagesOf(chatKey, HISTORY).filter((m) => Date.parse(m.at) >= since && !m.deleted);
   const who = { client: 'Client', bot: 'Bot', manager: 'Manager', system: 'System' };
   return list.map((m) => `[${short(m.at)}] ${who[m.who] || m.who}${m.who === 'manager' && m.by ? ` (${m.by})` : ''}: ${m.media ? `[${m.media}] ` : ''}${String(m.text || '').slice(0, 700)}`);
 }
