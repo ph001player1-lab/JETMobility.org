@@ -152,6 +152,17 @@ test('новая заявка — менеджеру сразу, админу ч
   assert.equal(sent[0].to, 'b');
   assert.equal(sent[0].data.body, '📷 photo');
 
+  // «Спасибо» и 👍 — без уведомления; вопрос после них — с уведомлением
+  const later = () => Date.now() + 4 * 60000;
+  logClientIn({ channel: 'whatsapp', key: 'wa:7777', address: '7777@s.whatsapp.net', name: 'Tom', text: 'Спасибо 👍' });
+  await push.scan(later());
+  assert.deepEqual(take(), [], '«Спасибо 👍» — не беспокоим');
+  logClientIn({ channel: 'whatsapp', key: 'wa:7777', address: '7777@s.whatsapp.net', name: 'Tom', text: 'When can I come?' });
+  await push.scan(later());
+  sent = take();
+  assert.equal(sent.length, 1, 'вопрос — уведомление');
+  assert.equal(sent[0].data.body, 'When can I come?');
+
   // Устройство отписалось (410) — подписку убираем
   status = 410;
   db.createRequest({ channel: 'telegram', clientName: 'Bo', kind: 'question' });
