@@ -421,6 +421,9 @@ window.STAFF_I18N.ru = {
   'req.newPill': 'Новая',
   'req.takenBy': 'Взял(а) · {name}',
   'req.freePlates': '🔑 Свободные номера: {list}',
+  'req.delivery': '🚚 Доставка: {time}',
+  'req.pickup': '🏢 Заберёт в офисе: {time}',
+  'req.handover': '🕒 Получение: {time}',
   'req.cant': '🚫 Не могут: {names}',
   'req.call': '📞 Позвонить',
 

@@ -41,6 +41,8 @@ const q = {
     free_units = ?, heard_from = COALESCE(heard_from, ?), source_ref = COALESCE(source_ref, ?), lang = COALESCE(?, lang) WHERE id = ?`),
   replace: db.raw.prepare(`UPDATE requests SET vehicle_type = ?, date_from = ?, date_to = ?, model = ?, estimate_thb = ?, free_units = ?,
     heard_from = COALESCE(heard_from, ?), source_ref = COALESCE(source_ref, ?) WHERE id = ?`),
+  // Доставка или самовывоз и время — из последнего подтверждения клиента (пусто — оставить прежнее)
+  handover: db.raw.prepare('UPDATE requests SET handover = COALESCE(?, handover), handover_time = COALESCE(?, handover_time) WHERE id = ?'),
   moveNotes: db.raw.prepare('UPDATE request_notes SET request_id = ? WHERE request_id = ?'),
   mergedInto: db.raw.prepare('UPDATE requests SET merged_into = ?, archived_at = ?, archived_by = ? WHERE id = ?'),
   fill: db.raw.prepare(`UPDATE requests SET
@@ -48,7 +50,8 @@ const q = {
       vehicle_type = COALESCE(vehicle_type, ?), date_from = COALESCE(date_from, ?), date_to = COALESCE(date_to, ?),
       model = COALESCE(model, ?), estimate_thb = COALESCE(estimate_thb, ?), free_units = COALESCE(free_units, ?),
       client_phone = COALESCE(client_phone, ?), client_username = COALESCE(client_username, ?),
-      heard_from = COALESCE(heard_from, ?), source_ref = COALESCE(source_ref, ?), comment = ?
+      heard_from = COALESCE(heard_from, ?), source_ref = COALESCE(source_ref, ?), comment = ?,
+      handover = COALESCE(handover, ?), handover_time = COALESCE(handover_time, ?)
     WHERE id = ?`)
 };
 
@@ -159,8 +162,10 @@ export async function placeBooking(who, data, { mode = 'auto' } = {}) {
     return { request, how: prev ? 'another' : 'new', prev, post };
   }
   const fields = [data.vehicleType || null, data.dateFrom || null, data.dateTo || null, data.model || null, data.estimateThb || null, data.freeUnits || null];
+  const handover = () => q.handover.run(db.HANDOVER_KINDS.includes(data.handover) ? data.handover : null, String(data.handoverTime || '').trim().slice(0, 300) || null, open.id);
   if (open.kind === 'question') {
     q.upgrade.run(...fields, data.heardFrom || null, data.sourceRef || null, data.lang || null, open.id);
+    handover();
     const request = db.getRequest(open.id);
     addNote(open.id, BOT, 'bot', g('merge.upgradedNote', { line: bookingLine(request) }));
     console.log(`Request #${open.id}: question became a booking (client confirmed in the bot)`);
@@ -168,8 +173,12 @@ export async function placeBooking(who, data, { mode = 'auto' } = {}) {
   }
   const was = bookingLine(open);
   const same = open.model === (data.model || null) && open.date_from === data.dateFrom && open.date_to === data.dateTo;
-  if (same) return { request: open, how: 'same', prev: open, post: async () => {} };
+  if (same) {
+    handover();
+    return { request: db.getRequest(open.id) || open, how: 'same', prev: open, post: async () => {} };
+  }
   q.replace.run(...fields, data.heardFrom || null, data.sourceRef || null, open.id);
+  handover();
   const request = db.getRequest(open.id);
   const now = bookingLine(request);
   addNote(open.id, BOT, 'bot', g('merge.replacedNote', { was, now }));
@@ -243,7 +252,7 @@ export async function mergeRequests(mainId, otherId, staff) {
   try {
     q.fill.run(main.model || main.date_from ? main.model || 'x' : null, otherBooking ? 1 : null,
       other.vehicle_type, other.date_from, other.date_to, other.model, other.estimate_thb, other.free_units,
-      other.client_phone, other.client_username, other.heard_from, other.source_ref, comment, main.id);
+      other.client_phone, other.client_username, other.heard_from, other.source_ref, comment, other.handover, other.handover_time, main.id);
     q.moveNotes.run(main.id, other.id);
     addNote(main.id, staff, 'merge', g('merge.mainNote', { id: other.id, what: other.kind === 'question' ? g('word.question') : g('word.request'),
       time: localTime(other.created_at), line: other.kind === 'question' ? String(other.comment || '—').slice(0, 300) : bookingLine(other) }));

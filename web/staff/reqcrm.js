@@ -80,6 +80,7 @@
           <div class="rqc__top"><b>#${r.id}</b> ${CH[r.channel] || ''}${r.direct ? ` <span title="${esc(t('req.directBadge', { name: r.direct.by || '' }))}">📱</span>` : ''}${r.stage === 'new' ? ` <span class="rqc__wait">⏱ ${esc(wait)}</span>` : ''}</div>
           <div class="rqc__who">${esc(r.clientName || '—')}${r.clientUsername ? ` <span class="muted">@${esc(r.clientUsername)}</span>` : ''}</div>
           ${what ? `<div class="rqc__what">${esc(what)}</div>` : ''}
+          ${r.handoverTime ? `<div class="rqc__by muted">${r.handover === 'delivery' ? '🚚' : r.handover === 'pickup' ? '🏢' : '🕒'} ${esc(r.handoverTime)}</div>` : ''}
           ${r.takenBy ? `<div class="rqc__by muted">👤 ${esc(r.takenBy)}</div>` : ''}
           ${r.deal?.lost ? `<div class="rqc__by muted">✖ ${esc(t(`rq.lost.${r.deal.lost.reason}`))}</div>` : ''}
         </article>`;

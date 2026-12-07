@@ -421,6 +421,9 @@ window.STAFF_I18N.en = {
   'req.newPill': 'New',
   'req.takenBy': 'Taken · {name}',
   'req.freePlates': '🔑 Free plates: {list}',
+  'req.delivery': '🚚 Delivery: {time}',
+  'req.pickup': '🏢 Pick-up at the office: {time}',
+  'req.handover': '🕒 Hand-over: {time}',
   'req.cant': '🚫 Can’t: {names}',
   'req.call': '📞 Call',
 

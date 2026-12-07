@@ -715,6 +715,9 @@ async function requests(req, res) {
     dateTo: r.date_to,
     estimateThb: r.estimate_thb,
     freeUnits: r.free_units,
+    // Доставка (куда, к какому времени) или сам заберёт в офисе — со слов клиента боту перед заявкой
+    handover: r.handover || null,
+    handoverTime: r.handover_time || null,
     comment: r.comment,
     lang: r.lang,
     status: r.status,

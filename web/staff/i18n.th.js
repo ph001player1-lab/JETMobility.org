@@ -421,6 +421,9 @@ window.STAFF_I18N.th = {
   'req.newPill': 'ใหม่',
   'req.takenBy': 'รับโดย · {name}',
   'req.freePlates': '🔑 ทะเบียนที่ว่าง: {list}',
+  'req.delivery': '🚚 จัดส่ง: {time}',
+  'req.pickup': '🏢 ลูกค้ามารับเองที่ออฟฟิศ: {time}',
+  'req.handover': '🕒 การรับรถ: {time}',
   'req.cant': '🚫 ไม่สะดวก: {names}',
   'req.call': '📞 โทร',
 

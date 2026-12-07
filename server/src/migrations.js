@@ -1220,6 +1220,16 @@ function metricsTables(db) {
   `);
 }
 
+/** Миграция 10: когда клиенту нужна техника — доставка или сам заберёт в офисе, и примерное время (бот спрашивает перед заявкой) */
+function requestHandover(db) {
+  addColumns(db, 'requests', [['handover', 'TEXT'], ['handover_time', 'TEXT']]);
+}
+
+/** Миграция 11: удаление сообщения клиенту из портала — id в мессенджере (куда ушло) и пометка «удалено» (кто, когда) */
+function chatMessageDelete(db) {
+  addColumns(db, 'bot_messages', [['ext_to', 'TEXT'], ['deleted_at', 'TEXT'], ['deleted_by', 'TEXT']]);
+}
+
 export const MIGRATIONS = [
   { version: 1, name: 'схема на декабрь 2026', up: schema2026 },
   { version: 2, name: 'индексы по времени для игры', up: gameTimeIndexes },
@@ -1229,7 +1239,9 @@ export const MIGRATIONS = [
   { version: 6, name: 'фото в переписке', up: chatMediaRef },
   { version: 7, name: 'перевод переписки', up: chatTranslations },
   { version: 8, name: 'архив внутренних заявок', up: internalArchive },
-  { version: 9, name: 'счётчики станций схемы', up: metricsTables }
+  { version: 9, name: 'счётчики станций схемы', up: metricsTables },
+  { version: 10, name: 'время доставки или самовывоза в заявке', up: requestHandover },
+  { version: 11, name: 'удаление сообщений в переписке', up: chatMessageDelete }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

@@ -71,12 +71,14 @@ export function setChatLanguage(chatKey, lang) {
 
 /* --- Заявки --- */
 
+export const HANDOVER_KINDS = ['delivery', 'pickup'];
+
 export function createRequest(data) {
   const result = db.prepare(`
     INSERT INTO requests
       (created_at, channel, client_chat_id, client_name, client_phone, vehicle_type, date_from, date_to, comment,
-       model, estimate_thb, free_units, lang, source_ref, site_host, heard_from, kind, client_username)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       model, estimate_thb, free_units, lang, source_ref, site_host, heard_from, kind, client_username, handover, handover_time)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     nowIso(),
     data.channel,
@@ -95,7 +97,10 @@ export function createRequest(data) {
     data.siteHost || null,
     data.heardFrom || null,
     data.kind || null,
-    data.clientUsername ? String(data.clientUsername).replace(/^@/, '').slice(0, 64) : null
+    data.clientUsername ? String(data.clientUsername).replace(/^@/, '').slice(0, 64) : null,
+    // Доставка или сам заберёт в офисе и примерное время (бот спрашивает перед заявкой)
+    HANDOVER_KINDS.includes(data.handover) ? data.handover : null,
+    data.handoverTime ? String(data.handoverTime).trim().slice(0, 300) || null : null
   );
   return getRequest(Number(result.lastInsertRowid));
 }

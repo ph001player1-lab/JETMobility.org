@@ -387,6 +387,31 @@ const TEXTS = {
   },
   card_deposit: { en: 'Deposit {sum}', ru: 'Залог {sum}', th: 'มัดจำ {sum}', zh: '押金 {sum}' },
   want_this: { en: '✅ I want this one', ru: '✅ Хочу этот', th: '✅ เอาคันนี้', zh: '✅ 就要这辆' },
+  /* Перед заявкой: доставка или сам заберёт в офисе и примерное время — менеджер подготовит технику */
+  when_ask: {
+    en: 'Almost done! How would you like to get it{day}: delivery (where and at about what time) or will you pick it up at our office (at about what time)?\nTap a button or just write, e.g. “delivery to the hotel in Patong at 2 pm”.',
+    ru: 'Почти готово! Как вам удобнее получить транспорт{day}: доставка (куда и примерно к какому времени) или заберёте сами в нашем офисе (во сколько примерно приедете)?\nНажмите кнопку или напишите, например: «доставка в отель в Патонге к 14:00».',
+    th: 'เกือบเรียบร้อยแล้วค่ะ! สะดวกรับรถแบบไหนคะ{day}: ให้จัดส่ง (ที่ไหน ประมาณกี่โมง) หรือมารับเองที่ออฟฟิศ (ประมาณกี่โมง)?\nกดปุ่มหรือพิมพ์ได้เลย เช่น “ส่งที่โรงแรมในป่าตอง 14:00 น.”',
+    zh: '快好了！您想怎么取车{day}：送车上门（送到哪里、大概几点），还是到我们门店自取（大概几点到）？\n点按钮或直接写，例如：“送到芭东的酒店，14:00”。'
+  },
+  when_day: { en: ' on {date}', ru: ' {date}', th: ' วันที่ {date}', zh: '（{date}）' },
+  when_delivery: { en: '🚚 Delivery', ru: '🚚 Доставка', th: '🚚 จัดส่ง', zh: '🚚 送车上门' },
+  when_pickup: { en: '🏢 Pick up at the office', ru: '🏢 Заберу в офисе', th: '🏢 รับเองที่ออฟฟิศ', zh: '🏢 到门店自取' },
+  when_ask_delivery: {
+    en: 'Where and at about what time should we deliver it? For example: “Andaman hotel, Patong, around 2 pm”.',
+    ru: 'Куда и примерно к какому времени привезти? Например: «отель Andaman, Патонг, к 14:00».',
+    th: 'ให้จัดส่งที่ไหน และประมาณกี่โมงคะ? เช่น “โรงแรม Andaman ป่าตอง ประมาณ 14:00 น.”',
+    zh: '送到哪里、大概几点？例如：“芭东 Andaman 酒店，14:00 左右”。'
+  },
+  when_ask_pickup: {
+    en: 'At about what time will you come to our office? For example: “around 11 am”.',
+    ru: 'Во сколько примерно приедете к нам в офис? Например: «около 11:00».',
+    th: 'ประมาณกี่โมงจะมาที่ออฟฟิศคะ? เช่น “ประมาณ 11:00 น.”',
+    zh: '您大概几点到我们门店？例如：“11 点左右”。'
+  },
+  when_line_delivery: { en: '🚚 Delivery: {time}', ru: '🚚 Доставка: {time}', th: '🚚 จัดส่ง: {time}', zh: '🚚 送车上门：{time}' },
+  when_line_pickup: { en: '🏢 Pick-up at the office: {time}', ru: '🏢 Заберёте в офисе: {time}', th: '🏢 รับเองที่ออฟฟิศ: {time}', zh: '🏢 门店自取：{time}' },
+  when_line: { en: '🕒 {time}', ru: '🕒 {time}', th: '🕒 {time}', zh: '🕒 {time}' },
   /* Подтверждение заявки клиентом: без «Да» заявка менеджерам не уходит */
   confirm_title: {
     en: 'Please check the request for the manager:',

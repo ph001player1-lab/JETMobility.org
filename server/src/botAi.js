@@ -51,13 +51,14 @@ export const HANDOFF_DEFAULT = `Передавай менеджеру (intent «
 - подтвердить, изменить, продлить или отменить бронь или аренду;
 - оплата, возврат денег, залог по конкретной аренде, спор по списанию;
 - ДТП, поломка, полиция, жалоба;
-- доставка в конкретное место и время;
 - документы или условия, которых нет в фактах;
 - клиент сам просит менеджера или человека;
 - клиент просит индивидуальную скидку и не согласен на варианты подешевле.
 
 Всё остальное отвечай сам — даже если клиент уже общается с менеджером:
 цены за день и за срок, залог, модели, наличие на даты (список покажет система), условия аренды, адрес, как всё устроено.
+
+Перед заявкой менеджеру (не в начале разговора) бот спрашивает, как и когда клиенту нужна техника: доставка — куда и примерно к какому времени, или клиент сам заберёт в офисе — во сколько примерно приедет. Ответ уходит менеджеру в заявке; время и место доставки — не повод звать менеджера.
 
 «Дорого», «есть дешевле»: сначала объясни, что за долгий срок цена за день ниже, и предложи 1–2 модели подешевле из списка. Менеджеру — только если клиент настаивает на скидке.`;
 const TIMEOUT_MS = 45000;
@@ -291,6 +292,7 @@ const STEP_TEXT = {
   type: 'the bot showed the menu: what to rent (scooter / motorbike / car / talk to a manager)',
   dates: 'the bot asked for rental dates',
   model: 'the bot showed the list of free models with prices and asked to choose one by number',
+  when: 'the client chose a model; the bot asked how and when they want to get it: delivery (where, at about what time) or pick-up at the office (at about what time)',
   none: 'no booking in progress (new conversation or after a finished request)'
 };
 
@@ -406,6 +408,7 @@ How a good conversation goes:
 3. With the list "Free for the client's dates" in the message → intent "show": choose the 2–3 options that fit this client best (the cheaper ones first unless the wishes say otherwise; the model the client asked for, if it is free) and give each a "pitch": one short line in the client's language on why it suits THIS client (economical, comfortable for two, powerful, big trunk, easy for beginners…), from the model description and your general knowledge of the model. No prices in the pitch — the system puts the total, the price per day and the deposit under each photo. "reply": one short lead-in before the photos. "outro": one short question after the photos (which one they like, or whether to show something else). Never list the options in "reply" or "outro".
 4. The client chooses in words ("the white one", "the second", "Click", "the cheapest one") → intent "book", "model" = the exact name from the free list. A correction counts too ("no, I chose the MG ZS", "not this one, the second") → intent "book" with the model they mean now. "reply": confirm the choice in one short sentence. If "Source unknown: yes" and "Asked where they heard: no", end the reply with a casual question where they heard about JET Mobility. Then the system shows the client the request card (model, dates, total) and asks them to confirm it; only after the client confirms does it go to the managers with a number. So never say the request is sent, never invent a number, never say the booking is confirmed. Never ask for a phone number: the managers reply in this chat.
 5. After you asked where they heard about us and the client answered → intent "book" again with the same model; fill "heard" with the closest key from the list and "heardText" with the client's words.
+6. Right before the request card the system asks the client how and when they want to get the vehicle: delivery (where and at about what time) or pick-up at our office (at about what time they will come). Never ask this yourself at the start of the conversation or before the model is chosen. When the client says it (an answer to that question, or on their own at any moment), fill "handover" ("delivery" or "pickup"; empty if unclear) and "handoverTime": a short note for the managers in ${groupLang === 'en' ? 'English' : 'Russian'} with the time and, for delivery, the place, in the client's own details (e.g. "${groupLang === 'en' ? 'around 14:00, Andaman hotel, Patong' : 'к 14:00, отель Andaman, Патонг'}"). An approximate answer or "I don't know yet" counts too. When the client answers that question → intent "book" with the chosen model and an empty reply, or one short sentence. If the client asks something instead, answer it (intent "answer") and ask again in one short question how and when they want to get it. A delivery time or place alone is never a reason for intent "manager": the managers see it in the request. Never promise that a delivery at that time is possible or free — the manager confirms it.
 
 Other intents:
 - "answer": just reply — conditions, deposit, documents, delivery, the address, the price per day "from …" before the dates are known, small talk. Gently move towards the type and the dates, with at most one question at the end.
@@ -434,7 +437,7 @@ const LEAD_INTENTS = ['answer', 'search', 'show', 'book', 'photos', 'manager', '
 const LEAD_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['language', 'intent', 'reply', 'outro', 'vehicleType', 'dateFrom', 'dateTo', 'wishes', 'options', 'model', 'heard', 'heardText', 'managerNote'],
+  required: ['language', 'intent', 'reply', 'outro', 'vehicleType', 'dateFrom', 'dateTo', 'wishes', 'options', 'model', 'heard', 'heardText', 'handover', 'handoverTime', 'managerNote'],
   properties: {
     language: { type: 'string', enum: LANGS },
     intent: { type: 'string', enum: LEAD_INTENTS },
@@ -456,6 +459,8 @@ const LEAD_SCHEMA = {
     model: { type: 'string' },
     heard: { type: 'string' },
     heardText: { type: 'string' },
+    handover: { type: 'string', enum: ['', 'delivery', 'pickup'] },
+    handoverTime: { type: 'string' },
     managerNote: { type: 'string' }
   }
 };
@@ -469,7 +474,7 @@ const thb = (n) => `${Math.round(Number(n) || 0).toLocaleString('en-US')} THB`;
  * [{ model, total, perDay, days, deposit, units, about }] (null — даты ещё не известны или
  * проверить нельзя); justSearched — система только что проверила наличие.
  * Ответ: { language, intent, reply, outro, vehicleType, dateFrom, dateTo, wishes, options, model,
- * heard, heardText, managerNote } или null (тогда отвечает обычный бот).
+ * heard, heardText, handover, handoverTime, managerNote } или null (тогда отвечает обычный бот).
  */
 export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, free = null, freeError = false, justSearched = false, wantedModel = null, sourceUnknown = false, heardList = [] } = {}) {
   if (!aiReady()) return null;
@@ -482,6 +487,8 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
     state.dateFrom ? `dates ${state.dateFrom} → ${state.dateTo}` : 'dates unknown',
     state.wishes ? `wishes: ${state.wishes}` : null,
     state.model ? `the client chose ${state.model}` : null,
+    state.handoverTime ? `hand-over: ${state.handover || 'unclear'}, ${state.handoverTime}` : null,
+    state.awaitingWhen ? 'the system has just asked the client how and when they want to get the vehicle (delivery: where and at about what time, or pick-up at the office: at about what time); waiting for the answer' : null,
     state.awaitingConfirm && state.model ? `the client now sees the request card for ${state.model} and has not confirmed it yet (to change the model or the dates use "book" or the new dates; the system asks again)` : null
   ].filter(Boolean).join('; ');
   let freeBlock = [];
@@ -529,6 +536,8 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
       model: String(result.model || '').slice(0, 80),
       heard: String(result.heard || '').slice(0, 60),
       heardText: String(result.heardText || '').slice(0, 200),
+      handover: ['delivery', 'pickup'].includes(result.handover) ? result.handover : '',
+      handoverTime: String(result.handoverTime || '').trim().slice(0, 200),
       managerNote: String(result.managerNote || '').slice(0, 300)
     };
     if (!out.reply && !['search', 'show', 'book', 'photos'].includes(out.intent)) throw new Error('empty reply');

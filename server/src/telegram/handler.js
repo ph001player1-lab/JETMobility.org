@@ -25,7 +25,7 @@ async function handleCallbackQuery(query) {
   const [action, ...rest] = String(query.data || '').split(':');
   const value = rest.join(':');
 
-  if (['lang', 'type', 'model', 'heard', 'back', 'pick', 'confirm'].includes(action)) return handleTelegramClientCallback(query, action, value);
+  if (['lang', 'type', 'model', 'heard', 'back', 'pick', 'when', 'confirm'].includes(action)) return handleTelegramClientCallback(query, action, value);
   if (action === 'take' || action === 'decline') return handleStaffCallback(query, action, Number(value));
   // Скидки: disc:ok:12 / disc:no:12 — одобряют владелец и админ
   if (action === 'disc') return handleDiscountCallback(query, rest[0], rest[1]);
