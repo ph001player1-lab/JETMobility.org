@@ -110,6 +110,7 @@ import { wabotPortalStatus, wabotPortalSettings, wabotPortalConfig, wabotPortalP
 import { groupStatusByPlate } from './journal/reconcile.js';
 import { discountsReport, discountsDecide, discountsSettingsRoute } from './discounts.js';
 import { backupRoute, backupDownload, backupSendNow } from './backup.js';
+import { kbRoute, kbSaveRoute, kbDeleteRoute, kbMoveRoute } from './kb.js';
 import { settingsRoute, settingsService, settingsServiceDelete, settingsPaid, settingsPaymentDelete, settingsAi, settingsDomainsCheck, settingsCheckout } from './itSettings.js';
 import { checkAiSchemas } from './aiCheck.js';
 import { docsList, docsOne, docsPrefill, docsSave, docsDelete, docsPdf, docsSign, docsUnsign, docsLink, docsSend, docsPhotoUpload, docsPhotoGet, docsPhotoDelete, contractsOfClient, docsIssue, docsUnissue, contractRenters, docsPendingPhoto } from './documents.js';
@@ -1534,6 +1535,11 @@ const ROUTES = {
   'POST /api/staff/settings/ai': signedIn(settingsAi),
   'POST /api/staff/settings/ai/check': signedIn(settingsAiCheck),
   'POST /api/staff/settings/checkout': signedIn(settingsCheckout),
+  // База знаний (клиентский бот, «Помощник», сайт) — владелец и админ
+  'GET /api/staff/kb': signedIn(kbRoute),
+  'POST /api/staff/kb/save': signedIn(kbSaveRoute),
+  'POST /api/staff/kb/delete': signedIn(kbDeleteRoute),
+  'POST /api/staff/kb/move': signedIn(kbMoveRoute),
   'POST /api/staff/settings/domains/check': signedIn(settingsDomainsCheck)
 };
 
@@ -1545,7 +1551,7 @@ const DEV_STAFF = { email: 'developer@diag', name: 'Developer (read-only)', role
 export const DEV_PATHS = ['/fleet', '/fleet/payments', '/deals', '/deal', '/deals/find', '/dashboard', '/requests', '/finance', '/finance/ai-log', '/journal', '/journal/reconcile',
   '/journal/timesheet', '/crm', '/crm/client', '/tickets', '/ops', '/ops/one', '/ops/bookings', '/expenses', '/game/state', '/game/log', '/game/desk',
   '/price', '/price/quote', '/server', '/server/status', '/metrics', '/scheme', '/wabot', '/wa', '/docs', '/docs/one', '/marketing', '/marketing/details',
-  '/discounts', '/models', '/site-contacts', '/parkings', '/finance/recon', '/finance/journal', '/finance/now'];
+  '/discounts', '/models', '/site-contacts', '/kb', '/parkings', '/finance/recon', '/finance/journal', '/finance/now'];
 
 /** GET-запрос портала от имени «разработчика»: { status, body } (JSON как у портала) */
 export async function developerGet(pathname, params) {

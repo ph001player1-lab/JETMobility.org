@@ -331,6 +331,14 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
 .cl-service p { margin: 16px auto 0; max-width: 260px; color: var(--soft); line-height: 1.8; }
 @media (max-width: 760px) { .cl-services { grid-template-columns: 1fr; gap: 50px; } .cl-service__icon { margin-bottom: 24px; } }
 
+/* --- Условия аренды (база знаний портала) --- */
+.cl-terms { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; }
+.cl-term { display: grid; grid-template-columns: 56px 1fr; gap: 16px; align-items: start; padding: 22px; border-radius: 18px; background: var(--bg-2); border: 1px solid var(--line); }
+.cl-term__icon { width: 56px; height: 56px; border-radius: 14px; background: var(--maroon); display: grid; place-items: center; font-size: 28px; line-height: 1; }
+.cl-term h3 { margin: 4px 0 8px; font: 600 19px/1.3 var(--font); }
+.cl-term p { margin: 0; color: var(--soft); line-height: 1.65; white-space: pre-line; }
+@media (max-width: 760px) { .cl-term { grid-template-columns: 44px 1fr; padding: 18px; } .cl-term__icon { width: 44px; height: 44px; font-size: 22px; } }
+
 /* --- Контакты и отзывы --- */
 
 .cl-contact { display: grid; grid-template-columns: 1fr 516px; gap: 60px; align-items: center; }

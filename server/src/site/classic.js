@@ -11,6 +11,7 @@
 
 import { SITE_LANGS } from './texts.js';
 import { siteSourceCode } from '../marketing.js';
+import { kbSite } from '../kb.js';
 import { pagePath, langPrefix, CATEGORY_BY_TYPE, slugify } from './urls.js';
 import {
   NAV_KEY, esc, icon, isFullPhoto, waLink, tgLink, head, SPRITE, LOCK, crumbs, search,
@@ -242,6 +243,24 @@ function services(ctx) {
     </section>`;
 }
 
+/** Условия аренды — пункты базы знаний портала с отметкой «на сайте» (на языке страницы) */
+function terms(ctx) {
+  const items = kbSite(ctx.lang);
+  if (!items.length) return '';
+  return `
+    <section class="cl-section" id="terms">
+      <div class="cl-wrap">
+        <div class="cl-head" data-reveal><h2>${esc(ctx.t('terms.title'))}</h2></div>
+        <div class="cl-terms">${items.map((x) => `
+          <article class="cl-term" data-reveal>
+            <span class="cl-term__icon" aria-hidden="true">${esc(x.icon || '•')}</span>
+            <div><h3>${esc(x.title)}</h3><p>${esc(x.body)}</p></div>
+          </article>`).join('')}
+        </div>
+      </div>
+    </section>`;
+}
+
 function contact(ctx) {
   const { brand, t } = ctx;
   return `
@@ -296,6 +315,7 @@ ${search(ctx)}
 ${HOME_ORDER.map((type) => catalogSection(ctx, type, data, { band: type === 'car' })).join('\n')}
 ${priority(ctx)}
 ${services(ctx)}
+${terms(ctx)}
 ${contact(ctx)}
 ${reviews()}`;
   return layout(ctx, homeMeta(ctx), main);
@@ -409,6 +429,7 @@ ${search(ctx, type, true)}
     </section>
 ${otherCategories(ctx, data, type)}
 ${services(ctx)}
+${terms(ctx)}
 ${contact(ctx)}
 ${reviews()}`;
   return layout(ctx, categoryMeta(ctx, data, type, category), main);
@@ -477,6 +498,7 @@ ${item.soldOut ? '' : `
         ${priceBlock(ctx, item, tariffs)}
       </div>
     </section>`}
+${terms(ctx)}
 ${others.length ? `
     <section class="cl-section" id="${SECTION_ID[type]}">
       <div class="cl-wrap">

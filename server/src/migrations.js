@@ -1260,6 +1260,50 @@ function finChecks(db) {
   `);
 }
 
+/**
+ * Миграция 16: база знаний (клиентский бот, «Помощник», сайт). Заметки для ИИ из вкладки
+ * «Боты» переезжают сюда пунктом; первые правила владельца — доставка, часы, права.
+ */
+function knowledgeBase(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS kb_items (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      icon       TEXT,
+      title      TEXT NOT NULL,
+      body       TEXT NOT NULL,
+      for_client INTEGER NOT NULL DEFAULT 1,
+      for_staff  INTEGER NOT NULL DEFAULT 1,
+      for_site   INTEGER NOT NULL DEFAULT 0,
+      site_tr    TEXT,
+      sort       INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
+      updated_by TEXT
+    );
+  `);
+  const at = new Date().toISOString();
+  const add = db.prepare(`INSERT INTO kb_items (icon, title, body, for_client, for_staff, for_site, site_tr, sort, updated_at, updated_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'система')`);
+  const tr = (en, th, zh) => JSON.stringify({ en: { title: en[0], body: en[1] }, th: { title: th[0], body: th[1] }, zh: { title: zh[0], body: zh[1] } });
+  add.run('🚚', 'Доставка по Пхукету', 'Доставка по Пхукету — 500 ฿.', 1, 1, 1, tr(
+    ['Delivery in Phuket', 'Delivery within Phuket — 500 ฿.'],
+    ['ส่งรถในภูเก็ต', 'ค่าส่งรถในภูเก็ต 500 ฿'],
+    ['普吉岛送车', '普吉岛内送车 500 ฿。']), 10, at);
+  add.run('🕙', 'Время выдачи и возврата',
+    'День выдачи и день возврата оплачиваются оба, поэтому привезём технику в любое время с 10:00 до 19:00. Вернуть технику можно до 18:00 — за час до закрытия.', 1, 1, 1, tr(
+      ['Pick-up and return times', 'The pick-up day and the return day are both paid, so we deliver the vehicle at any time from 10:00 to 19:00. You can return it until 18:00 — an hour before closing.'],
+      ['เวลารับและคืนรถ', 'วันรับรถและวันคืนรถคิดค่าเช่าทั้งสองวัน เราจึงส่งรถให้ได้ทุกเวลาตั้งแต่ 10:00 ถึง 19:00 น. คืนรถได้จนถึง 18:00 น. (ก่อนปิดหนึ่งชั่วโมง)'],
+      ['取车和还车时间', '取车日和还车日都计费，因此我们可在 10:00 至 19:00 之间的任何时间送车。还车请在 18:00 前（关门前一小时）。']), 20, at);
+  add.run('🪪', 'Если нет водительских прав',
+    'Технически мы можем сдать технику в аренду и без прав, но ответственность за управление техникой без соответствующих прав несёт арендатор.', 1, 1, 1, tr(
+      ['No driving licence?', 'Technically we can rent out a vehicle without a licence, but the renter is responsible for driving it without the proper licence.'],
+      ['ไม่มีใบขับขี่?', 'ในทางเทคนิคเราให้เช่ารถได้แม้ไม่มีใบขับขี่ แต่ผู้เช่าต้องรับผิดชอบเองในการขับขี่โดยไม่มีใบขับขี่ที่ถูกต้อง'],
+      ['没有驾照？', '从技术上讲，没有驾照我们也可以出租车辆，但无相应驾照驾驶的责任由租车人承担。']), 30, at);
+  // Заметки для ИИ из вкладки «Боты» — отдельным пунктом (только боты, на сайт — нет)
+  const old = db.prepare("SELECT value FROM settings WHERE key = 'bots.client.facts'").get()?.value || '';
+  if (old.trim()) add.run('📝', 'Заметки для бота (из вкладки «Боты»)', old.trim().slice(0, 4000), 1, 1, 0, null, 40, at);
+  db.prepare("DELETE FROM settings WHERE key = 'bots.client.facts'").run();
+}
+
 export const MIGRATIONS = [
   { version: 1, name: 'схема на декабрь 2026', up: schema2026 },
   { version: 2, name: 'индексы по времени для игры', up: gameTimeIndexes },
@@ -1275,7 +1319,8 @@ export const MIGRATIONS = [
   { version: 12, name: 'внешность персонажей игры', up: staffAvatar },
   { version: 13, name: 'сотрудник в выплате зарплаты', up: expenseStaff },
   { version: 14, name: 'ответ клиенту не нужен', up: chatNoReply },
-  { version: 15, name: 'сверка с бухгалтером: отметки «сверено»', up: finChecks }
+  { version: 15, name: 'сверка с бухгалтером: отметки «сверено»', up: finChecks },
+  { version: 16, name: 'база знаний для ботов и сайта', up: knowledgeBase }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

@@ -220,9 +220,7 @@
           <label class="field">${esc(t('bt.aiModel'))}<select name="model">${models}</select></label>
           <label class="field">${esc(t('bt.aiBudget'))}<input class="search bt-budget" type="number" name="budgetUsd" min="0" max="100000" step="1" inputmode="decimal" value="${esc(String(ai.budgetUsd ?? ''))}"></label>
           <p class="muted jr-small">${esc(t('bt.aiBudgetTip', { spent: Number(ai.spentUsd || 0).toFixed(2), common: ai.commonLimitUsd ?? '—', hour: ai.chatLimit?.hour ?? '—', day: ai.chatLimit?.day ?? '—' }))}</p>
-          <label class="field">${esc(t('bt.aiFacts'))}
-            <textarea class="search bt-style__text bt-style__text--facts" name="facts" rows="8" placeholder="${esc(t('bt.aiFactsPh'))}">${esc(ai.facts)}</textarea></label>
-          <p class="muted jr-small">${esc(t('bt.aiFactsTip'))}</p>
+          <p class="mk-tip">📚 ${esc(t('bt.aiKb'))}</p>
           <div class="bt-actions"><button type="submit" class="btn btn--primary">${esc(t('bt.save'))}</button></div>
           ${st.aiMsg ? `<p class="md-status is-${st.aiMsg.kind}" role="status">${esc(st.aiMsg.text)}</p>` : ''}
         </form></section>`;
@@ -721,7 +719,7 @@
       if (aiForm) {
         event.preventDefault();
         const el = aiForm.elements;
-        api('/bots/settings', { body: { ai: { on: el.on.checked, lead: el.lead.checked, model: el.model.value, facts: el.facts.value, budgetUsd: el.budgetUsd.value } } })
+        api('/bots/settings', { body: { ai: { on: el.on.checked, lead: el.lead.checked, model: el.model.value, budgetUsd: el.budgetUsd.value } } })
           .then((s) => { st.style = s; st.aiMsg = { kind: 'ok', text: t('bt.styleSaved') }; document.activeElement?.blur(); ctx.rerender(); load(); })
           .catch(() => { st.aiMsg = { kind: 'error', text: t('bt.failed') }; ctx.rerender(); });
         return true;

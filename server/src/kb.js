@@ -1,0 +1,213 @@
+/**
+ * ============================================================================
+ * База знаний: правила и факты компании (доставка, часы выдачи и возврата,
+ * документы, залог…). Ведут админ и владелец в «Настройках» → «📚 База знаний».
+ * У каждого пункта — где он нужен: клиентский бот (ИИ), «Помощник» сотрудников,
+ * сайт. Для сайта — переводы на английский, тайский и китайский: ИИ переводит
+ * при сохранении, перевод можно поправить руками. Без перевода пункт на этом
+ * языке сайта не показывается (русский — всегда).
+ * ============================================================================
+ */
+
+import * as db from './db.js';
+import { askStructured } from './ai/claude.js';
+import { aiAllowed } from './itSettings.js';
+import { HttpError, sendJson, readJson } from './http.js';
+import { isOwnerOrAdmin } from './opPerms.js';
+
+export const KB_SITE_LANGS = ['en', 'th', 'zh'];
+const LANG_NAME = { en: 'English', th: 'Thai', zh: 'Chinese (Simplified)' };
+const MAX_TITLE = 120;
+const MAX_BODY = 4000;
+const MAX_ITEMS = 200;
+
+const q = {
+  all: db.raw.prepare('SELECT * FROM kb_items ORDER BY sort, id'),
+  one: db.raw.prepare('SELECT * FROM kb_items WHERE id = ?'),
+  count: db.raw.prepare('SELECT COUNT(*) n FROM kb_items'),
+  maxSort: db.raw.prepare('SELECT COALESCE(MAX(sort), 0) m FROM kb_items'),
+  insert: db.raw.prepare(`INSERT INTO kb_items (icon, title, body, for_client, for_staff, for_site, site_tr, sort, updated_at, updated_by)
+    VALUES (@icon, @title, @body, @client, @staff, @site, @tr, @sort, @at, @by)`),
+  update: db.raw.prepare(`UPDATE kb_items SET icon = @icon, title = @title, body = @body, for_client = @client, for_staff = @staff,
+    for_site = @site, site_tr = @tr, updated_at = @at, updated_by = @by WHERE id = @id`),
+  setTr: db.raw.prepare('UPDATE kb_items SET site_tr = ? WHERE id = ?'),
+  setSort: db.raw.prepare('UPDATE kb_items SET sort = ? WHERE id = ?'),
+  remove: db.raw.prepare('DELETE FROM kb_items WHERE id = ?')
+};
+
+export class KbError extends Error {
+  constructor(code) {
+    super(code);
+    this.code = code;
+  }
+}
+
+const parse = (text) => { try { return JSON.parse(text || '{}') || {}; } catch { return {}; } };
+const clean = (v, max) => String(v ?? '').replace(/\r\n?/g, '\n').trim().slice(0, max);
+
+function itemOf(row) {
+  const tr = parse(row.site_tr);
+  return {
+    id: row.id, icon: row.icon || '', title: row.title, body: row.body,
+    client: Boolean(row.for_client), staff: Boolean(row.for_staff), site: Boolean(row.for_site),
+    tr: Object.fromEntries(KB_SITE_LANGS.map((l) => [l, { title: tr[l]?.title || '', body: tr[l]?.body || '' }])),
+    sort: row.sort, updatedAt: row.updated_at, updatedBy: row.updated_by || ''
+  };
+}
+
+export const kbList = () => q.all.all().map(itemOf);
+
+/** Версия для кэша страниц сайта: любая правка меняет её */
+let version = 0;
+export const kbVersion = () => version;
+
+/** Пункты для клиентского бота или «Помощника» — текстом для подсказки ИИ */
+export function kbText(where) {
+  const key = where === 'staff' ? 'staff' : 'client';
+  return kbList().filter((x) => x[key]).map((x) => `- ${x.title}: ${x.body}`).join('\n');
+}
+
+/** Пункты для сайта на языке страницы: [{ icon, title, body }] (нет перевода — пункта нет) */
+export function kbSite(lang) {
+  return kbList().filter((x) => x.site).map((x) => {
+    if (lang === 'ru') return { icon: x.icon, title: x.title, body: x.body };
+    const t = x.tr[lang];
+    return t?.title && t?.body ? { icon: x.icon, title: t.title, body: t.body } : null;
+  }).filter(Boolean);
+}
+
+const TR_SCHEMA = {
+  type: 'object', additionalProperties: false, required: KB_SITE_LANGS,
+  properties: Object.fromEntries(KB_SITE_LANGS.map((l) => [l, {
+    type: 'object', additionalProperties: false, required: ['title', 'body'],
+    properties: { title: { type: 'string' }, body: { type: 'string' } }
+  }]))
+};
+
+const TR_SYSTEM = `You translate short notes for the website of a vehicle rental company in Phuket, Thailand (scooters, motorbikes, cars). Each note has a title and a text written in Russian by the owner.
+Translate both into ${KB_SITE_LANGS.map((l) => LANG_NAME[l]).join(', ')}: natural and clear for a tourist, the same meaning, nothing added or left out. Keep numbers, prices (฿), times, emojis and model names as they are.`;
+
+/** Перевод пункта для сайта (ИИ); ошибка — исключение с кодом (ai_no_key, ai_limit…) */
+export async function kbTranslate({ title, body }, staff = null) {
+  const { result } = await askStructured({
+    system: TR_SYSTEM, schema: TR_SCHEMA, purpose: 'kb_translate', staff, effort: 'low', model: 'claude-sonnet-5-5',
+    content: [{ type: 'text', text: `Title: ${title}\nText:\n${body}` }]
+  });
+  return Object.fromEntries(KB_SITE_LANGS.map((l) => [l, { title: clean(result[l]?.title, MAX_TITLE), body: clean(result[l]?.body, MAX_BODY) }]));
+}
+
+/**
+ * Сохранить пункт (id — правка, без id — новый). Для сайта переводит ИИ, когда русский
+ * текст поменяли, перевода нет или просят перевести заново (retranslate). Перевод
+ * поправили руками — сохраняем как есть, ИИ не зовём (кроме retranslate).
+ * Ответ: { item, trError } — trError: код ошибки перевода (пункт сохранён и без него).
+ */
+export async function kbSave(staff, input) {
+  const title = clean(input.title, MAX_TITLE);
+  const body = clean(input.body, MAX_BODY);
+  if (!title) throw new KbError('title_required');
+  if (!body) throw new KbError('body_required');
+  const id = Number(input.id) || null;
+  const old = id ? q.one.get(id) : null;
+  if (id && !old) throw new KbError('unknown_item');
+  if (!id && q.count.get().n >= MAX_ITEMS) throw new KbError('too_many');
+  const site = Boolean(input.site);
+  const sent = input.tr && typeof input.tr === 'object' ? input.tr : {};
+  let tr = Object.fromEntries(KB_SITE_LANGS.map((l) => [l, { title: clean(sent[l]?.title, MAX_TITLE), body: clean(sent[l]?.body, MAX_BODY) }]));
+  const textChanged = !old || old.title !== title || old.body !== body;
+  const missing = KB_SITE_LANGS.some((l) => !tr[l].title || !tr[l].body);
+  const was = parse(old?.site_tr);
+  const byHand = KB_SITE_LANGS.some((l) => tr[l].title !== (was[l]?.title || '') || tr[l].body !== (was[l]?.body || ''));
+  let trError = null;
+  if (site && (input.retranslate || (!byHand && (textChanged || missing)))) {
+    try {
+      tr = await kbTranslate({ title, body }, staff);
+    } catch (err) {
+      trError = err.code || 'ai_failed';
+      // Русский поменяли, а перевести не вышло — старый перевод уже не о том: убираем
+      if (textChanged && !byHand) tr = Object.fromEntries(KB_SITE_LANGS.map((l) => [l, { title: '', body: '' }]));
+    }
+  }
+  const row = {
+    icon: clean(input.icon, 8), title, body,
+    client: input.client ? 1 : 0, staff: input.staff ? 1 : 0, site: site ? 1 : 0,
+    tr: JSON.stringify(tr), at: new Date().toISOString(), by: staff?.name || staff?.email || null
+  };
+  let newId = id;
+  if (id) q.update.run({ ...row, id });
+  else newId = Number(q.insert.run({ ...row, sort: q.maxSort.get().m + 10 }).lastInsertRowid);
+  version++;
+  return { item: itemOf(q.one.get(newId)), trError };
+}
+
+export function kbDelete(id) {
+  if (!q.one.get(Number(id))) throw new KbError('unknown_item');
+  q.remove.run(Number(id));
+  version++;
+}
+
+/** Поднять (dir = -1) или опустить (1) пункт в списке */
+export function kbMove(id, dir) {
+  const list = q.all.all();
+  const i = list.findIndex((r) => r.id === Number(id));
+  if (i < 0) throw new KbError('unknown_item');
+  const j = i + (dir < 0 ? -1 : 1);
+  if (j < 0 || j >= list.length) return;
+  [list[i], list[j]] = [list[j], list[i]];
+  db.raw.exec('BEGIN');
+  try {
+    list.forEach((r, k) => q.setSort.run((k + 1) * 10, r.id));
+    db.raw.exec('COMMIT');
+  } catch (err) {
+    db.raw.exec('ROLLBACK');
+    throw err;
+  }
+  version++;
+}
+
+/* ------------------------------------------------- Портал: владелец и админ */
+
+function needBoss(staff) {
+  if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'owner_or_admin_only');
+}
+
+async function guarded(fn) {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof KbError) throw new HttpError(400, err.code);
+    throw err;
+  }
+}
+
+const listBody = () => ({ items: kbList(), langs: KB_SITE_LANGS, ai: aiAllowed().ok });
+
+/** GET /api/staff/kb — все пункты */
+export const kbRoute = async (staff, req, res) => {
+  needBoss(staff);
+  sendJson(res, 200, listBody());
+};
+
+/** POST /api/staff/kb/save { id?, icon, title, body, client, staff, site, tr?, retranslate? } */
+export const kbSaveRoute = async (staff, req, res) => {
+  needBoss(staff);
+  const body = await readJson(req);
+  const out = await guarded(() => kbSave(staff, body));
+  sendJson(res, 200, { id: out.item.id, trError: out.trError, ...listBody() });
+};
+
+/** POST /api/staff/kb/delete { id } */
+export const kbDeleteRoute = async (staff, req, res) => {
+  needBoss(staff);
+  const { id } = await readJson(req);
+  await guarded(() => kbDelete(id));
+  sendJson(res, 200, listBody());
+};
+
+/** POST /api/staff/kb/move { id, dir: -1 | 1 } */
+export const kbMoveRoute = async (staff, req, res) => {
+  needBoss(staff);
+  const { id, dir } = await readJson(req);
+  await guarded(() => kbMove(id, Number(dir)));
+  sendJson(res, 200, listBody());
+};

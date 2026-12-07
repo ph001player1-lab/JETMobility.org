@@ -28,6 +28,7 @@ import { aiAllowed, aiSettings, aiMonthOf, AI_MODELS } from './itSettings.js';
 import { alertAdminsOnce } from './serverStats.js';
 import { botCatalog } from './fleet.js';
 import { listSeasons, allRates } from './price.js';
+import { kbText } from './kb.js';
 import { applySiteContacts } from './siteContacts.js';
 import { jetmobilityDefaults } from './site/brands.js';
 import { messagesOf } from './botChats.js';
@@ -35,7 +36,6 @@ import { CLIENT_STYLE_DEFAULT } from './botStyle.js';
 import { groupLang } from './groupTexts.js';
 
 const STYLE_KEY = 'bots.client.style';
-const FACTS_KEY = 'bots.client.facts';
 const AI_KEY = 'bots.client.ai';
 const MODEL_KEY = 'bots.client.model';
 const HANDOFF_KEY = 'bots.client.handoff';
@@ -85,7 +85,6 @@ export function botAiSettings() {
   return {
     on: db.getSetting(AI_KEY) !== 'off',
     model: AI_MODELS.some((m) => m.id === model) ? model : '',
-    facts: db.getSetting(FACTS_KEY) || '',
     // Пусто — стандартный список
     handoff: handoff || HANDOFF_DEFAULT,
     handoffCustom: Boolean(handoff),
@@ -97,7 +96,7 @@ export function botAiSettings() {
   };
 }
 
-export function saveBotAiSettings({ on, model, facts, handoff, lead, budgetUsd }) {
+export function saveBotAiSettings({ on, model, handoff, lead, budgetUsd }) {
   if (on !== undefined) db.setSetting(AI_KEY, on ? 'on' : 'off');
   if (budgetUsd !== undefined && budgetUsd !== '') {
     const v = Number(String(budgetUsd).replace(/[\s,]/g, ''));
@@ -105,7 +104,6 @@ export function saveBotAiSettings({ on, model, facts, handoff, lead, budgetUsd }
   }
   if (lead !== undefined) db.setSetting(LEAD_KEY, lead ? 'ai' : 'script');
   if (model !== undefined) db.setSetting(MODEL_KEY, AI_MODELS.some((m) => m.id === model) ? model : '');
-  if (facts !== undefined) db.setSetting(FACTS_KEY, String(facts || '').slice(0, 20000));
   if (handoff !== undefined) {
     const v = String(handoff || '').slice(0, 10000);
     // Пусто или как стандартный — храним пусто: тогда подхватится новый стандартный
@@ -223,6 +221,12 @@ async function catalogFacts() {
     seasonLines.length ? `Price seasons (dd.mm):\n${seasonLines.join('\n')}` : 'Price seasons: not set — exact prices only from the system after dates.',
     `Fleet (model | type | units | THB per day by rental length 1–2/3–6/7–13/14–27/28+ days, per season | deposit). Availability for dates is NOT here — the system checks it:\n${lines.join('\n') || '(fleet not loaded)'}`
   ].join('\n\n');
+}
+
+/** База знаний владельца («Настройки» → «База знаний»): доставка, часы, документы, условия */
+function kbBlock() {
+  const kb = kbText('client');
+  return kb ? `Company knowledge base (the owner's rules: delivery, hours, documents, conditions…):\n${kb}\n\n` : '';
 }
 
 function contactFacts() {
@@ -377,7 +381,7 @@ async function runAi(chat, step, rules, content, schema, normalize) {
   const started = Date.now();
   const system = [
     { type: 'text', text: `${rules}\n\n# When to hand over to a manager (owner's list)\n\n${botAiSettings().handoff}\n\n# Owner's style guide\n\n${style()}` },
-    { type: 'text', text: `# Facts from the company system\n\n${contactFacts()}\n\n${botAiSettings().facts ? `Owner's notes (conditions, delivery, documents…):\n${botAiSettings().facts}\n\n` : ''}${await catalogFacts()}`, cache_control: { type: 'ephemeral' } }
+    { type: 'text', text: `# Facts from the company system\n\n${contactFacts()}\n\n${kbBlock()}${await catalogFacts()}`, cache_control: { type: 'ephemeral' } }
   ];
   const model = botAiSettings().model || aiSettings().model;
   let timer = null;
