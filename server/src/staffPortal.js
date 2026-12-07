@@ -53,7 +53,7 @@ import { canEdit, listModels, saveDescription, uploadPhoto, uploadThumb, saveGal
 import { resetCatalog } from './publicApi.js';
 import { collectProblems, bookingOutlook, requestStats, LIMITS, checkWaiting } from './dashboard.js';
 import { roleOf, roleNameOf, permissionsOf, can, canAny, canFixDeals } from './roles.js';
-import { accessOverview, saveRole, deleteRole, saveStaff, deleteStaff, importStaffList, AccessError } from './access.js';
+import { accessOverview, saveRole, deleteRole, saveStaff, deleteStaff, importStaffList, AccessError, staffEmailsWithRole } from './access.js';
 import { financeReport, saveLoans } from './finance.js';
 import { soldList, markSold, unmarkSold, markSoldList, isSold, SoldError } from './sold.js';
 import { listVehicles, saveVehicle, deleteVehicle, fleetLog, getVehicle, setRepair, FleetError } from './fleetStore.js';
@@ -72,7 +72,8 @@ import { notePulse } from './presence.js';
 import { fromOffice, officeNetRoute, isWorkTime } from './officeNet.js';
 import { gameDesk, gameLayoutSave, gameLayoutRole } from './gameDesk.js';
 import { financeAiLog, financeAiIgnore, financeAiRetry } from './groupFinance.js';
-import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored as finIgnore, finMessages, parsing as finParsing, moneyJournal } from './finbot.js';
+import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored as finIgnore, finMessages, parsing as finParsing, moneyJournal, latestVault, reportDaysBetween } from './finbot.js';
+import { canCheck, checksBetween, checkedDaysOf, getCheck, setCheck, nextMonth, CheckError } from './finChecks.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, directRequest, notesOf, WorkError } from './requestWork.js';
 import { directAll } from './requestDirect.js';
@@ -87,7 +88,7 @@ import { prefsOf, prefsSelf, prefsStaff } from './staffPrefs.js';
 import { sttConfigured, staffVoice } from './stt.js';
 import { opDrafts, opDraftCreate, opDraftGet, opDraftPhotoAdd, opDraftPhotoGet, opDraftPhotoDelete, opDraftUpdate, opDraftCancel, opDraftRecognize, opDraftManual, opDraftClient,
   opDraftApply, opDraftAttach, opVehicle, opQuote, expensesList, expensePhoto, expenseDelete, moneyDelete, allowedOps } from './operations.js';
-import { opsList, opsOne, opsCancel, opsEdit, opsBookings } from './opsRegistry.js';
+import { opsList, opsOne, opsCancel, opsEdit, opsBookings, staffOps } from './opsRegistry.js';
 import { siteContactsRoute, siteContactsSave, siteContactsResolve } from './siteContacts.js';
 import { jetmobilityDefaults } from './site/brands.js';
 import { importCashbook } from './cashbook.js';
@@ -956,8 +957,18 @@ async function finReconRoute(staff, req, res, url) {
   const span = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
   if (!from || from > to || span(from, to) > 62) from = new Date(Date.parse(`${to}T12:00:00Z`) - 13 * 86400000).toISOString().slice(0, 10);
   const manage = isOwnerOrAdmin(staff);
+  // Что бухгалтер (роль «Финансист») внесла в портал сама — по дням
+  const acc = {};
+  for (const x of staffOps(staffEmailsWithRole('finance'), from, to, staff)) (acc[x.day] ||= []).push(x);
+  // Месяцы периода: дней с отчётом, сколько отмечено «сверено», отметка месяца
+  const months = {};
+  for (let m = from.slice(0, 7); m <= to.slice(0, 7); m = nextMonth(m)) {
+    const last = `${m}-31` < today ? `${m}-31` : today;
+    months[m] = { reports: reportDaysBetween(`${m}-01`, last).length, checked: checkedDaysOf(m).length, check: getCheck(m) };
+  }
   sendJson(res, 200, {
-    from, to, ...reconcile({ from, to }), parsing: finParsing(), canManage: manage,
+    from, to, today, ...reconcile({ from, to }), parsing: finParsing(), canManage: manage, canCheck: canCheck(staff),
+    checks: checksBetween(from, to), months, acc, vault: latestVault(),
     group: observerStatus().financeGroupSubject || null,
     messages: manage ? finMessages(30) : []
   });
@@ -968,7 +979,26 @@ async function finJournalRoute(staff, req, res, url) {
   needAny(staff, ['finance.view']);
   const today = todayIso();
   const day = isDayStr(url.searchParams.get('day')) && url.searchParams.get('day') <= today ? url.searchParams.get('day') : today;
-  sendJson(res, 200, moneyJournal(day));
+  const j = moneyJournal(day);
+  // Записи портала, которые сделала бухгалтер (роль «Финансист»), — отдельным столбцом
+  const accEmails = staffEmailsWithRole('finance');
+  for (const x of j.feed) {
+    if (x.src === 'group' && x.portal && accEmails.has(String(x.email || '').toLowerCase())) x.byAcc = true;
+    delete x.email;
+  }
+  sendJson(res, 200, { ...j, accOps: staffOps(accEmails, day, day, staff), check: getCheck(day), canCheck: canCheck(staff) });
+}
+
+/** POST /api/staff/finance/check { key: '2026-12-04' | '2026-12', done, comment } — «сверено» за день или месяц */
+async function finCheckRoute(staff, req, res) {
+  if (!canCheck(staff)) throw new HttpError(403, 'check_not_allowed');
+  const body = await readJson(req);
+  try {
+    sendJson(res, 200, { check: setCheck(body, staff) });
+  } catch (err) {
+    if (err instanceof CheckError) throw new HttpError(400, err.code);
+    throw err;
+  }
 }
 
 /** GET /api/staff/finance/now — кассы и прибыль сейчас (как в игре) */
@@ -1356,6 +1386,7 @@ const ROUTES = {
   'GET /api/staff/finance/recon': signedIn(finReconRoute),
   'GET /api/staff/finance/journal': signedIn(finJournalRoute),
   'GET /api/staff/finance/now': signedIn(finNowRoute),
+  'POST /api/staff/finance/check': signedIn(finCheckRoute),
   'GET /api/staff/finance/recon/file': signedIn(finReconFile),
   'POST /api/staff/finance/recon/upload': signedIn(finReconUpload),
   'POST /api/staff/finance/recon/reparse': signedIn(finReconReparse),

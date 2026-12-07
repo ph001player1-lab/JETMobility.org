@@ -284,6 +284,9 @@ export const agentsOfSource = (sourceId) => q.bySource.all(Number(sourceId) || 0
 export const staffRates = () => q.staff.all().filter((r) => r.active && r.rate > 0)
   .map((r) => ({ name: r.name, whatsapp: r.whatsapp || '', rate: r.rate }));
 
+/** Почты сотрудников с ролью roleId (и уволенных — их записи в портале остаются), в нижнем регистре */
+export const staffEmailsWithRole = (roleId) => new Set(q.staff.all().filter((r) => r.role_id === roleId && r.email).map((r) => String(r.email).trim().toLowerCase()));
+
 /** Активный сотрудник по почте (из базы) или null */
 export function staffByEmail(email) {
   const key = String(email || '').trim().toLowerCase();

@@ -2,8 +2,10 @@
  * Вкладка «Финансы» — только просмотр и только на русском (так решил владелец).
  * Данные: отчёты рабочей группы WhatsApp (журнал) и — для расходов и сверки —
  * загруженная «Касса» из WS. Суммы в батах, другие валюты — по курсу дня.
- * Блоки по порядку: сводка, касса, залоги, долги клиентов, машины, расходы,
- * прогноз, сверка с WS, деньги в отчётах. Скидки — из договоров («Документы»):
+ * Сверху: 4 главные цифры, валюта в кассе (последний отчёт бухгалтера), сверка с бухгалтером
+ * за день или период — парами: отчёт бухгалтера, рабочая группа и портал, что бухгалтер внесла
+ * сама; отметки «сверено» за день и месяц. Ниже — разделы за период: сводка, касса, залоги,
+ * долги клиентов, машины, расходы, прогноз, сверка с WS, деньги в отчётах. Скидки — из договоров («Документы»):
  * какие сделки со скидкой, причина, кто дал и кто одобрил.
  */
 (function () {
@@ -15,7 +17,7 @@
     booking: trRu('Бронь'), issue: trRu('Выдача'), return: trRu('Возврат'), extension: trRu('Продление'), payment: trRu('Оплата'), changed: trRu('Замена'), pickup_task: trRu('Забрать (задание)')
   };
   const MONTHS = [trRu('январь'), trRu('февраль'), trRu('март'), trRu('апрель'), trRu('май'), trRu('июнь'), trRu('июль'), trRu('август'), trRu('сентябрь'), trRu('октябрь'), trRu('ноябрь'), trRu('декабрь')];
-  const SECTIONS = [['recon', trRu('Сверка с бухгалтером')], ['journal', trRu('Журнал денег')], ['sum', trRu('Сводка')], ['disc', trRu('Скидки')], ['cash', trRu('Касса')], ['ai', trRu('ИИ-касса')], ['dep', trRu('Залоги')], ['debt', trRu('Долги')], ['cars', trRu('Машины')], ['exp', trRu('Расходы')], ['fc', trRu('Прогноз')], ['ws', trRu('Сверка')]];
+  const SECTIONS = [['recon', trRu('Сверка с бухгалтером')], ['sum', trRu('Сводка')], ['disc', trRu('Скидки')], ['cash', trRu('Касса')], ['ai', trRu('ИИ-касса')], ['dep', trRu('Залоги')], ['debt', trRu('Долги')], ['cars', trRu('Машины')], ['exp', trRu('Расходы')], ['fc', trRu('Прогноз')], ['ws', trRu('Сверка')]];
   const ERRORS = {
     not_cashbook: trRu('Это не выгрузка «Касса» из WS: нужен файл .xlsx с колонками «Дата», «Назначение платежа», «Приход», «Расход».'),
     admin_only: trRu('Это может только админ.'),
@@ -23,14 +25,12 @@
     already_decided: trRu('По этой скидке уже решили.'),
     body_too_large: trRu('Файл слишком большой (больше 20 МБ).'),
     bad_file: trRu('Нужно фото (JPG, PNG), PDF или таблица Excel (.xlsx) отчёта.'),
-    owner_only: trRu('Это может только владелец или админ.')
+    owner_only: trRu('Это может только владелец или админ.'),
+    check_not_allowed: trRu('Отмечать «сверено» может финансист, владелец или админ.'),
+    bad_key: trRu('Нельзя отметить день или месяц, который ещё не наступил.')
   };
-  // Сверка с отчётом бухгалтера: статьи и что значит статус машины
+  // Сверка с отчётом бухгалтера: статьи
   const RECON_KEYS = { revenue: trRu('Выручка (аренда и услуги)'), prepaid: trRu('Предоплаты броней'), depositsIn: trRu('Залоги — взяли'), depositsOut: trRu('Залоги — вернули'), expenses: trRu('Расходы') };
-  const RECON_CAR = {
-    ok: [trRu('✓ сходится'), 'fin-ok'], diff: [trRu('⚠ суммы разные'), 'fin-less'], not_in_portal: [trRu('⛔ нет в портале'), 'fin-less'],
-    not_in_report: [trRu('⛔ нет у бухгалтера'), 'fin-less'], other_day: [trRu('↔ соседним днём'), 'fin-ok'], plate_typo: [trRu('≈ опечатка в номере?'), 'fin-less']
-  };
   // Журнал денег: метка строки (есть в обоих чатах, только в одном…)
   const J_STATUS = {
     ok: [trRu('✓ есть в обоих'), 'fin-ok'], diff: [trRu('≠ суммы разные'), 'fin-less'], only_group: [trRu('⚠ только в группе'), 'fin-less'], only_acc: [trRu('⚠ только у бухгалтера'), 'fin-less'],
@@ -56,8 +56,12 @@
       preset: 'month', data: null, failed: false, loading: false, sort: 'revenue', opsAll: false, upload: null,
       wsOnlyAll: false, groupOnlyAll: false, debtsAll: false, withheldAll: false, loansOpen: false, loansMsg: null,
       disc: null, discAll: false, discMsg: null, receipts: null, receiptsAll: false, ai: null, aiAll: false, aiPortalAll: false,
-      recon: null, reconMsg: null, reconOpen: new Set(),
-      now: null, journal: null, jDay: null, jPicked: false, jMode: 'feed', jOnlyBad: false, jType: 'all', jLoading: false
+      now: null
+    };
+    // Сверка с бухгалтером: свой период (день, неделя, месяц, свои даты) и выбранный день
+    const rc = {
+      mode: 'day', day: null, from: null, to: null, cFrom: null, cTo: null, data: null, j: null, loading: false, seqR: 0, seqJ: 0,
+      view: 'pairs', onlyBad: false, msg: null, checkMsg: null, draft: {}, refocus: null
     };
 
     // Даты и числа — всегда по-русски, время по Бангкоку
@@ -100,20 +104,21 @@
       return [monthStart, today];
     }
 
-    async function load() {
+    /** Вкладка открылась: кассы, сверка с бухгалтером (сегодня — если день не выбирали) и разделы за период */
+    function load() {
+      api('/finance/now').then((x) => { st.now = x; ctx.rerender(); }).catch(() => null);
+      loadRecon();
+      return loadPeriod();
+    }
+
+    async function loadPeriod() {
       const [from, to] = range(st.preset);
       st.loading = true;
       ctx.rerender();
       try {
-        const [data, disc, receipts, ai, recon] = await Promise.all([api(`/finance?from=${from}&to=${to}`), api(`/discounts?from=${from}&to=${to}`).catch(() => null),
-          api(`/expenses?from=${from}&to=${to}`).catch(() => null), api(`/finance/ai-log?from=${from}&to=${to}`).catch(() => null),
-          api(`/finance/recon?from=${from}&to=${to}`).catch(() => null)]);
+        const [data, disc, receipts, ai] = await Promise.all([api(`/finance?from=${from}&to=${to}`), api(`/discounts?from=${from}&to=${to}`).catch(() => null),
+          api(`/expenses?from=${from}&to=${to}`).catch(() => null), api(`/finance/ai-log?from=${from}&to=${to}`).catch(() => null)]);
         st.data = data;
-        st.recon = recon;
-        // Журнал денег: по умолчанию — сегодня (пока день не выбрали сами)
-        if (!st.jPicked) st.jDay = bkk(Date.now());
-        api('/finance/now').then((x) => { st.now = x; ctx.rerender(); }).catch(() => null);
-        loadJournal();
         st.ai = ai;
         st.disc = disc;
         st.receipts = receipts;
@@ -615,21 +620,170 @@
       </div>`;
     }
 
-    /* --------------------------------------------- Журнал денег за день */
+    /* ------------------------------------- Валюта в кассе (последний отчёт бухгалтера) */
 
-    async function loadJournal() {
-      if (!st.jDay) return;
-      st.jLoading = true;
-      try {
-        st.journal = await api(`/finance/journal?day=${st.jDay}`);
-      } catch {
-        st.journal = null;
+    const fmtRate = new Intl.NumberFormat(window.STAFF_LOCALE || 'ru-RU', { maximumFractionDigits: 2 });
+    function renderVault() {
+      const v = rc.data?.vault;
+      if (!v) return '';
+      const cur = v.foreign.map((f) => `<div class="fin-cur__item"><span class="muted jr-small">${esc(f.currency)}${f.rate ? ` · ${trRu('курс')} ${esc(fmtRate.format(f.rate))}` : ''}</span>
+        <b>${esc(num(f.amount))} ${esc(f.currency)}</b>${f.thb !== null ? `<span class="muted jr-small">≈ ${esc(baht(f.thb))}</span>` : ''}</div>`).join('');
+      return `<section class="fin-cur" aria-label="${trRu('Валюта в кассе')}">
+        <div class="fin-cur__item fin-cur__head"><b>${trRu('Валюта в кассе')}</b><span class="muted jr-small">${trRu('отчёт бухгалтера за')} ${esc(day(v.day))}</span></div>
+        <div class="fin-cur__item"><span class="muted jr-small">THB</span><b>${esc(baht(v.thb))}</b></div>
+        ${cur}
+        <div class="fin-cur__item fin-cur__total"><span class="jr-small">${trRu('Всего в батах')}</span><b>≈ ${esc(baht(v.total))}</b></div>
+      </section>`;
+    }
+
+    /* ---------------------------------------------- Сверка с бухгалтером */
+
+    const shiftDay = (d, n) => bkk(Date.parse(`${d}T12:00:00+07:00`) + n * DAY_MS);
+    const spanDays = (a, b) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / DAY_MS);
+    const monthEnd = (d) => { const [y, m] = d.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); };
+    const fmtWeekday = new Intl.DateTimeFormat(window.STAFF_LOCALE || 'ru-RU', { timeZone: 'UTC', weekday: 'short' });
+    const weekday = (d) => fmtWeekday.format(new Date(`${d}T12:00:00Z`));
+    const RC_MODES = [['day', trRu('День')], ['week', trRu('Неделя')], ['month', trRu('Месяц')], ['custom', trRu('Свои даты')]];
+    const OP_KIND = {
+      booking: trRu('Бронь'), issue: trRu('Выдача'), return: trRu('Возврат'), swap: trRu('Замена'), extend: trRu('Продление'), service: trRu('Сервис'), expense: trRu('Расход'),
+      income: trRu('Оплата'), deposit_refund: trRu('Возврат залога'), payout: trRu('Выплата'), receipt: trRu('Чек'), contract: trRu('Договор'), status: trRu('Статус')
+    };
+    const BAD_CARS = new Set(['diff', 'not_in_portal', 'not_in_report', 'plate_typo']);
+    const badOf = (x) => x.totals.filter((t) => !t.ok).length + x.vehicles.filter((v) => BAD_CARS.has(v.status)).length + x.self.length;
+
+    /** Дни, которые показывает полоска: день — неделя вокруг; неделя — пн–вс; месяц; свои даты (до 62 дней) */
+    function rcRange() {
+      const today = bkk(Date.now());
+      const d = rc.day;
+      const cap = (x) => (x > today ? today : x);
+      if (rc.mode === 'week') {
+        const from = shiftDay(d, -((new Date(`${d}T12:00:00Z`).getUTCDay() + 6) % 7));
+        return [from, cap(shiftDay(from, 6))];
       }
-      st.jLoading = false;
+      if (rc.mode === 'month') return [`${d.slice(0, 8)}01`, cap(monthEnd(d))];
+      if (rc.mode === 'custom') {
+        const to = cap(rc.cTo || d);
+        let from = rc.cFrom && rc.cFrom <= to ? rc.cFrom : shiftDay(to, -6);
+        if (spanDays(from, to) > 61) from = shiftDay(to, -61);
+        return [from, to];
+      }
+      const to = cap(shiftDay(d, 3));
+      return [shiftDay(to, -6), to];
+    }
+
+    async function loadRecon() {
+      if (!rc.day) rc.day = bkk(Date.now());
+      const [from, to] = rcRange();
+      rc.from = from;
+      rc.to = to;
+      if (rc.mode === 'custom') { rc.cFrom = from; rc.cTo = to; }
+      if (rc.day < from || rc.day > to) rc.day = to;
+      rc.loading = true;
+      ctx.rerender();
+      const seqR = ++rc.seqR;
+      const seqJ = ++rc.seqJ;
+      const [data, j] = await Promise.all([api(`/finance/recon?from=${from}&to=${to}`).catch(() => null), api(`/finance/journal?day=${rc.day}`).catch(() => null)]);
+      if (seqR === rc.seqR) rc.data = data;
+      if (seqJ === rc.seqJ) rc.j = j;
+      if (seqR === rc.seqR && seqJ === rc.seqJ) rc.loading = false;
       ctx.rerender();
     }
 
-    const shiftDay = (d, n) => bkk(Date.parse(`${d}T12:00:00+07:00`) + n * DAY_MS);
+    async function loadRcDay() {
+      rc.loading = true;
+      ctx.rerender();
+      const seqJ = ++rc.seqJ;
+      const j = await api(`/finance/journal?day=${rc.day}`).catch(() => null);
+      if (seqJ !== rc.seqJ) return;
+      rc.j = j;
+      rc.loading = false;
+      ctx.rerender();
+    }
+
+    /** Выбрали день: внутри показанных дней — только его пары, иначе — заново и полоску */
+    function pickDay(d) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d > bkk(Date.now())) return;
+      rc.day = d;
+      rc.checkMsg = null;
+      if (rc.data && d >= rc.from && d <= rc.to) loadRcDay(); else loadRecon();
+    }
+
+    /** ← → : день — на день, неделя — на неделю, месяц — на месяц */
+    function stepPeriod(dir) {
+      const today = bkk(Date.now());
+      let d = rc.day;
+      if (rc.mode === 'week') d = shiftDay(d, 7 * dir);
+      else if (rc.mode === 'month') d = dir < 0 ? shiftDay(`${d.slice(0, 8)}01`, -1) : monthEnd(shiftDay(monthEnd(d), 1));
+      else d = shiftDay(d, dir);
+      if (d > today) d = today;
+      if (rc.mode === 'day') { pickDay(d); return; }
+      rc.day = d;
+      rc.checkMsg = null;
+      loadRecon();
+    }
+
+    /** Состояние дня для полоски: сверено, сходится, сколько расхождений, нет отчёта */
+    function dayState(d) {
+      const D = rc.data;
+      const x = D.days.find((y) => y.day === d) || null;
+      const chk = D.checks?.[d] || null;
+      const acc = (D.acc?.[d] || []).length;
+      if (x && x.status !== 'no_report') {
+        const bad = badOf(x);
+        return {
+          report: true, x, chk, acc, tone: chk?.done ? 'done' : bad ? 'bad' : 'ok',
+          text: chk?.done ? trRu('✓ сверено') : bad ? `${bad} ${bad === 1 ? trRu('не сходится') : trRu('не сходятся')}` : trRu('сходится')
+        };
+      }
+      const today = D.today || bkk(Date.now());
+      const before = !D.firstReport || d < D.firstReport;
+      return {
+        report: false, x, chk, acc, tone: chk?.done ? 'done' : 'none',
+        text: chk?.done ? trRu('✓ сверено') : d >= shiftDay(today, -1) ? trRu('ждём отчёт') : before ? '—' : trRu('нет отчёта')
+      };
+    }
+
+    function renderStrip() {
+      const days = [];
+      for (let d = rc.from; d <= rc.to; d = shiftDay(d, 1)) days.push(d);
+      return `<div class="fin-strip" role="group" aria-label="${trRu('Дни')}">${days.map((d) => {
+        const s = dayState(d);
+        return `<button type="button" class="fin-strip__day fin-strip__day--${s.tone}" data-fin-rday="${d}" aria-pressed="${d === rc.day}">
+          <span><b>${esc(day(d))}</b> <span class="muted jr-small">${esc(weekday(d))}</span></span>
+          <span class="fin-strip__st">${esc(s.text)}</span>${s.acc ? `<span class="fin-strip__acc">🟠 ${trRu('внесла:')} ${s.acc}</span>` : ''}</button>`;
+      }).join('')}</div>`;
+    }
+
+    /** 5 итогов: за день — как в отчёте; за период — сумма дней с отчётом */
+    function renderTotals() {
+      const D = rc.data;
+      let rows;
+      let title;
+      if (rc.mode === 'day') {
+        const s = dayState(rc.day);
+        title = `${trRu('Итоги дня')} — ${day(rc.day)}`;
+        if (!s.report) {
+          const p = s.x?.portal;
+          return `<h3 class="fin-rc__h">${esc(title)}</h3><p class="muted">${trRu('Отчёта бухгалтера за этот день нет')}${p ? ` — ${trRu('в портале: выручка')} ${esc(baht(p.revenue))}, ${trRu('расходы')} ${esc(baht(p.expenses))}` : ''}.</p>`;
+        }
+        rows = s.x.totals;
+      } else {
+        const rep = D.days.filter((x) => x.status !== 'no_report' && x.day >= rc.from && x.day <= rc.to);
+        title = `${trRu('Итоги за')} ${day(rc.from)} — ${day(rc.to)} · ${trRu('дней с отчётом:')} ${rep.length} ${trRu('из')} ${spanDays(rc.from, rc.to) + 1}`;
+        if (!rep.length) return `<h3 class="fin-rc__h">${esc(title)}</h3><p class="muted">${trRu('За этот период отчётов бухгалтера нет.')}</p>`;
+        rows = Object.keys(RECON_KEYS).map((key) => {
+          const list = rep.map((x) => x.totals.find((t) => t.key === key)).filter(Boolean);
+          const a = list.reduce((sum, t) => sum + t.accountant, 0);
+          const p = list.reduce((sum, t) => sum + t.portal, 0);
+          return { key, accountant: a, portal: p, diff: a - p, ok: list.every((t) => t.ok) };
+        });
+      }
+      return `<h3 class="fin-rc__h">${esc(title)}</h3><div class="fin-totals">${rows.map((t) => `<div class="fin-total fin-total--${t.ok ? 'ok' : 'bad'}">
+        <span class="fin-total__k">${esc(RECON_KEYS[t.key] || t.key)}</span>
+        <span class="jr-small">🟣 ${trRu('Бухгалтер')} <b>${esc(num(t.accountant))}</b> · 🟢 ${trRu('Портал')} <b>${esc(num(t.portal))}</b></span>
+        <b class="fin-total__d">${t.ok ? trRu('✓ сходится') : `${trRu('разница')} ${esc(signed(t.diff))} ฿`}</b></div>`).join('')}</div>`;
+    }
+
     const jMoney = (x) => {
       if (x.src === 'acc') {
         const foreign = x.currency && x.currency !== 'THB' ? ` ≈ ${baht(x.thb)}` : '';
@@ -644,9 +798,12 @@
       }
       return baht(x.thb);
     };
-    const jSrc = (x) => (x.src === 'acc' ? ('<span class="fin-src fin-src--acc">🟣 ' + trRu('Бухгалтер') + '</span>') : `<span class="fin-src fin-src--grp">🟢 ${x.portal ? trRu('Портал') : trRu('Группа')}</span>`);
-    const jBadge = (status) => (J_STATUS[status] ? `<span class="jr-small ${J_STATUS[status][1]}">${esc(J_STATUS[status][0])}</span>` : '');
-    const jPass = (x) => (!st.jOnlyBad || J_BAD.has(x.status)) && (st.jType === 'all' || (st.jType === 'vehicle' ? x.type === 'vehicle' : st.jType === 'expense' ? x.type === 'expense' : true));
+    const jSrc = (x) => {
+      if (x.src === 'acc') return '<span class="fin-src fin-src--acc">🟣 ' + trRu('Отчёт бухгалтера') + '</span>';
+      if (x.byAcc) return '<span class="fin-src fin-src--mine">🟠 ' + trRu('Бухгалтер в портале') + '</span>';
+      return `<span class="fin-src fin-src--grp">🟢 ${x.portal ? trRu('Портал') : trRu('Группа')}</span>`;
+    };
+    const jBadge = (s) => (J_STATUS[s] ? `<span class="jr-small ${J_STATUS[s][1]}">${esc(J_STATUS[s][0])}</span>` : '');
     function jItem(x) {
       const what = [x.title && trRu(x.title), x.category && trRu(x.category), x.vehicle].filter(Boolean).join(' · ');
       const src = x.src === 'group' && x.text ? `<details class="fin-ai-src"><summary>${trRu('текст')}</summary><pre class="fin-template">${esc(x.text)}</pre></details>` : x.text && x.src === 'acc' ? `<span class="muted jr-small">«${esc(x.text)}»</span>` : '';
@@ -655,51 +812,162 @@
         <div><b>${esc(what)}</b> — ${esc(jMoney(x))}${x.src === 'group' && x.plates?.[0] && !x.portal ? journalLink(x.plates[0]) : ''}</div>${src}
       </li>`;
     }
-    function renderJournal() {
-      const j = st.journal;
-      const d = st.jDay;
-      if (!d) return '';
-      const today = bkk(Date.now());
-      const chip = (key, val, label) => `<button type="button" class="chip" data-fin-j="${key}:${val}" aria-pressed="${String(st[key]) === String(val)}">${esc(label)}</button>`;
-      const head = `<div class="fin-jbar">
-          <button type="button" class="btn btn--small" data-fin-jday="-1" aria-label="${trRu('Предыдущий день')}">←</button>
-          <input class="search fin-jdate" type="date" value="${esc(d)}" max="${esc(today)}" data-fin-jdate>
-          <button type="button" class="btn btn--small" data-fin-jday="1" aria-label="${trRu('Следующий день')}"${d >= today ? ' disabled' : ''}>→</button>
-          <div class="chips">${chip('jMode', 'feed', trRu('Лента'))}${chip('jMode', 'pairs', trRu('Парами'))}</div>
-          <div class="chips">${chip('jOnlyBad', false, trRu('Все строки'))}${chip('jOnlyBad', true, trRu('Только расхождения'))}</div>
-          <div class="chips">${chip('jType', 'all', trRu('Все статьи'))}${chip('jType', 'vehicle', trRu('Машины'))}${chip('jType', 'expense', trRu('Расходы'))}</div>
-        </div>`;
-      if (!j || j.day !== d) return section('journal', trRu('Журнал денег'), `${head}<p class="muted">${st.jLoading ? trRu('Загружаем…') : trRu('Нет данных.')}</p>`);
-      const r = j.report;
-      const info = r ? `<p class="muted jr-small">🟣 ${trRu('Отчёт бухгалтера:')} ${esc(r.author || '—')}, ${esc(when(r.at))}${r.file ? ` · <a href="/api/staff/finance/recon/file?id=${r.id}" target="_blank" rel="noopener">${trRu('открыть отчёт')}</a>` : ''} · ${trRu('касса')} ${esc(baht(r.vault))} → ${esc(baht(r.closing))}</p>`
-        : ('<p class="muted jr-small">🟣 ' + trRu('Отчёта бухгалтера за этот день нет — видно только рабочую группу.') + '</p>');
-      let body;
-      if (st.jMode === 'pairs') {
-        const rows = j.rows.filter((row) => (!st.jOnlyBad || J_BAD.has(row.status)) && (st.jType === 'all' || row.type === st.jType));
-        const cell = (list) => (list.length ? `<ul class="fin-jcell">${list.map((x) => `<li>${esc([x.title && trRu(x.title), x.category && trRu(x.category)].filter(Boolean).join(' · '))}: <b>${esc(jMoney(x))}</b>${x.src === 'group' ? ` <span class="muted jr-small">${esc(when(x.at))}${x.author ? ` · ${esc(x.author)}` : ''}</span>` : ''}</li>`).join('')}</ul>` : '<span class="muted">—</span>');
-        body = rows.length ? `<div class="table-wrap"><table class="fin-table fin-jpairs"><thead><tr><th>${trRu('Машина / статья')}</th><th>🟢 ${trRu('Рабочая группа')}</th><th>🟣 ${trRu('Бухгалтер')}</th><th></th></tr></thead><tbody>
-          ${rows.map((row) => `<tr class="${J_BAD.has(row.status) ? 'fin-j--bad' : ''}"><td>${row.type === 'vehicle' ? `${plates(row.plates)}${row.otherPlate ? (' <span class="muted jr-small">' + trRu('(номер расходится)') + '</span>') : ''} ` : ''}${esc(trRu(row.title || ''))}</td>
-            <td>${cell(row.group)}</td><td>${cell(row.acc)}</td><td>${jBadge(row.status)}</td></tr>`).join('')}</tbody></table></div>` : ('<p class="muted">' + trRu('Ничего не найдено.') + '</p>');
-      } else {
-        const list = j.feed.filter(jPass);
-        body = list.length ? `<ul class="fin-ops">${list.map(jItem).join('')}</ul>` : ('<p class="muted">' + trRu('Ничего не найдено.') + '</p>');
+
+    const itemLine = (x, withTime) => `<li>${esc([x.title && trRu(x.title), x.category && trRu(x.category)].filter(Boolean).join(' · '))}: <b>${esc(jMoney(x))}</b>${withTime ? ` <span class="muted jr-small">${esc(when(x.at))}${x.author ? ` · ${esc(x.author)}` : ''}</span>` : ''}</li>`;
+    const cellOf = (list, withTime) => (list.length ? `<ul class="fin-jcell">${list.map((x) => itemLine(x, withTime)).join('')}</ul>` : '<span class="muted">—</span>');
+
+    /** Пары за день: машина — отчёт бухгалтера, группа и портал, что внесла бухгалтер, итог; расходы — одной строкой */
+    function pairsTable(j) {
+      const L = { car: trRu('Машина / статья'), acc: trRu('Отчёт бухгалтера'), grp: trRu('Группа и портал'), mine: trRu('Внесла бухгалтер'), res: trRu('Итог') };
+      const row = (name, a, g, m, res, cls = '') => `<tr class="${cls}"><td data-label="${L.car}">${name}</td><td data-label="🟣 ${L.acc}">${a}</td><td data-label="🟢 ${L.grp}">${g}</td><td data-label="🟠 ${L.mine}">${m}</td><td data-label="${L.res}">${res}</td></tr>`;
+      const notMine = (l) => l.filter((x) => !x.byAcc);
+      const mine = (l) => l.filter((x) => x.byAcc);
+      const body = [];
+      for (const r of j.rows.filter((x) => x.type === 'vehicle' && (!rc.onlyBad || J_BAD.has(x.status)))) {
+        const name = `<b>${esc(r.title || '—')}</b><div>${plates(r.plates)}${r.otherPlate ? (' <span class="muted jr-small">' + trRu('(номер расходится)') + '</span>') : ''}</div>`;
+        body.push(row(name, cellOf(r.acc, false), cellOf(notMine(r.group), true), cellOf(mine(r.group), true),
+          `${jBadge(r.status)}${J_BAD.has(r.status) && r.plates?.[0] ? journalLink(r.plates[0]) : ''}`, J_BAD.has(r.status) ? 'fin-j--bad' : ''));
       }
-      const totals = j.totals ? `<details class="fin-ai-src"><summary>${trRu('Итоги дня (как в «Сверке»)')}</summary><div class="table-wrap"><table class="fin-table"><tbody>
-        ${j.totals.map((t) => `<tr><td>${esc(RECON_KEYS[t.key] || t.key)}</td><td class="fin-num">🟣 ${esc(baht(t.accountant))}</td><td class="fin-num">🟢 ${esc(baht(t.portal))}</td><td class="fin-num ${t.ok ? 'fin-ok' : 'fin-less'}">${t.ok ? '✓' : esc(signed(t.diff))}</td></tr>`).join('')}
-        </tbody></table></div></details>` : '';
-      const intro = trRu('Все движения денег за день из обоих чатов: 🟢 рабочая группа (отчёты с деньгами, «Expense:», сдача кассы, «＋ Операция» и чеки) и 🟣 отчёт бухгалтера. ')
-        + trRu('У каждой строки метка: есть в обоих, только в одном, суммы разные. «Парами» — рядом то, что совпало.');
-      return section('journal', `${trRu('Журнал денег')} — ${day(d)}`, `${head}${info}
-        <p class="muted jr-small">${trRu('В группе:')} ${j.counts.group} · ${trRu('у бухгалтера:')} ${j.counts.acc}${j.counts.diff ? ` · <b class="fin-less">${trRu('расхождений:')} ${j.counts.diff}</b>` : ''}</p>
-        ${body}${totals}`, intro);
+      const exp = j.rows.filter((x) => x.type === 'expense');
+      const bad = exp.filter((x) => J_BAD.has(x.status)).length;
+      if (exp.length && (!rc.onlyBad || bad)) {
+        const accL = exp.flatMap((x) => x.acc);
+        const total = (l) => l.reduce((sum, x) => sum + (x.thb || 0), 0);
+        const cats = {};
+        for (const x of accL) { const c = x.category ? trRu(x.category) : trRu('другое'); cats[c] = (cats[c] || 0) + (x.thb || 0); }
+        const sumCell = (l, extra = '') => (l.length ? `<b>${esc(baht(total(l)))}</b> <span class="muted jr-small">(${l.length})</span>${extra}` : '<span class="muted">—</span>');
+        const catLine = Object.keys(cats).length ? `<div class="muted jr-small">${esc(Object.entries(cats).map(([c, v]) => `${c} ${num(v)}`).join(' · '))}</div>` : '';
+        body.push(row(`<b>${trRu('Расходы')}</b><div class="muted jr-small">${trRu('строк в отчёте:')} ${accL.length}</div>`, sumCell(accL, catLine),
+          sumCell(notMine(exp.flatMap((x) => x.group))), sumCell(mine(exp.flatMap((x) => x.group))),
+          bad ? `<span class="jr-small fin-less">⚠ ${trRu('без пары:')} ${bad}</span>` : `<span class="jr-small fin-ok">${trRu('✓ все в паре')}</span>`, bad ? 'fin-j--bad' : ''));
+        const list = exp.filter((x) => !rc.onlyBad || J_BAD.has(x.status));
+        const side = (l) => (l.length ? esc(l.map((x) => `${jMoney(x)}${x.byAcc ? ` (${trRu('внесла бухгалтер')})` : ''}`).join(', ')) : '—');
+        body.push(`<tr class="fin-exp-more"><td colspan="5"><details><summary>${trRu('Расходы по строкам')} (${list.length})</summary><ul class="fin-list">${list.map((x) => `<li>${jBadge(x.status)} ${esc(trRu(x.title || '') || trRu('Расход'))}: 🟣 ${side(x.acc)} · 🟢 ${side(x.group)}</li>`).join('')}</ul></details></td></tr>`);
+      }
+      if (!rc.onlyBad) {
+        for (const r of j.rows.filter((x) => x.type === 'info')) {
+          body.push(row(`<b>${esc(trRu(r.title))}</b>`, cellOf(r.acc, false), cellOf(notMine(r.group), true), cellOf(mine(r.group), true), jBadge('info')));
+        }
+      }
+      if (!body.length) return `<p class="muted">${rc.onlyBad ? trRu('Расхождений нет.') : trRu('За этот день денег нет ни в отчёте, ни в портале.')}</p>`;
+      return `<div class="table-wrap"><table class="fin-table fin-table--stack fin-pairs"><thead><tr><th>${L.car}</th><th>🟣 ${L.acc}</th><th>🟢 ${L.grp}</th><th>🟠 ${L.mine}</th><th>${L.res}</th></tr></thead>
+        <tbody>${body.join('')}</tbody></table></div>`;
     }
 
-    /* ---------------------------------------- Сверка с отчётом бухгалтера */
+    /** Что бухгалтер сама внесла в портал за день (и за какие ещё дни периода) */
+    function accBlock(j) {
+      const list = j.accOps || [];
+      const other = Object.entries(rc.data?.acc || {}).filter(([d]) => d !== rc.day).sort(([a], [b]) => a.localeCompare(b));
+      const elsewhere = other.length ? `${trRu('Её записи есть за:')} ${other.map(([d, l]) => `<button type="button" class="link" data-fin-rday="${d}">${esc(day(d))}</button> (${l.length})`).join(', ')}.` : '';
+      if (!list.length) return `<p class="muted jr-small fin-acc">🟠 ${trRu('Бухгалтер в портале за этот день ничего не вносила.')} ${elsewhere}</p>`;
+      const off = list.filter((x) => x.state === 'cancelled').length;
+      const money = (x) => [x.moneyIn && `${trRu('приход')} ${baht(x.moneyIn)}`, x.moneyOut && `${x.kind === 'deposit_refund' ? trRu('вернули') : trRu('расход')} ${baht(x.moneyOut)}`].filter(Boolean).join(' · ') || '—';
+      return `<details class="fin-acc" open><summary>🟠 <b>${trRu('Бухгалтер внесла в портал за этот день:')} ${list.length}</b>${off ? ` · ${trRu('отменено:')} ${off}` : ''}</summary>
+        <ul class="fin-list">${list.map((x) => `<li${x.state === 'cancelled' ? ' class="fin-acc__off"' : ''}><span class="muted jr-small">${esc(when(x.at))}</span>
+          <b>${esc(OP_KIND[x.kind] || x.kind)}</b> ${plates(x.plates)} ${esc(x.vehicle || '')} — ${esc(money(x))}
+          ${x.state === 'cancelled' ? `<span class="pill">${trRu('отменено')}</span>` : ''}${x.note ? ` <span class="muted jr-small">«${esc(x.note)}»</span>` : ''}</li>`).join('')}</ul>
+        ${elsewhere ? `<p class="muted jr-small">${elsewhere}</p>` : ''}</details>`;
+    }
+
+    /** Строка об отчёте: кто, когда, файл, касса; ошибки в самом отчёте; кнопки владельцу */
+    function reportInfo(j) {
+      const r = j.report;
+      if (!r) return '';
+      const self = j.self?.length ? `<div class="fin-warn">⚠️ <b>${trRu('Ошибки в самом отчёте')}</b><ul>${j.self.map((i) => `<li>${esc(RECON_SELF[i.code] ? RECON_SELF[i.code]({ ...i, expected: baht(i.expected), actual: baht(i.actual) }) : i.code)}</li>`).join('')}</ul></div>` : '';
+      const unsure = r.unsure?.length ? `<p class="muted jr-small">❓ ${trRu('ИИ не уверен:')} ${esc(r.unsure.join(' · '))}</p>` : '';
+      const btns = rc.data?.canManage ? ` <button type="button" class="link jr-small" data-fin-reparse="${r.id}">${trRu('разобрать заново')}</button>
+        <button type="button" class="link jr-small" data-fin-notreport="${r.id}">${trRu('это не отчёт')}</button>` : '';
+      return `<p class="muted jr-small">🟣 ${trRu('Отчёт:')} ${esc(r.author || '—')}, ${esc(when(r.at))}${r.source === 'upload' ? trRu(' (загружен вручную)') : ''}${r.file ? ` · <a href="/api/staff/finance/recon/file?id=${r.id}" target="_blank" rel="noopener">${trRu('открыть отчёт')}</a>` : ''}
+        · ${trRu('касса')} ${esc(baht(r.vault))} → ${esc(baht(r.closing))}${r.foreign.length ? ` · ${trRu('валюта:')} ${esc(r.foreign.map((f) => `${num(f.amount)} ${f.currency}`).join(', '))}` : ''}${r.handover ? ` · ${trRu('внесено в кассу не как выручка:')} ${esc(baht(r.handover))}` : ''}${btns}</p>${self}${unsure}`;
+    }
+
+    /** «Сверено» за день: кто и когда, комментарий, кнопки */
+    function checkBlock() {
+      const D = rc.data;
+      const chk = (rc.j && rc.j.day === rc.day ? rc.j.check : D.checks?.[rc.day]) || null;
+      const line = chk?.done ? `<b class="fin-done">✅ ${trRu('Сверено:')} ${esc(chk.by || '—')}, ${esc(when(chk.at))}</b>` : `<b>⏳ ${trRu('Не сверено')}</b>`;
+      const note = chk?.comment ? ` — «${esc(chk.comment)}»` : '';
+      if (!D.canCheck) return `<div class="fin-check">${line}${note}</div>`;
+      const draft = rc.draft[rc.day] ?? chk?.comment ?? '';
+      return `<div class="fin-check">
+        <div>${line}${note}</div>
+        <label class="field fin-check__label">${trRu('Комментарий к дню (что осталось, кто разбирается)')}
+          <input class="search" type="text" maxlength="300" value="${esc(draft)}" data-fin-check-comment="${rc.day}" placeholder="${trRu('например: CBR650R — уточнить у менеджера сумму аренды')}"></label>
+        <div class="fin-disc-btns">
+          ${chk?.done ? `<button type="button" class="btn btn--small" data-fin-check="${rc.day}:0">${trRu('Снять отметку')}</button>`
+    : `<button type="button" class="btn btn--primary" data-fin-check="${rc.day}:1">✅ ${esc(trRu('Отметить {day} сверенным', { day: day(rc.day) }))}</button>`}
+          <button type="button" class="btn btn--small" data-fin-check="${rc.day}:keep">${trRu('Сохранить комментарий')}</button>
+        </div>${status(rc.checkMsg)}</div>`;
+    }
+
+    /** Месяц выбранного дня: сколько дней сверено, отметка месяца */
+    function monthBlock() {
+      const D = rc.data;
+      const m = rc.day.slice(0, 7);
+      const s = D.months?.[m];
+      if (!s) return '';
+      const c = s.check;
+      const st = c?.done ? `<b class="fin-done">✅ ${trRu('месяц сверен:')} ${esc(c.by || '—')}, ${esc(when(c.at))}</b>` : `<span class="fin-less">${trRu('месяц не сверен')}</span>`;
+      const btn = !D.canCheck ? '' : c?.done ? `<button type="button" class="btn btn--small" data-fin-check="${m}:0">${trRu('Снять отметку месяца')}</button>`
+        : `<button type="button" class="btn btn--small" data-fin-check="${m}:1">✅ ${esc(trRu('Отметить {month} сверенным', { month: monthName(m) }))}</button>`;
+      return `<div class="fin-month"><span><b>${esc(monthName(m))}:</b> ${trRu('сверено дней:')} ${s.checked} · ${trRu('дней с отчётом бухгалтера:')} ${s.reports} · ${st}</span>${btn}</div>`;
+    }
+
+    /** Владельцу и админу: группа бухгалтера, загрузка отчёта вручную, сообщения группы */
+    function manageBlock() {
+      const D = rc.data;
+      const group = D.group ? `<p class="muted jr-small">💰 ${trRu('Отчёты — из группы')} «${esc(D.group)}».</p>`
+        : `<p class="warn">${trRu('Группа бухгалтера не выбрана — «Настройки» → «Наблюдатель» → «Группа бухгалтера». Пока можно загружать отчёты вручную.')}</p>`;
+      if (!D.canManage) return group;
+      const upload = `<label class="btn btn--small"><span>📤 ${trRu('Загрузить отчёт (фото,')} PDF, Excel)</span><input type="file" accept="image/*,.pdf,.xlsx,.csv" data-fin-recon-upload hidden></label>`;
+      const msgs = D.messages.length ? `<details class="fin-ai-src"><summary>${trRu('Сообщения группы бухгалтера')} (${D.messages.length})</summary><ul class="fin-list">
+        ${D.messages.map((m) => `<li><span class="muted">${esc(when(m.at))} · ${esc(m.author || '—')}</span> <span class="pill">${esc(RECON_MSG[m.status] || m.status)}</span>${m.day ? ` ${trRu('за')} ${esc(day(m.day))}` : ''}
+          ${m.text ? `<span class="muted jr-small">${esc(m.text.slice(0, 120))}</span>` : ''}${m.error ? ` <span class="fin-less jr-small">${esc(m.error)}</span>` : ''}
+          ${m.status === 'error' || m.status === 'not_report' || m.status === 'ignored' ? `<button type="button" class="link jr-small" data-fin-reparse="${m.id}">${trRu('разобрать заново')}</button>` : ''}</li>`).join('')}</ul></details>` : '';
+      return `<div class="fin-rc__manage">${group}${D.parsing ? `<p class="muted">🔁 ${trRu('Разбирается отчётов:')} ${D.parsing}…</p>` : ''}<div class="fin-disc-btns">${upload}</div>${status(rc.msg)}${msgs}</div>`;
+    }
+
+    function renderRecon() {
+      const D = rc.data;
+      const today = bkk(Date.now());
+      const modes = RC_MODES.map(([id, label]) => `<button type="button" class="chip" data-fin-rmode="${id}" aria-pressed="${rc.mode === id}">${esc(label)}</button>`).join('');
+      const nextOff = rc.mode === 'day' ? (rc.day || today) >= today : (rc.to || today) >= today;
+      const nav = rc.mode === 'custom'
+        ? `<div class="fin-jbar"><label class="jr-small">${trRu('с')} <input class="search fin-jdate" type="date" value="${esc(rc.cFrom || '')}" max="${esc(today)}" data-fin-rfrom></label>
+          <label class="jr-small">${trRu('по')} <input class="search fin-jdate" type="date" value="${esc(rc.cTo || '')}" max="${esc(today)}" data-fin-rto></label></div>`
+        : `<div class="fin-jbar"><button type="button" class="btn btn--small" data-fin-rstep="-1" aria-label="${trRu('Назад')}">←</button>
+          <input class="search fin-jdate" type="date" value="${esc(rc.day || today)}" max="${esc(today)}" data-fin-rdate aria-label="${trRu('День')}">
+          <button type="button" class="btn btn--small" data-fin-rstep="1" aria-label="${trRu('Вперёд')}"${nextOff ? ' disabled' : ''}>→</button></div>`;
+      const head = `<div class="fin-rc__top"><h2 class="fin-rc__title">${trRu('Сверка с бухгалтером')}</h2><div class="chips" role="group" aria-label="${trRu('Период')}">${modes}</div>${nav}</div>`;
+      if (!D) return `<section class="card fin-sec fin-rc" id="fin-recon">${head}<p class="muted">${rc.loading ? trRu('Загружаем…') : trRu('Не удалось загрузить сверку. Обновите страницу.')}</p></section>`;
+      const j = rc.j && rc.j.day === rc.day ? rc.j : null;
+      const opt = (key, val, label) => `<button type="button" class="chip" data-fin-ropt="${key}:${val}" aria-pressed="${String(rc[key]) === String(val)}">${esc(label)}</button>`;
+      const legend = `<p class="fin-legend jr-small"><span>🟣 ${trRu('Отчёт бухгалтера за день')}</span><span>🟢 ${trRu('Рабочая группа и портал')}</span><span>🟠 ${trRu('Что бухгалтер сама внесла в портал')}</span></p>`;
+      let body;
+      if (!j) body = `<p class="muted">${rc.loading ? trRu('Загружаем…') : trRu('Нет данных.')}</p>`;
+      else {
+        const feed = j.feed.filter((x) => !rc.onlyBad || J_BAD.has(x.status));
+        body = `${reportInfo(j)}
+          <div class="fin-jbar"><div class="chips">${opt('view', 'pairs', trRu('Парами'))}${opt('view', 'feed', trRu('Лентой'))}</div>
+            <div class="chips">${opt('onlyBad', false, trRu('Все строки'))}${opt('onlyBad', true, trRu('Только расхождения'))}</div></div>
+          ${rc.view === 'feed' ? (feed.length ? `<ul class="fin-ops">${feed.map(jItem).join('')}</ul>` : ('<p class="muted">' + trRu('Ничего не найдено.') + '</p>')) : pairsTable(j)}
+          ${accBlock(j)}`;
+      }
+      return `<section class="card fin-sec fin-rc${rc.loading ? ' fin--loading' : ''}" id="fin-recon">${head}
+        ${renderStrip()}
+        ${renderTotals()}
+        <h3 class="fin-rc__h">${esc(day(rc.day))} — ${trRu('по машинам и статьям')}</h3>
+        ${legend}${body}
+        ${checkBlock()}
+        ${monthBlock()}
+        ${manageBlock()}
+      </section>`;
+    }
 
     async function uploadReport(file) {
       if (!file) return;
-      if (file.size > 15 * 1024 * 1024) { st.reconMsg = { kind: 'error', text: trRu('Файл больше 15 МБ.') }; ctx.rerender(); return; }
-      st.reconMsg = { kind: 'ok', text: trRu('Загружаем отчёт…') };
+      if (file.size > 15 * 1024 * 1024) { rc.msg = { kind: 'error', text: trRu('Файл больше 15 МБ.') }; ctx.rerender(); return; }
+      rc.msg = { kind: 'ok', text: trRu('Загружаем отчёт…') };
       ctx.rerender();
       try {
         const dataUrl = await new Promise((resolve, reject) => {
@@ -709,67 +977,32 @@
           r.readAsDataURL(file);
         });
         await send('/finance/recon/upload', JSON.stringify({ file: dataUrl, name: file.name }), 'application/json');
-        st.reconMsg = { kind: 'ok', text: trRu('✓ Отчёт загружен — ИИ разбирает его (до минуты), сверка обновится сама.') };
+        rc.msg = { kind: 'ok', text: trRu('✓ Отчёт загружен — ИИ разбирает его (до минуты), сверка обновится сама.') };
         ctx.rerender();
-        setTimeout(load, 15000);
-        setTimeout(load, 45000);
+        setTimeout(loadRecon, 15000);
+        setTimeout(loadRecon, 45000);
       } catch (err) {
-        st.reconMsg = { kind: 'error', text: ERRORS[err.code] || trRu('Не удалось загрузить отчёт.') };
+        rc.msg = { kind: 'error', text: ERRORS[err.code] || trRu('Не удалось загрузить отчёт.') };
         ctx.rerender();
       }
     }
 
-    function reconDay(x, canManage) {
-      const open = st.reconOpen.has(x.day);
-      if (x.status === 'no_report') {
-        return `<li class="fin-recon fin-recon--none"><div class="fin-recon__head"><b>${esc(day(x.day))}</b> <span class="pill">⏳ ${trRu('нет отчёта бухгалтера')}</span>
-          <span class="muted jr-small">${trRu('в портале: выручка')} ${esc(baht(x.portal.revenue))}, ${trRu('расходы')} ${esc(baht(x.portal.expenses))}</span></div></li>`;
+    /** «Сверено» за день или месяц: mode '1' — отметить, '0' — снять, 'keep' — только комментарий */
+    async function saveCheck(key, mode) {
+      const isDayKey = key.length === 10;
+      const box = isDayKey ? document.querySelector(`[data-fin-check-comment="${key}"]`) : null;
+      const prev = isDayKey ? (rc.j?.day === key ? rc.j.check : rc.data?.checks?.[key]) : rc.data?.months?.[key]?.check;
+      const comment = isDayKey ? (box ? box.value : rc.draft[key] ?? prev?.comment ?? '') : prev?.comment || '';
+      const done = mode === 'keep' ? Boolean(prev?.done) : mode === '1';
+      try {
+        await send('/finance/check', JSON.stringify({ key, done, comment }), 'application/json');
+        delete rc.draft[key];
+        rc.checkMsg = { kind: 'ok', text: mode === 'keep' ? trRu('✓ Комментарий сохранён.') : done ? trRu('✓ Отмечено «сверено».') : trRu('✓ Отметка снята.') };
+      } catch (err) {
+        rc.checkMsg = { kind: 'error', text: ERRORS[err.code] || trRu('Не удалось сохранить.') };
       }
-      const r = x.report;
-      const bad = x.totals.filter((t) => !t.ok).length + x.vehicles.filter((v) => ['diff', 'not_in_portal', 'not_in_report'].includes(v.status)).length + x.self.length;
-      const head = `<b>${esc(day(x.day))}</b> ${x.status === 'ok' ? ('<span class="pill pill--free">✅ ' + trRu('сходится') + '</span>') : `<span class="pill pill--rent">⚠️ ${trRu('расхождений:')} ${bad}</span>`}
-        <span class="muted jr-small">${trRu('касса')} ${esc(baht(r.vault))} → ${esc(baht(r.closing))}${r.foreign.length ? ` · ${trRu('валюта:')} ${esc(r.foreign.map((f) => `${num(f.amount)} ${f.currency}`).join(', '))}` : ''}</span>`;
-      if (!open) return `<li class="fin-recon"><button type="button" class="fin-recon__head link-plain" data-fin-recon="${esc(x.day)}" aria-expanded="false">${head} <span class="muted">▸</span></button></li>`;
-      const totals = `<div class="table-wrap"><table class="fin-table"><thead><tr><th>${trRu('Статья')}</th><th class="fin-num">${trRu('Бухгалтер')}</th><th class="fin-num">${trRu('Портал')}</th><th class="fin-num">${trRu('Разница')}</th></tr></thead><tbody>
-        ${x.totals.map((t) => `<tr><td>${esc(RECON_KEYS[t.key] || t.key)}</td><td class="fin-num">${esc(baht(t.accountant))}</td><td class="fin-num">${esc(baht(t.portal))}</td>
-          <td class="fin-num ${t.ok ? 'fin-ok' : 'fin-less'}">${t.ok ? '✓' : esc(signed(t.diff))}</td></tr>`).join('')}</tbody></table></div>`;
-      const amt = (o) => (o ? [o.revenue && `${trRu('выручка')} ${baht(o.revenue)}`, o.prepaid && `${trRu('предоплата')} ${baht(o.prepaid)}`, o.deposit && `${trRu('залог')} ${baht(o.deposit)}`, o.returned && `${trRu('вернули')} ${baht(o.returned)}`].filter(Boolean).join(' · ') || '—' : '—');
-      const cars = x.vehicles.length ? `<h4>${trRu('По машинам')}</h4><div class="table-wrap"><table class="fin-table"><thead><tr><th>${trRu('Машина')}</th><th>${trRu('У бухгалтера')}</th><th>${trRu('В портале')}</th><th></th></tr></thead><tbody>
-        ${x.vehicles.map((v) => `<tr><td><span class="plate">#${esc(v.plate)}</span>${v.otherPlate ? ` → <span class="plate">#${esc(v.otherPlate)}</span> <span class="muted jr-small">${trRu('у бухгалтера → в портале')}${v.portalName ? ` (${esc(v.portalName)})` : ''}</span>` : ''} ${esc(v.name)}${v.combined ? (' <span class="muted jr-small">' + trRu('(в группе одним отчётом)') + '</span>') : ''}</td><td>${esc(amt(v.accountant))}${v.lines.length ? `<div class="muted jr-small">${esc(v.lines.join(' · '))}</div>` : ''}</td>
-          <td>${esc(amt(v.portal))}</td><td class="${RECON_CAR[v.status][1]}">${esc(RECON_CAR[v.status][0])}${v.status !== 'ok' ? journalLink(v.plate) : ''}</td></tr>`).join('')}</tbody></table></div>` : '';
-      const self = x.self.length ? `<div class="fin-warn">⚠️ <b>${trRu('Ошибки в самом отчёте')}</b><ul>${x.self.map((i) => `<li>${esc(RECON_SELF[i.code] ? RECON_SELF[i.code]({ ...i, expected: baht(i.expected), actual: baht(i.actual) }) : i.code)}</li>`).join('')}</ul></div>` : '';
-      const unsure = r.unsure.length ? `<p class="muted jr-small">❓ ${trRu('ИИ не уверен:')} ${esc(r.unsure.join(' · '))}</p>` : '';
-      const exp = r.expenses.length ? `<details class="fin-ai-src"><summary>${trRu('Расходы из отчёта')} (${r.expenses.length})</summary><ul class="fin-list">${r.expenses.map((e) => `<li>${esc(e.category)} · ${esc(e.text)} — <b>${esc(`${num(e.amount)} ${e.currency}`)}</b></li>`).join('')}</ul></details>` : '';
-      const btns = canManage ? `<div class="fin-disc-btns"><button type="button" class="btn btn--small" data-fin-reparse="${r.id}">${trRu('Разобрать заново')}</button>
-        <button type="button" class="btn btn--small" data-fin-notreport="${r.id}">${trRu('Это не отчёт')}</button></div>` : '';
-      return `<li class="fin-recon fin-recon--open">
-        <button type="button" class="fin-recon__head link-plain" data-fin-recon="${esc(x.day)}" aria-expanded="true">${head} <span class="muted">▾</span></button>
-        <p class="muted jr-small">${trRu('Отчёт:')} ${esc(r.author || '—')}, ${esc(when(r.at))}${r.source === 'upload' ? trRu(' (загружен вручную)') : ''}${r.file ? ` · <a href="/api/staff/finance/recon/file?id=${r.id}" target="_blank" rel="noopener">${trRu('открыть отчёт')}</a>` : ''}
-          · ${trRu('строк: приход')} ${r.counts.income}, ${trRu('возвраты')} ${r.counts.returned}, ${trRu('расходы')} ${r.counts.expenses}${r.handover ? ` · ${trRu('внесено в кассу не как выручка:')} ${esc(baht(r.handover))}` : ''}</p>
-        ${self}${totals}${cars}${unsure}${exp}${btns}
-      </li>`;
-    }
-
-    function renderRecon() {
-      const r = st.recon;
-      if (!r) return '';
-      const intro = trRu('Бухгалтер каждый день ставит отчёт кассы в свою группу WhatsApp. Наблюдатель читает её (только читает), ИИ разбирает отчёт в цифры, ')
-        + trRu('а портал сверяет день с «Финансами»: выручку, предоплаты броней, залоги, расходы и каждую машину. Плюс проверяет сам отчёт: сходятся ли суммы и касса с прошлым днём. ')
-        + trRu('Валюта — по курсу дня. Разница до 150 ฿ (или 3%) — не ошибка: это курс валют.');
-      const group = r.group ? `<p class="note">💰 ${trRu('Отчёты — из группы')} «${esc(r.group)}».</p>`
-        : `<p class="warn">${trRu('Группа бухгалтера не выбрана — «Настройки» → «Наблюдатель» → «Группа бухгалтера». Пока можно загружать отчёты вручную.')}</p>`;
-      const upload = r.canManage ? `<label class="btn btn--small"><span>📤 ${trRu('Загрузить отчёт (фото,')} PDF, Excel)</span><input type="file" accept="image/*,.pdf,.xlsx,.csv" data-fin-recon-upload hidden></label>` : '';
-      const list = r.days.length ? `<ul class="fin-recon-list">${r.days.map((x) => reconDay(x, r.canManage)).join('')}</ul>`
-        : `<p class="muted">${r.firstReport ? trRu('За этот период отчётов бухгалтера нет.') : trRu('Отчётов бухгалтера ещё не было — первый появится, когда бухгалтер поставит его в группу (или загрузите вручную).')}</p>`;
-      const msgs = r.canManage && r.messages.length ? `<details class="fin-ai-src"><summary>${trRu('Сообщения группы бухгалтера')} (${r.messages.length})</summary><ul class="fin-list">
-        ${r.messages.map((m) => `<li><span class="muted">${esc(when(m.at))} · ${esc(m.author || '—')}</span> <span class="pill">${esc(RECON_MSG[m.status] || m.status)}</span>${m.day ? ` ${trRu('за')} ${esc(day(m.day))}` : ''}
-          ${m.text ? `<span class="muted jr-small">${esc(m.text.slice(0, 120))}</span>` : ''}${m.error ? ` <span class="fin-less jr-small">${esc(m.error)}</span>` : ''}
-          ${m.status === 'error' || m.status === 'not_report' || m.status === 'ignored' ? `<button type="button" class="link jr-small" data-fin-reparse="${m.id}">${trRu('разобрать заново')}</button>` : ''}</li>`).join('')}</ul></details>` : '';
-      return section('recon', trRu('Сверка с бухгалтером'), `
-        ${group}
-        ${r.parsing ? `<p class="muted">🔁 ${trRu('Разбирается отчётов:')} ${r.parsing}…</p>` : ''}
-        <div class="fin-disc-btns">${upload}</div>${status(st.reconMsg)}
-        ${list}${msgs}`, intro);
+      await loadRecon();
+      if (!isDayKey) api('/finance/now').then((x) => { st.now = x; ctx.rerender(); }).catch(() => null);
     }
 
     /* -------------------------------------------- Деньги в отчётах группы */
@@ -807,22 +1040,38 @@
         <span class="muted jr-small">${trRu('Если это одна и та же оплата — отметьте отчёт группы «не учитывать» в «Журнале». Портал сам пишет такие отчёты в группу, сотрудникам дублировать их не нужно.')}</span></div>`;
     }
 
+    /** Набранный комментарий к дню не теряется, когда экран обновляется сам */
+    function keepDraft() {
+      const box = document.querySelector('[data-fin-check-comment]');
+      if (!box) return;
+      const key = box.dataset.finCheckComment;
+      rc.draft[key] = box.value;
+      if (document.activeElement !== box) return;
+      const pos = box.selectionStart;
+      requestAnimationFrame(() => {
+        const el = document.querySelector(`[data-fin-check-comment="${key}"]`);
+        if (!el) return;
+        el.focus();
+        try { el.setSelectionRange(pos, pos); } catch { /* не текстовое поле */ }
+      });
+    }
+
     function render() {
+      keepDraft();
       const presets = PRESETS.map(([id, label]) => `<button type="button" class="chip" data-fin-preset="${id}" aria-pressed="${st.preset === id}">${esc(label)}</button>`).join('');
-      if (st.failed) return `<div class="fin"><div class="chips">${presets}</div><div class="empty">${esc(st.failed)}</div></div>`;
       const d = st.data;
-      if (!d) return `<div class="fin"><div class="chips">${presets}</div><div class="empty">${trRu('Загружаем…')}</div></div>`;
+      // Сверху — всегда: 4 цифры, валюта в кассе, сверка с бухгалтером (у неё свой период)
+      const top = `${renderNow()}${renderVault()}${d ? renderDuplicates(d) : ''}${renderRecon()}
+        <h2 class="fin-rest__title">${trRu('Разделы за период')}</h2><div class="chips">${presets}</div>`;
+      if (st.failed) return `<div class="fin">${top}<div class="empty">${esc(st.failed)}</div></div>`;
+      if (!d) return `<div class="fin">${top}<div class="empty">${trRu('Загружаем…')}</div></div>`;
       const rates = Object.entries(d.rates.rates).filter(([c]) => ['USD', 'EUR', 'RUB', 'GBP'].includes(c)).map(([c, v]) => `${c} ${v}`).join(' · ');
-      const nav = SECTIONS.map(([id, label]) => `<button type="button" class="link" data-fin-go="${id}">${esc(label)}</button>`).join('');
+      const nav = SECTIONS.filter(([id]) => id !== 'recon').map(([id, label]) => `<button type="button" class="link" data-fin-go="${id}">${esc(label)}</button>`).join('');
       return `
         <div class="fin${st.loading ? ' fin--loading' : ''}">
-          ${renderNow()}
-          <div class="chips">${presets}</div>
+          ${top}
           <p class="muted jr-small">${esc(day(d.period.from))} — ${esc(day(d.period.to))} (${d.period.days} ${trRu('дн.) · всё в батах, валюты')} ${d.rates.approximate ? trRu('по примерному курсу') : `${trRu('по курсу на')} ${esc(when(d.rates.at))}`}: ${esc(rates)}</p>
           <nav class="fin-nav" aria-label="${trRu('Разделы')}">${nav}</nav>
-          ${renderDuplicates(d)}
-          ${renderRecon()}
-          ${renderJournal()}
           ${renderSummary(d)}
           ${renderDiscounts()}
           ${renderCash(d)}
@@ -843,7 +1092,7 @@
       const el = event.target;
       if (!el.closest('.fin')) return false;
       const preset = el.closest('[data-fin-preset]');
-      if (preset) { st.preset = preset.dataset.finPreset; st.upload = null; st.loansMsg = null; st.discMsg = null; load(); return true; }
+      if (preset) { st.preset = preset.dataset.finPreset; st.upload = null; st.loansMsg = null; st.discMsg = null; loadPeriod(); return true; }
       const go = el.closest('[data-fin-go]');
       if (go) { document.getElementById(`fin-${go.dataset.finGo}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return true; }
       const sort = el.closest('[data-fin-sort]');
@@ -877,34 +1126,44 @@
         send('/expenses/delete', JSON.stringify({ id: Number(expDel.dataset.finExpdel) }), 'application/json').then(load).catch(() => null);
         return true;
       }
-      const jday = el.closest('[data-fin-jday]');
-      if (jday) { st.jDay = shiftDay(st.jDay, Number(jday.dataset.finJday)); st.jPicked = true; loadJournal(); return true; }
-      const jopt = el.closest('[data-fin-j]');
-      if (jopt) {
-        const [key, val] = jopt.dataset.finJ.split(':');
-        st[key] = val === 'true' ? true : val === 'false' ? false : val;
+      const rmode = el.closest('[data-fin-rmode]');
+      if (rmode) {
+        rc.mode = rmode.dataset.finRmode;
+        if (rc.mode === 'custom') { rc.cFrom = rc.from; rc.cTo = rc.to; }
+        rc.checkMsg = null;
+        loadRecon();
+        return true;
+      }
+      const rstep = el.closest('[data-fin-rstep]');
+      if (rstep) { stepPeriod(Number(rstep.dataset.finRstep)); return true; }
+      const rday = el.closest('[data-fin-rday]');
+      if (rday) { pickDay(rday.dataset.finRday); return true; }
+      const ropt = el.closest('[data-fin-ropt]');
+      if (ropt) {
+        const [key, val] = ropt.dataset.finRopt.split(':');
+        rc[key] = val === 'true' ? true : val === 'false' ? false : val;
         ctx.rerender();
         return true;
       }
-      const rec = el.closest('[data-fin-recon]');
-      if (rec) {
-        const d = rec.dataset.finRecon;
-        if (st.reconOpen.has(d)) st.reconOpen.delete(d); else st.reconOpen.add(d);
-        ctx.rerender();
+      const check = el.closest('[data-fin-check]');
+      if (check) {
+        const [key, mode] = check.dataset.finCheck.split(':');
+        check.disabled = true;
+        saveCheck(key, mode);
         return true;
       }
       const reparse = el.closest('[data-fin-reparse]');
       if (reparse) {
         reparse.disabled = true;
         send('/finance/recon/reparse', JSON.stringify({ id: Number(reparse.dataset.finReparse) }), 'application/json')
-          .then(() => { st.reconMsg = { kind: 'ok', text: trRu('🔁 Разбираем заново — сверка обновится через минуту.') }; ctx.rerender(); setTimeout(load, 20000); })
-          .catch(() => load());
+          .then(() => { rc.msg = { kind: 'ok', text: trRu('🔁 Разбираем заново — сверка обновится через минуту.') }; ctx.rerender(); setTimeout(loadRecon, 20000); })
+          .catch(() => loadRecon());
         return true;
       }
       const notReport = el.closest('[data-fin-notreport]');
       if (notReport) {
         if (!window.confirm(trRu('Это не отчёт кассы? Он не будет участвовать в сверке.'))) return true;
-        send('/finance/recon/ignore', JSON.stringify({ id: Number(notReport.dataset.finNotreport), ignored: true }), 'application/json').then(load).catch(() => load());
+        send('/finance/recon/ignore', JSON.stringify({ id: Number(notReport.dataset.finNotreport), ignored: true }), 'application/json').then(loadRecon).catch(() => loadRecon());
         return true;
       }
       const contract = el.closest('[data-fin-contract]');
@@ -915,8 +1174,18 @@
     }
 
     function onChange(event) {
-      const jdate = event.target.closest?.('[data-fin-jdate]');
-      if (jdate) { if (/^\d{4}-\d{2}-\d{2}$/.test(jdate.value)) { st.jDay = jdate.value; st.jPicked = true; loadJournal(); } return true; }
+      const rdate = event.target.closest?.('[data-fin-rdate]');
+      if (rdate) { pickDay(rdate.value); return true; }
+      const rfrom = event.target.closest?.('[data-fin-rfrom], [data-fin-rto]');
+      if (rfrom) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(rfrom.value)) return true;
+        if (rfrom.matches('[data-fin-rfrom]')) rc.cFrom = rfrom.value; else rc.cTo = rfrom.value;
+        if (rc.cFrom && rc.cTo && rc.cFrom > rc.cTo) [rc.cFrom, rc.cTo] = [rc.cTo, rc.cFrom];
+        loadRecon();
+        return true;
+      }
+      const comment = event.target.closest?.('[data-fin-check-comment]');
+      if (comment) { rc.draft[comment.dataset.finCheckComment] = comment.value; return true; }
       const report = event.target.closest?.('[data-fin-recon-upload]');
       if (report) { uploadReport(report.files?.[0]); report.value = ''; return true; }
       const input = event.target.closest?.('[data-fin-cashbook]');

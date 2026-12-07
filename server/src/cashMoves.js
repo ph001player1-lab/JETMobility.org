@@ -107,7 +107,7 @@ export function portalMoneyRows() {
     const at = Date.parse(r.at);
     return {
       id: `pm${r.id}`, ts: r.at, at, portal: true, kind: inn || back ? (r.kind === 'extension' ? 'extension' : 'payment') : 'return',
-      author: r.by_name || r.by_email, author_name: r.by_name || r.by_email, text: '', data: '{}',
+      author: r.by_name || r.by_email, author_name: r.by_name || r.by_email, email: r.by_email || null, text: '', data: '{}',
       m: {
         revenue: rent + extras, rent, extras, moneyIn, inCash: moneyIn && cash ? [{ currency: r.currency, amount: inn ? r.amount : -r.amount }] : [],
         cashLike: cash, transferLike: !cash, cashIn: moneyIn && cash ? moneyIn : 0,

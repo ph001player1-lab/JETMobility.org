@@ -958,6 +958,57 @@ li.fin-j--bad { border-radius: 8px; padding: 6px 8px; }
 .fin-tile--bad .stat__value { color: var(--rent); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .fin-src--acc { background: #3a2a55; color: #d6c2ff; } }
 :root[data-theme="dark"] .fin-src--acc { background: #3a2a55; color: #d6c2ff; }
+/* «Финансы»: валюта в кассе и сверка с бухгалтером (вариант A) */
+.fin-src--mine { background: color-mix(in srgb, var(--brand) 14%, var(--surface)); color: var(--brand); }
+.fin-cur { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 12px; }
+.fin-cur__item { flex: 1 1 150px; display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+.fin-cur__item b { font-size: 17px; }
+.fin-cur__head { flex: 0 1 190px; justify-content: center; }
+.fin-cur__head b { font-size: 15px; }
+.fin-cur__total { background: var(--text); color: var(--surface); }
+.fin-rc__top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.fin-rc__title { margin: 0 auto 0 0; font-size: 20px; }
+.fin-rc__top .fin-jbar { margin: 0; }
+.fin-rc__h { margin: 16px 0 8px; font-size: 16px; }
+.fin-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; margin: 12px 0 4px; }
+.fin-strip__day { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 58px; padding: 7px 9px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.fin-strip__day[aria-pressed="true"] { outline: 2px solid var(--brand); outline-offset: 1px; }
+.fin-strip__st { font-size: 12px; font-weight: 600; }
+.fin-strip__acc { font-size: 11px; color: var(--muted); }
+.fin-strip__day--bad { background: var(--rent-bg); }
+.fin-strip__day--bad .fin-strip__st { color: var(--rent); }
+.fin-strip__day--ok .fin-strip__st, .fin-strip__day--done .fin-strip__st { color: var(--free); }
+.fin-strip__day--done { background: var(--free-bg); }
+.fin-strip__day--none .fin-strip__st { color: var(--muted); font-weight: 400; }
+.fin-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+.fin-total { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); }
+.fin-total__k { font-size: 13px; font-weight: 700; }
+.fin-total--bad { background: var(--rent-bg); border-color: transparent; }
+.fin-total--bad .fin-total__d { color: var(--rent); }
+.fin-total--ok .fin-total__d { color: var(--free); }
+.fin-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 6px; color: var(--muted); }
+.fin-pairs td { vertical-align: top; }
+.fin-exp-more td { padding-top: 0; }
+.fin-exp-more summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.fin-acc { margin: 10px 0 0; }
+.fin-acc summary { cursor: pointer; }
+.fin-acc__off { opacity: .6; text-decoration: line-through; }
+.fin-acc__off .pill { text-decoration: none; }
+.fin-check { display: grid; gap: 8px; margin: 14px 0 0; padding: 12px 14px; border-radius: 12px; background: var(--surface-2); }
+.fin-check__label { max-width: 640px; }
+.fin-done { color: var(--free); }
+.fin-month { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--line); font-size: 14px; }
+.fin-rc__manage { margin-top: 12px; }
+.fin-rest__title { margin: 22px 0 8px; font-size: 18px; }
+@media (max-width: 640px) {
+  .fin-strip { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); }
+  .fin-rc__title { font-size: 18px; width: 100%; }
+  .fin-table--stack.fin-pairs tr { grid-template-columns: minmax(0, 1fr); }
+  .fin-table--stack.fin-pairs td { display: block; }
+  .fin-table--stack.fin-pairs td::before { display: block; font-size: 12px; }
+  .fin-table--stack.fin-pairs .fin-exp-more td::before { content: none; }
+}
 .fin-more { color: var(--warn); }
 .fin-less { color: var(--rent); }
 .fin-list { list-style: none; padding: 0; margin: 0 0 10px; display: grid; gap: 8px; font-size: 14px; }

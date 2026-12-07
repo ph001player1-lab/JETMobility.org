@@ -992,7 +992,7 @@ const expenseView = (r) => ({
 export function portalExpensesBetween(fromMs, toMs) {
   const day = (ms) => new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
   return q.between.all(day(fromMs), day(toMs - 1)).map((r) => ({
-    at: Date.parse(`${r.date}T05:00:00Z`), thb: r.thb, category: r.category, plate: r.plate, method: r.method, by: r.by_name || r.by_email,
+    at: Date.parse(`${r.date}T05:00:00Z`), thb: r.thb, category: r.category, plate: r.plate, method: r.method, by: r.by_name || r.by_email, email: r.by_email || null,
     text: [CATEGORY_RU[r.category], r.vendor, r.note].filter(Boolean).join(' — ')
   })).filter((e) => e.at >= fromMs && e.at < toMs);
 }

@@ -1245,6 +1245,21 @@ function chatNoReply(db) {
   addColumns(db, 'bot_chats', [['no_reply_at', 'TEXT'], ['no_reply_by', 'TEXT']]);
 }
 
+
+/** Миграция 15: «сверено» — день ('2026-12-04') или месяц ('2026-12'): кто, когда, комментарий */
+function finChecks(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS fin_checks (
+      key      TEXT PRIMARY KEY,
+      done     INTEGER NOT NULL DEFAULT 0,
+      comment  TEXT,
+      by_email TEXT,
+      by_name  TEXT,
+      at       TEXT NOT NULL
+    );
+  `);
+}
+
 export const MIGRATIONS = [
   { version: 1, name: 'схема на декабрь 2026', up: schema2026 },
   { version: 2, name: 'индексы по времени для игры', up: gameTimeIndexes },
@@ -1259,7 +1274,8 @@ export const MIGRATIONS = [
   { version: 11, name: 'удаление сообщений в переписке', up: chatMessageDelete },
   { version: 12, name: 'внешность персонажей игры', up: staffAvatar },
   { version: 13, name: 'сотрудник в выплате зарплаты', up: expenseStaff },
-  { version: 14, name: 'ответ клиенту не нужен', up: chatNoReply }
+  { version: 14, name: 'ответ клиенту не нужен', up: chatNoReply },
+  { version: 15, name: 'сверка с бухгалтером: отметки «сверено»', up: finChecks }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

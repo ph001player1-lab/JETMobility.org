@@ -50,6 +50,7 @@ const qq = () => Q || (Q = {
   setState: db.raw.prepare('UPDATE op_drafts SET state = ?, state_at = ?, state_by = ?, state_reason = ?, state_info = ? WHERE id = ?'),
   setForm: db.raw.prepare('UPDATE op_drafts SET form = ?, edited_at = ?, history = ? WHERE id = ?'),
   expOfOp: db.raw.prepare('SELECT * FROM expenses WHERE op_id = ? ORDER BY id'),
+  expFree: db.raw.prepare('SELECT * FROM expenses WHERE op_id IS NULL AND date >= ? AND date <= ? ORDER BY id'),
   expDel: db.raw.prepare('UPDATE expenses SET deleted_at = ?, deleted_by = ?, deleted_reason = ? WHERE id = ? AND deleted_at IS NULL'),
   expUpd: db.raw.prepare('UPDATE expenses SET amount = ?, currency = ?, thb = ?, method = ?, note = ?, category = ?, staff_id = ?, vendor = ?, plate = ?, vehicle_id = ? WHERE id = ?')
 });
@@ -521,3 +522,43 @@ export async function opsBookings(staff, req, res, url) {
 
 /** Брони портала на прогноз «Финансов»: { from, total, prepaid } */
 export const portalBookingForecast = () => activeBookings().map((b) => ({ from: b.from, total: b.total || 0, prepaid: b.prepaid || 0 }));
+
+/* -------------------------------------------- Что сотрудники внесли сами (сверка) */
+
+const bkkDay = (iso) => new Date(Date.parse(iso) + 7 * 3600000).toISOString().slice(0, 10);
+
+/**
+ * Записи портала от сотрудников с почтами emails (для сверки с бухгалтером — что внесла она сама)
+ * за дни [from, to]: «＋ Операция» (и отменённые — с пометкой) и чеки без операции.
+ * День записи — как её считают «Финансы»: расход — по дате чека, остальное — по времени записи.
+ * [{ id, day, at, kind, state, plates, vehicle, moneyIn, moneyOut, category, by, note }]
+ */
+export function staffOps(emails, from, to, viewer) {
+  if (!emails.size) return [];
+  const mine = (email) => emails.has(String(email || '').trim().toLowerCase());
+  const fromIso = new Date(Date.parse(`${from}T00:00:00+07:00`)).toISOString();
+  // Расход могли внести позже, за прошлый день: ищем записи ещё месяц после «до»
+  const toIso = new Date(Date.parse(`${to}T00:00:00+07:00`) + 32 * DAY_MS).toISOString();
+  const out = [];
+  for (const r of qq().done.all(fromIso, toIso)) {
+    if (!mine(r.staff_email)) continue;
+    const it = opItem(r, viewer);
+    const exps = qq().expOfOp.all(r.id);
+    const day = exps[0]?.date || bkkDay(it.at);
+    if (day < from || day > to) continue;
+    out.push({
+      id: it.id, day, at: it.at, kind: it.kind, state: it.state, plates: it.plates, vehicle: it.vehicle?.name || '',
+      moneyIn: Math.round(it.moneyIn), moneyOut: Math.round(it.moneyOut || sum(exps)), category: exps[0]?.category || null,
+      expenseDay: exps[0]?.date && exps[0].date !== bkkDay(it.at) ? exps[0].date : null, by: it.by, note: it.note, client: it.client
+    });
+  }
+  for (const e of qq().expFree.all(from, to)) {
+    if (!mine(e.by_email)) continue;
+    out.push({
+      id: `ex${e.id}`, day: e.date, at: e.created_at, kind: 'receipt', state: e.deleted_at ? 'cancelled' : 'done', plates: e.plate ? [e.plate] : [], vehicle: '',
+      moneyIn: 0, moneyOut: Math.round(e.thb), category: e.category, expenseDay: e.date !== bkkDay(e.created_at) ? e.date : null,
+      by: e.by_name || e.by_email, note: [e.vendor, e.note].filter(Boolean).join(' — '), client: ''
+    });
+  }
+  return out.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+}

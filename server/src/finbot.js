@@ -51,7 +51,9 @@ const q = {
   pending: db.raw.prepare("SELECT id FROM fin_reports WHERE status = 'pending' ORDER BY id"),
   recent: db.raw.prepare('SELECT * FROM fin_reports ORDER BY ts DESC, id DESC LIMIT ?'),
   inDays: db.raw.prepare("SELECT * FROM fin_reports WHERE status = 'parsed' AND day >= ? AND day <= ? ORDER BY ts, id"),
-  firstDay: db.raw.prepare("SELECT MIN(day) d FROM fin_reports WHERE status = 'parsed'")
+  firstDay: db.raw.prepare("SELECT MIN(day) d FROM fin_reports WHERE status = 'parsed'"),
+  lastReport: db.raw.prepare("SELECT * FROM fin_reports WHERE status = 'parsed' ORDER BY day DESC, ts DESC, id DESC LIMIT 1"),
+  reportDays: db.raw.prepare("SELECT DISTINCT day FROM fin_reports WHERE status = 'parsed' AND day >= ? AND day <= ? ORDER BY day")
 };
 
 /* ------------------------------------------------ Сообщения из группы */
@@ -429,7 +431,7 @@ export function moneyJournal(day, now = Date.now()) {
     const plates = (o.plates || []).map(digits).filter(Boolean);
     const st = plates.map((pl) => plateStatus.get(pl)).find(Boolean);
     group.push({
-      src: 'group', at: o.at, id: o.id, type: 'vehicle', kind: o.portal ? 'portal' : o.kind, title: KIND_RU[o.kind] || o.kind, plates, author: o.author,
+      src: 'group', at: o.at, id: o.id, type: 'vehicle', kind: o.portal ? 'portal' : o.kind, title: KIND_RU[o.kind] || o.kind, plates, author: o.author, email: o.email || null,
       text: o.text, portal: o.portal, money: { revenue: o.revenue, prepaid: o.prepaid, deposit: o.deposit, returned: o.out, received: o.moneyIn },
       method: o.cash ? 'cash' : o.transfer ? 'transfer' : null, status: st?.status || (rec ? 'only_group' : 'no_report'), row: st?.row || plates.join(' + ')
     });
@@ -443,7 +445,7 @@ export function moneyJournal(day, now = Date.now()) {
   }
   for (const e of portalExpensesBetween(a, b)) {
     const it = { src: 'group', at: new Date(e.at).toISOString(), id: null, type: 'expense', title: 'Чек (＋ Операция)', portal: true, plates: e.plate ? [digits(e.plate)] : [],
-      author: e.by, text: e.text, category: String(e.text || '').split(' — ')[0] || null, thb: round(e.thb), status: null };
+      author: e.by, email: e.email || null, text: e.text, category: String(e.text || '').split(' — ')[0] || null, thb: round(e.thb), status: null };
     group.push(it);
     groupExpenses.push(it);
   }
@@ -516,6 +518,24 @@ export function moneyJournal(day, now = Date.now()) {
     report: r && data ? reportOf(r, data, accountantFigures(data, rates).sum) : null, feed, rows,
     counts: { group: group.length, acc: acc.length, diff: [...group, ...acc].filter((x) => ['diff', 'only_acc', 'only_group', 'typo'].includes(x.status)).length }
   };
+}
+
+/** Дни [from, to], за которые есть разобранный отчёт бухгалтера */
+export const reportDaysBetween = (from, to) => q.reportDays.all(from, to).map((r) => r.day);
+
+/**
+ * Касса по последнему отчёту бухгалтера: баты на конец дня и валюта в сейфе — по курсу сейчас.
+ * { day, thb, foreign: [{ currency, amount, rate, thb }], total } или null
+ */
+export function latestVault() {
+  const r = q.lastReport.get();
+  if (!r) return null;
+  const data = JSON.parse(r.data || '{}');
+  const { rates } = currentRates();
+  const thb = round(data.totals?.closingThb);
+  const foreign = (data.foreignCash || []).filter((f) => f && f.amount > 0 && f.currency && f.currency !== 'THB')
+    .map((f) => ({ currency: f.currency, amount: f.amount, rate: rates[f.currency] || null, thb: rates[f.currency] ? round(f.amount * rates[f.currency]) : null }));
+  return { day: r.day, at: r.ts, thb, foreign, total: thb + foreign.reduce((t, f) => t + (f.thb || 0), 0) };
 }
 
 /** Последние сообщения группы (для журнала бота): что пришло и что с ним стало */

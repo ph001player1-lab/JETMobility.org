@@ -494,7 +494,7 @@ export function moneyByDay({ from, to }, now = Date.now()) {
     d.depositsOut += m.moneyOut;
     d.ops.push({ id: row.id, at: isoOf(row.at), kind: row.kind, plates: m.plates.map((x) => x.plate), revenue: round(m.revenue), prepaid: round(prepaid),
       deposit: round(m.deposit), out: round(m.moneyOut), moneyIn: round(m.moneyIn), cash: Boolean(m.cashLike), transfer: Boolean(m.transferLike),
-      portal: Boolean(row.portal), author: row.author_name || row.author || null, text: String(row.text || '').slice(0, 600) });
+      portal: Boolean(row.portal), author: row.author_name || row.author || null, email: row.email || null, text: String(row.text || '').slice(0, 600) });
   }
   const cashMeta = cashbookMeta();
   const notes = groupCashNotes(rates, start, end);
