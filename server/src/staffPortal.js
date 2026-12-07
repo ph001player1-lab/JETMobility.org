@@ -45,7 +45,8 @@ import { findStaff, normalizeEmail, isValidEmail, adminList, isAdminEmail } from
 import { mailEnabled, sendMail } from './mail.js';
 import { getWsSnapshot, wsSyncStatus } from './ws/sync.js';
 import { getFleet, sheetsEnabled, plateKey, invalidateFleet, getPortalSnapshot } from './fleet.js';
-import { tariffOn, quotePlate } from './pricing.js';
+import { tariffOn, quoteDetail } from './pricing.js';
+import { addDaysIso } from './util.js';
 import { priceActive, priceView, applyChanges, revertChange, PriceError } from './price.js';
 import { runImport, ImportError } from './priceImport.js';
 import { todayIso } from './dates.js';
@@ -826,13 +827,20 @@ async function priceQuote(staff, req, res, url) {
   needAny(staff, ['price.view']);
   const model = String(url.searchParams.get('model') || '');
   const from = String(url.searchParams.get('from') || '');
-  const to = String(url.searchParams.get('to') || '');
+  // «С 20.01 на 14 дней» — возврат 03.02 (к оплате 15 суток: день выдачи и день возврата)
+  const n = Number(url.searchParams.get('days'));
+  const to = Number.isInteger(n) && n >= 1 && n <= 365 && /^\d{4}-\d{2}-\d{2}$/.test(from) ? addDaysIso(from, n) : String(url.searchParams.get('to') || '');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || to <= from) throw new HttpError(400, 'bad_dates');
   const { units, pricing } = await getFleet();
   const quotes = units.filter((u) => u.model === model)
-    .map((u) => quotePlate(pricing, plateKey(u.plate), from, to)).filter(Boolean)
+    .map((u) => quoteDetail(pricing, plateKey(u.plate), from, to)).filter(Boolean)
     .sort((a, b) => a.total - b.total);
-  sendJson(res, 200, { model, from, to, days: Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1, quote: quotes[0] || null });
+  const q = quotes[0] || null;
+  sendJson(res, 200, {
+    model, from, to, days: Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1,
+    quote: q ? { perDay: q.perDay, total: q.total, deposit: q.deposit } : null,
+    tier: q ? q.tier : null, parts: q ? q.parts : []
+  });
 }
 
 /* ------------------------------------------- Заявки: работа из портала */

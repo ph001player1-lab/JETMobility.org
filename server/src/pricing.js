@@ -110,29 +110,45 @@ export function seasonFor(pricing, isoDate) {
 
 
 /**
- * Точная стоимость аренды единицы (госномер — только цифры) на даты с from
- * по to включительно — все дни по календарю (с 28 по 30 — 3 суток):
- * { perDay, total, deposit } или null, если для какого-то дня нет
- * проверенного сезона или цены.
+ * Расчёт аренды единицы (госномер — только цифры) на даты с from по to включительно —
+ * все дни по календарю (с 28 по 30 — 3 суток). Ступень цены — по всей длине аренды,
+ * цена каждого дня — по его сезону; залог — по сезону дня выдачи.
+ * { days, tier, total, perDay, deposit, parts: [{ seasonId, season, from, to, days, price, sum }] }
+ * или null, если для какого-то дня нет проверенного сезона или цены.
  */
-export function quotePlate(pricing, plate, from, to) {
+export function quoteDetail(pricing, plate, from, to) {
   if (!pricing || !plate) return null;
   const days = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
   if (!(days >= 1)) return null;
   const tier = tierIndex(days);
 
-  let total = 0;
+  const parts = [];
   let deposit = null;
   for (let i = 0; i < days; i++) {
-    const season = seasonFor(pricing, addDays(from, i));
+    const day = addDays(from, i);
+    const season = seasonFor(pricing, day);
     if (!season?.verified) return null;
     const entry = pricing.prices.get(season.sheet)?.get(plate);
     const price = entry?.tiers[tier];
     if (!price || entry.suspicious) return null;
     if (i === 0) deposit = entry.deposit;
-    total += price;
+    const last = parts[parts.length - 1];
+    if (last && last.sheet === season.sheet && last.price === price) {
+      last.to = day;
+      last.days += 1;
+    } else {
+      parts.push({ sheet: season.sheet, seasonId: season.id ?? null, season: season.name, from: day, to: day, days: 1, price });
+    }
   }
-  return { perDay: Math.round(total / days), total, deposit };
+  const out = parts.map(({ sheet, ...p }) => ({ ...p, sum: p.days * p.price }));
+  const total = out.reduce((a, p) => a + p.sum, 0);
+  return { days, tier, total, perDay: Math.round(total / days), deposit, parts: out };
+}
+
+/** Точная стоимость аренды: { perDay, total, deposit } или null (см. quoteDetail) */
+export function quotePlate(pricing, plate, from, to) {
+  const q = quoteDetail(pricing, plate, from, to);
+  return q ? { perDay: q.perDay, total: q.total, deposit: q.deposit } : null;
 }
 
 /** Тариф единицы на дату (для сотрудников): сезон, проверен ли, цены по ступеням */

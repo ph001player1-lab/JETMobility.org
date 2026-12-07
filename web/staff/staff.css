@@ -1274,12 +1274,62 @@ li.fin-j--bad { border-radius: 8px; padding: 6px 8px; }
 .pr-savebar.is-on { display: flex; }
 .pr-savebar span { margin-right: auto; font-weight: 600; }
 @media (min-width: 860px) { .pr-savebar { bottom: 12px; } }
-.pr-lower { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
-@media (max-width: 860px) { .pr-lower { grid-template-columns: minmax(0, 1fr); } }
 .pr-calc, .pr-history { display: grid; gap: 10px; padding: 14px 16px; }
 .pr-calc h3, .pr-history h3 { margin: 0; font-size: 17px; }
-.pr-calc__form { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; align-items: end; }
-.pr-calc__res { margin: 0; font-size: 15px; }
+/* Калькулятор: ввод, итог, полоса сезонов, ступени, таблица, календарь */
+.pr-calc__form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.3fr) minmax(0, 1.2fr) minmax(0, 1.3fr); gap: 8px 10px; align-items: end; }
+.pr-calc__days { display: grid; grid-template-columns: 40px minmax(0, 1fr) 40px; gap: 4px; }
+.pr-calc__days .btn { padding: 0; min-height: 40px; font-size: 18px; }
+.pr-calc__days .search { text-align: center; font-variant-numeric: tabular-nums; }
+.pr-calc__quick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }
+.pr-calc__quick .btn[aria-pressed="true"] { border-color: var(--brand); color: var(--brand); font-weight: 700; }
+.pr-calc__out { display: grid; gap: 12px; }
+.pr-calc__out p { margin: 0; }
+.pr-calc__total { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; }
+.pr-calc__total b { font-size: clamp(30px, 5vw, 40px); line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.pr-calc__total span { white-space: nowrap; font-size: 15px; }
+.pr-calc__calbtn { margin-left: auto; align-self: center; width: 44px; height: 44px; padding: 0; display: grid; place-items: center; }
+.pr-calc__calbtn[aria-pressed="true"] { border-color: var(--brand); color: var(--brand); background: color-mix(in srgb, var(--brand) 12%, transparent); }
+.pr-calc__strip { display: flex; height: 52px; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); }
+.pr-calc__seg { display: grid; align-content: center; min-width: 76px; padding: 0 8px; font-size: 12px; line-height: 1.25; white-space: nowrap; overflow: hidden; border-right: 2px solid var(--surface); }
+.pr-calc__seg:last-child { border-right: 0; }
+.pr-calc__seg b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+.pr-calc__ruler { position: relative; height: 28px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pr-calc__ruler i { position: absolute; top: 0; width: 1px; height: 6px; background: var(--line); }
+.pr-calc__ruler i.is-big { height: 11px; background: var(--muted); }
+.pr-calc__ruler span { position: absolute; top: 12px; transform: translateX(-50%); white-space: nowrap; }
+.pr-calc__ruler span.is-l { transform: none; }
+.pr-calc__ruler span.is-r { transform: translateX(-100%); }
+.pr-calc__tierbox { display: grid; gap: 6px; }
+.pr-calc__tiers { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.pr-calc__tiers div { border: 1px solid var(--line); border-radius: 8px; padding: 5px 2px; text-align: center; font-size: 13px; color: var(--muted); }
+.pr-calc__tiers div.is-on { border: 2px solid var(--brand); color: var(--text); font-weight: 700; background: color-mix(in srgb, var(--brand) 10%, transparent); }
+.pr-calc__tablewrap { overflow-x: auto; }
+.pr-calc__table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.pr-calc__table th, .pr-calc__table td { padding: 7px 6px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pr-calc__table th { font-size: 12px; color: var(--muted); font-weight: 600; }
+.pr-calc__table th:first-child, .pr-calc__table td:first-child { text-align: left; }
+.pr-calc__table td small { display: block; color: var(--muted); font-size: 12px; }
+.pr-calc__table tfoot td { font-weight: 700; border-bottom: 0; }
+.pr-calc__table td.is-formula { white-space: normal; }
+.pr-calc__dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+.pr-calc__dep { font-size: 14px; }
+.pr-cal { display: grid; gap: 6px; }
+.pr-cal__months { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.pr-cal__month h4 { margin: 0 0 4px; font-size: 14px; text-transform: capitalize; }
+.pr-cal__grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.pr-cal__wd { font-size: 11px; color: var(--muted); text-align: center; }
+.pr-cal__day { min-height: 38px; border-radius: 6px; padding: 2px 1px; text-align: center; font-size: 12px; line-height: 1.15; color: var(--muted); background: var(--surface-2); }
+.pr-cal__day.is-in { font-weight: 700; }
+.pr-cal__day.is-in small { display: block; font-weight: 500; font-size: 10px; font-variant-numeric: tabular-nums; }
+.pr-cal__day.is-edge { outline: 2px solid var(--text); outline-offset: -2px; }
+.pr-cal__day.is-empty { background: none; }
+@media (max-width: 700px) {
+  .pr-calc__form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .pr-calc__model { grid-column: 1 / -1; }
+  .pr-calc__seg { min-width: 64px; padding: 0 5px; }
+  .pr-calc__tiers div { font-size: 12px; }
+}
 .pr-history ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 14px; max-height: 320px; overflow: auto; }
 .pr-history li { display: grid; gap: 2px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .pr-history li:last-child { padding-bottom: 0; border-bottom: 0; }
@@ -1297,6 +1347,7 @@ li.fin-j--bad { border-radius: 8px; padding: 6px 8px; }
 .pr-sd__period .search { width: 90px; }
 .pr-danger { color: var(--rent); }
 .pr-calc__form .search { min-width: 0; width: 100%; }
+.pr-history { margin-top: 4px; }
 @media (max-width: 600px) {
   .pr-table th.pr-model { min-width: 150px; }
   .pr-table table { font-size: 13px; }

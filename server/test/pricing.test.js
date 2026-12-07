@@ -1,7 +1,7 @@
 // Цены: разбор прайса, ступени по длине аренды, сезоны (в том числе через Новый год), итог за даты
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePrice, parseDayMonth, plateFromName, hasTypo, tierIndex, buildPricing, seasonFor, quotePlate } from '../src/pricing.js';
+import { parsePrice, parseDayMonth, plateFromName, hasTypo, tierIndex, buildPricing, seasonFor, quotePlate, quoteDetail } from '../src/pricing.js';
 
 test('parsePrice: пробелы, запятые, знак бата', () => {
   assert.equal(parsePrice('1 200'), 1200);
@@ -73,6 +73,19 @@ test('quotePlate: один день, ступень по длине, залог'
 test('quotePlate: аренда на стыке сезонов — каждый день по своему сезону, ступень по всей длине', () => {
   // 18 и 19 декабря — низкий (280), 20–22 — высокий (380); 5 дней — ступень 3–6
   assert.deepEqual(quotePlate(pricing, '1124', '2026-12-18', '2026-12-22'), { perDay: 340, total: 1700, deposit: 3000 });
+});
+
+test('quoteDetail: разбивка по сезонам для калькулятора', () => {
+  const q = quoteDetail(pricing, '1124', '2026-12-18', '2026-12-22');
+  assert.equal(q.days, 5);
+  assert.equal(q.tier, 1);
+  assert.equal(q.total, 1700);
+  assert.equal(q.deposit, 3000);
+  assert.deepEqual(q.parts.map((p) => [p.season, p.from, p.to, p.days, p.price, p.sum]), [
+    ['Низкий', '2026-12-18', '2026-12-19', 2, 280, 560],
+    ['Высокий', '2026-12-20', '2026-12-22', 3, 380, 1140]
+  ]);
+  assert.equal(quoteDetail(pricing, '2233', '2026-06-10', '2026-06-12'), null);
 });
 
 test('quotePlate: нет точной цены — null (клиенту «от», сумму назовёт менеджер)', () => {
