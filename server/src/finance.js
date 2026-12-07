@@ -517,6 +517,27 @@ export function cashNotesBetween(a, b) {
     .map((n) => ({ id: n.id, at: isoOf(n.at), type: n.type, thb: round(n.thb), text: n.text, plate: n.plate, category: n.category ? CATEGORY_LABEL[n.category] : null, author: n.author_name || n.author || null }));
 }
 
+/**
+ * Для «Закрытия дня»: сообщения «Expense:» и «Cash handover:» за [a, b) по заданному курсу
+ * (курс дня сохраняется при закрытии — суммы в валюте не «плывут»). categoryKey — ключ статьи.
+ */
+export function cashNotesAt(a, b, rates) {
+  return groupCashNotes(rates, a, b).filter((n) => n.at >= a && n.at < b)
+    .map((n) => ({ id: n.id, at: isoOf(n.at), type: n.type, thb: round(n.thb), text: n.text, plate: n.plate, categoryKey: n.category || null, inCash: n.inCash, to: n.to, author: n.author_name || n.author || null }));
+}
+
+/** Строки денег — отчёты группы и деньги портала — с fromMs до untilMs, по времени (для «Закрытия дня») */
+export function moneyRowsBetween(fromMs, untilMs) {
+  return [...withoutRepeats(db.raw.prepare(`
+    SELECT id, ts, kind, author, author_name, text, data FROM wa_messages
+    WHERE kind IN (${MONEY_KINDS.map(() => '?').join(',')}) AND status != 'ignored' AND ts >= ? AND ts < ? AND instr(COALESCE(text, ''), '[portal ') = 0
+    ORDER BY ts`).all(...MONEY_KINDS, isoOf(fromMs), isoOf(untilMs))),
+  ...portalMoneyRows().filter((r) => r.at >= fromMs && r.at < untilMs)].sort((x, y) => x.at - y.at);
+}
+
+/** Владелец (Алексей): его наличные — не касса компании */
+export const isOwnerName = (name) => /alex|алекс|boss|kokon|owner|владел/i.test(name || '');
+
 /* -------------------------------------------------------------- Отчёт */
 
 const bangkokIso = (ms) => new Date(ms + BANGKOK_MS).toISOString().slice(0, 10);

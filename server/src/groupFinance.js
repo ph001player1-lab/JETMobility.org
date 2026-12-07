@@ -256,6 +256,19 @@ export function ledgerSnapshot() {
   return { ready: done > 0, op: b.op, dep: b.dep, staff: b.staff, totals: b.totals };
 }
 
+/**
+ * ИИ-касса на момент untilIso (для «Закрытия дня», столбец «Группа»): наличные в офисе и у сотрудников,
+ * операционные и залоги. null — если ИИ читает группу позже этого дня или ещё ничего не разобрал.
+ */
+export function ledgerAt(untilIso) {
+  if (String(untilIso) <= since()) return null;
+  const done = q.counts.all(since()).find((c) => c.status === 'done')?.n || 0;
+  if (!done) return null;
+  const staffNames = activeStaff().map((s) => s.name).filter((n) => /\p{L}/u.test(n || ''));
+  const b = balancesOf(allMoves(staffNames, currentRates().rates).filter((it) => String(it.at) < untilIso));
+  return { op: b.totals.op, dep: b.totals.dep, total: b.totals.op + b.totals.dep };
+}
+
 const accLabel = (a) => (a.type === 'staff' ? a.name || 'сотрудник' : ACC_RU[a.type] || a.type);
 
 /** GET /api/staff/finance/ai-log?from=YYYY-MM-DD&to=YYYY-MM-DD */

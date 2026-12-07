@@ -523,6 +523,28 @@ export function moneyJournal(day, now = Date.now()) {
 /** Дни [from, to], за которые есть разобранный отчёт бухгалтера */
 export const reportDaysBetween = (from, to) => q.reportDays.all(from, to).map((r) => r.day);
 
+/** Последний разобранный отчёт бухгалтера за день: { id, at, author, data } или null (для «Закрытия дня») */
+export function reportOfDay(day) {
+  const list = q.inDays.all(day, day);
+  const r = list[list.length - 1];
+  if (!r) return null;
+  let data = {};
+  try { data = JSON.parse(r.data || '{}') || {}; } catch { /* битый разбор */ }
+  return { id: r.id, at: r.ts, author: r.author_name || (r.author ? `+${r.author}` : null) || r.by, data };
+}
+
+/** Отчёты бухгалтера по дням [from, to] — последний за день: [{ day, data }] (залоги для «Закрытия дня») */
+export function reportsBetween(from, to) {
+  const byDay = new Map();
+  for (const r of q.inDays.all(from, to)) byDay.set(r.day, r);
+  return [...byDay.values()].map((r) => {
+    let data = {};
+    try { data = JSON.parse(r.data || '{}') || {}; } catch { /* битый разбор */ }
+    return { day: r.day, data };
+  });
+}
+
+
 /**
  * Касса по последнему отчёту бухгалтера: баты на конец дня и валюта в сейфе — по курсу сейчас.
  * { day, thb, foreign: [{ currency, amount, rate, thb }], total } или null

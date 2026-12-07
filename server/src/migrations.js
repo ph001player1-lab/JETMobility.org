@@ -1318,6 +1318,35 @@ function kbDeliveryOneWay(db) {
     .run('Доставка по Пхукету — 500 ฿ в одну сторону: привезти технику вам или забрать её у вас в конце аренды.', JSON.stringify(tr), new Date().toISOString(), row.id);
 }
 
+/**
+ * Миграция 18: «Закрытие дня» бухгалтера. fin_close — принятые цифры дня ('2026-12-04') или
+ * итоги закрытого месяца ('2026-12'); fin_close_log — кто закрыл, исправил, закрыл или открыл месяц.
+ */
+function finClose(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS fin_close (
+      key      TEXT PRIMARY KEY,
+      data     TEXT NOT NULL,
+      comment  TEXT,
+      by_email TEXT,
+      by_name  TEXT,
+      at       TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS fin_close_log (
+      id       INTEGER PRIMARY KEY AUTOINCREMENT,
+      key      TEXT NOT NULL,
+      action   TEXT NOT NULL,
+      before   TEXT,
+      after    TEXT,
+      comment  TEXT,
+      by_email TEXT,
+      by_name  TEXT,
+      at       TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS fin_close_log_key ON fin_close_log (key, id);
+  `);
+}
+
 export const MIGRATIONS = [
   { version: 1, name: 'схема на декабрь 2026', up: schema2026 },
   { version: 2, name: 'индексы по времени для игры', up: gameTimeIndexes },
@@ -1335,7 +1364,8 @@ export const MIGRATIONS = [
   { version: 14, name: 'ответ клиенту не нужен', up: chatNoReply },
   { version: 15, name: 'сверка с бухгалтером: отметки «сверено»', up: finChecks },
   { version: 16, name: 'база знаний для ботов и сайта', up: knowledgeBase },
-  { version: 17, name: 'доставка 500 ฿ в одну сторону', up: kbDeliveryOneWay }
+  { version: 17, name: 'доставка 500 ฿ в одну сторону', up: kbDeliveryOneWay },
+  { version: 18, name: 'закрытие дня бухгалтера', up: finClose }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

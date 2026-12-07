@@ -75,6 +75,7 @@ import { gameDesk, gameLayoutSave, gameLayoutRole } from './gameDesk.js';
 import { financeAiLog, financeAiIgnore, financeAiRetry } from './groupFinance.js';
 import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored as finIgnore, finMessages, parsing as finParsing, moneyJournal, latestVault, reportDaysBetween } from './finbot.js';
 import { canCheck, checksBetween, checkedDaysOf, getCheck, setCheck, nextMonth, CheckError } from './finChecks.js';
+import { dayClose, closeDay, setMonthClose, closesBetween, CloseError } from './finClose.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, directRequest, handoverRequest, handoverTeam, notesOf, WorkError } from './requestWork.js';
 import { directAll } from './requestDirect.js';
@@ -997,7 +998,7 @@ async function finReconRoute(staff, req, res, url) {
   }
   sendJson(res, 200, {
     from, to, today, ...reconcile({ from, to }), parsing: finParsing(), canManage: manage, canCheck: canCheck(staff),
-    checks: checksBetween(from, to), months, acc, vault: latestVault(),
+    checks: checksBetween(from, to), closes: closesBetween(from, to), months, acc, vault: latestVault(),
     group: observerStatus().financeGroupSubject || null,
     messages: manage ? finMessages(30) : []
   });
@@ -1028,6 +1029,41 @@ async function finCheckRoute(staff, req, res) {
     if (err instanceof CheckError) throw new HttpError(400, err.code);
     throw err;
   }
+}
+
+/** Ошибки «Закрытия дня» → 400 (с полем или днями) */
+function closeCall(fn) {
+  try {
+    return fn();
+  } catch (err) {
+    if (!(err instanceof CloseError)) throw err;
+    const status = err.code === 'check_not_allowed' || err.code === 'owner_only' ? 403 : 400;
+    const e = new HttpError(status, err.code);
+    if (err.field || err.days) e.detail = err.field || err.days.join(', ');
+    throw e;
+  }
+}
+
+/** GET /api/staff/finance/close?day= — «Закрытие дня»: три источника, залоги, переводы, принятое, история */
+async function finCloseGet(staff, req, res, url) {
+  needAny(staff, ['finance.view']);
+  const today = todayIso();
+  const day = isDayStr(url.searchParams.get('day')) && url.searchParams.get('day') <= today ? url.searchParams.get('day') : today;
+  sendJson(res, 200, closeCall(() => dayClose(day, staff)));
+}
+
+/** POST /api/staff/finance/close { day, picks, values, owner, comment } — закрыть день или исправить закрытый */
+async function finClosePost(staff, req, res) {
+  needAny(staff, ['finance.view']);
+  const body = await readJson(req);
+  sendJson(res, 200, closeCall(() => closeDay(body, staff)));
+}
+
+/** POST /api/staff/finance/close/month { month, close, comment } — закрыть месяц (или открыть — владелец, админ) */
+async function finCloseMonth(staff, req, res) {
+  needAny(staff, ['finance.view']);
+  const body = await readJson(req);
+  sendJson(res, 200, { month: closeCall(() => setMonthClose(body, staff)) });
 }
 
 /** GET /api/staff/finance/now — кассы и прибыль сейчас (как в игре) */
@@ -1417,6 +1453,9 @@ const ROUTES = {
   'GET /api/staff/finance/journal': signedIn(finJournalRoute),
   'GET /api/staff/finance/now': signedIn(finNowRoute),
   'POST /api/staff/finance/check': signedIn(finCheckRoute),
+  'GET /api/staff/finance/close': signedIn(finCloseGet),
+  'POST /api/staff/finance/close': signedIn(finClosePost),
+  'POST /api/staff/finance/close/month': signedIn(finCloseMonth),
   'GET /api/staff/finance/recon/file': signedIn(finReconFile),
   'POST /api/staff/finance/recon/upload': signedIn(finReconUpload),
   'POST /api/staff/finance/recon/reparse': signedIn(finReconReparse),
@@ -1552,7 +1591,7 @@ const DEV_STAFF = { email: 'developer@diag', name: 'Developer (read-only)', role
 export const DEV_PATHS = ['/fleet', '/fleet/payments', '/deals', '/deal', '/deals/find', '/dashboard', '/requests', '/finance', '/finance/ai-log', '/journal', '/journal/reconcile',
   '/journal/timesheet', '/crm', '/crm/client', '/tickets', '/ops', '/ops/one', '/ops/bookings', '/expenses', '/game/state', '/game/log', '/game/desk',
   '/price', '/price/quote', '/server', '/server/status', '/metrics', '/scheme', '/wabot', '/wa', '/docs', '/docs/one', '/marketing', '/marketing/details',
-  '/discounts', '/models', '/site-contacts', '/kb', '/parkings', '/finance/recon', '/finance/journal', '/finance/now'];
+  '/discounts', '/models', '/site-contacts', '/kb', '/parkings', '/finance/recon', '/finance/journal', '/finance/now', '/finance/close'];
 
 /** GET-запрос портала от имени «разработчика»: { status, body } (JSON как у портала) */
 export async function developerGet(pathname, params) {

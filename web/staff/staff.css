@@ -1000,6 +1000,53 @@ li.fin-j--bad { border-radius: 8px; padding: 6px 8px; }
 .fin-done { color: var(--free); }
 .fin-month { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--line); font-size: 14px; }
 .fin-rc__manage { margin-top: 12px; }
+/* «Закрытие дня»: три цифры × три источника (отчёт, группа, портал), выбор бухгалтера */
+.fin-cl { margin: 14px 0 0; padding: 12px 14px; border-radius: 12px; background: var(--surface-2); }
+.fin-cl .fin-rc__h { margin-top: 0; }
+.fin-cl__st { margin: 0 0 6px; }
+.fin-cl__grid { display: grid; gap: 6px; margin: 8px 0 10px; }
+.fin-cl__row { display: grid; grid-template-columns: minmax(130px, 1.25fr) repeat(3, minmax(0, 1fr)) minmax(150px, 1.25fr); gap: 6px; align-items: stretch; }
+.fin-cl__head { font-size: 12px; font-weight: 700; color: var(--muted); align-items: end; }
+.fin-cl__lbl, .fin-cl__res { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; }
+.fin-cl__lbl small, .fin-cl__res small, .fin-cl__v small { font-size: 12px; color: var(--muted); }
+.fin-cl__res .fin-cl__own { width: 100%; max-width: 180px; }
+.fin-cl__n { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 6px; border-radius: 50%; background: var(--text); color: var(--surface); font-size: 12px; }
+.fin-cl__c { display: flex; flex-direction: column; min-width: 0; }
+.fin-cl__src { display: none; font-size: 11px; color: var(--muted); }
+.fin-cl__dot { display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; vertical-align: 1px; }
+.fin-cl__dot--r { background: #7c3aed; }
+.fin-cl__dot--g { background: #16a34a; }
+.fin-cl__dot--p { background: #2563eb; }
+.fin-cl__v { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 2px; min-height: 48px; padding: 6px 9px; border-radius: 9px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--text); font: inherit; text-align: left; overflow-wrap: anywhere; }
+button.fin-cl__v { cursor: pointer; }
+button.fin-cl__v:disabled { cursor: default; }
+.fin-cl__v.is-diff { border-color: var(--reserve); }
+.fin-cl__v.is-pick { border: 2px solid var(--free); background: var(--free-bg); }
+.fin-cl__v--none { background: transparent; border-style: dashed; color: var(--muted); }
+.fin-cl__sec { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 6px; padding: 8px 0 2px; border-top: 1px solid var(--line); }
+.fin-cl__sec small { width: 100%; }
+.fin-cl__owner { display: grid; gap: 6px; margin: 6px 0 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); }
+.fin-cl__ownerrow { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.fin-cl__ownerf { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.fin-cl__ownerf input { width: 120px; }
+.fin-cl__calc { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+.fin-cl__calc > div { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); min-width: 0; }
+.fin-cl__calc small { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.fin-cl__k { font-size: 13px; font-weight: 700; }
+.fin-cl__k .pill { font-style: normal; font-weight: 400; }
+.fin-cl__big { font-size: 18px; }
+.fin-cl--closed .fin-cl__v.is-pick { border-color: var(--free); }
+.fin-cl__mt { margin-top: 8px; }
+@media (max-width: 640px) {
+  .fin-cl { padding: 10px; }
+  .fin-cl__head { display: none; }
+  .fin-cl__row { grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .fin-cl__lbl, .fin-cl__res { grid-column: 1 / -1; }
+  .fin-cl__src { display: block; }
+  .fin-cl__v { min-height: 44px; padding: 5px 7px; }
+  .fin-cl__v b { font-size: 14px; }
+}
 .fin-rest__title { margin: 22px 0 8px; font-size: 18px; }
 @media (max-width: 640px) {
   .fin-strip { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); }
