@@ -105,6 +105,8 @@
   const ALL_TABS = ['cabinet', 'invest', 'overview', 'fleet', 'price', 'journal', 'calendar', 'requests', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'bots', 'scheme', 'server', 'settings', 'access', 'tickets'];
   // Внизу на телефоне помещается 6 кнопок; если вкладок больше — последние уходят в «Ещё»
   const BOTTOM_MAX = 6;
+  // Главные кнопки внизу по роли — первыми (остальные по общему порядку, лишние — в «Ещё»)
+  const BOTTOM_FIRST = { manager: ['requests', 'overview', 'price', 'crm'] };
   // Вкладка видна, если у роли есть хотя бы одно из этих прав (настраивает админ на вкладке «Доступы»)
   const TAB_PERMISSION = {
     overview: ['overview.view'], fleet: ['fleet.view'], price: ['price.view'], calendar: ['calendar.view'], requests: ['requests.view'],
@@ -200,7 +202,8 @@
     calDays: 14,
     reqFilter: 'all',
     // Заявки: список или доска по этапам; «мои» — только взятые мной
-    reqView: (() => { try { return localStorage.getItem('jr_req_view') === 'board' ? 'board' : 'list'; } catch { return 'list'; } })(),
+    // Заявки по умолчанию — доской (новый ключ: прежний выбор «списком» не мешает); выбор списка запоминается
+    reqView: (() => { try { return localStorage.getItem('jr_req_view2') === 'list' ? 'list' : 'board'; } catch { return 'board'; } })(),
     reqMine: false,
     expanded: new Set(),
     loginEmail: '',
@@ -732,7 +735,9 @@
     } else {
       // «Ошибки и предложения» всегда внизу (перед «Ещё») — цветной значок на виду
       const pinned = list.filter((tab) => tab.id === 'tickets');
-      const others = list.filter((tab) => tab.id !== 'tickets');
+      const first = BOTTOM_FIRST[state.user?.role] || [];
+      const rank = (tab) => (first.includes(tab.id) ? first.indexOf(tab.id) : first.length);
+      const others = list.filter((tab) => tab.id !== 'tickets').sort((a, b) => rank(a) - rank(b));
       const main = [...others.slice(0, BOTTOM_MAX - 1 - pinned.length), ...pinned];
       const rest = others.slice(main.length - pinned.length);
       const inRest = rest.some((tab) => tab.id === state.tab);
@@ -3448,7 +3453,7 @@
       const rqView = event.target.closest('[data-rq-view]');
       if (rqView) {
         state.reqView = rqView.dataset.rqView === 'board' ? 'board' : 'list';
-        try { localStorage.setItem('jr_req_view', state.reqView); } catch { /* хранилище недоступно */ }
+        try { localStorage.setItem('jr_req_view2', state.reqView); } catch { /* хранилище недоступно */ }
         return render();
       }
       if (event.target.closest('[data-rq-mine]')) { state.reqMine = !state.reqMine; return render(); }
