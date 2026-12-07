@@ -1567,7 +1567,8 @@ function assignHomes() {
   });
   (groups.service || []).forEach((a, i) => { a.home = { p: i === 0 ? [12.55, 22.45] : [14.7, 24.0 - i * 0.55], pose: 'stand', face: 1 }; });
   (groups.marketing || []).forEach((a, i) => { a.home = { p: [31.4, 26.5 + i * 0.4], pose: 'megaphone', face: 1 }; });
-  (groups.delivery || []).forEach((a, i) => { a.home = { p: [31.4, 20.9 + i * 0.35], pose: 'stand', face: -1 }; });
+  // выдача и приём — в офисе, у шкафа с документами (между столами менеджеров и стойкой финансов); у будки никого не держим
+  (groups.delivery || []).forEach((a, i) => { a.home = { p: [20.3 + (i % 2) * 0.6, 11.4 + Math.floor(i / 2) * 0.55], pose: 'stand', face: -1 }; });
 }
 // Скутер сотрудника: на работе — на стоянке сотрудников, вне смены — у его дома на острове
 function staffBike(a) {
@@ -2193,6 +2194,7 @@ function mechRoutine(a, m) {
 /* --- давно без действий в портале, но есть задачи: у своего места, иногда кофе и курилка с коллегами,
  * иногда проходит по парковке или по офису и возвращается. Просто жизнь на карте: в «Команде» статус не меняется --- */
 const IDLE_MODES = ['wait', 'away'];
+const PLAN_MS = 60 * 60000;   // выдача или возврат по плану ближе часа — задача у выдачи и приёма
 function hangRoutine(a) {
   if (a.hangNext === undefined) a.hangNext = S.gt + rnd(8, 20);
   if (S.gt < a.hangNext || !animOn('pause')) return;
@@ -3201,6 +3203,13 @@ function updateWorld(dt) {
   for (const r of REQ) for (const a of ms) a.tasks.push({ kind: 'req', id: r.id, icon: CH_ICON[r.channel] || '📨', what: `${trRu('Заявка')} ${CH_RU[r.channel] || r.channel}${r.what ? `: ${r.what}` : ''}`, at: r.at, late: nowMs() - Date.parse(r.at) > 20 * 60000 });
   const mechs = staffList().filter((a) => a.role === 'service' && a.present);
   for (const v of VEH) if (v.status === 'service' && !v.staffOf) for (const a of mechs) a.tasks.push({ kind: 'svc', icon: '🔧', what: `${v.model} (${v.plate})`, late: false });
+  // выдача или возврат по плану в ближайший час — у всех, кто выдаёт и принимает (на месте)
+  const dlv = staffList().filter((a) => a.role === 'delivery' && a.present);
+  for (const v of VEH) {
+    const pl = v.data && v.data.plan;
+    if (!pl || v.staffOf || Math.abs(Date.parse(pl.at) - nowMs()) > PLAN_MS) continue;
+    for (const a of dlv) a.tasks.push({ kind: 'plan', icon: pl.kind === 'pickup' ? '🔑' : '↩️', what: `${pl.kind === 'pickup' ? trRu('выдача') : trRu('возврат')} ${hm(pl.at)} · ${v.model}${v.plate ? ` (${v.plate})` : ''}`, late: false });
+  }
   for (const a of PEOPLE.slice()) updatePerson(a, t);
   if (!firstSync && S.rt - (S.fixT || 0) > 3) { S.fixT = S.rt; reconcileVehicles(); }
   // заявка ждёт дольше 20 минут — тревога над всеми, у кого она в очереди (один раз на заявку)
@@ -4055,7 +4064,7 @@ function cardHtml(sel) {
     <dt>${trRu('Очередь')}</dt><dd>${e.tasks.length || trRu('пусто')}</dd>
     ${e.kind === 'staff' && e.present ? `<dt>${trRu('Факт')}</dt><dd>${liveFacts(e).map(esc).join('<br>') || esc(trRu('портала сейчас не видно'))}</dd>` : ''}</dl>${tasks ? `<ul>${tasks}</ul>` : ''}
     ${e.kind === 'staff' && (mayGiveTask() || mayBreak(e)) ? `<div class="gm-vacts">${mayGiveTask() ? `<button type="button" class="gm-act gm-act--task" data-gm-task="${e.sid}">📝 ${trRu('Дать задачу')}</button>` : ''}${mayBreak(e) ? `<button type="button" class="gm-act" data-gm-break="${e.onBreak ? 'off' : 'on'}">${e.onBreak ? `↩️ ${trRu('Вернулся с перерыва')}` : `☕ ${trRu('Перерыв')}`}</button>` : ''}</div>` : ''}
-    <div class="gm-note2">${trRu('На смене — отметка «на месте» или любое сообщение в группе WhatsApp (и просто фото), или любое действие сегодня в портале: статусы, документы, деньги, заявки, задачи, фото техники, ответы клиентам, «＋ Операция», работа в открытом портале. Отметка «ушёл» — смена закончена. Ушёл и по факту: 2 часа без единого действия, после 19:00 — 30 минут. До 10:00 и после 19:00, если в «Настройках» задана сеть офиса, работа в портале не из сети офиса — «📱 на связи вне офиса».')}<br>${trRu('Игра показывает только факты из портала: выдачу, возврат, фото, ремонт, бронь на карте делает тот, кто это отметил. Никто не отметил — людей в сцене нет. Работает в портале с ПК — на своём месте, с телефона — ходит с телефоном по территории. 15 минут без действий — ждёт с кофе, 45 минут — «не на связи» (пляж). «☕ Перерыв» — кнопкой в своей карточке. Владелец и админ видны час после каждого своего действия.')}<br>${trRu('Есть задачи в очереди — на пляж не уходит и на диване не сидит: ждёт у своего места (механик — в сервисе, админ — в серверной), иногда пьёт кофе и курит с коллегами, гуляет по парковке и офису. На пляж — только без дел и без задач. Механик всегда в сервисе: чинит технику со статусом «в сервисе», ходит к стеллажу с инструментом и к шинам. Свободную технику не трогает.')}</div>`;
+    <div class="gm-note2">${trRu('На смене — отметка «на месте» или любое сообщение в группе WhatsApp (и просто фото), или любое действие сегодня в портале: статусы, документы, деньги, заявки, задачи, фото техники, ответы клиентам, «＋ Операция», работа в открытом портале. Отметка «ушёл» — смена закончена. Ушёл и по факту: 2 часа без единого действия, после 19:00 — 30 минут. До 10:00 и после 19:00, если в «Настройках» задана сеть офиса, работа в портале не из сети офиса — «📱 на связи вне офиса».')}<br>${trRu('Игра показывает только факты из портала: выдачу, возврат, фото, ремонт, бронь на карте делает тот, кто это отметил. Никто не отметил — людей в сцене нет. Работает в портале с ПК — на своём месте, с телефона — ходит с телефоном по территории. 15 минут без действий — ждёт с кофе, 45 минут — «не на связи» (пляж). «☕ Перерыв» — кнопкой в своей карточке. Владелец и админ видны час после каждого своего действия.')}<br>${trRu('Есть задачи в очереди — на пляж не уходит и на диване не сидит: ждёт у своего места (механик — в сервисе, админ — в серверной), иногда пьёт кофе и курит с коллегами, гуляет по парковке и офису. На пляж — только без дел и без задач. Механик всегда в сервисе: чинит технику со статусом «в сервисе», ходит к стеллажу с инструментом и к шинам. Свободную технику не трогает.')}<br>${trRu('Выдача и приём — в офисе, у шкафа с документами. Выдача или возврат по плану в ближайший час — их задача: на пляж не уходят.')}</div>`;
 }
 /* ---------- задачи (внутренние заявки) из игры ---------- */
 // Давать задачи может любой сотрудник (как «＋ Задача» в «Заявках»), кроме агента и инвестора
@@ -5917,7 +5926,7 @@ const debugState = () => ({
   bubbles: PEOPLE.filter((a) => a.bubble && a.bubble.until > S.rt).map((a) => ({ sid: a.sid || null, kind: a.kind, text: a.bubble.text })),
   anim: S.anim, labels: S.labels, anims: ANIM_LOG.slice(), queue: AQ.map((q) => ({ name: q.name, n: q.items.length })), alarms: ALARMS.map((al) => al.text),
   bot: BOT.bubble && BOT.bubble.until > S.rt ? BOT.bubble.text : null, flashes: FLASH.length, fly: FLY.length,
-  people: PEOPLE.filter((a) => a.present && !a.hidden).map((a) => ({ kind: a.kind, sid: a.sid || null, state: a.state, pose: a.pose, busy: a.busy ? a.busy.name : null, x: +a.x.toFixed(2), y: +a.y.toFixed(2), req: a.req || null })),
+  people: PEOPLE.filter((a) => a.present && !a.hidden).map((a) => ({ kind: a.kind, sid: a.sid || null, state: a.state, pose: a.pose, busy: a.busy ? a.busy.name : null, x: +a.x.toFixed(2), y: +a.y.toFixed(2), req: a.req || null, ...(a.tasks ? { tasks: a.tasks.map((t) => t.kind) } : {}) })),
   temp: VEH.filter((v) => v.temp).map((v) => ({ id: v.id, x: +v.x.toFixed(2), y: +v.y.toFixed(2) })),
   safes: { ...S.safes }, money: Boolean(finInfo),
   server: { door: SRV.hit, open: SRV.open, admin: srvAdminHere() },

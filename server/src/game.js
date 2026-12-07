@@ -387,7 +387,29 @@ function actsNow(idx, now, presence) {
 
 /* ------------------------------------------------------------ Техника */
 
+// Выдача или возврат по плану в ближайший час (или прошедший час, если ещё не сделано): бронь начинается,
+// аренда заканчивается. В игре это задача у тех, кто выдаёт и принимает: они не уходят на пляж
+const PLAN_WINDOW_MS = 60 * 60000;
+function planSoon(c, now) {
+  let best = null;
+  const segs = c.segments || [];
+  for (const s of segs) {
+    const kind = s.kind === 'reserve' ? 'pickup' : s.kind === 'rent' && !s.late ? 'return' : null;
+    if (!kind) continue;
+    const at = kind === 'pickup' ? s.from : s.to;
+    const t = Date.parse(at || '');
+    if (!Number.isFinite(t) || Math.abs(t - now) > PLAN_WINDOW_MS) continue;
+    // уже выдали — техника в аренде; уже приняли — не в аренде; аренда сразу продолжается — это не возврат
+    if (kind === 'pickup' && c.status === 'rent') continue;
+    if (kind === 'return' && (c.status !== 'rent'
+      || segs.some((o) => o !== s && !o.late && o.kind === 'rent' && Date.parse(o.from) <= t + 60000 && Date.parse(o.to) > t))) continue;
+    if (!best || t < Date.parse(best.at)) best = { kind, at };
+  }
+  return best;
+}
+
 async function fleetView() {
+  const now = Date.now();
   let snap = null;
   try { snap = await getPortalSnapshot(); } catch (err) { console.error('Game fleet failed:', err.message); }
   const list = listVehicles();
@@ -406,7 +428,8 @@ async function fleetView() {
     until: c.holder?.to || c.until || null, client: c.holder?.client || null, holderKind: c.holder?.kind || null,
     overdue: Boolean(c.overdue), needsRepair: Boolean(c.needsRepair), color: colors.get(c.vehicleId) || '',
     body: bodies.get(c.vehicleId) || bodyOf(normType(c.type), c.model || c.wsModel || '', null),
-    parking: parkingOf.get(c.vehicleId) || null
+    parking: parkingOf.get(c.vehicleId) || null,
+    plan: planSoon(c, now)
   }));
 }
 
