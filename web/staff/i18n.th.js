@@ -289,6 +289,7 @@ window.STAFF_I18N.th = {
   'login.otherEmail': 'ใช้อีเมลอื่น',
   'login.failed': 'เกิดข้อผิดพลาด กรุณาลองอีกครั้ง',
   'login.resendFailed': 'ส่งรหัสใหม่ไม่สำเร็จ',
+  'login.cookieLost': 'การเข้าสู่ระบบไม่ถูกบันทึก: เบราว์เซอร์ในโทรศัพท์นี้ไม่รับไฟล์การเข้าสู่ระบบ (คุกกี้) เปิดพอร์ทัลใน Chrome — ไม่ใช่ภายใน LINE, Facebook หรือแอปอื่น — อนุญาตคุกกี้สำหรับเว็บไซต์ในการตั้งค่าเบราว์เซอร์ แล้วเข้าสู่ระบบอีกครั้ง',
 
   'app.sections': 'เมนู',
   'app.refresh': 'รีเฟรช',
@@ -1911,6 +1912,7 @@ window.STAFF_I18N.th = {
   'ac.pushLast': 'ส่งถึงล่าสุด {time}',
   'ac.pushNone': '🔕 ยังไม่เปิดการแจ้งเตือน',
   'ac.pushFails': '⚠ ส่งไม่ถึง ({n} ครั้งติดกัน)',
+  'ac.loginTrouble': '⚠ การเข้าสู่ระบบไม่ถูกบันทึก: เบราว์เซอร์ไม่รับคุกกี้ ({browser}, {time})',
   'fleet.byGroup': 'ตามกลุ่ม: {status} · {time}',
   'jr.v.feed': 'ฟีด', 'jr.v.review': 'ต้องตรวจ', 'jr.v.timesheet': 'ลงเวลา', 'jr.v.reconcile': 'ตรวจกับ WS', 'jr.v.wa': 'WhatsApp',
   'jr.f.all': 'ธุรกรรมทั้งหมด', 'jr.f.chat': 'แชททั้งหมด', 'jr.kind.media': 'รูปภาพ', 'jr.f.booking': 'การจอง', 'jr.f.issue': 'ส่งมอบ', 'jr.f.return': 'รับคืน', 'jr.f.changed': 'เปลี่ยนรถ',

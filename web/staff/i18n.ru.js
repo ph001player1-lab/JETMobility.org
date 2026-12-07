@@ -289,6 +289,7 @@ window.STAFF_I18N.ru = {
   'login.otherEmail': 'Другая почта',
   'login.failed': 'Что-то пошло не так. Попробуйте ещё раз.',
   'login.resendFailed': 'Не удалось отправить новый код.',
+  'login.cookieLost': 'Вход не сохранился: браузер этого телефона не принял файл входа (cookie). Откройте портал в Chrome — не внутри LINE, Facebook или другого приложения, — разрешите файлы cookie для сайта в настройках браузера и войдите снова.',
 
   'app.sections': 'Разделы',
   'app.refresh': 'Обновить',
@@ -2011,6 +2012,7 @@ window.STAFF_I18N.ru = {
   'ac.pushLast': 'последнее дошло {time}',
   'ac.pushNone': '🔕 уведомления не включены',
   'ac.pushFails': '⚠ не доходят ({n} раз подряд)',
+  'ac.loginTrouble': '⚠ вход не сохраняется: браузер не принимает cookie ({browser}, {time})',
   'fleet.byGroup': 'По группе: {status} · {time}',
   'jr.v.feed': 'Лента', 'jr.v.review': 'Проверить', 'jr.v.timesheet': 'Табель', 'jr.v.reconcile': 'Сверка с WS', 'jr.v.wa': 'WhatsApp',
   'jr.f.all': 'Все операции', 'jr.f.chat': 'Весь чат', 'jr.kind.media': 'Фото', 'jr.f.booking': 'Брони', 'jr.f.issue': 'Выдачи', 'jr.f.return': 'Возвраты', 'jr.f.changed': 'Замены',

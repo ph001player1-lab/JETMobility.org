@@ -87,8 +87,14 @@
       const source = s.sourceId && (st.data.sources || []).find((x) => x.id === s.sourceId);
       if (source) parts.push(t('ac.cabinetOf', { name: source.name }));
       if (s.investorPercent !== null && s.investorPercent !== undefined) parts.push(`${t('ac.investorOf', { n: s.investorPercent })} · ${t(`ac.neg.${s.investorNegative || 'carry'}`)}`);
-      const push = s.connected && s.pushFor ? pushLine(s.push) : '';
+      const push = (s.connected && s.pushFor ? pushLine(s.push) : '') + troubleLine(s.loginTrouble);
       return parts.length || push ? `<div class="muted jr-small">${esc(parts.join(' · '))}${push}</div>` : '';
+    }
+
+    /** Вход по коду прошёл, а браузер не сохранил cookie — сотрудника тут же выкидывает из портала */
+    function troubleLine(x) {
+      if (!x) return '';
+      return ` <span class="ac-push ac-push--bad">${esc(t('ac.loginTrouble', { browser: x.browser || '?', time: ctx.dateTime(x.at) }))}</span>`;
     }
 
     /** Включены ли у сотрудника уведомления на телефоне/компьютере и доходят ли они */
@@ -107,7 +113,7 @@
       const roleOptions = (current) => `<option value="admin"${current === 'admin' ? ' selected' : ''}>👑 ${esc(t('role.admin'))}</option>`
         + d.roles.map((r) => `<option value="${esc(r.id)}"${r.id === current ? ' selected' : ''}>${esc(trRu(r.name))}</option>`).join('');
       // Главные админы — из настроек сервера (их нельзя снять в портале)
-      const admins = d.admins.map((a) => `<li>👑 <b>${esc(a.email)}</b> <span class="muted">${esc(t('ac.mainAdmin'))}</span> <span class="muted jr-small">${a.pushFor ? pushLine(a.push) : ''}</span></li>`).join('');
+      const admins = d.admins.map((a) => `<li>👑 <b>${esc(a.email)}</b> <span class="muted">${esc(t('ac.mainAdmin'))}</span> <span class="muted jr-small">${a.pushFor ? pushLine(a.push) : ''}${troubleLine(a.loginTrouble)}</span></li>`).join('');
       // Без почты — «не подключён»: подсвечиваем, чтобы админ видел, кому ещё нужна почта
       const rows = d.staff.map((s) => `
         <tr class="${s.active ? '' : 'ac-off'}${s.connected ? '' : ' ac-nomail'}">

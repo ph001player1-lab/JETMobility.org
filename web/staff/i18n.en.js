@@ -289,6 +289,7 @@ window.STAFF_I18N.en = {
   'login.otherEmail': 'Use another email',
   'login.failed': 'Something went wrong. Please try again.',
   'login.resendFailed': 'Could not send a new code.',
+  'login.cookieLost': 'Sign-in was not kept: the browser on this phone did not accept the sign-in file (cookie). Open the portal in Chrome — not inside LINE, Facebook or another app — allow cookies for the site in the browser settings and sign in again.',
 
   'app.sections': 'Sections',
   'app.refresh': 'Refresh',
@@ -2011,6 +2012,7 @@ window.STAFF_I18N.en = {
   'ac.pushLast': 'last delivered {time}',
   'ac.pushNone': '🔕 notifications not turned on',
   'ac.pushFails': '⚠ not delivered ({n} times in a row)',
+  'ac.loginTrouble': '⚠ sign-in is not kept: the browser does not accept cookies ({browser}, {time})',
   'fleet.byGroup': 'Per the group: {status} · {time}',
   'jr.v.feed': 'Feed', 'jr.v.review': 'To check', 'jr.v.timesheet': 'Timesheet', 'jr.v.reconcile': 'WS check', 'jr.v.wa': 'WhatsApp',
   'jr.f.all': 'All operations', 'jr.f.chat': 'Whole chat', 'jr.kind.media': 'Photo', 'jr.f.booking': 'Bookings', 'jr.f.issue': 'Handovers', 'jr.f.return': 'Returns', 'jr.f.changed': 'Swaps',

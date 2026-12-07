@@ -96,6 +96,7 @@ import { metricsRoute } from './metrics.js';
 import { schemeRoute } from './scheme.js';
 import { listTickets, ticketsBadge, createTicket, uploadShot, getShot, setTicketStatus, markSeen, deleteTicket } from './tickets.js';
 import { pushKey, pushSubscribe, pushUnsubscribe, pushDevices, attention } from './push.js';
+import { noteLogin, loginTroubleRoute, loginTroubles, clearTrouble } from './loginTrouble.js';
 import { avatarsGet, avatarSave } from './avatars.js';
 import { agentCabinet, agentRequest, agentPayout, agentPayoutDelete } from './agent.js';
 import { investorCabinet, investorPayout, investorPayoutDelete, investorList } from './investor.js';
@@ -247,6 +248,7 @@ async function verify(req, res) {
   const token = crypto.randomBytes(32).toString('base64url');
   const maxAge = config.staff.sessionDays * 86400;
   db.createStaffSession(sha256(token), email, new Date(Date.now() + maxAge * 1000).toISOString());
+  noteLogin(email);
   sendJson(res, 200, { ok: true, user: publicUser(staff) }, { 'Set-Cookie': sessionCookie(token, maxAge) });
 }
 
@@ -305,6 +307,8 @@ async function logout(req, res) {
 
 async function me(req, res) {
   const staff = await requireStaff(req);
+  // Вход держится — прежняя отметка «вход не сохранялся» больше не нужна
+  if (staff.email) clearTrouble(staff.email);
   sendJson(res, 200, { user: publicUser(staff), sessionExpiresAt: staff.sessionExpiresAt });
 }
 
@@ -1190,7 +1194,10 @@ async function accessGet(staff, req, res) {
   const out = accessOverview(await adminList(), sources);
   // У кого включены уведомления на телефоне/компьютере — видно админу (не пришло — проверить у сотрудника)
   const devices = pushDevices();
-  const withPush = (x) => ({ ...x, push: x.email ? devices.get(String(x.email).toLowerCase()) || null : null });
+  // Вход не сохранялся на устройстве (браузер не принял cookie) — когда и в каком браузере
+  const troubles = loginTroubles();
+  const withPush = (x) => ({ ...x, push: x.email ? devices.get(String(x.email).toLowerCase()) || null : null,
+    loginTrouble: x.email ? troubles.get(String(x.email).toLowerCase()) || null : null });
   // Плашку «Включить уведомления» видят те, кто работает с заявками, админ и владелец
   out.staff = out.staff.map((x) => ({ ...withPush(x), pushFor: ['admin', 'owner'].includes(x.roleId) || can({ role: x.roleId }, 'requests.view') }));
   out.admins = out.admins.map((x) => ({ ...withPush(x), pushFor: true }));
@@ -1238,6 +1245,7 @@ const signedIn = (handler) => async (req, res, url) => handler(await requireStaf
 const ROUTES = {
   'POST /api/staff/login': login,
   'POST /api/staff/verify': verify,
+  'POST /api/staff/login-trouble': loginTroubleRoute,
   'POST /api/staff/logout': logout,
   'GET /api/staff/me': me,
   'GET /api/staff/fleet': fleet,

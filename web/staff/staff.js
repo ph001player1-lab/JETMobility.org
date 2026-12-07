@@ -407,6 +407,22 @@
   /* ----------------------------------------------------------------- Вход */
 
   function showLogin(step = 'email', error = '') {
+    // Сервер перестал узнавать вход — убираем с экрана входа кнопки портала, игры и строку помощника
+    if (state.user) {
+      // Только что вошли по коду, а следующий запрос уже без входа: браузер не сохранил cookie.
+      // Объясняем, что сделать, и отмечаем у админа в «Доступах» (какой браузер)
+      if (!error && state.signedInAt && Date.now() - state.signedInAt < 120000) {
+        error = t('login.cookieLost');
+        fetch(API + '/login-trouble', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: state.user.email }) }).catch(() => {});
+      }
+      state.user = null;
+      state.signedInAt = 0;
+      state.authNote = error;
+      if (gameFull.on) exitGameFull();
+      renderOpButton();
+    } else if (!error && step === 'email') {
+      error = state.authNote || '';   // другие запросы тоже вернулись «без входа» — объяснение не стираем
+    }
     clearInterval(state.timer);
     clearInterval(state.alertTimer);
     showAttention(0);
@@ -508,6 +524,7 @@
       const email = $('#email').value;
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) throw Object.assign(new Error(), { code: 'invalid_email' });
       await requestCode(email);
+      state.authNote = '';
       showLogin('code');
     }));
 
@@ -518,6 +535,7 @@
       const data = await api('/verify', { body: { email: state.loginEmail, code } });
       clearPending();
       state.user = data.user;
+      state.signedInAt = Date.now();
       startApp();
     }));
 
@@ -3686,7 +3704,8 @@
       startApp();
     } catch {
       state.loginEmail = pendingEmail();
-      showLogin(state.loginEmail ? 'code' : 'email');
+      // Файлы cookie в браузере запрещены — без них вход не сохранится: объясняем сразу
+      showLogin(state.loginEmail ? 'code' : 'email', navigator.cookieEnabled === false ? t('login.cookieLost') : '');
     }
   }
 
