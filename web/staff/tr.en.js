@@ -1486,6 +1486,8 @@ window.STAFF_TR.en = {
   "на пляже": "at the beach",
   "мин без дел": "min idle",
   "без дел": "idle",
+  "в сервисе": "in the service",
+  "Механик всегда в сервисе: чинит технику со статусом «в сервисе», ходит к стеллажу с инструментом и к шинам. Свободную технику не трогает.": "The mechanic is always in the service: repairs vehicles with the «in service» status, goes to the tool shelf and the tyres. Free vehicles are not touched.",
   "очередь": "queue",
   "занят": "busy",
   "скучает: клиентов нет": "bored: no clients",
