@@ -2260,10 +2260,11 @@ function* fixScene(a) {
 function pauseCrew(a) {
   // с кем выйти: кто на своём месте и не работает в портале прямо сейчас. С задачами — только если давно без
   // действий (тогда он и так ждёт); у механика в очереди почти всегда техника — это не повод не выйти.
-  // Кто просто «живёт» на карте (чинит, гуляет, у стойки) — тоже свободен: сцену прервёт сам планировщик
+  // Кто просто «живёт» на карте (чинит, гуляет, у стойки) или идёт к своему месту — тоже свободен:
+  // сцену прервёт сам планировщик
   const decor = (x) => x.busy && ['rack', 'fix', 'stroll'].includes(x.busy.name) && x.state === x.busy.name;
   const free = (x) => x !== a && present(x) && !queued(x) && !x.onBreak
-    && ((x.state === 'work' && !x.busy && atHome(x)) || decor(x))
+    && ((x.state === 'work' && !x.busy) || decor(x))
     && !['pc', 'phone', 'break'].includes(modeOf(x)) && (x.role === 'service' || !x.tasks.length || IDLE_MODES.includes(modeOf(x)));
   const crew = [a];
   const others = staffList().filter(free);
