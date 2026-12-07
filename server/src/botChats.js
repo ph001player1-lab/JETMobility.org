@@ -21,6 +21,7 @@ import { digits, nowIso } from './util.js';
 import * as db from './db.js';
 import { t, normalizeLanguage } from './i18n.js';
 import { saveChatImage } from './chatMedia.js';
+import { isThanks } from './thanksText.js';
 
 const HOLD_MS = 2 * 3600000;
 // Удалить у клиента можно своё сообщение не старше 48 часов (Telegram-бот дольше не может)
@@ -59,7 +60,11 @@ const q = {
   countSince: db.raw.prepare('SELECT who, COUNT(*) n, COUNT(DISTINCT chat_key) chats FROM bot_messages WHERE at >= ? GROUP BY who'),
   waiting: db.raw.prepare(`SELECT * FROM bot_chats WHERE last_who = 'client' AND last_client_at >= ? ORDER BY last_client_at`),
   transcript: db.raw.prepare('UPDATE bot_messages SET text = ? WHERE chat_key = ? AND ext_id = ?'),
-  transcriptLast: db.raw.prepare(`UPDATE bot_chats SET last_text = ? WHERE chat_key = ? AND last_who = 'client'`)
+  transcriptLast: db.raw.prepare(`UPDATE bot_chats SET last_text = ? WHERE chat_key = ? AND last_who = 'client'`),
+  // Сообщения клиента после последнего ответа (бота или человека)
+  unanswered: db.raw.prepare(`SELECT text, media FROM bot_messages WHERE chat_key = ? AND who = 'client' AND deleted_at IS NULL
+    AND id > COALESCE((SELECT MAX(id) FROM bot_messages WHERE chat_key = ? AND who != 'client'), 0) ORDER BY id DESC LIMIT 10`),
+  noReply: db.raw.prepare('UPDATE bot_chats SET no_reply_at = last_client_at, no_reply_by = ? WHERE chat_key = ? AND last_who = \'client\'')
 };
 
 const clean = (text, max = 4000) => String(text ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]+/g, ' ').trim().slice(0, max);
@@ -236,6 +241,7 @@ export function waitingClients(openRequestFor, now = Date.now()) {
   const since = new Date(now - 7 * 86400000).toISOString();
   const out = [];
   for (const c of q.waiting.all(since)) {
+    if (!needsReply(c)) continue;
     const held = heldBy(c.chat_key);
     const request = openRequestFor(c);
     if (!held && !request) continue;
@@ -243,4 +249,21 @@ export function waitingClients(openRequestFor, now = Date.now()) {
     out.push({ chat: c, held, request, minutes });
   }
   return out;
+}
+
+/**
+ * Ждёт ли последнее сообщение клиента ответа: нет, если клиент только поблагодарил
+ * («спасибо», «ок», 👍 — все его сообщения после нашего ответа такие, без фото) или сотрудник
+ * отметил «Ответ не нужен» (до нового сообщения клиента). c — строка bot_chats.
+ */
+export function needsReply(c) {
+  if (!c || c.last_who !== 'client') return false;
+  if (c.no_reply_at && c.no_reply_at >= c.last_client_at) return false;
+  const list = q.unanswered.all(c.chat_key, c.chat_key);
+  return !(list.length && list.every((m) => !m.media && isThanks(m.text)));
+}
+
+/** «Ответ не нужен»: сообщение клиента больше не ждёт (новое сообщение — снова ждёт). true — отмечено */
+export function markNoReply(key, staff) {
+  return q.noReply.run(staff.name || staff.email, String(key)).changes > 0;
 }

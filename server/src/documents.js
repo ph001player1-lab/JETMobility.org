@@ -48,7 +48,7 @@ import { quotePlate } from './pricing.js';
 import { rentalDays } from './format.js';
 import { renderDocument, LANGS, docTitle, COMPANY } from './docs/templates.js';
 import { htmlToPdf, PdfError, chromiumPath } from './docs/pdf.js';
-import { wabotSendDocument, wabotSend, wabotStatus, postFleetEvent } from './wabot.js';
+import { wabotSendDocument, wabotSend, wabotStatus, postFleetEvent, postMoneyCopy } from './wabot.js';
 import { addStatusEvent, undoEvent, eventReport, setEventWa, getEvent, StatusError } from './vehicleStatus.js';
 import { invalidateFleet } from './fleet.js';
 import { isSold } from './sold.js';
@@ -936,6 +936,11 @@ export async function docsIssue(staff, req, res) {
   const report = moneyLines.length ? eventReport(event, name).replace(/\n\[portal #/, `\n${moneyLines.join('\n')}\n[portal #`) : eventReport(event, name);
   const wa = await postFleetEvent(report, [...contractPhotoBuffers(doc.id), ...takePendingPhotos(doc.id)]);
   setEventWa(event.id, wa.status, wa.error || null);
+  // Деньги при выдаче — копией бухгалтеру (если её группа выбрана)
+  if (moneyLines.length) {
+    postMoneyCopy([`${kind === 'reserve' ? 'Booking' : 'Rented'}: #${vehicle.plate} ${name} · ${doc.number}${c.renter?.name ? ` · ${c.renter.name}` : ''}`, ...moneyLines,
+      `[portal #${event.id} · ${staff.name || staff.email}]`].join('\n')).catch((err) => console.error('Money copy to the finance group failed:', err.message));
+  }
   console.log(`Contract ${doc.number}: ${vehicle.plate} set «${kind}» by ${staff.email}`);
   sendJson(res, 200, { ok: true, kind, wa: wa.status });
 }
@@ -979,14 +984,18 @@ export async function docsUnissue(staff, req, res) {
   const e = undoEvent(issued.eventId, staff);
   q.setEvent.run(null, doc.id);
   // Деньги выдачи — отменены; бронь, по которой выдали, снова активна
-  for (const m of movesOfEvent(e.id)) if (!m.deleted_at) cancelMove(m.id, staff, `выдача по ${doc.number} отменена`);
+  let paid = 0;
+  for (const m of movesOfEvent(e.id)) if (!m.deleted_at && cancelMove(m.id, staff, `выдача по ${doc.number} отменена`)) paid += 1;
   const c = rowData(doc);
   if (c.bookingOpId) unmarkBookingIssued(c.bookingOpId);
   invalidateFleet();
   // В группу — что выдачу отменили (с той же меткой портала: журнал это не считает)
   const vehicle = getVehicle(rowData(doc).vehicleId);
   const name = vehicle ? (vehicle.clientModel || `${vehicle.brand} ${vehicle.model}`.trim()) : '';
-  const wa = await postFleetEvent(`Cancelled\n#${e.plate} ${name}`.trim() + `\n${doc.number}\n[portal #${e.id} · ${staff.name || staff.email}]`);
+  const cancelText = `Cancelled\n#${e.plate} ${name}`.trim() + `\n${doc.number}\n[portal #${e.id} · ${staff.name || staff.email}]`;
+  const wa = await postFleetEvent(cancelText);
+  // Деньги выдачи отменены — бухгалтеру копией
+  if (paid) postMoneyCopy(cancelText).catch((err) => console.error('Money copy to the finance group failed:', err.message));
   sendJson(res, 200, { ok: true, wa: wa.status });
 }
 

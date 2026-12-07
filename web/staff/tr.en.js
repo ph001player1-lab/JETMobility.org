@@ -2031,5 +2031,13 @@ window.STAFF_TR.en = {
   "Как подберёт игра": "Let the game pick",
   "Как было: внешность подбирает игра": "As before: the game picks the look",
   "Не загрузилось — попробуйте ещё раз": "Did not load — please try again",
-  "Нет персонажа в игре": "No character in the game"
+  "Нет персонажа в игре": "No character in the game",
+  "💰 Деньги из портала (расходы, приходы, залоги, выплаты, предоплаты)": "💰 Money from the portal (expenses, income, deposits, payouts, prepayments)",
+  " — группа бухгалтера (читает финансовый бот)": " — accountant group (read by the finance bot)",
+  "Группа для денег из портала (расходы, приходы, залоги, выплаты, предоплаты)": "Group for money from the portal (expenses, income, deposits, payouts, prepayments)",
+  "как события парка (рабочая группа)": "same as fleet events (work group)",
+  "Расходы, приходы, возвраты залогов, выплаты и их отмены пишем только сюда. Бронь, выдача, продление и возврат остаются в рабочей группе, а их суммы приходят сюда копией.": "Expenses, income, deposit refunds, payouts and their cancellations go only here. Booking, hand-over, extension and return stay in the work group; their amounts come here as a copy.",
+  "Финансовый бот читает": "The finance bot reads",
+  "Деньги из портала будут приходить в эту группу.": "Money from the portal will come to this group.",
+  "Деньги из портала пишем в рабочую группу, как раньше.": "Money from the portal goes to the work group, as before."
 };

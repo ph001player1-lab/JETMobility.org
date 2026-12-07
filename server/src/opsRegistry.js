@@ -29,7 +29,8 @@ import { getVehicle, vehicleByPlate, setRepair, keyOf } from './fleetStore.js';
 import { invalidateFleet } from './fleet.js';
 import { eventsOfOp, eventsBetween, getEvent, undoEvent, redoEvent, editEvent, eventReport, StatusError } from './vehicleStatus.js';
 import { addCashMove, movesOfOp, movesOfEvent, cancelMove, updateMove } from './cashMoves.js';
-import { postFleetEvent } from './wabot.js';
+import { postFleetEvent, postMoneyEvent, postMoneyCopy } from './wabot.js';
+import { STAFF_PAY, MONEY_KINDS, payees, payeeOf } from './payees.js';
 import { currentRates } from './finance.js';
 import { isOwnerOrAdmin, allowedOps, anyKind } from './opPerms.js';
 import { PAY_METHODS, EXPENSE_CATEGORIES } from './ai/operation.js';
@@ -50,7 +51,7 @@ const qq = () => Q || (Q = {
   setForm: db.raw.prepare('UPDATE op_drafts SET form = ?, edited_at = ?, history = ? WHERE id = ?'),
   expOfOp: db.raw.prepare('SELECT * FROM expenses WHERE op_id = ? ORDER BY id'),
   expDel: db.raw.prepare('UPDATE expenses SET deleted_at = ?, deleted_by = ?, deleted_reason = ? WHERE id = ? AND deleted_at IS NULL'),
-  expUpd: db.raw.prepare('UPDATE expenses SET amount = ?, currency = ?, thb = ?, method = ?, note = ?, category = ? WHERE id = ?')
+  expUpd: db.raw.prepare('UPDATE expenses SET amount = ?, currency = ?, thb = ?, method = ?, note = ?, category = ?, staff_id = ?, vendor = ?, plate = ?, vehicle_id = ? WHERE id = ?')
 });
 
 const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
@@ -119,7 +120,7 @@ function opItem(r, staff, full = false) {
     history: parse(r.history, []) || [],
     events: events.map((e) => ({ id: e.id, kind: e.kind, plate: e.plate, from: e.date_from, to: e.date_to, client: e.client_name || '', phone: e.client_phone || '', note: e.note || '', cancelled: Boolean(e.undone_at), wa: e.wa_status })),
     moves: moves.map((m) => ({ id: m.id, dir: m.dir, kind: m.kind, category: m.category, amount: m.amount, currency: m.currency, thb: m.thb, method: m.method, note: m.note || '', at: m.at, cancelled: Boolean(m.deleted_at), reason: m.deleted_reason || null })),
-    expenses: exps.map((e) => ({ id: e.id, thb: e.thb, amount: e.amount, currency: e.currency, category: e.category, method: e.method, vendor: e.vendor || '', note: e.note || '', cancelled: Boolean(e.deleted_at), reason: e.deleted_reason || null }))
+    expenses: exps.map((e) => ({ id: e.id, thb: e.thb, amount: e.amount, currency: e.currency, category: e.category, method: e.method, vendor: e.vendor || '', staffId: e.staff_id || null, plate: e.plate || null, note: e.note || '', cancelled: Boolean(e.deleted_at), reason: e.deleted_reason || null }))
   };
 }
 
@@ -214,13 +215,20 @@ export async function opsOne(staff, req, res, url) {
   if (!mayOpen(staff)) throw new HttpError(403, 'no_section_access');
   const { item } = itemById(url.searchParams.get('id'), staff, true);
   if (!visible(item, staff, new Set(allowedOps(staff)))) throw new HttpError(404, 'not_found');
-  sendJson(res, 200, { item });
+  // Правка расхода: зарплату и переработку — на сотрудника из списка
+  sendJson(res, 200, { item, ...(item.canEdit && ['expense', 'payout'].includes(item.kind) ? { payees: payees() } : {}) });
 }
 
 /* ------------------------------------------------------------ Отмена */
 
-async function tellGroup(lines, mark, staff) {
-  const wa = await postFleetEvent([...lines.filter(Boolean), `[portal #${mark} · ${who(staff)}]`].join('\n'));
+/**
+ * Отчёт об отмене или правке: where — 'fleet' (рабочая группа), 'money' (группа бухгалтера, без неё —
+ * рабочая), 'both' (рабочая и копией бухгалтеру: событие парка, в котором были деньги)
+ */
+async function tellGroup(lines, mark, staff, where = 'fleet') {
+  const textOf = [...lines.filter(Boolean), `[portal #${mark} · ${who(staff)}]`].join('\n');
+  const wa = await (where === 'money' ? postMoneyEvent(textOf) : postFleetEvent(textOf));
+  if (where === 'both') await postMoneyCopy(textOf).catch((err) => console.error('Money copy to the finance group failed:', err.message));
   return wa.status;
 }
 
@@ -244,9 +252,10 @@ export async function opsCancel(staff, req, res) {
   if (found.event) {
     const e = found.event;
     statusCall(() => undoEvent(e.id, staff));
-    for (const m of movesOfEvent(e.id)) if (live(m)) cancelMove(m.id, staff, reason);
+    let paid = 0;
+    for (const m of movesOfEvent(e.id)) if (live(m)) { cancelMove(m.id, staff, reason); paid += 1; }
     invalidateFleet();
-    const wa = await tellGroup([`Cancelled`, `#${e.plate} ${item.vehicle?.name || ''}`.trim(), `${KIND_EN.status}: ${e.kind}`, `Reason: ${reason}`], e.id, staff);
+    const wa = await tellGroup([`Cancelled`, `#${e.plate} ${item.vehicle?.name || ''}`.trim(), `${KIND_EN.status}: ${e.kind}`, `Reason: ${reason}`], e.id, staff, paid ? 'both' : 'fleet');
     console.log(`Operation ev${e.id} cancelled by ${staff.email}`);
     return sendJson(res, 200, { ok: true, wa });
   }
@@ -282,6 +291,8 @@ export async function opsCancel(staff, req, res) {
   } else {
     for (const m of moves) if (live(m)) cancelMove(m.id, staff, reason);
   }
+  // Были ли в операции деньги (тогда об отмене знает и бухгалтер)
+  const hadMoney = moves.some(live) || qq().expOfOp.all(r.id).some(live);
   for (const e of events) statusCall(() => undoEvent(e.id, staff));
   // Ремонт: отменили «в ремонт» — снова исправна; отменили «из ремонта» — снова в ремонте
   for (const e of events.filter((x) => x.kind === 'service' || (kind === 'service' && x.kind === 'free'))) {
@@ -296,7 +307,7 @@ export async function opsCancel(staff, req, res) {
     'Cancelled', plate ? `#${plate} ${item.vehicle?.name || ''}`.trim() : null,
     `${KIND_EN[kind] || kind}${item.from && item.to ? ` ${item.from.split('-').reverse().join('.')}–${item.to.split('-').reverse().join('.')}` : ''}${item.client ? ` · ${item.client}` : ''}`,
     ...lines, docs.length ? `Documents stay: ${docs.join(', ')}` : null, `Reason: ${reason}`
-  ], `op${r.id}`, staff);
+  ], `op${r.id}`, staff, MONEY_KINDS.has(kind) ? 'money' : hadMoney ? 'both' : 'fleet');
   console.log(`Operation op${r.id} («${kind}») cancelled by ${staff.email}`);
   sendJson(res, 200, { ok: true, wa });
 }
@@ -309,15 +320,31 @@ function pushHistory(r, staff, what) {
   return JSON.stringify(list.slice(-50));
 }
 
+/** Правка расхода: сумма, способ, заметка, статья; зарплата и переработка — на сотрудника, без техники */
 function updateExpense(x, ch) {
   const amount = ch.amount === undefined ? x.amount : num(ch.amount);
   if (!(amount > 0)) throw new HttpError(400, 'bad_amount');
   const currency = /^[A-Z]{3}$/.test(String(ch.currency || '')) ? ch.currency : x.currency;
   const rate = currency === 'THB' ? 1 : currentRates().rates[currency];
   if (!rate) throw new HttpError(400, 'bad_currency');
-  qq().expUpd.run(amount, currency, Math.round(amount * rate), ch.method === undefined ? x.method : (PAY_METHODS.includes(ch.method) ? ch.method : null),
-    ch.note === undefined ? x.note : (text(ch.note, 300) || null), EXPENSE_CATEGORIES.includes(ch.category) ? ch.category : x.category, x.id);
-  return Math.round(amount * rate);
+  const method = ch.method === undefined ? x.method : (PAY_METHODS.includes(ch.method) ? ch.method : null);
+  if (!method) throw new HttpError(400, 'method_required');
+  const category = EXPENSE_CATEGORIES.includes(ch.category) ? ch.category : x.category;
+  let staffId = null;
+  let vendor = x.vendor;
+  let plate = x.plate;
+  let vehicleId = x.vehicle_id;
+  if (STAFF_PAY.has(category)) {
+    const payee = payeeOf(ch.staffId === undefined ? x.staff_id : ch.staffId);
+    if (!payee) throw new HttpError(400, 'payee_required');
+    staffId = payee.id;
+    vendor = payee.name;
+    plate = null;
+    vehicleId = null;
+  } else if (x.staff_id) vendor = null;    // была зарплата, стала другая статья — сотрудник больше не получатель
+  qq().expUpd.run(amount, currency, Math.round(amount * rate), method, ch.note === undefined ? x.note : (text(ch.note, 300) || null), category,
+    staffId, vendor, plate, vehicleId, x.id);
+  return { thb: Math.round(amount * rate), category, method, payee: staffId ? vendor : null, unlinked: Boolean(x.plate) && !plate };
 }
 
 export async function opsEdit(staff, req, res) {
@@ -388,14 +415,26 @@ export async function opsEdit(staff, req, res) {
   } else if (['expense', 'payout'].includes(kind)) {
     const x = qq().expOfOp.all(r.id).find(live);
     if (!x) throw new HttpError(409, 'not_active');
-    const thb = updateExpense(x, ch);
-    what.push(`${x.thb} → ${thb} THB`);
-    report = `Changed: ${KIND_EN[kind]} ${money(x.thb)} → ${money(thb)}`;
+    const u = updateExpense(x, ch);
+    if (u.thb !== x.thb) what.push(`${x.thb} → ${u.thb} THB`);
+    if (u.method !== x.method) what.push(`способ оплаты → ${u.method}`);
+    if (u.category !== x.category) what.push(`статья ${x.category} → ${u.category}`);
+    if (u.payee && u.payee !== x.vendor) what.push(`сотрудник → ${u.payee}`);
+    if (u.unlinked) what.push(`без техники (было #${x.plate})`);
+    if ((ch.note ?? x.note ?? '') !== (x.note ?? '')) what.push('заметка');
+    // Что поменялось — в форму операции (её видно в карточке)
+    form.expense = { ...(form.expense || {}), amount: String(ch.amount ?? form.expense?.amount ?? x.amount), method: u.method, category: u.category,
+      ...(u.payee ? { staffId: Number(ch.staffId ?? x.staff_id), vehicleId: null } : {}) };
+    if (u.unlinked) form.vehicleId = null;
+    report = [`Changed: ${KIND_EN[kind]} ${money(x.thb)}${u.thb !== x.thb ? ` → ${money(u.thb)}` : ''} (${u.method})`,
+      u.payee ? `${u.category === 'overtime' ? 'Staff overtime' : 'Salary'} — ${u.payee}` : null, u.unlinked ? `Not a cost of #${x.plate}` : null].filter(Boolean).join('\n');
   } else throw new HttpError(400, 'not_editable');
 
   if (!what.length) return sendJson(res, 200, { ok: true, changed: false });
   qq().setForm.run(JSON.stringify(form), new Date().toISOString(), pushHistory(r, staff, what.join('; ')), r.id);
-  const wa = report ? await tellGroup(report.split('\n').filter((l) => !/^\[portal /.test(l)), `op${r.id}`, staff) : null;
+  // Деньги — бухгалтеру; бронь — в рабочую (поменяли предоплату — и бухгалтеру копией)
+  const where = MONEY_KINDS.has(kind) || kind === 'extend' ? 'money' : what.some((w) => w.startsWith('предоплата') || w.startsWith('способ оплаты')) ? 'both' : 'fleet';
+  const wa = report ? await tellGroup(report.split('\n').filter((l) => !/^\[portal /.test(l)), `op${r.id}`, staff, where) : null;
   console.log(`Operation op${r.id} («${kind}») changed by ${staff.email}: ${what.join('; ')}`);
   sendJson(res, 200, { ok: true, changed: true, wa });
 }

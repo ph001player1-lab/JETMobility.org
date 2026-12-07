@@ -95,7 +95,7 @@ import { serverReport, serverStatusRoute, saveServerSettings, alertAdminsOnce } 
 import { metricsRoute } from './metrics.js';
 import { schemeRoute } from './scheme.js';
 import { listTickets, ticketsBadge, createTicket, uploadShot, getShot, setTicketStatus, markSeen, deleteTicket } from './tickets.js';
-import { pushKey, pushSubscribe, pushUnsubscribe, pushDevices, attention } from './push.js';
+import { pushKey, pushSubscribe, pushUnsubscribe, pushDevices, attention, attentionNoReply } from './push.js';
 import { noteLogin, loginTroubleRoute, loginTroubles, clearTrouble } from './loginTrouble.js';
 import { avatarsGet, avatarSave } from './avatars.js';
 import { agentCabinet, agentRequest, agentPayout, agentPayoutDelete } from './agent.js';
@@ -1402,6 +1402,7 @@ const ROUTES = {
   'POST /api/staff/push/subscribe': signedIn(pushSubscribe),
   'POST /api/staff/push/unsubscribe': signedIn(pushUnsubscribe),
   'GET /api/staff/attention': signedIn(attention),
+  'POST /api/staff/attention/no-reply': signedIn(attentionNoReply),
   'POST /api/staff/tickets': signedIn(createTicket),
   'GET /api/staff/tickets/shot': signedIn(getShot),
   'POST /api/staff/tickets/shot': signedIn(uploadShot),

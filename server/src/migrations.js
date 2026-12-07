@@ -1235,6 +1235,16 @@ function staffAvatar(db) {
   addColumns(db, 'access_staff', [['avatar', 'TEXT']]);
 }
 
+/** Миграция 13: кому из сотрудников выплата (зарплата, переработка) — сотрудник из «Доступов» */
+function expenseStaff(db) {
+  addColumns(db, 'expenses', [['staff_id', 'INTEGER']]);
+}
+
+/** Миграция 14: «Ответ не нужен» — сообщение клиента до этого времени уже не ждёт ответа (кто отметил) */
+function chatNoReply(db) {
+  addColumns(db, 'bot_chats', [['no_reply_at', 'TEXT'], ['no_reply_by', 'TEXT']]);
+}
+
 export const MIGRATIONS = [
   { version: 1, name: 'схема на декабрь 2026', up: schema2026 },
   { version: 2, name: 'индексы по времени для игры', up: gameTimeIndexes },
@@ -1247,7 +1257,9 @@ export const MIGRATIONS = [
   { version: 9, name: 'счётчики станций схемы', up: metricsTables },
   { version: 10, name: 'время доставки или самовывоза в заявке', up: requestHandover },
   { version: 11, name: 'удаление сообщений в переписке', up: chatMessageDelete },
-  { version: 12, name: 'внешность персонажей игры', up: staffAvatar }
+  { version: 12, name: 'внешность персонажей игры', up: staffAvatar },
+  { version: 13, name: 'сотрудник в выплате зарплаты', up: expenseStaff },
+  { version: 14, name: 'ответ клиенту не нужен', up: chatNoReply }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

@@ -18,6 +18,8 @@
   const CURRENCIES = ['THB', 'USD', 'EUR', 'RUB', 'GBP'];
   const ACTIONS = ['to_repair', 'from_repair', 'maintenance', 'mileage'];
   const METHODS = ['cash', 'transfer', 'card'];
+  // Зарплата и переработка — выплата сотруднику: выбрать кому, техника не нужна
+  const STAFF_PAY = ['salary', 'overtime'];
   const POLL_MS = 4000;
   // Шаг «С кем»: vehicle — техника нужна / можно / нет; client: need — нужен (бронь), opt — можно (выдача),
   // find — клиент как способ найти технику (его аренда или договор); sort — какие машины в поиске сверху
@@ -551,7 +553,9 @@
 
     /** Выплата: зарплата, владельцу техники — расход со статьёй и «кому» */
     function payoutHtml(p, f) {
-      return `<div class="dc-grid">${fld(t('op.payee'), inp('payee', f.payee), 'dc-wide')}</div>${expenseFields(f)}`;
+      // Зарплата и переработка — сотрудник из списка (в полях расхода); владельцу машины и прочим — «Кому» текстом
+      const staffPay = STAFF_PAY.includes(f.expense?.category || 'salary');
+      return `${staffPay ? '' : `<div class="dc-grid">${fld(t('op.payee'), inp('payee', f.payee), 'dc-wide')}</div>`}${expenseFields(f, 'salary')}`;
     }
 
     function swapHtml(p, f) {
@@ -569,15 +573,33 @@
       return fld(t('op.receipt'), `<select class="search" data-op-f="receipt"><option value="">—</option>${photos.map((ph) => `<option value="${ph.i}"${String(f.receipt) === String(ph.i) ? ' selected' : ''}>${esc(t('op.photoN', { n: ph.i + 1 }))}</option>`).join('')}</select>`);
     }
 
-    function expenseFields(f) {
+    /** Сотрудник для зарплаты: выбранный или тот, чьё имя уже вписано (ИИ, «Кому») */
+    function payeeGuess(e, f) {
+      const list = st.payees || [];
+      if (e.staffId && list.some((x) => x.id === Number(e.staffId))) return Number(e.staffId);
+      const hint = String(f.payee || e.vendor || '').trim().toLowerCase();
+      if (!hint) return null;
+      const hit = list.filter((x) => x.name.toLowerCase().includes(hint) || hint.includes(x.name.toLowerCase()));
+      return hit.length === 1 ? hit[0].id : null;
+    }
+
+    function expenseFields(f, defCat = '') {
       const e = f.expense || {};
+      const cat = e.category || defCat;
+      const staffPay = STAFF_PAY.includes(cat);
+      const who = staffPay ? payeeGuess(e, f) : null;
+      const staffSel = staffPay ? fld(`👤 ${t('op.payeeStaff')} *`, `<select class="search" data-op-f="expense.staffId" data-op-staff required><option value="">—</option>${(st.payees || [])
+        .map((x) => `<option value="${x.id}"${x.id === who ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`, 'dc-wide') : '';
+      // К зарплате техника не относится — если её выбрали на шаге 2, подсказать, что её не будет
+      const noVehicle = staffPay && f.vehicleId ? `<p class="muted jr-small dc-wide">ℹ️ ${esc(t('op.payNoVehicle'))}</p>` : '';
       return `<div class="dc-grid">
           ${fld(t('op.amount'), inp('expense.amount', e.amount, 'inputmode="decimal"', unsure('amount')))}
           ${fld(t('op.currency'), `<select class="search" data-op-f="expense.currency">${CURRENCIES.map((c) => `<option${(e.currency || 'THB') === c ? ' selected' : ''}>${c}</option>`).join('')}</select>`)}
           ${fld(t('op.date'), inp('expense.date', e.date, 'type="date"', unsure('date')))}
-          ${fld(t('op.category'), `<select class="search${unsure('category')}" data-op-f="expense.category"><option value="">—</option>${CATEGORIES.map((c) => `<option value="${c}"${e.category === c ? ' selected' : ''}>${esc(t(`op.cat.${c}`))}</option>`).join('')}</select>`)}
-          ${fld(t('op.method'), `<select class="search" data-op-f="expense.method"><option value="">—</option>${METHODS.map((m) => `<option value="${m}"${e.method === m ? ' selected' : ''}>${esc(t(`op.pay.${m}`))}</option>`).join('')}</select>`)}
-          ${fld(t('op.vendor'), inp('expense.vendor', e.vendor))}
+          ${fld(t('op.category'), `<select class="search${unsure('category')}" data-op-f="expense.category" data-op-rerender><option value="">—</option>${CATEGORIES.map((c) => `<option value="${c}"${cat === c ? ' selected' : ''}>${esc(t(`op.cat.${c}`))}</option>`).join('')}</select>`)}
+          ${fld(`${t('op.method')} *`, `<select class="search" data-op-f="expense.method" data-op-method required><option value="">—</option>${METHODS.map((m) => `<option value="${m}"${e.method === m ? ' selected' : ''}>${esc(t(`op.pay.${m}`))}</option>`).join('')}</select>`)}
+          ${staffPay ? '' : fld(t('op.vendor'), inp('expense.vendor', e.vendor))}
+          ${staffSel}${noVehicle}
           ${fld(t('op.what'), inp('expense.note', e.note), 'dc-wide')}
           ${receiptSel(f)}
         </div>`;
@@ -609,7 +631,7 @@
       const items = (st.done || []).map((x) => {
         if (x.type === 'doc') return `<li>📄 ${esc(t(`op.done.${x.kind}`, { no: x.number }))}${x.photos ? ` · 📷 ${x.photos}` : ''} <button type="button" class="link jr-small" data-op-opendoc="${x.contractId}">${esc(t('op.openDoc'))}</button></li>`;
         if (x.type === 'status') return `<li>🚗 ${esc(t(`op.done.status.${x.kind}`, { plate: x.plate }))}${x.wa === 'sent' ? ` · 💬 ${esc(t('op.toGroup'))}` : ''}</li>`;
-        if (x.type === 'expense') return `<li>🧾 ${esc(t('op.done.expense', { sum: ctx.money(x.thb), cat: t(`op.cat.${x.category}`) }))}${x.wa === 'sent' ? ` · 💬 ${esc(t('op.toGroup'))}` : ''}</li>`;
+        if (x.type === 'expense') return `<li>🧾 ${esc(t('op.done.expense', { sum: ctx.money(x.thb), cat: t(`op.cat.${x.category}`) }))}${x.payee ? ` · 👤 ${esc(x.payee)}` : ''}${x.wa === 'sent' ? ` · 💬 ${esc(t('op.toGroup'))}` : ''}</li>`;
         if (x.type === 'mileage' || x.type === 'maintenance') return `<li>🔧 ${esc(t(`op.done.${x.type}`, { plate: x.plate, km: x.mileage ?? '' }))}</li>`;
         if (x.type === 'client') return `<li>👤 ${esc(t('op.done.client', { name: x.name }))}</li>`;
         if (x.type === 'money') return `<li>${x.dir === 'in' ? '💰' : '💵'} ${esc(t(`op.done.money.${x.kind}`, { sum: ctx.money(x.thb) }))}${x.wa === 'sent' ? ` · 💬 ${esc(t('op.toGroup'))}` : ''}</li>`;
@@ -719,7 +741,7 @@
       if (el.type === 'checkbox') return el.checked;
       if (el.type === 'radio') return el.value;
       if (['receipt'].includes(el.dataset.opF)) return el.value === '' ? null : Number(el.value);
-      if (el.dataset.opVehicle !== undefined) return el.value ? Number(el.value) : null;
+      if (el.dataset.opVehicle !== undefined || el.dataset.opStaff !== undefined) return el.value ? Number(el.value) : null;
       return el.value;
     }
 
@@ -953,6 +975,8 @@
         st.dirty = true;
         scheduleSave();
         if (el.dataset.opVehicle !== undefined) vehicleChanged(el.dataset.opF, value);
+        // Статья: зарплата и переработка — другие поля (сотрудник вместо техники и «Поставщика»)
+        if (el.dataset.opRerender !== undefined) render();
       }
     }
 
@@ -963,8 +987,36 @@
       // Уже отправлено — второй раз не жмём (повтор сервер всё равно не выполнит)
       if (st.busy) return;
       clearTimeout(saveTimer);
+      const form = event.target;
+      // Сотрудник, подставленный по имени, — в форму (его не выбирали руками)
+      const staffSel = form.querySelector('[data-op-staff]');
+      if (staffSel?.value) setPath(st.draft.form, 'expense.staffId', Number(staffSel.value));
+      // Обязательное в расходе: способ оплаты, а у зарплаты — сотрудник
+      const missing = (form.querySelector('[data-op-method]') && !form.querySelector('[data-op-method]').value && 'method_required')
+        || (staffSel && !staffSel.value && 'payee_required');
+      // Ремонт без стоимости — расхода нет, способ оплаты не нужен
+      const hasCost = Number(String(st.draft.form?.expense?.amount || '').replace(/[\s,]/g, '')) > 0;
+      if (missing && (st.draft.form?.kind !== 'service' || hasCost)) {
+        st.msg = { kind: 'error', text: t(`op.err.${missing}`) };
+        render();
+        dlg.querySelector(missing === 'method_required' ? '[data-op-method]' : '[data-op-staff]')?.focus();
+        return;
+      }
       act('apply', async () => {
-        const r = await api('/op/draft/apply', { body: { id: st.draft.id, form: st.draft.form } });
+        const body = { id: st.draft.id, form: st.draft.form };
+        let r;
+        try {
+          r = await api('/op/draft/apply', { body });
+        } catch (err) {
+          // Такая же операция уже есть за сутки — спросить, не дубль ли
+          if (err.code !== 'duplicate') throw err;
+          const d = err.data?.duplicate || {};
+          if (!window.confirm(t('op.dupAsk', { no: d.no || '', time: ctx.dateTime(d.at), by: d.by || '' }))) {
+            st.msg = { kind: 'ok', text: t('op.dupKept') };
+            return;
+          }
+          r = await api('/op/draft/apply', { body: { ...body, force: true } });
+        }
         st.done = r.done;
         stopPoll();
         st.draft = null;
@@ -980,6 +1032,7 @@
         const r = await api('/op/drafts');
         st.drafts = r.drafts;
         st.allowed = r.allowed;
+        st.payees = r.payees || [];
         return r.drafts.length;
       } catch {
         return 0;

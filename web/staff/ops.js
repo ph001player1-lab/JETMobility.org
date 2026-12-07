@@ -13,6 +13,9 @@
   };
   const FILTER_KINDS = ['booking', 'issue', 'return', 'swap', 'extend', 'service', 'expense', 'income', 'deposit_refund', 'payout', 'status', 'contract', 'cancelled'];
   const METHODS = ['cash', 'transfer', 'card'];
+  const CATEGORIES = ['fuel', 'repair', 'wash', 'delivery', 'office', 'insurance', 'tax', 'ads', 'it', 'salary', 'overtime', 'owners', 'refunds', 'vehicles', 'personal', 'other'];
+  // Зарплата и переработка — на сотрудника, без техники
+  const STAFF_PAY = ['salary', 'overtime'];
   const PERIODS = [7, 30, 90];
 
   function create(ctx) {
@@ -103,7 +106,7 @@
       dlg.addEventListener('click', onDialogClick);
       dlg.addEventListener('change', onDialogChange);
       dlg.addEventListener('submit', onDialogSubmit);
-      dlg.addEventListener('close', () => { st.card = null; st.mode = 'view'; st.msg = null; });
+      dlg.addEventListener('close', () => { st.card = null; st.mode = 'view'; st.msg = null; st.editCat = null; });
       document.body.appendChild(dlg);
       return dlg;
     }
@@ -113,8 +116,11 @@
       ensureDialog();
       st.mode = 'view';
       st.msg = null;
+      st.editCat = null;
       try {
-        st.card = (await api(`/ops/one?id=${encodeURIComponent(id)}`)).item;
+        const r = await api(`/ops/one?id=${encodeURIComponent(id)}`);
+        st.card = r.item;
+        st.payees = r.payees || [];
         if ((mode === 'edit' && st.card.canEdit) || (mode === 'cancel' && st.card.canCancel)) st.mode = mode;
       } catch (err) {
         st.card = null;
@@ -149,7 +155,7 @@
     function cardParts(c) {
       const ev = (c.events || []).map((e) => `<li class="${e.cancelled ? 'is-off' : ''}">🚗 ${esc(t(`ops.st.${e.kind}`))} #${esc(e.plate)}${e.from || e.to ? ` · ${esc(e.from ? `${dm(e.from)}–` : '→ ')}${esc(dm(e.to))}` : ''}${e.cancelled ? ` · ${esc(t('ops.cancelled'))}` : ''}</li>`);
       const mv = (c.moves || []).map((m) => `<li class="${m.cancelled ? 'is-off' : ''}">${m.dir === 'in' ? '💰' : '💵'} ${esc(t(`ops.mv.${m.kind}`) !== `ops.mv.${m.kind}` ? t(`ops.mv.${m.kind}`) : m.kind)}${m.category === 'deposit' ? ` (${esc(t('ops.deposit'))})` : ''}: ${m.dir === 'in' ? '+' : '−'}${esc(money(m.thb))}${m.method ? ` · ${esc(t(`op.pay.${m.method}`))}` : ''}${m.cancelled ? ` · ${esc(t('ops.cancelled'))}${m.reason ? ` («${esc(m.reason)}»)` : ''}` : ''}</li>`);
-      const ex = (c.expenses || []).map((x) => `<li class="${x.cancelled ? 'is-off' : ''}">🧾 ${esc(t(`op.cat.${x.category}`))}: −${esc(money(x.thb))}${x.vendor ? ` · ${esc(x.vendor)}` : ''}${x.cancelled ? ` · ${esc(t('ops.cancelled'))}` : ''}</li>`);
+      const ex = (c.expenses || []).map((x) => `<li class="${x.cancelled ? 'is-off' : ''}">🧾 ${esc(t(`op.cat.${x.category}`))}: −${esc(money(x.thb))}${x.vendor ? ` · ${x.staffId ? '👤 ' : ''}${esc(x.vendor)}` : ''}${x.method ? ` · ${esc(t(`op.pay.${x.method}`))}` : ''}${x.cancelled ? ` · ${esc(t('ops.cancelled'))}` : ''}</li>`);
       const docs = (c.docs || []).map((d) => `<li>📄 ${esc(d.number || '')} <button type="button" class="link jr-small" data-ops-doc="${d.contractId || d.id}">${esc(t('op.openDoc'))}</button></li>`);
       if (c.docId) docs.push(`<li>📄 <button type="button" class="link jr-small" data-ops-doc="${c.docId}">${esc(t('op.openDoc'))}</button></li>`);
       const all = [...ev, ...mv, ...ex, ...docs];
@@ -189,8 +195,15 @@
       const m = (c.moves || []).find((x) => !x.cancelled);
       const x = (c.expenses || []).find((y) => !y.cancelled);
       const cur = m || x || {};
+      // Расход: статья; зарплата и переработка — кому из сотрудников (техника снимается)
+      const cat = st.editCat || x?.category || '';
+      const staffPay = Boolean(x) && STAFF_PAY.includes(cat);
+      const expRows = x ? `${fld(t('op.category'), `<select class="search" name="category" data-ops-cat>${CATEGORIES.map((k) => `<option value="${k}"${cat === k ? ' selected' : ''}>${esc(t(`op.cat.${k}`))}</option>`).join('')}</select>`)}
+          ${staffPay ? fld(`👤 ${t('op.payeeStaff')} *`, `<select class="search" name="staffId" required><option value="">—</option>${(st.payees || []).map((p) => `<option value="${p.id}"${p.id === x.staffId ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`) : ''}
+          ${staffPay && x.plate ? `<p class="muted jr-small dc-wide">ℹ️ ${esc(t('ops.payUnlink', { plate: x.plate }))}</p>` : ''}` : '';
       return `<div class="dc-grid">
-          ${fld(t('op.amount'), inp('amount', cur.amount ?? '', 'inputmode="decimal"'))}${fld(t('op.method'), paySel('method', cur.method || ''))}
+          ${fld(t('op.amount'), inp('amount', cur.amount ?? '', 'inputmode="decimal"'))}${fld(`${t('op.method')}${x ? ' *' : ''}`, paySel('method', cur.method || ''))}
+          ${expRows}
           ${fld(t('ops.note'), inp('note', cur.note || ''), 'dc-wide')}
         </div>`;
     }
@@ -258,6 +271,7 @@
         await fn();
         st.msg = { kind: 'ok', text: okText };
         st.mode = 'view';
+        st.editCat = null;
         st.card = (await api(`/ops/one?id=${encodeURIComponent(st.card.id)}`)).item;
         st.busy = false;
         renderCard();
@@ -276,7 +290,7 @@
       const el = event.target;
       if (el === dlg || el.closest('[data-ops-close]')) { dlg.close(); return; }
       const mode = el.closest('[data-ops-mode]');
-      if (mode) { st.mode = mode.dataset.opsMode; st.msg = null; renderCard(); return; }
+      if (mode) { st.mode = mode.dataset.opsMode; st.msg = null; st.editCat = null; renderCard(); return; }
       const doc = el.closest('[data-ops-doc]');
       if (doc) { dlg.close(); ctx.openContract(Number(doc.dataset.opsDoc)); return; }
       if (el.closest('[data-ops-issue]')) {
@@ -289,6 +303,15 @@
 
     function onDialogChange(event) {
       if (event.target.name === 'mode') syncRefund();
+      // Статья расхода поменялась — показать или убрать выбор сотрудника (введённое не теряем)
+      if (event.target.matches('[data-ops-cat]')) {
+        const form = event.target.form;
+        const keep = { amount: form.elements.amount?.value, method: form.elements.method?.value, note: form.elements.note?.value };
+        st.editCat = event.target.value;
+        renderCard();
+        const f2 = dlg.querySelector('[data-ops-form="edit"]');
+        if (f2) for (const [k, v] of Object.entries(keep)) if (f2.elements[k] && v !== undefined) f2.elements[k].value = v;
+      }
     }
 
     function onDialogSubmit(event) {
@@ -303,9 +326,13 @@
         act(() => api('/ops/cancel', { body: { id: c.id, reason: g('reason'), refund } }), t('ops.cancelledOk'));
         return;
       }
+      const isExp = (c.expenses || []).some((y) => !y.cancelled) && c.kind !== 'booking';
+      // Расход: без способа оплаты и (у зарплаты) без сотрудника не сохраняем
+      if (isExp && !g('method')) { st.msg = { kind: 'error', text: t('op.err.method_required') }; showMsg(); form.elements.method?.focus(); return; }
+      if (isExp && form.elements.staffId && !g('staffId')) { st.msg = { kind: 'error', text: t('op.err.payee_required') }; showMsg(); form.elements.staffId.focus(); return; }
       const changes = c.kind === 'booking'
         ? { vehicleId: Number(g('vehicleId')) || null, from: g('from'), to: g('to'), clientName: g('clientName'), clientPhone: g('clientPhone'), total: g('total'), paid: g('paid'), payMethod: g('payMethod'), note: g('note') }
-        : { amount: g('amount'), method: g('method'), note: g('note') };
+        : { amount: g('amount'), method: g('method'), note: g('note'), ...(isExp ? { category: g('category'), ...(form.elements.staffId ? { staffId: Number(g('staffId')) } : {}) } : {}) };
       act(() => api('/ops/edit', { body: { id: c.id, changes } }), t('ops.savedOk'));
     }
 

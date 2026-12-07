@@ -47,7 +47,8 @@ import { invalidateFleet, getPortalSnapshot, getFleet, plateKey } from './fleet.
 import { quotePlate } from './pricing.js';
 import { rentalDays } from './format.js';
 import { addStatusEvent, eventReport, setEventWa, invalidateStatuses, addCheck, StatusError, eventsOfOp, undoEvent } from './vehicleStatus.js';
-import { postFleetEvent } from './wabot.js';
+import { postFleetEvent, postMoneyEvent, postMoneyCopy } from './wabot.js';
+import { STAFF_PAY, MONEY_KINDS, payees, payeeOf } from './payees.js';
 import { saveDocument, deleteDocument, contractFor, contractById, addDocPhotos, docBrief, savePendingPhotos, DocError } from './documents.js';
 import { archivePhotos } from './vehicleMedia.js';
 import { currentRates } from './finance.js';
@@ -72,8 +73,8 @@ const REPLAY_MS = 10 * 60000;
 const SYSTEM = { email: 'system', name: 'Система' };
 
 const q = {
-  insert: db.raw.prepare(`INSERT INTO expenses (date, amount, currency, thb, category, plate, vehicle_id, method, vendor, note, by_email, by_name, created_at, op_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+  insert: db.raw.prepare(`INSERT INTO expenses (date, amount, currency, thb, category, plate, vehicle_id, method, vendor, note, by_email, by_name, created_at, op_id, staff_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   markDone: db.raw.prepare('UPDATE op_drafts SET done_at = ?, staff_name = ? WHERE id = ?'),
   setReceipt: db.raw.prepare('UPDATE expenses SET receipt = ? WHERE id = ?'),
   byId: db.raw.prepare('SELECT * FROM expenses WHERE id = ?'),
@@ -89,7 +90,9 @@ const q = {
   release: db.raw.prepare("UPDATE op_drafts SET status = 'open', updated_at = ? WHERE id = ? AND status = 'applying'"),
   stuck: db.raw.prepare("SELECT * FROM op_drafts WHERE status = 'applying' AND updated_at < ?"),
   expOfOp: db.raw.prepare('SELECT id FROM expenses WHERE op_id = ? AND deleted_at IS NULL'),
-  expDrop: db.raw.prepare('UPDATE expenses SET deleted_at = ?, deleted_by = ?, deleted_reason = ? WHERE id = ? AND deleted_at IS NULL')
+  expDrop: db.raw.prepare('UPDATE expenses SET deleted_at = ?, deleted_by = ?, deleted_reason = ? WHERE id = ? AND deleted_at IS NULL'),
+  // Проведённые за сутки (не отменённые) — искать похожую операцию перед сохранением
+  doneSince: db.raw.prepare("SELECT * FROM op_drafts WHERE status = 'done' AND done_at >= ? AND (state IS NULL OR state != 'cancelled') ORDER BY id DESC LIMIT 300")
 };
 
 const CATEGORY_RU = {
@@ -239,7 +242,7 @@ setInterval(() => { try { cleanupDrafts(); } catch (err) { console.error('Draft 
 export async function opDrafts(staff, req, res) {
   if (!anyKind(staff)) throw new HttpError(403, 'no_section_access');
   cleanupDrafts();
-  sendJson(res, 200, { drafts: q.myOpen.all(staff.email).map(draftView), allowed: allowedOps(staff) });
+  sendJson(res, 200, { drafts: q.myOpen.all(staff.email).map(draftView), allowed: allowedOps(staff), payees: payees() });
 }
 
 export async function opDraftCreate(staff, req, res) {
@@ -552,7 +555,7 @@ const docCall = (fn) => {
   }
 };
 
-/** Расход: в базу (бат по курсу), чек — файлом; в группу — строкой «Expense:» с меткой портала */
+/** Расход: в базу (бат по курсу), чек — файлом; в группу бухгалтера (или рабочую) — строкой «Expense:» с меткой портала */
 async function addExpense(e, staff, receipt = null) {
   const amount = num(e.amount);
   if (!(amount > 0)) throw new HttpError(400, 'bad_amount');
@@ -560,28 +563,41 @@ async function addExpense(e, staff, receipt = null) {
   const rate = currency === 'THB' ? 1 : currentRates().rates[currency];
   if (!rate) throw new HttpError(400, 'bad_currency');
   const category = EXPENSE_CATEGORIES.includes(e.category) ? e.category : 'other';
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(e.date || '')) && e.date <= todayIso() ? e.date : todayIso();
-  const vehicle = e.vehicleId ? getVehicle(e.vehicleId) : null;
+  // Наличные, перевод или карта — без этого касса не сойдётся
   const method = PAY_METHODS.includes(e.method) ? e.method : null;
+  if (!method) throw new HttpError(400, 'method_required');
+  const payee = STAFF_PAY.has(category) ? payeeOf(e.staffId) : null;
+  if (STAFF_PAY.has(category) && !payee) throw new HttpError(400, 'payee_required');
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(e.date || '')) && e.date <= todayIso() ? e.date : todayIso();
+  const vehicle = !payee && e.vehicleId ? getVehicle(e.vehicleId) : null;
   const thb = Math.round(amount * rate);
   const id = Number(q.insert.run(date, amount, currency, thb, category, vehicle?.plate || null, vehicle?.id || null, method,
-    text(e.vendor, 80) || null, text(e.note, 300) || null, staff.email, staff.name || staff.email, new Date().toISOString(), currentOpId()).lastInsertRowid);
+    payee ? payee.name : (text(e.vendor, 80) || null), text(e.note, 300) || null, staff.email, staff.name || staff.email, new Date().toISOString(), currentOpId(),
+    payee ? payee.id : null).lastInsertRowid);
   if (receipt) {
     fs.mkdirSync(EXPENSES_DIR, { recursive: true });
     fs.writeFileSync(path.join(EXPENSES_DIR, `${id}.jpg`), receipt);
     q.setReceipt.run(`${id}.jpg`, id);
   }
   const fmt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(amount);
-  const line = [`Expense: ${fmt} ${currency}`, CATEGORY_EN[category], vehicle ? `${vehicle.clientModel || vehicleName(vehicle)} #${vehicle.plate}` : null].filter(Boolean).join(' — ')
-    + (method ? ` (${method})` : '');
-  const wa = await postFleetEvent([line, text(e.note, 200) || null, `[portal expense #${id} · ${staff.name || staff.email}]`].filter(Boolean).join('\n'), receipt ? [receipt] : []);
+  const ddmm = date === todayIso() ? null : `for ${date.slice(8, 10)}.${date.slice(5, 7)}`;
+  const line = [`Expense: ${fmt} ${currency}`, CATEGORY_EN[category], payee ? payee.name : null, vehicle ? `${vehicle.clientModel || vehicleName(vehicle)} #${vehicle.plate}` : null, ddmm]
+    .filter(Boolean).join(' — ') + ` (${method})`;
+  const wa = await postMoneyEvent([line, text(e.note, 200) || null, `[portal expense #${id} · ${staff.name || staff.email}]`].filter(Boolean).join('\n'), receipt ? [receipt] : []);
   if (vehicle && receipt) archivePhotos(vehicle, [{ buffer: receipt, caption: 'receipt' }], { kind: 'expense', ref: `${fmt} ${currency}`, staff });
-  console.log(`Expense #${id}: ${fmt} ${currency} (${thb} THB) ${category}${vehicle ? ` #${vehicle.plate}` : ''} by ${staff.email}`);
-  return { type: 'expense', id, thb, category, wa: wa.status };
+  console.log(`Expense #${id}: ${fmt} ${currency} (${thb} THB) ${category}${payee ? ` to staff #${payee.id}` : ''}${vehicle ? ` #${vehicle.plate}` : ''} by ${staff.email}`);
+  return { type: 'expense', id, thb, category, ...(payee ? { payee: payee.name } : {}), wa: wa.status };
 }
 
 const PAY_EN = { cash: 'cash', transfer: 'transfer', card: 'card' };
 const moneyText = (amount, currency) => `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(amount)} ${currency}`;
+
+/** Деньги внутри события парка — копией в группу бухгалтера (если она выбрана) */
+function moneyCopy(head, m, vehicle, extra, staff) {
+  const what = [`${head}: ${moneyText(m.amount, m.currency)}`, vehicle ? `#${vehicle.plate}` : null, extra || null].filter(Boolean).join(' — ') + (m.method ? ` (${PAY_EN[m.method] || m.method})` : '');
+  return postMoneyCopy([what, `[portal money #${m.id} · ${staff.name || staff.email}]`].join('\n'))
+    .catch((err) => console.error('Money copy to the finance group failed:', err.message));
+}
 
 export { portalMoneyRows } from './cashMoves.js';
 
@@ -638,6 +654,7 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     if (num(f.refundAmount) > 0) {
       const m = addCashMove({ dir: 'out', kind: 'deposit_refund', category: 'deposit', amount: f.refundAmount, currency: 'THB', method: f.refundPay, vehicleId: vehicle.id, contractId: contract?.id, party: contract?.data.renter?.name, note: 'возврат залога при возврате техники' }, staff);
       done.push({ type: 'money', dir: 'out', kind: 'deposit_refund', thb: m.thb });
+      moneyCopy('Deposit returned', m, vehicle, contract?.number, staff);
     }
     const { holder } = await carNow(vehicle.id);
     if (holder || vehicle.repair !== 'ok') done.push(await setStatus(vehicle, { kind: 'free', note: contract ? contract.number : 'Return' }, staff, all));
@@ -712,6 +729,7 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     if (paid > 0) {
       const m = addCashMove({ dir: 'in', kind: 'extension', category: 'rent', amount: paid, currency: 'THB', method: f.payMethod, vehicleId: vehicle.id, contractId: contract.id, party: contract.data.renter?.name, note: `продление ${add.number}` }, staff);
       done.push({ type: 'money', dir: 'in', kind: 'extension', thb: m.thb });
+      moneyCopy('Extension paid', m, vehicle, add.number, staff);
     }
     archivePhotos(vehicle, vehiclePhotos, { kind: 'extend', ref: add.number, staff });
     const paidLine = paid > 0 ? `Paid: ${moneyText(paid, 'THB')}${f.payMethod ? ` (${PAY_EN[f.payMethod]})` : ''}` : (extra ? `To collect: ${moneyText(extra, 'THB')}` : '');
@@ -733,7 +751,7 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     const head = refund ? 'Deposit returned' : 'Payment';
     const what = [`${head}: ${moneyText(m.amount, m.currency)}`, !refund ? (inc.category || 'other') : null, contract?.number || null, vehicle ? `#${vehicle.plate}` : null].filter(Boolean).join(' — ')
       + ((refund ? f.refundPay : inc.method) ? ` (${PAY_EN[refund ? f.refundPay : inc.method]})` : '');
-    const wa = await postFleetEvent([what, text(refund ? f.note : inc.note, 200) || null, `[portal money #${m.id} · ${staff.name || staff.email}]`].filter(Boolean).join('\n'), all);
+    const wa = await postMoneyEvent([what, text(refund ? f.note : inc.note, 200) || null, `[portal money #${m.id} · ${staff.name || staff.email}]`].filter(Boolean).join('\n'), all);
     done[done.length - 1].wa = wa.status;
     if (vehicle) archivePhotos(vehicle, buffers.filter(Boolean).map((buffer) => ({ buffer, caption: 'receipt' })).slice(0, 3), { kind: 'expense', ref: what.slice(0, 60), staff });
   }
@@ -763,7 +781,10 @@ async function applyOp(kind, f, buffers, kinds, staff) {
       total ? `Left: ${moneyText(Math.max(0, total - paid), 'THB')}` : ''].filter(Boolean).join(' · ');
     // Фото брони (скриншот переписки и т. п.) — только в отчёт группы, в архив техники не идут
     done.push(await setStatus(vehicle, { kind: 'reserve', from, to, clientName: name, clientPhone: phone, note: [paidLine, text(f.note, 200)].filter(Boolean).join(' · ') }, staff, all));
-    if (m) done.push({ type: 'money', dir: 'in', kind: 'booking', thb: m.thb });
+    if (m) {
+      done.push({ type: 'money', dir: 'in', kind: 'booking', thb: m.thb });
+      moneyCopy('Booking prepaid', m, vehicle, `${name} ${from.slice(8, 10)}.${from.slice(5, 7)}–${to.slice(8, 10)}.${to.slice(5, 7)}`, staff);
+    }
   }
 
   if (kind === 'payout') {
@@ -828,13 +849,55 @@ async function rollbackOp(row, docs, staff, reason) {
   invalidateFleet();
   invalidateStatuses();
   if (posted) {
-    await postFleetEvent(['Cancelled', `Operation «${kind}» not completed — nothing is recorded`, `[portal #op${row.id} · ${staff.name || staff.email}]`].join('\n'))
+    // Деньги — туда же, куда ушёл отчёт: в группу бухгалтера; остальное — в рабочую
+    const post = MONEY_KINDS.has(kind) ? postMoneyEvent : postFleetEvent;
+    await post(['Cancelled', `Operation «${kind}» not completed — nothing is recorded`, `[portal #op${row.id} · ${staff.name || staff.email}]`].join('\n'))
       .catch((err) => console.error(`Operation #${row.id} rollback: group not told:`, err.message));
   }
   if (undone) console.log(`Operation #${row.id} («${kind}») rolled back: ${undone} record(s) — ${reason}`);
 }
 
-/** POST /api/staff/op/draft/apply { id, form } — подтвердить: выполнить, черновик закрыть, фото удалить */
+const DUP_WINDOW_MS = 24 * 3600000;
+
+/**
+ * Чем операция отличается от другой такой же: техника, сумма, даты. Две с одинаковым
+ * «отпечатком» за сутки — скорее всего, одно и то же внесли дважды. null — не сравниваем.
+ */
+export function opFingerprint(kind, f = {}) {
+  const n = (x) => Math.round((num(x) || 0) * 100) / 100;
+  const e = f.expense || {};
+  const vehicle = f.vehicleId || e.vehicleId || f.income?.vehicleId || '';
+  const fp = {
+    expense: () => [e.category || 'other', n(e.amount), e.currency || 'THB', STAFF_PAY.has(e.category) ? `staff ${e.staffId || ''}` : vehicle],
+    payout: () => [e.category || 'salary', n(e.amount), e.currency || 'THB', STAFF_PAY.has(e.category || 'salary') ? `staff ${e.staffId || ''}` : String(f.payee || e.vendor || '').trim().toLowerCase()],
+    deposit_refund: () => [vehicle, n(f.refundAmount)],
+    income: () => [vehicle, n(f.income?.amount), f.income?.currency || 'THB'],
+    booking: () => [vehicle, f.bookFrom || '', f.bookTo || ''],
+    extend: () => [f.contractId || vehicle, f.newTo || ''],
+    return: () => [vehicle],
+    swap: () => [f.contractId || vehicle, f.newVehicleId || ''],
+    service: () => [vehicle, f.action || '', n(e.amount)]
+  }[kind];
+  if (!fp) return null;
+  const parts = fp();
+  // Деньги без суммы и техники не сравниваем — слишком мало, чтобы назвать дублем
+  if (MONEY_KINDS.has(kind) && !parts.some((x) => typeof x === 'number' && x > 0)) return null;
+  return JSON.stringify(parts);
+}
+
+/** Такая же операция за последние сутки (не отменена): { id, no, at, by } или null */
+function similarOp(kind, form, selfId, now = Date.now()) {
+  const mine = opFingerprint(kind, form);
+  if (!mine) return null;
+  for (const r of q.doneSince.all(new Date(now - DUP_WINDOW_MS).toISOString())) {
+    if (r.id === selfId) continue;
+    const f = parse(r.form, {}) || {};
+    if (f.kind === kind && opFingerprint(kind, f) === mine) return { id: `op${r.id}`, no: r.id, at: r.done_at, by: r.staff_name || r.staff_email };
+  }
+  return null;
+}
+
+/** POST /api/staff/op/draft/apply { id, form, force? } — подтвердить: выполнить, черновик закрыть, фото удалить */
 export async function opDraftApply(staff, req, res) {
   const body = await readJson(req, 256 * 1024);
   const row = myDraft(staff, body.id, false);
@@ -861,6 +924,11 @@ export async function opDraftApply(staff, req, res) {
     const inc = form.income || {};
     form.income = { ...inc, vehicleId: form.vehicleId || inc.vehicleId || null, contractId: form.contractId || inc.contractId || null };
     if (!form.income.payer && form.clientName) form.income.payer = form.clientName;
+  }
+  // Похожая операция уже проведена за сутки (та же техника и сумма) — сначала спросить, не дубль ли
+  if (!body.force) {
+    const twin = similarOp(kind, form, row.id);
+    if (twin) return sendJson(res, 409, { error: 'duplicate', duplicate: twin });
   }
   if (!q.claim.run(new Date().toISOString(), row.id).changes) throw new HttpError(409, 'op_in_progress');
   const docs = [];

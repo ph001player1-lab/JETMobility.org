@@ -175,6 +175,7 @@
       const rows = [
         [trRu('📨 Заявки клиентов (сайт, боты)'), list([reqWa, reqTg]), 'set-wabot'],
         [trRu('🚗 События парка (выдача, возврат, бронь, ремонт)'), list([w ? waName(set.eventsGroup) : null]), 'set-wabot'],
+        [trRu('💰 Деньги из портала (расходы, приходы, залоги, выплаты, предоплаты)'), list([w ? waName(set.financeGroup || set.eventsGroup) : null]), 'set-wabot'],
         [trRu('💸 Скидки: запросы на одобрение и большие скидки'), list([discTg, discWa]), 'disc'],
         [trRu('☀️ Утренняя сводка'), list([tgGroup]), 'set-tg'],
         [trRu('🔔 Оповещения админам (сервер, оплаты, сроки)'), tg.alertsTo.length ? `Telegram, ${trRu('лично:')} ${tg.alertsTo.map(esc).join(', ')}` : off, 'set-tg'],
@@ -211,6 +212,9 @@
         const groups = groupOptions(w.groups, w.groupId, w.groupSubject);
         const obs = w.observerGroup || {};
         const events = groupOptions(w.groups, set.eventsGroup, null, (g) => (g.id === obs.id ? trRu(' — читает наблюдатель') : ''));
+        const fin = w.financeGroup || {};
+        const money = groupOptions(w.groups, set.financeGroup, null, (g) => (g.id === fin.id ? trRu(' — группа бухгалтера (читает финансовый бот)') : g.id === obs.id ? trRu(' — читает наблюдатель') : ''));
+        const botInFinance = fin.id && (w.groups || []).some((g) => g.id === fin.id);
         const botInObserver = obs.id && (w.groups || []).some((g) => g.id === obs.id);
         body = `
           <p>✅ ${trRu('Подключён номер')} <b>${esc(phoneText(w.me?.id))}</b>${w.me?.name ? ` (${esc(w.me.name)})` : ''}${w.today?.date ? ` · ${trRu('сегодня написали')} ${num(w.today.received)}, ${trRu('бот ответил')} ${num(w.today.sent)}` : ''}</p>
@@ -232,6 +236,11 @@
           <form class="mk-form" data-set-wabot-events>
             <label class="field"><span>${trRu('Группа для событий парка (выдача, возврат, бронь, ремонт)')}</span><select class="search" name="eventsGroup"><option value="">— ${trRu('не писать')} —</option>${events}</select></label>
             <p class="mk-tip">${trRu('Пишет этот же номер, тем же текстом, что отчёт.')}${obs.id && !botInObserver ? ` ${trRu('Наблюдатель читает')} «${esc(obs.subject || '')}» — ${trRu('добавьте туда номер бота, и группа появится в списке.')}` : ''} ${trRu('Отдельный номер для событий — позже (в планах).')}</p>
+            <button type="submit" class="btn btn--small">${trRu('Сохранить')}</button>
+          </form>
+          <form class="mk-form" data-set-wabot-money>
+            <label class="field"><span>${trRu('Группа для денег из портала (расходы, приходы, залоги, выплаты, предоплаты)')}</span><select class="search" name="financeGroup"><option value="">— ${trRu('как события парка (рабочая группа)')} —</option>${money}</select></label>
+            <p class="mk-tip">${trRu('Расходы, приходы, возвраты залогов, выплаты и их отмены пишем только сюда. Бронь, выдача, продление и возврат остаются в рабочей группе, а их суммы приходят сюда копией.')}${fin.id && !botInFinance ? ` ${trRu('Финансовый бот читает')} «${esc(fin.subject || '')}» — ${trRu('добавьте туда номер бота, и группа появится в списке.')}` : ''}</p>
             <button type="submit" class="btn btn--small">${trRu('Сохранить')}</button>
           </form>
           <button type="button" class="btn btn--small mk-danger" data-set-wabot-logout>${trRu('Отвязать номер')}</button>`;
@@ -914,6 +923,11 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         api('/wabot/settings', { body: { telegramCopy } }).catch(() => null)
           .then(() => linkAction('/wabot/config', { groupId: f.get('groupId') },
             f.get('groupId') ? `${trRu('Заявки будут приходить в эту группу')}${telegramCopy ? trRu(' и копией в Telegram') : ''}.` : trRu('Заявки в WhatsApp-группу не приходят — только в Telegram.')));
+        return true;
+      }
+      if (form.matches('[data-set-wabot-money]')) {
+        const group = f.get('financeGroup') || null;
+        linkAction('/wabot/settings', { financeGroup: group }, group ? trRu('Деньги из портала будут приходить в эту группу.') : trRu('Деньги из портала пишем в рабочую группу, как раньше.'));
         return true;
       }
       if (form.matches('[data-set-wabot-events]')) {

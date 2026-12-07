@@ -2202,5 +2202,21 @@ window.STAFF_I18N.th = {
   "city.sign.fin": "FINANCE",
   "city.sign.db": "DATABASE",
   "city.sign.site": "SITES",
-  "city.sign.ai": "AI CLAUDE"
+  "city.sign.ai": "AI CLAUDE",
+  "bell.title": "รอคุณอยู่",
+  "bell.client": "ลูกค้า",
+  "bell.openChat": "เปิดแชท",
+  "bell.noReply": "ไม่ต้องตอบ",
+  "bell.requests": "คำขอใหม่: {n}",
+  "bell.openRequests": "เปิด «คำขอ»",
+  "bell.repliesLead": "ลูกค้าเขียนถึงคุณและรอคำตอบ:",
+  "bell.empty": "ตอนนี้ไม่มีอะไรรออยู่",
+  "bell.tip": "«ขอบคุณ» «โอเค» และ 👍 จะไม่แสดงที่นี่ «ไม่ต้องตอบ» จะเอาลูกค้าออกจากรายการจนกว่าเขาจะเขียนมาอีก",
+  "op.payeeStaff": "พนักงาน",
+  "op.payNoVehicle": "เงินเดือนและค่าล่วงเวลาไม่ใช่ค่าใช้จ่ายของรถ: รถที่เลือกจะไม่ผูกกับการจ่ายนี้",
+  "op.err.method_required": "เลือกวิธีจ่าย: เงินสด โอน หรือบัตร",
+  "op.err.payee_required": "เลือกพนักงานที่ได้รับเงิน",
+  "op.dupAsk": "มีรายการที่คล้ายกันแล้ว: #{no} เวลา {time} ({by}) อาจเป็นรายการซ้ำ บันทึกต่อหรือไม่?",
+  "op.dupKept": "ยังไม่บันทึก — รายการยังเป็นฉบับร่าง ตรวจสอบรายการก่อนหน้าในแท็บ «รายการงาน»",
+  "ops.payUnlink": "จ่ายพนักงาน: รถ #{plate} จะถูกยกเลิกการผูกกับรายจ่ายนี้"
 };

@@ -2302,5 +2302,21 @@ window.STAFF_I18N.en = {
   "city.sign.fin": "FINANCE",
   "city.sign.db": "DATABASE",
   "city.sign.site": "SITES",
-  "city.sign.ai": "AI CLAUDE"
+  "city.sign.ai": "AI CLAUDE",
+  "bell.title": "Waiting for you",
+  "bell.client": "Client",
+  "bell.openChat": "Open chat",
+  "bell.noReply": "No reply needed",
+  "bell.requests": "New requests: {n}",
+  "bell.openRequests": "Open «Requests»",
+  "bell.repliesLead": "Clients wrote to you and are waiting for a reply:",
+  "bell.empty": "Nothing is waiting right now.",
+  "bell.tip": "«Thanks», «ok» and 👍 do not come here. «No reply needed» removes the client from the list until they write again.",
+  "op.payeeStaff": "Employee",
+  "op.payNoVehicle": "Salary and overtime are not a vehicle cost: the chosen vehicle will not be linked to this payment.",
+  "op.err.method_required": "Choose how it was paid: cash, transfer or card.",
+  "op.err.payee_required": "Choose the employee who is paid.",
+  "op.dupAsk": "A similar operation already exists: #{no} at {time} ({by}). It may be a duplicate. Save anyway?",
+  "op.dupKept": "Not saved — the operation stays a draft. Check the earlier one in the «Operations» tab.",
+  "ops.payUnlink": "Staff payment: vehicle #{plate} will be unlinked from this expense."
 };

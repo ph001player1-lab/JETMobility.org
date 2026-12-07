@@ -862,11 +862,19 @@
     if (!state.user) return;
     try {
       const data = await api('/attention');
+      attn.data = data;
       showAttention(Number(data.total) || 0);
+      if (bell.open) renderBell();
     } catch { /* нет связи — оставляем как было */ }
   }
 
   function showAttention(total) {
+    // 🔔 в шапке: то же число, что на значке вкладки; нажали — список, что ждёт
+    const btn = document.getElementById('bell');
+    if (btn) {
+      btn.hidden = !total;
+      document.getElementById('bell-n').textContent = total ? (total > 99 ? '99+' : String(total)) : '';
+    }
     if (total === attn.total) return;
     attn.total = total;
     document.title = total ? `(${total > 99 ? '99+' : total}) ${TITLE}` : TITLE;
@@ -875,6 +883,68 @@
       if (total && navigator.setAppBadge) navigator.setAppBadge(total).catch(() => {});
       if (!total && navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});
     } catch { /* браузер не умеет значок приложения */ }
+  }
+
+  /* ------------------------------------------------ 🔔 Ждут ответа */
+
+  const bell = { open: false, busy: '' };
+  function bellDialog() {
+    let dlg = document.getElementById('bell-dialog');
+    if (!dlg) {
+      dlg = document.createElement('dialog');
+      dlg.id = 'bell-dialog';
+      dlg.className = 'sheet bell-sheet';
+      dlg.addEventListener('close', () => { bell.open = false; });
+      dlg.addEventListener('click', onBellClick);
+      document.body.appendChild(dlg);
+    }
+    return dlg;
+  }
+  function openBell() {
+    const dlg = bellDialog();
+    bell.open = true;
+    renderBell();
+    if (!dlg.open) dlg.showModal();
+    loadAttention();
+  }
+  function renderBell() {
+    const dlg = bellDialog();
+    const d = attn.data || { requests: 0, replies: [] };
+    const reqs = Number(d.requests) || 0;
+    const rows = (d.replies || []).map((r) => `<li class="bell-row">
+        <div class="bell-row__who">${SOURCE_ICON[r.channel] || '💬'} <b>${esc(r.name || t('bell.client'))}</b> <span class="muted jr-small">${esc(dateTime(r.at))}</span></div>
+        ${r.text ? `<div class="bell-row__text">«${esc(r.text)}»</div>` : ''}
+        <div class="dc-actions">
+          <button type="button" class="btn btn--small btn--primary" data-bell-chat="${esc(r.key)}">🗨 ${esc(t('bell.openChat'))}</button>
+          <button type="button" class="btn btn--small" data-bell-done="${esc(r.key)}"${bell.busy === r.key ? ' disabled' : ''}>✓ ${esc(t('bell.noReply'))}</button>
+        </div></li>`).join('');
+    dlg.innerHTML = `<div class="sheet__body">
+        <div class="sheet__head"><h2>🔔 ${esc(t('bell.title'))}</h2><button type="button" class="icon-btn icon-btn--plain" data-bell-close aria-label="${esc(t('vh.close'))}">×</button></div>
+        ${reqs ? `<p class="bell-req">📨 ${esc(t('bell.requests', { n: reqs }))} <button type="button" class="btn btn--small" data-bell-requests>${esc(t('bell.openRequests'))}</button></p>` : ''}
+        ${rows ? `<p class="muted jr-small">${esc(t('bell.repliesLead'))}</p><ul class="bell-list">${rows}</ul>` : ''}
+        ${!reqs && !rows ? `<p class="muted">${esc(t('bell.empty'))}</p>` : ''}
+        <p class="muted jr-small">${esc(t('bell.tip'))}</p>
+      </div>`;
+  }
+  async function onBellClick(event) {
+    const el = event.target;
+    const dlg = bellDialog();
+    if (el.closest('[data-bell-close]')) { dlg.close(); return; }
+    if (el.closest('[data-bell-requests]')) { dlg.close(); setTab('requests'); return; }
+    const chat = el.closest('[data-bell-chat]');
+    if (chat) { dlg.close(); bots.openChat({ key: chat.dataset.bellChat }); return; }
+    const done = el.closest('[data-bell-done]');
+    if (done && !bell.busy) {
+      bell.busy = done.dataset.bellDone;
+      renderBell();
+      try {
+        const data = await api('/attention/no-reply', { body: { key: bell.busy } });
+        attn.data = data;
+        showAttention(Number(data.total) || 0);
+      } catch { /* не вышло — строка останется, можно нажать ещё раз */ }
+      bell.busy = '';
+      if (bell.open) renderBell();
+    }
   }
 
   function paintFavicon(total) {
@@ -3625,6 +3695,7 @@
       input.setSelectionRange(caret, caret);
     });
 
+    $('#bell').addEventListener('click', openBell);
     $('#refresh').addEventListener('click', () => {
       loadData();
       if (state.tab === 'site') loadModels();

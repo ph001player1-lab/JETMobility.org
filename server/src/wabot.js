@@ -37,7 +37,7 @@ import { g } from './groupTexts.js';
 import { logClientIn, logOut, heldBy, waKey, noteTranscript, attachImageLater } from './botChats.js';
 import { sttConfigured, transcribe } from './stt.js';
 import { staffPhones } from './staffUsers.js';
-import { observerGroup } from './journal/observer.js';
+import { observerGroup, observerFinanceGroup } from './journal/observer.js';
 import { count, timed } from './metrics.js';
 import { marketingSettings, saveSettings as saveMarketingSettings, chatRefOf } from './marketing.js';
 import { onRequestTaken, refreshStaffMessage, getStaffChatId, sendToStaffGroup, publishRequest } from './staff.js';
@@ -72,7 +72,10 @@ export function wabotSettings() {
     telegramCopy: saved.telegramCopy === true,
     // События парка (ручной статус в портале) → рабочая группа, которую читает наблюдатель.
     // Пишет этот же номер (бот для клиентов); отдельный номер — позже, отдельным ботом
-    eventsGroup: validGroup(saved.eventsGroup)
+    eventsGroup: validGroup(saved.eventsGroup),
+    // Деньги из портала (расходы, приходы, залоги, выплаты, предоплаты) → группа бухгалтера;
+    // не выбрана — как раньше, в рабочую группу
+    financeGroup: validGroup(saved.financeGroup)
   };
 }
 
@@ -84,28 +87,57 @@ export function saveWabotSettings(input) {
     : [...new Set(String(input.testNumbers).split(/[,;\n]+/).map(digits).filter((n) => n.length >= 8 && n.length <= 15))].slice(0, 20);
   const telegramCopy = typeof input.telegramCopy === 'boolean' ? input.telegramCopy : cur.telegramCopy;
   const eventsGroup = input.eventsGroup !== undefined ? validGroup(input.eventsGroup) : cur.eventsGroup;
-  db.setSetting('wabot_settings', JSON.stringify({ mode, testNumbers, telegramCopy, eventsGroup }));
+  const financeGroup = input.financeGroup !== undefined ? validGroup(input.financeGroup) : cur.financeGroup;
+  db.setSetting('wabot_settings', JSON.stringify({ mode, testNumbers, telegramCopy, eventsGroup, financeGroup }));
   // «Маркетинг»: отвечает ли бот в WhatsApp — по этому режиму
   saveMarketingSettings({ bots: { wa: mode === 'on' } });
-  return { mode, testNumbers, telegramCopy, eventsGroup };
+  return { mode, testNumbers, telegramCopy, eventsGroup, financeGroup };
+}
+
+/** Отчёт портала в группу: текст, следом фото (с подписью — меткой портала, если она дана) */
+async function postToGroup(group, text, images = [], caption = null) {
+  if (!group) return { status: 'off' };
+  try {
+    const id = (await wabotCall('POST', '/send', { to: group, text })).id;
+    // Фото операции — следом за отчётом, как присылают менеджеры (не ждём: их может быть много)
+    if (images.length) sendImagesTo(group, images, caption).catch(() => null);
+    return { status: 'sent', id, images: images.length };
+  } catch (err) {
+    console.error('Portal report to a WhatsApp group failed:', err.code || err.message);
+    return { status: 'failed', error: err.code || err.message };
+  }
 }
 
 /**
  * Событие парка (ручной статус в портале) — в рабочую группу текстом отчёта.
  * { status: 'sent' | 'off' | 'failed', id?, error? }
  */
-export async function postFleetEvent(text, images = []) {
-  const group = wabotSettings().eventsGroup;
-  if (!group) return { status: 'off' };
-  try {
-    const id = (await wabotCall('POST', '/send', { to: group, text })).id;
-    // Фото операции — следом за отчётом, как присылают менеджеры (не ждём: их может быть много)
-    if (images.length) sendImagesTo(group, images).catch(() => null);
-    return { status: 'sent', id, images: images.length };
-  } catch (err) {
-    console.error('Fleet event to the work group failed:', err.code || err.message);
-    return { status: 'failed', error: err.code || err.message };
-  }
+export function postFleetEvent(text, images = []) {
+  return postToGroup(wabotSettings().eventsGroup, text, images);
+}
+
+// Метка портала из отчёта («[portal …]»): подпись к фото в группе бухгалтера — финансовый бот
+// по ней видит, что это не отчёт кассы, и не разбирает
+const markOf = (text) => String(text).split('\n').find((l) => l.startsWith('[portal ')) || null;
+
+/**
+ * Деньги из портала (расход, приход, возврат залога, выплата и их отмены) — в группу бухгалтера;
+ * она не выбрана — в рабочую группу, как раньше
+ */
+export function postMoneyEvent(text, images = []) {
+  const { financeGroup, eventsGroup } = wabotSettings();
+  return financeGroup ? postToGroup(financeGroup, text, images, markOf(text)) : postToGroup(eventsGroup, text, images);
+}
+
+/**
+ * Деньги внутри события парка (предоплата брони, оплата при выдаче и продлении, залог при возврате) —
+ * копией в группу бухгалтера. Само событие с суммами остаётся в рабочей группе; без группы
+ * бухгалтера копии нет.
+ */
+export function postMoneyCopy(text) {
+  const { financeGroup, eventsGroup } = wabotSettings();
+  if (!financeGroup || financeGroup === eventsGroup) return Promise.resolve({ status: 'off' });
+  return postToGroup(financeGroup, text);
 }
 
 /* ------------------------------------------------------------ Состояние */
@@ -169,10 +201,10 @@ export async function wabotJoinGroup(invite) {
 }
 
 /** Фото (JPEG-буферы) по одному в группу; ошибка с одним фото не мешает остальным */
-async function sendImagesTo(group, images) {
+async function sendImagesTo(group, images, caption = null) {
   for (const buffer of images.slice(0, 20)) {
     try {
-      await wabotCall('POST', '/send-image', { to: group, data: Buffer.from(buffer).toString('base64') });
+      await wabotCall('POST', '/send-image', { to: group, data: Buffer.from(buffer).toString('base64'), ...(caption ? { caption } : {}) });
     } catch (err) {
       console.error('Photo to the work group failed:', err.code || err.message);
     }
@@ -765,8 +797,9 @@ export async function wabotPortalStatus(staff, req, res) {
   if (!can(staff, 'marketing.view')) throw new HttpError(403, 'no_section_access');
   const base = {
     settings: wabotSettings(), canEdit: can(staff, 'marketing.edit'), members: status.members.size, today: status.today,
-    // Рабочая группа наблюдателя — подсказка, куда писать события парка
-    observerGroup: observerGroup()
+    // Рабочая группа наблюдателя — подсказка, куда писать события парка; группа бухгалтера — куда деньги
+    observerGroup: observerGroup(),
+    financeGroup: observerFinanceGroup()
   };
   let live;
   try {
@@ -793,7 +826,7 @@ export async function wabotPortalStatus(staff, req, res) {
 export async function wabotPortalSettings(staff, req, res) {
   needEdit(staff);
   const result = saveWabotSettings(await readJson(req));
-  console.log(`WhatsApp bot mode «${result.mode}», Telegram copy ${result.telegramCopy ? 'on' : 'off'}, fleet events ${result.eventsGroup ? 'on' : 'off'} set by ${staff.email}`);
+  console.log(`WhatsApp bot mode «${result.mode}», Telegram copy ${result.telegramCopy ? 'on' : 'off'}, fleet events ${result.eventsGroup ? 'on' : 'off'}, money ${result.financeGroup ? 'to the finance group' : 'to the work group'} set by ${staff.email}`);
   sendJson(res, 200, { ok: true, settings: result });
 }
 

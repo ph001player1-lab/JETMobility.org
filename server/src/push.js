@@ -32,7 +32,7 @@ import { nowIso, workingMinutes } from './util.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can, roleOf } from './roles.js';
 import { findStaff } from './staffUsers.js';
-import { heldBy } from './botChats.js';
+import { heldBy, needsReply, markNoReply } from './botChats.js';
 import { stopwatch } from './metrics.js';
 
 const SCAN_MS = 15 * 1000;
@@ -66,7 +66,7 @@ const q = {
   before: db.raw.prepare(`SELECT who, by_email, by_name, at FROM bot_messages WHERE chat_key = ? AND id < ? AND who != 'client' ORDER BY id DESC LIMIT 1`),
   lastStaffMsg: db.raw.prepare(`SELECT who, by_email, at FROM bot_messages WHERE chat_key = ? AND who != 'client' ORDER BY id DESC LIMIT 1`),
   chat: db.raw.prepare('SELECT chat_key, name, phone, channel FROM bot_chats WHERE chat_key = ?'),
-  waiting: db.raw.prepare(`SELECT chat_key, name, phone, channel, last_client_at, last_text FROM bot_chats WHERE last_who = 'client' AND last_client_at >= ? ORDER BY last_client_at DESC LIMIT 200`)
+  waiting: db.raw.prepare(`SELECT chat_key, name, phone, channel, last_who, last_client_at, last_text, no_reply_at FROM bot_chats WHERE last_who = 'client' AND last_client_at >= ? ORDER BY last_client_at DESC LIMIT 200`)
 };
 
 /* ------------------------------------------------------------------ Тексты */
@@ -368,9 +368,10 @@ export async function pushUnsubscribe(staff, req, res) {
 }
 
 /**
- * GET /api/staff/attention — что ждёт этого сотрудника (для заголовка вкладки и значка приложения):
+ * GET /api/staff/attention — что ждёт этого сотрудника (для заголовка вкладки, значка приложения и 🔔):
  * requests — новые заявки (как число на вкладке «Заявки»), replies — клиенты, которые ответили ему
- * (после его сообщения или пока он ведёт разговор) и ещё ждут ответа
+ * (после его сообщения или пока он ведёт разговор) и ещё ждут ответа. «Спасибо», «ок», 👍 и
+ * отмеченные «Ответ не нужен» не считаются.
  */
 export async function attention(staff, req, res) {
   sendJson(res, 200, attentionFor(staff));
@@ -383,9 +384,21 @@ export function attentionFor(staff, now = Date.now()) {
     const held = heldBy(c.chat_key);
     const last = q.lastStaffMsg.get(c.chat_key);
     const mine = (held && held.email === staff.email) || (last?.who === 'manager' && last.by_email === staff.email && now - Date.parse(last.at) < MANAGER_FRESH_MS);
-    if (mine) replies.push({ key: c.chat_key, name: c.name || c.phone || '', at: c.last_client_at });
+    if (mine && needsReply(c)) {
+      replies.push({ key: c.chat_key, name: c.name || c.phone || '', channel: c.channel, at: c.last_client_at, text: String(c.last_text || '').slice(0, 120) });
+    }
   }
   return { requests, replies, total: requests + replies.length };
+}
+
+/** POST /api/staff/attention/no-reply { key } — «Ответ не нужен»: клиент больше не ждёт (до нового сообщения) */
+export async function attentionNoReply(staff, req, res) {
+  const key = String((await readJson(req)).key || '');
+  // Отметить можно свой разговор (тот, что в моём списке); владелец и админ — любой
+  if (!isBoss(staff) && !attentionFor(staff).replies.some((r) => r.key === key)) throw new HttpError(403, 'not_yours');
+  const done = markNoReply(key, staff);
+  if (done) console.log(`Chat ${key}: no reply needed (${staff.email})`);
+  sendJson(res, 200, { ok: true, done, ...attentionFor(staff) });
 }
 
 /** Для тестов: кто есть кто (вместо доступов из базы и таблицы) */

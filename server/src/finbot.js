@@ -58,11 +58,14 @@ const q = {
 
 // Похоже на отчёт текстом (без фото): цифры и слова отчёта кассы
 const REPORT_TEXT = /(income|expense|vault|total|returned|daily report|выручк|расход|касса)/i;
+const portalReport = (text) => String(text || '').includes('[portal ');
 
 function storeMessage(body, source = 'wa', by = null) {
   const kind = ['image', 'document'].includes(body.kind) ? body.kind : 'text';
   const text = String(body.text || '').slice(0, 20000);
-  const status = kind !== 'text' ? 'waiting_file' : text.length > 40 && REPORT_TEXT.test(text) && /\d/.test(text) ? 'pending' : 'note';
+  // Деньги из портала (бот пишет их с меткой «[portal …]», у фото — подписью) — не отчёт кассы, не разбираем
+  const status = portalReport(text) ? 'note'
+    : kind !== 'text' ? 'waiting_file' : text.length > 40 && REPORT_TEXT.test(text) && /\d/.test(text) ? 'pending' : 'note';
   q.insert.run({
     message_id: String(body.id), source, ts: new Date(body.ts || Date.now()).toISOString(),
     author: body.author ? String(body.author).slice(0, 40) : null, author_name: body.authorName ? String(body.authorName).slice(0, 80) : null,
@@ -107,6 +110,8 @@ export async function handleFinInternal(req, res, url) {
     const buffer = await readBody(req, MAX_MEDIA_BYTES);
     const row = q.byMessage.get(String(url.searchParams.get('id') || ''));
     if (!row) throw new HttpError(404, 'unknown_message');
+    // Чек к расходу из портала — фото не храним и не разбираем
+    if (portalReport(row.text)) return sendJson(res, 200, { ok: true, portal: true });
     // То же фото пришло снова (WhatsApp досылает после переподключения) — второй раз не разбираем
     if (row.file) return sendJson(res, 200, { ok: true, duplicate: true });
     saveFile(row, buffer, String(url.searchParams.get('mime') || '').toLowerCase());
