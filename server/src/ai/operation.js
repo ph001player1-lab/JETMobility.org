@@ -18,7 +18,7 @@ export const OP_KINDS = ['booking', 'issue', 'return', 'swap', 'extend', 'servic
 export const INCOME_CATEGORIES = ['rent', 'extras', 'deposit', 'damage', 'other'];
 export const SERVICE_ACTIONS = ['to_repair', 'from_repair', 'maintenance', 'mileage'];
 // Статьи расходов — те же, что во «Финансах»
-export const EXPENSE_CATEGORIES = ['fuel', 'repair', 'wash', 'delivery', 'office', 'insurance', 'tax', 'ads', 'it', 'salary', 'owners', 'refunds', 'vehicles', 'personal', 'other'];
+export const EXPENSE_CATEGORIES = ['fuel', 'repair', 'wash', 'delivery', 'office', 'insurance', 'tax', 'ads', 'it', 'salary', 'overtime', 'owners', 'refunds', 'vehicles', 'personal', 'other'];
 export const PAY_METHODS = ['cash', 'transfer', 'card'];
 
 const money = obj({ text: str, thb: str });
@@ -97,7 +97,7 @@ const TASK = {
   expense: 'The operation is an EXPENSE: a receipt, invoice or bill for something the company paid. Fill "expense": amount (the total actually paid, digits and a dot only), currency (ISO code, "THB" unless another is shown), date (YYYY-MM-DD), category, vendor (shop or company name), method ("cash", "transfer", "card" or "" if not shown) and a short note in ' + LANG_RULE + ' about what was bought. If the receipt or the note names a vehicle plate, fill vehicle.plate and vehicle.plateNumber.',
   income: 'The operation is INCOME: money received that is not an extension (a rent payment, extra services, a deposit received, damage compensation). Fill "income" (amount, currency, category: "rent", "extras", "deposit", "damage" or "other", method, payer, a short note in ' + LANG_RULE + ') and vehicle.plate if named.',
   deposit_refund: 'The operation is a DEPOSIT REFUND: the deposit is returned to the client separately from the vehicle return. Fill "refund.amount", "refund.method", and deductions kept from the deposit; vehicle.plate if named.',
-  payout: 'The operation is a PAYOUT: the company pays a person (salary, a payout to a vehicle owner). Fill "expense" (amount, currency, date, category "salary", "owners" or "other", method, note) and "payout.payee" — who receives the money.',
+  payout: 'The operation is a PAYOUT: the company pays a person (salary, a payout to a vehicle owner). Fill "expense" (amount, currency, date, category "salary", "overtime" (extra pay for staff overtime), "owners" or "other", method, note) and "payout.payee" — who receives the money.',
   client: 'Read only the CLIENT: from the passport, ID card, driving licence or a booking / chat screenshot fill "renter".'
 };
 

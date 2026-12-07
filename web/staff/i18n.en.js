@@ -1085,6 +1085,7 @@ window.STAFF_I18N.en = {
   "op.cat.tax": "Taxes",
   "op.cat.ads": "Advertising",
   "op.cat.it": "IT and subscriptions",
+  "op.cat.overtime": "Staff overtime",
   "op.cat.salary": "Salary",
   "op.cat.owners": "Payouts to vehicle owners",
   "op.cat.refunds": "Rental refunds",

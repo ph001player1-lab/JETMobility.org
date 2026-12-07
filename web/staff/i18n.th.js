@@ -1085,6 +1085,7 @@ window.STAFF_I18N.th = {
   "op.cat.tax": "ภาษี",
   "op.cat.ads": "โฆษณา",
   "op.cat.it": "ไอที",
+  "op.cat.overtime": "ค่าล่วงเวลาพนักงาน",
   "op.cat.salary": "เงินเดือน",
   "op.cat.owners": "จ่ายเจ้าของรถ",
   "op.cat.refunds": "คืนค่าเช่า",

@@ -208,7 +208,8 @@ const HANDOVER_RE = /^(cash\s*)?hand\s?over\s*[:\-–—]|^сдача кассы
 
 /** Статьи расходов: ключ, название, слова в сообщении «Expense:» */
 const CATEGORIES = [
-  ['salary', 'Зарплата', /salary|overtime|зарплат|аванс|переработ/i],
+  ['overtime', 'Переработки сотрудников', /over ?time|переработ|сверхуроч/i],
+  ['salary', 'Зарплата', /salary|зарплат|аванс/i],
   ['tax', 'Налоги', /\btax|налог/i],
   ['insurance', 'Страховки', /insur|страхов/i],
   ['ads', 'Реклама', /\bads?\b|advert|promo|facebook|google|instagram|tiktok|реклам/i],
@@ -227,9 +228,11 @@ const CATEGORIES = [
 const CATEGORY_LABEL = Object.fromEntries(CATEGORIES.map(([k, l]) => [k, l]));
 // Не расходы бизнеса (в прибыль не входят): покупка машин — вложения, личные — деньги владельца
 const NOT_OPERATING = new Set(['vehicles', 'personal']);
+// Деньги сотрудникам — не расходы конкретной машины
+const STAFF_PAY = new Set(['salary', 'overtime']);
 // Статьи кассы WS → те же статьи
 const PURPOSE_CATEGORY = {
-  Salary: 'salary', 'Sstaff Overtime': 'salary', Tax: 'tax', 'Compulsory Insuarance': 'insurance', 'Fix Office': 'office',
+  Salary: 'salary', 'Sstaff Overtime': 'overtime', Tax: 'tax', 'Compulsory Insuarance': 'insurance', 'Fix Office': 'office',
   'car wash': 'wash', Fuel: 'fuel', TAXI: 'delivery', 'Workshop expences': 'repair', 'Workshop Tuning expences': 'repair',
   'payment to the owner': 'owners', 'Vehicle buy/deposit': 'vehicles', 'Indevidual Alex Money': 'personal', 'Возврат за аренду': 'refunds'
 };
@@ -298,7 +301,7 @@ function expensesFor(a, b, cashMeta, notes) {
   const byPlate = new Map();
   // item — строка расхода для кабинета инвестора: { at, text, source }
   const plateCost = (plate, key, sum, item = null) => {
-    if (!plate || NOT_OPERATING.has(key) || key === 'salary' || key === 'office' || key === 'ads' || key === 'it') return;
+    if (!plate || NOT_OPERATING.has(key) || STAFF_PAY.has(key) || key === 'office' || key === 'ads' || key === 'it') return;
     const p = byPlate.get(plate) || byPlate.set(plate, { repair: 0, other: 0, items: [] }).get(plate);
     p[key === 'repair' ? 'repair' : 'other'] += sum;
     if (item && p.items.length < 100) p.items.push({ ...item, sum: round(sum), kind: key === 'repair' ? 'repair' : 'other', category: key });
@@ -605,7 +608,7 @@ function soldVehicles(parsed, soldMap) {
         const key = PURPOSE_CATEGORY[c.purpose] || 'other';
         if (key === 'vehicles') r.purchase += c.expense;
         else if (key === 'repair') r.repair += c.expense;
-        else if (!['salary', 'office', 'ads', 'personal'].includes(key)) r.other += c.expense;
+        else if (!STAFF_PAY.has(key) && !['office', 'ads', 'personal'].includes(key)) r.other += c.expense;
       }
     }
   }

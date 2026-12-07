@@ -19,6 +19,8 @@ add('n5', '2026-11-12T08:00:00.000Z', 'Chai', 'Cash handover: 2000 THB');
 add('n6', '2026-11-12T09:00:00.000Z', 'Chai', 'Expense: 999 THB office', 'ignored');
 add('n7', '2026-11-12T10:00:00.000Z', 'Chai', 'Expense: 700 THB fuel [portal #op5]');
 add('n8', '2026-11-12T11:00:00.000Z', 'Chai', 'привет, как дела');
+add('n9', '2026-11-20T08:00:00.000Z', 'Anna', 'Expense: 800 THB staff overtime Nok');
+add('n10', '2026-11-20T09:00:00.000Z', 'Anna', 'Expense: 9000 THB salary Nok');
 const dayStart = (d) => Date.parse(`${d}T00:00:00+07:00`);
 const DAY = 86400000;
 
@@ -34,4 +36,9 @@ test('cashNotesBetween: по дням, повтор считается один 
 test('profitByDay: расходы из группы по дням', () => {
   const days = profitByDay({ from: '2026-11-10', to: '2026-11-12' });
   assert.deepEqual(days.map((d) => [d.day, d.expenses]), [['2026-11-10', 500], ['2026-11-11', 0], ['2026-11-12', 300]]);
+});
+
+test('статья «Переработки сотрудников» отдельно от зарплаты', () => {
+  const d = cashNotesBetween(dayStart('2026-11-20'), dayStart('2026-11-20') + DAY);
+  assert.deepEqual(d.map((n) => [n.id, n.category]), [['n9', 'Переработки сотрудников'], ['n10', 'Зарплата']]);
 });

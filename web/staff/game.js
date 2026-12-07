@@ -2785,7 +2785,7 @@ const CH_ICON = { site: '✉️', web: '✉️', telegram: '✈️', tg: '✈️
 const DOC_RU = { contract: trRu('договор'), act: trRu('акт'), addendum: trRu('дополнение'), receipt: trRu('квитанция') };
 const PAY_RU = { cash: trRu('наличные'), transfer: trRu('перевод'), card: trRu('карта') };
 const CAT_RU = { fuel: trRu('топливо'), repair: trRu('ремонт'), wash: trRu('мойка'), delivery: trRu('доставка, такси'), office: trRu('офис'), insurance: trRu('страховка'), tax: trRu('налоги'), ads: trRu('реклама'),
-  it: 'IT', salary: trRu('зарплата'), owners: trRu('выплата владельцу'), refunds: trRu('возврат'), vehicles: trRu('покупка техники'), personal: trRu('личные'), other: trRu('прочее'),
+  it: 'IT', salary: trRu('зарплата'), overtime: trRu('переработки'), owners: trRu('выплата владельцу'), refunds: trRu('возврат'), vehicles: trRu('покупка техники'), personal: trRu('личные'), other: trRu('прочее'),
   rent: trRu('аренда'), extras: trRu('доп. услуги'), deposit: trRu('залог'), damage: trRu('ущерб') };
 const TYPE_RU = { car: trRu('Автомобиль'), scooter: trRu('Скутер'), moto: trRu('Мотоцикл') };
 const TYPE_ICON = { car: '🚗', scooter: '🛵', moto: '🏍' };

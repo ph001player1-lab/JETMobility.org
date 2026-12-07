@@ -135,6 +135,8 @@ window.STAFF_TR.en = {
   "Доставка и такси": "Delivery and taxi",
   "Ремонт и мастерская": "Repairs and workshop",
   "Выплаты владельцам машин": "Payouts to vehicle owners",
+  "Переработки сотрудников": "Staff overtime",
+  "переработки": "overtime",
   "IT и подписки": "IT and subscriptions",
   "Возвраты за аренду": "Rent refunds",
   "Покупка машин и взносы": "Vehicle purchases and instalments",

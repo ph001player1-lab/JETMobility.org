@@ -455,7 +455,7 @@
         ${ads}` : `<p class="muted">${empty}</p>`;
       const ws = e.ws ? `<p class="muted jr-small">${trRu('По кассе WS: приход без залогов')} ${esc(baht(e.ws.income))}, ${trRu('залоги внесено')} ${esc(baht(e.ws.depositsIn))} / ${trRu('возвращено')} ${esc(baht(e.ws.depositsOut))}. ${trRu('Перемещения денег (снятие и внесение средств) — не расход.')}</p>` : '';
       return section('exp', trRu('Расходы по статьям'), `${table}${ws}${renderReceipts()}${renderSalary(e)}
-        <p class="muted jr-small">${trRu('Чтобы со временем отказаться от WS, расходы можно писать в группу одной строкой — статья определится по словам')} (fuel, repair, wash, taxi, salary, ads, office, insurance, tax):</p>
+        <p class="muted jr-small">${trRu('Чтобы со временем отказаться от WS, расходы можно писать в группу одной строкой — статья определится по словам')} (fuel, repair, wash, taxi, salary, overtime, ads, office, insurance, tax):</p>
         ${template('expense')}`, sources ? `${trRu('Источник:')} ${esc(sources.replace(/\.$/, ''))}.` : '');
     }
 

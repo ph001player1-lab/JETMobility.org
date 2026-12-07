@@ -1085,6 +1085,7 @@ window.STAFF_I18N.ru = {
   "op.cat.tax": "Налоги",
   "op.cat.ads": "Реклама",
   "op.cat.it": "IT и подписки",
+  "op.cat.overtime": "Переработки сотрудников",
   "op.cat.salary": "Зарплата",
   "op.cat.owners": "Выплаты владельцам машин",
   "op.cat.refunds": "Возвраты за аренду",

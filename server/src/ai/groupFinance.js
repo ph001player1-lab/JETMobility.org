@@ -42,7 +42,7 @@ Accounts:
 - "client": a client (pays rent, extras, damages, deposits; gets deposits back).
 - "owner": the business owner.
 - "bank": a bank account or transfer — money that is not cash in hand.
-- "expense": money spent on something (fuel, repair, wash, delivery, office, ads...). Set "category".
+- "expense": money spent on something (fuel, repair, wash, delivery, office, ads...). Set "category" ("overtime" — extra pay for staff overtime).
 - "unknown": cannot tell.
 
 How to read typical messages:
