@@ -1604,11 +1604,32 @@
   const cabinet = window.STAFF_CABINET.create({
     api, t, esc, money, dateTime,
     lang: () => lang,
+    locale: () => LOCALES[lang],
     today: () => new Date(Date.now() + TZ_OFFSET_MS).toISOString().slice(0, 10),
     seasonName: (name) => (I18N.en[`season.${name}`] ? t(`season.${name}`) : name),
     // Закрыть просмотр чужого кабинета — вернуться в «Маркетинг»
     closePreview: () => { state.cabinetPreview = null; setTab(state.user?.sourceId ? 'cabinet' : 'marketing'); },
     rerender: () => { if (state.tab === 'cabinet') $('#view').innerHTML = cabinet.render(); }
+  });
+
+  /* ------------------------------- Калькулятор одной машины (карточка в «Парке») */
+
+  const carCalc = window.STAFF_CALC.create({
+    api, t, esc, money,
+    locale: () => LOCALES[lang],
+    seasonName: (name) => (I18N.en[`season.${name}`] ? t(`season.${name}`) : name)
+  }, { key: 'car', narrow: true });
+
+  function openCarCalc(car) {
+    const dlg = $('#calc-dialog');
+    carCalc.setCar({ model: car.model || '', plate: car.plate, label: `${carName(car)} · ${car.plate}` });
+    $('#calc-title').textContent = t('pr.calc');
+    $('#calc-body').innerHTML = carCalc.html({ title: '' });
+    if (!dlg.open) dlg.showModal();
+  }
+  $('#calc-dialog').addEventListener('click', (event) => {
+    const dlg = $('#calc-dialog');
+    if (event.target === dlg || event.target.closest('[data-close]')) dlg.close();
   });
 
   /* ------------------------------------------------- Вкладка «Инвестор» */
@@ -2442,6 +2463,7 @@
               ${tiers ? `<dt>${esc(t('fleet.catalog'))}</dt><dd>${esc(tiers)}</dd>` : ''}
               <dt>${esc(t('fleet.next7'))}</dt><dd>${esc(t(car.freeWeek ? 'fleet.freeWeek' : 'fleet.busyWeek'))}</dd>
             </dl>
+            ${tariff?.tiers ? `<div><button type="button" class="btn btn--small" data-car-calc="${car.id}">🧮 ${esc(t('pr.calcOpen'))}</button></div>` : ''}
             ${car.vehicleId ? deals.section(car) : car.plan ? vehicles.planBlock(car) : `<div><b>${esc(t('fleet.next30'))}</b>
               ${upcoming.length ? `<ul class="seg-list">${upcoming.map((s) => `
                 <li><span class="dot dot--${s.kind}"></span>${esc(STATUS[s.kind])}: ${esc(dateTime(s.from))} → ${esc(dateTime(s.to))}</li>`).join('')}</ul>`
@@ -3529,6 +3551,8 @@
 
   function bindApp() {
     document.addEventListener('click', (event) => {
+      // Калькулятор машины — в окне поверх любой вкладки
+      if (carCalc.onClick(event)) return;
       // Карточки брони, аренды и сервиса — в «Парке», CRM, календаре и окне карточки
       if (deals.onClick(event)) return;
       if (state.tab === 'journal' && journal.onClick(event)) return;
@@ -3689,6 +3713,12 @@
       }
       const edit = event.target.closest('[data-edit-model]');
       if (edit) return openModel(edit.dataset.editModel);
+      const calcBtn = event.target.closest('[data-car-calc]');
+      if (calcBtn) {
+        const car = state.fleet?.cars?.find((c) => String(c.id) === calcBtn.dataset.carCalc);
+        if (car) openCarCalc(car);
+        return undefined;
+      }
       if (state.tab === 'fleet' && vehicles.onClick(event)) return;
       // Формы, поля, кнопки и раскрывающиеся блоки (история, оплаты, архив фото, «Сейчас и впереди»)
       // внутри карточки машины не сворачивают её
@@ -3703,6 +3733,7 @@
     });
 
     document.addEventListener('change', (event) => {
+      if (carCalc.onChange(event)) return;
       if (state.tab === 'journal') journal.onChange(event);
       if (state.tab === 'access') access.onChange(event);
       if (state.tab === 'finance') finance.onChange(event);
@@ -3725,6 +3756,7 @@
     });
     setInterval(() => { if (state.tab === 'journal') journal.tick(); if (state.tab === 'settings' && !document.hidden) settings.tick(); }, 5000);
     document.addEventListener('input', (event) => {
+      if (carCalc.onInput(event)) return;
       if (state.tab === 'journal' && journal.onInput(event)) return;
       if (state.tab === 'crm' && crm.onInput(event)) return;
       if (state.tab === 'bots' && bots.onInput(event)) return;

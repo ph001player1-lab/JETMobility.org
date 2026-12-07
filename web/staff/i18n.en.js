@@ -124,6 +124,8 @@ window.STAFF_I18N.en = {
   "pr.calcDepWhy": "Deposit {sum} — by the season of the pick-up day ({season}, {date})",
   "pr.calcCal": "Show calendar",
   "pr.calcCalNote": "Framed: the pick-up day and the return day. Each day shows its price.",
+  "pr.calcCar": "Vehicle",
+  "pr.calcOpen": "Rental calculator",
   "pr.calcNone": "No exact price for these dates (season not checked or no price) — quote it manually.",
   "pr.badDates": "Check the dates: the return must be after the start.",
   "pr.history": "Change history",

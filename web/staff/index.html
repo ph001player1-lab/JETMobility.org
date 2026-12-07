@@ -21,7 +21,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="JM Staff" />
-  <link rel="stylesheet" href="staff.css?v=140" />
+  <link rel="stylesheet" href="staff.css?v=141" />
 </head>
 <body>
   <!-- Вход -->
@@ -107,6 +107,17 @@
     <nav class="tabs tabs--bottom" aria-label="Sections" data-i18n-aria="app.sections"></nav>
   </div>
 
+  <!-- Калькулятор аренды одной машины (кнопка в карточке «Парка») -->
+  <dialog id="calc-dialog" class="sheet calc-sheet">
+    <div class="sheet__body">
+      <div class="sheet__head">
+        <h2 id="calc-title"></h2>
+        <button type="button" class="icon-btn icon-btn--plain" data-close aria-label="Close" data-i18n-aria="md.close">×</button>
+      </div>
+      <div id="calc-body"></div>
+    </div>
+  </dialog>
+
   <!-- Фото и описание модели для сайта (вкладка Website) -->
   <dialog id="model-dialog" class="sheet">
     <form id="model-form" class="sheet__body" novalidate>
@@ -175,7 +186,7 @@
   </dialog>
 
   <!-- Язык и словари (грузит только нужные): после правки любого словаря поднять версию lang.js -->
-  <script src="lang.js?v=39"></script>
+  <script src="lang.js?v=40"></script>
   <script src="specs.js?v=7"></script>
   <script src="cockpit.js?v=4"></script>
   <script src="journal.js?v=10"></script>
@@ -185,21 +196,22 @@
   <script src="bots.js?v=21"></script>
   <script src="crm.js?v=6"></script>
   <script src="marketing.js?v=15"></script>
-  <script src="price.js?v=8"></script>
+  <script src="calc.js?v=1"></script>
+  <script src="price.js?v=9"></script>
   <script src="tickets.js?v=2"></script>
   <script src="qrcode.js?v=1"></script>
-  <script src="cabinet.js?v=2"></script>
+  <script src="cabinet.js?v=3"></script>
   <script src="investor.js?v=3"></script>
   <script src="settings.js?v=15"></script>
   <script src="pick.js?v=1"></script>
   <script src="op.js?v=16"></script>
   <script src="ops.js?v=3"></script>
   <script src="docs.js?v=14"></script>
-  <script src="vehicles.js?v=21"></script>
+  <script src="vehicles.js?v=22"></script>
   <script src="deals.js?v=5"></script>
   <script src="reqcrm.js?v=8"></script>
   <script src="scheme.js?v=3"></script>
   <script src="assistant.js?v=5"></script>
-  <script src="staff.js?v=127"></script>
+  <script src="staff.js?v=128"></script>
 </body>
 </html>

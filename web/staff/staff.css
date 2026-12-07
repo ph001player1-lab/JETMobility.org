@@ -1314,6 +1314,13 @@ li.fin-j--bad { border-radius: 8px; padding: 6px 8px; }
 .pr-calc__table td.is-formula { white-space: normal; }
 .pr-calc__dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
 .pr-calc__dep { font-size: 14px; }
+/* Узкое место (колонка «Кабинета», окно машины): поля в две колонки, модель — на всю строку */
+.pr-calc--narrow .pr-calc__form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.pr-calc--narrow .pr-calc__model { grid-column: 1 / -1; }
+.pr-calc__car { display: block; padding: 6px 0 2px; font-size: 16px; }
+/* Окно калькулятора машины («Парк»): без второй рамки внутри окна */
+.calc-sheet { width: min(640px, calc(100% - 16px)); }
+.calc-sheet .pr-calc { border: 0; box-shadow: none; background: none; padding: 0; }
 .pr-cal { display: grid; gap: 6px; }
 .pr-cal__months { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
 .pr-cal__month h4 { margin: 0 0 4px; font-size: 14px; text-transform: capitalize; }

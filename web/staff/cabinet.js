@@ -1,7 +1,7 @@
 /*
  * Вкладка «Кабинет» агента (и партнёра): свои ссылки с QR-кодами, свои заявки
  * и их путь (новая → взята → бронь → аренда), комиссия (начислено / выплачено /
- * к выплате), цены для клиентов и форма «＋ Заявка». Админ и владелец открывают
+ * к выплате), калькулятор аренды и цены для клиентов, форма «＋ Заявка». Админ и владелец открывают
  * кабинет любого источника из «Маркетинга» (просмотр) и записывают выплаты.
  * Тексты — i18n (cab.*).
  */
@@ -67,6 +67,8 @@
     const money = (n) => (Number(n) ? ctx.money(n) : '0 ฿');
     const dm = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}` : '?');
     const dmy = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}` : '—');
+    // Калькулятор — тот же, что в «Прайсе»: модель и даты → сумма по сезонам (без госномеров)
+    const calc = window.STAFF_CALC.create(ctx, { key: 'cab', narrow: true, models: () => (st.data?.prices?.models || []).map((m) => m.model) });
 
     /* ------------------------------------------------------------ Данные */
 
@@ -103,6 +105,7 @@
           <div class="cab-col">
             ${renderLinks(d)}
             ${d.canRequest ? renderForm(d) : ''}
+            ${d.prices?.models.length ? calc.html() : ''}
             ${renderPrices(d)}
           </div>
         </div>
@@ -354,6 +357,7 @@
     /* ------------------------------------------------------- События */
 
     function onClick(event) {
+      if (calc.onClick(event)) return true;
       const el = event.target.closest('[data-cab-copy], [data-cab-qr], [data-cab-qrdl], [data-cab-season], [data-cab-paydel], [data-cab-close], [data-cab-url]');
       if (!el) return false;
       const d = el.dataset;
@@ -369,6 +373,7 @@
     }
 
     function onInput(event) {
+      if (calc.onInput(event)) return true;
       const el = event.target;
       const form = el.closest('[data-cab-form], [data-cab-pay]');
       if (!form || !el.name) return false;
@@ -377,6 +382,7 @@
     }
 
     function onChange(event) {
+      if (calc.onChange(event)) return true;
       const el = event.target;
       if (!el.closest('[data-cab-form]') || !el.name) return false;
       st.form[el.name] = el.value;

@@ -672,6 +672,7 @@
           ${showInvestorCol() ? `<td class="vh-col-x vh-inv-td">${v && investorName(v) ? `📈 ${esc(investorName(v))}` : `<span class="muted">${esc(t('vh.invNone'))}</span>`}</td>` : ''}
           <td>${problemBadges(car, true)}</td>
           <td><div class="vh-td-actions">
+            ${fleet().tariffs?.[car.id]?.tiers ? `<button type="button" class="icon-btn icon-btn--plain" data-car-calc="${car.id}" title="${esc(t('pr.calcOpen'))}" aria-label="${esc(t('pr.calcOpen'))}">🧮</button>` : ''}
             ${ctx.canSetStatus() && car.vehicleId ? `<button type="button" class="icon-btn icon-btn--plain" data-vh-status="${car.vehicleId}" title="${esc(t('fs.change'))}" aria-label="${esc(t('fs.change'))}">🔄</button>` : ''}
             ${ctx.canDocsEdit() && car.vehicleId ? `<button type="button" class="icon-btn icon-btn--plain" data-vh-newdoc="${car.id}" title="${esc(t('fl.newContract'))}" aria-label="${esc(t('fl.newContract'))}">📄</button>` : ''}
             ${canEdit() && car.vehicleId ? `<button type="button" class="icon-btn icon-btn--plain" data-vh-edit="${car.vehicleId}" title="${esc(t('vh.edit'))}" aria-label="${esc(t('vh.edit'))}">✏️</button>` : ''}

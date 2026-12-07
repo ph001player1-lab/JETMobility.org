@@ -22,9 +22,7 @@
       edits: new Map(), selected: new Set(), open: new Set(),
       seasonDraft: null, confirm: null, msg: null, saving: false,
       // Цены из файлов тарифов WS: { files: [{ name, data }], data (предпросмотр), mapping, busy, error }
-      imp: null,
-      // Калькулятор: модель, день выдачи, дней (как просит клиент; возврат = выдача + дней), ответ сервера, календарь
-      calc: { model: '', from: bkkToday(), n: 7, result: null, error: null, busy: false, cal: false, seq: 0 }
+      imp: null
     };
     const canEdit = () => Boolean(st.data?.canEdit);
     const money = (n) => ctx.money(n);
@@ -33,13 +31,8 @@
     const seasonLabel = (s) => ctx.seasonName(s.name);
     const dm = (md) => `${md.slice(3)}.${md.slice(0, 2)}`;
     const periodText = (s) => s.periods.map((p) => `${dm(p.from)}–${dm(p.to)}`).join(', ');
-    const DAY_MS = 86400000;
-    function bkkToday() { return new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10); }
-    const addDays = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
-    const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY_MS);
-    const isoOk = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
-    const dmIso = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
-    const dmyIso = (iso) => `${dmIso(iso)}.${iso.slice(0, 4)}`;
+    // Калькулятор наверху (общий с «Кабинетом» и «Парком») — модели, у которых есть машины
+    const calc = window.STAFF_CALC.create(ctx, { key: 'price', models: () => st.data.models.filter((m) => m.plates.length).map((m) => m.model) });
 
     /* ------------------------------------------------------------ Данные */
 
@@ -224,146 +217,6 @@
       </div>`;
     }
 
-    /* ------------------------------------------------ Калькулятор (наверху) */
-
-    const CAL_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3.5 10h17M8 3v4M16 3v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M7.5 13.5h2v2h-2zM11 13.5h2v2h-2zM14.5 13.5h2v2h-2zM7.5 17h2v1.5h-2zM11 17h2v1.5h-2z" fill="currentColor"/></svg>';
-
-    function calcHtml() {
-      const c = st.calc;
-      const models = st.data.models.filter((m) => m.plates.length);
-      const to = isoOk(c.from) && c.n >= 1 ? addDays(c.from, c.n) : '';
-      return `<section class="card pr-calc" data-pr-calc-box>
-        <h3>${esc(t('pr.calc'))}</h3>
-        <div class="pr-calc__form">
-          <label class="field pr-calc__model"><span>${esc(t('pr.model'))}</span><select class="search" data-pr-calc-model>
-            <option value="">—</option>${models.map((m) => `<option${m.model === c.model ? ' selected' : ''}>${esc(m.model)}</option>`).join('')}</select></label>
-          <label class="field"><span>${esc(t('pr.calcFrom'))}</span><input class="search" type="date" data-pr-calc-from value="${esc(c.from)}"></label>
-          <div class="field"><span>${esc(t('pr.calcN'))}</span><div class="pr-calc__days">
-            <button type="button" class="btn" data-pr-calc-step="-1" aria-label="${esc(t('pr.calcLess'))}">−</button>
-            <input class="search" inputmode="numeric" data-pr-calc-n value="${esc(c.n)}" aria-label="${esc(t('pr.calcN'))}">
-            <button type="button" class="btn" data-pr-calc-step="1" aria-label="${esc(t('pr.calcMore'))}">+</button></div></div>
-          <label class="field"><span>${esc(t('pr.calcTo'))}</span><input class="search" type="date" data-pr-calc-to value="${esc(to)}"></label>
-        </div>
-        <div class="pr-calc__quick"><span>${esc(t('pr.calcQuick'))}</span>${[7, 14, 30, 60].map((n) => `<button type="button" class="btn btn--small" data-pr-calc-set="${n}" aria-pressed="${c.n === n}">${n}</button>`).join('')}</div>
-        <div class="pr-calc__out" data-pr-calc-out>${calcOut()}</div>
-      </section>`;
-    }
-
-    /** Текст на цветной полосе сезона: тёмный на светлом цвете, белый на тёмном */
-    function inkOn(hex) {
-      const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
-      if (!m) return '#fff';
-      const n = parseInt(m[1], 16);
-      const lum = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
-      return lum > 0.62 ? '#0f1b2a' : '#fff';
-    }
-    const partColor = (p) => seasonById(p.seasonId)?.color || '#8a96a8';
-    const partName = (p) => (seasonById(p.seasonId) ? seasonLabel(seasonById(p.seasonId)) : ctx.seasonName(p.season || '—'));
-
-    function calcOut() {
-      const c = st.calc;
-      if (!isoOk(c.from) || !(c.n >= 1)) return `<p class="md-status is-error">${esc(t('pr.badDates'))}</p>`;
-      const to = addDays(c.from, c.n);
-      const rule = `<p class="muted jr-small">${esc(t('pr.calcRule', { from: dmyIso(c.from), n: c.n, to: dmyIso(to), days: c.n + 1 }))}</p>`;
-      if (!c.model) return `${rule}<p class="muted">${esc(t('pr.calcPick'))}</p>`;
-      if (c.error) return `${rule}<p class="md-status is-error">${esc(c.error)}</p>`;
-      const r = c.result;
-      if (!r || r.model !== c.model || r.from !== c.from || r.to !== to) return `${rule}<p class="muted">${esc(t('pr.calcBusy'))}</p>`;
-      if (!r.quote || !r.parts?.length) return `${rule}<p class="muted">${esc(t('pr.calcNone'))}</p>`;
-      const q = r.quote;
-      const days = r.days;
-      // Полоса: отрезки сезонов по числу дней, под ней — линейка с датами начала, стыков и конца
-      const strip = r.parts.map((p) => `<div class="pr-calc__seg" style="flex:${p.days} 1 0;background:${esc(partColor(p))};color:${inkOn(partColor(p))}" title="${esc(`${partName(p)}: ${p.days} × ${money(p.price)}`)}">
-        <b>${esc(partName(p))}</b><span>${esc(`${p.days} × ${money(p.price)}`)}</span></div>`).join('');
-      const step = days <= 20 ? 1 : days <= 70 ? 7 : 14;
-      const ticks = [];
-      for (let i = step; i < days; i += step) ticks.push(`<i style="left:${(i / days) * 100}%"></i>`);
-      const labels = [`<span class="is-l" style="left:0">${esc(dmIso(r.from))}</span>`, `<span class="is-r" style="left:100%">${esc(dmIso(r.to))}</span>`];
-      let at = 0;
-      r.parts.slice(0, -1).forEach((p) => {
-        at += p.days;
-        const x = at / days;
-        ticks.push(`<i class="is-big" style="left:${x * 100}%"></i>`);
-        if (x > 0.14 && x < 0.86) labels.push(`<span style="left:${x * 100}%">${esc(dmIso(addDays(r.from, at)))}</span>`);
-      });
-      const tiers = (st.data.tiers || []).map((label, i) => `<div class="${i === r.tier ? 'is-on' : ''}">${esc(label)}</div>`).join('');
-      const rows = r.parts.map((p) => `<tr><td><i class="pr-calc__dot" style="background:${esc(partColor(p))}"></i>${esc(partName(p))}<small>${esc(dmIso(p.from))}${p.days > 1 ? `–${esc(dmIso(p.to))}` : ''}</small></td>
-        <td>${esc(`${p.days} × ${money(p.price)}`)}</td><td>${esc(money(p.sum))}</td></tr>`).join('');
-      const formula = r.parts.map((p) => `${p.days} × ${money(p.price)}`).join(' + ');
-      const first = r.parts[0];
-      return `${rule}
-        <div class="pr-calc__total"><b>${esc(money(q.total))}</b>
-          <span>${esc(t('pr.calcPay', { days }))}</span><span>${esc(t('pr.calcAvg', { sum: money(q.perDay) }))}</span>
-          ${q.deposit ? `<span>${esc(t('pr.calcDep', { sum: money(q.deposit) }))}</span>` : ''}
-          <button type="button" class="btn pr-calc__calbtn" data-pr-calc-cal aria-pressed="${c.cal}" title="${esc(t('pr.calcCal'))}" aria-label="${esc(t('pr.calcCal'))}">${CAL_ICON}</button></div>
-        <div><div class="pr-calc__strip">${strip}</div><div class="pr-calc__ruler">${ticks.join('')}${labels.join('')}</div></div>
-        ${c.cal ? calendarHtml(r) : ''}
-        <div class="pr-calc__tierbox"><p class="muted jr-small">${esc(t('pr.calcTier', { days, tier: st.data.tiers?.[r.tier] || '' }))}</p><div class="pr-calc__tiers">${tiers}</div></div>
-        <div class="pr-calc__tablewrap"><table class="pr-calc__table">
-          <thead><tr><th>${esc(t('pr.calcSeason'))}</th><th>${esc(t('pr.calcDxP'))}</th><th>${esc(t('pr.calcSum'))}</th></tr></thead>
-          <tbody>${rows}</tbody>
-          <tfoot><tr><td>${esc(t('pr.calcTotal', { days }))}</td><td class="is-formula">${esc(formula)}</td><td>${esc(money(q.total))}</td></tr></tfoot>
-        </table></div>
-        ${q.deposit ? `<p class="pr-calc__dep">${esc(t('pr.calcDepWhy', { sum: money(q.deposit), season: partName(first), date: dmIso(first.from) }))}</p>` : ''}`;
-    }
-
-    /** Календарь аренды: месяцы, дни в цвете сезона с ценой дня; рамка — день выдачи и день возврата */
-    function calendarHtml(r) {
-      const loc = ctx.locale ? ctx.locale() : 'ru-RU';
-      const monthName = new Intl.DateTimeFormat(loc, { month: 'long', year: 'numeric', timeZone: 'UTC' });
-      const wdName = new Intl.DateTimeFormat(loc, { weekday: 'short', timeZone: 'UTC' });
-      // 1 января 2024 — понедельник
-      const head = Array.from({ length: 7 }, (_, i) => `<div class="pr-cal__wd">${esc(wdName.format(new Date(Date.UTC(2024, 0, 1 + i))))}</div>`).join('');
-      const partOf = (iso) => r.parts.find((p) => iso >= p.from && iso <= p.to);
-      const months = [];
-      let y = Number(r.from.slice(0, 4));
-      let m = Number(r.from.slice(5, 7));
-      const endKey = r.to.slice(0, 7);
-      for (let guard = 0; guard < 14; guard++) {
-        const key = `${y}-${String(m).padStart(2, '0')}`;
-        if (key > endKey) break;
-        const len = new Date(Date.UTC(y, m, 0)).getUTCDate();
-        const pad = (new Date(Date.UTC(y, m - 1, 1)).getUTCDay() + 6) % 7;
-        let cells = '<div class="pr-cal__day is-empty"></div>'.repeat(pad);
-        for (let d = 1; d <= len; d++) {
-          const iso = `${key}-${String(d).padStart(2, '0')}`;
-          const p = iso >= r.from && iso <= r.to ? partOf(iso) : null;
-          cells += p
-            ? `<div class="pr-cal__day is-in${iso === r.from || iso === r.to ? ' is-edge' : ''}" style="background:${esc(partColor(p))};color:${inkOn(partColor(p))}">${d}<small>${esc(String(p.price))}</small></div>`
-            : `<div class="pr-cal__day">${d}</div>`;
-        }
-        months.push(`<div class="pr-cal__month"><h4>${esc(monthName.format(new Date(Date.UTC(y, m - 1, 1))))}</h4><div class="pr-cal__grid">${head}${cells}</div></div>`);
-        if (m === 12) { y += 1; m = 1; } else m += 1;
-      }
-      return `<div class="pr-cal"><div class="pr-cal__months">${months.join('')}</div><p class="muted jr-small">${esc(t('pr.calcCalNote'))}</p></div>`;
-    }
-
-    /** Пересчитать: запрос на сервер (последний ответ побеждает), перерисовать только итог */
-    let calcTimer = null;
-    function recalc(delay = 0) {
-      clearTimeout(calcTimer);
-      const c = st.calc;
-      c.error = null;
-      paintCalc();
-      if (!c.model || !isoOk(c.from) || !(c.n >= 1)) return;
-      calcTimer = setTimeout(() => {
-        const seq = ++c.seq;
-        api(`/price/quote?model=${encodeURIComponent(c.model)}&from=${c.from}&days=${c.n}`)
-          .then((r) => { if (seq === c.seq) { c.result = r; paintCalc(); } })
-          .catch((err) => { if (seq === c.seq) { c.error = err.code === 'bad_dates' ? t('pr.badDates') : t('pr.loadFailed'); paintCalc(); } });
-      }, delay);
-    }
-    function paintCalc() {
-      const c = st.calc;
-      const out = document.querySelector('[data-pr-calc-out]');
-      if (out) out.innerHTML = calcOut();
-      const toEl = document.querySelector('[data-pr-calc-to]');
-      if (toEl && isoOk(c.from) && c.n >= 1) toEl.value = addDays(c.from, c.n);
-      const nEl = document.querySelector('[data-pr-calc-n]');
-      if (nEl && document.activeElement !== nEl) nEl.value = String(c.n);
-      document.querySelectorAll('[data-pr-calc-set]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.prCalcSet) === c.n)));
-    }
-    const clampDays = (n) => Math.max(1, Math.min(365, Math.round(n) || 1));
 
     function historyHtml() {
       const list = st.data.history || [];
@@ -472,7 +325,7 @@
       if (!st.data) return `<div class="pr"><div class="empty">${esc(t('pr.loading'))}</div></div>`;
       if (!st.data.active) return `<div class="pr"><div class="empty">${esc(t('pr.notYet'))}</div></div>`;
       return `<div class="pr">
-        ${calcHtml()}
+        ${calc.html()}
         <div class="pr-head">
           <div class="chips pr-seasons" role="group" aria-label="${esc(t('pr.seasons'))}">${seasonChips()}</div>
           ${canEdit() ? `<button type="button" class="btn btn--small" data-pr-seasons>${esc(t('pr.editSeasons'))}</button>
@@ -619,19 +472,13 @@
     function onInput(event) {
       const el = event.target;
       if (!el.closest?.('.pr')) return false;
+      if (calc.onInput(event)) return true;
       if (el.matches('[data-pr-q]')) {
         st.q = el.value;
         const pos = el.selectionStart;
         rerender();
         const input = document.querySelector('[data-pr-q]');
         if (input) { input.focus(); input.setSelectionRange(pos, pos); }
-        return true;
-      }
-      if (el.matches('[data-pr-calc-n]')) {
-        const digits = el.value.replace(/[^\d]/g, '');
-        if (!digits) return true;
-        st.calc.n = clampDays(Number(digits));
-        recalc(300);
         return true;
       }
       if (el.matches('[data-pr-cell]')) {
@@ -656,19 +503,7 @@
     function onChange(event) {
       const el = event.target;
       if (!el.closest?.('.pr')) return false;
-      if (el.matches('[data-pr-calc-model]')) { st.calc.model = el.value; recalc(); return true; }
-      if (el.matches('[data-pr-calc-from]')) { if (isoOk(el.value)) { st.calc.from = el.value; recalc(); } return true; }
-      if (el.matches('[data-pr-calc-to]')) {
-        // Выбрали день возврата — дней = разница дат (с 20.01 по 03.02 — 14 дней, к оплате 15)
-        if (isoOk(el.value) && isoOk(st.calc.from)) {
-          const n = daysBetween(st.calc.from, el.value);
-          if (n >= 1) st.calc.n = clampDays(n);
-          recalc();
-        }
-        return true;
-      }
-      // Ушли из поля «Дней» — показать число, по которому считаем (итог не перерисовываем: под нажатием кнопка)
-      if (el.matches('[data-pr-calc-n]')) { el.value = String(st.calc.n); return true; }
+      if (calc.onChange(event)) return true;
       if (el.matches('[data-pr-imp-files]')) {
         const list = [...(el.files || [])];
         if (!list.length) return true;
@@ -711,11 +546,7 @@
       if (!el.closest('.pr')) return false;
       const dlg = el.closest('#pr-dialog');
       if (dlg && (el === dlg || el.closest('[data-pr-close]'))) { closeDialog(); return true; }
-      const calcStep = el.closest('[data-pr-calc-step]');
-      if (calcStep) { st.calc.n = clampDays(st.calc.n + Number(calcStep.dataset.prCalcStep)); recalc(250); return true; }
-      const calcSet = el.closest('[data-pr-calc-set]');
-      if (calcSet) { st.calc.n = clampDays(Number(calcSet.dataset.prCalcSet)); recalc(); return true; }
-      if (el.closest('[data-pr-calc-cal]')) { st.calc.cal = !st.calc.cal; paintCalc(); return true; }
+      if (calc.onClick(event)) return true;
       if (el.closest('[data-pr-import]')) { st.imp = st.imp ? null : { files: null, data: null, mapping: null, busy: false, error: null }; st.msg = null; rerender(); return true; }
       if (el.closest('[data-pr-imp-cancel]')) { st.imp = null; rerender(); return true; }
       if (el.closest('[data-pr-imp-apply]')) { if (!st.imp?.busy) importPreview(true); return true; }

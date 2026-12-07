@@ -45,9 +45,9 @@ import { findStaff, normalizeEmail, isValidEmail, adminList, isAdminEmail } from
 import { mailEnabled, sendMail } from './mail.js';
 import { getWsSnapshot, wsSyncStatus } from './ws/sync.js';
 import { getFleet, sheetsEnabled, plateKey, invalidateFleet, getPortalSnapshot } from './fleet.js';
-import { tariffOn, quoteDetail } from './pricing.js';
+import { tariffOn, quoteDetail, TIER_LABELS } from './pricing.js';
 import { addDaysIso } from './util.js';
-import { priceActive, priceView, applyChanges, revertChange, PriceError } from './price.js';
+import { priceActive, priceView, listSeasons, applyChanges, revertChange, PriceError } from './price.js';
 import { runImport, ImportError } from './priceImport.js';
 import { todayIso } from './dates.js';
 import { canEdit, listModels, saveDescription, uploadPhoto, uploadThumb, saveGallery } from './staffCatalog.js';
@@ -822,9 +822,16 @@ async function priceRevert(staff, req, res) {
   }
 }
 
-/** Калькулятор: модель и даты → цена (самая дешёвая машина модели), как считает бот */
+/**
+ * Калькулятор: модель (самая дешёвая машина модели, как считает бот) или одна машина
+ * (карточка в «Парке») и даты → цена по дням и сезонам. Цены видят «Прайс», «Парк»
+ * (цена машины) и «Кабинет» агента и партнёра — им всем и калькулятор. Госномера
+ * в ответе нет: для машины — только то, что спросили.
+ */
 async function priceQuote(staff, req, res, url) {
-  needAny(staff, ['price.view']);
+  const plate = String(url.searchParams.get('plate') || '');
+  if (plate) needAny(staff, ['price.view', 'fleet.view']);
+  else if (!staff.sourceId) needAny(staff, ['price.view', 'fleet.view', 'marketing.view', 'access.admin']);
   const model = String(url.searchParams.get('model') || '');
   const from = String(url.searchParams.get('from') || '');
   // «С 20.01 на 14 дней» — возврат 03.02 (к оплате 15 суток: день выдачи и день возврата)
@@ -832,14 +839,18 @@ async function priceQuote(staff, req, res, url) {
   const to = Number.isInteger(n) && n >= 1 && n <= 365 && /^\d{4}-\d{2}-\d{2}$/.test(from) ? addDaysIso(from, n) : String(url.searchParams.get('to') || '');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || to <= from) throw new HttpError(400, 'bad_dates');
   const { units, pricing } = await getFleet();
-  const quotes = units.filter((u) => u.model === model)
-    .map((u) => quoteDetail(pricing, plateKey(u.plate), from, to)).filter(Boolean)
+  const list = plate ? units.filter((u) => plateKey(u.plate) === plateKey(plate)) : units.filter((u) => u.model === model);
+  const quotes = list.map((u) => quoteDetail(pricing, plateKey(u.plate), from, to)).filter(Boolean)
     .sort((a, b) => a.total - b.total);
   const q = quotes[0] || null;
+  // Цвет сезона — для полосы и календаря (тот же, что в «Прайсе»)
+  const colors = new Map(priceActive() ? listSeasons().map((s) => [String(s.id), s.color]) : []);
   sendJson(res, 200, {
-    model, from, to, days: Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1,
+    model: plate ? list[0]?.model || '' : model, plate: plate || null, from, to,
+    days: Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1,
     quote: q ? { perDay: q.perDay, total: q.total, deposit: q.deposit } : null,
-    tier: q ? q.tier : null, parts: q ? q.parts : []
+    tier: q ? q.tier : null, tiers: TIER_LABELS,
+    parts: q ? q.parts.map((p) => ({ ...p, color: colors.get(String(p.seasonId)) || null })) : []
   });
 }
 
