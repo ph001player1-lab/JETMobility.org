@@ -18,7 +18,7 @@
   const FIELDS = [
     ['plate', 'text', 20], ['type', 'type'], ['brand', 'text', 40], ['model', 'text', 60], ['clientModel', 'text', 60],
     ['year', 'text', 10], ['color', 'text', 30], ['body', 'body'], ['vin', 'text', 40], ['mileage', 'num'], ['repair', 'repair'],
-    ['serviceDate', 'date'], ['serviceKm', 'num'], ['nextServiceDate', 'date'], ['nextServiceKm', 'num'],
+    ['serviceDate', 'date'], ['serviceKm', 'num'], ['nextServiceDate', 'date'], ['nextServiceKm', 'num'], ['taxUntil', 'date'], ['cascoUntil', 'date'],
     ['responsible', 'text', 60], ['inventoryDate', 'date'], ['comment', 'area', 2000]
   ];
 
@@ -47,6 +47,8 @@
       }
     });
     const STATUS_KINDS = ['free', 'rent', 'reserve', 'service'];
+    // Налог/ОСАГО, КАСКО и сервисная книжка (care.js)
+    const care = window.STAFF_CARE.create({ api, t, esc, fleet: () => ctx.fleet() || {}, today: () => ctx.today(), rerender: () => ctx.rerender(), reload: () => ctx.reload() });
     const dm = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}` : '');
     const fleet = () => ctx.fleet() || {};
     const canEdit = () => Boolean(fleet().canEditFleet);
@@ -81,7 +83,7 @@
           ${canEdit() ? `<button type="button" class="btn btn--small btn--primary" data-vh-add-ws="${esc(car.id)}">＋ ${esc(t('vh.addFromWs'))}</button>` : ''}
         </div>`;
       }
-      return `<div class="vh-block">${cardActions(car)}${details(v)}${actions(v)}</div>`;
+      return `<div class="vh-block">${cardActions(car)}${care.block(v)}${details(v)}${actions(v)}</div>`;
     }
 
     /** Инвестор машины — видят только владелец и админ (у них есть список инвесторов) */
@@ -271,7 +273,7 @@
               <div><span class="car__plate">${esc(v.plate || '—')}</span><span class="muted" style="font-size:13px">${TYPE_ICON[v.type] || ''} ${esc(v.type ? t(`type.${v.type}`) : '')}</span></div>
             </div>
           </div>
-          <div class="vh-block">${details(v)}${actions(v)}</div>
+          <div class="vh-block">${care.block(v)}${details(v)}${actions(v)}</div>
         </article>`).join('');
       return `<section class="vh-nows">
         <h3 class="section-title">${esc(t('vh.notInWs', { n: list.length }))}</h3>
@@ -468,6 +470,7 @@
         <button type="button" class="chip vh-onlyprob" data-vh-onlyprob aria-pressed="${st.onlyProblems}">⚠️ ${esc(t('fl.onlyProblems', { n }))}</button>
         ${cars.some((c) => c.parking) ? `<button type="button" class="chip" data-vh-onlyext aria-pressed="${st.onlyExternal}">🅿 ${esc(t('pk.only', { n: cars.filter((c) => c.parking).length }))}</button>` : ''}
         ${canEdit() || parkings().length ? `<button type="button" class="btn btn--small" data-vh-parkings>🅿 ${esc(t('pk.title'))}</button>` : ''}
+        ${care.chips(cars)}
         ${cars.some((c) => c.needsCheck) ? `<button type="button" class="chip vh-onlycheck" data-vh-onlycheck aria-pressed="${st.onlyCheck}">🔍 ${esc(t('ck.only', { n: cars.filter((c) => c.needsCheck).length }))}</button>` : ''}
         ${st.msg && !st.dialog ? `<span class="vh-msg vh-msg--${st.msg.kind}" role="status">${esc(st.msg.text)}</span>` : ''}
       </div>`;
@@ -477,7 +480,7 @@
       let list = st.onlyProblems ? withProblems(cars) : cars;
       if (st.onlyCheck) list = list.filter((c) => c.needsCheck);
       if (st.onlyExternal) list = list.filter((c) => c.parking);
-      return list;
+      return care.filter(list);
     };
     const view = () => st.view;
 
@@ -891,6 +894,7 @@
     /* ------------------------------------------------------- События */
 
     function onClick(event) {
+      if (care.onClick(event)) return true;
       const el = event.target.closest('[data-vh-new], [data-vh-edit], [data-vh-add-ws], [data-vh-archive], [data-vh-archive-edit], [data-vh-restore], [data-vh-delete], [data-vh-close], [data-vh-archive-box] > summary, [data-vh-view], [data-vh-onlyprob], [data-vh-onlycheck], [data-vh-check], [data-vh-status], [data-vh-kind], [data-vh-model], [data-vh-doc], [data-vh-client], [data-vh-newdoc], [data-vh-planedit], [data-vh-planclose], [data-vh-planws], [data-vh-parkings], [data-vh-onlyext], [data-vh-pk-edit], [data-vh-pk-archive], [data-vh-pk-restore]');
       if (!el) return false;
       const d = el.dataset;
@@ -993,6 +997,7 @@
     }
 
     function onSubmit(event) {
+      if (care.onSubmit(event)) return true;
       const planForm = event.target.closest('[data-vh-planform]');
       if (planForm) { event.preventDefault(); savePlan(planForm); return true; }
       const pkForm = event.target.closest('[data-vh-pk-form]');
@@ -1010,6 +1015,7 @@
 
     /** Цену продажи вводят только для «Продана» */
     function onChange(event) {
+      care.onChange(event);
       // Аренда: дата возврата сегодня или раньше — скорее всего, технику уже вернули
       const planTo = event.target.closest?.('[data-vh-planform] [name="to"]');
       if (planTo) {

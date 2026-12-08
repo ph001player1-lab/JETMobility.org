@@ -3274,3 +3274,38 @@ body.gm-incity .as-dockbar { display: none; }
   .fin-dr__line { grid-template-columns: minmax(0, 1fr) 64px 80px 28px; }
   .fin-dr__import { margin-left: 0; }
 }
+
+/* ---------- Налог/ОСАГО, КАСКО, сервисная книжка (care.js) ---------- */
+.cr-block { display: grid; gap: 6px; }
+.cr-doc { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 10px; border-radius: 10px; font-size: 14px; background: var(--surface-2, rgba(0, 0, 0, .03)); }
+.cr-doc--expired { background: var(--rent-bg); color: var(--rent); }
+.cr-doc--soon { background: var(--reserve-bg); color: var(--warn); }
+.cr-doc--none { color: var(--muted); }
+.cr-renew-btn { min-height: 30px; padding: 0 10px; font-size: 12px; }
+.cr-renew { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; width: 100%; color: var(--text); }
+.cr-renew .field { min-width: 0; flex: 1 1 160px; }
+.cr-msg { margin: 0; width: 100%; font-size: 13px; font-weight: 600; color: var(--rent); }
+.cr-msg:empty { display: none; }
+.cr-book { margin-top: 0; }
+.cr-book > summary { overflow-wrap: anywhere; }
+.cr-book--due > summary .cr-next { color: var(--rent); }
+.cr-book--soon > summary .cr-next { color: var(--warn); }
+.cr-book[open] > :not(summary) { margin-top: 8px; }
+.cr-add { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
+.cr-works { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0; padding: 0; border: 0; }
+.cr-works legend { width: 100%; margin-bottom: 4px; font-size: 13px; color: var(--muted); }
+.cr-records { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13px; }
+.cr-chip--tax[aria-pressed="true"], .cr-chip--service[aria-pressed="true"] { background: var(--warn); border-color: var(--warn); color: #fff; }
+.cr-imp-wrap { max-height: 50vh; overflow: auto; }
+.cr-imp-wrap .vh-table thead th { top: 0; }
+.cr-imp--update td { font-weight: 600; }
+.cr-imp--not_found td { color: var(--muted); }
+.op-works { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+.op-works > b, .op-works > .field, .op-works > p { width: 100%; }
+.set-care-row { display: grid; grid-template-columns: 130px minmax(0, 1fr) minmax(0, 1fr); gap: 6px 10px; align-items: end; }
+.set-care-row > .muted { grid-column: 2 / -1; }
+@media (max-width: 480px) {
+  .set-care-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .set-care-row > b { grid-column: 1 / -1; }
+  .set-care-row > .muted { grid-column: 1 / -1; }
+}

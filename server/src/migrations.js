@@ -1365,6 +1365,37 @@ function finDaily(db) {
   `);
 }
 
+/**
+ * Миграция 20: налог и ОСАГО, КАСКО — до какой даты (карточка техники); сервисная книжка
+ * (записи ТО: дата, пробег, что сделали); отметки отправленных напоминаний
+ */
+function vehicleCare(db) {
+  addColumns(db, 'fleet_vehicles', [['tax_until', 'TEXT'], ['casco_until', 'TEXT']]);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS vehicle_service (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      vehicle_id INTEGER NOT NULL,
+      day        TEXT NOT NULL,
+      km         INTEGER,
+      works      TEXT NOT NULL,
+      other      TEXT,
+      note       TEXT,
+      source     TEXT NOT NULL DEFAULT 'card',
+      by_email   TEXT,
+      by_name    TEXT,
+      at         TEXT NOT NULL,
+      deleted    INTEGER NOT NULL DEFAULT 0,
+      deleted_by TEXT,
+      deleted_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS vehicle_service_vehicle ON vehicle_service (vehicle_id, day);
+    CREATE TABLE IF NOT EXISTS care_reminders (
+      key TEXT PRIMARY KEY,
+      at  TEXT NOT NULL
+    );
+  `);
+}
+
 export const MIGRATIONS = [
   { version: 1, name: 'схема на декабрь 2026', up: schema2026 },
   { version: 2, name: 'индексы по времени для игры', up: gameTimeIndexes },
@@ -1384,7 +1415,8 @@ export const MIGRATIONS = [
   { version: 16, name: 'база знаний для ботов и сайта', up: knowledgeBase },
   { version: 17, name: 'доставка 500 ฿ в одну сторону', up: kbDeliveryOneWay },
   { version: 18, name: 'закрытие дня бухгалтера', up: finClose },
-  { version: 19, name: 'Daily Report бухгалтера в портале', up: finDaily }
+  { version: 19, name: 'Daily Report бухгалтера в портале', up: finDaily },
+  { version: 20, name: 'налог и ОСАГО техники, сервисная книжка', up: vehicleCare }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

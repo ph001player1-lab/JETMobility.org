@@ -35,6 +35,7 @@ import { observerStatus, observerConfigured } from './journal/observer.js';
 import { liveSince, lastLiveAt } from './journal/journal.js';
 import { staffPhones } from './staffUsers.js';
 import { blacklistReports } from './crm.js';
+import { taxAlerts } from './vehicleCare.js';
 
 const HOUR_MS = 3600000;
 const DAY_MS = 24 * HOUR_MS;
@@ -122,6 +123,20 @@ function vehicleProblems(tx, snapshot, now) {
   return problems;
 }
 
+
+/** Налог и ОСАГО техники: истёк — ошибка, истекает за 30 дней — предупреждение (продлить заранее) */
+function taxProblems(tx, now) {
+  const today = bangkokIso(now);
+  const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
+  return taxAlerts(today).map((a) => {
+    const car = `${a.vehicle.clientModel || `${a.vehicle.brand} ${a.vehicle.model}`.trim()} #${a.vehicle.plate}`;
+    return {
+      group: 'docs', level: a.level === 'expired' ? 'error' : 'warning', target: { tab: 'fleet', q: a.vehicle.plate },
+      title: tx.t(a.level === 'expired' ? 'taxExpired.title' : 'taxSoon.title', { car }),
+      detail: tx.t(a.level === 'expired' ? 'taxExpired.detail' : 'taxSoon.detail', { date: dm(a.until), n: Math.abs(a.days) })
+    };
+  });
+}
 
 export function matchProblems(tx, snapshot, fleet) {
   const problems = [];
@@ -503,9 +518,9 @@ export async function reconcileProblems(tx, now) {
 
 // Вид проверки → категория (кто разбирается). Порядок групп — порядок в списке:
 // долгий ремонт — в самом конце
-const CATEGORY_OF = { requests: 'sales', bookings: 'sales', system: 'it', website: 'marketing', prices: 'marketing', data: 'service', reconcile: 'service', service: 'service' };
+const CATEGORY_OF = { requests: 'sales', bookings: 'sales', system: 'it', website: 'marketing', prices: 'marketing', docs: 'service', data: 'service', reconcile: 'service', service: 'service' };
 export const CATEGORIES = ['sales', 'it', 'marketing', 'service'];
-const GROUP_ORDER = ['requests', 'bookings', 'system', 'website', 'prices', 'reconcile', 'data', 'service'];
+const GROUP_ORDER = ['requests', 'bookings', 'system', 'website', 'prices', 'docs', 'reconcile', 'data', 'service'];
 
 /**
  * Все проблемы по категориям: [{ category, group, level, title, detail, target? }],
@@ -525,7 +540,8 @@ export async function collectProblems(now = Date.now(), lang = 'en') {
     ...(snapshot ? matchProblems(tx, snapshot, fleet) : []),
     ...priceProblems(tx, fleet),
     ...(await websiteProblems(tx, fleet).catch(() => [])),
-    ...(portal ? statusProblems(tx, portal, now) : [])
+    ...(portal ? statusProblems(tx, portal, now) : []),
+    ...taxProblems(tx, now)
   ];
   const level = (p) => (p.level === 'error' ? 0 : 1);
   return problems

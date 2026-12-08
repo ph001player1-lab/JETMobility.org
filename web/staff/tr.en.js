@@ -2338,5 +2338,19 @@ window.STAFF_TR.en = {
   "Робот может писать в таблицу": "The robot can write to the sheet",
   "Отчёты, которые ждали, запишутся в ближайшую минуту.": "Reports that were waiting will be written within a minute.",
   "Таблица сохранена. Нажмите «Проверить запись».": "Sheet saved. Press «Test writing».",
-  "Запись в Google-таблицу выключена.": "Writing to the Google sheet is off."
+  "Запись в Google-таблицу выключена.": "Writing to the Google sheet is off.",
+  /* ТО техники: интервалы */
+  "🔧 ТО техники": "🔧 Vehicle service",
+  "Интервал: км — от 100 до 100 000, месяцы — от 1 до 24.": "Interval: km from 100 to 100,000, months from 1 to 24.",
+  "🛵 Скутер": "🛵 Scooter",
+  "🏍 Мотоцикл": "🏍 Motorcycle",
+  "🚗 Автомобиль": "🚗 Car",
+  "каждые, км": "every, km",
+  "или, месяцев": "or, months",
+  "по умолчанию": "default",
+  "мес.": "mo.",
+  "ТО техники: интервалы": "Vehicle service: intervals",
+  "Механик пишет в сервисной книжке техники («Парк» → карточка → «Сервисная книжка» или «＋ Операция» → «ТО»), что сделали: масло, фильтры, тормоза, шины. Запись с моторным маслом сдвигает «следующее ТО»: пробег + км, дата + месяцы — что наступит раньше.": "The mechanic writes in the vehicle's service book («Fleet» → card → «Service book», or «＋ Operation» → «Service») what was done: oil, filters, brakes, tyres. A record with engine oil moves the «next service»: mileage + km, date + months — whichever comes first.",
+  "За 10% интервала (не меньше 300 км) или за 14 дней техника попадает в фильтр «Нужно ТО» в «Парке» и в панель механика в «Игре».": "10% of the interval before (at least 300 km) or 14 days before, the vehicle shows up in the «Service due» filter in «Fleet» and in the mechanic's panel in «Game».",
+  "Сохранено. Новый интервал — для следующих записей с маслом.": "Saved. The new interval applies to the next records with oil."
 };

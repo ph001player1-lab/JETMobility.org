@@ -10,7 +10,7 @@
 (function () {
   'use strict';
 
-  const VIEWS = [['links', trRu('🔌 Связь')], ['pay', trRu('💳 Сервисы и оплаты')], ['domains', trRu('🌐 Домены и сайты')], ['site', trRu('📞 Сайт: контакты')], ['kb', trRu('📚 База знаний')], ['keys', trRu('🔑 Ключи')], ['ai', trRu('🤖 Модель ИИ')], ['disc', trRu('💸 Скидки')], ['rent', trRu('🕓 Расчётный час')], ['tasks', trRu('🗂 Внутренние заявки')], ['look', trRu('🎨 Вид портала')], ['backup', trRu('💾 Резервная копия')]];
+  const VIEWS = [['links', trRu('🔌 Связь')], ['pay', trRu('💳 Сервисы и оплаты')], ['domains', trRu('🌐 Домены и сайты')], ['site', trRu('📞 Сайт: контакты')], ['kb', trRu('📚 База знаний')], ['keys', trRu('🔑 Ключи')], ['ai', trRu('🤖 Модель ИИ')], ['disc', trRu('💸 Скидки')], ['rent', trRu('🕓 Расчётный час')], ['care', trRu('🔧 ТО техники')], ['tasks', trRu('🗂 Внутренние заявки')], ['look', trRu('🎨 Вид портала')], ['backup', trRu('💾 Резервная копия')]];
   // Владелец (не админ) видит в «Настройках» только контакты сайта, базу знаний и резервную копию базы
   const OWNER_VIEWS = ['site', 'kb', 'backup'];
   const KB_LANG = { en: 'EN', th: 'TH', zh: '中文' };
@@ -45,7 +45,8 @@
     bad_percent: trRu('Процент — числом от 0 до 100.'), bad_channels: trRu('Выберите, куда слать запросы.'), no_reasons: trRu('Нужна хотя бы одна причина.'),
     no_tg_group: trRu('Рабочая группа Telegram не привязана (/bind в группе).'),
     not_waiting_for_link: trRu('Код можно получить, только пока показывается QR-код.'), unknown_group: trRu('Группа не найдена — обновите страницу.'), wabot_unreachable: trRu('Бот не отвечает на сервере.'),
-    bad_link: trRu('Это не ссылка на Google-таблицу (нужна https://docs.google.com/spreadsheets/d/…).')
+    bad_link: trRu('Это не ссылка на Google-таблицу (нужна https://docs.google.com/spreadsheets/d/…).'),
+    bad_interval: trRu('Интервал: км — от 100 до 100 000, месяцы — от 1 до 24.')
   };
 
   function create(ctx) {
@@ -80,9 +81,9 @@
           const [site, backup, kb] = await Promise.all([api('/site-contacts'), api('/backup').catch(() => null), api('/kb').catch(() => null)]);
           Object.assign(st, { site, backup, kb });
         } else {
-          const [data, wabot, wa, site, tasks, look, backup, office, kb, finSheet] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null), api('/prefs/staff').catch(() => null), api('/backup').catch(() => null), api('/office-net').catch(() => null), api('/kb').catch(() => null),
-            api('/settings/fin-sheet').catch(() => null)]);
-          Object.assign(st, { data, wabot, wa, site, tasks, look, backup, office, kb, finSheet });
+          const [data, wabot, wa, site, tasks, look, backup, office, kb, finSheet, care] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null), api('/prefs/staff').catch(() => null), api('/backup').catch(() => null), api('/office-net').catch(() => null), api('/kb').catch(() => null),
+            api('/settings/fin-sheet').catch(() => null), api('/settings/care').catch(() => null)]);
+          Object.assign(st, { data, wabot, wa, site, tasks, look, backup, office, kb, finSheet, care });
         }
         st.failed = false;
       } catch {
@@ -154,6 +155,7 @@
       if (st.view === 'disc') body = renderDiscounts();
       if (st.view === 'tasks') body = renderTasks();
       if (st.view === 'rent') body = renderCheckout();
+      if (st.view === 'care') body = renderCare();
       if (st.view === 'look') body = renderLook();
       if (st.view === 'backup') body = renderBackup();
       if (st.view === 'kb') body = renderKb();
@@ -764,6 +766,22 @@ bash /opt/kokon/app/deploy/update.sh</pre>
           <button type="submit" class="btn btn--primary btn--small">${trRu('Сохранить')}</button>${status(st.msg)}</form></section>`;
     }
 
+    /** Интервалы ТО по типу техники: запись с маслом в сервисной книжке сдвигает «следующее ТО» */
+    function renderCare() {
+      const c = st.care;
+      if (!c) return `<section class="card set-sec"><p class="muted">${trRu('Загрузка…')}</p></section>`;
+      const TYPE = { scooter: trRu('🛵 Скутер'), motorcycle: trRu('🏍 Мотоцикл'), car: trRu('🚗 Автомобиль') };
+      const rows = Object.keys(TYPE).map((type) => `<div class="set-care-row"><b>${TYPE[type]}</b>
+          <label class="field"><span>${trRu('каждые, км')}</span><input class="search" name="${type}_km" inputmode="numeric" value="${esc(c.intervals[type].km)}" required></label>
+          <label class="field"><span>${trRu('или, месяцев')}</span><input class="search" name="${type}_months" inputmode="numeric" value="${esc(c.intervals[type].months)}" required></label>
+          <span class="muted jr-small">${trRu('по умолчанию')}: ${num(c.defaults[type].km)} ${trRu('км')} / ${c.defaults[type].months} ${trRu('мес.')}</span></div>`).join('');
+      return `<section class="card set-sec"><h3>🔧 ${trRu('ТО техники: интервалы')}</h3>
+        <p class="mk-text">${trRu('Механик пишет в сервисной книжке техники («Парк» → карточка → «Сервисная книжка» или «＋ Операция» → «ТО»), что сделали: масло, фильтры, тормоза, шины. Запись с моторным маслом сдвигает «следующее ТО»: пробег + км, дата + месяцы — что наступит раньше.')}</p>
+        <p class="mk-text">${trRu('За 10% интервала (не меньше 300 км) или за 14 дней техника попадает в фильтр «Нужно ТО» в «Парке» и в панель механика в «Игре».')}</p>
+        <form class="mk-form" data-set-care>${rows}
+          ${c.canEdit ? `<button type="submit" class="btn btn--primary btn--small">${trRu('Сохранить')}</button>` : ''}${status(st.careMsg)}</form></section>`;
+    }
+
     /* ------------------------------------------------- Внутренние заявки */
 
     /** Куда сообщать о внутренних заявках: лично в Telegram, в рабочие группы Telegram и WhatsApp */
@@ -1076,6 +1094,11 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       }
       if (form.matches('[data-set-checkout]')) {
         act(async () => { const r = await api('/settings/checkout', { body: { time: form.elements.time.value } }); st.data.checkout = r.checkout; }, trRu('Сохранено.')).then(() => ctx.rerender());
+        return true;
+      }
+      if (form.matches('[data-set-care]')) {
+        const intervals = Object.fromEntries(['scooter', 'motorcycle', 'car'].map((type) => [type, { km: f.get(`${type}_km`), months: f.get(`${type}_months`) }]));
+        act(async () => { const r = await api('/settings/care', { body: { intervals } }); st.care.intervals = r.intervals; }, trRu('Сохранено. Новый интервал — для следующих записей с маслом.'), 'careMsg').then(() => ctx.rerender());
         return true;
       }
       if (form.matches('[data-set-tasks]')) {

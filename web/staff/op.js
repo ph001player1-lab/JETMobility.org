@@ -17,6 +17,8 @@
   const CATEGORIES = ['fuel', 'repair', 'wash', 'delivery', 'office', 'insurance', 'tax', 'ads', 'it', 'salary', 'overtime', 'owners', 'refunds', 'vehicles', 'personal', 'other'];
   const CURRENCIES = ['THB', 'USD', 'EUR', 'RUB', 'GBP'];
   const ACTIONS = ['to_repair', 'from_repair', 'maintenance', 'mileage'];
+  // Работы ТО — как в сервисной книжке (care.js)
+  const WORKS = ['oil', 'oil_filter', 'air_filter', 'brakes', 'tires', 'other'];
   const METHODS = ['cash', 'transfer', 'card'];
   // Зарплата и переработка — выплата сотруднику: выбрать кому, техника не нужна
   const STAFF_PAY = ['salary', 'overtime'];
@@ -606,8 +608,15 @@
     }
 
     function serviceHtml(p, f) {
-      const radios = ACTIONS.map((a) => `<label class="mk-radio"><input type="radio" name="op-action" value="${a}" data-op-f="action"${f.action === a ? ' checked' : ''}> ${esc(t(`op.action.${a}`))}</label>`).join('');
-      return `<div class="op-sub"><b>${esc(t('op.whatDone'))}</b>${radios}</div>
+      const radios = ACTIONS.map((a) => `<label class="mk-radio"><input type="radio" name="op-action" value="${a}" data-op-f="action" data-op-rerender${f.action === a ? ' checked' : ''}> ${esc(t(`op.action.${a}`))}</label>`).join('');
+      // ТО: что сделали — в сервисную книжку (масло и масляный фильтр отмечены сразу)
+      const works = f.works || {};
+      const on = (w) => (works[w] === undefined ? ['oil', 'oil_filter'].includes(w) : works[w] === true);
+      const worksBox = f.action === 'maintenance' ? `<div class="op-sub op-works"><b>${esc(t('cr.works'))}</b>
+          ${WORKS.map((w) => `<label class="check"><input type="checkbox" data-op-f="works.${w}"${on(w) ? ' checked' : ''}> ${esc(t(`cr.w.${w}`))}</label>`).join('')}
+          ${fld(t('cr.other'), inp('worksOther', f.worksOther, 'maxlength="120"'))}
+          <p class="muted jr-small">${esc(t('cr.opTip'))}</p></div>` : '';
+      return `<div class="op-sub"><b>${esc(t('op.whatDone'))}</b>${radios}</div>${worksBox}
         <div class="dc-grid">${fld(t('dc.mileage'), inp('mileage', f.mileage, 'inputmode="numeric"', unsure('mileage')))}${fld(t('op.serviceNote'), inp('note', f.note), 'dc-span2')}</div>
         <details class="op-sub"${f.expense?.amount ? ' open' : ''}><summary><b>🧾 ${esc(t('op.serviceCost'))}</b></summary>${expenseFields(f)}</details>`;
     }

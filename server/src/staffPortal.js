@@ -78,6 +78,7 @@ import { canCheck, checksBetween, checkedDaysOf, getCheck, setCheck, nextMonth, 
 import { dayClose, closeDay, setMonthClose, closesBetween, getClose, CloseError } from './finClose.js';
 import { dailyView, saveDaily, importDaily, DailyError, finSheetSettings, setFinSheet, checkFinSheet, postDayClosed } from './finDaily.js';
 import { isOwnerOrAdmin } from './opPerms.js';
+import { careOf, careIntervals, setCareIntervals, serviceBook, addServiceRecord, deleteServiceRecord, importDocs, renewDoc, CareError, WORKS, DEFAULT_INTERVALS } from './vehicleCare.js';
 import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, directRequest, handoverRequest, handoverTeam, notesOf, WorkError } from './requestWork.js';
 import { directAll } from './requestDirect.js';
 import { botsOverview, botsChats, botsChat, botsChatSend, botsChatDelete, botsChatHold, botsSettings, botsRemindersRun, botsPhoto } from './botsPortal.js';
@@ -353,7 +354,7 @@ async function priceData(cars) {
  * Что сделать по технике: [{ code, level }] — видно в карточке, таблице «Парка» и счётчике «с проблемами».
  * WS здесь только для сверки (нет в WS, другая модель, другой статус).
  */
-function vehicleIssues(car, { vehicle, entry, tariff, wsOn, today }) {
+function vehicleIssues(car, { vehicle, entry, tariff, wsOn, today, intervals }) {
   const out = [];
   const add = (code, level, params = {}) => out.push({ code, level, ...params });
   if (car.overdue) add('overdue', 'error', { date: car.until });
@@ -372,9 +373,13 @@ function vehicleIssues(car, { vehicle, entry, tariff, wsOn, today }) {
   if (car.needsRepair) add('needs_repair', 'warning');
   if (priceActive() && !tariff?.tiers?.some(Boolean)) add('no_price', 'error');
   if (vehicle) {
-    const byDate = vehicle.nextServiceDate && vehicle.nextServiceDate <= today;
-    const byKm = vehicle.nextServiceKm && vehicle.mileage && vehicle.mileage >= vehicle.nextServiceKm;
-    if (byDate || byKm) add('service_due', 'warning');
+    // Налог и ОСАГО: истёк — ошибка (ездить нельзя), 30 дней и меньше — предупреждение; КАСКО — предупреждения
+    const c = careOf(vehicle, today, intervals);
+    if (c.tax?.level === 'expired') add('tax_expired', 'error', { date: c.tax.until });
+    else if (c.tax?.level === 'soon') add('tax_soon', 'warning', { date: c.tax.until, n: c.tax.days });
+    if (c.casco?.level === 'expired') add('casco_expired', 'warning', { date: c.casco.until });
+    else if (c.casco?.level === 'soon') add('casco_soon', 'warning', { date: c.casco.until, n: c.casco.days });
+    if (c.service.level === 'due') add('service_due', 'warning');
   }
   if (!entry?.photo) add('no_photo', 'warning');
   if (!entry?.description) add('no_description', 'warning');
@@ -417,6 +422,7 @@ async function fleet(req, res) {
   try { catalog = (await getFleet()).catalog; } catch { /* без каталога — без проверок фото */ }
   const today = todayIso();
   const wsOn = Boolean(sync.enabled && ws);
+  const intervals = careIntervals();
   // Арендатор (текущая аренда или бронь): договор → клиент в событии портала → клиент отчёта группы (CRM)
   const contacts = can(staff, 'clients.view');
   const renters = fleetView ? await Promise.all(cars.map((car) => renterOf(car).catch(() => null))) : [];
@@ -429,7 +435,7 @@ async function fleet(req, res) {
     segments: (car.segments || []).map((x) => (x.client ? { ...x, client: hidePhone(x.client) } : x)),
     media: media.get(car.vehicleId) || 0,
     renter: renters[i] ? { ...renters[i], phone: contacts ? renters[i].phone : null } : null,
-    problems: fleetView ? vehicleIssues(car, { vehicle: vehicleById.get(car.vehicleId), entry: catalog.get(car.model), tariff: prices.tariffs?.[car.id], wsOn, today }) : []
+    problems: fleetView ? vehicleIssues(car, { vehicle: vehicleById.get(car.vehicleId), entry: catalog.get(car.model), tariff: prices.tariffs?.[car.id], wsOn, today, intervals }) : []
   }));
   sendJson(res, 200, {
     // Данные парка — портал (всегда есть); WS — отдельно, для сверки
@@ -446,6 +452,12 @@ async function fleet(req, res) {
     canSetStatus: editFleet,
     // Проверять расхождения портала и WS и править даты и клиента сделки — владелец, админ, менеджеры
     canCheck: canFixDeals(staff),
+    // Налог/ОСАГО: «Продлено» (владелец, админ, менеджеры), загрузка из Excel; записи ТО (и сервис)
+    care: {
+      renew: canRenewDocs(staff), import: editFleet, service: canServiceBook(staff), deleteAll: editFleet, me: staff.email,
+      // Налог, КАСКО, следующее ТО по каждой технике — карточка, фильтры «Налог/ОСАГО» и «Нужно ТО»
+      byVehicle: fleetView ? Object.fromEntries(vehicles.map((v) => [v.id, careOf(v, today, intervals)])) : {}
+    },
     eventsToGroup: Boolean(wabotSettings().eventsGroup),
     // Карточки техники из портала (первоисточник) — тем, кому открыт «Парк»
     ...(fleetView ? { vehicles } : {}),
@@ -1226,6 +1238,73 @@ async function fleetVehicleDelete(staff, req, res) {
   sendJson(res, 200, { ok: true });
 }
 
+/* ------------------------------------- Налог и ОСАГО, сервисная книжка */
+
+function careCall(fn) {
+  try {
+    return fn();
+  } catch (err) {
+    if (err instanceof CareError || err instanceof FleetError) throw new HttpError(err.code === 'not_found' ? 404 : 400, err.code);
+    throw err;
+  }
+}
+// Записи ТО — «Парк: меняет» и работник сервиса (операция «Сервис»); «Продлено» — и менеджеры
+const canServiceBook = (staff) => can(staff, 'fleet.edit') || can(staff, 'op_service.edit');
+const canRenewDocs = (staff) => can(staff, 'fleet.edit') || canFixDeals(staff);
+
+/** GET /api/staff/fleet/service?vehicleId= — сервисная книжка техники */
+async function fleetServiceGet(staff, req, res, url) {
+  needAny(staff, ['fleet.view']);
+  sendJson(res, 200, { ...careCall(() => serviceBook(url.searchParams.get('vehicleId'))), canAdd: canServiceBook(staff), canDeleteAll: can(staff, 'fleet.edit'), me: staff.email });
+}
+
+/** POST /api/staff/fleet/service { vehicleId, day, km, works: [..], other, note } — запись ТО */
+async function fleetServiceAdd(staff, req, res) {
+  if (!canServiceBook(staff)) throw new HttpError(403, 'read_only');
+  const body = await readJson(req);
+  const record = careCall(() => addServiceRecord(body.vehicleId, body, staff));
+  invalidateFleet();
+  sendJson(res, 200, { record, book: serviceBook(body.vehicleId) });
+}
+
+/** POST /api/staff/fleet/service/delete { id } — убрать ошибочную запись */
+async function fleetServiceDelete(staff, req, res) {
+  if (!canServiceBook(staff)) throw new HttpError(403, 'read_only');
+  const { id } = await readJson(req);
+  careCall(() => deleteServiceRecord(id, staff, can(staff, 'fleet.edit')));
+  invalidateFleet();
+  sendJson(res, 200, { ok: true });
+}
+
+/** POST /api/staff/fleet/docs { vehicleId, doc: 'tax' | 'casco', until } — «Продлено» или новая дата */
+async function fleetDocsRenew(staff, req, res) {
+  if (!canRenewDocs(staff)) throw new HttpError(403, 'read_only');
+  const body = await readJson(req);
+  const vehicle = careCall(() => renewDoc(body, staff));
+  invalidateFleet();
+  sendJson(res, 200, { vehicle });
+}
+
+/** POST /api/staff/fleet/docs/import { file: dataURL, apply } — даты налога/ОСАГО и КАСКО из Excel */
+async function fleetDocsImport(staff, req, res) {
+  if (!can(staff, 'fleet.edit')) throw new HttpError(403, 'read_only');
+  const body = await readJson(req, 11 * 1024 * 1024);
+  const result = careCall(() => importDocs(body, staff));
+  if (result.applied) invalidateFleet();
+  sendJson(res, 200, result);
+}
+
+/** GET/POST /api/staff/settings/care — интервалы ТО по типу техники */
+async function careSettingsGet(staff, req, res) {
+  needAny(staff, ['fleet.view']);
+  sendJson(res, 200, { intervals: careIntervals(), defaults: DEFAULT_INTERVALS, works: WORKS, canEdit: can(staff, 'access.admin') });
+}
+async function careSettingsPost(staff, req, res) {
+  if (!can(staff, 'access.admin')) throw new HttpError(403, 'admin_only');
+  const body = await readJson(req);
+  sendJson(res, 200, { intervals: careCall(() => setCareIntervals(body.intervals)) });
+}
+
 /* ----------------------------------------------------- Вкладка «Финансы» */
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -1557,6 +1636,13 @@ const ROUTES = {
   'POST /api/staff/deal/swap': signedIn(dealSwapRoute),
   'POST /api/staff/fleet/check': signedIn(fleetCheckRoute),
   'POST /api/staff/fleet/vehicle/delete': signedIn(fleetVehicleDelete),
+  'GET /api/staff/fleet/service': signedIn(fleetServiceGet),
+  'POST /api/staff/fleet/service': signedIn(fleetServiceAdd),
+  'POST /api/staff/fleet/service/delete': signedIn(fleetServiceDelete),
+  'POST /api/staff/fleet/docs': signedIn(fleetDocsRenew),
+  'POST /api/staff/fleet/docs/import': signedIn(fleetDocsImport),
+  'GET /api/staff/settings/care': signedIn(careSettingsGet),
+  'POST /api/staff/settings/care': signedIn(careSettingsPost),
   'GET /api/staff/parkings': signedIn(parkingsRoute),
   'POST /api/staff/parkings/save': signedIn(parkingSave),
   'POST /api/staff/parkings/archive': signedIn(parkingArchive),

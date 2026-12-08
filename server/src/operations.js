@@ -60,6 +60,7 @@ import { AiError } from './ai/claude.js';
 import { vehicleByPhoto, carNow, contractProposal, photoList, vehicleName, dayPart, sameName, VEHICLE_CAPTION } from './ai/proposal.js';
 import { aiLang, warnText } from './ai/aiLang.js';
 import { saveClient, clientByContact } from './crm.js';
+import { addServiceRecord, dropServiceOfOp, CareError } from './vehicleCare.js';
 
 const EXPENSES_DIR = path.join(config.dataDir, 'expenses');
 const DRAFTS_DIR = path.join(config.dataDir, 'op-drafts');
@@ -555,6 +556,15 @@ const docCall = (fn) => {
   }
 };
 
+const careCall = (fn) => {
+  try {
+    return fn();
+  } catch (err) {
+    if (err instanceof CareError) throw new HttpError(400, err.code);
+    throw err;
+  }
+};
+
 /** Расход: в базу (бат по курсу), чек — файлом; в группу бухгалтера (или рабочую) — строкой «Expense:» с меткой портала */
 async function addExpense(e, staff, receipt = null) {
   const amount = num(e.amount);
@@ -695,10 +705,13 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     const statusPhotos = all.filter((b) => b !== receiptOf());
     if (action === 'to_repair') done.push(await setStatus(vehicle, { kind: 'service', note }, staff, statusPhotos));
     if (action === 'from_repair') done.push(await setStatus(vehicle, { kind: 'free', note: note || 'Из ремонта' }, staff, statusPhotos));
-    const stats = updateVehicleStats(vehicle.id, action === 'maintenance'
-      ? { mileage: int(f.mileage), serviceDate: today, serviceKm: int(f.mileage) }
-      : { mileage: int(f.mileage) }, staff.email);
-    if (stats) done.push({ type: action === 'maintenance' ? 'maintenance' : 'mileage', plate: vehicle.plate, mileage: int(f.mileage) });
+    if (action === 'maintenance') {
+      // ТО — запись в сервисной книжке (что сделали); с маслом сдвигает «следующее ТО»
+      const rec = careCall(() => addServiceRecord(vehicle.id, { day: today, km: int(f.mileage), works: f.works, other: f.worksOther, note }, staff, `op:${currentOpId() || 0}`));
+      done.push({ type: 'maintenance', plate: vehicle.plate, mileage: int(f.mileage), works: rec.works, other: rec.other || null });
+    } else if (updateVehicleStats(vehicle.id, { mileage: int(f.mileage) }, staff.email)) {
+      done.push({ type: 'mileage', plate: vehicle.plate, mileage: int(f.mileage) });
+    }
     if (num(f.expense?.amount) > 0) {
       done.push(await addExpense({ ...f.expense, category: f.expense.category || 'repair', vehicleId: vehicle.id, note: f.expense.note || note }, staff, receiptOf()));
     }
@@ -821,6 +834,7 @@ async function rollbackOp(row, docs, staff, reason) {
   let posted = false;
   let undone = 0;
   for (const m of movesOfOp(row.id)) if (!m.deleted_at && cancelMove(m.id, staff, reason)) undone += 1;
+  try { undone += dropServiceOfOp(row.id, staff); } catch (err) { console.error(`Operation #${row.id} rollback: service records:`, err.code || err.message); }
   for (const x of q.expOfOp.all(row.id)) {
     undone += q.expDrop.run(at, staff.name || staff.email, reason, x.id).changes;
     posted = true;

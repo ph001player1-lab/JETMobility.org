@@ -80,6 +80,8 @@ const publicVehicle = (v) => ({
   serviceDate: v.service_date || '', serviceKm: v.service_km ?? null, nextServiceKm: v.next_service_km ?? null,
   nextServiceDate: v.next_service_date || '', repair: v.repair || 'ok', responsible: v.responsible || '',
   inventoryDate: v.inventory_date || '', photo: v.photo || '', comment: v.comment || '',
+  // Налог и ОСАГО (พ.ร.บ.), КАСКО — до какой даты (vehicleCare.js)
+  taxUntil: v.tax_until || '', cascoUntil: v.casco_until || '',
   investorId: v.investor_id || null, investorPercent: v.investor_percent ?? null,
   investorNegative: ['carry', 'zero'].includes(v.investor_negative) ? v.investor_negative : null,
   parkingId: v.parking_id || null,
@@ -194,6 +196,10 @@ export function saveVehicle(input, by) {
   const parkingName = (id) => (id ? parkingOk(id)?.name || `#${id}` : 'office');
   // Кузов в «Игре»: один из BODIES или '' — по модели; не передан — прежний
   const body = input.body === undefined ? undefined : (BODIES.includes(input.body) ? input.body : null);
+  // Налог/ОСАГО и КАСКО до: дата или '' (нет); не переданы — прежние
+  const docs = {};
+  if (input.taxUntil !== undefined) docs.tax_until = dateOrNull(input.taxUntil);
+  if (input.cascoUntil !== undefined) docs.casco_until = dateOrNull(input.cascoUntil);
   const same = q.byKey.get(plateKey);
   if (input.id) {
     const old = q.vehicle.get(Number(input.id));
@@ -221,6 +227,7 @@ export function saveVehicle(input, by) {
       q.log.run(row.at, by, plate, 'parking', JSON.stringify({ parking: `${parkingName(old.parking_id)} → ${parkingName(parkingId)}` }));
       console.log(`Fleet: ${plate} parking ${parkingName(old.parking_id)} → ${parkingName(parkingId)} by ${by}`);
     }
+    setDocs(old, docs, by, row.at);
     const changed = Object.keys(row).filter((k) => !['at', 'by', 'plate_key'].includes(k) && String(old[k] ?? '') !== String(row[k] ?? ''));
     q.log.run(row.at, by, plate, 'update', JSON.stringify(Object.fromEntries(changed.map((k) => [k, `${old[k] ?? '—'} → ${row[k] ?? '—'}`]))));
     ensureCatalogModel(clientModel, type);
@@ -233,10 +240,63 @@ export function saveVehicle(input, by) {
   if (negative) q.setNegative.run(negative, Number(info.lastInsertRowid));
   if (parkingId) q.setParking.run(parkingId, Number(info.lastInsertRowid));
   if (body) q.setBody.run(body, Number(info.lastInsertRowid));
+  setDocs(q.vehicle.get(Number(info.lastInsertRowid)), docs, by, row.at);
   q.log.run(row.at, by, plate, 'create', JSON.stringify({ model: clientModel, type }));
   ensureCatalogModel(clientModel, type);
   console.log(`Fleet: ${plate} (${clientModel}) added by ${by}`);
   return publicVehicle(q.vehicle.get(Number(info.lastInsertRowid)));
+}
+
+/** Налог/ОСАГО и КАСКО: { tax_until?, casco_until? } — что передали; в журнал парка — что изменилось */
+function setDocs(old, docs, by, at = nowIso()) {
+  const changes = {};
+  for (const [col, value] of Object.entries(docs)) {
+    if ((old[col] || null) === (value || null)) continue;
+    db.raw.prepare(`UPDATE fleet_vehicles SET ${col === 'tax_until' ? 'tax_until' : 'casco_until'} = ? WHERE id = ?`).run(value || null, old.id);
+    changes[col] = `${old[col] || '—'} → ${value || '—'}`;
+  }
+  if (Object.keys(changes).length) q.log.run(at, by, old.plate, 'docs', JSON.stringify(changes));
+  return changes;
+}
+
+/** «Продлено» и загрузка из файла: { taxUntil?, cascoUntil? } ('' — убрать дату). Вернёт что изменилось или null */
+export function setVehicleDocs(id, input, by) {
+  const old = q.vehicle.get(Number(id) || 0);
+  if (!old) throw new FleetError('not_found');
+  const docs = {};
+  if (input.taxUntil !== undefined) docs.tax_until = dateOrNull(input.taxUntil);
+  if (input.cascoUntil !== undefined) docs.casco_until = dateOrNull(input.cascoUntil);
+  const changes = setDocs(old, docs, by);
+  if (!Object.keys(changes).length) return null;
+  db.raw.prepare('UPDATE fleet_vehicles SET updated_at = ?, updated_by = ? WHERE id = ?').run(nowIso(), by, old.id);
+  return changes;
+}
+
+/**
+ * ТО из сервисной книжки: { serviceDate, serviceKm, nextServiceDate, nextServiceKm, mileage } — что передали
+ * (null — очистить; пробег только вперёд). Вернёт что изменилось или null
+ */
+export function setServiceFields(id, input, by) {
+  const old = q.vehicle.get(Number(id) || 0);
+  if (!old) return null;
+  const cols = { serviceDate: 'service_date', serviceKm: 'service_km', nextServiceDate: 'next_service_date', nextServiceKm: 'next_service_km' };
+  const sets = [];
+  const vals = [];
+  const changes = {};
+  for (const [key, col] of Object.entries(cols)) {
+    if (input[key] === undefined) continue;
+    const value = input[key] === '' ? null : input[key];
+    if (String(old[col] ?? '') === String(value ?? '')) continue;
+    sets.push(`${col} = ?`);
+    vals.push(value);
+    changes[key] = `${old[col] ?? '—'} → ${value ?? '—'}`;
+  }
+  const km = Number(input.mileage) > 0 ? Math.round(Number(input.mileage)) : null;
+  if (km !== null && (old.mileage === null || km > old.mileage)) { sets.push('mileage = ?'); vals.push(km); changes.mileage = `${old.mileage ?? '—'} → ${km}`; }
+  if (!sets.length) return null;
+  db.raw.prepare(`UPDATE fleet_vehicles SET ${sets.join(', ')}, updated_at = ?, updated_by = ? WHERE id = ?`).run(...vals, nowIso(), by, old.id);
+  q.log.run(nowIso(), by, old.plate, 'update', JSON.stringify(changes));
+  return changes;
 }
 
 /** Состояние «ремонт» из смены статуса (В ремонт / Свободна) — без остальных полей карточки */
