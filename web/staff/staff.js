@@ -102,14 +102,18 @@
   ICONS.ops = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5h2v2H3V5zm4 0h14v2H7V5zM3 11h2v2H3v-2zm4 0h14v2H7v-2zm-4 6h2v2H3v-2zm4 0h14v2H7v-2z"/></svg>';
   ICONS.game = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 6H3a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h18a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-10 7H8v3H6v-3H3v-2h3V8h2v3h3v2zm4.5 2a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm4-3a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>';
   ICONS.bots = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a2 2 0 0 1 1 3.73V7h5a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-8a3 3 0 0 1 3-3h5V5.73A2 2 0 0 1 12 2zM8.5 11a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm7 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM8 16v2h8v-2H8z"/></svg>';
-  const ALL_TABS = ['cabinet', 'invest', 'overview', 'fleet', 'price', 'journal', 'calendar', 'requests', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'bots', 'scheme', 'server', 'settings', 'access', 'tickets'];
+  ICONS.service = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z"/></svg>';
+  const ALL_TABS = ['cabinet', 'invest', 'overview', 'fleet', 'price', 'journal', 'calendar', 'requests', 'service', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'bots', 'scheme', 'server', 'settings', 'access', 'tickets'];
   // Внизу на телефоне помещается 6 кнопок; если вкладок больше — последние уходят в «Ещё»
   const BOTTOM_MAX = 6;
   // Главные кнопки внизу по роли — первыми (остальные по общему порядку, лишние — в «Ещё»)
-  const BOTTOM_FIRST = { manager: ['requests', 'overview', 'price', 'crm'] };
+  // Механик: «🔧 Сервис» — главная вкладка (открывается первой), за ней календарь
+  const BOTTOM_FIRST = { manager: ['requests', 'overview', 'price', 'crm'], mechanic: ['service', 'calendar'] };
   // Вкладка видна, если у роли есть хотя бы одно из этих прав (настраивает админ на вкладке «Доступы»)
   const TAB_PERMISSION = {
     overview: ['overview.view'], fleet: ['fleet.view'], price: ['price.view'], calendar: ['calendar.view'], requests: ['requests.view'],
+    // «🔧 Сервис» — заявки механику: ведёт механик («меняет»), менеджер смотрит и ставит заявки
+    service: ['service.view', 'service.edit'],
     journal: ['journal.view', 'timesheet.view', 'reconcile.view', 'whatsapp.view'],
     crm: ['crm.view'], marketing: ['marketing.view'], finance: ['finance.view'], site: ['site.view'], server: ['server.view'], access: ['access.admin'],
     // «Схема» — весь проект картой метро с живыми счётчиками (владелец и админ)
@@ -131,6 +135,10 @@
     invest: []
   };
   const can = (perm) => Boolean(state.user?.permissions?.includes(perm));
+  /** Механик — роль «Работник сервиса» или любая роль, где «🔧 Сервис: меняет» (кроме владельца и админа) */
+  const isMechanic = () => Boolean(state.user) && (state.user.role === 'service' || (can('service.edit') && !['owner', 'admin'].includes(state.user.role)));
+  /** Главные кнопки внизу — первыми по роли */
+  const bottomFirst = () => (isMechanic() ? BOTTOM_FIRST.mechanic : BOTTOM_FIRST[state.user?.role] || []);
   /** Вкладки, доступные роли вошедшего сотрудника */
   const cabinetVisible = () => Boolean(state.user?.sourceId || state.cabinetPreview);
   const investVisible = () => Boolean(state.user?.investor || state.investorPreview);
@@ -572,6 +580,8 @@
     renderWho();
     const fromHash = location.hash.slice(1);
     if (tabs().some((tab) => tab.id === fromHash)) state.tab = fromHash;
+    // Механик открывает приложение на своей вкладке «🔧 Сервис»
+    else if (isMechanic() && tabs().some((tab) => tab.id === 'service')) state.tab = 'service';
     // Открыли из уведомления: /?open=requests или /?open=chat:<ключ>
     const opening = new URLSearchParams(location.search).get('open') || '';
     if (opening === 'requests' && tabs().some((tab) => tab.id === 'requests')) state.tab = 'requests';
@@ -593,6 +603,8 @@
     if (state.tab === 'price') price.load();
     if (state.tab === 'tickets') tickets.load();
     if (state.tab === 'ops') ops.load();
+    // «🔧 Сервис»: у механика грузим сразу — значок новых заявок на кнопке
+    if (state.tab === 'service' || isMechanic()) service.load();
     // Открыли сразу на вкладке (или обновили страницу) — её данные тоже грузим
     if (state.tab === 'settings') settings.load();
     if (state.tab === 'docs') docs.load();
@@ -605,6 +617,7 @@
     renderOpButton();
     refreshOpBadge();
     loadAttention();
+    preloadGame();
     renderPushBar();
     keepPush();
     clearInterval(state.alertTimer);
@@ -639,6 +652,7 @@
       state.offline = false;
       showDataError(fleet.error ? t('app.syncProblem', { error: fleet.error }) : '');
       render({ background: true });
+      if (state.tab === 'service' || isMechanic()) service.load();
     } catch (err) {
       if (err.status === 401) return showLogin('email', err.code === 'no_access' ? ERRORS.no_access : '');
       // Связи с сервером нет — это проблема IT, показываем её в окне «Проблемы»
@@ -748,6 +762,7 @@
       <button type="button" data-tab="${tab.id}" aria-label="${esc(tab.title)}" title="${esc(tab.title)}" ${state.tab === tab.id ? 'aria-current="page"' : ''}>
         ${ICONS[tab.id]}<span class="tab__label">${esc(tab.title)}</span>
         ${tab.id === 'requests' && count ? `<span class="count">${count}</span>` : ''}
+        ${tab.id === 'service' && service.newCount() ? `<span class="count">${service.newCount()}</span>` : ''}
         ${tab.id === 'server' ? serverDot() : ''}
         ${tab.id === 'tickets' ? ticketsCount() : ''}
       </button>`;
@@ -759,13 +774,13 @@
     // «Установить приложение» — пункт меню «Ещё» (пока портал не установлен)
     const extras = installOffered() ? [`
       <button type="button" data-install="menu">${ICONS.install}<span class="tab__label">${esc(t('tab.install'))}</span></button>`] : [];
+    const first = bottomFirst();
+    const rank = (tab) => (first.includes(tab.id) ? first.indexOf(tab.id) : first.length);
     if (list.length <= BOTTOM_MAX && !extras.length) {
-      bottom.innerHTML = html;
+      bottom.innerHTML = [...list].sort((a, b) => rank(a) - rank(b)).map(button).join('');
     } else {
       // «Ошибки и предложения» всегда внизу (перед «Ещё») — цветной значок на виду
       const pinned = list.filter((tab) => tab.id === 'tickets');
-      const first = BOTTOM_FIRST[state.user?.role] || [];
-      const rank = (tab) => (first.includes(tab.id) ? first.indexOf(tab.id) : first.length);
       const others = list.filter((tab) => tab.id !== 'tickets').sort((a, b) => rank(a) - rank(b));
       const main = [...others.slice(0, BOTTOM_MAX - 1 - pinned.length), ...pinned];
       const rest = others.slice(main.length - pinned.length);
@@ -1236,6 +1251,7 @@
     if (tab === 'price') price.load();
     if (tab === 'tickets') tickets.load();
     if (tab === 'ops') ops.load();
+    if (tab === 'service') service.load();
     if (tab === 'settings') settings.load();
     if (tab === 'docs') docs.load();
     if (tab === 'cabinet') cabinet.load(state.cabinetPreview);
@@ -1313,6 +1329,9 @@
     avatars: () => api('/avatars'),
     saveAvatar: (id, avatar) => api('/avatar', { body: { id, avatar } }),
     takeRequest: async (id) => { await api('/requests/take', { body: { id } }); loadData(); },
+    // Заявки «🔧 Сервис»: карточка — окном поверх игры; «✋ Принял» — прямо из мини-CRM механика
+    openServiceJob: (id) => service.openCard(Number(id)),
+    serviceStage: async (id, stage) => { await api('/service/stage', { body: { id, stage } }); service.load(); },
     // Внутренняя заявка (задача) окном поверх игры — как «＋ Задача» в «Заявках»; staffId — кому (из игры)
     canTask: () => Boolean(state.user),
     assigneeOf: (staffId) => (state.assignees || []).find((a) => a.id === Number(staffId)) || null,
@@ -1325,13 +1344,42 @@
       reqcrm.newTask({ assigneeEmail: who ? who.email : '', onSaved: done });
     }
   };
+  /*
+   * Файлы игры — версии в одном месте (game.js берёт отсюда адрес 3D-модуля). Чтобы «Игра» открывалась
+   * быстро, после входа в портал, когда страница свободна, браузер заранее скачивает игру и 3D-графику
+   * (кроме режима экономии трафика и выбранной 2D-графики). Сама игра при этом не запускается.
+   */
+  const GAME_FILES = { game: 'game.js?v=51', g3d: 'game3d.js?v=10', three: 'vendor/three.module.min.js' };
+  window.STAFF_GAME_FILES = GAME_FILES;
+  let gamePreloaded = false;
+  function preloadGame() {
+    if (gamePreloaded || !gameOn() || window.STAFF_GAME) return;
+    try { if (navigator.connection?.saveData) return; } catch { /* нет данных о сети */ }
+    gamePreloaded = true;
+    let want3d = true;
+    try { want3d = localStorage.getItem('gm.gfx') !== '2d'; } catch { /* по умолчанию 3D */ }
+    const go = () => {
+      const add = (rel, href, as) => {
+        if (document.querySelector(`link[rel="${rel}"][href="${href}"]`)) return;
+        const link = document.createElement('link');
+        link.rel = rel;
+        link.href = href;
+        if (as) link.as = as;
+        document.head.append(link);
+      };
+      add('preload', GAME_FILES.game, 'script');
+      if (want3d) { add('modulepreload', GAME_FILES.g3d); add('modulepreload', GAME_FILES.three); }
+    };
+    // Не мешаем первому показу портала: через 3 с, когда браузер свободен
+    setTimeout(() => (window.requestIdleCallback ? window.requestIdleCallback(go, { timeout: 5000 }) : go()), 3000);
+  }
   function mountGame(view) {
     if (window.STAFF_GAME) { window.STAFF_GAME.mount(view, gamePortal); return; }
     view.innerHTML = loadingBox();
     if (gameLoading) return;
     gameLoading = true;
     const script = document.createElement('script');
-    script.src = 'game.js?v=50';
+    script.src = GAME_FILES.game;
     script.onload = () => { gameLoading = false; if (state.tab === 'game' && window.STAFF_GAME) window.STAFF_GAME.mount($('#view'), gamePortal); };
     script.onerror = () => { gameLoading = false; if (state.tab === 'game') $('#view').innerHTML = `<div class="empty">${esc(t('app.loadFailed'))}</div>`; };
     document.head.append(script);
@@ -1383,6 +1431,7 @@
     // Тикеты: пока сотрудник пишет, фоновое обновление вкладку не трогает
     if (state.tab === 'tickets' && (!view.querySelector('.tk') || tickets.canRefresh())) view.innerHTML = tickets.render();
     if (state.tab === 'ops') view.innerHTML = ops.render();
+    if (state.tab === 'service') view.innerHTML = service.render();
     if (state.tab === 'cabinet' && (!view.querySelector('.cab') || cabinet.canRefresh())) view.innerHTML = cabinet.render();
     if (state.tab === 'invest' && (!view.querySelector('.inv') || investor.canRefresh())) view.innerHTML = investor.render();
     if (state.tab === 'settings' && (!view.querySelector('.set') || settings.canRefresh())) view.innerHTML = settings.render();
@@ -1698,7 +1747,10 @@
     onAuth: (err) => showLogin('email', err.code === 'no_access' ? ERRORS.no_access : '')
   });
   // Станция с клавиатуры: Enter / пробел открывают её карточку
-  document.addEventListener('keydown', (event) => { if (state.tab === 'scheme') scheme.onKey(event); });
+  document.addEventListener('keydown', (event) => {
+    if (state.tab === 'scheme') scheme.onKey(event);
+    if (state.tab === 'service') service.onKey(event);
+  });
 
   /* -------------------------------------------- Просмотр фото крупно */
 
@@ -1816,6 +1868,17 @@
     newContract: (prefill) => newContract(prefill),
     canDocs: () => can('docs.edit'),
     // Отменили или поменяли — статусы и деньги поменялись
+    onChanged: () => { deals.forget(); loadData(); }
+  });
+
+  /* ------------------------------------------------------ «🔧 Сервис» */
+
+  const service = window.STAFF_SERVICE.create({
+    api, t, esc, dateTime,
+    vehicles: () => state.fleet?.vehicles || [],
+    // Перерисовать вкладку и значок новых заявок на кнопке
+    rerender: () => { if (state.tab === 'service') $('#view').innerHTML = service.render(); if (state.user) renderTabs(); },
+    // Статус техники мог поменяться («в ремонте» / «свободна») — освежить «Парк», календарь и заявки
     onChanged: () => { deals.forget(); loadData(); }
   });
 
@@ -3652,6 +3715,7 @@
       if (state.tab === 'tickets' && tickets.onClick(event)) return;
       if (state.tab === 'scheme' && scheme.onClick(event)) return;
       if (state.tab === 'ops' && ops.onClick(event)) return;
+      if (state.tab === 'service' && service.onClick(event)) return;
       if (state.tab === 'cabinet' && cabinet.onClick(event)) return;
       if (state.tab === 'invest' && investor.onClick(event)) return;
       if (state.tab === 'settings' && settings.onClick(event)) return;

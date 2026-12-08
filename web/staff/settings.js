@@ -11,8 +11,8 @@
   'use strict';
 
   const VIEWS = [['links', trRu('🔌 Связь')], ['pay', trRu('💳 Сервисы и оплаты')], ['domains', trRu('🌐 Домены и сайты')], ['site', trRu('📞 Сайт: контакты')], ['kb', trRu('📚 База знаний')], ['keys', trRu('🔑 Ключи')], ['ai', trRu('🤖 Модель ИИ')], ['disc', trRu('💸 Скидки')], ['rent', trRu('🕓 Расчётный час')], ['care', trRu('🔧 ТО техники')], ['tasks', trRu('🗂 Внутренние заявки')], ['look', trRu('🎨 Вид портала')], ['backup', trRu('💾 Резервная копия')]];
-  // Владелец (не админ) видит в «Настройках» только контакты сайта, базу знаний и резервную копию базы
-  const OWNER_VIEWS = ['site', 'kb', 'backup'];
+  // Владелец (не админ) видит в «Настройках» контакты сайта, базу знаний, ТО техники (с «Подготовкой к выдаче») и резервную копию
+  const OWNER_VIEWS = ['site', 'kb', 'care', 'backup'];
   const KB_LANG = { en: 'EN', th: 'TH', zh: '中文' };
   const KIND = { server: trRu('🖥 Сервер'), domain: trRu('🌐 Домен'), subscription: trRu('🔁 Подписка'), service: trRu('🧩 Сервис'), other: trRu('📦 Другое') };
   const PERIOD = { month: trRu('в месяц'), quarter: trRu('в квартал'), half: trRu('раз в полгода'), year: trRu('в год'), once: trRu('разово') };
@@ -34,6 +34,7 @@
     bad_telegram: trRu('Telegram — имя без @ (латиница, цифры, _; от 5 символов).'), bad_map: trRu('Точка на карте: широта и долгота числами.'),
     map_not_found: trRu('Не нашёл точку в ссылке. Откройте место в Google Maps, нажмите «Поделиться» и вставьте ссылку — или впишите широту и долготу.'),
     owner_or_admin_only: trRu('Только владелец и админ.'),
+    bad_days: trRu('Выберите, когда ставить заявку: от 0 до 3 дней до выдачи.'), no_types: trRu('Отметьте хотя бы один тип техники.'),
     title_required: trRu('Напишите заголовок.'), body_required: trRu('Напишите текст.'), unknown_item: trRu('Пункт не найден — обновите страницу.'), too_many: trRu('Пунктов уже 200 — удалите лишние.'), bad_price: trRu('Цена — целое число от 0 до 100 000.'),
     mail_off: trRu('Почта портала не настроена (ключ Resend) — письмо не ушло. Скачайте копию кнопкой.'),
     no_recipients: trRu('Ни у одного владельца или админа не указана почта в «Доступах».'),
@@ -78,8 +79,8 @@
       try {
         if (onlySite()) {
           if (!OWNER_VIEWS.includes(st.view)) st.view = 'site';
-          const [site, backup, kb] = await Promise.all([api('/site-contacts'), api('/backup').catch(() => null), api('/kb').catch(() => null)]);
-          Object.assign(st, { site, backup, kb });
+          const [site, backup, kb, care] = await Promise.all([api('/site-contacts'), api('/backup').catch(() => null), api('/kb').catch(() => null), api('/settings/care').catch(() => null)]);
+          Object.assign(st, { site, backup, kb, care });
         } else {
           const [data, wabot, wa, site, tasks, look, backup, office, kb, finSheet, care] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null), api('/prefs/staff').catch(() => null), api('/backup').catch(() => null), api('/office-net').catch(() => null), api('/kb').catch(() => null),
             api('/settings/fin-sheet').catch(() => null), api('/settings/care').catch(() => null)]);
@@ -132,7 +133,7 @@
       if (onlySite()) {
         if (!st.site) return ('<div class="set"><div class="card empty">' + trRu('Загрузка…') + '</div></div>');
         const own = VIEWS.filter(([id]) => OWNER_VIEWS.includes(id)).map(([id, title]) => `<button type="button" class="chip" data-set-view="${id}" aria-pressed="${st.view === id}">${esc(title)}</button>`).join('');
-        return `<div class="set"><div class="chips set-views">${own}</div>${st.view === 'backup' ? renderBackup() : st.view === 'kb' ? renderKb() : renderSite()}</div>`;
+        return `<div class="set"><div class="chips set-views">${own}</div>${st.view === 'backup' ? renderBackup() : st.view === 'kb' ? renderKb() : st.view === 'care' ? renderCare() : renderSite()}</div>`;
       }
       if (!st.data) return ('<div class="set"><div class="card empty">' + trRu('Загрузка…') + '</div></div>');
       const d = st.data;
@@ -779,7 +780,26 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         <p class="mk-text">${trRu('Механик пишет в сервисной книжке техники («Парк» → карточка → «Сервисная книжка» или «＋ Операция» → «ТО»), что сделали: масло, фильтры, тормоза, шины. Запись с моторным маслом сдвигает «следующее ТО»: пробег + км, дата + месяцы — что наступит раньше.')}</p>
         <p class="mk-text">${trRu('За 10% интервала (не меньше 300 км) или за 14 дней техника попадает в фильтр «Нужно ТО» в «Парке» и в панель механика в «Игре».')}</p>
         <form class="mk-form" data-set-care>${rows}
-          ${c.canEdit ? `<button type="submit" class="btn btn--primary btn--small">${trRu('Сохранить')}</button>` : ''}${status(st.careMsg)}</form></section>`;
+          ${c.canEdit ? `<button type="submit" class="btn btn--primary btn--small">${trRu('Сохранить')}</button>` : ''}${status(st.careMsg)}</form></section>
+        ${renderPrep(c)}`;
+    }
+
+    /** «Подготовка к выдаче»: заявка механику во вкладку «🔧 Сервис» перед бронью (включает владелец или админ) */
+    function renderPrep(c) {
+      const p = c.prep;
+      if (!p) return '';
+      const TYPE = { scooter: trRu('🛵 Скутеры'), motorcycle: trRu('🏍 Мотоциклы'), car: trRu('🚗 Автомобили') };
+      const DAYS = [[0, trRu('в день выдачи')], [1, trRu('накануне (за 1 день)')], [2, trRu('за 2 дня')], [3, trRu('за 3 дня')]];
+      const off = c.canEdit ? '' : ' disabled';
+      return `<section class="card set-sec"><h3>🧽 ${trRu('Подготовка к выдаче')}</h3>
+        <p class="mk-text">${trRu('Если включить, по каждой брони портал сам поставит механику заявку «Подготовка к выдаче» во вкладку «🔧 Сервис»: какая техника, к какому дню и что сделать. Бронь отменили — заявка закроется сама.')}</p>
+        <form class="mk-form" data-set-prep>
+          <label class="check"><input type="checkbox" name="on"${p.on ? ' checked' : ''}${off}> <b>${trRu('Включено')}</b></label>
+          <label class="field"><span>${trRu('Когда ставить заявку')}</span><select name="days"${off}>${DAYS.map(([n, label]) => `<option value="${n}"${p.days === n ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
+          <fieldset class="set-prep-types"><legend>${trRu('Какой технике')}</legend>
+            ${(c.prepTypes || Object.keys(TYPE)).map((type) => `<label class="check"><input type="checkbox" name="t_${type}"${p.types.includes(type) ? ' checked' : ''}${off}> ${TYPE[type] || esc(type)}</label>`).join('')}</fieldset>
+          <label class="field"><span>${trRu('Что сделать (видит механик)')}</span><textarea class="search" name="text" rows="3" maxlength="500"${off}>${esc(p.text)}</textarea></label>
+          ${c.canEdit ? `<button type="submit" class="btn btn--primary btn--small">${trRu('Сохранить')}</button>` : `<p class="muted">${trRu('Менять могут владелец и админ.')}</p>`}${status(st.prepMsg)}</form></section>`;
     }
 
     /* ------------------------------------------------- Внутренние заявки */
@@ -1099,6 +1119,13 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       if (form.matches('[data-set-care]')) {
         const intervals = Object.fromEntries(['scooter', 'motorcycle', 'car'].map((type) => [type, { km: f.get(`${type}_km`), months: f.get(`${type}_months`) }]));
         act(async () => { const r = await api('/settings/care', { body: { intervals } }); st.care.intervals = r.intervals; }, trRu('Сохранено. Новый интервал — для следующих записей с маслом.'), 'careMsg').then(() => ctx.rerender());
+        return true;
+      }
+      if (form.matches('[data-set-prep]')) {
+        const e = form.elements;
+        const prep = { on: e.on.checked, days: Number(e.days.value), types: ['scooter', 'motorcycle', 'car'].filter((type) => e[`t_${type}`]?.checked), text: e.text.value };
+        act(async () => { const r = await api('/settings/care', { body: { prep } }); st.care.prep = r.prep; },
+          () => (prep.on ? trRu('Сохранено. Заявки на подготовку появятся во вкладке «🔧 Сервис» в течение минуты.') : trRu('Сохранено. Подготовка к выдаче выключена.')), 'prepMsg').then(() => ctx.rerender());
         return true;
       }
       if (form.matches('[data-set-tasks]')) {

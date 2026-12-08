@@ -3318,7 +3318,7 @@ function start3d() {
   const alive = () => tk === G3.token && G3.want && G3.state === 'loading' && stage;
   gfxButton();
   splashStep(1, trRu('Загружаем 3D-графику…'));
-  import('./game3d.js?v=10').then(async (m) => {
+  import(`./${window.STAFF_GAME_FILES ? window.STAFF_GAME_FILES.g3d : 'game3d.js?v=10'}`).then(async (m) => {
     if (!alive()) return;
     splashStep(2, trRu('Строим мир…'));
     await paint();   // сначала надпись на экране, потом сборка (она занимает страницу)
@@ -3949,20 +3949,21 @@ function hover(mx, my) {
 function tipHide() { if (tipEl) tipEl.hidden = true; }
 
 /* ---------- интро ---------- */
-// Заставка ждёт, пока мир готов к показу (в 3D — пока он загрузится и соберётся), и только тогда мир падает на место
-function startIntro(short) {
-  if (reduced) { S.introEnd = S.rt - 5; return; }
-  S.introPending = { short };
+// Заставка ждёт, пока мир готов к показу (в 3D — пока он загрузится и соберётся), и только тогда мир падает на место.
+// Только при первом входе и короткая (мир падает 0,6 с, надпись висит ещё 0,5 с); дальше — сразу в игру
+function startIntro(seen) {
+  if (reduced || seen) { S.introEnd = S.rt - 5; return; }
+  S.introPending = { first: true };
   stage.classList.add('gm-intro');
 }
 // dom — надпись «GAME MODE» уже на экране (с заставки загрузки), холст её не рисует.
-// hold — надпись висит ещё 2 секунды после того, как мир собрался; мир под ней уже живёт (нажатие — пропустить)
+// hold — надпись висит ещё полсекунды после того, как мир собрался; мир под ней уже живёт (нажатие — пропустить)
 function introGo(dom) {
   const p = S.introPending;
   if (!p) return;
   S.introPending = null;
   S.titleDom = Boolean(dom);
-  S.intro = { t: 0, dur: p.short ? 1.1 : 2.6, hold: 2.2 };
+  S.intro = { t: 0, dur: 0.6, hold: 0.5 };
 }
 function endIntro() {
   S.intro = null; S.introEnd = S.rt;
@@ -4765,7 +4766,7 @@ const CRM_SORT = { new: trRu('сначала давние'), work: trRu('сна�
 const PER_RU = { day: trRu('За день'), week: trRu('За неделю'), month: trRu('За месяц') };
 const CRM = { tile: null, mine: store.get('gm.crm.mine') === '1', shown: '' };
 // что сейчас в списке: тот же этап, «Мои/Все» и период — прокрутка списка остаётся на месте при обновлении данных
-const crmView = () => `${CRM.tile}|${CRM.mine}|${DESK.period}`;
+const crmView = () => `${CRM.tile}|${CRM.mine}|${DESK.period}|${JOB.tile}|${JOB.mine}`;
 // «В работе» без движения дольше суток — зависла (красным и сверху); новая ждёт дольше 10 мин — красным
 const STALE_MIN = 24 * 60;
 const WAIT_MIN = 10;
@@ -4872,11 +4873,102 @@ function managerParts(p) {
   ];
 }
 
+/*
+ * Мини-CRM механика — как у менеджера, но по заявкам «🔧 Сервис»: плитки этапов (Новые → Принял →
+ * В работе → Запчасти → Готово), «Мои / Все», карточки (нажал — открылась заявка, у новых — «✋ Принял»).
+ * Заявки сами ставит портал (ТО, ремонт, подготовка к выдаче) и сотрудники.
+ */
+const JOB_TILES = ['new', 'accepted', 'work', 'parts', 'done', 'all'];
+const JOB_OPEN = ['new', 'accepted', 'work', 'parts'];
+const JOB_RU = { new: trRu('новые'), accepted: trRu('принял'), work: trRu('в работе'), parts: trRu('запчасти'), done: trRu('готово'), all: trRu('все') };
+const JOB_HEAD = { new: trRu('Новые'), accepted: trRu('Принятые'), work: trRu('В работе'), parts: trRu('Ждут запчасти'), done: trRu('Готово за неделю'), all: trRu('Все заявки') };
+const JOB_SORT = { new: trRu('сначала давние'), accepted: trRu('сначала срочные'), work: trRu('сначала срочные'), parts: trRu('сначала давние'), done: trRu('сначала свежие'), all: '' };
+const JOB_ICON = { maintenance: '🛢', repair: '🔧', prep: '🧽', task: '🗂' };
+const JOB_ORDER = Object.fromEntries(JOB_TILES.map((k, i) => [k, i]));
+const JOB_PRIO = { urgent: 0, high: 1, normal: 2 };
+const JOB = { tile: null, mine: store.get('gm.jobs.mine') === '1' };
+// Новая заявка механику ждёт дольше часа — красным
+const JOB_WAIT_MIN = 60;
+function jobTitle(x) {
+  const i = x.info || {};
+  if (x.kind === 'maintenance') return i.level === 'due' ? trRu('ТО: пора') : trRu('ТО скоро');
+  if (x.kind === 'repair') return i.state === 'in_repair' ? trRu('В ремонте') : trRu('Нужен ремонт');
+  if (x.kind === 'prep') return `${trRu('Подготовка к выдаче')} ${dmShort(String(i.pickup || x.due || '').slice(0, 10))}`;
+  return x.title || '—';
+}
+function jobSort(a, b) {
+  if (a.stage !== b.stage) return JOB_ORDER[a.stage] - JOB_ORDER[b.stage];
+  if (a.stage === 'done' || a.stage === 'lost') return tms(b.closed) - tms(a.closed);
+  return (b.overdue - a.overdue) || (JOB_PRIO[a.priority] - JOB_PRIO[b.priority]) || (b.age - a.age);
+}
+/** «Мои» — мои и новые никому не назначенные; отменённые не показываем */
+function jobPool(c) {
+  const mine = JOB.mine && c.mineToggle;
+  return c.items.filter((x) => x.stage !== 'lost' && (!mine || x.mine || (x.stage === 'new' && !x.by)));
+}
+function jobMark(x, c) {
+  const bad = (t) => `<span class="gm-crm-m gm-bad">⚠ ${t}</span>`, warn = (t) => `<span class="gm-crm-m gm-warn">${t}</span>`, dim = (t) => `<small class="gm-crm-m">${t}</small>`;
+  const due = x.due ? String(x.due).slice(0, 10) : '';
+  if (x.stage === 'done') return dim(`✓ ${dmShort(x.closed ? bkkDayOf(Date.parse(x.closed)) : '')}`);
+  if (x.overdue) return bad(`${trRu('срок был')} ${dmShort(due)}`);
+  if (x.stage === 'new') return x.age >= JOB_WAIT_MIN ? bad(`${trRu('ждёт')} ${idleStr(x.age)}`) : dim(idleStr(x.age));
+  if (due === c.today) return warn(trRu('срок сегодня'));
+  if (x.idle >= STALE_MIN) return bad(`${idleStr(x.idle)} ${trRu('без движения')}`);
+  return due ? dim(`${trRu('до')} ${dmShort(due)}`) : dim(idleStr(x.idle));
+}
+function jobCard(x, c, tile) {
+  const hot = x.overdue || (x.stage === 'new' && x.age >= JOB_WAIT_MIN) || x.priority === 'urgent';
+  const car = x.plate ? `${esc(x.model || '')}${x.model ? ' · ' : ''}${esc(x.plate)}` : '';
+  const take = x.stage === 'new' && c.lead ? `<button type="button" class="gm-take" data-gm-jtake="${x.id}">✋ ${trRu('Принял')}</button>` : '';
+  return `<li class="gm-crmc${hot ? ' gm-hotc' : ''}" data-gm-job="${x.id}">
+    <div class="gm-crmc1"><b>${JOB_ICON[x.kind] || ''} ${esc(trRu('С-'))}${x.id}</b><small>${car}</small>${tile === 'all' ? `<span class="gm-pill">${esc(JOB_RU[x.stage] || x.stage)}</span>` : ''}<span class="gm-sp"></span>${jobMark(x, c)}</div>
+    <div class="gm-crmc2"><span>${x.priority === 'urgent' ? '🔥 ' : x.priority === 'high' ? '❗ ' : ''}${esc(jobTitle(x))}${x.by ? ` <small>· ${esc(x.by)}</small>` : ''}</span>${take}</div></li>`;
+}
+function jobsPart(c, canOpen) {
+  if (!c) return part('jobs', trRu('Заявки сервиса'), `<p class="gm-empty">${trRu('Заявки не загрузились — обновите страницу.')}</p>`, { keep: true });
+  const pool = jobPool(c);
+  const counts = { all: pool.length };
+  JOB_TILES.forEach((k) => { if (k !== 'all') counts[k] = 0; });
+  pool.forEach((x) => { counts[x.stage] = (counts[x.stage] || 0) + 1; });
+  const tile = JOB_TILES.includes(JOB.tile) ? JOB.tile : counts.new ? 'new' : counts.work ? 'work' : 'accepted';
+  const list = pool.filter((x) => tile === 'all' || x.stage === tile).sort(jobSort);
+  const mineOn = JOB.mine && c.mineToggle;
+  const tiles = JOB_TILES.map((k) => `<button type="button" class="gm-crm-t${counts[k] ? ' gm-has' : ''}${k === 'new' && counts.new ? ' gm-hot' : ''}${k === 'done' ? ' gm-per' : ''}" data-gm-job-tile="${k}" aria-pressed="${k === tile}"${k === 'done' ? ` title="${trRu('за неделю')}"` : ''}><b>${counts[k]}</b><small>${JOB_RU[k]}</small></button>`).join('');
+  const late = pool.filter((x) => x.overdue).length;
+  const stat = `<div class="gm-crm-stat">${trRu('Открытых:')} <b>${pool.filter((x) => JOB_OPEN.includes(x.stage)).length}</b>${late ? ` · <span class="gm-bad">${trRu('просрочено:')} <b>${late}</b></span>` : ''} · ${trRu('готово за неделю:')} <b>${counts.done}</b></div>`;
+  const tog = c.mineToggle ? `<span class="gm-seg"><button type="button" data-gm-job-mine="1" aria-pressed="${mineOn}">${trRu('Мои')}</button><button type="button" data-gm-job-mine="0" aria-pressed="${!mineOn}">${trRu('Все')}</button></span>` : '';
+  const open = canOpen ? `<button type="button" class="gm-crm-open" data-gm-jobs-tab title="${trRu('Открыть вкладку «🔧 Сервис»')}">↗</button>` : '';
+  const bar = `<div class="gm-crm-bar"><h4>🔧 ${trRu('Заявки сервиса')}</h4>${tog}${open}</div>`;
+  const rows = list.map((x) => jobCard(x, c, tile)).join('');
+  const listHtml = (head) => `${head ? `<div class="gm-crm-lh"><span>${JOB_HEAD[tile]} · ${list.length}</span><small>${JOB_SORT[tile]}</small></div>` : ''}
+    <ul class="gm-list gm-crm-list">${rows || `<li class="gm-empty">${trRu('Заявок на этом этапе нет')}</li>`}</ul>`;
+  return part('jobs', '', (lim, lvl = 0) => `<div class="gm-crm">${bar}<div class="gm-crm-tiles gm-jobs${lvl >= 3 ? ' gm-tight' : ''}">${tiles}</div>${lvl < 1 ? stat : ''}${listHtml(lvl < 2)}</div>`, { keep: true, bare: true, shrink: 3 });
+}
+async function acceptJob(id, btn) {
+  if (!portal || !portal.serviceStage) return;
+  btn.textContent = '…';
+  try {
+    await portal.serviceStage(id, 'accepted');
+    sound('ding');
+  } catch (err) {
+    btn.textContent = err.code === 'not_allowed' ? trRu('Уже приняли') : trRu('Не вышло');
+  }
+  DESK.key = '';
+  pollDesk();
+}
+
 /* --- Новая заявка — крупной плашкой сверху: менеджеру сразу, админу и владельцу — если 15 мин никто не взял --- */
 const ALERT = { seen: null, hidden: new Set() };
 const CH_BG = { whatsapp: '#25d366', wa: '#25d366', wabot: '#25d366', telegram: '#2aa3e0', tg: '#2aa3e0', site: '#ff8547', web: '#ff8547', agent: '#6d4bd8', partner: '#6d4bd8' };
 function alertList() {
   const p = DESK.data && DESK.data.panel;
+  // Механику — новые заявки сервиса (свои и никому не назначенные)
+  if (p && p.kind === 'service') {
+    const j = p.jobs;
+    if (!j || !j.lead) return [];
+    return j.items.filter((x) => x.stage === 'new' && (x.mine || !x.by)).sort((a, b) => (b.overdue - a.overdue) || (JOB_PRIO[a.priority] - JOB_PRIO[b.priority]) || (b.age - a.age))
+      .map((x) => ({ ...x, id: `j${x.id}`, jobId: x.id }));
+  }
   const c = p && (p.kind === 'boss' || p.kind === 'manager') ? p.crm : null;
   if (!c) return [];
   return c.items.filter((x) => x.stage === 'new' && (p.kind === 'manager' || x.age >= c.alertMin)).sort((a, b) => b.age - a.age);
@@ -4890,6 +4982,7 @@ function renderAlert() {
   ALERT.seen = new Set(ids);
   const show = list.filter((x) => !ALERT.hidden.has(x.id));
   if (!show.length) { el.hidden = true; el.innerHTML = ''; return; }
+  if (show[0].jobId) { jobAlert(el, show); return; }
   const c = DESK.data.panel.crm, x = show[0], late = x.age >= c.alertMin;
   const dates = x.from ? ` · ${dmShort(dayKey(x.from))}${x.to ? ` – ${dmShort(dayKey(x.to))}` : ''}` : '';
   const what = x.q ? `💬 ${trRu('вопрос клиента')}` : esc(x.what || trRu('без модели'));
@@ -4899,6 +4992,19 @@ function renderAlert() {
     <div class="gm-al-tx" data-gm-rq="${x.id}"><div class="gm-al-h">${late ? `⏰ ${trRu('Ждёт')} ${ageStr(x.age)}` : `🔔 ${trRu('Новая заявка')}`} <span>№${x.id}</span></div>
       <div class="gm-al-m">${what}${dates}</div><div class="gm-al-s">${sub}</div></div>
     <div class="gm-al-bt">${c.canTake ? `<button type="button" class="gm-take" data-gm-take="${x.id}">✋ ${trRu('Беру')}</button>` : ''}<button type="button" class="gm-al-open" data-gm-rq="${x.id}">${trRu('Открыть')}</button></div>
+    <button type="button" class="gm-al-x" data-gm-alert-x title="${trRu('Скрыть — покажу снова, когда придёт новая')}" aria-label="${trRu('Скрыть')}">✕</button>`;
+  el.hidden = false;
+}
+/** Плашка новой заявки сервиса — механику */
+function jobAlert(el, show) {
+  const x = show[0], late = x.age >= JOB_WAIT_MIN;
+  const car = x.plate ? `${esc(x.model || '')}${x.model ? ' · ' : ''}${esc(x.plate)}` : '';
+  const sub = [x.from ? `${trRu('от')} ${esc(x.from)}` : trRu('портал'), x.due ? `${trRu('срок')} ${dmShort(String(x.due).slice(0, 10))}` : '', show.length > 1 ? `${trRu('ещё новых:')} ${show.length - 1}` : ''].filter(Boolean).join(' · ');
+  el.classList.toggle('gm-alert--late', late || x.overdue);
+  el.innerHTML = `<div class="gm-al-ic" style="background:${DESK_COLOR.service}">${JOB_ICON[x.kind] || '🔧'}</div>
+    <div class="gm-al-tx" data-gm-job="${x.jobId}"><div class="gm-al-h">${late ? `⏰ ${trRu('Ждёт')} ${ageStr(x.age)}` : `🔔 ${trRu('Новая заявка механику')}`} <span>${esc(trRu('С-'))}${x.jobId}</span></div>
+      <div class="gm-al-m">${x.priority === 'urgent' ? '🔥 ' : x.priority === 'high' ? '❗ ' : ''}${esc(jobTitle(x))}${car ? ` · ${car}` : ''}</div><div class="gm-al-s">${sub}</div></div>
+    <div class="gm-al-bt"><button type="button" class="gm-take" data-gm-jtake="${x.jobId}">✋ ${trRu('Принял')}</button><button type="button" class="gm-al-open" data-gm-job="${x.jobId}">${trRu('Открыть')}</button></div>
     <button type="button" class="gm-al-x" data-gm-alert-x title="${trRu('Скрыть — покажу снова, когда придёт новая')}" aria-label="${trRu('Скрыть')}">✕</button>`;
   el.hidden = false;
 }
@@ -4935,9 +5041,11 @@ function serviceParts(p) {
   const rep = p.repairs.map((r) => `<li class="gm-li" data-gm-plate="${esc(r.plate)}">${r.needs ? '⚠' : '🔧'} <b>${esc(carStr(r))}</b> ${r.needs ? `<span class="gm-pill gm-warn">${trRu('нужен ремонт')}</span>` : `<span class="gm-pill gm-service">${trRu('в ремонте')}</span>`}${r.since ? ` <small>${trRu('с')} ${dmShort(bkkDayOf(Date.parse(r.since)))}</small>` : ''}</li>`);
   const to = p.maintenance.map((m) => `<li class="gm-li" data-gm-plate="${esc(m.plate)}">🛠 ${esc(carStr(m))} · <small>${m.kmLeft !== null ? (m.kmLeft <= 0 ? trRu('пора') : `${trRu('через')} ${m.kmLeft} ${trRu('км')}`) : ''}${m.date ? ` ${dmShort(m.date)}` : ''}</small></li>`);
   return [
-    part('s.rep', trRu('Техника в сервисе'), (lim) => ul(rep, lim, trRu('Всё на ходу')), { keep: true, n: rep.length }),
-    part('s.to', trRu('Скоро ТО'), (lim) => ul(to, lim, trRu('Ближайших ТО нет (или не внесён пробег)')), { n: to.length, prio: 1 }),
-    part('s.ret', trRu('Возвраты сегодня — осмотр'), (lim) => ul(p.returns.map(planLi), lim, trRu('Возвратов сегодня нет')), { n: p.returns.length }),
+    // Заявки сервиса — мини-CRM справа; техника в сервисе, ТО и возвраты — блоками слева
+    jobsPart(p.jobs, p.canOpen),
+    part('s.rep', `🔧 ${trRu('Техника в сервисе')}`, (lim) => ul(rep, lim, trRu('Всё на ходу')), { left: true, n: rep.length }),
+    part('s.to', `🛢 ${trRu('Скоро ТО')}`, (lim) => ul(to, lim, trRu('Ближайших ТО нет (или не внесён пробег)')), { left: true, n: to.length, prio: 1 }),
+    part('s.ret', `↩️ ${trRu('Возвраты сегодня — осмотр')}`, (lim) => ul(p.returns.map(planLi), lim, trRu('Возвратов сегодня нет')), { left: true, n: p.returns.length }),
     part('s.note', '', `<p class="gm-note2">${trRu('Деньги компании и клиентские заявки этой роли не видны.')}</p>`, { note: true, bare: true })
   ];
 }
@@ -5121,7 +5229,7 @@ const ACTIONS = {
     tabAct('requests', '📨', trRu('Заявки')), tabAct('fleet', '🅿️', trRu('Свободная техника'))],
   finance: [opAct('income', '➕', trRu('Приход')), opAct('expense', '➖', trRu('Расход')), opAct('deposit_refund', '🔒', trRu('Вернуть залог')), opAct('payout', '💸', trRu('Выплата')),
     tabAct('finance', '📒', trRu('Журнал денег'))],
-  service: [opAct('service', '🔧', trRu('Ремонт и ТО')), opAct('expense', '🧾', trRu('Расход на ремонт')), tabAct('fleet', '🅿️', trRu('Парк'))],
+  service: [tabAct('service', '🛠', trRu('Заявки сервиса')), opAct('service', '🔧', trRu('Ремонт и ТО')), opAct('expense', '🧾', trRu('Расход на ремонт')), tabAct('fleet', '🅿️', trRu('Парк'))],
   delivery: [opAct('issue', '🔑', trRu('Выдал клиенту')), opAct('return', '↩️', trRu('Забрал технику')), opAct('income', '💵', trRu('Получил деньги')), tabAct('docs', '📄', trRu('Документы'))],
   marketing: [tabAct('marketing', '📣', trRu('Маркетинг')), opAct('expense', '🧾', trRu('Расход на рекламу')), tabAct('price', '🏷', trRu('Цены'))],
   agent: [tabAct('cabinet', '🤝', trRu('Кабинет агента'))],
@@ -5511,7 +5619,7 @@ function renderDesk() {
   if (!root) return;
   const d = DESK.data;
   const note = DESK.note && Date.now() < DESK.noteUntil ? DESK.note : '';
-  const key = JSON.stringify([d, DESK.error, note, DESK.period, scope.full, panelTab, CRM.tile, CRM.mine, [...ALERT.hidden]]);
+  const key = JSON.stringify([d, DESK.error, note, DESK.period, scope.full, panelTab, CRM.tile, CRM.mine, JOB.tile, JOB.mine, [...ALERT.hidden]]);
   if (key === DESK.key) return;
   DESK.key = key;
   const role = d ? d.role : '';
@@ -5547,6 +5655,15 @@ function renderDesk() {
 function deskClick(e) {
   const take = e.target.closest('[data-gm-take]');
   if (take) { e.stopPropagation(); takeRequest(Number(take.dataset.gmTake), take); return true; }
+  const jt = e.target.closest('[data-gm-jtake]');
+  if (jt) { e.stopPropagation(); acceptJob(Number(jt.dataset.gmJtake), jt); return true; }
+  const jtile = e.target.closest('[data-gm-job-tile]');
+  if (jtile) { JOB.tile = jtile.dataset.gmJobTile; renderDesk(); return true; }
+  const jm = e.target.closest('[data-gm-job-mine]');
+  if (jm) { JOB.mine = jm.dataset.gmJobMine === '1'; store.set('gm.jobs.mine', JOB.mine ? '1' : '0'); renderDesk(); return true; }
+  if (e.target.closest('[data-gm-jobs-tab]')) { if (portal && portal.hasTab('service')) portal.setTab('service'); return true; }
+  const job = e.target.closest('[data-gm-job]');
+  if (job && portal) { if (portal.openServiceJob) portal.openServiceJob(Number(job.dataset.gmJob)); else if (portal.hasTab('service')) portal.setTab('service'); return true; }
   const ck = e.target.closest('[data-gm-check]');
   if (ck) { const [vid, choice] = ck.dataset.gmCheck.split(':'); saveCheck(Number(vid), choice, ck); return true; }
   const cko = e.target.closest('[data-gm-checkopen]');
@@ -5835,11 +5952,13 @@ function frame(ts) {
   requestAnimationFrame(frame);
   const now = ts / 1000;
   if (calmPhone(now)) { G3.skipped++; return; }
-  const dt = Math.min(0.05, last ? now - last : 0.016);
+  const raw = last ? now - last : 0.016;
+  const dt = Math.min(0.05, raw);
   last = now;
   frameDt = dt;
   if (document.hidden) return;
-  if (S.intro) { S.intro.t += dt; if (S.intro.t >= S.intro.dur + S.intro.hold) endIntro(); }
+  // заставка идёт по настоящим часам: на медленном телефоне (мало кадров) она не растягивается
+  if (S.intro) { S.intro.t += Math.min(0.25, raw); if (S.intro.t >= S.intro.dur + S.intro.hold) endIntro(); }
   updateWorld(dt);
   updateFx(dt);
   if (CITY.open) return;   // в серверной карта игры не рисуется
