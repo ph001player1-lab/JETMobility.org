@@ -428,6 +428,8 @@ window.STAFF_I18N.th = {
   'cal.prev': 'ก่อนหน้า',
   'cal.next': 'ถัดไป',
   'cal.today': 'วันนี้',
+  'cal.weekBack': 'ย้อนกลับหนึ่งสัปดาห์',
+  'cal.weekFwd': 'ไปข้างหน้าหนึ่งสัปดาห์',
   'cal.custom': 'เลือกวันที่เอง',
   'cal.from': 'จาก',
   'cal.to': 'ถึง',

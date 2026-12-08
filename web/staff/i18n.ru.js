@@ -428,6 +428,8 @@ window.STAFF_I18N.ru = {
   'cal.prev': 'Раньше',
   'cal.next': 'Позже',
   'cal.today': 'Сегодня',
+  'cal.weekBack': 'На неделю назад',
+  'cal.weekFwd': 'На неделю вперёд',
   'cal.custom': 'Свои даты',
   'cal.from': 'С',
   'cal.to': 'по',

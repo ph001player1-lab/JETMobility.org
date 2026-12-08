@@ -428,6 +428,8 @@ window.STAFF_I18N.en = {
   'cal.prev': 'Earlier',
   'cal.next': 'Later',
   'cal.today': 'Today',
+  'cal.weekBack': 'One week back',
+  'cal.weekFwd': 'One week forward',
   'cal.custom': 'Custom dates',
   'cal.from': 'From',
   'cal.to': 'to',

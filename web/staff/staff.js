@@ -2565,12 +2565,77 @@
     const bar = document.querySelector('#view .toolbar');
     const top = (parseFloat(bar ? getComputedStyle(bar).top : '') || 60) + (bar ? bar.offsetHeight : 0);
     headbar.style.setProperty('--cal-head-top', `${top}px`);
-    const track = headbar.querySelector('[data-cal-headtrack]');
-    const sync = () => { track.style.transform = `translateX(${-cal.scrollLeft}px)`; };
-    cal.addEventListener('scroll', sync, { passive: true });
+    // Полоса прокрутки вбок закреплена внизу экрана (на телефоне — над нижними кнопками приложения)
+    const hs = document.querySelector('#view [data-cal-hs]');
+    const tabs = document.querySelector('.tabs--bottom');
+    const below = tabs && getComputedStyle(tabs).display !== 'none' ? tabs.offsetHeight : 0;
+    cal.parentElement.style.setProperty('--cal-hs-bottom', `${below}px`);
+    const scrolls = cal.scrollWidth - cal.clientWidth > 1;
+    if (hs) hs.hidden = !scrolls;
+    cal.classList.toggle('cal--hs', scrolls && !!hs);
+    if (!cal.calSync) bindCalScroll(cal, headbar, hs);
     if (left) cal.scrollLeft = left;
-    sync();
+    cal.calSync();
   }
+
+  /**
+   * Прокрутка календаря вбок: строка дат и бегунок внизу экрана идут за календарём; бегунок
+   * тянут мышью или пальцем (клик мимо — бегунок встаёт туда), колесо над полосой листает вбок.
+   * Кнопки ◀ ▶ в строке дат гаснут, когда дальше листать некуда.
+   */
+  function bindCalScroll(cal, headbar, hs) {
+    const track = headbar.querySelector('[data-cal-headtrack]');
+    const prev = headbar.querySelector('[data-cal-step="-1"]');
+    const next = headbar.querySelector('[data-cal-step="1"]');
+    const thumb = hs && hs.firstElementChild;
+    const PAD = 6; // отступ бегунка от краёв полосы
+    const geo = () => {
+      const max = cal.scrollWidth - cal.clientWidth;
+      const rail = hs ? hs.clientWidth - 2 * PAD : 0;
+      return { max, rail, w: max > 0 ? Math.min(rail, Math.max(48, (rail * cal.clientWidth) / cal.scrollWidth)) : rail };
+    };
+    const sync = () => {
+      track.style.transform = `translateX(${-cal.scrollLeft}px)`;
+      const { max, rail, w } = geo();
+      if (thumb && max > 0) {
+        thumb.style.width = `${w}px`;
+        thumb.style.transform = `translateX(${PAD + (cal.scrollLeft / max) * (rail - w)}px)`;
+      }
+      if (prev) prev.classList.toggle('is-off', max <= 0 || cal.scrollLeft <= 1);
+      if (next) next.classList.toggle('is-off', max <= 0 || cal.scrollLeft >= max - 1);
+    };
+    cal.addEventListener('scroll', sync, { passive: true });
+    cal.calSync = sync;
+    if (!hs) return;
+    let grab = null; // где держим бегунок: px от его левого края
+    const leftFor = (clientX) => {
+      const { max, rail, w } = geo();
+      const x = clientX - hs.getBoundingClientRect().left - PAD - grab;
+      return Math.min(Math.max(x / Math.max(rail - w, 1), 0), 1) * max;
+    };
+    hs.addEventListener('pointerdown', (event) => {
+      if (event.button) return;
+      const box = thumb.getBoundingClientRect();
+      grab = event.clientX >= box.left && event.clientX <= box.right ? event.clientX - box.left : box.width / 2;
+      hs.setPointerCapture(event.pointerId);
+      hs.classList.add('is-drag');
+      cal.scrollLeft = leftFor(event.clientX);
+      event.preventDefault();
+    });
+    hs.addEventListener('pointermove', (event) => { if (grab !== null) cal.scrollLeft = leftFor(event.clientX); });
+    const drop = () => { grab = null; hs.classList.remove('is-drag'); };
+    hs.addEventListener('pointerup', drop);
+    hs.addEventListener('pointercancel', drop);
+    hs.addEventListener('wheel', (event) => {
+      const d = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      if (!d) return;
+      cal.scrollLeft += event.deltaMode === 1 ? d * 16 : d;
+      event.preventDefault();
+    }, { passive: false });
+  }
+
+  /** Плавно, если человек не просил браузер обходиться без анимации */
+  const calBehavior = () => (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
   let calFitTimer = null;
   window.addEventListener('resize', () => {
     if (state.tab !== 'calendar') return;
@@ -2672,10 +2737,14 @@
       state.calJump = nowIn ? Math.max(0, nowX - 2 * dayWidth) : 0;
     }
 
+    // Шапка: «Сегодня» под словом «Техника», по краям строки дат — ◀ ▶ на неделю (прокрутка внутри окна)
     const header = `
       <div class="cal-headbar" data-cal-headbar><div class="cal__row cal__head">
-        <div class="cal__label">${esc(t('cal.vehicle'))}</div>
-        <div class="cal-headbar__win"><div class="cal__track" data-cal-headtrack style="width:${width}px">
+        <div class="cal__label"><span>${esc(t('cal.vehicle'))}</span><button type="button" class="cal-now" data-cal-now>${esc(t('cal.today'))}</button></div>
+        <div class="cal-headbar__win">
+          <button type="button" class="cal-step cal-step--prev is-off" data-cal-step="-1" aria-label="${esc(t('cal.weekBack'))}" title="${esc(t('cal.weekBack'))}"><span>◀</span></button>
+          <button type="button" class="cal-step cal-step--next is-off" data-cal-step="1" aria-label="${esc(t('cal.weekFwd'))}" title="${esc(t('cal.weekFwd'))}"><span>▶</span></button>
+          <div class="cal__track" data-cal-headtrack style="width:${width}px">
           ${dayCells.map((d) => `
             <div class="cal__date${d.today ? ' cal__date--today' : ''}" style="left:${d.i * dayWidth}px;width:${dayWidth}px">
               <b>${d.local.getUTCDate()}</b>${days <= 14
@@ -2689,7 +2758,7 @@
     const groups = [...Object.keys(TYPES), null].map((type) => ({ type, cars: list.filter((c) => (c.type || null) === type) })).filter((g) => g.cars.length);
 
     const rows = groups.map((g) => `
-      <div class="cal__group" style="width:${width + 128}px">${esc(g.type ? TYPES[g.type] : t('cal.notMatched'))} · ${g.cars.length}</div>
+      <div class="cal__group" style="width:${width + 128}px"><span>${esc(g.type ? TYPES[g.type] : t('cal.notMatched'))} · ${g.cars.length}</span></div>
       ${g.cars.map((car) => `
         <div class="cal__row">
           <button type="button" class="cal__label" data-cal-car="${esc(car.plate)}" title="${esc(t('cal.openCar'))}"><b>${esc(carName(car))}</b><span class="muted">${esc(car.plate)}${car.parking ? ` · 🅿 ${esc(car.parking.name)}` : ''}</span></button>
@@ -2717,7 +2786,10 @@
       ${renderFilters({ withStatus: false })}
       ${calendarControls(start, days)}
       ${loading}
-      ${list.length ? `${header}<div class="cal"><div class="cal__grid">${rows}</div></div>` : nothingFound()}
+      ${list.length ? `<div class="cal-wrap">${header}
+        <div class="cal" data-day-w="${dayWidth}" data-now-x="${nowIn ? Math.round(Math.max(0, nowX - 2 * dayWidth)) : -1}"><div class="cal__grid">${rows}</div></div>
+        <div class="cal-hs" data-cal-hs aria-hidden="true" hidden><div class="cal-hs__thumb"></div></div>
+      </div>` : nothingFound()}
       <div class="legend">
         <span><i style="background:var(--rent)"></i>${esc(t('cal.rental'))}</span>
         <span><i style="background:var(--reserve)"></i>${esc(t('cal.booking'))}</span>
@@ -3786,7 +3858,20 @@
         state.calStart = next === bangkokDayStart() ? null : bkkDay(next);
         return render();
       }
-      if (event.target.closest('[data-cal-today]')) {
+      // Строка дат: ◀ ▶ — на неделю внутри показанного окна; «Сегодня» — к сегодняшнему дню
+      const calStep = event.target.closest('[data-cal-step]');
+      if (calStep) {
+        const cal = $('#view .cal');
+        if (cal) cal.scrollBy({ left: Number(calStep.dataset.calStep) * 7 * Number(cal.dataset.dayW || 0), behavior: calBehavior() });
+        return;
+      }
+      const calNow = event.target.closest('[data-cal-now]');
+      if (calNow) {
+        const cal = $('#view .cal');
+        const nowX = Number(cal ? cal.dataset.nowX : -1);
+        if (cal && nowX >= 0) { cal.scrollTo({ left: nowX, behavior: calBehavior() }); return; }
+      }
+      if (calNow || event.target.closest('[data-cal-today]')) {
         state.calStart = null;
         state.calShownKey = null;
         return render();
