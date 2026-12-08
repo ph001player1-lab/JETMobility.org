@@ -179,7 +179,7 @@
           <li>${trRu('Вставьте ссылку на таблицу → «Сохранить» → «Проверить запись».')}</li>
           <li>${trRu('Закройте доступ «всем, у кого есть ссылка» — оставьте владельца, бухгалтера, админа и робота.')}</li></ol>
         ${robot}
-        <form class="mk-form" data-set-finsheet>
+        <form class="mk-form" data-set-finsheet data-nodraft>
           <label class="field"><span>${trRu('Ссылка на таблицу')}</span><input class="search" name="link" value="${esc(f.link || '')}" placeholder="https://docs.google.com/spreadsheets/d/…"></label>
           <button type="submit" class="btn btn--small">${trRu('Сохранить')}</button>
         </form>
