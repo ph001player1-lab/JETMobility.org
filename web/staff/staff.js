@@ -2566,13 +2566,13 @@
     const top = (parseFloat(bar ? getComputedStyle(bar).top : '') || 60) + (bar ? bar.offsetHeight : 0);
     headbar.style.setProperty('--cal-head-top', `${top}px`);
     // Полоса прокрутки вбок закреплена внизу экрана (на телефоне — над нижними кнопками приложения)
+    // и видна всегда; если все дни помещаются, бегунок на всю ширину
     const hs = document.querySelector('#view [data-cal-hs]');
     const tabs = document.querySelector('.tabs--bottom');
     const below = tabs && getComputedStyle(tabs).display !== 'none' ? tabs.offsetHeight : 0;
     cal.parentElement.style.setProperty('--cal-hs-bottom', `${below}px`);
-    const scrolls = cal.scrollWidth - cal.clientWidth > 1;
-    if (hs) hs.hidden = !scrolls;
-    cal.classList.toggle('cal--hs', scrolls && !!hs);
+    if (hs) hs.classList.toggle('is-full', cal.scrollWidth - cal.clientWidth <= 1);
+    cal.classList.toggle('cal--hs', !!hs);
     if (!cal.calSync) bindCalScroll(cal, headbar, hs);
     if (left) cal.scrollLeft = left;
     cal.calSync();
@@ -2597,9 +2597,9 @@
     const sync = () => {
       track.style.transform = `translateX(${-cal.scrollLeft}px)`;
       const { max, rail, w } = geo();
-      if (thumb && max > 0) {
+      if (thumb) {
         thumb.style.width = `${w}px`;
-        thumb.style.transform = `translateX(${PAD + (cal.scrollLeft / max) * (rail - w)}px)`;
+        thumb.style.transform = `translateX(${PAD + (max > 0 ? (cal.scrollLeft / max) * (rail - w) : 0)}px)`;
       }
       if (prev) prev.classList.toggle('is-off', max <= 0 || cal.scrollLeft <= 1);
       if (next) next.classList.toggle('is-off', max <= 0 || cal.scrollLeft >= max - 1);
@@ -2788,7 +2788,7 @@
       ${loading}
       ${list.length ? `<div class="cal-wrap">${header}
         <div class="cal" data-day-w="${dayWidth}" data-now-x="${nowIn ? Math.round(Math.max(0, nowX - 2 * dayWidth)) : -1}"><div class="cal__grid">${rows}</div></div>
-        <div class="cal-hs" data-cal-hs aria-hidden="true" hidden><div class="cal-hs__thumb"></div></div>
+        <div class="cal-hs" data-cal-hs aria-hidden="true"><div class="cal-hs__thumb"></div></div>
       </div>` : nothingFound()}
       <div class="legend">
         <span><i style="background:var(--rent)"></i>${esc(t('cal.rental'))}</span>

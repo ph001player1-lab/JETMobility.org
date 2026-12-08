@@ -469,6 +469,9 @@ button.problem:hover { background: var(--surface-2); }
 .cal-hs[hidden] { display: none; }
 .cal-hs__thumb { position: absolute; left: 0; top: 5px; bottom: 5px; border-radius: 6px; background: var(--muted); opacity: .75; transition: background .15s, opacity .15s; }
 .cal-hs:hover .cal-hs__thumb, .cal-hs.is-drag .cal-hs__thumb { background: var(--brand); opacity: 1; }
+/* Все дни помещаются — листать некуда: бегунок на всю ширину, без подсветки */
+.cal-hs.is-full { cursor: default; }
+.cal-hs.is-full .cal-hs__thumb { background: var(--muted); opacity: .45; }
 /* Телефон: между нижними кнопками и строкой помощника — 21px, полоса помещается целиком */
 @media (max-width: 859px) { .cal-hs { height: 20px; } }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
