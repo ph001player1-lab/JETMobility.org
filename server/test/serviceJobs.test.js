@@ -163,3 +163,52 @@ test('мини-CRM игры: заявки с этапами, мои, проср�
   assert.ok(sj.newJobsCount() >= 0);
   db.raw.prepare('SELECT 1').get();
 });
+
+test('статус «Сервис» в «Парке» (в т.ч. из WS) — заявка «В ремонте», одна на заход в ремонт', async () => {
+  const moto = saveVehicle({ plate: '4444', type: 'motorcycle', brand: 'Honda', model: 'CB500', clientModel: 'Honda CB500' }, owner.email);
+  const van = saveVehicle({ plate: '5555', type: 'car', brand: 'Kia', model: 'Carnival', clientModel: 'Kia Carnival' }, owner.email);
+  const snap = (motoStatus, vanStatus = 'free') => [
+    { plate: '4444', status: motoStatus, source: { kind: 'ws' }, segments: [] },
+    { plate: '5555', status: vanStatus, source: { kind: 'portal' }, segments: [] }
+  ];
+  sj.syncJobs(snap('free'), NOW);
+  assert.equal(byKind('repair', moto.id).length, 0, 'свободна — заявки нет');
+  sj.syncJobs(snap('service'), NOW);
+  let list = byKind('repair', moto.id);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].stage, 'work');
+  assert.equal(list[0].info.state, 'in_repair');
+  assert.equal(list[0].info.src, 'ws');
+  sj.syncJobs(snap('service'), NOW + 60000);
+  assert.equal(byKind('repair', moto.id).length, 1, 'повторно не ставится');
+  // Механик закрыл, техника ещё в ремонте — новая заявка не появляется
+  await sj.stageJob(mech, { id: list[0].id, stage: 'done', free: false }, NOW + 120000);
+  sj.syncJobs(snap('service'), NOW + 180000);
+  list = byKind('repair', moto.id);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].stage, 'done');
+  // Снимок парка не загрузился — заход в ремонт не забываем
+  sj.syncJobs(null, NOW + 240000);
+  sj.syncJobs(snap('service'), NOW + 300000);
+  assert.equal(byKind('repair', moto.id).length, 1);
+  // Вышла из ремонта и снова заехала — новая заявка; вышла — заявка «готово» сама
+  sj.syncJobs(snap('free'), NOW + 360000);
+  sj.syncJobs(snap('service'), NOW + 420000);
+  list = byKind('repair', moto.id).filter((j) => j.stage !== 'done');
+  assert.equal(list.length, 1);
+  sj.syncJobs(null, NOW + 480000);
+  assert.equal(byKind('repair', moto.id).filter((j) => j.stage !== 'done').length, 1, 'без снимка не закрываем');
+  sj.syncJobs(snap('free'), NOW + 540000);
+  const closed = byKind('repair', moto.id).find((j) => j.id === list[0].id);
+  assert.equal(closed.stage, 'done');
+  assert.ok(closed.notes.some((n) => n.kind === 'auto_done' && n.text === 'park'));
+  // По технике уже есть открытая заявка — вторую не ставим
+  const task = await sj.createJob(owner, { title: 'Проверить тормоза', vehicleId: van.id }, NOW);
+  sj.syncJobs(snap('free', 'service'), NOW + 600000);
+  assert.equal(byKind('repair', van.id).length, 0);
+  assert.equal(byKind('repair', van.id).length + byKind('task', van.id).length, 1);
+  await sj.stageJob(owner, { id: task.id, stage: 'lost' }, NOW + 610000);
+  sj.syncJobs(snap('free', 'service'), NOW + 660000);
+  const [vanJob] = byKind('repair', van.id);
+  assert.equal(vanJob.info.src, 'park');
+});

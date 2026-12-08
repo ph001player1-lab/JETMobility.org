@@ -4,7 +4,7 @@
  * ============================================================================
  * Внешние заявки ставит сам портал (по срокам и фактам):
  *   maintenance — ТО по сервисной книжке: «пора» и «скоро» (vehicleCare.serviceState);
- *   repair      — в карточке «Нужен ремонт» или техника «в ремонте» без заявки;
+ *   repair      — в карточке «Нужен ремонт» или техника «в ремонте» (карточка или статус в «Парке», в т.ч. из WS) без заявки;
  *   prep        — подготовка к выдаче (бронь на ближайшие дни) — если включено в «Настройках».
  * Внутренние (task) — от сотрудников: владелец, админ, менеджер ставят задачу механику.
  * Налог и ОСАГО — работа менеджера, сюда не попадают.
@@ -100,6 +100,12 @@ export function mechanics() {
     .map((s) => ({ email: s.email, name: s.name || s.email })).sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Механики без почты в «Доступах»: в портал не входят, заявку им не поставить — в «Кому» с подсказкой */
+export function mechanicsNoEmail() {
+  return activeStaff().filter((s) => !s.email && s.name && s.roleId !== 'owner' && can({ role: s.roleId }, 'service.edit'))
+    .map((s) => s.name).sort((a, b) => a.localeCompare(b));
+}
+
 /* ------------------------------------------------------------ Подготовка к выдаче (настройка) */
 
 const PREP_KEY = 'service.prep';
@@ -153,6 +159,17 @@ function insertJob(fields, now) {
   return q().get.get(id);
 }
 
+// Заявки по статусу «ремонт» в «Парке»: ключ svc:<техника>:<когда вошла в ремонт>; эпизоды — в настройке
+const SVC_PREFIX = 'svc:';
+const SVC_SEEN_KEY = 'service.svcSeen';
+const isSvcKey = (key) => String(key || '').startsWith(SVC_PREFIX);
+function svcSeen() {
+  try {
+    const m = JSON.parse(db.getSetting(SVC_SEEN_KEY) || '{}');
+    return m && typeof m === 'object' && !Array.isArray(m) ? m : {};
+  } catch { return {}; }
+}
+
 function autoClose(row, stage, code, now) {
   const at = nowIso(now);
   q().stage.run(stage, at, null, at, row.id);
@@ -165,7 +182,8 @@ function autoClose(row, stage, code, now) {
  * ТО: ключ — по «следующему ТО» (новая запись с маслом даёт новый ключ). Ушло из «пора/скоро» —
  * если в книжке после заявки есть запись, «готово», иначе новая заявка отменяется.
  * Ремонт: «Нужен ремонт» или «в ремонте» без открытой заявки по этой технике — новая заявка;
- * в карточке ремонт снят — заявка «готово». Подготовка: брони на ближайшие дни (по настройке).
+ * в карточке ремонт снят — заявка «готово». Статус «ремонт» в «Парке» (в т.ч. из WS) без заявки — заявка
+ * «В ремонте» (одна на заход в ремонт), вышла из ремонта — «готово». Подготовка: брони на ближайшие дни (по настройке).
  */
 export function syncJobs(cars = null, now = Date.now()) {
   const today = todayIso(new Date(now));
@@ -174,6 +192,15 @@ export function syncJobs(cars = null, now = Date.now()) {
   const byId = new Map(vehicles.map((v) => [v.id, v]));
   const byKey = new Map(vehicles.map((v) => [keyOf(v.plate), v]));
   const want = new Map();
+  // Статус техники в «Парке» (действующий: портал, проверка или WS) — для заявок «В ремонте»
+  const statusOf = new Map();
+  const wsOnly = new Set();
+  for (const c of Array.isArray(cars) ? cars : []) {
+    const v = byKey.get(keyOf(c.plate));
+    if (!v || !c.status) continue;
+    statusOf.set(v.id, c.status);
+    if (c.source?.kind === 'ws') wsOnly.add(v.id);
+  }
 
   for (const v of vehicles) {
     const s = serviceState(v, today, intervals);
@@ -221,7 +248,11 @@ export function syncJobs(cars = null, now = Date.now()) {
         const info = parse(row.info) || {};
         autoClose(row, 'lost', !prep.on ? 'prep_off' : info.pickup && info.pickup < today ? 'expired' : 'booking_gone', now); closed++;
       }
-      if (row.kind === 'repair' && (!v || v.repair === 'ok')) { autoClose(row, 'done', v ? 'park' : 'no_vehicle', now); closed++; }
+      if (row.kind === 'repair' && !v) { autoClose(row, 'done', 'no_vehicle', now); closed++; continue; }
+      // Заявка по статусу «ремонт» в «Парке» — закрываем, когда техника вышла из ремонта (снимок не загрузился — не трогаем)
+      if (row.kind === 'repair' && isSvcKey(row.auto_key)) {
+        if (Array.isArray(cars) && statusOf.get(v.id) !== 'service') { autoClose(row, 'done', 'park', now); closed++; }
+      } else if (row.kind === 'repair' && v.repair === 'ok') { autoClose(row, 'done', 'park', now); closed++; }
     }
     // Ремонт без заявки: по технике нет открытой заявки (кроме подготовки к выдаче)
     const busy = new Set(q().open.all().filter((r) => r.kind !== 'prep' && r.vehicle_id).map((r) => r.vehicle_id));
@@ -229,7 +260,26 @@ export function syncJobs(cars = null, now = Date.now()) {
       if ((v.repair !== 'needs_repair' && v.repair !== 'in_repair') || busy.has(v.id)) continue;
       insertJob({ kind: 'repair', key: `repair:${v.id}:${now}`, vehicle: v, priority: v.repair === 'needs_repair' ? 'high' : 'normal',
         stage: v.repair === 'in_repair' ? 'work' : 'new', info: { state: v.repair } }, now);
+      busy.add(v.id);
       added++;
+    }
+    // Статус «ремонт» в «Парке» (из портала или из WS) без открытой заявки — заявка «В ремонте».
+    // Одна на эпизод: когда техника вошла в ремонт, запоминаем; закрытая механиком заявка не возвращается,
+    // пока техника не выйдет из ремонта. Снимок парка не загрузился — эпизоды не трогаем
+    if (Array.isArray(cars)) {
+      const seen = svcSeen();
+      const next = {};
+      for (const v of vehicles) {
+        if (statusOf.get(v.id) !== 'service') continue;
+        const since = seen[v.id] || nowIso(now);
+        next[v.id] = since;
+        const key = `${SVC_PREFIX}${v.id}:${since}`;
+        if (busy.has(v.id) || q().byKey.get(key)) continue;
+        insertJob({ kind: 'repair', key, vehicle: v, priority: 'normal', stage: 'work', info: { state: 'in_repair', src: wsOnly.has(v.id) ? 'ws' : 'park' } }, now);
+        busy.add(v.id);
+        added++;
+      }
+      db.setSetting(SVC_SEEN_KEY, JSON.stringify(next));
     }
     db.raw.exec('COMMIT');
   } catch (err) {
@@ -246,7 +296,8 @@ export async function syncJobsSoon(now = Date.now(), force = false) {
   if (syncing) return syncing;
   lastSync = now;
   syncing = (async () => {
-    const cars = prepSettings().on ? (await getPortalSnapshot().catch(() => null))?.cars || null : null;
+    // Снимок парка — для подготовки к выдаче (брони) и заявок по статусу «ремонт»
+    const cars = (await getPortalSnapshot().catch(() => null))?.cars || null;
     syncJobs(cars, now);
   })().catch((err) => console.error('Service jobs sync failed:', err.message)).finally(() => { syncing = null; });
   return syncing;
@@ -497,7 +548,7 @@ export async function jobsRoute(staff, req, res) {
   await syncJobsSoon();
   const statuses = await statusMap();
   sendJson(res, 200, {
-    jobs: jobsFor(staff, { statuses }), mechanics: mechanics(), me: staff.email, lead: canLeadJobs(staff),
+    jobs: jobsFor(staff, { statuses }), mechanics: mechanics(), noEmail: mechanicsNoEmail(), me: staff.email, lead: canLeadJobs(staff),
     boss: isOwnerOrAdmin(staff), prep: prepSettings().on, works: WORKS, today: todayIso()
   });
 }

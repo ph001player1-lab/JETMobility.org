@@ -64,7 +64,12 @@ export const kbVersion = () => version;
 /** Пункты для клиентского бота или «Помощника» — текстом для подсказки ИИ */
 export function kbText(where) {
   const key = where === 'staff' ? 'staff' : 'client';
-  const price = `- Цена доставки (из настроек, точная): ${priceText(deliveryThb(), 'ru')} ฿ за одну поездку — привезти технику или забрать её в конце аренды; туда и обратно — две поездки.`;
+  const p = deliveryPrices();
+  const h = DELIVERY_HOURS;
+  const price = `- Цена доставки (из настроек, точная): по всему Пхукету, место не важно. С ${h.from} до ${h.to} — ${priceText(p.day, 'ru')} ฿ за одну поездку`
+    + ` (привезти технику или забрать её в конце аренды; туда и обратно — две поездки). В другое время (сверхурочно) — ${priceText(p.overtime, 'ru')} ฿ за поездку.`
+    + ` Мы открываемся в ${h.open}: если технику нужно привезти к ${h.open} (например, в аэропорт), водитель выезжает за час до открытия — за такую поездку обычно ${priceText(p.early, 'ru')} ฿.`
+    + ' Время доставки уточняй у клиента; окончательную цену поездки вне дневного времени подтверждает менеджер.';
   return [...kbList().filter((x) => x[key]).map((x) => `- ${x.title}: ${x.body}`), price].join('\n');
 }
 
@@ -168,16 +173,28 @@ export function kbMove(id, dir) {
 
 /* ------------------------------------------------- Цена доставки */
 
-const DELIVERY_KEY = 'delivery_thb';
-export const DELIVERY_DEFAULT = 500;
+// По всему Пхукету, место не важно. Днём (11:00–18:00) — основная цена за поездку; в другое время —
+// «сверхурочная»; к открытию (10:00, например в аэропорт) водитель выезжает за час — обычно «ранняя»
+export const DELIVERY_HOURS = { from: '11:00', to: '18:00', open: '10:00' };
+const DELIVERY = {
+  day: { key: 'delivery_thb', def: 500 },
+  overtime: { key: 'delivery_overtime_thb', def: 900 },
+  early: { key: 'delivery_early_thb', def: 800 }
+};
+export const DELIVERY_DEFAULT = DELIVERY.day.def;
 const DELIVERY_MAX = 100000;
 
-/** Доставка по Пхукету, ฿ за одну поездку (привезти технику или забрать её в конце аренды) */
-export function deliveryThb() {
-  const v = db.getSetting(DELIVERY_KEY);
+function priceSetting(kind) {
+  const v = db.getSetting(DELIVERY[kind].key);
   const n = v === null ? NaN : Number(v);
-  return Number.isInteger(n) && n >= 0 && n <= DELIVERY_MAX ? n : DELIVERY_DEFAULT;
+  return Number.isInteger(n) && n >= 0 && n <= DELIVERY_MAX ? n : DELIVERY[kind].def;
 }
+
+/** Доставка по Пхукету днём (11:00–18:00), ฿ за одну поездку (привезти технику или забрать её в конце аренды) */
+export const deliveryThb = () => priceSetting('day');
+
+/** Все цены доставки: { day, overtime, early } — ฿ за одну поездку */
+export const deliveryPrices = () => ({ day: priceSetting('day'), overtime: priceSetting('overtime'), early: priceSetting('early') });
 
 /** «1500» в тексте: 1500, 1 500, 1,500 (перед ฿, THB, บาท, бат) */
 function priceRe(n) {
@@ -186,24 +203,36 @@ function priceRe(n) {
 }
 const priceText = (n, lang) => n.toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-US');
 
-/**
- * Новая цена доставки. Пункты базы знаний о доставке (в заголовке или тексте «доставк»)
- * правим сами: старая цена → новая, по-русски и в переводах для сайта.
- * Ответ: { price, kbUpdated: сколько пунктов поправлено, kbMissing: старой цены в них не нашли }
- */
-export function setDeliveryThb(staff, value) {
+const cleanPrice = (value) => {
   const n = typeof value === 'string' && value.trim() === '' ? NaN : Number(value);
   if (!Number.isInteger(n) || n < 0 || n > DELIVERY_MAX) throw new KbError('bad_price');
-  const old = deliveryThb();
-  if (n === old) return { price: n, kbUpdated: 0, kbMissing: false };
-  const re = priceRe(old);
-  const swap = (text, lang) => String(text || '').replace(re, priceText(n, lang));
+  return n;
+};
+
+/**
+ * Новые цены доставки { day?, overtime?, early? }. Пункты базы знаний о доставке (в заголовке или тексте
+ * «доставк») правим сами: старые цены → новые, по-русски и в переводах для сайта (все замены разом —
+ * новая цена, равная другой старой, не заменится второй раз).
+ * Ответ: { prices, kbUpdated: сколько пунктов поправлено, kbMissing: старых цен в них не нашли }
+ */
+export function setDeliveryPrices(staff, input) {
+  const cur = deliveryPrices();
+  const next = { ...cur };
+  for (const kind of Object.keys(DELIVERY)) if (input?.[kind] !== undefined) next[kind] = cleanPrice(input[kind]);
+  const changed = Object.keys(DELIVERY).filter((kind) => next[kind] !== cur[kind]);
+  if (!changed.length) return { prices: next, kbUpdated: 0, kbMissing: false };
+  const swaps = changed.map((kind) => ({ re: priceRe(cur[kind]), n: next[kind] }));
+  const swap = (text, lang) => {
+    let out = String(text || '');
+    swaps.forEach((x, i) => { out = out.replace(x.re, `\u0000${i}\u0000`); });
+    return out.replace(/\u0000(\d+)\u0000/g, (m, i) => priceText(swaps[Number(i)].n, lang));
+  };
   const at = new Date().toISOString();
   const by = staff?.name || staff?.email || null;
   let kbUpdated = 0;
   db.raw.exec('BEGIN');
   try {
-    db.setSetting(DELIVERY_KEY, n);
+    for (const kind of changed) db.setSetting(DELIVERY[kind].key, next[kind]);
     for (const row of q.all.all()) {
       if (!/доставк/i.test(`${row.title} ${row.body}`)) continue;
       const tr = parse(row.site_tr);
@@ -222,7 +251,13 @@ export function setDeliveryThb(staff, value) {
     throw err;
   }
   version++;
-  return { price: n, kbUpdated, kbMissing: kbUpdated === 0 };
+  return { prices: next, kbUpdated, kbMissing: kbUpdated === 0 };
+}
+
+/** Новая дневная цена доставки (за одну поездку). Ответ: { price, kbUpdated, kbMissing } */
+export function setDeliveryThb(staff, value) {
+  const out = setDeliveryPrices(staff, { day: value });
+  return { price: out.prices.day, kbUpdated: out.kbUpdated, kbMissing: out.kbMissing };
 }
 
 /* ------------------------------------------------- Портал: владелец и админ */
@@ -240,7 +275,7 @@ async function guarded(fn) {
   }
 }
 
-const listBody = () => ({ items: kbList(), langs: KB_SITE_LANGS, ai: aiAllowed().ok, delivery: deliveryThb() });
+const listBody = () => ({ items: kbList(), langs: KB_SITE_LANGS, ai: aiAllowed().ok, delivery: deliveryThb(), prices: deliveryPrices(), hours: DELIVERY_HOURS });
 
 /** GET /api/staff/kb — все пункты */
 export const kbRoute = async (staff, req, res) => {
@@ -272,10 +307,10 @@ export const kbMoveRoute = async (staff, req, res) => {
   sendJson(res, 200, listBody());
 };
 
-/** POST /api/staff/kb/delivery { price } — цена доставки за одну поездку */
+/** POST /api/staff/kb/delivery { price, overtime?, early? } — цены доставки за одну поездку (днём, в другое время, к открытию) */
 export const kbDeliveryRoute = async (staff, req, res) => {
   needBoss(staff);
-  const { price } = await readJson(req);
-  const out = await guarded(() => setDeliveryThb(staff, price));
+  const { price, overtime, early } = await readJson(req);
+  const out = await guarded(() => setDeliveryPrices(staff, { day: price, overtime, early }));
   sendJson(res, 200, { kbUpdated: out.kbUpdated, kbMissing: out.kbMissing, ...listBody() });
 };

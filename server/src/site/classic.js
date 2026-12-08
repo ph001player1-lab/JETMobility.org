@@ -11,7 +11,7 @@
 
 import { SITE_LANGS } from './texts.js';
 import { siteSourceCode } from '../marketing.js';
-import { kbSite, deliveryThb } from '../kb.js';
+import { kbSite, deliveryThb, deliveryPrices } from '../kb.js';
 import { TIER_LABELS, tierIndex } from '../pricing.js';
 import { todayIso } from '../dates.js';
 import { addDaysIso } from '../util.js';
@@ -509,6 +509,7 @@ function priceBlock(ctx, item, tariffs) {
             <div class="cl-calc__out" aria-live="polite"></div>
             <label class="cl-calc__opt"><input type="checkbox" name="deliverTo" /><span>${esc(t('calc.deliverTo'))}</span>${trip}</label>
             <label class="cl-calc__opt"><input type="checkbox" name="deliverBack" /><span>${esc(t('calc.deliverBack'))}</span>${trip}</label>
+            <p class="cl-calc__hint">${t('calc.deliverNote', { over: `<b>${thb(deliveryPrices().overtime)}</b>` })}</p>
             <p class="cl-calc__deposit" hidden></p>
             <button class="cl-btn cl-calc__book" type="button" data-book="${esc(item.model)}" data-type="${esc(item.type)}">${esc(t('calc.book'))}</button>
           </form>

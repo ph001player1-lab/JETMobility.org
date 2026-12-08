@@ -1449,6 +1449,24 @@ function serviceJobs(db) {
   `);
 }
 
+/**
+ * Миграция 23: доставка по времени — по всему Пхукету; 11:00–18:00 — 500 ฿ в одну сторону, в другое время — 900 ฿,
+ * к открытию (10:00, например в аэропорт) водитель выезжает за час — обычно 800 ฿. Пункт базы знаний меняем,
+ * только если он всё ещё такой, каким его записала миграция 17 (правку владельца не трогаем)
+ */
+function kbDeliveryHours(db) {
+  const row = db.prepare("SELECT id FROM kb_items WHERE body = 'Доставка по Пхукету — 500 ฿ в одну сторону: привезти технику вам или забрать её у вас в конце аренды.'").get();
+  if (!row) return;
+  const tr = {
+    en: { title: 'Delivery in Phuket', body: 'Delivery and pick-up anywhere in Phuket, the location does not matter. 11:00–18:00 — 500 ฿ each way: we bring the vehicle to you or pick it up from you at the end of the rental. At other times — 900 ฿. We open at 10:00: if you need the vehicle by 10:00 (for example, at the airport), the driver leaves an hour before opening — usually 800 ฿.' },
+    th: { title: 'ส่งรถในภูเก็ต', body: 'ส่งและรับรถได้ทุกที่ในภูเก็ต 11:00–18:00 ค่าส่ง 500 ฿ ต่อเที่ยว: นำรถไปส่งให้คุณ หรือไปรับรถคืนจากคุณเมื่อสิ้นสุดการเช่า นอกเวลานี้ 900 ฿ ร้านเปิด 10:00 หากต้องการรับรถเวลา 10:00 (เช่น ที่สนามบิน) คนขับต้องออกก่อนร้านเปิด 1 ชั่วโมง โดยปกติ 800 ฿' },
+    zh: { title: '普吉岛送车', body: '普吉岛全岛送车或取车，地点不限。11:00–18:00 单程 500 ฿：送车上门或租期结束时上门取车，各算一次。其他时间 900 ฿。我们 10:00 开门：如需 10:00 交车（例如在机场），司机需在开门前一小时出发，通常 800 ฿。' }
+  };
+  db.prepare("UPDATE kb_items SET body = ?, site_tr = ?, updated_at = ?, updated_by = 'система' WHERE id = ?")
+    .run('Доставка и возврат по всему Пхукету, место не важно. С 11:00 до 18:00 — 500 ฿ в одну сторону: привезти технику вам или забрать её у вас в конце аренды. В другое время — 900 ฿. Мы открываемся в 10:00: если технику нужно привезти к 10:00 (например, в аэропорт), водитель выезжает за час до открытия — обычно это 800 ฿.',
+      JSON.stringify(tr), new Date().toISOString(), row.id);
+}
+
 export const MIGRATIONS = [
   { version: 1, name: 'схема на декабрь 2026', up: schema2026 },
   { version: 2, name: 'индексы по времени для игры', up: gameTimeIndexes },
@@ -1471,7 +1489,8 @@ export const MIGRATIONS = [
   { version: 19, name: 'Daily Report бухгалтера в портале', up: finDaily },
   { version: 20, name: 'налог и ОСАГО техники, сервисная книжка', up: vehicleCare },
   { version: 21, name: 'Daily Report: отправка в WhatsApp, дата в Google числом', up: finDailyWa },
-  { version: 22, name: 'заявки механику (вкладка «Сервис»)', up: serviceJobs }
+  { version: 22, name: 'заявки механику (вкладка «Сервис»)', up: serviceJobs },
+  { version: 23, name: 'доставка по времени: днём 500 ฿, в другое время 900 ฿, к открытию 800 ฿', up: kbDeliveryHours }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

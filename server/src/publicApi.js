@@ -29,7 +29,7 @@ import { isValidEmail } from './staffUsers.js';
 import { slugify, TYPE_ORDER } from './site/urls.js';
 import { safePhoto, photoExists, thumbOf, parseGallery, MAX_GALLERY } from './photos.js';
 // Доставка по Пхукету за одну поездку (привезти или забрать) — «Настройки» → «📚 База знаний»
-import { deliveryThb } from './kb.js';
+import { deliveryThb, deliveryPrices } from './kb.js';
 
 const CATALOG_CACHE_MS = 60 * 1000;
 const AVAILABILITY_CACHE_MS = 2 * 60 * 1000;
@@ -278,7 +278,8 @@ async function createSiteRequest(req, res) {
   // Доставка из калькулятора сайта: привезти и/или забрать (за каждую поездку — цена из настроек)
   const trips = Array.isArray(body.delivery) ? [...new Set(body.delivery.filter((d) => d === 'to' || d === 'back'))] : [];
   const deliveryNote = trips.length
-    ? `🚚 Доставка: ${trips.map((d) => (d === 'to' ? 'привезти' : 'забрать в конце')).join(' и ')} (+${new Intl.NumberFormat('ru-RU').format(trips.length * deliveryThb())} ฿)`
+    ? `🚚 Доставка: ${trips.map((d) => (d === 'to' ? 'привезти' : 'забрать в конце')).join(' и ')} (+${new Intl.NumberFormat('ru-RU').format(trips.length * deliveryThb())} ฿`
+      + ` с 11:00 до 18:00; в другое время — ${new Intl.NumberFormat('ru-RU').format(deliveryPrices().overtime)} ฿ за поездку)`
     : null;
 
   const request = db.createRequest({

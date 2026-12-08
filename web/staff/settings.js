@@ -628,10 +628,13 @@ bash /opt/kokon/app/deploy/update.sh</pre>
     function renderDelivery() {
       return `<section class="card set-sec"><h3>🚚 ${trRu('Доставка по Пхукету')}</h3>
         <p class="mk-text">${trRu('Цена за одну поездку: привезти технику клиенту или забрать её в конце аренды (туда и обратно — две поездки). По ней считает калькулятор на сайте, её пишет заявка с сайта и называют боты.')}</p>
+        <p class="mk-text">${trRu('По всему Пхукету, место не важно. Днём — с 11:00 до 18:00; в другое время — сверхурочная цена. Мы открываемся в 10:00: к открытию (например, в аэропорт) водитель выезжает за час — обычно своя цена.')}</p>
         <form class="mk-form" data-set-delivery>
-          <label class="field"><span>${trRu('฿ за одну поездку')}</span><input class="search" type="number" name="price" min="0" max="100000" step="1" inputmode="numeric" required value="${esc(String(st.kb.delivery ?? 500))}"></label>
+          <label class="field"><span>${trRu('Днём, 11:00–18:00: ฿ за поездку')}</span><input class="search" type="number" name="price" min="0" max="100000" step="1" inputmode="numeric" required value="${esc(String(st.kb.prices?.day ?? st.kb.delivery ?? 500))}"></label>
+          <label class="field"><span>${trRu('В другое время (сверхурочно): ฿ за поездку')}</span><input class="search" type="number" name="overtime" min="0" max="100000" step="1" inputmode="numeric" required value="${esc(String(st.kb.prices?.overtime ?? 900))}"></label>
+          <label class="field"><span>${trRu('К открытию в 10:00 (водитель выезжает за час): обычно ฿')}</span><input class="search" type="number" name="early" min="0" max="100000" step="1" inputmode="numeric" required value="${esc(String(st.kb.prices?.early ?? 800))}"></label>
           <button type="submit" class="btn btn--primary btn--small"${st.busy ? ' disabled' : ''}>${trRu('Сохранить')}</button>
-          <p class="mk-tip">${trRu('Пункт о доставке в базе знаний поправится сам: старая цена заменится на новую, и в переводах для сайта.')}</p>
+          <p class="mk-tip">${trRu('Пункт о доставке в базе знаний поправится сам: старые цены заменятся на новые, и в переводах для сайта.')}</p>
           ${status(st.delMsg)}</form></section>`;
     }
 
@@ -1068,7 +1071,7 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       if (form.matches('[data-set-delivery]')) {
         if (st.busy) return true;
         st.busy = true;
-        api('/kb/delivery', { body: { price: Number(form.elements.price.value) } })
+        api('/kb/delivery', { body: { price: Number(form.elements.price.value), overtime: Number(form.elements.overtime.value), early: Number(form.elements.early.value) } })
           .then((r) => {
             st.kb = r;
             const kbNote = r.kbMissing ? trRu('Старую цену в базе знаний не нашёл — проверьте пункт о доставке сами.') : r.kbUpdated ? `${trRu('Пунктов базы знаний поправлено:')} ${r.kbUpdated}.` : '';

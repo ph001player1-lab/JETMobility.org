@@ -6,7 +6,8 @@ import { tempDataDir } from './helpers.js';
 
 tempDataDir();
 delete process.env.ANTHROPIC_API_KEY;
-const { kbList, kbText, kbSite, kbSave, kbDelete, kbMove, kbVersion, deliveryThb, setDeliveryThb } = await import('../src/kb.js');
+const kb = await import('../src/kb.js');
+const { kbList, kbText, kbSite, kbSave, kbDelete, kbMove, kbVersion, deliveryThb, setDeliveryThb } = kb;
 
 const boss = { email: 'boss@test', name: 'Boss' };
 const empty = { en: { title: '', body: '' }, th: { title: '', body: '' }, zh: { title: '', body: '' } };
@@ -15,7 +16,8 @@ test('миграция: три правила для ботов и сайта, �
   const items = kbList();
   assert.equal(items.length, 3);
   assert.ok(items.every((x) => x.client && x.staff && x.site));
-  assert.match(kbText('client'), /Доставка по Пхукету: Доставка по Пхукету — 500 ฿ в одну сторону/);
+  assert.match(kbText('client'), /Доставка по Пхукету: Доставка и возврат по всему Пхукету, место не важно\. С 11:00 до 18:00 — 500 ฿ в одну сторону/);
+  assert.match(kbText('client'), /В другое время — 900 ฿.*обычно это 800 ฿/);
   assert.match(kbText('staff'), /до 18:00/);
   for (const lang of ['ru', 'en', 'th', 'zh']) assert.equal(kbSite(lang).length, 3, lang);
   assert.match(kbSite('en')[0].body, /500 ฿/);
@@ -69,7 +71,8 @@ test('ошибки, порядок, удаление', async () => {
 
 test('цена доставки: по умолчанию 500, новая цена правит пункт о доставке и переводы', () => {
   assert.equal(deliveryThb(), 500);
-  assert.match(kbText('client'), /Цена доставки \(из настроек, точная\): 500 ฿ за одну поездку/);
+  assert.match(kbText('client'), /Цена доставки \(из настроек, точная\): по всему Пхукету, место не важно\. С 11:00 до 18:00 — 500 ฿ за одну поездку/);
+  assert.match(kbText('client'), /В другое время \(сверхурочно\) — 900 ฿ за поездку.*обычно 800 ฿/);
   assert.throws(() => setDeliveryThb(boss, -1), /bad_price/);
   assert.throws(() => setDeliveryThb(boss, 12.5), /bad_price/);
   assert.throws(() => setDeliveryThb(boss, ''), /bad_price/);
@@ -81,7 +84,7 @@ test('цена доставки: по умолчанию 500, новая цен�
   assert.equal(deliveryThb(), 1500);
   assert.ok(kbVersion() > v);
   const item = kbList().find((x) => /Доставка/.test(x.title));
-  assert.match(item.body, /^Доставка по Пхукету — 1\s500 ฿ в одну сторону/);
+  assert.match(item.body, /С 11:00 до 18:00 — 1\s500 ฿ в одну сторону.*900 ฿.*800 ฿/);
   assert.match(item.tr.en.body, /1,500 ฿ each way/);
   assert.match(item.tr.th.body, /1,500 ฿/);
   assert.match(item.tr.zh.body, /1,500 ฿/);
@@ -94,6 +97,20 @@ test('цена доставки: по умолчанию 500, новая цен�
   assert.match(back.tr.en.body, /600 ฿ each way/);
   // Та же цена — ничего не меняем
   assert.deepEqual(setDeliveryThb(boss, 600), { price: 600, kbUpdated: 0, kbMissing: false });
+});
+
+test('цены доставки в другое время и к открытию: правят пункт разом, без двойной замены', () => {
+  const { deliveryPrices, setDeliveryPrices } = kb;
+  assert.deepEqual(deliveryPrices(), { day: 600, overtime: 900, early: 800 });
+  assert.throws(() => setDeliveryPrices(boss, { overtime: -5 }), /bad_price/);
+  // Новая «ранняя» равна старой «сверхурочной» — заменяется один раз
+  const out = setDeliveryPrices(boss, { overtime: 1000, early: 900 });
+  assert.deepEqual(out, { prices: { day: 600, overtime: 1000, early: 900 }, kbUpdated: 1, kbMissing: false });
+  const item = kbList().find((x) => /Доставка/.test(x.title));
+  assert.match(item.body, /В другое время — 1\s000 ฿.*обычно это 900 ฿/);
+  assert.match(item.tr.en.body, /other times — 1,000 ฿.*usually 900 ฿/);
+  assert.match(kbText('client'), /сверхурочно\) — 1\s000 ฿ за поездку.*обычно 900 ฿/);
+  assert.deepEqual(setDeliveryPrices(boss, { overtime: 900, early: 800 }).prices, { day: 600, overtime: 900, early: 800 });
 });
 
 test('цена доставки: в базе знаний старой цены нет — сообщаем', async () => {

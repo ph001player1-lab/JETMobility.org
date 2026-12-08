@@ -99,6 +99,8 @@
         return parts.join(' · ');
       }
       if (x.kind === 'prep') return i.text || '';
+      if (x.kind === 'repair' && i.src === 'ws') return t('sv.fromWs');
+      if (x.kind === 'repair' && i.src === 'park') return t('sv.fromPark');
       return '';
     }
 
@@ -208,12 +210,15 @@
       return `<li><span class="muted">${esc(ctx.dateTime(n.at))} · ${esc(n.by || t('sv.portal'))}:</span> ${what}</li>`;
     }
 
+    // Механик без почты в «Доступах» — виден в списке серым: поставить ему заявку нельзя, пока не добавят почту
+    const noEmailOpts = () => (st.data.noEmail || []).map((name) => `<option value="" disabled>${esc(name)} — ${esc(t('sv.noEmail'))}</option>`).join('');
+
     function assignSelect(x) {
       const list = [...(st.data.mechanics || [])];
       const me = st.data.me;
       if (!list.some((m) => m.email === me) && st.data.lead) list.push({ email: me, name: t('sv.me') });
       if (x.toEmail && !list.some((m) => m.email === x.toEmail)) list.push({ email: x.toEmail, name: x.to || x.toEmail });
-      const opts = [`<option value="">${esc(t('sv.nobody'))}</option>`, ...list.map((m) => `<option value="${esc(m.email)}"${x.toEmail === m.email ? ' selected' : ''}>${esc(m.name)}${m.email === me && m.name !== t('sv.me') ? ` (${esc(t('sv.me'))})` : ''}</option>`)].join('');
+      const opts = [`<option value="">${esc(t('sv.nobody'))}</option>`, ...list.map((m) => `<option value="${esc(m.email)}"${x.toEmail === m.email ? ' selected' : ''}>${esc(m.name)}${m.email === me && m.name !== t('sv.me') ? ` (${esc(t('sv.me'))})` : ''}</option>`), noEmailOpts()].join('');
       return `<label class="field svc-assign">${esc(t('sv.to'))}<select data-sv-assign="${x.id}"${st.busy ? ' disabled' : ''}>${opts}</select></label>`;
     }
 
@@ -247,7 +252,7 @@
           </div>
           <div class="req__line"><b>${esc(titleOf(x))}</b></div>
           ${x.plate ? `<div class="req__line">${vehicleText(x)}${statusPill(x)}${x.repair === 'needs_repair' ? ` <span class="pill rq-pill--booked">${esc(t('sv.needsRepair'))}</span>` : ''}</div>` : ''}
-          ${info ? `<div class="req__line">${x.kind === 'prep' ? '📋 ' : '🛢 '}${esc(info)}</div>` : ''}
+          ${info ? `<div class="req__line">${{ prep: '📋 ', repair: 'ℹ️ ' }[x.kind] || '🛢 '}${esc(info)}</div>` : ''}
           ${x.details ? `<div class="req__line">${esc(x.details).replace(/\n/g, '<br>')}</div>` : ''}
           ${x.due ? `<div class="req__line${late ? ' rt-late' : ''}">⏰ ${esc(t(late ? 'sv.overdue' : 'sv.dueLine', { due: dueText(x.due) }))}</div>` : ''}
           <div class="req__line">👤 ${esc(x.auto ? t('sv.fromPortal') : x.from || '—')} → <b>${esc(x.to || t('sv.nobody'))}</b></div>
@@ -320,7 +325,7 @@
           ${vehicles.length ? `<label class="field">${esc(t('sv.vehicle'))}<select name="vehicleId"><option value="">${esc(t('sv.noVehicle'))}</option>${groups}${others}</select></label>` : ''}
           <label class="field">${esc(t('sv.title'))}<input class="search" name="title" maxlength="200" required value="${esc(x?.title || '')}" placeholder="${esc(t('sv.titlePh'))}"></label>
           <label class="field">${esc(t('sv.details'))}<textarea class="search" name="details" rows="3" maxlength="3000" placeholder="${esc(t('sv.detailsPh'))}">${esc(x?.details || '')}</textarea></label>
-          <label class="field">${esc(t('sv.to'))}<select name="assignee"><option value="">${esc(t(mech.length ? 'sv.anyMechanic' : 'sv.nobody'))}</option>${mech.map((m) => `<option value="${esc(m.email)}"${x?.toEmail === m.email ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
+          <label class="field">${esc(t('sv.to'))}<select name="assignee"><option value="">${esc(t(mech.length ? 'sv.anyMechanic' : 'sv.nobody'))}</option>${mech.map((m) => `<option value="${esc(m.email)}"${x?.toEmail === m.email ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}${noEmailOpts()}</select></label>
           <div class="rt-form__row">
             <label class="field">${esc(t('sv.due'))}<input class="search" type="date" name="dueDate" value="${esc(due.slice(0, 10))}"></label>
             <label class="field">${esc(t('sv.dueTime'))}<input class="search" type="time" name="dueTime" value="${esc(due.slice(11, 16))}"></label>
