@@ -3,6 +3,8 @@
  * какие статьи — выплата сотруднику, какие операции только про деньги, кому можно выплатить.
  */
 import { activeStaff, staffById } from './access.js';
+import { staffDisplayName } from './staffNames.js';
+import { lidPhones } from './journal/journal.js';
 
 // Зарплата и переработка — выплата сотруднику: кому — обязательно, к технике не привязываем
 export const STAFF_PAY = new Set(['salary', 'overtime']);
@@ -10,11 +12,16 @@ export const STAFF_PAY = new Set(['salary', 'overtime']);
 // Операции только про деньги: отчёт о них — в группу бухгалтера (если выбрана), не в рабочую
 export const MONEY_KINDS = new Set(['expense', 'income', 'deposit_refund', 'payout']);
 
-/** Кому можно выплатить зарплату: сотрудники из «Доступов» (и без входа в портал) */
-export const payees = () => activeStaff().filter((s) => s.name).map((s) => ({ id: s.id, name: s.name }));
+/** Кому можно выплатить зарплату: сотрудники из «Доступов» (и без входа в портал). Имя — как его знают
+ *  в группе: у кого в «Доступах» только номер — имя из WhatsApp, иначе бухгалтер видит одни телефоны */
+export function payees() {
+  const lids = lidPhones();
+  return activeStaff().filter((s) => s.name || s.whatsapp).map((s) => ({ id: s.id, name: staffDisplayName(s, lids) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
 
-/** Сотрудник-получатель по id или null (уволен, не найден) */
+/** Сотрудник-получатель по id или null (уволен, не найден); name — как в списке выбора */
 export function payeeOf(id) {
   const s = Number(id) ? staffById(id) : null;
-  return s?.active && s.name ? s : null;
+  return s?.active && (s.name || s.whatsapp) ? { ...s, name: staffDisplayName(s) } : null;
 }
