@@ -113,3 +113,19 @@ test('календарь на свои даты: прошлая аренда и 
   // Своё окно не портит общий кэш
   assert.equal(portalSnapshot(units, at()).cars[0].segments.some((s) => s.client?.name === 'Old'), false);
 });
+
+test('календарь: самая ранняя и самая поздняя запись по парку', () => {
+  const v = { id: 5, plate: '5566' };
+  const units = [{ id: 5, plate: '5566', model: 'Honda ADV 160', status: 'Free' }];
+  const past = t0 - 400 * DAY;
+  addStatusEvent(v, { kind: 'rent', to: day(past + 2 * DAY), clientName: 'Ancient' }, staff, past);
+  addStatusEvent(v, { kind: 'free' }, staff, past + 2 * DAY);
+  addStatusEvent(v, { kind: 'reserve', from: plus(300), to: plus(305), clientName: 'Later' }, staff, at());
+  const snap = portalSnapshot(units, at());
+  assert.ok(Date.parse(snap.calFirst) <= past, 'с аренды больше года назад');
+  assert.ok(Date.parse(snap.calLast) >= t0 + 305 * DAY, 'до брони через 300 дней');
+  // Своё окно — те же границы
+  const win = portalSnapshot(units, at(), { from: t0, to: t0 + 10 * DAY });
+  assert.equal(win.calFirst, snap.calFirst);
+  assert.equal(win.calLast, snap.calLast);
+});

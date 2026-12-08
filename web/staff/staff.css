@@ -461,6 +461,7 @@ button.problem:hover { background: var(--surface-2); }
 }
 .cal-step:hover span { border-color: var(--brand); }
 .cal-step.is-off { opacity: 0; pointer-events: none; }
+.cal-nav .chip:disabled { opacity: .35; cursor: default; }
 .cal--hs { border-radius: 0; scrollbar-width: none; }
 .cal--hs::-webkit-scrollbar { display: none; }
 .cal-hs {

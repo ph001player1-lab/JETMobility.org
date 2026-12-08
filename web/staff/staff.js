@@ -201,7 +201,8 @@
   const tabs = () => ALL_TABS.filter((id) => (id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' ? Boolean(state.user) : id === 'game' ? gameOn() : TAB_PERMISSION[id].some(can)))
     .map((id) => ({ id, title: t(`tab.${id}`) }));
 
-  // Календарь по умолчанию — полгода вперёд с сегодня (масштаб как был на 60 днях: 24px на день)
+  // Календарь по умолчанию — полгода вперёд с сегодня (масштаб как был на 60 днях: 24px на день),
+  // а если есть запись дальше — до неё
   const CAL_DEFAULT_DAYS = 183;
 
   const state = {
@@ -210,7 +211,9 @@
     requests: [],
     tab: 'overview',
     filters: { q: '', type: 'all', status: 'all' },
-    calDays: CAL_DEFAULT_DAYS,
+    // Свои даты: сколько дней (null — по умолчанию); calAll — «Вся история» (с самой ранней записи)
+    calDays: null,
+    calAll: false,
     // Календарь: с какого дня ('YYYY-MM-DD'; null — с сегодня), свои даты, занятость вне окна /fleet
     calStart: null,
     calCustom: false,
@@ -2584,12 +2587,11 @@
   /**
    * Прокрутка календаря вбок: строка дат и бегунок внизу экрана идут за календарём; бегунок
    * тянут мышью или пальцем (клик мимо — бегунок встаёт туда), колесо над полосой листает вбок.
-   * Кнопки ◀ ▶ в строке дат гаснут, когда дальше листать некуда.
+   * Кнопки ◀ ▶ (в строке дат и у «Сегодня») гаснут, когда дальше листать некуда.
    */
   function bindCalScroll(cal, headbar, hs) {
     const track = headbar.querySelector('[data-cal-headtrack]');
-    const prev = headbar.querySelector('[data-cal-step="-1"]');
-    const next = headbar.querySelector('[data-cal-step="1"]');
+    const steps = [...document.querySelectorAll('#view [data-cal-step]')];
     const thumb = hs && hs.firstElementChild;
     const PAD = 6; // отступ бегунка от краёв полосы
     const geo = () => {
@@ -2604,8 +2606,11 @@
         thumb.style.width = `${w}px`;
         thumb.style.transform = `translateX(${PAD + (max > 0 ? (cal.scrollLeft / max) * (rail - w) : 0)}px)`;
       }
-      if (prev) prev.classList.toggle('is-off', max <= 0 || cal.scrollLeft <= 1);
-      if (next) next.classList.toggle('is-off', max <= 0 || cal.scrollLeft >= max - 1);
+      for (const b of steps) {
+        const off = max <= 0 || (b.dataset.calStep === '-1' ? cal.scrollLeft <= 1 : cal.scrollLeft >= max - 1);
+        b.classList.toggle('is-off', off);
+        if (b.classList.contains('chip')) b.disabled = off;
+      }
     };
     cal.addEventListener('scroll', sync, { passive: true });
     cal.calSync = sync;
@@ -2651,7 +2656,8 @@
 
   /** День по Бангкоку: мс → 'YYYY-MM-DD' */
   const bkkDay = (ms) => new Date(ms + TZ_OFFSET_MS).toISOString().slice(0, 10);
-  const CAL_MAX_DAYS = 366;
+  // Свои даты — любой период; 20 лет — только защита от опечатки в годе (как на сервере)
+  const CAL_MAX_DAYS = 7305;
 
   /**
    * Откуда брать полосы: окно /fleet (20 дней назад – 30 вперёд) — из него; другие даты — отдельный запрос
@@ -2684,7 +2690,24 @@
       });
   }
 
-  /** Полоса кнопок календаря: ◀ Сегодня ▶ (на длину окна; «Сегодня» — полгода с сегодня), свои даты */
+  /** Полоса кнопок календаря: ◀ Сегодня ▶ (◀ ▶ — на неделю, как в строке дат; «Сегодня» — вид по умолчанию), вся история, свои даты */
+  /**
+   * Окно календаря { start, days }: по умолчанию — с сегодня на полгода, а если есть запись дальше —
+   * до неё; «Вся история» — с самой ранней записи; свои даты — как выбрали.
+   */
+  function calWindow() {
+    const today = bangkokDayStart();
+    if (state.calDays) {
+      const start = state.calStart ? Date.parse(`${state.calStart}T00:00:00+07:00`) : today;
+      return { start, days: Math.min(state.calDays, CAL_MAX_DAYS) };
+    }
+    const lastMs = Date.parse(state.fleet?.calLast || '');
+    const firstMs = Date.parse(state.fleet?.calFirst || '');
+    const end = Math.max(today + CAL_DEFAULT_DAYS * DAY_MS, Number.isFinite(lastMs) ? bangkokDayStart(lastMs - 1) + DAY_MS : 0);
+    const start = Math.max(state.calAll && Number.isFinite(firstMs) ? Math.min(today, bangkokDayStart(firstMs)) : today, end - CAL_MAX_DAYS * DAY_MS);
+    return { start, days: Math.round((end - start) / DAY_MS) };
+  }
+
   function calendarControls(start, days) {
     const lastDay = bkkDay(start + (days - 1) * DAY_MS);
     const year = (iso) => (iso.slice(0, 4) !== bkkDay(Date.now()).slice(0, 4) ? ` ${iso.slice(0, 4)}` : '');
@@ -2698,10 +2721,11 @@
       </div>` : '';
     return `
       <div class="chips cal-nav">
-        <button type="button" class="chip" data-cal-shift="-1" aria-label="${esc(t('cal.prev'))}" title="${esc(t('cal.prev'))}">◀</button>
-        <button type="button" class="chip" data-cal-today aria-pressed="${!state.calStart && days === CAL_DEFAULT_DAYS}">${esc(t('cal.today'))}</button>
-        <button type="button" class="chip" data-cal-shift="1" aria-label="${esc(t('cal.next'))}" title="${esc(t('cal.next'))}">▶</button>
+        <button type="button" class="chip" data-cal-step="-1" aria-label="${esc(t('cal.weekBack'))}" title="${esc(t('cal.weekBack'))}" disabled>◀</button>
+        <button type="button" class="chip" data-cal-today aria-pressed="${!state.calDays && !state.calAll}">${esc(t('cal.today'))}</button>
+        <button type="button" class="chip" data-cal-step="1" aria-label="${esc(t('cal.weekFwd'))}" title="${esc(t('cal.weekFwd'))}" disabled>▶</button>
         <span class="cal-nav__sep"></span>
+        ${state.fleet?.calFirst ? `<button type="button" class="chip" data-cal-all aria-pressed="${state.calAll && !state.calDays}">🗂 ${esc(t('cal.all'))}</button>` : ''}
         <button type="button" class="chip" data-cal-custom aria-pressed="${state.calCustom}">📅 ${esc(t('cal.custom'))}</button>
       </div>${custom}
       <p class="cal-shown">${esc(t('cal.shown', { from: shortDate(from) + year(from), to: shortDate(lastDay) + year(lastDay) }))}</p>`;
@@ -2709,9 +2733,8 @@
 
   function renderCalendar() {
     if (!state.fleet) return loadingBox();
-    const days = state.calDays;
+    const { start, days } = calWindow();
     const today = bangkokDayStart();
-    const start = state.calStart ? Date.parse(`${state.calStart}T00:00:00+07:00`) : today;
     const end = start + days * DAY_MS;
     const segsOf = calSegments(start, end);
     // На телефоне — прокрутка вбок, на компьютере — растягиваем на всю ширину
@@ -3846,15 +3869,8 @@
         state.filters[chip.dataset.filter] = chip.dataset.value;
         return render();
       }
-      // Календарь: назад / вперёд на длину окна, «Сегодня», свои даты
-      const calShift = event.target.closest('[data-cal-shift]');
-      if (calShift) {
-        const from = state.calStart ? Date.parse(`${state.calStart}T00:00:00+07:00`) : bangkokDayStart();
-        const next = from + Number(calShift.dataset.calShift) * state.calDays * DAY_MS;
-        state.calStart = next === bangkokDayStart() ? null : bkkDay(next);
-        return render();
-      }
-      // Строка дат: ◀ ▶ — на неделю внутри показанного окна; «Сегодня» — к сегодняшнему дню
+      // Календарь: «Сегодня», свои даты
+      // ◀ ▶ (строка дат и у «Сегодня») — на неделю внутри показанного окна; «Сегодня» в шапке — к сегодняшнему дню
       const calStep = event.target.closest('[data-cal-step]');
       if (calStep) {
         const cal = $('#view .cal');
@@ -3867,9 +3883,12 @@
         const nowX = Number(cal ? cal.dataset.nowX : -1);
         if (cal && nowX >= 0) { cal.scrollTo({ left: nowX, behavior: calBehavior() }); return; }
       }
-      if (calNow || event.target.closest('[data-cal-today]')) {
+      // «Сегодня» — вид по умолчанию; «Вся история» — с самой ранней записи (открывается на сегодня)
+      const calAll = event.target.closest('[data-cal-all]');
+      if (calNow || calAll || event.target.closest('[data-cal-today]')) {
         state.calStart = null;
-        state.calDays = CAL_DEFAULT_DAYS;
+        state.calDays = null;
+        state.calAll = Boolean(calAll);
         state.calCustom = false;
         state.calShownKey = null;
         return render();
@@ -3888,6 +3907,7 @@
         if (!state.calBad) {
           state.calStart = a === bangkokDayStart() ? null : from;
           state.calDays = n;
+          state.calAll = false;
         }
         return render();
       }

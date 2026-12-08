@@ -448,6 +448,9 @@ async function fleet(req, res) {
     updatedAt: portal?.updatedAt || null,
     windowFrom: portal?.windowFrom || null,
     windowTo: portal?.windowTo || null,
+    // Календарь: самая ранняя и самая поздняя запись по парку («Вся история», докуда листать вперёд)
+    calFirst: portal?.calFirst || null,
+    calLast: portal?.calLast || null,
     cars,
     canEditFleet: editFleet,
     // Менять статус вручную (позже — и менеджерам: бронь, приём машины)
@@ -640,8 +643,9 @@ async function addFromWs(staff, body) {
  * GET /api/staff/fleet/payments?vehicleId= — история оплат по технике: деньги из портала
  * («＋ Операция», выдача по договору), отчёты группы с деньгами по этому номеру и расходы на неё
  */
-/** Календарь на свои даты: занятость каждой техники с from по to включительно (дни по Бангкоку, не больше года) */
-const CAL_MAX_DAYS = 366;
+/** Календарь на свои даты: занятость каждой техники с from по to включительно (дни по Бангкоку, любой период до 20 лет) */
+// Свои даты в календаре — любой период; 20 лет — только защита от опечатки в годе (2206 вместо 2026)
+const CAL_MAX_DAYS = 7305;
 async function fleetCalendar(staff, req, res, url) {
   needAny(staff, ['fleet.view', 'calendar.view', 'overview.view']);
   const from = String(url.searchParams.get('from') || '');

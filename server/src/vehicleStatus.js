@@ -215,6 +215,11 @@ export function portalSnapshot(units, now = Date.now(), win = null) {
   const wsByPlate = new Map((ws?.cars || []).map((c) => [keyOf(c.plate), c]));
   const checks = new Map(q.checks.all().map((c) => [c.plate_key, c]));
   const wsChanged = ws ? wsChangedAt() : new Map();
+  // Самая ранняя и самая поздняя запись по всему парку (аренды, брони, отрезки WS) — для календаря:
+  // «Вся история» и докуда листать вперёд
+  let first = Infinity;
+  let last = -Infinity;
+  const seen = (from, to) => { if (Number.isFinite(from)) first = Math.min(first, from); if (Number.isFinite(to)) last = Math.max(last, to); };
   const cars = units.filter((u) => u.plate || u.model).map((u) => {
     const h = hist.get(keyOf(u.plate)) || { rent: null, rents: [], bookings: [], last: null, log: [] };
     const segments = [];
@@ -250,6 +255,10 @@ export function portalSnapshot(units, now = Date.now(), win = null) {
     const wsStatus = w ? w.status : null;
     // Отрезки из WS помечены: в календаре они пунктиром — «только в Автопрокате»
     const wsSegs = w ? (w.segments || []).map((x) => ({ kind: x.kind, from: Date.parse(x.from), to: Date.parse(x.to), ws: true })) : [];
+    for (const r of h.rents) seen(r.from, r.to);
+    if (h.rent) seen(h.rent.start, planEnd ?? now);
+    for (const b of h.bookings) if (dayStart(b.to) + DAY_MS > now) seen(dayStart(b.from), dayStart(b.to) + DAY_MS);
+    for (const x of wsSegs) seen(x.from, x.to);
     const portalHas = Boolean(h.last) || u.status === 'In Repair';
     // «Нужен ремонт» на занятость не влияет (в отличие от «В ремонте») — подпись проверки от него не зависит:
     // снятый флажок (техника заехала в сервис) проверку не сбрасывает. Старые подписи с «Needs Repair» — то же, что «Free»
@@ -330,7 +339,9 @@ export function portalSnapshot(units, now = Date.now(), win = null) {
       plan, conflicts
     };
   });
-  const snapshot = { updatedAt: new Date(now).toISOString(), windowFrom: new Date(windowFrom).toISOString(), windowTo: new Date(windowTo).toISOString(), cars, source: 'portal' };
+  const iso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
+  const snapshot = { updatedAt: new Date(now).toISOString(), windowFrom: new Date(windowFrom).toISOString(), windowTo: new Date(windowTo).toISOString(), cars, source: 'portal',
+    calFirst: iso(first), calLast: iso(last) };
   if (!win) cache = { at: now, units, ws, snapshot };
   return snapshot;
 }
