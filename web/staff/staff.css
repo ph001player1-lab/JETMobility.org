@@ -404,7 +404,7 @@ button.problem:hover { background: var(--surface-2); }
 .cal-custom label { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; }
 .cal-custom input[type="date"] { min-height: 36px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: inherit; font: inherit; max-width: 100%; }
 .cal-custom .md-status { flex-basis: 100%; margin: 0; }
-.cal-shown { margin: 0 0 10px; font-size: 13px; }
+.cal-shown { margin: 0 0 12px; font-size: 17px; font-weight: 700; color: var(--text); }
 @media (max-width: 640px) { .cal-nav__sep { display: none; } }
 .cal-headbar { position: sticky; top: var(--cal-head-top, 60px); z-index: 6; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; background: var(--surface); box-shadow: 0 2px 6px rgba(0, 0, 0, .06); }
 .cal-headbar__win { flex: 1; min-width: 0; overflow: hidden; display: flex; }
@@ -427,6 +427,10 @@ button.problem:hover { background: var(--surface-2); }
 .cal__date { position: absolute; top: 0; bottom: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 11px; color: var(--muted); border-left: 1px solid var(--line); }
 .cal__date b { font-size: 13px; color: var(--text); }
 .cal__date--today b { color: var(--brand); }
+.cal__head { min-height: 56px; }
+.cal__date i { font-style: normal; font-size: 10px; line-height: 1.3; white-space: nowrap; color: var(--text); }
+/* Длинное окно: «Jan 2027» у первого дня и у 1-го числа — подпись идёт вправо по соседним колонкам */
+.cal__date .cal__mstart { align-self: flex-start; padding-left: 3px; font-weight: 700; position: relative; z-index: 1; }
 .cal__group { padding: 8px 10px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); background: var(--surface-2); position: sticky; left: 0; }
 .bar { position: absolute; top: 9px; bottom: 9px; border-radius: 6px; min-width: 4px; }
 .bar--rent { background: var(--rent); }

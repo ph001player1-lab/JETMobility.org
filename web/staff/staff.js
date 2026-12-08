@@ -2514,6 +2514,9 @@
     calFitTimer = setTimeout(() => calendarAfterRender(document.querySelector('#view .cal')?.scrollLeft || 0), 100);
   });
 
+  /** «Jan 2027» (коротко — «Jan ’27») для шапки календаря */
+  const monthYear = (local, full) => `${fmtMonth.format(local)} ${full ? local.getUTCFullYear() : `’${String(local.getUTCFullYear()).slice(2)}`}`;
+
   /** День по Бангкоку: мс → 'YYYY-MM-DD' */
   const bkkDay = (ms) => new Date(ms + TZ_OFFSET_MS).toISOString().slice(0, 10);
   const CAL_RANGES = [7, 14, 30, 60, 90];
@@ -2571,7 +2574,7 @@
         <span class="cal-nav__sep"></span>${ranges}<span class="cal-nav__sep"></span>
         <button type="button" class="chip" data-cal-custom aria-pressed="${state.calCustom}">📅 ${esc(t('cal.custom'))}</button>
       </div>${custom}
-      <p class="cal-shown muted">${esc(t('cal.shown', { from: shortDate(from) + year(from), to: shortDate(lastDay) + year(lastDay) }))}</p>`;
+      <p class="cal-shown">${esc(t('cal.shown', { from: shortDate(from) + year(from), to: shortDate(lastDay) + year(lastDay) }))}</p>`;
   }
 
   function renderCalendar() {
@@ -2611,7 +2614,9 @@
         <div class="cal-headbar__win"><div class="cal__track" data-cal-headtrack style="width:${width}px">
           ${dayCells.map((d) => `
             <div class="cal__date${d.today ? ' cal__date--today' : ''}" style="left:${d.i * dayWidth}px;width:${dayWidth}px">
-              <b>${d.local.getUTCDate()}</b><span>${days <= 14 ? esc(fmtWeekday.format(d.local)) : d.i === 0 || d.local.getUTCDate() === 1 ? esc(fmtMonth.format(d.local)) : ''}</span>
+              <b>${d.local.getUTCDate()}</b>${days <= 14
+                ? `<span>${esc(fmtWeekday.format(d.local))}</span><i>${esc(monthYear(d.local, dayWidth >= 60))}</i>`
+                : d.i === 0 || d.local.getUTCDate() === 1 ? `<i class="cal__mstart">${esc(monthYear(d.local, true))}</i>` : '<i></i>'}
             </div>`).join('')}
         </div></div>
       </div></div>`;
