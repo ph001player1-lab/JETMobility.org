@@ -519,8 +519,21 @@ export function editEvent(id, input, now = Date.now()) {
   return getEvent(e.id);
 }
 
-/** Текст для рабочей группы — в формате отчётов (журнал его узнаёт), с меткой портала */
-export function eventReport(e, vehicleName) {
+/** Строка отчёта: пробег и топливо — что известно («Mileage: 12,345 km · Fuel: 7/8») */
+export function handoverLine(mileage, fuel) {
+  const km = Number(String(mileage ?? '').replace(/\D/g, ''));
+  const parts = [];
+  if (km > 0) parts.push(`Mileage: ${new Intl.NumberFormat('en-US').format(km)} km`);
+  if (/^[0-8]$/.test(String(fuel ?? '').trim())) parts.push(`Fuel: ${String(fuel).trim()}/8`);
+  return parts.join(' · ');
+}
+
+/**
+ * Текст для рабочей группы — в формате отчётов (журнал его узнаёт), с меткой портала.
+ * extra — строки подробностей (пробег, топливо, деньги) перед меткой: сообщения с меткой
+ * журнал и разбор денег пропускают, так что деньги в них не посчитаются ещё раз
+ */
+export function eventReport(e, vehicleName, extra = []) {
   const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
   const head = { rent: 'Rented', free: 'Accepted', reserve: 'Booking', service: 'Service' }[e.kind];
   const lines = [`${head}`, `#${e.plate} ${vehicleName || ''}`.trim()];
@@ -529,6 +542,7 @@ export function eventReport(e, vehicleName) {
   // Клиент — строкой Contact, как в отчётах (CRM свяжет аренду с клиентом)
   if (e.client_name || e.client_phone) lines.push(`Contact: ${[e.client_name, e.client_phone].filter(Boolean).join(' ')}`);
   if (e.note) lines.push(e.note);
+  for (const x of extra) if (x) lines.push(String(x));
   lines.push(`${PORTAL_MARK}${e.id} · ${e.by_name || e.by_email}]`);
   return lines.join('\n');
 }

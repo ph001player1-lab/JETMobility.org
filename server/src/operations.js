@@ -46,7 +46,7 @@ import { isSold } from './sold.js';
 import { invalidateFleet, getPortalSnapshot, getFleet, plateKey } from './fleet.js';
 import { quotePlate } from './pricing.js';
 import { rentalDays } from './format.js';
-import { addStatusEvent, eventReport, setEventWa, invalidateStatuses, addCheck, StatusError, eventsOfOp, undoEvent } from './vehicleStatus.js';
+import { addStatusEvent, eventReport, handoverLine, setEventWa, invalidateStatuses, addCheck, StatusError, eventsOfOp, undoEvent } from './vehicleStatus.js';
 import { postFleetEvent, postMoneyEvent, postMoneyCopy } from './wabot.js';
 import { STAFF_PAY, MONEY_KINDS, payees, payeeOf } from './payees.js';
 import { saveDocument, deleteDocument, contractFor, contractById, addDocPhotos, docBrief, savePendingPhotos, DocError } from './documents.js';
@@ -55,7 +55,8 @@ import { currentRates } from './finance.js';
 import { addCashMove, moveById, cancelMove, movesOfOp } from './cashMoves.js';
 import { opScope, currentOpId } from './opContext.js';
 import { presetSwapMode } from './deals.js';
-import { recognizeOperation, OP_KINDS, SERVICE_ACTIONS, EXPENSE_CATEGORIES, PAY_METHODS, INCOME_CATEGORIES } from './ai/operation.js';
+import { recognizeOperation, OP_KINDS, SERVICE_ACTIONS, EXPENSE_CATEGORIES, PAY_METHODS } from './ai/operation.js';
+import { payCategories, payCategoryKeys, payCategoryName } from './payCategories.js';
 import { AiError } from './ai/claude.js';
 import { vehicleByPhoto, carNow, contractProposal, photoList, vehicleName, dayPart, sameName, VEHICLE_CAPTION } from './ai/proposal.js';
 import { aiLang, warnText } from './ai/aiLang.js';
@@ -243,7 +244,7 @@ setInterval(() => { try { cleanupDrafts(); } catch (err) { console.error('Draft 
 export async function opDrafts(staff, req, res) {
   if (!anyKind(staff)) throw new HttpError(403, 'no_section_access');
   cleanupDrafts();
-  sendJson(res, 200, { drafts: q.myOpen.all(staff.email).map(draftView), allowed: allowedOps(staff), payees: payees() });
+  sendJson(res, 200, { drafts: q.myOpen.all(staff.email).map(draftView), allowed: allowedOps(staff), payees: payees(), payCats: payCategories() });
 }
 
 export async function opDraftCreate(staff, req, res) {
@@ -353,7 +354,7 @@ async function proposalFor(r, kind, count, staff, lang, subject = {}) {
   Object.assign(out, chosenV ? await stateById(chosenV.id, subject.contractId, lang) : await vehicleState(r.vehicle, lang));
   out.fields = {
     mileage: String(r.vehicle?.mileage || '').replace(/\D/g, ''), fuel: fuel(r.vehicle?.fuel),
-    damages: money(r.damages), deductions: money(r.deductions),
+    damages: money(r.damages), deductions: proposedCharges(r.deductions),
     refundAmount: String(r.refund?.amount || '').replace(/[^\d.]/g, ''), refundMethod: text(r.refund?.method, 120),
     serviceAction: SERVICE_ACTIONS.includes(r.service?.action) ? r.service.action : '', serviceNote: text(r.service?.note, 300),
     expense: {
@@ -368,7 +369,7 @@ async function proposalFor(r, kind, count, staff, lang, subject = {}) {
   out.fields.payMethod = PAY_METHODS.includes(r.extension?.method) ? r.extension.method : '';
   out.fields.income = {
     amount: String(r.income?.amount || '').replace(/[^\d.]/g, ''), currency: /^[A-Z]{3}$/.test(String(r.income?.currency || '')) ? r.income.currency : 'THB',
-    category: INCOME_CATEGORIES.includes(r.income?.category) ? r.income.category : '', method: PAY_METHODS.includes(r.income?.method) ? r.income.method : '',
+    category: payCategoryKeys('income').includes(r.income?.category) ? r.income.category : '', method: PAY_METHODS.includes(r.income?.method) ? r.income.method : '',
     payer: text(r.income?.payer, 80), note: text(r.income?.note, 300), date: todayIso()
   };
   // Возврат залога отдельно от возврата техники — тоже с датой (внесли на следующий день)
@@ -409,7 +410,7 @@ function formFrom(p) {
   return {
     kind: p.kind, vehicleId: p.vehicle?.id || null, contractId: p.contract?.id || null, newVehicleId: p.newVehicle?.id || null,
     at: bkkNow(), mileage: f.mileage || '', fuel: f.fuel ?? '', newMileage: f.newMileage || '', newFuel: f.newFuel ?? '',
-    damages: f.damages || [], deductions: f.deductions || [],
+    damages: f.damages || [], deductions: f.deductions || [], extras: [],
     // Как вернули залог — в акте из суммы и способа (поля формы), без лишнего текста
     refundMethod: '',
     equipment: (p.contract?.equipment || []).map((e) => e.given),
@@ -456,7 +457,7 @@ async function aiCall(fn) {
 
 const chosenFor = (subject) => {
   const v = subject.vehicleId ? getVehicle(subject.vehicleId) : null;
-  return { vehicle: v ? `${vehicleName(v)} ${v.plate}`.trim() : '', client: subject.clientName || '' };
+  return { vehicle: v ? `${vehicleName(v)} ${v.plate}`.trim() : '', client: subject.clientName || '', categories: payCategories().filter((c) => !c.off) };
 };
 const photoKindsOf = (photos) => Object.fromEntries((Array.isArray(photos) ? photos : [])
   .filter((p) => Number.isInteger(p?.index) && typeof p.kind === 'string').map((p) => [p.index, p.kind]));
@@ -527,7 +528,7 @@ export async function opDraftClient(staff, req, res) {
 /* --------------------------------------------------------- Применить */
 
 /** Статус техники — как из «Парка»: событие, ремонт в карточке, отчёт в группу */
-async function setStatus(vehicle, input, staff, images = []) {
+async function setStatus(vehicle, input, staff, images = [], details = []) {
   let event;
   try {
     event = addStatusEvent(vehicle, { ...input, opId: currentOpId() }, staff);
@@ -541,7 +542,7 @@ async function setStatus(vehicle, input, staff, images = []) {
   invalidateStatuses();
   const after = (await getPortalSnapshot().catch(() => null))?.cars.find((c) => c.vehicleId === vehicle.id);
   if (after?.needsCheck) addCheck(after, 'portal', staff, 'статус поставлен из «＋ Операция»');
-  const wa = await postFleetEvent(eventReport(event, vehicle.clientModel || vehicleName(vehicle)), images);
+  const wa = await postFleetEvent(eventReport(event, vehicle.clientModel || vehicleName(vehicle), details), images);
   setEventWa(event.id, wa.status, wa.error || null);
   return { type: 'status', kind: input.kind, plate: vehicle.plate, eventId: event.id, wa: wa.status, photos: wa.status === 'sent' ? images.length : 0 };
 }
@@ -614,6 +615,62 @@ function moneyCopy(head, m, vehicle, extra, staff) {
     .catch((err) => console.error('Money copy to the finance group failed:', err.message));
 }
 
+/* ------------------------------------------ Удержания и доплата при возврате */
+
+// Способ оплаты словами — для акта на языке договора
+const PAY_WORD = {
+  en: { cash: 'cash', transfer: 'transfer', card: 'card' },
+  ru: { cash: 'наличные', transfer: 'перевод', card: 'карта' },
+  th: { cash: 'เงินสด', transfer: 'โอน', card: 'บัตร' }
+};
+
+/** Удержания, которые прочёл ИИ: статья — только из списка, иначе пусто (выберет сотрудник) */
+function proposedCharges(list) {
+  const keys = payCategoryKeys('charge');
+  return (Array.isArray(list) ? list : []).slice(0, 20).map((x) => ({
+    cat: keys.includes(x?.category) ? x.category : '', text: text(x?.text, 200), thb: String(x?.thb || '').replace(/\D/g, '')
+  })).filter((x) => x.text || x.thb);
+}
+
+/**
+ * Строки удержаний (what = 'deduction') или доплаты ('extra') из формы: статья и сумма
+ * обязательны, у доплаты — ещё способ оплаты. Пустые строки пропускаем.
+ */
+function charges(list, what) {
+  const keys = new Set(payCategories().filter((c) => c.key !== 'deposit').map((c) => c.key));
+  const out = [];
+  for (const x of (Array.isArray(list) ? list : []).slice(0, 20)) {
+    const cat = String(x?.cat || '');
+    const note = text(x?.text, 200);
+    const thb = int(x?.thb);
+    if (!cat && !note && !thb) continue;
+    if (!(thb > 0)) throw new HttpError(400, `${what}_amount`);
+    if (!keys.has(cat)) throw new HttpError(400, `${what}_category`);
+    const method = PAY_METHODS.includes(x?.method) ? x.method : null;
+    if (what === 'extra' && !method) throw new HttpError(400, 'extra_method');
+    out.push({ cat, text: note, thb, method });
+  }
+  return out;
+}
+
+/** Строка для группы: «Fuel 430 THB (заметка), cash» */
+const chargeEn = (x) => `${payCategoryName(x.cat, 'en')} ${moneyText(x.thb, 'THB')}${x.text ? ` (${x.text})` : ''}${x.method ? `, ${PAY_EN[x.method]}` : ''}`;
+/** Строка для акта — на языке договора */
+const chargeAct = (x, lang) => ({
+  text: `${payCategoryName(x.cat, lang)}${x.text ? ` — ${x.text}` : ''}${x.method ? ` (${(PAY_WORD[lang] || PAY_WORD.en)[x.method]})` : ''}`, thb: x.thb
+});
+const sumOf = (list) => list.reduce((s, x) => s + x.thb, 0);
+
+/** Блок отчёта: одна строка — в строку, несколько — итог и строки ниже */
+function chargeBlock(head, list) {
+  if (!list.length) return [];
+  if (list.length === 1) return [`${head}: ${chargeEn(list[0])}`];
+  return [`${head}: ${moneyText(sumOf(list), 'THB')}`, ...list.map((x) => `• ${chargeEn(x)}`)];
+}
+
+/** Удержания коротко — в заметку записи денег («Fuel 430; Cleaning 300») */
+const keptNote = (list) => list.map((x) => `${payCategoryName(x.cat, 'en')} ${x.thb}${x.text ? ` (${x.text})` : ''}`).join('; ');
+
 export { portalMoneyRows } from './cashMoves.js';
 
 /** POST /api/staff/money/delete { id } — ошибочная запись денег: владелец, админ или кто внёс в тот же день */
@@ -651,14 +708,21 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     const vehicle = needVehicle(f.vehicleId);
     const contract = f.contractId ? contractById(f.contractId) : null;
     if (f.contractId && !contract) throw new HttpError(400, 'unknown_contract');
+    // Удержания из залога и доплата клиента — по статьям, с суммой (без суммы не проводим)
+    const deductions = charges(f.deductions, 'deduction');
+    const extras = charges(f.extras, 'extra');
+    const damages = money(f.damages);
+    const refund = num(f.refundAmount) > 0 ? num(f.refundAmount) : 0;
+    const renter = contract?.data.renter?.name || null;
     if (contract) {
+      const lang = contract.lang;
       const id = docCall(() => saveDocument({
-        kind: 'return', contractId: contract.id, lang: contract.lang,
+        kind: 'return', contractId: contract.id, lang,
         data: {
           at: f.at || bkkNow(), mileage: f.mileage, fuel: f.fuel,
           equipment: Array.isArray(f.equipment) ? f.equipment : undefined,
-          damages: money(f.damages), deductions: money(f.deductions),
-          refundMethod: text(f.refundMethod, 120) || (num(f.refundAmount) > 0 ? `${moneyText(num(f.refundAmount), 'THB')}${f.refundPay ? ` (${PAY_EN[f.refundPay] || f.refundPay})` : ''}` : '')
+          damages, deductions: deductions.map((x) => chargeAct(x, lang)), extras: extras.map((x) => chargeAct(x, lang)),
+          refundMethod: text(f.refundMethod, 120) || (refund > 0 ? `${moneyText(refund, 'THB')}${f.refundPay ? ` (${(PAY_WORD[lang] || PAY_WORD.en)[f.refundPay] || f.refundPay})` : ''}` : '')
         }
       }, staff));
       // К акту — фото техники (документы клиента и чеки — нет); из акта они же — в архив техники
@@ -666,13 +730,37 @@ async function applyOp(kind, f, buffers, kinds, staff) {
       done.push({ type: 'doc', kind: 'return', ...docBrief(id), photos: added });
     }
     if (!contract) archivePhotos(vehicle, vehiclePhotos, { kind: 'return', staff });
-    if (num(f.refundAmount) > 0) {
-      const m = addCashMove({ dir: 'out', kind: 'deposit_refund', category: 'deposit', amount: f.refundAmount, currency: 'THB', method: f.refundPay, vehicleId: vehicle.id, contractId: contract?.id, party: contract?.data.renter?.name, note: 'возврат залога при возврате техники' }, staff);
-      done.push({ type: 'money', dir: 'out', kind: 'deposit_refund', thb: m.thb });
-      moneyCopy('Deposit returned', m, vehicle, contract?.number, staff);
+    // Доплата клиента — приход по статье (в «Финансы», копией бухгалтеру)
+    for (const x of extras) {
+      const m = addCashMove({ dir: 'in', kind: 'return_extra', category: x.cat, amount: x.thb, currency: 'THB', method: x.method, vehicleId: vehicle.id, contractId: contract?.id,
+        party: renter, note: `доплата при возврате${x.text ? `: ${x.text}` : ''}` }, staff);
+      done.push({ type: 'money', dir: 'in', kind: 'return_extra', category: x.cat, thb: m.thb });
+      moneyCopy('Extra paid', m, vehicle, [payCategoryName(x.cat, 'en'), contract?.number].filter(Boolean).join(' · '), staff);
     }
+    // Возврат залога; удержанное остаётся в кассе — его статьи в заметке (выручкой его считает «Закрытие дня»: залог минус возврат)
+    if (refund > 0) {
+      const m = addCashMove({ dir: 'out', kind: 'deposit_refund', category: 'deposit', amount: refund, currency: 'THB', method: f.refundPay, vehicleId: vehicle.id, contractId: contract?.id, party: renter,
+        note: `возврат залога при возврате техники${deductions.length ? ` · удержано: ${keptNote(deductions)}` : ''}` }, staff);
+      done.push({ type: 'money', dir: 'out', kind: 'deposit_refund', thb: m.thb });
+      moneyCopy('Deposit returned', m, vehicle, [contract?.number, deductions.length ? `kept: ${keptNote(deductions)}` : null].filter(Boolean).join(' · '), staff);
+    }
+    // Отчёт в рабочую группу — всё, что внесли: пробег, топливо, повреждения, удержания, доплата, залог
+    const details = [
+      handoverLine(f.mileage, f.fuel),
+      damages.length ? `New damage: ${damages.map((d) => `${d.text}${d.thb ? ` ${moneyText(d.thb, 'THB')}` : ''}`).join('; ')}` : '',
+      ...chargeBlock('Kept from deposit', deductions),
+      ...chargeBlock('Extra paid', extras),
+      refund > 0 ? `Deposit returned: ${moneyText(refund, 'THB')}${f.refundPay ? ` (${PAY_EN[f.refundPay]})` : ''}` : ''
+    ];
     const { holder } = await carNow(vehicle.id);
-    if (holder || vehicle.repair !== 'ok') done.push(await setStatus(vehicle, { kind: 'free', note: contract ? contract.number : 'Return' }, staff, all));
+    if (holder || vehicle.repair !== 'ok') done.push(await setStatus(vehicle, { kind: 'free', note: contract ? contract.number : 'Return' }, staff, all, details));
+    else {
+      // Статус уже «свободна» (например, отметили в группе) — отчёт всё равно в группу, без нового статуса
+      const lines = ['Accepted', `#${vehicle.plate} ${vehicle.clientModel || vehicleName(vehicle)}`.trim(), contract ? contract.number : 'Return', ...details.filter(Boolean),
+        `[portal #op${currentOpId() || 0} · ${staff.name || staff.email}]`];
+      const wa = await postFleetEvent(lines.join('\n'), all);
+      done.push({ type: 'report', plate: vehicle.plate, wa: wa.status, photos: wa.status === 'sent' ? all.length : 0 });
+    }
     if (updateVehicleStats(vehicle.id, { mileage: int(f.mileage) }, staff.email)) done.push({ type: 'mileage', plate: vehicle.plate, mileage: int(f.mileage) });
   }
 
@@ -692,8 +780,14 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     done.push({ type: 'doc', kind: 'addendum', ...add });
     archivePhotos(oldV, vehiclePhotos, { kind: 'swap', ref: add.number, staff });
     archivePhotos(newV, vehiclePhotos, { kind: 'swap', ref: add.number, staff });
-    done.push(await setStatus(oldV, { kind: 'free', note: `${contract.number} · ${add.number}` }, staff, all));
-    const rentNew = await setStatus(newV, { kind: 'rent', to, clientName: contract.data.renter?.name, clientPhone: contract.data.renter?.phone, note: `${contract.number} · ${add.number}`, docId: contract.id }, staff);
+    // В группу — пробег и топливо обеих машин и причина замены
+    const reason = text(f.reason, 200);
+    const oldName = `#${oldV.plate} ${oldV.clientModel || vehicleName(oldV)}`.trim();
+    const newName = `#${newV.plate} ${newV.clientModel || vehicleName(newV)}`.trim();
+    done.push(await setStatus(oldV, { kind: 'free', note: `${contract.number} · ${add.number}` }, staff, all,
+      [`Swap → ${newName}`, handoverLine(f.mileage, f.fuel), reason ? `Reason: ${reason}` : '']));
+    const rentNew = await setStatus(newV, { kind: 'rent', to, clientName: contract.data.renter?.name, clientPhone: contract.data.renter?.phone, note: `${contract.number} · ${add.number}`, docId: contract.id }, staff, [],
+      [`Swap from ${oldName}`, handoverLine(f.newMileage, f.newFuel), reason ? `Reason: ${reason}` : '']);
     done.push(rentNew);
     // Карточка аренды: та же аренда продолжается на новой технике или новая аренда — как выбрали в форме
     if (['continue', 'new'].includes(f.swapMode)) presetSwapMode(rentNew.eventId, newV.plate, f.swapMode, staff);
@@ -760,20 +854,24 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     const contract = inc.contractId || f.contractId ? contractById(inc.contractId || f.contractId) : null;
     const vehicle = inc.vehicleId || f.vehicleId ? getVehicle(inc.vehicleId || f.vehicleId) : null;
     const refund = kind === 'deposit_refund';
+    // Удержания при возврате залога — по статьям, с суммой
+    const kept = refund ? charges(f.deductions, 'deduction') : [];
+    const incCat = payCategoryKeys('income').includes(inc.category) ? inc.category : 'other';
     // Дата денег: прошлый день — полдень того дня по Бангкоку (как у расходов), будущее — нельзя
     const date = moneyDate(refund ? f.refundDate : inc.date);
     const m = addCashMove({
       at: date === today ? undefined : `${date}T05:00:00.000Z`,
-      dir: refund ? 'out' : 'in', kind, category: refund ? 'deposit' : (INCOME_CATEGORIES.includes(inc.category) ? inc.category : 'other'),
+      dir: refund ? 'out' : 'in', kind, category: refund ? 'deposit' : incCat,
       amount: refund ? f.refundAmount : inc.amount, currency: refund ? 'THB' : inc.currency, method: refund ? f.refundPay : inc.method,
-      vehicleId: vehicle?.id, contractId: contract?.id, party: refund ? contract?.data.renter?.name : inc.payer, note: refund ? (money(f.deductions).map((d) => `${d.text} ${d.thb || ''}`).join('; ') || f.note) : inc.note
+      vehicleId: vehicle?.id, contractId: contract?.id, party: refund ? contract?.data.renter?.name : inc.payer,
+      note: refund ? ([kept.length ? `удержано: ${keptNote(kept)}` : '', text(f.note, 200)].filter(Boolean).join(' · ')) : inc.note
     }, staff);
     done.push({ type: 'money', dir: refund ? 'out' : 'in', kind, thb: m.thb });
     const head = refund ? 'Deposit returned' : 'Payment';
-    const what = [`${head}: ${moneyText(m.amount, m.currency)}`, !refund ? (inc.category || 'other') : null, contract?.number || null, vehicle ? `#${vehicle.plate}` : null,
+    const what = [`${head}: ${moneyText(m.amount, m.currency)}`, !refund ? payCategoryName(incCat, 'en') : null, contract?.number || null, vehicle ? `#${vehicle.plate}` : null,
       date === today ? null : `for ${date.slice(8, 10)}.${date.slice(5, 7)}`].filter(Boolean).join(' — ')
       + ((refund ? f.refundPay : inc.method) ? ` (${PAY_EN[refund ? f.refundPay : inc.method]})` : '');
-    const wa = await postMoneyEvent([what, text(refund ? f.note : inc.note, 200) || null, `[portal money #${m.id} · ${staff.name || staff.email}]`].filter(Boolean).join('\n'), all);
+    const wa = await postMoneyEvent([what, ...chargeBlock('Kept from deposit', kept), text(refund ? f.note : inc.note, 200) || null, `[portal money #${m.id} · ${staff.name || staff.email}]`].filter(Boolean).join('\n'), all);
     done[done.length - 1].wa = wa.status;
     if (vehicle) archivePhotos(vehicle, buffers.filter(Boolean).map((buffer) => ({ buffer, caption: 'receipt' })).slice(0, 3), { kind: 'expense', ref: what.slice(0, 60), staff });
   }

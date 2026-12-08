@@ -2413,5 +2413,20 @@ window.STAFF_TR.en = {
   "готово за неделю:": "done this week:",
   "Открыть вкладку «🔧 Сервис»": "Open the «🔧 Service» tab",
   "Уже приняли": "Already accepted",
-  "Новая заявка механику": "New job for the mechanic"
+  "Новая заявка механику": "New job for the mechanic",
+  /* «Настройки» → «Статьи платежей» */
+  "💰 Статьи платежей": "💰 Payment categories",
+  "Статьи платежей": "Payment categories",
+  "Не удалось загрузить статьи платежей. Обновите страницу.": "Could not load payment categories. Refresh the page.",
+  "системная": "system",
+  "скрыть": "hide",
+  "За что платит клиент. Статью выбирают в «＋ Операция»: «Приход», а при возврате техники — «Доплата клиента» и «Удержано из залога». Статья видна во «Финансах», в Daily Report бухгалтера и в отчёте в группе.": "What the client pays for. The category is chosen in «＋ Operation»: «Income», and at vehicle return — «Extra paid by the client» and «Kept from the deposit». It shows in Finance, in the accountant's Daily Report and in the group report.",
+  "Аренда, Залог и Прочее — системные: переименовать можно, скрыть нельзя. Скрытая статья больше не предлагается, старые записи с ней остаются как были. Пустые EN и TH при сохранении переведёт ИИ.": "Rent, Deposit and Other are system categories: you can rename them but not hide them. A hidden category is no longer offered; old records keep it. Empty EN and TH are translated by AI on save.",
+  "Добавить статью": "Add category",
+  "Отменить правки": "Discard changes",
+  "Статей уже 40 — скройте или переименуйте ненужные.": "There are already 40 categories — hide or rename the ones you don't need.",
+  "ИИ выключен — где не было перевода, стоит русское название. Впишите EN и TH сами.": "AI is off — where there was no translation, the Russian name is used. Enter EN and TH yourself.",
+  "ИИ не перевёл — где не было перевода, стоит русское название. Впишите EN и TH сами.": "AI did not translate — where there was no translation, the Russian name is used. Enter EN and TH yourself.",
+  "Сохранено. В «＋ Операция» новый список — сразу.": "Saved. «＋ Operation» uses the new list right away.",
+  "Список не сохранился — обновите страницу.": "The list was not saved — refresh the page."
 };

@@ -1936,6 +1936,13 @@ button.fin-cl__v:disabled { cursor: default; }
 .op-sub { display: grid; gap: 6px; }
 .op-sub summary { cursor: pointer; }
 .op-row { display: grid; grid-template-columns: minmax(0, 1fr) 110px auto; gap: 6px; align-items: center; }
+/* Удержание и доплата: статья · сумма · ✕, ниже способ оплаты и комментарий */
+.op-row--charge { padding-bottom: 6px; border-bottom: 1px dashed var(--line); }
+.op-row--charge > * { min-width: 0; }
+.op-row--charge .op-row__wide { grid-column: 1 / -1; }
+.op-row--charge .op-row__pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+.op-row--charge .op-row__wide > * { width: 100%; min-width: 0; box-sizing: border-box; }
+.op-depinfo:empty { display: none; }
 .op-contract { margin: 0; }
 .op-unsure { background: var(--reserve-bg) !important; border-color: var(--reserve) !important; box-shadow: 0 0 0 1px var(--reserve); }
 .op-done { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
@@ -3355,3 +3362,11 @@ body.gm-incity .as-dockbar { display: none; }
 .svc-card .req__line { overflow-wrap: anywhere; }
 .set-prep-types { display: flex; flex-wrap: wrap; gap: 4px 14px; border: 0; padding: 0; margin: 0; }
 .set-prep-types > legend { padding: 0; margin-bottom: 4px; font-size: 13px; color: var(--muted); }
+/* «Настройки» → «Статьи платежей» */
+.set-cats { display: grid; }
+.set-cat-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.set-cat-move { display: flex; flex-direction: column; }
+.set-cat-names { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 6px; }
+.set-cat-names input { min-width: 0; }
+.set-cat-tail { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.set-cat-row.is-off .set-cat-names { opacity: .55; }

@@ -73,6 +73,8 @@ const L = {
   noDamage: { en: 'No new damage found.', ru: 'Новых повреждений нет.', th: 'ไม่พบความเสียหายใหม่' },
   deductions: { en: 'Deductions', ru: 'Удержания', th: 'รายการหักเงิน' },
   noDeductions: { en: 'No deductions.', ru: 'Удержаний нет.', th: 'ไม่มีรายการหักเงิน' },
+  extrasPaid: { en: 'Paid separately at return', ru: 'Доплачено при возврате', th: 'ชำระเพิ่มเติมขณะคืนรถ' },
+  extrasTotal: { en: 'Total paid', ru: 'Итого доплачено', th: 'รวมที่ชำระ' },
   depositReceived: { en: 'Deposit received', ru: 'Залог получен', th: 'เงินมัดจำที่รับไว้' },
   deducted: { en: 'Deducted', ru: 'Удержано', th: 'หักจากเงินมัดจำ' },
   refund: { en: 'Deposit refunded', ru: 'Залог возвращён', th: 'คืนเงินมัดจำ' },
@@ -252,6 +254,7 @@ function returnAct(d, lang) {
   const ded = r.deductions.map((x) => `<tr><td>${txt(x, lang)}</td><td class="r">${money(x.thb)}</td></tr>`).join('');
   const deducted = r.deductions.reduce((s, x) => s + (Number(x.thb) || 0), 0);
   const deposit = Number(d.money.deposit) || 0;
+  const extras = Array.isArray(r.extras) ? r.extras : [];
   return `<section class="page">
     ${head(L.returnTitle, lang, noBox(lang, d.contractNo || d.no, r.date), d)}
     <div class="grid g3">
@@ -280,6 +283,11 @@ function returnAct(d, lang) {
       <tr class="em"><td>${lbl('refund', lang)}</td><td class="r">${money(Math.max(0, deposit - deducted))}</td></tr>
       <tr><td>${lbl('method', lang)}</td><td class="r">${esc(r.refundMethod || '')}</td></tr>
     </table>
+    ${extras.length ? `<h2>${lbl('extrasPaid', lang)}</h2>
+    <table class="money">
+      ${extras.map((x) => `<tr><td>${txt(x, lang)}</td><td class="r">${money(x.thb)}</td></tr>`).join('')}
+      <tr class="em"><td>${lbl('extrasTotal', lang)}</td><td class="r">${money(extras.reduce((s, x) => s + (Number(x.thb) || 0), 0))}</td></tr>
+    </table>` : ''}
     ${signs(lang, d, 'returnAgree')}
     ${foot()}
   </section>`;

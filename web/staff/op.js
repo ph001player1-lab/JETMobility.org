@@ -13,7 +13,6 @@
 
   const KINDS = ['booking', 'issue', 'return', 'swap', 'extend', 'service', 'expense', 'income', 'deposit_refund', 'payout'];
   const ICON = { booking: '🔖', issue: '🔑', return: '↩️', swap: '🔁', extend: '📅', service: '🔧', expense: '🧾', income: '💰', deposit_refund: '💵', payout: '👛' };
-  const INCOME_CATEGORIES = ['rent', 'extras', 'deposit', 'damage', 'other'];
   const CATEGORIES = ['fuel', 'repair', 'wash', 'delivery', 'office', 'insurance', 'tax', 'ads', 'it', 'salary', 'overtime', 'owners', 'refunds', 'vehicles', 'personal', 'other'];
   const CURRENCIES = ['THB', 'USD', 'EUR', 'RUB', 'GBP'];
   const ACTIONS = ['to_repair', 'from_repair', 'maintenance', 'mileage'];
@@ -42,7 +41,7 @@
 
   function create(ctx) {
     const { api, t, esc } = ctx;
-    const st = { open: false, view: 'list', drafts: [], allowed: [], draft: null, busy: null, msg: null, uploading: null, remote: false, done: null, bookQuote: null,
+    const st = { open: false, view: 'list', drafts: [], allowed: [], payCats: [], draft: null, busy: null, msg: null, uploading: null, remote: false, done: null, bookQuote: null,
       vq: '', vstate: null, vKey: null, clientEdit: false };
     let dlg = null;
     let quoteTimer = null;
@@ -106,6 +105,7 @@
         const r = await api('/op/drafts');
         st.drafts = r.drafts;
         st.allowed = r.allowed;
+        st.payCats = r.payCats || st.payCats;
       } catch { /* список не нужен для новой операции */ }
     }
 
@@ -422,6 +422,34 @@
       return `${rows}<button type="button" class="link jr-small" data-op-rowadd="${path}">＋ ${esc(label)}</button>`;
     }
 
+    // Статьи платежей из «Настроек» — на языке портала; скрытая видна, только если уже выбрана
+    const catName = (c) => c[lang()] || c.en || c.ru || c.key;
+    const catSel = (path, value, use) => `<select class="search" data-op-f="${path}"><option value="">—</option>${(st.payCats || [])
+      .filter((c) => c.key === value || (!c.off && !(use === 'charge' && c.key === 'deposit')))
+      .map((c) => `<option value="${esc(c.key)}"${c.key === value ? ' selected' : ''}>${esc(catName(c))}</option>`).join('')}</select>`;
+
+    /** Удержания из залога и доплата клиента: статья и сумма обязательны, у доплаты — ещё способ оплаты */
+    function chargeRows(path, list, label, withMethod) {
+      const rows = (list || []).map((x, i) => `<div class="op-row op-row--charge">
+        ${catSel(`${path}.${i}.cat`, x.cat, 'charge')}${inp(`${path}.${i}.thb`, x.thb || '', 'inputmode="numeric" placeholder="฿"')}
+        <button type="button" class="icon-btn icon-btn--plain" data-op-rowdel="${path}.${i}" aria-label="${esc(t('dc.delete'))}">✕</button>
+        <span class="op-row__wide${withMethod ? ' op-row__pair' : ''}">${withMethod ? paySel(`${path}.${i}.method`, x.method) : ''}${inp(`${path}.${i}.text`, x.text, `placeholder="${esc(t('op.comment'))}"`)}</span></div>`).join('');
+      return `${rows}<button type="button" class="link jr-small" data-op-rowadd="${path}">＋ ${esc(label)}</button>`;
+    }
+
+    /** «Залог 5 000 − удержано 430 = вернуть 4 570» — подсказка к сумме возврата */
+    function depositText(p, f) {
+      const dep = Number(p?.contract?.deposit) || 0;
+      if (!dep) return '';
+      const kept = (f.deductions || []).reduce((s, x) => s + (Number(String(x.thb || '').replace(/\D/g, '')) || 0), 0);
+      return t('op.depInfo', { deposit: ctx.money(dep), kept: ctx.money(kept), rest: ctx.money(Math.max(0, dep - kept)) });
+    }
+    function depositInfo() {
+      const box = dlg?.querySelector('[data-op-depinfo]');
+      if (box && st.draft) box.textContent = depositText(st.draft.proposal, st.draft.form || {});
+    }
+    const depositBox = (p, f) => `<p class="muted jr-small op-depinfo" data-op-depinfo>${esc(depositText(p, f))}</p>`;
+
     function returnHtml(p, f) {
       const eq = (p.contract?.equipment || []).map((e, i) => e.given ? `<label class="mk-check"><input type="checkbox" data-op-f="equipment.${i}"${f.equipment?.[i] !== false ? ' checked' : ''}> ${esc(e.label)}</label>` : '').join('');
       return `<div class="dc-grid">
@@ -430,8 +458,9 @@
         </div>
         ${eq ? `<div class="op-sub"><b>${esc(t('op.equipment'))}</b><div class="dc-eq">${eq}</div></div>` : ''}
         <div class="op-sub"><b>${esc(t('op.damages'))}</b>${moneyRows('damages', f.damages, t('op.damage'))}</div>
-        <div class="op-sub"><b>${esc(t('op.deductions'))}</b>${moneyRows('deductions', f.deductions, t('op.deduction'))}</div>
-        ${refundFields(f)}`;
+        <div class="op-sub"><b>${esc(t('op.deductions'))}</b>${chargeRows('deductions', f.deductions, t('op.deduction'))}</div>
+        <div class="op-sub"><b>${esc(t('op.extras'))}</b><span class="muted jr-small">${esc(t('op.extrasHint'))}</span>${chargeRows('extras', f.extras, t('op.extra'), true)}</div>
+        ${refundFields(f)}${depositBox(p, f)}`;
     }
 
     const paySel = (path, value) => `<select class="search" data-op-f="${path}"><option value="">—</option>${METHODS.map((m) => `<option value="${m}"${value === m ? ' selected' : ''}>${esc(t(`op.pay.${m}`))}</option>`).join('')}</select>`;
@@ -542,7 +571,7 @@
       return `<div class="dc-grid">
           ${fld(t('op.amount'), inp('income.amount', i.amount, 'inputmode="decimal"', unsure('amount')))}
           ${fld(t('op.currency'), `<select class="search" data-op-f="income.currency">${CURRENCIES.map((c) => `<option${(i.currency || 'THB') === c ? ' selected' : ''}>${c}</option>`).join('')}</select>`)}
-          ${fld(t('op.category'), `<select class="search" data-op-f="income.category"><option value="">—</option>${INCOME_CATEGORIES.map((c) => `<option value="${c}"${i.category === c ? ' selected' : ''}>${esc(t(`op.inc.${c}`))}</option>`).join('')}</select>`)}
+          ${fld(t('op.category'), catSel('income.category', i.category, 'income'))}
           ${fld(t('op.method'), paySel('income.method', i.method))}
           ${fld(t('op.date'), inp('income.date', i.date || bkkToday(), `type="date" max="${bkkToday()}"`))}
           ${fld(t('op.payer'), inp('income.payer', i.payer))}
@@ -552,9 +581,9 @@
 
     /** Возврат залога отдельно от возврата техники */
     function refundHtml(p, f) {
-      return `${refundFields(f)}
+      return `${refundFields(f)}${depositBox(p, f)}
         <div class="dc-grid">${fld(t('op.date'), inp('refundDate', f.refundDate || bkkToday(), `type="date" max="${bkkToday()}"`))}</div>
-        <div class="op-sub"><b>${esc(t('op.deductions'))}</b>${moneyRows('deductions', f.deductions, t('op.deduction'))}</div>
+        <div class="op-sub"><b>${esc(t('op.deductions'))}</b>${chargeRows('deductions', f.deductions, t('op.deduction'))}</div>
         ${fld(t('op.what'), inp('note', f.note))}`;
     }
 
@@ -888,9 +917,11 @@
       }
       const rowAdd = el.closest('[data-op-rowadd]');
       if (rowAdd) {
-        const list = getPath(st.draft.form, rowAdd.dataset.opRowadd) || [];
-        list.push({ text: '', thb: '' });
-        setPath(st.draft.form, rowAdd.dataset.opRowadd, list);
+        const path = rowAdd.dataset.opRowadd;
+        const list = getPath(st.draft.form, path) || [];
+        // Повреждения — описание и сумма; удержания — ещё статья; доплата — статья и способ оплаты
+        list.push(path === 'damages' ? { text: '', thb: '' } : { cat: '', thb: '', ...(path === 'extras' ? { method: '' } : {}), text: '' });
+        setPath(st.draft.form, path, list);
         st.dirty = true; scheduleSave(); render();
         return;
       }
@@ -925,6 +956,7 @@
         st.dirty = true;
         scheduleSave();
         if (['newTo', 'perDay'].includes(el.dataset.opF)) extendInfo();
+        if (/^deductions\.\d+\.thb$/.test(el.dataset.opF)) depositInfo();
         if (el.dataset.opF === 'total') st.draft.form.totalAuto = false;
         if (['total', 'paid'].includes(el.dataset.opF)) bookInfo();
         if (['bookFrom', 'bookTo'].includes(el.dataset.opF)) { clearTimeout(quoteTimer); quoteTimer = setTimeout(bookingQuote, 400); }
@@ -1048,6 +1080,7 @@
         st.drafts = r.drafts;
         st.allowed = r.allowed;
         st.payees = r.payees || [];
+        st.payCats = r.payCats || st.payCats;
         return r.drafts.length;
       } catch {
         return 0;

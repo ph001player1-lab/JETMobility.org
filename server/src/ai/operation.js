@@ -15,13 +15,15 @@ import { str, obj, RENTER, VEHICLE, PHOTOS, PHOTO_TYPES } from './recognize.js';
 import { langLine, LANG_RULE } from './aiLang.js';
 
 export const OP_KINDS = ['booking', 'issue', 'return', 'swap', 'extend', 'service', 'expense', 'income', 'deposit_refund', 'payout'];
-export const INCOME_CATEGORIES = ['rent', 'extras', 'deposit', 'damage', 'other'];
+// Статьи прихода — список в «Настройках» (payCategories.js); ИИ получает его в запросе
 export const SERVICE_ACTIONS = ['to_repair', 'from_repair', 'maintenance', 'mileage'];
 // Статьи расходов — те же, что во «Финансах»
 export const EXPENSE_CATEGORIES = ['fuel', 'repair', 'wash', 'delivery', 'office', 'insurance', 'tax', 'ads', 'it', 'salary', 'overtime', 'owners', 'refunds', 'vehicles', 'personal', 'other'];
 export const PAY_METHODS = ['cash', 'transfer', 'card'];
 
 const money = obj({ text: str, thb: str });
+// Удержание из залога: статья (ключ из списка статей в запросе), пояснение, сумма
+const charge = obj({ category: str, text: str, thb: str });
 const pay = { type: 'string', enum: [...PAY_METHODS, ''] };
 
 // Части анкеты: у каждого вида — только свои
@@ -32,10 +34,10 @@ const PARTS = {
   booking: obj({ from: str, to: str }),
   prepay: obj({ total: str, amount: str, method: pay }),
   damages: { type: 'array', items: money },
-  deductions: { type: 'array', items: money },
+  deductions: { type: 'array', items: charge },
   refund: obj({ amount: str, method: str }),
   extension: obj({ newTo: str, paid: str, method: pay }),
-  income: obj({ amount: str, currency: str, category: { type: 'string', enum: [...INCOME_CATEGORIES, ''] }, method: pay, payer: str, note: str }),
+  income: obj({ amount: str, currency: str, category: str, method: pay, payer: str, note: str }),
   payout: obj({ payee: str }),
   service: obj({ action: { type: 'string', enum: [...SERVICE_ACTIONS, ''] }, note: str }),
   expense: obj({
@@ -95,7 +97,7 @@ const TASK = {
   extend: 'The operation is an EXTENSION: the client keeps the rented vehicle longer. "extension.newTo" is the new return date (YYYY-MM-DD), "extension.paid" the amount paid now (digits) and "extension.method" how. Fill vehicle.plate if the photos or the note name the vehicle.',
   service: 'The operation is SERVICE: repair, maintenance or a mileage check. "service.action" is "to_repair" (goes to the workshop), "from_repair" (back from repair, ready to rent), "maintenance" (scheduled service: oil and so on) or "mileage" (only the odometer reading). Put the work done in "service.note" (in ' + LANG_RULE + '). Fill vehicle (mileage if visible). If a receipt or invoice is in the photos, fill "expense" too (category "repair"); otherwise leave "expense" empty.',
   expense: 'The operation is an EXPENSE: a receipt, invoice or bill for something the company paid. Fill "expense": amount (the total actually paid, digits and a dot only), currency (ISO code, "THB" unless another is shown), date (YYYY-MM-DD), category, vendor (shop or company name), method ("cash", "transfer", "card" or "" if not shown) and a short note in ' + LANG_RULE + ' about what was bought. If the receipt or the note names a vehicle plate, fill vehicle.plate and vehicle.plateNumber.',
-  income: 'The operation is INCOME: money received that is not an extension (a rent payment, extra services, a deposit received, damage compensation). Fill "income" (amount, currency, category: "rent", "extras", "deposit", "damage" or "other", method, payer, a short note in ' + LANG_RULE + ') and vehicle.plate if named.',
+  income: 'The operation is INCOME: money received that is not an extension (a rent payment, extra services, a deposit received, damage compensation). Fill "income" (amount, currency, category — a key from the payment categories listed in the request, method, payer, a short note in ' + LANG_RULE + ') and vehicle.plate if named.',
   deposit_refund: 'The operation is a DEPOSIT REFUND: the deposit is returned to the client separately from the vehicle return. Fill "refund.amount", "refund.method", and deductions kept from the deposit; vehicle.plate if named.',
   payout: 'The operation is a PAYOUT: the company pays a person (salary, a payout to a vehicle owner). Fill "expense" (amount, currency, date, category "salary", "overtime" (extra pay for staff overtime), "owners" or "other", method, note) and "payout.payee" — who receives the money.',
   client: 'Read only the CLIENT: from the passport, ID card, driving licence or a booking / chat screenshot fill "renter".'
@@ -115,7 +117,7 @@ const RULES = {
   newVehicle: '- newVehicle: the same rules as vehicle (plate, plateNumber, mileage, fuel).',
   booking: '- booking.from and booking.to: YYYY-MM-DD, only from a booking or chat screenshot or the note.',
   damages: '- damages: damage you can see on the vehicle photos at return, each as a short text in ' + LANG_RULE + ' (for example: a scratch on the left mirror); "thb" only if the note gives a price, else "".',
-  deductions: '- deductions and refund: only from the staff note: deductions are amounts kept from the deposit (text in ' + LANG_RULE + ' and amount in "thb", digits only); refund is the deposit returned to the client ("amount" digits, "method" as written: cash, transfer...).',
+  deductions: '- deductions and refund: only from the staff note: deductions are amounts kept from the deposit, each with "category" (a key from the payment categories listed in the request, "" if unclear), "text" (a short comment in ' + LANG_RULE + ', "" if nothing to add) and the amount in "thb" (digits only); refund is the deposit returned to the client ("amount" digits, "method" as written: cash, transfer...).',
   money: '- Amounts: no thousands separators or currency signs; the expense amount may have a decimal dot, other amounts are whole baht.',
   tail: `- photos: one entry per photo, in the order given (the first photo is index 0), saying what it shows. For the vehicle, choose the side it is photographed from.
 - warnings: short notes in ${LANG_RULE} for the staff member about problems you see (an expired passport or licence, no category A for a motorbike or scooter, a blurry photo, the photos show another vehicle or person than the one chosen). An empty array if there are none.`
@@ -151,6 +153,13 @@ function chosenText(chosen = {}) {
   return lines.join('\n');
 }
 
+/** Статьи платежей (ключ — название) — для прихода и удержаний */
+function categoriesText(kind, list) {
+  const parts = KIND_PARTS[kind] || [];
+  if (!Array.isArray(list) || !list.length || !(parts.includes('income') || parts.includes('deductions'))) return '';
+  return `Payment categories (use the key): ${list.map((c) => `${c.key} (${c.en})`).join(', ')}.`;
+}
+
 /**
  * Фото и записка → { result, model, usd }. kind — вид, который выбрал сотрудник;
  * chosen — { vehicle: 'Honda ADV 350 6391', client: 'IVAN PETROV' } (уже выбрано);
@@ -162,6 +171,7 @@ export async function recognizeOperation(images, note, kind, staff, today, chose
     `Today is ${today}.`,
     langLine(lang),
     chosenText(chosen),
+    categoriesText(kind, chosen.categories),
     note ? `Staff note: """${String(note).slice(0, 1000)}"""` : 'No staff note.',
     images.length ? `Fill the fields from these ${images.length} photo(s).` : 'There are no photos: use the note only.'
   ].filter(Boolean).join('\n');

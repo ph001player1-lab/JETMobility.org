@@ -16,6 +16,7 @@ import { getVehicle } from './fleetStore.js';
 import { currentRates } from './finance.js';
 import { PAY_METHODS } from './ai/operation.js';
 import { currentOpId } from './opContext.js';
+import { RENT_CATEGORIES } from './payCategories.js';
 
 const q = {
   add: db.raw.prepare(`INSERT INTO cash_moves (at, dir, kind, category, amount, currency, thb, method, plate, vehicle_id, contract_id, party, note, by_email, by_name, op_id, event_id)
@@ -60,12 +61,14 @@ export function addCashMove(m, staff) {
   const vehicle = m.vehicleId ? getVehicle(m.vehicleId) : null;
   // Время записи — сейчас; деньги за прошлый день («＋ Операция» с датой) — полдень того дня
   const at = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(String(m.at || '')) ? m.at : new Date().toISOString();
+  const method = PAY_METHODS.includes(m.method) ? m.method : null;
   const id = Number(q.add.run(at, m.dir, m.kind, m.category, amount, currency, thb,
-    PAY_METHODS.includes(m.method) ? m.method : null, vehicle?.plate || m.plate || null, vehicle?.id || null, Number(m.contractId) || null,
+    method, vehicle?.plate || m.plate || null, vehicle?.id || null, Number(m.contractId) || null,
     text(m.party, 80) || null, text(m.note, 300) || null, staff.email, staff.name || staff.email,
     Number(m.opId) || currentOpId(), Number(m.eventId) || null).lastInsertRowid);
   console.log(`Cash move #${id}: ${m.dir} ${amount} ${currency} ${m.kind}/${m.category} by ${staff.email}`);
-  return { id, thb, amount, currency };
+  // Способ оплаты и статья — для копии бухгалтеру («… (cash)»)
+  return { id, thb, amount, currency, method, category: m.category };
 }
 
 export const moveById = (id) => q.one.get(Number(id) || 0) || null;
@@ -103,8 +106,9 @@ export function portalMoneyRows() {
     const cash = r.method === 'cash';
     const inn = r.dir === 'in';
     const back = !inn && r.kind === 'booking_refund' ? r.thb : 0;
-    const rent = inn && (r.kind === 'extension' || r.category === 'rent') ? r.thb : back ? -back : 0;
-    const extras = inn && !rent && ['extras', 'damage', 'other'].includes(r.category) ? r.thb : 0;
+    const rent = inn && (r.kind === 'extension' || RENT_CATEGORIES.has(r.category)) ? r.thb : back ? -back : 0;
+    // Всё остальное, кроме залога, — доп. услуги (доставка, мойка, штраф… — статьи из «Настроек»)
+    const extras = inn && !rent && r.category !== 'deposit' ? r.thb : 0;
     const deposit = inn && r.category === 'deposit' ? r.thb : 0;
     const moneyIn = inn ? r.thb : back ? -back : 0;
     const at = Date.parse(r.at);

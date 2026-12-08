@@ -115,6 +115,7 @@ import { groupStatusByPlate } from './journal/reconcile.js';
 import { discountsReport, discountsDecide, discountsSettingsRoute } from './discounts.js';
 import { backupRoute, backupDownload, backupSendNow } from './backup.js';
 import { kbRoute, kbSaveRoute, kbDeleteRoute, kbMoveRoute, kbDeliveryRoute } from './kb.js';
+import { payCategoriesRoute, payCategoriesSaveRoute } from './payCategories.js';
 import { settingsRoute, settingsService, settingsServiceDelete, settingsPaid, settingsPaymentDelete, settingsAi, settingsDomainsCheck, settingsCheckout } from './itSettings.js';
 import { checkAiSchemas } from './aiCheck.js';
 import { docsList, docsOne, docsPrefill, docsSave, docsDelete, docsPdf, docsSign, docsUnsign, docsLink, docsSend, docsPhotoUpload, docsPhotoGet, docsPhotoDelete, contractsOfClient, docsIssue, docsUnissue, contractRenters, docsPendingPhoto } from './documents.js';
@@ -1781,6 +1782,9 @@ const ROUTES = {
   'POST /api/staff/kb/delete': signedIn(kbDeleteRoute),
   'POST /api/staff/kb/move': signedIn(kbMoveRoute),
   'POST /api/staff/kb/delivery': signedIn(kbDeliveryRoute),
+  // Статьи платежей клиента («＋ Операция»: приход, доплата и удержания при возврате) — владелец и админ
+  'GET /api/staff/pay-categories': signedIn(payCategoriesRoute),
+  'POST /api/staff/pay-categories/save': signedIn(payCategoriesSaveRoute),
   'POST /api/staff/settings/domains/check': signedIn(settingsDomainsCheck)
 };
 
@@ -1792,7 +1796,7 @@ const DEV_STAFF = { email: 'developer@diag', name: 'Developer (read-only)', role
 export const DEV_PATHS = ['/fleet', '/fleet/payments', '/fleet/calendar', '/deals', '/deal', '/deals/find', '/dashboard', '/requests', '/finance', '/finance/ai-log', '/journal', '/journal/reconcile',
   '/journal/timesheet', '/crm', '/crm/client', '/tickets', '/ops', '/ops/one', '/ops/bookings', '/expenses', '/game/state', '/game/log', '/game/desk',
   '/price', '/price/quote', '/server', '/server/status', '/metrics', '/scheme', '/wabot', '/wa', '/docs', '/docs/one', '/marketing', '/marketing/details',
-  '/discounts', '/models', '/site-contacts', '/kb', '/parkings', '/finance/recon', '/finance/journal', '/finance/now', '/finance/close', '/finance/daily'];
+  '/discounts', '/models', '/site-contacts', '/kb', '/pay-categories', '/parkings', '/finance/recon', '/finance/journal', '/finance/now', '/finance/close', '/finance/daily'];
 
 /** GET-запрос портала от имени «разработчика»: { status, body } (JSON как у портала) */
 export async function developerGet(pathname, params) {

@@ -569,7 +569,7 @@
         <summary>💰 ${esc(t('fpl.payTitle'))}</summary><div data-vh-paylist>${payList(car.vehicleId)}</div></details>`;
     }
     const PAY_KIND = { booking: 'fpl.pk.booking', booking_refund: 'fpl.pk.booking_refund', issue: 'fpl.pk.issue', extension: 'fpl.pk.extension', income: 'fpl.pk.income',
-      deposit_refund: 'fpl.pk.deposit_refund', expense: 'fpl.pk.expense', payment: 'fpl.pk.payment', return: 'fpl.pk.return', changed: 'fpl.pk.changed' };
+      deposit_refund: 'fpl.pk.deposit_refund', return_extra: 'fpl.pk.return_extra', expense: 'fpl.pk.expense', payment: 'fpl.pk.payment', return: 'fpl.pk.return', changed: 'fpl.pk.changed' };
     function payList(id) {
       const p = pays.get(id);
       if (!p?.data) return p?.failed ? `<p class="muted">${esc(t('app.loadFailed'))}</p>` : `<p class="muted">${esc(t('app.loading'))}</p>`;

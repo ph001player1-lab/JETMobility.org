@@ -1862,6 +1862,7 @@
 
   const ops = window.STAFF_OPS.create({
     api, t, esc, dateTime, money,
+    lang: () => lang,
     vehicles: () => state.fleet?.vehicles || [],
     rerender: () => { if (state.tab === 'ops') $('#view').innerHTML = ops.render(); },
     openContract: (id) => openContract(id),

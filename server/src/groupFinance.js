@@ -27,6 +27,7 @@ import { lidPhones } from './journal/journal.js';
 import { currentRates } from './finance.js';
 import { aiSettings } from './itSettings.js';
 import { readGroupFinance } from './ai/groupFinance.js';
+import { RENT_CATEGORIES } from './payCategories.js';
 
 const SCAN_MS = 30 * 1000;
 const BACKFILL_DAYS = 3;
@@ -190,7 +191,8 @@ function allMoves(staffNames, rates) {
     const cash = m.method === 'cash';
     if (m.dir === 'in') {
       items.push({ at: m.at, src: `pm${m.id}`, portal: true, from: { type: 'client', name: null }, to: cash ? who : { type: 'bank', name: null }, thb: Math.round(m.thb || 0),
-        purpose: m.kind === 'extension' ? 'rent' : m.category === 'deposit' ? 'deposit' : ['rent', 'extras', 'damage'].includes(m.category) ? m.category : 'other', method: m.method, note: m.note || '' });
+        purpose: m.kind === 'extension' || RENT_CATEGORIES.has(m.category) ? 'rent' : m.category === 'deposit' ? 'deposit' : m.category === 'damage' ? 'damage' : m.category === 'other' ? 'other' : 'extras',
+        method: m.method, note: m.note || '' });
     } else {
       const to = m.kind === 'deposit_refund' || m.kind === 'booking_refund' ? { type: 'client', name: null }
         : ['salary', 'overtime'].includes(m.category) && m.party ? { type: 'staff', name: canonicalName(m.party, staffNames) || m.party }

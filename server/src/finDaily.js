@@ -41,6 +41,7 @@ import { readSheets } from './xlsx.js';
 import { todayIso } from './dates.js';
 import { digits } from './util.js';
 import { roleOf } from './roles.js';
+import { payCategoryName } from './payCategories.js';
 
 export const CURRENCIES = ['THB', 'USD', 'EUR', 'RUB', 'USDT', 'CNY', 'GBP', 'AUD'];
 const COLS = ['income', 'returned', 'expenses'];
@@ -273,7 +274,8 @@ const INCOME_KEYS = [['extension', 'Extension'], ['delivery', 'Delivery'], ['pic
 const REVENUE_KINDS = new Set(['issue', 'extension', 'payment', 'changed']);
 // Деньги портала — словом строки, как она пишет
 const MOVE_WORD = { booking: 'Booking received', extension: 'Extension', booking_refund: 'Refund', deposit_refund: 'Deposit' };
-const CAT_WORD = { rent: 'Rent', deposit: 'Deposit', extras: 'Extras', damage: 'Damage', other: 'Other' };
+// Статья прихода — её английское название из «Настроек» (Rent, Delivery / pick-up, Fine…)
+const catWord = (key) => (key === 'extras' ? 'Extras' : payCategoryName(key, 'en') || 'Other');
 // Расход «Другое» с этим словом — возврат залога: в Returned
 const DEPOSIT_RE = /deposit|залог|มัดจำ/i;
 
@@ -312,9 +314,12 @@ function expenseItem(x, label) {
 function moveItem(m, label) {
   const col = m.dir === 'in' ? 'income' : 'returned';
   const veh = m.plate ? label(m.plate) : '';
-  const word = MOVE_WORD[m.kind] || CAT_WORD[m.category] || 'Other';
-  // Заметка — только у прихода (её слова); у остального она служебная
-  const note = m.kind === 'income' && m.note ? ` · ${short(m.note)}` : '';
+  const word = MOVE_WORD[m.kind] || catWord(m.category) || 'Other';
+  // Заметка — у прихода (её слова), у доплаты при возврате и удержаний из залога; у остального она служебная
+  const kept = m.kind === 'deposit_refund' && /удержано: (.+)$/.exec(m.note || '');
+  const note = m.kind === 'income' && m.note ? ` · ${short(m.note)}`
+    : m.kind === 'return_extra' && /: (.+)$/.test(m.note || '') ? ` · ${short(/: (.+)$/.exec(m.note)[1])}`
+      : kept ? ` · kept: ${short(kept[1], 120)}` : '';
   const title = veh || short(m.party) || (col === 'income' ? 'Other' : 'Deposit');
   return { ref: `m${m.id}`, col, title, line: { text: `${word}${note}`, ...moneyOfRow(m) } };
 }

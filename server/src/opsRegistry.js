@@ -35,6 +35,10 @@ import { currentRates } from './finance.js';
 import { isOwnerOrAdmin, allowedOps, anyKind } from './opPerms.js';
 import { PAY_METHODS, EXPENSE_CATEGORIES } from './ai/operation.js';
 import { todayIso } from './dates.js';
+import { payCategoryName, CAT_LANGS } from './payCategories.js';
+
+// Статья прихода (доставка, штраф…) — названием на языках портала; у залога и выдачи денег — нет
+const catNames = (m) => (m.dir === 'in' && m.category && m.category !== 'deposit' ? Object.fromEntries(CAT_LANGS.map((l) => [l, payCategoryName(m.category, l)])) : null);
 
 const DAY_MS = 86400000;
 const EDITABLE = ['booking', 'income', 'deposit_refund', 'extend', 'expense', 'payout'];
@@ -120,7 +124,7 @@ function opItem(r, staff, full = false) {
     done: result,
     history: parse(r.history, []) || [],
     events: events.map((e) => ({ id: e.id, kind: e.kind, plate: e.plate, from: e.date_from, to: e.date_to, client: e.client_name || '', phone: e.client_phone || '', note: e.note || '', cancelled: Boolean(e.undone_at), wa: e.wa_status })),
-    moves: moves.map((m) => ({ id: m.id, dir: m.dir, kind: m.kind, category: m.category, amount: m.amount, currency: m.currency, thb: m.thb, method: m.method, note: m.note || '', at: m.at, cancelled: Boolean(m.deleted_at), reason: m.deleted_reason || null })),
+    moves: moves.map((m) => ({ id: m.id, dir: m.dir, kind: m.kind, category: m.category, catName: catNames(m), amount: m.amount, currency: m.currency, thb: m.thb, method: m.method, note: m.note || '', at: m.at, cancelled: Boolean(m.deleted_at), reason: m.deleted_reason || null })),
     expenses: exps.map((e) => ({ id: e.id, thb: e.thb, amount: e.amount, currency: e.currency, category: e.category, method: e.method, vendor: e.vendor || '', staffId: e.staff_id || null, plate: e.plate || null, note: e.note || '', cancelled: Boolean(e.deleted_at), reason: e.deleted_reason || null }))
   };
 }
@@ -146,7 +150,7 @@ function eventItem(e, staff, full = false) {
   return {
     ...item, form: null, done: [], history: [],
     events: [{ id: e.id, kind: e.kind, plate: e.plate, from: e.date_from, to: e.date_to, client: e.client_name || '', phone: e.client_phone || '', note: e.note || '', cancelled: Boolean(e.undone_at), wa: e.wa_status }],
-    moves: moves.map((m) => ({ id: m.id, dir: m.dir, kind: m.kind, category: m.category, amount: m.amount, currency: m.currency, thb: m.thb, method: m.method, note: m.note || '', at: m.at, cancelled: Boolean(m.deleted_at), reason: m.deleted_reason || null })),
+    moves: moves.map((m) => ({ id: m.id, dir: m.dir, kind: m.kind, category: m.category, catName: catNames(m), amount: m.amount, currency: m.currency, thb: m.thb, method: m.method, note: m.note || '', at: m.at, cancelled: Boolean(m.deleted_at), reason: m.deleted_reason || null })),
     expenses: []
   };
 }

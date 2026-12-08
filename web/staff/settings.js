@@ -10,9 +10,9 @@
 (function () {
   'use strict';
 
-  const VIEWS = [['links', trRu('🔌 Связь')], ['pay', trRu('💳 Сервисы и оплаты')], ['domains', trRu('🌐 Домены и сайты')], ['site', trRu('📞 Сайт: контакты')], ['kb', trRu('📚 База знаний')], ['keys', trRu('🔑 Ключи')], ['ai', trRu('🤖 Модель ИИ')], ['disc', trRu('💸 Скидки')], ['rent', trRu('🕓 Расчётный час')], ['care', trRu('🔧 ТО техники')], ['tasks', trRu('🗂 Внутренние заявки')], ['look', trRu('🎨 Вид портала')], ['backup', trRu('💾 Резервная копия')]];
-  // Владелец (не админ) видит в «Настройках» контакты сайта, базу знаний, ТО техники (с «Подготовкой к выдаче») и резервную копию
-  const OWNER_VIEWS = ['site', 'kb', 'care', 'backup'];
+  const VIEWS = [['links', trRu('🔌 Связь')], ['pay', trRu('💳 Сервисы и оплаты')], ['domains', trRu('🌐 Домены и сайты')], ['site', trRu('📞 Сайт: контакты')], ['kb', trRu('📚 База знаний')], ['keys', trRu('🔑 Ключи')], ['ai', trRu('🤖 Модель ИИ')], ['disc', trRu('💸 Скидки')], ['cats', trRu('💰 Статьи платежей')], ['rent', trRu('🕓 Расчётный час')], ['care', trRu('🔧 ТО техники')], ['tasks', trRu('🗂 Внутренние заявки')], ['look', trRu('🎨 Вид портала')], ['backup', trRu('💾 Резервная копия')]];
+  // Владелец (не админ) видит в «Настройках» контакты сайта, базу знаний, статьи платежей, ТО техники (с «Подготовкой к выдаче») и резервную копию
+  const OWNER_VIEWS = ['site', 'kb', 'cats', 'care', 'backup'];
   const KB_LANG = { en: 'EN', th: 'TH', zh: '中文' };
   const KIND = { server: trRu('🖥 Сервер'), domain: trRu('🌐 Домен'), subscription: trRu('🔁 Подписка'), service: trRu('🧩 Сервис'), other: trRu('📦 Другое') };
   const PERIOD = { month: trRu('в месяц'), quarter: trRu('в квартал'), half: trRu('раз в полгода'), year: trRu('в год'), once: trRu('разово') };
@@ -47,7 +47,8 @@
     no_tg_group: trRu('Рабочая группа Telegram не привязана (/bind в группе).'),
     not_waiting_for_link: trRu('Код можно получить, только пока показывается QR-код.'), unknown_group: trRu('Группа не найдена — обновите страницу.'), wabot_unreachable: trRu('Бот не отвечает на сервере.'),
     bad_link: trRu('Это не ссылка на Google-таблицу (нужна https://docs.google.com/spreadsheets/d/…).'),
-    bad_interval: trRu('Интервал: км — от 100 до 100 000, месяцы — от 1 до 24.')
+    bad_interval: trRu('Интервал: км — от 100 до 100 000, месяцы — от 1 до 24.'),
+    bad_list: trRu('Список не сохранился — обновите страницу.')
   };
 
   function create(ctx) {
@@ -75,16 +76,23 @@
     // Владелец видит в «Настройках» только контакты сайта и резервную копию; админ — всё
     const onlySite = () => !ctx.isAdmin();
 
+    // Начали править статьи платежей — фоновое обновление вкладки не сотрёт ввод
+    document.addEventListener('input', (event) => {
+      const form = event.target.closest?.('.set [data-set-cats]');
+      if (form && !st.catRows) st.catRows = readCats(form);
+    }, true);
+
     async function load() {
       try {
         if (onlySite()) {
           if (!OWNER_VIEWS.includes(st.view)) st.view = 'site';
-          const [site, backup, kb, care] = await Promise.all([api('/site-contacts'), api('/backup').catch(() => null), api('/kb').catch(() => null), api('/settings/care').catch(() => null)]);
-          Object.assign(st, { site, backup, kb, care });
+          const [site, backup, kb, care, cats] = await Promise.all([api('/site-contacts'), api('/backup').catch(() => null), api('/kb').catch(() => null), api('/settings/care').catch(() => null),
+            api('/pay-categories').catch(() => null)]);
+          Object.assign(st, { site, backup, kb, care, cats });
         } else {
-          const [data, wabot, wa, site, tasks, look, backup, office, kb, finSheet, care] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null), api('/prefs/staff').catch(() => null), api('/backup').catch(() => null), api('/office-net').catch(() => null), api('/kb').catch(() => null),
-            api('/settings/fin-sheet').catch(() => null), api('/settings/care').catch(() => null)]);
-          Object.assign(st, { data, wabot, wa, site, tasks, look, backup, office, kb, finSheet, care });
+          const [data, wabot, wa, site, tasks, look, backup, office, kb, finSheet, care, cats] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null), api('/prefs/staff').catch(() => null), api('/backup').catch(() => null), api('/office-net').catch(() => null), api('/kb').catch(() => null),
+            api('/settings/fin-sheet').catch(() => null), api('/settings/care').catch(() => null), api('/pay-categories').catch(() => null)]);
+          Object.assign(st, { data, wabot, wa, site, tasks, look, backup, office, kb, finSheet, care, cats });
         }
         st.failed = false;
       } catch {
@@ -120,7 +128,7 @@
     /** Пока что-то вводят — фоновое обновление не трогает вкладку */
     function canRefresh() {
       const view = document.querySelector('.set');
-      return !st.editing && !st.paying && !st.kbEdit && !view?.querySelector('form[data-dirty]')
+      return !st.editing && !st.paying && !st.kbEdit && !st.catRows && !view?.querySelector('form[data-dirty]')
         && !(view && view.contains(document.activeElement) && document.activeElement.matches('input, select, textarea'));
     }
 
@@ -133,7 +141,7 @@
       if (onlySite()) {
         if (!st.site) return ('<div class="set"><div class="card empty">' + trRu('Загрузка…') + '</div></div>');
         const own = VIEWS.filter(([id]) => OWNER_VIEWS.includes(id)).map(([id, title]) => `<button type="button" class="chip" data-set-view="${id}" aria-pressed="${st.view === id}">${esc(title)}</button>`).join('');
-        return `<div class="set"><div class="chips set-views">${own}</div>${st.view === 'backup' ? renderBackup() : st.view === 'kb' ? renderKb() : st.view === 'care' ? renderCare() : renderSite()}</div>`;
+        return `<div class="set"><div class="chips set-views">${own}</div>${st.view === 'backup' ? renderBackup() : st.view === 'kb' ? renderKb() : st.view === 'care' ? renderCare() : st.view === 'cats' ? renderCats() : renderSite()}</div>`;
       }
       if (!st.data) return ('<div class="set"><div class="card empty">' + trRu('Загрузка…') + '</div></div>');
       const d = st.data;
@@ -157,6 +165,7 @@
       if (st.view === 'tasks') body = renderTasks();
       if (st.view === 'rent') body = renderCheckout();
       if (st.view === 'care') body = renderCare();
+      if (st.view === 'cats') body = renderCats();
       if (st.view === 'look') body = renderLook();
       if (st.view === 'backup') body = renderBackup();
       if (st.view === 'kb') body = renderKb();
@@ -770,6 +779,61 @@ bash /opt/kokon/app/deploy/update.sh</pre>
           <button type="submit" class="btn btn--primary btn--small">${trRu('Сохранить')}</button>${status(st.msg)}</form></section>`;
     }
 
+    /* ------------------------------------------------ Статьи платежей */
+
+    // Строки, которые сейчас правят (до «Сохранить»); null — как на сервере
+    const catBase = () => (st.cats?.list || []).map((c) => ({ key: c.key, ru: c.ru, en: c.en, th: c.th, off: c.off, system: c.system }));
+    const catRows = () => st.catRows || catBase();
+
+    /** За что платит клиент: «Приход», доплата и удержания при возврате — один список */
+    function renderCats() {
+      const c = st.cats;
+      if (!c) return `<section class="card set-sec"><p class="muted">${trRu('Не удалось загрузить статьи платежей. Обновите страницу.')}</p></section>`;
+      const rows = catRows();
+      const row = (x, i) => `<div class="set-cat-row${x.off ? ' is-off' : ''}" data-set-cat="${esc(x.key || '')}" data-system="${x.system ? 1 : 0}">
+          <span class="set-cat-move">
+            <button type="button" class="icon-btn icon-btn--plain" data-set-cat-move="${i}" data-dir="-1"${i ? '' : ' disabled'} aria-label="${trRu('Выше')}">↑</button>
+            <button type="button" class="icon-btn icon-btn--plain" data-set-cat-move="${i}" data-dir="1"${i < rows.length - 1 ? '' : ' disabled'} aria-label="${trRu('Ниже')}">↓</button>
+          </span>
+          <span class="set-cat-names">
+            <input class="search" name="ru_${i}" value="${esc(x.ru)}" placeholder="Русский" aria-label="Русский" maxlength="60"${x.key ? ' required' : ''}>
+            <input class="search" name="en_${i}" value="${esc(x.en)}" placeholder="English" aria-label="English" maxlength="60">
+            <input class="search" name="th_${i}" value="${esc(x.th)}" placeholder="ไทย" aria-label="ไทย" maxlength="60">
+          </span>
+          <span class="set-cat-tail">${x.system ? `<span class="muted jr-small">🔒 ${trRu('системная')}</span>`
+            : `<label class="check jr-small"><input type="checkbox" name="off_${i}"${x.off ? ' checked' : ''}> ${trRu('скрыть')}</label>`}
+            ${x.key ? '' : `<button type="button" class="icon-btn icon-btn--plain" data-set-cat-del="${i}" aria-label="${trRu('Убрать')}">✕</button>`}</span>
+        </div>`;
+      return `<section class="card set-sec"><h3>💰 ${trRu('Статьи платежей')}</h3>
+        <p class="mk-text">${trRu('За что платит клиент. Статью выбирают в «＋ Операция»: «Приход», а при возврате техники — «Доплата клиента» и «Удержано из залога». Статья видна во «Финансах», в Daily Report бухгалтера и в отчёте в группе.')}</p>
+        <p class="mk-text">${trRu('Аренда, Залог и Прочее — системные: переименовать можно, скрыть нельзя. Скрытая статья больше не предлагается, старые записи с ней остаются как были. Пустые EN и TH при сохранении переведёт ИИ.')}</p>
+        <form class="mk-form" data-set-cats data-nodraft>
+          <div class="set-cats">${rows.map(row).join('')}</div>
+          <button type="button" class="link" data-set-cat-add>＋ ${trRu('Добавить статью')}</button>
+          <div class="set-actions"><button type="submit" class="btn btn--primary btn--small"${st.busy ? ' disabled' : ''}>${trRu('Сохранить')}</button>
+            ${st.catRows ? `<button type="button" class="btn btn--small" data-set-cat-reset>${trRu('Отменить правки')}</button>` : ''}</div>
+          ${status(st.catsMsg)}</form></section>`;
+    }
+
+    /** Что сейчас в форме статей (с порядком и новыми строками) */
+    function readCats(form) {
+      return [...form.querySelectorAll('[data-set-cat]')].map((r, i) => ({
+        key: r.dataset.setCat || '', system: r.dataset.system === '1',
+        ru: form.elements[`ru_${i}`].value.trim(), en: form.elements[`en_${i}`].value.trim(), th: form.elements[`th_${i}`].value.trim(),
+        off: Boolean(form.elements[`off_${i}`]?.checked)
+      }));
+    }
+
+    /** Русское название поменяли, а перевод не трогали — перевод очищаем: переведёт ИИ */
+    function catsBody(rows) {
+      const was = new Map((st.cats?.list || []).map((c) => [c.key, c]));
+      return rows.map((x) => {
+        const old = was.get(x.key);
+        const renamed = old && old.ru !== x.ru;
+        return { key: x.key || undefined, ru: x.ru, en: renamed && x.en === old.en ? '' : x.en, th: renamed && x.th === old.th ? '' : x.th, off: x.off };
+      });
+    }
+
     /** Интервалы ТО по типу техники: запись с маслом в сервисной книжке сдвигает «следующее ТО» */
     function renderCare() {
       const c = st.care;
@@ -984,6 +1048,28 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         act(async () => { st.office = await api('/office-net', { body }); }, offDel ? trRu('Сеть убрана.') : trRu('Сеть офиса сохранена.'), 'officeMsg').then(() => ctx.rerender());
         return true;
       }
+      const catForm = el.closest('[data-set-cats]');
+      if (catForm && el.closest('[data-set-cat-add], [data-set-cat-move], [data-set-cat-del], [data-set-cat-reset]')) {
+        const rows = readCats(catForm);
+        const move = el.closest('[data-set-cat-move]');
+        const del = el.closest('[data-set-cat-del]');
+        if (el.closest('[data-set-cat-add]')) {
+          // Больше 40 статей сервер не примет
+          if (rows.length >= 40) { st.catsMsg = { kind: 'error', text: trRu('Статей уже 40 — скройте или переименуйте ненужные.') }; ctx.rerender(); return true; }
+          rows.push({ key: '', ru: '', en: '', th: '', off: false, system: false });
+        }
+        if (move) {
+          const i = Number(move.dataset.setCatMove);
+          const j = i + Number(move.dataset.dir);
+          if (rows[j]) [rows[i], rows[j]] = [rows[j], rows[i]];
+        }
+        if (del) rows.splice(Number(del.dataset.setCatDel), 1);
+        st.catRows = el.closest('[data-set-cat-reset]') ? null : rows;
+        st.catsMsg = null;
+        ctx.rerender();
+        if (el.closest('[data-set-cat-add]')) document.querySelector(`[data-set-cats] [name="ru_${rows.length - 1}"]`)?.focus();
+        return true;
+      }
       const view = el.closest('[data-set-view]');
       if (view) { st.view = view.dataset.setView; st.msg = null; st.editing = null; st.paying = null; st.kbEdit = null; st.kbMsg = null; st.delMsg = null; ctx.rerender(); return true; }
       const kbEdit = el.closest('[data-set-kb-edit]');
@@ -1117,6 +1203,20 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       }
       if (form.matches('[data-set-checkout]')) {
         act(async () => { const r = await api('/settings/checkout', { body: { time: form.elements.time.value } }); st.data.checkout = r.checkout; }, trRu('Сохранено.')).then(() => ctx.rerender());
+        return true;
+      }
+      if (form.matches('[data-set-cats]')) {
+        if (st.busy) return true;
+        const rows = readCats(form);
+        st.catRows = rows;
+        act(async () => {
+          const r = await api('/pay-categories/save', { body: { list: catsBody(rows) } });
+          st.cats = r;
+          st.catRows = null;
+          return r;
+        }, (r) => (r.trError ? `${trRu('Сохранено.')} ${r.trError === 'ai_off' ? trRu('ИИ выключен — где не было перевода, стоит русское название. Впишите EN и TH сами.') : trRu('ИИ не перевёл — где не было перевода, стоит русское название. Впишите EN и TH сами.')}`
+          : trRu('Сохранено. В «＋ Операция» новый список — сразу.')), 'catsMsg').then(() => ctx.rerender());
+        ctx.rerender();
         return true;
       }
       if (form.matches('[data-set-care]')) {

@@ -49,7 +49,7 @@ import { rentalDays } from './format.js';
 import { renderDocument, LANGS, docTitle, COMPANY } from './docs/templates.js';
 import { htmlToPdf, PdfError, chromiumPath } from './docs/pdf.js';
 import { wabotSendDocument, wabotSend, wabotStatus, postFleetEvent, postMoneyCopy } from './wabot.js';
-import { addStatusEvent, undoEvent, eventReport, setEventWa, getEvent, StatusError } from './vehicleStatus.js';
+import { addStatusEvent, undoEvent, eventReport, handoverLine, setEventWa, getEvent, StatusError } from './vehicleStatus.js';
 import { invalidateFleet } from './fleet.js';
 import { isSold } from './sold.js';
 import { archivePhotos } from './vehicleMedia.js';
@@ -236,7 +236,9 @@ function cleanSub(kind, data, contract) {
     return {
       at: dt(data.at), mileage: int(data.mileage, 0, 5e6), fuel: fuel(data.fuel),
       equipment: contract.equipment.map((e, i) => (Array.isArray(data.equipment) ? data.equipment[i] !== false : true)),
-      damages: items(data.damages), deductions: items(data.deductions), refundMethod: str(data.refundMethod, 120)
+      damages: items(data.damages), deductions: items(data.deductions), refundMethod: str(data.refundMethod, 120),
+      // Доплата клиента при возврате (заплатил отдельно, не из залога) — строки «статья — сумма (как)»
+      ...(data.extras === undefined ? {} : { extras: items(data.extras) })
     };
   }
   if (kind === 'receipt') {
@@ -304,6 +306,8 @@ export function saveDocument(body, staff) {
     } else data.prepaid = null;
   }
   if ((kind === 'photos' || kind === 'return') && existing) data.photos = rowData(existing).photos || [];
+  // Правка акта в «Документах» доплату не показывает — она остаётся как была
+  if (kind === 'return' && existing && !body.data?.extras && rowData(existing).extras) data.extras = rowData(existing).extras;
   const json = JSON.stringify(data);
   dropContractCache();
   if (existing) {
@@ -933,7 +937,8 @@ export async function docsIssue(staff, req, res) {
   invalidateFleet();
   const name = vehicle.clientModel || `${vehicle.brand} ${vehicle.model}`.trim();
   // В группу — отчёт и фото: техника при выдаче и документы клиента (документы потом удаляются)
-  const report = moneyLines.length ? eventReport(event, name).replace(/\n\[portal #/, `\n${moneyLines.join('\n')}\n[portal #`) : eventReport(event, name);
+  // Пробег и топливо при выдаче (из договора), деньги — строками перед меткой портала
+  const report = eventReport(event, name, [kind === 'rent' ? handoverLine(c.mileage, c.fuel) : '', ...moneyLines]);
   const wa = await postFleetEvent(report, [...contractPhotoBuffers(doc.id), ...takePendingPhotos(doc.id)]);
   setEventWa(event.id, wa.status, wa.error || null);
   // Деньги при выдаче — копией бухгалтеру (если её группа выбрана)
