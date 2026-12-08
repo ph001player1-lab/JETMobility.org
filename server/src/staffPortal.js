@@ -44,7 +44,7 @@ import { HttpError, sendJson, readJson, readBody, parseCookies, clientIp, rateLi
 import { findStaff, normalizeEmail, isValidEmail, adminList, isAdminEmail } from './staffUsers.js';
 import { mailEnabled, sendMail } from './mail.js';
 import { getWsSnapshot, wsSyncStatus } from './ws/sync.js';
-import { getFleet, sheetsEnabled, plateKey, invalidateFleet, getPortalSnapshot } from './fleet.js';
+import { getFleet, sheetsEnabled, plateKey, invalidateFleet, getPortalSnapshot, calendarSnapshot } from './fleet.js';
 import { tariffOn, quoteDetail, TIER_LABELS } from './pricing.js';
 import { addDaysIso } from './util.js';
 import { priceActive, priceView, listSeasons, applyChanges, revertChange, PriceError } from './price.js';
@@ -625,6 +625,27 @@ async function addFromWs(staff, body) {
  * GET /api/staff/fleet/payments?vehicleId= — история оплат по технике: деньги из портала
  * («＋ Операция», выдача по договору), отчёты группы с деньгами по этому номеру и расходы на неё
  */
+/** Календарь на свои даты: занятость каждой техники с from по to включительно (дни по Бангкоку, не больше года) */
+const CAL_MAX_DAYS = 366;
+async function fleetCalendar(staff, req, res, url) {
+  needAny(staff, ['fleet.view', 'calendar.view', 'overview.view']);
+  const from = String(url.searchParams.get('from') || '');
+  const to = String(url.searchParams.get('to') || '');
+  const day = /^\d{4}-\d{2}-\d{2}$/;
+  const a = Date.parse(`${from}T00:00:00+07:00`);
+  const b = Date.parse(`${to}T00:00:00+07:00`) + 86400000;
+  if (!day.test(from) || !day.test(to) || !Number.isFinite(a) || !Number.isFinite(b) || b <= a) throw new HttpError(400, 'bad_dates');
+  if (b - a > CAL_MAX_DAYS * 86400000) throw new HttpError(400, 'range_too_long');
+  const snap = await calendarSnapshot(a, b);
+  // Телефоны клиентов — только тем, кому видны контакты (как в /fleet)
+  const contacts = can(staff, 'clients.view');
+  const hide = (c) => (c && !contacts ? { ...c, phone: '' } : c);
+  sendJson(res, 200, {
+    from, to,
+    cars: snap.cars.map((c) => ({ plate: c.plate, segments: c.segments.map((x) => (x.client ? { ...x, client: hide(x.client) } : x)) }))
+  });
+}
+
 async function fleetPayments(staff, req, res, url) {
   if (!can(staff, 'finance.view') && !can(staff, 'fleet.edit')) throw new HttpError(403, 'no_section_access');
   const v = getVehicle(url.searchParams.get('vehicleId'));
@@ -1467,6 +1488,7 @@ const ROUTES = {
   'POST /api/staff/fleet/status': signedIn(fleetStatusRoute),
   'POST /api/staff/fleet/plan/edit': signedIn(fleetPlanEdit),
   'GET /api/staff/fleet/payments': signedIn(fleetPayments),
+  'GET /api/staff/fleet/calendar': signedIn(fleetCalendar),
   'GET /api/staff/deals': signedIn(dealsRoute),
   'GET /api/staff/deal': signedIn(dealRoute),
   'GET /api/staff/deals/find': signedIn(dealsFindRoute),
@@ -1588,7 +1610,7 @@ const ROUTES = {
 const DEV_VIEW = Symbol('developer view');
 const DEV_STAFF = { email: 'developer@diag', name: 'Developer (read-only)', role: 'admin', readOnly: true };
 // Только чтение: без «Доступов», «Настроек» (ключи) и файлов (фото, документы клиентов)
-export const DEV_PATHS = ['/fleet', '/fleet/payments', '/deals', '/deal', '/deals/find', '/dashboard', '/requests', '/finance', '/finance/ai-log', '/journal', '/journal/reconcile',
+export const DEV_PATHS = ['/fleet', '/fleet/payments', '/fleet/calendar', '/deals', '/deal', '/deals/find', '/dashboard', '/requests', '/finance', '/finance/ai-log', '/journal', '/journal/reconcile',
   '/journal/timesheet', '/crm', '/crm/client', '/tickets', '/ops', '/ops/one', '/ops/bookings', '/expenses', '/game/state', '/game/log', '/game/desk',
   '/price', '/price/quote', '/server', '/server/status', '/metrics', '/scheme', '/wabot', '/wa', '/docs', '/docs/one', '/marketing', '/marketing/details',
   '/discounts', '/models', '/site-contacts', '/kb', '/parkings', '/finance/recon', '/finance/journal', '/finance/now', '/finance/close'];

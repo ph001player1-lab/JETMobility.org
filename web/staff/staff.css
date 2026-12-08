@@ -397,6 +397,15 @@ button.problem:hover { background: var(--surface-2); }
 
 /* Строка дат — отдельной полосой над календарём: закреплена под фильтрами при прокрутке вниз
    и сдвигается вбок вместе с календарём (его прокрутка вбок — своя) */
+/* Календарь: ◀ Сегодня ▶, длина окна, свои даты — на телефоне переносятся строками */
+.cal-nav { flex-wrap: wrap; overflow: visible; margin-bottom: 8px; }
+.cal-nav__sep { width: 1px; align-self: stretch; background: var(--line); margin: 4px 2px; }
+.cal-custom { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 0 0 8px; }
+.cal-custom label { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; }
+.cal-custom input[type="date"] { min-height: 36px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: inherit; font: inherit; max-width: 100%; }
+.cal-custom .md-status { flex-basis: 100%; margin: 0; }
+.cal-shown { margin: 0 0 10px; font-size: 13px; }
+@media (max-width: 640px) { .cal-nav__sep { display: none; } }
 .cal-headbar { position: sticky; top: var(--cal-head-top, 60px); z-index: 6; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; background: var(--surface); box-shadow: 0 2px 6px rgba(0, 0, 0, .06); }
 .cal-headbar__win { flex: 1; min-width: 0; overflow: hidden; display: flex; }
 .cal-headbar__win .cal__track { will-change: transform; }

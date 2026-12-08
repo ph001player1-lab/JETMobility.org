@@ -200,6 +200,12 @@
     tab: 'overview',
     filters: { q: '', type: 'all', status: 'all' },
     calDays: 14,
+    // Календарь: с какого дня ('YYYY-MM-DD'; null — с сегодня), свои даты, занятость вне окна /fleet
+    calStart: null,
+    calCustom: false,
+    calData: null,
+    calLoading: null,
+    calErr: null,
     reqFilter: 'all',
     // Заявки: список или доска по этапам; «мои» — только взятые мной
     // Заявки по умолчанию — доской (новый ключ: прежний выбор «списком» не мешает); выбор списка запоминается
@@ -313,7 +319,7 @@
 
   /* -------------------------------------------------------------- Форматы */
 
-  let fmtDateTime, fmtTime, fmtDay, fmtWeekday;
+  let fmtDateTime, fmtTime, fmtDay, fmtWeekday, fmtMonth;
   /** Форматы дат на текущем языке */
   function setFormats() {
     const locale = LOCALES[lang];
@@ -321,6 +327,7 @@
     fmtTime = new Intl.DateTimeFormat(locale, { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
     fmtDay = new Intl.DateTimeFormat(locale, { timeZone: 'UTC', day: '2-digit', month: 'short' });
     fmtWeekday = new Intl.DateTimeFormat(locale, { timeZone: 'UTC', weekday: 'short' });
+    fmtMonth = new Intl.DateTimeFormat(locale, { timeZone: 'UTC', month: 'short' });
   }
   setFormats();
   const fmtMoney = new Intl.NumberFormat('en-US');
@@ -618,6 +625,8 @@
       ]);
       if (tasks) { state.tasks = tasks.tasks || []; state.assignees = tasks.assignees || []; }
       state.fleet = fleet;
+      // Календарь на свои даты — тоже освежить (старая картинка видна, пока грузится новая)
+      if (state.calData) state.calData.stale = true;
       state.requests = requests.requests || [];
       state.canManageRequests = Boolean(requests.canManage);
       // Взять в работу, «не могу», комментарий — всем, кому открыты заявки; вернуть в новые — свою или владелец/админ
@@ -1354,7 +1363,9 @@
       const old = view.querySelector('.cal');
       const left = old ? old.scrollLeft : 0;
       view.innerHTML = renderCalendar();
-      calendarAfterRender(left);
+      const jump = state.calJump;
+      state.calJump = null;
+      calendarAfterRender(jump ?? left);
     }
     if (state.tab === 'requests') { view.innerHTML = renderRequests(); reqcrm.afterRender(); }
     if (state.tab === 'site') view.innerHTML = renderSite();
@@ -2503,13 +2514,75 @@
     calFitTimer = setTimeout(() => calendarAfterRender(document.querySelector('#view .cal')?.scrollLeft || 0), 100);
   });
 
+  /** День по Бангкоку: мс → 'YYYY-MM-DD' */
+  const bkkDay = (ms) => new Date(ms + TZ_OFFSET_MS).toISOString().slice(0, 10);
+  const CAL_RANGES = [7, 14, 30, 60, 90];
+  const CAL_MAX_DAYS = 366;
+
+  /**
+   * Откуда брать полосы: окно /fleet (20 дней назад – 30 вперёд) — из него; другие даты — отдельный запрос
+   * (/fleet/calendar). null — ещё грузится (или не загрузилось — state.calErr).
+   */
+  function calSegments(start, end) {
+    const wf = Date.parse(state.fleet.windowFrom || '');
+    const wt = Date.parse(state.fleet.windowTo || '');
+    if (Number.isFinite(wf) && Number.isFinite(wt) && start >= wf && end <= wt) return (car) => car.segments;
+    const key = `${bkkDay(start)}|${bkkDay(end - DAY_MS)}`;
+    const have = state.calData?.key === key ? state.calData : null;
+    if ((!have || have.stale) && state.calLoading !== key && state.calErr?.key !== key) loadCalRange(key);
+    return have ? (car) => have.cars.get(car.plate) || [] : null;
+  }
+
+  function loadCalRange(key) {
+    const [from, to] = key.split('|');
+    state.calLoading = key;
+    api(`/fleet/calendar?from=${from}&to=${to}`)
+      .then((d) => {
+        if (state.calLoading !== key) return;
+        state.calData = { key, cars: new Map((d.cars || []).map((c) => [c.plate, c.segments || []])) };
+        state.calErr = null;
+      })
+      .catch((err) => { if (state.calLoading === key) state.calErr = { key, code: err.code || 'error' }; })
+      .finally(() => {
+        if (state.calLoading !== key) return;
+        state.calLoading = null;
+        if (state.tab === 'calendar') render({ background: true });
+      });
+  }
+
+  /** Полоса кнопок календаря: ◀ Сегодня ▶, длина, свои даты */
+  function calendarControls(start, days) {
+    const lastDay = bkkDay(start + (days - 1) * DAY_MS);
+    const year = (iso) => (iso.slice(0, 4) !== bkkDay(Date.now()).slice(0, 4) ? ` ${iso.slice(0, 4)}` : '');
+    const from = bkkDay(start);
+    const ranges = CAL_RANGES.map((n) => `<button type="button" class="chip" data-days="${n}" aria-pressed="${days === n}">${esc(tn('n.days', n))}</button>`).join('');
+    const custom = state.calCustom ? `
+      <div class="cal-custom">
+        <label>${esc(t('cal.from'))} <input type="date" data-cal-from value="${esc(from)}" /></label>
+        <label>${esc(t('cal.to'))} <input type="date" data-cal-to value="${esc(lastDay)}" /></label>
+        <button type="button" class="btn btn--small btn--primary" data-cal-apply>${esc(t('cal.show'))}</button>
+        ${state.calBad ? `<span class="md-status is-error" role="status">${esc(t('cal.badDates'))}</span>` : ''}
+      </div>` : '';
+    return `
+      <div class="chips cal-nav">
+        <button type="button" class="chip" data-cal-shift="-1" aria-label="${esc(t('cal.prev'))}" title="${esc(t('cal.prev'))}">◀</button>
+        <button type="button" class="chip" data-cal-today aria-pressed="${!state.calStart}">${esc(t('cal.today'))}</button>
+        <button type="button" class="chip" data-cal-shift="1" aria-label="${esc(t('cal.next'))}" title="${esc(t('cal.next'))}">▶</button>
+        <span class="cal-nav__sep"></span>${ranges}<span class="cal-nav__sep"></span>
+        <button type="button" class="chip" data-cal-custom aria-pressed="${state.calCustom}">📅 ${esc(t('cal.custom'))}</button>
+      </div>${custom}
+      <p class="cal-shown muted">${esc(t('cal.shown', { from: shortDate(from) + year(from), to: shortDate(lastDay) + year(lastDay) }))}</p>`;
+  }
+
   function renderCalendar() {
     if (!state.fleet) return loadingBox();
     const days = state.calDays;
-    const start = bangkokDayStart();
+    const today = bangkokDayStart();
+    const start = state.calStart ? Date.parse(`${state.calStart}T00:00:00+07:00`) : today;
     const end = start + days * DAY_MS;
+    const segsOf = calSegments(start, end);
     // На телефоне — прокрутка вбок, на компьютере — растягиваем на всю ширину
-    const minDay = days <= 7 ? 64 : days <= 14 ? 44 : 30;
+    const minDay = days <= 7 ? 64 : days <= 14 ? 44 : days <= 31 ? 30 : 24;
     const available = ($('#view').clientWidth || 360) - 32 - 130;
     const dayWidth = Math.max(minDay, Math.floor(available / days));
     const width = days * dayWidth;
@@ -2519,18 +2592,26 @@
       const dayMs = start + i * DAY_MS;
       const local = new Date(dayMs + TZ_OFFSET_MS);
       const weekday = local.getUTCDay();
-      return { i, local, weekend: weekday === 0 || weekday === 6 };
+      return { i, local, today: dayMs === today, weekend: weekday === 0 || weekday === 6 };
     });
     const daysBg = dayCells.map((d) => `<div class="cal__day${d.weekend ? ' cal__day--weekend' : ''}" style="left:${d.i * dayWidth}px;width:${dayWidth}px"></div>`).join('');
-    const nowX = x(Date.now());
+    const now = Date.now();
+    const nowIn = now >= start && now < end;
+    const nowX = x(now);
+    // Другие даты — прокрутка к сегодня (если он в окне), иначе к началу
+    const calKey = `${start}|${days}`;
+    if (state.calShownKey !== calKey) {
+      state.calShownKey = calKey;
+      state.calJump = nowIn ? Math.max(0, nowX - 2 * dayWidth) : 0;
+    }
 
     const header = `
       <div class="cal-headbar" data-cal-headbar><div class="cal__row cal__head">
         <div class="cal__label">${esc(t('cal.vehicle'))}</div>
         <div class="cal-headbar__win"><div class="cal__track" data-cal-headtrack style="width:${width}px">
           ${dayCells.map((d) => `
-            <div class="cal__date${d.i === 0 ? ' cal__date--today' : ''}" style="left:${d.i * dayWidth}px;width:${dayWidth}px">
-              <b>${d.local.getUTCDate()}</b><span>${days <= 14 ? esc(fmtWeekday.format(d.local)) : ''}</span>
+            <div class="cal__date${d.today ? ' cal__date--today' : ''}" style="left:${d.i * dayWidth}px;width:${dayWidth}px">
+              <b>${d.local.getUTCDate()}</b><span>${days <= 14 ? esc(fmtWeekday.format(d.local)) : d.i === 0 || d.local.getUTCDate() === 1 ? esc(fmtMonth.format(d.local)) : ''}</span>
             </div>`).join('')}
         </div></div>
       </div></div>`;
@@ -2545,7 +2626,7 @@
           <button type="button" class="cal__label" data-cal-car="${esc(car.plate)}" title="${esc(t('cal.openCar'))}"><b>${esc(carName(car))}</b><span class="muted">${esc(car.plate)}${car.parking ? ` · 🅿 ${esc(car.parking.name)}` : ''}</span></button>
           <div class="cal__track" style="width:${width}px">
             ${daysBg}
-            ${car.segments.filter((s) => Date.parse(s.to) > start && Date.parse(s.from) < end)
+            ${(segsOf ? segsOf(car) : []).filter((s) => Date.parse(s.to) > start && Date.parse(s.from) < end)
               // Из Автопроката — только то, чего нет в портале на те же дни (иначе две полосы друг на друге)
               .filter((s, _, all) => !s.ws || !all.some((o) => !o.ws && o.kind === s.kind && Date.parse(o.from) < Date.parse(s.to) && Date.parse(s.from) < Date.parse(o.to)))
               .map((s) => {
@@ -2557,15 +2638,16 @@
               const seg = car.vehicleId && !s.ws && ['rent', 'reserve', 'service'].includes(s.kind) ? ` data-cal-seg="${car.vehicleId}|${s.kind}|${esc(s.from)}|${esc(s.to)}"` : '';
               return `<div class="bar bar--${s.kind}${s.ws && !s.ok ? ' bar--ws' : ''}" data-cal-car="${esc(car.plate)}"${seg} style="left:${left}px;width:${w}px" title="${esc(`${STATUS[s.kind]}: ${dateTime(s.from)} → ${dateTime(s.to)}${who ? ` · ${who}` : ''}${s.ws ? ` · ${t(s.ok ? 'cal.wsChecked' : 'cal.wsOnly')}` : ''}`)}">${who && w >= 46 ? `<span class="bar__who">${esc(s.client.name || s.client.phone)}</span>` : ''}</div>`;
             }).join('')}
-            <div class="now-line" style="left:${nowX}px"></div>
+            ${nowIn ? `<div class="now-line" style="left:${nowX}px"></div>` : ''}
           </div>
         </div>`).join('')}`).join('');
 
-    const ranges = [7, 14, 30].map((n) => `<button type="button" class="chip" data-days="${n}" aria-pressed="${days === n}">${esc(tn('n.days', n))}</button>`).join('');
+    const loading = !segsOf ? `<p class="md-status${state.calErr ? ' is-error' : ''}" role="status">${esc(t(state.calErr ? 'cal.loadFailed' : 'cal.loading'))}</p>` : '';
 
     return `
       ${renderFilters({ withStatus: false })}
-      <div class="chips" style="margin-bottom:10px">${ranges}</div>
+      ${calendarControls(start, days)}
+      ${loading}
       ${list.length ? `${header}<div class="cal"><div class="cal__grid">${rows}</div></div>` : nothingFound()}
       <div class="legend">
         <span><i style="background:var(--rent)"></i>${esc(t('cal.rental'))}</span>
@@ -3624,6 +3706,36 @@
       const range = event.target.closest('[data-days]');
       if (range) {
         state.calDays = Number(range.dataset.days);
+        return render();
+      }
+      // Календарь: назад / вперёд на длину окна, «Сегодня», свои даты
+      const calShift = event.target.closest('[data-cal-shift]');
+      if (calShift) {
+        const from = state.calStart ? Date.parse(`${state.calStart}T00:00:00+07:00`) : bangkokDayStart();
+        const next = from + Number(calShift.dataset.calShift) * state.calDays * DAY_MS;
+        state.calStart = next === bangkokDayStart() ? null : bkkDay(next);
+        return render();
+      }
+      if (event.target.closest('[data-cal-today]')) {
+        state.calStart = null;
+        state.calShownKey = null;
+        return render();
+      }
+      if (event.target.closest('[data-cal-custom]')) {
+        state.calCustom = !state.calCustom;
+        state.calBad = false;
+        return render();
+      }
+      if (event.target.closest('[data-cal-apply]')) {
+        const from = $('#view [data-cal-from]')?.value || '';
+        const to = $('#view [data-cal-to]')?.value || '';
+        const a = Date.parse(`${from}T00:00:00+07:00`);
+        const n = Math.round((Date.parse(`${to}T00:00:00+07:00`) - a) / DAY_MS) + 1;
+        state.calBad = !(Number.isFinite(n) && n >= 1 && n <= CAL_MAX_DAYS);
+        if (!state.calBad) {
+          state.calStart = a === bangkokDayStart() ? null : from;
+          state.calDays = n;
+        }
         return render();
       }
       // Календарь: строка техники — её карточка в «Парке»

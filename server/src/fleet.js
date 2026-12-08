@@ -398,6 +398,12 @@ export async function getPortalSnapshot() {
   return portalSnapshotNow();
 }
 
+/** Занятость техники на любые даты (календарь: прошлое и дальше месяца вперёд); from, to — мс */
+export async function calendarSnapshot(from, to) {
+  await loadFleet();
+  return portalSnapshot(loadedUnits(), Date.now(), { from, to });
+}
+
 /** Загрузка при старте сервера (и переезд парка из таблицы, если ещё не было) */
 export function warmUpFleet() {
   loadFleet().catch((err) => console.error('Fleet warm-up failed:', err.message));
