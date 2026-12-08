@@ -201,13 +201,16 @@
   const tabs = () => ALL_TABS.filter((id) => (id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' ? Boolean(state.user) : id === 'game' ? gameOn() : TAB_PERMISSION[id].some(can)))
     .map((id) => ({ id, title: t(`tab.${id}`) }));
 
+  // Календарь по умолчанию — полгода вперёд с сегодня (масштаб как был на 60 днях: 24px на день)
+  const CAL_DEFAULT_DAYS = 183;
+
   const state = {
     user: null,
     fleet: null,
     requests: [],
     tab: 'overview',
     filters: { q: '', type: 'all', status: 'all' },
-    calDays: 14,
+    calDays: CAL_DEFAULT_DAYS,
     // Календарь: с какого дня ('YYYY-MM-DD'; null — с сегодня), свои даты, занятость вне окна /fleet
     calStart: null,
     calCustom: false,
@@ -2648,7 +2651,6 @@
 
   /** День по Бангкоку: мс → 'YYYY-MM-DD' */
   const bkkDay = (ms) => new Date(ms + TZ_OFFSET_MS).toISOString().slice(0, 10);
-  const CAL_RANGES = [7, 14, 30, 60, 90];
   const CAL_MAX_DAYS = 366;
 
   /**
@@ -2682,12 +2684,11 @@
       });
   }
 
-  /** Полоса кнопок календаря: ◀ Сегодня ▶, длина, свои даты */
+  /** Полоса кнопок календаря: ◀ Сегодня ▶ (на длину окна; «Сегодня» — полгода с сегодня), свои даты */
   function calendarControls(start, days) {
     const lastDay = bkkDay(start + (days - 1) * DAY_MS);
     const year = (iso) => (iso.slice(0, 4) !== bkkDay(Date.now()).slice(0, 4) ? ` ${iso.slice(0, 4)}` : '');
     const from = bkkDay(start);
-    const ranges = CAL_RANGES.map((n) => `<button type="button" class="chip" data-days="${n}" aria-pressed="${days === n}">${esc(tn('n.days', n))}</button>`).join('');
     const custom = state.calCustom ? `
       <div class="cal-custom">
         <label>${esc(t('cal.from'))} <input type="date" data-cal-from value="${esc(from)}" /></label>
@@ -2698,9 +2699,9 @@
     return `
       <div class="chips cal-nav">
         <button type="button" class="chip" data-cal-shift="-1" aria-label="${esc(t('cal.prev'))}" title="${esc(t('cal.prev'))}">◀</button>
-        <button type="button" class="chip" data-cal-today aria-pressed="${!state.calStart}">${esc(t('cal.today'))}</button>
+        <button type="button" class="chip" data-cal-today aria-pressed="${!state.calStart && days === CAL_DEFAULT_DAYS}">${esc(t('cal.today'))}</button>
         <button type="button" class="chip" data-cal-shift="1" aria-label="${esc(t('cal.next'))}" title="${esc(t('cal.next'))}">▶</button>
-        <span class="cal-nav__sep"></span>${ranges}<span class="cal-nav__sep"></span>
+        <span class="cal-nav__sep"></span>
         <button type="button" class="chip" data-cal-custom aria-pressed="${state.calCustom}">📅 ${esc(t('cal.custom'))}</button>
       </div>${custom}
       <p class="cal-shown">${esc(t('cal.shown', { from: shortDate(from) + year(from), to: shortDate(lastDay) + year(lastDay) }))}</p>`;
@@ -2726,7 +2727,8 @@
       const weekday = local.getUTCDay();
       return { i, local, today: dayMs === today, weekend: weekday === 0 || weekday === 6 };
     });
-    const daysBg = dayCells.map((d) => `<div class="cal__day${d.weekend ? ' cal__day--weekend' : ''}" style="left:${d.i * dayWidth}px;width:${dayWidth}px"></div>`).join('');
+    // Колонки дней (выходные серым) — один слой под всеми строками: на полгода × весь парк не тысячи блоков
+    const daysBg = `<div class="cal__cols" style="width:${width}px">${dayCells.map((d) => `<div class="cal__day${d.weekend ? ' cal__day--weekend' : ''}" style="left:${d.i * dayWidth}px;width:${dayWidth}px"></div>`).join('')}</div>`;
     const now = Date.now();
     const nowIn = now >= start && now < end;
     const nowX = x(now);
@@ -2763,7 +2765,6 @@
         <div class="cal__row">
           <button type="button" class="cal__label" data-cal-car="${esc(car.plate)}" title="${esc(t('cal.openCar'))}"><b>${esc(carName(car))}</b><span class="muted">${esc(car.plate)}${car.parking ? ` · 🅿 ${esc(car.parking.name)}` : ''}</span></button>
           <div class="cal__track" style="width:${width}px">
-            ${daysBg}
             ${(segsOf ? segsOf(car) : []).filter((s) => Date.parse(s.to) > start && Date.parse(s.from) < end)
               // Из Автопроката — только то, чего нет в портале на те же дни (иначе две полосы друг на друге)
               .filter((s, _, all) => !s.ws || !all.some((o) => !o.ws && o.kind === s.kind && Date.parse(o.from) < Date.parse(s.to) && Date.parse(s.from) < Date.parse(o.to)))
@@ -2787,7 +2788,7 @@
       ${calendarControls(start, days)}
       ${loading}
       ${list.length ? `<div class="cal-wrap">${header}
-        <div class="cal" data-day-w="${dayWidth}" data-now-x="${nowIn ? Math.round(Math.max(0, nowX - 2 * dayWidth)) : -1}"><div class="cal__grid">${rows}</div></div>
+        <div class="cal" data-day-w="${dayWidth}" data-now-x="${nowIn ? Math.round(Math.max(0, nowX - 2 * dayWidth)) : -1}"><div class="cal__grid">${daysBg}${rows}</div></div>
         <div class="cal-hs" data-cal-hs aria-hidden="true"><div class="cal-hs__thumb"></div></div>
       </div>` : nothingFound()}
       <div class="legend">
@@ -3845,11 +3846,6 @@
         state.filters[chip.dataset.filter] = chip.dataset.value;
         return render();
       }
-      const range = event.target.closest('[data-days]');
-      if (range) {
-        state.calDays = Number(range.dataset.days);
-        return render();
-      }
       // Календарь: назад / вперёд на длину окна, «Сегодня», свои даты
       const calShift = event.target.closest('[data-cal-shift]');
       if (calShift) {
@@ -3873,6 +3869,8 @@
       }
       if (calNow || event.target.closest('[data-cal-today]')) {
         state.calStart = null;
+        state.calDays = CAL_DEFAULT_DAYS;
+        state.calCustom = false;
         state.calShownKey = null;
         return render();
       }
