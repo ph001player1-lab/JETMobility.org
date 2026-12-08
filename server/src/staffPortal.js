@@ -76,6 +76,7 @@ import { financeAiLog, financeAiIgnore, financeAiRetry } from './groupFinance.js
 import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored as finIgnore, finMessages, parsing as finParsing, moneyJournal, latestVault, reportDaysBetween } from './finbot.js';
 import { canCheck, checksBetween, checkedDaysOf, getCheck, setCheck, nextMonth, CheckError } from './finChecks.js';
 import { dayClose, closeDay, setMonthClose, closesBetween, getClose, CloseError } from './finClose.js';
+import { jobsRoute, jobsSave, jobsStage, jobsAssign, jobsComment, setStatusApplier, prepSettings, setPrepSettings, syncJobsSoon, JobError, PREP_TYPES } from './serviceJobs.js';
 import { dailyView, saveDaily, importDaily, sendDaily, DailyError, finSheetSettings, setFinSheet, checkFinSheet, postDayClosed } from './finDaily.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { careOf, careIntervals, setCareIntervals, serviceBook, addServiceRecord, deleteServiceRecord, importDocs, renewDoc, CareError, WORKS, DEFAULT_INTERVALS } from './vehicleCare.js';
@@ -698,6 +699,9 @@ async function fleetStatusApply(staff, body) {
   return { event: { id: event.id, kind: event.kind }, wa: wa.status, events: recentEvents(vehicle.plate) };
 }
 
+// Заявки механику: «в работе» → «в ремонте», «готово» → «свободна» — той же сменой статуса, что в «Парке»
+setStatusApplier(fleetStatusApply);
+
 /**
  * POST /api/staff/assistant/fix { id, action: confirm|cancel, edits?: { from, to, clientName, clientPhone, returnDate } } —
  * карточка «было → станет» от помощника: подтвердить (с правкой дат и клиента) или отменить.
@@ -1301,15 +1305,27 @@ async function fleetDocsImport(staff, req, res) {
   sendJson(res, 200, result);
 }
 
-/** GET/POST /api/staff/settings/care — интервалы ТО по типу техники */
+/** GET/POST /api/staff/settings/care — интервалы ТО по типу техники и «подготовка к выдаче» (админ и владелец) */
 async function careSettingsGet(staff, req, res) {
   needAny(staff, ['fleet.view']);
-  sendJson(res, 200, { intervals: careIntervals(), defaults: DEFAULT_INTERVALS, works: WORKS, canEdit: can(staff, 'access.admin') });
+  sendJson(res, 200, { intervals: careIntervals(), defaults: DEFAULT_INTERVALS, works: WORKS, prep: prepSettings(), prepTypes: PREP_TYPES, canEdit: isOwnerOrAdmin(staff) });
 }
 async function careSettingsPost(staff, req, res) {
-  if (!can(staff, 'access.admin')) throw new HttpError(403, 'admin_only');
+  if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'admin_only');
   const body = await readJson(req);
-  sendJson(res, 200, { intervals: careCall(() => setCareIntervals(body.intervals)) });
+  const intervals = body.intervals ? careCall(() => setCareIntervals(body.intervals)) : careIntervals();
+  let prep = prepSettings();
+  if (body.prep) {
+    try {
+      prep = setPrepSettings(body.prep);
+    } catch (err) {
+      if (err instanceof JobError) throw new HttpError(400, err.code);
+      throw err;
+    }
+    console.log(`Service prep settings by ${staff.email}: ${JSON.stringify({ ...prep, text: undefined })}`);
+    syncJobsSoon(Date.now(), true);
+  }
+  sendJson(res, 200, { intervals, prep });
 }
 
 /* ----------------------------------------------------- Вкладка «Финансы» */
@@ -1540,6 +1556,12 @@ const ROUTES = {
   'POST /api/staff/tasks/archive': signedIn(tasksArchive),
   'POST /api/staff/tasks/delete': signedIn(tasksDelete),
   'GET /api/staff/settings/tasks': signedIn(tasksNotifyRoute),
+  // «🔧 Сервис» — заявки механику (ТО, ремонт, подготовка к выдаче, от сотрудников)
+  'GET /api/staff/service': signedIn(jobsRoute),
+  'POST /api/staff/service/save': signedIn(jobsSave),
+  'POST /api/staff/service/stage': signedIn(jobsStage),
+  'POST /api/staff/service/assign': signedIn(jobsAssign),
+  'POST /api/staff/service/comment': signedIn(jobsComment),
   // «Помощник» — помощник сотрудников (в рамках роли)
   'GET /api/staff/assistant': signedIn(assistantRoute),
   'POST /api/staff/assistant/ask': signedIn(assistantAsk),

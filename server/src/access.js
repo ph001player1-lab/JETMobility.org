@@ -26,6 +26,8 @@ export const SECTIONS = [
   { id: 'fleet', levels: ['edit', 'view', 'none'] },
   { id: 'calendar', levels: ['view', 'none'] },
   { id: 'requests', levels: ['view', 'none'] },
+  // «🔧 Сервис» — заявки механику: меняет — ведёт по этапам (механик, владелец); смотрит — видит, ставит заявки, пишет комментарии
+  { id: 'service', levels: ['edit', 'view', 'none'] },
   { id: 'journal', levels: ['edit', 'view', 'none'] },
   { id: 'clients', levels: ['view', 'none'] },
   { id: 'timesheet', levels: ['view', 'none'] },
@@ -200,6 +202,19 @@ if (db.getSetting('access_op_sections') !== '1') {
     q.updateRole.run(role.name, JSON.stringify(next), now(), role.id);
   }
   db.setSetting('access_op_sections', '1');
+}
+
+// Раздел «🔧 Сервис» появился позже: один раз — владельцу и работнику сервиса «меняет» (и ролям, где
+// «＋ Операция: сервис»), менеджеру «смотрит» (видит заявки механику и ставит их). Дальше — «Доступы»
+if (db.getSetting('access_service_section') !== '1') {
+  for (const role of q.roles.all()) {
+    const perms = JSON.parse(role.perms || '{}');
+    if (perms.service) continue;
+    const level = role.id === 'owner' || role.id === 'service' || (perms.op_service === 'edit' && role.id !== 'manager') ? 'edit'
+      : role.id === 'manager' ? 'view' : 'none';
+    q.updateRole.run(role.name, JSON.stringify({ ...perms, service: level }), now(), role.id);
+  }
+  db.setSetting('access_service_section', '1');
 }
 
 /** Уровни роли по всем разделам (неизвестное и недопустимое — «нет доступа»,

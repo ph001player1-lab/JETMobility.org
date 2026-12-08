@@ -1405,6 +1405,50 @@ function finDailyWa(db) {
   db.exec("UPDATE fin_daily SET sheet_status = 'pending', sheet_error = NULL WHERE sheet_status = 'ok'");
 }
 
+/**
+ * Миграция 22: заявки механику — вкладка «🔧 Сервис» (serviceJobs.js). Внешние ставит портал
+ * (ТО, ремонт, подготовка к выдаче; auto_key — чтобы не ставить дважды), внутренние — сотрудники.
+ * Этапы: new → accepted → work → parts → done | lost. История и комментарии — service_job_notes
+ */
+function serviceJobs(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS service_jobs (
+      id               INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind             TEXT NOT NULL,
+      auto_key         TEXT,
+      vehicle_id       INTEGER,
+      plate            TEXT,
+      title            TEXT,
+      details          TEXT,
+      info             TEXT,
+      due              TEXT,
+      priority         TEXT NOT NULL DEFAULT 'normal',
+      stage            TEXT NOT NULL DEFAULT 'new',
+      stage_at         TEXT NOT NULL,
+      stage_by         TEXT,
+      assignee_email   TEXT,
+      assignee_name    TEXT,
+      created_at       TEXT NOT NULL,
+      created_by_email TEXT,
+      created_by_name  TEXT,
+      updated_at       TEXT NOT NULL,
+      repair_set       INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS service_jobs_auto ON service_jobs (auto_key) WHERE auto_key IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS service_jobs_stage ON service_jobs (stage, updated_at);
+    CREATE TABLE IF NOT EXISTS service_job_notes (
+      id       INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_id   INTEGER NOT NULL,
+      at       TEXT NOT NULL,
+      by_email TEXT,
+      by_name  TEXT,
+      kind     TEXT NOT NULL,
+      text     TEXT
+    );
+    CREATE INDEX IF NOT EXISTS service_job_notes_job ON service_job_notes (job_id, id);
+  `);
+}
+
 export const MIGRATIONS = [
   { version: 1, name: 'схема на декабрь 2026', up: schema2026 },
   { version: 2, name: 'индексы по времени для игры', up: gameTimeIndexes },
@@ -1426,7 +1470,8 @@ export const MIGRATIONS = [
   { version: 18, name: 'закрытие дня бухгалтера', up: finClose },
   { version: 19, name: 'Daily Report бухгалтера в портале', up: finDaily },
   { version: 20, name: 'налог и ОСАГО техники, сервисная книжка', up: vehicleCare },
-  { version: 21, name: 'Daily Report: отправка в WhatsApp, дата в Google числом', up: finDailyWa }
+  { version: 21, name: 'Daily Report: отправка в WhatsApp, дата в Google числом', up: finDailyWa },
+  { version: 22, name: 'заявки механику (вкладка «Сервис»)', up: serviceJobs }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

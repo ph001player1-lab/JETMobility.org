@@ -44,6 +44,7 @@ import { startGroupFinance } from './groupFinance.js';
 import { startFinBot } from './finbot.js';
 import { startFinDaily } from './finDaily.js';
 import { startVehicleCare } from './vehicleCare.js';
+import { startServiceJobs } from './serviceJobs.js';
 import { startReminders } from './botReminders.js';
 import { startPush } from './push.js';
 import { startOneOffFixes } from './oneOffFixes.js';
@@ -198,6 +199,7 @@ server.listen(config.port, () => {
   startFinBot();
   startFinDaily();
   startVehicleCare();
+  startServiceJobs();
   startReminders();
   startPush();
   startOneOffFixes();

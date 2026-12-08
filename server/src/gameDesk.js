@@ -28,6 +28,7 @@ import { listVehicles } from './fleetStore.js';
 import { isSold } from './sold.js';
 import { dealContext, dealOf, isMine } from './requestDeals.js';
 import { tasksFor } from './internalRequests.js';
+import { jobsCrm, syncJobsSoon, canSeeJobs } from './serviceJobs.js';
 import { collectProblems, workingMinutes, checkWaiting } from './dashboard.js';
 import { moneyJournal } from './finbot.js';
 import { marketingReport, allSources } from './marketing.js';
@@ -481,6 +482,9 @@ async function serviceDesk(staff, ctx) {
   }).filter((v) => (v.kmLeft !== null && v.kmLeft <= SERVICE_KM) || (v.date && v.date <= soonDate))
     .sort((a, b) => (a.kmLeft ?? 1e9) - (b.kmLeft ?? 1e9)).slice(0, 6);
   const plan = todayPlan(cars, now, false);
+  // Мини-CRM механика: заявки «🔧 Сервис» по этапам (как заявки у менеджера)
+  await safe('jobsSync', () => syncJobsSoon(now));
+  const crm = await safe('jobs', () => jobsCrm(staff, { viewAs: ctx.viewAs, now }));
   return {
     inbox: [
       ...repairs.filter((r) => r.needs).slice(0, 3).map((r) => ({ kind: 'repair', ...r })),
@@ -488,7 +492,7 @@ async function serviceDesk(staff, ctx) {
       ...soonItems(plan.filter((x) => x.kind === 'return'), now),
       ...maintenance.filter((m) => m.kmLeft !== null && m.kmLeft <= 0).slice(0, 2).map((m) => ({ kind: 'error', level: 'warning', code: 'service_due', ...m }))
     ],
-    panel: { kind: 'service', repairs, maintenance, returns: plan.filter((x) => x.kind === 'return').slice(0, 6) },
+    panel: { kind: 'service', repairs, maintenance, returns: plan.filter((x) => x.kind === 'return').slice(0, 6), jobs: crm, canOpen: canSeeJobs(staff) },
     gauges: [
       { k: 'onLine', v: cars.filter((c) => c.status !== 'service').length, of: cars.length },
       { k: 'inRepair', v: cars.filter((c) => c.status === 'service').length },
