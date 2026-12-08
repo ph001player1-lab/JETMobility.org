@@ -3242,6 +3242,12 @@ body.gm-incity .as-dockbar { display: none; }
 .fin-dr__line { display: grid; grid-template-columns: minmax(0, 1fr) 70px 84px 28px; gap: 4px; align-items: center; padding-bottom: 4px; border-bottom: 1px dashed var(--line); }
 .fin-dr__line .fin-dr__text { grid-column: 1 / -1; }
 .fin-dr__line .fin-dr__amt { max-width: none; }
+/* Строка из операции «＋»: 🔗 в начале текста, сумма и способ — только из операции */
+.fin-dr__line.is-op { position: relative; }
+.fin-dr__op { position: absolute; left: 7px; top: 8px; font-size: 13px; cursor: help; }
+.fin-dr__line.is-op .fin-dr__text { padding-left: 27px; }
+.fin-dr__line.is-op select:disabled, .fin-dr__line.is-op input:disabled { opacity: 1; background: var(--bg); color: var(--text); }
+.fin-dr__auto .btn { margin: 4px 6px 0 0; }
 .fin-dr__line .search, .fin-dr__gtitle .search, .fin-dr__safe-row .search, .fin-dr__acc .search { min-height: 34px; padding: 5px 8px; font-size: 14px; }
 .fin-dr__amt { text-align: right; width: 100%; max-width: 130px; }
 .fin-dr__vault .fin-dr__amt, .fin-dr__acc .fin-dr__amt { width: 130px; }

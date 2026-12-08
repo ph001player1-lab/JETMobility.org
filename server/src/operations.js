@@ -369,8 +369,10 @@ async function proposalFor(r, kind, count, staff, lang, subject = {}) {
   out.fields.income = {
     amount: String(r.income?.amount || '').replace(/[^\d.]/g, ''), currency: /^[A-Z]{3}$/.test(String(r.income?.currency || '')) ? r.income.currency : 'THB',
     category: INCOME_CATEGORIES.includes(r.income?.category) ? r.income.category : '', method: PAY_METHODS.includes(r.income?.method) ? r.income.method : '',
-    payer: text(r.income?.payer, 80), note: text(r.income?.note, 300)
+    payer: text(r.income?.payer, 80), note: text(r.income?.note, 300), date: todayIso()
   };
+  // Возврат залога отдельно от возврата техники — тоже с датой (внесли на следующий день)
+  out.fields.refundDate = todayIso();
   out.fields.payee = text(r.payout?.payee, 80);
   // Бронь: даты, клиент, предоплата
   const iso = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? v : '');
@@ -565,6 +567,9 @@ const careCall = (fn) => {
   }
 };
 
+/** Дата денег из формы: YYYY-MM-DD не позже сегодня, иначе сегодня */
+const moneyDate = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && v <= todayIso() ? v : todayIso());
+
 /** Расход: в базу (бат по курсу), чек — файлом; в группу бухгалтера (или рабочую) — строкой «Expense:» с меткой портала */
 async function addExpense(e, staff, receipt = null) {
   const amount = num(e.amount);
@@ -755,14 +760,18 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     const contract = inc.contractId || f.contractId ? contractById(inc.contractId || f.contractId) : null;
     const vehicle = inc.vehicleId || f.vehicleId ? getVehicle(inc.vehicleId || f.vehicleId) : null;
     const refund = kind === 'deposit_refund';
+    // Дата денег: прошлый день — полдень того дня по Бангкоку (как у расходов), будущее — нельзя
+    const date = moneyDate(refund ? f.refundDate : inc.date);
     const m = addCashMove({
+      at: date === today ? undefined : `${date}T05:00:00.000Z`,
       dir: refund ? 'out' : 'in', kind, category: refund ? 'deposit' : (INCOME_CATEGORIES.includes(inc.category) ? inc.category : 'other'),
       amount: refund ? f.refundAmount : inc.amount, currency: refund ? 'THB' : inc.currency, method: refund ? f.refundPay : inc.method,
       vehicleId: vehicle?.id, contractId: contract?.id, party: refund ? contract?.data.renter?.name : inc.payer, note: refund ? (money(f.deductions).map((d) => `${d.text} ${d.thb || ''}`).join('; ') || f.note) : inc.note
     }, staff);
     done.push({ type: 'money', dir: refund ? 'out' : 'in', kind, thb: m.thb });
     const head = refund ? 'Deposit returned' : 'Payment';
-    const what = [`${head}: ${moneyText(m.amount, m.currency)}`, !refund ? (inc.category || 'other') : null, contract?.number || null, vehicle ? `#${vehicle.plate}` : null].filter(Boolean).join(' — ')
+    const what = [`${head}: ${moneyText(m.amount, m.currency)}`, !refund ? (inc.category || 'other') : null, contract?.number || null, vehicle ? `#${vehicle.plate}` : null,
+      date === today ? null : `for ${date.slice(8, 10)}.${date.slice(5, 7)}`].filter(Boolean).join(' — ')
       + ((refund ? f.refundPay : inc.method) ? ` (${PAY_EN[refund ? f.refundPay : inc.method]})` : '');
     const wa = await postMoneyEvent([what, text(refund ? f.note : inc.note, 200) || null, `[portal money #${m.id} · ${staff.name || staff.email}]`].filter(Boolean).join('\n'), all);
     done[done.length - 1].wa = wa.status;

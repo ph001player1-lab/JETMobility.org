@@ -48,7 +48,8 @@ export function methodFromText(s) {
 }
 
 /**
- * Деньги в кассу портала: dir in|out; бат — по курсу. Возвращает { id, thb, amount, currency }.
+ * Деньги в кассу портала: dir in|out; бат — по курсу; m.at — время (ISO), если не сейчас.
+ * Возвращает { id, thb, amount, currency }.
  * Операцию берёт из выполняемой «＋ Операция» (или m.opId), событие выдачи — m.eventId.
  */
 export function addCashMove(m, staff) {
@@ -57,7 +58,9 @@ export function addCashMove(m, staff) {
   const currency = /^[A-Z]{3}$/.test(String(m.currency || '')) ? m.currency : 'THB';
   const thb = thbOf(amount, currency);
   const vehicle = m.vehicleId ? getVehicle(m.vehicleId) : null;
-  const id = Number(q.add.run(new Date().toISOString(), m.dir, m.kind, m.category, amount, currency, thb,
+  // Время записи — сейчас; деньги за прошлый день («＋ Операция» с датой) — полдень того дня
+  const at = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(String(m.at || '')) ? m.at : new Date().toISOString();
+  const id = Number(q.add.run(at, m.dir, m.kind, m.category, amount, currency, thb,
     PAY_METHODS.includes(m.method) ? m.method : null, vehicle?.plate || m.plate || null, vehicle?.id || null, Number(m.contractId) || null,
     text(m.party, 80) || null, text(m.note, 300) || null, staff.email, staff.name || staff.email,
     Number(m.opId) || currentOpId(), Number(m.eventId) || null).lastInsertRowid);

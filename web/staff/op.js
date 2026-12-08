@@ -451,9 +451,12 @@
         <div class="dc-grid">${fld(t('op.paidNow'), inp('paid', f.paid, 'inputmode="numeric" placeholder="฿"'))}${fld(t('op.method'), paySel('payMethod', f.payMethod))}</div>`;
     }
 
+    // Сегодня по Бангкоку (YYYY-MM-DD)
+    const bkkToday = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+
     /** Бронь: даты и предоплата (техника и клиент — в шаге «С кем») */
     function bookingHtml(p, f) {
-      const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+      const today = bkkToday();
       return `<div class="dc-grid">
           ${fld(t('op.bookFrom'), inp('bookFrom', f.bookFrom, `type="date" min="${today}"`, unsure('from')))}
           ${fld(t('op.bookTo'), inp('bookTo', f.bookTo, `type="date" min="${today}"`, unsure('to')))}
@@ -541,6 +544,7 @@
           ${fld(t('op.currency'), `<select class="search" data-op-f="income.currency">${CURRENCIES.map((c) => `<option${(i.currency || 'THB') === c ? ' selected' : ''}>${c}</option>`).join('')}</select>`)}
           ${fld(t('op.category'), `<select class="search" data-op-f="income.category"><option value="">—</option>${INCOME_CATEGORIES.map((c) => `<option value="${c}"${i.category === c ? ' selected' : ''}>${esc(t(`op.inc.${c}`))}</option>`).join('')}</select>`)}
           ${fld(t('op.method'), paySel('income.method', i.method))}
+          ${fld(t('op.date'), inp('income.date', i.date || bkkToday(), `type="date" max="${bkkToday()}"`))}
           ${fld(t('op.payer'), inp('income.payer', i.payer))}
           ${fld(t('op.what'), inp('income.note', i.note), 'dc-wide')}
         </div>`;
@@ -549,6 +553,7 @@
     /** Возврат залога отдельно от возврата техники */
     function refundHtml(p, f) {
       return `${refundFields(f)}
+        <div class="dc-grid">${fld(t('op.date'), inp('refundDate', f.refundDate || bkkToday(), `type="date" max="${bkkToday()}"`))}</div>
         <div class="op-sub"><b>${esc(t('op.deductions'))}</b>${moneyRows('deductions', f.deductions, t('op.deduction'))}</div>
         ${fld(t('op.what'), inp('note', f.note))}`;
     }
@@ -603,6 +608,7 @@
           ${staffPay ? '' : fld(t('op.vendor'), inp('expense.vendor', e.vendor))}
           ${staffSel}${noVehicle}
           ${fld(t('op.what'), inp('expense.note', e.note), 'dc-wide')}
+          ${cat === 'other' ? `<p class="muted jr-small dc-wide">ℹ️ ${esc(t('op.otherDepositTip'))}</p>` : ''}
           ${receiptSel(f)}
         </div>`;
     }

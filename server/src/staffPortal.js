@@ -1112,12 +1112,13 @@ function dailyCall(fn) {
   }
 }
 
-/** GET /api/staff/finance/daily?day= — отчёт дня (или заготовка), итоги, подсказки из портала, статус Google */
+/** GET /api/staff/finance/daily?day=&pull= — отчёт дня (или заготовка) с операциями бухгалтера, итоги, подсказки из портала, статус Google */
 async function finDailyGet(staff, req, res, url) {
   needAny(staff, ['finance.view']);
   const today = todayIso();
   const day = isDayStr(url.searchParams.get('day')) && url.searchParams.get('day') <= today ? url.searchParams.get('day') : today;
-  sendJson(res, 200, dailyCall(() => dailyView(day, staff)));
+  // pull=1 — подтянуть операции бухгалтера в старый сохранённый отчёт (на экране, до «Сохранить»)
+  sendJson(res, 200, dailyCall(() => dailyView(day, staff, Date.now(), { pull: url.searchParams.get('pull') === '1' })));
 }
 
 /** POST /api/staff/finance/daily { day, report } — сохранить отчёт дня (в «Закрытие дня» и в Google) */

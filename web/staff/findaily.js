@@ -5,6 +5,8 @@
  * Заголовки — по-английски, как в её файле, на любом языке портала.
  * В кассу идут только наличные баты; валюта и переводы — отдельно.
  * Подсказки из портала — добавить одной кнопкой; её прошлые отчёты — из Excel.
+ * Её операции «＋» встают сами — строки с 🔗: сумму, валюту и способ меняют в самой
+ * операции; убранная строка операции не возвращается (skip).
  * Бухгалтеру блок открыт, владельцу и админу — свёрнут (можно открыть).
  * На телефоне колонки — вкладками.
  */
@@ -61,16 +63,20 @@
 
     /* ------------------------------------------------------------ Данные */
 
-    async function load(day) {
+    async function load(day, { pull = false } = {}) {
       const want = day || st.day || bkk(Date.now());
       const seq = ++st.seq;
       st.loading = true;
       try {
-        const data = await api(`/finance/daily?day=${want}`);
+        const data = await api(`/finance/daily?day=${want}${pull ? '&pull=1' : ''}`);
         if (seq !== st.seq) return;
         st.data = data;
         st.day = data.day;
-        if (!st.dirty[data.day]) st.drafts[data.day] = toDraft(data.report);
+        if (!st.dirty[data.day] || pull) {
+          st.drafts[data.day] = toDraft(data.report);
+          // Операции поменялись после сохранения (или подтянули их) — отчёт надо сохранить
+          if ((data.autoChanged || pull) && data.canEdit && !data.monthClosed) st.dirty[data.day] = true;
+        }
         st.failed = false;
       } catch {
         if (seq === st.seq) st.failed = true;
@@ -81,21 +87,23 @@
 
     // Черновик: суммы строкой (как ввели), чтобы «1,000» и пустое не терялись при перерисовке
     const toDraft = (r) => ({
+      auto: Boolean(r.auto), skip: [...(r.skip || [])],
       vault: r.vault ? String(r.vault) : '',
       income: r.income.map(groupDraft), returned: r.returned.map(groupDraft), expenses: r.expenses.map(groupDraft),
       safe: Object.entries(r.safe || {}).map(([c, v]) => ({ currency: c, amount: String(v) })),
       account: r.account === null || r.account === undefined ? '' : String(r.account)
     });
-    const groupDraft = (g) => ({ title: g.title, lines: g.lines.map((l) => ({ text: l.text, amount: l.amount === null ? '' : String(l.amount), currency: l.currency, method: l.method })) });
+    const groupDraft = (g) => ({ title: g.title, lines: g.lines.map((l) => ({ text: l.text, amount: l.amount === null ? '' : String(l.amount), currency: l.currency, method: l.method, ...(l.ref ? { ref: l.ref } : {}) })) });
     const emptyLine = () => ({ text: '', amount: '', currency: 'THB', method: 'cash' });
 
     /** Черновик → отчёт для сервера и для итогов (суммы числами, пустые строки убраны) */
     function report(d) {
-      const groups = (list) => list.map((g) => ({ title: g.title.trim(), lines: g.lines.map((l) => ({ text: l.text.trim(), amount: amountOf(l.amount), currency: l.currency, method: l.method }))
+      const groups = (list) => list.map((g) => ({ title: g.title.trim(), lines: g.lines.map((l) => ({ text: l.text.trim(), amount: amountOf(l.amount), currency: l.currency, method: l.method, ...(l.ref ? { ref: l.ref } : {}) }))
         .filter((l) => l.text || l.amount !== null) })).filter((g) => g.title || g.lines.length);
       const safe = {};
       for (const s of d.safe) { const n = amountOf(s.amount); if (n) safe[s.currency] = (safe[s.currency] || 0) + n; }
-      return { vault: amountOf(d.vault) || 0, income: groups(d.income), returned: groups(d.returned), expenses: groups(d.expenses), safe, account: amountOf(d.account) };
+      return { vault: amountOf(d.vault) || 0, income: groups(d.income), returned: groups(d.returned), expenses: groups(d.expenses), safe, account: amountOf(d.account),
+        ...(d.auto ? { auto: true } : {}), ...(d.skip?.length ? { skip: d.skip } : {}) };
     }
 
     function totals(r) {
@@ -157,6 +165,7 @@
         <div class="fin-dr__vault"><label><b>Vault</b> <input class="search fin-dr__amt" inputmode="decimal" value="${esc(d.vault)}" data-dr-f="vault"${dis}> THB</label>
           <span class="muted jr-small">${dmy(day)}</span> <span data-dr-vaultwarn>${vaultWarn}</span></div>
         ${ro && st.data.monthClosed ? `<p class="note">🔒 ${trRu('Месяц закрыт — отчёт только для просмотра.')}</p>` : ''}
+        ${autoHtml(ro)}
         ${tabs}
         <div class="fin-dr__cols">${cols}</div>
         <div class="fin-dr__sum" data-dr-totals>${totalsHtml(t)}</div>
@@ -179,19 +188,40 @@
 
     function groupHtml(c, g, gi, dis) {
       const lineList = c === 'expenses' ? 'dr-veh' : `dr-w-${c}`;
-      const lines = g.lines.map((l, li) => `<div class="fin-dr__line">
+      // Строка из операции «＋» (🔗): сумма, валюта и способ — из операции, менять там
+      const lines = g.lines.map((l, li) => {
+        const fixed = l.ref ? ' disabled' : dis;
+        return `<div class="fin-dr__line${l.ref ? ' is-op' : ''}">
+          ${l.ref ? `<span class="fin-dr__op" title="${esc(trRu('Из операции «＋». Сумму, валюту и способ меняют в «Операциях» — строка обновится сама.'))}">🔗</span>` : ''}
           <input class="search fin-dr__text" value="${esc(l.text)}" list="${lineList}" data-dr-f="${c}:${gi}:${li}:text" placeholder="${c === 'expenses' ? trRu('Машина или что оплатили') : 'Rent, Deposit…'}"${dis}>
-          <input class="search fin-dr__amt" inputmode="decimal" value="${esc(l.amount)}" data-dr-f="${c}:${gi}:${li}:amount" placeholder="—" aria-label="${trRu('Сумма')}"${dis}>
-          <select class="search fin-dr__cur" data-dr-f="${c}:${gi}:${li}:currency" aria-label="${trRu('Валюта')}"${dis}>${(st.data.currencies || ['THB']).map((x) => `<option${x === l.currency ? ' selected' : ''}>${x}</option>`).join('')}</select>
-          <select class="search fin-dr__how" data-dr-f="${c}:${gi}:${li}:method" aria-label="${trRu('Как')}"${dis}><option value="cash"${l.method === 'cash' ? ' selected' : ''}>${trRu('нал.')}</option><option value="transfer"${l.method === 'transfer' ? ' selected' : ''}>${trRu('перевод')}</option></select>
+          <input class="search fin-dr__amt" inputmode="decimal" value="${esc(l.amount)}" data-dr-f="${c}:${gi}:${li}:amount" placeholder="—" aria-label="${trRu('Сумма')}"${fixed}>
+          <select class="search fin-dr__cur" data-dr-f="${c}:${gi}:${li}:currency" aria-label="${trRu('Валюта')}"${fixed}>${(st.data.currencies || ['THB']).map((x) => `<option${x === l.currency ? ' selected' : ''}>${x}</option>`).join('')}</select>
+          <select class="search fin-dr__how" data-dr-f="${c}:${gi}:${li}:method" aria-label="${trRu('Как')}"${fixed}><option value="cash"${l.method === 'cash' ? ' selected' : ''}>${trRu('нал.')}</option><option value="transfer"${l.method === 'transfer' ? ' selected' : ''}>${trRu('перевод')}</option></select>
           ${dis ? '' : `<button type="button" class="icon-btn icon-btn--plain" data-dr-delline="${c}:${gi}:${li}" aria-label="${trRu('Убрать строку')}">✕</button>`}
-        </div>`).join('');
+        </div>`;
+      }).join('');
       return `<div class="fin-dr__grp">
           <div class="fin-dr__gtitle"><input class="search" value="${esc(g.title)}" list="${c === 'expenses' ? 'dr-cat' : 'dr-veh'}" data-dr-f="${c}:${gi}:title" placeholder="${c === 'expenses' ? 'Fuel, Taxi, Workshop…' : trRu('Машина (номер)')}"${dis}>
             ${dis ? '' : `<button type="button" class="icon-btn icon-btn--plain" data-dr-delgroup="${c}:${gi}" aria-label="${trRu('Убрать блок')}">✕</button>`}</div>
           ${lines}
           ${dis ? '' : `<button type="button" class="link jr-small" data-dr-addline="${c}:${gi}">＋ ${trRu('строка')}</button>`}
         </div>`;
+    }
+
+    /** Плашка про операции «＋»: сколько строк встало само, изменились ли, кнопка для старого отчёта */
+    function autoHtml(ro) {
+      const d = st.data;
+      if (d.auto) {
+        const n = COLS.reduce((k, [c]) => k + draft()[c].reduce((m, g) => m + g.lines.filter((l) => l.ref).length, 0), 0);
+        if (!n && !d.autoChanged) return '';
+        return `<p class="note fin-dr__auto">🔗 ${trRu('Операции бухгалтера из «＋» встают в отчёт сами')}: <b>${n}</b> ${trRu('стр.')}
+          ${trRu('Сумму меняют в «Операциях» — строка обновится; отмена операции уберёт строку.')}
+          ${d.autoChanged && !ro ? `<br><b>${trRu('Операции изменились после сохранения — проверьте и сохраните отчёт.')}</b>` : ''}</p>`;
+      }
+      if (!d.autoPending || ro) return '';
+      return `<p class="note fin-dr__auto">🔗 ${trRu('Операций бухгалтера из «＋» нет в этом отчёте')}: <b>${d.autoPending}</b>.
+          <button type="button" class="btn btn--small" data-dr-pull${st.loading ? ' disabled' : ''}>🔗 ${trRu('Подтянуть мои операции')}</button>
+          <span class="muted jr-small">${trRu('Строки с той же суммой в том же блоке не задвоятся.')}</span></p>`;
     }
 
     function totalsHtml(t) {
@@ -411,7 +441,9 @@
       const delLine = el.closest('[data-dr-delline]');
       if (delLine) {
         const [c, gi, li] = delLine.dataset.drDelline.split(':').map((x, i) => (i ? Number(x) : x));
-        draft()[c][gi].lines.splice(li, 1);
+        const [gone] = draft()[c][gi].lines.splice(li, 1);
+        // Убрали строку операции — больше сама не встанет
+        if (gone?.ref) draft().skip.push(gone.ref);
         st.dirty[st.day] = true;
         ctx.rerender();
         return true;
@@ -422,6 +454,7 @@
         const g = draft()[c][Number(gi)];
         if (g.lines.some((l) => l.text || l.amount) && !window.confirm(`${trRu('Убрать блок')} «${g.title || '—'}» ${trRu('со всеми строками?')}`)) return true;
         draft()[c].splice(Number(gi), 1);
+        for (const l of g.lines) if (l.ref) draft().skip.push(l.ref);
         st.dirty[st.day] = true;
         ctx.rerender();
         return true;
@@ -450,6 +483,12 @@
         return true;
       }
       if (el.closest('[data-dr-sugbox] > summary')) { st.sugOpen = !st.sugOpen; return false; }
+      if (el.closest('[data-dr-pull]')) {
+        if (st.dirty[st.day] && !window.confirm(trRu('Несохранённые правки за этот день пропадут. Подтянуть операции?'))) return true;
+        st.msg = null;
+        load(st.day, { pull: true });
+        return true;
+      }
       if (el.closest('[data-dr-save]')) { save(); return true; }
       if (el.closest('[data-dr-wa]')) { sendWa(); return true; }
       return false;

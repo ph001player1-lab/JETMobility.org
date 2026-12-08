@@ -19,6 +19,9 @@
  *     та же раскладка A–I, суммы формулами (портал → Google, в одну сторону);
  *   — подсказки из портала (отчёты группы, «＋ Операция», расходы) — добавить
  *     одной кнопкой.
+ * Её собственные операции «＋» (расходы, приход, возврат залога) встают в отчёт
+ * сами — строками с меткой 🔗 (ref): правка или отмена операции меняет строку,
+ * пока день и месяц не закрыты; что она убрала из отчёта (skip) — не возвращается.
  * Её прошлые отчёты (.xlsx, лист на день) загружаются в портал и в Google.
  * При закрытии дня бот пишет итог дня в группу бухгалтера (за неё).
  *
@@ -31,7 +34,6 @@ import { canCheck, isDayKey } from './finChecks.js';
 import { getClose } from './finClose.js';
 import { putPortalReport, hasGroupReport, reportOfDay } from './finbot.js';
 import { currentRates, moneyOf, moneyRowsBetween, cashNotesAt } from './finance.js';
-import { portalExpensesBetween } from './operations.js';
 import { listVehicles } from './fleetStore.js';
 import { postMoneyEvent } from './wabot.js';
 import { sheetsCall, robotEmail, SheetsError } from './google/sheets.js';
@@ -74,6 +76,10 @@ const q = () => Q || (Q = {
   sheet: db.raw.prepare('UPDATE fin_daily SET sheet_status = ?, sheet_at = ?, sheet_error = ? WHERE day = ?'),
   wa: db.raw.prepare('UPDATE fin_daily SET wa_status = ?, wa_at = ?, wa_by = ? WHERE day = ?'),
   toWrite: db.raw.prepare("SELECT day FROM fin_daily WHERE sheet_status IN ('pending', 'error') ORDER BY day"),
+  dayExpenses: db.raw.prepare('SELECT * FROM expenses WHERE deleted_at IS NULL AND date = ? ORDER BY id'),
+  dayMoves: db.raw.prepare('SELECT * FROM cash_moves WHERE deleted_at IS NULL AND at >= ? AND at < ? ORDER BY at, id'),
+  // Бухгалтер — роль «Финансист» (и та, кого уже отключили: её прошлые операции остаются её)
+  finance: db.raw.prepare("SELECT lower(email) AS email FROM access_staff WHERE role_id = 'finance' AND email IS NOT NULL AND email != ''"),
   notOk: db.raw.prepare("UPDATE fin_daily SET sheet_status = 'pending', sheet_error = NULL WHERE sheet_status IS NULL OR sheet_status != 'ok'")
 });
 
@@ -86,13 +92,19 @@ function amountOf(v) {
   return round2(n);
 }
 
+// Строка из её операции: «x12» — расход #12, «m34» — деньги портала #34
+const REF_RE = /^[xm]\d{1,9}$/;
+const MAX_SKIP = 500;
+
 function cleanLine(l) {
-  return {
+  const line = {
     text: cleanText(l?.text, 200),
     amount: amountOf(l?.amount),
     currency: CURRENCIES.includes(l?.currency) ? l.currency : 'THB',
     method: l?.method === 'transfer' ? 'transfer' : 'cash'
   };
+  if (REF_RE.test(String(l?.ref || ''))) line.ref = l.ref;
+  return line;
 }
 
 /** Отчёт от экрана или импорта → чистый: { vault, income, returned, expenses: [{ title, lines }], safe: { USD: … }, account } */
@@ -115,6 +127,10 @@ export function cleanReport(raw) {
     if (n) out.safe[c] = n;
   }
   out.account = amountOf(r.account);
+  // Её операции встают сами (auto); убранные ею строки операций (skip) — не возвращаются
+  if (r.auto === true) out.auto = true;
+  const skip = Array.isArray(r.skip) ? [...new Set(r.skip.map(String).filter((x) => REF_RE.test(x)))].slice(-MAX_SKIP) : [];
+  if (skip.length) out.skip = skip;
   return out;
 }
 
@@ -255,6 +271,11 @@ function blankFor(prev) {
 const INCOME_KEYS = [['extension', 'Extension'], ['delivery', 'Delivery'], ['pickup_fee', 'Pickup'], ['helmet_fee', 'Helmet'], ['box', 'Box'],
   ['child_seat', 'Child seat'], ['overtime', 'Overtime'], ['fuel_fee', 'Fuel']];
 const REVENUE_KINDS = new Set(['issue', 'extension', 'payment', 'changed']);
+// Деньги портала — словом строки, как она пишет
+const MOVE_WORD = { booking: 'Booking received', extension: 'Extension', booking_refund: 'Refund', deposit_refund: 'Deposit' };
+const CAT_WORD = { rent: 'Rent', deposit: 'Deposit', extras: 'Extras', damage: 'Damage', other: 'Other' };
+// Расход «Другое» с этим словом — возврат залога: в Returned
+const DEPOSIT_RE = /deposit|залог|มัดจำ/i;
 
 function vehicleLabels() {
   const map = new Map();
@@ -266,18 +287,141 @@ function vehicleLabels() {
   return map;
 }
 
+const labelOf = (labels) => (plate, model) => labels.get(digits(plate)) || (plate ? `${model || ''} (${digits(plate) || plate})`.trim() : '');
+const short = (s, max = 80) => cleanText(s, max);
+// Валюта — как платили (если её нет в отчёте — баты по курсу); карта и перевод — не касса
+function moneyOfRow(r) {
+  const own = CURRENCIES.includes(r.currency);
+  return { amount: round2(own ? r.amount : r.thb), currency: own ? r.currency : 'THB', method: r.method === 'transfer' || r.method === 'card' ? 'transfer' : 'cash' };
+}
+
+/** Расход портала → строка отчёта: статья — заголовок, машина (или кому) и заметка — текст */
+function expenseItem(x, label) {
+  const veh = x.plate ? label(x.plate) : '';
+  const money = moneyOfRow(x);
+  if (x.category === 'other' && DEPOSIT_RE.test(`${x.vendor || ''} ${x.note || ''}`)) {
+    const title = veh || short(x.vendor) || 'Deposit';
+    return { ref: `x${x.id}`, col: 'returned', title, line: { text: title === 'Deposit' && x.note ? `Deposit · ${short(x.note)}` : 'Deposit', ...money } };
+  }
+  const title = CATEGORY_TITLE[x.category] || 'Other';
+  const text = [veh || short(x.vendor), short(x.note)].filter(Boolean).join(' · ') || title;
+  return { ref: `x${x.id}`, col: 'expenses', title, line: { text, ...money } };
+}
+
+/** Деньги портала → строка: приход — в Income, выдача (возврат залога, предоплаты) — в Returned; блок — машина */
+function moveItem(m, label) {
+  const col = m.dir === 'in' ? 'income' : 'returned';
+  const veh = m.plate ? label(m.plate) : '';
+  const word = MOVE_WORD[m.kind] || CAT_WORD[m.category] || 'Other';
+  // Заметка — только у прихода (её слова); у остального она служебная
+  const note = m.kind === 'income' && m.note ? ` · ${short(m.note)}` : '';
+  const title = veh || short(m.party) || (col === 'income' ? 'Other' : 'Deposit');
+  return { ref: `m${m.id}`, col, title, line: { text: `${word}${note}`, ...moneyOfRow(m) } };
+}
+
+const financeEmails = () => new Set(q().finance.all().map((r) => r.email));
+
+/**
+ * Операции дня строками отчёта: all — все расходы и деньги портала за день (по ref),
+ * mine — только бухгалтера (они встают в отчёт сами), others — остальных (подсказки)
+ */
+export function opsOfDay(day) {
+  const label = labelOf(vehicleLabels());
+  const fin = financeEmails();
+  const all = new Map();
+  const mine = [];
+  const others = [];
+  const put = (row, it) => {
+    all.set(it.ref, it);
+    (fin.has(String(row.by_email || '').toLowerCase()) ? mine : others).push({ ...it, row });
+  };
+  for (const x of q().dayExpenses.all(day)) put(x, expenseItem(x, label));
+  for (const m of q().dayMoves.all(new Date(dayStart(day)).toISOString(), new Date(dayStart(day) + DAY_MS).toISOString())) put(m, moveItem(m, label));
+  return { all, mine, others };
+}
+
+const normT = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+const isTitle = (s) => EXPENSE_TITLES.some((t) => normT(t) === normT(s));
+const sameMoney = (l, it) => l.amount !== null && Math.abs(l.amount - it.line.amount) < 1 && l.currency === it.line.currency;
+
+/**
+ * Её операции → в отчёт (меняет rep): строки с ref — сумма, валюта и способ из операции;
+ * отменённой операции строка уходит; новая — в блок с тем же заголовком (или новым блоком).
+ * Её ручная строка про то же (та же сумма, тот же блок или машина) становится строкой
+ * операции — без дубля. Что она убрала (skip) — не возвращается.
+ * → { added, updated, removed, linked }
+ */
+export function syncAuto(rep, { all, mine }) {
+  const skip = new Set(rep.skip || []);
+  const stat = { added: 0, updated: 0, removed: 0, linked: 0 };
+  const seen = new Set();
+  const moved = [];
+  for (const col of COLS) {
+    rep[col] = rep[col].filter((g) => {
+      const before = g.lines.length;
+      g.lines = g.lines.filter((l) => {
+        if (!l.ref) return true;
+        const it = all.get(l.ref);
+        // Другая колонка или другая статья (правили операцию) — переставить
+        const away = it && (it.col !== col || (col === 'expenses' && normT(g.title) !== normT(it.title) && isTitle(g.title)));
+        if (!it || skip.has(l.ref) || seen.has(l.ref) || away) {
+          if (away && !skip.has(l.ref)) moved.push(it);
+          stat.removed += 1;
+          return false;
+        }
+        seen.add(l.ref);
+        if (l.amount !== it.line.amount || l.currency !== it.line.currency || l.method !== it.line.method) {
+          Object.assign(l, { amount: it.line.amount, currency: it.line.currency, method: it.line.method });
+          stat.updated += 1;
+        }
+        return true;
+      });
+      // Блок опустел из-за убранных операций — убрать и его
+      return g.lines.length > 0 || g.lines.length === before;
+    });
+  }
+  for (const it of [...moved, ...mine]) {
+    if (seen.has(it.ref) || skip.has(it.ref)) continue;
+    seen.add(it.ref);
+    const groups = rep[it.col];
+    const plate = it.col === 'expenses' ? '' : plateOf(it.title);
+    let own = null;
+    for (const g of groups) {
+      const block = normT(g.title) === normT(it.title) || (plate && [g.title, ...g.lines.map((l) => l.text)].some((x) => plateOf(x) === plate));
+      own = block ? g.lines.find((l) => !l.ref && sameMoney(l, it)) : null;
+      if (own) break;
+    }
+    if (own) {
+      own.ref = it.ref;
+      own.method = it.line.method;
+      stat.linked += 1;
+      continue;
+    }
+    let g = groups.find((x) => normT(x.title) === normT(it.title) && x.lines.length < MAX_LINES);
+    if (!g) {
+      if (groups.length >= MAX_GROUPS) continue;
+      g = { title: it.title, lines: [] };
+      groups.push(g);
+    }
+    g.lines.push({ ...it.line, ref: it.ref });
+    stat.added += 1;
+  }
+  return stat;
+}
+
 /**
  * Что было за день в портале и рабочей группе — строками отчёта: приход и возвраты по машинам
- * (отчёты группы, «＋ Операция»), расходы (сообщения «Expense:», чеки портала). Суммы — в батах.
+ * (отчёты группы, «＋ Операция» сотрудников), расходы (сообщения «Expense:», чеки портала).
+ * Операции бухгалтера сюда не идут — они в отчёте сами.
  */
-export function suggestionsFor(day) {
+export function suggestionsFor(day, ops = opsOfDay(day)) {
   const a = dayStart(day);
   const b = a + DAY_MS;
   const { rates } = currentRates();
-  const labels = vehicleLabels();
-  const label = (plate, model) => labels.get(digits(plate)) || (plate ? `${model || ''} (${digits(plate) || plate})`.trim() : '');
+  const label = labelOf(vehicleLabels());
   const out = [];
   for (const row of moneyRowsBetween(a, b)) {
+    if (row.portal) continue; // деньги портала — ниже, из самих записей
     const m = row.m || moneyOf(row, rates);
     const p = m.plates[0];
     const title = p ? label(p.plate, p.model) : '';
@@ -296,11 +440,10 @@ export function suggestionsFor(day) {
     }
     if (m.deposit) lines.push(line('Deposit', m.deposit));
     const at = new Date(row.at || Date.parse(row.ts)).toISOString();
-    const src = row.portal ? 'portal' : 'group';
     const who = row.author_name || row.author || null;
-    if (lines.length) out.push({ id: `i${row.id}`, col: 'income', title, lines, at, src, author: who });
+    if (lines.length) out.push({ id: `i${row.id}`, col: 'income', title, lines, at, src: 'group', author: who });
     if (row.kind === 'return' && m.moneyOut) {
-      out.push({ id: `r${row.id}`, col: 'returned', title, lines: [{ text: 'Deposit', amount: Math.round(m.moneyOut), currency: 'THB', method: m.outCash ? 'cash' : 'transfer' }], at, src, author: who });
+      out.push({ id: `r${row.id}`, col: 'returned', title, lines: [{ text: 'Deposit', amount: Math.round(m.moneyOut), currency: 'THB', method: m.outCash ? 'cash' : 'transfer' }], at, src: 'group', author: who });
     }
   }
   for (const n of cashNotesAt(a, b, rates)) {
@@ -310,23 +453,44 @@ export function suggestionsFor(day) {
     out.push({ id: `e${n.id}`, col: 'expenses', title: CATEGORY_TITLE[n.categoryKey] || 'Other', at: n.at, src: 'group', author: n.author,
       lines: [{ text: veh || desc || 'Expense', amount: Math.round(n.thb), currency: 'THB', method: n.inCash === false ? 'transfer' : 'cash' }] });
   }
-  for (const e of portalExpensesBetween(a, b)) {
-    if (e.category === 'personal') continue;
-    const desc = String(e.text || '').split(' — ').slice(1).join(' — ').slice(0, 120);
-    const veh = e.plate ? label(e.plate) : '';
-    const money = { amount: Math.round(e.thb), currency: 'THB', method: e.method && e.method !== 'cash' ? 'transfer' : 'cash' };
-    const lines = veh && desc ? [{ text: veh, amount: null, currency: 'THB', method: 'cash' }, { text: desc, ...money }] : [{ text: veh || desc || CATEGORY_TITLE[e.category] || 'Expense', ...money }];
-    out.push({ id: `p${e.at}-${out.length}`, col: 'expenses', title: CATEGORY_TITLE[e.category] || 'Other', lines, at: new Date(e.at).toISOString(), src: 'portal', author: e.by });
+  // «＋ Операция» сотрудников: приход любой статьи, возвраты, расходы (личные расходы владельца — нет)
+  for (const it of ops.others) {
+    if (it.ref.startsWith('x') && it.row.category === 'personal') continue;
+    const at = it.ref.startsWith('x') ? new Date(`${it.row.date}T05:00:00Z`).toISOString() : it.row.at;
+    out.push({ id: `p${it.ref}`, col: it.col, title: it.title, lines: [it.line], at, src: 'portal', author: it.row.by_name || it.row.by_email || null });
   }
   return out.sort((x, y) => x.at.localeCompare(y.at));
 }
 
-/** GET: день — отчёт (сохранённый или заготовка), итоги, вчерашний Total, подсказки, статус Google */
-export function dailyView(day, staff, now = Date.now()) {
+const isEmptyReport = (rep) => COLS.every((c) => !rep[c].length);
+const sig = (rep) => JSON.stringify({ ...rep, auto: undefined });
+// День или месяц закрыт — отчёт больше не меняется сам
+const lockedDay = (day) => Boolean(getClose(day) || getClose(day.slice(0, 7)));
+
+/**
+ * GET: день — отчёт (сохранённый или заготовка), итоги, вчерашний Total, подсказки, статус Google.
+ * Её операции встают в отчёт сами (новый день, пустой сохранённый, сохранённый с auto);
+ * в старом сохранённом — по кнопке «Подтянуть» (pull). autoChanged — отчёт отличается
+ * от сохранённого (операции поменялись) — сохранить.
+ */
+export function dailyView(day, staff, now = Date.now(), { pull = false } = {}) {
   if (!isDayKey(day) || day > todayIso(new Date(now))) throw new DailyError('bad_day');
   const rec = getDaily(day);
   const prev = prevOf(day);
-  const report = rec ? rec.report : blankFor(prev);
+  const locked = lockedDay(day);
+  const savedSig = rec ? sig(rec.report) : null;
+  let report = rec ? rec.report : { ...blankFor(prev), auto: true };
+  // Сохранили пустым (без строк) — как новый день: Vault — вчерашний Total
+  if (rec && !locked && isEmptyReport(rec.report)) report = { ...report, vault: report.vault || blankFor(prev).vault, auto: true };
+  const ops = opsOfDay(day);
+  let autoPending = 0;
+  if (!locked && (report.auto || pull)) {
+    report.auto = true;
+    syncAuto(report, ops);
+  } else if (!locked) {
+    // Старый отчёт (до авто или из Excel): сколько её операций в нём нет
+    autoPending = syncAuto(cleanReport(report), ops).added;
+  }
   return {
     day,
     report,
@@ -339,14 +503,18 @@ export function dailyView(day, staff, now = Date.now()) {
     sheet: { ...(rec?.sheet || { status: null }), configured: Boolean(finSheetId()) },
     // Когда и кто последний раз отправил отчёт в WhatsApp
     wa: rec?.wa || null,
-    suggestions: suggestionsFor(day),
+    suggestions: suggestionsFor(day, ops),
     vehicles: [...vehicleLabels().values()].sort(),
     titles: EXPENSE_TITLES,
     currencies: CURRENCIES,
     canEdit: canCheck(staff),
     // Бухгалтеру блок открыт, владельцу и админу — свёрнут
     openByDefault: roleOf(staff) === 'finance',
-    monthClosed: Boolean(getClose(day.slice(0, 7)))
+    monthClosed: Boolean(getClose(day.slice(0, 7))),
+    auto: Boolean(report.auto) && !locked,
+    autoChanged: Boolean(rec) && sig(report) !== savedSig,
+    autoPending,
+    autoLines: COLS.reduce((n, c) => n + report[c].reduce((k, g) => k + g.lines.filter((l) => l.ref).length, 0), 0)
   };
 }
 
@@ -361,13 +529,14 @@ function store(day, report, staff, { imported = false, feed = true } = {}, now =
   queueSheet(day);
 }
 
-/** POST: сохранить отчёт дня { day, report } — финансист, владелец, админ */
+/** POST: сохранить отчёт дня { day, report } — финансист, владелец, админ. Её операции — как сейчас в портале */
 export function saveDaily(body, staff, now = Date.now()) {
   if (!canCheck(staff)) throw new DailyError('check_not_allowed');
   const day = String(body?.day || '');
   if (!isDayKey(day) || day > todayIso(new Date(now))) throw new DailyError('bad_day');
   if (getClose(day.slice(0, 7))) throw new DailyError('month_closed');
   const report = cleanReport(body?.report);
+  if (report.auto && !lockedDay(day)) syncAuto(report, opsOfDay(day));
   store(day, report, staff, {}, now);
   console.log(`Daily report ${day} saved by ${staff.email}`);
   return dailyView(day, staff, now);
