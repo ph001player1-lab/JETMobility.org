@@ -57,23 +57,12 @@ function columnOf(ref) {
   return n - 1;
 }
 
-/** Строки первого листа: [[значение, …], …] (пустые ячейки — null) */
-export function readFirstSheet(buffer) {
-  const files = unzip(buffer);
-  const read = (name) => files.get(name)?.().toString('utf8') || null;
-  const shared = [...(read('xl/sharedStrings.xml') || '').matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => textOf(m[1]));
-  // Первый лист по порядку в книге
-  const workbook = read('xl/workbook.xml') || '';
-  const rels = read('xl/_rels/workbook.xml.rels') || '';
-  const firstId = /<sheet\b[^>]*r:id="([^"]+)"/.exec(workbook)?.[1];
-  const target = firstId && new RegExp(`<Relationship\\b[^>]*Id="${firstId}"[^>]*Target="([^"]+)"`).exec(rels)?.[1];
-  const sheetPath = target ? `xl/${target.replace(/^\/?xl\//, '')}` : 'xl/worksheets/sheet1.xml';
-  const sheet = read(sheetPath) || read('xl/worksheets/sheet1.xml');
-  if (!sheet) throw new Error('not_xlsx');
+/** Строки листа: [[значение, …], …] (пустые ячейки — null); keepRows — номер строки как в Excel (пустые строки — []) */
+function sheetRows(sheet, shared, keepRows) {
   const rows = [];
-  for (const rowMatch of sheet.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+  for (const rowMatch of sheet.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>|<row\b([^>]*)\/>/g)) {
     const row = [];
-    for (const c of rowMatch[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+    for (const c of (rowMatch[2] || '').matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
       const attrs = c[1];
       const body = c[2] || '';
       const ref = /\br="([A-Z]+\d+)"/.exec(attrs)?.[1];
@@ -88,7 +77,49 @@ export function readFirstSheet(buffer) {
       const col = ref ? columnOf(ref) : row.length;
       row[col] = value;
     }
-    rows.push(Array.from(row, (x) => (x === undefined ? null : x)));
+    const cells = Array.from(row, (x) => (x === undefined ? null : x));
+    const n = Number(/\br="(\d+)"/.exec(rowMatch[1] || rowMatch[3] || '')?.[1]);
+    if (keepRows && n > 0 && n <= 100000) {
+      while (rows.length < n - 1) rows.push([]);
+      rows[n - 1] = cells;
+    } else if (rowMatch[2] !== undefined) rows.push(cells);
   }
   return rows;
+}
+
+function openBook(buffer) {
+  const files = unzip(buffer);
+  const read = (name) => files.get(name)?.().toString('utf8') || null;
+  const shared = [...(read('xl/sharedStrings.xml') || '').matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => textOf(m[1]));
+  const workbook = read('xl/workbook.xml') || '';
+  const rels = read('xl/_rels/workbook.xml.rels') || '';
+  // Листы по порядку в книге: имя и файл
+  const sheets = [...workbook.matchAll(/<sheet\b([^>]*)\/?>/g)].map((m) => {
+    const id = /\br:id="([^"]+)"/.exec(m[1])?.[1];
+    // Атрибуты связи — в любом порядке (Excel: Id, Type, Target; openpyxl и другие: Target раньше Id)
+    const rel = id && [...rels.matchAll(/<Relationship\b([^>]*)>/g)].find((r) => new RegExp(`\\bId="${id}"`).test(r[1]))?.[1];
+    const target = rel && /\bTarget="([^"]+)"/.exec(rel)?.[1];
+    return { name: decode(/\bname="([^"]*)"/.exec(m[1])?.[1] || ''), path: target ? `xl/${target.replace(/^\/?xl\//, '')}` : null };
+  });
+  return { read, shared, sheets };
+}
+
+/** Строки первого листа: [[значение, …], …] (пустые ячейки — null) */
+export function readFirstSheet(buffer) {
+  const { read, shared, sheets } = openBook(buffer);
+  const sheet = (sheets[0]?.path && read(sheets[0].path)) || read('xl/worksheets/sheet1.xml');
+  if (!sheet) throw new Error('not_xlsx');
+  return sheetRows(sheet, shared, false);
+}
+
+/** Все листы книги: [{ name, rows }]; строка rows[i] — строка i+1 в Excel (пустые строки сохраняются) */
+export function readSheets(buffer) {
+  const { read, shared, sheets } = openBook(buffer);
+  const out = [];
+  for (const s of sheets) {
+    const xml = s.path && read(s.path);
+    if (xml) out.push({ name: s.name, rows: sheetRows(xml, shared, true) });
+  }
+  if (!out.length) throw new Error('not_xlsx');
+  return out;
 }

@@ -102,3 +102,30 @@ export async function clearRange(range) {
   await sheetsRequest('POST', `/values/${encodeRange(range)}:clear`, {});
 }
 
+
+/* ------------------------------------------- Любая таблица (по её id) */
+
+/** Почта робота портала (служебный аккаунт): её добавляют редактором в таблицу бухгалтера */
+export const robotEmail = () => serviceAccount?.client_email || null;
+
+export class SheetsError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+/**
+ * Запрос к Sheets API для таблицы spreadsheetId (не только основной).
+ * Ошибка — SheetsError со статусом ответа (403 — нет доступа, 404 — нет таблицы).
+ */
+export async function sheetsCall(spreadsheetId, method, path, body) {
+  if (!serviceAccount) throw new SheetsError(0, 'no_robot');
+  const token = await getAccessToken();
+  const response = await fetch(`${config.google.sheetsBase}/${encodeURIComponent(spreadsheetId)}${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(30000)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new SheetsError(response.status, data.error?.message || `HTTP ${response.status}`);
+  return data;
+}

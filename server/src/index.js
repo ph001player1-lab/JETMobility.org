@@ -42,6 +42,7 @@ import { startJournal } from './journal/start.js';
 import { handleDiag } from './diag.js';
 import { startGroupFinance } from './groupFinance.js';
 import { startFinBot } from './finbot.js';
+import { startFinDaily } from './finDaily.js';
 import { startReminders } from './botReminders.js';
 import { startPush } from './push.js';
 import { startOneOffFixes } from './oneOffFixes.js';
@@ -194,6 +195,7 @@ server.listen(config.port, () => {
   startGroupFinance();
   // Финансовый бот: отчёты бухгалтера, не разобранные до перезапуска
   startFinBot();
+  startFinDaily();
   startReminders();
   startPush();
   startOneOffFixes();

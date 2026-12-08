@@ -3878,6 +3878,7 @@
       if (state.tab === 'crm' && crm.onInput(event)) return;
       if (state.tab === 'bots' && bots.onInput(event)) return;
       if (state.tab === 'price' && price.onInput(event)) return;
+      if (state.tab === 'finance' && finance.onInput(event)) return;
       if (state.tab === 'tickets' && tickets.onInput(event)) return;
       if (state.tab === 'cabinet' && cabinet.onInput(event)) return;
       if (state.tab === 'docs' && docs.onInput(event)) return;

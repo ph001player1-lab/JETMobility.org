@@ -49,10 +49,19 @@ const q = {
   setStatus: db.raw.prepare('UPDATE fin_reports SET status = ?, error = ? WHERE id = ?'),
   setParsed: db.raw.prepare('UPDATE fin_reports SET status = ?, day = ?, data = ?, error = NULL, model = ?, usd = ?, parsed_at = ? WHERE id = ?'),
   pending: db.raw.prepare("SELECT id FROM fin_reports WHERE status = 'pending' ORDER BY id"),
-  recent: db.raw.prepare('SELECT * FROM fin_reports ORDER BY ts DESC, id DESC LIMIT ?'),
-  inDays: db.raw.prepare("SELECT * FROM fin_reports WHERE status = 'parsed' AND day >= ? AND day <= ? ORDER BY ts, id"),
+  // Журнал бота — только сообщения группы и загрузки; Daily Report из портала (source 'portal') — не сообщение
+  recent: db.raw.prepare("SELECT * FROM fin_reports WHERE source != 'portal' ORDER BY ts DESC, id DESC LIMIT ?"),
+  // Последний за день — главный; Daily Report из портала (message_id 'daily:…') главнее фото отчёта
+  inDays: db.raw.prepare(`SELECT * FROM fin_reports WHERE status = 'parsed' AND day >= ? AND day <= ?
+    ORDER BY CASE WHEN message_id LIKE 'daily:%' THEN 1 ELSE 0 END, ts, id`),
   firstDay: db.raw.prepare("SELECT MIN(day) d FROM fin_reports WHERE status = 'parsed'"),
-  lastReport: db.raw.prepare("SELECT * FROM fin_reports WHERE status = 'parsed' ORDER BY day DESC, ts DESC, id DESC LIMIT 1"),
+  lastReport: db.raw.prepare(`SELECT * FROM fin_reports WHERE status = 'parsed'
+    ORDER BY day DESC, CASE WHEN message_id LIKE 'daily:%' THEN 1 ELSE 0 END DESC, ts DESC, id DESC LIMIT 1`),
+  putDaily: db.raw.prepare(`INSERT INTO fin_reports (message_id, source, ts, author_name, text, kind, status, day, data, parsed_at, by)
+    VALUES (:message_id, 'portal', :ts, :author_name, '', 'daily', 'parsed', :day, :data, :ts, :by)
+    ON CONFLICT(message_id) DO UPDATE SET ts = excluded.ts, author_name = excluded.author_name, status = 'parsed', day = excluded.day,
+      data = excluded.data, parsed_at = excluded.parsed_at, by = excluded.by, error = NULL`),
+  parsedOfDay: db.raw.prepare("SELECT id FROM fin_reports WHERE status = 'parsed' AND day = ? AND message_id NOT LIKE 'daily:%' LIMIT 1"),
   reportDays: db.raw.prepare("SELECT DISTINCT day FROM fin_reports WHERE status = 'parsed' AND day >= ? AND day <= ? ORDER BY day")
 };
 
@@ -607,6 +616,17 @@ export function setIgnored(id, ignored) {
   if (ignored) q.setStatus.run('ignored', null, r.id);
   else { q.setStatus.run('pending', null, r.id); queueParse(r.id); }
 }
+
+/**
+ * Daily Report из портала (finDaily.js) — как разобранный отчёт дня: в той же форме, что разбор ИИ,
+ * чтобы «Закрытие дня», сверка и касса брали его. Один на день (message_id 'daily:YYYY-MM-DD').
+ */
+export function putPortalReport(day, data, staff, at = new Date().toISOString()) {
+  q.putDaily.run({ message_id: `daily:${day}`, ts: at, author_name: staff?.name || staff?.email || null, day, data: JSON.stringify(data), by: staff?.email || null });
+}
+
+/** Есть ли за день отчёт бухгалтера из группы или загрузки (не из портала) */
+export const hasGroupReport = (day) => Boolean(q.parsedOfDay.get(day));
 
 /** Есть ли что разбирать прямо сейчас (портал показывает «разбирается…») */
 export const parsing = () => queued.size;

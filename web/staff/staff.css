@@ -3222,3 +3222,55 @@ body.gm-incity .as-dockbar { display: none; }
 .bell-row { border: 1px solid var(--line, rgba(127, 127, 127, .25)); border-radius: 12px; padding: 10px 12px; display: grid; gap: 6px; }
 .bell-row__text { overflow-wrap: anywhere; }
 .bell-row .dc-actions { margin: 0; }
+
+/* «Финансы» → Daily Report бухгалтера (findaily.js): как её Excel — жёлтые заголовки, три колонки */
+.fin-dr .fin-rc__top { margin-bottom: 8px; }
+.fin-dr--closed p { margin: 6px 0 0; }
+.fin-dr__vault { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 6px 0 12px; }
+.fin-dr__vault label { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+.fin-dr__warn { color: var(--warn); font-size: 13px; font-weight: 600; }
+.fin-dr__cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.fin-dr__col { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.fin-dr__head { background: #ffeb3b; color: #111; font-weight: 800; padding: 4px 10px; border-radius: 6px; }
+.fin-dr__grp { display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; }
+.fin-dr__gtitle { display: flex; gap: 4px; }
+.fin-dr__gtitle input { font-weight: 700; flex: 1; min-width: 0; }
+/* Строка: текст на всю ширину, под ним сумма, валюта, нал./перевод и ✕ (в колонке ~330 px в одну строку не помещается) */
+.fin-dr__line { display: grid; grid-template-columns: minmax(0, 1fr) 70px 84px 28px; gap: 4px; align-items: center; padding-bottom: 4px; border-bottom: 1px dashed var(--line); }
+.fin-dr__line .fin-dr__text { grid-column: 1 / -1; }
+.fin-dr__line .fin-dr__amt { max-width: none; }
+.fin-dr__line .search, .fin-dr__gtitle .search, .fin-dr__safe-row .search, .fin-dr__acc .search { min-height: 34px; padding: 5px 8px; font-size: 14px; }
+.fin-dr__amt { text-align: right; width: 100%; max-width: 130px; }
+.fin-dr__vault .fin-dr__amt, .fin-dr__acc .fin-dr__amt { width: 130px; }
+.fin-dr__cur, .fin-dr__how { padding-left: 4px !important; padding-right: 2px !important; }
+.fin-dr__add { align-self: flex-start; }
+.fin-dr__tabs { display: none; }
+.fin-dr__sum { display: grid; gap: 4px; margin: 14px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: 15px; }
+.fin-dr__sum > div { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.fin-dr__sum > div > span:first-child { min-width: 130px; color: var(--muted); }
+.fin-dr__total { font-size: 18px; border-top: 1px solid var(--line); padding-top: 6px; }
+.fin-dr__total > span:first-child { color: var(--text) !important; font-weight: 800; }
+.fin-dr__bottom { display: flex; flex-wrap: wrap; gap: 12px 28px; margin: 12px 0; }
+.fin-dr__safe, .fin-dr__acc { display: flex; flex-direction: column; gap: 6px; min-width: 220px; }
+.fin-dr__acc label { display: flex; flex-direction: column; gap: 6px; }
+.fin-dr__safe-row { display: flex; gap: 4px; align-items: center; }
+.fin-dr__safe-row .fin-dr__cur { width: 78px; }
+.fin-dr__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 13px; }
+.fin-dr__import { cursor: pointer; margin-left: auto; }
+.fin-dr__sug { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+.fin-dr__sug summary { cursor: pointer; font-weight: 700; }
+.fin-dr__sugs { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; font-size: 14px; }
+.fin-dr__sugs li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.fin-dr__sugs li.is-done { opacity: .55; }
+.fin-dr__sugs .pill { background: #ffeb3b; color: #111; }
+.fin-dr__nosug { margin: 10px 0 0; }
+@media (max-width: 860px) {
+  .fin-dr__tabs { display: flex; margin: 4px 0 8px; }
+  .fin-dr__cols { grid-template-columns: minmax(0, 1fr); }
+  .fin-dr__col { display: none; }
+  .fin-dr__col.is-active { display: flex; }
+}
+@media (max-width: 420px) {
+  .fin-dr__line { grid-template-columns: minmax(0, 1fr) 64px 80px 28px; }
+  .fin-dr__import { margin-left: 0; }
+}

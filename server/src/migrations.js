@@ -1347,6 +1347,24 @@ function finClose(db) {
   `);
 }
 
+/** Daily Report бухгалтера: отчёт кассы за день в портале (finDaily.js) и запись в её Google-таблицу */
+function finDaily(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS fin_daily (
+      day          TEXT PRIMARY KEY,
+      data         TEXT NOT NULL,
+      by_email     TEXT,
+      by_name      TEXT,
+      at           TEXT NOT NULL,
+      created_at   TEXT NOT NULL,
+      imported     INTEGER NOT NULL DEFAULT 0,
+      sheet_status TEXT,
+      sheet_at     TEXT,
+      sheet_error  TEXT
+    );
+  `);
+}
+
 export const MIGRATIONS = [
   { version: 1, name: 'схема на декабрь 2026', up: schema2026 },
   { version: 2, name: 'индексы по времени для игры', up: gameTimeIndexes },
@@ -1365,7 +1383,8 @@ export const MIGRATIONS = [
   { version: 15, name: 'сверка с бухгалтером: отметки «сверено»', up: finChecks },
   { version: 16, name: 'база знаний для ботов и сайта', up: knowledgeBase },
   { version: 17, name: 'доставка 500 ฿ в одну сторону', up: kbDeliveryOneWay },
-  { version: 18, name: 'закрытие дня бухгалтера', up: finClose }
+  { version: 18, name: 'закрытие дня бухгалтера', up: finClose },
+  { version: 19, name: 'Daily Report бухгалтера в портале', up: finDaily }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

@@ -44,7 +44,8 @@
     telegram_off: trRu('Telegram-бот не подключён.'), not_connected: trRu('WhatsApp-бот не подключён.'),
     bad_percent: trRu('Процент — числом от 0 до 100.'), bad_channels: trRu('Выберите, куда слать запросы.'), no_reasons: trRu('Нужна хотя бы одна причина.'),
     no_tg_group: trRu('Рабочая группа Telegram не привязана (/bind в группе).'),
-    not_waiting_for_link: trRu('Код можно получить, только пока показывается QR-код.'), unknown_group: trRu('Группа не найдена — обновите страницу.'), wabot_unreachable: trRu('Бот не отвечает на сервере.')
+    not_waiting_for_link: trRu('Код можно получить, только пока показывается QR-код.'), unknown_group: trRu('Группа не найдена — обновите страницу.'), wabot_unreachable: trRu('Бот не отвечает на сервере.'),
+    bad_link: trRu('Это не ссылка на Google-таблицу (нужна https://docs.google.com/spreadsheets/d/…).')
   };
 
   function create(ctx) {
@@ -53,7 +54,13 @@
     const num = (n, digits = 0) => new Intl.NumberFormat(window.STAFF_LOCALE || 'ru-RU', { maximumFractionDigits: digits }).format(n || 0);
     const dmy = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}` : '—');
     const phoneText = (id) => (id ? `+${String(id).split(/[:@]/)[0]}` : '—');
-    const errText = (err) => ERR[err?.code] || trRu('Не получилось. Попробуйте ещё раз.');
+    // «Проверить запись» Google-таблицы бухгалтера: что не так
+    const FIN_SHEET_ERR = {
+      no_robot: trRu('На сервере нет ключа Google — запись выключена.'), no_sheet: trRu('Сначала вставьте ссылку на таблицу.'),
+      no_access: trRu('Нет доступа: добавьте почту робота в таблицу как «Редактор» и проверьте ещё раз.'),
+      not_found: trRu('Таблица не найдена — проверьте ссылку.'), failed: trRu('Google не ответил — попробуйте ещё раз через минуту.')
+    };
+    const errText = (err) => ERR[err?.code] || (String(err?.code || '').startsWith('fin_') && FIN_SHEET_ERR[err.code.slice(4)]) || trRu('Не получилось. Попробуйте ещё раз.');
     /** Пункты выбора группы; выбранная видна всегда — даже если WhatsApp пока не отдал список групп */
     const groupOptions = (list, selected, selectedName, mark = () => '') => {
       const items = (list || []).map((g) => `<option value="${esc(g.id)}"${g.id === selected ? ' selected' : ''}>${esc(`${g.subject} (${g.size})`)}${mark(g)}</option>`);
@@ -73,8 +80,9 @@
           const [site, backup, kb] = await Promise.all([api('/site-contacts'), api('/backup').catch(() => null), api('/kb').catch(() => null)]);
           Object.assign(st, { site, backup, kb });
         } else {
-          const [data, wabot, wa, site, tasks, look, backup, office, kb] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null), api('/prefs/staff').catch(() => null), api('/backup').catch(() => null), api('/office-net').catch(() => null), api('/kb').catch(() => null)]);
-          Object.assign(st, { data, wabot, wa, site, tasks, look, backup, office, kb });
+          const [data, wabot, wa, site, tasks, look, backup, office, kb, finSheet] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null), api('/prefs/staff').catch(() => null), api('/backup').catch(() => null), api('/office-net').catch(() => null), api('/kb').catch(() => null),
+            api('/settings/fin-sheet').catch(() => null)]);
+          Object.assign(st, { data, wabot, wa, site, tasks, look, backup, office, kb, finSheet });
         }
         st.failed = false;
       } catch {
@@ -155,7 +163,30 @@
     /* ------------------------------------------------------------ Связь */
 
     function renderLinks() {
-      return `${renderMap()}${renderTelegram()}${renderWabot()}${renderObserver()}${status(st.linkMsg)}`;
+      return `${renderMap()}${renderTelegram()}${renderWabot()}${renderObserver()}${renderFinSheet()}${status(st.linkMsg)}`;
+    }
+
+    /** Google-таблица бухгалтера: портал пишет туда каждый Daily Report своим роботом (служебный аккаунт Google) */
+    function renderFinSheet() {
+      const f = st.finSheet;
+      if (!f) return '';
+      const robot = f.robot
+        ? `<p>${trRu('Почта робота портала:')} <code class="set-code">${esc(f.robot)}</code> <button type="button" class="btn btn--small" data-set-copy="${esc(f.robot)}">📋 ${trRu('Копировать')}</button></p>`
+        : `<p class="warn">${trRu('На сервере нет ключа Google (google-sa.json) — запись в таблицу выключена.')}</p>`;
+      return `<section class="card set-sec" id="set-finsheet"><h3>📒 ${trRu('Google-таблица бухгалтера (Daily Report)')}</h3>
+        <p class="mk-tip">${trRu('Каждый сохранённый Daily Report портал пишет в эту таблицу: вкладка на день «Daily Report 01.12.2026», раскладка как в её Excel. Только из портала в таблицу — правки в таблице портал не читает.')}</p>
+        <ol class="jr-steps"><li>${trRu('Откройте таблицу → «Настройки доступа».')}</li><li>${trRu('Добавьте почту робота (ниже) как «Редактор».')}</li>
+          <li>${trRu('Вставьте ссылку на таблицу → «Сохранить» → «Проверить запись».')}</li>
+          <li>${trRu('Закройте доступ «всем, у кого есть ссылка» — оставьте владельца, бухгалтера, админа и робота.')}</li></ol>
+        ${robot}
+        <form class="mk-form" data-set-finsheet>
+          <label class="field"><span>${trRu('Ссылка на таблицу')}</span><input class="search" name="link" value="${esc(f.link || '')}" placeholder="https://docs.google.com/spreadsheets/d/…"></label>
+          <button type="submit" class="btn btn--small">${trRu('Сохранить')}</button>
+        </form>
+        ${f.id ? `<div class="set-actions"><button type="button" class="btn btn--small" data-set-finsheet-check${st.busy ? ' disabled' : ''}>✍️ ${trRu('Проверить запись')}</button>
+          ${f.waiting ? `<span class="muted jr-small">${trRu('Ждут записи дней:')} ${f.waiting}</span>` : ''}</div>` : ''}
+        ${status(st.finMsg)}
+      </section>`;
     }
 
     /** Все связи на одном экране: что и куда пишется, где это настроить */
@@ -844,6 +875,21 @@ bash /opt/kokon/app/deploy/update.sh</pre>
     function onClick(event) {
       const el = event.target;
       if (!el.closest('.set')) return false;
+      const copy = el.closest('[data-set-copy]');
+      if (copy) {
+        navigator.clipboard?.writeText(copy.dataset.setCopy).then(() => { st.finMsg = { kind: 'ok', text: trRu('Почта робота скопирована.') }; ctx.rerender(); }).catch(() => null);
+        return true;
+      }
+      if (el.closest('[data-set-finsheet-check]')) {
+        act(() => api('/settings/fin-sheet/check', { body: {} }).then((r) => {
+          st.finSheet = r;
+          if (!r.ok) throw Object.assign(new Error(r.error), { code: `fin_${r.error}` });
+          return r;
+        }), (r) => `✓ ${trRu('Робот может писать в таблицу')}${r.title ? ` «${r.title}»` : ''}. ${trRu('Отчёты, которые ждали, запишутся в ближайшую минуту.')}`, 'finMsg')
+          .then(() => ctx.rerender());
+        ctx.rerender();
+        return true;
+      }
       if (el.closest('[data-set-aicheck]')) {
         if (st.aiCheck?.busy) return true;
         st.aiCheck = { busy: true, items: null, error: null };
@@ -1083,6 +1129,11 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         return true;
       }
       if (form.matches('[data-set-wa-pair]')) { linkAction('/wa/pair', { phone: f.get('phone') }); return true; }
+      if (form.matches('[data-set-finsheet]')) {
+        act(() => api('/settings/fin-sheet', { body: { link: f.get('link') || '' } }).then((r) => { st.finSheet = r; return r; }),
+          (r) => (r.id ? trRu('Таблица сохранена. Нажмите «Проверить запись».') : trRu('Запись в Google-таблицу выключена.')), 'finMsg').then(() => ctx.rerender());
+        return true;
+      }
       return false;
     }
 

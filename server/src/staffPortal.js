@@ -75,7 +75,8 @@ import { gameDesk, gameLayoutSave, gameLayoutRole } from './gameDesk.js';
 import { financeAiLog, financeAiIgnore, financeAiRetry } from './groupFinance.js';
 import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored as finIgnore, finMessages, parsing as finParsing, moneyJournal, latestVault, reportDaysBetween } from './finbot.js';
 import { canCheck, checksBetween, checkedDaysOf, getCheck, setCheck, nextMonth, CheckError } from './finChecks.js';
-import { dayClose, closeDay, setMonthClose, closesBetween, CloseError } from './finClose.js';
+import { dayClose, closeDay, setMonthClose, closesBetween, getClose, CloseError } from './finClose.js';
+import { dailyView, saveDaily, importDaily, DailyError, finSheetSettings, setFinSheet, checkFinSheet, postDayClosed } from './finDaily.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, directRequest, handoverRequest, handoverTeam, notesOf, WorkError } from './requestWork.js';
 import { directAll } from './requestDirect.js';
@@ -1077,7 +1078,62 @@ async function finCloseGet(staff, req, res, url) {
 async function finClosePost(staff, req, res) {
   needAny(staff, ['finance.view']);
   const body = await readJson(req);
-  sendJson(res, 200, closeCall(() => closeDay(body, staff)));
+  const edited = Boolean(isDayStr(body?.day) && getClose(body.day));
+  const out = closeCall(() => closeDay(body, staff));
+  // Итог дня — в группу бухгалтера (за неё): весь Daily Report или цифры закрытия
+  out.wa = await postDayClosed(out.day, out, staff, edited);
+  sendJson(res, 200, out);
+}
+
+/* ----------------------------------------------- Daily Report бухгалтера */
+
+function dailyCall(fn) {
+  try {
+    return fn();
+  } catch (err) {
+    if (!(err instanceof DailyError)) throw err;
+    throw new HttpError(err.code === 'check_not_allowed' ? 403 : 400, err.code);
+  }
+}
+
+/** GET /api/staff/finance/daily?day= — отчёт дня (или заготовка), итоги, подсказки из портала, статус Google */
+async function finDailyGet(staff, req, res, url) {
+  needAny(staff, ['finance.view']);
+  const today = todayIso();
+  const day = isDayStr(url.searchParams.get('day')) && url.searchParams.get('day') <= today ? url.searchParams.get('day') : today;
+  sendJson(res, 200, dailyCall(() => dailyView(day, staff)));
+}
+
+/** POST /api/staff/finance/daily { day, report } — сохранить отчёт дня (в «Закрытие дня» и в Google) */
+async function finDailyPost(staff, req, res) {
+  needAny(staff, ['finance.view']);
+  const body = await readJson(req, 512 * 1024);
+  sendJson(res, 200, dailyCall(() => saveDaily(body, staff)));
+}
+
+/** POST /api/staff/finance/daily/import { file: data:…xlsx } — её прошлые отчёты из Excel (лист на день) */
+async function finDailyImport(staff, req, res) {
+  needAny(staff, ['finance.view']);
+  const body = await readJson(req, 21 * 1024 * 1024);
+  sendJson(res, 200, dailyCall(() => importDaily(body, staff)));
+}
+
+const needAdminAccess = (staff) => { if (!can(staff, 'access.admin')) throw new HttpError(403, 'admin_only'); };
+
+/** GET/POST /api/staff/settings/fin-sheet — Google-таблица бухгалтера: почта робота, ссылка */
+async function finSheetGet(staff, req, res) {
+  needAdminAccess(staff);
+  sendJson(res, 200, finSheetSettings());
+}
+async function finSheetPost(staff, req, res) {
+  needAdminAccess(staff);
+  const body = await readJson(req);
+  dailyCall(() => setFinSheet(body.link));
+  sendJson(res, 200, finSheetSettings());
+}
+async function finSheetCheck(staff, req, res) {
+  needAdminAccess(staff);
+  sendJson(res, 200, { ...(await checkFinSheet()), ...finSheetSettings() });
 }
 
 /** POST /api/staff/finance/close/month { month, close, comment } — закрыть месяц (или открыть — владелец, админ) */
@@ -1477,6 +1533,12 @@ const ROUTES = {
   'GET /api/staff/finance/close': signedIn(finCloseGet),
   'POST /api/staff/finance/close': signedIn(finClosePost),
   'POST /api/staff/finance/close/month': signedIn(finCloseMonth),
+  'GET /api/staff/finance/daily': signedIn(finDailyGet),
+  'POST /api/staff/finance/daily': signedIn(finDailyPost),
+  'POST /api/staff/finance/daily/import': signedIn(finDailyImport),
+  'GET /api/staff/settings/fin-sheet': signedIn(finSheetGet),
+  'POST /api/staff/settings/fin-sheet': signedIn(finSheetPost),
+  'POST /api/staff/settings/fin-sheet/check': signedIn(finSheetCheck),
   'GET /api/staff/finance/recon/file': signedIn(finReconFile),
   'POST /api/staff/finance/recon/upload': signedIn(finReconUpload),
   'POST /api/staff/finance/recon/reparse': signedIn(finReconReparse),
@@ -1613,7 +1675,7 @@ const DEV_STAFF = { email: 'developer@diag', name: 'Developer (read-only)', role
 export const DEV_PATHS = ['/fleet', '/fleet/payments', '/fleet/calendar', '/deals', '/deal', '/deals/find', '/dashboard', '/requests', '/finance', '/finance/ai-log', '/journal', '/journal/reconcile',
   '/journal/timesheet', '/crm', '/crm/client', '/tickets', '/ops', '/ops/one', '/ops/bookings', '/expenses', '/game/state', '/game/log', '/game/desk',
   '/price', '/price/quote', '/server', '/server/status', '/metrics', '/scheme', '/wabot', '/wa', '/docs', '/docs/one', '/marketing', '/marketing/details',
-  '/discounts', '/models', '/site-contacts', '/kb', '/parkings', '/finance/recon', '/finance/journal', '/finance/now', '/finance/close'];
+  '/discounts', '/models', '/site-contacts', '/kb', '/parkings', '/finance/recon', '/finance/journal', '/finance/now', '/finance/close', '/finance/daily'];
 
 /** GET-запрос портала от имени «разработчика»: { status, body } (JSON как у портала) */
 export async function developerGet(pathname, params) {

@@ -66,6 +66,9 @@
       c: null, cd: {}, cMsg: null
     };
 
+    // Daily Report бухгалтера — первым блоком (findaily.js)
+    const daily = window.STAFF_FIN_DAILY ? window.STAFF_FIN_DAILY.create({ ...ctx, send: (...a) => send(...a), onSaved: () => loadRecon() }) : null;
+
     // Даты и числа — всегда по-русски, время по Бангкоку
     const fmtNum = new Intl.NumberFormat(window.STAFF_LOCALE || 'ru-RU', { maximumFractionDigits: 0 });
     const fmtDate = new Intl.DateTimeFormat(window.STAFF_LOCALE || 'ru-RU', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short' });
@@ -108,6 +111,7 @@
 
     /** Вкладка открылась: кассы, сверка с бухгалтером (сегодня — если день не выбирали) и разделы за период */
     function load() {
+      daily?.load();
       api('/finance/now').then((x) => { st.now = x; ctx.rerender(); }).catch(() => null);
       loadRecon();
       return loadPeriod();
@@ -888,7 +892,7 @@
       const unsure = r.unsure?.length ? `<p class="muted jr-small">❓ ${trRu('ИИ не уверен:')} ${esc(r.unsure.join(' · '))}</p>` : '';
       const btns = rc.data?.canManage ? ` <button type="button" class="link jr-small" data-fin-reparse="${r.id}">${trRu('разобрать заново')}</button>
         <button type="button" class="link jr-small" data-fin-notreport="${r.id}">${trRu('это не отчёт')}</button>` : '';
-      return `<p class="muted jr-small">🟣 ${trRu('Отчёт:')} ${esc(r.author || '—')}, ${esc(when(r.at))}${r.source === 'upload' ? trRu(' (загружен вручную)') : ''}${r.file ? ` · <a href="/api/staff/finance/recon/file?id=${r.id}" target="_blank" rel="noopener">${trRu('открыть отчёт')}</a>` : ''}
+      return `<p class="muted jr-small">🟣 ${trRu('Отчёт:')} ${esc(r.author || '—')}, ${esc(when(r.at))}${r.source === 'upload' ? trRu(' (загружен вручную)') : r.source === 'portal' ? trRu(' (Daily Report в портале)') : ''}${r.file ? ` · <a href="/api/staff/finance/recon/file?id=${r.id}" target="_blank" rel="noopener">${trRu('открыть отчёт')}</a>` : ''}
         · ${trRu('касса')} ${esc(baht(r.vault))} → ${esc(baht(r.closing))}${r.foreign.length ? ` · ${trRu('валюта:')} ${esc(r.foreign.map((f) => `${num(f.amount)} ${f.currency}`).join(', '))}` : ''}${r.handover ? ` · ${trRu('внесено в кассу не как выручка:')} ${esc(baht(r.handover))}` : ''}${btns}</p>${self}${unsure}`;
     }
 
@@ -1332,10 +1336,11 @@
 
     function render() {
       keepDraft();
+      daily?.keepFocus();
       const presets = PRESETS.map(([id, label]) => `<button type="button" class="chip" data-fin-preset="${id}" aria-pressed="${st.preset === id}">${esc(label)}</button>`).join('');
       const d = st.data;
       // Сверху — всегда: 4 цифры, валюта в кассе, сверка с бухгалтером (у неё свой период)
-      const top = `${renderNow()}${renderVault()}${d ? renderDuplicates(d) : ''}${renderRecon()}
+      const top = `${daily ? daily.render() : ''}${renderNow()}${renderVault()}${d ? renderDuplicates(d) : ''}${renderRecon()}
         <h2 class="fin-rest__title">${trRu('Разделы за период')}</h2><div class="chips">${presets}</div>`;
       if (st.failed) return `<div class="fin">${top}<div class="empty">${esc(st.failed)}</div></div>`;
       if (!d) return `<div class="fin">${top}<div class="empty">${trRu('Загружаем…')}</div></div>`;
@@ -1365,6 +1370,7 @@
     function onClick(event) {
       const el = event.target;
       if (!el.closest('.fin')) return false;
+      if (daily && daily.onClick(event)) return true;
       const preset = el.closest('[data-fin-preset]');
       if (preset) { st.preset = preset.dataset.finPreset; st.upload = null; st.loansMsg = null; st.discMsg = null; loadPeriod(); return true; }
       const go = el.closest('[data-fin-go]');
@@ -1469,6 +1475,7 @@
     }
 
     function onChange(event) {
+      if (daily && daily.onChange(event)) return true;
       const rdate = event.target.closest?.('[data-fin-rdate]');
       if (rdate) { pickDay(rdate.value); return true; }
       const rfrom = event.target.closest?.('[data-fin-rfrom], [data-fin-rto]');
@@ -1499,7 +1506,9 @@
       return true;
     }
 
-    return { load, render, onClick, onChange, onSubmit };
+    const onInput = (event) => Boolean(daily && daily.onInput(event));
+
+    return { load, render, onClick, onChange, onSubmit, onInput };
   }
 
   window.STAFF_FINANCE = { create };
