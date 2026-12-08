@@ -161,7 +161,9 @@ test('Google-лист: раскладка A–I, формулы сумм и Tota
     return rows[Number(ref.slice(1)) - 1]?.[c] || null;
   };
   assert.deepEqual(at('A1'), { v: 'Daily Report' });
-  assert.deepEqual(at('A2'), { f: '=DATE(2026,12,5)', date: true });
+  // Дата — числом (не формулой DATE с запятыми: в русской локали таблицы это #ERROR!)
+  assert.deepEqual(at('A2'), { n: 46361, date: true });
+  assert.equal(fd.sheetSerial('2025-01-01'), 45658);
   assert.deepEqual(at('B2'), { n: 10000 });
   assert.equal(at('A3').y, true);
   assert.equal(at('G3').v, 'Expenses');
@@ -198,4 +200,22 @@ test('закрыть день: сообщение берёт принятое з
   const text = fd.dayClosedText('2026-12-05', c, acc, false);
   assert.match(text, /Check: — \(no previous closed day\)/);
   assert.match(text, /Total: 9,100 THB/);
+});
+
+test('«Отправить в WhatsApp»: текст с тем, кто отправил; права; без группы — off', async () => {
+  const rec = fd.getDaily('2026-12-05');
+  const text = fd.dailyText(rec, acc);
+  assert.match(text, /^📒 Daily Report · 05\.12\.2026\nFrom: Accountant \(portal\)\n\nVault: 10,000 THB/);
+  assert.match(text, /Total: 9,100 THB/);
+  assert.match(text, /\[portal #daily-2026-12-05 · Accountant\]$/);
+  await assert.rejects(fd.sendDaily({ day: '2026-12-05' }, manager), err('check_not_allowed'));
+  await assert.rejects(fd.sendDaily({ day: '2026-11-01' }, acc), err('not_saved'));
+  const off = await fd.sendDaily({ day: '2026-12-05' }, acc, NOW);
+  assert.equal(off.status, 'off');
+  assert.equal(off.view.wa, null, 'не ушло — не отмечаем');
+  db.setSetting('wabot_settings', JSON.stringify({ financeGroup: 'fin@g.us' }));
+  const failed = await fd.sendDaily({ day: '2026-12-05' }, acc, NOW);
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.view.wa, null);
+  db.setSetting('wabot_settings', '{}');
 });

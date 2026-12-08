@@ -23,7 +23,13 @@
     bad_day: trRu('Нельзя вести отчёт на будущий день.'),
     bad_file: trRu('Нужен её файл Excel (.xlsx) с листами «Daily Report».'),
     no_reports: trRu('В файле нет листов «Daily Report».'),
-    body_too_large: trRu('Файл слишком большой (больше 15 МБ).')
+    body_too_large: trRu('Файл слишком большой (больше 15 МБ).'),
+    not_saved: trRu('Сначала сохраните отчёт.')
+  };
+  const WA = {
+    sent: () => `✓ ${trRu('Отчёт отправлен в WhatsApp-группу бухгалтера.')}`,
+    off: () => trRu('Группа WhatsApp не выбрана — админ: «Настройки» → «Связь».'),
+    failed: () => trRu('WhatsApp сейчас не отвечает — попробуйте ещё раз через минуту.')
   };
   const SHEET = {
     ok: () => `✓ ${trRu('Записано в Google-таблицу')}`,
@@ -36,7 +42,7 @@
 
   function create(ctx) {
     const { api, esc, send } = ctx;
-    const st = { day: null, data: null, drafts: {}, dirty: {}, loading: false, failed: false, msg: null, tab: 'income', open: null, sugOpen: false, saving: false, seq: 0 };
+    const st = { day: null, data: null, drafts: {}, dirty: {}, loading: false, failed: false, msg: null, tab: 'income', open: null, sugOpen: false, saving: false, sending: false, seq: 0 };
     const fmt = (n) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(n || 0);
     const bkk = (ms) => new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
     const addDays = (d, n) => bkk(Date.parse(`${d}T12:00:00+07:00`) + n * 86400000);
@@ -203,9 +209,13 @@
         : `<span class="${sheet.status === 'ok' ? 'fin-ok' : sheet.status === 'error' ? 'fin-less' : 'muted'}">${(SHEET[sheet.status === 'error' ? sheet.error : sheet.status] || SHEET.pending)()}</span>`;
       const who = st.data.saved ? `<span class="muted">${trRu('Сохранил(а)')} ${esc(st.data.by || '—')}, ${esc(ctx.dateTime(st.data.at))}${st.data.imported ? ` · ${trRu('из Excel')}` : ''}</span>` : '';
       const dirty = st.dirty[st.day] ? `<span class="fin-dr__warn">${trRu('Есть несохранённые изменения')}</span>` : '';
+      // В WhatsApp — сохранённый отчёт; несохранённые правки кнопка сначала сохранит
+      const canWa = st.data.canEdit && (st.data.saved || !ro);
+      const wa = st.data.wa ? `<span class="fin-ok">📤 ${trRu('Отправлено в WhatsApp')}: ${esc(st.data.wa.by || '—')}, ${esc(ctx.dateTime(st.data.wa.at))}${st.data.at > st.data.wa.at ? ` · <span class="fin-dr__warn">${trRu('после этого отчёт меняли')}</span>` : ''}</span>` : '';
       return `<div class="fin-dr__actions">
           ${ro ? '' : `<button type="button" class="btn btn--primary" data-dr-save${st.saving ? ' disabled' : ''}>${st.saving ? trRu('Сохраняем…') : trRu('Сохранить отчёт')}</button>`}
-          ${dirty}${who}${g}
+          ${canWa ? `<button type="button" class="btn fin-dr__wa" data-dr-wa${st.sending || st.saving ? ' disabled' : ''}>${st.sending ? trRu('Отправляем…') : `📤 ${trRu('Отправить в WhatsApp')}`}</button>` : ''}
+          ${dirty}${who}${wa}${g}
           ${ro ? '' : `<label class="btn btn--small fin-dr__import">📥 ${trRu('Импорт из Excel')}<input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden data-dr-import></label>`}
         </div>
         ${st.msg ? `<p class="md-status is-${st.msg.kind}" role="status">${esc(st.msg.text)}</p>` : ''}`;
@@ -277,6 +287,29 @@
         st.msg = { kind: 'error', text: ERR[err.code] || trRu('Не удалось сохранить. Попробуйте ещё раз.') };
       }
       st.saving = false;
+      ctx.rerender();
+    }
+
+    /** «Отправить в WhatsApp»: несохранённое — сначала сохранить; уже отправляли — спросить */
+    async function sendWa() {
+      if (st.sending) return;
+      if (!st.data.saved && !st.dirty[st.day]) { st.msg = { kind: 'error', text: ERR.not_saved }; ctx.rerender(); return; }
+      if (st.dirty[st.day]) {
+        await save();
+        if (st.dirty[st.day]) return;
+      }
+      if (st.data.wa && !window.confirm(`${trRu('Этот отчёт уже отправляли в WhatsApp')} (${st.data.wa.by || '—'}, ${ctx.dateTime(st.data.wa.at)}). ${trRu('Отправить ещё раз?')}`)) return;
+      st.sending = true;
+      st.msg = null;
+      ctx.rerender();
+      try {
+        const res = await send('/finance/daily/send', JSON.stringify({ day: st.day }), 'application/json');
+        if (res.view?.day === st.day) st.data = res.view;
+        st.msg = { kind: res.status === 'sent' ? 'ok' : 'error', text: (WA[res.status] || WA.failed)() };
+      } catch (err) {
+        st.msg = { kind: 'error', text: ERR[err.code] || WA.failed() };
+      }
+      st.sending = false;
       ctx.rerender();
     }
 
@@ -418,6 +451,7 @@
       }
       if (el.closest('[data-dr-sugbox] > summary')) { st.sugOpen = !st.sugOpen; return false; }
       if (el.closest('[data-dr-save]')) { save(); return true; }
+      if (el.closest('[data-dr-wa]')) { sendWa(); return true; }
       return false;
     }
 

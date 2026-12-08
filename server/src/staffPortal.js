@@ -76,7 +76,7 @@ import { financeAiLog, financeAiIgnore, financeAiRetry } from './groupFinance.js
 import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored as finIgnore, finMessages, parsing as finParsing, moneyJournal, latestVault, reportDaysBetween } from './finbot.js';
 import { canCheck, checksBetween, checkedDaysOf, getCheck, setCheck, nextMonth, CheckError } from './finChecks.js';
 import { dayClose, closeDay, setMonthClose, closesBetween, getClose, CloseError } from './finClose.js';
-import { dailyView, saveDaily, importDaily, DailyError, finSheetSettings, setFinSheet, checkFinSheet, postDayClosed } from './finDaily.js';
+import { dailyView, saveDaily, importDaily, sendDaily, DailyError, finSheetSettings, setFinSheet, checkFinSheet, postDayClosed } from './finDaily.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { careOf, careIntervals, setCareIntervals, serviceBook, addServiceRecord, deleteServiceRecord, importDocs, renewDoc, CareError, WORKS, DEFAULT_INTERVALS } from './vehicleCare.js';
 import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, directRequest, handoverRequest, handoverTeam, notesOf, WorkError } from './requestWork.js';
@@ -1099,12 +1099,12 @@ async function finClosePost(staff, req, res) {
 
 /* ----------------------------------------------- Daily Report бухгалтера */
 
+const dailyErr = (err) => (err instanceof DailyError ? new HttpError(err.code === 'check_not_allowed' ? 403 : 400, err.code) : err);
 function dailyCall(fn) {
   try {
     return fn();
   } catch (err) {
-    if (!(err instanceof DailyError)) throw err;
-    throw new HttpError(err.code === 'check_not_allowed' ? 403 : 400, err.code);
+    throw dailyErr(err);
   }
 }
 
@@ -1128,6 +1128,13 @@ async function finDailyImport(staff, req, res) {
   needAny(staff, ['finance.view']);
   const body = await readJson(req, 21 * 1024 * 1024);
   sendJson(res, 200, dailyCall(() => importDaily(body, staff)));
+}
+
+/** POST /api/staff/finance/daily/send { day } — сохранённый отчёт дня в WhatsApp (пишет бот, видно, кто отправил) */
+async function finDailySend(staff, req, res) {
+  needAny(staff, ['finance.view']);
+  const body = await readJson(req, 4 * 1024);
+  sendJson(res, 200, await sendDaily(body, staff).catch((err) => { throw dailyErr(err); }));
 }
 
 const needAdminAccess = (staff) => { if (!can(staff, 'access.admin')) throw new HttpError(403, 'admin_only'); };
@@ -1615,6 +1622,7 @@ const ROUTES = {
   'GET /api/staff/finance/daily': signedIn(finDailyGet),
   'POST /api/staff/finance/daily': signedIn(finDailyPost),
   'POST /api/staff/finance/daily/import': signedIn(finDailyImport),
+  'POST /api/staff/finance/daily/send': signedIn(finDailySend),
   'GET /api/staff/settings/fin-sheet': signedIn(finSheetGet),
   'POST /api/staff/settings/fin-sheet': signedIn(finSheetPost),
   'POST /api/staff/settings/fin-sheet/check': signedIn(finSheetCheck),

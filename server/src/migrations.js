@@ -1396,6 +1396,15 @@ function vehicleCare(db) {
   `);
 }
 
+/**
+ * Миграция 21: кто и когда отправил Daily Report в WhatsApp; вкладки, уже записанные в Google,
+ * переписать заново — дата в ячейке A2 была формулой DATE(…), в русской локали это #ERROR!
+ */
+function finDailyWa(db) {
+  addColumns(db, 'fin_daily', [['wa_status', 'TEXT'], ['wa_at', 'TEXT'], ['wa_by', 'TEXT']]);
+  db.exec("UPDATE fin_daily SET sheet_status = 'pending', sheet_error = NULL WHERE sheet_status = 'ok'");
+}
+
 export const MIGRATIONS = [
   { version: 1, name: 'схема на декабрь 2026', up: schema2026 },
   { version: 2, name: 'индексы по времени для игры', up: gameTimeIndexes },
@@ -1416,7 +1425,8 @@ export const MIGRATIONS = [
   { version: 17, name: 'доставка 500 ฿ в одну сторону', up: kbDeliveryOneWay },
   { version: 18, name: 'закрытие дня бухгалтера', up: finClose },
   { version: 19, name: 'Daily Report бухгалтера в портале', up: finDaily },
-  { version: 20, name: 'налог и ОСАГО техники, сервисная книжка', up: vehicleCare }
+  { version: 20, name: 'налог и ОСАГО техники, сервисная книжка', up: vehicleCare },
+  { version: 21, name: 'Daily Report: отправка в WhatsApp, дата в Google числом', up: finDailyWa }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

@@ -72,6 +72,7 @@ const q = () => Q || (Q = {
     ON CONFLICT(day) DO UPDATE SET data = excluded.data, by_email = excluded.by_email, by_name = excluded.by_name, at = excluded.at,
       imported = excluded.imported, sheet_status = excluded.sheet_status, sheet_error = NULL`),
   sheet: db.raw.prepare('UPDATE fin_daily SET sheet_status = ?, sheet_at = ?, sheet_error = ? WHERE day = ?'),
+  wa: db.raw.prepare('UPDATE fin_daily SET wa_status = ?, wa_at = ?, wa_by = ? WHERE day = ?'),
   toWrite: db.raw.prepare("SELECT day FROM fin_daily WHERE sheet_status IN ('pending', 'error') ORDER BY day"),
   notOk: db.raw.prepare("UPDATE fin_daily SET sheet_status = 'pending', sheet_error = NULL WHERE sheet_status IS NULL OR sheet_status != 'ok'")
 });
@@ -223,7 +224,8 @@ export function toReportData(day, rep) {
 
 const parse = (s) => { try { return JSON.parse(s || '{}') || {}; } catch { return {}; } };
 const recOf = (r) => (r ? { day: r.day, report: cleanReport(parse(r.data)), by: r.by_name || r.by_email || null, at: r.at, imported: Boolean(r.imported),
-  sheet: { status: r.sheet_status || null, at: r.sheet_at || null, error: r.sheet_error || null } } : null);
+  sheet: { status: r.sheet_status || null, at: r.sheet_at || null, error: r.sheet_error || null },
+  wa: r.wa_at ? { at: r.wa_at, by: r.wa_by || null } : null } : null);
 export const getDaily = (day) => recOf(q().one.get(String(day || '')));
 
 const safeOf = (list) => {
@@ -335,6 +337,8 @@ export function dailyView(day, staff, now = Date.now()) {
     totals: totalsOf(report),
     prev: prev ? { day: prev.day, total: prev.total } : null,
     sheet: { ...(rec?.sheet || { status: null }), configured: Boolean(finSheetId()) },
+    // Когда и кто последний раз отправил отчёт в WhatsApp
+    wa: rec?.wa || null,
     suggestions: suggestionsFor(day),
     vehicles: [...vehicleLabels().values()].sort(),
     titles: EXPENSE_TITLES,
@@ -516,6 +520,9 @@ const tabDay = (title) => { const m = TAB_RE.exec(title); return m ? `${m[3]}-${
 const WIDTHS = [194, 72, 36, 150, 64, 36, 174, 72, 40];
 const YELLOW = { red: 1, green: 1, blue: 0 };
 const NUM = { numberFormat: { type: 'NUMBER', pattern: '#,##0' } };
+// Дата числом (дни от 30.12.1899, как её хранит Google): формула DATE(2026,12,8) ломалась
+// в таблице с русской локалью — там между числами «;», а запятая — дробная
+export const sheetSerial = (day) => Math.round((Date.parse(`${day}T00:00:00Z`) - Date.UTC(1899, 11, 30)) / 86400000);
 
 /**
  * Раскладка листа как у неё: A–C Income, D–F Returned, G–I Expenses; строка 1–2 — дата и Vault,
@@ -525,9 +532,8 @@ const NUM = { numberFormat: { type: 'NUMBER', pattern: '#,##0' } };
 export function sheetLayout(day, rep) {
   const grid = [];
   const put = (r, c, cell) => { (grid[r] ||= [])[c] = cell; };
-  const [y, m, d] = day.split('-').map(Number);
   put(0, 0, { v: 'Daily Report' }); put(0, 1, { v: 'Vault' });
-  put(1, 0, { f: `=DATE(${y},${m},${d})`, date: true }); put(1, 1, { n: rep.vault }); put(1, 2, { v: 'THB' });
+  put(1, 0, { n: sheetSerial(day), date: true }); put(1, 1, { n: rep.vault }); put(1, 2, { v: 'THB' });
   put(2, 0, { v: 'Income', y: true }); put(2, 3, { v: 'Returned', y: true }); put(2, 6, { v: 'Expenses', y: true });
   const lay = (groups, c, boldTitles) => {
     let r = 3;
@@ -566,8 +572,8 @@ function cellData(x) {
   const fmtx = {};
   if (x.b || x.y) fmtx.textFormat = { bold: true };
   if (x.y) fmtx.backgroundColor = YELLOW;
-  if (x.n !== undefined || (x.f && !x.date)) Object.assign(fmtx, NUM);
   if (x.date) fmtx.numberFormat = { type: 'DATE', pattern: 'dd.mm.yyyy' };
+  else if (x.n !== undefined || x.f) Object.assign(fmtx, NUM);
   const value = x.f ? { formulaValue: x.f } : x.n !== undefined ? { numberValue: x.n } : { stringValue: x.v };
   return { userEnteredValue: value, ...(Object.keys(fmtx).length ? { userEnteredFormat: fmtx } : {}) };
 }
@@ -726,4 +732,41 @@ export async function postDayClosed(day, view, staff, edited) {
     console.error(`Day ${day} message to WhatsApp failed:`, err.message);
     return { status: 'failed' };
   }
+}
+
+/* ------------------------------------ Кнопка «Отправить в WhatsApp» */
+
+/** Текст сохранённого отчёта дня для группы: как её скрины, плюс кто отправил из портала */
+export function dailyText(rec, staff) {
+  const who = staff.name || staff.email;
+  const lines = [`📒 Daily Report · ${dmy(rec.day)}`, `From: ${who} (portal)`, '', ...reportLines(rec.report)];
+  const prev = prevOf(rec.day);
+  if (prev && Math.abs(prev.total - rec.report.vault) >= 1) lines.push(`⚠ Vault ≠ Total of ${dmy(prev.day)} (${money(prev.total)})`);
+  lines.push(`[portal #daily-${rec.day} · ${who}]`);
+  return lines.join('\n');
+}
+
+/**
+ * POST: отправить сохранённый отчёт дня { day } в группу бухгалтера (её нет — в рабочую).
+ * Пишет номер бота с меткой портала; финансовый бот такие сообщения не разбирает.
+ * → { status: 'sent' | 'off' | 'failed', view }
+ */
+export async function sendDaily(body, staff, now = Date.now()) {
+  if (!canCheck(staff)) throw new DailyError('check_not_allowed');
+  const day = String(body?.day || '');
+  if (!isDayKey(day)) throw new DailyError('bad_day');
+  const rec = getDaily(day);
+  if (!rec) throw new DailyError('not_saved');
+  let res;
+  try {
+    res = await postMoneyEvent(dailyText(rec, staff));
+  } catch (err) {
+    console.error(`Daily report ${day} to WhatsApp failed:`, err.message);
+    res = { status: 'failed' };
+  }
+  if (res.status === 'sent') {
+    q().wa.run('sent', new Date(now).toISOString(), staff.name || staff.email, day);
+    console.log(`Daily report ${day} sent to WhatsApp by ${staff.email}`);
+  }
+  return { status: res.status, view: dailyView(day, staff, now) };
 }
