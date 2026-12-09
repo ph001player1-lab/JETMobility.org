@@ -6,6 +6,8 @@
  *   Этапы: Новая → Принял → В работе → Ждёт запчасти → Готово / Отменена.
  *   Ведёт механик («🔧 Сервис: меняет»); менеджер («смотрит») видит всё, ставит заявки и пишет комментарии.
  *   «Готово» — запись в сервисную книжку (пробег, что сделали) и «техника свободна».
+ *   Сверху — список Инспектора ⑤ (inspector.js): налог и страховка, пробег, повреждения при возврате.
+ *   Сам задач он не ставит: «＋ Задача» открывает уже заполненную форму, «Скрыть» убирает пункт.
  * Сервер — serviceJobs.js. Тексты — i18n (sv.*).
  */
 (function () {
@@ -29,6 +31,13 @@
   const TILES = ['new', 'accepted', 'work', 'parts', 'done', 'k:maintenance', 'k:repair', 'all'];
   const PARTS_STUCK_MS = 3 * 86400000;
   const PILL = { new: 'new', accepted: 'booked', work: 'work', parts: 'confirmed', done: 'done', lost: 'lost' };
+  // Инспектор ⑤: группы списка и какие открыты (пробег — свёрнут: он бывает длинным)
+  const IN_GROUPS = [['docs', '📄'], ['damage', '🩹'], ['mileage', '📏']];
+  const IN_KEY = 'sv_inspector_open';
+  const inOpenSaved = () => {
+    try { const v = JSON.parse(localStorage.getItem(IN_KEY) || 'null'); if (v && typeof v === 'object') return v; } catch { /* приватный режим */ }
+    return { docs: true, damage: true, mileage: false };
+  };
 
   function savedView() {
     try {
@@ -43,7 +52,8 @@
     const st = {
       data: null, failed: false, loading: false, kind: '', mine: false, view: savedView(), showOld: false,
       mode: null, id: null, busy: false, msg: null, comment: false, flash: null,
-      phoneView: (() => { try { return localStorage.getItem(PHONE_KEY) === 'list' ? 'list' : 'crm'; } catch { return 'crm'; } })(), tile: null
+      phoneView: (() => { try { return localStorage.getItem(PHONE_KEY) === 'list' ? 'list' : 'crm'; } catch { return 'crm'; } })(), tile: null,
+      prefill: null, insp: { data: null, loading: false, busy: false, open: inOpenSaved() }
     };
     let flashTimer = null;
 
@@ -77,6 +87,21 @@
       }
       ctx.rerender();
       afterLoad();
+      loadInspector();
+    }
+
+    /** Список Инспектора ⑤ — отдельно, чтобы не задерживать заявки */
+    async function loadInspector() {
+      if (st.insp.loading) return;
+      st.insp.loading = true;
+      try {
+        st.insp.data = await api('/service/inspector');
+      } catch {
+        /* нет списка — блок просто не показываем */
+      } finally {
+        st.insp.loading = false;
+      }
+      ctx.rerender();
     }
 
     /** Новых (не принятых) — значок на вкладке у механика */
@@ -291,8 +316,138 @@
         </div>
         ${st.flash ? `<p class="md-status is-${st.flash.kind}" role="status">${esc(st.flash.text)}</p>` : ''}
         ${st.data.lead ? '' : `<p class="muted svc-note">${esc(t('sv.viewOnly'))}</p>`}
+        ${inspector()}
         ${crm ? phoneView() : !phone && st.view === 'board' ? board(list) : listView(list)}
       </div>`;
+    }
+
+    /* ------------------------------------------------------------ Инспектор ⑤ */
+
+    const dmy = (iso) => (iso ? `${String(iso).slice(8, 10)}.${String(iso).slice(5, 7)}.${String(iso).slice(0, 4)}` : '');
+    const lang = () => (ctx.lang ? ctx.lang() : 'ru');
+    const inItems = () => st.insp.data?.items || [];
+    const inItem = (key) => inItems().find((x) => x.key === key) || null;
+    const vLine = (x) => `<b>#${esc(x.vehicle.plate)}</b> ${esc(x.vehicle.name || '')}`;
+
+    /** Что написать по пункту: строки под машиной */
+    function inText(x) {
+      if (x.kind === 'docs') {
+        const doc = t(`sv.in.${x.doc}`);
+        if (x.level === 'expired') return [`⚠️ ${t('sv.in.expired', { doc, date: dmy(x.until), n: -x.days })}`];
+        return [x.days === 0 ? `⏰ ${t('sv.in.today', { doc })}` : t('sv.in.soon', { doc, date: dmy(x.until), n: x.days })];
+      }
+      if (x.kind === 'mileage') {
+        const card = x.card !== null && x.card !== undefined ? t('sv.in.card', { km: num(x.card) }) : t('sv.in.cardNone');
+        const when = x.cardDays !== null && x.cardDays !== undefined ? t('sv.in.cardDays', { n: x.cardDays }) : t('sv.in.cardNever');
+        return [`${card} · ${when} · ${t('sv.in.used', { date: dm(x.usedDay) })}`, x.group ? `💬 ${t('sv.in.group', { date: dm(x.group.day), km: num(x.group.km) })}` : ''];
+      }
+      if (x.src === 'op') return [`${t('sv.in.dmgOp', { date: dm(x.day) })}${x.by ? ` · ${x.by}` : ''}`, ...x.texts.map((s) => `🩹 ${s}`)];
+      const ai = x.ai?.[lang()] || x.ai?.en || x.ai?.ru || '';
+      return [t('sv.in.dmgWa', { date: dm(x.day) }), ai ? `🤖 ${ai}` : ''];
+    }
+
+    function inRow(x) {
+      const can = st.insp.data.can || {};
+      const btns = [
+        x.kind === 'mileage' && x.write && can.mileage ? `<button type="button" class="btn btn--small btn--primary" data-sv-in-km="${esc(x.key)}"${st.insp.busy ? ' disabled' : ''}>${esc(t('sv.in.btn.km', { km: num(x.write) }))}</button>` : '',
+        can.task ? `<button type="button" class="btn btn--small" data-sv-in-task="${esc(x.key)}">${esc(t('sv.in.btn.task'))}</button>` : '',
+        can.hide ? `<button type="button" class="btn btn--small btn--ghost" data-sv-in-hide="${esc(x.key)}"${st.insp.busy ? ' disabled' : ''}>${esc(t('sv.in.btn.hide'))}</button>` : ''
+      ].join('');
+      const lines = inText(x).filter(Boolean).map((l) => `<div class="muted jr-small">${esc(l)}</div>`).join('');
+      const level = x.kind === 'docs' && x.level === 'expired' ? ' is-late' : '';
+      return `<li class="svc-in__row${level}"><div class="svc-in__what">${TYPE_ICON[x.vehicle.type] || '🚘'} ${vLine(x)}${lines}</div>
+        ${btns ? `<div class="svc-in__btns">${btns}</div>` : ''}</li>`;
+    }
+
+    function inspector() {
+      const d = st.insp.data;
+      if (!d || !d.on) return '';
+      const items = inItems();
+      const head = `<div class="svc-in__head"><span class="svc-in__badge" aria-hidden="true">5</span><div><b>🔍 ${esc(t('sv.in.title'))}</b>
+        <div class="muted jr-small">${esc(t('sv.in.lead'))}</div></div></div>`;
+      if (!items.length) return `<section class="card svc-in svc-in--empty">${head}<p class="muted jr-small">✅ ${esc(t('sv.in.allGood'))}</p></section>`;
+      const groups = IN_GROUPS.map(([kind, icon]) => {
+        if (d.tasks && d.tasks[kind] === false) return '';
+        const list = items.filter((x) => x.kind === kind);
+        const aiNote = kind === 'damage' && d.ai && !d.ai.ok ? `<p class="muted jr-small">⚠️ ${esc(t(`sv.in.ai.${d.ai.code}`) !== `sv.in.ai.${d.ai.code}` ? t(`sv.in.ai.${d.ai.code}`) : t('sv.in.ai.other'))}</p>` : '';
+        if (!list.length && !aiNote) return '';
+        const writable = kind === 'mileage' && d.can?.mileage ? list.filter((x) => x.write).length : 0;
+        const late = kind === 'docs' ? list.filter((x) => x.level === 'expired').length : 0;
+        return `<details class="svc-in__grp" data-sv-in-grp="${kind}"${st.insp.open[kind] ? ' open' : ''}>
+          <summary>${icon} ${esc(t(`sv.in.g.${kind}`))} <span class="pill${late ? ' rq-pill--lost' : ''}">${list.length}</span></summary>
+          ${kind === 'mileage' ? `<p class="muted jr-small">${esc(t('sv.in.mileageHint'))}</p>` : ''}
+          ${writable > 1 ? `<p><button type="button" class="btn btn--small" data-sv-in-km-all${st.insp.busy ? ' disabled' : ''}>${esc(t('sv.in.btn.kmAll', { n: writable }))}</button></p>` : ''}
+          ${aiNote}
+          <ul class="svc-in__list">${list.map(inRow).join('')}</ul>
+        </details>`;
+      }).join('');
+      return `<section class="card svc-in">${head}${groups}</section>`;
+    }
+
+    /** «＋ Задача»: форма новой задачи — уже заполнена по пункту */
+    function inPrefill(x) {
+      const plate = x.vehicle.plate;
+      const from = t('sv.in.td.from');
+      if (x.kind === 'docs') {
+        const late = x.level === 'expired';
+        return { key: x.key, vehicleId: x.vehicle.id, title: t(`sv.in.tk.${x.doc}`, { plate }), details: `${inText(x).join('\n')}\n${from}`,
+          due: late ? today() : x.until, priority: late ? 'high' : 'normal' };
+      }
+      if (x.kind === 'mileage') return { key: x.key, vehicleId: x.vehicle.id, title: t('sv.in.tk.km', { plate }), details: `${inText(x).filter(Boolean).join('\n')}\n${from}`, due: '', priority: 'normal' };
+      return { key: x.key, vehicleId: x.vehicle.id, title: t('sv.in.tk.damage', { plate }), details: `${inText(x).filter(Boolean).join('\n').replace(/^(🩹|🤖) /gm, '')}\n${from}`, due: '', priority: 'high' };
+    }
+
+    async function inCall(path, body, okText, fleetChanged = false) {
+      if (st.insp.busy) return;
+      st.insp.busy = true;
+      ctx.rerender();
+      try {
+        const r = await api(path, { body });
+        flash(okText(r));
+        // Пробег в карточке поменялся — освежить «Парк»
+        if (fleetChanged && ctx.onChanged) ctx.onChanged(r);
+      } catch (err) {
+        flash(errText(err), 'error');
+      } finally {
+        st.insp.busy = false;
+      }
+      await loadInspector();
+    }
+
+    function onInspector(event) {
+      const grp = event.target.closest('[data-sv-in-grp] > summary');
+      if (grp) {
+        // <details> откроется сам — запомним, что открыто
+        const kind = grp.parentElement.dataset.svInGrp;
+        st.insp.open = { ...st.insp.open, [kind]: !grp.parentElement.open };
+        try { localStorage.setItem(IN_KEY, JSON.stringify(st.insp.open)); } catch { /* приватный режим */ }
+        return 'native';
+      }
+      const task = event.target.closest('[data-sv-in-task]');
+      if (task) {
+        const x = inItem(task.dataset.svInTask);
+        if (x) open('new', null, inPrefill(x));
+        return true;
+      }
+      const hide = event.target.closest('[data-sv-in-hide]');
+      if (hide) {
+        inCall('/service/inspector/hide', { key: hide.dataset.svInHide }, () => t('sv.in.ok.hide'));
+        return true;
+      }
+      const km = event.target.closest('[data-sv-in-km]');
+      if (km) {
+        const x = inItem(km.dataset.svInKm);
+        if (x?.write) inCall('/service/inspector/mileage', { items: [{ vehicleId: x.vehicle.id, km: x.write }] }, (r) => t('sv.in.ok.km', { n: (r.done || []).length }), true);
+        return true;
+      }
+      if (event.target.closest('[data-sv-in-km-all]')) {
+        const list = inItems().filter((x) => x.kind === 'mileage' && x.write).map((x) => ({ vehicleId: x.vehicle.id, km: x.write }));
+        if (list.length && window.confirm(t('sv.in.kmConfirm', { n: list.length }))) {
+          inCall('/service/inspector/mileage', { items: list }, (r) => t('sv.in.ok.km', { n: (r.done || []).length }), true);
+        }
+        return true;
+      }
+      return false;
     }
 
     /* ------------------------------------------------------------ Карточка */
@@ -416,24 +571,26 @@
     }
 
     function taskForm(x) {
+      // Новая задача из списка Инспектора — поля уже заполнены (p); правка — сама задача (x)
+      const p = x || st.prefill || null;
       const vehicles = [...ctx.vehicles()].filter((v) => v.plate).sort((a, b) => String(a.plate).localeCompare(String(b.plate)));
       const vName = (v) => [v.clientModel || [v.brand, v.model].filter(Boolean).join(' '), v.plate].filter(Boolean).join(' · ');
       const groups = ['scooter', 'motorcycle', 'car'].map((type) => {
         const list = vehicles.filter((v) => v.type === type);
-        return list.length ? `<optgroup label="${esc(t(`type.${type}`))}">${list.map((v) => `<option value="${esc(v.id)}"${x?.vehicleId === v.id ? ' selected' : ''}>${esc(vName(v))}</option>`).join('')}</optgroup>` : '';
+        return list.length ? `<optgroup label="${esc(t(`type.${type}`))}">${list.map((v) => `<option value="${esc(v.id)}"${p?.vehicleId === v.id ? ' selected' : ''}>${esc(vName(v))}</option>`).join('')}</optgroup>` : '';
       }).join('');
-      const others = vehicles.filter((v) => !['scooter', 'motorcycle', 'car'].includes(v.type)).map((v) => `<option value="${esc(v.id)}"${x?.vehicleId === v.id ? ' selected' : ''}>${esc(vName(v))}</option>`).join('');
+      const others = vehicles.filter((v) => !['scooter', 'motorcycle', 'car'].includes(v.type)).map((v) => `<option value="${esc(v.id)}"${p?.vehicleId === v.id ? ' selected' : ''}>${esc(vName(v))}</option>`).join('');
       const mech = st.data.mechanics || [];
-      const due = x?.due || '';
+      const due = p?.due || '';
       return `<form class="rt-form" data-sv-task-form="${x?.id || ''}">
           ${vehicles.length ? `<label class="field">${esc(t('sv.vehicle'))}<select name="vehicleId"><option value="">${esc(t('sv.noVehicle'))}</option>${groups}${others}</select></label>` : ''}
-          <label class="field">${esc(t('sv.title'))}<input class="search" name="title" maxlength="200" required value="${esc(x?.title || '')}" placeholder="${esc(t('sv.titlePh'))}"></label>
-          <label class="field">${esc(t('sv.details'))}<textarea class="search" name="details" rows="3" maxlength="3000" placeholder="${esc(t('sv.detailsPh'))}">${esc(x?.details || '')}</textarea></label>
+          <label class="field">${esc(t('sv.title'))}<input class="search" name="title" maxlength="200" required value="${esc(p?.title || '')}" placeholder="${esc(t('sv.titlePh'))}"></label>
+          <label class="field">${esc(t('sv.details'))}<textarea class="search" name="details" rows="3" maxlength="3000" placeholder="${esc(t('sv.detailsPh'))}">${esc(p?.details || '')}</textarea></label>
           <label class="field">${esc(t('sv.to'))}<select name="assignee"><option value="">${esc(t(mech.length ? 'sv.anyMechanic' : 'sv.nobody'))}</option>${mech.map((m) => `<option value="${esc(m.email)}"${x?.toEmail === m.email ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}${noEmailOpts()}</select></label>
           <div class="rt-form__row">
             <label class="field">${esc(t('sv.due'))}<input class="search" type="date" name="dueDate" value="${esc(due.slice(0, 10))}"></label>
             <label class="field">${esc(t('sv.dueTime'))}<input class="search" type="time" name="dueTime" value="${esc(due.slice(11, 16))}"></label>
-            <label class="field">${esc(t('sv.priority'))}<select name="priority">${['normal', 'high', 'urgent'].map((p) => `<option value="${p}"${(x?.priority || 'normal') === p ? ' selected' : ''}>${esc(t(`sv.p.${p}`))}</option>`).join('')}</select></label>
+            <label class="field">${esc(t('sv.priority'))}<select name="priority">${['normal', 'high', 'urgent'].map((pr) => `<option value="${pr}"${(p?.priority || 'normal') === pr ? ' selected' : ''}>${esc(t(`sv.p.${pr}`))}</option>`).join('')}</select></label>
           </div>
           <p class="muted">${esc(t('sv.notifyNote'))}</p>
           <div class="md-buttons"><button type="button" class="btn" data-sv-close>${esc(t('sv.cancelForm'))}</button>
@@ -456,8 +613,8 @@
       if (!dlg.open) dlg.showModal();
     }
 
-    function open(mode, id = null) {
-      Object.assign(st, { mode, id: id === null ? null : Number(id), msg: null, busy: false, comment: false });
+    function open(mode, id = null, prefill = null) {
+      Object.assign(st, { mode, id: id === null ? null : Number(id), msg: null, busy: false, comment: false, prefill });
       paint();
     }
 
@@ -574,13 +731,20 @@
         };
         if (body.title.length < 3) { st.msg = { kind: 'error', text: t('sv.err.title_required') }; paint(); return; }
         if (x) body.id = x.id;
-        call('/service/save', body, { okText: t(x ? 'sv.ok.saved' : 'sv.ok.created'), close: !x });
+        // Из списка Инспектора: пункт закроется — по нему поставлена задача
+        const fromInspector = !x && st.prefill?.key ? st.prefill.key : null;
+        if (fromInspector) body.inspectorKey = fromInspector;
+        call('/service/save', body, { okText: t(x ? 'sv.ok.saved' : 'sv.ok.created'), close: !x })
+          .then((ok) => { if (ok && fromInspector) loadInspector(); });
       }
     }
 
     /* ------------------------------------------------------------ Вкладка */
 
     function onClick(event) {
+      const ins = onInspector(event);
+      if (ins === 'native') return false;
+      if (ins) return true;
       // Телефон: кнопка этапа на карточке — как в окне заявки; «💬» — карточка с полем комментария
       const q = event.target.closest('[data-sv-quick]');
       if (q) {

@@ -37,7 +37,7 @@ import { currentRates } from './finance.js';
 import { notifyAdmins, alertAdminsOnce } from './serverStats.js';
 import { telegramEnabled, telegramBotUsername, tg } from './telegram/api.js';
 import { getStaffChatId } from './staff.js';
-import { activeStaff, ADMIN_ROLE, aiRoleView, aiRolesView, aiDocsTaskAllowed, aiLedgerTaskAllowed } from './access.js';
+import { activeStaff, ADMIN_ROLE, aiRoleView, aiRolesView, aiDocsTaskAllowed, aiLedgerTaskAllowed, aiInspectorTaskAllowed } from './access.js';
 import { discountSettingsView } from './discounts.js';
 import { checkoutTime, setCheckoutTime } from './rentRules.js';
 
@@ -450,6 +450,9 @@ export const AI_BOTS = [
   // ④ Счетовод: деньги в рабочей группе (все сообщения и фото чеков и переводов) и отчёт бухгалтера
   { id: 'ledger', keyName: 'ANTHROPIC_API_KEY_LEDGER', purposes: ['group_finance', 'finance_photo', 'finance_report'],
     store: { on: 'ai.bot.ledger.on', model: 'ai.bot.ledger.model', budget: 'ai.bot.ledger.budget_usd', depth: 'ai.bot.ledger.depth' }, onDefault: true, budgetDefault: 0 },
+  // ⑤ Инспектор: список механику — ИИ читает заметки в отчётах о возврате (налог, страховка и пробег — правилами)
+  { id: 'inspector', keyName: 'ANTHROPIC_API_KEY_INSPECTOR', purposes: ['inspector_note'],
+    store: { on: 'ai.bot.inspector.on', model: 'ai.bot.inspector.model', budget: 'ai.bot.inspector.budget_usd', depth: 'ai.bot.inspector.depth' }, onDefault: true, budgetDefault: 0 },
   { id: 'assistant', keyName: 'ANTHROPIC_API_KEY_ASSISTANT', purposes: ['assistant'],
     store: { on: 'ai.bot.assistant.on', model: 'ai.bot.assistant.model', budget: 'ai.bot.assistant.budget_usd', effort: 'ai.bot.assistant.effort', steps: 'ai.bot.assistant.steps' },
     onDefault: true, budgetDefault: 0 }
@@ -536,11 +539,13 @@ export function aiAllowed(purposeOrBot = null) {
   if (bot.id === 'docs' && purposeOrBot !== 'docs' && !aiDocsTaskAllowed(purposeOrBot)) return { ok: false, code: 'ai_task_off', bot: bot.id };
   // Бот ④: задача закрыта его ролью («Доступы» → «💰 ИИ: Счетовод»)
   if (bot.id === 'ledger' && purposeOrBot !== 'ledger' && !aiLedgerTaskAllowed(purposeOrBot)) return { ok: false, code: 'ai_task_off', bot: bot.id };
+  // Бот ⑤: проверка закрыта его ролью («Доступы» → «🔍 ИИ: Инспектор»)
+  if (bot.id === 'inspector' && purposeOrBot !== 'inspector' && !aiInspectorTaskAllowed(purposeOrBot)) return { ok: false, code: 'ai_task_off', bot: bot.id };
   if (bot.budgetUsd > 0 && aiBotMonth(bot.id).usd >= bot.budgetUsd) return { ok: false, code: 'ai_bot_budget', bot: bot.id };
   return { ok: true };
 }
 
-const BOT_TITLES = { client: 'Бот для клиентов', docs: 'Распознавание и обработка', assistant: 'Помощник для сотрудников', ledger: 'Счетовод (деньги)' };
+const BOT_TITLES = { client: 'Бот для клиентов', docs: 'Распознавание и обработка', assistant: 'Помощник для сотрудников', ledger: 'Счетовод (деньги)', inspector: 'Инспектор (сервис)' };
 
 /** Оповещение админам при 80 % и 100 % своего бюджета бота (по разу в месяц) */
 function checkBotBudget(id) {
@@ -551,7 +556,8 @@ function checkBotBudget(id) {
   if (!pct) return;
   const where = 'Бюджет: портал → «Настройки» → «🤖 ИИ-боты».';
   const stop = { client: 'до следующего месяца клиентам отвечает обычный бот с меню', docs: 'распознавание фото, переводы и разбор диалогов остановлены до следующего месяца', assistant: 'помощник в портале остановлен до следующего месяца',
-    ledger: 'деньги в рабочей группе и отчёт бухгалтера не разбираются до следующего месяца (сообщения дождутся)' }[id];
+    ledger: 'деньги в рабочей группе и отчёт бухгалтера не разбираются до следующего месяца (сообщения дождутся)',
+    inspector: 'заметки о повреждениях при возврате не читаются до следующего месяца (налог, страховка и пробег — по-прежнему в списке)' }[id];
   // Ключ оповещения бота для клиентов — прежний: после обновления то же оповещение не придёт второй раз за месяц
   const key = id === 'client' ? `bot_ai_${pct}_${m.month}` : `ai_bot_${id}_${pct}_${m.month}`;
   alertAdminsOnce(key, pct === 100

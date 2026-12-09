@@ -69,10 +69,11 @@ test('список: люди по отделам, ИИ и скрипт, моде
   assert.equal(ai(view, 'inspector').model, 'claude-haiku-5-5');
   assert.equal(ai(view, 'dispatcher').model, 'claude-haiku-5-5');
   for (const id of ['head_mkt', 'head_fin', 'head_hr', 'head_svc', 'head_log', 'ledger', 'client', 'docs', 'assistant']) assert.equal(ai(view, id).model, 'claude-sonnet-5-5', id);
-  // Уже работают: боты ①–④ и охранник; остальные — вакансии
-  assert.deepEqual(view.ai.filter((x) => x.status !== 'vacant').map((x) => x.id).sort(), ['assistant', 'client', 'docs', 'guard', 'ledger']);
+  // Уже работают: боты ①–⑤ и охранник; остальные — вакансии
+  assert.deepEqual(view.ai.filter((x) => x.status !== 'vacant').map((x) => x.id).sort(), ['assistant', 'client', 'docs', 'guard', 'inspector', 'ledger']);
   assert.equal(ai(view, 'ledger').built, true);
-  assert.equal(ai(view, 'inspector').status, 'vacant');
+  assert.equal(ai(view, 'inspector').built, true);
+  assert.equal(ai(view, 'dispatcher').status, 'vacant');
   assert.equal(ai(view, 'guard').kind, 'script');
   assert.equal(ai(view, 'guard').model, undefined);
   assert.equal(ai(view, 'head_mkt').status, 'vacant');

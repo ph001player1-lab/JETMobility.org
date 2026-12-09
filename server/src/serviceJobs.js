@@ -552,9 +552,17 @@ export async function jobsRoute(staff, req, res) {
     boss: isOwnerOrAdmin(staff), prep: prepSettings().on, works: WORKS, today: todayIso()
   });
 }
+// Новая задача из списка Инспектора ⑤ — пункт списка закрыт (функцию даёт staffPortal)
+let onCreated = null;
+export const setJobCreatedHook = (fn) => { onCreated = fn; };
 export const jobsSave = async (staff, req, res) => {
   const body = await readJson(req, 32 * 1024);
-  return handle(res, () => (body.id ? editJob(staff, body) : createJob(staff, body)), staff);
+  return handle(res, async () => {
+    if (body.id) return editJob(staff, body);
+    const row = await createJob(staff, body);
+    if (onCreated && body.inspectorKey) onCreated(staff, body, row);
+    return row;
+  }, staff);
 };
 export const jobsStage = async (staff, req, res) => { const body = await readJson(req, 16 * 1024); return handle(res, () => stageJob(staff, body), staff); };
 export const jobsAssign = async (staff, req, res) => { const body = await readJson(req, 4 * 1024); return handle(res, () => assignJob(staff, body), staff); };

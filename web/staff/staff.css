@@ -3438,6 +3438,22 @@ body.gm-incity .as-dockbar { display: none; }
 .svc-group { display: grid; gap: 6px; }
 .svc-group__head { margin: 6px 2px 0; font-size: 15px; cursor: default; }
 .svc-closed > summary { cursor: pointer; }
+/* Инспектор ⑤: список механику над задачами */
+.svc-in { display: grid; gap: 8px; border-left: 4px solid var(--service); min-width: 0; }
+.svc-in--empty { gap: 4px; }
+.svc-in__head { display: flex; gap: 10px; align-items: flex-start; min-width: 0; }
+.svc-in__head > div { min-width: 0; }
+.svc-in__badge { flex: 0 0 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 13px;
+  background: color-mix(in srgb, var(--service) 18%, var(--surface)); color: var(--text); border: 1px solid color-mix(in srgb, var(--service) 45%, transparent); }
+.svc-in__grp { border-top: 1px solid var(--line); padding-top: 6px; min-width: 0; }
+.svc-in__grp > summary { cursor: pointer; font-weight: 700; padding: 4px 0; overflow-wrap: anywhere; }
+.svc-in__grp > p { margin: 4px 0; }
+.svc-in__list { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; }
+.svc-in__row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; min-width: 0;
+  padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--text) 4%, var(--surface)); }
+.svc-in__row.is-late { background: color-mix(in srgb, var(--rent) 9%, var(--surface)); }
+.svc-in__what { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.svc-in__btns { display: flex; flex-wrap: wrap; gap: 6px; }
 .svc-closed[open] > summary { margin-bottom: 6px; }
 .svc-group__cards { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
 .svc-pill--new { background: var(--rent); color: #fff; }

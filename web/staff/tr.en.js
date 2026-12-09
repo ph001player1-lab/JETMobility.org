@@ -2565,6 +2565,15 @@ window.STAFF_TR.en = {
   "🧾 Фото чеков и переводов (с суммой в подписи или рядом)": "🧾 Photos of receipts and transfers (with an amount in the caption or next to them)",
   "📊 Отчёт бухгалтера": "📊 Accountant's report",
   "Фото чеков и переводов": "Photos of receipts and transfers",
+  /* Инспектор ⑤ */
+  "Инспектор": "Inspector",
+  "список механику во вкладке «🔧 Сервис»": "a list for the mechanic in the «🔧 Service» tab",
+  "Следит за техникой: налог, ОСАГО и КАСКО истекают за 14 дней; машина ездила, а пробег в карточке не обновляли 30 дней; повреждения при возврате — из формы портала и из заметок в отчётах группы (заметки читает ИИ). Задач сам не ставит: механик ставит их одной кнопкой.": "Watches the vehicles: tax and insurance that expire within 14 days; a vehicle was used but the mileage in its card wasn't updated for 30 days; damage at return — from the portal form and from notes in the group's reports (the AI reads the notes). It creates no jobs itself: the mechanic creates them with one button.",
+  "Роль «🔍 ИИ: Инспектор» во вкладке «Доступы» — какие проверки ему разрешены. ИИ получает только текст заметки о возврате, без телефонов и ников. Налог, страховку и пробег проверяют правила — без ИИ и бесплатно.": "The «🔍 AI: Inspector» role in the «Access» tab — which checks it may do. The AI only gets the text of a return note, without phone numbers or nicknames. Tax, insurance and mileage are checked by rules — no AI, free.",
+  "📄 Налог, ОСАГО и КАСКО — сроки": "📄 Tax and insurance — expiry dates",
+  "📏 Пробег — машина ездила, а в карточке старый": "📏 Mileage — the vehicle was used, but the card is old",
+  "🩹 Повреждения при возврате (заметки читает ИИ)": "🩹 Damage at return (AI reads the notes)",
+  "Заметки о повреждениях при возврате": "Damage notes at return",
   /* Роли ИИ-ботов ② и ③ */
   "Роль «📄 ИИ: распознавание» во вкладке «Доступы» — какие задачи ему разрешены. Сверх того — права сотрудника, который нажал «Распознать». Сам ничего не сохраняет: поля проверяет, правит и подтверждает сотрудник.": "The «📄 AI: recognition» role in the «Access» tab — which tasks it may do. On top of that — the rights of the employee who pressed «Recognize». It saves nothing itself: the employee checks, corrects and confirms the fields.",
   "Видит раздел, только если он открыт и роли «🧑‍💼 ИИ: Помощник» во вкладке «Доступы» (потолок), и роли сотрудника, который спрашивает: менеджер без «Финансов» кассу у Помощника не узнает.": "Sees a section only if it is open both to the «🧑‍💼 AI: Assistant» role in the «Access» tab (a ceiling) and to the role of the employee who asks: a manager without «Finance» won't learn the cash from the assistant.",

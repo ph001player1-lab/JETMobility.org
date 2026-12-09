@@ -9,7 +9,7 @@
  *   - охранник: выключается (тот же, что в его настройках).
  * У ИИ ещё: модель (Haiku / Sonnet / Opus), «глубина», лимит в месяц и расход. Ключ Anthropic
  * один общий на всех (свой ключ боту — по желанию, в «Настройках»).
- * Помощники отделов и боты ⑤–⑥ пока «нужны» (вакансии): их модель и лимит можно задать
+ * Помощники отделов и бот ⑥ пока «нужны» (вакансии): их модель и лимит можно задать
  * заранее, работать они начнут, когда их построим.
  */
 
@@ -53,7 +53,7 @@ export const AI_STAFF = [
   { id: 'docs', kind: 'ai', tier: 'bot', n: 2, dept: 'hr', bot: 'docs', model: SONNET },
   { id: 'assistant', kind: 'ai', tier: 'bot', n: 3, dept: 'hr', bot: 'assistant', model: SONNET },
   { id: 'ledger', kind: 'ai', tier: 'bot', n: 4, dept: 'fin', bot: 'ledger', model: SONNET },
-  { id: 'inspector', kind: 'ai', tier: 'bot', n: 5, dept: 'svc', model: HAIKU },
+  { id: 'inspector', kind: 'ai', tier: 'bot', n: 5, dept: 'svc', bot: 'inspector', model: HAIKU },
   { id: 'dispatcher', kind: 'ai', tier: 'bot', n: 6, dept: 'log', model: HAIKU },
   { id: 'guard', kind: 'script', dept: 'sales' }
 ];

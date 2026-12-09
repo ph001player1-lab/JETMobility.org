@@ -47,7 +47,7 @@ const { can, permissionsOf } = await import('../src/roles.js');
 
 const admin = { email: 'admin@test', name: 'Админ', role: 'admin' };
 const by = admin.email;
-const resetBots = () => { for (const id of ['client', 'docs', 'assistant', 'ledger']) s.saveAiBot(id, { on: true, model: '', budgetUsd: 0 }); };
+const resetBots = () => { for (const id of ['client', 'docs', 'assistant', 'ledger', 'inspector']) s.saveAiBot(id, { on: true, model: '', budgetUsd: 0 }); };
 
 test('у каждой задачи ИИ — свой бот: клиенты, распознавание, Помощник, Счетовод', () => {
   assert.equal(s.aiBotOf('client_bot'), 'client');
@@ -55,6 +55,8 @@ test('у каждой задачи ИИ — свой бот: клиенты, р�
   for (const p of ['contract_photos', 'operation', 'expense', 'chat_translate', 'daily_report', 'ai_check']) assert.equal(s.aiBotOf(p), 'docs', p);
   // Деньги в рабочей группе, фото чеков и отчёт бухгалтера — у Счетовода ④
   for (const p of ['group_finance', 'finance_photo', 'finance_report']) assert.equal(s.aiBotOf(p), 'ledger', p);
+  // Заметки о повреждениях при возврате — у Инспектора ⑤
+  assert.equal(s.aiBotOf('inspector_note'), 'inspector');
   // Неизвестная задача — тоже к боту ②, чтобы любой запрос был под чьим-то выключателем и бюджетом
   assert.equal(s.aiBotOf('something_new'), 'docs');
 });
@@ -253,7 +255,7 @@ test('роль ③ «🧑‍💼 ИИ: Помощник» — потолок: м
   assert.equal(can({ email: 'a@test', role: 'admin', aiCeiling: 'assistant' }, 'finance.view'), false);
   assert.equal(can({ email: 'a@test', role: 'admin' }, 'finance.view'), true);
   const overview = access.accessOverview([]);
-  assert.deepEqual(overview.aiRoles.map((r) => r.id), ['ai_bot', 'ai_docs', 'ai_assistant', 'ai_ledger']);
+  assert.deepEqual(overview.aiRoles.map((r) => r.id), ['ai_bot', 'ai_docs', 'ai_assistant', 'ai_ledger', 'ai_inspector']);
   assert.ok(!overview.roles.some((r) => r.id.startsWith('ai_')));
   // вернуть без потолка
   access.saveRole({ id: 'ai_assistant', perms: { finance: 'view', fleet: 'edit', clients: 'view' } }, by);

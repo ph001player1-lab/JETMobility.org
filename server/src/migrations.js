@@ -1574,6 +1574,48 @@ function ledgerBot(db) {
   if (Number(early.budgetUsd) > 0) set('ai.bot.ledger.budget_usd', Number(early.budgetUsd));
 }
 
+/**
+ * Миграция 31: Инспектор ⑤ — ИИ-бот отдела «Сервис» (список механику). Таблицы: что ИИ сказал о
+ * заметке в отчёте о возврате и какие пункты списка скрыли или по каким поставили задачу. Модель —
+ * выбранная заранее в карточке вакансии «Персонала», иначе Haiku (простые проверки).
+ */
+function inspectorBot(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS inspector_notes (
+      msg_id     TEXT PRIMARY KEY,
+      at         TEXT NOT NULL,
+      plate      TEXT,
+      status     TEXT NOT NULL,
+      damage     INTEGER,
+      ru         TEXT,
+      en         TEXT,
+      th         TEXT,
+      model      TEXT,
+      usd        REAL,
+      tries      INTEGER NOT NULL DEFAULT 0,
+      error      TEXT,
+      checked_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS inspector_notes_status ON inspector_notes (status, at);
+    CREATE TABLE IF NOT EXISTS inspector_marks (
+      key      TEXT PRIMARY KEY,
+      action   TEXT NOT NULL,
+      job_id   INTEGER,
+      by_email TEXT,
+      by_name  TEXT,
+      at       TEXT NOT NULL
+    );
+  `);
+  const get = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;
+  const set = (key, value) => db.prepare(`INSERT INTO settings (key, value) VALUES (?, ?)
+    ON CONFLICT(key) DO NOTHING`).run(key, String(value));
+  let early = {};
+  try { early = JSON.parse(get('team.ai.inspector') || '{}') || {}; } catch { early = {}; }
+  set('ai.bot.inspector.model', early.model || 'claude-haiku-5-5');
+  if (early.depth) set('ai.bot.inspector.depth', early.depth);
+  if (Number(early.budgetUsd) > 0) set('ai.bot.inspector.budget_usd', Number(early.budgetUsd));
+}
+
 /** Миграция 24: где живёт клиент — отель или адрес (поле формы брони на сайте), видно в карточке заявки */
 function requestStay(db) {
   addColumns(db, 'requests', [['client_stay', 'TEXT']]);
@@ -1609,7 +1651,8 @@ export const MIGRATIONS = [
   { version: 27, name: 'вкладка «Диалоги»: воронка и вердикты ИИ', up: dialogsTab },
   { version: 28, name: 'вкладка «Персонал»: статус сотрудника, модели ботов по умолчанию', up: teamTab },
   { version: 29, name: '«Показатели» по дням: ставка за день, активность в портале', up: teamActivity },
-  { version: 30, name: 'Счетовод ④: свой ИИ-бот для денег, фото чеков и переводов', up: ledgerBot }
+  { version: 30, name: 'Счетовод ④: свой ИИ-бот для денег, фото чеков и переводов', up: ledgerBot },
+  { version: 31, name: 'Инспектор ⑤: список механику — налог, страховка, пробег, повреждения', up: inspectorBot }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

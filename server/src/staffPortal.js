@@ -77,7 +77,8 @@ import { financeAiLog, financeAiIgnore, financeAiRetry } from './groupFinance.js
 import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored as finIgnore, finMessages, parsing as finParsing, moneyJournal, latestVault, reportDaysBetween } from './finbot.js';
 import { canCheck, checksBetween, checkedDaysOf, getCheck, setCheck, nextMonth, CheckError } from './finChecks.js';
 import { dayClose, closeDay, setMonthClose, closesBetween, getClose, CloseError } from './finClose.js';
-import { jobsRoute, jobsSave, jobsStage, jobsAssign, jobsComment, setStatusApplier, prepSettings, setPrepSettings, syncJobsSoon, JobError, PREP_TYPES } from './serviceJobs.js';
+import { inspectorRoute, inspectorHide, inspectorMileage, markItem as markInspectorItem } from './inspector.js';
+import { jobsRoute, jobsSave, jobsStage, jobsAssign, jobsComment, setStatusApplier, setJobCreatedHook, prepSettings, setPrepSettings, syncJobsSoon, JobError, PREP_TYPES } from './serviceJobs.js';
 import { dailyView, saveDaily, importDaily, sendDaily, DailyError, finSheetSettings, setFinSheet, checkFinSheet, postDayClosed } from './finDaily.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { careOf, careIntervals, setCareIntervals, serviceBook, addServiceRecord, deleteServiceRecord, importDocs, renewDoc, CareError, WORKS, DEFAULT_INTERVALS } from './vehicleCare.js';
@@ -717,6 +718,10 @@ async function fleetStatusApply(staff, body) {
 
 // Заявки механику: «в работе» → «в ремонте», «готово» → «свободна» — той же сменой статуса, что в «Парке»
 setStatusApplier(fleetStatusApply);
+// «＋ Задача» из списка Инспектора ⑤: пункт закрыт — задача поставлена
+setJobCreatedHook((staff, body, row) => {
+  try { markInspectorItem(body.inspectorKey, 'task', staff, row.id); } catch (err) { console.error('Inspector mark failed:', err.message); }
+});
 
 /**
  * POST /api/staff/assistant/fix { id, action: confirm|cancel, edits?: { from, to, clientName, clientPhone, returnDate } } —
@@ -1588,6 +1593,10 @@ const ROUTES = {
   'POST /api/staff/service/stage': signedIn(jobsStage),
   'POST /api/staff/service/assign': signedIn(jobsAssign),
   'POST /api/staff/service/comment': signedIn(jobsComment),
+  // Инспектор ⑤: список механику (налог и страховка, пробег, повреждения при возврате)
+  'GET /api/staff/service/inspector': signedIn(inspectorRoute),
+  'POST /api/staff/service/inspector/hide': signedIn(inspectorHide),
+  'POST /api/staff/service/inspector/mileage': signedIn(inspectorMileage),
   // «Помощник» — помощник сотрудников (в рамках роли)
   'GET /api/staff/assistant': signedIn(assistantRoute),
   'POST /api/staff/assistant/ask': signedIn(assistantAsk),

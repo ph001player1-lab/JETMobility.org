@@ -1988,6 +1988,7 @@
 
   const service = window.STAFF_SERVICE.create({
     api, t, esc, dateTime,
+    lang: () => lang,
     vehicles: () => state.fleet?.vehicles || [],
     // Перерисовать вкладку и значок новых заявок на кнопке
     rerender: () => { if (state.tab === 'service') $('#view').innerHTML = service.render(); if (state.user) renderTabs(); },

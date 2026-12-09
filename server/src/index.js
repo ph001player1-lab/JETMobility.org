@@ -46,6 +46,7 @@ import { startFinBot } from './finbot.js';
 import { startFinDaily } from './finDaily.js';
 import { startVehicleCare } from './vehicleCare.js';
 import { startServiceJobs } from './serviceJobs.js';
+import { startInspector } from './inspector.js';
 import { startReminders } from './botReminders.js';
 import { startPush } from './push.js';
 import { startLeadRoute } from './leadRoute.js';
@@ -203,6 +204,7 @@ server.listen(config.port, () => {
   startFinDaily();
   startVehicleCare();
   startServiceJobs();
+  startInspector();
   startReminders();
   startPush();
   // Сообщения клиентов взятых заявок — ведущему лично; страховка «30 минут без ответа» — в группу

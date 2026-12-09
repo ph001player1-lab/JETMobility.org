@@ -55,7 +55,11 @@ const q = {
   botChats: later("SELECT COUNT(DISTINCT chat_key) chats, COUNT(*) n FROM bot_messages WHERE who = 'bot' AND at > ? AND at <= ?"),
   // Счетовод ④: сколько сообщений группы прочитал, в скольких нашёл деньги, сколько фото смотрел
   ledgerRead: later(`SELECT COUNT(*) n, SUM(CASE WHEN json_extract(result, '$.relevant') THEN 1 ELSE 0 END) money,
-    SUM(COALESCE(photos, 0)) photos FROM fin_ai WHERE status IN ('done', 'ignored') AND ts > ? AND ts <= ?`)
+    SUM(COALESCE(photos, 0)) photos FROM fin_ai WHERE status IN ('done', 'ignored') AND ts > ? AND ts <= ?`),
+  // Инспектор ⑤: сколько заметок о возврате прочитал ИИ и в скольких нашёл повреждение;
+  // сколько задач механику поставили по его списку
+  inspectorRead: later(`SELECT COUNT(*) n, COALESCE(SUM(damage), 0) damage FROM inspector_notes WHERE status = 'done' AND checked_at > ? AND checked_at <= ?`),
+  inspectorTasks: later(`SELECT COUNT(*) n FROM inspector_marks WHERE action = 'task' AND at > ? AND at <= ?`)
 };
 
 const round1 = (n) => Math.round(n * 10) / 10;
@@ -88,7 +92,7 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
   const people = new Map();
   const row = (actor) => people.get(actor) || people.set(actor, personRow()).get(actor);
   const ai = { client: { runs: 0, usd: 0, chats: 0, replies: 0, requests: 0, errors: 0 }, docs: { runs: 0, usd: 0, people: 0, top: [] }, assistant: { runs: 0, usd: 0, people: 0 },
-    ledger: { runs: 0, usd: 0, read: 0, money: 0, photos: 0 } };
+    ledger: { runs: 0, usd: 0, read: 0, money: 0, photos: 0 }, inspector: { runs: 0, usd: 0, read: 0, damage: 0, tasks: 0 } };
   const guard = { holds: 0, releases: 0, blocks: 0 };
 
   for (const e of events) {
@@ -198,6 +202,10 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
   ai.ledger.read = led.n || 0;
   ai.ledger.money = led.money || 0;
   ai.ledger.photos = led.photos || 0;
+  const ins = q.inspectorRead.all(...a)[0] || {};
+  ai.inspector.read = ins.n || 0;
+  ai.inspector.damage = ins.damage || 0;
+  ai.inspector.tasks = q.inspectorTasks.all(...a)[0]?.n || 0;
   const chats = q.botChats.all(...a)[0] || {};
   ai.client.chats = chats.chats || 0;
   ai.client.replies = chats.n || 0;
