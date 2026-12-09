@@ -7,9 +7,10 @@
  * даже когда портал закрыт:
  *   • новая заявка — менеджерам сразу; админу и владельцу — если 15 минут рабочего времени
  *     (10:00–19:00) никто не взял: ночная заявка ждёт до утра, напоминание — в 10:15;
- *   • клиент написал после сообщения менеджера (или пока менеджер ведёт разговор) —
- *     этому менеджеру и тому, кто ведёт заявку клиента (если клиенту писал другой —
- *     например, админ, — или заявку передали);
+ *   • клиент написал после сообщения менеджера, пока менеджер ведёт разговор или когда его
+ *     заявка взята — этому менеджеру и тому, кто ведёт заявку клиента (если клиенту писал
+ *     другой — например, админ, — или заявку передали). В группу такие сообщения не идут
+ *     (leadRoute.js: ведущему ещё и в Telegram, страховка «30 минут без ответа»);
  *   • заявку передали (портал, «🤝 Передать») — новому сотруднику; прежнему — кто теперь ведёт.
  * Нажали на уведомление — открывается портал: заявки или переписка с клиентом.
  *
@@ -37,6 +38,7 @@ import { findStaff } from './staffUsers.js';
 import { heldBy, needsReply, markNoReply, leaderOf } from './botChats.js';
 import { isThanks } from './thanksText.js';
 import { stopwatch } from './metrics.js';
+import { waitingFor, dropWaiting } from './leadRoute.js';
 
 const SCAN_MS = 15 * 1000;
 const BOSS_AFTER_MIN = 15;          // админу и владельцу — если заявку не взяли 15 минут рабочего времени
@@ -69,6 +71,7 @@ const q = {
   before: db.raw.prepare(`SELECT who, by_email, by_name, at FROM bot_messages WHERE chat_key = ? AND id < ? AND who != 'client' ORDER BY id DESC LIMIT 1`),
   lastStaffMsg: db.raw.prepare(`SELECT who, by_email, at FROM bot_messages WHERE chat_key = ? AND who != 'client' ORDER BY id DESC LIMIT 1`),
   chat: db.raw.prepare('SELECT chat_key, name, phone, channel FROM bot_chats WHERE chat_key = ?'),
+  lastClient: db.raw.prepare(`SELECT text, media, at FROM bot_messages WHERE chat_key = ? AND who = 'client' ORDER BY id DESC LIMIT 1`),
   waiting: db.raw.prepare(`SELECT chat_key, name, phone, channel, last_who, last_client_at, last_text, no_reply_at FROM bot_chats WHERE last_who = 'client' AND last_client_at >= ? ORDER BY last_client_at DESC LIMIT 200`)
 };
 
@@ -285,9 +288,10 @@ export async function scan(now = Date.now()) {
       const prev = q.before.get(m.chat_key, m.id);
       const afterManager = prev?.who === 'manager' && prev.by_email && now - Date.parse(prev.at) < MANAGER_FRESH_MS;
       const held = heldBy(m.chat_key);
-      if (!afterManager && !held?.email) continue;
-      // Заявку клиента ведёт сотрудник — ему всегда; писавшему — если он и ведёт (или ведёт разговор сейчас)
+      // Заявку клиента ведёт сотрудник — ему всегда (в группу сообщения взятых заявок не идут — leadRoute.js);
+      // писавшему — если он и ведёт (или ведёт разговор сейчас)
       const lead = leaderOf(m.chat_key)?.email || null;
+      if (!afterManager && !held?.email && !lead) continue;
       if (afterManager && (!lead || same(prev.by_email, lead))) to.add(prev.by_email);
       if (held?.email) to.add(held.email);
       if (lead && ![...to].some((e) => same(e, lead))) to.add(lead);
@@ -407,6 +411,15 @@ export function attentionFor(staff, now = Date.now()) {
       replies.push({ key: c.chat_key, name: c.name || c.phone || '', channel: c.channel, at: c.last_client_at, text: String(c.last_text || '').slice(0, 120) });
     }
   }
+  // Клиент взятой заявки ждёт ответа ведущего, хотя бот ему уже что-то ответил («передал менеджеру»)
+  for (const w of waitingFor(staff.email, now)) {
+    if (replies.some((r) => r.key === w.chat_key)) continue;
+    const c = q.chat.get(w.chat_key);
+    const m = q.lastClient.get(w.chat_key);
+    if (!c || !m) continue;
+    const media = { photo: 'photo', image: 'photo', voice: 'voice', audio: 'voice' }[m.media] || (m.media ? 'file' : null);
+    replies.push({ key: c.chat_key, name: c.name || c.phone || '', channel: c.channel, at: m.at, text: String(m.text || (media ? T('ru', media) : '')).slice(0, 120) });
+  }
   return { requests, replies, total: requests + replies.length };
 }
 
@@ -415,7 +428,8 @@ export async function attentionNoReply(staff, req, res) {
   const key = String((await readJson(req)).key || '');
   // Отметить можно свой разговор (тот, что в моём списке); владелец и админ — любой
   if (!isBoss(staff) && !attentionFor(staff).replies.some((r) => r.key === key)) throw new HttpError(403, 'not_yours');
-  const done = markNoReply(key, staff);
+  // Ответ не нужен — и ожидание ведущего снято (страховка «30 минут» по нему не сработает)
+  const done = [markNoReply(key, staff), dropWaiting(key)].some(Boolean);
   if (done) console.log(`Chat ${key}: no reply needed (${staff.email})`);
   sendJson(res, 200, { ok: true, done, ...attentionFor(staff) });
 }

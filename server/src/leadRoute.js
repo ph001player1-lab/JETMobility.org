@@ -1,0 +1,240 @@
+/**
+ * ============================================================================
+ * Сообщения клиента во взятой заявке — тому, кто ведёт, а не всей группе
+ * ============================================================================
+ * Решение владельца (вариант А):
+ *   • «ведёт» — сотрудник держит разговор в портале («Взять разговор» или ответил клиенту)
+ *     или ведёт заявку клиента (она взята). Никто не ведёт — сообщения в группу, как раньше;
+ *   • ведущему — лично: в Telegram от бота (текст клиента, фото и файлы — пометкой,
+ *     ссылка «Открыть переписку»), на телефон (push.js) и в 🔔 портала;
+ *   • в рабочие группы — ничего, фото и файлы тоже не пересылаем (они видны в портале);
+ *   • страховка: клиент ждёт ответа человека 30 минут рабочего времени (10:00–19:00
+ *     по Бангкоку; ночью время не идёт) — одна строка в группу:
+ *     «⏰ Клиент #62 ждёт ответа 30 мин (ведёт Имя)». Следующая — после ответа и нового ожидания.
+ *
+ * «Ждёт ответа человека» отмечают места, где бот передаёт сообщение менеджеру (markWaiting):
+ * бот молчит (разговор держит сотрудник), бот сказал «передал менеджеру», клиент попросил
+ * менеджера, прислал фото или файл. Ответ сотрудника в переписке, «Ответ не нужен» в 🔔,
+ * закрытая или отданная заявка — ожидание снято.
+ *
+ * Telegram-сообщение ведущему — по его Telegram ID из «Доступов» или по привязке
+ * «🔗 Привязать мой Telegram» («Настройки» → «Отчёты»); бот пишет только тому, кто
+ * хотя бы раз нажал у него «Start».
+ * ============================================================================
+ */
+
+import * as db from './db.js';
+import { config } from './config.js';
+import { nowIso, workingMinutes, escapeHtml } from './util.js';
+import { heldBy, leaderOf, chatByKey, chatForRequest } from './botChats.js';
+import { activeStaff } from './access.js';
+import { directOf } from './requestDirect.js';
+import { isThanks } from './thanksText.js';
+import { sendMessage, telegramEnabled } from './telegram/api.js';
+import { g } from './groupTexts.js';
+
+export const WAIT_ALERT_MIN = 30;          // страховка: столько минут рабочего времени без ответа — строка в группу
+const SCAN_MS = 15 * 1000;
+const FRESH_MS = 2 * 3600000;              // сообщения старше (сервер был выключен) ведущему не шлём
+const WAIT_MAX_MS = 3 * 86400000;          // ожидание старше трёх дней — забываем
+
+const q = {
+  maxMsg: db.raw.prepare('SELECT COALESCE(MAX(id), 0) id FROM bot_messages'),
+  clientMsgs: db.raw.prepare(`SELECT id, chat_key, at, text, media FROM bot_messages WHERE who = 'client' AND id > ? ORDER BY id LIMIT 300`),
+  waits: db.raw.prepare('SELECT * FROM lead_waits'),
+  wait: db.raw.prepare('SELECT * FROM lead_waits WHERE chat_key = ?'),
+  addWait: db.raw.prepare(`INSERT INTO lead_waits (chat_key, request_id, since, alerted_at) VALUES (?, ?, ?, NULL)
+    ON CONFLICT(chat_key) DO NOTHING`),
+  alerted: db.raw.prepare('UPDATE lead_waits SET alerted_at = ? WHERE chat_key = ?'),
+  dropWait: db.raw.prepare('DELETE FROM lead_waits WHERE chat_key = ?'),
+  staffSince: db.raw.prepare(`SELECT 1 FROM bot_messages WHERE chat_key = ? AND who = 'manager' AND at >= ? LIMIT 1`),
+  noReply: db.raw.prepare('SELECT no_reply_at FROM bot_chats WHERE chat_key = ?'),
+  request: db.raw.prepare('SELECT * FROM requests WHERE id = ?')
+};
+
+/* ------------------------------------------------------------------ Кто ведёт */
+
+const same = (a, b) => Boolean(a) && Boolean(b) && String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+
+/** Telegram для личных сообщений: привязка ссылкой («Отчёты») или Telegram ID из «Доступов» */
+function telegramOf(email) {
+  if (!email) return '';
+  let linked = {};
+  try { linked = JSON.parse(db.getSetting('reports_tg') || '{}') || {}; } catch { linked = {}; }
+  const hit = Object.keys(linked).find((e) => same(e, email));
+  if (hit) return String(linked[hit]);
+  return String(activeStaff().find((s) => same(s.email, email))?.telegramId || '');
+}
+
+/**
+ * Кто ведёт разговор с клиентом: держит его в портале или ведёт его заявку (взята).
+ * { email, name, telegramId, requestId, held } или null — никто (тогда сообщения в группу).
+ * Ведущий без почты в портале (взял в группе, а в «Доступах» его не нашли) — тоже null:
+ * лично ему не дотянуться, пусть видит группа.
+ */
+export function chatLead(key) {
+  const held = heldBy(key);
+  const lead = leaderOf(key);
+  const email = held?.email || lead?.email || null;
+  if (!email) return null;
+  return {
+    email,
+    name: held?.email ? held.name : lead.name,
+    telegramId: telegramOf(email),
+    requestId: lead?.requestId || null,
+    held: Boolean(held?.email)
+  };
+}
+
+/** Ведущий заявки (по её переписке): { ...chatLead, chatKey } или null — никто или переписки нет */
+export function requestLead(request) {
+  const c = chatForRequest(request);
+  const lead = c ? chatLead(c.chat_key) : null;
+  return lead ? { ...lead, chatKey: c.chat_key } : null;
+}
+
+/* ------------------------------------------------------------- Ждёт ответа */
+
+/** Клиент ждёт ответа человека (с этого момента — страховка 30 минут). Уже ждёт — не сдвигаем */
+export function markWaiting(key, requestId = null, at = nowIso()) {
+  if (!key) return;
+  q.addWait.run(String(key), requestId ? Number(requestId) : null, at);
+}
+
+/** «Ответ не нужен» в 🔔: клиент больше не ждёт. true — ожидание было */
+export const dropWaiting = (key) => q.dropWait.run(String(key || '')).changes > 0;
+
+/**
+ * Сообщение клиента ждёт человека (бот молчит или передал менеджеру): разговор ведёт
+ * сотрудник — с этого момента страховка 30 минут. «Спасибо», «ок», 👍 — ответа не ждут.
+ * true — разговор ведёт сотрудник (значит, в группу это сообщение не шлём).
+ */
+export function clientWaits(key, { text = '', media = null } = {}, requestId = null) {
+  const lead = chatLead(key);
+  if (!lead) return false;
+  if (media || !isThanks(text)) markWaiting(key, requestId || lead.requestId);
+  return true;
+}
+
+/** Ожидание ещё в силе: сотрудник не ответил, «Ответ не нужен» не нажимали, ведущий есть */
+function stillWaiting(w, now) {
+  if (now - Date.parse(w.since) > WAIT_MAX_MS) return false;
+  if (q.staffSince.get(w.chat_key, w.since)) return false;
+  const noReply = q.noReply.get(w.chat_key)?.no_reply_at;
+  if (noReply && noReply >= w.since) return false;
+  return Boolean(chatLead(w.chat_key));
+}
+
+/** Клиенты, которые ждут ответа этого сотрудника (для 🔔 и заголовка вкладки) */
+export function waitingFor(email, now = Date.now()) {
+  const out = [];
+  for (const w of q.waits.all()) {
+    if (!stillWaiting(w, now)) continue;
+    if (same(chatLead(w.chat_key)?.email, email)) out.push(w);
+  }
+  return out;
+}
+
+/* ----------------------------------------------------- Ведущему — в Telegram */
+
+const CH = { whatsapp: 'WhatsApp', telegram: 'Telegram' };
+const MEDIA = { photo: 'photo', image: 'photo', video: 'video', voice: 'voice', audio: 'voice', document: 'document', file: 'document', sticker: 'sticker', location: 'location', contact: 'contact' };
+
+function dmText(lead, c, msgs) {
+  const media = (m) => (m.media ? g(MEDIA[m.media] ? `wa.media.${MEDIA[m.media]}` : 'wa.media.other') : '');
+  const lines = msgs.map((m) => {
+    const text = String(m.text || '').trim();
+    return `• ${[media(m), text ? `«${escapeHtml(text.slice(0, 700))}»` : ''].filter(Boolean).join(' ') || '…'}`;
+  });
+  const who = escapeHtml(c?.name || c?.phone || g('lead.client'));
+  const url = `${config.staff.url}/?open=${encodeURIComponent(`chat:${c.chat_key}`)}`;
+  return [
+    g('lead.dmTitle', { id: lead.requestId ? `#${lead.requestId} ` : '', who, channel: CH[c?.channel] || '' }),
+    ...lines,
+    '',
+    `<a href="${escapeHtml(url)}">${g('lead.open')}</a>`
+  ].join('\n');
+}
+
+/** Сообщения клиентов (новые с прошлого обхода) — ведущему лично в Telegram, по одному сообщению на клиента */
+async function dmNew(now) {
+  const saved = db.getSetting('lead_msg_id');
+  let last = saved != null && Number.isFinite(Number(saved)) ? Number(saved) : q.maxMsg.get().id;
+  const first = last;
+  const byChat = new Map();
+  for (const m of q.clientMsgs.all(last)) {
+    last = m.id;
+    if (now - Date.parse(m.at) > FRESH_MS) continue;
+    // «Спасибо», «ок», 👍 — ответа не ждут
+    if (!m.media && isThanks(m.text)) continue;
+    if (!byChat.has(m.chat_key)) byChat.set(m.chat_key, []);
+    byChat.get(m.chat_key).push(m);
+  }
+  if (last !== first || saved == null) db.setSetting('lead_msg_id', String(last));
+  if (!telegramEnabled) return;
+  for (const [key, msgs] of byChat) {
+    const lead = chatLead(key);
+    if (!lead?.telegramId) continue;
+    try {
+      await sendMessage(lead.telegramId, dmText(lead, chatByKey(key), msgs), { disable_web_page_preview: true });
+    } catch (err) {
+      // Бот может написать только тому, кто хотя бы раз нажал у него «Start»
+      console.error(`Lead message for ${key} not sent to ${lead.name}:`, err.message);
+    }
+  }
+}
+
+/* ------------------------------------------------------------ Страховка */
+
+let announceFn = null;
+async function announceLine(request, line) {
+  if (!announceFn) announceFn = (await import('./requestMerge.js')).announce;
+  return announceFn(request, line, { withCard: false });
+}
+
+/** Ждёт 30 минут рабочего времени — одна строка в группу; ожидание закончилось — убираем */
+async function checkWaits(now) {
+  for (const w of q.waits.all()) {
+    if (!stillWaiting(w, now)) { q.dropWait.run(w.chat_key); continue; }
+    if (w.alerted_at) continue;
+    const min = workingMinutes(Date.parse(w.since), now);
+    if (min < WAIT_ALERT_MIN) continue;
+    const lead = chatLead(w.chat_key);
+    const request = (w.request_id && q.request.get(w.request_id)) || (lead?.requestId && q.request.get(lead.requestId)) || null;
+    q.alerted.run(nowIso(), w.chat_key);
+    // Менеджер говорит с клиентом со своего номера (📱) — портал его ответов не видит, не тревожим
+    if (!request || directOf(request.id)) continue;
+    const c = chatByKey(w.chat_key);
+    const who = String(c?.name || request.client_name || '').replace(/[<>&]/g, '').trim();
+    const line = g('lead.waitGroup', { id: request.id, who, min, name: lead.name || '—' }).replace(/\s{2,}/g, ' ');
+    try {
+      await announceLine(request, line);
+      console.log(`Request #${request.id}: the client waits ${min} working min for ${lead.name} — told the group`);
+    } catch (err) {
+      console.error(`Request #${request.id}: waiting note to the group failed:`, err.message);
+    }
+  }
+}
+
+/* ---------------------------------------------------------------- Обход */
+
+let busy = false;
+export async function leadScan(now = Date.now()) {
+  if (busy) return;
+  busy = true;
+  try {
+    await dmNew(now);
+    await checkWaits(now);
+  } catch (err) {
+    console.error('Lead route scan failed:', err.message);
+  } finally {
+    busy = false;
+  }
+}
+
+let timer = null;
+export function startLeadRoute() {
+  if (timer) return;
+  timer = setInterval(() => { leadScan(); }, SCAN_MS);
+  timer.unref?.();
+}

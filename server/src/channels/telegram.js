@@ -11,6 +11,7 @@ import { handleClientText, handleClientChoice, isCommandText, mediaForManager } 
 import { collectBurst, flushBurst } from '../burst.js';
 import { inChatOrder } from '../chatQueue.js';
 import { logClientIn, logOut, heldBy, noteTranscript, attachImageLater } from '../botChats.js';
+import { clientWaits } from '../leadRoute.js';
 import { g } from '../groupTexts.js';
 
 function telegramUi(chatId, query = null) {
@@ -145,8 +146,11 @@ export async function handleTelegramPrivateMessage(msg) {
   if (image) attachImageLater(logged, () => image, `photo from ${chat.key}`);
   // Голосовое — текстом (видно и менеджеру в портале)
   const spoken = media === 'voice' || msg.audio ? await voiceText(chat, msg) : null;
-  // Разговор ведёт менеджер из портала — бот молчит
-  if (heldBy(chat.key)) return undefined;
+  // Разговор ведёт менеджер из портала — бот молчит; клиент ждёт его ответа (ему — лично, leadRoute.js)
+  if (heldBy(chat.key)) {
+    clientWaits(chat.key, { text: msg.text || msg.caption || spoken || '', media });
+    return undefined;
+  }
   // Несколько сообщений подряд — один ответ на все (burst.js); команды, номер, голосовое — сразу,
   // но сначала ответ на уже накопленное (мы уже в очереди этого чата — отвечаем без очереди)
   const text = String(msg.text || '').trim();

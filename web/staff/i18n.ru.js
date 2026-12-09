@@ -457,7 +457,7 @@ window.STAFF_I18N.ru = {
   'req.takenBy': 'Взял(а) · {name}',
   'req.freePlates': '🔑 Свободные номера: {list}',
   'req.delivery': '🚚 Доставка: {time}',
-  'req.stay': 'Отель / адрес',
+  'req.stay': 'Адрес доставки',
   'req.clientComment': 'Комментарий клиента',
   'req.pickup': '🏢 Заберёт в офисе: {time}',
   'req.handover': '🕒 Получение: {time}',

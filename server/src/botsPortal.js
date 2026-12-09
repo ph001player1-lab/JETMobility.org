@@ -64,14 +64,27 @@ function untakenRequestFor(c, request) {
     ORDER BY id DESC LIMIT 1`).get(String(c.address), phone, phone) || null;
 }
 
-/** Заявки клиента (для шапки чата): последние 10 */
+/**
+ * Заявки клиента (для шапки чата): последние 10. Для шапки ещё главное по заявке —
+ * адрес доставки, как передать (доставка / самовывоз, время) и комментарий клиента;
+ * open — заявка в работе (не закрыта, не в архиве, не присоединена к другой)
+ */
 function requestsOf(c) {
   const phone = c.phone || (/^wa:\d+$/.test(c.chat_key) ? `+${c.chat_key.slice(3)}` : null);
-  return db.raw.prepare(`SELECT id, created_at, status, kind, model, vehicle_type, date_from, date_to, taken_by_name FROM requests
+  return db.raw.prepare(`SELECT id, created_at, status, kind, model, vehicle_type, date_from, date_to, taken_by_name,
+      client_stay, handover, handover_time, comment, merged_into, archived_at FROM requests
     WHERE channel != 'test' AND (client_chat_id = ? OR (? IS NOT NULL AND client_phone = ?)) ORDER BY id DESC LIMIT 10`)
     .all(String(c.address), phone, phone)
-    .map((r) => ({ id: r.id, at: r.created_at, status: r.status, kind: r.kind || null, what: r.model || r.vehicle_type || '', from: r.date_from, to: r.date_to, takenBy: r.taken_by_name || null }));
+    .map(headOf);
 }
+
+/** Заявка для шапки чата (строка из requests) */
+const headOf = (r) => ({
+  id: r.id, at: r.created_at, status: r.status, kind: r.kind || null, what: r.model || r.vehicle_type || '', from: r.date_from, to: r.date_to, takenBy: r.taken_by_name || null,
+  open: ['new', 'taken'].includes(r.status) && !r.merged_into && !r.archived_at,
+  merged: Boolean(r.merged_into),
+  stay: r.client_stay || null, handover: r.handover || null, handoverTime: r.handover_time || null, comment: r.comment || null
+});
 
 /** «Внимание»: заявки, которые никто не взял; клиенты, которые ждут ответа человека */
 export function attentionList(now = Date.now()) {
@@ -150,7 +163,7 @@ export async function botsChat(staff, req, res, url) {
   const { chat, request } = resolveChat(staff, { key: url.searchParams.get('key'), request: url.searchParams.get('request') });
   if (!chat) {
     // Заявка с сайта или клиент ещё не писал боту — переписки нет
-    return sendJson(res, 200, { chat: null, messages: [], requests: [], canWrite: false, client: request?.client_name || '', reason: request ? (request.channel === 'site' ? 'site' : 'no_chat') : 'not_found' });
+    return sendJson(res, 200, { chat: null, messages: [], requests: request ? [headOf(request)] : [], canWrite: false, client: request?.client_name || '', reason: request ? (request.channel === 'site' ? 'site' : 'no_chat') : 'not_found' });
   }
   const contacts = can(staff, 'clients.view');
   const messages = messagesOf(chat.chat_key, 300, viewerOf(staff));

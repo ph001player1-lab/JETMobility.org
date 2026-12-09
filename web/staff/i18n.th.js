@@ -457,7 +457,7 @@ window.STAFF_I18N.th = {
   'req.takenBy': 'รับโดย · {name}',
   'req.freePlates': '🔑 ทะเบียนที่ว่าง: {list}',
   'req.delivery': '🚚 จัดส่ง: {time}',
-  'req.stay': 'โรงแรม / ที่อยู่',
+  'req.stay': 'ที่อยู่สำหรับส่งรถ',
   'req.clientComment': 'หมายเหตุจากลูกค้า',
   'req.pickup': '🏢 ลูกค้ามารับเองที่ออฟฟิศ: {time}',
   'req.handover': '🕒 การรับรถ: {time}',

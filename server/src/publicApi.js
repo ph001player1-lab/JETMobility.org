@@ -281,7 +281,8 @@ async function createSiteRequest(req, res) {
     ? `${trips.map((d) => (d === 'to' ? 'привезти' : 'забрать в конце')).join(' и ')} (+${new Intl.NumberFormat('ru-RU').format(trips.length * deliveryThb())} ฿`
       + ` с 11:00 до 18:00; в другое время — ${new Intl.NumberFormat('ru-RU').format(deliveryPrices().overtime)} ฿ за поездку)`
     : null;
-  // Где живёт клиент: отель или адрес — отдельной строкой «🏨 Отель / адрес» в карточке
+  // Адрес доставки (отель или адрес) — отдельной строкой «📍 Адрес доставки» в карточке.
+  // Клиент указал адрес — значит, хочет доставку, даже если в калькуляторе её не отметил
   const stay = String(body.stay || '').trim().slice(0, 200);
 
   // Тот же клиент (телефон) уже прислал эту бронь — дописываем в открытую заявку, новой карточки нет
@@ -297,7 +298,7 @@ async function createSiteRequest(req, res) {
     freeUnits,
     comment: [message, email && `email: ${email}`].filter(Boolean).join('\n') || null,
     stay: stay || null,
-    handover: deliveryNote ? 'delivery' : null,
+    handover: deliveryNote || stay ? 'delivery' : null,
     handoverTime: deliveryNote,
     lang: LANGUAGES[body.lang] ? body.lang : null,
     // Реферальный код (ссылка ?ref=… агента, рекламы, соцсети) и домен сайта

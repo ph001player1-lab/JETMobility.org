@@ -29,6 +29,7 @@ import { config } from './config.js';
 import { noteInWaGroup, imageInWaGroup, htmlToWa } from './wabot.js';
 import { refreshStaffMessage, noteInTgGroup, imageInTgGroup, publishRequest } from './staff.js';
 import { imageMime } from './chatMedia.js';
+import { requestLead, markWaiting } from './leadRoute.js';
 
 const OPEN_DAYS = 30;
 const OPEN_STAGES = new Set(['new', 'work', 'booked', 'confirmed']);
@@ -240,6 +241,12 @@ export async function questionToOpen(who, note) {
   const text = String(note || '').trim() || g('merge.questionEmpty');
   addNote(open.id, BOT, 'bot', g('merge.questionNote', { text }));
   console.log(`Request #${open.id}: the client's question added to the open ${open.kind === 'question' ? 'question' : 'request'}`);
+  // Заявку ведёт сотрудник — группе не пишем: ему лично (leadRoute.js), клиент ждёт ответа
+  const lead = requestLead(open);
+  if (lead) {
+    markWaiting(lead.chatKey, open.id);
+    return open;
+  }
   await announce(open, g('merge.questionGroup', { id: open.id, text }), { withCard: false });
   return open;
 }
@@ -253,6 +260,13 @@ export async function mediaToOpen(open, { what, caption = '', images = [] }) {
   const text = caption ? `${what}: «${String(caption).slice(0, 500)}»` : what;
   addNote(open.id, BOT, 'bot', g('merge.mediaNote', { text }));
   console.log(`Request #${open.id}: the client sent ${images.length ? `${images.length} photo(s)` : 'an attachment'}`);
+  // Заявку ведёт сотрудник — фото в группы не пересылаем (они видны в переписке портала):
+  // ему лично (leadRoute.js), клиент ждёт ответа
+  const lead = requestLead(open);
+  if (lead) {
+    markWaiting(lead.chatKey, open.id);
+    return;
+  }
   await announce(open, g('merge.mediaGroup', { id: open.id, text }), { withCard: false });
   const r = db.getRequest(open.id) || open;
   for (const image of images.slice(0, 10)) {

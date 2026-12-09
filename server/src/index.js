@@ -48,6 +48,7 @@ import { startVehicleCare } from './vehicleCare.js';
 import { startServiceJobs } from './serviceJobs.js';
 import { startReminders } from './botReminders.js';
 import { startPush } from './push.js';
+import { startLeadRoute } from './leadRoute.js';
 import { startOneOffFixes } from './oneOffFixes.js';
 import { count, stopwatch, startMetrics } from './metrics.js';
 
@@ -204,6 +205,8 @@ server.listen(config.port, () => {
   startServiceJobs();
   startReminders();
   startPush();
+  // Сообщения клиентов взятых заявок — ведущему лично; страховка «30 минут без ответа» — в группу
+  startLeadRoute();
   startOneOffFixes();
 
   if (telegramEnabled) {

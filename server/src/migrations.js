@@ -1467,6 +1467,16 @@ function kbDeliveryHours(db) {
       JSON.stringify(tr), new Date().toISOString(), row.id);
 }
 
+/** Миграция 25: клиент взятой заявки ждёт ответа человека — с какого сообщения и когда сказали группе (leadRoute.js) */
+function leadWaits(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS lead_waits (
+    chat_key   TEXT PRIMARY KEY,
+    request_id INTEGER,
+    since      TEXT NOT NULL,
+    alerted_at TEXT
+  )`);
+}
+
 /** Миграция 24: где живёт клиент — отель или адрес (поле формы брони на сайте), видно в карточке заявки */
 function requestStay(db) {
   addColumns(db, 'requests', [['client_stay', 'TEXT']]);
@@ -1496,7 +1506,8 @@ export const MIGRATIONS = [
   { version: 21, name: 'Daily Report: отправка в WhatsApp, дата в Google числом', up: finDailyWa },
   { version: 22, name: 'заявки механику (вкладка «Сервис»)', up: serviceJobs },
   { version: 23, name: 'доставка по времени: днём 500 ฿, в другое время 900 ฿, к открытию 800 ฿', up: kbDeliveryHours },
-  { version: 24, name: 'отель или адрес клиента в заявке', up: requestStay }
+  { version: 24, name: 'отель или адрес клиента в заявке', up: requestStay },
+  { version: 25, name: 'клиент взятой заявки ждёт ответа ведущего (страховка 30 минут)', up: leadWaits }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

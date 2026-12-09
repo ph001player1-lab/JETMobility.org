@@ -718,8 +718,24 @@
     top.classList.remove('tabs--compact', 'tabs--icons');
     if (fits()) return;
     top.classList.add('tabs--compact');
-    if (!fits()) top.classList.add('tabs--icons');
+    if (fits()) return;
+    top.classList.add('tabs--icons');
+    // Значки прокручиваются вбок — открытая вкладка должна быть видна
+    const cur = top.querySelector('[aria-current="page"]');
+    if (cur && top.scrollWidth > top.clientWidth) {
+      const box = top.getBoundingClientRect();
+      const r = cur.getBoundingClientRect();
+      if (r.left < box.left) top.scrollLeft -= box.left - r.left + 8;
+      else if (r.right > box.right) top.scrollLeft += r.right - box.right + 8;
+    }
   }
+  // Колесо мыши над значками вкладок листает их вбок (когда они не помещаются)
+  document.querySelector('.tabs--top')?.addEventListener('wheel', (event) => {
+    const top = event.currentTarget;
+    if (top.scrollWidth <= top.clientWidth + 1 || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    top.scrollLeft += event.deltaY;
+    event.preventDefault();
+  }, { passive: false });
   let fitTimer = null;
   window.addEventListener('resize', () => { clearTimeout(fitTimer); fitTimer = setTimeout(fitTopTabs, 100); });
   document.fonts?.ready?.then(() => fitTopTabs());
@@ -898,29 +914,41 @@
   const TITLE = document.title;
   const PUSH_LATER_KEY = 'jm_staff_push_later';
   const PUSH_PAUSE_MS = 7 * 24 * 3600 * 1000;
-  const attn = { total: 0, icons: null, img: null, push: { busy: false, note: '', code: '', run: 0 } };
+  // icon — что сейчас нарисовано на значке вкладки (0 — обычный значок); synced — значок
+  // уже сверен с сервером после входа или возвращения на вкладку
+  const attn = { total: 0, want: 0, icon: 0, synced: false, nonce: 0, icons: null, img: null, push: { busy: false, note: '', code: '', run: 0 } };
 
   async function loadAttention() {
     if (!state.user) return;
     try {
       const data = await api('/attention');
       attn.data = data;
-      showAttention(Number(data.total) || 0);
+      // Первый раз после входа или возвращения на вкладку — значок перерисовать заново:
+      // браузер мог оставить старый кружок (вкладку выгружали из памяти, страница спала в фоне)
+      const force = !attn.synced;
+      attn.synced = true;
+      showAttention(Number(data.total) || 0, force);
       if (bell.open) renderBell();
     } catch { /* нет связи — оставляем как было */ }
   }
+  // Вернулись на вкладку (или браузер достал страницу из памяти) — сверить значок с сервером.
+  // Сами данные и число освежит loadData (он тоже ловит возвращение на вкладку).
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) attn.synced = false; });
+  window.addEventListener('pageshow', (event) => { if (event.persisted) { attn.synced = false; loadAttention(); } });
 
-  function showAttention(total) {
+  function showAttention(total, force = false) {
     // 🔔 в шапке: то же число, что на значке вкладки; нажали — список, что ждёт
     const btn = document.getElementById('bell');
     if (btn) {
       btn.hidden = !total;
       document.getElementById('bell-n').textContent = total ? (total > 99 ? '99+' : String(total)) : '';
     }
+    // Значок вкладки сверяем отдельно от заголовка: он должен совпадать с 🔔 всегда
+    attn.want = total;
+    if (force || attn.icon !== total) paintFavicon(total, force);
     if (total === attn.total) return;
     attn.total = total;
     document.title = total ? `(${total > 99 ? '99+' : total}) ${TITLE}` : TITLE;
-    paintFavicon(total);
     try {
       if (total && navigator.setAppBadge) navigator.setAppBadge(total).catch(() => {});
       if (!total && navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});
@@ -989,14 +1017,21 @@
     }
   }
 
-  function paintFavicon(total) {
+  function paintFavicon(total, force = false) {
     if (!attn.icons) attn.icons = [...document.querySelectorAll('link[rel="icon"]')].map((link) => ({ link, href: link.getAttribute('href') }));
     if (!total) {
-      for (const { link, href } of attn.icons) link.setAttribute('href', href);
+      attn.icon = 0;
+      // Обычный значок — с новой меткой после «#»: адрес другой, и браузер точно перерисует
+      // значок (файл тот же, качать заново не нужно)
+      if (force || attn.nonce) {
+        attn.nonce += 1;
+        for (const { link, href } of attn.icons) link.setAttribute('href', `${href}#${attn.nonce}`);
+      }
       return;
     }
     const draw = () => {
-      if (attn.total !== total) return;
+      // Пока грузилась картинка, число успело поменяться — рисует уже следующий вызов
+      if (attn.want !== total) return;
       const size = 64;
       const canvas = document.createElement('canvas');
       canvas.width = size;
@@ -1018,12 +1053,22 @@
       g.textBaseline = 'middle';
       g.fillText(label, 42, 24);
       const url = canvas.toDataURL('image/png');
+      // Сверка после возвращения на вкладку: тот же кружок браузер не перерисует, поэтому
+      // сначала на миг обычный значок, потом кружок
+      if (force) {
+        attn.nonce += 1;
+        for (const { link, href } of attn.icons) link.setAttribute('href', `${href}#${attn.nonce}`);
+      }
       for (const { link } of attn.icons) link.setAttribute('href', url);
+      attn.icon = total;
+      attn.nonce = attn.nonce || 1;
     };
     if (attn.img?.complete && attn.img.naturalWidth) return draw();
-    attn.img = new Image();
-    attn.img.onload = draw;
-    attn.img.src = 'icon-192.png?v=2';
+    if (!attn.img || attn.img.complete) {
+      attn.img = new Image();
+      attn.img.src = 'icon-192.png?v=2';
+    }
+    attn.img.onload = draw;   // картинка ещё грузится — нарисует последнее число
     return undefined;
   }
 
@@ -2917,7 +2962,7 @@
         <div class="req__line">👤 ${esc(r.clientName || '—')}${r.clientPhone ? ` · ${esc(r.clientPhone)}` : ''}${nick ? ` · <a href="https://t.me/${nick}" target="_blank" rel="noopener">@${esc(nick)}</a>` : ''}</div>
         ${r.channel === 'telegram' && !nick && !r.clientPhone && can('clients.view') ? `<div class="req__line muted">ℹ️ ${esc(t('req.noTgNick', { chat: t('req.chat') }))}</div>` : ''}
         ${r.handoverTime ? `<div class="req__line">${esc(t(r.handover === 'delivery' ? 'req.delivery' : r.handover === 'pickup' ? 'req.pickup' : 'req.handover', { time: r.handoverTime }))}</div>` : ''}
-        ${r.stay ? `<div class="req__line req__stay">🏨 ${esc(t('req.stay'))}: <b>${esc(r.stay)}</b></div>` : ''}
+        ${r.stay ? `<div class="req__line req__stay">📍 ${esc(t('req.stay'))}: <b>${esc(r.stay)}</b></div>` : ''}
         ${r.freeUnits ? `<div class="req__line muted">${esc(t('req.freePlates', { list: r.freeUnits }))}</div>` : ''}
         ${r.comment ? `<div class="req__line">💬 ${esc(t('req.clientComment'))}: ${esc(r.comment).replace(/\n/g, '<br>')}</div>` : ''}
         ${r.declinedBy.length ? `<div class="req__line muted">${esc(t('req.cant', { names: r.declinedBy.join(', ') }))}</div>` : ''}

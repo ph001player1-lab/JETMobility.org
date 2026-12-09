@@ -42,6 +42,7 @@ import { count, timed } from './metrics.js';
 import { marketingSettings, saveSettings as saveMarketingSettings, chatRefOf } from './marketing.js';
 import { onRequestTaken, refreshStaffMessage, getStaffChatId, sendToStaffGroup, publishRequest } from './staff.js';
 import { questionToOpen } from './requestMerge.js';
+import { chatLead, clientWaits } from './leadRoute.js';
 
 export const wabotConfigured = Boolean(config.internal.secret);
 const STALE_MS = 6 * 60 * 1000;
@@ -404,7 +405,16 @@ const MEDIA_KEYS = { photo: 'wa.media.photo', video: 'wa.media.video', voice: 'w
  * Фото, видео, голосовые, файлы, геопозицию бот пересылает следом — менеджеры
  * видят их прямо в группе (телефон бота им недоступен).
  */
-async function forwardToGroup(c, thread, body, { bot = '', note = '' } = {}) {
+async function forwardToGroup(c, thread, body, { bot = '', note = '', human = false } = {}) {
+  // Разговор ведёт сотрудник (держит его в портале или ведёт заявку) — группе не шлём, ни текст,
+  // ни вложения: ему лично (leadRoute.js — Telegram, телефон, 🔔). human — клиент ждёт человека
+  // (бот молчит или передал менеджеру): для страховки «30 минут без ответа — строка в группу»
+  const lead = chatLead(c.key);
+  if (lead) {
+    if (human) clientWaits(c.key, body, thread.request.id);
+    console.log(`WhatsApp bot: ${c.key} is handled by «${lead.name}» — message to them, not to the group`);
+    return;
+  }
   const text = String(body.text || '').trim();
   const label = body.media ? g(MEDIA_KEYS[body.media] || 'wa.media.other') : '';
   const what = [label, text ? `«${text.slice(0, 1000)}»` : ''].filter(Boolean).join(' ') || '…';
@@ -465,7 +475,7 @@ async function statusReply(c, ui, thread, body) {
   const lang = normalizeLanguage(db.getChatLanguage(c.key) || r.lang);
   let forwarded = true;
   try {
-    await forwardToGroup(c, thread, body);
+    await forwardToGroup(c, thread, body, { human: true });
   } catch (err) {
     forwarded = false;
     console.error(`WhatsApp bot: forwarding ${c.key} to the group failed:`, err.message);
@@ -520,7 +530,7 @@ async function threadReply(c, ui, chat, thread, body) {
     await send(hours ? `${hours}\n\n${t(lang, 'new_request_hint')}` : t(lang, 'new_request_hint'));
   }
   try {
-    await forwardToGroup(c, thread, body, { bot: held.map((m) => m.text).join('\n'), note: ai.intent === 'manager' ? ai.managerNote || '' : '' });
+    await forwardToGroup(c, thread, body, { bot: held.map((m) => m.text).join('\n'), note: ai.intent === 'manager' ? ai.managerNote || '' : '', human: ai.intent === 'manager' });
   } catch (err) {
     console.error(`WhatsApp bot: forwarding ${c.key} to the group failed:`, err.message);
   }
@@ -753,13 +763,15 @@ export async function handleWabotInternal(req, res, url) {
       // Отвечаем сразу: что бот ответит клиенту, решено; сам ответ — следом
       sendJson(res, 200, { ok: true, read: Boolean(c) });
       if (c && held) {
-        // Разговор ведёт менеджер из портала — бот молчит; сообщение уже видно в портале (и в группе — по заявке)
+        // Разговор ведёт менеджер из портала — бот молчит; сообщение видно в портале, ему — лично (leadRoute.js)
         console.log(`WhatsApp bot: ${key} is handled by «${held.name}» in the portal — bot is silent`);
         const thread = openThread(c);
         // Голосовое — тоже текстом (менеджер прочитает его в портале и в группе)
         inChat(c.key, async () => {
           const withText = await withTranscript(c, body);
-          if (thread) await forwardToGroup(c, thread, withText).catch((err) => console.error('WhatsApp bot: forwarding failed:', err.message));
+          if (thread) await forwardToGroup(c, thread, withText, { human: true }).catch((err) => console.error('WhatsApp bot: forwarding failed:', err.message));
+          // Заявки нет, а разговор держит сотрудник — клиент ждёт его (страховка 30 минут)
+          else clientWaits(c.key, withText);
         });
         return undefined;
       }

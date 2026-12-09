@@ -72,11 +72,11 @@
 
     /* ---------------------------------------------------------- Доска */
 
-    /** Отель / адрес, доставка или самовывоз и комментарий клиента — по одной строке (полностью — в заявке) */
+    /** Адрес доставки, доставка или самовывоз и комментарий клиента — по одной строке (полностью — в заявке) */
     function extraLines(r, cls) {
       const how = r.handover === 'delivery' ? '🚚' : r.handover === 'pickup' ? '🏢' : '🕒';
       return [
-        r.stay ? [`🏨 ${r.stay}`, ''] : null,
+        r.stay ? [`📍 ${r.stay}`, ''] : null,
         r.handoverTime ? [`${how} ${r.handoverTime}`, ' muted'] : null,
         r.comment ? [`💬 ${String(r.comment).replace(/\s+/g, ' ')}`, ' muted'] : null
       ].filter(Boolean).map(([text, muted]) => `<div class="${cls}${muted} rq-line1" title="${esc(text)}">${esc(text)}</div>`).join('');

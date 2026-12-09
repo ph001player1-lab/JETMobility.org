@@ -352,11 +352,30 @@
       return `<button type="button" class="link bt-tr-toggle" data-bt-tr aria-pressed="${st.trOn}">🌐 ${esc(t(st.trOn ? 'bt.tr.on' : 'bt.tr.off'))}</button>${status}`;
     }
 
+    /**
+     * Главное по заявке клиента — в шапке переписки, чтобы не открывать карточку: модель и даты,
+     * адрес доставки, как передать (доставка / самовывоз, время) и комментарий клиента
+     * (у старых заявок отель записан там). Заявка в работе, иначе — последняя.
+     * Длинный комментарий — в две строки, нажатие разворачивает.
+     */
+    function reqInfo(list) {
+      const r = (list || []).find((x) => x.open) || (list || []).find((x) => !x.merged);
+      if (!r) return '';
+      const what = r.kind === 'question' ? t('bt.question') : [r.what, r.from ? `${ctx.shortDate(r.from)}–${ctx.shortDate(r.to)}` : ''].filter(Boolean).join(' · ');
+      const lines = [
+        `<div>📋 <b>#${r.id}</b>${what ? ` ${esc(what)}` : ''}</div>`,
+        r.stay ? `<div>📍 ${esc(t('req.stay'))}: <b>${esc(r.stay)}</b></div>` : '',
+        r.handoverTime ? `<div>${esc(t(r.handover === 'delivery' ? 'req.delivery' : r.handover === 'pickup' ? 'req.pickup' : 'req.handover', { time: r.handoverTime }))}</div>` : '',
+        r.comment ? `<div class="bt-head__comment${st.headMore ? ' is-open' : ''}" data-bt-more role="button" tabindex="0">💬 ${esc(t('req.clientComment'))}: ${esc(r.comment).replace(/\n/g, '<br>')}</div>` : ''
+      ].filter(Boolean).join('');
+      return `<div class="bt-head__info">${lines}</div>`;
+    }
+
     function chatHead() {
       const d = st.chat;
-      // Переписки нет (клиент не писал на номер компании или боту) — заявка, имя и «закрыть»
+      // Переписки нет (клиент не писал на номер компании или боту) — заявка, имя, главное по заявке и «закрыть»
       if (d && !d.chat && st.chatOpen?.request) {
-        return `<div class="sheet__head bt-head"><div><div class="muted">#${esc(st.chatOpen.request)}</div><h2>${esc(d.client || '—')}</h2></div>
+        return `<div class="sheet__head bt-head"><div><div class="muted">#${esc(st.chatOpen.request)}</div><h2>${esc(d.client || '—')}</h2>${reqInfo(d.requests)}</div>
           <div class="bt-head__btns"><button type="button" class="icon-btn icon-btn--plain" data-bt-close aria-label="${esc(t('bt.close'))}">×</button></div></div>`;
       }
       if (!d?.chat) return '';
@@ -366,7 +385,8 @@
       return `<div class="sheet__head bt-head">
           <div><div class="muted">${chIcon(c.channel)} ${esc(c.channel === 'telegram' ? 'Telegram' : 'WhatsApp')}${c.phone ? ` · ${esc(c.phone)}` : ''}</div><h2>${esc(c.name || c.phone || c.key)}</h2>
             <div class="bt-head__state">${held ? `🧑‍💼 ${esc(t('bt.heldBy', { name: held.name, until: ctx.dateTime(held.until) }))}` : `🤖 ${esc(t('bt.botAnswers'))}`} · ${trState()}</div>
-            ${reqs ? `<div class="bt-head__reqs">${reqs}</div>` : ''}</div>
+            ${reqs ? `<div class="bt-head__reqs">${reqs}</div>` : ''}
+            ${reqInfo(d.requests)}</div>
           <div class="bt-head__btns">
             ${held ? `<button type="button" class="btn btn--small" data-bt-release>🤖 ${esc(t('bt.toBot'))}</button>` : `<button type="button" class="btn btn--small" data-bt-take>🧑‍💼 ${esc(t('bt.take'))}</button>`}
             <button type="button" class="icon-btn icon-btn--plain" data-bt-close aria-label="${esc(t('bt.close'))}">×</button>
@@ -488,6 +508,7 @@
       st.chatOpen = target;
       st.chat = null;
       st.chatMsg = null;
+      st.headMore = false;
       st.image = null;
       st.pending = null;
       const dlg = dialogEl();
@@ -650,6 +671,7 @@
     function onDialogClick(event) {
       const el = event.target;
       if (el.closest('[data-bt-close]')) { dialogEl().close(); return; }
+      if (el.closest('[data-bt-more]')) { st.headMore = !st.headMore; paintChat(); return; }
       const del = el.closest('[data-bt-del]');
       if (del) { removeMessage(Number(del.dataset.btDel)); return; }
       const leadTake = el.closest('[data-bt-lead-take]');

@@ -1,5 +1,5 @@
-// Заявка с сайта: та же бронь тем же телефоном — в открытую заявку (отель, доставка, комментарий), без новой карточки;
-// другая бронь — новая заявка со ссылкой; отель — отдельное поле и строка в карточке группы
+// Заявка с сайта: та же бронь тем же телефоном — в открытую заявку (адрес доставки, доставка, комментарий), без новой карточки;
+// другая бронь — новая заявка со ссылкой; адрес доставки — отдельное поле и строка в карточке группы
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tempDataDir } from './helpers.js';
@@ -24,7 +24,7 @@ test('первая заявка с сайта — новая, отель в св
   assert.equal(b.how, 'new');
   assert.equal(db.getRequest(b.request.id).client_stay, 'Hotel Test, Kata');
   const card = formatStaffRequest(db.getRequest(b.request.id));
-  assert.match(card, /🏨 Отель \/ адрес: <b>Hotel Test, Kata<\/b>/);
+  assert.match(card, /📍 Адрес доставки: <b>Hotel Test, Kata<\/b>/);
 });
 
 test('та же бронь ещё раз — без новой карточки: доставка, отель и комментарий дописаны, запись в заявке', async () => {
@@ -39,7 +39,7 @@ test('та же бронь ещё раз — без новой карточки:
   assert.equal(r.handover, 'delivery');
   assert.equal(r.handover_time, 'привезти и забрать в конце');
   assert.equal(r.comment, 'Sea Breeze Hotel\nRoom 512');
-  assert.match(notes(open.id).at(-1), /ещё раз отправил эту бронь с сайта: отель \/ адрес — Sea Breeze Hotel; доставка — привезти и забрать в конце; комментарий — Room 512/);
+  assert.match(notes(open.id).at(-1), /ещё раз отправил эту бронь с сайта: адрес доставки — Sea Breeze Hotel; доставка — привезти и забрать в конце; комментарий — Room 512/);
 
   // Тот же текст ещё раз — комментарий не дублируется
   await m.placeSiteRequest(who, site({ comment: 'Room 512' }));
