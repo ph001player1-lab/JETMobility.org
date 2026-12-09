@@ -245,24 +245,34 @@ if (db.getSetting('access_service_section') !== '1') {
  *   денег компании и госномеров бот не получает — это отсекают и сами функции данных для бота
  *   (aiClientData.js), а не только роль.
  * ② «📄 ИИ: распознавание» (ai_docs) — какие задачи боту разрешены (договоры по фото, операции и
- *   чеки, фото техники, деньги в группах, переводы, разбор диалогов). Сверх того — права
- *   сотрудника, который нажал «Распознать»: без права на операцию её не распознать.
+ *   чеки, фото техники, переводы, разбор диалогов). Сверх того — права сотрудника, который нажал
+ *   «Распознать»: без права на операцию её не распознать. Денег в группах не видит — это ④.
  * ③ «🧑‍💼 ИИ: Помощник» (ai_assistant) — потолок: Помощник видит раздел, только если он открыт и
  *   этой роли, и роли сотрудника, который спрашивает (берётся меньшее). Закрыли Помощнику
  *   «Финансы» — кассу через него не узнает никто, даже админ.
+ * ④ «💰 ИИ: Счетовод» (ai_ledger) — задачи: все сообщения рабочей группы, фото чеков и переводов,
+ *   отчёт бухгалтера. Находит в них деньги; паспортов и документов клиентов не видит (фото к
+ *   выдаче и брони — «чувствительные» — ему не отправляются).
  */
 export const AI_ROLE = 'ai_bot';
 export const AI_SECTIONS = ['calendar', 'fleet', 'price', 'requests'];
 export const AI_DOCS_ROLE = 'ai_docs';
 export const AI_ASSISTANT_ROLE = 'ai_assistant';
+export const AI_LEDGER_ROLE = 'ai_ledger';
 // Задачи бота ② и какие запросы к ИИ (purpose в ai_usage) к ним относятся
 export const AI_DOCS_TASKS = [
   { id: 'contracts', purposes: ['contract_photos', 'op_client'] },
   { id: 'ops', purposes: ['operation', 'expense'] },
   { id: 'vehicles', purposes: ['vehicle_body'] },
-  { id: 'money', purposes: ['group_finance', 'finance_report'] },
   { id: 'translate', purposes: ['chat_translate', 'kb_translate', 'pay_categories'] },
   { id: 'dialogs', purposes: ['daily_report'] }
+];
+// Задачи бота ④ Счетовода: все сообщения рабочей группы, фото чеков и переводов (с суммой в подписи
+// или рядом), отчёт бухгалтера. Паспорта и документы клиентов он не видит — это бот ②
+export const AI_LEDGER_TASKS = [
+  { id: 'group', purposes: ['group_finance'] },
+  { id: 'photos', purposes: ['finance_photo'] },
+  { id: 'accountant', purposes: ['finance_report'] }
 ];
 const RANK = { none: 0, view: 1, on: 1, edit: 2 };
 const maxLevels = () => Object.fromEntries(SECTIONS.map((sec) => [sec.id, sec.levels[0]]));
@@ -274,8 +284,12 @@ const AI_ROLES = {
   [AI_DOCS_ROLE]: { bot: 'docs', name: '📄 ИИ: распознавание', sections: AI_DOCS_TASKS.map((x) => x.id), levels: () => ['on', 'none'],
     defaults: () => Object.fromEntries(AI_DOCS_TASKS.map((x) => [x.id, 'on'])) },
   // ③ Помощник: потолок по всем разделам; по умолчанию — без ограничений (как у того, кто спрашивает)
-  [AI_ASSISTANT_ROLE]: { bot: 'assistant', name: '🧑‍💼 ИИ: Помощник', sections: SECTION_IDS, levels: (id) => LEVELS[id], defaults: maxLevels }
+  [AI_ASSISTANT_ROLE]: { bot: 'assistant', name: '🧑‍💼 ИИ: Помощник', sections: SECTION_IDS, levels: (id) => LEVELS[id], defaults: maxLevels },
+  // ④ Счетовод: «работает» / «нет» по задачам
+  [AI_LEDGER_ROLE]: { bot: 'ledger', name: '💰 ИИ: Счетовод', sections: AI_LEDGER_TASKS.map((x) => x.id), levels: () => ['on', 'none'],
+    defaults: () => Object.fromEntries(AI_LEDGER_TASKS.map((x) => [x.id, 'on'])) }
 };
+const TASK_ROLES = [AI_DOCS_ROLE, AI_LEDGER_ROLE];
 export const AI_ROLE_IDS = Object.keys(AI_ROLES);
 export const isAiRole = (id) => AI_ROLE_IDS.includes(String(id || ''));
 const aiRoleOfBot = (bot) => AI_ROLE_IDS.find((id) => AI_ROLES[id].bot === bot) || null;
@@ -290,14 +304,22 @@ function cleanAiPerms(roleId, input) {
     let level = input?.[id];
     // Старые и чужие значения: «меняет» у бота ① — «смотрит», «смотрит» у задач ② — «работает»
     if (roleId === AI_ROLE && level === 'edit') level = 'view';
-    if (roleId === AI_DOCS_ROLE && (level === 'view' || level === 'edit')) level = 'on';
+    if (TASK_ROLES.includes(roleId) && (level === 'view' || level === 'edit')) level = 'on';
     perms[id] = levels.includes(level) ? level : base[id];
   }
   return perms;
 }
 
 for (const id of AI_ROLE_IDS) {
-  if (!q.role.get(id)) q.addRole.run(id, AI_ROLES[id].name, JSON.stringify(AI_ROLES[id].defaults()), 90 + AI_ROLE_IDS.indexOf(id), now(), now());
+  if (q.role.get(id)) continue;
+  const perms = AI_ROLES[id].defaults();
+  // Счетовод выделен из бота ②: если у ② была выключена задача «деньги» — у Счетовода она тоже выключена
+  if (id === AI_LEDGER_ROLE) {
+    let docs = {};
+    try { docs = JSON.parse(q.role.get(AI_DOCS_ROLE)?.perms || '{}') || {}; } catch { docs = {}; }
+    if (docs.money === 'none') { perms.group = 'none'; perms.photos = 'none'; perms.accountant = 'none'; }
+  }
+  q.addRole.run(id, AI_ROLES[id].name, JSON.stringify(perms), 90 + AI_ROLE_IDS.indexOf(id), now(), now());
 }
 
 /** Уровни роли ИИ: { раздел: уровень } */
@@ -317,6 +339,12 @@ export const aiPermissions = () => AI_SECTIONS.filter(aiCan).map((id) => `${id}.
 export function aiDocsTaskAllowed(purpose) {
   const task = AI_DOCS_TASKS.find((x) => x.purposes.includes(purpose));
   return !task || aiRolePerms(AI_DOCS_ROLE)[task.id] === 'on';
+}
+
+/** То же для бота ④ Счетовода */
+export function aiLedgerTaskAllowed(purpose) {
+  const task = AI_LEDGER_TASKS.find((x) => x.purposes.includes(purpose));
+  return !task || aiRolePerms(AI_LEDGER_ROLE)[task.id] === 'on';
 }
 
 /**

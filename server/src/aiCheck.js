@@ -16,7 +16,7 @@ import { aiBotModel } from './itSettings.js';
 import { opSchemas } from './ai/operation.js';
 import { CONTRACT_SCHEMA } from './ai/recognize.js';
 import { FINBOT_SCHEMA } from './finbot.js';
-import { LEDGER_SCHEMA } from './ai/groupFinance.js';
+import { LEDGER_SCHEMA, LEDGER_BATCH_SCHEMA } from './ai/groupFinance.js';
 import { BOT_SCHEMA } from './botAi.js';
 import { BODY_SCHEMA } from './vehicleLook.js';
 
@@ -32,13 +32,14 @@ const SYSTEM = 'This is a technical check of the answer format; there is no real
 function checks() {
   // Модель — бота «Распознавание и обработка» (или общая), у бота для клиентов — своя
   const main = aiBotModel('docs');
-  // Учёт в группе на Opus идёт через Sonnet (как в groupFinance.js)
-  const ledger = main === 'claude-opus-5-5' ? 'claude-sonnet-5-5' : main;
+  // Деньги — у Счетовода ④ своя модель; учёт в группе на Opus идёт через Sonnet (как в groupFinance.js)
+  const money = aiBotModel('ledger');
   return [
     ...opSchemas().map((x) => ({ id: x.id, label: OP_LABEL[x.id.slice(3)] || x.id, schema: x.schema, model: main })),
     { id: 'contract', label: 'Договор: «Заполнить по фото»', schema: CONTRACT_SCHEMA, model: main },
-    { id: 'finbot', label: 'Финансы: дневной отчёт бухгалтера', schema: FINBOT_SCHEMA, model: main },
-    { id: 'ledger', label: 'Финансы: деньги в рабочей группе', schema: LEDGER_SCHEMA, model: ledger },
+    { id: 'finbot', label: 'Финансы: дневной отчёт бухгалтера', schema: FINBOT_SCHEMA, model: money, bot: 'ledger' },
+    { id: 'ledger', label: 'Финансы: деньги в рабочей группе', schema: LEDGER_SCHEMA, model: money, bot: 'ledger' },
+    { id: 'ledger_batch', label: 'Финансы: сообщения группы пачкой', schema: LEDGER_BATCH_SCHEMA, model: money, bot: 'ledger' },
     { id: 'bot', label: 'Бот клиентов: ответ ИИ', schema: BOT_SCHEMA, model: aiBotModel('client'), bot: 'client' },
     { id: 'body', label: 'Игра: тип кузова по модели', schema: BODY_SCHEMA, model: 'claude-haiku-5-5' }
   ];

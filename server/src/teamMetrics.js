@@ -52,7 +52,10 @@ const q = {
   // любые сообщения сотрудников в рабочих группах (и фото, и заметки) — тоже работа
   groupMsgs: later(`SELECT ts, author, author_name FROM wa_messages WHERE ts > ? AND ts <= ? AND status != 'ignored'
     AND instr(COALESCE(text, ''), '[portal ') = 0`),
-  botChats: later("SELECT COUNT(DISTINCT chat_key) chats, COUNT(*) n FROM bot_messages WHERE who = 'bot' AND at > ? AND at <= ?")
+  botChats: later("SELECT COUNT(DISTINCT chat_key) chats, COUNT(*) n FROM bot_messages WHERE who = 'bot' AND at > ? AND at <= ?"),
+  // Счетовод ④: сколько сообщений группы прочитал, в скольких нашёл деньги, сколько фото смотрел
+  ledgerRead: later(`SELECT COUNT(*) n, SUM(CASE WHEN json_extract(result, '$.relevant') THEN 1 ELSE 0 END) money,
+    SUM(COALESCE(photos, 0)) photos FROM fin_ai WHERE status IN ('done', 'ignored') AND ts > ? AND ts <= ?`)
 };
 
 const round1 = (n) => Math.round(n * 10) / 10;
@@ -84,7 +87,8 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
   const workDay = (iso) => { const d = shiftDayOf(iso); return d < range.from ? range.from : d; };
   const people = new Map();
   const row = (actor) => people.get(actor) || people.set(actor, personRow()).get(actor);
-  const ai = { client: { runs: 0, usd: 0, chats: 0, replies: 0, requests: 0, errors: 0 }, docs: { runs: 0, usd: 0, people: 0, top: [] }, assistant: { runs: 0, usd: 0, people: 0 } };
+  const ai = { client: { runs: 0, usd: 0, chats: 0, replies: 0, requests: 0, errors: 0 }, docs: { runs: 0, usd: 0, people: 0, top: [] }, assistant: { runs: 0, usd: 0, people: 0 },
+    ledger: { runs: 0, usd: 0, read: 0, money: 0, photos: 0 } };
   const guard = { holds: 0, releases: 0, blocks: 0 };
 
   for (const e of events) {
@@ -190,6 +194,10 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
   ai.docs.people = helped.docs.size;
   ai.assistant.people = helped.assistant.size;
   ai.docs.top = docsPurposes.sort((x, y) => y.n - x.n).slice(0, 4);
+  const led = q.ledgerRead.all(...a)[0] || {};
+  ai.ledger.read = led.n || 0;
+  ai.ledger.money = led.money || 0;
+  ai.ledger.photos = led.photos || 0;
   const chats = q.botChats.all(...a)[0] || {};
   ai.client.chats = chats.chats || 0;
   ai.client.replies = chats.n || 0;

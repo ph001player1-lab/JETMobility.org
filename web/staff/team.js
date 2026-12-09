@@ -436,6 +436,8 @@
       } else if (x.id === 'docs') {
         const top = (m.top || []).map((p) => `${esc(tOr(`tm.j.p.${p.purpose}`, p.purpose))} ×${esc(num(p.n))}`).join(', ');
         cells = `${cnt(t('tm.m.tasksAi'), m.runs)}${cnt(t('tm.m.helped'), m.people)}${cost('tm.m.perTask', m.runs)}${top ? `<div class="tm-mcell tm-mcell--wide"><dt>${esc(t('tm.m.top'))}</dt><dd><small>${top}</small></dd></div>` : ''}`;
+      } else if (x.id === 'ledger') {
+        cells = `${cnt(t('tm.m.ledRead'), m.read)}${cnt(t('tm.m.ledMoney'), m.money)}${cnt(t('tm.m.ledPhotos'), m.photos)}${cnt(t('tm.m.runs'), m.runs)}${cost('tm.m.perMoney', m.money)}`;
       } else {
         cells = `${cnt(t('tm.m.answers'), m.runs)}${cnt(t('tm.m.helped'), m.people)}${cost('tm.m.perAnswer', m.runs)}`;
       }

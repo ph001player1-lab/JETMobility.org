@@ -7,7 +7,7 @@
  * ============================================================================
  */
 
-import { askStructured } from './claude.js';
+import { askStructured, photoContent } from './claude.js';
 import { str, obj } from './recognize.js';
 import { EXPENSE_CATEGORIES } from './operation.js';
 
@@ -30,8 +30,11 @@ const SCHEMA = obj({
   question: str
 });
 
-// Анкета — для «Проверить ИИ» в «Настройках»
-export { SCHEMA as LEDGER_SCHEMA };
+// Пачка сообщений подряд: по одному ответу на каждое (n — номер сообщения в пачке)
+const BATCH_SCHEMA = obj({ messages: { type: 'array', items: obj({ n: str, ...SCHEMA.properties }) } });
+
+// Анкеты — для «Проверить ИИ» в «Настройках»
+export { SCHEMA as LEDGER_SCHEMA, BATCH_SCHEMA as LEDGER_BATCH_SCHEMA };
 
 const SYSTEM = `You keep the cash ledger of a scooter, motorbike and car rental company in Phuket, Thailand. Staff write in the company's WhatsApp work group in Russian, English or Thai, often briefly. For ONE message, decide whether it is about money and list every money movement as a double entry "from → to".
 
@@ -62,15 +65,44 @@ Rules:
 - note: a short Russian description of each move. summary: one short Russian line for the whole message.
 - plate: the vehicle number if the message names one, else "".`;
 
-/** Сообщение → { result, model, usd } */
-export async function readGroupFinance({ text, author, authorRole, at, kind, quoted, staffList, model }) {
+const staffLine = (staffList) => `Staff list: ${staffList.map((s) => `${s.name}${s.role ? ` (${s.role})` : ''}`).join(', ') || '—'}`;
+
+// Фото к сообщению — чеки и переводы (скриншоты банка); паспортов и договоров сюда не присылают
+const PHOTO_NOTE = 'Photos sent with this message: receipts or money transfer slips (bank app screenshots). Read the amount, the date, who paid and who received, and use them to confirm or complete the message. Do not count the same money twice: if the text already states this payment, the photo only confirms it. A slip that clearly shows a payment to or from the company with no amount in the text — record it from the photo. Ignore photos that are not about money.';
+
+/** Сообщение (и, по желанию, фото чеков и переводов к нему) → { result, model, usd } */
+export async function readGroupFinance({ text, author, authorRole, at, kind, quoted, staffList, model, images = [] }) {
   const content = [
     `Time (Phuket): ${at}`,
     `Author: ${author}${authorRole ? ` (${authorRole})` : ''}`,
-    `Staff list: ${staffList.map((s) => `${s.name}${s.role ? ` (${s.role})` : ''}`).join(', ') || '—'}`,
+    staffLine(staffList),
     kind && kind !== 'note' ? `The group bot parsed this message as an operation report of kind "${kind}".` : '',
     quoted ? `It is a reply to: """${String(quoted).slice(0, 600)}"""` : '',
-    `Message: """${String(text).slice(0, 2000)}"""`
+    images.length ? PHOTO_NOTE : '',
+    `Message: """${String(text || '(no text)').slice(0, 2000)}"""`
   ].filter(Boolean).join('\n');
-  return askStructured({ system: SYSTEM, schema: SCHEMA, purpose: 'group_finance', staff: null, content: [{ type: 'text', text: content }], model, effort: 'low' });
+  return askStructured({ system: SYSTEM, schema: SCHEMA, purpose: images.length ? 'finance_photo' : 'group_finance', staff: null,
+    content: images.length ? photoContent(images, content) : [{ type: 'text', text: content }], model, effort: 'low' });
+}
+
+const BATCH_SYSTEM = SYSTEM.replace('For ONE message, decide', 'For EACH message, decide');
+
+/**
+ * Несколько сообщений подряд одним запросом — дешевле, и ИИ видит соседние сообщения (одни и те же
+ * деньги, описанные двумя сообщениями, — одно движение). items: [{ n, at, author, authorRole, kind,
+ * quoted, text }] → { result: { messages: [{ n, ...ответ как у одного сообщения }] }, model, usd }
+ */
+export async function readGroupFinanceBatch({ items, staffList, model }) {
+  const blocks = items.map((m) => [
+    `[${m.n}] Time (Phuket): ${m.at} · Author: ${m.author}${m.authorRole ? ` (${m.authorRole})` : ''}`,
+    m.kind && m.kind !== 'note' ? `The group bot parsed it as an operation report of kind "${m.kind}".` : '',
+    m.quoted ? `It is a reply to: """${String(m.quoted).slice(0, 400)}"""` : '',
+    `Message: """${String(m.text).slice(0, 2000)}"""`
+  ].filter(Boolean).join('\n'));
+  const content = [
+    staffLine(staffList),
+    `Below are ${items.length} consecutive messages of the work group. Return exactly one entry per message, with "n" equal to its number in square brackets. Neighbouring messages are context: when two messages describe the same money (for example a report and then "put it in the safe"), record each movement once, in the message that states it, and do not repeat it in the other.`,
+    ...blocks
+  ].join('\n\n');
+  return askStructured({ system: BATCH_SYSTEM, schema: BATCH_SCHEMA, purpose: 'group_finance', staff: null, content: [{ type: 'text', text: content }], model, effort: 'low' });
 }

@@ -2,10 +2,17 @@
  * ============================================================================
  * «Касса по сообщениям группы» (ИИ) — тест перед кабинетом финансиста
  * ============================================================================
- * Наблюдатель кладёт сообщения рабочей группы в wa_messages. Здесь раз в
- * полминуты отбираем те, что похожи на деньги (сдача кассы, закрытие дня,
- * расходы, залоги, оплаты, выплаты — и отчёты о выдаче/возврате с суммами),
- * и ИИ раскладывает каждое на движения «откуда → куда» (ai/groupFinance.js).
+ * Наблюдатель кладёт сообщения рабочей группы в wa_messages. Их читает
+ * Счетовод ④ (решение владельца — читает ВСЕ сообщения, чтобы деньги не
+ * терялись: «Карон 2 дня 1600» без слова «оплата» — тоже деньги). Пропускает
+ * только пустые, отметки «пришёл / ушёл» и сообщения портала [portal …].
+ * Сообщения ждут 3 минуты тишины (успеют дойти фото и уточнения) и идут к ИИ
+ * пачками подряд — дешевле, и ИИ видит соседние сообщения. ИИ раскладывает
+ * каждое на движения «откуда → куда» (ai/groupFinance.js).
+ * Фото чеков и переводов: если в подписи есть сумма — или рядом (±3 минуты,
+ * тот же автор) сообщение про деньги — до 3 фото уходят вместе с сообщением.
+ * «Чувствительные» фото (к выдаче, брони, замене: паспорта, договоры)
+ * Счетоводу не отправляются никогда.
  * Деньги из «＋ Операция» берём из портала как есть (в группе они с меткой
  * [portal …] и ИИ не нужны).
  *
@@ -23,18 +30,25 @@ import { HttpError, sendJson, readJson } from './http.js';
 import { can } from './roles.js';
 import { activeStaff, getRole, ADMIN_ROLE } from './access.js';
 import { staffPhones } from './staffUsers.js';
-import { lidPhones } from './journal/journal.js';
+import fs from 'node:fs';
+import { lidPhones, mediaFile } from './journal/journal.js';
 import { currentRates } from './finance.js';
 import { aiBotModel } from './itSettings.js';
-import { readGroupFinance } from './ai/groupFinance.js';
+import { aiLedgerTaskAllowed } from './access.js';
+import { readGroupFinance, readGroupFinanceBatch } from './ai/groupFinance.js';
 import { RENT_CATEGORIES } from './payCategories.js';
 
 const SCAN_MS = 30 * 1000;
 const BACKFILL_DAYS = 3;
 const MAX_ATTEMPTS = 3;
-const PER_TICK = 3;
+const BATCH = 8;                 // сообщений в одном запросе к ИИ
+const QUIET_MS = 3 * 60000;      // сообщение ждёт 3 минуты: успеют дойти фото и уточнения
+const PHOTO_WINDOW_MS = 3 * 60000;
+const MAX_PHOTOS = 3;
 const SHIFT_KINDS = ['shift_start', 'shift_end', 'media'];
 const MONEY_KINDS = ['booking', 'issue', 'extension', 'payment', 'return', 'changed', 'pickup_task'];
+// Фото к этим отчётам — техника и документы (выдача, бронь, замена, возврат, сервис), не чеки
+const VEHICLE_PHOTO_KINDS = ['booking', 'issue', 'return', 'changed', 'pickup_task', 'service'];
 // Похоже на деньги: число + денежное слово (или отчёт об операции)
 const MONEY_WORDS = /(касс|сейф|сдал|сдаю|сдач|налич|\bнал\b|перев[оеё]д|перевел|перевёл|залог|депозит|deposit|cash|оплат|опл\b|бат|baht|thb|฿|\$|usdt|руб|расход|приход|закры|итог|остат|выдал|забрал|получил|отдал|взял|зарплат|\bзп\b|аванс|долг|вернул|возврат|чек|купил|заплатил|бенз|топлив|мойк|ремонт|expense|hand ?over|paid|\bpay|transfer|salary|refund|balance|total|เงิน|บาท|มัดจำ|ค่า)/i;
 const HAS_NUMBER = /\d[\d\s.,]*\d|\d+\s*[kк]\b|\b\d{2,}\b/i;
@@ -49,8 +63,16 @@ const q = {
     VALUES (@id, @ts, @author, @author_name, @who, @kind, @text, @status, @now, @now)
     ON CONFLICT(message_id) DO UPDATE SET text = excluded.text, kind = excluded.kind, who = excluded.who, status = excluded.status,
       result = NULL, error = NULL, attempts = 0, updated_at = excluded.updated_at`),
-  queued: db.raw.prepare("SELECT * FROM fin_ai WHERE status = 'queued' ORDER BY ts LIMIT ?"),
+  queued: db.raw.prepare("SELECT * FROM fin_ai WHERE status = 'queued' AND ts <= ? ORDER BY ts LIMIT ?"),
   done: db.raw.prepare("UPDATE fin_ai SET status = 'done', result = ?, model = ?, usd = ?, error = NULL, updated_at = ? WHERE message_id = ?"),
+  setPhotos: db.raw.prepare('UPDATE fin_ai SET photos = ?, photo_ids = ? WHERE message_id = ?'),
+  // Фото: свои (подпись с суммой) и соседние фото без текста того же автора; «чувствительные» — никогда
+  ownPhotos: db.raw.prepare('SELECT id, mime FROM wa_media WHERE message_id = ? AND sensitive = 0 ORDER BY id'),
+  // соседние фото — только не привязанные к другому отчёту (фото к возврату — это техника, не чек)
+  nearPhotos: db.raw.prepare(`SELECT md.id, md.mime FROM wa_media md JOIN wa_messages w ON w.id = md.message_id
+    WHERE w.author = ? AND w.kind = 'media' AND w.ts BETWEEN ? AND ? AND md.sensitive = 0
+      AND (md.report_id IS NULL OR md.report_id = ?) ORDER BY abs(julianday(w.ts) - julianday(?)), md.id`),
+  usedPhotos: db.raw.prepare("SELECT photo_ids FROM fin_ai WHERE photo_ids IS NOT NULL AND message_id != ? AND ts BETWEEN ? AND ?"),
   failed: db.raw.prepare('UPDATE fin_ai SET status = ?, error = ?, attempts = attempts + 1, updated_at = ? WHERE message_id = ?'),
   one: db.raw.prepare('SELECT * FROM fin_ai WHERE message_id = ?'),
   ignore: db.raw.prepare("UPDATE fin_ai SET status = ?, ignored_by = ?, updated_at = ? WHERE message_id = ? AND status IN ('done', 'ignored')"),
@@ -69,6 +91,14 @@ function since() {
   return v;
 }
 
+/** Читает ли Счетовод сообщение: всё, где есть буквы или цифры, кроме отметок смены и сообщений портала */
+export function wantsReading(row) {
+  const text = String(row.text || '');
+  if (text.includes('[portal ') || SHIFT_KINDS.includes(row.kind)) return false;
+  return /[\p{L}\p{N}]/u.test(text);
+}
+
+/** Похоже на деньги (число и денежное слово или отчёт об операции с числом) — для фото «рядом» */
 export function looksLikeMoney(row) {
   const text = String(row.text || '');
   if (!text.trim() || text.includes('[portal ') || SHIFT_KINDS.includes(row.kind)) return false;
@@ -101,36 +131,126 @@ async function people() {
 
 let busy = false;
 let blocked = null; // нет ключа / лимит — показать в «Финансах»
-async function tick() {
+const BLOCK_CODES = ['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget', 'ai_task_off'];
+const atPhuket = (ts) => new Date(Date.parse(ts) + 7 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+const quotedOf = (messageId) => {
+  const msg = db.raw.prepare('SELECT quoted_id FROM wa_messages WHERE id = ?').get(messageId);
+  return msg?.quoted_id ? q.quoted.get(msg.quoted_id)?.text || null : null;
+};
+
+/**
+ * Фото чеков и переводов к сообщению (до 3): свои — если в подписи есть сумма; соседние фото без
+ * текста того же автора (±3 минуты) — если само сообщение про деньги. Фото, уже приложенное к
+ * другому сообщению, второй раз не идёт. Фото к отчётам о выдаче, брони, замене, возврате и сервисе
+ * (техника и документы) и фото, привязанные к другому отчёту, — не чеки, не идут. Выключена задача
+ * «фото» в роли Счетовода — без фото.
+ */
+export function photosFor(row) {
+  if (!aiLedgerTaskAllowed('finance_photo')) return [];
+  const msg = db.raw.prepare('SELECT author, ts, text, kind FROM wa_messages WHERE id = ?').get(row.message_id);
+  if (!msg || VEHICLE_PHOTO_KINDS.includes(msg.kind)) return [];
+  const t = Date.parse(msg.ts);
+  const iso = (ms) => new Date(ms).toISOString();
+  const used = new Set();
+  for (const r of q.usedPhotos.all(row.message_id, iso(t - 3 * PHOTO_WINDOW_MS), iso(t + 3 * PHOTO_WINDOW_MS))) {
+    try { for (const id of JSON.parse(r.photo_ids || '[]')) used.add(Number(id)); } catch { /* пусто */ }
+  }
+  const out = [];
+  const add = (list) => { for (const p of list) if (out.length < MAX_PHOTOS && !used.has(p.id) && !out.some((x) => x.id === p.id)) out.push(p); };
+  if (HAS_NUMBER.test(msg.text || '')) add(q.ownPhotos.all(row.message_id));
+  if (looksLikeMoney(msg)) add(q.nearPhotos.all(msg.author, iso(t - PHOTO_WINDOW_MS), iso(t + PHOTO_WINDOW_MS), row.message_id, msg.ts));
+  return out;
+}
+
+function loadPhotos(list) {
+  const images = [];
+  for (const p of list) {
+    const file = mediaFile(p.id);
+    if (!file) continue;
+    try {
+      const type = /png/i.test(file.mime || '') ? 'image/png' : /webp/i.test(file.mime || '') ? 'image/webp' : 'image/jpeg';
+      images.push({ id: p.id, type, data: fs.readFileSync(file.path).toString('base64') });
+    } catch (err) {
+      console.error(`Group finance photo ${p.id} unreadable: ${err.message}`);
+    }
+  }
+  return images;
+}
+
+// Ошибка запроса к ИИ: блокирующая (нет ключа, лимит, выключен) — ждём; иначе — попытка не удалась
+function failRows(rows, err) {
+  const code = err.code || 'ai_failed';
+  if (BLOCK_CODES.includes(code)) { blocked = code; return true; }
+  for (const row of rows) {
+    const attempts = (row.attempts || 0) + 1;
+    q.failed.run(attempts >= MAX_ATTEMPTS ? 'error' : 'queued', code, new Date().toISOString(), row.message_id);
+  }
+  console.error(`Group finance AI failed for ${rows.map((r) => r.message_id).join(', ')}: ${code}`);
+  return false;
+}
+
+const AI = { one: readGroupFinance, batch: readGroupFinanceBatch };
+
+/** Один проход: новые сообщения — в очередь; созревшие — Счетоводу (в тестах ИИ подменяется) */
+export async function scanGroupFinance(ai = AI) {
   if (busy) return;
   busy = true;
   try {
     const now = new Date().toISOString();
     const { nameOf, names } = await people();
     for (const row of q.candidates.all(since())) {
-      const money = looksLikeMoney(row);
-      // Уже разобранное и всё ещё «про деньги» — переразбираем только при правке текста; «не деньги» просто запоминаем
+      // Уже разобранное переразбираем только при правке текста; пустое и отметки смены просто запоминаем
       q.upsert.run({ id: row.id, ts: row.ts, author: row.author, author_name: row.author_name, who: nameOf(row.author, row.author_name).name,
-        kind: row.kind, text: row.text || '', status: money ? 'queued' : 'skip', now });
+        kind: row.kind, text: row.text || '', status: wantsReading(row) ? 'queued' : 'skip', now });
     }
-    // Модель: для текста хватает Sonnet (в разы дешевле Opus); Haiku — если её выбрали в «Настройках»
-    const chosen = aiBotModel('group_finance');
-    const model = chosen === 'claude-opus-5-5' ? 'claude-sonnet-5-5' : chosen;
-    for (const row of q.queued.all(PER_TICK)) {
+    // Модель — из карточки Счетовода («Персонал» / «🤖 ИИ-боты»), по умолчанию Sonnet
+    const model = aiBotModel('ledger');
+    const ready = q.queued.all(new Date(Date.now() - QUIET_MS).toISOString(), BATCH * 3);
+    const batch = [];
+    let photoRow = null;
+    for (const row of ready) {
+      if (batch.length >= BATCH) break;
+      const photos = photosFor(row);
+      if (photos.length) { if (!photoRow) photoRow = { row, photos }; continue; }
+      batch.push(row);
+    }
+    // Сообщение с фото чеков и переводов — отдельным запросом (по одному за проход)
+    if (photoRow) {
+      const { row, photos } = photoRow;
       const who = nameOf(row.author, row.author_name);
-      const msg = db.raw.prepare('SELECT quoted_id FROM wa_messages WHERE id = ?').get(row.message_id);
-      const quoted = msg?.quoted_id ? q.quoted.get(msg.quoted_id)?.text : null;
-      const at = new Date(Date.parse(row.ts) + 7 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+      const images = loadPhotos(photos);
       try {
-        const out = await readGroupFinance({ text: row.text, author: who.name, authorRole: who.role, at, kind: row.kind, quoted, staffList: names, model });
+        const out = await ai.one({ text: row.text, author: who.name, authorRole: who.role, at: atPhuket(row.ts), kind: row.kind,
+          quoted: quotedOf(row.message_id), staffList: names, model, images });
         q.done.run(JSON.stringify(out.result), out.model, out.usd, new Date().toISOString(), row.message_id);
+        q.setPhotos.run(images.length, JSON.stringify(images.map((x) => x.id)), row.message_id);
         blocked = null;
       } catch (err) {
-        const code = err.code || 'ai_failed';
-        if (['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget', 'ai_task_off'].includes(code)) { blocked = code; break; }
-        const attempts = (row.attempts || 0) + 1;
-        q.failed.run(attempts >= MAX_ATTEMPTS ? 'error' : 'queued', code, new Date().toISOString(), row.message_id);
-        console.error(`Group finance AI failed for ${row.message_id}: ${code}`);
+        if (failRows([row], err)) return;
+      }
+    }
+    // Остальные — пачкой подряд: один запрос на несколько сообщений
+    if (batch.length) {
+      const items = batch.map((row, i) => {
+        const who = nameOf(row.author, row.author_name);
+        return { n: String(i + 1), at: atPhuket(row.ts), author: who.name, authorRole: who.role, kind: row.kind, quoted: quotedOf(row.message_id), text: row.text };
+      });
+      try {
+        const out = await ai.batch({ items, staffList: names, model });
+        const answers = new Map((out.result?.messages || []).map((m) => [String(m.n), m]));
+        const share = (out.usd || 0) / batch.length;
+        const missed = [];
+        batch.forEach((row, i) => {
+          const a = answers.get(String(i + 1));
+          if (!a) { missed.push(row); return; }
+          const result = { ...a };
+          delete result.n;
+          q.done.run(JSON.stringify(result), out.model, share, new Date().toISOString(), row.message_id);
+        });
+        if (missed.length) failRows(missed, { code: 'ai_missed' });
+        blocked = null;
+      } catch (err) {
+        failRows(batch, err);
       }
     }
   } catch (err) {
@@ -142,6 +262,7 @@ async function tick() {
 
 export function startGroupFinance() {
   since();
+  const tick = () => scanGroupFinance();
   setTimeout(() => { tick(); setInterval(tick, SCAN_MS).unref(); }, 15000).unref();
 }
 
@@ -296,7 +417,7 @@ export async function financeAiLog(staff, req, res, url) {
       id: row.message_id, at: row.ts, who: row.who || row.author_name || row.author, text: row.text, kind: row.kind, status: row.status,
       relevant: r ? Boolean(r.relevant) : null, summary: r?.summary || '', unsure: Boolean(r?.unsure), question: r?.question || '',
       lines: row.status === 'done' ? (bySrc.get(row.message_id) || []).map(view) : (r && row.status === 'ignored' ? (r.moves || []).map((m) => ({ from: m.from === 'staff' ? m.fromName : ACC_RU[m.from], to: m.to === 'staff' ? m.toName : ACC_RU[m.to], thb: number(m.amount), purpose: PURPOSE_RU[m.purpose] || '' })) : []),
-      error: row.error, usd: row.usd || 0, ignoredBy: row.ignored_by || null
+      error: row.error, usd: row.usd || 0, ignoredBy: row.ignored_by || null, photos: row.photos || 0
     };
   });
   const portal = items.filter((it) => it.portal && it.at >= fromIso && it.at < toIso).map((it) => ({ at: it.at, ...view(it) })).reverse();
@@ -322,6 +443,6 @@ export async function financeAiRetry(staff, req, res) {
   const row = q.one.get(String(id || ''));
   if (!row) throw new HttpError(404, 'not_found');
   q.retry.run(new Date().toISOString(), row.message_id);
-  setTimeout(tick, 200);
+  setTimeout(() => scanGroupFinance(), 200);
   sendJson(res, 200, { ok: true });
 }

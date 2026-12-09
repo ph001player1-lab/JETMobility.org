@@ -47,12 +47,14 @@ const { can, permissionsOf } = await import('../src/roles.js');
 
 const admin = { email: 'admin@test', name: 'Админ', role: 'admin' };
 const by = admin.email;
-const resetBots = () => { for (const id of ['client', 'docs', 'assistant']) s.saveAiBot(id, { on: true, model: '', budgetUsd: 0 }); };
+const resetBots = () => { for (const id of ['client', 'docs', 'assistant', 'ledger']) s.saveAiBot(id, { on: true, model: '', budgetUsd: 0 }); };
 
-test('у каждой задачи ИИ — свой бот: клиенты, распознавание, Помощник', () => {
+test('у каждой задачи ИИ — свой бот: клиенты, распознавание, Помощник, Счетовод', () => {
   assert.equal(s.aiBotOf('client_bot'), 'client');
   assert.equal(s.aiBotOf('assistant'), 'assistant');
-  for (const p of ['contract_photos', 'operation', 'expense', 'group_finance', 'chat_translate', 'daily_report', 'ai_check']) assert.equal(s.aiBotOf(p), 'docs', p);
+  for (const p of ['contract_photos', 'operation', 'expense', 'chat_translate', 'daily_report', 'ai_check']) assert.equal(s.aiBotOf(p), 'docs', p);
+  // Деньги в рабочей группе, фото чеков и отчёт бухгалтера — у Счетовода ④
+  for (const p of ['group_finance', 'finance_photo', 'finance_report']) assert.equal(s.aiBotOf(p), 'ledger', p);
   // Неизвестная задача — тоже к боту ②, чтобы любой запрос был под чьим-то выключателем и бюджетом
   assert.equal(s.aiBotOf('something_new'), 'docs');
 });
@@ -210,11 +212,13 @@ test('роль ② «📄 ИИ: распознавание»: закрытая �
   resetBots();
   process.env.ANTHROPIC_API_KEY = 'key-common';
   const view = access.aiRoleView('ai_docs');
-  assert.deepEqual(view.sections, ['contracts', 'ops', 'vehicles', 'money', 'translate', 'dialogs']);
+  assert.deepEqual(view.sections, ['contracts', 'ops', 'vehicles', 'translate', 'dialogs']);
   assert.ok(view.sections.every((id) => view.perms[id] === 'on'));
-  access.saveRole({ id: 'ai_docs', perms: { contracts: 'none', money: 'edit' } }, by);
+  access.saveRole({ id: 'ai_docs', perms: { contracts: 'none', ops: 'edit' } }, by);
   assert.equal(access.aiRolePerms('ai_docs').contracts, 'none');
-  assert.equal(access.aiRolePerms('ai_docs').money, 'on');
+  assert.equal(access.aiRolePerms('ai_docs').ops, 'on');
+  // Задачи Счетовода роль ② не закрывает
+  assert.equal(s.aiAllowed('group_finance').ok, true);
   assert.equal(s.aiAllowed('contract_photos').code, 'ai_task_off');
   assert.equal(s.aiAllowed('op_client').code, 'ai_task_off');
   assert.equal(s.aiAllowed('expense').ok, true);
@@ -249,7 +253,7 @@ test('роль ③ «🧑‍💼 ИИ: Помощник» — потолок: м
   assert.equal(can({ email: 'a@test', role: 'admin', aiCeiling: 'assistant' }, 'finance.view'), false);
   assert.equal(can({ email: 'a@test', role: 'admin' }, 'finance.view'), true);
   const overview = access.accessOverview([]);
-  assert.deepEqual(overview.aiRoles.map((r) => r.id), ['ai_bot', 'ai_docs', 'ai_assistant']);
+  assert.deepEqual(overview.aiRoles.map((r) => r.id), ['ai_bot', 'ai_docs', 'ai_assistant', 'ai_ledger']);
   assert.ok(!overview.roles.some((r) => r.id.startsWith('ai_')));
   // вернуть без потолка
   access.saveRole({ id: 'ai_assistant', perms: { finance: 'view', fleet: 'edit', clients: 'view' } }, by);

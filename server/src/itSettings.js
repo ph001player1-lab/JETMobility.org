@@ -37,7 +37,7 @@ import { currentRates } from './finance.js';
 import { notifyAdmins, alertAdminsOnce } from './serverStats.js';
 import { telegramEnabled, telegramBotUsername, tg } from './telegram/api.js';
 import { getStaffChatId } from './staff.js';
-import { activeStaff, ADMIN_ROLE, aiRoleView, aiRolesView, aiDocsTaskAllowed } from './access.js';
+import { activeStaff, ADMIN_ROLE, aiRoleView, aiRolesView, aiDocsTaskAllowed, aiLedgerTaskAllowed } from './access.js';
 import { discountSettingsView } from './discounts.js';
 import { checkoutTime, setCheckoutTime } from './rentRules.js';
 
@@ -341,10 +341,11 @@ const KEYS = [
   ['WS_API_URL', 'WS.Автопрокат — адрес', 'сверка статусов и кассы', false],
   ['WS_API_USER', 'WS.Автопрокат — логин', 'сверка статусов и кассы', false],
   ['WS_API_PASSWORD', 'WS.Автопрокат — пароль', 'сверка статусов и кассы', false],
-  ['ANTHROPIC_API_KEY', 'ИИ (Claude, Anthropic) — общий', 'все три ИИ-бота, если у бота нет своего ключа', false],
+  ['ANTHROPIC_API_KEY', 'ИИ (Claude, Anthropic) — общий', 'все ИИ-боты, если у бота нет своего ключа', false],
   ['ANTHROPIC_API_KEY_CLIENT_BOT', 'ИИ: свой ключ бота для клиентов', 'по желанию; без него — общий ключ', false],
   ['ANTHROPIC_API_KEY_RECOGNITION', 'ИИ: свой ключ распознавания', 'по желанию; без него — общий ключ', false],
   ['ANTHROPIC_API_KEY_ASSISTANT', 'ИИ: свой ключ помощника', 'по желанию; без него — общий ключ', false],
+  ['ANTHROPIC_API_KEY_LEDGER', 'ИИ: свой ключ Счетовода', 'по желанию; без него — общий ключ', false],
   ['INTERNAL_SECRET', 'Связь между частями сервера', 'наблюдатель и WhatsApp-бот (создаётся сам)', true],
   ['DIAG_TOKEN', 'Диагностика для разработчика', 'только чтение журналов и состояния', false],
   ['STAFF_EMAILS', 'Главные админы портала', 'почты, которые нельзя снять в «Доступах»', true]
@@ -433,18 +434,22 @@ const AI_PRICES = { 'claude-opus-5-5': [4, 20], 'claude-sonnet-5-5': [2, 10], 'c
 /* ------------------------------------------------------------- ИИ-боты */
 
 /**
- * Три ИИ-бота портала — у каждого свои: включён ли, модель, бюджет в месяц и (по желанию)
+ * ИИ-боты портала — у каждого свои: включён ли, модель, бюджет в месяц и (по желанию)
  * свой ключ Anthropic. Ключ только оплачивает запросы; что бот видит в портале, решают
  * права: у бота для клиентов — роль «🤖 ИИ-бот» (access.js), у распознавания и помощника —
- * права сотрудника, который нажал «Распознать» или спросил. Задача (purpose) → бот.
+ * ещё права сотрудника, который нажал «Распознать» или спросил, у Счетовода — его роль
+ * «💰 ИИ: Счетовод» (задачи). Задача (purpose) → бот.
  * Своего ключа нет — бот работает на общем ANTHROPIC_API_KEY.
  */
 export const AI_BOTS = [
   { id: 'client', keyName: 'ANTHROPIC_API_KEY_CLIENT_BOT', purposes: ['client_bot'],
     store: { on: 'bots.client.ai', model: 'bots.client.model', budget: 'bots.client.ai_budget_usd', depth: 'ai.bot.client.depth' }, onDefault: true, budgetDefault: 20 },
   { id: 'docs', keyName: 'ANTHROPIC_API_KEY_RECOGNITION',
-    purposes: ['contract_photos', 'operation', 'op_client', 'expense', 'vehicle_body', 'group_finance', 'finance_report', 'chat_translate', 'kb_translate', 'pay_categories', 'daily_report', 'ai_check'],
+    purposes: ['contract_photos', 'operation', 'op_client', 'expense', 'vehicle_body', 'chat_translate', 'kb_translate', 'pay_categories', 'daily_report', 'ai_check'],
     store: { on: 'ai.bot.docs.on', model: 'ai.bot.docs.model', budget: 'ai.bot.docs.budget_usd', depth: 'ai.bot.docs.depth' }, onDefault: true, budgetDefault: 0 },
+  // ④ Счетовод: деньги в рабочей группе (все сообщения и фото чеков и переводов) и отчёт бухгалтера
+  { id: 'ledger', keyName: 'ANTHROPIC_API_KEY_LEDGER', purposes: ['group_finance', 'finance_photo', 'finance_report'],
+    store: { on: 'ai.bot.ledger.on', model: 'ai.bot.ledger.model', budget: 'ai.bot.ledger.budget_usd', depth: 'ai.bot.ledger.depth' }, onDefault: true, budgetDefault: 0 },
   { id: 'assistant', keyName: 'ANTHROPIC_API_KEY_ASSISTANT', purposes: ['assistant'],
     store: { on: 'ai.bot.assistant.on', model: 'ai.bot.assistant.model', budget: 'ai.bot.assistant.budget_usd', effort: 'ai.bot.assistant.effort', steps: 'ai.bot.assistant.steps' },
     onDefault: true, budgetDefault: 0 }
@@ -529,11 +534,13 @@ export function aiAllowed(purposeOrBot = null) {
   if (!bot) return { ok: true };
   // Бот ②: задача закрыта его ролью («Доступы» → «📄 ИИ: распознавание»)
   if (bot.id === 'docs' && purposeOrBot !== 'docs' && !aiDocsTaskAllowed(purposeOrBot)) return { ok: false, code: 'ai_task_off', bot: bot.id };
+  // Бот ④: задача закрыта его ролью («Доступы» → «💰 ИИ: Счетовод»)
+  if (bot.id === 'ledger' && purposeOrBot !== 'ledger' && !aiLedgerTaskAllowed(purposeOrBot)) return { ok: false, code: 'ai_task_off', bot: bot.id };
   if (bot.budgetUsd > 0 && aiBotMonth(bot.id).usd >= bot.budgetUsd) return { ok: false, code: 'ai_bot_budget', bot: bot.id };
   return { ok: true };
 }
 
-const BOT_TITLES = { client: 'Бот для клиентов', docs: 'Распознавание и обработка', assistant: 'Помощник для сотрудников' };
+const BOT_TITLES = { client: 'Бот для клиентов', docs: 'Распознавание и обработка', assistant: 'Помощник для сотрудников', ledger: 'Счетовод (деньги)' };
 
 /** Оповещение админам при 80 % и 100 % своего бюджета бота (по разу в месяц) */
 function checkBotBudget(id) {
@@ -543,7 +550,8 @@ function checkBotBudget(id) {
   const pct = m.usd >= bot.budgetUsd ? 100 : m.usd >= bot.budgetUsd * 0.8 ? 80 : 0;
   if (!pct) return;
   const where = 'Бюджет: портал → «Настройки» → «🤖 ИИ-боты».';
-  const stop = { client: 'до следующего месяца клиентам отвечает обычный бот с меню', docs: 'распознавание фото, переводы и разбор переписки остановлены до следующего месяца', assistant: 'помощник в портале остановлен до следующего месяца' }[id];
+  const stop = { client: 'до следующего месяца клиентам отвечает обычный бот с меню', docs: 'распознавание фото, переводы и разбор диалогов остановлены до следующего месяца', assistant: 'помощник в портале остановлен до следующего месяца',
+    ledger: 'деньги в рабочей группе и отчёт бухгалтера не разбираются до следующего месяца (сообщения дождутся)' }[id];
   // Ключ оповещения бота для клиентов — прежний: после обновления то же оповещение не придёт второй раз за месяц
   const key = id === 'client' ? `bot_ai_${pct}_${m.month}` : `ai_bot_${id}_${pct}_${m.month}`;
   alertAdminsOnce(key, pct === 100

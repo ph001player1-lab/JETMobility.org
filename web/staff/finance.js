@@ -55,7 +55,7 @@
     const st = {
       preset: 'month', data: null, failed: false, loading: false, sort: 'revenue', opsAll: false, upload: null,
       wsOnlyAll: false, groupOnlyAll: false, debtsAll: false, withheldAll: false, loansOpen: false, loansMsg: null,
-      disc: null, discAll: false, discMsg: null, receipts: null, receiptsAll: false, ai: null, aiAll: false, aiPortalAll: false,
+      disc: null, discAll: false, discMsg: null, receipts: null, receiptsAll: false, ai: null, aiAll: false, aiNoMoney: false, aiPortalAll: false,
       now: null
     };
     // Сверка с бухгалтером: свой период (день, неделя, месяц, свои даты) и выбранный день
@@ -565,9 +565,9 @@
       const usd = Object.values(a.counts).reduce((s, x) => s + (x.usd || 0), 0);
       const blocked = a.blocked === 'ai_no_key' ? trRu('ИИ выключен: нет ключа ANTHROPIC_API_KEY — сообщения ждут в очереди.')
         : a.blocked === 'ai_limit' ? trRu('Месячный лимит ИИ исчерпан — сообщения ждут в очереди. Поднять лимит: «Настройки» → «🤖 ИИ-боты».')
-        : a.blocked === 'ai_bot_off' ? trRu('Бот ② «Распознавание и обработка» выключен — сообщения ждут в очереди. Включить: «Настройки» → «🤖 ИИ-боты».')
-        : a.blocked === 'ai_bot_budget' ? trRu('Бюджет бота ② на месяц исчерпан — сообщения ждут в очереди. Поднять: «Настройки» → «🤖 ИИ-боты».')
-        : a.blocked === 'ai_task_off' ? trRu('Разбор денег закрыт роли «📄 ИИ: распознавание» — сообщения ждут в очереди. Открыть: «Доступы».') : '';
+        : a.blocked === 'ai_bot_off' ? trRu('Бот ④ «Счетовод» выключен — сообщения ждут в очереди. Включить: «Настройки» → «🤖 ИИ-боты».')
+        : a.blocked === 'ai_bot_budget' ? trRu('Бюджет бота ④ «Счетовод» на месяц исчерпан — сообщения ждут в очереди. Поднять: «Настройки» → «🤖 ИИ-боты».')
+        : a.blocked === 'ai_task_off' ? trRu('Чтение группы закрыто роли «💰 ИИ: Счетовод» — сообщения ждут в очереди. Открыть: «Доступы».') : '';
       const t = b.totals || { op: b.op, dep: b.dep };
       const tiles = `<div class="stats fin-tiles">
         ${tile(trRu('Операционные — всего'), baht(t.op), `${trRu('в сейфе офиса')} ${baht(b.op)}, ${trRu('у сотрудников')} ${baht(t.op - b.op)}`)}
@@ -579,9 +579,14 @@
         : ('<p class="muted">' + trRu('Пока ни у кого.') + '</p>');
       const checks = b.checks.length ? `<h4>${trRu('Сверка с «закрытием дня»')}</h4><ul class="fin-list">${b.checks.map((x) => `<li>${esc(when(x.at))} · ${esc(aiAccount(x.account))}: ${trRu('посчитано')} ${esc(baht(x.counted))}, ${trRu('в сообщении')} ${esc(baht(x.reported))} — <b class="${Math.abs(x.diff) >= 1 ? 'fin-less' : 'fin-ok'}">${esc(signed(x.diff))} ฿</b></li>`).join('')}</ul>` : '';
       const STATUS = { queued: trRu('⏳ в очереди'), error: trRu('⚠ ИИ не смог разобрать'), ignored: trRu('🚫 не учитывается') };
-      const list = st.aiAll ? a.entries : a.entries.slice(0, 30);
+      // Счетовод читает каждое сообщение группы — «не про деньги» по умолчанию свёрнуты.
+      const noMoney = (e) => e.status === 'done' && e.relevant === false;
+      const hidden = a.entries.filter(noMoney).length;
+      const shown = st.aiNoMoney ? a.entries : a.entries.filter((e) => !noMoney(e));
+      const list = st.aiAll ? shown : shown.slice(0, 30);
       const items = list.map((e) => {
-        const pills = [STATUS[e.status] ? `<span class="pill">${esc(STATUS[e.status])}</span>` : '', e.status === 'done' && e.relevant === false ? ('<span class="pill">' + trRu('не про деньги') + '</span>') : '',
+        const pills = [STATUS[e.status] ? `<span class="pill">${esc(STATUS[e.status])}</span>` : '', noMoney(e) ? ('<span class="pill">' + trRu('не про деньги') + '</span>') : '',
+          e.photos ? `<span class="pill">📷 ${esc(e.photos)}</span>` : '',
           e.unsure ? ('<span class="pill">❓ ' + trRu('неуверенно') + '</span>') : ''].join(' ');
         const btns = !a.canEdit ? '' : [
           e.status === 'done' && e.relevant ? `<button type="button" class="btn btn--small" data-fin-aiignore="${esc(e.id)}:1">${trRu('Неверно — не учитывать')}</button>` : '',
@@ -598,7 +603,7 @@
         </li>`;
       }).join('');
       const portalItems = (st.aiPortalAll ? a.portal : a.portal.slice(0, 10)).map((l) => `<li><span class="muted">${esc(when(l.at))}</span> ${aiLine(l).replace(/^<li>|<\/li>$/g, '')}</li>`).join('');
-      const intro = trRu('ИИ читает в рабочей группе сообщения про деньги — сдачу кассы, закрытие дня, расходы, залоги, оплаты, выплаты — и записывает каждое как движение «откуда → куда». ')
+      const intro = trRu('Счетовод ④ читает каждое сообщение рабочей группы, отчёты о выдаче и возврате и фото чеков и переводов с суммой в подписи — и записывает деньги как движение «откуда → куда»: сдачу кассы, закрытие дня, расходы, залоги, оплаты, выплаты. ')
         + trRu('Деньги из «＋ Операция» добавляются как есть. Из этого считаются остатки сейфов и наличные у сотрудников — отдельно операционные и залоги (у сотрудника в кармане может быть и то, и другое). «Всего» — сейф офиса плюс деньги на руках. Это тест: в общие цифры «Финансов» пока не входит — копим данные несколько дней.');
       return section('ai', trRu('ИИ-касса — сообщения группы про деньги (тест)'), `
         ${blocked ? `<p class="md-status is-error" role="status">${esc(blocked)}</p>` : ''}
@@ -607,7 +612,8 @@
         ${checks}
         <h4>${trRu('Журнал за период')}</h4>
         <p class="muted jr-small">${trRu('Разобрано')} ${c('done')} · ${trRu('в очереди')} ${c('queued')}${c('error') ? ` · ${trRu('не разобрано')} ${c('error')}` : ''} · ${trRu('не учитывается')} ${c('ignored')} · ${trRu('расход на ИИ')} ${usd.toFixed(2)} $ — ${trRu('с')} ${esc(when(a.since))}</p>
-        <ul class="fin-ops">${items || ('<li class="muted">' + trRu('За период сообщений про деньги нет.') + '</li>')}</ul>${showAll('aiAll', a.entries.length, 30)}
+        <ul class="fin-ops">${items || ('<li class="muted">' + trRu('За период сообщений про деньги нет.') + '</li>')}</ul>${showAll('aiAll', shown.length, 30)}
+        ${hidden && !st.aiNoMoney ? `<button type="button" class="btn btn--small" data-fin-all="aiNoMoney">${trRu('Показать и сообщения не про деньги')} (${hidden})</button>` : ''}
         ${a.portal.length ? `<h4>${trRu('Из «＋ Операция» (без ИИ)')}</h4><ul class="fin-ops">${portalItems}</ul>${showAll('aiPortalAll', a.portal.length, 10)}` : ''}`, intro);
     }
 
