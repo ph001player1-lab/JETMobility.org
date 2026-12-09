@@ -18,7 +18,7 @@ const count = () => db.raw.prepare('SELECT COUNT(*) n FROM requests').get().n;
 const notes = (id) => db.raw.prepare('SELECT text FROM request_notes WHERE request_id = ? ORDER BY id').all(id).map((x) => x.text);
 
 test('первая заявка с сайта — новая, отель в своём поле и в карточке группы', async () => {
-  const a = await m.placeSiteRequest(who, site({ comment: 'Pullman Karon', stay: null }));
+  const a = await m.placeSiteRequest(who, site({ comment: 'Sea Breeze Hotel', stay: null }));
   assert.equal(a.how, 'new');
   const b = await m.placeSiteRequest({ channel: 'site', phone: '+66 81 000 0000' }, site({ clientPhone: '+66 81 000 0000', stay: 'Hotel Test, Kata' }));
   assert.equal(b.how, 'new');
@@ -30,20 +30,20 @@ test('первая заявка с сайта — новая, отель в св
 test('та же бронь ещё раз — без новой карточки: доставка, отель и комментарий дописаны, запись в заявке', async () => {
   const before = count();
   const open = (await m.openRequestOf(who));
-  const again = await m.placeSiteRequest(who, site({ stay: 'Pullman Karon', handover: 'delivery', handoverTime: 'привезти и забрать в конце', comment: 'Room 512' }));
+  const again = await m.placeSiteRequest(who, site({ stay: 'Sea Breeze Hotel', handover: 'delivery', handoverTime: 'привезти и забрать в конце', comment: 'Room 512' }));
   assert.equal(again.how, 'same');
   assert.equal(again.request.id, open.id);
   assert.equal(count(), before);
   const r = db.getRequest(open.id);
-  assert.equal(r.client_stay, 'Pullman Karon');
+  assert.equal(r.client_stay, 'Sea Breeze Hotel');
   assert.equal(r.handover, 'delivery');
   assert.equal(r.handover_time, 'привезти и забрать в конце');
-  assert.equal(r.comment, 'Pullman Karon\nRoom 512');
-  assert.match(notes(open.id).at(-1), /ещё раз отправил эту бронь с сайта: отель \/ адрес — Pullman Karon; доставка — привезти и забрать в конце; комментарий — Room 512/);
+  assert.equal(r.comment, 'Sea Breeze Hotel\nRoom 512');
+  assert.match(notes(open.id).at(-1), /ещё раз отправил эту бронь с сайта: отель \/ адрес — Sea Breeze Hotel; доставка — привезти и забрать в конце; комментарий — Room 512/);
 
   // Тот же текст ещё раз — комментарий не дублируется
   await m.placeSiteRequest(who, site({ comment: 'Room 512' }));
-  assert.equal(db.getRequest(open.id).comment, 'Pullman Karon\nRoom 512');
+  assert.equal(db.getRequest(open.id).comment, 'Sea Breeze Hotel\nRoom 512');
 });
 
 test('другие даты при открытой заявке — новая заявка со ссылкой на открытую', async () => {
