@@ -733,6 +733,7 @@ window.STAFF_I18N.en = {
   "req.note.confirm": "confirmed the booking to the client",
   "tab.bots": "Bots",
   "req.chat": "Chat",
+  "req.noTgNick": "The client has no Telegram username or phone — write via «{chat}» (as the bot)",
   "req.direct": "I talk from my own number",
   "req.directOff": "Back to the bot chat",
   "req.directHint": "The client is handled from your personal WhatsApp/Telegram or by phone. The bot writes nothing; the request just shows who leads the talk and where.",

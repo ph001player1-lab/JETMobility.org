@@ -22,6 +22,12 @@ function telegramUi(chatId, query = null) {
       log(text);
       return sendMessage(chatId, text, removeKeyboard ? { reply_markup: { remove_keyboard: true } } : {});
     },
+    // Просьба о номере: кнопка Telegram «поделиться номером» (номер в одно нажатие) и «Пропустить» —
+    // обычная клавиатура внизу; убирается следующим сообщением бота (send с removeKeyboard)
+    askContact: (text, { share, skip }) => {
+      log(text, `▫️ ${share}\n▫️ ${skip}`);
+      return sendMessage(chatId, text, { reply_markup: { keyboard: [[{ text: share, request_contact: true }], [{ text: skip }]], resize_keyboard: true, one_time_keyboard: true } });
+    },
     choices: (text, options) => {
       log(text, options.map((o) => `▫️ ${o.title}`).join('\n'));
       return sendMessage(chatId, text, { reply_markup: inlineKeyboard(options.map((o) => [{ text: o.title, callback_data: o.id }])) });
@@ -99,8 +105,15 @@ function photoFileId(msg) {
   return null;
 }
 
+/** Клиент завёл или сменил ник — в его заявках он свежий (менеджер сможет написать напрямую) */
+function refreshNick(chat) {
+  if (!chat.username) return;
+  try { db.refreshRequestUsername(chat.id, chat.username); } catch (err) { console.error(`Telegram: nick of ${chat.key} not saved:`, err.message); }
+}
+
 export async function handleTelegramPrivateMessage(msg) {
   const chat = telegramChat(msg.chat.id, msg.from);
+  refreshNick(chat);
   // Telegram присылает номер контакта без «+»: 66944688871 → +66944688871
   const contact = msg.contact?.phone_number
     ? { phone: msg.contact.phone_number.replace(/^(?!\+)/, '+'), name: msg.contact.first_name }
@@ -138,5 +151,7 @@ export function handleTelegramClientCallback(query, action, value) {
   const title = query.message?.reply_markup?.inline_keyboard?.flat().find((b) => b.callback_data === query.data)?.text;
   logClientIn({ channel: 'telegram', key: `tg:${chatId}`, address: chatId, name: query.from?.first_name || '', text: `🔘 ${title || value || action}` });
   if (heldBy(`tg:${chatId}`)) return answerCallback(query);
-  return Promise.resolve(flushBurst(`tg:${chatId}`, true)).then(() => handleClientChoice(telegramChat(chatId, query.from, query), action, value));
+  const chat = telegramChat(chatId, query.from, query);
+  refreshNick(chat);
+  return Promise.resolve(flushBurst(`tg:${chatId}`, true)).then(() => handleClientChoice(chat, action, value));
 }

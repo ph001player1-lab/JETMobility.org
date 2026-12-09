@@ -195,6 +195,7 @@ async function goBack(chat, lang, session) {
       // С вопроса «во сколько» — к выбору «доставка / заберу в офисе»; с него — к выбору модели (ИИ — «что поменять»)
       if (session.handover) return askWhen(chat, lang, { ...session, handover: null }, session.confirmPhone, session.confirmName);
       return editRequest(chat, lang, session);
+    case 'phone': return askConfirm(chat, lang, session, session.confirmPhone, session.confirmName);
     case 'contact':
       if (session.heardAsked) return askHeard(chat, lang, session);
       return session.modelShown ? offerModels(chat, lang, session) : askDates(chat, lang, session);
@@ -460,6 +461,11 @@ async function editRequest(chat, lang, session) {
  */
 async function confirmChoice(chat, lang, value, { button = false } = {}) {
   const session = db.getSession(chat.key);
+  // Уже ждём номер (кнопка «Да» со старого сообщения) — та же просьба
+  if (session?.step === 'phone') {
+    if (button) { await chat.ui.ack(); await chat.ui.closeChoices(); }
+    return askPhone(chat, lang, session, true);
+  }
   if (session?.step !== 'confirm') {
     if (button) { await chat.ui.ack(); await chat.ui.closeChoices(); }
     // Кнопка со старого сообщения: заявка уже у менеджера — напомним номер; иначе — сначала
@@ -475,7 +481,37 @@ async function confirmChoice(chat, lang, value, { button = false } = {}) {
     return handOver(chat, lang, '', g('merge.confirmManager', { line }), { ...session, step: 'ai', openId: null });
   }
   const mode = session.openId && value === 'replace' ? 'replace' : session.openId && value === 'another' ? 'another' : 'auto';
-  return finishRequest(chat, lang, session, session.confirmPhone ?? chat.phone ?? null, session.confirmName || chat.name, mode);
+  const phone = session.confirmPhone ?? chat.phone ?? null;
+  // Telegram без ника и без номера — сначала просим номер (можно пропустить)
+  if (needsPhone(chat, phone)) return askPhone(chat, lang, { ...session, sendMode: mode, phoneAsks: 0 });
+  return finishRequest(chat, lang, session, phone, session.confirmName || chat.name, mode);
+}
+
+/* ------------------------------------------------ Номер в Telegram, если нет ника */
+
+/**
+ * Клиент Telegram без ника (@…) и без номера: менеджеру не написать ему со своего телефона.
+ * После «Да, отправить» — одна просьба: кнопка Telegram «📱 Отправить мой номер» (номер в одно
+ * нажатие) или «Пропустить» — тогда менеджер отвечает через переписку с ботом.
+ */
+const needsPhone = (chat, phone) => chat.channel === 'telegram' && !chat.username && !phone && typeof chat.ui.askContact === 'function';
+
+function askPhone(chat, lang, session, again = false) {
+  db.saveSession(chat.key, { ...session, step: 'phone', phoneAsks: (session.phoneAsks || 0) + 1, at: new Date().toISOString() });
+  return chat.ui.askContact(t(lang, again ? 'ask_phone_again' : 'ask_phone_nonick'), { share: t(lang, 'phone_button'), skip: t(lang, 'phone_skip') });
+}
+
+const PHONE_SKIP = /^(пропустить|пропуск|не надо|не хочу|нет|skip|no|no thanks|ข้าม|ไม่|ไม่ต้อง|跳过|不用|不要)$/iu;
+
+/** Ответ на просьбу о номере: кнопка «Отправить мой номер», номер словами или «Пропустить» — и заявка уходит */
+function gotPhone(chat, lang, session, text, contact) {
+  const phone = contact?.phone || extractPhone(text);
+  const said = String(text || '').trim().replace(/[.!]+$/u, '').toLowerCase();
+  const skip = PHONE_SKIP.test(said) || said === t(lang, 'phone_skip').toLowerCase();
+  // Что-то другое (вопрос, фото) — ещё раз ту же просьбу; со второго раза заявка уходит и без номера
+  if (!phone && !skip && (session.phoneAsks || 0) < 2) return askPhone(chat, lang, session, true);
+  db.saveSession(chat.key, { ...session, step: 'sending' });
+  return finishRequest(chat, lang, session, phone || null, session.confirmName || chat.name, session.sendMode || 'auto');
 }
 
 /**
@@ -586,6 +622,12 @@ export async function handleClientText(chat, text, contact = null) {
     if (model && !same(model, session.model)) return switchModel(chat, lang, session, model);
     if (leadOn(chat) && await aiLead(chat, text, session)) return undefined;
     return askConfirm(chat, lang, session, session.confirmPhone, session.confirmName);
+  }
+  // Бот попросил номер (Telegram без ника): номер, «Пропустить» или «Назад»
+  if (session?.step === 'phone' && chatLanguage(chat) && !RESTART_WORDS.includes(word)) {
+    const lang = normalizeLanguage(chatLanguage(chat));
+    if (isBackText(text)) return goBack(chat, lang, session);
+    return gotPhone(chat, lang, session, text, contact);
   }
   // Бот спросил «откуда узнали», а клиент поправил выбор («нет, я выбрала MG ZS») — без ИИ, сразу на ту модель
   if (session?.step === 'ai' && session.askedHeard && session.model && chatLanguage(chat) && !RESTART_WORDS.includes(word)) {

@@ -73,6 +73,17 @@ export function setChatLanguage(chatKey, lang) {
 
 export const HANDOVER_KINDS = ['delivery', 'pickup'];
 
+/**
+ * Клиент Telegram завёл или сменил ник (@…) — ставим его во все заявки этого чата: менеджер сможет
+ * написать клиенту напрямую. Число изменённых заявок (обычно 0 — ник тот же)
+ */
+export function refreshRequestUsername(chatId, username) {
+  const nick = String(username || '').replace(/^@/, '').slice(0, 64);
+  if (!nick || chatId == null) return 0;
+  return db.prepare(`UPDATE requests SET client_username = ? WHERE channel = 'telegram' AND client_chat_id = ? AND COALESCE(client_username, '') <> ?`)
+    .run(nick, String(chatId), nick).changes;
+}
+
 export function createRequest(data) {
   const result = db.prepare(`
     INSERT INTO requests
