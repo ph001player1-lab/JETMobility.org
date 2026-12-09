@@ -58,7 +58,7 @@ const channelOf = (key) => (String(key || '').startsWith('tg:') ? 'telegram' : '
 const AI_OF_BOT = { client: 'client', docs: 'docs', assistant: 'assistant' };
 
 /** Указатель сотрудников: все из «Доступов» (и выключенные — их прошлые дела) + главные админы */
-async function journalIndex() {
+export async function journalIndex() {
   const main = (config.staff.extraEmails || []).map((email, i) => ({ id: `main${i}`, email, name: '', whatsapp: '' }));
   return staffIndex([...allStaff(), ...main]);
 }

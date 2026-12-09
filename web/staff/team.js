@@ -2,15 +2,17 @@
  * Вкладка «🪪 Персонал» (только владелец и админ): все сотрудники компании — люди из «Доступов»,
  * ИИ-сотрудники (помощники отделов и боты) и скрипт «Охранник».
  * Разделы: Структура (отделы и кто в них), Сотрудники (список с фильтром по типу), Журнал (кто что
- * сделал — люди, ИИ и скрипт), Помощники (шесть мест руководителей отделов), Совет (появится,
- * когда наймём помощников).
+ * сделал — люди, ИИ и скрипт), Показатели (продуктивность и стоимость каждого за период),
+ * Помощники (шесть мест руководителей отделов), Совет (появится, когда наймём помощников).
  * Карточка сотрудника: статус (работает / приостановлен / уволен — действует сразу), у ИИ —
  * модель (Haiku / Sonnet / Opus), глубина, лимит в месяц и расход. Тексты — i18n (tm.*).
  */
 (function () {
   'use strict';
 
-  const VIEWS = ['structure', 'staff', 'journal', 'heads', 'council'];
+  const VIEWS = ['structure', 'staff', 'journal', 'metrics', 'heads', 'council'];
+  // Сортировка людей в «Показателях»
+  const SORTS = { actions: (p) => p.actions, hours: (p) => p.hours, taken: (p) => p.taken, pay: (p) => p.pay || 0 };
   const KINDS = ['all', 'person', 'ai', 'script'];
   const TYPE_ICON = { person: '👤', ai: '🤖', script: '⚙' };
   const STATUS_ICON = { active: '🟢', paused: '⏸️', fired: '⛔', vacant: '＋' };
@@ -34,7 +36,9 @@
       // журнал: период, кто, тип; data — ответ сервера для key (период + фильтры)
       jr: { period: 'week', who: '', kind: 'all', data: null, key: null, loading: false, failed: false },
       // последние действия в открытой карточке: { key, data }
-      recent: { key: null, data: null, failed: false }
+      recent: { key: null, data: null, failed: false },
+      // показатели: период и сортировка людей; data — ответ сервера для key (периода)
+      mt: { period: 'month', sort: 'actions', data: null, key: null, loading: false, failed: false }
     };
 
     /* ------------------------------------------------------------ Данные */
@@ -50,6 +54,7 @@
       st.loading = false;
       ctx.rerender();
       if (st.view === 'journal') loadJournal(true);
+      if (st.view === 'metrics') loadMetrics(true);
     }
 
     /* ------------------------------------------------------------ Журнал */
@@ -77,6 +82,24 @@
         if (st.jr.key === key) st.jr.failed = true;
       }
       st.jr.loading = false;
+      ctx.rerender();
+    }
+
+    async function loadMetrics(force = false) {
+      const [from, to] = PERIODS[st.mt.period] || PERIODS.month;
+      const key = new URLSearchParams({ from: bkkDay(from), to: bkkDay(to) }).toString();
+      if (!force && (st.mt.key === key || st.mt.loading)) return;
+      if (st.mt.key !== key) st.mt.data = null;
+      st.mt.key = key;
+      st.mt.loading = true;
+      ctx.rerender();
+      try {
+        const data = await api(`/team/metrics?${key}`);
+        if (st.mt.key === key) { st.mt.data = data; st.mt.failed = false; }
+      } catch {
+        if (st.mt.key === key) st.mt.failed = true;
+      }
+      st.mt.loading = false;
       ctx.rerender();
     }
 
@@ -146,7 +169,8 @@
     function render() {
       if (st.failed) return `<div class="tm">${renderHead()}<p class="empty">${esc(st.failed)}</p></div>`;
       if (!st.data) return `<div class="tm">${renderHead()}<p class="empty">${esc(t('app.loading'))}</p></div>`;
-      const body = st.view === 'staff' ? renderStaff() : st.view === 'journal' ? renderJournal() : st.view === 'heads' ? renderHeads() : st.view === 'council' ? renderCouncil() : renderStructure();
+      const body = st.view === 'staff' ? renderStaff() : st.view === 'journal' ? renderJournal() : st.view === 'metrics' ? renderMetrics()
+        : st.view === 'heads' ? renderHeads() : st.view === 'council' ? renderCouncil() : renderStructure();
       return `<div class="tm">${renderHead()}${renderCard()}${body}</div>`;
     }
 
@@ -340,6 +364,113 @@
         <button type="button" class="btn btn--small" data-tm-alljournal="${esc(actorOf(x))}">📜 ${esc(t('tm.j.all'))}</button>`;
     }
 
+    /* -------------------------------------------------------- Показатели */
+
+    // Копейки ИИ: меньше цента — «< $0.01», меньше бата — «< 1 ฿» (а не «$0.00» и «0 ฿»)
+    const usdS = (n) => (n > 0 && n < 0.005 ? '< $0.01' : usd(n));
+    const thbS = (n) => (n > 0 && n < 0.5 ? '< 1 ฿' : thb(Math.round(n)));
+    const num = (n, digits = 0) => Number(n || 0).toLocaleString(ctx.locale?.() || 'ru-RU', { maximumFractionDigits: digits });
+    // Ячейка показателя; пустое (0 / нет данных) — бледное
+    const cell = (label, value, { dim = false, sub = '' } = {}) => `<div class="tm-mcell${dim ? ' is-dim' : ''}"><dt>${esc(label)}</dt><dd>${value}${sub ? `<small>${sub}</small>` : ''}</dd></div>`;
+    const cnt = (label, n) => cell(label, esc(num(n)), { dim: !n });
+
+    function personMetrics(p) {
+      const x = byActor(p.actor);
+      if (!x) return '';
+      let cost;
+      if (p.pay) cost = cell(t('tm.m.cost'), esc(thb(p.pay)), { sub: esc(t('tm.m.rate', { rate: num(p.rate), h: num(p.hours, 1) })) });
+      else cost = cell(t('tm.m.cost'), '—', { dim: true, sub: esc(t(p.rate ? 'tm.m.noShift' : 'tm.m.noRate')) });
+      const hours = p.hours ? esc(t('tm.m.h', { n: num(p.hours, 1) })) : '—';
+      return `<li class="tm-mrow">
+        <button type="button" class="tm-mrow__who${st.open === keyOf(x) ? ' is-open' : ''}" data-tm-open="${esc(keyOf(x))}">${face(x)}<b>${esc(nameOf(x))}</b><span class="muted jr-small">${esc(roleText(x))}</span></button>
+        <dl class="tm-mgrid">
+          ${cnt(t('tm.m.days'), p.days)}
+          ${cell(t('tm.m.hours'), hours, { dim: !p.hours, sub: p.shiftDays ? esc(t('tm.m.shifts', { n: p.shiftDays })) : '' })}
+          ${cnt(t('tm.m.actions'), p.actions)}
+          ${cnt(t('tm.m.taken'), p.taken)}
+          ${cell(t('tm.m.wait'), p.waitAvg === null ? '—' : esc(t('tm.m.min', { n: num(p.waitAvg) })), { dim: p.waitAvg === null })}
+          ${cnt(t('tm.m.booked'), p.booked)}
+          ${cnt(t('tm.m.lost'), p.lost)}
+          ${cnt(t('tm.m.replies'), p.replies)}
+          ${cell(t('tm.m.issRet'), `${esc(num(p.issues))} / ${esc(num(p.returns))}`, { dim: !p.issues && !p.returns })}
+          ${cnt(t('tm.m.ops'), p.ops)}
+          ${cell(t('tm.m.tasks'), `${esc(num(p.tasksSet))} / ${esc(num(p.tasksDone))}`, { dim: !p.tasksSet && !p.tasksDone })}
+          ${cost}
+          ${cell(t('tm.m.aiFor'), p.aiRuns ? esc(usdS(p.aiUsd)) : '—', { dim: !p.aiRuns, sub: p.aiRuns ? esc(t('tm.requests', { n: p.aiRuns })) : '' })}
+        </dl>
+      </li>`;
+    }
+
+    function aiMetrics(m, x) {
+      const cost = (what, n) => cell(t('tm.m.usd'), esc(usdS(m.usd)), { dim: !m.usd,
+        sub: `≈ ${esc(thbS(m.usd * (st.mt.data.usdRate || 33)))}${n && m.usd ? ` · ${esc(t('tm.m.per', { usd: usdS(m.usd / n), what: t(what) }))}` : ''}` });
+      let cells;
+      if (x.id === 'client') {
+        cells = `${cnt(t('tm.m.chats'), m.chats)}${cnt(t('tm.m.botReplies'), m.replies)}${cnt(t('tm.m.botRequests'), m.requests)}${cnt(t('tm.m.runs'), m.runs)}${cnt(t('tm.m.errors'), m.errors)}${cost('tm.m.perRequest', m.requests)}`;
+      } else if (x.id === 'docs') {
+        const top = (m.top || []).map((p) => `${esc(tOr(`tm.j.p.${p.purpose}`, p.purpose))} ×${esc(num(p.n))}`).join(', ');
+        cells = `${cnt(t('tm.m.tasksAi'), m.runs)}${cnt(t('tm.m.helped'), m.people)}${cost('tm.m.perTask', m.runs)}${top ? `<div class="tm-mcell tm-mcell--wide"><dt>${esc(t('tm.m.top'))}</dt><dd><small>${top}</small></dd></div>` : ''}`;
+      } else {
+        cells = `${cnt(t('tm.m.answers'), m.runs)}${cnt(t('tm.m.helped'), m.people)}${cost('tm.m.perAnswer', m.runs)}`;
+      }
+      return `<li class="tm-mrow">
+        <button type="button" class="tm-mrow__who${st.open === keyOf(x) ? ' is-open' : ''}" data-tm-open="${esc(keyOf(x))}">${face(x)}<b>${esc(nameOf(x))}</b>${modelBadge(x.model, true)}${x.status !== 'active' ? statusPill(x.status) : ''}</button>
+        <dl class="tm-mgrid">${cells}</dl>
+      </li>`;
+    }
+
+    function renderMetrics() {
+      const mt = st.mt;
+      const periods = Object.keys(PERIODS).map((p) => `<button type="button" class="chip" data-tm-mperiod="${p}" aria-pressed="${mt.period === p}">${esc(t(`tm.j.per.${p}`))}</button>`).join('');
+      const head = (stats) => `<section class="card tm-metrics">
+          <h3>${esc(t('tm.v.metrics'))}</h3>
+          <p class="muted jr-small">${esc(t('tm.m.lead'))}</p>
+          <div class="chips">${periods}</div>${stats}
+        </section>`;
+      if (mt.failed) return head(`<p class="error">${esc(t('app.loadFailed'))}</p>`);
+      if (!mt.data) return head(`<p class="muted">${esc(t('app.loading'))}</p>`);
+      const d = mt.data;
+      const tt = d.totals;
+      const stats = `<ul class="tm-stats tm-mstats">
+          <li><b>${esc(num(tt.people))}</b><span>👤 ${esc(t('tm.m.st.people'))}</span></li>
+          <li><b>${esc(t('tm.m.h', { n: num(tt.hours, 1) }))}</b><span>${esc(t('tm.m.st.hours'))}</span></li>
+          <li><b>${esc(thb(tt.pay))}</b><span>${esc(t('tm.m.st.pay'))}</span></li>
+          <li><b>${esc(usdS(tt.aiUsd))}</b><span>🤖 ${esc(t('tm.m.st.ai', { thb: thbS(tt.aiUsd * (d.usdRate || 33)) }))}</span></li>
+          <li><b>${tt.waitAvg === null ? '—' : esc(t('tm.m.min', { n: num(tt.waitAvg) }))}</b><span>✋ ${esc(t('tm.m.st.wait'))}</span></li>
+        </ul>`;
+      // Люди: с действиями — по выбранной сортировке; без действий — одной строкой
+      const sortBy = SORTS[mt.sort] || SORTS.actions;
+      const rows = d.people.filter((p) => byActor(p.actor)).sort((a, z) => sortBy(z) - sortBy(a));
+      const seen = new Set(rows.map((p) => p.actor));
+      const idle = st.data.people.filter((x) => x.status === 'active' && !seen.has(actorOf(x))).map((x) => nameOf(x));
+      const sorts = Object.keys(SORTS).map((s) => `<button type="button" class="chip" data-tm-msort="${s}" aria-pressed="${mt.sort === s}">${esc(t(`tm.m.s.${s}`))}</button>`).join('');
+      const people = `<section class="card tm-mpeople">
+          <h3>👤 ${esc(t('tm.k.person'))}</h3>
+          <div class="chips"><span class="muted jr-small">${esc(t('tm.m.sort'))}</span>${sorts}</div>
+          ${rows.length ? `<ul class="tm-mrows">${rows.map(personMetrics).join('')}</ul>` : `<p class="muted">${esc(t('tm.m.empty'))}</p>`}
+          ${idle.length ? `<p class="muted jr-small">${esc(t('tm.m.idle', { names: idle.join(', ') }))}</p>` : ''}
+        </section>`;
+      // ИИ: работающие — с показателями; места без бота — одной строкой
+      const aiDefs = st.data.ai.filter((x) => x.kind === 'ai');
+      const built = aiDefs.filter((x) => x.built && x.status !== 'vacant');
+      const notYet = aiDefs.filter((x) => !x.built || x.status === 'vacant').map((x) => nameOf(x));
+      const aiRows = built.map((x) => { const m = d.ai.find((a) => a.actor === actorOf(x)); return m ? aiMetrics(m, x) : ''; }).join('');
+      const ai = `<section class="card tm-mai">
+          <h3>🤖 ${esc(t('tm.k.ai'))}</h3>
+          <ul class="tm-mrows">${aiRows}</ul>
+          ${notYet.length ? `<p class="muted jr-small">${esc(t('tm.m.notYet', { names: notYet.join(', ') }))}</p>` : ''}
+        </section>`;
+      const scripts = st.data.ai.filter((x) => x.kind === 'script').map((x) => {
+        const m = d.script.find((s) => s.actor === actorOf(x)) || {};
+        return `<li class="tm-mrow">
+          <button type="button" class="tm-mrow__who${st.open === keyOf(x) ? ' is-open' : ''}" data-tm-open="${esc(keyOf(x))}">${face(x)}<b>${esc(nameOf(x))}</b>${x.status !== 'active' ? statusPill(x.status) : ''}</button>
+          <dl class="tm-mgrid">${cnt(t('tm.m.holds'), m.holds)}${cnt(t('tm.m.releases'), m.releases)}${cnt(t('tm.m.blocks'), m.blocks)}</dl>
+        </li>`;
+      }).join('');
+      const script = `<section class="card tm-mscript"><h3>⚙ ${esc(t('tm.k.script'))}</h3><ul class="tm-mrows">${scripts}</ul></section>`;
+      return `${head(stats)}${people}${ai}${script}<p class="muted jr-small tm-note">${esc(t('tm.m.note', { rate: num(d.usdRate, 1) }))}</p>`;
+    }
+
     function renderHeads() {
       const heads = st.data.ai.filter((x) => x.tier === 'head').map((x) => `<section class="card tm-headcard tm-dept--${esc(x.dept)}">
           <div class="tm-headcard__top">${face(x)}<div><h3>${esc(nameOf(x))}</h3><div class="muted jr-small">${deptIcon(x.dept)} ${esc(deptName(x.dept))}</div></div>${statusPill(x.status)}</div>
@@ -434,8 +565,13 @@
         try { localStorage.setItem(VIEW_KEY, st.view); } catch { /* приватный режим — не запомним */ }
         ctx.rerender();
         if (st.view === 'journal') loadJournal();
+        if (st.view === 'metrics') loadMetrics();
         return true;
       }
+      const mp = el.closest('[data-tm-mperiod]');
+      if (mp) { st.mt.period = mp.dataset.tmMperiod; loadMetrics(); return true; }
+      const ms = el.closest('[data-tm-msort]');
+      if (ms) { st.mt.sort = ms.dataset.tmMsort; ctx.rerender(); return true; }
       const per = el.closest('[data-tm-period]');
       if (per) { st.jr.period = per.dataset.tmPeriod; loadJournal(); return true; }
       const jk = el.closest('[data-tm-jkind]');

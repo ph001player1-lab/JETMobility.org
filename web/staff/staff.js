@@ -1827,6 +1827,7 @@
 
   const team = window.STAFF_TEAM.create({
     api, t, esc,
+    locale: () => LOCALES[lang],
     rerender: () => { if (state.tab === 'team') $('#view').innerHTML = team.render(); }
   });
 
