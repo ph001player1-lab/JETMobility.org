@@ -29,6 +29,7 @@ const ops = await import('../src/operations.js');
 const cats = await import('../src/payCategories.js');
 const { addCashMove, portalMoneyRows } = await import('../src/cashMoves.js');
 const fd = await import('../src/finDaily.js');
+const { todayIso } = await import('../src/dates.js');
 
 const WORK = '111@g.us';
 const MONEY = '222@g.us';
@@ -141,7 +142,7 @@ test('возврат: без суммы или статьи не проводи�
 });
 
 test('Daily Report: доплата при возврате — статьёй и комментарием; удержания — у возврата залога', () => {
-  const day = new Date().toISOString().slice(0, 10);
+  const day = todayIso(); // день по Бангкоку, как в Daily Report (по UTC тест падал с 00:00 до 07:00)
   const extra = addCashMove({ dir: 'in', kind: 'return_extra', category: 'fine', amount: 1000, currency: 'THB', method: 'cash', vehicleId: car.id, note: 'доплата при возврате: parking ticket' }, acc);
   const back = addCashMove({ dir: 'out', kind: 'deposit_refund', category: 'deposit', amount: 2500, currency: 'THB', method: 'cash', vehicleId: car.id,
     note: 'возврат залога при возврате техники · удержано: Fuel 430' }, acc);
