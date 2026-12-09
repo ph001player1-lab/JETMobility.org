@@ -31,6 +31,7 @@ import { rememberChatRef, chatRefOf, chatSourceKnown, heardOptions, resolveHeard
 import { LANGUAGES, LANGUAGE_PROMPT, LANGUAGE_LIST_BUTTON, normalizeLanguage, t } from './i18n.js';
 import { noteBotChat } from './gameLive.js';
 import { aiTurn, aiWanted, validDates, aiLeads, aiLeadTurn } from './botAi.js';
+import { clientBookings, aiAccess } from './aiClientData.js';
 import { modelPhoto, moreModelPhotos, modelInfo } from './botCards.js';
 import { offHoursSince } from './util.js';
 import { placeBooking, questionToOpen, mediaToOpen, openRequestOf, sameBooking, bookingLine } from './requestMerge.js';
@@ -582,7 +583,8 @@ function shownModelIn(text, session) {
 
 /** Клиент выбрал (кнопкой «Хочу этот» или словами) другую машину — свободна ли, и дальше к подтверждению */
 async function switchModel(chat, lang, session, model) {
-  const { free } = await freeFor(session);
+  const aiPath = !!session.lead || ['ai', 'confirm'].includes(session.step);
+  const { free } = await freeFor(session, [], { role: aiPath });
   const pick = (free || []).find((o) => same(o.model, model));
   if (!pick) {
     if (session.step === 'when') {
@@ -912,9 +914,12 @@ function leadState(session) {
  * Свободные на даты модели с точной суммой, залогом и описанием (для ИИ и подписей под фото).
  * prefer — модели, о которых говорит клиент (выбранная, со страницы сайта, названная в сообщении): они первыми.
  */
-async function freeFor(state, prefer = []) {
+async function freeFor(state, prefer = [], { role = true } = {}) {
   if (!state.vehicleType || !validDates(state.dateFrom, state.dateTo)) return { free: null };
-  if (!sheetsEnabled) return { free: null, freeError: true };
+  // Роль «🤖 ИИ-бот»: «Календарь» закрыт — наличие не проверяем (подбор — менеджеру); «Прайс» закрыт — без сумм и залогов.
+  // Кнопочный бот (без ИИ) роль не касается — у него всё как раньше
+  const access = role ? aiAccess() : { calendar: true, price: true };
+  if (!sheetsEnabled || !access.calendar) return { free: null, freeError: true };
   try {
     const days = rentalDays(state.dateFrom, state.dateTo);
     const wanted = new Set(prefer.filter(Boolean).map((m) => String(m).trim().toLowerCase()));
@@ -924,10 +929,10 @@ async function freeFor(state, prefer = []) {
       const info = await modelInfo(o.model);
       return {
         model: o.model, days,
-        total: o.price?.total || null,
-        perDay: o.price?.perDay || o.price?.fromPerDay || null,
+        total: access.price ? o.price?.total || null : null,
+        perDay: access.price ? o.price?.perDay || o.price?.fromPerDay || null : null,
         // Залог — как в калькуляторе «Прайса»: по сезону дня выдачи; нет в прайсе — с карточки модели
-        deposit: o.price?.deposit || info?.deposit || null,
+        deposit: access.price ? o.price?.deposit || info?.deposit || null : null,
         units: o.freePlates.length,
         plates: o.freePlates,
         about: info?.description || ''
@@ -961,7 +966,9 @@ async function aiLead(chat, text, session) {
   // Бот спросил, как и когда нужна техника (доставка или самовывоз, время) — ждём ответ
   const awaitingWhen = session?.step === 'when';
   const sourceUnknown = !chatSourceKnown(chat.key);
-  const ctx = { lang: current, text, wantedModel: wantedOf(chat.key)?.model || null, sourceUnknown, heardList: sourceUnknown ? heardList() : [] };
+  // Брони клиента, который пишет (роль «🤖 ИИ-бот»: только его — чат, номер, ник; без личных данных)
+  const bookings = await clientBookings(chat).catch((err) => { console.error('Client bookings for the AI failed:', err.message); return undefined; });
+  const ctx = { lang: current, text, wantedModel: wantedOf(chat.key)?.model || null, sourceUnknown, heardList: sourceUnknown ? heardList() : [], bookings };
   // Модели, о которых говорит клиент, — первыми в списке свободных
   const prefer = [state.model, ctx.wantedModel, (await modelInText(text).catch(() => null))?.model];
   let found = await freeFor(state, prefer);
@@ -1020,7 +1027,7 @@ async function aiLead(chat, text, session) {
 
   // «Когда свободна модель?» — календарь этой модели на 60 дней, и ИИ отвечает ещё раз уже с датами
   if (r.intent === 'dates') {
-    const md = r.model ? await modelFreeRanges(r.model, todayIso(), 60).catch((err) => { console.error('Model free dates failed:', err.message); return null; }) : null;
+    const md = r.model && aiAccess().calendar ? await modelFreeRanges(r.model, todayIso(), 60).catch((err) => { console.error('Model free dates failed:', err.message); return null; }) : null;
     const second = md ? await aiLeadTurn(chat, { ...ctx, lang, state: next, ...found, modelDates: md }) : null;
     r = second && second.intent !== 'dates' ? (second.reply ? second : { ...second, reply: r.reply }) : { ...r, intent: 'answer' };
     if (r.intent === 'manager') {

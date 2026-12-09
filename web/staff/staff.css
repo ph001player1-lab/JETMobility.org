@@ -1805,6 +1805,24 @@ button.fin-cl__v:disabled { cursor: default; }
 @media (max-width: 560px) {
   .set-summary { grid-template-columns: 1fr; }
 }
+/* «Доступы» → роль «🤖 ИИ-бот» */
+.ac-ai__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.ac-ai__row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 8px 0; border-bottom: 1px dashed var(--line); }
+.ac-ai__row > div:first-child { flex: 1 1 260px; min-width: 0; }
+/* «🤖 ИИ-боты»: три карточки рядом (на узком экране — друг под другом) */
+.set-bots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
+@media (max-width: 1180px) { .set-bots { grid-template-columns: 1fr; } }
+.set-bot { min-width: 0; }
+.set-bot__head { display: flex; align-items: center; gap: 12px; }
+.set-bot__head h3 { margin: 0; }
+.set-bot__head > .pill { margin-left: auto; white-space: normal; text-align: center; }
+.set-bot__num { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--brand); color: var(--brand-ink); font-weight: 800; font-size: 18px; }
+.set-bot__sees { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
+.set-bot__sees .is-off { opacity: .65; }
+.set-bot__seg { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.set-bot__spent ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
+.set-bot .mk-form { max-width: none; }
+.set-bot code { font-size: 12px; overflow-wrap: anywhere; }
 /* В «Настройках» формы на всю ширину карточки, но кнопки — по размеру текста */
 .set .mk-form { max-width: 680px; }
 .set .mk-form > .btn, .set-sec > .btn { justify-self: start; width: auto; }

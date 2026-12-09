@@ -344,8 +344,11 @@
       return (phone() ? items.reverse() : items).join('');
     }
 
+    // Почему Помощник не отвечает: общий лимит, нет ключа, бот ③ выключен или его бюджет исчерпан
+    const AI_BLOCK = { ai_limit: 'as.limit', ai_no_key: 'as.noKey', ai_bot_off: 'as.off', ai_bot_budget: 'as.budget' };
+
     function bar() {
-      if (!st.ready) return `<p class="md-status is-error bt-nowrite">${esc(t(st.reason === 'ai_limit' ? 'as.limit' : 'as.noKey'))}</p>`;
+      if (!st.ready) return `<p class="md-status is-error bt-nowrite">${esc(t(AI_BLOCK[st.reason] || 'as.noKey'))}</p>`;
       return `${st.files.length ? filesHtml() : ''}<form class="bt-bar" data-as-form autocomplete="off">
           ${plusBtn()}
           <textarea class="bt-bar__text" name="text" rows="1" placeholder="${esc(t(Rec() ? 'as.placeholderMic' : 'as.placeholder'))}"></textarea>
@@ -432,7 +435,7 @@
         const box = dialogEl().querySelector('.bt-bar__text');
         if (box && !box.value) box.value = text;
         if (files.length) st.files = files;
-        st.msg = { kind: 'error', text: t(err.code === 'too_many_requests' ? 'as.tooMany' : err.code === 'ai_limit' ? 'as.limit' : err.code === 'ai_no_key' ? 'as.noKey'
+        st.msg = { kind: 'error', text: t(err.code === 'too_many_requests' ? 'as.tooMany' : AI_BLOCK[err.code] ? AI_BLOCK[err.code]
           : err.code === 'file_type' ? 'as.fileType' : err.code === 'file_too_big' ? 'as.fileBig' : err.code === 'too_many_files' ? 'as.fileMax' : 'as.failed') };
       }
       st.busy = false;

@@ -133,7 +133,7 @@ export function translationsFor(messages, lang, staff = null) {
     }
     if (needs(text, lang)) missing.set(hashOf(text), text);
   }
-  const allowed = aiAllowed();
+  const allowed = aiAllowed('chat_translate');
   if (!allowed.ok) return { translations: out, pending: 0, error: allowed.code };
   const fresh = [...missing].filter(([h]) => !inFlight.has(`${lang}:${h}`));
   if (fresh.length && Date.now() >= pausedUntil) {

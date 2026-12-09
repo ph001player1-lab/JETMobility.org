@@ -14,7 +14,7 @@
  *   - Напоминания админам в Telegram: за 7 дней, за день и в день оплаты,
  *     пока просрочено — каждый день. С автопродлением в день оплаты оплата
  *     записывается сама (её можно поправить или удалить);
- *   - Модель ИИ для «＋ Операция» и месячный лимит расходов на неё.
+ *   - «🤖 ИИ-боты»: общий лимит и модель по умолчанию + три бота (клиенты / распознавание / Помощник).
  *
  *   GET  /api/staff/settings                 — всё для вкладки
  *   POST /api/staff/settings/service         { id?, name, kind, cost, currency, period, nextDate, … }
@@ -37,7 +37,7 @@ import { currentRates } from './finance.js';
 import { notifyAdmins, alertAdminsOnce } from './serverStats.js';
 import { telegramEnabled, telegramBotUsername, tg } from './telegram/api.js';
 import { getStaffChatId } from './staff.js';
-import { activeStaff, ADMIN_ROLE } from './access.js';
+import { activeStaff, ADMIN_ROLE, aiRoleView } from './access.js';
 import { discountSettingsView } from './discounts.js';
 import { checkoutTime, setCheckoutTime } from './rentRules.js';
 
@@ -66,7 +66,8 @@ const q = {
   remind: db.raw.prepare('INSERT OR IGNORE INTO it_reminders (key, at) VALUES (?, ?)'),
   aiInsert: db.raw.prepare('INSERT INTO ai_usage (at, model, input_tokens, output_tokens, usd, purpose, by_email) VALUES (?, ?, ?, ?, ?, ?, ?)'),
   aiMonth: db.raw.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(usd), 0) AS usd, COALESCE(SUM(input_tokens), 0) AS input, COALESCE(SUM(output_tokens), 0) AS output FROM ai_usage WHERE at >= ? AND at < ?'),
-  aiMonthOf: db.raw.prepare('SELECT COALESCE(SUM(usd), 0) AS usd FROM ai_usage WHERE at >= ? AND at < ? AND purpose = ?')
+  aiMonthOf: db.raw.prepare('SELECT COALESCE(SUM(usd), 0) AS usd FROM ai_usage WHERE at >= ? AND at < ? AND purpose = ?'),
+  aiByPurpose: db.raw.prepare('SELECT purpose, COUNT(*) AS n, COALESCE(SUM(usd), 0) AS usd FROM ai_usage WHERE at >= ? AND at < ? GROUP BY purpose')
 };
 
 export class SettingsError extends Error {
@@ -340,7 +341,10 @@ const KEYS = [
   ['WS_API_URL', 'WS.Автопрокат — адрес', 'сверка статусов и кассы', false],
   ['WS_API_USER', 'WS.Автопрокат — логин', 'сверка статусов и кассы', false],
   ['WS_API_PASSWORD', 'WS.Автопрокат — пароль', 'сверка статусов и кассы', false],
-  ['ANTHROPIC_API_KEY', 'ИИ (Claude, Anthropic)', '«＋ Операция», ИИ-менеджер клиентского бота, финансовый бот', false],
+  ['ANTHROPIC_API_KEY', 'ИИ (Claude, Anthropic) — общий', 'все три ИИ-бота, если у бота нет своего ключа', false],
+  ['ANTHROPIC_API_KEY_CLIENT_BOT', 'ИИ: свой ключ бота для клиентов', 'по желанию; без него — общий ключ', false],
+  ['ANTHROPIC_API_KEY_RECOGNITION', 'ИИ: свой ключ распознавания', 'по желанию; без него — общий ключ', false],
+  ['ANTHROPIC_API_KEY_ASSISTANT', 'ИИ: свой ключ помощника', 'по желанию; без него — общий ключ', false],
   ['INTERNAL_SECRET', 'Связь между частями сервера', 'наблюдатель и WhatsApp-бот (создаётся сам)', true],
   ['DIAG_TOKEN', 'Диагностика для разработчика', 'только чтение журналов и состояния', false],
   ['STAFF_EMAILS', 'Главные админы портала', 'почты, которые нельзя снять в «Доступах»', true]
@@ -426,12 +430,143 @@ export function aiMonthOf(purpose, now = Date.now()) {
 // Цена Claude за миллион токенов, $ (вход / выход) — для учёта расходов и лимита
 const AI_PRICES = { 'claude-opus-5-5': [4, 20], 'claude-sonnet-5-5': [2, 10], 'claude-haiku-5-5': [0.1, 0.5] };
 
-/** Можно ли сейчас звать ИИ: ключ задан и месячный лимит не исчерпан */
-export function aiAllowed() {
-  if (!process.env.ANTHROPIC_API_KEY) return { ok: false, code: 'ai_no_key' };
+/* ------------------------------------------------------------- ИИ-боты */
+
+/**
+ * Три ИИ-бота портала — у каждого свои: включён ли, модель, бюджет в месяц и (по желанию)
+ * свой ключ Anthropic. Ключ только оплачивает запросы; что бот видит в портале, решают
+ * права: у бота для клиентов — роль «🤖 ИИ-бот» (access.js), у распознавания и помощника —
+ * права сотрудника, который нажал «Распознать» или спросил. Задача (purpose) → бот.
+ * Своего ключа нет — бот работает на общем ANTHROPIC_API_KEY.
+ */
+export const AI_BOTS = [
+  { id: 'client', keyName: 'ANTHROPIC_API_KEY_CLIENT_BOT', purposes: ['client_bot'],
+    store: { on: 'bots.client.ai', model: 'bots.client.model', budget: 'bots.client.ai_budget_usd' }, onDefault: true, budgetDefault: 20 },
+  { id: 'docs', keyName: 'ANTHROPIC_API_KEY_RECOGNITION',
+    purposes: ['contract_photos', 'operation', 'op_client', 'expense', 'vehicle_body', 'group_finance', 'finance_report', 'chat_translate', 'kb_translate', 'pay_categories', 'daily_report', 'ai_check'],
+    store: { on: 'ai.bot.docs.on', model: 'ai.bot.docs.model', budget: 'ai.bot.docs.budget_usd' }, onDefault: true, budgetDefault: 0 },
+  { id: 'assistant', keyName: 'ANTHROPIC_API_KEY_ASSISTANT', purposes: ['assistant'],
+    store: { on: 'ai.bot.assistant.on', model: 'ai.bot.assistant.model', budget: 'ai.bot.assistant.budget_usd', effort: 'ai.bot.assistant.effort', steps: 'ai.bot.assistant.steps' },
+    onDefault: true, budgetDefault: 0 }
+];
+const AI_BOT_IDS = AI_BOTS.map((b) => b.id);
+// Помощник: «глубина» ответа (effort) и сколько шагов (запросов к порталу) за один вопрос
+export const ASSISTANT_EFFORTS = ['low', 'medium', 'high'];
+export const ASSISTANT_STEPS = [8, 15, 25];
+
+/** Бот задачи: 'client_bot' → 'client', 'assistant' → 'assistant', остальное — распознавание и обработка */
+export const aiBotOf = (purposeOrBot) => (AI_BOT_IDS.includes(purposeOrBot) ? purposeOrBot
+  : AI_BOTS.find((b) => b.purposes.includes(purposeOrBot))?.id || 'docs');
+const botDef = (id) => AI_BOTS.find((b) => b.id === aiBotOf(id));
+
+/** Настройки бота: { id, on, model ('' — общая), budgetUsd (0 — без своего), keyName, ownKey, keySet, effort?, steps? } */
+export function aiBotSettings(id) {
+  const b = botDef(id);
+  const model = db.getSetting(b.store.model) || '';
+  const rawBudget = db.getSetting(b.store.budget);
+  const budget = Number(rawBudget);
+  const out = {
+    id: b.id,
+    on: db.getSetting(b.store.on) === null ? b.onDefault : db.getSetting(b.store.on) !== 'off',
+    model: AI_MODELS.some((m) => m.id === model) ? model : '',
+    budgetUsd: rawBudget !== null && Number.isFinite(budget) && budget >= 0 ? budget : b.budgetDefault,
+    keyName: b.keyName,
+    ownKey: Boolean(process.env[b.keyName]),
+    keySet: Boolean(process.env[b.keyName] || process.env.ANTHROPIC_API_KEY)
+  };
+  if (b.store.effort) {
+    const effort = db.getSetting(b.store.effort);
+    const steps = Number(db.getSetting(b.store.steps));
+    out.effort = ASSISTANT_EFFORTS.includes(effort) ? effort : 'low';
+    out.steps = ASSISTANT_STEPS.includes(steps) ? steps : ASSISTANT_STEPS[0];
+  }
+  return out;
+}
+
+/** Ключ Anthropic бота: свой, а если его нет — общий */
+export const aiBotKey = (id) => process.env[botDef(id).keyName] || process.env.ANTHROPIC_API_KEY || null;
+
+/** Модель бота: своя, а если не выбрана — общая («Модель по умолчанию») */
+export const aiBotModel = (id) => aiBotSettings(id).model || aiSettings().model;
+
+/** Расход бота за текущий месяц: всего и по задачам */
+export function aiBotMonth(id, now = Date.now()) {
+  const b = botDef(id);
+  const { month, from, to } = monthBounds(now);
+  const rows = q.aiByPurpose.all(from, to).filter((r) => aiBotOf(r.purpose || '') === b.id);
+  const usd = rows.reduce((sum, r) => sum + r.usd, 0);
+  return { month, usd: Math.round(usd * 100) / 100, requests: rows.reduce((n, r) => n + r.n, 0),
+    byPurpose: rows.map((r) => ({ purpose: r.purpose || 'other', requests: r.n, usd: Math.round(r.usd * 100) / 100 })).sort((a, z) => z.usd - a.usd) };
+}
+
+/**
+ * Можно ли сейчас звать ИИ. Без аргумента — общее: ключ задан и общий лимит не исчерпан.
+ * С задачей или ботом — этот бот: включён, есть ключ (свой или общий), общий лимит и свой бюджет не исчерпаны.
+ * Коды: ai_no_key, ai_limit (общий лимит), ai_bot_off, ai_bot_budget.
+ */
+export function aiAllowed(purposeOrBot = null) {
+  const bot = purposeOrBot ? aiBotSettings(purposeOrBot) : null;
+  // Выключен админом — это главное, что про него надо знать (даже если и ключа нет)
+  if (bot && !bot.on) return { ok: false, code: 'ai_bot_off', bot: bot.id };
+  if (bot ? !bot.keySet : !process.env.ANTHROPIC_API_KEY) return { ok: false, code: 'ai_no_key' };
   const { limitUsd } = aiSettings();
   if (limitUsd > 0 && aiMonth().usd >= limitUsd) return { ok: false, code: 'ai_limit' };
+  if (!bot) return { ok: true };
+  if (bot.budgetUsd > 0 && aiBotMonth(bot.id).usd >= bot.budgetUsd) return { ok: false, code: 'ai_bot_budget', bot: bot.id };
   return { ok: true };
+}
+
+const BOT_TITLES = { client: 'Бот для клиентов', docs: 'Распознавание и обработка', assistant: 'Помощник для сотрудников' };
+
+/** Оповещение админам при 80 % и 100 % своего бюджета бота (по разу в месяц) */
+function checkBotBudget(id) {
+  const bot = aiBotSettings(id);
+  if (!(bot.budgetUsd > 0)) return;
+  const m = aiBotMonth(id);
+  const pct = m.usd >= bot.budgetUsd ? 100 : m.usd >= bot.budgetUsd * 0.8 ? 80 : 0;
+  if (!pct) return;
+  const where = 'Бюджет: портал → «Настройки» → «🤖 ИИ-боты».';
+  const stop = { client: 'до следующего месяца клиентам отвечает обычный бот с меню', docs: 'распознавание фото, переводы и разбор переписки остановлены до следующего месяца', assistant: 'помощник в портале остановлен до следующего месяца' }[id];
+  // Ключ оповещения бота для клиентов — прежний: после обновления то же оповещение не придёт второй раз за месяц
+  const key = id === 'client' ? `bot_ai_${pct}_${m.month}` : `ai_bot_${id}_${pct}_${m.month}`;
+  alertAdminsOnce(key, pct === 100
+    ? `🤖 ${BOT_TITLES[id]}: бюджет ИИ ${bot.budgetUsd} $ на месяц исчерпан (потрачено ${m.usd} $) — ${stop}. ${where}`
+    : `🤖 ${BOT_TITLES[id]}: расход ИИ за месяц ${m.usd} $ — это 80% его бюджета ${bot.budgetUsd} $. ${where}`, 40 * 86400000).catch(() => null);
+}
+
+/** Сохранить настройки бота: { on?, model?, budgetUsd?, effort?, steps? } */
+export function saveAiBot(id, body = {}) {
+  if (!AI_BOT_IDS.includes(id)) throw new SettingsError('bad_bot');
+  const b = botDef(id);
+  if (body.on !== undefined) db.setSetting(b.store.on, body.on ? 'on' : 'off');
+  if (body.model !== undefined) {
+    const model = String(body.model || '');
+    if (model && !AI_MODELS.some((m) => m.id === model)) throw new SettingsError('bad_model');
+    db.setSetting(b.store.model, model);
+  }
+  if (body.budgetUsd !== undefined && body.budgetUsd !== '') {
+    const v = Number(String(body.budgetUsd).replace(/[\s,]/g, ''));
+    if (!Number.isFinite(v) || v < 0 || v > 100000) throw new SettingsError('bad_limit');
+    db.setSetting(b.store.budget, String(Math.round(v * 100) / 100));
+  }
+  if (b.store.effort && body.effort !== undefined) {
+    if (!ASSISTANT_EFFORTS.includes(body.effort)) throw new SettingsError('bad_effort');
+    db.setSetting(b.store.effort, body.effort);
+  }
+  if (b.store.steps && body.steps !== undefined) {
+    const steps = Number(body.steps);
+    if (!ASSISTANT_STEPS.includes(steps)) throw new SettingsError('bad_steps');
+    db.setSetting(b.store.steps, String(steps));
+  }
+  return aiBotSettings(id);
+}
+
+/** Для «Настроек»: каждый бот — настройки, расход, состояние (может ли работать и почему нет) */
+export function aiBotsView() {
+  return AI_BOTS.map((b) => {
+    const allowed = aiAllowed(b.id);
+    return { ...aiBotSettings(b.id), month: aiBotMonth(b.id), ready: allowed.ok, reason: allowed.code || null, purposes: b.purposes };
+  });
 }
 
 /** Записать расход на один запрос к ИИ; при 80 % и 100 % лимита — оповещение админам (раз в месяц) */
@@ -439,13 +574,14 @@ export function recordAiUsage({ model, inputTokens = 0, outputTokens = 0, purpos
   const [pin, pout] = AI_PRICES[model] || AI_PRICES['claude-opus-5-5'];
   const usd = (inputTokens * pin + outputTokens * pout) / 1e6;
   q.aiInsert.run(new Date().toISOString(), model, inputTokens, outputTokens, usd, purpose, by);
+  if (purpose) checkBotBudget(aiBotOf(purpose));
   const { limitUsd } = aiSettings();
   if (limitUsd > 0) {
     const m = aiMonth();
     const pct = m.usd >= limitUsd ? 100 : m.usd >= limitUsd * 0.8 ? 80 : 0;
     if (pct) {
       const text = pct === 100
-        ? `🤖 ИИ: расход за месяц ${m.usd} $ — лимит ${limitUsd} $ исчерпан, ИИ остановлен до следующего месяца (фото, клиентский бот, помощник). Поднять лимит: «Настройки» → «Модель ИИ».`
+        ? `🤖 ИИ: расход за месяц ${m.usd} $ — лимит ${limitUsd} $ исчерпан, ИИ остановлен до следующего месяца (фото, клиентский бот, помощник). Поднять лимит: «Настройки» → «🤖 ИИ-боты».`
         : `🤖 ИИ: расход за месяц ${m.usd} $ — это 80% лимита ${limitUsd} $.`;
       alertAdminsOnce(`ai_${pct}_${m.month}`, text, 40 * 86400000).catch(() => null);
     }
@@ -571,7 +707,8 @@ export async function settingsRoute(staff, req, res) {
     services: services.map((s) => serviceView(s, today)),
     monthlyThb: monthlyThb(services),
     payments: q.payments.all(30).map(paymentView),
-    ai: { ...aiSettings(), models: AI_MODELS, keySet: Boolean(process.env.ANTHROPIC_API_KEY), month: aiMonth() },
+    ai: { ...aiSettings(), models: AI_MODELS, keySet: Boolean(process.env.ANTHROPIC_API_KEY), month: aiMonth(), bots: aiBotsView(), aiRole: aiRoleView(),
+      efforts: ASSISTANT_EFFORTS, steps: ASSISTANT_STEPS },
     discounts: await discountSettingsView(),
     checkout: { time: checkoutTime() },
     options: { kinds: KINDS, periods: Object.keys(PERIODS), currencies: CURRENCIES }
@@ -604,6 +741,13 @@ export const settingsAi = async (staff, req, res) => {
   needAdmin(staff);
   const body = await readJson(req);
   sendJson(res, 200, { ai: await call(() => saveAi(body)) });
+};
+/** POST /api/staff/settings/ai/bot { bot: 'client' | 'docs' | 'assistant', on, model, budgetUsd, effort, steps } (админ) */
+export const settingsAiBot = async (staff, req, res) => {
+  needAdmin(staff);
+  const body = await readJson(req);
+  await call(() => saveAiBot(String(body.bot || ''), body));
+  sendJson(res, 200, { bots: aiBotsView() });
 };
 /** POST /api/staff/settings/checkout { time: 'ЧЧ:ММ' } — расчётный час (rentRules.js) */
 export const settingsCheckout = async (staff, req, res) => {

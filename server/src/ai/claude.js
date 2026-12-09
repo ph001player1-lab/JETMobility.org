@@ -1,11 +1,11 @@
 /**
  * Один запрос к Claude с фото и ответом строго по JSON-схеме — для распознавания
- * договора и «＋ Операция». Модель — из «Настройки» → «Модель ИИ», расход —
- * в ai_usage и в месячный лимит (itSettings.js).
+ * договора и «＋ Операция». Модель, ключ и бюджет — бота задачи («Настройки» →
+ * «🤖 ИИ-боты»), расход — в ai_usage и в месячный лимит (itSettings.js).
  */
 
 import Anthropic from '@anthropic-ai/sdk';
-import { aiSettings, aiAllowed, recordAiUsage } from '../itSettings.js';
+import { aiAllowed, recordAiUsage, aiBotKey, aiBotModel, aiBotOf } from '../itSettings.js';
 import { timed } from '../metrics.js';
 
 export class AiError extends Error {
@@ -18,15 +18,17 @@ export class AiError extends Error {
 const MAX_PHOTOS_B64 = 20 * 1024 * 1024;
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 
-let client = null;
-const claude = () => {
-  // Ключ — ANTHROPIC_API_KEY из /opt/kokon/.env; клиент сам повторяет 429 и 5xx
-  if (!client) client = new Anthropic({ timeout: 120_000, maxRetries: 2 });
-  return client;
+// Клиент на каждый ключ: у бота может быть свой ключ (ANTHROPIC_API_KEY_…), иначе — общий ANTHROPIC_API_KEY
+const clients = new Map();
+const claude = (bot = 'docs') => {
+  const apiKey = aiBotKey(bot);
+  // Клиент сам повторяет 429 и 5xx
+  if (!clients.has(apiKey)) clients.set(apiKey, new Anthropic({ apiKey, timeout: 120_000, maxRetries: 2 }));
+  return clients.get(apiKey);
 };
 
-/** Клиент Claude (для помощника портала — цикл с инструментами) */
-export const claudeClient = () => claude();
+/** Клиент Claude бота (для помощника портала — цикл с инструментами) */
+export const claudeClient = (bot = 'assistant') => claude(bot);
 
 /** Фото (по порядку, с подписью «Photo N») и текст → content для запроса */
 export function photoContent(images, text) {
@@ -80,15 +82,18 @@ export function aiMetricKey(purpose) {
 
 /** Запрос → разобранный JSON. Возвращает { result, model, usd } */
 export async function askStructured(opts) {
-  const allowed = aiAllowed();
+  // Бот задачи: включён ли, ключ, общий лимит и его бюджет («Настройки» → «🤖 ИИ-боты»)
+  const allowed = aiAllowed(opts.bot || opts.purpose || 'docs');
   if (!allowed.ok) throw new AiError(allowed.code);
   // Счётчик схемы: только запросы, ушедшие в Claude (выключенный ИИ — не вызов)
   return timed(aiMetricKey(opts.purpose), () => askOnce(opts));
 }
 
-async function askOnce({ system, content, schema, purpose, staff, model: wanted = null, effort = 'medium' }) {
-  // Модель — из «Настроек»; задача может попросить свою (например, подешевле для текста)
-  const model = wanted || aiSettings().model;
+async function askOnce({ system, content, schema, purpose, staff, model: wanted = null, effort = 'medium', bot: botId = null }) {
+  // Модель — бота задачи («Настройки» → «🤖 ИИ-боты»; не выбрана — общая); задача может попросить свою
+  // (например, подешевле для перевода)
+  const bot = aiBotOf(botId || purpose || 'docs');
+  const model = wanted || aiBotModel(bot);
   const params = {
     model,
     max_tokens: 16000,
@@ -99,8 +104,8 @@ async function askOnce({ system, content, schema, purpose, staff, model: wanted 
   // Opus и Sonnet: если фильтр безопасности ошибочно откажет — тот же запрос выполнит запасная модель
   const withFallback = model !== 'claude-haiku-5-5';
   const send = (fallback) => (fallback
-    ? claude().beta.messages.create({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' })
-    : claude().messages.create(params));
+    ? claude(bot).beta.messages.create({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' })
+    : claude(bot).messages.create(params));
   let response;
   try {
     response = await send(withFallback);

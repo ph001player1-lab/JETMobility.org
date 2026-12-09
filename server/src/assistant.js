@@ -26,7 +26,7 @@ import { HttpError, sendJson, readJson, rateLimiter } from './http.js';
 import { can, roleNameOf } from './roles.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { claudeClient } from './ai/claude.js';
-import { aiSettings, aiAllowed, recordAiUsage } from './itSettings.js';
+import { aiAllowed, recordAiUsage, aiBotModel, aiBotSettings } from './itSettings.js';
 import { getPortalSnapshot, getFleet, findAvailableModels, botCatalog, plateKey } from './fleet.js';
 import { quotePlate } from './pricing.js';
 import { parkingMap } from './parkings.js';
@@ -417,22 +417,25 @@ async function ask(staff, { text, files = [], tab }) {
   content.push({ type: 'text', text: `${now}\n${names}${text || (files.length ? '(see the attachment)' : '')}` });
   messages.push({ role: 'user', content });
 
-  const model = aiSettings().model;
+  // Модель, «глубина» и сколько шагов за вопрос — «Настройки» → «🤖 ИИ-боты» → «Помощник»
+  const bot = aiBotSettings('assistant');
+  const model = aiBotModel('assistant');
   const tools = toolsFor(staff, ctx);
   const params = {
     model,
-    max_tokens: 8000,
+    // Глубже думает — длиннее ответ (без потока: больше 16000 SDK не примет без stream)
+    max_tokens: { low: 8000, medium: 12000, high: 16000 }[bot.effort] || 8000,
     system: [{ type: 'text', text: systemFor(staff), cache_control: { type: 'ephemeral' } }],
     tools,
     messages,
-    max_iterations: MAX_ITER,
-    output_config: { effort: 'low' },
+    max_iterations: bot.steps || MAX_ITER,
+    output_config: { effort: bot.effort || 'low' },
     // Каждый шаг — полным запросом (без «потока сообщений»): подсказка, инструменты и запасная модель — на каждом шаге
     thread: false
   };
   // Opus и Sonnet: если фильтр безопасности ошибочно откажет — тот же запрос выполнит запасная модель
   if (model !== 'claude-haiku-5-5') Object.assign(params, { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
-  const runner = claudeClient().beta.messages.toolRunner(params);
+  const runner = claudeClient('assistant').beta.messages.toolRunner(params);
   let last = null;
   let inTok = 0;
   let outTok = 0;
@@ -481,7 +484,7 @@ const viewAll = (staff, rows) => rows.map(view(filesByMsg(staff, rows)));
 
 /** GET /api/staff/assistant — разговор и можно ли спрашивать */
 export async function assistantRoute(staff, req, res) {
-  const allowed = aiAllowed();
+  const allowed = aiAllowed('assistant');
   sendJson(res, 200, { ready: allowed.ok, reason: allowed.code || null, messages: viewAll(staff.email, history(staff)) });
 }
 
@@ -491,7 +494,7 @@ export async function assistantAsk(staff, req, res) {
   const text = String(body.text || '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]+/g, ' ').trim().slice(0, 4000);
   const files = filesOf(body);
   if (!text && !files.length) throw new HttpError(400, 'empty');
-  const allowed = aiAllowed();
+  const allowed = aiAllowed('assistant');
   if (!allowed.ok) throw new HttpError(503, allowed.code);
   if (!limiter.hit(staff.email)) throw new HttpError(429, 'too_many_requests');
   const started = Date.now();

@@ -158,7 +158,7 @@ const TR_SCHEMA = {
 const TR_SYSTEM = 'You translate short names of payment categories of a vehicle rental company in Phuket, Thailand (what a client pays for: rent, delivery, cleaning, a fine…). Each name is in Russian. Give a short English and a short Thai name for each, in the same order, nothing added.';
 
 async function translateNames(names, staff) {
-  if (!aiAllowed().ok) throw new PayCatError('ai_off');
+  if (!aiAllowed('pay_categories').ok) throw new PayCatError('ai_off');
   const { result } = await askStructured({
     system: TR_SYSTEM, schema: TR_SCHEMA, purpose: 'pay_categories', staff, effort: 'low',
     content: [{ type: 'text', text: names.map((s, i) => `${i + 1}. ${s}`).join('\n') }]
@@ -173,7 +173,7 @@ function needBoss(staff) {
 /** GET /api/staff/pay-categories — список для «Настроек» */
 export const payCategoriesRoute = async (staff, req, res) => {
   needBoss(staff);
-  sendJson(res, 200, { list: payCategories(), ai: aiAllowed().ok });
+  sendJson(res, 200, { list: payCategories(), ai: aiAllowed('pay_categories').ok });
 };
 
 /** POST /api/staff/pay-categories/save { list: [{ key?, ru, en, th, off }] } */
@@ -182,7 +182,7 @@ export const payCategoriesSaveRoute = async (staff, req, res) => {
   const body = await readJson(req);
   try {
     const out = await savePayCategories(staff, body);
-    sendJson(res, 200, { ...out, ai: aiAllowed().ok });
+    sendJson(res, 200, { ...out, ai: aiAllowed('pay_categories').ok });
   } catch (err) {
     if (err instanceof PayCatError) throw new HttpError(400, err.code);
     throw err;

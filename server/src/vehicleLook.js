@@ -101,7 +101,7 @@ export async function learnBodies(list) {
     if (!model || !DEFAULT[t] || ruleBody(t, model) || known.has(keyOf(t, model))) continue;
     todo.set(keyOf(t, model), { type: t, model });
   }
-  if (!todo.size || !aiAllowed().ok) return;
+  if (!todo.size || !aiAllowed('vehicle_body').ok) return;
   asking = true;
   lastAsk = Date.now();
   const items = [...todo.values()].slice(0, MAX_MODELS);

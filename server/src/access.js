@@ -217,6 +217,48 @@ if (db.getSetting('access_service_section') !== '1') {
   db.setSetting('access_service_section', '1');
 }
 
+/* ------------------------------------------------------ Роль «🤖 ИИ-бот» */
+
+/**
+ * Роль бота для клиентов (WhatsApp, Telegram). Не для людей: её нельзя дать сотруднику.
+ * Только «смотрит» или «нет» и только в разделах, которые нужны боту: календарь (свободные
+ * даты), парк (сколько штук свободно), прайс (цены и залоги), заявки (брони самого клиента —
+ * только того, кто пишет, по его номеру или нику). Менять бот не может ничего, даже если в
+ * базе окажется «меняет»: права роли — только «.view». Имён, телефонов, ников, адресов,
+ * комментариев и переписок других клиентов, денег компании и госномеров бот не получает —
+ * это отсекают сами функции данных для бота (aiClientData.js), а не только роль.
+ */
+export const AI_ROLE = 'ai_bot';
+export const AI_SECTIONS = ['calendar', 'fleet', 'price', 'requests'];
+const AI_ROLE_NAME = '🤖 ИИ-бот';
+const AI_DEFAULT = { calendar: 'view', fleet: 'view', price: 'view', requests: 'view' };
+
+/** Уровни роли ИИ: только разделы бота, только «смотрит» / «нет»; остальные разделы — «нет» */
+function cleanAiPerms(input) {
+  const perms = {};
+  for (const id of AI_SECTIONS) perms[id] = input?.[id] === 'none' ? 'none' : input?.[id] === 'view' || input?.[id] === 'edit' ? 'view' : AI_DEFAULT[id];
+  return perms;
+}
+
+if (!q.role.get(AI_ROLE)) q.addRole.run(AI_ROLE, AI_ROLE_NAME, JSON.stringify(AI_DEFAULT), 90, now(), now());
+
+const aiRoleRow = () => q.role.get(AI_ROLE);
+
+/** Уровни роли ИИ: { calendar: 'view' | 'none', … } */
+export function aiRolePerms() {
+  const row = aiRoleRow();
+  return cleanAiPerms(row ? JSON.parse(row.perms || '{}') : AI_DEFAULT);
+}
+
+/** Может ли бот для клиентов смотреть раздел (только «смотрит»; «меняет» у бота не бывает) */
+export const aiCan = (section) => AI_SECTIONS.includes(section) && aiRolePerms()[section] === 'view';
+
+/** Права бота как у «сотрудника» — только «раздел.view» */
+export const aiPermissions = () => AI_SECTIONS.filter(aiCan).map((id) => `${id}.view`);
+
+/** Для «Доступов» и «Настроек» */
+export const aiRoleView = () => ({ id: AI_ROLE, name: AI_ROLE_NAME, sections: AI_SECTIONS, perms: aiRolePerms() });
+
 /** Уровни роли по всем разделам (неизвестное и недопустимое — «нет доступа»,
  *  а где «нет доступа» не бывает — самый низкий уровень) */
 function cleanPerms(input) {
@@ -231,7 +273,7 @@ function cleanPerms(input) {
 
 const parseRole = (row) => row && { id: row.id, name: row.name, perms: cleanPerms(JSON.parse(row.perms || '{}')) };
 
-export const getRole = (id) => parseRole(q.role.get(String(id || '')));
+export const getRole = (id) => (String(id || '') === AI_ROLE ? null : parseRole(q.role.get(String(id || ''))));
 
 /** Права из уровней: «раздел.view», «раздел.edit» и прежние названия, которые уже есть в коде */
 export function permissionsFromLevels(perms) {
@@ -336,7 +378,7 @@ function roleFromText(value) {
   const text = String(value || '').trim().toLowerCase();
   const id = ROLE_ALIASES[text] || text;
   if (id === ADMIN_ROLE || getRole(id)) return id;
-  return q.roles.all().find((r) => r.name.toLowerCase() === text)?.id || DEFAULT_ROLE;
+  return q.roles.all().find((r) => r.id !== AI_ROLE && r.name.toLowerCase() === text)?.id || DEFAULT_ROLE;
 }
 
 /** Все активные сотрудники из базы (для имён в журнале по номеру WhatsApp) */
@@ -411,6 +453,15 @@ function logChange(by, action, details) {
 
 /** Создать или изменить роль: { id?, name, perms } */
 export function saveRole(input, by) {
+  // Роль ИИ: название не меняется, только разделы бота и только «смотрит» / «нет»
+  if (input.id === AI_ROLE) {
+    const old = aiRolePerms();
+    const perms = cleanAiPerms({ ...old, ...(input.perms || {}) });
+    q.updateRole.run(AI_ROLE_NAME, JSON.stringify(perms), now(), AI_ROLE);
+    const changed = AI_SECTIONS.filter((id) => old[id] !== perms[id]).map((id) => `${id}: ${old[id]} → ${perms[id]}`);
+    logChange(by, 'role.update', { role: AI_ROLE_NAME, changed });
+    return aiRoleView();
+  }
   const name = String(input.name || '').trim().slice(0, 40);
   if (!name) throw new AccessError('name_required');
   const perms = cleanPerms(input.perms);
@@ -429,6 +480,7 @@ export function saveRole(input, by) {
 }
 
 export function deleteRole(id, by) {
+  if (id === AI_ROLE) throw new AccessError('role_fixed');
   const role = getRole(id);
   if (!role) throw new AccessError('unknown_role');
   if (q.roleUse.get(role.id).n) throw new AccessError('role_in_use');
@@ -446,7 +498,7 @@ export function saveStaff(input, by, { isAdminEmail }) {
   // Главного админа (из настроек сервера) сотрудником не сделать — он всегда админ
   if (email && isAdminEmail(email)) throw new AccessError('is_admin');
   // «Админ» — не роль из списка, у него все права; назначает его только админ (вкладка «Доступы»)
-  const role = input.roleId === ADMIN_ROLE ? { id: ADMIN_ROLE, name: 'Админ' } : getRole(input.roleId);
+  const role = input.roleId === ADMIN_ROLE ? { id: ADMIN_ROLE, name: 'Админ' } : input.roleId === AI_ROLE ? null : getRole(input.roleId);
   if (!role) throw new AccessError('unknown_role');
   const other = email ? q.staffByEmail.get(email) : null;
   if (other && other.id !== Number(input.id)) throw new AccessError('email_taken');
@@ -564,12 +616,12 @@ function whatsappName(phone) {
 
 /** Всё для вкладки «Доступы» */
 export function accessOverview(admins, sources = []) {
-  const roleRows = q.roles.all();
+  const roleRows = q.roles.all().filter((r) => r.id !== AI_ROLE);
   const order = new Map(roleRows.map((r, i) => [r.id, i]));
   // Порядок: по ролям (владелец, финансист, менеджер, …), внутри — по имени
   const staff = q.staff.all().map(publicStaff).map((s) => ({ ...s, waName: whatsappName(s.whatsapp) }))
     .sort((a, b) => (a.roleId === ADMIN_ROLE ? -1 : order.get(a.roleId) ?? 99) - (b.roleId === ADMIN_ROLE ? -1 : order.get(b.roleId) ?? 99) || a.name.localeCompare(b.name));
   const roles = roleRows.map(parseRole).map((r) => ({ ...r, staffCount: staff.filter((s) => s.roleId === r.id).length }));
   const log = q.lastLog.all(40).map((r) => ({ at: r.at, by: r.by, action: r.action, details: JSON.parse(r.details || '{}') }));
-  return { sections: SECTIONS, roles, staff, admins, log, sources };
+  return { sections: SECTIONS, roles, staff, admins, log, sources, aiRole: aiRoleView() };
 }

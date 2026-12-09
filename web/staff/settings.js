@@ -10,7 +10,7 @@
 (function () {
   'use strict';
 
-  const VIEWS = [['links', trRu('🔌 Связь')], ['pay', trRu('💳 Сервисы и оплаты')], ['domains', trRu('🌐 Домены и сайты')], ['site', trRu('📞 Сайт: контакты')], ['kb', trRu('📚 База знаний')], ['keys', trRu('🔑 Ключи')], ['ai', trRu('🤖 Модель ИИ')], ['disc', trRu('💸 Скидки')], ['cats', trRu('💰 Статьи платежей')], ['rent', trRu('🕓 Расчётный час')], ['care', trRu('🔧 ТО техники')], ['reports', trRu('📊 Отчёты')], ['tasks', trRu('🗂 Внутренние заявки')], ['look', trRu('🎨 Вид портала')], ['backup', trRu('💾 Резервная копия')]];
+  const VIEWS = [['links', trRu('🔌 Связь')], ['pay', trRu('💳 Сервисы и оплаты')], ['domains', trRu('🌐 Домены и сайты')], ['site', trRu('📞 Сайт: контакты')], ['kb', trRu('📚 База знаний')], ['keys', trRu('🔑 Ключи')], ['ai', trRu('🤖 ИИ-боты')], ['disc', trRu('💸 Скидки')], ['cats', trRu('💰 Статьи платежей')], ['rent', trRu('🕓 Расчётный час')], ['care', trRu('🔧 ТО техники')], ['reports', trRu('📊 Отчёты')], ['tasks', trRu('🗂 Внутренние заявки')], ['look', trRu('🎨 Вид портала')], ['backup', trRu('💾 Резервная копия')]];
   // Владелец (не админ) видит в «Настройках» контакты сайта, базу знаний, статьи платежей, ТО техники (с «Подготовкой к выдаче»), отчёты и резервную копию
   const OWNER_VIEWS = ['site', 'kb', 'cats', 'care', 'reports', 'backup'];
   const KB_LANG = { en: 'EN', th: 'TH', zh: '中文' };
@@ -534,7 +534,35 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         <p class="mk-tip">${trRu('Ключи не присылайте в чат и не пишите в группы.')}</p></section>`;
     }
 
-    /* --------------------------------------------------------- Модель ИИ */
+    /* ---------------------------------------------------------- ИИ-боты */
+
+    // Задачи ИИ (purpose в ai_usage) — подписи для «На что ушло»
+    const AI_PURPOSE = {
+      client_bot: 'Ответы клиентам', assistant: 'Ответы сотрудникам', contract_photos: 'Договор по фото', operation: '«＋ Операция» по фото',
+      op_client: 'Новый клиент по фото документов', expense: 'Чеки и расходы', vehicle_body: 'Тип кузова для «Игры»', group_finance: 'Деньги в рабочих группах',
+      finance_report: 'Отчёт бухгалтера', chat_translate: 'Перевод переписки', kb_translate: 'Перевод базы знаний', pay_categories: 'Перевод статей платежей',
+      daily_report: 'Разбор диалогов для отчёта', ai_check: '«Проверить ИИ»', other: 'Другое'
+    };
+    // Три бота: номер, значок, название, что делает, с какими правами
+    const AI_BOT_INFO = {
+      client: { n: '1', icon: '💬', title: 'Бот для клиентов', sub: 'WhatsApp и Telegram',
+        does: 'Отвечает клиентам, подбирает технику, проверяет свободные даты, показывает фото, называет цены и оформляет заявку менеджерам. Отвечает клиенту про его собственные брони.',
+        rights: 'Видит портал как роль «🤖 ИИ-бот». Что ей открыто — настраивается во вкладке «Доступы»:' },
+      docs: { n: '2', icon: '📄', title: 'Распознавание и обработка', sub: 'внутренний, для сотрудников',
+        does: 'Читает фото договоров, документов, чеков и техники и заполняет поля черновика. Разбирает деньги в рабочих группах и отчёт бухгалтера, переводит переписку, разбирает диалоги для вечернего отчёта.',
+        rights: 'Работает с правами сотрудника, который нажал «Распознать». Сам ничего не сохраняет: поля проверяет, правит и подтверждает сотрудник.' },
+      assistant: { n: '3', icon: '🧑‍💼', title: 'Помощник для сотрудников', sub: 'кнопка «Помощник» в портале',
+        does: 'Отвечает сотрудникам в портале: где техника, кто на ней, что свободно, план дня, заявки, клиенты, касса. Предлагает готовые действия, их подтверждает сотрудник.',
+        rights: 'Видит только то, что открыто роли сотрудника, который спрашивает: менеджер без «Финансов» кассу у Помощника не узнает.' }
+    };
+    const AI_SECTION_TEXT = {
+      calendar: ['📅', 'Календарь', 'свободные даты моделей'], fleet: ['🛵', 'Парк', 'сколько штук свободно (без госномеров)'],
+      price: ['💲', 'Прайс', 'цены и залоги'], requests: ['📋', 'Заявки', 'брони самого клиента — только по его номеру или нику']
+    };
+    const AI_STATE = {
+      ai_no_key: '⚠️ Нет ключа ИИ', ai_limit: '⚠️ Общий лимит исчерпан', ai_bot_off: '⏸ Выключен', ai_bot_budget: '⚠️ Бюджет бота исчерпан'
+    };
+    const EFFORT_TEXT = { low: 'Быстро', medium: 'Обычно', high: 'Тщательно' };
 
     function renderAi() {
       const ai = st.data.ai;
@@ -542,20 +570,76 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       const used = ai.month.usd;
       const pct = ai.limitUsd ? Math.min(100, Math.round((used / ai.limitUsd) * 100)) : 0;
       const radios = ai.models.map((m) => `<label class="mk-radio"><input type="radio" name="model" value="${esc(m.id)}"${m.id === ai.model ? ' checked' : ''}> <b>${esc(m.name)}</b> — ${esc(trRu(m.note))}</label>`).join('');
-      return `<section class="card set-sec"><h3>🤖 ${trRu('Модель ИИ для «＋ Операция»')}</h3>
-        <p>${trRu('Сейчас работает:')} <b>${esc(current.name)}</b> <span class="muted jr-small">(${esc(current.id)})</span></p>
-        ${ai.keySet ? '' : ('<p class="warn">⚠️ ' + trRu('Ключ ANTHROPIC_API_KEY не задан — «＋ Операция» не заработает, пока его не зададут на сервере (вкладка «Ключи»).') + '</p>')}
+      return `<section class="card set-sec"><h3>🤖 ${trRu('ИИ-боты — общее')}</h3>
+        <p class="muted">${trRu('В портале работают три ИИ-бота. У каждого — свой выключатель, своя модель, свой бюджет в месяц и, по желанию, свой ключ. Общий лимит ниже — потолок для всех трёх вместе.')}</p>
+        ${ai.keySet ? `<p>✅ ${trRu('Общий ключ ANTHROPIC_API_KEY задан.')}</p>` : ('<p class="warn">⚠️ ' + trRu('Общий ключ ANTHROPIC_API_KEY не задан — бот без своего ключа работать не будет (вкладка «Ключи»).') + '</p>')}
         <div class="set-meter"><div class="set-meter__bar${pct >= 100 ? ' is-over' : pct >= 80 ? ' is-warn' : ''}" style="width:${pct}%"></div></div>
-        <p class="muted jr-small">${trRu('В этом месяце:')} $${esc(num(used, 2))}${ai.limitUsd ? ` ${trRu('из')} $${esc(num(ai.limitUsd))}` : trRu(' (без лимита)')} · ${trRu('запросов')} ${esc(num(ai.month.requests))}</p>
+        <p class="muted jr-small">${trRu('Все три бота в этом месяце:')} $${esc(num(used, 2))}${ai.limitUsd ? ` ${trRu('из')} $${esc(num(ai.limitUsd))}` : trRu(' (без лимита)')} · ${trRu('запросов')} ${esc(num(ai.month.requests))}</p>
         <form class="mk-form" data-set-ai>
-          <div class="mk-label">${trRu('Какую модель использовать')}</div>
+          <div class="mk-label">${trRu('Модель по умолчанию')} <span class="muted jr-small">(${trRu('сейчас')}: ${esc(current.name)})</span></div>
           ${radios}
-          <label class="field"><span>${trRu('Лимит расходов в месяц, $ (0 — без лимита)')}</span><input class="search" name="limitUsd" inputmode="decimal" value="${esc(ai.limitUsd)}"></label>
+          <p class="muted jr-small">${trRu('Её берёт бот, у которого в карточке выбрано «как общая».')}</p>
+          <label class="field"><span>${trRu('Общий лимит расходов в месяц, $ (0 — без лимита)')}</span><input class="search" name="limitUsd" inputmode="decimal" value="${esc(ai.limitUsd)}"></label>
           <button type="submit" class="btn btn--primary btn--small">${trRu('Сохранить')}</button>
           ${status(st.msg)}
         </form>
-        <p class="mk-tip">${trRu('Модель выбирается здесь: сервер передаёт её в каждом запросе к Claude, в настройках соединения или ключа её менять не нужно. При 80% и 100% лимита админам придёт оповещение в Telegram; после 100% распознавание останавливается до следующего месяца или до нового лимита.')}</p>
+        <p class="mk-tip">${trRu('При 80% и 100% лимита (общего и у каждого бота) админам придёт оповещение в Telegram; после 100% этот ИИ останавливается до следующего месяца или до нового лимита.')}</p>
         ${renderAiCheck()}
+      </section>
+      <div class="set-bots">${(ai.bots || []).map((b) => renderAiBot(b, ai)).join('')}</div>
+      <section class="card set-sec"><h3>🔑 ${trRu('Свой ключ для бота (по желанию)')}</h3>
+        <p class="muted">${trRu('Ключ только оплачивает запросы к ИИ: у каждого ключа свой счёт и свой лимит в кабинете Anthropic, а если один ключ отключат, остальные боты работают. Что бот видит в портале, ключ не меняет — это решают права. Без своего ключа бот работает на общем.')}</p>
+        <pre class="set-code">bash /opt/kokon/app/deploy/set-secret.sh ANTHROPIC_API_KEY_CLIENT_BOT
+bash /opt/kokon/app/deploy/set-secret.sh ANTHROPIC_API_KEY_RECOGNITION
+bash /opt/kokon/app/deploy/set-secret.sh ANTHROPIC_API_KEY_ASSISTANT
+bash /opt/kokon/app/deploy/update.sh</pre>
+        <p class="mk-tip">${trRu('Задайте только те, что нужны. Ключи не присылайте в чат и не пишите в группы.')}</p></section>`;
+    }
+
+    /** Карточка одного бота: что делает, права, выключатель, модель, бюджет, ключ, расход */
+    function renderAiBot(b, ai) {
+      const info = AI_BOT_INFO[b.id];
+      if (!info) return '';
+      const common = ai.models.find((m) => m.id === ai.model) || ai.models[0];
+      const models = [`<option value=""${b.model ? '' : ' selected'}>${esc(`${trRu('Как общая')} (${common.name})`)}</option>`,
+        ...ai.models.map((m) => `<option value="${esc(m.id)}"${b.model === m.id ? ' selected' : ''}>${esc(m.name)}</option>`)].join('');
+      const state = b.ready ? `<span class="pill pill--free">✅ ${trRu('Работает')}</span>` : `<span class="pill pill--rent">${esc(trRu(AI_STATE[b.reason] || '⚠️ Не работает'))}</span>`;
+      const spent = `$${esc(num(b.month.usd, 2))}${b.budgetUsd ? ` ${trRu('из')} $${esc(num(b.budgetUsd))}` : ''}`;
+      const pct = b.budgetUsd ? Math.min(100, Math.round((b.month.usd / b.budgetUsd) * 100)) : 0;
+      const sees = b.id === 'client' && ai.aiRole ? `<ul class="set-bot__sees">${ai.aiRole.sections.map((id) => {
+        const [icon, name, what] = AI_SECTION_TEXT[id] || ['•', id, ''];
+        const on = ai.aiRole.perms[id] === 'view';
+        return `<li class="${on ? 'is-on' : 'is-off'}">${on ? '✅' : '⛔'} ${icon} <b>${esc(trRu(name))}</b> — ${esc(trRu(what))}</li>`;
+      }).join('')}</ul>
+        <p class="muted jr-small">🛡 ${trRu('Никогда не видит имена, телефоны, ники и переписки других клиентов, деньги компании и госномера. Ничего не меняет в портале.')}</p>
+        <button type="button" class="btn btn--small" data-goto="access">🔐 ${trRu('Права роли → «Доступы»')}</button>` : '';
+      const extra = b.id === 'assistant' ? `
+          <div class="mk-label">${trRu('Как глубоко думать')}</div>
+          <div class="set-bot__seg">${(ai.efforts || []).map((e) => `<label class="mk-radio"><input type="radio" name="effort" value="${esc(e)}"${b.effort === e ? ' checked' : ''}> ${esc(trRu(EFFORT_TEXT[e] || e))}</label>`).join('')}</div>
+          <p class="muted jr-small">${trRu('«Тщательно» — точнее на сложных вопросах, но дольше и дороже.')}</p>
+          <label class="field"><span>${trRu('Сколько раз за один вопрос может заглянуть в портал')}</span><select class="search" name="steps">${(ai.steps || []).map((n) => `<option value="${n}"${b.steps === n ? ' selected' : ''}>${n}</option>`).join('')}</select></label>` : '';
+      const rows = (b.month.byPurpose || []).map((x) => `<li>${esc(trRu(AI_PURPOSE[x.purpose] || x.purpose))} — $${esc(num(x.usd, 2))} · ${esc(num(x.requests))}</li>`).join('');
+      const msg = st.aiBotMsg?.[b.id];
+      return `<section class="card set-sec set-bot" data-set-bot="${esc(b.id)}">
+        <div class="set-bot__head"><span class="set-bot__num" aria-hidden="true">${info.n}</span>
+          <div><h3>${info.icon} ${esc(trRu(info.title))}</h3><div class="muted jr-small">${esc(trRu(info.sub))}</div></div>${state}</div>
+        <p>${esc(trRu(info.does))}</p>
+        <div class="mk-label">🔐 ${trRu('Права')}</div>
+        <p class="muted jr-small">${esc(trRu(info.rights))}</p>
+        ${sees}
+        <form class="mk-form" data-set-aibot="${esc(b.id)}">
+          <label class="check"><input type="checkbox" name="on"${b.on ? ' checked' : ''}> ${trRu('Включён')}</label>
+          <label class="field"><span>${trRu('Модель')}</span><select class="search" name="model">${models}</select></label>
+          <label class="field"><span>${trRu('Свой бюджет в месяц, $ (0 — без своего, только общий лимит)')}</span><input class="search" name="budgetUsd" inputmode="decimal" value="${esc(b.budgetUsd)}"></label>
+          ${extra}
+          <button type="submit" class="btn btn--primary btn--small">${trRu('Сохранить')}</button>
+          ${status(msg)}
+        </form>
+        ${b.budgetUsd ? `<div class="set-meter"><div class="set-meter__bar${pct >= 100 ? ' is-over' : pct >= 80 ? ' is-warn' : ''}" style="width:${pct}%"></div></div>` : ''}
+        <p class="muted jr-small">${trRu('В этом месяце:')} ${spent} · ${trRu('запросов')} ${esc(num(b.month.requests))}</p>
+        ${rows ? `<details class="set-bot__spent"><summary>${trRu('На что ушло')}</summary><ul>${rows}</ul></details>` : ''}
+        <p class="muted jr-small">🔑 ${b.ownKey ? `${trRu('Свой ключ')} <code>${esc(b.keyName)}</code> ✅` : `${trRu('Общий ключ.')} ${trRu('Свой — по желанию:')} <code>${esc(b.keyName)}</code>`}</p>
+        ${b.id === 'client' ? `<p class="mk-tip">${trRu('Стиль ответов, когда звать менеджера и «ИИ ведёт разговор» — во вкладке «Боты» → «ИИ и стиль».')} <button type="button" class="link" data-goto="bots">${trRu('Открыть «Боты»')} →</button></p>` : ''}
       </section>`;
     }
 
@@ -574,7 +658,7 @@ bash /opt/kokon/app/deploy/update.sh</pre>
     const AI_ERR = {
       ai_no_key: 'Ключ ANTHROPIC_API_KEY не задан.', ai_bad_key: 'Ключ ИИ не подходит.', ai_limit: 'Достигнут месячный лимит расходов.',
       ai_busy: 'ИИ перегружен — попробуйте позже.', ai_unreachable: 'Нет связи с ИИ.', ai_bad_request: 'ИИ не принял анкету.',
-      ai_too_big: 'Слишком большой запрос.', ai_refused: 'ИИ отказался отвечать.'
+      ai_too_big: 'Слишком большой запрос.', ai_refused: 'ИИ отказался отвечать.', ai_bot_off: 'Бот выключен.', ai_bot_budget: 'Бюджет бота на месяц исчерпан.'
     };
     const aiErrText = (code) => trRu(AI_ERR[code] || 'Не получилось. Попробуйте ещё раз.');
 
@@ -720,7 +804,7 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         .then((r) => {
           st.kb = r;
           st.kbEdit = null;
-          const noTr = r.trError ? ` ${['ai_no_key', 'ai_limit'].includes(r.trError) ? trRu('Перевести для сайта не получилось: ИИ недоступен (нет ключа или исчерпан лимит). Впишите перевод руками или сохраните ещё раз позже.') : trRu('Перевести для сайта не получилось — сохраните ещё раз позже или впишите перевод руками.')}` : '';
+          const noTr = r.trError ? ` ${['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget'].includes(r.trError) ? trRu('Перевести для сайта не получилось: ИИ недоступен (нет ключа или исчерпан лимит). Впишите перевод руками или сохраните ещё раз позже.') : trRu('Перевести для сайта не получилось — сохраните ещё раз позже или впишите перевод руками.')}` : '';
           st.kbMsg = { kind: r.trError ? 'error' : 'ok', text: `${trRu('Сохранено. Боты отвечают по новому тексту сразу, на сайте — в течение пары минут.')}${noTr}` };
         })
         .catch((err) => { st.kbMsg = { kind: 'error', text: errText(err) }; })
@@ -895,7 +979,7 @@ bash /opt/kokon/app/deploy/update.sh</pre>
           ${box('weekly', s.weekly, trRu('Итог недели — по понедельникам'))}
           <label class="field"><span>${trRu('Итог недели в (по Бангкоку)')}</span><input class="search" type="time" name="weeklyTime" value="${esc(s.weeklyTime)}" required></label>
           ${box('group', s.group, trRu('Копию — в рабочую группу Telegram'), r.groupBound ? '' : esc(trRu('Рабочая группа Telegram не привязана (/bind в группе).')))}
-          ${box('ai', s.ai, trRu('Разбор переписки ИИ'), esc(r.aiKey ? trRu('Модель — из «🤖 Модель ИИ», расход — в её общем лимите: примерно 2–5 $ в месяц.') : trRu('На сервере нет ключа ИИ — разбора не будет.')))}
+          ${box('ai', s.ai, trRu('Разбор переписки ИИ'), esc(r.aiKey ? trRu('Разбирает бот ② «Распознавание и обработка» («🤖 ИИ-боты»): его модель, расход — в его бюджете и общем лимите, примерно 2–5 $ в месяц.') : trRu('На сервере нет ключа ИИ — разбора не будет.')))}
           <fieldset class="set-prep-types"><legend>${trRu('Кому лично')}</legend>${people}</fieldset>
           <p class="muted jr-small">${trRu('Отчёт придёт тому, кто привязал свой Telegram кнопкой «🔗 Привязать мой Telegram» ниже (каждый — в своём портале) или у кого в «Доступах» указан Telegram ID и кто хотя бы раз нажал «Start» у бота.')}</p>
           <button type="submit" class="btn btn--primary btn--small"${busy}>${trRu('Сохранить')}</button>
@@ -1330,6 +1414,16 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       if (form.matches('[data-set-tasks]')) {
         const body = { dm: form.elements.dm.checked, tg: form.elements.tg.checked, wa: form.elements.wa.checked };
         act(async () => { st.tasks = await api('/settings/tasks', { body }); }, trRu('Сохранено.')).then(() => ctx.rerender());
+        return true;
+      }
+      if (form.matches('[data-set-aibot]')) {
+        const bot = form.dataset.setAibot;
+        const body = { bot, on: form.elements.on.checked, model: f.get('model'), budgetUsd: f.get('budgetUsd') };
+        if (form.elements.effort) body.effort = f.get('effort');
+        if (form.elements.steps) body.steps = Number(f.get('steps'));
+        st.aiBotMsg = { ...(st.aiBotMsg || {}), [bot]: null };
+        act(async () => { const r = await api('/settings/ai/bot', { body }); st.data.ai.bots = r.bots; }, trRu('Сохранено.'), 'aiBotLast')
+          .then(() => { st.aiBotMsg = { ...(st.aiBotMsg || {}), [bot]: st.aiBotLast }; ctx.rerender(); });
         return true;
       }
       if (form.matches('[data-set-ai]')) {

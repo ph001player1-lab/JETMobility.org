@@ -24,7 +24,8 @@
 import { bangkokDay as bkkToday, offHoursSince } from './util.js';
 import * as db from './db.js';
 import { askStructured } from './ai/claude.js';
-import { aiAllowed, aiSettings, aiMonthOf, AI_MODELS } from './itSettings.js';
+import { aiAllowed, aiBotSettings, aiBotMonth, aiBotModel, saveAiBot } from './itSettings.js';
+import { clientBookings, bookingsBlock, aiAccess } from './aiClientData.js';
 import { alertAdminsOnce } from './serverStats.js';
 import { botCatalog } from './fleet.js';
 import { listSeasons, allRates } from './price.js';
@@ -36,13 +37,8 @@ import { CLIENT_STYLE_DEFAULT } from './botStyle.js';
 import { groupLang } from './groupTexts.js';
 
 const STYLE_KEY = 'bots.client.style';
-const AI_KEY = 'bots.client.ai';
-const MODEL_KEY = 'bots.client.model';
 const HANDOFF_KEY = 'bots.client.handoff';
 const LEAD_KEY = 'bots.client.lead';
-const BUDGET_KEY = 'bots.client.ai_budget_usd';
-// Свой месячный бюджет клиентского бота, $ (внутри общего лимита ИИ из «Настроек»); 0 — без своего
-const DEFAULT_BUDGET_USD = 20;
 // Ответов ИИ одному чату: больше — отвечает обычный бот (спам, зацикливание)
 export const CHAT_LIMIT = { hour: 30, day: 100 };
 
@@ -77,37 +73,40 @@ const q = {
 
 /* ---------------------------------------------------------- Настройки */
 
-/** Настройки ИИ-менеджера: включён ли, модель (пусто — как в «Настройки» → «Модель ИИ»), заметки владельца */
+/**
+ * Настройки ИИ-менеджера: включён ли, модель (пусто — общая), бюджет — общие с «Настройки» →
+ * «🤖 ИИ-боты» ① (itSettings.js); здесь же заметки владельца: кому передавать, ведёт ли ИИ разговор
+ */
 export function botAiSettings() {
-  const model = db.getSetting(MODEL_KEY) || '';
+  const bot = aiBotSettings('client');
   const handoff = db.getSetting(HANDOFF_KEY) || '';
-  const budget = Number(db.getSetting(BUDGET_KEY));
   return {
-    on: db.getSetting(AI_KEY) !== 'off',
-    model: AI_MODELS.some((m) => m.id === model) ? model : '',
+    on: bot.on,
+    model: bot.model,
     // Пусто — стандартный список
     handoff: handoff || HANDOFF_DEFAULT,
     handoffCustom: Boolean(handoff),
     // ИИ ведёт весь разговор (подбор с фото); выключено — обычный бот с меню, ИИ только на нестандартное
     lead: db.getSetting(LEAD_KEY) !== 'script',
-    budgetUsd: db.getSetting(BUDGET_KEY) !== null && Number.isFinite(budget) && budget >= 0 ? budget : DEFAULT_BUDGET_USD,
+    budgetUsd: bot.budgetUsd,
     chatLimit: CHAT_LIMIT,
-    keySet: Boolean(process.env.ANTHROPIC_API_KEY)
+    keySet: bot.keySet,
+    ownKey: bot.ownKey
   };
 }
 
 export function saveBotAiSettings({ on, model, handoff, lead, budgetUsd }) {
-  if (on !== undefined) db.setSetting(AI_KEY, on ? 'on' : 'off');
-  if (budgetUsd !== undefined && budgetUsd !== '') {
-    const v = Number(String(budgetUsd).replace(/[\s,]/g, ''));
-    if (Number.isFinite(v) && v >= 0 && v <= 100000) db.setSetting(BUDGET_KEY, String(Math.round(v * 100) / 100));
-  }
+  const v = Number(String(budgetUsd ?? '').replace(/[\s,]/g, ''));
+  saveAiBot('client', {
+    on,
+    model: model === undefined ? undefined : model,
+    budgetUsd: budgetUsd === undefined || budgetUsd === '' || !Number.isFinite(v) || v < 0 || v > 100000 ? undefined : v
+  });
   if (lead !== undefined) db.setSetting(LEAD_KEY, lead ? 'ai' : 'script');
-  if (model !== undefined) db.setSetting(MODEL_KEY, AI_MODELS.some((m) => m.id === model) ? model : '');
   if (handoff !== undefined) {
-    const v = String(handoff || '').slice(0, 10000);
+    const text = String(handoff || '').slice(0, 10000);
     // Пусто или как стандартный — храним пусто: тогда подхватится новый стандартный
-    db.setSetting(HANDOFF_KEY, v.trim() && v.trim() !== HANDOFF_DEFAULT.trim() ? v : '');
+    db.setSetting(HANDOFF_KEY, text.trim() && text.trim() !== HANDOFF_DEFAULT.trim() ? text : '');
   }
 }
 
@@ -137,15 +136,16 @@ export function aiWanted(text) {
 /** Свой бюджет клиентского бота за месяц: потрачено, бюджет (0 — без своего), можно ли ещё */
 export function botBudget(now = Date.now()) {
   const limit = botAiSettings().budgetUsd;
-  const { month, usd } = aiMonthOf('client_bot', now);
+  const { month, usd } = aiBotMonth('client', now);
   return { month, usd, limit, ok: !(limit > 0 && usd >= limit) };
 }
 
 /** Почему ИИ бота сейчас не отвечает: null — может; ai_no_key / ai_limit (общий) / bot_ai_budget (свой) */
 export function botAiBlock() {
-  const common = aiAllowed();
-  if (!common.ok) return common.code;
-  return botBudget().ok ? null : 'bot_ai_budget';
+  const allowed = aiAllowed('client');
+  // «Выключен» — не помеха, а настройка (её показывает галочка)
+  if (allowed.ok || allowed.code === 'ai_bot_off') return botBudget().ok ? null : 'bot_ai_budget';
+  return allowed.code === 'ai_bot_budget' ? 'bot_ai_budget' : allowed.code;
 }
 
 /** Можно ли звать ИИ сейчас: включён во вкладке «Боты», есть ключ, не исчерпан общий лимит и свой бюджет */
@@ -177,18 +177,6 @@ function chatWithinLimit(chat, now = Date.now()) {
   return false;
 }
 
-/** Оповещение админам при 80 % и 100 % своего бюджета бота (по разу в месяц) */
-function checkBudget() {
-  const b = botBudget();
-  if (!(b.limit > 0)) return;
-  const pct = b.usd >= b.limit ? 100 : b.usd >= b.limit * 0.8 ? 80 : 0;
-  if (!pct) return;
-  const where = 'Бюджет: портал → «Боты» → «ИИ и стиль».';
-  alertAdminsOnce(`bot_ai_${pct}_${b.month}`, pct === 100
-    ? `🤖 Клиентский бот: бюджет ИИ ${b.limit} $ на месяц исчерпан (потрачено ${b.usd} $) — до следующего месяца клиентам отвечает обычный бот с меню. ${where}`
-    : `🤖 Клиентский бот: расход ИИ за месяц ${b.usd} $ — это 80% его бюджета ${b.limit} $. ${where}`, 40 * DAY_MS).catch(() => null);
-}
-
 /** Ведёт ли ИИ весь разговор (иначе — обычный бот с меню, ИИ только на нестандартное) */
 export function aiLeads() {
   return aiReady() && botAiSettings().lead;
@@ -200,6 +188,8 @@ const mmdd = (s) => (/^\d{2}-\d{2}$/.test(s) ? `${s.slice(3, 5)}.${s.slice(0, 2)
 
 /** Каталог с ценами: модель — тип — единиц; цена за день по сроку (1–2/3–6/7–13/14–27/28+ дн.) по сезонам; залог */
 async function catalogFacts() {
+  // Роль «🤖 ИИ-бот»: «Прайс» закрыт — без цен и залогов, «Парк» закрыт — без числа штук
+  const access = aiAccess();
   const models = await botCatalog().catch(() => []);
   const seasons = listSeasons().filter((s) => s.verified);
   const rates = allRates();
@@ -215,12 +205,14 @@ async function catalogFacts() {
       const tiers = rate.tiers.map((v) => (v ? String(v) : '—')).join('/');
       if (rate.tiers.some(Boolean)) parts.push(`${s.name} ${tiers}`);
     }
-    lines.push(`- ${m.model} | ${m.type || '?'} | ${m.plates.length} pcs | ${parts.length ? parts.join('; ') : 'price: ask manager'}${deposit ? ` | deposit ${deposit} THB` : ''}`);
+    lines.push(`- ${m.model} | ${m.type || '?'}${access.fleet ? ` | ${m.plates.length} pcs` : ''} | ${access.price && parts.length ? parts.join('; ') : 'price: ask manager'}${access.price && deposit ? ` | deposit ${deposit} THB` : ''}`);
   }
   return [
-    seasonLines.length ? `Price seasons (dd.mm):\n${seasonLines.join('\n')}` : 'Price seasons: not set — exact prices only from the system after dates.',
-    `Fleet (model | type | units | THB per day by rental length 1–2/3–6/7–13/14–27/28+ days, per season | deposit). Availability for dates is NOT here — the system checks it:\n${lines.join('\n') || '(fleet not loaded)'}`
-  ].join('\n\n');
+    !access.price ? 'Prices and deposits: you cannot see them — a manager tells the client the price.'
+      : seasonLines.length ? `Price seasons (dd.mm):\n${seasonLines.join('\n')}` : 'Price seasons: not set — exact prices only from the system after dates.',
+    `Fleet (model | type${access.fleet ? ' | units' : ''} | THB per day by rental length 1–2/3–6/7–13/14–27/28+ days, per season | deposit). Availability for dates is NOT here — the system checks it:\n${lines.join('\n') || '(fleet not loaded)'}`,
+    access.calendar ? null : 'Availability: you cannot check it — when the client wants dates, say a manager will check what is free and hand over (intent "manager").'
+  ].filter(Boolean).join('\n\n');
 }
 
 /** База знаний владельца («Настройки» → «База знаний»): доставка, часы, документы, условия */
@@ -330,6 +322,8 @@ export function validDates(from, to, now = Date.now()) {
  */
 export async function aiTurn(chat, { session = null, lang = null, text = '', thread = null } = {}) {
   if (!aiReady()) return null;
+  // Брони клиента, который пишет (по роли «🤖 ИИ-бот», только его: чат, номер, ник)
+  const bookings = await clientBookings(chat).catch((err) => { console.error('Client bookings for the AI failed:', err.message); return undefined; });
   const step = session?.step || (lang ? 'none' : 'lang');
   const known = [
     session?.vehicleType ? `vehicle type ${session.vehicleType}` : null,
@@ -348,6 +342,7 @@ export async function aiTurn(chat, { session = null, lang = null, text = '', thr
       `Scripted bot step: ${STEP_TEXT[step] || step}.${known ? ` Already known: ${known}.` : ''}`,
       // Открытая заявка или вопрос у менеджеров — ИИ всё равно отвечает сам, что может
       ...(thread ? [`The client already has an open ${thread.kind === 'question' ? 'question' : 'request'} #${thread.id} with the managers (${thread.takenBy ? `taken by ${thread.takenBy}` : 'waiting for a manager'}). The managers see this message and your reply.`] : []),
+      ...(bookings !== undefined ? ['', bookingsBlock(bookings)] : []),
       '',
       'Conversation (oldest first; answer the LAST client message):',
       ...history
@@ -383,7 +378,7 @@ async function runAi(chat, step, rules, content, schema, normalize) {
     { type: 'text', text: `${rules}\n\n# When to hand over to a manager (owner's list)\n\n${botAiSettings().handoff}\n\n# Owner's style guide\n\n${style()}` },
     { type: 'text', text: `# Facts from the company system\n\n${contactFacts()}\n\n${kbBlock()}${await catalogFacts()}`, cache_control: { type: 'ephemeral' } }
   ];
-  const model = botAiSettings().model || aiSettings().model;
+  const model = aiBotModel('client');
   let timer = null;
   try {
     const call = askStructured({ system, content, schema, purpose: 'client_bot', model, effort: 'low' });
@@ -400,7 +395,6 @@ async function runAi(chat, step, rules, content, schema, normalize) {
     return null;
   } finally {
     clearTimeout(timer);
-    try { checkBudget(); } catch (err) { console.error('Client bot AI budget check failed:', err.message); }
   }
 }
 
@@ -426,6 +420,8 @@ Other intents:
 Rules:
 - Never invent availability, totals, discounts, deposits, delivery prices or conditions. Exact totals and deposits come only from the free list; before the dates are known quote "from … THB per day" from the facts.
 - A model that is not in the free list is busy on these dates (or is of another type): say so honestly and offer similar free ones (intent "show" with them).
+- When the client asks how many are free or left, give the exact number of free units from the free list ("2 free"); the number is not in the list — do not name one.
+- The client's own bookings (the block "Bookings of this client") are the only bookings you may talk about; never mention other clients, their bookings or plate numbers.
 - If nothing is free, say so kindly and suggest other dates or another vehicle type (intent "answer").
 - With "Free dates of …" in the message: tell the client the nearest free periods of that model from it (at most 3, the dates in the client's language, e.g. "from 13 to 20 December") and offer to book it for those dates; intent "answer", or "show" when the free list for the client's dates is there too and the client wants options now. A day not in that list is booked. Never say you cannot see the dates.
 - Never send the client to the website to look for availability or free dates: the system checks them for you (intents "search" and "dates"). Give the website link only when the client asks for the website or wants to see all the models.
@@ -486,8 +482,9 @@ const thb = (n) => `${Math.round(Number(n) || 0).toLocaleString('en-US')} THB`;
  * Ответ: { language, intent, reply, outro, vehicleType, dateFrom, dateTo, wishes, options, model,
  * heard, heardText, handover, handoverTime, managerNote } или null (тогда отвечает обычный бот).
  */
-export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, free = null, freeError = false, justSearched = false, modelDates = null, wantedModel = null, sourceUnknown = false, heardList = [] } = {}) {
+export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, free = null, freeError = false, justSearched = false, modelDates = null, wantedModel = null, sourceUnknown = false, heardList = [], bookings } = {}) {
   if (!aiReady()) return null;
+  const access = aiAccess();
   const today = bkkToday();
   const history = conversation(chat.key);
   if (!history.length || !history[history.length - 1].includes('Client:')) history.push(`[now] Client: ${String(text).slice(0, 700)}`);
@@ -506,7 +503,7 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
     freeBlock = [
       '',
       `Free for the client's dates (${state.dateFrom} → ${state.dateTo}, ${free[0].days} days; exact, from the company system; any other model is busy on these dates):`,
-      ...free.map((o) => `- ${o.model} | ${o.total ? `total ${thb(o.total)} | ${thb(o.perDay)} per day` : 'price: the manager will tell'}${o.deposit ? ` | deposit ${thb(o.deposit)}` : ''} | ${o.units} free${shown.has(o.model.toLowerCase()) ? ' | already shown to the client' : ''}${o.about ? ` | ${o.about}` : ''}`)
+      ...free.map((o) => `- ${o.model} | ${o.total ? `total ${thb(o.total)} | ${thb(o.perDay)} per day` : 'price: the manager will tell'}${o.deposit ? ` | deposit ${thb(o.deposit)}` : ''}${access.fleet ? ` | ${o.units} free` : ''}${shown.has(o.model.toLowerCase()) ? ' | already shown to the client' : ''}${o.about ? ` | ${o.about}` : ''}`)
     ];
   } else if (free) {
     freeBlock = ['', `Free for the client's dates: nothing — every ${state.vehicleType} is busy from ${state.dateFrom} to ${state.dateTo}.`];
@@ -516,7 +513,7 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
   // «Когда свободна модель»: периоды из календаря портала на 60 дней
   const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
   const datesBlock = modelDates ? ['', modelDates.ranges.length
-    ? `Free dates of ${modelDates.model} from ${modelDates.from} to ${modelDates.to} (exact, from the company system; ${modelDates.units} pcs; any day not listed is booked): ${modelDates.ranges.slice(0, 8).map((r) => (r.from === r.to ? dm(r.from) : `${dm(r.from)}–${dm(r.to)}`)).join(', ')}.`
+    ? `Free dates of ${modelDates.model} from ${modelDates.from} to ${modelDates.to} (exact, from the company system;${access.fleet ? ` ${modelDates.units} pcs;` : ''} any day not listed is booked): ${modelDates.ranges.slice(0, 8).map((r) => (r.from === r.to ? dm(r.from) : `${dm(r.from)}–${dm(r.to)}`)).join(', ')}.`
     : `Free dates of ${modelDates.model}: none from ${modelDates.from} to ${modelDates.to} — every unit is booked; offer similar models.`] : [];
   const content = [{
     type: 'text',
@@ -530,6 +527,7 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
       sourceUnknown ? `Keys for "heard": ${heardList.map((h) => `${h.key} = ${h.label}`).join('; ')}.` : null,
       ...freeBlock,
       ...datesBlock,
+      ...(bookings !== undefined ? ['', bookingsBlock(bookings)] : []),
       justSearched ? '\nThe system has just checked availability for these dates: present the options now (intent "show"), or say that nothing is free.' : null,
       '',
       'Conversation (oldest first; answer the LAST client message):',

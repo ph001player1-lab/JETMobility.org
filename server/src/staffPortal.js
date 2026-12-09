@@ -117,7 +117,7 @@ import { discountsReport, discountsDecide, discountsSettingsRoute } from './disc
 import { backupRoute, backupDownload, backupSendNow } from './backup.js';
 import { kbRoute, kbSaveRoute, kbDeleteRoute, kbMoveRoute, kbDeliveryRoute } from './kb.js';
 import { payCategoriesRoute, payCategoriesSaveRoute } from './payCategories.js';
-import { settingsRoute, settingsService, settingsServiceDelete, settingsPaid, settingsPaymentDelete, settingsAi, settingsDomainsCheck, settingsCheckout } from './itSettings.js';
+import { settingsRoute, settingsService, settingsServiceDelete, settingsPaid, settingsPaymentDelete, settingsAi, settingsAiBot, settingsDomainsCheck, settingsCheckout } from './itSettings.js';
 import { checkAiSchemas } from './aiCheck.js';
 import { docsList, docsOne, docsPrefill, docsSave, docsDelete, docsPdf, docsSign, docsUnsign, docsLink, docsSend, docsPhotoUpload, docsPhotoGet, docsPhotoDelete, contractsOfClient, docsIssue, docsUnissue, contractRenters, docsPendingPhoto } from './documents.js';
 
@@ -523,7 +523,7 @@ async function docsRecognizeRoute(staff, req, res) {
   try {
     ai = await recognizeContractPhotos(images, staff, todayIso(), aiLang(body.lang));
   } catch (err) {
-    if (err instanceof AiError) throw Object.assign(new HttpError(['ai_no_key', 'ai_limit'].includes(err.code) ? 409 : 502, err.code), { detail: err.detail || '' });
+    if (err instanceof AiError) throw Object.assign(new HttpError(['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget'].includes(err.code) ? 409 : 502, err.code), { detail: err.detail || '' });
     throw err;
   }
   sendJson(res, 200, { ...(await contractProposal(ai.result, images.length, aiLang(body.lang))), model: ai.model, usd: Math.round(ai.usd * 1000) / 1000 });
@@ -1790,6 +1790,7 @@ const ROUTES = {
   'POST /api/staff/settings/service/paid': signedIn(settingsPaid),
   'POST /api/staff/settings/payment/delete': signedIn(settingsPaymentDelete),
   'POST /api/staff/settings/ai': signedIn(settingsAi),
+  'POST /api/staff/settings/ai/bot': signedIn(settingsAiBot),
   'POST /api/staff/settings/ai/check': signedIn(settingsAiCheck),
   'POST /api/staff/settings/checkout': signedIn(settingsCheckout),
   // База знаний (клиентский бот, «Помощник», сайт) — владелец и админ

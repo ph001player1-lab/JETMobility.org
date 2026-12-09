@@ -25,7 +25,7 @@ import { activeStaff, getRole, ADMIN_ROLE } from './access.js';
 import { staffPhones } from './staffUsers.js';
 import { lidPhones } from './journal/journal.js';
 import { currentRates } from './finance.js';
-import { aiSettings } from './itSettings.js';
+import { aiBotModel } from './itSettings.js';
 import { readGroupFinance } from './ai/groupFinance.js';
 import { RENT_CATEGORIES } from './payCategories.js';
 
@@ -114,7 +114,7 @@ async function tick() {
         kind: row.kind, text: row.text || '', status: money ? 'queued' : 'skip', now });
     }
     // Модель: для текста хватает Sonnet (в разы дешевле Opus); Haiku — если её выбрали в «Настройках»
-    const chosen = aiSettings().model;
+    const chosen = aiBotModel('group_finance');
     const model = chosen === 'claude-opus-5-5' ? 'claude-sonnet-5-5' : chosen;
     for (const row of q.queued.all(PER_TICK)) {
       const who = nameOf(row.author, row.author_name);
@@ -127,7 +127,7 @@ async function tick() {
         blocked = null;
       } catch (err) {
         const code = err.code || 'ai_failed';
-        if (code === 'ai_no_key' || code === 'ai_limit') { blocked = code; break; }
+        if (['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget'].includes(code)) { blocked = code; break; }
         const attempts = (row.attempts || 0) + 1;
         q.failed.run(attempts >= MAX_ATTEMPTS ? 'error' : 'queued', code, new Date().toISOString(), row.message_id);
         console.error(`Group finance AI failed for ${row.message_id}: ${code}`);

@@ -218,6 +218,30 @@
         </div>`;
     }
 
+    /* ------------------------------------------------- Роль «🤖 ИИ-бот» */
+
+    /** Роль бота для клиентов: только разделы бота, только «смотрит» / «нет»; людям не даётся */
+    function renderAiRole() {
+      const ai = st.data.aiRole;
+      if (!ai) return '';
+      const rows = ai.sections.map((id) => {
+        const on = ai.perms[id] === 'view';
+        return `<li class="ac-ai__row">
+          <div><b>${esc(t(`ac.ai.s.${id}`))}</b>${on ? '' : `<div class="muted jr-small">${esc(t(`ac.ai.off.${id}`))}</div>`}</div>
+          <div class="ac-seg" role="group" aria-label="${esc(t(`ac.ai.s.${id}`))}">
+            ${['view', 'none'].map((l) => `<button type="button" class="ac-seg__btn ac-seg__btn--${l}" data-ac-ai="${esc(id)}" data-ac-level="${l}" aria-pressed="${ai.perms[id] === l}">${LEVEL_ICON[l]} ${esc(t(`ac.l.${l}`))}</button>`).join('')}
+          </div></li>`;
+      }).join('');
+      return `
+        <section class="card ac-sec ac-ai">
+          <h3>${esc(t('ac.ai.title'))}</h3>
+          <p class="muted jr-small">${esc(t('ac.ai.note'))}</p>
+          <ul class="ac-ai__list">${rows}</ul>
+          <p class="muted jr-small">${esc(t('ac.ai.never'))}</p>
+          <p class="jr-small"><button type="button" class="link" data-goto="settings">⚙️ ${esc(t('ac.ai.toSettings'))} →</button></p>
+        </section>`;
+    }
+
     /* ------------------------------------------------------------ История */
 
     function logLine(e) {
@@ -241,6 +265,7 @@
           ${st.note ? `<p class="md-status is-${st.note.kind} ac-note" role="status">${esc(st.note.text)}</p>` : ''}
           ${renderStaff()}
           ${renderRoles()}
+          ${renderAiRole()}
           <section class="card ac-sec">
             <h3>${esc(t('ac.log.title'))}</h3>
             ${st.data.log.length ? `<ul class="ac-log">${st.data.log.map(logLine).join('')}</ul>` : `<p class="muted">${esc(t('ac.log.none'))}</p>`}
@@ -273,6 +298,13 @@
       const el = event.target;
       if (!el.closest('.ac')) return false;
       if (el.closest('[data-ac-add]')) { st.editing = 'new'; ctx.rerender(); return true; }
+      // Роль «🤖 ИИ-бот»: раздел — «смотрит» или «нет»
+      const aiBtn = el.closest('[data-ac-ai]');
+      if (aiBtn) {
+        const ai = st.data.aiRole;
+        if (ai && ai.perms[aiBtn.dataset.acAi] !== aiBtn.dataset.acLevel) call('/access/role', { id: ai.id, perms: { ...ai.perms, [aiBtn.dataset.acAi]: aiBtn.dataset.acLevel } });
+        return true;
+      }
       // Кабинет инвестора — посмотреть, как его видит инвестор, и записать выплату
       const invest = el.closest('[data-ac-invest]');
       if (invest) { ctx.openInvestor?.(Number(invest.dataset.acInvest)); return true; }

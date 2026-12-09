@@ -275,7 +275,7 @@ async function guarded(fn) {
   }
 }
 
-const listBody = () => ({ items: kbList(), langs: KB_SITE_LANGS, ai: aiAllowed().ok, delivery: deliveryThb(), prices: deliveryPrices(), hours: DELIVERY_HOURS });
+const listBody = () => ({ items: kbList(), langs: KB_SITE_LANGS, ai: aiAllowed('kb_translate').ok, delivery: deliveryThb(), prices: deliveryPrices(), hours: DELIVERY_HOURS });
 
 /** GET /api/staff/kb — все пункты */
 export const kbRoute = async (staff, req, res) => {

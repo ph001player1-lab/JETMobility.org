@@ -564,7 +564,9 @@
       const c = (k) => a.counts[k]?.n || 0;
       const usd = Object.values(a.counts).reduce((s, x) => s + (x.usd || 0), 0);
       const blocked = a.blocked === 'ai_no_key' ? trRu('ИИ выключен: нет ключа ANTHROPIC_API_KEY — сообщения ждут в очереди.')
-        : a.blocked === 'ai_limit' ? trRu('Месячный лимит ИИ исчерпан — сообщения ждут в очереди. Поднять лимит: «Настройки» → «Модель ИИ».') : '';
+        : a.blocked === 'ai_limit' ? trRu('Месячный лимит ИИ исчерпан — сообщения ждут в очереди. Поднять лимит: «Настройки» → «🤖 ИИ-боты».')
+        : a.blocked === 'ai_bot_off' ? trRu('Бот ② «Распознавание и обработка» выключен — сообщения ждут в очереди. Включить: «Настройки» → «🤖 ИИ-боты».')
+        : a.blocked === 'ai_bot_budget' ? trRu('Бюджет бота ② на месяц исчерпан — сообщения ждут в очереди. Поднять: «Настройки» → «🤖 ИИ-боты».') : '';
       const t = b.totals || { op: b.op, dep: b.dep };
       const tiles = `<div class="stats fin-tiles">
         ${tile(trRu('Операционные — всего'), baht(t.op), `${trRu('в сейфе офиса')} ${baht(b.op)}, ${trRu('у сотрудников')} ${baht(t.op - b.op)}`)}
