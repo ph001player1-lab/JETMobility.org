@@ -138,7 +138,8 @@ export async function setupTelegram() {
     commands: [
       { command: 'bind', description: g('cmd.bind') },
       { command: 'test', description: g('cmd.test') },
-      { command: 'summary', description: g('cmd.summary') }
+      { command: 'summary', description: g('cmd.summary') },
+      { command: 'report', description: g('cmd.report') }
     ],
     scope: { type: 'all_group_chats' }
   });

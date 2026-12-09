@@ -527,6 +527,29 @@ export async function opsBookings(staff, req, res, url) {
 /** Брони портала на прогноз «Финансов»: { from, total, prepaid } */
 export const portalBookingForecast = () => activeBookings().map((b) => ({ from: b.from, total: b.total || 0, prepaid: b.prepaid || 0 }));
 
+/* ------------------------------------------------ Для ежедневных отчётов */
+
+// Отчёт видит всё, как владелец (права на кнопки ему не нужны)
+const REPORT_VIEWER = { email: '', role: 'owner' };
+
+/**
+ * Всё сделанное в портале за [fromIso, toIso): операции «＋ Операция» (у возврата — удержания
+ * из формы) и статусы из «Парка» / выдачи по договору — строками как во вкладке «Операции»
+ */
+export function opsBetween(fromIso, toIso) {
+  return [
+    ...qq().done.all(fromIso, toIso).map((r) => {
+      const item = opItem(r, REPORT_VIEWER);
+      if (item.kind !== 'return') return item;
+      const form = parse(r.form, {}) || {};
+      const deductions = (Array.isArray(form.deductions) ? form.deductions : [])
+        .map((x) => ({ cat: String(x?.cat || ''), thb: int(x?.thb) || 0 })).filter((x) => x.thb > 0);
+      return { ...item, deductions };
+    }),
+    ...eventsBetween(fromIso, toIso).filter((e) => !e.op_id).map((e) => eventItem(e, REPORT_VIEWER))
+  ];
+}
+
 /* -------------------------------------------- Что сотрудники внесли сами (сверка) */
 
 const bkkDay = (iso) => new Date(Date.parse(iso) + 7 * 3600000).toISOString().slice(0, 10);

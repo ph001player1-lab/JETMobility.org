@@ -87,6 +87,7 @@ import { chatForRequest } from './botChats.js';
 import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm } from './requestDeals.js';
 import { mergeCandidates, mergeRequests, MergeError } from './requestMerge.js';
 import { tasksRoute, tasksSave, tasksStage, tasksComment, tasksArchive, tasksDelete, tasksNotifyRoute } from './internalRequests.js';
+import { reportsSettingsRoute, reportsSendRoute } from './dailyReports.js';
 import { assistantRoute, assistantAsk, assistantClear, assistantLog, assistantFile } from './assistant.js';
 import { getProposal, proposalView, prepareFix, closeProposal, ProposalError } from './fleetProposals.js';
 import { prefsOf, prefsSelf, prefsStaff } from './staffPrefs.js';
@@ -1562,6 +1563,7 @@ const ROUTES = {
   'POST /api/staff/tasks/archive': signedIn(tasksArchive),
   'POST /api/staff/tasks/delete': signedIn(tasksDelete),
   'GET /api/staff/settings/tasks': signedIn(tasksNotifyRoute),
+  'GET /api/staff/settings/reports': signedIn(reportsSettingsRoute),
   // «🔧 Сервис» — заявки механику (ТО, ремонт, подготовка к выдаче, от сотрудников)
   'GET /api/staff/service': signedIn(jobsRoute),
   'POST /api/staff/service/save': signedIn(jobsSave),
@@ -1579,6 +1581,8 @@ const ROUTES = {
   'GET /api/staff/prefs/staff': signedIn(prefsStaff),
   'POST /api/staff/prefs/staff': signedIn(prefsStaff),
   'POST /api/staff/settings/tasks': signedIn(tasksNotifyRoute),
+  'POST /api/staff/settings/reports': signedIn(reportsSettingsRoute),
+  'POST /api/staff/settings/reports/send': signedIn(reportsSendRoute),
   // Резервная копия базы (владелец и админ): скачать, отправить на почту сейчас
   'GET /api/staff/backup': signedIn(backupRoute),
   'GET /api/staff/backup/download': signedIn(backupDownload),

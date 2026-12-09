@@ -5,6 +5,7 @@
  * - /bind  — админ группы подключает её: сюда будут приходить заявки
  * - /test  — тестовая заявка, чтобы проверить кнопки
  * - /summary — сводка: брони впереди и проблемы (сама приходит в 10:00)
+ * - /report — отчёт за день для группы: продажи и сервис (сам приходит в 19:30)
  * - кнопки «Беру» / «Не могу» под каждой заявкой
  * Тексты — на языке группы (groupTexts.js, по умолчанию русский).
  *
@@ -293,6 +294,12 @@ export async function handleGroupMessage(msg) {
   }
   if (command === 'test') return createTestRequest(msg);
   if (command === 'summary' && isStaffChat(msg.chat.id)) return sendMorningSummary();
+  // Отчёт за день — версия для группы (продажи общими цифрами и сервис, без разбора ИИ)
+  if (command === 'report' && isStaffChat(msg.chat.id)) {
+    // Подключаем при вызове: модуль отчётов сам зависит от staff.js
+    const { sendReport } = await import('./dailyReports.js');
+    return sendReport('day', { personal: false, group: true });
+  }
 }
 
 export async function handleMyChatMember(update) {

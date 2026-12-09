@@ -29,6 +29,8 @@
     if (key === 'stt') return 20000;
     if (key === 'ws') return 10000;
     if (['backup', 'mail', 'morning'].includes(key)) return 60000;
+    // Отчёты: сбор цифр и разбор переписки ИИ
+    if (key === 'reports') return 120000;
     if (/^(tg\.out|wa\.out|wa\.call|push)/.test(key)) return 5000;
     return 2000;
   }
@@ -61,7 +63,7 @@
     ai: { x: 900, y: 90, hub: true, keys: ['ai.bot', 'ai.portal', 'ai.tr', 'ai.fin'], tabs: ['settings'] },
     stt: { x: 780, y: 240, pos: 'r', sub: true, keys: ['stt'], tabs: ['bots'] },
     site: { x: 760, y: 590, pos: 'r', sub: true, keys: ['site.page', 'site.api'] },
-    morn: { x: 525, y: 284, pos: 'b', small: C.st, keys: ['morning'] },
+    morn: { x: 525, y: 284, pos: 'b', small: C.st, keys: ['morning', 'reports'] },
     aibot: { x: 680, y: 240, pos: 'l', small: C.ai, keys: ['ai.bot'], tabs: ['bots'] },
     aiport: { x: 950, y: 390, pos: 'l', small: C.ai, keys: ['ai.portal'] },
     // Переводчик переписки: сообщения клиентов — на язык сотрудника, ответы — на язык клиента

@@ -32,6 +32,7 @@ import { fleetStatus, warmUpFleet } from './fleet.js';
 import { applyPhotoFixes } from './photoFixes.js';
 import { startWsSync, wsSyncStatus } from './ws/sync.js';
 import { startMorningSummary } from './morning.js';
+import { startDailyReports } from './dailyReports.js';
 import { startServerStats, recordRequest, version, alertAdminsOnce } from './serverStats.js';
 import { startAgents } from './agent.js';
 import { startInvestors } from './investor.js';
@@ -186,6 +187,7 @@ server.listen(config.port, () => {
   warmUpFleet();
   startWsSync();
   startMorningSummary();
+  startDailyReports();
   startServerStats();
   startMetrics();
   startAgents();

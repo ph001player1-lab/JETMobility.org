@@ -11,6 +11,7 @@ import { handleClientText, handleClientChoice, isCommandText, mediaForManager } 
 import { collectBurst, flushBurst } from '../burst.js';
 import { inChatOrder } from '../chatQueue.js';
 import { logClientIn, logOut, heldBy, noteTranscript, attachImageLater } from '../botChats.js';
+import { g } from '../groupTexts.js';
 
 function telegramUi(chatId, query = null) {
   // Всё, что бот пишет клиенту, — и в журнал переписки (вкладка «Боты»)
@@ -112,6 +113,23 @@ function refreshNick(chat) {
 }
 
 export async function handleTelegramPrivateMessage(msg) {
+  // Владелец или админ просит отчёт лично: /report — за день, /report week — прошлая неделя
+  // Привязка Telegram для отчётов: ссылка из портала t.me/<бот>?start=rep_<код>
+  const repLink = /^\/start\s+rep_([\w-]{6,40})\s*$/.exec(String(msg.text || '').trim());
+  if (repLink) {
+    const { linkReportTelegram } = await import('../dailyReports.js');
+    const who = linkReportTelegram(repLink[1], msg.chat.id);
+    await sendMessage(msg.chat.id, g(who ? 'rep.linked' : 'rep.linkOld')).catch(() => null);
+    return undefined;
+  }
+  const reportCmd = /^\/report(?:@\w+)?(?:\s+(week|неделя|w))?\s*$/i.exec(String(msg.text || '').trim());
+  const reports = reportCmd ? await import('../dailyReports.js') : null;
+  const reporter = reports ? reports.recipientByTelegram(msg.from?.id) : null;
+  if (reporter) {
+    await sendMessage(msg.chat.id, g('rep.preparing')).catch(() => null);
+    await reports.sendReport(reportCmd[1] ? 'week' : 'day', { only: { ...reporter, telegramId: String(msg.chat.id) }, group: false });
+    return undefined;
+  }
   const chat = telegramChat(msg.chat.id, msg.from);
   refreshNick(chat);
   // Telegram присылает номер контакта без «+»: 66944688871 → +66944688871

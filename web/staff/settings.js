@@ -10,9 +10,9 @@
 (function () {
   'use strict';
 
-  const VIEWS = [['links', trRu('🔌 Связь')], ['pay', trRu('💳 Сервисы и оплаты')], ['domains', trRu('🌐 Домены и сайты')], ['site', trRu('📞 Сайт: контакты')], ['kb', trRu('📚 База знаний')], ['keys', trRu('🔑 Ключи')], ['ai', trRu('🤖 Модель ИИ')], ['disc', trRu('💸 Скидки')], ['cats', trRu('💰 Статьи платежей')], ['rent', trRu('🕓 Расчётный час')], ['care', trRu('🔧 ТО техники')], ['tasks', trRu('🗂 Внутренние заявки')], ['look', trRu('🎨 Вид портала')], ['backup', trRu('💾 Резервная копия')]];
-  // Владелец (не админ) видит в «Настройках» контакты сайта, базу знаний, статьи платежей, ТО техники (с «Подготовкой к выдаче») и резервную копию
-  const OWNER_VIEWS = ['site', 'kb', 'cats', 'care', 'backup'];
+  const VIEWS = [['links', trRu('🔌 Связь')], ['pay', trRu('💳 Сервисы и оплаты')], ['domains', trRu('🌐 Домены и сайты')], ['site', trRu('📞 Сайт: контакты')], ['kb', trRu('📚 База знаний')], ['keys', trRu('🔑 Ключи')], ['ai', trRu('🤖 Модель ИИ')], ['disc', trRu('💸 Скидки')], ['cats', trRu('💰 Статьи платежей')], ['rent', trRu('🕓 Расчётный час')], ['care', trRu('🔧 ТО техники')], ['reports', trRu('📊 Отчёты')], ['tasks', trRu('🗂 Внутренние заявки')], ['look', trRu('🎨 Вид портала')], ['backup', trRu('💾 Резервная копия')]];
+  // Владелец (не админ) видит в «Настройках» контакты сайта, базу знаний, статьи платежей, ТО техники (с «Подготовкой к выдаче»), отчёты и резервную копию
+  const OWNER_VIEWS = ['site', 'kb', 'cats', 'care', 'reports', 'backup'];
   const KB_LANG = { en: 'EN', th: 'TH', zh: '中文' };
   const KIND = { server: trRu('🖥 Сервер'), domain: trRu('🌐 Домен'), subscription: trRu('🔁 Подписка'), service: trRu('🧩 Сервис'), other: trRu('📦 Другое') };
   const PERIOD = { month: trRu('в месяц'), quarter: trRu('в квартал'), half: trRu('раз в полгода'), year: trRu('в год'), once: trRu('разово') };
@@ -48,7 +48,10 @@
     not_waiting_for_link: trRu('Код можно получить, только пока показывается QR-код.'), unknown_group: trRu('Группа не найдена — обновите страницу.'), wabot_unreachable: trRu('Бот не отвечает на сервере.'),
     bad_link: trRu('Это не ссылка на Google-таблицу (нужна https://docs.google.com/spreadsheets/d/…).'),
     bad_interval: trRu('Интервал: км — от 100 до 100 000, месяцы — от 1 до 24.'),
-    bad_list: trRu('Список не сохранился — обновите страницу.')
+    bad_list: trRu('Список не сохранился — обновите страницу.'),
+    no_telegram_id: trRu('Ваш Telegram не привязан — боту некуда прислать отчёт.'),
+    rep_no_start: trRu('Бот не смог написать вам: откройте бота в Telegram, нажмите «Старт» и попробуйте ещё раз.'),
+    rep_send_failed: trRu('Telegram не принял сообщение — попробуйте ещё раз через минуту.'), bad_time: trRu('Время — в формате ЧЧ:ММ.')
   };
 
   function create(ctx) {
@@ -86,13 +89,13 @@
       try {
         if (onlySite()) {
           if (!OWNER_VIEWS.includes(st.view)) st.view = 'site';
-          const [site, backup, kb, care, cats] = await Promise.all([api('/site-contacts'), api('/backup').catch(() => null), api('/kb').catch(() => null), api('/settings/care').catch(() => null),
-            api('/pay-categories').catch(() => null)]);
-          Object.assign(st, { site, backup, kb, care, cats });
+          const [site, backup, kb, care, cats, reports] = await Promise.all([api('/site-contacts'), api('/backup').catch(() => null), api('/kb').catch(() => null), api('/settings/care').catch(() => null),
+            api('/pay-categories').catch(() => null), api('/settings/reports').catch(() => null)]);
+          Object.assign(st, { site, backup, kb, care, cats, reports });
         } else {
-          const [data, wabot, wa, site, tasks, look, backup, office, kb, finSheet, care, cats] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null), api('/prefs/staff').catch(() => null), api('/backup').catch(() => null), api('/office-net').catch(() => null), api('/kb').catch(() => null),
-            api('/settings/fin-sheet').catch(() => null), api('/settings/care').catch(() => null), api('/pay-categories').catch(() => null)]);
-          Object.assign(st, { data, wabot, wa, site, tasks, look, backup, office, kb, finSheet, care, cats });
+          const [data, wabot, wa, site, tasks, look, backup, office, kb, finSheet, care, cats, reports] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null), api('/prefs/staff').catch(() => null), api('/backup').catch(() => null), api('/office-net').catch(() => null), api('/kb').catch(() => null),
+            api('/settings/fin-sheet').catch(() => null), api('/settings/care').catch(() => null), api('/pay-categories').catch(() => null), api('/settings/reports').catch(() => null)]);
+          Object.assign(st, { data, wabot, wa, site, tasks, look, backup, office, kb, finSheet, care, cats, reports });
         }
         st.failed = false;
       } catch {
@@ -141,7 +144,7 @@
       if (onlySite()) {
         if (!st.site) return ('<div class="set"><div class="card empty">' + trRu('Загрузка…') + '</div></div>');
         const own = VIEWS.filter(([id]) => OWNER_VIEWS.includes(id)).map(([id, title]) => `<button type="button" class="chip" data-set-view="${id}" aria-pressed="${st.view === id}">${esc(title)}</button>`).join('');
-        return `<div class="set"><div class="chips set-views">${own}</div>${st.view === 'backup' ? renderBackup() : st.view === 'kb' ? renderKb() : st.view === 'care' ? renderCare() : st.view === 'cats' ? renderCats() : renderSite()}</div>`;
+        return `<div class="set"><div class="chips set-views">${own}</div>${st.view === 'backup' ? renderBackup() : st.view === 'kb' ? renderKb() : st.view === 'care' ? renderCare() : st.view === 'cats' ? renderCats() : st.view === 'reports' ? renderReports() : renderSite()}</div>`;
       }
       if (!st.data) return ('<div class="set"><div class="card empty">' + trRu('Загрузка…') + '</div></div>');
       const d = st.data;
@@ -163,6 +166,7 @@
       if (st.view === 'ai') body = renderAi();
       if (st.view === 'disc') body = renderDiscounts();
       if (st.view === 'tasks') body = renderTasks();
+      if (st.view === 'reports') body = renderReports();
       if (st.view === 'rent') body = renderCheckout();
       if (st.view === 'care') body = renderCare();
       if (st.view === 'cats') body = renderCats();
@@ -869,6 +873,66 @@ bash /opt/kokon/app/deploy/update.sh</pre>
           ${c.canEdit ? `<button type="submit" class="btn btn--primary btn--small">${trRu('Сохранить')}</button>` : `<p class="muted">${trRu('Менять могут владелец и админ.')}</p>`}${status(st.prepMsg)}</form></section>`;
     }
 
+    /* ------------------------------------------------------------ Отчёты */
+
+    /** Отчёты в Telegram: маркетинг, продажи (с разбором переписки ИИ), сервис; итог недели */
+    function renderReports() {
+      const r = st.reports;
+      if (!r) return `<section class="card set-sec"><p class="muted">${trRu('Загрузка…')}</p></section>`;
+      const s = r.settings;
+      const ROLE = { admin: trRu('админ'), owner: trRu('владелец') };
+      const box = (name, on, label, note) => `<label class="check"><input type="checkbox" name="${name}"${on ? ' checked' : ''}> ${label}</label>${note ? `<p class="muted jr-small set-indent">${note}</p>` : ''}`;
+      const people = r.people.length
+        ? r.people.map((p) => `<label class="check"><input type="checkbox" name="to" value="${p.id}"${p.on ? ' checked' : ''}> ${esc(p.name)} <span class="muted">(${esc(ROLE[p.role] || p.role)})</span>${p.telegram ? '' : ` <span class="set-dot set-dot--warn">${trRu('Telegram не привязан')}</span>`}</label>`).join('')
+        : `<p class="muted">${trRu('В «Доступах» нет владельца или админа.')}</p>`;
+      const busy = st.busy ? ' disabled' : '';
+      return `<section class="card set-sec"><h3>📊 ${trRu('Отчёты в Telegram')}</h3>
+        <p class="mk-text">${trRu('Каждый вечер бот присылает лично три сообщения: 📣 Маркетинг (сайты, переписка, откуда заявки), 💼 Продажи (заявки, брони, деньги, по сотрудникам и разбор переписки ИИ — почему клиенты ушли без заявки, ошибки бота) и 🔧 Сервис (выдачи и возвраты, просрочки, ремонт, документы, завтра).')}</p>
+        <p class="mk-text">${trRu('В рабочую группу — продажи и сервис общими цифрами: без денег, сотрудников и разбора. По понедельникам — итог прошлой недели со сравнением с неделей раньше.')}</p>
+        <form class="mk-form" data-set-reports>
+          ${box('on', s.on, `<b>${trRu('Присылать отчёты')}</b>`)}
+          <label class="field"><span>${trRu('Каждый день в (по Бангкоку)')}</span><input class="search" type="time" name="time" value="${esc(s.time)}" required></label>
+          ${box('weekly', s.weekly, trRu('Итог недели — по понедельникам'))}
+          <label class="field"><span>${trRu('Итог недели в (по Бангкоку)')}</span><input class="search" type="time" name="weeklyTime" value="${esc(s.weeklyTime)}" required></label>
+          ${box('group', s.group, trRu('Копию — в рабочую группу Telegram'), r.groupBound ? '' : esc(trRu('Рабочая группа Telegram не привязана (/bind в группе).')))}
+          ${box('ai', s.ai, trRu('Разбор переписки ИИ'), esc(r.aiKey ? trRu('Модель — из «🤖 Модель ИИ», расход — в её общем лимите: примерно 2–5 $ в месяц.') : trRu('На сервере нет ключа ИИ — разбора не будет.')))}
+          <fieldset class="set-prep-types"><legend>${trRu('Кому лично')}</legend>${people}</fieldset>
+          <p class="muted jr-small">${trRu('Отчёт придёт тому, кто привязал свой Telegram кнопкой «🔗 Привязать мой Telegram» ниже (каждый — в своём портале) или у кого в «Доступах» указан Telegram ID и кто хотя бы раз нажал «Start» у бота.')}</p>
+          <button type="submit" class="btn btn--primary btn--small"${busy}>${trRu('Сохранить')}</button>
+          ${status(st.repMsg)}
+        </form></section>
+        <section class="card set-sec"><h3>📨 ${trRu('Прислать сейчас')}</h3>
+          <p class="mk-text">${trRu('Отчёт придёт только вам — в группу не уходит. Собрать его с разбором ИИ — до минуты.')}</p>
+          ${r.meTelegram
+    ? `<p class="muted jr-small">✅ ${trRu('Ваш Telegram привязан.')}${r.linkUrl ? ` <a href="${esc(r.linkUrl)}" target="_blank" rel="noopener">${trRu('Привязать другой')}</a>` : ''}</p>`
+    : `<p class="md-status is-error">${esc(trRu('Ваш Telegram не привязан — боту некуда прислать отчёт.'))}</p>
+          ${r.linkUrl ? `<div class="set-actions"><a class="btn btn--primary btn--small" href="${esc(r.linkUrl)}" target="_blank" rel="noopener">🔗 ${trRu('Привязать мой Telegram')}</a>
+            <button type="button" class="btn btn--small" data-set-rep-check${busy}>${trRu('Проверить')}</button></div>
+          <p class="muted jr-small">${trRu('Откроется бот — нажмите в нём «Start», потом здесь «Проверить». Ссылка действует 30 минут.')}</p>` : ''}`}
+          <div class="set-actions">
+            <button type="button" class="btn btn--small" data-set-rep-send="day"${busy}>${st.repSending === 'day' ? trRu('Готовлю…') : `📊 ${trRu('Отчёт за день')}`}</button>
+            <button type="button" class="btn btn--small" data-set-rep-send="week"${busy}>${st.repSending === 'week' ? trRu('Готовлю…') : `🗓 ${trRu('Итог прошлой недели')}`}</button>
+          </div>
+          ${status(st.repSendMsg)}
+          ${repLast(r.last)}
+          <p class="muted jr-small">${trRu('В Telegram: напишите боту лично /report — отчёт за день, /report week — итог прошлой недели (владелец и админ). В рабочей группе /report — версия для группы.')}</p>
+        </section>`;
+    }
+
+    /** Последняя отправка: когда, кому дошло, кому нет и почему */
+    function repLast(l) {
+      if (!l) return '';
+      const WHY = { no_telegram_id: trRu('Telegram не привязан'), no_start: trRu('не нажал(а) «Старт» у бота'), send_failed: trRu('Telegram не принял') };
+      const when = new Date(l.at).toLocaleString(window.STAFF_LOCALE || 'ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' });
+      const parts = [];
+      if (l.delivered?.length) parts.push(`✅ ${trRu('дошёл')}: ${l.delivered.map(esc).join(', ')}`);
+      for (const f of l.failed || []) parts.push(`⚠️ ${esc(f.name)}: ${esc(WHY[f.why] || f.why)}`);
+      if (l.group) parts.push(l.group === 'sent' ? `✅ ${trRu('группа')}` : `⚠️ ${trRu('группа: не отправилось')}`);
+      if (l.ai && l.ai !== 'ok' && l.ai !== 'off') parts.push(`⚠️ ${trRu('разбор ИИ не получился')}`);
+      if (l.error) parts.push(`⚠️ ${esc(l.error)}`);
+      return `<p class="muted jr-small">${trRu('Последний отчёт')}: ${esc(when)} (${l.kind === 'week' ? trRu('неделя') : trRu('день')}${l.manual ? `, ${trRu('вручную')}` : ''})${parts.length ? ` — ${parts.join(' · ')}` : ''}</p>`;
+    }
+
     /* ------------------------------------------------- Внутренние заявки */
 
     /** Куда сообщать о внутренних заявках: лично в Telegram, в рабочие группы Telegram и WhatsApp */
@@ -983,6 +1047,31 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       const copy = el.closest('[data-set-copy]');
       if (copy) {
         navigator.clipboard?.writeText(copy.dataset.setCopy).then(() => { st.finMsg = { kind: 'ok', text: trRu('Почта робота скопирована.') }; ctx.rerender(); }).catch(() => null);
+        return true;
+      }
+      if (el.closest('[data-set-rep-check]')) {
+        if (st.busy) return true;
+        act(async () => {
+          st.reports = await api('/settings/reports');
+          if (!st.reports.meTelegram) throw Object.assign(new Error('no_telegram_id'), { code: 'no_telegram_id' });
+          return st.reports;
+        }, () => trRu('Telegram привязан — отчёты будут приходить туда.'), 'repSendMsg').then(() => ctx.rerender());
+        ctx.rerender();
+        return true;
+      }
+      const repSend = el.closest('[data-set-rep-send]');
+      if (repSend) {
+        if (st.busy) return true;
+        const kind = repSend.dataset.setRepSend;
+        st.repSending = kind;
+        act(async () => {
+          const r = await api('/settings/reports/send', { body: { kind } });
+          st.reports = r;
+          if (!r.delivered) throw Object.assign(new Error(r.failed || 'send_failed'), { code: r.failed === 'no_start' ? 'rep_no_start' : 'rep_send_failed' });
+          return r;
+        }, (r) => (r.ai && r.ai !== 'ok' && r.ai !== 'off' ? trRu('Отчёт отправлен вам в Telegram, но разбор ИИ не получился — подробности в самом отчёте.') : trRu('Отчёт отправлен вам в Telegram.')), 'repSendMsg')
+          .then(() => { st.repSending = null; ctx.rerender(); });
+        ctx.rerender();
         return true;
       }
       if (el.closest('[data-set-finsheet-check]')) {
@@ -1229,6 +1318,13 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         const prep = { on: e.on.checked, days: Number(e.days.value), types: ['scooter', 'motorcycle', 'car'].filter((type) => e[`t_${type}`]?.checked), text: e.text.value };
         act(async () => { const r = await api('/settings/care', { body: { prep } }); st.care.prep = r.prep; },
           () => (prep.on ? trRu('Сохранено. Заявки на подготовку появятся во вкладке «🔧 Сервис» в течение минуты.') : trRu('Сохранено. Подготовка к выдаче выключена.')), 'prepMsg').then(() => ctx.rerender());
+        return true;
+      }
+      if (form.matches('[data-set-reports]')) {
+        const e = form.elements;
+        const body = { on: e.on.checked, time: e.time.value, weekly: e.weekly.checked, weeklyTime: e.weeklyTime.value, group: e.group.checked, ai: e.ai.checked,
+          to: [...form.querySelectorAll('input[name="to"]:checked')].map((x) => Number(x.value)) };
+        act(async () => { st.reports = await api('/settings/reports', { body }); }, () => (body.on ? trRu('Сохранено. Следующий отчёт придёт по расписанию.') : trRu('Сохранено. Отчёты выключены.')), 'repMsg').then(() => ctx.rerender());
         return true;
       }
       if (form.matches('[data-set-tasks]')) {
