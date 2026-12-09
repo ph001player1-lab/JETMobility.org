@@ -1809,6 +1809,14 @@ button.fin-cl__v:disabled { cursor: default; }
 .ac-ai__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .ac-ai__row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 8px 0; border-bottom: 1px dashed var(--line); }
 .ac-ai__row > div:first-child { flex: 1 1 260px; min-width: 0; }
+.ac-ai__grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+@media (max-width: 1180px) { .ac-ai__grid { grid-template-columns: 1fr; } }
+.ac-ai__card { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; min-width: 0; }
+.ac-ai__card h4 { margin: 0 0 6px; display: flex; align-items: center; gap: 8px; }
+.ac-ai__num { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--brand); color: var(--brand-ink); font-size: 13px; flex: none; }
+.ac-ai__card .ac-ai__row > div:first-child { flex-basis: 140px; }
+.ac-ai__more summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
+.ac-seg__btn--on[aria-pressed="true"] { background: var(--ok-bg, #e7f6ec); }
 /* «🤖 ИИ-боты»: три карточки рядом (на узком экране — друг под другом) */
 .set-bots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
 @media (max-width: 1180px) { .set-bots { grid-template-columns: 1fr; } }

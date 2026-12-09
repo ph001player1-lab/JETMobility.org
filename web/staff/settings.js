@@ -550,14 +550,24 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         rights: 'Видит портал как роль «🤖 ИИ-бот». Что ей открыто — настраивается во вкладке «Доступы»:' },
       docs: { n: '2', icon: '📄', title: 'Распознавание и обработка', sub: 'внутренний, для сотрудников',
         does: 'Читает фото договоров, документов, чеков и техники и заполняет поля черновика. Разбирает деньги в рабочих группах и отчёт бухгалтера, переводит переписку, разбирает диалоги для вечернего отчёта.',
-        rights: 'Работает с правами сотрудника, который нажал «Распознать». Сам ничего не сохраняет: поля проверяет, правит и подтверждает сотрудник.' },
+        rights: 'Роль «📄 ИИ: распознавание» во вкладке «Доступы» — какие задачи ему разрешены. Сверх того — права сотрудника, который нажал «Распознать». Сам ничего не сохраняет: поля проверяет, правит и подтверждает сотрудник.' },
       assistant: { n: '3', icon: '🧑‍💼', title: 'Помощник для сотрудников', sub: 'кнопка «Помощник» в портале',
         does: 'Отвечает сотрудникам в портале: где техника, кто на ней, что свободно, план дня, заявки, клиенты, касса. Предлагает готовые действия, их подтверждает сотрудник.',
-        rights: 'Видит только то, что открыто роли сотрудника, который спрашивает: менеджер без «Финансов» кассу у Помощника не узнает.' }
+        rights: 'Видит раздел, только если он открыт и роли «🧑‍💼 ИИ: Помощник» во вкладке «Доступы» (потолок), и роли сотрудника, который спрашивает: менеджер без «Финансов» кассу у Помощника не узнает.' }
     };
     const AI_SECTION_TEXT = {
       calendar: ['📅', 'Календарь', 'свободные даты моделей'], fleet: ['🛵', 'Парк', 'сколько штук свободно (без госномеров)'],
       price: ['💲', 'Прайс', 'цены и залоги'], requests: ['📋', 'Заявки', 'брони самого клиента — только по его номеру или нику']
+    };
+    // Задачи бота ② (роль «📄 ИИ: распознавание») и разделы портала (для потолка Помощника)
+    const AI_TASK_TEXT = {
+      contracts: '📄 Договоры и документы клиентов', ops: '＋ Операции и чеки', vehicles: '🛵 Фото техники',
+      money: '💰 Деньги в группах и отчёт бухгалтера', translate: '🌐 Переводы', dialogs: '📊 Разбор диалогов для отчёта'
+    };
+    const SECTION_NAME = {
+      overview: 'Обзор', fleet: 'Парк', calendar: 'Календарь', requests: 'Заявки', service: 'Сервис', journal: 'Журнал', clients: 'Клиенты (контакты)',
+      timesheet: 'Табель', reconcile: 'Сверка', whatsapp: 'Группа WhatsApp', site: 'Сайт', finance: 'Финансы', crm: 'CRM', marketing: 'Маркетинг',
+      price: 'Прайс', server: 'Сервер', docs: 'Документы', op_rent: 'Операции: аренда', op_service: 'Операции: сервис', op_money: 'Операции: деньги', tickets: 'Тикеты'
     };
     const AI_STATE = {
       ai_no_key: '⚠️ Нет ключа ИИ', ai_limit: '⚠️ Общий лимит исчерпан', ai_bot_off: '⏸ Выключен', ai_bot_budget: '⚠️ Бюджет бота исчерпан'
@@ -606,13 +616,25 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       const state = b.ready ? `<span class="pill pill--free">✅ ${trRu('Работает')}</span>` : `<span class="pill pill--rent">${esc(trRu(AI_STATE[b.reason] || '⚠️ Не работает'))}</span>`;
       const spent = `$${esc(num(b.month.usd, 2))}${b.budgetUsd ? ` ${trRu('из')} $${esc(num(b.budgetUsd))}` : ''}`;
       const pct = b.budgetUsd ? Math.min(100, Math.round((b.month.usd / b.budgetUsd) * 100)) : 0;
-      const sees = b.id === 'client' && ai.aiRole ? `<ul class="set-bot__sees">${ai.aiRole.sections.map((id) => {
-        const [icon, name, what] = AI_SECTION_TEXT[id] || ['•', id, ''];
-        const on = ai.aiRole.perms[id] === 'view';
-        return `<li class="${on ? 'is-on' : 'is-off'}">${on ? '✅' : '⛔'} ${icon} <b>${esc(trRu(name))}</b> — ${esc(trRu(what))}</li>`;
-      }).join('')}</ul>
-        <p class="muted jr-small">🛡 ${trRu('Никогда не видит имена, телефоны, ники и переписки других клиентов, деньги компании и госномера. Ничего не меняет в портале.')}</p>
-        <button type="button" class="btn btn--small" data-goto="access">🔐 ${trRu('Права роли → «Доступы»')}</button>` : '';
+      const role = (ai.aiRoles || []).find((r) => r.bot === b.id) || (b.id === 'client' ? ai.aiRole : null);
+      const goto = `<button type="button" class="btn btn--small" data-goto="access">🔐 ${trRu('Права роли → «Доступы»')}</button>`;
+      let sees = '';
+      if (b.id === 'client' && role) {
+        sees = `<ul class="set-bot__sees">${role.sections.map((id) => {
+          const [icon, name, what] = AI_SECTION_TEXT[id] || ['•', id, ''];
+          const on = role.perms[id] === 'view';
+          return `<li class="${on ? 'is-on' : 'is-off'}">${on ? '✅' : '⛔'} ${icon} <b>${esc(trRu(name))}</b> — ${esc(trRu(what))}</li>`;
+        }).join('')}</ul>
+        <p class="muted jr-small">🛡 ${trRu('Никогда не видит имена, телефоны, ники и переписки других клиентов, деньги компании и госномера. Ничего не меняет в портале.')}</p>${goto}`;
+      } else if (b.id === 'docs' && role) {
+        sees = `<ul class="set-bot__sees">${role.sections.map((id) => {
+          const on = role.perms[id] === 'on';
+          return `<li class="${on ? 'is-on' : 'is-off'}">${on ? '✅' : '⛔'} ${esc(trRu(AI_TASK_TEXT[id] || id))}</li>`;
+        }).join('')}</ul>${goto}`;
+      } else if (b.id === 'assistant' && role) {
+        const cut = role.sections.filter((id) => role.perms[id] !== (role.levels[id] || [])[0]);
+        sees = `<p class="jr-small">${cut.length ? `⛔ ${trRu('Урезано для всех:')} ${esc(cut.map((id) => trRu(SECTION_NAME[id] || id)).join(', '))}` : `✅ ${trRu('Потолок не задан — как у сотрудника, который спрашивает.')}`}</p>${goto}`;
+      }
       const extra = b.id === 'assistant' ? `
           <div class="mk-label">${trRu('Как глубоко думать')}</div>
           <div class="set-bot__seg">${(ai.efforts || []).map((e) => `<label class="mk-radio"><input type="radio" name="effort" value="${esc(e)}"${b.effort === e ? ' checked' : ''}> ${esc(trRu(EFFORT_TEXT[e] || e))}</label>`).join('')}</div>
@@ -658,7 +680,7 @@ bash /opt/kokon/app/deploy/update.sh</pre>
     const AI_ERR = {
       ai_no_key: 'Ключ ANTHROPIC_API_KEY не задан.', ai_bad_key: 'Ключ ИИ не подходит.', ai_limit: 'Достигнут месячный лимит расходов.',
       ai_busy: 'ИИ перегружен — попробуйте позже.', ai_unreachable: 'Нет связи с ИИ.', ai_bad_request: 'ИИ не принял анкету.',
-      ai_too_big: 'Слишком большой запрос.', ai_refused: 'ИИ отказался отвечать.', ai_bot_off: 'Бот выключен.', ai_bot_budget: 'Бюджет бота на месяц исчерпан.'
+      ai_too_big: 'Слишком большой запрос.', ai_refused: 'ИИ отказался отвечать.', ai_bot_off: 'Бот выключен.', ai_bot_budget: 'Бюджет бота на месяц исчерпан.', ai_task_off: 'Задача закрыта роли бота («Доступы»).'
     };
     const aiErrText = (code) => trRu(AI_ERR[code] || 'Не получилось. Попробуйте ещё раз.');
 
@@ -804,7 +826,7 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         .then((r) => {
           st.kb = r;
           st.kbEdit = null;
-          const noTr = r.trError ? ` ${['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget'].includes(r.trError) ? trRu('Перевести для сайта не получилось: ИИ недоступен (нет ключа или исчерпан лимит). Впишите перевод руками или сохраните ещё раз позже.') : trRu('Перевести для сайта не получилось — сохраните ещё раз позже или впишите перевод руками.')}` : '';
+          const noTr = r.trError ? ` ${['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget', 'ai_task_off'].includes(r.trError) ? trRu('Перевести для сайта не получилось: ИИ недоступен (нет ключа или исчерпан лимит). Впишите перевод руками или сохраните ещё раз позже.') : trRu('Перевести для сайта не получилось — сохраните ещё раз позже или впишите перевод руками.')}` : '';
           st.kbMsg = { kind: r.trError ? 'error' : 'ok', text: `${trRu('Сохранено. Боты отвечают по новому тексту сразу, на сайте — в течение пары минут.')}${noTr}` };
         })
         .catch((err) => { st.kbMsg = { kind: 'error', text: errText(err) }; })

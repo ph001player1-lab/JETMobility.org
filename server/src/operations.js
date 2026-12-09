@@ -450,7 +450,7 @@ async function aiCall(fn) {
   try {
     return await fn();
   } catch (err) {
-    if (err instanceof AiError) throw Object.assign(new HttpError(['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget'].includes(err.code) ? 409 : 502, err.code), { detail: err.detail || '' });
+    if (err instanceof AiError) throw Object.assign(new HttpError(['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget', 'ai_task_off'].includes(err.code) ? 409 : 502, err.code), { detail: err.detail || '' });
     throw err;
   }
 }

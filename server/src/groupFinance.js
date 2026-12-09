@@ -127,7 +127,7 @@ async function tick() {
         blocked = null;
       } catch (err) {
         const code = err.code || 'ai_failed';
-        if (['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget'].includes(code)) { blocked = code; break; }
+        if (['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget', 'ai_task_off'].includes(code)) { blocked = code; break; }
         const attempts = (row.attempts || 0) + 1;
         q.failed.run(attempts >= MAX_ATTEMPTS ? 'error' : 'queued', code, new Date().toISOString(), row.message_id);
         console.error(`Group finance AI failed for ${row.message_id}: ${code}`);

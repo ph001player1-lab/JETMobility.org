@@ -37,7 +37,7 @@ import { currentRates } from './finance.js';
 import { notifyAdmins, alertAdminsOnce } from './serverStats.js';
 import { telegramEnabled, telegramBotUsername, tg } from './telegram/api.js';
 import { getStaffChatId } from './staff.js';
-import { activeStaff, ADMIN_ROLE, aiRoleView } from './access.js';
+import { activeStaff, ADMIN_ROLE, aiRoleView, aiRolesView, aiDocsTaskAllowed } from './access.js';
 import { discountSettingsView } from './discounts.js';
 import { checkoutTime, setCheckoutTime } from './rentRules.js';
 
@@ -502,7 +502,7 @@ export function aiBotMonth(id, now = Date.now()) {
 /**
  * Можно ли сейчас звать ИИ. Без аргумента — общее: ключ задан и общий лимит не исчерпан.
  * С задачей или ботом — этот бот: включён, есть ключ (свой или общий), общий лимит и свой бюджет не исчерпаны.
- * Коды: ai_no_key, ai_limit (общий лимит), ai_bot_off, ai_bot_budget.
+ * Коды: ai_no_key, ai_limit (общий лимит), ai_bot_off, ai_bot_budget, ai_task_off (задача закрыта ролью бота ②).
  */
 export function aiAllowed(purposeOrBot = null) {
   const bot = purposeOrBot ? aiBotSettings(purposeOrBot) : null;
@@ -512,6 +512,8 @@ export function aiAllowed(purposeOrBot = null) {
   const { limitUsd } = aiSettings();
   if (limitUsd > 0 && aiMonth().usd >= limitUsd) return { ok: false, code: 'ai_limit' };
   if (!bot) return { ok: true };
+  // Бот ②: задача закрыта его ролью («Доступы» → «📄 ИИ: распознавание»)
+  if (bot.id === 'docs' && purposeOrBot !== 'docs' && !aiDocsTaskAllowed(purposeOrBot)) return { ok: false, code: 'ai_task_off', bot: bot.id };
   if (bot.budgetUsd > 0 && aiBotMonth(bot.id).usd >= bot.budgetUsd) return { ok: false, code: 'ai_bot_budget', bot: bot.id };
   return { ok: true };
 }
@@ -707,7 +709,7 @@ export async function settingsRoute(staff, req, res) {
     services: services.map((s) => serviceView(s, today)),
     monthlyThb: monthlyThb(services),
     payments: q.payments.all(30).map(paymentView),
-    ai: { ...aiSettings(), models: AI_MODELS, keySet: Boolean(process.env.ANTHROPIC_API_KEY), month: aiMonth(), bots: aiBotsView(), aiRole: aiRoleView(),
+    ai: { ...aiSettings(), models: AI_MODELS, keySet: Boolean(process.env.ANTHROPIC_API_KEY), month: aiMonth(), bots: aiBotsView(), aiRole: aiRoleView(), aiRoles: aiRolesView(),
       efforts: ASSISTANT_EFFORTS, steps: ASSISTANT_STEPS },
     discounts: await discountSettingsView(),
     checkout: { time: checkoutTime() },

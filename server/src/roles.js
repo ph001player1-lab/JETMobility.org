@@ -10,7 +10,7 @@
  * ============================================================================
  */
 
-import { ADMIN_ROLE, DEFAULT_ROLE, adminPermissions, getRole, permissionsFromLevels } from './access.js';
+import { ADMIN_ROLE, DEFAULT_ROLE, adminPermissions, ceilPermissions, getRole, permissionsFromLevels } from './access.js';
 
 /** Код роли сотрудника: 'admin' или код роли из портала */
 export function roleOf(staff) {
@@ -25,8 +25,16 @@ export function roleNameOf(staff) {
   return role === ADMIN_ROLE ? null : getRole(role)?.name || null;
 }
 
-/** Список прав сотрудника */
+/**
+ * Список прав сотрудника. Если сотрудника «представляет» ИИ-бот (staff.aiCeiling — например,
+ * Помощник отвечает на вопрос), права ещё урезаются ролью этого бота во вкладке «Доступы»
+ */
 export function permissionsOf(staff) {
+  const list = ownPermissions(staff);
+  return staff?.aiCeiling ? ceilPermissions(list, staff.aiCeiling) : list;
+}
+
+function ownPermissions(staff) {
   const role = roleOf(staff);
   // «Игра» целиком (режим наблюдателя, журнал), «Боты» и контакты сайта — владелец и админ;
   // саму «Игру» с рабочим местом своей роли видят все (game.js, gameDesk.js)

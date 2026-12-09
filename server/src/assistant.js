@@ -379,7 +379,9 @@ function history(staff) {
 }
 
 /** Один вопрос сотрудника → ответ помощника (цикл с инструментами). image — data:image/jpeg;base64,… или null */
-async function ask(staff, { text, files = [], tab }) {
+async function ask(person, { text, files = [], tab }) {
+  // Помощник видит только то, что открыто и сотруднику, и роли «🧑‍💼 ИИ: Помощник» (потолок, «Доступы»)
+  const staff = { ...person, aiCeiling: 'assistant' };
   const ctx = { done: [], tab: /^[a-z]{2,20}$/.test(String(tab || '')) ? tab : null, image: null };
   const rows = history(staff);
   const byMsg = filesByMsg(staff.email, rows);

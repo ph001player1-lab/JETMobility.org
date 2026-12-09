@@ -523,7 +523,7 @@ async function docsRecognizeRoute(staff, req, res) {
   try {
     ai = await recognizeContractPhotos(images, staff, todayIso(), aiLang(body.lang));
   } catch (err) {
-    if (err instanceof AiError) throw Object.assign(new HttpError(['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget'].includes(err.code) ? 409 : 502, err.code), { detail: err.detail || '' });
+    if (err instanceof AiError) throw Object.assign(new HttpError(['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget', 'ai_task_off'].includes(err.code) ? 409 : 502, err.code), { detail: err.detail || '' });
     throw err;
   }
   sendJson(res, 200, { ...(await contractProposal(ai.result, images.length, aiLang(body.lang))), model: ai.model, usd: Math.round(ai.usd * 1000) / 1000 });

@@ -217,47 +217,117 @@ if (db.getSetting('access_service_section') !== '1') {
   db.setSetting('access_service_section', '1');
 }
 
-/* ------------------------------------------------------ Роль «🤖 ИИ-бот» */
+/* ------------------------------------------------------- Роли трёх ИИ-ботов */
 
 /**
- * Роль бота для клиентов (WhatsApp, Telegram). Не для людей: её нельзя дать сотруднику.
- * Только «смотрит» или «нет» и только в разделах, которые нужны боту: календарь (свободные
- * даты), парк (сколько штук свободно), прайс (цены и залоги), заявки (брони самого клиента —
- * только того, кто пишет, по его номеру или нику). Менять бот не может ничего, даже если в
- * базе окажется «меняет»: права роли — только «.view». Имён, телефонов, ников, адресов,
- * комментариев и переписок других клиентов, денег компании и госномеров бот не получает —
- * это отсекают сами функции данных для бота (aiClientData.js), а не только роль.
+ * У каждого из трёх ИИ-ботов («Настройки» → «🤖 ИИ-боты») — своя роль во вкладке «Доступы».
+ * Людям эти роли не даются и не удаляются; проверяет их сервер — бот получает только то,
+ * что открыто его роли.
+ *
+ * ① «🤖 ИИ-бот» (ai_bot) — бот для клиентов в WhatsApp и Telegram. Только «смотрит» или «нет»
+ *   и только календарь (свободные даты), парк (сколько штук свободно), прайс (цены и залоги),
+ *   заявки (брони самого клиента — только того, кто пишет, по его номеру или нику). Менять не
+ *   может ничего. Имён, телефонов, ников, адресов, комментариев и переписок других клиентов,
+ *   денег компании и госномеров бот не получает — это отсекают и сами функции данных для бота
+ *   (aiClientData.js), а не только роль.
+ * ② «📄 ИИ: распознавание» (ai_docs) — какие задачи боту разрешены (договоры по фото, операции и
+ *   чеки, фото техники, деньги в группах, переводы, разбор диалогов). Сверх того — права
+ *   сотрудника, который нажал «Распознать»: без права на операцию её не распознать.
+ * ③ «🧑‍💼 ИИ: Помощник» (ai_assistant) — потолок: Помощник видит раздел, только если он открыт и
+ *   этой роли, и роли сотрудника, который спрашивает (берётся меньшее). Закрыли Помощнику
+ *   «Финансы» — кассу через него не узнает никто, даже админ.
  */
 export const AI_ROLE = 'ai_bot';
 export const AI_SECTIONS = ['calendar', 'fleet', 'price', 'requests'];
-const AI_ROLE_NAME = '🤖 ИИ-бот';
-const AI_DEFAULT = { calendar: 'view', fleet: 'view', price: 'view', requests: 'view' };
+export const AI_DOCS_ROLE = 'ai_docs';
+export const AI_ASSISTANT_ROLE = 'ai_assistant';
+// Задачи бота ② и какие запросы к ИИ (purpose в ai_usage) к ним относятся
+export const AI_DOCS_TASKS = [
+  { id: 'contracts', purposes: ['contract_photos', 'op_client'] },
+  { id: 'ops', purposes: ['operation', 'expense'] },
+  { id: 'vehicles', purposes: ['vehicle_body'] },
+  { id: 'money', purposes: ['group_finance', 'finance_report'] },
+  { id: 'translate', purposes: ['chat_translate', 'kb_translate', 'pay_categories'] },
+  { id: 'dialogs', purposes: ['daily_report'] }
+];
+const RANK = { none: 0, view: 1, on: 1, edit: 2 };
+const maxLevels = () => Object.fromEntries(SECTIONS.map((sec) => [sec.id, sec.levels[0]]));
+const AI_ROLES = {
+  // ① бот для клиентов
+  [AI_ROLE]: { bot: 'client', name: '🤖 ИИ-бот', sections: AI_SECTIONS, levels: () => ['view', 'none'],
+    defaults: () => ({ calendar: 'view', fleet: 'view', price: 'view', requests: 'view' }) },
+  // ② распознавание и обработка: «работает» / «нет» по задачам
+  [AI_DOCS_ROLE]: { bot: 'docs', name: '📄 ИИ: распознавание', sections: AI_DOCS_TASKS.map((x) => x.id), levels: () => ['on', 'none'],
+    defaults: () => Object.fromEntries(AI_DOCS_TASKS.map((x) => [x.id, 'on'])) },
+  // ③ Помощник: потолок по всем разделам; по умолчанию — без ограничений (как у того, кто спрашивает)
+  [AI_ASSISTANT_ROLE]: { bot: 'assistant', name: '🧑‍💼 ИИ: Помощник', sections: SECTION_IDS, levels: (id) => LEVELS[id], defaults: maxLevels }
+};
+export const AI_ROLE_IDS = Object.keys(AI_ROLES);
+export const isAiRole = (id) => AI_ROLE_IDS.includes(String(id || ''));
+const aiRoleOfBot = (bot) => AI_ROLE_IDS.find((id) => AI_ROLES[id].bot === bot) || null;
 
-/** Уровни роли ИИ: только разделы бота, только «смотрит» / «нет»; остальные разделы — «нет» */
-function cleanAiPerms(input) {
+/** Уровни роли ИИ: только её разделы и допустимые уровни; «меняет» у бота ① и ② не бывает */
+function cleanAiPerms(roleId, input) {
+  const def = AI_ROLES[roleId];
+  const base = def.defaults();
   const perms = {};
-  for (const id of AI_SECTIONS) perms[id] = input?.[id] === 'none' ? 'none' : input?.[id] === 'view' || input?.[id] === 'edit' ? 'view' : AI_DEFAULT[id];
+  for (const id of def.sections) {
+    const levels = def.levels(id);
+    let level = input?.[id];
+    // Старые и чужие значения: «меняет» у бота ① — «смотрит», «смотрит» у задач ② — «работает»
+    if (roleId === AI_ROLE && level === 'edit') level = 'view';
+    if (roleId === AI_DOCS_ROLE && (level === 'view' || level === 'edit')) level = 'on';
+    perms[id] = levels.includes(level) ? level : base[id];
+  }
   return perms;
 }
 
-if (!q.role.get(AI_ROLE)) q.addRole.run(AI_ROLE, AI_ROLE_NAME, JSON.stringify(AI_DEFAULT), 90, now(), now());
+for (const id of AI_ROLE_IDS) {
+  if (!q.role.get(id)) q.addRole.run(id, AI_ROLES[id].name, JSON.stringify(AI_ROLES[id].defaults()), 90 + AI_ROLE_IDS.indexOf(id), now(), now());
+}
 
-const aiRoleRow = () => q.role.get(AI_ROLE);
-
-/** Уровни роли ИИ: { calendar: 'view' | 'none', … } */
-export function aiRolePerms() {
-  const row = aiRoleRow();
-  return cleanAiPerms(row ? JSON.parse(row.perms || '{}') : AI_DEFAULT);
+/** Уровни роли ИИ: { раздел: уровень } */
+export function aiRolePerms(roleId = AI_ROLE) {
+  if (!isAiRole(roleId)) return {};
+  const row = q.role.get(roleId);
+  return cleanAiPerms(roleId, row ? JSON.parse(row.perms || '{}') : AI_ROLES[roleId].defaults());
 }
 
 /** Может ли бот для клиентов смотреть раздел (только «смотрит»; «меняет» у бота не бывает) */
-export const aiCan = (section) => AI_SECTIONS.includes(section) && aiRolePerms()[section] === 'view';
+export const aiCan = (section) => AI_SECTIONS.includes(section) && aiRolePerms(AI_ROLE)[section] === 'view';
 
-/** Права бота как у «сотрудника» — только «раздел.view» */
+/** Права бота ① как у «сотрудника» — только «раздел.view» */
 export const aiPermissions = () => AI_SECTIONS.filter(aiCan).map((id) => `${id}.view`);
 
-/** Для «Доступов» и «Настроек» */
-export const aiRoleView = () => ({ id: AI_ROLE, name: AI_ROLE_NAME, sections: AI_SECTIONS, perms: aiRolePerms() });
+/** Разрешена ли боту ② задача запроса (purpose); неизвестная задача — разрешена (её держит выключатель бота) */
+export function aiDocsTaskAllowed(purpose) {
+  const task = AI_DOCS_TASKS.find((x) => x.purposes.includes(purpose));
+  return !task || aiRolePerms(AI_DOCS_ROLE)[task.id] === 'on';
+}
+
+/**
+ * Права сотрудника, урезанные ролью бота (потолок): «раздел.view» остаётся, только если роль бота
+ * «смотрит» или «меняет» этот раздел, «раздел.edit» — только если «меняет». Права, производные от
+ * разделов (журнал: личное, табель, админ), — вслед за своими разделами.
+ */
+export function ceilPermissions(list, bot) {
+  const roleId = aiRoleOfBot(bot);
+  if (roleId !== AI_ASSISTANT_ROLE) return list;
+  const cap = aiRolePerms(roleId);
+  const kept = list.filter((p) => {
+    const m = /^([a-z_]+)\.(view|edit)$/.exec(p);
+    if (!m || !SECTION_IDS.includes(m[1])) return true;
+    return (RANK[cap[m[1]]] || 0) >= RANK[m[2]];
+  });
+  const derived = { 'journal.private': 'clients.view', 'journal.timesheet': 'timesheet.view', 'journal.admin': 'whatsapp.edit' };
+  return kept.filter((p) => !derived[p] || kept.includes(derived[p]));
+}
+
+/** Для «Доступов» и «Настроек»: роль ① (по-старому) и все три */
+export const aiRoleView = (roleId = AI_ROLE) => ({ id: roleId, bot: AI_ROLES[roleId].bot, name: AI_ROLES[roleId].name,
+  sections: AI_ROLES[roleId].sections, levels: Object.fromEntries(AI_ROLES[roleId].sections.map((id) => [id, AI_ROLES[roleId].levels(id)])),
+  perms: aiRolePerms(roleId) });
+export const aiRolesView = () => AI_ROLE_IDS.map((id) => aiRoleView(id));
 
 /** Уровни роли по всем разделам (неизвестное и недопустимое — «нет доступа»,
  *  а где «нет доступа» не бывает — самый низкий уровень) */
@@ -273,7 +343,7 @@ function cleanPerms(input) {
 
 const parseRole = (row) => row && { id: row.id, name: row.name, perms: cleanPerms(JSON.parse(row.perms || '{}')) };
 
-export const getRole = (id) => (String(id || '') === AI_ROLE ? null : parseRole(q.role.get(String(id || ''))));
+export const getRole = (id) => (isAiRole(id) ? null : parseRole(q.role.get(String(id || ''))));
 
 /** Права из уровней: «раздел.view», «раздел.edit» и прежние названия, которые уже есть в коде */
 export function permissionsFromLevels(perms) {
@@ -378,7 +448,7 @@ function roleFromText(value) {
   const text = String(value || '').trim().toLowerCase();
   const id = ROLE_ALIASES[text] || text;
   if (id === ADMIN_ROLE || getRole(id)) return id;
-  return q.roles.all().find((r) => r.id !== AI_ROLE && r.name.toLowerCase() === text)?.id || DEFAULT_ROLE;
+  return q.roles.all().find((r) => !isAiRole(r.id) && r.name.toLowerCase() === text)?.id || DEFAULT_ROLE;
 }
 
 /** Все активные сотрудники из базы (для имён в журнале по номеру WhatsApp) */
@@ -453,14 +523,15 @@ function logChange(by, action, details) {
 
 /** Создать или изменить роль: { id?, name, perms } */
 export function saveRole(input, by) {
-  // Роль ИИ: название не меняется, только разделы бота и только «смотрит» / «нет»
-  if (input.id === AI_ROLE) {
-    const old = aiRolePerms();
-    const perms = cleanAiPerms({ ...old, ...(input.perms || {}) });
-    q.updateRole.run(AI_ROLE_NAME, JSON.stringify(perms), now(), AI_ROLE);
-    const changed = AI_SECTIONS.filter((id) => old[id] !== perms[id]).map((id) => `${id}: ${old[id]} → ${perms[id]}`);
-    logChange(by, 'role.update', { role: AI_ROLE_NAME, changed });
-    return aiRoleView();
+  // Роль ИИ-бота: название не меняется, только её разделы и допустимые уровни
+  if (isAiRole(input.id)) {
+    const def = AI_ROLES[input.id];
+    const old = aiRolePerms(input.id);
+    const perms = cleanAiPerms(input.id, { ...old, ...(input.perms || {}) });
+    q.updateRole.run(def.name, JSON.stringify(perms), now(), input.id);
+    const changed = def.sections.filter((id) => old[id] !== perms[id]).map((id) => `${id}: ${old[id]} → ${perms[id]}`);
+    logChange(by, 'role.update', { role: def.name, changed });
+    return aiRoleView(input.id);
   }
   const name = String(input.name || '').trim().slice(0, 40);
   if (!name) throw new AccessError('name_required');
@@ -480,7 +551,7 @@ export function saveRole(input, by) {
 }
 
 export function deleteRole(id, by) {
-  if (id === AI_ROLE) throw new AccessError('role_fixed');
+  if (isAiRole(id)) throw new AccessError('role_fixed');
   const role = getRole(id);
   if (!role) throw new AccessError('unknown_role');
   if (q.roleUse.get(role.id).n) throw new AccessError('role_in_use');
@@ -498,7 +569,7 @@ export function saveStaff(input, by, { isAdminEmail }) {
   // Главного админа (из настроек сервера) сотрудником не сделать — он всегда админ
   if (email && isAdminEmail(email)) throw new AccessError('is_admin');
   // «Админ» — не роль из списка, у него все права; назначает его только админ (вкладка «Доступы»)
-  const role = input.roleId === ADMIN_ROLE ? { id: ADMIN_ROLE, name: 'Админ' } : input.roleId === AI_ROLE ? null : getRole(input.roleId);
+  const role = input.roleId === ADMIN_ROLE ? { id: ADMIN_ROLE, name: 'Админ' } : isAiRole(input.roleId) ? null : getRole(input.roleId);
   if (!role) throw new AccessError('unknown_role');
   const other = email ? q.staffByEmail.get(email) : null;
   if (other && other.id !== Number(input.id)) throw new AccessError('email_taken');
@@ -616,12 +687,12 @@ function whatsappName(phone) {
 
 /** Всё для вкладки «Доступы» */
 export function accessOverview(admins, sources = []) {
-  const roleRows = q.roles.all().filter((r) => r.id !== AI_ROLE);
+  const roleRows = q.roles.all().filter((r) => !isAiRole(r.id));
   const order = new Map(roleRows.map((r, i) => [r.id, i]));
   // Порядок: по ролям (владелец, финансист, менеджер, …), внутри — по имени
   const staff = q.staff.all().map(publicStaff).map((s) => ({ ...s, waName: whatsappName(s.whatsapp) }))
     .sort((a, b) => (a.roleId === ADMIN_ROLE ? -1 : order.get(a.roleId) ?? 99) - (b.roleId === ADMIN_ROLE ? -1 : order.get(b.roleId) ?? 99) || a.name.localeCompare(b.name));
   const roles = roleRows.map(parseRole).map((r) => ({ ...r, staffCount: staff.filter((s) => s.roleId === r.id).length }));
   const log = q.lastLog.all(40).map((r) => ({ at: r.at, by: r.by, action: r.action, details: JSON.parse(r.details || '{}') }));
-  return { sections: SECTIONS, roles, staff, admins, log, sources, aiRole: aiRoleView() };
+  return { sections: SECTIONS, roles, staff, admins, log, sources, aiRole: aiRoleView(), aiRoles: aiRolesView() };
 }

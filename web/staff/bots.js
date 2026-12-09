@@ -151,7 +151,7 @@
       staffLog.email = email;
       const trBtn = (tr) => {
         const status = !st.trOn || !tr ? ''
-          : tr.error ? ` · <span class="muted">${esc(t(['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget'].includes(tr.error) ? 'bt.tr.noAi' : 'bt.tr.error'))}</span>`
+          : tr.error ? ` · <span class="muted">${esc(t(['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget', 'ai_task_off'].includes(tr.error) ? 'bt.tr.noAi' : 'bt.tr.error'))}</span>`
             : tr.pending ? ` · <span class="muted">${esc(t('bt.tr.pending'))}</span>` : '';
         return `<div class="bt-head__state"><button type="button" class="link bt-tr-toggle" data-bt-staff-tr aria-pressed="${st.trOn}">🌐 ${esc(t(st.trOn ? 'bt.tr.on' : 'bt.tr.off'))}</button>${status}</div>`;
       };
@@ -347,7 +347,7 @@
     function trState() {
       const tr = st.chat?.tr;
       const status = !st.trOn || !tr ? ''
-        : tr.error ? ` · <span class="muted">${esc(t(['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget'].includes(tr.error) ? 'bt.tr.noAi' : 'bt.tr.error'))}</span>`
+        : tr.error ? ` · <span class="muted">${esc(t(['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget', 'ai_task_off'].includes(tr.error) ? 'bt.tr.noAi' : 'bt.tr.error'))}</span>`
           : tr.pending ? ` · <span class="muted">${esc(t('bt.tr.pending'))}</span>` : '';
       return `<button type="button" class="link bt-tr-toggle" data-bt-tr aria-pressed="${st.trOn}">🌐 ${esc(t(st.trOn ? 'bt.tr.on' : 'bt.tr.off'))}</button>${status}`;
     }

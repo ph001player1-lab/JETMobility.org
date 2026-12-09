@@ -2547,5 +2547,27 @@ window.STAFF_TR.en = {
   "Месячный лимит ИИ исчерпан — сообщения ждут в очереди. Поднять лимит: «Настройки» → «🤖 ИИ-боты».": "The monthly AI limit is used up — messages wait in the queue. Raise the limit: «Settings» → «🤖 AI bots».",
   "Бот ② «Распознавание и обработка» выключен — сообщения ждут в очереди. Включить: «Настройки» → «🤖 ИИ-боты».": "Bot ② «Recognition and processing» is off — messages wait in the queue. Turn it on: «Settings» → «🤖 AI bots».",
   "Бюджет бота ② на месяц исчерпан — сообщения ждут в очереди. Поднять: «Настройки» → «🤖 ИИ-боты».": "Bot ② monthly budget is used up — messages wait in the queue. Raise it: «Settings» → «🤖 AI bots».",
-  "Разбирает бот ② «Распознавание и обработка» («🤖 ИИ-боты»): его модель, расход — в его бюджете и общем лимите, примерно 2–5 $ в месяц.": "Done by bot ② «Recognition and processing» («🤖 AI bots»): its model; spending counts in its budget and the common limit, about $2–5 a month."
+  "Разбирает бот ② «Распознавание и обработка» («🤖 ИИ-боты»): его модель, расход — в его бюджете и общем лимите, примерно 2–5 $ в месяц.": "Done by bot ② «Recognition and processing» («🤖 AI bots»): its model; spending counts in its budget and the common limit, about $2–5 a month.",
+  /* Роли ИИ-ботов ② и ③ */
+  "Роль «📄 ИИ: распознавание» во вкладке «Доступы» — какие задачи ему разрешены. Сверх того — права сотрудника, который нажал «Распознать». Сам ничего не сохраняет: поля проверяет, правит и подтверждает сотрудник.": "The «📄 AI: recognition» role in the «Access» tab — which tasks it may do. On top of that — the rights of the employee who pressed «Recognize». It saves nothing itself: the employee checks, corrects and confirms the fields.",
+  "Видит раздел, только если он открыт и роли «🧑‍💼 ИИ: Помощник» во вкладке «Доступы» (потолок), и роли сотрудника, который спрашивает: менеджер без «Финансов» кассу у Помощника не узнает.": "Sees a section only if it is open both to the «🧑‍💼 AI: Assistant» role in the «Access» tab (a ceiling) and to the role of the employee who asks: a manager without «Finance» won't learn the cash from the assistant.",
+  "📄 Договоры и документы клиентов": "📄 Contracts and client documents",
+  "＋ Операции и чеки": "＋ Operations and receipts",
+  "🛵 Фото техники": "🛵 Vehicle photos",
+  "💰 Деньги в группах и отчёт бухгалтера": "💰 Money in groups and the accountant's report",
+  "🌐 Переводы": "🌐 Translations",
+  "📊 Разбор диалогов для отчёта": "📊 Chat review for the report",
+  "Журнал": "Journal",
+  "Клиенты (контакты)": "Clients (contacts)",
+  "Табель": "Timesheet",
+  "Группа WhatsApp": "WhatsApp group",
+  "Сервер": "Server",
+  "Операции: аренда": "Operations: rental",
+  "Операции: сервис": "Operations: service",
+  "Операции: деньги": "Operations: money",
+  "Тикеты": "Tickets",
+  "Урезано для всех:": "Limited for everyone:",
+  "Потолок не задан — как у сотрудника, который спрашивает.": "No ceiling — same as the employee who asks.",
+  "Задача закрыта роли бота («Доступы»).": "The task is closed for the bot's role («Access»).",
+  "Разбор денег закрыт роли «📄 ИИ: распознавание» — сообщения ждут в очереди. Открыть: «Доступы».": "Money parsing is closed for the «📄 AI: recognition» role — messages wait in the queue. Open it: «Access»."
 };

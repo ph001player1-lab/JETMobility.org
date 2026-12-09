@@ -43,6 +43,7 @@ const s = await import('../src/itSettings.js');
 const access = await import('../src/access.js');
 const data = await import('../src/aiClientData.js');
 const { recognizeContractPhotos } = await import('../src/ai/recognize.js');
+const { can, permissionsOf } = await import('../src/roles.js');
 
 const admin = { email: 'admin@test', name: 'Админ', role: 'admin' };
 const by = admin.email;
@@ -203,4 +204,54 @@ test('распознавание договора: ФИО, паспорт и п�
   s.saveAiBot('docs', { on: true });
   delete process.env.ANTHROPIC_API_KEY_RECOGNITION;
   access.saveRole({ id: 'ai_bot', perms: { calendar: 'view', fleet: 'view', price: 'view', requests: 'view' } }, by);
+});
+
+test('роль ② «📄 ИИ: распознавание»: закрытая задача не идёт, остальные — да', () => {
+  resetBots();
+  process.env.ANTHROPIC_API_KEY = 'key-common';
+  const view = access.aiRoleView('ai_docs');
+  assert.deepEqual(view.sections, ['contracts', 'ops', 'vehicles', 'money', 'translate', 'dialogs']);
+  assert.ok(view.sections.every((id) => view.perms[id] === 'on'));
+  access.saveRole({ id: 'ai_docs', perms: { contracts: 'none', money: 'edit' } }, by);
+  assert.equal(access.aiRolePerms('ai_docs').contracts, 'none');
+  assert.equal(access.aiRolePerms('ai_docs').money, 'on');
+  assert.equal(s.aiAllowed('contract_photos').code, 'ai_task_off');
+  assert.equal(s.aiAllowed('op_client').code, 'ai_task_off');
+  assert.equal(s.aiAllowed('expense').ok, true);
+  // «Проверить ИИ» и бот целиком — не задача: работают
+  assert.equal(s.aiAllowed('ai_check').ok, true);
+  assert.equal(s.aiAllowed('docs').ok, true);
+  assert.throws(() => access.deleteRole('ai_docs', by), { code: 'role_fixed' });
+  assert.throws(() => access.saveStaff({ name: 'Тест', roleId: 'ai_docs' }, by, { isAdminEmail: () => false }), { code: 'unknown_role' });
+  access.saveRole({ id: 'ai_docs', perms: { contracts: 'on' } }, by);
+  assert.equal(s.aiAllowed('contract_photos').ok, true);
+});
+
+test('роль ③ «🧑‍💼 ИИ: Помощник» — потолок: меньшее из неё и роли того, кто спрашивает', () => {
+  const owner = { email: 'owner@test', role: 'owner' };
+  const viaAssistant = { ...owner, aiCeiling: 'assistant' };
+  // По умолчанию потолка нет — как у сотрудника
+  assert.deepEqual(permissionsOf(viaAssistant), permissionsOf(owner));
+  access.saveRole({ id: 'ai_assistant', perms: { finance: 'none', fleet: 'view', clients: 'none' } }, by);
+  assert.equal(can(owner, 'finance.view'), true);
+  assert.equal(can(viaAssistant, 'finance.view'), false);
+  assert.equal(can(viaAssistant, 'fleet.view'), true);
+  assert.equal(can(viaAssistant, 'fleet.edit'), false);
+  assert.equal(can(owner, 'fleet.edit'), true);
+  // Контакты клиентов закрыты — и производное «личное в журнале» тоже
+  assert.equal(can(owner, 'journal.private'), true);
+  assert.equal(can(viaAssistant, 'journal.private'), false);
+  // Потолок не добавляет прав: у менеджера «Финансов» нет и через Помощника не будет
+  access.saveRole({ id: 'ai_assistant', perms: { finance: 'view' } }, by);
+  assert.equal(can({ email: 'm@test', role: 'manager', aiCeiling: 'assistant' }, 'finance.view'), false);
+  // Админ через Помощника тоже упирается в потолок
+  access.saveRole({ id: 'ai_assistant', perms: { finance: 'none' } }, by);
+  assert.equal(can({ email: 'a@test', role: 'admin', aiCeiling: 'assistant' }, 'finance.view'), false);
+  assert.equal(can({ email: 'a@test', role: 'admin' }, 'finance.view'), true);
+  const overview = access.accessOverview([]);
+  assert.deepEqual(overview.aiRoles.map((r) => r.id), ['ai_bot', 'ai_docs', 'ai_assistant']);
+  assert.ok(!overview.roles.some((r) => r.id.startsWith('ai_')));
+  // вернуть без потолка
+  access.saveRole({ id: 'ai_assistant', perms: { finance: 'view', fleet: 'edit', clients: 'view' } }, by);
+  assert.deepEqual(permissionsOf(viaAssistant), permissionsOf(owner));
 });

@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  const LEVEL_ICON = { edit: '✏️', view: '👁', none: '—' };
+  const LEVEL_ICON = { edit: '✏️', view: '👁', none: '—', on: '✅' };
 
   function create(ctx) {
     const { api, t, esc } = ctx;
@@ -218,26 +218,51 @@
         </div>`;
     }
 
-    /* ------------------------------------------------- Роль «🤖 ИИ-бот» */
+    /* --------------------------------------------- Роли трёх ИИ-ботов */
 
-    /** Роль бота для клиентов: только разделы бота, только «смотрит» / «нет»; людям не даётся */
-    function renderAiRole() {
-      const ai = st.data.aiRole;
-      if (!ai) return '';
-      const rows = ai.sections.map((id) => {
-        const on = ai.perms[id] === 'view';
-        return `<li class="ac-ai__row">
-          <div><b>${esc(t(`ac.ai.s.${id}`))}</b>${on ? '' : `<div class="muted jr-small">${esc(t(`ac.ai.off.${id}`))}</div>`}</div>
-          <div class="ac-seg" role="group" aria-label="${esc(t(`ac.ai.s.${id}`))}">
-            ${['view', 'none'].map((l) => `<button type="button" class="ac-seg__btn ac-seg__btn--${l}" data-ac-ai="${esc(id)}" data-ac-level="${l}" aria-pressed="${ai.perms[id] === l}">${LEVEL_ICON[l]} ${esc(t(`ac.l.${l}`))}</button>`).join('')}
+    /** Строка раздела или задачи роли ИИ: название, подсказка, кнопки уровней */
+    function aiRow(role, id, label, hint) {
+      const levels = role.levels[id] || ['view', 'none'];
+      return `<li class="ac-ai__row">
+          <div><b>${esc(label)}</b>${hint ? `<div class="muted jr-small">${esc(hint)}</div>` : ''}</div>
+          <div class="ac-seg" role="group" aria-label="${esc(label)}">
+            ${levels.map((l) => `<button type="button" class="ac-seg__btn ac-seg__btn--${l}" data-ac-ai-role="${esc(role.id)}" data-ac-ai="${esc(id)}" data-ac-level="${l}" aria-pressed="${role.perms[id] === l}">${LEVEL_ICON[l]} ${esc(t(`ac.l.${l}`))}</button>`).join('')}
           </div></li>`;
-      }).join('');
+    }
+
+    /**
+     * ① бот для клиентов — разделы, только «смотрит» / «нет»; ② распознавание — задачи «работает» / «нет»;
+     * ③ Помощник — потолок по всем разделам (меньшее из этой роли и роли того, кто спрашивает).
+     * Людям эти роли не даются и не удаляются
+     */
+    function renderAiRoles() {
+      const roles = st.data.aiRoles || (st.data.aiRole ? [st.data.aiRole] : []);
+      if (!roles.length) return '';
+      const card = (role) => {
+        if (role.id === 'ai_bot') {
+          const rows = role.sections.map((id) => aiRow(role, id, t(`ac.ai.s.${id}`), role.perms[id] === 'view' ? '' : t(`ac.ai.off.${id}`))).join('');
+          return `<div class="ac-ai__card" data-ac-ai-card="${esc(role.id)}"><h4><span class="ac-ai__num">1</span> ${esc(t('ac.ai.title'))}</h4>
+            <p class="muted jr-small">${esc(t('ac.ai.note'))}</p><ul class="ac-ai__list">${rows}</ul>
+            <p class="muted jr-small">${esc(t('ac.ai.never'))}</p></div>`;
+        }
+        if (role.id === 'ai_docs') {
+          const rows = role.sections.map((id) => aiRow(role, id, t(`ac.ai2.t.${id}`), '')).join('');
+          return `<div class="ac-ai__card" data-ac-ai-card="${esc(role.id)}"><h4><span class="ac-ai__num">2</span> ${esc(t('ac.ai2.title'))}</h4>
+            <p class="muted jr-small">${esc(t('ac.ai2.note'))}</p><ul class="ac-ai__list">${rows}</ul></div>`;
+        }
+        const top = (id) => (role.levels[id] || [])[0];
+        const cut = role.sections.filter((id) => role.perms[id] !== top(id));
+        const rows = role.sections.map((id) => aiRow(role, id, t(`ac.s.${id}`), '')).join('');
+        return `<div class="ac-ai__card" data-ac-ai-card="${esc(role.id)}"><h4><span class="ac-ai__num">3</span> ${esc(t('ac.ai3.title'))}</h4>
+          <p class="muted jr-small">${esc(t('ac.ai3.note'))}</p>
+          <p class="jr-small">${cut.length ? `⛔ ${esc(t('ac.ai3.cut', { list: cut.map((id) => t(`ac.s.${id}`)).join(', ') }))}` : `✅ ${esc(t('ac.ai3.free'))}`}</p>
+          <details class="ac-ai__more"${st.aiOpen ? ' open' : ''} data-ac-ai-more><summary>${esc(t('ac.ai3.edit'))}</summary><ul class="ac-ai__list">${rows}</ul></details></div>`;
+      };
       return `
         <section class="card ac-sec ac-ai">
-          <h3>${esc(t('ac.ai.title'))}</h3>
-          <p class="muted jr-small">${esc(t('ac.ai.note'))}</p>
-          <ul class="ac-ai__list">${rows}</ul>
-          <p class="muted jr-small">${esc(t('ac.ai.never'))}</p>
+          <h3>${esc(t('ac.ai.rolesTitle'))}</h3>
+          <p class="muted jr-small">${esc(t('ac.ai.rolesNote'))}</p>
+          <div class="ac-ai__grid">${roles.map(card).join('')}</div>
           <p class="jr-small"><button type="button" class="link" data-goto="settings">⚙️ ${esc(t('ac.ai.toSettings'))} →</button></p>
         </section>`;
     }
@@ -265,7 +290,7 @@
           ${st.note ? `<p class="md-status is-${st.note.kind} ac-note" role="status">${esc(st.note.text)}</p>` : ''}
           ${renderStaff()}
           ${renderRoles()}
-          ${renderAiRole()}
+          ${renderAiRoles()}
           <section class="card ac-sec">
             <h3>${esc(t('ac.log.title'))}</h3>
             ${st.data.log.length ? `<ul class="ac-log">${st.data.log.map(logLine).join('')}</ul>` : `<p class="muted">${esc(t('ac.log.none'))}</p>`}
@@ -298,10 +323,11 @@
       const el = event.target;
       if (!el.closest('.ac')) return false;
       if (el.closest('[data-ac-add]')) { st.editing = 'new'; ctx.rerender(); return true; }
-      // Роль «🤖 ИИ-бот»: раздел — «смотрит» или «нет»
+      // Роли ИИ-ботов: раздел или задача — уровень
       const aiBtn = el.closest('[data-ac-ai]');
       if (aiBtn) {
-        const ai = st.data.aiRole;
+        const ai = (st.data.aiRoles || [st.data.aiRole]).find((r) => r?.id === aiBtn.dataset.acAiRole);
+        if (ai?.id === 'ai_assistant') st.aiOpen = true;
         if (ai && ai.perms[aiBtn.dataset.acAi] !== aiBtn.dataset.acLevel) call('/access/role', { id: ai.id, perms: { ...ai.perms, [aiBtn.dataset.acAi]: aiBtn.dataset.acLevel } });
         return true;
       }

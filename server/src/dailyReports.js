@@ -459,7 +459,7 @@ export function formatSales(win, data, full = true) {
 
 export function formatAi(ai) {
   if (!ai || ai.off) return [g('rep.ai.off')];
-  if (ai.error) return [g('rep.ai.failed', { why: g({ ai_no_key: 'rep.ai.noKey', ai_limit: 'rep.ai.limit', ai_bot_off: 'rep.ai.botOff', ai_bot_budget: 'rep.ai.botBudget' }[ai.error] || 'rep.ai.error') })];
+  if (ai.error) return [g('rep.ai.failed', { why: g({ ai_no_key: 'rep.ai.noKey', ai_limit: 'rep.ai.limit', ai_bot_off: 'rep.ai.botOff', ai_bot_budget: 'rep.ai.botBudget', ai_task_off: 'rep.ai.taskOff' }[ai.error] || 'rep.ai.error') })];
   if (!ai.total) return [g('rep.ai.none')];
   const parts = ['request', 'left', 'talking', 'other'].filter((k) => ai.counts[k]).map((k) => g(`rep.ai.${k}`, { n: ai.counts[k] }));
   const lines = [g('rep.ai.title', { n: ai.total, parts: parts.join(' · ') })];
