@@ -150,7 +150,7 @@ export async function botsChat(staff, req, res, url) {
   const { chat, request } = resolveChat(staff, { key: url.searchParams.get('key'), request: url.searchParams.get('request') });
   if (!chat) {
     // Заявка с сайта или клиент ещё не писал боту — переписки нет
-    return sendJson(res, 200, { chat: null, messages: [], requests: [], canWrite: false, reason: request ? (request.channel === 'site' ? 'site' : 'no_chat') : 'not_found' });
+    return sendJson(res, 200, { chat: null, messages: [], requests: [], canWrite: false, client: request?.client_name || '', reason: request ? (request.channel === 'site' ? 'site' : 'no_chat') : 'not_found' });
   }
   const contacts = can(staff, 'clients.view');
   const messages = messagesOf(chat.chat_key, 300, viewerOf(staff));

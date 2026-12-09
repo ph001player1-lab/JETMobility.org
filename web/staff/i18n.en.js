@@ -903,7 +903,7 @@ window.STAFF_I18N.en = {
   "bt.toBot": "Return to the bot",
   "bt.take": "Take the chat",
   "bt.cantWrite": "You can't write right now: the bot is not connected.",
-  "bt.noChat": "No chat for this request: the client did not write to the bot (e.g. a request from the website).",
+  "bt.noChat": "No chat yet: the client has not written to the company number or the Telegram bot (e.g. a request from the website). As soon as they write, the chat appears here.",
   "bt.photo": "Attach a photo",
   "bt.holdToTalk": "Type or hold 🎙 and speak",
   "bt.typeHere": "Message to the client",

@@ -72,7 +72,7 @@
 
     /* ---------------------------------------------------------- Доска */
 
-    function card(r) {
+    function card(r, canWork) {
       const what = r.kind === 'question' ? `💬 ${t('req.questionLine')}` : [r.deal?.booking?.vehicle || String(r.model || '').replace(/\s*\(.*$/, ''), r.dateFrom ? `${dm(r.deal?.booking?.from || r.dateFrom)}–${dm(r.deal?.booking?.to || r.dateTo)}` : ''].filter(Boolean).join(' · ');
       const waitMin = r.stage === 'new' ? Math.floor((Date.now() - Date.parse(r.createdAt)) / 60000) : null;
       const wait = waitMin === null ? '' : waitMin >= 60 ? t('rq.hours', { n: Math.floor(waitMin / 60) }) : t('rq.minutes', { n: waitMin });
@@ -83,11 +83,20 @@
           ${r.handoverTime ? `<div class="rqc__by muted">${r.handover === 'delivery' ? '🚚' : r.handover === 'pickup' ? '🏢' : '🕒'} ${esc(r.handoverTime)}</div>` : ''}
           ${r.takenBy ? `<div class="rqc__by muted">👤 ${esc(r.takenBy)}</div>` : ''}
           ${r.deal?.lost ? `<div class="rqc__by muted">✖ ${esc(t(`rq.lost.${r.deal.lost.reason}`))}</div>` : ''}
-          <div class="rqc__foot">${chatButton(r, { cls: 'btn btn--small rqc__chat' })}</div>
+          ${cardFoot(r, canWork)}
         </article>`;
     }
 
-    function board(list, tasks = []) {
+    /** Низ карточки на доске: следующий шаг этапа + «Переписка» (клиент ждёт ответа — «Ответить» первой) */
+    function cardFoot(r, canWork) {
+      const wait = Boolean(r.waitingSince) && OPEN_STAGES.includes(r.stage);
+      // Следующий шаг — вперёд по этапам; «Отказ» сюда не ставим (он в заявке)
+      const next = stageActs(r, canWork, !wait).find((b) => !b.includes('data-rq-lose')) || '';
+      const chat = chatButton(r, { cls: 'btn btn--small rqc__chat' });
+      return `<div class="rqc__foot${next ? ' rqc__foot--two' : ''}">${wait ? chat + next : next + chat}</div>`;
+    }
+
+    function board(list, tasks = [], { canWork = false } = {}) {
       const old = (r) => ['done', 'lost'].includes(r.stage) && Date.now() - Date.parse(r.deal?.stageAt || r.createdAt) > OLD_MS;
       const oldTask = (x) => ['done', 'lost'].includes(x.stage) && Date.now() - Date.parse(x.stageAt || x.createdAt) > OLD_MS;
       let hidden = 0;
@@ -100,7 +109,7 @@
           own = own.filter((x) => !oldTask(x));
           hidden += before - items.length - own.length;
         }
-        const html = [...own.map(taskMini), ...items.map(card)].join('');
+        const html = [...own.map(taskMini), ...items.map((r) => card(r, canWork))].join('');
         return `<section class="rqb__col rqb__col--${s}" data-rq-col="${s}">
             <h3 class="rqb__head">${esc(stageName(s))} <span class="muted">${items.length + own.length}</span></h3>
             <div class="rqb__cards">${html || `<p class="muted rqb__empty">—</p>`}</div>
@@ -162,45 +171,41 @@
       return '';
     }
 
-    /** 2–3 кнопки на карточке — те же действия, что в заявке (с теми же подтверждениями) */
     /**
-     * «Переписка» одним нажатием (телефон и доска): есть переписка в портале — окно переписки
-     * (ответ уходит с номера компании); нет её (старая заявка, клиент не писал боту) — WhatsApp или
-     * Telegram клиента, если контакт виден; нет и их — то же окно с объяснением, почему переписки нет.
+     * «Переписка» одним нажатием (телефон и доска) — всегда окно переписки в портале (ответ уходит
+     * с номера компании), без перехода в WhatsApp или Telegram. Переписки нет (клиент не писал
+     * на номер компании или боту) — то же окно с объяснением.
      */
-    function chatButton(r, { cls = 'btn btn--small', primary = false, short = false } = {}) {
-      const c = `${cls}${primary ? ' btn--primary' : ''}`;
-      const phone = String(r.clientPhone || '').replace(/\D/g, '');
-      const user = String(r.clientUsername || '').trim().replace(/^@/, '');
-      const nick = /^\w{3,32}$/.test(user) ? user : '';
-      const label = (icon, text) => (short ? icon : `${icon} ${text}`);
-      const title = esc(t('req.chat'));
-      if (!r.hasChat && phone) return `<a class="${c}" href="https://wa.me/${phone}" target="_blank" rel="noopener" title="WhatsApp">${esc(label('💬', 'WhatsApp'))}</a>`;
-      if (!r.hasChat && nick) return `<a class="${c}" href="https://t.me/${nick}" target="_blank" rel="noopener" title="Telegram">${esc(label('✈️', 'Telegram'))}</a>`;
+    function chatButton(r, { cls = 'btn btn--small', primary = false } = {}) {
       const wait = Boolean(r.waitingSince) && OPEN_STAGES.includes(r.stage);
-      return `<button type="button" class="${c}${wait ? ' is-wait' : ''}" data-req-chat="${r.id}" title="${title}">${esc(label('💬', t(wait ? 'rq.m.answer' : 'req.chat')))}</button>`;
+      return `<button type="button" class="${cls}${primary ? ' btn--primary' : ''}${wait ? ' is-wait' : ''}" data-req-chat="${r.id}" title="${esc(t('req.chat'))}">💬 ${esc(t(wait ? 'rq.m.answer' : 'req.chat'))}</button>`;
     }
 
-    /** Кнопки на карточке: до двух действий этапа (те же, что в заявке) + «Переписка» всегда; клиент ждёт ответа — «Ответить» первой */
-    function quick(r, canWork) {
+    /** Действия этапа для быстрых кнопок — те же, что в заявке (с теми же подтверждениями); первым — следующий шаг */
+    function stageActs(r, canWork, primary) {
       const a = r.actions || {};
       const acts = [];
-      const btn = (attr, text, primary = false) => `<button type="button" class="btn btn--small${primary ? ' btn--primary' : ''}" ${attr}>${esc(text)}</button>`;
+      const btn = (attr, text, main = false) => `<button type="button" class="btn btn--small${main && primary ? ' btn--primary' : ''}" ${attr}>${esc(text)}</button>`;
       const model = String(r.model || '').replace(/\s*\(.*$/, '').trim();
-      const wait = Boolean(r.waitingSince) && OPEN_STAGES.includes(r.stage);
       if (r.stage === 'new') {
-        if (canWork && r.status === 'new') acts.push(btn(`data-req-take="${r.id}"`, `✋ ${t('rq.q.take')}`, !wait));
+        if (canWork && r.status === 'new') acts.push(btn(`data-req-take="${r.id}"`, `✋ ${t('rq.q.take')}`, true));
       } else if (r.stage === 'work') {
-        if (a.book) acts.push(btn(model && r.dateFrom ? `data-rq-book="${r.id}"` : `data-rq-book-other="${r.id}"`, `🚗 ${t('rq.q.book')}`, !wait));
+        if (a.book) acts.push(btn(model && r.dateFrom ? `data-rq-book="${r.id}"` : `data-rq-book-other="${r.id}"`, `🚗 ${t('rq.q.book')}`, true));
         if (a.lose) acts.push(btn(`data-rq-lose="${r.id}"`, `✖ ${t('rq.lose')}`));
       } else if (r.stage === 'booked' || r.stage === 'confirmed') {
-        if (a.issue) acts.push(btn(`data-rq-issue="${r.id}"`, `🔑 ${t('rq.q.issue')}`, !wait));
+        if (a.issue) acts.push(btn(`data-rq-issue="${r.id}"`, `🔑 ${t('rq.q.issue')}`, true));
         if (a.confirm && !r.deal?.confirmed) acts.push(btn(`data-rq-confirm="${r.id}"`, `✅ ${t('rq.q.confirm')}`));
         if (a.lose) acts.push(btn(`data-rq-lose="${r.id}"`, `✖ ${t('rq.lose')}`));
       } else if (r.stage === 'lost' && a.reopen) {
         acts.push(btn(`data-rq-reopen="${r.id}"`, `↩ ${t('rq.reopen')}`));
       }
-      const two = acts.slice(0, 2);
+      return acts;
+    }
+
+    /** Кнопки на карточке (телефон): до двух действий этапа + «Переписка» всегда; клиент ждёт ответа — «Ответить» первой */
+    function quick(r, canWork) {
+      const wait = Boolean(r.waitingSince) && OPEN_STAGES.includes(r.stage);
+      const two = stageActs(r, canWork, !wait).slice(0, 2);
       const chat = chatButton(r, { primary: wait || (!two.length && OPEN_STAGES.includes(r.stage)) });
       const list = wait ? [chat, ...two] : [...two, chat];
       return `<div class="mcrm-c__btns">${list.join('')}</div>`;

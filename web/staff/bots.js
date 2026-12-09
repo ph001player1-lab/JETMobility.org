@@ -354,6 +354,11 @@
 
     function chatHead() {
       const d = st.chat;
+      // Переписки нет (клиент не писал на номер компании или боту) — заявка, имя и «закрыть»
+      if (d && !d.chat && st.chatOpen?.request) {
+        return `<div class="sheet__head bt-head"><div><div class="muted">#${esc(st.chatOpen.request)}</div><h2>${esc(d.client || '—')}</h2></div>
+          <div class="bt-head__btns"><button type="button" class="icon-btn icon-btn--plain" data-bt-close aria-label="${esc(t('bt.close'))}">×</button></div></div>`;
+      }
       if (!d?.chat) return '';
       const c = d.chat;
       const held = c.heldBy;

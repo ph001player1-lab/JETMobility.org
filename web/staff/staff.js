@@ -2869,7 +2869,7 @@
     if (board) {
       return `<div class="chips rq-bar">${views}${mine}${types ? `<span class="rq-bar__sep"></span>${types}` : ''}</div>${newTask}${flash}
         ${state.reqMsg ? `<p class="md-status is-error" role="status">${esc(state.reqMsg)}</p>` : ''}
-        ${reqcrm.board(shown, tasks)}`;
+        ${reqcrm.board(shown, tasks, { canWork: state.canWorkRequests })}`;
     }
     // Список: сначала открытые внутренние (просроченные — первыми), потом клиентские
     const open = tasks.filter((x) => x.stage === 'new' || x.stage === 'work').sort((a, b) => Number(reqcrm.overdue(b)) - Number(reqcrm.overdue(a)) || (a.due || '9').localeCompare(b.due || '9'));
@@ -2937,7 +2937,8 @@
    */
   function reqWorkBlock(r) {
     // «Переписка»: что клиент писал боту и менеджеру; ответить клиенту прямо отсюда
-    const chatBtn = r.hasChat ? `<button type="button" class="btn btn--small" data-req-chat="${r.id}">🗨 ${esc(t('req.chat'))}</button>` : '';
+    // Всегда окно переписки в портале; переписки ещё нет (клиент не писал) — окно объяснит
+    const chatBtn = `<button type="button" class="btn btn--small" data-req-chat="${r.id}">🗨 ${esc(t('req.chat'))}</button>`;
     if (!state.canWorkRequests || r.archived) return `${directLine(r)}${reqNotes(r)}${chatBtn ? `<div class="req__actions req__work">${chatBtn}</div>` : ''}`;
     const btns = [];
     if (r.status === 'new') {
