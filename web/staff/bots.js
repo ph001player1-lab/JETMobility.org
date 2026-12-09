@@ -296,7 +296,7 @@
         dlg.id = 'bt-dialog';
         dlg.className = 'sheet bt-sheet';
         document.body.append(dlg);
-        dlg.addEventListener('close', () => { st.chatOpen = null; st.chat = null; st.image = null; clearTimeout(st.chatTimer); });
+        dlg.addEventListener('close', () => { st.chatOpen = null; st.chat = null; st.image = null; clearTimeout(st.chatTimer); waitingChanged(); });
         dlg.addEventListener('click', onDialogClick);
         dlg.addEventListener('submit', onDialogSubmit);
         dlg.addEventListener('change', onDialogChange);
@@ -525,6 +525,8 @@
           if (r.took) st.chatMsg = { kind: 'ok', text: t('bt.tookOnReply', { id: r.took }) };
         }
         if (r.took && ctx.requestsChanged) ctx.requestsChanged();
+        // Ответили клиенту — он больше не ждёт: число на вкладке браузера и 🔔 — сразу
+        waitingChanged();
         if (st.image === image) st.image = null;
         st.pending = null;
         st.sending = false;
@@ -613,10 +615,14 @@
       paintChat({ bar: true });
     }
 
+    /** «Ждут ответа» поменялось — пересчитать число на вкладке браузера и 🔔 (не ждать 30 секунд) */
+    const waitingChanged = () => { if (ctx.attentionChanged) ctx.attentionChanged(); };
+
     async function hold(take) {
       try {
         const r = await api(`/bots/chat/${take ? 'take' : 'release'}`, { body: chatTarget() });
         st.chat = { ...st.chat, chat: r.chat };
+        waitingChanged();
       } catch { st.chatMsg = { kind: 'error', text: t('bt.failed') }; }
       paintChat();
     }

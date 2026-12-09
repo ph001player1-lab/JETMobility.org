@@ -666,6 +666,8 @@
       state.offline = false;
       showDataError(fleet.error ? t('app.syncProblem', { error: fleet.error }) : '');
       render({ background: true });
+      // Заявки поменялись (взяли, вернули, передали…) — число на вкладке браузера и 🔔 тоже, сразу
+      loadAttention();
       if (state.tab === 'service' || isMechanic()) service.load();
     } catch (err) {
       if (err.status === 401) return showLogin('email', err.code === 'no_access' ? ERRORS.no_access : '');
@@ -1641,6 +1643,8 @@
     openRequests: () => setTab('requests'),
     // Заявку взяли себе из переписки — обновить список заявок
     requestsChanged: () => { loadData(); },
+    // Ответили клиенту, взяли или вернули разговор — число на вкладке браузера сразу
+    attentionChanged: () => { loadAttention(); },
     rerender: () => {
       if (state.tab !== 'bots') return;
       const view = $('#view');
