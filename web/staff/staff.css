@@ -3456,3 +3456,8 @@ body.gm-incity .as-dockbar { display: none; }
 .mcrm-calm { margin: 4px 2px 10px; padding: 10px 12px; border-radius: 12px; background: var(--free-bg); color: var(--free); font-weight: 600; }
 .mcrm-empty { margin: 8px 2px; }
 .mcrm-c:focus-visible, .mcrm-row:focus-visible, .mcrm-t:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+/* «Переписка» одним нажатием на карточке доски «Заявок» */
+.rqc__foot { margin-top: 6px; }
+.rqc__chat { width: 100%; min-height: 32px; }
+.rqc__chat.is-wait, .mcrm-c__btns .btn.is-wait:not(.btn--primary) { border-color: var(--rent); background: var(--rent-bg); color: var(--rent); }

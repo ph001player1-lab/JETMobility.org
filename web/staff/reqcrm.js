@@ -83,6 +83,7 @@
           ${r.handoverTime ? `<div class="rqc__by muted">${r.handover === 'delivery' ? '🚚' : r.handover === 'pickup' ? '🏢' : '🕒'} ${esc(r.handoverTime)}</div>` : ''}
           ${r.takenBy ? `<div class="rqc__by muted">👤 ${esc(r.takenBy)}</div>` : ''}
           ${r.deal?.lost ? `<div class="rqc__by muted">✖ ${esc(t(`rq.lost.${r.deal.lost.reason}`))}</div>` : ''}
+          <div class="rqc__foot">${chatButton(r, { cls: 'btn btn--small rqc__chat' })}</div>
         </article>`;
     }
 
@@ -162,32 +163,47 @@
     }
 
     /** 2–3 кнопки на карточке — те же действия, что в заявке (с теми же подтверждениями) */
+    /**
+     * «Переписка» одним нажатием (телефон и доска): есть переписка в портале — окно переписки
+     * (ответ уходит с номера компании); нет её (старая заявка, клиент не писал боту) — WhatsApp или
+     * Telegram клиента, если контакт виден; нет и их — то же окно с объяснением, почему переписки нет.
+     */
+    function chatButton(r, { cls = 'btn btn--small', primary = false, short = false } = {}) {
+      const c = `${cls}${primary ? ' btn--primary' : ''}`;
+      const phone = String(r.clientPhone || '').replace(/\D/g, '');
+      const user = String(r.clientUsername || '').trim().replace(/^@/, '');
+      const nick = /^\w{3,32}$/.test(user) ? user : '';
+      const label = (icon, text) => (short ? icon : `${icon} ${text}`);
+      const title = esc(t('req.chat'));
+      if (!r.hasChat && phone) return `<a class="${c}" href="https://wa.me/${phone}" target="_blank" rel="noopener" title="WhatsApp">${esc(label('💬', 'WhatsApp'))}</a>`;
+      if (!r.hasChat && nick) return `<a class="${c}" href="https://t.me/${nick}" target="_blank" rel="noopener" title="Telegram">${esc(label('✈️', 'Telegram'))}</a>`;
+      const wait = Boolean(r.waitingSince) && OPEN_STAGES.includes(r.stage);
+      return `<button type="button" class="${c}${wait ? ' is-wait' : ''}" data-req-chat="${r.id}" title="${title}">${esc(label('💬', t(wait ? 'rq.m.answer' : 'req.chat')))}</button>`;
+    }
+
+    /** Кнопки на карточке: до двух действий этапа (те же, что в заявке) + «Переписка» всегда; клиент ждёт ответа — «Ответить» первой */
     function quick(r, canWork) {
       const a = r.actions || {};
-      const out = [];
+      const acts = [];
       const btn = (attr, text, primary = false) => `<button type="button" class="btn btn--small${primary ? ' btn--primary' : ''}" ${attr}>${esc(text)}</button>`;
-      const chat = (primary = false) => (r.hasChat ? btn(`data-req-chat="${r.id}"`, `💬 ${t(r.waitingSince ? 'rq.m.answer' : 'req.chat')}`, primary) : '');
       const model = String(r.model || '').replace(/\s*\(.*$/, '').trim();
+      const wait = Boolean(r.waitingSince) && OPEN_STAGES.includes(r.stage);
       if (r.stage === 'new') {
-        if (canWork && r.status === 'new') out.push(btn(`data-req-take="${r.id}"`, `✋ ${t('rq.q.take')}`, true));
-        out.push(chat(!(canWork && r.status === 'new')));
+        if (canWork && r.status === 'new') acts.push(btn(`data-req-take="${r.id}"`, `✋ ${t('rq.q.take')}`, !wait));
       } else if (r.stage === 'work') {
-        out.push(chat(Boolean(r.waitingSince)));
-        if (a.book) out.push(btn(model && r.dateFrom ? `data-rq-book="${r.id}"` : `data-rq-book-other="${r.id}"`, `🚗 ${t('rq.q.book')}`, !r.waitingSince));
-        if (a.lose) out.push(btn(`data-rq-lose="${r.id}"`, `✖ ${t('rq.lose')}`));
+        if (a.book) acts.push(btn(model && r.dateFrom ? `data-rq-book="${r.id}"` : `data-rq-book-other="${r.id}"`, `🚗 ${t('rq.q.book')}`, !wait));
+        if (a.lose) acts.push(btn(`data-rq-lose="${r.id}"`, `✖ ${t('rq.lose')}`));
       } else if (r.stage === 'booked' || r.stage === 'confirmed') {
-        if (r.waitingSince) out.push(chat(true));
-        if (a.issue) out.push(btn(`data-rq-issue="${r.id}"`, `🔑 ${t('rq.q.issue')}`, !r.waitingSince));
-        if (a.confirm && !r.deal?.confirmed) out.push(btn(`data-rq-confirm="${r.id}"`, `✅ ${t('rq.q.confirm')}`));
-        if (a.lose) out.push(btn(`data-rq-lose="${r.id}"`, `✖ ${t('rq.lose')}`));
-        if (!r.waitingSince && out.length < 3) out.push(chat());
-      } else if (r.stage === 'rent') {
-        out.push(chat(Boolean(r.waitingSince)));
+        if (a.issue) acts.push(btn(`data-rq-issue="${r.id}"`, `🔑 ${t('rq.q.issue')}`, !wait));
+        if (a.confirm && !r.deal?.confirmed) acts.push(btn(`data-rq-confirm="${r.id}"`, `✅ ${t('rq.q.confirm')}`));
+        if (a.lose) acts.push(btn(`data-rq-lose="${r.id}"`, `✖ ${t('rq.lose')}`));
       } else if (r.stage === 'lost' && a.reopen) {
-        out.push(btn(`data-rq-reopen="${r.id}"`, `↩ ${t('rq.reopen')}`));
+        acts.push(btn(`data-rq-reopen="${r.id}"`, `↩ ${t('rq.reopen')}`));
       }
-      const list = out.filter(Boolean).slice(0, 3);
-      return list.length ? `<div class="mcrm-c__btns">${list.join('')}</div>` : '';
+      const two = acts.slice(0, 2);
+      const chat = chatButton(r, { primary: wait || (!two.length && OPEN_STAGES.includes(r.stage)) });
+      const list = wait ? [chat, ...two] : [...two, chat];
+      return `<div class="mcrm-c__btns">${list.join('')}</div>`;
     }
 
     const whatOf = (r) => (r.kind === 'question' ? `💬 ${t('req.questionLine')}` : [r.deal?.booking?.vehicle || String(r.model || '').replace(/\s*\(.*$/, ''), r.dateFrom ? `${dm(r.deal?.booking?.from || r.dateFrom)}–${dm(r.deal?.booking?.to || r.dateTo)}` : ''].filter(Boolean).join(' · '));
