@@ -35,6 +35,7 @@ import { formatStaffRequest, formatShortDate, escapeHtml } from './format.js';
 import { t, normalizeLanguage } from './i18n.js';
 import { g } from './groupTexts.js';
 import { logClientIn, logOut, heldBy, waKey, noteTranscript, attachImageLater } from './botChats.js';
+import { guardIntake, guardStops } from './botGuard.js';
 import { sttConfigured, transcribe } from './stt.js';
 import { staffPhones } from './staffUsers.js';
 import { observerGroup, observerFinanceGroup } from './journal/observer.js';
@@ -346,8 +347,9 @@ function inChat(key, task) {
 function receiveClient(c, body) {
   const text = String(body.text || '').trim();
   const answer = (bodies) => inChat(c.key, () => {
-    // Пока клиент писал, разговор взял менеджер из портала — бот молчит (сообщения уже в портале)
-    if (heldBy(c.key)) return undefined;
+    // Пока клиент писал, разговор взял менеджер из портала — бот молчит (сообщения уже в портале);
+    // или охранник остановил бота в этом диалоге
+    if (heldBy(c.key) || guardStops(c.key)) return undefined;
     return handleClient(c, bodies.length === 1 ? bodies[0] : { ...bodies[bodies.length - 1], text: bodies.map((b) => String(b.text || '').trim()).join('\n') });
   });
   if (text && !body.media && !isCommandText(text) && !/\[ref:/i.test(text)) {
@@ -518,6 +520,11 @@ async function threadReply(c, ui, chat, thread, body) {
   } finally {
     ui.send = send;
     ui.choices = choices;
+  }
+  // 🛡 Охранник остановил бота — клиенту только нейтральная фраза, в группу ничего
+  if (ai?.guarded) {
+    for (const m of held) await send(m.text);
+    return undefined;
   }
   if (!ai || !held.length) return statusReply(c, ui, thread, body);
 
@@ -775,7 +782,13 @@ export async function handleWabotInternal(req, res, url) {
         });
         return undefined;
       }
-      if (c) receiveClient(c, body);
+      if (c) {
+        // 🛡 Охранник: робот, попытка взломать бота или выведать чужие данные — бот молчит, решает админ
+        // (не сработал — решение готово сразу, и порядок сообщений тот же, что без охранника)
+        guardIntake(c.key, { text: body.media ? '' : String(body.text || '').trim(), reply: (msg) => wabotSend(c.jid, msg) })
+          .then((stop) => { if (!stop) receiveClient(c, body); })
+          .catch((err) => { console.error(`WhatsApp bot: guard failed for ${c.key}:`, err.message); receiveClient(c, body); });
+      }
       return undefined;
     }
     return sendJson(res, 400, { error: 'bad_kind' });

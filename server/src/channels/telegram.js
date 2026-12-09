@@ -12,6 +12,7 @@ import { collectBurst, flushBurst } from '../burst.js';
 import { inChatOrder } from '../chatQueue.js';
 import { logClientIn, logOut, heldBy, noteTranscript, attachImageLater } from '../botChats.js';
 import { clientWaits } from '../leadRoute.js';
+import { guardIntake, guardStops } from '../botGuard.js';
 import { g } from '../groupTexts.js';
 
 function telegramUi(chatId, query = null) {
@@ -151,12 +152,14 @@ export async function handleTelegramPrivateMessage(msg) {
     clientWaits(chat.key, { text: msg.text || msg.caption || spoken || '', media });
     return undefined;
   }
+  // 🛡 Охранник: робот, попытка взломать бота или выведать чужие данные — бот молчит, решает админ
+  if (await guardIntake(chat.key, { text: media ? '' : String(msg.text || '').trim(), reply: (text) => telegramUi(msg.chat.id).send(text) })) return undefined;
   // Несколько сообщений подряд — один ответ на все (burst.js); команды, номер, голосовое — сразу,
   // но сначала ответ на уже накопленное (мы уже в очереди этого чата — отвечаем без очереди)
   const text = String(msg.text || '').trim();
   if (text && !media && !contact && !text.startsWith('/') && !isCommandText(text)) {
     collectBurst(chat.key, text, (parts, direct) => {
-      const go = () => (heldBy(chat.key) ? undefined : handleClientText(chat, parts.join('\n')));
+      const go = () => (heldBy(chat.key) || guardStops(chat.key) ? undefined : handleClientText(chat, parts.join('\n')));
       return direct ? go() : inChatOrder(chat.key, go);
     });
     return undefined;
@@ -175,5 +178,7 @@ export function handleTelegramClientCallback(query, action, value) {
   if (heldBy(`tg:${chatId}`)) return answerCallback(query);
   const chat = telegramChat(chatId, query.from, query);
   refreshNick(chat);
-  return Promise.resolve(flushBurst(`tg:${chatId}`, true)).then(() => handleClientChoice(chat, action, value));
+  // 🛡 Охранник: нажатия кнопок тоже считаются (сотня нажатий в минуту — робот)
+  return guardIntake(chat.key, { text: `🔘 ${title || value || action}`, reply: (text) => telegramUi(chatId).send(text) })
+    .then((stop) => (stop ? answerCallback(query) : Promise.resolve(flushBurst(`tg:${chatId}`, true)).then(() => handleClientChoice(chat, action, value))));
 }

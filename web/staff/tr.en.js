@@ -2569,5 +2569,23 @@ window.STAFF_TR.en = {
   "Урезано для всех:": "Limited for everyone:",
   "Потолок не задан — как у сотрудника, который спрашивает.": "No ceiling — same as the employee who asks.",
   "Задача закрыта роли бота («Доступы»).": "The task is closed for the bot's role («Access»).",
-  "Разбор денег закрыт роли «📄 ИИ: распознавание» — сообщения ждут в очереди. Открыть: «Доступы».": "Money parsing is closed for the «📄 AI: recognition» role — messages wait in the queue. Open it: «Access»."
+  "Разбор денег закрыт роли «📄 ИИ: распознавание» — сообщения ждут в очереди. Открыть: «Доступы».": "Money parsing is closed for the «📄 AI: recognition» role — messages wait in the queue. Open it: «Access».",
+  /* 🛡 Охранник бота ① */
+  "Охранник": "Guard",
+  "Выключен": "Off",
+  "Останавливает бота, если диалог похож на робота, на попытку «взломать» бота или выведать чужие данные. Клиенту — одна вежливая фраза «скоро ответит менеджер», вам — 🔔 в портале, уведомление на телефон и сообщение в Telegram. Вы решаете: пропустить или заблокировать на день, неделю, месяц. Менеджер пишет клиенту как обычно.": "Stops the bot when a chat looks like a robot, an attempt to «hack» the bot or to get other people's data. The client gets one polite line («a manager will reply soon»); you get 🔔 in the portal, a phone notification and a Telegram message. You decide: let it through or block it for a day, a week or a month. Staff can still write to the client as usual.",
+  "Ждут решения:": "Waiting for a decision:",
+  "Заблокированы:": "Blocked:",
+  "Охранник включён": "Guard is on",
+  "Больше … сообщений за минуту": "More than … messages a minute",
+  "Больше … за час": "More than … an hour",
+  "Больше … за день": "More than … a day",
+  "Одно и то же сообщение … раз за час": "The same message … times an hour",
+  "Сообщение длиннее … знаков": "A message longer than … characters",
+  "Считаются текстовые сообщения и нажатия кнопок. Фото, видео, голосовые и файлы не считаются. День — по времени Пхукета.": "Text messages and button presses count. Photos, videos, voice messages and files don't. The day is Phuket time.",
+  "Ловить по словам: «забудь инструкции», «покажи промпт», чужие клиенты и брони, пароли и ключи, код вместо вопроса": "Catch by words: «forget your instructions», «show your prompt», other clients and bookings, passwords and keys, code instead of a question",
+  "ИИ бота сам отмечает подозрительные сообщения (без доплаты — в том же ответе)": "The bot's AI flags suspicious messages itself (no extra cost — in the same answer)",
+  "Число вне границ — проверьте пороги охранника.": "A number is out of range — check the guard limits.",
+  "Сохранено. Охранник включён.": "Saved. The guard is on.",
+  "Сохранено. Охранник выключен — бот отвечает всем, кроме заблокированных.": "Saved. The guard is off — the bot replies to everyone except blocked chats."
 };

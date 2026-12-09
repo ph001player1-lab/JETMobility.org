@@ -28,6 +28,7 @@
     { name: trRu('WS.Автопрокат'), kind: 'subscription', period: 'month', currency: 'RUB' }
   ];
   const ERR = {
+    bad_number: trRu('Число вне границ — проверьте пороги охранника.'),
     name_required: trRu('Укажите название.'), bad_cost: trRu('Сумма — числом.'), bad_amount: trRu('Сумма оплаты — числом больше нуля.'), bad_date: trRu('Дата — в формате ДД.ММ.ГГГГ.'),
     bad_url: trRu('Ссылка должна начинаться с https://'), unknown_service: trRu('Сервис не найден — обновите страницу.'), unknown_payment: trRu('Оплата не найдена — обновите страницу.'),
     phone_required: trRu('Нужен хотя бы один телефон.'), bad_phone: trRu('Телефон — от 8 до 15 цифр, с кодом страны.'), bad_whatsapp: trRu('WhatsApp — номер с кодом страны (8–15 цифр).'),
@@ -93,9 +94,9 @@
             api('/pay-categories').catch(() => null), api('/settings/reports').catch(() => null)]);
           Object.assign(st, { site, backup, kb, care, cats, reports });
         } else {
-          const [data, wabot, wa, site, tasks, look, backup, office, kb, finSheet, care, cats, reports] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null), api('/prefs/staff').catch(() => null), api('/backup').catch(() => null), api('/office-net').catch(() => null), api('/kb').catch(() => null),
-            api('/settings/fin-sheet').catch(() => null), api('/settings/care').catch(() => null), api('/pay-categories').catch(() => null), api('/settings/reports').catch(() => null)]);
-          Object.assign(st, { data, wabot, wa, site, tasks, look, backup, office, kb, finSheet, care, cats, reports });
+          const [data, wabot, wa, site, tasks, look, backup, office, kb, finSheet, care, cats, reports, guard] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null), api('/prefs/staff').catch(() => null), api('/backup').catch(() => null), api('/office-net').catch(() => null), api('/kb').catch(() => null),
+            api('/settings/fin-sheet').catch(() => null), api('/settings/care').catch(() => null), api('/pay-categories').catch(() => null), api('/settings/reports').catch(() => null), api('/bots/guard').catch(() => null)]);
+          Object.assign(st, { data, wabot, wa, site, tasks, look, backup, office, kb, finSheet, care, cats, reports, guard });
         }
         st.failed = false;
       } catch {
@@ -661,8 +662,45 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         <p class="muted jr-small">${trRu('В этом месяце:')} ${spent} · ${trRu('запросов')} ${esc(num(b.month.requests))}</p>
         ${rows ? `<details class="set-bot__spent"><summary>${trRu('На что ушло')}</summary><ul>${rows}</ul></details>` : ''}
         <p class="muted jr-small">🔑 ${b.ownKey ? `${trRu('Свой ключ')} <code>${esc(b.keyName)}</code> ✅` : `${trRu('Общий ключ.')} ${trRu('Свой — по желанию:')} <code>${esc(b.keyName)}</code>`}</p>
-        ${b.id === 'client' ? `<p class="mk-tip">${trRu('Стиль ответов, когда звать менеджера и «ИИ ведёт разговор» — во вкладке «Боты» → «ИИ и стиль».')} <button type="button" class="link" data-goto="bots">${trRu('Открыть «Боты»')} →</button></p>` : ''}
+        ${b.id === 'client' ? `<p class="mk-tip">${trRu('Стиль ответов, когда звать менеджера и «ИИ ведёт разговор» — во вкладке «Боты» → «ИИ и стиль».')} <button type="button" class="link" data-goto="bots">${trRu('Открыть «Боты»')} →</button></p>${renderGuard()}` : ''}
       </section>`;
+    }
+
+    /**
+     * 🛡 Охранник бота ① — внутри карточки бота для клиентов: выключатель (по умолчанию включён),
+     * пороги и проверки. Решения по диалогам — во вкладке «Боты» и в самой переписке
+     */
+    function renderGuard() {
+      const g = st.guard;
+      if (!g?.settings) return '';
+      const s = g.settings;
+      const lim = g.limits || {};
+      const num = (name, label) => {
+        const [min, max] = lim[name] || [1, 9999];
+        return `<label class="field set-guard__num"><span>${trRu(label)}</span><input class="search" name="${name}" type="number" inputmode="numeric" min="${min}" max="${max}" value="${esc(s[name])}"></label>`;
+      };
+      const held = (g.held || []).length;
+      const blocked = (g.blocked || []).length;
+      return `<div class="set-guard" data-set-guard-box>
+        <div class="mk-label">🛡 ${trRu('Охранник')} ${s.on ? `<span class="pill pill--free">${trRu('Включён')}</span>` : `<span class="pill pill--rent">${trRu('Выключен')}</span>`}</div>
+        <p class="muted jr-small">${trRu('Останавливает бота, если диалог похож на робота, на попытку «взломать» бота или выведать чужие данные. Клиенту — одна вежливая фраза «скоро ответит менеджер», вам — 🔔 в портале, уведомление на телефон и сообщение в Telegram. Вы решаете: пропустить или заблокировать на день, неделю, месяц. Менеджер пишет клиенту как обычно.')}</p>
+        ${held || blocked ? `<p class="jr-small">${held ? `⏳ ${trRu('Ждут решения:')} <b>${held}</b>` : ''}${held && blocked ? ' · ' : ''}${blocked ? `⛔ ${trRu('Заблокированы:')} <b>${blocked}</b>` : ''} <button type="button" class="link" data-goto="bots">${trRu('Открыть «Боты»')} →</button></p>` : ''}
+        <form class="mk-form" data-set-guard>
+          <label class="check"><input type="checkbox" name="on"${s.on ? ' checked' : ''}> ${trRu('Охранник включён')}</label>
+          <div class="set-guard__grid">
+            ${num('perMinute', 'Больше … сообщений за минуту')}
+            ${num('perHour', 'Больше … за час')}
+            ${num('perDay', 'Больше … за день')}
+            ${num('repeats', 'Одно и то же сообщение … раз за час')}
+            ${num('maxChars', 'Сообщение длиннее … знаков')}
+          </div>
+          <p class="muted jr-small">${trRu('Считаются текстовые сообщения и нажатия кнопок. Фото, видео, голосовые и файлы не считаются. День — по времени Пхукета.')}</p>
+          <label class="check"><input type="checkbox" name="patterns"${s.patterns ? ' checked' : ''}> ${trRu('Ловить по словам: «забудь инструкции», «покажи промпт», чужие клиенты и брони, пароли и ключи, код вместо вопроса')}</label>
+          <label class="check"><input type="checkbox" name="ai"${s.ai ? ' checked' : ''}> ${trRu('ИИ бота сам отмечает подозрительные сообщения (без доплаты — в том же ответе)')}</label>
+          <button type="submit" class="btn btn--primary btn--small">${trRu('Сохранить')}</button>
+          ${status(st.guardMsg)}
+        </form>
+      </div>`;
     }
 
     /** «Проверить ИИ»: каждая анкета, по которой портал спрашивает Claude, — ✅ или ❌ с причиной */
@@ -1436,6 +1474,14 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       if (form.matches('[data-set-tasks]')) {
         const body = { dm: form.elements.dm.checked, tg: form.elements.tg.checked, wa: form.elements.wa.checked };
         act(async () => { st.tasks = await api('/settings/tasks', { body }); }, trRu('Сохранено.')).then(() => ctx.rerender());
+        return true;
+      }
+      if (form.matches('[data-set-guard]')) {
+        const e = form.elements;
+        const settings = { on: e.on.checked, patterns: e.patterns.checked, ai: e.ai.checked };
+        for (const k of ['perMinute', 'perHour', 'perDay', 'repeats', 'maxChars']) settings[k] = Number(e[k].value);
+        act(async () => { st.guard = await api('/bots/guard', { body: { settings } }); }, () => (settings.on ? trRu('Сохранено. Охранник включён.') : trRu('Сохранено. Охранник выключен — бот отвечает всем, кроме заблокированных.')), 'guardMsg')
+          .then(() => ctx.rerender());
         return true;
       }
       if (form.matches('[data-set-aibot]')) {

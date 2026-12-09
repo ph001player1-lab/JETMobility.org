@@ -1477,6 +1477,31 @@ function leadWaits(db) {
   )`);
 }
 
+/** Миграция 26: охранник бота для клиентов — кого остановил, кого заблокировали, журнал решений */
+function botGuard(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS bot_guard (
+    chat_key   TEXT PRIMARY KEY,
+    state      TEXT NOT NULL,
+    reason     TEXT,
+    detail     TEXT,
+    sample     TEXT,
+    at         TEXT NOT NULL,
+    until      TEXT,
+    decided_by TEXT,
+    decided_at TEXT
+  )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS bot_guard_log (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_key TEXT NOT NULL,
+    at       TEXT NOT NULL,
+    action   TEXT NOT NULL,
+    reason   TEXT,
+    detail   TEXT,
+    by_name  TEXT
+  )`);
+  db.exec('CREATE INDEX IF NOT EXISTS bot_guard_log_chat ON bot_guard_log (chat_key, id)');
+}
+
 /** Миграция 24: где живёт клиент — отель или адрес (поле формы брони на сайте), видно в карточке заявки */
 function requestStay(db) {
   addColumns(db, 'requests', [['client_stay', 'TEXT']]);
@@ -1507,7 +1532,8 @@ export const MIGRATIONS = [
   { version: 22, name: 'заявки механику (вкладка «Сервис»)', up: serviceJobs },
   { version: 23, name: 'доставка по времени: днём 500 ฿, в другое время 900 ฿, к открытию 800 ฿', up: kbDeliveryHours },
   { version: 24, name: 'отель или адрес клиента в заявке', up: requestStay },
-  { version: 25, name: 'клиент взятой заявки ждёт ответа ведущего (страховка 30 минут)', up: leadWaits }
+  { version: 25, name: 'клиент взятой заявки ждёт ответа ведущего (страховка 30 минут)', up: leadWaits },
+  { version: 26, name: 'охранник бота для клиентов', up: botGuard }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

@@ -743,6 +743,8 @@ async function tryAi(chat, text, session, { thread = null } = {}) {
   const current = chatLanguage(chat);
   const r = await aiTurn(chat, { session, lang: current, text, thread });
   if (!r) return false;
+  // 🛡 Охранник остановил бота (ИИ заметил попытку) — клиенту уже ответили, дальше решает админ
+  if (r.guarded) return r;
   const lang = adoptLanguage(chat, current, r.language, text);
   const { ui } = chat;
   const reply = r.reply ? ui.esc(r.reply) : '';
@@ -974,6 +976,7 @@ async function aiLead(chat, text, session) {
   let found = await freeFor(state, prefer);
   let r = await aiLeadTurn(chat, { ...ctx, state: { ...state, awaitingConfirm, awaitingWhen }, ...found });
   if (!r) { pauseLead(chat); return false; }
+  if (r.guarded) return true;
   const lang = adoptLanguage(chat, current, r.language, text);
   const { ui } = chat;
 
@@ -1010,6 +1013,7 @@ async function aiLead(chat, text, session) {
     }
     const intro = r.reply && r.intent !== 'search' ? r.reply : '';
     const second = await aiLeadTurn(chat, { ...ctx, lang, state: next, ...found, justSearched: true });
+    if (second?.guarded) return true;
     if (!second) {
       // Второй ход не получился — обычный список моделей с ценами
       pauseLead(chat);
@@ -1029,6 +1033,7 @@ async function aiLead(chat, text, session) {
   if (r.intent === 'dates') {
     const md = r.model && aiAccess().calendar ? await modelFreeRanges(r.model, todayIso(), 60).catch((err) => { console.error('Model free dates failed:', err.message); return null; }) : null;
     const second = md ? await aiLeadTurn(chat, { ...ctx, lang, state: next, ...found, modelDates: md }) : null;
+    if (second?.guarded) return true;
     r = second && second.intent !== 'dates' ? (second.reply ? second : { ...second, reply: r.reply }) : { ...r, intent: 'answer' };
     if (r.intent === 'manager') {
       await handOver(chat, lang, r.reply ? ui.esc(r.reply) : '', r.managerNote, next);

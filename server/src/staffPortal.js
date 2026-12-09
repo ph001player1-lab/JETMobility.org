@@ -82,7 +82,7 @@ import { isOwnerOrAdmin } from './opPerms.js';
 import { careOf, careIntervals, setCareIntervals, serviceBook, addServiceRecord, deleteServiceRecord, importDocs, renewDoc, CareError, WORKS, DEFAULT_INTERVALS } from './vehicleCare.js';
 import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, directRequest, handoverRequest, handoverTeam, notesOf, WorkError } from './requestWork.js';
 import { directAll } from './requestDirect.js';
-import { botsOverview, botsChats, botsChat, botsChatSend, botsChatDelete, botsChatHold, botsSettings, botsRemindersRun, botsPhoto } from './botsPortal.js';
+import { botsOverview, botsChats, botsChat, botsChatSend, botsChatDelete, botsChatHold, botsSettings, botsRemindersRun, botsPhoto, botsGuard, botsGuardDecide } from './botsPortal.js';
 import { chatForRequest, needsReply } from './botChats.js';
 import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm } from './requestDeals.js';
 import { mergeCandidates, mergeRequests, MergeError } from './requestMerge.js';
@@ -1604,6 +1604,9 @@ const ROUTES = {
   'GET /api/staff/bots/photo': signedIn(botsPhoto),
   'POST /api/staff/bots/chat/take': signedIn((staff, req, res) => botsChatHold(staff, req, res, true)),
   'POST /api/staff/bots/chat/release': signedIn((staff, req, res) => botsChatHold(staff, req, res, false)),
+  'GET /api/staff/bots/guard': signedIn(botsGuard),
+  'POST /api/staff/bots/guard': signedIn(botsGuard),
+  'POST /api/staff/bots/guard/decide': signedIn(botsGuardDecide),
   'GET /api/staff/bots/settings': signedIn(botsSettings),
   // Журнал разговоров сотрудников с «Помощником» (владелец и админ)
   'GET /api/staff/bots/assistant': signedIn(assistantLog),

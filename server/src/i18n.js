@@ -501,6 +501,13 @@ const TEXTS = {
     th: '👋 ตอนนี้เจ้าหน้าที่ {name} ดูแลคำขอ #{id} ของคุณแล้วค่ะ ข้อความทั้งหมดยังอยู่ครบ — พิมพ์ที่นี่ได้เลยค่ะ',
     zh: '👋 现在由客服 {name} 负责您的申请 #{id}。聊天记录都已保留——请直接在这里留言。'
   },
+  // Охранник остановил бота (botGuard.js): одна нейтральная фраза — дальше отвечает человек
+  guard_hold: {
+    en: 'Thank you for your message! A manager will reply to you here soon.',
+    ru: 'Спасибо за сообщение! Скоро вам ответит менеджер — здесь же.',
+    th: 'ขอบคุณสำหรับข้อความค่ะ เจ้าหน้าที่จะตอบกลับคุณที่นี่เร็ว ๆ นี้ค่ะ',
+    zh: '感谢您的留言！客服很快会在这里回复您。'
+  },
   manager_handover_question: {
     en: '👋 Manager {name} is now handling your question. The whole conversation is kept — just write here.',
     ru: '👋 Теперь вашим вопросом занимается менеджер {name}. Вся переписка сохранена — пишите сюда же.',

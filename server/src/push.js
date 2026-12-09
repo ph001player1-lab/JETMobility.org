@@ -39,6 +39,7 @@ import { heldBy, needsReply, markNoReply, leaderOf } from './botChats.js';
 import { isThanks } from './thanksText.js';
 import { stopwatch } from './metrics.js';
 import { waitingFor, dropWaiting } from './leadRoute.js';
+import { guardPending } from './botGuard.js';
 
 const SCAN_MS = 15 * 1000;
 const BOSS_AFTER_MIN = 15;          // админу и владельцу — если заявку не взяли 15 минут рабочего времени
@@ -209,6 +210,15 @@ async function sendTo(email, make) {
   const subs = q.subsOf.all(email);
   await Promise.all(subs.map((s) => sendOne(s, make(s.lang || 'ru'))));
   return subs.length;
+}
+
+/** Владельцу и админу на все их устройства (охранник бота и т. п.); make(lang) — текст */
+export async function pushToBosses(make) {
+  if (!q.subs.all().length) return 0;
+  const { bosses } = await subscribers();
+  let n = 0;
+  for (const email of bosses) n += await sendTo(email, make);
+  return n;
 }
 
 /* ----------------------------------------------------------------- Кому */
@@ -420,7 +430,9 @@ export function attentionFor(staff, now = Date.now()) {
     const media = { photo: 'photo', image: 'photo', voice: 'voice', audio: 'voice' }[m.media] || (m.media ? 'file' : null);
     replies.push({ key: c.chat_key, name: c.name || c.phone || '', channel: c.channel, at: m.at, text: String(m.text || (media ? T('ru', media) : '')).slice(0, 120) });
   }
-  return { requests, replies, total: requests + replies.length };
+  // Охранник остановил бота — решают владелец и админ
+  const guard = isBoss(staff) ? guardPending().map((g) => ({ key: g.key, name: g.name, channel: g.channel, at: g.at, reason: g.reason, detail: g.detail, text: String(g.sample || '').slice(0, 120) })) : [];
+  return { requests, replies, guard, total: requests + replies.length + guard.length };
 }
 
 /** POST /api/staff/attention/no-reply { key } — «Ответ не нужен»: клиент больше не ждёт (до нового сообщения) */

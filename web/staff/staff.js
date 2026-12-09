@@ -988,11 +988,18 @@
           <button type="button" class="btn btn--small btn--primary" data-bell-chat="${esc(r.key)}">🗨 ${esc(t('bell.openChat'))}</button>
           <button type="button" class="btn btn--small" data-bell-done="${esc(r.key)}"${bell.busy === r.key ? ' disabled' : ''}>✓ ${esc(t('bell.noReply'))}</button>
         </div></li>`).join('');
+    // 🛡 Охранник остановил бота — решают владелец и админ (кнопки — в переписке)
+    const guard = (d.guard || []).map((g) => `<li class="bell-row bell-row--guard">
+        <div class="bell-row__who">${SOURCE_ICON[g.channel] || '💬'} <b>${esc(g.name || t('bell.client'))}</b> <span class="muted jr-small">${esc(dateTime(g.at))}</span></div>
+        <div class="bell-row__text">🛡 ${esc(t(`bt.g.r.${g.reason}`, { d: g.detail || '' }))}</div>
+        ${g.text ? `<div class="bell-row__text">«${esc(g.text)}»</div>` : ''}
+        <div class="dc-actions"><button type="button" class="btn btn--small btn--primary" data-bell-chat="${esc(g.key)}">🛡 ${esc(t('bell.guardDecide'))}</button></div></li>`).join('');
     dlg.innerHTML = `<div class="sheet__body">
         <div class="sheet__head"><h2>🔔 ${esc(t('bell.title'))}</h2><button type="button" class="icon-btn icon-btn--plain" data-bell-close aria-label="${esc(t('vh.close'))}">×</button></div>
         ${reqs ? `<p class="bell-req">📨 ${esc(t('bell.requests', { n: reqs }))} <button type="button" class="btn btn--small" data-bell-requests>${esc(t('bell.openRequests'))}</button></p>` : ''}
+        ${guard ? `<p class="muted jr-small">🛡 ${esc(t('bell.guardLead'))}</p><ul class="bell-list">${guard}</ul>` : ''}
         ${rows ? `<p class="muted jr-small">${esc(t('bell.repliesLead'))}</p><ul class="bell-list">${rows}</ul>` : ''}
-        ${!reqs && !rows ? `<p class="muted">${esc(t('bell.empty'))}</p>` : ''}
+        ${!reqs && !rows && !guard ? `<p class="muted">${esc(t('bell.empty'))}</p>` : ''}
         <p class="muted jr-small">${esc(t('bell.tip'))}</p>
       </div>`;
   }
@@ -1632,8 +1639,14 @@
     document.addEventListener('change', onDraftInput, true);
     // Отправка: запоминаем, какую форму сохраняют (раньше, чем её обработает раздел)
     document.addEventListener('submit', (event) => {
-      const key = draftKey(event.target);
-      if (key) lastSubmit = { key, at: Date.now() };
+      const form = event.target;
+      const key = draftKey(form);
+      if (!key) return;
+      lastSubmit = { key, at: Date.now() };
+      // Ввод последних 0,3 с ещё не записан в черновик: пишем сейчас, иначе после
+      // сохранения форма вернула бы более старый черновик вместо сохранённого
+      clearTimeout(draftTimers.get(form));
+      if (form.dataset.dirty) draftSet(key, readForm(form));
     }, true);
     document.addEventListener('click', (event) => {
       const clear = event.target.closest('[data-draft-clear]');

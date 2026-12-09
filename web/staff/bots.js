@@ -70,6 +70,67 @@
       </li>`).join('')}</ul>`;
     }
 
+    /* --------------------------------------------------------- 🛡 Охранник */
+
+    const msgLine = (m) => (m ? `<p class="md-status is-${m.kind}" role="status">${esc(m.text)}</p>` : '');
+    /** Почему охранник остановил бота — понятной строкой */
+    const guardReason = (g) => t(`bt.g.r.${g.reason}`, { d: g.detail || '' });
+    const guardButtons = (key, blocked = false) => `<div class="dc-actions bt-guard__btns">
+        <button type="button" class="btn btn--small btn--primary" data-bt-guard="release" data-key="${esc(key)}"${st.guardBusy ? ' disabled' : ''}>✅ ${esc(t(blocked ? 'bt.g.unblock' : 'bt.g.release'))}</button>
+        ${['day', 'week', 'month'].map((a) => `<button type="button" class="btn btn--small btn--danger" data-bt-guard="${a}" data-key="${esc(key)}"${st.guardBusy ? ' disabled' : ''}>⛔ ${esc(t(`bt.g.${a}`))}</button>`).join('')}
+      </div>`;
+
+    /** Сводка: «🛡 Охранник» — кого остановил (решите) и кого заблокировали */
+    function guardCard(g) {
+      if (!g || (!g.held?.length && !g.blocked?.length)) return '';
+      const row = (x, blocked) => `<li class="bt-guard__i${blocked ? ' is-blocked' : ''}">
+          <div>${chIcon(x.channel)} <b>${esc(x.name || x.key)}</b> <span class="muted jr-small">${esc(when(x.at))}</span></div>
+          <div>${blocked ? `⛔ ${esc(t('bt.g.blockedUntil', { date: when(x.until), name: x.decidedBy || '—' }))}` : `🛡 ${esc(guardReason(x))}`}</div>
+          ${x.sample && !blocked ? `<div class="bt-guard__text">«${esc(x.sample)}»</div>` : ''}
+          <div class="dc-actions"><button type="button" class="btn btn--small" data-bt-chat="${esc(x.key)}">🗨 ${esc(t('bt.g.open'))}</button></div>
+          ${blocked ? `<div class="dc-actions"><button type="button" class="btn btn--small" data-bt-guard="release" data-key="${esc(x.key)}"${st.guardBusy ? ' disabled' : ''}>✅ ${esc(t('bt.g.unblock'))}</button></div>` : guardButtons(x.key)}
+        </li>`;
+      return `<section class="card bt-card bt-card--guard"><h3>🛡 ${esc(t('bt.g.title'))}</h3>
+        ${g.held.length ? `<p class="jr-small">${esc(t('bt.g.heldLead'))}</p><ul class="bt-guard">${g.held.map((x) => row(x, false)).join('')}</ul>` : ''}
+        ${g.blocked.length ? `<div class="mk-label">⛔ ${esc(t('bt.g.blockedTitle'))}</div><ul class="bt-guard">${g.blocked.map((x) => row(x, true)).join('')}</ul>` : ''}
+        ${msgLine(st.guardMsg)}
+        <p class="muted jr-small">${esc(t('bt.g.tip'))}</p></section>`;
+    }
+
+    /** В шапке переписки: охранник остановил бота / бот заблокирован / пропустили */
+    function guardLine(d) {
+      const g = d?.guard;
+      if (!g) return '';
+      const text = g.state === 'held' ? `🛡 ${t('bt.g.heldHere', { reason: guardReason(g) })}`
+        : g.state === 'blocked' ? `⛔ ${t('bt.g.blockedHere', { date: when(g.until), name: g.decidedBy || '—' })}`
+          : `✅ ${t('bt.g.trustedHere', { date: when(g.until), name: g.decidedBy || '—' })}`;
+      const btns = !d.guardDecide ? '' : g.state === 'held' ? guardButtons(g.key)
+        : g.state === 'blocked' ? `<div class="dc-actions"><button type="button" class="btn btn--small" data-bt-guard="release" data-key="${esc(g.key)}"${st.guardBusy ? ' disabled' : ''}>✅ ${esc(t('bt.g.unblock'))}</button></div>` : '';
+      return `<div class="bt-guard-line bt-guard-line--${esc(g.state)}"><div>${esc(text)}</div>${btns}${msgLine(st.chatGuardMsg)}</div>`;
+    }
+
+    /** «Пропустить» / «Заблокировать» на день, неделю, месяц (владелец и админ) */
+    async function decideGuard(key, action, inChat = false) {
+      if (st.guardBusy) return;
+      if (action !== 'release' && !window.confirm(t('bt.g.blockAsk', { period: t(`bt.g.${action}`) }))) return;
+      st.guardBusy = true;
+      if (inChat) paintChat(); else ctx.rerender();
+      try {
+        const r = await api('/bots/guard/decide', { body: { key, action } });
+        if (st.data) st.data.guard = { held: r.held, blocked: r.blocked, trusted: r.trusted };
+        if (st.chat?.chat?.key === key) st.chat = { ...st.chat, guard: r.guard };
+        const msg = { kind: 'ok', text: t(action === 'release' ? 'bt.g.releasedOk' : 'bt.g.blockedOk') };
+        if (inChat) st.chatGuardMsg = msg; else st.guardMsg = msg;
+        // 🔔 и число на вкладке браузера — сразу
+        if (ctx.attentionChanged) ctx.attentionChanged();
+      } catch {
+        const msg = { kind: 'error', text: t('bt.failed') };
+        if (inChat) st.chatGuardMsg = msg; else st.guardMsg = msg;
+      }
+      st.guardBusy = false;
+      if (inChat) { paintChat(); fetchChat(); } else ctx.rerender();
+    }
+
     /** Почему ИИ бота не отвечает — ключ перевода */
     const blockKey = (reason) => ({ ai_limit: 'bt.aiLimit', bot_ai_budget: 'bt.aiBudgetOut' }[reason] || 'bt.aiNoKey');
 
@@ -98,6 +159,7 @@
       const o = d.observer;
       const card = (icon, title, rows, note = '') => `<section class="card bt-card"><h3>${icon} ${esc(title)}</h3><dl class="bt-dl">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>${note ? `<p class="muted jr-small">${note}</p>` : ''}</section>`;
       return `
+        ${guardCard(d.guard)}
         <section class="card bt-card bt-card--att"><h3>⚠️ ${esc(t('bt.attention'))}</h3>${attention(d.attention)}
           <p class="muted jr-small">${esc(t('bt.attentionTip'))}</p></section>
         <div class="bt-grid">
@@ -190,7 +252,7 @@
     }
 
     function chatsView() {
-      const filters = ['all', 'waiting', 'held', 'wa', 'tg', 'assistant'].map((f) => `<button type="button" class="chip" data-bt-filter="${f}" aria-pressed="${st.filter === f}">${esc(t(`bt.f.${f}`))}</button>`).join('');
+      const filters = ['all', 'waiting', 'held', 'guard', 'wa', 'tg', 'assistant'].map((f) => `<button type="button" class="chip" data-bt-filter="${f}" aria-pressed="${st.filter === f}">${esc(t(`bt.f.${f}`))}</button>`).join('');
       if (st.filter === 'assistant') return peopleView(filters);
       const list = st.chats;
       const rows = !list ? `<div class="empty">${esc(t('app.loading'))}</div>` : !list.length ? `<div class="empty">${esc(t('bt.noChats'))}</div>`
@@ -231,7 +293,7 @@
       const r = s.reminders;
       if (!r) return '';
       const kind = (k) => t(`bt.rk.${k}`);
-      const status = (x) => ({ planned: `🕕 ${t('bt.rs.planned')}`, sent: `✅ ${t('bt.rs.sent')}`, failed: `⚠️ ${t('bt.rs.failed')}`, no_phone: `⚪ ${t('bt.rs.noPhone')}`, blocked: `⚪ ${t('bt.rs.blocked')}`, unknown: `🚫 ${t('bt.rs.unknown')}` }[x] || x);
+      const status = (x) => ({ planned: `🕕 ${t('bt.rs.planned')}`, sent: `✅ ${t('bt.rs.sent')}`, failed: `⚠️ ${t('bt.rs.failed')}`, no_phone: `⚪ ${t('bt.rs.noPhone')}`, blocked: `⚪ ${t('bt.rs.blocked')}`, unknown: `🚫 ${t('bt.rs.unknown')}`, guard: `🛡 ${t('bt.rs.guard')}` }[x] || x);
       const up = r.upcoming.length ? `<ul class="bt-rem">${r.upcoming.map((x) => `<li>${esc(kind(x.kind))} · <b>${esc(x.what)}</b> · ${esc(x.name || '—')}${x.phone ? ` · ${esc(x.phone)}` : ''} — ${esc(status(x.status))}</li>`).join('')}</ul>`
         : `<p class="muted">${esc(t('bt.remNone'))}</p>`;
       const sent = r.recent.length ? `<details class="bt-rem-sent"><summary>${esc(t('bt.remSent', { n: r.recent.length }))}</summary><ul class="bt-rem">${r.recent.map((x) => `<li>${esc(when(x.at))} · ${esc(kind(x.kind))}${x.what ? ` · ${esc(x.what)}` : ''} · ${esc(x.name || x.phone || '—')} — ${esc(status(x.status))}${x.error ? ` (${esc(x.error)})` : ''}</li>`).join('')}</ul></details>` : '';
@@ -276,7 +338,7 @@
     }
 
     function render() {
-      const views = ['summary', 'chats', 'style'].map((v) => `<button type="button" class="chip" data-bt-view="${v}" aria-pressed="${st.view === v}">${esc(t(`bt.v.${v}`))}${v === 'summary' && st.data?.attention?.length ? ` · ⚠️ ${st.data.attention.length}` : ''}</button>`).join('');
+      const views = ['summary', 'chats', 'style'].map((v) => `<button type="button" class="chip" data-bt-view="${v}" aria-pressed="${st.view === v}">${esc(t(`bt.v.${v}`))}${v === 'summary' && st.data?.attention?.length ? ` · ⚠️ ${st.data.attention.length}` : ''}${v === 'summary' && st.data?.guard?.held?.length ? ` · 🛡 ${st.data.guard.held.length}` : ''}</button>`).join('');
       const body = st.view === 'chats' ? chatsView() : st.view === 'style' ? styleView() : summary();
       return `<div class="bt"><div class="chips bt-views">${views}</div>${body}</div>`;
     }
@@ -386,7 +448,7 @@
           <div><div class="muted">${chIcon(c.channel)} ${esc(c.channel === 'telegram' ? 'Telegram' : 'WhatsApp')}${c.phone ? ` · ${esc(c.phone)}` : ''}</div><h2>${esc(c.name || c.phone || c.key)}</h2>
             <div class="bt-head__state">${held ? `🧑‍💼 ${esc(t('bt.heldBy', { name: held.name, until: ctx.dateTime(held.until) }))}` : `🤖 ${esc(t('bt.botAnswers'))}`} · ${trState()}</div>
             ${reqs ? `<div class="bt-head__reqs">${reqs}</div>` : ''}
-            ${reqInfo(d.requests)}</div>
+            ${reqInfo(d.requests)}${guardLine(d)}</div>
           <div class="bt-head__btns">
             ${held ? `<button type="button" class="btn btn--small" data-bt-release>🤖 ${esc(t('bt.toBot'))}</button>` : `<button type="button" class="btn btn--small" data-bt-take>🧑‍💼 ${esc(t('bt.take'))}</button>`}
             <button type="button" class="icon-btn icon-btn--plain" data-bt-close aria-label="${esc(t('bt.close'))}">×</button>
@@ -508,6 +570,7 @@
       st.chatOpen = target;
       st.chat = null;
       st.chatMsg = null;
+      st.chatGuardMsg = null;
       st.headMore = false;
       st.image = null;
       st.pending = null;
@@ -676,6 +739,8 @@
       if (del) { removeMessage(Number(del.dataset.btDel)); return; }
       const leadTake = el.closest('[data-bt-lead-take]');
       if (leadTake) { takeLead(Number(leadTake.dataset.btLeadTake)); return; }
+      const gd = el.closest('[data-bt-guard]');
+      if (gd) { decideGuard(gd.dataset.key, gd.dataset.btGuard, true); return; }
       if (el.closest('[data-bt-take]')) { hold(true); return; }
       if (el.closest('[data-bt-release]')) { hold(false); return; }
       if (el.closest('[data-bt-photo-drop]')) { st.image = null; paintChat({ bar: true }); return; }
@@ -707,6 +772,8 @@
       if (filter) { st.filter = filter.dataset.btFilter; st.chats = null; st.people = null; ctx.rerender(); load(); return true; }
       const staffRow = el.closest('[data-bt-staff]');
       if (staffRow) { openStaffLog(staffRow.dataset.btStaff); return true; }
+      const gd = el.closest('[data-bt-guard]');
+      if (gd) { decideGuard(gd.dataset.key, gd.dataset.btGuard); return true; }
       const chat = el.closest('[data-bt-chat]');
       if (chat) { openChat({ key: chat.dataset.btChat }); return true; }
       const req = el.closest('[data-bt-request]');

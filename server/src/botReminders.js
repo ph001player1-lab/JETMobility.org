@@ -24,6 +24,7 @@ import { t, normalizeLanguage } from './i18n.js';
 import { getPortalSnapshot } from './fleet.js';
 import { wabotSend, wabotSettings, wabotStatus } from './wabot.js';
 import { listChats, heldBy } from './botChats.js';
+import { guardStops } from './botGuard.js';
 
 const KEY = 'bots.reminders';
 const TICK_MS = 10 * 60000;
@@ -105,7 +106,7 @@ function allowedPhone(phone) {
 /**
  * Что уйдёт завтра (выдачи и возвраты на завтра): [{ ref, kind, day, phone, name, what, plate, status, jid }]
  * status: planned — уйдёт вечером; unknown — клиент нам не писал (включено «только тем, кто писал»);
- * no_phone, blocked (бот выключен или тестовый режим), sent, failed. jid — чат клиента, если он писал.
+ * no_phone, blocked (бот выключен или тестовый режим), guard (охранник остановил бота), sent, failed. jid — чат клиента, если он писал.
  */
 export async function upcomingReminders(now = Date.now()) {
   const snap = await getPortalSnapshot().catch(() => null);
@@ -123,7 +124,8 @@ export async function upcomingReminders(now = Date.now()) {
   return out.map((r) => {
     const sent = q.get.get(r.ref);
     const chat = known.get(phoneTail(r.phone)) || null;
-    const status = sent ? sent.status : !digits(r.phone) ? 'no_phone' : !allowedPhone(r.phone) ? 'blocked' : !chat ? 'unknown' : 'planned';
+    // guard — охранник остановил бота в этом диалоге или его заблокировали: напоминание не уходит
+    const status = sent ? sent.status : !digits(r.phone) ? 'no_phone' : !allowedPhone(r.phone) ? 'blocked' : !chat ? 'unknown' : guardStops(chat.chat_key) ? 'guard' : 'planned';
     return { ...r, status, sentAt: sent?.at || null, jid: chat?.address || null, chatKey: chat?.chat_key || null };
   });
 }
@@ -172,7 +174,7 @@ async function nudges(now, force) {
     const quiet = now - Date.parse(c.last_at);
     if (quiet < NUDGE_AFTER_MS || quiet > DAY_MS) continue;
     const session = db.getSession(c.chat_key);
-    if (!session || !['dates', 'model'].includes(session.step) || heldBy(c.chat_key)) continue;
+    if (!session || !['dates', 'model'].includes(session.step) || heldBy(c.chat_key) || guardStops(c.chat_key)) continue;
     const phone = c.phone || (/^wa:\d+$/.test(c.chat_key) ? c.chat_key.slice(3) : '');
     if (!allowedPhone(phone)) continue;
     const ref = `nudge:${c.chat_key}:${c.last_client_at}`;

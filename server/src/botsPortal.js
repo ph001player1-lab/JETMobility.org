@@ -38,6 +38,7 @@ import { reminderSettings, saveReminderSettings, upcomingReminders, recentRemind
 import { aiSettings, AI_MODELS } from './itSettings.js';
 import { STAFF_LANGS, translationsFor, replyLangOf, translateForClient, rememberTranslation } from './chatTranslate.js';
 import { AiError } from './ai/claude.js';
+import { guardSettings, saveGuardSettings, guardLimits, guardList, guardView, guardState, decide, GUARD_REASONS } from './botGuard.js';
 
 const STYLE_KEY = 'bots.client.style';
 const NOT_TAKEN_MIN = 15;
@@ -120,6 +121,8 @@ export async function botsOverview(staff, req, res) {
     observer: observerStatus(),
     finance: { group: observerStatus().financeGroupSubject || null, messages: finMessages(8) },
     attention: attentionList(),
+    // 🛡 Охранник: кого остановил (ждут решения) и кого заблокировали
+    guard: guardList(),
     styleSet: Boolean(db.getSetting(STYLE_KEY))
   });
 }
@@ -131,7 +134,7 @@ export async function botsChats(staff, req, res, url) {
   const q = String(url.searchParams.get('q') || '').trim().toLowerCase().slice(0, 60);
   const waiting = new Set(waitingClients(openRequestFor).filter((w) => w.minutes >= 0).map((w) => w.chat.chat_key));
   const list = listChats(500)
-    .filter((c) => (filter === 'waiting' ? waiting.has(c.chat_key) : filter === 'held' ? Boolean(heldBy(c.chat_key))
+    .filter((c) => (filter === 'waiting' ? waiting.has(c.chat_key) : filter === 'held' ? Boolean(heldBy(c.chat_key)) : filter === 'guard' ? Boolean(guardState(c.chat_key))
       : filter === 'wa' ? c.channel === 'whatsapp' : filter === 'tg' ? c.channel === 'telegram' : true))
     .filter((c) => !q || [c.name, c.phone, c.chat_key, c.last_text].some((x) => String(x || '').toLowerCase().includes(q)))
     .slice(0, 200)
@@ -170,8 +173,45 @@ export async function botsChat(staff, req, res, url) {
   sendJson(res, 200, {
     chat: chatView(chat, { contacts }), messages, requests: requestsOf(chat), lead: leadView(chat, request, staff),
     canWrite: (chat.channel === 'whatsapp' && wabotStatus().connected) || (chat.channel === 'telegram' && Boolean(config.telegram.token)),
-    tr: translationView(chat, messages, url.searchParams.get('tl'), staff)
+    tr: translationView(chat, messages, url.searchParams.get('tl'), staff),
+    // 🛡 Охранник остановил бота или его заблокировали — решают владелец и админ
+    guard: guardView(chat.chat_key), guardDecide: isOwnerOrAdmin(staff)
   });
+}
+
+/**
+ * GET /api/staff/bots/guard — 🛡 Охранник: настройки, кого остановил, кого заблокировали.
+ * POST { settings } — сохранить настройки (владелец и админ)
+ */
+export async function botsGuard(staff, req, res) {
+  needBoss(staff);
+  if (req.method === 'POST') {
+    const body = await readJson(req);
+    try {
+      saveGuardSettings(body.settings || {});
+    } catch (err) {
+      if (err.code === 'bad_number') throw new HttpError(400, 'bad_number', `${err.field}: ${err.min}–${err.max}`);
+      throw err;
+    }
+    console.log(`Bot guard settings saved by ${staff.email}`);
+  }
+  sendJson(res, 200, { settings: guardSettings(), limits: guardLimits(), reasons: GUARD_REASONS, ...guardList() });
+}
+
+/** POST /api/staff/bots/guard/decide { key, action: release | day | week | month } — решение по диалогу */
+export async function botsGuardDecide(staff, req, res) {
+  needBoss(staff);
+  const body = await readJson(req);
+  const key = String(body.key || '');
+  if (!chatByKey(key)) throw new HttpError(404, 'not_found');
+  let view;
+  try {
+    view = decide(key, String(body.action || ''), staff);
+  } catch (err) {
+    if (err.code === 'bad_action') throw new HttpError(400, 'bad_action');
+    throw err;
+  }
+  sendJson(res, 200, { ok: true, guard: view, ...guardList() });
 }
 
 /**
