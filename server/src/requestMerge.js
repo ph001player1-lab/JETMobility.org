@@ -51,8 +51,10 @@ const q = {
       model = COALESCE(model, ?), estimate_thb = COALESCE(estimate_thb, ?), free_units = COALESCE(free_units, ?),
       client_phone = COALESCE(client_phone, ?), client_username = COALESCE(client_username, ?),
       heard_from = COALESCE(heard_from, ?), source_ref = COALESCE(source_ref, ?), comment = ?,
-      handover = COALESCE(handover, ?), handover_time = COALESCE(handover_time, ?)
-    WHERE id = ?`)
+      handover = COALESCE(handover, ?), handover_time = COALESCE(handover_time, ?), client_stay = COALESCE(client_stay, ?)
+    WHERE id = ?`),
+  // Повтор той же брони с сайта: отель, доставка, комментарий — в открытую заявку
+  siteAgain: db.raw.prepare('UPDATE requests SET client_stay = COALESCE(?, client_stay), comment = ? WHERE id = ?')
 };
 
 export class MergeError extends Error {
@@ -186,6 +188,45 @@ export async function placeBooking(who, data, { mode = 'auto' } = {}) {
   return { request, how: 'replaced', prev: open, post: () => announce(request, g('merge.replacedGroup', { id: open.id, was, now })) };
 }
 
+/* ------------------------------------------------------------ Сайт */
+
+/**
+ * Заявка с формы брони на сайте. who — { phone }; data — поля заявки (как для db.createRequest).
+ * Та же бронь (модель и даты) уже открыта у этого клиента — новую карточку не создаём: новое (отель,
+ * доставка, комментарий) дописываем в открытую, в группы — «Заявка #N обновлена» с карточкой.
+ * Другая бронь при открытой заявке — новая заявка со ссылкой на открытую (как «ещё одна» в боте).
+ * Ответ: { request, how: 'new' | 'same' | 'another', prev, post } — post() шлёт в группы.
+ */
+export async function placeSiteRequest(who, data) {
+  const open = await openRequestOf(who);
+  if (open && sameBooking(open, data)) {
+    const comment = String(data.comment || '').trim();
+    const oldComment = String(open.comment || '');
+    const newComment = comment && !oldComment.includes(comment) ? [oldComment, comment].filter(Boolean).join('\n') : oldComment || null;
+    const stay = String(data.stay || '').trim().slice(0, 200) || null;
+    q.siteAgain.run(stay, newComment, open.id);
+    if (data.handover) q.handover.run(db.HANDOVER_KINDS.includes(data.handover) ? data.handover : null, String(data.handoverTime || '').trim().slice(0, 300) || null, open.id);
+    const parts = [
+      stay && stay !== open.client_stay ? g('merge.siteStay', { text: stay }) : null,
+      data.handoverTime && data.handoverTime !== open.handover_time ? g('merge.siteDelivery', { text: data.handoverTime }) : null,
+      newComment !== (open.comment || null) ? g('merge.siteComment', { text: comment }) : null
+    ].filter(Boolean);
+    const extra = parts.length ? `: ${parts.join('; ')}` : '';
+    addNote(open.id, BOT, 'bot', g('merge.siteAgainNote', { extra }));
+    const request = db.getRequest(open.id);
+    console.log(`Request #${open.id}: the same booking came from the website again — no new card`);
+    return { request, how: 'same', prev: open, post: () => announce(request, g('merge.siteAgainGroup', { id: open.id, extra })) };
+  }
+  const prev = open || null;
+  const request = db.createRequest({ ...data, comment: [prev ? g('merge.anotherComment', { id: prev.id }) : null, data.comment].filter(Boolean).join('\n') || null });
+  if (prev) addNote(prev.id, BOT, 'bot', g('merge.anotherSiteNote', { id: request.id, line: bookingLine(request) }));
+  const post = async () => {
+    await publishRequest(request);
+    if (prev) await announce(prev, g('merge.anotherGroup', { id: prev.id, newId: request.id }), { withCard: false });
+  };
+  return { request, how: prev ? 'another' : 'new', prev, post };
+}
+
 /** Та же бронь (модель и даты), что в открытой заявке */
 export const sameBooking = (r, s) => Boolean(r) && r.kind !== 'question' && (r.model || null) === (s.model || null) && r.date_from === s.dateFrom && r.date_to === s.dateTo;
 
@@ -252,7 +293,7 @@ export async function mergeRequests(mainId, otherId, staff) {
   try {
     q.fill.run(main.model || main.date_from ? main.model || 'x' : null, otherBooking ? 1 : null,
       other.vehicle_type, other.date_from, other.date_to, other.model, other.estimate_thb, other.free_units,
-      other.client_phone, other.client_username, other.heard_from, other.source_ref, comment, other.handover, other.handover_time, main.id);
+      other.client_phone, other.client_username, other.heard_from, other.source_ref, comment, other.handover, other.handover_time, other.client_stay, main.id);
     q.moveNotes.run(main.id, other.id);
     addNote(main.id, staff, 'merge', g('merge.mainNote', { id: other.id, what: other.kind === 'question' ? g('word.question') : g('word.request'),
       time: localTime(other.created_at), line: other.kind === 'question' ? String(other.comment || '—').slice(0, 300) : bookingLine(other) }));

@@ -2917,8 +2917,9 @@
         <div class="req__line">👤 ${esc(r.clientName || '—')}${r.clientPhone ? ` · ${esc(r.clientPhone)}` : ''}${nick ? ` · <a href="https://t.me/${nick}" target="_blank" rel="noopener">@${esc(nick)}</a>` : ''}</div>
         ${r.channel === 'telegram' && !nick && !r.clientPhone && can('clients.view') ? `<div class="req__line muted">ℹ️ ${esc(t('req.noTgNick', { chat: t('req.chat') }))}</div>` : ''}
         ${r.handoverTime ? `<div class="req__line">${esc(t(r.handover === 'delivery' ? 'req.delivery' : r.handover === 'pickup' ? 'req.pickup' : 'req.handover', { time: r.handoverTime }))}</div>` : ''}
+        ${r.stay ? `<div class="req__line req__stay">🏨 ${esc(t('req.stay'))}: <b>${esc(r.stay)}</b></div>` : ''}
         ${r.freeUnits ? `<div class="req__line muted">${esc(t('req.freePlates', { list: r.freeUnits }))}</div>` : ''}
-        ${r.comment ? `<div class="req__line">💬 ${esc(r.comment).replace(/\n/g, '<br>')}</div>` : ''}
+        ${r.comment ? `<div class="req__line">💬 ${esc(t('req.clientComment'))}: ${esc(r.comment).replace(/\n/g, '<br>')}</div>` : ''}
         ${r.declinedBy.length ? `<div class="req__line muted">${esc(t('req.cant', { names: r.declinedBy.join(', ') }))}</div>` : ''}
         ${r.stage && !r.archived ? reqcrm.cardBlock(r) : ''}
         ${reqWorkBlock(r)}

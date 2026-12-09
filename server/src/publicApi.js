@@ -14,14 +14,13 @@
  */
 
 import { publicSign } from './documents.js';
-import * as db from './db.js';
 import { HttpError, sendJson, readJson, clientIp, rateLimiter } from './http.js';
 import { findAvailableModels, getFleet, sheetsEnabled, portalSnapshotNow, wantedModelOffer, plateKey } from './fleet.js';
 import { quoteDetail, seasonFor } from './pricing.js';
 import { seasonLook } from './site/data.js';
 import { soldList } from './sold.js';
 import { sourceByCode, countVisit, resolveSiteRefs } from './marketing.js';
-import { publishRequest } from './staff.js';
+import { placeSiteRequest } from './requestMerge.js';
 import { todayIso } from './dates.js';
 import { VEHICLE_TYPES } from './format.js';
 import { LANGUAGES } from './i18n.js';
@@ -275,14 +274,18 @@ async function createSiteRequest(req, res) {
     freeUnits = match?.freePlates?.join(', ') || null;
   }
 
-  // Доставка из калькулятора сайта: привезти и/или забрать (за каждую поездку — цена из настроек)
+  // Доставка из калькулятора сайта: привезти и/или забрать (за каждую поездку — цена из настроек).
+  // В заявке — строкой «🚚 Доставка: …» (как у бота), а не в комментарии
   const trips = Array.isArray(body.delivery) ? [...new Set(body.delivery.filter((d) => d === 'to' || d === 'back'))] : [];
   const deliveryNote = trips.length
-    ? `🚚 Доставка: ${trips.map((d) => (d === 'to' ? 'привезти' : 'забрать в конце')).join(' и ')} (+${new Intl.NumberFormat('ru-RU').format(trips.length * deliveryThb())} ฿`
+    ? `${trips.map((d) => (d === 'to' ? 'привезти' : 'забрать в конце')).join(' и ')} (+${new Intl.NumberFormat('ru-RU').format(trips.length * deliveryThb())} ฿`
       + ` с 11:00 до 18:00; в другое время — ${new Intl.NumberFormat('ru-RU').format(deliveryPrices().overtime)} ฿ за поездку)`
     : null;
+  // Где живёт клиент: отель или адрес — отдельной строкой «🏨 Отель / адрес» в карточке
+  const stay = String(body.stay || '').trim().slice(0, 200);
 
-  const request = db.createRequest({
+  // Тот же клиент (телефон) уже прислал эту бронь — дописываем в открытую заявку, новой карточки нет
+  const placed = await placeSiteRequest({ channel: 'site', phone }, {
     channel: 'site',
     clientName: name,
     clientPhone: phone,
@@ -292,15 +295,18 @@ async function createSiteRequest(req, res) {
     model,
     estimateThb,
     freeUnits,
-    comment: [email && `email: ${email}`, deliveryNote, message].filter(Boolean).join('\n') || null,
+    comment: [message, email && `email: ${email}`].filter(Boolean).join('\n') || null,
+    stay: stay || null,
+    handover: deliveryNote ? 'delivery' : null,
+    handoverTime: deliveryNote,
     lang: LANGUAGES[body.lang] ? body.lang : null,
     // Реферальный код (ссылка ?ref=… агента, рекламы, соцсети) и домен сайта
     // (сайт присылает все запомненные коды; агент важнее рекламы, срок — из настроек «Маркетинга»)
     sourceRef: resolveSiteRefs(body.refs) || (body.ref && sourceByCode(body.ref)?.active ? String(body.ref).toLowerCase() : null),
     siteHost: siteHostOf(req)
   });
-  await publishRequest(request);
-  sendJson(res, 200, { ok: true, id: request.id });
+  await placed.post();
+  sendJson(res, 200, { ok: true, id: placed.request.id });
 }
 
 /** POST /api/public/visit { ref } — переход по реферальной ссылке (сайт шлёт один раз за посещение) */

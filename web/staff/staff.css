@@ -3461,3 +3461,7 @@ body.gm-incity .as-dockbar { display: none; }
 .rqc__foot { margin-top: 6px; display: grid; gap: 6px; }
 .rqc__foot .btn { width: 100%; min-height: 32px; }
 .rqc__chat.is-wait, .mcrm-c__btns .btn.is-wait:not(.btn--primary) { border-color: var(--rent); background: var(--rent-bg); color: var(--rent); }
+
+/* Отель / адрес, доставка, комментарий клиента на карточке доски и телефона — одной строкой (полностью — в заявке) */
+.rq-line1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.req__stay b { font-weight: 700; }

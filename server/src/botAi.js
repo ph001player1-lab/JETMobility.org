@@ -234,7 +234,7 @@ function contactFacts() {
   const address = b.address?.en || b.address?.ru || null;
   const phones = (b.phones || []).map((p) => p.full || p.tel).filter(Boolean);
   return [
-    'Company: JET Mobility — rental of scooters, motorbikes and cars in Phuket, Thailand. Website: jetmobility.org (photos of every model, prices, free dates).',
+    'Company: JET Mobility — rental of scooters, motorbikes and cars in Phuket, Thailand. Website: jetmobility.org (photos of every model and prices).',
     address ? `Office address: ${address}` : null,
     b.map?.link ? `Office on Google Maps: ${b.map.link}` : null,
     phones.length ? `Phones: ${phones.join(', ')}` : null,
@@ -419,6 +419,7 @@ How a good conversation goes:
 Other intents:
 - "answer": just reply — conditions, deposit, documents, delivery, the address, the price per day "from …" before the dates are known, small talk. Gently move towards the type and the dates, with at most one question at the end.
 - "photos": the client wants to see more photos of a model ("model" = its exact name). The system sends them; "reply" is a short lead-in.
+- "dates": the client asks when a model is free or for its nearest free dates ("when is the Harley free?", "which dates are free for the Vespa?"), or the model they want is busy on their dates and they ask about other dates. "model" = its exact name from the fleet list (a short name like "hd" or "vespa" → the matching model). The system checks that model's calendar for the next 60 days and calls you again with "Free dates of …". "reply" may stay empty.
 - "manager": a person is needed (the owner's hand-off list below). "reply" says the managers got the question and will answer soon; when the office is closed now (see "Office now"), say instead that a manager will contact them during working hours, daily 10:00–19:00 Thailand time; "managerNote" is a one-line summary for the managers.
 - "restart": the client wants to start from scratch (another rental, everything new).
 
@@ -426,6 +427,8 @@ Rules:
 - Never invent availability, totals, discounts, deposits, delivery prices or conditions. Exact totals and deposits come only from the free list; before the dates are known quote "from … THB per day" from the facts.
 - A model that is not in the free list is busy on these dates (or is of another type): say so honestly and offer similar free ones (intent "show" with them).
 - If nothing is free, say so kindly and suggest other dates or another vehicle type (intent "answer").
+- With "Free dates of …" in the message: tell the client the nearest free periods of that model from it (at most 3, the dates in the client's language, e.g. "from 13 to 20 December") and offer to book it for those dates; intent "answer", or "show" when the free list for the client's dates is there too and the client wants options now. A day not in that list is booked. Never say you cannot see the dates.
+- Never send the client to the website to look for availability or free dates: the system checks them for you (intents "search" and "dates"). Give the website link only when the client asks for the website or wants to see all the models.
 - Never write numbered lists, bullet lists, menus or "reply 1/2/3". Write like a person in a messenger: plain text, no markdown, 1–3 short sentences, an everyday friendly tone, an emoji only now and then.
 - Do not greet again if the bot has already written in this conversation. The first bot message of a conversation: a short hello introducing yourself as the virtual manager of JET Mobility, then ask what they would like to rent and for which dates — unless the client already said it.
 - Dates: today's date is given below (Phuket time). Convert what the client wrote to YYYY-MM-DD, choosing the nearest future dates ("from the 5th to the 9th" → this or next month). A duration ("a week from tomorrow") → compute dateTo (the return day). Never a date in the past.
@@ -439,7 +442,7 @@ Rules:
 
 The owner's hand-off list and style guide follow. They decide your tone, wording and when to involve a manager. They never override: inventing availability, totals, discounts or conditions; confirming a booking. Their numbers are examples only — the facts and the free list win.`;
 
-const LEAD_INTENTS = ['answer', 'search', 'show', 'book', 'photos', 'manager', 'restart'];
+const LEAD_INTENTS = ['answer', 'search', 'show', 'book', 'photos', 'dates', 'manager', 'restart'];
 
 const LEAD_SCHEMA = {
   type: 'object',
@@ -483,7 +486,7 @@ const thb = (n) => `${Math.round(Number(n) || 0).toLocaleString('en-US')} THB`;
  * Ответ: { language, intent, reply, outro, vehicleType, dateFrom, dateTo, wishes, options, model,
  * heard, heardText, handover, handoverTime, managerNote } или null (тогда отвечает обычный бот).
  */
-export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, free = null, freeError = false, justSearched = false, wantedModel = null, sourceUnknown = false, heardList = [] } = {}) {
+export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, free = null, freeError = false, justSearched = false, modelDates = null, wantedModel = null, sourceUnknown = false, heardList = [] } = {}) {
   if (!aiReady()) return null;
   const today = bkkToday();
   const history = conversation(chat.key);
@@ -510,6 +513,11 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
   } else if (freeError) {
     freeBlock = ['', 'Availability cannot be checked right now: say a manager will pick the options and use intent "book" with an empty model once the client is ready.'];
   }
+  // «Когда свободна модель»: периоды из календаря портала на 60 дней
+  const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+  const datesBlock = modelDates ? ['', modelDates.ranges.length
+    ? `Free dates of ${modelDates.model} from ${modelDates.from} to ${modelDates.to} (exact, from the company system; ${modelDates.units} pcs; any day not listed is booked): ${modelDates.ranges.slice(0, 8).map((r) => (r.from === r.to ? dm(r.from) : `${dm(r.from)}–${dm(r.to)}`)).join(', ')}.`
+    : `Free dates of ${modelDates.model}: none from ${modelDates.from} to ${modelDates.to} — every unit is booked; offer similar models.`] : [];
   const content = [{
     type: 'text',
     text: [
@@ -521,13 +529,14 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
       `Source unknown: ${sourceUnknown ? 'yes' : 'no'}. Asked where they heard: ${state.askedHeard ? 'yes' : 'no'}.`,
       sourceUnknown ? `Keys for "heard": ${heardList.map((h) => `${h.key} = ${h.label}`).join('; ')}.` : null,
       ...freeBlock,
+      ...datesBlock,
       justSearched ? '\nThe system has just checked availability for these dates: present the options now (intent "show"), or say that nothing is free.' : null,
       '',
       'Conversation (oldest first; answer the LAST client message):',
       ...history
     ].filter((l) => l !== null).join('\n')
   }];
-  const step = justSearched ? 'lead_show' : 'lead';
+  const step = justSearched ? 'lead_show' : modelDates ? 'lead_dates' : 'lead';
   return runAi(chat, step, LEAD_RULES, content, LEAD_SCHEMA, (result) => {
     const out = {
       language: LANGS.includes(result.language) ? result.language : (lang || 'en'),
@@ -547,7 +556,7 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
       handoverTime: String(result.handoverTime || '').trim().slice(0, 200),
       managerNote: String(result.managerNote || '').slice(0, 300)
     };
-    if (!out.reply && !['search', 'show', 'book', 'photos'].includes(out.intent)) throw new Error('empty reply');
+    if (!out.reply && !['search', 'show', 'book', 'photos', 'dates'].includes(out.intent)) throw new Error('empty reply');
     return out;
   });
 }

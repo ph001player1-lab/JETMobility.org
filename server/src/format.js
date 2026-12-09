@@ -66,10 +66,12 @@ export function formatStaffRequest(request) {
   if (request.free_units) lines.push(g('card.free', { plates: escapeHtml(request.free_units) }));
   // Когда и как клиенту нужна техника: доставка (куда, к какому времени) или сам заберёт в офисе
   if (request.handover_time) lines.push(g(request.handover === 'delivery' ? 'card.delivery' : request.handover === 'pickup' ? 'card.pickup' : 'card.handover', { time: escapeHtml(request.handover_time) }));
+  // Отель или адрес клиента (форма брони на сайте)
+  if (request.client_stay) lines.push(g('card.stay', { stay: escapeHtml(request.client_stay) }));
 
   const contact = [request.client_name, request.client_phone, request.client_username ? `@${request.client_username}` : null].filter(Boolean).map(escapeHtml).join(' · ');
   if (contact) lines.push(`👤 ${contact}`);
-  if (request.comment) lines.push(`💬 ${escapeHtml(request.comment)}`);
+  if (request.comment) lines.push(g('card.comment', { text: escapeHtml(request.comment) }));
   const lang = LANGUAGES[request.lang];
   lines.push(`${g('card.source', { channel: channelLabel(request.channel) })}${lang ? g('card.clientLang', { lang: lang.title }) : ''}`);
 

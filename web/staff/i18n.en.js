@@ -457,6 +457,8 @@ window.STAFF_I18N.en = {
   'req.takenBy': 'Taken · {name}',
   'req.freePlates': '🔑 Free plates: {list}',
   'req.delivery': '🚚 Delivery: {time}',
+  'req.stay': 'Hotel / address',
+  'req.clientComment': 'Client comment',
   'req.pickup': '🏢 Pick-up at the office: {time}',
   'req.handover': '🕒 Hand-over: {time}',
   'req.cant': '🚫 Can’t: {names}',

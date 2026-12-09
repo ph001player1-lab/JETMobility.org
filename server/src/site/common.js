@@ -257,6 +257,7 @@ export function bookingDialog(ctx) {
       <p class="book__estimate" id="book-estimate" hidden></p>
       <label class="field"><span>${esc(t('dialog.name'))}</span><input name="name" autocomplete="name" required maxlength="80" /></label>
       <label class="field"><span>${esc(t('dialog.phone'))}</span><input name="phone" type="tel" autocomplete="tel" required placeholder="+66 …" /></label>
+      <label class="field"><span>${esc(t('dialog.stay'))}</span><input name="stay" maxlength="200" autocomplete="off" placeholder="${esc(t('dialog.stayPh'))}" /></label>
       <label class="field"><span>${esc(t('dialog.comment'))}</span><textarea name="message" rows="2" maxlength="1000" placeholder="${esc(t('dialog.commentPh'))}"></textarea></label>
       <label class="hp" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off" /></label>
       <button class="btn btn--primary btn--block" type="submit">${esc(t('dialog.submit'))}</button>

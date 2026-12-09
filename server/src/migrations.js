@@ -1467,6 +1467,11 @@ function kbDeliveryHours(db) {
       JSON.stringify(tr), new Date().toISOString(), row.id);
 }
 
+/** Миграция 24: где живёт клиент — отель или адрес (поле формы брони на сайте), видно в карточке заявки */
+function requestStay(db) {
+  addColumns(db, 'requests', [['client_stay', 'TEXT']]);
+}
+
 export const MIGRATIONS = [
   { version: 1, name: 'схема на декабрь 2026', up: schema2026 },
   { version: 2, name: 'индексы по времени для игры', up: gameTimeIndexes },
@@ -1490,7 +1495,8 @@ export const MIGRATIONS = [
   { version: 20, name: 'налог и ОСАГО техники, сервисная книжка', up: vehicleCare },
   { version: 21, name: 'Daily Report: отправка в WhatsApp, дата в Google числом', up: finDailyWa },
   { version: 22, name: 'заявки механику (вкладка «Сервис»)', up: serviceJobs },
-  { version: 23, name: 'доставка по времени: днём 500 ฿, в другое время 900 ฿, к открытию 800 ฿', up: kbDeliveryHours }
+  { version: 23, name: 'доставка по времени: днём 500 ฿, в другое время 900 ฿, к открытию 800 ฿', up: kbDeliveryHours },
+  { version: 24, name: 'отель или адрес клиента в заявке', up: requestStay }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

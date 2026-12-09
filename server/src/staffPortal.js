@@ -775,6 +775,8 @@ async function requests(req, res) {
     // Доставка (куда, к какому времени) или сам заберёт в офисе — со слов клиента боту перед заявкой
     handover: r.handover || null,
     handoverTime: r.handover_time || null,
+    // Где живёт клиент: отель или адрес (с формы брони на сайте)
+    stay: r.client_stay || null,
     comment: r.comment,
     lang: r.lang,
     status: r.status,

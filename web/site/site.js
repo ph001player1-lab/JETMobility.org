@@ -634,6 +634,8 @@
           name: bookForm.name.value,
           phone: bookForm.phone.value,
           message: bookForm.message.value,
+          // Отель или адрес — отдельной строкой в заявке
+          stay: bookForm.stay.value,
           type: state.booking.type,
           model: state.booking.model,
           from: bookForm.from.value,
@@ -651,6 +653,7 @@
         bookForm.hidden = true;
         $('#book-done').hidden = false;
         bookForm.message.value = '';
+        bookForm.stay.value = '';
       } catch (err) {
         setStatus(bookForm, errorText(err, 'book.fail'), 'error');
       } finally {

@@ -72,6 +72,16 @@
 
     /* ---------------------------------------------------------- Доска */
 
+    /** Отель / адрес, доставка или самовывоз и комментарий клиента — по одной строке (полностью — в заявке) */
+    function extraLines(r, cls) {
+      const how = r.handover === 'delivery' ? '🚚' : r.handover === 'pickup' ? '🏢' : '🕒';
+      return [
+        r.stay ? [`🏨 ${r.stay}`, ''] : null,
+        r.handoverTime ? [`${how} ${r.handoverTime}`, ' muted'] : null,
+        r.comment ? [`💬 ${String(r.comment).replace(/\s+/g, ' ')}`, ' muted'] : null
+      ].filter(Boolean).map(([text, muted]) => `<div class="${cls}${muted} rq-line1" title="${esc(text)}">${esc(text)}</div>`).join('');
+    }
+
     function card(r, canWork) {
       const what = r.kind === 'question' ? `💬 ${t('req.questionLine')}` : [r.deal?.booking?.vehicle || String(r.model || '').replace(/\s*\(.*$/, ''), r.dateFrom ? `${dm(r.deal?.booking?.from || r.dateFrom)}–${dm(r.deal?.booking?.to || r.dateTo)}` : ''].filter(Boolean).join(' · ');
       const waitMin = r.stage === 'new' ? Math.floor((Date.now() - Date.parse(r.createdAt)) / 60000) : null;
@@ -80,7 +90,7 @@
           <div class="rqc__top"><b>#${r.id}</b> ${CH[r.channel] || ''}${r.direct ? ` <span title="${esc(t('req.directBadge', { name: r.direct.by || '' }))}">📱</span>` : ''}${r.stage === 'new' ? ` <span class="rqc__wait">⏱ ${esc(wait)}</span>` : ''}</div>
           <div class="rqc__who">${esc(r.clientName || '—')}${r.clientUsername ? ` <span class="muted">@${esc(r.clientUsername)}</span>` : ''}</div>
           ${what ? `<div class="rqc__what">${esc(what)}</div>` : ''}
-          ${r.handoverTime ? `<div class="rqc__by muted">${r.handover === 'delivery' ? '🚚' : r.handover === 'pickup' ? '🏢' : '🕒'} ${esc(r.handoverTime)}</div>` : ''}
+          ${extraLines(r, 'rqc__by')}
           ${r.takenBy ? `<div class="rqc__by muted">👤 ${esc(r.takenBy)}</div>` : ''}
           ${r.deal?.lost ? `<div class="rqc__by muted">✖ ${esc(t(`rq.lost.${r.deal.lost.reason}`))}</div>` : ''}
           ${cardFoot(r, canWork)}
@@ -220,6 +230,7 @@
       return `<article class="mcrm-c${h === 'now' ? ' mcrm-c--red' : h === 'stuck' ? ' mcrm-c--amber' : ''}" data-rq-card="${r.id}" tabindex="0">
           <div class="mcrm-c__top"><b>#${r.id}</b> <span>${CH[r.channel] || ''}</span><span class="mcrm-c__who">${esc(r.clientName || '—')}</span>${withStage ? smallPill(r) : ''}${mark(r)}</div>
           ${what ? `<div class="mcrm-c__what">${esc(what)}${r.deal?.booking?.prepaid ? ` · <span class="muted">${esc(t('rq.prepaid', { sum: ctx.money(r.deal.booking.prepaid) }))}</span>` : ''}</div>` : ''}
+          ${extraLines(r, 'mcrm-c__by')}
           ${r.takenBy ? `<div class="mcrm-c__by muted">👤 ${esc(r.takenBy)}${r.direct ? ' · 📱' : ''}</div>` : ''}
           ${quick(r, canWork)}
         </article>`;

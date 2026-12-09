@@ -329,6 +329,39 @@ export async function wantedModelOffer(model, from, to, vehicleType = null) {
   };
 }
 
+/**
+ * Когда модель свободна в ближайшие days дней (с from, обычно сегодня): дни, когда свободна хоть одна
+ * её единица, склеены в периоды. Для бота: «когда свободен Harley?».
+ *   { model, type, units, from, to, ranges: [{ from, to }] } или null (модели нет в парке)
+ */
+export async function modelFreeRanges(model, from, days = 60) {
+  const { catalog } = await loadFleet();
+  const units = loadedUnits();
+  const want = String(model || '').trim().toLowerCase();
+  // Точное имя из каталога; иначе — модель, в названии которой есть эти слова («Harley-Davidson Sportster S»)
+  let name = units.find((u) => u.model && u.model.toLowerCase() === want)?.model;
+  if (!name && want.length >= 3) name = units.find((u) => u.model && (u.model.toLowerCase().includes(want) || want.includes(u.model.toLowerCase())))?.model;
+  if (!name) return null;
+  const mine = units.filter((u) => u.model === name);
+  const snapshot = portalSnapshot(units);
+  const carByPlate = new Map(snapshot.cars.map((c) => [plateKey(c.plate), c]));
+  const cars = mine.map((u) => carByPlate.get(plateKey(u.plate))).filter(Boolean);
+  const ranges = [];
+  let to = from;
+  for (let i = 0, t = Date.parse(`${from}T00:00:00Z`); i < days; i += 1, t += 86400000) {
+    const day = new Date(t).toISOString().slice(0, 10);
+    to = day;
+    if (!cars.some((car) => freeOnDates(car, day, day))) continue;
+    const last = ranges[ranges.length - 1];
+    if (last && last.next === day) { last.to = day; } else ranges.push({ from: day, to: day });
+    ranges[ranges.length - 1].next = new Date(t + 86400000).toISOString().slice(0, 10);
+  }
+  return {
+    model: mine[0].model, type: mine[0].type || catalog.get(mine[0].model)?.type || null, units: cars.length,
+    from, to, ranges: ranges.map(({ from: f, to: t2 }) => ({ from: f, to: t2 }))
+  };
+}
+
 /** Модель из каталога, названная в тексте («Интересует Honda Click 160 с …» — сообщение с сайта) */
 export async function modelInText(text) {
   const { catalog } = await loadFleet();
