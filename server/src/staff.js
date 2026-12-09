@@ -168,10 +168,11 @@ async function notifyClientTaken(request) {
 const takenListeners = [];
 export const addTakenListener = (fn) => { takenListeners.push(fn); };
 
-export async function onRequestTaken(request, via) {
+/** tellClient: false — клиенту не писать «Вашей заявкой занимается…» (взяли ответом в переписке — ответ уже подписан именем) */
+export async function onRequestTaken(request, via, { tellClient = true } = {}) {
   const steps = [
     ['Telegram card refresh', () => refreshStaffMessage(request)],
-    ['client notice', () => notifyClientTaken(request)],
+    ...(tellClient ? [['client notice', () => notifyClientTaken(request)]] : []),
     ...(via !== 'wa' ? [['WhatsApp group note', () => noteTakenInWaGroup(request, via)]] : []),
     // Взяли в портале — в группе Telegram ответом на карточку (карточка тоже обновится)
     ...(via === 'portal' ? [['Telegram group note', () => noteInTgGroup(request, g('wa.takenInPortal', { what: wordOf(request, true), id: request.id, name: request.taken_by_name }))]] : []),

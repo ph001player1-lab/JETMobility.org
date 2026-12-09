@@ -31,7 +31,7 @@ import {
 import { chatImageFile } from './chatMedia.js';
 import { CLIENT_STYLE_DEFAULT } from './botStyle.js';
 import { directOf } from './requestDirect.js';
-import { isLeader } from './requestWork.js';
+import { isLeader, takeByReply } from './requestWork.js';
 import { botAiSettings, saveBotAiSettings, botAiToday, botAiBlock, botBudget } from './botAi.js';
 import { sttHealth } from './stt.js';
 import { reminderSettings, saveReminderSettings, upcomingReminders, recentReminders, remindersTick } from './botReminders.js';
@@ -53,6 +53,15 @@ function openRequestFor(c) {
       AND (client_chat_id = ? OR (? IS NOT NULL AND client_phone = ?))
       AND ((status = 'new' AND created_at >= ?) OR (status = 'taken' AND taken_at >= ?))
     ORDER BY id DESC LIMIT 1`).get(String(c.address), phone, phone, since, since) || null;
+}
+
+/** Новая заявка клиента, которую никто не взял: открыли переписку из неё — она, иначе — последняя новая */
+function untakenRequestFor(c, request) {
+  if (request?.status === 'new') return request;
+  const phone = c.phone || (/^wa:\d+$/.test(c.chat_key) ? `+${c.chat_key.slice(3)}` : null);
+  return db.raw.prepare(`SELECT * FROM requests WHERE status = 'new' AND archived_at IS NULL AND merged_into IS NULL AND channel != 'test'
+      AND (client_chat_id = ? OR (? IS NOT NULL AND client_phone = ?))
+    ORDER BY id DESC LIMIT 1`).get(String(c.address), phone, phone) || null;
 }
 
 /** Заявки клиента (для шапки чата): последние 10 */
@@ -194,7 +203,7 @@ export async function botsPhoto(staff, req, res, url) {
  */
 export async function botsChatSend(staff, req, res) {
   const body = await readJson(req, 12 * 1024 * 1024);
-  const { chat } = resolveChat(staff, body);
+  const { chat, request } = resolveChat(staff, body);
   if (!chat) throw new HttpError(404, 'no_chat');
   let text = String(body.text || '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]+/g, ' ').trim().slice(0, 3000);
   let original = '';
@@ -237,7 +246,20 @@ export async function botsChatSend(staff, req, res) {
   // Ответил человек — разговор ведёт он (бот молчит 2 часа, каждое сообщение продлевает)
   holdChat(chat.chat_key, staff);
   console.log(`Chat ${chat.chat_key}: message from «${staff.name || staff.email}» (portal)`);
-  sendJson(res, 200, { ok: true, messages: messagesOf(chat.chat_key, 300, viewerOf(staff)), chat: chatView(chatByKey(chat.chat_key), { contacts: can(staff, 'clients.view') }) });
+  // Ответил клиенту — значит взял: новая заявка, которую никто не взял, становится его (как «Беру»)
+  let took = null;
+  if (can(staff, 'requests.view') || isOwnerOrAdmin(staff)) {
+    const r = untakenRequestFor(chat, request);
+    if (r) {
+      try {
+        took = (await takeByReply(r.id, staff))?.id || null;
+      } catch (err) {
+        console.error(`Chat ${chat.chat_key}: taking request #${r.id} on reply failed:`, err.message);
+      }
+    }
+  }
+  const lead = took ? leadView(chat, db.getRequest(took), staff) : undefined;
+  sendJson(res, 200, { ok: true, messages: messagesOf(chat.chat_key, 300, viewerOf(staff)), chat: chatView(chatByKey(chat.chat_key), { contacts: can(staff, 'clients.view') }), took, ...(took ? { lead, requests: requestsOf(chat) } : {}) });
 }
 
 /** Кто смотрит переписку — для «🗑 Удалить» у его сообщений (владелец и админ — у всех сообщений менеджеров) */

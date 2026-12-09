@@ -61,6 +61,22 @@ export async function takeFromPortal(id, staff) {
   return taken;
 }
 
+/**
+ * Ответил клиенту в «Переписке» портала — значит взял: новая заявка, которую никто не взял,
+ * становится его (как «Беру»). Клиенту второе сообщение «Вашей заявкой занимается…» не пишем —
+ * ответ и так подписан именем. Уже взята, закрыта, в архиве — ничего не делаем (null).
+ */
+export async function takeByReply(id, staff) {
+  const r = db.getRequest(Number(id));
+  if (!r || r.status !== 'new' || r.archived_at || r.merged_into || r.channel === 'test') return null;
+  if (!db.takeRequest(r.id, `portal:${staff.email}`, nameOf(staff))) return null;
+  note(r.id, staff, 'take_chat');
+  const taken = db.getRequest(r.id);
+  console.log(`Request #${r.id} taken by «${nameOf(staff)}» (${staff.email}): replied in the portal chat`);
+  await onRequestTaken(taken, 'portal', { tellClient: false });
+  return taken;
+}
+
 /** «Не могу взять» — как «-14» в группе: имя в списке «не могут», в группы — коротко */
 export async function declineFromPortal(id, staff) {
   const r = requestOrFail(id);

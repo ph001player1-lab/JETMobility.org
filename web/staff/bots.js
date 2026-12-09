@@ -514,7 +514,12 @@
       try {
         const r = await api('/bots/chat/send', { body: { ...chatTarget(), text, translate, tl: uiLang(), image: image?.data || null } });
         // Пока отправлялось, открыли другой чат — его переписку не трогаем
-        if (st.chatOpen === open) st.chat = { ...st.chat, messages: r.messages, chat: r.chat };
+        if (st.chatOpen === open) {
+          st.chat = { ...st.chat, messages: r.messages, chat: r.chat, ...(r.took ? { lead: r.lead, requests: r.requests } : {}) };
+          // Ответил клиенту — новая заявка стала его (как «Беру»)
+          if (r.took) st.chatMsg = { kind: 'ok', text: t('bt.tookOnReply', { id: r.took }) };
+        }
+        if (r.took && ctx.requestsChanged) ctx.requestsChanged();
         if (st.image === image) st.image = null;
         st.pending = null;
         st.sending = false;
