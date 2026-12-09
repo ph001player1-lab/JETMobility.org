@@ -8,10 +8,10 @@
  *            клиент молчит 3 часа): одно ненавязчивое «аренда ещё актуальна?»
  * Брони и аренды — из статусов портала (отчёты группы и события портала):
  * телефон клиента там должен быть. Каждое напоминание — один раз (bot_reminders).
- * «Только тем, кто уже писал» (по умолчанию включено): первыми не пишем — только
- * клиентам, у которых есть чат с номером компании (журнал переписки ведётся
- * с подключения бота); напоминание уходит в этот чат. Местный тайский номер
- * (0XX…) — с кодом страны 66.
+ * Только тем, кто уже писал (всегда, выключить нельзя — запрет владельца, CLAUDE.md):
+ * первыми не пишем — только клиентам, у которых есть чат с номером компании (журнал
+ * переписки ведётся с подключения бота); напоминание уходит в этот чат. Местный
+ * тайский номер (0XX…) — с кодом страны 66 (так находим его чат).
  * Включает владелец или админ: «Боты» → «ИИ и стиль» → «Напоминания» (по
  * умолчанию выключены); там же список — что уйдёт завтра и что уже ушло.
  * Режим бота «тест» — только тестовым номерам; «выключен» — никому.
@@ -45,7 +45,7 @@ const q = {
 export function reminderSettings() {
   let saved = {};
   try { saved = JSON.parse(db.getSetting(KEY) || '{}') || {}; } catch { /* по умолчанию — выключены */ }
-  return { pickup: saved.pickup === true, return: saved.return === true, nudge: saved.nudge === true, onlyKnown: saved.onlyKnown !== false };
+  return { pickup: saved.pickup === true, return: saved.return === true, nudge: saved.nudge === true };
 }
 
 export function saveReminderSettings(input) {
@@ -53,8 +53,7 @@ export function saveReminderSettings(input) {
   const next = {
     pickup: input.pickup === undefined ? cur.pickup : Boolean(input.pickup),
     return: input.return === undefined ? cur.return : Boolean(input.return),
-    nudge: input.nudge === undefined ? cur.nudge : Boolean(input.nudge),
-    onlyKnown: input.onlyKnown === undefined ? cur.onlyKnown : Boolean(input.onlyKnown)
+    nudge: input.nudge === undefined ? cur.nudge : Boolean(input.nudge)
   };
   db.setSetting(KEY, JSON.stringify(next));
   return next;
@@ -120,12 +119,11 @@ export async function upcomingReminders(now = Date.now()) {
       if (p.kind === 'rent' && p.active && p.to === tomorrow) out.push({ ref: `return:${p.src}:${p.ref}:${p.to}`, kind: 'return', day: p.to, phone: client?.phone || '', name: client?.name || '', what, plate: car.plate });
     }
   }
-  const { onlyKnown } = reminderSettings();
   const known = knownChats();
   return out.map((r) => {
     const sent = q.get.get(r.ref);
     const chat = known.get(phoneTail(r.phone)) || null;
-    const status = sent ? sent.status : !digits(r.phone) ? 'no_phone' : !allowedPhone(r.phone) ? 'blocked' : onlyKnown && !chat ? 'unknown' : 'planned';
+    const status = sent ? sent.status : !digits(r.phone) ? 'no_phone' : !allowedPhone(r.phone) ? 'blocked' : !chat ? 'unknown' : 'planned';
     return { ...r, status, sentAt: sent?.at || null, jid: chat?.address || null, chatKey: chat?.chat_key || null };
   });
 }
@@ -133,8 +131,10 @@ export async function upcomingReminders(now = Date.now()) {
 export const recentReminders = (n = 30) => q.recent.all(n).map((r) => ({ kind: r.kind, at: r.at, phone: r.phone, name: r.name, what: r.what, day: r.day, status: r.status, error: r.error }));
 
 async function sendOne(r, text) {
-  // Клиент писал — в его чат; нет — по номеру (местный — с кодом 66)
-  const jid = r.jid || `${waNumber(r.phone)}@s.whatsapp.net`;
+  // Только в чат клиента, который сам писал на номер компании: первыми не пишем (запрет владельца —
+  // WhatsApp может заблокировать номер; CLAUDE.md)
+  const jid = r.jid;
+  if (!jid) return;
   try {
     await wabotSend(jid, text);
     q.add.run(r.ref, r.kind, new Date().toISOString(), r.phone, r.name || null, r.what || null, r.day || null, 'sent', null);
@@ -178,7 +178,7 @@ async function nudges(now, force) {
     const ref = `nudge:${c.chat_key}:${c.last_client_at}`;
     if (q.get.get(ref)) continue;
     const lang = normalizeLanguage(db.getChatLanguage(c.chat_key) || 'en');
-    await sendOne({ ref, kind: 'nudge', phone, name: c.name, what: null, day: null }, t(lang, 'remind_nudge'));
+    await sendOne({ ref, kind: 'nudge', phone, name: c.name, what: null, day: null, jid: c.address }, t(lang, 'remind_nudge'));
     n += 1;
   }
   return n;

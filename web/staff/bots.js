@@ -242,7 +242,7 @@
           <label class="check"><input type="checkbox" name="pickup"${r.pickup ? ' checked' : ''}> ${esc(t('bt.remPickup'))}</label>
           <label class="check"><input type="checkbox" name="return"${r.return ? ' checked' : ''}> ${esc(t('bt.remReturn'))}</label>
           <label class="check"><input type="checkbox" name="nudge"${r.nudge ? ' checked' : ''}> ${esc(t('bt.remNudge'))}</label>
-          <label class="check"><input type="checkbox" name="onlyKnown"${r.onlyKnown ? ' checked' : ''}> ${esc(t('bt.remOnlyKnown'))}</label>
+          <p class="muted jr-small">🛡 ${esc(t('bt.remOnlyKnown'))}</p>
           <div class="bt-actions"><button type="submit" class="btn btn--primary">${esc(t('bt.save'))}</button>
             <button type="button" class="btn" data-bt-rem-run>${esc(t('bt.remRun'))}</button></div>
           ${st.remMsg ? `<p class="md-status is-${st.remMsg.kind}" role="status">${esc(st.remMsg.text)}</p>` : ''}
@@ -720,7 +720,7 @@
       if (remForm) {
         event.preventDefault();
         const el = remForm.elements;
-        api('/bots/settings', { body: { reminders: { pickup: el.pickup.checked, return: el.return.checked, nudge: el.nudge.checked, onlyKnown: el.onlyKnown.checked } } })
+        api('/bots/settings', { body: { reminders: { pickup: el.pickup.checked, return: el.return.checked, nudge: el.nudge.checked } } })
           .then((s) => { st.style = s; st.remMsg = { kind: 'ok', text: t('bt.styleSaved') }; ctx.rerender(); })
           .catch(() => { st.remMsg = { kind: 'error', text: t('bt.failed') }; ctx.rerender(); });
         return true;

@@ -868,7 +868,7 @@ window.STAFF_I18N.en = {
   "bt.remPickup": "The evening before pickup (booking)",
   "bt.remReturn": "The evening before return (current rental)",
   "bt.remNudge": "Client went quiet during booking (3 h without a reply) — one gentle reminder",
-  "bt.remOnlyKnown": "Only clients who have already written to the company number (the bot sees chats since it was connected)",
+  "bt.remOnlyKnown": "Only to clients who wrote to the company number themselves. We never write first, so WhatsApp does not block the number.",
   "bt.remRun": "Send now",
   "bt.remRunAsk": "Send the enabled reminders now, without waiting for the evening?",
   "bt.remRunDone": "✓ Sent: {n}.",
