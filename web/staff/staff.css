@@ -3678,3 +3678,51 @@ body.gm-incity .as-dockbar { display: none; }
 :root[data-theme="dark"] .tm-model--opus { background: #3b2a63; color: #ddd6fe; }
 :root[data-theme="dark"] .tm-model--sonnet { background: #1e3358; color: #bfdbfe; }
 :root[data-theme="dark"] .tm-model--haiku { background: #173826; color: #bbf7d0; }
+
+/* «⚙ Правила» в «Персонале»: рабочий день и переработка */
+.tm-rules { display: grid; gap: 10px; min-width: 0; }
+.tm-rules__form { display: grid; gap: 12px; min-width: 0; }
+.tm-rules__row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.tm-rules__row .field { min-width: 0; }
+.tm-rules__how { margin: 0; padding-left: 20px; display: grid; gap: 4px; color: var(--muted); font-size: 14px; }
+.tm-rules__form .btn { justify-self: start; }
+
+/* «🚚 Логистика» — отчёт Диспетчера ⑥ по курьерам */
+.lg { display: grid; gap: 16px; min-width: 0; }
+.lg-head, .lg-sum, .lg-couriers, .lg-notes-card, .lg-off { display: grid; gap: 10px; min-width: 0; }
+.lg-head h2, .lg-head p, .lg-couriers h3, .lg-notes-card h3, .lg-notes-card p, .lg-off h3, .lg-off p { margin: 0; }
+.lg-off .btn { justify-self: start; }
+.lg-link { background: none; border: 0; padding: 0; color: var(--brand); font: inherit; text-decoration: underline; cursor: pointer; }
+.lg-stats { margin: 0; }
+.lg-stats li.is-warn b { color: var(--warn); }
+.lg-stats li.is-dim b { color: var(--muted); font-weight: 400; }
+.lg-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.lg-c { border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; display: grid; gap: 8px; min-width: 0; }
+.lg-c.is-open { border-color: var(--brand); }
+.lg-c__top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; width: 100%; background: none; border: 0; padding: 0;
+  color: inherit; font: inherit; text-align: left; cursor: pointer; min-width: 0; }
+.lg-c__top b { font-size: 16px; overflow-wrap: anywhere; }
+.lg-c__arrow { margin-left: auto; color: var(--muted); }
+.lg-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.lg-pill { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 2px 10px; font-size: 13px;
+  background: var(--surface-2); white-space: nowrap; }
+.lg-pill.is-warn { background: var(--reserve-bg); color: var(--warn); }
+.lg-pill.is-bad, .lg-bad { color: var(--rent); }
+.lg-pill.is-bad { background: var(--rent-bg); }
+.lg-days { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.lg-day { background: var(--surface-2); border-radius: 12px; padding: 8px 10px; display: grid; gap: 6px; min-width: 0; }
+.lg-day > p { margin: 0; }
+.lg-day__head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.lg-trips, .lg-notes { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.lg-trip { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 2px 8px; align-items: baseline; font-size: 14px; }
+.lg-trip > span { min-width: 0; overflow-wrap: anywhere; }
+.lg-trip__time { font-variant-numeric: tabular-nums; color: var(--muted); }
+.lg-trip__flags { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 13px; }
+.lg-trip.is-off .lg-trip__time { color: var(--warn); font-weight: 700; }
+.lg-note { font-size: 14px; overflow-wrap: anywhere; }
+.lg-notes--all { gap: 6px; }
+.lg-idle { margin: 0; }
+@media (min-width: 700px) {
+  .lg-trip { grid-template-columns: 48px minmax(0, 1fr) auto; }
+  .lg-trip__flags { grid-column: auto; justify-content: flex-end; }
+}

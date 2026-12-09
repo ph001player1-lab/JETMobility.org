@@ -104,9 +104,11 @@
   ICONS.dialogs = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 6h-2v9H6v2c0 .55.45 1 1 1h11l4 4V7c0-.55-.45-1-1-1zm-4 6V3c0-.55-.45-1-1-1H3c-.55 0-1 .45-1 1v14l4-4h10c.55 0 1-.45 1-1z"/></svg>';
   // бейдж сотрудника — не путать с «CRM» (клиенты, две фигурки)
   ICONS.team = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20 7h-5V4c0-1.1-.9-2-2-2h-2c-1.1 0-2 .9-2 2v3H4c-1.1 0-2 .9-2 2v11c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V9c0-1.1-.9-2-2-2zM9 12c.83 0 1.5.67 1.5 1.5S9.83 15 9 15s-1.5-.67-1.5-1.5S8.17 12 9 12zm3 6H6v-.43c0-.6.36-1.15.92-1.39.64-.28 1.34-.43 2.08-.43s1.44.15 2.08.43c.55.24.92.78.92 1.39V18zm1-9h-2V4h2v5zm5 7.5h-4V15h4v1.5zm0-3h-4V12h4v1.5z"/></svg>';
+  // грузовичок — «🚚 Логистика» (отчёт Диспетчера по курьерам)
+  ICONS.logistics = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20 8h-3V4H3c-1.1 0-2 .9-2 2v11h2c0 1.66 1.34 3 3 3s3-1.34 3-3h6c0 1.66 1.34 3 3 3s3-1.34 3-3h2v-5l-3-4zM6 18.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm13.5-9 1.96 2.5H17V9.5h2.5zM18 18.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/></svg>';
   ICONS.bots = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a2 2 0 0 1 1 3.73V7h5a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-8a3 3 0 0 1 3-3h5V5.73A2 2 0 0 1 12 2zM8.5 11a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm7 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM8 16v2h8v-2H8z"/></svg>';
   ICONS.service = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z"/></svg>';
-  const ALL_TABS = ['cabinet', 'invest', 'overview', 'fleet', 'price', 'journal', 'calendar', 'requests', 'service', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'bots', 'dialogs', 'team', 'scheme', 'server', 'settings', 'access', 'tickets'];
+  const ALL_TABS = ['cabinet', 'invest', 'overview', 'fleet', 'price', 'journal', 'calendar', 'requests', 'service', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'bots', 'dialogs', 'team', 'logistics', 'scheme', 'server', 'settings', 'access', 'tickets'];
   // Внизу на телефоне помещается 6 кнопок; если вкладок больше — последние уходят в «Ещё»
   const BOTTOM_MAX = 6;
   // Главные кнопки внизу по роли — первыми (остальные по общему порядку, лишние — в «Ещё»)
@@ -136,6 +138,8 @@
     dialogs: ['dialogs.view'],
     // «👥 Персонал» — все сотрудники (люди, ИИ, скрипт): статусы и модели ИИ — только владелец и админ (по роли)
     team: [],
+    // «🚚 Логистика» — отчёт Диспетчера ⑥ по курьерам (владелец и админ, позже — помощник Логист)
+    logistics: [],
     // «Кабинет» — по привязке к источнику агента (не по роли) или просмотр из «Маркетинга»
     cabinet: [],
     // «Инвестор» — у кого в «Доступах» есть доля, или просмотр владельцем/админом
@@ -211,7 +215,7 @@
     }
     if (back) back.hidden = !show;
   }
-  const tabs = () => ALL_TABS.filter((id) => (id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' ? Boolean(state.user) : id === 'game' ? gameOn() : id === 'team' ? ['owner', 'admin'].includes(state.user?.role) : TAB_PERMISSION[id].some(can)))
+  const tabs = () => ALL_TABS.filter((id) => (id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' ? Boolean(state.user) : id === 'game' ? gameOn() : id === 'team' || id === 'logistics' ? ['owner', 'admin'].includes(state.user?.role) : TAB_PERMISSION[id].some(can)))
     .map((id) => ({ id, title: t(`tab.${id}`) }));
 
   // Календарь по умолчанию — полгода вперёд с сегодня (масштаб как был на 60 днях: 24px на день),
@@ -621,6 +625,7 @@
     if (state.tab === 'bots') bots.load();
     if (state.tab === 'dialogs') dialogs.load();
     if (state.tab === 'team') team.load();
+    if (state.tab === 'logistics') logistics.load();
     if (state.tab === 'crm') crm.load();
     if (state.tab === 'marketing') marketing.load();
     if (state.tab === 'price') price.load();
@@ -1325,6 +1330,7 @@
     if (tab === 'bots') bots.load();
     if (tab === 'dialogs') dialogs.load();
     if (tab === 'team') team.load();
+    if (tab === 'logistics') logistics.load();
     if (tab === 'crm') crm.load();
     if (tab === 'marketing') marketing.load();
     if (tab === 'price') price.load();
@@ -1506,6 +1512,8 @@
     if (state.tab === 'dialogs' && (!view.querySelector('.dg') || dialogs.canRefresh())) view.innerHTML = dialogs.render();
     // «Персонал»: пока открыта карточка сотрудника — фоновое обновление вкладку не трогает
     if (state.tab === 'team' && (!view.querySelector('.tm') || team.canRefresh())) view.innerHTML = team.render();
+    // «Логистика»: пока раскрыт курьер — фоновое обновление вкладку не трогает
+    if (state.tab === 'logistics' && (!view.querySelector('.lg') || logistics.canRefresh())) view.innerHTML = logistics.render();
     if (state.tab === 'crm') view.innerHTML = crm.render();
     // Во время правки источника фоновое обновление вкладку не трогает (не теряем введённое)
     if (state.tab === 'marketing' && (!view.querySelector('.mk') || marketing.canRefresh())) { view.innerHTML = marketing.render(); marketing.mount(); }
@@ -1829,6 +1837,17 @@
     api, t, esc,
     locale: () => LOCALES[lang],
     rerender: () => { if (state.tab === 'team') $('#view').innerHTML = team.render(); }
+  });
+
+  /* ---------------------------------------------------- Вкладка «Логистика» */
+
+  const logistics = window.STAFF_LOGISTICS.create({
+    api, t, tn, esc,
+    locale: () => LOCALES[lang],
+    lang: () => lang,
+    // «⚙ Правила» и выключенный Диспетчер — во вкладке «Персонал»
+    openTeam: (view) => { team.setView(view); setTab('team'); },
+    rerender: () => { if (state.tab === 'logistics') $('#view').innerHTML = logistics.render(); }
   });
 
   const tickets = window.STAFF_TICKETS.create({
@@ -3932,6 +3951,7 @@
       if (state.tab === 'tickets' && tickets.onClick(event)) return;
       if (state.tab === 'dialogs' && dialogs.onClick(event)) return;
       if (state.tab === 'team' && team.onClick(event)) return;
+      if (state.tab === 'logistics' && logistics.onClick(event)) return;
       if (state.tab === 'scheme' && scheme.onClick(event)) return;
       if (state.tab === 'ops' && ops.onClick(event)) return;
       if (state.tab === 'service' && service.onClick(event)) return;

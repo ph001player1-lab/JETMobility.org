@@ -255,6 +255,8 @@ if (db.getSetting('access_service_section') !== '1') {
  *   выдаче и брони — «чувствительные» — ему не отправляются).
  * ⑤ «🔍 ИИ: Инспектор» (ai_inspector) — проверки для механика: налог и страховка, пробег,
  *   повреждения при возврате (заметки читает ИИ). Только список в «🔧 Сервис», сам ничего не меняет.
+ * ⑥ «🚚 ИИ: Диспетчер» (ai_dispatcher) — отчёт по курьерам во вкладке «🚚 Логистика»: поездки,
+ *   смены и переработки, отчёты без фото, сообщения курьеров (их читает ИИ). Сам ничего не меняет.
  */
 export const AI_ROLE = 'ai_bot';
 export const AI_SECTIONS = ['calendar', 'fleet', 'price', 'requests'];
@@ -262,6 +264,7 @@ export const AI_DOCS_ROLE = 'ai_docs';
 export const AI_ASSISTANT_ROLE = 'ai_assistant';
 export const AI_LEDGER_ROLE = 'ai_ledger';
 export const AI_INSPECTOR_ROLE = 'ai_inspector';
+export const AI_DISPATCHER_ROLE = 'ai_dispatcher';
 // Задачи бота ② и какие запросы к ИИ (purpose в ai_usage) к ним относятся
 export const AI_DOCS_TASKS = [
   { id: 'contracts', purposes: ['contract_photos', 'op_client'] },
@@ -283,6 +286,14 @@ export const AI_INSPECTOR_TASKS = [
   { id: 'mileage', purposes: [] },
   { id: 'damage', purposes: ['inspector_note'] }
 ];
+// Что считает Диспетчер ⑥: поездки, смены и переработки, отчёты без фото (правилами, без ИИ),
+// сообщения курьеров, которые портал не понял (ИИ)
+export const AI_DISPATCHER_TASKS = [
+  { id: 'trips', purposes: [] },
+  { id: 'shifts', purposes: [] },
+  { id: 'photos', purposes: [] },
+  { id: 'notes', purposes: ['dispatcher_note'] }
+];
 const RANK = { none: 0, view: 1, on: 1, edit: 2 };
 const maxLevels = () => Object.fromEntries(SECTIONS.map((sec) => [sec.id, sec.levels[0]]));
 const AI_ROLES = {
@@ -299,9 +310,12 @@ const AI_ROLES = {
     defaults: () => Object.fromEntries(AI_LEDGER_TASKS.map((x) => [x.id, 'on'])) },
   // ⑤ Инспектор: «работает» / «нет» по проверкам
   [AI_INSPECTOR_ROLE]: { bot: 'inspector', name: '🔍 ИИ: Инспектор', sections: AI_INSPECTOR_TASKS.map((x) => x.id), levels: () => ['on', 'none'],
-    defaults: () => Object.fromEntries(AI_INSPECTOR_TASKS.map((x) => [x.id, 'on'])) }
+    defaults: () => Object.fromEntries(AI_INSPECTOR_TASKS.map((x) => [x.id, 'on'])) },
+  // ⑥ Диспетчер: «работает» / «нет» по частям отчёта
+  [AI_DISPATCHER_ROLE]: { bot: 'dispatcher', name: '🚚 ИИ: Диспетчер', sections: AI_DISPATCHER_TASKS.map((x) => x.id), levels: () => ['on', 'none'],
+    defaults: () => Object.fromEntries(AI_DISPATCHER_TASKS.map((x) => [x.id, 'on'])) }
 };
-const TASK_ROLES = [AI_DOCS_ROLE, AI_LEDGER_ROLE, AI_INSPECTOR_ROLE];
+const TASK_ROLES = [AI_DOCS_ROLE, AI_LEDGER_ROLE, AI_INSPECTOR_ROLE, AI_DISPATCHER_ROLE];
 export const AI_ROLE_IDS = Object.keys(AI_ROLES);
 export const isAiRole = (id) => AI_ROLE_IDS.includes(String(id || ''));
 const aiRoleOfBot = (bot) => AI_ROLE_IDS.find((id) => AI_ROLES[id].bot === bot) || null;
@@ -363,6 +377,12 @@ export function aiLedgerTaskAllowed(purpose) {
 export function aiInspectorTaskAllowed(purpose) {
   const task = AI_INSPECTOR_TASKS.find((x) => x.purposes.includes(purpose));
   return !task || aiRolePerms(AI_INSPECTOR_ROLE)[task.id] === 'on';
+}
+
+/** То же для бота ⑥ Диспетчера */
+export function aiDispatcherTaskAllowed(purpose) {
+  const task = AI_DISPATCHER_TASKS.find((x) => x.purposes.includes(purpose));
+  return !task || aiRolePerms(AI_DISPATCHER_ROLE)[task.id] === 'on';
 }
 
 /**

@@ -2574,6 +2574,16 @@ window.STAFF_TR.en = {
   "📏 Пробег — машина ездила, а в карточке старый": "📏 Mileage — the vehicle was used, but the card is old",
   "🩹 Повреждения при возврате (заметки читает ИИ)": "🩹 Damage at return (AI reads the notes)",
   "Заметки о повреждениях при возврате": "Damage notes at return",
+  /* Диспетчер ⑥ */
+  "Диспетчер": "Dispatcher",
+  "отчёт по курьерам во вкладке «🚚 Логистика»": "courier report in the «🚚 Logistics» tab",
+  "Следит за курьерами: поездки по отчётам в рабочей группе и операциям портала, выезды вне рабочего дня, смена и переработка, забытые отметки «пришёл» и «ушёл», отчёты без фото. Сообщения курьеров, которые портал не понял («задержусь», «еду на Карон»), читает ИИ и пишет коротко. Рабочий день и переработка — в «🪪 Персонал» → «⚙ Правила».": "Watches the couriers: trips from work-group reports and portal operations, trips outside the work day, shift and overtime, forgotten «in» and «out» marks, reports without photos. Courier messages the portal didn't understand («I'll be late», «going to Karon») are read by the AI and summed up briefly. Work day and overtime are set in «🪪 Staff» → «⚙ Rules».",
+  "Роль «🚚 ИИ: Диспетчер» во вкладке «Доступы» — какие части отчёта ему разрешены. ИИ получает только текст сообщения курьера, без телефонов и ников. Поездки, смены и фото считают правила — без ИИ и бесплатно. Сам ничего не меняет в портале.": "The «🚚 AI: Dispatcher» role in the «Access» tab — which parts of the report it may build. The AI only gets the text of a courier message, without phone numbers or nicknames. Trips, shifts and photos are counted by rules — no AI, free. It changes nothing in the portal itself.",
+  "🚗 Поездки и выезды вне рабочего времени": "🚗 Trips and off-hours trips",
+  "⏱ Смена, переработка, забытые отметки": "⏱ Shift, overtime, forgotten marks",
+  "📷 Отчёты без фото": "📷 Reports without photos",
+  "💬 Сообщения курьеров (читает ИИ)": "💬 Courier messages (read by AI)",
+  "Сообщения курьеров": "Courier messages",
   /* Роли ИИ-ботов ② и ③ */
   "Роль «📄 ИИ: распознавание» во вкладке «Доступы» — какие задачи ему разрешены. Сверх того — права сотрудника, который нажал «Распознать». Сам ничего не сохраняет: поля проверяет, правит и подтверждает сотрудник.": "The «📄 AI: recognition» role in the «Access» tab — which tasks it may do. On top of that — the rights of the employee who pressed «Recognize». It saves nothing itself: the employee checks, corrects and confirms the fields.",
   "Видит раздел, только если он открыт и роли «🧑‍💼 ИИ: Помощник» во вкладке «Доступы» (потолок), и роли сотрудника, который спрашивает: менеджер без «Финансов» кассу у Помощника не узнает.": "Sees a section only if it is open both to the «🧑‍💼 AI: Assistant» role in the «Access» tab (a ceiling) and to the role of the employee who asks: a manager without «Finance» won't learn the cash from the assistant.",

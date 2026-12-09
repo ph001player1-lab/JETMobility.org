@@ -542,7 +542,7 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       client_bot: 'Ответы клиентам', assistant: 'Ответы сотрудникам', contract_photos: 'Договор по фото', operation: '«＋ Операция» по фото',
       op_client: 'Новый клиент по фото документов', expense: 'Чеки и расходы', vehicle_body: 'Тип кузова для «Игры»', group_finance: 'Деньги в рабочих группах',
       finance_report: 'Отчёт бухгалтера', finance_photo: 'Фото чеков и переводов', chat_translate: 'Перевод переписки', kb_translate: 'Перевод базы знаний', pay_categories: 'Перевод статей платежей',
-      daily_report: 'Разбор диалогов для отчёта', ai_check: '«Проверить ИИ»', inspector_note: 'Заметки о повреждениях при возврате', other: 'Другое'
+      daily_report: 'Разбор диалогов для отчёта', ai_check: '«Проверить ИИ»', inspector_note: 'Заметки о повреждениях при возврате', dispatcher_note: 'Сообщения курьеров', other: 'Другое'
     };
     // Боты: номер, значок, название, что делает, с какими правами
     const AI_BOT_INFO = {
@@ -560,7 +560,10 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         rights: 'Роль «💰 ИИ: Счетовод» во вкладке «Доступы» — какие задачи ему разрешены. Паспорта, договоры и фото к выдаче и брони ему не отправляются никогда. Сам ничего не меняет в портале.' },
       inspector: { n: '5', icon: '🔍', title: 'Инспектор', sub: 'список механику во вкладке «🔧 Сервис»',
         does: 'Следит за техникой: налог, ОСАГО и КАСКО истекают за 14 дней; машина ездила, а пробег в карточке не обновляли 30 дней; повреждения при возврате — из формы портала и из заметок в отчётах группы (заметки читает ИИ). Задач сам не ставит: механик ставит их одной кнопкой.',
-        rights: 'Роль «🔍 ИИ: Инспектор» во вкладке «Доступы» — какие проверки ему разрешены. ИИ получает только текст заметки о возврате, без телефонов и ников. Налог, страховку и пробег проверяют правила — без ИИ и бесплатно.' }
+        rights: 'Роль «🔍 ИИ: Инспектор» во вкладке «Доступы» — какие проверки ему разрешены. ИИ получает только текст заметки о возврате, без телефонов и ников. Налог, страховку и пробег проверяют правила — без ИИ и бесплатно.' },
+      dispatcher: { n: '6', icon: '🚚', title: 'Диспетчер', sub: 'отчёт по курьерам во вкладке «🚚 Логистика»',
+        does: 'Следит за курьерами: поездки по отчётам в рабочей группе и операциям портала, выезды вне рабочего дня, смена и переработка, забытые отметки «пришёл» и «ушёл», отчёты без фото. Сообщения курьеров, которые портал не понял («задержусь», «еду на Карон»), читает ИИ и пишет коротко. Рабочий день и переработка — в «🪪 Персонал» → «⚙ Правила».',
+        rights: 'Роль «🚚 ИИ: Диспетчер» во вкладке «Доступы» — какие части отчёта ему разрешены. ИИ получает только текст сообщения курьера, без телефонов и ников. Поездки, смены и фото считают правила — без ИИ и бесплатно. Сам ничего не меняет в портале.' }
     };
     const AI_SECTION_TEXT = {
       calendar: ['📅', 'Календарь', 'свободные даты моделей'], fleet: ['🛵', 'Парк', 'сколько штук свободно (без госномеров)'],
@@ -572,6 +575,11 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       translate: '🌐 Переводы', dialogs: '📊 Разбор диалогов для отчёта',
       group: '💬 Все сообщения рабочей группы', photos: '🧾 Фото чеков и переводов (с суммой в подписи или рядом)', accountant: '📊 Отчёт бухгалтера',
       docs: '📄 Налог, ОСАГО и КАСКО — сроки', mileage: '📏 Пробег — машина ездила, а в карточке старый', damage: '🩹 Повреждения при возврате (заметки читает ИИ)'
+    };
+    // Задачи Диспетчера ⑥ (роль «🚚 ИИ: Диспетчер»)
+    const DSP_TASK_TEXT = {
+      trips: '🚗 Поездки и выезды вне рабочего времени', shifts: '⏱ Смена, переработка, забытые отметки',
+      photos: '📷 Отчёты без фото', notes: '💬 Сообщения курьеров (читает ИИ)'
     };
     const SECTION_NAME = {
       overview: 'Обзор', fleet: 'Парк', calendar: 'Календарь', requests: 'Заявки', service: 'Сервис', journal: 'Журнал', clients: 'Клиенты (контакты)',
@@ -613,6 +621,7 @@ bash /opt/kokon/app/deploy/set-secret.sh ANTHROPIC_API_KEY_RECOGNITION
 bash /opt/kokon/app/deploy/set-secret.sh ANTHROPIC_API_KEY_ASSISTANT
 bash /opt/kokon/app/deploy/set-secret.sh ANTHROPIC_API_KEY_LEDGER
 bash /opt/kokon/app/deploy/set-secret.sh ANTHROPIC_API_KEY_INSPECTOR
+bash /opt/kokon/app/deploy/set-secret.sh ANTHROPIC_API_KEY_DISPATCHER
 bash /opt/kokon/app/deploy/update.sh</pre>
         <p class="mk-tip">${trRu('Задайте только те, что нужны. Ключи не присылайте в чат и не пишите в группы.')}</p></section>`;
     }
@@ -637,10 +646,11 @@ bash /opt/kokon/app/deploy/update.sh</pre>
           return `<li class="${on ? 'is-on' : 'is-off'}">${on ? '✅' : '⛔'} ${icon} <b>${esc(trRu(name))}</b> — ${esc(trRu(what))}</li>`;
         }).join('')}</ul>
         <p class="muted jr-small">🛡 ${trRu('Никогда не видит имена, телефоны, ники и переписки других клиентов, деньги компании и госномера. Ничего не меняет в портале.')}</p>${goto}`;
-      } else if (['docs', 'ledger', 'inspector'].includes(b.id) && role) {
+      } else if (['docs', 'ledger', 'inspector', 'dispatcher'].includes(b.id) && role) {
+        const texts = b.id === 'dispatcher' ? DSP_TASK_TEXT : AI_TASK_TEXT;
         sees = `<ul class="set-bot__sees">${role.sections.map((id) => {
           const on = role.perms[id] === 'on';
-          return `<li class="${on ? 'is-on' : 'is-off'}">${on ? '✅' : '⛔'} ${esc(trRu(AI_TASK_TEXT[id] || id))}</li>`;
+          return `<li class="${on ? 'is-on' : 'is-off'}">${on ? '✅' : '⛔'} ${esc(trRu(texts[id] || id))}</li>`;
         }).join('')}</ul>${goto}`;
       } else if (b.id === 'assistant' && role) {
         const cut = role.sections.filter((id) => role.perms[id] !== (role.levels[id] || [])[0]);

@@ -54,8 +54,8 @@ const q = {
 
 const BOT_CHANNELS = new Set(['whatsapp', 'telegram', 'wa', 'tg', 'wabot']);
 const channelOf = (key) => (String(key || '').startsWith('tg:') ? 'telegram' : 'whatsapp');
-// К ИИ-сотруднику: ① — бот для клиентов, ② — распознавание и обработка, ③ — Помощник, ④ — Счетовод, ⑤ — Инспектор
-const AI_OF_BOT = { client: 'client', docs: 'docs', assistant: 'assistant', ledger: 'ledger', inspector: 'inspector' };
+// К ИИ-сотруднику: ① — бот для клиентов, ② — распознавание и обработка, ③ — Помощник, ④ — Счетовод, ⑤ — Инспектор, ⑥ — Диспетчер
+const AI_OF_BOT = { client: 'client', docs: 'docs', assistant: 'assistant', ledger: 'ledger', inspector: 'inspector', dispatcher: 'dispatcher' };
 
 /** Указатель сотрудников: все из «Доступов» (и выключенные — их прошлые дела) + главные админы */
 export async function journalIndex() {

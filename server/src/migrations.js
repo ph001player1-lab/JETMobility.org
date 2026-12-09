@@ -1616,6 +1616,42 @@ function inspectorBot(db) {
   if (Number(early.budgetUsd) > 0) set('ai.bot.inspector.budget_usd', Number(early.budgetUsd));
 }
 
+/**
+ * Миграция 32: Диспетчер ⑥ — ИИ-бот отдела «Логистика» (отчёт по курьерам во вкладке «🚚 Логистика»).
+ * Таблица: что ИИ сказал о сообщении курьера, которое портал не понял. Модель — выбранная заранее в
+ * карточке вакансии «Персонала», иначе Haiku (простые проверки).
+ */
+function dispatcherBot(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS dispatcher_notes (
+      msg_id     TEXT PRIMARY KEY,
+      at         TEXT NOT NULL,
+      staff_id   TEXT,
+      status     TEXT NOT NULL,
+      relevant   INTEGER,
+      kind       TEXT,
+      ru         TEXT,
+      en         TEXT,
+      th         TEXT,
+      model      TEXT,
+      usd        REAL,
+      tries      INTEGER NOT NULL DEFAULT 0,
+      error      TEXT,
+      checked_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS dispatcher_notes_at ON dispatcher_notes (at);
+    CREATE INDEX IF NOT EXISTS dispatcher_notes_status ON dispatcher_notes (status, at);
+  `);
+  const get = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;
+  const set = (key, value) => db.prepare(`INSERT INTO settings (key, value) VALUES (?, ?)
+    ON CONFLICT(key) DO NOTHING`).run(key, String(value));
+  let early = {};
+  try { early = JSON.parse(get('team.ai.dispatcher') || '{}') || {}; } catch { early = {}; }
+  set('ai.bot.dispatcher.model', early.model || 'claude-haiku-5-5');
+  if (early.depth) set('ai.bot.dispatcher.depth', early.depth);
+  if (Number(early.budgetUsd) > 0) set('ai.bot.dispatcher.budget_usd', Number(early.budgetUsd));
+}
+
 /** Миграция 24: где живёт клиент — отель или адрес (поле формы брони на сайте), видно в карточке заявки */
 function requestStay(db) {
   addColumns(db, 'requests', [['client_stay', 'TEXT']]);
@@ -1652,7 +1688,8 @@ export const MIGRATIONS = [
   { version: 28, name: 'вкладка «Персонал»: статус сотрудника, модели ботов по умолчанию', up: teamTab },
   { version: 29, name: '«Показатели» по дням: ставка за день, активность в портале', up: teamActivity },
   { version: 30, name: 'Счетовод ④: свой ИИ-бот для денег, фото чеков и переводов', up: ledgerBot },
-  { version: 31, name: 'Инспектор ⑤: список механику — налог, страховка, пробег, повреждения', up: inspectorBot }
+  { version: 31, name: 'Инспектор ⑤: список механику — налог, страховка, пробег, повреждения', up: inspectorBot },
+  { version: 32, name: 'Диспетчер ⑥: отчёт по курьерам во вкладке «Логистика»', up: dispatcherBot }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

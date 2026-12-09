@@ -9,8 +9,8 @@
  *   - охранник: выключается (тот же, что в его настройках).
  * У ИИ ещё: модель (Haiku / Sonnet / Opus), «глубина», лимит в месяц и расход. Ключ Anthropic
  * один общий на всех (свой ключ боту — по желанию, в «Настройках»).
- * Помощники отделов и бот ⑥ пока «нужны» (вакансии): их модель и лимит можно задать
- * заранее, работать они начнут, когда их построим.
+ * Помощники отделов пока «нужны» (вакансии): их модель и лимит можно задать заранее, работать
+ * они начнут, когда их построим.
  */
 
 import * as db from './db.js';
@@ -21,6 +21,7 @@ import { AI_MODELS, ASSISTANT_EFFORTS, BOT_DEPTHS, aiAllowed, aiBotModel, aiBotM
 import { guardSettings, saveGuardSettings } from './botGuard.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { bangkokDay, BANGKOK_MS } from './util.js';
+import { teamRules, saveTeamRules } from './teamRules.js';
 
 /** Отделы (названия — в портале, i18n tm.dept.*) */
 export const DEPTS = [
@@ -54,7 +55,7 @@ export const AI_STAFF = [
   { id: 'assistant', kind: 'ai', tier: 'bot', n: 3, dept: 'hr', bot: 'assistant', model: SONNET },
   { id: 'ledger', kind: 'ai', tier: 'bot', n: 4, dept: 'fin', bot: 'ledger', model: SONNET },
   { id: 'inspector', kind: 'ai', tier: 'bot', n: 5, dept: 'svc', bot: 'inspector', model: HAIKU },
-  { id: 'dispatcher', kind: 'ai', tier: 'bot', n: 6, dept: 'log', model: HAIKU },
+  { id: 'dispatcher', kind: 'ai', tier: 'bot', n: 6, dept: 'log', bot: 'dispatcher', model: HAIKU },
   { id: 'guard', kind: 'script', dept: 'sales' }
 ];
 const aiDef = (id) => AI_STAFF.find((x) => x.id === id) || null;
@@ -148,7 +149,8 @@ export function teamView(me, now = Date.now()) {
     depts: DEPTS,
     people: peopleView(me),
     ai: AI_STAFF.map((def) => aiView(def, now)),
-    models: AI_MODELS.map((m) => ({ id: m.id, name: m.name }))
+    models: AI_MODELS.map((m) => ({ id: m.id, name: m.name })),
+    rules: teamRules()
   };
 }
 
@@ -240,6 +242,14 @@ export async function teamStatusRoute(staff, req, res) {
   need(staff);
   const body = await readJson(req);
   setTeamStatus({ kind: String(body.kind || ''), id: body.id, status: String(body.status || '') }, staff);
+  sendJson(res, 200, teamView(staff));
+}
+
+/** POST /api/staff/team/rules { dayFrom?, dayTo?, overtimeHours? } — «⚙ Правила» */
+export async function teamRulesRoute(staff, req, res) {
+  need(staff);
+  const body = await readJson(req);
+  saveTeamRules({ dayFrom: body.dayFrom, dayTo: body.dayTo, overtimeHours: body.overtimeHours });
   sendJson(res, 200, teamView(staff));
 }
 

@@ -264,6 +264,12 @@
             <p class="muted jr-small">${esc(t('ac.ai5.note'))}</p><ul class="ac-ai__list">${rows}</ul>
             <p class="muted jr-small">${esc(t('ac.ai5.never'))}</p></div>`;
         }
+        if (role.id === 'ai_dispatcher') {
+          const rows = role.sections.map((id) => aiRow(role, id, t(`ac.ai6.t.${id}`), '')).join('');
+          return `<div class="ac-ai__card" data-ac-ai-card="${esc(role.id)}"><h4><span class="ac-ai__num">6</span> ${esc(t('ac.ai6.title'))}</h4>
+            <p class="muted jr-small">${esc(t('ac.ai6.note'))}</p><ul class="ac-ai__list">${rows}</ul>
+            <p class="muted jr-small">${esc(t('ac.ai6.never'))}</p></div>`;
+        }
         const top = (id) => (role.levels[id] || [])[0];
         const cut = role.sections.filter((id) => role.perms[id] !== top(id));
         const rows = role.sections.map((id) => aiRow(role, id, t(`ac.s.${id}`), '')).join('');

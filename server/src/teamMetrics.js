@@ -11,7 +11,7 @@
  *   по часам — часы по отметкам «пришёл» / «ушёл» × ставка в час (как табель в «Финансах»).
  * Загрузка (в обоих режимах) — активные 15-минутные отрезки: касания портала (staffActivity.js),
  * действия из журнала и сообщения в рабочих группах; в часах в среднем за рабочий день и в % от
- * рабочего дня 10:00–19:00.
+ * рабочего дня из «⚙ Правил» (по умолчанию 10:00–19:00).
  * Люди: ещё действия, заявки (взял, брони, отказы), среднее время до «Беру» в рабочих минутах,
  * сообщения клиентам, выдачи и возвраты, операции, задачи, сколько ИИ потратил на задачи человека.
  * ИИ: сколько раз работал, стоимость ($ и ≈ ฿), что сделал. Скрипт (охранник): остановки и решения.
@@ -27,9 +27,9 @@ import { HttpError, sendJson, readJson } from './http.js';
 import { roleOf } from './roles.js';
 import { workingMinutes, BANGKOK_MS } from './util.js';
 import { activitySlots, slotOf } from './staffActivity.js';
+import { teamRules } from './teamRules.js';
 
 const DAY_MS = 86400000;
-const WORK_DAY_H = 9;          // рабочий день 10:00–19:00 — 100 % загрузки
 const UNIT_KEY = 'team.metrics.unit';
 export const UNITS = ['days', 'hours'];
 /** Как считать время и стоимость людей: 'days' (по умолчанию) или 'hours' */
@@ -59,7 +59,9 @@ const q = {
   // Инспектор ⑤: сколько заметок о возврате прочитал ИИ и в скольких нашёл повреждение;
   // сколько задач механику поставили по его списку
   inspectorRead: later(`SELECT COUNT(*) n, COALESCE(SUM(damage), 0) damage FROM inspector_notes WHERE status = 'done' AND checked_at > ? AND checked_at <= ?`),
-  inspectorTasks: later(`SELECT COUNT(*) n FROM inspector_marks WHERE action = 'task' AND at > ? AND at <= ?`)
+  inspectorTasks: later(`SELECT COUNT(*) n FROM inspector_marks WHERE action = 'task' AND at > ? AND at <= ?`),
+  // Диспетчер ⑥: сколько сообщений курьеров прочитал ИИ и сколько из них важны диспетчеру
+  dispatcherRead: later(`SELECT COUNT(*) n, COALESCE(SUM(relevant), 0) relevant FROM dispatcher_notes WHERE status = 'done' AND checked_at > ? AND checked_at <= ?`)
 };
 
 const round1 = (n) => Math.round(n * 10) / 10;
@@ -82,6 +84,8 @@ const slotKey = (ms) => { const s = slotOf(ms); return `${s.day}|${s.slot}`; };
 /** Показатели за период: { from, to, unit, days, usdRate, people, ai, script, totals } */
 export async function teamMetrics({ from, to } = {}, now = Date.now()) {
   const unit = metricsUnit();
+  // Рабочий день из «⚙ Правил» — 100 % загрузки
+  const workDayH = teamRules().dayHours;
   const range = journalRange(from, to, now);
   const a = [new Date(range.fromMs).toISOString(), new Date(range.toMs).toISOString()];
   const [events, idx] = await Promise.all([journalEvents(range.fromMs, range.toMs), journalIndex()]);
@@ -92,7 +96,8 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
   const people = new Map();
   const row = (actor) => people.get(actor) || people.set(actor, personRow()).get(actor);
   const ai = { client: { runs: 0, usd: 0, chats: 0, replies: 0, requests: 0, errors: 0 }, docs: { runs: 0, usd: 0, people: 0, top: [] }, assistant: { runs: 0, usd: 0, people: 0 },
-    ledger: { runs: 0, usd: 0, read: 0, money: 0, photos: 0 }, inspector: { runs: 0, usd: 0, read: 0, damage: 0, tasks: 0 } };
+    ledger: { runs: 0, usd: 0, read: 0, money: 0, photos: 0 }, inspector: { runs: 0, usd: 0, read: 0, damage: 0, tasks: 0 },
+    dispatcher: { runs: 0, usd: 0, read: 0, relevant: 0 } };
   const guard = { holds: 0, releases: 0, blocks: 0 };
 
   for (const e of events) {
@@ -206,6 +211,9 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
   ai.inspector.read = ins.n || 0;
   ai.inspector.damage = ins.damage || 0;
   ai.inspector.tasks = q.inspectorTasks.all(...a)[0]?.n || 0;
+  const dis = q.dispatcherRead.all(...a)[0] || {};
+  ai.dispatcher.read = dis.n || 0;
+  ai.dispatcher.relevant = dis.relevant || 0;
   const chats = q.botChats.all(...a)[0] || {};
   ai.client.chats = chats.chats || 0;
   ai.client.replies = chats.n || 0;
@@ -228,7 +236,7 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
       actor, days, hours: round1(hours), shiftDays, actions: r.actions,
       activeHours: round1(activeHours),
       loadHours: days ? round1(activeHours / days) : 0,
-      loadPct: days ? Math.round((activeHours / days / WORK_DAY_H) * 100) : 0,
+      loadPct: days ? Math.round((activeHours / days / workDayH) * 100) : 0,
       taken: r.taken, booked: r.booked, lost: r.lost,
       waitAvg: r.waits.length ? Math.round(r.waits.reduce((s, n) => s + n, 0) / r.waits.length) : null,
       replies: r.replies, issues: r.issues.size, returns: r.returns.size, ops: r.ops,

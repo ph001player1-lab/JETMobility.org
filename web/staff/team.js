@@ -10,7 +10,7 @@
 (function () {
   'use strict';
 
-  const VIEWS = ['structure', 'staff', 'journal', 'metrics', 'heads', 'council'];
+  const VIEWS = ['structure', 'staff', 'journal', 'metrics', 'heads', 'council', 'rules'];
   // Сортировка людей в «Показателях»
   const SORTS = { actions: (p) => p.actions, load: (p) => p.activeHours, taken: (p) => p.taken, pay: (p) => p.pay || 0 };
   const UNITS = ['days', 'hours'];
@@ -187,7 +187,7 @@
       if (st.failed) return `<div class="tm">${renderHead()}<p class="empty">${esc(st.failed)}</p></div>`;
       if (!st.data) return `<div class="tm">${renderHead()}<p class="empty">${esc(t('app.loading'))}</p></div>`;
       const body = st.view === 'staff' ? renderStaff() : st.view === 'journal' ? renderJournal() : st.view === 'metrics' ? renderMetrics()
-        : st.view === 'heads' ? renderHeads() : st.view === 'council' ? renderCouncil() : renderStructure();
+        : st.view === 'heads' ? renderHeads() : st.view === 'council' ? renderCouncil() : st.view === 'rules' ? renderRules() : renderStructure();
       return `<div class="tm">${renderHead()}${renderCard()}${body}</div>`;
     }
 
@@ -438,6 +438,8 @@
         cells = `${cnt(t('tm.m.tasksAi'), m.runs)}${cnt(t('tm.m.helped'), m.people)}${cost('tm.m.perTask', m.runs)}${top ? `<div class="tm-mcell tm-mcell--wide"><dt>${esc(t('tm.m.top'))}</dt><dd><small>${top}</small></dd></div>` : ''}`;
       } else if (x.id === 'ledger') {
         cells = `${cnt(t('tm.m.ledRead'), m.read)}${cnt(t('tm.m.ledMoney'), m.money)}${cnt(t('tm.m.ledPhotos'), m.photos)}${cnt(t('tm.m.runs'), m.runs)}${cost('tm.m.perMoney', m.money)}`;
+      } else if (x.id === 'dispatcher') {
+        cells = `${cnt(t('tm.m.dspRead'), m.read)}${cnt(t('tm.m.dspRelevant'), m.relevant)}${cnt(t('tm.m.runs'), m.runs)}${cost('tm.m.perNote', m.read)}`;
       } else if (x.id === 'inspector') {
         cells = `${cnt(t('tm.m.insRead'), m.read)}${cnt(t('tm.m.insDamage'), m.damage)}${cnt(t('tm.m.insTasks'), m.tasks)}${cnt(t('tm.m.runs'), m.runs)}${cost('tm.m.perNote', m.read)}`;
       } else {
@@ -504,7 +506,8 @@
         </li>`;
       }).join('');
       const script = `<section class="card tm-mscript"><h3>⚙ ${esc(t('tm.k.script'))}</h3><ul class="tm-mrows">${scripts}</ul></section>`;
-      const note = t(d.unit === 'hours' ? 'tm.m.noteHours' : 'tm.m.note', { rate: num(d.usdRate, 1) });
+      const r = st.data.rules || { dayFrom: '10:00', dayTo: '19:00' };
+      const note = t(d.unit === 'hours' ? 'tm.m.noteHours' : 'tm.m.note', { rate: num(d.usdRate, 1), day: `${r.dayFrom}–${r.dayTo}` });
       return `${head(stats)}${people}${ai}${script}<p class="muted jr-small tm-note">${esc(note)}</p>`;
     }
 
@@ -520,6 +523,31 @@
 
     function renderCouncil() {
       return `<section class="card tm-soon"><h3>🏛 ${esc(t('tm.council'))}</h3><p>${esc(t('tm.councilText'))}</p><p class="muted jr-small">${esc(t('tm.councilSoon'))}</p></section>`;
+    }
+
+    // «⚙ Правила»: рабочий день и переработка — для «🚚 Логистики» (Диспетчер ⑥) и загрузки в «Показателях»
+    function renderRules() {
+      const r = st.data.rules || { dayFrom: '10:00', dayTo: '19:00', overtimeHours: 9, dayHours: 9 };
+      const msg = st.msg && !st.open ? `<p class="md-status is-${st.msg.ok ? 'ok' : 'error'}" role="status">${esc(st.msg.text)}</p>` : '';
+      return `<section class="card tm-rules">
+        <h3>${esc(t('tm.v.rules'))}</h3>
+        <p class="muted jr-small">${esc(t('tm.r.lead'))}</p>
+        <form class="mk-form tm-rules__form" data-tm-rules>
+          <div class="tm-rules__row">
+            <label class="field"><span>${esc(t('tm.r.from'))}</span><input class="search" type="time" name="dayFrom" value="${esc(r.dayFrom)}" required></label>
+            <label class="field"><span>${esc(t('tm.r.to'))}</span><input class="search" type="time" name="dayTo" value="${esc(r.dayTo)}" required></label>
+            <label class="field"><span>${esc(t('tm.r.overtime'))}</span><input class="search" type="number" name="overtimeHours" min="1" max="16" step="0.5" inputmode="decimal" value="${esc(String(r.overtimeHours))}" required></label>
+          </div>
+          <ul class="tm-rules__how">
+            <li>${esc(t('tm.r.howDay', { from: r.dayFrom, to: r.dayTo, h: num(r.dayHours, 1) }))}</li>
+            <li>${esc(t('tm.r.howOver', { h: num(r.overtimeHours, 1) }))}</li>
+            <li>${esc(t('tm.r.howOff', { from: r.dayFrom, to: r.dayTo }))}</li>
+            <li>${esc(t('tm.r.howLoad'))}</li>
+          </ul>
+          ${msg}
+          <button type="submit" class="btn btn--primary"${st.busy ? ' disabled' : ''}>💾 ${esc(t('tm.r.save'))}</button>
+        </form>
+      </section>`;
     }
 
     /* ----------------------------------------------------------- Карточка */
@@ -599,6 +627,7 @@
       const v = el.closest('[data-tm-view]');
       if (v) {
         st.view = v.dataset.tmView;
+        st.msg = null;
         try { localStorage.setItem(VIEW_KEY, st.view); } catch { /* приватный режим — не запомним */ }
         ctx.rerender();
         if (st.view === 'journal') loadJournal();
@@ -646,6 +675,13 @@
     }
 
     function onSubmit(event) {
+      const rules = event.target.closest('[data-tm-rules]');
+      if (rules) {
+        event.preventDefault();
+        const f = new FormData(rules);
+        call('/team/rules', { dayFrom: f.get('dayFrom'), dayTo: f.get('dayTo'), overtimeHours: f.get('overtimeHours') }, t('tm.saved'));
+        return true;
+      }
       const form = event.target.closest('[data-tm-ai]');
       if (!form) return false;
       event.preventDefault();
@@ -666,7 +702,16 @@
     // Пока открыта карточка, идёт сохранение или открыт список «Кто» — фоновое обновление экран не перерисовывает
     const canRefresh = () => !st.busy && !st.open && !document.activeElement?.matches?.('[data-tm-who]');
 
-    return { load, render, onClick, onSubmit, onChange, canRefresh };
+    // Открыть раздел снаружи (из «🚚 Логистики» — «⚙ Правила»)
+    function setView(view) {
+      if (!VIEWS.includes(view)) return;
+      st.view = view;
+      st.open = null;
+      st.msg = null;
+      try { localStorage.setItem(VIEW_KEY, view); } catch { /* приватный режим — не запомним */ }
+    }
+
+    return { load, render, onClick, onSubmit, onChange, canRefresh, setView };
   }
 
   window.STAFF_TEAM = { create };
