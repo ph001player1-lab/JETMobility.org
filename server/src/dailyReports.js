@@ -40,6 +40,7 @@ import { sendMessage, telegramEnabled, telegramBotUsername } from './telegram/ap
 import { getStaffChatId, sendToStaffGroup } from './staff.js';
 import { g, gn, groupLang, groupLocale } from './groupTexts.js';
 import { analyzeDialogs } from './reportAi.js';
+import { saveVerdicts } from './dialogs.js';
 import { aiBotSettings } from './itSettings.js';
 import { timed } from './metrics.js';
 import { HttpError, sendJson, readJson } from './http.js';
@@ -349,7 +350,11 @@ export async function collectReport(win, { ai = false } = {}) {
     const p = await collectNumbers({ ...win, ...win.prev, prev: null, siteFrom: bangkokDay(win.prev.from), siteTo: bangkokDay(win.prev.to - 1) });
     data.prev = { marketing: p.marketing, sales: p.sales, service: p.service };
   }
-  data.ai = ai ? await analyzeDialogs(win, data.dialogs, data.requests).catch((err) => ({ error: err.code || 'ai_failed', detail: err.message })) : { off: true };
+  data.ai = ai ? await analyzeDialogs(win, data.dialogs, data.requests).then((r) => {
+    // Вердикт по каждому диалогу — во вкладку «💬 Диалоги»
+    try { saveVerdicts(r.verdicts, win.kind === 'week' ? 'week' : 'evening'); } catch (err) { console.error('Dialog verdicts not saved:', err.message); }
+    return r;
+  }).catch((err) => ({ error: err.code || 'ai_failed', detail: err.message })) : { off: true };
   return data;
 }
 

@@ -3516,3 +3516,33 @@ body.gm-incity .as-dockbar { display: none; }
 /* Отель / адрес, доставка, комментарий клиента на карточке доски и телефона — одной строкой (полностью — в заявке) */
 .rq-line1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .req__stay b { font-weight: 700; }
+
+/* «💬 Диалоги»: воронка, причины ухода, разговоры без заявки */
+.dg { display: grid; gap: 16px; }
+.dg h2 { margin: 0 0 4px; }
+.dg h3 { margin: 0 0 8px; }
+.dg .chips { flex-wrap: wrap; overflow: visible; margin-top: 8px; }
+.dg-dates { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-top: 10px; }
+.dg-dates .field { min-width: 140px; flex: 1 1 140px; max-width: 220px; }
+.dg-head__shown { margin-top: 8px; }
+.dg-steps, .dg-causes { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 10px; }
+.dg-step__top { display: flex; gap: 8px; align-items: baseline; }
+.dg-step__top > span:first-child { flex: 1; min-width: 0; }
+.dg-bar { height: 10px; border-radius: 999px; background: var(--surface-2); overflow: hidden; margin-top: 4px; }
+.dg-bar__fill { height: 100%; border-radius: inherit; background: var(--brand); }
+.dg-bar__fill.is-done { background: var(--free); }
+.dg-bar__fill.is-why { background: var(--rent); }
+.dg-channel { max-width: 220px; margin-top: 10px; }
+.dg-rows { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+.dg-row { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); min-width: 0; }
+.dg-row.is-guard { border-color: var(--rent); }
+.dg-row.is-open { box-shadow: var(--shadow); }
+.dg-row__btn { all: unset; box-sizing: border-box; display: grid; gap: 4px; width: 100%; padding: 10px 12px; cursor: pointer; overflow-wrap: anywhere; }
+.dg-row__btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 14px; }
+.dg-row__top { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.dg-row__time { margin-left: auto; font-size: 13px; }
+.dg-row__step, .dg-row__why { font-size: 14px; }
+.dg-row__err { font-size: 13px; color: var(--rent); }
+.dg-open { padding: 0 12px 12px; display: grid; gap: 10px; min-width: 0; }
+.dg-verdict { background: var(--surface-2); border-radius: 12px; padding: 10px 12px; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.dg-msgs { max-height: 440px; }

@@ -119,6 +119,7 @@ import { kbRoute, kbSaveRoute, kbDeleteRoute, kbMoveRoute, kbDeliveryRoute } fro
 import { payCategoriesRoute, payCategoriesSaveRoute } from './payCategories.js';
 import { settingsRoute, settingsService, settingsServiceDelete, settingsPaid, settingsPaymentDelete, settingsAi, settingsAiBot, settingsDomainsCheck, settingsCheckout } from './itSettings.js';
 import { checkAiSchemas } from './aiCheck.js';
+import { dialogsRoute, dialogChatRoute, dialogsAnalyzeRoute } from './dialogs.js';
 import { docsList, docsOne, docsPrefill, docsSave, docsDelete, docsPdf, docsSign, docsUnsign, docsLink, docsSend, docsPhotoUpload, docsPhotoGet, docsPhotoDelete, contractsOfClient, docsIssue, docsUnissue, contractRenters, docsPendingPhoto } from './documents.js';
 
 const COOKIE = 'jr_staff';
@@ -1607,6 +1608,9 @@ const ROUTES = {
   'GET /api/staff/bots/guard': signedIn(botsGuard),
   'POST /api/staff/bots/guard': signedIn(botsGuard),
   'POST /api/staff/bots/guard/decide': signedIn(botsGuardDecide),
+  'GET /api/staff/dialogs': signedIn(dialogsRoute),
+  'GET /api/staff/dialogs/chat': signedIn(dialogChatRoute),
+  'POST /api/staff/dialogs/analyze': signedIn(dialogsAnalyzeRoute),
   'GET /api/staff/bots/settings': signedIn(botsSettings),
   // Журнал разговоров сотрудников с «Помощником» (владелец и админ)
   'GET /api/staff/bots/assistant': signedIn(assistantLog),

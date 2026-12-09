@@ -47,6 +47,8 @@ export const SECTIONS = [
   { id: 'op_rent', levels: ['edit', 'none'] },
   { id: 'op_service', levels: ['edit', 'none'] },
   { id: 'op_money', levels: ['edit', 'none'] },
+  // «💬 Диалоги»: разговоры клиентов с ботами без заявки — воронка, причины ухода, разбор ИИ
+  { id: 'dialogs', levels: ['view', 'none'] },
   // «Ошибки и предложения»: присылать могут все (смотрит — свои тикеты), разбирает — «меняет»
   { id: 'tickets', levels: ['edit', 'view'] }
 ];
@@ -160,6 +162,16 @@ if (db.getSetting('access_fleet_edit') !== '1') {
 if (db.getSetting('access_agent_role') !== '1') {
   if (!q.role.get(AGENT_ROLE[0])) q.addRole.run(AGENT_ROLE[0], AGENT_ROLE[1], JSON.stringify(AGENT_ROLE[2]), 50, now(), now());
   db.setSetting('access_agent_role', '1');
+}
+
+// Раздел «Диалоги» появился позже: один раз открываем его владельцу (админу открыто всё)
+if (db.getSetting('access_dialogs_section') !== '1') {
+  const owner = q.role.get('owner');
+  if (owner) {
+    const perms = JSON.parse(owner.perms || '{}');
+    if (!perms.dialogs) q.updateRole.run(owner.name, JSON.stringify({ ...perms, dialogs: 'view' }), now(), owner.id);
+  }
+  db.setSetting('access_dialogs_section', '1');
 }
 
 // Раздел «Документы» появился позже: один раз открываем его — владельцу и менеджеру «меняет»

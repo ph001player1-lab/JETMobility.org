@@ -36,6 +36,7 @@ import { modelPhoto, moreModelPhotos, modelInfo } from './botCards.js';
 import { offHoursSince } from './util.js';
 import { placeBooking, questionToOpen, mediaToOpen, openRequestOf, sameBooking, bookingLine } from './requestMerge.js';
 import { g } from './groupTexts.js';
+import { markStage } from './dialogs.js';
 
 // В списке WhatsApp максимум 10 строк: 9 моделей + «Помогите выбрать»
 const MAX_MODEL_OPTIONS = 9;
@@ -252,6 +253,7 @@ function afterModel(chat, lang, session) {
  */
 async function offerModels(chat, lang, session) {
   const { ui } = chat;
+  if (session.vehicleType && validDates(session.dateFrom, session.dateTo)) markStage(chat.key, 'dates');
   let options = [];
   if (sheetsEnabled) {
     try {
@@ -315,6 +317,7 @@ async function offerModels(chat, lang, session) {
   ];
   choices.push({ id: 'model:any', title: t(lang, 'help_choose') });
 
+  markStage(chat.key, 'options');
   // Варианты текстом (WhatsApp компании) уже содержат модель и цену — не повторяем их
   await ui.choices(
     `${note ? `${note}\n\n` : ''}${t(lang, 'available', { period, days: rentalDays(session.dateFrom, session.dateTo) })}\n\n` +
@@ -546,6 +549,7 @@ async function finishRequest(chat, lang, session, phone, name = chat.name, mode 
     throw err;
   }
   const { request, how, post } = placed;
+  markStage(chat.key, 'request');
   db.clearSession(chat.key);
 
   const { ui } = chat;
@@ -595,6 +599,7 @@ async function switchModel(chat, lang, session, model) {
     db.saveSession(chat.key, { ...session, step: session.step === 'confirm' ? 'ai' : session.step, model: null });
     return chat.ui.send(t(lang, 'pick_taken', { model: chat.ui.b(model) }));
   }
+  markStage(chat.key, 'model');
   await chat.ui.send(t(lang, 'you_chose', { what: chat.ui.b(pick.model) }));
   const next = { ...session, model: pick.model, estimateThb: pick.total || null, freeUnits: pick.plates?.join(', ') || null };
   if (session.lead || ['ai', 'confirm'].includes(session.step)) return bookModel(chat, lang, { ...next, step: 'ai' }, pick, null);
@@ -990,6 +995,7 @@ async function aiLead(chat, text, session) {
   if (r.handoverTime) Object.assign(next, { handover: r.handover || handoverKind(r.handoverTime), handoverTime: r.handoverTime });
   const changed = next.vehicleType !== state.vehicleType || next.dateFrom !== state.dateFrom || next.dateTo !== state.dateTo;
   if (changed) Object.assign(next, { model: null, shown: [], lastShown: [] });
+  if (next.vehicleType && validDates(next.dateFrom, next.dateTo)) markStage(chat.key, 'dates');
 
   if (r.intent === 'manager') {
     await handOver(chat, lang, r.reply ? ui.esc(r.reply) : '', r.managerNote, next);
@@ -1089,6 +1095,8 @@ async function presentOptions(chat, lang, state, free, r) {
   }
   if (!picks.length) picks = free.slice(0, 3).map((f) => ({ f, pitch: '' }));
   picks = picks.slice(0, 3);
+  markStage(chat.key, 'dates');
+  markStage(chat.key, 'options');
   const shown = [...new Set([...(state.shown || []), ...picks.map((p) => p.f.model)])];
   db.saveSession(chat.key, { ...state, shown, lastShown: picks.map((p) => p.f.model) });
 
@@ -1143,6 +1151,7 @@ async function bookModel(chat, lang, state, pick, r) {
     estimateThb: pick?.total || null,
     freeUnits: pick?.plates?.join(', ') || null
   };
+  if (next.model) markStage(chat.key, 'model');
   const heard = r ? heardFromAi(r) : null;
   if (heard) {
     rememberHeard(chat.key, heard);
@@ -1229,6 +1238,7 @@ async function chooseModel(chat, lang, value) {
     freeUnits: option?.plates?.join(', ') || null
   };
   await chat.ui.ack();
+  if (option) markStage(chat.key, 'model');
   await chat.ui.closeChoices(option ? t(lang, 'you_chose', { what: chat.ui.b(option.model) }) : t(lang, 'help_ok'));
   return afterModel(chat, lang, next);
 }

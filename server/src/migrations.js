@@ -1478,6 +1478,28 @@ function leadWaits(db) {
 }
 
 /** Миграция 26: охранник бота для клиентов — кого остановил, кого заблокировали, журнал решений */
+/** «💬 Диалоги»: шаги воронки, до которых дошёл клиент (по дням), и последний вердикт ИИ по диалогу */
+function dialogsTab(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS bot_funnel (
+    chat_key TEXT NOT NULL,
+    day      TEXT NOT NULL,
+    stage    TEXT NOT NULL,
+    at       TEXT NOT NULL,
+    PRIMARY KEY (chat_key, day, stage)
+  );
+  CREATE INDEX IF NOT EXISTS bot_funnel_day ON bot_funnel (day);
+  CREATE TABLE IF NOT EXISTS dialog_verdicts (
+    chat_key  TEXT PRIMARY KEY,
+    outcome   TEXT NOT NULL,
+    cause     TEXT,
+    reason    TEXT,
+    bot_error TEXT,
+    upto      TEXT NOT NULL,
+    at        TEXT NOT NULL,
+    source    TEXT NOT NULL
+  );`);
+}
+
 function botGuard(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS bot_guard (
     chat_key   TEXT PRIMARY KEY,
@@ -1533,7 +1555,8 @@ export const MIGRATIONS = [
   { version: 23, name: 'доставка по времени: днём 500 ฿, в другое время 900 ฿, к открытию 800 ฿', up: kbDeliveryHours },
   { version: 24, name: 'отель или адрес клиента в заявке', up: requestStay },
   { version: 25, name: 'клиент взятой заявки ждёт ответа ведущего (страховка 30 минут)', up: leadWaits },
-  { version: 26, name: 'охранник бота для клиентов', up: botGuard }
+  { version: 26, name: 'охранник бота для клиентов', up: botGuard },
+  { version: 27, name: 'вкладка «Диалоги»: воронка и вердикты ИИ', up: dialogsTab }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */
