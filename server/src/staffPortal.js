@@ -121,6 +121,7 @@ import { settingsRoute, settingsService, settingsServiceDelete, settingsPaid, se
 import { checkAiSchemas } from './aiCheck.js';
 import { dialogsRoute, dialogChatRoute, dialogsAnalyzeRoute } from './dialogs.js';
 import { teamRoute, teamStatusRoute, teamAiRoute } from './team.js';
+import { teamJournalRoute } from './teamJournal.js';
 import { docsList, docsOne, docsPrefill, docsSave, docsDelete, docsPdf, docsSign, docsUnsign, docsLink, docsSend, docsPhotoUpload, docsPhotoGet, docsPhotoDelete, contractsOfClient, docsIssue, docsUnissue, contractRenters, docsPendingPhoto } from './documents.js';
 
 const COOKIE = 'jr_staff';
@@ -1616,6 +1617,7 @@ const ROUTES = {
   'GET /api/staff/team': signedIn(teamRoute),
   'POST /api/staff/team/status': signedIn(teamStatusRoute),
   'POST /api/staff/team/ai': signedIn(teamAiRoute),
+  'GET /api/staff/team/journal': signedIn(teamJournalRoute),
   'GET /api/staff/bots/settings': signedIn(botsSettings),
   // Журнал разговоров сотрудников с «Помощником» (владелец и админ)
   'GET /api/staff/bots/assistant': signedIn(assistantLog),

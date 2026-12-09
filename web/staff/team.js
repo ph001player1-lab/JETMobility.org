@@ -1,20 +1,27 @@
 /*
- * Вкладка «👥 Персонал» (только владелец и админ): все сотрудники компании — люди из «Доступов»,
+ * Вкладка «🪪 Персонал» (только владелец и админ): все сотрудники компании — люди из «Доступов»,
  * ИИ-сотрудники (помощники отделов и боты) и скрипт «Охранник».
- * Разделы: Структура (отделы и кто в них), Сотрудники (список с фильтром по типу), Помощники
- * (шесть мест руководителей отделов), Совет (появится, когда наймём помощников).
+ * Разделы: Структура (отделы и кто в них), Сотрудники (список с фильтром по типу), Журнал (кто что
+ * сделал — люди, ИИ и скрипт), Помощники (шесть мест руководителей отделов), Совет (появится,
+ * когда наймём помощников).
  * Карточка сотрудника: статус (работает / приостановлен / уволен — действует сразу), у ИИ —
  * модель (Haiku / Sonnet / Opus), глубина, лимит в месяц и расход. Тексты — i18n (tm.*).
  */
 (function () {
   'use strict';
 
-  const VIEWS = ['structure', 'staff', 'heads', 'council'];
+  const VIEWS = ['structure', 'staff', 'journal', 'heads', 'council'];
   const KINDS = ['all', 'person', 'ai', 'script'];
   const TYPE_ICON = { person: '👤', ai: '🤖', script: '⚙' };
   const STATUS_ICON = { active: '🟢', paused: '⏸️', fired: '⛔', vacant: '＋' };
   const N_MARK = ['', '①', '②', '③', '④', '⑤', '⑥'];
   const VIEW_KEY = 'jr_team_view';
+  // Период журнала: [сколько дней назад начало, сколько дней назад конец] по времени Пхукета
+  const PERIODS = { today: [0, 0], yesterday: [1, 1], week: [6, 0], month: [29, 0] };
+  const DAY_MS = 86400000;
+  const bkkDay = (back) => new Date(Date.now() + 7 * 3600000 - back * DAY_MS).toISOString().slice(0, 10);
+  const RECENT_DAYS = 7;
+  const RECENT_SHOWN = 6;
 
   function create(ctx) {
     const { api, t, esc } = ctx;
@@ -23,7 +30,11 @@
       view: VIEWS.includes(saved) ? saved : 'structure',
       kind: 'all',
       data: null, failed: null, loading: false,
-      open: null, busy: false, msg: null
+      open: null, busy: false, msg: null,
+      // журнал: период, кто, тип; data — ответ сервера для key (период + фильтры)
+      jr: { period: 'week', who: '', kind: 'all', data: null, key: null, loading: false, failed: false },
+      // последние действия в открытой карточке: { key, data }
+      recent: { key: null, data: null, failed: false }
     };
 
     /* ------------------------------------------------------------ Данные */
@@ -37,6 +48,49 @@
         st.failed = t('app.loadFailed');
       }
       st.loading = false;
+      ctx.rerender();
+      if (st.view === 'journal') loadJournal(true);
+    }
+
+    /* ------------------------------------------------------------ Журнал */
+
+    function journalQuery(period, who, kind) {
+      const [from, to] = PERIODS[period] || PERIODS.week;
+      const q = new URLSearchParams({ from: bkkDay(from), to: bkkDay(to) });
+      if (who) q.set('who', who);
+      if (kind && kind !== 'all') q.set('kind', kind);
+      return q.toString();
+    }
+
+    // force — обновить тот же период (фоновое обновление); иначе грузим, только если фильтр сменился
+    async function loadJournal(force = false) {
+      const key = journalQuery(st.jr.period, st.jr.who, st.jr.kind);
+      if (!force && (st.jr.key === key || st.jr.loading)) return;
+      if (st.jr.key !== key) st.jr.data = null;
+      st.jr.key = key;
+      st.jr.loading = true;
+      ctx.rerender();
+      try {
+        const data = await api(`/team/journal?${key}`);
+        if (st.jr.key === key) { st.jr.data = data; st.jr.failed = false; }
+      } catch {
+        if (st.jr.key === key) st.jr.failed = true;
+      }
+      st.jr.loading = false;
+      ctx.rerender();
+    }
+
+    // Последние действия сотрудника — для его карточки (неделя, несколько строк)
+    async function loadRecent(who) {
+      const key = journalQuery('week', who, 'all');
+      if (st.recent.key === key) return;
+      st.recent = { key, data: null, failed: false };
+      try {
+        const data = await api(`/team/journal?${key}`);
+        if (st.recent.key === key) st.recent.data = data;
+      } catch {
+        if (st.recent.key === key) st.recent.failed = true;
+      }
       ctx.rerender();
     }
 
@@ -60,6 +114,9 @@
     /* --------------------------------------------------------- Помощники */
 
     const keyOf = (x) => `${x.kind}:${x.id}`;
+    // Ключ сотрудника в журнале: p:12 — человек, ai:client — ИИ, script:guard — скрипт
+    const actorOf = (x) => (x.kind === 'person' ? `p:${x.id}` : `${x.kind}:${x.id}`);
+    const byActor = (actor) => all().find((x) => actorOf(x) === actor) || null;
     const all = () => (st.data ? [...st.data.people, ...st.data.ai] : []);
     const find = (key) => all().find((x) => keyOf(x) === key) || null;
     const nameOf = (x) => (x.kind === 'person' ? x.name : `${x.n ? `${N_MARK[x.n]} ` : ''}${t(`tm.ai.${x.id}`)}`);
@@ -89,7 +146,7 @@
     function render() {
       if (st.failed) return `<div class="tm">${renderHead()}<p class="empty">${esc(st.failed)}</p></div>`;
       if (!st.data) return `<div class="tm">${renderHead()}<p class="empty">${esc(t('app.loading'))}</p></div>`;
-      const body = st.view === 'staff' ? renderStaff() : st.view === 'heads' ? renderHeads() : st.view === 'council' ? renderCouncil() : renderStructure();
+      const body = st.view === 'staff' ? renderStaff() : st.view === 'journal' ? renderJournal() : st.view === 'heads' ? renderHeads() : st.view === 'council' ? renderCouncil() : renderStructure();
       return `<div class="tm">${renderHead()}${renderCard()}${body}</div>`;
     }
 
@@ -109,7 +166,7 @@
         </ul>`;
       }
       return `<section class="card tm-head">
-        <h2>👥 ${esc(t('tab.team'))}</h2>
+        <h2>🪪 ${esc(t('tab.team'))}</h2>
         <p class="muted">${esc(t('tm.lead'))}</p>
         <div class="chips">${chips}</div>${stats}
       </section>`;
@@ -171,6 +228,118 @@
       </section>`;
     }
 
+    /* ------------------------------------------------------- Журнал: текст */
+
+    const tOr = (key, fallback, vars) => { const v = t(key, vars); return v === key ? fallback : v; };
+    const chName = (c) => t(`tm.j.ch.${c === 'telegram' ? 'telegram' : 'whatsapp'}`);
+    const times = (n) => (n > 1 ? ` ×${n}` : '');
+    const thb = (n) => `${Number(n || 0).toLocaleString('ru-RU')} ฿`;
+    const ACC = { 'staff.create': 'staffCreate', 'staff.update': 'staffUpdate', 'staff.delete': 'staffDelete', 'staff.status': 'staffStatus',
+      'staff.avatar': 'staffAvatar', 'role.create': 'roleCreate', 'role.update': 'roleUpdate', 'role.delete': 'roleDelete' };
+
+    /** Действие из журнала → [значок, текст] (без имени того, кто сделал) */
+    function evLine(e) {
+      const plate = e.plate ? ` ${e.plate}` : '';
+      const req = e.requestId ? ` №${e.requestId}` : '';
+      switch (e.type) {
+        case 'status': return [{ rent: '🔑', free: '↩️', reserve: '🔖', service: '🔧' }[e.status] || '🚗', `${tOr(`tm.j.st.${e.status}`, e.status)}${plate}${e.cancelled ? ` · ${t('tm.j.cancelled')}` : ''}`];
+        case 'shift_start': return ['📲', t('tm.j.shiftStart')];
+        case 'shift_end': return ['🏁', t('tm.j.shiftEnd')];
+        case 'group': return ['📲', `${t('tm.j.group')}: ${tOr(`tm.j.gk.${e.kind}`, e.kind)}${(e.plates || []).length ? ` ${e.plates.join(', ')}` : ''}`];
+        case 'doc': return ['✍️', `${tOr(`tm.j.doc.${e.kind}`, t('tm.j.doc.other'))}${e.number ? ` №${e.number}` : ''}`];
+        case 'money': return [e.dir === 'out' ? '💵' : '💰', `${t(e.dir === 'out' ? 'tm.j.moneyOut' : 'tm.j.moneyIn')} ${thb(e.thb)}${plate}`];
+        case 'expense': return ['🧾', `${t('tm.j.expense')} ${thb(e.thb)}${e.category ? ` — ${tOr(`op.cat.${e.category}`, e.category)}` : ''}`];
+        case 'request_taken': return ['✋', `${t('tm.j.taken')}${req}`];
+        case 'photo': return ['📸', `${t('tm.j.photo')}${plate}${times(e.n)}`];
+        case 'reply': return ['💬', `${t('tm.j.reply', { ch: chName(e.channel) })}${times(e.n)}`];
+        case 'stage': return ['📊', `${t('tm.j.request')}${req}: ${tOr(`rq.stage.${e.stage}`, e.stage)}`];
+        case 'check': return ['🔍', `${t('tm.j.check')}${e.plate ? ` ${e.plate}` : ''} → ${tOr(`tm.j.st.${e.status}`, e.status)}`];
+        case 'req_note': return [{ comment: '🗨️', handover: '🤝', decline: '🙅', release: '↩️', merge: '🔗' }[e.kind] || '📝', `${tOr(`tm.j.rn.${e.kind}`, e.kind)}${req}`];
+        case 'task': {
+          const what = e.kind === 'create' ? t('tm.j.taskCreate') : e.kind === 'comment' ? t('tm.j.comment') : String(e.kind).startsWith('stage_') ? tOr(`rt.stage.${e.kind.slice(6)}`, e.kind.slice(6)) : e.kind;
+          return ['🗂', `${t('tm.j.task')} №${e.taskId}: ${what}`];
+        }
+        case 'svc': {
+          const what = e.kind === 'create' ? t('tm.j.taskCreate') : e.kind === 'comment' ? t('tm.j.comment') : e.kind === 'assign' ? t('tm.j.assign') : String(e.kind).startsWith('stage_') ? tOr(`sv.stage.${e.kind.slice(6)}`, e.kind.slice(6)) : e.kind;
+          return ['🔧', `${t('tm.j.svc')} №${e.jobId}: ${what}`];
+        }
+        case 'fleet': return ['🚗', `${tOr(`tm.j.fl.${e.action}`, t('tm.j.fl.update'))}${plate}`];
+        case 'crm': return ['📇', t(e.kind === 'note' ? 'tm.j.crmNote' : 'tm.j.crmEdit')];
+        case 'access': return ['🔐', tOr(`tm.j.acc.${ACC[e.action] || ''}`, t('tm.j.acc.other'))];
+        case 'ticket': return [e.kind === 'bug' ? '🐞' : '💡', t(e.kind === 'bug' ? 'tm.j.ticketBug' : 'tm.j.ticketIdea')];
+        case 'guard_decide': return [e.action === 'release' ? '✅' : '⛔', e.action === 'release' ? t('tm.j.guardRelease', { ch: chName(e.channel) }) : t('tm.j.guardBlock', { ch: chName(e.channel), p: tOr(`tm.j.for.${String(e.action).replace('block_', '')}`, '') })];
+        case 'guard_held': return ['🛡', `${t('tm.j.guardHeld', { ch: chName(e.channel) })}: ${tOr(`bt.g.r.${e.reason}`, e.reason, { d: e.d || '' })}`];
+        case 'bot_reply': return ['💬', `${t('tm.j.botReply', { ch: chName(e.channel) })}${times(e.n)}`];
+        case 'bot_request': return ['📨', `${t('tm.j.botRequest')}${req} (${chName(e.channel)})`];
+        case 'ai_error': return ['⚠️', `${t('tm.j.aiError')}${times(e.n)}`];
+        case 'ai_task': {
+          const who = e.for ? byActor(e.for) : null;
+          return ['🧠', `${tOr(`tm.j.p.${e.purpose}`, t('tm.j.p.other'))}${times(e.n)}${who ? ` · ${t('tm.j.forWhom', { name: nameOf(who) })}` : ''}${e.usd ? ` · $${Number(e.usd).toFixed(e.usd < 0.1 ? 3 : 2)}` : ''}`];
+        }
+        default: return ['•', e.type];
+      }
+    }
+
+    const hhmm = (iso) => new Date(Date.parse(iso) + 7 * 3600000).toISOString().slice(11, 16);
+    const dayOf = (iso) => new Date(Date.parse(iso) + 7 * 3600000).toISOString().slice(0, 10);
+    const dayTitle = (day) => {
+      if (day === bkkDay(0)) return t('tm.j.today');
+      if (day === bkkDay(1)) return t('tm.j.yesterday');
+      const [y, m, d] = day.split('-');
+      return `${d}.${m}.${y}`;
+    };
+
+    // Строки журнала; withActor — показывать, кто сделал (в карточке сотрудника не нужно)
+    function journalRows(events, withActor = true) {
+      let day = '';
+      return events.map((e) => {
+        const head = dayOf(e.at) !== day ? `<li class="tm-jday">${esc(dayTitle(day = dayOf(e.at)))}</li>` : '';
+        const x = byActor(e.actor);
+        const [icon, text] = evLine(e);
+        const who = withActor ? (x ? `${face(x)}<b class="tm-jrow__who">${esc(nameOf(x))}</b>` : '') : '';
+        return `${head}<li class="tm-jrow"><time datetime="${esc(e.at)}">${esc(hhmm(e.at))}</time>${who}<span class="tm-jrow__what">${icon} ${esc(text)}</span></li>`;
+      }).join('');
+    }
+
+    function renderJournal() {
+      const jr = st.jr;
+      const periods = Object.keys(PERIODS).map((p) => `<button type="button" class="chip" data-tm-period="${p}" aria-pressed="${jr.period === p}">${esc(t(`tm.j.per.${p}`))}</button>`).join('');
+      const kinds = KINDS.map((k) => `<button type="button" class="chip" data-tm-jkind="${k}" aria-pressed="${jr.kind === k}">${k === 'all' ? '' : `${TYPE_ICON[k]} `}${esc(t(`tm.k.${k}`))}</button>`).join('');
+      const counts = jr.data?.counts || {};
+      // «Кто»: сначала те, у кого есть действия за период, потом остальные
+      const option = (x) => { const a = actorOf(x); return `<option value="${esc(a)}"${jr.who === a ? ' selected' : ''}>${esc(nameOf(x))}${counts[a] ? ` · ${counts[a]}` : ''}</option>`; };
+      const group = (label, list) => (list.length ? `<optgroup label="${esc(label)}">${list.map(option).join('')}</optgroup>` : '');
+      const sorted = (list) => [...list].sort((a, z) => (counts[actorOf(z)] || 0) - (counts[actorOf(a)] || 0));
+      const people = sorted(st.data.people), ai = sorted(st.data.ai.filter((x) => x.kind === 'ai' && x.status !== 'vacant')), script = st.data.ai.filter((x) => x.kind === 'script');
+      const who = `<label class="field tm-jwho"><span>${esc(t('tm.j.who'))}</span><select class="search" data-tm-who>
+          <option value="">${esc(t('tm.j.everyone'))}</option>${group(t('tm.k.person'), people)}${group(t('tm.k.ai'), ai)}${group(t('tm.k.script'), script)}
+        </select></label>`;
+      let list;
+      if (jr.failed) list = `<p class="error">${esc(t('app.loadFailed'))}</p>`;
+      else if (!jr.data) list = `<p class="muted">${esc(t('app.loading'))}</p>`;
+      else if (!jr.data.events.length) list = `<p class="muted">${esc(t('tm.j.empty'))}</p>`;
+      else list = `<p class="muted jr-small">${esc(t('tm.j.total', { n: jr.data.total }))}${jr.data.more ? ` · ${esc(t('tm.j.more', { n: jr.data.events.length }))}` : ''}</p><ol class="tm-jlist">${journalRows(jr.data.events)}</ol>`;
+      return `<section class="card tm-journal">
+        <h3>${esc(t('tm.v.journal'))}</h3>
+        <p class="muted jr-small">${esc(t('tm.j.lead'))}</p>
+        <div class="chips">${periods}</div>
+        <div class="tm-jfilters"><div class="chips">${kinds}</div>${who}</div>
+        ${list}
+      </section>`;
+    }
+
+    function renderRecent(x) {
+      const r = st.recent;
+      let body;
+      if (r.failed) body = `<p class="error jr-small">${esc(t('app.loadFailed'))}</p>`;
+      else if (!r.data) body = `<p class="muted jr-small">${esc(t('app.loading'))}</p>`;
+      else if (!r.data.events.length) body = `<p class="muted jr-small">${esc(t('tm.j.emptyWeek'))}</p>`;
+      else body = `<ol class="tm-jlist tm-jlist--short">${journalRows(r.data.events.slice(0, RECENT_SHOWN), false)}</ol>`;
+      return `<div class="mk-label">📜 ${esc(t('tm.j.recent'))}${r.data ? ` · ${esc(t('tm.j.week', { n: r.data.total }))}` : ''}</div>
+        ${body}
+        <button type="button" class="btn btn--small" data-tm-alljournal="${esc(actorOf(x))}">📜 ${esc(t('tm.j.all'))}</button>`;
+    }
+
     function renderHeads() {
       const heads = st.data.ai.filter((x) => x.tier === 'head').map((x) => `<section class="card tm-headcard tm-dept--${esc(x.dept)}">
           <div class="tm-headcard__top">${face(x)}<div><h3>${esc(nameOf(x))}</h3><div class="muted jr-small">${deptIcon(x.dept)} ${esc(deptName(x.dept))}</div></div>${statusPill(x.status)}</div>
@@ -201,6 +370,7 @@
         ${x.kind === 'ai' ? renderAi(x) : ''}
         ${x.kind === 'script' ? renderScript(x) : ''}
         ${x.kind === 'person' ? `<p class="muted jr-small">${esc(t(x.connected ? 'tm.personNote' : 'tm.notConnected'))}</p><button type="button" class="btn btn--small" data-goto="access">🔐 ${esc(t('tm.toAccess'))}</button>` : ''}
+        ${x.status !== 'vacant' ? renderRecent(x) : ''}
         ${msg}
       </section>`;
     }
@@ -263,6 +433,23 @@
         st.view = v.dataset.tmView;
         try { localStorage.setItem(VIEW_KEY, st.view); } catch { /* приватный режим — не запомним */ }
         ctx.rerender();
+        if (st.view === 'journal') loadJournal();
+        return true;
+      }
+      const per = el.closest('[data-tm-period]');
+      if (per) { st.jr.period = per.dataset.tmPeriod; loadJournal(); return true; }
+      const jk = el.closest('[data-tm-jkind]');
+      if (jk) { st.jr.kind = jk.dataset.tmJkind; if (st.jr.who && !st.jr.who.startsWith({ person: 'p:', ai: 'ai:', script: 'script:' }[st.jr.kind] || '')) st.jr.who = ''; loadJournal(); return true; }
+      const aj = el.closest('[data-tm-alljournal]');
+      if (aj) {
+        st.jr.who = aj.dataset.tmAlljournal;
+        st.jr.kind = 'all';
+        st.open = null;
+        st.view = 'journal';
+        try { localStorage.setItem(VIEW_KEY, st.view); } catch { /* приватный режим — не запомним */ }
+        loadJournal();
+        ctx.rerender();
+        requestAnimationFrame(() => document.querySelector('.tm-journal')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
         return true;
       }
       const k = el.closest('[data-tm-kind]');
@@ -276,6 +463,7 @@
         st.msg = null;
         st.open = st.open === key ? null : key;
         ctx.rerender();
+        if (st.open) { const x = find(st.open); if (x && x.status !== 'vacant') loadRecent(actorOf(x)); }
         if (st.open) requestAnimationFrame(() => document.querySelector('[data-tm-card]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
         return true;
       }
@@ -291,10 +479,19 @@
       return true;
     }
 
-    // Пока открыта карточка или идёт сохранение — фоновое обновление экран не перерисовывает
-    const canRefresh = () => !st.busy && !st.open;
+    function onChange(event) {
+      const sel = event.target.closest('[data-tm-who]');
+      if (!sel) return false;
+      st.jr.who = sel.value;
+      if (st.jr.who) st.jr.kind = 'all';
+      loadJournal();
+      return true;
+    }
 
-    return { load, render, onClick, onSubmit, canRefresh };
+    // Пока открыта карточка, идёт сохранение или открыт список «Кто» — фоновое обновление экран не перерисовывает
+    const canRefresh = () => !st.busy && !st.open && !document.activeElement?.matches?.('[data-tm-who]');
+
+    return { load, render, onClick, onSubmit, onChange, canRefresh };
   }
 
   window.STAFF_TEAM = { create };

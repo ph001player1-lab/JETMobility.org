@@ -50,7 +50,7 @@ export const AI_STAFF = [
   { id: 'head_svc', kind: 'ai', tier: 'head', dept: 'svc', model: SONNET },
   { id: 'head_log', kind: 'ai', tier: 'head', dept: 'log', model: SONNET },
   { id: 'client', kind: 'ai', tier: 'bot', n: 1, dept: 'sales', bot: 'client', model: SONNET },
-  { id: 'docs', kind: 'ai', tier: 'bot', n: 2, dept: 'sales', bot: 'docs', model: SONNET },
+  { id: 'docs', kind: 'ai', tier: 'bot', n: 2, dept: 'hr', bot: 'docs', model: SONNET },
   { id: 'assistant', kind: 'ai', tier: 'bot', n: 3, dept: 'hr', bot: 'assistant', model: SONNET },
   { id: 'ledger', kind: 'ai', tier: 'bot', n: 4, dept: 'fin', model: SONNET },
   { id: 'inspector', kind: 'ai', tier: 'bot', n: 5, dept: 'svc', model: HAIKU },

@@ -186,9 +186,8 @@ const q = {
     FROM requests WHERE channel != 'test' AND archived_at IS NULL AND (status = 'new' OR (status = 'taken' AND taken_at >= ?)) ORDER BY created_at DESC LIMIT 60`)
 };
 
-/** Кто есть кто: сотрудник по почте, имени или номеру WhatsApp */
-async function staffIndex() {
-  const list = activeStaff();
+/** Кто есть кто: сотрудник по почте, имени или номеру WhatsApp; list — кого искать (по умолчанию — работающие) */
+export async function staffIndex(list = activeStaff()) {
   const phones = await staffPhones();
   const lids = lidPhones();
   const byEmail = new Map(), byName = new Map(), byPhone = new Map();
@@ -436,8 +435,8 @@ function siteView(now) {
 
 /* ------------------------------------------------------------ События */
 
-/** События игры за (fromMs, toMs] — по времени; limit — сколько самых новых из каждого источника */
-function eventsBetween(idx, fromMs, toMs, limit) {
+/** События игры за (fromMs, toMs] — по времени; limit — сколько самых новых из каждого источника (и для журнала «Персонала») */
+export function eventsBetween(idx, fromMs, toMs, limit) {
   const out = [];
   const a = [iso(fromMs), iso(toMs), limit];
   const who = (s) => (s ? { staffId: s.id, who: s.name } : { staffId: null, who: null });

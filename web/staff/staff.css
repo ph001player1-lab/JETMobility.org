@@ -3549,6 +3549,9 @@ body.gm-incity .as-dockbar { display: none; }
 
 /* ----------------------------------------------------- «👥 Персонал» (team.js) */
 .tm { display: grid; gap: 16px; min-width: 0; }
+/* у .card своего отступа нет — даём его карточкам вкладки (иначе текст у самой рамки) */
+.tm .card, .dg .card { padding: 14px 16px; min-width: 0; }
+@media (max-width: 520px) { .tm .card, .dg .card { padding: 12px; } }
 .tm h2 { margin: 0 0 4px; }
 .tm h3 { margin: 0 0 8px; }
 .tm .chips { flex-wrap: wrap; overflow: visible; margin-top: 8px; }
@@ -3617,6 +3620,21 @@ body.gm-incity .as-dockbar { display: none; }
 .tm-headcard__top h3 { margin: 0; }
 .tm-headcard p { margin: 0; }
 .tm-note { margin: 0; }
+.tm-journal { display: grid; gap: 10px; }
+.tm-journal h3, .tm-journal p { margin: 0; }
+.tm-jfilters { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; }
+.tm-jfilters .chips { margin-top: 0; }
+.tm-jwho { flex: 1 1 200px; max-width: 320px; min-width: 0; }
+.tm-jlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.tm-jday { margin: 10px 0 4px; font-size: 13px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.tm-jday:first-child { margin-top: 0; }
+.tm-jrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 8px; border-radius: 10px; min-width: 0; }
+.tm-jrow:nth-child(odd) { background: var(--surface-2); }
+.tm-jrow time { flex: none; width: 3.2em; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; }
+.tm-jrow .tm-face { width: 24px; height: 24px; font-size: 12px; }
+.tm-jrow__who { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm-jrow__what { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.tm-jlist--short .tm-jday { margin-top: 4px; }
 .tm-soon p { margin: 0 0 6px; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .tm-model--opus { background: #3b2a63; color: #ddd6fe; }
