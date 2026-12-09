@@ -1536,6 +1536,23 @@ function teamTab(db) {
   for (const key of ['bots.client.model', 'ai.bot.docs.model', 'ai.bot.assistant.model']) set.run(key);
 }
 
+/**
+ * Миграция 29: «Показатели» по дням — ставка за день у сотрудника и отметки активности в портале
+ * (15-минутные отрезки, когда человек касался портала: загрузка считается по ним и по действиям)
+ */
+function teamActivity(db) {
+  addColumns(db, 'access_staff', [['day_rate', 'INTEGER']]);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS staff_activity (
+      email TEXT NOT NULL,
+      day   TEXT NOT NULL,
+      slot  INTEGER NOT NULL,
+      PRIMARY KEY (email, day, slot)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS staff_activity_day ON staff_activity (day);
+  `);
+}
+
 /** Миграция 24: где живёт клиент — отель или адрес (поле формы брони на сайте), видно в карточке заявки */
 function requestStay(db) {
   addColumns(db, 'requests', [['client_stay', 'TEXT']]);
@@ -1569,7 +1586,8 @@ export const MIGRATIONS = [
   { version: 25, name: 'клиент взятой заявки ждёт ответа ведущего (страховка 30 минут)', up: leadWaits },
   { version: 26, name: 'охранник бота для клиентов', up: botGuard },
   { version: 27, name: 'вкладка «Диалоги»: воронка и вердикты ИИ', up: dialogsTab },
-  { version: 28, name: 'вкладка «Персонал»: статус сотрудника, модели ботов по умолчанию', up: teamTab }
+  { version: 28, name: 'вкладка «Персонал»: статус сотрудника, модели ботов по умолчанию', up: teamTab },
+  { version: 29, name: '«Показатели» по дням: ставка за день, активность в портале', up: teamActivity }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

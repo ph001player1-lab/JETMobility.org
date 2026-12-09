@@ -64,6 +64,7 @@
             <label class="field"><span>${esc(t('ac.f.role'))}</span><select name="roleId" class="search">${roles}</select></label>
             <label class="field"><span>${esc(t('ac.f.whatsapp'))}</span><input name="whatsapp" class="search" inputmode="tel" value="${esc(s.whatsapp ? `+${s.whatsapp}` : '')}" placeholder="+66 6x xxx xxxx"></label>
             <label class="field"><span>${esc(t('ac.f.rate'))}</span><input name="rate" class="search" type="number" min="0" step="1" inputmode="numeric" value="${esc(s.rate ? String(s.rate) : '')}" placeholder="0"></label>
+            <label class="field"><span>${esc(t('ac.f.dayRate'))}</span><input name="dayRate" class="search" type="number" min="0" step="1" inputmode="numeric" value="${esc(s.dayRate ? String(s.dayRate) : '')}" placeholder="0"></label>
             <label class="field"><span>${esc(t('ac.f.telegram'))}</span><input name="telegramId" class="search" inputmode="numeric" value="${esc(s.telegramId || '')}" placeholder="123456789"></label>
             <label class="field"><span>${esc(t('ac.f.source'))}</span>
               <select name="sourceId" class="search"><option value="">${esc(t('ac.f.sourceNone'))}</option>${sources}</select></label>

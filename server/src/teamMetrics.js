@@ -4,23 +4,36 @@
  * Ничего нового не записывает: считает по журналу действий (teamJournal.js), «＋ Операциям»,
  * заявкам и расходам ИИ за период (дни по Бангкоку, как в журнале).
  *
- * Люди: дни с действиями, часы по отметкам смены в рабочей группе («пришёл» / «ушёл»), действия,
- * заявки (взял, брони, отказы), среднее время до «Беру» в рабочих минутах, сообщения клиентам,
- * выдачи и возвраты, операции, задачи; стоимость = часы × ставка из «Доступов» (как зарплата по
- * табелю в «Финансах») и сколько ИИ потратил на задачи этого человека.
+ * Учёт (настройка, по умолчанию — «по дням»):
+ *   по дням — день засчитан, если в этот день было хоть что-то: отметка в группе, сообщение в рабочей
+ *     группе, действие или касание портала (до 5 утра — ещё прошлый рабочий день, как у смен);
+ *     стоимость = дни × ставка за день из «Доступов»;
+ *   по часам — часы по отметкам «пришёл» / «ушёл» × ставка в час (как табель в «Финансах»).
+ * Загрузка (в обоих режимах) — активные 15-минутные отрезки: касания портала (staffActivity.js),
+ * действия из журнала и сообщения в рабочих группах; в часах в среднем за рабочий день и в % от
+ * рабочего дня 10:00–19:00.
+ * Люди: ещё действия, заявки (взял, брони, отказы), среднее время до «Беру» в рабочих минутах,
+ * сообщения клиентам, выдачи и возвраты, операции, задачи, сколько ИИ потратил на задачи человека.
  * ИИ: сколько раз работал, стоимость ($ и ≈ ฿), что сделал. Скрипт (охранник): остановки и решения.
  */
 import * as db from './db.js';
+import { config } from './config.js';
 import { allStaff } from './access.js';
 import { journalEvents, journalRange, journalIndex } from './teamJournal.js';
 import { opsBetween } from './opsRegistry.js';
 import { aiBotOf } from './itSettings.js';
 import { currentRates } from './finance.js';
-import { HttpError, sendJson } from './http.js';
+import { HttpError, sendJson, readJson } from './http.js';
 import { roleOf } from './roles.js';
 import { workingMinutes, BANGKOK_MS } from './util.js';
+import { activitySlots, slotOf } from './staffActivity.js';
 
 const DAY_MS = 86400000;
+const WORK_DAY_H = 9;          // рабочий день 10:00–19:00 — 100 % загрузки
+const UNIT_KEY = 'team.metrics.unit';
+export const UNITS = ['days', 'hours'];
+/** Как считать время и стоимость людей: 'days' (по умолчанию) или 'hours' */
+export const metricsUnit = () => (db.getSetting(UNIT_KEY) === 'hours' ? 'hours' : 'days');
 
 function later(sql) {
   let stmt = null;
@@ -36,6 +49,9 @@ const q = {
     WHERE at > ? AND at <= ? AND by_email IS NOT NULL AND COALESCE(purpose, '') != 'client_bot' GROUP BY by_email`),
   aiByPurpose: later('SELECT purpose, COUNT(*) n, SUM(usd) usd, COUNT(DISTINCT by_email) people FROM ai_usage WHERE at > ? AND at <= ? GROUP BY purpose'),
   aiPeople: later('SELECT purpose, by_email FROM ai_usage WHERE at > ? AND at <= ? AND by_email IS NOT NULL GROUP BY purpose, by_email'),
+  // любые сообщения сотрудников в рабочих группах (и фото, и заметки) — тоже работа
+  groupMsgs: later(`SELECT ts, author, author_name FROM wa_messages WHERE ts > ? AND ts <= ? AND status != 'ignored'
+    AND instr(COALESCE(text, ''), '[portal ') = 0`),
   botChats: later("SELECT COUNT(DISTINCT chat_key) chats, COUNT(*) n FROM bot_messages WHERE who = 'bot' AND at > ? AND at <= ?")
 };
 
@@ -50,17 +66,22 @@ const shiftDayOf = (iso) => {
 };
 
 function personRow() {
-  return { days: new Set(), shifts: new Map(), actions: 0, taken: 0, booked: 0, lost: 0, waits: [], replies: 0,
+  return { days: new Set(), slots: new Set(), shifts: new Map(), actions: 0, taken: 0, booked: 0, lost: 0, waits: [], replies: 0,
     issues: new Set(), returns: new Set(), ops: 0, tasksSet: 0, tasksDone: 0, aiRuns: 0, aiUsd: 0 };
 }
 
-/** Показатели за период: { from, to, days, usdRate, people, ai, script, totals } */
+const slotKey = (ms) => { const s = slotOf(ms); return `${s.day}|${s.slot}`; };
+
+/** Показатели за период: { from, to, unit, days, usdRate, people, ai, script, totals } */
 export async function teamMetrics({ from, to } = {}, now = Date.now()) {
+  const unit = metricsUnit();
   const range = journalRange(from, to, now);
   const a = [new Date(range.fromMs).toISOString(), new Date(range.toMs).toISOString()];
   const [events, idx] = await Promise.all([journalEvents(range.fromMs, range.toMs), journalIndex()]);
   const actorOf = (email, name) => { const s = idx.byWho(email, name); return s ? `p:${s.id}` : null; };
 
+  // Рабочий день: до 5 утра — ещё прошлый (как конец смены), но не раньше начала периода
+  const workDay = (iso) => { const d = shiftDayOf(iso); return d < range.from ? range.from : d; };
   const people = new Map();
   const row = (actor) => people.get(actor) || people.set(actor, personRow()).get(actor);
   const ai = { client: { runs: 0, usd: 0, chats: 0, replies: 0, requests: 0, errors: 0 }, docs: { runs: 0, usd: 0, people: 0, top: [] }, assistant: { runs: 0, usd: 0, people: 0 } };
@@ -80,11 +101,12 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
       const sh = r.shifts.get(d) || r.shifts.set(d, { start: null, end: null }).get(d);
       if (e.type === 'shift_start' && (!sh.start || e.at < sh.start)) sh.start = e.at;
       if (e.type === 'shift_end' && (!sh.end || e.at > sh.end)) sh.end = e.at;
-      r.days.add(d);
+      r.days.add(workDay(e.at));
       continue;
     }
     r.actions++;
-    r.days.add(dayOf(e.at));
+    r.days.add(workDay(e.at));
+    r.slots.add(slotKey(Date.parse(e.at)));
     if (e.type === 'request_taken') r.taken++;
     else if (e.type === 'reply') r.replies += e.n || 1;
     else if (e.type === 'group') {
@@ -114,6 +136,25 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
     if (op.kind === 'booking') r.booked++;
     if (op.kind === 'issue' || ((op.kind === 'contract' || op.kind === 'status') && op.status === 'rent')) r.issues.add(key);
     if (op.kind === 'return') r.returns.add(key);
+  }
+
+  // Активность: касания портала и любые сообщения в рабочих группах (отметки смены тоже)
+  const byEmail = new Map();
+  for (const s of allStaff()) if (s.email) byEmail.set(s.email.toLowerCase(), `p:${s.id}`);
+  for (const x of mainAdmins()) byEmail.set(x.email, x.actor);
+  for (const t of activitySlots(range.from, range.to)) {
+    const actor = byEmail.get(t.email);
+    if (!actor) continue;
+    const r = row(actor);
+    r.days.add(workDay(new Date(Date.parse(`${t.day}T00:00:00+07:00`) + t.slot * 15 * 60000).toISOString()));
+    r.slots.add(`${t.day}|${t.slot}`);
+  }
+  for (const m of q.groupMsgs.all(...a)) {
+    const s = idx.byAuthor(m.author, m.author_name);
+    if (!s) continue;
+    const r = row(`p:${s.id}`);
+    r.days.add(workDay(m.ts));
+    r.slots.add(slotKey(Date.parse(m.ts)));
   }
 
   for (const t of q.taken.all(...a)) {
@@ -153,22 +194,30 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
   ai.client.chats = chats.chats || 0;
   ai.client.replies = chats.n || 0;
 
-  // Ставки — из «Доступов» (в час); у главных админов из настроек сервера ставки нет
-  const rates = new Map(allStaff().map((s) => [`p:${s.id}`, s.rate || 0]));
+  // Ставки — из «Доступов» (в час и за день); у главных админов из настроек сервера ставок нет
+  const rates = new Map(allStaff().map((s) => [`p:${s.id}`, { hour: s.rate || 0, day: s.dayRate || 0 }]));
   const peopleOut = [...people].map(([actor, r]) => {
     let hours = 0;
     let shiftDays = 0;
     for (const sh of r.shifts.values()) {
       if (sh.start && sh.end && sh.end > sh.start) { hours += (Date.parse(sh.end) - Date.parse(sh.start)) / 3600000; shiftDays++; }
     }
-    const rate = rates.get(actor) || 0;
+    const rate = rates.get(actor) || { hour: 0, day: 0 };
+    const days = r.days.size;
+    const activeHours = r.slots.size / 4;
+    let pay = null;
+    if (unit === 'days' && rate.day && days) pay = days * rate.day;
+    if (unit === 'hours' && rate.hour && hours) pay = Math.round(hours * rate.hour);
     return {
-      actor, days: r.days.size, hours: round1(hours), shiftDays, actions: r.actions,
+      actor, days, hours: round1(hours), shiftDays, actions: r.actions,
+      activeHours: round1(activeHours),
+      loadHours: days ? round1(activeHours / days) : 0,
+      loadPct: days ? Math.round((activeHours / days / WORK_DAY_H) * 100) : 0,
       taken: r.taken, booked: r.booked, lost: r.lost,
       waitAvg: r.waits.length ? Math.round(r.waits.reduce((s, n) => s + n, 0) / r.waits.length) : null,
       replies: r.replies, issues: r.issues.size, returns: r.returns.size, ops: r.ops,
       tasksSet: r.tasksSet, tasksDone: r.tasksDone,
-      rate, pay: rate && hours ? Math.round(hours * rate) : null,
+      rate: rate.hour, dayRate: rate.day, pay,
       aiRuns: r.aiRuns, aiUsd: usd(r.aiUsd)
     };
   }).sort((x, y) => y.actions - x.actions);
@@ -178,15 +227,17 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
   const aiUsd = usd(aiOut.reduce((s, x) => s + x.usd, 0));
   const allWaits = [...people.values()].flatMap((r) => r.waits);
   return {
-    from: range.from, to: range.to,
+    from: range.from, to: range.to, unit,
     days: Math.max(1, Math.round((range.toMs - range.fromMs) / DAY_MS)),
     usdRate,
     people: peopleOut,
     ai: aiOut,
     script: [{ actor: 'script:guard', ...guard }],
     totals: {
-      people: peopleOut.filter((p) => p.actions || p.hours).length,
+      people: peopleOut.filter((p) => p.days).length,
       hours: round1(peopleOut.reduce((s, p) => s + p.hours, 0)),
+      workDays: peopleOut.reduce((s, p) => s + p.days, 0),
+      activeHours: round1(peopleOut.reduce((s, p) => s + p.activeHours, 0)),
       pay: peopleOut.reduce((s, p) => s + (p.pay || 0), 0),
       taken: peopleOut.reduce((s, p) => s + p.taken, 0),
       waitAvg: allWaits.length ? Math.round(allWaits.reduce((s, n) => s + n, 0) / allWaits.length) : null,
@@ -195,6 +246,20 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
       holds: guard.holds
     }
   };
+}
+
+/** Главные админы из настроек сервера: { email, actor } (в журнале — p:main0…) */
+function mainAdmins() {
+  return (config.staff.extraEmails || []).map((email, i) => ({ email: String(email).toLowerCase(), actor: `p:main${i}` }));
+}
+
+/** POST /api/staff/team/metrics/unit { unit: 'days' | 'hours' } — владелец и админ */
+export async function teamMetricsUnitRoute(staff, req, res) {
+  if (!['admin', 'owner'].includes(roleOf(staff))) throw new HttpError(403, 'forbidden');
+  const body = await readJson(req);
+  if (!UNITS.includes(body?.unit)) throw new HttpError(400, 'bad_unit');
+  db.setSetting(UNIT_KEY, body.unit);
+  sendJson(res, 200, { unit: metricsUnit() });
 }
 
 /** GET /api/staff/team/metrics?from&to — владелец и админ */

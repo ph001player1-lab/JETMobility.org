@@ -102,6 +102,7 @@ const q = {
   updateStaff: db.raw.prepare(`UPDATE access_staff SET name = ?, email = ?, telegram_id = ?, whatsapp = ?, role_id = ?, active = ?, updated_at = ?
     WHERE id = ?`),
   setRate: db.raw.prepare('UPDATE access_staff SET rate = ? WHERE id = ?'),
+  setDayRate: db.raw.prepare('UPDATE access_staff SET day_rate = ? WHERE id = ?'),
   setSource: db.raw.prepare('UPDATE access_staff SET source_id = ? WHERE id = ?'),
   setInvestor: db.raw.prepare('UPDATE access_staff SET investor_percent = ?, investor_since = COALESCE(investor_since, ?) WHERE id = ?'),
   setNegative: db.raw.prepare('UPDATE access_staff SET investor_negative = ? WHERE id = ?'),
@@ -386,7 +387,7 @@ const digitsOnly = (value) => String(value || '').replace(/\D/g, '');
 // Без почты сотрудник есть в списке, но войти в портал не может («не подключён»)
 const publicStaff = (row) => ({
   id: row.id, name: row.name, email: row.email || '', telegramId: row.telegram_id || '', whatsapp: row.whatsapp || '',
-  roleId: row.role_id, active: Boolean(row.active), connected: Boolean(row.email), rate: row.rate || 0,
+  roleId: row.role_id, active: Boolean(row.active), connected: Boolean(row.email), rate: row.rate || 0, dayRate: row.day_rate || 0,
   sourceId: row.source_id || null,
   // Инвестор: доля, % от прибыли машины (null — не инвестор)
   investorPercent: row.investor_percent ?? null, investorSince: row.investor_since || null,
@@ -615,6 +616,8 @@ export function saveStaff(input, by, { isAdminEmail }) {
   const active = input.active === false ? 0 : 1;
   // Ставка не передана (вставка списком) — прежняя остаётся
   const rate = input.rate === undefined ? undefined : Math.max(0, Math.min(100000, Math.round(Number(input.rate) || 0)));
+  // Ставка за день — для «Показателей» в «Персонале» (дни × ставка); не передана — прежняя
+  const dayRate = input.dayRate === undefined ? undefined : Math.max(0, Math.min(1000000, Math.round(Number(input.dayRate) || 0)));
   // Кабинет агента — источник из «Маркетинга» (не передан — прежний остаётся)
   const sourceId = input.sourceId === undefined ? undefined : (Number(input.sourceId) > 0 ? Math.round(Number(input.sourceId)) : null);
   // Кабинет инвестора — доля, % от прибыли машин (пусто — не инвестор; не передан — прежняя)
@@ -636,6 +639,7 @@ export function saveStaff(input, by, { isAdminEmail }) {
     // Снова включили в «Доступах» — пометка «уволен» из «Персонала» снимается
     if (active && old.work_status) q.setWork.run(1, null, now(), old.id);
     if (rate !== undefined) q.setRate.run(rate || null, old.id);
+    if (dayRate !== undefined) q.setDayRate.run(dayRate || null, old.id);
     if (sourceId !== undefined) q.setSource.run(sourceId, old.id);
     if (investorPercent !== undefined) q.setInvestor.run(investorPercent, investorPercent === null ? null : month, old.id);
     if (investorNegative !== undefined) q.setNegative.run(investorNegative, old.id);
@@ -646,6 +650,7 @@ export function saveStaff(input, by, { isAdminEmail }) {
     if (investorPercent !== undefined && (old.investor_percent ?? null) !== investorPercent) changes.investor = `${old.investor_percent ?? '—'} → ${investorPercent ?? '—'}%`;
     if (investorNegative !== undefined && (old.investor_negative || 'carry') !== investorNegative) changes.negative = `${old.investor_negative || 'carry'} → ${investorNegative}`;
     if (rate !== undefined && (old.rate || 0) !== rate) changes.rate = `${old.rate || 0} → ${rate}`;
+    if (dayRate !== undefined && (old.day_rate || 0) !== dayRate) changes.dayRate = `${old.day_rate || 0} → ${dayRate}`;
     if (old.name !== name) changes.name = `${old.name} → ${name}`;
     if ((old.email || null) !== email) changes.email = `${old.email || '—'} → ${email || '—'}`;
     if (old.role_id !== role.id) changes.role = `${old.role_id === ADMIN_ROLE ? 'Админ' : getRole(old.role_id)?.name || old.role_id} → ${role.name}`;
@@ -657,6 +662,7 @@ export function saveStaff(input, by, { isAdminEmail }) {
   }
   const info = q.addStaff.run(name, email, telegramId, whatsapp, role.id, active, now(), now());
   if (rate) q.setRate.run(rate, Number(info.lastInsertRowid));
+  if (dayRate) q.setDayRate.run(dayRate, Number(info.lastInsertRowid));
   if (sourceId) q.setSource.run(sourceId, Number(info.lastInsertRowid));
   if (investorPercent !== undefined && investorPercent !== null) q.setInvestor.run(investorPercent, month, Number(info.lastInsertRowid));
   if (investorNegative !== undefined) q.setNegative.run(investorNegative, Number(info.lastInsertRowid));

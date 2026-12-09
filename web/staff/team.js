@@ -12,7 +12,8 @@
 
   const VIEWS = ['structure', 'staff', 'journal', 'metrics', 'heads', 'council'];
   // Сортировка людей в «Показателях»
-  const SORTS = { actions: (p) => p.actions, hours: (p) => p.hours, taken: (p) => p.taken, pay: (p) => p.pay || 0 };
+  const SORTS = { actions: (p) => p.actions, load: (p) => p.activeHours, taken: (p) => p.taken, pay: (p) => p.pay || 0 };
+  const UNITS = ['days', 'hours'];
   const KINDS = ['all', 'person', 'ai', 'script'];
   const TYPE_ICON = { person: '👤', ai: '🤖', script: '⚙' };
   const STATUS_ICON = { active: '🟢', paused: '⏸️', fired: '⛔', vacant: '＋' };
@@ -101,6 +102,22 @@
       }
       st.mt.loading = false;
       ctx.rerender();
+    }
+
+    // Как считать людей: по дням (по умолчанию) или по часам смены — настройка на сервере, общая для всех
+    async function setUnit(unit) {
+      if (!UNITS.includes(unit) || st.mt.data?.unit === unit || st.mt.saving) return;
+      st.mt.saving = true;
+      ctx.rerender();
+      try {
+        await api('/team/metrics/unit', { body: { unit } });
+        st.mt.saving = false;
+        await loadMetrics(true);
+      } catch {
+        st.mt.saving = false;
+        st.mt.failed = true;
+        ctx.rerender();
+      }
     }
 
     // Последние действия сотрудника — для его карточки (неделя, несколько строк)
@@ -377,15 +394,24 @@
     function personMetrics(p) {
       const x = byActor(p.actor);
       if (!x) return '';
+      const byDays = st.mt.data.unit !== 'hours';
+      // У главных админов из настроек сервера карточки в «Доступах» нет — и ставку там не указать
+      const mainAdmin = p.actor.startsWith('p:main');
       let cost;
-      if (p.pay) cost = cell(t('tm.m.cost'), esc(thb(p.pay)), { sub: esc(t('tm.m.rate', { rate: num(p.rate), h: num(p.hours, 1) })) });
-      else cost = cell(t('tm.m.cost'), '—', { dim: true, sub: esc(t(p.rate ? 'tm.m.noShift' : 'tm.m.noRate')) });
+      if (p.pay && byDays) cost = cell(t('tm.m.cost'), esc(thb(p.pay)), { sub: esc(t('tm.m.dayRateX', { rate: num(p.dayRate), n: num(p.days) })) });
+      else if (p.pay) cost = cell(t('tm.m.cost'), esc(thb(p.pay)), { sub: esc(t('tm.m.rate', { rate: num(p.rate), h: num(p.hours, 1) })) });
+      else if (byDays) cost = cell(t('tm.m.cost'), '—', { dim: true, sub: p.dayRate || mainAdmin ? '' : esc(t('tm.m.noDayRate')) });
+      else cost = cell(t('tm.m.cost'), '—', { dim: true, sub: !p.rate && mainAdmin ? '' : esc(t(p.rate ? 'tm.m.noShift' : 'tm.m.noRate')) });
       const hours = p.hours ? esc(t('tm.m.h', { n: num(p.hours, 1) })) : '—';
+      // Загрузка — активное время (портал, действия, рабочие группы) в среднем за рабочий день
+      const load = cell(t('tm.m.load'), p.activeHours ? esc(t('tm.m.perDay', { n: num(p.loadHours, 1) })) : '—', { dim: !p.activeHours,
+        sub: p.activeHours ? esc(t('tm.m.loadPct', { pct: num(p.loadPct), h: num(p.activeHours, 1) })) : '' });
       return `<li class="tm-mrow">
         <button type="button" class="tm-mrow__who${st.open === keyOf(x) ? ' is-open' : ''}" data-tm-open="${esc(keyOf(x))}">${face(x)}<b>${esc(nameOf(x))}</b><span class="muted jr-small">${esc(roleText(x))}</span></button>
         <dl class="tm-mgrid">
           ${cnt(t('tm.m.days'), p.days)}
-          ${cell(t('tm.m.hours'), hours, { dim: !p.hours, sub: p.shiftDays ? esc(t('tm.m.shifts', { n: p.shiftDays })) : '' })}
+          ${load}
+          ${byDays ? '' : cell(t('tm.m.hours'), hours, { dim: !p.hours, sub: p.shiftDays ? esc(t('tm.m.shifts', { n: p.shiftDays })) : '' })}
           ${cnt(t('tm.m.actions'), p.actions)}
           ${cnt(t('tm.m.taken'), p.taken)}
           ${cell(t('tm.m.wait'), p.waitAvg === null ? '—' : esc(t('tm.m.min', { n: num(p.waitAvg) })), { dim: p.waitAvg === null })}
@@ -422,10 +448,13 @@
     function renderMetrics() {
       const mt = st.mt;
       const periods = Object.keys(PERIODS).map((p) => `<button type="button" class="chip" data-tm-mperiod="${p}" aria-pressed="${mt.period === p}">${esc(t(`tm.j.per.${p}`))}</button>`).join('');
+      const cur = mt.data?.unit || 'days';
+      const units = UNITS.map((u) => `<button type="button" class="chip" data-tm-munit="${u}" aria-pressed="${cur === u}"${mt.saving ? ' disabled' : ''}>${esc(t(`tm.m.u.${u}`))}</button>`).join('');
       const head = (stats) => `<section class="card tm-metrics">
           <h3>${esc(t('tm.v.metrics'))}</h3>
           <p class="muted jr-small">${esc(t('tm.m.lead'))}</p>
-          <div class="chips">${periods}</div>${stats}
+          <div class="chips">${periods}</div>
+          <div class="chips"><span class="muted jr-small">${esc(t('tm.m.unit'))}</span>${units}</div>${stats}
         </section>`;
       if (mt.failed) return head(`<p class="error">${esc(t('app.loadFailed'))}</p>`);
       if (!mt.data) return head(`<p class="muted">${esc(t('app.loading'))}</p>`);
@@ -433,7 +462,10 @@
       const tt = d.totals;
       const stats = `<ul class="tm-stats tm-mstats">
           <li><b>${esc(num(tt.people))}</b><span>👤 ${esc(t('tm.m.st.people'))}</span></li>
-          <li><b>${esc(t('tm.m.h', { n: num(tt.hours, 1) }))}</b><span>${esc(t('tm.m.st.hours'))}</span></li>
+          ${d.unit === 'hours'
+    ? `<li><b>${esc(t('tm.m.h', { n: num(tt.hours, 1) }))}</b><span>${esc(t('tm.m.st.hours'))}</span></li>`
+    : `<li><b>${esc(num(tt.workDays))}</b><span>📅 ${esc(t('tm.m.st.days'))}</span></li>`}
+          <li><b>${esc(t('tm.m.h', { n: num(tt.activeHours, 1) }))}</b><span>${esc(t('tm.m.st.active'))}</span></li>
           <li><b>${esc(thb(tt.pay))}</b><span>${esc(t('tm.m.st.pay'))}</span></li>
           <li><b>${esc(usdS(tt.aiUsd))}</b><span>🤖 ${esc(t('tm.m.st.ai', { thb: thbS(tt.aiUsd * (d.usdRate || 33)) }))}</span></li>
           <li><b>${tt.waitAvg === null ? '—' : esc(t('tm.m.min', { n: num(tt.waitAvg) }))}</b><span>✋ ${esc(t('tm.m.st.wait'))}</span></li>
@@ -468,7 +500,8 @@
         </li>`;
       }).join('');
       const script = `<section class="card tm-mscript"><h3>⚙ ${esc(t('tm.k.script'))}</h3><ul class="tm-mrows">${scripts}</ul></section>`;
-      return `${head(stats)}${people}${ai}${script}<p class="muted jr-small tm-note">${esc(t('tm.m.note', { rate: num(d.usdRate, 1) }))}</p>`;
+      const note = t(d.unit === 'hours' ? 'tm.m.noteHours' : 'tm.m.note', { rate: num(d.usdRate, 1) });
+      return `${head(stats)}${people}${ai}${script}<p class="muted jr-small tm-note">${esc(note)}</p>`;
     }
 
     function renderHeads() {
@@ -570,6 +603,8 @@
       }
       const mp = el.closest('[data-tm-mperiod]');
       if (mp) { st.mt.period = mp.dataset.tmMperiod; loadMetrics(); return true; }
+      const mu = el.closest('[data-tm-munit]');
+      if (mu) { setUnit(mu.dataset.tmMunit); return true; }
       const ms = el.closest('[data-tm-msort]');
       if (ms) { st.mt.sort = ms.dataset.tmMsort; ctx.rerender(); return true; }
       const per = el.closest('[data-tm-period]');

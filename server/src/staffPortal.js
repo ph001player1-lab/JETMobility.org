@@ -69,7 +69,8 @@ import { aiLang } from './ai/aiLang.js';
 import { renterOf, parsePhotos, contractProposal } from './ai/proposal.js';
 import { mediaCounts, fleetMediaList, fleetMediaFile } from './vehicleMedia.js';
 import { gameState, gameLog, gameBreak, moneyNow, gameAllowed } from './game.js';
-import { notePulse } from './presence.js';
+import { notePulse, parsePulse } from './presence.js';
+import { markPulse } from './staffActivity.js';
 import { fromOffice, officeNetRoute, isWorkTime } from './officeNet.js';
 import { gameDesk, gameLayoutSave, gameLayoutRole } from './gameDesk.js';
 import { financeAiLog, financeAiIgnore, financeAiRetry } from './groupFinance.js';
@@ -122,7 +123,7 @@ import { checkAiSchemas } from './aiCheck.js';
 import { dialogsRoute, dialogChatRoute, dialogsAnalyzeRoute } from './dialogs.js';
 import { teamRoute, teamStatusRoute, teamAiRoute } from './team.js';
 import { teamJournalRoute } from './teamJournal.js';
-import { teamMetricsRoute } from './teamMetrics.js';
+import { teamMetricsRoute, teamMetricsUnitRoute } from './teamMetrics.js';
 import { docsList, docsOne, docsPrefill, docsSave, docsDelete, docsPdf, docsSign, docsUnsign, docsLink, docsSend, docsPhotoUpload, docsPhotoGet, docsPhotoDelete, contractsOfClient, docsIssue, docsUnissue, contractRenters, docsPendingPhoto } from './documents.js';
 
 const COOKIE = 'jr_staff';
@@ -303,7 +304,12 @@ async function requireStaff(req) {
   }
   // Присутствие для игры: устройство, вкладка на экране, последнее касание (presence.js, только в памяти)
   const pulse = req.headers?.['x-staff-pulse'];
-  if (pulse) notePulse(staff.email, pulse, Date.now(), { office: fromOffice(req), workTime: isWorkTime });
+  if (pulse) {
+    notePulse(staff.email, pulse, Date.now(), { office: fromOffice(req), workTime: isWorkTime });
+    // Загрузка в «Показателях»: 15-минутные отрезки, когда человек касался портала (staffActivity.js)
+    const p = parsePulse(pulse);
+    if (p) markPulse(staff.email, p.idleSec);
+  }
   return { ...staff, sessionExpiresAt: session.expires_at };
 }
 
@@ -1620,6 +1626,7 @@ const ROUTES = {
   'POST /api/staff/team/ai': signedIn(teamAiRoute),
   'GET /api/staff/team/journal': signedIn(teamJournalRoute),
   'GET /api/staff/team/metrics': signedIn(teamMetricsRoute),
+  'POST /api/staff/team/metrics/unit': signedIn(teamMetricsUnitRoute),
   'GET /api/staff/bots/settings': signedIn(botsSettings),
   // Журнал разговоров сотрудников с «Помощником» (владелец и админ)
   'GET /api/staff/bots/assistant': signedIn(assistantLog),
