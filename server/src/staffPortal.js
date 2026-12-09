@@ -120,6 +120,7 @@ import { payCategoriesRoute, payCategoriesSaveRoute } from './payCategories.js';
 import { settingsRoute, settingsService, settingsServiceDelete, settingsPaid, settingsPaymentDelete, settingsAi, settingsAiBot, settingsDomainsCheck, settingsCheckout } from './itSettings.js';
 import { checkAiSchemas } from './aiCheck.js';
 import { dialogsRoute, dialogChatRoute, dialogsAnalyzeRoute } from './dialogs.js';
+import { teamRoute, teamStatusRoute, teamAiRoute } from './team.js';
 import { docsList, docsOne, docsPrefill, docsSave, docsDelete, docsPdf, docsSign, docsUnsign, docsLink, docsSend, docsPhotoUpload, docsPhotoGet, docsPhotoDelete, contractsOfClient, docsIssue, docsUnissue, contractRenters, docsPendingPhoto } from './documents.js';
 
 const COOKIE = 'jr_staff';
@@ -1611,6 +1612,10 @@ const ROUTES = {
   'GET /api/staff/dialogs': signedIn(dialogsRoute),
   'GET /api/staff/dialogs/chat': signedIn(dialogChatRoute),
   'POST /api/staff/dialogs/analyze': signedIn(dialogsAnalyzeRoute),
+  // «👥 Персонал» — все сотрудники (люди, ИИ, скрипт), статусы, модели ИИ (владелец и админ)
+  'GET /api/staff/team': signedIn(teamRoute),
+  'POST /api/staff/team/status': signedIn(teamStatusRoute),
+  'POST /api/staff/team/ai': signedIn(teamAiRoute),
   'GET /api/staff/bots/settings': signedIn(botsSettings),
   // Журнал разговоров сотрудников с «Помощником» (владелец и админ)
   'GET /api/staff/bots/assistant': signedIn(assistantLog),

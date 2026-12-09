@@ -441,10 +441,10 @@ const AI_PRICES = { 'claude-opus-5-5': [4, 20], 'claude-sonnet-5-5': [2, 10], 'c
  */
 export const AI_BOTS = [
   { id: 'client', keyName: 'ANTHROPIC_API_KEY_CLIENT_BOT', purposes: ['client_bot'],
-    store: { on: 'bots.client.ai', model: 'bots.client.model', budget: 'bots.client.ai_budget_usd' }, onDefault: true, budgetDefault: 20 },
+    store: { on: 'bots.client.ai', model: 'bots.client.model', budget: 'bots.client.ai_budget_usd', depth: 'ai.bot.client.depth' }, onDefault: true, budgetDefault: 20 },
   { id: 'docs', keyName: 'ANTHROPIC_API_KEY_RECOGNITION',
     purposes: ['contract_photos', 'operation', 'op_client', 'expense', 'vehicle_body', 'group_finance', 'finance_report', 'chat_translate', 'kb_translate', 'pay_categories', 'daily_report', 'ai_check'],
-    store: { on: 'ai.bot.docs.on', model: 'ai.bot.docs.model', budget: 'ai.bot.docs.budget_usd' }, onDefault: true, budgetDefault: 0 },
+    store: { on: 'ai.bot.docs.on', model: 'ai.bot.docs.model', budget: 'ai.bot.docs.budget_usd', depth: 'ai.bot.docs.depth' }, onDefault: true, budgetDefault: 0 },
   { id: 'assistant', keyName: 'ANTHROPIC_API_KEY_ASSISTANT', purposes: ['assistant'],
     store: { on: 'ai.bot.assistant.on', model: 'ai.bot.assistant.model', budget: 'ai.bot.assistant.budget_usd', effort: 'ai.bot.assistant.effort', steps: 'ai.bot.assistant.steps' },
     onDefault: true, budgetDefault: 0 }
@@ -453,6 +453,8 @@ const AI_BOT_IDS = AI_BOTS.map((b) => b.id);
 // Помощник: «глубина» ответа (effort) и сколько шагов (запросов к порталу) за один вопрос
 export const ASSISTANT_EFFORTS = ['low', 'medium', 'high'];
 export const ASSISTANT_STEPS = [8, 15, 25];
+// Ботам ① и ②: «глубина» поверх той, что задумана для каждой задачи ('' — как задумано; «Персонал»)
+export const BOT_DEPTHS = ['', 'low', 'medium', 'high'];
 
 /** Бот задачи: 'client_bot' → 'client', 'assistant' → 'assistant', остальное — распознавание и обработка */
 export const aiBotOf = (purposeOrBot) => (AI_BOT_IDS.includes(purposeOrBot) ? purposeOrBot
@@ -480,6 +482,10 @@ export function aiBotSettings(id) {
     out.effort = ASSISTANT_EFFORTS.includes(effort) ? effort : 'low';
     out.steps = ASSISTANT_STEPS.includes(steps) ? steps : ASSISTANT_STEPS[0];
   }
+  if (b.store.depth) {
+    const depth = db.getSetting(b.store.depth) || '';
+    out.depth = BOT_DEPTHS.includes(depth) ? depth : '';
+  }
   return out;
 }
 
@@ -488,6 +494,15 @@ export const aiBotKey = (id) => process.env[botDef(id).keyName] || process.env.A
 
 /** Модель бота: своя, а если не выбрана — общая («Модель по умолчанию») */
 export const aiBotModel = (id) => aiBotSettings(id).model || aiSettings().model;
+
+/** Расход бота за сегодня (по Бангкоку): { usd, requests } */
+export function aiBotToday(id, now = Date.now()) {
+  const b = botDef(id);
+  const from = new Date(Date.parse(`${bangkokToday(now)}T00:00:00Z`) - BANGKOK_MS).toISOString();
+  const to = new Date(Date.parse(from) + 86400000).toISOString();
+  const rows = q.aiByPurpose.all(from, to).filter((r) => aiBotOf(r.purpose || '') === b.id);
+  return { usd: Math.round(rows.reduce((sum, r) => sum + r.usd, 0) * 100) / 100, requests: rows.reduce((n, r) => n + r.n, 0) };
+}
 
 /** Расход бота за текущий месяц: всего и по задачам */
 export function aiBotMonth(id, now = Date.now()) {
@@ -559,6 +574,11 @@ export function saveAiBot(id, body = {}) {
     const steps = Number(body.steps);
     if (!ASSISTANT_STEPS.includes(steps)) throw new SettingsError('bad_steps');
     db.setSetting(b.store.steps, String(steps));
+  }
+  if (b.store.depth && body.depth !== undefined) {
+    const depth = String(body.depth || '');
+    if (!BOT_DEPTHS.includes(depth)) throw new SettingsError('bad_effort');
+    db.setSetting(b.store.depth, depth);
   }
   return aiBotSettings(id);
 }

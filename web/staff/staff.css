@@ -3546,3 +3546,83 @@ body.gm-incity .as-dockbar { display: none; }
 .dg-open { padding: 0 12px 12px; display: grid; gap: 10px; min-width: 0; }
 .dg-verdict { background: var(--surface-2); border-radius: 12px; padding: 10px 12px; display: grid; gap: 4px; overflow-wrap: anywhere; }
 .dg-msgs { max-height: 440px; }
+
+/* ----------------------------------------------------- «👥 Персонал» (team.js) */
+.tm { display: grid; gap: 16px; min-width: 0; }
+.tm h2 { margin: 0 0 4px; }
+.tm h3 { margin: 0 0 8px; }
+.tm .chips { flex-wrap: wrap; overflow: visible; margin-top: 8px; }
+.tm-stats { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.tm-stats li { background: var(--surface-2); border-radius: 12px; padding: 8px 12px; display: grid; gap: 2px; }
+.tm-stats b { font-size: 20px; }
+.tm-stats span { font-size: 13px; color: var(--muted); }
+.tm-top { display: grid; gap: 8px; }
+.tm-council { border: 1px dashed var(--line); border-radius: 12px; padding: 10px 12px; font-weight: 600; }
+.tm-depts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.tm-dept { display: grid; gap: 8px; align-content: start; border-top: 4px solid var(--tm-dept, var(--line)); }
+.tm-dept .tm-m { width: 100%; }
+.tm-dept .tm-m__name { flex: 1 1 auto; white-space: normal; overflow-wrap: anywhere; }
+.tm-ms { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.tm-m { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 10px 4px 4px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); cursor: pointer; font-size: 14px; }
+.tm-m:hover { border-color: var(--brand); }
+.tm-m:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.tm-m.is-open { border-color: var(--brand); box-shadow: var(--shadow); }
+.tm-m.is-vacant { border-style: dashed; color: var(--muted); }
+.tm-m__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm-m__st { font-size: 12px; margin-left: auto; }
+.tm-face { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; font-size: 14px; font-weight: 700; background: var(--surface-2); color: var(--text, inherit); }
+.tm-face--person { background: var(--brand); color: #fff; font-size: 12px; }
+.tm-face--head { border-radius: 8px; background: var(--tm-dept, var(--surface-2)); }
+.tm-face--bot { background: var(--tm-dept, var(--surface-2)); }
+.tm-face--script { border-radius: 6px; background: var(--service); color: #fff; }
+.tm-dept--mkt { --tm-dept: #f472b6; }
+.tm-dept--sales { --tm-dept: #f59e0b; }
+.tm-dept--fin { --tm-dept: #22c55e; }
+.tm-dept--hr { --tm-dept: #a78bfa; }
+.tm-dept--svc { --tm-dept: #60a5fa; }
+.tm-dept--log { --tm-dept: #2dd4bf; }
+.tm-model { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--surface-2); }
+.tm-model--opus { background: #ede9fe; color: #5b21b6; }
+.tm-model--sonnet { background: #dbeafe; color: #1e40af; }
+.tm-model--haiku { background: var(--free-bg); color: #166534; }
+.tm-status, .tm-type { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; white-space: nowrap; background: var(--surface-2); }
+.tm-status--active { background: var(--free-bg); color: var(--free); }
+.tm-status--paused { background: var(--reserve-bg, var(--surface-2)); color: var(--reserve); }
+.tm-status--fired { background: var(--rent-bg); color: var(--rent); }
+.tm-status--vacant { border: 1px dashed var(--line); background: transparent; color: var(--muted); }
+.tm-rows { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; }
+.tm-row { all: unset; box-sizing: border-box; display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); cursor: pointer; }
+.tm-row:hover, .tm-row.is-open { border-color: var(--brand); }
+.tm-row:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.tm-row__main { flex: 1 1 160px; min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.tm-row__side { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tm-card { display: grid; gap: 10px; border: 2px solid var(--brand); min-width: 0; }
+.tm-card__top { display: flex; gap: 10px; align-items: flex-start; }
+.tm-card__top .tm-face { width: 44px; height: 44px; font-size: 20px; }
+.tm-card__title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tm-card__title h3 { margin: 0; }
+.tm-card__badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.tm-card p { margin: 0; }
+.tm-sbtns { display: flex; flex-wrap: wrap; gap: 6px; }
+.tm-sbtn[aria-pressed="true"] { outline: 2px solid var(--brand); }
+.tm-sbtn--fired[aria-pressed="true"] { outline-color: var(--rent); }
+.tm-vacant { border: 1px dashed var(--line); border-radius: 12px; padding: 10px 12px; }
+.tm-ai { display: grid; gap: 8px; max-width: 420px; }
+.tm-spent { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.tm-spent li { background: var(--surface-2); border-radius: 12px; padding: 8px 12px; display: grid; gap: 2px; }
+.tm-heads { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.tm-headcard { display: grid; gap: 8px; align-content: start; border-top: 4px solid var(--tm-dept, var(--line)); }
+.tm-headcard__top { display: flex; gap: 10px; align-items: flex-start; }
+.tm-headcard__top > div { flex: 1; min-width: 0; }
+.tm-headcard__top h3 { margin: 0; }
+.tm-headcard p { margin: 0; }
+.tm-note { margin: 0; }
+.tm-soon p { margin: 0 0 6px; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .tm-model--opus { background: #3b2a63; color: #ddd6fe; }
+  :root:not([data-theme="light"]) .tm-model--sonnet { background: #1e3358; color: #bfdbfe; }
+  :root:not([data-theme="light"]) .tm-model--haiku { background: #173826; color: #bbf7d0; }
+}
+:root[data-theme="dark"] .tm-model--opus { background: #3b2a63; color: #ddd6fe; }
+:root[data-theme="dark"] .tm-model--sonnet { background: #1e3358; color: #bfdbfe; }
+:root[data-theme="dark"] .tm-model--haiku { background: #173826; color: #bbf7d0; }

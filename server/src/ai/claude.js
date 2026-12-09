@@ -5,7 +5,7 @@
  */
 
 import Anthropic from '@anthropic-ai/sdk';
-import { aiAllowed, recordAiUsage, aiBotKey, aiBotModel, aiBotOf } from '../itSettings.js';
+import { aiAllowed, recordAiUsage, aiBotKey, aiBotModel, aiBotOf, aiBotSettings } from '../itSettings.js';
 import { timed } from '../metrics.js';
 
 export class AiError extends Error {
@@ -94,6 +94,8 @@ async function askOnce({ system, content, schema, purpose, staff, model: wanted 
   // (например, подешевле для перевода)
   const bot = aiBotOf(botId || purpose || 'docs');
   const model = wanted || aiBotModel(bot);
+  // «Глубина» бота из «Персонала» (не задана — как задумано для задачи)
+  effort = aiBotSettings(bot).depth || effort;
   const params = {
     model,
     max_tokens: 16000,

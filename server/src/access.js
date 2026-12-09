@@ -107,6 +107,7 @@ const q = {
   setNegative: db.raw.prepare('UPDATE access_staff SET investor_negative = ? WHERE id = ?'),
   setGame: db.raw.prepare('UPDATE access_staff SET game = ? WHERE id = ?'),
   setAvatar: db.raw.prepare('UPDATE access_staff SET avatar = ? WHERE id = ?'),
+  setWork: db.raw.prepare('UPDATE access_staff SET active = ?, work_status = ?, updated_at = ? WHERE id = ?'),
   bySource: db.raw.prepare('SELECT * FROM access_staff WHERE source_id = ? AND active = 1'),
   deleteStaff: db.raw.prepare('DELETE FROM access_staff WHERE id = ?'),
   log: db.raw.prepare('INSERT INTO access_log (at, by, action, details) VALUES (?, ?, ?, ?)'),
@@ -393,7 +394,9 @@ const publicStaff = (row) => ({
   // «Игра» открыта (админу — всегда, галочка у него не действует)
   game: row.game !== 0,
   // Внешность персонажа в «Игре» (avatars.js); null — подбирает игра
-  avatar: parseAvatar(row.avatar)
+  avatar: parseAvatar(row.avatar),
+  // «Персонал»: работает / приостановлен / уволен (выключенный без пометки — приостановлен)
+  workStatus: row.active ? 'active' : row.work_status === 'fired' ? 'fired' : 'paused'
 });
 
 function parseAvatar(text) {
@@ -461,6 +464,28 @@ function roleFromText(value) {
   const id = ROLE_ALIASES[text] || text;
   if (id === ADMIN_ROLE || getRole(id)) return id;
   return q.roles.all().find((r) => !isAiRole(r.id) && r.name.toLowerCase() === text)?.id || DEFAULT_ROLE;
+}
+
+/** Все сотрудники из базы, и выключенные тоже (вкладка «Персонал») */
+export const allStaff = () => q.staff.all().map(publicStaff);
+
+/**
+ * «Персонал»: статус сотрудника — 'active' (работает, входит в портал), 'paused' (приостановлен)
+ * или 'fired' (уволен). Приостановленный и уволенный в портал не входят сразу (как «Активен» в
+ * «Доступах»). Себе статус не меняют; последнего админа не выключить.
+ */
+export function setStaffWorkStatus(id, status, by, { selfEmail = '' } = {}) {
+  if (!['active', 'paused', 'fired'].includes(status)) throw new AccessError('bad_status');
+  const row = q.staffById.get(Number(id) || 0);
+  if (!row) throw new AccessError('unknown_staff');
+  if (selfEmail && row.email && row.email === String(selfEmail).trim().toLowerCase()) throw new AccessError('self_status');
+  const active = status === 'active' ? 1 : 0;
+  if (!active && row.active && row.role_id === ADMIN_ROLE && row.email && portalAdmins() <= 1 && !hasMainAdmins()) throw new AccessError('last_admin');
+  const before = row.active ? 'active' : row.work_status === 'fired' ? 'fired' : 'paused';
+  if (before === status) return publicStaff(row);
+  q.setWork.run(active, active ? null : status, now(), row.id);
+  logChange(by, 'staff.status', { staff: row.name, status: `${before} → ${status}` });
+  return publicStaff(q.staffById.get(row.id));
 }
 
 /** Все активные сотрудники из базы (для имён в журнале по номеру WhatsApp) */
@@ -608,6 +633,8 @@ export function saveStaff(input, by, { isAdminEmail }) {
     const losesAdmin = old.role_id === ADMIN_ROLE && old.active && old.email && (role.id !== ADMIN_ROLE || !active || !email);
     if (losesAdmin && portalAdmins() <= 1 && !hasMainAdmins()) throw new AccessError('last_admin');
     q.updateStaff.run(name, email, telegramId, whatsapp, role.id, active, now(), old.id);
+    // Снова включили в «Доступах» — пометка «уволен» из «Персонала» снимается
+    if (active && old.work_status) q.setWork.run(1, null, now(), old.id);
     if (rate !== undefined) q.setRate.run(rate || null, old.id);
     if (sourceId !== undefined) q.setSource.run(sourceId, old.id);
     if (investorPercent !== undefined) q.setInvestor.run(investorPercent, investorPercent === null ? null : month, old.id);

@@ -1524,6 +1524,18 @@ function botGuard(db) {
   db.exec('CREATE INDEX IF NOT EXISTS bot_guard_log_chat ON bot_guard_log (chat_key, id)');
 }
 
+/**
+ * Миграция 28: вкладка «👥 Персонал». Статус человека: приостановлен или уволен (выключенный
+ * в «Доступах» без пометки — приостановлен). Модели ботов ①–③: Sonnet по умолчанию (решение
+ * владельца: Opus — только у сложных помощников); выбранную админом модель не трогаем.
+ */
+function teamTab(db) {
+  addColumns(db, 'access_staff', [['work_status', 'TEXT']]);
+  const set = db.prepare(`INSERT INTO settings (key, value) VALUES (?, 'claude-sonnet-5-5')
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE settings.value = ''`);
+  for (const key of ['bots.client.model', 'ai.bot.docs.model', 'ai.bot.assistant.model']) set.run(key);
+}
+
 /** Миграция 24: где живёт клиент — отель или адрес (поле формы брони на сайте), видно в карточке заявки */
 function requestStay(db) {
   addColumns(db, 'requests', [['client_stay', 'TEXT']]);
@@ -1556,7 +1568,8 @@ export const MIGRATIONS = [
   { version: 24, name: 'отель или адрес клиента в заявке', up: requestStay },
   { version: 25, name: 'клиент взятой заявки ждёт ответа ведущего (страховка 30 минут)', up: leadWaits },
   { version: 26, name: 'охранник бота для клиентов', up: botGuard },
-  { version: 27, name: 'вкладка «Диалоги»: воронка и вердикты ИИ', up: dialogsTab }
+  { version: 27, name: 'вкладка «Диалоги»: воронка и вердикты ИИ', up: dialogsTab },
+  { version: 28, name: 'вкладка «Персонал»: статус сотрудника, модели ботов по умолчанию', up: teamTab }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

@@ -102,9 +102,10 @@
   ICONS.ops = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5h2v2H3V5zm4 0h14v2H7V5zM3 11h2v2H3v-2zm4 0h14v2H7v-2zm-4 6h2v2H3v-2zm4 0h14v2H7v-2z"/></svg>';
   ICONS.game = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 6H3a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h18a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-10 7H8v3H6v-3H3v-2h3V8h2v3h3v2zm4.5 2a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm4-3a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>';
   ICONS.dialogs = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 6h-2v9H6v2c0 .55.45 1 1 1h11l4 4V7c0-.55-.45-1-1-1zm-4 6V3c0-.55-.45-1-1-1H3c-.55 0-1 .45-1 1v14l4-4h10c.55 0 1-.45 1-1z"/></svg>';
+  ICONS.team = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm-8 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5C15 14.17 10.33 13 8 13zm8 0c-.29 0-.62.02-.97.05A4.2 4.2 0 0 1 17 16.5V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>';
   ICONS.bots = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a2 2 0 0 1 1 3.73V7h5a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-8a3 3 0 0 1 3-3h5V5.73A2 2 0 0 1 12 2zM8.5 11a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm7 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM8 16v2h8v-2H8z"/></svg>';
   ICONS.service = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z"/></svg>';
-  const ALL_TABS = ['cabinet', 'invest', 'overview', 'fleet', 'price', 'journal', 'calendar', 'requests', 'service', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'bots', 'dialogs', 'scheme', 'server', 'settings', 'access', 'tickets'];
+  const ALL_TABS = ['cabinet', 'invest', 'overview', 'fleet', 'price', 'journal', 'calendar', 'requests', 'service', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'bots', 'dialogs', 'team', 'scheme', 'server', 'settings', 'access', 'tickets'];
   // Внизу на телефоне помещается 6 кнопок; если вкладок больше — последние уходят в «Ещё»
   const BOTTOM_MAX = 6;
   // Главные кнопки внизу по роли — первыми (остальные по общему порядку, лишние — в «Ещё»)
@@ -132,6 +133,8 @@
     bots: ['bots.view'],
     // «💬 Диалоги» — разговоры с ботами без заявки: воронка, причины ухода, разбор ИИ (владелец и админ)
     dialogs: ['dialogs.view'],
+    // «👥 Персонал» — все сотрудники (люди, ИИ, скрипт): статусы и модели ИИ — только владелец и админ (по роли)
+    team: [],
     // «Кабинет» — по привязке к источнику агента (не по роли) или просмотр из «Маркетинга»
     cabinet: [],
     // «Инвестор» — у кого в «Доступах» есть доля, или просмотр владельцем/админом
@@ -207,7 +210,7 @@
     }
     if (back) back.hidden = !show;
   }
-  const tabs = () => ALL_TABS.filter((id) => (id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' ? Boolean(state.user) : id === 'game' ? gameOn() : TAB_PERMISSION[id].some(can)))
+  const tabs = () => ALL_TABS.filter((id) => (id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' ? Boolean(state.user) : id === 'game' ? gameOn() : id === 'team' ? ['owner', 'admin'].includes(state.user?.role) : TAB_PERMISSION[id].some(can)))
     .map((id) => ({ id, title: t(`tab.${id}`) }));
 
   // Календарь по умолчанию — полгода вперёд с сегодня (масштаб как был на 60 днях: 24px на день),
@@ -616,6 +619,7 @@
     if (state.tab === 'finance') finance.load();
     if (state.tab === 'bots') bots.load();
     if (state.tab === 'dialogs') dialogs.load();
+    if (state.tab === 'team') team.load();
     if (state.tab === 'crm') crm.load();
     if (state.tab === 'marketing') marketing.load();
     if (state.tab === 'price') price.load();
@@ -1319,6 +1323,7 @@
     if (tab === 'finance') finance.load();
     if (tab === 'bots') bots.load();
     if (tab === 'dialogs') dialogs.load();
+    if (tab === 'team') team.load();
     if (tab === 'crm') crm.load();
     if (tab === 'marketing') marketing.load();
     if (tab === 'price') price.load();
@@ -1498,6 +1503,8 @@
     if (state.tab === 'bots' && (!view.querySelector('.bt') || bots.canRefresh())) view.innerHTML = bots.render();
     // «Диалоги»: пока раскрыт диалог или идёт разбор, фоновое обновление вкладку не трогает
     if (state.tab === 'dialogs' && (!view.querySelector('.dg') || dialogs.canRefresh())) view.innerHTML = dialogs.render();
+    // «Персонал»: пока открыта карточка сотрудника — фоновое обновление вкладку не трогает
+    if (state.tab === 'team' && (!view.querySelector('.tm') || team.canRefresh())) view.innerHTML = team.render();
     if (state.tab === 'crm') view.innerHTML = crm.render();
     // Во время правки источника фоновое обновление вкладку не трогает (не теряем введённое)
     if (state.tab === 'marketing' && (!view.querySelector('.mk') || marketing.canRefresh())) { view.innerHTML = marketing.render(); marketing.mount(); }
@@ -1813,6 +1820,13 @@
     openChat: (key) => bots.openChat({ key }),
     attentionChanged: () => { loadAttention(); },
     rerender: () => { if (state.tab === 'dialogs') $('#view').innerHTML = dialogs.render(); }
+  });
+
+  /* ----------------------------------------------------- Вкладка «Персонал» */
+
+  const team = window.STAFF_TEAM.create({
+    api, t, esc,
+    rerender: () => { if (state.tab === 'team') $('#view').innerHTML = team.render(); }
   });
 
   const tickets = window.STAFF_TICKETS.create({
@@ -3914,6 +3928,7 @@
       if (state.tab === 'price' && price.onClick(event)) return;
       if (state.tab === 'tickets' && tickets.onClick(event)) return;
       if (state.tab === 'dialogs' && dialogs.onClick(event)) return;
+      if (state.tab === 'team' && team.onClick(event)) return;
       if (state.tab === 'scheme' && scheme.onClick(event)) return;
       if (state.tab === 'ops' && ops.onClick(event)) return;
       if (state.tab === 'service' && service.onClick(event)) return;
@@ -4221,6 +4236,7 @@
       if (state.tab === 'price' && price.onSubmit(event)) return;
       if (state.tab === 'tickets' && tickets.onSubmit(event)) return;
       if (state.tab === 'dialogs' && dialogs.onSubmit(event)) return;
+      if (state.tab === 'team' && team.onSubmit(event)) return;
       if (state.tab === 'cabinet' && cabinet.onSubmit(event)) return;
       if (state.tab === 'invest' && investor.onSubmit(event)) return;
       if (state.tab === 'settings' && settings.onSubmit(event)) return;
