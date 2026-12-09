@@ -2568,10 +2568,10 @@ window.STAFF_TR.en = {
   /* Инспектор ⑤ */
   "Инспектор": "Inspector",
   "список механику во вкладке «🔧 Сервис»": "a list for the mechanic in the «🔧 Service» tab",
-  "Следит за техникой: налог, ОСАГО и КАСКО истекают за 14 дней; машина ездила, а пробег в карточке не обновляли 30 дней; повреждения при возврате — из формы портала и из заметок в отчётах группы (заметки читает ИИ). Задач сам не ставит: механик ставит их одной кнопкой.": "Watches the vehicles: tax and insurance that expire within 14 days; a vehicle was used but the mileage in its card wasn't updated for 30 days; damage at return — from the portal form and from notes in the group's reports (the AI reads the notes). It creates no jobs itself: the mechanic creates them with one button.",
+  "Следит за техникой: налог, ОСАГО и КАСКО истекают за 14 дней; пробег — сам записывает в карточку из отчётов группы (наибольший), замечает странный (слишком большой рост или меньше карточки), напоминает, если машина ездила, а пробега нет 30 дней; повреждения при возврате — из формы портала и из заметок в отчётах группы (заметки читает ИИ). Задач сам не ставит: механик ставит их одной кнопкой.": "Watches the vehicles: tax and insurance that expire within 14 days; mileage — saves it into the card from the group's reports by itself (the highest), spots odd values (too big a jump or less than the card), reminds when a vehicle was used but has no mileage for 30 days; damage at return — from the portal form and from notes in the group's reports (the AI reads the notes). It creates no jobs itself: the mechanic creates them with one button.",
   "Роль «🔍 ИИ: Инспектор» во вкладке «Доступы» — какие проверки ему разрешены. ИИ получает только текст заметки о возврате, без телефонов и ников. Налог, страховку и пробег проверяют правила — без ИИ и бесплатно.": "The «🔍 AI: Inspector» role in the «Access» tab — which checks it may do. The AI only gets the text of a return note, without phone numbers or nicknames. Tax, insurance and mileage are checked by rules — no AI, free.",
   "📄 Налог, ОСАГО и КАСКО — сроки": "📄 Tax and insurance — expiry dates",
-  "📏 Пробег — машина ездила, а в карточке старый": "📏 Mileage — the vehicle was used, but the card is old",
+  "📏 Пробег — пишет из отчётов группы в карточку, следит за старым и странным": "📏 Mileage — saves it from group reports, watches old and odd values",
   "🩹 Повреждения при возврате (заметки читает ИИ)": "🩹 Damage at return (AI reads the notes)",
   "Заметки о повреждениях при возврате": "Damage notes at return",
   /* Диспетчер ⑥ */

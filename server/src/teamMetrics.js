@@ -60,6 +60,8 @@ const q = {
   // сколько задач механику поставили по его списку
   inspectorRead: later(`SELECT COUNT(*) n, COALESCE(SUM(damage), 0) damage FROM inspector_notes WHERE status = 'done' AND checked_at > ? AND checked_at <= ?`),
   inspectorTasks: later(`SELECT COUNT(*) n FROM inspector_marks WHERE action = 'task' AND at > ? AND at <= ?`),
+  // …и сколько раз сам записал пробег из отчётов группы в карточку
+  inspectorKm: later(`SELECT COUNT(*) n FROM fleet_log WHERE "by" = 'ai:inspector' AND at > ? AND at <= ?`),
   // Диспетчер ⑥: сколько сообщений курьеров прочитал ИИ и сколько из них важны диспетчеру
   dispatcherRead: later(`SELECT COUNT(*) n, COALESCE(SUM(relevant), 0) relevant FROM dispatcher_notes WHERE status = 'done' AND checked_at > ? AND checked_at <= ?`)
 };
@@ -96,7 +98,7 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
   const people = new Map();
   const row = (actor) => people.get(actor) || people.set(actor, personRow()).get(actor);
   const ai = { client: { runs: 0, usd: 0, chats: 0, replies: 0, requests: 0, errors: 0 }, docs: { runs: 0, usd: 0, people: 0, top: [] }, assistant: { runs: 0, usd: 0, people: 0 },
-    ledger: { runs: 0, usd: 0, read: 0, money: 0, photos: 0 }, inspector: { runs: 0, usd: 0, read: 0, damage: 0, tasks: 0 },
+    ledger: { runs: 0, usd: 0, read: 0, money: 0, photos: 0 }, inspector: { runs: 0, usd: 0, read: 0, damage: 0, tasks: 0, km: 0 },
     dispatcher: { runs: 0, usd: 0, read: 0, relevant: 0 } };
   const guard = { holds: 0, releases: 0, blocks: 0 };
 
@@ -211,6 +213,7 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
   ai.inspector.read = ins.n || 0;
   ai.inspector.damage = ins.damage || 0;
   ai.inspector.tasks = q.inspectorTasks.all(...a)[0]?.n || 0;
+  ai.inspector.km = q.inspectorKm.all(...a)[0]?.n || 0;
   const dis = q.dispatcherRead.all(...a)[0] || {};
   ai.dispatcher.read = dis.n || 0;
   ai.dispatcher.relevant = dis.relevant || 0;

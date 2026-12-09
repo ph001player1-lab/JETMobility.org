@@ -305,6 +305,7 @@
           return ['🔧', `${t('tm.j.svc')} №${e.jobId}: ${what}`];
         }
         case 'fleet': return ['🚗', `${tOr(`tm.j.fl.${e.action}`, t('tm.j.fl.update'))}${plate}`];
+        case 'km_auto': return ['📏', `${t('tm.j.kmAuto')}${plate}`];
         case 'crm': return ['📇', t(e.kind === 'note' ? 'tm.j.crmNote' : 'tm.j.crmEdit')];
         case 'access': return ['🔐', tOr(`tm.j.acc.${ACC[e.action] || ''}`, t('tm.j.acc.other'))];
         case 'ticket': return [e.kind === 'bug' ? '🐞' : '💡', t(e.kind === 'bug' ? 'tm.j.ticketBug' : 'tm.j.ticketIdea')];
@@ -441,7 +442,7 @@
       } else if (x.id === 'dispatcher') {
         cells = `${cnt(t('tm.m.dspRead'), m.read)}${cnt(t('tm.m.dspRelevant'), m.relevant)}${cnt(t('tm.m.runs'), m.runs)}${cost('tm.m.perNote', m.read)}`;
       } else if (x.id === 'inspector') {
-        cells = `${cnt(t('tm.m.insRead'), m.read)}${cnt(t('tm.m.insDamage'), m.damage)}${cnt(t('tm.m.insTasks'), m.tasks)}${cnt(t('tm.m.runs'), m.runs)}${cost('tm.m.perNote', m.read)}`;
+        cells = `${cnt(t('tm.m.insKm'), m.km || 0)}${cnt(t('tm.m.insRead'), m.read)}${cnt(t('tm.m.insDamage'), m.damage)}${cnt(t('tm.m.insTasks'), m.tasks)}${cnt(t('tm.m.runs'), m.runs)}${cost('tm.m.perNote', m.read)}`;
       } else {
         cells = `${cnt(t('tm.m.answers'), m.runs)}${cnt(t('tm.m.helped'), m.people)}${cost('tm.m.perAnswer', m.runs)}`;
       }

@@ -88,7 +88,11 @@ export async function journalEvents(fromMs, toMs) {
   for (const r of q.reqNotes.all(...a)) push(person(r.by_email, r.by_name), { id: `rn${r.id}`, at: r.at, type: 'req_note', kind: r.kind, requestId: r.request_id });
   for (const r of q.taskNotes.all(...a)) push(person(r.by_email, r.by_name), { id: `tn${r.id}`, at: r.at, type: 'task', kind: r.kind, taskId: r.task_id });
   for (const r of q.svcNotes.all(...a)) push(person(r.by_email, r.by_name), { id: `sn${r.id}`, at: r.at, type: 'svc', kind: r.kind, jobId: r.job_id });
-  for (const r of q.fleet.all(...a)) push(person(r.who, r.who), { id: `fl${r.id}`, at: r.at, type: 'fleet', action: r.action, plate: r.plate || null });
+  for (const r of q.fleet.all(...a)) {
+    // Пробег из отчётов группы в карточку записал Инспектор ⑤
+    if (r.who === 'ai:inspector') push('ai:inspector', { id: `fl${r.id}`, at: r.at, type: 'km_auto', plate: r.plate || null });
+    else push(person(r.who, r.who), { id: `fl${r.id}`, at: r.at, type: 'fleet', action: r.action, plate: r.plate || null });
+  }
   for (const r of q.crm.all(...a)) push(person(r.who, r.who), { id: `cn${r.id}`, at: r.at, type: 'crm', kind: r.kind === 'note' ? 'note' : 'edit' });
   for (const r of q.access.all(...a)) push(person(r.who, r.who), { id: `al${r.id}`, at: r.at, type: 'access', action: r.action });
   for (const r of q.tickets.all(...a)) push(person(r.author_email, r.author_name), { id: `tk${r.id}`, at: r.at, type: 'ticket', kind: r.kind });

@@ -9,8 +9,16 @@
  * Пункты (что разрешено роли «🔍 ИИ: Инспектор» во вкладке «Доступы»):
  *   - docs — налог/ОСАГО или КАСКО истёк или истекает за 14 дней;
  *   - mileage — техника ездила за 30 дней (отчёты о выдаче, возврате, замене в группе или
- *     операции портала), а пробег в карточке за 30 дней не обновляли. Если в отчёте группы
- *     пробег больше, чем в карточке, — кнопка «Записать» (пробег только вперёд);
+ *     операции портала), а пробег в карточке за 30 дней не обновляли;
+ *   - kmwarn — странный пробег за 14 дней (решение владельца: «отслеживать аномалии»):
+ *       · рост больше, чем машина может проехать (KM_PER_DAY × дни; нет истории — в 3+ раза
+ *         и больше чем на 10 000 км) — похоже на лишнюю цифру или не ту машину;
+ *       · в отчёте группы или в операции пробег меньше, чем был в карточке (больше чем на 50 км).
+ * Пробег из отчётов группы Инспектор записывает в карточку сам (autoWriteMileage): наибольший
+ * из отчётов, если он больше карточки и не странный. Странный не записывает — показывает
+ * пунктом kmwarn с кнопкой «Записать всё равно». Сотрудник вносит пробег в операции, в
+ * сервисной книжке или в карточке — пишется как раньше (только вперёд; карточка в «Парке» —
+ * любое число, это исправление), а странный рост Инспектор показывает предупреждением.
  *   - damage — повреждения при возврате за 14 дней: из формы возврата портала («New damage»)
  *     и из заметок в отчётах о возврате в группе. Заметку читает ИИ (ai/inspector.js) — один
  *     раз; без признаков повреждения в тексте (регулярка ниже) ИИ не зовём.
@@ -25,7 +33,7 @@ import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can } from './roles.js';
 import { isOwnerOrAdmin } from './opPerms.js';
-import { aiRolePerms, AI_INSPECTOR_ROLE } from './access.js';
+import { aiRolePerms, AI_INSPECTOR_ROLE, staffByEmail } from './access.js';
 import { aiBotSettings, aiAllowed, aiBotModel } from './itSettings.js';
 import { listVehicles, getVehicle, updateVehicleStats, keyOf } from './fleetStore.js';
 import { isSold } from './sold.js';
@@ -36,6 +44,14 @@ import { readReturnNote } from './ai/inspector.js';
 
 const DAY = 86400000;
 export const DOC_DAYS = 14;
+// Сколько км в день машина может проехать — рост больше выглядит как ошибка
+export const KM_PER_DAY = { scooter: 300, motorcycle: 500, car: 800 };
+export const KM_DOWN_TOL = 50;
+export const KM_WARN_DAYS = 14;
+const KM_FREE_RATIO = 3;
+const KM_FREE_MIN = 10000;
+// Кто записал пробег в карточку (fleet_log.by) — Инспектор
+export const INSPECTOR_BY = 'ai:inspector';
 export const MILEAGE_DAYS = 30;
 export const DAMAGE_DAYS = 14;
 const TICK_MS = 10 * 60000;
@@ -70,6 +86,12 @@ const q = () => Q || (Q = {
   groupKm: db.raw.prepare(`SELECT m.id, m.ts, m.data FROM wa_messages m
     WHERE m.kind IN ('issue', 'return', 'changed') AND m.ts >= ? AND m.data LIKE '%"mileage"%' ORDER BY m.ts DESC`),
   msgPlates: db.raw.prepare('SELECT plate, role FROM wa_message_plates WHERE message_id = ?'),
+  // Пробег из отчётов группы — каждый отчёт (не копии отчётов портала: у тех своя операция), старые сверху
+  waKm: db.raw.prepare(`SELECT m.id, m.ts, m.data, m.author_name FROM wa_messages m
+    WHERE m.kind IN ('issue', 'return', 'changed') AND m.ts >= ? AND m.data LIKE '%"mileage"%' AND m.text NOT LIKE '%[portal #%' ORDER BY m.ts`),
+  // История пробега в карточке: «было → стало», кто и когда
+  kmLog: db.raw.prepare(`SELECT id, at, "by" who, plate, details FROM fleet_log WHERE instr(details, '"mileage"') > 0 ORDER BY id`),
+  lastLog: db.raw.prepare('SELECT id FROM fleet_log WHERE plate = ? ORDER BY id DESC LIMIT 1'),
   // Операции портала (выдача, возврат, замена) — тоже «ездила»; возврат — ещё и повреждения
   ops: db.raw.prepare(`SELECT id, form, state, staff_name, staff_email, COALESCE(done_at, updated_at) AS at FROM op_drafts
     WHERE status = 'done' AND COALESCE(done_at, updated_at) >= ?`),
@@ -151,10 +173,142 @@ function mileageItems(vehicles, ops, now) {
     out.push({
       key: `mileage:${v.id}:${cardAt ? cardAt.slice(0, 10) : 'never'}`, kind: 'mileage', vehicle: brief(v),
       card: v.mileage ?? null, cardDays: cardAt ? daysSince(cardAt, now) : null, usedDay: bkkDay(active.get(key)),
-      group: g, write: g && g.km > (v.mileage || 0) ? g.km : null
+      group: g
     });
   }
-  return out.sort((a, b) => (b.write ? 1 : 0) - (a.write ? 1 : 0) || String(a.vehicle.plate).localeCompare(String(b.vehicle.plate)));
+  return out.sort((a, b) => String(a.vehicle.plate).localeCompare(String(b.vehicle.plate)));
+}
+
+/* ------------------------------------------------------------ Пробег: история, отчёты, странное */
+
+const kmNum = (s) => (/^\d+$/.test(String(s || '').trim()) ? Number(String(s).trim()) : null);
+
+/** История пробега в карточках: plateKey → [{ id, at, by, old, km }] по порядку */
+function kmHistory() {
+  const out = new Map();
+  for (const r of q().kmLog.all()) {
+    const key = keyOf(r.plate);
+    const [a, b] = String(parse(r.details, {})?.mileage || '').split('→');
+    if (!key || b === undefined) continue;
+    if (!out.has(key)) out.set(key, []);
+    out.get(key).push({ id: r.id, at: r.at, by: r.who, old: kmNum(a), km: kmNum(b) });
+  }
+  return out;
+}
+
+/** Что было в карточке до момента at: { km, at } (at — когда записали; null — неизвестно). own — своя запись операции */
+function cardBefore(hist, at, current, own = null) {
+  let before = null;
+  let after = null;
+  for (const h of hist || []) {
+    if (own && h.id === own.id) continue;
+    if (h.at < at) before = h;
+    else if (!after) after = h;
+  }
+  if (before) return { km: before.km, at: before.at };
+  if (own) return { km: own.old, at: null };
+  if (after) return { km: after.old, at: null };
+  return { km: current ?? null, at: null };
+}
+
+/** Рост пробега больше, чем машина могла проехать: { days } или null */
+export function kmJump(type, base, km, at) {
+  if (base?.km === null || base?.km === undefined || !(km > base.km)) return null;
+  const grow = km - base.km;
+  if (!base.at) return km > base.km * KM_FREE_RATIO && grow > KM_FREE_MIN ? { days: null } : null;
+  const days = Math.max(1, Math.ceil((Date.parse(at) - Date.parse(base.at)) / DAY));
+  return grow > (KM_PER_DAY[type] || KM_PER_DAY.motorcycle) * days ? { days } : null;
+}
+
+/** Пробег, который называли: отчёты группы и операции портала с since: [{ src, ref, at, km, v, by, email }] */
+function kmReadings(vehicles, ops, since) {
+  const byKey = new Map(vehicles.map((v) => [keyOf(v.plate), v]));
+  const out = [];
+  for (const row of q().waKm.all(since)) {
+    const fields = parse(row.data, {})?.fields || {};
+    const plates = q().msgPlates.all(row.id);
+    const main = plates.find((p) => p.role === 'main')?.plate || plates[0]?.plate || null;
+    const seen = new Set();
+    for (const m of fields.mileage || []) {
+      const v = byKey.get(keyOf(m.plate || main));
+      const km = Math.round(Number(m.km));
+      if (!v || !(km > 0) || seen.has(v.id)) continue;
+      seen.add(v.id);
+      out.push({ src: 'wa', ref: row.id, at: row.ts, km, v, by: clean(row.author_name, 60) });
+    }
+  }
+  for (const op of ops) {
+    if (op.state === 'cancelled' || op.at < since) continue;
+    const f = op.form;
+    const pairs = f.kind === 'swap' ? [[f.vehicleId, f.mileage], [f.newVehicleId, f.newMileage]]
+      : ['issue', 'return', 'service'].includes(f.kind) ? [[f.vehicleId, f.mileage]] : [];
+    for (const [id, raw] of pairs) {
+      const v = vehicles.find((x) => String(x.id) === String(id));
+      const km = Math.round(Number(raw));
+      if (v && km > 0) out.push({ src: 'op', ref: op.id, at: op.at, km, v, by: op.by, email: op.email });
+    }
+  }
+  return out;
+}
+
+/** Странный пробег за KM_WARN_DAYS */
+function kmWarnItems(vehicles, ops, now, hist) {
+  const since = nowIso(now - KM_WARN_DAYS * DAY);
+  const out = [];
+  for (const r of kmReadings(vehicles, ops, since)) {
+    const h = hist.get(keyOf(r.v.plate)) || [];
+    // Операция сама записала этот пробег — сравниваем с тем, что было до неё
+    const own = r.src === 'op' ? h.find((x) => x.km === r.km && x.by === r.email && x.at <= r.at && x.at >= nowIso(Date.parse(r.at) - 30 * 60000)) : null;
+    const base = cardBefore(h, r.at, r.v.mileage, own);
+    if (base.km === null || base.km === undefined) continue;
+    const item = { kind: 'kmwarn', src: r.src, ref: r.ref, vehicle: brief(r.v), km: r.km, card: base.km, day: bkkDay(r.at), by: r.by, at: r.at };
+    if (r.km < base.km - KM_DOWN_TOL) {
+      // Карточку потом исправили вниз — уже не «меньше карточки»
+      if ((r.v.mileage ?? 0) > r.km + KM_DOWN_TOL) out.push({ ...item, key: `km:${r.src}:${r.ref}:${r.v.id}`, type: 'down' });
+      continue;
+    }
+    // Рост, который записали в карточку, — из истории карточки ниже
+    if (r.src !== 'wa') continue;
+    const j = kmJump(r.v.type, base, r.km, r.at);
+    if (j && (r.v.mileage ?? 0) < r.km) out.push({ ...item, key: `km:wa:${r.ref}:${r.v.id}`, type: 'jump', days: j.days, write: r.km });
+  }
+  // Записали в карточку большой рост (операция, сервисная книжка, карточка, «Записать всё равно» — отмечен)
+  for (const v of vehicles) {
+    const list = hist.get(keyOf(v.plate)) || [];
+    list.forEach((h, i) => {
+      if (h.at < since || h.by === INSPECTOR_BY || h.km === null || h.old === null) return;
+      const j = kmJump(v.type, { km: h.old, at: i > 0 ? list[i - 1].at : null }, h.km, h.at);
+      // Карточку потом исправили — предупреждение больше не нужно
+      if (!j || (v.mileage ?? 0) < h.km) return;
+      out.push({ key: `km:log:${h.id}`, kind: 'kmwarn', type: 'jump', src: 'log', ref: h.id, vehicle: brief(v), km: h.km, card: h.old, days: j.days,
+        day: bkkDay(h.at), by: staffName(h.by), at: h.at });
+    });
+  }
+  return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
+
+const staffName = (email) => clean(staffByEmail(email)?.name || '', 60);
+
+/**
+ * Записать в карточки пробег из отчётов группы: по каждой машине — наибольший из отчётов за
+ * MILEAGE_DAYS, если он больше карточки и рост не странный. Возвращает [{ vehicleId, plate, km }]
+ */
+export function autoWriteMileage(now = Date.now()) {
+  if (!inspectorOn() || !inspectorTasks().mileage) return [];
+  const vehicles = listVehicles().filter((v) => !isSold(v.plate));
+  const hist = kmHistory();
+  const best = new Map();
+  for (const r of kmReadings(vehicles, [], nowIso(now - MILEAGE_DAYS * DAY))) {
+    if (!(r.km > (r.v.mileage ?? 0))) continue;
+    if (kmJump(r.v.type, cardBefore(hist.get(keyOf(r.v.plate)), r.at, r.v.mileage), r.km, r.at)) continue;
+    if (!best.has(r.v.id) || best.get(r.v.id).km < r.km) best.set(r.v.id, r);
+  }
+  const done = [];
+  for (const r of best.values()) {
+    if (updateVehicleStats(r.v.id, { mileage: r.km }, INSPECTOR_BY)) done.push({ vehicleId: r.v.id, plate: r.v.plate, km: r.km });
+  }
+  if (done.length) console.log(`Inspector: mileage from the group: ${done.map((d) => `${d.plate}=${d.km}`).join(', ')}`);
+  return done;
 }
 
 function damageItems(vehicles, ops, now) {
@@ -181,7 +335,7 @@ function damageItems(vehicles, ops, now) {
 
 function recentOps(now) {
   return q().ops.all(nowIso(now - MILEAGE_DAYS * DAY)).map((r) => ({
-    id: r.id, at: r.at, state: r.state || 'done', by: r.staff_name || r.staff_email || '', form: parse(r.form, {}) || {}
+    id: r.id, at: r.at, state: r.state || 'done', by: r.staff_name || r.staff_email || '', email: r.staff_email || '', form: parse(r.form, {}) || {}
   }));
 }
 
@@ -194,6 +348,7 @@ export function inspectorItems(now = Date.now()) {
   const marks = new Map(q().marks.all().map((m) => [m.key, m]));
   const items = [
     ...(tasks.docs ? docItems(vehicles, today) : []),
+    ...(tasks.mileage ? kmWarnItems(vehicles, ops, now, kmHistory()) : []),
     ...(tasks.mileage ? mileageItems(vehicles, ops, now) : []),
     ...(tasks.damage ? damageItems(vehicles, ops, now) : [])
   ];
@@ -243,6 +398,7 @@ let soonTimer = null;
 async function tick() {
   if (running) return;
   running = true;
+  try { autoWriteMileage(); } catch (err) { console.error('Inspector mileage failed:', err?.message || err); }
   try { await scanNotes(); } catch (err) { console.error('Inspector scan failed:', err?.message || err); } finally { running = false; }
 }
 
@@ -274,21 +430,29 @@ const who = (staff) => String(staff?.name || staff?.email || '').slice(0, 80);
 /** Пункт закрыт: скрыли или поставили по нему задачу (jobId) */
 export function markItem(key, action, staff, jobId = null, now = Date.now()) {
   const k = clean(key, 160);
-  if (!/^(docs|mileage|damage):/.test(k)) throw new HttpError(400, 'bad_key');
+  if (!/^(docs|mileage|damage|km):/.test(k)) throw new HttpError(400, 'bad_key');
   q().mark.run(k, action, jobId, staff?.email || null, who(staff), nowIso(now));
 }
 
-/** Записать пробег из отчёта группы в карточку (только вперёд и только тот, что в списке) */
+/**
+ * «Записать всё равно»: странный рост из отчёта группы — в карточку (только вперёд и только
+ * число из списка Инспектора). Пункт и сама запись в истории карточки дальше не предупреждают
+ */
 export function writeMileage(staff, list) {
   if (!canWriteKm(staff)) throw new HttpError(403, 'no_rights');
   const want = new Map((Array.isArray(list) ? list : []).slice(0, 120).map((x) => [String(x?.vehicleId || ''), Math.round(Number(x?.km))]));
-  const current = new Map(inspectorItems().items.filter((x) => x.kind === 'mileage' && x.write).map((x) => [String(x.vehicle.id), x.write]));
+  const current = inspectorItems().items.filter((x) => x.kind === 'kmwarn' && x.write);
   const done = [];
   for (const [id, km] of want) {
     // Только число, которое Инспектор сам нашёл в отчёте (не любое из браузера)
-    if (!(km > 0) || current.get(id) !== km) continue;
+    const item = current.find((x) => String(x.vehicle.id) === id && x.write === km);
+    if (!(km > 0) || !item) continue;
     const v = getVehicle(id);
-    if (v && updateVehicleStats(v.id, { mileage: km }, staff.email)) done.push({ vehicleId: v.id, plate: v.plate, km });
+    if (!v || !updateVehicleStats(v.id, { mileage: km }, staff.email)) continue;
+    markItem(item.key, 'write', staff);
+    const logId = q().lastLog.get(v.plate)?.id;
+    if (logId) markItem(`km:log:${logId}`, 'write', staff);
+    done.push({ vehicleId: v.id, plate: v.plate, km });
   }
   if (done.length) console.log(`Inspector: mileage written by ${staff.email}: ${done.map((d) => `${d.plate}=${d.km}`).join(', ')}`);
   return done;
@@ -300,13 +464,15 @@ export function writeMileage(staff, list) {
 export async function inspectorRoute(staff, req, res) {
   if (!canSeeJobs(staff)) throw new HttpError(403, 'no_section_access');
   if (!inspectorOn()) return sendJson(res, 200, { on: false, items: [] });
+  // Свежий пробег из отчётов — в карточки сразу, не дожидаясь проверки раз в 10 минут
+  try { autoWriteMileage(); } catch (err) { console.error('Inspector mileage failed:', err?.message || err); }
   const { items, tasks } = inspectorItems();
   const ai = aiAllowed('inspector_note');
   if (tasks.damage) scanSoon();
   sendJson(res, 200, {
     on: true, items, tasks, ai: { ok: ai.ok, code: ai.code || null },
     can: { hide: canHide(staff), task: canSeeJobs(staff), mileage: canWriteKm(staff) },
-    days: { docs: DOC_DAYS, mileage: MILEAGE_DAYS, damage: DAMAGE_DAYS }
+    days: { docs: DOC_DAYS, mileage: MILEAGE_DAYS, damage: DAMAGE_DAYS, kmwarn: KM_WARN_DAYS }
   });
 }
 

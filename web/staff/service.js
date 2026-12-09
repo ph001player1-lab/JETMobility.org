@@ -32,11 +32,13 @@
   const PARTS_STUCK_MS = 3 * 86400000;
   const PILL = { new: 'new', accepted: 'booked', work: 'work', parts: 'confirmed', done: 'done', lost: 'lost' };
   // Инспектор ⑤: группы списка и какие открыты (пробег — свёрнут: он бывает длинным)
-  const IN_GROUPS = [['docs', '📄'], ['damage', '🩹'], ['mileage', '📏']];
+  const IN_GROUPS = [['docs', '📄'], ['kmwarn', '⚠️'], ['damage', '🩹'], ['mileage', '📏']];
+  // Право Инспектора в «Доступах», к которому относится группа
+  const IN_TASK = { kmwarn: 'mileage' };
   const IN_KEY = 'sv_inspector_open';
   const inOpenSaved = () => {
     try { const v = JSON.parse(localStorage.getItem(IN_KEY) || 'null'); if (v && typeof v === 'object') return v; } catch { /* приватный режим */ }
-    return { docs: true, damage: true, mileage: false };
+    return { docs: true, kmwarn: true, damage: true, mileage: false };
   };
 
   function savedView() {
@@ -341,6 +343,14 @@
         const when = x.cardDays !== null && x.cardDays !== undefined ? t('sv.in.cardDays', { n: x.cardDays }) : t('sv.in.cardNever');
         return [`${card} · ${when} · ${t('sv.in.used', { date: dm(x.usedDay) })}`, x.group ? `💬 ${t('sv.in.group', { date: dm(x.group.day), km: num(x.group.km) })}` : ''];
       }
+      if (x.kind === 'kmwarn') {
+        const p = { date: dm(x.day), km: num(x.km), card: num(x.card), n: x.days ?? '', no: x.ref };
+        const by = x.by ? ` · ${x.by}` : '';
+        if (x.type === 'down') return [`${x.src === 'op' ? '🧾' : '💬'} ${t(x.src === 'op' ? 'sv.in.kw.downOp' : 'sv.in.kw.downWa', p)}${by}`, t('sv.in.kw.downTip')];
+        const grow = x.days ? t('sv.in.kw.days', p) : t('sv.in.kw.noHist');
+        if (x.src === 'wa') return [`💬 ${t('sv.in.kw.jumpWa', p)}${by}`, `${grow} ${t('sv.in.kw.held')}`];
+        return [`✍️ ${t('sv.in.kw.jumpLog', p)}${by}`, `${grow} ${t('sv.in.kw.fixTip')}`];
+      }
       if (x.src === 'op') return [`${t('sv.in.dmgOp', { date: dm(x.day) })}${x.by ? ` · ${x.by}` : ''}`, ...x.texts.map((s) => `🩹 ${s}`)];
       const ai = x.ai?.[lang()] || x.ai?.en || x.ai?.ru || '';
       return [t('sv.in.dmgWa', { date: dm(x.day) }), ai ? `🤖 ${ai}` : ''];
@@ -349,12 +359,12 @@
     function inRow(x) {
       const can = st.insp.data.can || {};
       const btns = [
-        x.kind === 'mileage' && x.write && can.mileage ? `<button type="button" class="btn btn--small btn--primary" data-sv-in-km="${esc(x.key)}"${st.insp.busy ? ' disabled' : ''}>${esc(t('sv.in.btn.km', { km: num(x.write) }))}</button>` : '',
+        x.kind === 'kmwarn' && x.write && can.mileage ? `<button type="button" class="btn btn--small" data-sv-in-km="${esc(x.key)}"${st.insp.busy ? ' disabled' : ''}>${esc(t('sv.in.btn.kmAnyway', { km: num(x.write) }))}</button>` : '',
         can.task ? `<button type="button" class="btn btn--small" data-sv-in-task="${esc(x.key)}">${esc(t('sv.in.btn.task'))}</button>` : '',
         can.hide ? `<button type="button" class="btn btn--small btn--ghost" data-sv-in-hide="${esc(x.key)}"${st.insp.busy ? ' disabled' : ''}>${esc(t('sv.in.btn.hide'))}</button>` : ''
       ].join('');
       const lines = inText(x).filter(Boolean).map((l) => `<div class="muted jr-small">${esc(l)}</div>`).join('');
-      const level = x.kind === 'docs' && x.level === 'expired' ? ' is-late' : '';
+      const level = (x.kind === 'docs' && x.level === 'expired') || x.kind === 'kmwarn' ? ' is-late' : '';
       return `<li class="svc-in__row${level}"><div class="svc-in__what">${TYPE_ICON[x.vehicle.type] || '🚘'} ${vLine(x)}${lines}</div>
         ${btns ? `<div class="svc-in__btns">${btns}</div>` : ''}</li>`;
     }
@@ -367,16 +377,14 @@
         <div class="muted jr-small">${esc(t('sv.in.lead'))}</div></div></div>`;
       if (!items.length) return `<section class="card svc-in svc-in--empty">${head}<p class="muted jr-small">✅ ${esc(t('sv.in.allGood'))}</p></section>`;
       const groups = IN_GROUPS.map(([kind, icon]) => {
-        if (d.tasks && d.tasks[kind] === false) return '';
+        if (d.tasks && d.tasks[IN_TASK[kind] || kind] === false) return '';
         const list = items.filter((x) => x.kind === kind);
         const aiNote = kind === 'damage' && d.ai && !d.ai.ok ? `<p class="muted jr-small">⚠️ ${esc(t(`sv.in.ai.${d.ai.code}`) !== `sv.in.ai.${d.ai.code}` ? t(`sv.in.ai.${d.ai.code}`) : t('sv.in.ai.other'))}</p>` : '';
         if (!list.length && !aiNote) return '';
-        const writable = kind === 'mileage' && d.can?.mileage ? list.filter((x) => x.write).length : 0;
-        const late = kind === 'docs' ? list.filter((x) => x.level === 'expired').length : 0;
+        const late = kind === 'docs' ? list.filter((x) => x.level === 'expired').length : kind === 'kmwarn' ? list.length : 0;
         return `<details class="svc-in__grp" data-sv-in-grp="${kind}"${st.insp.open[kind] ? ' open' : ''}>
           <summary>${icon} ${esc(t(`sv.in.g.${kind}`))} <span class="pill${late ? ' rq-pill--lost' : ''}">${list.length}</span></summary>
-          ${kind === 'mileage' ? `<p class="muted jr-small">${esc(t('sv.in.mileageHint'))}</p>` : ''}
-          ${writable > 1 ? `<p><button type="button" class="btn btn--small" data-sv-in-km-all${st.insp.busy ? ' disabled' : ''}>${esc(t('sv.in.btn.kmAll', { n: writable }))}</button></p>` : ''}
+          ${kind === 'mileage' || kind === 'kmwarn' ? `<p class="muted jr-small">${esc(t(kind === 'mileage' ? 'sv.in.mileageHint' : 'sv.in.kmwarnHint'))}</p>` : ''}
           ${aiNote}
           <ul class="svc-in__list">${list.map(inRow).join('')}</ul>
         </details>`;
@@ -394,6 +402,7 @@
           due: late ? today() : x.until, priority: late ? 'high' : 'normal' };
       }
       if (x.kind === 'mileage') return { key: x.key, vehicleId: x.vehicle.id, title: t('sv.in.tk.km', { plate }), details: `${inText(x).filter(Boolean).join('\n')}\n${from}`, due: '', priority: 'normal' };
+      if (x.kind === 'kmwarn') return { key: x.key, vehicleId: x.vehicle.id, title: t('sv.in.tk.kmwarn', { plate }), details: `${inText(x).filter(Boolean).join('\n').replace(/^(💬|🧾|✍️) /gm, '')}\n${from}`, due: '', priority: 'normal' };
       return { key: x.key, vehicleId: x.vehicle.id, title: t('sv.in.tk.damage', { plate }), details: `${inText(x).filter(Boolean).join('\n').replace(/^(🩹|🤖) /gm, '')}\n${from}`, due: '', priority: 'high' };
     }
 
@@ -437,13 +446,8 @@
       const km = event.target.closest('[data-sv-in-km]');
       if (km) {
         const x = inItem(km.dataset.svInKm);
-        if (x?.write) inCall('/service/inspector/mileage', { items: [{ vehicleId: x.vehicle.id, km: x.write }] }, (r) => t('sv.in.ok.km', { n: (r.done || []).length }), true);
-        return true;
-      }
-      if (event.target.closest('[data-sv-in-km-all]')) {
-        const list = inItems().filter((x) => x.kind === 'mileage' && x.write).map((x) => ({ vehicleId: x.vehicle.id, km: x.write }));
-        if (list.length && window.confirm(t('sv.in.kmConfirm', { n: list.length }))) {
-          inCall('/service/inspector/mileage', { items: list }, (r) => t('sv.in.ok.km', { n: (r.done || []).length }), true);
+        if (x?.write && window.confirm(t('sv.in.kmConfirm', { plate: x.vehicle.plate, km: num(x.write), card: num(x.vehicle.mileage ?? 0) }))) {
+          inCall('/service/inspector/mileage', { items: [{ vehicleId: x.vehicle.id, km: x.write }] }, (r) => t('sv.in.ok.km', { n: (r.done || []).length }), true);
         }
         return true;
       }

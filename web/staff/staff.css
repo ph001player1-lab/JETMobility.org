@@ -3439,7 +3439,8 @@ body.gm-incity .as-dockbar { display: none; }
 .svc-group__head { margin: 6px 2px 0; font-size: 15px; cursor: default; }
 .svc-closed > summary { cursor: pointer; }
 /* Инспектор ⑤: список механику над задачами */
-.svc-in { display: grid; gap: 8px; border-left: 4px solid var(--service); min-width: 0; }
+.svc-in { display: grid; gap: 8px; border-left: 4px solid var(--service); min-width: 0; padding: 12px 16px; }
+@media (max-width: 520px) { .svc-in { padding: 10px 12px; } }
 .svc-in--empty { gap: 4px; }
 .svc-in__head { display: flex; gap: 10px; align-items: flex-start; min-width: 0; }
 .svc-in__head > div { min-width: 0; }
@@ -3566,8 +3567,8 @@ body.gm-incity .as-dockbar { display: none; }
 /* ----------------------------------------------------- «👥 Персонал» (team.js) */
 .tm { display: grid; gap: 16px; min-width: 0; }
 /* у .card своего отступа нет — даём его карточкам вкладки (иначе текст у самой рамки) */
-.tm .card, .dg .card { padding: 14px 16px; min-width: 0; }
-@media (max-width: 520px) { .tm .card, .dg .card { padding: 12px; } }
+.tm .card, .dg .card, .lg .card { padding: 14px 16px; min-width: 0; }
+@media (max-width: 520px) { .tm .card, .dg .card, .lg .card { padding: 12px; } }
 .tm h2 { margin: 0 0 4px; }
 .tm h3 { margin: 0 0 8px; }
 .tm .chips { flex-wrap: wrap; overflow: visible; margin-top: 8px; }

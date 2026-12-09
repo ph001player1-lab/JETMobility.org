@@ -1,6 +1,7 @@
 // Инспектор ⑤: список механику в «🔧 Сервис» — сроки налога и страховки, пробег (ездила, а в карточке
-// старый), повреждения при возврате (форма портала и заметки в отчётах группы — их читает ИИ).
-// Сам задач не ставит. ИИ в тестах подменяется. Все данные выдуманные.
+// старый; странный пробег), повреждения при возврате (форма портала и заметки в отчётах группы — их
+// читает ИИ). Пробег из отчётов группы пишет в карточку сам. Задач не ставит. ИИ в тестах подменяется.
+// Все данные выдуманные.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tempDataDir } from './helpers.js';
@@ -11,7 +12,7 @@ process.env.ANTHROPIC_API_KEY = 'key-test';
 const db = await import('../src/db.js');
 const access = await import('../src/access.js');
 const it = await import('../src/itSettings.js');
-const { saveVehicle, setVehicleDocs, getVehicle, setServiceFields } = await import('../src/fleetStore.js');
+const { saveVehicle, setVehicleDocs, getVehicle, setServiceFields, updateVehicleStats } = await import('../src/fleetStore.js');
 const ins = await import('../src/inspector.js');
 const { maskNote } = await import('../src/ai/inspector.js');
 
@@ -59,7 +60,7 @@ test('налог и страховка: истёк или истекает за 
   assert.deepEqual(items('docs').map((x) => x.vehicle.plate), ['4202']);
 });
 
-test('пробег: ездила за 30 дней, а в карточке старый — в списке; кнопка «Записать» только если в группе больше', () => {
+test('пробег: ездила за 30 дней, а в карточке старый — в списке', () => {
   groupMsg('g-issue-1', 'issue', 5, '4101', 'Issued #4101 Mileage 5600', 5600);
   groupMsg('g-ret-2', 'return', 3, '4202', 'Accepted #4202 Mileage 19000', 19000);   // в группе меньше, чем в карточке — не отстала
   op({ kind: 'issue', vehicleId: bike.id }, 2);                                     // ездила по операции портала, пробега нет нигде
@@ -67,21 +68,22 @@ test('пробег: ездила за 30 дней, а в карточке ста
   const list = items('mileage');
   assert.deepEqual(list.map((x) => x.vehicle.plate), ['4101', '4303']);
   const sc = list.find((x) => x.vehicle.plate === '4101');
-  assert.equal(sc.write, 5600);
+  assert.equal(sc.write, undefined, 'кнопки «Записать» больше нет — пишет сам');
   assert.equal(sc.card, 5000);
   assert.equal(sc.group.km, 5600);
   assert.equal(sc.key, `mileage:${scooter.id}:never`);
-  assert.equal(list.find((x) => x.vehicle.plate === '4303').write, null);
 });
 
-test('пробег: записать можно только число из отчёта и только тем, у кого есть право', () => {
-  assert.throws(() => ins.writeMileage(manager, [{ vehicleId: scooter.id, km: 5600 }]), (e) => e.status === 403);
-  // Любое другое число из браузера — не пишется
-  assert.deepEqual(ins.writeMileage(mech, [{ vehicleId: scooter.id, km: 9999 }]), []);
-  assert.equal(getVehicle(scooter.id).mileage, 5000);
-  const done = ins.writeMileage(mech, [{ vehicleId: scooter.id, km: 5600 }]);
+test('пробег из отчётов группы Инспектор пишет в карточку сам: наибольший и только вперёд', () => {
+  groupMsg('g-ret-1b', 'return', 4, '4101', 'Accepted #4101 Mileage 5550', 5550);
+  const done = ins.autoWriteMileage(NOW);
   assert.deepEqual(done.map((d) => [d.plate, d.km]), [['4101', 5600]]);
   assert.equal(getVehicle(scooter.id).mileage, 5600);
+  // В истории карточки — Инспектор
+  assert.equal(db.raw.prepare(`SELECT "by" AS who FROM fleet_log WHERE plate = '4101' ORDER BY id DESC LIMIT 1`).get().who, ins.INSPECTOR_BY);
+  // В группе меньше, чем в карточке, — не трогает; второй раз — нечего писать
+  assert.equal(getVehicle(car.id).mileage, 20000);
+  assert.deepEqual(ins.autoWriteMileage(NOW), []);
   // Карточку обновили — пункт ушёл
   assert.deepEqual(items('mileage').map((x) => x.vehicle.plate), ['4303']);
   // Пробег, внесённый в сервисной книжке, — тоже обновление карточки
@@ -153,6 +155,8 @@ test('ошибка ИИ: «ждать» (лимит, нет ключа) — за
 test('Инспектор выключен или задача снята в «Доступах» — списка и чтения нет', async () => {
   it.saveAiBot('inspector', { on: false });
   assert.equal(ins.inspectorOn(), false);
+  groupMsg('g-off-km', 'return', 1, '4202', 'Accepted #4202 Mileage 20400', 20400);
+  assert.deepEqual(ins.autoWriteMileage(NOW), [], 'выключен — пробег сам не пишет');
   groupMsg('w-off', 'return', 1, '4303', 'Accepted #4303\nBroken brake light');
   let called = 0;
   await ins.scanNotes(async () => { called += 1; return { result: { damage: false } }; }, NOW);
@@ -175,3 +179,49 @@ test('ИИ не получает телефоны и ники', () => {
   assert.ok(!/234 5678|0812345678|some_nick|Contact/.test(out), out);
   assert.match(out, /mirror is loose/);
 });
+
+test('странный пробег: большой рост из группы сам не пишется — «Записать всё равно»; меньше карточки — предупреждение', () => {
+  resetMarks();
+  const v5 = saveVehicle({ plate: '4505', type: 'scooter', brand: 'Honda', model: 'Scoopy', clientModel: 'Honda Scoopy', mileage: 8000 }, owner.email);
+  groupMsg('k-jump', 'issue', 2, '4505', 'Issued #4505 Mileage 80000', 80000);   // лишняя цифра
+  groupMsg('k-ok', 'return', 1, '4505', 'Accepted #4505 Mileage 8200', 8200);
+  const done = ins.autoWriteMileage(NOW);
+  assert.ok(done.some((d) => d.plate === '4505' && d.km === 8200), 'записал наибольший нестранный');
+  const warn = () => items('kmwarn');
+  const jump = warn().find((x) => x.vehicle.plate === '4505');
+  assert.deepEqual([jump.type, jump.src, jump.km, jump.card, jump.write], ['jump', 'wa', 80000, 8000, 80000]);
+  // В отчёте группы меньше, чем в карточке
+  const down = warn().find((x) => x.vehicle.plate === '4202' && x.src === 'wa' && x.km === 19000);
+  assert.deepEqual([down.type, down.card], ['down', 20000]);
+  // Операция с пробегом меньше карточки — предупреждение, в карточку не пишется
+  const opId = op({ kind: 'return', vehicleId: car.id, mileage: 18000 }, 1);
+  const opDown = warn().find((x) => x.key === `km:op:${opId}:${car.id}`);
+  assert.deepEqual([opDown.type, opDown.km, opDown.by], ['down', 18000, 'Manager']);
+  // «Записать всё равно»: менеджеру нельзя; механику — только число из списка
+  assert.throws(() => ins.writeMileage(manager, [{ vehicleId: v5.id, km: 80000 }]), (e) => e.status === 403);
+  assert.deepEqual(ins.writeMileage(mech, [{ vehicleId: v5.id, km: 99999 }]), []);
+  assert.deepEqual(ins.writeMileage(mech, [{ vehicleId: v5.id, km: 80000 }]).map((d) => d.km), [80000]);
+  assert.equal(getVehicle(v5.id).mileage, 80000);
+  assert.equal(warn().filter((x) => x.vehicle.plate === '4505').length, 0, 'записали сами — больше не предупреждает');
+});
+
+test('странный пробег: сотрудник внёс слишком большой рост — предупреждение; исправили в «Парке» — ушло', () => {
+  assert.ok(kmJumpOk(), 'правило роста');
+  updateVehicleStats(idle.id, { mileage: 19500 }, manager.email);
+  const w = items('kmwarn').find((x) => x.vehicle.plate === '4404');
+  assert.deepEqual([w.type, w.src, w.card, w.km], ['jump', 'log', 900, 19500]);
+  saveVehicle({ id: idle.id, plate: '4404', type: 'scooter', brand: 'Honda', model: 'PCX', clientModel: 'Honda PCX', mileage: 1950 }, owner.email);
+  assert.equal(items('kmwarn').filter((x) => x.vehicle.plate === '4404').length, 0);
+});
+
+/** Правило роста: км в день по типу × дни; без истории — в 3+ раза и больше 10 000 км */
+function kmJumpOk() {
+  const at = (d) => iso(NOW - d * DAY);
+  assert.equal(ins.kmJump('scooter', { km: 1000, at: at(2) }, 1500, at(0)), null);          // 500 за 2 дня — норма
+  assert.deepEqual(ins.kmJump('scooter', { km: 1000, at: at(2) }, 1700, at(0)), { days: 2 }); // 700 за 2 дня — много
+  assert.equal(ins.kmJump('car', { km: 1000, at: at(2) }, 2500, at(0)), null);
+  assert.equal(ins.kmJump('scooter', { km: 1000, at: null }, 9000, at(0)), null);
+  assert.deepEqual(ins.kmJump('scooter', { km: 5000, at: null }, 50000, at(0)), { days: null });
+  assert.equal(ins.kmJump('scooter', { km: null, at: null }, 50000, at(0)), null);
+  return true;
+}
