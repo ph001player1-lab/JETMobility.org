@@ -83,7 +83,7 @@ import { careOf, careIntervals, setCareIntervals, serviceBook, addServiceRecord,
 import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, directRequest, handoverRequest, handoverTeam, notesOf, WorkError } from './requestWork.js';
 import { directAll } from './requestDirect.js';
 import { botsOverview, botsChats, botsChat, botsChatSend, botsChatDelete, botsChatHold, botsSettings, botsRemindersRun, botsPhoto } from './botsPortal.js';
-import { chatForRequest } from './botChats.js';
+import { chatForRequest, needsReply } from './botChats.js';
 import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm } from './requestDeals.js';
 import { mergeCandidates, mergeRequests, MergeError } from './requestMerge.js';
 import { tasksRoute, tasksSave, tasksStage, tasksComment, tasksArchive, tasksDelete, tasksNotifyRoute } from './internalRequests.js';
@@ -744,6 +744,10 @@ async function assistantFixRoute(staff, req, res) {
   sendJson(res, 200, { ok: true, proposal: proposalView(row.id) });
 }
 
+const WAITING_MS = 48 * 3600000;
+/** Клиент ждёт ответа: последнее в переписке — его сообщение, и оно требует ответа */
+const waitingSince = (chat) => (chat && chat.last_who === 'client' && Date.parse(chat.last_client_at) > Date.now() - WAITING_MS && needsReply(chat) ? chat.last_client_at : null);
+
 async function requests(req, res) {
   const staff = await requireStaff(req);
   // Клиентские заявки — кому открыты «Заявки»; остальные видят во вкладке только свои внутренние (/tasks)
@@ -754,7 +758,7 @@ async function requests(req, res) {
   const contacts = can(staff, 'clients.view');
   const ctx = await dealContext();
   const directs = directAll();
-  const rows = db.listRecentRequests(100).map((r) => ({
+  const rows = db.listRecentRequests(100).map((r) => { const chat = chatForRequest(r); return {
     id: r.id,
     createdAt: r.created_at,
     channel: r.channel,
@@ -786,12 +790,14 @@ async function requests(req, res) {
     mine: r.taken_by_id === `portal:${staff.email}` || (Boolean(staff.name) && r.taken_by_name === staff.name),
     notes: notesOf(r.id),
     // Есть переписка с клиентом (WhatsApp / Telegram-бот) — её можно открыть и ответить из портала
-    hasChat: Boolean(chatForRequest(r)),
+    hasChat: Boolean(chat),
+    // Клиент написал и ждёт ответа (не «спасибо», не «Ответ не нужен», за последние 2 суток) — с какого времени
+    waitingSince: waitingSince(chat),
     // Менеджер ведёт клиента со своего номера (личный WhatsApp, Telegram, звонки) — кто и откуда
     direct: directs.get(r.id) || null,
     // Этап сделки (новая → в работе → бронь → подтверждена → в аренде → завершена / отказ) и что по ней сделано
     ...withDeal(r, ctx, staff)
-  }));
+  }; });
   // Убрать в архив или удалить тестовую — только админ; взять, «не могу», комментарий — всем, кому открыты заявки
   // team — кому можно передать заявку («🤝 Передать»): у кого открыты «Заявки», админ и владелец
   sendJson(res, 200, {

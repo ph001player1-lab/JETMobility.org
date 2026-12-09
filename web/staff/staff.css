@@ -3410,3 +3410,49 @@ body.gm-incity .as-dockbar { display: none; }
 .set-cat-names input { min-width: 0; }
 .set-cat-tail { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
 .set-cat-row.is-off .set-cat-names { opacity: .55; }
+
+/* ---------- Телефон: «Заявки» и «Сервис» как мини-CRM в «Игре» (экран уже 700 точек) ---------- */
+.mcrm { display: grid; gap: 0; min-width: 0; }
+.mcrm-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 2px 0 12px; }
+.mcrm-t { display: grid; justify-items: start; gap: 1px; min-width: 0; min-height: 56px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.mcrm-t b { font-size: 20px; line-height: 1.1; }
+.mcrm-t small { max-width: 100%; overflow: hidden; color: var(--muted); font-size: 11.5px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.mcrm-t.is-hot { background: var(--rent); border-color: var(--rent); color: #fff; }
+.mcrm-t.is-hot small { color: rgba(255, 255, 255, .85); }
+.mcrm-t.is-on { background: var(--text); border-color: var(--text); color: var(--bg); }
+.mcrm-t.is-on small { color: color-mix(in srgb, var(--bg) 80%, transparent); }
+.mcrm-t.is-zero b, .mcrm-t.is-zero small { color: color-mix(in srgb, var(--muted) 55%, transparent); }
+.mcrm-sec { min-width: 0; margin-bottom: 6px; }
+.mcrm-sec__h { display: flex; align-items: center; gap: 6px; margin: 10px 2px 6px; color: var(--muted); font-size: 13px; font-weight: 700; letter-spacing: .3px; text-transform: uppercase; }
+.mcrm-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--line); }
+.mcrm-sec--now .mcrm-dot { background: var(--rent); }
+.mcrm-sec--stuck .mcrm-dot { background: var(--reserve); }
+.mcrm-sec--tasks .mcrm-dot { background: var(--tickets); }
+.mcrm-sec--plan .mcrm-dot { background: var(--muted); }
+.mcrm-c { min-width: 0; margin-bottom: 7px; padding: 10px 11px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); cursor: pointer; }
+.mcrm-c--red { border-color: color-mix(in srgb, var(--rent) 45%, var(--line)); box-shadow: inset 3px 0 0 var(--rent); }
+.mcrm-c--amber { border-color: color-mix(in srgb, var(--reserve) 45%, var(--line)); box-shadow: inset 3px 0 0 var(--reserve); }
+.mcrm-c__top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.mcrm-c__who { flex: 0 1 auto; min-width: 3em; max-width: 50%; overflow: hidden; color: var(--muted); font-size: 13px; white-space: nowrap; text-overflow: ellipsis; }
+.mcrm-c__top .mcrm-m { margin-left: auto; max-width: 100%; }
+.mcrm-c__what { margin: 3px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+.mcrm-c__by { margin-top: 2px; font-size: 12.5px; overflow-wrap: anywhere; }
+.mcrm-c__btns { display: flex; gap: 6px; margin-top: 8px; }
+.mcrm-c__btns .btn { flex: 1 1 0; min-width: 0; justify-content: center; padding-left: 6px; padding-right: 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mcrm-m { flex: none; overflow: hidden; padding: 2px 7px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: 12px; font-weight: 700; white-space: nowrap; text-overflow: ellipsis; }
+.mcrm-m--bad { background: var(--rent-bg); color: var(--rent); }
+.mcrm-m--warn { background: var(--reserve-bg); color: var(--reserve); }
+.mcrm-pill { flex: none; padding: 1px 7px; font-size: 11px; }
+.mcrm-rows { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.mcrm-row { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 9px 11px; border-top: 1px solid var(--line); font-size: 14px; cursor: pointer; }
+.mcrm-row:first-child { border-top: 0; }
+.mcrm-row > b { flex: none; }
+.mcrm-row__what { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mcrm-row .mcrm-m { max-width: 38%; }
+.mcrm-tasks { display: grid; gap: 7px; }
+.mcrm-lh { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 10px; margin: 2px 2px 8px; }
+.mcrm-lh b { font-size: 16px; }
+.mcrm-lh small { color: var(--muted); }
+.mcrm-calm { margin: 4px 2px 10px; padding: 10px 12px; border-radius: 12px; background: var(--free-bg); color: var(--free); font-weight: 600; }
+.mcrm-empty { margin: 8px 2px; }
+.mcrm-c:focus-visible, .mcrm-row:focus-visible, .mcrm-t:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }

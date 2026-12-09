@@ -153,6 +153,12 @@
   function isPhone() {
     try { return window.matchMedia('(pointer: coarse)').matches && Math.min(window.screen.width, window.screen.height) < 600; } catch { return false; }
   }
+  /** Узкий экран (телефон, узкое окно): «Заявки» и «Сервис» — мини-CRM вместо доски со столбцами */
+  const NARROW = '(max-width: 699.98px)';
+  const isNarrow = () => { try { return window.matchMedia(NARROW).matches; } catch { return false; } };
+  try {
+    window.matchMedia(NARROW).addEventListener('change', () => { if (state.user && (state.tab === 'requests' || state.tab === 'service')) render(); });
+  } catch { /* старый браузер — вид поменяется при следующей отрисовке */ }
   function lockLandscape() {
     try { const p = window.screen.orientation && window.screen.orientation.lock && window.screen.orientation.lock('landscape'); if (p && p.catch) p.catch(() => {}); } catch { /* нельзя — подскажем повернуть */ }
   }
@@ -224,6 +230,8 @@
     // Заявки: список или доска по этапам; «мои» — только взятые мной
     // Заявки по умолчанию — доской (новый ключ: прежний выбор «списком» не мешает); выбор списка запоминается
     reqView: (() => { try { return localStorage.getItem('jr_req_view2') === 'list' ? 'list' : 'board'; } catch { return 'board'; } })(),
+    // На телефоне: «Важное» (мини-CRM) или «Список»
+    reqPhone: (() => { try { return localStorage.getItem('jr_req_view_phone') === 'list' ? 'list' : 'crm'; } catch { return 'crm'; } })(),
     reqMine: false,
     expanded: new Set(),
     loginEmail: '',
@@ -2827,8 +2835,15 @@
 
   function renderRequests() {
     const archivedCount = state.requests.filter((r) => r.archived).length + (state.tasks || []).filter((x) => x.archived).length;
-    const board = state.reqView === 'board';
-    const views = ['list', 'board'].map((v) => `<button type="button" class="chip" data-rq-view="${v}" aria-pressed="${state.reqView === v}">${v === 'list' ? '☰' : '▦'} ${esc(t(`rq.${v}`))}</button>`).join('');
+    // Клиентские и внутренние (от коллег) — вместе; у кого нет доступа к клиентским — только свои внутренние
+    const client = can('requests.view') || can('overview.view');
+    // Телефон (экран уже 700 точек): без доски — «Важное» (мини-CRM как в «Игре») или «Список»
+    const phone = isNarrow();
+    const crmPhone = phone && client && state.reqPhone !== 'list';
+    const board = !phone && state.reqView === 'board';
+    const views = phone
+      ? (client ? ['crm', 'list'].map((v) => `<button type="button" class="chip" data-rq-phone="${v}" aria-pressed="${crmPhone === (v === 'crm')}">${v === 'crm' ? '⚡' : '☰'} ${esc(t(v === 'crm' ? 'rq.important' : 'rq.list'))}</button>`).join('') : '')
+      : ['list', 'board'].map((v) => `<button type="button" class="chip" data-rq-view="${v}" aria-pressed="${state.reqView === v}">${v === 'list' ? '☰' : '▦'} ${esc(t(`rq.${v}`))}</button>`).join('');
     const mine = `<button type="button" class="chip" data-rq-mine aria-pressed="${state.reqMine}">👤 ${esc(t('rq.mine'))}</button>`;
     const filters = board ? '' : ['all', 'new', 'taken', ...(archivedCount ? ['archive'] : [])].map((id) =>
       `<button type="button" class="chip" data-req="${id}" aria-pressed="${state.reqFilter === id}">${esc(t(`req.${id}`))}${id === 'new' && newRequestsCount() ? ` · ${newRequestsCount()}` : id === 'archive' ? ` · ${archivedCount}` : ''}</button>`).join('');
@@ -2838,11 +2853,14 @@
       : !r.archived && (board || state.reqFilter === 'all' || r.status === state.reqFilter)));
 
     const flash = state.reqFlash ? `<p class="md-status is-ok" role="status">${esc(state.reqFlash)}</p>` : '';
-    // Клиентские и внутренние (от коллег) — вместе; у кого нет доступа к клиентским — только свои внутренние
-    const client = can('requests.view') || can('overview.view');
     const type = client ? state.reqType || 'all' : 'internal';
     const types = client ? ['all', 'client', 'internal'].map((x) => `<button type="button" class="chip" data-rq-type="${x}" aria-pressed="${type === x}">${esc(t(`rt.type.${x}`))}</button>`).join('') : '';
     const newTask = `<button type="button" class="btn btn--small btn--primary rt-new" data-rt-new>＋ ${esc(t('rt.new'))}</button>`;
+    if (crmPhone) {
+      return `<div class="chips rq-bar">${views}${mine}</div>${newTask}${flash}
+        ${state.reqMsg ? `<p class="md-status is-error" role="status">${esc(state.reqMsg)}</p>` : ''}
+        ${reqcrm.phone(state.requests.filter((r) => !r.archived), (state.tasks || []).filter((x) => !x.archived), { canWork: state.canWorkRequests, mine: state.reqMine })}`;
+    }
     const shown = type === 'internal' ? [] : list;
     const archiveView = state.reqFilter === 'archive' && !board;
     const statusOk = (x) => (state.reqFilter === 'new' ? x.stage === 'new' : state.reqFilter === 'taken' ? x.stage === 'work' : true);
@@ -3938,6 +3956,13 @@
       if (rqView) {
         state.reqView = rqView.dataset.rqView === 'board' ? 'board' : 'list';
         try { localStorage.setItem('jr_req_view2', state.reqView); } catch { /* хранилище недоступно */ }
+        return render();
+      }
+      const rqPhone = event.target.closest('[data-rq-phone]');
+      if (rqPhone) {
+        state.reqPhone = rqPhone.dataset.rqPhone === 'list' ? 'list' : 'crm';
+        reqcrm.setTile(null);
+        try { localStorage.setItem('jr_req_view_phone', state.reqPhone); } catch { /* хранилище недоступно */ }
         return render();
       }
       if (event.target.closest('[data-rq-mine]')) { state.reqMine = !state.reqMine; return render(); }

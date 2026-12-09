@@ -18,7 +18,7 @@
 
   function create(ctx) {
     const { api, t, esc } = ctx;
-    const st = { mode: null, id: null, stage: null, preview: null, options: null, msg: null, busy: false, drag: null, showOld: false };
+    const st = { mode: null, id: null, stage: null, preview: null, options: null, msg: null, busy: false, drag: null, showOld: false, tile: null };
     const reqById = (id) => ctx.requests().find((r) => r.id === Number(id)) || null;
     const dm = (iso) => (iso ? ctx.shortDate(iso) : '—');
     const stageName = (s) => t(`rq.stage.${s}`);
@@ -107,6 +107,155 @@
       }).join('');
       return `<p class="muted rqb__hint">${esc(t('rq.boardHint'))}${hidden ? ` <button type="button" class="link" data-rq-old>${esc(t('rq.showOld', { n: hidden }))}</button>` : ''}</p>
         <div class="rqb" data-rq-board>${cols}</div>`;
+    }
+
+    /* ------------------------------- Телефон: мини-CRM как в «Игре» (экран уже 700 точек) */
+
+    const DAY_MS = 86400000;
+    const bkkDay = (ms) => new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
+    const dayOf = (iso) => (!iso ? '' : String(iso).length <= 10 ? String(iso) : bkkDay(Date.parse(iso)));
+    const ms = (iso) => Date.parse(iso) || 0;
+    const agoText = (since) => {
+      const min = Math.max(0, Math.floor((Date.now() - since) / 60000));
+      return min >= 2 * 1440 ? t('rq.days', { n: Math.floor(min / 1440) }) : min >= 60 ? t('rq.hours', { n: Math.floor(min / 60) }) : t('rq.minutes', { n: min });
+    };
+    /** Последнее движение по заявке: этап, «взял», комментарий или действие */
+    const lastMove = (r) => Math.max(ms(r.deal?.stageAt), ms(r.takenAt), ms(r.createdAt), ...(r.notes || []).map((n) => ms(n.at)));
+    const issueFrom = (r) => r.deal?.booking?.from || r.dateFrom || '';
+    const returnAt = (r) => r.deal?.issue?.to || r.deal?.booking?.to || r.dateTo || '';
+    /** Возврат просрочен: время указано — через 30 минут после него; только день — со следующего дня */
+    const returnLate = (r) => { const end = returnAt(r); return Boolean(end) && (String(end).length > 10 ? ms(end) + 30 * 60000 < Date.now() : end < bkkDay(Date.now())); };
+    const OPEN_STAGES = ['new', 'work', 'booked', 'confirmed', 'rent'];
+    const TILES = [...STAGES, 'all'];
+
+    /** Горит / зависла / по плану — правила как в «Игре» */
+    function heat(r) {
+      if (!OPEN_STAGES.includes(r.stage)) return 'closed';
+      if (r.stage === 'new' || r.waitingSince) return 'now';
+      const today = bkkDay(Date.now());
+      if (r.stage === 'work' && Date.now() - lastMove(r) > DAY_MS) return 'stuck';
+      if ((r.stage === 'booked' || r.stage === 'confirmed') && issueFrom(r) && dayOf(issueFrom(r)) < today) return 'stuck';
+      if (r.stage === 'rent' && returnLate(r)) return 'stuck';
+      return 'plan';
+    }
+
+    /** Метка справа: сколько ждёт, сколько без движения, когда выдача или возврат */
+    function mark(r) {
+      const tag = (cls, text) => `<span class="mcrm-m${cls ? ` mcrm-m--${cls}` : ''}">${esc(text)}</span>`;
+      const today = bkkDay(Date.now());
+      if (r.stage === 'new') return tag(Date.now() - ms(r.createdAt) >= 10 * 60000 ? 'bad' : '', t('rq.m.waits', { time: agoText(ms(r.createdAt)) }));
+      if (r.waitingSince && OPEN_STAGES.includes(r.stage)) return tag('bad', t('rq.m.wrote', { time: agoText(ms(r.waitingSince)) }));
+      if (r.stage === 'work') return tag(Date.now() - lastMove(r) > DAY_MS ? 'bad' : '', t('rq.m.idle', { time: agoText(lastMove(r)) }));
+      if (r.stage === 'booked' || r.stage === 'confirmed') {
+        const d = dayOf(issueFrom(r));
+        if (!d) return '';
+        return d < today ? tag('bad', t('rq.m.issueWas', { day: dm(d) })) : d === today ? tag('warn', t('rq.m.issueToday')) : tag('', t('rq.m.issueOn', { day: dm(d) }));
+      }
+      if (r.stage === 'rent') {
+        const d = dayOf(returnAt(r));
+        if (!d) return '';
+        return returnLate(r) ? tag('bad', t('rq.m.returnLate')) : d === today ? tag('warn', t('rq.m.returnToday')) : tag('', t('rq.m.until', { day: dm(d) }));
+      }
+      if (r.stage === 'lost' && r.deal?.lost) return tag('', `✖ ${t(`rq.lost.${r.deal.lost.reason}`)}`);
+      if (r.stage === 'done') return tag('', dm(dayOf(r.deal?.stageAt)));
+      return '';
+    }
+
+    /** 2–3 кнопки на карточке — те же действия, что в заявке (с теми же подтверждениями) */
+    function quick(r, canWork) {
+      const a = r.actions || {};
+      const out = [];
+      const btn = (attr, text, primary = false) => `<button type="button" class="btn btn--small${primary ? ' btn--primary' : ''}" ${attr}>${esc(text)}</button>`;
+      const chat = (primary = false) => (r.hasChat ? btn(`data-req-chat="${r.id}"`, `💬 ${t(r.waitingSince ? 'rq.m.answer' : 'req.chat')}`, primary) : '');
+      const model = String(r.model || '').replace(/\s*\(.*$/, '').trim();
+      if (r.stage === 'new') {
+        if (canWork && r.status === 'new') out.push(btn(`data-req-take="${r.id}"`, `✋ ${t('rq.q.take')}`, true));
+        out.push(chat(!(canWork && r.status === 'new')));
+      } else if (r.stage === 'work') {
+        out.push(chat(Boolean(r.waitingSince)));
+        if (a.book) out.push(btn(model && r.dateFrom ? `data-rq-book="${r.id}"` : `data-rq-book-other="${r.id}"`, `🚗 ${t('rq.q.book')}`, !r.waitingSince));
+        if (a.lose) out.push(btn(`data-rq-lose="${r.id}"`, `✖ ${t('rq.lose')}`));
+      } else if (r.stage === 'booked' || r.stage === 'confirmed') {
+        if (r.waitingSince) out.push(chat(true));
+        if (a.issue) out.push(btn(`data-rq-issue="${r.id}"`, `🔑 ${t('rq.q.issue')}`, !r.waitingSince));
+        if (a.confirm && !r.deal?.confirmed) out.push(btn(`data-rq-confirm="${r.id}"`, `✅ ${t('rq.q.confirm')}`));
+        if (a.lose) out.push(btn(`data-rq-lose="${r.id}"`, `✖ ${t('rq.lose')}`));
+        if (!r.waitingSince && out.length < 3) out.push(chat());
+      } else if (r.stage === 'rent') {
+        out.push(chat(Boolean(r.waitingSince)));
+      } else if (r.stage === 'lost' && a.reopen) {
+        out.push(btn(`data-rq-reopen="${r.id}"`, `↩ ${t('rq.reopen')}`));
+      }
+      const list = out.filter(Boolean).slice(0, 3);
+      return list.length ? `<div class="mcrm-c__btns">${list.join('')}</div>` : '';
+    }
+
+    const whatOf = (r) => (r.kind === 'question' ? `💬 ${t('req.questionLine')}` : [r.deal?.booking?.vehicle || String(r.model || '').replace(/\s*\(.*$/, ''), r.dateFrom ? `${dm(r.deal?.booking?.from || r.dateFrom)}–${dm(r.deal?.booking?.to || r.dateTo)}` : ''].filter(Boolean).join(' · '));
+    const smallPill = (r) => `<span class="pill rq-pill rq-pill--${r.stage} mcrm-pill">${esc(stageName(r.stage))}</span>`;
+
+    function phoneCard(r, canWork, withStage) {
+      const h = heat(r);
+      const what = whatOf(r);
+      return `<article class="mcrm-c${h === 'now' ? ' mcrm-c--red' : h === 'stuck' ? ' mcrm-c--amber' : ''}" data-rq-card="${r.id}" tabindex="0">
+          <div class="mcrm-c__top"><b>#${r.id}</b> <span>${CH[r.channel] || ''}</span><span class="mcrm-c__who">${esc(r.clientName || '—')}</span>${withStage ? smallPill(r) : ''}${mark(r)}</div>
+          ${what ? `<div class="mcrm-c__what">${esc(what)}${r.deal?.booking?.prepaid ? ` · <span class="muted">${esc(t('rq.prepaid', { sum: ctx.money(r.deal.booking.prepaid) }))}</span>` : ''}</div>` : ''}
+          ${r.takenBy ? `<div class="mcrm-c__by muted">👤 ${esc(r.takenBy)}${r.direct ? ' · 📱' : ''}</div>` : ''}
+          ${quick(r, canWork)}
+        </article>`;
+    }
+
+    function phoneRow(r) {
+      const what = whatOf(r);
+      return `<div class="mcrm-row" data-rq-card="${r.id}" tabindex="0"><b>#${r.id}</b><span class="mcrm-row__what">${esc(what || r.clientName || '—')}</span>${smallPill(r)}${mark(r)}</div>`;
+    }
+
+    /** Порядок внутри этапа: новые — кто дольше ждёт; в работе — дольше без движения; бронь — ближайшая выдача; аренда — ближайший возврат */
+    function phoneSort(a, b) {
+      if (a.stage !== b.stage) return STAGES.indexOf(a.stage) - STAGES.indexOf(b.stage);
+      if (a.stage === 'new') return ms(a.createdAt) - ms(b.createdAt);
+      if (a.stage === 'work') return lastMove(a) - lastMove(b);
+      if (a.stage === 'booked' || a.stage === 'confirmed') return String(issueFrom(a) || '9').localeCompare(String(issueFrom(b) || '9'));
+      if (a.stage === 'rent') return String(returnAt(a) || '9').localeCompare(String(returnAt(b) || '9'));
+      return ms(b.deal?.stageAt) - ms(a.deal?.stageAt);
+    }
+    /** Кто ждёт ответа дольше — выше: новая — с создания, остальные — с сообщения клиента */
+    const nowSince = (r) => (r.stage === 'new' ? ms(r.createdAt) : ms(r.waitingSince));
+
+    /**
+     * Телефонный вид: плитки этапов, ниже «Важное» (горит → зависли → по плану) или заявки одного этапа.
+     * list — клиентские заявки без архива; tasks — внутренние; opts: { canWork, mine }
+     */
+    function phone(list, tasks, opts = {}) {
+      const mine = Boolean(opts.mine);
+      const pool = list.filter((r) => (!mine || r.mine || r.stage === 'new') && (OPEN_STAGES.includes(r.stage) || Date.now() - ms(r.deal?.stageAt || r.createdAt) <= OLD_MS));
+      const counts = { all: pool.length };
+      pool.forEach((r) => { counts[r.stage] = (counts[r.stage] || 0) + 1; });
+      const tile = TILES.includes(st.tile) ? st.tile : null;
+      const tiles = TILES.map((k) => {
+        const n = counts[k] || 0;
+        const cls = k === tile ? ' is-on' : k === 'new' && n ? ' is-hot' : !n ? ' is-zero' : '';
+        return `<button type="button" class="mcrm-t${cls}" data-rq-tile="${k}" aria-pressed="${k === tile}"><b>${n}</b><small>${esc(t(`rq.tile.${k}`))}</small></button>`;
+      }).join('');
+      const canWork = Boolean(opts.canWork);
+      let body;
+      if (tile) {
+        const items = pool.filter((r) => tile === 'all' || r.stage === tile).sort(phoneSort);
+        body = `<div class="mcrm-lh"><b>${esc(t(`rq.tile.${tile}`))} · ${items.length}</b><small>${esc(t(`rq.sort.${tile}`))}</small></div>
+          ${items.map((r) => phoneCard(r, canWork, tile === 'all')).join('') || `<p class="muted mcrm-empty">${esc(t('rq.tileEmpty'))}</p>`}`;
+      } else {
+        const now = pool.filter((r) => heat(r) === 'now').sort((a, b) => nowSince(a) - nowSince(b));
+        const stuck = pool.filter((r) => heat(r) === 'stuck').sort(phoneSort);
+        const plan = pool.filter((r) => heat(r) === 'plan').sort(phoneSort);
+        const own = (tasks || []).filter((x) => (x.stage === 'new' || x.stage === 'work') && (!mine || x.mine))
+          .sort((a, b) => Number(overdue(b)) - Number(overdue(a)) || (a.due || '9').localeCompare(b.due || '9'));
+        const sec = (cls, title, n, html) => `<section class="mcrm-sec mcrm-sec--${cls}"><h3 class="mcrm-sec__h"><span class="mcrm-dot"></span>${esc(title)} · ${n}</h3>${html}</section>`;
+        body = `${now.length ? sec('now', t('rq.sec.now'), now.length, now.map((r) => phoneCard(r, canWork, true)).join('')) : ''}
+          ${stuck.length ? sec('stuck', t('rq.sec.stuck'), stuck.length, stuck.map((r) => phoneCard(r, canWork, true)).join('')) : ''}
+          ${!now.length && !stuck.length ? `<p class="mcrm-calm">✅ ${esc(t('rq.calm'))}</p>` : ''}
+          ${own.length ? sec('tasks', t('rq.sec.tasks'), own.length, `<div class="mcrm-tasks">${own.map(taskMini).join('')}</div>`) : ''}
+          ${plan.length ? sec('plan', t('rq.sec.plan'), plan.length, `<div class="mcrm-rows">${plan.map(phoneRow).join('')}</div>`) : ''}`;
+      }
+      return `<div class="mcrm"><div class="mcrm-tiles">${tiles}</div>${body}</div>`;
     }
 
     /* ------------------------------------------------------- Окна */
@@ -482,6 +631,8 @@
       if (pick('[data-rq-move-do]')) { setStage(st.id, st.stage, st.reopen ? { reopen: true } : {}); return true; }
       if ((b = pick('[data-rq-contract]'))) { if (dialogEl().open) dialogEl().close(); ctx.openContract(Number(b.dataset.rqContract)); return true; }
       if (pick('[data-rq-old]')) { st.showOld = true; ctx.rerender(); return true; }
+      // Телефон: плитка этапа — заявки этапа; та же плитка ещё раз — обратно к «Важному»
+      if ((b = pick('[data-rq-tile]'))) { st.tile = st.tile === b.dataset.rqTile ? null : b.dataset.rqTile; ctx.rerender(); return true; }
       return false;
     }
 
@@ -552,7 +703,7 @@
       if (form) setTimeout(() => form.focus(), 50);
     }
 
-    return { stagePill, cardBlock, board, taskCard, onClick, onSubmit, afterRender, openCard: (id) => openMode('card', id), newTask, overdue };
+    return { stagePill, cardBlock, board, phone, setTile: (k) => { st.tile = k || null; }, taskCard, onClick, onSubmit, afterRender, openCard: (id) => openMode('card', id), newTask, overdue };
   }
 
   window.STAFF_REQCRM = { create };
