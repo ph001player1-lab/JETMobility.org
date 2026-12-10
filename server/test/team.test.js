@@ -62,7 +62,10 @@ test('список: люди по отделам, ИИ и скрипт, моде
   assert.equal(person(view, anna.id).dept, 'sales');
   assert.equal(person(view, boris.id).dept, 'log');
   assert.equal(person(view, adminRow.id).dept, 'top');
-  assert.equal(view.people.find((p) => p.name === 'Test Agent').dept, 'outside');
+  // Внештатные агенты — у Маркетолога (отдельным списком «внештатные»)
+  assert.equal(view.people.find((p) => p.name === 'Test Agent').dept, 'mkt');
+  assert.equal(view.people.find((p) => p.name === 'Test Agent').outside, true);
+  assert.equal(person(view, anna.id).outside, false);
   assert.equal(person(view, anna.id).status, 'active');
   assert.deepEqual(view.depts.map((d) => d.id), ['mkt', 'sales', 'fin', 'hr', 'svc', 'log']);
   // Opus — только у Продажника; Haiku — у Инспектора и Диспетчера; остальные — Sonnet

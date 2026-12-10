@@ -309,6 +309,7 @@
       return `<section class="card cn-agent tm-dept--${esc(x.dept)}${open ? ' is-open' : ''}">
           <div class="cn-agent__top">${agent ? ctx.face(agent) : ''}<div><h3>${esc(agentName(x.dept))}</h3><div class="muted jr-small">${ctx.deptIcon(x.dept)} ${esc(ctx.deptName(x.dept))}</div></div>${ctx.modelBadge(x.model, true)}</div>
           <dl class="tm-mgrid cn-nums">${nums}</dl>
+          ${ctx.goals ? ctx.goals(x.goals) : ''}
           ${problems}
           ${state}
           <div class="cn-btns">

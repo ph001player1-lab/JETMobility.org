@@ -26,6 +26,8 @@ import { guardSettings, saveGuardSettings } from './botGuard.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { bangkokDay, BANGKOK_MS } from './util.js';
 import { teamRules, saveTeamRules } from './teamRules.js';
+import { jobView, jobVersion, saveJob, restoreJob } from './teamJobs.js';
+import { goalsView, saveGoals } from './teamGoals.js';
 
 /** Отделы (названия — в портале, i18n tm.dept.*) */
 export const DEPTS = [
@@ -34,9 +36,11 @@ export const DEPTS = [
 ];
 const DEPT_IDS = DEPTS.map((d) => d.id);
 
-// Отдел человека по роли: руководство — над отделами, агенты и инвесторы — вне штата
-const ROLE_DEPT = { manager: 'sales', finance: 'fin', service: 'svc', courier: 'log', admin: 'top', owner: 'top', agent: 'outside', investor: 'outside' };
+// Отдел человека по роли: руководство — над отделами, инвесторы — вне штата. Агенты (внештатные
+// люди с кабинетом) — под Маркетологом: он смотрит, кто заходит в кабинет и сколько клиентов привёл
+const ROLE_DEPT = { manager: 'sales', finance: 'fin', service: 'svc', courier: 'log', admin: 'top', owner: 'top', agent: 'mkt', investor: 'outside' };
 export const deptOfRole = (roleId) => ROLE_DEPT[roleId] || 'none';
+const OUTSIDE_ROLES = ['agent', 'investor'];
 
 const SONNET = 'claude-sonnet-5-5';
 const OPUS = 'claude-opus-5-5';
@@ -166,7 +170,7 @@ function peopleView(me) {
   const list = allStaff().map((s) => ({
     id: s.id, kind: 'person', name: s.name, roleId: s.roleId,
     roleName: s.roleId === ADMIN_ROLE ? null : getRole(s.roleId)?.name || s.roleId,
-    dept: deptOfRole(s.roleId), status: s.workStatus, connected: s.connected, telegram: Boolean(s.telegramId),
+    dept: deptOfRole(s.roleId), outside: OUTSIDE_ROLES.includes(s.roleId), status: s.workStatus, connected: s.connected, telegram: Boolean(s.telegramId),
     avatar: s.avatar, me: Boolean(self && s.email === self)
   }));
   // Главные админы (из настроек сервера) в «Доступах» не записаны: имени нет — показываем почту
@@ -297,6 +301,47 @@ export async function teamAiRoute(staff, req, res) {
   const body = await readJson(req);
   saveTeamAi({ id: body.id, model: body.model, depth: body.depth, budgetUsd: body.budgetUsd, steps: body.steps });
   sendJson(res, 200, teamView(staff));
+}
+
+/* --------------------------------------- Должностная инструкция и цели */
+
+const aiId = (v) => { const def = aiDef(String(v || '')); if (!def || def.kind !== 'ai') throw new HttpError(400, 'unknown_staff'); return def.id; };
+
+/** GET /api/staff/team/job?id= — инструкция (агент) или дополнения (бот) с историей версий */
+export async function teamJobRoute(staff, req, res, url) {
+  need(staff);
+  sendJson(res, 200, { id: aiId(url.searchParams.get('id')), job: jobView(aiId(url.searchParams.get('id'))) });
+}
+
+/** GET /api/staff/team/job/version?id=&v= — текст прошлой версии */
+export async function teamJobVersionRoute(staff, req, res, url) {
+  need(staff);
+  sendJson(res, 200, jobVersion(aiId(url.searchParams.get('id')), url.searchParams.get('v')));
+}
+
+/** POST /api/staff/team/job { id, text } — записать; { id, restore } — вернуть прошлую версию */
+export async function teamJobSaveRoute(staff, req, res) {
+  need(staff);
+  const body = await readJson(req, 64 * 1024);
+  const id = aiId(body.id);
+  const job = body.restore ? restoreJob(id, body.restore, staff) : saveJob(id, body.text, staff);
+  sendJson(res, 200, { id, job });
+}
+
+/** GET /api/staff/team/goals?id=head_mkt&month=YYYY-MM — цели агента, факт и прогноз */
+export async function teamGoalsRoute(staff, req, res, url) {
+  need(staff);
+  const id = aiId(url.searchParams.get('id'));
+  sendJson(res, 200, { id, ...(await goalsView(id, String(url.searchParams.get('month') || ''))) });
+}
+
+/** POST /api/staff/team/goals { id, month, goals: [{ metric, plan }] } */
+export async function teamGoalsSaveRoute(staff, req, res) {
+  need(staff);
+  const body = await readJson(req, 16 * 1024);
+  const id = aiId(body.id);
+  saveGoals(id, String(body.month || ''), body.goals, staff);
+  sendJson(res, 200, { id, ...(await goalsView(id, String(body.month || ''))) });
 }
 
 export { DEPT_IDS };

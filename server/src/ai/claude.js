@@ -6,6 +6,7 @@
 
 import Anthropic from '@anthropic-ai/sdk';
 import { aiAllowed, recordAiUsage, aiBotKey, aiBotModel, aiBotOf, aiBotSettings } from '../itSettings.js';
+import { withAdditions } from '../teamJobs.js';
 import { timed } from '../metrics.js';
 
 export class AiError extends Error {
@@ -99,7 +100,8 @@ async function askOnce({ system, content, schema, purpose, staff, model: wanted 
   const params = {
     model,
     max_tokens: 16000,
-    system,
+    // «Дополнения от админа» к инструкции бота («Персонал» → карточка бота) — только в его задачах
+    system: withAdditions(system, bot, purpose),
     output_config: { effort, format: { type: 'json_schema', schema } },
     messages: [{ role: 'user', content }]
   };

@@ -4020,6 +4020,8 @@
       const goto = event.target.closest('[data-goto]');
       if (goto) {
         state.reqFilter = 'new';
+        // Сразу в нужный раздел «Настроек» (например, «📚 База знаний» из карточки Консультанта)
+        if (goto.dataset.gotoSet) settings.show(goto.dataset.gotoSet);
         return setTab(goto.dataset.goto);
       }
       const chip = event.target.closest('[data-filter]');

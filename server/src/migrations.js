@@ -1686,6 +1686,37 @@ function councilAgents(db) {
   }
 }
 
+/**
+ * Миграция 34: должностные инструкции и цели ИИ-сотрудников («🪪 Персонал»).
+ *   - team_job_versions: у ИИ-агента — его инструкция целиком (главный промпт), у ИИ-бота — «дополнения
+ *     от админа» к основе, записанной в программе. Каждая правка — новая строка: видно историю, прошлую
+ *     версию можно вернуть (она снова записывается как новая).
+ *   - agent_goals: цели ИИ-агента на месяц — показатель из списка, который портал считает сам, и план.
+ */
+function teamJobsGoals(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS team_job_versions (
+      id       INTEGER PRIMARY KEY AUTOINCREMENT,
+      staff_id TEXT NOT NULL,
+      text     TEXT NOT NULL,
+      at       TEXT NOT NULL,
+      by       TEXT
+    );
+    CREATE INDEX IF NOT EXISTS team_job_versions_who ON team_job_versions (staff_id, id);
+
+    CREATE TABLE IF NOT EXISTS agent_goals (
+      agent  TEXT NOT NULL,
+      month  TEXT NOT NULL,
+      metric TEXT NOT NULL,
+      plan   REAL NOT NULL,
+      pos    INTEGER NOT NULL DEFAULT 0,
+      at     TEXT NOT NULL,
+      by     TEXT,
+      PRIMARY KEY (agent, month, metric)
+    ) WITHOUT ROWID;
+  `);
+}
+
 /** Миграция 24: где живёт клиент — отель или адрес (поле формы брони на сайте), видно в карточке заявки */
 function requestStay(db) {
   addColumns(db, 'requests', [['client_stay', 'TEXT']]);
@@ -1724,7 +1755,8 @@ export const MIGRATIONS = [
   { version: 30, name: 'Счетовод ④: свой ИИ-бот для денег, фото чеков и переводов', up: ledgerBot },
   { version: 31, name: 'Инспектор ⑤: список механику — налог, страховка, пробег, повреждения', up: inspectorBot },
   { version: 32, name: 'Диспетчер ⑥: отчёт по курьерам во вкладке «Логистика»', up: dispatcherBot },
-  { version: 33, name: '«Совет ИИ-агентов»: шесть агентов отделов, разговоры с ними', up: councilAgents }
+  { version: 33, name: '«Совет ИИ-агентов»: шесть агентов отделов, разговоры с ними', up: councilAgents },
+  { version: 34, name: 'Должностные инструкции и цели ИИ-сотрудников', up: teamJobsGoals }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

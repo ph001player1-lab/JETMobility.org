@@ -123,7 +123,7 @@ import { payCategoriesRoute, payCategoriesSaveRoute } from './payCategories.js';
 import { settingsRoute, settingsService, settingsServiceDelete, settingsPaid, settingsPaymentDelete, settingsAi, settingsAiBot, settingsDomainsCheck, settingsCheckout } from './itSettings.js';
 import { checkAiSchemas } from './aiCheck.js';
 import { dialogsRoute, dialogChatRoute, dialogsAnalyzeRoute } from './dialogs.js';
-import { teamRoute, teamStatusRoute, teamAiRoute, teamRulesRoute } from './team.js';
+import { teamRoute, teamStatusRoute, teamAiRoute, teamRulesRoute, teamJobRoute, teamJobVersionRoute, teamJobSaveRoute, teamGoalsRoute, teamGoalsSaveRoute } from './team.js';
 import { logisticsRoute } from './logistics.js';
 import { teamJournalRoute } from './teamJournal.js';
 import { teamMetricsRoute, teamMetricsUnitRoute } from './teamMetrics.js';
@@ -1638,6 +1638,11 @@ const ROUTES = {
   'POST /api/staff/team/status': signedIn(teamStatusRoute),
   'POST /api/staff/team/ai': signedIn(teamAiRoute),
   'POST /api/staff/team/rules': signedIn(teamRulesRoute),
+  'GET /api/staff/team/job': signedIn(teamJobRoute),
+  'GET /api/staff/team/job/version': signedIn(teamJobVersionRoute),
+  'POST /api/staff/team/job': signedIn(teamJobSaveRoute),
+  'GET /api/staff/team/goals': signedIn(teamGoalsRoute),
+  'POST /api/staff/team/goals': signedIn(teamGoalsSaveRoute),
   // «🚚 Логистика» — отчёт Диспетчера ⑥ по курьерам (владелец и админ)
   'GET /api/staff/logistics': signedIn(logisticsRoute),
   'GET /api/staff/team/journal': signedIn(teamJournalRoute),

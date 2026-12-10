@@ -62,7 +62,7 @@
       if (st.pendingOpen) {
         const x = find(st.pendingOpen);
         st.pendingOpen = null;
-        if (x && x.status !== 'vacant') { loadRecent(actorOf(x)); if (ctx.panels) ctx.panels.prepare(x); }
+        if (x && x.status !== 'vacant') { loadRecent(actorOf(x)); if (ctx.panels) ctx.panels.prepare(x); job?.prepare(x); }
         if (x) requestAnimationFrame(() => document.querySelector('[data-tm-card]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
       }
       ctx.rerender();
@@ -194,9 +194,13 @@
       return `<span class="tm-face tm-face--${esc(x.kind === 'script' ? 'script' : x.tier)} tm-dept--${esc(x.dept)}" aria-hidden="true">${TYPE_ICON[typeOf(x)]}</span>`;
     };
 
+    // «📋 Должностная инструкция» и «🎯 Цели» в карточке ИИ-сотрудника — свой модуль (teamjob.js)
+    const job = window.STAFF_TEAMJOB ? window.STAFF_TEAMJOB.create({ api, t, esc, locale: ctx.locale, rerender: () => ctx.rerender() }) : null;
+
     // «🏛 Совет ИИ-агентов» — свой модуль (council.js)
     const council = window.STAFF_COUNCIL ? window.STAFF_COUNCIL.create({
       api, t, esc, face, nameOf, modelBadge, deptName, deptIcon,
+      goals: (summary) => (job ? job.compact(summary) : ''),
       agentOf: (dept) => st.data?.ai.find((x) => x.tier === 'head' && x.dept === dept) || null,
       locale: ctx.locale,
       rerender: () => ctx.rerender()
@@ -219,12 +223,14 @@
         const people = st.data.people.filter((p) => p.status === 'active').length;
         const agents = st.data.ai.filter((x) => typeOf(x) === 'agent' && x.status === 'active').length;
         const bots = st.data.ai.filter((x) => typeOf(x) === 'bot' && x.status === 'active').length;
+        const scripts = st.data.ai.filter((x) => x.kind === 'script' && x.status === 'active').length;
         const vacant = st.data.ai.filter((x) => x.status === 'vacant').length;
         const spent = st.data.ai.reduce((sum, x) => sum + (x.month?.usd || 0), 0);
         stats = `<ul class="tm-stats">
           <li><b>${people}</b><span>👤 ${esc(t('tm.st.people'))}</span></li>
           <li><b>${agents}</b><span>🧠 ${esc(t('tm.st.agents'))}</span></li>
           <li><b>${bots}</b><span>🤖 ${esc(t('tm.st.bots'))}</span></li>
+          <li><b>${scripts}</b><span>⚙ ${esc(t('tm.st.scripts'))}</span></li>
           ${vacant ? `<li><b>${vacant}</b><span>＋ ${esc(t('tm.st.vacant'))}</span></li>` : ''}
           <li><b>${esc(usd(spent))}</b><span>${esc(t('tm.st.spent'))}</span></li>
         </ul>`;
@@ -249,14 +255,17 @@
       const direct = d.ai.filter((x) => x.kind === 'script' && x.dept === 'top');
       const depts = d.depts.map((dep) => {
         const head = d.ai.find((x) => x.tier === 'head' && x.dept === dep.id);
-        const people = d.people.filter((p) => p.dept === dep.id);
+        const people = d.people.filter((p) => p.dept === dep.id && !p.outside);
+        // Внештатные (агенты с кабинетом — под Маркетологом)
+        const outside = d.people.filter((p) => p.dept === dep.id && p.outside);
         const bots = d.ai.filter((x) => x.tier !== 'head' && x.dept === dep.id);
         return `<section class="card tm-dept tm-dept--${esc(dep.id)}">
           <h3>${dep.icon} ${esc(deptName(dep.id))}</h3>
           <div class="tm-dept__head">${head ? member(head) : ''}</div>
           ${people.length ? `<div class="mk-label">👤 ${esc(t('tm.people'))}</div><div class="tm-ms">${people.map((p) => member(p)).join('')}</div>` : ''}
           ${bots.length ? `<div class="mk-label">${esc(t('tm.bots'))}</div><div class="tm-ms">${bots.map((x) => member(x)).join('')}</div>` : ''}
-          ${!people.length && !bots.length ? `<p class="muted jr-small">${esc(t('tm.deptAlone'))}</p>` : ''}
+          ${outside.length ? `<div class="mk-label">🤝 ${esc(t('tm.outsideIn'))}</div><div class="tm-ms">${outside.map((p) => member(p)).join('')}</div>` : ''}
+          ${!people.length && !bots.length && !outside.length ? `<p class="muted jr-small">${esc(t('tm.deptAlone'))}</p>` : ''}
         </section>`;
       }).join('');
       const other = (dept) => {
@@ -602,6 +611,7 @@
         ${renderStatus(x)}
         ${x.kind === 'ai' ? renderAi(x) : ''}
         ${x.kind === 'script' ? renderScript(x) : ''}
+        ${job && x.kind !== 'person' && x.status !== 'vacant' ? job.render(x) : ''}
         ${ctx.panels ? ctx.panels.render(x) : ''}
         ${x.kind === 'person' ? `<p class="muted jr-small">${esc(t(x.connected ? 'tm.personNote' : 'tm.notConnected'))}</p><button type="button" class="btn btn--small" data-goto="access">🔐 ${esc(t('tm.toAccess'))}</button>` : ''}
         ${x.status !== 'vacant' && x.id !== 'observer' ? renderRecent(x) : ''}
@@ -665,6 +675,7 @@
     function onClick(event) {
       const el = event.target;
       if (ctx.panels?.onClick(event)) return true;
+      if (st.open && job?.onClick(event)) return true;
       // «💬 Спросить в Совете» с карточки ИИ-агента — открыть Совет и разговор с ним
       const cnAsk = el.closest('[data-cn-ask]');
       if (cnAsk && council && st.view !== 'council') {
@@ -720,7 +731,7 @@
         ctx.rerender();
         if (st.open) {
           const x = find(st.open);
-          if (x && x.status !== 'vacant') loadRecent(actorOf(x));
+          if (x && x.status !== 'vacant') { loadRecent(actorOf(x)); job?.prepare(x); }
           if (ctx.panels) ctx.panels.prepare(x);
         }
         if (st.open) requestAnimationFrame(() => document.querySelector('[data-tm-card]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
@@ -731,6 +742,7 @@
 
     function onSubmit(event) {
       if (ctx.panels?.onSubmit(event)) return true;
+      if (job?.onSubmit(event)) return true;
       if (st.view === 'council' && council?.onSubmit(event)) return true;
       const rules = event.target.closest('[data-tm-rules]');
       if (rules) {
@@ -750,6 +762,7 @@
     }
 
     function onChange(event) {
+      if (job?.onChange(event)) return true;
       const sel = event.target.closest('[data-tm-who]');
       if (!sel) return false;
       st.jr.who = sel.value;
@@ -758,7 +771,7 @@
       return true;
     }
 
-    const onInput = (event) => Boolean(st.view === 'council' && council?.onInput(event));
+    const onInput = (event) => Boolean(job?.onInput(event) || (st.view === 'council' && council?.onInput(event)));
 
     // Пока открыта карточка, идёт сохранение, открыт список «Кто» или идёт разговор в «Совете» —
     // фоновое обновление экран не перерисовывает

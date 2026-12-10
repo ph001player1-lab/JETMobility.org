@@ -32,7 +32,7 @@ import { HttpError, sendJson, readJson, rateLimiter } from './http.js';
 import { can } from './roles.js';
 import { sourceById, sourceByCode, sourceLinks, allSources } from './marketing.js';
 import { requestRentals } from './crm.js';
-import { agentsOfSource } from './access.js';
+import { agentsOfSource, allStaff } from './access.js';
 import { publishRequest, addTakenListener } from './staff.js';
 import { getFleet, plateKey } from './fleet.js';
 import { priceActive, priceView, listSeasons } from './price.js';
@@ -58,7 +58,14 @@ const q = {
   addPayout: db.raw.prepare(`INSERT INTO agent_payouts (source_id, amount, paid_on, method, note, by_email, by_name, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
   deletePayout: db.raw.prepare('DELETE FROM agent_payouts WHERE id = ?'),
-  visits: db.raw.prepare('SELECT COALESCE(SUM(n), 0) n FROM marketing_visits WHERE code = ? AND day >= ?')
+  visits: db.raw.prepare('SELECT COALESCE(SUM(n), 0) n FROM marketing_visits WHERE code = ? AND day >= ?'),
+  // Для Маркетолога: агенты-люди за период
+  visitsBetween: db.raw.prepare('SELECT COALESCE(SUM(n), 0) n FROM marketing_visits WHERE code = ? AND day >= ? AND day <= ?'),
+  leadsBetween: db.raw.prepare(`SELECT COUNT(*) n FROM requests WHERE source_ref = ? AND (kind IS NULL OR kind != 'question') AND merged_into IS NULL
+    AND created_at >= ? AND created_at < ?`),
+  accruedBetween: db.raw.prepare('SELECT COALESCE(SUM(amount), 0) n FROM agent_commissions WHERE source_id = ? AND accrued_at >= ? AND accrued_at < ?'),
+  lastActive: db.raw.prepare('SELECT MAX(day) d FROM staff_activity WHERE email = ?'),
+  lastLogin: db.raw.prepare('SELECT MAX(created_at) at FROM staff_sessions WHERE email = ?')
 };
 
 const round = (n) => Math.round(Number(n) || 0);
@@ -241,6 +248,36 @@ async function pricesForAgent() {
     console.error('Agent prices failed:', err.message);
     return null;
   }
+}
+
+/**
+ * Агенты-люди (внештатные, роль «Агент») — для Маркетолога («Совет», цели «заявки от агентов»).
+ * За период [from, to) (мс): переходы по их ссылкам, заявки, начисленная комиссия; когда последний
+ * раз были в портале (день по Пхукету) и остаток к выплате. Почт и телефонов здесь нет.
+ */
+export function outsideAgents({ from, to }, now = Date.now()) {
+  const fromIso = new Date(from).toISOString();
+  const toIso = new Date(to).toISOString();
+  const fromDay = new Date(from + 7 * 3600000).toISOString().slice(0, 10);
+  const toDay = new Date(Math.max(from, to - 1) + 7 * 3600000).toISOString().slice(0, 10);
+  const list = allStaff().filter((a) => a.roleId === 'agent' && a.workStatus === 'active').map((a) => {
+    const s = a.sourceId ? sourceById(a.sourceId) : null;
+    const email = String(a.email || '').toLowerCase();
+    const active = email ? q.lastActive.get(email)?.d || null : null;
+    const login = email ? q.lastLogin.get(email)?.at || null : null;
+    const loginDay = login ? new Date(Date.parse(login) + 7 * 3600000).toISOString().slice(0, 10) : null;
+    const lastSeen = [active, loginDay].filter(Boolean).sort().pop() || null;
+    return {
+      id: a.id, name: a.name || '', connected: Boolean(email), telegram: Boolean(a.telegramId), lastSeen,
+      daysAway: lastSeen ? Math.max(0, Math.round((Date.parse(new Date(now + 7 * 3600000).toISOString().slice(0, 10)) - Date.parse(lastSeen)) / DAY_MS)) : null,
+      source: s ? s.name : null,
+      visits: s ? q.visitsBetween.get(s.code, fromDay, toDay).n : 0,
+      leads: s ? q.leadsBetween.get(s.code, fromIso, toIso).n : 0,
+      commission: s ? round(q.accruedBetween.get(s.id, fromIso, toIso).n) : 0,
+      balance: s ? balanceOf(s.id).balance : 0
+    };
+  });
+  return { list };
 }
 
 export async function agentCabinet(staff, req, res, url) {
