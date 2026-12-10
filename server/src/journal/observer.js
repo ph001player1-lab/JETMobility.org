@@ -127,7 +127,8 @@ async function handleInternal(req, res) {
   if (url.pathname === '/internal/wa/message') {
     const body = await readJson(req, MAX_MESSAGE_BYTES);
     if (body.op === 'revoke') return sendJson(res, 200, { ok: journal.revokeMessage(String(body.id)) });
-    if (body.op === 'edit') return sendJson(res, 200, { ok: journal.editMessage(String(body.id), String(body.text || '')) });
+    if (body.op === 'edit') return sendJson(res, 200, { ok: journal.editMessage(String(body.id), String(body.text || '').slice(0, 20000)) });
+    if (body.op === 'edit_unread') return sendJson(res, 200, { ok: journal.markEditUnread(String(body.id)) });
     if (!body.id || !body.ts) throw new HttpError(400, 'bad_message');
     journal.storeMessage({
       id: String(body.id), source: 'live', ts: new Date(body.ts).toISOString(),

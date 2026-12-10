@@ -2258,7 +2258,7 @@ window.STAFF_I18N.en = {
   'jr.months': { one: '{n} month', other: '{n} months' },
   'jr.nextPayment': 'Next payment', 'jr.noPrepayment': 'no prepayment',
   'jr.photosHidden': 'photos are visible to Admin and Editor', 'jr.raw': 'Original message',
-  'jr.reviewNote': 'Not fully recognised — check the type and plate.',
+  'jr.reviewNote': 'Not fully recognised — check the type and plate.', 'jr.waEdited': 'edited in WhatsApp', 'jr.waEditUnread': 'The message was edited in WhatsApp, but the new version could not be read — the portal may show the old one. Check it against the group and correct the type, plate and amounts.',
   'jr.blacklist': "The client is on the CRM blacklist — tell the manager",
   'jr.fix.open': 'Correct', 'jr.fix.kind': 'Type', 'jr.fix.plate': 'Plate', 'jr.fix.from': 'From plate', 'jr.fix.to': 'To plate',
   'jr.fix.save': 'Save', 'jr.fix.ignore': 'Not an operation',

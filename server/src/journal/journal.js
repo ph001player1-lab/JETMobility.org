@@ -208,14 +208,34 @@ export function storeMessage(msg) {
   return parsed;
 }
 
-/** Сотрудник отредактировал сообщение в WhatsApp — переразбираем (если его не исправляли вручную) */
+/**
+ * Сотрудник отредактировал сообщение в WhatsApp — переразбираем: госномер, даты, суммы (если его не исправляли
+ * вручную в портале — ручная правка главнее). Отчёт, к которому раньше не нашли фото, ищет их снова
+ */
 export function editMessage(id, text) {
   const row = q.get.get(id);
   if (!row || row.edited_by) return false;
   const parsed = parseMessage(text, new Date(row.ts));
-  db.raw.prepare('UPDATE wa_messages SET text = ?, kind = ?, status = ?, data = ?, parser = ? WHERE id = ?')
-    .run(text, parsed.kind, parsed.status, JSON.stringify({ plates: parsed.plates, fields: parsed.fields }), PARSER_VERSION, id);
+  db.raw.prepare("UPDATE wa_messages SET text = ?, kind = ?, status = ?, data = ?, parser = ?, wa_edit = 'ok', wa_edit_at = ? WHERE id = ?")
+    .run(text, parsed.kind, parsed.status, JSON.stringify({ plates: parsed.plates, fields: parsed.fields }), PARSER_VERSION,
+      new Date().toISOString(), id);
   savePlates(id, parsed.plates);
+  if (row.source === 'live' && parsed.kind !== 'media' && row.kind === 'media') {
+    linkMedia({ id, ts: row.ts, author: row.author, quotedId: row.quoted_id, albumId: row.album_id, kind: parsed.kind });
+  }
+  return true;
+}
+
+/**
+ * Сообщение исправили в WhatsApp, а новую версию прочитать не удалось (например, наблюдатель перезапускался между
+ * отправкой и правкой): отчёт — в «Разобрать» с пометкой, чтобы человек проверил. Исправленное вручную не трогаем
+ */
+export function markEditUnread(id) {
+  const row = q.get.get(id);
+  if (!row) return false;
+  const review = !row.edited_by && row.status !== 'ignored' && OPERATION_KINDS.includes(row.kind);
+  db.raw.prepare("UPDATE wa_messages SET wa_edit = 'unread', wa_edit_at = ?, status = CASE WHEN ? = 1 THEN 'review' ELSE status END WHERE id = ?")
+    .run(new Date().toISOString(), review ? 1 : 0, id);
   return true;
 }
 
@@ -442,6 +462,8 @@ export function toEvent(row, phones, privateOk) {
     fields,
     text: privateOk ? row.text : undefined,
     edited: row.edited_by ? { by: row.edited_by, at: row.edited_at } : undefined,
+    // Исправлено в WhatsApp: 'ok' — новая версия прочитана; 'unread' — прочитать не удалось, проверьте
+    waEdit: row.wa_edit || undefined,
     media: privateOk ? q.media.all(row.id, row.id).map((m) => ({ id: m.id, mime: m.mime })) : [],
     mediaCount: row.media_count
   };

@@ -2156,7 +2156,7 @@ window.STAFF_I18N.th = {
   'jr.months': { other: '{n} เดือน' },
   'jr.nextPayment': 'ชำระครั้งถัดไป', 'jr.noPrepayment': 'ไม่มีมัดจำจอง',
   'jr.photosHidden': 'รูปดูได้เฉพาะ Admin และ Editor', 'jr.raw': 'ข้อความต้นฉบับ',
-  'jr.reviewNote': 'อ่านได้ไม่ครบ — ตรวจประเภทและทะเบียน',
+  'jr.reviewNote': 'อ่านได้ไม่ครบ — ตรวจประเภทและทะเบียน', 'jr.waEdited': 'แก้ไขใน WhatsApp', 'jr.waEditUnread': 'ข้อความถูกแก้ไขใน WhatsApp แต่ไม่สามารถอ่านเวอร์ชันใหม่ได้ — พอร์ทัลอาจแสดงเวอร์ชันเก่า โปรดตรวจสอบกับกลุ่มและแก้ไขประเภท ทะเบียน และยอดเงิน',
   'jr.blacklist': "ลูกค้าอยู่ในบัญชีดำของ CRM — แจ้งผู้จัดการ",
   'jr.fix.open': 'แก้ไข', 'jr.fix.kind': 'ประเภท', 'jr.fix.plate': 'ทะเบียน', 'jr.fix.from': 'ทะเบียนเดิม', 'jr.fix.to': 'ทะเบียนใหม่',
   'jr.fix.save': 'บันทึก', 'jr.fix.ignore': 'ไม่ใช่รายการ',

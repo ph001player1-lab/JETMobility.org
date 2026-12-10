@@ -831,6 +831,7 @@ button.problem:hover { background: var(--surface-2); }
 .jr-when { font-weight: 700; }
 .jr-who { color: var(--muted); }
 .jr-edited { color: var(--muted); }
+.jr-waedit { color: var(--muted); font-size: 12px; }
 .jr-title { font-weight: 700; font-size: 15px; line-height: 1.35; }
 .jr-plate {
   border: 0; padding: 1px 7px; border-radius: 6px; cursor: pointer; background: var(--surface-2); color: var(--text);

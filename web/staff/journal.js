@@ -185,6 +185,7 @@
             <span class="jr-when">${esc(ctx.time(e.ts))}</span>
             <span class="jr-who">${esc(e.author)}</span>
             ${e.edited ? `<span class="jr-edited" title="${esc(e.edited.by)}">✎</span>` : ''}
+            ${e.waEdit === 'ok' ? `<span class="jr-waedit">✏️ ${esc(t('jr.waEdited'))}</span>` : ''}
           </div>
           ${shift || (chat && !title(e)) ? '' : `<div class="jr-title">${title(e) || `<span class="muted">${esc(t('jr.noPlate'))}</span>`}</div>`}
           ${(chat || shift) && e.text ? `<div class="jr-text">${esc(chatText(e.text))}</div>` : ''}
@@ -198,7 +199,8 @@
             : e.mediaCount && !ctx.can('journal.private') ? `<div class="muted jr-small">📷 ${esc(t('jr.photosHidden'))}</div>` : ''}
           ${e.text && !chat && !shift ? `<details class="jr-raw"${st.open.has(e.id) ? ' open' : ''} data-jr-raw="${esc(e.id)}"><summary>${esc(t('jr.raw'))}</summary><pre>${esc(e.text)}</pre></details>` : ''}
           ${e.blacklist ? `<p class="jr-blacklist">⛔ ${esc(t('jr.blacklist'))}</p>` : ''}
-          ${e.status === 'review' ? `<p class="jr-review-note">⚠️ ${esc(t('jr.reviewNote'))}</p>` : ''}
+          ${e.waEdit === 'unread' ? `<p class="jr-review-note">✏️ ${esc(t('jr.waEditUnread'))}</p>`
+            : e.status === 'review' ? `<p class="jr-review-note">⚠️ ${esc(t('jr.reviewNote'))}</p>` : ''}
           ${canFix && (e.status === 'review' || st.fixing === e.id) ? fixForm(e)
             : canFix && !shift && e.kind !== 'media' ? `<button type="button" class="link jr-small" data-jr-fixopen="${esc(e.id)}">${esc(t('jr.fix.open'))}</button>` : ''}
         </article>`;

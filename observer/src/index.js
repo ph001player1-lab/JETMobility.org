@@ -26,14 +26,17 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import makeWASocket, {
   useMultiFileAuthState, DisconnectReason, Browsers, normalizeMessageContent, getContentType, downloadMediaMessage,
-  WAMessageStubType,
+  WAMessageStubType, proto,
   fetchLatestWaWebVersion, fetchLatestBaileysVersion
 } from 'baileys';
 import QRCode from 'qrcode';
+import { openSecret, secretStore, unpad } from './msgSecret.js';
 
 const DATA_DIR = process.env.DATA_DIR || '/data';
 const AUTH_DIR = path.join(DATA_DIR, 'auth');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
+// Секреты недавних сообщений группы — чтобы прочитать правку «нового вида» и после перезапуска
+const SECRETS_FILE = path.join(DATA_DIR, 'msg-secrets.json');
 const BOT_URL = (process.env.BOT_INTERNAL_URL || 'http://bot:3001').replace(/\/+$/, '');
 const SECRET = process.env.INTERNAL_SECRET || '';
 const PORT = Number(process.env.PORT) || 3100;
@@ -94,6 +97,70 @@ function saveConfig() {
 }
 
 let config = loadConfig();
+
+/* ---------------------------------------- Секреты сообщений (правки «нового вида») */
+
+const secrets = secretStore();
+try { secrets.load(JSON.parse(fs.readFileSync(SECRETS_FILE, 'utf8'))); } catch { /* файла ещё нет */ }
+let secretsTimer = null;
+function saveSecretsSoon() {
+  if (secretsTimer) return;
+  secretsTimer = setTimeout(() => {
+    secretsTimer = null;
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(SECRETS_FILE, JSON.stringify(secrets.toJSON()));
+    } catch (err) { log('saving message secrets failed:', err.message); }
+  }, 5000);
+}
+
+/** Все известные адреса автора сообщения: телефон и внутренний номер (@lid); своё — адреса этого номера */
+function sendersOf(msg) {
+  const own = msg.key.fromMe ? [sock?.user?.id, sock?.user?.lid] : [];
+  return [msg.key.participant, msg.key.participantAlt, msg.participant, ...own].filter(Boolean);
+}
+
+/** Запомнить секрет сообщения: по нему расшифровывается его правка */
+function rememberSecret(msg) {
+  const secret = msg.message?.messageContextInfo?.messageSecret;
+  if (msg.key?.id && secret?.length && secrets.put(msg.key.id, secret, sendersOf(msg))) saveSecretsSoon();
+}
+
+/**
+ * Правка «нового вида» (secretEncryptedMessage, MESSAGE_EDIT): расшифровать секретом исходного сообщения.
+ * Вернёт новый текст или null (исходного секрета нет или ключ не подошёл)
+ */
+async function readSecretEdit(msg, sem) {
+  const target = sem.targetMessageKey?.id;
+  const saved = secrets.get(target);
+  if (!saved) return null;
+  const senders = [...saved.senders, ...sendersOf(msg), sem.targetMessageKey?.participant].filter(Boolean);
+  const plain = openSecret({ secret: saved.secret, origId: target, senders, payload: sem.encPayload, iv: sem.encIv });
+  if (!plain) return null;
+  for (const bytes of [plain, unpad(plain)]) {
+    if (!bytes) continue;
+    let decoded;
+    try { decoded = proto.Message.decode(bytes); } catch { continue; }
+    const content = normalizeMessageContent(decoded);
+    // Внутри — либо сама правка (protocolMessage MESSAGE_EDIT), либо уже новое содержимое
+    const pm = content?.protocolMessage;
+    const edited = pm?.editedMessage ? normalizeMessageContent(pm.editedMessage) : content;
+    const text = textOf(edited);
+    if (!text) continue;
+    const type = edited ? getContentType(edited) : null;
+    return mentionsToPhones(text, type ? edited[type]?.contextInfo?.mentionedJid : null);
+  }
+  return null;
+}
+
+/** Сообщение незнакомого вида (без текста и фото) — в журнал, не чаще раза в час на вид: видно, если WhatsApp что-то поменял */
+const unknownSeen = new Map();
+function noteUnknown(where, type) {
+  const last = unknownSeen.get(type) || 0;
+  if (Date.now() - last < 3600e3) return;
+  unknownSeen.set(type, Date.now());
+  log(`${where}: message of type ${type} without text — nothing to read`);
+}
 
 const state = {
   status: 'starting', // starting | qr | connected | reconnecting | logged_out
@@ -250,6 +317,8 @@ async function handleFinance(msg) {
     if (pm?.type === 0 && pm.key?.id) enqueue(() => botRequest('/internal/fin/message', { op: 'revoke', id: pm.key.id }));
     return;
   }
+  // Правка «нового вида» — не новое сообщение (сверке нужен исходный отчёт; пустым его не шлём)
+  if (type === 'secretEncryptedMessage') return noteUnknown('finance group', type);
   const image = type === 'imageMessage' ? content.imageMessage : null;
   const doc = type === 'documentMessage' ? content.documentMessage
     : type === 'documentWithCaptionMessage' ? content.documentWithCaptionMessage?.message?.documentMessage : null;
@@ -310,14 +379,36 @@ async function handleMessage(msg) {
     const pm = content.protocolMessage;
     if (pm?.type === 0 && pm.key?.id) enqueue(() => botRequest('/internal/wa/message', { op: 'revoke', id: pm.key.id }));
     if (pm?.type === 14 && pm.key?.id) {
-      const text = textOf(normalizeMessageContent(pm.editedMessage));
+      const edited = normalizeMessageContent(pm.editedMessage);
+      const editedType = edited ? getContentType(edited) : null;
+      const text = await mentionsToPhones(textOf(edited), editedType ? edited[editedType]?.contextInfo?.mentionedJid : null);
+      log(`group: edit of ${pm.key.id} read`);
       enqueue(() => botRequest('/internal/wa/message', { op: 'edit', id: pm.key.id, text }));
     }
     return;
   }
+  // Правка «нового вида»: исправленный текст зашифрован секретом исходного сообщения. Новым сообщением
+  // её не считаем (раньше в журнал попадало пустое сообщение, а отчёт оставался в первой версии)
+  if (type === 'secretEncryptedMessage') {
+    const sem = content.secretEncryptedMessage;
+    const target = sem?.targetMessageKey?.id;
+    if (!target) return;
+    if (sem.secretEncType !== proto.Message.SecretEncryptedMessage.SecretEncType.MESSAGE_EDIT) return noteUnknown('group', `${type}/${sem.secretEncType}`);
+    const text = await readSecretEdit(msg, sem).catch(() => null);
+    if (text) {
+      log(`group: edit of ${target} read`);
+      enqueue(() => botRequest('/internal/wa/message', { op: 'edit', id: target, text }));
+    } else {
+      log(`group: edit of ${target} could not be read${secrets.get(target) ? '' : ' (no secret of the original)'} — sent for review`);
+      enqueue(() => botRequest('/internal/wa/message', { op: 'edit_unread', id: target }));
+    }
+    return;
+  }
+  rememberSecret(msg);
 
   const inner = content[type] || {};
   const media = type === 'imageMessage' || type === 'videoMessage';
+  if (!media && type !== 'albumMessage' && !textOf(content)) noteUnknown('group', type);
   const message = {
     op: 'add',
     id: msg.key.id,
