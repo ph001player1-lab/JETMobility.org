@@ -276,6 +276,7 @@ function build(now = Date.now()) {
   }
   const today = dayOf(now);
   for (const c of cards.values()) shape(c, { today, now, byOrigin });
+  wsDates(cards, snap, now);
   checkWs(cards, snap);
   overlaps(cards, today);
   for (const c of cards.values()) problems(c, { today, now });
@@ -345,6 +346,38 @@ function spanOf(c, p, now) {
   return { from: p.start, to: Math.max(planned, now, p.start + 3600000) };
 }
 
+/**
+ * В Автопрокате аренда длиннее, чем в портале (там продлили, в портал продление не внесли) — как в статусе техники:
+ * проверили «Верно: Автопрокат» — срок карточки до конца аренды в WS (просрочка — от него), строка «продлён (проверено)»;
+ * ещё не проверили — до конца аренды в WS это не просрочка, «внесите продление»
+ */
+function wsDates(cards, snap, now) {
+  if (!snap) return;
+  const cars = new Map(snap.cars.map((car) => [car.vehicleId, car]));
+  for (const c of cards.values()) {
+    if (c.kind !== 'rent' || !c.open) continue;
+    const p = c.parts[c.parts.length - 1];
+    const car = cars.get(p.v.id);
+    const dc = car?.dateCheck;
+    const wsEnd = dc?.kind === 'ws_longer' ? Date.parse(dc.wsEnd) : NaN;
+    if (!Number.isFinite(wsEnd)) continue;
+    // Та же аренда, что в статусе техники (текущая аренда портала)
+    const rent = (car.plan || []).find((x) => x.kind === 'rent');
+    if (!rent || rent.src !== p.src || String(rent.ref) !== String(p.ref)) continue;
+    // «Верно: портал» — срок по порталу, просрочка остаётся
+    const checked = car.source?.kind === 'check' && car.source.choice === 'ws';
+    if (!checked && !car.needsCheck) continue;
+    c.wsExtended = { until: dc.wsUntil, portalUntil: c.until || dc.portalUntil, checked };
+    if (checked) {
+      c.until = dc.wsUntil;
+      c.planEnd = wsEnd;
+      p.span = { from: p.span.from, to: Math.max(p.span.to, dayStart(dc.wsUntil) + DAY_MS) };
+    }
+    c.overdueDays = isOverdue(wsEnd, now) ? Math.max(1, Math.ceil((now - wsEnd) / DAY_MS)) : 0;
+    c.state = c.overdueDays ? 'overdue' : 'active';
+  }
+}
+
 /** «Верно: WS» — запись портала, которую проверка не учитывает (в занятости её нет) */
 function checkWs(cards, snap) {
   if (!snap) return;
@@ -397,6 +430,10 @@ function problems(c, { today, now }) {
   if (live && c.kind !== 'service' && !c.client && !c.docId) out.push({ level: 'warn', code: 'no_client' });
   if (c.kind === 'rent' && c.noReturn) out.push({ level: 'warn', code: 'no_return' });
   if (c.wsOverride) out.push({ level: 'info', code: 'ws_override' });
+  if (c.wsExtended) {
+    const x = c.wsExtended;
+    out.push({ level: x.checked ? 'info' : 'warn', code: 'ws_extended', until: x.until, portalUntil: x.portalUntil, checked: x.checked });
+  }
   c.problems = out;
 }
 
@@ -492,7 +529,9 @@ function brief(c, { vehicleId = null, contacts = false } = {}) {
     swapFrom: linkOf(c.swapFrom?.card), swapTo: linkOf(c.swapTo?.card),
     issuedTo: linkOf(c.issuedTo?.card), bookings: (c.bookings || []).map((b) => linkOf(b.card)),
     problems: (c.problems || []).map((x) => ({ ...x, with: x.with ? linkOf(build().cards.get(x.with)) : undefined })),
-    wsOverride: Boolean(c.wsOverride)
+    wsOverride: Boolean(c.wsOverride),
+    // В Автопрокате продлили (дата из WS): { until, portalUntil, checked } — «Внести продление» в карточке
+    wsExtended: c.wsExtended || null
   };
 }
 

@@ -97,7 +97,11 @@
         no_return: () => esc(tr('Возврат не отмечен: аренду закрыла следующая выдача')),
         no_act: () => esc(tr('Нет акта возврата по договору')),
         debt: () => esc(tr('Долг по договору: {sum}', { sum: money(p.sum) })),
-        ws_override: () => esc(tr('Проверка «Верно: Автопрокат»: эта запись портала не учитывается'))
+        ws_override: () => esc(tr('Проверка «Верно: Автопрокат»: эта запись портала не учитывается')),
+        // В Автопрокате продлили: проверено — срок до даты Автопроката; нет — «внесите продление»
+        ws_extended: () => esc(p.checked
+          ? tr('Срок продлён по Автопрокату до {date} (проверено). В портале — до {portal}: продление не внесено', { date: d(p.until), portal: d(p.portalUntil) })
+          : tr('В Автопрокате продлено до {date} — внесите продление', { date: d(p.until) }))
       }[p.code];
       const icon = p.level === 'bad' ? '⛔' : p.level === 'warn' ? '⚠️' : 'ℹ️';
       return `<div class="dl-prob dl-prob--${p.level}">${icon} ${text ? text() : esc(p.code)}</div>`;
@@ -542,7 +546,9 @@
       if (c.kind === 'rent') {
         if (c.state === 'active' || c.state === 'overdue') {
           if (may('return')) b.push(btn('return', '↩️', 'Принять возврат', ' btn--primary'));
-          if (c.contract && may('extend')) b.push(btn('extend', '📅', 'Продлить'));
+          // В Автопрокате продлили — «Внести продление» с датой из Автопроката, иначе обычное «Продлить»
+          if (c.wsExtended && may('extend')) b.push(btn('extend_ws', '📅', 'Внести продление', ' btn--primary'));
+          else if (c.contract && may('extend')) b.push(btn('extend', '📅', 'Продлить'));
           if (c.contract && may('swap')) b.push(btn('swap', '🔁', 'Замена техники'));
           if (may('income')) b.push(btn('income', '💰', 'Оплата'));
         } else if (c.depositHeld && may('deposit_refund')) b.push(btn('deposit_refund', '💵', 'Вернуть залог', ' btn--primary'));
@@ -568,6 +574,7 @@
       close();
       forget();
       if (['return', 'extend', 'swap', 'deposit_refund'].includes(a)) ctx.openOp(a, forOp);
+      else if (a === 'extend_ws') ctx.openOp('extend', { ...forOp, form: { newTo: c.wsExtended?.until } });
       else if (a === 'income') ctx.openOp('income', { ...forOp, form: { income: { category: 'rent' } } });
       else if (a === 'ready') ctx.openOp('service', { vehicleId, form: { action: 'from_repair' } });
       else if (a === 'expense') ctx.openOp('expense', { vehicleId, form: { expense: { category: 'repair' } } });

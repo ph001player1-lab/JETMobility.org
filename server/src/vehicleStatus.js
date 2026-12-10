@@ -403,7 +403,8 @@ export function portalSnapshot(units, now = Date.now(), win = null) {
       // Проверили (или портал прав), а в WS всё ещё другое — пока WS не исправят
       wsMismatch: Boolean(wsStatus) && !needsCheck && !bookingDay && (status !== wsStatus || Boolean(dateCase && checked?.choice === 'portal')),
       // Дата возврата в портале и в WS разная: ws_longer — в WS продлили, portal_longer — в WS аренда короче
-      dateCheck: dateCase ? { kind: dateCase, portalUntil, wsUntil } : null,
+      // wsEnd — конец аренды в WS (для карточки аренды: «Верно: Автопрокат» — срок до него)
+      dateCheck: dateCase ? { kind: dateCase, portalUntil, wsUntil, wsEnd: new Date(wsEnd).toISOString() } : null,
       source, portalSig, wsSig,
       freeFrom: freeFrom === null ? null : freeFrom === Infinity ? 'later' : new Date(freeFrom).toISOString(),
       freeWeek: isFreeBetween(effective, now, now + 7 * DAY_MS),

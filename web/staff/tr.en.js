@@ -23,6 +23,8 @@ window.STAFF_TR.en = {
   "Нет акта возврата по договору": "No return act for the contract",
   "Долг по договору: {sum}": "Contract debt: {sum}",
   "Проверка «Верно: Автопрокат»: эта запись портала не учитывается": "«Avtoprokat is right» check: this portal record is not counted",
+  "Срок продлён по Автопрокату до {date} (проверено). В портале — до {portal}: продление не внесено": "Extended in Avtoprokat until {date} (checked). Portal says until {portal}: the extension is not entered",
+  "Внести продление": "Add extension",
   "Автопрокат": "Avtoprokat",
   "Брони · аренды · сервис": "Bookings · rentals · service",
   "Не удалось загрузить карточки": "Could not load the cards",

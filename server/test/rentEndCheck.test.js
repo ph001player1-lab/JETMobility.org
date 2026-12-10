@@ -53,7 +53,7 @@ test('в Автопрокате продлили: не просрочка, «в�
   wsRent('9101', at('2026-12-07', '16:00'), at('2026-12-11', '16:00'), now);
   const car = snap(unit, now);
   assert.equal(car.needsCheck, true);
-  assert.deepEqual(car.dateCheck, { kind: 'ws_longer', portalUntil: '2026-12-09', wsUntil: '2026-12-11' });
+  assert.deepEqual(car.dateCheck, { kind: 'ws_longer', portalUntil: '2026-12-09', wsUntil: '2026-12-11', wsEnd: iso(at('2026-12-11', '16:00')) });
   assert.equal(car.overdue, false, 'не «Не вернули в срок»');
   assert.ok(!car.segments.some((s) => s.late), 'нет полосы «после срока»');
   assert.equal(car.freeFrom, iso(at('2026-12-11', '16:00')), 'свободна — после конца аренды в WS');
