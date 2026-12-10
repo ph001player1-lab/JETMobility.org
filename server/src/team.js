@@ -1,8 +1,9 @@
 /**
  * Вкладка «👥 Персонал» (только владелец и админ): все сотрудники компании в одном списке —
- * люди из «Доступов», ИИ-сотрудники (помощники отделов и боты) и скрипты: «Охранник» и «Наблюдатель».
+ * люди из «Доступов», ИИ-агенты (по одному на отдел, отвечают в «🏛 Совете ИИ-агентов»), ИИ-боты
+ * (①–⑥, делают свою работу сами) и скрипт-боты: «Охранник» и «Наблюдатель» (код, без ИИ).
  *
- * У каждого: тип (👤 человек / 🤖 ИИ / ⚙ скрипт), отдел и статус — работает / приостановлен /
+ * У каждого: тип (👤 человек / 🧠 ИИ-агент / 🤖 ИИ-бот / ⚙ скрипт-бот), отдел и статус — работает / приостановлен /
  * уволен. Статус действует сразу и по-настоящему:
  *   - человек: приостановлен или уволен — в портал не входит (как «Активен» в «Доступах»);
  *   - бот: выключается (тот же выключатель, что у бота в itSettings.js);
@@ -12,8 +13,7 @@
  * У ИИ ещё: модель (Haiku / Sonnet / Opus), «глубина», лимит в месяц, расход (и на что ушло),
  * права его роли из «Доступов». Ключ Anthropic один общий на всех (свой ключ боту — по желанию).
  * Настройки самих ботов (стиль Консультанта, пороги Охранника и т. п.) — в их карточках здесь же.
- * Помощники отделов пока «нужны» (вакансии): их модель и лимит можно задать заранее, работать
- * они начнут, когда их построим.
+ * ИИ-агент — такой же ИИ-сотрудник: выключатель, модель, глубина, лимит, своя роль-потолок в «Доступах».
  */
 
 import * as db from './db.js';
@@ -43,17 +43,17 @@ const OPUS = 'claude-opus-5-5';
 const HAIKU = 'claude-haiku-5-5';
 
 /**
- * ИИ-сотрудники и скрипт. bot — уже работает (настройки в «🤖 ИИ-ботах»); без bot — нужен
- * (вакансия, построим на шагах 4–5). model — модель по умолчанию: Opus только у Продажника,
- * Haiku у простых проверок (Инспектор, Диспетчер), у остальных Sonnet.
+ * ИИ-сотрудники и скрипт-боты. tier 'head' — ИИ-агент отдела, 'bot' — ИИ-бот; bot — его запись в
+ * itSettings.js (выключатель, модель, лимит). Без bot — вакансия. model — модель по умолчанию:
+ * Opus только у Продажника, Haiku у простых проверок (Инспектор, Диспетчер), у остальных Sonnet.
  */
 export const AI_STAFF = [
-  { id: 'head_mkt', kind: 'ai', tier: 'head', dept: 'mkt', model: SONNET },
-  { id: 'head_sales', kind: 'ai', tier: 'head', dept: 'sales', model: OPUS },
-  { id: 'head_fin', kind: 'ai', tier: 'head', dept: 'fin', model: SONNET },
-  { id: 'head_hr', kind: 'ai', tier: 'head', dept: 'hr', model: SONNET },
-  { id: 'head_svc', kind: 'ai', tier: 'head', dept: 'svc', model: SONNET },
-  { id: 'head_log', kind: 'ai', tier: 'head', dept: 'log', model: SONNET },
+  { id: 'head_mkt', kind: 'ai', tier: 'head', dept: 'mkt', bot: 'head_mkt', model: SONNET },
+  { id: 'head_sales', kind: 'ai', tier: 'head', dept: 'sales', bot: 'head_sales', model: OPUS },
+  { id: 'head_fin', kind: 'ai', tier: 'head', dept: 'fin', bot: 'head_fin', model: SONNET },
+  { id: 'head_hr', kind: 'ai', tier: 'head', dept: 'hr', bot: 'head_hr', model: SONNET },
+  { id: 'head_svc', kind: 'ai', tier: 'head', dept: 'svc', bot: 'head_svc', model: SONNET },
+  { id: 'head_log', kind: 'ai', tier: 'head', dept: 'log', bot: 'head_log', model: SONNET },
   { id: 'client', kind: 'ai', tier: 'bot', n: 1, dept: 'sales', bot: 'client', model: SONNET },
   { id: 'docs', kind: 'ai', tier: 'bot', n: 2, dept: 'hr', bot: 'docs', model: SONNET },
   { id: 'assistant', kind: 'ai', tier: 'bot', n: 3, dept: 'hr', bot: 'assistant', model: SONNET },
@@ -67,7 +67,7 @@ export const AI_STAFF = [
 const aiDef = (id) => AI_STAFF.find((x) => x.id === id) || null;
 export const STATUSES = ['active', 'paused', 'fired'];
 const MODEL_IDS = AI_MODELS.map((m) => m.id);
-// Глубина у вакансий и бота ③: быстро / обычно / думать дольше; у ботов ① и ② ещё «как задумано» ('')
+// Глубина у ИИ-агентов, вакансий и бота ③: быстро / обычно / думать дольше; у ботов ①②④⑤⑥ ещё «как задумано» ('')
 const HEAD_DEPTHS = ['low', 'medium', 'high'];
 
 const q = {
@@ -131,9 +131,11 @@ function aiView(def, now) {
   if (def.bot) {
     const s = aiBotSettings(def.bot);
     const allowed = aiAllowed(def.bot);
+    const head = def.tier === 'head';
     Object.assign(out, {
       model: aiBotModel(def.bot), modelSet: Boolean(s.model),
-      depth: def.bot === 'assistant' ? s.effort : s.depth, depths: def.bot === 'assistant' ? ASSISTANT_EFFORTS : BOT_DEPTHS,
+      depth: def.bot === 'assistant' ? s.effort : head ? s.depth || 'medium' : s.depth,
+      depths: def.bot === 'assistant' ? ASSISTANT_EFFORTS : head ? HEAD_DEPTHS : BOT_DEPTHS,
       budgetUsd: s.budgetUsd, month: aiBotMonth(def.bot, now), today: aiBotToday(def.bot, now),
       ready: allowed.ok, reason: allowed.code || null, ownKey: s.ownKey, keyName: s.keyName,
       // Права его роли из «Доступов» (что видит в портале) — для карточки
@@ -222,6 +224,9 @@ export function saveTeamAi({ id, model, depth, budgetUsd, steps }) {
       if (def.bot === 'assistant') {
         if (!ASSISTANT_EFFORTS.includes(depth)) throw new HttpError(400, 'bad_depth');
         body.effort = depth;
+      } else if (def.tier === 'head') {
+        if (!HEAD_DEPTHS.includes(depth)) throw new HttpError(400, 'bad_depth');
+        body.depth = depth;
       } else {
         if (!BOT_DEPTHS.includes(depth)) throw new HttpError(400, 'bad_depth');
         body.depth = depth;
@@ -246,8 +251,6 @@ export function saveTeamAi({ id, model, depth, budgetUsd, steps }) {
   return aiView(def, Date.now());
 }
 
-/** Модель вакансии (для будущих помощников и ботов ④–⑥) */
-export const teamAiModel = (id) => vacantSettings(aiDef(id) || { model: SONNET }).model;
 
 /* ------------------------------------------------------------- Маршруты */
 

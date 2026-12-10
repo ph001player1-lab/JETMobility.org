@@ -434,6 +434,9 @@ const AI_PRICES = { 'claude-opus-5-5': [4, 20], 'claude-sonnet-5-5': [2, 10], 'c
 
 /* ------------------------------------------------------------- ИИ-боты */
 
+/** Отделы с ИИ-агентом: маркетинг, продажи, финансы, персонал, сервис, логистика */
+export const AGENT_DEPTS = ['mkt', 'sales', 'fin', 'hr', 'svc', 'log'];
+
 /**
  * ИИ-боты портала — у каждого свои: включён ли, модель, бюджет в месяц и (по желанию)
  * свой ключ Anthropic. Ключ только оплачивает запросы; что бот видит в портале, решают
@@ -459,7 +462,12 @@ export const AI_BOTS = [
     store: { on: 'ai.bot.dispatcher.on', model: 'ai.bot.dispatcher.model', budget: 'ai.bot.dispatcher.budget_usd', depth: 'ai.bot.dispatcher.depth' }, onDefault: true, budgetDefault: 0 },
   { id: 'assistant', keyName: 'ANTHROPIC_API_KEY_ASSISTANT', purposes: ['assistant'],
     store: { on: 'ai.bot.assistant.on', model: 'ai.bot.assistant.model', budget: 'ai.bot.assistant.budget_usd', effort: 'ai.bot.assistant.effort', steps: 'ai.bot.assistant.steps' },
-    onDefault: true, budgetDefault: 0 }
+    onDefault: true, budgetDefault: 0 },
+  // ИИ-агенты отделов (бывшие «помощники»): отвечают владельцу и админу в «🏛 Совете ИИ-агентов» (council.js).
+  // id — как у сотрудника во вкладке «Персонал» (head_…), задача в учёте расходов — agent_…
+  ...AGENT_DEPTS.map((dept) => ({ id: `head_${dept}`, keyName: `ANTHROPIC_API_KEY_AGENT_${dept.toUpperCase()}`, purposes: [`agent_${dept}`],
+    store: { on: `ai.bot.head_${dept}.on`, model: `ai.bot.head_${dept}.model`, budget: `ai.bot.head_${dept}.budget_usd`, depth: `ai.bot.head_${dept}.depth` },
+    onDefault: true, budgetDefault: 0, agent: true }))
 ];
 const AI_BOT_IDS = AI_BOTS.map((b) => b.id);
 // Помощник: «глубина» ответа (effort) и сколько шагов (запросов к порталу) за один вопрос
@@ -551,7 +559,8 @@ export function aiAllowed(purposeOrBot = null) {
   return { ok: true };
 }
 
-const BOT_TITLES = { client: 'Бот для клиентов', docs: 'Распознавание и обработка', assistant: 'Помощник для сотрудников', ledger: 'Счетовод (деньги)', inspector: 'Инспектор (сервис)', dispatcher: 'Диспетчер (логистика)' };
+const BOT_TITLES = { client: 'Бот для клиентов', docs: 'Распознавание и обработка', assistant: 'Помощник для сотрудников', ledger: 'Счетовод (деньги)', inspector: 'Инспектор (сервис)', dispatcher: 'Диспетчер (логистика)',
+  head_mkt: 'ИИ-агент Маркетолог', head_sales: 'ИИ-агент Продажник', head_fin: 'ИИ-агент Казначей', head_hr: 'ИИ-агент Кадровик', head_svc: 'ИИ-агент Механик', head_log: 'ИИ-агент Логист' };
 
 /** Оповещение админам при 80 % и 100 % своего бюджета бота (по разу в месяц) */
 function checkBotBudget(id) {
@@ -564,7 +573,8 @@ function checkBotBudget(id) {
   const stop = { client: 'до следующего месяца клиентам отвечает обычный бот с меню', docs: 'распознавание фото, переводы и разбор диалогов остановлены до следующего месяца', assistant: 'помощник в портале остановлен до следующего месяца',
     ledger: 'деньги в рабочей группе и отчёт бухгалтера не разбираются до следующего месяца (сообщения дождутся)',
     inspector: 'заметки о повреждениях при возврате не читаются до следующего месяца (налог, страховка и пробег — по-прежнему в списке)',
-    dispatcher: 'сообщения курьеров не читаются до следующего месяца (поездки, смены и фото — по-прежнему в «Логистике»)' }[id];
+    dispatcher: 'сообщения курьеров не читаются до следующего месяца (поездки, смены и фото — по-прежнему в «Логистике»)' }[id]
+    || 'в «Совете ИИ-агентов» он не отвечает до следующего месяца (цифры и проблемы отдела — по-прежнему видны)';
   // Ключ оповещения бота для клиентов — прежний: после обновления то же оповещение не придёт второй раз за месяц
   const key = id === 'client' ? `bot_ai_${pct}_${m.month}` : `ai_bot_${id}_${pct}_${m.month}`;
   alertAdminsOnce(key, pct === 100

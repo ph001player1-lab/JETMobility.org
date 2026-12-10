@@ -4209,6 +4209,7 @@
       if (state.tab === 'journal' && journal.onInput(event)) return;
       if (state.tab === 'crm' && crm.onInput(event)) return;
       if (state.tab === 'bots' && bots.onInput(event)) return;
+      if (state.tab === 'team' && team.onInput(event)) return;
       if (state.tab === 'price' && price.onInput(event)) return;
       if (state.tab === 'finance' && finance.onInput(event)) return;
       if (state.tab === 'tickets' && tickets.onInput(event)) return;

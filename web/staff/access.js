@@ -234,7 +234,7 @@
     /**
      * ① бот для клиентов — разделы, только «смотрит» / «нет»; ② распознавание — задачи «работает» / «нет»;
      * ③ Помощник — потолок по всем разделам (меньшее из этой роли и роли того, кто спрашивает);
-     * ④ Счетовод и ⑤ Инспектор — задачи «работает» / «нет».
+     * ④ Счетовод и ⑤ Инспектор — задачи «работает» / «нет»; 🧠 ИИ-агенты Совета — потолок, как у ③.
      * Людям эти роли не даются и не удаляются
      */
     function renderAiRoles() {
@@ -270,13 +270,22 @@
             <p class="muted jr-small">${esc(t('ac.ai6.note'))}</p><ul class="ac-ai__list">${rows}</ul>
             <p class="muted jr-small">${esc(t('ac.ai6.never'))}</p></div>`;
         }
+        // 🧠 ИИ-агенты (Совет): потолок, как у ③, — только «смотрит» / «нет»
+        if (role.agent) {
+          const sees = role.sections.filter((id) => role.perms[id] === 'view');
+          const rows = role.sections.map((id) => aiRow(role, id, t(`ac.s.${id}`), '')).join('');
+          return `<div class="ac-ai__card ac-ai__card--agent" data-ac-ai-card="${esc(role.id)}"><h4><span class="ac-ai__num">🧠</span> ${esc(t('ac.ag.title', { name: t(`tm.ai.head_${role.agent}`) }))}</h4>
+            <p class="muted jr-small">${esc(t('ac.ag.note'))}</p>
+            <p class="jr-small">👁 ${esc(t('ac.ag.sees', { list: sees.map((id) => t(`ac.s.${id}`)).join(', ') || '—' }))}</p>
+            <details class="ac-ai__more"${st.aiOpen === role.id ? ' open' : ''} data-ac-ai-more><summary>${esc(t('ac.ai3.edit'))}</summary><ul class="ac-ai__list">${rows}</ul></details></div>`;
+        }
         const top = (id) => (role.levels[id] || [])[0];
         const cut = role.sections.filter((id) => role.perms[id] !== top(id));
         const rows = role.sections.map((id) => aiRow(role, id, t(`ac.s.${id}`), '')).join('');
         return `<div class="ac-ai__card" data-ac-ai-card="${esc(role.id)}"><h4><span class="ac-ai__num">3</span> ${esc(t('ac.ai3.title'))}</h4>
           <p class="muted jr-small">${esc(t('ac.ai3.note'))}</p>
           <p class="jr-small">${cut.length ? `⛔ ${esc(t('ac.ai3.cut', { list: cut.map((id) => t(`ac.s.${id}`)).join(', ') }))}` : `✅ ${esc(t('ac.ai3.free'))}`}</p>
-          <details class="ac-ai__more"${st.aiOpen ? ' open' : ''} data-ac-ai-more><summary>${esc(t('ac.ai3.edit'))}</summary><ul class="ac-ai__list">${rows}</ul></details></div>`;
+          <details class="ac-ai__more"${st.aiOpen === role.id ? ' open' : ''} data-ac-ai-more><summary>${esc(t('ac.ai3.edit'))}</summary><ul class="ac-ai__list">${rows}</ul></details></div>`;
       };
       return `
         <section class="card ac-sec ac-ai">
@@ -347,7 +356,8 @@
       const aiBtn = el.closest('[data-ac-ai]');
       if (aiBtn) {
         const ai = (st.data.aiRoles || [st.data.aiRole]).find((r) => r?.id === aiBtn.dataset.acAiRole);
-        if (ai?.id === 'ai_assistant') st.aiOpen = true;
+        // Список разделов ③ и ИИ-агента после нажатия остаётся раскрытым
+        if (ai?.id === 'ai_assistant' || ai?.agent) st.aiOpen = ai.id;
         if (ai && ai.perms[aiBtn.dataset.acAi] !== aiBtn.dataset.acLevel) call('/access/role', { id: ai.id, perms: { ...ai.perms, [aiBtn.dataset.acAi]: aiBtn.dataset.acLevel } });
         return true;
       }

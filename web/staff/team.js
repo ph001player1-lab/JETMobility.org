@@ -1,9 +1,9 @@
 /*
  * Вкладка «🪪 Персонал» (только владелец и админ): все сотрудники компании — люди из «Доступов»,
- * ИИ-сотрудники (помощники отделов и боты) и скрипты «Охранник» и «Наблюдатель».
+ * 🧠 ИИ-агенты (по одному на отдел), 🤖 ИИ-боты (①–⑥) и ⚙ скрипт-боты «Охранник» и «Наблюдатель».
  * Разделы: Структура (отделы и кто в них), Сотрудники (список с фильтром по типу), Журнал (кто что
  * сделал — люди, ИИ и скрипт), Показатели (продуктивность и стоимость каждого за период),
- * Помощники (шесть мест руководителей отделов), Совет (появится, когда наймём помощников).
+ * ИИ-агенты (шесть руководителей отделов), 🏛 Совет ИИ-агентов (council.js, ctx.council).
  * Карточка сотрудника: статус (работает / приостановлен / уволен — действует сразу), у ИИ —
  * модель (Haiku / Sonnet / Opus), глубина, лимит в месяц и расход. Ниже — настройки самого бота
  * (права, стиль Консультанта, пороги Охранника и т. п.): модуль botpanels.js (ctx.panels).
@@ -16,8 +16,11 @@
   // Сортировка людей в «Показателях»
   const SORTS = { actions: (p) => p.actions, load: (p) => p.activeHours, taken: (p) => p.taken, pay: (p) => p.pay || 0 };
   const UNITS = ['days', 'hours'];
-  const KINDS = ['all', 'person', 'ai', 'script'];
-  const TYPE_ICON = { person: '👤', ai: '🤖', script: '⚙' };
+  // Тип сотрудника: человек, ИИ-агент, ИИ-бот, скрипт-бот (в журнале — люди / ИИ / скрипт, как на сервере)
+  const KINDS = ['all', 'person', 'agent', 'bot', 'script'];
+  const JKINDS = ['all', 'person', 'ai', 'script'];
+  const TYPE_ICON = { person: '👤', agent: '🧠', bot: '🤖', ai: '🤖', script: '⚙' };
+  const typeOf = (x) => (x.kind === 'ai' ? (x.tier === 'head' ? 'agent' : 'bot') : x.kind);
   const STATUS_ICON = { active: '🟢', paused: '⏸️', fired: '⛔', vacant: '＋' };
   const N_MARK = ['', '①', '②', '③', '④', '⑤', '⑥'];
   const VIEW_KEY = 'jr_team_view';
@@ -58,6 +61,7 @@
       ctx.rerender();
       if (st.view === 'journal') loadJournal(true);
       if (st.view === 'metrics') loadMetrics(true);
+      if (st.view === 'council') council?.load(true);
     }
 
     /* ------------------------------------------------------------ Журнал */
@@ -180,8 +184,16 @@
         const letters = String(x.name || '?').replace(/@.*/, '').split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
         return `<span class="tm-face tm-face--person" aria-hidden="true">${esc(letters)}</span>`;
       }
-      return `<span class="tm-face tm-face--${esc(x.kind === 'script' ? 'script' : x.tier)} tm-dept--${esc(x.dept)}" aria-hidden="true">${x.kind === 'script' ? '⚙' : x.tier === 'head' ? '🤖' : '🛸'}</span>`;
+      return `<span class="tm-face tm-face--${esc(x.kind === 'script' ? 'script' : x.tier)} tm-dept--${esc(x.dept)}" aria-hidden="true">${TYPE_ICON[typeOf(x)]}</span>`;
     };
+
+    // «🏛 Совет ИИ-агентов» — свой модуль (council.js)
+    const council = window.STAFF_COUNCIL ? window.STAFF_COUNCIL.create({
+      api, t, esc, face, nameOf, modelBadge, deptName, deptIcon,
+      agentOf: (dept) => st.data?.ai.find((x) => x.tier === 'head' && x.dept === dept) || null,
+      locale: ctx.locale,
+      rerender: () => ctx.rerender()
+    }) : null;
 
     /* ------------------------------------------------------------ Экран */
 
@@ -198,13 +210,15 @@
       let stats = '';
       if (st.data) {
         const people = st.data.people.filter((p) => p.status === 'active').length;
-        const ai = st.data.ai.filter((x) => x.kind === 'ai' && x.status === 'active').length;
+        const agents = st.data.ai.filter((x) => typeOf(x) === 'agent' && x.status === 'active').length;
+        const bots = st.data.ai.filter((x) => typeOf(x) === 'bot' && x.status === 'active').length;
         const vacant = st.data.ai.filter((x) => x.status === 'vacant').length;
         const spent = st.data.ai.reduce((sum, x) => sum + (x.month?.usd || 0), 0);
         stats = `<ul class="tm-stats">
           <li><b>${people}</b><span>👤 ${esc(t('tm.st.people'))}</span></li>
-          <li><b>${ai}</b><span>🤖 ${esc(t('tm.st.ai'))}</span></li>
-          <li><b>${vacant}</b><span>＋ ${esc(t('tm.st.vacant'))}</span></li>
+          <li><b>${agents}</b><span>🧠 ${esc(t('tm.st.agents'))}</span></li>
+          <li><b>${bots}</b><span>🤖 ${esc(t('tm.st.bots'))}</span></li>
+          ${vacant ? `<li><b>${vacant}</b><span>＋ ${esc(t('tm.st.vacant'))}</span></li>` : ''}
           <li><b>${esc(usd(spent))}</b><span>${esc(t('tm.st.spent'))}</span></li>
         </ul>`;
       }
@@ -234,7 +248,7 @@
           <h3>${dep.icon} ${esc(deptName(dep.id))}</h3>
           <div class="tm-dept__head">${head ? member(head) : ''}</div>
           ${people.length ? `<div class="mk-label">👤 ${esc(t('tm.people'))}</div><div class="tm-ms">${people.map((p) => member(p)).join('')}</div>` : ''}
-          ${bots.length ? `<div class="mk-label">🤖 ${esc(t('tm.bots'))}</div><div class="tm-ms">${bots.map((x) => member(x)).join('')}</div>` : ''}
+          ${bots.length ? `<div class="mk-label">${esc(t('tm.bots'))}</div><div class="tm-ms">${bots.map((x) => member(x)).join('')}</div>` : ''}
           ${!people.length && !bots.length ? `<p class="muted jr-small">${esc(t('tm.deptAlone'))}</p>` : ''}
         </section>`;
       }).join('');
@@ -246,7 +260,7 @@
           <div class="mk-label">${esc(deptName('top'))}</div>
           <div class="tm-ms">${top.map((p) => member(p)).join('')}</div>
           ${direct.length ? `<div class="mk-label">${esc(t('tm.direct'))}</div><div class="tm-ms">${direct.map((x) => member(x)).join('')}</div>` : ''}
-          <div class="tm-council">🏛 ${esc(t('tm.council'))} <span class="muted jr-small">${esc(t('tm.councilSoon'))}</span></div>
+          <button type="button" class="tm-council" data-tm-view="council">🏛 ${esc(t('tm.council'))} <span class="muted jr-small">${esc(t('tm.councilOpen'))}</span></button>
           <p class="muted jr-small">${esc(t('tm.rule'))}</p>
         </section>
         <div class="tm-depts">${depts}</div>
@@ -255,7 +269,7 @@
 
     function renderStaff() {
       const chips = KINDS.map((k) => `<button type="button" class="chip" data-tm-kind="${k}" aria-pressed="${st.kind === k}">${k === 'all' ? '' : `${TYPE_ICON[k]} `}${esc(t(`tm.k.${k}`))}</button>`).join('');
-      const list = all().filter((x) => st.kind === 'all' || x.kind === st.kind);
+      const list = all().filter((x) => st.kind === 'all' || typeOf(x) === st.kind);
       const order = { active: 0, paused: 1, vacant: 2, fired: 3 };
       list.sort((a, z) => (order[a.status] - order[z.status]) || (a.kind === z.kind ? 0 : a.kind === 'person' ? -1 : 1));
       const rows = list.map((x) => {
@@ -266,7 +280,7 @@
         return `<li><button type="button" class="tm-row${st.open === keyOf(x) ? ' is-open' : ''}" data-tm-open="${esc(keyOf(x))}">
           ${face(x)}
           <span class="tm-row__main"><b>${esc(nameOf(x))}</b><span class="muted jr-small">${sub}</span></span>
-          <span class="tm-row__side">${typeBadge(x.kind)}${statusPill(x.status)}${right}</span>
+          <span class="tm-row__side">${typeBadge(typeOf(x))}${statusPill(x.status)}${right}</span>
         </button></li>`;
       }).join('');
       return `<section class="card tm-staff">
@@ -352,15 +366,17 @@
     function renderJournal() {
       const jr = st.jr;
       const periods = Object.keys(PERIODS).map((p) => `<button type="button" class="chip" data-tm-period="${p}" aria-pressed="${jr.period === p}">${esc(t(`tm.j.per.${p}`))}</button>`).join('');
-      const kinds = KINDS.map((k) => `<button type="button" class="chip" data-tm-jkind="${k}" aria-pressed="${jr.kind === k}">${k === 'all' ? '' : `${TYPE_ICON[k]} `}${esc(t(`tm.k.${k}`))}</button>`).join('');
+      const kinds = JKINDS.map((k) => `<button type="button" class="chip" data-tm-jkind="${k}" aria-pressed="${jr.kind === k}">${k === 'all' ? '' : `${TYPE_ICON[k]} `}${esc(t(`tm.k.${k}`))}</button>`).join('');
       const counts = jr.data?.counts || {};
       // «Кто»: сначала те, у кого есть действия за период, потом остальные
       const option = (x) => { const a = actorOf(x); return `<option value="${esc(a)}"${jr.who === a ? ' selected' : ''}>${esc(nameOf(x))}${counts[a] ? ` · ${counts[a]}` : ''}</option>`; };
       const group = (label, list) => (list.length ? `<optgroup label="${esc(label)}">${list.map(option).join('')}</optgroup>` : '');
       const sorted = (list) => [...list].sort((a, z) => (counts[actorOf(z)] || 0) - (counts[actorOf(a)] || 0));
-      const people = sorted(st.data.people), ai = sorted(st.data.ai.filter((x) => x.kind === 'ai' && x.status !== 'vacant')), script = st.data.ai.filter((x) => x.kind === 'script');
+      const people = sorted(st.data.people), script = st.data.ai.filter((x) => x.kind === 'script');
+      const agents = sorted(st.data.ai.filter((x) => typeOf(x) === 'agent' && x.status !== 'vacant'));
+      const bots = sorted(st.data.ai.filter((x) => typeOf(x) === 'bot' && x.status !== 'vacant'));
       const who = `<label class="field tm-jwho"><span>${esc(t('tm.j.who'))}</span><select class="search" data-tm-who>
-          <option value="">${esc(t('tm.j.everyone'))}</option>${group(t('tm.k.person'), people)}${group(t('tm.k.ai'), ai)}${group(t('tm.k.script'), script)}
+          <option value="">${esc(t('tm.j.everyone'))}</option>${group(t('tm.k.person'), people)}${group(t('tm.k.agent'), agents)}${group(t('tm.k.bot'), bots)}${group(t('tm.k.script'), script)}
         </select></label>`;
       let list;
       if (jr.failed) list = `<p class="error">${esc(t('app.loadFailed'))}</p>`;
@@ -495,16 +511,19 @@
           ${rows.length ? `<ul class="tm-mrows">${rows.map(personMetrics).join('')}</ul>` : `<p class="muted">${esc(t('tm.m.empty'))}</p>`}
           ${idle.length ? `<p class="muted jr-small">${esc(t('tm.m.idle', { names: idle.join(', ') }))}</p>` : ''}
         </section>`;
-      // ИИ: работающие — с показателями; места без бота — одной строкой
-      const aiDefs = st.data.ai.filter((x) => x.kind === 'ai');
-      const built = aiDefs.filter((x) => x.built && x.status !== 'vacant');
-      const notYet = aiDefs.filter((x) => !x.built || x.status === 'vacant').map((x) => nameOf(x));
-      const aiRows = built.map((x) => { const m = d.ai.find((a) => a.actor === actorOf(x)); return m ? aiMetrics(m, x) : ''; }).join('');
-      const ai = `<section class="card tm-mai">
-          <h3>🤖 ${esc(t('tm.k.ai'))}</h3>
-          <ul class="tm-mrows">${aiRows}</ul>
+      // ИИ-агенты и ИИ-боты: работающие — с показателями; места без бота — одной строкой
+      const aiSection = (type) => {
+        const defs = st.data.ai.filter((x) => typeOf(x) === type);
+        const built = defs.filter((x) => x.built && x.status !== 'vacant');
+        const notYet = defs.filter((x) => !x.built || x.status === 'vacant').map((x) => nameOf(x));
+        const rows = built.map((x) => { const m = d.ai.find((a) => a.actor === actorOf(x)); return m ? aiMetrics(m, x) : ''; }).join('');
+        return `<section class="card tm-mai">
+          <h3>${TYPE_ICON[type]} ${esc(t(`tm.k.${type}`))}</h3>
+          ${rows ? `<ul class="tm-mrows">${rows}</ul>` : ''}
           ${notYet.length ? `<p class="muted jr-small">${esc(t('tm.m.notYet', { names: notYet.join(', ') }))}</p>` : ''}
         </section>`;
+      };
+      const ai = `${aiSection('agent')}${aiSection('bot')}`;
       // Наблюдатель только читает группы — в показателях его нет
       const scripts = st.data.ai.filter((x) => x.kind === 'script' && x.id !== 'observer').map((x) => {
         const m = d.script.find((s) => s.actor === actorOf(x)) || {};
@@ -523,14 +542,17 @@
       const heads = st.data.ai.filter((x) => x.tier === 'head').map((x) => `<section class="card tm-headcard tm-dept--${esc(x.dept)}">
           <div class="tm-headcard__top">${face(x)}<div><h3>${esc(nameOf(x))}</h3><div class="muted jr-small">${deptIcon(x.dept)} ${esc(deptName(x.dept))}</div></div>${statusPill(x.status)}</div>
           <p>${esc(t(`tm.does.${x.id}`))}</p>
-          <div>${modelBadge(x.model)}</div>
-          <button type="button" class="btn btn--small" data-tm-open="${esc(keyOf(x))}">⚙ ${esc(t('tm.settings'))}</button>
+          <div>${modelBadge(x.model)}${x.built ? ` <span class="muted jr-small">${esc(usd(x.month?.usd))} ${esc(t('tm.perMonth'))}</span>` : ''}</div>
+          <div class="tm-headcard__btns">
+            <button type="button" class="btn btn--small" data-tm-open="${esc(keyOf(x))}">⚙ ${esc(t('tm.settings'))}</button>
+            ${x.built ? `<button type="button" class="btn btn--small btn--primary" data-cn-ask="${esc(x.dept)}">💬 ${esc(t('tm.askInCouncil'))}</button>` : ''}
+          </div>
         </section>`).join('');
       return `<p class="muted tm-note">${esc(t('tm.headsLead'))}</p><div class="tm-heads">${heads}</div>`;
     }
 
     function renderCouncil() {
-      return `<section class="card tm-soon"><h3>🏛 ${esc(t('tm.council'))}</h3><p>${esc(t('tm.councilText'))}</p><p class="muted jr-small">${esc(t('tm.councilSoon'))}</p></section>`;
+      return council ? council.render() : `<p class="empty">${esc(t('app.loadFailed'))}</p>`;
     }
 
     // «⚙ Правила»: рабочий день и переработка — для «🚚 Логистики» (Диспетчер ⑥) и загрузки в «Показателях»
@@ -567,7 +589,7 @@
       const sub = x.kind === 'person' ? `${esc(roleText(x))} · ${esc(deptName(x.dept))}` : `${deptIcon(x.dept)} ${esc(deptName(x.dept))}`;
       return `<section class="card tm-card" data-tm-card aria-label="${esc(nameOf(x))}">
         <div class="tm-card__top">${face(x)}
-          <div class="tm-card__title"><h3>${esc(nameOf(x))}</h3><div class="muted jr-small">${sub}</div><div class="tm-card__badges">${typeBadge(x.kind)}${statusPill(x.status)}</div></div>
+          <div class="tm-card__title"><h3>${esc(nameOf(x))}</h3><div class="muted jr-small">${sub}</div><div class="tm-card__badges">${typeBadge(typeOf(x))}${statusPill(x.status)}</div></div>
           <button type="button" class="icon-btn icon-btn--plain" data-tm-close aria-label="${esc(t('tm.close'))}">×</button></div>
         ${x.kind !== 'person' ? `<p>${esc(t(`tm.does.${x.id}`))}</p>` : ''}
         ${renderStatus(x)}
@@ -636,6 +658,15 @@
     function onClick(event) {
       const el = event.target;
       if (ctx.panels?.onClick(event)) return true;
+      // «💬 Спросить в Совете» с карточки ИИ-агента — открыть Совет и разговор с ним
+      const cnAsk = el.closest('[data-cn-ask]');
+      if (cnAsk && council && st.view !== 'council') {
+        setView('council');
+        council.load();
+        council.openChat(cnAsk.dataset.cnAsk);
+        return true;
+      }
+      if (st.view === 'council' && council?.onClick(event)) return true;
       const v = el.closest('[data-tm-view]');
       if (v) {
         st.view = v.dataset.tmView;
@@ -644,6 +675,7 @@
         ctx.rerender();
         if (st.view === 'journal') loadJournal();
         if (st.view === 'metrics') loadMetrics();
+        if (st.view === 'council') council?.load();
         return true;
       }
       const mp = el.closest('[data-tm-mperiod]');
@@ -692,6 +724,7 @@
 
     function onSubmit(event) {
       if (ctx.panels?.onSubmit(event)) return true;
+      if (st.view === 'council' && council?.onSubmit(event)) return true;
       const rules = event.target.closest('[data-tm-rules]');
       if (rules) {
         event.preventDefault();
@@ -718,8 +751,12 @@
       return true;
     }
 
-    // Пока открыта карточка, идёт сохранение или открыт список «Кто» — фоновое обновление экран не перерисовывает
-    const canRefresh = () => !st.busy && !st.open && !document.activeElement?.matches?.('[data-tm-who]');
+    const onInput = (event) => Boolean(st.view === 'council' && council?.onInput(event));
+
+    // Пока открыта карточка, идёт сохранение, открыт список «Кто» или идёт разговор в «Совете» —
+    // фоновое обновление экран не перерисовывает
+    const canRefresh = () => !st.busy && !st.open && !document.activeElement?.matches?.('[data-tm-who]')
+      && !(st.view === 'council' && council && !council.canRefresh());
 
     // Открыть раздел снаружи (из «🚚 Логистики» — «⚙ Правила»)
     function setView(view) {
@@ -730,7 +767,7 @@
       try { localStorage.setItem(VIEW_KEY, view); } catch { /* приватный режим — не запомним */ }
     }
 
-    return { load, render, onClick, onSubmit, onChange, canRefresh, setView };
+    return { load, render, onClick, onSubmit, onChange, onInput, canRefresh, setView };
   }
 
   window.STAFF_TEAM = { create };

@@ -257,6 +257,9 @@ if (db.getSetting('access_service_section') !== '1') {
  *   повреждения при возврате (заметки читает ИИ). Только список в «🔧 Сервис», сам ничего не меняет.
  * ⑥ «🚚 ИИ: Диспетчер» (ai_dispatcher) — отчёт по курьерам во вкладке «🚚 Логистика»: поездки,
  *   смены и переработки, отчёты без фото, сообщения курьеров (их читает ИИ). Сам ничего не меняет.
+ * 🧠 ИИ-агенты отделов (ai_agent_mkt … ai_agent_log) — потолок, как у ③: агент в «Совете» видит раздел,
+ *   только если он открыт его роли (и тому, кто спрашивает — это владелец или админ). Только «смотрит»
+ *   или «нет»: менять в портале агент не может ничего, задачи ставит человек от своего имени.
  */
 export const AI_ROLE = 'ai_bot';
 export const AI_SECTIONS = ['calendar', 'fleet', 'price', 'requests'];
@@ -296,6 +299,21 @@ export const AI_DISPATCHER_TASKS = [
 ];
 const RANK = { none: 0, view: 1, on: 1, edit: 2 };
 const maxLevels = () => Object.fromEntries(SECTIONS.map((sec) => [sec.id, sec.levels[0]]));
+// ИИ-агенты: разделы, которые можно «смотреть» (операции «＋» — только «меняет», агенту не нужны)
+const AGENT_SECTIONS = SECTION_IDS.filter((id) => LEVELS[id].includes('view'));
+const agentLevels = (id) => (LEVELS[id].includes('none') ? ['view', 'none'] : ['view']);
+// Что агент видит по умолчанию — разделы его отдела (меняется в «Доступах»)
+const AGENT_SEES = {
+  mkt: ['overview', 'requests', 'marketing', 'site', 'dialogs', 'calendar', 'fleet', 'price'],
+  sales: ['overview', 'requests', 'calendar', 'fleet', 'price', 'clients', 'crm', 'dialogs', 'marketing', 'whatsapp'],
+  fin: ['overview', 'finance', 'reconcile', 'journal', 'timesheet', 'price', 'fleet', 'calendar', 'requests'],
+  hr: ['overview', 'journal', 'timesheet', 'requests', 'service', 'whatsapp', 'tickets', 'docs'],
+  svc: ['overview', 'fleet', 'service', 'calendar', 'journal'],
+  log: ['overview', 'calendar', 'fleet', 'journal', 'timesheet', 'requests', 'whatsapp']
+};
+const AGENT_NAMES = { mkt: 'Маркетолог', sales: 'Продажник', fin: 'Казначей', hr: 'Кадровик', svc: 'Механик', log: 'Логист' };
+const agentDefaults = (dept) => () => Object.fromEntries(AGENT_SECTIONS.map((id) => [id, AGENT_SEES[dept].includes(id) || !agentLevels(id).includes('none') ? 'view' : 'none']));
+export const agentRoleOf = (dept) => `ai_agent_${dept}`;
 const AI_ROLES = {
   // ① бот для клиентов
   [AI_ROLE]: { bot: 'client', name: '🤖 ИИ-бот', sections: AI_SECTIONS, levels: () => ['view', 'none'],
@@ -313,8 +331,13 @@ const AI_ROLES = {
     defaults: () => Object.fromEntries(AI_INSPECTOR_TASKS.map((x) => [x.id, 'on'])) },
   // ⑥ Диспетчер: «работает» / «нет» по частям отчёта
   [AI_DISPATCHER_ROLE]: { bot: 'dispatcher', name: '🚚 ИИ: Диспетчер', sections: AI_DISPATCHER_TASKS.map((x) => x.id), levels: () => ['on', 'none'],
-    defaults: () => Object.fromEntries(AI_DISPATCHER_TASKS.map((x) => [x.id, 'on'])) }
+    defaults: () => Object.fromEntries(AI_DISPATCHER_TASKS.map((x) => [x.id, 'on'])) },
+  // 🧠 ИИ-агенты отделов: потолок «смотрит» / «нет» по разделам
+  ...Object.fromEntries(Object.keys(AGENT_NAMES).map((dept) => [agentRoleOf(dept), { bot: `head_${dept}`, name: `🧠 ИИ-агент: ${AGENT_NAMES[dept]}`,
+    sections: AGENT_SECTIONS, levels: agentLevels, defaults: agentDefaults(dept), ceiling: true, agent: dept }]))
 };
+// Помощник ③ — тоже потолок
+AI_ROLES[AI_ASSISTANT_ROLE].ceiling = true;
 const TASK_ROLES = [AI_DOCS_ROLE, AI_LEDGER_ROLE, AI_INSPECTOR_ROLE, AI_DISPATCHER_ROLE];
 export const AI_ROLE_IDS = Object.keys(AI_ROLES);
 export const isAiRole = (id) => AI_ROLE_IDS.includes(String(id || ''));
@@ -329,7 +352,7 @@ function cleanAiPerms(roleId, input) {
     const levels = def.levels(id);
     let level = input?.[id];
     // Старые и чужие значения: «меняет» у бота ① — «смотрит», «смотрит» у задач ② — «работает»
-    if (roleId === AI_ROLE && level === 'edit') level = 'view';
+    if ((roleId === AI_ROLE || def.agent) && level === 'edit') level = 'view';
     if (TASK_ROLES.includes(roleId) && (level === 'view' || level === 'edit')) level = 'on';
     perms[id] = levels.includes(level) ? level : base[id];
   }
@@ -392,7 +415,7 @@ export function aiDispatcherTaskAllowed(purpose) {
  */
 export function ceilPermissions(list, bot) {
   const roleId = aiRoleOfBot(bot);
-  if (roleId !== AI_ASSISTANT_ROLE) return list;
+  if (!roleId || !AI_ROLES[roleId].ceiling) return list;
   const cap = aiRolePerms(roleId);
   const kept = list.filter((p) => {
     const m = /^([a-z_]+)\.(view|edit)$/.exec(p);
@@ -404,7 +427,7 @@ export function ceilPermissions(list, bot) {
 }
 
 /** Для «Доступов» и «Настроек»: роль ① (по-старому) и все три */
-export const aiRoleView = (roleId = AI_ROLE) => ({ id: roleId, bot: AI_ROLES[roleId].bot, name: AI_ROLES[roleId].name,
+export const aiRoleView = (roleId = AI_ROLE) => ({ id: roleId, bot: AI_ROLES[roleId].bot, name: AI_ROLES[roleId].name, agent: AI_ROLES[roleId].agent || null,
   sections: AI_ROLES[roleId].sections, levels: Object.fromEntries(AI_ROLES[roleId].sections.map((id) => [id, AI_ROLES[roleId].levels(id)])),
   perms: aiRolePerms(roleId) });
 export const aiRolesView = () => AI_ROLE_IDS.map((id) => aiRoleView(id));

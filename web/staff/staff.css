@@ -3671,6 +3671,56 @@ body.gm-incity .as-dockbar { display: none; }
   .tm-mrow { padding: 8px 10px; }
 }
 .tm-soon p { margin: 0 0 6px; }
+.tm-headcard__btns { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* «🏛 Совет ИИ-агентов» (council.js): шесть карточек агентов, разговор, «Спросить всех», «＋ Задача» */
+.cn { display: grid; gap: 12px; min-width: 0; }
+.cn-head { display: grid; gap: 10px; }
+.cn-head h3, .cn-head p { margin: 0; }
+.cn-head .chips { margin-top: 0; align-items: center; }
+.cn-all { display: grid; gap: 8px; }
+.cn-all textarea, .cn-send textarea, .cn-task textarea { font-family: inherit; font-size: 15px; resize: vertical; }
+.cn-btns { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.cn-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+.cn-agent { display: grid; gap: 10px; align-content: start; border-top: 4px solid var(--tm-dept, var(--line)); min-width: 0; }
+.cn-agent.is-open { box-shadow: 0 0 0 2px var(--tm-dept, var(--brand)); }
+.cn-agent p { margin: 0; }
+.cn-agent__top, .cn-chat__top { display: flex; gap: 10px; align-items: flex-start; }
+.cn-agent__top > div, .cn-chat__title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cn-agent__top h3, .cn-chat__title h3 { margin: 0; }
+.cn-agent__top .tm-face, .cn-chat__top .tm-face { width: 40px; height: 40px; font-size: 20px; }
+.cn-problems { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
+.cn-problems li { padding: 6px 10px; border-radius: 10px; background: var(--reserve-bg, var(--surface-2)); overflow-wrap: anywhere; }
+.cn-problems li.is-bad { background: var(--rent-bg); }
+.cn-ok { color: var(--free); font-size: 14px; }
+.cn-chat { display: grid; gap: 10px; border: 2px solid var(--tm-dept, var(--brand)); min-width: 0; }
+.cn-chat p { margin: 0; }
+.cn-msgs { display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow-y: auto; padding: 2px; }
+.cn-msg { max-width: 88%; padding: 8px 12px; border-radius: 14px; display: grid; gap: 4px; min-width: 0; }
+.cn-msg--me { align-self: flex-end; background: var(--reserve-bg, var(--surface-2)); border-bottom-right-radius: 4px; }
+.cn-msg--ai { align-self: flex-start; background: var(--surface-2); border-bottom-left-radius: 4px; }
+.cn-msg small { font-size: 12px; }
+.cn-msg--me small { text-align: right; }
+.cn-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.cn-msg__foot { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; }
+.cn-thinking { color: var(--muted); font-size: 14px; margin: 0; }
+.cn-empty { margin: 0; }
+.cn-quick { margin-top: 0; }
+.cn-send { display: flex; gap: 8px; align-items: flex-end; }
+.cn-send textarea { flex: 1; min-width: 0; }
+.cn-task { display: grid; gap: 8px; margin-top: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.cn-task__row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.cn-answers { display: grid; gap: 8px; }
+.cn-question { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.cn-alist { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; }
+.cn-answer { display: grid; gap: 6px; align-content: start; padding: 10px 12px; border: 1px solid var(--line); border-left: 4px solid var(--tm-dept, var(--line)); border-radius: 12px; min-width: 0; }
+.cn-answer__who { display: flex; align-items: center; gap: 8px; }
+.cn-answer p { margin: 0; }
+@media (max-width: 520px) {
+  .cn-grid, .cn-alist { grid-template-columns: minmax(0, 1fr); }
+  .cn-msg { max-width: 94%; }
+  .cn-send { flex-direction: column; align-items: stretch; }
+}
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .tm-model--opus { background: #3b2a63; color: #ddd6fe; }
   :root:not([data-theme="light"]) .tm-model--sonnet { background: #1e3358; color: #bfdbfe; }

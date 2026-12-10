@@ -1,7 +1,7 @@
-// Вкладка «👥 Персонал»: все сотрудники (люди, ИИ, скрипт), статусы действуют по-настоящему
+// Вкладка «🪪 Персонал»: все сотрудники (люди, ИИ-агенты, ИИ-боты, скрипт-боты), статусы действуют по-настоящему
 // (человек не входит в портал, бот и охранник выключаются), себе и последнему админу статус
 // не сменить, модели ИИ по умолчанию (Opus — только Продажник, Haiku — Инспектор и Диспетчер),
-// глубина ботов ① и ②, вакансии, доступ только владельцу и админу. Данные выдуманные.
+// глубина ботов ① и ② и ИИ-агентов, доступ только владельцу и админу. Данные выдуманные.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -70,15 +70,19 @@ test('список: люди по отделам, ИИ и скрипт, моде
   assert.equal(ai(view, 'inspector').model, 'claude-haiku-5-5');
   assert.equal(ai(view, 'dispatcher').model, 'claude-haiku-5-5');
   for (const id of ['head_mkt', 'head_fin', 'head_hr', 'head_svc', 'head_log', 'ledger', 'client', 'docs', 'assistant']) assert.equal(ai(view, id).model, 'claude-sonnet-5-5', id);
-  // Уже работают: боты ①–⑥, охранник и наблюдатель; остальные — вакансии
-  assert.deepEqual(view.ai.filter((x) => x.status !== 'vacant').map((x) => x.id).sort(), ['assistant', 'client', 'dispatcher', 'docs', 'guard', 'inspector', 'ledger', 'observer']);
+  // Все работают: шесть ИИ-агентов, ИИ-боты ①–⑥, скрипт-боты (охранник и наблюдатель) — вакансий нет
+  assert.deepEqual(view.ai.filter((x) => x.status === 'vacant').map((x) => x.id), []);
+  assert.equal(view.ai.filter((x) => x.tier === 'head' && x.built && x.status === 'active').length, 6);
   assert.equal(ai(view, 'ledger').built, true);
   assert.equal(ai(view, 'inspector').built, true);
   assert.equal(ai(view, 'dispatcher').built, true);
   assert.deepEqual({ ...view.rules }, { dayFrom: '10:00', dayTo: '19:00', overtimeHours: 9, dayHours: 9 });
   assert.equal(ai(view, 'guard').kind, 'script');
   assert.equal(ai(view, 'guard').model, undefined);
-  assert.equal(ai(view, 'head_mkt').status, 'vacant');
+  assert.equal(ai(view, 'head_mkt').status, 'active');
+  assert.equal(ai(view, 'head_mkt').keyName, 'ANTHROPIC_API_KEY_AGENT_MKT');
+  assert.deepEqual(ai(view, 'head_mkt').depths, ['low', 'medium', 'high']);
+  assert.equal(ai(view, 'head_mkt').depth, 'medium');
   // Наблюдатель — скрипт напрямую под админом, всегда работает; у ботов — их роль и имя своего ключа
   assert.equal(ai(view, 'observer').kind, 'script');
   assert.equal(ai(view, 'observer').dept, 'top');
@@ -144,8 +148,12 @@ test('бот: приостановлен — выключатель «Настр
   assert.equal(it.aiBotSettings('docs').on, true);
   assert.equal(ai(team.teamView(owner), 'docs').status, 'active');
   assert.equal(it.aiAllowed('contract_photos').ok, true);
-  // Вакансию не включить и не выключить — её ещё нет
-  assert.throws(() => team.setTeamStatus({ kind: 'ai', id: 'head_sales', status: 'paused' }, owner), (e) => e.status === 409 && e.message === 'not_built');
+  // ИИ-агент: статус — его выключатель (в «Совете» не отвечает)
+  team.setTeamStatus({ kind: 'ai', id: 'head_sales', status: 'paused' }, owner);
+  assert.equal(it.aiBotSettings('head_sales').on, false);
+  assert.equal(it.aiAllowed('head_sales').code, 'ai_bot_off');
+  team.setTeamStatus({ kind: 'ai', id: 'head_sales', status: 'active' }, owner);
+  assert.equal(it.aiAllowed('head_sales').ok, true);
   assert.throws(() => team.setTeamStatus({ kind: 'script', id: 'client', status: 'paused' }, owner), (e) => e.message === 'unknown_staff');
 });
 
@@ -165,11 +173,13 @@ test('модель, глубина и лимит: бот — в его наст�
   team.saveTeamAi({ id: 'assistant', depth: 'high' });
   assert.equal(it.aiBotSettings('assistant').effort, 'high');
   assert.throws(() => team.saveTeamAi({ id: 'assistant', depth: '' }), (e) => e.message === 'bad_depth');
-  // Вакансия
+  // ИИ-агент: в настройки его бота (Совет берёт модель и глубину оттуда)
   team.saveTeamAi({ id: 'head_fin', model: 'claude-opus-5-5', depth: 'high', budgetUsd: 30 });
   const v = ai(team.teamView(owner), 'head_fin');
-  assert.deepEqual([v.model, v.depth, v.budgetUsd, v.status], ['claude-opus-5-5', 'high', 30, 'vacant']);
-  assert.equal(team.teamAiModel('head_fin'), 'claude-opus-5-5');
+  assert.deepEqual([v.model, v.depth, v.budgetUsd, v.status], ['claude-opus-5-5', 'high', 30, 'active']);
+  assert.equal(it.aiBotModel('head_fin'), 'claude-opus-5-5');
+  assert.throws(() => team.saveTeamAi({ id: 'head_fin', depth: '' }), (e) => e.message === 'bad_depth');
+  team.saveTeamAi({ id: 'head_fin', model: 'claude-sonnet-5-5', depth: 'medium', budgetUsd: 0 });
   assert.throws(() => team.saveTeamAi({ id: 'client', model: 'gpt-4' }), (e) => e.message === 'bad_model');
   assert.throws(() => team.saveTeamAi({ id: 'client', budgetUsd: -1 }), (e) => e.message === 'bad_limit');
   assert.throws(() => team.saveTeamAi({ id: 'guard', model: 'claude-haiku-5-5' }), (e) => e.message === 'unknown_staff');

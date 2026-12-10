@@ -126,6 +126,7 @@ import { teamRoute, teamStatusRoute, teamAiRoute, teamRulesRoute } from './team.
 import { logisticsRoute } from './logistics.js';
 import { teamJournalRoute } from './teamJournal.js';
 import { teamMetricsRoute, teamMetricsUnitRoute } from './teamMetrics.js';
+import { councilRoute, councilChatRoute, councilAskRoute, councilAskAllRoute, councilClearRoute, councilTaskRoute } from './council.js';
 import { docsList, docsOne, docsPrefill, docsSave, docsDelete, docsPdf, docsSign, docsUnsign, docsLink, docsSend, docsPhotoUpload, docsPhotoGet, docsPhotoDelete, contractsOfClient, docsIssue, docsUnissue, contractRenters, docsPendingPhoto } from './documents.js';
 
 const COOKIE = 'jr_staff';
@@ -1639,6 +1640,13 @@ const ROUTES = {
   'GET /api/staff/logistics': signedIn(logisticsRoute),
   'GET /api/staff/team/journal': signedIn(teamJournalRoute),
   'GET /api/staff/team/metrics': signedIn(teamMetricsRoute),
+  // «🏛 Совет ИИ-агентов» (владелец и админ)
+  'GET /api/staff/team/council': signedIn(councilRoute),
+  'GET /api/staff/team/council/chat': signedIn(councilChatRoute),
+  'POST /api/staff/team/council/ask': signedIn(councilAskRoute),
+  'POST /api/staff/team/council/ask-all': signedIn(councilAskAllRoute),
+  'POST /api/staff/team/council/clear': signedIn(councilClearRoute),
+  'POST /api/staff/team/council/task': signedIn(councilTaskRoute),
   'POST /api/staff/team/metrics/unit': signedIn(teamMetricsUnitRoute),
   'GET /api/staff/bots/settings': signedIn(botsSettings),
   // Журнал разговоров сотрудников с «Помощником» (владелец и админ)

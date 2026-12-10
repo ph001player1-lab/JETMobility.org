@@ -1652,6 +1652,40 @@ function dispatcherBot(db) {
   if (Number(early.budgetUsd) > 0) set('ai.bot.dispatcher.budget_usd', Number(early.budgetUsd));
 }
 
+/**
+ * Миграция 33: «🏛 Совет ИИ-агентов» — шесть ИИ-агентов отделов (бывшие «помощники») заработали.
+ * Таблица: разговор владельца или админа с каждым агентом (свой у каждого человека). Модель, глубина
+ * и лимит — выбранные заранее в карточке вакансии «Персонала», иначе Opus у Продажника, Sonnet у остальных.
+ */
+function councilAgents(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS council_messages (
+      id      INTEGER PRIMARY KEY AUTOINCREMENT,
+      agent   TEXT NOT NULL,
+      staff   TEXT NOT NULL,
+      at      TEXT NOT NULL,
+      role    TEXT NOT NULL,
+      text    TEXT NOT NULL,
+      period  TEXT,
+      batch   TEXT,
+      usd     REAL,
+      cleared INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS council_messages_who ON council_messages (staff, agent, id);
+  `);
+  const get = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;
+  const set = (key, value) => db.prepare(`INSERT INTO settings (key, value) VALUES (?, ?)
+    ON CONFLICT(key) DO NOTHING`).run(key, String(value));
+  for (const dept of ['mkt', 'sales', 'fin', 'hr', 'svc', 'log']) {
+    const id = `head_${dept}`;
+    let early = {};
+    try { early = JSON.parse(get(`team.ai.${id}`) || '{}') || {}; } catch { early = {}; }
+    set(`ai.bot.${id}.model`, early.model || (dept === 'sales' ? 'claude-opus-5-5' : 'claude-sonnet-5-5'));
+    set(`ai.bot.${id}.depth`, ['low', 'medium', 'high'].includes(early.depth) ? early.depth : 'medium');
+    if (Number(early.budgetUsd) > 0) set(`ai.bot.${id}.budget_usd`, Number(early.budgetUsd));
+  }
+}
+
 /** Миграция 24: где живёт клиент — отель или адрес (поле формы брони на сайте), видно в карточке заявки */
 function requestStay(db) {
   addColumns(db, 'requests', [['client_stay', 'TEXT']]);
@@ -1689,7 +1723,8 @@ export const MIGRATIONS = [
   { version: 29, name: '«Показатели» по дням: ставка за день, активность в портале', up: teamActivity },
   { version: 30, name: 'Счетовод ④: свой ИИ-бот для денег, фото чеков и переводов', up: ledgerBot },
   { version: 31, name: 'Инспектор ⑤: список механику — налог, страховка, пробег, повреждения', up: inspectorBot },
-  { version: 32, name: 'Диспетчер ⑥: отчёт по курьерам во вкладке «Логистика»', up: dispatcherBot }
+  { version: 32, name: 'Диспетчер ⑥: отчёт по курьерам во вкладке «Логистика»', up: dispatcherBot },
+  { version: 33, name: '«Совет ИИ-агентов»: шесть агентов отделов, разговоры с ними', up: councilAgents }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

@@ -343,6 +343,15 @@ async function collectNumbers(win) {
   };
 }
 
+/**
+ * Цифры маркетинга, продаж и сервиса за любой период [from, to) (мс) — для «🏛 Совета ИИ-агентов».
+ * today — период «сегодня»: в сервисе ещё «завтра» (выдачи и возвраты по статусам портала).
+ */
+export async function collectPeriod({ from, to, today = false }, now = Date.now()) {
+  const data = await collectNumbers({ kind: today ? 'day' : 'period', from, to, now, siteFrom: bangkokDay(from), siteTo: bangkokDay(Math.max(from, to - 1)) });
+  return { marketing: data.marketing, sales: data.sales, service: data.service };
+}
+
 /** Всё для отчёта: цифры, у недели — ещё прошлая неделя для сравнения, разбор ИИ (если включён) */
 export async function collectReport(win, { ai = false } = {}) {
   const data = await collectNumbers(win);

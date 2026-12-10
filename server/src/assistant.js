@@ -128,7 +128,11 @@ const TABS = [
 
 const fail = (code) => json({ error: code });
 
-function toolsFor(staff, ctx) {
+/**
+ * Инструменты по правам сотрудника (staff — уже с потолком роли ИИ). readOnly — только смотреть
+ * (ИИ-агенты в «🏛 Совете»): без правки «Парка», комментариев, заявок и тикетов.
+ */
+export function toolsFor(staff, ctx, { readOnly = false } = {}) {
   const tools = [];
   const contacts = can(staff, 'clients.view');
   let snapCache = null;
@@ -341,8 +345,10 @@ function toolsFor(staff, ctx) {
       }
     }));
   }
-  return tools;
+  return readOnly ? tools.filter((tool) => !ACTIONS.includes(tool.name)) : tools;
 }
+// Инструменты, которые что-то меняют (у ИИ-агентов их нет)
+const ACTIONS = ['propose_fleet_fix', 'comment_request', 'create_internal_request', 'create_ticket'];
 
 /* -------------------------------------------------------------- Подсказка */
 

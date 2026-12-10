@@ -21,7 +21,7 @@ import { config } from './config.js';
 import { allStaff } from './access.js';
 import { journalEvents, journalRange, journalIndex } from './teamJournal.js';
 import { opsBetween } from './opsRegistry.js';
-import { aiBotOf } from './itSettings.js';
+import { aiBotOf, AGENT_DEPTS } from './itSettings.js';
 import { currentRates } from './finance.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { roleOf } from './roles.js';
@@ -99,7 +99,9 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
   const row = (actor) => people.get(actor) || people.set(actor, personRow()).get(actor);
   const ai = { client: { runs: 0, usd: 0, chats: 0, replies: 0, requests: 0, errors: 0 }, docs: { runs: 0, usd: 0, people: 0, top: [] }, assistant: { runs: 0, usd: 0, people: 0 },
     ledger: { runs: 0, usd: 0, read: 0, money: 0, photos: 0 }, inspector: { runs: 0, usd: 0, read: 0, damage: 0, tasks: 0, km: 0 },
-    dispatcher: { runs: 0, usd: 0, read: 0, relevant: 0 } };
+    dispatcher: { runs: 0, usd: 0, read: 0, relevant: 0 },
+    // ИИ-агенты: ответы в «🏛 Совете ИИ-агентов» (кому — владелец и админ)
+    ...Object.fromEntries(AGENT_DEPTS.map((d) => [`head_${d}`, { runs: 0, usd: 0, people: 0 }])) };
   const guard = { holds: 0, releases: 0, blocks: 0 };
 
   for (const e of events) {
@@ -197,13 +199,12 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
     x.usd += p.usd || 0;
     if (bot === 'docs') docsPurposes.push({ purpose: p.purpose || 'other', n: p.n });
   }
-  const helped = { docs: new Set(), assistant: new Set() };
+  const helped = { docs: new Set(), assistant: new Set(), ...Object.fromEntries(AGENT_DEPTS.map((d) => [`head_${d}`, new Set()])) };
   for (const p of q.aiPeople.all(...a)) {
     const bot = aiBotOf(p.purpose || '');
     if (helped[bot]) helped[bot].add(String(p.by_email).toLowerCase());
   }
-  ai.docs.people = helped.docs.size;
-  ai.assistant.people = helped.assistant.size;
+  for (const [id, set] of Object.entries(helped)) ai[id].people = set.size;
   ai.docs.top = docsPurposes.sort((x, y) => y.n - x.n).slice(0, 4);
   const led = q.ledgerRead.all(...a)[0] || {};
   ai.ledger.read = led.n || 0;
