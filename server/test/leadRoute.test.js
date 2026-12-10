@@ -148,3 +148,44 @@ test('вопрос «позовите менеджера» по взятой з�
   assert.equal(groupLines().length, n0, 'группа молчит');
   assert.ok(db.raw.prepare('SELECT 1 FROM lead_waits WHERE chat_key = ?').get('wa:66811110005'), 'клиент ждёт ответа');
 });
+
+test('старая взятая заявка не ведёт диалог вечно: новая невзятая, «Отказ» или 30 дней — снова в группу', () => {
+  const key = 'wa:66811110009';
+  const addr = '66811110009@s.whatsapp.net';
+  logClientIn({ channel: 'whatsapp', key, address: addr, name: 'Max', phone: '+66811110009', text: 'hi' });
+  const old = db.createRequest({ channel: 'whatsapp', clientChatId: addr, clientName: 'Max', clientPhone: '+66811110009', vehicleType: 'motorcycle', model: 'Test Bike' });
+  db.takeRequest(old.id, 'portal:lena@test', 'Lena');
+  assert.equal(lead.chatLead(key)?.requestId, old.id, 'взятая — ведёт');
+  // Взяли 40 дней назад, даты аренды прошли — уже не ведёт
+  db.raw.prepare('UPDATE requests SET taken_at = ?, date_to = ? WHERE id = ?').run(new Date(Date.now() - 40 * 86400000).toISOString(), '2020-01-10', old.id);
+  assert.equal(lead.chatLead(key), null, 'старая — в группу');
+  // Аренда ещё идёт — ведёт, хоть и взята давно
+  db.raw.prepare('UPDATE requests SET date_to = ? WHERE id = ?').run('2099-01-10', old.id);
+  assert.equal(lead.chatLead(key)?.requestId, old.id);
+  // «Отказ» — не ведёт
+  db.raw.prepare("INSERT INTO request_stages (request_id, stage, stage_at) VALUES (?, 'lost', ?)").run(old.id, new Date().toISOString());
+  assert.equal(lead.chatLead(key), null, 'отказ — в группу');
+  db.raw.prepare('DELETE FROM request_stages WHERE request_id = ?').run(old.id);
+  // Новая заявка клиента, которую ещё никто не взял — её сообщения видит группа
+  db.createRequest({ channel: 'whatsapp', clientChatId: addr, clientName: 'Max', clientPhone: '+66811110009', vehicleType: 'car', model: 'Test Car' });
+  assert.equal(lead.chatLead(key), null, 'новая невзятая — в группу');
+});
+
+test('страховка: менеджер ответил, клиент сразу написал снова — ожидание начинается заново, а не теряется', () => {
+  const key = 'wa:66811110010';
+  const addr = '66811110010@s.whatsapp.net';
+  logClientIn({ channel: 'whatsapp', key, address: addr, name: 'Ivy', phone: '+66811110010', text: 'hi' });
+  const r = db.createRequest({ channel: 'whatsapp', clientChatId: addr, clientName: 'Ivy', clientPhone: '+66811110010', vehicleType: 'motorcycle', model: 'Test Bike' });
+  db.takeRequest(r.id, 'portal:lena@test', 'Lena');
+  const t0 = new Date(Date.now() - 60000).toISOString();
+  lead.markWaiting(key, r.id, t0);
+  // Ещё ждёт — второе сообщение время не сдвигает
+  lead.markWaiting(key, r.id, new Date(Date.now() - 30000).toISOString());
+  const wait = () => db.raw.prepare('SELECT since FROM lead_waits WHERE chat_key = ?').get(key)?.since;
+  assert.equal(wait(), t0);
+  // Менеджер ответил, клиент тут же написал снова — новое ожидание с нового сообщения
+  logOut({ key, text: 'Yes, 9 am', who: 'manager', staff: lena });
+  const t2 = new Date(Date.now() + 1000).toISOString();
+  lead.markWaiting(key, r.id, t2);
+  assert.equal(wait(), t2);
+});

@@ -101,8 +101,9 @@
       const groups = (list) => list.map((g) => ({ title: g.title.trim(), lines: g.lines.map((l) => ({ text: l.text.trim(), amount: amountOf(l.amount), currency: l.currency, method: l.method, ...(l.ref ? { ref: l.ref } : {}) }))
         .filter((l) => l.text || l.amount !== null) })).filter((g) => g.title || g.lines.length);
       const safe = {};
-      for (const s of d.safe) { const n = amountOf(s.amount); if (n) safe[s.currency] = (safe[s.currency] || 0) + n; }
-      return { vault: amountOf(d.vault) || 0, income: groups(d.income), returned: groups(d.returned), expenses: groups(d.expenses), safe, account: amountOf(d.account),
+      // Сумма не числом остаётся NaN: totals() пометит отчёт ошибкой, а не сохранит 0
+      for (const s of d.safe) { const n = amountOf(s.amount); if (n || Number.isNaN(n)) safe[s.currency] = (safe[s.currency] || 0) + n; }
+      return { vault: amountOf(d.vault) ?? 0, income: groups(d.income), returned: groups(d.returned), expenses: groups(d.expenses), safe, account: amountOf(d.account),
         ...(d.auto ? { auto: true } : {}), ...(d.skip?.length ? { skip: d.skip } : {}) };
     }
 
@@ -121,7 +122,8 @@
       const income = thb('income');
       const returned = thb('returned');
       const expenses = thb('expenses');
-      const bad = COLS.some(([c]) => lines(c).some((l) => Number.isNaN(l.amount))) || Number.isNaN(r.vault);
+      const bad = COLS.some(([c]) => lines(c).some((l) => Number.isNaN(l.amount))) || Number.isNaN(r.vault)
+        || Object.values(r.safe).some((v) => Number.isNaN(v)) || Number.isNaN(r.account);
       return { income, returned, expenses, incomeSum: r.vault + income, total: r.vault + income - returned - expenses, other: { income: other('income'), returned: other('returned'), expenses: other('expenses') }, bad };
     }
 

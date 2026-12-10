@@ -345,7 +345,9 @@ export function dayClose(day, staff, now = Date.now()) {
 /* ------------------------------------------------------------- Закрыть */
 
 const money = (v, { min = -MAX_SUM } = {}) => {
-  const n = Number(String(v ?? '').replace(/[\s,]/g, ''));
+  // Пустое поле — не 0: «своя сумма» без числа должна вернуть ошибку, а не закрыть день нулём
+  if (v === null || v === undefined || String(v).trim() === '') return null;
+  const n = Number(String(v).replace(/[\s,]/g, ''));
   return Number.isFinite(n) && n >= min && n <= MAX_SUM ? Math.round(n * 100) / 100 : null;
 };
 
@@ -390,8 +392,10 @@ export function closeDay(body, staff, now = Date.now()) {
     cashPicks[c] = pick;
   }
   const transfers = pickValue('transfers', picks.transfers, own.transfers, { p: d.transfers.p });
-  const ownerOut = money(body.owner?.out ?? d.owner.out, { min: 0 });
-  const ownerIn = money(body.owner?.in ?? d.owner.in, { min: 0 });
+  // Пустое поле владельца — это 0 (а не ошибка, как у «своей суммы»)
+  const ownerMoney = (v) => (v === null || v === undefined || String(v).trim() === '' ? 0 : money(v, { min: 0 }));
+  const ownerOut = ownerMoney(body.owner?.out ?? d.owner.out);
+  const ownerIn = ownerMoney(body.owner?.in ?? d.owner.in);
   if (ownerOut === null || ownerIn === null) throw new CloseError('bad_value', { field: 'owner' });
   const comment = cleanText(body.comment);
 

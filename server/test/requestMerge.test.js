@@ -20,6 +20,8 @@ test('тот же клиент: чат, телефон (последние 9 ц�
   assert.ok(m.sameClient(r, { channel: 'whatsapp', chatId: 'x', phone: '0812345678' }));
   assert.ok(m.sameClient(r, { channel: 'site', username: '@kate_t' }));
   assert.ok(!m.sameClient(r, { channel: 'site', username: 'other' }));
+  // Другой чат Telegram с тем же ником (ник сменили, его занял другой человек) — не тот же клиент
+  assert.ok(!m.sameClient(r, { channel: 'telegram', chatId: 777, username: 'kate_t' }));
 });
 
 test('вопрос → бронь в той же заявке; та же бронь — без изменений; другая — замена с «было → стало»', async () => {

@@ -613,12 +613,22 @@
       if (st.mode === 'card') body = `${head(titleOf(x), `${ICON[x.kind] || ''} ${no(x)}`)}${fullCard(x)}${msg}`;
       else if (st.mode === 'new' || st.mode === 'edit') body = `${head(t(x ? 'sv.editTitle' : 'sv.newTitle'), x ? no(x) : '')}${taskForm(x)}${msg}`;
       else if (STAGES.includes(st.mode)) body = `${head(t(`sv.go.${st.mode}`), no(x))}${stageForm(x, st.mode)}${msg}`;
+      // То же окно рисуем заново (ошибка, «Сохраняю…») — введённое не теряем
+      const same = dlg.open && !st.fresh && st.painted === `${st.mode}:${st.id}`;
+      const typed = same ? [...dlg.querySelectorAll('form [name]')].map((el) => [el.closest('form').getAttribute('class'), el.name, el.type === 'checkbox' ? el.checked : el.value]) : [];
       dlg.innerHTML = `<div class="sheet__body">${body}</div>`;
+      for (const [form, name, v] of typed) {
+        const el = [...dlg.querySelectorAll('form [name]')].find((x) => x.name === name && x.closest('form').getAttribute('class') === form);
+        if (!el) continue;
+        if (el.type === 'checkbox') el.checked = v; else if (el.type !== 'file') el.value = v;
+      }
+      st.painted = `${st.mode}:${st.id}`;
+      st.fresh = false;
       if (!dlg.open) dlg.showModal();
     }
 
     function open(mode, id = null, prefill = null) {
-      Object.assign(st, { mode, id: id === null ? null : Number(id), msg: null, busy: false, comment: false, prefill });
+      Object.assign(st, { mode, id: id === null ? null : Number(id), msg: null, busy: false, comment: false, prefill, fresh: true });
       paint();
     }
 
@@ -650,6 +660,7 @@
         const r = await api(path, { body });
         st.busy = false;
         st.comment = false;
+        st.fresh = true;
         if (r.warn === 'status_failed') flash(t('sv.warn.status'), 'error');
         else if (okText) flash(okText);
         if (r.job && st.data) {

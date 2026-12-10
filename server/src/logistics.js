@@ -28,7 +28,7 @@ import { journalRange, journalEvents } from './teamJournal.js';
 import { deptOfRole } from './team.js';
 import { getVehicle } from './fleetStore.js';
 import { teamRules, offHours } from './teamRules.js';
-import { bangkokDay, BANGKOK_MS } from './util.js';
+import { BANGKOK_MS } from './util.js';
 import { readCourierNote, NOTE_KINDS } from './ai/dispatcher.js';
 
 const DAY_MS = 86400000;
@@ -105,7 +105,6 @@ export async function logisticsReport({ from, to } = {}, now = Date.now()) {
   const toMs = Math.min(range.toMs + TAIL_MS, now);
   const list = couriers();
   const idx = await staffIndex(list);
-  const today = bangkokDay(now);
   const people = new Map();
   const rowOf = (s) => people.get(s.id) || people.set(s.id, { staff: s, days: new Map() }).get(s.id);
   const dayOf = (s, at) => {
@@ -169,7 +168,8 @@ export async function logisticsReport({ from, to } = {}, now = Date.now()) {
     const s = list.find((x) => String(x.id) === String(n.staff_id));
     const d = s && dayOf(s, n.at);
     if (!d) continue;
-    if (n.status === 'queued') { d.unread += 1; unread += 1; continue; }
+    // В очереди, но старше 2 дней — ИИ его уже не прочтёт (бот был выключен или кончился лимит): не «непрочитано»
+    if (n.status === 'queued') { if (n.at >= iso(now - NOTE_DAYS * DAY_MS)) { d.unread += 1; unread += 1; } continue; }
     if (n.status !== 'done' || !n.relevant) continue;
     const line = { at: n.at, kind: NOTE_KINDS.includes(n.kind) ? n.kind : 'other', ru: n.ru || '', en: n.en || '', th: n.th || '' };
     d.notes.push(line);
@@ -189,7 +189,8 @@ export async function logisticsReport({ from, to } = {}, now = Date.now()) {
         overtime: tasks.shifts ? round1(Math.max(0, hours - rules.overtimeHours)) : null,
         noStart: tasks.shifts ? !d.startMark : null,
         // Сегодня «ушёл» ещё впереди
-        noEnd: tasks.shifts ? !d.endMark && d.day < today : null,
+        // «Ушёл» не отмечен — только за прошлые смены: ночью (до 5 утра) вчерашняя смена ещё идёт
+        noEnd: tasks.shifts ? !d.endMark && d.day < workDay(iso(now)) : null,
         trips: tasks.trips ? trips.map(({ fresh, ...x }) => x) : [],
         noPhoto: tasks.photos ? trips.filter((x) => !x.photos && !x.fresh).length : null,
         notes: tasks.notes ? d.notes.sort((x, y) => x.at.localeCompare(y.at)) : [],

@@ -239,19 +239,30 @@ export const firstName = (full) => {
   return s.includes('@') ? '' : s.split(/\s+/)[0].replace(/[(),]/g, '');
 };
 
-const leaderQ = db.raw.prepare(`SELECT id, taken_by_id, taken_by_name FROM requests WHERE status = 'taken' AND archived_at IS NULL
-  AND merged_into IS NULL AND channel != 'test' AND (client_chat_id = ? OR (? IS NOT NULL AND client_phone = ?)) ORDER BY id DESC LIMIT 1`);
+// Взятая заявка ведёт диалог, пока она живая: не «Отказ»/«Завершена», взята за последние 30 дней или аренда ещё не кончилась
+const leaderQ = db.raw.prepare(`SELECT r.id, r.taken_by_id, r.taken_by_name FROM requests r LEFT JOIN request_stages s ON s.request_id = r.id
+  WHERE r.status = 'taken' AND r.archived_at IS NULL AND r.merged_into IS NULL AND r.channel != 'test'
+  AND COALESCE(s.stage, '') NOT IN ('lost', 'done') AND (r.taken_at >= ? OR COALESCE(r.date_to, '') >= ?)
+  AND (r.client_chat_id = ? OR (? IS NOT NULL AND r.client_phone = ?)) ORDER BY r.id DESC LIMIT 1`);
+// Новая заявка того же клиента, которую ещё никто не взял, — её сообщения видит вся группа
+const newerUntakenQ = db.raw.prepare(`SELECT id FROM requests WHERE status = 'new' AND archived_at IS NULL AND merged_into IS NULL
+  AND channel != 'test' AND id > ? AND (client_chat_id = ? OR (? IS NOT NULL AND client_phone = ?)) LIMIT 1`);
+const LEAD_DAYS = 30;
 
 /**
  * Кто ведёт заявку клиента этого диалога (последняя взятая): { requestId, email, name } или null.
  * Ему — уведомления об ответах клиента, даже если клиенту писал кто-то другой (админ) или заявку передали.
  */
-export function leaderOf(key) {
+export function leaderOf(key, now = Date.now()) {
   const c = q.chat.get(String(key || ''));
   if (!c) return null;
   const phone = c.phone || (/^wa:\d+$/.test(c.chat_key) ? `+${c.chat_key.slice(3)}` : null);
-  const r = leaderQ.get(String(c.address || ''), phone, phone);
-  return r ? { requestId: r.id, email: takerEmail(r.taken_by_id, r.taken_by_name), name: r.taken_by_name || '' } : null;
+  const since = new Date(now - LEAD_DAYS * 86400000).toISOString();
+  const yesterday = new Date(now + 7 * 3600000 - 86400000).toISOString().slice(0, 10);
+  const address = String(c.address || '');
+  const r = leaderQ.get(since, yesterday, address, phone, phone);
+  if (!r || newerUntakenQ.get(r.id, address, phone, phone)) return null;
+  return { requestId: r.id, email: takerEmail(r.taken_by_id, r.taken_by_name), name: r.taken_by_name || '' };
 }
 
 /** Подпись менеджера на языке клиента: «👤 Антон, менеджер JET Mobility:» */

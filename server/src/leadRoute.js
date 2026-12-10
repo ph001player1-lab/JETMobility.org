@@ -43,8 +43,12 @@ const q = {
   clientMsgs: db.raw.prepare(`SELECT id, chat_key, at, text, media FROM bot_messages WHERE who = 'client' AND id > ? ORDER BY id LIMIT 300`),
   waits: db.raw.prepare('SELECT * FROM lead_waits'),
   wait: db.raw.prepare('SELECT * FROM lead_waits WHERE chat_key = ?'),
+  // Уже ждёт — оставляем первое время; но если сотрудник после него ответил (или «Ответ не нужен»),
+  // это новое ожидание: иначе обход удалил бы старое, а новое сообщение клиента осталось бы без страховки
   addWait: db.raw.prepare(`INSERT INTO lead_waits (chat_key, request_id, since, alerted_at) VALUES (?, ?, ?, NULL)
-    ON CONFLICT(chat_key) DO NOTHING`),
+    ON CONFLICT(chat_key) DO UPDATE SET since = excluded.since, request_id = excluded.request_id, alerted_at = NULL
+    WHERE EXISTS (SELECT 1 FROM bot_messages m WHERE m.chat_key = lead_waits.chat_key AND m.who = 'manager' AND m.at >= lead_waits.since)
+      OR EXISTS (SELECT 1 FROM bot_chats c WHERE c.chat_key = lead_waits.chat_key AND c.no_reply_at >= lead_waits.since)`),
   alerted: db.raw.prepare('UPDATE lead_waits SET alerted_at = ? WHERE chat_key = ?'),
   dropWait: db.raw.prepare('DELETE FROM lead_waits WHERE chat_key = ?'),
   staffSince: db.raw.prepare(`SELECT 1 FROM bot_messages WHERE chat_key = ? AND who = 'manager' AND at >= ? LIMIT 1`),

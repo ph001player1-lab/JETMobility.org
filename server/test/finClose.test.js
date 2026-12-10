@@ -46,6 +46,9 @@ test('день без прошлого закрытого: касса по ва�
   assert.throws(() => closeDay({ day: '2026-12-04', picks: { income: 'g', expense: 'r', cash: { THB: 'r', USD: 'r', EUR: 'm' }, transfers: 'p' }, values: { cash: { EUR: 0 } } }, acc, NOW),
     err('no_source'), 'у переводов портала нет цифры');
 
+  // «Своя сумма» без числа — ошибка, а не 0
+  assert.throws(() => closeDay({ day: '2026-12-04', picks: { income: 'r', expense: 'r', cash: { THB: 'r', USD: 'r', EUR: 'm' }, transfers: 'm' }, values: { cash: { EUR: 0 }, transfers: '' } }, acc, NOW),
+    err('bad_value'), 'пустая своя сумма не закрывает день нулём');
   const c = closeDay({ day: '2026-12-04', picks: { income: 'r', expense: 'r', cash: { THB: 'r', USD: 'r', EUR: 'm' }, transfers: 'm' }, values: { cash: { EUR: 0 }, transfers: 50000 } }, acc, NOW);
   assert.equal(c.record.by, 'Panidak');
   assert.deepEqual(c.record.values.cash, { THB: 100000, USD: 1000, EUR: 0 });

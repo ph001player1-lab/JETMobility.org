@@ -93,8 +93,9 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
   const [events, idx] = await Promise.all([journalEvents(range.fromMs, range.toMs), journalIndex()]);
   const actorOf = (email, name) => { const s = idx.byWho(email, name); return s ? `p:${s.id}` : null; };
 
-  // Рабочий день: до 5 утра — ещё прошлый (как конец смены), но не раньше начала периода
-  const workDay = (iso) => { const d = shiftDayOf(iso); return d < range.from ? range.from : d; };
+  // Рабочий день: до 5 утра — ещё прошлый (как конец смены). Ночь после дня до начала периода — тот день,
+  // в этот период не входит (иначе ночная смена 30-го засчитывалась бы и днём 1-го — дважды за два месяца)
+  const addDay = (r, iso) => { const d = shiftDayOf(iso); if (d >= range.from) r.days.add(d); };
   const people = new Map();
   const row = (actor) => people.get(actor) || people.set(actor, personRow()).get(actor);
   const ai = { client: { runs: 0, usd: 0, chats: 0, replies: 0, requests: 0, errors: 0 }, docs: { runs: 0, usd: 0, people: 0, top: [] }, assistant: { runs: 0, usd: 0, people: 0 },
@@ -118,11 +119,11 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
       const sh = r.shifts.get(d) || r.shifts.set(d, { start: null, end: null }).get(d);
       if (e.type === 'shift_start' && (!sh.start || e.at < sh.start)) sh.start = e.at;
       if (e.type === 'shift_end' && (!sh.end || e.at > sh.end)) sh.end = e.at;
-      r.days.add(workDay(e.at));
+      addDay(r, e.at);
       continue;
     }
     r.actions++;
-    r.days.add(workDay(e.at));
+    addDay(r, e.at);
     r.slots.add(slotKey(Date.parse(e.at)));
     if (e.type === 'request_taken') r.taken++;
     else if (e.type === 'reply') r.replies += e.n || 1;
@@ -163,14 +164,14 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
     const actor = byEmail.get(t.email);
     if (!actor) continue;
     const r = row(actor);
-    r.days.add(workDay(new Date(Date.parse(`${t.day}T00:00:00+07:00`) + t.slot * 15 * 60000).toISOString()));
+    addDay(r, new Date(Date.parse(`${t.day}T00:00:00+07:00`) + t.slot * 15 * 60000).toISOString());
     r.slots.add(`${t.day}|${t.slot}`);
   }
   for (const m of q.groupMsgs.all(...a)) {
     const s = idx.byAuthor(m.author, m.author_name);
     if (!s) continue;
     const r = row(`p:${s.id}`);
-    r.days.add(workDay(m.ts));
+    addDay(r, m.ts);
     r.slots.add(slotKey(Date.parse(m.ts)));
   }
 

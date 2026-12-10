@@ -135,12 +135,14 @@ export async function handleTelegramPrivateMessage(msg) {
   const chat = telegramChat(msg.chat.id, msg.from);
   refreshNick(chat);
   // Telegram присылает номер контакта без «+»: 66944688871 → +66944688871
-  const contact = msg.contact?.phone_number
-    ? { phone: msg.contact.phone_number.replace(/^(?!\+)/, '+'), name: msg.contact.first_name }
-    : null;
+  const shared = msg.contact?.phone_number ? msg.contact.phone_number.replace(/^(?!\+)/, '+') : null;
+  // Свой номер — только контакт самого отправителя (кнопка «Отправить номер»). Чужой контакт
+  // не становится телефоном клиента: иначе по нему бот показал бы чужие брони
+  const own = shared && msg.contact.user_id && msg.from?.id && String(msg.contact.user_id) === String(msg.from.id);
+  const contact = own ? { phone: shared, name: msg.contact.first_name } : null;
   const media = msg.photo ? 'photo' : msg.voice ? 'voice' : msg.video ? 'video' : msg.document ? 'document' : msg.location ? 'location' : null;
   const logged = logClientIn({ channel: 'telegram', key: chat.key, address: msg.chat.id, name: [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(' '),
-    phone: contact?.phone || null, text: msg.text || msg.caption || (contact ? `📇 ${contact.phone}` : ''), media, extId: String(msg.message_id || '') });
+    phone: contact?.phone || null, text: msg.text || msg.caption || (shared ? `📇 ${shared}` : ''), media, extId: String(msg.message_id || '') });
   // Фото клиента (или картинка файлом) — скачиваем и сохраняем: в портале видна миниатюра
   const imageId = photoFileId(msg);
   const image = imageId ? downloadFile(imageId).catch(() => null) : null;

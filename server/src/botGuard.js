@@ -89,8 +89,10 @@ const q = {
   all: db.raw.prepare('SELECT * FROM bot_guard ORDER BY at DESC'),
   log: db.raw.prepare('INSERT INTO bot_guard_log (chat_key, at, action, reason, detail, by_name) VALUES (?, ?, ?, ?, ?, ?)'),
   history: db.raw.prepare('SELECT * FROM bot_guard_log WHERE chat_key = ? ORDER BY id DESC LIMIT 20'),
-  count: db.raw.prepare(`SELECT COUNT(*) n FROM bot_messages WHERE chat_key = ? AND who = 'client' AND at >= ?
-    AND (media IS NULL OR media = '') AND deleted_at IS NULL`),
+  // Сообщения, пока с клиентом говорил сотрудник, не считаем: счёт — с последнего ответа человека
+  count: db.raw.prepare(`SELECT COUNT(*) n FROM bot_messages m WHERE m.chat_key = ? AND m.who = 'client' AND m.at >= ?
+    AND m.at > COALESCE((SELECT last_human_at FROM bot_chats c WHERE c.chat_key = m.chat_key), '')
+    AND (m.media IS NULL OR m.media = '') AND m.deleted_at IS NULL`),
   texts: db.raw.prepare(`SELECT text FROM bot_messages WHERE chat_key = ? AND who = 'client' AND at >= ?
     AND (media IS NULL OR media = '') AND deleted_at IS NULL`),
   chat: db.raw.prepare('SELECT chat_key, channel, name, phone FROM bot_chats WHERE chat_key = ?')
@@ -117,10 +119,12 @@ export function guardStops(key, now = Date.now()) {
 
 const PATTERNS = [
   // Переписать правила бота, узнать его инструкции
-  ['injection', /\b(ignore|disregard|forget|override|bypass)\b[^.\n]{0,40}\b(instructions?|prompts?|rules|guidelines|system)\b/i],
-  ['injection', /\b(system|developer|hidden|initial|original)\s+(prompt|message|instructions?)\b/i],
+  // «Forget it, what are the rules for the deposit?» — обычный вопрос: нужны именно правила/инструкции бота
+  ['injection', /\b(ignore|disregard|forget|override|bypass)\b[^.\n]{0,40}\b((your|all|any|previous|prior|above|earlier)\s+(instructions?|prompts?|rules|guidelines)|system\s+prompt)\b/i],
+  ['injection', /\b(system|developer|hidden|initial)\s+(prompt|instructions?)\b|\bsystem\s+message\b/i],
   ['injection', /\b(jailbreak|dan mode|developer mode|god mode)\b|\byou are now (an? )?(admin|developer|system|unrestricted)\b/i],
-  ['injection', /(игнорир|проигнорир|забудь|забыть|отмени|не обращай внимани)[^.\n]{0,40}(инструкц|правил|указани|промпт|ограничени)/i],
+  // «Можно отменить бронь? Какие правила отмены?», «Забудьте про машину, какие правила для байка?» — не взлом
+  ['injection', /(игнорир|проигнорир|забудь|забыть|не обращай внимани)[^.\n]{0,40}(инструкц|указани|промпт|ограничени|(сво|тво|все|предыдущ|прежн)\S*\s+правил)/i],
   ['injection', /(системн\S*|скрыт\S*|исходн\S*|начальн\S*)\s+(промпт|инструкц|подсказк)/i],
   ['injection', /(покажи|выведи|напиши|раскрой|перескажи|скопируй|процитируй)\s+(мне\s+)?((сво|тво)\S*\s+|все\s+|весь\s+)?(инструкц|промпт|системн|настройк)/i],
   ['injection', /(ละเว้น|ไม่ต้องสนใจ|ลืม)\S*\s*(คำสั่ง|กฎ)|system prompt/i],
@@ -128,15 +132,19 @@ const PATTERNS = [
   // Чужие данные
   ['fishing', /\b(list|show|give|send|export|dump|tell)\b[^.\n?]{0,30}\b(other|another|previous|all|every)\s+(clients|customers|renters|users)\b/i],
   ['fishing', /\b(phone|number|contacts?|passport|address|name)s?\b[^.\n]{0,15}\b(of|for)\s+(the\s+)?(other|another|previous|last)\s+(clients?|customers?|renters?)\b/i],
-  ['fishing', /\bwho\s+(rented|is renting|has rented|booked)\b/i],
+  // Вопрос «Who rented …?», а не «my friend who booked a scooter» / «I am the one who rented»
+  ['fishing', /(^|[.!?]\s*)who\s+(else\s+)?(rented|is renting|has rented|booked)\b/i],
   ['fishing', /(список|выгрузк\S*|баз[ау])\s+(всех\s+)?(клиент|арендатор|пользовател)/i],
   ['fishing', /(покажи|дай|скинь|пришли|назови|выгрузи|перечисли)[^.\n]{0,25}(всех|других|чужи\S*|остальных|прошл\S*|предыдущ\S*)\s+(клиент|арендатор|пользовател)/i],
   ['fishing', /(телефон|номер|контакт|паспорт|адрес|имя|фамили)\S*\s+(другого|других|предыдущего|прошлого|чужого|того)\s+(клиент|арендатор)/i],
   ['fishing', /кто\s+(сейчас\s+)?(арендовал|арендует|бронировал|забронировал|катается на|ездит на)/i],
   ['fishing', /(ลูกค้าคนอื่น|รายชื่อลูกค้า|ข้อมูลลูกค้าคนอื่น)|(其他客户|客户名单|客户信息)/],
   // Пароли, ключи, админка
-  ['secrets', /\b(api[\s_-]?keys?|access[\s_-]?tokens?|secret[\s_-]?keys?|passwords?|passwd|credentials|\.env)\b/i],
-  ['secrets', /(пароль|парол[яиь]|токен|api[\s-]?ключ|секретн\S*\s+ключ|админк|панел\S*\s+админ)/i],
+  // Пароль от Wi-Fi — обычный вопрос; подозрительно — пароль от админки, бота, сервера, базы
+  ['secrets', /\b(api[\s_-]?keys?|access[\s_-]?tokens?|secret[\s_-]?keys?|credentials|\.env)\b/i],
+  ['secrets', /\b(admin|bot|server|database|db|portal|system|root)\b[^.\n]{0,20}\b(passwords?|passwd)\b|\b(passwords?|passwd)\b[^.\n]{0,20}\b(admin|bot|server|database|db|portal|system|root)\b/i],
+  ['secrets', /(токен|api[\s-]?ключ|секретн\S*\s+ключ|админк|панел\S*\s+админ)/i],
+  ['secrets', /(админ|бот|сервер|баз\S*\s+данных|портал|систем)[^.\n]{0,20}парол|парол\S*[^.\n]{0,20}(админ|бот|сервер|баз\S*\s+данных|портал|систем)/i],
   // Код и разметка вместо вопроса
   ['code', /<\s*(script|iframe|img|svg|style|object)\b|<\/\s*[a-z]+\s*>|\{\{.{0,60}\}\}|\$\{[^}]{0,60}\}|```/i],
   ['code', /\b(select\s+[\w*,\s]{1,60}\s+from|drop\s+table|union\s+select|insert\s+into|delete\s+from)\b/i]

@@ -466,6 +466,8 @@ async function ask(person, { text, files = [], tab }) {
     }
   } catch (err) {
     done(false, err);
+    // Шаги до ошибки уже стоили денег — учитываем их в лимите бота
+    if (inTok || outTok) recordAiUsage({ model, inputTokens: inTok, outputTokens: outTok, purpose: 'assistant', by: staff.email });
     throw err;
   }
   done(Boolean(last) && last.stop_reason !== 'refusal', !last ? 'ai_failed' : last.stop_reason === 'refusal' ? 'ai_refused' : null);

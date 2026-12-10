@@ -80,6 +80,8 @@ export function sameClient(r, who) {
   if (who.chatId != null && who.chatId !== '' && r.channel === who.channel && String(r.client_chat_id || '') === String(who.chatId)) return true;
   const tail = phoneTail(who.phone);
   if (tail && phoneTail(r.client_phone) === tail) return true;
+  // Другой чат Telegram с тем же ником — не тот же клиент: ник можно сменить, и его займёт другой человек
+  if (who.channel === 'telegram' && r.channel === 'telegram' && r.client_chat_id) return false;
   const u = nick(who.username);
   return Boolean(u) && nick(r.client_username) === u;
 }

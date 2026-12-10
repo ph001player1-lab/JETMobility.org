@@ -114,7 +114,7 @@ const n = (k, v, f = 'n', extra = {}) => ({ k, v, f, ...extra });
 const problem = (k, p = {}, tone = 'warn') => ({ k, p, tone });
 
 const BOARDS = {
-  async mkt(data, win) {
+  async mkt(data, win, now, ceiled) {
     const m = (await data.reports()).marketing;
     const visitors = sum(m.hosts, (h) => h.visitors);
     const conv = m.dialogs ? Math.round((m.withRequest / m.dialogs) * 100) : null;
@@ -125,7 +125,8 @@ const BOARDS = {
     if (m.dialogs >= 5 && conv < 20) problems.push(problem('lowConv', { pct: conv, n: m.withRequest, of: m.dialogs }));
     if (win.period !== 'today' && !visitors) problems.push(problem('noVisits'));
     if (m.leads >= 3 && unknown / m.leads >= 0.3) problems.push(problem('noSource', { n: unknown, of: m.leads }));
-    try {
+    // Разбор диалогов — только если раздел «Диалоги» открыт роли агента (плитка владельца — без потолка)
+    if (!ceiled || can(ceiled, 'dialogs.view')) try {
       const d = await data.dialogs();
       const cause = d.causes.find((c) => c.cause !== 'unknown');
       if (cause && cause.n >= 2) problems.push(problem('topCause', { cause: cause.cause, n: cause.n }));
@@ -187,7 +188,9 @@ const BOARDS = {
       const idle = allStaff().filter((s) => s.workStatus === 'active' && s.active !== false && !['agent', 'investor', 'owner'].includes(s.roleId) && !worked.has(`p:${s.id}`));
       if (idle.length) problems.push(problem('idle', { n: idle.length, names: idle.slice(0, 4).map((s) => s.name || s.email || '').filter(Boolean) }));
     }
-    const late = (await data.tasks()).filter((x) => ['new', 'work'].includes(x.stage) && x.due && x.due < new Date(Date.now() + BKK_MS).toISOString().slice(0, 16));
+    // Срок без времени — до конца дня по Пхукету (как в портале)
+    const dueMs = (due) => Date.parse(due.length > 10 ? `${due.slice(0, 16)}:00+07:00` : `${due}T23:59:59+07:00`);
+    const late = (await data.tasks()).filter((x) => ['new', 'work'].includes(x.stage) && x.due && dueMs(x.due) < Date.now());
     if (late.length) problems.push(problem('tasksLate', { n: late.length }));
     const budgets = aiBotsView().filter((b) => b.budgetUsd > 0 && b.month.usd >= b.budgetUsd * 0.8);
     if (budgets.length) problems.push(problem('aiBudget', { ids: budgets.map((b) => b.id) }));
@@ -244,9 +247,9 @@ function agentState(agent) {
 }
 
 /** Цифры и проблемы одного агента за период */
-async function boardOf(agent, data, win, now) {
+async function boardOf(agent, data, win, now, ceiled = null) {
   try {
-    return { ...(await BOARDS[agent.dept](data, win, now)), ok: true };
+    return { ...(await BOARDS[agent.dept](data, win, now, ceiled)), ok: true };
   } catch (err) {
     console.error(`Council board ${agent.dept} failed:`, err.message);
     return { nums: [], problems: [], ok: false };
@@ -332,7 +335,7 @@ function departmentTool(agent, staff, viewer, now) {
       const win = windowOf(period, now);
       const data = dataFor(win, viewer, now);
       try {
-        return json({ period: win.period, from: win.fromDay, to: win.toDay, ...(await detailsOf(agent, data, win, now)) });
+        return json({ period: win.period, from: win.fromDay, to: win.toDay, ...(await detailsOf(agent, data, win, now, staff)) });
       } catch (err) {
         return json({ error: 'failed', detail: err.message });
       }
@@ -340,15 +343,20 @@ function departmentTool(agent, staff, viewer, now) {
   })];
 }
 
-// Подробности для ИИ — без телефонов и почт
-async function detailsOf(agent, data, win, now) {
-  const board = await boardOf(agent, data, win, now);
+/** Деньги из отчёта — только если «Финансы» открыты роли агента (потолок): иначе суммы убираем */
+const SALES_MONEY = ['moneyIn', 'moneyTotal', 'deposits', 'refunds', 'prepaid'];
+const SERVICE_MONEY = ['kept', 'keptTotal'];
+const withoutMoney = (obj, keys, staff) => (obj && !can(staff, 'finance.view') ? Object.fromEntries(Object.entries(obj).filter(([k]) => !keys.includes(k))) : obj);
+
+// Подробности для ИИ — без телефонов и почт; разделы, закрытые роли агента, — без их данных
+async function detailsOf(agent, data, win, now, staff) {
+  const board = await boardOf(agent, data, win, now, staff);
   const base = { dashboard: board.nums, problems: board.problems };
   switch (agent.dept) {
     case 'mkt': {
       const m = (await data.reports()).marketing;
       let dialogs = null;
-      try { const d = await data.dialogs(); dialogs = { funnel: d.funnel, causes: d.causes, botErrors: d.botErrors, counts: d.counts }; } catch { dialogs = null; }
+      if (can(staff, 'dialogs.view')) try { const d = await data.dialogs(); dialogs = { funnel: d.funnel, causes: d.causes, botErrors: d.botErrors, counts: d.counts }; } catch { dialogs = null; }
       const agents = (await data.agents()).list.map(({ name, connected, telegram, lastSeen, daysAway, source, visits, leads, commission, balance }) =>
         ({ name, connected, telegramBotStarted: telegram, lastSeenInCabinet: lastSeen, daysAway, source, visits, leads, commission, balanceToPay: balance }));
       return { ...base, marketing: m, dialogs, outsideAgents: agents };
@@ -357,7 +365,7 @@ async function detailsOf(agent, data, win, now) {
       const s = (await data.reports()).sales;
       const open = (await data.deals()).filter(({ d }) => ['new', 'work', 'booked', 'confirmed'].includes(d.stage))
         .slice(0, 40).map(({ r, d }) => ({ id: r.id, stage: d.stage, since: d.stageAt, channel: r.channel, model: r.model, from: r.date_from, to: r.date_to, takenBy: r.taken_by_name || null }));
-      return { ...base, sales: s, openRequests: open };
+      return { ...base, sales: withoutMoney(s, SALES_MONEY, staff), openRequests: open };
     }
     case 'fin': {
       let money = null;
@@ -377,7 +385,7 @@ async function detailsOf(agent, data, win, now) {
       const s = (await data.reports()).service;
       let items = [];
       try { items = (await data.inspector()).items.slice(0, 30).map((x) => ({ kind: x.kind, vehicle: x.vehicle, until: x.until, level: x.level, km: x.km, day: x.day })); } catch { items = []; }
-      return { ...base, service: s, inspector: items };
+      return { ...base, service: withoutMoney(s, SERVICE_MONEY, staff), inspector: items };
     }
     case 'log': {
       const r = await data.logistics();
@@ -403,7 +411,7 @@ async function askAgent(agent, person, { text, period, brief = false, batch = nu
   const homeOpen = can(staff, `${HOME[agent.dept]}.view`);
   let dashboard = null;
   if (homeOpen) {
-    const board = await boardOf(agent, dataFor(win, person, now), win, now);
+    const board = await boardOf(agent, dataFor(win, person, now), win, now, staff);
     dashboard = { nums: board.nums, problems: board.problems };
   }
   const messages = [];
@@ -451,6 +459,8 @@ async function askAgent(agent, person, { text, period, brief = false, batch = nu
     }
   } catch (err) {
     done(false, err);
+    // Шаги до ошибки уже стоили денег — учитываем их в лимите бота
+    if (inTok || outTok) recordAiUsage({ model, inputTokens: inTok, outputTokens: outTok, purpose: agent.purpose, by: person.email });
     throw err;
   }
   done(Boolean(last) && last.stop_reason !== 'refusal', !last ? 'ai_failed' : last.stop_reason === 'refusal' ? 'ai_refused' : null);

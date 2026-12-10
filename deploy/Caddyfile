@@ -99,7 +99,7 @@
 		X-Frame-Options DENY
 		Referrer-Policy no-referrer
 		X-Robots-Tag "noindex, nofollow"
-		Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+		Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-src https://www.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 		# Телефоны всегда проверяют, не обновился ли портал (у API свой заголовок)
 		?Cache-Control "no-cache"
 		-Server

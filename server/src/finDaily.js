@@ -657,10 +657,11 @@ export function importDaily({ file }, staff, now = Date.now()) {
   const added = [];
   const skipped = [];
   const mismatch = [];
-  for (const sh of sheets) {
-    const got = parseSheet(sh.rows);
+  // Сначала разбираем все листы: ошибка в одном — и не сохраняется ни один (а не половина файла)
+  const parsed = sheets.map((sh) => parseSheet(sh.rows));
+  for (const got of parsed) {
     if (!got || got.day > today) continue;
-    if (q().one.get(got.day)) { skipped.push(got.day); continue; }
+    if (q().one.get(got.day) || added.includes(got.day)) { skipped.push(got.day); continue; }
     const t = totalsOf(got.report);
     if (got.total !== null && Math.abs(got.total - t.total) >= 1) mismatch.push({ day: got.day, file: round2(got.total), portal: t.total });
     store(got.day, got.report, staff, { imported: true, feed: !hasGroupReport(got.day) && !getClose(got.day) }, now);

@@ -46,6 +46,8 @@ export function requestOfChat(r, chat) {
   if (r.client_chat_id && chat.id != null && r.channel === chat.channel && String(r.client_chat_id) === String(chat.id)) return true;
   const phone = tail(chat.phone);
   if (phone && tail(r.client_phone) === phone) return true;
+  // Ник — только если у заявки нет своего чата Telegram: ник можно сменить, и его займёт другой человек
+  if (r.channel === 'telegram' && r.client_chat_id) return false;
   const nick = nickOf(chat.username);
   return Boolean(nick) && chat.channel === 'telegram' && nickOf(r.client_username) === nick;
 }
