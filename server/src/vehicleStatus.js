@@ -29,7 +29,7 @@ import { bangkokDay as dayOf } from './util.js';
 import * as db from './db.js';
 import { freeFromAt, isFreeBetween } from './ws/timeline.js';
 import { getWsSnapshot } from './ws/sync.js';
-import { rentEndMs, isOverdue } from './rentRules.js';
+import { rentEndMs, isOverdue, checkoutTime } from './rentRules.js';
 
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
@@ -298,6 +298,13 @@ export function portalSnapshot(units, now = Date.now(), win = null) {
     const wsStatus = w ? w.status : null;
     // Отрезки из WS помечены: в календаре они пунктиром — «только в Автопрокате»
     const wsSegs = w ? (w.segments || []).map((x) => ({ kind: x.kind, from: Date.parse(x.from), to: Date.parse(x.to), ws: true })) : [];
+    // Бронь в портале — по дням, без часов (с 00:00 первого дня до конца последнего), в Автопрокате — с часом:
+    // в первый день до её часа в WS (и в последний — после) «бронь» против «свободна» — одно и то же, не расхождение
+    const bookingDay = portalStatus === 'reserve' && wsStatus === 'free' && sameDayBooking(segments, wsSegs, now);
+    // Час выдачи текущей брони портала (она по дням, без часа): из Автопроката, если там бронь (или аренда)
+    // начинается в тот же день, иначе — расчётный час. По нему «Бронь не выдана», а не с 00:00
+    const curBooking = segments.find((x) => x.kind === 'reserve' && x.from <= now && now < x.to);
+    const pickupAt = curBooking ? pickupOf(curBooking.from, wsSegs) : null;
     for (const r of h.rents) seen(r.from, r.to);
     if (h.rent) seen(h.rent.start, planEnd ?? now);
     for (const b of h.bookings) if (dayStart(b.to) + DAY_MS > now) seen(dayStart(b.from), dayStart(b.to) + DAY_MS);
@@ -336,7 +343,7 @@ export function portalSnapshot(units, now = Date.now(), win = null) {
       }
       source = { kind: 'check', by: checked.by_name || checked.by_email, at: checked.at, choice: checked.choice };
     } else if (portalHas) {
-      if (wsStatus && wsStatus !== portalStatus) { needsCheck = true; effective = both(); }
+      if (wsStatus && wsStatus !== portalStatus && !bookingDay) { needsCheck = true; effective = both(); }
     } else if (wsStatus && wsStatus !== 'free') {
       // В портале по технике ничего нет, а в WS она занята — берём из WS и просим проверить
       status = wsStatus;
@@ -365,9 +372,10 @@ export function portalSnapshot(units, now = Date.now(), win = null) {
       }
       effective = both();
     }
-    // С какого момента расхождение: последнее изменение в портале (отчёт, событие) или в WS — позже
+    // С какого момента расхождение: последнее изменение в портале (отчёт, событие), в WS или момент, когда статус
+    // в портале стал нынешним сам по времени (бронь по дням началась в 00:00) — что позже
     const checkSince = needsCheck
-      ? Math.max(h.last ? Date.parse(h.last.at) || 0 : 0, wsChanged.get(key) || 0) || null : null;
+      ? Math.max(h.last ? Date.parse(h.last.at) || 0 : 0, wsChanged.get(key) || 0, statusSince(segments, now) || 0) || null : null;
     const freeFrom = freeFromAt(effective, now, windowTo);
     // У кого техника: текущая аренда, иначе бронь сейчас или ближайшая
     // «Верно: WS» — аренда и бронь портала, шедшие в момент проверки, не считаются
@@ -393,7 +401,7 @@ export function portalSnapshot(units, now = Date.now(), win = null) {
       id: u.id, vehicleId: u.id, plate: u.plate, model: u.model || '', wsModel: u.wsName || '', type: u.type || null,
       status, portalStatus, wsStatus, needsCheck, checkSince: checkSince ? new Date(checkSince).toISOString() : null,
       // Проверили (или портал прав), а в WS всё ещё другое — пока WS не исправят
-      wsMismatch: Boolean(wsStatus) && !needsCheck && (status !== wsStatus || Boolean(dateCase && checked?.choice === 'portal')),
+      wsMismatch: Boolean(wsStatus) && !needsCheck && !bookingDay && (status !== wsStatus || Boolean(dateCase && checked?.choice === 'portal')),
       // Дата возврата в портале и в WS разная: ws_longer — в WS продлили, portal_longer — в WS аренда короче
       dateCheck: dateCase ? { kind: dateCase, portalUntil, wsUntil } : null,
       source, portalSig, wsSig,
@@ -403,6 +411,7 @@ export function portalSnapshot(units, now = Date.now(), win = null) {
       needsRepair: u.status === 'Needs Repair' && !(status === 'service' && !needsCheck), repairDone: u.status === 'Needs Repair' && status === 'service' && !needsCheck, overdue: Boolean(rentNow) && overdue && status === 'rent', until: rentNow ? until : null,
       // Возврат по плану (последний день в расчётный час или время из договора)
       returnAt: rentNow && planEnd !== null ? new Date(planEnd).toISOString() : null,
+      pickupAt: pickupAt === null ? null : new Date(pickupAt).toISOString(),
       nextBooking: live.find((b) => dayStart(b.from) > now) || null,
       last: h.last, history: [...h.log].reverse(), deposit: null, tariffs: [], holder,
       segments: effective.map((x) => ({ kind: x.kind, from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString(), ...(x.client ? { client: x.client } : {}), ...(x.ws ? { ws: true } : {}), ...(x.ok ? { ok: true } : {}), ...(x.late ? { late: true } : {}) })),
@@ -471,6 +480,39 @@ export function setStatusFix(ref, input, staff) {
 function statusOf(segments, now) {
   const nowSegs = segments.filter((x) => x.from <= now && now < x.to);
   return ['rent', 'service', 'reserve'].find((k) => nowSegs.some((x) => x.kind === k)) || 'free';
+}
+
+/**
+ * С какого момента статус в портале такой, как сейчас (по отрезкам: бронь по дням началась в 00:00, аренда
+ * кончилась и техника освободилась). Ремонт из карточки — отрезок «с минуту назад», по нему момент неизвестен: null
+ */
+function statusSince(segments, now) {
+  if (segments.some((x) => x.card && x.from <= now && now < x.to)) return null;
+  const cur = statusOf(segments, now);
+  const marks = [...new Set(segments.flatMap((x) => [x.from, x.to]))].filter((t) => t <= now).sort((a, b) => b - a);
+  for (const t of marks) if (statusOf(segments, t - 1) !== cur) return t;
+  return null;
+}
+
+/** Час выдачи брони, которая в портале с 00:00 дня dayFrom: начало брони или аренды в WS в тот же день, иначе расчётный час */
+function pickupOf(dayFrom, wsSegs) {
+  const w = wsSegs.filter((x) => ['reserve', 'rent'].includes(x.kind) && x.from >= dayFrom && x.from < dayFrom + DAY_MS)
+    .sort((a, b) => a.from - b.from)[0];
+  return w ? w.from : Date.parse(`${dayOf(dayFrom)}T${checkoutTime()}:00+07:00`);
+}
+
+/**
+ * Сейчас в портале бронь по дням, а в Автопрокате та же бронь начнётся сегодня позже (или сразу аренда)
+ * либо кончилась сегодня раньше. Другие статусы в портале сейчас (аренда, ремонт) — не этот случай
+ */
+function sameDayBooking(segments, wsSegs, now) {
+  const today = dayStart(dayOf(now));
+  const tomorrow = today + DAY_MS;
+  const covering = segments.filter((x) => x.from <= now && now < x.to);
+  if (covering.some((x) => x.kind !== 'reserve')) return false;
+  return covering.some((r) => wsSegs.some((x) =>
+    (r.from === today && ['reserve', 'rent'].includes(x.kind) && x.from > now && x.from < tomorrow)
+    || (r.to === tomorrow && x.kind === 'reserve' && x.to <= now && x.to >= today)));
 }
 
 /**

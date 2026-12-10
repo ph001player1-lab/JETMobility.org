@@ -93,11 +93,13 @@ function vehicleProblems(tx, snapshot, now) {
     const current = parsed(car).find((s) => s.from <= now && now < s.to);
     if (!current) continue;
     const target = { tab: 'fleet', q: car.plate };
-    if (current.kind === 'reserve' && now - current.from >= LIMITS.bookingNotIssuedHours * HOUR_MS) {
+    // Бронь в портале — по дням: время выдачи — час брони в Автопрокате или расчётный час (pickupAt), не 00:00
+    const pickup = current.kind === 'reserve' ? Math.max(current.from, Date.parse(car.pickupAt) || 0) : null;
+    if (current.kind === 'reserve' && now - pickup >= LIMITS.bookingNotIssuedHours * HOUR_MS) {
       problems.push({
         group: 'bookings', level: 'error', target,
         title: tx.t('bookingNotIssued.title', { car: carName(car) }),
-        detail: tx.t('bookingNotIssued.detail', { when: since(tx, current.from, now, windowFrom) })
+        detail: tx.t('bookingNotIssued.detail', { when: since(tx, pickup, now, windowFrom) })
       });
     }
     // Срок аренды прошёл, а возврата в группе (или в портале) нет
