@@ -103,7 +103,8 @@ export function updateMove(id, { amount, currency, method, note, category }) {
  */
 export function portalMoneyRows() {
   return q.all.all().map((r) => {
-    const cash = r.method === 'cash';
+    // Способ не указан (старые записи) — наличные, как в Daily Report бухгалтера
+    const cash = r.method === 'cash' || !r.method;
     const inn = r.dir === 'in';
     const back = !inn && r.kind === 'booking_refund' ? r.thb : 0;
     const rent = inn && (r.kind === 'extension' || RENT_CATEGORIES.has(r.category)) ? r.thb : back ? -back : 0;

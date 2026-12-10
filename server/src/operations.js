@@ -713,7 +713,10 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     const extras = charges(f.extras, 'extra');
     const damages = money(f.damages);
     const refund = num(f.refundAmount) > 0 ? num(f.refundAmount) : 0;
+    if (refund > 0 && !PAY_METHODS.includes(f.refundPay)) throw new HttpError(400, 'method_required');
     const renter = contract?.data.renter?.name || null;
+    // Копии денег бухгалтеру — только когда возврат прошёл целиком (при ошибке всё откатывается)
+    const copies = [];
     if (contract) {
       const lang = contract.lang;
       const id = docCall(() => saveDocument({
@@ -735,14 +738,14 @@ async function applyOp(kind, f, buffers, kinds, staff) {
       const m = addCashMove({ dir: 'in', kind: 'return_extra', category: x.cat, amount: x.thb, currency: 'THB', method: x.method, vehicleId: vehicle.id, contractId: contract?.id,
         party: renter, note: `доплата при возврате${x.text ? `: ${x.text}` : ''}` }, staff);
       done.push({ type: 'money', dir: 'in', kind: 'return_extra', category: x.cat, thb: m.thb });
-      moneyCopy('Extra paid', m, vehicle, [payCategoryName(x.cat, 'en'), contract?.number].filter(Boolean).join(' · '), staff);
+      copies.push(() => moneyCopy('Extra paid', m, vehicle, [payCategoryName(x.cat, 'en'), contract?.number].filter(Boolean).join(' · '), staff));
     }
     // Возврат залога; удержанное остаётся в кассе — его статьи в заметке (выручкой его считает «Закрытие дня»: залог минус возврат)
     if (refund > 0) {
       const m = addCashMove({ dir: 'out', kind: 'deposit_refund', category: 'deposit', amount: refund, currency: 'THB', method: f.refundPay, vehicleId: vehicle.id, contractId: contract?.id, party: renter,
         note: `возврат залога при возврате техники${deductions.length ? ` · удержано: ${keptNote(deductions)}` : ''}` }, staff);
       done.push({ type: 'money', dir: 'out', kind: 'deposit_refund', thb: m.thb });
-      moneyCopy('Deposit returned', m, vehicle, [contract?.number, deductions.length ? `kept: ${keptNote(deductions)}` : null].filter(Boolean).join(' · '), staff);
+      copies.push(() => moneyCopy('Deposit returned', m, vehicle, [contract?.number, deductions.length ? `kept: ${keptNote(deductions)}` : null].filter(Boolean).join(' · '), staff));
     }
     // Отчёт в рабочую группу — всё, что внесли: пробег, топливо, повреждения, удержания, доплата, залог
     const details = [
@@ -762,6 +765,7 @@ async function applyOp(kind, f, buffers, kinds, staff) {
       done.push({ type: 'report', plate: vehicle.plate, wa: wa.status, photos: wa.status === 'sent' ? all.length : 0 });
     }
     if (updateVehicleStats(vehicle.id, { mileage: int(f.mileage) }, staff.email)) done.push({ type: 'mileage', plate: vehicle.plate, mileage: int(f.mileage) });
+    for (const send of copies) send();
   }
 
   if (kind === 'swap') {
@@ -832,6 +836,7 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     const perDay = int(f.perDay);
     const extra = int(f.extraPrice) ?? (perDay && days ? perDay * days : null);
     const paid = int(f.paid) || 0;
+    if (paid > 0 && !PAY_METHODS.includes(f.payMethod)) throw new HttpError(400, 'method_required');
     const id = docCall(() => saveDocument({
       kind: 'addendum', contractId: contract.id, lang: contract.lang,
       data: { date: today, extension: { newReturn: `${newTo}T${time}`, perDay, extraPrice: extra, paid } }
@@ -859,6 +864,7 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     const incCat = payCategoryKeys('income').includes(inc.category) ? inc.category : 'other';
     // Дата денег: прошлый день — полдень того дня по Бангкоку (как у расходов), будущее — нельзя
     const date = moneyDate(refund ? f.refundDate : inc.date);
+    if (!PAY_METHODS.includes(refund ? f.refundPay : inc.method)) throw new HttpError(400, 'method_required');
     const m = addCashMove({
       at: date === today ? undefined : `${date}T05:00:00.000Z`,
       dir: refund ? 'out' : 'in', kind, category: refund ? 'deposit' : incCat,
@@ -892,6 +898,7 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     const total = int(f.total) || 0;
     if (total && paid > total) throw new HttpError(400, 'prepaid_over_total');
     const method = PAY_METHODS.includes(f.payMethod) ? f.payMethod : null;
+    if (paid > 0 && !method) throw new HttpError(400, 'method_required');
     let m = null;
     if (paid > 0) {
       m = addCashMove({ dir: 'in', kind: 'booking', category: 'rent', amount: paid, currency: 'THB', method, vehicleId: vehicle.id, party: name, note: `предоплата брони ${from.slice(8, 10)}.${from.slice(5, 7)}–${to.slice(8, 10)}.${to.slice(5, 7)}` }, staff);

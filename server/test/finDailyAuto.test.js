@@ -56,17 +56,17 @@ test('новый день: её операции встают сами, по к�
     ['Client B', 'Other · helmet', 500, 'THB', 'transfer', `m${extras.id}`]
   ]);
   assert.deepEqual(flat(v.report, 'returned'), [
-    ['Toyota Yaris (2222)', 'Deposit', 2000, 'THB', 'cash', `x${depositBack}`],
     ['Toyota Yaris (2222)', 'Deposit', 3000, 'THB', 'cash', `m${refund.id}`]
-  ], '«Другое» со словом Deposit и возврат залога — в Returned, одним блоком машины');
+  ], 'возврат залога — в Returned');
   assert.deepEqual(flat(v.report, 'expenses'), [
     ['Fuel', 'Honda Click (1111)', 300, 'THB', 'cash', `x${fuel}`],
     ['Salary', 'Staff One · advance', 1500, 'THB', 'cash', `x${salary}`],
     ['Alex personal', 'Shop', 900, 'THB', 'cash', `x${personal}`],
+    ['Other', 'Toyota Yaris (2222) · Deposit back to client', 2000, 'THB', 'cash', `x${depositBack}`],
     ['Workshop', 'Toyota Yaris (2222)', 10, 'USD', 'transfer', `x${usd}`]
-  ], 'статья — заголовок; зарплата — с сотрудником; личное — Alex personal; валюта — как платили');
+  ], 'статья — заголовок; «Другое» — расход по статье, даже со словом Deposit; личное — Alex personal; валюта — как платили');
   assert.equal(v.totals.income, 4000, 'перевод — не касса');
-  assert.equal(v.totals.expenses, 300 + 1500 + 900);
+  assert.equal(v.totals.expenses, 300 + 1500 + 900 + 2000);
   // Подсказки: её операций нет, чужие — есть, приход «доп.» тоже (раньше терялся)
   const ids = v.suggestions.map((s) => s.id);
   assert.ok(!ids.some((id) => [`pm${rent.id}`, `pm${extras.id}`, `px${fuel}`].includes(id)));
@@ -92,7 +92,7 @@ test('сохранили — правка и отмена операции ме�
   const v = fd.dailyView(DAY, acc, NOW);
   assert.equal(v.autoChanged, true, 'операции поменялись — отчёт надо сохранить');
   assert.deepEqual(flat(v.report, 'income')[0], ['Honda Click (1111)', 'Rent', 4500, 'THB', 'cash', `m${rent.id}`]);
-  assert.deepEqual(flat(v.report, 'returned'), [['Toyota Yaris (2222)', 'Deposit', 2000, 'THB', 'cash', `x${depositBack}`]], 'отменённая — ушла');
+  assert.deepEqual(flat(v.report, 'returned'), [], 'отменённая — ушла');
   assert.deepEqual(flat(v.report, 'expenses')[0], ['Fuel', 'Click 1111 full tank', 400, 'THB', 'cash', `x${fuel}`], 'её текст остаётся, сумма — из операции');
   // Статью поменяли — строка переезжает в другой блок
   db.raw.prepare("UPDATE expenses SET category = 'delivery' WHERE id = ?").run(fuel);

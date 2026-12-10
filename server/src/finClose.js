@@ -31,6 +31,7 @@ import * as db from './db.js';
 import { currentRates, moneyOf, moneyRowsBetween, cashNotesAt, isOwnerName } from './finance.js';
 import { reportOfDay, reportsBetween } from './finbot.js';
 import { portalExpensesBetween } from './operations.js';
+import { opsBetween } from './opsRegistry.js';
 import { itPaymentsBetween } from './itSettings.js';
 import { ledgerAt } from './groupFinance.js';
 import { isOwnerOrAdmin } from './opPerms.js';
@@ -86,12 +87,15 @@ function liveRates() {
 
 /* ----------------------------------------------------------- Источники */
 
+/** Блок личных денег владельца в отчёте бухгалтера («… personal») */
+const PERSONAL_RE = /personal/i;
+
 /** Отчёт бухгалтера за день → приход, расход, залоги по машинам, касса по валютам */
 function reportFigures(rep, rates) {
   if (!rep) return null;
   const d = rep.data || {};
   const thb = (x) => (x.currency === 'THB' ? Number(x.amount) || 0 : (Number(x.amount) || 0) * (rates[x.currency] || 0));
-  const f = { id: rep.id, at: rep.at, author: rep.author, income: 0, expense: 0, ownerIn: 0, handover: 0, dep: depBox() };
+  const f = { id: rep.id, at: rep.at, author: rep.author, income: 0, expense: 0, ownerIn: 0, ownerOut: 0, handover: 0, dep: depBox() };
   for (const x of d.income || []) {
     if (!x || x.currency === 'other') continue;
     const v = thb(x);
@@ -108,7 +112,12 @@ function reportFigures(rep, rates) {
     if (x.item === 'refund') f.income -= v; // возврат за аренду уменьшает приход
     else addTo(f.dep.out, x.plate, v);
   }
-  for (const x of d.expenses || []) if (x && x.currency !== 'other') f.expense += thb(x);
+  // Личные деньги владельца — не расход компании, а «отдали владельцу» (как в группе и портале)
+  for (const x of d.expenses || []) {
+    if (!x || x.currency === 'other') continue;
+    if (PERSONAL_RE.test(x.category || '')) f.ownerOut += thb(x);
+    else f.expense += thb(x);
+  }
   const closing = Number(d.totals?.closingThb) || 0;
   const cash = { THB: closing > 0 ? round(closing) : null };
   for (const c of d.foreignCash || []) {
@@ -148,7 +157,12 @@ function flowFigures(rows, a, b, rates) {
     if (m.deposit) addTo(s.dep.in, plate, m.deposit);
     if (m.moneyOut) addTo(s.dep.out, plate, m.moneyOut);
     // Переводы: пришло на счёт (без наличной части) и ушло со счёта (возврат залога переводом)
-    if (m.moneyIn && m.transferLike) addTo(s.tr.in, plate, m.moneyIn - (m.cashLike ? m.cashIn || 0 : 0));
+    if (m.moneyIn && m.transferLike) {
+      const v = m.moneyIn - (m.cashLike ? m.cashIn || 0 : 0);
+      // Возврат предоплаты переводом (минус на приходе) — ушло со счёта
+      if (v > 0) addTo(s.tr.in, plate, v);
+      else if (v < 0) addTo(s.tr.out, plate, -v);
+    }
     if (m.moneyOut && !m.outCash && (row.portal || TRANSFER_RE.test(row.text || ''))) addTo(s.tr.out, plate, m.moneyOut);
   }
   return out;
@@ -211,7 +225,13 @@ function depositState(rows, day, rates) {
     for (const x of r.data.income || []) if (x?.item === 'deposit' && digits(x.plate) && x.currency !== 'other') reportRows.push({ at, rep: 'in', plate: digits(x.plate), thb: thb(x) });
     for (const x of r.data.returned || []) if (x && x.item !== 'refund' && digits(x.plate)) reportRows.push({ at, rep: 'out', plate: digits(x.plate) });
   }
-  const all = [...rows, ...reportRows].sort((x, y) => x.at - y.at);
+  // Возвраты техники через «＋ Операция»: залог, удержанный целиком (возврат 0), денег не двигает —
+  // без этого он висел бы «в кассе» 90 дней и не попадал в удержанное
+  const opRows = opsBetween(new Date(end - HISTORY_DAYS * DAY_MS).toISOString(), new Date(end).toISOString())
+    .filter((o) => o.src === 'op' && o.kind === 'return' && o.state !== 'cancelled')
+    .map((o) => ({ at: Date.parse(o.at), opReturn: true, plates: (o.plates || []).map(digits).filter(Boolean), out: o.moneyOut || 0 }))
+    .filter((o) => o.plates.length);
+  const all = [...rows, ...reportRows, ...opRows].sort((x, y) => x.at - y.at);
   const last = new Map(); // номер → { thb, at }
   let withheld = 0;
   const withheldList = [];
@@ -220,6 +240,16 @@ function depositState(rows, day, rates) {
     if (row.rep) {
       if (row.rep === 'in' && row.thb) last.set(row.plate, { thb: row.thb, at: row.at });
       else if (row.rep === 'out') last.delete(row.plate);
+      continue;
+    }
+    if (row.opReturn) {
+      // Возврат залога этой же операции (если был) уже снял машину — тогда здесь залога нет
+      const dep = row.plates.reduce((s, p) => s + (last.get(p)?.thb || 0), 0);
+      if (row.at >= a && dep && dep - row.out >= 100) {
+        withheld += dep - row.out;
+        withheldList.push({ plates: row.plates, deposit: round(dep), returned: round(row.out), withheld: round(dep - row.out) });
+      }
+      for (const p of row.plates) last.delete(p);
       continue;
     }
     const m = row.m || moneyOf(row, rates);
@@ -285,7 +315,7 @@ function dayData(day, rates) {
     transfers: { p: prevTransfers === null ? null : round(prevTransfers + trIn - trOut), prev: prevTransfers, in: round(trIn), out: round(trOut) },
     cashKeys: cashKeys(r?.cash, prevData?.values.cash),
     ledger: ledger ? { total: ledger.total, op: ledger.op, dep: ledger.dep } : null,
-    owner: { out: round(Math.max(ex.owner.g, ex.owner.p)), in: r ? round(r.ownerIn) : 0, items: ex.owner.items.slice(0, 20) },
+    owner: { out: round(Math.max(ex.owner.g, ex.owner.p, r ? r.ownerOut : 0)), in: r ? round(r.ownerIn) : 0, items: ex.owner.items.slice(0, 20) },
     prev: prevData ? {
       day: prev.key, cash: prevData.values.cash, transfers: prevData.values.transfers,
       // Касса вчера по курсу этого дня — чтобы разница курса не попадала в проверку

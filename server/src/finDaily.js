@@ -276,8 +276,6 @@ const REVENUE_KINDS = new Set(['issue', 'extension', 'payment', 'changed']);
 const MOVE_WORD = { booking: 'Booking received', extension: 'Extension', booking_refund: 'Refund', deposit_refund: 'Deposit' };
 // Статья прихода — её английское название из «Настроек» (Rent, Delivery / pick-up, Fine…)
 const catWord = (key) => (key === 'extras' ? 'Extras' : payCategoryName(key, 'en') || 'Other');
-// Расход «Другое» с этим словом — возврат залога: в Returned
-const DEPOSIT_RE = /deposit|залог|มัดจำ/i;
 
 function vehicleLabels() {
   const map = new Map();
@@ -301,10 +299,7 @@ function moneyOfRow(r) {
 function expenseItem(x, label) {
   const veh = x.plate ? label(x.plate) : '';
   const money = moneyOfRow(x);
-  if (x.category === 'other' && DEPOSIT_RE.test(`${x.vendor || ''} ${x.note || ''}`)) {
-    const title = veh || short(x.vendor) || 'Deposit';
-    return { ref: `x${x.id}`, col: 'returned', title, line: { text: title === 'Deposit' && x.note ? `Deposit · ${short(x.note)}` : 'Deposit', ...money } };
-  }
+  // Расход — всегда расход по своей статье (возврат залога вносят операцией «Возврат залога»)
   const title = CATEGORY_TITLE[x.category] || 'Other';
   const text = [veh || short(x.vendor), short(x.note)].filter(Boolean).join(' · ') || title;
   return { ref: `x${x.id}`, col: 'expenses', title, line: { text, ...money } };

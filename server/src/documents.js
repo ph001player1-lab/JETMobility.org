@@ -934,6 +934,8 @@ export async function docsIssue(staff, req, res) {
   const vehicle = c.vehicleId ? getVehicle(c.vehicleId) : null;
   if (!vehicle || isSold(vehicle.plate)) throw new HttpError(400, 'no_vehicle');
   if (!c.to) throw new HttpError(400, 'date_required');
+  // Деньги без способа оплаты не принимаем: иначе касса и Daily Report разойдутся
+  if (Number(c.paid) > 0 && !methodFromText(c.payMethod)) throw new HttpError(400, 'pay_method_required');
   const today = bangkokNow().slice(0, 10);
   const from = (c.from || '').slice(0, 10);
   const kind = from && from > today ? 'reserve' : 'rent';

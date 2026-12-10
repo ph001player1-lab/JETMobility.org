@@ -379,6 +379,8 @@ export async function opsEdit(staff, req, res) {
     const b = bookingMoney(moves);
     const prepaid = paid === null ? b.prepaid : paid;
     if (total && prepaid > total) throw new HttpError(400, 'prepaid_over_total');
+    // Предоплата без способа оплаты — нельзя (касса и Daily Report разойдутся)
+    if (prepaid > 0 && !(method === undefined ? b.ins[0]?.method : method)) throw new HttpError(400, 'method_required');
     // Деньги: одна запись предоплаты — меняем её; не было — добавляем; убрали — отменяем
     if (paid !== null && paid !== b.prepaid) {
       if (paid > 0 && b.ins.length) {
@@ -571,12 +573,14 @@ export function staffOps(emails, from, to, viewer) {
     if (!mine(r.staff_email)) continue;
     const it = opItem(r, viewer);
     const exps = qq().expOfOp.all(r.id);
-    const day = exps[0]?.date || bkkDay(it.at);
+    // Доход или возврат залога «за прошлый день» — по дню денег, как в «Финансах» и Daily Report
+    const move = movesOfOp(r.id).find((m) => !m.deleted_at);
+    const day = exps[0]?.date || (move ? bkkDay(move.at) : bkkDay(it.at));
     if (day < from || day > to) continue;
     out.push({
       id: it.id, day, at: it.at, kind: it.kind, state: it.state, plates: it.plates, vehicle: it.vehicle?.name || '',
       moneyIn: Math.round(it.moneyIn), moneyOut: Math.round(it.moneyOut || sum(exps)), category: exps[0]?.category || null,
-      expenseDay: exps[0]?.date && exps[0].date !== bkkDay(it.at) ? exps[0].date : null, by: it.by, note: it.note, client: it.client
+      expenseDay: day !== bkkDay(it.at) ? day : null, by: it.by, note: it.note, client: it.client
     });
   }
   for (const e of qq().expFree.all(from, to)) {
