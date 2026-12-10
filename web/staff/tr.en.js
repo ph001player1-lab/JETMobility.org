@@ -2547,10 +2547,10 @@ window.STAFF_TR.en = {
   "Месячный лимит ИИ исчерпан — сообщения ждут в очереди. Поднять лимит: «Настройки» → «🤖 ИИ-боты».": "The monthly AI limit is used up — messages wait in the queue. Raise the limit: «Settings» → «🤖 AI bots».",
   "Бот ② «Распознавание и обработка» выключен — сообщения ждут в очереди. Включить: «Настройки» → «🤖 ИИ-боты».": "Bot ② «Recognition and processing» is off — messages wait in the queue. Turn it on: «Settings» → «🤖 AI bots».",
   "Бюджет бота ② на месяц исчерпан — сообщения ждут в очереди. Поднять: «Настройки» → «🤖 ИИ-боты».": "Bot ② monthly budget is used up — messages wait in the queue. Raise it: «Settings» → «🤖 AI bots».",
-  "Разбирает бот ② «Распознавание и обработка» («🤖 ИИ-боты»): его модель, расход — в его бюджете и общем лимите, примерно 2–5 $ в месяц.": "Done by bot ② «Recognition and processing» («🤖 AI bots»): its model; spending counts in its budget and the common limit, about $2–5 a month.",
+  "Разбирает бот ② «Сканер» (его модель — в «🪪 Персонал»), расход — в его бюджете и общем лимите, примерно 2–5 $ в месяц.": "Done by bot ② «Scanner» (its model is in «🪪 Staff»); the cost counts toward its budget and the common limit, about 2–5 $ a month.",
   /* Счетовод ④ */
-  "Бот ④ «Счетовод» выключен — сообщения ждут в очереди. Включить: «Настройки» → «🤖 ИИ-боты».": "Bot ④ «Bookkeeper» is off — messages wait in the queue. Turn on: «Settings» → «🤖 AI bots».",
-  "Бюджет бота ④ «Счетовод» на месяц исчерпан — сообщения ждут в очереди. Поднять: «Настройки» → «🤖 ИИ-боты».": "Bot ④ «Bookkeeper» monthly budget is used up — messages wait in the queue. Raise it: «Settings» → «🤖 AI bots».",
+  "Бот ④ «Счетовод» выключен — сообщения ждут в очереди. Включить: «🪪 Персонал» → «Счетовод».": "Bot ④ «Bookkeeper» is off — messages wait in the queue. Turn it on: «🪪 Staff» → «Bookkeeper».",
+  "Бюджет бота ④ «Счетовод» на месяц исчерпан — сообщения ждут в очереди. Поднять: «🪪 Персонал» → «Счетовод».": "Bot ④ «Bookkeeper» monthly budget is used up — messages wait in the queue. Raise it: «🪪 Staff» → «Bookkeeper».",
   "Чтение группы закрыто роли «💰 ИИ: Счетовод» — сообщения ждут в очереди. Открыть: «Доступы».": "Reading the group is closed for the «💰 AI: Bookkeeper» role — messages wait in the queue. Open it: «Access».",
   "Показать и сообщения не про деньги": "Show messages not about money too",
   "Счетовод ④ читает каждое сообщение рабочей группы, отчёты о выдаче и возврате и фото чеков и переводов с суммой в подписи — и записывает деньги как движение «откуда → куда»: сдачу кассы, закрытие дня, расходы, залоги, оплаты, выплаты. ": "Bookkeeper ④ reads every work-group message, issue and return reports and photos of receipts and transfers with an amount in the caption — and records money as a «from → to» move: cash handover, day close, expenses, deposits, payments, payouts. ",
@@ -2623,5 +2623,9 @@ window.STAFF_TR.en = {
   "ИИ бота сам отмечает подозрительные сообщения (без доплаты — в том же ответе)": "The bot's AI flags suspicious messages itself (no extra cost — in the same answer)",
   "Число вне границ — проверьте пороги охранника.": "A number is out of range — check the guard limits.",
   "Сохранено. Охранник включён.": "Saved. The guard is on.",
-  "Сохранено. Охранник выключен — бот отвечает всем, кроме заблокированных.": "Saved. The guard is off — the bot replies to everyone except blocked chats."
+  "Сохранено. Охранник выключен — бот отвечает всем, кроме заблокированных.": "Saved. The guard is off — the bot replies to everyone except blocked chats.",
+  "Здесь — общее для всех ИИ: ключ, модель по умолчанию и общий лимит на всех вместе.": "Shared by all AI: the key, the default model and one common limit for all of them together.",
+  "Модель, лимит, вкл/выкл, права и настройки каждого бота — в его карточке во вкладке «Персонал».": "Each bot’s model, limit, on/off, rights and settings are in its card on the «Staff» tab.",
+  "Открыть «Персонал»": "Open «Staff»",
+  "Её берёт ИИ, у которого своя модель не выбрана.": "Used by any AI that has no model of its own."
 };

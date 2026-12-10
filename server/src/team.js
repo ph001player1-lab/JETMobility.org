@@ -1,14 +1,17 @@
 /**
  * Вкладка «👥 Персонал» (только владелец и админ): все сотрудники компании в одном списке —
- * люди из «Доступов», ИИ-сотрудники (помощники отделов и боты) и скрипт «Охранник».
+ * люди из «Доступов», ИИ-сотрудники (помощники отделов и боты) и скрипты: «Охранник» и «Наблюдатель».
  *
  * У каждого: тип (👤 человек / 🤖 ИИ / ⚙ скрипт), отдел и статус — работает / приостановлен /
  * уволен. Статус действует сразу и по-настоящему:
  *   - человек: приостановлен или уволен — в портал не входит (как «Активен» в «Доступах»);
- *   - бот: выключается (тот же выключатель, что в «Настройках» → «🤖 ИИ-боты»);
- *   - охранник: выключается (тот же, что в его настройках).
- * У ИИ ещё: модель (Haiku / Sonnet / Opus), «глубина», лимит в месяц и расход. Ключ Anthropic
- * один общий на всех (свой ключ боту — по желанию, в «Настройках»).
+ *   - бот: выключается (тот же выключатель, что у бота в itSettings.js);
+ *   - охранник: выключается (тот же, что в его настройках);
+ *   - наблюдатель: не выключается — без него портал не видит рабочие группы, а пропущенные
+ *     сообщения потом не вернуть (подчиняется напрямую админу).
+ * У ИИ ещё: модель (Haiku / Sonnet / Opus), «глубина», лимит в месяц, расход (и на что ушло),
+ * права его роли из «Доступов». Ключ Anthropic один общий на всех (свой ключ боту — по желанию).
+ * Настройки самих ботов (стиль Консультанта, пороги Охранника и т. п.) — в их карточках здесь же.
  * Помощники отделов пока «нужны» (вакансии): их модель и лимит можно задать заранее, работать
  * они начнут, когда их построим.
  */
@@ -16,8 +19,9 @@
 import * as db from './db.js';
 import { config } from './config.js';
 import { roleOf } from './roles.js';
-import { allStaff, setStaffWorkStatus, getRole, AccessError, ADMIN_ROLE } from './access.js';
-import { AI_MODELS, ASSISTANT_EFFORTS, BOT_DEPTHS, aiAllowed, aiBotModel, aiBotMonth, aiBotSettings, aiBotToday, saveAiBot, SettingsError } from './itSettings.js';
+import { allStaff, setStaffWorkStatus, getRole, AccessError, ADMIN_ROLE, aiRolesView } from './access.js';
+import { AI_MODELS, ASSISTANT_EFFORTS, ASSISTANT_STEPS, BOT_DEPTHS, aiAllowed, aiBotModel, aiBotMonth, aiBotSettings, aiBotToday, saveAiBot, SettingsError } from './itSettings.js';
+import { observerStatus } from './journal/observer.js';
 import { guardSettings, saveGuardSettings } from './botGuard.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { bangkokDay, BANGKOK_MS } from './util.js';
@@ -56,7 +60,9 @@ export const AI_STAFF = [
   { id: 'ledger', kind: 'ai', tier: 'bot', n: 4, dept: 'fin', bot: 'ledger', model: SONNET },
   { id: 'inspector', kind: 'ai', tier: 'bot', n: 5, dept: 'svc', bot: 'inspector', model: HAIKU },
   { id: 'dispatcher', kind: 'ai', tier: 'bot', n: 6, dept: 'log', bot: 'dispatcher', model: HAIKU },
-  { id: 'guard', kind: 'script', dept: 'sales' }
+  { id: 'guard', kind: 'script', dept: 'sales' },
+  // Наблюдатель: читает рабочие группы WhatsApp (сам ничего не пишет); подчиняется напрямую админу
+  { id: 'observer', kind: 'script', dept: 'top', locked: true }
 ];
 const aiDef = (id) => AI_STAFF.find((x) => x.id === id) || null;
 export const STATUSES = ['active', 'paused', 'fired'];
@@ -78,6 +84,7 @@ const setFired = (id, on) => db.setSetting(firedKey(id), on ? '1' : '');
 
 // Главное — выключатель: включили снова (здесь или в «Настройках») — работает, пометка «уволен» не мешает
 function aiStatus(def) {
+  if (def.locked) return 'active';
   if (def.kind !== 'script' && !def.bot) return 'vacant';
   const on = def.kind === 'script' ? guardSettings().on : aiBotSettings(def.bot).on;
   return on ? 'active' : isFired(def.id) ? 'fired' : 'paused';
@@ -109,6 +116,13 @@ function monthFrom(now) {
 /** Один ИИ-сотрудник или скрипт для портала */
 function aiView(def, now) {
   const out = { id: def.id, kind: def.kind, tier: def.tier || null, n: def.n || null, dept: def.dept, status: aiStatus(def), built: Boolean(def.bot) || def.kind === 'script', defaultModel: def.model || null };
+  if (def.id === 'observer') {
+    const o = observerStatus(now);
+    out.locked = true;
+    out.observer = { configured: Boolean(o.configured), connected: o.connected, group: o.groupSubject || null, finGroup: o.financeGroupSubject || null,
+      today: o.today?.received ?? 0, lastMessageAt: o.lastMessageAt || null };
+    return out;
+  }
   if (def.kind === 'script') {
     const { from, to } = monthFrom(now);
     out.month = { holds: q.holds.get(from, to).n, releases: q.releases.get(from, to).n };
@@ -121,9 +135,12 @@ function aiView(def, now) {
       model: aiBotModel(def.bot), modelSet: Boolean(s.model),
       depth: def.bot === 'assistant' ? s.effort : s.depth, depths: def.bot === 'assistant' ? ASSISTANT_EFFORTS : BOT_DEPTHS,
       budgetUsd: s.budgetUsd, month: aiBotMonth(def.bot, now), today: aiBotToday(def.bot, now),
-      ready: allowed.ok, reason: allowed.code || null, ownKey: s.ownKey
+      ready: allowed.ok, reason: allowed.code || null, ownKey: s.ownKey, keyName: s.keyName,
+      // Права его роли из «Доступов» (что видит в портале) — для карточки
+      role: aiRolesView().find((r) => r.bot === def.bot) || null
     });
-    delete out.month.byPurpose;
+    // Помощник ③: сколько раз за один вопрос может заглянуть в портал
+    if (def.bot === 'assistant') Object.assign(out, { steps: s.steps, stepsList: ASSISTANT_STEPS });
     return out;
   }
   return Object.assign(out, vacantSettings(def), { depths: HEAD_DEPTHS, month: { usd: 0, requests: 0 }, today: { usd: 0, requests: 0 } });
@@ -172,6 +189,8 @@ export function setTeamStatus({ kind, id, status }, staff) {
   const def = aiDef(String(id));
   if (!def || (kind === 'script') !== (def.kind === 'script')) throw new HttpError(400, 'unknown_staff');
   if (def.kind !== 'script' && !def.bot) throw new HttpError(409, 'not_built');
+  // Наблюдатель не выключается: пропущенные сообщения рабочих групп потом не вернуть
+  if (def.locked) throw new HttpError(409, 'locked');
   const on = status === 'active';
   if (def.kind === 'script') saveGuardSettings({ on });
   else saveAiBot(def.bot, { on });
@@ -179,8 +198,8 @@ export function setTeamStatus({ kind, id, status }, staff) {
   return aiView(def, Date.now());
 }
 
-/** Модель, глубина и лимит ИИ-сотрудника */
-export function saveTeamAi({ id, model, depth, budgetUsd }) {
+/** Модель, глубина, лимит ИИ-сотрудника; у Помощника ③ ещё «сколько раз заглянуть в портал» */
+export function saveTeamAi({ id, model, depth, budgetUsd, steps }) {
   const def = aiDef(String(id));
   if (!def || def.kind !== 'ai') throw new HttpError(400, 'unknown_staff');
   if (model !== undefined && !MODEL_IDS.includes(model)) throw new HttpError(400, 'bad_model');
@@ -195,6 +214,10 @@ export function saveTeamAi({ id, model, depth, budgetUsd }) {
     const body = {};
     if (model !== undefined) body.model = model;
     if (budget !== undefined) body.budgetUsd = budget;
+    if (steps !== undefined && steps !== '' && steps !== null && def.bot === 'assistant') {
+      if (!ASSISTANT_STEPS.includes(Number(steps))) throw new HttpError(400, 'bad_steps');
+      body.steps = Number(steps);
+    }
     if (depth !== undefined) {
       if (def.bot === 'assistant') {
         if (!ASSISTANT_EFFORTS.includes(depth)) throw new HttpError(400, 'bad_depth');
@@ -253,11 +276,11 @@ export async function teamRulesRoute(staff, req, res) {
   sendJson(res, 200, teamView(staff));
 }
 
-/** POST /api/staff/team/ai { id, model?, depth?, budgetUsd? } */
+/** POST /api/staff/team/ai { id, model?, depth?, budgetUsd?, steps? } */
 export async function teamAiRoute(staff, req, res) {
   need(staff);
   const body = await readJson(req);
-  saveTeamAi({ id: body.id, model: body.model, depth: body.depth, budgetUsd: body.budgetUsd });
+  saveTeamAi({ id: body.id, model: body.model, depth: body.depth, budgetUsd: body.budgetUsd, steps: body.steps });
   sendJson(res, 200, teamView(staff));
 }
 

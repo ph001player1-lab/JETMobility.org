@@ -3727,3 +3727,15 @@ body.gm-incity .as-dockbar { display: none; }
   .lg-trip { grid-template-columns: 48px minmax(0, 1fr) auto; }
   .lg-trip__flags { grid-column: auto; justify-content: flex-end; }
 }
+
+/* ------------------------------ «💬 Переписки» и настройки ботов в «Персонале» (botpanels.js) */
+.bt-title { margin: 0; font-size: 20px; }
+.bt-where { margin: 4px 0 0; }
+.bt .dg-head { margin-top: 0; }
+.bp-sec { margin-top: 4px; padding-top: 12px; border-top: 1px dashed var(--line); display: grid; gap: 8px; min-width: 0; }
+.bp-sec > .mk-label { margin: 0; }
+.bp-sec .bt-dl { font-size: 14px; }
+.bp-fold > summary { cursor: pointer; font-weight: 600; }
+.bp-fold[open] > summary { margin-bottom: 4px; }
+.bp-sec .bt-style__text { min-height: 240px; }
+@media (max-width: 520px) { .bp-sec .bt-dl { grid-template-columns: 1fr; gap: 2px; } .bp-sec .bt-dl dd { margin-bottom: 6px; } }

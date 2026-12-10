@@ -101,14 +101,14 @@
   ICONS.docs = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 7V3.5L18.5 9H13zM8 13h8v2H8v-2zm0 4h8v2H8v-2zm0-8h3v2H8V9z"/></svg>';
   ICONS.ops = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5h2v2H3V5zm4 0h14v2H7V5zM3 11h2v2H3v-2zm4 0h14v2H7v-2zm-4 6h2v2H3v-2zm4 0h14v2H7v-2z"/></svg>';
   ICONS.game = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 6H3a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h18a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-10 7H8v3H6v-3H3v-2h3V8h2v3h3v2zm4.5 2a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm4-3a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>';
-  ICONS.dialogs = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 6h-2v9H6v2c0 .55.45 1 1 1h11l4 4V7c0-.55-.45-1-1-1zm-4 6V3c0-.55-.45-1-1-1H3c-.55 0-1 .45-1 1v14l4-4h10c.55 0 1-.45 1-1z"/></svg>';
   // бейдж сотрудника — не путать с «CRM» (клиенты, две фигурки)
   ICONS.team = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20 7h-5V4c0-1.1-.9-2-2-2h-2c-1.1 0-2 .9-2 2v3H4c-1.1 0-2 .9-2 2v11c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V9c0-1.1-.9-2-2-2zM9 12c.83 0 1.5.67 1.5 1.5S9.83 15 9 15s-1.5-.67-1.5-1.5S8.17 12 9 12zm3 6H6v-.43c0-.6.36-1.15.92-1.39.64-.28 1.34-.43 2.08-.43s1.44.15 2.08.43c.55.24.92.78.92 1.39V18zm1-9h-2V4h2v5zm5 7.5h-4V15h4v1.5zm0-3h-4V12h4v1.5z"/></svg>';
   // грузовичок — «🚚 Логистика» (отчёт Диспетчера по курьерам)
   ICONS.logistics = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20 8h-3V4H3c-1.1 0-2 .9-2 2v11h2c0 1.66 1.34 3 3 3s3-1.34 3-3h6c0 1.66 1.34 3 3 3s3-1.34 3-3h2v-5l-3-4zM6 18.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm13.5-9 1.96 2.5H17V9.5h2.5zM18 18.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/></svg>';
-  ICONS.bots = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a2 2 0 0 1 1 3.73V7h5a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-8a3 3 0 0 1 3-3h5V5.73A2 2 0 0 1 12 2zM8.5 11a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm7 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM8 16v2h8v-2H8z"/></svg>';
+  // «💬 Переписки» (раньше «Боты» и «Диалоги»): два облачка
+  ICONS.bots = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 6h-2v9H6v2c0 .55.45 1 1 1h11l4 4V7c0-.55-.45-1-1-1zm-4 6V3c0-.55-.45-1-1-1H3c-.55 0-1 .45-1 1v14l4-4h10c.55 0 1-.45 1-1z"/></svg>';
   ICONS.service = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z"/></svg>';
-  const ALL_TABS = ['cabinet', 'invest', 'overview', 'fleet', 'price', 'journal', 'calendar', 'requests', 'service', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'bots', 'dialogs', 'team', 'logistics', 'scheme', 'server', 'settings', 'access', 'tickets'];
+  const ALL_TABS = ['cabinet', 'invest', 'overview', 'fleet', 'price', 'journal', 'calendar', 'requests', 'service', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'bots', 'team', 'logistics', 'scheme', 'server', 'settings', 'access', 'tickets'];
   // Внизу на телефоне помещается 6 кнопок; если вкладок больше — последние уходят в «Ещё»
   const BOTTOM_MAX = 6;
   // Главные кнопки внизу по роли — первыми (остальные по общему порядку, лишние — в «Ещё»)
@@ -132,10 +132,9 @@
     ops: ['op_rent.edit', 'op_service.edit', 'op_money.edit', 'fleet.edit'],
     // «Игра» — всем: мир компании и рабочее место своей роли (целиком, с журналом — владелец и админ)
     game: [],
-    // «Боты» — клиентский бот, наблюдатель, финансовый бот, все диалоги с клиентами (владелец и админ)
-    bots: ['bots.view'],
-    // «💬 Диалоги» — разговоры с ботами без заявки: воронка, причины ухода, разбор ИИ (владелец и админ)
-    dialogs: ['dialogs.view'],
+    // «💬 Переписки» (id 'bots'): все переписки с клиентами — «Боты» (владелец и админ);
+    // внутри «Без заявки» — воронка, причины ухода, разбор ИИ — раздел «Диалоги»
+    bots: ['bots.view', 'dialogs.view'],
     // «👥 Персонал» — все сотрудники (люди, ИИ, скрипт): статусы и модели ИИ — только владелец и админ (по роли)
     team: [],
     // «🚚 Логистика» — отчёт Диспетчера ⑥ по курьерам (владелец и админ, позже — помощник Логист)
@@ -610,6 +609,8 @@
     // Открыли из уведомления: /?open=requests или /?open=chat:<ключ>
     const opening = new URLSearchParams(location.search).get('open') || '';
     if (opening === 'requests' && tabs().some((tab) => tab.id === 'requests')) state.tab = 'requests';
+    // Старая вкладка «Диалоги» — теперь «Без заявки» внутри «💬 Переписок»
+    if (state.tab === 'dialogs') { state.tab = 'bots'; bots.show('dialogs'); }
     if (!tabs().some((tab) => tab.id === state.tab)) state.tab = tabs()[0]?.id || 'overview';
     renderTabs();
     render();
@@ -623,7 +624,6 @@
     if (state.tab === 'access') access.load();
     if (state.tab === 'finance') finance.load();
     if (state.tab === 'bots') bots.load();
-    if (state.tab === 'dialogs') dialogs.load();
     if (state.tab === 'team') team.load();
     if (state.tab === 'logistics') logistics.load();
     if (state.tab === 'crm') crm.load();
@@ -1309,6 +1309,8 @@
   });
 
   function setTab(tab, { fromHistory = false, replace = false, viaGame = false } = {}) {
+    // Старая вкладка «Диалоги» (ссылки, история) — теперь «Без заявки» внутри «💬 Переписок»
+    if (tab === 'dialogs') { tab = 'bots'; bots.show('dialogs'); }
     if (!tabs().some((x) => x.id === tab)) tab = tabs()[0]?.id || 'overview';
     const changed = tab !== state.tab;
     // «Игра»: на телефоне — на весь экран; ушли из неё её кнопкой — показываем дорогу обратно
@@ -1328,7 +1330,6 @@
     if (tab === 'access') access.load();
     if (tab === 'finance') finance.load();
     if (tab === 'bots') bots.load();
-    if (tab === 'dialogs') dialogs.load();
     if (tab === 'team') team.load();
     if (tab === 'logistics') logistics.load();
     if (tab === 'crm') crm.load();
@@ -1507,9 +1508,8 @@
     if (state.tab === 'journal') renderJournal();
     if (state.tab === 'access') view.innerHTML = access.render();
     if (state.tab === 'finance') view.innerHTML = finance.render();
+    // «Переписки»: в «Без заявки», пока раскрыт диалог или идёт разбор, фоновое обновление вкладку не трогает
     if (state.tab === 'bots' && (!view.querySelector('.bt') || bots.canRefresh())) view.innerHTML = bots.render();
-    // «Диалоги»: пока раскрыт диалог или идёт разбор, фоновое обновление вкладку не трогает
-    if (state.tab === 'dialogs' && (!view.querySelector('.dg') || dialogs.canRefresh())) view.innerHTML = dialogs.render();
     // «Персонал»: пока открыта карточка сотрудника — фоновое обновление вкладку не трогает
     if (state.tab === 'team' && (!view.querySelector('.tm') || team.canRefresh())) view.innerHTML = team.render();
     // «Логистика»: пока раскрыт курьер — фоновое обновление вкладку не трогает
@@ -1721,6 +1721,10 @@
     active: () => state.tab === 'bots' && !document.hidden,
     speechLang: () => SPEECH_LANG[lang] || 'en-US',
     setTab: (tab) => setTab(tab),
+    // Переписки — с «Ботами»; «Без заявки» (модуль «Диалоги») — с разделом «Диалоги»
+    canChats: () => can('bots.view'),
+    canDialogs: () => can('dialogs.view'),
+    dialogs: () => dialogs,
     openRequests: () => setTab('requests'),
     // Заявку взяли себе из переписки — обновить список заявок
     requestsChanged: () => { loadData(); },
@@ -1818,7 +1822,7 @@
 
   /* ------------------------------------------ Вкладка «Ошибки и предложения» */
 
-  /* ------------------------------------------------------ Вкладка «Диалоги» */
+  /* ------------------------------- «Без заявки» внутри «💬 Переписок» (модуль «Диалоги») */
 
   const dialogs = window.STAFF_DIALOGS.create({
     api, t, esc, dateTime,
@@ -1828,13 +1832,23 @@
     canChat: () => can('bots.view'),
     openChat: (key) => bots.openChat({ key }),
     attentionChanged: () => { loadAttention(); },
-    rerender: () => { if (state.tab === 'dialogs') $('#view').innerHTML = dialogs.render(); }
+    rerender: () => { if (state.tab === 'bots' && bots.view() === 'dialogs') $('#view').innerHTML = bots.render(); }
   });
 
   /* ----------------------------------------------------- Вкладка «Персонал» */
 
+  // Настройки ботов — в их карточках в «Персонале» (каналы, стиль, пороги охранника…)
+  const panels = window.STAFF_BOTPANELS.create({
+    api, t, esc, dateTime,
+    shortDate: (iso) => shortDate(iso),
+    rerender: () => { if (state.tab === 'team') $('#view').innerHTML = team.render(); },
+    reload: () => team.load(),
+    openChats: (filter) => { bots.show('chats', filter); setTab('bots'); },
+    openStaffLog: (email) => bots.openStaffLog(email)
+  });
+
   const team = window.STAFF_TEAM.create({
-    api, t, esc,
+    api, t, esc, panels,
     locale: () => LOCALES[lang],
     rerender: () => { if (state.tab === 'team') $('#view').innerHTML = team.render(); }
   });
@@ -3949,7 +3963,6 @@
       if (state.tab === 'marketing' && marketing.onClick(event)) return;
       if (state.tab === 'price' && price.onClick(event)) return;
       if (state.tab === 'tickets' && tickets.onClick(event)) return;
-      if (state.tab === 'dialogs' && dialogs.onClick(event)) return;
       if (state.tab === 'team' && team.onClick(event)) return;
       if (state.tab === 'logistics' && logistics.onClick(event)) return;
       if (state.tab === 'scheme' && scheme.onClick(event)) return;
@@ -4174,7 +4187,7 @@
       if (state.tab === 'crm') crm.onChange(event);
       if (state.tab === 'price') price.onChange(event);
       if (state.tab === 'tickets') tickets.onChange(event);
-      if (state.tab === 'dialogs') dialogs.onChange(event);
+      if (state.tab === 'bots') bots.onChange(event);
       if (state.tab === 'team') team.onChange(event);
       if (state.tab === 'cabinet') cabinet.onChange(event);
       if (state.tab === 'docs') docs.onChange(event);
@@ -4217,7 +4230,7 @@
       if (state.tab === 'site') loadModels();
       if (state.tab === 'server') loadServer();
       if (state.tab === 'scheme') scheme.load();
-      if (state.tab === 'dialogs') dialogs.load();
+      if (state.tab === 'bots' && bots.view() === 'dialogs') dialogs.load();
       if (state.tab === 'journal') journal.load();
     });
     document.addEventListener('submit', (event) => {
@@ -4259,7 +4272,6 @@
       if (state.tab === 'marketing' && marketing.onSubmit(event)) return;
       if (state.tab === 'price' && price.onSubmit(event)) return;
       if (state.tab === 'tickets' && tickets.onSubmit(event)) return;
-      if (state.tab === 'dialogs' && dialogs.onSubmit(event)) return;
       if (state.tab === 'team' && team.onSubmit(event)) return;
       if (state.tab === 'cabinet' && cabinet.onSubmit(event)) return;
       if (state.tab === 'invest' && investor.onSubmit(event)) return;

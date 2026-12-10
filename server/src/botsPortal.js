@@ -381,8 +381,12 @@ export async function botsSettings(staff, req, res) {
       console.log(`Client bot hand-off rules ${botAiSettings().handoffCustom ? 'saved' : 'reset to default'} by ${staff.email}`);
     }
     if (body.ai && typeof body.ai === 'object') {
-      saveBotAiSettings({ on: Boolean(body.ai.on), model: String(body.ai.model || ''), ...('lead' in body.ai ? { lead: Boolean(body.ai.lead) } : {}), ...('budgetUsd' in body.ai ? { budgetUsd: String(body.ai.budgetUsd ?? '') } : {}) });
-      console.log(`Client bot AI settings saved by ${staff.email}: ${body.ai.on ? 'on' : 'off'}${body.ai.lead === false ? ', scripted menu' : ''}, budget ${botAiSettings().budgetUsd} $`);
+      // Только то, что прислали: из карточки Консультанта в «Персонале» приходит один «lead»
+      const ai = body.ai;
+      saveBotAiSettings({ ...('on' in ai ? { on: Boolean(ai.on) } : {}), ...('model' in ai ? { model: String(ai.model || '') } : {}),
+        ...('lead' in ai ? { lead: Boolean(ai.lead) } : {}), ...('budgetUsd' in ai ? { budgetUsd: String(ai.budgetUsd ?? '') } : {}) });
+      const now = botAiSettings();
+      console.log(`Client bot AI settings saved by ${staff.email}: ${now.on ? 'on' : 'off'}, ${now.lead ? 'AI leads' : 'scripted menu'}, budget ${now.budgetUsd} $`);
     }
   }
   const saved = db.getSetting(STYLE_KEY) || '';

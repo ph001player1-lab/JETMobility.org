@@ -1,11 +1,13 @@
 /*
  * Вкладка «🪪 Персонал» (только владелец и админ): все сотрудники компании — люди из «Доступов»,
- * ИИ-сотрудники (помощники отделов и боты) и скрипт «Охранник».
+ * ИИ-сотрудники (помощники отделов и боты) и скрипты «Охранник» и «Наблюдатель».
  * Разделы: Структура (отделы и кто в них), Сотрудники (список с фильтром по типу), Журнал (кто что
  * сделал — люди, ИИ и скрипт), Показатели (продуктивность и стоимость каждого за период),
  * Помощники (шесть мест руководителей отделов), Совет (появится, когда наймём помощников).
  * Карточка сотрудника: статус (работает / приостановлен / уволен — действует сразу), у ИИ —
- * модель (Haiku / Sonnet / Opus), глубина, лимит в месяц и расход. Тексты — i18n (tm.*).
+ * модель (Haiku / Sonnet / Opus), глубина, лимит в месяц и расход. Ниже — настройки самого бота
+ * (права, стиль Консультанта, пороги Охранника и т. п.): модуль botpanels.js (ctx.panels).
+ * Тексты — i18n (tm.*).
  */
 (function () {
   'use strict';
@@ -222,6 +224,8 @@
     function renderStructure() {
       const d = st.data;
       const top = d.people.filter((p) => p.dept === 'top');
+      // Скрипты, которые подчиняются напрямую админу (Наблюдатель)
+      const direct = d.ai.filter((x) => x.kind === 'script' && x.dept === 'top');
       const depts = d.depts.map((dep) => {
         const head = d.ai.find((x) => x.tier === 'head' && x.dept === dep.id);
         const people = d.people.filter((p) => p.dept === dep.id);
@@ -241,6 +245,7 @@
       return `<section class="card tm-top">
           <div class="mk-label">${esc(deptName('top'))}</div>
           <div class="tm-ms">${top.map((p) => member(p)).join('')}</div>
+          ${direct.length ? `<div class="mk-label">${esc(t('tm.direct'))}</div><div class="tm-ms">${direct.map((x) => member(x)).join('')}</div>` : ''}
           <div class="tm-council">🏛 ${esc(t('tm.council'))} <span class="muted jr-small">${esc(t('tm.councilSoon'))}</span></div>
           <p class="muted jr-small">${esc(t('tm.rule'))}</p>
         </section>
@@ -256,7 +261,8 @@
       const rows = list.map((x) => {
         const sub = x.kind === 'person' ? `${esc(roleText(x))} · ${esc(deptName(x.dept))}` : `${deptIcon(x.dept)} ${esc(deptName(x.dept))}`;
         const right = x.kind === 'ai' ? `${modelBadge(x.model)}${x.built ? ` <span class="muted jr-small">${esc(usd(x.month?.usd))} ${esc(t('tm.perMonth'))}</span>` : ''}`
-          : x.kind === 'script' ? `<span class="muted jr-small">${esc(t('tm.holds', { n: x.month?.holds || 0 }))}</span>` : '';
+          : x.id === 'observer' ? `<span class="muted jr-small">${esc(t('tm.obsToday', { n: x.observer?.today || 0 }))}</span>`
+            : x.kind === 'script' ? `<span class="muted jr-small">${esc(t('tm.holds', { n: x.month?.holds || 0 }))}</span>` : '';
         return `<li><button type="button" class="tm-row${st.open === keyOf(x) ? ' is-open' : ''}" data-tm-open="${esc(keyOf(x))}">
           ${face(x)}
           <span class="tm-row__main"><b>${esc(nameOf(x))}</b><span class="muted jr-small">${sub}</span></span>
@@ -499,7 +505,8 @@
           <ul class="tm-mrows">${aiRows}</ul>
           ${notYet.length ? `<p class="muted jr-small">${esc(t('tm.m.notYet', { names: notYet.join(', ') }))}</p>` : ''}
         </section>`;
-      const scripts = st.data.ai.filter((x) => x.kind === 'script').map((x) => {
+      // Наблюдатель только читает группы — в показателях его нет
+      const scripts = st.data.ai.filter((x) => x.kind === 'script' && x.id !== 'observer').map((x) => {
         const m = d.script.find((s) => s.actor === actorOf(x)) || {};
         return `<li class="tm-mrow">
           <button type="button" class="tm-mrow__who${st.open === keyOf(x) ? ' is-open' : ''}" data-tm-open="${esc(keyOf(x))}">${face(x)}<b>${esc(nameOf(x))}</b>${x.status !== 'active' ? statusPill(x.status) : ''}</button>
@@ -566,8 +573,9 @@
         ${renderStatus(x)}
         ${x.kind === 'ai' ? renderAi(x) : ''}
         ${x.kind === 'script' ? renderScript(x) : ''}
+        ${ctx.panels ? ctx.panels.render(x) : ''}
         ${x.kind === 'person' ? `<p class="muted jr-small">${esc(t(x.connected ? 'tm.personNote' : 'tm.notConnected'))}</p><button type="button" class="btn btn--small" data-goto="access">🔐 ${esc(t('tm.toAccess'))}</button>` : ''}
-        ${x.status !== 'vacant' ? renderRecent(x) : ''}
+        ${x.status !== 'vacant' && x.id !== 'observer' ? renderRecent(x) : ''}
         ${msg}
       </section>`;
     }
@@ -577,7 +585,8 @@
         return `<p class="tm-vacant">＋ ${esc(t('tm.vacantText', { step: x.tier === 'head' ? 5 : 4 }))}</p>`;
       }
       let lock = '';
-      if (x.main) lock = t('tm.lockMain');
+      if (x.locked) lock = t('tm.lockObserver');
+      else if (x.main) lock = t('tm.lockMain');
       else if (x.me) lock = t('tm.lockSelf');
       const btns = ['active', 'paused', 'fired'].map((s) => `<button type="button" class="btn btn--small tm-sbtn tm-sbtn--${s}" data-tm-status="${s}" aria-pressed="${x.status === s}"${lock || st.busy ? ' disabled' : ''}>${STATUS_ICON[s]} ${esc(t(`tm.set.${s}`))}</button>`).join('');
       const hint = x.kind === 'person' ? t('tm.statusPerson') : x.kind === 'script' ? t('tm.statusScript') : t('tm.statusAi');
@@ -600,18 +609,19 @@
           <label class="field"><span>${esc(t('tm.depth'))}</span><select class="search" name="depth">${depths}</select></label>
           <label class="field"><span>${esc(t('tm.budget'))}</span><input class="search" name="budgetUsd" inputmode="decimal" value="${esc(x.budgetUsd ?? 0)}"></label>
           <p class="muted jr-small">${esc(t('tm.budgetHint'))}</p>
-          <p class="muted jr-small">🔑 ${esc(t(x.ownKey ? 'tm.keyOwn' : 'tm.keyShared'))}</p>
+          ${x.stepsList ? `<label class="field"><span>${esc(t('tm.steps'))}</span><select class="search" name="steps">${x.stepsList.map((n) => `<option value="${n}"${x.steps === n ? ' selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}
+          <p class="muted jr-small">🔑 ${esc(t(x.ownKey ? 'tm.keyOwn' : 'tm.keyShared'))}${x.keyName && !x.ownKey ? ` ${esc(t('tm.keyOptional'))} <code>${esc(x.keyName)}</code>` : ''}</p>
           <button type="submit" class="btn btn--primary btn--small"${st.busy ? ' disabled' : ''}>${esc(t('tm.save'))}</button>
         </form>${spent}`;
     }
 
     function renderScript(x) {
+      if (x.id === 'observer') return `<p class="muted jr-small">${esc(t('tm.scriptNote'))}</p>`;
       return `<ul class="tm-spent">
           <li><span>${esc(t('tm.holdsMonth'))}</span><b>${x.month?.holds || 0}</b></li>
           <li><span>${esc(t('tm.releasesMonth'))}</span><b>${x.month?.releases || 0}</b></li>
         </ul>
-        <p class="muted jr-small">${esc(t('tm.scriptNote'))}</p>
-        <button type="button" class="btn btn--small" data-goto="settings">⚙ ${esc(t('tm.toGuard'))}</button>`;
+        <p class="muted jr-small">${esc(t('tm.scriptNote'))}</p>`;
     }
 
     /* ----------------------------------------------------------- События */
@@ -625,6 +635,7 @@
 
     function onClick(event) {
       const el = event.target;
+      if (ctx.panels?.onClick(event)) return true;
       const v = el.closest('[data-tm-view]');
       if (v) {
         st.view = v.dataset.tmView;
@@ -668,7 +679,11 @@
         st.msg = null;
         st.open = st.open === key ? null : key;
         ctx.rerender();
-        if (st.open) { const x = find(st.open); if (x && x.status !== 'vacant') loadRecent(actorOf(x)); }
+        if (st.open) {
+          const x = find(st.open);
+          if (x && x.status !== 'vacant') loadRecent(actorOf(x));
+          if (ctx.panels) ctx.panels.prepare(x);
+        }
         if (st.open) requestAnimationFrame(() => document.querySelector('[data-tm-card]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
         return true;
       }
@@ -676,6 +691,7 @@
     }
 
     function onSubmit(event) {
+      if (ctx.panels?.onSubmit(event)) return true;
       const rules = event.target.closest('[data-tm-rules]');
       if (rules) {
         event.preventDefault();
@@ -687,7 +703,9 @@
       if (!form) return false;
       event.preventDefault();
       const f = new FormData(form);
-      call('/team/ai', { id: form.dataset.tmAi, model: f.get('model'), depth: f.get('depth'), budgetUsd: f.get('budgetUsd') }, t('tm.saved'));
+      const body = { id: form.dataset.tmAi, model: f.get('model'), depth: f.get('depth'), budgetUsd: f.get('budgetUsd') };
+      if (f.has('steps')) body.steps = Number(f.get('steps'));
+      call('/team/ai', body, t('tm.saved'));
       return true;
     }
 

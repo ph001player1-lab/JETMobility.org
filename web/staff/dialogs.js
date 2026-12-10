@@ -1,6 +1,7 @@
 /*
- * Вкладка «💬 Диалоги» (раздел доступа «Диалоги»; по умолчанию — владелец и админ): разговоры
- * клиентов с ботами за период — кто дошёл до заявки, а кто ушёл и почему.
+ * «Без заявки» — раздел внутри вкладки «💬 Переписки» (раньше отдельная вкладка «Диалоги»;
+ * раздел доступа «Диалоги», по умолчанию — владелец и админ): разговоры клиентов с ботами
+ * за период — кто дошёл до заявки, а кто ушёл и почему.
  * Воронка: начали → назвали тип и даты → бот показал варианты → выбрали модель → заявка.
  * Причина по каждому диалогу — из вечернего разбора ИИ или по кнопке «Разобрать сейчас».
  * Строка раскрывается: вердикт ИИ сверху, шаги, переписка (только чтение), «Открыть переписку»
@@ -89,7 +90,7 @@
         ctx.attentionChanged();
         await load();
       } catch {
-        st.msg = { ok: false, text: t('app.saveFailed') };
+        st.msg = { ok: false, text: t('bt.failed') };
       }
       st.guardBusy = false;
       ctx.rerender();
@@ -113,7 +114,7 @@
         </form>` : '';
       const shown = st.data?.period ? `<span class="muted jr-small">${esc(st.data.period.from === st.data.period.to ? ctx.shortDate(st.data.period.from) : `${ctx.shortDate(st.data.period.from)} – ${ctx.shortDate(st.data.period.to)}`)}</span>` : '';
       return `<section class="card dg-head">
-        <h2>💬 ${esc(t('tab.dialogs'))}</h2>
+        <h3>📊 ${esc(t('dg.title'))}</h3>
         <p class="muted">${esc(t('dg.lead'))}</p>
         <div class="chips">${chips}</div>${custom}
         <div class="dg-head__shown">${shown}${st.loading ? ` <span class="muted jr-small">${esc(t('app.loading'))}</span>` : ''}</div>

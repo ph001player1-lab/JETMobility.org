@@ -5,6 +5,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { Readable } from 'node:stream';
 import { tempDataDir } from './helpers.js';
 
 tempDataDir();
@@ -69,8 +70,8 @@ test('список: люди по отделам, ИИ и скрипт, моде
   assert.equal(ai(view, 'inspector').model, 'claude-haiku-5-5');
   assert.equal(ai(view, 'dispatcher').model, 'claude-haiku-5-5');
   for (const id of ['head_mkt', 'head_fin', 'head_hr', 'head_svc', 'head_log', 'ledger', 'client', 'docs', 'assistant']) assert.equal(ai(view, id).model, 'claude-sonnet-5-5', id);
-  // Уже работают: боты ①–⑤ и охранник; остальные — вакансии
-  assert.deepEqual(view.ai.filter((x) => x.status !== 'vacant').map((x) => x.id).sort(), ['assistant', 'client', 'dispatcher', 'docs', 'guard', 'inspector', 'ledger']);
+  // Уже работают: боты ①–⑥, охранник и наблюдатель; остальные — вакансии
+  assert.deepEqual(view.ai.filter((x) => x.status !== 'vacant').map((x) => x.id).sort(), ['assistant', 'client', 'dispatcher', 'docs', 'guard', 'inspector', 'ledger', 'observer']);
   assert.equal(ai(view, 'ledger').built, true);
   assert.equal(ai(view, 'inspector').built, true);
   assert.equal(ai(view, 'dispatcher').built, true);
@@ -78,6 +79,23 @@ test('список: люди по отделам, ИИ и скрипт, моде
   assert.equal(ai(view, 'guard').kind, 'script');
   assert.equal(ai(view, 'guard').model, undefined);
   assert.equal(ai(view, 'head_mkt').status, 'vacant');
+  // Наблюдатель — скрипт напрямую под админом, всегда работает; у ботов — их роль и имя своего ключа
+  assert.equal(ai(view, 'observer').kind, 'script');
+  assert.equal(ai(view, 'observer').dept, 'top');
+  assert.equal(ai(view, 'observer').locked, true);
+  assert.equal(ai(view, 'observer').status, 'active');
+  assert.equal(ai(view, 'client').role.id, 'ai_bot');
+  assert.equal(ai(view, 'ledger').keyName, 'ANTHROPIC_API_KEY_LEDGER');
+  assert.equal(ai(view, 'assistant').steps, 8);
+});
+
+test('наблюдателя выключить нельзя; Наставнику — шаги только из списка', () => {
+  assert.throws(() => team.setTeamStatus({ kind: 'script', id: 'observer', status: 'paused' }, owner), (e) => e.status === 409 && e.message === 'locked');
+  assert.equal(ai(team.teamView(owner), 'observer').status, 'active');
+  assert.throws(() => team.saveTeamAi({ id: 'assistant', steps: 7 }), (e) => e.message === 'bad_steps');
+  team.saveTeamAi({ id: 'assistant', steps: 15 });
+  assert.equal(ai(team.teamView(owner), 'assistant').steps, 15);
+  team.saveTeamAi({ id: 'assistant', steps: 8 });
 });
 
 test('человек: приостановлен и уволен — сразу не входит в портал; «Работает» — снова входит', () => {
@@ -179,11 +197,24 @@ test('глубина бота ① доходит до запроса к Claude (
   assert.throws(() => it.saveAiBot('client', { depth: 'max' }), { code: 'bad_effort' });
 });
 
+test('карточка Консультанта: «ИИ ведёт разговор» не выключает бота', async () => {
+  const { botsSettings } = await import('../src/botsPortal.js');
+  const { botAiSettings, saveBotAiSettings } = await import('../src/botAi.js');
+  saveBotAiSettings({ on: true, lead: false });
+  const post = (body) => Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { method: 'POST', headers: { 'content-type': 'application/json' } });
+  await botsSettings(owner, post({ ai: { lead: true } }), { writeHead() {}, setHeader() {}, end() {} });
+  assert.equal(botAiSettings().on, true);
+  assert.equal(botAiSettings().lead, true);
+  await botsSettings(owner, post({ ai: { lead: false } }), { writeHead() {}, setHeader() {}, end() {} });
+  assert.equal(botAiSettings().on, true);
+  assert.equal(botAiSettings().lead, false);
+});
+
 test('доступ: только владелец и админ', async () => {
   const res = { writeHead() {}, end() {}, setHeader() {} };
   await assert.rejects(team.teamRoute(manager, { url: '/api/staff/team' }, res), (e) => e.status === 403);
   let sent = null;
   await team.teamRoute(owner, { url: '/api/staff/team' }, { writeHead() {}, setHeader() {}, end(body) { sent = JSON.parse(body); } });
   assert.ok(sent.people.length >= 4);
-  assert.equal(sent.ai.length, 13);
+  assert.equal(sent.ai.length, 14);
 });

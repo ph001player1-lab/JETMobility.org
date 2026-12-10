@@ -1,8 +1,10 @@
 /*
- * Вкладка «Боты» (владелец и админ) и окно переписки с клиентом (из вкладки и из заявки).
- *   Сводка — клиентский бот (WhatsApp, Telegram), наблюдатель, финансовый бот, «Внимание»
- *   Диалоги — все переписки клиентов: что писал клиент, что ответил бот и менеджер
- *   Стиль общения — руководство для ИИ-менеджера (можно править)
+ * Вкладка «💬 Переписки» (раньше «Боты»; владелец и админ) и окно переписки с клиентом (из вкладки и из заявки).
+ *   Все переписки — 🛡 кого остановил охранник, «Внимание» (заявки без ответа, клиенты ждут),
+ *     все переписки клиентов: что писал клиент, что ответил бот и менеджер
+ *   Без заявки — разговоры, которые не дошли до заявки, и почему (модуль dialogs.js, раздел «Диалоги»)
+ * Настройки ботов (каналы, стиль, напоминания, пороги охранника) — в их карточках во вкладке
+ * «🪪 Персонал» (botpanels.js). Журнал разговоров сотрудников с Помощником — в карточке Наставника ③.
  * Окно переписки: менеджер пишет клиенту прямо из портала — с номера компании, с подписью
  * «👤 Антон, менеджер JET Mobility». «Взять разговор» — бот в этом чате молчит,
  * «Вернуть боту» — бот снова отвечает. Строка ввода: ＋ фото · текст · 🎤 (зажмите и говорите) · ➤.
@@ -17,7 +19,7 @@
   function create(ctx) {
     const { api, t, esc } = ctx;
     const st = {
-      view: 'summary', data: null, chats: null, filter: 'all', q: '', style: null, styleMsg: null, aiMsg: null, remMsg: null, failed: false,
+      view: 'chats', data: null, chats: null, filter: 'all', q: '', failed: false,
       chat: null, chatOpen: null, chatMsg: null, sending: false, image: null, timer: null, chatTimer: null,
       // Перевод переписки на язык портала (вкл. по умолчанию); ответ менеджера — на язык клиента при отправке.
       // pending — сообщение отправляется (переводится): видно внизу переписки, пока не ушло
@@ -37,24 +39,24 @@
 
     /* ---------------------------------------------------------- Загрузка */
 
-    async function load() {
+    // «Без заявки» — у кого открыт раздел «Диалоги»; переписки — у кого «Боты» (владелец и админ)
+    const view = () => (!ctx.canChats() ? 'dialogs' : st.view === 'dialogs' && ctx.canDialogs() ? 'dialogs' : 'chats');
+
+    // first — открыли вкладку (тогда и «Без заявки» грузим заново); фоновый опрос — только переписки
+    async function load(first = true) {
+      if (first && view() === 'dialogs') ctx.dialogs().load();
+      if (!ctx.canChats()) return;
       try {
-        // «✨ Помощник» — журнал разговоров сотрудников с помощником вместо диалогов с клиентами
-        const [data, chats] = await Promise.all([api('/bots'), st.filter === 'assistant' ? api('/bots/assistant') : api(`/bots/chats?filter=${st.filter}&q=${encodeURIComponent(st.q)}`)]);
+        const [data, chats] = await Promise.all([api('/bots'), api(`/bots/chats?filter=${st.filter}&q=${encodeURIComponent(st.q)}`)]);
         st.data = data;
-        if (st.filter === 'assistant') { st.people = chats.people || []; st.chats = []; } else st.chats = chats.chats || [];
+        st.chats = chats.chats || [];
         st.failed = false;
       } catch {
         st.failed = true;
       }
       ctx.rerender();
       clearTimeout(st.timer);
-      st.timer = setTimeout(() => { if (ctx.active()) load(); }, POLL_TAB_MS);
-    }
-
-    async function loadStyle() {
-      try { st.style = await api('/bots/settings'); } catch { st.style = { style: '', custom: false }; }
-      ctx.rerender();
+      st.timer = setTimeout(() => { if (ctx.active()) load(false); }, POLL_TAB_MS);
     }
 
     /* --------------------------------------------------------- Вкладка */
@@ -131,68 +133,6 @@
       if (inChat) { paintChat(); fetchChat(); } else ctx.rerender();
     }
 
-    /** Почему ИИ бота не отвечает — ключ перевода */
-    const blockKey = (reason) => ({ ai_limit: 'bt.aiLimit', bot_ai_budget: 'bt.aiBudgetOut' }[reason] || 'bt.aiNoKey');
-
-    /** Строка «Ответы ИИ» в сводке: включён ли, сколько ответил сегодня, к менеджеру, расход, последняя ошибка */
-    function aiLine(ai) {
-      if (!ai) return '—';
-      if (!ai.on) return `⚪ ${esc(t('bt.aiOff'))}`;
-      if (!ai.allowed) return `🟠 ${esc(t(blockKey(ai.reason)))}`;
-      const err = ai.lastError && Date.now() - Date.parse(ai.lastError.at) < 86400000 ? `<br><span class="muted">⚠️ ${esc(t('bt.aiErr', { time: when(ai.lastError.at), error: ai.lastError.error }))}</span>` : '';
-      return `✅ ${esc(t('bt.aiLine', { calls: ai.ok, manager: ai.manager, usd: ai.usd.toFixed(2) }))}${err}`;
-    }
-
-    /** Голосовые: распознаются на нашем сервере / модель загружается / сервис недоступен */
-    function voiceLine(v) {
-      if (!v?.on) return `⚪ ${esc(t('bt.voiceOff'))}`;
-      if (v.ready) return `✅ ${esc(t('bt.voiceOn', { model: v.model || '' }))}`;
-      if (v.error) return `🔴 ${esc(t('bt.voiceFailed', { error: v.error }))}`;
-      return v.down ? `🟠 ${esc(t('bt.voiceDown'))}` : `🟠 ${esc(t('bt.voiceLoading'))}`;
-    }
-
-    function summary() {
-      const d = st.data;
-      if (!d) return `<div class="empty">${esc(t(st.failed ? 'app.loadFailed' : 'app.loading'))}</div>`;
-      const c = d.client;
-      const wa = !c.wa.configured ? `⚪ ${t('bt.waNone')}` : c.wa.connected ? `✅ ${t('bt.online')}${c.wa.me?.id ? ` · +${c.wa.me.id}` : ''}` : `🟠 ${t('bt.offline')}`;
-      const o = d.observer;
-      const card = (icon, title, rows, note = '') => `<section class="card bt-card"><h3>${icon} ${esc(title)}</h3><dl class="bt-dl">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>${note ? `<p class="muted jr-small">${note}</p>` : ''}</section>`;
-      return `
-        ${guardCard(d.guard)}
-        <section class="card bt-card bt-card--att"><h3>⚠️ ${esc(t('bt.attention'))}</h3>${attention(d.attention)}
-          <p class="muted jr-small">${esc(t('bt.attentionTip'))}</p></section>
-        <div class="bt-grid">
-          ${card('🤖', t('bt.clientBot'), [
-            ['WhatsApp', esc(wa)], [t('bt.mode'), esc(t(`bt.mode.${c.mode}`))], ['Telegram', esc(c.telegram ? `✅ ${t('bt.on')}` : `⚪ ${t('bt.off')}`)],
-            [t('bt.today'), esc(t('bt.todayLine', { chats: c.today.chats, client: c.today.client, bot: c.today.bot, manager: c.today.manager }))],
-            [t('bt.ai'), aiLine(c.ai)],
-            [t('bt.voice'), voiceLine(c.voice)]
-          ], esc(t('bt.clientTip')))}
-          ${card('👀', t('bt.observer'), [
-            [t('bt.workGroup'), esc(o.groupSubject ? `${o.connected ? '✅' : '🟠'} ${o.groupSubject}` : '—')],
-            [t('bt.todayMsgs'), esc(String(o.today?.received ?? 0))],
-            [t('bt.finGroup'), esc(d.finance.group || '—')]
-          ], esc(t('bt.observerTip')))}
-          ${card('💰', t('bt.finBot'), [
-            [t('bt.lastReports'), d.finance.messages.filter((m) => m.status === 'parsed').slice(0, 3).map((m) => esc(`${ctx.shortDate(m.day)} · ${when(m.at)}`)).join('<br>') || '—']
-          ], `${esc(t('bt.finTip'))} <a href="#finance" data-bt-tab="finance">${esc(t('bt.toFinance'))}</a>`)}
-          ${card('🧑‍💻', t('bt.assistant'), [[t('bt.status'), esc(t('bt.assistantSoon'))]], esc(t('bt.assistantTip')))}
-        </div>`;
-    }
-
-    /** Журнал «Помощника»: кто из сотрудников что спрашивал (видно владельцу и админу) */
-    function peopleView(filters) {
-      const list = st.people;
-      const rows = !list ? `<div class="empty">${esc(t('app.loading'))}</div>` : !list.length ? `<div class="empty">${esc(t('bt.asNone'))}</div>`
-        : `<ul class="bt-chats">${list.map((p) => `<li><button type="button" class="bt-chat-row" data-bt-staff="${esc(p.staff)}">
-            <span class="bt-chat-row__top"><b>✨ ${esc(p.name)}</b> <span class="muted">${esc(t('bt.asCount', { n: p.questions, today: p.today }))}</span>
-              <span class="bt-chat-row__time muted">${esc(when(p.lastAt))}</span></span>
-            <span class="bt-chat-row__text muted">🧑‍💼 ${esc(p.lastQuestion)}</span>
-          </button></li>`).join('')}</ul>`;
-      return `<div class="toolbar bt-toolbar"><div class="chips">${filters}</div></div><p class="muted jr-small">${esc(t('bt.asTip'))}</p>${rows}`;
-    }
-
     // Журнал разговора с Помощником: перевод на язык портала (как в переписке с клиентами)
     const staffLog = { email: null, timer: null, tries: 0 };
     async function openStaffLog(email, again = false) {
@@ -252,102 +192,36 @@
     }
 
     function chatsView() {
-      const filters = ['all', 'waiting', 'held', 'guard', 'wa', 'tg', 'assistant'].map((f) => `<button type="button" class="chip" data-bt-filter="${f}" aria-pressed="${st.filter === f}">${esc(t(`bt.f.${f}`))}</button>`).join('');
-      if (st.filter === 'assistant') return peopleView(filters);
+      const d = st.data;
+      const filters = ['all', 'waiting', 'held', 'guard', 'wa', 'tg'].map((f) => `<button type="button" class="chip" data-bt-filter="${f}" aria-pressed="${st.filter === f}">${esc(t(`bt.f.${f}`))}</button>`).join('');
       const list = st.chats;
-      const rows = !list ? `<div class="empty">${esc(t('app.loading'))}</div>` : !list.length ? `<div class="empty">${esc(t('bt.noChats'))}</div>`
+      const rows = !list ? `<div class="empty">${esc(t(st.failed ? 'app.loadFailed' : 'app.loading'))}</div>` : !list.length ? `<div class="empty">${esc(t('bt.noChats'))}</div>`
         : `<ul class="bt-chats">${list.map((c) => `<li><button type="button" class="bt-chat-row${c.waiting ? ' bt-chat-row--wait' : ''}" data-bt-chat="${esc(c.key)}">
             <span class="bt-chat-row__top"><b>${chIcon(c.channel)} ${esc(c.name || c.phone || c.key)}</b>${c.phone && c.name ? ` <span class="muted">${esc(c.phone)}</span>` : ''}
               <span class="bt-chat-row__time muted">${esc(when(c.lastAt))}</span></span>
             <span class="bt-chat-row__text muted">${esc({ client: '👤', bot: '🤖', manager: '🧑‍💼' }[c.lastWho] || '')} ${esc(c.lastText)}</span>
             <span class="bt-chat-row__tags">${c.waiting ? `<span class="pill pill--rent">${esc(t('bt.waitsReply'))}</span>` : ''}${c.heldBy ? `<span class="pill">${esc(t('bt.handles', { name: c.heldBy.name }))}</span>` : ''}${c.request ? `<span class="pill">#${c.request}</span>` : ''}</span>
           </button></li>`).join('')}</ul>`;
-      return `<div class="toolbar bt-toolbar"><input class="search" type="search" placeholder="${esc(t('bt.search'))}" value="${esc(st.q)}" data-bt-search autocomplete="off"><div class="chips">${filters}</div></div>${rows}`;
-    }
-
-    function aiView(s) {
-      const ai = s.ai;
-      if (!ai) return '';
-      const defName = ai.models.find((m) => m.id === ai.defaultModel)?.name || ai.defaultModel;
-      const models = [`<option value="">${esc(t('bt.aiModelDefault', { name: defName }))}</option>`,
-        ...ai.models.map((m) => `<option value="${esc(m.id)}"${ai.model === m.id ? ' selected' : ''}>${esc(m.name)}</option>`)].join('');
-      return `<section class="card bt-card">
-        <h3>🤖 ${esc(t('bt.aiTitle'))}</h3>
-        <p class="muted jr-small">${esc(t('bt.aiTip'))}</p>
-        ${!ai.keySet ? `<p class="md-status is-error">${esc(t('bt.aiNoKey'))}</p>` : ai.reason ? `<p class="md-status is-error">${esc(t(blockKey(ai.reason)))}</p>` : ''}
-        <form class="bt-style" data-bt-ai-form>
-          <label class="check"><input type="checkbox" name="on"${ai.on ? ' checked' : ''}> ${esc(t('bt.aiOn'))}</label>
-          <label class="check"><input type="checkbox" name="lead"${ai.lead ? ' checked' : ''}> ${esc(t('bt.aiLead'))}</label>
-          <p class="muted jr-small">${esc(t('bt.aiLeadTip'))}</p>
-          <label class="field">${esc(t('bt.aiModel'))}<select name="model">${models}</select></label>
-          <label class="field">${esc(t('bt.aiBudget'))}<input class="search bt-budget" type="number" name="budgetUsd" min="0" max="100000" step="1" inputmode="decimal" value="${esc(String(ai.budgetUsd ?? ''))}"></label>
-          <p class="muted jr-small">${esc(t('bt.aiBudgetTip', { spent: Number(ai.spentUsd || 0).toFixed(2), common: ai.commonLimitUsd ?? '—', hour: ai.chatLimit?.hour ?? '—', day: ai.chatLimit?.day ?? '—' }))}</p>
-          <p class="mk-tip">📚 ${esc(t('bt.aiKb'))}</p>
-          <div class="bt-actions"><button type="submit" class="btn btn--primary">${esc(t('bt.save'))}</button></div>
-          ${st.aiMsg ? `<p class="md-status is-${st.aiMsg.kind}" role="status">${esc(st.aiMsg.text)}</p>` : ''}
-        </form></section>`;
-    }
-
-    /** Напоминания клиентам: включить, что уйдёт завтра (по статусам портала), что уже ушло */
-    function remindersView(s) {
-      const r = s.reminders;
-      if (!r) return '';
-      const kind = (k) => t(`bt.rk.${k}`);
-      const status = (x) => ({ planned: `🕕 ${t('bt.rs.planned')}`, sent: `✅ ${t('bt.rs.sent')}`, failed: `⚠️ ${t('bt.rs.failed')}`, no_phone: `⚪ ${t('bt.rs.noPhone')}`, blocked: `⚪ ${t('bt.rs.blocked')}`, unknown: `🚫 ${t('bt.rs.unknown')}`, guard: `🛡 ${t('bt.rs.guard')}` }[x] || x);
-      const up = r.upcoming.length ? `<ul class="bt-rem">${r.upcoming.map((x) => `<li>${esc(kind(x.kind))} · <b>${esc(x.what)}</b> · ${esc(x.name || '—')}${x.phone ? ` · ${esc(x.phone)}` : ''} — ${esc(status(x.status))}</li>`).join('')}</ul>`
-        : `<p class="muted">${esc(t('bt.remNone'))}</p>`;
-      const sent = r.recent.length ? `<details class="bt-rem-sent"><summary>${esc(t('bt.remSent', { n: r.recent.length }))}</summary><ul class="bt-rem">${r.recent.map((x) => `<li>${esc(when(x.at))} · ${esc(kind(x.kind))}${x.what ? ` · ${esc(x.what)}` : ''} · ${esc(x.name || x.phone || '—')} — ${esc(status(x.status))}${x.error ? ` (${esc(x.error)})` : ''}</li>`).join('')}</ul></details>` : '';
-      return `<section class="card bt-card">
-        <h3>⏰ ${esc(t('bt.remTitle'))}</h3>
-        <p class="muted jr-small">${esc(t('bt.remTip'))}</p>
-        <form class="bt-style" data-bt-rem-form>
-          <label class="check"><input type="checkbox" name="pickup"${r.pickup ? ' checked' : ''}> ${esc(t('bt.remPickup'))}</label>
-          <label class="check"><input type="checkbox" name="return"${r.return ? ' checked' : ''}> ${esc(t('bt.remReturn'))}</label>
-          <label class="check"><input type="checkbox" name="nudge"${r.nudge ? ' checked' : ''}> ${esc(t('bt.remNudge'))}</label>
-          <p class="muted jr-small">🛡 ${esc(t('bt.remOnlyKnown'))}</p>
-          <div class="bt-actions"><button type="submit" class="btn btn--primary">${esc(t('bt.save'))}</button>
-            <button type="button" class="btn" data-bt-rem-run>${esc(t('bt.remRun'))}</button></div>
-          ${st.remMsg ? `<p class="md-status is-${st.remMsg.kind}" role="status">${esc(st.remMsg.text)}</p>` : ''}
-        </form>
-        <h4 class="bt-sub">${esc(t('bt.remTomorrow'))}</h4>${up}${sent}</section>`;
-    }
-
-    function styleView() {
-      const s = st.style;
-      if (!s) return `<div class="empty">${esc(t('app.loading'))}</div>`;
-      return `${aiView(s)}${remindersView(s)}<section class="card bt-card">
-        <h3>🗣 ${esc(t('bt.styleTitle'))}</h3>
-        <p class="muted jr-small">${esc(t('bt.styleTip'))}</p>
-        ${s.ai ? `<form class="bt-style" data-bt-handoff-form>
-          <label class="field">${esc(t('bt.handoff'))}
-            <textarea class="search bt-style__text bt-style__text--facts" name="handoff" rows="14">${esc(s.ai.handoff)}</textarea></label>
-          <p class="muted jr-small">${esc(t('bt.handoffTip'))}</p>
-          <div class="bt-actions"><button type="submit" class="btn btn--primary">${esc(t('bt.save'))}</button>
-            ${s.ai.handoffCustom ? `<button type="button" class="btn" data-bt-handoff-reset>${esc(t('bt.styleReset'))}</button>` : ''}
-            <span class="muted jr-small">${esc(t(s.ai.handoffCustom ? 'bt.styleCustom' : 'bt.styleDefault'))}</span></div>
-          ${st.handoffMsg ? `<p class="md-status is-${st.handoffMsg.kind}" role="status">${esc(st.handoffMsg.text)}</p>` : ''}
-        </form>
-        <h4 class="bt-sub">${esc(t('bt.styleText'))}</h4>` : ''}
-        <form class="bt-style" data-bt-style-form>
-          <textarea class="search bt-style__text" name="style" rows="22">${esc(s.style)}</textarea>
-          <div class="bt-actions"><button type="submit" class="btn btn--primary">${esc(t('bt.save'))}</button>
-            ${s.custom ? `<button type="button" class="btn" data-bt-style-reset>${esc(t('bt.styleReset'))}</button>` : ''}
-            <span class="muted jr-small">${esc(t(s.custom ? 'bt.styleCustom' : 'bt.styleDefault'))}</span></div>
-          ${st.styleMsg ? `<p class="md-status is-${st.styleMsg.kind}" role="status">${esc(st.styleMsg.text)}</p>` : ''}
-        </form></section>`;
+      // Сверху — что требует решения: охранник остановил бота, заявки без ответа, клиенты ждут
+      const att = d ? `<section class="card bt-card bt-card--att"><h3>⚠️ ${esc(t('bt.attention'))}</h3>${attention(d.attention)}
+          <p class="muted jr-small">${esc(t('bt.attentionTip'))}</p></section>` : '';
+      return `${d ? guardCard(d.guard) : ''}${att}
+        <div class="toolbar bt-toolbar"><input class="search" type="search" placeholder="${esc(t('bt.search'))}" value="${esc(st.q)}" data-bt-search autocomplete="off"><div class="chips">${filters}</div></div>${rows}
+        <p class="muted jr-small bt-where">⚙ ${esc(t('bt.settingsMoved'))} <button type="button" class="link" data-goto="team">${esc(t('bt.toTeam'))} →</button></p>`;
     }
 
     function render() {
-      const views = ['summary', 'chats', 'style'].map((v) => `<button type="button" class="chip" data-bt-view="${v}" aria-pressed="${st.view === v}">${esc(t(`bt.v.${v}`))}${v === 'summary' && st.data?.attention?.length ? ` · ⚠️ ${st.data.attention.length}` : ''}${v === 'summary' && st.data?.guard?.held?.length ? ` · 🛡 ${st.data.guard.held.length}` : ''}</button>`).join('');
-      const body = st.view === 'chats' ? chatsView() : st.view === 'style' ? styleView() : summary();
-      return `<div class="bt"><div class="chips bt-views">${views}</div>${body}</div>`;
+      const v = view();
+      if (v === 'dialogs' && !ctx.canChats()) return `<div class="bt">${ctx.dialogs().render()}</div>`;
+      const att = (st.data?.attention?.length || 0);
+      const held = (st.data?.guard?.held?.length || 0);
+      const views = [`<button type="button" class="chip" data-bt-view="chats" aria-pressed="${v === 'chats'}">${esc(t('bt.v.chats'))}${att ? ` · ⚠️ ${att}` : ''}${held ? ` · 🛡 ${held}` : ''}</button>`,
+        ctx.canDialogs() ? `<button type="button" class="chip" data-bt-view="dialogs" aria-pressed="${v === 'dialogs'}">${esc(t('bt.v.dialogs'))}</button>` : ''].join('');
+      return `<div class="bt"><h2 class="bt-title">💬 ${esc(t('tab.bots'))}</h2><div class="chips bt-views">${views}</div>${v === 'dialogs' ? ctx.dialogs().render() : chatsView()}</div>`;
     }
 
-    /** Фоновое обновление не трогает вкладку, пока правят настройки ИИ или стиль общения */
-    const canRefresh = () => {
-      const el = document.activeElement;
-      return !(st.view === 'style' && el?.closest?.('.bt form') && /^(TEXTAREA|SELECT)$|^INPUT$/.test(el.tagName) && el.type !== 'checkbox');
-    };
+    /** Фоновое обновление: в «Без заявки» — пока не раскрыт разговор и не идёт разбор */
+    const canRefresh = () => (view() === 'dialogs' ? ctx.dialogs().canRefresh() : true);
 
     /* -------------------------------------------------- Окно переписки */
 
@@ -761,92 +635,51 @@
 
     function onClick(event) {
       const el = event.target;
-      const view = el.closest('[data-bt-view]');
-      if (view) {
-        st.view = view.dataset.btView;
-        if (st.view === 'style' && !st.style) loadStyle();
+      const v = el.closest('[data-bt-view]');
+      if (v) {
+        st.view = v.dataset.btView;
+        if (view() === 'dialogs') ctx.dialogs().load();
         ctx.rerender();
         return true;
       }
+      if (view() === 'dialogs') return ctx.dialogs().onClick(event);
       const filter = el.closest('[data-bt-filter]');
-      if (filter) { st.filter = filter.dataset.btFilter; st.chats = null; st.people = null; ctx.rerender(); load(); return true; }
-      const staffRow = el.closest('[data-bt-staff]');
-      if (staffRow) { openStaffLog(staffRow.dataset.btStaff); return true; }
+      if (filter) { st.filter = filter.dataset.btFilter; st.chats = null; ctx.rerender(); load(false); return true; }
       const gd = el.closest('[data-bt-guard]');
       if (gd) { decideGuard(gd.dataset.key, gd.dataset.btGuard); return true; }
       const chat = el.closest('[data-bt-chat]');
       if (chat) { openChat({ key: chat.dataset.btChat }); return true; }
       const req = el.closest('[data-bt-request]');
       if (req) { ctx.openRequests(); return true; }
-      const tab = el.closest('[data-bt-tab]');
-      if (tab) { event.preventDefault(); ctx.setTab(tab.dataset.btTab); return true; }
-      if (el.closest('[data-bt-rem-run]')) {
-        if (!window.confirm(t('bt.remRunAsk'))) return true;
-        api('/bots/reminders/run', { method: 'POST' })
-          .then((r) => { st.style = { ...st.style, reminders: r.reminders }; st.remMsg = { kind: 'ok', text: t('bt.remRunDone', { n: r.sent }) }; ctx.rerender(); })
-          .catch(() => { st.remMsg = { kind: 'error', text: t('bt.failed') }; ctx.rerender(); });
-        return true;
-      }
-      if (el.closest('[data-bt-handoff-reset]')) {
-        if (!window.confirm(t('bt.styleResetAsk'))) return true;
-        api('/bots/settings', { body: { handoff: '' } }).then((s) => { st.style = s; st.handoffMsg = { kind: 'ok', text: t('bt.styleSaved') }; ctx.rerender(); }).catch(() => null);
-        return true;
-      }
-      if (el.closest('[data-bt-style-reset]')) {
-        if (!window.confirm(t('bt.styleResetAsk'))) return true;
-        api('/bots/settings', { body: { style: '' } }).then((s) => { st.style = s; st.styleMsg = { kind: 'ok', text: t('bt.styleSaved') }; ctx.rerender(); }).catch(() => null);
-        return true;
-      }
       return false;
     }
 
     let searchTimer = null;
     function onInput(event) {
+      if (view() === 'dialogs') return false;
       const search = event.target.closest?.('[data-bt-search]');
       if (!search) return false;
       st.q = search.value;
       clearTimeout(searchTimer);
-      searchTimer = setTimeout(load, 300);
+      searchTimer = setTimeout(() => load(false), 300);
       return true;
     }
 
     function onSubmit(event) {
-      const remForm = event.target.closest?.('[data-bt-rem-form]');
-      if (remForm) {
-        event.preventDefault();
-        const el = remForm.elements;
-        api('/bots/settings', { body: { reminders: { pickup: el.pickup.checked, return: el.return.checked, nudge: el.nudge.checked } } })
-          .then((s) => { st.style = s; st.remMsg = { kind: 'ok', text: t('bt.styleSaved') }; ctx.rerender(); })
-          .catch(() => { st.remMsg = { kind: 'error', text: t('bt.failed') }; ctx.rerender(); });
-        return true;
-      }
-      const aiForm = event.target.closest?.('[data-bt-ai-form]');
-      if (aiForm) {
-        event.preventDefault();
-        const el = aiForm.elements;
-        api('/bots/settings', { body: { ai: { on: el.on.checked, lead: el.lead.checked, model: el.model.value, budgetUsd: el.budgetUsd.value } } })
-          .then((s) => { st.style = s; st.aiMsg = { kind: 'ok', text: t('bt.styleSaved') }; document.activeElement?.blur(); ctx.rerender(); load(); })
-          .catch(() => { st.aiMsg = { kind: 'error', text: t('bt.failed') }; ctx.rerender(); });
-        return true;
-      }
-      const handoffForm = event.target.closest?.('[data-bt-handoff-form]');
-      if (handoffForm) {
-        event.preventDefault();
-        api('/bots/settings', { body: { handoff: handoffForm.elements.handoff.value } })
-          .then((s) => { st.style = s; st.handoffMsg = { kind: 'ok', text: t('bt.styleSaved') }; document.activeElement?.blur(); ctx.rerender(); })
-          .catch(() => { st.handoffMsg = { kind: 'error', text: t('bt.failed') }; ctx.rerender(); });
-        return true;
-      }
-      const form = event.target.closest?.('[data-bt-style-form]');
-      if (!form) return false;
-      event.preventDefault();
-      api('/bots/settings', { body: { style: form.elements.style.value } })
-        .then((s) => { st.style = s; st.styleMsg = { kind: 'ok', text: t('bt.styleSaved') }; document.activeElement?.blur(); ctx.rerender(); })
-        .catch(() => { st.styleMsg = { kind: 'error', text: t('bt.failed') }; ctx.rerender(); });
-      return true;
+      return view() === 'dialogs' ? ctx.dialogs().onSubmit(event) : false;
     }
 
-    return { load, render, onClick, onInput, onSubmit, canRefresh, openChat };
+    function onChange(event) {
+      return view() === 'dialogs' ? Boolean(ctx.dialogs().onChange(event)) : false;
+    }
+
+    /** Открыть вкладку на нужном разделе: 'dialogs' — «Без заявки»; фильтр переписок (из карточек в «Персонале») */
+    function show(v, filter = null) {
+      st.view = v === 'dialogs' ? 'dialogs' : 'chats';
+      if (filter && filter !== st.filter) { st.filter = filter; st.chats = null; }
+    }
+
+    return { load, render, onClick, onInput, onSubmit, onChange, canRefresh, openChat, openStaffLog, show, view };
   }
 
   window.STAFF_BOTS = { create };
