@@ -99,6 +99,14 @@
         debt: () => esc(tr('Долг по договору: {sum}', { sum: money(p.sum) })),
         ws_override: () => esc(tr('Проверка «Верно: Автопрокат»: эта запись портала не учитывается')),
         // В Автопрокате продлили: проверено — срок до даты Автопроката; нет — «внесите продление»
+        repair_overlap: () => esc(tr('Пересекается с ремонтом до {date} — перенесите бронь на другую машину или сократите ремонт', { date: d(p.until) })),
+        // Даты брони в Автопрокате другие: не проверено — выбрать, что верно; «Верно: портал» — исправить в Автопрокате
+        ws_dates: () => {
+          const ws = p.wsTo ? `${d(p.wsFrom)}–${d(p.wsTo)}` : tr('с {from} (идёт дальше {date})', { from: d(p.wsFrom), date: d(p.seen) });
+          return esc(p.checked
+            ? tr('Проверено ({who}): верно в портале. В Автопрокате {ws} — исправьте там', { who: p.checked.by || '', ws })
+            : tr('Даты брони разные: в портале {portal}, в Автопрокате {ws}. Это один клиент или два?', { portal: `${d(p.from)}–${d(p.to)}`, ws }));
+        },
         ws_extended: () => esc(p.checked
           ? tr('Срок продлён по Автопрокату до {date} (проверено). В портале — до {portal}: продление не внесено', { date: d(p.until), portal: d(p.portalUntil) })
           : tr('В Автопрокате продлено до {date} — внесите продление', { date: d(p.until) }))
@@ -328,7 +336,7 @@
         dlg.id = 'dl-dialog';
         dlg.className = 'sheet dl-sheet';
         document.body.append(dlg);
-        dlg.addEventListener('close', () => { st.card = null; st.stack = []; st.edit = false; });
+        dlg.addEventListener('close', () => { st.card = null; st.stack = []; st.edit = false; st.prefill = null; });
       }
       return dlg;
     }
@@ -339,6 +347,7 @@
       if (push && st.card) st.stack.push(st.card.id);
       else if (!push) st.stack = [];
       st.edit = false;
+      st.prefill = null;
       st.freeOpen = false;
       st.msg = null;
       dlg.innerHTML = `<div class="sheet__body"><div class="muted">${esc(tr('Загружаю…'))}</div></div>`;
@@ -520,11 +529,14 @@
       if (!e || !st.canFix) return '';
       if (!st.edit) return '';
       const isRent = e.kind === 'rent';
+      // «Верно: Автопрокат» по датам брони — даты уже из Автопроката
+      const pre = st.prefill || {};
       return `<form class="dl-form" data-dl-form novalidate>
         <div class="dl-form__row">
-          <label class="field"><span>${esc(tr(isRent ? 'Выдана' : 'С'))}</span><input class="search" type="date" name="from" value="${esc(e.from || '')}"></label>
-          <label class="field"><span>${esc(tr(isRent ? 'Вернуть' : 'По'))}</span><input class="search" type="date" name="to" value="${esc(e.to || '')}"></label>
+          <label class="field"><span>${esc(tr(isRent ? 'Выдана' : 'С'))}</span><input class="search" type="date" name="from" value="${esc(pre.from || e.from || '')}"></label>
+          <label class="field"><span>${esc(tr(isRent ? 'Вернуть' : 'По'))}</span><input class="search" type="date" name="to" value="${esc(pre.to || e.to || '')}"></label>
         </div>
+        ${pre.from ? `<p class="muted jr-small">${esc(tr(pre.open ? 'Даты из Автопроката. Там бронь идёт дальше {date} — проверьте дату окончания.' : 'Даты из Автопроката — проверьте и сохраните.', { date: d(pre.to) }))}</p>` : ''}
         ${isRent && e.open ? `<label class="mk-check"><input type="checkbox" name="returned"> ${esc(tr('Уже вернули (дата возврата — «Вернуть»)'))}</label>` : ''}
         <div class="dl-form__row">
           <label class="field"><span>${esc(tr('Клиент'))}</span><input class="search" name="clientName" value="${esc(c.client?.name || '')}" autocomplete="off"></label>
@@ -560,6 +572,11 @@
         if (may('service')) b.push(btn('ready', '✅', 'Готово — из ремонта', ' btn--primary'));
         if (may('expense')) b.push(btn('expense', '🧾', 'Расход на ремонт'));
       }
+      // Даты брони в Автопрокате другие — что верно: «Автопрокат» (форма правки с его датами) или «портал»
+      if (c.wsDates && !c.wsDates.checked && st.canFix && !st.edit) {
+        if (c.edit) b.push(btn('ws_dates_ws', '📅', 'Верно: Автопрокат'));
+        b.push(btn('ws_dates_portal', '✔', 'Верно: портал'));
+      }
       if (c.edit && st.canFix && !st.edit) b.push(btn('edit', '✏️', 'Даты и клиент'));
       return b.length ? `<div class="dl-acts">${b.join('')}</div>` : '';
     }
@@ -568,7 +585,16 @@
     function doAct(a) {
       const c = st.card;
       if (!c) return;
-      if (a === 'edit') { st.edit = true; st.msg = null; paint(); return; }
+      if (a === 'edit') { st.edit = true; st.prefill = null; st.msg = null; paint(); return; }
+      if (a === 'ws_dates_ws') {
+        const w = c.wsDates;
+        st.edit = true;
+        st.prefill = { from: w.from, to: w.to || w.seen, open: !w.to };
+        st.msg = null;
+        paint();
+        return;
+      }
+      if (a === 'ws_dates_portal') { bookingOk(c); return; }
       const vehicleId = c.vehicleId;
       const forOp = { vehicleId, contractId: c.contract?.id || 0 };
       close();
@@ -620,6 +646,22 @@
       </div>`;
     }
 
+    /** «Верно: портал» по датам брони — даты в Автопрокате исправят там */
+    async function bookingOk(c) {
+      st.saving = true;
+      paint();
+      try {
+        await api('/fleet/booking-check', { body: { vehicleId: c.vehicleId, sig: c.wsDates.sig } });
+        st.saving = false;
+        st.msg = { kind: 'ok', text: tr('Отмечено: верно в портале. Даты брони в Автопрокате исправьте там.') };
+        await refresh();
+      } catch (err) {
+        st.saving = false;
+        st.msg = { kind: 'error', text: tr('Не сохранилось: {e}', { e: err.code || err.message }) };
+        paint();
+      }
+    }
+
     async function saveEdit(form) {
       const e = st.card.edit;
       const f = new FormData(form);
@@ -631,6 +673,7 @@
         await api('/fleet/plan/edit', { body });
         st.saving = false;
         st.edit = false;
+        st.prefill = null;
         st.msg = { kind: 'ok', text: tr('Сохранено') };
         await refresh();
       } catch (err) {
@@ -710,8 +753,8 @@
       }
       if ('dlClose' in ds) { close(); return true; }
       if ('dlBack' in ds) { const id = st.stack.pop(); if (id) { open(id, { push: false }).then(() => {}); } return true; }
-      if ('dlEdit' in ds) { st.edit = true; st.msg = null; paint(); return true; }
-      if ('dlEditclose' in ds) { st.edit = false; paint(); return true; }
+      if ('dlEdit' in ds) { st.edit = true; st.prefill = null; st.msg = null; paint(); return true; }
+      if ('dlEditclose' in ds) { st.edit = false; st.prefill = null; paint(); return true; }
       if (ds.dlSwap) { const [id, mode] = ds.dlSwap.split(':'); setSwap(Number(id), mode); return true; }
       if (ds.dlDoc) { close(); ctx.openContract(Number(ds.dlDoc)); return true; }
       if (ds.dlClient) { close(); ctx.openClient(Number(ds.dlClient)); return true; }

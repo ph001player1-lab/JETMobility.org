@@ -536,7 +536,7 @@ async function setStatus(vehicle, input, staff, images = [], details = []) {
     if (err instanceof StatusError) throw new HttpError(400, err.code);
     throw err;
   }
-  if (input.kind === 'service') setRepair(vehicle.id, 'in_repair', staff.email);
+  if (input.kind === 'service') setRepair(vehicle.id, 'in_repair', staff.email, event.date_to);
   if (input.kind === 'free' && vehicle.repair !== 'ok') setRepair(vehicle.id, 'ok', staff.email);
   invalidateFleet();
   invalidateStatuses();
@@ -806,7 +806,7 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     const note = text(f.note, 300);
     archivePhotos(vehicle, vehiclePhotos, { kind: 'service', ref: note || null, staff });
     const statusPhotos = all.filter((b) => b !== receiptOf());
-    if (action === 'to_repair') done.push(await setStatus(vehicle, { kind: 'service', note }, staff, statusPhotos));
+    if (action === 'to_repair') done.push(await setStatus(vehicle, { kind: 'service', to: f.repairUntil, note }, staff, statusPhotos));
     if (action === 'from_repair') done.push(await setStatus(vehicle, { kind: 'free', note: note || 'Из ремонта' }, staff, statusPhotos));
     if (action === 'maintenance') {
       // ТО — запись в сервисной книжке (что сделали); с маслом сдвигает «следующее ТО»

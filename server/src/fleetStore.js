@@ -69,6 +69,8 @@ export function vehicleUnits(catalog) {
       id: v.id, plate: v.plate, type: catalog?.get(model)?.type || v.type || null, model,
       brand: v.brand || '', wsName: `${v.brand || ''} ${v.model || ''}`.trim(), parkingId: v.parking_id || null,
       status: v.repair === 'in_repair' ? 'In Repair' : v.repair === 'needs_repair' ? 'Needs Repair' : 'Free',
+      // Ремонт до какого дня (включительно); нет — дату не указали
+      repairUntil: v.repair === 'in_repair' ? v.repair_until || null : null,
       rentFrom: null, rentTo: null
     };
   });
@@ -79,6 +81,7 @@ const publicVehicle = (v) => ({
   year: v.year || '', vin: v.vin || '', color: v.color || '', mileage: v.mileage ?? null,
   serviceDate: v.service_date || '', serviceKm: v.service_km ?? null, nextServiceKm: v.next_service_km ?? null,
   nextServiceDate: v.next_service_date || '', repair: v.repair || 'ok', responsible: v.responsible || '',
+  repairUntil: v.repair === 'in_repair' ? v.repair_until || '' : '',
   inventoryDate: v.inventory_date || '', photo: v.photo || '', comment: v.comment || '',
   // Налог и ОСАГО (พ.ร.บ.), КАСКО — до какой даты (vehicleCare.js)
   taxUntil: v.tax_until || '', cascoUntil: v.casco_until || '',
@@ -200,12 +203,20 @@ export function saveVehicle(input, by) {
   const docs = {};
   if (input.taxUntil !== undefined) docs.tax_until = dateOrNull(input.taxUntil);
   if (input.cascoUntil !== undefined) docs.casco_until = dateOrNull(input.cascoUntil);
+  // Ремонт до: в ремонт ставят только с датой; не в ремонте — даты нет
+  const repairUntil = input.repairUntil === undefined ? undefined : dateOrNull(input.repairUntil);
   const same = q.byKey.get(plateKey);
   if (input.id) {
     const old = q.vehicle.get(Number(input.id));
     if (!old) throw new FleetError('not_found');
     if (same && same.id !== old.id) throw new FleetError('plate_taken');
+    if (row.repair === 'in_repair' && old.repair !== 'in_repair' && !repairUntil) throw new FleetError('repair_until_required');
     q.update.run({ ...row, id: old.id });
+    const untilNow = row.repair === 'in_repair' ? (repairUntil === undefined ? old.repair_until || null : repairUntil) : null;
+    if ((old.repair_until || null) !== untilNow) {
+      db.raw.prepare('UPDATE fleet_vehicles SET repair_until = ? WHERE id = ?').run(untilNow, old.id);
+      q.log.run(row.at, by, plate, 'update', JSON.stringify({ repairUntil: `${old.repair_until || '—'} → ${untilNow || '—'}` }));
+    }
     if (negative !== undefined && (old.investor_negative || null) !== negative) {
       q.setNegative.run(negative, old.id);
       q.log.run(row.at, by, plate, 'investor', JSON.stringify({ negative: `${old.investor_negative || '—'} → ${negative || '—'}` }));
@@ -235,7 +246,9 @@ export function saveVehicle(input, by) {
     return publicVehicle(q.vehicle.get(old.id));
   }
   if (same) throw new FleetError('plate_taken');
+  if (row.repair === 'in_repair' && !repairUntil) throw new FleetError('repair_until_required');
   const info = q.insert.run({ ...row, sheet_id: null });
+  if (row.repair === 'in_repair') db.raw.prepare('UPDATE fleet_vehicles SET repair_until = ? WHERE id = ?').run(repairUntil, Number(info.lastInsertRowid));
   if (investorId || investorPct !== undefined) q.setInvestor.run(investorId || null, investorPct ?? null, Number(info.lastInsertRowid));
   if (negative) q.setNegative.run(negative, Number(info.lastInsertRowid));
   if (parkingId) q.setParking.run(parkingId, Number(info.lastInsertRowid));
@@ -320,11 +333,22 @@ export function updateVehicleStats(id, stats, by) {
   return changes;
 }
 
-export function setRepair(id, repair, by) {
+/**
+ * Состояние «ремонт» (статус «Сервис» / «Свободна», отмена операции).
+ * until — ремонт до какого дня (YYYY-MM-DD): в ремонт — новая дата (не передана — прежняя);
+ * из ремонта — дата стирается
+ */
+export function setRepair(id, repair, by, until) {
   const old = q.vehicle.get(Number(id) || 0);
-  if (!old || !REPAIR.includes(repair) || old.repair === repair) return;
-  db.raw.prepare('UPDATE fleet_vehicles SET repair = ?, updated_at = ?, updated_by = ? WHERE id = ?').run(repair, nowIso(), by, old.id);
-  q.log.run(nowIso(), by, old.plate, 'update', JSON.stringify({ repair: `${old.repair} → ${repair}` }));
+  if (!old || !REPAIR.includes(repair)) return;
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(String(until || '')) ? until : null;
+  const nextUntil = repair === 'in_repair' ? (until === undefined ? old.repair_until || null : day) : null;
+  if (old.repair === repair && (old.repair_until || null) === nextUntil) return;
+  db.raw.prepare('UPDATE fleet_vehicles SET repair = ?, repair_until = ?, updated_at = ?, updated_by = ? WHERE id = ?').run(repair, nextUntil, nowIso(), by, old.id);
+  const changes = {};
+  if (old.repair !== repair) changes.repair = `${old.repair} → ${repair}`;
+  if ((old.repair_until || null) !== nextUntil) changes.repairUntil = `${old.repair_until || '—'} → ${nextUntil || '—'}`;
+  q.log.run(nowIso(), by, old.plate, 'update', JSON.stringify(changes));
 }
 
 /** Удалить карточку (ошибка, дубль). Проданную — не удаляют, а переносят в архив */

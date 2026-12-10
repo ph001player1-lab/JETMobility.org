@@ -547,7 +547,10 @@
       const inService = x.vehicleStatus === 'service';
       const parts = [];
       if (stage === 'work' && hasVehicle && x.vehicleStatus === 'free') {
+        // В ремонт — до какого дня (обязательно, если галочка стоит): календарь, сайт и боты
+        const due = x.due ? String(x.due).slice(0, 10) : '';
         parts.push(`<label class="check"><input type="checkbox" name="repair"${x.kind === 'repair' ? ' checked' : ''}> ${esc(t('sv.putRepair'))}</label>
+          <label class="field">${esc(t('fs.repairUntil'))} *<input class="search" type="date" name="repairUntil" min="${today()}" value="${esc(due && due >= today() ? due : '')}"></label>
           <p class="muted">${esc(t('sv.putRepairHint'))}</p>`);
       }
       if (stage === 'done' && hasVehicle && x.kind !== 'prep') {
@@ -726,6 +729,10 @@
         const e = form.elements;
         const body = { id: x.id, stage, note: e.note.value.trim() };
         if (e.repair) body.repair = e.repair.checked;
+        if (e.repair?.checked) {
+          if (!e.repairUntil.value) { st.msg = { kind: 'error', text: t('fs.err.repairUntil') }; paint(); e.repairUntil.focus(); return; }
+          body.repairUntil = e.repairUntil.value;
+        }
         if (e.free) body.free = e.free.checked;
         if (stage === 'done' && e.km) {
           const works = (st.data.works || []).filter((w) => e[`w_${w}`]?.checked);

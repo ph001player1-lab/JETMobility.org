@@ -278,6 +278,7 @@ function build(now = Date.now()) {
   for (const c of cards.values()) shape(c, { today, now, byOrigin });
   wsDates(cards, snap, now);
   checkWs(cards, snap);
+  bookingVsWs(cards, snap);
   overlaps(cards, today);
   for (const c of cards.values()) problems(c, { today, now });
 
@@ -392,6 +393,26 @@ function checkWs(cards, snap) {
   }
 }
 
+/**
+ * Бронь (впереди или сегодня) и статус техники: в Автопрокате у неё другие даты (wsDates — «Верно: Автопрокат» / «Верно: портал»)
+ * и ремонт с датой «до» на те же дни (repairClash) — как в «Сейчас и впереди»
+ */
+function bookingVsWs(cards, snap) {
+  if (!snap) return;
+  const cars = new Map(snap.cars.map((car) => [car.vehicleId, car]));
+  for (const c of cards.values()) {
+    if (c.kind !== 'booking' || !['planned', 'waiting'].includes(c.state)) continue;
+    const p = c.parts[c.parts.length - 1];
+    const car = cars.get(p.v.id);
+    const plan = car?.plan || [];
+    const i = plan.findIndex((x) => x.kind === 'reserve' && x.src === p.src && String(x.ref) === String(p.ref));
+    if (i < 0) continue;
+    if (plan[i].wsDates) c.wsDates = plan[i].wsDates;
+    const pair = (car.conflicts || []).find((x) => x.includes(i) && plan[x[0] === i ? x[1] : x[0]]?.kind === 'service');
+    if (pair) c.repairClash = { until: plan[pair[0] === i ? pair[1] : pair[0]].to };
+  }
+}
+
 /** Пересечения: брони и аренда одной техники на одни дни (день смены — не пересечение) */
 function overlaps(cards, today) {
   const byVeh = new Map();
@@ -430,6 +451,11 @@ function problems(c, { today, now }) {
   if (live && c.kind !== 'service' && !c.client && !c.docId) out.push({ level: 'warn', code: 'no_client' });
   if (c.kind === 'rent' && c.noReturn) out.push({ level: 'warn', code: 'no_return' });
   if (c.wsOverride) out.push({ level: 'info', code: 'ws_override' });
+  if (c.repairClash) out.push({ level: 'bad', code: 'repair_overlap', until: c.repairClash.until });
+  if (c.wsDates) {
+    const x = c.wsDates;
+    out.push({ level: x.checked ? 'info' : 'warn', code: 'ws_dates', from: c.from, to: c.to, wsFrom: x.from, wsTo: x.to, seen: x.seen, checked: x.checked || null });
+  }
   if (c.wsExtended) {
     const x = c.wsExtended;
     out.push({ level: x.checked ? 'info' : 'warn', code: 'ws_extended', until: x.until, portalUntil: x.portalUntil, checked: x.checked });
@@ -531,7 +557,9 @@ function brief(c, { vehicleId = null, contacts = false } = {}) {
     problems: (c.problems || []).map((x) => ({ ...x, with: x.with ? linkOf(build().cards.get(x.with)) : undefined })),
     wsOverride: Boolean(c.wsOverride),
     // В Автопрокате продлили (дата из WS): { until, portalUntil, checked } — «Внести продление» в карточке
-    wsExtended: c.wsExtended || null
+    wsExtended: c.wsExtended || null,
+    // Бронь: в Автопрокате другие даты { from, to|null, seen, sig, checked } — «Верно: Автопрокат» / «Верно: портал»
+    wsDates: c.wsDates || null
   };
 }
 

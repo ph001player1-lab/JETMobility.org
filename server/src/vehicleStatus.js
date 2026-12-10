@@ -60,6 +60,9 @@ const q = {
   setWa: db.raw.prepare('UPDATE vehicle_events SET wa_status = ?, wa_error = ? WHERE id = ?'),
   lastEvents: db.raw.prepare('SELECT * FROM vehicle_events WHERE plate_key = ? AND undone_at IS NULL ORDER BY id DESC LIMIT ?'),
   checks: db.raw.prepare('SELECT * FROM vehicle_checks ORDER BY id'),
+  bookingChecks: db.raw.prepare('SELECT * FROM booking_checks'),
+  addBookingCheck: db.raw.prepare(`INSERT INTO booking_checks (sig, plate_key, choice, by_email, by_name, at) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(sig) DO UPDATE SET choice = excluded.choice, by_email = excluded.by_email, by_name = excluded.by_name, at = excluded.at`),
   fixes: db.raw.prepare('SELECT * FROM status_fixes'),
   fixSet: db.raw.prepare(`INSERT INTO status_fixes (ref, date_from, date_to, client_name, client_phone, by_name, at) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(ref) DO UPDATE SET date_from = excluded.date_from, date_to = excluded.date_to, client_name = excluded.client_name,
@@ -254,6 +257,8 @@ export function portalSnapshot(units, now = Date.now(), win = null) {
   histCache = { at: now, value: hist };
   const wsByPlate = new Map((ws?.cars || []).map((c) => [keyOf(c.plate), c]));
   const checks = new Map(q.checks.all().map((c) => [c.plate_key, c]));
+  const bookingOk = new Map(q.bookingChecks.all().map((c) => [c.sig, c]));
+  const wsWinTo = ws?.windowTo ? Date.parse(ws.windowTo) : null;
   const wsChanged = ws ? wsChangedAt() : new Map();
   // Самая ранняя и самая поздняя запись по всему парку (аренды, брони, отрезки WS) — для календаря:
   // «Вся история» и докуда листать вперёд
@@ -288,7 +293,11 @@ export function portalSnapshot(units, now = Date.now(), win = null) {
     }
     const bookings = h.bookings.filter((b) => dayStart(b.to) + DAY_MS > now && dayStart(b.from) < windowTo).sort((a, b) => a.from.localeCompare(b.from));
     for (const b of bookings) segments.push({ kind: 'reserve', from: Math.max(dayStart(b.from), windowFrom), to: Math.min(dayStart(b.to) + DAY_MS, windowTo), client: b.client || b.contact || null });
-    if (u.status === 'In Repair') segments.push({ kind: 'service', from: now - 60000, to: windowTo, card: true });
+    // Ремонт из карточки — до конца дня «Ремонт до»; дата прошла, а техника ещё в ремонте — до конца сегодня
+    // (сегодня не свободна, механику — «срок ремонта прошёл»); без даты — до конца окна, как раньше
+    const repairUntil = u.status === 'In Repair' && isIso(u.repairUntil) ? u.repairUntil : null;
+    const repairEnd = repairUntil ? Math.max(dayStart(repairUntil), dayStart(dayOf(now))) + DAY_MS : null;
+    if (u.status === 'In Repair') segments.push({ kind: 'service', from: now - 60000, to: repairEnd === null ? windowTo : Math.min(repairEnd, windowTo), card: true });
     segments.sort((a, b) => a.from - b.from);
     const portalStatus = statusOf(segments, now);
 
@@ -305,6 +314,30 @@ export function portalSnapshot(units, now = Date.now(), win = null) {
     // начинается в тот же день, иначе — расчётный час. По нему «Бронь не выдана», а не с 00:00
     const curBooking = segments.find((x) => x.kind === 'reserve' && x.from <= now && now < x.to);
     const pickupAt = curBooking ? pickupOf(curBooking.from, wsSegs) : null;
+    // Будущие брони: портал против Автопроката. Пересекаются, а дни разные — «Даты брони разные» (bookingChecks);
+    // «Верно: портал» — подпись в booking_checks (бронь портала и даты в WS; поменялось — проверка снова нужна).
+    // Совпавшие и проверенные брони WS дальше не рисуем; брони портала за окном WS (30 дней) не сравниваем
+    const wsBook = wsSegs.filter((x) => x.kind === 'reserve' && x.from > now)
+      .map((x) => ({ seg: x, from: dayOf(x.from), to: dayOf(x.to - 1), open: wsWinTo !== null && x.to >= wsWinTo - 60000 }));
+    const wsHidden = new Set();
+    const bookingChecks = [];
+    for (const b of bookings) {
+      if (wsWinTo === null || dayStart(b.from) >= wsWinTo) continue;
+      const cross = wsBook.filter((x) => x.from <= b.to && b.from <= x.to);
+      const same = cross.find((x) => x.from === b.from && (x.open ? b.to >= x.to : x.to === b.to));
+      if (same) { wsHidden.add(same.seg); continue; }
+      if (!cross.length) continue;
+      const x = cross[0];
+      const sig = `${key}|${b.src}:${b.ref}|${b.from}|${b.to}|${x.from}|${x.open ? 'open' : x.to}`;
+      const ok = bookingOk.get(sig);
+      if (ok) wsHidden.add(x.seg);
+      bookingChecks.push({ sig, src: b.src, ref: b.ref, portalFrom: b.from, portalTo: b.to, wsFrom: x.from, wsTo: x.open ? null : x.to, wsSeen: x.to,
+        since: new Date(Math.max(b.at || 0, wsChanged.get(key) || 0) || now).toISOString(),
+        checked: ok ? { by: ok.by_name || ok.by_email, at: ok.at } : null });
+    }
+    // Будущее в Автопрокате (кроме совпавшего с бронью портала и проверенного «Верно: портал») — в календаре пунктиром
+    // и в занятости, даже когда сейчас портал и WS совпадают или проверено «Верно: портал» (проверка — только про сейчас)
+    const wsAhead = wsSegs.filter((x) => x.from > now && !wsHidden.has(x));
     for (const r of h.rents) seen(r.from, r.to);
     if (h.rent) seen(h.rent.start, planEnd ?? now);
     for (const b of h.bookings) if (dayStart(b.to) + DAY_MS > now) seen(dayStart(b.from), dayStart(b.to) + DAY_MS);
@@ -372,6 +405,9 @@ export function portalSnapshot(units, now = Date.now(), win = null) {
       }
       effective = both();
     }
+    // Только портал (проверено «Верно: портал» или сейчас совпадает) — плюс будущее из WS (см. выше)
+    const wsInPlan = effective === segments ? wsAhead : wsSegs;
+    if (effective === segments && wsAhead.length) effective = [...segments, ...wsAhead].sort((a, b) => a.from - b.from);
     // С какого момента расхождение: последнее изменение в портале (отчёт, событие), в WS или момент, когда статус
     // в портале стал нынешним сам по времени (бронь по дням началась в 00:00) — что позже
     const checkSince = needsCheck
@@ -390,13 +426,19 @@ export function portalSnapshot(units, now = Date.now(), win = null) {
     // для проверки «свободна ли на даты» (бот, заявки): календарь её не рисует, а занятость есть
     const ahead = [];
     if (rentNow && planEnd !== null && planEnd > windowTo && !overdue) ahead.push({ from: windowTo, to: planEnd });
+    if (repairEnd !== null && repairEnd > windowTo && wsRightAt === null) ahead.push({ from: windowTo, to: repairEnd });
     for (const b of h.bookings) {
       const from = dayStart(b.from);
       const to = dayStart(b.to) + DAY_MS;
       if (to > windowTo && to > now && !stale(from, to)) ahead.push({ from: Math.max(from, windowTo), to });
     }
-    // Отрезки WS — в плане, только пока они участвуют в занятости (проверка «верно: портал» их убирает)
-    const { plan, conflicts } = planOf(h, bookings, u, effective === segments ? [] : wsSegs, now, wsRightAt);
+    // Отрезки WS — в плане, только пока они участвуют в занятости (проверка «верно: портал» убирает те, что сейчас)
+    const { plan, conflicts } = planOf(h, bookings, u, wsInPlan, now, wsRightAt);
+    // Бронь портала, у которой в Автопрокате другие даты — в карточке: какие даты там и проверено ли
+    for (const c of bookingChecks) {
+      const p = plan.find((x) => x.kind === 'reserve' && x.src === c.src && String(x.ref) === String(c.ref));
+      if (p) p.wsDates = { from: c.wsFrom, to: c.wsTo, seen: c.wsSeen, sig: c.sig, checked: c.checked };
+    }
     return {
       id: u.id, vehicleId: u.id, plate: u.plate, model: u.model || '', wsModel: u.wsName || '', type: u.type || null,
       status, portalStatus, wsStatus, needsCheck, checkSince: checkSince ? new Date(checkSince).toISOString() : null,
@@ -417,7 +459,10 @@ export function portalSnapshot(units, now = Date.now(), win = null) {
       last: h.last, history: [...h.log].reverse(), deposit: null, tariffs: [], holder,
       segments: effective.map((x) => ({ kind: x.kind, from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString(), ...(x.client ? { client: x.client } : {}), ...(x.ws ? { ws: true } : {}), ...(x.ok ? { ok: true } : {}), ...(x.late ? { late: true } : {}) })),
       ahead: ahead.map((x) => ({ from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString() })),
-      plan, conflicts
+      plan, conflicts, bookingChecks,
+      // Ремонт: до какого дня; дата прошла, а техника ещё в ремонте; в ремонте без даты (указать)
+      repair: u.status === 'In Repair' && wsRightAt === null
+        ? { until: repairUntil, late: Boolean(repairUntil) && repairUntil < dayOf(now), noDate: !repairUntil } : null
     };
   });
   const iso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
@@ -443,7 +488,10 @@ function planOf(h, bookings, u, wsSegs, now, wsRightAt = null) {
   }
   if (h.rent && !wrong(h.rent.start, Infinity)) plan.push({ kind: 'rent', from: dayOf(h.rent.start), to: h.rent.until || null, src: h.rent.src, ref: h.rent.ref, client: who(h.rent), docId: h.rent.docId || null, fixed: h.rent.fixed || false, active: true, startTs: h.rent.start });
   for (const b of bookings) plan.push({ kind: 'reserve', from: b.from, to: b.to, src: b.src, ref: b.ref, client: who(b), docId: b.docId || null, fixed: b.fixed || false, active: b.from <= today });
-  if (u.status === 'In Repair' && wsRightAt === null) plan.push({ kind: 'service', from: today, to: null, src: 'card', ref: null, client: null, active: true });
+  if (u.status === 'In Repair' && wsRightAt === null) {
+    const until = isIso(u.repairUntil) ? (u.repairUntil < today ? today : u.repairUntil) : null;
+    plan.push({ kind: 'service', from: today, to: until, src: 'card', ref: null, client: null, active: true, ...(until && until !== u.repairUntil ? { late: u.repairUntil } : {}) });
+  }
   const days = (p) => [p.from, p.to || '9999-12-31'];
   const cross = (a, b) => { const [af, at] = days(a); const [bf, bt] = days(b); return af < bt && bf < at; };
   // Только в WS (в портале на эти дни ничего) — тоже показываем: клиента нет, бронь нужно внести в портал
@@ -457,7 +505,18 @@ function planOf(h, bookings, u, wsSegs, now, wsRightAt = null) {
   for (let i = 0; i < plan.length; i++) {
     for (let j = i + 1; j < plan.length; j++) {
       const a = plan[i], b = plan[j];
-      if (a.kind === 'service' || b.kind === 'service' || a.src === 'ws' || b.src === 'ws') continue;
+      if (a.src === 'ws' || b.src === 'ws') continue;
+      // Ремонт с датой «до» — пересекается с арендой или бронью в те же дни (день окончания ремонта — тоже занят);
+      // ремонт без даты не сравниваем (его конец неизвестен — «Укажите, до какого числа ремонт»)
+      const svc = a.kind === 'service' ? a : b.kind === 'service' ? b : null;
+      if (svc) {
+        const other = svc === a ? b : a;
+        if (other.kind === 'service' || !svc.to || !other.to) continue;
+        if (other.from <= svc.to && svc.from <= other.to && !(other.kind === 'rent' && other.to === svc.from)) {
+          conflicts.push([i, j]); a.conflict = true; b.conflict = true;
+        }
+        continue;
+      }
       if (a.to && b.to && cross(a, b)) { conflicts.push([i, j]); a.conflict = true; b.conflict = true; }
     }
   }
@@ -520,6 +579,16 @@ function sameDayBooking(segments, wsSegs, now) {
  * Ручная проверка (владелец, админ): choice 'portal' | 'ws' — какой источник прав.
  * car — из portalSnapshot (её подписи источников запоминаем: изменится источник — проверка снимется).
  */
+/** Даты брони в портале и в Автопрокате разные — «Верно: портал» (по подписи из снимка: бронь и даты в WS) */
+export function addBookingCheck(car, sig, staff) {
+  const c = (car.bookingChecks || []).find((x) => x.sig === sig);
+  if (!c) throw new StatusError('nothing_to_check');
+  q.addBookingCheck.run(c.sig, keyOf(car.plate), 'portal', staff.email, staff.name || staff.email, new Date().toISOString());
+  invalidateStatuses();
+  console.log(`Vehicle ${car.plate}: booking dates checked by ${staff.email} — portal is right (${c.portalFrom}–${c.portalTo}, WS ${c.wsFrom}–${c.wsTo || '…'})`);
+  return c;
+}
+
 export function addCheck(car, choice, staff, note = '') {
   if (!['portal', 'ws'].includes(choice)) throw new StatusError('bad_choice');
   if (choice === 'ws' && !car.wsStatus) throw new StatusError('no_ws');
@@ -575,6 +644,12 @@ export function addStatusEvent(vehicle, input, staff, now = Date.now()) {
     to = isIso(input.to) ? input.to : null;
     if (!to) throw new StatusError('date_required');
     if (to < today) throw new StatusError('date_past');
+  }
+  // Ремонт — до какого дня (включительно): без даты не ставят, календарь, сайт и боты видят конец ремонта
+  if (kind === 'service') {
+    to = isIso(input.to) ? input.to : null;
+    if (!to) throw new StatusError('repair_until_required');
+    if (to < today) throw new StatusError('repair_until_past');
   }
   if (kind === 'reserve') {
     from = isIso(input.from) ? input.from : null;

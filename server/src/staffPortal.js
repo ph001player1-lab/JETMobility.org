@@ -52,7 +52,7 @@ import { runImport, ImportError } from './priceImport.js';
 import { todayIso } from './dates.js';
 import { canEdit, listModels, saveDescription, uploadPhoto, uploadThumb, saveGallery } from './staffCatalog.js';
 import { resetCatalog } from './publicApi.js';
-import { bookingOutlook, requestStats, LIMITS, checkWaiting, isServiceCheck, deptsOf, problemsCached, resetProblemsCache } from './dashboard.js';
+import { bookingOutlook, requestStats, LIMITS, checkWaiting, bookingCheckWaiting, isServiceCheck, deptsOf, problemsCached, resetProblemsCache } from './dashboard.js';
 
 // Парк поменяли — и список ошибок (⚠, «Обзор») посчитать заново, не ждать минуту
 const invalidateFleet = () => { invalidateFleetCache(); resetProblemsCache(); };
@@ -62,7 +62,7 @@ import { financeReport, saveLoans } from './finance.js';
 import { soldList, markSold, unmarkSold, markSoldList, isSold, SoldError } from './sold.js';
 import { listVehicles, saveVehicle, deleteVehicle, fleetLog, getVehicle, setRepair, FleetError } from './fleetStore.js';
 import { listParkings, parkingMap, saveParking, archiveParking, ParkingError } from './parkings.js';
-import { addStatusEvent, eventReport, setEventWa, recentEvents, invalidateStatuses, sameModel, addCheck, StatusError, editEvent, getEvent, setStatusFix, markEventCorrection } from './vehicleStatus.js';
+import { addStatusEvent, eventReport, setEventWa, recentEvents, invalidateStatuses, sameModel, addCheck, addBookingCheck, StatusError, editEvent, getEvent, setStatusFix, markEventCorrection } from './vehicleStatus.js';
 import { vehiclePayments } from './vehiclePay.js';
 import { dealsRoute, dealRoute, dealsFindRoute, dealSwapRoute, dealsOfClient } from './deals.js';
 import { rentReconRoute, rentFreeRoute, rentFreeApproveRoute, rentFreeRemoveRoute, rentLinkRoute } from './rentRecon.js';
@@ -379,8 +379,27 @@ function vehicleIssues(car, { vehicle, entry, tariff, wsOn, today, intervals }) 
   const out = [];
   const add = (code, level, params = {}) => out.push({ code, level, ...params });
   if (car.overdue) add('overdue', 'error', { date: car.until });
-  // Бронь пересекается с арендой или другой бронью на те же даты — так быть не может
-  if ((car.conflicts || []).length) add('overlap', 'error', { n: car.conflicts.length });
+  // Бронь пересекается с арендой или другой бронью на те же даты — так быть не может;
+  // ремонт с датой «до» пересекается с арендой или бронью — отдельно (перенести бронь или сократить ремонт)
+  const plan = car.plan || [];
+  const withRepair = (pair) => pair.some((i) => plan[i]?.kind === 'service');
+  const clashes = (car.conflicts || []).filter((pair) => !withRepair(pair));
+  if (clashes.length) add('overlap', 'error', { n: clashes.length });
+  const repairClash = (car.conflicts || []).find(withRepair);
+  if (repairClash) {
+    const other = plan[repairClash.find((i) => plan[i]?.kind !== 'service')];
+    add('repair_overlap', 'error', { until: car.repair?.until || '', date: other?.from || '' });
+  }
+  // Ремонт: без даты «до» — указать; дата прошла, а техника ещё в ремонте — продлить или «Свободна»
+  if (car.repair?.noDate) add('repair_no_date', 'warning');
+  if (car.repair?.late) add('repair_late', 'warning', { date: car.repair.until });
+  // Будущая бронь: в портале и в Автопрокате даты разные (пересекаются, а дни другие) — выбрать, что верно;
+  // первые 3 рабочих часа «ждём Автопрокат»
+  for (const c of car.bookingChecks || []) {
+    if (c.checked) continue;
+    const wait = bookingCheckWaiting(c);
+    add('booking_dates', wait ? 'warning' : 'error', { from: c.portalFrom, to: c.portalTo, wsFrom: c.wsFrom, wsTo: c.wsTo || '', wsSeen: c.wsSeen, ...(wait ? { wait: true } : {}) });
+  }
   // Аренда или бронь (сейчас или впереди) без клиента — внести в карточке
   const noClient = (car.plan || []).filter((p) => (p.kind === 'rent' || p.kind === 'reserve') && !p.client && !p.docId);
   if (noClient.length) add('no_client', 'warning', { n: noClient.length });
@@ -586,6 +605,25 @@ async function fleetCheckRoute(staff, req, res) {
 }
 
 /**
+ * POST /api/staff/fleet/booking-check { vehicleId, sig } — даты будущей брони в портале и в Автопрокате разные,
+ * «Верно: портал» (исправить нужно в Автопрокате). «Верно: Автопрокат» — обычная правка брони в портале
+ */
+async function fleetBookingCheckRoute(staff, req, res) {
+  if (!canFixDeals(staff)) throw new HttpError(403, 'read_only');
+  const body = await readJson(req);
+  const car = (await getPortalSnapshot())?.cars.find((c) => c.vehicleId === Number(body.vehicleId));
+  if (!car) throw new HttpError(404, 'not_found');
+  try {
+    addBookingCheck(car, String(body.sig || ''), staff);
+  } catch (err) {
+    if (err instanceof StatusError) throw new HttpError(err.code === 'nothing_to_check' ? 409 : 400, err.code);
+    throw err;
+  }
+  invalidateFleet();
+  sendJson(res, 200, { ok: true });
+}
+
+/**
  * POST /api/staff/fleet/status { vehicleId, kind: rent|free|reserve|service, from?, to?, note? } —
  * ручная смена статуса: событие в портале + сообщение ботом в рабочую группу (если включено)
  */
@@ -724,7 +762,7 @@ async function fleetStatusApply(staff, body) {
     throw err;
   }
   // «В ремонт» — состояние в карточке; «Свободна» снимает ремонт
-  if (body.kind === 'service') setRepair(vehicle.id, 'in_repair', staff.email);
+  if (body.kind === 'service') setRepair(vehicle.id, 'in_repair', staff.email, event.date_to);
   if (body.kind === 'free' && vehicle.repair !== 'ok') setRepair(vehicle.id, 'ok', staff.email);
   invalidateFleet();
   invalidateStatuses();
@@ -1772,6 +1810,7 @@ const ROUTES = {
   'POST /api/staff/rent-free/remove': signedIn(rentFreeRemoveRoute),
   'POST /api/staff/rent-link': signedIn(rentLinkRoute),
   'POST /api/staff/fleet/check': signedIn(fleetCheckRoute),
+  'POST /api/staff/fleet/booking-check': signedIn(fleetBookingCheckRoute),
   'POST /api/staff/fleet/vehicle/delete': signedIn(fleetVehicleDelete),
   'GET /api/staff/fleet/service': signedIn(fleetServiceGet),
   'POST /api/staff/fleet/service': signedIn(fleetServiceAdd),

@@ -17,7 +17,7 @@
   const BIKE_BODIES = ['scooter', 'moto', 'bigbike'];
   const FIELDS = [
     ['plate', 'text', 20], ['type', 'type'], ['brand', 'text', 40], ['model', 'text', 60], ['clientModel', 'text', 60],
-    ['year', 'text', 10], ['color', 'text', 30], ['body', 'body'], ['vin', 'text', 40], ['mileage', 'num'], ['repair', 'repair'],
+    ['year', 'text', 10], ['color', 'text', 30], ['body', 'body'], ['vin', 'text', 40], ['mileage', 'num'], ['repair', 'repair'], ['repairUntil', 'date'],
     ['serviceDate', 'date'], ['serviceKm', 'num'], ['nextServiceDate', 'date'], ['nextServiceKm', 'num'], ['taxUntil', 'date'], ['cascoUntil', 'date'],
     ['responsible', 'text', 60], ['inventoryDate', 'date'], ['comment', 'area', 2000]
   ];
@@ -237,7 +237,7 @@
         [t('vh.f.comment'), v.comment]
       ].filter(([, value]) => value);
       return `
-        ${v.repair !== 'ok' ? `<p class="vh-repair">🔧 ${esc(t(`vh.repair.${v.repair}`))}</p>` : ''}
+        ${v.repair !== 'ok' ? `<p class="vh-repair">🔧 ${esc(t(`vh.repair.${v.repair}`))}${v.repairUntil ? ` · ${esc(t('vh.repairUntilShort', { date: dm(v.repairUntil) }))}` : ''}</p>` : ''}
         ${rows.length ? `<dl class="vh-dl">${rows.map(([k, value]) => `<dt>${esc(k)}</dt><dd>${esc(value)}</dd>`).join('')}</dl>` : ''}`;
     }
 
@@ -451,8 +451,8 @@
       return `<span class="vh-probs">${list.map((p) => {
         const name = (x) => (['free', 'rent', 'reserve', 'service'].includes(x) ? ctx.statusName(x) : x || '');
         // Первые 3 рабочих часа расхождение «ждёт WS» (его вносят с опозданием) — жёлтым
-        const code = p.code === 'needs_check' ? `needs_check${p.portal ? '' : '_ws'}${p.wait ? '_wait' : ''}` : p.code === 'until_diff' && p.wait ? 'until_diff_wait' : p.code;
-        const text = t(`fp.${code}`, { date: dm(p.date), wsDate: dm(p.wsDate), ws: name(p.ws), portal: name(p.portal), n: p.n ?? '', place: p.place || '' });
+        const code = p.code === 'needs_check' ? `needs_check${p.portal ? '' : '_ws'}${p.wait ? '_wait' : ''}` : ['until_diff', 'booking_dates'].includes(p.code) && p.wait ? `${p.code}_wait` : p.code;
+        const text = p.code === 'booking_dates' ? t(`fp.${code}`, { portal: `${dm(p.from)}–${dm(p.to)}`, ws: p.wsTo ? `${dm(p.wsFrom)}–${dm(p.wsTo)}` : t('fpl.wsDatesOpen', { from: dm(p.wsFrom), date: dm(p.wsSeen) }) }) : t(`fp.${code}`, { date: dm(p.date), wsDate: dm(p.wsDate), until: dm(p.until), ws: name(p.ws), portal: name(p.portal), n: p.n ?? '', place: p.place || '' });
         const fix = ['no_photo', 'no_description'].includes(p.code) ? ` data-vh-model="${esc(car.model)}"` : '';
         return `<span class="vh-prob vh-prob--${p.level}"${fix} title="${esc(text)}">${p.level === 'error' ? '⛔' : '⚠️'} ${esc(text)}</span>`;
       }).join('')}</span>`;
@@ -523,7 +523,7 @@
     /* ------------------------------------------- Сейчас и впереди, оплаты */
 
     const SRC_KEY = { portal: 'fpl.src.portal', group: 'fpl.src.group', ws: 'fpl.src.ws', card: 'fpl.src.card' };
-    const span = (p) => (p.to ? `${dm(p.from)} → ${dm(p.to)}` : `${dm(p.from)} → ${t('fpl.noEnd')}`);
+    const span = (p) => (p.to ? `${dm(p.from)} → ${dm(p.to)}` : `${dm(p.from)} → ${t(p.kind === 'service' ? 'fpl.repairNoEnd' : 'fpl.noEnd')}`);
     const clientText = (c) => [c?.name, c?.phone].filter(Boolean).join(' · ');
 
     /**
@@ -542,9 +542,12 @@
         // (бронь из WS при праве на бронь вносят через «＋ Операция» — кнопка «Внести в портал» ниже)
         const fromWs = p.src === 'ws' && (p.kind === 'rent' || (p.kind === 'reserve' && !ctx.canBook?.()));
         const editable = canCheck() && (p.src === 'portal' || p.src === 'group' || fromWs) && p.kind !== 'service';
+        // «Верно: Автопрокат» по датам брони — та же форма правки, даты уже из Автопроката
+        const pre = edit && edit.idx === i ? edit.prefill || {} : {};
         const form = edit && edit.idx === i ? `<form class="vh-plan__form" data-vh-planform="${car.id}:${i}" novalidate>
-            <label class="field"><span>${esc(t(p.kind === 'rent' ? 'fpl.rentFrom' : 'fs.from'))}</span><input class="search" type="date" name="from" value="${esc(p.from || '')}"></label>
-            <label class="field"><span>${esc(t(p.kind === 'rent' ? 'fpl.rentTo' : 'fs.to'))}</span><input class="search" type="date" name="to" value="${esc(p.to || '')}"></label>
+            <label class="field"><span>${esc(t(p.kind === 'rent' ? 'fpl.rentFrom' : 'fs.from'))}</span><input class="search" type="date" name="from" value="${esc(pre.from || p.from || '')}"></label>
+            <label class="field"><span>${esc(t(p.kind === 'rent' ? 'fpl.rentTo' : 'fs.to'))}</span><input class="search" type="date" name="to" value="${esc(pre.to || p.to || '')}"></label>
+            ${pre.open ? `<p class="muted jr-small">${esc(t('fpl.wsDatesOpenHint', { date: dm(pre.to) }))}</p>` : ''}
             ${p.kind === 'rent' && p.src !== 'ws' ? `<label class="mk-check vh-plan__returned"><input type="checkbox" name="returned"${p.to && p.to < ctx.today() ? ' checked' : ''}> ${esc(t('fpl.returned'))}</label>` : ''}
             <label class="field"><span>${esc(t('fs.client'))}</span><input class="search" name="clientName" value="${esc(p.client?.name || '')}" autocomplete="off"></label>
             <label class="field"><span>${esc(t('fs.clientPhone'))}</span><input class="search" name="clientPhone" value="${esc(p.client?.phone || '')}" inputmode="tel" autocomplete="off"></label>
@@ -553,12 +556,16 @@
             ${p.src === 'group' ? `<p class="muted jr-small">${esc(t('fpl.groupFix'))}</p>` : ''}
             ${p.src === 'ws' ? `<p class="muted jr-small">${esc(t('fpl.wsFix'))}</p>` : ''}
           </form>` : '';
-        return `<li class="vh-plan__item${p.conflict ? ' vh-plan__item--bad' : needClient ? ' vh-plan__item--warn' : ''}">
+        const repairWarn = (p.kind === 'service' && (p.late || !p.to)) || (p.wsDates && !p.wsDates.checked);
+        return `<li class="vh-plan__item${p.conflict ? ' vh-plan__item--bad' : needClient || repairWarn ? ' vh-plan__item--warn' : ''}">
           <div><span class="dot dot--${p.kind}"></span><b>${esc(ctx.statusName(p.kind))}</b> ${esc(span(p))}${p.active ? ` <span class="pill pill--free">${esc(t('fpl.now'))}</span>` : ''}
             <span class="muted jr-small">· ${esc(t(SRC_KEY[p.src] || 'fpl.src.portal'))}${p.fixed ? ` · ${esc(t('fpl.fixed'))}` : ''}</span></div>
           ${client ? `<div>👤 ${esc(client)}</div>` : ''}
-          ${others.length ? `<div class="vh-plan__err">⛔ ${esc(t('fpl.overlap', { with: others.map((o) => `${ctx.statusName(o.kind)} ${span(o)}${o.client?.name ? ` (${o.client.name})` : ''}`).join('; ') }))}</div>` : ''}
+          ${others.length ? `<div class="vh-plan__err">⛔ ${esc(t(p.kind === 'service' || others.some((o) => o.kind === 'service') ? 'fpl.repairOverlap' : 'fpl.overlap', { with: others.map((o) => `${ctx.statusName(o.kind)} ${span(o)}${o.client?.name ? ` (${o.client.name})` : ''}`).join('; ') }))}</div>` : ''}
+          ${p.kind === 'service' && p.late ? `<div class="vh-plan__warn">⚠️ ${esc(t('fpl.repairLate', { date: dm(p.late) }))}</div>` : ''}
+          ${p.kind === 'service' && !p.to ? `<div class="vh-plan__warn">⚠️ ${esc(t('fpl.repairNoDate'))}</div>` : ''}
           ${needClient ? `<div class="vh-plan__warn">⚠️ ${esc(t(p.src === 'ws' ? 'fpl.noClientWs' : 'fpl.noClient'))}</div>` : ''}
+          ${wsDatesBlock(car, p, i, editable && !form)}
           ${editable && !form ? `<button type="button" class="link jr-small" data-vh-planedit="${car.id}:${i}">✏️ ${esc(t(p.src === 'ws' ? 'fpl.toPortal' : 'fpl.edit'))}</button>` : ''}
           ${p.src === 'ws' && p.kind === 'reserve' && ctx.canBook?.() ? `<button type="button" class="link jr-small" data-vh-planws="${car.vehicleId}:${p.from}:${p.to}">＋ ${esc(t('fpl.toPortal'))}</button>` : ''}
           ${form}
@@ -567,6 +574,22 @@
       return `<div class="vh-plan"><b>${esc(t('fpl.title'))}</b>
         ${plan.length ? `<ul class="vh-plan__list">${items}</ul>` : `<div class="muted">${esc(t('fpl.nothing'))}</div>`}
       </div>`;
+    }
+
+    /**
+     * Бронь портала, у которой в Автопрокате другие даты: что там, и две кнопки — «Верно: Автопрокат» (поправить
+     * даты брони в портале) и «Верно: портал» (исправить нужно в Автопрокате). Проверено — серая строка
+     */
+    function wsDatesBlock(car, p, i, canEditDates) {
+      const w = p.wsDates;
+      if (!w) return '';
+      const ws = w.to ? `${dm(w.from)}–${dm(w.to)}` : t('fpl.wsDatesOpen', { from: dm(w.from), date: dm(w.seen) });
+      if (w.checked) return `<div class="muted jr-small">✓ ${esc(t('fpl.wsDatesChecked', { ws, who: w.checked.by || '' }))}</div>`;
+      const btns = canCheck() ? `<div class="vh-plan__btns">
+          ${canEditDates ? `<button type="button" class="btn btn--small" data-vh-wsright="${car.id}:${i}">${esc(t('fpl.wsRight'))}</button>` : ''}
+          <button type="button" class="btn btn--small" data-vh-bookok="${esc(w.sig)}" data-vh-car="${car.vehicleId}">${esc(t('fpl.portalRight'))}</button>
+        </div>` : '';
+      return `<div class="vh-plan__warn">⚠️ ${esc(t('fpl.wsDates', { portal: `${dm(p.from)}–${dm(p.to)}`, ws }))}</div>${btns}`;
     }
 
     /** История оплат по технике — раскрывается, грузится при первом открытии */
@@ -755,6 +778,20 @@
         </form>`;
     }
 
+    /** «Верно: портал» по датам брони — даты в Автопрокате исправят там */
+    async function bookingOk(vehicleId, sig, btn) {
+      btn.disabled = true;
+      try {
+        await api('/fleet/booking-check', { body: { vehicleId, sig } });
+        st.msg = { kind: 'ok', text: t('fpl.portalRightSaved') };
+        await ctx.reload();
+      } catch (err) {
+        btn.disabled = false;
+        st.msg = { kind: 'error', text: t(err.code === 'nothing_to_check' ? 'ck.already' : 'vh.err.failed') };
+        ctx.rerender();
+      }
+    }
+
     async function saveCheck(form, choice) {
       const d = st.dialog;
       const note = new FormData(form).get('note') || '';
@@ -785,7 +822,11 @@
         ? `<label class="field"><span>${esc(t('fs.until'))}</span><input class="search" type="date" name="to" min="${ctx.today()}"${val(p.to)}></label>`
         : k === 'reserve'
           ? `<label class="field"><span>${esc(t('fs.from'))}</span><input class="search" type="date" name="from" min="${ctx.today()}"${val(p.from)}></label>
-             <label class="field"><span>${esc(t('fs.to'))}</span><input class="search" type="date" name="to" min="${ctx.today()}"${val(p.to)}></label>` : '';
+             <label class="field"><span>${esc(t('fs.to'))}</span><input class="search" type="date" name="to" min="${ctx.today()}"${val(p.to)}></label>`
+          // Ремонт — обязательно до какого дня: после него сайт и боты снова предлагают технику
+          : k === 'service'
+            ? `<label class="field"><span>${esc(t('fs.repairUntil'))} *</span><input class="search" type="date" name="to" min="${ctx.today()}" required${val(p.to || (v.repairUntil && v.repairUntil >= ctx.today() ? v.repairUntil : ''))}></label>
+               <p class="muted jr-small vh-wide">${esc(t('fs.repairUntilTip'))}</p>` : '';
       // Кто берёт технику — для выдачи и брони (виден в «Парке», уходит в отчёт группы строкой Contact)
       const client = k === 'rent' || k === 'reserve' ? `
             ${ctx.pick ? `<div class="vh-wide">${ctx.pick.clientBox('vh-client', t('pick.client'))}</div>` : ''}
@@ -827,7 +868,7 @@
         await ctx.reload();
       } catch (err) {
         st.saving = false;
-        st.msg = { kind: 'error', text: t({ date_required: 'fs.err.dates', date_past: 'fs.err.past', date_order: 'fs.err.order' }[err.code] || 'vh.err.failed') };
+        st.msg = { kind: 'error', text: t({ date_required: 'fs.err.dates', date_past: 'fs.err.past', date_order: 'fs.err.order', repair_until_required: 'fs.err.repairUntil', repair_until_past: 'fs.err.repairPast' }[err.code] || 'vh.err.failed') };
         refreshDialogMsg();
       }
     }
@@ -836,7 +877,7 @@
 
     const ERR = {
       plate_required: 'vh.err.plate', type_required: 'vh.err.type', model_required: 'vh.err.model', plate_taken: 'vh.err.taken',
-      bad_number: 'vh.err.number', bad_date: 'vh.err.date', invalid_price: 'vh.err.price', invalid_date: 'vh.err.date', bad_percent: 'vh.err.percent', bad_parking: 'pk.err.parking'
+      bad_number: 'vh.err.number', bad_date: 'vh.err.date', repair_until_required: 'fs.err.repairUntil', invalid_price: 'vh.err.price', invalid_date: 'vh.err.date', bad_percent: 'vh.err.percent', bad_parking: 'pk.err.parking'
     };
     const errText = (err) => t(ERR[err.code] || 'vh.err.failed');
 
@@ -916,12 +957,22 @@
 
     function onClick(event) {
       if (care.onClick(event)) return true;
-      const el = event.target.closest('[data-vh-new], [data-vh-edit], [data-vh-add-ws], [data-vh-archive], [data-vh-archive-edit], [data-vh-restore], [data-vh-delete], [data-vh-close], [data-vh-archive-box] > summary, [data-vh-view], [data-vh-onlyprob], [data-vh-onlycheck], [data-vh-check], [data-vh-extend], [data-vh-status], [data-vh-kind], [data-vh-model], [data-vh-doc], [data-vh-client], [data-vh-newdoc], [data-vh-planedit], [data-vh-planclose], [data-vh-planws], [data-vh-parkings], [data-vh-onlyext], [data-vh-pk-edit], [data-vh-pk-archive], [data-vh-pk-restore]');
+      const el = event.target.closest('[data-vh-new], [data-vh-edit], [data-vh-add-ws], [data-vh-archive], [data-vh-archive-edit], [data-vh-restore], [data-vh-delete], [data-vh-close], [data-vh-archive-box] > summary, [data-vh-view], [data-vh-onlyprob], [data-vh-onlycheck], [data-vh-check], [data-vh-extend], [data-vh-status], [data-vh-kind], [data-vh-model], [data-vh-doc], [data-vh-client], [data-vh-newdoc], [data-vh-planedit], [data-vh-planclose], [data-vh-planws], [data-vh-wsright], [data-vh-bookok], [data-vh-parkings], [data-vh-onlyext], [data-vh-pk-edit], [data-vh-pk-archive], [data-vh-pk-restore]');
       if (!el) return false;
       const d = el.dataset;
       if (el.matches('summary')) { st.archiveOpen = !el.parentElement.open; return false; }
       if (d.vhPlanedit) { const [carId, idx] = d.vhPlanedit.split(':'); st.planEdit = { carId, idx: Number(idx) }; ctx.rerender(); return true; }
       if ('vhPlanclose' in d) { st.planEdit = null; ctx.rerender(); return true; }
+      if (d.vhWsright) {
+        // «Верно: Автопрокат»: форма правки брони с датами из Автопроката (бронь там идёт дальше окна — до последнего видимого дня)
+        const [carId, idx] = d.vhWsright.split(':');
+        const p = (fleet().cars || []).find((c) => String(c.id) === carId)?.plan?.[Number(idx)];
+        const w = p?.wsDates;
+        st.planEdit = { carId, idx: Number(idx), prefill: w ? { from: w.from, to: w.to || w.seen, open: !w.to } : null };
+        ctx.rerender();
+        return true;
+      }
+      if (d.vhBookok) { bookingOk(Number(d.vhCar), d.vhBookok, el); return true; }
       if (d.vhPlanws) { const [vid, from, to] = d.vhPlanws.split(':'); ctx.openBooking({ vehicleId: Number(vid), bookFrom: from, bookTo: to }); return true; }
       if (d.vhView) {
         st.view = d.vhView;

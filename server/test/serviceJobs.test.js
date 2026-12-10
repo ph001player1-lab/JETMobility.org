@@ -70,9 +70,11 @@ test('ремонт: «Нужен ремонт» → заявка; принял �
   await assert.rejects(sj.stageJob(manager, { id: job.id, stage: 'accepted' }, NOW), err('not_allowed'));
   let r = await sj.stageJob(mech, { id: job.id, stage: 'accepted' }, NOW);
   assert.equal(r.row.assignee_email, mech.email, 'принял — заявка его');
-  r = await sj.stageJob(mech, { id: job.id, stage: 'work', repair: true }, NOW);
+  // В ремонт без даты «до» — нельзя
+  await assert.rejects(() => sj.stageJob(mech, { id: job.id, stage: 'work', repair: true }, NOW), { code: 'repair_until_required' });
+  r = await sj.stageJob(mech, { id: job.id, stage: 'work', repair: true, repairUntil: '2026-12-12' }, NOW);
   assert.equal(r.row.repair_set, 1);
-  assert.deepEqual(applied.at(-1), { vehicleId: car.id, kind: 'service', note: `S-${job.id}` });
+  assert.deepEqual(applied.at(-1), { vehicleId: car.id, kind: 'service', note: `S-${job.id}`, to: '2026-12-12' });
   assert.equal(getVehicle(car.id).repair, 'in_repair');
   sj.syncJobs(null, NOW);
   assert.equal(byKind('repair', car.id).length, 1, 'в ремонте с открытой заявкой — второй не ставим');
@@ -221,15 +223,15 @@ test('отмена заявки: технику, которую уже выда�
   // Статус ставим как портал: событием, чтобы снимок парка видел «ремонт» / «аренду»
   sj.setStatusApplier(async (staff, body) => {
     applied.push(body);
-    setRepair(body.vehicleId, body.kind === 'service' ? 'in_repair' : 'ok', staff.email);
-    addStatusEvent(getVehicle(body.vehicleId), { kind: body.kind, note: body.note }, staff);
+    setRepair(body.vehicleId, body.kind === 'service' ? 'in_repair' : 'ok', staff.email, body.to);
+    addStatusEvent(getVehicle(body.vehicleId), { kind: body.kind, to: body.to, note: body.note }, staff);
     invalidateFleet();
   });
   const day = (n) => new Date(Date.now() + 7 * 3600000 + n * 86400000).toISOString().slice(0, 10);
   // 1) В ремонт по заявке, потом менеджер выдал клиенту, механик отменил заявку — аренда остаётся
   const a = await sj.createJob(owner, { title: 'Стук в подвеске', vehicleId: van2.id });
   await sj.stageJob(mech, { id: a.id, stage: 'accepted' });
-  await sj.stageJob(mech, { id: a.id, stage: 'work', repair: true });
+  await sj.stageJob(mech, { id: a.id, stage: 'work', repair: true, repairUntil: day(5) });
   addStatusEvent(getVehicle(van2.id), { kind: 'rent', to: day(3) }, manager);
   invalidateFleet();
   const before = applied.length;
@@ -238,7 +240,7 @@ test('отмена заявки: технику, которую уже выда�
   // 2) В ремонте и отменили — освобождаем, как раньше
   const b = await sj.createJob(owner, { title: 'Замена масла', vehicleId: van3.id });
   await sj.stageJob(mech, { id: b.id, stage: 'accepted' });
-  await sj.stageJob(mech, { id: b.id, stage: 'work', repair: true });
+  await sj.stageJob(mech, { id: b.id, stage: 'work', repair: true, repairUntil: day(5) });
   const mid = applied.length;
   await sj.stageJob(mech, { id: b.id, stage: 'lost' });
   assert.deepEqual(applied.slice(mid).map((x) => x.kind), ['free'], 'из ремонта — свободна');

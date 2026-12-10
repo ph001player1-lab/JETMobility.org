@@ -1250,6 +1250,25 @@ function chatNoReply(db) {
  * Миграция 35: «Ответ не нужен» — почему. Перед строкой «клиент ждёт ответа 30 мин» в группу ИИ читает
  * последние сообщения (leadRoute.js): клиент попрощался до следующего раза — отмечает сам, с причиной
  */
+/**
+ * Миграция 38: ремонт «до» какого дня (статус «Сервис» без даты не ставят) — календарь, сайт и боты видят конец ремонта.
+ * booking_checks — сверка дат будущей брони с Автопрокатом: «Верно: портал» (подпись — бронь портала и даты в WS;
+ * поменялось что-то из этого — проверка снова нужна)
+ */
+function repairUntil(db) {
+  addColumns(db, 'fleet_vehicles', [['repair_until', 'TEXT']]);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS booking_checks (
+      sig       TEXT PRIMARY KEY,
+      plate_key TEXT NOT NULL,
+      choice    TEXT NOT NULL,
+      by_email  TEXT,
+      by_name   TEXT,
+      at        TEXT NOT NULL
+    ) WITHOUT ROWID;
+  `);
+}
+
 /** Миграция 37: аренды из Автопроката за год (раз в сутки) — сверка аренд видит и старые аренды без портала */
 function wsRentHistory(db) {
   db.exec(`
@@ -1812,7 +1831,8 @@ export const MIGRATIONS = [
   { version: 34, name: 'Должностные инструкции и цели ИИ-сотрудников', up: teamJobsGoals },
   { version: 35, name: '«Ответ не нужен» от ИИ: почему (страховка 30 минут)', up: chatNoReplyNote },
   { version: 36, name: 'Сверка аренд: «Бесплатно» с причиной, деньги без машины → к аренде', up: rentRecon },
-  { version: 37, name: 'Аренды Автопроката за год — для сверки аренд', up: wsRentHistory }
+  { version: 37, name: 'Аренды Автопроката за год — для сверки аренд', up: wsRentHistory },
+  { version: 38, name: 'Ремонт до какого дня; сверка дат броней с Автопрокатом', up: repairUntil }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

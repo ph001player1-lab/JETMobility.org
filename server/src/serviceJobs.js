@@ -467,6 +467,8 @@ export async function stageJob(staff, body, now = Date.now()) {
   if (!allowed) throw new JobError('not_allowed', 403);
   const note = clean(body?.note, 500) || null;
   const vehicle = row.vehicle_id ? getVehicle(row.vehicle_id) : null;
+  // «В работе» с галочкой «в ремонт» — до какого дня ремонт (без даты статус «Сервис» не ставят)
+  if (stage === 'work' && body?.repair === true && vehicle && !/^\d{4}-\d{2}-\d{2}$/.test(String(body.repairUntil || ''))) throw new JobError('repair_until_required');
   const label = `S-${row.id}${row.title ? `: ${clean(row.title, 120)}` : ''}`;
   let warn = null;
   let record = null;
@@ -485,10 +487,10 @@ export async function stageJob(staff, body, now = Date.now()) {
       }
     }
   }
-  const setStatus = async (kind) => {
+  const setStatus = async (kind, to) => {
     if (!vehicle || !applyStatus) return false;
     try {
-      await applyStatus(staff, { vehicleId: vehicle.id, kind, note: label });
+      await applyStatus(staff, { vehicleId: vehicle.id, kind, note: label, ...(to ? { to } : {}) });
       return true;
     } catch (err) {
       console.error(`Service job S-${row.id}: status «${kind}» failed:`, err.code || err.message);
@@ -497,7 +499,7 @@ export async function stageJob(staff, body, now = Date.now()) {
     }
   };
   if (stage === 'work' && body?.repair === true && vehicle) {
-    if (await setStatus('service')) q().repairSet.run(1, row.id);
+    if (await setStatus('service', body.repairUntil)) q().repairSet.run(1, row.id);
   }
   if ((stage === 'done' || stage === 'lost') && vehicle) {
     // Отмена без галочки освобождает технику, только если она сейчас «в ремонте»: её могли уже выдать клиенту,

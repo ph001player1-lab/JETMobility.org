@@ -2755,5 +2755,14 @@ window.STAFF_TR.en = {
   "🟠 Частично или оплатят при возврате": "🟠 Partly paid or pays at return",
   "Аренд в месяце": "Rentals in the month",
   "Не хватает": "Missing",
-  "Не удалось загрузить сверку аренд.": "Could not load the rental check."
+  "Не удалось загрузить сверку аренд.": "Could not load the rental check.",
+  "Пересекается с ремонтом до {date} — перенесите бронь на другую машину или сократите ремонт": "Overlaps the repair until {date} — move the booking to another vehicle or shorten the repair",
+  "с {from} (идёт дальше {date})": "from {from} (continues after {date})",
+  "Проверено ({who}): верно в портале. В Автопрокате {ws} — исправьте там": "Checked ({who}): the portal is right. Avtoprokat has {ws} — fix it there",
+  "Даты брони разные: в портале {portal}, в Автопрокате {ws}. Это один клиент или два?": "Booking dates differ: portal {portal}, Avtoprokat {ws}. One client or two?",
+  "Верно: Автопрокат": "Avtoprokat is right",
+  "Верно: портал": "Portal is right",
+  "Даты из Автопроката. Там бронь идёт дальше {date} — проверьте дату окончания.": "Dates from Avtoprokat. The booking there continues after {date} — check the end date.",
+  "Даты из Автопроката — проверьте и сохраните.": "Dates from Avtoprokat — check and save.",
+  "Отмечено: верно в портале. Даты брони в Автопрокате исправьте там.": "Marked: the portal is right. Fix the booking dates in Avtoprokat."
 };

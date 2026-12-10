@@ -72,6 +72,10 @@ export { workingMinutes };
 export const checkWaiting = (car, now = Date.now()) =>
   Boolean(car?.needsCheck && car.checkSince) && workingMinutes(Date.parse(car.checkSince), now) < GRACE_WORK_MINUTES;
 
+/** Даты будущей брони в портале и WS разные: первые 3 рабочих часа после изменения — «ждём WS» */
+export const bookingCheckWaiting = (check, now = Date.now()) =>
+  workingMinutes(Date.parse(check.since), now) < GRACE_WORK_MINUTES;
+
 const carName = (car) => `${car.model || car.wsModel || 'Vehicle'} · ${car.plate}`;
 const parsed = (car) => car.segments.map((s) => ({ kind: s.kind, from: Date.parse(s.from), to: Date.parse(s.to), late: Boolean(s.late) }));
 
@@ -126,6 +130,58 @@ function vehicleProblems(tx, snapshot, now) {
   return problems;
 }
 
+
+/**
+ * Ремонт из карточки: в ремонте без даты «до» — предупреждение механику (указать); дата прошла, а техника
+ * ещё в ремонте — предупреждение (продлить или «Свободна»); ремонт с датой пересекается с арендой или бронью — ошибка
+ * продажам (клиенту нужна другая машина или ремонт короче)
+ */
+function repairProblems(tx, snapshot) {
+  const problems = [];
+  const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+  for (const car of snapshot.cars) {
+    const r = car.repair;
+    if (!r) continue;
+    const target = { tab: 'fleet', q: car.plate };
+    if (r.noDate) problems.push({ group: 'service', code: 'repair_no_date', level: 'warning', target, title: tx.t('repairNoDate.title', { car: carName(car) }), detail: tx.t('repairNoDate.detail') });
+    if (r.late) problems.push({ group: 'service', code: 'repair_late', level: 'warning', target, title: tx.t('repairLate.title', { car: carName(car) }), detail: tx.t('repairLate.detail', { date: dm(r.until) }) });
+    const plan = car.plan || [];
+    for (const [i, j] of car.conflicts || []) {
+      const svc = plan[i]?.kind === 'service' ? plan[i] : plan[j]?.kind === 'service' ? plan[j] : null;
+      if (!svc) continue;
+      const other = svc === plan[i] ? plan[j] : plan[i];
+      const kind = other.kind === 'rent' ? 'rent' : 'reserve';
+      const client = other.client?.name ? ` (${other.client.name})` : '';
+      problems.push({
+        group: 'bookings', code: 'repair_overlap', level: 'error', target,
+        title: tx.t('repairOverlap.title', { car: carName(car), what: tx.t(`repairOverlap.${kind}`) }),
+        detail: tx.t('repairOverlap.detail', { until: dm(r.until || svc.to), what: tx.t(`repairOverlap.${kind}`), whatNom: tx.t(`repairOverlap.${kind}Nom`), from: dm(other.from), client })
+      });
+    }
+  }
+  return problems;
+}
+
+/**
+ * Даты будущей брони в портале и в Автопрокате разные (пересекаются, а дни другие) — ошибка продажам.
+ * WS вносят с опозданием: первые 3 рабочих часа после изменения брони или WS не показываем
+ */
+function bookingDateProblems(tx, snapshot, now) {
+  const problems = [];
+  const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+  for (const car of snapshot.cars) {
+    for (const c of car.bookingChecks || []) {
+      if (c.checked || bookingCheckWaiting(c, now)) continue;
+      const ws = c.wsTo ? `${dm(c.wsFrom)}–${dm(c.wsTo)}` : tx.t('bookingDates.open', { from: dm(c.wsFrom), seen: dm(c.wsSeen) });
+      problems.push({
+        group: 'reconcile', code: 'booking_dates', level: 'error', target: { tab: 'fleet', q: car.plate }, plate: car.plate,
+        title: tx.t('bookingDates.title', { car: carName(car) }),
+        detail: tx.t('bookingDates.detail', { portal: `${dm(c.portalFrom)}–${dm(c.portalTo)}`, ws })
+      });
+    }
+  }
+  return problems;
+}
 
 /** Налог и ОСАГО техники: истёк — ошибка, истекает за 30 дней — предупреждение (продлить заранее) */
 function taxProblems(tx, now) {
@@ -580,6 +636,8 @@ export async function collectProblems(now = Date.now(), lang = 'en') {
     ...requestProblems(tx, now),
     ...blacklistProblems(tx, now),
     ...(portal ? vehicleProblems(tx, portal, now) : []),
+    ...(portal ? repairProblems(tx, portal) : []),
+    ...(portal ? bookingDateProblems(tx, portal, now) : []),
     ...(snapshot ? matchProblems(tx, snapshot, fleet) : []),
     ...priceProblems(tx, fleet),
     ...(await websiteProblems(tx, fleet).catch(() => [])),

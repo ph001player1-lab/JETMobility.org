@@ -653,7 +653,10 @@
           ${WORKS.map((w) => `<label class="check"><input type="checkbox" data-op-f="works.${w}"${on(w) ? ' checked' : ''}> ${esc(t(`cr.w.${w}`))}</label>`).join('')}
           ${fld(t('cr.other'), inp('worksOther', f.worksOther, 'maxlength="120"'))}
           <p class="muted jr-small">${esc(t('cr.opTip'))}</p></div>` : '';
-      return `<div class="op-sub"><b>${esc(t('op.whatDone'))}</b>${radios}</div>${worksBox}
+      // В ремонт — обязательно до какого дня (календарь, сайт и боты)
+      const untilBox = f.action === 'to_repair' ? `<div class="dc-grid">${fld(`${t('fs.repairUntil')} *`, `<input class="search${st.repairTried && !f.repairUntil ? ' op-missing' : ''}" type="date" data-op-f="repairUntil" data-op-until min="${ctx.today()}" value="${esc(f.repairUntil || '')}" required>`)}
+          <p class="muted jr-small dc-span2">${esc(t('fs.repairUntilTip'))}</p></div>` : '';
+      return `<div class="op-sub"><b>${esc(t('op.whatDone'))}</b>${radios}</div>${worksBox}${untilBox}
         <div class="dc-grid">${fld(t('dc.mileage'), inp('mileage', f.mileage, 'inputmode="numeric"', unsure('mileage')))}${fld(t('op.serviceNote'), inp('note', f.note), 'dc-span2')}</div>
         <details class="op-sub"${f.expense?.amount ? ' open' : ''}><summary><b>🧾 ${esc(t('op.serviceCost'))}</b></summary>${expenseFields(f)}</details>`;
     }
@@ -1045,6 +1048,14 @@
       // Обязательное в расходе: способ оплаты, а у зарплаты — сотрудник
       const missing = (form.querySelector('[data-op-method]') && !form.querySelector('[data-op-method]').value && 'method_required')
         || (staffSel && !staffSel.value && 'payee_required');
+      // В ремонт — без даты «до» не сохраняем
+      if (st.draft.form?.kind === 'service' && st.draft.form?.action === 'to_repair' && !st.draft.form?.repairUntil) {
+        st.repairTried = true;
+        st.msg = { kind: 'error', text: t('fs.err.repairUntil') };
+        render();
+        dlg.querySelector('[data-op-until]')?.focus();
+        return;
+      }
       // Ремонт без стоимости — расхода нет, способ оплаты не нужен
       const hasCost = Number(String(st.draft.form?.expense?.amount || '').replace(/[\s,]/g, '')) > 0;
       if (missing && (st.draft.form?.kind !== 'service' || hasCost)) {
