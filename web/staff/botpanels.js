@@ -296,7 +296,11 @@
 
     function observer(x) {
       const o = x.observer || {};
-      const group = !o.configured ? `⚪ ${t('bp.obsNone')}` : o.group ? `${o.connected ? '✅' : '🟠'} ${o.group}` : `🟠 ${t('bp.obsNoGroup')}`;
+      // Сразу после обновления сервера — «ждём связи», а не «группа не выбрана»: отчёт наблюдателя приходит раз в 2 минуты
+      const group = !o.configured ? `⚪ ${t('bp.obsNone')}`
+        : o.link === 'wait' ? `⏳ ${o.group ? `${o.group} — ` : ''}${t('bp.obsWait')}`
+        : o.link === 'lost' ? `🟠 ${o.group ? `${o.group} — ` : ''}${t('bp.obsLost')}`
+        : o.group ? `✅ ${o.group}` : `🟠 ${t('bp.obsNoGroup')}`;
       const rows = [
         [t('bt.workGroup'), esc(group)], [t('bt.todayMsgs'), esc(String(o.today ?? 0))],
         [t('bp.obsLast'), esc(when(o.lastMessageAt))], [t('bt.finGroup'), esc(o.finGroup || '—')]

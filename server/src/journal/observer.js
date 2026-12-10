@@ -27,6 +27,7 @@ import * as journal from './journal.js';
 import { handleWabotInternal } from '../wabot.js';
 import { stopwatch } from '../metrics.js';
 import { handleFinInternal } from '../finbot.js';
+import { bangkokDay } from '../util.js';
 
 const MAX_MESSAGE_BYTES = 256 * 1024;
 const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
@@ -43,6 +44,34 @@ const status = {
   unreadable: [],
   today: null
 };
+
+/*
+ * Последний отчёт наблюдателя хранится в базе: после обновления сервера карточка сразу
+ * показывает группы, а не пустоту до следующего отчёта (он приходит раз в 2 минуты)
+ */
+const SAVED_KEY = 'observer_last';
+const SAVED_FIELDS = ['connected', 'status', 'groupId', 'groupSubject', 'financeGroupId', 'financeGroupSubject', 'lastSeenAt'];
+const bootAt = Date.now();
+try {
+  const saved = JSON.parse(db.getSetting(SAVED_KEY) || 'null');
+  if (saved && typeof saved === 'object') for (const k of SAVED_FIELDS) if (k in saved) status[k] = saved[k];
+} catch { /* нет сохранённого — ждём первого отчёта */ }
+function saveStatus() {
+  try { db.setSetting(SAVED_KEY, JSON.stringify(Object.fromEntries(SAVED_FIELDS.map((k) => [k, status[k]])))); } catch (err) { console.error('Observer status save failed:', err.message); }
+}
+
+// Сколько сообщений рабочей группы пришло сегодня и когда последнее — по базе, а не по счётчику в памяти
+const msgQ = {
+  today: db.raw.prepare("SELECT COUNT(*) AS n FROM wa_messages WHERE source = 'live' AND ts >= ?"),
+  last: db.raw.prepare("SELECT MAX(ts) AS ts FROM wa_messages WHERE source = 'live'")
+};
+function messagesNow(now) {
+  const day = bangkokDay(now);
+  const from = new Date(Date.parse(`${day}T00:00:00+07:00`)).toISOString();
+  try {
+    return { today: { date: day, received: msgQ.today.get(from).n }, last: msgQ.last.get().ts || status.lastMessageAt || null };
+  } catch { return { today: status.today, last: status.lastMessageAt }; }
+}
 
 /**
  * Непрочитанные сообщения, которые ещё не закрыты выгрузкой чата: после загрузки
@@ -62,17 +91,20 @@ export const observerFinanceGroup = () => ({ id: status.financeGroupId || null, 
 
 export function observerStatus(now = Date.now()) {
   const fresh = status.lastSeenAt && now - Date.parse(status.lastSeenAt) < STALE_MS;
+  const msgs = messagesNow(now);
   return {
     configured: observerConfigured,
     connected: Boolean(fresh && status.connected),
     status: fresh ? status.status : status.lastSeenAt ? 'silent' : null,
+    // Связь: ok — на связи; wait — сервер только что обновился, ждём первого отчёта; lost — молчит дольше 6 минут
+    link: fresh && status.connected ? 'ok' : !fresh && now - bootAt < STALE_MS ? 'wait' : 'lost',
     groupSubject: status.groupSubject,
     lastSeenAt: status.lastSeenAt,
-    lastMessageAt: status.lastMessageAt,
+    lastMessageAt: msgs.last,
     groupChosen: Boolean(status.groupId),
     financeGroupSubject: status.financeGroupSubject || null,
     unreadable: openUnreadable(status.unreadable),
-    today: status.today,
+    today: msgs.today,
     // Подключали ли хоть раз (тогда «не на связи» — это авария, а не «ещё не настроен»)
     everLinked: Boolean(journal.liveSince())
   };
@@ -136,6 +168,7 @@ async function handleInternal(req, res) {
       })) : [],
       today: body.today?.date ? { date: String(body.today.date).slice(0, 10), received: Number(body.today.received) || 0 } : null
     });
+    saveStatus();
     // Наблюдение «без перерыва» считаем только когда выбрана группа
     journal.setObserverConnected(status.connected && Boolean(status.groupId));
     return sendJson(res, 200, { ok: true });

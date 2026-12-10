@@ -49,7 +49,10 @@ const q = {
     WHERE ok = 0 AND at > ? AND at <= ? GROUP BY substr(at, 1, 15) ORDER BY at DESC LIMIT ?`),
   // задачи ИИ — пачкой: одна задача для одного сотрудника за 10 минут
   aiTasks: later(`SELECT MIN(id) id, purpose, by_email, MAX(at) at, COUNT(*) n, SUM(usd) usd FROM ai_usage
-    WHERE at > ? AND at <= ? AND COALESCE(purpose, '') != 'client_bot' GROUP BY purpose, by_email, substr(at, 1, 15) ORDER BY at DESC LIMIT ?`)
+    WHERE at > ? AND at <= ? AND COALESCE(purpose, '') != 'client_bot' GROUP BY purpose, by_email, substr(at, 1, 15) ORDER BY at DESC LIMIT ?`),
+  // Для «Игры»: пробег, который записал Инспектор ⑤, и ответы ИИ-агентов в «Совете» (batch — «Спросить всех»)
+  kmAuto: later(`SELECT id, at, plate FROM fleet_log WHERE at > ? AND at <= ? AND "by" = 'ai:inspector' ORDER BY at DESC LIMIT ?`),
+  council: later(`SELECT id, agent, at, batch FROM council_messages WHERE role = 'assistant' AND at > ? AND at <= ? ORDER BY at DESC LIMIT ?`)
 };
 
 const BOT_CHANNELS = new Set(['whatsapp', 'telegram', 'wa', 'tg', 'wabot']);
@@ -112,6 +115,33 @@ export async function journalEvents(fromMs, toMs) {
     const forWho = person(r.by_email, null);
     push(`ai:${ai}`, { id: `ai${r.id}`, at: r.at, type: 'ai_task', purpose: r.purpose || 'other', n: r.n, usd: Math.round((r.usd || 0) * 1000) / 1000, ...(forWho ? { for: forWho } : {}) });
   }
+  return out.sort((x, y) => String(y.at).localeCompare(String(x.at)));
+}
+
+/**
+ * Действия ИИ-сотрудников и скрипт-ботов для «Игры» за (fromMs, toMs], новые первыми:
+ * [{ id, at, type: 'robot', robot, act, channel?, plate?, forId?, batch? }]. Только факты из тех же
+ * записей, что и журнал «Персонала»: нет записи — робот стоит на месте. Текстов и имён клиентов нет.
+ * act: reply / error (Консультант), held / released / blocked (Охранник), km (Инспектор записал пробег),
+ * task (Сканер, Наставник, Счетовод, Диспетчер, Инспектор: forId — для кого из сотрудников), council (ИИ-агент ответил в «Совете»)
+ */
+export async function robotEvents(fromMs, toMs, limit = 300) {
+  const idx = await journalIndex();
+  const a = [new Date(fromMs).toISOString(), new Date(toMs).toISOString(), limit];
+  const out = [];
+  const add = (robot, e) => out.push({ type: 'robot', robot, ...e });
+  for (const r of q.botReplies.all(...a)) add('client', { id: `br${r.id}`, at: r.at, act: 'reply', channel: channelOf(r.chat_key) });
+  for (const r of q.botErrors.all(...a)) add('client', { id: `be${r.id}`, at: r.at, act: 'error' });
+  for (const r of q.guard.all(...a)) add('guard', { id: `gl${r.id}`, at: r.at, act: r.action === 'held' ? 'held' : r.action === 'release' ? 'released' : 'blocked' });
+  for (const r of q.kmAuto.all(...a)) add('inspector', { id: `fl${r.id}`, at: r.at, act: 'km', plate: r.plate || null });
+  for (const r of q.aiTasks.all(...a)) {
+    const robot = AI_OF_BOT[aiBotOf(r.purpose || '')] || 'docs';
+    // Ответы ИИ-агентов — по сообщениям «Совета» (там видно и «Спросить всех»)
+    if (robot.startsWith('head_')) continue;
+    const s = idx.byWho(r.by_email, null);
+    add(robot, { id: `ai${r.id}`, at: r.at, act: 'task', ...(s ? { forId: s.id } : {}) });
+  }
+  for (const r of q.council.all(...a)) if (AI_OF_BOT[r.agent]) add(r.agent, { id: `cm${r.id}`, at: r.at, act: 'council', ...(r.batch ? { batch: r.batch } : {}) });
   return out.sort((x, y) => String(y.at).localeCompare(String(x.at)));
 }
 

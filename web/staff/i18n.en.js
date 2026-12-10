@@ -2879,6 +2879,8 @@ window.STAFF_I18N.en = {
   "bp.toGuardChats": "Held chats — in «Chats»",
   "bp.obsNone": "not connected",
   "bp.obsNoGroup": "no group chosen",
+  "bp.obsWait": "waiting for the observer (up to 2 min after an update)",
+  "bp.obsLost": "no contact for over 6 minutes",
   "bp.obsLast": "Last message",
   "tm.ai.observer": "Observer",
   "tm.does.observer": "Not AI but code: reads the WhatsApp work groups and passes messages to the portal — to the Ledger, Dispatcher, Inspector, «Journal» and «Game». It never writes anything.",

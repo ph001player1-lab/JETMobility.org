@@ -732,24 +732,6 @@ totalEmissiveRadiance += diffuseColor.rgb * texture2D(uLamp, vLamp.xy).rgb * uLa
       put(g, mats.leaf);
     }
   }
-  function bot3(d) {
-    const fl = floorAt(d.x, d.y), ry = Math.PI / 4;
-    bx(0.26, H(2), 0.26, d.x, fl, d.y, '#5a6573', { mat: mats.gloss, ry, r: 0.04 });
-    bx(0.22, H(7), 0.22, d.x, fl + H(2), d.y, '#d7dee8', { mat: mats.gloss, ry, r: 0.05 });
-    bx(0.3, H(6), 0.26, d.x, fl + H(9), d.y, '#eef3f8', { mat: mats.gloss, ry, r: 0.06 });
-    const eye = std({ color: '#0d1a2a', emissive: '#2b8cd6', emissiveIntensity: 1.6 });
-    const tip = std({ color: '#3a2a0a', emissive: '#f2c94c', emissiveIntensity: 1.4 });
-    const fy = fl + H(12.2), fwd = 0.135;
-    for (const k of [-1, 1]) {
-      const m = new THREE.Mesh(new THREE.SphereGeometry(0.028, 10, 8), eye);
-      m.position.set(d.x + Math.sin(ry) * fwd + Math.cos(ry) * 0.06 * k, fy, d.y + Math.cos(ry) * fwd - Math.sin(ry) * 0.06 * k);
-      root.add(m);
-    }
-    const ant = place(cyl(0.008, 0.008, 0.14, 6), d.x, fl + H(15) + 0.07, d.y); paintGeo(ant, '#5a6573'); put(ant, mats.gloss);
-    const t = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), tip);
-    t.position.set(d.x, fl + H(15) + 0.15, d.y); root.add(t);
-    dyn.bot = { eye, tip };
-  }
   function safe3(d) {
     const fl = floorAt(d.x, d.y), hh = H(21);
     bx(0.93, hh, 0.75, d.x, fl, d.y, '#69727e', { mat: mats.gloss, r: 0.03 });
@@ -1046,7 +1028,7 @@ totalEmissiveRadiance += diffuseColor.rgb * texture2D(uLamp, vLamp.xy).rgb * uLa
     });
     L.tex.needsUpdate = true;
   }
-  const BUILD = { server: server3, wall: wall3, door: door3, sign: sign3, box: box3, desk: desk3, sofa: sofa3, plant: plant3, bot: bot3, safe: safe3, tv: tv3,
+  const BUILD = { server: server3, wall: wall3, door: door3, sign: sign3, box: box3, desk: desk3, sofa: sofa3, plant: plant3, safe: safe3, tv: tv3,
     counter: counter3, lift: lift3, chair: chair3, cabinet: cabinet3, partition: partition3, shelf: shelf3, tires: tires3, chill: chill3, beam: beam3, booth: booth3, house: house3, palm: palm3, tree: tree3, umbrella: umbrella3 };
   for (const d of W.items) { const fn = BUILD[d.t]; if (fn) fn(d); }
 
@@ -1780,6 +1762,377 @@ totalEmissiveRadiance += diffuseColor.rgb * texture2D(uLamp, vLamp.xy).rgb * uLa
     return moved;
   }
 
+  /* ---------- ИИ-сотрудники: роботы ----------
+   * ИИ-агенты — человекоподобные роботы: белый корпус, тёмный визор со светящимися глазами, полоса цвета
+   * отдела и вещь отдела в руке. ИИ-боты — машины по своей работе. Скрипт-боты — механизмы без лица (это код).
+   * Лицом модель смотрит в +z. У робота корпус — одна сетка (цвета в вершинах), огоньки — вторая; то, что
+   * двигается или мигает (ноги, шлагбаум, лампы, голограмма, фонарь, луч), — отдельные маленькие сетки.
+   * Приостановлен — корпус серее, все огоньки гаснут; кончился лимит — огоньки жёлтые. */
+  const RC = { shell: '#f3f5f8', shell2: '#dfe4ea', joint: '#2b3039', visor: '#0d1117', paper: '#fbfbf6', dark: '#22252b', metal: '#b9c0c8',
+    rubber: '#1b1d22', yellow: '#facc15', red: '#ef4444', white: '#ffffff', post: '#3a414c', mast: '#7b828c', badge: '#1e3a8a', lens: '#1e293b' };
+  const RDEPT = { mkt: '#ec4899', sales: '#f59e0b', fin: '#22c55e', hr: '#a855f7', svc: '#3b82f6', log: '#14b8a6' };
+  const rBody = patch(std({ vertexColors: true, roughness: 0.36, metalness: 0.08 }));
+  const rBodyOff = patch(std({ vertexColors: true, color: '#9ea4ac', roughness: 0.5, metalness: 0.05 }));
+  const rGlow = new THREE.MeshBasicMaterial({ vertexColors: true });
+  const rGlowOff = new THREE.MeshBasicMaterial({ color: '#2a2e35' });
+  const rGlowBudget = new THREE.MeshBasicMaterial({ color: '#facc15' });
+  const _re = new THREE.Euler(), _rq = new THREE.Quaternion(), _rp = new THREE.Vector3(), _rs = new THREE.Vector3();
+  const rmat = (x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, s = 1) => new THREE.Matrix4().compose(_rp.set(x, y, z), _rq.setFromEuler(_re.set(rx, ry, rz)), _rs.set(s, s, s));
+  const rsph = (r, s = 12) => new THREE.SphereGeometry(r, s, Math.max(6, Math.round(s * 0.7)));
+  const rtor = (r, t, rs, ts, arc = Math.PI * 2) => new THREE.TorusGeometry(r, t, rs, ts, arc);
+  // сборщик деталей: списки «корпус» (b) и «огоньки» (g) и своя матрица (рука, планшет, камера…)
+  const coll = () => ({ b: [], g: [], m: new THREE.Matrix4() });
+  const sub = (c, x, y, z, rx = 0, ry = 0, rz = 0, s = 1, into = c) => ({ b: into.b, g: into.g, m: c.m.clone().multiply(rmat(x, y, z, rx, ry, rz, s)) });
+  /** Деталь: цвет со звёздочкой ('*#22c55e') — светится (уходит в «огоньки») */
+  function ad(c, geo, col, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    if (g !== geo) geo.dispose();
+    g.applyMatrix4(c.m.clone().multiply(rmat(x, y, z, rx, ry, rz)));
+    const lit = col[0] === '*';
+    paintGeo(g, lit ? col.slice(1) : col);
+    (lit ? c.g : c.b).push(g);
+  }
+  function rmesh(list, mat, cast = true) {
+    if (!list.length) return null;
+    const m = new THREE.Mesh(merge(list), mat);
+    m.castShadow = cast; m.receiveShadow = true;
+    return m;
+  }
+  /** Своя лампочка (мигает отдельно от остальных огоньков) */
+  function rlamp(list, color, extra = {}) {
+    const m = new THREE.Mesh(merge(list), new THREE.MeshBasicMaterial({ color, ...extra }));
+    m.material.userData.own = true;
+    return m;
+  }
+  function rHead(c, acc, y, { w = 0.2, h = 0.17, d = 0.18, antenna = true } = {}) {
+    ad(c, RB(w, h, d, 0.055), RC.shell, 0, y + h / 2, 0);
+    ad(c, RB(w * 0.86, h * 0.56, 0.02, 0.02), RC.visor, 0, y + h * 0.52, d / 2 - 0.004);
+    for (const k of [-1, 1]) ad(c, RB(0.042, 0.022, 0.012, 0.008), `*${acc}`, k * w * 0.2, y + h * 0.56, d / 2 + 0.008);
+    for (const k of [-1, 1]) ad(c, cyl(0.035, 0.035, 0.022, 12), acc, k * (w / 2 + 0.006), y + h * 0.52, 0, 0, 0, Math.PI / 2);
+    if (antenna) {
+      ad(c, cyl(0.006, 0.006, 0.07, 6), RC.joint, 0.04, y + h + 0.035, -0.02);
+      ad(c, rsph(0.018, 8), `*${acc}`, 0.04, y + h + 0.075, -0.02);
+    }
+  }
+  // руки ИИ-агентов: наклон [x, z] левой и правой — по вещи отдела
+  const RARM = { mkt: { R: [-1.25, 0.25] }, sales: { R: [-0.9, 0.08] }, fin: { L: [-1.05, -0.25], R: [-1.05, 0.25] }, hr: { L: [-0.8, -0.08] }, svc: { R: [-0.5, 0.08] }, log: { L: [-1.05, -0.25], R: [-1.05, 0.25] } };
+  const RPROP = {
+    mkt: (R, L, c, acc) => {   // мегафон у рта
+      ad(R, cyl(0.05, 0.018, 0.12, 14), RC.metal, 0, -0.3, 0.05, Math.PI / 2 + 0.3);
+      ad(R, rtor(0.05, 0.007, 6, 16), acc, 0, -0.32, 0.11, 0.3);
+    },
+    sales: (R, L, c, acc) => { // гарнитура и телефон
+      ad(c, rtor(0.112, 0.009, 6, 20, Math.PI), RC.joint, 0, 0.668, -0.01);
+      ad(c, cyl(0.005, 0.005, 0.1, 6), RC.joint, -0.1, 0.625, 0.055, 1.25, 0, 0.35);
+      ad(c, rsph(0.014, 8), `*${acc}`, -0.072, 0.612, 0.1);
+      ad(R, RB(0.045, 0.08, 0.012, 0.006), RC.dark, 0, -0.29, 0.03, 0.4);
+      ad(R, RB(0.036, 0.062, 0.004, 0.003), `*${acc}`, 0, -0.29, 0.037, 0.4);
+    },
+    fin: (R, L, c, acc) => {   // калькулятор с зелёным экраном
+      const k = sub(c, 0, 0.43, 0.17, 1.15);
+      ad(k, RB(0.13, 0.014, 0.16, 0.008), RC.dark);
+      ad(k, RB(0.09, 0.006, 0.03, 0.003), `*${acc}`, 0, 0.008, -0.05);
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) ad(k, RB(0.022, 0.008, 0.018, 0.004), RC.shell, -0.03 + i * 0.03, 0.009, -0.005 + j * 0.028);
+    },
+    hr: (R, L, c, acc) => {    // планшет-клипборд с листом
+      const k = sub(c, -0.11, 0.36, 0.17, -0.9, 0.2, 0);
+      ad(k, RB(0.11, 0.008, 0.15, 0.006), acc);
+      ad(k, RB(0.09, 0.004, 0.11, 0.002), RC.paper, 0, 0.006, 0.01);
+      ad(k, RB(0.04, 0.012, 0.02, 0.004), RC.metal, 0, 0.008, -0.07);
+    },
+    svc: (R, L, c, acc) => {   // кепка механика и гаечный ключ
+      ad(c, RB(0.215, 0.05, 0.195, 0.025), acc, 0, 0.765, -0.005);
+      ad(c, RB(0.17, 0.012, 0.08, 0.006), acc, 0, 0.75, 0.115);
+      ad(R, RB(0.018, 0.16, 0.012, 0.005), RC.metal, 0, -0.32, 0.03, 0.2);
+      ad(R, rtor(0.022, 0.008, 6, 12, Math.PI * 1.5), RC.metal, 0, -0.41, 0.05, 0.2, 0, 0.8);
+    },
+    log: (R, L, c, acc) => {   // планшет с картой маршрута
+      const k = sub(c, 0, 0.44, 0.17, 1.2);
+      ad(k, RB(0.18, 0.012, 0.12, 0.008), RC.dark);
+      ad(k, RB(0.16, 0.004, 0.1, 0.003), '*#0f766e', 0, 0.006, 0);
+      for (const [x, z] of [[-0.05, 0.02], [0, -0.02], [0.05, 0.025]]) ad(k, rsph(0.008, 6), `*${acc}`, x, 0.012, z);
+    }
+  };
+  /** ИИ-агент: ноги — отдельные сетки (шагают), остальное — одна */
+  function rAgent(c, o, dept, acc) {
+    const legs = [];
+    for (const k of [-1, 1]) {
+      const L = coll();
+      ad(L, RB(0.07, 0.12, 0.075, 0.025), RC.shell2, 0, -0.06, 0);
+      ad(L, rsph(0.03, 10), RC.joint, 0, -0.125, 0);
+      ad(L, RB(0.064, 0.11, 0.07, 0.022), RC.shell, 0, -0.19, 0);
+      ad(L, RB(0.085, 0.035, 0.11, 0.014), RC.joint, 0, -0.243, 0.015);
+      const pv = new THREE.Group(); pv.position.set(k * 0.045, 0.26, 0);
+      const m = rmesh(L.b, rBody); pv.add(m); o.bodies.push(m); o.g.add(pv);
+      legs.push(pv);
+    }
+    o.legs = legs;
+    ad(c, RB(0.2, 0.08, 0.14, 0.03), RC.joint, 0, 0.27, 0);
+    ad(c, RB(0.22, 0.25, 0.15, 0.05), RC.shell, 0, 0.42, 0);
+    ad(c, RB(0.07, 0.16, 0.012, 0.012), acc, 0, 0.43, 0.076);
+    ad(c, cyl(0.022, 0.022, 0.01, 14), `*${acc}`, 0.065, 0.5, 0.077, Math.PI / 2);
+    ad(c, cyl(0.035, 0.04, 0.04, 12), RC.joint, 0, 0.565, 0);
+    rHead(c, acc, 0.585);
+    const tilt = RARM[dept] || {};
+    const arms = [-1, 1].map((k) => {
+      const t = (k < 0 ? tilt.L : tilt.R) || [0, k * 0.08];
+      const A = sub(c, k * 0.135, 0.52, 0, t[0], 0, t[1]);
+      ad(A, rsph(0.034, 10), RC.joint);
+      ad(A, RB(0.055, 0.11, 0.06, 0.02), RC.shell, 0, -0.07, 0);
+      ad(A, rsph(0.024, 8), RC.joint, 0, -0.13, 0);
+      ad(A, RB(0.05, 0.1, 0.055, 0.02), RC.shell2, 0, -0.185, 0);
+      ad(A, RB(0.045, 0.04, 0.045, 0.016), RC.joint, 0, -0.25, 0);
+      return A;
+    });
+    if (RPROP[dept]) RPROP[dept](arms[1], arms[0], c, acc);
+  }
+  /** ИИ-боты и скрипт-боты: каждый по своей работе */
+  const RBOT = {
+    // ① Консультант у стойки: колонна на колесе, голова-экран с «облачком» переписки, огоньки WhatsApp и Telegram
+    client(c, o, acc) {
+      ad(c, cyl(0.1, 0.12, 0.05, 20), RC.joint, 0, 0.025, 0);
+      ad(c, cyl(0.04, 0.04, 0.09, 12), RC.rubber, 0, 0.045, 0, 0, 0, Math.PI / 2);
+      ad(c, RB(0.16, 0.24, 0.14, 0.06), RC.shell, 0, 0.19, 0);
+      ad(c, RB(0.06, 0.14, 0.012, 0.01), acc, 0, 0.19, 0.072);
+      for (const k of [-1, 1]) { ad(c, rsph(0.022, 8), RC.joint, k * 0.088, 0.26, 0); ad(c, RB(0.035, 0.09, 0.04, 0.015), RC.shell2, k * 0.1, 0.21, 0.02, -0.3, 0, k * 0.2); }
+      ad(c, cyl(0.025, 0.025, 0.04, 10), RC.joint, 0, 0.33, 0);
+      ad(c, RB(0.24, 0.17, 0.07, 0.04), RC.shell, 0, 0.42, 0);
+      ad(c, RB(0.21, 0.14, 0.012, 0.025), RC.visor, 0, 0.42, 0.031);
+      ad(c, RB(0.11, 0.065, 0.008, 0.03), `*${RC.white}`, -0.01, 0.43, 0.04);
+      for (const x of [-0.035, -0.01, 0.015]) ad(c, rsph(0.008, 6), RC.visor, x, 0.43, 0.045);
+      ad(c, RB(0.022, 0.022, 0.008, 0.004), `*${RC.white}`, -0.05, 0.395, 0.04, 0, 0, 0.7);
+      const wa = coll(), tg = coll();
+      ad(wa, rsph(0.016, 8), '#25D366', -0.125, 0.45, 0.01);
+      ad(tg, rsph(0.016, 8), '#2AABEE', 0.125, 0.45, 0.01);
+      o.wa = rlamp(wa.b, '#25D366'); o.tg = rlamp(tg.b, '#2AABEE');
+      o.g.add(o.wa, o.tg);
+    },
+    // ② Сканер: копир на гусеницах — стеклянная крышка, бегущий синий луч, лист в лотке, глаз-камера на стебле
+    docs(c, o, acc) {
+      for (const k of [-1, 1]) ad(c, RB(0.05, 0.06, 0.26, 0.025), RC.rubber, k * 0.11, 0.03, 0);
+      ad(c, RB(0.24, 0.16, 0.24, 0.035), RC.shell, 0, 0.14, 0);
+      ad(c, RB(0.2, 0.012, 0.2, 0.01), RC.visor, 0, 0.225, 0);
+      ad(c, RB(0.18, 0.012, 0.01, 0.004), RC.dark, 0, 0.1, 0.12);
+      ad(c, RB(0.13, 0.004, 0.11, 0.002), RC.paper, 0, 0.1, 0.165, 0.18);
+      ad(c, RB(0.2, 0.025, 0.012, 0.008), acc, 0, 0.175, 0.121);
+      ad(c, cyl(0.008, 0.008, 0.14, 6), RC.joint, 0.08, 0.3, -0.06);
+      ad(c, RB(0.08, 0.06, 0.07, 0.025), RC.shell, 0.08, 0.39, -0.06);
+      ad(c, cyl(0.022, 0.022, 0.02, 14), RC.visor, 0.08, 0.39, -0.02, Math.PI / 2);
+      ad(c, cyl(0.011, 0.011, 0.022, 10), `*${acc}`, 0.08, 0.39, -0.012, Math.PI / 2);
+      const b = coll();
+      ad(b, RB(0.2, 0.012, 0.025, 0.006), '#60a5fa', 0, 0.232, 0);
+      o.beam = rlamp(b.b, '#60a5fa');
+      o.g.add(o.beam);
+    },
+    // ③ Наставник: летающий шар с одним добрым глазом, светящееся кольцо снизу, «шапочка выпускника»
+    assistant(c, o, acc) {
+      const y = 0.55;
+      ad(c, rsph(0.12, 20), RC.shell, 0, y, 0);
+      ad(c, rtor(0.122, 0.012, 6, 28), acc, 0, y, 0, Math.PI / 2);
+      ad(c, RB(0.15, 0.085, 0.05, 0.035), RC.visor, 0, y + 0.02, 0.095);
+      ad(c, rsph(0.026, 10), '*#fbbf24', 0, y + 0.02, 0.12);
+      ad(c, rtor(0.06, 0.008, 6, 20), `*${acc}`, 0, y - 0.15, 0, Math.PI / 2);
+      ad(c, cyl(0.004, 0.004, 0.06, 6), RC.joint, 0, y + 0.15, 0);
+      ad(c, RB(0.07, 0.012, 0.07, 0.004), RC.dark, 0, y + 0.185, 0, 0, Math.PI / 4, 0);
+      ad(c, cyl(0.002, 0.002, 0.05, 4), RC.yellow, 0.03, y + 0.16, 0.03);
+    },
+    // ④ Счетовод: касса на ножках — клавиши, зелёное табло, лента чека сверху (вылезает, когда работает)
+    ledger(c, o, acc) {
+      for (const k of [-1, 1]) { ad(c, RB(0.035, 0.08, 0.035, 0.012), RC.joint, k * 0.07, 0.04, 0); ad(c, RB(0.06, 0.02, 0.07, 0.008), RC.joint, k * 0.07, 0.01, 0.01); }
+      ad(c, RB(0.24, 0.2, 0.17, 0.04), RC.shell, 0, 0.18, 0);
+      ad(c, RB(0.18, 0.05, 0.012, 0.008), RC.visor, 0, 0.24, 0.086);
+      ad(c, RB(0.15, 0.025, 0.006, 0.004), '*#4ade80', 0, 0.24, 0.093);
+      for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) ad(c, RB(0.03, 0.02, 0.012, 0.005), j === 1 && i === 3 ? acc : RC.shell2, -0.06 + i * 0.04, 0.17 - j * 0.035, 0.09);
+      for (const k of [-1, 1]) { ad(c, rsph(0.03, 10), RC.shell, k * 0.06, 0.3, 0.05); ad(c, rsph(0.016, 8), `*${acc}`, k * 0.06, 0.3, 0.075); }
+      const p = coll();
+      ad(p, RB(0.07, 0.11, 0.004, 0.002), RC.paper, 0, 0.055, 0);
+      for (let i = 0; i < 3; i++) ad(p, RB(0.045, 0.005, 0.006, 0.002), RC.dark, 0, 0.035 + i * 0.022, 0.004);
+      const pv = new THREE.Group(); pv.position.set(0, 0.275, -0.02); pv.rotation.x = -0.25;
+      const m = rmesh(p.b, rBody); pv.add(m); o.bodies.push(m); o.g.add(pv);
+      o.paper = pv;
+    },
+    // ⑤ Инспектор: четвероногий, фонарь-голова (светит, когда проверяет машину), полоса, планшет на спине
+    inspector(c, o, acc) {
+      for (const [x, z] of [[-0.09, 0.14], [0.09, 0.14], [-0.09, -0.14], [0.09, -0.14]]) {
+        ad(c, RB(0.035, 0.11, 0.04, 0.014), RC.shell2, x, 0.17, z, z > 0 ? -0.3 : 0.3);
+        ad(c, rsph(0.02, 8), RC.joint, x, 0.11, z + (z > 0 ? 0.02 : -0.02));
+        ad(c, RB(0.03, 0.1, 0.035, 0.012), RC.joint, x, 0.06, z, z > 0 ? 0.25 : -0.25);
+        ad(c, RB(0.04, 0.02, 0.05, 0.008), RC.rubber, x, 0.01, z);
+      }
+      ad(c, RB(0.2, 0.1, 0.38, 0.045), RC.shell, 0, 0.25, 0);
+      ad(c, RB(0.205, 0.028, 0.1, 0.008), RC.yellow, 0, 0.25, 0.05);
+      for (let i = 0; i < 3; i++) ad(c, RB(0.207, 0.03, 0.014, 0.002), RC.dark, 0, 0.25, 0.015 + i * 0.03);
+      ad(c, RB(0.12, 0.008, 0.14, 0.005), RC.dark, 0, 0.305, -0.06);
+      ad(c, RB(0.1, 0.004, 0.11, 0.003), '*#0ea5e9', 0, 0.311, -0.06);
+      ad(c, cyl(0.025, 0.03, 0.05, 10), RC.joint, 0, 0.32, 0.17);
+      ad(c, RB(0.12, 0.09, 0.1, 0.035), RC.shell, 0, 0.37, 0.2);
+      ad(c, cyl(0.035, 0.035, 0.03, 14), RC.joint, 0, 0.37, 0.255, Math.PI / 2);
+      ad(c, cyl(0.004, 0.004, 0.08, 6), RC.joint, 0.04, 0.45, 0.18);
+      ad(c, rsph(0.012, 6), `*${acc}`, 0.04, 0.49, 0.18);
+      const t = coll();
+      ad(t, cyl(0.028, 0.028, 0.012, 14), '#fde68a', 0, 0.37, 0.272, Math.PI / 2);
+      o.torch = rlamp(t.b, '#fde68a');
+      // луч фонаря: виден, только когда проверяет
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.6, 16, 1, true).translate(0, -0.3, 0).rotateX(-Math.PI / 2 + 0.35).translate(0, 0.37, 0.28),
+        new THREE.MeshBasicMaterial({ color: '#fff3c4', transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+      cone.material.userData.own = true; cone.visible = false; cone.castShadow = false;
+      o.cone = cone;
+      o.g.add(o.torch, cone);
+    },
+    // ⑥ Диспетчер: на колёсиках, гарнитура, над рукой — голограмма карты с маршрутом (ярче, когда работает)
+    dispatcher(c, o, acc) {
+      for (const [x, z] of [[-0.07, 0.06], [0.07, 0.06], [0, -0.08]]) ad(c, cyl(0.025, 0.025, 0.03, 10), RC.rubber, x, 0.025, z, 0, 0, Math.PI / 2);
+      ad(c, RB(0.2, 0.05, 0.2, 0.025), RC.joint, 0, 0.06, 0);
+      ad(c, RB(0.15, 0.26, 0.13, 0.05), RC.shell, 0, 0.22, 0);
+      ad(c, RB(0.05, 0.18, 0.012, 0.01), acc, 0, 0.22, 0.066);
+      ad(c, cyl(0.03, 0.035, 0.04, 10), RC.joint, 0, 0.37, 0);
+      rHead(c, acc, 0.39, { w: 0.17, h: 0.14, d: 0.15, antenna: false });
+      ad(c, rtor(0.096, 0.008, 6, 18, Math.PI), RC.joint, 0, 0.46, -0.01);
+      ad(c, cyl(0.005, 0.005, 0.08, 6), RC.joint, -0.085, 0.43, 0.05, 1.25, 0, 0.35);
+      ad(c, rsph(0.012, 6), `*${acc}`, -0.06, 0.418, 0.09);
+      const a = sub(c, 0.1, 0.3, 0, -1.0, 0, 0.2);
+      ad(a, rsph(0.022, 8), RC.joint);
+      ad(a, RB(0.04, 0.14, 0.045, 0.015), RC.shell2, 0, -0.08, 0);
+      const pts = [[0.09, 0.05], [0.14, 0.14], [0.2, 0.1], [0.24, 0.19]];
+      for (let i = 0; i < pts.length; i++) {
+        ad(c, rsph(0.012, 6), '*#fbbf24', pts[i][0], 0.506, pts[i][1]);
+        if (i) { const [x0, z0] = pts[i - 1], [x1, z1] = pts[i]; ad(c, RB(Math.hypot(x1 - x0, z1 - z0), 0.004, 0.006, 0.002), '*#fbbf24', (x0 + x1) / 2, 0.506, (z0 + z1) / 2, 0, -Math.atan2(z1 - z0, x1 - x0), 0); }
+      }
+      const h = coll();
+      ad(h, cyl(0.13, 0.13, 0.004, 28), '#5eead4', 0.17, 0.5, 0.12);
+      ad(h, cyl(0.002, 0.03, 0.3, 8), '#5eead4', 0.17, 0.35, 0.12);
+      o.holo = rlamp(h.b, '#5eead4', { transparent: true, opacity: 0.4, depthWrite: false, side: THREE.DoubleSide });
+      o.holo.castShadow = false;
+      o.g.add(o.holo);
+    },
+    // Охранник: пост-турникет — лампа (зелёная — пропускает, красная — остановил диалог), шлагбаум, щит
+    guard(c, o) {
+      ad(c, RB(0.2, 0.03, 0.2, 0.01), RC.joint, 0, 0.015, 0);
+      ad(c, RB(0.11, 0.48, 0.11, 0.02), RC.post, 0, 0.27, 0);
+      ad(c, RB(0.115, 0.04, 0.115, 0.01), RC.yellow, 0, 0.12, 0);
+      ad(c, cyl(0.04, 0.045, 0.02, 14), RC.joint, 0, 0.52, 0);
+      ad(c, RB(0.075, 0.09, 0.008, 0.02), RC.badge, 0, 0.36, 0.058);
+      ad(c, RB(0.04, 0.05, 0.004, 0.012), RC.white, 0, 0.365, 0.063);
+      const l = coll();
+      ad(l, cyl(0.035, 0.035, 0.06, 14), '#22c55e', 0, 0.56, 0);
+      ad(l, rsph(0.035, 12), '#22c55e', 0, 0.59, 0);
+      o.lamp = rlamp(l.b, '#22c55e');
+      const arm = coll();
+      ad(arm, cyl(0.025, 0.025, 0.04, 12), RC.joint, 0, 0, 0, Math.PI / 2);
+      for (let i = 0; i < 6; i++) ad(arm, RB(0.075, 0.03, 0.025, 0.006), i % 2 ? RC.red : RC.white, 0.04 + i * 0.075, 0, 0);
+      const pv = new THREE.Group(); pv.position.set(0.06, 0.33, 0); pv.rotation.z = 1.25;
+      const m = rmesh(arm.b, rBody); pv.add(m); o.bodies.push(m);
+      o.arm = pv;
+      o.g.add(o.lamp, pv);
+    },
+    // Наблюдатель: камера на мачте; огонёк — связь с группами (зелёный — на связи), мигает на каждое сообщение
+    observer(c, o) {
+      ad(c, cyl(0.07, 0.09, 0.04, 16), RC.joint, 0, 0.02, 0);
+      ad(c, cyl(0.018, 0.022, 0.62, 10), RC.mast, 0, 0.33, 0);
+      ad(c, RB(0.05, 0.04, 0.1, 0.01), RC.joint, 0, 0.64, 0.03);
+      const led = coll();
+      for (const ry of [0.5, -0.5]) {
+        const k = sub(c, 0, 0.66, 0.04, 0.15, ry, 0, 1.25);
+        ad(k, RB(0.07, 0.065, 0.16, 0.018), RC.shell, 0, 0, 0.06);
+        ad(k, RB(0.085, 0.01, 0.18, 0.004), RC.shell2, 0, 0.038, 0.07);
+        ad(k, cyl(0.026, 0.026, 0.02, 14), RC.visor, 0, 0, 0.14, Math.PI / 2);
+        ad(k, cyl(0.014, 0.014, 0.022, 12), RC.lens, 0, 0, 0.145, Math.PI / 2);
+        ad({ b: led.b, g: led.g, m: k.m }, rsph(0.01, 6), '#25D366', 0.025, 0.02, 0.14);
+      }
+      o.led = rlamp(led.b, '#25D366');
+      o.g.add(o.led);
+    }
+  };
+  const RB3 = new Map();   // id → собранный робот
+  function rmake(r) {
+    const acc = RDEPT[r.dept] || '#94a3b8';
+    const o = { id: r.id, g: new THREE.Group(), bodies: [], yaw: Math.atan2(r.hx || 0, r.hy || 1), x: NaN, z: NaN, state: '', lit: {} };
+    const c = coll();
+    if (r.tier === 'head') rAgent(c, o, r.dept, acc);
+    else if (RBOT[r.id]) RBOT[r.id](c, o, acc);
+    else rHead(c, acc, 0.3);
+    const body = rmesh(c.b, rBody), glow = rmesh(c.g, rGlow, false);
+    if (body) { o.g.add(body); o.bodies.push(body); }
+    if (glow) { o.g.add(glow); o.glow = glow; }
+    o.g.scale.setScalar(1.1);
+    return o;
+  }
+  function rfree(o) {
+    o.g.traverse((m) => {
+      if (m.geometry) m.geometry.dispose();
+      if (m.material && m.material.userData.own) m.material.dispose();
+    });
+  }
+  // лампочка робота: цвет меняем, только когда он другой (без лишней работы в каждом кадре)
+  function rset(o, m, hex) { if (m && o.lit[m.uuid] !== hex) { o.lit[m.uuid] = hex; m.material.color.set(hex); } }
+  /** Расставить роботов; true — кто-то сдвинулся (нужна новая тень) */
+  function robotsFrame(list, dt, rt) {
+    let moved = false;
+    const seen = new Set(), blobs = !renderer.shadowMap.enabled;
+    const kYaw = 1 - Math.exp(-(dt || 0) * 8);
+    for (const r of list) {
+      seen.add(r.id);
+      let o = RB3.get(r.id);
+      if (!o) { o = rmake(r); RB3.set(r.id, o); root.add(o.g); moved = true; }
+      const hover = r.id === 'assistant' && !r.off ? 0.035 * Math.sin(rt * 2.1 + (r.seed || 0)) : 0;
+      const fy = groundAt(r.x, r.y);
+      const target = Math.atan2(r.hx || 0, r.hy || 1);
+      let dy = target - o.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+      const yaw = Math.abs(dy) < 1e-3 ? target : o.yaw + dy * kYaw;
+      if (yaw !== o.yaw || r.x !== o.x || r.y !== o.z || r.moving) moved = true;
+      o.yaw = yaw; o.x = r.x; o.z = r.y;
+      o.g.position.set(r.x, fy + hover, r.y);
+      o.g.rotation.y = yaw;
+      // приостановлен / кончился лимит / работает
+      const st = r.off ? 'off' : r.budget ? 'budget' : 'on';
+      if (st !== o.state) {
+        o.state = st;
+        for (const m of o.bodies) m.material = r.off ? rBodyOff : rBody;
+        if (o.glow) o.glow.material = st === 'off' ? rGlowOff : st === 'budget' ? rGlowBudget : rGlow;
+        moved = true;
+      }
+      const fx = r.fx || {}, fast = Math.sin(rt * 18) > 0, dark = '#2a2e35';
+      if (o.legs) {
+        const ph = r.moving ? ((r.step || 0) / 2.4) * (Math.PI * 2 / 0.62) : 0;
+        const a = r.moving ? 0.5 * Math.sin(ph) : 0;
+        o.legs[0].rotation.x = a; o.legs[1].rotation.x = -a;
+      }
+      if (o.wa) {
+        rset(o, o.wa, r.off ? dark : fx.wa ? (fast ? '#ffffff' : '#25D366') : '#1f9e54');
+        rset(o, o.tg, r.off ? dark : fx.tg ? (fast ? '#ffffff' : '#2AABEE') : '#1d7fb0');
+      }
+      if (o.beam) {
+        rset(o, o.beam, r.off ? dark : fx.work ? (fast ? '#dbeafe' : '#60a5fa') : '#3b82f6');
+        o.beam.position.z = fx.work && !r.off ? 0.08 * Math.sin(rt * 6) : 0;
+      }
+      if (o.paper) {
+        const want = fx.work && !r.off ? 1.7 : 1;
+        o.paper.scale.y += (want - o.paper.scale.y) * Math.min(1, (dt || 0) * 3);
+      }
+      if (o.torch) {
+        rset(o, o.torch, r.off ? dark : fx.torch ? '#fffbe6' : '#d6c27a');
+        o.cone.visible = Boolean(fx.torch && !r.off);
+      }
+      if (o.holo) {
+        rset(o, o.holo, r.off ? dark : '#5eead4');
+        o.holo.material.opacity = r.off ? 0.15 : fx.work ? 0.45 + 0.3 * Math.max(0, Math.sin(rt * 8)) : 0.35;
+      }
+      if (o.lamp) {
+        const stop = Boolean(r.stop);
+        rset(o, o.lamp, r.off ? dark : stop ? (Math.sin(rt * 4) > 0 ? '#ff3b30' : '#a11d17') : '#22c55e');
+        const want = stop || r.off ? 0 : 1.25;
+        if (Math.abs(o.arm.rotation.z - want) > 0.005) { o.arm.rotation.z += (want - o.arm.rotation.z) * Math.min(1, (dt || 0) * 4); moved = true; }
+      }
+      if (o.led) {
+        const base = { ok: '#25D366', wait: '#f59e0b', lost: '#ef4444' }[r.link] || dark;
+        rset(o, o.led, r.off ? dark : fx.led && fast ? '#eafff1' : base);
+      }
+      if (blobs) blob.list.push([r.x, fy + 0.005, r.y, 0.3, 0.3, yaw]);
+    }
+    for (const [id, o] of RB3) if (!seen.has(id)) { root.remove(o.g); rfree(o); RB3.delete(id); moved = true; }
+    return moved;
+  }
+
   /* ---------- кадр ---------- */
   let lightT = -1, dtAvg = 1 / 60, slowFor = 0, age = 0, lastDyn = '', glowing = false;
   function frame(v) {
@@ -1820,12 +2173,9 @@ totalEmissiveRadiance += diffuseColor.rgb * texture2D(uLamp, vLamp.xy).rgb * uLa
     for (const id of Object.keys(dyn.desks)) dyn.desks[id].emissiveIntensity = v.desks && v.desks[id] ? (Math.sin(v.rt * 7) > -0.3 ? 2.2 : 1.2) : 0;
     if (dyn.tv) drawTv(v.tv);
     if (dyn.counter) drawCounter(v.counter || 0);
-    if (dyn.bot) {
-      dyn.bot.eye.emissive.set(v.bot ? '#4ee07a' : Math.sin(v.rt * 0.9) > 0.97 ? '#0d1a2a' : '#2b8cd6');
-      dyn.bot.tip.emissive.set(v.bot ? '#ff5a4e' : '#f2c94c');
-    }
     if (vehicles(v.veh || [], v.dt) && !dirty) dirty = 'v';
     if (people(v.people || [], v.dt, v.rt) && !dirty) dirty = 'p';
+    if (robotsFrame(v.robots || [], v.dt, v.rt) && !dirty) dirty = 'r';
     flushBlobs();
     tx.waterN.offset.set(v.rt * 0.012, v.rt * 0.007);
     LU.uWind.value = v.rt;
@@ -1887,7 +2237,7 @@ totalEmissiveRadiance += diffuseColor.rgb * texture2D(uLamp, vLamp.xy).rgb * uLa
     const i = renderer.info.render;
     let veh = 0;
     for (const t of VT.values()) veh += t.n;
-    return { tier, pr, shadows: renderer.shadowMap.enabled ? sun.shadow.mapSize.x : 0, calls: i.calls, triangles: i.triangles, night: Math.round(light.night * 100) / 100, veh, bodies: VT.size, people: pm.n.torso || 0,
+    return { tier, pr, shadows: renderer.shadowMap.enabled ? sun.shadow.mapSize.x : 0, calls: i.calls, triangles: i.triangles, night: Math.round(light.night * 100) / 100, veh, bodies: VT.size, people: pm.n.torso || 0, robots: RB3.size,
       lamps: POSTS.length, lampsOn: Math.round(light.lamps * 100) / 100, glow: glowing, halo: Boolean(halo && halo.visible), coarse, small };
   }
   // вечерний свет — всему, что стоит на земле или ходит по ней; ветер — пальмам и листве

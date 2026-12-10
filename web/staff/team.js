@@ -58,6 +58,13 @@
         st.failed = t('app.loadFailed');
       }
       st.loading = false;
+      // Карточку просили открыть снаружи (из «Игры»): теперь данные есть — подгрузить «Последние действия»
+      if (st.pendingOpen) {
+        const x = find(st.pendingOpen);
+        st.pendingOpen = null;
+        if (x && x.status !== 'vacant') { loadRecent(actorOf(x)); if (ctx.panels) ctx.panels.prepare(x); }
+        if (x) requestAnimationFrame(() => document.querySelector('[data-tm-card]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+      }
       ctx.rerender();
       if (st.view === 'journal') loadJournal(true);
       if (st.view === 'metrics') loadMetrics(true);
@@ -767,7 +774,18 @@
       try { localStorage.setItem(VIEW_KEY, view); } catch { /* приватный режим — не запомним */ }
     }
 
-    return { load, render, onClick, onSubmit, onChange, onInput, canRefresh, setView };
+    // Из «Игры»: нажали на робота — «Открыть в Персонале» (его карточка) или «Спросить в Совете» (разговор с ИИ-агентом)
+    function openMember(key) {
+      setView('staff');
+      st.open = key;
+      st.pendingOpen = key;
+    }
+    function askCouncil(dept) {
+      setView('council');
+      if (council) council.openChat(dept);
+    }
+
+    return { load, render, onClick, onSubmit, onChange, onInput, canRefresh, setView, openMember, askCouncil };
   }
 
   window.STAFF_TEAM = { create };

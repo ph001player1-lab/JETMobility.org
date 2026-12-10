@@ -947,19 +947,7 @@ addObj({ x: 11.75, y: 13.6, depth: 24.8, k3: { t: 'sofa', x: 11.8, y: 13.6 }, dr
   isoBox(11.8, 13.6, 0.5, 1.5, 4, '#c0563d', '#a8472f', '#8f3c28');
   isoBox(11.5, 13.6, 0.14, 1.5, 9, '#c0563d', '#a8472f', '#8f3c28');
 } });
-// Бот — робот у входа: клиентские боты WhatsApp и Telegram (клиент пишет — бот отвечает пузырём)
-const BOT_OBJ = addObj({ x: 18.15, y: 15.35, k3: { t: 'bot', x: 18.15, y: 15.35 }, hit2d: true, draw() {
-  const x = 18.15, y = 15.35, talk = BOT.bubble && BOT.bubble.until > S.rt;
-  isoBox(x, y, 0.26, 0.26, 2, '#5a6573', '#4b5563', '#3f4753');                       // колёсная база
-  isoBox(x, y, 0.22, 0.22, 7, '#d7dee8', '#b4bfcc', '#97a3b2', 2);                    // корпус
-  isoBox(x, y, 0.3, 0.26, 6, '#eef3f8', '#c9d3de', '#aab6c4', 9);                     // голова
-  const [sx, sy] = iso(x, y);
-  const eye = talk ? '#4ee07a' : (Math.sin(S.rt * 0.9) > 0.97 ? '#1e3a5f' : '#2b8cd6');
-  px(sx - 3, sy - 13, 2, 2, eye); px(sx + 1, sy - 13, 2, 2, eye);
-  px(sx, sy - 18, 1, 3, '#5a6573'); px(sx - 1, sy - 19, 3, 1, talk ? '#ff5a4e' : '#f2c94c');
-  BOT.sx = sx; BOT.sy = sy - 18;
-  BOT.hit = [sx - 6, sy - 20, sx + 6, sy + 2];
-} });
+// Робот у входа (Консультант ①) и другие ИИ-сотрудники — роботы, см. «ИИ-сотрудники: роботы» ниже
 for (const [x, y] of [[11.4, 15.4]]) addObj({ x, y, k3: { t: 'plant', x, y }, draw() {
   isoBox(x, y, 0.22, 0.22, 4, '#b5651d', '#9c561a', '#844816');
   const [sx, sy] = iso(x, y);
@@ -1699,7 +1687,7 @@ const doorPoint = () => { const p = iso(DOOR.out[0], DOOR.out[1]); return [p[0],
 const ANIMS = {
   alarm: { pri: 0, important: true }, safe: { pri: 1, important: true }, invest: { pri: 1, important: true },
   agent: { pri: 2, important: true }, request: { pri: 2, important: true },
-  lift: { pri: 3 }, server: { pri: 3 }, courier: { pri: 3 }, photo: { pri: 3 }, bot: { pri: 3 }, doc: { pri: 3 }, misc: { pri: 3 }, owner: { pri: 4 }, rest: { pri: 4 }, pause: { pri: 4 }, act: { pri: 3 }
+  lift: { pri: 3 }, server: { pri: 3 }, courier: { pri: 3 }, photo: { pri: 3 }, bot: { pri: 3 }, robot: { pri: 3 }, doc: { pri: 3 }, misc: { pri: 3 }, owner: { pri: 4 }, rest: { pri: 4 }, pause: { pri: 4 }, act: { pri: 3 }
 };
 const ANIM_MODES = { all: ['🎬', trRu('Анимации: все')], important: ['⭐', trRu('Анимации: только важные')], off: ['⏸', trRu('Анимации: выкл.')] };
 // Таблички: все → скрыть → только важные (сотрудники, ошибки и предупреждения) → все
@@ -1797,8 +1785,310 @@ function drawFlash(f) {
   }
 }
 
-/* --- бот: робот у входа в офис; клиент пишет боту — бот отвечает пузырём --- */
-const BOT = { x: 18.15, y: 15.35, bubble: null, hit: null };
+/* --- ИИ-сотрудники: роботы ---
+ * ИИ-агенты — как люди, но роботы (белый корпус, тёмный визор, полоса цвета отдела, вещь отдела в руках);
+ * ИИ-боты — машины по своей работе; скрипт-боты — механизмы (это код, без лица).
+ * Стоят на своих местах: на пляж, перерыв и домой не ходят. Двигаются только по фактам —
+ * тем же записям, что в журнале «Персонала» (state.robots.events). Нет записи — стоят.
+ * ИИ-агентов сервер присылает только владельцу и админу. */
+const DEPT_COLOR = { mkt: '#ec4899', sales: '#f59e0b', fin: '#22c55e', hr: '#a855f7', svc: '#3b82f6', log: '#14b8a6' };
+const DEPT_RU = { mkt: trRu('Маркетинг'), sales: trRu('Продажи'), fin: trRu('Финансы'), hr: trRu('Персонал'), svc: trRu('Сервис'), log: trRu('Логистика') };
+const ROBOT_INFO = {
+  head_mkt: { name: trRu('Маркетолог'), icon: '📣', p: [15.25, 16.8] },
+  head_sales: { name: trRu('Продажник'), icon: '💼', p: [19.6, 12.05] },
+  head_fin: { name: trRu('Казначей'), icon: '💰', p: [24.45, 11.2] },
+  head_hr: { name: trRu('Кадровик'), icon: '🗂️', p: [11.45, 12.5] },
+  head_svc: { name: trRu('Механик'), icon: '🔧', p: [15.6, 23.3] },
+  head_log: { name: trRu('Логист'), icon: '🗺️', p: [12.55, 17.5] },
+  client: { name: trRu('Консультант'), icon: '💬', p: [18.15, 15.35] },
+  docs: { name: trRu('Сканер'), icon: '📄', p: [19.45, 10.55] },
+  assistant: { name: trRu('Наставник'), icon: '🎓', p: [17.2, 12.95], fly: true },
+  ledger: { name: trRu('Счетовод'), icon: '🧾', p: [26.6, 12.45] },
+  inspector: { name: trRu('Инспектор'), icon: '🔦', p: [15.6, 22.0] },
+  dispatcher: { name: trRu('Диспетчер'), icon: '📡', p: [11.6, 16.95] },
+  guard: { name: trRu('Охранник'), icon: '🛡️', p: [15.65, 15.3] },
+  observer: { name: trRu('Наблюдатель'), icon: '📹', p: [11.25, 11.85] }
+};
+const ROBOT_ORDER = Object.keys(ROBOT_INFO);
+const ROBOT_N = ['', '①', '②', '③', '④', '⑤', '⑥'];
+const TIER_RU = { head: trRu('ИИ-агент'), bot: trRu('ИИ-бот'), script: trRu('скрипт-бот') };
+const RUG_C = [13.2, 13.5];                 // ковёр у дивана: сюда агенты собираются на «Спросить всех»
+const ROBOTS = new Map();                   // id → робот
+const RSEEN = new Set();                    // события роботов, которые уже показали
+const ROBO = { held: 0, kmwarn: new Set(), link: 'off', gather: null };
+const robotName = (r) => `${ROBOT_INFO[r.id].name}${r.n ? ` ${ROBOT_N[r.n] || ''}` : ''}`;
+const robotLit = (r) => r.status === 'active';
+function robotSay(r, text, sec = 2.6) { if (r && S.anim !== 'off') r.bubble = { text, until: S.rt + sec }; }
+/** Мир прислал роботов: кто есть, их состояние и что сделали; silent — первая загрузка (только запомнить) */
+function applyRobots(R, silent) {
+  if (!R) { ROBOTS.clear(); ROBO.held = 0; ROBO.kmwarn = new Set(); return; }
+  ROBO.held = (R.guard && R.guard.held) || 0;
+  ROBO.kmwarn = new Set((R.kmwarn || []).map(plateKey));
+  ROBO.link = (R.observer && R.observer.link) || 'off';
+  const ids = new Set();
+  for (const x of R.list || []) {
+    const info = ROBOT_INFO[x.id];
+    if (!info) continue;
+    ids.add(x.id);
+    let r = ROBOTS.get(x.id);
+    if (!r) {
+      r = { id: x.id, x: info.p[0], y: info.p[1], home: info.p, fly: Boolean(info.fly), path: [], speed: info.fly ? 1.5 : 1.05, dirx: 0, diry: 0,
+        moving: false, step: 0, seed: rnd(0, 6), look: null, bubble: null, hit: null, headY: 0, co: null, wait: null, q: [], fx: {}, err: false, card: null };
+      ROBOTS.set(x.id, r);
+    }
+    Object.assign(r, { tier: x.tier, dept: x.dept, n: x.n || null, status: x.status, budget: Boolean(x.budget) });
+    // приостановили посреди дела — сразу на место
+    if (!robotLit(r) && (r.co || r.path.length)) { r.co = null; r.wait = null; r.q = []; r.path = []; r.x = r.home[0]; r.y = r.home[1]; r.look = null; }
+  }
+  for (const id of [...ROBOTS.keys()]) if (!ids.has(id)) ROBOTS.delete(id);
+  const fresh = (R.events || []).filter((e) => !RSEEN.has(e.id)).sort((p, q) => String(p.at).localeCompare(String(q.at)));
+  for (const e of fresh) {
+    RSEEN.add(e.id);
+    const r = ROBOTS.get(e.robot);
+    if (!r) continue;
+    // ❗ над Консультантом — с ошибки ИИ до следующего удачного ответа
+    if (e.robot === 'client') r.err = e.act === 'error' ? true : e.act === 'reply' ? false : r.err;
+    if (!silent) robotEvent(r, e);
+  }
+}
+/** Дело робота: генератор шагов (как у людей); одно за другим, не больше трёх в очереди */
+function robotDo(r, make) { if (r.q.length < 3) r.q.push(make); }
+const rGo = (r, to) => { r.path = r.fly ? [to.slice()] : walkRoute([r.x, r.y], to); return () => !r.path.length; };
+/** Куда подойти к сотруднику: к его столу со стороны клиента; в серверную не заходим — к её двери */
+function nearStaff(a) {
+  if (!a || !a.present || a.hidden || zoneOf([a.x, a.y]) !== 'office') return null;
+  if (inServerP([a.x, a.y])) return [SRV_DOOR[0], 12.65];
+  if (a.home && a.home.client && Math.hypot(a.x - a.home.p[0], a.y - a.home.p[1]) < 0.3) return a.home.client.slice();
+  return [a.x + 0.4, a.y + 0.45];
+}
+/** Подойти (подлететь) к точке, сделать дело на виду и вернуться на место */
+function robotVisit(r, to, lookAt, icon, fx) {
+  robotDo(r, function* () {
+    yield rGo(r, to);
+    r.look = lookAt;
+    robotSay(r, icon, 2.8);
+    if (fx) r.fx[fx] = S.rt + 3;
+    yield wait(3);
+    r.look = null;
+    yield rGo(r, r.home);
+  });
+}
+/** Что видно в Игре на каждое действие (таблица из утверждённого предложения) */
+function robotEvent(r, e) {
+  if (!robotLit(r) || !animOn('robot')) return;
+  if (r.id === 'client') {
+    if (e.act === 'reply') r.fx[e.channel === 'telegram' ? 'tg' : 'wa'] = S.rt + 2.5;
+    else if (e.act === 'error') robotSay(r, `❗ ${trRu('ошибка ИИ')}`, 3);
+  } else if (r.id === 'guard') {
+    robotSay(r, e.act === 'held' ? `✋ ${trRu('остановил диалог')}` : e.act === 'released' ? `✅ ${trRu('пропустил')}` : `⛔ ${trRu('заблокировал')}`, 3);
+  } else if (r.id === 'inspector' && e.act === 'km') {
+    const v = e.plate ? VEH.find((x) => !x.hidden && !x.temp && plateKey(x.plate) === plateKey(e.plate)) : null;
+    if (v && (v.slot || v.gspot) && !v.path.length) robotVisit(r, nearPoint(v), [v.x, v.y], `🛞 ${trRu('пробег')}`, 'torch');
+    else { robotSay(r, `🛞 ${trRu('пробег')}`); r.fx.torch = S.rt + 3; }
+  } else if ((r.id === 'docs' || r.id === 'assistant') && e.act === 'task') {
+    const a = e.forId ? STAFF.get(e.forId) : null, to = nearStaff(a);
+    const icon = r.id === 'docs' ? '📄' : '💬';
+    if (to) robotVisit(r, to, [a.x, a.y], icon, 'work');
+    else { robotSay(r, icon); r.fx.work = S.rt + 3; }
+  } else if (r.id === 'ledger') { robotSay(r, '🧾'); r.fx.work = S.rt + 3; }
+  else if (r.id === 'dispatcher') { robotSay(r, '🗺️'); r.fx.work = S.rt + 3; }
+  else if (r.id === 'inspector') { robotSay(r, '📝'); r.fx.torch = S.rt + 2; }
+  else if (r.tier === 'head' && e.act === 'council') {
+    if (e.batch) councilGather(e.batch);
+    robotSay(r, '💬', 3);
+  }
+}
+/** «Спросить всех» в «Совете»: агенты идут к ковру у дивана, встают в круг, потом расходятся */
+function councilGather(batch) {
+  if (ROBO.gather === batch) return;
+  ROBO.gather = batch;
+  const list = [...ROBOTS.values()].filter((r) => r.tier === 'head' && robotLit(r));
+  list.forEach((r, i) => {
+    const ang = (i / list.length) * Math.PI * 2;
+    const spot = [RUG_C[0] + Math.cos(ang) * 0.75, RUG_C[1] + Math.sin(ang) * 0.62];
+    robotDo(r, function* () {
+      yield rGo(r, spot);
+      r.look = RUG_C;
+      yield wait(9);
+      r.look = null;
+      yield rGo(r, r.home);
+    });
+  });
+}
+/** Наблюдатель: сообщение в рабочей группе — мигает огонёк камеры */
+function observerBlink() { const r = ROBOTS.get('observer'); if (r && robotLit(r) && animOn('robot')) r.fx.led = S.rt + 1.2; }
+function updateRobots(dt) {
+  for (const r of ROBOTS.values()) {
+    if (!r.co && r.q.length) { r.co = r.q.shift()(); r.wait = null; }
+    if (r.co && (!r.wait || r.wait())) {
+      const it = r.co.next();
+      if (it.done) { r.co = null; r.wait = null; } else r.wait = it.value || null;
+    }
+    if (r.path.length) {
+      const moved = moveAlong(r, dt, r.speed);
+      r.moving = moved > 0;
+      r.step += moved * 2.4;
+    } else r.moving = false;
+  }
+}
+const robotNear = (x, y, d) => [...ROBOTS.values()].some((r) => !r.fly && Math.hypot(r.x - x, r.y - y) < d);
+/** Куда смотрит робот: идёт — по ходу; занят делом — на то, чем занят; иначе — на нас (к камере) */
+function robotHeading(r) {
+  if (r.moving && (r.dirx || r.diry)) return [r.dirx || 0, r.diry || 0];
+  if (r.look) { const dx = r.look[0] - r.x, dy = r.look[1] - r.y, L = Math.hypot(dx, dy); if (L > 0.05) return [dx / L, dy / L]; }
+  return r.id === 'guard' ? [0, 1] : [0.7071, 0.7071];
+}
+/** Роботы для 3D: вид, где стоят, куда смотрят, что светится */
+function robots3d() {
+  const out = [];
+  for (const r of ROBOTS.values()) {
+    const h = robotHeading(r), fx = {};
+    for (const [k, until] of Object.entries(r.fx)) if (until > S.rt) fx[k] = true;
+    out.push({ id: r.id, tier: r.tier, dept: r.dept, x: r.x, y: r.y, hx: h[0], hy: h[1], moving: r.moving, step: r.step, seed: r.seed,
+      off: !robotLit(r), budget: r.budget, stop: r.id === 'guard' && ROBO.held > 0, link: r.id === 'observer' ? ROBO.link : null, fx });
+  }
+  return out;
+}
+/** Старая графика (2D): простые значки роботов; в 3D — только где робот на экране (нажатия, пузыри) */
+function drawRobot(r, sx, sy) {
+  sx = Math.round(sx); sy = Math.round(sy);
+  const off = !robotLit(r), acc = DEPT_COLOR[r.dept] || '#94a3b8';
+  const glow = off ? '#3a3f47' : r.budget ? '#facc15' : acc;
+  const W = off ? '#b9bec6' : '#f3f5f8', W2 = off ? '#a3a9b1' : '#d5dbe2', W3 = off ? '#8d939b' : '#b8c0ca', D = '#2b3039', V = '#0d1117';
+  const blink = (k) => r.fx[k] > S.rt && Math.sin(S.rt * 18) > 0;
+  const { x, y } = r;
+  shadowBox(x, y, 0.3, 0.3);
+  let top = sy - 14;
+  if (r.tier === 'head') {
+    const k = r.moving ? Math.floor(r.step * 2) % 2 : 0;
+    px(sx - 2, sy - 5, 2, 5 - k, W2); px(sx + 1, sy - 5, 2, 5 - (1 - k), W2);
+    px(sx - 3, sy - 11, 7, 6, W); px(sx, sy - 10, 1, 4, off ? W3 : acc);
+    px(sx - 4, sy - 10, 1, 4, W2); px(sx + 4, sy - 10, 1, 4, W2);
+    px(sx - 3, sy - 17, 7, 5, W); px(sx - 2, sy - 16, 5, 2, V);
+    px(sx - 1, sy - 16, 1, 1, glow); px(sx + 1, sy - 16, 1, 1, glow);
+    px(sx + 1, sy - 19, 1, 2, D); px(sx + 1, sy - 20, 1, 1, glow);
+    top = sy - 21;
+  } else if (r.id === 'guard') {
+    const stop = ROBO.held > 0;
+    px(sx - 1, sy - 12, 3, 12, '#3a414c'); px(sx - 1, sy - 6, 3, 1, '#facc15');
+    px(sx - 1, sy - 14, 3, 2, off ? '#3a3f47' : stop ? '#ef4444' : '#22c55e');
+    if (stop) for (let i = 0; i < 5; i++) px(sx + 2 + i * 2, sy - 8, 2, 1, i % 2 ? '#ef4444' : '#ffffff');
+    else for (let i = 0; i < 4; i++) px(sx + 2 + i, sy - 9 - i * 2, 1, 2, i % 2 ? '#ef4444' : '#ffffff');
+    top = sy - 15;
+  } else if (r.id === 'observer') {
+    px(sx, sy - 15, 1, 15, '#7b828c');
+    px(sx - 3, sy - 17, 3, 3, W); px(sx + 1, sy - 17, 3, 3, W);
+    const led = off || ROBO.link !== 'ok' ? (off ? '#3a3f47' : '#f59e0b') : blink('led') ? '#bbf7d0' : '#25D366';
+    px(sx - 3, sy - 16, 1, 1, led); px(sx + 3, sy - 16, 1, 1, led);
+    top = sy - 18;
+  } else {
+    const fy = r.fly ? Math.round(Math.sin(S.gt * 2 + r.seed) * 1.5) - 8 : 0;
+    const body = { client: [0.2, 0.18, 8], docs: [0.28, 0.28, 6], assistant: [0.22, 0.22, 6], ledger: [0.26, 0.2, 7], inspector: [0.24, 0.36, 5], dispatcher: [0.2, 0.18, 8] }[r.id] || [0.22, 0.22, 7];
+    isoBox(x, y, body[0], body[1], body[2], W, W2, W3, -fy);
+    const hy = sy - body[2] + fy;
+    if (r.id === 'client') {
+      px(sx - 4, hy - 6, 9, 6, W); px(sx - 3, hy - 5, 7, 4, V); px(sx - 2, hy - 4, 4, 2, '#ffffff');
+      px(sx - 5, hy - 4, 1, 1, blink('wa') ? '#bbf7d0' : off ? '#3a3f47' : '#25D366'); px(sx + 5, hy - 4, 1, 1, blink('tg') ? '#bae6fd' : off ? '#3a3f47' : '#2AABEE');
+      top = hy - 7;
+    } else {
+      px(sx - 2, hy - 4, 5, 3, W); px(sx - 1, hy - 3, 3, 1, V);
+      px(sx - 1, hy - 3, 1, 1, glow); px(sx + 1, hy - 3, 1, 1, glow);
+      if (r.id === 'docs') px(sx - 3, hy + 1, 7, 1, blink('work') ? '#bfdbfe' : off ? '#3a3f47' : '#60a5fa');
+      if (r.id === 'ledger') px(sx - 1, hy - 7, 3, 3, blink('work') ? '#ffffff' : '#fbfbf6');
+      if (r.id === 'dispatcher') px(sx + 3, hy - 6, 4, 2, blink('work') ? '#ccfbf1' : off ? '#3a3f47' : '#5eead4');
+      if (r.id === 'inspector') px(sx + 2, hy - 2, 2, 2, blink('torch') ? '#ffffff' : off ? '#3a3f47' : '#fde68a');
+      if (r.id === 'assistant') px(sx - 3, hy + 1, 7, 1, glow);
+      top = hy - (r.id === 'ledger' || r.id === 'dispatcher' ? 8 : 5);
+    }
+  }
+  r.hit = [sx - 7, top - 1, sx + 7, sy + 2];
+  r.headY = top;
+}
+/** Поверх картинки: пузыри роботов, ⏸ (приостановлен), 💸 (кончился лимит), ❗ (ошибка ИИ), ⚠️ над машиной со странным пробегом */
+function robotsOverlay() {
+  ctx.textAlign = 'center';
+  for (const r of ROBOTS.values()) {
+    if (!r.hit) continue;
+    const head = scr([(r.hit[0] + r.hit[2]) / 2, r.headY]);
+    if (r.bubble && r.bubble.until > S.rt) { ctx.textAlign = 'left'; drawBubble(head[0], head[1], r.bubble.text, true); ctx.textAlign = 'center'; continue; }
+    const mark = !robotLit(r) ? '⏸' : r.budget ? '💸' : r.err ? '❗' : '';
+    if (!mark) continue;
+    ctx.font = '13px system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif';
+    ctx.fillText(mark, head[0], head[1] - 3);
+  }
+  if (ROBO.kmwarn.size && ROBOTS.has('inspector')) {
+    ctx.font = '15px system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif';
+    for (const v of VEH) {
+      if (v.hidden || !v.hit || !ROBO.kmwarn.has(plateKey(v.plate))) continue;
+      const p = scr([(v.hit[0] + v.hit[2]) / 2, v.hit[1]]);
+      ctx.fillText('⚠️', p[0], p[1] - 4 - Math.abs(Math.sin(S.rt * 2.5)) * 3);
+    }
+  }
+  ctx.textAlign = 'left';
+}
+/* карточка робота: что сделал сегодня — с сервера (по правам смотрящего) */
+const ROBOT_ACT = {
+  reply: trRu('ответил клиенту'), error: trRu('ошибка ИИ'), held: trRu('остановил диалог'), released: trRu('пропустил диалог'), blocked: trRu('заблокировал собеседника'),
+  km: trRu('записал пробег'), council: trRu('ответил в «Совете»')
+};
+const ROBOT_TASK = { docs: trRu('распознал для сотрудника'), assistant: trRu('ответил сотруднику'), ledger: trRu('нашёл деньги в сообщении'),
+  inspector: trRu('разобрал заметку о технике'), dispatcher: trRu('разобрал сообщения курьеров') };
+const robotActRu = (r, act) => (act === 'task' ? ROBOT_TASK[r.id] || trRu('задача ИИ') : ROBOT_ACT[act] || act);
+async function loadRobotCard(r) {
+  const p = new URLSearchParams({ id: r.id });
+  if (DESK.as) p.set('as', DESK.as);
+  if (DESK.as && DESK.who) p.set('who', String(DESK.who));
+  r.card = { loading: true };
+  try {
+    const res = await fetch(`/api/staff/game/robot?${p}`, { credentials: 'same-origin', cache: 'no-store' });
+    r.card = res.ok ? await res.json() : { failed: true };
+  } catch (err) { r.card = { failed: true }; }
+  if (S.selected && S.selected.kind === 'robot' && S.selected.e === r && card) card.innerHTML = cardHtml(S.selected);
+}
+function robotCardHtml(r, x) {
+  const info = ROBOT_INFO[r.id], c = r.card;
+  const st = !robotLit(r) ? [trRu('приостановлен'), 'pause'] : r.budget ? [trRu('кончился лимит на месяц'), 'warn'] : [trRu('работает'), 'free'];
+  const sub = `${TIER_RU[r.tier] || ''}${r.dept && DEPT_RU[r.dept] ? ` · ${DEPT_RU[r.dept]}` : ''}`;
+  let body = '';
+  if (!c || c.loading) body = `<p class="gm-empty">${trRu('Загружаю…')}</p>`;
+  else if (c.failed) body = `<p class="gm-empty">${trRu('Не удалось загрузить — попробуйте ещё раз.')}</p>`;
+  else {
+    const counts = Object.entries(c.counts || {}).map(([act, n]) => `<dt>${esc(robotActRu(r, act))}</dt><dd><b>${n}</b></dd>`).join('');
+    const extra = [];
+    if (c.observer) {
+      extra.push(`<dt>${trRu('Связь')}</dt><dd>${esc({ ok: trRu('на связи'), wait: trRu('ждём связи'), lost: trRu('нет связи'), off: trRu('не подключён') }[c.observer.link] || c.observer.link)}</dd>`,
+        `<dt>${trRu('Сообщений групп сегодня')}</dt><dd><b>${c.observer.today}</b></dd>`);
+    }
+    if (c.guard) extra.push(`<dt>${trRu('Ждут вашего решения')}</dt><dd><b>${c.guard.held}</b></dd>`);
+    if (c.kmwarn !== undefined) extra.push(`<dt>${trRu('Странный пробег')}</dt><dd><b>${c.kmwarn}</b></dd>`);
+    if (c.cost) extra.push(`<dt>${trRu('Расход ИИ')}</dt><dd>$${Number(c.cost.todayUsd || 0).toFixed(2)} ${trRu('сегодня')} · $${Number(c.cost.monthUsd || 0).toFixed(2)} ${trRu('за месяц')}</dd>`);
+    const last = (c.last || []).map((e) => {
+      const who = e.forId && STAFF.get(e.forId) ? ` · ${esc(STAFF.get(e.forId).name)}` : '';
+      const ch = e.channel ? ` · ${e.channel === 'telegram' ? 'Telegram' : 'WhatsApp'}` : '';
+      return `<li>${esc(hm(e.at))} — ${esc(robotActRu(r, e.act))}${e.plate ? ` · ${esc(e.plate)}` : ''}${ch}${who}</li>`;
+    }).join('');
+    const none = `<dt>${trRu('Сегодня')}</dt><dd>${trRu('действий пока нет')}</dd>`;
+    body = `<dl>${counts || none}${extra.join('')}</dl>${last ? `<h4 class="gm-rh">${trRu('Последние действия')}</h4><ul class="gm-rlast">${last}</ul>` : ''}`;
+  }
+  const team = Boolean(portal && portal.hasTab('team') && portal.openTeamMember);
+  const acts = [
+    team ? `<button type="button" class="gm-act" data-gm-robot-open="${esc(r.id)}">🪪 ${trRu('Открыть в «Персонале»')}</button>` : '',
+    team && r.tier === 'head' && portal.askCouncil ? `<button type="button" class="gm-act" data-gm-robot-ask="${esc(r.dept)}">💬 ${trRu('Спросить в «Совете»')}</button>` : ''
+  ].join('');
+  return `${x}<div class="gm-sub">${esc(sub)}</div><h2>${info.icon} ${esc(robotName(r))}</h2>
+    <span class="gm-pill gm-${st[1]}">${esc(st[0])}</span>${body}${acts ? `<div class="gm-vacts">${acts}</div>` : ''}
+    <div class="gm-note2">${trRu('Робот двигается только по записям портала — тем же, что в журнале «Персонала». Нет записи — стоит на месте.')}</div>`;
+}
+/** Блок слева у владельца и админа: ИИ-сотрудники — строкой на каждого; нажатие — к роботу и его карточка */
+function robotsTable() {
+  const list = ROBOT_ORDER.map((id) => ROBOTS.get(id)).filter(Boolean);
+  if (!list.length) return '';
+  const rows = list.map((r) => {
+    const st = !robotLit(r) ? [trRu('приостановлен'), 'idle'] : r.budget ? [trRu('нет лимита'), 'warn'] : r.co || r.q.length ? [trRu('занят делом'), 'info'] : [trRu('на месте'), 'ok'];
+    return `<tr data-gm-robot="${esc(r.id)}"><td><i style="background:${DEPT_COLOR[r.dept] || '#94a3b8'}"></i>${ROBOT_INFO[r.id].icon} ${esc(robotName(r))}</td><td>${esc(TIER_RU[r.tier] || '')}</td><td class="gm-ust gm-${st[1]}">${esc(st[0])}</td></tr>`;
+  }).join('');
+  return `<table class="gm-tt gm-rtt"><tbody>${rows}</tbody></table>`;
+}
 
 /* --- 1. агент привёз клиента --- */
 const AGENT_WAIT = new Map(); // № заявки → клиент агента (ждёт на диване, пока заявку не возьмут)
@@ -1929,7 +2219,7 @@ function botReply(items) {
   guestChat(items[0].channel);
   later(1.3, () => {
     if (S.anim === 'off') return;
-    BOT.bubble = { text: `💬 ${trRu('бот ответил')}${xN(items)}`, until: S.rt + 2.8 };
+    robotSay(ROBOTS.get('client'), `💬 ${trRu('бот ответил')}${xN(items)}`, 2.8);
     sound('blip');
   });
 }
@@ -2929,6 +3219,7 @@ function applyState(st) {
       if (Date.parse(e.at) - last < 10 * 60000) { if (!silent) playEvent(e); continue; }
     }
     if ((e.type === 'status' || e.type === 'group') && e.staffId) for (const p of e.plates || [e.plate]) recentWho.set(plateKey(p), { id: e.staffId, at: Date.parse(e.at) || nowMs() });
+    if (e.type === 'group' && !silent) observerBlink();
     if (e.type === 'photo' && e.plate) SHOTS.set(plateKey(e.plate), Date.parse(e.at));
     const [text, src, icon] = eventText(e);
     feed(text, src, icon, e.at);
@@ -2978,6 +3269,8 @@ function applyState(st) {
     // дело у техники или у стойки (фото, повреждение, ремонт, бронь)
     else if (a.act && !a.onBreak) startAct(a, a.act);
   }
+  // 2б) ИИ-сотрудники — роботы (после людей: Сканер и Наставник подходят к сотруднику)
+  applyRobots(st.robots || null, silent);
   // 3) техника
   carsData = st.cars || [];
   const carIds = new Set();
@@ -3215,7 +3508,7 @@ function updateWorld(dt) {
   const drop = Boolean(S.intro && S.intro.t < S.intro.dur);   // мир падает на место — стоит; под надписью уже живёт
   const t = drop ? 0 : dt;
   S.gt += t;
-  DOOR.open += ((PEOPLE.some((p) => p.present && !p.hidden && Math.hypot(p.x - 16.5, p.y - 16) < 0.95) || S.gt < DOOR.hold ? 1 : 0) - DOOR.open) * Math.min(1, dt * 8);
+  DOOR.open += ((PEOPLE.some((p) => p.present && !p.hidden && Math.hypot(p.x - 16.5, p.y - 16) < 0.95) || robotNear(16.5, 16, 0.95) || S.gt < DOOR.hold ? 1 : 0) - DOOR.open) * Math.min(1, dt * 8);
   // дверь серверной: открыта, пока кто-то проходит или владелец/админ входит в «город модулей»
   SRV.open += ((PEOPLE.some((p) => p.present && !p.hidden && Math.hypot(p.x - SRV_DOOR[0], p.y - SRV_DOOR[1]) < 0.7) || S.gt < SRV.hold ? 1 : 0) - SRV.open) * Math.min(1, dt * 6);
   srvLife(t);
@@ -3238,6 +3531,7 @@ function updateWorld(dt) {
     for (const a of dlv) a.tasks.push({ kind: 'plan', icon: pl.kind === 'pickup' ? '🔑' : '↩️', what: `${pl.kind === 'pickup' ? trRu('выдача') : trRu('возврат')} ${hm(pl.at)} · ${v.model}${v.plate ? ` (${v.plate})` : ''}`, late: false });
   }
   for (const a of PEOPLE.slice()) updatePerson(a, t);
+  updateRobots(t);
   if (!firstSync && S.rt - (S.fixT || 0) > 3) { S.fixT = S.rt; reconcileVehicles(); }
   // заявка ждёт дольше 20 минут — тревога над всеми, у кого она в очереди (один раз на заявку)
   for (const r of REQ) {
@@ -3440,7 +3734,7 @@ function view3d() {
   const days = (finInfo && finInfo.profit && finInfo.profit.days) || [];
   return { camX: S.camX, camY: S.camY, zoom: S.zoom, w: cssW, h: cssH, dt: frameDt, rt: S.rt, sim: S.sim,
     intro: S.intro ? Math.min(1, S.intro.t / S.intro.dur) : null, door: DOOR.open, sdoor: SRV.open, lift: LIFT.h, desks, safes: S.safes,
-    counter: COUNTER.n, tv: days.slice(-10).map((d) => d.profit), bot: Boolean(BOT.bubble && BOT.bubble.until > S.rt),
+    counter: COUNTER.n, tv: days.slice(-10).map((d) => d.profit), robots: robots3d(),
     veh: VEH.filter((v) => !v.hidden).map((v) => ({ id: v.id, body: bodyOf(v), color: v.color, x: v.x + v.ox, y: v.y + v.oy, z: v.z || 0, dir: v.dir, sgn: v.sgn || 1 })),
     people: people3d() };
 }
@@ -3500,10 +3794,11 @@ function render() {
   for (const o of objs) { if (d3 && o.k3 !== undefined) continue; const p = iso(o.x, o.y); if (vis(p[0], p[1])) list.push({ d: o.depth, o }); }
   for (const v of VEH) if (!v.hidden) list.push({ d: v.x + v.y + (LIFT.v === v ? 0.3 : 0), v });
   for (const a of PEOPLE) if (a.present && !a.hidden) list.push({ d: a.x + a.y + 0.02, a });
+  for (const r of ROBOTS.values()) list.push({ d: r.x + r.y + (r.fly ? 0.3 : 0.02), r });
   if (TUMBLE.active) list.push({ d: TUMBLE.x + TUMBLE.y, t: TUMBLE });
   list.sort((p, q) => p.d - q.d);
   for (const it of list) {
-    const e = it.o || it.v || it.a || it.t;
+    const e = it.o || it.v || it.a || it.r || it.t;
     if (S.intro) { const off = introDrop(e.x, e.y, 'obj'); if (off === null) continue; dropOff = off; }
     if (it.o) it.o.draw(it.o);
     else if (it.v) drawVehicle(it.v, d3);
@@ -3515,6 +3810,11 @@ function render() {
       if (d3) setCtx(NULL_CTX);
       try { drawPerson(it.a, p[0], p[1]); } finally { if (d3) setCtx(BUF_CTX); }
       it.a.pose = keep;
+    } else if (it.r) {
+      // в 3D робот нарисован там; здесь только где он на экране
+      const p = iso(it.r.x, it.r.y);
+      if (d3) setCtx(NULL_CTX);
+      try { drawRobot(it.r, p[0], p[1]); } finally { if (d3) setCtx(BUF_CTX); }
     } else drawTumble(it.t);
     dropOff = 0;
   }
@@ -3797,7 +4097,7 @@ function overlay() {
       }
       if (a.bubble && a.bubble.until > S.rt) drawBubble(head[0], top, a.bubble.text, a.role === 'marketing');
     }
-    if (BOT.bubble && BOT.bubble.until > S.rt && BOT.sx !== undefined) { const p = scr([BOT.sx, BOT.sy]); drawBubble(p[0], p[1], BOT.bubble.text, true); }
+    robotsOverlay();
     for (const f of FLASH) drawFlash(f);
     for (const al of ALARMS) drawAlarm(al);
     ctx.font = '18px system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif';
@@ -3904,6 +4204,7 @@ function pickAt(mx, my) {
   for (const v of VEH) if (!v.hidden && !v.temp && inside(v.hit, wx, wy) && v.x + v.y > bd) { best = v.staffOf ? { kind: 'person', e: v.staffOf } : { kind: 'veh', e: v }; bd = v.x + v.y; }
   if (inside(SRV.hit, wx, wy)) { best = { kind: 'server', e: SRV }; bd = 24.5; }
   for (const a of PEOPLE) if (a.present && !a.hidden && inside(a.hit, wx, wy) && a.x + a.y + 0.5 > bd) { best = { kind: 'person', e: a }; bd = a.x + a.y + 0.5; }
+  for (const r of ROBOTS.values()) if (inside(r.hit, wx, wy) && r.x + r.y + 0.5 > bd) { best = { kind: 'robot', e: r }; bd = r.x + r.y + 0.5; }
   for (const id of finInfo ? ['op', 'dep'] : []) if (inside(SAFES_OBJ[id].hit, wx, wy)) { best = { kind: 'safe', id, e: SAFES_OBJ[id] }; bd = 99; }
   if (finInfo && inside(TV.hit, wx, wy) || (TV.labelRect && mx >= TV.labelRect[0] && mx <= TV.labelRect[2] && my >= TV.labelRect[1] - 22 && my <= TV.labelRect[3])) { best = { kind: 'profit', e: TV }; bd = 150; }
   if (inside(COUNTER.hit, wx, wy)) best = { kind: 'counter', e: COUNTER };
@@ -4073,6 +4374,7 @@ function cardHtml(sel) {
       <dl><dt>${trRu('Всего')}</dt><dd><b>${money(S.safes[sel.id])}</b></dd>${office !== null ? `<dt>${trRu('В сейфе офиса')}</dt><dd>${money(office)}</dd>` : ''}${hand !== null ? `<dt>${trRu('На руках у сотрудников')}</dt><dd>${money(hand)}</dd>` : ''}</dl>
       <div class="gm-note2">${trRu('Один «сейф» в игре — это все такие деньги компании: и в офисе, и у сотрудников с собой (у курьера в кармане может быть и аренда, и залог). По «ИИ-кассе» — сообщения группы и «＋ Операция»; это тест, сверяйте с «Финансами».')}</div>`;
   }
+  if (sel.kind === 'robot') return robotCardHtml(e, x);
   if (sel.kind === 'profit') return `${x}<div class="gm-sub">${trRu('Финансы · экран в бухгалтерии')}</div><h2>📈 ${trRu('Прибыль')}</h2>${profitHtml()}`;
   if (sel.kind === 'counter') {
     return `${x}<div class="gm-sub">${trRu('Табло у входа')}</div><h2>👥 ${trRu('На сайте сейчас:')} ${COUNTER.n}</h2><ul class="gm-src">${sourcesHtml()}</ul>
@@ -4117,7 +4419,10 @@ function giveTask(sid) {
     onSaved: (r) => { const a = r && r.staffId ? STAFF.get(r.staffId) : null; if (a && a.present && !a.hidden) bubble(a, `📝 ${trRu('Новая задача!')}`, 5); }
   });
 }
-function openCard(sel) { S.selected = sel; card.innerHTML = cardHtml(sel); card.classList.add('gm-open'); cardTimer = S.rt; tipHide(); }
+function openCard(sel) {
+  if (sel.kind === 'robot') loadRobotCard(sel.e);
+  S.selected = sel; card.innerHTML = cardHtml(sel); card.classList.add('gm-open'); cardTimer = S.rt; tipHide();
+}
 function closeCard() { S.selected = null; if (card) card.classList.remove('gm-open'); }
 
 /* ---------- прибыль: экран в бухгалтерии, карточка, график ---------- */
@@ -4859,7 +5164,7 @@ function bossParts(p) {
     ] : []),
     crmPart(p.crm),
     // Команда — во вкладке «👥 Команда»; боты — блоком слева
-    part('bots', trRu('Боты и помощник'), `<p>💬 ${trRu('Пишут ботам сейчас:')} <b>${p.bots.chats}</b><br>⏳ ${trRu('Ждут ответа человека:')} <b>${p.bots.attention}</b><br>✨ ${trRu('Вопросов помощнику сегодня:')} <b>${p.bots.asked}</b></p>`, { left: true })
+    part('bots', `🤖 ${trRu('ИИ-сотрудники')}`, () => `<p>💬 ${trRu('Пишут ботам сейчас:')} <b>${p.bots.chats}</b><br>⏳ ${trRu('Ждут ответа человека:')} <b>${p.bots.attention}</b><br>✨ ${trRu('Вопросов Наставнику сегодня:')} <b>${p.bots.asked}</b></p>${robotsTable()}`, { left: true })
   ];
 }
 function managerParts(p) {
@@ -6066,6 +6371,19 @@ function build() {
     if (avset && AV.draft) { const [key, value] = avset.dataset.gmAvset.split('|'); AV.draft[key] = value; AV.note = ''; renderAvatar(); return; }
     const logp = e.target.closest('[data-gm-logp]');
     if (logp) { const [f, t] = logp.dataset.gmLogp.split('|'); loadLog(f, t); return; }
+    const rob = e.target.closest('[data-gm-robot]');
+    if (rob) {
+      const r = ROBOTS.get(rob.dataset.gmRobot);
+      if (!r) return;
+      centerOn(r.x, r.y);
+      openCard({ kind: 'robot', e: r });
+      if (cssW < 760) root.querySelector('[data-gm-panel]').classList.remove('gm-open');
+      return;
+    }
+    const ro = e.target.closest('[data-gm-robot-open]');
+    if (ro && portal && portal.openTeamMember) { const r = ROBOTS.get(ro.dataset.gmRobotOpen); portal.openTeamMember(`${r && r.tier === 'script' ? 'script' : 'ai'}:${ro.dataset.gmRobotOpen}`); return; }
+    const ra = e.target.closest('[data-gm-robot-ask]');
+    if (ra && portal && portal.askCouncil) { portal.askCouncil(ra.dataset.gmRobotAsk); return; }
     const unit = e.target.closest('[data-gm-unit]');
     if (unit) {
       const a = STAFF.get(Number(unit.dataset.gmUnit)) || STAFF.get(unit.dataset.gmUnit);
@@ -6129,7 +6447,7 @@ function build() {
 function setAnimMode(mode) {
   S.anim = ANIM_MODES[mode] ? mode : 'all';
   if (S.anim === 'off') { EMO.queue.length = 0; if (EMO.mod) EMO.mod.stop(); }
-  if (S.anim === 'off') { AQ.length = 0; FLY.length = 0; FX.length = 0; FLOAT.length = 0; FLASH.length = 0; for (const a of PEOPLE) a.bubble = null; BOT.bubble = null; }
+  if (S.anim === 'off') { AQ.length = 0; FLY.length = 0; FX.length = 0; FLOAT.length = 0; FLASH.length = 0; for (const a of PEOPLE) a.bubble = null; for (const r of ROBOTS.values()) r.bubble = null; }
 }
 /** Таблички: кнопка 🏷️ в шапке; toast — коротко показать, что выбрано */
 function setLabelsMode(mode, toast) {
@@ -6187,7 +6505,10 @@ const debugState = () => ({
   callouts: CALLOUTS.map((c) => ({ key: c.key, x: c.x, y: c.y, w: c.w, h: c.h, faded: Boolean(c.faded), compact: Boolean(c.compact), l1: c.l1, lines: c.lines })),
   bubbles: PEOPLE.filter((a) => a.bubble && a.bubble.until > S.rt).map((a) => ({ sid: a.sid || null, kind: a.kind, text: a.bubble.text })),
   anim: S.anim, labels: S.labels, anims: ANIM_LOG.slice(), queue: AQ.map((q) => ({ name: q.name, n: q.items.length })), alarms: ALARMS.map((al) => al.text),
-  bot: BOT.bubble && BOT.bubble.until > S.rt ? BOT.bubble.text : null, flashes: FLASH.length, fly: FLY.length,
+  bot: (() => { const r = ROBOTS.get('client'); return r && r.bubble && r.bubble.until > S.rt ? r.bubble.text : null; })(),
+  robots: [...ROBOTS.values()].map((r) => ({ id: r.id, x: Math.round(r.x * 100) / 100, y: Math.round(r.y * 100) / 100, status: r.status, budget: r.budget, moving: r.moving, busy: Boolean(r.co || r.q.length), bubble: r.bubble && r.bubble.until > S.rt ? r.bubble.text : null, hit: r.hit, err: r.err })),
+  robo: { held: ROBO.held, kmwarn: [...ROBO.kmwarn], link: ROBO.link },
+  flashes: FLASH.length, fly: FLY.length,
   people: PEOPLE.filter((a) => a.present && !a.hidden).map((a) => ({ kind: a.kind, sid: a.sid || null, state: a.state, pose: a.pose, busy: a.busy ? a.busy.name : null, x: +a.x.toFixed(2), y: +a.y.toFixed(2), req: a.req || null, ...(a.tasks ? { tasks: a.tasks.map((t) => t.kind) } : {}),
     ...(a.kind === 'staff' && a.look ? { look: { body: a.look.body, hairLen: a.look.hairLen, skin: a.look.skin, hair: a.look.hair, shirt: a.look.shirt } } : {}) })),
   temp: VEH.filter((v) => v.temp).map((v) => ({ id: v.id, x: +v.x.toFixed(2), y: +v.y.toFixed(2) })),
@@ -6198,5 +6519,5 @@ const debugState = () => ({
   emo: { mode: EMO.mode, ready: Boolean(EMO.mod), playing: EMO.mod ? EMO.mod.kind() : null, queue: EMO.queue.map((q) => q.kind), log: EMO.log.slice() }
 });
 // focus — открыть карточку машины по номеру (для тестов и ссылок из портала)
-window.STAFF_GAME = { mount, debugState, debugEmo: (kind, data) => emo(kind, { key: `dbg${++EMO.dbg}`, ...(data || {}) }), debugEmoStill: (kind, data, k) => (EMO.mod ? EMO.mod.still(kind, { key: 'still', ...(data || {}) }, emoWhere(data || {}), k) : false), debugCity: (open) => (open ? enterCity() : exitCity()), debugServerPoint: () => { const h = SRV.hit; return h ? scr([(h[0] + h[2]) / 2, (h[1] + h[3]) / 2]) : null; }, debugSrv: (what, kind) => { const a = srvAdmin(); if (!a) return false; if (what === 'rack') a.srvNext = 0; else { a.pauseNext = 0; a.pauseKind = kind || 'smoke'; } return true; }, focus: (plate) => focusVehicle(plate), debugView: (x, y, z, clean) => { S.zoom = clamp(z || S.zoom, 1, 4); S.noLabels = Boolean(clean); centerOn(x, y); }, debugTile: (x, y) => tAt(x, y), debugSprite: (body, color, dir, sgn, r) => vehSprite(body, color, dir, sgn, r).toDataURL() };
+window.STAFF_GAME = { mount, debugState, debugEmo: (kind, data) => emo(kind, { key: `dbg${++EMO.dbg}`, ...(data || {}) }), debugEmoStill: (kind, data, k) => (EMO.mod ? EMO.mod.still(kind, { key: 'still', ...(data || {}) }, emoWhere(data || {}), k) : false), debugCity: (open) => (open ? enterCity() : exitCity()), debugServerPoint: () => { const h = SRV.hit; return h ? scr([(h[0] + h[2]) / 2, (h[1] + h[3]) / 2]) : null; }, debugRobotPoint: (id) => { const r = ROBOTS.get(id), h = r && r.hit; return h ? scr([(h[0] + h[2]) / 2, (h[1] + h[3]) / 2]) : null; }, debugSrv: (what, kind) => { const a = srvAdmin(); if (!a) return false; if (what === 'rack') a.srvNext = 0; else { a.pauseNext = 0; a.pauseKind = kind || 'smoke'; } return true; }, focus: (plate) => focusVehicle(plate), debugView: (x, y, z, clean) => { S.zoom = clamp(z || S.zoom, 1, 4); S.noLabels = Boolean(clean); centerOn(x, y); }, debugTile: (x, y) => tAt(x, y), debugSprite: (body, color, dir, sgn, r) => vehSprite(body, color, dir, sgn, r).toDataURL() };
 })();

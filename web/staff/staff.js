@@ -1415,6 +1415,9 @@
     avatars: () => api('/avatars'),
     saveAvatar: (id, avatar) => api('/avatar', { body: { id, avatar } }),
     takeRequest: async (id) => { await api('/requests/take', { body: { id } }); loadData(); },
+    // Робот в «Игре»: его карточка во вкладке «Персонал» и разговор с ИИ-агентом в «Совете» (владелец и админ)
+    openTeamMember: (key) => { team.openMember(key); setTab('team', { viaGame: true }); },
+    askCouncil: (dept) => { team.askCouncil(dept); setTab('team', { viaGame: true }); },
     // Заявки «🔧 Сервис»: карточка — окном поверх игры; «✋ Принял» — прямо из мини-CRM механика
     openServiceJob: (id) => service.openCard(Number(id)),
     serviceStage: async (id, stage) => { await api('/service/stage', { body: { id, stage } }); service.load(); },
@@ -1435,7 +1438,7 @@
    * быстро, после входа в портал, когда страница свободна, браузер заранее скачивает игру и 3D-графику
    * (кроме режима экономии трафика и выбранной 2D-графики). Сама игра при этом не запускается.
    */
-  const GAME_FILES = { game: 'game.js?v=51', g3d: 'game3d.js?v=10', three: 'vendor/three.module.min.js' };
+  const GAME_FILES = { game: 'game.js?v=52', g3d: 'game3d.js?v=11', three: 'vendor/three.module.min.js' };
   window.STAFF_GAME_FILES = GAME_FILES;
   let gamePreloaded = false;
   function preloadGame() {

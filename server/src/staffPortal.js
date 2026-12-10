@@ -73,6 +73,7 @@ import { notePulse, parsePulse } from './presence.js';
 import { markPulse } from './staffActivity.js';
 import { fromOffice, officeNetRoute, isWorkTime } from './officeNet.js';
 import { gameDesk, gameLayoutSave, gameLayoutRole } from './gameDesk.js';
+import { gameRobotRoute } from './gameRobots.js';
 import { financeAiLog, financeAiIgnore, financeAiRetry } from './groupFinance.js';
 import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored as finIgnore, finMessages, parsing as finParsing, moneyJournal, latestVault, reportDaysBetween } from './finbot.js';
 import { canCheck, checksBetween, checkedDaysOf, getCheck, setCheck, nextMonth, CheckError } from './finChecks.js';
@@ -1559,6 +1560,7 @@ const ROUTES = {
   'GET /api/staff/game/state': signedIn(gameState),
   'GET /api/staff/game/log': signedIn(gameLog),
   'GET /api/staff/game/desk': signedIn(gameDesk),
+  'GET /api/staff/game/robot': signedIn(gameRobotRoute),
   'POST /api/staff/game/layout': signedIn(gameLayoutSave),
   'POST /api/staff/game/layout/role': signedIn(gameLayoutRole),
   'POST /api/staff/game/break': signedIn(gameBreak),

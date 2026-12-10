@@ -2531,6 +2531,12 @@ body.in-game .dock-btn, body.in-scheme .dock-btn { width: 52px; justify-content:
 .gm-tt td:first-child i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; vertical-align: 1px; }
 .gm-tt td:nth-child(2) { color: var(--gm-muted); font-size: 11px; white-space: nowrap; }
 .gm-tt td.gm-ust { display: table-cell; font-size: 11px; }
+/* ИИ-сотрудники (роботы) в «Игре»: строка в панели и карточка робота */
+.gm-pill.gm-pause { background: #4a5059; }
+.gm-ust.gm-idle { color: #9aa3ad; }
+.gm-rtt td:first-child { white-space: normal; }
+.gm-rh { margin: 10px 0 4px; font-size: 12.5px; }
+.gm-rlast { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.45; color: var(--gm-muted); }
 .gm-tt td:last-child { text-align: right; white-space: nowrap; }
 @media (max-width: 760px) { .gm-side { left: 54px; right: 8px; width: auto; z-index: 3; } }
 

@@ -652,6 +652,11 @@ export async function staffNow(now = Date.now()) {
 // Рабочее место (gameDesk.js) подключает роль и свои машины инвестора, чтобы не было круговых импортов
 let scopeOf = (staff) => worldScope(staff, null);
 export const setScopeResolver = (fn) => { scopeOf = fn; };
+/** Что видно этому сотруднику в «Игре» (с учётом «смотреть как») — и для карточки робота */
+export const gameScope = (staff, as = null, who = null) => scopeOf(staff, as, who);
+// Роботы (ИИ-сотрудники и скрипт-боты) — из gameRobots.js, по той же причине
+let robotsOf = async () => null;
+export const setRobotsProvider = (fn) => { robotsOf = fn; };
 
 /** GET /api/staff/game/state?since=ISO — мир игры (всем сотрудникам, по правам роли) */
 export async function gameState(staff, req, res, url) {
@@ -665,6 +670,8 @@ export async function gameState(staff, req, res, url) {
   // as, who — «смотреть как» у владельца и админа (тот же выбор, что на рабочем месте)
   const scope = await scopeOf(staff, url.searchParams.get('as'), Number(url.searchParams.get('who')) || null);
   const meId = scope.viewAs ? null : idx.list.find((s) => low(s.email) === low(staff.email))?.id ?? null;
+  let robots = null;
+  try { robots = await robotsOf(staff, scope, sinceMs, now); } catch (err) { console.error('Game robots failed:', err.message); }
   sendJson(res, 200, worldFor({
     now: iso(now),
     cursor: iso(now),
@@ -679,7 +686,8 @@ export async function gameState(staff, req, res, url) {
     finance: gameFinance(finance, now),
     site: siteView(now),
     chats: botChatsActive(now),
-    events: eventsBetween(idx, sinceMs, now, FEED_LIMIT)
+    events: eventsBetween(idx, sinceMs, now, FEED_LIMIT),
+    robots
   }, scope, meId));
 }
 

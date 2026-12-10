@@ -119,7 +119,7 @@ function aiView(def, now) {
   if (def.id === 'observer') {
     const o = observerStatus(now);
     out.locked = true;
-    out.observer = { configured: Boolean(o.configured), connected: o.connected, group: o.groupSubject || null, finGroup: o.financeGroupSubject || null,
+    out.observer = { configured: Boolean(o.configured), connected: o.connected, link: o.link, group: o.groupSubject || null, finGroup: o.financeGroupSubject || null,
       today: o.today?.received ?? 0, lastMessageAt: o.lastMessageAt || null };
     return out;
   }
@@ -146,6 +146,18 @@ function aiView(def, now) {
     return out;
   }
   return Object.assign(out, vacantSettings(def), { depths: HEAD_DEPTHS, month: { usd: 0, requests: 0 }, today: { usd: 0, requests: 0 } });
+}
+
+/**
+ * Для «Игры»: какие ИИ-сотрудники и скрипт-боты есть и в каком они состоянии.
+ * budget — кончился лимит (свой или общий на ИИ): у робота жёлтые глаза
+ */
+export function aiRoster() {
+  return AI_STAFF.map((def) => {
+    const status = aiStatus(def);
+    const code = def.bot && status === 'active' ? aiAllowed(def.bot).code : null;
+    return { id: def.id, kind: def.kind, tier: def.tier || 'script', dept: def.dept, n: def.n || null, status, budget: code === 'ai_bot_budget' || code === 'ai_limit' };
+  });
 }
 
 /** Люди: из «Доступов» и главные админы из настроек сервера (их статус не меняется) */
