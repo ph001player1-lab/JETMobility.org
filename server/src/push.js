@@ -465,5 +465,10 @@ export async function pushHandover(request, { to, from, by, byName, comment }) {
   await Promise.all(tasks);
 }
 
+/** Для сводки «⚠ Новые ошибки отдела» (problemPush.js): почты с подписками, сотрудник по почте, отправка */
+export const pushEmails = () => [...new Set(q.subs.all().map((s) => s.email))];
+export const pushStaff = (email) => staffOf(email);
+export const pushToEmail = (email, make) => sendTo(email, make);
+
 /** Для тестов: кто есть кто (вместо доступов из базы и таблицы) */
 export const _test = { setStaffLookup(fn) { lookup = fn; staffCache.clear(); } };

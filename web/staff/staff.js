@@ -465,6 +465,8 @@
     clearInterval(state.timer);
     clearInterval(state.alertTimer);
     showAttention(0);
+    warn.data = null;
+    showAlerts();
     $('#app').hidden = true;
     $('#login').hidden = false;
     $('#email-form').hidden = step !== 'email';
@@ -609,6 +611,8 @@
     // Открыли из уведомления: /?open=requests или /?open=chat:<ключ>
     const opening = new URLSearchParams(location.search).get('open') || '';
     if (opening === 'requests' && tabs().some((tab) => tab.id === 'requests')) state.tab = 'requests';
+    // Push «⚠ Новые ошибки отдела» — сразу список
+    if (opening === 'alerts') setTimeout(openWarn, 0);
     // Старая вкладка «Диалоги» — теперь «Без заявки» внутри «💬 Переписок»
     if (state.tab === 'dialogs') { state.tab = 'bots'; bots.show('dialogs'); }
     if (!tabs().some((tab) => tab.id === state.tab)) state.tab = tabs()[0]?.id || 'overview';
@@ -645,11 +649,12 @@
     renderOpButton();
     refreshOpBadge();
     loadAttention();
+    loadAlerts();
     preloadGame();
     renderPushBar();
     keepPush();
     clearInterval(state.alertTimer);
-    state.alertTimer = setInterval(() => { loadServerAlert(); loadTicketsBadge(); refreshOpBadge(); loadAttention(); pulse.tick(); }, 30 * 1000);
+    state.alertTimer = setInterval(() => { loadServerAlert(); loadTicketsBadge(); refreshOpBadge(); loadAttention(); loadAlerts(); pulse.tick(); }, 30 * 1000);
   }
 
   async function loadData() {
@@ -680,8 +685,9 @@
       state.offline = false;
       showDataError(fleet.error ? t('app.syncProblem', { error: fleet.error }) : '');
       render({ background: true });
-      // Заявки поменялись (взяли, вернули, передали…) — число на вкладке браузера и 🔔 тоже, сразу
+      // Заявки поменялись (взяли, вернули, передали…) — число на вкладке браузера и 🔔 тоже, сразу; ⚠ — тоже
       loadAttention();
+      loadAlerts();
       if (state.tab === 'service' || isMechanic()) service.load();
     } catch (err) {
       if (err.status === 401) return showLogin('email', err.code === 'no_access' ? ERRORS.no_access : '');
@@ -811,6 +817,7 @@
         ${tab.id === 'service' && service.newCount() ? `<span class="count">${service.newCount()}</span>` : ''}
         ${tab.id === 'server' ? serverDot() : ''}
         ${tab.id === 'tickets' ? ticketsCount() : ''}
+        ${tabAlert(tab.id)}
       </button>`;
     const html = list.map(button).join('');
     const top = document.querySelector('.tabs--top');
@@ -833,8 +840,10 @@
       const inRest = rest.some((tab) => tab.id === state.tab);
       const more = t('tab.more');
       // «Сервер» спрятан в «Ещё» — значок тревоги и на кнопке «Ещё»
+      const hiddenErrors = rest.reduce((n, tab) => n + alertsByTab(tab.id), 0);
       const moreDot = (rest.some((tab) => tab.id === 'server') ? serverDot() : '')
-        + (rest.some((tab) => tab.id === 'tickets') ? ticketsCount() : '');
+        + (rest.some((tab) => tab.id === 'tickets') ? ticketsCount() : '')
+        + (hiddenErrors ? `<span class="count count--warn" title="${esc(t('al.tabErrors', { n: hiddenErrors }))}">⚠${hiddenErrors}</span>` : '');
       bottom.innerHTML = `${main.map(button).join('')}
         <button type="button" data-more aria-label="${esc(more)}" title="${esc(more)}" aria-expanded="${state.moreOpen}" ${inRest ? 'aria-current="page"' : ''}>${ICONS.more}<span class="tab__label">${esc(more)}</span>${moreDot}</button>
         ${state.moreOpen ? `<div class="tabs-more" role="menu">${rest.map(button).join('')}${extras.join('')}</div>` : ''}`;
@@ -931,6 +940,89 @@
   // icon — что сейчас нарисовано на значке вкладки (0 — обычный значок); synced — значок
   // уже сверен с сервером после входа или возвращения на вкладку
   const attn = { total: 0, want: 0, icon: 0, synced: false, nonce: 0, icons: null, img: null, push: { busy: false, note: '', code: '', run: 0 } };
+
+  /* ------------------------------------------------ ⚠ Ошибки моего отдела */
+
+  // Ошибки отделов сотрудника (менеджер — продажи, механик — сервис, владелец и админ — все): красное число
+  // на ⚠ в шапке (только ошибки ●, без предупреждений), числа на вкладках, где их исправляют; по нажатию — список.
+  // Число на вкладке браузера — только для 🔔 (ошибки висят долго, число бы не гасло)
+  const warn = { open: false, data: null };
+  async function loadAlerts() {
+    if (!state.user) return;
+    try {
+      warn.data = await api(`/alerts?lang=${lang}`);
+      showAlerts();
+      if (warn.open) renderWarn();
+    } catch { /* нет связи — оставляем как было */ }
+  }
+  const alertsByTab = (id) => (warn.data?.byTab || {})[id] || 0;
+  function showAlerts() {
+    const btn = document.getElementById('warn');
+    const n = warn.data?.errors || 0;
+    if (btn) {
+      btn.hidden = !n;
+      document.getElementById('warn-n').textContent = n ? (n > 99 ? '99+' : String(n)) : '';
+    }
+    const sig = JSON.stringify(warn.data?.byTab || {});
+    if (sig !== warn.sig) { warn.sig = sig; if (state.user) renderTabs(); }
+    // ⚠ в строках «Парка»: изменился список машин с ошибками — перерисовать раздел (несохранённый ввод не трогаем)
+    const cars = JSON.stringify(Object.entries(fleetAlerts()).sort());
+    if (cars !== warn.cars) { warn.cars = cars; if (state.user && state.tab === 'fleet') render({ background: true }); }
+  }
+  /** Ошибки моих отделов по технике: госномер → сколько (как в ⚠ в шапке) */
+  function fleetAlerts() {
+    const out = {};
+    for (const p of warn.data?.problems || []) {
+      if (p.level === 'error' && p.target?.tab === 'fleet' && p.target.q) out[p.target.q] = (out[p.target.q] || 0) + 1;
+    }
+    return out;
+  }
+  /** Число ошибок на вкладке (⚠3) — там, где их исправляют */
+  function tabAlert(id) {
+    const n = alertsByTab(id);
+    if (!n) return '';
+    const label = t('al.tabErrors', { n });
+    return `<span class="count count--warn" title="${esc(label)}" aria-label="${esc(label)}">⚠${n}</span>`;
+  }
+  function warnDialog() {
+    let dlg = document.getElementById('warn-dialog');
+    if (!dlg) {
+      dlg = document.createElement('dialog');
+      dlg.id = 'warn-dialog';
+      dlg.className = 'sheet bell-sheet';
+      dlg.addEventListener('close', () => { warn.open = false; });
+      dlg.addEventListener('click', (event) => {
+        if (event.target.closest('[data-warn-close]')) return dlg.close();
+        const go = event.target.closest('[data-problem]');
+        if (go) { dlg.close(); goProblem(go.dataset.problem, go.dataset.q || ''); }
+      });
+      document.body.appendChild(dlg);
+    }
+    return dlg;
+  }
+  function openWarn() {
+    const dlg = warnDialog();
+    warn.open = true;
+    renderWarn();
+    if (!dlg.open) dlg.showModal();
+    loadAlerts();
+  }
+  function renderWarn() {
+    const dlg = warnDialog();
+    const list = warn.data?.problems || [];
+    const errors = list.filter((p) => p.level === 'error');
+    const warnings = list.filter((p) => p.level !== 'error');
+    const group = (items) => CATEGORIES.map((c) => [c, items.filter((p) => p.category === c)]).filter(([, l]) => l.length)
+      .map(([c, l]) => `<div class="pcat"><h3 class="pcat__title">${CATEGORY_ICON[c]} ${esc(t(`cat.${c}`))} · ${l.length}</h3>
+        <p class="pcat__who muted jr-small">${esc(t(`cat.who.${c}`))}</p>${l.map(problemItem).join('')}</div>`).join('');
+    dlg.innerHTML = `<div class="sheet__body">
+        <div class="sheet__head"><h2>⚠ ${esc(t('al.title'))}</h2><button type="button" class="icon-btn icon-btn--plain" data-warn-close aria-label="${esc(t('vh.close'))}">×</button></div>
+        <p class="muted jr-small">${esc(t('al.lead', { depts: (warn.data?.depts || []).map((c) => t(`catShort.${c}`)).join(', ') }))}</p>
+        ${errors.length ? group(errors) : `<p class="ok-line">${esc(t('al.none'))}</p>`}
+        ${warnings.length ? `<details class="al-warn"><summary>▲ ${esc(t('al.warnings', { n: warnings.length }))}</summary>${group(warnings)}</details>` : ''}
+        <p class="muted jr-small">${esc(t('al.tip'))}</p>
+      </div>`;
+  }
 
   async function loadAttention() {
     if (!state.user) return;
@@ -1239,6 +1331,7 @@
     let target = '';
     try { target = new URL(url, location.origin).searchParams.get('open') || ''; } catch { return; }
     if (target === 'requests' && tabs().some((x) => x.id === 'requests')) setTab('requests');
+    else if (target === 'alerts') openWarn();
     else if (target.startsWith('chat:')) bots.openChat({ key: target.slice(5) });
   }
 
@@ -2323,7 +2416,7 @@
   /* -------------------------------------------------------------- Overview */
 
   // Категории проблем — у каждой свой ответственный; порядок — порядок в списке
-  const CATEGORIES = ['sales', 'it', 'marketing', 'service'];
+  const CATEGORIES = ['sales', 'service', 'marketing', 'it'];
   const CATEGORY_ICON = { sales: '💼', it: '🖥', marketing: '🌐', service: '🔧' };
   const PER_CATEGORY = 3;
 
@@ -2334,6 +2427,32 @@
     }
     if (state.dashboardFailed) return [{ category: 'it', level: 'warning', title: t('it.dashFailed'), detail: t('it.dashFailedDetail') }];
     return [];
+  }
+
+  /** Строка проблемы: ● ошибка / ▲ предупреждение; по нажатию — туда, где её исправляют */
+  function problemItem(p) {
+    const level = p.level === 'error'
+      ? `<span class="problem__level problem__level--error">● ${esc(t('ov.error'))}</span>`
+      : `<span class="problem__level problem__level--warning">▲ ${esc(t('ov.warning'))}</span>`;
+    const body = `${level}<span class="problem__main"><span class="problem__title">${esc(p.title)}</span><span class="problem__detail">${esc(p.detail || '')}</span></span>`;
+    return p.target && tabs().some((x) => x.id === p.target.tab)
+      ? `<button type="button" class="problem" data-problem="${esc(p.target.tab)}" data-q="${esc(p.target.q || '')}">${body}<span class="problem__go" aria-hidden="true">›</span></button>`
+      : `<div class="problem">${body}</div>`;
+  }
+
+  /** Перейти к проблеме: машина в «Парке», заявки, модель в «Прайсе», «Журнал» */
+  function goProblem(tab, q) {
+    if (tab === 'journal') {
+      setTab('journal');
+      return journal.show({ plate: q || '' });
+    }
+    if (tab === 'price') {
+      price.show({ q: q || '' });
+      return setTab('price');
+    }
+    state.filters = { q: q || '', type: 'all', status: 'all' };
+    if (tab === 'requests') state.reqFilter = 'new';
+    return setTab(tab);
   }
 
   /**
@@ -2350,20 +2469,13 @@
     const filter = state.problemCat;
     const chips = [['all', problems.length], ...byCategory.map(([c, list]) => [c, list.length])].map(([id, n]) => `
       <button type="button" class="pchip" data-pcat="${id}" aria-pressed="${filter === id}"${n || id === 'all' ? '' : ' disabled'}>${id === 'all' ? '' : `${CATEGORY_ICON[id]} `}${esc(id === 'all' ? t('ov.allCats') : t(`catShort.${id}`))} <b>${n}</b></button>`).join('');
-    const item = (p) => {
-      const level = p.level === 'error'
-        ? `<span class="problem__level problem__level--error">● ${esc(t('ov.error'))}</span>`
-        : `<span class="problem__level problem__level--warning">▲ ${esc(t('ov.warning'))}</span>`;
-      const body = `${level}<span class="problem__main"><span class="problem__title">${esc(p.title)}</span><span class="problem__detail">${esc(p.detail || '')}</span></span>`;
-      return p.target
-        ? `<button type="button" class="problem" data-problem="${esc(p.target.tab)}" data-q="${esc(p.target.q || '')}">${body}<span class="problem__go" aria-hidden="true">›</span></button>`
-        : `<div class="problem">${body}</div>`;
-    };
+    const item = problemItem;
     const sections = byCategory.filter(([c, list]) => list.length && (filter === 'all' || filter === c)).map(([c, list]) => {
       const open = filter === c || state.openCats.has(c);
       return `
         <div class="pcat" data-category="${c}">
           <h3 class="pcat__title">${CATEGORY_ICON[c]} ${esc(t(`cat.${c}`))} · ${list.length}</h3>
+          <p class="pcat__who muted jr-small">${esc(t(`cat.who.${c}`))}</p>
           ${(open ? list : list.slice(0, PER_CATEGORY)).map(item).join('')}
           ${list.length > PER_CATEGORY && filter !== c ? `<button type="button" class="link pcat__more" data-pmore="${c}">${esc(open ? t('ov.showLess') : t('ov.showAll', { n: list.length }))}</button>` : ''}
         </div>`;
@@ -2588,6 +2700,8 @@
     shortDate: (iso) => shortDate(iso),
     today: bkkToday,
     fleet: () => state.fleet,
+    // ⚠ в строке техники — ошибки моих отделов по этой машине
+    alertsFor: (plate) => fleetAlerts()[plate] || 0,
     catalogModels: () => Object.keys(state.fleet?.prices || {}),
     statusName: (status) => STATUS[status] || status,
     canSetStatus: () => Boolean(state.fleet?.canSetStatus),
@@ -2667,7 +2781,7 @@
         <div class="car__head">
           <div class="row__main">
             <div class="car__title">${esc(carName(car))}</div>
-            <div><span class="car__plate">${esc(car.plate)}</span><span class="muted" style="font-size:13px">${esc(TYPE_ONE[car.type] || '')}</span></div>
+            <div>${vehicles.rowAlert(car)}<span class="car__plate">${esc(car.plate)}</span><span class="muted" style="font-size:13px">${esc(TYPE_ONE[car.type] || '')}</span></div>
           </div>
           <span class="pill pill--${car.status}"><span class="dot dot--${car.status}"></span>${esc(vehicles.statusText(car))}</span>
         </div>
@@ -3998,19 +4112,7 @@
       const tab = event.target.closest('[data-tab]');
       if (tab) return setTab(tab.dataset.tab);
       const problem = event.target.closest('[data-problem]');
-      if (problem) {
-        if (problem.dataset.problem === 'journal') {
-          setTab('journal');
-          return journal.show({ plate: problem.dataset.q || '' });
-        }
-        if (problem.dataset.problem === 'price') {
-          price.show({ q: problem.dataset.q || '' });
-          return setTab('price');
-        }
-        state.filters = { q: problem.dataset.q || '', type: 'all', status: 'all' };
-        if (problem.dataset.problem === 'requests') state.reqFilter = 'new';
-        return setTab(problem.dataset.problem);
-      }
+      if (problem) return goProblem(problem.dataset.problem, problem.dataset.q || '');
       const pcat = event.target.closest('[data-pcat]');
       if (pcat) {
         state.problemCat = pcat.dataset.pcat;
@@ -4237,6 +4339,7 @@
     });
 
     $('#bell').addEventListener('click', openBell);
+    $('#warn').addEventListener('click', openWarn);
     $('#refresh').addEventListener('click', () => {
       loadData();
       if (state.tab === 'site') loadModels();

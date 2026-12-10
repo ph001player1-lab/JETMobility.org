@@ -3324,6 +3324,16 @@ body.gm-incity .as-dockbar { display: none; }
 
 /* 🔔 Ждут ответа: кнопка в шапке и список */
 .bell { position: relative; font-size: 18px; }
+/* ⚠ Ошибки моего отдела: рядом с 🔔, число — только ошибки (●) */
+.warn-btn { color: #f5a524; }
+.warn__n { background: #c2410c; }
+.al-warn { margin: 4px 0 8px; }
+.al-warn > summary { cursor: pointer; color: var(--muted); font-weight: 600; padding: 6px 0; }
+.pcat__who { margin: -2px 0 6px; padding: 0 14px; }
+.tabs .count--warn { left: auto; right: calc(50% + 6px); background: #c2410c; font-weight: 700; }
+.tabs--top .count--warn { right: auto; }
+.vh-alert { display: inline-block; margin-right: 4px; padding: 0 5px; border-radius: 8px; background: #c2410c; color: #fff; font-size: 11px; font-weight: 700; line-height: 17px; vertical-align: 1px; }
+.vh-plate-m:empty { display: none !important; }
 .bell__n { position: absolute; top: 2px; right: 0; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: #e5484d; color: #fff;
   font-size: 11px; font-weight: 700; line-height: 17px; text-align: center; }
 .bell-sheet .sheet__body { max-width: 520px; }

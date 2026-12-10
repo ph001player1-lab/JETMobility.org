@@ -20,7 +20,7 @@
 
 import * as db from './db.js';
 import { HttpError, sendJson } from './http.js';
-import { can, roleOf, canFixDeals } from './roles.js';
+import { can, roleOf, canFixDeals, canServiceFix } from './roles.js';
 import { ADMIN_ROLE } from './access.js';
 import { gameAllowed, gameRole, moneyNow, walletOf, worldScope, setScopeResolver } from './game.js';
 import { getPortalSnapshot } from './fleet.js';
@@ -29,7 +29,7 @@ import { isSold } from './sold.js';
 import { dealContext, dealOf, isMine } from './requestDeals.js';
 import { tasksFor } from './internalRequests.js';
 import { jobsCrm, syncJobsSoon, canSeeJobs } from './serviceJobs.js';
-import { collectProblems, workingMinutes, checkWaiting } from './dashboard.js';
+import { problemsCached, workingMinutes, checkWaiting, isServiceCheck } from './dashboard.js';
 import { moneyJournal } from './finbot.js';
 import { marketingReport, allSources } from './marketing.js';
 import { agentCabinetData } from './agent.js';
@@ -126,7 +126,7 @@ const fleetNow = () => cached('fleet', 15000, async () => {
   return (snap?.cars || []).filter((c) => !isSold(c.plate));
 });
 
-const problemsNow = (lang, now) => cached(`problems:${lang}`, 60000, () => collectProblems(now, lang));
+const problemsNow = (lang, now) => problemsCached(lang, now);
 
 
 const carBase = (c) => ({ plate: c.plate || '', model: c.model || c.wsModel || '', type: typeOf(c.type) });
@@ -410,7 +410,8 @@ async function managerDesk(staff, ctx) {
       ...taskItems(staff, now),
       ...cars.filter((c) => c.overdue).slice(0, 2).map((c) => ({ kind: 'error', level: 'error', code: 'overdue', ...carBase(c) })),
       ...checkItems(cars, now, { can: canFixDeals(staff), clients: withClients }),
-      ...errorItems(problems),
+      // Ошибки отдела продаж (сервис, сайт и IT разбирают другие — решение владельца)
+      ...errorItems(problems.filter((p) => p.category === 'sales')),
       ...soonItems(plan, now)
     ],
     panel: {
@@ -470,6 +471,8 @@ async function financeDesk(staff, ctx) {
 
 async function serviceDesk(staff, ctx) {
   const { now, cars } = ctx;
+  // Ошибки отдела «Сервис»: налог и страховка, проверки статуса со словом «сервис» (их решает и механик)
+  const problems = await safe('problems', () => problemsNow(ctx.lang, now), []);
   const repairs = cars.filter((c) => c.status === 'service' || c.needsRepair).map((c) => {
     const seg = (c.segments || []).find((s) => s.kind === 'service' && Date.parse(s.from) <= now);
     return { ...carBase(c), status: c.status, needs: Boolean(c.needsRepair) && c.status !== 'service', since: seg ? seg.from : null };
@@ -488,6 +491,8 @@ async function serviceDesk(staff, ctx) {
   return {
     inbox: [
       ...repairs.filter((r) => r.needs).slice(0, 3).map((r) => ({ kind: 'repair', ...r })),
+      ...checkItems(cars.filter(isServiceCheck), now, { can: canFixDeals(staff) || canServiceFix(staff) }),
+      ...errorItems(problems.filter((p) => p.category === 'service')),
       ...taskItems(staff, now),
       ...soonItems(plan.filter((x) => x.kind === 'return'), now),
       ...maintenance.filter((m) => m.kmLeft !== null && m.kmLeft <= 0).slice(0, 2).map((m) => ({ kind: 'error', level: 'warning', code: 'service_due', ...m }))

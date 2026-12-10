@@ -44,7 +44,7 @@ import { HttpError, sendJson, readJson, readBody, parseCookies, clientIp, rateLi
 import { findStaff, normalizeEmail, isValidEmail, adminList, isAdminEmail } from './staffUsers.js';
 import { mailEnabled, sendMail } from './mail.js';
 import { getWsSnapshot, wsSyncStatus } from './ws/sync.js';
-import { getFleet, sheetsEnabled, plateKey, invalidateFleet, getPortalSnapshot, calendarSnapshot } from './fleet.js';
+import { getFleet, sheetsEnabled, plateKey, invalidateFleet as invalidateFleetCache, getPortalSnapshot, calendarSnapshot } from './fleet.js';
 import { tariffOn, quoteDetail, TIER_LABELS } from './pricing.js';
 import { addDaysIso } from './util.js';
 import { priceActive, priceView, listSeasons, applyChanges, revertChange, PriceError } from './price.js';
@@ -52,8 +52,11 @@ import { runImport, ImportError } from './priceImport.js';
 import { todayIso } from './dates.js';
 import { canEdit, listModels, saveDescription, uploadPhoto, uploadThumb, saveGallery } from './staffCatalog.js';
 import { resetCatalog } from './publicApi.js';
-import { collectProblems, bookingOutlook, requestStats, LIMITS, checkWaiting } from './dashboard.js';
-import { roleOf, roleNameOf, permissionsOf, can, canAny, canFixDeals } from './roles.js';
+import { bookingOutlook, requestStats, LIMITS, checkWaiting, isServiceCheck, deptsOf, problemsCached, resetProblemsCache } from './dashboard.js';
+
+// Парк поменяли — и список ошибок (⚠, «Обзор») посчитать заново, не ждать минуту
+const invalidateFleet = () => { invalidateFleetCache(); resetProblemsCache(); };
+import { roleOf, roleNameOf, permissionsOf, can, canAny, canFixDeals, canServiceFix } from './roles.js';
 import { accessOverview, saveRole, deleteRole, saveStaff, deleteStaff, importStaffList, AccessError, staffEmailsWithRole } from './access.js';
 import { financeReport, saveLoans } from './finance.js';
 import { soldList, markSold, unmarkSold, markSoldList, isSold, SoldError } from './sold.js';
@@ -459,6 +462,8 @@ async function fleet(req, res) {
     segments: (car.segments || []).map((x) => (x.client ? { ...x, client: hidePhone(x.client) } : x)),
     media: media.get(car.vehicleId) || 0,
     renter: renters[i] ? { ...renters[i], phone: contacts ? renters[i].phone : null } : null,
+    // Проверка, где одна из сторон «сервис», — её решает и механик
+    serviceCheck: isServiceCheck(car),
     problems: fleetView ? vehicleIssues(car, { vehicle: vehicleById.get(car.vehicleId), entry: catalog.get(car.model), tariff: prices.tariffs?.[car.id], wsOn, today, intervals }) : []
   }));
   sendJson(res, 200, {
@@ -477,8 +482,10 @@ async function fleet(req, res) {
     canEditFleet: editFleet,
     // Менять статус вручную (позже — и менеджерам: бронь, приём машины)
     canSetStatus: editFleet,
-    // Проверять расхождения портала и WS и править даты и клиента сделки — владелец, админ, менеджеры
+    // Проверять расхождения портала и WS и править даты и клиента сделки — владелец, админ, менеджеры;
+    // механик — только проверки, где одна из сторон «сервис»
     canCheck: canFixDeals(staff),
+    canCheckService: !canFixDeals(staff) && canServiceFix(staff),
     // Налог/ОСАГО: «Продлено» (владелец, админ, менеджеры), загрузка из Excel; записи ТО (и сервис)
     care: {
       renew: canRenewDocs(staff), import: editFleet, service: canServiceBook(staff), deleteAll: editFleet, me: staff.email,
@@ -556,13 +563,17 @@ async function settingsAiCheck(staff, req, res) {
   sendJson(res, 200, { items: await checkAiSchemas(staff) });
 }
 
-/** POST /api/staff/fleet/check { vehicleId, choice: portal|ws, note? } — проверка расхождения (владелец, админ, менеджер) */
+/**
+ * POST /api/staff/fleet/check { vehicleId, choice: portal|ws, note? } — проверка расхождения (владелец, админ,
+ * менеджер; механик — если одна из сторон «сервис»)
+ */
 async function fleetCheckRoute(staff, req, res) {
-  if (!canFixDeals(staff)) throw new HttpError(403, 'read_only');
+  if (!canFixDeals(staff) && !canServiceFix(staff)) throw new HttpError(403, 'read_only');
   const body = await readJson(req);
   const car = (await getPortalSnapshot())?.cars.find((c) => c.vehicleId === Number(body.vehicleId));
   if (!car) throw new HttpError(404, 'not_found');
   if (!car.needsCheck) throw new HttpError(409, 'nothing_to_check');
+  if (!canFixDeals(staff) && !isServiceCheck(car)) throw new HttpError(403, 'read_only');
   let status;
   try {
     status = addCheck(car, body.choice, staff, body.note);
@@ -1005,8 +1016,21 @@ async function requestDelete(staff, req, res) {
 
 async function dashboard(req, res, url) {
   needAny(await requireStaff(req), ['overview.view']);
-  const problems = await collectProblems(Date.now(), url.searchParams.get('lang') || 'en');
+  const problems = await problemsCached(url.searchParams.get('lang') || 'en');
   sendJson(res, 200, { problems, outlook: bookingOutlook(), requests: requestStats(), limits: LIMITS });
+}
+
+/**
+ * GET /api/staff/alerts?lang= — ⚠ в шапке: ошибки и предупреждения отделов этого сотрудника (менеджер — продажи,
+ * механик — сервис, владелец и админ — все) и число ошибок по вкладкам, где их исправляют
+ */
+async function alertsRoute(staff, req, res, url) {
+  const depts = deptsOf(staff);
+  const all = depts.length ? await problemsCached(url.searchParams.get('lang') || 'en') : [];
+  const problems = all.filter((p) => depts.includes(p.category));
+  const byTab = {};
+  for (const p of problems) if (p.level === 'error' && p.target?.tab) byTab[p.target.tab] = (byTab[p.target.tab] || 0) + 1;
+  sendJson(res, 200, { depts, problems, errors: problems.filter((p) => p.level === 'error').length, byTab });
 }
 
 /* ------------------------------------------------- Проданные машины (админ) */
@@ -1301,7 +1325,8 @@ function careCall(fn) {
 }
 // Записи ТО — «Парк: меняет» и работник сервиса (операция «Сервис»); «Продлено» — и менеджеры
 const canServiceBook = (staff) => can(staff, 'fleet.edit') || can(staff, 'op_service.edit');
-const canRenewDocs = (staff) => can(staff, 'fleet.edit') || canFixDeals(staff);
+// Налог и страховка — отдел «Сервис»: «Продлено» отмечает и механик
+const canRenewDocs = (staff) => can(staff, 'fleet.edit') || canFixDeals(staff) || canServiceFix(staff);
 
 /** GET /api/staff/fleet/service?vehicleId= — сервисная книжка техники */
 async function fleetServiceGet(staff, req, res, url) {
@@ -1675,6 +1700,7 @@ const ROUTES = {
   'GET /api/staff/price/quote': signedIn(priceQuote),
   'POST /api/staff/requests/delete': signedIn(requestDelete),
   'GET /api/staff/dashboard': dashboard,
+  'GET /api/staff/alerts': signedIn(alertsRoute),
   'GET /api/staff/models': signedIn(listModels),
   'POST /api/staff/models/description': signedIn(saveDescription),
   'POST /api/staff/models/photo': signedIn(uploadPhoto),

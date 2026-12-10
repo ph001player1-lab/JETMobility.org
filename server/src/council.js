@@ -109,8 +109,20 @@ function dataFor(win, viewer, now) {
     tasks: () => once('tasks', () => tasksFor(viewer)),
     agents: () => once('agents', () => outsideAgents({ from: win.from, to: win.to }, now)),
     // Сверка аренд — месяц конца периода (аренды без денег, по тарифу)
-    rentRecon: () => once('rentRecon', () => import('./rentRecon.js').then((m) => m.rentRecon(win.toDay.slice(0, 7), now)))
+    rentRecon: () => once('rentRecon', () => import('./rentRecon.js').then((m) => m.rentRecon(win.toDay.slice(0, 7), now))),
+    // Ошибки портала прямо сейчас (как ⚠ в шапке) — по отделу; заголовки — по-английски для ИИ
+    problems: () => once('problems', () => import('./dashboard.js').then((m) => m.problemsCached('en', now)))
   };
+}
+
+/** Ошибки отдела прямо сейчас (●, как ⚠ в шапке у сотрудников отдела): число и первые заголовки */
+async function deptErrors(data, dept) {
+  try {
+    const list = (await data.problems()).filter((p) => p.category === dept && p.level === 'error');
+    return { n: list.length, titles: list.slice(0, 3).map((p) => p.title) };
+  } catch {
+    return { n: 0, titles: [] };
+  }
 }
 
 const n = (k, v, f = 'n', extra = {}) => ({ k, v, f, ...extra });
@@ -150,6 +162,9 @@ const BOARDS = {
     const stale = (await data.deals()).filter(({ d }) => d.stage === 'work' && now - Date.parse(d.stageAt || 0) > STALE_WORK_MS);
     if (stale.length) problems.push(problem('stale', { n: stale.length, ids: stale.slice(0, 5).map(({ r }) => r.id) }));
     if (s.lost >= 3 && s.lost > s.bookings) problems.push(problem('lostMore', { lost: s.lost, bookings: s.bookings, reason: s.lostBy[0]?.[0] || 'other' }));
+    // Ошибки отдела в портале сейчас: бронь не выдана, не вернули в срок, проверка статуса по аренде…
+    const errs = await deptErrors(data, 'sales');
+    if (errs.n) problems.push(problem('deptErrors', { n: errs.n, list: errs.titles }, 'bad'));
     return { nums, problems };
   },
 
@@ -228,6 +243,9 @@ const BOARDS = {
       const dmg = items.filter((x) => x.kind === 'damage').length;
       if (dmg) problems.push(problem('damage', { n: dmg }));
     } catch { /* без Инспектора — только цифры */ }
+    // Ошибки отдела в портале сейчас: налог и страховка истекли, проверки статуса со словом «сервис»
+    const errs = await deptErrors(data, 'service');
+    if (errs.n) problems.push(problem('deptErrors', { n: errs.n, list: errs.titles }, 'bad'));
     return { nums, problems };
   },
 

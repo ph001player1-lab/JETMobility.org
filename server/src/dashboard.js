@@ -36,6 +36,7 @@ import { liveSince, lastLiveAt } from './journal/journal.js';
 import { staffPhones } from './staffUsers.js';
 import { blacklistReports } from './crm.js';
 import { taxAlerts } from './vehicleCare.js';
+import { roleOf, can } from './roles.js';
 
 const HOUR_MS = 3600000;
 const DAY_MS = 24 * HOUR_MS;
@@ -469,6 +470,8 @@ function blacklistProblems(tx, now) {
  */
 function statusProblems(tx, portal, now) {
   const problems = [];
+  // Где одна из сторон — «сервис», разбирается механик (отдел «Сервис»), остальное — продажи
+  const dept = (car) => (isServiceCheck(car) ? 'service' : 'sales');
   const st = (s) => tx.t(`ws.${s}`);
   const srcName = (car) => (car.source?.kind === 'ws' ? tx.t('src.none') : tx.t(`src.${car.source?.kind || 'none'}`));
   for (const car of portal.cars) {
@@ -504,7 +507,7 @@ function statusProblems(tx, portal, now) {
     if (car.needsCheck) {
       if (checkWaiting(car, now)) continue;
       problems.push({
-        group: 'reconcile', level: 'error', target, code: 'needs_check', plate: car.plate,
+        group: 'reconcile', dept: dept(car), level: 'error', target, code: 'needs_check', plate: car.plate,
         title: tx.t('needsCheck.title', { car: carName(car) }),
         detail: car.source?.kind === 'ws'
           ? tx.t('needsCheck.wsOnly', { ws: st(car.wsStatus) })
@@ -512,7 +515,7 @@ function statusProblems(tx, portal, now) {
       });
     } else if (car.wsMismatch) {
       problems.push({
-        group: 'reconcile', level: 'warning', target,
+        group: 'reconcile', dept: [car.status, car.wsStatus].includes('service') ? 'service' : 'sales', level: 'warning', target,
         title: tx.t('wsMismatch.title', { car: carName(car) }),
         detail: tx.t('wsMismatch.detail', { status: st(car.status), ws: st(car.wsStatus) })
       });
@@ -544,11 +547,21 @@ export async function reconcileProblems(tx, now) {
   });
 }
 
-// Вид проверки → категория (кто разбирается). Порядок групп — порядок в списке:
-// долгий ремонт — в самом конце
-const CATEGORY_OF = { requests: 'sales', bookings: 'sales', system: 'it', website: 'marketing', prices: 'marketing', docs: 'service', data: 'service', reconcile: 'service', service: 'service' };
-export const CATEGORIES = ['sales', 'it', 'marketing', 'service'];
-const GROUP_ORDER = ['requests', 'bookings', 'system', 'website', 'prices', 'docs', 'reconcile', 'data', 'service'];
+/**
+ * Проверка статуса, где одна из сторон — «сервис» (ремонт): её разбирает и механик.
+ * Расхождение дат аренды — всегда продажи.
+ */
+export const isServiceCheck = (car) => Boolean(car?.needsCheck) && !car.dateCheck
+  && (car.portalStatus === 'service' || car.wsStatus === 'service');
+
+// Вид проверки → отдел, который отвечает (решение владельца): продажи — заявки, брони, аренды,
+// расхождения с Автопрокатом по аренде и брони; сервис — налог и страховка, долгий ремонт,
+// проверки статуса со словом «сервис»; маркетинг — сайт и цены; IT и карточки парка — админ.
+// Порядок групп — порядок в списке: долгий ремонт — в самом конце
+const CATEGORY_OF = { requests: 'sales', bookings: 'sales', reconcile: 'sales', system: 'it', data: 'it', website: 'marketing', prices: 'marketing', docs: 'service', service: 'service' };
+export const CATEGORIES = ['sales', 'service', 'marketing', 'it'];
+const GROUP_ORDER = ['requests', 'bookings', 'reconcile', 'docs', 'system', 'data', 'website', 'prices', 'service'];
+export const categoryOf = (p) => p.dept || CATEGORY_OF[p.group] || 'it';
 
 /**
  * Все проблемы по категориям: [{ category, group, level, title, detail, target? }],
@@ -573,12 +586,39 @@ export async function collectProblems(now = Date.now(), lang = 'en') {
   ];
   const level = (p) => (p.level === 'error' ? 0 : 1);
   return problems
-    .map((p) => ({ category: CATEGORY_OF[p.group], ...p }))
+    .map(({ dept, ...p }) => ({ category: categoryOf({ dept, ...p }), ...p }))
     .sort((a, b) => CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category)
       || (a.group === 'service') - (b.group === 'service')
       || level(a) - level(b)
       || GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group));
 }
+
+// Список проблем — не старше 30 секунд: его спрашивают ⚠ в шапке у всех, «Обзор», «Игра», «Совет» и push
+// (правки парка из портала сбрасывают его сразу — staffPortal.js)
+const PROBLEMS_TTL_MS = 30 * 1000;
+const problemsCache = new Map();   // язык → { at, promise }
+export function problemsCached(lang = 'en', now = Date.now()) {
+  const hit = problemsCache.get(lang);
+  if (hit && now - hit.at < PROBLEMS_TTL_MS) return hit.promise;
+  const promise = collectProblems(now, lang).catch((err) => { problemsCache.delete(lang); throw err; });
+  problemsCache.set(lang, { at: now, promise });
+  return promise;
+}
+export const resetProblemsCache = () => problemsCache.clear();
+
+/** Отделы сотрудника для ⚠ и push: владелец и админ — все; менеджер — продажи; механик — сервис; маркетинг — кому открыт «Маркетинг: меняет» */
+export function deptsOf(staff) {
+  if (!staff) return [];
+  if (['admin', 'owner'].includes(roleOf(staff)) || can(staff, 'access.admin')) return [...CATEGORIES];
+  const out = [];
+  if (can(staff, 'requests.view')) out.push('sales');
+  if (can(staff, 'service.edit') || can(staff, 'op_service.edit')) out.push('service');
+  if (can(staff, 'marketing.edit')) out.push('marketing');
+  return out;
+}
+
+/** Ключ проблемы, чтобы узнать её снова (push «новая ошибка»): вид + куда ведёт + заголовок (en) */
+export const problemKey = (p) => [p.group, p.code || '', p.target?.tab || '', p.target?.q || '', p.title].join('|');
 
 /* ----------------------------------------------------------------- Заявки */
 

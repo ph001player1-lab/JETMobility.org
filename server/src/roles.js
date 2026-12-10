@@ -58,3 +58,9 @@ export const canAny = (staff, perms) => {
  * («Парк: меняет») и менеджеры («＋ Операция: аренда» — кто оформляет брони и выдачи)
  */
 export const canFixDeals = (staff) => canAny(staff, ['fleet.edit', 'op_rent.edit']);
+
+/**
+ * Механик (сервис: «меняет» или «＋ Операция: сервис»): решает проверки статуса, где одна из сторон —
+ * «сервис» (isServiceCheck в dashboard.js), и отмечает «Продлено» у налога и страховки (отдел «Сервис»)
+ */
+export const canServiceFix = (staff) => canAny(staff, ['service.edit', 'op_service.edit']);

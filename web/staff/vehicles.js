@@ -53,6 +53,8 @@
     const fleet = () => ctx.fleet() || {};
     const canEdit = () => Boolean(fleet().canEditFleet);
     const canCheck = () => Boolean(fleet().canCheck);
+    // Проверка статуса этой техники: владелец, админ, менеджеры — любая; механик — где одна из сторон «сервис»
+    const canCheckCar = (car) => canCheck() || Boolean(fleet().canCheckService && car?.serviceCheck);
     const keyOf = (plate) => String(plate || '').replace(/\D/g, '');
     const vehicles = () => fleet().vehicles || [];
     const byId = (id) => vehicles().find((v) => v.id === Number(id));
@@ -496,7 +498,7 @@
 
     /** Под статусом: источник; кнопка «Проверить», если портал и WS расходятся */
     function wsLine(car) {
-      const check = car.needsCheck && canCheck()
+      const check = car.needsCheck && canCheckCar(car)
         ? ` <button type="button" class="btn btn--small vh-check-btn" data-vh-check="${car.vehicleId}">🔍 ${esc(t('ck.btn'))}</button>` : '';
       return `<div class="vh-src${car.needsCheck ? ' vh-src--check' : ''}">${esc(t('src.line', { src: sourceText(car) }))}${check}${extendBtn(car)}</div>`;
     }
@@ -664,16 +666,24 @@
       return ctx.statusName(car.status);
     }
 
+    /** Красный ⚠ в строке техники: есть ошибка (● — как в ⚠ в шапке); число — сколько */
+    function rowAlert(car) {
+      const n = ctx.alertsFor ? ctx.alertsFor(car.plate) : 0;
+      if (!n) return '';
+      const label = t('al.rowErrors', { n });
+      return `<span class="vh-alert" role="img" title="${esc(label)}" aria-label="${esc(label)}">⚠${n > 1 ? n : ''}</span>`;
+    }
+
     function renderTable(cars) {
       const tariff = (car) => fleet().tariffs?.[car.id]?.tiers?.find(Boolean);
       const rows = cars.map((car) => {
         const v = car.vehicleId ? byId(car.vehicleId) : null;
         const service = v ? [v.nextServiceDate && dm(v.nextServiceDate), v.nextServiceKm && `${num(v.nextServiceKm)} ${t('vh.km')}`].filter(Boolean).join(' · ') : '';
         return `<tr class="vh-tr${(car.problems || []).some((p) => p.level === 'error') ? ' vh-tr--error' : (car.problems || []).length ? ' vh-tr--warn' : ''}">
-          <td class="vh-col-p"><b class="car__plate">${esc(car.plate || '—')}</b>${car.parking ? `<div class="jr-small" title="${esc(t('pk.line', { name: car.parking.name }))}">🅿 ${esc(car.parking.name)}</div>` : ''}</td>
-          <td><b>${esc(car.model || car.wsModel || '—')}</b><div class="muted jr-small"><span class="car__plate vh-plate-m">${esc(car.plate || '—')}</span>${TYPE_ICON[car.type] || ''} ${esc(v ? `${v.brand} ${v.model}`.trim() : car.wsModel || '')}</div></td>
+          <td class="vh-col-p">${rowAlert(car)}<b class="car__plate">${esc(car.plate || '—')}</b>${car.parking ? `<div class="jr-small" title="${esc(t('pk.line', { name: car.parking.name }))}">🅿 ${esc(car.parking.name)}</div>` : ''}</td>
+          <td><b>${esc(car.model || car.wsModel || '—')}</b><div class="muted jr-small"><span class="vh-plate-m">${rowAlert(car)}</span><span class="car__plate vh-plate-m">${esc(car.plate || '—')}</span>${TYPE_ICON[car.type] || ''} ${esc(v ? `${v.brand} ${v.model}`.trim() : car.wsModel || '')}</div></td>
           <td><span class="pill pill--${car.status}">${esc(statusText(car))}</span><div class="muted jr-small vh-src-t">${esc(sourceText(car))}</div>
-            ${car.needsCheck && canCheck() ? `<button type="button" class="btn btn--small vh-check-btn" data-vh-check="${car.vehicleId}">🔍 ${esc(t('ck.btn'))}</button>` : ''}${extendBtn(car, 'btn btn--small vh-ext-btn')}</td>
+            ${car.needsCheck && canCheckCar(car) ? `<button type="button" class="btn btn--small vh-check-btn" data-vh-check="${car.vehicleId}">🔍 ${esc(t('ck.btn'))}</button>` : ''}${extendBtn(car, 'btn btn--small vh-ext-btn')}</td>
           ${showRenterCol() ? `<td class="vh-renter-td">${renterHtml(car, true)}</td>` : ''}
           <td class="vh-col-x">${car.ws ? (car.ws.status === car.status ? '<span class="vh-ok">✓</span>' : `<span class="warn">⚠️ ${esc(ctx.statusName(car.ws.status))}</span>`) : fleet().ws?.enabled ? '<span class="warn">—</span>' : ''}</td>
           <td class="num vh-col-x">${tariff(car) ? esc(ctx.money(tariff(car))) : '—'}</td>
@@ -1047,7 +1057,7 @@
     }
 
     return {
-      cardBlock, toolbar, renderNotInWs, renderArchive, renderTable, problemBadges, wsLine, investorLine, lastLine, historyBlock, mediaBlock, statusText, filterProblems, view, afterRender,
+      cardBlock, toolbar, renderNotInWs, renderArchive, renderTable, rowAlert, problemBadges, wsLine, investorLine, lastLine, historyBlock, mediaBlock, statusText, filterProblems, view, afterRender,
       planBlock, paymentsBlock,
       /** Открыть карточку из другой вкладки (календарь): вид «карточки» без сохранения выбора */
       showCards: () => { st.view = 'cards'; },
