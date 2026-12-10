@@ -8,7 +8,7 @@ import { tempDataDir } from './helpers.js';
 tempDataDir();
 const db = await import('../src/db.js');
 await import('../src/opsRegistry.js');
-const { isServiceCheck, categoryOf, deptsOf, problemKey } = await import('../src/dashboard.js');
+const { isServiceCheck, categoryOf, deptsOf, problemKey, overviewCounts } = await import('../src/dashboard.js');
 const { tickProblemPush } = await import('../src/problemPush.js');
 
 const at = (day, hm) => Date.parse(`${day}T${hm}:00+07:00`);
@@ -28,6 +28,14 @@ test('проверка статуса со словом «сервис» — м�
   assert.equal(categoryOf({ group: 'data' }), 'it', 'карточки парка — админ');
   assert.equal(categoryOf({ group: 'website' }), 'marketing');
   assert.equal(categoryOf({ group: 'system' }), 'it');
+});
+
+test('значок «Обзора»: ошибки и предупреждения из всего «Обзора», пусто — нули', () => {
+  const p = (level, category) => ({ level, category, title: 't' });
+  assert.deepEqual(overviewCounts([p('error', 'sales'), p('error', 'it'), p('warning', 'service'), p('warn', 'marketing')]), { errors: 2, warns: 2 });
+  assert.deepEqual(overviewCounts([p('warning', 'sales')]), { errors: 0, warns: 1 }, 'ошибок нет — жёлтый значок с числом предупреждений');
+  assert.deepEqual(overviewCounts([]), { errors: 0, warns: 0 }, 'нет ничего — значок гаснет');
+  assert.deepEqual(overviewCounts(null), { errors: 0, warns: 0 });
 });
 
 test('отделы сотрудника: владелец и админ — все, менеджер — продажи, механик — сервис', () => {

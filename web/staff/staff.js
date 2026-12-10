@@ -840,10 +840,12 @@
       const inRest = rest.some((tab) => tab.id === state.tab);
       const more = t('tab.more');
       // «Сервер» спрятан в «Ещё» — значок тревоги и на кнопке «Ещё»
-      const hiddenErrors = rest.reduce((n, tab) => n + alertsByTab(tab.id), 0);
+      const hidden = rest.map((tab) => tabBadge(tab.id)).filter(Boolean);
+      const hiddenErrors = hidden.filter((b) => b.kind === 'error').reduce((n, b) => n + b.n, 0);
+      const hiddenWarns = hiddenErrors ? 0 : hidden.reduce((n, b) => n + b.n, 0);
       const moreDot = (rest.some((tab) => tab.id === 'server') ? serverDot() : '')
         + (rest.some((tab) => tab.id === 'tickets') ? ticketsCount() : '')
-        + (hiddenErrors ? `<span class="count count--warn" title="${esc(t('al.tabErrors', { n: hiddenErrors }))}">⚠${hiddenErrors}</span>` : '');
+        + (hiddenErrors ? badgeHtml({ kind: 'error', n: hiddenErrors }) : hiddenWarns ? badgeHtml({ kind: 'warn', n: hiddenWarns }) : '');
       bottom.innerHTML = `${main.map(button).join('')}
         <button type="button" data-more aria-label="${esc(more)}" title="${esc(more)}" aria-expanded="${state.moreOpen}" ${inRest ? 'aria-current="page"' : ''}>${ICONS.more}<span class="tab__label">${esc(more)}</span>${moreDot}</button>
         ${state.moreOpen ? `<div class="tabs-more" role="menu">${rest.map(button).join('')}${extras.join('')}</div>` : ''}`;
@@ -963,7 +965,7 @@
       btn.hidden = !n;
       document.getElementById('warn-n').textContent = n ? (n > 99 ? '99+' : String(n)) : '';
     }
-    const sig = JSON.stringify(warn.data?.byTab || {});
+    const sig = JSON.stringify([warn.data?.byTab || {}, warn.data?.overview || null]);
     if (sig !== warn.sig) { warn.sig = sig; if (state.user) renderTabs(); }
     // ⚠ в строках «Парка»: изменился список машин с ошибками — перерисовать раздел (несохранённый ввод не трогаем)
     const cars = JSON.stringify(Object.entries(fleetAlerts()).sort());
@@ -977,12 +979,33 @@
     }
     return out;
   }
-  /** Число ошибок на вкладке (⚠3) — там, где их исправляют */
-  function tabAlert(id) {
+  /**
+   * Значок на вкладке. «Обзор» (решение владельца): красный ⚠ — ошибки в «Обзоре»; ошибок нет — жёлтый ⚠ с числом
+   * предупреждений; нет ни того, ни другого — значка нет. «Парк» у тех, кто видит «Обзор», значка не носит
+   * (ошибки по технике считает «Обзор»); у механика без «Обзора» — как раньше. Остальные вкладки — число ошибок там,
+   * где их исправляют
+   */
+  function tabBadge(id) {
+    const seesOverview = !!warn.data?.overview && tabs().some((x) => x.id === 'overview');
+    if (id === 'overview') {
+      if (!seesOverview) return null;
+      const local = clientProblems();
+      const errors = warn.data.overview.errors + local.filter((p) => p.level === 'error').length;
+      const warns = warn.data.overview.warns + local.filter((p) => p.level !== 'error').length;
+      return errors ? { kind: 'error', n: errors } : warns ? { kind: 'warn', n: warns } : null;
+    }
+    if (id === 'fleet' && seesOverview) return null;
     const n = alertsByTab(id);
-    if (!n) return '';
-    const label = t('al.tabErrors', { n });
-    return `<span class="count count--warn" title="${esc(label)}" aria-label="${esc(label)}">⚠${n}</span>`;
+    return n ? { kind: 'error', n } : null;
+  }
+  function badgeHtml(b) {
+    const label = t(b.kind === 'error' ? 'al.tabErrors' : 'al.tabWarns', { n: b.n });
+    const cls = b.kind === 'error' ? 'count--warn' : 'count--yellow';
+    return `<span class="count ${cls}" title="${esc(label)}" aria-label="${esc(label)}">⚠${b.n > 99 ? '99+' : b.n}</span>`;
+  }
+  function tabAlert(id) {
+    const b = tabBadge(id);
+    return b ? badgeHtml(b) : '';
   }
   function warnDialog() {
     let dlg = document.getElementById('warn-dialog');

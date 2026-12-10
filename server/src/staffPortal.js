@@ -52,7 +52,7 @@ import { runImport, ImportError } from './priceImport.js';
 import { todayIso } from './dates.js';
 import { canEdit, listModels, saveDescription, uploadPhoto, uploadThumb, saveGallery } from './staffCatalog.js';
 import { resetCatalog } from './publicApi.js';
-import { bookingOutlook, requestStats, LIMITS, checkWaiting, bookingCheckWaiting, isServiceCheck, deptsOf, problemsCached, resetProblemsCache } from './dashboard.js';
+import { bookingOutlook, requestStats, LIMITS, checkWaiting, bookingCheckWaiting, isServiceCheck, deptsOf, overviewCounts, problemsCached, resetProblemsCache } from './dashboard.js';
 
 // Парк поменяли — и список ошибок (⚠, «Обзор») посчитать заново, не ждать минуту
 const invalidateFleet = () => { invalidateFleetCache(); resetProblemsCache(); };
@@ -1064,15 +1064,20 @@ async function dashboard(req, res, url) {
 
 /**
  * GET /api/staff/alerts?lang= — ⚠ в шапке: ошибки и предупреждения отделов этого сотрудника (менеджер — продажи,
- * механик — сервис, владелец и админ — все) и число ошибок по вкладкам, где их исправляют
+ * механик — сервис, владелец и админ — все) и число ошибок по вкладкам, где их исправляют.
+ * overview — значок на вкладке «Обзор» (решение владельца): ошибки и предупреждения из «Обзора»
  */
 async function alertsRoute(staff, req, res, url) {
   const depts = deptsOf(staff);
-  const all = depts.length ? await problemsCached(url.searchParams.get('lang') || 'en') : [];
+  const seesOverview = can(staff, 'overview.view');
+  const all = depts.length || seesOverview ? await problemsCached(url.searchParams.get('lang') || 'en') : [];
   const problems = all.filter((p) => depts.includes(p.category));
   const byTab = {};
   for (const p of problems) if (p.level === 'error' && p.target?.tab) byTab[p.target.tab] = (byTab[p.target.tab] || 0) + 1;
-  sendJson(res, 200, { depts, problems, errors: problems.filter((p) => p.level === 'error').length, byTab });
+  sendJson(res, 200, {
+    depts, problems, errors: problems.filter((p) => p.level === 'error').length, byTab,
+    ...(seesOverview ? { overview: overviewCounts(all) } : {})
+  });
 }
 
 /* ------------------------------------------------- Проданные машины (админ) */

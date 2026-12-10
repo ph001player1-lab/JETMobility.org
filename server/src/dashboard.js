@@ -677,6 +677,17 @@ export function deptsOf(staff) {
   return out;
 }
 
+/** Значок на вкладке «Обзор»: сколько там ошибок (●) и предупреждений (▲) — всё, что показывает «Обзор» */
+export function overviewCounts(problems) {
+  let errors = 0;
+  let warns = 0;
+  for (const p of problems || []) {
+    if (p.level === 'error') errors += 1;
+    else warns += 1;
+  }
+  return { errors, warns };
+}
+
 /** Ключ проблемы, чтобы узнать её снова (push «новая ошибка»): вид + куда ведёт + заголовок (en) */
 export const problemKey = (p) => [p.group, p.code || '', p.target?.tab || '', p.target?.q || '', p.title].join('|');
 

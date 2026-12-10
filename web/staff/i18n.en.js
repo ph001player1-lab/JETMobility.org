@@ -379,7 +379,7 @@ window.STAFF_I18N.en = {
   'catShort.sales': 'Sales', 'catShort.it': 'IT', 'catShort.marketing': 'Marketing', 'catShort.service': 'Service',
   'cat.who.sales': 'Responsible: managers · 🧠 Sales agent', 'cat.who.service': 'Responsible: mechanic · 🧠 Mechanic agent', 'cat.who.marketing': 'Responsible: 🧠 Marketer · admin', 'cat.who.it': 'Responsible: admin',
   'al.title': 'Errors in my department', 'al.lead': 'Departments: {depts}. The number on ⚠ counts errors only (●). Tap a line to open the place where it is fixed.',
-  'al.none': 'No errors ✓', 'al.warnings': 'Warnings: {n}', 'al.tabErrors': 'Errors here: {n}', 'al.rowErrors': 'Errors for this vehicle: {n}',
+  'al.none': 'No errors ✓', 'al.warnings': 'Warnings: {n}', 'al.tabErrors': 'Errors here: {n}', 'al.tabWarns': 'No errors, warnings: {n}', 'al.rowErrors': 'Errors for this vehicle: {n}',
   'al.tip': 'An error disappears by itself once it is fixed. New errors come to your phone as a summary — at most once an hour and only in working hours.',
   'it.offline': 'No connection to the server',
   'it.offlineDetail': 'Last data: {time}. The portal retries every 2 minutes — check the internet or the server.',
