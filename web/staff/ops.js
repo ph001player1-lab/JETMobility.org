@@ -160,6 +160,7 @@
       return `${x.perDay ? line(t('dc.perDay'), esc(money(x.perDay))) : ''}
         ${x.deposit ? line(t('op.bkDeposit'), esc(x.depositCur === 'USD' ? `$${x.deposit}` : money(x.deposit))) : ''}
         ${x.clientPay ? line(t('op.bkClientPay'), esc(t(`op.cpay.${x.clientPay}`))) : ''}
+        ${x.handover ? line(t('op.bkHandoverHow'), esc(t(`op.handover.${x.handover}`))) : ''}
         ${place ? line(`📍 ${t('op.deliveryAddress')}`, place) : ''}
         ${x.helmets ? line(`🪖 ${t('op.helmets')}`, esc(String(x.helmets))) : ''}
         ${x.childSeat ? line(`👶 ${t('op.childSeat')}`, esc(String(x.childSeat))) : ''}`;
@@ -208,6 +209,7 @@
             ${fld(t('dc.perDay'), inp('perDay', f.perDay, 'inputmode="numeric"'))}
             ${fld(t('op.bkDeposit'), inp('deposit', f.deposit, 'inputmode="numeric"'))}
             ${fld(t('op.bkDepositCur'), `<select class="search" name="depositCur">${['THB', 'USD'].map((k) => `<option value="${k}"${(f.depositCur || 'THB') === k ? ' selected' : ''}>${k === 'USD' ? '$ USD' : '฿ THB'}</option>`).join('')}</select>`)}
+            ${fld(t('op.bkHandoverHow'), `<select class="search" name="handover"><option value="">—</option>${['delivery', 'pickup'].map((k) => `<option value="${k}"${f.handover === k ? ' selected' : ''}>${esc(t(`op.handover.${k}`))}</option>`).join('')}</select>`)}
             ${fld(t('op.bkDeliveryFee'), inp('deliveryFee', f.deliveryFee, 'inputmode="numeric"'))}
             ${fld(t('op.bkClientPay'), `<select class="search" name="clientPay"><option value="">—</option>${CLIENT_PAY.map((k) => `<option value="${k}"${f.clientPay === k ? ' selected' : ''}>${esc(t(`op.cpay.${k}`))}</option>`).join('')}</select>`)}
             ${fld(`🪖 ${t('op.helmets')}`, numSel('helmets', f.helmets, 4))}${fld(`👶 ${t('op.childSeat')}`, numSel('childSeat', f.childSeat, 3))}
@@ -355,7 +357,7 @@
       if (isExp && form.elements.staffId && !g('staffId')) { st.msg = { kind: 'error', text: t('op.err.payee_required') }; showMsg(); form.elements.staffId.focus(); return; }
       const changes = c.kind === 'booking'
         ? { vehicleId: Number(g('vehicleId')) || null, from: g('from'), to: g('to'), clientName: g('clientName'), clientPhone: g('clientPhone'), total: g('total'), paid: g('paid'), payMethod: g('payMethod'), note: g('note'),
-          ...Object.fromEntries(['perDay', 'deposit', 'depositCur', 'deliveryFee', 'clientPay', 'helmets', 'childSeat', 'deliveryTime', 'deliveryAddress'].map((k) => [k, g(k)])) }
+          ...Object.fromEntries(['handover', 'perDay', 'deposit', 'depositCur', 'deliveryFee', 'clientPay', 'helmets', 'childSeat', 'deliveryTime', 'deliveryAddress'].map((k) => [k, g(k)])) }
         : { amount: g('amount'), method: g('method'), note: g('note'), ...(isExp ? { category: g('category'), ...(form.elements.staffId ? { staffId: Number(g('staffId')) } : {}) } : {}) };
       act(() => api('/ops/edit', { body: { id: c.id, changes } }), t('ops.savedOk'));
     }

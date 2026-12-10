@@ -36,10 +36,10 @@ import { isOwnerOrAdmin, allowedOps, anyKind } from './opPerms.js';
 import { PAY_METHODS, EXPENSE_CATEGORIES } from './ai/operation.js';
 import { todayIso } from './dates.js';
 import { payCategoryName, CAT_LANGS } from './payCategories.js';
-import { bookingExtras, bookingReport, extrasDiff } from './bookingExtras.js';
+import { bookingExtras, bookingReport, extrasDiff, isDelivery } from './bookingExtras.js';
 
 // Поля брони «что ещё нужно» (в форме операции и в правке из «Операций»)
-const EXTRA_FIELDS = ['perDay', 'deposit', 'depositCur', 'deliveryFee', 'clientPay', 'helmets', 'childSeat', 'deliveryAddress', 'deliveryTime'];
+const EXTRA_FIELDS = ['handover', 'perDay', 'deposit', 'depositCur', 'deliveryFee', 'clientPay', 'helmets', 'childSeat', 'deliveryAddress', 'deliveryTime'];
 
 // Статья прихода (доставка, штраф…) — названием на языках портала; у залога и выдачи денег — нет
 const catNames = (m) => (m.dir === 'in' && m.category && m.category !== 'deposit' ? Object.fromEntries(CAT_LANGS.map((l) => [l, payCategoryName(m.category, l)])) : null);
@@ -428,7 +428,7 @@ export async function opsEdit(staff, req, res) {
       ...(ch.note !== undefined ? { note: text(ch.note, 200) } : {})
     });
     invalidateFleet();
-    report = bookingReport({ head: extras?.address || extras?.deliveryFee ? 'Booking & delivery changed' : 'Booking changed', vehicle: nameOf(vehicle), plate: e2.plate,
+    report = bookingReport({ head: isDelivery(extras) ? 'Booking & delivery changed' : 'Booking changed', vehicle: nameOf(vehicle), plate: e2.plate,
       from: e2.date_from, to: e2.date_to, form, prepaid, prepaidMethod: method === undefined ? b.ins[0]?.method : method,
       clientName: e2.client_name, clientPhone: e2.client_phone, manager: who(staff) });
   } else if (['income', 'deposit_refund', 'extend'].includes(kind)) {

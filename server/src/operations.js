@@ -47,7 +47,8 @@ import { invalidateFleet, getPortalSnapshot, getFleet, plateKey } from './fleet.
 import { quotePlate } from './pricing.js';
 import { rentalDays } from './format.js';
 import { addStatusEvent, eventReport, handoverLine, setEventWa, invalidateStatuses, addCheck, StatusError, eventsOfOp, undoEvent } from './vehicleStatus.js';
-import { bookingExtras, bookingReport } from './bookingExtras.js';
+import { bookingExtras, bookingReport, CLIENT_PAY, HANDOVER } from './bookingExtras.js';
+import { deliveryPrices, DELIVERY_HOURS } from './kb.js';
 import { postFleetEvent, postMoneyEvent, postMoneyCopy } from './wabot.js';
 import { STAFF_PAY, MONEY_KINDS, payees, payeeOf } from './payees.js';
 import { saveDocument, deleteDocument, contractFor, contractById, addDocPhotos, docBrief, savePendingPhotos, DocError } from './documents.js';
@@ -183,17 +184,40 @@ export async function opVehicle(staff, req, res, url) {
   sendJson(res, 200, state);
 }
 
-/** GET /api/staff/op/quote?vehicleId=&from=&to= — цена брони по «Прайсу» (сутки, сумма, залог) */
+/**
+ * GET /api/staff/op/quote?vehicleId=&from=&to= — цена брони по «Прайсу» (сутки, сумма, залог)
+ * и цены доставки из «Настроек» (днём, сверхурочно, к открытию) — форма брони подставит их сама
+ */
 export async function opQuote(staff, req, res, url) {
   if (!anyKind(staff)) throw new HttpError(403, 'no_section_access');
+  const delivery = { ...deliveryPrices(), hours: DELIVERY_HOURS };
   const v = getVehicle(url.searchParams.get('vehicleId'));
   const from = String(url.searchParams.get('from') || '').slice(0, 10);
   const to = String(url.searchParams.get('to') || '').slice(0, 10);
   const iso = /^\d{4}-\d{2}-\d{2}$/;
-  if (!v || !iso.test(from) || !iso.test(to) || to < from) return sendJson(res, 200, { quote: null });
+  if (!v || !iso.test(from) || !iso.test(to) || to < from) return sendJson(res, 200, { quote: null, delivery });
   const { pricing } = await getFleet();
   const quote = quotePlate(pricing, plateKey(v.plate), from, to);
-  sendJson(res, 200, { quote: { days: rentalDays(from, to), ...(quote || {}) } });
+  sendJson(res, 200, { quote: { days: rentalDays(from, to), ...(quote || {}) }, delivery });
+}
+
+/**
+ * Обязательное в новой брони (кроме техники, дат и клиента): сумма аренды, залог (0 — без залога),
+ * как заплатит клиент, как получит технику; с доставкой — ещё цена доставки, адрес и время.
+ * Код первой ошибки или null
+ */
+export function bookingMissing(f = {}) {
+  const filled = (v) => String(v ?? '').replace(/[^\d]/g, '') !== '';
+  if (!filled(f.total)) return 'booking_total_required';
+  if (!filled(f.deposit)) return 'booking_deposit_required';
+  if (!CLIENT_PAY.includes(f.clientPay)) return 'booking_pay_required';
+  if (!HANDOVER.includes(f.handover)) return 'booking_handover_required';
+  if (f.handover === 'delivery') {
+    if (!filled(f.deliveryFee)) return 'booking_fee_required';
+    if (!String(f.deliveryAddress || '').trim()) return 'booking_address_required';
+    if (!bookingExtras({ deliveryTime: f.deliveryTime })?.time) return 'booking_time_required';
+  }
+  return null;
 }
 
 /* ------------------------------------------------------ Черновики */
@@ -926,6 +950,8 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     // Бронь — на клиента: имя и телефон обязательны
     if (!name) throw new HttpError(400, 'client_required');
     if (phone.replace(/\D/g, '').length < 6) throw new HttpError(400, 'phone_required');
+    const missing = bookingMissing(f);
+    if (missing) throw new HttpError(400, missing);
     const paid = num(f.paid) || 0;
     const total = int(f.total) || 0;
     // Предоплата может покрыть и доставку, и залог в батах — не больше всей суммы брони

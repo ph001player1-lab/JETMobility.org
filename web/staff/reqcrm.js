@@ -56,7 +56,7 @@
           const pay = [dep ? t('rq.bkDeposit', { sum: dep }) : '', x.deliveryFee ? t('rq.bkDelivery', { sum: ctx.money(x.deliveryFee) }) : '',
             x.clientPay ? t('rq.bkPay', { how: t(`op.cpay.${x.clientPay}`) }) : ''].filter(Boolean).join(' · ');
           if (pay) lines.push(`💵 ${esc(pay)}`);
-          const more = [x.address ? `📍 ${esc(x.address)}` : '', x.time ? `🕒 ${esc(x.time)}` : '', x.helmets ? `🪖 ${esc(t('rq.helmets', { n: x.helmets }))}` : '',
+          const more = [x.handover === 'pickup' ? `🏢 ${esc(t('op.handover.pickup').replace(/^🏢\s*/, ''))}` : '', x.address ? `📍 ${esc(x.address)}` : '', x.time ? `🕒 ${esc(x.time)}` : '', x.helmets ? `🪖 ${esc(t('rq.helmets', { n: x.helmets }))}` : '',
             x.childSeat ? `👶 ${esc(t('rq.childSeat', { n: x.childSeat }))}` : ''].filter(Boolean).join(' · ');
           if (more) lines.push(more);
         }
@@ -650,9 +650,16 @@
     const bookingPrefill = (r, vehicleId, client) => ({
       vehicleId: vehicleId || undefined, bookFrom: r.dateFrom || undefined, bookTo: r.dateTo || undefined,
       clientName: client?.name || r.clientName || undefined, clientPhone: client?.phone || r.clientPhone || undefined, requestId: r.id,
-      // Адрес (отель) и время со слов клиента — в поля доставки брони; время — только «ЧЧ:ММ»
-      deliveryAddress: r.stay || undefined, deliveryTime: /^\d{1,2}:\d{2}$/.test(String(r.handoverTime || '').trim()) ? String(r.handoverTime).trim().padStart(5, '0') : undefined
+      // Как клиент получит технику (доставка или в офисе) — со слов клиента; есть адрес, а ответа нет — доставка.
+      // Адрес — только для доставки; время — «ЧЧ:ММ» из ответа клиента («около 14:30» → 14:30)
+      handover: ['delivery', 'pickup'].includes(r.handover) ? r.handover : r.stay ? 'delivery' : undefined,
+      deliveryAddress: r.handover !== 'pickup' && r.stay ? r.stay : undefined,
+      deliveryTime: timeOf(r.handoverTime)
     });
+    function timeOf(text) {
+      const m = /(?:^|\D)(\d{1,2}):(\d{2})(?!\d)/.exec(String(text || ''));
+      return m && Number(m[1]) < 24 && Number(m[2]) < 60 ? `${m[1].padStart(2, '0')}:${m[2]}` : undefined;
+    }
 
     /** Новую заявку, по которой начали действовать (бронь, выдача), сначала взять — в группы уйдёт «взял(а)» */
     async function takeFirst(r) {

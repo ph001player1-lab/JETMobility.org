@@ -31,6 +31,8 @@ import { rentalDays } from './format.js';
 export const DEPOSIT_CURRENCIES = ['THB', 'USD'];
 // Как заплатит клиент при выдаче (не путать со способом предоплаты: там только касса — наличные, перевод, карта)
 export const CLIENT_PAY = ['cash', 'transfer', 'usdt', 'card'];
+// Как клиент получит технику: привезём (доставка) или заберёт сам в офисе
+export const HANDOVER = ['delivery', 'pickup'];
 const CLIENT_PAY_EN = { cash: 'in cash', transfer: 'by transfer', usdt: 'in USDT', card: 'by card' };
 const PAY_EN = { cash: 'cash', transfer: 'transfer', card: 'card' };
 
@@ -51,18 +53,21 @@ export function cleanTime(v) {
 }
 
 /**
- * Из формы брони: { perDay, deposit, depositCur, deliveryFee, clientPay, helmets, childSeat, address, time }.
- * Пустое не пишем; ничего нет — null
+ * Из формы брони: { handover, perDay, deposit, depositCur, deliveryFee, clientPay, helmets, childSeat, address, time }.
+ * «Заберёт в офисе» — без адреса и цены доставки. Пустое не пишем; ничего нет — null
  */
 export function bookingExtras(form = {}) {
+  const handover = HANDOVER.includes(form.handover) ? form.handover : '';
+  const pickup = handover === 'pickup';
   const x = {
+    handover,
     perDay: amount(form.perDay, 1e6),
     deposit: amount(form.deposit, 1e7),
-    deliveryFee: amount(form.deliveryFee, 1e5),
+    deliveryFee: pickup ? 0 : amount(form.deliveryFee, 1e5),
     clientPay: CLIENT_PAY.includes(form.clientPay) ? form.clientPay : '',
     helmets: amount(form.helmets, 4),
     childSeat: amount(form.childSeat, 3),
-    address: clean(form.deliveryAddress, 300),
+    address: pickup ? '' : clean(form.deliveryAddress, 300),
     time: cleanTime(form.deliveryTime)
   };
   const out = {};
@@ -70,6 +75,9 @@ export function bookingExtras(form = {}) {
   if (out.deposit) out.depositCur = DEPOSIT_CURRENCIES.includes(form.depositCur) ? form.depositCur : 'THB';
   return Object.keys(out).length ? out : null;
 }
+
+/** Бронь с доставкой: так выбрано, а в старых бронях (без выбора) — есть адрес или цена доставки */
+export const isDelivery = (x) => Boolean(x && (x.handover ? x.handover === 'delivery' : x.address || x.deliveryFee));
 
 const num = (n) => new Intl.NumberFormat('en-US').format(n);
 const thb = (n) => `${num(n)} thb`;
@@ -83,7 +91,7 @@ export function bookingReport(b) {
   const x = bookingExtras(b.form) || {};
   const rent = amount(b.form?.total, 1e8);
   const days = b.from && b.to ? rentalDays(b.from, b.to) : null;
-  const delivery = Boolean(x.address || x.deliveryFee);
+  const delivery = isDelivery(x);
   const usd = x.deposit && x.depositCur === 'USD';
   const sumThb = rent + (x.deliveryFee || 0) + (x.deposit && !usd ? x.deposit : 0);
   const prepaid = Math.max(0, Math.round(Number(b.prepaid) || 0));
@@ -110,7 +118,7 @@ export function bookingReport(b) {
     x.helmets ? `Helmet: ${x.helmets}.` : null,
     x.childSeat ? `Child seat: ${x.childSeat}.` : null,
     x.address ? `Address: ${x.address}` : null,
-    x.time ? `${delivery ? 'Delivery time' : 'Time'}: ${x.time}` : null
+    x.handover === 'pickup' ? `Pickup at the office${x.time ? `: ${x.time}` : ''}` : x.time ? `${delivery ? 'Delivery time' : 'Time'}: ${x.time}` : null
   ]);
   const note = clean(b.form?.note, 200);
   if (note) blocks.push([note]);
@@ -125,6 +133,8 @@ export function extrasDiff(a, b) {
   const now = b || {};
   const out = [];
   const same = (k) => String(was[k] || '') === String(now[k] || '');
+  const how = { delivery: 'доставка', pickup: 'в офисе' };
+  if (!same('handover')) out.push(`получение: ${how[was.handover] || '—'} → ${how[now.handover] || '—'}`);
   if (!same('perDay')) out.push(`за сутки ${was.perDay || 0} → ${now.perDay || 0}`);
   if (!same('deposit') || !same('depositCur')) out.push(`залог ${was.deposit || 0} ${was.depositCur || ''} → ${now.deposit || 0} ${now.depositCur || ''}`.replace(/\s+/g, ' ').trim());
   if (!same('deliveryFee')) out.push(`доставка ${was.deliveryFee || 0} → ${now.deliveryFee || 0} ฿`);

@@ -2,7 +2,8 @@
 import '../src/db.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bookingExtras, bookingReport, extrasDiff, cleanTime } from '../src/bookingExtras.js';
+import { bookingExtras, bookingReport, extrasDiff, cleanTime, isDelivery } from '../src/bookingExtras.js';
+import { bookingMissing } from '../src/operations.js';
 
 const base = { vehicle: 'Honda Rebel300', plate: '9999', from: '2026-12-12', to: '2026-12-20', clientName: 'Test Client', clientPhone: '+10000000000', manager: 'Test Manager' };
 
@@ -55,4 +56,38 @@ test('extrasDiff: что поменялось в правке брони', () =>
   const now = bookingExtras({ deposit: '200', depositCur: 'USD', helmets: '2', deliveryFee: '500', clientPay: 'cash' });
   assert.deepEqual(extrasDiff(was, now), ['доставка 0 → 500 ฿', 'клиент платит: cash', 'шлемы 1 → 2']);
   assert.deepEqual(extrasDiff(was, was), []);
+});
+
+test('доставка выбрана — «Booking & delivery»; заберёт в офисе — просто «Booking», без адреса и цены доставки', () => {
+  const dlv = bookingReport({ ...base, form: { total: '5000', handover: 'delivery', deliveryFee: '0', deliveryAddress: 'Test Villa', deliveryTime: '10:30' }, prepaid: 0 });
+  assert.match(dlv, /^Booking & delivery\n/);
+  assert.match(dlv, /Address: Test Villa\nDelivery time: 10:30/);
+  const office = bookingReport({ ...base, form: { total: '5000', handover: 'pickup', deliveryFee: '500', deliveryAddress: 'Test Villa', deliveryTime: '16:00' }, prepaid: 0 });
+  assert.match(office, /^Booking\nHonda Rebel300 #9999/);
+  assert.doesNotMatch(office, /Delivery|Address/);
+  assert.match(office, /Pickup at the office: 16:00/);
+  assert.match(office, /Total: 5,000 thb/);
+  // Старые брони без выбора: доставка — если есть адрес или цена доставки
+  assert.equal(isDelivery(bookingExtras({ deliveryAddress: 'Test Villa' })), true);
+  assert.equal(isDelivery(bookingExtras({ deliveryTime: '12:00' })), false);
+  assert.equal(isDelivery(bookingExtras({ handover: 'pickup', deliveryFee: '500' })), false);
+});
+
+test('обязательное в новой брони: сумма, залог (0 можно), как заплатит, как получит; доставка — цена, время, адрес', () => {
+  const ok = { total: '5000', deposit: '0', clientPay: 'cash', handover: 'pickup' };
+  assert.equal(bookingMissing(ok), null);
+  assert.equal(bookingMissing({ ...ok, total: '' }), 'booking_total_required');
+  assert.equal(bookingMissing({ ...ok, total: '0' }), null, '0 — бесплатно для партнёра или друга');
+  assert.equal(bookingMissing({ ...ok, deposit: '' }), 'booking_deposit_required');
+  assert.equal(bookingMissing({ ...ok, clientPay: '' }), 'booking_pay_required');
+  assert.equal(bookingMissing({ ...ok, handover: '' }), 'booking_handover_required');
+  const dlv = { ...ok, handover: 'delivery', deliveryFee: '500', deliveryTime: '14:00', deliveryAddress: 'Test Villa' };
+  assert.equal(bookingMissing(dlv), null);
+  assert.equal(bookingMissing({ ...dlv, deliveryFee: '' }), 'booking_fee_required');
+  assert.equal(bookingMissing({ ...dlv, deliveryTime: '' }), 'booking_time_required');
+  assert.equal(bookingMissing({ ...dlv, deliveryAddress: ' ' }), 'booking_address_required');
+});
+
+test('extrasDiff: смена «доставка → в офисе»', () => {
+  assert.deepEqual(extrasDiff(bookingExtras({ handover: 'delivery', deliveryAddress: 'A' }), bookingExtras({ handover: 'pickup' })), ['получение: доставка → в офисе', 'адрес доставки']);
 });

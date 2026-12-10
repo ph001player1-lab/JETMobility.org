@@ -228,7 +228,7 @@ function confirmText(r, booking) {
   // Доставка, время, шлемы, детское кресло — если внесли в бронь
   const x = booking.extras || {};
   const extra = [
-    x.address ? t(lang, 'deal_confirm_delivery', { address: x.address }) : '',
+    x.address ? t(lang, 'deal_confirm_delivery', { address: x.address }) : x.handover === 'pickup' ? t(lang, 'deal_confirm_office') : '',
     x.time ? t(lang, x.address ? 'deal_confirm_delivery_time' : 'deal_confirm_time', { time: x.time }) : '',
     x.helmets ? t(lang, 'deal_confirm_helmets', { n: x.helmets }) : '',
     x.childSeat ? t(lang, 'deal_confirm_child_seat', { n: x.childSeat }) : ''

@@ -2011,6 +2011,8 @@ button.fin-cl__v:disabled { cursor: default; }
 .op-ai { margin: 0; font-weight: 600; }
 .op-form { display: grid; gap: 12px; padding: 12px; border-radius: 12px; background: var(--surface-2); }
 .op-form .dc-grid > .field { min-width: 0; }
+/* Дата на телефоне не вылезает за край формы (у поля даты своя минимальная ширина) */
+.dc-grid input[type="date"], .dc-grid input[type="time"] { min-width: 0; width: 100%; max-width: 100%; }
 .op-sub { display: grid; gap: 6px; }
 .op-sub summary { cursor: pointer; }
 .op-row { display: grid; grid-template-columns: minmax(0, 1fr) 110px auto; gap: 6px; align-items: center; }

@@ -333,6 +333,12 @@ const TEXTS = {
     th: '🕒 เวลาจัดส่ง: {time}',
     zh: '🕒 送车时间：{time}'
   },
+  deal_confirm_office: {
+    en: '🏢 You pick up the vehicle at our office',
+    ru: '🏢 Технику заберёте в нашем офисе',
+    th: '🏢 รับรถที่ออฟฟิศของเรา',
+    zh: '🏢 在我们的办公室取车'
+  },
   deal_confirm_time: {
     en: '🕒 Pickup time: {time}',
     ru: '🕒 Время выдачи: {time}',

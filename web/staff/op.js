@@ -21,6 +21,8 @@
   const METHODS = ['cash', 'transfer', 'card'];
   // Как заплатит клиент при выдаче (наличные, перевод, USDT, карта) — только для брони, в кассу не идёт
   const CLIENT_PAY = ['cash', 'transfer', 'usdt', 'card'];
+  // Как клиент получит технику: доставка или заберёт в офисе
+  const HANDOVER = ['delivery', 'pickup'];
   // Зарплата и переработка — выплата сотруднику: выбрать кому, техника не нужна
   const STAFF_PAY = ['salary', 'overtime'];
   const POLL_MS = 4000;
@@ -487,22 +489,38 @@
     // Сегодня по Бангкоку (YYYY-MM-DD)
     const bkkToday = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
 
-    /** Бронь: даты и предоплата (техника и клиент — в шаге «С кем») */
+    /**
+     * Бронь: даты, цена, залог, как заплатит клиент, как получит технику (доставка — цена, время, адрес),
+     * предоплата и что ещё к брони. Техника и клиент — в шаге «С кем». Многое уже подставлено из заявки
+     * и «Прайса» — менеджер правит или оставляет; «*» — обязательно
+     */
     function bookingHtml(p, f) {
       const today = bkkToday();
+      const req = (label) => `${label} *`;
+      const miss = (path) => (st.bookTried && bookEmpty(f, path) ? ' op-missing' : '');
+      const sel = (path, opts, label) => `<select class="search${miss(path)}" data-op-f="${path}" data-op-rerender><option value="">—</option>${opts.map((v) => `<option value="${v}"${f[path] === v ? ' selected' : ''}>${esc(label(v))}</option>`).join('')}</select>`;
+      const delivery = f.handover === 'delivery';
       return `<div class="dc-grid">
-          ${fld(t('op.bookFrom'), inp('bookFrom', f.bookFrom, `type="date" min="${today}"`, unsure('from')))}
-          ${fld(t('op.bookTo'), inp('bookTo', f.bookTo, `type="date" min="${today}"`, unsure('to')))}
+          ${fld(req(t('op.bookFrom')), inp('bookFrom', f.bookFrom, `type="date" min="${today}"`, unsure('from')))}
+          ${fld(req(t('op.bookTo')), inp('bookTo', f.bookTo, `type="date" min="${today}"`, unsure('to')))}
         </div>
         <div class="dc-grid">
           ${fld(t('dc.perDay'), inp('perDay', f.perDay, 'inputmode="numeric" placeholder="฿"'))}
-          ${fld(t('op.total'), inp('total', f.total, 'inputmode="numeric" placeholder="฿"'))}
+          ${fld(req(t('op.total')), inp('total', f.total, 'inputmode="numeric" placeholder="฿"', miss('total')))}
         </div>
         <div class="dc-grid">
-          ${fld(t('op.bkDeposit'), inp('deposit', f.deposit, 'inputmode="numeric"'))}
+          ${fld(req(t('op.bkDeposit')), inp('deposit', f.deposit, `inputmode="numeric" placeholder="${esc(t('op.bkDepositPh'))}"`, miss('deposit')))}
           ${fld(t('op.bkDepositCur'), `<select class="search" data-op-f="depositCur">${['THB', 'USD'].map((c) => `<option value="${c}"${(f.depositCur || 'THB') === c ? ' selected' : ''}>${c === 'USD' ? '$ USD' : '฿ THB'}</option>`).join('')}</select>`)}
-          ${fld(t('op.bkDeliveryFee'), inp('deliveryFee', f.deliveryFee, 'inputmode="numeric" placeholder="฿"'))}
-          ${fld(t('op.bkClientPay'), `<select class="search" data-op-f="clientPay"><option value="">—</option>${CLIENT_PAY.map((m) => `<option value="${m}"${f.clientPay === m ? ' selected' : ''}>${esc(t(`op.cpay.${m}`))}</option>`).join('')}</select>`)}
+          ${fld(req(t('op.bkClientPay')), sel('clientPay', CLIENT_PAY, (m) => t(`op.cpay.${m}`)))}
+        </div>
+        <div class="op-sub"><b>${esc(t('op.bkHandover'))}</b>
+          <div class="dc-grid">
+            ${fld(req(t('op.bkHandoverHow')), sel('handover', HANDOVER, (h) => t(`op.handover.${h}`)))}
+            ${delivery ? fld(req(t('op.bkDeliveryFee')), inp('deliveryFee', f.deliveryFee, 'inputmode="numeric" placeholder="฿"', miss('deliveryFee'))) : ''}
+            ${f.handover ? fld(delivery ? req(`🕒 ${t('op.deliveryTimeOnly')}`) : `🕒 ${t('op.pickupTime')}`, inp('deliveryTime', f.deliveryTime, 'type="time" step="900"', delivery ? miss('deliveryTime') : '')) : ''}
+            ${delivery ? fld(req(`📍 ${t('op.deliveryAddress')}`), inp('deliveryAddress', f.deliveryAddress, `maxlength="300" placeholder="${esc(t('op.deliveryAddressPh'))}"`, miss('deliveryAddress')), 'dc-wide') : ''}
+          </div>
+          ${delivery ? `<p class="muted jr-small" data-op-feehint>${esc(feeHint(f))}</p>` : ''}
         </div>
         <div class="dc-grid">
           ${fld(t('op.prepaid'), inp('paid', f.paid, 'inputmode="numeric" placeholder="฿"'))}
@@ -512,7 +530,7 @@
         ${bookingExtrasHtml(f)}
         ${fld(t('op.bookNote'), inp('note', f.note))}`;
     }
-    /** Что ещё к брони: шлемы (байк) или детское кресло (машина), куда и к какому времени доставить */
+    /** Что ещё к брони: шлемы (байк) или детское кресло (машина) */
     function bookingExtrasHtml(f) {
       const v = vehicles().find((x) => String(x.id) === String(f.vehicleId));
       const car = v?.type === 'car';
@@ -521,10 +539,64 @@
         <div class="dc-grid">
           ${!v || !car ? fld(`🪖 ${t('op.helmets')}`, num('helmets', 4)) : ''}
           ${!v || car ? fld(`👶 ${t('op.childSeat')}`, num('childSeat', 3)) : ''}
-          ${fld(`🕒 ${t('op.deliveryTime')}`, inp('deliveryTime', f.deliveryTime, 'type="time" step="900"'))}
-          ${fld(`📍 ${t('op.deliveryAddress')}`, inp('deliveryAddress', f.deliveryAddress, `maxlength="300" placeholder="${esc(t('op.deliveryAddressPh'))}"`), 'dc-wide')}
         </div>
         <p class="muted jr-small">${esc(t('op.bkExtrasHint'))}</p></div>`;
+    }
+    /** Обязательное поле брони пустое (0 — не пусто: «без залога», «доставка бесплатно») */
+    function bookEmpty(f, path) {
+      const v = String(f[path] ?? '').trim();
+      if (['total', 'deposit', 'deliveryFee'].includes(path)) return v.replace(/[^\d]/g, '') === '';
+      if (path === 'deliveryTime') return !/^\d{2}:\d{2}$/.test(v);
+      return !v;
+    }
+    /** Первое незаполненное обязательное поле брони (как проверит сервер) или null */
+    function bookMissing(f) {
+      const need = ['total', 'deposit', 'clientPay', 'handover'];
+      if (f.handover === 'delivery') need.push('deliveryFee', 'deliveryTime', 'deliveryAddress');
+      return need.find((k) => (k === 'clientPay' ? !CLIENT_PAY.includes(f.clientPay) : k === 'handover' ? !HANDOVER.includes(f.handover) : bookEmpty(f, k))) || null;
+    }
+    const minutes = (hhmm) => { const m = /^(\d{1,2}):(\d{2})/.exec(hhmm || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+    /** Цена доставки по времени (из «Настроек»): днём — обычная, к открытию — ранняя, в другое время — сверхурочная */
+    function deliveryFeeFor(time) {
+      const p = st.dlvPrices;
+      if (!p) return 0;
+      const x = minutes(time);
+      if (x === null) return p.day;
+      const h = p.hours || {};
+      if (x >= minutes(h.from) && x <= minutes(h.to)) return p.day;
+      if (x >= minutes(h.open) && x < minutes(h.from)) return p.early;
+      return p.overtime;
+    }
+    /** Подсказка под ценой доставки: какую цену подставили и почему */
+    function feeHint(f) {
+      const p = st.dlvPrices;
+      if (!p) return '';
+      const h = p.hours || {};
+      return t('op.feeHint', { day: ctx.money(p.day), from: h.from || '', to: h.to || '', overtime: ctx.money(p.overtime), early: ctx.money(p.early), open: h.open || '' })
+        + (f.deliveryFeeAuto ? ` ${t('op.feeAuto')}` : '');
+    }
+    /** Доставка: подставить цену по времени (пока её не вписали руками); самовывоз — цены доставки нет */
+    function bookDelivery() {
+      const f = st.draft?.form;
+      if (!f || f.kind !== 'booking') return;
+      if (f.handover === 'delivery') {
+        const fee = deliveryFeeFor(f.deliveryTime);
+        if (fee && (!String(f.deliveryFee ?? '').trim() || f.deliveryFeeAuto) && f.deliveryFee !== String(fee)) {
+          f.deliveryFee = String(fee);
+          f.deliveryFeeAuto = true;
+          st.dirty = true;
+          scheduleSave();
+          const el = dlg?.querySelector('[data-op-f="deliveryFee"]');
+          if (el) el.value = f.deliveryFee;
+        }
+        const hint = dlg?.querySelector('[data-op-feehint]');
+        if (hint) hint.textContent = feeHint(f);
+      } else if (f.handover === 'pickup' && f.deliveryFeeAuto) {
+        f.deliveryFee = '';
+        f.deliveryFeeAuto = false;
+        st.dirty = true;
+        scheduleSave();
+      }
     }
     const amount = (v) => Number(String(v ?? '').replace(/[^\d.]/g, '')) || 0;
     /** Под суммой: цена по «Прайсу» и сколько останется взять при выдаче */
@@ -534,7 +606,8 @@
       else if (st.bookQuote) parts.push(t('op.bookNoPrice'));
       // Всего к оплате: аренда + доставка + залог в батах; залог в долларах — отдельно
       const usd = f.depositCur === 'USD' ? amount(f.deposit) : 0;
-      const sum = amount(f.total) + amount(f.deliveryFee) + (usd ? 0 : amount(f.deposit));
+      const fee = f.handover === 'pickup' ? 0 : amount(f.deliveryFee);
+      const sum = amount(f.total) + fee + (usd ? 0 : amount(f.deposit));
       if (sum > 0 || usd) {
         const plusUsd = usd ? `$${usd}` : '';
         parts.push(t('op.bkTotal', { sum: [sum ? ctx.money(sum) : '', plusUsd].filter(Boolean).join(' + ') }));
@@ -561,6 +634,12 @@
       const days = f ? bookDays(f) : 0;
       if (days && amount(f.perDay)) bookSet(f, 'total', amount(f.perDay) * days);
     }
+    /** Сумму вписали руками — цена за сутки = сумма ÷ дни (пока цену за сутки не вписали руками) */
+    function bookTotalToDay() {
+      const f = st.draft?.form;
+      const days = f ? bookDays(f) : 0;
+      if (days && amount(f.total)) bookSet(f, 'perDay', Math.round(amount(f.total) / days));
+    }
     function bookInfo() {
       const box = dlg?.querySelector('[data-op-bookinfo]');
       if (box && st.draft?.form) box.textContent = bookInfoText(st.draft.form);
@@ -568,10 +647,22 @@
     /** Цена брони по «Прайсу»: подставляем, пока сумму не вписали руками */
     async function bookingQuote() {
       const f = st.draft?.form;
+      if (f?.kind === 'booking' && !st.dlvPrices) {
+        try { st.dlvPrices = (await api('/op/quote')).delivery || null; bookDelivery(); } catch { /* цену доставки впишут */ }
+      }
       if (!f || f.kind !== 'booking' || !f.vehicleId || !/^\d{4}-\d{2}-\d{2}$/.test(f.bookFrom || '') || !/^\d{4}-\d{2}-\d{2}$/.test(f.bookTo || '') || f.bookTo < f.bookFrom) return;
       try {
         const r = await api(`/op/quote?vehicleId=${f.vehicleId}&from=${f.bookFrom}&to=${f.bookTo}`);
         st.bookQuote = r.quote;
+        if (r.delivery) st.dlvPrices = r.delivery;
+        // Байк — по умолчанию один шлем (менеджер поменяет); машина — шлемов нет
+        const v = vehicles().find((x) => String(x.id) === String(f.vehicleId));
+        if (f.helmets === undefined && v && v.type !== 'car') {
+          f.helmets = '1';
+          const el = dlg?.querySelector('[data-op-f="helmets"]');
+          if (el) el.value = '1';
+        }
+        bookDelivery();
         // Сумма, цена за сутки и залог из «Прайса» — пока их не вписали руками (залог «Прайса» — в батах)
         if (r.quote?.total) bookSet(f, 'total', r.quote.total);
         if (r.quote?.perDay) bookSet(f, 'perDay', r.quote.perDay);
@@ -1015,6 +1106,9 @@
         if (/^deductions\.\d+\.thb$/.test(el.dataset.opF)) depositInfo();
         if (['total', 'perDay', 'deposit'].includes(el.dataset.opF) && st.draft.form.kind === 'booking') st.draft.form[`${el.dataset.opF}Auto`] = false;
         if (el.dataset.opF === 'perDay' && st.draft.form.kind === 'booking') bookPerDay();
+        if (el.dataset.opF === 'total' && st.draft.form.kind === 'booking') bookTotalToDay();
+        if (el.dataset.opF === 'deliveryFee' && st.draft.form.kind === 'booking') { st.draft.form.deliveryFeeAuto = false; const h = dlg.querySelector('[data-op-feehint]'); if (h) h.textContent = feeHint(st.draft.form); }
+        if (el.dataset.opF === 'deliveryTime' && st.draft.form.kind === 'booking') { bookDelivery(); bookInfo(); }
         if (['total', 'paid', 'perDay', 'deposit', 'deliveryFee'].includes(el.dataset.opF)) bookInfo();
         if (['bookFrom', 'bookTo'].includes(el.dataset.opF)) { if (st.draft.form.kind === 'booking') { bookPerDay(); bookInfo(); } clearTimeout(quoteTimer); quoteTimer = setTimeout(bookingQuote, 400); }
         if (el.dataset.opF === 'clientPhone' && !st.clientEdit) updateGate();
@@ -1081,6 +1175,7 @@
         scheduleSave();
         if (el.dataset.opVehicle !== undefined) vehicleChanged(el.dataset.opF, value);
         if (el.dataset.opF === 'depositCur') bookInfo();
+        if (el.dataset.opF === 'handover') bookDelivery();
         // Статья: зарплата и переработка — другие поля (сотрудник вместо техники и «Поставщика»)
         if (el.dataset.opRerender !== undefined) render();
       }
@@ -1107,6 +1202,17 @@
         render();
         dlg.querySelector('[data-op-until]')?.focus();
         return;
+      }
+      // Бронь: обязательные поля (сумма, залог, как заплатит, как получит; доставка — цена, время, адрес)
+      if (st.draft.form?.kind === 'booking') {
+        const miss = bookMissing(st.draft.form);
+        if (miss) {
+          st.bookTried = true;
+          st.msg = { kind: 'error', text: t(`op.err.bk_${miss}`) };
+          render();
+          dlg.querySelector(`[data-op-f="${miss}"]`)?.focus();
+          return;
+        }
       }
       // Ремонт без стоимости — расхода нет, способ оплаты не нужен
       const hasCost = Number(String(st.draft.form?.expense?.amount || '').replace(/[\s,]/g, '')) > 0;
@@ -1164,6 +1270,7 @@
       st.msg = null;
       st.done = null;
       st.bookQuote = null;
+      st.bookTried = false;
       if (!dlg.open) dlg.showModal();
       st.view = 'draft';
       st.draft = null;
@@ -1176,7 +1283,7 @@
         const f = st.draft.form;
         // requestId — бронь из карточки заявки: заявка перейдёт на этап «Бронь»
         // Из заявки: куда и к какому времени доставить (со слов клиента боту или с сайта)
-        for (const k of ['vehicleId', 'bookFrom', 'bookTo', 'clientName', 'clientPhone', 'requestId', 'deliveryAddress', 'deliveryTime']) if (prefill[k]) f[k] = prefill[k];
+        for (const k of ['vehicleId', 'bookFrom', 'bookTo', 'clientName', 'clientPhone', 'requestId', 'handover', 'deliveryAddress', 'deliveryTime']) if (prefill[k]) f[k] = prefill[k];
         st.dirty = true;
         await flushSave();
       });
