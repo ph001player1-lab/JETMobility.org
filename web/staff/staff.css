@@ -3533,10 +3533,7 @@ body.gm-incity .as-dockbar { display: none; }
 .mcrm-sec { min-width: 0; margin-bottom: 6px; }
 .mcrm-sec__h { display: flex; align-items: center; gap: 6px; margin: 10px 2px 6px; color: var(--muted); font-size: 13px; font-weight: 700; letter-spacing: .3px; text-transform: uppercase; }
 .mcrm-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--line); }
-.mcrm-sec--now .mcrm-dot { background: var(--rent); }
-.mcrm-sec--stuck .mcrm-dot { background: var(--reserve); }
 .mcrm-sec--tasks .mcrm-dot { background: var(--tickets); }
-.mcrm-sec--plan .mcrm-dot { background: var(--muted); }
 .mcrm-c { min-width: 0; margin-bottom: 7px; padding: 10px 11px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); cursor: pointer; }
 .mcrm-c--red { border-color: color-mix(in srgb, var(--rent) 45%, var(--line)); box-shadow: inset 3px 0 0 var(--rent); }
 .mcrm-c--amber { border-color: color-mix(in srgb, var(--reserve) 45%, var(--line)); box-shadow: inset 3px 0 0 var(--reserve); }
@@ -3551,19 +3548,13 @@ body.gm-incity .as-dockbar { display: none; }
 .mcrm-m--bad { background: var(--rent-bg); color: var(--rent); }
 .mcrm-m--warn { background: var(--reserve-bg); color: var(--reserve); }
 .mcrm-pill { flex: none; padding: 1px 7px; font-size: 11px; }
-.mcrm-rows { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
-.mcrm-row { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 9px 11px; border-top: 1px solid var(--line); font-size: 14px; cursor: pointer; }
-.mcrm-row:first-child { border-top: 0; }
-.mcrm-row > b { flex: none; }
-.mcrm-row__what { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.mcrm-row .mcrm-m { max-width: 38%; }
 .mcrm-tasks { display: grid; gap: 7px; }
 .mcrm-lh { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 10px; margin: 2px 2px 8px; }
 .mcrm-lh b { font-size: 16px; }
 .mcrm-lh small { color: var(--muted); }
 .mcrm-calm { margin: 4px 2px 10px; padding: 10px 12px; border-radius: 12px; background: var(--free-bg); color: var(--free); font-weight: 600; }
 .mcrm-empty { margin: 8px 2px; }
-.mcrm-c:focus-visible, .mcrm-row:focus-visible, .mcrm-t:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.mcrm-c:focus-visible, .mcrm-t:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 
 /* «Переписка» одним нажатием на карточке доски «Заявок» */
 .rqc__foot { margin-top: 6px; display: grid; gap: 6px; }

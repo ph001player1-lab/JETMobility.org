@@ -25,7 +25,6 @@
   const DEFAULT_WORKS = { maintenance: ['oil', 'oil_filter'] };
   const VIEW_KEY = 'sv_view';
   // Телефон (экран уже 700 точек): «Важное» (мини-CRM как в «Игре») или «Список»; доски нет
-  const PHONE_KEY = 'sv_phone_view';
   const NARROW = '(max-width: 699.98px)';
   const narrow = () => { try { return window.matchMedia(NARROW).matches; } catch { return false; } };
   const TILES = ['new', 'accepted', 'work', 'parts', 'done', 'k:maintenance', 'k:repair', 'all'];
@@ -54,7 +53,7 @@
     const st = {
       data: null, failed: false, loading: false, kind: '', mine: false, view: savedView(), showOld: false,
       mode: null, id: null, busy: false, msg: null, comment: false, flash: null,
-      phoneView: (() => { try { return localStorage.getItem(PHONE_KEY) === 'list' ? 'list' : 'crm'; } catch { return 'crm'; } })(), tile: null,
+      tile: null,
       prefill: null, insp: { data: null, loading: false, busy: false, open: inOpenSaved() }
     };
     let flashTimer = null;
@@ -202,7 +201,7 @@
     const msOf = (iso) => Date.parse(iso) || 0;
     const minSince = (iso) => Math.max(0, Math.floor((Date.now() - msOf(iso)) / 60000));
     const partsStuck = (x) => x.stage === 'parts' && Date.now() - msOf(x.stageAt) > PARTS_STUCK_MS;
-    /** «Взять сейчас»: новые и срочные; «Зависли»: запчасти дольше 3 дней, срок прошёл; остальное — по плану */
+    /** Цвет карточки: новые и срочные; зависли — запчасти дольше 3 дней, срок прошёл; остальное — по плану */
     function heat(x) {
       if (!OPEN.includes(x.stage)) return 'closed';
       if (x.stage === 'new' || x.priority === 'urgent') return 'now';
@@ -252,11 +251,6 @@
         </article>`;
     }
 
-    function phoneRow(x) {
-      const car = x.plate || '';
-      return `<div class="mcrm-row" data-sv-card="${x.id}" tabindex="0"><b>${ICON[x.kind] || ''} ${esc(no(x))}</b><span class="mcrm-row__what">${esc(titleOf(x))}${car ? ` · ${esc(car)}` : ''}</span>${pill(x)}${mark(x)}</div>`;
-    }
-
     const phoneOrder = (a, b) => (a.stage !== b.stage ? STAGES.indexOf(a.stage) - STAGES.indexOf(b.stage) : OPEN.includes(a.stage) ? order(a, b) : closedOrder(a, b));
 
     function phoneView() {
@@ -276,14 +270,11 @@
         body = `<div class="mcrm-lh"><b>${esc(t(`sv.tile.${key}`))} · ${items.length}</b><small>${esc(t(`sv.sort.${['done', 'all'].includes(key) ? key : 'open'}`))}</small></div>
           ${items.map((x) => phoneCard(x, !['new', 'accepted', 'work', 'parts', 'done'].includes(tile))).join('') || `<p class="muted mcrm-empty">${esc(t('sv.tileEmpty'))}</p>`}`;
       } else {
-        const now = pool.filter((x) => heat(x) === 'now').sort((a, b) => Number(hot(b)) - Number(hot(a)) || order(a, b));
-        const stuck = pool.filter((x) => heat(x) === 'stuck').sort(phoneOrder);
-        const plan = pool.filter((x) => heat(x) === 'plan').sort(phoneOrder);
-        const sec = (cls, title, n, html) => `<section class="mcrm-sec mcrm-sec--${cls}"><h3 class="mcrm-sec__h"><span class="mcrm-dot"></span>${esc(title)} · ${n}</h3>${html}</section>`;
-        body = `${now.length ? sec('now', t('sv.sec.now'), now.length, now.map((x) => phoneCard(x, true)).join('')) : ''}
-          ${stuck.length ? sec('stuck', t('sv.sec.stuck'), stuck.length, stuck.map((x) => phoneCard(x, true)).join('')) : ''}
-          ${!now.length && !stuck.length ? `<p class="mcrm-calm">✅ ${esc(t('sv.calm'))}</p>` : ''}
-          ${plan.length ? sec('plan', t('sv.sec.plan'), plan.length, `<div class="mcrm-rows">${plan.map(phoneRow).join('')}</div>`) : ''}`;
+        // Все открытые заявки одним списком (решение владельца 10.12): просроченные и срочные сверху;
+        // красная карточка — взять сейчас, жёлтая — зависла
+        const open = pool.filter((x) => OPEN.includes(x.stage)).sort(order);
+        body = `<div class="mcrm-lh"><b>${esc(t('sv.openList'))} · ${open.length}</b><small>${esc(t('sv.sort.open'))}</small></div>
+          ${open.map((x) => phoneCard(x, true)).join('') || `<p class="mcrm-calm">✅ ${esc(t('sv.noOpen'))}</p>`}`;
       }
       return `<div class="mcrm"><div class="mcrm-tiles">${tiles}</div>${body}</div>`;
     }
@@ -299,10 +290,11 @@
       const newN = all.filter((x) => x.stage === 'new').length;
       const list = visible();
       const phone = narrow();
-      const crm = phone && st.phoneView !== 'list';
+      // Телефон — только мини-CRM: плитки и компактные карточки, без «Важного» и большого списка (старые закрытые — на компьютере)
+      const crm = phone;
       const views = phone
-        ? ['crm', 'list'].map((v) => `<button type="button" class="chip" data-sv-phone="${v}" aria-pressed="${crm === (v === 'crm')}">${v === 'crm' ? '⚡' : '☰'} ${esc(t(v === 'crm' ? 'sv.important' : 'sv.viewList'))}</button>`).join('')
-        : `<button type="button" class="chip" data-sv-view="list" aria-pressed="${st.view === 'list'}">☰ ${esc(t('sv.viewList'))}</button>
+        ? ''
+        : `<span class="svc-sep"></span><button type="button" class="chip" data-sv-view="list" aria-pressed="${st.view === 'list'}">☰ ${esc(t('sv.viewList'))}</button>
           <button type="button" class="chip" data-sv-view="board" aria-pressed="${st.view === 'board'}">▦ ${esc(t('sv.viewBoard'))}</button>`;
       return `<div class="svc">
         <div class="svc-head">
@@ -313,7 +305,6 @@
         <div class="chips svc-toggles">
           <button type="button" class="chip" data-sv-mine="0" aria-pressed="${!st.mine}">${esc(t('sv.all'))}</button>
           <button type="button" class="chip" data-sv-mine="1" aria-pressed="${st.mine}" title="${esc(t(st.data.lead ? 'sv.mineHintLead' : 'sv.mineHint'))}">${esc(t('sv.mine'))}</button>
-          <span class="svc-sep"></span>
           ${views}
         </div>
         ${st.flash ? `<p class="md-status is-${st.flash.kind}" role="status">${esc(st.flash.text)}</p>` : ''}
@@ -785,14 +776,6 @@
       }
       const tileBtn = event.target.closest('[data-sv-tile]');
       if (tileBtn) { st.tile = st.tile === tileBtn.dataset.svTile ? null : tileBtn.dataset.svTile; ctx.rerender(); return true; }
-      const pv = event.target.closest('[data-sv-phone]');
-      if (pv) {
-        st.phoneView = pv.dataset.svPhone === 'list' ? 'list' : 'crm';
-        st.tile = null;
-        try { localStorage.setItem(PHONE_KEY, st.phoneView); } catch { /* приватный режим */ }
-        ctx.rerender();
-        return true;
-      }
       const card = event.target.closest('[data-sv-card]');
       if (card) { open('card', card.dataset.svCard); return true; }
       if (event.target.closest('[data-sv-new]')) { open('new'); return true; }
