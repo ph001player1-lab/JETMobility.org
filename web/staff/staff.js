@@ -241,7 +241,6 @@
     // Заявки по умолчанию — доской (новый ключ: прежний выбор «списком» не мешает); выбор списка запоминается
     reqView: (() => { try { return localStorage.getItem('jr_req_view2') === 'list' ? 'list' : 'board'; } catch { return 'board'; } })(),
     // На телефоне: «Важное» (мини-CRM) или «Список»
-    reqPhone: (() => { try { return localStorage.getItem('jr_req_view_phone') === 'list' ? 'list' : 'crm'; } catch { return 'crm'; } })(),
     reqMine: false,
     expanded: new Set(),
     loginEmail: '',
@@ -3115,12 +3114,13 @@
     const archivedCount = state.requests.filter((r) => r.archived).length + (state.tasks || []).filter((x) => x.archived).length;
     // Клиентские и внутренние (от коллег) — вместе; у кого нет доступа к клиентским — только свои внутренние
     const client = can('requests.view') || can('overview.view');
-    // Телефон (экран уже 700 точек): без доски — «Важное» (мини-CRM как в «Игре») или «Список»
+    // Телефон (экран уже 700 точек): только мини-CRM как в «Игре» — плитки этапов и компактные карточки
+    // одним списком (решение владельца 10.12: без «Важного» и без большого «Списка»; архив — на компьютере)
     const phone = isNarrow();
-    const crmPhone = phone && client && state.reqPhone !== 'list';
+    const crmPhone = phone && client;
     const board = !phone && state.reqView === 'board';
     const views = phone
-      ? (client ? ['crm', 'list'].map((v) => `<button type="button" class="chip" data-rq-phone="${v}" aria-pressed="${crmPhone === (v === 'crm')}">${v === 'crm' ? '⚡' : '☰'} ${esc(t(v === 'crm' ? 'rq.important' : 'rq.list'))}</button>`).join('') : '')
+      ? ''
       : ['list', 'board'].map((v) => `<button type="button" class="chip" data-rq-view="${v}" aria-pressed="${state.reqView === v}">${v === 'list' ? '☰' : '▦'} ${esc(t(`rq.${v}`))}</button>`).join('');
     const mine = `<button type="button" class="chip" data-rq-mine aria-pressed="${state.reqMine}">👤 ${esc(t('rq.mine'))}</button>`;
     const filters = board ? '' : ['all', 'new', 'taken', ...(archivedCount ? ['archive'] : [])].map((id) =>
@@ -4231,13 +4231,6 @@
       if (rqView) {
         state.reqView = rqView.dataset.rqView === 'board' ? 'board' : 'list';
         try { localStorage.setItem('jr_req_view2', state.reqView); } catch { /* хранилище недоступно */ }
-        return render();
-      }
-      const rqPhone = event.target.closest('[data-rq-phone]');
-      if (rqPhone) {
-        state.reqPhone = rqPhone.dataset.rqPhone === 'list' ? 'list' : 'crm';
-        reqcrm.setTile(null);
-        try { localStorage.setItem('jr_req_view_phone', state.reqPhone); } catch { /* хранилище недоступно */ }
         return render();
       }
       if (event.target.closest('[data-rq-mine]')) { state.reqMine = !state.reqMine; return render(); }

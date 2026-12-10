@@ -16,9 +16,10 @@
   const OLD_MS = 14 * 86400000;
   const CH = { whatsapp: '🟢', telegram: '✈️', site: '🌐', agent: '🤝' };
 
-  const SORT_KEY = 'jr_req_sort';
+  /** Новый ключ: после смены порядка по умолчанию на «Свежие» все начинают с него */
+  const SORT_KEY = 'jr_req_sort2';
   function savedSort() {
-    try { const v = localStorage.getItem(SORT_KEY); return ['num', 'fresh'].includes(v) ? v : 'num'; } catch { return 'num'; }
+    try { const v = localStorage.getItem(SORT_KEY); return ['num', 'fresh'].includes(v) ? v : 'fresh'; } catch { return 'fresh'; }
   }
 
   function create(ctx) {
@@ -253,13 +254,8 @@
         </article>`;
     }
 
-    function phoneRow(r) {
-      const what = whatOf(r);
-      return `<div class="mcrm-row" data-rq-card="${r.id}" tabindex="0"><b>#${r.id}</b><span class="mcrm-row__what">${esc(what || r.clientName || '—')}</span>${smallPill(r)}${mark(r)}</div>`;
-    }
-
     /**
-     * Телефонный вид: плитки этапов, ниже «Важное» (горит → зависли → по плану) или заявки одного этапа.
+     * Телефонный вид: плитки этапов, ниже «Важное» (все открытые заявки одним списком) или заявки одного этапа.
      * list — клиентские заявки без архива; tasks — внутренние; opts: { canWork, mine }
      */
     function phone(list, tasks, opts = {}) {
@@ -285,17 +281,13 @@
           ${own.length ? `<div class="mcrm-tasks">${own.map(taskMini).join('')}</div>` : ''}
           ${items.map((r) => phoneCard(r, canWork, shownTile === 'all')).join('') || `<p class="muted mcrm-empty">${esc(t(searching() ? 'rq.notFound' : 'rq.tileEmpty'))}</p>`}`;
       } else {
-        // В «Важном» те же разделы; внутри раздела — выбранный порядок (по умолчанию свежие номера сверху)
-        const now = pool.filter((r) => heat(r) === 'now');
-        const stuck = pool.filter((r) => heat(r) === 'stuck');
-        const plan = pool.filter((r) => heat(r) === 'plan');
+        // «Важное» — все открытые заявки одним списком в выбранном порядке (по умолчанию «Свежие»);
+        // кто ждёт ответа — красная карточка, зависшая — жёлтая. Внутренние заявки — над списком
+        const open = pool.filter((r) => OPEN_STAGES.includes(r.stage));
         const own = arrange((tasks || []).filter((x) => (x.stage === 'new' || x.stage === 'work') && (!mine || x.mine)), { task: true });
-        const sec = (cls, title, n, html) => `<section class="mcrm-sec mcrm-sec--${cls}"><h3 class="mcrm-sec__h"><span class="mcrm-dot"></span>${esc(title)} · ${n}</h3>${html}</section>`;
-        body = `${now.length ? sec('now', t('rq.sec.now'), now.length, now.map((r) => phoneCard(r, canWork, true)).join('')) : ''}
-          ${stuck.length ? sec('stuck', t('rq.sec.stuck'), stuck.length, stuck.map((r) => phoneCard(r, canWork, true)).join('')) : ''}
-          ${!now.length && !stuck.length ? `<p class="mcrm-calm">✅ ${esc(t('rq.calm'))}</p>` : ''}
-          ${own.length ? sec('tasks', t('rq.sec.tasks'), own.length, `<div class="mcrm-tasks">${own.map(taskMini).join('')}</div>`) : ''}
-          ${plan.length ? sec('plan', t('rq.sec.plan'), plan.length, `<div class="mcrm-rows">${plan.map(phoneRow).join('')}</div>`) : ''}`;
+        body = `${own.length ? `<section class="mcrm-sec mcrm-sec--tasks"><h3 class="mcrm-sec__h"><span class="mcrm-dot"></span>${esc(t('rq.sec.tasks'))} · ${own.length}</h3><div class="mcrm-tasks">${own.map(taskMini).join('')}</div></section>` : ''}
+          <div class="mcrm-lh"><b>${esc(t('rq.openList'))} · ${open.length}</b><small>${esc(t(`rq.orderHint.${st.sort}`))}</small></div>
+          ${open.map((r) => phoneCard(r, canWork, true)).join('') || `<p class="mcrm-calm">✅ ${esc(t('rq.noOpen'))}</p>`}`;
       }
       return `<div class="mcrm">${tools(pool.length)}<div class="mcrm-tiles">${tiles}</div>${body}</div>`;
     }
@@ -307,8 +299,8 @@
     const taskMove = (x) => Math.max(ms(x.stageAt), ms(x.createdAt), ...(x.notes || []).map((n) => ms(n.at)));
 
     /**
-     * Порядок: «num» — по порядку номеров: сверху последняя заявка, внизу №1 (по умолчанию);
-     * «fresh» — где недавно что-то было
+     * Порядок: «fresh» — где недавно что-то было, сверху (по умолчанию);
+     * «num» — по порядку номеров: сверху последняя заявка, внизу №1
      */
     function order(task) {
       const act = task ? taskMove : activity;
@@ -350,7 +342,7 @@
 
     /** Поиск и порядок — над списком, доской и телефонным видом */
     function tools(found) {
-      const chips = ['num', 'fresh'].map((k) => `<button type="button" class="chip" data-rq-sort="${k}" aria-pressed="${st.sort === k}" title="${esc(t(`rq.orderHint.${k}`))}">${esc(t(`rq.order.${k}`))}</button>`).join('');
+      const chips = ['fresh', 'num'].map((k) => `<button type="button" class="chip" data-rq-sort="${k}" aria-pressed="${st.sort === k}" title="${esc(t(`rq.orderHint.${k}`))}">${esc(t(`rq.order.${k}`))}</button>`).join('');
       return `<div class="rq-tools">
           <input class="search rq-tools__q" type="search" data-rq-search value="${esc(st.q)}" placeholder="${esc(t('rq.searchPh'))}" aria-label="${esc(t('rq.searchPh'))}" autocomplete="off">
           <div class="chips rq-tools__sort" role="group" aria-label="${esc(t('rq.orderBy'))}"><span class="muted rq-tools__lbl">${esc(t('rq.orderBy'))}</span>${chips}</div>
