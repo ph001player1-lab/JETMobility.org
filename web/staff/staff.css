@@ -2783,6 +2783,19 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 /* Заявка как сделка: этапы, что сделано, кнопки; доска по этапам */
 .rq-bar { margin-bottom: 12px; align-items: center; }
 .rq-bar__sep { flex: none; width: 1px; align-self: stretch; background: var(--line); margin: 0 2px; }
+/* Поиск и порядок заявок — над списком, доской и телефонным видом */
+.rq-tools { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 0 0 12px; min-width: 0; }
+.rq-tools__q { flex: 1 1 260px; min-width: 0; max-width: 460px; }
+.rq-tools__sort { align-items: center; min-width: 0; }
+.rq-tools__lbl { font-size: 13px; white-space: nowrap; }
+.rq-tools__found { margin: -4px 0 12px; font-size: 13px; }
+.rq-om { font-size: 12px; font-weight: 600; color: var(--service); white-space: nowrap; }
+@media (max-width: 699px) {
+  .rq-tools { gap: 8px; }
+  .rq-tools__q { flex-basis: 100%; max-width: none; }
+  .rq-tools__lbl { display: none; }
+  .rq-tools__sort .chip { padding: 6px 11px; }
+}
 .rq-pill--new { background: var(--rent); color: #fff; }
 .rq-pill--work { background: var(--service-bg); color: var(--service); }
 .rq-pill--booked { background: var(--reserve-bg); color: var(--reserve); }

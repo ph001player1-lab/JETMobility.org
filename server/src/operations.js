@@ -47,6 +47,7 @@ import { invalidateFleet, getPortalSnapshot, getFleet, plateKey } from './fleet.
 import { quotePlate } from './pricing.js';
 import { rentalDays } from './format.js';
 import { addStatusEvent, eventReport, handoverLine, setEventWa, invalidateStatuses, addCheck, StatusError, eventsOfOp, undoEvent } from './vehicleStatus.js';
+import { bookingExtras, bookingReport } from './bookingExtras.js';
 import { postFleetEvent, postMoneyEvent, postMoneyCopy } from './wabot.js';
 import { STAFF_PAY, MONEY_KINDS, payees, payeeOf } from './payees.js';
 import { saveDocument, deleteDocument, contractFor, contractById, addDocPhotos, docBrief, savePendingPhotos, DocError } from './documents.js';
@@ -528,7 +529,7 @@ export async function opDraftClient(staff, req, res) {
 /* --------------------------------------------------------- Применить */
 
 /** Статус техники — как из «Парка»: событие, ремонт в карточке, отчёт в группу */
-async function setStatus(vehicle, input, staff, images = [], details = []) {
+async function setStatus(vehicle, input, staff, images = [], details = [], report = null) {
   let event;
   try {
     event = addStatusEvent(vehicle, { ...input, opId: currentOpId() }, staff);
@@ -542,7 +543,9 @@ async function setStatus(vehicle, input, staff, images = [], details = []) {
   invalidateStatuses();
   const after = (await getPortalSnapshot().catch(() => null))?.cars.find((c) => c.vehicleId === vehicle.id);
   if (after?.needsCheck) addCheck(after, 'portal', staff, 'статус поставлен из «＋ Операция»');
-  const wa = await postFleetEvent(eventReport(event, vehicle.clientModel || vehicleName(vehicle), details), images);
+  // Свой текст отчёта (бронь — в формате компании) или обычный; метка портала — в конце, как всегда
+  const text = report ? `${report}\n[portal #${event.id} · ${event.by_name || event.by_email}]` : eventReport(event, vehicle.clientModel || vehicleName(vehicle), details);
+  const wa = await postFleetEvent(text, images);
   setEventWa(event.id, wa.status, wa.error || null);
   return { type: 'status', kind: input.kind, plate: vehicle.plate, eventId: event.id, wa: wa.status, photos: wa.status === 'sent' ? images.length : 0 };
 }
@@ -925,7 +928,10 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     if (phone.replace(/\D/g, '').length < 6) throw new HttpError(400, 'phone_required');
     const paid = num(f.paid) || 0;
     const total = int(f.total) || 0;
-    if (total && paid > total) throw new HttpError(400, 'prepaid_over_total');
+    // Предоплата может покрыть и доставку, и залог в батах — не больше всей суммы брони
+    const ex = bookingExtras(f) || {};
+    const due = total + (ex.deliveryFee || 0) + (ex.deposit && ex.depositCur !== 'USD' ? ex.deposit : 0);
+    if (total && paid > due) throw new HttpError(400, 'prepaid_over_total');
     const method = PAY_METHODS.includes(f.payMethod) ? f.payMethod : null;
     if (paid > 0 && !method) throw new HttpError(400, 'method_required');
     let m = null;
@@ -935,8 +941,11 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     // Сумма аренды, предоплата и остаток — строками, как в отчётах группы
     const paidLine = [total ? `Total: ${moneyText(total, 'THB')}` : '', m ? `Prepaid: ${moneyText(m.amount, 'THB')}${method ? ` (${PAY_EN[method]})` : ''}` : '',
       total ? `Left: ${moneyText(Math.max(0, total - paid), 'THB')}` : ''].filter(Boolean).join(' · ');
+    // Отчёт в группу в формате компании: сутки, аренда, залог, доставка, итого, как заплатит, шлемы, контакт, менеджер
+    const report = bookingReport({ vehicle: vehicle.clientModel || vehicleName(vehicle), plate: vehicle.plate, from, to, form: f, prepaid: m ? m.amount : 0, prepaidMethod: method,
+      clientName: name, clientPhone: phone, manager: staff.name || staff.email });
     // Фото брони (скриншот переписки и т. п.) — только в отчёт группы, в архив техники не идут
-    done.push(await setStatus(vehicle, { kind: 'reserve', from, to, clientName: name, clientPhone: phone, note: [paidLine, text(f.note, 200)].filter(Boolean).join(' · ') }, staff, all));
+    done.push(await setStatus(vehicle, { kind: 'reserve', from, to, clientName: name, clientPhone: phone, note: [paidLine, text(f.note, 200)].filter(Boolean).join(' · ') }, staff, all, [], report));
     if (m) {
       done.push({ type: 'money', dir: 'in', kind: 'booking', thb: m.thb });
       moneyCopy('Booking prepaid', m, vehicle, `${name} ${from.slice(8, 10)}.${from.slice(5, 7)}–${to.slice(8, 10)}.${to.slice(5, 7)}`, staff);

@@ -320,6 +320,37 @@ const TEXTS = {
     th: '💰 ค่าเช่า: {total} · ได้รับเงินจองแล้ว: {prepaid} · ชำระเมื่อรับรถ: {rest}',
     zh: '💰 租金：{total} · 已收定金：{prepaid} · 取车时支付：{rest}'
   },
+  // Что ещё к брони (поля брони «＋ Операция»): доставка, время, шлемы, детское кресло — строками под суммой
+  deal_confirm_delivery: {
+    en: '🚚 Delivery: {address}',
+    ru: '🚚 Доставка: {address}',
+    th: '🚚 จัดส่งที่: {address}',
+    zh: '🚚 送车地址：{address}'
+  },
+  deal_confirm_delivery_time: {
+    en: '🕒 Delivery time: {time}',
+    ru: '🕒 Время доставки: {time}',
+    th: '🕒 เวลาจัดส่ง: {time}',
+    zh: '🕒 送车时间：{time}'
+  },
+  deal_confirm_time: {
+    en: '🕒 Pickup time: {time}',
+    ru: '🕒 Время выдачи: {time}',
+    th: '🕒 เวลารับรถ: {time}',
+    zh: '🕒 取车时间：{time}'
+  },
+  deal_confirm_helmets: {
+    en: '🪖 Helmets: {n}',
+    ru: '🪖 Шлемы: {n}',
+    th: '🪖 หมวกกันน็อก: {n}',
+    zh: '🪖 头盔：{n}'
+  },
+  deal_confirm_child_seat: {
+    en: '👶 Child seat: {n}',
+    ru: '👶 Детское кресло: {n}',
+    th: '👶 คาร์ซีทเด็ก: {n}',
+    zh: '👶 儿童座椅：{n}'
+  },
   // Напоминания клиентам (botReminders.js): накануне выдачи, накануне возврата, «пропал посреди оформления»
   remind_pickup: {
     en: 'Hi! This is the JET Mobility virtual assistant. A quick reminder: your {what} rental starts tomorrow, {date}. If the time is not agreed yet or your plans change, please message us.',

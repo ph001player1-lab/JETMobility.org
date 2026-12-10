@@ -40,6 +40,7 @@ import { clientByContact } from './crm.js';
 import { todayIso } from './dates.js';
 import { opsRights } from './opsRegistry.js';
 import { rentEndMs, isOverdue } from './rentRules.js';
+import { bookingExtras } from './bookingExtras.js';
 
 const DAY_MS = 86400000;
 const CACHE_MS = 20 * 1000;
@@ -559,8 +560,17 @@ function brief(c, { vehicleId = null, contacts = false } = {}) {
     // В Автопрокате продлили (дата из WS): { until, portalUntil, checked } — «Внести продление» в карточке
     wsExtended: c.wsExtended || null,
     // Бронь: в Автопрокате другие даты { from, to|null, seen, sig, checked } — «Верно: Автопрокат» / «Верно: портал»
-    wsDates: c.wsDates || null
+    wsDates: c.wsDates || null,
+    // Бронь из «＋ Операция»: шлемы, детское кресло, куда и к какому времени доставить
+    extras: c.kind === 'booking' ? extrasOf(last) : null
   };
+}
+
+/** «Что ещё нужно» к брони — из формы операции брони (только брони портала) */
+function extrasOf(p) {
+  if (!p?.opId) return null;
+  const op = qq().op.get(p.opId);
+  return op ? bookingExtras(parse(op.form, {}) || {}) : null;
 }
 
 /** История карточки: шаги всех частей, по времени */

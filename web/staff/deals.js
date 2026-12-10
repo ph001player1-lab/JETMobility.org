@@ -140,11 +140,41 @@
     const recent = (c, data) => Date.parse(c.end || c.span.to) > Date.parse(data.now) - 30 * DAY;
 
     /** Строка карточки: список в технике, клиент, поиск */
+    /** Бронь: что ещё нужно — коротко для строки списка («🚚 14:00 · 🪖 2») */
+    function extrasShort(c) {
+      const x = c.extras;
+      if (!x) return '';
+      return [x.address || x.deliveryFee ? `🚚${x.time ? ` ${x.time}` : ''}` : x.time ? `🕒 ${x.time}` : '', x.helmets ? `🪖 ${x.helmets}` : '', x.childSeat ? `👶 ${x.childSeat}` : ''].filter(Boolean).join(' ');
+    }
+    /** Адрес доставки: текст + «🗺 карта» (ссылка из адреса или поиск адреса в Google Maps) */
+    function placeHtml(a) {
+      const url = /https?:\/\/[^\s<>"']+/.exec(a)?.[0] || '';
+      const text = url ? a.replace(url, ' ').replace(/\s+/g, ' ').trim() : a;
+      const href = url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a)}`;
+      return `${esc(text)}${text ? ' ' : ''}<a href="${esc(href)}" target="_blank" rel="noopener">🗺 ${esc(tr('на карте'))}</a>`;
+    }
+    const CLIENT_PAY = { cash: 'Наличные', transfer: 'Перевод', usdt: 'USDT', card: 'Карта' };
+    /** Бронь: строки карточки — цена за сутки, залог, как заплатит клиент, доставка (куда, во сколько, сколько), шлемы, детское кресло */
+    function extrasRows(c) {
+      const x = c.extras;
+      if (!x) return [];
+      const fee = x.deliveryFee ? money(x.deliveryFee) : '';
+      const place = [x.address ? placeHtml(x.address) : '', x.time ? `🕒 ${esc(x.time)}` : '', fee ? esc(fee) : ''].filter(Boolean).join(' · ');
+      return [
+        x.perDay ? [tr('Цена за сутки'), esc(money(x.perDay))] : null,
+        x.deposit ? [tr('Залог'), esc(x.depositCur === 'USD' ? `$${x.deposit}` : money(x.deposit))] : null,
+        x.clientPay ? [tr('Клиент заплатит'), esc(tr(CLIENT_PAY[x.clientPay] || x.clientPay))] : null,
+        x.address || x.deliveryFee ? [tr('Доставка'), place] : x.time ? [tr('Время выдачи'), place] : null,
+        x.helmets ? [tr('Шлемы'), esc(String(x.helmets))] : null,
+        x.childSeat ? [tr('Детское кресло'), esc(String(x.childSeat))] : null
+      ].filter(Boolean);
+    }
+
     function rowHtml(c, { withPlate = false } = {}) {
       const phase = phaseOf(c);
       const who = c.kind === 'service' ? c.what : c.client?.name || c.client?.phone || '';
       const sub = [datesText(c), who, c.kind === 'rent' ? tr('{n} дн.', { n: daysOf(c) }) : '', c.money?.in ? tr('оплачено {sum}', { sum: money(c.money.in) }) : '',
-        withPlate ? `${c.model} · ${c.plate}` : ''].filter(Boolean).join(' · ');
+        extrasShort(c), withPlate ? `${c.model} · ${c.plate}` : ''].filter(Boolean).join(' · ');
       const links = [
         c.swapFrom ? `${tr('замена: из')} ${titleOf(c.swapFrom)}` : '', c.swapTo ? `${tr('замена: на')} ${titleOf(c.swapTo)}` : '',
         c.issuedTo ? `→ ${titleOf(c.issuedTo)}` : '', ...(c.bookings || []).map((b) => `${tr('из брони')} ${titleOf(b)}`),
@@ -619,6 +649,7 @@
         [tr('Клиент'), client ? `${esc(client)}${crm}` : `<span class="muted">—</span>`],
         [tr('Техника'), `${esc(c.model)} · ${vehicles}`],
         [tr('Даты'), esc(`${datesText(c)}${c.kind === 'rent' ? ` · ${tr('{n} дн.', { n: daysOf(c) })}` : ''}`)],
+        ...extrasRows(c),
         c.kind === 'service' && c.what ? [tr('Что делали'), esc(c.what)] : null,
         c.issuedTo ? [tr('Выдана'), `<button type="button" class="link" data-dl-open="${c.issuedTo.id}">${esc(titleOf(c.issuedTo))}</button>`] : null,
         c.swapFrom ? [tr('Замена: из'), `<button type="button" class="link" data-dl-open="${c.swapFrom.id}">${esc(titleOf(c.swapFrom))}</button> · ${esc(c.swapFrom.plate)}`] : null,

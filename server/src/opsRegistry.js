@@ -27,7 +27,7 @@ import { HttpError, sendJson, readJson } from './http.js';
 import { can } from './roles.js';
 import { getVehicle, vehicleByPlate, setRepair, keyOf } from './fleetStore.js';
 import { invalidateFleet } from './fleet.js';
-import { eventsOfOp, eventsBetween, getEvent, undoEvent, redoEvent, editEvent, eventReport, StatusError } from './vehicleStatus.js';
+import { eventsOfOp, eventsBetween, getEvent, undoEvent, redoEvent, editEvent, StatusError } from './vehicleStatus.js';
 import { addCashMove, movesOfOp, movesOfEvent, cancelMove, updateMove } from './cashMoves.js';
 import { postFleetEvent, postMoneyEvent, postMoneyCopy } from './wabot.js';
 import { STAFF_PAY, MONEY_KINDS, payees, payeeOf } from './payees.js';
@@ -36,6 +36,10 @@ import { isOwnerOrAdmin, allowedOps, anyKind } from './opPerms.js';
 import { PAY_METHODS, EXPENSE_CATEGORIES } from './ai/operation.js';
 import { todayIso } from './dates.js';
 import { payCategoryName, CAT_LANGS } from './payCategories.js';
+import { bookingExtras, bookingReport, extrasDiff } from './bookingExtras.js';
+
+// Поля брони «что ещё нужно» (в форме операции и в правке из «Операций»)
+const EXTRA_FIELDS = ['perDay', 'deposit', 'depositCur', 'deliveryFee', 'clientPay', 'helmets', 'childSeat', 'deliveryAddress', 'deliveryTime'];
 
 // Статья прихода (доставка, штраф…) — названием на языках портала; у залога и выдачи денег — нет
 const catNames = (m) => (m.dir === 'in' && m.category && m.category !== 'deposit' ? Object.fromEntries(CAT_LANGS.map((l) => [l, payCategoryName(m.category, l)])) : null);
@@ -115,7 +119,10 @@ function opItem(r, staff, full = false) {
   };
   if (kind === 'booking') {
     const b = bookingMoney(moves);
-    item.booking = { total: int(form.total), prepaid: b.prepaid, refunded: b.refunded, method: b.method, left: int(form.total) ? Math.max(0, int(form.total) - b.prepaid) : null };
+    const extras = bookingExtras(form);
+    // Остаток: аренда + доставка + залог в батах − предоплата (залог в долларах — отдельно)
+    const due = int(form.total) + (extras?.deliveryFee || 0) + (extras?.deposit && extras.depositCur !== 'USD' ? extras.deposit : 0);
+    item.booking = { total: int(form.total), prepaid: b.prepaid, refunded: b.refunded, method: b.method, left: due ? Math.max(0, due - b.prepaid) : null, extras };
   }
   if (!full) return item;
   return {
@@ -378,7 +385,10 @@ export async function opsEdit(staff, req, res) {
     const method = ch.payMethod === undefined ? undefined : (PAY_METHODS.includes(ch.payMethod) ? ch.payMethod : null);
     const b = bookingMoney(moves);
     const prepaid = paid === null ? b.prepaid : paid;
-    if (total && prepaid > total) throw new HttpError(400, 'prepaid_over_total');
+    // Предоплата может покрыть и доставку, и залог в батах — не больше всей суммы брони
+    const exNow = bookingExtras({ ...form, ...Object.fromEntries(EXTRA_FIELDS.filter((k) => ch[k] !== undefined).map((k) => [k, ch[k]])) }) || {};
+    const due = (total || 0) + (exNow.deliveryFee || 0) + (exNow.deposit && exNow.depositCur !== 'USD' ? exNow.deposit : 0);
+    if (total && prepaid > due) throw new HttpError(400, 'prepaid_over_total');
     // Предоплата без способа оплаты — нельзя (касса и Daily Report разойдутся)
     if (prepaid > 0 && !(method === undefined ? b.ins[0]?.method : method)) throw new HttpError(400, 'method_required');
     // Деньги: одна запись предоплаты — меняем её; не было — добавляем; убрали — отменяем
@@ -404,6 +414,13 @@ export async function opsEdit(staff, req, res) {
       what.push(`клиент ${[ev.client_name, ev.client_phone].filter(Boolean).join(' ') || '—'} → ${[e2.client_name, e2.client_phone].filter(Boolean).join(' ') || '—'}`);
     }
     if (total !== int(form.total)) what.push(`сумма ${int(form.total) || 0} → ${total || 0} ฿`);
+    // Шлемы, кресло, адрес и время доставки: что прислали — меняем, остальное как было
+    const extrasBefore = bookingExtras(form);
+    const extrasForm = { ...form };
+    for (const k of EXTRA_FIELDS) if (ch[k] !== undefined) extrasForm[k] = ch[k];
+    const extras = bookingExtras(extrasForm);
+    what.push(...extrasDiff(extrasBefore, extras));
+    for (const k of EXTRA_FIELDS) if (ch[k] !== undefined) form[k] = ch[k] === null ? '' : String(ch[k]);
     Object.assign(form, {
       vehicleId: vehicle.id, bookFrom: from, bookTo: to, total: total ?? '', paid: String(prepaid || ''),
       ...(method !== undefined ? { payMethod: method || '' } : {}),
@@ -411,7 +428,9 @@ export async function opsEdit(staff, req, res) {
       ...(ch.note !== undefined ? { note: text(ch.note, 200) } : {})
     });
     invalidateFleet();
-    report = eventReport({ ...e2, id: `op${r.id}` }, nameOf(vehicle)).replace(/^Booking/, 'Booking changed');
+    report = bookingReport({ head: extras?.address || extras?.deliveryFee ? 'Booking & delivery changed' : 'Booking changed', vehicle: nameOf(vehicle), plate: e2.plate,
+      from: e2.date_from, to: e2.date_to, form, prepaid, prepaidMethod: method === undefined ? b.ins[0]?.method : method,
+      clientName: e2.client_name, clientPhone: e2.client_phone, manager: who(staff) });
   } else if (['income', 'deposit_refund', 'extend'].includes(kind)) {
     const m = moves.find((x) => live(x) && (kind !== 'extend' || x.kind === 'extension'));
     if (!m) throw new HttpError(409, 'not_active');
@@ -441,7 +460,8 @@ export async function opsEdit(staff, req, res) {
   qq().setForm.run(JSON.stringify(form), new Date().toISOString(), pushHistory(r, staff, what.join('; ')), r.id);
   // Деньги — бухгалтеру; бронь — в рабочую (поменяли предоплату — и бухгалтеру копией)
   const where = MONEY_KINDS.has(kind) || kind === 'extend' ? 'money' : what.some((w) => w.startsWith('предоплата') || w.startsWith('способ оплаты')) ? 'both' : 'fleet';
-  const wa = report ? await tellGroup(report.split('\n').filter((l) => !/^\[portal /.test(l)), `op${r.id}`, staff, where) : null;
+  // Одной строкой с переносами — пустые строки между блоками отчёта брони остаются
+  const wa = report ? await tellGroup([report.split('\n').filter((l) => !/^\[portal /.test(l)).join('\n')], `op${r.id}`, staff, where) : null;
   console.log(`Operation op${r.id} («${kind}») changed by ${staff.email}: ${what.join('; ')}`);
   sendJson(res, 200, { ok: true, changed: true, wa });
 }
@@ -466,6 +486,8 @@ export function activeBookings(vehicleId = null) {
       clientName: ev.client_name || '', clientPhone: ev.client_phone || '', total: int(form.total), prepaid: b.prepaid - b.refunded, method: b.method,
       // Документы клиента из брони (паспорт, права) — договор при выдаче заполнится сам
       clientPassport: form.clientPassport || '', clientNationality: form.clientNationality || '', clientLicense: form.clientLicense || '', clientAddress: form.clientAddress || '',
+      // Шлемы, детское кресло, куда и к какому времени доставить — в договор при выдаче
+      extras: bookingExtras(form),
       by: r.staff_name || r.staff_email, at: r.done_at || r.updated_at
     });
   }
@@ -493,7 +515,8 @@ export function bookingsByRequest(since = new Date(Date.now() - 400 * DAY_MS).to
       opId: r.id, at: r.done_at || r.updated_at, state: r.state || null, stateAt: r.state_at || null, stateInfo: parse(r.state_info, null),
       vehicleId: v?.id || null, plate: ev?.plate || '', vehicle: nameOf(v), from: ev?.date_from || form.bookFrom || null, to: ev?.date_to || form.bookTo || null,
       clientName: ev?.client_name || form.clientName || '', clientPhone: ev?.client_phone || form.clientPhone || '',
-      total: int(form.total), prepaid: b.prepaid - b.refunded, active: !r.state && Boolean(ev && !ev.undone_at)
+      total: int(form.total), prepaid: b.prepaid - b.refunded, active: !r.state && Boolean(ev && !ev.undone_at),
+      extras: bookingExtras(form)
     };
     if (!out.has(requestId)) out.set(requestId, []);
     out.get(requestId).push(item);

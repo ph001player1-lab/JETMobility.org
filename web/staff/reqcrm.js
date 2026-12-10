@@ -16,9 +16,14 @@
   const OLD_MS = 14 * 86400000;
   const CH = { whatsapp: '🟢', telegram: '✈️', site: '🌐', agent: '🤝' };
 
+  const SORT_KEY = 'jr_req_sort';
+  function savedSort() {
+    try { const v = localStorage.getItem(SORT_KEY); return ['num', 'fresh', 'idle'].includes(v) ? v : 'num'; } catch { return 'num'; }
+  }
+
   function create(ctx) {
     const { api, t, esc } = ctx;
-    const st = { mode: null, id: null, stage: null, preview: null, options: null, msg: null, busy: false, drag: null, showOld: false, tile: null };
+    const st = { mode: null, id: null, stage: null, preview: null, options: null, msg: null, busy: false, drag: null, showOld: false, tile: null, q: '', sort: savedSort() };
     const reqById = (id) => ctx.requests().find((r) => r.id === Number(id)) || null;
     const dm = (iso) => (iso ? ctx.shortDate(iso) : '—');
     const stageName = (s) => t(`rq.stage.${s}`);
@@ -45,6 +50,16 @@
       if (b && b.state !== 'cancelled') {
         const money = [b.total ? ctx.money(b.total) : null, b.prepaid ? t('rq.prepaid', { sum: ctx.money(b.prepaid) }) : null].filter(Boolean).join(' · ');
         lines.push(`🚗 <b>${esc(b.vehicle || '—')}</b>${b.plate ? ` (${esc(b.plate)})` : ''} · ${esc(dm(b.from))}–${esc(dm(b.to))}${money ? ` · ${esc(money)}` : ''}`);
+        const x = b.extras;
+        if (x) {
+          const dep = x.deposit ? (x.depositCur === 'USD' ? `$${x.deposit}` : ctx.money(x.deposit)) : '';
+          const pay = [dep ? t('rq.bkDeposit', { sum: dep }) : '', x.deliveryFee ? t('rq.bkDelivery', { sum: ctx.money(x.deliveryFee) }) : '',
+            x.clientPay ? t('rq.bkPay', { how: t(`op.cpay.${x.clientPay}`) }) : ''].filter(Boolean).join(' · ');
+          if (pay) lines.push(`💵 ${esc(pay)}`);
+          const more = [x.address ? `📍 ${esc(x.address)}` : '', x.time ? `🕒 ${esc(x.time)}` : '', x.helmets ? `🪖 ${esc(t('rq.helmets', { n: x.helmets }))}` : '',
+            x.childSeat ? `👶 ${esc(t('rq.childSeat', { n: x.childSeat }))}` : ''].filter(Boolean).join(' · ');
+          if (more) lines.push(more);
+        }
       } else if (b?.state === 'cancelled') lines.push(`<span class="muted">🚫 ${esc(t('rq.bookingCancelled', { vehicle: b.vehicle || '' }))}</span>`);
       if (d.confirmed) lines.push(`✅ ${esc(t('rq.confirmedBy', { time: ctx.dateTime(d.confirmed.at), name: d.confirmed.by || '—' }))}`);
       if (d.contract) lines.push(`📄 <button type="button" class="link" data-rq-contract="${d.contract.id}">${esc(t('rq.contract', { number: d.contract.number }))}</button>${d.issue?.kind === 'rent' ? ` · ${esc(t(d.issue.active ? 'rq.issued' : 'rq.returned'))}` : ''}`);
@@ -93,6 +108,7 @@
           ${extraLines(r, 'rqc__by')}
           ${r.takenBy ? `<div class="rqc__by muted">👤 ${esc(r.takenBy)}</div>` : ''}
           ${r.deal?.lost ? `<div class="rqc__by muted">✖ ${esc(t(`rq.lost.${r.deal.lost.reason}`))}</div>` : ''}
+          ${orderMark(r) ? `<div class="rqc__by">${orderMark(r)}</div>` : ''}
           ${cardFoot(r, canWork)}
         </article>`;
     }
@@ -113,7 +129,7 @@
       const cols = STAGES.map((s) => {
         let items = list.filter((r) => r.stage === s);
         let own = tasks.filter((x) => x.stage === s);
-        if (!st.showOld) {
+        if (!st.showOld && !searching()) {
           const before = items.length + own.length;
           items = items.filter((r) => !old(r));
           own = own.filter((x) => !oldTask(x));
@@ -232,6 +248,7 @@
           ${what ? `<div class="mcrm-c__what">${esc(what)}${r.deal?.booking?.prepaid ? ` · <span class="muted">${esc(t('rq.prepaid', { sum: ctx.money(r.deal.booking.prepaid) }))}</span>` : ''}</div>` : ''}
           ${extraLines(r, 'mcrm-c__by')}
           ${r.takenBy ? `<div class="mcrm-c__by muted">👤 ${esc(r.takenBy)}${r.direct ? ' · 📱' : ''}</div>` : ''}
+          ${orderMark(r) ? `<div class="mcrm-c__by">${orderMark(r)}</div>` : ''}
           ${quick(r, canWork)}
         </article>`;
     }
@@ -241,28 +258,19 @@
       return `<div class="mcrm-row" data-rq-card="${r.id}" tabindex="0"><b>#${r.id}</b><span class="mcrm-row__what">${esc(what || r.clientName || '—')}</span>${smallPill(r)}${mark(r)}</div>`;
     }
 
-    /** Порядок внутри этапа: новые — кто дольше ждёт; в работе — дольше без движения; бронь — ближайшая выдача; аренда — ближайший возврат */
-    function phoneSort(a, b) {
-      if (a.stage !== b.stage) return STAGES.indexOf(a.stage) - STAGES.indexOf(b.stage);
-      if (a.stage === 'new') return ms(a.createdAt) - ms(b.createdAt);
-      if (a.stage === 'work') return lastMove(a) - lastMove(b);
-      if (a.stage === 'booked' || a.stage === 'confirmed') return String(issueFrom(a) || '9').localeCompare(String(issueFrom(b) || '9'));
-      if (a.stage === 'rent') return String(returnAt(a) || '9').localeCompare(String(returnAt(b) || '9'));
-      return ms(b.deal?.stageAt) - ms(a.deal?.stageAt);
-    }
-    /** Кто ждёт ответа дольше — выше: новая — с создания, остальные — с сообщения клиента */
-    const nowSince = (r) => (r.stage === 'new' ? ms(r.createdAt) : ms(r.waitingSince));
-
     /**
      * Телефонный вид: плитки этапов, ниже «Важное» (горит → зависли → по плану) или заявки одного этапа.
      * list — клиентские заявки без архива; tasks — внутренние; opts: { canWork, mine }
      */
     function phone(list, tasks, opts = {}) {
       const mine = Boolean(opts.mine);
-      const pool = list.filter((r) => (!mine || r.mine || r.stage === 'new') && (OPEN_STAGES.includes(r.stage) || Date.now() - ms(r.deal?.stageAt || r.createdAt) <= OLD_MS));
+      // Поиск — по всем заявкам (и старым закрытым); без поиска — открытые и закрытые за 2 недели
+      const pool = arrange(list).filter((r) => (!mine || r.mine || r.stage === 'new') && (searching() || OPEN_STAGES.includes(r.stage) || Date.now() - ms(r.deal?.stageAt || r.createdAt) <= OLD_MS));
       const counts = { all: pool.length };
       pool.forEach((r) => { counts[r.stage] = (counts[r.stage] || 0) + 1; });
       const tile = TILES.includes(st.tile) ? st.tile : null;
+      // Ищут без плитки — все найденные одним списком (в «Важном» закрытых не видно)
+      const shownTile = tile || (searching() ? 'all' : null);
       const tiles = TILES.map((k) => {
         const n = counts[k] || 0;
         const cls = k === tile ? ' is-on' : k === 'new' && n ? ' is-hot' : !n ? ' is-zero' : '';
@@ -270,16 +278,18 @@
       }).join('');
       const canWork = Boolean(opts.canWork);
       let body;
-      if (tile) {
-        const items = pool.filter((r) => tile === 'all' || r.stage === tile).sort(phoneSort);
-        body = `<div class="mcrm-lh"><b>${esc(t(`rq.tile.${tile}`))} · ${items.length}</b><small>${esc(t(`rq.sort.${tile}`))}</small></div>
-          ${items.map((r) => phoneCard(r, canWork, tile === 'all')).join('') || `<p class="muted mcrm-empty">${esc(t('rq.tileEmpty'))}</p>`}`;
+      if (shownTile) {
+        const items = pool.filter((r) => shownTile === 'all' || r.stage === shownTile);
+        const own = searching() ? arrange((tasks || []).filter((x) => !mine || x.mine), { task: true }) : [];
+        body = `<div class="mcrm-lh"><b>${esc(t(`rq.tile.${shownTile}`))} · ${items.length}</b><small>${esc(t(`rq.orderHint.${st.sort}`))}</small></div>
+          ${own.length ? `<div class="mcrm-tasks">${own.map(taskMini).join('')}</div>` : ''}
+          ${items.map((r) => phoneCard(r, canWork, shownTile === 'all')).join('') || `<p class="muted mcrm-empty">${esc(t(searching() ? 'rq.notFound' : 'rq.tileEmpty'))}</p>`}`;
       } else {
-        const now = pool.filter((r) => heat(r) === 'now').sort((a, b) => nowSince(a) - nowSince(b));
-        const stuck = pool.filter((r) => heat(r) === 'stuck').sort(phoneSort);
-        const plan = pool.filter((r) => heat(r) === 'plan').sort(phoneSort);
-        const own = (tasks || []).filter((x) => (x.stage === 'new' || x.stage === 'work') && (!mine || x.mine))
-          .sort((a, b) => Number(overdue(b)) - Number(overdue(a)) || (a.due || '9').localeCompare(b.due || '9'));
+        // В «Важном» те же разделы; внутри раздела — выбранный порядок (по умолчанию свежие номера сверху)
+        const now = pool.filter((r) => heat(r) === 'now');
+        const stuck = pool.filter((r) => heat(r) === 'stuck');
+        const plan = pool.filter((r) => heat(r) === 'plan');
+        const own = arrange((tasks || []).filter((x) => (x.stage === 'new' || x.stage === 'work') && (!mine || x.mine)), { task: true });
         const sec = (cls, title, n, html) => `<section class="mcrm-sec mcrm-sec--${cls}"><h3 class="mcrm-sec__h"><span class="mcrm-dot"></span>${esc(title)} · ${n}</h3>${html}</section>`;
         body = `${now.length ? sec('now', t('rq.sec.now'), now.length, now.map((r) => phoneCard(r, canWork, true)).join('')) : ''}
           ${stuck.length ? sec('stuck', t('rq.sec.stuck'), stuck.length, stuck.map((r) => phoneCard(r, canWork, true)).join('')) : ''}
@@ -287,7 +297,83 @@
           ${own.length ? sec('tasks', t('rq.sec.tasks'), own.length, `<div class="mcrm-tasks">${own.map(taskMini).join('')}</div>`) : ''}
           ${plan.length ? sec('plan', t('rq.sec.plan'), plan.length, `<div class="mcrm-rows">${plan.map(phoneRow).join('')}</div>`) : ''}`;
       }
-      return `<div class="mcrm"><div class="mcrm-tiles">${tiles}</div>${body}</div>`;
+      return `<div class="mcrm">${tools(pool.length)}<div class="mcrm-tiles">${tiles}</div>${body}</div>`;
+    }
+
+    /* ------------------------------------ Поиск и порядок карточек (все виды) */
+
+    /** Последняя активность: этап, «взял», комментарий, любое сообщение в переписке */
+    const activity = (r) => Math.max(lastMove(r), ms(r.lastMsgAt), ms(r.waitingSince));
+    /** Последнее движение со стороны сотрудников: этап, «взял», комментарий, ответ клиенту */
+    const staffMove = (r) => Math.max(lastMove(r), ms(r.lastStaffAt));
+    const taskMove = (x) => Math.max(ms(x.stageAt), ms(x.createdAt), ...(x.notes || []).map((n) => ms(n.at)));
+    const isOpen = (x, task) => (task ? x.stage === 'new' || x.stage === 'work' : OPEN_STAGES.includes(x.stage));
+
+    /**
+     * Порядок: «num» — номер, свежие номера сверху (по умолчанию); «fresh» — где недавно что-то было;
+     * «idle» — открытые, дольше всех без движения сотрудников, сверху; закрытые — в конце, по номеру
+     */
+    function order(task) {
+      const moved = task ? taskMove : staffMove;
+      const act = task ? taskMove : activity;
+      if (st.sort === 'fresh') return (a, b) => act(b) - act(a) || b.id - a.id;
+      if (st.sort === 'idle') return (a, b) => Number(isOpen(b, task)) - Number(isOpen(a, task)) || (isOpen(a, task) ? moved(a) - moved(b) : 0) || b.id - a.id;
+      return (a, b) => b.id - a.id;
+    }
+
+    const lower = (v) => String(v || '').toLocaleLowerCase();
+    const words = () => lower(st.q).split(/\s+/).filter(Boolean);
+    /** Каждое слово поиска есть в заявке: номер, имя, телефон, ник, модель, госномер, адрес, комментарий, кто ведёт, заметки */
+    function matchReq(r, list) {
+      const b = r.deal?.booking || {};
+      const hay = lower([`#${r.id}`, r.clientName, r.clientUsername ? `@${r.clientUsername}` : '', r.clientPhone, r.model, b.vehicle, b.plate, r.stay, r.comment,
+        r.takenBy, r.handoverTime, stageName(r.stage), r.deal?.contract?.number, ...(r.notes || []).map((n) => n.text)].join(' '));
+      const digits = String(r.clientPhone || '').replace(/\D/g, '');
+      return list.every((w) => {
+        const num = w.replace(/^#/, '');
+        if (/^\d+$/.test(num) && Number(num) === r.id) return true;
+        if (w.startsWith('#')) return false;
+        return hay.includes(w) || (/^\d{3,}$/.test(w) && digits.includes(w));
+      });
+    }
+    function matchTask(x, list) {
+      const hay = lower([taskNo(x), `#${x.id}`, x.title, x.details, x.from, x.to, ...(x.notes || []).map((n) => n.text)].join(' '));
+      return list.every((w) => hay.includes(w) || Number(w.replace(/^[#вb]-?/i, '')) === x.id);
+    }
+    /** Отобрать по поиску и расставить по выбранному порядку */
+    function arrange(list, { task = false } = {}) {
+      const q = words();
+      return (q.length ? list.filter((x) => (task ? matchTask(x, q) : matchReq(x, q))) : list.slice()).sort(order(task));
+    }
+    const searching = () => words().length > 0;
+
+    /** Метка под порядок: «без движения 3 дн.» или «активность 2 ч назад» (для открытых) */
+    function orderMark(r) {
+      if (st.sort === 'idle' && isOpen(r)) return `<span class="rq-om">⏳ ${esc(t('rq.idleFor', { time: agoText(staffMove(r)) }))}</span>`;
+      if (st.sort === 'fresh') return `<span class="rq-om">🕑 ${esc(t('rq.freshAgo', { time: agoText(activity(r)) }))}</span>`;
+      return '';
+    }
+
+    /** Поиск и порядок — над списком, доской и телефонным видом */
+    function tools(found) {
+      const chips = ['num', 'fresh', 'idle'].map((k) => `<button type="button" class="chip" data-rq-sort="${k}" aria-pressed="${st.sort === k}">${esc(t(`rq.order.${k}`))}</button>`).join('');
+      return `<div class="rq-tools">
+          <input class="search rq-tools__q" type="search" data-rq-search value="${esc(st.q)}" placeholder="${esc(t('rq.searchPh'))}" aria-label="${esc(t('rq.searchPh'))}" autocomplete="off">
+          <div class="chips rq-tools__sort" role="group" aria-label="${esc(t('rq.orderBy'))}"><span class="muted rq-tools__lbl">${esc(t('rq.orderBy'))}</span>${chips}</div>
+        </div>${searching() ? `<p class="muted rq-tools__found">${esc(t('rq.found', { n: found }))} · <button type="button" class="link" data-rq-search-clear>${esc(t('rq.searchClear'))}</button></p>` : ''}`;
+    }
+
+    /** Ввод в поиске: перерисовать и вернуть курсор на место */
+    function onInput(event) {
+      if (!event.target.matches?.('[data-rq-search]')) return false;
+      // Начали искать — по всем этапам (плиткой потом можно сузить)
+      if (!st.q.trim() && event.target.value.trim()) st.tile = null;
+      st.q = event.target.value;
+      const caret = event.target.selectionStart;
+      ctx.rerender();
+      const input = document.querySelector('[data-rq-search]');
+      if (input) { input.focus(); try { input.setSelectionRange(caret, caret); } catch { /* type=search */ } }
+      return true;
     }
 
     /* ------------------------------------------------------- Окна */
@@ -563,7 +649,9 @@
 
     const bookingPrefill = (r, vehicleId, client) => ({
       vehicleId: vehicleId || undefined, bookFrom: r.dateFrom || undefined, bookTo: r.dateTo || undefined,
-      clientName: client?.name || r.clientName || undefined, clientPhone: client?.phone || r.clientPhone || undefined, requestId: r.id
+      clientName: client?.name || r.clientName || undefined, clientPhone: client?.phone || r.clientPhone || undefined, requestId: r.id,
+      // Адрес (отель) и время со слов клиента — в поля доставки брони; время — только «ЧЧ:ММ»
+      deliveryAddress: r.stay || undefined, deliveryTime: /^\d{1,2}:\d{2}$/.test(String(r.handoverTime || '').trim()) ? String(r.handoverTime).trim().padStart(5, '0') : undefined
     });
 
     /** Новую заявку, по которой начали действовать (бронь, выдача), сначала взять — в группы уйдёт «взял(а)» */
@@ -663,6 +751,13 @@
       if (pick('[data-rq-move-do]')) { setStage(st.id, st.stage, st.reopen ? { reopen: true } : {}); return true; }
       if ((b = pick('[data-rq-contract]'))) { if (dialogEl().open) dialogEl().close(); ctx.openContract(Number(b.dataset.rqContract)); return true; }
       if (pick('[data-rq-old]')) { st.showOld = true; ctx.rerender(); return true; }
+      if ((b = pick('[data-rq-sort]'))) {
+        st.sort = b.dataset.rqSort;
+        try { localStorage.setItem(SORT_KEY, st.sort); } catch { /* без памяти — до перезагрузки */ }
+        ctx.rerender();
+        return true;
+      }
+      if (pick('[data-rq-search-clear]')) { st.q = ''; ctx.rerender(); return true; }
       // Телефон: плитка этапа — заявки этапа; та же плитка ещё раз — обратно к «Важному»
       if ((b = pick('[data-rq-tile]'))) { st.tile = st.tile === b.dataset.rqTile ? null : b.dataset.rqTile; ctx.rerender(); return true; }
       return false;
@@ -735,7 +830,7 @@
       if (form) setTimeout(() => form.focus(), 50);
     }
 
-    return { stagePill, cardBlock, board, phone, setTile: (k) => { st.tile = k || null; }, taskCard, onClick, onSubmit, afterRender, openCard: (id) => openMode('card', id), newTask, overdue };
+    return { stagePill, cardBlock, board, phone, setTile: (k) => { st.tile = k || null; }, taskCard, onClick, onSubmit, onInput, afterRender, openCard: (id) => openMode('card', id), newTask, overdue, arrange, tools, orderMark, searching };
   }
 
   window.STAFF_REQCRM = { create };

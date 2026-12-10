@@ -13,6 +13,7 @@
   };
   const FILTER_KINDS = ['booking', 'issue', 'return', 'swap', 'extend', 'service', 'expense', 'income', 'deposit_refund', 'payout', 'status', 'contract', 'cancelled'];
   const METHODS = ['cash', 'transfer', 'card'];
+  const CLIENT_PAY = ['cash', 'transfer', 'usdt', 'card'];
   const CATEGORIES = ['fuel', 'repair', 'wash', 'delivery', 'office', 'insurance', 'tax', 'ads', 'it', 'salary', 'overtime', 'owners', 'refunds', 'vehicles', 'personal', 'other'];
   // Зарплата и переработка — на сотрудника, без техники
   const STAFF_PAY = ['salary', 'overtime'];
@@ -146,10 +147,22 @@
         ${b ? line(t('ops.bPrepaid'), `${esc(money(b.prepaid))}${b.method ? ` · ${esc(t(`op.pay.${b.method}`))}` : ''}`) : ''}
         ${b && b.total ? line(t('ops.bLeft'), esc(money(b.left))) : ''}
         ${b && b.refunded ? line(t('ops.bRefunded'), esc(money(b.refunded))) : ''}
+        ${b?.extras ? extrasLines(b.extras) : ''}
         ${c.note ? line(t('ops.note'), esc(c.note)) : ''}
         ${c.state === 'cancelled' ? `<p class="ops-cancelled">✕ ${esc(t('ops.cancelledBy', { by: c.stateBy || '—', at: ctx.dateTime(c.stateAt) }))}${c.stateReason ? ` — «${esc(c.stateReason)}»` : ''}
           ${info.mode ? `<br>${esc(t(`ops.refund.done.${info.mode}`, { back: money(info.returned || 0), kept: money(info.kept || 0) }))}` : ''}</p>` : ''}
         ${c.state === 'issued' ? `<p class="ops-issued">🔑 ${esc(t('ops.issuedBy', { no: info.number || '' }))}</p>` : ''}`;
+    }
+
+    /** Бронь: цена за сутки, залог, как заплатит клиент, доставка, шлемы, детское кресло */
+    function extrasLines(x) {
+      const place = [x.address ? esc(x.address) : '', x.time ? `🕒 ${esc(x.time)}` : '', x.deliveryFee ? esc(money(x.deliveryFee)) : ''].filter(Boolean).join(' · ');
+      return `${x.perDay ? line(t('dc.perDay'), esc(money(x.perDay))) : ''}
+        ${x.deposit ? line(t('op.bkDeposit'), esc(x.depositCur === 'USD' ? `$${x.deposit}` : money(x.deposit))) : ''}
+        ${x.clientPay ? line(t('op.bkClientPay'), esc(t(`op.cpay.${x.clientPay}`))) : ''}
+        ${place ? line(`📍 ${t('op.deliveryAddress')}`, place) : ''}
+        ${x.helmets ? line(`🪖 ${t('op.helmets')}`, esc(String(x.helmets))) : ''}
+        ${x.childSeat ? line(`👶 ${t('op.childSeat')}`, esc(String(x.childSeat))) : ''}`;
     }
 
     function cardParts(c) {
@@ -178,6 +191,8 @@
     const inp = (name, value, attrs = '') => `<input class="search" name="${name}" value="${esc(value ?? '')}" ${attrs}>`;
     const paySel = (name, value) => `<select class="search" name="${name}"><option value="">—</option>${METHODS.map((m) => `<option value="${m}"${value === m ? ' selected' : ''}>${esc(t(`op.pay.${m}`))}</option>`).join('')}</select>`;
 
+    const numSel = (name, value, max) => `<select class="search" name="${name}">${Array.from({ length: max + 1 }, (_, i) => `<option value="${i}"${String(value || 0) === String(i) ? ' selected' : ''}>${i}</option>`).join('')}</select>`;
+
     function editForm(c) {
       if (c.kind === 'booking') {
         const f = c.form || {};
@@ -190,6 +205,14 @@
             ${fld(t('op.clientName'), inp('clientName', ev.client ?? f.clientName))}${fld(t('dc.phone'), inp('clientPhone', ev.phone ?? f.clientPhone, 'type="tel"'))}
             ${fld(t('op.total'), inp('total', f.total, 'inputmode="numeric"'))}${fld(t('op.prepaid'), inp('paid', c.booking?.prepaid || '', 'inputmode="numeric"'))}
             ${fld(t('op.method'), paySel('payMethod', c.booking?.method || f.payMethod || ''))}${fld(t('op.bookNote'), inp('note', f.note))}
+            ${fld(t('dc.perDay'), inp('perDay', f.perDay, 'inputmode="numeric"'))}
+            ${fld(t('op.bkDeposit'), inp('deposit', f.deposit, 'inputmode="numeric"'))}
+            ${fld(t('op.bkDepositCur'), `<select class="search" name="depositCur">${['THB', 'USD'].map((k) => `<option value="${k}"${(f.depositCur || 'THB') === k ? ' selected' : ''}>${k === 'USD' ? '$ USD' : '฿ THB'}</option>`).join('')}</select>`)}
+            ${fld(t('op.bkDeliveryFee'), inp('deliveryFee', f.deliveryFee, 'inputmode="numeric"'))}
+            ${fld(t('op.bkClientPay'), `<select class="search" name="clientPay"><option value="">—</option>${CLIENT_PAY.map((k) => `<option value="${k}"${f.clientPay === k ? ' selected' : ''}>${esc(t(`op.cpay.${k}`))}</option>`).join('')}</select>`)}
+            ${fld(`🪖 ${t('op.helmets')}`, numSel('helmets', f.helmets, 4))}${fld(`👶 ${t('op.childSeat')}`, numSel('childSeat', f.childSeat, 3))}
+            ${fld(`🕒 ${t('op.deliveryTime')}`, inp('deliveryTime', f.deliveryTime, 'type="time" step="900"'))}
+            ${fld(`📍 ${t('op.deliveryAddress')}`, inp('deliveryAddress', f.deliveryAddress, `maxlength="300" placeholder="${esc(t('op.deliveryAddressPh'))}"`), 'dc-wide')}
           </div>`;
       }
       const m = (c.moves || []).find((x) => !x.cancelled);
@@ -331,7 +354,8 @@
       if (isExp && !g('method')) { st.msg = { kind: 'error', text: t('op.err.method_required') }; showMsg(); form.elements.method?.focus(); return; }
       if (isExp && form.elements.staffId && !g('staffId')) { st.msg = { kind: 'error', text: t('op.err.payee_required') }; showMsg(); form.elements.staffId.focus(); return; }
       const changes = c.kind === 'booking'
-        ? { vehicleId: Number(g('vehicleId')) || null, from: g('from'), to: g('to'), clientName: g('clientName'), clientPhone: g('clientPhone'), total: g('total'), paid: g('paid'), payMethod: g('payMethod'), note: g('note') }
+        ? { vehicleId: Number(g('vehicleId')) || null, from: g('from'), to: g('to'), clientName: g('clientName'), clientPhone: g('clientPhone'), total: g('total'), paid: g('paid'), payMethod: g('payMethod'), note: g('note'),
+          ...Object.fromEntries(['perDay', 'deposit', 'depositCur', 'deliveryFee', 'clientPay', 'helmets', 'childSeat', 'deliveryTime', 'deliveryAddress'].map((k) => [k, g(k)])) }
         : { amount: g('amount'), method: g('method'), note: g('note'), ...(isExp ? { category: g('category'), ...(form.elements.staffId ? { staffId: Number(g('staffId')) } : {}) } : {}) };
       act(() => api('/ops/edit', { body: { id: c.id, changes } }), t('ops.savedOk'));
     }

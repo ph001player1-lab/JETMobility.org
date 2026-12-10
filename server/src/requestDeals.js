@@ -104,7 +104,7 @@ export function dealOf(r, ctx) {
     stage, stageAt: manual ? s.stage_at : dataAt || r.taken_at || r.created_at, manual: Boolean(manual), manualBy: manual ? s.stage_by : null,
     booking: booking ? { opId: booking.opId, vehicleId: booking.vehicleId, plate: booking.plate, vehicle: booking.vehicle, from: booking.from, to: booking.to,
       total: booking.total, prepaid: booking.prepaid, state: booking.state || (booking.active ? 'active' : 'gone'), at: booking.at,
-      clientName: booking.clientName || '', clientPhone: booking.clientPhone || '' } : null,
+      clientName: booking.clientName || '', clientPhone: booking.clientPhone || '', extras: booking.extras || null } : null,
     contract: contractRow ? { id: contractRow.id, number: contractRow.number } : null,
     issue: issue ? { kind: issue.kind, from: issue.from, to: issue.to, active: issue.active, at: issue.at } : null,
     confirmed,
@@ -225,8 +225,16 @@ function confirmText(r, booking) {
   const money = total
     ? t(lang, prepaid ? 'deal_confirm_money_paid' : 'deal_confirm_money', { total: formatThb(total), prepaid: formatThb(prepaid), rest: formatThb(Math.max(0, total - prepaid)) })
     : '';
+  // Доставка, время, шлемы, детское кресло — если внесли в бронь
+  const x = booking.extras || {};
+  const extra = [
+    x.address ? t(lang, 'deal_confirm_delivery', { address: x.address }) : '',
+    x.time ? t(lang, x.address ? 'deal_confirm_delivery_time' : 'deal_confirm_time', { time: x.time }) : '',
+    x.helmets ? t(lang, 'deal_confirm_helmets', { n: x.helmets }) : '',
+    x.childSeat ? t(lang, 'deal_confirm_child_seat', { n: x.childSeat }) : ''
+  ].filter(Boolean).join('\n');
   return t(lang, 'deal_confirm', {
-    what: booking.vehicle || r.model || '', from: formatShortDate(booking.from), to: formatShortDate(booking.to), days: days ?? '—', money
+    what: booking.vehicle || r.model || '', from: formatShortDate(booking.from), to: formatShortDate(booking.to), days: days ?? '—', money: [money, extra].filter(Boolean).join('\n')
   }).replace(/\n{3,}/g, '\n\n').replace(/\n+$/, '');
 }
 

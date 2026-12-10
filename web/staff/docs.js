@@ -783,19 +783,31 @@
       for (const [el, v] of [['r_passport', b.clientPassport], ['r_nationality', b.clientNationality], ['r_license', b.clientLicense], ['r_address', b.clientAddress]]) {
         if (v && form.elements[el] && !form.elements[el].value) form.elements[el].value = v;
       }
+      // Что ещё внесли в бронь: время выдачи, место доставки, цена за сутки, залог в батах
+      const x = b.extras || {};
+      if (x.time) form.elements.from.value = `${b.from}T${x.time}`;
+      if (x.address && form.elements.pickupPlace && !form.elements.pickupPlace.value) form.elements.pickupPlace.value = x.address.slice(0, 80);
+      if (x.deposit && x.depositCur !== 'USD' && form.elements.deposit) form.elements.deposit.value = x.deposit;
       const out = form.querySelector('[data-dc-days]');
       const n = Number(days(form.elements.from.value, form.elements.to.value)) || 0;
       if (out) out.textContent = days(form.elements.from.value, form.elements.to.value);
       if (b.total) {
         form.elements.total.value = b.total;
         form.elements.baseTotal.value = b.total;
-        if (n) form.elements.perDay.value = Math.round(b.total / n);
+        if (x.perDay) form.elements.perDay.value = x.perDay;
+        else if (n) form.elements.perDay.value = Math.round(b.total / n);
       }
       const total = Number(String(form.elements.total.value).replace(/[\s,]/g, '')) || 0;
       const deposit = Number(String(form.elements.deposit.value).replace(/[\s,]/g, '')) || 0;
       form.elements.paid.value = Math.max(0, total - (b.prepaid || 0)) + deposit;
       showBooking(form);
       rebuildVehicles(form);
+      // Шлемы и детское кресло — галочкой в «Комплектации» (после выбора техники список уже нужного типа)
+      if (x.helmets && form.elements.eq_helmets) {
+        form.elements.eq_helmets.checked = true;
+        if (form.elements.helmets) form.elements.helmets.value = x.helmets;
+      }
+      if (x.childSeat && form.elements.eq_child_seat) form.elements.eq_child_seat.checked = true;
     }
     function dropBooking(form) {
       form.elements.bookingOpId.value = '';

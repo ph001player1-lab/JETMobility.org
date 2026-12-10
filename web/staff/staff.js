@@ -3102,8 +3102,9 @@
     const mine = `<button type="button" class="chip" data-rq-mine aria-pressed="${state.reqMine}">👤 ${esc(t('rq.mine'))}</button>`;
     const filters = board ? '' : ['all', 'new', 'taken', ...(archivedCount ? ['archive'] : [])].map((id) =>
       `<button type="button" class="chip" data-req="${id}" aria-pressed="${state.reqFilter === id}">${esc(t(`req.${id}`))}${id === 'new' && newRequestsCount() ? ` · ${newRequestsCount()}` : id === 'archive' ? ` · ${archivedCount}` : ''}</button>`).join('');
-    // Архив — отдельно; в остальных списках (и на доске) заявок из архива нет
-    const list = state.requests.filter((r) => (!state.reqMine || r.mine) && (state.reqFilter === 'archive' && !board
+    // Архив — отдельно; в остальных списках (и на доске) заявок из архива нет.
+    // Поиск и порядок (по умолчанию — номер, свежие сверху) — одни для списка, доски и телефона
+    const list = reqcrm.arrange(state.requests).filter((r) => (!state.reqMine || r.mine) && (state.reqFilter === 'archive' && !board
       ? r.archived
       : !r.archived && (board || state.reqFilter === 'all' || r.status === state.reqFilter)));
 
@@ -3120,34 +3121,35 @@
     const archiveView = state.reqFilter === 'archive' && !board;
     const statusOk = (x) => (state.reqFilter === 'new' ? x.stage === 'new' : state.reqFilter === 'taken' ? x.stage === 'work' : true);
     // Внутренние в архиве — только в «Архиве»; в остальных списках и на доске их нет
-    const tasks = type === 'client' ? [] : (state.tasks || []).filter((x) => (!state.reqMine || x.mine) && (archiveView ? x.archived : !x.archived && (board || statusOk(x))));
+    const tasks = type === 'client' ? [] : reqcrm.arrange((state.tasks || []).filter((x) => (!state.reqMine || x.mine) && (archiveView ? x.archived : !x.archived && (board || statusOk(x)))), { task: true });
+    const tools = reqcrm.tools(shown.length + tasks.length);
     if (board) {
-      return `<div class="chips rq-bar">${views}${mine}${types ? `<span class="rq-bar__sep"></span>${types}` : ''}</div>${newTask}${flash}
+      return `<div class="chips rq-bar">${views}${mine}${types ? `<span class="rq-bar__sep"></span>${types}` : ''}</div>${newTask}${tools}${flash}
         ${state.reqMsg ? `<p class="md-status is-error" role="status">${esc(state.reqMsg)}</p>` : ''}
         ${reqcrm.board(shown, tasks, { canWork: state.canWorkRequests })}`;
     }
-    // Список: сначала открытые внутренние (просроченные — первыми), потом клиентские
-    const open = tasks.filter((x) => x.stage === 'new' || x.stage === 'work').sort((a, b) => Number(reqcrm.overdue(b)) - Number(reqcrm.overdue(a)) || (a.due || '9').localeCompare(b.due || '9'));
+    // Список: сначала открытые внутренние, потом клиентские (внутри — выбранный порядок); закрытых внутренних — 10 последних (при поиске — все)
+    const open = tasks.filter((x) => x.stage === 'new' || x.stage === 'work');
     const closed = tasks.filter((x) => x.stage === 'done' || x.stage === 'lost');
-    const taskHtml = (archiveView ? tasks : [...open, ...(state.reqFilter === 'all' ? closed.slice(0, 10) : [])]).map(reqcrm.taskCard).join('');
+    const taskHtml = (archiveView ? tasks : [...open, ...(state.reqFilter === 'all' ? (reqcrm.searching() ? closed : closed.slice(0, 10)) : [])]).map(reqcrm.taskCard).join('');
     if (!client) {
-      return `<div class="chips rq-bar">${views}${mine}</div>${newTask}${flash}
+      return `<div class="chips rq-bar">${views}${mine}</div>${newTask}${tools}${flash}
         <div class="list">${taskHtml || `<div class="empty">${esc(t('rt.none'))}</div>`}</div>`;
     }
     return `
-      <div class="chips rq-bar">${views}${mine}<span class="rq-bar__sep"></span>${types}<span class="rq-bar__sep"></span>${filters}</div>${newTask}${flash}
+      <div class="chips rq-bar">${views}${mine}<span class="rq-bar__sep"></span>${types}<span class="rq-bar__sep"></span>${filters}</div>${newTask}${tools}${flash}
       ${state.reqMsg ? `<p class="md-status is-error" role="status">${esc(state.reqMsg)}</p>` : ''}
       ${taskHtml ? `<div class="list rt-list">${taskHtml}</div>` : ''}
       ${state.reqFilter === 'archive' ? `<p class="muted" style="margin:0 0 10px">${esc(t('req.archiveHint'))}</p>` : ''}
       ${type === 'internal' ? (taskHtml ? '' : `<div class="empty">${esc(t('rt.none'))}</div>`) : `<div class="list">
-        ${shown.length ? shown.map(renderRequest).join('') : `<div class="empty">${esc(t('req.none'))}</div>`}
+        ${shown.length ? shown.map((r) => renderRequest(r, { inList: true })).join('') : `<div class="empty">${esc(t(reqcrm.searching() ? 'rq.notFound' : 'req.none'))}</div>`}
       </div>`}`;
   }
 
   /** Ник Telegram клиента без @ (только допустимые символы) или '' */
   const tgNick = (r) => { const u = String(r.clientUsername || '').trim().replace(/^@/, ''); return /^\w{3,32}$/.test(u) ? u : ''; };
 
-  function renderRequest(r) {
+  function renderRequest(r, { inList = false } = {}) {
     const phoneDigits = String(r.clientPhone || '').replace(/\D/g, '');
     const nick = tgNick(r);
     const what = r.kind === 'question' ? `💬 ${t('req.questionLine')}` : [TYPE_ONE[r.vehicleType], r.model].filter(Boolean).join(' · ');
@@ -3161,6 +3163,7 @@
           ${r.kind === 'question' ? `<span class="pill">${esc(t('ov.question'))}</span>` : ''}
           ${r.mergedInto ? `<span class="pill">🔗 ${esc(t('req.mergedPill', { id: r.mergedInto }))}</span>` : r.archived ? `<span class="pill">${esc(t('req.archivedPill'))}</span>` : ''}
           <span class="muted" style="font-size:13px">${esc(CHANNELS[r.channel] || r.channel)}${r.lang ? ` · ${esc(LANGS[r.lang] || r.lang)}` : ''}</span>
+          ${inList ? reqcrm.orderMark(r) : ''}
           <span class="req__time">${esc(dateTime(r.createdAt))}</span>
         </div>
         ${what ? `<div class="req__line"><b>${esc(what)}</b></div>` : ''}
@@ -4329,6 +4332,7 @@
       if (state.tab === 'cabinet' && cabinet.onInput(event)) return;
       if (state.tab === 'docs' && docs.onInput(event)) return;
       if (state.tab === 'ops' && ops.onInput(event)) return;
+      if (state.tab === 'requests' && reqcrm.onInput(event)) return;
       if (!event.target.matches('[data-search]')) return;
       state.filters.q = event.target.value;
       const caret = event.target.selectionStart;

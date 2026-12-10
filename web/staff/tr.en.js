@@ -2764,5 +2764,15 @@ window.STAFF_TR.en = {
   "Верно: портал": "Portal is right",
   "Даты из Автопроката. Там бронь идёт дальше {date} — проверьте дату окончания.": "Dates from Avtoprokat. The booking there continues after {date} — check the end date.",
   "Даты из Автопроката — проверьте и сохраните.": "Dates from Avtoprokat — check and save.",
-  "Отмечено: верно в портале. Даты брони в Автопрокате исправьте там.": "Marked: the portal is right. Fix the booking dates in Avtoprokat."
+  "Отмечено: верно в портале. Даты брони в Автопрокате исправьте там.": "Marked: the portal is right. Fix the booking dates in Avtoprokat.",
+  "Залог": "Deposit",
+  "Доставка": "Delivery",
+  "Время выдачи": "Pick-up time",
+  "Шлемы": "Helmets",
+  "Детское кресло": "Child seat",
+  "на карте": "on the map",
+  "Клиент заплатит": "Customer will pay",
+  "Цена за сутки": "Price per day",
+  "Наличные": "Cash",
+  "Перевод": "Transfer"
 };
