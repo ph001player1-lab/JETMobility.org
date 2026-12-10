@@ -1868,8 +1868,27 @@ export const MIGRATIONS = [
   { version: 37, name: 'Аренды Автопроката за год — для сверки аренд', up: wsRentHistory },
   { version: 38, name: 'Ремонт до какого дня; сверка дат броней с Автопрокатом', up: repairUntil },
   { version: 39, name: 'Удаление статуса админом (аренда, бронь, ремонт) с причиной', up: statusDeletes },
-  { version: 40, name: 'Правки сообщений рабочей группы: прочитана ли новая версия', up: waEdits }
+  { version: 40, name: 'Правки сообщений рабочей группы: прочитана ли новая версия', up: waEdits },
+  { version: 41, name: 'Своя цена в договоре: менеджер сам даёт скидку до 30 %, причины «Друзья» и «Торг»', up: contractOwnPrice }
 ];
+
+/**
+ * Миграция 41: цена договора «Полный прайс / Своя цена» (решение владельца 10.12). Менеджер сам даёт
+ * скидку до 30 % от полного прайса — больше только с одобрения владельца или админа; в свой список
+ * причин (если его меняли в «Настройках») — «Друзья» и «Торг» первыми.
+ */
+function contractOwnPrice(db) {
+  const get = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;
+  const set = (key, value) => db.prepare(`INSERT INTO settings (key, value) VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(key, value);
+  set('disc_approve_pct', '30');
+  let list = null;
+  try { list = JSON.parse(get('disc_reasons') || 'null'); } catch { list = null; }
+  if (Array.isArray(list)) {
+    const add = ['Друзья', 'Торг'].filter((r) => !list.includes(r));
+    if (add.length) set('disc_reasons', JSON.stringify([...add, ...list].slice(0, 20)));
+  }
+}
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */
 export function migrate(db, list = MIGRATIONS) {

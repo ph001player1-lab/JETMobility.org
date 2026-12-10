@@ -28,7 +28,12 @@
  */
 import { rentalDays } from './format.js';
 
-export const DEPOSIT_CURRENCIES = ['THB', 'USD'];
+// Залог — в батах, долларах, рублях или евро (в другой валюте его не складываем с батами)
+export const DEPOSIT_CURRENCIES = ['THB', 'USD', 'RUB', 'EUR'];
+/** Залог в батах (или валюта не указана — старые записи): его можно складывать с арендой */
+export const isThbDeposit = (x) => !x?.depositCur || x.depositCur === 'THB';
+/** «500 USD», «15,000 THB» — сумма залога с валютой */
+export const depositText = (amount, cur) => `${new Intl.NumberFormat('en-US').format(Number(amount) || 0)} ${DEPOSIT_CURRENCIES.includes(cur) ? cur : 'THB'}`;
 // Как заплатит клиент при выдаче (не путать со способом предоплаты: там только касса — наличные, перевод, карта)
 export const CLIENT_PAY = ['cash', 'transfer', 'usdt', 'card'];
 // Как клиент получит технику: привезём (доставка) или заберёт сам в офисе
@@ -64,6 +69,10 @@ export function bookingExtras(form = {}) {
     perDay: amount(form.perDay, 1e6),
     deposit: amount(form.deposit, 1e7),
     deliveryFee: pickup ? 0 : amount(form.deliveryFee, 1e5),
+    // Забор техники у клиента в конце аренды — отдельной строкой: время и цена (по времени, можно поменять)
+    returnPickup: form.returnPickup === 'yes' ? 'yes' : '',
+    returnFee: form.returnPickup === 'yes' ? amount(form.returnFee, 1e5) : 0,
+    returnTime: form.returnPickup === 'yes' ? cleanTime(form.returnTime) : '',
     clientPay: CLIENT_PAY.includes(form.clientPay) ? form.clientPay : '',
     helmets: amount(form.helmets, 4),
     childSeat: amount(form.childSeat, 3),
@@ -92,8 +101,9 @@ export function bookingReport(b) {
   const rent = amount(b.form?.total, 1e8);
   const days = b.from && b.to ? rentalDays(b.from, b.to) : null;
   const delivery = isDelivery(x);
-  const usd = x.deposit && x.depositCur === 'USD';
-  const sumThb = rent + (x.deliveryFee || 0) + (x.deposit && !usd ? x.deposit : 0);
+  // Залог в другой валюте — отдельно от батов: «Total: 21,000 thb + 500 usd»
+  const foreign = x.deposit && !isThbDeposit(x) ? `${num(x.deposit)} ${x.depositCur.toLowerCase()}` : null;
+  const sumThb = rent + (x.deliveryFee || 0) + (x.returnFee || 0) + (x.deposit && !foreign ? x.deposit : 0);
   const prepaid = Math.max(0, Math.round(Number(b.prepaid) || 0));
   const blocks = [];
   blocks.push([b.head || (delivery ? 'Booking & delivery' : 'Booking'), `${b.vehicle || ''} #${b.plate}`.trim()]);
@@ -101,24 +111,26 @@ export function bookingReport(b) {
   blocks.push([
     x.perDay ? `${thb(x.perDay)} per day` : null,
     rent ? `Rent: ${thb(rent)}` : null,
-    x.deposit ? `Deposit: ${num(x.deposit)} ${usd ? 'usd' : 'thb'}` : null,
-    x.deliveryFee ? `Delivery: ${thb(x.deliveryFee)}` : null
+    x.deposit ? `Deposit: ${foreign || thb(x.deposit)}` : null,
+    x.deliveryFee ? `Delivery: ${thb(x.deliveryFee)}` : null,
+    x.returnFee ? `Pick-up at return: ${thb(x.returnFee)}` : null
   ]);
-  if (sumThb || usd) {
+  if (sumThb || foreign) {
     blocks.push([
-      `Total: ${[sumThb ? thb(sumThb) : null, usd ? `${num(x.deposit)} usd` : null].filter(Boolean).join(' + ')}`,
+      `Total: ${[sumThb ? thb(sumThb) : null, foreign].filter(Boolean).join(' + ')}`,
       x.clientPay ? `(customer will pay ${CLIENT_PAY_EN[x.clientPay]})` : null
     ]);
   } else if (x.clientPay) blocks.push([`(customer will pay ${CLIENT_PAY_EN[x.clientPay]})`]);
   blocks.push(prepaid
     ? [`Booking payment received: ${thb(prepaid)}${PAY_EN[b.prepaidMethod] ? ` (${PAY_EN[b.prepaidMethod]})` : ''}.`,
-      rent || x.deliveryFee ? `Left to pay: ${[thb(Math.max(0, sumThb - prepaid)), usd ? `${num(x.deposit)} usd` : null].filter(Boolean).join(' + ')}` : null]
+      rent || x.deliveryFee || x.returnFee ? `Left to pay: ${[thb(Math.max(0, sumThb - prepaid)), foreign].filter(Boolean).join(' + ')}` : null]
     : ['No booking payments received.']);
   blocks.push([
     x.helmets ? `Helmet: ${x.helmets}.` : null,
     x.childSeat ? `Child seat: ${x.childSeat}.` : null,
     x.address ? `Address: ${x.address}` : null,
-    x.handover === 'pickup' ? `Pickup at the office${x.time ? `: ${x.time}` : ''}` : x.time ? `${delivery ? 'Delivery time' : 'Time'}: ${x.time}` : null
+    x.handover === 'pickup' ? `Pickup at the office${x.time ? `: ${x.time}` : ''}` : x.time ? `${delivery ? 'Delivery time' : 'Time'}: ${x.time}` : null,
+    x.returnPickup ? `We pick up the vehicle: ${ddmmyy(b.to)}${x.returnTime ? ` ${x.returnTime}` : ''}` : null
   ]);
   const note = clean(b.form?.note, 200);
   if (note) blocks.push([note]);
@@ -138,6 +150,7 @@ export function extrasDiff(a, b) {
   if (!same('perDay')) out.push(`за сутки ${was.perDay || 0} → ${now.perDay || 0}`);
   if (!same('deposit') || !same('depositCur')) out.push(`залог ${was.deposit || 0} ${was.depositCur || ''} → ${now.deposit || 0} ${now.depositCur || ''}`.replace(/\s+/g, ' ').trim());
   if (!same('deliveryFee')) out.push(`доставка ${was.deliveryFee || 0} → ${now.deliveryFee || 0} ฿`);
+  if (!same('returnPickup') || !same('returnFee') || !same('returnTime')) out.push(`забор техники: ${now.returnPickup ? `${now.returnTime || '—'}, ${now.returnFee || 0} ฿` : 'нет'}`);
   if (!same('clientPay')) out.push(`клиент платит: ${now.clientPay || '—'}`);
   if (!same('helmets')) out.push(`шлемы ${was.helmets || 0} → ${now.helmets || 0}`);
   if (!same('childSeat')) out.push(`детское кресло ${was.childSeat || 0} → ${now.childSeat || 0}`);

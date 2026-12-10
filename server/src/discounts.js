@@ -54,9 +54,10 @@ export class DiscountError extends Error {
 
 /* -------------------------------------------------------------- Настройки */
 
+// Причины своей цены — кнопками в договоре; «Другое» — своя причина словами (решение владельца 10.12)
 export const DEFAULT_REASONS = [
-  'Постоянный клиент', 'Долгая аренда', 'Техника простаивает / низкий сезон', 'Через агента или партнёра',
-  'Компенсация (замена, неудобство)', 'Реклама / блогер', 'Свои (сотрудники, знакомые)'
+  'Друзья', 'Торг', 'Постоянный клиент', 'Долгая аренда', 'Низкий сезон', 'Через агента или партнёра',
+  'Компенсация (замена, неудобство)', 'Реклама / блогер'
 ];
 export const OTHER = 'Другое';
 const CHANNELS = ['tg', 'wa', 'both'];
@@ -66,11 +67,35 @@ const num = (key, fallback) => {
   return db.getSetting(key) !== null && Number.isFinite(v) ? v : fallback;
 };
 
+/**
+ * Скидки за период — для Продажника в «Совете»: сколько, средний %, причины, по менеджерам,
+ * сколько ждут одобрения. Отклонённые не считаем (клиент заплатил полный прайс).
+ */
+export function discountStats(fromMs, toMs) {
+  const rows = q.between.all(new Date(fromMs).toISOString(), new Date(toMs).toISOString()).filter((r) => r.status !== 'rejected');
+  const avg = (list) => (list.length ? Math.round((list.reduce((s, r) => s + (Number(r.percent) || 0), 0) / list.length) * 10) / 10 : null);
+  const group = (key) => {
+    const map = new Map();
+    for (const r of rows) {
+      const k = key(r) || '—';
+      if (!map.has(k)) map.set(k, []);
+      map.get(k).push(r);
+    }
+    return [...map].map(([name, list]) => ({ name, n: list.length, avgPct: avg(list), off: list.reduce((s, r) => s + Math.max(0, (r.base_total || 0) - (r.final_total || 0)), 0) }))
+      .sort((a, b) => b.n - a.n);
+  };
+  return {
+    count: rows.length, avgPct: avg(rows), off: rows.reduce((s, r) => s + Math.max(0, (r.base_total || 0) - (r.final_total || 0)), 0),
+    pending: rows.filter((r) => r.status === 'pending').length,
+    byReason: group((r) => r.reason), byManager: group((r) => r.by_name || r.by_email)
+  };
+}
+
 export function discountSettings() {
   let reasons = DEFAULT_REASONS;
   try { reasons = JSON.parse(db.getSetting('disc_reasons') || 'null') || DEFAULT_REASONS; } catch { /* по умолчанию */ }
   return {
-    approvePct: num('disc_approve_pct', 10),
+    approvePct: num('disc_approve_pct', 30),
     notifyPct: num('disc_notify_pct', 10),
     channels: CHANNELS.includes(db.getSetting('disc_channels')) ? db.getSetting('disc_channels') : 'tg',
     tgChat: db.getSetting('disc_tg_chat') || null,

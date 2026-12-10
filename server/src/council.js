@@ -41,6 +41,7 @@ import { agentInstruction } from './teamJobs.js';
 import { goalsSummary, goalsFor, goalsText, monthOf } from './teamGoals.js';
 import { outsideAgents } from './agent.js';
 import { bangkokDay } from './util.js';
+import { discountStats } from './discounts.js';
 import { stopwatch } from './metrics.js';
 
 export const PERIODS = ['today', '7d', '30d'];
@@ -109,6 +110,7 @@ function dataFor(win, viewer, now) {
     tasks: () => once('tasks', () => tasksFor(viewer)),
     agents: () => once('agents', () => outsideAgents({ from: win.from, to: win.to }, now)),
     // Сверка аренд — месяц конца периода (аренды без денег, по тарифу)
+    discounts: () => once('discounts', () => discountStats(win.from, win.to)),
     rentRecon: () => once('rentRecon', () => import('./rentRecon.js').then((m) => m.rentRecon(win.toDay.slice(0, 7), now))),
     // Ошибки портала прямо сейчас (как ⚠ в шапке) — по отделу; заголовки — по-английски для ИИ
     problems: () => once('problems', () => import('./dashboard.js').then((m) => m.problemsCached('en', now)))
@@ -155,8 +157,12 @@ const BOARDS = {
 
   async sales(data, win, now) {
     const s = (await data.reports()).sales;
-    const nums = [n('leads', s.leads), n('taken', s.taken), n('bookings', s.bookings, 'n', { thb: round(s.bookingSum) }), n('lost', s.lost), n('waitAvg', s.waitAvg, 'min')];
+    const disc = await data.discounts();
+    const nums = [n('leads', s.leads), n('taken', s.taken), n('bookings', s.bookings, 'n', { thb: round(s.bookingSum) }), n('lost', s.lost), n('waitAvg', s.waitAvg, 'min'),
+      n('discounts', disc.count), n('discAvg', disc.avgPct, 'pct')];
     const problems = [];
+    // Скидки выше порога ждут решения владельца или админа — договор не выдать
+    if (disc.pending) problems.push(problem('discPending', { n: disc.pending }, 'bad'));
     if (s.waitingNow) problems.push(problem('waiting', { n: s.waitingNow }, 'bad'));
     if (s.waitMax > 60) problems.push(problem('slowTake', { min: s.waitMax }));
     const stale = (await data.deals()).filter(({ d }) => d.stage === 'work' && now - Date.parse(d.stageAt || 0) > STALE_WORK_MS);
@@ -395,7 +401,12 @@ async function detailsOf(agent, data, win, now, staff) {
       const s = (await data.reports()).sales;
       const open = (await data.deals()).filter(({ d }) => ['new', 'work', 'booked', 'confirmed'].includes(d.stage))
         .slice(0, 40).map(({ r, d }) => ({ id: r.id, stage: d.stage, since: d.stageAt, channel: r.channel, model: r.model, from: r.date_from, to: r.date_to, takenBy: r.taken_by_name || null }));
-      return { ...base, sales: withoutMoney(s, SALES_MONEY, staff), openRequests: open };
+      // Скидки менеджеров: сколько, средний %, причины, кто давал (сумма скидок — только тем, кому видны деньги)
+      const d = await data.discounts();
+      const discounts = { count: d.count, avgPercent: d.avgPct, waitingApproval: d.pending, ...(can(staff, 'finance.view') ? { totalOffThb: d.off } : {}),
+        byReason: d.byReason.map(({ name, n: cnt, avgPct }) => ({ reason: name, count: cnt, avgPercent: avgPct })),
+        byManager: d.byManager.map(({ name, n: cnt, avgPct }) => ({ manager: name, count: cnt, avgPercent: avgPct })) };
+      return { ...base, sales: withoutMoney(s, SALES_MONEY, staff), openRequests: open, discounts };
     }
     case 'fin': {
       let money = null;

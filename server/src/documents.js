@@ -54,7 +54,10 @@ import { addStatusEvent, undoEvent, eventReport, handoverLine, setEventWa, getEv
 import { invalidateFleet } from './fleet.js';
 import { isSold } from './sold.js';
 import { archivePhotos } from './vehicleMedia.js';
-import { computeDiscount, syncContractDiscount, activeDiscount, dropDocDiscounts, setDecisionHandler, discountSettings, canApprove, DiscountError, KINDS as DISCOUNT_KINDS, OTHER as OTHER_REASON } from './discounts.js';
+import { computeDiscount, syncContractDiscount, activeDiscount, dropDocDiscounts, setDecisionHandler, discountSettings, canApprove, DiscountError, OTHER as OTHER_REASON } from './discounts.js';
+import { DEPOSIT_CURRENCIES, depositText } from './bookingExtras.js';
+import { payees, payeeOf } from './payees.js';
+import { deliveryPrices, DELIVERY_HOURS } from './kb.js';
 
 const DOCS_DIR = path.join(config.dataDir, 'docs');
 const KINDS = ['contract', 'photos', 'return', 'receipt', 'addendum'];
@@ -87,6 +90,25 @@ export class DocError extends Error {
 }
 
 const t3 = (en, ru, th) => ({ en, ru, th });
+
+/**
+ * Доп. услуги в договоре: шлем 500 / 800 ฿ (за всю аренду), шлем по своей цене, доставка, забор техники, своё.
+ * Строка — { key, text, thb (цена за штуку), qty, time }; у «своё» название пишет менеджер;
+ * доставка и забор — отдельными строками, у каждой своё время (цена по времени, можно поменять).
+ */
+export const EXTRA_KEYS = ['helmet500', 'helmet800', 'helmet', 'delivery', 'pickup', 'own'];
+const TRIP_KEYS = ['delivery', 'pickup'];
+export const EXTRA_PRESETS = { helmet500: 500, helmet800: 800 };
+export const EXTRA_LABELS = {
+  helmet500: t3('Helmet (standard)', 'Шлем (стандарт)', 'หมวกกันน็อก (มาตรฐาน)'),
+  helmet800: t3('Helmet full-face (new)', 'Шлем full-face (новый)', 'หมวกกันน็อกเต็มใบ (ใหม่)'),
+  helmet: t3('Helmet', 'Шлем', 'หมวกกันน็อก'),
+  delivery: t3('Delivery', 'Доставка', 'ค่าส่งรถ'),
+  pickup: t3('Vehicle pick-up', 'Забор техники', 'รับรถคืนจากลูกค้า')
+};
+// Статья «Финансов» для доп. услуги: доставка и забор — «Доставка», остальное — «Доп. услуги»
+export const extraCategory = (key) => (TRIP_KEYS.includes(key) ? 'delivery' : 'extras');
+const DEPOSIT_METHODS = ['cash', 'transfer'];
 const parse = (text, fallback) => { try { return JSON.parse(text); } catch { return fallback; } };
 const now = () => new Date().toISOString();
 const bangkokNow = () => new Date(Date.now() + BANGKOK_MS).toISOString();
@@ -197,39 +219,90 @@ function cleanContract(data) {
       const e = given.get(key);
       return { key, ok: e ? Boolean(e.ok) : !EQUIPMENT_DEFAULT_OFF.has(key), ...(key === 'helmets' ? { count: Math.max(0, Math.min(4, Math.round(Number(e?.count ?? 2) || 0))) } : {}) };
     }),
-    perDay: int(data.perDay, 0, 1e6), total: int(data.total, 0, 1e8), deposit: int(data.deposit, 0, 1e7), paid: int(data.paid, 0, 1e8),
+    ...depositOf(data), paid: int(data.paid, 0, 1e8),
     payMethod: str(data.payMethod, 120), requestId: int(data.requestId, 1, 1e9),
+    // Кто взял деньги у клиента (сотрудник из «Доступов»); пусто — тот, кто выдаёт
+    cashBy: payeeOf(data.cashBy) ? Number(data.cashBy) : null,
     // Бронь из «＋ Операция»: её предоплата уже в кассе; «Оплачено» — сколько заплатили при выдаче
     bookingOpId: int(data.bookingOpId, 1, 1e9), prepaid: int(data.prepaid, 0, 1e8),
     ...priceWithDiscount(data, from, to)
   };
 }
 
+/** Доп. услуги из формы: известные — со своим названием, «своё» — с названием менеджера */
+function cleanExtras(list) {
+  return (Array.isArray(list) ? list : []).slice(0, 12).map((x) => {
+    const key = EXTRA_KEYS.includes(x?.key) ? x.key : 'own';
+    const text = str(x?.text, 80);
+    const thb = int(x?.thb, 0, 1e6) || 0;
+    const trip = TRIP_KEYS.includes(key);
+    const qty = trip ? 1 : Math.max(1, Math.min(20, Math.round(Number(x?.qty) || 1)));
+    const time = trip && /^([01]\d|2[0-3]):[0-5]\d$/.test(String(x?.time || '')) ? x.time : '';
+    return { key, text: key === 'own' ? text : '', thb, qty, ...(time ? { time } : {}) };
+    // Доставка и забор остаются и бесплатными (0 ฿): курьеру всё равно ехать
+  }).filter((x) => (x.thb > 0 || TRIP_KEYS.includes(x.key)) && (x.key !== 'own' || x.text));
+}
+export const extrasSum = (list) => (list || []).reduce((s, x) => s + (Number(x.thb) || 0) * (Number(x.qty) || 1), 0);
+/** Название доп. услуги на языке договора */
+export const extraLabel = (x, lang = 'en') => (x.key === 'own' || !EXTRA_LABELS[x.key] ? x.text || '—' : `${EXTRA_LABELS[x.key][lang] || EXTRA_LABELS[x.key].en}${x.time ? ` ${x.time}` : ''}`);
+
+/** Залог: сумма, валюта (฿ $ ₽ €), наличными или переводом; переводом — на чей счёт (обязательно) */
+function depositOf(data) {
+  const deposit = int(data.deposit, 0, 1e7);
+  if (!deposit) return { deposit, depositCur: null, depositMethod: null, depositTo: '' };
+  const depositCur = DEPOSIT_CURRENCIES.includes(data.depositCur) ? data.depositCur : 'THB';
+  const depositMethod = DEPOSIT_METHODS.includes(data.depositMethod) ? data.depositMethod : 'cash';
+  const depositTo = depositMethod === 'transfer' ? str(data.depositTo, 80) : '';
+  if (depositMethod === 'transfer' && !depositTo) throw new DocError('deposit_to_required');
+  return { deposit, depositCur, depositMethod, depositTo };
+}
+
 /**
- * Цена по прайсу (baseTotal) и скидка: итог (total) и цена за сутки считает сервер.
- * Скидка — { kind: percent|amount|price, value, reason, comment }; причина обязательна,
- * «Другое» — с комментарием.
+ * Цена договора. Полный прайс = аренда по «Прайсу» (baseTotal) + доп. услуги.
+ * «Своя цена» — сколько клиент платит за всё вместе: скидка считается от полного прайса,
+ * для учёта она вся — с аренды (доп. услуги идут по своей цене). Возвращает аренду (total),
+ * цену за сутки, полный прайс, к оплате (payTotal = аренда + доп. услуги).
+ */
+export function contractPrice({ baseTotal, extras = [], priceMode, customTotal, days }) {
+  const extra = extrasSum(extras);
+  const base = Number(baseTotal) || 0;
+  const full = base + extra;
+  const custom = priceMode === 'custom' && customTotal !== null && customTotal !== undefined && String(customTotal).trim() !== '' ? Math.round(Number(customTotal)) : null;
+  if (custom === null || custom === full) {
+    const total = baseTotal === null || baseTotal === undefined ? null : base;
+    return { priceMode: 'full', customTotal: null, fullTotal: full || null, extrasTotal: extra, total, perDay: days && total ? Math.round(total / days) : null, payTotal: total === null && !extra ? null : (total || 0) + extra };
+  }
+  if (!(full > 0)) throw new DocError('no_base_price');
+  if (!Number.isFinite(custom) || custom < 0) throw new DocError('bad_number');
+  if (custom > full) throw new DocError('above_full_price');
+  if (custom < extra) throw new DocError('below_extras');
+  const total = custom - extra;
+  return { priceMode: 'custom', customTotal: custom, fullTotal: full, extrasTotal: extra, total, perDay: days ? Math.round(total / days) : null, payTotal: custom };
+}
+
+/**
+ * Цена по прайсу (baseTotal), доп. услуги и «своя цена»: аренду, цену за сутки и скидку считает сервер.
+ * Своя цена ниже полного прайса — скидка { kind: 'price', value: своя цена, base: полный прайс },
+ * причина обязательна, «Другое» — с комментарием.
  */
 function priceWithDiscount(data, from, to) {
   const baseTotal = int(data.baseTotal, 0, 1e8);
-  const d = data.discount;
-  if (!d || !d.kind) return { baseTotal, discount: null };
-  if (!baseTotal) throw new DocError('no_base_price');
-  const kind = DISCOUNT_KINDS.includes(d.kind) ? d.kind : null;
-  const value = Number(String(d.value ?? '').replace(/[\s,]/g, ''));
+  const extras = cleanExtras(data.extras);
+  const days = from && to ? rentalDays(from.slice(0, 10), to.slice(0, 10)) : 0;
+  const price = contractPrice({ baseTotal, extras, priceMode: data.priceMode, customTotal: int(data.customTotal, 0, 1e8), days });
+  if (price.priceMode !== 'custom') return { baseTotal, extras, ...price, discount: null };
+  const d = data.discount || {};
   const reason = str(d.reason, 60);
   const comment = str(d.comment, 200);
   if (!reason) throw new DocError('reason_required');
   if (reason === OTHER_REASON && !comment) throw new DocError('comment_required');
-  let final;
   try {
-    ({ final } = computeDiscount(baseTotal, kind, value));
+    computeDiscount(price.fullTotal, 'price', price.customTotal);
   } catch (err) {
     if (err instanceof DiscountError) throw new DocError(err.code);
     throw err;
   }
-  const days = from && to ? rentalDays(from.slice(0, 10), to.slice(0, 10)) : 0;
-  return { baseTotal, discount: { kind, value, reason, comment }, total: final, perDay: days ? Math.round(final / days) : null };
+  return { baseTotal, extras, ...price, discount: { kind: 'price', value: price.customTotal, reason, comment } };
 }
 
 function cleanSub(kind, data, contract) {
@@ -333,7 +406,7 @@ export function saveDocument(body, staff) {
 
 function syncDiscount(id, data, staff) {
   const doc = getDoc(id);
-  syncContractDiscount(doc, data, data.discount ? { ...data.discount, base: data.baseTotal } : null, staff);
+  syncContractDiscount(doc, data, data.discount ? { ...data.discount, base: data.fullTotal ?? data.baseTotal } : null, staff);
 }
 
 /** Пока скидка ждёт одобрения — договор не подписать, не отправить, технику не выдать */
@@ -349,7 +422,11 @@ setDecisionHandler((d) => {
   if (!doc) return;
   const data = rowData(doc);
   const days = data.from && data.to ? rentalDays(data.from.slice(0, 10), data.to.slice(0, 10)) : 0;
-  const next = { ...data, discount: null, total: data.baseTotal ?? data.total, perDay: days && data.baseTotal ? Math.round(data.baseTotal / days) : data.perDay, discountRejected: { by: d.decidedBy, at: d.decidedAt } };
+  // Своя цена снята: клиент платит полный прайс (аренда по прайсу + доп. услуги)
+  const extra = extrasSum(data.extras);
+  const total = data.baseTotal ?? data.total;
+  const next = { ...data, discount: null, priceMode: 'full', customTotal: null, total, perDay: days && data.baseTotal ? Math.round(data.baseTotal / days) : data.perDay,
+    payTotal: total === null || total === undefined ? (extra || null) : total + extra, discountRejected: { by: d.decidedBy, at: d.decidedAt } };
   removeSignatureFiles(doc.id);
   q.update.run(doc.lang, JSON.stringify(next), '{}', now(), d.decidedBy, doc.id);
   dropContractCache();
@@ -433,13 +510,17 @@ function renderData(doc) {
     handover: { mileage: c.mileage, fuel: c.fuel, equipment: equipmentItems(type, c.equipment || []) },
     penalties: TERMS[type].penalties, rules: TERMS[type].rules,
     period: { from: fmtDT(c.from), to: fmtDT(c.to), pickupPlace: c.pickupPlace, returnPlace: c.returnPlace },
-    money: { days, perDay: c.perDay, total: c.total, deposit: c.deposit, paid: c.paid, prepaid: c.prepaid || 0 },
+    money: {
+      days, perDay: c.perDay, rent: c.total, total: c.payTotal ?? c.total, deposit: c.deposit, depositCur: c.depositCur || 'THB',
+      depositMethod: c.depositMethod || null, paid: c.paid, prepaid: c.prepaid || 0,
+      extras: (c.extras || []).map((x) => ({ text: extraLabel(x, lang), qty: x.qty, thb: x.thb * x.qty })), baseRent: c.baseTotal
+    },
     signatures: signaturesForRender(doc)
   };
   // Скидка: цена по прайсу и строка «Скидка» (причину клиенту не показываем); не одобрена — «черновик»
   const disc = c.discount ? activeDiscount(contractRow.id) : null;
   if (disc && disc.status !== 'rejected') {
-    d.money.base = c.baseTotal;
+    d.money.base = c.fullTotal ?? c.baseTotal;
     d.money.discount = { percent: disc.percent, off: disc.off };
     if (disc.status === 'pending') d.draft = true;
   }
@@ -783,7 +864,7 @@ export async function docsList(staff, req, res, url) {
       const d = rowData(r);
       return {
         ...summary(r), client: d.renter?.name || '', phone: d.renter?.phone || '', model: d.model, plate: d.plate,
-        from: d.from, to: d.to, total: d.total, children: q.children.all(r.id).map(summary)
+        from: d.from, to: d.to, total: d.payTotal ?? d.total, children: q.children.all(r.id).map(summary)
       };
     })
   });
@@ -809,6 +890,11 @@ export async function docsPrefill(staff, req, res, url) {
   out.photoCaptions = Object.entries(PHOTO_CAPTIONS).map(([key, l]) => ({ key, ...l }));
   const ds = discountSettings();
   out.discounts = { reasons: ds.reasons, other: OTHER_REASON, approvePct: ds.approvePct, canApprove: canApprove(staff) };
+  // Доп. услуги (шлем 500 / 800 ฿), цена доставки по времени, кто может взять деньги у клиента
+  out.extras = { presets: EXTRA_PRESETS, labels: EXTRA_LABELS };
+  out.delivery = { ...deliveryPrices(), hours: DELIVERY_HOURS };
+  out.staff = payees();
+  out.me = staff.id || null;
   const vehicle = getVehicle(url.searchParams.get('vehicleId'));
   const from = String(url.searchParams.get('from') || '').slice(0, 10);
   const to = String(url.searchParams.get('to') || '').slice(0, 10);
@@ -956,7 +1042,7 @@ export async function docsIssue(staff, req, res) {
   const name = vehicle.clientModel || `${vehicle.brand} ${vehicle.model}`.trim();
   // В группу — отчёт и фото: техника при выдаче и документы клиента (документы потом удаляются)
   // Пробег и топливо при выдаче (из договора), деньги — строками перед меткой портала
-  const report = eventReport(event, name, [kind === 'rent' ? handoverLine(c.mileage, c.fuel) : '', ...moneyLines]);
+  const report = eventReport(event, name, [kind === 'rent' ? handoverLine(c.mileage, c.fuel) : '', ...priceLines(c, doc.id), ...moneyLines]);
   const wa = await postFleetEvent(report, [...contractPhotoBuffers(doc.id), ...takePendingPhotos(doc.id)]);
   setEventWa(event.id, wa.status, wa.error || null);
   // Деньги при выдаче — копией бухгалтеру (если её группа выбрана)
@@ -975,26 +1061,74 @@ export async function docsIssue(staff, req, res) {
  */
 function issueMoney(doc, c, vehicle, event, kind, staff) {
   const paid = Number(c.paid) || 0;
-  if (!(paid > 0)) return [];
   const method = methodFromText(c.payMethod);
+  // Деньги — на того, кто их взял у клиента (выбран в договоре), иначе на того, кто выдаёт
+  const taker = payeeOf(c.cashBy);
+  const by = taker ? { ...staff, email: taker.email || staff.email, name: taker.name } : staff;
   const base = { currency: 'THB', method, vehicleId: vehicle.id, contractId: doc.id, party: c.renter?.name, eventId: event.id };
   const lines = [];
   const how = method ? ` (${method})` : '';
   const fmt = (n) => `${new Intl.NumberFormat('en-US').format(n)} THB`;
+  const thbDeposit = !c.depositCur || c.depositCur === 'THB';
+  const depositHow = (m) => (m === 'transfer' ? ` (transfer${c.depositTo ? ` → ${c.depositTo}` : ''})` : m ? ` (${m})` : '');
   if (kind === 'reserve') {
-    addCashMove({ ...base, dir: 'in', kind: 'booking', category: 'rent', amount: paid, note: `предоплата по договору ${doc.number}` }, staff);
-    return [`Prepaid: ${fmt(paid)}${how}`];
+    if (!(paid > 0)) return [];
+    addCashMove({ ...base, dir: 'in', kind: 'booking', category: 'rent', amount: paid, note: `предоплата по договору ${doc.number}` }, by);
+    return [`Prepaid: ${fmt(paid)}${how}`, ...(taker ? [`Received by: ${taker.name}`] : [])];
   }
-  const rentDue = Math.max(0, (Number(c.total) || 0) - (Number(c.prepaid) || 0));
-  const rent = Math.min(paid, rentDue);
-  const deposit = Math.min(paid - rent, Number(c.deposit) || 0);
-  const extra = paid - rent - deposit;
-  if (rent + extra > 0) addCashMove({ ...base, dir: 'in', kind: 'issue', category: 'rent', amount: rent + extra, note: `оплата по договору ${doc.number}` }, staff);
-  if (deposit > 0) addCashMove({ ...base, dir: 'in', kind: 'issue', category: 'deposit', amount: deposit, note: `залог по договору ${doc.number}` }, staff);
+  const split = splitIssuePaid(c);
+  if (split.rent > 0) addCashMove({ ...base, dir: 'in', kind: 'issue', category: 'rent', amount: split.rent, note: `оплата по договору ${doc.number}` }, by);
+  for (const x of split.extras) {
+    addCashMove({ ...base, dir: 'in', kind: 'issue', category: x.category, amount: x.amount, note: `${x.text} · договор ${doc.number}` }, by);
+  }
+  const depMethod = PAY_METHODS_OK.includes(c.depositMethod) ? c.depositMethod : method;
+  if (split.deposit > 0) {
+    addCashMove({ ...base, method: depMethod, dir: 'in', kind: 'issue', category: 'deposit', amount: split.deposit, note: `залог по договору ${doc.number}${c.depositTo ? ` → ${c.depositTo}` : ''}` }, by);
+  }
+  // Залог в долларах, рублях или евро — отдельно от батов, в своей валюте
+  if (!thbDeposit && Number(c.deposit) > 0) {
+    addCashMove({ ...base, currency: c.depositCur, method: depMethod, dir: 'in', kind: 'issue', category: 'deposit', amount: Number(c.deposit), note: `залог по договору ${doc.number}${c.depositTo ? ` → ${c.depositTo}` : ''}` }, by);
+  }
   if (c.prepaid) lines.push(`Prepaid at booking: ${fmt(c.prepaid)}`);
-  if (rent + extra > 0) lines.push(`Paid: ${fmt(rent + extra)}${how}`);
-  if (deposit > 0) lines.push(`Deposit: ${fmt(deposit)}${how}`);
+  if (split.rent > 0) lines.push(`Paid: ${fmt(split.rent)}${how}`);
+  for (const x of split.extras) lines.push(`${x.text}: ${fmt(x.amount)}${how}`);
+  if (split.deposit > 0) lines.push(`Deposit: ${fmt(split.deposit)}${depositHow(depMethod)}`);
+  if (!thbDeposit && Number(c.deposit) > 0) lines.push(`Deposit: ${depositText(c.deposit, c.depositCur)}${depositHow(depMethod)}`);
+  if (lines.length && taker) lines.push(`Received by: ${taker.name}`);
   return lines;
+}
+const PAY_METHODS_OK = ['cash', 'transfer', 'card'];
+
+/** В отчёт о выдаче: доп. услуги и своя цена (полный прайс → цена, скидка, причина) */
+function priceLines(c, contractId) {
+  const fmt = (n) => `${new Intl.NumberFormat('en-US').format(n)} THB`;
+  const out = [];
+  if (c.extras?.length) out.push(`Extras: ${c.extras.map((x) => `${extraLabel(x, 'en')}${x.qty > 1 ? ` ×${x.qty}` : ''} ${x.thb ? fmt(x.thb * x.qty) : 'free'}`).join(', ')}`);
+  const d = c.discount ? activeDiscount(contractId) : null;
+  if (d && d.status !== 'rejected') out.push(`Full price ${fmt(c.fullTotal ?? d.base)} → ${fmt(c.payTotal ?? d.final)} (−${d.percent}%, ${d.reason})`);
+  return out;
+}
+
+/**
+ * «Оплачено» при выдаче (баты) → статьи: сначала аренда (минус предоплата брони), потом доп. услуги
+ * по порядку, потом залог в батах; лишнее — к аренде. Залог в другой валюте сюда не входит.
+ */
+export function splitIssuePaid(c) {
+  let left = Number(c.paid) || 0;
+  const rentDue = Math.max(0, (Number(c.total) || 0) - (Number(c.prepaid) || 0));
+  const rent = Math.min(left, rentDue);
+  left -= rent;
+  const extras = [];
+  for (const x of c.extras || []) {
+    const amount = Math.min(left, (Number(x.thb) || 0) * (Number(x.qty) || 1));
+    if (!(amount > 0)) continue;
+    left -= amount;
+    extras.push({ key: x.key, text: `${extraLabel(x, 'en')}${x.qty > 1 ? ` ×${x.qty}` : ''}`, category: extraCategory(x.key), amount });
+  }
+  const thbDeposit = !c.depositCur || c.depositCur === 'THB';
+  const deposit = thbDeposit ? Math.min(left, Number(c.deposit) || 0) : 0;
+  left -= deposit;
+  return { rent: rent + left, extras, deposit };
 }
 
 /** POST /api/staff/docs/unissue { id } — отменить выдачу по договору (ошибка): статус как до неё */

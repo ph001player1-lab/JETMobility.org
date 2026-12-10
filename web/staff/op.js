@@ -500,6 +500,7 @@
       const miss = (path) => (st.bookTried && bookEmpty(f, path) ? ' op-missing' : '');
       const sel = (path, opts, label) => `<select class="search${miss(path)}" data-op-f="${path}" data-op-rerender><option value="">—</option>${opts.map((v) => `<option value="${v}"${f[path] === v ? ' selected' : ''}>${esc(label(v))}</option>`).join('')}</select>`;
       const delivery = f.handover === 'delivery';
+      const ret = f.returnPickup === 'yes';
       return `<div class="dc-grid">
           ${fld(req(t('op.bookFrom')), inp('bookFrom', f.bookFrom, `type="date" min="${today}"`, unsure('from')))}
           ${fld(req(t('op.bookTo')), inp('bookTo', f.bookTo, `type="date" min="${today}"`, unsure('to')))}
@@ -510,7 +511,7 @@
         </div>
         <div class="dc-grid">
           ${fld(req(t('op.bkDeposit')), inp('deposit', f.deposit, `inputmode="numeric" placeholder="${esc(t('op.bkDepositPh'))}"`, miss('deposit')))}
-          ${fld(t('op.bkDepositCur'), `<select class="search" data-op-f="depositCur">${['THB', 'USD'].map((c) => `<option value="${c}"${(f.depositCur || 'THB') === c ? ' selected' : ''}>${c === 'USD' ? '$ USD' : '฿ THB'}</option>`).join('')}</select>`)}
+          ${fld(t('op.bkDepositCur'), `<select class="search" data-op-f="depositCur">${DEP_CURS.map((c) => `<option value="${c}"${(f.depositCur || 'THB') === c ? ' selected' : ''}>${DEP_LABEL[c]}</option>`).join('')}</select>`)}
           ${fld(req(t('op.bkClientPay')), sel('clientPay', CLIENT_PAY, (m) => t(`op.cpay.${m}`)))}
         </div>
         <div class="op-sub"><b>${esc(t('op.bkHandover'))}</b>
@@ -521,6 +522,14 @@
             ${delivery ? fld(req(`📍 ${t('op.deliveryAddress')}`), inp('deliveryAddress', f.deliveryAddress, `maxlength="300" placeholder="${esc(t('op.deliveryAddressPh'))}"`, miss('deliveryAddress')), 'dc-wide') : ''}
           </div>
           ${delivery ? `<p class="muted jr-small" data-op-feehint>${esc(feeHint(f))}</p>` : ''}
+        </div>
+        <div class="op-sub"><b>🔙 ${esc(t('op.retPickup'))}</b>
+          <div class="dc-grid">
+            ${fld(t('op.retPickupQ'), `<select class="search" data-op-f="returnPickup" data-op-rerender>${['', 'yes'].map((v) => `<option value="${v}"${(f.returnPickup || '') === v ? ' selected' : ''}>${esc(t(v ? 'op.retPickupYes' : 'op.retPickupNo'))}</option>`).join('')}</select>`)}
+            ${ret ? fld(req(`🕒 ${t('op.retTime')}`), inp('returnTime', f.returnTime, 'type="time" step="900"', miss('returnTime'))) : ''}
+            ${ret ? fld(req(t('op.retFee')), inp('returnFee', f.returnFee, 'inputmode="numeric" placeholder="฿"', miss('returnFee'))) : ''}
+          </div>
+          ${ret ? `<p class="muted jr-small" data-op-rethint>${esc(retHint(f))}</p>` : ''}
         </div>
         <div class="dc-grid">
           ${fld(t('op.prepaid'), inp('paid', f.paid, 'inputmode="numeric" placeholder="฿"'))}
@@ -545,14 +554,15 @@
     /** Обязательное поле брони пустое (0 — не пусто: «без залога», «доставка бесплатно») */
     function bookEmpty(f, path) {
       const v = String(f[path] ?? '').trim();
-      if (['total', 'deposit', 'deliveryFee'].includes(path)) return v.replace(/[^\d]/g, '') === '';
-      if (path === 'deliveryTime') return !/^\d{2}:\d{2}$/.test(v);
+      if (['total', 'deposit', 'deliveryFee', 'returnFee'].includes(path)) return v.replace(/[^\d]/g, '') === '';
+      if (path === 'deliveryTime' || path === 'returnTime') return !/^\d{2}:\d{2}$/.test(v);
       return !v;
     }
     /** Первое незаполненное обязательное поле брони (как проверит сервер) или null */
     function bookMissing(f) {
       const need = ['total', 'deposit', 'clientPay', 'handover'];
       if (f.handover === 'delivery') need.push('deliveryFee', 'deliveryTime', 'deliveryAddress');
+      if (f.returnPickup === 'yes') need.push('returnTime', 'returnFee');
       return need.find((k) => (k === 'clientPay' ? !CLIENT_PAY.includes(f.clientPay) : k === 'handover' ? !HANDOVER.includes(f.handover) : bookEmpty(f, k))) || null;
     }
     const minutes = (hhmm) => { const m = /^(\d{1,2}):(\d{2})/.exec(hhmm || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
@@ -574,6 +584,35 @@
       const h = p.hours || {};
       return t('op.feeHint', { day: ctx.money(p.day), from: h.from || '', to: h.to || '', overtime: ctx.money(p.overtime), early: ctx.money(p.early), open: h.open || '' })
         + (f.deliveryFeeAuto ? ` ${t('op.feeAuto')}` : '');
+    }
+    /** Забор техники: цена по времени, как у доставки */
+    function retHint(f) {
+      const p = st.dlvPrices;
+      if (!p) return '';
+      return t('op.retHint') + (f.returnFeeAuto ? ` ${t('op.feeAuto')}` : '');
+    }
+    /** Забираем технику у клиента: подставить цену по времени (пока её не вписали руками) */
+    function bookReturn() {
+      const f = st.draft?.form;
+      if (!f || f.kind !== 'booking') return;
+      if (f.returnPickup === 'yes') {
+        const fee = deliveryFeeFor(f.returnTime);
+        if (fee && (!String(f.returnFee ?? '').trim() || f.returnFeeAuto) && f.returnFee !== String(fee)) {
+          f.returnFee = String(fee);
+          f.returnFeeAuto = true;
+          st.dirty = true;
+          scheduleSave();
+          const el = dlg?.querySelector('[data-op-f="returnFee"]');
+          if (el) el.value = f.returnFee;
+        }
+        const hint = dlg?.querySelector('[data-op-rethint]');
+        if (hint) hint.textContent = retHint(f);
+      } else if (f.returnFeeAuto) {
+        f.returnFee = '';
+        f.returnFeeAuto = false;
+        st.dirty = true;
+        scheduleSave();
+      }
     }
     /** Доставка: подставить цену по времени (пока её не вписали руками); самовывоз — цены доставки нет */
     function bookDelivery() {
@@ -599,17 +638,22 @@
       }
     }
     const amount = (v) => Number(String(v ?? '').replace(/[^\d.]/g, '')) || 0;
+    // Залог: баты, доллары, рубли, евро (не баты — отдельно от суммы в батах)
+    const DEP_CURS = ['THB', 'USD', 'RUB', 'EUR'];
+    const DEP_LABEL = ({ THB: '฿ THB', USD: '$ USD', RUB: '₽ RUB', EUR: '€ EUR' });
+    const CUR_SIGN = { USD: '$', EUR: '€', RUB: '₽' };
+    const depForeign = (n, cur) => (cur === 'RUB' ? `${n} ₽` : `${CUR_SIGN[cur] || ''}${n}`);
     /** Под суммой: цена по «Прайсу» и сколько останется взять при выдаче */
     function bookInfoText(f) {
       const parts = [];
       if (st.bookQuote?.total) parts.push(t('op.bookQuote', { days: st.bookQuote.days, sum: ctx.money(st.bookQuote.total) }));
       else if (st.bookQuote) parts.push(t('op.bookNoPrice'));
-      // Всего к оплате: аренда + доставка + залог в батах; залог в долларах — отдельно
-      const usd = f.depositCur === 'USD' ? amount(f.deposit) : 0;
-      const fee = f.handover === 'pickup' ? 0 : amount(f.deliveryFee);
+      // Всего к оплате: аренда + доставка + залог в батах; залог в долларах, рублях, евро — отдельно
+      const usd = f.depositCur && f.depositCur !== 'THB' ? amount(f.deposit) : 0;
+      const fee = (f.handover === 'pickup' ? 0 : amount(f.deliveryFee)) + (f.returnPickup === 'yes' ? amount(f.returnFee) : 0);
       const sum = amount(f.total) + fee + (usd ? 0 : amount(f.deposit));
       if (sum > 0 || usd) {
-        const plusUsd = usd ? `$${usd}` : '';
+        const plusUsd = usd ? depForeign(usd, f.depositCur) : '';
         parts.push(t('op.bkTotal', { sum: [sum ? ctx.money(sum) : '', plusUsd].filter(Boolean).join(' + ') }));
         parts.push(t('op.bookLeft', { sum: [ctx.money(Math.max(0, sum - amount(f.paid))), plusUsd].filter(Boolean).join(' + ') }));
       }
@@ -950,7 +994,8 @@
         const p = d.proposal;
         if (p) Object.assign(p, { vehicle: v.vehicle, status: v.status, holder: v.holder, renter: v.renter, contract: v.contract });
         f.contractId = v.contract?.id || null;
-        if (!f.perDay && v.contract?.perDay) f.perDay = v.contract.perDay;
+        // Цена за сутки текущего договора — для продления и т. п.; новой брони (другой клиент) она не подходит
+        if (!f.perDay && v.contract?.perDay && f.kind !== 'booking') f.perDay = v.contract.perDay;
         f.equipment = (v.contract?.equipment || []).map((e) => e.given);
         if (!f.mileage && v.vehicle?.mileage) f.mileage = String(v.vehicle.mileage);
         if (f.expense) f.expense.vehicleId = f.vehicleId;
@@ -1109,7 +1154,9 @@
         if (el.dataset.opF === 'total' && st.draft.form.kind === 'booking') bookTotalToDay();
         if (el.dataset.opF === 'deliveryFee' && st.draft.form.kind === 'booking') { st.draft.form.deliveryFeeAuto = false; const h = dlg.querySelector('[data-op-feehint]'); if (h) h.textContent = feeHint(st.draft.form); }
         if (el.dataset.opF === 'deliveryTime' && st.draft.form.kind === 'booking') { bookDelivery(); bookInfo(); }
-        if (['total', 'paid', 'perDay', 'deposit', 'deliveryFee'].includes(el.dataset.opF)) bookInfo();
+        if (el.dataset.opF === 'returnFee' && st.draft.form.kind === 'booking') { st.draft.form.returnFeeAuto = false; const h = dlg.querySelector('[data-op-rethint]'); if (h) h.textContent = retHint(st.draft.form); }
+        if (el.dataset.opF === 'returnTime' && st.draft.form.kind === 'booking') { bookReturn(); bookInfo(); }
+        if (['total', 'paid', 'perDay', 'deposit', 'deliveryFee', 'returnFee'].includes(el.dataset.opF)) bookInfo();
         if (['bookFrom', 'bookTo'].includes(el.dataset.opF)) { if (st.draft.form.kind === 'booking') { bookPerDay(); bookInfo(); } clearTimeout(quoteTimer); quoteTimer = setTimeout(bookingQuote, 400); }
         if (el.dataset.opF === 'clientPhone' && !st.clientEdit) updateGate();
       }
@@ -1176,6 +1223,7 @@
         if (el.dataset.opVehicle !== undefined) vehicleChanged(el.dataset.opF, value);
         if (el.dataset.opF === 'depositCur') bookInfo();
         if (el.dataset.opF === 'handover') bookDelivery();
+        if (el.dataset.opF === 'returnPickup') { bookReturn(); bookInfo(); }
         // Статья: зарплата и переработка — другие поля (сотрудник вместо техники и «Поставщика»)
         if (el.dataset.opRerender !== undefined) render();
       }

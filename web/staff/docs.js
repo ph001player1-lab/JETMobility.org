@@ -214,17 +214,7 @@
           ${fld(t('dc.mileage'), inp('mileage', f.mileage ?? v?.mileage ?? '', 'inputmode="numeric"'))}${fld(t('dc.fuel'), fuelSelect('fuel', f.fuel ?? 4))}
         </div>
         <div class="dc-eq" data-dc-eq>${equipmentHtml(type, f.equipment)}</div>
-        <h3>💰 ${esc(t('dc.money'))}</h3>
-        <div class="dc-grid">
-          ${fld(t('dc.days'), `<output class="dc-out" data-dc-days>${esc(days(f.from, f.to))}</output>`)}
-          ${fld(t('dc.base'), inp('baseTotal', f.baseTotal ?? '', 'inputmode="numeric" data-dc-money'))}
-        </div>
-        ${discountFields(f)}
-        <div class="dc-grid">
-          ${fld(t('dc.perDay'), inp('perDay', f.perDay, 'inputmode="numeric"'))}${fld(t('dc.total'), inp('total', f.total, 'inputmode="numeric"'))}
-          ${fld(t('dc.deposit'), inp('deposit', f.deposit, 'inputmode="numeric"'))}${fld(t('dc.paid'), inp('paid', f.paid, 'inputmode="numeric"'))}
-          ${fld(t('dc.payMethod'), inp('payMethod', f.payMethod, `placeholder="${esc(t('dc.payHint'))}"`), 'dc-wide')}
-        </div>
+        ${moneyBlock(f, type)}
         <p class="dc-prepaid" data-dc-prepaid${f.prepaid ? '' : ' hidden'}>${f.prepaid ? esc(t('dc.prepaidLine', { sum: money(f.prepaid) })) : ''}</p>
         <p class="muted jr-small" data-dc-quote>${esc(st.quoteNote || t('dc.priceHint'))}</p>
         ${canEdit() ? `<div class="dc-actions"><button type="submit" class="btn btn--primary">${esc(t(st.id ? 'dc.save' : 'dc.create'))}</button>
@@ -235,69 +225,245 @@
 
     /* ------------------------------------------------------------ Скидка */
 
-    const PRESETS = [5, 10, 15, 20];
-    const discSelect = (d) => {
-      if (!d?.kind) return 'none';
-      if (d.kind === 'percent' && PRESETS.includes(Number(d.value))) return `p${Number(d.value)}`;
-      return d.kind === 'percent' ? 'pct' : d.kind;
+    const num = (v) => Number(String(v ?? '').replace(/[^\d.]/g, '')) || 0;
+    const DEP_CURS = ['THB', 'USD', 'RUB', 'EUR'];
+    const DEP_LABEL = { THB: '฿ THB', USD: '$ USD', RUB: '₽ RUB', EUR: '€ EUR' };
+    const depText = (n, cur) => (!cur || cur === 'THB' ? money(n) : cur === 'RUB' ? `${n} ₽` : `${{ USD: '$', EUR: '€' }[cur] || ''}${n}`);
+    const TRIPS = ['delivery', 'pickup'];
+    const radioVal = (form, name) => form.querySelector(`input[name="${name}"]:checked`)?.value || '';
+    const setRadio = (form, name, value) => { const r = form.querySelector(`input[name="${name}"][value="${value}"]`); if (r) r.checked = true; };
+    // Старый договор (скидка в % или «минус сумма») открывается как «своя цена»
+    const priceModeOf = (f) => f.priceMode || (f.discount ? 'custom' : 'full');
+    const extraQty = (x) => (TRIPS.includes(x.key) ? 1 : Math.max(1, Math.min(20, Math.round(Number(x.qty) || 1))));
+    const extrasTotal = (list) => list.reduce((s, x) => s + num(x.thb) * extraQty(x), 0);
+
+    /**
+     * Деньги договора: аренда по прайсу, доп. услуги (шлемы, доставка, забор, своё), полный прайс,
+     * «Полный прайс» или «Своя цена» за всё (скидка от полного прайса, причина обязательна),
+     * залог (฿ $ ₽ €, наличными или переводом — на чей счёт), оплата при выдаче и кто взял деньги
+     */
+    function moneyBlock(f, type) {
+      const cfg = st.pre.discounts || { reasons: [], other: 'Другое', approvePct: 30 };
+      const mode = priceModeOf(f);
+      const custom = mode === 'custom' ? (f.customTotal ?? f.payTotal ?? f.total ?? '') : '';
+      const reason = f.discount?.reason || '';
+      const staff = st.pre.staff || [];
+      const cashBy = f.cashBy ?? st.pre.me ?? '';
+      const cur = f.depositCur || 'THB';
+      const method = f.depositMethod || 'cash';
+      const chip = (name, value, checked, label) => `<label class="dc-chip"><input type="radio" name="${name}" value="${esc(value)}"${checked ? ' checked' : ''} data-dc-money><span>${label}</span></label>`;
+      // «Оплачено» считается само, пока его не поменяли руками (и после ошибки сохранения тоже)
+      const autoPaid = f.paidAuto || f.paid === null || f.paid === undefined || f.paid === '';
+      return `<h3>💰 ${esc(t('dc.money'))}</h3>
+        <div class="dc-grid">
+          ${fld(t('dc.days'), `<output class="dc-out" data-dc-days>${esc(days(f.from, f.to))}</output>`)}
+          ${fld(t('dc.rentTariff'), inp('baseTotal', f.baseTotal ?? '', 'inputmode="numeric" data-dc-money'))}
+        </div>
+        <div class="dc-box" data-dc-extras>
+          <p class="dc-sublbl">➕ ${esc(t('dc.extras'))}</p>
+          <div data-dc-xrows></div>
+          ${canEdit() ? `<div class="dc-xbtns" data-dc-xbtns>${extraButtons(type)}</div>` : ''}
+          <textarea name="extrasJson" hidden>${esc(JSON.stringify(f.extras || []))}</textarea>
+        </div>
+        <div class="dc-box dc-price">
+          <p class="dc-full">${esc(t('dc.fullPrice'))}: <b data-dc-full>—</b> <span class="muted jr-small" data-dc-fullparts></span></p>
+          <div class="dc-chips">${chip('priceMode', 'full', mode === 'full', `💯 ${esc(t('dc.modeFull'))}`)}${chip('priceMode', 'custom', mode === 'custom', `✏️ ${esc(t('dc.modeCustom'))}`)}</div>
+          <div data-dc-custom${mode === 'custom' ? '' : ' hidden'}>
+            <div class="dc-grid">${fld(t('dc.customTotal'), inp('customTotal', custom, 'inputmode="numeric" data-dc-money'))}</div>
+            <p class="dc-discbig" data-dc-discnote></p>
+            <div data-dc-why>
+              <p class="dc-sublbl">${esc(t('dc.discReason'))} *</p>
+              <div class="dc-chips">${[...cfg.reasons, cfg.other].map((r) => chip('discReason', r, r === reason, r === cfg.other ? `✏️ ${esc(t('dc.reasonOwn'))}` : esc(window.trRu ? window.trRu(r) : r))).join('')}</div>
+              <label class="field"><span data-dc-commentlbl>${esc(t('dc.discComment'))}</span>${inp('discComment', f.discount?.comment || '', 'maxlength="200" data-dc-money')}</label>
+            </div>
+          </div>
+          <p class="dc-pay" data-dc-paytotal></p>
+        </div>
+        <p class="dc-sublbl">🔒 ${esc(t('dc.depositH'))}</p>
+        <div class="dc-grid">
+          ${fld(t('dc.depositAmount'), inp('deposit', f.deposit, 'inputmode="numeric" data-dc-money'))}
+          ${fld(t('dc.depositCur'), `<select class="search" name="depositCur" data-dc-money>${DEP_CURS.map((c) => `<option value="${c}"${cur === c ? ' selected' : ''}>${DEP_LABEL[c]}</option>`).join('')}</select>`)}
+          ${fld(t('dc.depositMethod'), `<select class="search" name="depositMethod" data-dc-money>${['cash', 'transfer'].map((m) => `<option value="${m}"${method === m ? ' selected' : ''}>${esc(t(`dc.depM.${m}`))}</option>`).join('')}</select>`)}
+          <label class="field" data-dc-depto${method === 'transfer' ? '' : ' hidden'}><span>${esc(t('dc.depositTo'))} *</span>${inp('depositTo', f.depositTo || '', `maxlength="80" placeholder="${esc(t('dc.depositToHint'))}"`)}</label>
+        </div>
+        <p class="dc-sublbl">💵 ${esc(t('dc.payNow'))}</p>
+        <div class="dc-grid">
+          ${fld(t('dc.paid'), inp('paid', f.paid, `inputmode="numeric"${autoPaid ? ' data-auto="1"' : ''}`))}
+          ${fld(t('dc.payMethod'), inp('payMethod', f.payMethod, `placeholder="${esc(t('dc.payHint'))}"`))}
+          ${fld(t('dc.cashBy'), `<select class="search" name="cashBy"><option value="">— ${esc(t('dc.cashByIssuer'))}</option>${staff.map((x) => `<option value="${x.id}"${String(x.id) === String(cashBy) ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`)}
+        </div>
+        <p class="muted jr-small" data-dc-paidhint></p>`;
+    }
+
+    /** Кнопки доп. услуг: шлемы — только у байков; доставка, забор и «своё» — у всех */
+    function extraButtons(type) {
+      const pre = st.pre.extras?.presets || { helmet500: 500, helmet800: 800 };
+      const keys = [...(type === 'car' ? [] : ['helmet500', 'helmet800', 'helmet']), 'delivery', 'pickup', 'own'];
+      const label = {
+        helmet500: `⛑ ${t('dc.x.helmet')} ${money(pre.helmet500)}`, helmet800: `⛑ ${t('dc.x.helmetFull')} ${money(pre.helmet800)}`,
+        helmet: `⛑ ${t('dc.x.helmetOwn')}`, delivery: `🚚 ${t('dc.x.delivery')}`, pickup: `🔙 ${t('dc.x.pickup')}`, own: `＋ ${t('dc.x.own')}`
+      };
+      return keys.map((k) => `<button type="button" class="btn btn--small" data-dc-xadd="${k}">${esc(label[k])}</button>`).join('');
+    }
+    const xLabel = (x) => {
+      const l = st.pre.extras?.labels?.[x.key];
+      return l ? l[uiLang()] || l.en : x.key;
     };
-
-    function discountFields(f) {
-      const cfg = st.pre.discounts || { reasons: [], other: 'Другое', approvePct: 10 };
-      const sel = discSelect(f.discount);
-      const opts = [['none', t('dc.discNone')], ...PRESETS.map((p) => [`p${p}`, `${p}%`]), ['pct', t('dc.discPct')], ['amount', t('dc.discAmount')], ['price', t('dc.discPrice')]];
-      const custom = ['pct', 'amount', 'price'].includes(sel);
-      const reasons = [...cfg.reasons, cfg.other];
-      return `<div class="dc-grid dc-disc" data-dc-disc>
-        ${fld(t('dc.discount'), `<select class="search" name="discKind" data-dc-money>${opts.map(([v, l]) => `<option value="${v}"${v === sel ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`)}
-        <label class="field" data-dc-discvalue${custom ? '' : ' hidden'}><span>${esc(t('dc.discValue'))}</span>${inp('discValue', custom ? f.discount?.value : '', 'inputmode="decimal" data-dc-money')}</label>
-        <label class="field" data-dc-discreason${sel === 'none' ? ' hidden' : ''}><span>${esc(t('dc.discReason'))} *</span><select class="search" name="discReason" data-dc-money>
-          <option value="">—</option>${reasons.map((r) => `<option${r === f.discount?.reason ? ' selected' : ''}>${esc(r)}</option>`).join('')}</select></label>
-        <label class="field dc-wide" data-dc-disccomment${sel === 'none' ? ' hidden' : ''}><span>${esc(t('dc.discComment'))}</span>${inp('discComment', f.discount?.comment || '', 'maxlength="200"')}</label>
-        <p class="jr-small dc-wide" data-dc-discnote></p>
-      </div>`;
+    function readExtras(form) {
+      try {
+        const v = JSON.parse(form.elements.extrasJson?.value || '[]');
+        return Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : [];
+      } catch { return []; }
     }
-
-    /** Скидка → { kind, value } или null; размер — из списка или своё */
-    function readDiscount(form) {
-      const sel = form.elements.discKind?.value || 'none';
-      if (sel === 'none') return null;
-      const value = sel.startsWith('p') && sel !== 'pct' && sel !== 'price' ? Number(sel.slice(1)) : Number(String(form.elements.discValue.value).replace(/[\s,]/g, ''));
-      const kind = sel.startsWith('p') && sel !== 'price' ? 'percent' : sel;
-      return { kind, value, reason: form.elements.discReason.value, comment: form.elements.discComment.value };
+    /** Записать доп. услуги в форму (и в черновик формы) */
+    function writeExtras(form, list) {
+      const ta = form.elements.extrasJson;
+      if (!ta) return;
+      ta.value = JSON.stringify(list);
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
     }
-
-    /** Пересчёт итога на лету: цена по прайсу − скидка; сверх порога — предупреждение об одобрении */
-    function recalcMoney(form) {
-      const sel = form.elements.discKind?.value || 'none';
-      const box = form.querySelector('[data-dc-disc]');
+    function drawExtras(form) {
+      const box = form.querySelector('[data-dc-xrows]');
       if (!box) return;
-      box.querySelector('[data-dc-discvalue]').hidden = !['pct', 'amount', 'price'].includes(sel);
-      box.querySelector('[data-dc-discreason]').hidden = sel === 'none';
-      box.querySelector('[data-dc-disccomment]').hidden = sel === 'none';
-      const note = box.querySelector('[data-dc-discnote]');
-      const d = readDiscount(form);
-      // Цены по прайсу нет (вписали вручную) — берём прежний итог как цену без скидки
-      if (d && !String(form.elements.baseTotal.value).trim() && String(form.elements.total.value).trim()) form.elements.baseTotal.value = form.elements.total.value;
-      const base = Number(String(form.elements.baseTotal.value).replace(/[\s,]/g, ''));
-      const nDays = Number(form.querySelector('[data-dc-days]')?.textContent) || 0;
-      form.elements.total.readOnly = Boolean(d);
-      form.elements.perDay.readOnly = Boolean(d);
-      if (!d) {
-        note.textContent = '';
-        note.className = 'jr-small dc-wide';
-        return;
+      const list = readExtras(form);
+      box.innerHTML = list.map((x, i) => {
+        const trip = TRIPS.includes(x.key);
+        return `<div class="dc-xrow" data-i="${i}">
+          ${x.key === 'own' ? `<input class="search dc-xname" data-dc-x="text" value="${esc(x.text || '')}" maxlength="80" placeholder="${esc(t('dc.x.ownHint'))}">` : `<span class="dc-xname">${esc(xLabel(x))}</span>`}
+          ${trip ? `<input class="search dc-xtime" type="time" step="900" data-dc-x="time" value="${esc(x.time || '')}" aria-label="${esc(t('dc.x.time'))}">` : ''}
+          <input class="search dc-xthb" data-dc-x="thb" inputmode="numeric" value="${esc(x.thb ?? '')}" placeholder="฿" aria-label="${esc(t('dc.x.price'))}">
+          ${trip ? '' : `<span class="muted">×</span><input class="search dc-xqty" data-dc-x="qty" inputmode="numeric" value="${esc(extraQty(x))}" aria-label="${esc(t('dc.x.qty'))}">`}
+          <b class="dc-xsum">${esc(trip && !num(x.thb) ? t('dc.x.free') : money(num(x.thb) * extraQty(x)))}</b>
+          ${canEdit() ? `<button type="button" class="link dc-del" data-dc-xdel="${i}" aria-label="${esc(t('dc.x.remove'))}">✖</button>` : ''}
+        </div>`;
+      }).join('') || `<p class="muted jr-small">${esc(t('dc.x.none'))}</p>`;
+    }
+
+    /** Цена доставки или забора по времени (из «Настроек»): днём — обычная, к открытию — ранняя, иначе — сверхурочная */
+    const minutes = (hhmm) => { const m = /^(\d{1,2}):(\d{2})/.exec(hhmm || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+    function tripFee(time) {
+      const p = st.pre.delivery;
+      if (!p) return 0;
+      const x = minutes(time);
+      const h = p.hours || {};
+      if (x === null) return p.day;
+      if (x >= minutes(h.from) && x <= minutes(h.to)) return p.day;
+      if (x >= minutes(h.open) && x < minutes(h.from)) return p.early;
+      return p.overtime;
+    }
+    const timeOfField = (v) => (String(v || '').includes('T') ? String(v).split('T')[1].slice(0, 5) : '');
+    /** Доставка и забор, цену которых не вписали руками: время по датам договора, цена по времени */
+    function autoTrips(form) {
+      const list = readExtras(form);
+      let changed = false;
+      for (const x of list) {
+        if (!TRIPS.includes(x.key) || !x.auto) continue;
+        if (!x.timeSet) {
+          const tm = timeOfField(form.elements[x.key === 'delivery' ? 'from' : 'to']?.value);
+          if (tm && tm !== x.time) { x.time = tm; changed = true; }
+        }
+        const fee = String(tripFee(x.time));
+        if (fee !== String(x.thb ?? '')) { x.thb = fee; changed = true; }
       }
-      if (!(base > 0)) { note.textContent = t('dc.err.no_base_price'); note.className = 'jr-small dc-wide warn'; return; }
-      let final = d.kind === 'percent' ? Math.round(base * (1 - d.value / 100)) : d.kind === 'amount' ? Math.round(base - d.value) : Math.round(d.value);
-      if (!(d.value > 0) || !(final >= 0) || final >= base) { note.textContent = t('dc.err.not_a_discount'); note.className = 'jr-small dc-wide warn'; return; }
-      const pct = Math.round(((base - final) / base) * 1000) / 10;
-      form.elements.total.value = final;
-      if (nDays) form.elements.perDay.value = Math.round(final / nDays);
+      if (changed) { writeExtras(form, list); drawExtras(form); }
+    }
+
+    function addExtra(form, key) {
+      const list = readExtras(form);
+      const pre = st.pre.extras?.presets || {};
+      if (TRIPS.includes(key)) {
+        if (list.some((x) => x.key === key)) {
+          form.querySelector(`.dc-xrow[data-i="${list.findIndex((x) => x.key === key)}"] [data-dc-x="thb"]`)?.focus();
+          return;
+        }
+        list.push({ key, thb: '', qty: 1, time: timeOfField(form.elements[key === 'delivery' ? 'from' : 'to']?.value), auto: true });
+      } else if (pre[key]) {
+        const same = list.find((x) => x.key === key);
+        if (same) same.qty = Math.min(20, extraQty(same) + 1);
+        else list.push({ key, thb: pre[key], qty: 1 });
+      } else list.push({ key, text: '', thb: '', qty: 1 });
+      writeExtras(form, list);
+      drawExtras(form);
+      recalc(form);
+      const rows = form.querySelectorAll('.dc-xrow');
+      const last = rows[rows.length - 1];
+      if (key === 'own') last?.querySelector('[data-dc-x="text"]')?.focus();
+      else if (key === 'helmet') last?.querySelector('[data-dc-x="thb"]')?.focus();
+    }
+
+    /** Сотрудник поправил строку доп. услуги: название, время, цену или количество */
+    function updateExtra(el) {
+      const form = el.closest('form');
+      const i = Number(el.closest('[data-i]')?.dataset.i);
+      const list = readExtras(form);
+      const x = list[i];
+      if (!x) return;
+      const field = el.dataset.dcX;
+      if (field === 'text') x.text = el.value.slice(0, 80);
+      else if (field === 'qty') x.qty = Math.max(1, Math.min(20, Math.round(num(el.value)) || 1));
+      else if (field === 'thb') { x.thb = String(el.value).replace(/[^\d]/g, ''); x.auto = false; }
+      else if (field === 'time') { x.time = el.value; x.timeSet = true; }
+      writeExtras(form, list);
+      const sum = el.closest('.dc-xrow')?.querySelector('.dc-xsum');
+      if (sum) sum.textContent = TRIPS.includes(x.key) && !num(x.thb) ? t('dc.x.free') : money(num(x.thb) * extraQty(x));
+      recalc(form);
+    }
+
+    /** Пересчёт на лету: полный прайс, своя цена и скидка, к оплате, залог, сколько взять сейчас */
+    function recalc(form) {
+      if (!form?.elements.baseTotal || !form.querySelector('[data-dc-full]')) return;
+      autoTrips(form);
+      const q = (sel) => form.querySelector(sel);
       const cfg = st.pre.discounts || {};
-      const needs = pct > (cfg.approvePct ?? 10) && !cfg.canApprove;
-      note.textContent = `${t('dc.discPreview', { base: money(base), pct, off: money(base - final), final: money(final) })}${needs ? ` ${t('dc.discNeedApproval', { pct: cfg.approvePct ?? 10 })}` : ''}`;
-      note.className = `jr-small dc-wide ${needs ? 'warn' : 'muted'}`;
+      const base = num(form.elements.baseTotal.value);
+      const extra = extrasTotal(readExtras(form));
+      const full = base + extra;
+      q('[data-dc-full]').textContent = full ? money(full) : '—';
+      q('[data-dc-fullparts]').textContent = extra ? t('dc.fullParts', { rent: money(base), extras: money(extra) }) : '';
+      const mode = radioVal(form, 'priceMode') || 'full';
+      q('[data-dc-custom]').hidden = mode !== 'custom';
+      const nDays = Number(q('[data-dc-days]')?.textContent) || 0;
+      const note = q('[data-dc-discnote]');
+      let pay = full;
+      let discount = false;
+      note.className = 'dc-discbig';
+      note.textContent = '';
+      if (mode === 'custom') {
+        const raw = String(form.elements.customTotal.value).trim();
+        const c = num(raw);
+        const warn = (text) => { note.textContent = text; note.className = 'dc-discbig warn'; };
+        if (!raw) note.textContent = t('dc.customHint', { full: money(full) });
+        else if (!(full > 0)) warn(t('dc.err.no_base_price'));
+        else if (c > full) warn(t('dc.err.above_full_price'));
+        else if (c < extra) warn(t('dc.err.below_extras'));
+        else if (c === full) note.textContent = t('dc.noDiscount');
+        else {
+          pay = c;
+          discount = true;
+          const off = full - c;
+          const pct = Math.round((off / full) * 1000) / 10;
+          const limit = cfg.approvePct ?? 30;
+          const needs = pct > limit && !cfg.canApprove;
+          note.innerHTML = `${esc(t('dc.discBig', { off: money(off), pct, full: money(full), pay: money(c) }))}${needs ? `<br><span class="warn">${esc(t('dc.discNeedApproval', { pct: limit }))}</span>` : ''}`;
+          note.className = 'dc-discbig is-on';
+        }
+      }
+      q('[data-dc-why]').hidden = !discount;
+      const own = radioVal(form, 'discReason') === (cfg.other || 'Другое');
+      q('[data-dc-commentlbl]').textContent = own ? `${t('dc.discCommentOwn')} *` : t('dc.discComment');
+      const rent = Math.max(0, pay - extra);
+      q('[data-dc-paytotal]').textContent = pay ? t('dc.payTotalLine', { total: money(pay), rent: money(rent), perDay: nDays ? money(Math.round(rent / nDays)) : '—', extras: extra ? t('dc.payTotalExtras', { sum: money(extra) }) : '' }) : '';
+      // Залог переводом — на чей счёт
+      q('[data-dc-depto]').hidden = form.elements.depositMethod.value !== 'transfer';
+      // Сколько взять сейчас: к оплате − предоплата брони + залог в батах (залог в другой валюте — отдельно)
+      const depCur = form.elements.depositCur.value || 'THB';
+      const dep = num(form.elements.deposit.value);
+      const thbDep = depCur === 'THB' ? dep : 0;
+      const due = Math.max(0, pay - (Number(st.form.prepaid) || 0)) + thbDep;
+      const paid = form.elements.paid;
+      if (paid.dataset.auto && canEdit()) paid.value = due ? String(due) : '';
+      const foreign = dep && depCur !== 'THB' ? ` + ${depText(dep, depCur)}` : '';
+      q('[data-dc-paidhint]').textContent = due || foreign ? t('dc.dueNow', { sum: money(due), foreign }) : '';
     }
 
     /** Скидка договора: ждёт одобрения / отклонена / одобрена */
@@ -697,7 +863,8 @@
     function render() {
       if (st.failed) return `<div class="dc"><div class="card empty">${esc(t('app.loadFailed'))}</div></div>`;
       if (!st.list || !st.pre) return `<div class="dc"><div class="card empty">${esc(t('app.loading'))}</div></div>`;
-      if (st.view === 'edit') setTimeout(() => { const form = document.querySelector('[data-dc-form]'); if (form && form.elements.discKind?.value !== 'none') recalcMoney(form); }, 0);
+      // Доп. услуги — из скрытого поля (его же восстанавливает черновик формы), потом пересчёт денег
+      if (st.view === 'edit') setTimeout(() => { const form = document.querySelector('[data-dc-form]'); if (form) { drawExtras(form); recalc(form); } }, 0);
       if (st.view === 'edit' && st.pendingQuote) {
         st.pendingQuote = false;
         setTimeout(() => { const form = document.querySelector('[data-dc-form]'); if (form) refreshQuote(form, true); }, 0);
@@ -787,19 +954,33 @@
       const x = b.extras || {};
       if (x.time) form.elements.from.value = `${b.from}T${x.time}`;
       if (x.address && form.elements.pickupPlace && !form.elements.pickupPlace.value) form.elements.pickupPlace.value = x.address.slice(0, 80);
-      if (x.deposit && x.depositCur !== 'USD' && form.elements.deposit) form.elements.deposit.value = x.deposit;
-      const out = form.querySelector('[data-dc-days]');
-      const n = Number(days(form.elements.from.value, form.elements.to.value)) || 0;
-      if (out) out.textContent = days(form.elements.from.value, form.elements.to.value);
-      if (b.total) {
-        form.elements.total.value = b.total;
-        form.elements.baseTotal.value = b.total;
-        if (x.perDay) form.elements.perDay.value = x.perDay;
-        else if (n) form.elements.perDay.value = Math.round(b.total / n);
+      // Залог из брони — в её валюте (баты, доллары, рубли, евро)
+      if (x.deposit && form.elements.deposit) {
+        form.elements.deposit.value = x.deposit;
+        form.elements.depositCur.value = DEP_CURS.includes(x.depositCur) ? x.depositCur : 'THB';
       }
-      const total = Number(String(form.elements.total.value).replace(/[\s,]/g, '')) || 0;
-      const deposit = Number(String(form.elements.deposit.value).replace(/[\s,]/g, '')) || 0;
-      form.elements.paid.value = Math.max(0, total - (b.prepaid || 0)) + deposit;
+      if (x.clientPay && form.elements.payMethod && !form.elements.payMethod.value) form.elements.payMethod.value = t(`op.cpay.${x.clientPay}`);
+      const out = form.querySelector('[data-dc-days]');
+      if (out) out.textContent = days(form.elements.from.value, form.elements.to.value);
+      // Доставка и забор из брони — строками доп. услуг с её ценой и временем (можно поменять)
+      const trips = readExtras(form).filter((e) => !TRIPS.includes(e.key));
+      if (x.handover === 'delivery') trips.push({ key: 'delivery', thb: String(x.deliveryFee || 0), qty: 1, time: x.time || '', timeSet: true });
+      if (x.returnPickup) trips.push({ key: 'pickup', thb: String(x.returnFee || 0), qty: 1, time: x.returnTime || '', timeSet: true });
+      writeExtras(form, trips);
+      drawExtras(form);
+      // Сумма брони ниже прайса — «своя цена» (скидка, нужна причина); иначе это и есть аренда
+      if (b.total) {
+        const base = num(form.elements.baseTotal.value);
+        if (base && b.total < base) {
+          setRadio(form, 'priceMode', 'custom');
+          form.elements.customTotal.value = b.total + extrasTotal(trips);
+        } else {
+          form.elements.baseTotal.value = b.total;
+          setRadio(form, 'priceMode', 'full');
+        }
+      }
+      form.elements.paid.value = '';
+      form.elements.paid.dataset.auto = '1';
       showBooking(form);
       rebuildVehicles(form);
       // Шлемы и детское кресло — галочкой в «Комплектации» (после выбора техники список уже нужного типа)
@@ -808,6 +989,7 @@
         if (form.elements.helmets) form.elements.helmets.value = x.helmets;
       }
       if (x.childSeat && form.elements.eq_child_seat) form.elements.eq_child_seat.checked = true;
+      recalc(form);
     }
     function dropBooking(form) {
       form.elements.bookingOpId.value = '';
@@ -832,8 +1014,12 @@
           renter: { name: g('r_name'), passport: g('r_passport'), nationality: g('r_nationality'), license: g('r_license'), phone: g('r_phone'), address: g('r_address') },
           mileage: g('mileage'), fuel: g('fuel'),
           equipment: (st.pre.equipment[type] || []).map((it) => ({ key: it.key, ok: Boolean(form.elements[`eq_${it.key}`]?.checked), ...(it.key === 'helmets' ? { count: g('helmets') } : {}) })),
-          perDay: g('perDay'), total: g('total'), deposit: g('deposit'), paid: g('paid'), payMethod: g('payMethod'),
-          baseTotal: g('baseTotal'), discount: readDiscount(form),
+          // Аренду, цену за сутки и скидку считает сервер — из прайса, доп. услуг и своей цены
+          baseTotal: g('baseTotal'), extras: readExtras(form).map(({ key, text, thb, qty, time }) => ({ key, text, thb, qty, time })),
+          priceMode: radioVal(form, 'priceMode') || 'full', customTotal: g('customTotal'),
+          discount: radioVal(form, 'priceMode') === 'custom' ? { reason: radioVal(form, 'discReason'), comment: g('discComment') } : null,
+          deposit: g('deposit'), depositCur: g('depositCur'), depositMethod: g('depositMethod'), depositTo: g('depositTo'),
+          paid: g('paid'), paidAuto: Boolean(form.elements.paid?.dataset.auto), payMethod: g('payMethod'), cashBy: g('cashBy') || null,
           requestId: g('requestId') || st.form.requestId || null,
           bookingOpId: g('bookingOpId') || null
         }
@@ -849,6 +1035,9 @@
         showVehicleSummary(form);
         const box = form.querySelector('[data-dc-eq]');
         if (box) box.innerHTML = equipmentHtml(typeOf(v.type), null);
+        // Шлемы — только у байков: кнопки доп. услуг под тип техники
+        const xb = form.querySelector('[data-dc-xbtns]');
+        if (xb) xb.innerHTML = extraButtons(typeOf(v.type));
       }
       if (vehicleChanged && !v) showVehicleSummary(form);
       const from = form.elements.from.value;
@@ -860,14 +1049,16 @@
       try {
         const p = await api(`/docs/prefill?vehicleId=${v.id}&from=${from.slice(0, 10)}&to=${to.slice(0, 10)}`);
         if (p.quote?.total) {
-          form.elements.perDay.value = p.quote.perDay;
-          form.elements.total.value = p.quote.total;
           form.elements.baseTotal.value = p.quote.total;
-          if (p.quote.deposit) form.elements.deposit.value = p.quote.deposit;
+          // Залог «Прайса» — в батах: подставляем, если залог в батах или его ещё нет
+          if (p.quote.deposit && (form.elements.depositCur.value === 'THB' || !num(form.elements.deposit.value))) {
+            form.elements.deposit.value = p.quote.deposit;
+            form.elements.depositCur.value = 'THB';
+          }
           st.quoteNote = t('dc.priceFrom', { days: p.quote.days, total: money(p.quote.total) });
         } else st.quoteNote = t('dc.noPrice');
         if (note) note.textContent = st.quoteNote;
-        recalcMoney(form);
+        recalc(form);
       } catch { /* цену впишут вручную */ }
       if (vehicleChanged) await loadBookings(form);
     }
@@ -1111,6 +1302,18 @@
         return true;
       }
       if (el.closest('[data-dc-subclose]')) { st.sub = null; ctx.rerender(); return true; }
+      const xadd = el.closest('[data-dc-xadd]');
+      if (xadd) { addExtra(xadd.closest('form'), xadd.dataset.dcXadd); return true; }
+      const xdel = el.closest('[data-dc-xdel]');
+      if (xdel) {
+        const form = xdel.closest('form');
+        const list = readExtras(form);
+        list.splice(Number(xdel.dataset.dcXdel), 1);
+        writeExtras(form, list);
+        drawExtras(form);
+        recalc(form);
+        return true;
+      }
       const useB = el.closest('[data-dc-usebooking]');
       if (useB) {
         const b = st.bookings.find((x) => x.opId === Number(useB.dataset.dcUsebooking));
@@ -1133,7 +1336,7 @@
       if (!el.closest?.('.dc')) return false;
       if (el.matches('[data-dc-vehicle]')) { refreshQuote(el.form, true); return true; }
       if (el.matches('[data-dc-dates]')) { rebuildVehicles(el.form); refreshQuote(el.form, false); return true; }
-      if (el.matches('[data-dc-money]')) { recalcMoney(el.form); return true; }
+      if (el.matches('[data-dc-money]')) { recalc(el.form); return true; }
       if (el.matches('[data-dc-request]')) { fillFromRequest(el.form, el.value); return true; }
       if (el.matches('[data-dc-caption]')) { st.photoCaption = el.value; return true; }
       if (el.matches('[data-dc-aifiles]')) {
@@ -1180,7 +1383,10 @@
       }
       // Сотрудник поправил поле, в котором ИИ не был уверен, — подсветку снимаем
       if (event.isTrusted && event.target.classList?.contains('dc-ai-unsure')) event.target.classList.remove('dc-ai-unsure');
-      if (event.target.matches?.('[data-dc-money]')) { recalcMoney(event.target.form); return true; }
+      if (event.target.matches?.('[data-dc-x]')) { updateExtra(event.target); return true; }
+      // «Оплачено» вписали руками — больше не подставляем сами
+      if (event.isTrusted && event.target.name === 'paid' && event.target.closest?.('[data-dc-form]')) delete event.target.dataset.auto;
+      if (event.target.matches?.('[data-dc-money]')) { recalc(event.target.form); return true; }
       if (!event.target.matches?.('[data-dc-search]')) return false;
       st.q = event.target.value.trim();
       clearTimeout(searchTimer);

@@ -47,6 +47,11 @@ const L = {
   perDay: { en: 'Price per day', ru: 'Цена за сутки', th: 'ราคาต่อวัน' },
   total: { en: 'Total price', ru: 'Итого за аренду', th: 'ราคารวม' },
   priceList: { en: 'Price by tariff', ru: 'Цена по прайсу', th: 'ราคาตามอัตรา' },
+  rentTariff: { en: 'Rent by tariff', ru: 'Аренда по прайсу', th: 'ค่าเช่าตามอัตรา' },
+  fullPrice: { en: 'Full price', ru: 'Полный прайс', th: 'ราคาเต็ม' },
+  payTotal: { en: 'Total to pay', ru: 'Итого к оплате', th: 'ยอดรวมที่ต้องชำระ' },
+  depCash: { en: 'cash', ru: 'наличными', th: 'เงินสด' },
+  depTransfer: { en: 'transfer', ru: 'переводом', th: 'โอน' },
   discount: { en: 'Discount', ru: 'Скидка', th: 'ส่วนลด' },
   draft: { en: 'DRAFT — discount awaiting approval', ru: 'ЧЕРНОВИК — скидка ждёт одобрения', th: 'ฉบับร่าง — รออนุมัติส่วนลด' },
   deposit: { en: 'Deposit (refundable)', ru: 'Залог (возвращается)', th: 'เงินมัดจำ (คืนได้)' },
@@ -118,6 +123,8 @@ export const docTitle = (kind, type, lang) => L[{ contract: type === 'car' ? 'ca
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const num = (n) => (n === null || n === undefined || n === '' || Number.isNaN(Number(n)) ? '' : new Intl.NumberFormat('en-US').format(Number(n)));
 const money = (n) => (n === null || n === undefined || n === '' ? '—' : `${num(n)} ฿`);
+/** Залог в своей валюте: баты — «15,000 ฿», иначе «500 USD» */
+const depMoney = (n, cur) => (!cur || cur === 'THB' ? money(n) : n === null || n === undefined || n === '' ? '—' : `${num(n)} ${esc(cur)}`);
 
 /** Подпись: язык клиента и тайский ниже */
 const lbl = (key, lang) => `<span class="lb">${esc(L[key][lang])}<small>${esc(L[key].th)}</small></span>`;
@@ -178,7 +185,11 @@ function contract(d, lang) {
   const pen = d.penalties.map((p) => `<tr><td>${txt(p, lang)}</td><td class="r">${p.from ? `${esc(L.from[lang])} ` : ''}${money(p.thb)}</td></tr>`).join('');
   const rules = d.rules.map((r) => `<li>${txt(r, lang)}</li>`).join('');
   const m = d.money;
-  const balance = Math.max(0, (Number(m.total) || 0) + (Number(m.deposit) || 0) - (Number(m.prepaid) || 0) - (Number(m.paid) || 0));
+  const extras = m.extras || [];
+  // Залог в долларах, рублях, евро — не складываем с батами: он отдельной строкой
+  const depThb = !m.depositCur || m.depositCur === 'THB';
+  const balance = Math.max(0, (Number(m.total) || 0) + (depThb ? Number(m.deposit) || 0 : 0) - (Number(m.prepaid) || 0) - (Number(m.paid) || 0));
+  const depHow = m.depositMethod === 'transfer' ? L.depTransfer[lang] : m.depositMethod === 'cash' ? L.depCash[lang] : '';
   return `<section class="page">
     ${head(L[car ? 'carTitle' : 'bikeTitle'], lang, noBox(lang, d.no, d.date), d)}
     <h2>${lbl('renter', lang)}</h2>
@@ -207,11 +218,13 @@ function contract(d, lang) {
         ${field('pickupPlace', d.period.pickupPlace, lang)}${field('returnPlace', d.period.returnPlace, lang)}</div></div>
       <div><h2>${lbl('charges', lang)}</h2><table class="money">
         <tr><td>${lbl('days', lang)}</td><td class="r">${esc(m.days)}</td></tr>
-        ${m.base && m.discount ? `<tr><td>${lbl('priceList', lang)}</td><td class="r">${money(m.base)}</td></tr>
+        ${extras.length && m.baseRent ? `<tr><td>${lbl('rentTariff', lang)}</td><td class="r">${money(m.baseRent)}</td></tr>` : ''}
+        ${extras.map((x) => `<tr><td>${esc(x.text)}${x.qty > 1 ? ` ×${esc(x.qty)}` : ''}</td><td class="r">${money(x.thb)}</td></tr>`).join('')}
+        ${m.base && m.discount ? `<tr><td>${lbl(extras.length ? 'fullPrice' : 'priceList', lang)}</td><td class="r">${money(m.base)}</td></tr>
         <tr><td><span class="lb">${esc(L.discount[lang])} ${esc(m.discount.percent)}%<small>${esc(L.discount.th)}</small></span></td><td class="r">− ${money(m.discount.off)}</td></tr>` : ''}
         <tr><td>${lbl('perDay', lang)}</td><td class="r">${money(m.perDay)}</td></tr>
-        <tr class="em"><td>${lbl('total', lang)}</td><td class="r">${money(m.total)}</td></tr>
-        <tr><td>${lbl('deposit', lang)}</td><td class="r">${money(m.deposit)}</td></tr>
+        <tr class="em"><td>${lbl(extras.length ? 'payTotal' : 'total', lang)}</td><td class="r">${money(m.total)}</td></tr>
+        <tr><td>${lbl('deposit', lang)}</td><td class="r">${depMoney(m.deposit, m.depositCur)}${depHow ? ` <small>${esc(depHow)}</small>` : ''}</td></tr>
         ${m.prepaid ? `<tr><td>${lbl('prepaid', lang)}</td><td class="r">${money(m.prepaid)}</td></tr>` : ''}
         <tr><td>${lbl('paid', lang)}</td><td class="r">${money(m.paid)}</td></tr>
         <tr class="em"><td>${lbl('balance', lang)}</td><td class="r">${money(balance)}</td></tr>
@@ -254,6 +267,9 @@ function returnAct(d, lang) {
   const ded = r.deductions.map((x) => `<tr><td>${txt(x, lang)}</td><td class="r">${money(x.thb)}</td></tr>`).join('');
   const deducted = r.deductions.reduce((s, x) => s + (Number(x.thb) || 0), 0);
   const deposit = Number(d.money.deposit) || 0;
+  const depCur = d.money.depositCur || 'THB';
+  // Залог в другой валюте: удержания в батах — возврат «500 USD − 1,000 ฿»
+  const refundText = depCur === 'THB' ? money(Math.max(0, deposit - deducted)) : deducted ? `${depMoney(deposit, depCur)} − ${money(deducted)}` : depMoney(deposit, depCur);
   const extras = Array.isArray(r.extras) ? r.extras : [];
   return `<section class="page">
     ${head(L.returnTitle, lang, noBox(lang, d.contractNo || d.no, r.date), d)}
@@ -278,9 +294,9 @@ function returnAct(d, lang) {
     <h2>${lbl('deductions', lang)}</h2>
     <table class="money">
       ${ded || `<tr><td colspan="2">${esc(L.noDeductions[lang])}</td></tr>`}
-      <tr class="em"><td>${lbl('depositReceived', lang)}</td><td class="r">${money(deposit)}</td></tr>
+      <tr class="em"><td>${lbl('depositReceived', lang)}</td><td class="r">${depMoney(deposit, depCur)}</td></tr>
       <tr><td>${lbl('deducted', lang)}</td><td class="r">${deducted ? `− ${money(deducted)}` : money(0)}</td></tr>
-      <tr class="em"><td>${lbl('refund', lang)}</td><td class="r">${money(Math.max(0, deposit - deducted))}</td></tr>
+      <tr class="em"><td>${lbl('refund', lang)}</td><td class="r">${refundText}</td></tr>
       <tr><td>${lbl('method', lang)}</td><td class="r">${esc(r.refundMethod || '')}</td></tr>
     </table>
     ${extras.length ? `<h2>${lbl('extrasPaid', lang)}</h2>

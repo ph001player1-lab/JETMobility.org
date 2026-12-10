@@ -1916,6 +1916,39 @@ button.fin-cl__v:disabled { cursor: default; }
 .dc-disc [hidden] { display: none; }
 .dc-disc .warn { margin: 0; }
 .dc-form input[readonly] { background: var(--surface-2); color: var(--muted); }
+/* Договор: доп. услуги, полный прайс / своя цена, причины скидки */
+.dc-box { display: grid; gap: 8px; padding: 10px; border-radius: 10px; background: var(--surface-2); min-width: 0; }
+.dc-box [hidden], .dc-form [data-dc-depto][hidden] { display: none; }
+.dc-sublbl { margin: 2px 0 0; font-weight: 700; font-size: 14px; }
+.dc-xbtns { display: flex; flex-wrap: wrap; gap: 6px; }
+.dc-xrow { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; padding: 6px 8px; border-radius: 8px; background: var(--surface); min-width: 0; }
+.dc-xname { flex: 1 1 140px; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+input.dc-xname { font-weight: 400; }
+.dc-xtime { width: 132px; }
+.dc-xthb { width: 90px; }
+.dc-xqty { width: 52px; }
+.dc-xsum { min-width: 70px; text-align: right; }
+.dc-xrow .dc-del { margin-left: 0; }
+.dc-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.dc-chip { display: inline-flex; align-items: center; cursor: pointer; }
+.dc-chip input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.dc-chip span { padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-size: 14px; }
+.dc-chip input:checked + span { background: var(--text); color: var(--bg); border-color: var(--text); }
+.dc-chip input:focus-visible + span { outline: 2px solid var(--brand); outline-offset: 2px; }
+.dc-full { margin: 0; font-size: 15px; }
+.dc-discbig { margin: 0; font-size: 14px; }
+.dc-discbig.is-on { font-size: 17px; font-weight: 700; color: var(--rent); }
+.dc-discbig.is-on .warn { font-size: 14px; font-weight: 400; }
+.dc-pay { margin: 0; font-weight: 700; }
+@media (max-width: 560px) {
+  .dc-xname { flex-basis: 100%; }
+  /* Время, цена, количество и сумма сжимаются в одну строку, ✖ не уходит вниз */
+  .dc-xrow { flex-wrap: wrap; }
+  .dc-xrow > .dc-xtime { flex: 3 1 110px; width: auto; min-width: 0; }
+  .dc-xrow > .dc-xthb { flex: 2 1 60px; width: auto; min-width: 0; }
+  .dc-xrow > .dc-xqty { flex: 0 0 46px; width: 46px; }
+  .dc-xrow > .dc-xsum { min-width: 0; flex: 0 0 auto; }
+}
 .dc-banner { display: grid; gap: 6px; padding: 8px 12px; border-radius: 8px; font-size: 14px; }
 .dc-banner--wait { background: var(--reserve-bg); }
 .dc-banner--bad { background: var(--rent-bg); }

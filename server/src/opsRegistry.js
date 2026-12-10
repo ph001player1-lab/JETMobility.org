@@ -36,10 +36,10 @@ import { isOwnerOrAdmin, allowedOps, anyKind } from './opPerms.js';
 import { PAY_METHODS, EXPENSE_CATEGORIES } from './ai/operation.js';
 import { todayIso } from './dates.js';
 import { payCategoryName, CAT_LANGS } from './payCategories.js';
-import { bookingExtras, bookingReport, extrasDiff, isDelivery } from './bookingExtras.js';
+import { bookingExtras, bookingReport, extrasDiff, isDelivery, isThbDeposit } from './bookingExtras.js';
 
 // Поля брони «что ещё нужно» (в форме операции и в правке из «Операций»)
-const EXTRA_FIELDS = ['handover', 'perDay', 'deposit', 'depositCur', 'deliveryFee', 'clientPay', 'helmets', 'childSeat', 'deliveryAddress', 'deliveryTime'];
+const EXTRA_FIELDS = ['handover', 'perDay', 'deposit', 'depositCur', 'deliveryFee', 'clientPay', 'helmets', 'childSeat', 'deliveryAddress', 'deliveryTime', 'returnPickup', 'returnFee', 'returnTime'];
 
 // Статья прихода (доставка, штраф…) — названием на языках портала; у залога и выдачи денег — нет
 const catNames = (m) => (m.dir === 'in' && m.category && m.category !== 'deposit' ? Object.fromEntries(CAT_LANGS.map((l) => [l, payCategoryName(m.category, l)])) : null);
@@ -121,7 +121,7 @@ function opItem(r, staff, full = false) {
     const b = bookingMoney(moves);
     const extras = bookingExtras(form);
     // Остаток: аренда + доставка + залог в батах − предоплата (залог в долларах — отдельно)
-    const due = int(form.total) + (extras?.deliveryFee || 0) + (extras?.deposit && extras.depositCur !== 'USD' ? extras.deposit : 0);
+    const due = int(form.total) + (extras?.deliveryFee || 0) + (extras?.returnFee || 0) + (extras?.deposit && isThbDeposit(extras) ? extras.deposit : 0);
     item.booking = { total: int(form.total), prepaid: b.prepaid, refunded: b.refunded, method: b.method, left: due ? Math.max(0, due - b.prepaid) : null, extras };
   }
   if (!full) return item;
@@ -387,7 +387,7 @@ export async function opsEdit(staff, req, res) {
     const prepaid = paid === null ? b.prepaid : paid;
     // Предоплата может покрыть и доставку, и залог в батах — не больше всей суммы брони
     const exNow = bookingExtras({ ...form, ...Object.fromEntries(EXTRA_FIELDS.filter((k) => ch[k] !== undefined).map((k) => [k, ch[k]])) }) || {};
-    const due = (total || 0) + (exNow.deliveryFee || 0) + (exNow.deposit && exNow.depositCur !== 'USD' ? exNow.deposit : 0);
+    const due = (total || 0) + (exNow.deliveryFee || 0) + (exNow.returnFee || 0) + (exNow.deposit && isThbDeposit(exNow) ? exNow.deposit : 0);
     if (total && prepaid > due) throw new HttpError(400, 'prepaid_over_total');
     // Предоплата без способа оплаты — нельзя (касса и Daily Report разойдутся)
     if (prepaid > 0 && !(method === undefined ? b.ins[0]?.method : method)) throw new HttpError(400, 'method_required');

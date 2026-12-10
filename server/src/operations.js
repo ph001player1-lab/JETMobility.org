@@ -47,7 +47,7 @@ import { invalidateFleet, getPortalSnapshot, getFleet, plateKey } from './fleet.
 import { quotePlate } from './pricing.js';
 import { rentalDays } from './format.js';
 import { addStatusEvent, eventReport, handoverLine, setEventWa, invalidateStatuses, addCheck, StatusError, eventsOfOp, undoEvent } from './vehicleStatus.js';
-import { bookingExtras, bookingReport, CLIENT_PAY, HANDOVER } from './bookingExtras.js';
+import { bookingExtras, bookingReport, CLIENT_PAY, HANDOVER, isThbDeposit } from './bookingExtras.js';
 import { deliveryPrices, DELIVERY_HOURS } from './kb.js';
 import { postFleetEvent, postMoneyEvent, postMoneyCopy } from './wabot.js';
 import { STAFF_PAY, MONEY_KINDS, payees, payeeOf } from './payees.js';
@@ -216,6 +216,11 @@ export function bookingMissing(f = {}) {
     if (!filled(f.deliveryFee)) return 'booking_fee_required';
     if (!String(f.deliveryAddress || '').trim()) return 'booking_address_required';
     if (!bookingExtras({ deliveryTime: f.deliveryTime })?.time) return 'booking_time_required';
+  }
+  // Забираем технику у клиента — цена (0 — бесплатно) и время обязательны
+  if (f.returnPickup === 'yes') {
+    if (!filled(f.returnFee)) return 'booking_return_fee_required';
+    if (!bookingExtras({ returnPickup: 'yes', returnTime: f.returnTime })?.returnTime) return 'booking_return_time_required';
   }
   return null;
 }
@@ -441,7 +446,8 @@ function formFrom(p) {
     equipment: (p.contract?.equipment || []).map((e) => e.given),
     action: f.serviceAction || '', note: f.serviceNote || '', reason: '',
     refundAmount: f.refundAmount || '', refundPay: PAY_METHODS.find((m) => new RegExp(m === 'cash' ? 'cash|нал' : m === 'card' ? 'card|карт' : 'transfer|перев', 'i').test(f.refundMethod || '')) || '',
-    newTo: f.newTo || '', perDay: p.contract?.perDay ?? '', paid: f.paid || '', payMethod: f.payMethod || '',
+    // Цена за сутки текущего договора — для продления; в новую бронь (другой клиент) не подставляем
+    newTo: f.newTo || '', perDay: p.kind === 'booking' ? '' : (p.contract?.perDay ?? ''), paid: f.paid || '', payMethod: f.payMethod || '',
     income: { ...(f.income || {}), vehicleId: p.vehicle?.id || null, contractId: p.contract?.id || null },
     payee: f.payee || '',
     bookFrom: f.bookFrom || '', bookTo: f.bookTo || '', clientName: f.clientName || '', clientPhone: f.clientPhone || '', total: f.total || '',
@@ -956,7 +962,7 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     const total = int(f.total) || 0;
     // Предоплата может покрыть и доставку, и залог в батах — не больше всей суммы брони
     const ex = bookingExtras(f) || {};
-    const due = total + (ex.deliveryFee || 0) + (ex.deposit && ex.depositCur !== 'USD' ? ex.deposit : 0);
+    const due = total + (ex.deliveryFee || 0) + (ex.returnFee || 0) + (ex.deposit && isThbDeposit(ex) ? ex.deposit : 0);
     if (total && paid > due) throw new HttpError(400, 'prepaid_over_total');
     const method = PAY_METHODS.includes(f.payMethod) ? f.payMethod : null;
     if (paid > 0 && !method) throw new HttpError(400, 'method_required');
