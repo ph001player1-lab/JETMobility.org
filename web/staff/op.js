@@ -258,7 +258,7 @@
         const name = v ? `${vName(v)} · ${v.plate}` : vs?.vehicle ? `${vs.vehicle.model} · ${vs.vehicle.plate}` : `#${f.vehicleId}`;
         return `<div class="op-chosen" data-op-chosen="vehicle"><span>${vIcon(v)} <b>${esc(name)}</b></span>
             <button type="button" class="link jr-small" data-op-unpick="vehicle">${esc(t('op.change'))}</button></div>
-          ${vs ? `${statusLine(vs)}${SUBJECT[kind]?.contract ? contractLine(vs) : ''}` : ''}`;
+          ${vs ? `${statusLine(vs)}${SUBJECT[kind]?.contract ? contractLine(vs, kind) : ''}` : ''}`;
       }
       return `<div class="op-vpick">
           <label class="field"><span>🔎 ${esc(t(SUBJECT[kind]?.vehicle === 'opt' ? 'op.vehicleOpt' : 'op.vehicle'))}</span>
@@ -404,10 +404,11 @@
         ${list.map((v) => `<option value="${v.id}"${String(v.id) === String(selected) ? ' selected' : ''}>${esc(vName(v))} · ${esc(v.plate)}${free ? (free.has(v.id) ? ' ✓' : ` · ${t('op.busyNow')}`) : ''}</option>`).join('')}</select>`;
     }
 
-    function contractLine(p) {
+    function contractLine(p, kind) {
       const c = p.contract;
       if (!st.draft.form?.vehicleId) return '';
-      if (!c) return `<p class="muted jr-small">📄 ${esc(t('op.noContract'))}</p>`;
+      // Продление аренды без договора: меняется дата возврата и пишется оплата, а не «только статус»
+      if (!c) return `<p class="muted jr-small">📄 ${esc(t(kind === 'extend' && p.holder?.kind === 'rent' ? 'op.noContractRent' : 'op.noContract'))}</p>`;
       return `<p class="op-contract">📄 <b>${esc(c.number)}</b> · ${esc(c.name || '—')}${c.phone ? ` · ${esc(c.phone)}` : ''} · ${esc(dm(c.from))}–${esc(dm(c.to))}${c.deposit ? ` · ${esc(t('op.deposit'))} ${esc(ctx.money(c.deposit))}` : ''}</p>`;
     }
     function statusLine(p) {
@@ -468,7 +469,8 @@
 
     /** Продление: новая дата возврата, сутки, доплата — сразу видно, сколько */
     function extendHtml(p, f) {
-      const end = p.contract?.to ? String(p.contract.to).slice(0, 10) : '';
+      // Конец аренды: по договору, а если договора в портале нет — по самой аренде
+      const end = p.contract?.to ? String(p.contract.to).slice(0, 10) : p.holder?.kind === 'rent' && p.holder.to ? String(p.holder.to).slice(0, 10) : '';
       const days = end && /^\d{4}-\d{2}-\d{2}$/.test(f.newTo || '') ? Math.round((Date.parse(`${f.newTo}T00:00:00Z`) - Date.parse(`${end}T00:00:00Z`)) / 86400000) : null;
       const auto = days > 0 && Number(f.perDay) > 0 ? days * Number(f.perDay) : null;
       return `<div class="dc-grid">
@@ -678,6 +680,7 @@
         if (x.type === 'expense') return `<li>🧾 ${esc(t('op.done.expense', { sum: ctx.money(x.thb), cat: t(`op.cat.${x.category}`) }))}${x.payee ? ` · 👤 ${esc(x.payee)}` : ''}${x.wa === 'sent' ? ` · 💬 ${esc(t('op.toGroup'))}` : ''}</li>`;
         if (x.type === 'mileage' || x.type === 'maintenance') return `<li>🔧 ${esc(t(`op.done.${x.type}`, { plate: x.plate, km: x.mileage ?? '' }))}</li>`;
         if (x.type === 'client') return `<li>👤 ${esc(t('op.done.client', { name: x.name }))}</li>`;
+        if (x.type === 'extension') return `<li>📅 ${esc(t('op.done.extendRent', { plate: x.plate, date: dm(x.to) }))}</li>`;
         if (x.type === 'money') return `<li>${x.dir === 'in' ? '💰' : '💵'} ${esc(t(`op.done.money.${x.kind}`, { sum: ctx.money(x.thb) }))}${x.wa === 'sent' ? ` · 💬 ${esc(t('op.toGroup'))}` : ''}</li>`;
         return '';
       }).join('');
@@ -984,7 +987,8 @@
     function extendInfo() {
       const box = dlg?.querySelector('[data-op-extinfo]');
       const f = st.draft?.form;
-      const end = st.draft?.proposal?.contract?.to ? String(st.draft.proposal.contract.to).slice(0, 10) : '';
+      const pr = st.draft?.proposal;
+      const end = pr?.contract?.to ? String(pr.contract.to).slice(0, 10) : pr?.holder?.kind === 'rent' && pr.holder.to ? String(pr.holder.to).slice(0, 10) : '';
       if (!box || !f) return;
       const days = end && /^\d{4}-\d{2}-\d{2}$/.test(f.newTo || '') ? Math.round((Date.parse(`${f.newTo}T00:00:00Z`) - Date.parse(`${end}T00:00:00Z`)) / 86400000) : null;
       const auto = days > 0 && Number(f.perDay) > 0 ? days * Number(f.perDay) : null;

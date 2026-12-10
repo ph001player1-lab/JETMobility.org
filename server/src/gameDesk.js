@@ -326,7 +326,7 @@ function checkItems(cars, now, { can: may = false, clients = false } = {}) {
   return cars.filter((c) => c.needsCheck && !checkWaiting(c, now)).slice(0, 4).map((c) => {
     const wsOnly = c.source?.kind === 'ws';
     return {
-      kind: 'check', ...carBase(c), vehicleId: c.vehicleId, at: c.checkSince, wsOnly, can: may,
+      kind: 'check', ...carBase(c), vehicleId: c.vehicleId, at: c.checkSince, wsOnly, can: may, dateCheck: c.dateCheck || null,
       age: c.checkSince ? workingMinutes(Date.parse(c.checkSince), now) : null,
       portal: wsOnly ? null : { status: c.portalStatus, side: c.source?.kind === 'group' ? 'group' : c.source?.kind === 'card' ? 'card' : 'portal',
         by: c.source?.by || null, at: c.source?.at || null, ...dealOf(c, c.portalStatus, false) },

@@ -1438,7 +1438,7 @@
    * быстро, после входа в портал, когда страница свободна, браузер заранее скачивает игру и 3D-графику
    * (кроме режима экономии трафика и выбранной 2D-графики). Сама игра при этом не запускается.
    */
-  const GAME_FILES = { game: 'game.js?v=52', g3d: 'game3d.js?v=11', three: 'vendor/three.module.min.js' };
+  const GAME_FILES = { game: 'game.js?v=53', g3d: 'game3d.js?v=11', three: 'vendor/three.module.min.js' };
   window.STAFF_GAME_FILES = GAME_FILES;
   let gamePreloaded = false;
   function preloadGame() {
@@ -2576,6 +2576,9 @@
     api, t, esc, money, dateTime, pick,
     // Статус «Бронь» в «Парке» — форма брони с суммой и предоплатой
     canBook: () => mayOp('booking'),
+    // «Внести продление» (в Автопрокате продлили) — «＋ Операция → Продление» с техникой и новой датой
+    canExtend: () => mayOp('extend'),
+    openExtend: (vehicleId, newTo) => op.openKind('extend', { vehicleId, form: { newTo } }),
     // История оплат по технике в карточке — финансам и тем, кто меняет «Парк»
     canPayments: () => can('finance.view') || can('fleet.edit'),
     openBooking: (prefill) => op.openBooking(prefill),

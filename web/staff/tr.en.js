@@ -1992,6 +1992,8 @@ window.STAFF_TR.en = {
   "в группе отчёта нет": "no report in the group",
   "Автопрокат (WS)": "Avtoprokat (WS)",
   "Не совпадает уже": "Not matching for",
+  "В Автопрокате продлено до {date} — внесите продление": "Extended in Avtoprokat until {date} — add the extension",
+  "Разная дата возврата: портал — до {p}, Автопрокат — до {w}": "Different return date: portal — until {p}, Avtoprokat — until {w}",
   "рабочего времени": "of working time",
   "Открыть карточку": "Open the card",
   "Сохранено: статус проверен": "Saved: status checked",

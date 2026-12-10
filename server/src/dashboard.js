@@ -473,6 +473,34 @@ function statusProblems(tx, portal, now) {
   const srcName = (car) => (car.source?.kind === 'ws' ? tx.t('src.none') : tx.t(`src.${car.source?.kind || 'none'}`));
   for (const car of portal.cars) {
     const target = { tab: 'fleet', q: car.plate };
+    const dc = car.dateCheck;
+    const dmy = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}` : '—');
+    // В Автопрокате продлили — сразу (это не ошибка: техника занята по WS, нужно внести продление)
+    if (car.needsCheck && dc?.kind === 'ws_longer') {
+      problems.push({
+        group: 'reconcile', level: 'warning', target, code: 'ws_extended', plate: car.plate,
+        title: tx.t('wsExtended.title', { car: carName(car), date: dmy(dc.wsUntil) }),
+        detail: tx.t('wsExtended.detail', { portal: dmy(dc.portalUntil) })
+      });
+      continue;
+    }
+    if (car.needsCheck && dc) {
+      if (checkWaiting(car, now)) continue;
+      problems.push({
+        group: 'reconcile', level: 'error', target, code: 'needs_check', plate: car.plate,
+        title: tx.t('untilDiff.title', { car: carName(car) }),
+        detail: tx.t('untilDiff.detail', { portal: dmy(dc.portalUntil), ws: dmy(dc.wsUntil) })
+      });
+      continue;
+    }
+    if (!car.needsCheck && car.wsMismatch && dc) {
+      problems.push({
+        group: 'reconcile', level: 'warning', target,
+        title: tx.t('wsUntil.title', { car: carName(car) }),
+        detail: tx.t('wsUntil.detail', { date: dmy(car.until), ws: dmy(dc.wsUntil) })
+      });
+      continue;
+    }
     if (car.needsCheck) {
       if (checkWaiting(car, now)) continue;
       problems.push({

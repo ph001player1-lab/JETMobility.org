@@ -1705,6 +1705,8 @@ button.fin-cl__v:disabled { cursor: default; }
 .vh-src--check { color: var(--rent); font-weight: 600; }
 .vh-src-t { margin-top: 3px; max-width: 180px; }
 .vh-check-btn { min-height: 30px; padding: 0 10px; font-size: 12px; border-color: var(--rent); color: var(--rent); margin-top: 4px; }
+.vh-ext-btn { min-height: 30px; padding: 0 10px; font-size: 12px; margin-top: 4px; }
+.vh-ck-ext { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; padding: 10px 12px; border-radius: 10px; background: var(--reserve-bg); color: var(--warn); font-size: 13px; font-weight: 600; }
 .vh-onlycheck[aria-pressed="true"] { background: var(--rent); border-color: var(--rent); color: #fff; }
 .vh-hist { margin-top: 8px; font-size: 13px; }
 .vh-hist summary { cursor: pointer; color: var(--muted); font-weight: 600; }

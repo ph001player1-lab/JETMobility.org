@@ -80,6 +80,15 @@ function wsChangedAt() {
 }
 
 const keyOf = (plate) => String(plate || '').replace(/\D/g, '');
+
+/** Конец аренды в WS: цепочка отрезков «аренда» подряд, в которую попадает now (мс); null — сейчас не аренда */
+function wsRentEnd(segs, now) {
+  const rents = segs.filter((x) => x.kind === 'rent').sort((a, b) => a.from - b.from);
+  if (!rents.some((x) => x.from <= now && now < x.to)) return null;
+  let end = now;
+  for (const x of rents) if (x.from <= end + 60000 && x.to > end) end = x.to;
+  return end;
+}
 const dayStart = (iso) => Date.parse(`${iso}T00:00:00+07:00`);
 const isIso = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && !Number.isNaN(Date.parse(v));
 const parseJson = (text) => { try { return JSON.parse(text || '{}'); } catch { return {}; } };
@@ -258,21 +267,24 @@ export function portalSnapshot(units, now = Date.now(), win = null) {
     let overdue = false;
     let until = null;
     let planEnd = null;
+    // Отрезки текущей аренды (cur) — до конца по плану; срок прошёл, а возврата нет — дальше «после срока» (late)
+    const rentSegs = (end) => {
+      const from = Math.max(h.rent.start, windowFrom);
+      const client = h.rent.client || h.rent.contact || null;
+      if (end !== null && now >= end) {
+        // Занята по факту, пока не отметят возврат: план до срока, дальше — «после срока»
+        return [...(end > from ? [{ kind: 'rent', from, to: end, client, cur: true }] : []),
+          { kind: 'rent', from: Math.max(end, from), to: windowTo, client, late: true, cur: true }];
+      }
+      return [{ kind: 'rent', from, to: end !== null ? Math.min(end, windowTo) : windowTo, client, cur: true }];
+    };
     if (h.rent) {
       until = h.rent.until;
       // Конец по плану — последний день в расчётный час (или время из договора), rentRules.js
       const end = rentEndMs(until, h.rent.docId);
       planEnd = end;
-      const from = Math.max(h.rent.start, windowFrom);
-      const client = h.rent.client || h.rent.contact || null;
       overdue = isOverdue(end, now);
-      if (end !== null && now >= end) {
-        // Срок прошёл, а возврата нет — занята по факту, пока не отметят возврат: план до срока, дальше — «после срока»
-        if (end > from) segments.push({ kind: 'rent', from, to: end, client });
-        segments.push({ kind: 'rent', from: Math.max(end, from), to: windowTo, client, late: true });
-      } else {
-        segments.push({ kind: 'rent', from, to: end !== null ? Math.min(end, windowTo) : windowTo, client });
-      }
+      segments.push(...rentSegs(end));
     }
     const bookings = h.bookings.filter((b) => dayStart(b.to) + DAY_MS > now && dayStart(b.from) < windowTo).sort((a, b) => a.from.localeCompare(b.from));
     for (const b of bookings) segments.push({ kind: 'reserve', from: Math.max(dayStart(b.from), windowFrom), to: Math.min(dayStart(b.to) + DAY_MS, windowTo), client: b.client || b.contact || null });
@@ -291,10 +303,19 @@ export function portalSnapshot(units, now = Date.now(), win = null) {
     for (const b of h.bookings) if (dayStart(b.to) + DAY_MS > now) seen(dayStart(b.from), dayStart(b.to) + DAY_MS);
     for (const x of wsSegs) seen(x.from, x.to);
     const portalHas = Boolean(h.last) || u.status === 'In Repair';
+    // Дата возврата: и в портале, и в WS аренда, а конец разный (продлили только в одном месте).
+    // Конец в WS — конец цепочки отрезков «аренда», в которую попадает сейчас; дальше окна WS — день конца окна
+    const wsEnd = h.rent && h.rent.until && portalStatus === 'rent' && wsStatus === 'rent' ? wsRentEnd(wsSegs, now) : null;
+    const wsOpen = wsEnd !== null && ws?.windowTo && wsEnd >= Date.parse(ws.windowTo) - 60000;
+    const wsUntil = wsEnd === null ? null : dayOf(wsEnd - 1);
+    const portalUntil = h.rent ? h.rent.until : null;
+    const dateCase = wsUntil === null ? null
+      : wsUntil > portalUntil ? 'ws_longer' : wsUntil < portalUntil && !wsOpen ? 'portal_longer' : null;
     // «Нужен ремонт» на занятость не влияет (в отличие от «В ремонте») — подпись проверки от него не зависит:
-    // снятый флажок (техника заехала в сервис) проверку не сбрасывает. Старые подписи с «Needs Repair» — то же, что «Free»
+    // снятый флажок (техника заехала в сервис) проверку не сбрасывает. Старые подписи с «Needs Repair» — то же, что «Free».
+    // Расходится дата возврата — в подписи WS и день конца аренды в WS: проверка — на эти даты
     const portalSig = `${h.last ? `${h.last.src}:${h.last.ref}` : 'none'}|${u.status === 'In Repair' ? 'In Repair' : 'Free'}`;
-    const wsSig = wsStatus || 'none';
+    const wsSig = dateCase ? `rent@${wsUntil}` : wsStatus || 'none';
     const chk = checks.get(key);
     const checked = chk && String(chk.portal_sig).replace(/\|Needs Repair$/, '|Free') === portalSig && chk.ws_sig === wsSig ? chk : null;
     const both = () => [...segments, ...wsSegs].sort((a, b) => a.from - b.from);
@@ -327,6 +348,23 @@ export function portalSnapshot(units, now = Date.now(), win = null) {
       effective = both();
       if (wsStatus) source = { kind: 'ws' };
     }
+    if (dateCase && checked?.choice === 'ws') {
+      // «Верно: Автопрокат» — аренда до даты из WS: срок, возврат по плану и просрочка — по ней
+      for (let i = segments.length - 1; i >= 0; i--) if (segments[i].cur) segments.splice(i, 1);
+      segments.push(...rentSegs(wsEnd));
+      segments.sort((a, b) => a.from - b.from);
+      until = wsUntil;
+      planEnd = wsEnd;
+      overdue = isOverdue(wsEnd, now);
+    } else if (dateCase && !checked) {
+      needsCheck = true;
+      if (dateCase === 'ws_longer') {
+        // В WS продлили: до конца аренды в WS это не просрочка — занята по WS (пунктиром), «внесите продление»
+        for (let i = segments.length - 1; i >= 0; i--) if (segments[i].late) segments.splice(i, 1);
+        overdue = false;
+      }
+      effective = both();
+    }
     // С какого момента расхождение: последнее изменение в портале (отчёт, событие) или в WS — позже
     const checkSince = needsCheck
       ? Math.max(h.last ? Date.parse(h.last.at) || 0 : 0, wsChanged.get(key) || 0) || null : null;
@@ -355,7 +393,9 @@ export function portalSnapshot(units, now = Date.now(), win = null) {
       id: u.id, vehicleId: u.id, plate: u.plate, model: u.model || '', wsModel: u.wsName || '', type: u.type || null,
       status, portalStatus, wsStatus, needsCheck, checkSince: checkSince ? new Date(checkSince).toISOString() : null,
       // Проверили (или портал прав), а в WS всё ещё другое — пока WS не исправят
-      wsMismatch: Boolean(wsStatus) && !needsCheck && status !== wsStatus,
+      wsMismatch: Boolean(wsStatus) && !needsCheck && (status !== wsStatus || Boolean(dateCase && checked?.choice === 'portal')),
+      // Дата возврата в портале и в WS разная: ws_longer — в WS продлили, portal_longer — в WS аренда короче
+      dateCheck: dateCase ? { kind: dateCase, portalUntil, wsUntil } : null,
       source, portalSig, wsSig,
       freeFrom: freeFrom === null ? null : freeFrom === Infinity ? 'later' : new Date(freeFrom).toISOString(),
       freeWeek: isFreeBetween(effective, now, now + 7 * DAY_MS),

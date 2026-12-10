@@ -406,8 +406,14 @@ function vehicleIssues(car, { vehicle, entry, tariff, wsOn, today, intervals }) 
   }
   // Портал и WS расходятся (или статус только из WS) — нужна проверка (владелец, админ, менеджер);
   // первые 3 рабочих часа — «ждём WS»: его вносят с опозданием
-  if (car.needsCheck) add('needs_check', checkWaiting(car) ? 'warning' : 'error', { portal: car.source?.kind === 'ws' ? null : car.portalStatus, ws: car.wsStatus, ...(checkWaiting(car) ? { wait: true } : {}) });
-  // Проверено, но в WS всё ещё другое — висит, пока WS не исправят
+  // Дата возврата: в Автопрокате продлили — «внесите продление» (не ошибка: техника занята по WS);
+  // в Автопрокате аренда короче — проверка, первые 3 рабочих часа «ждём WS»
+  const dc = car.dateCheck;
+  if (car.needsCheck && dc?.kind === 'ws_longer') add('ws_extended', 'warning', { date: dc.wsUntil });
+  else if (car.needsCheck && dc) add('until_diff', checkWaiting(car) ? 'warning' : 'error', { date: dc.portalUntil, wsDate: dc.wsUntil, ...(checkWaiting(car) ? { wait: true } : {}) });
+  else if (car.needsCheck) add('needs_check', checkWaiting(car) ? 'warning' : 'error', { portal: car.source?.kind === 'ws' ? null : car.portalStatus, ws: car.wsStatus, ...(checkWaiting(car) ? { wait: true } : {}) });
+  // Проверено, но в WS всё ещё другое (статус или дата возврата) — висит, пока WS не исправят
+  else if (car.wsMismatch && dc) add('ws_until_mismatch', 'warning', { wsDate: dc.wsUntil });
   else if (car.wsMismatch) add('ws_mismatch', 'warning', { ws: car.wsStatus });
   return out;
 }

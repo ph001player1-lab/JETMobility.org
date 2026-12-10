@@ -41,9 +41,14 @@ const W = {
     th: (p) => `สัญญา ${p.number} มีบันทึกการคืนรถแล้ว`
   },
   noContractExtend: {
-    ru: () => 'Договор на эту технику не нашёл — продлить можно только по договору.',
-    en: () => 'No contract found for this vehicle — only a contract can be extended.',
-    th: () => 'ไม่พบสัญญาของรถคันนี้ — ต่อเวลาได้เฉพาะรถที่มีสัญญา'
+    ru: () => 'Эта техника сейчас не в аренде — продлевать нечего.',
+    en: () => 'This vehicle is not rented now — there is nothing to extend.',
+    th: () => 'รถคันนี้ไม่ได้ถูกเช่าอยู่ — ไม่มีอะไรให้ต่อเวลา'
+  },
+  noContractExtendRent: {
+    ru: () => 'Договора в портале на эту аренду нет: продлим саму аренду (новая дата возврата и оплата), без допсоглашения.',
+    en: () => 'This rental has no contract in the portal: the rental itself is extended (new return date and payment), without an addendum.',
+    th: () => 'การเช่านี้ไม่มีสัญญาในพอร์ทัล: จะต่อเวลาการเช่าเอง (วันคืนใหม่และการชำระเงิน) โดยไม่มีเอกสารแนบท้าย'
   },
   overlap: {
     ru: (p) => `Эта техника ${p.rent ? 'в аренде' : 'уже в брони'} до ${p.to} — даты пересекаются.`,

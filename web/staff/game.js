@@ -4918,6 +4918,7 @@ function checkHtml(x) {
     <div class="gm-ck">
       ${x.wsOnly ? `<p>${trRu('В WS')} ${esc(STATUS_RU[x.ws.status] || x.ws.status)}, ${trRu('в группе отчёта нет')}</p>` : checkVersion(side, x.portal)}
       ${checkVersion(trRu('Автопрокат (WS)'), x.ws)}
+      ${x.dateCheck ? `<p>${esc(x.dateCheck.kind === 'ws_longer' ? trRu('В Автопрокате продлено до {date} — внесите продление', { date: dmShort(x.dateCheck.wsUntil) }) : trRu('Разная дата возврата: портал — до {p}, Автопрокат — до {w}', { p: dmShort(x.dateCheck.portalUntil), w: dmShort(x.dateCheck.wsUntil) }))}</p>` : ''}
       ${x.age !== null && x.age !== undefined ? `<small>${trRu('Не совпадает уже')} ${esc(ageStr(x.age))} ${trRu('рабочего времени')}</small>` : ''}
       <div class="gm-ck-b">${choose}<button type="button" class="gm-ck-btn" data-gm-checkopen="${esc(x.plate)}">${trRu('Открыть карточку')}</button></div>
     </div>`;
@@ -4951,7 +4952,8 @@ function inboxText(x) {
   if (x.kind === 'check') {
     return ['🔍', '#d6453d', `${trRu('Проверка статуса')} · ${car}`, x.wsOnly
       ? `${trRu('В WS')} ${STATUS_RU[x.ws.status] || x.ws.status}, ${trRu('в группе отчёта нет')}`
-      : `${CHECK_SIDE[x.portal.side] || CHECK_SIDE.portal}: ${STATUS_RU[x.portal.status] || x.portal.status} · WS: ${STATUS_RU[x.ws.status] || x.ws.status}`];
+      : x.dateCheck ? `${CHECK_SIDE[x.portal.side] || CHECK_SIDE.portal}: ${trRu('до')} ${dmShort(x.dateCheck.portalUntil)} · WS: ${trRu('до')} ${dmShort(x.dateCheck.wsUntil)}`
+        : `${CHECK_SIDE[x.portal.side] || CHECK_SIDE.portal}: ${STATUS_RU[x.portal.status] || x.portal.status} · WS: ${STATUS_RU[x.ws.status] || x.ws.status}`];
   }
   if (x.kind === 'task') return ['🗂', '#6d4bd8', x.title, `${trRu('от')} ${x.from || '—'}${x.due ? ` · ${trRu('срок')} ${dmShort(x.due)}` : ''}`];
   if (x.kind === 'pickup') return ['🔑', '#1f8f84', `${x.allDay ? trRu('Сегодня') : hhmm(x.at)} · ${trRu('выдача')}${dealNo(x)}`, `${car}${x.client ? ` · ${x.client}` : ''}`];

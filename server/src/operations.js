@@ -396,7 +396,7 @@ async function proposalFor(r, kind, count, staff, lang, subject = {}) {
   }
   if ((kind === 'return' || kind === 'swap') && out.vehicle && !out.contract) out.warnings.push(warnText(lang, 'noContractReturn'));
   if (kind === 'return' && out.contract?.returned) out.warnings.push(warnText(lang, 'returnedAlready', { number: out.contract.number }));
-  if (kind === 'extend' && out.vehicle && !out.contract) out.warnings.push(warnText(lang, 'noContractExtend'));
+  if (kind === 'extend' && out.vehicle && !out.contract) out.warnings.push(warnText(lang, out.holder?.kind === 'rent' ? 'noContractExtendRent' : 'noContractExtend'));
   if (kind === 'booking' && out.holder && out.fields.bookFrom && out.holder.to && out.fields.bookFrom <= out.holder.to && (!out.holder.from || !out.fields.bookTo || out.fields.bookTo >= out.holder.from)) {
     out.warnings.push(warnText(lang, 'overlap', { rent: out.holder.kind === 'rent', to: out.holder.to.split('-').reverse().join('.') }));
   }
@@ -822,7 +822,36 @@ async function applyOp(kind, f, buffers, kinds, staff) {
 
   if (kind === 'expense') done.push(await addExpense(f.expense || {}, staff, receiptOf()));
 
-  if (kind === 'extend') {
+  if (kind === 'extend' && !Number(f.contractId)) {
+    // Аренда без договора в портале (выдача из отчёта группы): продлеваем саму аренду — новая дата возврата
+    // и оплата продления, без допсоглашения. Это та же аренда: «Extension» в отметке (deals.js sameRental)
+    const vehicle = needVehicle(f.vehicleId);
+    const { car, holder, renter } = await carNow(vehicle.id);
+    if (!car || holder?.kind !== 'rent') throw new HttpError(409, 'not_rented');
+    const newTo = /^\d{4}-\d{2}-\d{2}$/.test(String(f.newTo || '')) ? f.newTo : null;
+    const end = car.until || dayPart(holder.to);
+    if (!newTo) throw new HttpError(400, 'date_required');
+    if (end && newTo <= end) throw new HttpError(400, 'not_later');
+    if (newTo < today) throw new HttpError(400, 'date_past');
+    const days = end ? Math.round((Date.parse(`${newTo}T00:00:00Z`) - Date.parse(`${end}T00:00:00Z`)) / 86400000) : null;
+    const perDay = int(f.perDay);
+    const extra = int(f.extraPrice) ?? (perDay && days ? perDay * days : null);
+    const paid = int(f.paid) || 0;
+    if (paid > 0 && !PAY_METHODS.includes(f.payMethod)) throw new HttpError(400, 'method_required');
+    const until = `${newTo.slice(8, 10)}.${newTo.slice(5, 7)}`;
+    done.push({ type: 'extension', plate: vehicle.plate, to: newTo, days, extra });
+    if (paid > 0) {
+      const m = addCashMove({ dir: 'in', kind: 'extension', category: 'rent', amount: paid, currency: 'THB', method: f.payMethod, vehicleId: vehicle.id, party: renter?.name || null, note: `продление до ${until}` }, staff);
+      done.push({ type: 'money', dir: 'in', kind: 'extension', thb: m.thb });
+      moneyCopy('Extension paid', m, vehicle, `until ${until}`, staff);
+    }
+    archivePhotos(vehicle, vehiclePhotos, { kind: 'extend', ref: `until ${until}`, staff });
+    const paidLine = paid > 0 ? `Paid: ${moneyText(paid, 'THB')}${f.payMethod ? ` (${PAY_EN[f.payMethod]})` : ''}` : (extra ? `To collect: ${moneyText(extra, 'THB')}` : '');
+    done.push(await setStatus(vehicle, { kind: 'rent', to: newTo, clientName: renter?.name, clientPhone: renter?.phone,
+      note: ['Extension', paidLine].filter(Boolean).join(' · ') }, staff, all));
+  }
+
+  if (kind === 'extend' && Number(f.contractId)) {
     const contract = contractById(f.contractId);
     if (!contract) throw new HttpError(400, 'unknown_contract');
     const vehicle = needVehicle(f.vehicleId || contract.data.vehicleId);

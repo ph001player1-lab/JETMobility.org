@@ -449,8 +449,8 @@
       return `<span class="vh-probs">${list.map((p) => {
         const name = (x) => (['free', 'rent', 'reserve', 'service'].includes(x) ? ctx.statusName(x) : x || '');
         // Первые 3 рабочих часа расхождение «ждёт WS» (его вносят с опозданием) — жёлтым
-        const code = p.code === 'needs_check' ? `needs_check${p.portal ? '' : '_ws'}${p.wait ? '_wait' : ''}` : p.code;
-        const text = t(`fp.${code}`, { date: dm(p.date), ws: name(p.ws), portal: name(p.portal), n: p.n ?? '', place: p.place || '' });
+        const code = p.code === 'needs_check' ? `needs_check${p.portal ? '' : '_ws'}${p.wait ? '_wait' : ''}` : p.code === 'until_diff' && p.wait ? 'until_diff_wait' : p.code;
+        const text = t(`fp.${code}`, { date: dm(p.date), wsDate: dm(p.wsDate), ws: name(p.ws), portal: name(p.portal), n: p.n ?? '', place: p.place || '' });
         const fix = ['no_photo', 'no_description'].includes(p.code) ? ` data-vh-model="${esc(car.model)}"` : '';
         return `<span class="vh-prob vh-prob--${p.level}"${fix} title="${esc(text)}">${p.level === 'error' ? '⛔' : '⚠️'} ${esc(text)}</span>`;
       }).join('')}</span>`;
@@ -498,7 +498,14 @@
     function wsLine(car) {
       const check = car.needsCheck && canCheck()
         ? ` <button type="button" class="btn btn--small vh-check-btn" data-vh-check="${car.vehicleId}">🔍 ${esc(t('ck.btn'))}</button>` : '';
-      return `<div class="vh-src${car.needsCheck ? ' vh-src--check' : ''}">${esc(t('src.line', { src: sourceText(car) }))}${check}</div>`;
+      return `<div class="vh-src${car.needsCheck ? ' vh-src--check' : ''}">${esc(t('src.line', { src: sourceText(car) }))}${check}${extendBtn(car)}</div>`;
+    }
+
+    /** В Автопрокате продлили — «Внести продление»: «＋ Операция → Продление» с техникой и датой из Автопроката */
+    const extendable = (car) => Boolean(car.needsCheck && car.dateCheck?.kind === 'ws_longer' && car.vehicleId && ctx.canExtend());
+    function extendBtn(car, cls = 'btn btn--small') {
+      return extendable(car)
+        ? ` <button type="button" class="${cls}" data-vh-extend="${car.vehicleId}" data-vh-extend-to="${esc(car.dateCheck.wsUntil)}">📅 ${esc(t('ck.extend'))}</button>` : '';
     }
 
     /** История статуса: последние отчёты группы и события портала */
@@ -666,7 +673,7 @@
           <td class="vh-col-p"><b class="car__plate">${esc(car.plate || '—')}</b>${car.parking ? `<div class="jr-small" title="${esc(t('pk.line', { name: car.parking.name }))}">🅿 ${esc(car.parking.name)}</div>` : ''}</td>
           <td><b>${esc(car.model || car.wsModel || '—')}</b><div class="muted jr-small"><span class="car__plate vh-plate-m">${esc(car.plate || '—')}</span>${TYPE_ICON[car.type] || ''} ${esc(v ? `${v.brand} ${v.model}`.trim() : car.wsModel || '')}</div></td>
           <td><span class="pill pill--${car.status}">${esc(statusText(car))}</span><div class="muted jr-small vh-src-t">${esc(sourceText(car))}</div>
-            ${car.needsCheck && canCheck() ? `<button type="button" class="btn btn--small vh-check-btn" data-vh-check="${car.vehicleId}">🔍 ${esc(t('ck.btn'))}</button>` : ''}</td>
+            ${car.needsCheck && canCheck() ? `<button type="button" class="btn btn--small vh-check-btn" data-vh-check="${car.vehicleId}">🔍 ${esc(t('ck.btn'))}</button>` : ''}${extendBtn(car, 'btn btn--small vh-ext-btn')}</td>
           ${showRenterCol() ? `<td class="vh-renter-td">${renterHtml(car, true)}</td>` : ''}
           <td class="vh-col-x">${car.ws ? (car.ws.status === car.status ? '<span class="vh-ok">✓</span>' : `<span class="warn">⚠️ ${esc(ctx.statusName(car.ws.status))}</span>`) : fleet().ws?.enabled ? '<span class="warn">—</span>' : ''}</td>
           <td class="num vh-col-x">${tariff(car) ? esc(ctx.money(tariff(car))) : '—'}</td>
@@ -711,7 +718,10 @@
 
     function checkForm(d) {
       const car = d.car;
+      // Расходится дата возврата: у каждой стороны — «аренда до ДД.ММ»
+      const dc = car.dateCheck;
       const portalTxt = car.source?.kind === 'ws' ? t('ck.portalNone') : `${ctx.statusName(car.portalStatus)}`;
+      const wsTxt = `${ctx.statusName(car.wsStatus)}${dc ? ` ${t('ck.until', { date: dm(dc.wsUntil) })}` : ''}`;
       return `
         <form class="sheet__body vh-form" data-vh-check-form novalidate>
           <div class="sheet__head">
@@ -719,16 +729,17 @@
             <button type="button" class="icon-btn icon-btn--plain" data-vh-close aria-label="${esc(t('vh.close'))}">×</button>
           </div>
           <dl class="vh-dl">
-            <dt>${esc(t('ck.portalSide'))}</dt><dd><b>${esc(portalTxt)}</b>${car.last ? ` · ${esc(t(`src.${car.last.src}`))}${car.last.by ? ` · ${esc(car.last.by)}` : ''} · ${esc(ctx.dateTime(car.last.at))}` : ''}</dd>
-            <dt>${esc(t('ck.wsSide'))}</dt><dd><b>${esc(ctx.statusName(car.wsStatus))}</b></dd>
+            <dt>${esc(t('ck.portalSide'))}</dt><dd><b>${esc(portalTxt)}${dc ? ` ${esc(t('ck.until', { date: dm(dc.portalUntil) }))}` : ''}</b>${car.last ? ` · ${esc(t(`src.${car.last.src}`))}${car.last.by ? ` · ${esc(car.last.by)}` : ''} · ${esc(ctx.dateTime(car.last.at))}` : ''}</dd>
+            <dt>${esc(t('ck.wsSide'))}</dt><dd><b>${esc(wsTxt)}</b></dd>
           </dl>
+          ${dc?.kind === 'ws_longer' ? `<p class="vh-ck-ext">${esc(t('ck.extTip', { date: dm(dc.wsUntil) }))}${extendBtn(car, 'btn btn--small btn--primary')}</p>` : ''}
           ${historyBlock(car)}
           <label class="field"><span>${esc(t('ck.note'))}</span><input class="search" name="note" maxlength="300" placeholder="${esc(t('ck.notePh'))}"></label>
           <p class="muted jr-small">${esc(t('ck.tip'))}</p>
           <div data-vh-dmsg></div>
           <div class="vh-actions vh-check-actions">
-            <button type="submit" class="btn btn--primary" name="choice" value="portal">✓ ${esc(t('ck.portal', { status: portalTxt }))}</button>
-            <button type="submit" class="btn btn--primary" name="choice" value="ws">✓ ${esc(t('ck.ws', { status: ctx.statusName(car.wsStatus) }))}</button>
+            <button type="submit" class="btn btn--primary" name="choice" value="portal">✓ ${esc(t('ck.portal', { status: dc ? `${portalTxt} ${t('ck.until', { date: dm(dc.portalUntil) })}` : portalTxt }))}</button>
+            <button type="submit" class="btn btn--primary" name="choice" value="ws">✓ ${esc(t('ck.ws', { status: wsTxt }))}</button>
             ${ctx.canSetStatus() ? `<button type="button" class="btn" data-vh-status="${car.vehicleId}">${esc(t('ck.other'))}</button>` : ''}
           </div>
         </form>`;
@@ -895,7 +906,7 @@
 
     function onClick(event) {
       if (care.onClick(event)) return true;
-      const el = event.target.closest('[data-vh-new], [data-vh-edit], [data-vh-add-ws], [data-vh-archive], [data-vh-archive-edit], [data-vh-restore], [data-vh-delete], [data-vh-close], [data-vh-archive-box] > summary, [data-vh-view], [data-vh-onlyprob], [data-vh-onlycheck], [data-vh-check], [data-vh-status], [data-vh-kind], [data-vh-model], [data-vh-doc], [data-vh-client], [data-vh-newdoc], [data-vh-planedit], [data-vh-planclose], [data-vh-planws], [data-vh-parkings], [data-vh-onlyext], [data-vh-pk-edit], [data-vh-pk-archive], [data-vh-pk-restore]');
+      const el = event.target.closest('[data-vh-new], [data-vh-edit], [data-vh-add-ws], [data-vh-archive], [data-vh-archive-edit], [data-vh-restore], [data-vh-delete], [data-vh-close], [data-vh-archive-box] > summary, [data-vh-view], [data-vh-onlyprob], [data-vh-onlycheck], [data-vh-check], [data-vh-extend], [data-vh-status], [data-vh-kind], [data-vh-model], [data-vh-doc], [data-vh-client], [data-vh-newdoc], [data-vh-planedit], [data-vh-planclose], [data-vh-planws], [data-vh-parkings], [data-vh-onlyext], [data-vh-pk-edit], [data-vh-pk-archive], [data-vh-pk-restore]');
       if (!el) return false;
       const d = el.dataset;
       if (el.matches('summary')) { st.archiveOpen = !el.parentElement.open; return false; }
@@ -919,6 +930,12 @@
       if (d.vhPkArchive) { if (window.confirm(t('pk.archiveAsk'))) archiveParkingItem(d.vhPkArchive, true); return true; }
       if (d.vhPkRestore) { archiveParkingItem(d.vhPkRestore, false); return true; }
       if ('vhOnlycheck' in d) { st.onlyCheck = !st.onlyCheck; ctx.rerender(); return true; }
+      if (d.vhExtend) {
+        // Окно проверки (если открыто) закрываем — дальше «＋ Операция → Продление»
+        if (st.dialog) closeDialog();
+        ctx.openExtend(Number(d.vhExtend), d.vhExtendTo);
+        return true;
+      }
       if (d.vhCheck) {
         const car = (fleet().cars || []).find((c) => c.vehicleId === Number(d.vhCheck));
         if (car) openDialog({ type: 'check', car });
