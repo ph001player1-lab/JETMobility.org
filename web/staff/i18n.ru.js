@@ -2873,7 +2873,6 @@ window.STAFF_I18N.ru = {
   "sv.sort.done": "последние — сверху",
   "sv.sort.all": "по этапам",
   "sv.openList": "Открытые заявки",
-  "sv.noOpen": "Открытых заявок нет.",
   "sv.tileEmpty": "Заявок здесь нет.",
   "sv.m.late": "срок был {day}",
   "sv.m.waits": "ждёт {time}",

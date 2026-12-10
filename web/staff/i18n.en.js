@@ -2872,7 +2872,6 @@ window.STAFF_I18N.en = {
   "sv.sort.done": "latest — on top",
   "sv.sort.all": "by stage",
   "sv.openList": "Open jobs",
-  "sv.noOpen": "No open jobs.",
   "sv.tileEmpty": "No jobs here.",
   "sv.m.late": "due was {day}",
   "sv.m.waits": "waiting {time}",

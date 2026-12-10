@@ -2771,7 +2771,6 @@ window.STAFF_I18N.th = {
   "sv.sort.done": "ล่าสุดอยู่บน",
   "sv.sort.all": "ตามขั้นตอน",
   "sv.openList": "งานที่เปิดอยู่",
-  "sv.noOpen": "ไม่มีงานที่เปิดอยู่",
   "sv.tileEmpty": "ไม่มีงานที่นี่",
   "sv.m.late": "กำหนดคือ {day}",
   "sv.m.waits": "รอ {time}",
