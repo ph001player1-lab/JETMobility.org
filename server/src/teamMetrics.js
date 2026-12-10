@@ -144,7 +144,8 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
 
   // «＋ Операция», выдачи по договору и статусы «Парка» — кто сделал
   for (const op of opsBetween(...a)) {
-    if (op.state !== 'done') continue;
+    // Бронь, выданная по договору, получает состояние «issued» — это всё ещё бронь сотрудника
+    if (op.state === 'cancelled') continue;
     const actor = actorOf(op.by, op.by);
     if (!actor) continue;
     const r = row(actor);

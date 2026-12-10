@@ -183,3 +183,12 @@ test('ставка за день сохраняется в «Доступах»'
   assert.equal(access.allStaff().find((x) => x.id === vera.id).dayRate, 0);
   access.saveStaff({ ...s, dayRate: 800 }, 'test', opts);
 });
+
+test('бронь, выданная по договору («issued»), остаётся бронью сотрудника; отменённая — нет', async () => {
+  const bk = (state) => run(`INSERT INTO op_drafts (staff_email, staff_name, form, status, created_at, updated_at, done_at, state) VALUES ('vera@test.dev', 'Test Vera', ?, 'done', ?, ?, ?, ?)`,
+    JSON.stringify({ kind: 'booking', total: '3000' }), at('15:30'), at('15:30'), at('15:30'), state);
+  bk('issued');
+  bk('cancelled');
+  const v = person(await teamMetrics(period), vera);
+  assert.deepEqual([v.booked, v.ops], [1, 1]);
+});
