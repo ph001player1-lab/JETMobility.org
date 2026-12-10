@@ -88,6 +88,17 @@ export async function carSegments(carId, from, to) {
     .sort((x, y) => x.from - y.from);
 }
 
+/**
+ * Только аренды машины в окне [from, to] (мс): один запрос «свободно без учёта броней и сервисов».
+ * Для истории аренд за год (сверка аренд), где брони и сервисы не нужны
+ */
+export async function rentSegments(carId, from, to) {
+  const free = await ws.getCarFreePeriods(carId, ws.formatUtc(new Date(from)), ws.formatUtc(new Date(to)), { reserves: false, idles: false });
+  return complement(toIntervals(free, from, to), from, to)
+    .filter(([a, b]) => b - a >= 60000)
+    .map(([a, b]) => ({ kind: 'rent', from: a, to: b }));
+}
+
 /** Что с машиной в момент now: 'free' или вид занятости */
 export function statusAt(segments, now) {
   return segments.find((s) => s.from <= now && now < s.to)?.kind || 'free';

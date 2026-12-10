@@ -43,6 +43,7 @@ import { moneyOf, currentRates } from './finance.js';
 import { activeMoves } from './cashMoves.js';
 import { RENT_CATEGORIES } from './payCategories.js';
 import { getWsSnapshot } from './ws/sync.js';
+import { historyRentsBetween, rentHistoryState } from './ws/rentHistory.js';
 import { listVehicles } from './fleetStore.js';
 import { bangkokDay as dayOf } from './util.js';
 
@@ -189,37 +190,71 @@ function rowOfCard(c, ctx) {
   return r;
 }
 
-/** Аренды только в Автопрокате: отрезок «аренда», на который в портале нет аренды этой техники */
-function wsOnlyRows(fromMs, toMs, cardsByVehicle, ctx) {
-  const snap = getWsSnapshot();
-  if (!snap) return [];
-  const byKey = new Map(listVehicles().map((v) => [plateKey(v.plate), v]));
+/**
+ * Аренды Автопроката, задевающие [fromMs, toMs): свежий снимок (20 дней назад, каждые 10 минут) +
+ * история за год (раз в сутки) — для времени до начала снимка. Аренда, начатая до снимка и идущая
+ * в нём, — одна: начало из истории, конец из снимка
+ */
+export function wsRentsBetween(fromMs, toMs, snap = getWsSnapshot(), history = historyRentsBetween(fromMs, toMs)) {
+  const winFrom = snap?.windowFrom ? Date.parse(snap.windowFrom) : null;
+  const byPlate = new Map();
+  const add = (plate, from, to) => {
+    const k = plateKey(plate);
+    if (!k) return;
+    if (!byPlate.has(k)) byPlate.set(k, { plate, list: [] });
+    byPlate.get(k).list.push({ from, to });
+  };
+  for (const car of snap?.cars || []) {
+    for (const seg of car.segments || []) if (seg.kind === 'rent') add(car.plate, Date.parse(seg.from), Date.parse(seg.to));
+  }
+  for (const h of history) {
+    if (winFrom == null) { add(h.plate, h.from, h.to); continue; }
+    if (h.from >= winFrom - 60000) continue; // это время снимок знает точнее
+    const fresh = byPlate.get(h.plateKey)?.list.find((x) => Math.abs(x.from - winFrom) <= 60000 && h.to >= winFrom - 60000);
+    if (fresh) fresh.from = h.from; // аренда идёт через начало снимка — начало берём из истории
+    else add(h.plate, h.from, Math.min(h.to, winFrom));
+  }
   const out = [];
-  for (const car of snap.cars) {
-    const v = byKey.get(plateKey(car.plate));
-    if (!v) continue;
-    for (const s of car.segments || []) {
-      const a = Date.parse(s.from);
-      const b = Date.parse(s.to);
-      if (s.kind !== 'rent' || !(a < toMs && b > fromMs && a <= ctx.now)) continue;
-      const portal = (cardsByVehicle.get(v.id) || []).some((c) => c.start < b && (c.end ?? ctx.now) > a);
-      if (portal) continue;
-      const fromDay = dayOf(a);
-      const toDay = dayOf(Math.max(a, b - 1));
-      const key = `ws:${plateKey(v.plate)}:${fromDay}`;
-      const linked = ctx.linkedTo.get(key) || [];
-      const r = {
-        key, id: null, num: null, wsOnly: true, vehicleId: v.id, plate: v.plate, model: v.clientModel || `${v.brand} ${v.model}`.trim(),
-        client: '', from: iso(a), to: b <= ctx.now ? iso(b) : null, until: toDay, fromDay, toDay, open: b > ctx.now, state: b > ctx.now ? 'active' : 'closed',
-        contract: null, expected: expectedOf({}, 0, tariffOf(ctx.pricing, v.plate, fromDay, toDay)),
-        received: round(linked.reduce((s, p) => s + p.thb, 0)), links: linked.map((p) => p.key), free: freeView(ctx.frees.get(key))
-      };
-      r.diff = r.expected.thb == null ? null : r.received - r.expected.thb;
-      r.status = statusOf(r);
-      out.push(r);
-    }
+  for (const { plate, list } of byPlate.values()) {
+    for (const x of list) if (x.from < toMs && x.to > fromMs) out.push({ plate, from: x.from, to: x.to });
   }
   return out;
+}
+
+/** Аренды только в Автопрокате: аренда, на которую в портале нет аренды этой техники */
+function wsOnlyRows(fromMs, toMs, cardsByVehicle, ctx) {
+  const byKey = new Map(listVehicles().map((v) => [plateKey(v.plate), v]));
+  const out = [];
+  for (const seg of wsRentsBetween(fromMs, toMs)) {
+    const v = byKey.get(plateKey(seg.plate));
+    const a = seg.from;
+    const b = seg.to;
+    if (!v || a > ctx.now) continue;
+    const portal = (cardsByVehicle.get(v.id) || []).some((c) => c.start < b && (c.end ?? ctx.now) > a);
+    if (portal) continue;
+    const fromDay = dayOf(a);
+    const toDay = dayOf(Math.max(a, b - 1));
+    const key = `ws:${plateKey(v.plate)}:${fromDay}`;
+    const linked = ctx.linkedTo.get(key) || [];
+    const r = {
+      key, id: null, num: null, wsOnly: true, vehicleId: v.id, plate: v.plate, model: v.clientModel || `${v.brand} ${v.model}`.trim(),
+      client: '', from: iso(a), to: b <= ctx.now ? iso(b) : null, until: toDay, fromDay, toDay, open: b > ctx.now, state: b > ctx.now ? 'active' : 'closed',
+      contract: null, expected: expectedOf({}, 0, tariffOf(ctx.pricing, v.plate, fromDay, toDay)),
+      received: round(linked.reduce((s, p) => s + p.thb, 0)), links: linked.map((p) => p.key), free: freeView(ctx.frees.get(key))
+    };
+    r.diff = r.expected.thb == null ? null : r.received - r.expected.thb;
+    r.status = statusOf(r);
+    out.push(r);
+  }
+  return out;
+}
+
+/** С какого дня в портале есть деньги (касса портала или отчёты рабочей группы): раньше — сверять не с чем */
+function moneySince() {
+  const a = db.raw.prepare('SELECT MIN(at) AS t FROM cash_moves WHERE deleted_at IS NULL').get()?.t || null;
+  const b = db.raw.prepare('SELECT MIN(ts) AS t FROM wa_messages').get()?.t || null;
+  const list = [a, b].filter(Boolean).map((x) => Date.parse(x)).filter(Number.isFinite);
+  return list.length ? dayOf(Math.min(...list)) : null;
 }
 
 async function context(now) {
@@ -271,7 +306,8 @@ export async function rentRecon(month, now = Date.now()) {
   const sum = (list, f) => round(list.reduce((s, r) => s + (f(r) || 0), 0));
   const money = rows.filter((r) => r.status !== 'free');
   const value = {
-    month, from: iso(fromMs), to: iso(toMs), now: iso(now), wsWindowFrom: getWsSnapshot()?.windowFrom || null,
+    month, from: iso(fromMs), to: iso(toMs), now: iso(now), moneySince: moneySince(),
+    wsHistory: (() => { const h = rentHistoryState(); return { from: h?.from || getWsSnapshot()?.windowFrom || null, at: h?.at || null }; })(),
     totals: {
       rentals: rows.length, paid: count('paid'), part: count('part'), none: count('none'), free: count('free'),
       pending: rows.filter((r) => r.free && !r.free.approved).length,

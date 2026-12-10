@@ -150,10 +150,15 @@
 
     function render() {
       const d = st.data;
-      const months = [thisMonth(), prevMonth(thisMonth()), prevMonth(prevMonth(thisMonth()))];
-      const chips = months.map((m) => `<button type="button" class="chip" data-fr-month="${m}" aria-pressed="${st.month === m}">${esc(monthLabel(m))}</button>`).join('');
+      // Месяцы за год: три последних — кнопками, остальные — в списке
+      const months = [thisMonth()];
+      while (months.length < 13) months.push(prevMonth(months[months.length - 1]));
+      const older = months.slice(3);
+      const chips = months.slice(0, 3).map((m) => `<button type="button" class="chip" data-fr-month="${m}" aria-pressed="${st.month === m}">${esc(monthLabel(m))}</button>`).join('');
+      const monthSel = `<select class="search fr-monthsel" data-fr-monthsel aria-label="${esc(tr('Другой месяц'))}"><option value="">${esc(tr('Другой месяц…'))}</option>
+          ${older.map((m) => `<option value="${m}"${st.month === m ? ' selected' : ''}>${esc(monthLabel(m))}</option>`).join('')}</select>`;
       const intro = tr('Аренды месяца целиком — закрытые и текущие: сколько должны были по договору (иначе по отчёту группы, брони или тарифу) и сколько денег записано в портале и отчётах группы. Без залогов.');
-      let body = `<div class="chips">${chips}</div>`;
+      let body = `<div class="fr-months"><div class="chips">${chips}</div>${monthSel}</div>`;
       if (st.failed) body += `<div class="empty">${esc(st.failed)}</div>`;
       else if (!d) body += `<div class="empty">${esc(tr('Загружаем…'))}</div>`;
       else {
@@ -165,13 +170,15 @@
         }).join('');
         const list = d.rows.filter(shown);
         const visible = st.more ? list : list.slice(0, PAGE);
-        body += `<div class="stats fin-tiles">${tile('Аренд в месяце', fmtNum.format(t.rentals))}${tile('Должны были', baht(t.expected))}${tile('Записано', baht(t.received))}${tile('Не хватает', baht(t.missing), t.missing ? 'bad' : '')}</div>
+        const early = d.moneySince && d.from && bkk(Date.parse(d.from)) < d.moneySince
+          ? `<p class="md-status is-error" role="status">${esc(tr('Деньги в портале записываются с {day}. В аренды раньше этого дня портал денег не видит — сверяйте их с кассой Автопроката.', { day: day(d.moneySince) }))}</p>` : '';
+        body += `${early}<div class="stats fin-tiles">${tile('Аренд в месяце', fmtNum.format(t.rentals))}${tile('Должны были', baht(t.expected))}${tile('Записано', baht(t.received))}${tile('Не хватает', baht(t.missing), t.missing ? 'bad' : '')}</div>
           <div class="chips fr-filters">${filters}</div>
           ${st.msg ? `<p class="md-status is-${st.msg.kind === 'error' ? 'error' : 'ok'}" role="status">${esc(st.msg.text)}</p>` : ''}
           ${list.length ? `<ul class="fr-list">${visible.map(rowHtml).join('')}</ul>` : `<div class="empty">${esc(tr('Таких аренд в этом месяце нет.'))}</div>`}
           ${list.length > visible.length ? `<button type="button" class="link" data-fr-more>${esc(tr('Показать все: {n}', { n: list.length }))}</button>` : ''}
           ${looseHtml(d)}
-          <p class="muted jr-small">${esc(tr('Аренды только в Автопрокате видны за последние 20 дней (столько портал хранит из Автопроката). Сумма по тарифу — по «Прайсу» на даты аренды.'))}</p>`;
+          <p class="muted jr-small">${esc(tr('Аренды только в Автопрокате видны за последний год: портал забирает их у Автопроката раз в сутки, ночью (последние 20 дней — каждые 10 минут). Сумма по тарифу — по «Прайсу» на даты аренды.'))}${d.wsHistory?.at ? ` ${esc(tr('Год из Автопроката обновлён {when}.', { when: day(d.wsHistory.at) }))}` : ''}</p>`;
       }
       return `<section class="card fin-sec${st.loading ? ' fin--loading' : ''}" id="fin-rent"><h3>🔎 ${esc(tr('Сверка аренд'))}</h3><p class="muted jr-small">${esc(intro)}</p>${body}</section>`;
     }
@@ -202,6 +209,15 @@
       return false;
     }
 
+    /** Выбор старого месяца из списка */
+    function onChange(event) {
+      const sel = event.target.closest && event.target.closest('[data-fr-monthsel]');
+      if (!sel || !sel.value) return false;
+      st.month = sel.value; st.msg = null; st.more = false; st.freeFor = null;
+      load();
+      return true;
+    }
+
     function onSubmit(event) {
       const form = event.target;
       if (!form.closest || !form.closest('#fin-rent')) return false;
@@ -219,7 +235,7 @@
       return false;
     }
 
-    return { load, render, onClick, onSubmit };
+    return { load, render, onClick, onSubmit, onChange };
   }
 
   window.STAFF_FIN_RENT = { create };

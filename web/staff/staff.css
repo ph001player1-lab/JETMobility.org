@@ -3866,6 +3866,9 @@ body.gm-incity .as-dockbar { display: none; }
 .fr-flag { color: var(--warn); }
 .fr-minus { color: var(--rent); }
 .fr-ws { background: var(--reserve-bg); color: var(--warn); }
+.fr-months { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fr-months .chips { margin: 0; min-width: 0; }
+.fr-monthsel { width: auto; max-width: 100%; flex: 0 1 auto; padding-block: 6px; }
 .fr-btns { display: flex; flex-wrap: wrap; gap: 6px; }
 .fr-free, .fr-link { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .fr-free .search, .fr-link .search { flex: 1 1 180px; min-width: 0; }

@@ -1490,6 +1490,7 @@
 
     function onChange(event) {
       if (daily && daily.onChange(event)) return true;
+      if (rent && rent.onChange(event)) return true;
       const rdate = event.target.closest?.('[data-fin-rdate]');
       if (rdate) { pickDay(rdate.value); return true; }
       const rfrom = event.target.closest?.('[data-fin-rfrom], [data-fin-rto]');

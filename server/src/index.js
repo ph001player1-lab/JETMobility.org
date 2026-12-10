@@ -32,6 +32,7 @@ import { getStaffChatId } from './staff.js';
 import { fleetStatus, warmUpFleet } from './fleet.js';
 import { applyPhotoFixes } from './photoFixes.js';
 import { startWsSync, wsSyncStatus } from './ws/sync.js';
+import { startWsRentHistory } from './ws/rentHistory.js';
 import { startMorningSummary } from './morning.js';
 import { startDailyReports } from './dailyReports.js';
 import { startServerStats, recordRequest, version, alertAdminsOnce } from './serverStats.js';
@@ -193,6 +194,8 @@ server.listen(config.port, () => {
   try { applyPhotoFixes(); } catch (err) { console.error('Photo fixes failed:', err.message); }
   warmUpFleet();
   startWsSync();
+  // Аренды Автопроката за год — для «Сверки аренд» (раз в сутки, ночью)
+  startWsRentHistory();
   startMorningSummary();
   startDailyReports();
   startServerStats();
