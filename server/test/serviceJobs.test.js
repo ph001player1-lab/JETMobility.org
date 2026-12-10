@@ -247,3 +247,43 @@ test('отмена заявки: технику, которую уже выда�
     setRepair(body.vehicleId, body.kind === 'service' ? 'in_repair' : 'ok', staff.email);
   });
 });
+
+test('ремонт в карточке: механик закрыл, а технику оставил «в ремонте» — новой заявки нет, пока ремонт не кончится', async () => {
+  const quad = saveVehicle({ plate: '6666', type: 'scooter', brand: 'Yamaha', model: 'NMAX', clientModel: 'Yamaha NMAX' }, owner.email);
+  const open = () => byKind('repair', quad.id).filter((j) => j.stage !== 'done' && j.stage !== 'lost');
+  setRepair(quad.id, 'in_repair', owner.email);
+  sj.syncJobs(null, NOW);
+  const [first] = open();
+  assert.ok(first);
+  // «Готово» без галочки «Техника свободна»: техника в ремонте, заявки по кругу не появляются
+  await sj.stageJob(mech, { id: first.id, stage: 'done', free: false }, NOW + 1000);
+  assert.equal(getVehicle(quad.id).repair, 'in_repair');
+  for (let i = 1; i <= 3; i++) sj.syncJobs(null, NOW + i * 600000);
+  assert.equal(open().length, 0);
+  assert.equal(byKind('repair', quad.id).length, 1);
+  // Со снимком «Парка» («в ремонте») — тоже нет
+  sj.syncJobs([{ plate: '6666', status: 'service', source: { kind: 'portal' }, segments: [] }], NOW + 2400000);
+  assert.equal(byKind('repair', quad.id).length, 1);
+  // Ремонт кончился (исправна и свободна), потом снова в ремонт — новая заявка
+  setRepair(quad.id, 'ok', owner.email);
+  sj.syncJobs([{ plate: '6666', status: 'free', source: { kind: 'portal' }, segments: [] }], NOW + 3000000);
+  setRepair(quad.id, 'in_repair', owner.email);
+  sj.syncJobs(null, NOW + 3600000);
+  assert.equal(open().length, 1, 'новый ремонт — новая заявка');
+  // «Отмена» без галочки — то же правило
+  await sj.stageJob(mech, { id: open()[0].id, stage: 'lost', free: false }, NOW + 3601000);
+  sj.syncJobs(null, NOW + 4200000);
+  assert.equal(open().length, 0);
+  // «Готово» с галочкой — техника свободна, запрета нет
+  setRepair(quad.id, 'ok', owner.email);
+  sj.syncJobs(null, NOW + 4800000);
+  setRepair(quad.id, 'in_repair', owner.email);
+  sj.syncJobs(null, NOW + 5400000);
+  const [again] = open();
+  assert.ok(again);
+  await sj.stageJob(mech, { id: again.id, stage: 'done', free: true }, NOW + 5401000);
+  assert.equal(getVehicle(quad.id).repair, 'ok');
+  setRepair(quad.id, 'in_repair', owner.email);
+  sj.syncJobs(null, NOW + 6000000);
+  assert.equal(open().length, 1);
+});

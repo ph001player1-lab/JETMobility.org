@@ -170,6 +170,16 @@ function svcSeen() {
   } catch { return {}; }
 }
 
+// Механик закрыл заявку «Ремонт», а технику оставил «в ремонте» (галочка «Техника свободна» снята):
+// пока длится этот ремонт, новую заявку по технике не ставим. { vehicleId: когда закрыл }
+const REPAIR_HOLD_KEY = 'service.repairHold';
+function repairHold() {
+  try {
+    const m = JSON.parse(db.getSetting(REPAIR_HOLD_KEY) || '{}');
+    return m && typeof m === 'object' && !Array.isArray(m) ? m : {};
+  } catch { return {}; }
+}
+
 function autoClose(row, stage, code, now) {
   const at = nowIso(now);
   q().stage.run(stage, at, null, at, row.id);
@@ -256,6 +266,18 @@ export function syncJobs(cars = null, now = Date.now()) {
     }
     // Ремонт без заявки: по технике нет открытой заявки (кроме подготовки к выдаче)
     const busy = new Set(q().open.all().filter((r) => r.kind !== 'prep' && r.vehicle_id).map((r) => r.vehicle_id));
+    // Закрытая механиком заявка не возвращается, пока длится тот же ремонт. Ремонт кончился —
+    // «ремонт» снят в карточке и техника не «в ремонте» в «Парке» (снимка нет — по последнему известному)
+    const hold = repairHold();
+    const seenNow = svcSeen();
+    let holdChanged = false;
+    for (const id of Object.keys(hold)) {
+      const v = byId.get(Number(id));
+      const inService = Array.isArray(cars) ? statusOf.get(v?.id) === 'service' : Boolean(v && seenNow[v.id]);
+      if (!v || (v.repair === 'ok' && !inService)) { delete hold[id]; holdChanged = true; }
+    }
+    for (const id of Object.keys(hold)) busy.add(Number(id));
+    if (holdChanged) db.setSetting(REPAIR_HOLD_KEY, JSON.stringify(hold));
     for (const v of vehicles) {
       if ((v.repair !== 'needs_repair' && v.repair !== 'in_repair') || busy.has(v.id)) continue;
       insertJob({ kind: 'repair', key: `repair:${v.id}:${now}`, vehicle: v, priority: v.repair === 'needs_repair' ? 'high' : 'normal',
@@ -485,6 +507,8 @@ export async function stageJob(staff, body, now = Date.now()) {
     if (freeIt) await setStatus('free');
     // Ремонт сделан (или не нужен) — отметку «Нужен ремонт» снимаем
     else if (row.kind === 'repair' && getVehicle(vehicle.id)?.repair === 'needs_repair') setRepair(vehicle.id, 'ok', staff.email);
+    // Техника осталась «в ремонте» — по этому ремонту новую заявку не ставим (снимет проверка, когда ремонт кончится)
+    if (!freeIt && row.kind === 'repair') db.setSetting(REPAIR_HOLD_KEY, JSON.stringify({ ...repairHold(), [vehicle.id]: nowIso(now) }));
   }
   const at = nowIso(now);
   q().stage.run(stage, at, nameOf(staff), at, row.id);

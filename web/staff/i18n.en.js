@@ -2639,6 +2639,7 @@ window.STAFF_I18N.en = {
   "sv.other": "Other (what else was done)",
   "sv.bookHint": "Optional. A record with engine oil moves the next service date.",
   "sv.freeIt": "Vehicle is free — clear «in repair»",
+  "sv.freeKeep": "Without the tick the vehicle stays «in repair». No new job for this repair will appear — only after the repair is cleared and the vehicle goes into repair again.",
   "sv.notePhWork": "Comment (optional)",
   "sv.notePhParts": "Which part is needed",
   "sv.notePhDone": "What was done (optional)",

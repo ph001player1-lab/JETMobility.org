@@ -560,7 +560,8 @@
           <p class="muted">${esc(t('sv.bookHint'))}</p></fieldset>`);
       }
       if ((stage === 'done' || stage === 'lost') && hasVehicle && inService) {
-        parts.push(`<label class="check"><input type="checkbox" name="free"${stage === 'done' || x.repairSet ? ' checked' : ''}> ${esc(t('sv.freeIt'))}</label>`);
+        parts.push(`<label class="check"><input type="checkbox" name="free"${stage === 'done' || x.repairSet ? ' checked' : ''}> ${esc(t('sv.freeIt'))}</label>
+          <p class="muted">${esc(t('sv.freeKeep'))}</p>`);
       }
       const notePh = { work: 'sv.notePhWork', parts: 'sv.notePhParts', done: 'sv.notePhDone', lost: 'sv.notePhLost' }[stage];
       const who = !x.auto && x.fromEmail && !x.own ? `<p class="muted">${esc(t('sv.tellFrom', { name: x.from }))}</p>` : '';
