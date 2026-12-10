@@ -26,7 +26,7 @@ import { finMessages } from './finbot.js';
 import {
   chatByKey, chatForRequest, chatView, messagesOf, listChats, holdChat, releaseChat, heldBy,
   managerSign, firstName, leaderOf, todayCounts, waitingClients, workingMinutes, logOut, messageMedia,
-  messageForDelete, canDeleteMessage, markDeleted, DELETE_MS
+  messageForDelete, canDeleteMessage, markDeleted, DELETE_MS, clientWrote
 } from './botChats.js';
 import { chatImageFile } from './chatMedia.js';
 import { CLIENT_STYLE_DEFAULT } from './botStyle.js';
@@ -172,7 +172,9 @@ export async function botsChat(staff, req, res, url) {
   const messages = messagesOf(chat.chat_key, 300, viewerOf(staff));
   sendJson(res, 200, {
     chat: chatView(chat, { contacts }), messages, requests: requestsOf(chat), lead: leadView(chat, request, staff),
-    canWrite: (chat.channel === 'whatsapp' && wabotStatus().connected) || (chat.channel === 'telegram' && Boolean(config.telegram.token)),
+    // С номера компании в WhatsApp — только в переписку, где клиент сам писал (CLAUDE.md)
+    canWrite: clientWrote(chat) && ((chat.channel === 'whatsapp' && wabotStatus().connected) || (chat.channel === 'telegram' && Boolean(config.telegram.token))),
+    ...(clientWrote(chat) ? {} : { reason: 'not_written' }),
     tr: translationView(chat, messages, url.searchParams.get('tl'), staff),
     // 🛡 Охранник остановил бота или его заблокировали — решают владелец и админ
     guard: guardView(chat.chat_key), guardDecide: isOwnerOrAdmin(staff)
@@ -258,6 +260,8 @@ export async function botsChatSend(staff, req, res) {
   const body = await readJson(req, 12 * 1024 * 1024);
   const { chat, request } = resolveChat(staff, body);
   if (!chat) throw new HttpError(404, 'no_chat');
+  // Первым с номера компании не пишем: клиент сам ни разу не писал в этот чат (CLAUDE.md)
+  if (!clientWrote(chat)) throw new HttpError(409, 'not_written');
   let text = String(body.text || '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]+/g, ' ').trim().slice(0, 3000);
   let original = '';
   if (body.translate && text && STAFF_LANGS.includes(body.tl)) {

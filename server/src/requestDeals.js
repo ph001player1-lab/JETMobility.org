@@ -17,7 +17,6 @@
  * ============================================================================
  */
 
-import { digits } from './util.js';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can } from './roles.js';
@@ -29,7 +28,7 @@ import { formatShortDate, rentalDays, formatThb, escapeHtml } from './format.js'
 import { t, normalizeLanguage } from './i18n.js';
 import { wabotSend, wabotStatus } from './wabot.js';
 import { sendMessage } from './telegram/api.js';
-import { chatForRequest, managerSign, logOut, holdChat } from './botChats.js';
+import { chatForRequest, managerSign, logOut, holdChat, clientWrote } from './botChats.js';
 import { takeFromPortal, WorkError } from './requestWork.js';
 import { config } from './config.js';
 
@@ -205,13 +204,14 @@ export async function requestDealOptions(staff, req, res, url) {
 
 /* --------------------------------------------- Подтверждение брони клиенту */
 
-/** Куда писать клиенту: переписка с ботом (WhatsApp / Telegram) или WhatsApp по телефону из заявки */
+/**
+ * Куда писать клиенту: только в переписку, где клиент сам писал (WhatsApp / Telegram).
+ * Первым с номера компании не пишем (CLAUDE.md) — клиенту с сайта или из офиса, который не писал, подтверждение не уходит.
+ */
 function clientTarget(r) {
   const chat = chatForRequest(r);
-  if (chat) return { channel: chat.channel, address: chat.address, key: chat.chat_key, label: chat.channel === 'telegram' ? 'Telegram' : `WhatsApp ${chat.phone || ''}`.trim() };
-  const d = digits(r.client_phone);
-  if (d.length >= 8) return { channel: 'whatsapp', address: `${d}@s.whatsapp.net`, key: `wa:${d}`, label: `WhatsApp +${d}` };
-  return null;
+  if (!clientWrote(chat)) return null;
+  return { channel: chat.channel, address: chat.address, key: chat.chat_key, label: chat.channel === 'telegram' ? 'Telegram' : `WhatsApp ${chat.phone || ''}`.trim() };
 }
 
 const canReach = (target) => Boolean(target) && (target.channel === 'telegram' ? Boolean(config.telegram.token) : wabotStatus().connected);

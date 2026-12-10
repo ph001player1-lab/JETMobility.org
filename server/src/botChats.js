@@ -162,6 +162,24 @@ export function releaseChat(key) {
 }
 
 export const chatByKey = (key) => q.chat.get(String(key || '')) || null;
+
+/**
+ * Клиент сам писал в этот чат. С номера компании в WhatsApp пишем только таким — решение владельца
+ * (CLAUDE.md): за сообщения незнакомым номерам WhatsApp может заблокировать номер компании.
+ * В Telegram бот и так может писать только тем, кто сам нажал «Start».
+ */
+export const clientWrote = (chat) => Boolean(chat) && (chat.channel !== 'whatsapp' || Boolean(chat.last_client_at));
+
+/** Чат WhatsApp по телефону клиента, где клиент сам писал на номер компании (местный 0XX… — с кодом 66) */
+export function writtenWaChat(phone) {
+  const d = digits(phone);
+  if (d.length < 8) return null;
+  for (const n of new Set([d, /^0\d{8,9}$/.test(d) ? `66${d.slice(1)}` : d])) {
+    const chat = chatByKey(`wa:${n}`);
+    if (chat && clientWrote(chat)) return chat;
+  }
+  return null;
+}
 export const chatByAddress = (address) => q.byAddress.get(String(address || '')) || null;
 
 /** Диалог заявки: по адресу клиента (jid / chat id) или по телефону */

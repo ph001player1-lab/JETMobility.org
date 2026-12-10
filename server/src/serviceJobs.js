@@ -478,7 +478,10 @@ export async function stageJob(staff, body, now = Date.now()) {
     if (await setStatus('service')) q().repairSet.run(1, row.id);
   }
   if ((stage === 'done' || stage === 'lost') && vehicle) {
-    const freeIt = body?.free === true || (body?.free !== false && stage === 'lost' && row.repair_set);
+    // Отмена без галочки освобождает технику, только если она сейчас «в ремонте»: её могли уже выдать клиенту,
+    // и тогда «свободна» закрыла бы чужую аренду
+    const inService = async () => (await statusMap().catch(() => new Map())).get(vehicle.id) === 'service';
+    const freeIt = body?.free === true || (body?.free !== false && stage === 'lost' && row.repair_set && await inService());
     if (freeIt) await setStatus('free');
     // Ремонт сделан (или не нужен) — отметку «Нужен ремонт» снимаем
     else if (row.kind === 'repair' && getVehicle(vehicle.id)?.repair === 'needs_repair') setRepair(vehicle.id, 'ok', staff.email);

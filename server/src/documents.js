@@ -49,6 +49,7 @@ import { rentalDays } from './format.js';
 import { renderDocument, LANGS, docTitle, COMPANY } from './docs/templates.js';
 import { htmlToPdf, PdfError, chromiumPath } from './docs/pdf.js';
 import { wabotSendDocument, wabotSend, wabotStatus, postFleetEvent, postMoneyCopy } from './wabot.js';
+import { writtenWaChat } from './botChats.js';
 import { addStatusEvent, undoEvent, eventReport, handoverLine, setEventWa, getEvent, StatusError } from './vehicleStatus.js';
 import { invalidateFleet } from './fleet.js';
 import { isSold } from './sold.js';
@@ -708,12 +709,23 @@ const CAPTION = {
   addendum: t3('Addendum to your agreement', 'Дополнение к договору', 'บันทึกเพิ่มเติมท้ายสัญญา')
 };
 
+/**
+ * Номер компании пишет только клиенту, который сам писал на него (CLAUDE.md): адрес — его чат с ботом.
+ * Не писал — ошибка not_written: документ отдают сами (скачать PDF и отправить со своего телефона).
+ */
+function writtenAddress(phone) {
+  const chat = writtenWaChat(phone);
+  if (!chat) throw new DocError('not_written');
+  return chat.address;
+}
+
 async function sendToClient(doc, phone) {
   const digits = String(phone || '').replace(/\D/g, '');
   if (digits.length < 8 || digits.length > 15) throw new DocError('bad_phone');
+  const address = writtenAddress(digits);
   const pdf = await documentPdf(doc);
   const caption = `Jet Mobility — ${CAPTION[doc.kind][doc.lang] || CAPTION[doc.kind].en} ${doc.number}`;
-  await wabotSendDocument(digits, fileName(doc), pdf, caption);
+  await wabotSendDocument(address, fileName(doc), pdf, caption);
   q.setSent.run(now(), `+${digits}`, doc.id);
   return `+${digits}`;
 }
@@ -882,8 +894,10 @@ export async function docsLink(staff, req, res) {
     const contract = doc.kind === 'contract' ? doc : getDoc(doc.contract_id);
     const digits = String(rowData(contract).renter?.phone || '').replace(/\D/g, '');
     if (digits.length < 8 || digits.length > 15) throw new HttpError(400, 'bad_phone');
+    const chat = writtenWaChat(digits);
+    if (!chat) throw new HttpError(409, 'not_written');
     const type = docType(rowData(contract).vehicleType);
-    await wabotSend(digits, (LINK_TEXT[doc.lang] || LINK_TEXT.en)(docTitle(doc.kind, type, doc.lang), doc.number, link));
+    await wabotSend(chat.address, (LINK_TEXT[doc.lang] || LINK_TEXT.en)(docTitle(doc.kind, type, doc.lang), doc.number, link));
     sentTo = `+${digits}`;
   }
   sendJson(res, 200, { url: link, expiresAt: expires, sentTo });

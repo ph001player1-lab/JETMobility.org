@@ -360,7 +360,7 @@
 
     function inputBar() {
       const d = st.chat;
-      if (!d?.canWrite) return `<p class="muted bt-nowrite">${esc(t(d?.chat ? 'bt.cantWrite' : 'bt.noChat'))}</p>`;
+      if (!d?.canWrite) return `<p class="muted bt-nowrite">${esc(t(d?.reason === 'not_written' ? 'bt.notWritten' : d?.chat ? 'bt.cantWrite' : 'bt.noChat'))}</p>`;
       return `<form class="bt-bar" data-bt-send autocomplete="off">
           <label class="bt-round bt-round--plus" title="${esc(t('bt.photo'))}" aria-label="${esc(t('bt.photo'))}">＋<input type="file" accept="image/*" data-bt-photo hidden></label>
           <textarea class="bt-bar__text" name="text" rows="1" placeholder="${esc(t(ctx.mic && ctx.mic.available() ? 'bt.mic' : 'bt.typeHere'))}"></textarea>
