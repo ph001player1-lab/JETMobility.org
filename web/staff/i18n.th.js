@@ -3083,6 +3083,7 @@ window.STAFF_I18N.th = {
   "tm.j.fl.docs": "รถ: ภาษีและประกัน",
   "tm.j.fl.investor": "รถ: นักลงทุน",
   "tm.j.fl.parking": "รถ: ที่จอด",
+  "tm.j.fl.status_delete": "รถ: ลบสถานะ (บันทึกผิดพลาด)",
   "tm.j.crmNote": "ลูกค้า: บันทึก",
   "tm.j.crmEdit": "ลูกค้า: แก้ไขการ์ดลูกค้า",
   "tm.j.acc.staffCreate": "สิทธิ์: เพิ่มพนักงาน",

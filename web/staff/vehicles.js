@@ -71,7 +71,7 @@
     /** Кнопки в карточке: сменить статус, новый договор / открыть договор аренды */
     function cardActions(car) {
       const btns = [];
-      if (ctx.canSetStatus() && car.vehicleId) btns.push(`<button type="button" class="btn btn--small" data-vh-status="${car.vehicleId}">🔄 ${esc(t('fs.change'))}</button>`);
+      if (ctx.canSetStatus() && car.vehicleId) btns.push(`<button type="button" class="btn btn--small btn--primary" data-vh-status="${car.vehicleId}">🔄 ${esc(t('fs.change'))}</button>`);
       if (ctx.canDocs() && car.renter?.contract) btns.push(`<button type="button" class="btn btn--small" data-vh-doc="${car.renter.contract.id}">📄 ${esc(t('fl.openContract', { no: car.renter.contract.number }))}</button>`);
       if (ctx.canDocsEdit() && car.vehicleId) btns.push(`<button type="button" class="btn btn--small" data-vh-newdoc="${car.id}">📄 ${esc(t('fl.newContract'))}</button>`);
       return btns.length ? `<div class="vh-card-actions">${btns.join('')}</div>` : '';
@@ -85,7 +85,8 @@
           ${canEdit() ? `<button type="button" class="btn btn--small btn--primary" data-vh-add-ws="${esc(car.id)}">＋ ${esc(t('vh.addFromWs'))}</button>` : ''}
         </div>`;
       }
-      return `<div class="vh-block">${cardActions(car)}${care.block(v)}${details(v)}${actions(v)}</div>`;
+      // «Сменить статус» — одна кнопка, вверху (внизу её не повторяем)
+      return `<div class="vh-block">${cardActions(car)}${care.block(v)}${details(v)}${actions(v, { noStatus: Boolean(car.vehicleId) })}</div>`;
     }
 
     /** Инвестор машины — видят только владелец и админ (у них есть список инвесторов) */
@@ -241,10 +242,10 @@
         ${rows.length ? `<dl class="vh-dl">${rows.map(([k, value]) => `<dt>${esc(k)}</dt><dd>${esc(value)}</dd>`).join('')}</dl>` : ''}`;
     }
 
-    function actions(v) {
+    function actions(v, { noStatus = false } = {}) {
       const model = nameOf(v);
       const buttons = [
-        ctx.canSetStatus() ? `<button type="button" class="btn btn--small btn--primary" data-vh-status="${v.id}">🔄 ${esc(t('fs.change'))}</button>` : '',
+        ctx.canSetStatus() && !noStatus ? `<button type="button" class="btn btn--small btn--primary" data-vh-status="${v.id}">🔄 ${esc(t('fs.change'))}</button>` : '',
         canEdit() ? `<button type="button" class="btn btn--small" data-vh-edit="${v.id}">✏️ ${esc(t('vh.edit'))}</button>` : '',
         ctx.canEditModel() ? `<button type="button" class="btn btn--small" data-vh-model="${esc(model)}">🖼 ${esc(t('vh.photoDesc'))}</button>` : '',
         canEdit() ? `<button type="button" class="btn btn--small" data-vh-archive="${v.id}">🗄 ${esc(t('vh.toArchive'))}</button>` : ''

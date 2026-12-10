@@ -65,6 +65,7 @@ import { listParkings, parkingMap, saveParking, archiveParking, ParkingError } f
 import { addStatusEvent, eventReport, setEventWa, recentEvents, invalidateStatuses, sameModel, addCheck, addBookingCheck, StatusError, editEvent, getEvent, setStatusFix, markEventCorrection } from './vehicleStatus.js';
 import { vehiclePayments } from './vehiclePay.js';
 import { dealsRoute, dealRoute, dealsFindRoute, dealSwapRoute, dealsOfClient } from './deals.js';
+import { dealDeleteRoute } from './dealDelete.js';
 import { rentReconRoute, rentFreeRoute, rentFreeApproveRoute, rentFreeRemoveRoute, rentLinkRoute } from './rentRecon.js';
 import { marketingReport, marketingDetails, saveSource, deleteSource, placeSource, saveSettings, allSources, MarketingError } from './marketing.js';
 import { crmList, crmClient, saveClient, setTags, addNote, mergeClients, importClients, CrmError } from './crm.js';
@@ -1804,6 +1805,7 @@ const ROUTES = {
   'GET /api/staff/fleet/payments': signedIn(fleetPayments),
   'GET /api/staff/fleet/calendar': signedIn(fleetCalendar),
   'GET /api/staff/deals': signedIn(dealsRoute),
+  'POST /api/staff/deal/delete': signedIn(dealDeleteRoute),
   'GET /api/staff/deal': signedIn(dealRoute),
   'GET /api/staff/deals/find': signedIn(dealsFindRoute),
   'POST /api/staff/deal/swap': signedIn(dealSwapRoute),

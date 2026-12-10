@@ -72,7 +72,7 @@
     /** Даты карточки одной строкой */
     function datesText(c) {
       if (c.kind === 'booking') return `${d(c.from)} → ${d(c.to)}`;
-      if (c.kind === 'service') return `${c.start ? d(c.start) : '?'} → ${c.end ? d(c.end) : tr('сейчас')}`;
+      if (c.kind === 'service') return `${c.start ? d(c.start) : '?'} → ${c.end ? d(c.end) : c.until ? `${d(c.until)} (${tr('план')})` : tr('сейчас')}`;
       // Возврат по плану — с часом (расчётный час или время из договора)
       const planHm = c.planEnd ? ` ${new Date(Date.parse(c.planEnd) + 7 * 3600000).toISOString().slice(11, 16)}` : '';
       const end = c.end ? d(c.end) : c.until ? `${d(c.until)}${planHm}${c.state === 'overdue' ? '' : ` (${tr('план')})`}` : '…';
@@ -134,7 +134,18 @@
           <button type="button" class="chip" data-dl-view="line" aria-pressed="${view === 'line'}">📆 ${esc(tr('Лента'))}</button>
           <button type="button" class="chip" data-dl-view="list" aria-pressed="${view === 'list'}">☰ ${esc(tr('Список'))}</button></span>` : '';
       return `<div class="dl-sec__head"><b>${esc(tr('Брони · аренды · сервис'))}</b>${errs ? ` <span class="pill dl-errpill">⚠️ ${esc(tr('ошибок: {n}', { n: errs }))}</span>` : ''}${toggle}</div>
-        ${data.cards.length || data.plan || data.wsOnly.length ? (view === 'line' ? timeline(data) : listHtml(data)) : `<div class="muted">${esc(tr('Пока нет ни броней, ни аренд, ни ремонтов.'))}</div>`}`;
+        ${data.cards.length || data.plan || data.wsOnly.length ? (view === 'line' ? timeline(data) : listHtml(data)) : `<div class="muted">${esc(tr('Пока нет ни броней, ни аренд, ни ремонтов.'))}</div>`}
+        ${deletedHtml(data)}`;
+    }
+    /** Удалённые админом записи: что, когда, кто и почему */
+    const DEL_KIND = { rent: 'Аренда', booking: 'Бронь', service: 'Ремонт' };
+    function deletedHtml(data) {
+      const list = data.deleted || [];
+      if (!list.length) return '';
+      return `<details class="dl-hist dl-deleted"><summary>🗑 ${esc(tr('Удалённые: {n}', { n: list.length }))}</summary><ol>${list.map((x) => `<li>
+        <b>${esc(tr(DEL_KIND[x.kind] || x.kind))}${x.no ? ` ${esc(x.no)}` : ''}</b> · ${esc([x.from ? d(x.from) : '', x.to ? d(x.to) : ''].filter(Boolean).join(' → '))}
+        <div class="jr-small">${esc(tr('Причина'))}: ${esc(x.reason)}</div>
+        <div class="muted jr-small">${esc([x.by, ctx.dateTime(x.at)].filter(Boolean).join(' · '))}</div></li>`).join('')}</ol></details>`;
     }
     // Прошлые ошибки, которые ещё важны: последние 30 дней
     const recent = (c, data) => Date.parse(c.end || c.span.to) > Date.parse(data.now) - 30 * DAY;
@@ -368,7 +379,7 @@
         dlg.id = 'dl-dialog';
         dlg.className = 'sheet dl-sheet';
         document.body.append(dlg);
-        dlg.addEventListener('close', () => { st.card = null; st.stack = []; st.edit = false; st.prefill = null; });
+        dlg.addEventListener('close', () => { st.card = null; st.stack = []; st.edit = false; st.prefill = null; st.delOpen = false; });
       }
       return dlg;
     }
@@ -381,6 +392,7 @@
       st.edit = false;
       st.prefill = null;
       st.freeOpen = false;
+      st.delOpen = false;
       st.msg = null;
       dlg.innerHTML = `<div class="sheet__body"><div class="muted">${esc(tr('Загружаю…'))}</div></div>`;
       if (!dlg.open) dlg.showModal();
@@ -431,7 +443,7 @@
         }
       } else {
         s.push({ t: tr('В ремонт'), sub: c.start ? d(c.start) : '?', done: true });
-        s.push({ t: tr('Готово'), sub: c.end ? d(c.end) : '', done: Boolean(c.end), cur: !c.end });
+        s.push({ t: tr('Готово'), sub: c.end ? d(c.end) : c.until ? `${tr('до')} ${d(c.until)}` : '', done: Boolean(c.end), cur: !c.end });
       }
       return `<ol class="dl-steps">${s.map((x) => `<li class="${x.done ? 'is-done' : ''}${x.cur ? ' is-cur' : ''}${x.bad ? ' is-bad' : ''}">
         ${x.open ? `<button type="button" class="link" data-dl-open="${x.open}">` : '<span>'}<b>${esc(x.t)}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ''}${x.open ? '</button>' : '</span>'}</li>`).join('')}</ol>`;
@@ -673,10 +685,62 @@
         ${moneyHtml(c)}
         ${reconHtml(c)}
         ${docsHtml(c)}
-        ${st.msg ? `<p class="vh-msg vh-msg--${st.msg.kind}" role="status">${esc(st.msg.text)}</p>` : ''}
+        ${st.msg && !st.delOpen ? `<p class="vh-msg vh-msg--${st.msg.kind}" role="status">${esc(st.msg.text)}</p>` : ''}
         ${editHtml(c)}
+        ${delHtml(c)}
         ${historyHtml(c)}
       </div>`;
+    }
+
+    /** Удалить статус (только админ): запись по ошибке — с причиной. Деньги и документы не трогаем */
+    const DEL_WHAT = {
+      rent: 'Аренда пропадёт из карточки техники и календаря. Деньги, договор и акты не меняются — их правят отдельно.',
+      booking: 'Бронь пропадёт из календаря, техника станет свободной на эти дни для сайта и ботов. Предоплаты не меняются.',
+      service: 'Ремонт снимется: техника станет «Свободна», автозадачи механику по этому ремонту закроются.'
+    };
+    function delHtml(c) {
+      if (!c.del) return '';
+      if (c.del.block === 'op_booking') return `<div class="dl-block muted jr-small">🗑 ${esc(tr('Эту бронь внесли через «＋ Операция»: удалите её кнопкой «✖ Отменить» — там же решите, что делать с предоплатой.'))}</div>`;
+      if (c.del.block) return '';
+      if (!st.delOpen) return `<div class="dl-block"><div class="dl-acts"><button type="button" class="btn btn--small dl-danger" data-dl-delopen>🗑 ${esc(tr('Удалить'))}</button></div>
+        <div class="muted jr-small">${esc(tr('Только для записей по ошибке. Видит только админ.'))}</div></div>`;
+      return `<form class="dl-form" data-dl-del novalidate>
+        <b>🗑 ${esc(tr('Удалить «{no}»?', { no: titleOf(c) }))}</b>
+        <div class="jr-small">${esc(tr(DEL_WHAT[c.kind] || DEL_WHAT.rent))}</div>
+        <label class="field"><span>${esc(tr('Причина удаления'))} *</span><textarea class="search" name="reason" rows="2" maxlength="300" required></textarea></label>
+        <div class="muted jr-small">${esc(tr('В рабочую группу уйдёт сообщение об удалении. Запись останется в журнале и в списке «Удалённые».'))}</div>
+        ${st.msg ? `<p class="vh-msg vh-msg--${st.msg.kind}" role="status">${esc(st.msg.text)}</p>` : ''}
+        <div class="vh-actions"><button type="submit" class="btn btn--small dl-danger"${st.saving ? ' disabled' : ''}>🗑 ${esc(tr('Удалить'))}</button>
+          <button type="button" class="btn btn--small" data-dl-delclose>${esc(tr('Отмена'))}</button></div>
+      </form>`;
+    }
+    async function deleteCard(reason) {
+      const c = st.card;
+      if (String(reason || '').trim().length < 3) {
+        st.msg = { kind: 'error', text: tr('Напишите причину удаления.') };
+        paint();
+        return;
+      }
+      st.saving = true;
+      st.msg = null;
+      paint();
+      try {
+        const r = await api('/deal/delete', { body: { id: c.id, reason: String(reason).trim() } });
+        st.saving = false;
+        st.delOpen = false;
+        forget();
+        await ctx.reloadFleet?.();
+        const dlg = dialogEl();
+        dlg.innerHTML = `<div class="sheet__body"><div class="sheet__head"><h2>🗑 ${esc(tr('Удалено: {no}', { no: r.no || titleOf(c) }))}</h2>
+          <button type="button" class="icon-btn icon-btn--plain" data-dl-close aria-label="×">×</button></div>
+          <p class="muted">${esc(tr({ sent: 'Сообщение об удалении ушло в рабочую группу.', off: 'Рабочая группа не настроена — сообщение не ушло.' }[r.wa] || 'Сообщение в рабочую группу не ушло: бот не ответил.'))}</p>
+          <div class="vh-actions"><button type="button" class="btn btn--small" data-dl-close>${esc(tr('Закрыть'))}</button></div></div>`;
+      } catch (err) {
+        st.saving = false;
+        const text = { reason_required: 'Напишите причину удаления.', admin_only: 'Удалять может только админ.', op_booking: 'Эту бронь удалите кнопкой «✖ Отменить».', not_found: 'Карточка уже удалена или изменилась.' }[err.code];
+        st.msg = { kind: 'error', text: tr(text || 'Не удалилось: {e}', { e: err.code || err.message }) };
+        paint();
+      }
     }
 
     /** «Верно: портал» по датам брони — даты в Автопрокате исправят там */
@@ -767,7 +831,7 @@
 
     function onClick(event) {
       const t = event.target;
-      const el = t.closest('[data-dl-open], [data-dl-view], [data-dl-more], [data-dl-close], [data-dl-back], [data-dl-edit], [data-dl-editclose], [data-dl-swap], [data-dl-doc], [data-dl-client], [data-dl-vehicle], [data-dl-act], [data-dl-plan], [data-dl-freeopen], [data-dl-freeclose], [data-dl-freeapprove], [data-dl-freeremove]');
+      const el = t.closest('[data-dl-open], [data-dl-view], [data-dl-more], [data-dl-close], [data-dl-back], [data-dl-edit], [data-dl-editclose], [data-dl-swap], [data-dl-doc], [data-dl-client], [data-dl-vehicle], [data-dl-act], [data-dl-plan], [data-dl-freeopen], [data-dl-freeclose], [data-dl-freeapprove], [data-dl-freeremove], [data-dl-delopen], [data-dl-delclose]');
       if (!el) return false;
       const ds = el.dataset;
       const inDialog = Boolean(el.closest('#dl-dialog'));
@@ -795,6 +859,8 @@
       if (ds.dlAct) { doAct(ds.dlAct); return true; }
       if ('dlFreeopen' in ds) { st.freeOpen = true; paint(); return true; }
       if ('dlFreeclose' in ds) { st.freeOpen = false; paint(); return true; }
+      if ('dlDelopen' in ds) { st.delOpen = true; st.msg = null; paint(); dialogEl().querySelector('[data-dl-del] textarea')?.focus(); return true; }
+      if ('dlDelclose' in ds) { st.delOpen = false; paint(); return true; }
       if ('dlFreeapprove' in ds) { freeAct('/rent-free/approve', {}); return true; }
       if ('dlFreeremove' in ds) { if (window.confirm(tr('Снять отметку «Бесплатно» с этой аренды?'))) freeAct('/rent-free/remove', {}); return true; }
       // ТО по плану: форма «Сервис» с этой техникой
@@ -816,6 +882,12 @@
         event.preventDefault();
         const f = new FormData(free);
         freeAct('/rent-free', { reason: f.get('reason'), comment: f.get('comment') || '' });
+        return;
+      }
+      const del = event.target.closest?.('[data-dl-del]');
+      if (del) {
+        event.preventDefault();
+        deleteCard(new FormData(del).get('reason'));
         return;
       }
       const form = event.target.closest?.('[data-dl-form]');

@@ -30,6 +30,7 @@ import * as db from './db.js';
 import { freeFromAt, isFreeBetween } from './ws/timeline.js';
 import { getWsSnapshot } from './ws/sync.js';
 import { rentEndMs, isOverdue, checkoutTime } from './rentRules.js';
+import { hiddenRefs } from './statusHidden.js';
 
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
@@ -141,7 +142,10 @@ function histories() {
   const items = [];
   // Исправления из карточки техники: даты и клиент брони или аренды из отчёта группы
   const fixes = new Map(q.fixes.all().map((f) => [f.ref, f]));
+  // Удалённые админом (аренда или бронь из отчёта группы — ошибка): отчёт по этой технике не считаем
+  const hidden = hiddenRefs();
   for (const r of q.reports.all(...REPORT_KINDS)) {
+    if (hidden.has(`group:${r.id}:${keyOf(r.plate)}`)) continue;
     const f = parseJson(r.data).fields || {};
     const fix = fixes.get(`group:${r.id}`);
     const contact = fix && (fix.client_name || fix.client_phone) ? { name: fix.client_name || '', phone: fix.client_phone || '' } : contactOf(f.contact);

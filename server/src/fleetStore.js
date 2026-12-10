@@ -343,12 +343,18 @@ export function setRepair(id, repair, by, until) {
   if (!old || !REPAIR.includes(repair)) return;
   const day = /^\d{4}-\d{2}-\d{2}$/.test(String(until || '')) ? until : null;
   const nextUntil = repair === 'in_repair' ? (until === undefined ? old.repair_until || null : day) : null;
-  if (old.repair === repair && (old.repair_until || null) === nextUntil) return;
+  if (old.repair === repair && (old.repair_until || null) === nextUntil) return null;
   db.raw.prepare('UPDATE fleet_vehicles SET repair = ?, repair_until = ?, updated_at = ?, updated_by = ? WHERE id = ?').run(repair, nextUntil, nowIso(), by, old.id);
   const changes = {};
   if (old.repair !== repair) changes.repair = `${old.repair} → ${repair}`;
   if ((old.repair_until || null) !== nextUntil) changes.repairUntil = `${old.repair_until || '—'} → ${nextUntil || '—'}`;
-  q.log.run(nowIso(), by, old.plate, 'update', JSON.stringify(changes));
+  // id записи журнала: удаление ремонта админом скрывает и её (карточка «Сервис» не остаётся «из ремонта»)
+  return Number(q.log.run(nowIso(), by, old.plate, 'update', JSON.stringify(changes)).lastInsertRowid);
+}
+
+/** Запись в журнал «Парка» (видна в «Персонал» → «Журнал»): удаление статуса и т. п. */
+export function logFleet(by, plate, action, details = {}) {
+  q.log.run(nowIso(), by, plate, action, JSON.stringify(details));
 }
 
 /** Удалить карточку (ошибка, дубль). Проданную — не удаляют, а переносят в архив */

@@ -58,6 +58,8 @@ export const canAny = (staff, perms) => {
  * («Парк: меняет») и менеджеры («＋ Операция: аренда» — кто оформляет брони и выдачи)
  */
 export const canFixDeals = (staff) => canAny(staff, ['fleet.edit', 'op_rent.edit']);
+/** Удалить статус (аренда, бронь, ремонт — поставили по ошибке): только админ, не ИИ от его имени */
+export const canDeleteDeals = (staff) => roleOf(staff) === ADMIN_ROLE && !staff?.aiCeiling;
 
 /**
  * Механик (сервис: «меняет» или «＋ Операция: сервис»): решает проверки статуса, где одна из сторон —

@@ -188,6 +188,20 @@ function autoClose(row, stage, code, now) {
 }
 
 /**
+ * Ремонт удалил админ (поставили по ошибке): авто-заявки «Ремонт» по этой технике снять («не нужна»).
+ * Заявки, которые поставили люди, не трогаем
+ */
+export function dropAutoRepairJobs(vehicleId, now = Date.now()) {
+  let n = 0;
+  for (const row of q().open.all()) {
+    if (row.kind !== 'repair' || row.vehicle_id !== Number(vehicleId) || !row.auto_key) continue;
+    autoClose(row, 'lost', 'status_deleted', now);
+    n += 1;
+  }
+  return n;
+}
+
+/**
  * Свести внешние заявки с фактами: новые — поставить, неактуальные — закрыть.
  * ТО: ключ — по «следующему ТО» (новая запись с маслом даёт новый ключ). Ушло из «пора/скоро» —
  * если в книжке после заявки есть запись, «готово», иначе новая заявка отменяется.

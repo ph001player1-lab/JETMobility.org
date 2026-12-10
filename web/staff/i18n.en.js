@@ -3184,6 +3184,7 @@ window.STAFF_I18N.en = {
   "tm.j.fl.docs": "Fleet: tax and insurance",
   "tm.j.fl.investor": "Fleet: vehicle investor",
   "tm.j.fl.parking": "Fleet: parking",
+  "tm.j.fl.status_delete": "Fleet: deleted a status (entered by mistake)",
   "tm.j.crmNote": "Clients: note on a client",
   "tm.j.crmEdit": "Clients: edited a client card",
   "tm.j.acc.staffCreate": "Access: added an employee",

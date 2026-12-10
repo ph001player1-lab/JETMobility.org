@@ -29,7 +29,7 @@
 import { digits, bangkokDay as dayOf } from './util.js';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
-import { can, canFixDeals } from './roles.js';
+import { can, canFixDeals, canDeleteDeals } from './roles.js';
 import { statusHistories } from './vehicleStatus.js';
 import { listVehicles, getVehicle } from './fleetStore.js';
 import { isSold } from './sold.js';
@@ -41,6 +41,7 @@ import { todayIso } from './dates.js';
 import { opsRights } from './opsRegistry.js';
 import { rentEndMs, isOverdue } from './rentRules.js';
 import { bookingExtras } from './bookingExtras.js';
+import { hiddenRefs, deletesOfPlate } from './statusHidden.js';
 
 const DAY_MS = 86400000;
 const CACHE_MS = 20 * 1000;
@@ -103,7 +104,7 @@ function collect(now) {
       eps.push({
         kind: 'booking', origin: `booking:${b.src}:${b.ref}:${key}`, key, v, start: b.at, from: b.from, to: b.to, src: b.src, ref: b.ref,
         client: clientOf(b.client || b.contact), docId: b.docId || null, fixed: Boolean(b.fixed), by: b.by || null, opId: b.opId || null, note: b.note || null,
-        issued: b.issued ? { ts: b.issued.ts, origin: `rent:${b.issued.src}:${b.issued.ref}:${key}` } : null, cancelled: null
+        dups: b.dups || [], issued: b.issued ? { ts: b.issued.ts, origin: `rent:${b.issued.src}:${b.issued.ref}:${key}` } : null, cancelled: null
       });
     }
   }
@@ -124,34 +125,38 @@ function collect(now) {
     });
   }
 
-  // Ремонт: «в ремонте» в карточке техники (журнал «Парка») — от входа до выхода
+  // Ремонт: «в ремонте» в карточке техники (журнал «Парка») — от входа до выхода.
+  // Удалённые админом (ремонт поставили по ошибке) — их записи журнала не считаем
   const open = new Map();
   const notes = qq().serviceNotes.all();
+  const hidden = hiddenRefs();
   for (const r of qq().repairs.all()) {
+    if (hidden.has(`log:${r.id}`)) continue;
     const m = /^(\S+)\s*→\s*(\S+)$/.exec(String(parse(r.details, {})?.repair || ''));
     const key = plateKey(r.plate);
     const v = byKey.get(key);
     if (!m || !v) continue;
     const ts = Date.parse(r.at);
     if (m[2] === 'in_repair' && !open.has(key)) {
-      const ep = { kind: 'service', origin: `service:log:${r.id}:${key}`, key, v, start: ts, end: null, by: r.by, steps: [{ kind: 'repair_in', ts, by: r.by }] };
+      const ep = { kind: 'service', origin: `service:log:${r.id}:${key}`, key, v, start: ts, end: null, by: r.by, steps: [{ kind: 'repair_in', ts, by: r.by }], logIds: [r.id] };
       open.set(key, ep);
       eps.push(ep);
     } else if (m[1] === 'in_repair' && m[2] !== 'in_repair') {
       const ep = open.get(key) || (() => {
         // Ремонт начался до журнала (перенос из таблицы) — начало неизвестно
-        const x = { kind: 'service', origin: `service:card:${key}:${v.id}`, key, v, start: null, end: null, steps: [] };
+        const x = { kind: 'service', origin: `service:card:${key}:${v.id}`, key, v, start: null, end: null, steps: [], logIds: [] };
         eps.push(x);
         return x;
       })();
       ep.end = ts;
+      ep.logIds.push(r.id);
       ep.steps.push({ kind: 'repair_out', ts, by: r.by });
       open.delete(key);
     }
   }
   for (const [key, v] of byKey) {
     if (v.repair === 'in_repair' && !open.has(key) && !eps.some((e) => e.origin === `service:card:${key}:${v.id}`)) {
-      eps.push({ kind: 'service', origin: `service:card:${key}:${v.id}`, key, v, start: null, end: null, steps: [] });
+      eps.push({ kind: 'service', origin: `service:card:${key}:${v.id}`, key, v, start: null, end: null, steps: [], logIds: [] });
     }
   }
   // Что делали в ремонте: записки статусов «в ремонт» / «из ремонта»
@@ -329,6 +334,8 @@ function shape(c, { today, now, byOrigin }) {
     c.open = last.end === null;
     c.state = c.open ? 'active' : 'done';
     c.what = c.parts.map((p) => p.what).find(Boolean) || '';
+    // Идёт: «ремонт до» из карточки техники (лента, окно карточки)
+    c.until = c.open ? last.v.repairUntil || null : null;
   }
   // Время на технике: для ленты дат (у каждой части — своя техника)
   for (const p of c.parts) p.span = spanOf(c, p, now);
@@ -340,7 +347,9 @@ function spanOf(c, p, now) {
   if (c.kind === 'booking') return { from: dayStart(p.from), to: dayStart(p.to) + DAY_MS };
   if (c.kind === 'service') {
     const end = p.end ?? now;
-    return { from: p.start ?? end - DAY_MS, to: Math.max(end, (p.start ?? end) + 3600000) };
+    // Идёт: до конца дня «ремонт до» (карточка техники); дата прошла или её нет — до сейчас
+    const planned = p.end === null && p.v.repairUntil ? dayStart(p.v.repairUntil) + DAY_MS : end;
+    return { from: p.start ?? end - DAY_MS, to: Math.max(planned, end, (p.start ?? end) + 3600000) };
   }
   if (p.end !== null) return { from: p.start, to: Math.max(p.end, p.start + 3600000) };
   // Идёт: до конца дня возврата; срок прошёл — до сейчас
@@ -693,7 +702,16 @@ export function dealsOfVehicle(vehicleId, { contacts = false, money = false, now
   // Только в WS: на эти дни в портале ничего (как «Сейчас и впереди»)
   const car = portalSnapshotNow()?.cars.find((x) => x.vehicleId === v.id);
   const wsOnly = (car?.plan || []).filter((p) => p.src === 'ws').map((p) => ({ kind: p.kind, from: p.from, to: p.to, active: p.active }));
-  return { vehicleId: v.id, plate: v.plate, now: iso(now), cards, plan, wsOnly };
+  // Удалённые админом (поставили по ошибке): номер, даты, кто, когда, почему
+  return { vehicleId: v.id, plate: v.plate, now: iso(now), cards, plan, wsOnly, deleted: deletesOfPlate(plateKey(v.plate)) };
+}
+
+/** Почему карточку нельзя удалить кнопкой «Удалить» (null — можно): бронь из «＋ Операция» — «✖ Отменить» */
+export function deleteBlock(c) {
+  const last = c.parts[c.parts.length - 1];
+  if (c.kind === 'booking' && c.state === 'cancelled') return 'already_cancelled';
+  if (c.kind === 'booking' && last.opId) return 'op_booking';
+  return null;
 }
 
 /* ------------------------------------------- Сверка аренд (rentRecon.js) */
@@ -856,6 +874,8 @@ export async function dealRoute(staff, req, res, url) {
   if (card.kind === 'booking' && card.src === 'portal' && ['planned', 'waiting', 'missed'].includes(card.state)) card.ops = opsRights(`ev${card.ref}`, staff);
   // Аренда: откуда сумма («в договоре нет цены» — видно всем), «Бесплатно» с причиной; суммы — тем, кому открыты оплаты
   if (card.kind === 'rent') card.recon = await reconForCard(c.id, staff);
+  // Удалить статус (поставили по ошибке) — только админ; бронь из «＋ Операция» — «✖ Отменить»
+  if (canDeleteDeals(staff)) card.del = { block: deleteBlock(c) };
   sendJson(res, 200, { card, canMoney: opts(staff).money, canEdit: can(staff, 'fleet.edit'), canFix: canFixDeals(staff) });
 }
 

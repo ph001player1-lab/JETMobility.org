@@ -1269,6 +1269,32 @@ function repairUntil(db) {
   `);
 }
 
+/**
+ * Миграция 39: удаление статуса админом (аренда, бронь, ремонт — ошибочно поставили). Карточка уходит
+ * из статусов, календаря и сверки; здесь — кто, когда, почему и что именно скрыто (refs: события портала
+ * «portal:id» — их отменяет undone_at; отчёты группы «group:id:госномер» и записи ремонта «log:id» — скрыты этой таблицей)
+ */
+function statusDeletes(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS status_deletes (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      card_kind  TEXT NOT NULL,
+      card_no    TEXT,
+      plate_key  TEXT NOT NULL,
+      plate      TEXT,
+      date_from  TEXT,
+      date_to    TEXT,
+      client     TEXT,
+      reason     TEXT NOT NULL,
+      refs       TEXT NOT NULL,
+      by_email   TEXT,
+      by_name    TEXT,
+      at         TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS status_deletes_plate ON status_deletes (plate_key);
+  `);
+}
+
 /** Миграция 37: аренды из Автопроката за год (раз в сутки) — сверка аренд видит и старые аренды без портала */
 function wsRentHistory(db) {
   db.exec(`
@@ -1832,7 +1858,8 @@ export const MIGRATIONS = [
   { version: 35, name: '«Ответ не нужен» от ИИ: почему (страховка 30 минут)', up: chatNoReplyNote },
   { version: 36, name: 'Сверка аренд: «Бесплатно» с причиной, деньги без машины → к аренде', up: rentRecon },
   { version: 37, name: 'Аренды Автопроката за год — для сверки аренд', up: wsRentHistory },
-  { version: 38, name: 'Ремонт до какого дня; сверка дат броней с Автопрокатом', up: repairUntil }
+  { version: 38, name: 'Ремонт до какого дня; сверка дат броней с Автопрокатом', up: repairUntil },
+  { version: 39, name: 'Удаление статуса админом (аренда, бронь, ремонт) с причиной', up: statusDeletes }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */
