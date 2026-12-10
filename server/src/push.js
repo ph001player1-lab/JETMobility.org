@@ -36,7 +36,7 @@ import { HttpError, sendJson, readJson } from './http.js';
 import { can, roleOf } from './roles.js';
 import { findStaff } from './staffUsers.js';
 import { heldBy, needsReply, markNoReply, leaderOf } from './botChats.js';
-import { isThanks } from './thanksText.js';
+import { noReplyNeeded } from './thanksText.js';
 import { stopwatch } from './metrics.js';
 import { waitingFor, dropWaiting } from './leadRoute.js';
 import { guardPending } from './botGuard.js';
@@ -293,7 +293,7 @@ export async function scan(now = Date.now()) {
     for (const m of msgs) {
       last = m.id;
       // «Спасибо», «ок», 👍 — ответа не ждут, на телефон не шлём
-      if (!m.media && isThanks(m.text)) continue;
+      if (!m.media && noReplyNeeded(m.text)) continue;
       const to = new Set();
       const prev = q.before.get(m.chat_key, m.id);
       const afterManager = prev?.who === 'manager' && prev.by_email && now - Date.parse(prev.at) < MANAGER_FRESH_MS;

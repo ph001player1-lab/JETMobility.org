@@ -2705,6 +2705,8 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 .bt-msg--deleted .bt-msg__text, .bt-msg--deleted .bt-msg__tr { text-decoration: line-through; color: var(--muted); }
 .bt-msg--deleted .bt-msg__photo { filter: grayscale(1); opacity: .5; }
 .bt-msg__del { font-size: 11px; font-weight: 700; color: var(--rent); margin-bottom: 2px; }
+/* «Ответ не нужен» (ИИ или сотрудник) — серым по центру под перепиской */
+.bt-noreply { margin: 6px auto 2px; max-width: 92%; text-align: center; font-size: 12px; color: var(--muted); }
 .bt-msg__delbtn { border: 0; background: none; padding: 0 4px; margin-left: 4px; font: inherit; font-size: 12px; cursor: pointer; opacity: .6; vertical-align: baseline; }
 .bt-msg__delbtn:hover, .bt-msg__delbtn:focus-visible { opacity: 1; }
 .bt-msg__delbtn:disabled { cursor: default; opacity: .4; }

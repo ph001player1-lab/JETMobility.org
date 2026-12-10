@@ -11,6 +11,10 @@
  *   • страховка: клиент ждёт ответа человека 30 минут рабочего времени (10:00–19:00
  *     по Бангкоку; ночью время не идёт) — одна строка в группу:
  *     «⏰ Клиент #62 ждёт ответа 30 мин (ведёт Имя)». Следующая — после ответа и нового ожидания.
+ *     Перед этой строкой ИИ (Haiku, бот ① Консультант) читает конец переписки: клиент попрощался
+ *     до следующего раза («спасибо, как определимся — напишу») — в группу не пишем, в переписке
+ *     «🤖 ИИ: ответ не нужен» с причиной. ИИ выключен, нет ключа или ИИ сомневается — пишем, как раньше;
+ *   • «спасибо», «ок», 👍 и такие прощания (thanksText.js) ответа не ждут сразу — без ИИ.
  *
  * «Ждёт ответа человека» отмечают места, где бот передаёт сообщение менеджеру (markWaiting):
  * бот молчит (разговор держит сотрудник), бот сказал «передал менеджеру», клиент попросил
@@ -26,10 +30,10 @@
 import * as db from './db.js';
 import { config } from './config.js';
 import { nowIso, workingMinutes, escapeHtml } from './util.js';
-import { heldBy, leaderOf, chatByKey, chatForRequest } from './botChats.js';
+import { heldBy, leaderOf, chatByKey, chatForRequest, messagesOf, markNoReply, NO_REPLY_AI } from './botChats.js';
 import { activeStaff } from './access.js';
 import { directOf } from './requestDirect.js';
-import { isThanks } from './thanksText.js';
+import { noReplyNeeded } from './thanksText.js';
 import { sendMessage, telegramEnabled } from './telegram/api.js';
 import { g } from './groupTexts.js';
 
@@ -116,7 +120,7 @@ export const dropWaiting = (key) => q.dropWait.run(String(key || '')).changes > 
 export function clientWaits(key, { text = '', media = null } = {}, requestId = null) {
   const lead = chatLead(key);
   if (!lead) return false;
-  if (media || !isThanks(text)) markWaiting(key, requestId || lead.requestId);
+  if (media || !noReplyNeeded(text)) markWaiting(key, requestId || lead.requestId);
   return true;
 }
 
@@ -170,7 +174,7 @@ async function dmNew(now) {
     last = m.id;
     if (now - Date.parse(m.at) > FRESH_MS) continue;
     // «Спасибо», «ок», 👍 — ответа не ждут
-    if (!m.media && isThanks(m.text)) continue;
+    if (!m.media && noReplyNeeded(m.text)) continue;
     if (!byChat.has(m.chat_key)) byChat.set(m.chat_key, []);
     byChat.get(m.chat_key).push(m);
   }
@@ -196,6 +200,19 @@ async function announceLine(request, line) {
   return announceFn(request, line, { withCard: false });
 }
 
+let replyCheckFn = null;
+/** ИИ: { needs_reply, ru, en, th } или null — ИИ недоступен (выключен, нет ключа, лимит, ошибка): тогда пишем в группу */
+async function aiVerdict(key) {
+  try {
+    if (!replyCheckFn) replyCheckFn = (await import('./ai/replyCheck.js')).checkReply;
+    const { result } = await replyCheckFn(messagesOf(key, 30));
+    return result && typeof result.needs_reply === 'boolean' ? result : null;
+  } catch (err) {
+    console.error(`Reply check for ${key} skipped:`, err.code || err.message);
+    return null;
+  }
+}
+
 /** Ждёт 30 минут рабочего времени — одна строка в группу; ожидание закончилось — убираем */
 async function checkWaits(now) {
   for (const w of q.waits.all()) {
@@ -208,6 +225,16 @@ async function checkWaits(now) {
     q.alerted.run(nowIso(), w.chat_key);
     // Менеджер говорит с клиентом со своего номера (📱) — портал его ответов не видит, не тревожим
     if (!request || directOf(request.id)) continue;
+    // Перед строкой в группу — ИИ: клиент попрощался до следующего раза? Тогда ответ не нужен
+    const verdict = await aiVerdict(w.chat_key);
+    if (verdict && !verdict.needs_reply) {
+      // Причина на языках портала: { ru, en, th }
+      const reason = Object.fromEntries(['ru', 'en', 'th'].map((l) => [l, String(verdict[l] || '').trim().slice(0, 120)]).filter(([, v]) => v));
+      markNoReply(w.chat_key, { name: NO_REPLY_AI }, Object.keys(reason).length ? JSON.stringify(reason) : null);
+      q.dropWait.run(w.chat_key);
+      console.log(`Request #${request.id}: AI says the client needs no reply — the group is not told`);
+      continue;
+    }
     const c = chatByKey(w.chat_key);
     const who = String(c?.name || request.client_name || '').replace(/[<>&]/g, '').trim();
     const line = g('lead.waitGroup', { id: request.id, who, min, name: lead.name || '—' }).replace(/\s{2,}/g, ' ');

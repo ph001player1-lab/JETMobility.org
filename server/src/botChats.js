@@ -21,7 +21,7 @@ import { digits, nowIso } from './util.js';
 import * as db from './db.js';
 import { t, normalizeLanguage } from './i18n.js';
 import { saveChatImage } from './chatMedia.js';
-import { isThanks } from './thanksText.js';
+import { noReplyNeeded } from './thanksText.js';
 import { takerEmail } from './access.js';
 
 const HOLD_MS = 2 * 3600000;
@@ -65,7 +65,7 @@ const q = {
   // Сообщения клиента после последнего ответа (бота или человека)
   unanswered: db.raw.prepare(`SELECT text, media FROM bot_messages WHERE chat_key = ? AND who = 'client' AND deleted_at IS NULL
     AND id > COALESCE((SELECT MAX(id) FROM bot_messages WHERE chat_key = ? AND who != 'client'), 0) ORDER BY id DESC LIMIT 10`),
-  noReply: db.raw.prepare('UPDATE bot_chats SET no_reply_at = last_client_at, no_reply_by = ? WHERE chat_key = ? AND last_who = \'client\'')
+  noReply: db.raw.prepare('UPDATE bot_chats SET no_reply_at = last_client_at, no_reply_by = ?, no_reply_note = ? WHERE chat_key = ? AND last_who = \'client\'')
 };
 
 const clean = (text, max = 4000) => String(text ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]+/g, ' ').trim().slice(0, max);
@@ -193,10 +193,16 @@ export function chatForRequest(r) {
   return phone ? chatByKey(`wa:${phone}`) : null;
 }
 
+/** Кто отметил «Ответ не нужен», если это ИИ перед страховкой 30 минут (leadRoute.js) */
+export const NO_REPLY_AI = '@ai';
+
 export const chatView = (c, { contacts = true } = {}) => (c ? {
   key: c.chat_key, channel: c.channel, name: c.name || '', phone: contacts ? c.phone || (c.chat_key.startsWith('wa:') && /^wa:\d+$/.test(c.chat_key) ? `+${c.chat_key.slice(3)}` : '') : '',
   lastAt: c.last_at, lastWho: c.last_who, lastText: c.last_text || '', lastClientAt: c.last_client_at, lastHumanAt: c.last_human_at,
-  heldBy: heldBy(c.chat_key)
+  heldBy: heldBy(c.chat_key),
+  // «Ответ не нужен» к последнему сообщению клиента: кто отметил (ИИ — NO_REPLY_AI) и почему
+  noReply: c.no_reply_at && c.last_client_at && c.no_reply_at >= c.last_client_at
+    ? { at: c.no_reply_at, by: c.no_reply_by || '', ai: c.no_reply_by === NO_REPLY_AI, note: noReplyNote(c.no_reply_note) } : null
 } : null);
 
 /**
@@ -311,10 +317,23 @@ export function needsReply(c) {
   if (!c || c.last_who !== 'client') return false;
   if (c.no_reply_at && c.no_reply_at >= c.last_client_at) return false;
   const list = q.unanswered.all(c.chat_key, c.chat_key);
-  return !(list.length && list.every((m) => !m.media && isThanks(m.text)));
+  return !(list.length && list.every((m) => !m.media && noReplyNeeded(m.text)));
 }
 
-/** «Ответ не нужен»: сообщение клиента больше не ждёт (новое сообщение — снова ждёт). true — отмечено */
-export function markNoReply(key, staff) {
-  return q.noReply.run(staff.name || staff.email, String(key)).changes > 0;
+/**
+ * «Ответ не нужен»: сообщение клиента больше не ждёт (новое сообщение — снова ждёт). true — отмечено.
+ * note — почему (ИИ пишет причину одной строкой)
+ */
+export function markNoReply(key, staff, note = null) {
+  return q.noReply.run(staff.name || staff.email, note ? String(note).slice(0, 600) : null, String(key)).changes > 0;
+}
+
+/** Причина «Ответ не нужен» от ИИ: { ru, en, th } (старое — строкой, тогда она для всех языков) */
+function noReplyNote(text) {
+  if (!text) return null;
+  try {
+    const v = JSON.parse(text);
+    if (v && typeof v === 'object') return v;
+  } catch { /* строка */ }
+  return { ru: String(text) };
 }

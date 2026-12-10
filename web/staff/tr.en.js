@@ -2586,6 +2586,7 @@ window.STAFF_TR.en = {
   "📷 Отчёты без фото": "📷 Reports without photos",
   "💬 Сообщения курьеров (читает ИИ)": "💬 Courier messages (read by AI)",
   "Сообщения курьеров": "Courier messages",
+  "Нужен ли ответ клиенту": "Does a client need an answer",
   /* Роли ИИ-ботов ② и ③ */
   "Роль «📄 ИИ: распознавание» во вкладке «Доступы» — какие задачи ему разрешены. Сверх того — права сотрудника, который нажал «Распознать». Сам ничего не сохраняет: поля проверяет, правит и подтверждает сотрудник.": "The «📄 AI: recognition» role in the «Access» tab — which tasks it may do. On top of that — the rights of the employee who pressed «Recognize». It saves nothing itself: the employee checks, corrects and confirms the fields.",
   "Видит раздел, только если он открыт и роли «🧑‍💼 ИИ: Помощник» во вкладке «Доступы» (потолок), и роли сотрудника, который спрашивает: менеджер без «Финансов» кассу у Помощника не узнает.": "Sees a section only if it is open both to the «🧑‍💼 AI: Assistant» role in the «Access» tab (a ceiling) and to the role of the employee who asks: a manager without «Finance» won't learn the cash from the assistant.",

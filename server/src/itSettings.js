@@ -446,7 +446,8 @@ export const AGENT_DEPTS = ['mkt', 'sales', 'fin', 'hr', 'svc', 'log'];
  * Своего ключа нет — бот работает на общем ANTHROPIC_API_KEY.
  */
 export const AI_BOTS = [
-  { id: 'client', keyName: 'ANTHROPIC_API_KEY_CLIENT_BOT', purposes: ['client_bot'],
+  // ① Консультант: ответы клиентам и проверка «нужен ли ответ» перед страховкой 30 минут (ai/replyCheck.js)
+  { id: 'client', keyName: 'ANTHROPIC_API_KEY_CLIENT_BOT', purposes: ['client_bot', 'reply_check'],
     store: { on: 'bots.client.ai', model: 'bots.client.model', budget: 'bots.client.ai_budget_usd', depth: 'ai.bot.client.depth' }, onDefault: true, budgetDefault: 20 },
   { id: 'docs', keyName: 'ANTHROPIC_API_KEY_RECOGNITION',
     purposes: ['contract_photos', 'operation', 'op_client', 'expense', 'vehicle_body', 'chat_translate', 'kb_translate', 'pay_categories', 'daily_report'],

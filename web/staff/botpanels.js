@@ -18,7 +18,7 @@
     client_bot: 'Ответы клиентам', assistant: 'Ответы сотрудникам', contract_photos: 'Договор по фото', operation: '«＋ Операция» по фото',
     op_client: 'Новый клиент по фото документов', expense: 'Чеки и расходы', vehicle_body: 'Тип кузова для «Игры»', group_finance: 'Деньги в рабочих группах',
     finance_report: 'Отчёт бухгалтера', finance_photo: 'Фото чеков и переводов', chat_translate: 'Перевод переписки', kb_translate: 'Перевод базы знаний', pay_categories: 'Перевод статей платежей',
-    daily_report: 'Разбор диалогов для отчёта', ai_check: '«Проверить ИИ»', inspector_note: 'Заметки о повреждениях при возврате', dispatcher_note: 'Сообщения курьеров', other: 'Другое'
+    daily_report: 'Разбор диалогов для отчёта', ai_check: '«Проверить ИИ»', inspector_note: 'Заметки о повреждениях при возврате', dispatcher_note: 'Сообщения курьеров', reply_check: 'Нужен ли ответ клиенту', other: 'Другое'
   };
   // С какими правами работает бот (роль во вкладке «Доступы»)
   const RIGHTS = {

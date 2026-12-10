@@ -272,6 +272,16 @@
         </div>`).join('');
     }
 
+    /** «Ответ не нужен» к последнему сообщению клиента: кто отметил (ИИ — с причиной) — серым под перепиской */
+    function noReplyLine() {
+      const n = st.chat?.chat?.noReply;
+      if (!n) return '';
+      const note = n.note || {};
+      const reason = note[window.STAFF_LANG] || note.en || note.ru || Object.values(note)[0] || '—';
+      const text = n.ai ? t('bt.noReply.ai', { reason }) : t('bt.noReply.by', { name: n.by || '—' });
+      return `<p class="bt-noreply">${esc(text)} · ${esc(when(n.at))}</p>`;
+    }
+
     /** Перевод сообщения на язык портала — серым под оригиналом */
     function trLine(m) {
       const tr = st.trOn ? st.chat?.tr : null;
@@ -421,7 +431,7 @@
       const atEdge = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
       const list = st.chat?.messages || [];
       // Перерисовываем только при изменениях — миниатюры фото не мигают каждые 5 секунд
-      const html = st.chat ? bubbles(list) + pendingBubble() : `<p class="muted bt-empty">${esc(t('app.loading'))}</p>`;
+      const html = st.chat ? bubbles(list) + noReplyLine() + pendingBubble() : `<p class="muted bt-empty">${esc(t('app.loading'))}</p>`;
       if (html !== box.btHtml) { box.innerHTML = html; box.btHtml = html; }
       if (atEdge || full || bar) box.scrollTop = box.scrollHeight;
     }
