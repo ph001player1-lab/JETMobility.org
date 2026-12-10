@@ -75,7 +75,8 @@
       dlg = document.createElement('dialog');
       dlg.id = 'op-dialog';
       dlg.className = 'sheet op-sheet';
-      dlg.addEventListener('close', () => { st.open = false; stopPoll(); flushSave(); ctx.onContext?.(null); ctx.onClosed?.(); });
+      // Закрыли окно: начатое сохраняется; пустой черновик (выбрали только вид) — удаляется
+      dlg.addEventListener('close', () => { st.open = false; stopPoll(); ctx.onContext?.(null); dropIfEmpty().finally(() => ctx.onClosed?.()); });
       dlg.addEventListener('click', onClick);
       dlg.addEventListener('change', onChange);
       dlg.addEventListener('input', onInput);
@@ -158,6 +159,7 @@
       const rows = st.drafts.map((d) => `<button type="button" class="op-draft" data-op-draft="${d.id}">
         <span><b>${esc(kindLabel(d.form?.kind || d.proposal?.kind || d.hint))}</b> <span class="muted jr-small">${esc(ctx.dateTime(d.updatedAt))}</span></span>
         <span class="muted jr-small">📷 ${d.photos.length}${d.note ? ` · ${esc(d.note.slice(0, 40))}` : ''}${d.proposal ? ` · ✓ ${esc(t('op.recognized'))}` : ''}</span>
+        ${d.expiresAt ? `<span class="muted jr-small">🕒 ${esc(t('op.expires', { when: ctx.dateTime(d.expiresAt) }))}</span>` : ''}
       </button>`).join('');
       return `<p class="muted jr-small">${esc(t('op.listHint'))}</p>
         <div class="op-drafts">${rows}</div>
@@ -178,7 +180,8 @@
         ${st.remote ? `<p class="op-remote">🔄 ${esc(t('op.remote'))} <button type="button" class="link" data-op-reload>${esc(t('op.reload'))}</button></p>` : ''}
         <section class="op-step"><h3 class="op-step__h">1. ${esc(t('op.step.what'))}</h3><div class="chips op-kinds" role="group">${chips}</div></section>`;
       const foot = d ? `<p class="op-foot"><button type="button" class="link jr-small dc-del" data-op-cancel>🗑 ${esc(t('op.cancel'))}</button>
-          <span class="muted jr-small">🔒 ${esc(t('op.private'))}</span></p>` : '';
+          <span class="muted jr-small">🔒 ${esc(t('op.private'))}</span>
+          ${d.filled && d.expiresAt ? `<span class="muted jr-small">🕒 ${esc(t('op.expires', { when: ctx.dateTime(d.expiresAt) }))}</span>` : ''}</p>` : '';
       // Сначала — что делаем; без этого дальше не идём
       if (!hint) return `${head}<p class="muted jr-small">⬆️ ${esc(t('op.pickKind'))}</p>${foot}`;
       const who = subjectHtml(hint, f);
@@ -886,6 +889,18 @@
       return st.draft;
     }
 
+    /** Черновик пустой (выбран только вид, ничего не внесено) — удалить, чтобы не копились */
+    async function dropIfEmpty(inAct = false) {
+      const d = st.draft;
+      if (!d || st.done || st.uploading || (st.busy && !inAct)) return;
+      await flushSave();
+      const cur = st.draft?.id === d.id ? st.draft : d;
+      if (cur.filled !== false || cur.status !== 'open') return;
+      try { await api('/op/draft/cancel', { body: { id: cur.id } }); } catch { return; }
+      if (st.draft?.id === cur.id) st.draft = null;
+      st.drafts = (st.drafts || []).filter((x) => x.id !== cur.id);
+    }
+
     function setDraft(d) {
       st.draft = d;
       st.remote = false;
@@ -1059,8 +1074,12 @@
       if (el.closest('[data-op-close]')) { dlg.close(); return; }
       const draftBtn = el.closest('[data-op-draft]');
       if (draftBtn) { act('load', () => openDraft(Number(draftBtn.dataset.opDraft))); return; }
-      if (el.closest('[data-op-new]')) { stopPoll(); resetSubject(); st.draft = null; st.done = null; st.view = 'draft'; st.msg = null; render(); return; }
-      if (el.closest('[data-op-list]')) { flushSave(); stopPoll(); act('load', async () => { await loadList(); st.view = 'list'; st.draft = null; }); return; }
+      if (el.closest('[data-op-new]')) {
+        stopPoll();
+        act('load', async () => { await dropIfEmpty(true); resetSubject(); st.draft = null; st.done = null; st.view = 'draft'; });
+        return;
+      }
+      if (el.closest('[data-op-list]')) { stopPoll(); act('load', async () => { await dropIfEmpty(true); await loadList(); st.view = 'list'; st.draft = null; }); return; }
       if (el.closest('[data-op-reload]')) { act('load', () => openDraft(st.draft.id)); return; }
       const hintBtn = el.closest('[data-op-hint]');
       if (hintBtn) { if (hintBtn.dataset.opHint && hintBtn.dataset.opHint !== st.draft?.hint) setKind(hintBtn.dataset.opHint); return; }
@@ -1302,7 +1321,8 @@
         st.allowed = r.allowed;
         st.payees = r.payees || [];
         st.payCats = r.payCats || st.payCats;
-        return r.drafts.length;
+        // На значке — только начатые операции (пустые не считаем)
+        return r.drafts.filter((d) => d.filled !== false).length;
       } catch {
         return 0;
       }

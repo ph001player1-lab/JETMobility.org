@@ -69,7 +69,12 @@ const EXPENSES_DIR = path.join(config.dataDir, 'expenses');
 const DRAFTS_DIR = path.join(config.dataDir, 'op-drafts');
 // Фото в «＋ Операция» на любом шаге (бронь, выдача, возврат…) — до 20
 const MAX_DRAFT_PHOTOS = 20;
-const DRAFT_DAYS = 7;
+// Незавершённые операции удаляются ночью в 3:00 (Бангкок): те, к которым не возвращались с прошлого дня.
+// Пустые (выбрали только вид и закрыли) — через час, если окно закрыли без «Удалить»
+const CLEANUP_HOUR = 3;
+const EMPTY_DRAFT_MS = 3600000;
+const BKK_MS = 7 * 3600000;
+const DAY_MS = 86400000;
 // Подтверждение, которое идёт дольше 15 минут, считаем прерванным
 const STUCK_MS = 15 * 60000;
 // Повтор того же подтверждения в течение 10 минут — тот же ответ, без второй операции
@@ -88,6 +93,7 @@ const q = {
   draft: db.raw.prepare('SELECT * FROM op_drafts WHERE id = ?'),
   myOpen: db.raw.prepare("SELECT * FROM op_drafts WHERE staff_email = ? AND status = 'open' ORDER BY updated_at DESC LIMIT 20"),
   oldOpen: db.raw.prepare("SELECT id FROM op_drafts WHERE status = 'open' AND updated_at < ?"),
+  openBefore: db.raw.prepare("SELECT * FROM op_drafts WHERE status = 'open' AND updated_at < ?"),
   draftSave: db.raw.prepare('UPDATE op_drafts SET hint = ?, note = ?, photos = ?, proposal = ?, form = ?, status = ?, result = ?, version = version + 1, updated_at = ? WHERE id = ?'),
   // Подтверждение: черновик «захватывается» одной командой — второй такой же запрос его уже не получит
   claim: db.raw.prepare("UPDATE op_drafts SET status = 'applying', updated_at = ? WHERE id = ? AND status = 'open'"),
@@ -230,9 +236,32 @@ export function bookingMissing(f = {}) {
 const draftDir = (id) => path.join(DRAFTS_DIR, String(id));
 const removeDraftFiles = (id) => fs.rmSync(draftDir(id), { recursive: true, force: true });
 
+/** Начатое в черновике: фото, записка, распознанное или хоть одно поле (техника, клиент, сумма, даты…); один вид операции — пусто */
+const FORM_CONTENT = ['vehicleId', 'newVehicleId', 'clientId', 'clientName', 'clientPhone', 'mileage', 'newMileage', 'bookFrom', 'bookTo', 'total', 'paid',
+  'deposit', 'deliveryFee', 'deliveryAddress', 'deliveryTime', 'newTo', 'refundAmount', 'payee', 'action', 'note', 'reason', 'amount', 'returnFee', 'returnTime'];
+const someValue = (v) => (Array.isArray(v) ? v.length > 0 : v !== null && v !== undefined && String(v).trim() !== '');
+export function draftHasContent(row) {
+  if (parse(row.photos, []).length || String(row.note || '').trim() || row.proposal) return true;
+  const f = parse(row.form, null) || {};
+  if (FORM_CONTENT.some((k) => someValue(f[k]))) return true;
+  if (someValue(f.damages) || someValue(f.deductions) || someValue(f.extras)) return true;
+  return ['amount', 'vendor', 'note'].some((k) => someValue(f.expense?.[k])) || ['amount', 'note'].some((k) => someValue(f.income?.[k]));
+}
+/** Полночь по Бангкоку того дня, который был 3 часа назад: всё, что не трогали с тех пор, ночная уборка удаляет */
+export function draftCutoff(nowMs = Date.now()) {
+  const day = Math.floor((nowMs - CLEANUP_HOUR * 3600000 + BKK_MS) / DAY_MS);
+  return new Date(day * DAY_MS - BKK_MS).toISOString();
+}
+/** Когда черновик удалится, если к нему не вернуться: следующей ночью в 3:00 по Бангкоку */
+export function draftExpiresAt(updatedIso) {
+  const day = Math.floor((Date.parse(updatedIso) + BKK_MS) / DAY_MS);
+  return new Date((day + 1) * DAY_MS + CLEANUP_HOUR * 3600000 - BKK_MS).toISOString();
+}
+
 function draftView(row) {
   return {
     id: row.id, hint: row.hint || null, note: row.note || '', status: row.status, version: row.version,
+    filled: draftHasContent(row), expiresAt: draftExpiresAt(row.updated_at),
     photos: parse(row.photos, []).map((p, i) => ({ i, at: p.at, key: String(p.file).replace(/\W/g, '').slice(-12) })),
     proposal: parse(row.proposal, null), form: parse(row.form, null), result: parse(row.result, null),
     createdAt: row.created_at, updatedAt: row.updated_at
@@ -253,15 +282,18 @@ function saveDraft(row, changes) {
   return q.draft.get(row.id);
 }
 
-/** Незавершённые старше недели — удаляем вместе с фото */
-function cleanupDrafts() {
-  const old = q.oldOpen.all(new Date(Date.now() - DRAFT_DAYS * 86400000).toISOString());
-  for (const { id } of old) {
+/** Ночью (после 3:00) — незавершённые, к которым не возвращались с прошлого дня; пустые — через час; вместе с фото */
+export function cleanupDrafts(nowMs = Date.now()) {
+  const old = q.oldOpen.all(draftCutoff(nowMs));
+  const empty = q.openBefore.all(new Date(nowMs - EMPTY_DRAFT_MS).toISOString()).filter((row) => !draftHasContent(row));
+  const ids = [...new Set([...old.map((x) => x.id), ...empty.map((x) => x.id)])];
+  for (const id of ids) {
     const row = q.draft.get(id);
+    if (row?.status !== 'open') continue;
     saveDraft(row, { status: 'cancelled', photos: '[]' });
     removeDraftFiles(id);
   }
-  if (old.length) console.log(`Operation drafts: ${old.length} old draft(s) removed`);
+  if (ids.length) console.log(`Operation drafts: ${ids.length} unfinished draft(s) removed (${old.length} from previous days, ${empty.length} empty)`);
   // Подтверждение прервалось (перезапуск сервера посреди операции): записанное — отменить, черновик — снова открыть
   for (const row of q.stuck.all(new Date(Date.now() - STUCK_MS).toISOString())) {
     rollbackOp(row, [], SYSTEM, 'операция прервана перезапуском сервера')

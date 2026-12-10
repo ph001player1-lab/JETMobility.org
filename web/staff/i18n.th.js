@@ -1185,6 +1185,7 @@ window.STAFF_I18N.th = {
   "op.openContract": "เปิดสัญญา",
   "op.cancel": "ลบ",
   "op.cancelAsk": "ลบการดำเนินการนี้?",
+  "op.expires": "จะถูกลบ {when} หากไม่ทำให้เสร็จ",
   "op.private": "รูปเป็นส่วนตัว",
   "op.aiSays": "AI: นี่คือ «{kind}»",
   "op.unknown": "AI ไม่เข้าใจ — เลือกด้านบน",

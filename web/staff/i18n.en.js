@@ -1185,6 +1185,7 @@ window.STAFF_I18N.en = {
   "op.openContract": "Open the contract",
   "op.cancel": "Delete operation",
   "op.cancelAsk": "Delete this operation and its photos?",
+  "op.expires": "Will be deleted {when} if not finished",
   "op.private": "Photos are private; document photos are deleted after the operation.",
   "op.aiSays": "AI: this is «{kind}». Check and confirm.",
   "op.unknown": "AI could not tell what this is — choose the operation above and press «Fill in by hand».",
