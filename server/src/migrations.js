@@ -1250,6 +1250,36 @@ function chatNoReply(db) {
  * Миграция 35: «Ответ не нужен» — почему. Перед строкой «клиент ждёт ответа 30 мин» в группу ИИ читает
  * последние сообщения (leadRoute.js): клиент попрощался до следующего раза — отмечает сам, с причиной
  */
+/**
+ * Миграция 36: «Финансы» → «🔎 Сверка аренд» (rentRecon.js).
+ * rent_free — аренда бесплатно (партнёр, друг, тест-драйв, своя поездка): кто отметил и кто подтвердил
+ * (менеджер отмечает — ждёт владельца или админа). Ключ аренды: d<id> — карточка аренды,
+ * ws:<госномер>:<день> — аренда только в Автопрокате.
+ * rent_pay_links — деньги без машины, привязанные к аренде руками: m<id> — касса портала, g<id> — отчёт группы
+ */
+function rentRecon(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS rent_free (
+      rental_key  TEXT PRIMARY KEY,
+      plate       TEXT,
+      reason      TEXT NOT NULL,
+      comment     TEXT,
+      by_email    TEXT,
+      by_name     TEXT,
+      at          TEXT NOT NULL,
+      approved_by TEXT,
+      approved_at TEXT
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS rent_pay_links (
+      pay_key    TEXT PRIMARY KEY,
+      rental_key TEXT NOT NULL,
+      by_email   TEXT,
+      by_name    TEXT,
+      at         TEXT NOT NULL
+    ) WITHOUT ROWID;
+  `);
+}
+
 function chatNoReplyNote(db) {
   addColumns(db, 'bot_chats', [['no_reply_note', 'TEXT']]);
 }
@@ -1765,7 +1795,8 @@ export const MIGRATIONS = [
   { version: 32, name: 'Диспетчер ⑥: отчёт по курьерам во вкладке «Логистика»', up: dispatcherBot },
   { version: 33, name: '«Совет ИИ-агентов»: шесть агентов отделов, разговоры с ними', up: councilAgents },
   { version: 34, name: 'Должностные инструкции и цели ИИ-сотрудников', up: teamJobsGoals },
-  { version: 35, name: '«Ответ не нужен» от ИИ: почему (страховка 30 минут)', up: chatNoReplyNote }
+  { version: 35, name: '«Ответ не нужен» от ИИ: почему (страховка 30 минут)', up: chatNoReplyNote },
+  { version: 36, name: 'Сверка аренд: «Бесплатно» с причиной, деньги без машины → к аренде', up: rentRecon }
 ];
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

@@ -3849,3 +3849,30 @@ body.gm-incity .as-dockbar { display: none; }
   .tg-erow { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; align-items: end; }
   .tg-erow p { grid-column: 1 / -1; order: 3; }
 }
+
+/* «Финансы» → «🔎 Сверка аренд» (finrent.js) и сверка в карточке аренды */
+.fr-filters { margin: 8px 0; }
+.fr-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; }
+.fr-row { border: 1px solid var(--line); border-left-width: 4px; border-radius: 12px; padding: 10px 12px; display: grid; gap: 6px; min-width: 0; }
+.fr-row--none { border-left-color: var(--rent); }
+.fr-row--part { border-left-color: var(--reserve); }
+.fr-row--paid { border-left-color: var(--free); }
+.fr-row--free { border-left-color: var(--line); }
+.fr-row__head { display: flex; gap: 8px; align-items: flex-start; min-width: 0; }
+.fr-row__what { min-width: 0; overflow-wrap: anywhere; }
+.fr-st { font-size: 18px; line-height: 1.2; }
+.fr-row__money { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.fr-row__label { color: var(--muted); }
+.fr-flag { color: var(--warn); }
+.fr-minus { color: var(--rent); }
+.fr-ws { background: var(--reserve-bg); color: var(--warn); }
+.fr-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.fr-free, .fr-link { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.fr-free .search, .fr-link .search { flex: 1 1 180px; min-width: 0; }
+.fr-loose { border: 1px dashed var(--line); border-radius: 12px; padding: 8px 12px; display: grid; gap: 6px; }
+.fr-note { overflow-wrap: anywhere; }
+.dl-recon { display: grid; gap: 6px; }
+.dl-recon__flag { color: var(--warn); font-weight: 600; }
+@media (max-width: 560px) {
+  .fr-row__money { grid-template-columns: 1fr 1fr; }
+}

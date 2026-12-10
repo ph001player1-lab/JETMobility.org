@@ -605,8 +605,10 @@ export function contractById(id) {
   // Конец аренды с учётом продлений (дополнения)
   const end = children.filter((x) => x.kind === 'addendum').map((x) => rowData(x).extension?.newReturn).filter(Boolean)
     .reduce((a, b) => (b > a ? b : a), d.to || '');
+  // Доплата за продления по дополнениям (сверка аренд: сколько всего должны были заплатить)
+  const extraTotal = children.filter((x) => x.kind === 'addendum').reduce((s, x) => s + (Number(rowData(x).extension?.extraPrice) || 0), 0);
   return {
-    id: row.id, number: row.number, lang: row.lang, data: d, end: end || null,
+    id: row.id, number: row.number, lang: row.lang, data: d, end: end || null, extraTotal,
     returned: children.some((x) => x.kind === 'return'),
     equipment: (d.equipment || []).map((e) => ({ key: e.key, ok: Boolean(e.ok), label: EQUIPMENT[e.key] || { en: e.key, ru: e.key, th: '' } }))
   };

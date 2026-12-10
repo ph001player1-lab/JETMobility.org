@@ -107,7 +107,9 @@ function dataFor(win, viewer, now) {
       return db.listRecentRequests(200).filter((r) => !r.archived_at && r.channel !== 'test').map((r) => ({ r, d: dealOf(r, ctx) }));
     }),
     tasks: () => once('tasks', () => tasksFor(viewer)),
-    agents: () => once('agents', () => outsideAgents({ from: win.from, to: win.to }, now))
+    agents: () => once('agents', () => outsideAgents({ from: win.from, to: win.to }, now)),
+    // Сверка аренд — месяц конца периода (аренды без денег, по тарифу)
+    rentRecon: () => once('rentRecon', () => import('./rentRecon.js').then((m) => m.rentRecon(win.toDay.slice(0, 7), now)))
   };
 }
 
@@ -176,6 +178,14 @@ const BOARDS = {
       if (!checks[new Date(t).toISOString().slice(0, 10)]?.done) unchecked++;
     }
     if (unchecked) problems.push(problem('unchecked', { n: unchecked }));
+    // Сверка аренд месяца: аренда закончилась, а денег нет (🔴), и «Бесплатно» ждёт подтверждения
+    let rr = null;
+    try { rr = await data.rentRecon(); } catch { rr = null; }
+    if (rr) {
+      nums.push(n('rentNone', rr.totals.none));
+      if (rr.totals.none) problems.push(problem('rentNone', { n: rr.totals.none, thb: round(sum(rr.rows.filter((r) => r.status === 'none'), (r) => r.expected.thb || 0)) }, 'bad'));
+      if (rr.totals.pending) problems.push(problem('rentFreePending', { n: rr.totals.pending }));
+    }
     return { nums, problems };
   },
 
@@ -372,7 +382,15 @@ async function detailsOf(agent, data, win, now, staff) {
     case 'fin': {
       let money = null;
       try { const m = await data.money(); money = { source: m.source, operatingCash: m.cashToday, depositsHeld: m.depositsHeld, profit: m.profit || null }; } catch { money = null; }
-      return { ...base, days: await data.profit(), money };
+      // Сверка аренд: без клиентов — техника, даты, сколько ждали и сколько записано
+      let rentals = null;
+      try {
+        const rr = await data.rentRecon();
+        rentals = { month: rr.month, totals: rr.totals,
+          problems: rr.rows.filter((r) => r.status !== 'paid' && r.status !== 'free').slice(0, 30)
+            .map((r) => ({ vehicle: `${r.model} ${r.plate}`, from: r.fromDay, to: r.toDay, open: r.open, onlyInWs: r.wsOnly, status: r.status, expected: r.expected.thb, priceFrom: r.expected.src, recorded: r.received })) };
+      } catch { rentals = null; }
+      return { ...base, days: await data.profit(), money, rentals };
     }
     case 'hr': {
       const m = await data.metrics();

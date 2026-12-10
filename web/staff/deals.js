@@ -335,6 +335,7 @@
       if (push && st.card) st.stack.push(st.card.id);
       else if (!push) st.stack = [];
       st.edit = false;
+      st.freeOpen = false;
       st.msg = null;
       dlg.innerHTML = `<div class="sheet__body"><div class="muted">${esc(tr('Загружаю…'))}</div></div>`;
       if (!dlg.open) dlg.showModal();
@@ -435,6 +436,67 @@
       return `<div class="dl-block"><b>💰 ${esc(tr('Деньги'))}</b>
         ${tiles ? `<div class="dl-money">${tiles}</div>` : `<div class="muted jr-small">${esc(tr('Оплат по этой карточке нет.'))}</div>`}
         ${items ? `<details class="dl-pays"><summary>${esc(tr('Оплаты: {n}', { n: m.items.length }))}</summary><ol class="vh-paylist">${items}</ol></details>` : ''}</div>`;
+    }
+
+    /* ------------------------------------------- Сверка аренды и «Бесплатно» */
+
+    const R_SRC = { contract: 'по договору', contract_free: 'бесплатно по договору (скидка)', group: 'по отчёту в группе', booking: 'по сумме брони', tariff: 'по тарифу', unknown: 'цена неизвестна' };
+    const R_PRICE = { no_contract: 'договора нет', no_price: 'в договоре нет цены' };
+    const R_REASON = { partner: 'Партнёр', friend: 'Друг, знакомый', test_drive: 'Тест-драйв', own: 'Своя поездка', other: 'Другое' };
+    const R_STATUS = { none: '🔴 Аренда была, денег нет', part: '🟠 Частично или оплатят при возврате', paid: '🟢 Оплачено', free: '⚪ Бесплатно' };
+
+    /** Откуда сумма (не по договору — пометка всем), сколько записано, «Бесплатно» с причиной */
+    function reconHtml(c) {
+      const r = c.recon;
+      if (!r) return '';
+      const e = r.expected || {};
+      const f = r.free;
+      const out = [];
+      if (e.price) out.push(`<div class="dl-recon__flag">⚠ ${esc(tr(R_PRICE[e.price]))} — ${esc(tr('сумму считаем {src}', { src: tr(R_SRC[e.src] || e.src) }))}</div>`);
+      if (e.thb != null && r.received != null) {
+        const tariff = e.src === 'tariff' && e.days ? ` (${tr('{n} дн. × {p}', { n: e.days, p: money(e.perDay) })})` : '';
+        out.push(`<div>${esc(tr('Должны были'))}: <b>${esc(money(e.thb))}</b> <span class="muted jr-small">${esc(tr(R_SRC[e.src] || e.src))}${esc(tariff)}</span>
+          · ${esc(tr('записано'))}: <b>${esc(money(r.received))}</b></div>`);
+        if (r.status) out.push(`<div class="jr-small">${esc(tr(R_STATUS[r.status]))}</div>`);
+      }
+      if (f) {
+        out.push(`<div class="jr-small">${f.approved ? '⚪' : '⏳'} ${esc(tr('Бесплатно'))}: ${esc(tr(R_REASON[f.reason] || f.reason))}${f.comment ? ` — ${esc(f.comment)}` : ''}
+          <span class="muted">· ${esc(tr('отметил(а) {name}', { name: f.by }))}${f.approved ? (f.approvedBy && f.approvedBy !== f.by ? `, ${esc(tr('подтвердил(а) {name}', { name: f.approvedBy }))}` : '') : ` · ${esc(tr('ждёт подтверждения'))}`}</span></div>`);
+      }
+      const btns = [
+        r.canFree && !st.freeOpen ? `<button type="button" class="btn btn--small" data-dl-freeopen>⚪ ${esc(tr('Бесплатно…'))}</button>` : '',
+        r.canApprove ? `<button type="button" class="btn btn--small btn--primary" data-dl-freeapprove>✓ ${esc(tr('Подтвердить'))}</button>` : '',
+        r.canRemove ? `<button type="button" class="btn btn--small" data-dl-freeremove>✖ ${esc(tr('Снять «Бесплатно»'))}</button>` : ''
+      ].join('');
+      if (btns) out.push(`<div class="dl-acts">${btns}</div>`);
+      if (r.canFree && st.freeOpen) {
+        out.push(`<form class="dl-form" data-dl-free novalidate>
+          <label class="field"><span>${esc(tr('Почему бесплатно?'))}</span><select class="search" name="reason" required><option value=""></option>
+            ${Object.keys(R_REASON).map((k) => `<option value="${k}">${esc(tr(R_REASON[k]))}</option>`).join('')}</select></label>
+          <label class="field"><span>${esc(tr('Комментарий (кто, зачем)'))}</span><input class="search" name="comment" maxlength="300" autocomplete="off"></label>
+          <div class="vh-actions"><button type="submit" class="btn btn--small btn--primary"${st.saving ? ' disabled' : ''}>${esc(tr('Сохранить'))}</button>
+            <button type="button" class="btn btn--small" data-dl-freeclose>${esc(tr('Отмена'))}</button></div>
+        </form>`);
+      }
+      if (!out.length) return '';
+      return `<div class="dl-block dl-recon"><b>🔎 ${esc(tr('Сверка аренды'))}</b>${out.join('')}</div>`;
+    }
+
+    /** «Бесплатно»: отметить, подтвердить, снять — и карточку заново (сумма и статус) */
+    async function freeAct(path, body) {
+      st.saving = true;
+      paint();
+      try {
+        await api(path, { body: { key: st.card.recon.key, ...body } });
+        st.freeOpen = false;
+        st.msg = null;
+      } catch (err) {
+        const text = { need_comment: 'Для «Другое» напишите, почему бесплатно.', bad_reason: 'Выберите причину.', owner_or_admin_only: 'Это может только владелец или админ.' }[err.code];
+        st.msg = { kind: 'error', text: tr(text || 'Не сохранилось: {e}', { e: err.code || err.message }) };
+      }
+      st.saving = false;
+      try { const data = await api(`/deal?id=${st.card.id}`); st.card = data.card; } catch { /* покажем прежнюю */ }
+      paint();
     }
 
     function swapsHtml(c) {
@@ -543,6 +605,7 @@
         ${probs.length ? `<div class="dl-probs"><b>${esc(tr('Ошибки этой карточки'))}</b>${probs.map(problemHtml).join('')}</div>` : ''}
         ${swapsHtml(c)}
         ${moneyHtml(c)}
+        ${reconHtml(c)}
         ${docsHtml(c)}
         ${st.msg ? `<p class="vh-msg vh-msg--${st.msg.kind}" role="status">${esc(st.msg.text)}</p>` : ''}
         ${editHtml(c)}
@@ -621,7 +684,7 @@
 
     function onClick(event) {
       const t = event.target;
-      const el = t.closest('[data-dl-open], [data-dl-view], [data-dl-more], [data-dl-close], [data-dl-back], [data-dl-edit], [data-dl-editclose], [data-dl-swap], [data-dl-doc], [data-dl-client], [data-dl-vehicle], [data-dl-act], [data-dl-plan]');
+      const el = t.closest('[data-dl-open], [data-dl-view], [data-dl-more], [data-dl-close], [data-dl-back], [data-dl-edit], [data-dl-editclose], [data-dl-swap], [data-dl-doc], [data-dl-client], [data-dl-vehicle], [data-dl-act], [data-dl-plan], [data-dl-freeopen], [data-dl-freeclose], [data-dl-freeapprove], [data-dl-freeremove]');
       if (!el) return false;
       const ds = el.dataset;
       const inDialog = Boolean(el.closest('#dl-dialog'));
@@ -647,6 +710,10 @@
       if (ds.dlClient) { close(); ctx.openClient(Number(ds.dlClient)); return true; }
       if (ds.dlVehicle) { close(); ctx.openVehicle(ds.dlVehicle); return true; }
       if (ds.dlAct) { doAct(ds.dlAct); return true; }
+      if ('dlFreeopen' in ds) { st.freeOpen = true; paint(); return true; }
+      if ('dlFreeclose' in ds) { st.freeOpen = false; paint(); return true; }
+      if ('dlFreeapprove' in ds) { freeAct('/rent-free/approve', {}); return true; }
+      if ('dlFreeremove' in ds) { if (window.confirm(tr('Снять отметку «Бесплатно» с этой аренды?'))) freeAct('/rent-free/remove', {}); return true; }
       // ТО по плану: форма «Сервис» с этой техникой
       if (ds.dlPlan) { forget(); ctx.openOp('service', { vehicleId: Number(ds.dlPlan), form: { action: 'maintenance' } }); return true; }
       return false;
@@ -661,6 +728,13 @@
     }
 
     document.addEventListener('submit', (event) => {
+      const free = event.target.closest?.('[data-dl-free]');
+      if (free) {
+        event.preventDefault();
+        const f = new FormData(free);
+        freeAct('/rent-free', { reason: f.get('reason'), comment: f.get('comment') || '' });
+        return;
+      }
       const form = event.target.closest?.('[data-dl-form]');
       if (!form) return;
       event.preventDefault();

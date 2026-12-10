@@ -17,7 +17,7 @@
     booking: trRu('Бронь'), issue: trRu('Выдача'), return: trRu('Возврат'), extension: trRu('Продление'), payment: trRu('Оплата'), changed: trRu('Замена'), pickup_task: trRu('Забрать (задание)')
   };
   const MONTHS = [trRu('январь'), trRu('февраль'), trRu('март'), trRu('апрель'), trRu('май'), trRu('июнь'), trRu('июль'), trRu('август'), trRu('сентябрь'), trRu('октябрь'), trRu('ноябрь'), trRu('декабрь')];
-  const SECTIONS = [['recon', trRu('Сверка с бухгалтером')], ['sum', trRu('Сводка')], ['disc', trRu('Скидки')], ['cash', trRu('Касса')], ['ai', trRu('ИИ-касса')], ['dep', trRu('Залоги')], ['debt', trRu('Долги')], ['cars', trRu('Машины')], ['exp', trRu('Расходы')], ['fc', trRu('Прогноз')], ['ws', trRu('Сверка')]];
+  const SECTIONS = [['recon', trRu('Сверка с бухгалтером')], ['rent', trRu('Сверка аренд')], ['sum', trRu('Сводка')], ['disc', trRu('Скидки')], ['cash', trRu('Касса')], ['ai', trRu('ИИ-касса')], ['dep', trRu('Залоги')], ['debt', trRu('Долги')], ['cars', trRu('Машины')], ['exp', trRu('Расходы')], ['fc', trRu('Прогноз')], ['ws', trRu('Сверка')]];
   const ERRORS = {
     not_cashbook: trRu('Это не выгрузка «Касса» из WS: нужен файл .xlsx с колонками «Дата», «Назначение платежа», «Приход», «Расход».'),
     admin_only: trRu('Это может только админ.'),
@@ -68,6 +68,8 @@
 
     // Daily Report бухгалтера — первым блоком (findaily.js)
     const daily = window.STAFF_FIN_DAILY ? window.STAFF_FIN_DAILY.create({ ...ctx, send: (...a) => send(...a), onSaved: () => loadRecon() }) : null;
+    // «🔎 Сверка аренд» — свой месяц (finrent.js)
+    const rent = window.STAFF_FIN_RENT ? window.STAFF_FIN_RENT.create(ctx) : null;
 
     // Даты и числа — всегда по-русски, время по Бангкоку
     const fmtNum = new Intl.NumberFormat(window.STAFF_LOCALE || 'ru-RU', { maximumFractionDigits: 0 });
@@ -112,6 +114,7 @@
     /** Вкладка открылась: кассы, сверка с бухгалтером (сегодня — если день не выбирали) и разделы за период */
     function load() {
       daily?.load();
+      rent?.load();
       api('/finance/now').then((x) => { st.now = x; ctx.rerender(); }).catch(() => null);
       loadRecon();
       return loadPeriod();
@@ -1360,6 +1363,7 @@
           ${top}
           <p class="muted jr-small">${esc(day(d.period.from))} — ${esc(day(d.period.to))} (${d.period.days} ${trRu('дн.) · всё в батах, валюты')} ${d.rates.approximate ? trRu('по примерному курсу') : `${trRu('по курсу на')} ${esc(when(d.rates.at))}`}: ${esc(rates)}</p>
           <nav class="fin-nav" aria-label="${trRu('Разделы')}">${nav}</nav>
+          ${rent ? rent.render() : ''}
           ${renderSummary(d)}
           ${renderDiscounts()}
           ${renderCash(d)}
@@ -1380,6 +1384,7 @@
       const el = event.target;
       if (!el.closest('.fin')) return false;
       if (daily && daily.onClick(event)) return true;
+      if (rent && rent.onClick(event)) return true;
       const preset = el.closest('[data-fin-preset]');
       if (preset) { st.preset = preset.dataset.finPreset; st.upload = null; st.loansMsg = null; st.discMsg = null; loadPeriod(); return true; }
       const go = el.closest('[data-fin-go]');
@@ -1508,6 +1513,7 @@
     }
 
     function onSubmit(event) {
+      if (rent && rent.onSubmit(event)) return true;
       const form = event.target.closest?.('[data-fin-loans]');
       if (!form) return false;
       event.preventDefault();

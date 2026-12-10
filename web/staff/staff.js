@@ -1704,6 +1704,9 @@
     shortDate: (iso) => shortDate(iso),
     errorText: (err) => ERRORS[err.code] || t('app.loadFailed'),
     openContract: (id) => openContract(id),
+    // «Сверка аренд»: номер и окно карточки аренды (deals — ниже, к моменту нажатия уже есть)
+    openDeal: (id) => deals.open(Number(id)),
+    dealNo: (d) => deals.noOf(d),
     rerender: () => { if (state.tab === 'finance') $('#view').innerHTML = finance.render(); }
   });
 

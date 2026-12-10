@@ -619,6 +619,51 @@ export function dealsOfVehicle(vehicleId, { contacts = false, money = false, now
   return { vehicleId: v.id, plate: v.plate, now: iso(now), cards, plan, wsOnly };
 }
 
+/* ------------------------------------------- Сверка аренд (rentRecon.js) */
+
+/** Аренды, которые шли в эти дни и уже начались: карточки целиком (все части, все машины) */
+export function rentCardsBetween(fromMs, toMs, now = Date.now()) {
+  return [...build(now).cards.values()]
+    .filter((c) => c.kind === 'rent' && c.start != null && c.start <= now && c.start < toMs && (c.end ?? now) >= fromMs)
+    .sort((a, b) => a.start - b.start);
+}
+
+/**
+ * Факты аренды для сверки: строка, договор, деньги этой аренды и её броней (как в карточке),
+ * сумма брони из «＋ Операция», отчёты группы самой аренды (выдача, продления, оплаты, возврат).
+ * moneyCache — деньги по технике на весь расчёт (одна выборка на машину)
+ */
+export function rentFacts(c, now = Date.now(), moneyCache = new Map()) {
+  const moneyOfCard = (card) => {
+    const items = [];
+    for (const vid of new Set(card.parts.map((p) => p.v.id))) {
+      if (!moneyCache.has(vid)) {
+        const v = getVehicle(vid);
+        moneyCache.set(vid, v ? moneyByCard(v, build(now).byVehicle.get(vid) || [], now) : new Map());
+      }
+      items.push(...(moneyCache.get(vid).get(card.id) || []));
+    }
+    return items;
+  };
+  const bookings = [...new Set((c.bookings || []).map((b) => b.card).filter(Boolean))];
+  const bookingTotal = bookings.map((b) => {
+    const opId = b.parts[b.parts.length - 1].opId;
+    return opId ? Number(parse(qq().op.get(opId)?.form, {})?.total) || null : null;
+  }).find(Boolean) || null;
+  const groupRefs = new Set();
+  for (const p of c.parts) {
+    for (const s of [p.opener, ...(p.steps || [])]) if (s?.src === 'group' && s.ref != null) groupRefs.add(s.ref);
+    if (p.closedBy?.src === 'group' && p.closedBy.kind === 'return') groupRefs.add(p.closedBy.ref);
+  }
+  return { row: brief(c), contract: contractOfCard(c), items: moneyOfCard(c), bookingItems: bookings.flatMap(moneyOfCard), bookingTotal, groupRefs: [...groupRefs] };
+}
+
+/** Внутренняя карточка аренды по id (для сверки в окне карточки) */
+export const rentCardById = (id, now = Date.now()) => {
+  const c = dealById(id, now);
+  return c && c.kind === 'rent' ? c : null;
+};
+
 /** Номер «А-0412», «R-412», «b431», «С-77» → { kind, num } */
 export function parseDealNo(text) {
   const m = /^\s*([А-ЯA-Z])\s*[-–—№#]?\s*0*(\d{1,7})\s*$/i.exec(String(text || ''));
@@ -732,7 +777,25 @@ export async function dealRoute(staff, req, res, url) {
   const card = await full(c, opts(staff));
   // Бронь из портала: отменить и поменять технику — как во вкладке «Операции» (те же права)
   if (card.kind === 'booking' && card.src === 'portal' && ['planned', 'waiting', 'missed'].includes(card.state)) card.ops = opsRights(`ev${card.ref}`, staff);
+  // Аренда: откуда сумма («в договоре нет цены» — видно всем), «Бесплатно» с причиной; суммы — тем, кому открыты оплаты
+  if (card.kind === 'rent') card.recon = await reconForCard(c.id, staff);
   sendJson(res, 200, { card, canMoney: opts(staff).money, canEdit: can(staff, 'fleet.edit'), canFix: canFixDeals(staff) });
+}
+
+/** Сверка аренды для окна карточки (rentRecon.js — подгружаем при надобности: он сам читает карточки) */
+async function reconForCard(id, staff) {
+  try {
+    const { rentReconOfDeal, freeRights } = await import('./rentRecon.js');
+    const r = await rentReconOfDeal(id);
+    if (!r) return null;
+    const money = opts(staff).money;
+    const { thb, ...src } = r.expected;
+    return { key: r.key, status: r.status, expected: money ? r.expected : src, received: money ? r.received : null,
+      free: r.free, ...freeRights(staff, r.free) };
+  } catch (err) {
+    console.error(`Rent recon for deal ${id} failed:`, err.message);
+    return null;
+  }
 }
 
 /** GET /api/staff/deals/find?q= */
