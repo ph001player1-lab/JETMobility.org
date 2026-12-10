@@ -103,6 +103,18 @@ test('Совет: шесть карточек с цифрами и пробле�
   assert.equal((await call(council.councilRoute, owner, null, '?period=year')).period, 'today');
 });
 
+test('Диспетчер ⑥ приостановлен — у Логиста нет цифр по курьерам, только пометка', async () => {
+  it.saveAiBot('dispatcher', { on: false });
+  try {
+    const log = (await call(council.councilRoute, owner, null, '?period=today')).agents.find((a) => a.dept === 'log');
+    assert.equal(log.ok, true);
+    assert.deepEqual(log.nums, []);
+    assert.deepEqual(log.problems.map((p) => p.k), ['dispatcherOff']);
+  } finally { it.saveAiBot('dispatcher', { on: true }); }
+  const back = (await call(council.councilRoute, owner, null, '?period=today')).agents.find((a) => a.dept === 'log');
+  assert.ok(back.nums.length >= 5);
+});
+
 test('вопрос агенту: только «смотреть»-инструменты, цифры отдела в запросе, расход — на агента', async () => {
   requests.length = 0;
   const r = await call(council.councilAskRoute, owner, { agent: 'sales', text: 'Что важного?', period: 'today' });

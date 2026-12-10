@@ -52,7 +52,9 @@
     /* ---------------------------------------------------------- Сотрудники */
 
     function staffForm(s) {
-      const roles = `<option value="admin"${s.roleId === 'admin' ? ' selected' : ''}>👑 ${esc(t('role.admin'))}</option>`
+      // Новый сотрудник: роль выбирают сами (раньше первой в списке стоял «Админ»)
+      const roles = (s.roleId ? '' : `<option value="" disabled selected>${esc(t('ac.pickRole'))}</option>`)
+        + `<option value="admin"${s.roleId === 'admin' ? ' selected' : ''}>👑 ${esc(t('role.admin'))}</option>`
         + st.data.roles.map((r) => `<option value="${esc(r.id)}"${r.id === s.roleId ? ' selected' : ''}>${esc(trRu(r.name))}</option>`).join('');
       const sources = (st.data.sources || []).map((x) => `<option value="${x.id}"${x.id === s.sourceId ? ' selected' : ''}>${esc(x.name)}${x.active ? '' : ` (${esc(t('ac.f.sourceOff'))})`}</option>`).join('');
       return `
@@ -61,7 +63,7 @@
           <div class="ac-form__grid">
             <label class="field"><span>${esc(t('ac.f.name'))}</span><input name="name" class="search" required maxlength="60" value="${esc(s.name || '')}"></label>
             <label class="field"><span>${esc(t('ac.f.email'))}</span><input name="email" type="email" class="search" value="${esc(s.email || '')}" placeholder="name@gmail.com"></label>
-            <label class="field"><span>${esc(t('ac.f.role'))}</span><select name="roleId" class="search">${roles}</select></label>
+            <label class="field"><span>${esc(t('ac.f.role'))}</span><select name="roleId" class="search" required>${roles}</select></label>
             <label class="field"><span>${esc(t('ac.f.whatsapp'))}</span><input name="whatsapp" class="search" inputmode="tel" value="${esc(s.whatsapp ? `+${s.whatsapp}` : '')}" placeholder="+66 6x xxx xxxx"></label>
             <label class="field"><span>${esc(t('ac.f.rate'))}</span><input name="rate" class="search" type="number" min="0" step="1" inputmode="numeric" value="${esc(s.rate ? String(s.rate) : '')}" placeholder="0"></label>
             <label class="field"><span>${esc(t('ac.f.dayRate'))}</span><input name="dayRate" class="search" type="number" min="0" step="1" inputmode="numeric" value="${esc(s.dayRate ? String(s.dayRate) : '')}" placeholder="0"></label>
@@ -130,7 +132,7 @@
             <button type="button" class="link ac-danger" data-ac-del="${s.id}">${esc(t('ac.delete'))}</button>
           </td>
         </tr>`).join('');
-      const editing = st.editing === 'new' ? staffForm({ roleId: 'viewer', active: true })
+      const editing = st.editing === 'new' ? staffForm({ roleId: '', active: true })
         : st.editing ? staffForm(d.staff.find((s) => s.id === st.editing) || {}) : '';
       return `
         <section class="card ac-sec">
@@ -430,9 +432,8 @@
       event.preventDefault();
       const data = Object.fromEntries(new FormData(form));
       if (form.matches('[data-ac-newrole]')) {
-        // Новая роль — с правами роли «Просмотр»: дальше админ настроит
-        const base = st.data.roles.find((r) => r.id === 'viewer')?.perms || {};
-        call('/access/role', { name: data.name, perms: base }, t('ac.roleAdded'));
+        // Новая роль — без прав (только свои тикеты): дальше админ откроет нужные разделы
+        call('/access/role', { name: data.name, perms: { tickets: 'view' } }, t('ac.roleAdded'));
         return true;
       }
       if (form.matches('[data-ac-bulk]')) {

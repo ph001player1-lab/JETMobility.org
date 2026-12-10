@@ -55,7 +55,10 @@ const q = {
       handover = COALESCE(handover, ?), handover_time = COALESCE(handover_time, ?), client_stay = COALESCE(client_stay, ?)
     WHERE id = ?`),
   // Повтор той же брони с сайта: отель, доставка, комментарий — в открытую заявку
-  siteAgain: db.raw.prepare('UPDATE requests SET client_stay = COALESCE(?, client_stay), comment = ? WHERE id = ?')
+  // Повтор с сайта: адрес и доставку только дописываем в пустые поля — то, что уже в заявке
+  // (менеджер мог поправить), не меняем; новое — в заметке
+  siteAgain: db.raw.prepare('UPDATE requests SET client_stay = COALESCE(client_stay, ?), comment = ? WHERE id = ?'),
+  handoverFill: db.raw.prepare('UPDATE requests SET handover = COALESCE(handover, ?), handover_time = COALESCE(handover_time, ?) WHERE id = ?')
 };
 
 export class MergeError extends Error {
@@ -208,10 +211,13 @@ export async function placeSiteRequest(who, data) {
     const newComment = comment && !oldComment.includes(comment) ? [oldComment, comment].filter(Boolean).join('\n') : oldComment || null;
     const stay = String(data.stay || '').trim().slice(0, 200) || null;
     q.siteAgain.run(stay, newComment, open.id);
-    if (data.handover) q.handover.run(db.HANDOVER_KINDS.includes(data.handover) ? data.handover : null, String(data.handoverTime || '').trim().slice(0, 300) || null, open.id);
+    const time = String(data.handoverTime || '').trim().slice(0, 300) || null;
+    if (data.handover || time) q.handoverFill.run(db.HANDOVER_KINDS.includes(data.handover) ? data.handover : null, time, open.id);
+    // В заявке уже другое — оставляем, в заметке «новое, в заявке прежнее»
+    const kept = (old, now) => Boolean(old) && Boolean(now) && old !== now;
     const parts = [
-      stay && stay !== open.client_stay ? g('merge.siteStay', { text: stay }) : null,
-      data.handoverTime && data.handoverTime !== open.handover_time ? g('merge.siteDelivery', { text: data.handoverTime }) : null,
+      stay && stay !== open.client_stay ? g(kept(open.client_stay, stay) ? 'merge.siteStayKept' : 'merge.siteStay', { text: stay }) : null,
+      time && time !== open.handover_time ? g(kept(open.handover_time, time) ? 'merge.siteDeliveryKept' : 'merge.siteDelivery', { text: time }) : null,
       newComment !== (open.comment || null) ? g('merge.siteComment', { text: comment }) : null
     ].filter(Boolean);
     const extra = parts.length ? `: ${parts.join('; ')}` : '';

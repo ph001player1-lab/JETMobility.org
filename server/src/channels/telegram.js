@@ -155,7 +155,9 @@ export async function handleTelegramPrivateMessage(msg) {
     return undefined;
   }
   // 🛡 Охранник: робот, попытка взломать бота или выведать чужие данные — бот молчит, решает админ
-  if (await guardIntake(chat.key, { text: media ? '' : String(msg.text || '').trim(), reply: (text) => telegramUi(msg.chat.id).send(text) })) return undefined;
+  // Голосовое — проверяем слова расшифровки, как обычный текст
+  const guardText = spoken ? String(spoken).trim() : media ? '' : String(msg.text || '').trim();
+  if (await guardIntake(chat.key, { text: guardText, reply: (text) => telegramUi(msg.chat.id).send(text) })) return undefined;
   // Несколько сообщений подряд — один ответ на все (burst.js); команды, номер, голосовое — сразу,
   // но сначала ответ на уже накопленное (мы уже в очереди этого чата — отвечаем без очереди)
   const text = String(msg.text || '').trim();

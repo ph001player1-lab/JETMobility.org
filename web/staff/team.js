@@ -250,7 +250,8 @@
 
     function renderStructure() {
       const d = st.data;
-      const top = d.people.filter((p) => p.dept === 'top');
+      // Админ над владельцем: сначала админы, потом владельцы
+      const top = d.people.filter((p) => p.dept === 'top').sort((a, b) => (a.roleId === 'admin' ? 0 : 1) - (b.roleId === 'admin' ? 0 : 1));
       // Скрипты, которые подчиняются напрямую админу (Наблюдатель)
       const direct = d.ai.filter((x) => x.kind === 'script' && x.dept === 'top');
       const depts = d.depts.map((dep) => {
@@ -627,6 +628,7 @@
       if (x.locked) lock = t('tm.lockObserver');
       else if (x.main) lock = t('tm.lockMain');
       else if (x.me) lock = t('tm.lockSelf');
+      else if (x.adminLock) lock = t('tm.lockAdmin');
       const btns = ['active', 'paused', 'fired'].map((s) => `<button type="button" class="btn btn--small tm-sbtn tm-sbtn--${s}" data-tm-status="${s}" aria-pressed="${x.status === s}"${lock || st.busy ? ' disabled' : ''}>${STATUS_ICON[s]} ${esc(t(`tm.set.${s}`))}</button>`).join('');
       const hint = x.kind === 'person' ? t('tm.statusPerson') : x.kind === 'script' ? t('tm.statusScript') : t('tm.statusAi');
       return `<div class="mk-label">${esc(t('tm.status'))}</div>

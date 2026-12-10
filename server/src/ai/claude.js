@@ -93,7 +93,7 @@ export async function askStructured(opts) {
 async function askOnce({ system, content, schema, purpose, staff, model: wanted = null, effort = 'medium', bot: botId = null }) {
   // Модель — бота задачи («Настройки» → «🤖 ИИ-боты»; не выбрана — общая); задача может попросить свою
   // (например, подешевле для перевода)
-  const bot = aiBotOf(botId || purpose || 'docs');
+  const bot = aiBotOf(botId || purpose || 'docs') || 'docs';
   const model = wanted || aiBotModel(bot);
   // «Глубина» бота из «Персонала» (не задана — как задумано для задачи)
   effort = aiBotSettings(bot).depth || effort;

@@ -25,6 +25,7 @@ import { getPortalSnapshot } from './fleet.js';
 import { wabotSend, wabotSettings, wabotStatus } from './wabot.js';
 import { listChats, heldBy } from './botChats.js';
 import { guardStops } from './botGuard.js';
+import { samePhone } from './phoneMatch.js';
 
 const KEY = 'bots.reminders';
 const TICK_MS = 10 * 60000;
@@ -74,14 +75,24 @@ const phoneTail = (phone) => {
   return d.length >= 8 ? d.slice(-9) : '';
 };
 
-/** Чаты клиентов, которые сами писали на номер компании: последние 9 цифр номера → чат */
+/** Чаты клиентов, которые сами писали на номер компании: последние 9 цифр номера → чаты */
 function knownChats() {
   const map = new Map();
   for (const c of q.knownChats.all()) {
-    const tail = phoneTail(c.phone || (/^wa:\d+$/.test(c.chat_key) ? c.chat_key.slice(3) : ''));
-    if (tail) map.set(tail, c);
+    const phone = c.phone || (/^wa:\d+$/.test(c.chat_key) ? c.chat_key.slice(3) : '');
+    const tail = phoneTail(phone);
+    if (tail) map.set(tail, [...(map.get(tail) || []), { ...c, phone }]);
   }
   return map;
+}
+
+/**
+ * Чат клиента брони: номер чата WhatsApp — с кодом страны; номер брони с кодом сравниваем целиком,
+ * местный — по последним 9 цифрам. Подходят два чата (номера из разных стран) — не угадываем
+ */
+function chatOfPhone(known, phone) {
+  const list = (known.get(phoneTail(phone)) || []).filter((c) => samePhone(phone, c.phone, { bIntl: true }));
+  return list.length === 1 ? list[0] : null;
 }
 
 /** Язык клиента: как он говорил с ботом; нет — по имени (кириллица — русский), иначе английский */
@@ -123,7 +134,7 @@ export async function upcomingReminders(now = Date.now()) {
   const known = knownChats();
   return out.map((r) => {
     const sent = q.get.get(r.ref);
-    const chat = known.get(phoneTail(r.phone)) || null;
+    const chat = chatOfPhone(known, r.phone);
     // guard — охранник остановил бота в этом диалоге или его заблокировали: напоминание не уходит
     const status = sent ? sent.status : !digits(r.phone) ? 'no_phone' : !allowedPhone(r.phone) ? 'blocked' : !chat ? 'unknown' : guardStops(chat.chat_key) ? 'guard' : 'planned';
     return { ...r, status, sentAt: sent?.at || null, jid: chat?.address || null, chatKey: chat?.chat_key || null };

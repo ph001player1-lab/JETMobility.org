@@ -44,6 +44,14 @@ test('та же бронь ещё раз — без новой карточки:
   // Тот же текст ещё раз — комментарий не дублируется
   await m.placeSiteRequest(who, site({ comment: 'Room 512' }));
   assert.equal(db.getRequest(open.id).comment, 'Sea Breeze Hotel\nRoom 512');
+
+  // Другой адрес и время — в заявке остаются прежние (менеджер мог их поправить), новое — в заметке
+  await m.placeSiteRequest(who, site({ stay: 'Other Villa', handover: 'delivery', handoverTime: 'к 9 утра' }));
+  const kept = db.getRequest(open.id);
+  assert.equal(kept.client_stay, 'Sea Breeze Hotel');
+  assert.equal(kept.handover_time, 'привезти и забрать в конце');
+  assert.match(notes(open.id).at(-1), /новый адрес доставки — Other Villa \(в заявке оставлен прежний/);
+  assert.match(notes(open.id).at(-1), /новое время доставки — к 9 утра/);
 });
 
 test('другие даты при открытой заявке — новая заявка со ссылкой на открытую', async () => {

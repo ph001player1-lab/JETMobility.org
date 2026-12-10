@@ -142,11 +142,19 @@ test('контакты: имена и телефоны — только с «К�
   const open = dlg.dialogsView({ period: '7d' }, { clients: true }, later());
   assert.equal(row(open, 'wa:66800000004').name, 'Test Contact');
   assert.equal(row(open, 'wa:66800000004').phone, '+66800000004');
+  // С «Перепиской» (но без «Клиентов») ключ чата нужен, чтобы её открыть — он остаётся
+  assert.ok(row(dlg.dialogsView({ period: '7d' }, { clients: false, keys: true }, later()), 'wa:66800000004'));
+  // Без «Клиентов» и «Переписок» — ни имени, ни телефона, ни номера внутри ключа
   const hidden = dlg.dialogsView({ period: '7d' }, { clients: false }, later());
-  assert.equal(row(hidden, 'wa:66800000004').name, '');
-  assert.equal(row(hidden, 'wa:66800000004').phone, '');
+  assert.equal(hidden.rows.some((d) => d.key.includes('800000004')), false);
+  const masked = hidden.rows.find((d) => /^id:\d+$/.test(d.key) && dlg.dialogChat(d.key, { clients: false })?.messages.some((m) => /пишите/.test(m.text)));
+  assert.ok(masked);
+  assert.equal(masked.name, '');
+  assert.equal(masked.phone, '');
   assert.equal(hidden.contacts, false);
-  const text = dlg.dialogChat('wa:66800000004', { clients: false }).messages.map((m) => m.text).join(' ');
+  const one = dlg.dialogChat(masked.key, { clients: false });
+  assert.equal(one.key, masked.key);
+  const text = one.messages.map((m) => m.text).join(' ');
   assert.doesNotMatch(text, /234 5678/);
   assert.match(dlg.dialogChat('wa:66800000004', { clients: true }).messages[0].text, /234 5678/);
   assert.equal(dlg.dialogChat('wa:nope', { clients: true }), null);

@@ -130,10 +130,27 @@ test('выключили в «Доступах» — «Приостановле�
 
 test('себе статус не меняют; последнего админа не выключить; главного админа — тоже', () => {
   assert.throws(() => team.setTeamStatus({ kind: 'person', id: adminRow.id, status: 'paused' }, admin), (e) => e.status === 400 && e.message === 'self_status');
-  assert.throws(() => team.setTeamStatus({ kind: 'person', id: adminRow.id, status: 'fired' }, owner), (e) => e.message === 'last_admin');
+  assert.throws(() => team.setTeamStatus({ kind: 'person', id: adminRow.id, status: 'fired' }, owner), (e) => e.status === 403 && e.message === 'admin_above');
   assert.throws(() => team.setTeamStatus({ kind: 'person', id: 'main0', status: 'paused' }, owner), (e) => e.message === 'main_admin');
   assert.throws(() => team.setTeamStatus({ kind: 'person', id: anna.id, status: 'sleeping' }, owner), (e) => e.message === 'bad_status');
   assert.ok(person(team.teamView(admin), adminRow.id).me);
+});
+
+test('админ над владельцем: владелец не меняет статус админа, админ — меняет', () => {
+  const second = add('Test Admin Two', 'boss2@test.dev', 'admin');
+  assert.equal(person(team.teamView(owner), second.id).adminLock, true);
+  assert.equal(person(team.teamView(admin), second.id).adminLock, false);
+  for (const status of ['paused', 'fired']) {
+    assert.throws(() => team.setTeamStatus({ kind: 'person', id: second.id, status }, owner), (e) => e.status === 403 && e.message === 'admin_above');
+  }
+  team.setTeamStatus({ kind: 'person', id: second.id, status: 'paused' }, admin);
+  assert.equal(person(team.teamView(admin), second.id).status, 'paused');
+  // Вернуть приостановленного админа владелец тоже не может
+  assert.throws(() => team.setTeamStatus({ kind: 'person', id: second.id, status: 'active' }, owner), (e) => e.message === 'admin_above');
+  team.setTeamStatus({ kind: 'person', id: second.id, status: 'active' }, admin);
+  // Остальных владелец по-прежнему может
+  team.setTeamStatus({ kind: 'person', id: boris.id, status: 'paused' }, owner);
+  team.setTeamStatus({ kind: 'person', id: boris.id, status: 'active' }, owner);
 });
 
 test('бот: приостановлен — выключатель «Настроек» выключен, ИИ не зовётся; уволен — пометка; «Работает» — снова', () => {

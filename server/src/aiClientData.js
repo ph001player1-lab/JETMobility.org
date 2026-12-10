@@ -16,6 +16,7 @@ import * as db from './db.js';
 import { aiCan } from './access.js';
 import { checkoutTime } from './rentRules.js';
 import { bangkokDay } from './util.js';
+import { phoneKey, samePhone } from './phoneMatch.js';
 
 const DAY_MS = 86400000;
 // Брони и заявки клиента — за последние полгода (старше — вопрос к менеджеру)
@@ -30,11 +31,8 @@ const q = {
     FROM requests WHERE created_at >= ? ORDER BY id DESC LIMIT 500`)
 };
 
-/** Последние 9 цифр номера (так +66 81… и 081… совпадут); короткий номер — не номер */
-const tail = (value) => {
-  const d = String(value || '').replace(/\D/g, '');
-  return d.length >= 8 ? d.slice(-9) : '';
-};
+/** Номер чата WhatsApp всегда с кодом страны; в Telegram номер мог быть написан и местным (phoneMatch.js) */
+const chatPhone = (chat, other) => samePhone(chat.phone, other, { aIntl: chat.channel === 'whatsapp' });
 const nickOf = (value) => String(value || '').trim().replace(/^@/, '').toLowerCase();
 
 /**
@@ -44,8 +42,7 @@ const nickOf = (value) => String(value || '').trim().replace(/^@/, '').toLowerCa
 export function requestOfChat(r, chat) {
   if (!r || !chat) return false;
   if (r.client_chat_id && chat.id != null && r.channel === chat.channel && String(r.client_chat_id) === String(chat.id)) return true;
-  const phone = tail(chat.phone);
-  if (phone && tail(r.client_phone) === phone) return true;
+  if (phoneKey(chat.phone) && chatPhone(chat, r.client_phone)) return true;
   // Ник — только если у заявки нет своего чата Telegram: ник можно сменить, и его займёт другой человек
   if (r.channel === 'telegram' && r.client_chat_id) return false;
   const nick = nickOf(chat.username);
@@ -82,13 +79,12 @@ export async function clientBookings(chat, now = Date.now()) {
     }
   }
   // Брони и аренды портала без заявки (клиент пришёл в офис), с тем же номером телефона
-  const phone = tail(chat.phone);
-  if (phone && out.length < MAX_BOOKINGS) {
+  if (phoneKey(chat.phone) && out.length < MAX_BOOKINGS) {
     const { getPortalSnapshot } = await import('./fleet.js');
     const snap = await getPortalSnapshot().catch(() => null);
     for (const c of snap?.cars || []) {
       for (const p of c.plan || []) {
-        if (!['rent', 'reserve'].includes(p.kind) || tail(p.client?.phone) !== phone) continue;
+        if (!['rent', 'reserve'].includes(p.kind) || !chatPhone(chat, p.client?.phone)) continue;
         if (p.to && p.to < today) continue;
         const model = c.model || null;
         // Та же бронь уже есть по заявке — второй раз не показываем

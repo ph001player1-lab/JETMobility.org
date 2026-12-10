@@ -449,7 +449,7 @@ export const AI_BOTS = [
   { id: 'client', keyName: 'ANTHROPIC_API_KEY_CLIENT_BOT', purposes: ['client_bot'],
     store: { on: 'bots.client.ai', model: 'bots.client.model', budget: 'bots.client.ai_budget_usd', depth: 'ai.bot.client.depth' }, onDefault: true, budgetDefault: 20 },
   { id: 'docs', keyName: 'ANTHROPIC_API_KEY_RECOGNITION',
-    purposes: ['contract_photos', 'operation', 'op_client', 'expense', 'vehicle_body', 'chat_translate', 'kb_translate', 'pay_categories', 'daily_report', 'ai_check'],
+    purposes: ['contract_photos', 'operation', 'op_client', 'expense', 'vehicle_body', 'chat_translate', 'kb_translate', 'pay_categories', 'daily_report'],
     store: { on: 'ai.bot.docs.on', model: 'ai.bot.docs.model', budget: 'ai.bot.docs.budget_usd', depth: 'ai.bot.docs.depth' }, onDefault: true, budgetDefault: 0 },
   // ④ Счетовод: деньги в рабочей группе (все сообщения и фото чеков и переводов) и отчёт бухгалтера
   { id: 'ledger', keyName: 'ANTHROPIC_API_KEY_LEDGER', purposes: ['group_finance', 'finance_photo', 'finance_report'],
@@ -476,10 +476,18 @@ export const ASSISTANT_STEPS = [8, 15, 25];
 // Ботам ① и ②: «глубина» поверх той, что задумана для каждой задачи ('' — как задумано; «Персонал»)
 export const BOT_DEPTHS = ['', 'low', 'medium', 'high'];
 
-/** Бот задачи: 'client_bot' → 'client', 'assistant' → 'assistant', остальное — распознавание и обработка */
+/** Служебные задачи («Проверить ИИ» в «Настройках»): расход идёт в общий итог, но ни на одного бота */
+export const AI_SYSTEM_PURPOSES = ['ai_check'];
+
+/**
+ * Бот задачи: 'client_bot' → 'client', 'assistant' → 'assistant', служебная задача → null,
+ * остальное — распознавание и обработка
+ */
 export const aiBotOf = (purposeOrBot) => (AI_BOT_IDS.includes(purposeOrBot) ? purposeOrBot
-  : AI_BOTS.find((b) => b.purposes.includes(purposeOrBot))?.id || 'docs');
-const botDef = (id) => AI_BOTS.find((b) => b.id === aiBotOf(id));
+  : AI_SYSTEM_PURPOSES.includes(purposeOrBot) ? null
+    : AI_BOTS.find((b) => b.purposes.includes(purposeOrBot))?.id || 'docs');
+// Служебная задача ключ и модель берёт как распознавание (сама «Проверить ИИ» называет, какого бота проверяет)
+const botDef = (id) => AI_BOTS.find((b) => b.id === (aiBotOf(id) || 'docs'));
 
 /** Настройки бота: { id, on, model ('' — общая), budgetUsd (0 — без своего), keyName, ownKey, keySet, effort?, steps? } */
 export function aiBotSettings(id) {
@@ -627,7 +635,8 @@ export function recordAiUsage({ model, inputTokens = 0, outputTokens = 0, purpos
   const [pin, pout] = AI_PRICES[model] || AI_PRICES['claude-opus-5-5'];
   const usd = (inputTokens * pin + outputTokens * pout) / 1e6;
   q.aiInsert.run(new Date().toISOString(), model, inputTokens, outputTokens, usd, purpose, by);
-  if (purpose) checkBotBudget(aiBotOf(purpose));
+  const bot = purpose ? aiBotOf(purpose) : null;
+  if (bot) checkBotBudget(bot);
   const { limitUsd } = aiSettings();
   if (limitUsd > 0) {
     const m = aiMonth();

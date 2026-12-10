@@ -21,7 +21,7 @@ import { collectPeriod } from './dailyReports.js';
 import { profitByDay } from './finance.js';
 import { checksBetween } from './finChecks.js';
 import { teamMetrics } from './teamMetrics.js';
-import { logisticsReport } from './logistics.js';
+import { logisticsReport, dispatcherOn } from './logistics.js';
 import { outsideAgents } from './agent.js';
 import { bangkokDay, BANGKOK_MS } from './util.js';
 
@@ -61,7 +61,7 @@ export const METRICS = {
   // 👥 Кадровик
   tasksDone: { unit: 'n', agg: 'sum', dir: 'up', get: async (d) => sum((await d.metrics()).people, (p) => p.tasksDone) },
   workDays: { unit: 'n', agg: 'sum', dir: 'up', get: async (d) => (await d.metrics()).totals.workDays },
-  overtime: { unit: 'h', agg: 'sum', dir: 'down', get: async (d) => { const t = (await d.logistics()).totals; return t.overtime === null ? null : round1(t.overtime); } },
+  overtime: { unit: 'h', agg: 'sum', dir: 'down', get: async (d) => { const t = (await d.logistics())?.totals; return t?.overtime == null ? null : round1(t.overtime); } },
   aiUsd: { unit: 'usd', agg: 'sum', dir: 'down', get: async (d) => round1((await d.metrics()).totals.aiUsd) },
   // 🔧 Механик
   jobsDone: { unit: 'n', agg: 'sum', dir: 'up', get: async (d) => (await d.rep()).service.jobsDone },
@@ -70,10 +70,10 @@ export const METRICS = {
   docsExpiredNow: { unit: 'n', agg: 'now', dir: 'down', get: async (d) => (await d.rep()).service.docs.filter((x) => x.level === 'expired').length },
   careDueNow: { unit: 'n', agg: 'now', dir: 'down', get: async (d) => (await d.rep()).service.care.due },
   // 🚚 Логист
-  trips: { unit: 'n', agg: 'sum', dir: 'up', get: async (d) => (await d.logistics()).totals.trips },
-  offHours: { unit: 'n', agg: 'sum', dir: 'down', get: async (d) => (await d.logistics()).totals.offHours },
-  marks: { unit: 'n', agg: 'sum', dir: 'down', get: async (d) => (await d.logistics()).totals.marks },
-  noPhoto: { unit: 'n', agg: 'sum', dir: 'down', get: async (d) => (await d.logistics()).totals.noPhoto }
+  trips: { unit: 'n', agg: 'sum', dir: 'up', get: async (d) => (await d.logistics())?.totals.trips ?? null },
+  offHours: { unit: 'n', agg: 'sum', dir: 'down', get: async (d) => (await d.logistics())?.totals.offHours ?? null },
+  marks: { unit: 'n', agg: 'sum', dir: 'down', get: async (d) => (await d.logistics())?.totals.marks ?? null },
+  noPhoto: { unit: 'n', agg: 'sum', dir: 'down', get: async (d) => (await d.logistics())?.totals.noPhoto ?? null }
 };
 
 /** Показатели отдела (в этом порядке — в списке «＋ Цель») */
@@ -138,7 +138,8 @@ function monthData(month, now) {
     rep: once('rep', () => collectPeriod({ from: win.from, to: win.to }, now)),
     profit: once('profit', () => profitByDay({ from: win.fromDay, to: win.toDay }, now)),
     metrics: once('metrics', () => teamMetrics({ from: win.fromDay, to: win.toDay }, now)),
-    logistics: once('logistics', () => logisticsReport({ from: win.fromDay, to: win.toDay }, now)),
+    // Диспетчер ⑥ приостановлен — факта по курьерам нет
+    logistics: once('logistics', () => (dispatcherOn() ? logisticsReport({ from: win.fromDay, to: win.toDay }, now) : null)),
     agents: once('agents', () => outsideAgents({ from: win.from, to: win.to }, now)),
     // Сверено с бухгалтером: доля прошедших дней месяца (по вчера) с отметкой «сверено»
     checked: once('checked', () => {

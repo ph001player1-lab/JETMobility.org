@@ -196,6 +196,7 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
   const docsPurposes = [];
   for (const p of q.aiByPurpose.all(...a)) {
     const bot = aiBotOf(p.purpose || '');
+    if (!bot) continue; // «Проверить ИИ» — не работа бота
     const x = ai[bot] || ai.docs;
     x.runs += p.n;
     x.usd += p.usd || 0;

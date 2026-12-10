@@ -111,7 +111,9 @@ export async function journalEvents(fromMs, toMs) {
   for (const r of q.botReplies.all(...a)) push('ai:client', { id: `br${r.id}`, at: r.at, type: 'bot_reply', channel: channelOf(r.chat_key), n: r.n });
   for (const r of q.botErrors.all(...a)) push('ai:client', { id: `be${r.id}`, at: r.at, type: 'ai_error', n: r.n });
   for (const r of q.aiTasks.all(...a)) {
-    const ai = AI_OF_BOT[aiBotOf(r.purpose || '')] || 'docs';
+    const bot = aiBotOf(r.purpose || '');
+    if (!bot) continue; // «Проверить ИИ» — не работа бота
+    const ai = AI_OF_BOT[bot] || 'docs';
     const forWho = person(r.by_email, null);
     push(`ai:${ai}`, { id: `ai${r.id}`, at: r.at, type: 'ai_task', purpose: r.purpose || 'other', n: r.n, usd: Math.round((r.usd || 0) * 1000) / 1000, ...(forWho ? { for: forWho } : {}) });
   }
@@ -135,7 +137,9 @@ export async function robotEvents(fromMs, toMs, limit = 300) {
   for (const r of q.guard.all(...a)) add('guard', { id: `gl${r.id}`, at: r.at, act: r.action === 'held' ? 'held' : r.action === 'release' ? 'released' : 'blocked' });
   for (const r of q.kmAuto.all(...a)) add('inspector', { id: `fl${r.id}`, at: r.at, act: 'km', plate: r.plate || null });
   for (const r of q.aiTasks.all(...a)) {
-    const robot = AI_OF_BOT[aiBotOf(r.purpose || '')] || 'docs';
+    const bot = aiBotOf(r.purpose || '');
+    if (!bot) continue;
+    const robot = AI_OF_BOT[bot] || 'docs';
     // Ответы ИИ-агентов — по сообщениям «Совета» (там видно и «Спросить всех»)
     if (robot.startsWith('head_')) continue;
     const s = idx.byWho(r.by_email, null);

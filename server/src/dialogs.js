@@ -32,7 +32,7 @@ const q = {
   mark: db.raw.prepare('INSERT OR IGNORE INTO bot_funnel (chat_key, day, stage, at) VALUES (?, ?, ?, ?)'),
   stages: db.raw.prepare('SELECT chat_key, stage FROM bot_funnel WHERE day >= ? AND day <= ?'),
   chatStages: db.raw.prepare('SELECT day, stage, at FROM bot_funnel WHERE chat_key = ? ORDER BY at'),
-  dialogs: db.raw.prepare(`SELECT m.chat_key, c.channel, c.address, c.name, c.phone, c.created_at, MIN(m.at) first_at, MAX(m.at) last_at, COUNT(*) n
+  dialogs: db.raw.prepare(`SELECT m.chat_key, c.rowid rid, c.channel, c.address, c.name, c.phone, c.created_at, MIN(m.at) first_at, MAX(m.at) last_at, COUNT(*) n
     FROM bot_messages m JOIN bot_chats c ON c.chat_key = m.chat_key
     WHERE m.who = 'client' AND m.deleted_at IS NULL AND m.at >= ? AND m.at < ? GROUP BY m.chat_key ORDER BY last_at DESC`),
   requests: db.raw.prepare(`SELECT id, created_at, channel, kind, client_chat_id, client_phone FROM requests
@@ -44,7 +44,8 @@ const q = {
     ON CONFLICT(chat_key) DO UPDATE SET outcome = excluded.outcome, cause = excluded.cause, reason = excluded.reason,
       bot_error = excluded.bot_error, upto = excluded.upto, at = excluded.at, source = excluded.source
     WHERE excluded.upto >= dialog_verdicts.upto`),
-  chat: db.raw.prepare('SELECT * FROM bot_chats WHERE chat_key = ?')
+  chat: db.raw.prepare('SELECT rowid rid, * FROM bot_chats WHERE chat_key = ?'),
+  chatByRid: db.raw.prepare('SELECT rowid rid, * FROM bot_chats WHERE rowid = ?')
 };
 
 /** Клиент дошёл до шага воронки (бот зовёт сам); ошибка записи разговору не мешает */
@@ -129,6 +130,8 @@ function statusOf(row, now) {
   return 'left';
 }
 
+const keyFor = (chatKey, rid, viewer) => (viewer?.keys || viewer?.clients ? chatKey : `id:${rid}`);
+
 function rowsFor(win, viewer, now) {
   const contacts = Boolean(viewer?.clients);
   const reqs = requestsByChat(win);
@@ -142,7 +145,7 @@ function rowsFor(win, viewer, now) {
     const requests = reqs.get(d.chat_key) || [];
     const g = guardState(d.chat_key, now);
     const row = {
-      key: d.chat_key,
+      key: keyFor(d.chat_key, d.rid, viewer),
       channel: d.channel,
       name: contacts ? d.name || '' : '',
       phone: contacts ? d.phone || (/^wa:\d+$/.test(d.chat_key) ? `+${d.chat_key.slice(3)}` : '') : '',
@@ -193,7 +196,8 @@ export function dialogsView(params = {}, viewer = null, now = Date.now()) {
 
 /** Один диалог: переписка (последние 80), шаги, заявки, вердикт, охранник */
 export function dialogChat(key, viewer = null, now = Date.now()) {
-  const c = q.chat.get(String(key || ''));
+  const k = String(key || '');
+  const c = /^id:\d+$/.test(k) ? q.chatByRid.get(Number(k.slice(3))) : q.chat.get(k);
   if (!c) return null;
   const contacts = Boolean(viewer?.clients);
   const messages = messagesOf(c.chat_key, 80).map((m) => ({
@@ -202,7 +206,7 @@ export function dialogChat(key, viewer = null, now = Date.now()) {
   }));
   const g = guardState(c.chat_key, now);
   return {
-    key: c.chat_key,
+    key: keyFor(c.chat_key, c.rid, viewer),
     channel: c.channel,
     name: contacts ? c.name || '' : '',
     phone: contacts ? c.phone || '' : '',
@@ -220,7 +224,8 @@ export function dialogChat(key, viewer = null, now = Date.now()) {
  */
 export async function analyzeNow(params = {}, staff = null, now = Date.now()) {
   const win = periodOf(params, now);
-  const rows = rowsFor(win, { clients: false }, now)
+  // Внутри сервера — настоящие ключи чатов (ИИ контакты всё равно не получает)
+  const rows = rowsFor(win, { clients: false, keys: true }, now)
     .filter((r) => r.status !== 'request' && (!r.verdict || r.verdict.stale));
   if (!rows.length) return { analyzed: 0, left: 0, usd: 0 };
   // Свежие первыми; ИИ получает их в том же виде, что и вечерний разбор
@@ -240,7 +245,8 @@ export { CAUSES };
 /* ------------------------------------------------------------- Маршруты */
 
 const need = (staff) => { if (!can(staff, 'dialogs.view')) throw new HttpError(403, 'forbidden'); };
-const viewerOf = (staff) => ({ clients: can(staff, 'clients.view') });
+// Ключ чата («wa:66…») содержит номер: тем, кому закрыты и «Клиенты», и «Переписки», — только номер строки
+const viewerOf = (staff) => ({ clients: can(staff, 'clients.view'), keys: can(staff, 'clients.view') || can(staff, 'bots.view') });
 const paramsOf = (src) => ({ period: String(src.period || 'today'), from: String(src.from || ''), to: String(src.to || '') });
 
 function badPeriod(err) {

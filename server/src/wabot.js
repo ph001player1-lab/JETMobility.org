@@ -35,7 +35,7 @@ import { formatStaffRequest, formatShortDate, escapeHtml } from './format.js';
 import { t, normalizeLanguage } from './i18n.js';
 import { g } from './groupTexts.js';
 import { logClientIn, logOut, heldBy, waKey, noteTranscript, attachImageLater } from './botChats.js';
-import { guardIntake, guardStops } from './botGuard.js';
+import { guardIntake, guardStops, guardTranscript } from './botGuard.js';
 import { sttConfigured, transcribe } from './stt.js';
 import { staffPhones } from './staffUsers.js';
 import { observerGroup, observerFinanceGroup } from './journal/observer.js';
@@ -562,6 +562,8 @@ async function withTranscript(c, body) {
 
 async function handleClient(c, rawBody) {
   const body = await withTranscript(c, rawBody);
+  // Голосовое: охранник проверяет и слова расшифровки (взлом бота, чужие данные)
+  if (body !== rawBody && await guardTranscript(c.key, { text: body.text, reply: (msg) => wabotSend(c.jid, msg) })) return undefined;
   const ui = wabotUi(c.key, async (text) => {
     const last = lastReply.get(c.key);
     // Тот же вопрос дважды подряд не повторяем (кроме «передал менеджеру» — его клиент ждёт на каждое сообщение)

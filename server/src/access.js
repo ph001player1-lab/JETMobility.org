@@ -78,12 +78,11 @@ const DEFAULT_ROLES = [
   ['manager', 'Менеджер', preset(V, V, V, V, E, V, N, V, N, E, N, N, N, N, V)],
   ['service', 'Работник сервиса', preset(N, V, V, N, V, N, N, N, N, N, N, N)],
   ['courier', 'Курьер', preset(N, V, V, N, V, V, N, N, N, N, N, N)],
-  // «Просмотр» — роль по умолчанию (и для прежней роли Viewer из таблицы)
-  ['viewer', 'Просмотр', preset(V, V, V, V, V, N, N, V, N, V, N, N, N, N, V)],
   AGENT_ROLE,
   INVESTOR_ROLE
 ];
-export const DEFAULT_ROLE = 'viewer';
+/** Роли нет (не выбрана или удалена): прав нет никаких — роль «Просмотр» убрана по решению владельца */
+export const DEFAULT_ROLE = 'none';
 
 const now = () => new Date().toISOString();
 
@@ -132,8 +131,15 @@ for (const section of ['crm', 'marketing']) {
   db.setSetting(`access_${section}_section`, '1');
 }
 
+// Роль «Просмотр» убрана (решение владельца): удаляем, если на ней никого. Если кто-то на ней есть —
+// роль остаётся обычной ролью в «Доступах», админ переведёт людей и удалит её сам
+if (db.getSetting('access_viewer_removed') !== '1') {
+  if (q.role.get('viewer') && !q.roleUse.get('viewer').n) q.deleteRole.run('viewer');
+  db.setSetting('access_viewer_removed', '1');
+}
+
 // Раздел «Прайс» появился позже: один раз открываем его в уже созданных ролях —
-// владельцу «меняет», менеджеру, финансисту и «Просмотру» — «смотрит»
+// владельцу «меняет», менеджеру и финансисту — «смотрит» (и «Просмотру», пока эта роль была)
 if (db.getSetting('access_price_section') !== '1') {
   for (const [roleId, level] of [['owner', 'edit'], ['manager', 'view'], ['finance', 'view'], ['viewer', 'view']]) {
     const role = q.role.get(roleId);
@@ -546,14 +552,14 @@ export function staffByEmail(email) {
 // Роль из таблицы при переезде: код, русское название или прежнее Editor
 const ROLE_ALIASES = {
   editor: 'manager', admin: 'admin', 'админ': 'admin', 'инвестор': 'investor', 'менеджер': 'manager', 'владелец': 'owner', 'агент': 'agent', 'партнёр': 'agent', 'партнер': 'agent', 'финансист': 'finance', 'курьер': 'courier',
-  'сервис': 'service', 'работник сервиса': 'service', 'просмотр': 'viewer'
+  'сервис': 'service', 'работник сервиса': 'service'
 };
 
 function roleFromText(value) {
   const text = String(value || '').trim().toLowerCase();
   const id = ROLE_ALIASES[text] || text;
   if (id === ADMIN_ROLE || getRole(id)) return id;
-  return q.roles.all().find((r) => !isAiRole(r.id) && r.name.toLowerCase() === text)?.id || DEFAULT_ROLE;
+  return q.roles.all().find((r) => !isAiRole(r.id) && r.name.toLowerCase() === text)?.id || null;
 }
 
 /** Все сотрудники из базы, и выключенные тоже (вкладка «Персонал») */
@@ -583,7 +589,8 @@ export const activeStaff = () => q.staff.all().filter((r) => r.active).map(publi
 
 /**
  * Один раз при переезде: сотрудники из таблицы (кроме админов) — в базу.
- * Роль — по колонке «Роль» (Editor → «Менеджер», «Курьер», «Сервис»…, иначе «Просмотр»).
+ * Роль — по колонке «Роль» (Editor → «Менеджер», «Курьер», «Сервис»…); непонятная — без роли и без прав,
+ * роль назначает админ в «Доступах».
  * Почта необязательна: без неё сотрудник в списке, но «не подключён».
  */
 export function importLegacyStaff(rows) {
@@ -597,7 +604,7 @@ export function importLegacyStaff(rows) {
     if (!name) continue;
     // Один человек — одна строка: по почте, иначе по номеру WhatsApp, иначе по имени
     if (known.some((k) => (email && k.email === email) || (!email && whatsapp && k.whatsapp === whatsapp) || (!email && !whatsapp && k.name === name))) continue;
-    q.addStaff.run(name, email, digitsOnly(row.telegramId) || null, whatsapp, roleFromText(row.role), 1, now(), now());
+    q.addStaff.run(name, email, digitsOnly(row.telegramId) || null, whatsapp, roleFromText(row.role) || DEFAULT_ROLE, 1, now(), now());
     known.push({ email, whatsapp, name });
     n++;
   }
@@ -774,7 +781,7 @@ export function importStaffList(text, by, { isAdminEmail }) {
     const email = emailRaw.toLowerCase() || null;
     const whatsapp = digitsOnly(phone) || null;
     const role = roleText ? roleFromText(roleText) : null;
-    if (roleText && role === DEFAULT_ROLE && !/^(просмотр|viewer)$/i.test(roleText)) {
+    if (roleText && !role) {
       result.errors.push({ line: i + 1, error: 'unknown_role', text: roleText });
       return;
     }

@@ -244,6 +244,22 @@ export async function guardIntake(key, { text = '', lang = null, reply = null, n
   return true;
 }
 
+/**
+ * Голосовое (WhatsApp): текст расшифровки проверяем так же, как обычное сообщение — частоту охранник
+ * уже посчитал при приёме, а слова голосового известны только после расшифровки. true — бот замолчал
+ */
+export async function guardTranscript(key, { text = '', lang = null, reply = null } = {}) {
+  const settings = guardSettings();
+  if (!settings.on || !String(text || '').trim()) return false;
+  const row = guardState(key);
+  if (row?.state === 'trusted') return false;
+  if (row) return true;
+  const hit = textHit(text, settings);
+  if (!hit) return false;
+  await trip(key, hit, { text, lang, reply });
+  return true;
+}
+
 /** ИИ бота заметил попытку (suspicion): injection / data_fishing / bot_like. true — бот замолчал */
 export async function guardFromAi(key, suspicion, { text = '', lang = null, reply = null } = {}) {
   if (!['injection', 'data_fishing', 'bot_like'].includes(suspicion)) return false;

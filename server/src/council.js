@@ -27,8 +27,8 @@ import { toolsFor } from './assistant.js';
 import { collectPeriod } from './dailyReports.js';
 import { periodOf, dialogsView } from './dialogs.js';
 import { teamMetrics } from './teamMetrics.js';
-import { logisticsReport } from './logistics.js';
-import { inspectorItems } from './inspector.js';
+import { logisticsReport, dispatcherOn } from './logistics.js';
+import { inspectorItems, inspectorOn } from './inspector.js';
 import { profitByDay } from './finance.js';
 import { checksBetween } from './finChecks.js';
 import { moneyNow } from './game.js';
@@ -97,8 +97,9 @@ function dataFor(win, viewer, now) {
     reports: () => once('reports', () => collectPeriod({ from: win.from, to: win.to, today: win.period === 'today' }, now)),
     dialogs: () => once('dialogs', () => dialogsView({ period: win.period }, null, now)),
     metrics: () => once('metrics', () => teamMetrics({ from: win.fromDay, to: win.toDay }, now)),
-    logistics: () => once('logistics', () => logisticsReport({ from: win.fromDay, to: win.toDay }, now)),
-    inspector: () => once('inspector', () => inspectorItems(now)),
+    // Приостановленные Диспетчер ⑥ и Инспектор ⑤ ничего не дают «Совету»
+    logistics: () => once('logistics', () => (dispatcherOn() ? logisticsReport({ from: win.fromDay, to: win.toDay }, now) : null)),
+    inspector: () => once('inspector', () => (inspectorOn() ? inspectorItems(now) : { items: [] })),
     profit: () => once('profit', () => profitByDay({ from: win.fromDay, to: win.toDay }, now)),
     money: () => once('money', () => moneyNow(now)),
     deals: () => once('deals', async () => {
@@ -222,6 +223,7 @@ const BOARDS = {
 
   async log(data, win) {
     const r = await data.logistics();
+    if (!r) return { nums: [], problems: [problem('dispatcherOff')] };
     const t = r.totals;
     const nums = [n('couriers', t.couriers), n('trips', t.trips), n('offHours', t.offHours), n('overtime', t.overtime, 'h'), n('marks', t.marks)];
     if (win.period === 'today') {
@@ -389,6 +391,7 @@ async function detailsOf(agent, data, win, now, staff) {
     }
     case 'log': {
       const r = await data.logistics();
+      if (!r) return { ...base, dispatcher: 'off' };
       return { ...base, rules: r.rules, totals: r.totals, idle: r.idle,
         couriers: r.couriers.map((c) => ({ name: c.name, days: c.days, trips: c.trips, offHours: c.offHours, hours: c.hours, overtime: c.overtime, marks: c.marks, noPhoto: c.noPhoto, notes: c.notes })),
         notes: r.notes.slice(0, 20).map((x) => ({ at: x.at, who: x.name || null, kind: x.kind, text: x.ru || x.text || '' })) };

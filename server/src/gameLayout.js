@@ -18,7 +18,7 @@ import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
 
 export const LAYOUT_BLOCKS = ['top', 'inbox', 'panel', 'side', 'dash'];
-const ROLES = ['admin', 'owner', 'manager', 'finance', 'service', 'delivery', 'agent', 'investor', 'marketing', 'viewer'];
+const ROLES = ['admin', 'owner', 'manager', 'finance', 'service', 'delivery', 'agent', 'investor', 'marketing'];
 
 const q = {
   get: db.raw.prepare('SELECT layout FROM game_layouts WHERE owner = ? AND role = ?'),

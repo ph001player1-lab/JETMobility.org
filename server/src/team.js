@@ -171,7 +171,9 @@ function peopleView(me) {
     id: s.id, kind: 'person', name: s.name, roleId: s.roleId,
     roleName: s.roleId === ADMIN_ROLE ? null : getRole(s.roleId)?.name || s.roleId,
     dept: deptOfRole(s.roleId), outside: OUTSIDE_ROLES.includes(s.roleId), status: s.workStatus, connected: s.connected, telegram: Boolean(s.telegramId),
-    avatar: s.avatar, me: Boolean(self && s.email === self)
+    avatar: s.avatar, me: Boolean(self && s.email === self),
+    // Админ над владельцем: статус админа меняет только админ
+    adminLock: s.roleId === ADMIN_ROLE && roleOf(me) !== ADMIN_ROLE
   }));
   // Главные админы (из настроек сервера) в «Доступах» не записаны: имени нет — показываем почту
   const main = (config.staff.extraEmails || []).map((email, i) => ({ id: `main${i}`, kind: 'person', name: email, roleId: ADMIN_ROLE, roleName: null, dept: 'top', status: 'active', connected: true,
@@ -197,6 +199,9 @@ export function setTeamStatus({ kind, id, status }, staff) {
   const by = staff?.email || staff?.name || 'admin';
   if (kind === 'person') {
     if (String(id).startsWith('main')) throw new HttpError(400, 'main_admin');
+    // Админ над владельцем: приостановить, уволить или вернуть админа может только админ
+    const target = allStaff().find((p) => String(p.id) === String(id));
+    if (target?.roleId === ADMIN_ROLE && roleOf(staff) !== ADMIN_ROLE) throw new HttpError(403, 'admin_above');
     try {
       return setStaffWorkStatus(id, status, by, { selfEmail: staff?.email || '' });
     } catch (err) {

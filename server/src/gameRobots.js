@@ -18,7 +18,7 @@
 import { AI_STAFF, aiRoster } from './team.js';
 import { robotEvents } from './teamJournal.js';
 import { guardPending } from './botGuard.js';
-import { inspectorItems } from './inspector.js';
+import { inspectorItems, inspectorOn } from './inspector.js';
 import { observerStatus } from './journal/observer.js';
 import { aiBotToday, aiBotMonth } from './itSettings.js';
 import { ADMIN_ROLE } from './access.js';
@@ -46,6 +46,7 @@ let kmCache = null;
 function kmWarnPlates(now) {
   if (kmCache && now - kmCache.at < KM_CACHE_MS && now >= kmCache.at) return kmCache.plates;
   let plates = [];
+  if (!inspectorOn()) return plates; // Инспектор приостановлен — «⚠️» над машинами нет
   try {
     plates = [...new Set(inspectorItems(now).items.filter((x) => x.kind === 'kmwarn').map((x) => x.vehicle?.plate).filter(Boolean))];
   } catch (err) { console.error('Game robots: inspector list failed:', err.message); }

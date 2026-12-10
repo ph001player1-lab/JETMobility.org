@@ -52,7 +52,9 @@ const resetBots = () => { for (const id of ['client', 'docs', 'assistant', 'ledg
 test('у каждой задачи ИИ — свой бот: клиенты, распознавание, Помощник, Счетовод', () => {
   assert.equal(s.aiBotOf('client_bot'), 'client');
   assert.equal(s.aiBotOf('assistant'), 'assistant');
-  for (const p of ['contract_photos', 'operation', 'expense', 'chat_translate', 'daily_report', 'ai_check']) assert.equal(s.aiBotOf(p), 'docs', p);
+  for (const p of ['contract_photos', 'operation', 'expense', 'chat_translate', 'daily_report']) assert.equal(s.aiBotOf(p), 'docs', p);
+  // «Проверить ИИ» — служебная: ни на одного бота
+  assert.equal(s.aiBotOf('ai_check'), null);
   // Деньги в рабочей группе, фото чеков и отчёт бухгалтера — у Счетовода ④
   for (const p of ['group_finance', 'finance_photo', 'finance_report']) assert.equal(s.aiBotOf(p), 'ledger', p);
   // Заметки о повреждениях при возврате — у Инспектора ⑤
@@ -99,6 +101,12 @@ test('выключатель и свой бюджет бота останавл�
   // Без своего бюджета (0) — только общий лимит
   s.saveAiBot('docs', { budgetUsd: 0 });
   assert.equal(s.aiAllowed('expense').ok, true);
+  // «Проверить ИИ»: расход в общем итоге, но не на Сканере ②
+  const before = { all: s.aiMonth().usd, docs: s.aiBotMonth('docs').usd };
+  s.recordAiUsage({ model: 'claude-opus-5-5', inputTokens: 100_000, purpose: 'ai_check' });
+  assert.ok(s.aiMonth().usd > before.all);
+  assert.equal(s.aiBotMonth('docs').usd, before.docs);
+  assert.ok(!s.aiBotMonth('docs').byPurpose.some((x) => x.purpose === 'ai_check'));
 });
 
 test('настройки бота: проверка значений', () => {

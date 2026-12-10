@@ -23,7 +23,7 @@ const alex = add('Алексей', 'alex@jet.test', 'owner');
 const jackie = add('Джеки', 'jackie@jet.test', 'manager');
 const pani = add('Панидак', 'pani@jet.test', 'manager');
 const nic = add('Николай', 'nic@jet.test', 'manager');
-add('Инвестор Иван', 'inv@jet.test', 'viewer');
+add('Инвестор Иван', 'inv@jet.test', 'investor');
 const asStaff = (s, role) => ({ email: s.email, name: s.name, role, staffId: s.id });
 
 test('проверка внешности: только известные значения и цвета #rrggbb', () => {
