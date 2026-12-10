@@ -298,8 +298,15 @@ export function autoWriteMileage(now = Date.now()) {
   const vehicles = listVehicles().filter((v) => !isSold(v.plate));
   const hist = kmHistory();
   const best = new Map();
+  // Человек поменял пробег в карточке позже отчёта — его число главнее (например, исправил ошибку вниз)
+  const manualAt = new Map();
+  for (const [key, list] of hist) {
+    const last = list.filter((h) => h.by !== INSPECTOR_BY).map((h) => h.at).sort().pop();
+    if (last) manualAt.set(key, last);
+  }
   for (const r of kmReadings(vehicles, [], nowIso(now - MILEAGE_DAYS * DAY))) {
     if (!(r.km > (r.v.mileage ?? 0))) continue;
+    if (r.at <= (manualAt.get(keyOf(r.v.plate)) || '')) continue;
     if (kmJump(r.v.type, cardBefore(hist.get(keyOf(r.v.plate)), r.at, r.v.mileage), r.km, r.at)) continue;
     if (!best.has(r.v.id) || best.get(r.v.id).km < r.km) best.set(r.v.id, r);
   }

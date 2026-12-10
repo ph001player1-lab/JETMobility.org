@@ -129,3 +129,36 @@ test('календарь: самая ранняя и самая поздняя �
   assert.equal(win.calFirst, snap.calFirst);
   assert.equal(win.calLast, snap.calLast);
 });
+
+test('клиент приехал раньше брони: его бронь внутри аренды выполнена; чужая бронь — пересечение', () => {
+  const v = { id: 7, plate: '7007' };
+  const snap = () => portalSnapshot([{ id: 7, plate: '7007', model: 'Royal Enfield Meteor 350', status: 'Free' }], at()).cars[0];
+  addStatusEvent(v, { kind: 'reserve', from: plus(20), to: plus(40), clientName: 'Pavel', clientPhone: '+66 81 000 1111' }, staff, at());
+  addStatusEvent(v, { kind: 'rent', to: plus(40), clientName: 'Pavel K', clientPhone: '081-000-1111' }, staff, at());
+  let c = snap();
+  assert.equal(c.status, 'rent');
+  assert.equal(c.nextBooking, null, 'своя бронь закрыта выдачей');
+  assert.deepEqual(c.conflicts, []);
+  assert.equal(c.plan.filter((p) => p.kind === 'reserve').length, 0);
+  // Чужая бронь на те же дни — осталась, это настоящее пересечение
+  addStatusEvent(v, { kind: 'reserve', from: plus(25), to: plus(30), clientName: 'Other', clientPhone: '+66 82 000 2222' }, staff, at());
+  c = snap();
+  assert.equal(c.plan.filter((p) => p.kind === 'reserve').length, 1);
+  assert.ok(c.conflicts.length > 0);
+});
+
+test('одинаковая бронь дважды (те же даты, тот же клиент или без клиента) — одна', () => {
+  const v = { id: 8, plate: '8008' };
+  const snap = () => portalSnapshot([{ id: 8, plate: '8008', model: 'Triumph Tracer 9', status: 'Free' }], at()).cars[0];
+  addStatusEvent(v, { kind: 'reserve', from: plus(14), to: plus(19), clientName: 'Mira', clientPhone: '+7 900 000 33 44' }, staff, at());
+  addStatusEvent(v, { kind: 'reserve', from: plus(14), to: plus(19), clientName: 'Mira', clientPhone: '89000003344' }, staff, at());
+  addStatusEvent(v, { kind: 'reserve', from: plus(14), to: plus(19) }, staff, at());
+  let c = snap();
+  assert.equal(c.plan.filter((p) => p.kind === 'reserve').length, 1);
+  assert.deepEqual(c.conflicts, []);
+  // Те же даты, другой клиент — две брони и пересечение
+  addStatusEvent(v, { kind: 'reserve', from: plus(14), to: plus(19), clientName: 'Leo', clientPhone: '+66 83 000 4444' }, staff, at());
+  c = snap();
+  assert.equal(c.plan.filter((p) => p.kind === 'reserve').length, 2);
+  assert.ok(c.conflicts.length > 0);
+});

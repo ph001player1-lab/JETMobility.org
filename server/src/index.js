@@ -17,6 +17,7 @@
 // Первым: журнал сервера пишется и в файл (для диагностики)
 import './logCapture.js';
 import http from 'node:http';
+import net from 'node:net';
 import crypto from 'node:crypto';
 import { config } from './config.js';
 import { HttpError, sendJson, readBody } from './http.js';
@@ -55,6 +56,9 @@ import { startOneOffFixes } from './oneOffFixes.js';
 import { count, stopwatch, startMetrics } from './metrics.js';
 
 const STARTED_AT = new Date();
+// Подключение к Telegram и другим сервисам: Node по умолчанию ждёт каждый адрес (IPv6/IPv4) всего 250 мс,
+// при медленной сети все попытки обрываются («fetch failed»). Даём адресу до 2 с.
+if (typeof net.setDefaultAutoSelectFamilyAttemptTimeout === 'function') net.setDefaultAutoSelectFamilyAttemptTimeout(2000);
 
 function safeEqual(a, b) {
   const bufA = Buffer.from(String(a));

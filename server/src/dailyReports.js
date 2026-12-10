@@ -547,10 +547,14 @@ export async function sendReport(kind, { only = null, group = null, now = Date.n
   const data = await collectReport(win, { ai: settings.ai && people.some((p) => p.telegramId) });
   const texts = reportTexts(win, data);
   const status = { at: new Date(now).toISOString(), kind, manual: Boolean(only) || !personal, delivered: [], failed: [], group: null, ai: data.ai?.error || (data.ai?.off ? 'off' : 'ok') };
+  const sentCount = new Map();
   for (const person of people) {
     if (!person.telegramId) { status.failed.push({ name: person.name, why: 'no_telegram_id' }); continue; }
     try {
-      for (const text of texts.personal) await sendMessage(person.telegramId, text, { disable_web_page_preview: true });
+      for (const text of texts.personal) {
+        await sendMessage(person.telegramId, text, { disable_web_page_preview: true });
+        sentCount.set(person, (sentCount.get(person) || 0) + 1);
+      }
       status.delivered.push(person.name);
     } catch (err) {
       // Бот может написать только тому, кто хотя бы раз нажал у него «Старт»
@@ -568,7 +572,33 @@ export async function sendReport(kind, { only = null, group = null, now = Date.n
     }
   }
   if (personal) saveStatus(status);
+  // Сбой сети — не дошедшим повторяем один раз через 5 минут (кто не нажал «Старт» у бота — не повторяем)
+  const again = people.filter((p) => status.failed.some((f) => f.name === p.name && f.why === 'send_failed'))
+    .map((p) => ({ ...p, skip: sentCount.get(p) || 0 }));
+  if (again.length && !only) {
+    const timer = setTimeout(() => { resend(again, texts.personal, status, personal).catch(() => {}); }, REPORT_RETRY_MS);
+    timer.unref?.();
+  }
   return { ...status, texts };
+}
+
+/** Через сколько повторить отчёт тем, кому он не дошёл из-за сбоя сети */
+export const REPORT_RETRY_MS = 5 * 60000;
+
+/** Повтор отчёта не дошедшим (skip — сколько сообщений уже дошло): дошёл — из «не дошло» в «доставлено» */
+export async function resend(people, texts, status, save = true) {
+  for (const person of people) {
+    try {
+      for (const text of texts.slice(person.skip || 0)) await sendMessage(person.telegramId, text, { disable_web_page_preview: true });
+      status.failed = status.failed.filter((f) => f.name !== person.name);
+      status.delivered.push(person.name);
+      console.log(`Report to ${person.telegramId}: delivered on retry`);
+    } catch (err) {
+      console.error(`Report to ${person.telegramId} failed again:`, err.message);
+    }
+  }
+  if (save) saveStatus(status);
+  return status;
 }
 
 /* ------------------------------------------------------------ Расписание */

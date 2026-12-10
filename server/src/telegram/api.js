@@ -39,9 +39,35 @@ function call(method, init, timeoutMs = TIMEOUT_MS, chatId = null) {
   return timed(metricKey(chatId), () => callOnce(method, init, timeoutMs));
 }
 
+/**
+ * Сбой сети при подключении (нет связи, долгое соединение с Telegram): запрос до Telegram не дошёл,
+ * повторить безопасно. Таймаут уже отправленного запроса сюда не входит — сообщение могло уйти.
+ */
+const NET_CODES = new Set(['ETIMEDOUT', 'ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET']);
+export function isNetError(err) {
+  const cause = err?.cause;
+  if (err?.name !== 'TypeError' || !cause) return false;
+  return NET_CODES.has(String(cause.code || '')) || (cause.errors || []).some((e) => NET_CODES.has(String(e?.code || '')));
+}
+/** Паузы перед повтором при сбое сети: 1 с и 3 с (в тестах — короче) */
+export const NET_RETRY_MS = [1000, 3000];
+
+async function fetchRetry(url, init) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetch(url, init());
+    } catch (err) {
+      if (!isNetError(err) || attempt >= NET_RETRY_MS.length) throw err;
+      console.warn(`Telegram: network error (${err.cause?.code || err.cause?.errors?.[0]?.code || 'fetch failed'}), retry in ${NET_RETRY_MS[attempt]} ms`);
+      await sleep(NET_RETRY_MS[attempt]);
+    }
+  }
+}
+
 async function callOnce(method, init, timeoutMs) {
   for (let attempt = 0; ; attempt++) {
-    const response = await fetch(`${config.telegram.apiBase}/bot${config.telegram.token}/${method}`, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    const response = await fetchRetry(`${config.telegram.apiBase}/bot${config.telegram.token}/${method}`, () => ({ ...init, signal: AbortSignal.timeout(timeoutMs) }));
     const data = await response.json().catch(() => ({}));
     if (data.ok) return data.result;
     const wait = Number(data.parameters?.retry_after || 0);

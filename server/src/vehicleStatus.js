@@ -107,6 +107,23 @@ export function contactOf(text) {
   return phone || name ? { name, phone } : null;
 }
 
+/** Клиент брони или аренды: последние 9 цифр телефона и имя (без регистра и лишних пробелов) */
+function personOf(x) {
+  const c = x?.client || x?.contact || null;
+  if (!c) return null;
+  const phone = String(c.phone || '').replace(/\D/g, '').slice(-9);
+  const name = String(c.name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return phone || name ? { phone, name } : null;
+}
+/** Тот же клиент: по телефону, если он есть у обоих; иначе по имени */
+function sameClient(a, b) {
+  const x = personOf(a);
+  const y = personOf(b);
+  if (!x || !y) return false;
+  if (x.phone && y.phone) return x.phone === y.phone;
+  return Boolean(x.name && y.name && x.name === y.name);
+}
+
 /** Все события по госномерам (отчёты группы + события портала) → состояние каждой техники */
 function histories() {
   const items = [];
@@ -181,11 +198,25 @@ function histories() {
           const from = it.from || dayOf(it.ts);
           const b = { from, to: it.to && it.to >= from ? it.to : from, at: it.ts, src: it.src, ref: it.ref, client: it.client || null, contact: it.contact || null, docId: it.docId || null, fixed: it.fixed || false,
             by: it.by || null, opId: it.opId || null, note: it.note || null };
+          // Та же бронь второй раз (те же даты, клиент тот же или не указан) — одна бронь
+          const twin = st.allBookings.find((x) => x.from === b.from && x.to === b.to && (!personOf(x) || !personOf(b) || sameClient(x, b)));
+          if (twin) {
+            (twin.dups ||= []).push({ src: b.src, ref: b.ref });
+            if (!twin.client && !twin.contact) { twin.client = b.client; twin.contact = b.contact; }
+            break;
+          }
           st.bookings.push(b);
           st.allBookings.push(b);
         }
         break;
       default: break;
+    }
+    // Клиент приехал раньше брони и взял технику на те же дни: его бронь внутри аренды — выполнена
+    if (st.rent && st.rent.until && st.bookings.length) {
+      const startDay = dayOf(st.rent.start);
+      const mine = st.bookings.filter((b) => sameClient(b, st.rent) && b.from >= addDays(startDay, -1) && b.to <= addDays(st.rent.until, 1));
+      for (const b of mine) { b.issued = { ts: st.rent.opener.ts, src: st.rent.src, ref: st.rent.ref }; st.rent.bookings.push(b); }
+      if (mine.length) st.bookings = st.bookings.filter((b) => !mine.includes(b));
     }
     st.last = { kind: it.kind, at: new Date(it.ts).toISOString(), src: it.src, by: it.by || null, ref: it.ref };
     st.log.push(st.last);

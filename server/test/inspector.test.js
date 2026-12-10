@@ -205,6 +205,19 @@ test('странный пробег: большой рост из группы �
   assert.equal(warn().filter((x) => x.vehicle.plate === '4505').length, 0, 'записали сами — больше не предупреждает');
 });
 
+test('пробег: сотрудник исправил карточку вниз после отчёта — Инспектор не перезаписывает', () => {
+  const v6 = saveVehicle({ plate: '4606', type: 'scooter', brand: 'Honda', model: 'Lead', clientModel: 'Honda Lead', mileage: 7000 }, owner.email);
+  groupMsg('k-typo', 'return', 2, '4606', 'Accepted #4606 Mileage 7900', 7900);
+  assert.ok(ins.autoWriteMileage(NOW).some((d) => d.plate === '4606' && d.km === 7900));
+  // В отчёте опечатка — исправили вниз в карточке «Парка»
+  saveVehicle({ id: v6.id, plate: '4606', type: 'scooter', brand: 'Honda', model: 'Lead', clientModel: 'Honda Lead', mileage: 7090 }, owner.email);
+  assert.deepEqual(ins.autoWriteMileage(NOW).filter((d) => d.plate === '4606'), []);
+  assert.equal(getVehicle(v6.id).mileage, 7090);
+  // Новый отчёт после правки — снова пишется
+  groupMsg('k-next', 'issue', -0.01, '4606', 'Issued #4606 Mileage 7150', 7150);
+  assert.ok(ins.autoWriteMileage(NOW + 0.02 * DAY).some((d) => d.plate === '4606' && d.km === 7150));
+});
+
 test('странный пробег: сотрудник внёс слишком большой рост — предупреждение; исправили в «Парке» — ушло', () => {
   assert.ok(kmJumpOk(), 'правило роста');
   updateVehicleStats(idle.id, { mileage: 19500 }, manager.email);
