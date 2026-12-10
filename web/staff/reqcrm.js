@@ -18,7 +18,7 @@
 
   const SORT_KEY = 'jr_req_sort';
   function savedSort() {
-    try { const v = localStorage.getItem(SORT_KEY); return ['num', 'fresh', 'idle'].includes(v) ? v : 'num'; } catch { return 'num'; }
+    try { const v = localStorage.getItem(SORT_KEY); return ['num', 'fresh'].includes(v) ? v : 'num'; } catch { return 'num'; }
   }
 
   function create(ctx) {
@@ -304,20 +304,15 @@
 
     /** Последняя активность: этап, «взял», комментарий, любое сообщение в переписке */
     const activity = (r) => Math.max(lastMove(r), ms(r.lastMsgAt), ms(r.waitingSince));
-    /** Последнее движение со стороны сотрудников: этап, «взял», комментарий, ответ клиенту */
-    const staffMove = (r) => Math.max(lastMove(r), ms(r.lastStaffAt));
     const taskMove = (x) => Math.max(ms(x.stageAt), ms(x.createdAt), ...(x.notes || []).map((n) => ms(n.at)));
-    const isOpen = (x, task) => (task ? x.stage === 'new' || x.stage === 'work' : OPEN_STAGES.includes(x.stage));
 
     /**
-     * Порядок: «num» — номер, свежие номера сверху (по умолчанию); «fresh» — где недавно что-то было;
-     * «idle» — открытые, дольше всех без движения сотрудников, сверху; закрытые — в конце, по номеру
+     * Порядок: «num» — по порядку номеров: сверху последняя заявка, внизу №1 (по умолчанию);
+     * «fresh» — где недавно что-то было
      */
     function order(task) {
-      const moved = task ? taskMove : staffMove;
       const act = task ? taskMove : activity;
       if (st.sort === 'fresh') return (a, b) => act(b) - act(a) || b.id - a.id;
-      if (st.sort === 'idle') return (a, b) => Number(isOpen(b, task)) - Number(isOpen(a, task)) || (isOpen(a, task) ? moved(a) - moved(b) : 0) || b.id - a.id;
       return (a, b) => b.id - a.id;
     }
 
@@ -347,16 +342,15 @@
     }
     const searching = () => words().length > 0;
 
-    /** Метка под порядок: «без движения 3 дн.» или «активность 2 ч назад» (для открытых) */
+    /** Метка под порядок «Свежие»: «активность 2 ч назад» */
     function orderMark(r) {
-      if (st.sort === 'idle' && isOpen(r)) return `<span class="rq-om">⏳ ${esc(t('rq.idleFor', { time: agoText(staffMove(r)) }))}</span>`;
       if (st.sort === 'fresh') return `<span class="rq-om">🕑 ${esc(t('rq.freshAgo', { time: agoText(activity(r)) }))}</span>`;
       return '';
     }
 
     /** Поиск и порядок — над списком, доской и телефонным видом */
     function tools(found) {
-      const chips = ['num', 'fresh', 'idle'].map((k) => `<button type="button" class="chip" data-rq-sort="${k}" aria-pressed="${st.sort === k}">${esc(t(`rq.order.${k}`))}</button>`).join('');
+      const chips = ['num', 'fresh'].map((k) => `<button type="button" class="chip" data-rq-sort="${k}" aria-pressed="${st.sort === k}" title="${esc(t(`rq.orderHint.${k}`))}">${esc(t(`rq.order.${k}`))}</button>`).join('');
       return `<div class="rq-tools">
           <input class="search rq-tools__q" type="search" data-rq-search value="${esc(st.q)}" placeholder="${esc(t('rq.searchPh'))}" aria-label="${esc(t('rq.searchPh'))}" autocomplete="off">
           <div class="chips rq-tools__sort" role="group" aria-label="${esc(t('rq.orderBy'))}"><span class="muted rq-tools__lbl">${esc(t('rq.orderBy'))}</span>${chips}</div>
