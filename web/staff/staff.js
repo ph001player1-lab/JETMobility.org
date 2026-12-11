@@ -113,7 +113,7 @@
   const BOTTOM_MAX = 6;
   // Главные кнопки внизу по роли — первыми (остальные по общему порядку, лишние — в «Ещё»)
   // Механик: «🔧 Сервис» — главная вкладка (открывается первой), за ней календарь
-  const BOTTOM_FIRST = { manager: ['requests', 'overview', 'price', 'crm'], mechanic: ['service', 'calendar'] };
+  const BOTTOM_FIRST = { manager: ['requests', 'fleet', 'calendar', 'ops'], mechanic: ['service', 'calendar'] };
   // Вкладка видна, если у роли есть хотя бы одно из этих прав (настраивает админ на вкладке «Доступы»)
   const TAB_PERMISSION = {
     overview: ['overview.view'], fleet: ['fleet.view'], price: ['price.view'], calendar: ['calendar.view'], requests: ['requests.view'],

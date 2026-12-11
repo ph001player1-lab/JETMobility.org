@@ -17,11 +17,17 @@
   const CATEGORIES = ['fuel', 'repair', 'wash', 'delivery', 'office', 'insurance', 'tax', 'ads', 'it', 'salary', 'overtime', 'owners', 'refunds', 'vehicles', 'personal', 'other'];
   // Зарплата и переработка — на сотрудника, без техники
   const STAFF_PAY = ['salary', 'overtime'];
-  const PERIODS = [7, 30, 90];
+  // 1 — «Сегодня»
+  const PERIODS = [1, 7, 30, 90];
+  // Период и «Мои / Все» запоминаются на этом устройстве
+  const FILTER_KEY = 'jr_ops_filter';
+  const savedFilter = () => { try { return JSON.parse(localStorage.getItem(FILTER_KEY) || '{}') || {}; } catch { return {}; } };
+  const saveFilter = (f) => { try { localStorage.setItem(FILTER_KEY, JSON.stringify(f)); } catch { /* без памяти */ } };
 
   function create(ctx) {
     const { api, t, esc } = ctx;
-    const st = { days: 30, kind: '', q: '', mine: false, data: null, failed: false, loading: false, card: null, mode: 'view', busy: false, msg: null };
+    const saved = savedFilter();
+    const st = { days: PERIODS.includes(saved.days) ? saved.days : 30, kind: '', q: '', mine: saved.mine === true, data: null, failed: false, loading: false, card: null, mode: 'view', busy: false, msg: null };
     let dlg = null;
     let qTimer = null;
 
@@ -81,12 +87,15 @@
     }
 
     function render() {
-      const periods = PERIODS.map((n) => `<button type="button" class="chip" data-ops-days="${n}" aria-pressed="${st.days === n}">${esc(t('ops.days', { n }))}</button>`).join('');
+      const periods = PERIODS.map((n) => `<button type="button" class="chip" data-ops-days="${n}" aria-pressed="${st.days === n}">${esc(n === 1 ? t('ops.today') : t('ops.days', { n }))}</button>`).join('');
+      const who = `<span class="chips ops-who" role="group" aria-label="${esc(t('ops.whoLabel'))}">
+          <button type="button" class="chip" data-ops-mine="1" aria-pressed="${st.mine}">👤 ${esc(t('ops.mineChip'))}</button>
+          <button type="button" class="chip" data-ops-mine="0" aria-pressed="${!st.mine}">👥 ${esc(t('ops.allChip'))}</button></span>`;
       const kinds = `<select class="search ops-kind" data-ops-kind aria-label="${esc(t('ops.kindAll'))}"><option value="">${esc(t('ops.kindAll'))}</option>
         ${FILTER_KINDS.map((k) => `<option value="${k}"${st.kind === k ? ' selected' : ''}>${ICON[k] || '✕'} ${esc(k === 'cancelled' ? t('ops.onlyCancelled') : k === 'status' ? t('ops.k.statusAll') : k === 'contract' ? t('ops.k.contract') : t(`op.kind.${k}`))}</option>`).join('')}</select>`;
       const head = `<div class="toolbar ops-bar">
           <input class="search" type="search" data-ops-q value="${esc(st.q)}" placeholder="${esc(t('ops.search'))}" autocomplete="off" enterkeyhint="search">
-          <div class="chips">${periods}${kinds}<label class="mk-check ops-mine"><input type="checkbox" data-ops-mine${st.mine ? ' checked' : ''}> ${esc(t('ops.mine'))}</label></div>
+          <div class="chips">${who}${periods}${kinds}</div>
         </div>`;
       if (st.failed) return `<div class="ops">${head}<div class="empty">${esc(t('app.loadFailed'))}</div></div>`;
       if (!st.data) return `<div class="ops">${head}<div class="empty">${esc(t('app.loading'))}</div></div>`;
@@ -376,7 +385,9 @@
       const open = el.closest('[data-ops-open]');
       if (open) { openCard(open.dataset.opsOpen); return true; }
       const days = el.closest('[data-ops-days]');
-      if (days) { st.days = Number(days.dataset.opsDays); load(); return true; }
+      if (days) { st.days = Number(days.dataset.opsDays); saveFilter({ days: st.days, mine: st.mine }); load(); return true; }
+      const who = el.closest('[data-ops-mine]');
+      if (who) { st.mine = who.dataset.opsMine === '1'; saveFilter({ days: st.days, mine: st.mine }); load(); return true; }
       return false;
     }
 
@@ -384,7 +395,6 @@
       const el = event.target;
       if (!el.closest?.('.ops')) return false;
       if (el.matches('[data-ops-kind]')) { st.kind = el.value; load(); return true; }
-      if (el.matches('[data-ops-mine]')) { st.mine = el.checked; load(); return true; }
       return false;
     }
 
