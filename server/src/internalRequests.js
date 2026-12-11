@@ -152,13 +152,14 @@ async function tell(email, text) {
 
 const dueText = (due) => (due ? due.replace(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}:\d{2}))?.*$/, (m, y, mo, d, tm) => `${d}.${mo}${tm ? ` ${tm}` : ''}`) : '');
 
-async function tellAssignee(row) {
+/** quiet — только лично исполнителю, не в группы (например, доплата по скидке «Вне прайса») */
+async function tellAssignee(row, { quiet = false } = {}) {
   const text = g('task.new', {
     id: row.id, from: escapeHtml(row.created_by_name || row.created_by_email), title: escapeHtml(row.title),
     due: row.due ? g('task.due', { due: dueText(row.due) }) : '', priority: row.priority === 'urgent' ? g('task.urgent') : row.priority === 'high' ? g('task.high') : ''
   });
   // В группы — с исполнителем: «→ Николай»
-  await tellGroups(`${text}${row.assignee_name ? `\n→ <b>${escapeHtml(row.assignee_name)}</b>` : ''}`);
+  if (!quiet) await tellGroups(`${text}${row.assignee_name ? `\n→ <b>${escapeHtml(row.assignee_name)}</b>` : ''}`);
   if (!row.assignee_email || row.assignee_email === row.created_by_email) return;
   await tell(row.assignee_email, text);
 }
@@ -179,16 +180,33 @@ function input(body) {
   return { title, details: clean(body.details, 3000), due, priority: PRIORITIES.includes(body.priority) ? body.priority : 'normal', person };
 }
 
-/** Создать внутреннюю заявку (из портала или от помощника) */
-export async function createTask(staff, body) {
+/** Создать внутреннюю заявку (из портала или от помощника); quiet — не писать в группы */
+export async function createTask(staff, body, { quiet = false } = {}) {
   const v = input(body);
   const at = now();
   const { lastInsertRowid } = q.insert.run(at, staff.email, nameOf(staff), v.person?.email || null, v.person?.name || null, v.title, v.details || null, v.due, v.priority, at, at);
   const row = q.get.get(Number(lastInsertRowid));
   q.note.run(row.id, at, staff.email, nameOf(staff), 'create', v.person ? v.person.name : null);
   console.log(`Internal request T-${row.id} by ${staff.email} → ${row.assignee_email || 'nobody'}`);
-  await tellAssignee(row);
+  await tellAssignee(row, { quiet });
   return row;
+}
+
+/**
+ * Заявка выполнена сама (сделали то, о чём она: например, внесли доплату через «＋ Операция»):
+ * готово от имени того, кто это сделал; тому, кто поставил, — лично, в группы не пишем
+ */
+export async function finishTask(id, staff, note) {
+  const row = q.get.get(Number(id) || 0);
+  if (!row || row.stage === 'done' || row.stage === 'lost') return row || null;
+  const at = now();
+  q.stage.run('done', at, nameOf(staff || {}), at, row.id);
+  q.note.run(row.id, at, staff?.email || null, nameOf(staff || {}), 'stage_done', clean(note, 500) || null);
+  console.log(`Internal request T-${row.id}: ${row.stage} → done (auto: ${clean(note, 80)})`);
+  if (row.created_by_email && row.created_by_email !== staff?.email) {
+    await tell(row.created_by_email, g('task.done', { id: row.id, who: escapeHtml(nameOf(staff || {})), title: escapeHtml(row.title), note: note ? `\n«${escapeHtml(clean(note, 500))}»` : '' }));
+  }
+  return q.get.get(row.id);
 }
 
 function rowFor(staff, id) {

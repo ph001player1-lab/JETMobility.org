@@ -109,18 +109,6 @@
     let ticks = 0;
     async function tick() {
       ticks++;
-      const d = st.data?.discounts;
-      if (st.view === 'disc' && d?.tgLink) {
-        const fresh = await api('/settings').then((r) => r.discounts).catch(() => null);
-        // Код ссылки израсходован — группу привязали; истёк — просто убираем ссылку
-        if (fresh && !fresh.tgLink) {
-          const bound = Date.now() < Date.parse(d.tgLink.until);
-          st.data.discounts = fresh;
-          st.msg = bound ? { kind: 'ok', text: `${trRu('Группа Telegram привязана:')} «${fresh.tgTitle || trRu('без названия')}».` } : { kind: 'error', text: trRu('Ссылка устарела — нажмите «Привязать группу» ещё раз.') };
-          ctx.rerender();
-        }
-        return;
-      }
       const linking = [st.wabot, st.wa].some((w) => w && ['qr', 'connecting', 'starting'].includes(w.status));
       if (st.view !== 'links' || (!linking && ticks % 12)) return;
       const [wabot, wa] = await Promise.all([api('/wabot').catch(() => st.wabot), api('/wa').catch(() => st.wa)]);
@@ -209,7 +197,6 @@
     /** Все связи на одном экране: что и куда пишется, где это настроить */
     function renderMap() {
       const tg = st.data.telegram;
-      const d = st.data.discounts || {};
       const w = st.wabot && st.wabot.reachable !== false && st.wabot.status === 'connected' ? st.wabot : null;
       const set = w?.settings || {};
       const o = st.wa && st.wa.reachable && st.wa.status === 'connected' ? st.wa : null;
@@ -221,20 +208,17 @@
       // Заявки: в группу WhatsApp (если выбрана) и/или в Telegram (без группы WhatsApp — всегда)
       const reqWa = w ? waName(w.groupId, w.groupSubject) : null;
       const reqTg = tgGroup && (!reqWa || set.telegramCopy) ? tgGroup : null;
-      const discTg = (d.channels === 'tg' || d.channels === 'both') && d.tgChat ? `Telegram ${q(d.tgTitle || trRu('группа'))}` : null;
-      const discWa = (d.channels === 'wa' || d.channels === 'both') && d.waGroup ? waName(d.waGroup) : null;
       const rows = [
         [trRu('📨 Заявки клиентов (сайт, боты)'), list([reqWa, reqTg]), 'set-wabot'],
         [trRu('🚗 События парка (выдача, возврат, бронь, ремонт)'), list([w ? waName(set.eventsGroup) : null]), 'set-wabot'],
         [trRu('💰 Деньги из портала (расходы, приходы, залоги, выплаты, предоплаты)'), list([w ? waName(set.financeGroup || set.eventsGroup) : null]), 'set-wabot'],
-        [trRu('💸 Скидки: запросы на одобрение и большие скидки'), list([discTg, discWa]), 'disc'],
         [trRu('☀️ Утренняя сводка'), list([tgGroup]), 'set-tg'],
         [trRu('🔔 Оповещения админам (сервер, оплаты, сроки)'), tg.alertsTo.length ? `Telegram, ${trRu('лично:')} ${tg.alertsTo.map(esc).join(', ')}` : off, 'set-tg'],
         [trRu('👀 Журнал: наблюдатель читает'), list([o?.groupId ? `WhatsApp ${q(o.groupSubject || trRu('группа'))}` : null]), 'set-observer']
       ];
       return `<section class="card set-sec"><h3>🗺 ${trRu('Куда что пишется')}</h3>
         <div class="table-wrap"><table class="set-map"><tbody>${rows.map(([what, where, go]) => `<tr><td>${esc(what)}</td><td>${where}</td>
-          <td><button type="button" class="link jr-small" ${go === 'disc' ? 'data-set-view="disc"' : `data-set-go="${go}"`}>${trRu('настроить')} ${go === 'disc' ? '→' : '↓'}</button></td></tr>`).join('')}</tbody></table></div></section>`;
+          <td><button type="button" class="link jr-small" data-set-go="${go}">${trRu('настроить')} ↓</button></td></tr>`).join('')}</tbody></table></div></section>`;
     }
 
     function renderTelegram() {
@@ -970,58 +954,20 @@ bash /opt/kokon/app/deploy/update.sh</pre>
 
     function renderDiscounts() {
       const s = st.data.discounts;
-      const w = st.wabot;
-      const ch = (v, label) => `<label class="mk-radio"><input type="radio" name="channels" value="${v}"${s.channels === v ? ' checked' : ''}> ${esc(label)}</label>`;
-      // Группа Telegram: настоящее название; другую — по ссылке (выбрать группу в Telegram)
-      let tgLine;
-      if (!s.telegram) tgLine = ('<p class="warn">Telegram-' + trRu('бот не подключён (вкладка «Ключи») — в Telegram писать некуда.') + '</p>');
-      else {
-        const name = s.tgChat ? (s.tgTitle ? `«${esc(s.tgTitle)}»` : trRu('без названия')) : '';
-        tgLine = `<div class="set-disc-tg">
-          <p class="mk-text">${s.tgChat
-            ? `✅ ${trRu('Группа')} Telegram: <b>${name}</b>${s.tgIsStaff ? (' <span class="muted">— ' + trRu('это рабочая группа') + '</span>') : ''}${s.tgFound ? '' : (' <span class="warn">— ' + trRu('бот не видит группу (его удалили?)') + '</span>')}`
-            : trRu('⚠️ Группа Telegram не выбрана.')}</p>
-          <div class="set-actions">
-            <button type="button" class="btn btn--small" data-set-disc-tglink>🔗 ${s.tgChat ? trRu('Привязать другую группу') : trRu('Привязать группу')}</button>
-            ${s.staffTgGroup && !s.tgIsStaff ? `<button type="button" class="btn btn--small" data-set-disc-staff>${trRu('Рабочая группа')}${s.staffTgTitle ? ` «${esc(s.staffTgTitle)}»` : ''}</button>` : ''}
-            ${s.tgChat ? ('<button type="button" class="link jr-small" data-set-disc-unbind>' + trRu('отвязать') + '</button>') : ''}
-          </div>
-          ${s.tgLink ? `<div class="set-disc-link">
-            <a class="btn btn--primary btn--small" href="${esc(s.tgLink.url)}" target="_blank" rel="noopener">${trRu('Открыть Telegram и выбрать группу')}</a>
-            <ol class="jr-steps"><li>${trRu('Нажмите кнопку — откроется Telegram (на телефоне или компьютере).')}</li><li>${trRu('Выберите группу из списка. Если бота там нет — Telegram добавит его.')}</li>
-              <li>${trRu('Нажмите «Запустить» / «Start», если Telegram спросит. В группе бот напишет «✅ Сюда будут приходить запросы на скидки».')}</li></ol>
-            <label class="field"><span>${trRu('Или скопируйте ссылку и откройте её на телефоне')}</span><input class="search" readonly value="${esc(s.tgLink.url)}" data-set-copy></label>
-            <p class="muted jr-small">⏳ ${trRu('Ждём привязку… Ссылка действует 30 минут, сработает один раз.')}</p></div>` : ''}
-        </div>`;
-      }
-      const waConnected = w && w.status === 'connected';
-      const groups = waConnected ? groupOptions(w.groups, s.waGroup) : '';
-      const waField = waConnected
-        ? `${staleNote(w)}<label class="field"><span>${trRu('Группа WhatsApp для скидок')}</span><select class="search" name="waGroup"><option value="">— ${trRu('не выбрана')} —</option>${groups}</select></label>
-           <p class="mk-tip">${trRu('Пишет номер клиентского бота')} ${esc(phoneText(w.me?.id))}. ${trRu('Одобрить — ответить на сообщение «+», отклонить')} — «-».</p>`
-        : ('<p class="warn">WhatsApp-' + trRu('бот не подключён (вкладка «Связь») — группу WhatsApp выбрать нельзя.') + '</p>');
-      const waJoin = waConnected ? `<form class="mk-form set-disc-join" data-set-disc-join>
-          <label class="field"><span>${trRu('Другая группа WhatsApp — по ссылке-приглашению')}</span><input class="search" name="invite" placeholder="https://chat.whatsapp.com/…" autocomplete="off"></label>
-          <p class="mk-tip">${trRu('В WhatsApp: группа → «Пригласить по ссылке» → «Копировать ссылку». Бот вступит в группу, и она станет группой для скидок.')}</p>
-          <button type="submit" class="btn btn--small">${trRu('Подключить группу')}</button>
-        </form>` : '';
+      // «Свои» есть всегда, в списке причин не правится
+      const reasons = s.reasons.filter((r) => r !== s.own);
       return `<section class="card set-sec"><h3>💸 ${trRu('Скидки')}</h3>
         <form class="mk-form" data-set-disc>
-          <label class="field"><span>${trRu('Нужно одобрение, если скидка больше,')} %</span><input class="search" name="approvePct" inputmode="decimal" value="${esc(s.approvePct)}"></label>
-          <p class="mk-tip">${trRu('Больше этого — запрос владельцу и админам, пока не одобрят, договор не подписать и технику не выдать. Владелец и админ дают любую скидку сразу.')}</p>
-          <label class="field"><span>${trRu('Сообщать в группу о скидках больше,')} %</span><input class="search" name="notifyPct" inputmode="decimal" value="${esc(s.notifyPct)}"></label>
+          <p class="mk-tip">${trRu('Скидка ничего не держит: договор подписать, распечатать и технику выдать можно сразу, даже по цене 0 ฿. В группы о скидках ничего не уходит.')}</p>
+          <label class="field"><span>💸 ${trRu('«Вне прайса»: скидка больше,')} %</span><input class="search" name="approvePct" inputmode="decimal" value="${esc(s.approvePct)}"></label>
+          <p class="mk-tip">${trRu('Такие скидки и все «Свои» попадают владельцу и админу в ⚠ и в «Финансы» → «Скидки» → «Вне прайса». Там: «✅ Ок» или «💰 Взять доплату» (менеджеру приходит задача). Скидки владельца и админа туда не попадают.')}</p>
           <label class="field"><span>🤝 ${trRu('Агент вне офиса даёт сам скидку до,')} %</span><input class="search" name="agentPct" inputmode="decimal" value="${esc(s.agentPct ?? 10)}"></label>
-          <p class="mk-tip">${trRu('Больше — бронь встаёт, а скидку одобряет владелец или админ. Отклонят — в брони цена по прайсу.')}</p>
-          <div class="mk-label">${trRu('Куда писать о скидках')}</div>
-          ${ch('tg', 'Telegram')}${ch('wa', 'WhatsApp')}${ch('both', trRu('Telegram и WhatsApp'))}
-          ${tgLine}
-          <p class="mk-tip">${trRu('В Telegram под запросом — кнопки «Одобрить / Отклонить». Нажать могут владелец и админы с Telegram ID во вкладке «Доступы». Одобрить можно и в портале: «Финансы» → «Скидки».')}</p>
-          ${waField}
-          <label class="field"><span>${trRu('Причины скидки (по одной в строке; «Другое» — всегда есть, с комментарием)')}</span><textarea class="search" name="reasons" rows="8">${esc(s.reasons.join('\n'))}</textarea></label>
+          <p class="mk-tip">${trRu('Больше — бронь встаёт, а скидку одобряет владелец или админ в портале («Финансы» → «Скидки»). Отклонят — в брони цена по прайсу.')}</p>
+          <label class="field"><span>${trRu('Причины скидки (по одной в строке)')}</span><textarea class="search" name="reasons" rows="8">${esc(reasons.join('\n'))}</textarea></label>
+          <p class="mk-tip">${trRu('Всегда есть ещё две причины: «Свои (сотрудники, знакомые)» — всегда в «Вне прайса», и «Другое» — с комментарием.')}</p>
           <button type="submit" class="btn btn--primary btn--small">${trRu('Сохранить')}</button>
           ${status(st.msg)}
         </form>
-        ${waJoin}
       </section>`;
     }
 
@@ -1029,8 +975,6 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       await act(async () => {
         const r = await api('/settings/discounts', { body });
         st.data.discounts = r.settings;
-        if (r.joined && st.wabot) st.wabot = await api('/wabot').catch(() => st.wabot);
-        if (typeof okText === 'function') okText = okText(r);
         return r;
       }, okText);
       ctx.rerender();
@@ -1228,13 +1172,7 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       }
       const go = el.closest('[data-set-go]');
       if (go) { document.getElementById(go.dataset.setGo)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return true; }
-      if (el.closest('[data-set-disc-staff]')) { saveDisc({ tgUseStaff: true }, trRu('Запросы на скидки — в рабочую группу Telegram.')); return true; }
-      if (el.closest('[data-set-disc-tglink]')) { saveDisc({ tgLink: true }, null); return true; }
       if (el.matches('[data-set-copy]')) { el.select(); return true; }
-      if (el.closest('[data-set-disc-unbind]')) {
-        if (window.confirm(trRu('Отвязать группу Telegram для скидок?'))) saveDisc({ tgUnbind: true }, trRu('Группа Telegram для скидок отвязана.'));
-        return true;
-      }
       if (el.closest('[data-set-wabot-logout]')) {
         if (window.confirm(trRu('Отвязать номер компании от бота? Бот перестанет отвечать клиентам, пока номер не привяжут снова.'))) linkAction('/wabot/logout', {}, trRu('Номер отвязан.'));
         return true;
@@ -1354,14 +1292,8 @@ bash /opt/kokon/app/deploy/update.sh</pre>
           .then(() => ctx.rerender());
         return true;
       }
-      if (form.matches('[data-set-disc-join]')) {
-        saveDisc({ waInvite: f.get('invite') }, (r) => `${trRu('Бот в группе')} «${r.joined?.subject || 'WhatsApp'}» — ${trRu('запросы на скидки пойдут туда.')}`);
-        return true;
-      }
       if (form.matches('[data-set-disc]')) {
-        const body = { approvePct: f.get('approvePct'), notifyPct: f.get('notifyPct'), agentPct: f.get('agentPct'), channels: f.get('channels') || 'tg', reasons: f.get('reasons') };
-        if (form.elements.waGroup) body.waGroup = f.get('waGroup') || null;
-        saveDisc(body, trRu('Сохранено.'));
+        saveDisc({ approvePct: f.get('approvePct'), agentPct: f.get('agentPct'), reasons: f.get('reasons') }, trRu('Сохранено.'));
         return true;
       }
       if (form.matches('[data-set-wabot-mode]')) {

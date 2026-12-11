@@ -21,7 +21,8 @@ test('computeDiscount: процент, сумма, итоговая цена', (
 test('computeDiscount: не скидка — ошибка', () => {
   const code = (fn) => { try { fn(); return null; } catch (err) { return err.code; } };
   assert.equal(code(() => computeDiscount(0, 'percent', 10)), 'no_base_price');
-  assert.equal(code(() => computeDiscount(1000, 'percent', 100)), 'bad_discount');
+  assert.equal(code(() => computeDiscount(1000, 'percent', 101)), 'bad_discount');
+  assert.equal(code(() => computeDiscount(1000, 'amount', 0)), 'bad_discount');
   assert.equal(code(() => computeDiscount(1000, 'percent', -5)), 'bad_discount');
   assert.equal(code(() => computeDiscount(1000, 'bonus', 5)), 'bad_discount');
   assert.equal(code(() => computeDiscount(1000, 'price', 1000)), 'not_a_discount');

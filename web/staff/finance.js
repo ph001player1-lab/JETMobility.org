@@ -23,6 +23,8 @@
     admin_only: trRu('Это может только админ.'),
     owner_or_admin_only: trRu('Одобрить скидку может только владелец или админ.'),
     already_decided: trRu('По этой скидке уже решили.'),
+    already_reviewed: trRu('Эту скидку уже разобрали.'),
+    bad_amount: trRu('Впишите сумму доплаты.'),
     body_too_large: trRu('Файл слишком большой (больше 20 МБ).'),
     bad_file: trRu('Нужно фото (JPG, PNG), PDF или таблица Excel (.xlsx) отчёта.'),
     owner_only: trRu('Это может только владелец или админ.'),
@@ -199,7 +201,29 @@
       await load();
     }
 
+    /** «Вне прайса»: ✅ Ок или 💰 Взять доплату (сумма, комментарий) */
+    async function review(id, action, thb, note) {
+      try {
+        await send('/discounts/review', JSON.stringify({ id, action, thb, note }), 'application/json');
+        st.discMsg = { kind: 'ok', text: action === 'ok' ? trRu('✓ Отмечено: проверено.') : trRu('✓ Задача на доплату отправлена.') };
+        st.chargeOpen = null;
+      } catch (err) {
+        st.discMsg = { kind: 'error', text: ERRORS[err.code] || trRu('Не удалось сохранить решение.') };
+      }
+      await load();
+    }
+
     const DISC_STATUS = { pending: trRu('⏳ ждёт одобрения'), approved: trRu('дана'), rejected: trRu('отклонена') };
+    // «Вне прайса»: что решили владелец или админ
+    const reviewText = (x) => {
+      if (x.review === 'open') return `<div class="jr-small">💸 ${trRu('вне прайса, не проверено')}</div>`;
+      if (x.review === 'ok') return `<div class="muted jr-small">✅ ${trRu('проверено')}${x.reviewBy ? `: ${esc(x.reviewBy)}` : ''}</div>`;
+      if (x.review === 'charge') {
+        const c = x.charge || {};
+        return `<div class="jr-small">💰 ${trRu('доплата')} ${esc(baht(c.thb))}${c.doneAt ? ` · ✓ ${trRu('внесена')} ${esc(baht(c.paid))}` : ` · ${trRu('ждём')}`}</div>`;
+      }
+      return '';
+    };
     const discKind = (x) => (x.kind === 'percent' ? `${x.value}%` : x.kind === 'amount' ? `−${baht(x.value)}` : `${trRu('своя цена')} ${baht(x.value)}`);
     // Скидка брони агента — номер операции, без ссылки на договор
     const contractLink = (x) => (ctx.openContract && x.docId ? `<button type="button" class="link" data-fin-contract="${x.docId}">${esc(x.number || trRu('договор'))}</button>` : esc(x.number || ''));
@@ -213,9 +237,25 @@
           <div class="muted jr-small">${trRu('запросил(а)')} ${esc(x.by || '—')} · ${esc(when(x.at))}</div>
           ${d.canApprove ? `<div class="fin-disc-btns"><button type="button" class="btn btn--small btn--primary" data-fin-decide="${x.id}:1">✅ ${trRu('Одобрить')}</button> <button type="button" class="btn btn--small" data-fin-decide="${x.id}:0">❌ ${trRu('Отклонить')}</button></div>` : ''}
         </li>`).join('')}</ul></div>` : '';
+      // «Вне прайса» — владельцу и админу: скидки больше порога и «Свои», выдать их можно было сразу
+      const offPrice = d.offPrice?.length ? `<div class="fin-disc-wait"><h4>💸 ${trRu('Вне прайса')} (${d.offPrice.length})</h4><ul class="fin-ops">${d.offPrice.map((x) => `<li>
+          <div><b>−${esc(x.percent)}%</b> · ${contractLink(x)} · ${esc(x.client || '—')} ${x.plate ? `<span class="plate">#${esc(x.plate)}</span>` : ''}</div>
+          <div class="fin-op__money">${esc(baht(x.base))} → <b>${esc(baht(x.final))}</b> · ${trRu('причина:')} ${esc(x.reason)}${x.comment ? ` — «${esc(x.comment)}»` : ''}</div>
+          <div class="muted jr-small">${trRu('дал(а)')} ${esc(x.by || '—')} · ${esc(when(x.at))}</div>
+          <div class="fin-disc-btns"><button type="button" class="btn btn--small btn--primary" data-fin-review="${x.id}">✅ ${trRu('Ок')}</button> <button type="button" class="btn btn--small" data-fin-chargeopen="${x.id}">💰 ${trRu('Взять доплату')}</button></div>
+          ${st.chargeOpen === x.id ? `<div class="fin-charge" data-fin-chargeform="${x.id}">
+            <label class="field"><span>${trRu('Сколько доплатить, ฿')}</span><input class="search" name="chargeThb" inputmode="numeric" autocomplete="off" data-nodraft></label>
+            <label class="field"><span>${trRu('Комментарий')}</span><input class="search" name="chargeNote" maxlength="300" autocomplete="off" data-nodraft></label>
+            <p class="muted jr-small">${esc(x.by || '—')} ${trRu('получит задачу «взять доплату». Она закроется сама, когда доплату внесут через «＋ Операция»: «Приход» или доплата при «Возврате».')}</p>
+            <button type="button" class="btn btn--small btn--primary" data-fin-charge="${x.id}">💰 ${trRu('Попросить доплату')}</button></div>` : ''}
+        </li>`).join('')}</ul></div>` : '';
+      const charges = d.charges?.length ? `<div class="fin-disc-wait"><h4>💰 ${trRu('Ждём доплату')} (${d.charges.length})</h4><ul class="fin-ops">${d.charges.map((x) => `<li>
+          <div><b>${esc(baht(x.charge?.thb))}</b> · ${contractLink(x)} · ${esc(x.client || '—')} ${x.plate ? `<span class="plate">#${esc(x.plate)}</span>` : ''}</div>
+          <div class="muted jr-small">${trRu('попросил(а)')} ${esc(x.reviewBy || '—')} · ${esc(when(x.reviewAt))}${x.charge?.task ? ` · T-${esc(x.charge.task)}` : ''} · ${trRu('взять должен(на)')} ${esc(x.by || '—')}</div>
+        </li>`).join('')}</ul></div>` : '';
       const t = d.totals;
       const tiles = `<div class="stats fin-tiles">
-        ${tile(trRu('Сделок со скидкой'), num(t.count), trRu('одобренные и выданные без одобрения'))}
+        ${tile(trRu('Сделок со скидкой'), num(t.count), trRu('кроме отклонённых'))}
         ${tile(trRu('Скидок на сумму'), baht(t.off), t.base ? `${Math.round((t.off / t.base) * 1000) / 10}% ${trRu('от цены по прайсу')}` : '')}
       </div>`;
       const groupTable = (title, head, rows) => (rows.length ? `<h4>${esc(title)}</h4><div class="table-wrap"><table class="fin-table">
@@ -233,10 +273,10 @@
           <td data-label="${trRu('Скидка')}"><b>−${esc(x.percent)}%</b><div class="muted jr-small">${esc(discKind(x))}</div></td>
           <td data-label="${trRu('Причина')}">${esc(x.reason)}${x.comment ? `<div class="muted jr-small">«${esc(x.comment)}»</div>` : ''}</td>
           <td data-label="${trRu('Кто дал')}">${esc(x.by || '—')}</td>
-          <td data-label="${trRu('Решение')}">${esc(DISC_STATUS[x.status] || x.status)}${x.decidedBy ? `<div class="muted jr-small">${esc(x.decidedBy)}${x.decidedVia ? ` · ${esc({ portal: trRu('портал'), telegram: 'Telegram', whatsapp: 'WhatsApp' }[x.decidedVia] || x.decidedVia)}` : ''}</div>` : ''}</td>
+          <td data-label="${trRu('Решение')}">${esc(DISC_STATUS[x.status] || x.status)}${x.decidedBy ? `<div class="muted jr-small">${esc(x.decidedBy)}${x.decidedVia ? ` · ${esc({ portal: trRu('портал'), telegram: 'Telegram', whatsapp: 'WhatsApp' }[x.decidedVia] || x.decidedVia)}` : ''}</div>` : ''}${reviewText(x)}</td>
         </tr>`).join('')}</tbody></table></div>${showAll('discAll', d.list.length, 20)}` : ('<p class="muted">' + trRu('За этот период скидок не было.') + '</p>');
-      return section('disc', trRu('Скидки'), `${status(st.discMsg)}${pending}${tiles}${groupTable(trRu('По причинам'), trRu('Причина'), d.byReason)}${groupTable(trRu('Кто давал'), trRu('Сотрудник'), d.byStaff)}${deals}`,
-        `${trRu('Скидки из договоров («Документы»). Больше')} ${esc(d.settings.approvePct)}% — ${trRu('только с одобрения владельца или админа.')}`);
+      return section('disc', trRu('Скидки'), `${status(st.discMsg)}${offPrice}${charges}${pending}${tiles}${groupTable(trRu('По причинам'), trRu('Причина'), d.byReason)}${groupTable(trRu('Кто давал'), trRu('Сотрудник'), d.byStaff)}${deals}`,
+        `${trRu('Скидки из договоров («Документы») и броней. Скидка ничего не держит: выдать можно сразу. Больше')} ${esc(d.settings.approvePct)}% ${trRu('и «Свои» — в списке «Вне прайса» у владельца и админа. Агент больше')} ${esc(d.settings.agentPct ?? 10)}% — ${trRu('с одобрения владельца или админа.')}`);
     }
 
     /* ------------------------------------------------------- 1. Сводка */
@@ -1443,6 +1483,17 @@
       if (all) { st[all.dataset.finAll] = true; ctx.rerender(); return true; }
       const dec = el.closest('[data-fin-decide]');
       if (dec) { const [id, ok] = dec.dataset.finDecide.split(':'); dec.disabled = true; decide(Number(id), ok === '1'); return true; }
+      const rev = el.closest('[data-fin-review]');
+      if (rev) { rev.disabled = true; review(Number(rev.dataset.finReview), 'ok'); return true; }
+      const chOpen = el.closest('[data-fin-chargeopen]');
+      if (chOpen) { const id = Number(chOpen.dataset.finChargeopen); st.chargeOpen = st.chargeOpen === id ? null : id; ctx.rerender(); return true; }
+      const ch = el.closest('[data-fin-charge]');
+      if (ch) {
+        const box = ch.closest('[data-fin-chargeform]');
+        ch.disabled = true;
+        review(Number(ch.dataset.finCharge), 'charge', box.querySelector('[name="chargeThb"]').value, box.querySelector('[name="chargeNote"]').value);
+        return true;
+      }
       const aiIgnore = el.closest('[data-fin-aiignore]');
       if (aiIgnore) {
         const [id, on] = aiIgnore.dataset.finAiignore.split(':');

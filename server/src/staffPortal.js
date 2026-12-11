@@ -121,7 +121,7 @@ import { getJournal, fixEvent, getTimesheet, getReconcile, getMedia, importHisto
 import { waStatus, waConfig, waPair, waLogout, observerStatus } from './journal/observer.js';
 import { wabotPortalStatus, wabotPortalSettings, wabotPortalConfig, wabotPortalPair, wabotPortalLogout, wabotSettings, postFleetEvent } from './wabot.js';
 import { groupStatusByPlate } from './journal/reconcile.js';
-import { discountsReport, discountsDecide, discountsSettingsRoute } from './discounts.js';
+import { discountsReport, discountsDecide, discountsReview, discountsSettingsRoute, discountProblems, canApprove as canApproveDiscount } from './discounts.js';
 import { backupRoute, backupDownload, backupSendNow } from './backup.js';
 import { kbRoute, kbSaveRoute, kbDeleteRoute, kbMoveRoute, kbDeliveryRoute } from './kb.js';
 import { payCategoriesRoute, payCategoriesSaveRoute } from './payCategories.js';
@@ -1083,9 +1083,14 @@ async function requestDelete(staff, req, res) {
   sendJson(res, 200, { ok: true });
 }
 
+/** Строки только для владельца и админа: скидки «Вне прайса» и скидки агентов на одобрение (не в группы, не в push) */
+const bossProblems = (staff, lang) => (canApproveDiscount(staff) ? discountProblems(lang) : []);
+
 async function dashboard(req, res, url) {
-  needAny(await requireStaff(req), ['overview.view']);
-  const problems = await problemsCached(url.searchParams.get('lang') || 'en');
+  const staff = await requireStaff(req);
+  needAny(staff, ['overview.view']);
+  const lang = url.searchParams.get('lang') || 'en';
+  const problems = [...await problemsCached(lang), ...bossProblems(staff, lang)];
   sendJson(res, 200, { problems, outlook: bookingOutlook(), requests: requestStats(), limits: LIMITS });
 }
 
@@ -1097,7 +1102,8 @@ async function dashboard(req, res, url) {
 async function alertsRoute(staff, req, res, url) {
   const depts = deptsOf(staff);
   const seesOverview = can(staff, 'overview.view');
-  const all = depts.length || seesOverview ? await problemsCached(url.searchParams.get('lang') || 'en') : [];
+  const lang = url.searchParams.get('lang') || 'en';
+  const all = depts.length || seesOverview ? [...await problemsCached(lang), ...bossProblems(staff, lang)] : [];
   const problems = all.filter((p) => depts.includes(p.category));
   const byTab = {};
   for (const p of problems) if (p.level === 'error' && p.target?.tab) byTab[p.target.tab] = (byTab[p.target.tab] || 0) + 1;
@@ -1957,6 +1963,7 @@ const ROUTES = {
   'POST /api/staff/money/delete': signedIn(moneyDelete),
   'GET /api/staff/discounts': signedIn(discountsReport),
   'POST /api/staff/discounts/decide': signedIn(discountsDecide),
+  'POST /api/staff/discounts/review': signedIn(discountsReview),
   'POST /api/staff/settings/discounts': signedIn(discountsSettingsRoute),
   'GET /api/staff/settings': signedIn(settingsRoute),
   'GET /api/staff/site-contacts': signedIn(siteContactsRoute(jetmobilityDefaults())),

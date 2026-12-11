@@ -79,18 +79,22 @@ test('залог переводом — только с «куда переве�
   assert.deepEqual([d.depositCur, d.depositMethod, d.depositTo], ['EUR', 'transfer', 'Company card']);
 });
 
-test('скидка до 30 % менеджер даёт сам, больше — ждёт владельца или админа', () => {
+test('скидка ничего не держит: больше 30 % — сразу дана, но в «Вне прайса» у владельца и админа', () => {
   assert.equal(discountSettings().approvePct, 30);
-  const ok = saveDocument(contract({ baseTotal: '10000', priceMode: 'custom', customTotal: '7000', discount: { reason: 'Друзья' } }), manager);
+  const ok = saveDocument(contract({ baseTotal: '10000', priceMode: 'custom', customTotal: '7000', discount: { reason: 'Торг' } }), manager);
   assert.equal(activeDiscount(ok).status, 'approved');
   assert.equal(activeDiscount(ok).percent, 30);
-  const wait = saveDocument(contract({ baseTotal: '10000', priceMode: 'custom', customTotal: '6000', discount: { reason: 'Друзья' } }), manager);
-  assert.equal(activeDiscount(wait).status, 'pending');
+  assert.equal(activeDiscount(ok).review, null);
+  const big = saveDocument(contract({ baseTotal: '10000', priceMode: 'custom', customTotal: '6000', discount: { reason: 'Друзья' } }), manager);
+  assert.equal(activeDiscount(big).status, 'approved');
+  assert.equal(activeDiscount(big).review, 'open');
   const byOwner = saveDocument(contract({ baseTotal: '10000', priceMode: 'custom', customTotal: '6000', discount: { reason: 'Торг' } }), owner);
   assert.equal(activeDiscount(byOwner).status, 'approved');
+  assert.equal(activeDiscount(byOwner).review, null);
   const stats = discountStats(Date.now() - 3600000, Date.now() + 1000);
   assert.ok(stats.count >= 3);
-  assert.ok(stats.pending >= 1);
+  assert.equal(stats.pending, 0);
+  assert.ok(stats.offPrice >= 1);
   assert.ok(stats.byReason.some((x) => x.name === 'Друзья'));
   assert.ok(stats.byManager.some((x) => x.name === 'Test Manager'));
 });

@@ -63,7 +63,7 @@ import { AiError } from './ai/claude.js';
 import { vehicleByPhoto, carNow, contractProposal, photoList, vehicleName, dayPart, sameName, VEHICLE_CAPTION } from './ai/proposal.js';
 import { aiLang, warnText } from './ai/aiLang.js';
 import { saveClient, clientByContact } from './crm.js';
-import { discountSettings, recordBookingDiscount, setDecisionHandler, OTHER as OTHER_REASON } from './discounts.js';
+import { discountSettings, recordBookingDiscount, setDecisionHandler, settleCharges, OTHER as OTHER_REASON } from './discounts.js';
 import { agentBookingRequest } from './agent.js';
 import { markOwnBooking } from './agentMarks.js';
 import { addServiceRecord, dropServiceOfOp, CareError } from './vehicleCare.js';
@@ -882,6 +882,12 @@ async function applyOp(kind, f, buffers, kinds, staff) {
       done.push({ type: 'money', dir: 'in', kind: 'return_extra', category: x.cat, thb: m.thb });
       copies.push(() => moneyCopy('Extra paid', m, vehicle, [payCategoryName(x.cat, 'en'), contract?.number].filter(Boolean).join(' · '), staff));
     }
+    // Доплата по скидке «Вне прайса» взята при возврате — её заявка закрывается сама
+    const extraSum = extras.reduce((sum, x) => sum + (Number(x.thb) || 0), 0);
+    if (extraSum > 0) {
+      const paid = await settleCharges({ contractId: contract?.id, plate: vehicle.plate, thb: extraSum }, staff).catch((err) => { console.error('Off-price charge not settled:', err.message); return []; });
+      for (const d of paid) done.push({ type: 'charge', discountId: d.id, number: d.number });
+    }
     // Возврат залога; удержанное остаётся в кассе — его статьи в заметке (выручкой его считает «Закрытие дня»: залог минус возврат)
     if (refund > 0) {
       const m = addCashMove({ dir: 'out', kind: 'deposit_refund', category: 'deposit', amount: refund, currency: 'THB', method: f.refundPay, vehicleId: vehicle.id, contractId: contract?.id, party: renter,
@@ -1046,13 +1052,19 @@ async function applyOp(kind, f, buffers, kinds, staff) {
       vehicleId: vehicle?.id, contractId: contract?.id, party: refund ? contract?.data.renter?.name : inc.payer,
       note: refund ? ([kept.length ? `удержано: ${keptNote(kept)}` : '', text(f.note, 200)].filter(Boolean).join(' · ')) : inc.note
     }, staff);
-    done.push({ type: 'money', dir: refund ? 'out' : 'in', kind, thb: m.thb });
+    const moneyItem = { type: 'money', dir: refund ? 'out' : 'in', kind, thb: m.thb };
+    done.push(moneyItem);
+    // Доплата по скидке «Вне прайса» внесена — её заявка закрывается сама
+    if (!refund && (contract || vehicle)) {
+      const paid = await settleCharges({ contractId: contract?.id, plate: vehicle?.plate, thb: m.thb }, staff).catch((err) => { console.error('Off-price charge not settled:', err.message); return []; });
+      for (const d of paid) done.push({ type: 'charge', discountId: d.id, number: d.number });
+    }
     const head = refund ? 'Deposit returned' : 'Payment';
     const what = [`${head}: ${moneyText(m.amount, m.currency)}`, !refund ? payCategoryName(incCat, 'en') : null, contract?.number || null, vehicle ? `#${vehicle.plate}` : null,
       date === today ? null : `for ${date.slice(8, 10)}.${date.slice(5, 7)}`].filter(Boolean).join(' — ')
       + ((refund ? f.refundPay : inc.method) ? ` (${PAY_EN[refund ? f.refundPay : inc.method]})` : '');
     const wa = await postMoneyEvent([what, ...chargeBlock('Kept from deposit', kept), text(refund ? f.note : inc.note, 200) || null, `[portal money #${m.id} · ${staff.name || staff.email}]`].filter(Boolean).join('\n'), all);
-    done[done.length - 1].wa = wa.status;
+    moneyItem.wa = wa.status;
     if (vehicle) archivePhotos(vehicle, buffers.filter(Boolean).map((buffer) => ({ buffer, caption: 'receipt' })).slice(0, 3), { kind: 'expense', ref: what.slice(0, 60), staff });
   }
 

@@ -1,51 +1,54 @@
 /**
  * ============================================================================
- * Скидки (утвердил владелец)
+ * Скидки (утвердил владелец; «Вне прайса» — решение 11.12)
  * ============================================================================
- * Скидку дают в договоре («Документы»): 5 / 10 / 15 / 20 %, свой %, «минус
- * сумма» или своя цена за всё. Причина обязательна (список — в «Настройках»;
- * «Другое» — только с комментарием). Кто дал и когда — записывается само.
+ * Скидку дают в договоре («Документы»): «Своя цена» за всё — любая, хоть 0 ฿.
+ * Причина обязательна (список — в «Настройках»; «Другое» — только с комментарием).
+ * Кто дал и когда — записывается само.
  *
- * Больше порога (по умолчанию 10 %) — нужно «Одобрить» владельца или админа:
- * запрос уходит в группу для скидок — Telegram (кнопки «Одобрить / Отклонить»),
- * WhatsApp (ответ «+» или «-» на сообщение) или в обе, как выбрано в
- * «Настройках»; одобрить можно и в портале («Финансы» → «Скидки»). Пока скидку
- * не одобрили, договор не подписать, не отправить и технику по нему не выдать.
- * Скидки больше X % (тоже в «Настройках») — сообщение в ту же группу.
- * Отклонили — в договоре снова цена по прайсу.
+ * Скидка ничего не держит: договор сразу обычный, подписи, PDF и выдача — как без
+ * скидки. В группы WhatsApp и Telegram про скидки ничего не уходит.
+ * «💸 Вне прайса» — скидка больше порога (по умолчанию 30 %) или с причиной «Свои»:
+ * видят только владелец и админ, в ⚠ и в «Финансы» → «Скидки». Кнопки:
+ *   «✅ Ок» — проверено (кто и когда остаётся в договоре);
+ *   «💰 Взять доплату» — сумма и комментарий; тому, кто дал скидку, — внутренняя
+ *   заявка «взять доплату», закрывается сама, когда доплату внесут через «＋ Операция» → «Приход».
+ * Агент вне офиса: скидка больше его порога (10 %) ждёт одобрения владельца или админа
+ * (от неё зависит комиссия) — вопрос только в портале, бронь и договор не ждут;
+ * отклонили — в договоре или брони снова цена по прайсу.
  *
- *   GET  /api/staff/discounts?from=&to=   — сделки со скидками, итоги, ждут одобрения
- *   POST /api/staff/discounts/decide       { id, approve } — владелец или админ
- *   POST /api/staff/settings/discounts     — настройки (админ); группа Telegram —
- *     по ссылке t.me/<бот>?startgroup=disc_<код> (выбрать группу в Telegram),
- *     группа WhatsApp — по ссылке-приглашению chat.whatsapp.com/…
+ *   GET  /api/staff/discounts?from=&to=   — сделки со скидками, итоги, «Вне прайса», ждут одобрения
+ *   POST /api/staff/discounts/decide       { id, approve } — владелец или админ (скидка агента)
+ *   POST /api/staff/discounts/review       { id, action: 'ok' | 'charge', thb?, note? } — владелец или админ
+ *   POST /api/staff/settings/discounts     — порог «Вне прайса», порог агента, причины (админ)
  * ============================================================================
  */
 
-import crypto from 'node:crypto';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can, roleOf, isExternal } from './roles.js';
-import { activeStaff, ADMIN_ROLE } from './access.js';
-import { telegramEnabled, telegramBotUsername, sendMessage, inlineKeyboard, answerCallback, tg } from './telegram/api.js';
-import { getStaffChatId } from './staff.js';
-import { wabotSend, syncWatch, wabotJoinGroup } from './wabot.js';
-import { escapeHtml } from './format.js';
+import { createTask, finishTask, TaskError } from './internalRequests.js';
+import { dashboardTranslator } from './dashboardTexts.js';
 
 const q = {
   // Отклонённая скидка остаётся в отчёте («кто просил»), но к договору уже не относится
   active: db.raw.prepare("SELECT * FROM discounts WHERE doc_id = ? AND active = 1 AND status != 'rejected' ORDER BY id DESC LIMIT 1"),
   byId: db.raw.prepare('SELECT * FROM discounts WHERE id = ?'),
   byWa: db.raw.prepare('SELECT * FROM discounts WHERE wa_msg = ? AND active = 1'),
-  insert: db.raw.prepare(`INSERT INTO discounts (doc_id, number, plate, model, client, base_total, kind, value, final_total, percent, reason, comment, status, by_email, by_name, at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+  insert: db.raw.prepare(`INSERT INTO discounts (doc_id, number, plate, model, client, base_total, kind, value, final_total, percent, reason, comment, status, by_email, by_name, at, review)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   deactivate: db.raw.prepare("UPDATE discounts SET active = 0 WHERE doc_id = ? AND active = 1 AND status != 'rejected'"),
   dropDoc: db.raw.prepare('UPDATE discounts SET active = 0 WHERE doc_id = ?'),
   decide: db.raw.prepare('UPDATE discounts SET status = ?, decided_by = ?, decided_at = ?, decided_via = ? WHERE id = ? AND status = ?'),
-  setTg: db.raw.prepare('UPDATE discounts SET tg_chat = ?, tg_msg = ? WHERE id = ?'),
-  setWa: db.raw.prepare('UPDATE discounts SET wa_group = ?, wa_msg = ? WHERE id = ?'),
   between: db.raw.prepare('SELECT * FROM discounts WHERE active = 1 AND at >= ? AND at < ? ORDER BY id DESC'),
-  pending: db.raw.prepare("SELECT * FROM discounts WHERE active = 1 AND status = 'pending' ORDER BY id")
+  pending: db.raw.prepare("SELECT * FROM discounts WHERE active = 1 AND status = 'pending' ORDER BY id"),
+  // «Вне прайса»: ещё не проверены владельцем или админом
+  offPrice: db.raw.prepare("SELECT * FROM discounts WHERE active = 1 AND status != 'rejected' AND review = 'open' ORDER BY id"),
+  // Доплата попрошена, ещё не внесена
+  charges: db.raw.prepare("SELECT * FROM discounts WHERE active = 1 AND review = 'charge' AND charge_done_at IS NULL ORDER BY id"),
+  review: db.raw.prepare("UPDATE discounts SET review = ?, review_by = ?, review_at = ?, review_note = ?, charge_thb = ? WHERE id = ? AND review = 'open'"),
+  chargeTask: db.raw.prepare('UPDATE discounts SET charge_task = ? WHERE id = ?'),
+  chargeDone: db.raw.prepare('UPDATE discounts SET charge_done_at = ?, charge_paid = ?, charge_by = ? WHERE id = ? AND charge_done_at IS NULL')
 };
 
 export class DiscountError extends Error {
@@ -54,13 +57,16 @@ export class DiscountError extends Error {
 
 /* -------------------------------------------------------------- Настройки */
 
-// Причины своей цены — кнопками в договоре; «Другое» — своя причина словами (решение владельца 10.12)
+// Причины своей цены — кнопками в договоре; «Другое» — своя причина словами (решение владельца 10.12).
+// «Свои» есть всегда: такие скидки — в «Вне прайса» при любом проценте (решение владельца 11.12)
+export const OWN = 'Свои (сотрудники, знакомые)';
 export const DEFAULT_REASONS = [
-  'Друзья', 'Торг', 'Постоянный клиент', 'Долгая аренда', 'Низкий сезон', 'Через агента или партнёра',
+  OWN, 'Друзья', 'Торг', 'Постоянный клиент', 'Долгая аренда', 'Низкий сезон', 'Через агента или партнёра',
   'Компенсация (замена, неудобство)', 'Реклама / блогер'
 ];
 export const OTHER = 'Другое';
-const CHANNELS = ['tg', 'wa', 'both'];
+/** «Свои» и «Друзья» — техника своим людям: владелец и админ видят такие скидки всегда */
+export const isOwnReason = (reason) => reason === OWN || reason === 'Друзья';
 
 const num = (key, fallback) => {
   const v = Number(db.getSetting(key));
@@ -87,6 +93,7 @@ export function discountStats(fromMs, toMs) {
   return {
     count: rows.length, avgPct: avg(rows), off: rows.reduce((s, r) => s + Math.max(0, (r.base_total || 0) - (r.final_total || 0)), 0),
     pending: rows.filter((r) => r.status === 'pending').length,
+    offPrice: rows.filter((r) => r.review).length, free: rows.filter((r) => r.final_total === 0).length,
     byReason: group((r) => r.reason), byManager: group((r) => r.by_name || r.by_email)
   };
 }
@@ -95,15 +102,11 @@ export function discountSettings() {
   let reasons = DEFAULT_REASONS;
   try { reasons = JSON.parse(db.getSetting('disc_reasons') || 'null') || DEFAULT_REASONS; } catch { /* по умолчанию */ }
   return {
+    // «Вне прайса»: скидки больше этого % — в списке у владельца и админа (выдать можно сразу)
     approvePct: num('disc_approve_pct', 30),
-    notifyPct: num('disc_notify_pct', 10),
     // Агент вне офиса даёт сам до этого % (бронь и договор); больше — одобряет владелец или админ
     agentPct: num('disc_agent_pct', 10),
-    channels: CHANNELS.includes(db.getSetting('disc_channels')) ? db.getSetting('disc_channels') : 'tg',
-    tgChat: db.getSetting('disc_tg_chat') || null,
-    tgTitle: db.getSetting('disc_tg_title') || null,
-    waGroup: db.getSetting('disc_wa_group') || null,
-    reasons: reasons.filter((r) => r && r !== OTHER)
+    reasons: [OWN, ...reasons.filter((r) => r && r !== OTHER && r !== OWN)]
   };
 }
 
@@ -114,92 +117,16 @@ export function saveDiscountSettings(body) {
     return n;
   };
   if (body.approvePct !== undefined) db.setSetting('disc_approve_pct', String(pct(body.approvePct)));
-  if (body.notifyPct !== undefined) db.setSetting('disc_notify_pct', String(pct(body.notifyPct)));
   if (body.agentPct !== undefined) db.setSetting('disc_agent_pct', String(pct(body.agentPct)));
-  if (body.channels !== undefined) {
-    if (!CHANNELS.includes(body.channels)) throw new DiscountError('bad_channels');
-    db.setSetting('disc_channels', body.channels);
-  }
-  if (body.waGroup !== undefined) db.setSetting('disc_wa_group', body.waGroup ? String(body.waGroup).slice(0, 80) : '');
-  // Рабочая группа Telegram — тоже для скидок
-  if (body.tgUseStaff) {
-    const chat = getStaffChatId();
-    if (!chat) throw new DiscountError('no_tg_group');
-    db.setSetting('disc_tg_chat', String(chat));
-    db.setSetting('disc_tg_title', '');
-  }
-  // Ссылка «выбрать группу в Telegram»: одноразовый код на 30 минут
-  if (body.tgLink) {
-    if (!telegramEnabled || !telegramBotUsername()) throw new DiscountError('telegram_off');
-    db.setSetting('disc_tg_token', `${crypto.randomBytes(9).toString('base64url')}|${Date.now() + LINK_MS}`);
-  }
-  if (body.tgUnbind) { db.setSetting('disc_tg_chat', ''); db.setSetting('disc_tg_title', ''); }
   if (body.reasons !== undefined) {
-    const list = String(body.reasons).split('\n').map((r) => r.replace(/\s+/g, ' ').trim().slice(0, 60)).filter((r) => r && r !== OTHER);
-    if (!list.length) throw new DiscountError('no_reasons');
+    const list = String(body.reasons).split('\n').map((r) => r.replace(/\s+/g, ' ').trim().slice(0, 60)).filter((r) => r && r !== OTHER && r !== OWN);
     db.setSetting('disc_reasons', JSON.stringify([...new Set(list)].slice(0, 20)));
   }
-  syncWatch();
   return discountSettings();
 }
 
-const LINK_MS = 30 * 60000;
-const linkToken = () => {
-  const [token, until] = String(db.getSetting('disc_tg_token') || '').split('|');
-  return token && Number(until) > Date.now() ? { token, until: Number(until) } : null;
-};
-
-/** Названия групп Telegram — у Telegram, раз в 10 минут (группу могли переименовать) */
-const titles = new Map();
-async function chatTitle(chatId) {
-  if (!telegramEnabled || !chatId) return null;
-  const hit = titles.get(String(chatId));
-  if (hit && Date.now() - hit.at < 600000) return hit.title;
-  let title = null;
-  try { title = (await tg('getChat', { chat_id: chatId }))?.title || null; } catch { /* бот не в группе */ }
-  titles.set(String(chatId), { title, at: Date.now() });
-  return title;
-}
-
-/** Настройки для портала: с настоящими названиями групп и ссылкой привязки */
-export async function discountSettingsView() {
-  const s = discountSettings();
-  const staffChat = getStaffChatId();
-  const [tgTitle, staffTitle] = await Promise.all([chatTitle(s.tgChat), chatTitle(staffChat)]);
-  if (tgTitle && tgTitle !== s.tgTitle) db.setSetting('disc_tg_title', tgTitle);
-  const link = linkToken();
-  const bot = telegramBotUsername();
-  return {
-    ...s, tgTitle: tgTitle || s.tgTitle, tgFound: Boolean(tgTitle),
-    tgIsStaff: Boolean(s.tgChat && staffChat && String(s.tgChat) === String(staffChat)),
-    staffTgGroup: Boolean(staffChat), staffTgTitle: staffTitle,
-    telegram: telegramEnabled && Boolean(bot),
-    tgLink: link && bot ? { url: `https://t.me/${bot}?startgroup=disc_${link.token}`, until: new Date(link.until).toISOString() } : null
-  };
-}
-
-/** /start disc_<код> в группе (пришло по ссылке из портала) — эта группа для скидок */
-export async function bindDiscountGroupByLink(msg, token) {
-  const link = linkToken();
-  if (!link || !token || token !== link.token) {
-    return sendMessage(msg.chat.id, 'Ссылка для привязки устарела. Создайте новую в портале: «Настройки» → «💸 Скидки».');
-  }
-  db.setSetting('disc_tg_token', '');
-  db.setSetting('disc_tg_chat', String(msg.chat.id));
-  db.setSetting('disc_tg_title', String(msg.chat.title || '').slice(0, 80));
-  titles.delete(String(msg.chat.id));
-  console.log(`Discount group bound by link: ${msg.chat.title || msg.chat.id}`);
-  return sendMessage(msg.chat.id, '✅ Сюда будут приходить запросы на скидки и сообщения о больших скидках. Одобрять могут владелец и админы (их Telegram ID — в «Доступах» портала).');
-}
-
-/** /discounts в группе Telegram — эта группа для запросов на скидки (только админ группы) */
-export async function bindDiscountGroup(msg) {
-  const member = await tg('getChatMember', { chat_id: msg.chat.id, user_id: msg.from.id });
-  if (!['creator', 'administrator'].includes(member.status)) return sendMessage(msg.chat.id, 'Привязать группу для скидок может только админ этой группы.');
-  db.setSetting('disc_tg_chat', String(msg.chat.id));
-  db.setSetting('disc_tg_title', String(msg.chat.title || 'группа').slice(0, 80));
-  return sendMessage(msg.chat.id, '✅ Сюда будут приходить запросы на скидки и сообщения о больших скидках. Одобрять могут владелец и админы (их Telegram ID — в «Доступах» портала).');
-}
+/** Настройки для портала («Настройки» → «💸 Скидки») */
+export const discountSettingsView = () => ({ ...discountSettings(), own: OWN });
 
 /* ------------------------------------------------------------- Расчёт */
 
@@ -210,10 +137,11 @@ export function computeDiscount(base, kind, value) {
   const b = Math.round(Number(base) || 0);
   const v = Number(value);
   if (!(b > 0)) throw new DiscountError('no_base_price');
-  if (!KINDS.includes(kind) || !Number.isFinite(v) || v <= 0) throw new DiscountError('bad_discount');
+  // Своя цена — хоть 0 ฿ (бесплатно своим, решение владельца 11.12); процент — до 100
+  if (!KINDS.includes(kind) || !Number.isFinite(v) || v < 0 || (v === 0 && kind !== 'price')) throw new DiscountError('bad_discount');
   let final;
   if (kind === 'percent') {
-    if (v >= 100) throw new DiscountError('bad_discount');
+    if (v > 100) throw new DiscountError('bad_discount');
     final = Math.round(b * (1 - v / 100));
   } else if (kind === 'amount') final = Math.round(b - v);
   else final = Math.round(v);
@@ -225,13 +153,15 @@ export const canApprove = (staff) => roleOf(staff) === 'owner' || can(staff, 'ac
 
 // Скидка брони (без договора): doc_id = −номер операции — договоров с таким id нет
 const opOf = (r) => (r && r.doc_id < 0 ? -r.doc_id : null);
-const where = (r) => (opOf(r) ? r.number : `Договор ${r.number}`);
 
 const view = (r) => (r ? {
   id: r.id, docId: r.doc_id > 0 ? r.doc_id : null, opId: opOf(r), number: r.number, plate: r.plate, model: r.model, client: r.client,
   base: r.base_total, kind: r.kind, value: r.value, final: r.final_total, off: r.base_total - r.final_total, percent: r.percent,
-  reason: r.reason, comment: r.comment, status: r.status, by: r.by_name || r.by_email, at: r.at,
-  decidedBy: r.decided_by, decidedAt: r.decided_at, decidedVia: r.decided_via
+  reason: r.reason, comment: r.comment, status: r.status, by: r.by_name || r.by_email, byEmail: r.by_email, at: r.at,
+  decidedBy: r.decided_by, decidedAt: r.decided_at, decidedVia: r.decided_via,
+  // «Вне прайса»: open — ждёт владельца или админа; ok — проверено; charge — попросили доплату
+  review: r.review || null, reviewBy: r.review_by, reviewAt: r.review_at, reviewNote: r.review_note,
+  charge: r.review === 'charge' ? { thb: r.charge_thb, task: r.charge_task, doneAt: r.charge_done_at, paid: r.charge_paid, by: r.charge_by } : null
 } : null);
 
 export const activeDiscount = (docId) => (Number(docId) > 0 ? view(q.active.get(Number(docId))) : null);
@@ -241,7 +171,7 @@ export const dropDocDiscounts = (docId) => { q.dropDoc.run(Number(docId) || 0); 
 
 /**
  * Скидка договора после сохранения: input — { base, kind, value, reason, comment } или null.
- * Та же скидка — статус не меняем; новая — заново (сверх порога — на одобрение).
+ * Та же скидка — статус и отметку «Вне прайса» не меняем; новая — заново (см. ruleFor).
  * Возвращает скидку (view) или null.
  */
 export function syncContractDiscount(doc, contract, input, staff) {
@@ -258,94 +188,52 @@ export function syncContractDiscount(doc, contract, input, staff) {
   if (current && current.base_total === Math.round(input.base) && current.kind === input.kind && Number(current.value) === Number(input.value)
     && current.reason === reason && (current.comment || null) === comment && current.status !== 'rejected') return view(current);
   q.deactivate.run(doc.id);
-  const s = discountSettings();
-  const status = percent > limitOf(staff, s) && !canApprove(staff) ? 'pending' : 'approved';
+  const { status, review } = ruleFor(staff, percent, reason);
   const at = new Date().toISOString();
   const id = Number(q.insert.run(doc.id, doc.number, contract.plate || '', contract.model || '', contract.renter?.name || '', Math.round(input.base), input.kind, Number(input.value),
-    final, percent, reason, comment, status, staff?.email || null, staff?.name || staff?.email || null, at).lastInsertRowid);
+    final, percent, reason, comment, status, staff?.email || null, staff?.name || staff?.email || null, at, review).lastInsertRowid);
   const row = q.byId.get(id);
-  console.log(`Discount ${percent}% on ${doc.number} by ${staff?.email} — ${status}`);
-  if (status === 'pending') announce(row, true).catch((err) => console.error('Discount request not sent:', err.message));
-  else if (percent > s.notifyPct) announce(row, false).catch((err) => console.error('Discount notice not sent:', err.message));
+  console.log(`Discount ${percent}% on ${doc.number} by ${staff?.email} — ${status}${review ? ' · off price' : ''}`);
   return view(row);
+}
+
+/**
+ * Что будет со скидкой: агент вне офиса сверх своего порога — ждёт одобрения (комиссия от неё зависит);
+ * остальные — сразу. «Вне прайса» (видят владелец и админ): больше порога или «Свои»;
+ * свои скидки владельца и админа туда не идут
+ */
+function ruleFor(staff, percent, reason, s = discountSettings()) {
+  if (isExternal(staff)) return { status: percent > limitOf(staff, s) ? 'pending' : 'approved', review: null };
+  const offPrice = !canApprove(staff) && (percent > s.approvePct || isOwnReason(reason));
+  return { status: 'approved', review: offPrice ? 'open' : null };
 }
 
 /** Сколько % сотрудник даёт без одобрения: агент вне офиса — свой порог (не больше общего) */
 const limitOf = (staff, s = discountSettings()) => (isExternal(staff) ? Math.min(s.agentPct, s.approvePct) : s.approvePct);
 
 /**
- * Скидка брони агента: { opId, plate, model, client, base, final, reason, comment }.
- * Сверх порога агента — на одобрение владельцу или админу (бронь при этом уже стоит).
+ * Скидка брони: { opId, plate, model, client, base, final, reason, comment }.
+ * Агент сверх своего порога — на одобрение владельцу или админу (бронь при этом уже стоит).
  * Возвращает скидку (view) или null (цена не ниже прайса)
  */
 export function recordBookingDiscount(input, staff) {
   const reason = String(input.reason || '').replace(/\s+/g, ' ').trim().slice(0, 60);
   const comment = String(input.comment || '').replace(/\s+/g, ' ').trim().slice(0, 200) || null;
-  if (!(Number(input.base) > 0) || !(Number(input.final) < Number(input.base))) return null;
+  if (!(Number(input.base) > 0) || !(Number(input.final) >= 0) || !(Number(input.final) < Number(input.base))) return null;
   if (!reason) throw new DiscountError('reason_required');
   if (reason === OTHER && !comment) throw new DiscountError('comment_required');
   const { final, percent } = computeDiscount(input.base, 'price', input.final);
-  const s = discountSettings();
-  const status = percent > limitOf(staff, s) && !canApprove(staff) ? 'pending' : 'approved';
+  const { status, review } = ruleFor(staff, percent, reason);
   const opId = Number(input.opId) || 0;
   const id = Number(q.insert.run(-opId, `Бронь #${opId}`, input.plate || '', input.model || '', input.client || '', Math.round(input.base), 'price', final,
-    final, percent, reason, comment, status, staff?.email || null, staff?.name || staff?.email || null, new Date().toISOString()).lastInsertRowid);
+    final, percent, reason, comment, status, staff?.email || null, staff?.name || staff?.email || null, new Date().toISOString(), review).lastInsertRowid);
   const row = q.byId.get(id);
-  console.log(`Discount ${percent}% on booking #${opId} by ${staff?.email} — ${status}`);
-  if (status === 'pending') announce(row, true).catch((err) => console.error('Discount request not sent:', err.message));
-  else if (percent > s.notifyPct) announce(row, false).catch((err) => console.error('Discount notice not sent:', err.message));
+  console.log(`Discount ${percent}% on booking #${opId} by ${staff?.email} — ${status}${review ? ' · off price' : ''}`);
   return view(row);
 }
 
 /** Бронь отменили — её скидка уходит из отчёта */
 export const dropBookingDiscount = (opId) => { if (Number(opId) > 0) q.dropDoc.run(-Number(opId)); };
-
-/* ------------------------------------------------------- Сообщения в группы */
-
-const money = (n) => `${new Intl.NumberFormat('ru-RU').format(n)} ฿`;
-const KIND_TEXT = (r) => (r.kind === 'percent' ? `${r.value}%` : r.kind === 'amount' ? `−${money(r.value)}` : `своя цена ${money(r.value)}`);
-
-function messageText(r, request, html) {
-  const e = html ? escapeHtml : (s) => String(s ?? '');
-  const b = (s) => (html ? `<b>${e(s)}</b>` : s);
-  const head = request ? `💸 ${b(`Запрос скидки ${r.percent}%`)} — нужно одобрение` : `💸 ${b(`Скидка ${r.percent}%`)}`;
-  const lines = [
-    head,
-    `${e(where(r))} · ${e(r.client || '—')}`,
-    `${e(r.model || '')}${r.plate ? ` #${e(r.plate)}` : ''}`,
-    `По прайсу ${money(r.base_total)} → ${b(money(r.final_total))} (${e(KIND_TEXT(r))}, −${money(r.base_total - r.final_total)})`,
-    `Причина: ${e(r.reason)}${r.comment ? ` — «${e(r.comment)}»` : ''}`,
-    `Дал(а): ${e(r.by_name || r.by_email || '—')}`
-  ];
-  if (r.status === 'approved' && r.decided_by) lines.push(`✅ Одобрил(а): ${e(r.decided_by)}`);
-  if (r.status === 'rejected') lines.push(`❌ Отклонил(а): ${e(r.decided_by)} — ${opOf(r) ? 'в брони' : 'в договоре'} цена по прайсу`);
-  return lines.join('\n');
-}
-
-async function announce(r, request) {
-  const s = discountSettings();
-  if ((s.channels === 'tg' || s.channels === 'both') && s.tgChat && telegramEnabled) {
-    const markup = request ? { reply_markup: inlineKeyboard([[{ text: '✅ Одобрить', callback_data: `disc:ok:${r.id}` }, { text: '❌ Отклонить', callback_data: `disc:no:${r.id}` }]]) } : {};
-    const sent = await sendMessage(s.tgChat, messageText(r, request, true), markup).catch((err) => { console.error('Discount to Telegram failed:', err.message); return null; });
-    if (sent?.message_id) q.setTg.run(String(s.tgChat), sent.message_id, r.id);
-  }
-  if ((s.channels === 'wa' || s.channels === 'both') && s.waGroup) {
-    const text = messageText(r, request, false) + (request ? '\n\nОтветьте на это сообщение «+» — одобрить, «-» — отклонить (владелец или админ).' : '');
-    const id = await wabotSend(s.waGroup, text).catch((err) => { console.error('Discount to WhatsApp failed:', err.code || err.message); return null; });
-    if (id) q.setWa.run(s.waGroup, String(id), r.id);
-  }
-}
-
-/** После решения — обновить сообщение в Telegram (без кнопок) и ответить в WhatsApp */
-async function announceDecision(r) {
-  if (r.tg_chat && r.tg_msg && telegramEnabled) {
-    await tg('editMessageText', { chat_id: r.tg_chat, message_id: r.tg_msg, text: messageText(r, true, true), parse_mode: 'HTML' }).catch(() => null);
-  }
-  if (r.wa_group && r.wa_msg) {
-    await wabotSend(r.wa_group, r.status === 'approved' ? `✅ Скидку по ${r.number} одобрил(а) ${r.decided_by}` : `❌ Скидку по ${r.number} отклонил(а) ${r.decided_by} — ${opOf(r) ? 'в брони' : 'в договоре'} цена по прайсу`,
-      { id: r.wa_msg, fromMe: true, text: `Запрос скидки ${r.percent}%` }).catch(() => null);
-  }
-}
 
 /* ------------------------------------------------------------- Решение */
 
@@ -353,6 +241,7 @@ const onDecided = [];
 /** Что сделать после решения: договор (documents.js) и бронь (operations.js) — отклонили, цена по прайсу */
 export const setDecisionHandler = (fn) => { onDecided.push(fn); };
 
+/** Скидка агента: одобрить или отклонить (владелец или админ, только в портале) */
 export async function decideDiscount(id, approve, who, via) {
   const r = q.byId.get(Number(id) || 0);
   if (!r || !r.active) throw new DiscountError('unknown_discount');
@@ -362,56 +251,98 @@ export async function decideDiscount(id, approve, who, via) {
   const fresh = q.byId.get(r.id);
   console.log(`Discount #${r.id} (${r.number}) ${status} by ${who} via ${via}`);
   for (const fn of onDecided) await Promise.resolve().then(() => fn(view(fresh))).catch((err) => console.error('Discount decision handler failed:', err.message));
-  await announceDecision(fresh);
   return view(fresh);
 }
 
-/** Владелец или админ по Telegram ID / номеру WhatsApp (из «Доступов») */
-function approverBy(match) {
-  const s = activeStaff().find((x) => (x.roleId === ADMIN_ROLE || x.roleId === 'owner') && match(x));
-  return s ? s.name || s.email : null;
-}
+/* ------------------------------------------------------- «Вне прайса» */
 
-/** Кнопка в Telegram: disc:ok:12 / disc:no:12 */
-export async function handleDiscountCallback(query, action, value) {
-  const who = approverBy((x) => x.telegramId && String(x.telegramId) === String(query.from.id));
-  if (!who) return answerCallback(query, 'Одобрять скидки могут только владелец и админ (Telegram ID — в «Доступах»).');
+const thbText = (n) => `${new Intl.NumberFormat('ru-RU').format(Number(n) || 0)} ฿`;
+const where = (r) => (opOf(r) ? r.number : `Договор ${r.number}`);
+
+/**
+ * Владелец или админ разобрал скидку «Вне прайса»: ok — проверено; charge — взять доплату thb ฿:
+ * тому, кто дал скидку, — внутренняя заявка (лично, не в группы); закроется сама при «Приходе» по договору или технике
+ */
+export async function reviewDiscount(id, action, staff, input = {}) {
+  if (!canApprove(staff)) throw new DiscountError('owner_or_admin_only');
+  const r = q.byId.get(Number(id) || 0);
+  if (!r || !r.active || r.status === 'rejected') throw new DiscountError('unknown_discount');
+  if (r.review !== 'open') throw new DiscountError('already_reviewed');
+  const note = String(input.note || '').replace(/\s+/g, ' ').trim().slice(0, 300) || null;
+  const who = staff.name || staff.email;
+  const at = new Date().toISOString();
+  if (action === 'ok') {
+    q.review.run('ok', who, at, note, null, r.id);
+    console.log(`Discount #${r.id} (${r.number}) off price checked by ${staff.email}`);
+    return view(q.byId.get(r.id));
+  }
+  if (action !== 'charge') throw new DiscountError('bad_action');
+  const thb = Math.round(Number(String(input.thb ?? '').replace(/[\s,]/g, '')));
+  if (!Number.isFinite(thb) || thb <= 0 || thb > 1e7) throw new DiscountError('bad_amount');
+  if (!q.review.run('charge', who, at, note, thb, r.id).changes) throw new DiscountError('already_reviewed');
+  const body = {
+    title: `💰 Взять доплату ${thbText(thb)} — ${where(r)}${r.plate ? ` #${r.plate}` : ''}`,
+    details: [`Скидка «Вне прайса»: по прайсу ${thbText(r.base_total)} → ${thbText(r.final_total)} (−${r.percent} %, ${r.reason}).`,
+      r.client ? `Клиент: ${r.client}.` : '', note ? `Комментарий: ${note}` : '',
+      'Когда возьмёте — внесите через «＋ Операция»: «Приход» на этот договор или технику, или доплатой при «Возврате». Заявка закроется сама.'].filter(Boolean).join('\n'),
+    assigneeEmail: r.by_email || '', priority: 'high'
+  };
+  let task = null;
   try {
-    const r = await decideDiscount(value, action === 'ok', who, 'telegram');
-    return answerCallback(query, r.status === 'approved' ? 'Скидка одобрена' : 'Скидка отклонена');
+    task = await createTask(staff, body, { quiet: true });
   } catch (err) {
-    return answerCallback(query, err.code === 'already_decided' ? 'Уже решено' : 'Не получилось');
+    // Сотрудника, который дал скидку, уже нет в «Доступах» — заявка без исполнителя
+    if (!(err instanceof TaskError) || err.code !== 'bad_assignee') throw err;
+    task = await createTask(staff, { ...body, assigneeEmail: '' }, { quiet: true });
   }
+  q.chargeTask.run(task.id, r.id);
+  console.log(`Discount #${r.id} (${r.number}) off price: charge ${thb} THB asked by ${staff.email} → T-${task.id}`);
+  return view(q.byId.get(r.id));
 }
 
-/** Ответ в WhatsApp на запрос скидки: «+» — одобрить, «-» — отклонить. true — это был ответ про скидку */
-export async function handleDiscountWaReply(body, say) {
-  const r = body.quotedId ? q.byWa.get(String(body.quotedId)) : null;
-  if (!r) return false;
-  const text = String(body.text || '').trim();
-  // \b в JS не видит границу кириллических слов — проверяем «не буква дальше»
-  const yes = /^(\+|➕|👍|✅|(ок|ok|да)(?!\p{L})|одобр)/iu.test(text);
-  const no = /^(-|—|➖|❌|(нет|no)(?!\p{L})|отклон)/iu.test(text);
-  if (!yes && !no) return true;
-  const phone = String(body.author || '').replace(/\D/g, '');
-  const who = approverBy((x) => String(x.whatsapp || '').replace(/\D/g, '').endsWith(phone.slice(-9)) && phone.length >= 8);
-  if (!who) {
-    await say('Одобрять скидки могут только владелец и админ (номер WhatsApp — в «Доступах» портала).');
-    return true;
+/**
+ * «Приход» из «＋ Операция»: если по этому договору (или технике) попросили доплату — она внесена,
+ * заявка закрывается. Возвращает закрытые доплаты
+ */
+export async function settleCharges({ contractId, plate, thb, at }, staff) {
+  const after = at || new Date().toISOString();
+  const open = q.charges.all().filter((r) => r.review_at <= after
+    && ((contractId && r.doc_id === Number(contractId)) || (!contractId && plate && r.plate === plate)));
+  const out = [];
+  for (const r of open) {
+    if (!q.chargeDone.run(after, Math.round(Number(thb) || 0), staff?.name || staff?.email || null, r.id).changes) continue;
+    out.push(view(q.byId.get(r.id)));
+    console.log(`Discount #${r.id} (${r.number}): charge paid ${thb} THB by ${staff?.email}`);
+    if (r.charge_task) {
+      await finishTask(r.charge_task, staff, `доплата внесена: ${thbText(thb)}`)
+        .catch((err) => console.error(`Discount #${r.id}: task T-${r.charge_task} not closed:`, err.code || err.message));
+    }
   }
-  try {
-    await decideDiscount(r.id, yes, who, 'whatsapp');
-  } catch (err) {
-    if (err.code === 'already_decided') await say('По этой скидке уже решили.');
-  }
-  return true;
+  return out;
 }
 
-/** Группа WhatsApp для скидок — wabot читает ответы и в ней */
-export const discountWaGroup = () => {
-  const s = discountSettings();
-  return s.channels === 'wa' || s.channels === 'both' ? s.waGroup : null;
-};
+/**
+ * Строки ⚠ и «Обзора» — только для владельца и админа: «Вне прайса» и скидки агентов, ждущие
+ * одобрения (▲, отдел продаж). По нажатию — договор или «Финансы» → «Скидки»
+ */
+export function discountProblems(lang = 'en') {
+  const tx = dashboardTranslator(lang);
+  const target = (r) => (r.doc_id > 0 ? { tab: 'docs', doc: r.doc_id } : { tab: 'finance', q: 'disc' });
+  const what = (r) => `${r.number}${r.plate ? ` #${r.plate}` : ''}`;
+  const money = (r) => tx.t('offPrice.money', { base: thbText(r.base_total), final: thbText(r.final_total), pct: r.percent });
+  return [
+    ...q.pending.all().map((r) => ({
+      category: 'sales', group: 'discounts', code: 'disc_pending', level: 'warning', target: target(r),
+      title: tx.t('discPending.title', { what: what(r) }),
+      detail: `${money(r)} · ${r.reason}${r.comment ? ` — «${r.comment}»` : ''} · ${r.by_name || r.by_email || '—'}`
+    })),
+    ...q.offPrice.all().map((r) => ({
+      category: 'sales', group: 'discounts', code: 'off_price', level: 'warning', target: target(r),
+      title: tx.t('offPrice.title', { what: what(r) }),
+      detail: `${money(r)} · ${r.reason}${r.comment ? ` — «${r.comment}»` : ''} · ${r.by_name || r.by_email || '—'}`
+    }))
+  ];
+}
 
 /* ------------------------------------------------------------ Маршруты */
 
@@ -424,7 +355,7 @@ const call = async (fn) => {
   }
 };
 
-/** Сделки со скидками за период, итоги по причинам и сотрудникам, ждут одобрения */
+/** Сделки со скидками за период, итоги по причинам и сотрудникам; ждут одобрения; «Вне прайса» */
 export async function discountsReport(staff, req, res, url) {
   if (!can(staff, 'finance.view') && !canApprove(staff)) throw new HttpError(403, 'no_section_access');
   const to = String(url.searchParams.get('to') || '');
@@ -444,11 +375,16 @@ export async function discountsReport(staff, req, res, url) {
     }
     return [...m.values()].sort((x, y) => y.off - x.off);
   };
+  const boss = canApprove(staff);
+  const s = discountSettings();
   sendJson(res, 200, {
-    list, canApprove: canApprove(staff), settings: { approvePct: discountSettings().approvePct },
-    totals: { count: given.length, off: given.reduce((s, x) => s + x.off, 0), base: given.reduce((s, x) => s + x.base, 0) },
+    list, canApprove: boss, settings: { approvePct: s.approvePct, agentPct: s.agentPct },
+    totals: { count: given.length, off: given.reduce((sum, x) => sum + x.off, 0), base: given.reduce((sum, x) => sum + x.base, 0) },
     byReason: group('reason'), byStaff: group('by'),
-    pending: q.pending.all().map(view)
+    pending: q.pending.all().map(view),
+    // «Вне прайса» и попрошенные доплаты — только владельцу и админу (за всё время, пока не разобраны)
+    offPrice: boss ? q.offPrice.all().map(view) : [],
+    charges: boss ? q.charges.all().map(view) : []
   });
 }
 
@@ -458,17 +394,16 @@ export async function discountsDecide(staff, req, res) {
   sendJson(res, 200, { discount: await call(() => decideDiscount(id, Boolean(approve), staff.name || staff.email, 'portal')) });
 }
 
+/** «Вне прайса»: ✅ Ок или 💰 Взять доплату (владелец или админ) */
+export async function discountsReview(staff, req, res) {
+  if (!canApprove(staff)) throw new HttpError(403, 'owner_or_admin_only');
+  const { id, action, thb, note } = await readJson(req);
+  sendJson(res, 200, { discount: await call(() => reviewDiscount(id, action, staff, { thb, note })) });
+}
+
 export async function discountsSettingsRoute(staff, req, res) {
   if (!can(staff, 'access.admin')) throw new HttpError(403, 'admin_only');
   const body = await readJson(req);
-  let joined = null;
-  if (body.waInvite) {
-    // Бот вступает в группу по ссылке-приглашению, и она становится группой для скидок
-    joined = await wabotJoinGroup(body.waInvite);
-    body.waGroup = joined.id;
-    if (!body.channels) body.channels = discountSettings().channels === 'tg' ? 'both' : undefined;
-  }
   await call(() => saveDiscountSettings(body));
-  sendJson(res, 200, { settings: await discountSettingsView(), joined });
+  sendJson(res, 200, { settings: discountSettingsView() });
 }
-

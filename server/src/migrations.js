@@ -1871,7 +1871,8 @@ export const MIGRATIONS = [
   { version: 40, name: 'Правки сообщений рабочей группы: прочитана ли новая версия', up: waEdits },
   { version: 41, name: 'Своя цена в договоре: менеджер сам даёт скидку до 30 %, причины «Друзья» и «Торг»', up: contractOwnPrice },
   { version: 42, name: 'Наличные агента вне офиса: сдал в офис, оставил себе комиссию', up: agentCash },
-  { version: 43, name: 'Бронь «от агента»: отметка, вопрос «какой агент?», заявка агента', up: agentMarks }
+  { version: 43, name: 'Бронь «от агента»: отметка, вопрос «какой агент?», заявка агента', up: agentMarks },
+  { version: 44, name: 'Скидки «Вне прайса»: проверено владельцем или админом, доплата', up: offPrice }
 ];
 
 /**
@@ -1959,6 +1960,19 @@ function contractOwnPrice(db) {
     const add = ['Друзья', 'Торг'].filter((r) => !list.includes(r));
     if (add.length) set('disc_reasons', JSON.stringify([...add, ...list].slice(0, 20)));
   }
+}
+
+/**
+ * Миграция 44: скидка «Вне прайса» (решение владельца 11.12) — больше порога или «Свои»: ничего не
+ * держит, владелец и админ разбирают её в портале: review = open → ok (проверено) или charge
+ * (взять доплату charge_thb ฿: внутренняя заявка charge_task, внесли — charge_done_at, charge_paid)
+ */
+function offPrice(db) {
+  addColumns(db, 'discounts', [
+    ['review', 'TEXT'], ['review_by', 'TEXT'], ['review_at', 'TEXT'], ['review_note', 'TEXT'],
+    ['charge_thb', 'INTEGER'], ['charge_task', 'INTEGER'], ['charge_done_at', 'TEXT'], ['charge_paid', 'INTEGER'], ['charge_by', 'TEXT']
+  ]);
+  db.exec("CREATE INDEX IF NOT EXISTS discounts_review ON discounts (review) WHERE review IN ('open', 'charge')");
 }
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

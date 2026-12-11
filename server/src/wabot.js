@@ -22,7 +22,6 @@
  */
 
 import { digits } from './util.js';
-import { handleDiscountWaReply, discountWaGroup } from './discounts.js';
 import { config } from './config.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can } from './roles.js';
@@ -192,10 +191,13 @@ function saveStatus(body) {
   }
 }
 
-/** Группы WhatsApp, где бот читает ответы (кроме рабочей): группа для скидок */
+/**
+ * Группы WhatsApp, где бот читает ответы (кроме рабочей). Сейчас таких нет: группу для скидок убрали
+ * (скидки разбирают в портале, решение владельца 11.12) — пустой список снимает старую
+ */
 let watchSyncing = false;
 export function syncWatch(current = null) {
-  const wanted = [discountWaGroup()].filter(Boolean);
+  const wanted = [];
   if (current && JSON.stringify([...current].sort()) === JSON.stringify([...wanted].sort())) return;
   if (watchSyncing || !wabotConfigured) return;
   watchSyncing = true;
@@ -706,10 +708,6 @@ export async function noteTakenInWaGroup(request, via = 'tg') {
  */
 async function handleGroupReply(body) {
   const groupId = status.groupId;
-  // Ответ на запрос скидки («+» / «-») — в группе для скидок или в рабочей
-  const fromGroup = body.groupId || groupId;
-  const sayIn = (text) => wabotSend(fromGroup, text, { id: body.id, participant: body.authorJid || undefined, text: String(body.text || '') }).catch(() => null);
-  if (await handleDiscountWaReply(body, sayIn)) return;
   if (body.groupId && body.groupId !== groupId) return;
   const text = String(body.text || '').trim();
   const author = digits(body.author);

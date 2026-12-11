@@ -1026,7 +1026,7 @@
       dlg.addEventListener('click', (event) => {
         if (event.target.closest('[data-warn-close]')) return dlg.close();
         const go = event.target.closest('[data-problem]');
-        if (go) { dlg.close(); goProblem(go.dataset.problem, go.dataset.q || '', go.dataset.deal); }
+        if (go) { dlg.close(); goProblem(go.dataset.problem, go.dataset.q || '', go.dataset.deal, go.dataset.doc); }
       });
       document.body.appendChild(dlg);
     }
@@ -2473,13 +2473,31 @@
       : `<span class="problem__level problem__level--warning">▲ ${esc(t('ov.warning'))}</span>`;
     const body = `${level}<span class="problem__main"><span class="problem__title">${esc(p.title)}</span><span class="problem__detail">${esc(p.detail || '')}</span></span>`;
     return p.target && tabs().some((x) => x.id === p.target.tab)
-      ? `<button type="button" class="problem" data-problem="${esc(p.target.tab)}" data-q="${esc(p.target.q || '')}"${p.target.deal ? ` data-deal="${Number(p.target.deal)}"` : ''}>${body}<span class="problem__go" aria-hidden="true">›</span></button>`
+      ? `<button type="button" class="problem" data-problem="${esc(p.target.tab)}" data-q="${esc(p.target.q || '')}"${p.target.deal ? ` data-deal="${Number(p.target.deal)}"` : ''}${p.target.doc ? ` data-doc="${Number(p.target.doc)}"` : ''}>${body}<span class="problem__go" aria-hidden="true">›</span></button>`
       : `<div class="problem">${body}</div>`;
   }
 
-  /** Перейти к проблеме: машина в «Парке», заявки, модель в «Прайсе», «Журнал»; deal — сразу карточка брони («Какой агент?») */
-  function goProblem(tab, q, deal) {
+  /**
+   * Перейти к проблеме: машина в «Парке», заявки, модель в «Прайсе», «Журнал»; deal — сразу карточка брони
+   * («Какой агент?»); doc — договор («Вне прайса»); «Финансы» с q — к своему разделу (disc — «Скидки»)
+   */
+  function goProblem(tab, q, deal, doc) {
     if (deal) return deals.open(Number(deal));
+    if (doc) return openContract(Number(doc));
+    if (tab === 'finance') {
+      setTab('finance');
+      // Раздел появится, когда «Финансы» загрузятся
+      if (q) {
+        const until = Date.now() + 8000;
+        const find = () => {
+          const el = document.getElementById(`fin-${q}`);
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          else if (Date.now() < until) setTimeout(find, 250);
+        };
+        setTimeout(find, 100);
+      }
+      return undefined;
+    }
     if (tab === 'journal') {
       setTab('journal');
       return journal.show({ plate: q || '' });
@@ -4162,7 +4180,7 @@
       const tab = event.target.closest('[data-tab]');
       if (tab) return setTab(tab.dataset.tab);
       const problem = event.target.closest('[data-problem]');
-      if (problem) return goProblem(problem.dataset.problem, problem.dataset.q || '', problem.dataset.deal);
+      if (problem) return goProblem(problem.dataset.problem, problem.dataset.q || '', problem.dataset.deal, problem.dataset.doc);
       const pcat = event.target.closest('[data-pcat]');
       if (pcat) {
         state.problemCat = pcat.dataset.pcat;

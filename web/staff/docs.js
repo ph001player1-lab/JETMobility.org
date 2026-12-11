@@ -17,7 +17,8 @@
     const label = (x) => (x ? x[uiLang()] || x.en || '' : '');
     const dmy = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}` : '');
     const dt = (v) => (v ? `${dmy(v.slice(0, 10))} ${v.slice(11, 16)}` : '');
-    const money = (n) => (n || n === 0 ? ctx.money(n) : '—');
+    // 0 ฿ — тоже цена (бесплатно своим), не «—»
+    const money = (n) => (n === 0 ? '0 ฿' : n ? ctx.money(n) : '—');
     const canEdit = () => Boolean(st.list?.canEdit);
     // Ошибка ИИ — ещё и его ответ (по нему видно, что не так: фото, запрос, ключ)
     const aiDetail = (err) => (String(err?.code || '').startsWith('ai_') && err?.data?.detail ? ` ${t('dc.err.ai_detail')}: «${err.data.detail}»` : '');
@@ -91,7 +92,7 @@
           <div class="dc-card__head"><b>${esc(c.number)}</b><span class="muted jr-small">${esc(dmy(c.createdAt?.slice(0, 10)))}</span></div>
           <div>${esc(c.client || t('dc.noClient'))}${c.phone ? ` · <span class="muted">${esc(c.phone)}</span>` : ''}</div>
           <div class="muted">${esc(c.model || '')}${c.plate ? ` · ${esc(c.plate)}` : ''}${c.from ? ` · ${esc(dt(c.from))} – ${esc(dt(c.to))}` : ''}</div>
-          <div class="dc-pills">${c.discount ? `<span class="pill ${c.discount.status === 'pending' ? 'pill--reserve' : 'pill--free'}">${c.discount.status === 'pending' ? '⏳ ' : ''}−${esc(c.discount.percent)}%</span> ` : ''}${statusPills(c)}${c.children.map((x) => `<span class="pill">${KIND_ICON[x.kind]} ${esc(t(`dc.kind.${x.kind}`))}${x.kind === 'receipt' || x.kind === 'addendum' ? ` ${esc(x.number.replace(/^.*\//, '/'))}` : ''}</span>`).join(' ')}</div>
+          <div class="dc-pills">${c.discount ? `<span class="pill ${c.discount.status === 'pending' || c.discount.review === 'open' ? 'pill--reserve' : 'pill--free'}">${c.discount.status === 'pending' ? '⏳ ' : c.discount.review === 'open' ? '💸 ' : ''}−${esc(c.discount.percent)}%</span> ` : ''}${statusPills(c)}${c.children.map((x) => `<span class="pill">${KIND_ICON[x.kind]} ${esc(t(`dc.kind.${x.kind}`))}${x.kind === 'receipt' || x.kind === 'addendum' ? ` ${esc(x.number.replace(/^.*\//, '/'))}` : ''}</span>`).join(' ')}</div>
         </button>`).join('');
       return `<div class="dc">
         <div class="dc-toolbar">
@@ -444,9 +445,16 @@
           discount = true;
           const off = full - c;
           const pct = Math.round((off / full) * 1000) / 10;
+          // Скидка ничего не держит: агенту больше его порога — одобрят потом; остальным больше порога или «Свои» —
+          // владелец и админ увидят в «Вне прайса» (решение владельца 11.12)
           const limit = cfg.approvePct ?? 30;
-          const needs = pct > limit && !cfg.canApprove;
-          note.innerHTML = `${esc(t('dc.discBig', { off: money(off), pct, full: money(full), pay: money(c) }))}${needs ? `<br><span class="warn">${esc(t('dc.discNeedApproval', { pct: limit }))}</span>` : ''}`;
+          const reason = radioVal(form, 'discReason');
+          const ownReason = reason === cfg.own || reason === 'Друзья';
+          const hint = st.pre.external
+            ? (pct > limit ? t('dc.discAgentApproval', { pct: limit }) : '')
+            : !cfg.canApprove && pct > limit ? t('dc.discOffPrice', { pct: limit })
+              : !cfg.canApprove && ownReason ? t('dc.discOffPriceOwn') : '';
+          note.innerHTML = `${esc(t('dc.discBig', { off: money(off), pct, full: money(full), pay: money(c) }))}${hint ? `<br><span class="dc-offhint">💸 ${esc(hint)}</span>` : ''}`;
           note.className = 'dc-discbig is-on';
         }
       }
@@ -454,7 +462,7 @@
       const own = radioVal(form, 'discReason') === (cfg.other || 'Другое');
       q('[data-dc-commentlbl]').textContent = own ? `${t('dc.discCommentOwn')} *` : t('dc.discComment');
       const rent = Math.max(0, pay - extra);
-      q('[data-dc-paytotal]').textContent = pay ? t('dc.payTotalLine', { total: money(pay), rent: money(rent), perDay: nDays ? money(Math.round(rent / nDays)) : '—', extras: extra ? t('dc.payTotalExtras', { sum: money(extra) }) : '' }) : '';
+      q('[data-dc-paytotal]').textContent = pay || discount ? t('dc.payTotalLine', { total: money(pay), rent: money(rent), perDay: nDays ? money(Math.round(rent / nDays)) : '—', extras: extra ? t('dc.payTotalExtras', { sum: money(extra) }) : '' }) : '';
       // Залог переводом — на чей счёт
       q('[data-dc-depto]').hidden = form.elements.depositMethod.value !== 'transfer';
       // Сколько взять сейчас: к оплате − предоплата брони + залог в батах (залог в другой валюте — отдельно)
@@ -468,22 +476,49 @@
       q('[data-dc-paidhint]').textContent = due || foreign ? t('dc.dueNow', { sum: money(due), foreign }) : '';
     }
 
-    /** Скидка договора: ждёт одобрения / отклонена / одобрена */
+    /**
+     * Скидка договора: агента — ждёт одобрения / отклонена; дана — строка со скидкой и «Вне прайса»:
+     * владельцу и админу — «✅ Ок» и «💰 Взять доплату»; остальным — что решили
+     */
     function discountBanner(c) {
       const d = c.discountFull;
       const rej = c.data.discountRejected;
+      const boss = st.pre.discounts?.canApprove;
       if (d?.status === 'pending') {
-        const can = st.pre.discounts?.canApprove;
-        return `<div class="dc-banner dc-banner--wait">${esc(t('dc.discPending', { pct: d.percent, by: d.by || '' }))}
+        return `<div class="dc-banner dc-banner--wait">${esc(t('dc.discPendingAgent', { pct: d.percent, by: d.by || '' }))}
           <div class="muted jr-small">${esc(d.reason)}${d.comment ? ` — «${esc(d.comment)}»` : ''}</div>
-          ${can ? `<div class="dc-actions"><button type="button" class="btn btn--small btn--primary" data-dc-decide="${d.id}:1">✅ ${esc(t('dc.discApprove'))}</button>
+          ${boss ? `<div class="dc-actions"><button type="button" class="btn btn--small btn--primary" data-dc-decide="${d.id}:1">✅ ${esc(t('dc.discApprove'))}</button>
             <button type="button" class="btn btn--small" data-dc-decide="${d.id}:0">❌ ${esc(t('dc.discReject'))}</button></div>` : ''}</div>`;
       }
       if (!d && rej) return `<div class="dc-banner dc-banner--bad">${esc(t('dc.discRejected', { by: rej.by || '' }))}</div>`;
-      if (d?.status === 'approved') return `<div class="dc-banner dc-banner--ok">${esc(t('dc.discApproved', { pct: d.percent, off: money(d.off), reason: d.reason, by: d.decidedBy ? ` · ${d.decidedBy}` : '' }))}</div>`;
-      return '';
+      if (d?.status !== 'approved') return '';
+      const line = esc(t('dc.discApproved', { pct: d.percent, off: money(d.off), reason: d.reason, by: d.decidedBy ? ` · ${d.decidedBy}` : '' }));
+      const by = d.by ? `<div class="muted jr-small">${esc(t('dc.discGivenBy', { by: d.by }))}${d.comment ? ` · «${esc(d.comment)}»` : ''}</div>` : '';
+      return `<div class="dc-banner dc-banner--ok">${line}${by}${offPriceBlock(d, boss)}</div>`;
     }
-    const pendingDiscount = () => st.one?.contract.discountFull?.status === 'pending';
+
+    /** «💸 Вне прайса» в карточке договора */
+    function offPriceBlock(d, boss) {
+      const note = d.reviewNote ? ` · «${esc(d.reviewNote)}»` : '';
+      if (d.review === 'ok') return `<div class="dc-offprice dc-offprice--done">✅ ${esc(t('dc.offPriceOk', { by: d.reviewBy || '', at: ctx.dateTime(d.reviewAt) }))}${note}</div>`;
+      if (d.review === 'charge') {
+        const ch = d.charge || {};
+        return ch.doneAt
+          ? `<div class="dc-offprice dc-offprice--done">✅ ${esc(t('dc.chargeDone', { sum: money(ch.paid), at: ctx.dateTime(ch.doneAt), by: ch.by || '' }))}</div>`
+          : `<div class="dc-offprice">💰 ${esc(t('dc.chargeWait', { sum: money(ch.thb), by: d.reviewBy || '' }))}${note}${ch.task ? ` <span class="muted jr-small">T-${esc(ch.task)}</span>` : ''}</div>`;
+      }
+      if (d.review !== 'open') return '';
+      if (!boss) return `<div class="dc-offprice muted jr-small">💸 ${esc(t('dc.offPriceWait'))}</div>`;
+      return `<div class="dc-offprice"><b>💸 ${esc(t('dc.offPrice'))}</b> <span class="muted jr-small">${esc(t('dc.offPriceLead'))}</span>
+        <div class="dc-offprice__btns"><button type="button" class="btn btn--small btn--primary" data-dc-review="${d.id}">✅ ${esc(t('dc.offPriceOkBtn'))}</button>
+        <details class="dc-charge"><summary class="btn btn--small">💰 ${esc(t('dc.chargeBtn'))}</summary>
+          <div class="dc-charge__form" data-dc-chargeform="${d.id}">
+            <label class="field"><span>${esc(t('dc.chargeSum'))}</span><input class="search" name="chargeThb" inputmode="numeric" autocomplete="off" data-nodraft></label>
+            <label class="field"><span>${esc(t('dc.chargeNote'))}</span><input class="search" name="chargeNote" maxlength="300" autocomplete="off" data-nodraft></label>
+            <p class="muted jr-small">${esc(t('dc.chargeHint', { by: d.by || '' }))}</p>
+            <button type="button" class="btn btn--small btn--primary" data-dc-charge="${d.id}">💰 ${esc(t('dc.chargeSend'))}</button>
+          </div></details></div></div>`;
+    }
 
     /* ------------------------------------------ Клиент из базы */
 
@@ -735,10 +770,6 @@
       const sign = (who) => (d.signed[who]
         ? `<span class="pill pill--free">✍️ ${esc(t(`dc.who.${who}`))} · ${esc(dt(d.signed[who].at))}${d.signed[who].via === 'link' ? ` · ${esc(t('dc.viaLink'))}` : ''}</span>`
         : canEdit() ? `<button type="button" class="btn btn--small" data-dc-sign="${d.id}:${who}">✍️ ${esc(t(`dc.signBy.${who}`))}</button>` : '');
-      if (pendingDiscount()) {
-        return `<div class="dc-actions"><button type="button" class="btn btn--small" data-dc-pdf="${d.id}"${pdfReady ? '' : ' disabled'}>📄 PDF</button>
-          <span class="muted jr-small">⏳ ${esc(t('dc.discWait'))}</span></div>`;
-      }
       return `<div class="dc-actions">
         <button type="button" class="btn btn--small" data-dc-pdf="${d.id}"${pdfReady ? '' : ' disabled'}>📄 PDF</button>
         ${d.kind === 'receipt' ? '' : sign('renter')}${sign('company')}
@@ -848,6 +879,7 @@
     }
 
     function renderEditor() {
+      if (!st.form) return `<div class="dc"><p class="muted">${esc(t('app.loading'))}</p></div>`;
       const c = st.one?.contract;
       return `<div class="dc">
         <div class="dc-toolbar">
@@ -893,7 +925,6 @@
           ${canEdit() ? `<button type="button" class="link jr-small dc-del" data-dc-unissue="${c.id}">${esc(t('dc.unissue'))}</button>` : ''}</div>`;
       }
       if (!canEdit()) return '';
-      if (pendingDiscount()) return '';
       if (!d.vehicleId || !d.to) return `<p class="muted jr-small">${esc(t('dc.issueNeed'))}</p>`;
       const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
       const reserve = d.from && d.from.slice(0, 10) > today;
@@ -1272,6 +1303,21 @@
         refreshAi();
         return true;
       }
+      const review = el.closest('[data-dc-review]');
+      if (review) {
+        review.disabled = true;
+        act(() => api('/discounts/review', { body: { id: Number(review.dataset.dcReview), action: 'ok' } }), t('dc.offPriceDone'));
+        return true;
+      }
+      const charge = el.closest('[data-dc-charge]');
+      if (charge) {
+        const box = charge.closest('[data-dc-chargeform]');
+        const thb = box.querySelector('[name="chargeThb"]').value;
+        const note = box.querySelector('[name="chargeNote"]').value;
+        charge.disabled = true;
+        act(() => api('/discounts/review', { body: { id: Number(charge.dataset.dcCharge), action: 'charge', thb, note } }), t('dc.chargeSent'));
+        return true;
+      }
       const decide = el.closest('[data-dc-decide]');
       if (decide) {
         const [id, ok] = decide.dataset.dcDecide.split(':');
@@ -1419,7 +1465,8 @@
 
     return {
       load, render, onClick, onChange, onInput, onSubmit, canRefresh, openNew, openNewFromDraft,
-      openContract: (id) => { if (st.view !== 'edit') ctx.pushStep?.(); st.view = 'edit'; st.sub = null; st.msg = null; loadOne(id).catch(() => null); },
+      // Пока договор грузится — «Загрузка…», а не форма прошлого (или пустого) договора
+      openContract: (id) => { if (st.view !== 'edit') ctx.pushStep?.(); st.view = 'edit'; st.sub = null; st.msg = null; if (st.id !== Number(id)) { st.one = null; st.form = null; st.id = Number(id) || null; } loadOne(id).catch(() => null); },
       // «Назад» телефона: из договора — к списку
       back: () => { if (st.view !== 'edit') return false; backToList(); return true; }
     };

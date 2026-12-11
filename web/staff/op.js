@@ -968,6 +968,7 @@
         if (x.type === 'mileage' || x.type === 'maintenance') return `<li>🔧 ${esc(t(`op.done.${x.type}`, { plate: x.plate, km: x.mileage ?? '' }))}</li>`;
         if (x.type === 'client') return `<li>👤 ${esc(t('op.done.client', { name: x.name }))}</li>`;
         if (x.type === 'request') return `<li>📋 ${esc(t('op.done.request', { id: x.id }))}</li>`;
+        if (x.type === 'charge') return `<li>✅ ${esc(t('op.done.charge', { no: x.number }))}</li>`;
         if (x.type === 'discount') return `<li>💸 ${esc(t(x.status === 'pending' ? 'op.done.discPending' : 'op.done.disc', { pct: x.percent }))}</li>`;
         if (x.type === 'extension') return `<li>📅 ${esc(t('op.done.extendRent', { plate: x.plate, date: dm(x.to) }))}</li>`;
         if (x.type === 'money') return `<li>${x.dir === 'in' ? '💰' : '💵'} ${esc(t(`op.done.money.${x.kind}`, { sum: ctx.money(x.thb) }))}${x.wa === 'sent' ? ` · 💬 ${esc(t('op.toGroup'))}` : ''}</li>`;

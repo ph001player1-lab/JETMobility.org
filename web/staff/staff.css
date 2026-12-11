@@ -1966,6 +1966,19 @@ input.dc-xname { font-weight: 400; }
 .fin-disc-wait { padding: 10px 12px; border-radius: 10px; background: var(--reserve-bg); margin-bottom: 10px; }
 .fin-disc-wait h4 { margin: 0 0 6px; }
 .fin-disc-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+/* Скидки «Вне прайса»: подсказка в форме, блок в договоре, форма доплаты */
+.dc-offhint { display: block; margin-top: 4px; font-size: 13px; color: var(--muted); }
+.dc-offprice { display: grid; gap: 6px; padding: 8px 12px; border-radius: 8px; font-size: 14px; background: var(--reserve-bg); }
+.dc-offprice p { margin: 0; }
+.dc-offprice__btns { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
+.dc-charge[open] { flex-basis: 100%; }
+.dc-charge summary { cursor: pointer; font-weight: 600; list-style: none; }
+.dc-charge summary::-webkit-details-marker { display: none; }
+.dc-charge__form .btn, .fin-charge .btn { justify-self: start; }
+.dc-charge__form { display: grid; gap: 6px; margin-top: 6px; }
+.dc-charge__form p { margin: 0; }
+.fin-charge { display: grid; gap: 6px; margin-top: 8px; padding: 8px; border-radius: 8px; background: var(--surface); }
+.fin-charge p { margin: 0; }
 .set-disc-tg { display: grid; gap: 8px; }
 .set-disc-tg .mk-text { margin: 0; }
 .set-disc-link { display: grid; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); }

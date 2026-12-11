@@ -55,7 +55,7 @@ import { addStatusEvent, undoEvent, eventReport, handoverLine, setEventWa, getEv
 import { invalidateFleet } from './fleet.js';
 import { isSold } from './sold.js';
 import { archivePhotos } from './vehicleMedia.js';
-import { computeDiscount, syncContractDiscount, activeDiscount, dropDocDiscounts, setDecisionHandler, discountSettings, canApprove, DiscountError, OTHER as OTHER_REASON } from './discounts.js';
+import { computeDiscount, syncContractDiscount, activeDiscount, dropDocDiscounts, setDecisionHandler, discountSettings, canApprove, DiscountError, OTHER as OTHER_REASON, OWN as OWN_REASON } from './discounts.js';
 import { DEPOSIT_CURRENCIES, depositText } from './bookingExtras.js';
 import { payees, payeeOf, courierPicks, courierOf, courierLine } from './payees.js';
 import { deliveryPrices, DELIVERY_HOURS } from './kb.js';
@@ -458,13 +458,8 @@ function syncDiscount(id, data, staff) {
   syncContractDiscount(doc, data, data.discount ? { ...data.discount, base: data.fullTotal ?? data.baseTotal } : null, staff);
 }
 
-/** Пока скидка ждёт одобрения — договор не подписать, не отправить, технику не выдать */
-function checkNotPending(doc) {
-  const contractId = doc.kind === 'contract' ? doc.id : doc.contract_id;
-  if (activeDiscount(contractId)?.status === 'pending') throw new HttpError(409, 'discount_pending');
-}
-
-// Скидку отклонили — в договоре снова цена по прайсу (подписи снимаются: цена другая)
+// Скидка ничего не держит (решение владельца 11.12): договор подписывают, отправляют и выдают сразу.
+// Скидку агента отклонили — в договоре снова цена по прайсу (подписи снимаются: цена другая)
 setDecisionHandler((d) => {
   if (d.status !== 'rejected') return;
   const doc = getDoc(d.docId);
@@ -567,12 +562,11 @@ function renderData(doc) {
     },
     signatures: signaturesForRender(doc)
   };
-  // Скидка: цена по прайсу и строка «Скидка» (причину клиенту не показываем); не одобрена — «черновик»
+  // Скидка: цена по прайсу и строка «Скидка» (причину клиенту не показываем)
   const disc = c.discount ? activeDiscount(contractRow.id) : null;
   if (disc && disc.status !== 'rejected') {
     d.money.base = c.fullTotal ?? c.baseTotal;
     d.money.discount = { percent: disc.percent, off: disc.off };
-    if (disc.status === 'pending') d.draft = true;
   }
   if (doc.kind === 'contract') d.date = fmtDate(bangkokOf(contractRow.created_at));
   if (doc.kind === 'photos') {
@@ -885,7 +879,7 @@ async function call(fn) {
   }
 }
 
-const discountBrief = (d) => (d ? { id: d.id, percent: d.percent, off: d.off, status: d.status, reason: d.reason, by: d.by, decidedBy: d.decidedBy } : null);
+const discountBrief = (d) => (d ? { id: d.id, percent: d.percent, off: d.off, status: d.status, reason: d.reason, by: d.by, decidedBy: d.decidedBy, review: d.review } : null);
 
 function issuedOf(row) {
   const e = row.event_id ? getEvent(row.event_id) : null;
@@ -950,7 +944,7 @@ export async function docsPrefill(staff, req, res, url) {
   out.equipment = Object.fromEntries(Object.entries(EQUIPMENT_BY_TYPE).map(([t, keys]) => [t, keys.map((k) => ({ key: k, ...EQUIPMENT[k], off: EQUIPMENT_DEFAULT_OFF.has(k) }))]));
   out.photoCaptions = Object.entries(PHOTO_CAPTIONS).map(([key, l]) => ({ key, ...l }));
   const ds = discountSettings();
-  out.discounts = { reasons: ds.reasons, other: OTHER_REASON, approvePct: ds.approvePct, canApprove: canApprove(staff) };
+  out.discounts = { reasons: ds.reasons, other: OTHER_REASON, own: OWN_REASON, approvePct: ds.approvePct, canApprove: canApprove(staff) };
   // Доп. услуги (шлем 500 / 800 ฿), цена доставки по времени, кто может взять деньги у клиента
   out.extras = { presets: EXTRA_PRESETS, labels: EXTRA_LABELS };
   out.delivery = { ...deliveryPrices(), hours: DELIVERY_HOURS };
@@ -1013,7 +1007,6 @@ export async function docsSign(staff, req, res) {
   needEdit(staff);
   const { id, who, png } = await readJson(req, MAX_SIGN_BYTES * 2);
   const doc = ownDoc(staff, id);
-  checkNotPending(doc);
   await call(() => saveSignature(doc, String(who), png, 'screen'));
   console.log(`Document ${doc.number} (${doc.kind}) signed by ${who} on screen, staff ${staff.email}`);
   sendJson(res, 200, { ok: true });
@@ -1040,7 +1033,6 @@ export async function docsLink(staff, req, res) {
   needEdit(staff);
   const { id, send } = await readJson(req);
   const doc = ownDoc(staff, id);
-  checkNotPending(doc);
   const token = crypto.randomBytes(24).toString('base64url');
   const expires = new Date(Date.now() + SIGN_DAYS * 86400000).toISOString();
   q.setToken.run(token, expires, doc.id);
@@ -1064,7 +1056,6 @@ export async function docsSend(staff, req, res) {
   needEdit(staff);
   const { id, phone } = await readJson(req);
   const doc = ownDoc(staff, id);
-  checkNotPending(doc);
   const contract = doc.kind === 'contract' ? doc : getDoc(doc.contract_id);
   const to = await call(() => sendToClient(doc, phone || rowData(contract).renter?.phone));
   console.log(`Document ${doc.number} (${doc.kind}) sent to WhatsApp ${to.slice(0, -4).replace(/\d/g, '•')}${to.slice(-4)} by ${staff.email}`);
@@ -1085,7 +1076,6 @@ export async function docsIssue(staff, req, res) {
   if (!doc || doc.kind !== 'contract') throw new HttpError(404, 'unknown_contract');
   if (!isOwnDoc(staff, doc)) throw new HttpError(403, 'not_own');
   if (issuedOf(doc)) throw new HttpError(409, 'already_issued');
-  checkNotPending(doc);
   const c = rowData(doc);
   const vehicle = c.vehicleId ? getVehicle(c.vehicleId) : null;
   if (!vehicle || isSold(vehicle.plate)) throw new HttpError(400, 'no_vehicle');
@@ -1383,7 +1373,6 @@ export async function publicSign(req, res) {
   const doc = docByToken(token);
   if (!doc) throw new HttpError(404, 'link_expired');
   if (signaturesOf(doc).renter) throw new HttpError(409, 'already_signed');
-  checkNotPending(doc);
   await call(() => saveSignature(doc, 'renter', png, 'link'));
   console.log(`Document ${doc.number} (${doc.kind}) signed by the client via link`);
   const fresh = getDoc(doc.id);
