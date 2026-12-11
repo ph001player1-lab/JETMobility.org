@@ -1,9 +1,12 @@
 // Бронь из «＋ Операция»: что к ней ещё и отчёт в группу в формате компании (данные выдуманные)
-import '../src/db.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bookingExtras, bookingReport, extrasDiff, cleanTime, isDelivery } from '../src/bookingExtras.js';
-import { bookingMissing } from '../src/operations.js';
+import { tempDataDir } from './helpers.js';
+
+// База — во временной папке (на GitHub папки /data нет и создать её нельзя)
+tempDataDir();
+const { bookingExtras, bookingReport, extrasDiff, cleanTime, isDelivery } = await import('../src/bookingExtras.js');
+const { bookingMissing } = await import('../src/operations.js');
 
 const base = { vehicle: 'Honda Rebel300', plate: '9999', from: '2026-12-12', to: '2026-12-20', clientName: 'Test Client', clientPhone: '+10000000000', manager: 'Test Manager' };
 
