@@ -3933,3 +3933,7 @@ body.gm-incity .as-dockbar { display: none; }
 @media (max-width: 560px) {
   .fr-row__money { grid-template-columns: 1fr 1fr; }
 }
+
+/* Имя в шапке агента и инвестора — кнопка в свой кабинет */
+.who-home { border: 0; background: none; padding: 0; font: inherit; color: var(--brand); font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.who-home:hover, .who-home:focus-visible { color: var(--text); }

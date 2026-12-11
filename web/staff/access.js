@@ -69,7 +69,8 @@
             <label class="field"><span>${esc(t('ac.f.dayRate'))}</span><input name="dayRate" class="search" type="number" min="0" step="1" inputmode="numeric" value="${esc(s.dayRate ? String(s.dayRate) : '')}" placeholder="0"></label>
             <label class="field"><span>${esc(t('ac.f.telegram'))}</span><input name="telegramId" class="search" inputmode="numeric" value="${esc(s.telegramId || '')}" placeholder="123456789"></label>
             <label class="field"><span>${esc(t('ac.f.source'))}</span>
-              <select name="sourceId" class="search"><option value="">${esc(t('ac.f.sourceNone'))}</option>${sources}</select></label>
+              <select name="sourceId" class="search"><option value="">${esc(t('ac.f.sourceNone'))}</option>${sources}</select>
+              <span class="ac-push ac-push--bad jr-small" data-ac-srcwarn${s.roleId === 'agent' && !s.sourceId ? '' : ' hidden'}>⚠ ${esc(t('ac.agentNoSource'))}</span></label>
             <label class="field"><span>${esc(t('ac.f.investor'))}</span><input name="investorPercent" class="search" inputmode="decimal" value="${esc(s.investorPercent ?? '')}" placeholder="${esc(t('ac.f.investorPh'))}"></label>
             <label class="field"><span>${esc(t('ac.f.negative'))}</span><select name="investorNegative" class="search">
               ${['carry', 'zero'].map((x) => `<option value="${x}"${(s.investorNegative || 'carry') === x ? ' selected' : ''}>${esc(t(`ac.neg.${x}`))}</option>`).join('')}</select></label>
@@ -89,8 +90,10 @@
       if (s.waName && s.waName !== s.name) parts.push(t('ac.waName', { name: s.waName }));
       const source = s.sourceId && (st.data.sources || []).find((x) => x.id === s.sourceId);
       if (source) parts.push(t('ac.cabinetOf', { name: source.name }));
+      // Агент без источника: кабинета (ссылки, клиенты, комиссия) у него нет
+      const noCab = s.roleId === 'agent' && !s.sourceId ? ` <span class="ac-push ac-push--bad">⚠ ${esc(t('ac.agentNoCabinet'))}</span>` : '';
       if (s.investorPercent !== null && s.investorPercent !== undefined) parts.push(`${t('ac.investorOf', { n: s.investorPercent })} · ${t(`ac.neg.${s.investorNegative || 'carry'}`)}`);
-      const push = (s.connected && s.pushFor ? pushLine(s.push) : '') + troubleLine(s.loginTrouble);
+      const push = (s.connected && s.pushFor ? pushLine(s.push) : '') + troubleLine(s.loginTrouble) + noCab;
       return parts.length || push ? `<div class="muted jr-small">${esc(parts.join(' · '))}${push}</div>` : '';
     }
 
@@ -397,6 +400,13 @@
     function onChange(event) {
       const el = event.target;
       if (!el.closest('.ac')) return false;
+      // Форма сотрудника: роль «Агент» без источника — подсказка под полем источника
+      const staffForm = el.closest('[data-ac-staff]');
+      if (staffForm && (el.name === 'roleId' || el.name === 'sourceId')) {
+        const warn = staffForm.querySelector('[data-ac-srcwarn]');
+        if (warn) warn.hidden = !(staffForm.elements.roleId.value === 'agent' && !staffForm.elements.sourceId.value);
+        return true;
+      }
       if (el.dataset.acRole) {
         const s = staffById(el.dataset.acRole);
         if (s) call('/access/staff', { ...s, roleId: el.value });
@@ -443,6 +453,7 @@
       if (form.matches('[data-ac-staff]')) {
         const id = form.dataset.acStaff ? Number(form.dataset.acStaff) : undefined;
         const old = id ? staffById(id) : null;
+        if (data.roleId === 'agent' && !data.sourceId && !window.confirm(t('ac.agentNoSourceConfirm'))) return true;
         call('/access/staff', { ...data, id, sourceId: data.sourceId || null, active: old ? old.active : true }).then((ok) => {
           if (ok) { st.editing = null; ctx.rerender(); }
         });

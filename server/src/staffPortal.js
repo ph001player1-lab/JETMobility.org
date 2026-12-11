@@ -281,6 +281,8 @@ function publicUser(staff) {
     permissions: permissionsOf(staff), canEdit: canEdit(staff),
     // Агент: к какому источнику привязан его «Кабинет»
     sourceId: staff.sourceId || null,
+    // Роль «Агент», а источник не выбран — кабинета нет: портал покажет плашку «напишите администратору»
+    cabinetMissing: roleOf(staff) === 'agent' && !staff.sourceId,
     // Инвестор: есть ли у него кабинет инвестора
     investor: staff.investorPercent !== null && staff.investorPercent !== undefined,
     // «Игра» (гейм-мод): админ включает или выключает каждому сотруднику в «Доступах»

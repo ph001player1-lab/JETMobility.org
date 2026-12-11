@@ -714,7 +714,15 @@
     if (!user) return;
     const role = user.role === 'admin' ? 'admin' : 'staff';
     const name = user.role === 'admin' ? t('role.admin') : (user.roleName ? trRu(user.roleName) : t('role.viewer'));
-    $('#who').innerHTML = `${esc(user.name || user.email)} <span class="role role--${role}">${esc(name)}</span>`;
+    // Агент и инвестор: имя — кнопка в свой кабинет (вернуться к ссылкам и цифрам из любой вкладки)
+    const home = user.sourceId ? 'cabinet' : user.investor ? 'invest' : '';
+    const who = esc(user.name || user.email);
+    $('#who').innerHTML = `${home ? `<button type="button" class="who-home" data-who-home="${home}" title="${esc(t(`who.home.${home}`))}">${who} ›</button>` : who} <span class="role role--${role}">${esc(name)}</span>`;
+    const note = $('#cabinet-note');
+    if (note) {
+      note.hidden = !user.cabinetMissing;
+      note.textContent = user.cabinetMissing ? `🔗 ${t('who.noCabinet')}` : '';
+    }
   }
 
   /**
@@ -4100,6 +4108,14 @@
 
   function bindApp() {
     document.addEventListener('click', (event) => {
+      // Имя в шапке агента или инвестора — в свой кабинет
+      const home = event.target.closest('[data-who-home]');
+      if (home) {
+        state.cabinetPreview = null;
+        state.investorPreview = null;
+        setTab(home.dataset.whoHome);
+        return;
+      }
       // Калькулятор машины — в окне поверх любой вкладки
       if (carCalc.onClick(event)) return;
       // Карточки брони, аренды и сервиса — в «Парке», CRM, календаре и окне карточки
