@@ -168,6 +168,21 @@ test('«Без срока»: бот молчит, пока не нажмут «�
   assert.equal(guard.guardStops(key), false);
 });
 
+test('«Без срока» вручную: в обычном диалоге, который охранник не трогал', async () => {
+  const key = 'wa:66800000178';
+  await say(key, 'Здравствуйте, сколько стоит скутер?');
+  assert.equal(guard.guardState(key), null);
+  const view = guard.decide(key, 'forever', admin);
+  assert.equal(view.state, 'blocked');
+  assert.equal(view.forever, true);
+  assert.equal(view.reason, 'manual');
+  assert.equal((await say(key, 'Алло')).stop, true);
+  // Уведомлений владельцу нет: блок поставил сам человек
+  assert.ok(!alerts.some((a) => a.key === key));
+  assert.equal(guard.decide(key, 'release', admin).state, 'trusted');
+  assert.equal(guard.guardStops(key), false);
+});
+
 test('частота: больше 10 за минуту, одно и то же 5 раз, больше 40 за день', async () => {
   // 11 сообщений за минуту
   let key = 'wa:66800000103';

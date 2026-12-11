@@ -922,6 +922,7 @@ window.STAFF_I18N.en = {
   "bt.g.day": "For a day",
   "bt.g.week": "For a week",
   "bt.g.month": "For a month",
+  "bt.g.blockManual": "Block the bot with no end date",
   "bt.g.forever": "No end date",
   "bt.g.blockAskForever": "Block the bot in this chat with no end date? The bot won't reply to the client until the owner or admin presses «Unblock». Staff can still write.",
   "bt.g.blockAsk": "Block the bot in this chat — {period}? The bot won't reply to the client until then. Staff can still write.",

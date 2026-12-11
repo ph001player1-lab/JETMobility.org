@@ -108,12 +108,15 @@
     /** В шапке переписки: охранник остановил бота / бот заблокирован / пропустили */
     function guardLine(d) {
       const g = d?.guard;
-      if (!g) return '';
+      // Охранник диалог не трогал (или пропустил): владелец и админ могут сами заблокировать бота без срока
+      const manual = d?.guardDecide && d.chat?.key
+        ? `<div class="dc-actions"><button type="button" class="btn btn--small" data-bt-guard="forever" data-key="${esc(d.chat.key)}"${st.guardBusy ? ' disabled' : ''}>⛔ ${esc(t('bt.g.blockManual'))}</button></div>` : '';
+      if (!g) return manual ? `<div class="bt-guard-line bt-guard-line--none">${manual}${msgLine(st.chatGuardMsg)}</div>` : '';
       const text = g.state === 'held' ? `🛡 ${t('bt.g.heldHere', { reason: guardReason(g) })}`
         : g.state === 'blocked' ? `⛔ ${blockedText(g, true)}`
           : `✅ ${t('bt.g.trustedHere', { date: when(g.until), name: g.decidedBy || '—' })}`;
       const btns = !d.guardDecide ? '' : g.state === 'held' ? guardButtons(g.key)
-        : g.state === 'blocked' ? `<div class="dc-actions"><button type="button" class="btn btn--small" data-bt-guard="release" data-key="${esc(g.key)}"${st.guardBusy ? ' disabled' : ''}>✅ ${esc(t('bt.g.unblock'))}</button></div>` : '';
+        : g.state === 'blocked' ? `<div class="dc-actions"><button type="button" class="btn btn--small" data-bt-guard="release" data-key="${esc(g.key)}"${st.guardBusy ? ' disabled' : ''}>✅ ${esc(t('bt.g.unblock'))}</button></div>` : manual;
       return `<div class="bt-guard-line bt-guard-line--${esc(g.state)}"><div>${esc(text)}</div>${btns}${msgLine(st.chatGuardMsg)}</div>`;
     }
 
