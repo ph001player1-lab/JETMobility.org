@@ -4030,3 +4030,11 @@ body.gm-incity .as-dockbar { display: none; }
   .rl-pcards { display: block; }
   .rl-ptable { display: none; }
 }
+
+/* «📥 Договоры из группы»: отметки на карточке, баннер в договоре, список текущих броней и аренд */
+.pill--warn { background: var(--service-bg); color: var(--warn); white-space: normal; }
+.dc-group { padding: 8px 10px; border-radius: 8px; background: var(--surface-2); margin: 6px 0 10px; }
+.dc-group p { margin: 4px 0; }
+.dc-gitem { display: grid; gap: 6px; margin-top: 8px; padding: 12px 14px; min-width: 0; }
+.dc-gintro p { margin: 0; }
+.dc-gitem .dc-actions { margin-top: 2px; }

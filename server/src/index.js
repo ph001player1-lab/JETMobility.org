@@ -39,6 +39,7 @@ import { startServerStats, recordRequest, version, alertAdminsOnce } from './ser
 import { startAgents } from './agent.js';
 import { startAgentMarks } from './agentMarks.js';
 import { startRequestLinks } from './requestLinks.js';
+import { startGroupContracts } from './groupContracts.js';
 import { startInvestors } from './investor.js';
 import { startItSettings } from './itSettings.js';
 import { startBackups } from './backup.js';
@@ -209,6 +210,7 @@ server.listen(config.port, () => {
   startAgents();
   startAgentMarks();
   startRequestLinks();
+  startGroupContracts();
   startInvestors();
   startItSettings();
   startBackups();

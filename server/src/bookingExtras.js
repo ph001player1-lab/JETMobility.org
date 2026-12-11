@@ -29,7 +29,7 @@
 import { rentalDays } from './format.js';
 
 // Залог — в батах, долларах, рублях или евро (в другой валюте его не складываем с батами)
-export const DEPOSIT_CURRENCIES = ['THB', 'USD', 'RUB', 'EUR'];
+export const DEPOSIT_CURRENCIES = ['THB', 'USD', 'USDT', 'RUB', 'EUR'];
 /** Залог в батах (или валюта не указана — старые записи): его можно складывать с арендой */
 export const isThbDeposit = (x) => !x?.depositCur || x.depositCur === 'THB';
 /** «500 USD», «15,000 THB» — сумма залога с валютой */

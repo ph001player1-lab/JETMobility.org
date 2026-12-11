@@ -1875,7 +1875,8 @@ export const MIGRATIONS = [
   { version: 44, name: 'Скидки «Вне прайса»: проверено владельцем или админом, доплата', up: offPrice },
   { version: 45, name: 'Заявка ↔ бронь или аренда; проверки «нужен ли ответ»; предложения ИИ-агентов', up: requestLinks },
   { version: 46, name: 'Правила компании: разделы базы знаний, журнал изменений, предоплата брони', up: companyRules },
-  { version: 47, name: 'Предоплата брони ниже правил: список владельцу и админу', up: prepayReviews }
+  { version: 47, name: 'Предоплата брони ниже правил: список владельцу и админу', up: prepayReviews },
+  { version: 48, name: 'Договоры из отчётов рабочей группы: какой отчёт в каком договоре', up: groupContracts }
 ];
 
 /**
@@ -2076,6 +2077,29 @@ function companyRules(db) {
  *   ok (проверено / одобрено), take (попросили взять предоплату take_thb — внутренняя заявка take_task),
  *   dropped (бронь отменили)
  */
+/**
+ * Миграция 48: договоры из отчётов рабочей группы (переход с Автопроката). Строка — отчёт
+ * (group:<id>), событие портала (portal:<id>) или отрезок Автопроката (ws:<техника>:<с>) и договор,
+ * в который он попал: создан из него, дополнен, связан с уже готовым договором или пропущен.
+ */
+function groupContracts(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS group_contracts (
+      ref        TEXT PRIMARY KEY,
+      doc_id     INTEGER,
+      plate_key  TEXT,
+      kind       TEXT,
+      date_from  TEXT,
+      date_to    TEXT,
+      hash       TEXT,
+      state      TEXT NOT NULL,
+      at         TEXT NOT NULL,
+      by_email   TEXT
+    );
+    CREATE INDEX IF NOT EXISTS group_contracts_doc ON group_contracts (doc_id);
+  `);
+}
+
 function prepayReviews(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS prepay_reviews (

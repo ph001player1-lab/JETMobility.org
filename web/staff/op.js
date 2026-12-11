@@ -507,7 +507,7 @@
     }
 
     // Залог по договору: сумма, валюта, как оставили — форма возврата подставляет их сама
-    const CUR_SYM = { THB: '฿', USD: '$', RUB: '₽', EUR: '€' };
+    const CUR_SYM = { THB: '฿', USD: '$', USDT: '₮', RUB: '₽', EUR: '€' };
     const depCur = (p) => p?.contract?.depositCur || 'THB';
     const refundCurOf = (p, f) => f.refundCur || depCur(p);
     const curMoney = (n, cur) => (cur === 'THB' ? ctx.money(n) : `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(n)} ${CUR_SYM[cur] || cur}`);
@@ -525,8 +525,16 @@
       f.extras = [...(f.extras || []), ...f.deductions.map((x) => ({ cat: x.cat || '', thb: x.thb || '', method: '', text: x.text || '' }))];
       f.deductions = [];
     }
+    /** Договор из отчёта группы с залогом «на выбор» (20 000 ฿ или 600 $): выбранный — как залог договора */
+    function applyDepChoice(p, f) {
+      const c = p?.contract, ch = f.depChoice;
+      if (!c?.depositOptions?.length || !ch || ch.for !== c.id) return;
+      c.deposit = ch.amount;
+      c.depositCur = ch.cur;
+    }
     /** Договор выбран: залог, валюта и способ — в форму (один раз; что уже ввели — не трогаем) */
     function prefillRefund(p, f) {
+      applyDepChoice(p, f);
       const c = p?.contract;
       if (c?.id && Number(c.deposit) > 0 && f.refundFor !== c.id) {
         // Выбрали другую технику (другой договор) — всё по новому договору
@@ -570,7 +578,18 @@
       const box = dlg?.querySelector('[data-op-depinfo]');
       if (box && st.draft) box.textContent = depositText(st.draft.proposal, st.draft.form || {});
     }
-    const depositBox = (p, f) => `<p class="muted jr-small op-depinfo" data-op-depinfo>${esc(depositText(p, f))}</p>`;
+    /** Залог из отчёта группы: «на выбор» — кнопками, составной («500 $ + 164 ฿») — подсказкой */
+    function depositGroup(p, f) {
+      const c = p?.contract;
+      if (!c) return '';
+      const opts = (c.depositOptions || []).map((o, i) => {
+        const on = Number(c.deposit) === Number(o.amount) && c.depositCur === o.cur;
+        return `<button type="button" class="chip" aria-pressed="${on}" data-op-depopt="${i}">${esc(curMoney(o.amount, o.cur))}</button>`;
+      }).join('');
+      return `${opts ? `<div class="op-sub"><span class="muted jr-small">${esc(t('op.depFromGroup'))}</span><div class="chips">${opts}</div></div>` : ''}${c.depositNote
+        ? `<p class="muted jr-small">${esc(t('op.depGroupNote'))}: ${esc(c.depositNote)}</p>` : ''}`;
+    }
+    const depositBox = (p, f) => `${depositGroup(p, f)}<p class="muted jr-small op-depinfo" data-op-depinfo>${esc(depositText(p, f))}</p>`;
 
     // Кто вёз: курьер, который сам доставил или забрал технику, — Диспетчер засчитает поездку ему
     const courierSel = (f) => ((st.couriers || []).length ? fld(`🛵 ${t('op.courier')}`, `<select class="search" data-op-f="courierId"><option value="">${esc(t('op.courierNone'))}</option>${st.couriers
@@ -864,8 +883,8 @@
     }
     const amount = (v) => Number(String(v ?? '').replace(/[^\d.]/g, '')) || 0;
     // Залог: баты, доллары, рубли, евро (не баты — отдельно от суммы в батах)
-    const DEP_CURS = ['THB', 'USD', 'RUB', 'EUR'];
-    const DEP_LABEL = ({ THB: '฿ THB', USD: '$ USD', RUB: '₽ RUB', EUR: '€ EUR' });
+    const DEP_CURS = ['THB', 'USD', 'USDT', 'RUB', 'EUR'];
+    const DEP_LABEL = ({ THB: '฿ THB', USD: '$ USD', USDT: '₮ USDT', RUB: '₽ RUB', EUR: '€ EUR' });
     const CUR_SIGN = { USD: '$', EUR: '€', RUB: '₽' };
     const depForeign = (n, cur) => (cur === 'RUB' ? `${n} ₽` : `${CUR_SIGN[cur] || ''}${n}`);
     /** Под суммой: цена по «Прайсу» и сколько останется взять при выдаче */
@@ -1360,6 +1379,20 @@
       if (el.closest('[data-op-cancel]')) {
         if (!window.confirm(t('op.cancelAsk'))) return;
         act('save', async () => { await api('/op/draft/cancel', { body: { id: st.draft.id } }); stopPoll(); st.draft = null; await loadList(); st.view = st.drafts.length ? 'list' : 'draft'; });
+        return;
+      }
+      const depOpt = el.closest('[data-op-depopt]');
+      if (depOpt && st.draft?.proposal?.contract) {
+        const c = st.draft.proposal.contract, f = st.draft.form;
+        const o = (c.depositOptions || [])[Number(depOpt.dataset.opDepopt)];
+        if (o) {
+          // Взяли этот вариант залога: валюта и сумма возврата — по нему
+          f.depChoice = { for: c.id, amount: o.amount, cur: o.cur };
+          f.refundCur = o.cur;
+          f.refundAuto = true;
+          prefillRefund(st.draft.proposal, f);
+          st.dirty = true; scheduleSave(); render();
+        }
         return;
       }
       const rowAdd = el.closest('[data-op-rowadd]');

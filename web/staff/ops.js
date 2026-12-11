@@ -221,7 +221,7 @@
             ${fld(t('op.method'), paySel('payMethod', c.booking?.method || f.payMethod || ''))}${fld(t('op.bookNote'), inp('note', f.note))}
             ${fld(t('dc.perDay'), inp('perDay', f.perDay, 'inputmode="numeric"'))}
             ${fld(t('op.bkDeposit'), inp('deposit', f.deposit, 'inputmode="numeric"'))}
-            ${fld(t('op.bkDepositCur'), `<select class="search" name="depositCur">${['THB', 'USD', 'RUB', 'EUR'].map((k) => `<option value="${k}"${(f.depositCur || 'THB') === k ? ' selected' : ''}>${({ THB: '฿ THB', USD: '$ USD', RUB: '₽ RUB', EUR: '€ EUR' })[k]}</option>`).join('')}</select>`)}
+            ${fld(t('op.bkDepositCur'), `<select class="search" name="depositCur">${['THB', 'USD', 'USDT', 'RUB', 'EUR'].map((k) => `<option value="${k}"${(f.depositCur || 'THB') === k ? ' selected' : ''}>${({ THB: '฿ THB', USD: '$ USD', USDT: '₮ USDT', RUB: '₽ RUB', EUR: '€ EUR' })[k]}</option>`).join('')}</select>`)}
             ${fld(t('op.bkHandoverHow'), `<select class="search" name="handover"><option value="">—</option>${['delivery', 'pickup'].map((k) => `<option value="${k}"${f.handover === k ? ' selected' : ''}>${esc(t(`op.handover.${k}`))}</option>`).join('')}</select>`)}
             ${fld(t('op.bkDeliveryFee'), inp('deliveryFee', f.deliveryFee, 'inputmode="numeric"'))}
             ${fld(`🔙 ${t('op.retPickupQ')}`, `<select class="search" name="returnPickup">${['', 'yes'].map((v) => `<option value="${v}"${(f.returnPickup || '') === v ? ' selected' : ''}>${esc(t(v ? 'op.retPickupYes' : 'op.retPickupNo'))}</option>`).join('')}</select>`)}

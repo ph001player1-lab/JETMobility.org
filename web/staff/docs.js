@@ -12,7 +12,7 @@
 
   function create(ctx) {
     const { api, t, esc } = ctx;
-    const st = { view: 'list', list: null, q: '', failed: false, id: null, one: null, pre: null, form: null, msg: null, busy: false, sub: null, photoCaption: 'front', ai: { files: [], busy: false, result: null, error: null }, bookings: [] };
+    const st = { view: 'list', group: null, list: null, q: '', failed: false, id: null, one: null, pre: null, form: null, msg: null, busy: false, sub: null, photoCaption: 'front', ai: { files: [], busy: false, result: null, error: null }, bookings: [] };
     const uiLang = () => (['ru', 'th'].includes(ctx.lang()) ? ctx.lang() : 'en');
     const label = (x) => (x ? x[uiLang()] || x.en || '' : '');
     const dmy = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}` : '');
@@ -85,6 +85,90 @@
       return pills.join(' ');
     }
 
+    /* ------------------------------------------------- Договоры из отчётов группы */
+
+    const missText = (list) => (list || []).map((k) => t(`dc.grp.miss.${k}`)).join(', ');
+    /** «📥 из группы» и «нет данных: …» на карточке договора */
+    function groupPills(g) {
+      if (!g) return '';
+      const miss = (g.missing || []).filter((k) => k !== 'deposit_choice' || g.depositOptions);
+      return `<span class="pill pill--reserve">📥 ${esc(t('dc.grp.badge'))}</span> ${g.closedAt ? `<span class="pill">↩️ ${esc(t('dc.grp.closed'))}</span> ` : ''}${miss.length && !g.manual ? `<span class="pill pill--warn">⚠ ${esc(t('dc.grp.noData'))}: ${esc(missText(miss))}</span> ` : ''}`;
+    }
+
+    const depOpt = (o) => depText(o.amount, o.cur);
+    /** В открытом договоре: откуда он, чего не было в отчёте, залог на выбор, составной залог */
+    function groupBanner(c) {
+      const g = c.group;
+      if (!g) return '';
+      const miss = (g.missing || []).filter((k) => k !== 'deposit_choice');
+      return `<div class="dc-group">
+        <p>📥 <b>${esc(t('dc.grp.from'))}</b> ${esc(t(`dc.grp.src.${g.from || 'group'}`))} · ${esc(t(g.kind === 'rent' ? 'dc.grp.kindRent' : 'dc.grp.kindBooking'))}${g.manual ? ` · ✎ ${esc(t('dc.grp.edited'))}` : ''}</p>
+        ${miss.length ? `<p>⚠ ${esc(t('dc.grp.noData'))}: <b>${esc(missText(miss))}</b> — ${esc(t('dc.grp.fillHint'))}</p>` : ''}
+        ${g.depositOptions ? `<p>🔐 ${esc(t('dc.grp.depOptions'))}: ${g.depositOptions.map((o) => `<b>${esc(depOpt(o))}</b>`).join(` ${esc(t('dc.grp.or'))} `)}</p>` : ''}
+        ${g.depositNote ? `<p>🔐 ${esc(t('dc.grp.depNote'))}: «${esc(g.depositNote)}»</p>` : ''}
+        ${g.prepaidNote ? `<p>💳 ${esc(t('dc.grp.prepaidNote'))}: «${esc(g.prepaidNote)}»</p>` : ''}
+        <p class="muted jr-small">${esc(t('dc.grp.noSend'))}</p>
+      </div>`;
+    }
+
+    async function openGroup() {
+      ctx.pushStep?.();
+      st.view = 'group';
+      st.group = null;
+      st.msg = null;
+      ctx.rerender();
+      try { st.group = await api('/docs/group'); } catch (err) { st.group = { failed: true }; st.msg = { kind: 'error', text: errText(err) }; }
+      ctx.rerender();
+    }
+
+    function renderGroup() {
+      const g = st.group;
+      const head = `<div class="dc-toolbar"><button type="button" class="btn btn--small" data-dc-back>← ${esc(t('dc.back'))}</button><h2 class="dc-title">📥 ${esc(t('dc.grp.title'))}</h2></div>
+        ${st.msg ? `<p class="md-status is-${st.msg.kind}" role="status">${esc(st.msg.text)}</p>` : ''}`;
+      if (!g) return `<div class="dc">${head}<div class="card empty">${esc(t('app.loading'))}</div></div>`;
+      if (g.failed) return `<div class="dc">${head}</div>`;
+      if (!g.ready) return `<div class="dc">${head}<div class="card empty">${esc(t('dc.grp.notReady'))}</div></div>`;
+      const items = g.items || [];
+      const row = (x) => `<div class="card dc-gitem">
+        <div class="dc-card__head"><b>${esc(x.model)} · ${esc(x.plate)}</b><span class="pill ${x.kind === 'rent' ? 'pill--rent' : 'pill--reserve'}">${esc(t(x.kind === 'rent' ? 'dc.grp.kindRent' : 'dc.grp.kindBooking'))}</span></div>
+        <div>${esc(dmy(x.from))}${x.to ? ` – ${esc(dmy(x.to))}` : ''} · ${esc(x.client || t('dc.noClient'))}</div>
+        <div class="muted jr-small">${esc(t(`dc.grp.src.${x.src}`))}${x.extensions ? ` · ${esc(t('dc.grp.ext', { n: x.extensions }))}` : ''}</div>
+        <div class="dc-pills">${(x.filled || []).map((k) => `<span class="pill pill--free">✓ ${esc(t(`dc.grp.have.${k}`))}</span>`).join(' ')}
+          ${(x.missing || []).length ? `<span class="pill pill--warn">⚠ ${esc(t('dc.grp.noData'))}: ${esc(missText(x.missing))}</span>` : ''}</div>
+        <div class="dc-actions"><button type="button" class="btn btn--small" data-dc-gcreate="${esc(x.ref)}"${st.busy ? ' disabled' : ''}>📄 ${esc(t('dc.grp.createOne'))}</button></div>
+      </div>`;
+      return `<div class="dc">${head}
+        <section class="card dc-sec dc-gintro">
+          <p>${esc(t('dc.grp.intro'))}</p>
+          <p class="muted jr-small">${esc(t('dc.grp.noSend'))}</p>
+          ${items.length ? `<div class="dc-actions"><button type="button" class="btn btn--primary" data-dc-gall${st.busy ? ' disabled' : ''}>📄 ${esc(t('dc.grp.createAll', { n: items.length }))}</button></div>` : `<p><b>✓ ${esc(t('dc.grp.none'))}</b></p>`}
+        </section>
+        ${items.map(row).join('')}
+        <section class="card dc-sec dc-gintro">
+          <h3>⚙ ${esc(t('dc.grp.autoTitle'))}</h3>
+          <label class="mk-check"><input type="checkbox" data-dc-gauto${g.settings?.auto ? ' checked' : ''}> ${esc(t('dc.grp.auto'))}</label>
+          <p class="muted jr-small">${esc(t('dc.grp.autoHint'))}</p>
+        </section>
+      </div>`;
+    }
+
+    async function groupCreate(body) {
+      if (st.busy) return;
+      if (body.all && !window.confirm(t('dc.grp.confirmAll', { n: st.group?.items?.length || 0 }))) return;
+      st.busy = true;
+      ctx.rerender();
+      try {
+        const r = await api('/docs/group/create', { body });
+        st.group = await api('/docs/group');
+        st.msg = { kind: r.failed?.length ? 'error' : 'ok', text: t('dc.grp.created', { n: r.created }) + (r.failed?.length ? ` ${t('dc.grp.failed', { n: r.failed.length })}` : '') };
+        refreshList().catch(() => {});
+      } catch (err) {
+        st.msg = { kind: 'error', text: errText(err) };
+      }
+      st.busy = false;
+      ctx.rerender();
+    }
+
     function renderList() {
       const l = st.list;
       const cards = l.contracts.map((c) => `
@@ -92,12 +176,13 @@
           <div class="dc-card__head"><b>${esc(c.number)}</b><span class="muted jr-small">${esc(dmy(c.createdAt?.slice(0, 10)))}</span></div>
           <div>${esc(c.client || t('dc.noClient'))}${c.phone ? ` · <span class="muted">${esc(c.phone)}</span>` : ''}</div>
           <div class="muted">${esc(c.model || '')}${c.plate ? ` · ${esc(c.plate)}` : ''}${c.from ? ` · ${esc(dt(c.from))} – ${esc(dt(c.to))}` : ''}</div>
-          <div class="dc-pills">${c.discount ? `<span class="pill ${c.discount.status === 'pending' || c.discount.review === 'open' ? 'pill--reserve' : 'pill--free'}">${c.discount.status === 'pending' ? '⏳ ' : c.discount.review === 'open' ? '💸 ' : ''}−${esc(c.discount.percent)}%</span> ` : ''}${statusPills(c)}${c.children.map((x) => `<span class="pill">${KIND_ICON[x.kind]} ${esc(t(`dc.kind.${x.kind}`))}${x.kind === 'receipt' || x.kind === 'addendum' ? ` ${esc(x.number.replace(/^.*\//, '/'))}` : ''}</span>`).join(' ')}</div>
+          <div class="dc-pills">${groupPills(c.group)}${c.discount ? `<span class="pill ${c.discount.status === 'pending' || c.discount.review === 'open' ? 'pill--reserve' : 'pill--free'}">${c.discount.status === 'pending' ? '⏳ ' : c.discount.review === 'open' ? '💸 ' : ''}−${esc(c.discount.percent)}%</span> ` : ''}${statusPills(c)}${c.children.map((x) => `<span class="pill">${KIND_ICON[x.kind]} ${esc(t(`dc.kind.${x.kind}`))}${x.kind === 'receipt' || x.kind === 'addendum' ? ` ${esc(x.number.replace(/^.*\//, '/'))}` : ''}</span>`).join(' ')}</div>
         </button>`).join('');
       return `<div class="dc">
         <div class="dc-toolbar">
           ${canEdit() ? `<button type="button" class="btn btn--primary" data-dc-new>＋ ${esc(t('dc.newContract'))}</button>` : ''}
           <input type="search" class="search" data-dc-search placeholder="${esc(t('dc.search'))}" value="${esc(st.q)}" autocomplete="off">
+          ${l.canGroup ? `<button type="button" class="btn btn--small" data-dc-group>📥 ${esc(t('dc.grp.open'))}</button>` : ''}
         </div>
         ${l.pdfReady ? '' : `<p class="warn">${esc(t('dc.noPdf'))}</p>`}
         ${cards || `<div class="card empty">${esc(t('dc.empty'))}</div>`}
@@ -193,6 +278,7 @@
         <p class="dc-vsum" data-dc-vsum${v ? '' : ' hidden'}>${v ? vehicleSummary(f) : ''}</p>
         <input type="hidden" name="bookingOpId" value="${esc(f.bookingOpId || '')}">
         <div data-dc-booking>${bookingBox(f)}</div>
+        <div data-dc-gnote></div>
         <div class="dc-grid" data-dc-vfields${v ? ' hidden' : ''}>
           ${fld(t('dc.model'), inp('model', f.model))}${fld(t('dc.plate'), inp('plate', f.plate))}
           ${fld(t('dc.color'), inp('color', f.color))}${fld('VIN', inp('vin', f.vin))}
@@ -229,9 +315,9 @@
     /* ------------------------------------------------------------ Скидка */
 
     const num = (v) => Number(String(v ?? '').replace(/[^\d.]/g, '')) || 0;
-    const DEP_CURS = ['THB', 'USD', 'RUB', 'EUR'];
-    const DEP_LABEL = { THB: '฿ THB', USD: '$ USD', RUB: '₽ RUB', EUR: '€ EUR' };
-    const depText = (n, cur) => (!cur || cur === 'THB' ? money(n) : cur === 'RUB' ? `${n} ₽` : `${{ USD: '$', EUR: '€' }[cur] || ''}${n}`);
+    const DEP_CURS = ['THB', 'USD', 'USDT', 'RUB', 'EUR'];
+    const DEP_LABEL = { THB: '฿ THB', USD: '$ USD', USDT: '₮ USDT', RUB: '₽ RUB', EUR: '€ EUR' };
+    const depText = (n, cur) => (!cur || cur === 'THB' ? money(n) : cur === 'RUB' ? `${n} ₽` : cur === 'USDT' ? `${n} USDT` : `${{ USD: '$', EUR: '€' }[cur] || ''}${n}`);
     const TRIPS = ['delivery', 'pickup'];
     const radioVal = (form, name) => form.querySelector(`input[name="${name}"]:checked`)?.value || '';
     const setRadio = (form, name, value) => { const r = form.querySelector(`input[name="${name}"][value="${value}"]`); if (r) r.checked = true; };
@@ -887,7 +973,7 @@
           <h2 class="dc-title">${c ? `${esc(c.number)}` : esc(t('dc.newContract'))}</h2>
         </div>
         ${st.msg ? `<p class="md-status is-${st.msg.kind}" role="status">${esc(st.msg.text)}</p>` : ''}
-        ${c ? `<section class="card dc-sec"><h3>📄 ${esc(t('dc.kind.contract'))}</h3>${discountBanner(c)}${docActions(c)}${issueBlock(c)}</section>` : ''}
+        ${c ? `<section class="card dc-sec"><h3>📄 ${esc(t('dc.kind.contract'))}</h3>${groupBanner(c)}${discountBanner(c)}${docActions(c)}${issueBlock(c)}</section>` : ''}
         ${!c && canEdit() ? aiBlock() : ''}
         ${contractForm()}
         ${c ? `${photosBlock()}${subBlock('receipt')}${subBlock('return')}${subBlock('addendum')}` : ''}
@@ -913,6 +999,7 @@
           fillFromRequest(form, id);
         }, 0);
       }
+      if (st.view === 'group') return renderGroup();
       return st.view === 'edit' ? renderEditor() : renderList();
     }
 
@@ -924,10 +1011,15 @@
         return `<div class="dc-issued">🔑 ${esc(t(i.kind === 'reserve' ? 'dc.issuedReserve' : 'dc.issuedRent', { from: dmy(i.from), to: dmy(i.to), at: ctx.dateTime(i.at), by: i.by || '' }))}
           ${canEdit() ? `<button type="button" class="link jr-small dc-del" data-dc-unissue="${c.id}">${esc(t('dc.unissue'))}</button>` : ''}</div>`;
       }
+      // Договор из отчёта группы: техника выдана (или возвращена) по отчёту — «Выдать» не нужно
+      if (c.group?.closedAt) return `<div class="dc-issued">↩️ ${esc(t('dc.grp.closedAt', { at: ctx.dateTime(c.group.closedAt) }))}</div>`;
+      if (c.group?.issuedAt) return `<div class="dc-issued">📥 ${esc(t('dc.grp.issuedAt', { at: ctx.dateTime(c.group.issuedAt) }))}</div>`;
       if (!canEdit()) return '';
       if (!d.vehicleId || !d.to) return `<p class="muted jr-small">${esc(t('dc.issueNeed'))}</p>`;
       const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
       const reserve = d.from && d.from.slice(0, 10) > today;
+      // Бронь из отчёта группы уже стоит: вторую не ставим, выдать — в день выдачи
+      if (reserve && c.group) return `<p class="muted jr-small">📥 ${esc(t('dc.grp.bookedInGroup'))}</p>`;
       return `<button type="button" class="btn btn--small btn--primary" data-dc-issue="${c.id}">🔑 ${esc(t(reserve ? 'dc.issueReserve' : 'dc.issueRent'))}</button>`;
     }
 
@@ -1081,6 +1173,10 @@
       if (!v || !from || !to || to.slice(0, 10) < from.slice(0, 10)) { if (vehicleChanged) await loadBookings(form); return; }
       try {
         const p = await api(`/docs/prefill?vehicleId=${v.id}&from=${from.slice(0, 10)}&to=${to.slice(0, 10)}`);
+        // На эти даты уже есть договор из отчёта группы — открыть его, а не делать второй
+        const gn = form.querySelector('[data-dc-gnote]');
+        if (gn) gn.innerHTML = !st.id && p.groupContract ? `<p class="dc-booking dc-booking--on">📥 ${esc(t('dc.grp.exists', { number: p.groupContract.number, client: p.groupContract.client || '—' }))}
+          <button type="button" class="btn btn--small btn--primary" data-dc-open="${p.groupContract.id}">${esc(t('dc.grp.openIt'))}</button></p>` : '';
         if (p.quote?.total) {
           form.elements.baseTotal.value = p.quote.total;
           // Залог «Прайса» — в батах: подставляем, если залог в батах или его ещё нет
@@ -1251,6 +1347,10 @@
       const el = event.target;
       if (!el.closest('.dc')) return false;
       if (el.closest('[data-dc-new]')) { openNew(); return true; }
+      if (el.closest('[data-dc-group]')) { openGroup(); return true; }
+      if (el.closest('[data-dc-gall]')) { groupCreate({ all: true }); return true; }
+      const gc = el.closest('[data-dc-gcreate]');
+      if (gc) { groupCreate({ refs: [gc.dataset.dcGcreate] }); return true; }
       const open = el.closest('[data-dc-open]');
       if (open) { ctx.pushStep?.(); st.view = 'edit'; st.sub = null; st.msg = null; st.quoteNote = null; loadOne(open.dataset.dcOpen).catch(() => { st.msg = { kind: 'error', text: t('app.loadFailed') }; ctx.rerender(); }); return true; }
       if (el.closest('[data-dc-back]')) { ctx.popStep?.(); backToList(); return true; }
@@ -1387,6 +1487,11 @@
       if (el.matches('[data-dc-money]')) { recalc(el.form); return true; }
       if (el.matches('[data-dc-request]')) { fillFromRequest(el.form, el.value); return true; }
       if (el.matches('[data-dc-caption]')) { st.photoCaption = el.value; return true; }
+      if (el.matches('[data-dc-gauto]')) {
+        api('/docs/group/settings', { body: { auto: el.checked } }).then((r) => { if (st.group) st.group.settings = r.settings; })
+          .catch((err) => { el.checked = !el.checked; st.msg = { kind: 'error', text: errText(err) }; ctx.rerender(); });
+        return true;
+      }
       if (el.matches('[data-dc-aifiles]')) {
         const files = [...el.files];
         el.value = '';
@@ -1468,7 +1573,7 @@
       // Пока договор грузится — «Загрузка…», а не форма прошлого (или пустого) договора
       openContract: (id) => { if (st.view !== 'edit') ctx.pushStep?.(); st.view = 'edit'; st.sub = null; st.msg = null; if (st.id !== Number(id)) { st.one = null; st.form = null; st.id = Number(id) || null; } loadOne(id).catch(() => null); },
       // «Назад» телефона: из договора — к списку
-      back: () => { if (st.view !== 'edit') return false; backToList(); return true; }
+      back: () => { if (st.view !== 'edit' && st.view !== 'group') return false; backToList(); return true; }
     };
   }
 

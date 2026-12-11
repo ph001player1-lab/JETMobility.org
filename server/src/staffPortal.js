@@ -137,6 +137,7 @@ import { teamJournalRoute } from './teamJournal.js';
 import { teamMetricsRoute, teamMetricsUnitRoute } from './teamMetrics.js';
 import { councilRoute, councilChatRoute, councilAskRoute, councilAskAllRoute, councilClearRoute, councilTaskRoute } from './council.js';
 import { makeFileLink, fileLinkOf, expiredPage } from './fileLinks.js';
+import { docsGroupList, docsGroupCreate, docsGroupSettings } from './groupContracts.js';
 import { docsList, docsOne, docsPrefill, docsSave, docsDelete, docsPdf, docsSign, docsUnsign, docsLink, docsSend, docsPhotoUpload, docsPhotoGet, docsPhotoDelete, contractsOfClient, docsIssue, docsUnissue, contractRenters, docsPendingPhoto } from './documents.js';
 
 const COOKIE = 'jr_staff';
@@ -1968,6 +1969,9 @@ const ROUTES = {
   'GET /api/staff/docs/photo': signedIn(docsPhotoGet),
   'POST /api/staff/docs/photo/delete': signedIn(docsPhotoDelete),
   'POST /api/staff/docs/issue': signedIn(docsIssue),
+  'GET /api/staff/docs/group': signedIn(docsGroupList),
+  'POST /api/staff/docs/group/create': signedIn(docsGroupCreate),
+  'POST /api/staff/docs/group/settings': signedIn(docsGroupSettings),
   'POST /api/staff/docs/unissue': signedIn(docsUnissue),
   'POST /api/staff/docs/recognize': signedIn(docsRecognizeRoute),
   'GET /api/staff/clients/pick': signedIn(clientsPickRoute),

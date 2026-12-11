@@ -40,6 +40,7 @@ import * as db from './db.js';
 import { config } from './config.js';
 import { HttpError, sendJson, readJson, readBody, clientIp, rateLimiter } from './http.js';
 import { can, isExternal } from './roles.js';
+import { isOwnerOrAdmin } from './opPerms.js';
 import { isOwnClient, ownClientTails } from './agentClients.js';
 import { addCashMove, movesOfEvent, cancelMove, methodFromText } from './cashMoves.js';
 import { bookingForContract, markBookingIssued, unmarkBookingIssued } from './opsRegistry.js';
@@ -201,7 +202,7 @@ const fuel = (v) => Math.max(0, Math.min(8, Math.round(Number(v) || 0)));
 const items = (list, max = 20) => (Array.isArray(list) ? list : []).slice(0, max)
   .map((x) => ({ text: str(x?.text, 200), thb: int(x?.thb, 0, 1e7) })).filter((x) => x.text || x.thb);
 
-function cleanContract(data) {
+function cleanContract(data, { relaxed = false } = {}) {
   const v = data.vehicleId ? getVehicle(data.vehicleId) : null;
   const type = docType(v?.type || data.vehicleType);
   const keys = EQUIPMENT_BY_TYPE[type];
@@ -223,7 +224,7 @@ function cleanContract(data) {
       const e = given.get(key);
       return { key, ok: e ? Boolean(e.ok) : !EQUIPMENT_DEFAULT_OFF.has(key), ...(key === 'helmets' ? { count: Math.max(0, Math.min(4, Math.round(Number(e?.count ?? 2) || 0))) } : {}) };
     }),
-    ...depositOf(data), paid: int(data.paid, 0, 1e8),
+    ...depositOf(data, relaxed), paid: int(data.paid, 0, 1e8),
     payMethod: str(data.payMethod, 120), requestId: int(data.requestId, 1, 1e9),
     // Кто взял деньги у клиента (сотрудник из «Доступов»); пусто — тот, кто выдаёт
     cashBy: payeeOf(data.cashBy) ? Number(data.cashBy) : null,
@@ -252,14 +253,17 @@ export const extrasSum = (list) => (list || []).reduce((s, x) => s + (Number(x.t
 /** Название доп. услуги на языке договора */
 export const extraLabel = (x, lang = 'en') => (x.key === 'own' || !EXTRA_LABELS[x.key] ? x.text || '—' : `${EXTRA_LABELS[x.key][lang] || EXTRA_LABELS[x.key].en}${x.time ? ` ${x.time}` : ''}`);
 
-/** Залог: сумма, валюта (฿ $ ₽ €), наличными или переводом; переводом — на чей счёт (обязательно) */
-function depositOf(data) {
+/**
+ * Залог: сумма, валюта (฿ $ USDT ₽ €), наличными или переводом; переводом — на чей счёт (обязательно).
+ * relaxed — договор из отчёта группы: на чей счёт перевели, в отчёте обычно не пишут
+ */
+function depositOf(data, relaxed = false) {
   const deposit = int(data.deposit, 0, 1e7);
   if (!deposit) return { deposit, depositCur: null, depositMethod: null, depositTo: '' };
   const depositCur = DEPOSIT_CURRENCIES.includes(data.depositCur) ? data.depositCur : 'THB';
   const depositMethod = DEPOSIT_METHODS.includes(data.depositMethod) ? data.depositMethod : 'cash';
   const depositTo = depositMethod === 'transfer' ? str(data.depositTo, 80) : '';
-  if (depositMethod === 'transfer' && !depositTo) throw new DocError('deposit_to_required');
+  if (depositMethod === 'transfer' && !depositTo && !relaxed) throw new DocError('deposit_to_required');
   return { deposit, depositCur, depositMethod, depositTo };
 }
 
@@ -413,7 +417,13 @@ export function saveDocument(body, staff) {
   // Агент вне офиса правит только свои договоры (и документы к ним)
   if (existing && !isOwnDoc(staff, existing)) throw new DocError('not_own');
   if (contract && !isOwnDoc(staff, contract)) throw new DocError('not_own');
-  const data = kind === 'contract' ? cleanContract(body.data || {}) : cleanSub(kind, body.data || {}, rowData(contract));
+  // Договор из отчёта группы: сотрудник дописывает, чего не было в отчёте — отметка «из группы» остаётся
+  const fromGroup = kind === 'contract' && existing && rowData(existing).source === 'group' ? rowData(existing) : null;
+  const data = kind === 'contract' ? cleanContract(body.data || {}, { relaxed: Boolean(fromGroup) }) : cleanSub(kind, body.data || {}, rowData(contract));
+  if (fromGroup) {
+    data.source = 'group';
+    data.group = { ...(fromGroup.group || {}), manual: true };
+  }
   // Агент сам берёт деньги и сам везёт технику: «Кто взял деньги» — он, «Кто вёз» — он
   if (kind === 'contract' && isExternal(staff)) {
     data.cashBy = null;
@@ -429,7 +439,7 @@ export function saveDocument(body, staff) {
       // Агент выдаёт только свою бронь (или бронь своего клиента)
       if (isExternal(staff) && b.byEmail !== staff.email && !isOwnClient(staff, b.clientPhone)) throw new DocError('not_own');
       data.prepaid = b.prepaid || 0;
-    } else data.prepaid = null;
+    } else data.prepaid = fromGroup ? fromGroup.prepaid ?? null : null;
   }
   if ((kind === 'photos' || kind === 'return') && existing) data.photos = rowData(existing).photos || [];
   // Правка акта в «Документах» доплату не показывает — она остаётся как была
@@ -692,6 +702,84 @@ export function contractFor(plate, from, to, docId = null) {
   return null;
 }
 
+/** Все договоры техники, чьи даты пересекаются с from–to (новые сначала) — для договоров из отчётов группы */
+export function contractsFor(plate, from, to) {
+  const key = keyOfPlate(plate);
+  if (!key) return [];
+  const out = [];
+  for (const { row, d } of contractRows()) {
+    if (keyOfPlate(d.plate) !== key || !d.from) continue;
+    const a = d.from.slice(0, 10);
+    const b = (d.to || d.from).slice(0, 10);
+    if ((!to || a <= to) && (!from || b >= from)) out.push(row.id);
+  }
+  return out;
+}
+
+/**
+ * Договор из отчёта рабочей группы (или из данных портала и Автопроката) — пишет не человек.
+ * data — поля договора, как из формы (null — меняем только отметку group); group — что известно
+ * об источнике: { from, kind, refs, issuedAt, closedAt, missing, depositOptions, depositNote, … }.
+ * Ничего не отправляет и в кассу не пишет. Возвращает номер договора в базе.
+ */
+export function saveGroupContract({ id = null, data = null, group = {} }, actor = null) {
+  const existing = id ? getDoc(id) : null;
+  if (id && (!existing || existing.kind !== 'contract')) throw new DocError('unknown_document');
+  const before = existing ? rowData(existing) : null;
+  let next;
+  if (data) {
+    next = cleanContract(data, { relaxed: true });
+    next.prepaid = int(data.prepaid, 0, 1e8);
+  } else {
+    if (!before) throw new DocError('unknown_document');
+    next = { ...before };
+  }
+  next.source = 'group';
+  next.group = { ...(before?.group || {}), ...group };
+  const json = JSON.stringify(next);
+  const name = actor?.name || 'WhatsApp group';
+  const at = now();
+  dropContractCache();
+  if (existing) {
+    if (existing.data !== json) q.update.run(existing.lang, json, existing.signatures || '{}', at, name, existing.id);
+    return existing.id;
+  }
+  const number = nextNumber('contract');
+  return Number(q.insert.run('contract', number, null, 'en', json, at, actor?.email || null, name, at, name).lastInsertRowid);
+}
+
+/** Продление из отчёта группы — дополнение к договору (новая дата возврата, доплата); id — поправить своё */
+export function saveGroupAddendum({ id = null, contractId, extension, date }, actor = null) {
+  const contract = getDoc(contractId);
+  if (!contract || contract.kind !== 'contract') throw new DocError('unknown_contract');
+  const data = cleanSub('addendum', { date, extension }, rowData(contract));
+  data.source = 'group';
+  const json = JSON.stringify(data);
+  const name = actor?.name || 'WhatsApp group';
+  const at = now();
+  dropContractCache();
+  const existing = id ? getDoc(id) : null;
+  if (existing && existing.kind === 'addendum' && existing.contract_id === contract.id) {
+    if (existing.data !== json) q.update.run(existing.lang, json, existing.signatures || '{}', at, name, existing.id);
+    return existing.id;
+  }
+  const number = nextNumber('addendum', contract);
+  return Number(q.insert.run('addendum', number, contract.id, contract.lang, json, at, actor?.email || null, name, at, name).lastInsertRowid);
+}
+
+/** Договор из отчёта группы на эти даты техники: не выдан, не закрыт, начало ± сутки */
+function groupContractFor(plate, from, to) {
+  for (const id of contractsFor(plate, from, to)) {
+    const row = getDoc(id);
+    const d = row ? rowData(row) : null;
+    if (!d || d.source !== 'group' || row.event_id || d.group?.issuedAt || d.group?.closedAt) continue;
+    if (q.children.all(id).some((x) => x.kind === 'return')) continue;
+    if (Math.abs(Date.parse(String(d.from).slice(0, 10)) - Date.parse(from)) > 86400000) continue;
+    return { id: row.id, number: row.number, client: d.renter?.name || d.renter?.phone || '', from: d.from, to: d.to };
+  }
+  return null;
+}
+
 /** Договоры клиента (по телефону или имени) — для карточки клиента */
 export function contractsOfClient(phones = [], name = '') {
   const keys = new Set(phones.map((p) => String(p || '').replace(/\D/g, '').slice(-9)).filter((p) => p.length >= 8));
@@ -752,7 +840,10 @@ export function contractById(id) {
   const extraTotal = children.filter((x) => x.kind === 'addendum').reduce((s, x) => s + (Number(rowData(x).extension?.extraPrice) || 0), 0);
   return {
     id: row.id, number: row.number, lang: row.lang, data: d, end: end || null, extraTotal,
-    returned: children.some((x) => x.kind === 'return'),
+    // Возврат: акт в портале или отчёт группы о возврате (договор из группы)
+    returned: children.some((x) => x.kind === 'return') || Boolean(d.group?.closedAt),
+    // Выдан в портале (есть событие «Аренда»/«Бронь») — деньги записаны по договору
+    issued: Boolean(row.event_id), signed: Object.keys(signaturesOf(row)).length > 0, source: d.source || null,
     equipment: (d.equipment || []).map((e) => ({ key: e.key, ok: Boolean(e.ok), label: EQUIPMENT[e.key] || { en: e.key, ru: e.key, th: '' } }))
   };
 }
@@ -905,6 +996,13 @@ function issuedOf(row) {
   return { eventId: e.id, kind: e.kind, from: e.date_from, to: e.date_to, at: e.at, by: e.by_name || e.by_email, wa: e.wa_status };
 }
 
+/** Договор из отчёта группы: откуда, бронь или аренда, выдан или закрыт в группе, чего нет */
+const groupBrief = (d) => (d.source === 'group' ? {
+  from: d.group?.from || 'group', kind: d.group?.kind || null, issuedAt: d.group?.issuedAt || null, closedAt: d.group?.closedAt || null,
+  missing: d.group?.missing || [], manual: Boolean(d.group?.manual), depositOptions: d.group?.depositOptions || null,
+  depositNote: d.group?.depositNote || '', prepaidNote: d.group?.prepaidNote || ''
+} : null);
+
 const summary = (row) => {
   const data = rowData(row);
   const sigs = signaturesOf(row);
@@ -938,9 +1036,12 @@ export async function docsList(staff, req, res, url) {
       const d = rowData(r);
       return {
         ...summary(r), client: d.renter?.name || '', phone: d.renter?.phone || '', model: d.model, plate: d.plate,
-        from: d.from, to: d.to, total: d.payTotal ?? d.total, children: q.children.all(r.id).map(summary)
+        from: d.from, to: d.to, total: d.payTotal ?? d.total, children: q.children.all(r.id).map(summary),
+        group: groupBrief(d)
       };
-    })
+    }),
+    // «📥 Договоры из группы» (разово создать договоры текущих броней и аренд) — владельцу и админу
+    canGroup: isOwnerOrAdmin(staff)
   });
 }
 
@@ -950,7 +1051,7 @@ export async function docsOne(staff, req, res, url) {
   const contract = doc.kind === 'contract' ? doc : getDoc(doc.contract_id);
   sendJson(res, 200, {
     doc: { ...summary(doc), contractId: contract.id, contractNumber: contract.number, data: rowData(doc), signLink: doc.sign_token && doc.sign_expires > now() ? `${signBase()}/sign/${doc.sign_token}` : null, signExpires: doc.sign_expires },
-    contract: { ...summary(contract), data: rowData(contract), discountFull: activeDiscount(contract.id) },
+    contract: { ...summary(contract), data: rowData(contract), discountFull: activeDiscount(contract.id), group: groupBrief(rowData(contract)) },
     children: q.children.all(contract.id).map(summary)
   });
 }
@@ -984,6 +1085,9 @@ export async function docsPrefill(staff, req, res, url) {
     const { pricing } = await getFleet();
     const quote = quotePlate(pricing, plateKey(vehicle.plate), from, to);
     out.quote = { days: rentalDays(from, to), ...(quote || {}) };
+    // На эти даты уже есть договор из отчёта группы (ещё не выдан) — откроем его, а не второй
+    const g = groupContractFor(vehicle.plate, from, to);
+    if (g) out.groupContract = g;
   }
   const request = url.searchParams.get('requestId') ? db.getRequest(url.searchParams.get('requestId')) : null;
   // Агенту — только его заявка (взял он или клиент — его)
@@ -1095,6 +1199,8 @@ export async function docsIssue(staff, req, res) {
   if (!isOwnDoc(staff, doc)) throw new HttpError(403, 'not_own');
   if (issuedOf(doc)) throw new HttpError(409, 'already_issued');
   const c = rowData(doc);
+  // Договор из отчёта группы о выдаче: техника уже у клиента — второй раз не выдаём
+  if (c.source === 'group' && c.group?.issuedAt) throw new HttpError(409, 'issued_in_group');
   const vehicle = c.vehicleId ? getVehicle(c.vehicleId) : null;
   if (!vehicle || isSold(vehicle.plate)) throw new HttpError(400, 'no_vehicle');
   if (!c.to) throw new HttpError(400, 'date_required');
@@ -1103,6 +1209,8 @@ export async function docsIssue(staff, req, res) {
   const today = bangkokNow().slice(0, 10);
   const from = (c.from || '').slice(0, 10);
   const kind = from && from > today ? 'reserve' : 'rent';
+  // Бронь из отчёта группы уже стоит — вторую бронь по договору не ставим; выдать — в день выдачи
+  if (c.source === 'group' && kind === 'reserve') throw new HttpError(409, 'booked_in_group');
   // Агент вне офиса выдаёт только свободную на даты договора технику (его бронь по договору не мешает)
   if (isExternal(staff)) {
     const snap = await getPortalSnapshot().catch(() => null);

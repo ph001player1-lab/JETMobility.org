@@ -148,6 +148,8 @@ const contractView = (c, lang) => (c ? {
   from: c.data.from || null, to: c.end || c.data.to || null, deposit: c.data.deposit ?? null, returned: c.returned, perDay: c.data.perDay ?? null,
   // Залог: валюта и как его оставили — форма возврата подставит их сама
   depositCur: DEPOSIT_CURRENCIES.includes(c.data.depositCur) ? c.data.depositCur : 'THB', depositMethod: c.data.depositMethod || null,
+  // Договор из отчёта группы: залог «на выбор» (20 000 ฿ или 600 $) — кнопками; составной — подсказкой
+  depositOptions: c.data.group?.depositOptions || null, depositNote: c.data.group?.depositNote || '', fromGroup: c.data.source === 'group',
   vehicleId: c.data.vehicleId || null,
   equipment: c.equipment.map((e) => ({ key: e.key, given: e.ok, label: e.label[lang] || e.label.en }))
 } : null);
