@@ -57,6 +57,7 @@ import { startProblemPush } from './problemPush.js';
 import { startLeadRoute } from './leadRoute.js';
 import { startOneOffFixes } from './oneOffFixes.js';
 import { count, stopwatch, startMetrics } from './metrics.js';
+import { startHiddenRentFix } from './statusRepair.js';
 
 const STARTED_AT = new Date();
 // Подключение к Telegram и другим сервисам: Node по умолчанию ждёт каждый адрес (IPv6/IPv4) всего 250 мс,
@@ -196,6 +197,8 @@ server.listen(config.port, () => {
   try { applyPhotoFixes(); } catch (err) { console.error('Photo fixes failed:', err.message); }
   warmUpFleet();
   startWsSync();
+  // Разовое исправление: аренды, спрятанные за «Верно: Автопрокат» или не закрытые возвратом
+  startHiddenRentFix();
   // Аренды Автопроката за год — для «Сверки аренд» (раз в сутки, ночью)
   startWsRentHistory();
   startMorningSummary();

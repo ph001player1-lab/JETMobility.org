@@ -46,7 +46,7 @@ import { isSold } from './sold.js';
 import { invalidateFleet, getPortalSnapshot, getFleet, plateKey } from './fleet.js';
 import { quotePlate } from './pricing.js';
 import { rentalDays } from './format.js';
-import { addStatusEvent, eventReport, handoverLine, setEventWa, invalidateStatuses, addCheck, StatusError, eventsOfOp, undoEvent, freeOnDates } from './vehicleStatus.js';
+import { addStatusEvent, eventReport, handoverLine, setEventWa, invalidateStatuses, confirmAfterEvent, StatusError, eventsOfOp, undoEvent, freeOnDates } from './vehicleStatus.js';
 import { bookingExtras, bookingReport, CLIENT_PAY, HANDOVER, isThbDeposit } from './bookingExtras.js';
 import { deliveryPrices, DELIVERY_HOURS } from './kb.js';
 import { postFleetEvent, postMoneyEvent, postMoneyCopy } from './wabot.js';
@@ -663,6 +663,7 @@ export async function opDraftClient(staff, req, res) {
 
 /** Статус техники — как из «Парка»: событие, ремонт в карточке, отчёт в группу */
 async function setStatus(vehicle, input, staff, images = [], details = [], report = null) {
+  const before = (await getPortalSnapshot().catch(() => null))?.cars.find((c) => c.vehicleId === vehicle.id);
   let event;
   try {
     event = addStatusEvent(vehicle, { ...input, opId: currentOpId() }, staff);
@@ -675,7 +676,7 @@ async function setStatus(vehicle, input, staff, images = [], details = [], repor
   invalidateFleet();
   invalidateStatuses();
   const after = (await getPortalSnapshot().catch(() => null))?.cars.find((c) => c.vehicleId === vehicle.id);
-  if (after?.needsCheck) addCheck(after, 'portal', staff, 'статус поставлен из «＋ Операция»');
+  confirmAfterEvent(before, after, input, staff, 'статус поставлен из «＋ Операция»');
   // Свой текст отчёта (бронь — в формате компании) или обычный; метка портала — в конце, как всегда
   const text = report ? `${report}\n[portal #${event.id} · ${event.by_name || event.by_email}]` : eventReport(event, vehicle.clientModel || vehicleName(vehicle), details);
   const wa = await postFleetEvent(text, images);
@@ -897,8 +898,10 @@ async function applyOp(kind, f, buffers, kinds, staff) {
       ...chargeBlock('Extra paid', extras),
       refund > 0 ? `Deposit returned: ${moneyText(refund, 'THB')}${f.refundPay ? ` (${PAY_EN[f.refundPay]})` : ''}` : ''
     ];
-    const { holder } = await carNow(vehicle.id);
-    if (holder || vehicle.repair !== 'ok') done.push(await setStatus(vehicle, { kind: 'free', note: contract ? contract.number : 'Return' }, staff, all, details));
+    // Аренда в портале открыта — возврат её закрывает, даже если отметка «Верно: Автопрокат» показывала технику
+    // свободной (holder тогда пустой, а аренда в портале — без возврата)
+    const { holder, car: carState } = await carNow(vehicle.id);
+    if (holder || carState?.portalStatus === 'rent' || vehicle.repair !== 'ok') done.push(await setStatus(vehicle, { kind: 'free', note: contract ? contract.number : 'Return' }, staff, all, details));
     else {
       // Статус уже «свободна» (например, отметили в группе) — отчёт всё равно в группу, без нового статуса
       const lines = ['Accepted', `#${vehicle.plate} ${vehicle.clientModel || vehicleName(vehicle)}`.trim(), contract ? contract.number : 'Return', ...details.filter(Boolean),

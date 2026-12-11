@@ -62,7 +62,7 @@ import { financeReport, saveLoans } from './finance.js';
 import { soldList, markSold, unmarkSold, markSoldList, isSold, SoldError } from './sold.js';
 import { listVehicles, saveVehicle, deleteVehicle, fleetLog, getVehicle, setRepair, FleetError } from './fleetStore.js';
 import { listParkings, parkingMap, saveParking, archiveParking, ParkingError } from './parkings.js';
-import { addStatusEvent, eventReport, setEventWa, recentEvents, invalidateStatuses, sameModel, addCheck, addBookingCheck, StatusError, editEvent, getEvent, setStatusFix, markEventCorrection } from './vehicleStatus.js';
+import { addStatusEvent, eventReport, setEventWa, recentEvents, invalidateStatuses, sameModel, addCheck, addBookingCheck, StatusError, editEvent, getEvent, setStatusFix, markEventCorrection, confirmAfterEvent } from './vehicleStatus.js';
 import { vehiclePayments } from './vehiclePay.js';
 import { dealsRoute, dealRoute, dealsFindRoute, dealSwapRoute, dealAgentRoute, dealsOfClient } from './deals.js';
 import { dealDeleteRoute } from './dealDelete.js';
@@ -729,13 +729,14 @@ async function addFromWs(staff, body) {
   const to = isDay(body.to) ? body.to : ws.to;
   const client = { clientName: body.clientName, clientPhone: body.clientPhone, note: 'Внесено из Автопроката (исправление)' };
   const at = body.kind === 'rent' && isDay(from) ? Math.min(Date.parse(`${from}T12:00:00+07:00`), Date.now()) : Date.now();
+  const input = body.kind === 'rent' ? { kind: 'rent', to } : { kind: 'reserve', from, to };
   const ev = body.kind === 'rent'
     ? addStatusEvent(vehicle, { kind: 'rent', to, ...client }, staff, at)
     : addStatusEvent(vehicle, { kind: 'reserve', from, to, ...client }, staff);
   markEventCorrection(ev.id);
   invalidateFleet();
   const after = (await getPortalSnapshot().catch(() => null))?.cars.find((c) => c.vehicleId === vehicle.id);
-  if (after?.needsCheck) addCheck(after, 'portal', staff, 'внесено из Автопроката');
+  confirmAfterEvent(car, after, input, staff, 'внесено из Автопроката');
 }
 
 /**
@@ -780,6 +781,7 @@ async function fleetStatusRoute(staff, req, res) {
 async function fleetStatusApply(staff, body) {
   const vehicle = getVehicle(body.vehicleId);
   if (!vehicle || isSold(vehicle.plate)) throw new HttpError(404, 'not_found');
+  const before = (await getPortalSnapshot().catch(() => null))?.cars.find((c) => c.vehicleId === vehicle.id);
   let event;
   try {
     event = addStatusEvent(vehicle, body, staff);
@@ -794,7 +796,7 @@ async function fleetStatusApply(staff, body) {
   invalidateStatuses();
   // Статус поставил владелец или админ — это и есть проверка: портал верен (WS исправят отдельно)
   const after = (await getPortalSnapshot().catch(() => null))?.cars.find((c) => c.vehicleId === vehicle.id);
-  if (after?.needsCheck) addCheck(after, 'portal', staff, 'статус поставлен вручную');
+  confirmAfterEvent(before, after, body, staff, 'статус поставлен вручную');
   const name = vehicle.clientModel || `${vehicle.brand} ${vehicle.model}`.trim();
   const wa = await postFleetEvent(eventReport(event, name));
   setEventWa(event.id, wa.status, wa.error || null);

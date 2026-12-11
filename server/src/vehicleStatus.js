@@ -593,15 +593,56 @@ export function addBookingCheck(car, sig, staff) {
   return c;
 }
 
-export function addCheck(car, choice, staff, note = '') {
+export function addCheck(car, choice, staff, note = '', closeAt = null) {
   if (!['portal', 'ws'].includes(choice)) throw new StatusError('bad_choice');
   if (choice === 'ws' && !car.wsStatus) throw new StatusError('no_ws');
   const status = choice === 'ws' ? car.wsStatus : car.portalStatus;
-  q.addCheck.run(keyOf(car.plate), status, choice, car.portalSig, car.wsSig, String(note || '').trim().slice(0, 300) || null,
+  // «Верно: Автопрокат», а в портале аренда без возврата — закрываем её в самом портале (исправление, без отчёта
+  // в группу). Иначе проверка её только прячет: следующее событие портала (бронь) снимет проверку — и старая
+  // аренда «вернётся» просроченной. Подпись портала — уже с событием закрытия, чтобы проверка осталась в силе
+  let portalSig = car.portalSig;
+  if (choice === 'ws' && car.portalStatus === 'rent' && car.wsStatus !== 'rent') {
+    const ev = closeHiddenRent(car, staff, closeAt ?? Date.now(), 'Верно: Автопрокат — аренда в портале закрыта (исправление)');
+    portalSig = `portal:${ev.id}|${String(car.portalSig || '').split('|')[1] || 'Free'}`;
+  }
+  q.addCheck.run(keyOf(car.plate), status, choice, portalSig, car.wsSig, String(note || '').trim().slice(0, 300) || null,
     staff.email, staff.name || staff.email, new Date().toISOString());
   invalidateStatuses();
   console.log(`Vehicle ${car.plate}: status checked by ${staff.email} — «${choice}» is right (${status})`);
   return status;
+}
+
+/**
+ * Закрыть аренду в портале задним числом (at, мс) — исправление: без отчёта в группу; отчёты группы,
+ * написанные до исправления, аренду снова не открывают
+ */
+export function closeHiddenRent(car, staff, at, note) {
+  const ev = addStatusEvent({ plate: car.plate }, { kind: 'free', note }, staff, Math.min(at, Date.now()));
+  q.markFix.run(new Date().toISOString(), ev.id);
+  invalidateStatuses();
+  return ev;
+}
+
+/** Событие меняет то, что с техникой сейчас: выдача, возврат, ремонт — да; бронь — только если начинается сегодня или раньше */
+export const changesNow = (input, now = Date.now()) => input.kind !== 'reserve' || (isIso(input.from) && input.from <= dayOf(now));
+
+/**
+ * После события портала расхождение с WS осталось: кто поставил статус «сейчас», тот и проверил («Верно: портал»).
+ * Бронь на будущие даты сейчас ничего не меняет — прежняя проверка остаётся с тем же выбором (событие сменило
+ * подпись портала), а без прежней проверки расхождение ждёт проверки, как и до брони.
+ * before / after — техника из снимка до и после события
+ */
+export function confirmAfterEvent(before, after, input, staff, note) {
+  if (!after?.needsCheck) return null;
+  if (changesNow(input)) return addCheck(after, 'portal', staff, note);
+  const choice = before?.source?.kind === 'check' ? before.source.choice : null;
+  if (!['portal', 'ws'].includes(choice)) return null;
+  try {
+    return addCheck(after, choice, staff, `${note} · бронь на будущие даты, проверка сохранена`);
+  } catch (err) {
+    if (err instanceof StatusError) return null;
+    throw err;
+  }
 }
 
 /**
