@@ -11,6 +11,7 @@ import { tempDataDir } from './helpers.js';
 
 tempDataDir();
 
+const TODAY = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
 // Заглушка Claude: «USE_TOOL» в вопросе — сначала просит цифры отдела, потом отвечает по ним
 const requests = [];
 const claudeServer = http.createServer((req, res) => {
@@ -25,6 +26,8 @@ const claudeServer = http.createServer((req, res) => {
     let content;
     if (text.includes('tool_result')) content = [{ type: 'text', text: 'По цифрам отдела всё видно.' }];
     else if (text.includes('USE_TOOL') && tools.includes('department_numbers')) content = [{ type: 'tool_use', id: 'toolu_1', name: 'department_numbers', input: { period: '7d' } }];
+    else if (text.includes('USE_YESTERDAY') && tools.includes('department_numbers')) content = [{ type: 'tool_use', id: 'toolu_3', name: 'department_numbers', input: { from: '2020-01-01', to: '2020-03-01' } }];
+    else if (text.includes('USE_JOURNAL') && tools.includes('team_journal')) content = [{ type: 'tool_use', id: 'toolu_2', name: 'team_journal', input: { from: TODAY, to: TODAY } }];
     else content = [{ type: 'text', text: 'Главное: две заявки ждут.\n• Кому: Test Anna — перезвонить клиенту сегодня' }];
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ id: `msg_${requests.length}`, type: 'message', role: 'assistant', model: body.model, stop_reason: content[0].type === 'tool_use' ? 'tool_use' : 'end_turn', content, usage: { input_tokens: 1000, output_tokens: 100 } }));
@@ -200,6 +203,70 @@ test('задача из ответа — от имени владельца ил
   await assert.rejects(call(council.councilTaskRoute, owner, { dept: 'svc', title: 'Проверить', assigneeEmail: 'anna@test.dev' }), (e) => e.message === 'bad_assignee');
   await assert.rejects(call(council.councilTaskRoute, owner, { dept: 'fin', title: 'x' }), (e) => e.message === 'title_required');
   await assert.rejects(call(council.councilTaskRoute, owner, { dept: 'boss', title: 'Сделать' }), (e) => e.message === 'unknown_agent');
+});
+
+test('период: «вчера», любой день и диапазон до 31 дня; будущее и длиннее — ошибка', () => {
+  const now = Date.parse('2026-12-11T12:00:00+07:00');
+  const y = council.windowOf('yesterday', now);
+  assert.deepEqual([y.period, y.fromDay, y.toDay], ['yesterday', '2026-12-10', '2026-12-10']);
+  assert.equal(y.to - y.from, 24 * 3600e3);
+  const one = council.windowOf('today', now, { from: '2026-12-03' });
+  assert.deepEqual([one.fromDay, one.toDay], ['2026-12-03', '2026-12-03']);
+  const r = council.windowOf('today', now, { from: '2026-11-15', to: '2026-12-10' });
+  assert.deepEqual([r.fromDay, r.toDay], ['2026-11-15', '2026-12-10']);
+  assert.throws(() => council.windowOf('today', now, { from: '2026-10-01', to: '2026-12-10' }), { code: 'bad_period' });
+  assert.throws(() => council.windowOf('today', now, { from: '2026-12-12' }), { code: 'bad_period' });
+  assert.ok(council.PERIODS.includes('yesterday'));
+});
+
+test('агент видит свою команду: боты, их работа и люди отдела — без телефонов и почты', async () => {
+  const { teamBrief } = await import('../src/teamBrief.js');
+  const brief = await teamBrief('sales', council.windowOf('7d'));
+  const names = brief.team.map((b) => b.name);
+  assert.ok(names.some((x) => /Консультант|Consultant/.test(x)), 'Консультант ① — подчинённый Продажника');
+  assert.ok(names.some((x) => /Охранник|Guard/.test(x)), 'и Охранник');
+  for (const b of brief.team) assert.ok(b.how && b.status, b.name);
+  assert.ok(brief.people.some((p) => p.name === 'Test Anna'));
+  const all = JSON.stringify(brief);
+  assert.ok(!/@test\.dev|66800000009|\+66/.test(all), 'ни почты, ни телефонов');
+  // У Логиста — Диспетчер, у Кадровика — Сканер и Наставник
+  const log = await teamBrief('log', council.windowOf('7d'));
+  assert.ok(log.team.some((b) => /Диспетчер|Dispatcher/.test(b.name)));
+  const hr = await teamBrief('hr', council.windowOf('7d'));
+  assert.equal(hr.team.length >= 2, true);
+});
+
+test('вопрос агенту: в запросе — его команда и журнал подчинённых; глубина Extra', async () => {
+  requests.length = 0;
+  team.saveTeamAi({ id: 'head_sales', depth: 'xhigh' });
+  await call(council.councilAskRoute, owner, { agent: 'sales', text: 'Как работает Консультант?', period: 'today' });
+  const body = requests[0];
+  assert.match(userText(body), /Your team for this period/);
+  assert.ok(body.tools.map((x) => x.name).includes('team_journal'));
+  assert.equal(body.output_config.effort, 'xhigh');
+  assert.equal(body.max_tokens, 64000);
+  assert.match(body.system[0].text, /team_journal/);
+  team.saveTeamAi({ id: 'head_sales', depth: 'medium' });
+  // «Спросить всех» — всегда коротко, даже если агенту стоит Extra
+  requests.length = 0;
+  team.saveTeamAi({ id: 'head_sales', depth: 'xhigh' });
+  await call(council.councilAskAllRoute, owner, { text: 'Коротко: что важного?', period: 'today' });
+  const sales = requests.find((b) => /Продажник/.test(b.system[0].text));
+  assert.ok(sales.max_tokens <= 4000);
+  team.saveTeamAi({ id: 'head_sales', depth: 'medium' });
+});
+
+test('журнал подчинённых: агент просит действия за день; плохой период — ошибка, а не падение', async () => {
+  requests.length = 0;
+  const r = await call(council.councilAskRoute, owner, { agent: 'sales', text: 'USE_JOURNAL что делал Консультант?', period: 'today' });
+  assert.equal(requests.length, 2);
+  const result = JSON.stringify(requests[1].messages);
+  assert.match(result, /tool_result/);
+  assert.match(result, /\\"total\\":/);
+  assert.match(r.messages[r.messages.length - 1].text, /По цифрам отдела/);
+  requests.length = 0;
+  await call(council.councilAskRoute, owner, { agent: 'sales', text: 'USE_YESTERDAY цифры за весну', period: 'today' });
+  assert.match(JSON.stringify(requests[1].messages), /bad_period/);
 });
 
 test('доступ: только владелец и админ; пустой вопрос — ошибка', async () => {

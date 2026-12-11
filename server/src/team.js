@@ -20,7 +20,7 @@ import * as db from './db.js';
 import { config } from './config.js';
 import { roleOf } from './roles.js';
 import { allStaff, setStaffWorkStatus, getRole, AccessError, ADMIN_ROLE, aiRolesView } from './access.js';
-import { AI_MODELS, ASSISTANT_EFFORTS, ASSISTANT_STEPS, BOT_DEPTHS, aiAllowed, aiBotModel, aiBotMonth, aiBotSettings, aiBotToday, saveAiBot, SettingsError } from './itSettings.js';
+import { AI_MODELS, AGENT_DEPTHS, ASSISTANT_EFFORTS, ASSISTANT_STEPS, BOT_DEPTHS, aiAllowed, aiBotModel, aiBotMonth, aiBotSettings, aiBotToday, saveAiBot, SettingsError } from './itSettings.js';
 import { observerStatus } from './journal/observer.js';
 import { guardSettings, saveGuardSettings } from './botGuard.js';
 import { HttpError, sendJson, readJson } from './http.js';
@@ -71,8 +71,9 @@ export const AI_STAFF = [
 const aiDef = (id) => AI_STAFF.find((x) => x.id === id) || null;
 export const STATUSES = ['active', 'paused', 'fired'];
 const MODEL_IDS = AI_MODELS.map((m) => m.id);
-// Глубина у ИИ-агентов, вакансий и бота ③: быстро / обычно / думать дольше; у ботов ①②④⑤⑥ ещё «как задумано» ('')
-const HEAD_DEPTHS = ['low', 'medium', 'high'];
+// Глубина у ИИ-агентов и вакансий: быстро / обычно / глубоко / очень глубоко (Extra); у бота ③ — без Extra;
+// у ботов ①②④⑤⑥ ещё «как задумано» ('')
+const HEAD_DEPTHS = AGENT_DEPTHS;
 
 const q = {
   holds: db.raw.prepare("SELECT COUNT(*) n FROM bot_guard_log WHERE action = 'held' AND at >= ? AND at < ?"),
@@ -93,6 +94,8 @@ function aiStatus(def) {
   const on = def.kind === 'script' ? guardSettings().on : aiBotSettings(def.bot).on;
   return on ? 'active' : isFired(def.id) ? 'fired' : 'paused';
 }
+/** Статус ИИ-сотрудника или скрипт-бота (для справки агенту о его команде) */
+export const aiStatusOf = (def) => aiStatus(def);
 
 // Настройки вакансии (модель, глубина, лимит) — заранее, до того как её построим
 const vacantKey = (id) => `team.ai.${id}`;

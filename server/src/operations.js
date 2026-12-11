@@ -50,7 +50,7 @@ import { addStatusEvent, eventReport, handoverLine, setEventWa, invalidateStatus
 import { bookingExtras, bookingReport, CLIENT_PAY, HANDOVER, isThbDeposit } from './bookingExtras.js';
 import { deliveryPrices, DELIVERY_HOURS } from './kb.js';
 import { postFleetEvent, postMoneyEvent, postMoneyCopy } from './wabot.js';
-import { STAFF_PAY, MONEY_KINDS, payees, payeeOf } from './payees.js';
+import { STAFF_PAY, MONEY_KINDS, payees, payeeOf, courierPicks, courierLine } from './payees.js';
 import { saveDocument, deleteDocument, contractFor, contractById, addDocPhotos, docBrief, savePendingPhotos, DocError } from './documents.js';
 import { archivePhotos } from './vehicleMedia.js';
 import { currentRates } from './finance.js';
@@ -306,7 +306,7 @@ setInterval(() => { try { cleanupDrafts(); } catch (err) { console.error('Draft 
 export async function opDrafts(staff, req, res) {
   if (!anyKind(staff)) throw new HttpError(403, 'no_section_access');
   cleanupDrafts();
-  sendJson(res, 200, { drafts: q.myOpen.all(staff.email).map(draftView), allowed: allowedOps(staff), payees: payees(), payCats: payCategories() });
+  sendJson(res, 200, { drafts: q.myOpen.all(staff.email).map(draftView), allowed: allowedOps(staff), payees: payees(), couriers: courierPicks(), payCats: payCategories() });
 }
 
 export async function opDraftCreate(staff, req, res) {
@@ -814,6 +814,7 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     }
     // Отчёт в рабочую группу — всё, что внесли: пробег, топливо, повреждения, удержания, доплата, залог
     const details = [
+      courierLine(f.courierId),
       handoverLine(f.mileage, f.fuel),
       damages.length ? `New damage: ${damages.map((d) => `${d.text}${d.thb ? ` ${moneyText(d.thb, 'THB')}` : ''}`).join('; ')}` : '',
       ...chargeBlock('Kept from deposit', deductions),
@@ -854,7 +855,7 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     const oldName = `#${oldV.plate} ${oldV.clientModel || vehicleName(oldV)}`.trim();
     const newName = `#${newV.plate} ${newV.clientModel || vehicleName(newV)}`.trim();
     done.push(await setStatus(oldV, { kind: 'free', note: `${contract.number} · ${add.number}` }, staff, all,
-      [`Swap → ${newName}`, handoverLine(f.mileage, f.fuel), reason ? `Reason: ${reason}` : '']));
+      [`Swap → ${newName}`, courierLine(f.courierId), handoverLine(f.mileage, f.fuel), reason ? `Reason: ${reason}` : '']));
     const rentNew = await setStatus(newV, { kind: 'rent', to, clientName: contract.data.renter?.name, clientPhone: contract.data.renter?.phone, note: `${contract.number} · ${add.number}`, docId: contract.id }, staff, [],
       [`Swap from ${oldName}`, handoverLine(f.newMileage, f.newFuel), reason ? `Reason: ${reason}` : '']);
     done.push(rentNew);

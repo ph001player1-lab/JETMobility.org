@@ -56,7 +56,7 @@ import { isSold } from './sold.js';
 import { archivePhotos } from './vehicleMedia.js';
 import { computeDiscount, syncContractDiscount, activeDiscount, dropDocDiscounts, setDecisionHandler, discountSettings, canApprove, DiscountError, OTHER as OTHER_REASON } from './discounts.js';
 import { DEPOSIT_CURRENCIES, depositText } from './bookingExtras.js';
-import { payees, payeeOf } from './payees.js';
+import { payees, payeeOf, courierPicks, courierOf, courierLine } from './payees.js';
 import { deliveryPrices, DELIVERY_HOURS } from './kb.js';
 
 const DOCS_DIR = path.join(config.dataDir, 'docs');
@@ -223,6 +223,8 @@ function cleanContract(data) {
     payMethod: str(data.payMethod, 120), requestId: int(data.requestId, 1, 1e9),
     // Кто взял деньги у клиента (сотрудник из «Доступов»); пусто — тот, кто выдаёт
     cashBy: payeeOf(data.cashBy) ? Number(data.cashBy) : null,
+    // Кто вёз технику клиенту (курьер) — Диспетчер ⑥ засчитает поездку ему; пусто — тот, кто выдаёт
+    courierId: courierOf(data.courierId) ? Number(data.courierId) : null,
     // Бронь из «＋ Операция»: её предоплата уже в кассе; «Оплачено» — сколько заплатили при выдаче
     bookingOpId: int(data.bookingOpId, 1, 1e9), prepaid: int(data.prepaid, 0, 1e8),
     ...priceWithDiscount(data, from, to)
@@ -894,6 +896,7 @@ export async function docsPrefill(staff, req, res, url) {
   out.extras = { presets: EXTRA_PRESETS, labels: EXTRA_LABELS };
   out.delivery = { ...deliveryPrices(), hours: DELIVERY_HOURS };
   out.staff = payees();
+  out.couriers = courierPicks();
   out.me = staff.id || null;
   const vehicle = getVehicle(url.searchParams.get('vehicleId'));
   const from = String(url.searchParams.get('from') || '').slice(0, 10);
@@ -1042,7 +1045,7 @@ export async function docsIssue(staff, req, res) {
   const name = vehicle.clientModel || `${vehicle.brand} ${vehicle.model}`.trim();
   // В группу — отчёт и фото: техника при выдаче и документы клиента (документы потом удаляются)
   // Пробег и топливо при выдаче (из договора), деньги — строками перед меткой портала
-  const report = eventReport(event, name, [kind === 'rent' ? handoverLine(c.mileage, c.fuel) : '', ...priceLines(c, doc.id), ...moneyLines]);
+  const report = eventReport(event, name, [kind === 'rent' ? courierLine(c.courierId) : '', kind === 'rent' ? handoverLine(c.mileage, c.fuel) : '', ...priceLines(c, doc.id), ...moneyLines]);
   const wa = await postFleetEvent(report, [...contractPhotoBuffers(doc.id), ...takePendingPhotos(doc.id)]);
   setEventWa(event.id, wa.status, wa.error || null);
   // Деньги при выдаче — копией бухгалтеру (если её группа выбрана)

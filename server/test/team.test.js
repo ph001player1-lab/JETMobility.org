@@ -84,7 +84,8 @@ test('список: люди по отделам, ИИ и скрипт, моде
   assert.equal(ai(view, 'guard').model, undefined);
   assert.equal(ai(view, 'head_mkt').status, 'active');
   assert.equal(ai(view, 'head_mkt').keyName, 'ANTHROPIC_API_KEY_AGENT_MKT');
-  assert.deepEqual(ai(view, 'head_mkt').depths, ['low', 'medium', 'high']);
+  assert.deepEqual(ai(view, 'head_mkt').depths, ['low', 'medium', 'high', 'xhigh'], 'ИИ-агентам — до «Очень глубоко (Extra)», без Max');
+  assert.ok(!ai(view, 'client').depths.includes('xhigh'), 'ИИ-ботам Extra не нужен');
   assert.equal(ai(view, 'head_mkt').depth, 'medium');
   // Наблюдатель — скрипт напрямую под админом, всегда работает; у ботов — их роль и имя своего ключа
   assert.equal(ai(view, 'observer').kind, 'script');
@@ -199,6 +200,11 @@ test('модель, глубина и лимит: бот — в его наст�
   assert.deepEqual([v.model, v.depth, v.budgetUsd, v.status], ['claude-opus-5-5', 'high', 30, 'active']);
   assert.equal(it.aiBotModel('head_fin'), 'claude-opus-5-5');
   assert.throws(() => team.saveTeamAi({ id: 'head_fin', depth: '' }), (e) => e.message === 'bad_depth');
+  team.saveTeamAi({ id: 'head_fin', depth: 'xhigh' });
+  assert.equal(it.aiBotSettings('head_fin').depth, 'xhigh', 'агенту можно Extra');
+  assert.throws(() => team.saveTeamAi({ id: 'head_fin', depth: 'max' }), (e) => e.message === 'bad_depth', 'Max — нет');
+  assert.throws(() => team.saveTeamAi({ id: 'client', depth: 'xhigh' }), (e) => e.message === 'bad_depth', 'боту Extra — нет');
+  assert.throws(() => it.saveAiBot('client', { depth: 'xhigh' }), { code: 'bad_effort' });
   team.saveTeamAi({ id: 'head_fin', model: 'claude-sonnet-5-5', depth: 'medium', budgetUsd: 0 });
   assert.throws(() => team.saveTeamAi({ id: 'client', model: 'gpt-4' }), (e) => e.message === 'bad_model');
   assert.throws(() => team.saveTeamAi({ id: 'client', budgetUsd: -1 }), (e) => e.message === 'bad_limit');

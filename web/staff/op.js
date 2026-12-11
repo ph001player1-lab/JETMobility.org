@@ -458,11 +458,16 @@
     }
     const depositBox = (p, f) => `<p class="muted jr-small op-depinfo" data-op-depinfo>${esc(depositText(p, f))}</p>`;
 
+    // Кто вёз: курьер, который сам доставил или забрал технику, — Диспетчер засчитает поездку ему
+    const courierSel = (f) => ((st.couriers || []).length ? fld(`🛵 ${t('op.courier')}`, `<select class="search" data-op-f="courierId"><option value="">${esc(t('op.courierNone'))}</option>${st.couriers
+      .map((x) => `<option value="${x.id}"${String(f.courierId || '') === String(x.id) ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`, 'dc-wide') : '');
+
     function returnHtml(p, f) {
       const eq = (p.contract?.equipment || []).map((e, i) => e.given ? `<label class="mk-check"><input type="checkbox" data-op-f="equipment.${i}"${f.equipment?.[i] !== false ? ' checked' : ''}> ${esc(e.label)}</label>` : '').join('');
       return `<div class="dc-grid">
           ${fld(t('op.at'), inp('at', f.at, 'type="datetime-local"'), 'dc-span2')}
           ${fld(t('dc.mileage'), inp('mileage', f.mileage, 'inputmode="numeric"', unsure('mileage')))}${fld(t('dc.fuel'), fuelSel('fuel', f.fuel))}
+          ${courierSel(f)}
         </div>
         ${eq ? `<div class="op-sub"><b>${esc(t('op.equipment'))}</b><div class="dc-eq">${eq}</div></div>` : ''}
         <div class="op-sub"><b>${esc(t('op.damages'))}</b>${moneyRows('damages', f.damages, t('op.damage'))}</div>
@@ -790,7 +795,8 @@
         <div class="dc-grid">${fld(t('op.newVehicle'), vehicleSel('newVehicleId', f.newVehicleId, true), 'dc-wide')}</div>
         <div class="dc-grid">${fld(t('dc.mileage'), inp('newMileage', f.newMileage, 'inputmode="numeric"', unsure('newMileage')))}${fld(t('dc.fuel'), fuelSel('newFuel', f.newFuel))}</div>
         ${fld(t('dc.reason'), inp('reason', f.reason))}
-        ${fld(t('op.swapMode'), `<select class="search" data-op-f="swapMode">${['continue', 'new'].map((m) => `<option value="${m}"${(f.swapMode || 'continue') === m ? ' selected' : ''}>${esc(t(`op.swapMode.${m}`))}</option>`).join('')}</select>`, 'dc-wide')}`;
+        ${fld(t('op.swapMode'), `<select class="search" data-op-f="swapMode">${['continue', 'new'].map((m) => `<option value="${m}"${(f.swapMode || 'continue') === m ? ' selected' : ''}>${esc(t(`op.swapMode.${m}`))}</option>`).join('')}</select>`, 'dc-wide')}
+        <div class="dc-grid">${courierSel(f)}</div>`;
     }
 
     function receiptSel(f) {
@@ -1320,6 +1326,7 @@
         st.drafts = r.drafts;
         st.allowed = r.allowed;
         st.payees = r.payees || [];
+        st.couriers = r.couriers || [];
         st.payCats = r.payCats || st.payCats;
         // На значке — только начатые операции (пустые не считаем)
         return r.drafts.filter((d) => d.filled !== false).length;

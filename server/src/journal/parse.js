@@ -240,6 +240,12 @@ export function parseMessage(text, ref = new Date()) {
     if (label === 'day' || label === 'days') { const n = parseInt(value, 10); if (n) fields.days = n; continue; }
     if (label === 'next payment' || label === 'next pay' || label === 'payment next month') { fields.nextPayment = parseDate(value, ref); continue; }
     if (/^(time|delivery time|pick up time)$/.test(label)) { fields.time = value; continue; }
+    // Кто вёз: курьер, который сам доставил или забрал (отчёт пишет другой) — Диспетчер засчитает поездку ему
+    if (/^(courier|delivered by|delivery by|picked up by|driver|кто в[её]з|курьер|คนส่ง)$/.test(label) && value && !amountsIn(value).length
+      && (/\p{L}/u.test(value) || value.replace(/\D/g, '').length >= 8)) {
+      fields.courier = value.replace(/^@~?/, '').replace(/\s+/g, ' ').trim().slice(0, 60);
+      continue;
+    }
     if (label === 'number') { fields.contact = value.replace(/^tg:\s*@?/i, '@').replace(/\s+/g, ' ').trim(); continue; }
     if (/^helmets?$/.test(label) && !amountsIn(value).length) {
       const n = value.match(/\d+/);

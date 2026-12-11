@@ -648,6 +648,7 @@
           <label class="field"><span>${esc(t('tm.model'))}</span><select class="search" name="model">${models}</select></label>
           <p class="muted jr-small">${esc(t('tm.modelHint'))}</p>
           <label class="field"><span>${esc(t('tm.depth'))}</span><select class="search" name="depth">${depths}</select></label>
+          ${(x.depths || []).includes('xhigh') ? `<p class="muted jr-small">${esc(t('tm.depthAgentHint'))}</p>` : ''}
           <label class="field"><span>${esc(t('tm.budget'))}</span><input class="search" name="budgetUsd" inputmode="decimal" value="${esc(x.budgetUsd ?? 0)}"></label>
           <p class="muted jr-small">${esc(t('tm.budgetHint'))}</p>
           ${x.stepsList ? `<label class="field"><span>${esc(t('tm.steps'))}</span><select class="search" name="steps">${x.stepsList.map((n) => `<option value="${n}"${x.steps === n ? ' selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}

@@ -9,7 +9,7 @@
 (function () {
   'use strict';
 
-  const PERIODS = ['today', '7d', '30d'];
+  const PERIODS = ['today', 'yesterday', '7d', '30d'];
   const QUICK = ['important', 'problems', 'suggest'];
   const PRIORITIES = ['normal', 'high', 'urgent'];
   const PERIOD_KEY = 'jr_council_period';

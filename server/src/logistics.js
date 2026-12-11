@@ -46,12 +46,16 @@ export const SKIP_RE = /^(ok(ay)?|ок(ей)?|оки|👍+|🙏+|thanks?( you)?|
 
 let Q = null;
 const q = () => Q || (Q = {
-  msgs: db.raw.prepare(`SELECT m.id, m.ts, m.author, m.author_name, m.kind, m.text, m.media_count,
+  msgs: db.raw.prepare(`SELECT m.id, m.ts, m.author, m.author_name, m.kind, m.text, m.media_count, m.data,
       (SELECT plate FROM wa_message_plates p WHERE p.message_id = m.id ORDER BY CASE p.role WHEN 'main' THEN 0 WHEN 'to' THEN 1 ELSE 2 END LIMIT 1) AS plate
     FROM wa_messages m WHERE m.ts > ? AND m.ts <= ? AND m.status != 'ignored' ORDER BY m.ts`),
   waPhotos: db.raw.prepare('SELECT COUNT(*) n FROM wa_media WHERE report_id = ? OR message_id = ?'),
   ops: db.raw.prepare(`SELECT id, staff_email, staff_name, form, COALESCE(done_at, updated_at) AS at FROM op_drafts
     WHERE status = 'done' AND COALESCE(state, '') != 'cancelled' AND COALESCE(done_at, updated_at) > ? AND COALESCE(done_at, updated_at) <= ?`),
+  // Выдача по договору (в группу уходит копия с меткой портала — её не считаем, считаем саму выдачу)
+  issues: db.raw.prepare(`SELECT e.id, e.at, e.plate, e.by_email, e.by_name, e.doc_id, d.data FROM vehicle_events e LEFT JOIN documents d ON d.id = e.doc_id
+    WHERE e.kind = 'rent' AND e.doc_id IS NOT NULL AND e.op_id IS NULL AND e.undone_at IS NULL AND e.at > ? AND e.at <= ?`),
+  issuePhotos: db.raw.prepare("SELECT data FROM documents WHERE kind = 'photos' AND contract_id = ?"),
   opPhotos: db.raw.prepare(`SELECT COUNT(*) n FROM vehicle_media WHERE vehicle_id = ? AND kind IN ('issue', 'return', 'swap') AND at BETWEEN ? AND ?`),
   notesIn: db.raw.prepare('SELECT * FROM dispatcher_notes WHERE at > ? AND at <= ?'),
   note: db.raw.prepare('SELECT status FROM dispatcher_notes WHERE msg_id = ?'),
@@ -90,6 +94,29 @@ export const couriers = () => allStaff().filter((s) => deptOfRole(s.roleId) === 
 
 /* ------------------------------------------------------------ Отчёт */
 
+/**
+ * Курьер по строке «Courier: …» / «Кто вёз: …»: номер WhatsApp (8+ цифр), полное имя или
+ * одно слово имени, если оно есть только у одного курьера. Не узнали — null.
+ */
+export function courierMatcher(list, idx) {
+  const low = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return (raw) => {
+    const v = low(raw);
+    if (!v) return null;
+    const digits = v.replace(/\D/g, '');
+    if (digits.length >= 8) {
+      const s = idx.byAuthor(digits, null);
+      if (s && list.includes(s)) return s;
+    }
+    const full = list.filter((s) => low(s.name) === v);
+    if (full.length === 1) return full[0];
+    // Одно слово — имя или фамилия, если оно есть только у одного курьера
+    if (v.includes(' ')) return null;
+    const byWord = list.filter((s) => low(s.name).split(' ').includes(v));
+    return byWord.length === 1 ? byWord[0] : null;
+  };
+}
+
 function dayRow(day) {
   return { day, first: null, last: null, startMark: null, endMark: null, trips: [], notes: [], unread: 0 };
 }
@@ -118,6 +145,20 @@ export async function logisticsReport({ from, to } = {}, now = Date.now()) {
     if (!d.last || at > d.last) d.last = at;
   };
 
+  // Кто вёз: курьер из строки «Courier:» в отчёте или из поля «Кто вёз» в портале — ему и поездка.
+  // Без него — автор отчёта, если он курьер; иначе поездка «без курьера» (её видно в итогах)
+  const courierOf = courierMatcher(list, idx);
+  let unassigned = 0;
+  const inRange = (at) => { const day = workDay(at); return day >= range.from && day <= range.to; };
+  const trip = (who, at, t) => {
+    const d = who ? dayOf(who, at) : null;
+    if (d) {
+      touch(d, at);
+      d.trips.push({ at, ...t, off: offHours(at, rules), fresh: now - Date.parse(at) < PHOTO_WAIT_MS });
+    }
+    else if (!who && inRange(at)) unassigned += 1;
+  };
+
   // Рабочая группа: всё, что писал курьер, — активность; отчёты — поездки; отметки — смена
   const authors = new Map();
   const byAuthor = (row) => {
@@ -128,31 +169,41 @@ export async function logisticsReport({ from, to } = {}, now = Date.now()) {
   const a = [iso(range.fromMs), iso(toMs)];
   for (const m of q().msgs.all(...a)) {
     const s = byAuthor(m);
-    if (!s) continue;
-    const d = dayOf(s, m.ts);
-    if (!d) continue;
-    touch(d, m.ts);
-    if (m.kind === 'shift_start' && (!d.startMark || m.ts < d.startMark)) d.startMark = m.ts;
-    if (m.kind === 'shift_end' && (!d.endMark || m.ts > d.endMark)) d.endMark = m.ts;
-    if (TRIP_KINDS.includes(m.kind) && !String(m.text || '').includes('[portal #')) {
-      const photos = Math.max(Number(m.media_count) || 0, q().waPhotos.get(m.id, m.id).n);
-      d.trips.push({ at: m.ts, kind: m.kind, plate: m.plate || null, src: 'wa', photos, off: offHours(m.ts, rules), fresh: now - Date.parse(m.ts) < PHOTO_WAIT_MS });
+    const d = s && dayOf(s, m.ts);
+    if (d) {
+      touch(d, m.ts);
+      if (m.kind === 'shift_start' && (!d.startMark || m.ts < d.startMark)) d.startMark = m.ts;
+      if (m.kind === 'shift_end' && (!d.endMark || m.ts > d.endMark)) d.endMark = m.ts;
     }
+    // Копии отчётов портала не считаем: поездку даёт сама операция портала (ниже)
+    if (!TRIP_KINDS.includes(m.kind) || String(m.text || '').includes('[portal #')) continue;
+    const named = courierOf(parse(m.data, {})?.fields?.courier);
+    const photos = Math.max(Number(m.media_count) || 0, q().waPhotos.get(m.id, m.id).n);
+    trip(named || s, m.ts, { kind: m.kind, plate: m.plate || null, src: 'wa', photos, ...(named && named !== s ? { by: 'named' } : {}) });
   }
-  // Операции портала (выдача, возврат, замена), которые провёл курьер
+  // Операции портала (возврат, замена): поездка — тому, кто вёз, иначе тому, кто провёл (если он курьер).
+  // Выдача — по договору (ниже): черновик «выдачи» только создаёт договор
   for (const op of q().ops.all(...a)) {
     const s = idx.byWho(op.staff_email, op.staff_name);
-    if (!s) continue;
     const form = parse(op.form, {}) || {};
-    const d = dayOf(s, op.at);
-    if (!d) continue;
-    touch(d, op.at);
+    const d = s && dayOf(s, op.at);
+    if (d) touch(d, op.at);
     const kind = OP_TRIPS[form.kind];
-    if (!kind) continue;
+    if (!kind || kind === 'issue') continue;
     const v = form.vehicleId ? getVehicle(form.vehicleId) : null;
     const t = Date.parse(op.at);
     const photos = v ? q().opPhotos.get(v.id, iso(t - 15 * 60000), iso(t + 15 * 60000)).n : 0;
-    d.trips.push({ at: op.at, kind, plate: v?.plate || null, src: 'op', op: op.id, photos, off: offHours(op.at, rules), fresh: now - t < PHOTO_WAIT_MS });
+    const named = list.find((x) => String(x.id) === String(form.courierId || '')) || null;
+    trip(named || s, op.at, { kind, plate: v?.plate || null, src: 'op', op: op.id, photos, ...(named && named !== s ? { by: 'named' } : {}) });
+  }
+  // Выдачи по договору (в группу уходит копия с меткой портала)
+  for (const e of q().issues.all(...a)) {
+    const s = idx.byWho(e.by_email, e.by_name);
+    const c = parse(e.data, {}) || {};
+    const named = list.find((x) => String(x.id) === String(c.courierId || '')) || null;
+    let photos = 0;
+    for (const r of q().issuePhotos.all(e.doc_id)) photos += (parse(r.data, {})?.photos || []).length;
+    trip(named || s, e.at, { kind: 'issue', plate: e.plate || null, src: 'doc', doc: e.doc_id, photos, ...(named && named !== s ? { by: 'named' } : {}) });
   }
   // Остальные действия в портале — тоже начало и конец рабочего дня
   const actors = new Map(list.map((s) => [`p:${s.id}`, s]));
@@ -222,7 +273,9 @@ export async function logisticsReport({ from, to } = {}, now = Date.now()) {
     totals: {
       couriers: out.length, trips: total('trips'), offHours: total('offHours'),
       overtime: tasks.shifts ? round1(total('overtime')) : null, marks: tasks.shifts ? total('marks') : null,
-      noPhoto: tasks.photos ? total('noPhoto') : null, notes: tasks.notes ? notes.length : null
+      noPhoto: tasks.photos ? total('noPhoto') : null, notes: tasks.notes ? notes.length : null,
+      // Поездки, где не понять, кто вёз: отчёт написал не курьер и «Кто вёз» не указан
+      unassigned: tasks.trips ? unassigned : null
     },
     notes: tasks.notes ? notes.sort((x, y) => y.at.localeCompare(x.at)).slice(0, 60) : [],
     unread: tasks.notes ? unread : 0

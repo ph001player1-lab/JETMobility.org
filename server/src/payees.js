@@ -25,3 +25,25 @@ export function payeeOf(id) {
   const s = Number(id) ? staffById(id) : null;
   return s?.active && (s.name || s.whatsapp) ? { ...s, name: staffDisplayName(s) } : null;
 }
+
+/* --------------------------------------------- Кто вёз (курьер поездки) */
+
+// Курьеры — роль отдела «Логистика» (Диспетчер ⑥ считает их поездки)
+const isCourier = (s) => s?.roleId === 'courier' && s.active !== false && s.workStatus !== 'fired';
+
+/** Кого выбрать в «Кто вёз»: курьеры (без уволенных); имя — как в группе */
+export function courierPicks() {
+  const lids = lidPhones();
+  return activeStaff().filter(isCourier).filter((s) => s.name || s.whatsapp).map((s) => ({ id: s.id, name: staffDisplayName(s, lids) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Курьер по id или null; name — как в списке выбора */
+export function courierOf(id) {
+  const s = Number(id) ? staffById(id) : null;
+  return isCourier(s) && (s.name || s.whatsapp) ? { ...s, name: staffDisplayName(s) } : null;
+}
+
+/** Строка отчёта в группу: «Courier: имя» — Диспетчер засчитает поездку этому курьеру */
+export const courierLine = (id) => { const c = courierOf(id); return c ? `Courier: ${c.name}` : ''; };
+

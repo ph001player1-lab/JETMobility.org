@@ -81,6 +81,7 @@
       const stats = `<ul class="tm-stats lg-stats">
         ${tile(tt.couriers, `🛵 ${t('lg.t.couriers')}`)}
         ${tile(tt.trips, `🚗 ${t('lg.t.trips')}`)}
+        ${tt.unassigned ? tile(tt.unassigned, `❔ ${t('lg.t.unassigned')}`, { warn: true }) : ''}
         ${tile(tt.offHours, `🌙 ${t('lg.t.off')}`, { warn: tt.offHours > 0 })}
         ${tile(opt(tt.overtime, (v) => hours(v)), `⏱ ${t('lg.t.overtime')}`, { warn: tt.overtime > 0, dim: tt.overtime === null })}
         ${tile(opt(tt.marks, num), `📲 ${t('lg.t.marks')}`, { warn: tt.marks > 0, dim: tt.marks === null })}
@@ -90,8 +91,10 @@
         ? `<ul class="lg-list">${d.couriers.map(courier).join('')}</ul>`
         : `<p class="empty">${esc(t('lg.none'))}</p>`;
       const idle = d.idle.length ? `<p class="muted jr-small lg-idle">💤 ${esc(t('lg.idle'))}: ${esc(d.idle.join(', '))}</p>` : '';
+      // Поездки без курьера: отчёт написал не курьер и «Кто вёз» не указан
+      const lost = tt.unassigned ? `<p class="muted jr-small lg-idle">❔ ${esc(t('lg.unassignedHint', { n: tt.unassigned }))}</p>` : '';
       return `<section class="card lg-sum">${stats}</section>
-        <section class="card lg-couriers"><h3>🛵 ${esc(t('lg.couriers'))}</h3>${cards}${idle}</section>
+        <section class="card lg-couriers"><h3>🛵 ${esc(t('lg.couriers'))}</h3>${cards}${idle}${lost}</section>
         ${renderNotes()}
         <p class="muted jr-small tm-note">${esc(t('lg.note'))}</p>`;
     }
@@ -127,7 +130,7 @@
         return `<li class="lg-trip${x.off ? ' is-off' : ''}">
           <span class="lg-trip__time">${esc(hh(x.at))}</span>
           <span>${TRIP_ICON[x.kind] || '🚗'} ${esc(t(`lg.k.${x.kind}`))}${x.plate ? ` <b>${esc(x.plate)}</b>` : ''}
-            <small class="muted">${esc(t(x.src === 'op' ? 'lg.srcOp' : 'lg.srcWa'))}</small></span>
+            <small class="muted">${esc(t(x.src === 'op' ? 'lg.srcOp' : x.src === 'doc' ? 'lg.srcDoc' : 'lg.srcWa'))}${x.by === 'named' ? ` · 👤 ${esc(t('lg.named'))}` : ''}</small></span>
           <span class="lg-trip__flags">${x.off ? `<span class="lg-pill is-warn">🌙 ${esc(t('lg.offShort'))}</span>` : ''}${d.noPhoto === null ? '' : photo}</span>
         </li>`;
       }).join('');

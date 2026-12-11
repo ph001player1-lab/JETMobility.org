@@ -212,6 +212,8 @@
         <h3>🔑 ${esc(t('dc.handover'))}</h3>
         <div class="dc-grid">
           ${fld(t('dc.mileage'), inp('mileage', f.mileage ?? v?.mileage ?? '', 'inputmode="numeric"'))}${fld(t('dc.fuel'), fuelSelect('fuel', f.fuel ?? 4))}
+          ${(st.pre.couriers || []).length ? fld(`🛵 ${t('op.courier')}`, `<select class="search" name="courierId"><option value="">${esc(t('op.courierNone'))}</option>${st.pre.couriers
+            .map((x) => `<option value="${x.id}"${String(x.id) === String(f.courierId ?? '') ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`, 'dc-wide') : ''}
         </div>
         <div class="dc-eq" data-dc-eq>${equipmentHtml(type, f.equipment)}</div>
         ${moneyBlock(f, type)}
@@ -1019,7 +1021,7 @@
           priceMode: radioVal(form, 'priceMode') || 'full', customTotal: g('customTotal'),
           discount: radioVal(form, 'priceMode') === 'custom' ? { reason: radioVal(form, 'discReason'), comment: g('discComment') } : null,
           deposit: g('deposit'), depositCur: g('depositCur'), depositMethod: g('depositMethod'), depositTo: g('depositTo'),
-          paid: g('paid'), paidAuto: Boolean(form.elements.paid?.dataset.auto), payMethod: g('payMethod'), cashBy: g('cashBy') || null,
+          paid: g('paid'), paidAuto: Boolean(form.elements.paid?.dataset.auto), payMethod: g('payMethod'), cashBy: g('cashBy') || null, courierId: g('courierId') || null,
           requestId: g('requestId') || st.form.requestId || null,
           bookingOpId: g('bookingOpId') || null
         }

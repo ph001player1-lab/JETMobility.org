@@ -476,6 +476,10 @@ export const ASSISTANT_EFFORTS = ['low', 'medium', 'high'];
 export const ASSISTANT_STEPS = [8, 15, 25];
 // Ботам ① и ②: «глубина» поверх той, что задумана для каждой задачи ('' — как задумано; «Персонал»)
 export const BOT_DEPTHS = ['', 'low', 'medium', 'high'];
+// ИИ-агентам ещё «очень глубоко» (Extra, xhigh) — для разговора с владельцем в «Совете». Max не даём:
+// он во много раз дороже, а для вопросов отдела хватает Extra (решение владельца, 11.12)
+export const AGENT_DEPTHS = ['low', 'medium', 'high', 'xhigh'];
+const depthsOf = (b) => (b.agent ? ['', ...AGENT_DEPTHS] : BOT_DEPTHS);
 
 /** Служебные задачи («Проверить ИИ» в «Настройках»): расход идёт в общий итог, но ни на одного бота */
 export const AI_SYSTEM_PURPOSES = ['ai_check'];
@@ -513,7 +517,7 @@ export function aiBotSettings(id) {
   }
   if (b.store.depth) {
     const depth = db.getSetting(b.store.depth) || '';
-    out.depth = BOT_DEPTHS.includes(depth) ? depth : '';
+    out.depth = depthsOf(b).includes(depth) ? depth : '';
   }
   return out;
 }
@@ -617,7 +621,7 @@ export function saveAiBot(id, body = {}) {
   }
   if (b.store.depth && body.depth !== undefined) {
     const depth = String(body.depth || '');
-    if (!BOT_DEPTHS.includes(depth)) throw new SettingsError('bad_effort');
+    if (!depthsOf(b).includes(depth)) throw new SettingsError('bad_effort');
     db.setSetting(b.store.depth, depth);
   }
   return aiBotSettings(id);
