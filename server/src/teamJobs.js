@@ -10,8 +10,11 @@
  *   (её смысл простыми словами — в портале, i18n tm.job.base.*) и не меняется: Сканер и Счетовод
  *   отдают данные в строгом виде, иначе портал их не поймёт. Админ дописывает «Дополнения» — бот
  *   читает их в каждой своей задаче (withAdditions, ai/claude.js; у Наставника — assistant.js).
- * Консультант ① своего поля здесь не имеет: его дополнения — «Стиль общения» и «Когда передавать
- *   менеджеру» в его же карточке, правила компании — «Настройки» → «📚 База знаний».
+ * Консультант ①: его разговор с клиентом настраивается в его же карточке («Стиль общения», «Когда
+ *   передавать менеджеру») и в «Настройки» → «📚 База знаний». Здесь — только его проверка перед
+ *   напоминанием в группу «клиент ждёт ответа»: «Когда ответ клиенту не нужен» (purpose reply_check).
+ *   Продажник может предложить правку этих правил в «Совете» (council.js) — записывается она только
+ *   после «Применить» владельца или админа (job_proposals).
  * Каждая правка — новая версия (team_job_versions): видно, кто и когда менял; прошлую версию можно
  * вернуть — она записывается снова, как новая.
  * ============================================================================
@@ -23,6 +26,7 @@ export const AGENT_IDS = ['head_mkt', 'head_sales', 'head_fin', 'head_hr', 'head
 // Боты с «Дополнениями» — и задачи (purpose), в которые они попадают. Остальные задачи бота ②
 // (переводы, разбор диалогов, проверка ключа) — не работа Сканера: дополнения туда не идут
 const BOT_PURPOSES = {
+  client: ['reply_check'],
   docs: ['contract_photos', 'operation', 'op_client', 'expense'],
   assistant: ['assistant'],
   ledger: ['group_finance', 'finance_photo', 'finance_report'],
@@ -116,10 +120,15 @@ const q = {
   last: db.raw.prepare('SELECT * FROM team_job_versions WHERE staff_id = ? ORDER BY id DESC LIMIT 1'),
   list: db.raw.prepare('SELECT id, text, at, by FROM team_job_versions WHERE staff_id = ? ORDER BY id DESC LIMIT ?'),
   one: db.raw.prepare('SELECT * FROM team_job_versions WHERE staff_id = ? AND id = ?'),
-  add: db.raw.prepare('INSERT INTO team_job_versions (staff_id, text, at, by) VALUES (?, ?, ?, ?)')
+  add: db.raw.prepare('INSERT INTO team_job_versions (staff_id, text, at, by) VALUES (?, ?, ?, ?)'),
+  openProp: db.raw.prepare("SELECT * FROM job_proposals WHERE staff_id = ? AND status = 'open' ORDER BY id DESC LIMIT 1"),
+  oneProp: db.raw.prepare('SELECT * FROM job_proposals WHERE id = ?'),
+  replaceProps: db.raw.prepare("UPDATE job_proposals SET status = 'replaced' WHERE staff_id = ? AND status = 'open'"),
+  addProp: db.raw.prepare('INSERT INTO job_proposals (staff_id, text, reason, by_agent, asked_by, at) VALUES (?, ?, ?, ?, ?, ?)'),
+  decideProp: db.raw.prepare('UPDATE job_proposals SET status = ?, decided_by = ?, decided_at = ? WHERE id = ?')
 };
 
-const kindOf = (id) => (AGENT_IDS.includes(id) ? 'agent' : JOB_BOTS.includes(id) ? 'bot' : id === 'client' ? 'client' : null);
+const kindOf = (id) => (id === 'client' ? 'client' : AGENT_IDS.includes(id) ? 'agent' : JOB_BOTS.includes(id) ? 'bot' : null);
 const clean = (v, max) => String(v ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]+/g, ' ').replace(/\n{4,}/g, '\n\n\n').trim().slice(0, max);
 
 /** Текущая инструкция агента (своя или первая версия) */
@@ -152,9 +161,9 @@ export function withAdditions(system, bot, purpose) {
 export function jobView(id) {
   const kind = kindOf(id);
   if (!kind) return null;
-  if (kind === 'client') return { kind, text: '', custom: false, versions: [] };
   const rows = q.list.all(id, KEEP);
   const versions = rows.map((r, i) => ({ id: r.id, at: r.at, by: r.by || null, chars: r.text.length, current: i === 0 }));
+  if (kind === 'client') return { kind, text: rows[0]?.text || '', custom: Boolean(rows[0]?.text), max: MAX_BOT, versions, proposal: openProposal(id) };
   if (kind === 'agent') {
     // custom — текст отличается от исходного (после «Вернуть исходную» кнопки «вернуть» уже нет)
     const text = rows[0] ? rows[0].text : DEFAULT_AGENT[id];
@@ -173,7 +182,7 @@ export function jobVersion(id, versionId) {
 /** Записать инструкцию (агент) или дополнения (бот); пустая инструкция агента — вернуть первую версию */
 export function saveJob(id, text, staff) {
   const kind = kindOf(id);
-  if (!kind || kind === 'client') throw new HttpError(400, 'unknown_staff');
+  if (!kind) throw new HttpError(400, 'unknown_staff');
   const max = kind === 'agent' ? MAX_AGENT : MAX_BOT;
   if (String(text ?? '').trim().length > max) throw new HttpError(400, 'too_long');
   let next = clean(text, max);
@@ -190,4 +199,40 @@ export function saveJob(id, text, staff) {
 export function restoreJob(id, versionId, staff) {
   const v = jobVersion(id, versionId);
   return saveJob(id, v.text, staff);
+}
+
+/* ------------------------------------------- Предложения ИИ-агентов (сейчас — правила Консультанта ①) */
+
+const PROPOSAL_MAX = MAX_BOT;
+const nameOf = (staff) => (staff?.name && !String(staff.name).includes('@') ? staff.name : staff?.email || null);
+
+/** Открытое предложение правки ({ id, text, reason, byAgent, at } или null) */
+export function openProposal(id) {
+  const r = q.openProp.get(id);
+  return r ? { id: r.id, text: r.text, reason: r.reason || '', byAgent: r.by_agent, at: r.at } : null;
+}
+
+/**
+ * ИИ-агент предлагает новый текст правил бота. Прежнее открытое предложение заменяется. Ничего не
+ * меняет — правила меняются только после «Применить» владельца или админа
+ */
+export function proposeJob(id, { text, reason, byAgent, askedBy, now = new Date() } = {}) {
+  if (id !== 'client') throw new HttpError(400, 'unknown_staff');
+  const next = clean(text, PROPOSAL_MAX);
+  if (next.length < 10) throw new HttpError(400, 'too_short');
+  q.replaceProps.run(id);
+  const at = now.toISOString();
+  const row = q.addProp.run(id, next, clean(reason, 300), String(byAgent || ''), askedBy || null, at);
+  return { id: Number(row.lastInsertRowid), text: next, reason: clean(reason, 300), byAgent, at };
+}
+
+/** «Применить» (записать как новую версию) или «Отклонить» предложение */
+export function decideProposal(id, proposalId, decision, staff) {
+  const r = q.oneProp.get(Number(proposalId) || 0);
+  if (!r || r.staff_id !== id) throw new HttpError(404, 'not_found');
+  if (r.status !== 'open') throw new HttpError(409, 'already_decided');
+  if (!['apply', 'reject'].includes(decision)) throw new HttpError(400, 'bad_decision');
+  if (decision === 'apply') saveJob(id, r.text, staff);
+  q.decideProp.run(decision === 'apply' ? 'applied' : 'rejected', nameOf(staff), new Date().toISOString(), r.id);
+  return jobView(id);
 }

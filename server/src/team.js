@@ -26,7 +26,7 @@ import { guardSettings, saveGuardSettings } from './botGuard.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { bangkokDay, BANGKOK_MS } from './util.js';
 import { teamRules, saveTeamRules } from './teamRules.js';
-import { jobView, jobVersion, saveJob, restoreJob } from './teamJobs.js';
+import { jobView, jobVersion, saveJob, restoreJob, decideProposal } from './teamJobs.js';
 import { goalsView, saveGoals } from './teamGoals.js';
 
 /** Отделы (названия — в портале, i18n tm.dept.*) */
@@ -334,6 +334,14 @@ export async function teamJobSaveRoute(staff, req, res) {
   const id = aiId(body.id);
   const job = body.restore ? restoreJob(id, body.restore, staff) : saveJob(id, body.text, staff);
   sendJson(res, 200, { id, job });
+}
+
+/** POST /api/staff/team/job/proposal { id, proposal, decision: 'apply'|'reject' } — предложение ИИ-агента */
+export async function teamJobProposalRoute(staff, req, res) {
+  need(staff);
+  const body = await readJson(req);
+  const id = aiId(body.id);
+  sendJson(res, 200, { id, job: decideProposal(id, body.proposal, String(body.decision || ''), staff) });
 }
 
 /** GET /api/staff/team/goals?id=head_mkt&month=YYYY-MM — цели агента, факт и прогноз */

@@ -2870,6 +2870,20 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 .rqp--lost .rqp__s { background: var(--rent-bg); }
 .rq-deal { display: grid; gap: 3px; margin-top: 6px; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); font-size: 14px; }
 .rq-actions { margin-top: 8px; }
+/* Заявка ↔ бронь: вопрос «это она?», «техника не привязана», выбор при переносе, список броней */
+.rq-ask, .rq-unlinked { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 2px; padding: 6px 8px; border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.rq-unlinked { color: var(--warn); }
+.rq-ask__btns { display: inline-flex; gap: 6px; }
+.rq-flag { color: var(--warn); }
+.rq-movehow { display: grid; gap: 8px; margin: 8px 0; }
+.rq-movehow__b { display: grid; justify-items: start; justify-content: stretch; align-content: center; gap: 2px; min-height: 52px; padding: 8px 12px; text-align: left; white-space: normal; width: 100%; }
+.rq-movehow__b span { font-size: 13px; font-weight: 400; opacity: .8; }
+.rq-links { display: grid; gap: 6px; max-height: 55vh; overflow-y: auto; margin: 8px 0; }
+.rq-link { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.rq-link.is-match { border-color: var(--free); }
+.rq-link__what { min-width: 0; overflow-wrap: anywhere; }
+.rq-link__m { color: var(--free); }
 .rqb__hint { margin: 0 0 8px; font-size: 13px; }
 .rqb { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(230px, 1fr); gap: 10px; overflow-x: auto; padding-bottom: 8px; scroll-snap-type: x proximity; }
 .rqb__col { display: flex; flex-direction: column; gap: 8px; min-height: 220px; padding: 8px; border-radius: 14px; background: var(--surface-2); scroll-snap-align: start; }
@@ -3887,6 +3901,9 @@ body.gm-incity .as-dockbar { display: none; }
 .tj-text { min-height: 280px; }
 .tj-row { display: flex; justify-content: flex-end; }
 .tj-btns { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.tj-sub { margin-top: 14px; }
+.tj-prop { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--brand); background: var(--surface-2); min-width: 0; }
+.tj-prop pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: 14px; max-height: 40vh; overflow-y: auto; }
 .tj-hist > summary { cursor: pointer; font-weight: 600; }
 .tj-hist[open] > summary { margin-bottom: 6px; }
 .tj-vers { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }

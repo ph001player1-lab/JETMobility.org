@@ -3412,9 +3412,11 @@
         : n.kind === 'lost' ? `${t('req.note.lost')}${n.text ? ` (${lostText(n.text)})` : ''}`
           : n.kind === 'direct' ? `📱 ${t('req.note.direct')}${n.text ? ` (${String(n.text).replace(/^phone/, t('req.direct.phone')).replace(/^whatsapp/, 'WhatsApp').replace(/^telegram/, 'Telegram')})` : ''}`
             : n.kind === 'direct_off' ? `🤖 ${t('req.note.direct_off')}`
+              : n.kind === 'link' || n.kind === 'unlink' ? (() => { const [k, w] = String(n.text || '').split('|'); return `🔗 ${t(`req.note.${n.kind}`, { kind: t(`rq.kind.${k === 'rent' ? 'rent' : 'booking'}`), what: w || '' })}`; })()
+              : n.kind === 'direct_ai' ? `📱 ${t('req.note.direct_ai', { where: n.text === 'phone' ? t('req.direct.phone') : n.text === 'telegram' ? 'Telegram' : 'WhatsApp' })}`
               : n.kind === 'handover' ? `🤝 ${t('req.note.handover')}: ${n.text || ''}`
           : t(`req.note.${n.kind}`) + (n.text ? ` (${n.text})` : ''));
-    return `<ul class="req-notes">${list.map((n) => `<li><span class="muted">${esc(dateTime(n.at))} · ${esc(n.by || '—')}:</span> ${{ comment: '💬 ', bot: '🤖 ', merge: '🔗 ' }[n.kind] || ''}${esc(what(n))}</li>`).join('')}</ul>`;
+    return `<ul class="req-notes">${list.map((n) => `<li><span class="muted">${esc(dateTime(n.at))} · ${esc(n.by === '@ai' ? t('req.note.byAi') : n.by === '@auto' ? t('req.note.byAuto') : n.by || '—')}:</span> ${{ comment: '💬 ', bot: '🤖 ', merge: '🔗 ' }[n.kind] || ''}${esc(what(n))}</li>`).join('')}</ul>`;
   }
 
   async function reqWork(action, id, body = {}) {

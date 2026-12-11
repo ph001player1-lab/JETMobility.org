@@ -78,7 +78,7 @@
     /** Открыли карточку: подгрузить инструкцию (ИИ) и цели (ИИ-агент) */
     function prepare(x) {
       if (!x || x.kind !== 'ai') return;
-      if (x.id !== 'client') loadJob(x.id);
+      loadJob(x.id);
       if (x.tier === 'head') loadGoals(x.id);
     }
 
@@ -106,17 +106,39 @@
       const head = `<div class="mk-label">${esc(t('tj.title'))}</div>`;
       if (x.kind === 'script') return `${head}<ul class="tj-base">${lines(`tj.base.${x.id}`)}</ul><p class="muted jr-small">${esc(t('tj.scriptNote'))}</p>`;
       if (x.kind !== 'ai') return '';
-      if (x.id === 'client') {
-        return `${head}<div class="tj-box"><div class="muted jr-small">🔒 ${esc(t('tj.base'))}</div><ul class="tj-base">${lines('tj.base.client')}</ul></div>
-          <p class="muted jr-small">${esc(t('tj.clientNote'))}</p>
-          <button type="button" class="btn btn--small" data-goto="settings" data-goto-set="kb">📚 ${esc(t('tj.toKb'))}</button>`;
-      }
       const j = st.job.id === x.id ? st.job : null;
-      if (!j || (!j.data && !j.failed)) return `${head}<p class="muted">${esc(t('app.loading'))}</p>`;
-      if (j.failed) return `${head}<p class="error">${esc(t('app.loadFailed'))}</p>`;
+      const clientHead = x.id === 'client' ? `<div class="tj-box"><div class="muted jr-small">🔒 ${esc(t('tj.base'))}</div><ul class="tj-base">${lines('tj.base.client')}</ul></div>
+          <p class="muted jr-small">${esc(t('tj.clientNote'))}</p>
+          <button type="button" class="btn btn--small" data-goto="settings" data-goto-set="kb">📚 ${esc(t('tj.toKb'))}</button>` : '';
+      if (!j || (!j.data && !j.failed)) return `${head}${clientHead}<p class="muted">${esc(t('app.loading'))}</p>`;
+      if (j.failed) return `${head}${clientHead}<p class="error">${esc(t('app.loadFailed'))}</p>`;
       const d = j.data;
       const text = j.draft ?? d.text;
       const msg = j.msg ? `<p class="md-status is-${j.msg.ok ? 'ok' : 'error'}" role="status">${esc(j.msg.text)}</p>` : '';
+      if (d.kind === 'client') {
+        // Проверка «нужен ли ответ» перед напоминанием в группу: основа словами + своё поле с версиями
+        const p = d.proposal;
+        const prop = p ? `<div class="tj-prop">
+            <div><b>💡 ${esc(t('tj.prop.title'))}</b> <span class="muted jr-small">${esc(when(p.at))}</span></div>
+            ${p.reason ? `<p class="muted jr-small">${esc(p.reason)}</p>` : ''}
+            <pre>${esc(p.text)}</pre>
+            <div class="tj-btns">
+              <button type="button" class="btn btn--primary btn--small" data-tj-prop="apply" data-id="${p.id}"${j.busy ? ' disabled' : ''}>✓ ${esc(t('tj.prop.apply'))}</button>
+              <button type="button" class="btn btn--small" data-tj-prop="reject" data-id="${p.id}"${j.busy ? ' disabled' : ''}>✕ ${esc(t('tj.prop.reject'))}</button>
+            </div></div>` : '';
+        return `${head}${clientHead}
+          <div class="mk-label tj-sub">${esc(t('tj.reply.title'))}</div>
+          <div class="tj-box"><div class="muted jr-small">🔒 ${esc(t('tj.base'))}</div><ul class="tj-base">${lines('tj.base.reply_check')}</ul></div>
+          ${prop}
+          <form class="mk-form tj-form" data-tj-form="${esc(x.id)}" data-nodraft>
+            <label class="field"><span>✍️ ${esc(t('tj.reply.add'))}</span>
+              <textarea class="search" name="text" rows="5" maxlength="${d.max}" placeholder="${esc(t('tj.addPh.client'))}" data-tj-input>${esc(text)}</textarea></label>
+            <p class="muted jr-small">${esc(t('tj.reply.hint', { max: num(d.max) }))}</p>
+            <div class="tj-btns"><button type="submit" class="btn btn--primary btn--small"${j.busy ? ' disabled' : ''}>💾 ${esc(t('tj.save'))}</button></div>
+          </form>
+          ${msg}
+          ${renderVersions(d, 'bot')}`;
+      }
       if (d.kind === 'agent') {
         return `${head}
           <p class="muted jr-small">${esc(t('tj.agentLead'))}</p>
@@ -152,6 +174,23 @@
       try {
         const r = await api('/team/job', { body: { id, ...body } });
         if (st.job.id === id) { st.job.data = r.job; st.job.preview = null; st.job.draft = null; st.job.msg = { ok: true, text: t(okKey) }; }
+      } catch (err) {
+        st.job.msg = { ok: false, text: errText(err, 'tj') };
+      }
+      st.job.busy = false;
+      ctx.rerender();
+    }
+
+    async function decide(proposal, decision) {
+      if (st.job.busy) return;
+      st.job.busy = true;
+      st.job.msg = null;
+      ctx.rerender();
+      try {
+        const r = await api('/team/job/proposal', { body: { id: st.job.id, proposal, decision } });
+        st.job.data = r.job;
+        st.job.draft = null;
+        st.job.msg = { ok: true, text: t(decision === 'apply' ? 'tj.prop.applied' : 'tj.prop.rejected') };
       } catch (err) {
         st.job.msg = { ok: false, text: errText(err, 'tj') };
       }
@@ -299,6 +338,11 @@
       if (el.closest('[data-tg-add]')) { addRow(); ctx.rerender(); return true; }
       const rm = el.closest('[data-tg-remove]');
       if (rm) { st.goals.draft.splice(Number(rm.dataset.tgRemove), 1); ctx.rerender(); return true; }
+      const pr = el.closest('[data-tj-prop]');
+      if (pr) {
+        if (pr.dataset.tjProp === 'reject' || window.confirm(t('tj.prop.ask'))) decide(Number(pr.dataset.id), pr.dataset.tjProp);
+        return true;
+      }
       const v = el.closest('[data-tj-view]');
       if (v) { viewVersion(v.dataset.tjView); return true; }
       if (el.closest('[data-tj-hide]')) { st.job.preview = null; ctx.rerender(); return true; }

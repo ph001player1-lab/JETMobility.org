@@ -38,6 +38,7 @@ import { blacklistReports } from './crm.js';
 import { taxAlerts } from './vehicleCare.js';
 import { roleOf, can } from './roles.js';
 import { agentAskProblems } from './agentMarks.js';
+import { requestLinkProblems } from './requestLinks.js';
 
 const HOUR_MS = 3600000;
 const DAY_MS = 24 * HOUR_MS;
@@ -390,6 +391,14 @@ function priceProblems(tx, fleet) {
   return problems;
 }
 
+/** Заявка ↔ бронь: «это бронь по заявке?» и заявка на «Бронь» / «Аренда» без техники (requestLinks.js) */
+async function linkProblems(tx, now) {
+  const { dealContext, dealOf } = await import('./requestDeals.js');
+  const ctx = await dealContext();
+  const deals = db.listActiveRequests().filter((r) => !r.merged_into && r.kind !== 'question').map((r) => ({ r, d: dealOf(r, ctx) }));
+  return requestLinkProblems(tx, deals, now);
+}
+
 function requestProblems(tx, now) {
   const problems = [];
   for (const r of db.listActiveRequests()) {
@@ -644,7 +653,8 @@ export async function collectProblems(now = Date.now(), lang = 'en') {
     ...(await websiteProblems(tx, fleet).catch(() => [])),
     ...(portal ? statusProblems(tx, portal, now) : []),
     ...taxProblems(tx, now),
-    ...agentAskProblems(tx)
+    ...agentAskProblems(tx),
+    ...(await linkProblems(tx, now).catch((err) => { console.error('Request link problems failed:', err.message); return []; }))
   ];
   const level = (p) => (p.level === 'error' ? 0 : 1);
   return problems

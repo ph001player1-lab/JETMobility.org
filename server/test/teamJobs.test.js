@@ -124,9 +124,15 @@ test('ИИ-бот: дополнения от админа — только к е
   assert.equal(jobs.withAdditions('SYS', 'ledger', 'group_finance'), 'SYS');
 });
 
-test('Консультант ① и скрипт-боты здесь не правятся; неизвестный — ошибка', () => {
-  assert.deepEqual(jobs.jobView('client'), { kind: 'client', text: '', custom: false, versions: [] });
-  assert.throws(() => jobs.saveJob('client', 'Будь вежлив с клиентами всегда и везде.', owner), (e) => e.code === 'unknown_staff');
+test('Консультант ①: здесь — только «Когда ответ не нужен» (проверка перед напоминанием); скрипт-боты не правятся', () => {
+  assert.deepEqual(jobs.jobView('client'), { kind: 'client', text: '', custom: false, max: jobs.MAX_BOT, versions: [], proposal: null });
+  const saved = jobs.saveJob('client', '«Спасибо, до завтра» — ответ не нужен.', owner);
+  assert.equal(saved.kind, 'client');
+  assert.equal(saved.versions.length, 1);
+  // Дополнения идут только в проверку «нужен ли ответ», не в разговор с клиентом
+  assert.match(jobs.withAdditions('SYS', 'client', 'reply_check'), /до завтра/);
+  assert.equal(jobs.withAdditions('SYS', 'client', 'client_chat'), 'SYS');
+  jobs.saveJob('client', '', owner);
   assert.equal(jobs.jobView('guard'), null);
   assert.equal(jobs.jobView('anna@test.dev'), null);
 });

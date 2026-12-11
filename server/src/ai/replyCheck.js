@@ -6,6 +6,8 @@
  * бот ① Консультант) читает конец переписки: клиент попрощался до следующего раза («спасибо, как
  * определимся — напишу») — ответ не нужен, в группу не пишем. Есть вопрос, просьба или ИИ сомневается —
  * ответ нужен (лучше лишний раз напомнить, чем потерять клиента). Телефоны и ники убираем заранее.
+ * Ещё ИИ замечает, что разговор ушёл из чата бота («отправил вам бронь в WhatsApp», «позвоню»):
+ * тогда на заявку ставится отметка 📱 «ведёт с личного номера», и в группу не пишем.
  * ============================================================================
  */
 
@@ -19,6 +21,10 @@ needs_reply = false ONLY if the client clearly closes the conversation for now a
 thanks, agreement, "I'll write when we decide on the dates", "I'll think about it", goodbye.
 needs_reply = true if the client asks anything, requests an action (book, send, hold, confirm, call),
 gives new details that staff must act on or confirm (dates, address, a car choice), complains, or you are not sure.
+moved: did the conversation move out of this chat? Set "whatsapp", "telegram" or "phone" when a Staff message
+says they wrote, sent or will continue in another messenger or from a personal number, or will call the client
+(e.g. "I sent you the booking in WhatsApp", "I'll call you", "write to my number"), or the client's last messages
+are about that other channel. Then staff answers there and this chat is not where the reply comes. Otherwise "none".
 reason: one short line (at most 80 characters) in Russian (ru), English (en) and Thai (th),
 e.g. "Клиент поблагодарил и напишет, когда определится с датами".
 Never include phone numbers, names or money amounts in the reason.`;
@@ -27,11 +33,12 @@ const SCHEMA = {
   type: 'object',
   properties: {
     needs_reply: { type: 'boolean' },
+    moved: { type: 'string', enum: ['none', 'whatsapp', 'telegram', 'phone'] },
     ru: { type: 'string' },
     en: { type: 'string' },
     th: { type: 'string' }
   },
-  required: ['needs_reply', 'ru', 'en', 'th'],
+  required: ['needs_reply', 'moved', 'ru', 'en', 'th'],
   additionalProperties: false
 };
 
@@ -47,7 +54,10 @@ export function chatTail(messages, limit = 12) {
   }).join('\n');
 }
 
-/** { result: { needs_reply, ru, en, th }, model, usd } — причина одной строкой на трёх языках */
+/**
+ * { result: { needs_reply, moved, ru, en, th }, model, usd } — причина одной строкой на трёх языках.
+ * moved — разговор ушёл из чата бота (менеджер написал клиенту в WhatsApp, позвонит…): 'none' или канал
+ */
 export async function checkReply(messages) {
   return askStructured({
     system: SYSTEM,

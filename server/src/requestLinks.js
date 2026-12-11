@@ -1,0 +1,298 @@
+/**
+ * ============================================================================
+ * Заявка ↔ бронь или аренда, которую оформили не из заявки (решение владельца 11.12)
+ * ============================================================================
+ * Клиент пришёл в офис и взял другую технику, менеджер написал отчёт BOOKING или RENT в рабочую
+ * группу (или оформил бронь и договор в портале, но не из заявки) — заявка об этом не знала.
+ * Теперь:
+ *  - сам (обход раз в 2 минуты): свежая бронь или аренда, у клиента которой тот же телефон или ник
+ *    Telegram, что у открытой заявки, привязывается к ней: в карточке — техника, госномер и даты,
+ *    этап заявки меняется сам. Совпало только имя — портал спрашивает ведущего заявки
+ *    «Это аренда по заявке #N?» (карточка заявки и ⚠), сам не привязывает;
+ *  - руками: перетащили заявку на «Бронь» или «Аренда» — окно «Оформить сейчас / Уже оформлено /
+ *    Оформят позже»; «Уже оформлено» — выбрать из свежих броней и аренд (portal + группа);
+ *  - заявка на «Бронь» или «Аренда» без техники дольше 2 рабочих часов — строка в ⚠ (отдел продаж).
+ * Ссылки — как у отметки агента: «group:<id сообщения>» (отчёт группы), «portal:<id события>».
+ * Бронь и договор, сделанные из самой заявки (в форме requestId), — уже её: их здесь не трогаем.
+ * ============================================================================
+ */
+import * as db from './db.js';
+import { nowIso, DAY_MS, workingMinutes } from './util.js';
+import { HttpError, sendJson, readJson } from './http.js';
+import { can } from './roles.js';
+import { isOwnerOrAdmin } from './opPerms.js';
+import { infoOfReport } from './agentMarks.js';
+import { tail9 } from './agentClients.js';
+import { getFleet, plateKey } from './fleet.js';
+import { chatForRequest } from './botChats.js';
+
+const SCAN_BACK_MS = 14 * DAY_MS;
+const PICK_BACK_MS = 30 * DAY_MS;
+const OPEN_BACK_MS = 45 * DAY_MS;
+export const UNLINKED_MIN = 120;      // столько рабочих минут заявка может стоять на «Бронь» / «Аренда» без техники
+
+const q = {
+  linked: db.raw.prepare("SELECT * FROM request_links WHERE state = 'linked' ORDER BY at, id"),
+  asks: db.raw.prepare("SELECT * FROM request_links WHERE state = 'ask' ORDER BY at, id"),
+  byRef: db.raw.prepare("SELECT * FROM request_links WHERE ref = ? AND state = 'linked'"),
+  one: db.raw.prepare('SELECT * FROM request_links WHERE request_id = ? AND ref = ?'),
+  seen: db.raw.prepare('SELECT request_id, ref, state FROM request_links'),
+  add: db.raw.prepare(`INSERT INTO request_links (request_id, ref, kind, plate, model, date_from, date_to, client, state, how, by_email, by_name, at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(request_id, ref) DO UPDATE SET state = excluded.state, how = excluded.how, by_email = excluded.by_email, by_name = excluded.by_name, at = excluded.at,
+      kind = excluded.kind, plate = excluded.plate, model = excluded.model, date_from = excluded.date_from, date_to = excluded.date_to, client = excluded.client`),
+  reports: db.raw.prepare(`SELECT id, ts, kind, author, author_name, text, data FROM wa_messages
+    WHERE kind IN ('booking', 'issue') AND status != 'ignored' AND ts >= ? ORDER BY ts`),
+  events: db.raw.prepare(`SELECT * FROM vehicle_events WHERE kind IN ('reserve', 'rent') AND undone_at IS NULL AND at >= ? ORDER BY at`),
+  opForm: db.raw.prepare('SELECT form FROM op_drafts WHERE id = ?'),
+  docData: db.raw.prepare('SELECT data FROM documents WHERE id = ?'),
+  open: db.raw.prepare(`SELECT * FROM requests WHERE status IN ('new', 'taken') AND channel != 'test' AND archived_at IS NULL AND merged_into IS NULL
+    AND (kind IS NULL OR kind != 'question') AND created_at >= ? ORDER BY id DESC`),
+  note: db.raw.prepare('INSERT INTO request_notes (request_id, at, by_email, by_name, kind, text) VALUES (?, ?, ?, ?, ?, ?)'),
+  request: db.raw.prepare('SELECT * FROM requests WHERE id = ?')
+};
+
+const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
+const dm = (iso) => (iso ? `${String(iso).slice(8, 10)}.${String(iso).slice(5, 7)}` : '…');
+const day = (v) => (/^\d{4}-\d{2}-\d{2}/.test(String(v || '')) ? String(v).slice(0, 10) : null);
+/** Модель без пояснений в скобках: «Honda ADV 350 (2024)» → «honda adv 350» */
+export const modelKey = (m) => String(m || '').replace(/\s*\(.*$/, '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+/* ------------------------------------------------------------ Имена */
+
+// Имена латиницей и кириллицей сравниваем через латиницу: «Иван» = «Ivan»
+const CYR = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'i', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o',
+  п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya' };
+const STOP = new Set(['mr', 'mrs', 'ms', 'client', 'customer', 'contact', 'whatsapp', 'telegram', 'agent', 'portal', 'hotel', 'phone', 'tel']);
+const wordsOf = (s) => String(s || '').replace(/@\w+/g, ' ').toLowerCase().replace(/[а-яё]/g, (c) => CYR[c] ?? c).replace(/[^a-z]+/g, ' ')
+  .split(' ').filter((w) => w.length >= 3 && !STOP.has(w));
+
+/** Тот же человек по имени: все слова короткого имени есть в длинном («Ivan» и «Ivan Petrov») */
+export function sameName(a, b) {
+  const x = wordsOf(a);
+  const y = wordsOf(b);
+  if (!x.length || !y.length) return false;
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  return short.every((w) => long.includes(w));
+}
+
+const nickOf = (s) => (/@([a-z0-9_]{4,32})/i.exec(String(s || ''))?.[1] || '').toLowerCase();
+const nameOfContact = (s) => String(s || '').replace(/@\w+/g, ' ').replace(/\+?\d[\d\s()-]{5,}\d/g, ' ').replace(/[,;|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+
+/* ------------------------------------------------- Брони и аренды (кандидаты) */
+
+/**
+ * Свежие брони и аренды: отчёты группы и события портала.
+ * { ref, kind: 'booking'|'rent', plate, model, from, to, name, phone, nick, at, by, owner } — owner: заявка,
+ * из которой бронь или договор сделаны в портале (тогда она уже её)
+ */
+export async function candidates(sinceMs, now = Date.now()) {
+  const since = new Date(sinceMs).toISOString();
+  let models = new Map();
+  try { models = new Map((await getFleet()).units.map((u) => [plateKey(u.plate), u.model])); } catch { models = new Map(); }
+  const out = [];
+  for (const row of q.reports.all(since)) {
+    if (String(row.text || '').includes('[portal ')) continue;
+    const info = infoOfReport(row);
+    const plate = info.plates[0] || '';
+    out.push({ ref: info.ref, kind: info.kind === 'issue' ? 'rent' : 'booking', plate, model: info.model || models.get(plateKey(plate)) || '',
+      from: day(info.from), to: day(info.to), name: nameOfContact(info.contact), phone: tail9(info.contact) || '', nick: nickOf(info.contact),
+      at: row.ts, by: row.author_name || null, owner: null });
+  }
+  for (const e of q.events.all(since)) {
+    let owner = null;
+    if (e.op_id) owner = Number(parse(q.opForm.get(e.op_id)?.form, {})?.requestId) || null;
+    if (!owner && e.doc_id) owner = Number(parse(q.docData.get(e.doc_id)?.data, {})?.requestId) || null;
+    out.push({ ref: `portal:${e.id}`, kind: e.kind === 'rent' ? 'rent' : 'booking', plate: e.plate || e.plate_key || '', model: models.get(plateKey(e.plate || e.plate_key)) || '',
+      from: day(e.date_from), to: day(e.date_to), name: String(e.client_name || '').trim().slice(0, 80), phone: tail9(e.client_phone) || '', nick: nickOf(e.client_name),
+      at: e.at, by: e.by_name || null, owner });
+  }
+  return out.filter((c) => Date.parse(c.at) <= now).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+
+/** Как бронь или аренда совпадает с клиентом заявки: 'phone' | 'nick' | 'name' | null */
+export function matchOf(c, r) {
+  const phones = [tail9(r.client_phone), tail9(chatForRequest(r)?.phone)].filter(Boolean);
+  if (c.phone && phones.includes(c.phone)) return 'phone';
+  if (c.nick && r.client_username && c.nick === String(r.client_username).replace(/^@/, '').toLowerCase()) return 'nick';
+  // Имя — только если телефоны не противоречат (у обоих есть и разные — другой человек)
+  if (c.phone && phones.length) return null;
+  return c.name && sameName(c.name, r.client_name) ? 'name' : null;
+}
+
+const view = (l) => ({ ref: l.ref, kind: l.kind, plate: l.plate || '', vehicle: l.model || '', from: l.date_from, to: l.date_to, client: l.client || '', how: l.how || null, by: l.by_name || null, at: l.at });
+
+/** Привязанные брони и аренды по заявкам: Map(id заявки → [..], старые первыми) */
+export function linksByRequest() {
+  const out = new Map();
+  for (const l of q.linked.all()) {
+    if (!out.has(l.request_id)) out.set(l.request_id, []);
+    out.get(l.request_id).push(view(l));
+  }
+  return out;
+}
+
+/** Вопросы «это бронь по заявке?» (совпало только имя): Map(id заявки → [..]) */
+export function asksByRequest() {
+  const out = new Map();
+  for (const l of q.asks.all()) {
+    if (!out.has(l.request_id)) out.set(l.request_id, []);
+    out.get(l.request_id).push(view(l));
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------ Привязать */
+
+const what = (c) => [c.model, c.plate ? `#${c.plate}` : '', `${dm(c.from)}–${dm(c.to)}`].filter(Boolean).join(' · ');
+
+function save(requestId, c, state, how, by) {
+  q.add.run(Number(requestId), c.ref, c.kind, c.plate || null, c.model || null, c.from || null, c.to || null, c.name || null, state, how,
+    by?.email || null, by ? String(by.name || by.email || '').slice(0, 80) : null, nowIso());
+}
+
+/** Привязать бронь или аренду к заявке (руками, ответом «Да» или сам — по телефону или нику) */
+export function linkRequest(requestId, c, how, by) {
+  const other = q.byRef.all(c.ref).find((l) => l.request_id !== Number(requestId));
+  if (other) throw new HttpError(409, 'linked_elsewhere', `#${other.request_id}`);
+  save(requestId, c, 'linked', how, by);
+  q.note.run(Number(requestId), nowIso(), by?.email || null, by ? String(by.name || by.email || '').slice(0, 80) : '@auto', 'link', `${c.kind}|${what(c)}|${how}`);
+  console.log(`Request #${requestId}: linked ${c.ref} (${c.kind}, ${how}) by ${by?.email || 'auto'}`);
+}
+
+/* ------------------------------------------------------------ Обход */
+
+/**
+ * Свежие брони и аренды → открытые заявки: телефон или ник — привязать; только имя — спросить ведущего.
+ * Первый запуск смотрит два последних дня
+ */
+export async function scanRequestLinks(now = Date.now()) {
+  let since = db.getSetting('request_links_since');
+  if (!since) {
+    since = new Date(now - 2 * DAY_MS).toISOString();
+    db.setSetting('request_links_since', since);
+  }
+  const list = await candidates(Math.max(Date.parse(since), now - SCAN_BACK_MS), now);
+  if (!list.length) return { linked: 0, asked: 0 };
+  const open = q.open.all(new Date(now - OPEN_BACK_MS).toISOString());
+  const seen = q.seen.all();
+  const taken = new Set(seen.filter((s) => s.state === 'linked').map((s) => s.ref));
+  const tried = new Set(seen.map((s) => `${s.request_id}|${s.ref}`));
+  let linked = 0;
+  let asked = 0;
+  for (const c of list) {
+    if (c.owner || taken.has(c.ref)) continue;
+    // Заявка — до брони (клиент сначала писал, потом пришёл): не позже суток после неё
+    const fit = open.filter((r) => Date.parse(r.created_at) <= Date.parse(c.at) + DAY_MS && !tried.has(`${r.id}|${c.ref}`))
+      .map((r) => ({ r, how: matchOf(c, r) })).filter((x) => x.how);
+    const sure = fit.filter((x) => x.how !== 'name');
+    if (sure.length === 1) {
+      try { linkRequest(sure[0].r.id, c, sure[0].how, null); linked += 1; taken.add(c.ref); } catch (err) { console.error(`Request link ${c.ref}:`, err.message); }
+      continue;
+    }
+    if (sure.length || fit.length !== 1) continue;   // два клиента с тем же номером или именем — не гадаем
+    save(fit[0].r.id, c, 'ask', 'name', null);
+    tried.add(`${fit[0].r.id}|${c.ref}`);
+    asked += 1;
+    console.log(`Request #${fit[0].r.id}: is ${c.ref} its ${c.kind}? Only the name matches — asking the lead`);
+  }
+  return { linked, asked };
+}
+
+let timer = null;
+export function startRequestLinks() {
+  if (timer) return;
+  const run = () => scanRequestLinks().catch((err) => console.error('Request links scan failed:', err.message));
+  setTimeout(run, 100 * 1000).unref();
+  timer = setInterval(run, 2 * 60 * 1000);
+  timer.unref();
+}
+
+/* --------------------------------------------------- ⚠ отдела продаж */
+
+/**
+ * ⚠ (отдел продаж): «это бронь по заявке?» и заявка на «Бронь» / «Аренда» без техники дольше 2 рабочих часов.
+ * deals — [{ r, d }] (этап и сделка каждой открытой заявки)
+ */
+export function requestLinkProblems(tx, deals, now = Date.now()) {
+  const out = [];
+  for (const { r, d } of deals) {
+    const who = `#${r.id}${r.client_name ? ` · ${r.client_name}` : ''}`;
+    for (const a of d.asks || []) {
+      out.push({ dept: 'sales', group: 'requests', code: 'req_link_ask', level: 'warning', target: { tab: 'requests' },
+        title: tx.t('reqLinkAsk.title', { what: who }),
+        detail: tx.t('reqLinkAsk.detail', { car: what({ ...a, model: a.vehicle }), client: a.client || '—', lead: r.taken_by_name || '—' }) });
+    }
+    if (d.unlinked && d.stageAt) {
+      const min = workingMinutes(Date.parse(d.stageAt), now);
+      if (min < UNLINKED_MIN) continue;
+      out.push({ dept: 'sales', group: 'requests', code: 'req_unlinked', level: 'warning', target: { tab: 'requests' },
+        title: tx.t('reqUnlinked.title', { what: who }),
+        detail: tx.t('reqUnlinked.detail', { stage: tx.t(`stage.${d.stage}`), lead: r.taken_by_name || '—', h: Math.floor(min / 60) }) });
+    }
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------- API */
+
+function requestOr404(id) {
+  const r = q.request.get(Number(id) || 0);
+  if (!r || r.channel === 'test') throw new HttpError(404, 'not_found');
+  return r;
+}
+
+const isMine = (r, staff) => r.taken_by_id === `portal:${staff.email}` || (Boolean(staff.name) && r.taken_by_name === staff.name);
+const mayLink = (r, staff) => isOwnerOrAdmin(staff) || isMine(r, staff) || (r.status === 'new' && can(staff, 'requests.view'));
+
+/** GET /api/staff/requests/links?id= — свежие брони и аренды для «Уже оформлено» (совпавшие с клиентом — первыми) */
+export async function requestLinksRoute(staff, req, res, url) {
+  const r = requestOr404(url.searchParams.get('id'));
+  if (!can(staff, 'requests.view') && !isOwnerOrAdmin(staff)) throw new HttpError(403, 'no_section_access');
+  const now = Date.now();
+  const today = new Date(now + 7 * 3600000).toISOString().slice(0, 10);
+  const taken = new Map(q.linked.all().map((l) => [l.ref, l.request_id]));
+  const list = (await candidates(now - PICK_BACK_MS, now))
+    .filter((c) => (!c.owner || c.owner === r.id) && (!taken.has(c.ref) || taken.get(c.ref) === r.id))
+    // Брони — те, что ещё впереди или идут; аренды — за последние 30 дней
+    .filter((c) => c.kind === 'rent' || !c.to || c.to >= today)
+    .map((c) => ({ ref: c.ref, kind: c.kind, plate: c.plate, vehicle: c.model, from: c.from, to: c.to, client: c.name, at: c.at, by: c.by,
+      src: c.ref.startsWith('group:') ? 'group' : 'portal', match: matchOf(c, r), linked: taken.get(c.ref) === r.id }))
+    .sort((a, b) => (Boolean(b.match) - Boolean(a.match)) || (Date.parse(b.at) - Date.parse(a.at)))
+    .slice(0, 40);
+  sendJson(res, 200, { id: r.id, model: r.model || '', list });
+}
+
+/**
+ * POST /api/staff/requests/link { id, ref } — привязать («Уже оформлено»);
+ * { id, ref, answer: 'yes'|'no' } — ответ на вопрос «это бронь по заявке?»; { id, ref, off: true } — отвязать
+ */
+export async function requestLinkSave(staff, req, res) {
+  const body = await readJson(req, 8 * 1024);
+  let r = requestOr404(body.id);
+  if (!mayLink(r, staff)) throw new HttpError(403, 'not_yours');
+  // Номер сообщения WhatsApp — буквы и цифры («group:3EB0…»), событие портала — число
+  const ref = String(body.ref || '').slice(0, 100);
+  if (!/^(group:[\w.-]{1,90}|portal:\d+)$/.test(ref)) throw new HttpError(400, 'bad_ref');
+  const by = { email: staff.email, name: staff.name || staff.email };
+  const cur = q.one.get(r.id, ref);
+  if (body.off || body.answer === 'no') {
+    if (!cur) throw new HttpError(404, 'not_found');
+    save(r.id, { ref, kind: cur.kind, plate: cur.plate, model: cur.model, from: cur.date_from, to: cur.date_to, name: cur.client }, 'no', body.off ? 'off' : 'answer', by);
+    if (cur.state === 'linked') q.note.run(r.id, nowIso(), staff.email, by.name, 'unlink', `${cur.kind}|${what({ ...cur, from: cur.date_from, to: cur.date_to })}`);
+    return sendJson(res, 200, { ok: true });
+  }
+  const c = (await candidates(Date.now() - 2 * PICK_BACK_MS)).find((x) => x.ref === ref);
+  if (!c) throw new HttpError(404, 'not_found');
+  if (c.owner && c.owner !== r.id) throw new HttpError(409, 'linked_elsewhere', `#${c.owner}`);
+  // Новую заявку, к которой привязали бронь, — сначала взять (в группы уйдёт «взял(а)»)
+  if (r.status === 'new') {
+    const { takeFromPortal, WorkError } = await import('./requestWork.js');
+    try { r = await takeFromPortal(r.id, staff); } catch (err) {
+      if (err instanceof WorkError && err.code === 'already_taken') throw new HttpError(409, 'already_taken');
+      throw err;
+    }
+  }
+  linkRequest(r.id, c, body.answer === 'yes' ? 'name' : 'manual', by);
+  sendJson(res, 200, { ok: true });
+}

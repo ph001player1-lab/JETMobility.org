@@ -62,6 +62,21 @@
           if (more) lines.push(more);
         }
       } else if (b?.state === 'cancelled') lines.push(`<span class="muted">🚫 ${esc(t('rq.bookingCancelled', { vehicle: b.vehicle || '' }))}</span>`);
+      // Бронь или аренда, оформленная не из заявки (отчёт группы или портал) и привязанная к ней
+      const l = d.linked;
+      if (l) {
+        const how = t(`rq.linkHow.${l.how || 'manual'}`, { by: l.by || '—' });
+        lines.push(`🔗 <b>${esc(l.vehicle || '—')}</b>${l.plate ? ` (${esc(l.plate)})` : ''} · ${esc(dm(l.from))}–${esc(dm(l.to))} · ${esc(t(`rq.kind.${l.kind}`))}
+          · <span class="muted">${esc(t(`rq.src.${String(l.ref).startsWith('group:') ? 'group' : 'portal'}`))}, ${esc(how)}</span>${r.actions?.move ? ` <button type="button" class="link" data-rq-unlink="${r.id}" data-ref="${esc(l.ref)}">${esc(t('rq.unlink'))}</button>` : ''}`);
+      }
+      if (d.swap) lines.push(`🔁 ${esc(t('rq.swap', d.swap))}`);
+      // Совпало только имя — «это бронь по этой заявке?» (портал сам не привязывает)
+      for (const a of d.asks || []) {
+        lines.push(`<div class="rq-ask">🔗 ${esc(t('rq.ask', { kind: t(`rq.kind.${a.kind}`) }))} <b>${esc(a.vehicle || '—')}</b>${a.plate ? ` (${esc(a.plate)})` : ''} · ${esc(dm(a.from))}–${esc(dm(a.to))}${a.client ? ` · ${esc(a.client)}` : ''}
+          <span class="muted">(${esc(t('rq.askWhy'))})</span>${r.actions?.move ? `<span class="rq-ask__btns"><button type="button" class="btn btn--small btn--primary" data-rq-ask="yes" data-id="${r.id}" data-ref="${esc(a.ref)}">${esc(t('rq.askYes'))}</button>
+          <button type="button" class="btn btn--small" data-rq-ask="no" data-id="${r.id}" data-ref="${esc(a.ref)}">${esc(t('rq.askNo'))}</button></span>` : ''}</div>`);
+      }
+      if (d.unlinked) lines.push(`<div class="rq-unlinked">⚠ ${esc(t('rq.unlinked', { stage: stageName(r.stage) }))}${r.actions?.move ? ` <button type="button" class="btn btn--small" data-rq-link="${r.id}">🔗 ${esc(t('rq.linkBtn'))}</button>` : ''}</div>`);
       if (d.confirmed) lines.push(`✅ ${esc(t('rq.confirmedBy', { time: ctx.dateTime(d.confirmed.at), name: d.confirmed.by || '—' }))}`);
       if (d.contract) lines.push(`📄 <button type="button" class="link" data-rq-contract="${d.contract.id}">${esc(t('rq.contract', { number: d.contract.number }))}</button>${d.issue?.kind === 'rent' ? ` · ${esc(t(d.issue.active ? 'rq.issued' : 'rq.returned'))}` : ''}`);
       if (d.lost) lines.push(`✖ ${esc(t('rq.lostLine', { reason: t(`rq.lost.${d.lost.reason}`) }))}${d.lost.note ? ` — ${esc(d.lost.note)}` : ''}`);
@@ -99,11 +114,11 @@
     }
 
     function card(r, canWork) {
-      const what = r.kind === 'question' ? `💬 ${t('req.questionLine')}` : [r.deal?.booking?.vehicle || String(r.model || '').replace(/\s*\(.*$/, ''), r.dateFrom ? `${dm(r.deal?.booking?.from || r.dateFrom)}–${dm(r.deal?.booking?.to || r.dateTo)}` : ''].filter(Boolean).join(' · ');
+      const what = whatOf(r);
       const waitMin = r.stage === 'new' ? Math.floor((Date.now() - Date.parse(r.createdAt)) / 60000) : null;
       const wait = waitMin === null ? '' : waitMin >= 60 ? t('rq.hours', { n: Math.floor(waitMin / 60) }) : t('rq.minutes', { n: waitMin });
       return `<article class="rqc rqc--${r.stage}${r.mine ? ' rqc--mine' : ''}" data-rq-card="${r.id}"${r.actions?.move ? ' draggable="true"' : ''} tabindex="0">
-          <div class="rqc__top"><b>#${r.id}</b> ${CH[r.channel] || ''}${r.direct ? ` <span title="${esc(t('req.directBadge', { name: r.direct.by || '' }))}">📱</span>` : ''}${r.stage === 'new' ? ` <span class="rqc__wait">⏱ ${esc(wait)}</span>` : ''}</div>
+          <div class="rqc__top"><b>#${r.id}</b> ${CH[r.channel] || ''}${r.direct ? ` <span title="${esc(t('req.directBadge', { name: r.direct.by || '' }))}">📱</span>` : ''}${r.deal?.unlinked || r.deal?.asks?.length ? ` <span class="rq-flag" title="${esc(t(r.deal.unlinked ? 'rq.unlinked' : 'rq.askWhy', { stage: stageName(r.stage) }))}">⚠</span>` : ''}${r.stage === 'new' ? ` <span class="rqc__wait">⏱ ${esc(wait)}</span>` : ''}</div>
           <div class="rqc__who">${esc(r.clientName || '—')}${r.clientUsername ? ` <span class="muted">@${esc(r.clientUsername)}</span>` : ''}</div>
           ${what ? `<div class="rqc__what">${esc(what)}</div>` : ''}
           ${extraLines(r, 'rqc__by')}
@@ -238,7 +253,15 @@
       return `<div class="mcrm-c__btns">${list.join('')}</div>`;
     }
 
-    const whatOf = (r) => (r.kind === 'question' ? `💬 ${t('req.questionLine')}` : [r.deal?.booking?.vehicle || String(r.model || '').replace(/\s*\(.*$/, ''), r.dateFrom ? `${dm(r.deal?.booking?.from || r.dateFrom)}–${dm(r.deal?.booking?.to || r.dateTo)}` : ''].filter(Boolean).join(' · '));
+    // Что и на какие даты: бронь из заявки, привязанная бронь или аренда — или то, что просил клиент
+    function whatOf(r) {
+      if (r.kind === 'question') return `💬 ${t('req.questionLine')}`;
+      const b = r.deal?.booking?.state !== 'cancelled' ? r.deal?.booking : null;
+      const x = b || r.deal?.linked || null;
+      const from = x?.from || r.dateFrom;
+      const to = x?.to || r.dateTo;
+      return [x?.vehicle || String(r.model || '').replace(/\s*\(.*$/, ''), from ? `${dm(from)}–${dm(to)}` : ''].filter(Boolean).join(' · ');
+    }
     const smallPill = (r) => `<span class="pill rq-pill rq-pill--${r.stage} mcrm-pill">${esc(stageName(r.stage))}</span>`;
 
     function phoneCard(r, canWork, withStage) {
@@ -408,6 +431,31 @@
             <div class="md-buttons"><button type="button" class="btn" data-rq-close>${esc(t('rq.cancel'))}</button>
               <button type="submit" class="btn btn--danger"${st.busy ? ' disabled' : ''}>${esc(t('rq.loseDo'))}</button></div>${msg}
           </form>`;
+      } else if (st.mode === 'move' && needVehicle(r, st.stage)) {
+        // На «Бронь» / «Аренда» без техники: оформить сейчас, выбрать уже оформленную или оформят позже
+        const a = r.actions || {};
+        const now = st.stage === 'rent' ? a.issue : a.book;
+        const opt = (attr, icon, title, hint, primary) => `<button type="button" class="btn rq-movehow__b${primary ? ' btn--primary' : ''}" ${attr}${st.busy ? ' disabled' : ''}><b>${icon} ${esc(title)}</b><span>${esc(hint)}</span></button>`;
+        body = `${head(t('rq.moveTitle'))}
+          <p>${esc(t('rq.moveAsk', { id: r.id, from: stageName(r.stage), to: stageName(st.stage) }))}</p>
+          <p class="muted">${esc(t('rq.moveHow'))}</p>
+          <div class="rq-movehow">
+            ${now ? opt('data-rq-move-now', '🚗', t('rq.moveNow'), t(st.stage === 'rent' ? 'rq.moveNowHint.rent' : 'rq.moveNowHint.booked'), true) : ''}
+            ${opt('data-rq-move-link', '🔗', t('rq.moveDone'), t('rq.moveDoneHint'), !now)}
+            ${opt('data-rq-move-do', '⏳', t('rq.moveLater'), t('rq.moveLaterHint'), false)}
+          </div>
+          <div class="md-buttons"><button type="button" class="btn" data-rq-close>${esc(t('rq.cancel'))}</button></div>${msg}`;
+      } else if (st.mode === 'link') {
+        const o = st.links;
+        const row = (c) => `<div class="rq-link${c.match ? ' is-match' : ''}">
+            <div class="rq-link__what"><b>${esc(t(`rq.kind.${c.kind}`))}</b> · <b>${esc(c.vehicle || '—')}</b>${c.plate ? ` (${esc(c.plate)})` : ''} · ${esc(dm(c.from))}–${esc(dm(c.to))}
+              <div class="muted jr-small">${esc([c.client, t(`rq.src.${c.src}`), c.by ? t('rq.linkBy', { by: c.by }) : '', ctx.dateTime(c.at)].filter(Boolean).join(' · '))}${c.match ? ` · <span class="rq-link__m">✓ ${esc(t(`rq.linkMatch.${c.match}`))}</span>` : ''}</div></div>
+            ${c.linked ? `<span class="muted jr-small">✓ ${esc(t('rq.linkedOk'))}</span>` : `<button type="button" class="btn btn--small${c.match ? ' btn--primary' : ''}" data-rq-link-pick="${esc(c.ref)}"${st.busy ? ' disabled' : ''}>${esc(t('rq.linkPick'))}</button>`}
+          </div>`;
+        body = `${head(t('rq.linkTitle'))}
+          <p class="muted">${esc(t('rq.linkHint'))}</p>
+          ${!o ? `<p class="muted">${esc(t('app.loading'))}</p>` : o.list.length ? `<div class="rq-links">${o.list.map(row).join('')}</div>` : `<p class="muted">${esc(t('rq.linkEmpty'))}</p>`}
+          <div class="md-buttons"><button type="button" class="btn" data-rq-close>${esc(t('rq.cancel'))}</button></div>${msg}`;
       } else if (st.mode === 'move') {
         body = `${head(t('rq.moveTitle'))}
           <p>${esc(t('rq.moveAsk', { id: r.id, from: stageName(r.stage), to: stageName(st.stage) }))}</p>
@@ -428,7 +476,7 @@
     }
 
     function openMode(mode, id, extra = {}) {
-      Object.assign(st, { mode, id: Number(id), msg: null, busy: false, preview: null, options: null, stage: null }, extra);
+      Object.assign(st, { mode, id: Number(id), msg: null, busy: false, preview: null, options: null, stage: null, links: null }, extra);
       paint();
     }
 
@@ -713,6 +761,35 @@
       }
     }
 
+    /** На «Бронь» / «Аренда» без техники — спросить, какая техника (а не просто перенести) */
+    function needVehicle(r, stage) {
+      if (!['booked', 'confirmed', 'rent'].includes(stage)) return false;
+      const d = r.deal || {};
+      return !((d.booking && d.booking.state !== 'cancelled') || d.contract || d.issue || d.linked);
+    }
+
+    /** «Уже оформлено» / «🔗 Привязать»: свежие брони и аренды портала и отчётов группы */
+    async function openLinks(id) {
+      openMode('link', id);
+      try { st.links = await api(`/requests/links?id=${Number(id)}`); } catch { st.links = { list: [] }; st.msg = { kind: 'error', text: t('rq.failed') }; }
+      paint();
+    }
+
+    /** Привязать, ответить «Да / Нет» на вопрос, отвязать */
+    async function linkCall(body) {
+      const inDialog = dialogEl().open && st.mode === 'link';
+      if (inDialog) { st.busy = true; paint(); }
+      try {
+        await api('/requests/link', { body });
+        if (inDialog) dialogEl().close();
+        if (!body.off && body.answer !== 'no') ctx.flash(t('rq.linkedOk'));
+        await ctx.reload();
+      } catch (err) {
+        const text = t(err.code === 'linked_elsewhere' ? 'rq.linkElsewhere' : err.code === 'already_taken' ? 'rq.alreadyTaken' : err.code === 'not_yours' ? 'req.notYours' : 'rq.failed');
+        if (inDialog) { st.busy = false; st.msg = { kind: 'error', text }; paint(); } else { ctx.flash(text); ctx.reload(); }
+      }
+    }
+
     async function setStage(id, stage, extra = {}) {
       st.busy = true; paint();
       try {
@@ -742,6 +819,12 @@
       if ((b = pick('[data-rq-lose]'))) { openMode('lost', b.dataset.rqLose); return true; }
       if ((b = pick('[data-rq-reopen]'))) { openMode('move', b.dataset.rqReopen, { stage: 'work', reopen: true }); return true; }
       if (pick('[data-rq-move-do]')) { setStage(st.id, st.stage, st.reopen ? { reopen: true } : {}); return true; }
+      if (pick('[data-rq-move-now]')) { const r = reqById(st.id); if (r) { if (st.stage === 'rent') issue(r); else bookOther(r); } return true; }
+      if (pick('[data-rq-move-link]')) { openLinks(st.id); return true; }
+      if ((b = pick('[data-rq-link]'))) { openLinks(b.dataset.rqLink); return true; }
+      if ((b = pick('[data-rq-link-pick]'))) { linkCall({ id: st.id, ref: b.dataset.rqLinkPick }); return true; }
+      if ((b = pick('[data-rq-ask]'))) { b.disabled = true; linkCall({ id: Number(b.dataset.id), ref: b.dataset.ref, answer: b.dataset.rqAsk }); return true; }
+      if ((b = pick('[data-rq-unlink]'))) { if (window.confirm(t('rq.unlinkAsk'))) linkCall({ id: Number(b.dataset.rqUnlink), ref: b.dataset.ref, off: true }); return true; }
       if ((b = pick('[data-rq-contract]'))) { if (dialogEl().open) dialogEl().close(); ctx.openContract(Number(b.dataset.rqContract)); return true; }
       if (pick('[data-rq-old]')) { st.showOld = true; ctx.rerender(); return true; }
       if ((b = pick('[data-rq-sort]'))) {

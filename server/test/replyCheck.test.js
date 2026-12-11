@@ -143,6 +143,31 @@ test('ИИ говорит «ответ нужен» — строка в груп
   assert.equal(chatView(chatByKey(key)).noReply, null);
 });
 
+test('ИИ видит, что разговор ушёл в WhatsApp — отметка 📱 от имени ведущего, в группу не пишем', async () => {
+  const { directOf } = await import('../src/requestDirect.js');
+  const key = 'wa:66822220005';
+  const r = await waitingClient(key, 'Could you also write to my second number please');
+  verdict = { needs_reply: true, moved: 'whatsapp', ru: 'Менеджер написал клиенту в WhatsApp', en: 'The manager wrote in WhatsApp', th: 'ผู้จัดการเขียนใน WhatsApp' };
+  const n0 = waitLines().length;
+  await lead.leadScan(at('2026-12-11', '10:31'));
+  assert.equal(waitLines().length, n0, 'в группу не пишем');
+  const d = directOf(r.id);
+  assert.equal(d?.channel, 'whatsapp');
+  assert.equal(d.byEmail, 'lena@test', 'отметка от имени ведущего — он её и снимет');
+  const note = db.raw.prepare("SELECT * FROM request_notes WHERE request_id = ? AND kind = 'direct_ai'").get(r.id);
+  assert.equal(note?.text, 'whatsapp', 'в истории заявки — «отметил ИИ»');
+  const view = chatView(chatByKey(key));
+  assert.equal(view.noReply?.ai, true);
+  assert.match(view.noReply.note.ru, /WhatsApp/);
+  assert.equal(db.raw.prepare('SELECT 1 FROM lead_waits WHERE chat_key = ?').get(key), undefined, 'ожидание снято');
+  // Отметка уже стоит — в следующий раз ИИ не спрашиваем вовсе
+  const calls0 = claudeCalls.length;
+  lead.markWaiting(key, r.id, new Date(at('2026-12-11', '11:00')).toISOString());
+  await lead.leadScan(at('2026-12-11', '11:40'));
+  assert.equal(claudeCalls.length, calls0);
+  assert.match(JSON.stringify(claudeCalls.at(-1).system || ''), /moved/, 'в подсказке ИИ есть правило про другой мессенджер');
+});
+
 test('ИИ недоступен (нет ключа) — строка в группу, как раньше', async () => {
   delete process.env.ANTHROPIC_API_KEY;
   const key = 'wa:66822220004';

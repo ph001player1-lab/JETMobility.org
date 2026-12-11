@@ -1872,7 +1872,8 @@ export const MIGRATIONS = [
   { version: 41, name: 'Своя цена в договоре: менеджер сам даёт скидку до 30 %, причины «Друзья» и «Торг»', up: contractOwnPrice },
   { version: 42, name: 'Наличные агента вне офиса: сдал в офис, оставил себе комиссию', up: agentCash },
   { version: 43, name: 'Бронь «от агента»: отметка, вопрос «какой агент?», заявка агента', up: agentMarks },
-  { version: 44, name: 'Скидки «Вне прайса»: проверено владельцем или админом, доплата', up: offPrice }
+  { version: 44, name: 'Скидки «Вне прайса»: проверено владельцем или админом, доплата', up: offPrice },
+  { version: 45, name: 'Заявка ↔ бронь или аренда; проверки «нужен ли ответ»; предложения ИИ-агентов', up: requestLinks }
 ];
 
 /**
@@ -1973,6 +1974,60 @@ function offPrice(db) {
     ['charge_thb', 'INTEGER'], ['charge_task', 'INTEGER'], ['charge_done_at', 'TEXT'], ['charge_paid', 'INTEGER'], ['charge_by', 'TEXT']
   ]);
   db.exec("CREATE INDEX IF NOT EXISTS discounts_review ON discounts (review) WHERE review IN ('open', 'charge')");
+}
+
+/**
+ * Миграция 45 (решение владельца 11.12):
+ *  request_links — заявка ↔ бронь или аренда, оформленная не из заявки (отчёт группы «group:<id>»,
+ *    событие портала «portal:<id>»): state = linked (привязана), ask (совпало только имя — спросить
+ *    ведущего), no (ведущий сказал «не она»);
+ *  reply_checks — что решила ИИ-проверка перед «клиент ждёт ответа 30 мин» (для Продажника);
+ *  job_proposals — ИИ-агент предлагает правку правил бота (Продажник → «когда ответ не нужен» у ①):
+ *    open → applied / rejected (решают владелец и админ) или replaced (агент предложил заново)
+ */
+function requestLinks(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS request_links (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      request_id  INTEGER NOT NULL,
+      ref         TEXT NOT NULL,
+      kind        TEXT NOT NULL,
+      plate       TEXT,
+      model       TEXT,
+      date_from   TEXT,
+      date_to     TEXT,
+      client      TEXT,
+      state       TEXT NOT NULL,
+      how         TEXT,
+      by_email    TEXT,
+      by_name     TEXT,
+      at          TEXT NOT NULL,
+      UNIQUE (request_id, ref)
+    );
+    CREATE INDEX IF NOT EXISTS request_links_ref ON request_links (ref);
+    CREATE TABLE IF NOT EXISTS reply_checks (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_key    TEXT NOT NULL,
+      request_id  INTEGER,
+      at          TEXT NOT NULL,
+      needs_reply INTEGER NOT NULL,
+      moved       TEXT,
+      reason      TEXT
+    );
+    CREATE INDEX IF NOT EXISTS reply_checks_request ON reply_checks (request_id);
+    CREATE TABLE IF NOT EXISTS job_proposals (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      staff_id    TEXT NOT NULL,
+      text        TEXT NOT NULL,
+      reason      TEXT,
+      by_agent    TEXT NOT NULL,
+      asked_by    TEXT,
+      at          TEXT NOT NULL,
+      status      TEXT NOT NULL DEFAULT 'open',
+      decided_by  TEXT,
+      decided_at  TEXT
+    );
+  `);
 }
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

@@ -32,7 +32,7 @@ import { config } from './config.js';
 import { nowIso, workingMinutes, escapeHtml } from './util.js';
 import { heldBy, leaderOf, chatByKey, chatForRequest, messagesOf, markNoReply, NO_REPLY_AI } from './botChats.js';
 import { activeStaff } from './access.js';
-import { directOf } from './requestDirect.js';
+import { directOf, setDirect, DIRECT_CHANNELS } from './requestDirect.js';
 import { noReplyNeeded } from './thanksText.js';
 import { sendMessage, telegramEnabled } from './telegram/api.js';
 import { g } from './groupTexts.js';
@@ -57,7 +57,11 @@ const q = {
   dropWait: db.raw.prepare('DELETE FROM lead_waits WHERE chat_key = ?'),
   staffSince: db.raw.prepare(`SELECT 1 FROM bot_messages WHERE chat_key = ? AND who = 'manager' AND at >= ? LIMIT 1`),
   noReply: db.raw.prepare('SELECT no_reply_at FROM bot_chats WHERE chat_key = ?'),
-  request: db.raw.prepare('SELECT * FROM requests WHERE id = ?')
+  request: db.raw.prepare('SELECT * FROM requests WHERE id = ?'),
+  // Каждое решение ИИ-проверки — для Продажника в «Совете» (почему решила так); храним 60 дней
+  check: db.raw.prepare('INSERT INTO reply_checks (chat_key, request_id, at, needs_reply, moved, reason) VALUES (?, ?, ?, ?, ?, ?)'),
+  oldChecks: db.raw.prepare('DELETE FROM reply_checks WHERE at < ?'),
+  note: db.raw.prepare('INSERT INTO request_notes (request_id, at, by_email, by_name, kind, text) VALUES (?, ?, ?, ?, ?, ?)')
 };
 
 /* ------------------------------------------------------------------ Кто ведёт */
@@ -213,6 +217,35 @@ async function aiVerdict(key) {
   }
 }
 
+const MOVED_NOTE = {
+  whatsapp: { ru: 'Разговор продолжили в WhatsApp', en: 'The talk moved to WhatsApp', th: 'ย้ายการคุยไปที่ WhatsApp' },
+  telegram: { ru: 'Разговор продолжили в Telegram', en: 'The talk moved to Telegram', th: 'ย้ายการคุยไปที่ Telegram' },
+  phone: { ru: 'Разговор продолжили по телефону', en: 'The talk moved to a phone call', th: 'ย้ายไปคุยทางโทรศัพท์' }
+};
+
+/**
+ * ИИ-проверка заметила, что разговор ушёл из чата бота: «Ответ не нужен» с причиной, на заявке — отметка 📱
+ * (от имени ведущего — он же её и снимет, если ошиблись) и запись в истории заявки «отметил ИИ»
+ */
+function movedOut(request, lead, channel, key) {
+  markNoReply(key, { name: NO_REPLY_AI }, JSON.stringify(MOVED_NOTE[channel]));
+  if (!lead?.email || directOf(request.id)) return;
+  setDirect(request.id, { channel, contact: '' }, { email: lead.email, name: lead.name });
+  q.note.run(request.id, nowIso(), null, NO_REPLY_AI, 'direct_ai', channel);
+}
+
+/** Запомнить решение ИИ-проверки (null — ИИ недоступен, тоже пишем: видно, что напомнили без проверки) */
+function logCheck(key, requestId, verdict) {
+  try {
+    const moved = verdict && DIRECT_CHANNELS.includes(verdict.moved) ? verdict.moved : null;
+    const reason = verdict ? String(verdict.ru || verdict.en || '').trim().slice(0, 160) : null;
+    q.check.run(key, requestId, nowIso(), verdict ? (verdict.needs_reply ? 1 : 0) : null, moved, reason);
+    q.oldChecks.run(new Date(Date.now() - 60 * 86400e3).toISOString());
+  } catch (err) {
+    console.error('Reply check log failed:', err.message);
+  }
+}
+
 /** Ждёт 30 минут рабочего времени — одна строка в группу; ожидание закончилось — убираем */
 async function checkWaits(now) {
   for (const w of q.waits.all()) {
@@ -227,6 +260,14 @@ async function checkWaits(now) {
     if (!request || directOf(request.id)) continue;
     // Перед строкой в группу — ИИ: клиент попрощался до следующего раза? Тогда ответ не нужен
     const verdict = await aiVerdict(w.chat_key);
+    logCheck(w.chat_key, request.id, verdict);
+    // Разговор ушёл из чата бота (менеджер написал клиенту в WhatsApp, позвонит…) — отметка 📱 и тишина
+    if (verdict && DIRECT_CHANNELS.includes(verdict.moved)) {
+      movedOut(request, lead, verdict.moved, w.chat_key);
+      q.dropWait.run(w.chat_key);
+      console.log(`Request #${request.id}: AI says the talk moved to ${verdict.moved} — marked 📱, the group is not told`);
+      continue;
+    }
     if (verdict && !verdict.needs_reply) {
       // Причина на языках портала: { ru, en, th }
       const reason = Object.fromEntries(['ru', 'en', 'th'].map((l) => [l, String(verdict[l] || '').trim().slice(0, 120)]).filter(([, v]) => v));

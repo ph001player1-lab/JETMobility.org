@@ -93,6 +93,7 @@ import { directAll } from './requestDirect.js';
 import { botsOverview, botsChats, botsChat, botsChatSend, botsChatDelete, botsChatHold, botsSettings, botsRemindersRun, botsPhoto, botsGuard, botsGuardDecide } from './botsPortal.js';
 import { chatForRequest, needsReply } from './botChats.js';
 import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm } from './requestDeals.js';
+import { requestLinksRoute, requestLinkSave } from './requestLinks.js';
 import { mergeCandidates, mergeRequests, MergeError } from './requestMerge.js';
 import { tasksRoute, tasksSave, tasksStage, tasksComment, tasksArchive, tasksDelete, tasksNotifyRoute } from './internalRequests.js';
 import { reportsSettingsRoute, reportsSendRoute } from './dailyReports.js';
@@ -128,7 +129,7 @@ import { payCategoriesRoute, payCategoriesSaveRoute } from './payCategories.js';
 import { settingsRoute, settingsService, settingsServiceDelete, settingsPaid, settingsPaymentDelete, settingsAi, settingsAiBot, settingsDomainsCheck, settingsCheckout } from './itSettings.js';
 import { checkAiSchemas } from './aiCheck.js';
 import { dialogsRoute, dialogChatRoute, dialogsAnalyzeRoute } from './dialogs.js';
-import { teamRoute, teamStatusRoute, teamAiRoute, teamRulesRoute, teamJobRoute, teamJobVersionRoute, teamJobSaveRoute, teamGoalsRoute, teamGoalsSaveRoute } from './team.js';
+import { teamRoute, teamStatusRoute, teamAiRoute, teamRulesRoute, teamJobRoute, teamJobVersionRoute, teamJobSaveRoute, teamJobProposalRoute, teamGoalsRoute, teamGoalsSaveRoute } from './team.js';
 import { logisticsRoute } from './logistics.js';
 import { teamJournalRoute } from './teamJournal.js';
 import { teamMetricsRoute, teamMetricsUnitRoute } from './teamMetrics.js';
@@ -1729,6 +1730,8 @@ const ROUTES = {
   // Сделка: этап (доска, отказ), варианты техники для брони, подтверждение брони клиенту
   'POST /api/staff/requests/stage': signedIn(requestStage),
   'GET /api/staff/requests/deal': signedIn(requestDealOptions),
+  'GET /api/staff/requests/links': signedIn(requestLinksRoute),
+  'POST /api/staff/requests/link': signedIn(requestLinkSave),
   'GET /api/staff/requests/merge': signedIn(requestMergeOptions),
   'POST /api/staff/requests/merge': signedIn(requestMerge),
   'GET /api/staff/requests/confirm': signedIn(requestConfirmPreview),
@@ -1792,6 +1795,7 @@ const ROUTES = {
   'GET /api/staff/team/job': signedIn(teamJobRoute),
   'GET /api/staff/team/job/version': signedIn(teamJobVersionRoute),
   'POST /api/staff/team/job': signedIn(teamJobSaveRoute),
+  'POST /api/staff/team/job/proposal': signedIn(teamJobProposalRoute),
   'GET /api/staff/team/goals': signedIn(teamGoalsRoute),
   'POST /api/staff/team/goals': signedIn(teamGoalsSaveRoute),
   // «🚚 Логистика» — отчёт Диспетчера ⑥ по курьерам (владелец и админ)

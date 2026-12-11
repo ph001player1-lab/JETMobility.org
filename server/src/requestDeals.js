@@ -31,6 +31,7 @@ import { sendMessage } from './telegram/api.js';
 import { chatForRequest, managerSign, logOut, holdChat, clientWrote } from './botChats.js';
 import { takeFromPortal, WorkError } from './requestWork.js';
 import { config } from './config.js';
+import { linksByRequest, asksByRequest, modelKey } from './requestLinks.js';
 
 export const STAGES = ['new', 'work', 'booked', 'confirmed', 'rent', 'done', 'lost'];
 export const LOST_REASONS = ['expensive', 'no_vehicle', 'no_answer', 'changed_mind', 'other'];
@@ -62,10 +63,14 @@ export async function dealContext() {
   }
   const snap = await getPortalSnapshot().catch(() => null);
   const holders = new Map();
+  // Аренды, которые идут сейчас (для привязанных: «group:<id>» / «portal:<id>»)
+  const renting = new Set();
   for (const car of snap?.cars || []) {
     if (car.holder?.src === 'portal' && car.holder.kind === 'rent') holders.set(Number(car.holder.ref), car);
+    if (car.holder?.kind === 'rent' && car.holder.src) renting.add(`${car.holder.src}:${car.holder.ref}`);
   }
-  return { bookings: bookingsByRequest(), contracts, holders, snapOk: Boolean(snap), stages: new Map(q.all.all().map((s) => [s.request_id, s])) };
+  return { bookings: bookingsByRequest(), contracts, holders, renting, snapOk: Boolean(snap), snapAt: snap?.updatedAt || null, stages: new Map(q.all.all().map((s) => [s.request_id, s])),
+    links: linksByRequest(), asks: asksByRequest() };
 }
 
 /** Договор выдан: аренда (идёт или закончилась) или бронь по договору */
@@ -97,9 +102,22 @@ export function dealOf(r, ctx) {
   if (issue?.kind === 'reserve') { stage = confirmed ? 'confirmed' : 'booked'; dataAt = later(dataAt, issue.at); }
   if (issue?.kind === 'rent') { stage = issue.active ? 'rent' : 'done'; dataAt = later(dataAt, issue.at); }
   if (confirmed) dataAt = later(dataAt, confirmed.at);
+  // Бронь или аренда, оформленная не из заявки (отчёт группы, портал) и привязанная к ней (requestLinks.js)
+  const link = (ctx.links?.get(r.id) || []).at(-1) || null;
+  if (link && (!dataAt || link.at > dataAt)) {
+    // Аренда закончилась — только если снимок парка собран уже после привязки и этой аренды в нём нет
+    // (иначе свежепривязанная аренда на минуту показалась бы «Завершена»)
+    const fresh = ctx.snapOk && ctx.snapAt && ctx.snapAt > link.at;
+    stage = link.kind === 'rent' ? (fresh && !ctx.renting?.has(link.ref) ? 'done' : 'rent') : 'booked';
+    dataAt = link.at;
+  }
   // Ручной этап (доска, «Отказ») — главнее, пока после него не было нового события
   const manual = s?.stage && STAGES.includes(s.stage) && (!dataAt || s.stage_at > dataAt);
   if (manual) stage = s.stage;
+  const hasVehicle = Boolean((booking && booking.state !== 'cancelled') || contractRow || issue || link);
+  // Просил одно, взял другое — видно в карточке (и в отчётах Продажника)
+  const asked = String(r.model || '').replace(/\s*\(.*$/, '').trim();
+  const took = (booking && booking.state !== 'cancelled' ? booking.vehicle : '') || link?.vehicle || '';
   return {
     stage, stageAt: manual ? s.stage_at : dataAt || r.taken_at || r.created_at, manual: Boolean(manual), manualBy: manual ? s.stage_by : null,
     booking: booking ? { opId: booking.opId, vehicleId: booking.vehicleId, plate: booking.plate, vehicle: booking.vehicle, from: booking.from, to: booking.to,
@@ -108,7 +126,12 @@ export function dealOf(r, ctx) {
     contract: contractRow ? { id: contractRow.id, number: contractRow.number } : null,
     issue: issue ? { kind: issue.kind, from: issue.from, to: issue.to, active: issue.active, at: issue.at } : null,
     confirmed,
-    lost: stage === 'lost' ? { reason: s?.lost_reason || 'other', note: s?.lost_note || '' } : null
+    lost: stage === 'lost' ? { reason: s?.lost_reason || 'other', note: s?.lost_note || '' } : null,
+    linked: link,
+    asks: ctx.asks?.get(r.id) || [],
+    swap: asked && took && modelKey(asked) !== modelKey(took) ? { asked, took } : null,
+    // Перенесли на «Бронь» / «Аренда» руками, а техники нет — жёлтая метка «Техника не привязана»
+    unlinked: ['booked', 'confirmed', 'rent'].includes(stage) && !hasVehicle
   };
 }
 
