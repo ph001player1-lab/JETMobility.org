@@ -2,18 +2,18 @@
  * Вкладка «Настройки» (только админ): связь (Telegram, WhatsApp-бот для
  * клиентов, наблюдатель рабочей группы), домены и сертификаты, ключи
  * («задан / не задан» — сами ключи только на сервере), сервисы и оплаты
- * с напоминаниями в Telegram, модель ИИ для «＋ Операция» и лимит расходов,
- * скидки (порог одобрения, куда слать запросы, список причин).
+ * с напоминаниями в Telegram, модель ИИ для «＋ Операция» и лимит расходов.
+ * База знаний, доставка, скидки и расчётный час — во вкладке «📚 Правила» (rules.js).
  * Сервер — itSettings.js; WhatsApp — те же адреса /wabot и /wa, что раньше
  * были в «Маркетинге» и «Журнале» (там теперь ссылка сюда).
  */
 (function () {
   'use strict';
 
-  const VIEWS = [['links', trRu('🔌 Связь')], ['pay', trRu('💳 Сервисы и оплаты')], ['domains', trRu('🌐 Домены и сайты')], ['site', trRu('📞 Сайт: контакты')], ['kb', trRu('📚 База знаний')], ['keys', trRu('🔑 Ключи')], ['ai', trRu('🤖 ИИ-боты')], ['disc', trRu('💸 Скидки')], ['cats', trRu('💰 Статьи платежей')], ['rent', trRu('🕓 Расчётный час')], ['care', trRu('🔧 ТО техники')], ['reports', trRu('📊 Отчёты')], ['tasks', trRu('🗂 Внутренние заявки')], ['look', trRu('🎨 Вид портала')], ['backup', trRu('💾 Резервная копия')]];
-  // Владелец (не админ) видит в «Настройках» контакты сайта, базу знаний, статьи платежей, ТО техники (с «Подготовкой к выдаче»), отчёты и резервную копию
-  const OWNER_VIEWS = ['site', 'kb', 'cats', 'care', 'reports', 'backup'];
-  const KB_LANG = { en: 'EN', th: 'TH', zh: '中文' };
+  const VIEWS = [['links', trRu('🔌 Связь')], ['pay', trRu('💳 Сервисы и оплаты')], ['domains', trRu('🌐 Домены и сайты')], ['site', trRu('📞 Сайт: контакты')], ['keys', trRu('🔑 Ключи')], ['ai', trRu('🤖 ИИ-боты')], ['cats', trRu('💰 Статьи платежей')], ['care', trRu('🔧 ТО техники')], ['reports', trRu('📊 Отчёты')], ['tasks', trRu('🗂 Внутренние заявки')], ['look', trRu('🎨 Вид портала')], ['backup', trRu('💾 Резервная копия')]];
+  // Владелец (не админ) видит в «Настройках» контакты сайта, статьи платежей, ТО техники (с «Подготовкой к выдаче»), отчёты и резервную копию.
+  // База знаний, доставка, скидки и расчётный час — во вкладке «📚 Правила»
+  const OWNER_VIEWS = ['site', 'cats', 'care', 'reports', 'backup'];
   const KIND = { server: trRu('🖥 Сервер'), domain: trRu('🌐 Домен'), subscription: trRu('🔁 Подписка'), service: trRu('🧩 Сервис'), other: trRu('📦 Другое') };
   const PERIOD = { month: trRu('в месяц'), quarter: trRu('в квартал'), half: trRu('раз в полгода'), year: trRu('в год'), once: trRu('разово') };
   const AHEAD = { month: trRu('месяц'), quarter: trRu('квартал'), half: trRu('полгода'), year: trRu('год') };
@@ -58,7 +58,7 @@
 
   function create(ctx) {
     const { api, esc } = ctx;
-    const st = { view: 'links', data: null, kb: null, kbEdit: null, kbMsg: null, delMsg: null, wabot: null, wa: null, failed: false, editing: null, paying: null, msg: null, linkMsg: null, checking: false, busy: false };
+    const st = { view: 'links', data: null, wabot: null, wa: null, failed: false, editing: null, paying: null, msg: null, linkMsg: null, checking: false, busy: false };
     const num = (n, digits = 0) => new Intl.NumberFormat(window.STAFF_LOCALE || 'ru-RU', { maximumFractionDigits: digits }).format(n || 0);
     const dmy = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}` : '—');
     const phoneText = (id) => (id ? `+${String(id).split(/[:@]/)[0]}` : '—');
@@ -91,13 +91,13 @@
       try {
         if (onlySite()) {
           if (!OWNER_VIEWS.includes(st.view)) st.view = 'site';
-          const [site, backup, kb, care, cats, reports] = await Promise.all([api('/site-contacts'), api('/backup').catch(() => null), api('/kb').catch(() => null), api('/settings/care').catch(() => null),
+          const [site, backup, care, cats, reports] = await Promise.all([api('/site-contacts'), api('/backup').catch(() => null), api('/settings/care').catch(() => null),
             api('/pay-categories').catch(() => null), api('/settings/reports').catch(() => null)]);
-          Object.assign(st, { site, backup, kb, care, cats, reports });
+          Object.assign(st, { site, backup, care, cats, reports });
         } else {
-          const [data, wabot, wa, site, tasks, look, backup, office, kb, finSheet, care, cats, reports] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null), api('/prefs/staff').catch(() => null), api('/backup').catch(() => null), api('/office-net').catch(() => null), api('/kb').catch(() => null),
+          const [data, wabot, wa, site, tasks, look, backup, office, finSheet, care, cats, reports] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null), api('/prefs/staff').catch(() => null), api('/backup').catch(() => null), api('/office-net').catch(() => null),
             api('/settings/fin-sheet').catch(() => null), api('/settings/care').catch(() => null), api('/pay-categories').catch(() => null), api('/settings/reports').catch(() => null)]);
-          Object.assign(st, { data, wabot, wa, site, tasks, look, backup, office, kb, finSheet, care, cats, reports });
+          Object.assign(st, { data, wabot, wa, site, tasks, look, backup, office, finSheet, care, cats, reports });
         }
         st.failed = false;
       } catch {
@@ -121,7 +121,7 @@
     /** Пока что-то вводят — фоновое обновление не трогает вкладку */
     function canRefresh() {
       const view = document.querySelector('.set');
-      return !st.editing && !st.paying && !st.kbEdit && !st.catRows && !view?.querySelector('form[data-dirty]')
+      return !st.editing && !st.paying && !st.catRows && !view?.querySelector('form[data-dirty]')
         && !(view && view.contains(document.activeElement) && document.activeElement.matches('input, select, textarea'));
     }
 
@@ -134,7 +134,7 @@
       if (onlySite()) {
         if (!st.site) return ('<div class="set"><div class="card empty">' + trRu('Загрузка…') + '</div></div>');
         const own = VIEWS.filter(([id]) => OWNER_VIEWS.includes(id)).map(([id, title]) => `<button type="button" class="chip" data-set-view="${id}" aria-pressed="${st.view === id}">${esc(title)}</button>`).join('');
-        return `<div class="set"><div class="chips set-views">${own}</div>${st.view === 'backup' ? renderBackup() : st.view === 'kb' ? renderKb() : st.view === 'care' ? renderCare() : st.view === 'cats' ? renderCats() : st.view === 'reports' ? renderReports() : renderSite()}</div>`;
+        return `<div class="set"><div class="chips set-views">${own}</div>${st.view === 'backup' ? renderBackup() : st.view === 'care' ? renderCare() : st.view === 'cats' ? renderCats() : st.view === 'reports' ? renderReports() : renderSite()}</div>`;
       }
       if (!st.data) return ('<div class="set"><div class="card empty">' + trRu('Загрузка…') + '</div></div>');
       const d = st.data;
@@ -154,15 +154,12 @@
       if (st.view === 'site') body = renderSite();
       if (st.view === 'keys') body = renderKeys();
       if (st.view === 'ai') body = renderAi();
-      if (st.view === 'disc') body = renderDiscounts();
       if (st.view === 'tasks') body = renderTasks();
       if (st.view === 'reports') body = renderReports();
-      if (st.view === 'rent') body = renderCheckout();
       if (st.view === 'care') body = renderCare();
       if (st.view === 'cats') body = renderCats();
       if (st.view === 'look') body = renderLook();
       if (st.view === 'backup') body = renderBackup();
-      if (st.view === 'kb') body = renderKb();
       return `<div class="set"><div class="chips set-views">${chips}</div>${body}</div>`;
     }
 
@@ -664,113 +661,6 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       ctx.rerender();
     }
 
-    /* ------------------------------------------------- База знаний */
-
-    /** Правила компании для клиентского бота, «Помощника» и сайта (блок «Условия аренды») */
-    function renderKb() {
-      const k = st.kb;
-      if (!k) return `<section class="card set-sec"><p class="muted">${trRu('Не удалось загрузить базу знаний. Обновите страницу.')}</p></section>`;
-      const intro = `<section class="card set-sec"><h3>📚 ${trRu('База знаний')}</h3>
-        <p class="mk-text">${trRu('Правила и условия компании: доставка, часы выдачи и возврата, документы, залог. Клиентский бот (ИИ) и «Помощник» сотрудников отвечают по ним. Чего здесь нет — бот передаёт менеджеру.')}</p>
-        <p class="mk-text">${trRu('Пункты с отметкой «🌐 Сайт» видны на сайте в блоке «Условия аренды» — на главной, в категориях и на странице каждой модели. Для английской, тайской и китайской версий сайта ИИ переводит пункт сам при сохранении.')}</p>
-        ${k.ai ? '' : `<p class="note">⚠️ ${trRu('ИИ сейчас недоступен (нет ключа или исчерпан лимит) — переводы для сайта впишите руками, иначе на других языках сайта пункта не будет.')}</p>`}
-        ${st.kbEdit === 'new' ? '' : `<div class="set-actions"><button type="button" class="btn btn--primary btn--small" data-set-kb-edit="new">＋ ${trRu('Добавить пункт')}</button></div>`}
-        ${st.kbEdit ? '' : status(st.kbMsg)}</section>`;
-      const items = k.items.map((x, i) => (st.kbEdit === x.id ? kbForm(x) : kbCard(x, i, k.items.length))).join('');
-      const empty = k.items.length ? '' : `<section class="card set-sec"><p class="muted">${trRu('Пунктов пока нет.')}</p></section>`;
-      return `${intro}${renderDelivery()}${st.kbEdit === 'new' ? kbForm(null) : ''}${items}${empty}`;
-    }
-
-    /** Цена доставки за одну поездку: калькулятор сайта, заявки с сайта, боты */
-    function renderDelivery() {
-      return `<section class="card set-sec"><h3>🚚 ${trRu('Доставка по Пхукету')}</h3>
-        <p class="mk-text">${trRu('Цена за одну поездку: привезти технику клиенту или забрать её в конце аренды (туда и обратно — две поездки). По ней считает калькулятор на сайте, её пишет заявка с сайта и называют боты.')}</p>
-        <p class="mk-text">${trRu('По всему Пхукету, место не важно. Днём — с 11:00 до 18:00; в другое время — сверхурочная цена. Мы открываемся в 10:00: к открытию (например, в аэропорт) водитель выезжает за час — обычно своя цена.')}</p>
-        <form class="mk-form" data-set-delivery>
-          <label class="field"><span>${trRu('Днём, 11:00–18:00: ฿ за поездку')}</span><input class="search" type="number" name="price" min="0" max="100000" step="1" inputmode="numeric" required value="${esc(String(st.kb.prices?.day ?? st.kb.delivery ?? 500))}"></label>
-          <label class="field"><span>${trRu('В другое время (сверхурочно): ฿ за поездку')}</span><input class="search" type="number" name="overtime" min="0" max="100000" step="1" inputmode="numeric" required value="${esc(String(st.kb.prices?.overtime ?? 900))}"></label>
-          <label class="field"><span>${trRu('К открытию в 10:00 (водитель выезжает за час): обычно ฿')}</span><input class="search" type="number" name="early" min="0" max="100000" step="1" inputmode="numeric" required value="${esc(String(st.kb.prices?.early ?? 800))}"></label>
-          <button type="submit" class="btn btn--primary btn--small"${st.busy ? ' disabled' : ''}>${trRu('Сохранить')}</button>
-          <p class="mk-tip">${trRu('Пункт о доставке в базе знаний поправится сам: старые цены заменятся на новые, и в переводах для сайта.')}</p>
-          ${status(st.delMsg)}</form></section>`;
-    }
-
-    function kbCard(x, i, total) {
-      const langs = st.kb.langs;
-      const done = langs.filter((l) => x.tr[l]?.title && x.tr[l]?.body);
-      const where = [x.client && trRu('🤖 Клиентский бот'), x.staff && trRu('💬 Помощник'), x.site && trRu('🌐 Сайт')].filter(Boolean);
-      const tags = where.length ? where.map((w) => `<span class="set-badge set-badge--nodate">${esc(w)}</span>`).join(' ') : `<span class="set-badge set-badge--off">${trRu('нигде не используется')}</span>`;
-      let trLine = '';
-      if (x.site) {
-        const miss = langs.filter((l) => !done.includes(l)).map((l) => KB_LANG[l] || l);
-        trLine = miss.length ? ` <span class="warn jr-small">⚠️ ${trRu('нет перевода:')} ${esc(miss.join(', '))}</span>` : ` <span class="muted jr-small">✓ ${trRu('переводы: EN, TH, 中文')}</span>`;
-      }
-      const by = x.updatedAt ? `<span class="muted jr-small">${trRu('изменено')} ${esc(dt(x.updatedAt))}${x.updatedBy ? ` · ${esc(x.updatedBy)}` : ''}</span>` : '';
-      return `<article class="card set-kb">
-        <div class="set-kb__head"><b>${esc(x.icon ? `${x.icon} ` : '')}${esc(x.title)}</b>
-          <span class="set-kb__btns">
-            <button type="button" class="btn btn--small" data-set-kb-move="${x.id}" data-dir="-1"${i === 0 || st.busy ? ' disabled' : ''} aria-label="${esc(trRu('Выше'))}" title="${esc(trRu('Выше'))}">↑</button>
-            <button type="button" class="btn btn--small" data-set-kb-move="${x.id}" data-dir="1"${i === total - 1 || st.busy ? ' disabled' : ''} aria-label="${esc(trRu('Ниже'))}" title="${esc(trRu('Ниже'))}">↓</button>
-            <button type="button" class="btn btn--small" data-set-kb-edit="${x.id}"${st.kbEdit ? ' disabled' : ''}>✏️ ${trRu('Изменить')}</button>
-          </span></div>
-        <p class="set-kb__body">${esc(x.body)}</p>
-        <div class="set-kb__tags">${tags}${trLine}</div>
-        ${by}
-      </article>`;
-    }
-
-    function kbForm(x) {
-      const v = x || { icon: '', title: '', body: '', client: true, staff: true, site: false, tr: {} };
-      const box = (name, on, label) => `<label class="check"><input type="checkbox" name="${name}"${on ? ' checked' : ''}> ${label}</label>`;
-      const trFields = st.kb.langs.map((l) => `<div class="set-kb__lang"><b>${esc(KB_LANG[l] || l)}</b>
-          <label class="field"><span>${trRu('Заголовок')}</span><input class="search" name="tr_${l}_title" maxlength="120" value="${esc(v.tr[l]?.title || '')}"></label>
-          <label class="field"><span>${trRu('Текст')}</span><textarea class="search" name="tr_${l}_body" rows="3" maxlength="4000">${esc(v.tr[l]?.body || '')}</textarea></label></div>`).join('');
-      return `<form class="card set-sec set-kb set-kb--edit mk-form" data-set-kb-form="${x ? x.id : ''}">
-        <h3>${x ? `✏️ ${trRu('Изменить пункт')}` : `＋ ${trRu('Новый пункт')}`}</h3>
-        <div class="set-kb__row">
-          <label class="field set-kb__icon"><span>${trRu('Значок')}</span><input class="search" name="icon" maxlength="8" value="${esc(v.icon)}" placeholder="🚚"></label>
-          <label class="field"><span>${trRu('Заголовок')}</span><input class="search" name="title" maxlength="120" required value="${esc(v.title)}" placeholder="${esc(trRu('Например: Доставка по Пхукету'))}"></label>
-        </div>
-        <label class="field"><span>${trRu('Текст (по-русски)')}</span><textarea class="search" name="body" rows="4" maxlength="4000" required placeholder="${esc(trRu('Например: Доставка по Пхукету — 500 ฿.'))}">${esc(v.body)}</textarea></label>
-        <fieldset class="set-kb__where"><legend>${trRu('Где использовать')}</legend>
-          ${box('client', v.client, trRu('🤖 Клиентский бот — отвечает клиентам по этому правилу'))}
-          ${box('staff', v.staff, trRu('💬 «Помощник» сотрудников'))}
-          ${box('site', v.site, trRu('🌐 Сайт — блок «Условия аренды»'))}
-        </fieldset>
-        <details class="set-kb__tr"><summary>🌐 ${trRu('Переводы для сайта')} (EN, TH, 中文)</summary>
-          <p class="mk-tip">${trRu('Поменяли русский текст — ИИ переведёт заново при сохранении. Поправили перевод руками — сохранится как есть.')}</p>
-          ${trFields}
-          ${box('retranslate', false, trRu('Перевести заново (ИИ)'))}
-        </details>
-        <div class="set-actions"><button type="submit" class="btn btn--primary btn--small"${st.busy ? ' disabled' : ''}>${st.busy ? trRu('Сохраняю…') : trRu('Сохранить')}</button>
-          <button type="button" class="btn btn--small" data-set-kb-cancel>${trRu('Отмена')}</button>
-          ${x ? `<button type="button" class="btn btn--small btn--danger-text" data-set-kb-del="${x.id}">🗑 ${trRu('Удалить')}</button>` : ''}</div>
-        ${status(st.kbMsg)}
-      </form>`;
-    }
-
-    /** Сохранить пункт: ответ — весь список; перевод не вышел — пункт сохранён, предупреждаем */
-    function saveKb(form) {
-      const el = form.elements;
-      const tr = Object.fromEntries(st.kb.langs.map((l) => [l, { title: el[`tr_${l}_title`].value, body: el[`tr_${l}_body`].value }]));
-      const body = {
-        id: form.dataset.setKbForm ? Number(form.dataset.setKbForm) : null, icon: el.icon.value, title: el.title.value, body: el.body.value,
-        client: el.client.checked, staff: el.staff.checked, site: el.site.checked, tr, retranslate: el.retranslate.checked
-      };
-      st.busy = true;
-      st.kbMsg = el.site.checked ? { kind: 'ok', text: trRu('Сохраняю и перевожу для сайта…') } : null;
-      ctx.rerender();
-      api('/kb/save', { body })
-        .then((r) => {
-          st.kb = r;
-          st.kbEdit = null;
-          const noTr = r.trError ? ` ${['ai_no_key', 'ai_limit', 'ai_bot_off', 'ai_bot_budget', 'ai_task_off'].includes(r.trError) ? trRu('Перевести для сайта не получилось: ИИ недоступен (нет ключа или исчерпан лимит). Впишите перевод руками или сохраните ещё раз позже.') : trRu('Перевести для сайта не получилось — сохраните ещё раз позже или впишите перевод руками.')}` : '';
-          st.kbMsg = { kind: r.trError ? 'error' : 'ok', text: `${trRu('Сохранено. Боты отвечают по новому тексту сразу, на сайте — в течение пары минут.')}${noTr}` };
-        })
-        .catch((err) => { st.kbMsg = { kind: 'error', text: errText(err) }; })
-        .finally(() => { st.busy = false; ctx.rerender(); });
-    }
-
     /* ------------------------------------------------- Вид портала */
 
     /** Помощник у каждого сотрудника (кнопкой ✨ или строкой ввода) и анимации в «Игре» (все, важные, выкл.) */
@@ -812,19 +702,6 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         <p class="mk-text">${trRu('Нажмите кнопку, когда вы в офисе и подключены к Wi-Fi офиса. Сменился интернет офиса (роутер, провайдер) — нажмите ещё раз. Адреса сотрудников не сохраняются.')}</p>
         ${rows ? `<ul class="set-list">${rows}</ul>` : `<p class="muted">${trRu('Сеть офиса не задана — вечером «на месте» все, кто работает в портале.')}</p>`}
         ${btn}${status(st.officeMsg)}</section>`;
-    }
-
-    /* ------------------------------------------------- Расчётный час */
-
-    /** До какого часа возвращают технику в последний день аренды (план; факт — возврат в портале или в группе) */
-    function renderCheckout() {
-      const time = st.data.checkout?.time || '16:00';
-      return `<section class="card set-sec"><h3>🕓 ${trRu('Расчётный час')}</h3>
-        <p class="mk-text">${trRu('До какого часа клиент возвращает технику в последний день аренды. По нему — план выдач и возвратов в «Игре» («Завтра 16:00 ↩»), «освободится» в «Парке» и «просрочено». Если в договоре указано время возврата на этот день — берётся время из договора.')}</p>
-        <p class="mk-text">${trRu('Это план. Свободной технику делает только факт — возврат в портале или отчёт в рабочей группе. Срок прошёл, а возврата нет — техника занята дальше, через 30 минут — «просрочено». День возврата для новых броней занят: сайт и боты не предлагают технику с этого дня.')}</p>
-        <form class="mk-form" data-set-checkout>
-          <label class="field"><span>${trRu('Расчётный час')}</span><input class="search" type="time" name="time" value="${esc(time)}" step="900" required></label>
-          <button type="submit" class="btn btn--primary btn--small">${trRu('Сохранить')}</button>${status(st.msg)}</form></section>`;
     }
 
     /* ------------------------------------------------ Статьи платежей */
@@ -995,36 +872,6 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         </form></section>`;
     }
 
-    /* ------------------------------------------------------------ Скидки */
-
-    function renderDiscounts() {
-      const s = st.data.discounts;
-      // «Свои» есть всегда, в списке причин не правится
-      const reasons = s.reasons.filter((r) => r !== s.own);
-      return `<section class="card set-sec"><h3>💸 ${trRu('Скидки')}</h3>
-        <form class="mk-form" data-set-disc>
-          <p class="mk-tip">${trRu('Скидка ничего не держит: договор подписать, распечатать и технику выдать можно сразу, даже по цене 0 ฿. В группы о скидках ничего не уходит.')}</p>
-          <label class="field"><span>💸 ${trRu('«Вне прайса»: скидка больше,')} %</span><input class="search" name="approvePct" inputmode="decimal" value="${esc(s.approvePct)}"></label>
-          <p class="mk-tip">${trRu('Такие скидки и все «Свои» попадают владельцу и админу в ⚠ и в «Финансы» → «Скидки» → «Вне прайса». Там: «✅ Ок» или «💰 Взять доплату» (менеджеру приходит задача). Скидки владельца и админа туда не попадают.')}</p>
-          <label class="field"><span>🤝 ${trRu('Агент вне офиса даёт сам скидку до,')} %</span><input class="search" name="agentPct" inputmode="decimal" value="${esc(s.agentPct ?? 10)}"></label>
-          <p class="mk-tip">${trRu('Больше — бронь встаёт, а скидку одобряет владелец или админ в портале («Финансы» → «Скидки»). Отклонят — в брони цена по прайсу.')}</p>
-          <label class="field"><span>${trRu('Причины скидки (по одной в строке)')}</span><textarea class="search" name="reasons" rows="8">${esc(reasons.join('\n'))}</textarea></label>
-          <p class="mk-tip">${trRu('Всегда есть ещё две причины: «Свои (сотрудники, знакомые)» — всегда в «Вне прайса», и «Другое» — с комментарием.')}</p>
-          <button type="submit" class="btn btn--primary btn--small">${trRu('Сохранить')}</button>
-          ${status(st.msg)}
-        </form>
-      </section>`;
-    }
-
-    async function saveDisc(body, okText) {
-      await act(async () => {
-        const r = await api('/settings/discounts', { body });
-        st.data.discounts = r.settings;
-        return r;
-      }, okText);
-      ctx.rerender();
-    }
-
     /* ---------------------------------------------------------- События */
 
     async function act(fn, okText, where = 'msg') {
@@ -1173,26 +1020,7 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         return true;
       }
       const view = el.closest('[data-set-view]');
-      if (view) { st.view = view.dataset.setView; st.msg = null; st.editing = null; st.paying = null; st.kbEdit = null; st.kbMsg = null; st.delMsg = null; ctx.rerender(); return true; }
-      const kbEdit = el.closest('[data-set-kb-edit]');
-      if (kbEdit) { st.kbEdit = kbEdit.dataset.setKbEdit === 'new' ? 'new' : Number(kbEdit.dataset.setKbEdit); st.kbMsg = null; ctx.rerender(); return true; }
-      if (el.closest('[data-set-kb-cancel]')) { st.kbEdit = null; st.kbMsg = null; ctx.rerender(); return true; }
-      const kbMove = el.closest('[data-set-kb-move]');
-      if (kbMove) {
-        if (st.busy) return true;
-        st.busy = true;
-        api('/kb/move', { body: { id: Number(kbMove.dataset.setKbMove), dir: Number(kbMove.dataset.dir) } })
-          .then((r) => { st.kb = r; st.kbMsg = null; })
-          .catch((err) => { st.kbMsg = { kind: 'error', text: errText(err) }; })
-          .finally(() => { st.busy = false; ctx.rerender(); });
-        return true;
-      }
-      const kbDel = el.closest('[data-set-kb-del]');
-      if (kbDel) {
-        if (!window.confirm(trRu('Удалить пункт? Боты и сайт перестанут о нём говорить.'))) return true;
-        act(async () => { st.kb = await api('/kb/delete', { body: { id: Number(kbDel.dataset.setKbDel) } }); st.kbEdit = null; }, trRu('Пункт удалён.'), 'kbMsg').then(() => ctx.rerender());
-        return true;
-      }
+      if (view) { st.view = view.dataset.setView; st.msg = null; st.editing = null; st.paying = null; ctx.rerender(); return true; }
       const edit = el.closest('[data-set-edit]');
       if (edit) { st.editing = edit.dataset.setEdit === 'new' ? 'new' : Number(edit.dataset.setEdit); st.paying = null; st.msg = null; ctx.rerender(); return true; }
       if (el.closest('[data-set-cancel]')) { st.editing = null; st.paying = null; st.msg = null; ctx.rerender(); return true; }
@@ -1249,20 +1077,6 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       if (!form.closest?.('.set')) return false;
       event.preventDefault();
       const f = new FormData(form);
-      if (form.matches('[data-set-kb-form]')) { if (!st.busy) saveKb(form); return true; }
-      if (form.matches('[data-set-delivery]')) {
-        if (st.busy) return true;
-        st.busy = true;
-        api('/kb/delivery', { body: { price: Number(form.elements.price.value), overtime: Number(form.elements.overtime.value), early: Number(form.elements.early.value) } })
-          .then((r) => {
-            st.kb = r;
-            const kbNote = r.kbMissing ? trRu('Старую цену в базе знаний не нашёл — проверьте пункт о доставке сами.') : r.kbUpdated ? `${trRu('Пунктов базы знаний поправлено:')} ${r.kbUpdated}.` : '';
-            st.delMsg = { kind: r.kbMissing ? 'error' : 'ok', text: `${trRu('Сохранено. Боты берут новую цену сразу, сайт — в течение пары минут.')}${kbNote ? ` ${kbNote}` : ''}` };
-          })
-          .catch((err) => { st.delMsg = { kind: 'error', text: errText(err) }; })
-          .finally(() => { st.busy = false; ctx.rerender(); });
-        return true;
-      }
       if (form.matches('[data-set-sitecontacts]')) {
         const body = readSite(form);
         act(() => api('/site-contacts/save', { body }), trRu('Сохранено. На сайте — в течение минуты.'), 'siteMsg').then(async (ok) => {
@@ -1309,10 +1123,6 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         }, trRu('Сохранено.')).then(() => ctx.rerender());
         return true;
       }
-      if (form.matches('[data-set-checkout]')) {
-        act(async () => { const r = await api('/settings/checkout', { body: { time: form.elements.time.value } }); st.data.checkout = r.checkout; }, trRu('Сохранено.')).then(() => ctx.rerender());
-        return true;
-      }
       if (form.matches('[data-set-cats]')) {
         if (st.busy) return true;
         const rows = readCats(form);
@@ -1356,10 +1166,6 @@ bash /opt/kokon/app/deploy/update.sh</pre>
           .then(() => ctx.rerender());
         return true;
       }
-      if (form.matches('[data-set-disc]')) {
-        saveDisc({ approvePct: f.get('approvePct'), agentPct: f.get('agentPct'), reasons: f.get('reasons') }, trRu('Сохранено.'));
-        return true;
-      }
       if (form.matches('[data-set-wabot-mode]')) {
         const mode = f.get('mode');
         linkAction('/wabot/settings', { mode, testNumbers: f.get('testNumbers') || '' },
@@ -1399,7 +1205,7 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       return false;
     }
 
-    return { load, render, onClick, onSubmit, tick, canRefresh, show: (view) => { if (view) st.view = view; } };
+    return { load, render, onClick, onSubmit, tick, canRefresh, show: (view) => { if (VIEWS.some(([id]) => id === view)) st.view = view; } };
   }
 
   window.STAFF_SETTINGS = { create };

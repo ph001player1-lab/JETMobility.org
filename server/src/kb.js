@@ -14,6 +14,8 @@ import { askStructured } from './ai/claude.js';
 import { aiAllowed } from './itSettings.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { isOwnerOrAdmin } from './opPerms.js';
+import { logRule, RULE_SECTIONS } from './rulesLog.js';
+import { prepayText } from './prepay.js';
 
 export const KB_SITE_LANGS = ['en', 'th', 'zh'];
 const LANG_NAME = { en: 'English', th: 'Thai', zh: 'Chinese (Simplified)' };
@@ -26,10 +28,11 @@ const q = {
   one: db.raw.prepare('SELECT * FROM kb_items WHERE id = ?'),
   count: db.raw.prepare('SELECT COUNT(*) n FROM kb_items'),
   maxSort: db.raw.prepare('SELECT COALESCE(MAX(sort), 0) m FROM kb_items'),
-  insert: db.raw.prepare(`INSERT INTO kb_items (icon, title, body, for_client, for_staff, for_site, site_tr, sort, updated_at, updated_by)
-    VALUES (@icon, @title, @body, @client, @staff, @site, @tr, @sort, @at, @by)`),
+  insert: db.raw.prepare(`INSERT INTO kb_items (icon, title, body, for_client, for_staff, for_site, site_tr, sort, updated_at, updated_by, section)
+    VALUES (@icon, @title, @body, @client, @staff, @site, @tr, @sort, @at, @by, @section)`),
   update: db.raw.prepare(`UPDATE kb_items SET icon = @icon, title = @title, body = @body, for_client = @client, for_staff = @staff,
-    for_site = @site, site_tr = @tr, updated_at = @at, updated_by = @by WHERE id = @id`),
+    for_site = @site, site_tr = @tr, updated_at = @at, updated_by = @by, section = @section WHERE id = @id`),
+  byKey: db.raw.prepare('SELECT * FROM kb_items WHERE key = ?'),
   setTr: db.raw.prepare('UPDATE kb_items SET site_tr = ? WHERE id = ?'),
   setSort: db.raw.prepare('UPDATE kb_items SET sort = ? WHERE id = ?'),
   remove: db.raw.prepare('DELETE FROM kb_items WHERE id = ?')
@@ -50,12 +53,25 @@ function itemOf(row) {
   return {
     id: row.id, icon: row.icon || '', title: row.title, body: row.body,
     client: Boolean(row.for_client), staff: Boolean(row.for_staff), site: Boolean(row.for_site),
+    section: RULE_SECTIONS.includes(row.section) ? row.section : 'other', key: row.key || null,
     tr: Object.fromEntries(KB_SITE_LANGS.map((l) => [l, { title: tr[l]?.title || '', body: tr[l]?.body || '' }])),
     sort: row.sort, updatedAt: row.updated_at, updatedBy: row.updated_by || ''
   };
 }
 
 export const kbList = () => q.all.all().map(itemOf);
+
+/** Служебный пункт по ключу (например, prepay_terms — условия предоплаты); нет — null */
+export const kbByKey = (key) => { const row = q.byKey.get(String(key)); return row ? itemOf(row) : null; };
+
+/** Текст служебного пункта на языке (ru — оригинал; нет перевода — английский, потом русский) */
+export function kbKeyText(key, lang = 'ru') {
+  const x = kbByKey(key);
+  if (!x) return null;
+  if (lang === 'ru') return { title: x.title, body: x.body };
+  const t = x.tr[lang]?.body ? x.tr[lang] : x.tr.en?.body ? x.tr.en : null;
+  return t ? { title: t.title || x.title, body: t.body } : { title: x.title, body: x.body };
+}
 
 /** Версия для кэша страниц сайта: любая правка меняет её */
 let version = 0;
@@ -70,7 +86,9 @@ export function kbText(where) {
     + ` (привезти технику или забрать её в конце аренды; туда и обратно — две поездки). В другое время (сверхурочно) — ${priceText(p.overtime, 'ru')} ฿ за поездку.`
     + ` Мы открываемся в ${h.open}: если технику нужно привезти к ${h.open} (например, в аэропорт), водитель выезжает за час до открытия — за такую поездку обычно ${priceText(p.early, 'ru')} ฿.`
     + ' Время доставки уточняй у клиента; окончательную цену поездки вне дневного времени подтверждает менеджер.';
-  return [...kbList().filter((x) => x[key]).map((x) => `- ${x.title}: ${x.body}`), price].join('\n');
+  let prepay = '';
+  try { prepay = prepayText(); } catch { /* сезонов «Прайса» ещё нет */ }
+  return [...kbList().filter((x) => x[key]).map((x) => `- ${x.title}: ${x.body}`), price, prepay].filter(Boolean).join('\n');
 }
 
 /** Пункты для сайта на языке страницы: [{ icon, title, body }] (нет перевода — пункта нет) */
@@ -134,22 +152,29 @@ export async function kbSave(staff, input) {
       if (textChanged && !byHand) tr = Object.fromEntries(KB_SITE_LANGS.map((l) => [l, { title: '', body: '' }]));
     }
   }
+  const section = RULE_SECTIONS.includes(input.section) ? input.section : (old?.section || 'other');
   const row = {
     icon: clean(input.icon, 8), title, body,
     client: input.client ? 1 : 0, staff: input.staff ? 1 : 0, site: site ? 1 : 0,
-    tr: JSON.stringify(tr), at: new Date().toISOString(), by: staff?.name || staff?.email || null
+    tr: JSON.stringify(tr), at: new Date().toISOString(), by: staff?.name || staff?.email || null, section
   };
   let newId = id;
   if (id) q.update.run({ ...row, id });
   else newId = Number(q.insert.run({ ...row, sort: q.maxSort.get().m + 10 }).lastInsertRowid);
   version++;
+  if (!old) logRule(staff, section, title, 'новое правило');
+  else if (textChanged || old.section !== section) logRule(staff, section, title, old.title !== title ? `было: ${old.title}` : 'изменён текст');
   return { item: itemOf(q.one.get(newId)), trError };
 }
 
-export function kbDelete(id) {
-  if (!q.one.get(Number(id))) throw new KbError('unknown_item');
+export function kbDelete(id, staff = null) {
+  const row = q.one.get(Number(id));
+  if (!row) throw new KbError('unknown_item');
+  // Служебный пункт (условия предоплаты) нужен боту, сайту и договору — его правят, но не удаляют
+  if (row.key) throw new KbError('kb_system');
   q.remove.run(Number(id));
   version++;
+  logRule(staff, row.section, row.title, 'правило удалено');
 }
 
 /** Поднять (dir = -1) или опустить (1) пункт в списке */
@@ -157,7 +182,10 @@ export function kbMove(id, dir) {
   const list = q.all.all();
   const i = list.findIndex((r) => r.id === Number(id));
   if (i < 0) throw new KbError('unknown_item');
-  const j = i + (dir < 0 ? -1 : 1);
+  // Выше или ниже — среди пунктов того же раздела «Правил компании»
+  const sec = (r) => (RULE_SECTIONS.includes(r.section) ? r.section : 'other');
+  let j = i + (dir < 0 ? -1 : 1);
+  while (j >= 0 && j < list.length && sec(list[j]) !== sec(list[i])) j += dir < 0 ? -1 : 1;
   if (j < 0 || j >= list.length) return;
   [list[i], list[j]] = [list[j], list[i]];
   db.raw.exec('BEGIN');
@@ -181,6 +209,7 @@ const DELIVERY = {
   overtime: { key: 'delivery_overtime_thb', def: 900 },
   early: { key: 'delivery_early_thb', def: 800 }
 };
+const DELIVERY_LABEL = { day: 'днём', overtime: 'сверхурочно', early: 'к открытию' };
 export const DELIVERY_DEFAULT = DELIVERY.day.def;
 const DELIVERY_MAX = 100000;
 
@@ -241,7 +270,7 @@ export function setDeliveryPrices(staff, input) {
       if (body === row.body && JSON.stringify(nextTr) === JSON.stringify(tr)) continue;
       q.update.run({
         id: row.id, icon: row.icon, title: row.title, body, client: row.for_client, staff: row.for_staff, site: row.for_site,
-        tr: JSON.stringify(nextTr), at, by
+        tr: JSON.stringify(nextTr), at, by, section: row.section || 'delivery'
       });
       kbUpdated++;
     }
@@ -251,6 +280,7 @@ export function setDeliveryPrices(staff, input) {
     throw err;
   }
   version++;
+  logRule(staff, 'delivery', 'Цены доставки', changed.map((kind) => `${DELIVERY_LABEL[kind]}: ${cur[kind]} → ${next[kind]} ฿`).join(', '));
   return { prices: next, kbUpdated, kbMissing: kbUpdated === 0 };
 }
 
@@ -295,7 +325,7 @@ export const kbSaveRoute = async (staff, req, res) => {
 export const kbDeleteRoute = async (staff, req, res) => {
   needBoss(staff);
   const { id } = await readJson(req);
-  await guarded(() => kbDelete(id));
+  await guarded(() => kbDelete(id, staff));
   sendJson(res, 200, listBody());
 };
 

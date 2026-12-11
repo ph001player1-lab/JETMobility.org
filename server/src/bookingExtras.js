@@ -92,9 +92,11 @@ const num = (n) => new Intl.NumberFormat('en-US').format(n);
 const thb = (n) => `${num(n)} thb`;
 const ddmmyy = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(2, 4)}` : '—');
 
+const PREPAY_REASON_EN = { regular: 'regular customer', haggle: 'negotiated', friend: 'friend', short: 'short rental', other: 'other' };
+
 /**
  * Отчёт о брони в группу (без метки портала — её добавит отправка).
- * b: { head?, vehicle, plate, from, to, form, prepaid, prepaidMethod, clientName, clientPhone, manager, agent? }
+ * b: { head?, vehicle, plate, from, to, form, prepaid, prepaidMethod, clientName, clientPhone, manager, agent?, prepay? }
  */
 export function bookingReport(b) {
   const x = bookingExtras(b.form) || {};
@@ -121,10 +123,15 @@ export function bookingReport(b) {
       x.clientPay ? `(customer will pay ${CLIENT_PAY_EN[x.clientPay]})` : null
     ]);
   } else if (x.clientPay) blocks.push([`(customer will pay ${CLIENT_PAY_EN[x.clientPay]})`]);
+  // Предоплата по правилам компании: невозвратная; меньше правил — с причиной
+  const pp = b.prepay || null;
+  const why = pp?.reason ? `${PREPAY_REASON_EN[pp.reason] || pp.reason}${pp.comment ? ` (${clean(pp.comment, 120)})` : ''}` : '';
   blocks.push(prepaid
-    ? [`Booking payment received: ${thb(prepaid)}${PAY_EN[b.prepaidMethod] ? ` (${PAY_EN[b.prepaidMethod]})` : ''}.`,
+    ? [`Booking payment received: ${thb(prepaid)}${PAY_EN[b.prepaidMethod] ? ` (${PAY_EN[b.prepaidMethod]})` : ''}.${pp?.required || pp?.reason ? ' Non-refundable.' : ''}`,
+      pp?.below && pp.standard ? `By the rules: ${thb(pp.standard)} — less because: ${why}` : null,
       rent || x.deliveryFee || x.returnFee ? `Left to pay: ${[thb(Math.max(0, sumThb - prepaid)), foreign].filter(Boolean).join(' + ')}` : null]
-    : ['No booking payments received.']);
+    : [pp?.below && why ? `No booking payment — ${why}.` : 'No booking payments received.',
+      pp?.below && pp.standard ? `By the rules: ${thb(pp.standard)}` : null]);
   blocks.push([
     x.helmets ? `Helmet: ${x.helmets}.` : null,
     x.childSeat ? `Child seat: ${x.childSeat}.` : null,

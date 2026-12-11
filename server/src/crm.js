@@ -36,6 +36,8 @@ const REPORT_KINDS = ['booking', 'issue', 'extension', 'payment', 'return', 'cha
 export const TAGS = [
   ['regular', 'Постоянный'],
   ['vip', 'VIP'],
+  // «Свой» (друг, партнёр): бронь без предоплаты (правила компании → предоплата)
+  ['own', 'Свой'],
   ['problem', 'Проблемный'],
   ['blacklist', 'Чёрный список']
 ];
@@ -572,6 +574,19 @@ const clientBrief = (c) => (c ? { id: c.id, name: c.name, phone: c.phones?.[0] |
 export async function clientOfReport(reportId, now = Date.now()) {
   const idx = await buildIndex(now);
   return clientBrief(idx.clients.get(idx.reportClient.get(reportId)));
+}
+
+/**
+ * Для правил предоплаты: клиент по id из CRM или по телефону / @telegram —
+ * { id, name, tags, rentals, regular } или null (клиента в CRM нет — новый)
+ */
+export async function clientForPrepay({ clientId = null, contact = '' } = {}, now = Date.now()) {
+  const idx = await buildIndex(now);
+  let id = Number(clientId) || 0;
+  if (id) id = idx.maps.finalId(id);
+  if (!idx.clients.get(id) && contact) id = idx.maps.finalId(idx.maps.match(contactKeys(contact)) || 0);
+  const c = idx.clients.get(id);
+  return c ? { id: c.id, name: c.name, tags: [...c.tags], rentals: c.stats.rentals, regular: Boolean(c.flags.regular) } : null;
 }
 
 /** Клиент по телефону или @telegram: { id, name, phone } или null */

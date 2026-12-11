@@ -12,7 +12,8 @@
     ['lost', trRu('Давно не были')], ['new', trRu('Новые')], ['vip', 'VIP'], ['problem', trRu('Проблемные')], ['blacklist', trRu('Чёрный список')],
     ['dupes', trRu('Дубли')], ['badPhone', trRu('Проверить номер')]
   ];
-  const TAG_LABEL = { regular: trRu('Постоянный'), vip: 'VIP', problem: trRu('Проблемный'), blacklist: trRu('Чёрный список') };
+  // «Свой» — без предоплаты брони по правилам компании («📚 Правила» → «Деньги»)
+  const TAG_LABEL = { regular: trRu('Постоянный'), vip: 'VIP', own: trRu('Свой'), problem: trRu('Проблемный'), blacklist: trRu('Чёрный список') };
   const SOURCE = { ws: trRu('из списка клиентов WS'), group: trRu('из отчётов в группе'), request: trRu('из заявки'), manual: trRu('добавлен вручную') };
   const CHANNEL = { telegram: 'Telegram', whatsapp: 'WhatsApp', site: trRu('сайт'), web: trRu('сайт') };
   const ERRORS = {
@@ -216,7 +217,7 @@
         const auto = id === 'regular' && !on && c.autoRegular;
         return `<button type="button" class="chip crm-tagchip crm-tagchip--${id}" data-crm-tag="${id}" aria-pressed="${on}">${esc(label)}${auto ? (' <span class="chip__n">' + trRu('авто') + '</span>') : ''}</button>`;
       }).join('')}</div>
-      <p class="muted jr-small">${trRu('«Постоянный» ставится сам, если клиент брал 2 раза и больше. «Чёрный список» — портал предупредит в журнале и на главной, если клиент снова появится в брони или выдаче.')}</p>`;
+      <p class="muted jr-small">${trRu('«Постоянный» ставится сам, если клиент брал 2 раза и больше. «Свой» — бронь без предоплаты. «Чёрный список» — портал предупредит в журнале и на главной, если клиент снова появится в брони или выдаче.')}</p>`;
     }
 
     // Переход в карточку техники в «Парке»

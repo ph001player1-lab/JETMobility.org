@@ -109,7 +109,7 @@
       const j = st.job.id === x.id ? st.job : null;
       const clientHead = x.id === 'client' ? `<div class="tj-box"><div class="muted jr-small">🔒 ${esc(t('tj.base'))}</div><ul class="tj-base">${lines('tj.base.client')}</ul></div>
           <p class="muted jr-small">${esc(t('tj.clientNote'))}</p>
-          <button type="button" class="btn btn--small" data-goto="settings" data-goto-set="kb">📚 ${esc(t('tj.toKb'))}</button>` : '';
+          <button type="button" class="btn btn--small" data-goto="rules">📚 ${esc(t('tj.toKb'))}</button>` : '';
       if (!j || (!j.data && !j.failed)) return `${head}${clientHead}<p class="muted">${esc(t('app.loading'))}</p>`;
       if (j.failed) return `${head}${clientHead}<p class="error">${esc(t('app.loadFailed'))}</p>`;
       const d = j.data;

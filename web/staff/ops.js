@@ -252,7 +252,8 @@
       const b = c.booking;
       const left = b ? b.prepaid - b.refunded : 0;
       const modes = left > 0 ? `<fieldset class="ops-refund"><legend>${esc(t('ops.refund.q', { sum: money(left) }))}</legend>
-          ${['returned', 'kept', 'partial', 'mistake'].map((mode, i) => `<label class="mk-check"><input type="radio" name="mode" value="${mode}"${i === 0 ? ' checked' : ''}> ${esc(t(`ops.refund.${mode}`))}</label>`).join('')}
+          <p class="muted jr-small">📚 ${esc(t('ops.refund.rule'))}</p>
+          ${['kept', 'returned', 'partial', 'mistake'].map((mode) => `<label class="mk-check"><input type="radio" name="mode" value="${mode}"${mode === 'kept' ? ' checked' : ''}> ${esc(t(`ops.refund.${mode}`))}</label>`).join('')}
           <div class="dc-grid">
             ${fld(t('ops.refund.amount'), inp('amount', '', 'inputmode="numeric" placeholder="฿"'), 'ops-refund-amount')}
             ${fld(t('op.method'), paySel('method', b.method || ''), 'ops-refund-method')}

@@ -1873,7 +1873,9 @@ export const MIGRATIONS = [
   { version: 42, name: 'Наличные агента вне офиса: сдал в офис, оставил себе комиссию', up: agentCash },
   { version: 43, name: 'Бронь «от агента»: отметка, вопрос «какой агент?», заявка агента', up: agentMarks },
   { version: 44, name: 'Скидки «Вне прайса»: проверено владельцем или админом, доплата', up: offPrice },
-  { version: 45, name: 'Заявка ↔ бронь или аренда; проверки «нужен ли ответ»; предложения ИИ-агентов', up: requestLinks }
+  { version: 45, name: 'Заявка ↔ бронь или аренда; проверки «нужен ли ответ»; предложения ИИ-агентов', up: requestLinks },
+  { version: 46, name: 'Правила компании: разделы базы знаний, журнал изменений, предоплата брони', up: companyRules },
+  { version: 47, name: 'Предоплата брони ниже правил: список владельцу и админу', up: prepayReviews }
 ];
 
 /**
@@ -2027,6 +2029,84 @@ function requestLinks(db) {
       decided_by  TEXT,
       decided_at  TEXT
     );
+  `);
+}
+
+/**
+ * Миграция 46: «📚 Правила компании» — одна вкладка для всех сотрудников и агентов.
+ * Пункты базы знаний делятся по разделам (аренда, доставка, деньги, агентам, другое);
+ * журнал изменений правил (кто и когда поменял — сотрудникам видна пометка «🆕»);
+ * пункт «Предоплата брони» — условия для клиентов, бота и сайта (сами ступени — в настройке prepay_rules).
+ */
+function companyRules(db) {
+  addColumns(db, 'kb_items', [['section', 'TEXT'], ['key', 'TEXT']]);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS rules_log (
+      id        INTEGER PRIMARY KEY AUTOINCREMENT,
+      at        TEXT NOT NULL,
+      by_email  TEXT,
+      by_name   TEXT,
+      section   TEXT NOT NULL,
+      title     TEXT NOT NULL,
+      what      TEXT
+    );
+    CREATE INDEX IF NOT EXISTS rules_log_at ON rules_log (at);
+  `);
+  for (const row of db.prepare('SELECT id, title FROM kb_items WHERE section IS NULL').all()) {
+    const t = String(row.title || '').toLowerCase();
+    const section = /доставк/.test(t) ? 'delivery' : /заметки для бота/.test(t) ? 'other' : 'rent';
+    db.prepare('UPDATE kb_items SET section = ? WHERE id = ?').run(section, row.id);
+  }
+  if (db.prepare("SELECT id FROM kb_items WHERE key = 'prepay_terms'").get()) return;
+  const sort = (db.prepare('SELECT COALESCE(MAX(sort), 0) m FROM kb_items').get().m || 0) + 10;
+  const tr = JSON.stringify({
+    en: { title: 'Booking payment', body: 'To secure the vehicle for you, we take a booking payment. It is deducted from your total rental amount. The booking payment is non-refundable in case of cancellation or date changes, as we turn down other bookings to hold the dates for you. The amount depends on the season and the rental length — your manager will tell you.' },
+    th: { title: 'เงินจองล่วงหน้า', body: 'เพื่อกันรถไว้ให้คุณ เราเก็บเงินจองล่วงหน้า ซึ่งจะหักออกจากค่าเช่าทั้งหมด เงินจองล่วงหน้าไม่สามารถคืนได้ในกรณียกเลิกหรือเปลี่ยนวันที่ เพราะเราต้องปฏิเสธการจองอื่นเพื่อกันวันไว้ให้คุณ จำนวนเงินขึ้นอยู่กับฤดูกาลและระยะเวลาเช่า ผู้จัดการจะแจ้งให้ทราบ' },
+    zh: { title: '预订款', body: '为了为您保留车辆，我们收取预订款，该款项将从租金总额中扣除。如取消预订或更改日期，预订款不予退还，因为我们为您保留日期而拒绝了其他预订。金额取决于季节和租期，经理会告知您。' }
+  });
+  db.prepare(`INSERT INTO kb_items (icon, title, body, for_client, for_staff, for_site, site_tr, sort, updated_at, updated_by, section, key)
+    VALUES ('💳', 'Предоплата брони', ?, 1, 1, 1, ?, ?, ?, 'система', 'money', 'prepay_terms')`).run(
+    'Чтобы закрепить технику за клиентом, мы берём предоплату. Она вычитается из суммы аренды. Предоплата не возвращается при отмене брони или переносе дат: мы держим технику для клиента и отказываем другим. Сколько нужно, зависит от сезона и срока аренды — скажет менеджер.',
+    tr, sort, new Date().toISOString());
+}
+
+/**
+ * Миграция 47: бронь с предоплатой ниже правил компании («📚 Правила» → «Деньги») — владельцу и админу.
+ *   state: open (менеджер — уже стоит, проверить), ask (агент вне офиса — ждёт решения),
+ *   ok (проверено / одобрено), take (попросили взять предоплату take_thb — внутренняя заявка take_task),
+ *   dropped (бронь отменили)
+ */
+function prepayReviews(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS prepay_reviews (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      op_id        INTEGER NOT NULL,
+      at           TEXT NOT NULL,
+      by_email     TEXT,
+      by_name      TEXT,
+      agent        INTEGER NOT NULL DEFAULT 0,
+      plate        TEXT,
+      model        TEXT,
+      client       TEXT,
+      date_from    TEXT,
+      date_to      TEXT,
+      total        INTEGER,
+      season       TEXT,
+      level        TEXT,
+      standard     INTEGER,
+      floor        INTEGER,
+      paid         INTEGER,
+      reason       TEXT,
+      comment      TEXT,
+      state        TEXT NOT NULL,
+      review_by    TEXT,
+      review_at    TEXT,
+      review_note  TEXT,
+      take_thb     INTEGER,
+      take_task    INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS prepay_reviews_op ON prepay_reviews (op_id);
+    CREATE INDEX IF NOT EXISTS prepay_reviews_open ON prepay_reviews (state) WHERE state IN ('open', 'ask');
   `);
 }
 

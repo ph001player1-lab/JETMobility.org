@@ -123,8 +123,10 @@ import { waStatus, waConfig, waPair, waLogout, observerStatus } from './journal/
 import { wabotPortalStatus, wabotPortalSettings, wabotPortalConfig, wabotPortalPair, wabotPortalLogout, wabotSettings, postFleetEvent } from './wabot.js';
 import { groupStatusByPlate } from './journal/reconcile.js';
 import { discountsReport, discountsDecide, discountsReview, discountsSettingsRoute, discountProblems, canApprove as canApproveDiscount } from './discounts.js';
+import { prepayProblems, prepayReviewRoute } from './prepayReviews.js';
 import { backupRoute, backupDownload, backupSendNow } from './backup.js';
 import { kbRoute, kbSaveRoute, kbDeleteRoute, kbMoveRoute, kbDeliveryRoute } from './kb.js';
+import { rulesRoute, rulesCheckoutRoute, rulesDiscountsRoute, rulesPrepayRoute } from './companyRules.js';
 import { payCategoriesRoute, payCategoriesSaveRoute } from './payCategories.js';
 import { settingsRoute, settingsService, settingsServiceDelete, settingsPaid, settingsPaymentDelete, settingsAi, settingsAiBot, settingsDomainsCheck, settingsCheckout } from './itSettings.js';
 import { checkAiSchemas } from './aiCheck.js';
@@ -1088,7 +1090,7 @@ async function requestDelete(staff, req, res) {
 }
 
 /** Строки только для владельца и админа: скидки «Вне прайса» и скидки агентов на одобрение (не в группы, не в push) */
-const bossProblems = (staff, lang) => (canApproveDiscount(staff) ? discountProblems(lang) : []);
+const bossProblems = (staff, lang) => (canApproveDiscount(staff) ? [...discountProblems(lang), ...prepayProblems(lang)] : []);
 
 async function dashboard(req, res, url) {
   const staff = await requireStaff(req);
@@ -2000,6 +2002,7 @@ const ROUTES = {
   'GET /api/staff/discounts': signedIn(discountsReport),
   'POST /api/staff/discounts/decide': signedIn(discountsDecide),
   'POST /api/staff/discounts/review': signedIn(discountsReview),
+  'POST /api/staff/prepay/review': signedIn(prepayReviewRoute),
   'POST /api/staff/settings/discounts': signedIn(discountsSettingsRoute),
   'GET /api/staff/settings': signedIn(settingsRoute),
   'GET /api/staff/site-contacts': signedIn(siteContactsRoute(jetmobilityDefaults())),
@@ -2020,6 +2023,11 @@ const ROUTES = {
   'POST /api/staff/kb/delete': signedIn(kbDeleteRoute),
   'POST /api/staff/kb/move': signedIn(kbMoveRoute),
   'POST /api/staff/kb/delivery': signedIn(kbDeliveryRoute),
+  // «📚 Правила компании»: читают все сотрудники и агенты, меняют владелец и админ
+  'GET /api/staff/rules': signedIn(rulesRoute),
+  'POST /api/staff/rules/checkout': signedIn(rulesCheckoutRoute),
+  'POST /api/staff/rules/discounts': signedIn(rulesDiscountsRoute),
+  'POST /api/staff/rules/prepay': signedIn(rulesPrepayRoute),
   // Статьи платежей клиента («＋ Операция»: приход, доплата и удержания при возврате) — владелец и админ
   'GET /api/staff/pay-categories': signedIn(payCategoriesRoute),
   'POST /api/staff/pay-categories/save': signedIn(payCategoriesSaveRoute),
@@ -2034,7 +2042,7 @@ const DEV_STAFF = { email: 'developer@diag', name: 'Developer (read-only)', role
 export const DEV_PATHS = ['/fleet', '/fleet/payments', '/fleet/calendar', '/deals', '/deal', '/deals/find', '/dashboard', '/requests', '/finance', '/finance/ai-log', '/journal', '/journal/reconcile',
   '/journal/timesheet', '/crm', '/crm/client', '/tickets', '/ops', '/ops/one', '/ops/bookings', '/expenses', '/game/state', '/game/log', '/game/desk',
   '/price', '/price/quote', '/server', '/server/status', '/metrics', '/scheme', '/wabot', '/wa', '/docs', '/docs/one', '/marketing', '/marketing/details',
-  '/discounts', '/models', '/site-contacts', '/kb', '/pay-categories', '/parkings', '/finance/recon', '/finance/journal', '/finance/now', '/finance/close', '/finance/daily', '/finance/rent-recon'];
+  '/discounts', '/models', '/site-contacts', '/kb', '/pay-categories', '/parkings', '/finance/recon', '/finance/journal', '/finance/now', '/finance/close', '/finance/daily', '/finance/rent-recon', '/rules'];
 
 /** GET-запрос портала от имени «разработчика»: { status, body } (JSON как у портала) */
 export async function developerGet(pathname, params) {

@@ -108,7 +108,9 @@
   // «💬 Переписки» (раньше «Боты» и «Диалоги»): два облачка
   ICONS.bots = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 6h-2v9H6v2c0 .55.45 1 1 1h11l4 4V7c0-.55-.45-1-1-1zm-4 6V3c0-.55-.45-1-1-1H3c-.55 0-1 .45-1 1v14l4-4h10c.55 0 1-.45 1-1z"/></svg>';
   ICONS.service = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z"/></svg>';
-  const ALL_TABS = ['cabinet', 'invest', 'overview', 'fleet', 'price', 'journal', 'calendar', 'requests', 'service', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'bots', 'team', 'logistics', 'scheme', 'server', 'settings', 'access', 'tickets'];
+  // книга — «📚 Правила компании»
+  ICONS.rules = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM9 4h2v5l-1-.75L9 9V4zm9 16H6V4h1v9l3-2.25L13 13V4h5v16z"/></svg>';
+  const ALL_TABS = ['cabinet', 'invest', 'overview', 'fleet', 'price', 'journal', 'calendar', 'requests', 'service', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'bots', 'team', 'logistics', 'scheme', 'server', 'rules', 'settings', 'access', 'tickets'];
   // Внизу на телефоне помещается 6 кнопок; если вкладок больше — последние уходят в «Ещё»
   const BOTTOM_MAX = 6;
   // Главные кнопки внизу по роли — первыми (остальные по общему порядку, лишние — в «Ещё»)
@@ -139,6 +141,8 @@
     team: [],
     // «🚚 Логистика» — отчёт Диспетчера ⑥ по курьерам (владелец и админ, позже — помощник Логист)
     logistics: [],
+    // «📚 Правила компании» — читают все сотрудники и агенты (кроме инвесторов), меняют владелец и админ
+    rules: [],
     // «Кабинет» — по привязке к источнику агента (не по роли) или просмотр из «Маркетинга»
     cabinet: [],
     // «Инвестор» — у кого в «Доступах» есть доля, или просмотр владельцем/админом
@@ -214,7 +218,7 @@
     }
     if (back) back.hidden = !show;
   }
-  const tabs = () => ALL_TABS.filter((id) => (id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' ? Boolean(state.user) : id === 'game' ? gameOn() : id === 'team' || id === 'logistics' ? ['owner', 'admin'].includes(state.user?.role) : TAB_PERMISSION[id].some(can)))
+  const tabs = () => ALL_TABS.filter((id) => (id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' ? Boolean(state.user) : id === 'rules' ? Boolean(state.user) && state.user.role !== 'investor' : id === 'game' ? gameOn() : id === 'team' || id === 'logistics' ? ['owner', 'admin'].includes(state.user?.role) : TAB_PERMISSION[id].some(can)))
     .map((id) => ({ id, title: t(`tab.${id}`) }));
 
   // Календарь по умолчанию — полгода вперёд с сегодня (масштаб как был на 60 днях: 24px на день),
@@ -631,6 +635,8 @@
     if (state.tab === 'bots') bots.load();
     if (state.tab === 'team') team.load();
     if (state.tab === 'logistics') logistics.load();
+    // «📚 Правила»: грузим сразу у всех — значок «🆕», если правила поменялись
+    if (tabs().some((tab) => tab.id === 'rules')) rules.load();
     if (state.tab === 'crm') crm.load();
     if (state.tab === 'marketing') marketing.load();
     if (state.tab === 'price') price.load();
@@ -826,6 +832,7 @@
         ${tab.id === 'service' && service.newCount() ? `<span class="count">${service.newCount()}</span>` : ''}
         ${tab.id === 'server' ? serverDot() : ''}
         ${tab.id === 'tickets' ? ticketsCount() : ''}
+        ${tab.id === 'rules' && rules.hasNew() ? '<span class="count" title="🆕">!</span>' : ''}
         ${tabAlert(tab.id)}
       </button>`;
     const html = list.map(button).join('');
@@ -1458,6 +1465,7 @@
     if (tab === 'bots') bots.load();
     if (tab === 'team') team.load();
     if (tab === 'logistics') logistics.load();
+    if (tab === 'rules') rules.load();
     if (tab === 'crm') crm.load();
     if (tab === 'marketing') marketing.load();
     if (tab === 'price') price.load();
@@ -1643,6 +1651,8 @@
     if (state.tab === 'team' && (!view.querySelector('.tm') || team.canRefresh())) view.innerHTML = team.render();
     // «Логистика»: пока раскрыт курьер — фоновое обновление вкладку не трогает
     if (state.tab === 'logistics' && (!view.querySelector('.lg') || logistics.canRefresh())) view.innerHTML = logistics.render();
+    // «Правила»: пока правят пункт или таблицу предоплаты — фоновое обновление вкладку не трогает
+    if (state.tab === 'rules' && (!view.querySelector('.rl') || rules.canRefresh())) view.innerHTML = rules.render();
     if (state.tab === 'crm') view.innerHTML = crm.render();
     // Во время правки источника фоновое обновление вкладку не трогает (не теряем введённое)
     if (state.tab === 'marketing' && (!view.querySelector('.mk') || marketing.canRefresh())) { view.innerHTML = marketing.render(); marketing.mount(); }
@@ -1996,6 +2006,14 @@
     rerender: () => { if (state.tab === 'logistics') $('#view').innerHTML = logistics.render(); }
   });
 
+  /* ------------------------------------------------- Вкладка «📚 Правила компании» */
+
+  const rules = window.STAFF_RULES.create({
+    api, esc,
+    me: () => state.user,
+    rerender: () => { if (state.tab === 'rules') $('#view').innerHTML = rules.render(); renderTabs(); }
+  });
+
   const tickets = window.STAFF_TICKETS.create({
     api, t, esc, dateTime,
     apiBase: API,
@@ -2136,6 +2154,8 @@
     uploadImage: (url, blob) => uploadImage(url, blob),
     newContractFromDraft: (draft) => { setTab('docs'); docs.openNewFromDraft(draft); },
     openContract: (id) => openContract(id),
+    // «📚 Правила» из формы брони — сразу нужный раздел
+    openRules: (sec) => { rules.setSection(sec); setTab('rules'); },
     // Подтвердили — статусы и документы поменялись
     onApplied: () => { deals.forget(); loadData(); if (state.tab === 'docs') docs.load(); if (state.tab === 'finance') finance.load(); },
     onClosed: () => refreshOpBadge(),
@@ -4221,6 +4241,7 @@
       if (state.tab === 'tickets' && tickets.onClick(event)) return;
       if (state.tab === 'team' && team.onClick(event)) return;
       if (state.tab === 'logistics' && logistics.onClick(event)) return;
+      if (state.tab === 'rules' && rules.onClick(event)) return;
       if (state.tab === 'scheme' && scheme.onClick(event)) return;
       if (state.tab === 'ops' && ops.onClick(event)) return;
       if (state.tab === 'service' && service.onClick(event)) return;
@@ -4261,8 +4282,9 @@
       const goto = event.target.closest('[data-goto]');
       if (goto) {
         state.reqFilter = 'new';
-        // Сразу в нужный раздел «Настроек» (например, «📚 База знаний» из карточки Консультанта)
+        // Сразу в нужный раздел «Настроек» или «📚 Правил» (data-goto-sec)
         if (goto.dataset.gotoSet) settings.show(goto.dataset.gotoSet);
+        if (goto.dataset.gotoSec) rules.setSection(goto.dataset.gotoSec);
         return setTab(goto.dataset.goto);
       }
       const chip = event.target.closest('[data-filter]');
@@ -4526,6 +4548,7 @@
       if (state.tab === 'price' && price.onSubmit(event)) return;
       if (state.tab === 'tickets' && tickets.onSubmit(event)) return;
       if (state.tab === 'team' && team.onSubmit(event)) return;
+      if (state.tab === 'rules' && rules.onSubmit(event)) return;
       if (state.tab === 'cabinet' && cabinet.onSubmit(event)) return;
       if (state.tab === 'invest' && investor.onSubmit(event)) return;
       if (state.tab === 'settings' && settings.onSubmit(event)) return;

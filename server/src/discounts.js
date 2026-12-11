@@ -29,6 +29,7 @@ import { HttpError, sendJson, readJson } from './http.js';
 import { can, roleOf, isExternal } from './roles.js';
 import { createTask, finishTask, TaskError } from './internalRequests.js';
 import { dashboardTranslator } from './dashboardTexts.js';
+import { prepayReviewList } from './prepayReviews.js';
 
 const q = {
   // Отклонённая скидка остаётся в отчёте («кто просил»), но к договору уже не относится
@@ -384,7 +385,9 @@ export async function discountsReport(staff, req, res, url) {
     pending: q.pending.all().map(view),
     // «Вне прайса» и попрошенные доплаты — только владельцу и админу (за всё время, пока не разобраны)
     offPrice: boss ? q.offPrice.all().map(view) : [],
-    charges: boss ? q.charges.all().map(view) : []
+    charges: boss ? q.charges.all().map(view) : [],
+    // Предоплата брони ниже правил компании — тоже только владельцу и админу
+    prepay: boss ? prepayReviewList() : []
   });
 }
 

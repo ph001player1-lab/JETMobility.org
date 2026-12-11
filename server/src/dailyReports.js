@@ -45,6 +45,7 @@ import { aiBotSettings } from './itSettings.js';
 import { timed } from './metrics.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { isOwnerOrAdmin } from './opPerms.js';
+import { prepayReviewsBetween } from './prepayReviews.js';
 
 export const LOST_KEYS = ['expensive', 'no_vehicle', 'no_answer', 'changed_mind', 'other'];
 const DOCS_DAYS = 14;
@@ -272,6 +273,8 @@ function collectSales(win, requests, ops) {
     bookings: bookings.length,
     bookingSum: bookings.reduce((s, b) => s + (b.booking?.total || 0), 0),
     prepaid: bookings.reduce((s, b) => s + (b.booking?.prepaid || 0), 0),
+    // Брони с предоплатой ниже правил компании (список владельцу и админу)
+    prepayLow: prepayReviewsBetween(fromIso, toIso).length,
     issues: ops.filter((o) => o.src === 'event' && o.status === 'rent' && o.state === 'done').length,
     returns: ops.filter((o) => o.kind === 'return' && o.state === 'done').length,
     lost: lost.length,
@@ -449,6 +452,7 @@ export function formatSales(win, data, full = true) {
   if (!s.bookings) lines.push(g('rep.bookingsNone') + was(0, p?.bookings));
   else if (!full) lines.push(g('rep.bookingsCount', { n: s.bookings }) + was(s.bookings, p?.bookings));
   else lines.push(g('rep.bookings', { n: s.bookings, sum: money(s.bookingSum), prepaid: s.prepaid ? g('rep.prepaid', { sum: money(s.prepaid) }) : '' }) + was(s.bookings, p?.bookings));
+  if (full && s.prepayLow) lines.push(g('rep.prepayLow', { n: s.prepayLow }));
   lines.push(g('rep.issues', { issues: s.issues, returns: s.returns }) + was(s.issues, p?.issues));
   if (s.lost) lines.push(g('rep.lost', { n: s.lost, list: list(s.lostBy, (k, n) => `${g(`rep.lost.${k}`)} ${n}`) }) + was(s.lost, p?.lost));
   if (full) lines.push('');

@@ -62,7 +62,9 @@ import { payCategories, payCategoryKeys, payCategoryName } from './payCategories
 import { AiError } from './ai/claude.js';
 import { vehicleByPhoto, carNow, contractProposal, photoList, vehicleName, dayPart, sameName, VEHICLE_CAPTION } from './ai/proposal.js';
 import { aiLang, warnText } from './ai/aiLang.js';
-import { saveClient, clientByContact } from './crm.js';
+import { saveClient, clientByContact, clientForPrepay } from './crm.js';
+import { prepayPlan, prepayCheck, levelOf, PREPAY_REASONS } from './prepay.js';
+import { recordPrepayReview } from './prepayReviews.js';
 import { discountSettings, recordBookingDiscount, setDecisionHandler, settleCharges, OTHER as OTHER_REASON } from './discounts.js';
 import { agentBookingRequest } from './agent.js';
 import { markOwnBooking } from './agentMarks.js';
@@ -222,7 +224,20 @@ export async function opQuote(staff, req, res, url) {
   const quote = quotePlate(pricing, plateKey(v.plate), from, to);
   // Свободна ли техника на эти даты (правка брони — без её собственных дней)
   const free = await vehicleFree(v.id, from, to, Number(url.searchParams.get('opId')) || null);
-  sendJson(res, 200, { quote: { days: rentalDays(from, to), ...(quote || {}) }, delivery, free, agent });
+  // Предоплата по правилам компании: сезон, срок, уровень клиента; сумма — от введённой (или по прайсу)
+  const total = int(url.searchParams.get('total')) || quote?.total || 0;
+  const prepay = await bookingPrepay({ clientId: url.searchParams.get('clientId'), phone: url.searchParams.get('phone') }, from, to, total).catch((err) => {
+    console.error('Prepay plan failed:', err.message);
+    return null;
+  });
+  sendJson(res, 200, { quote: { days: rentalDays(from, to), ...(quote || {}) }, delivery, free, agent, prepay });
+}
+
+/** Предоплата брони по правилам + уровень клиента из CRM (клиент из базы или по телефону) */
+async function bookingPrepay({ clientId, phone }, from, to, total) {
+  const client = await clientForPrepay({ clientId, contact: String(phone || '').trim() }).catch(() => null);
+  const plan = prepayPlan({ from, to, total, level: levelOf(client) });
+  return { ...plan, client: client ? { id: client.id, rentals: client.rentals } : null, reasons: PREPAY_REASONS };
 }
 
 /** Свободна ли техника на даты (true/false); null — статусы сейчас не посчитать */
@@ -1104,6 +1119,15 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     if (total && paid > due) throw new HttpError(400, 'prepaid_over_total');
     const method = PAY_METHODS.includes(f.payMethod) ? f.payMethod : null;
     if (paid > 0 && !method) throw new HttpError(400, 'method_required');
+    // Предоплата по правилам компании: меньше стандарта — только с причиной; ниже правил — владельцу и админу
+    const plan = await bookingPrepay({ clientId: f.clientId, phone }, from, to, total);
+    const check = prepayCheck(plan, paid);
+    const reason = check.reasonNeeded ? (PREPAY_REASONS.includes(f.prepayReason) ? f.prepayReason : null) : null;
+    if (check.reasonNeeded && !reason) throw new HttpError(400, 'prepay_reason_required');
+    const reasonNote = reason ? text(f.prepayComment, 200) : '';
+    if (reason === 'other' && !reasonNote) throw new HttpError(400, 'prepay_comment_required');
+    f.prepay = { required: plan.required, why: plan.why, season: plan.season?.name || null, level: plan.level, standard: plan.standard, floor: plan.floor,
+      paid, below: check.below, under: check.under, reason, comment: reasonNote || null };
     let m = null;
     if (paid > 0) {
       m = addCashMove({ dir: 'in', kind: 'booking', category: 'rent', amount: paid, currency: 'THB', method, vehicleId: vehicle.id, party: name, note: `предоплата брони ${from.slice(8, 10)}.${from.slice(5, 7)}–${to.slice(8, 10)}.${to.slice(5, 7)}` }, staff);
@@ -1113,7 +1137,7 @@ async function applyOp(kind, f, buffers, kinds, staff) {
       total ? `Left: ${moneyText(Math.max(0, total - paid), 'THB')}` : ''].filter(Boolean).join(' · ');
     // Отчёт в группу в формате компании: сутки, аренда, залог, доставка, итого, как заплатит, шлемы, контакт, менеджер
     const report = bookingReport({ vehicle: vehicle.clientModel || vehicleName(vehicle), plate: vehicle.plate, from, to, form: f, prepaid: m ? m.amount : 0, prepaidMethod: method,
-      clientName: name, clientPhone: phone, manager: staff.name || staff.email, agent: isExternal(staff) });
+      clientName: name, clientPhone: phone, manager: staff.name || staff.email, agent: isExternal(staff), prepay: f.prepay });
     // Фото брони (скриншот переписки и т. п.) — только в отчёт группы, в архив техники не идут
     done.push(await setStatus(vehicle, { kind: 'reserve', from, to, clientName: name, clientPhone: phone, note: [paidLine, text(f.note, 200)].filter(Boolean).join(' · ') }, staff, all, [], report));
     if (m) {
@@ -1161,6 +1185,19 @@ function agentBookingAfter(opId, form, staff, done) {
     }
   } catch (err) { console.error(`Booking #${opId}: discount not recorded:`, err.code || err.message); }
 }
+
+/** Предоплата ниже правил — в список владельцу и админу (агенту — ждёт их решения). Бронь уже стоит */
+function prepayAfter(opId, form, staff, done) {
+  try {
+    const vehicle = getVehicle(form.vehicleId);
+    const p = form.prepay;
+    const r = recordPrepayReview({ opId, plate: vehicle?.plate, model: vehicle ? vehicle.clientModel || vehicleName(vehicle) : '', client: text(form.clientName, 100),
+      from: form.bookFrom, to: form.bookTo, total: int(form.total) || 0, season: p.season, level: p.level, standard: p.standard, floor: p.floor,
+      paid: p.paid, reason: PREPAY_REASON_RU[p.reason] || p.reason, comment: p.comment }, staff);
+    done.push({ type: 'prepay_review', id: r.id, state: r.state });
+  } catch (err) { console.error(`Booking #${opId}: prepay review not recorded:`, err.message); }
+}
+const PREPAY_REASON_RU = { regular: 'Постоянный клиент', haggle: 'Торг', friend: 'Друг или знакомый', short: 'Короткая аренда', other: 'Другое' };
 
 /** Отклонили скидку брони агента — в брони цена по прайсу (как у договора) */
 setDecisionHandler((d) => {
@@ -1328,6 +1365,7 @@ export async function opDraftApply(staff, req, res) {
     if (added) done.push(added);
   }
   if (kind === 'booking' && isExternal(staff)) agentBookingAfter(row.id, form, staff, done);
+  if (kind === 'booking' && form.prepay?.under) prepayAfter(row.id, form, staff, done);
   q.markDone.run(new Date().toISOString(), staff.name || staff.email, row.id);
   removeDraftFiles(row.id);
   const saved = saveDraft(row, { status: 'done', form: JSON.stringify(form), result: JSON.stringify(done), photos: '[]' });

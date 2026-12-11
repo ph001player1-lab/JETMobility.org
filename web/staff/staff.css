@@ -1177,6 +1177,7 @@ button.fin-cl__v:disabled { cursor: default; }
 .crm-tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--surface-2); color: var(--muted); }
 .crm-tag--regular { background: var(--free-bg); color: var(--free); }
 .crm-tag--vip { background: var(--reserve-bg); color: var(--warn); }
+.crm-tag--own { background: var(--service-bg); color: var(--service); }
 .crm-tag--problem { background: var(--service-bg); color: var(--service); }
 .crm-tag--blacklist { background: var(--navy); color: #fff; }
 .crm-back { justify-self: start; font-size: 15px; }
@@ -3988,3 +3989,44 @@ body.gm-incity .as-dockbar { display: none; }
 /* Имя в шапке агента и инвестора — кнопка в свой кабинет */
 .who-home { border: 0; background: none; padding: 0; font: inherit; color: var(--brand); font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .who-home:hover, .who-home:focus-visible { color: var(--text); }
+
+/* «📚 Правила компании» (rules.js) */
+.rl { display: grid; gap: 12px; min-width: 0; }
+.rl-intro h2 { margin: 0; font-size: 20px; }
+.rl-secs { flex-wrap: wrap; }
+.rl-sec { display: grid; gap: 10px; min-width: 0; }
+.rl-sec__h { margin: 8px 0 0; font-size: 18px; }
+.rl h4 { margin: 0; font-size: 16px; }
+.rl .set-sec > p { margin: 0; }
+.rl .mk-form { max-width: 680px; }
+.rl .mk-form > .btn { justify-self: start; width: auto; }
+.rl-inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.rl-inline .field { flex: 1 1 200px; }
+.rl-list { margin: 0; padding-left: 20px; display: grid; gap: 4px; line-height: 1.45; }
+.rl-banner { background: var(--reserve-bg); border-radius: 10px; padding: 10px 12px; display: grid; gap: 6px; }
+.rl-banner ul { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+.rl-banner .btn { justify-self: start; }
+.rl-new { font-size: 12px; }
+.rl-kb--new { border-left: 4px solid var(--warn); }
+.rl-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+.rl-prepay td { vertical-align: top; }
+.rl-pform { max-width: 820px !important; }
+.rl-prow { display: grid; gap: 8px; padding: 10px 0; border-top: 1px dashed var(--line); min-width: 0; }
+.rl-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+.rl-step { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 6px; }
+.rl-edit summary, .rl-log summary { cursor: pointer; font-weight: 600; }
+.rl-edit[open] { display: grid; gap: 10px; }
+.rl-loglist { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 8px; }
+.rl-log--new { font-weight: 600; }
+
+/* Бронь: предоплата по правилам компании (ступени ①②③, причина) */
+.linkbtn { background: none; border: 0; padding: 0; color: var(--brand); cursor: pointer; font: inherit; text-decoration: underline; }
+.op-pp .chips { flex-wrap: wrap; }
+.op-pp .chips.op-missing { outline: 1px solid var(--rent); border-radius: 8px; padding: 4px; }
+/* «📚 Правила» → предоплата: на телефоне список по сезонам вместо таблицы с прокруткой вбок */
+.rl-pcards { display: none; list-style: none; margin: 8px 0; padding: 0; }
+.rl-pcards li { padding: 8px 0; border-bottom: 1px solid var(--line); line-height: 1.5; }
+@media (max-width: 700px) {
+  .rl-pcards { display: block; }
+  .rl-ptable { display: none; }
+}

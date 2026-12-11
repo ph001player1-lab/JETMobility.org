@@ -12,14 +12,15 @@ const { kbList, kbText, kbSite, kbSave, kbDelete, kbMove, kbVersion, deliveryThb
 const boss = { email: 'boss@test', name: 'Boss' };
 const empty = { en: { title: '', body: '' }, th: { title: '', body: '' }, zh: { title: '', body: '' } };
 
-test('миграция: три правила для ботов и сайта, с переводами', () => {
+test('миграция: три правила для ботов и сайта + «Предоплата брони», с переводами', () => {
   const items = kbList();
-  assert.equal(items.length, 3);
+  assert.equal(items.length, 4);
+  assert.equal(items.filter((x) => x.key === 'prepay_terms').length, 1);
   assert.ok(items.every((x) => x.client && x.staff && x.site));
   assert.match(kbText('client'), /Доставка по Пхукету: Доставка и возврат по всему Пхукету, место не важно\. С 11:00 до 18:00 — 500 ฿ в одну сторону/);
   assert.match(kbText('client'), /В другое время — 900 ฿.*обычно это 800 ฿/);
   assert.match(kbText('staff'), /до 18:00/);
-  for (const lang of ['ru', 'en', 'th', 'zh']) assert.equal(kbSite(lang).length, 3, lang);
+  for (const lang of ['ru', 'en', 'th', 'zh']) assert.equal(kbSite(lang).length, 4, lang);
   assert.match(kbSite('en')[0].body, /500 ฿/);
 });
 
@@ -33,7 +34,7 @@ test('новый пункт для сайта без ИИ: сохранён, н�
   assert.ok(!kbText('staff').includes('Шлемы'));
   assert.ok(kbSite('ru').some((x) => x.title === 'Шлемы'));
   assert.ok(!kbSite('en').some((x) => x.body.includes('helmet')));
-  assert.equal(kbSite('en').length, 3);
+  assert.equal(kbSite('en').length, 4);
 });
 
 test('перевод руками: сохраняется как есть, ИИ не нужен', async () => {
@@ -57,6 +58,8 @@ test('ошибки, порядок, удаление', async () => {
   await assert.rejects(kbSave(boss, { title: '', body: 'x' }), /title_required/);
   await assert.rejects(kbSave(boss, { title: 'x', body: ' ' }), /body_required/);
   await assert.rejects(kbSave(boss, { id: 9999, title: 'x', body: 'y' }), /unknown_item/);
+  // Порядок — внутри раздела «Правил»: второй пункт того же раздела встаёт выше первого
+  await kbSave(boss, { icon: '📌', title: 'Порядок', body: 'Тест порядка.', client: false, staff: true, site: false, tr: empty });
   const before = kbList().map((x) => x.id);
   const last = before.at(-1);
   kbMove(last, -1);

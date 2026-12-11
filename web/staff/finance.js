@@ -213,6 +213,19 @@
       await load();
     }
 
+    /** «Предоплата ниже правил»: ✅ Ок (агенту — Одобрить) или 💳 Взять предоплату (сумма, комментарий) */
+    async function prepayReview(id, action, thb, note) {
+      try {
+        await send('/prepay/review', JSON.stringify({ id, action, thb, note }), 'application/json');
+        st.discMsg = { kind: 'ok', text: action === 'ok' ? trRu('✓ Отмечено: проверено.') : trRu('✓ Задача взять предоплату отправлена.') };
+        st.ppOpen = null;
+      } catch (err) {
+        const own = { bad_amount: trRu('Впишите сумму предоплаты.'), unknown_review: trRu('Эта бронь уже не ждёт решения.'), already_reviewed: trRu('Эту бронь уже разобрали.') };
+        st.discMsg = { kind: 'error', text: own[err.code] || ERRORS[err.code] || trRu('Не удалось сохранить решение.') };
+      }
+      await load();
+    }
+
     const DISC_STATUS = { pending: trRu('⏳ ждёт одобрения'), approved: trRu('дана'), rejected: trRu('отклонена') };
     // «Вне прайса»: что решили владелец или админ
     const reviewText = (x) => {
@@ -249,6 +262,18 @@
             <p class="muted jr-small">${esc(x.by || '—')} ${trRu('получит задачу «взять доплату». Она закроется сама, когда доплату внесут через «＋ Операция»: «Приход» или доплата при «Возврате».')}</p>
             <button type="button" class="btn btn--small btn--primary" data-fin-charge="${x.id}">💰 ${trRu('Попросить доплату')}</button></div>` : ''}
         </li>`).join('')}</ul></div>` : '';
+      // «Предоплата ниже правил» — владельцу и админу: бронь уже стоит; агент вне офиса ждёт решения
+      const prepay = d.prepay?.length ? `<div class="fin-disc-wait"><h4>💳 ${trRu('Предоплата ниже правил')} (${d.prepay.length})</h4><ul class="fin-ops">${d.prepay.map((x) => `<li>
+          <div><b>${trRu('бронь')} #${esc(x.opId)}</b> · ${esc(x.client || '—')} ${x.plate ? `<span class="plate">#${esc(x.plate)}</span>` : ''} · ${esc(day(x.from))}–${esc(day(x.to))}${x.agent && x.state === 'ask' ? ` · <b>⏳ ${trRu('ждёт решения')}</b>` : ''}</div>
+          <div class="fin-op__money">${trRu('по правилам')} ${esc(baht(x.standard))} → ${trRu('взяли')} <b>${esc(baht(x.paid))}</b>${x.season ? ` · ${esc(trRu(x.season))}` : ''}${x.reason ? ` · ${trRu('причина:')} ${esc(trRu(x.reason))}` : ''}${x.comment ? ` — «${esc(x.comment)}»` : ''}</div>
+          <div class="muted jr-small">${trRu('оформил(а)')} ${esc(x.by || '—')} · ${esc(when(x.at))}</div>
+          <div class="fin-disc-btns"><button type="button" class="btn btn--small btn--primary" data-fin-ppok="${x.id}">✅ ${x.state === 'ask' ? trRu('Одобрить') : trRu('Ок')}</button> <button type="button" class="btn btn--small" data-fin-ppopen="${x.id}">💳 ${trRu('Взять предоплату')}</button></div>
+          ${st.ppOpen === x.id ? `<div class="fin-charge" data-fin-ppform="${x.id}">
+            <label class="field"><span>${trRu('Сколько взять, ฿')}</span><input class="search" name="ppThb" inputmode="numeric" autocomplete="off" value="${esc(Math.max(0, (x.standard || 0) - (x.paid || 0)) || '')}" data-nodraft></label>
+            <label class="field"><span>${trRu('Комментарий')}</span><input class="search" name="ppNote" maxlength="300" autocomplete="off" data-nodraft></label>
+            <p class="muted jr-small">${esc(x.by || '—')} ${trRu('получит задачу «взять предоплату». Деньги вносят через «＋ Операция» → «Приход» на эту технику.')}</p>
+            <button type="button" class="btn btn--small btn--primary" data-fin-pptake="${x.id}">💳 ${trRu('Попросить взять предоплату')}</button></div>` : ''}
+        </li>`).join('')}</ul></div>` : '';
       const charges = d.charges?.length ? `<div class="fin-disc-wait"><h4>💰 ${trRu('Ждём доплату')} (${d.charges.length})</h4><ul class="fin-ops">${d.charges.map((x) => `<li>
           <div><b>${esc(baht(x.charge?.thb))}</b> · ${contractLink(x)} · ${esc(x.client || '—')} ${x.plate ? `<span class="plate">#${esc(x.plate)}</span>` : ''}</div>
           <div class="muted jr-small">${trRu('попросил(а)')} ${esc(x.reviewBy || '—')} · ${esc(when(x.reviewAt))}${x.charge?.task ? ` · T-${esc(x.charge.task)}` : ''} · ${trRu('взять должен(на)')} ${esc(x.by || '—')}</div>
@@ -275,7 +300,7 @@
           <td data-label="${trRu('Кто дал')}">${esc(x.by || '—')}</td>
           <td data-label="${trRu('Решение')}">${esc(DISC_STATUS[x.status] || x.status)}${x.decidedBy ? `<div class="muted jr-small">${esc(x.decidedBy)}${x.decidedVia ? ` · ${esc({ portal: trRu('портал'), telegram: 'Telegram', whatsapp: 'WhatsApp' }[x.decidedVia] || x.decidedVia)}` : ''}</div>` : ''}${reviewText(x)}</td>
         </tr>`).join('')}</tbody></table></div>${showAll('discAll', d.list.length, 20)}` : ('<p class="muted">' + trRu('За этот период скидок не было.') + '</p>');
-      return section('disc', trRu('Скидки'), `${status(st.discMsg)}${offPrice}${charges}${pending}${tiles}${groupTable(trRu('По причинам'), trRu('Причина'), d.byReason)}${groupTable(trRu('Кто давал'), trRu('Сотрудник'), d.byStaff)}${deals}`,
+      return section('disc', trRu('Скидки'), `${status(st.discMsg)}${offPrice}${prepay}${charges}${pending}${tiles}${groupTable(trRu('По причинам'), trRu('Причина'), d.byReason)}${groupTable(trRu('Кто давал'), trRu('Сотрудник'), d.byStaff)}${deals}`,
         `${trRu('Скидки из договоров («Документы») и броней. Скидка ничего не держит: выдать можно сразу. Больше')} ${esc(d.settings.approvePct)}% ${trRu('и «Свои» — в списке «Вне прайса» у владельца и админа. Агент больше')} ${esc(d.settings.agentPct ?? 10)}% — ${trRu('с одобрения владельца или админа.')}`);
     }
 
@@ -1487,6 +1512,17 @@
       if (rev) { rev.disabled = true; review(Number(rev.dataset.finReview), 'ok'); return true; }
       const chOpen = el.closest('[data-fin-chargeopen]');
       if (chOpen) { const id = Number(chOpen.dataset.finChargeopen); st.chargeOpen = st.chargeOpen === id ? null : id; ctx.rerender(); return true; }
+      const ppOk = el.closest('[data-fin-ppok]');
+      if (ppOk) { ppOk.disabled = true; prepayReview(Number(ppOk.dataset.finPpok), 'ok'); return true; }
+      const ppOpen = el.closest('[data-fin-ppopen]');
+      if (ppOpen) { const id = Number(ppOpen.dataset.finPpopen); st.ppOpen = st.ppOpen === id ? null : id; ctx.rerender(); return true; }
+      const ppTake = el.closest('[data-fin-pptake]');
+      if (ppTake) {
+        const box = ppTake.closest('[data-fin-ppform]');
+        ppTake.disabled = true;
+        prepayReview(Number(ppTake.dataset.finPptake), 'take', box.querySelector('[name="ppThb"]').value, box.querySelector('[name="ppNote"]').value);
+        return true;
+      }
       const ch = el.closest('[data-fin-charge]');
       if (ch) {
         const box = ch.closest('[data-fin-chargeform]');

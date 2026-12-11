@@ -39,6 +39,7 @@ import { payCategoryName, CAT_LANGS } from './payCategories.js';
 import { bookingExtras, bookingReport, extrasDiff, isDelivery, isThbDeposit } from './bookingExtras.js';
 import { agentBookingCheck } from './operations.js';
 import { dropBookingDiscount } from './discounts.js';
+import { dropPrepayReview } from './prepayReviews.js';
 
 // Поля брони «что ещё нужно» (в форме операции и в правке из «Операций»)
 const EXTRA_FIELDS = ['handover', 'perDay', 'deposit', 'depositCur', 'deliveryFee', 'clientPay', 'helmets', 'childSeat', 'deliveryAddress', 'deliveryTime', 'returnPickup', 'returnFee', 'returnTime'];
@@ -305,6 +306,7 @@ export async function opsCancel(staff, req, res) {
           : `Prepaid kept by the company: ${money(left)}`);
     }
     dropBookingDiscount(r.id); // скидка отменённой брони больше не действует и не ждёт решения
+    dropPrepayReview(r.id); // и предоплата ниже правил — тоже
   } else {
     for (const m of moves) if (live(m)) cancelMove(m.id, staff, reason);
   }

@@ -46,9 +46,10 @@
   function create(ctx) {
     const { api, t, esc } = ctx;
     const st = { open: false, view: 'list', drafts: [], allowed: [], payCats: [], draft: null, busy: null, msg: null, uploading: null, remote: false, done: null, bookQuote: null,
-      vq: '', vstate: null, vKey: null, clientEdit: false };
+      vq: '', vstate: null, vKey: null, clientEdit: false, prepay: null, ppKey: null };
     let dlg = null;
     let quoteTimer = null;
+    let ppTimer = null;
     let freeTimer = null;
     let saveTimer = null;
     let pollTimer = null;
@@ -138,7 +139,9 @@
       const bf = st.view === 'draft' && !st.done ? st.draft?.form : null;
       if (bf?.kind === 'booking') {
         const key = `${bf.vehicleId}|${bf.bookFrom}|${bf.bookTo}`;
-        if (key !== st.bookKey) { st.bookKey = key; st.bookQuote = null; st.bookFree = null; setTimeout(bookingQuote, 0); }
+        if (key !== st.bookKey) { st.bookKey = key; st.bookQuote = null; st.bookFree = null; st.prepay = null; st.ppKey = ppKeyOf(bf); setTimeout(bookingQuote, 0); }
+        // Предоплата по правилам: другая сумма или клиент — пересчитать (сезон и даты — в запросе цены)
+        else if (bf.vehicleId && datesOk(bf) && ppKeyOf(bf) !== st.ppKey) { st.ppKey = ppKeyOf(bf); clearTimeout(ppTimer); ppTimer = setTimeout(loadPrepay, 0); }
         // Агент: даты уже есть, техники нет — список свободной на эти даты (один раз на пару дат)
         if (external() && !bf.vehicleId && datesOk(bf) && st.agFree?.key !== `${bf.bookFrom}|${bf.bookTo}`) setTimeout(loadAgentFree, 0);
       }
@@ -662,6 +665,7 @@
           ${fld(t('op.prepaid'), inp('paid', f.paid, 'inputmode="numeric" placeholder="฿"'))}
           ${fld(t('op.method'), paySel('payMethod', f.payMethod))}
         </div>
+        <div data-op-prepay>${prepayHtml(f)}</div>
         <p class="muted jr-small" data-op-bookinfo>${esc(bookInfoText(f))}</p>
         ${bookingExtrasHtml(f)}
         ${fld(t('op.bookNote'), inp('note', f.note))}`;
@@ -692,6 +696,72 @@
     function agentDisc() {
       const box = dlg?.querySelector('[data-op-agdisc]');
       if (box && st.draft?.form) box.innerHTML = agentDiscHtml(st.draft.form);
+    }
+
+    /* ---------------------------------------------- Предоплата брони по правилам компании */
+
+    const PP_REASONS = ['regular', 'haggle', 'friend', 'short', 'other'];
+    // Сумма, клиент, даты, техника — от них зависит предоплата по правилам
+    const ppKeyOf = (f) => `${f.vehicleId}|${f.bookFrom}|${f.bookTo}|${amount(f.total)}|${f.clientId || ''}|${String(f.clientPhone || '').trim()}`;
+    const quoteUrl = (f) => `/op/quote?vehicleId=${f.vehicleId}&from=${f.bookFrom}&to=${f.bookTo}&total=${amount(f.total) || ''}`
+      + `&clientId=${f.clientId || ''}&phone=${encodeURIComponent(String(f.clientPhone || '').trim())}`;
+    /** Взятая предоплата против правил (как проверит сервер): below — меньше стандарта, under — ниже правил */
+    function ppCheck(f) {
+      const p = st.prepay;
+      if (!p?.required) return { below: false, under: false };
+      const paid = amount(f.paid);
+      const below = paid < p.standard;
+      return { below, under: below && (p.locked || paid < p.floor || paid === 0) };
+    }
+    // Сезон из «Прайса» — по-английски и по-тайски, если перевод есть
+    const seasonName = (p) => { const n = p?.season?.name || ''; return n && window.trRu ? window.trRu(n) : n; };
+    const stepLabel = (s) => (s.kind === 'none' ? t('op.pp.noPay')
+      : s.kind === 'pct' ? (s.amount ? `${s.value}% = ${ctx.money(s.amount)}` : `${s.value}%`) : ctx.money(s.amount ?? s.value));
+    /** Под предоплатой: что по правилам, ступени ①②③ (нажать — подставить), причина, если взяли меньше */
+    function prepayHtml(f) {
+      const p = st.prepay;
+      if (!p || !f.vehicleId || !datesOk(f)) return '';
+      const rulesLink = `<button type="button" class="linkbtn" data-op-rules>📚 ${esc(t('op.pp.rules'))}</button>`;
+      if (!p.required) {
+        const why = { short: t('op.pp.short', { n: p.freeDays, season: seasonName(p) }), own: t('op.pp.own'), level: t('op.pp.level'), none: t('op.pp.none', { season: seasonName(p) }) }[p.why];
+        return why ? `<p class="muted jr-small op-pp">💳 ${esc(why)} · ${rulesLink}</p>` : '';
+      }
+      const steps = p.steps.filter((s) => s.n - 1 >= p.start && !(p.locked && s.n - 1 > p.start));
+      const paid = amount(f.paid);
+      const chk = ppCheck(f);
+      const reasonMiss = st.bookTried && chk.below && !PP_REASONS.includes(f.prepayReason);
+      const other = chk.below && f.prepayReason === 'other';
+      return `<div class="op-sub op-pp"><b>💳 ${esc(t('op.pp.title'))}</b>
+        <p class="muted jr-small">${esc(t('op.pp.rule', { season: seasonName(p), days: p.days, sum: ctx.money(p.standard), level: t(`op.pp.lv.${p.level}`) }))} · ${rulesLink}</p>
+        <div class="chips">${steps.map((s) => `<button type="button" class="chip${s.amount !== null && paid === s.amount && String(f.paid ?? '').trim() !== '' ? ' active' : ''}" data-op-pp="${s.amount ?? ''}">${'①②③'[s.n - 1] || ''} ${esc(stepLabel(s))}</button>`).join('')}</div>
+        ${chk.below ? `<p class="jr-small"><b>${esc(t('op.pp.reason'))} *</b></p>
+          <div class="chips${reasonMiss ? ' op-missing' : ''}">${PP_REASONS.map((r) => `<button type="button" class="chip${f.prepayReason === r ? ' active' : ''}" data-op-ppr="${r}">${esc(t(`op.pp.r.${r}`))}</button>`).join('')}</div>
+          ${other ? fld(`${t('op.pp.comment')} *`, inp('prepayComment', f.prepayComment, 'maxlength="200"', st.bookTried && !String(f.prepayComment || '').trim() ? ' op-missing' : ''), 'dc-wide') : ''}
+          ${chk.under ? `<p class="muted jr-small">⚠️ ${esc(t(external() ? 'op.pp.underAgent' : 'op.pp.under'))}</p>` : ''}` : ''}
+      </div>`;
+    }
+    function prepayBox() {
+      const box = dlg?.querySelector('[data-op-prepay]');
+      if (box && st.draft?.form) box.innerHTML = prepayHtml(st.draft.form);
+    }
+    /** Предоплата по правилам для текущей суммы и клиента (цену и свободу техники не трогаем) */
+    async function loadPrepay() {
+      const f = st.draft?.form;
+      if (!f || f.kind !== 'booking' || !f.vehicleId || !datesOk(f)) return;
+      st.ppKey = ppKeyOf(f);
+      try {
+        const r = await api(quoteUrl(f));
+        if (st.draft?.form !== f) return;
+        st.prepay = r.prepay || null;
+        prepayBox();
+      } catch { /* без подсказки: сервер всё равно проверит */ }
+    }
+    /** Перед «Подтвердить»: предоплата меньше правил — нужна причина (и своя причина для «Другое») */
+    function prepayMissing(f) {
+      if (!ppCheck(f).below) return null;
+      if (!PP_REASONS.includes(f.prepayReason)) return 'prepay_reason_required';
+      if (f.prepayReason === 'other' && !String(f.prepayComment || '').trim()) return 'prepay_comment_required';
+      return null;
     }
 
     /** Что ещё к брони: шлемы (байк) или детское кресло (машина) */
@@ -851,8 +921,10 @@
       }
       if (!f || f.kind !== 'booking' || !f.vehicleId || !/^\d{4}-\d{2}-\d{2}$/.test(f.bookFrom || '') || !/^\d{4}-\d{2}-\d{2}$/.test(f.bookTo || '') || f.bookTo < f.bookFrom) return;
       try {
-        const r = await api(`/op/quote?vehicleId=${f.vehicleId}&from=${f.bookFrom}&to=${f.bookTo}`);
+        const r = await api(quoteUrl(f));
+        if (st.draft?.form !== f) return;
         st.bookQuote = r.quote;
+        st.prepay = r.prepay || null;
         st.bookFree = r.free;
         st.agentInfo = r.agent || null;
         if (r.delivery) st.dlvPrices = r.delivery;
@@ -868,10 +940,14 @@
         if (r.quote?.total) bookSet(f, 'total', r.quote.total);
         if (r.quote?.perDay) bookSet(f, 'perDay', r.quote.perDay);
         if (r.quote?.deposit && (f.depositCur || 'THB') === 'THB') bookSet(f, 'deposit', r.quote.deposit);
+        // Сумма могла подставиться из «Прайса» — предоплата посчитана от неё же (сервер берёт прайс, если суммы нет)
+        if (!amount(f.total) || amount(f.total) === r.quote?.total) st.ppKey = ppKeyOf(f);
+        else { clearTimeout(ppTimer); ppTimer = setTimeout(loadPrepay, 0); }
         st.dirty = true;
         scheduleSave();
         bookInfo();
         agentDisc();
+        prepayBox();
       } catch { /* сумму впишут вручную */ }
     }
     // Клиента выбрали из базы — он в шаге «С кем»; для возврата, продления и т. п. — сразу и его техника
@@ -1305,7 +1381,26 @@
         return;
       }
       const openDoc = el.closest('[data-op-opendoc]');
-      if (openDoc) { dlg.close(); ctx.openContract(Number(openDoc.dataset.opOpendoc)); }
+      if (openDoc) { dlg.close(); ctx.openContract(Number(openDoc.dataset.opOpendoc)); return; }
+      // Предоплата брони: ступень ①②③ — подставить сумму; причина, если меньше правил
+      const ppStep = el.closest('[data-op-pp]');
+      if (ppStep && st.draft?.form) {
+        const f = st.draft.form;
+        f.paid = ppStep.dataset.opPp || '0';
+        const input = dlg.querySelector('[data-op-f="paid"]');
+        if (input) input.value = f.paid;
+        st.dirty = true; scheduleSave(); bookInfo(); prepayBox();
+        return;
+      }
+      const ppReason = el.closest('[data-op-ppr]');
+      if (ppReason && st.draft?.form) {
+        st.draft.form.prepayReason = ppReason.dataset.opPpr;
+        st.dirty = true; scheduleSave(); prepayBox();
+        if (ppReason.dataset.opPpr === 'other') dlg.querySelector('[data-op-f="prepayComment"]')?.focus();
+        return;
+      }
+      // «📚 Правила» → раздел «Деньги» (черновик сохранён — вернуться можно из «＋ Операция»)
+      if (el.closest('[data-op-rules]')) { flushSave().finally(() => { dlg.close(); ctx.openRules?.('money'); }); }
     }
 
     function onInput(event) {
@@ -1339,6 +1434,9 @@
         if (el.dataset.opF === 'returnFee' && st.draft.form.kind === 'booking') { st.draft.form.returnFeeAuto = false; const h = dlg.querySelector('[data-op-rethint]'); if (h) h.textContent = retHint(st.draft.form); }
         if (el.dataset.opF === 'returnTime' && st.draft.form.kind === 'booking') { bookReturn(); bookInfo(); }
         if (['total', 'paid', 'perDay', 'deposit', 'deliveryFee', 'returnFee'].includes(el.dataset.opF)) bookInfo();
+        // Предоплата: другая сумма или телефон клиента — пересчитать по правилам; другая предоплата — причина
+        if (['total', 'perDay', 'clientPhone'].includes(el.dataset.opF) && st.draft.form.kind === 'booking') { clearTimeout(ppTimer); ppTimer = setTimeout(loadPrepay, 500); }
+        if (el.dataset.opF === 'paid' && st.draft.form.kind === 'booking') prepayBox();
         if (['bookFrom', 'bookTo'].includes(el.dataset.opF)) { if (st.draft.form.kind === 'booking') { bookPerDay(); bookInfo(); } clearTimeout(quoteTimer); quoteTimer = setTimeout(bookingQuote, 400); }
         // Агент выбирает даты до техники — список свободной на эти даты
         if (['bookFrom', 'bookTo'].includes(el.dataset.opF) && external() && st.draft.form.kind === 'booking' && !st.draft.form.vehicleId) { clearTimeout(freeTimer); freeTimer = setTimeout(loadAgentFree, 350); }
@@ -1449,6 +1547,15 @@
           dlg.querySelector(`[data-op-f="${miss}"]`)?.focus();
           return;
         }
+        const pp = prepayMissing(st.draft.form);
+        if (pp) {
+          st.bookTried = true;
+          st.msg = { kind: 'error', text: t(`op.err.${pp}`) };
+          render();
+          if (pp === 'prepay_comment_required') dlg.querySelector('[data-op-f="prepayComment"]')?.focus();
+          else dlg.querySelector('[data-op-prepay]')?.scrollIntoView?.({ block: 'center' });
+          return;
+        }
       }
       // Ремонт без стоимости — расхода нет, способ оплаты не нужен
       const hasCost = Number(String(st.draft.form?.expense?.amount || '').replace(/[\s,]/g, '')) > 0;
@@ -1508,7 +1615,7 @@
       st.open = true;
       st.msg = null;
       st.done = null;
-      st.bookQuote = null; st.bookFree = null; st.agFree = null;
+      st.bookQuote = null; st.bookFree = null; st.agFree = null; st.prepay = null; st.ppKey = null;
       st.bookTried = false;
       if (!dlg.open) dlg.showModal();
       st.view = 'draft';

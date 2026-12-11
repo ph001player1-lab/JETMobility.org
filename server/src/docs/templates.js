@@ -57,6 +57,8 @@ const L = {
   deposit: { en: 'Deposit (refundable)', ru: 'Залог (возвращается)', th: 'เงินมัดจำ (คืนได้)' },
   paid: { en: 'Paid', ru: 'Оплачено', th: 'ชำระแล้ว' },
   prepaid: { en: 'Prepaid at booking', ru: 'Предоплата при брони', th: 'มัดจำตอนจอง' },
+  // Правила компании («📚 Правила» → «Деньги»): предоплата брони не возвращается
+  prepaidNote: { en: 'Deducted from the rental; non-refundable on cancellation or date change', ru: 'Вычитается из аренды; при отмене или переносе дат не возвращается', th: 'หักจากค่าเช่า ไม่คืนเมื่อยกเลิกหรือเลื่อนวัน' },
   balance: { en: 'Balance due', ru: 'Осталось оплатить', th: 'คงเหลือที่ต้องชำระ' },
   rules: { en: 'Terms', ru: 'Условия', th: 'เงื่อนไข' },
   readAgree: { en: 'I have read and agree to the terms of this agreement.', ru: 'С условиями договора ознакомлен(а) и согласен(на).', th: 'ข้าพเจ้าได้อ่านและยอมรับเงื่อนไขของสัญญานี้' },
@@ -260,7 +262,7 @@ function contract(d, lang) {
         <tr><td>${lbl('perDay', lang)}</td><td class="r">${money(m.perDay)}</td></tr>
         <tr class="em"><td>${lbl(extras.length ? 'payTotal' : 'total', lang)}</td><td class="r">${money(m.total)}</td></tr>
         <tr><td>${lbl('deposit', lang)}</td><td class="r">${depMoney(m.deposit, m.depositCur)}${depHow ? ` <small>${esc(depHow)}</small>` : ''}</td></tr>
-        ${m.prepaid ? `<tr><td>${lbl('prepaid', lang)}</td><td class="r">${money(m.prepaid)}</td></tr>` : ''}
+        ${m.prepaid ? `<tr><td>${lbl('prepaid', lang)}<div class="ppn">${esc(L.prepaidNote[lang])}</div></td><td class="r">${money(m.prepaid)}</td></tr>` : ''}
         <tr><td>${lbl('paid', lang)}</td><td class="r">${money(m.paid)}</td></tr>
         <tr class="em"><td>${lbl('balance', lang)}</td><td class="r">${money(balance)}</td></tr>
       </table></div>
@@ -483,6 +485,7 @@ h2 .lb small { display: inline; margin-left: 6px; font-size: 10.5px; }
 .cmp .fuel { width: 20mm; }
 .rules { margin: 0; padding-left: 14px; columns: 2; column-gap: 18px; font-size: 9.8px; } .rules.one { columns: 1; }
 .rules li { break-inside: avoid; margin-bottom: 2px; } .rules li small { font-size: 8.8px; }
+.ppn { font-size: 8px; color: #666; font-weight: 400; }
 .note { margin: 2px 0; padding: 5px 8px; background: #f3f0ea; border-radius: 4px; }
 .agree { margin: 4px 0 0; font-weight: 600; }
 .signs { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: auto; padding-top: 4px; break-inside: avoid; }
