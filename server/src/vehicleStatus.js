@@ -296,7 +296,7 @@ export function portalSnapshot(units, now = Date.now(), win = null) {
       segments.push(...rentSegs(end));
     }
     const bookings = h.bookings.filter((b) => dayStart(b.to) + DAY_MS > now && dayStart(b.from) < windowTo).sort((a, b) => a.from.localeCompare(b.from));
-    for (const b of bookings) segments.push({ kind: 'reserve', from: Math.max(dayStart(b.from), windowFrom), to: Math.min(dayStart(b.to) + DAY_MS, windowTo), client: b.client || b.contact || null });
+    for (const b of bookings) segments.push({ kind: 'reserve', from: Math.max(dayStart(b.from), windowFrom), to: Math.min(dayStart(b.to) + DAY_MS, windowTo), client: b.client || b.contact || null, opId: b.opId || null });
     // Ремонт из карточки — до конца дня «Ремонт до»; дата прошла, а техника ещё в ремонте — до конца сегодня
     // (сегодня не свободна, механику — «срок ремонта прошёл»); без даты — до конца окна, как раньше
     const repairUntil = u.status === 'In Repair' && isIso(u.repairUntil) ? u.repairUntil : null;
@@ -461,7 +461,7 @@ export function portalSnapshot(units, now = Date.now(), win = null) {
       pickupAt: pickupAt === null ? null : new Date(pickupAt).toISOString(),
       nextBooking: live.find((b) => dayStart(b.from) > now) || null,
       last: h.last, history: [...h.log].reverse(), deposit: null, tariffs: [], holder,
-      segments: effective.map((x) => ({ kind: x.kind, from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString(), ...(x.client ? { client: x.client } : {}), ...(x.ws ? { ws: true } : {}), ...(x.ok ? { ok: true } : {}), ...(x.late ? { late: true } : {}) })),
+      segments: effective.map((x) => ({ kind: x.kind, from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString(), ...(x.client ? { client: x.client } : {}), ...(x.ws ? { ws: true } : {}), ...(x.ok ? { ok: true } : {}), ...(x.late ? { late: true } : {}), ...(x.opId ? { opId: x.opId } : {}) })),
       ahead: ahead.map((x) => ({ from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString() })),
       plan, conflicts, bookingChecks,
       // Ремонт: до какого дня; дата прошла, а техника ещё в ремонте; в ремонте без даты (указать)
@@ -608,11 +608,13 @@ export function addCheck(car, choice, staff, note = '') {
  * Свободна ли техника на даты [from, to] (ГГГГ-ММ-ДД): не в ремонте, не «нужен ремонт»,
  * нет аренды (день возврата тоже занят — так надёжнее), брони и ремонта в эти дни.
  */
-export function freeOnDates(car, from, to) {
+export function freeOnDates(car, from, to, exceptOpId = null) {
   if (car.needsRepair) return false;
   const a = dayStart(from);
   const b = dayStart(to) + DAY_MS;
-  return isFreeBetween([...car.segments, ...(car.ahead || [])].map((s) => ({ from: Date.parse(s.from), to: Date.parse(s.to) })), a, b);
+  // exceptOpId — бронь, которую сейчас правят: её собственные дни не мешают
+  const segs = car.segments.filter((s) => !(exceptOpId && s.opId === exceptOpId));
+  return isFreeBetween([...segs, ...(car.ahead || [])].map((s) => ({ from: Date.parse(s.from), to: Date.parse(s.to) })), a, b);
 }
 
 /** Модель для сравнения с WS: буквы и цифры без пробелов, без «(1019)» в конце названия */

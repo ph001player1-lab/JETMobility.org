@@ -25,7 +25,7 @@
 import crypto from 'node:crypto';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
-import { can, roleOf } from './roles.js';
+import { can, roleOf, isExternal } from './roles.js';
 import { activeStaff, ADMIN_ROLE } from './access.js';
 import { telegramEnabled, telegramBotUsername, sendMessage, inlineKeyboard, answerCallback, tg } from './telegram/api.js';
 import { getStaffChatId } from './staff.js';
@@ -97,6 +97,8 @@ export function discountSettings() {
   return {
     approvePct: num('disc_approve_pct', 30),
     notifyPct: num('disc_notify_pct', 10),
+    // Агент вне офиса даёт сам до этого % (бронь и договор); больше — одобряет владелец или админ
+    agentPct: num('disc_agent_pct', 10),
     channels: CHANNELS.includes(db.getSetting('disc_channels')) ? db.getSetting('disc_channels') : 'tg',
     tgChat: db.getSetting('disc_tg_chat') || null,
     tgTitle: db.getSetting('disc_tg_title') || null,
@@ -113,6 +115,7 @@ export function saveDiscountSettings(body) {
   };
   if (body.approvePct !== undefined) db.setSetting('disc_approve_pct', String(pct(body.approvePct)));
   if (body.notifyPct !== undefined) db.setSetting('disc_notify_pct', String(pct(body.notifyPct)));
+  if (body.agentPct !== undefined) db.setSetting('disc_agent_pct', String(pct(body.agentPct)));
   if (body.channels !== undefined) {
     if (!CHANNELS.includes(body.channels)) throw new DiscountError('bad_channels');
     db.setSetting('disc_channels', body.channels);
@@ -220,14 +223,18 @@ export function computeDiscount(base, kind, value) {
 
 export const canApprove = (staff) => roleOf(staff) === 'owner' || can(staff, 'access.admin');
 
+// Скидка брони (без договора): doc_id = −номер операции — договоров с таким id нет
+const opOf = (r) => (r && r.doc_id < 0 ? -r.doc_id : null);
+const where = (r) => (opOf(r) ? r.number : `Договор ${r.number}`);
+
 const view = (r) => (r ? {
-  id: r.id, docId: r.doc_id, number: r.number, plate: r.plate, model: r.model, client: r.client,
+  id: r.id, docId: r.doc_id > 0 ? r.doc_id : null, opId: opOf(r), number: r.number, plate: r.plate, model: r.model, client: r.client,
   base: r.base_total, kind: r.kind, value: r.value, final: r.final_total, off: r.base_total - r.final_total, percent: r.percent,
   reason: r.reason, comment: r.comment, status: r.status, by: r.by_name || r.by_email, at: r.at,
   decidedBy: r.decided_by, decidedAt: r.decided_at, decidedVia: r.decided_via
 } : null);
 
-export const activeDiscount = (docId) => view(q.active.get(Number(docId) || 0));
+export const activeDiscount = (docId) => (Number(docId) > 0 ? view(q.active.get(Number(docId))) : null);
 
 /** Договор удалили — его скидки уходят из отчёта */
 export const dropDocDiscounts = (docId) => { q.dropDoc.run(Number(docId) || 0); };
@@ -252,7 +259,7 @@ export function syncContractDiscount(doc, contract, input, staff) {
     && current.reason === reason && (current.comment || null) === comment && current.status !== 'rejected') return view(current);
   q.deactivate.run(doc.id);
   const s = discountSettings();
-  const status = percent > s.approvePct && !canApprove(staff) ? 'pending' : 'approved';
+  const status = percent > limitOf(staff, s) && !canApprove(staff) ? 'pending' : 'approved';
   const at = new Date().toISOString();
   const id = Number(q.insert.run(doc.id, doc.number, contract.plate || '', contract.model || '', contract.renter?.name || '', Math.round(input.base), input.kind, Number(input.value),
     final, percent, reason, comment, status, staff?.email || null, staff?.name || staff?.email || null, at).lastInsertRowid);
@@ -262,6 +269,36 @@ export function syncContractDiscount(doc, contract, input, staff) {
   else if (percent > s.notifyPct) announce(row, false).catch((err) => console.error('Discount notice not sent:', err.message));
   return view(row);
 }
+
+/** Сколько % сотрудник даёт без одобрения: агент вне офиса — свой порог (не больше общего) */
+const limitOf = (staff, s = discountSettings()) => (isExternal(staff) ? Math.min(s.agentPct, s.approvePct) : s.approvePct);
+
+/**
+ * Скидка брони агента: { opId, plate, model, client, base, final, reason, comment }.
+ * Сверх порога агента — на одобрение владельцу или админу (бронь при этом уже стоит).
+ * Возвращает скидку (view) или null (цена не ниже прайса)
+ */
+export function recordBookingDiscount(input, staff) {
+  const reason = String(input.reason || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  const comment = String(input.comment || '').replace(/\s+/g, ' ').trim().slice(0, 200) || null;
+  if (!(Number(input.base) > 0) || !(Number(input.final) < Number(input.base))) return null;
+  if (!reason) throw new DiscountError('reason_required');
+  if (reason === OTHER && !comment) throw new DiscountError('comment_required');
+  const { final, percent } = computeDiscount(input.base, 'price', input.final);
+  const s = discountSettings();
+  const status = percent > limitOf(staff, s) && !canApprove(staff) ? 'pending' : 'approved';
+  const opId = Number(input.opId) || 0;
+  const id = Number(q.insert.run(-opId, `Бронь #${opId}`, input.plate || '', input.model || '', input.client || '', Math.round(input.base), 'price', final,
+    final, percent, reason, comment, status, staff?.email || null, staff?.name || staff?.email || null, new Date().toISOString()).lastInsertRowid);
+  const row = q.byId.get(id);
+  console.log(`Discount ${percent}% on booking #${opId} by ${staff?.email} — ${status}`);
+  if (status === 'pending') announce(row, true).catch((err) => console.error('Discount request not sent:', err.message));
+  else if (percent > s.notifyPct) announce(row, false).catch((err) => console.error('Discount notice not sent:', err.message));
+  return view(row);
+}
+
+/** Бронь отменили — её скидка уходит из отчёта */
+export const dropBookingDiscount = (opId) => { if (Number(opId) > 0) q.dropDoc.run(-Number(opId)); };
 
 /* ------------------------------------------------------- Сообщения в группы */
 
@@ -274,14 +311,14 @@ function messageText(r, request, html) {
   const head = request ? `💸 ${b(`Запрос скидки ${r.percent}%`)} — нужно одобрение` : `💸 ${b(`Скидка ${r.percent}%`)}`;
   const lines = [
     head,
-    `Договор ${e(r.number)} · ${e(r.client || '—')}`,
+    `${e(where(r))} · ${e(r.client || '—')}`,
     `${e(r.model || '')}${r.plate ? ` #${e(r.plate)}` : ''}`,
     `По прайсу ${money(r.base_total)} → ${b(money(r.final_total))} (${e(KIND_TEXT(r))}, −${money(r.base_total - r.final_total)})`,
     `Причина: ${e(r.reason)}${r.comment ? ` — «${e(r.comment)}»` : ''}`,
     `Дал(а): ${e(r.by_name || r.by_email || '—')}`
   ];
   if (r.status === 'approved' && r.decided_by) lines.push(`✅ Одобрил(а): ${e(r.decided_by)}`);
-  if (r.status === 'rejected') lines.push(`❌ Отклонил(а): ${e(r.decided_by)} — в договоре цена по прайсу`);
+  if (r.status === 'rejected') lines.push(`❌ Отклонил(а): ${e(r.decided_by)} — ${opOf(r) ? 'в брони' : 'в договоре'} цена по прайсу`);
   return lines.join('\n');
 }
 
@@ -305,16 +342,16 @@ async function announceDecision(r) {
     await tg('editMessageText', { chat_id: r.tg_chat, message_id: r.tg_msg, text: messageText(r, true, true), parse_mode: 'HTML' }).catch(() => null);
   }
   if (r.wa_group && r.wa_msg) {
-    await wabotSend(r.wa_group, r.status === 'approved' ? `✅ Скидку по ${r.number} одобрил(а) ${r.decided_by}` : `❌ Скидку по ${r.number} отклонил(а) ${r.decided_by} — в договоре цена по прайсу`,
+    await wabotSend(r.wa_group, r.status === 'approved' ? `✅ Скидку по ${r.number} одобрил(а) ${r.decided_by}` : `❌ Скидку по ${r.number} отклонил(а) ${r.decided_by} — ${opOf(r) ? 'в брони' : 'в договоре'} цена по прайсу`,
       { id: r.wa_msg, fromMe: true, text: `Запрос скидки ${r.percent}%` }).catch(() => null);
   }
 }
 
 /* ------------------------------------------------------------- Решение */
 
-let onDecided = null;
-/** Что сделать с договором после решения (documents.js: отклонили — цена по прайсу) */
-export const setDecisionHandler = (fn) => { onDecided = fn; };
+const onDecided = [];
+/** Что сделать после решения: договор (documents.js) и бронь (operations.js) — отклонили, цена по прайсу */
+export const setDecisionHandler = (fn) => { onDecided.push(fn); };
 
 export async function decideDiscount(id, approve, who, via) {
   const r = q.byId.get(Number(id) || 0);
@@ -324,7 +361,7 @@ export async function decideDiscount(id, approve, who, via) {
   if (!q.decide.run(status, who, new Date().toISOString(), via, r.id, 'pending').changes) throw new DiscountError('already_decided');
   const fresh = q.byId.get(r.id);
   console.log(`Discount #${r.id} (${r.number}) ${status} by ${who} via ${via}`);
-  if (onDecided) await Promise.resolve(onDecided(view(fresh))).catch((err) => console.error('Discount decision handler failed:', err.message));
+  for (const fn of onDecided) await Promise.resolve().then(() => fn(view(fresh))).catch((err) => console.error('Discount decision handler failed:', err.message));
   await announceDecision(fresh);
   return view(fresh);
 }

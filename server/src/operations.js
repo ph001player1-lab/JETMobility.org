@@ -38,7 +38,7 @@ import crypto from 'node:crypto';
 import { config } from './config.js';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson, readBody } from './http.js';
-import { can } from './roles.js';
+import { can, isExternal } from './roles.js';
 import { isOwnerOrAdmin, mayKind, anyKind, allowedOps } from './opPerms.js';
 import { todayIso } from './dates.js';
 import { getVehicle, vehicleByPlate, updateVehicleStats, setRepair } from './fleetStore.js';
@@ -46,7 +46,7 @@ import { isSold } from './sold.js';
 import { invalidateFleet, getPortalSnapshot, getFleet, plateKey } from './fleet.js';
 import { quotePlate } from './pricing.js';
 import { rentalDays } from './format.js';
-import { addStatusEvent, eventReport, handoverLine, setEventWa, invalidateStatuses, addCheck, StatusError, eventsOfOp, undoEvent } from './vehicleStatus.js';
+import { addStatusEvent, eventReport, handoverLine, setEventWa, invalidateStatuses, addCheck, StatusError, eventsOfOp, undoEvent, freeOnDates } from './vehicleStatus.js';
 import { bookingExtras, bookingReport, CLIENT_PAY, HANDOVER, isThbDeposit } from './bookingExtras.js';
 import { deliveryPrices, DELIVERY_HOURS } from './kb.js';
 import { postFleetEvent, postMoneyEvent, postMoneyCopy } from './wabot.js';
@@ -63,6 +63,8 @@ import { AiError } from './ai/claude.js';
 import { vehicleByPhoto, carNow, contractProposal, photoList, vehicleName, dayPart, sameName, VEHICLE_CAPTION } from './ai/proposal.js';
 import { aiLang, warnText } from './ai/aiLang.js';
 import { saveClient, clientByContact } from './crm.js';
+import { discountSettings, recordBookingDiscount, setDecisionHandler, OTHER as OTHER_REASON } from './discounts.js';
+import { agentBookingRequest } from './agent.js';
 import { addServiceRecord, dropServiceOfOp, CareError } from './vehicleCare.js';
 
 const EXPENSES_DIR = path.join(config.dataDir, 'expenses');
@@ -187,6 +189,8 @@ export async function opVehicle(staff, req, res, url) {
   const id = Number(url.searchParams.get('id')) || (cid ? Number(contractById(cid)?.data.vehicleId) || 0 : 0);
   const state = await stateById(id, cid, lang);
   if (!state) throw new HttpError(404, 'not_found');
+  // Агент вне офиса не видит, у кого техника сейчас и по какому договору
+  if (isExternal(staff)) Object.assign(state, { renter: null, contract: null, candidates: [] });
   sendJson(res, 200, state);
 }
 
@@ -201,10 +205,62 @@ export async function opQuote(staff, req, res, url) {
   const from = String(url.searchParams.get('from') || '').slice(0, 10);
   const to = String(url.searchParams.get('to') || '').slice(0, 10);
   const iso = /^\d{4}-\d{2}-\d{2}$/;
-  if (!v || !iso.test(from) || !iso.test(to) || to < from) return sendJson(res, 200, { quote: null, delivery });
+  // Агенту вне офиса — его порог скидки и причины (своя цена ниже прайса — с причиной)
+  const agent = isExternal(staff) ? (({ agentPct, approvePct, reasons }) => ({ limit: Math.min(agentPct, approvePct), reasons, other: OTHER_REASON }))(discountSettings()) : null;
+  if (!v || !iso.test(from) || !iso.test(to) || to < from) return sendJson(res, 200, { quote: null, delivery, agent });
   const { pricing } = await getFleet();
   const quote = quotePlate(pricing, plateKey(v.plate), from, to);
-  sendJson(res, 200, { quote: { days: rentalDays(from, to), ...(quote || {}) }, delivery });
+  // Свободна ли техника на эти даты (правка брони — без её собственных дней)
+  const free = await vehicleFree(v.id, from, to, Number(url.searchParams.get('opId')) || null);
+  sendJson(res, 200, { quote: { days: rentalDays(from, to), ...(quote || {}) }, delivery, free, agent });
+}
+
+/** Свободна ли техника на даты (true/false); null — статусы сейчас не посчитать */
+export async function vehicleFree(vehicleId, from, to, exceptOpId = null) {
+  const snap = await getPortalSnapshot().catch(() => null);
+  const car = snap?.cars.find((c) => c.vehicleId === Number(vehicleId));
+  return car ? freeOnDates(car, from, to, exceptOpId) : null;
+}
+
+/**
+ * GET /api/staff/op/free?from=&to= — что свободно на даты: техника и цена за период.
+ * Агенту вне офиса бронь — только из этого списка (занятые дни клиентов он не видит)
+ */
+export async function opFree(staff, req, res, url) {
+  if (!mayKind(staff, 'booking')) throw new HttpError(403, 'no_section_access');
+  const from = String(url.searchParams.get('from') || '').slice(0, 10);
+  const to = String(url.searchParams.get('to') || '').slice(0, 10);
+  const iso = /^\d{4}-\d{2}-\d{2}$/;
+  if (!iso.test(from) || !iso.test(to) || to < from) throw new HttpError(400, 'booking_dates');
+  const [snap, { pricing }] = await Promise.all([getPortalSnapshot(), getFleet()]);
+  const items = [];
+  for (const car of snap.cars) {
+    const v = car.vehicleId ? getVehicle(car.vehicleId) : null;
+    if (!v || isSold(v) || !freeOnDates(car, from, to)) continue;
+    const quote = quotePlate(pricing, plateKey(v.plate), from, to);
+    items.push({ vehicleId: v.id, plate: v.plate, model: v.clientModel || vehicleName(v), type: v.type, total: quote?.total ?? null, perDay: quote?.perDay ?? null, deposit: quote?.deposit ?? null });
+  }
+  items.sort((a, b) => String(a.type).localeCompare(String(b.type)) || String(a.model).localeCompare(String(b.model)));
+  sendJson(res, 200, { from, to, days: rentalDays(from, to), items });
+}
+
+/**
+ * Бронь агента вне офиса: техника должна быть свободна; своя цена ниже прайса — с причиной.
+ * Возвращает { base } — цену по прайсу (для записи скидки) или null
+ */
+export async function agentBookingCheck(staff, vehicle, from, to, f, exceptOpId = null) {
+  if (!isExternal(staff)) return null;
+  const free = await vehicleFree(vehicle.id, from, to, exceptOpId);
+  if (free !== true) throw new HttpError(409, free === false ? 'busy_dates' : 'status_unknown');
+  const { pricing } = await getFleet();
+  const base = quotePlate(pricing, plateKey(vehicle.plate), from, to)?.total || null;
+  const total = int(f.total) || 0;
+  if (base && total < base) {
+    const reason = text(f.discountReason, 60);
+    if (!reason) throw new HttpError(400, 'discount_reason_required');
+    if (reason === OTHER_REASON && !text(f.discountComment, 200)) throw new HttpError(400, 'comment_required');
+  }
+  return { base };
 }
 
 /**
@@ -991,6 +1047,9 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     if (phone.replace(/\D/g, '').length < 6) throw new HttpError(400, 'phone_required');
     const missing = bookingMissing(f);
     if (missing) throw new HttpError(400, missing);
+    // Агент вне офиса: только свободная техника; своя цена ниже прайса — с причиной (скидку запишем после брони)
+    const agentCheck = await agentBookingCheck(staff, vehicle, from, to, f);
+    if (agentCheck) f.priceBase = agentCheck.base || '';
     const paid = num(f.paid) || 0;
     const total = int(f.total) || 0;
     // Предоплата может покрыть и доставку, и залог в батах — не больше всей суммы брони
@@ -1008,7 +1067,7 @@ async function applyOp(kind, f, buffers, kinds, staff) {
       total ? `Left: ${moneyText(Math.max(0, total - paid), 'THB')}` : ''].filter(Boolean).join(' · ');
     // Отчёт в группу в формате компании: сутки, аренда, залог, доставка, итого, как заплатит, шлемы, контакт, менеджер
     const report = bookingReport({ vehicle: vehicle.clientModel || vehicleName(vehicle), plate: vehicle.plate, from, to, form: f, prepaid: m ? m.amount : 0, prepaidMethod: method,
-      clientName: name, clientPhone: phone, manager: staff.name || staff.email });
+      clientName: name, clientPhone: phone, manager: staff.name || staff.email, agent: isExternal(staff) });
     // Фото брони (скриншот переписки и т. п.) — только в отчёт группы, в архив техники не идут
     done.push(await setStatus(vehicle, { kind: 'reserve', from, to, clientName: name, clientPhone: phone, note: [paidLine, text(f.note, 200)].filter(Boolean).join(' · ') }, staff, all, [], report));
     if (m) {
@@ -1024,6 +1083,43 @@ async function applyOp(kind, f, buffers, kinds, staff) {
   if (!done.length) throw new HttpError(400, 'nothing_to_do');
   return done;
 }
+
+/**
+ * После брони агента вне офиса: заявка с его меткой (так считается комиссия) и скидка,
+ * если цена ниже прайса (сверх его порога — на одобрение). Бронь уже стоит — ошибки здесь её не отменяют
+ */
+function agentBookingAfter(opId, form, staff, done) {
+  try {
+    if (!form.requestId) {
+      const vehicle = getVehicle(form.vehicleId);
+      const id = agentBookingRequest(staff, { clientName: form.clientName, clientPhone: form.clientPhone, from: form.bookFrom, to: form.bookTo,
+        vehicleType: vehicle?.type, model: vehicle?.clientModel || (vehicle ? vehicleName(vehicle) : ''), handover: form.handover === 'delivery' ? 'delivery' : 'pickup' });
+      if (id) { form.requestId = id; done.push({ type: 'request', id }); }
+    }
+  } catch (err) { console.error(`Booking #${opId}: agent request not created:`, err.message); }
+  try {
+    const base = int(form.priceBase) || 0;
+    const total = int(form.total) || 0;
+    if (base && total < base) {
+      const vehicle = getVehicle(form.vehicleId);
+      const d = recordBookingDiscount({ opId, plate: vehicle?.plate, model: vehicle ? vehicle.clientModel || vehicleName(vehicle) : '', client: text(form.clientName, 100),
+        base, final: total, reason: form.discountReason, comment: form.discountComment }, staff);
+      if (d) done.push({ type: 'discount', id: d.id, percent: d.percent, status: d.status });
+    }
+  } catch (err) { console.error(`Booking #${opId}: discount not recorded:`, err.code || err.message); }
+}
+
+/** Отклонили скидку брони агента — в брони цена по прайсу (как у договора) */
+setDecisionHandler((d) => {
+  if (d.status !== 'rejected' || !d.opId) return;
+  const r = q.draft.get(d.opId);
+  if (!r) return;
+  const form = parse(r.form, {}) || {};
+  form.total = String(d.base);
+  form.discountRejected = true;
+  db.raw.prepare('UPDATE op_drafts SET form = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(form), new Date().toISOString(), r.id);
+  console.log(`Booking #${r.id}: discount rejected — total back to ${d.base}`);
+});
 
 /** Новый клиент из операции — в базу клиентов (CRM), если его телефона там ещё нет */
 async function newClient(form, staff) {
@@ -1178,6 +1274,7 @@ export async function opDraftApply(staff, req, res) {
     const added = await newClient(form, staff);
     if (added) done.push(added);
   }
+  if (kind === 'booking' && isExternal(staff)) agentBookingAfter(row.id, form, staff, done);
   q.markDone.run(new Date().toISOString(), staff.name || staff.email, row.id);
   removeDraftFiles(row.id);
   const saved = saveDraft(row, { status: 'done', form: JSON.stringify(form), result: JSON.stringify(done), photos: '[]' });

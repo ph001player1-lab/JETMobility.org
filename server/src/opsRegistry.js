@@ -24,7 +24,7 @@
 
 import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
-import { can } from './roles.js';
+import { can, isExternal } from './roles.js';
 import { getVehicle, vehicleByPlate, setRepair, keyOf } from './fleetStore.js';
 import { invalidateFleet } from './fleet.js';
 import { eventsOfOp, eventsBetween, getEvent, undoEvent, redoEvent, editEvent, StatusError } from './vehicleStatus.js';
@@ -37,6 +37,8 @@ import { PAY_METHODS, EXPENSE_CATEGORIES } from './ai/operation.js';
 import { todayIso } from './dates.js';
 import { payCategoryName, CAT_LANGS } from './payCategories.js';
 import { bookingExtras, bookingReport, extrasDiff, isDelivery, isThbDeposit } from './bookingExtras.js';
+import { agentBookingCheck } from './operations.js';
+import { dropBookingDiscount } from './discounts.js';
 
 // Поля брони «что ещё нужно» (в форме операции и в правке из «Операций»)
 const EXTRA_FIELDS = ['handover', 'perDay', 'deposit', 'depositCur', 'deliveryFee', 'clientPay', 'helmets', 'childSeat', 'deliveryAddress', 'deliveryTime', 'returnPickup', 'returnFee', 'returnTime'];
@@ -165,6 +167,8 @@ function eventItem(e, staff, full = false) {
 /** Что сотруднику видно: владельцу и админу — всё; остальным — свои, операции своих видов, статусы — при доступе к «Парку» */
 function visible(item, staff, kinds) {
   if (isOwnerOrAdmin(staff) || item.own) return true;
+  // Агент вне офиса — только свои операции
+  if (isExternal(staff)) return false;
   if (item.src === 'op') return kinds.has(item.kind);
   return can(staff, 'fleet.view');
 }
@@ -300,6 +304,7 @@ export async function opsCancel(staff, req, res) {
         : back ? `Prepaid returned: ${money(back)}${method ? ` (${method})` : ''}${left - back > 0 ? ` · kept: ${money(left - back)}` : ''}`
           : `Prepaid kept by the company: ${money(left)}`);
     }
+    dropBookingDiscount(r.id); // скидка отменённой брони больше не действует и не ждёт решения
   } else {
     for (const m of moves) if (live(m)) cancelMove(m.id, staff, reason);
   }
@@ -381,6 +386,11 @@ export async function opsEdit(staff, req, res) {
     const from = ch.from ?? ev.date_from;
     const to = ch.to ?? ev.date_to;
     const total = ch.total === undefined ? int(form.total) : int(ch.total);
+    // Агент вне офиса: другая техника или даты — только если свободны (дни этой же брони не мешают);
+    // цена ниже прайса — с причиной, как в новой брони
+    if (isExternal(staff) && (keyOf(vehicle.plate) !== keyOf(ev.plate) || from !== ev.date_from || to !== ev.date_to || total !== int(form.total))) {
+      await agentBookingCheck(staff, vehicle, from, to, { total, discountReason: ch.discountReason ?? form.discountReason, discountComment: ch.discountComment ?? form.discountComment }, r.id);
+    }
     const paid = ch.paid === undefined ? null : (num(ch.paid) || 0);
     const method = ch.payMethod === undefined ? undefined : (PAY_METHODS.includes(ch.payMethod) ? ch.payMethod : null);
     const b = bookingMoney(moves);
@@ -430,7 +440,7 @@ export async function opsEdit(staff, req, res) {
     invalidateFleet();
     report = bookingReport({ head: isDelivery(extras) ? 'Booking & delivery changed' : 'Booking changed', vehicle: nameOf(vehicle), plate: e2.plate,
       from: e2.date_from, to: e2.date_to, form, prepaid, prepaidMethod: method === undefined ? b.ins[0]?.method : method,
-      clientName: e2.client_name, clientPhone: e2.client_phone, manager: who(staff) });
+      clientName: e2.client_name, clientPhone: e2.client_phone, manager: who(staff), agent: isExternal(staff) });
   } else if (['income', 'deposit_refund', 'extend'].includes(kind)) {
     const m = moves.find((x) => live(x) && (kind !== 'extend' || x.kind === 'extension'));
     if (!m) throw new HttpError(409, 'not_active');
@@ -488,7 +498,7 @@ export function activeBookings(vehicleId = null) {
       clientPassport: form.clientPassport || '', clientNationality: form.clientNationality || '', clientLicense: form.clientLicense || '', clientAddress: form.clientAddress || '',
       // Шлемы, детское кресло, куда и к какому времени доставить — в договор при выдаче
       extras: bookingExtras(form),
-      by: r.staff_name || r.staff_email, at: r.done_at || r.updated_at
+      by: r.staff_name || r.staff_email, byEmail: r.staff_email, at: r.done_at || r.updated_at
     });
   }
   return out.sort((a, b) => String(a.from).localeCompare(String(b.from)));
@@ -546,7 +556,9 @@ export function unmarkBookingIssued(opId) {
 /** GET /api/staff/ops/bookings?vehicleId= — брони техники (для договора: учесть предоплату) */
 export async function opsBookings(staff, req, res, url) {
   if (!anyKind(staff) && !can(staff, 'docs.edit')) throw new HttpError(403, 'no_section_access');
-  sendJson(res, 200, { items: activeBookings(url.searchParams.get('vehicleId') || null) });
+  // Агент вне офиса — только свои брони (чужих клиентов не видит)
+  const items = activeBookings(url.searchParams.get('vehicleId') || null).filter((b) => !isExternal(staff) || b.byEmail === staff.email);
+  sendJson(res, 200, { items: items.map(({ byEmail, ...b }) => b) });
 }
 
 /** Брони портала на прогноз «Финансов»: { from, total, prepaid } */

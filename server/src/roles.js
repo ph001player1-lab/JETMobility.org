@@ -53,11 +53,21 @@ export const canAny = (staff, perms) => {
   return perms.some((p) => list.includes(p));
 };
 
+/** Операции аренды по отдельности (вкладка «Доступы»): бронь, выдача, возврат, продление и замена */
+export const RENT_RIGHTS = ['op_booking.edit', 'op_issue.edit', 'op_return.edit', 'op_extend.edit'];
+
+/**
+ * Агент вне офиса («Доступы» → «🤝 Агент»): только свои клиенты и свои операции, бронь — только
+ * свободной техники, календарь — без имён клиентов, скидка без одобрения — до порога агентов.
+ * Админ агентом не бывает
+ */
+export const isExternal = (staff) => roleOf(staff) !== ADMIN_ROLE && can(staff, 'agent_mode.on');
+
 /**
  * Проверка статуса (что верно — портал или WS) и правка дат и клиента сделки: владелец и админ
- * («Парк: меняет») и менеджеры («＋ Операция: аренда» — кто оформляет брони и выдачи)
+ * («Парк: меняет») и менеджеры (операции аренды — кто оформляет брони и выдачи); агентам — нет
  */
-export const canFixDeals = (staff) => canAny(staff, ['fleet.edit', 'op_rent.edit']);
+export const canFixDeals = (staff) => can(staff, 'fleet.edit') || (!isExternal(staff) && canAny(staff, RENT_RIGHTS));
 /** Удалить статус (аренда, бронь, ремонт — поставили по ошибке): только админ, не ИИ от его имени */
 export const canDeleteDeals = (staff) => roleOf(staff) === ADMIN_ROLE && !staff?.aiCeiling;
 

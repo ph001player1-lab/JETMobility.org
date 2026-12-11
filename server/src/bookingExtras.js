@@ -94,7 +94,7 @@ const ddmmyy = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.sli
 
 /**
  * Отчёт о брони в группу (без метки портала — её добавит отправка).
- * b: { head?, vehicle, plate, from, to, form, prepaid, prepaidMethod, clientName, clientPhone, manager }
+ * b: { head?, vehicle, plate, from, to, form, prepaid, prepaidMethod, clientName, clientPhone, manager, agent? }
  */
 export function bookingReport(b) {
   const x = bookingExtras(b.form) || {};
@@ -135,7 +135,8 @@ export function bookingReport(b) {
   const note = clean(b.form?.note, 200);
   if (note) blocks.push([note]);
   blocks.push(['Contact', clean(b.clientPhone, 40) || null, clean(b.clientName, 100) || null]);
-  blocks.push([`Manager: ${b.manager || '—'} (portal)`]);
+  // Бронь агента вне офиса — так и пишем, как агенты подписываются в группе
+  blocks.push([`${b.agent ? 'Agent' : 'Manager'}: ${b.manager || '—'} (portal)`]);
   return blocks.map((lines) => lines.filter(Boolean).join('\n')).filter(Boolean).join('\n\n');
 }
 

@@ -958,6 +958,8 @@ window.STAFF_TR.en = {
   "Подключить группу": "Connect the group",
   "Нужно одобрение, если скидка больше,": "Approval needed if the discount is more than",
   "Больше этого — запрос владельцу и админам, пока не одобрят, договор не подписать и технику не выдать. Владелец и админ дают любую скидку сразу.": "Above this — a request to the owner and admins; until approved, the contract cannot be signed and the vehicle cannot be handed over. The owner and admin give any discount at once.",
+  "Агент вне офиса даёт сам скидку до,": "An outside agent gives a discount on their own up to",
+  "Больше — бронь встаёт, а скидку одобряет владелец или админ. Отклонят — в брони цена по прайсу.": "Above that the booking is still made, and the owner or admin approves the discount. If rejected, the booking goes back to the list price.",
   "Сообщать в группу о скидках больше,": "Tell the group about discounts above",
   "Куда писать о скидках": "Where to write about discounts",
   "Telegram и WhatsApp": "Telegram and WhatsApp",

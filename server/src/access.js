@@ -22,6 +22,10 @@ const hasMainAdmins = () => config.staff.extraEmails.length > 0;
 /** Разделы и какие уровни у них бывают (edit — только там, где есть что менять) */
 export const SECTIONS = [
   { id: 'overview', levels: ['view', 'none'] },
+  // «🤝 Агент (вне офиса)»: видит только своих клиентов и свои операции, бронирует только свободную
+  // технику, календарь — без имён клиентов, скидка без одобрения — до порога агентов («Скидки»).
+  // Уровень «on» — не «смотрит/меняет»: админу (первый уровень) этот режим не ставится
+  { id: 'agent_mode', levels: ['none', 'on'] },
   // «Парк: меняет» — правка карточек техники, архив, удаление (владелец и админ)
   { id: 'fleet', levels: ['edit', 'view', 'none'] },
   { id: 'calendar', levels: ['view', 'none'] },
@@ -41,10 +45,13 @@ export const SECTIONS = [
   { id: 'server', levels: ['view', 'none'] },
   // «Документы»: договоры, акты, квитанции (смотрит — открыть и распечатать; меняет — составлять, подписывать, отправлять)
   { id: 'docs', levels: ['edit', 'view', 'none'] },
-  // «＋ Операция»: кто какие операции проводит. Аренда — бронь, выдача, возврат, замена, продление
-  // (выдача — ещё и «Документы: меняет»); сервис — ремонт, ТО, пробег; деньги — приход, возврат залога,
-  // выплата; расход — у сервиса и у денег
-  { id: 'op_rent', levels: ['edit', 'none'] },
+  // «＋ Операция»: кто какие операции проводит. Аренда — по отдельности: бронь, выдача (ещё и
+  // «Документы: меняет»), возврат, продление и замена; сервис — ремонт, ТО, пробег; деньги — приход,
+  // возврат залога, выплата; расход — у сервиса и у денег
+  { id: 'op_booking', levels: ['edit', 'none'] },
+  { id: 'op_issue', levels: ['edit', 'none'] },
+  { id: 'op_return', levels: ['edit', 'none'] },
+  { id: 'op_extend', levels: ['edit', 'none'] },
   { id: 'op_service', levels: ['edit', 'none'] },
   { id: 'op_money', levels: ['edit', 'none'] },
   // «💬 Диалоги»: разговоры клиентов с ботами без заявки — воронка, причины ухода, разбор ИИ
@@ -66,7 +73,8 @@ const preset = (overview, fleet, calendar, requests, journal, clients, timesheet
 // «Кабинет» даёт не роль, а привязка к источнику (агент или партнёр) — так менеджер может быть
 // и агентом: у него свои вкладки и ещё кабинет. Роль «Агент» — для тех, кто только агент:
 // ни парка, ни чужих заявок, только кабинет и свои тикеты
-const AGENT_ROLE = ['agent', 'Агент', preset(N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, V)];
+// Агент бронирует сам (только свободную технику, только своим клиентам) и видит календарь занятости
+const AGENT_ROLE = ['agent', 'Агент', { ...preset(N, N, V, N, N, N, N, N, N, N, N, N, N, N, N, V), op_booking: E, agent_mode: 'on' }];
 // Инвестор: только свой кабинет (машины, загрузка, доход, доля) и свои тикеты
 const INVESTOR_ROLE = ['investor', 'Инвестор', preset(N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, V)];
 const DEFAULT_ROLES = [
@@ -222,6 +230,22 @@ if (db.getSetting('access_op_sections') !== '1') {
     q.updateRole.run(role.name, JSON.stringify(next), now(), role.id);
   }
   db.setSetting('access_op_sections', '1');
+}
+
+// «＋ Операция: аренда» разделена на четыре галочки (бронь, выдача, возврат, продление и замена):
+// один раз — у кого была аренда, у того все четыре. Роль «Агент» — бронирует сама (только свободное,
+// только своим клиентам) и видит календарь занятости без имён (решение владельца)
+if (db.getSetting('access_rent_split') !== '1') {
+  for (const role of q.roles.all()) {
+    const perms = JSON.parse(role.perms || '{}');
+    const next = { ...perms };
+    const rent = perms.op_rent === 'edit';
+    delete next.op_rent;
+    for (const id of ['op_booking', 'op_issue', 'op_return', 'op_extend']) if (!next[id]) next[id] = rent ? 'edit' : 'none';
+    if (role.id === AGENT_ROLE[0]) Object.assign(next, { op_booking: 'edit', agent_mode: 'on', calendar: 'view' });
+    q.updateRole.run(role.name, JSON.stringify(next), now(), role.id);
+  }
+  db.setSetting('access_rent_split', '1');
 }
 
 // Раздел «🔧 Сервис» появился позже: один раз — владельцу и работнику сервиса «меняет» (и ролям, где
@@ -461,6 +485,7 @@ export function permissionsFromLevels(perms) {
     const level = perms[id];
     if (level === 'view' || level === 'edit') list.push(`${id}.view`);
     if (level === 'edit') list.push(`${id}.edit`);
+    if (level === 'on') list.push(`${id}.on`);
   }
   const has = (p) => list.includes(p);
   if (has('clients.view')) list.push('journal.private');

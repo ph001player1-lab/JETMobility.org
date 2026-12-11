@@ -201,7 +201,8 @@
 
     const DISC_STATUS = { pending: trRu('⏳ ждёт одобрения'), approved: trRu('дана'), rejected: trRu('отклонена') };
     const discKind = (x) => (x.kind === 'percent' ? `${x.value}%` : x.kind === 'amount' ? `−${baht(x.value)}` : `${trRu('своя цена')} ${baht(x.value)}`);
-    const contractLink = (x) => (ctx.openContract ? `<button type="button" class="link" data-fin-contract="${x.docId}">${esc(x.number || trRu('договор'))}</button>` : esc(x.number || ''));
+    // Скидка брони агента — номер операции, без ссылки на договор
+    const contractLink = (x) => (ctx.openContract && x.docId ? `<button type="button" class="link" data-fin-contract="${x.docId}">${esc(x.number || trRu('договор'))}</button>` : esc(x.number || ''));
 
     function renderDiscounts() {
       const d = st.disc;

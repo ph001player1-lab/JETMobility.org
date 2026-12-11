@@ -373,6 +373,73 @@ export async function agentRequest(staff, req, res, url) {
   sendJson(res, 200, { ok: true, id: request.id });
 }
 
+/* ------------------------------------------- Агент вне офиса: свои клиенты, бронь */
+
+// Хвост номера для сравнения: последние 9 цифр (код страны и «0» в начале не мешают)
+const tail9 = (phone) => {
+  const digits = String(phone || '').replace(/\D/g, '');
+  return digits.length >= 6 ? digits.slice(-9) : null;
+};
+
+const qa = {
+  sourceRequests: db.raw.prepare('SELECT client_phone FROM requests WHERE source_ref = ?'),
+  ownOps: db.raw.prepare("SELECT form FROM op_drafts WHERE staff_email = ? AND status = 'done'"),
+  openOfSource: db.raw.prepare(`SELECT * FROM requests WHERE source_ref = ? AND status IN ('new', 'taken') AND merged_into IS NULL
+    AND (kind IS NULL OR kind != 'question') ORDER BY id DESC LIMIT 200`)
+};
+
+/**
+ * Свои клиенты агента — хвосты их номеров: пришли по его заявкам и ссылкам (источник из «Маркетинга»)
+ * или он сам провёл по ним операцию. Чужих клиентов агент в поиске не видит
+ */
+export function ownClientTails(staff) {
+  const out = new Set();
+  const s = staff?.sourceId ? sourceById(staff.sourceId) : null;
+  if (s) for (const r of qa.sourceRequests.all(s.code)) { const t = tail9(r.client_phone); if (t) out.add(t); }
+  if (staff?.email) {
+    for (const r of qa.ownOps.all(staff.email)) {
+      let form = null;
+      try { form = JSON.parse(r.form); } catch { /* пустая форма */ }
+      const t = tail9(form?.clientPhone);
+      if (t) out.add(t);
+    }
+  }
+  return out;
+}
+
+/** Номер — клиент этого агента? */
+export const isOwnClient = (staff, phone, tails = ownClientTails(staff)) => {
+  const t = tail9(phone);
+  return Boolean(t && tails.has(t));
+};
+
+/**
+ * Бронь агента — к заявке с его меткой (так считается комиссия, как у заявок из кабинета):
+ * открытая заявка этого клиента от его источника — она; нет — новая, сразу «взята» агентом.
+ * В группы о новой заявке не пишем: туда уходит отчёт о брони. Возвращает id заявки или null
+ * (агент без источника — заявки нет, комиссии тоже)
+ */
+export function agentBookingRequest(staff, b) {
+  const s = staff?.sourceId ? sourceById(staff.sourceId) : null;
+  if (!s) return null;
+  const t = tail9(b.clientPhone);
+  const open = t ? qa.openOfSource.all(s.code).find((r) => tail9(r.client_phone) === t) : null;
+  if (open) {
+    if (open.status === 'new') db.takeRequest(open.id, `portal:${staff.email}`, staff.name || staff.email);
+    return open.id;
+  }
+  const request = db.createRequest({
+    channel: 'agent', clientName: clean(b.clientName, 80), clientPhone: clean(b.clientPhone, 30),
+    vehicleType: VEHICLE_TYPES[b.vehicleType] ? b.vehicleType : null, model: clean(b.model, 80) || null,
+    dateFrom: isIsoDate(b.from) ? b.from : null, dateTo: isIsoDate(b.to) ? b.to : null,
+    comment: `🤝 ${staff.name || staff.email} (${s.name}) — бронь из портала`, sourceRef: s.code,
+    handover: b.handover || null
+  });
+  db.takeRequest(request.id, `portal:${staff.email}`, staff.name || staff.email);
+  console.log(`Request #${request.id} for booking by agent ${staff.email} (source ${s.code})`);
+  return request.id;
+}
+
 /** POST …/agent/payout { sourceId, amount, date, method, note } — только «Маркетинг: меняет» */
 export async function agentPayout(staff, req, res) {
   if (!can(staff, 'marketing.edit')) throw new HttpError(403, 'read_only');

@@ -49,6 +49,7 @@
       vq: '', vstate: null, vKey: null, clientEdit: false };
     let dlg = null;
     let quoteTimer = null;
+    let freeTimer = null;
     let saveTimer = null;
     let pollTimer = null;
     let noteTimer = null;
@@ -57,6 +58,8 @@
     const lang = () => (['en', 'ru', 'th'].includes(ctx.lang()) ? ctx.lang() : 'en');
     const dm = (iso) => (iso ? `${String(iso).slice(8, 10)}.${String(iso).slice(5, 7)}` : '');
     const vehicles = () => (ctx.vehicles() || []).filter((v) => v.id);
+    // Агент вне офиса: бронь — только свободной техники (сначала даты, потом список), только свои клиенты
+    const external = () => Boolean(ctx.external?.());
     const vName = (v) => [v.brand, v.model].filter(Boolean).join(' ') || v.clientModel || v.plate;
     // Ошибка ИИ — ещё и его ответ (по нему видно, что не так: фото, запрос, ключ)
     const aiDetail = (err) => (String(err?.code || '').startsWith('ai_') && err?.data?.detail ? ` ${t('dc.err.ai_detail')}: «${err.data.detail}»` : '');
@@ -134,7 +137,9 @@
       const bf = st.view === 'draft' && !st.done ? st.draft?.form : null;
       if (bf?.kind === 'booking') {
         const key = `${bf.vehicleId}|${bf.bookFrom}|${bf.bookTo}`;
-        if (key !== st.bookKey) { st.bookKey = key; st.bookQuote = null; setTimeout(bookingQuote, 0); }
+        if (key !== st.bookKey) { st.bookKey = key; st.bookQuote = null; st.bookFree = null; setTimeout(bookingQuote, 0); }
+        // Агент: даты уже есть, техники нет — список свободной на эти даты (один раз на пару дат)
+        if (external() && !bf.vehicleId && datesOk(bf) && st.agFree?.key !== `${bf.bookFrom}|${bf.bookTo}`) setTimeout(loadAgentFree, 0);
       }
       // Техника выбрана, а что с ней (аренда, договор) ещё не знаем — подтянуть один раз
       const vf = st.view === 'draft' && !st.done ? st.draft?.form : null;
@@ -259,6 +264,7 @@
 
     const vIcon = (v) => (v?.type === 'car' ? '🚗' : '🛵');
     function vehicleBlock(kind, f) {
+      if (!f.vehicleId && kind === 'booking' && external()) return agentPickHtml(f);
       const v = f.vehicleId ? vehicles().find((x) => x.id === f.vehicleId) : null;
       if (f.vehicleId) {
         const vs = vstateOf(f);
@@ -272,6 +278,48 @@
             <input class="search" type="search" data-op-vq value="${esc(st.vq || '')}" placeholder="${esc(t('op.vehicleHint'))}" autocomplete="off" enterkeyhint="search"></label>
           <div class="pick-list" data-op-vlist>${vehicleItems(kind)}</div>
         </div>`;
+    }
+
+    /** Агент: даты брони → свободная на эти даты техника с ценой за период */
+    function agentPickHtml(f) {
+      const today = bkkToday();
+      return `<div class="op-vpick op-agpick">
+          <p class="muted jr-small">🤝 ${esc(t('op.ag.pickHint'))}</p>
+          <div class="dc-grid">
+            ${fld(`${t('op.bookFrom')} *`, inp('bookFrom', f.bookFrom, `type="date" min="${today}"`))}
+            ${fld(`${t('op.bookTo')} *`, inp('bookTo', f.bookTo, `type="date" min="${today}"`))}
+          </div>
+          <div class="pick-list" data-op-aglist>${agentFreeItems(f)}</div>
+        </div>`;
+    }
+    const datesOk = (f) => /^\d{4}-\d{2}-\d{2}$/.test(f?.bookFrom || '') && /^\d{4}-\d{2}-\d{2}$/.test(f?.bookTo || '') && f.bookTo >= f.bookFrom;
+    function agentFreeItems(f) {
+      if (!datesOk(f)) return `<p class="muted jr-small">${esc(t('op.ag.datesFirst'))}</p>`;
+      const a = st.agFree;
+      if (!a || a.key !== `${f.bookFrom}|${f.bookTo}`) return `<p class="muted jr-small">${esc(t('op.ag.loading'))}</p>`;
+      if (a.error) return `<p class="muted jr-small">⚠️ ${esc(a.error)}</p>`;
+      if (!a.items.length) return `<p class="muted jr-small">${esc(t('op.ag.noneFree'))}</p>`;
+      return `<p class="muted jr-small">${esc(t('op.ag.freeCount', { n: a.items.length, days: a.days }))}</p>${a.items.map((x) => `<button type="button" class="pick-item" data-op-vpick="${x.vehicleId}">
+          <span>${x.type === 'car' ? '🚗' : '🛵'} <b>${esc(x.model)}</b> <span class="muted">${esc(x.plate)}</span></span>
+          <span class="pick-badges"><span class="pill pill--free">✓ ${x.total ? esc(ctx.money(x.total)) : esc(t('op.ag.noPrice'))}</span></span></button>`).join('')}`;
+    }
+    async function loadAgentFree() {
+      const f = st.draft?.form;
+      if (!f || f.kind !== 'booking' || f.vehicleId || !datesOk(f)) { paintAgentFree(); return; }
+      const key = `${f.bookFrom}|${f.bookTo}`;
+      st.agFree = { key, items: [], days: 0, loading: true };
+      paintAgentFree();
+      try {
+        const r = await api(`/op/free?from=${f.bookFrom}&to=${f.bookTo}`);
+        if (st.agFree?.key === key) st.agFree = { key, items: r.items || [], days: r.days };
+      } catch (err) {
+        if (st.agFree?.key === key) st.agFree = { key, items: [], error: errText(err) };
+      }
+      paintAgentFree();
+    }
+    function paintAgentFree() {
+      const box = dlg?.querySelector('[data-op-aglist]');
+      if (box && st.draft?.form) box.innerHTML = agentFreeItems(st.draft.form);
     }
 
     /** Поиск техники: номер (цифры), модель или имя арендатора; для возврата и т. п. — сразу те, что в аренде */
@@ -517,6 +565,7 @@
           ${fld(t('dc.perDay'), inp('perDay', f.perDay, 'inputmode="numeric" placeholder="฿"'))}
           ${fld(req(t('op.total')), inp('total', f.total, 'inputmode="numeric" placeholder="฿"', miss('total')))}
         </div>
+        ${external() ? `<div data-op-agdisc>${agentDiscHtml(f)}</div>` : ''}
         <div class="dc-grid">
           ${fld(req(t('op.bkDeposit')), inp('deposit', f.deposit, `inputmode="numeric" placeholder="${esc(t('op.bkDepositPh'))}"`, miss('deposit')))}
           ${fld(t('op.bkDepositCur'), `<select class="search" data-op-f="depositCur">${DEP_CURS.map((c) => `<option value="${c}"${(f.depositCur || 'THB') === c ? ' selected' : ''}>${DEP_LABEL[c]}</option>`).join('')}</select>`)}
@@ -547,6 +596,34 @@
         ${bookingExtrasHtml(f)}
         ${fld(t('op.bookNote'), inp('note', f.note))}`;
     }
+    /**
+     * Агент: занята ли техника на даты и скидка от прайса — сумма ниже прайса требует причины;
+     * больше порога агента — бронь встанет, а скидку одобрит владелец или админ
+     */
+    function agentDiscHtml(f) {
+      const parts = [];
+      if (st.bookFree === false) parts.push(`<ul class="dc-ai-warn"><li>⛔ ${esc(t('op.ag.busy'))}</li></ul>`);
+      const base = st.bookQuote?.total || 0;
+      const total = amount(f.total);
+      const ag = st.agentInfo;
+      if (base && String(f.total ?? '').trim() !== '' && total < base) {
+        const pct = Math.round(((base - total) / base) * 1000) / 10;
+        const reasons = [...(ag?.reasons || []), ag?.other || 'Другое'];
+        const other = f.discountReason && f.discountReason === (ag?.other || 'Другое');
+        parts.push(`<div class="op-sub"><b>💸 ${esc(t('op.ag.disc', { pct, base: ctx.money(base), off: ctx.money(base - total) }))}</b>
+          <div class="dc-grid">
+            ${fld(`${t('op.ag.reason')} *`, `<select class="search${st.bookTried && !f.discountReason ? ' op-missing' : ''}" data-op-f="discountReason" data-op-rerender><option value="">—</option>${reasons.map((r) => `<option value="${esc(r)}"${f.discountReason === r ? ' selected' : ''}>${esc(window.trRu ? window.trRu(r) : r)}</option>`).join('')}</select>`)}
+            ${other ? fld(`${t('op.ag.comment')} *`, inp('discountComment', f.discountComment, 'maxlength="200"'), 'dc-wide') : ''}
+          </div>
+          ${ag && pct > ag.limit ? `<p class="muted jr-small">⏳ ${esc(t('op.ag.approve', { limit: ag.limit }))}</p>` : ''}</div>`);
+      }
+      return parts.join('');
+    }
+    function agentDisc() {
+      const box = dlg?.querySelector('[data-op-agdisc]');
+      if (box && st.draft?.form) box.innerHTML = agentDiscHtml(st.draft.form);
+    }
+
     /** Что ещё к брони: шлемы (байк) или детское кресло (машина) */
     function bookingExtrasHtml(f) {
       const v = vehicles().find((x) => String(x.id) === String(f.vehicleId));
@@ -706,6 +783,8 @@
       try {
         const r = await api(`/op/quote?vehicleId=${f.vehicleId}&from=${f.bookFrom}&to=${f.bookTo}`);
         st.bookQuote = r.quote;
+        st.bookFree = r.free;
+        st.agentInfo = r.agent || null;
         if (r.delivery) st.dlvPrices = r.delivery;
         // Байк — по умолчанию один шлем (менеджер поменяет); машина — шлемов нет
         const v = vehicles().find((x) => String(x.id) === String(f.vehicleId));
@@ -722,6 +801,7 @@
         st.dirty = true;
         scheduleSave();
         bookInfo();
+        agentDisc();
       } catch { /* сумму впишут вручную */ }
     }
     // Клиента выбрали из базы — он в шаге «С кем»; для возврата, продления и т. п. — сразу и его техника
@@ -877,6 +957,8 @@
         if (x.type === 'expense') return `<li>🧾 ${esc(t('op.done.expense', { sum: ctx.money(x.thb), cat: t(`op.cat.${x.category}`) }))}${x.payee ? ` · 👤 ${esc(x.payee)}` : ''}${x.wa === 'sent' ? ` · 💬 ${esc(t('op.toGroup'))}` : ''}</li>`;
         if (x.type === 'mileage' || x.type === 'maintenance') return `<li>🔧 ${esc(t(`op.done.${x.type}`, { plate: x.plate, km: x.mileage ?? '' }))}</li>`;
         if (x.type === 'client') return `<li>👤 ${esc(t('op.done.client', { name: x.name }))}</li>`;
+        if (x.type === 'request') return `<li>📋 ${esc(t('op.done.request', { id: x.id }))}</li>`;
+        if (x.type === 'discount') return `<li>💸 ${esc(t(x.status === 'pending' ? 'op.done.discPending' : 'op.done.disc', { pct: x.percent }))}</li>`;
         if (x.type === 'extension') return `<li>📅 ${esc(t('op.done.extendRent', { plate: x.plate, date: dm(x.to) }))}</li>`;
         if (x.type === 'money') return `<li>${x.dir === 'in' ? '💰' : '💵'} ${esc(t(`op.done.money.${x.kind}`, { sum: ctx.money(x.thb) }))}${x.wa === 'sent' ? ` · 💬 ${esc(t('op.toGroup'))}` : ''}</li>`;
         return '';
@@ -1167,6 +1249,8 @@
         noteTimer = setTimeout(flushNote, 800);
         return;
       }
+      // Черновик без формы (открыт заново, ничего ещё не вводили): поле — первое, форма начинается с него
+      if (el.dataset.opF && st.draft && !st.draft.form && st.draft.hint) st.draft.form = { kind: st.draft.hint };
       if (el.dataset.opF && st.draft?.form && el.tagName !== 'SELECT' && el.type !== 'checkbox' && el.type !== 'radio') {
         setPath(st.draft.form, el.dataset.opF, readControl(el));
         el.classList.remove('op-unsure');
@@ -1183,6 +1267,9 @@
         if (el.dataset.opF === 'returnTime' && st.draft.form.kind === 'booking') { bookReturn(); bookInfo(); }
         if (['total', 'paid', 'perDay', 'deposit', 'deliveryFee', 'returnFee'].includes(el.dataset.opF)) bookInfo();
         if (['bookFrom', 'bookTo'].includes(el.dataset.opF)) { if (st.draft.form.kind === 'booking') { bookPerDay(); bookInfo(); } clearTimeout(quoteTimer); quoteTimer = setTimeout(bookingQuote, 400); }
+        // Агент выбирает даты до техники — список свободной на эти даты
+        if (['bookFrom', 'bookTo'].includes(el.dataset.opF) && external() && st.draft.form.kind === 'booking' && !st.draft.form.vehicleId) { clearTimeout(freeTimer); freeTimer = setTimeout(loadAgentFree, 350); }
+        if (el.dataset.opF === 'total' && external() && st.draft.form.kind === 'booking') agentDisc();
         if (el.dataset.opF === 'clientPhone' && !st.clientEdit) updateGate();
       }
     }
@@ -1240,6 +1327,7 @@
         if (files.length) addFiles(files).then(() => { if (then === 'client' && st.draft?.photos?.length) clientFromPhotos(); });
         return;
       }
+      if (el.dataset.opF && st.draft && !st.draft.form && st.draft.hint) st.draft.form = { kind: st.draft.hint };
       if (el.dataset.opF && st.draft?.form && (el.tagName === 'SELECT' || el.type === 'checkbox' || el.type === 'radio')) {
         const value = readControl(el);
         setPath(st.draft.form, el.dataset.opF, value);
@@ -1344,7 +1432,7 @@
       st.open = true;
       st.msg = null;
       st.done = null;
-      st.bookQuote = null;
+      st.bookQuote = null; st.bookFree = null; st.agFree = null;
       st.bookTried = false;
       if (!dlg.open) dlg.showModal();
       st.view = 'draft';

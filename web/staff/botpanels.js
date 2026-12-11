@@ -48,7 +48,7 @@
   const SECTION_NAME = {
     overview: 'Обзор', fleet: 'Парк', calendar: 'Календарь', requests: 'Заявки', service: 'Сервис', journal: 'Журнал', clients: 'Клиенты (контакты)',
     timesheet: 'Табель', reconcile: 'Сверка', whatsapp: 'Группа WhatsApp', site: 'Сайт', finance: 'Финансы', crm: 'CRM', marketing: 'Маркетинг',
-    price: 'Прайс', server: 'Сервер', docs: 'Документы', op_rent: 'Операции: аренда', op_service: 'Операции: сервис', op_money: 'Операции: деньги', tickets: 'Тикеты'
+    price: 'Прайс', server: 'Сервер', docs: 'Документы', op_booking: 'Операции: бронь', op_issue: 'Операции: выдача', op_return: 'Операции: возврат', op_extend: 'Операции: продление и замена', agent_mode: 'Агент вне офиса', op_service: 'Операции: сервис', op_money: 'Операции: деньги', tickets: 'Тикеты'
   };
 
   function create(ctx) {

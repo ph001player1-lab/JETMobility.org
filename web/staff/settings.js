@@ -1010,6 +1010,8 @@ bash /opt/kokon/app/deploy/update.sh</pre>
           <label class="field"><span>${trRu('Нужно одобрение, если скидка больше,')} %</span><input class="search" name="approvePct" inputmode="decimal" value="${esc(s.approvePct)}"></label>
           <p class="mk-tip">${trRu('Больше этого — запрос владельцу и админам, пока не одобрят, договор не подписать и технику не выдать. Владелец и админ дают любую скидку сразу.')}</p>
           <label class="field"><span>${trRu('Сообщать в группу о скидках больше,')} %</span><input class="search" name="notifyPct" inputmode="decimal" value="${esc(s.notifyPct)}"></label>
+          <label class="field"><span>🤝 ${trRu('Агент вне офиса даёт сам скидку до,')} %</span><input class="search" name="agentPct" inputmode="decimal" value="${esc(s.agentPct ?? 10)}"></label>
+          <p class="mk-tip">${trRu('Больше — бронь встаёт, а скидку одобряет владелец или админ. Отклонят — в брони цена по прайсу.')}</p>
           <div class="mk-label">${trRu('Куда писать о скидках')}</div>
           ${ch('tg', 'Telegram')}${ch('wa', 'WhatsApp')}${ch('both', trRu('Telegram и WhatsApp'))}
           ${tgLine}
@@ -1357,7 +1359,7 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         return true;
       }
       if (form.matches('[data-set-disc]')) {
-        const body = { approvePct: f.get('approvePct'), notifyPct: f.get('notifyPct'), channels: f.get('channels') || 'tg', reasons: f.get('reasons') };
+        const body = { approvePct: f.get('approvePct'), notifyPct: f.get('notifyPct'), agentPct: f.get('agentPct'), channels: f.get('channels') || 'tg', reasons: f.get('reasons') };
         if (form.elements.waGroup) body.waGroup = f.get('waGroup') || null;
         saveDisc(body, trRu('Сохранено.'));
         return true;

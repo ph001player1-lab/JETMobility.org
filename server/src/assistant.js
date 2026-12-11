@@ -113,7 +113,7 @@ const TABS = [
   ['calendar', ['calendar.view'], '«Календарь» — брони и аренды по дням'],
   ['requests', [], '«Заявки» — клиентские и внутренние заявки, этапы, доска'],
   ['docs', ['docs.view', 'docs.edit'], '«Документы» — договоры, акты, квитанции'],
-  ['ops', ['op_rent.edit', 'op_service.edit', 'op_money.edit', 'fleet.edit'], '«Операции» — список операций «＋ Операция»'],
+  ['ops', ['op_booking.edit', 'op_issue.edit', 'op_return.edit', 'op_extend.edit', 'op_service.edit', 'op_money.edit', 'fleet.edit'], '«Операции» — список операций «＋ Операция»'],
   ['crm', ['crm.view'], '«Клиенты» — база клиентов и история аренд'],
   ['marketing', ['marketing.view'], '«Маркетинг» — источники клиентов, агенты'],
   ['game', [], '«Игра» — живая картина работы: мир компании и рабочее место своей роли'],

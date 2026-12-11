@@ -129,7 +129,7 @@
     docs: ['docs.view', 'docs.edit'],
     tickets: ['tickets.view'],
     // «Операции»: кто проводит «＋ Операция» или меняет статусы в «Парке»
-    ops: ['op_rent.edit', 'op_service.edit', 'op_money.edit', 'fleet.edit'],
+    ops: ['op_booking.edit', 'op_issue.edit', 'op_return.edit', 'op_extend.edit', 'op_service.edit', 'op_money.edit', 'fleet.edit'],
     // «Игра» — всем: мир компании и рабочее место своей роли (целиком, с журналом — владелец и админ)
     game: [],
     // «💬 Переписки» (id 'bots'): все переписки с клиентами — «Боты» (владелец и админ);
@@ -2086,7 +2086,9 @@
 
   // Кто какие операции проводит — вкладка «Доступы»: аренда, сервис, деньги (как на сервере)
   const mayOp = (kind) => {
-    if (['booking', 'issue', 'return', 'swap', 'extend'].includes(kind)) return can('op_rent.edit') && (kind !== 'issue' || can('docs.edit'));
+    // Аренда — четыре права: бронь, выдача (ещё нужны «Документы: меняет»), возврат, продление и замена
+    const RENT = { booking: 'op_booking.edit', issue: 'op_issue.edit', return: 'op_return.edit', swap: 'op_extend.edit', extend: 'op_extend.edit' };
+    if (RENT[kind]) return can(RENT[kind]) && (kind !== 'issue' || can('docs.edit'));
     if (kind === 'service') return can('op_service.edit');
     if (kind === 'expense') return can('op_service.edit') || can('op_money.edit');
     if (['income', 'deposit_refund', 'payout'].includes(kind)) return can('op_money.edit');
@@ -2097,6 +2099,8 @@
     api, t, esc, dateTime, money, pick,
     lang: () => lang,
     mayOp,
+    // Агент вне офиса: бронь только свободной техники, свои клиенты
+    external: () => Boolean(state.user?.external),
     vehicles: () => state.fleet?.vehicles || [],
     freeToday: () => freeVehicles(bkkToday(), bkkToday()),
     // Что с техникой сейчас (статус, арендатор) — для поиска в «С кем»

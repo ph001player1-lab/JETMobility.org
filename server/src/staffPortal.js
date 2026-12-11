@@ -56,7 +56,7 @@ import { bookingOutlook, requestStats, LIMITS, checkWaiting, bookingCheckWaiting
 
 // Парк поменяли — и список ошибок (⚠, «Обзор») посчитать заново, не ждать минуту
 const invalidateFleet = () => { invalidateFleetCache(); resetProblemsCache(); };
-import { roleOf, roleNameOf, permissionsOf, can, canAny, canFixDeals, canServiceFix } from './roles.js';
+import { roleOf, roleNameOf, permissionsOf, can, canAny, canFixDeals, canServiceFix, isExternal } from './roles.js';
 import { accessOverview, saveRole, deleteRole, saveStaff, deleteStaff, importStaffList, AccessError, staffEmailsWithRole } from './access.js';
 import { financeReport, saveLoans } from './finance.js';
 import { soldList, markSold, unmarkSold, markSoldList, isSold, SoldError } from './sold.js';
@@ -86,7 +86,7 @@ import { dayClose, closeDay, setMonthClose, closesBetween, getClose, CloseError 
 import { inspectorRoute, inspectorHide, inspectorMileage, markItem as markInspectorItem } from './inspector.js';
 import { jobsRoute, jobsSave, jobsStage, jobsAssign, jobsComment, setStatusApplier, setJobCreatedHook, prepSettings, setPrepSettings, syncJobsSoon, JobError, PREP_TYPES } from './serviceJobs.js';
 import { dailyView, saveDaily, importDaily, sendDaily, DailyError, finSheetSettings, setFinSheet, checkFinSheet, postDayClosed } from './finDaily.js';
-import { isOwnerOrAdmin } from './opPerms.js';
+import { isOwnerOrAdmin, mayKind } from './opPerms.js';
 import { careOf, careIntervals, setCareIntervals, serviceBook, addServiceRecord, deleteServiceRecord, importDocs, renewDoc, CareError, WORKS, DEFAULT_INTERVALS } from './vehicleCare.js';
 import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, directRequest, handoverRequest, handoverTeam, notesOf, WorkError } from './requestWork.js';
 import { directAll } from './requestDirect.js';
@@ -101,7 +101,7 @@ import { getProposal, proposalView, prepareFix, closeProposal, ProposalError } f
 import { prefsOf, prefsSelf, prefsStaff } from './staffPrefs.js';
 import { sttConfigured, staffVoice } from './stt.js';
 import { opDrafts, opDraftCreate, opDraftGet, opDraftPhotoAdd, opDraftPhotoGet, opDraftPhotoDelete, opDraftUpdate, opDraftCancel, opDraftRecognize, opDraftManual, opDraftClient,
-  opDraftApply, opDraftAttach, opVehicle, opQuote, expensesList, expensePhoto, expenseDelete, moneyDelete, allowedOps } from './operations.js';
+  opDraftApply, opDraftAttach, opVehicle, opQuote, opFree, expensesList, expensePhoto, expenseDelete, moneyDelete, allowedOps } from './operations.js';
 import { opsList, opsOne, opsCancel, opsEdit, opsBookings, staffOps } from './opsRegistry.js';
 import { siteContactsRoute, siteContactsSave, siteContactsResolve } from './siteContacts.js';
 import { jetmobilityDefaults } from './site/brands.js';
@@ -113,7 +113,7 @@ import { listTickets, ticketsBadge, createTicket, uploadShot, getShot, setTicket
 import { pushKey, pushSubscribe, pushUnsubscribe, pushDevices, attention, attentionNoReply } from './push.js';
 import { noteLogin, loginTroubleRoute, loginTroubles, clearTrouble } from './loginTrouble.js';
 import { avatarsGet, avatarSave } from './avatars.js';
-import { agentCabinet, agentRequest, agentPayout, agentPayoutDelete } from './agent.js';
+import { agentCabinet, agentRequest, agentPayout, agentPayoutDelete, ownClientTails } from './agent.js';
 import { investorCabinet, investorPayout, investorPayoutDelete, investorList } from './investor.js';
 import { gReport as g } from './groupTexts.js';
 import { escapeHtml } from './format.js';
@@ -282,7 +282,9 @@ function publicUser(staff) {
     // Агент: к какому источнику привязан его «Кабинет»
     sourceId: staff.sourceId || null,
     // Роль «Агент», а источник не выбран — кабинета нет: портал покажет плашку «напишите администратору»
-    cabinetMissing: roleOf(staff) === 'agent' && !staff.sourceId,
+    cabinetMissing: (roleOf(staff) === 'agent' || isExternal(staff)) && !staff.sourceId,
+    // Агент вне офиса: только свои клиенты и операции, бронь — только свободной техники
+    external: isExternal(staff),
     // Инвестор: есть ли у него кабинет инвестора
     investor: staff.investorPercent !== null && staff.investorPercent !== undefined,
     // «Игра» (гейм-мод): админ включает или выключает каждому сотруднику в «Доступах»
@@ -293,6 +295,22 @@ function publicUser(staff) {
     voice: sttConfigured()
   };
 }
+
+/* ------------------------------------------ Агент вне офиса: без чужих клиентов */
+
+// Поля с клиентом, его контактами и заметками сотрудников — агенту не уходят
+const PRIVATE_KEYS = new Set(['client', 'contact', 'renter', 'note', 'by', 'clientName', 'clientPhone', 'phone', 'parking']);
+
+/** Копия без клиентов на любой глубине (план, отрезки календаря, держатель техники) */
+export function anonymize(value) {
+  if (Array.isArray(value)) return value.map(anonymize);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).filter(([k]) => !PRIVATE_KEYS.has(k)).map(([k, v]) => [k, anonymize(v)]));
+}
+const anonCar = (car) => anonymize(car);
+
+/** Техника для брони агенту: что это и какой номер — без карточки, страховок и владельцев */
+const lightVehicle = (v) => ({ id: v.id, plate: v.plate, brand: v.brand, model: v.model, clientModel: v.clientModel, type: v.type, year: v.year || null, color: v.color || null });
 
 /** Нет права на раздел — 403 (портал такой раздел и не показывает) */
 function needAny(staff, perms) {
@@ -488,6 +506,10 @@ async function fleet(req, res) {
     serviceCheck: isServiceCheck(car),
     problems: fleetView ? vehicleIssues(car, { vehicle: vehicleById.get(car.vehicleId), entry: catalog.get(car.model), tariff: prices.tariffs?.[car.id], wsOn, today, intervals }) : []
   }));
+  // Агент вне офиса: занятость без клиентов (ни имён, ни телефонов, ни заметок) — как у бота для клиентов
+  if (isExternal(staff)) cars = cars.map(anonCar);
+  // Технику для «＋ Операция → Бронь» видит и тот, кому «Парк» закрыт (агент): только название и номер
+  const bookOnly = !fleetView && mayKind(staff, 'booking');
   sendJson(res, 200, {
     // Данные парка — портал (всегда есть); WS — отдельно, для сверки
     enabled: true,
@@ -516,7 +538,7 @@ async function fleet(req, res) {
     },
     eventsToGroup: Boolean(wabotSettings().eventsGroup),
     // Карточки техники из портала (первоисточник) — тем, кому открыт «Парк»
-    ...(fleetView ? { vehicles } : {}),
+    ...(fleetView ? { vehicles } : bookOnly ? { vehicles: vehicles.map(lightVehicle) } : {}),
     // Внешние парковки (у знакомых): список мест — для карточки, фильтра и календаря
     parkings: [...parkings.values()],
     // Архив (продана, списана, другое) — тем, кто правит парк: поправить или вернуть в парк
@@ -540,8 +562,11 @@ async function clientsPickRoute(staff, req, res, url) {
   const q = String(url.searchParams.get('q') || '').trim().slice(0, 60);
   if (q.length < 2) return sendJson(res, 200, { items: [] });
   const tail = (p) => String(p || '').replace(/\D/g, '').slice(-9);
-  const fromDocs = can(staff, 'docs.edit') || can(staff, 'docs.view') ? contractRenters(q, 10) : [];
-  const crm = (await crmList({ q }).catch(() => ({ items: [] }))).items.slice(0, 15);
+  // Агент вне офиса видит только своих клиентов: по его заявкам и его операциям
+  const own = isExternal(staff) ? ownClientTails(staff) : null;
+  const mine = (phone) => !own || (tail(phone).length >= 6 && own.has(tail(phone)));
+  const fromDocs = (can(staff, 'docs.edit') || can(staff, 'docs.view') ? contractRenters(q, 10) : []).filter((d) => mine(d.phone));
+  const crm = (await crmList({ q }).catch(() => ({ items: [] }))).items.filter((c) => mine(c.phone)).slice(0, 15);
   const items = [];
   const seen = new Set();
   // Сначала CRM (там аренды и брони), к нему — данные из последнего договора с тем же телефоном
@@ -730,13 +755,11 @@ async function fleetCalendar(staff, req, res, url) {
   if (!day.test(from) || !day.test(to) || !Number.isFinite(a) || !Number.isFinite(b) || b <= a) throw new HttpError(400, 'bad_dates');
   if (b - a > CAL_MAX_DAYS * 86400000) throw new HttpError(400, 'range_too_long');
   const snap = await calendarSnapshot(a, b);
-  // Телефоны клиентов — только тем, кому видны контакты (как в /fleet)
+  // Телефоны клиентов — только тем, кому видны контакты (как в /fleet); агенту — ни имён, ни телефонов
   const contacts = can(staff, 'clients.view');
   const hide = (c) => (c && !contacts ? { ...c, phone: '' } : c);
-  sendJson(res, 200, {
-    from, to,
-    cars: snap.cars.map((c) => ({ plate: c.plate, segments: c.segments.map((x) => (x.client ? { ...x, client: hide(x.client) } : x)) }))
-  });
+  const cars = snap.cars.map((c) => ({ plate: c.plate, segments: c.segments.map((x) => (x.client ? { ...x, client: hide(x.client) } : x)) }));
+  sendJson(res, 200, { from, to, cars: isExternal(staff) ? anonymize(cars) : cars });
 }
 
 async function fleetPayments(staff, req, res, url) {
@@ -1909,6 +1932,7 @@ const ROUTES = {
   'POST /api/staff/op/draft/attach': signedIn(opDraftAttach),
   'GET /api/staff/op/vehicle': signedIn(opVehicle),
   'GET /api/staff/op/quote': signedIn(opQuote),
+  'GET /api/staff/op/free': signedIn(opFree),
   'GET /api/staff/ops': signedIn(opsList),
   'GET /api/staff/ops/one': signedIn(opsOne),
   'POST /api/staff/ops/cancel': signedIn(opsCancel),
