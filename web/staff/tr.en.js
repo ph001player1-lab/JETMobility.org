@@ -2806,5 +2806,22 @@ window.STAFF_TR.en = {
   "Эту бронь удалите кнопкой «✖ Отменить».": "Remove this booking with «✖ Cancel».",
   "Карточка уже удалена или изменилась.": "The card was already deleted or has changed.",
   "Не удалилось: {e}": "Not deleted: {e}",
-  "Удалённые: {n}": "Deleted: {n}"
+  "Удалённые: {n}": "Deleted: {n}",
+  /* Наличные агентов вне офиса */
+  "Введите сумму.": "Enter the amount.",
+  "Принять": "Accept",
+  "Оставить себе можно не больше комиссии к получению.": "The agent can keep no more than the commission due.",
+  "Удалить эту сдачу денег? Если агент оставлял себе комиссию, выплата тоже удалится.": "Delete this cash handover? If the agent kept commission, that payout is deleted too.",
+  "Агент принимает наличные у клиентов и по умолчанию оставляет себе свою комиссию. «Вернуть в офис» — сколько он должен сдать сейчас.": "The agent takes cash from clients and by default keeps his commission. «Return to office» is how much he must hand over now.",
+  "Оставил себе, ฿": "Kept, ฿",
+  "Оставляет себе": "Keeps",
+  "Записать": "Save",
+  "Комиссию оставляют только из батов. Записанная комиссия — это выплата в кабинете агента.": "Commission is kept only from baht. The kept commission shows as a payout in the agent cabinet.",
+  "Комиссия к получению": "Commission due",
+  "Вернуть в офис": "Return to office",
+  "Сдал в офис": "Handed to office",
+  "У агента не выбран источник в «Доступах» — комиссию записать некуда.": "The agent has no source in «Access» — there is nowhere to record the commission.",
+  "Агент не найден.": "Agent not found.",
+  "Записано. Агенту придёт уведомление.": "Saved. The agent will get a notice.",
+  "Агенты вне офиса": "Agents outside the office"
 };

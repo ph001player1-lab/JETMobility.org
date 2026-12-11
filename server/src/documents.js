@@ -39,18 +39,19 @@ import crypto from 'node:crypto';
 import * as db from './db.js';
 import { config } from './config.js';
 import { HttpError, sendJson, readJson, readBody, clientIp, rateLimiter } from './http.js';
-import { can } from './roles.js';
+import { can, isExternal } from './roles.js';
+import { isOwnClient, ownClientTails } from './agentClients.js';
 import { addCashMove, movesOfEvent, cancelMove, methodFromText } from './cashMoves.js';
 import { bookingForContract, markBookingIssued, unmarkBookingIssued } from './opsRegistry.js';
 import { getVehicle, listVehicles } from './fleetStore.js';
-import { getFleet, plateKey } from './fleet.js';
+import { getFleet, plateKey, getPortalSnapshot } from './fleet.js';
 import { quotePlate } from './pricing.js';
 import { rentalDays } from './format.js';
 import { renderDocument, LANGS, docTitle, COMPANY } from './docs/templates.js';
 import { htmlToPdf, PdfError, chromiumPath } from './docs/pdf.js';
 import { wabotSendDocument, wabotSend, wabotStatus, postFleetEvent, postMoneyCopy } from './wabot.js';
 import { writtenWaChat } from './botChats.js';
-import { addStatusEvent, undoEvent, eventReport, handoverLine, setEventWa, getEvent, StatusError } from './vehicleStatus.js';
+import { addStatusEvent, undoEvent, eventReport, handoverLine, setEventWa, getEvent, StatusError, freeOnDates } from './vehicleStatus.js';
 import { invalidateFleet } from './fleet.js';
 import { isSold } from './sold.js';
 import { archivePhotos } from './vehicleMedia.js';
@@ -348,6 +349,40 @@ const rowData = (row) => parse(row.data, {});
 const signaturesOf = (row) => parse(row.signatures, {});
 const getDoc = (id) => q.doc.get(Number(id) || 0) || null;
 
+/**
+ * Документ — агента вне офиса? Его договор: составил он сам или клиент — его (пришёл по его ссылке
+ * или заявке, он провёл по нему операцию). Документы к договору — как сам договор. Не агенту — всегда да
+ */
+export function isOwnDoc(staff, row, tails = null) {
+  if (!isExternal(staff)) return true;
+  const contract = row?.kind === 'contract' ? row : row?.contract_id ? getDoc(row.contract_id) : null;
+  if (!contract) return false;
+  if (contract.created_by && staff.email && contract.created_by === staff.email) return true;
+  return isOwnClient(staff, rowData(contract).renter?.phone, tails || ownClientTails(staff));
+}
+
+const issuedRows = db.raw.prepare("SELECT * FROM documents WHERE kind = 'contract' AND event_id IS NOT NULL ORDER BY id DESC LIMIT 1000");
+
+/**
+ * Аренды агента вне офиса сейчас: техника → договор (выдан, акта возврата ещё нет). После замены
+ * техники — новая машина из дополнения. Возврат, продление и замену агент проводит только по ним
+ */
+export function ownRentals(staff) {
+  const out = new Map();
+  const tails = ownClientTails(staff);
+  for (const row of issuedRows.all()) {
+    const e = getEvent(row.event_id);
+    if (!e || e.undone_at || e.kind !== 'rent') continue;
+    if (!isOwnDoc(staff, row, tails)) continue;
+    const children = q.children.all(row.id);
+    if (children.some((x) => x.kind === 'return')) continue;
+    const swaps = children.filter((x) => x.kind === 'addendum').map((x) => rowData(x).swap?.vehicleId).filter(Boolean);
+    const vehicleId = Number(swaps.length ? swaps[swaps.length - 1] : rowData(row).vehicleId) || 0;
+    if (vehicleId && !out.has(vehicleId)) out.set(vehicleId, row.id);
+  }
+  return out;
+}
+
 function nextNumber(kind, contract = null) {
   const year = bangkokNow().slice(0, 4);
   if (kind === 'contract') return `JM-${year}-${String(q.counter.get(`contract:${year}`).n).padStart(4, '0')}`;
@@ -357,6 +392,8 @@ function nextNumber(kind, contract = null) {
 }
 
 const by = (staff) => staff?.name || staff?.email || null;
+// Номер сотрудника в «Доступах»: у вошедшего в портал — staffId, у строки из «Доступов» — id
+export const myStaffId = (staff) => Number(staff?.staffId ?? staff?.id) || null;
 
 export function saveDocument(body, staff) {
   const kind = KINDS.includes(body.kind) ? body.kind : null;
@@ -370,7 +407,15 @@ export function saveDocument(body, staff) {
     contract = getDoc(existing?.contract_id || body.contractId);
     if (!contract || contract.kind !== 'contract') throw new DocError('unknown_contract');
   }
+  // Агент вне офиса правит только свои договоры (и документы к ним)
+  if (existing && !isOwnDoc(staff, existing)) throw new DocError('not_own');
+  if (contract && !isOwnDoc(staff, contract)) throw new DocError('not_own');
   const data = kind === 'contract' ? cleanContract(body.data || {}) : cleanSub(kind, body.data || {}, rowData(contract));
+  // Агент сам берёт деньги и сам везёт технику: «Кто взял деньги» — он, «Кто вёз» — он
+  if (kind === 'contract' && isExternal(staff)) {
+    data.cashBy = null;
+    data.courierId = courierOf(myStaffId(staff)) ? myStaffId(staff) : null;
+  }
   if (kind === 'contract') {
     // Предоплату берём из брони, а не из формы; бронь уже выдана по этому договору — оставляем как было
     const before = existing ? rowData(existing) : {};
@@ -378,6 +423,8 @@ export function saveDocument(body, staff) {
     else if (data.bookingOpId) {
       const b = bookingForContract(data.bookingOpId);
       if (!b) throw new DocError('booking_not_active');
+      // Агент выдаёт только свою бронь (или бронь своего клиента)
+      if (isExternal(staff) && b.byEmail !== staff.email && !isOwnClient(staff, b.clientPhone)) throw new DocError('not_own');
       data.prepaid = b.prepaid || 0;
     } else data.prepaid = null;
   }
@@ -441,6 +488,7 @@ function removeSignatureFiles(id) {
 export function deleteDocument(id, staff) {
   const doc = getDoc(id);
   if (!doc) throw new DocError('unknown_document');
+  if (!isOwnDoc(staff, doc)) throw new DocError('not_own');
   // Подписанный документ удаляет только админ
   if (Object.keys(signaturesOf(doc)).length && !can(staff, 'access.admin')) throw new DocError('signed_admin_only');
   const children = doc.kind === 'contract' ? q.children.all(doc.id) : [];
@@ -819,11 +867,19 @@ async function sendToClient(doc, phone) {
 
 const needView = (staff) => { if (!can(staff, 'docs.view') && !can(staff, 'docs.edit')) throw new HttpError(403, 'no_section_access'); };
 const needEdit = (staff) => { if (!can(staff, 'docs.edit')) throw new HttpError(403, 'read_only'); };
+/** Документ по id: нет — 404; агенту вне офиса чужой — 403 */
+const ownDoc = (staff, id) => {
+  const doc = getDoc(id);
+  if (!doc) throw new HttpError(404, 'unknown_document');
+  if (!isOwnDoc(staff, doc)) throw new HttpError(403, 'not_own');
+  return doc;
+};
 
 async function call(fn) {
   try {
     return await fn();
   } catch (err) {
+    if (err instanceof DocError && err.code === 'not_own') throw new HttpError(403, 'not_own');
     if (err instanceof DocError || err instanceof DiscountError) throw new HttpError(400, err.code);
     throw err;
   }
@@ -852,7 +908,11 @@ const summary = (row) => {
 export async function docsList(staff, req, res, url) {
   needView(staff);
   const qtext = String(url.searchParams.get('q') || '').toLowerCase().trim().slice(0, 60);
-  const rows = q.contracts.all(qtext ? 2000 : 200).filter((r) => {
+  // Агент вне офиса видит только свои договоры
+  const external = isExternal(staff);
+  const tails = external ? ownClientTails(staff) : null;
+  const rows = q.contracts.all(qtext || external ? 2000 : 200).filter((r) => {
+    if (external && !isOwnDoc(staff, r, tails)) return false;
     if (!qtext) return true;
     const d = rowData(r);
     return [r.number, d.renter?.name, d.renter?.phone, d.plate, d.model].some((v) => String(v || '').toLowerCase().includes(qtext));
@@ -874,8 +934,7 @@ export async function docsList(staff, req, res, url) {
 
 export async function docsOne(staff, req, res, url) {
   needView(staff);
-  const doc = getDoc(url.searchParams.get('id'));
-  if (!doc) throw new HttpError(404, 'unknown_document');
+  const doc = ownDoc(staff, url.searchParams.get('id'));
   const contract = doc.kind === 'contract' ? doc : getDoc(doc.contract_id);
   sendJson(res, 200, {
     doc: { ...summary(doc), contractId: contract.id, contractNumber: contract.number, data: rowData(doc), signLink: doc.sign_token && doc.sign_expires > now() ? `${signBase()}/sign/${doc.sign_token}` : null, signExpires: doc.sign_expires },
@@ -897,7 +956,15 @@ export async function docsPrefill(staff, req, res, url) {
   out.delivery = { ...deliveryPrices(), hours: DELIVERY_HOURS };
   out.staff = payees();
   out.couriers = courierPicks();
-  out.me = staff.id || null;
+  out.me = myStaffId(staff);
+  // Агент вне офиса: деньги берёт и технику везёт он сам; скидка без одобрения — до порога агентов
+  const external = isExternal(staff);
+  if (external) {
+    out.external = true;
+    out.staff = out.staff.filter((p) => p.id === myStaffId(staff));
+    out.couriers = out.couriers.filter((p) => p.id === myStaffId(staff));
+    out.discounts.approvePct = Math.min(ds.agentPct, ds.approvePct);
+  }
   const vehicle = getVehicle(url.searchParams.get('vehicleId'));
   const from = String(url.searchParams.get('from') || '').slice(0, 10);
   const to = String(url.searchParams.get('to') || '').slice(0, 10);
@@ -907,7 +974,9 @@ export async function docsPrefill(staff, req, res, url) {
     out.quote = { days: rentalDays(from, to), ...(quote || {}) };
   }
   const request = url.searchParams.get('requestId') ? db.getRequest(url.searchParams.get('requestId')) : null;
-  if (request) {
+  // Агенту — только его заявка (взял он или клиент — его)
+  const ownRequest = (r) => r.taken_by === `portal:${staff.email}` || isOwnClient(staff, r.client_phone);
+  if (request && (!external || ownRequest(request))) {
     out.request = {
       id: request.id, name: request.client_name || '', phone: request.client_phone || (request.client_chat_id || '').split('@')[0].replace(/\D/g, ''),
       from: request.date_from, to: request.date_to, model: request.model, type: request.vehicle_type, lang: request.lang === 'ru' ? 'ru' : 'en'
@@ -931,8 +1000,7 @@ export async function docsDelete(staff, req, res) {
 
 export async function docsPdf(staff, req, res, url) {
   needView(staff);
-  const doc = getDoc(url.searchParams.get('id'));
-  if (!doc) throw new HttpError(404, 'unknown_document');
+  const doc = ownDoc(staff, url.searchParams.get('id'));
   const pdf = await call(() => documentPdf(doc));
   res.writeHead(200, {
     'Content-Type': 'application/pdf', 'Cache-Control': 'no-store',
@@ -944,8 +1012,7 @@ export async function docsPdf(staff, req, res, url) {
 export async function docsSign(staff, req, res) {
   needEdit(staff);
   const { id, who, png } = await readJson(req, MAX_SIGN_BYTES * 2);
-  const doc = getDoc(id);
-  if (!doc) throw new HttpError(404, 'unknown_document');
+  const doc = ownDoc(staff, id);
   checkNotPending(doc);
   await call(() => saveSignature(doc, String(who), png, 'screen'));
   console.log(`Document ${doc.number} (${doc.kind}) signed by ${who} on screen, staff ${staff.email}`);
@@ -955,8 +1022,7 @@ export async function docsSign(staff, req, res) {
 export async function docsUnsign(staff, req, res) {
   needEdit(staff);
   const { id, who } = await readJson(req);
-  const doc = getDoc(id);
-  if (!doc) throw new HttpError(404, 'unknown_document');
+  const doc = ownDoc(staff, id);
   const sigs = signaturesOf(doc);
   delete sigs[who];
   fs.rmSync(path.join(DOCS_DIR, String(doc.id), `sign-${who}.png`), { force: true });
@@ -973,8 +1039,7 @@ const LINK_TEXT = {
 export async function docsLink(staff, req, res) {
   needEdit(staff);
   const { id, send } = await readJson(req);
-  const doc = getDoc(id);
-  if (!doc) throw new HttpError(404, 'unknown_document');
+  const doc = ownDoc(staff, id);
   checkNotPending(doc);
   const token = crypto.randomBytes(24).toString('base64url');
   const expires = new Date(Date.now() + SIGN_DAYS * 86400000).toISOString();
@@ -998,8 +1063,7 @@ export async function docsLink(staff, req, res) {
 export async function docsSend(staff, req, res) {
   needEdit(staff);
   const { id, phone } = await readJson(req);
-  const doc = getDoc(id);
-  if (!doc) throw new HttpError(404, 'unknown_document');
+  const doc = ownDoc(staff, id);
   checkNotPending(doc);
   const contract = doc.kind === 'contract' ? doc : getDoc(doc.contract_id);
   const to = await call(() => sendToClient(doc, phone || rowData(contract).renter?.phone));
@@ -1019,6 +1083,7 @@ export async function docsIssue(staff, req, res) {
   const { id } = await readJson(req);
   const doc = getDoc(id);
   if (!doc || doc.kind !== 'contract') throw new HttpError(404, 'unknown_contract');
+  if (!isOwnDoc(staff, doc)) throw new HttpError(403, 'not_own');
   if (issuedOf(doc)) throw new HttpError(409, 'already_issued');
   checkNotPending(doc);
   const c = rowData(doc);
@@ -1030,6 +1095,12 @@ export async function docsIssue(staff, req, res) {
   const today = bangkokNow().slice(0, 10);
   const from = (c.from || '').slice(0, 10);
   const kind = from && from > today ? 'reserve' : 'rent';
+  // Агент вне офиса выдаёт только свободную на даты договора технику (его бронь по договору не мешает)
+  if (isExternal(staff)) {
+    const snap = await getPortalSnapshot().catch(() => null);
+    const car = snap?.cars.find((x) => x.vehicleId === vehicle.id);
+    if (!car || !freeOnDates(car, from && from > today ? from : today, c.to.slice(0, 10), Number(c.bookingOpId) || null)) throw new HttpError(409, 'busy_dates');
+  }
   let event;
   try {
     event = addStatusEvent(vehicle, { kind, from, to: c.to.slice(0, 10), clientName: c.renter?.name, clientPhone: c.renter?.phone, note: doc.number, docId: doc.id }, staff);
@@ -1139,6 +1210,7 @@ export async function docsUnissue(staff, req, res) {
   needEdit(staff);
   const { id } = await readJson(req);
   const doc = getDoc(id);
+  if (doc && !isOwnDoc(staff, doc)) throw new HttpError(403, 'not_own');
   const issued = doc ? issuedOf(doc) : null;
   if (!issued) throw new HttpError(404, 'not_issued');
   const e = undoEvent(issued.eventId, staff);
@@ -1165,6 +1237,7 @@ export async function docsPhotoUpload(staff, req, res, url) {
   needEdit(staff);
   const contract = getDoc(url.searchParams.get('contract'));
   if (!contract || contract.kind !== 'contract') throw new HttpError(404, 'unknown_contract');
+  if (!isOwnDoc(staff, contract)) throw new HttpError(403, 'not_own');
   const caption = PHOTO_CAPTIONS[url.searchParams.get('caption')] ? url.searchParams.get('caption') : 'other';
   const buffer = await readBody(req, 6 * 1024 * 1024);
   if (buffer.length < 1000 || buffer[0] !== 0xff || buffer[1] !== 0xd8) throw new HttpError(400, 'bad_photo');
@@ -1188,6 +1261,7 @@ export async function docsPhotoUpload(staff, req, res, url) {
 export async function docsPhotoGet(staff, req, res, url) {
   needView(staff);
   const doc = getDoc(url.searchParams.get('id'));
+  if (doc && !isOwnDoc(staff, doc)) throw new HttpError(403, 'not_own');
   const photo = doc?.kind === 'photos' || doc?.kind === 'return' ? rowData(doc).photos?.[Number(url.searchParams.get('i'))] : null;
   if (!photo) throw new HttpError(404, 'unknown_photo');
   res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=3600' });
@@ -1199,6 +1273,7 @@ export async function docsPhotoDelete(staff, req, res) {
   const { id, index } = await readJson(req);
   const doc = getDoc(id);
   if (!doc || doc.kind !== 'photos') throw new HttpError(404, 'unknown_document');
+  if (!isOwnDoc(staff, doc)) throw new HttpError(403, 'not_own');
   const data = rowData(doc);
   const [removed] = (data.photos || []).splice(Number(index), 1);
   if (!removed) throw new HttpError(404, 'unknown_photo');

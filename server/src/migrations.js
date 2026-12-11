@@ -1869,8 +1869,36 @@ export const MIGRATIONS = [
   { version: 38, name: 'Ремонт до какого дня; сверка дат броней с Автопрокатом', up: repairUntil },
   { version: 39, name: 'Удаление статуса админом (аренда, бронь, ремонт) с причиной', up: statusDeletes },
   { version: 40, name: 'Правки сообщений рабочей группы: прочитана ли новая версия', up: waEdits },
-  { version: 41, name: 'Своя цена в договоре: менеджер сам даёт скидку до 30 %, причины «Друзья» и «Торг»', up: contractOwnPrice }
+  { version: 41, name: 'Своя цена в договоре: менеджер сам даёт скидку до 30 %, причины «Друзья» и «Торг»', up: contractOwnPrice },
+  { version: 42, name: 'Наличные агента вне офиса: сдал в офис, оставил себе комиссию', up: agentCash }
 ];
+
+/**
+ * Миграция 42: агент вне офиса сам берёт деньги у клиентов (решение владельца 11.12). Сколько у него
+ * на руках, портал считает по его записям в кассе; здесь — когда он сдал деньги в офис и сколько
+ * оставил себе в счёт комиссии (это ещё и выплата комиссии: payout_id → agent_payouts)
+ */
+function agentCash(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS agent_cash (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      staff_email TEXT NOT NULL,
+      staff_name  TEXT,
+      source_id   INTEGER,
+      at          TEXT NOT NULL,
+      currency    TEXT NOT NULL DEFAULT 'THB',
+      amount      REAL NOT NULL DEFAULT 0,
+      kept        INTEGER NOT NULL DEFAULT 0,
+      payout_id   INTEGER,
+      note        TEXT,
+      by_email    TEXT,
+      by_name     TEXT,
+      deleted_at  TEXT,
+      deleted_by  TEXT
+    );
+    CREATE INDEX IF NOT EXISTS agent_cash_staff ON agent_cash (staff_email);
+  `);
+}
 
 /**
  * Миграция 41: цена договора «Полный прайс / Своя цена» (решение владельца 10.12). Менеджер сам даёт

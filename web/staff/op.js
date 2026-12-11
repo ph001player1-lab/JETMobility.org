@@ -113,6 +113,7 @@
         const r = await api('/op/drafts');
         st.drafts = r.drafts;
         st.allowed = r.allowed;
+        st.ownRentals = r.ownRentals || null;
         st.payCats = r.payCats || st.payCats;
       } catch { /* список не нужен для новой операции */ }
     }
@@ -328,9 +329,18 @@
       const digits = q.replace(/\D/g, '');
       const sort = SUBJECT[kind]?.sort || 'all';
       let list = vehicles().map((v) => ({ v, car: ctx.car?.(v.id) || null }));
+      // Агент вне офиса принимает, продлевает и меняет технику только в своих арендах:
+      // список — сразу его аренды (статус в календаре мог ещё не обновиться)
+      const ownOnly = Boolean(st.ownRentals) && ['return', 'extend', 'swap'].includes(kind);
+      if (ownOnly) {
+        const own = new Set(st.ownRentals);
+        list = list.filter(({ v }) => own.has(v.id));
+      }
       if (q) {
         list = list.filter(({ v, car }) => (digits.length >= 2 && plateDigits(v.plate).includes(digits))
           || vName(v).toLowerCase().includes(q) || String(v.plate).toLowerCase().includes(q) || String(car?.renter?.name || '').toLowerCase().includes(q));
+      } else if (ownOnly) {
+        // уже только свои аренды
       } else if (sort === 'rent') {
         list = list.filter(({ car }) => car?.status === 'rent');
       } else {
@@ -1415,6 +1425,7 @@
         st.allowed = r.allowed;
         st.payees = r.payees || [];
         st.couriers = r.couriers || [];
+        st.ownRentals = r.ownRentals || null;
         st.payCats = r.payCats || st.payCats;
         // На значке — только начатые операции (пустые не считаем)
         return r.drafts.filter((d) => d.filled !== false).length;

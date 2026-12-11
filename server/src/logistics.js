@@ -20,7 +20,7 @@
 
 import * as db from './db.js';
 import { HttpError, sendJson } from './http.js';
-import { roleOf } from './roles.js';
+import { roleOf, can, isExternal } from './roles.js';
 import { allStaff, aiRolePerms, AI_DISPATCHER_ROLE } from './access.js';
 import { aiBotSettings, aiAllowed, aiBotModel } from './itSettings.js';
 import { staffIndex } from './game.js';
@@ -90,7 +90,9 @@ export function dispatcherTasks() {
 export const dispatcherOn = () => aiBotSettings('dispatcher').on;
 
 /** Курьеры — сотрудники отдела «Логистика» (по роли в «Доступах») */
-export const couriers = () => allStaff().filter((s) => deptOfRole(s.roleId) === 'log');
+// Агент вне офиса, который сам выдаёт или принимает технику, тоже возит её клиентам: поездки — ему
+const agentDriver = (s) => { const x = { role: s.roleId }; return isExternal(x) && (can(x, 'op_issue.edit') || can(x, 'op_return.edit')); };
+export const couriers = () => allStaff().filter((s) => deptOfRole(s.roleId) === 'log' || agentDriver(s));
 
 /* ------------------------------------------------------------ Отчёт */
 
@@ -229,6 +231,8 @@ export async function logisticsReport({ from, to } = {}, now = Date.now()) {
 
   const out = [];
   for (const { staff, days } of people.values()) {
+    // Агент вне офиса — не в штате: смен «пришёл/ушёл» и переработок у него нет, только поездки
+    const shifts = tasks.shifts && !agentDriver(staff);
     const dayList = [...days.values()].sort((x, y) => y.day.localeCompare(x.day)).map((d) => {
       const start = d.startMark || d.first;
       const end = d.endMark && d.endMark > start ? d.endMark : d.last;
@@ -237,11 +241,11 @@ export async function logisticsReport({ from, to } = {}, now = Date.now()) {
       return {
         day: d.day,
         start, end, hours,
-        overtime: tasks.shifts ? round1(Math.max(0, hours - rules.overtimeHours)) : null,
-        noStart: tasks.shifts ? !d.startMark : null,
+        overtime: shifts ? round1(Math.max(0, hours - rules.overtimeHours)) : null,
+        noStart: shifts ? !d.startMark : null,
         // Сегодня «ушёл» ещё впереди
         // «Ушёл» не отмечен — только за прошлые смены: ночью (до 5 утра) вчерашняя смена ещё идёт
-        noEnd: tasks.shifts ? !d.endMark && d.day < workDay(iso(now)) : null,
+        noEnd: shifts ? !d.endMark && d.day < workDay(iso(now)) : null,
         trips: tasks.trips ? trips.map(({ fresh, ...x }) => x) : [],
         noPhoto: tasks.photos ? trips.filter((x) => !x.photos && !x.fresh).length : null,
         notes: tasks.notes ? d.notes.sort((x, y) => x.at.localeCompare(y.at)) : [],
@@ -255,9 +259,10 @@ export async function logisticsReport({ from, to } = {}, now = Date.now()) {
       trips: sum((d) => d.trips.length),
       offHours: sum((d) => d.trips.filter((x) => x.off).length),
       hours: round1(sum((d) => d.hours)),
-      overtime: tasks.shifts ? round1(sum((d) => d.overtime)) : null,
-      overtimeDays: tasks.shifts ? dayList.filter((d) => d.overtime > 0).length : null,
-      marks: tasks.shifts ? sum((d) => (d.noStart ? 1 : 0) + (d.noEnd ? 1 : 0)) : null,
+      overtime: shifts ? round1(sum((d) => d.overtime)) : null,
+      overtimeDays: shifts ? dayList.filter((d) => d.overtime > 0).length : null,
+      marks: shifts ? sum((d) => (d.noStart ? 1 : 0) + (d.noEnd ? 1 : 0)) : null,
+      agent: agentDriver(staff),
       noPhoto: tasks.photos ? sum((d) => d.noPhoto) : null,
       notes: sum((d) => d.notes.length),
       dayList

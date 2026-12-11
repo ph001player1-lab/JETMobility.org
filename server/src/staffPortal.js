@@ -113,7 +113,7 @@ import { listTickets, ticketsBadge, createTicket, uploadShot, getShot, setTicket
 import { pushKey, pushSubscribe, pushUnsubscribe, pushDevices, attention, attentionNoReply } from './push.js';
 import { noteLogin, loginTroubleRoute, loginTroubles, clearTrouble } from './loginTrouble.js';
 import { avatarsGet, avatarSave } from './avatars.js';
-import { agentCabinet, agentRequest, agentPayout, agentPayoutDelete, ownClientTails } from './agent.js';
+import { agentCabinet, agentRequest, agentPayout, agentPayoutDelete, ownClientTails, agentCashHandover, agentCashDelete, agentsCash, canAcceptAgentCash } from './agent.js';
 import { investorCabinet, investorPayout, investorPayoutDelete, investorList } from './investor.js';
 import { gReport as g } from './groupTexts.js';
 import { escapeHtml } from './format.js';
@@ -1482,9 +1482,16 @@ async function finance(staff, req, res, url) {
   if (Date.parse(to) - Date.parse(from) > 366 * 86400000) from = new Date(Date.parse(to) - 366 * 86400000).toISOString().slice(0, 10);
   // Имена клиентов в сверке — только тем, кому открыты контакты клиентов
   // Зарплата по людям — только тем, кому открыт табель
-  sendJson(res, 200, await financeReport({ from, to }, Date.now(), {
+  const report = await financeReport({ from, to }, Date.now(), {
     clientsVisible: can(staff, 'clients.view'), timesheetVisible: can(staff, 'timesheet.view')
-  }));
+  });
+  // Агенты вне офиса: наличные на руках, их комиссия и «вернуть в офис» — отдельно от кассы сотрудников
+  const agents = agentsCash();
+  const names = new Set(agents.map((a) => a.name));
+  report.cash.holders = report.cash.holders.filter((h) => !names.has(h.name));
+  report.cash.agents = agents;
+  report.cash.canAcceptAgent = canAcceptAgentCash(staff);
+  sendJson(res, 200, report);
 }
 
 /** POST /api/staff/finance/loans { text } — платежи по кредитам машин, только админ */
@@ -1894,6 +1901,8 @@ const ROUTES = {
   'POST /api/staff/agent/request': signedIn(agentRequest),
   'POST /api/staff/agent/payout': signedIn(agentPayout),
   'POST /api/staff/agent/payout/delete': signedIn(agentPayoutDelete),
+  'POST /api/staff/agent/cash/handover': signedIn(agentCashHandover),
+  'POST /api/staff/agent/cash/delete': signedIn(agentCashDelete),
   'GET /api/staff/investor': signedIn(investorCabinet),
   'POST /api/staff/investor/payout': signedIn(investorPayout),
   'POST /api/staff/investor/payout/delete': signedIn(investorPayoutDelete),

@@ -29,10 +29,10 @@ import { nowIso } from './util.js';
 import * as db from './db.js';
 import { config } from './config.js';
 import { HttpError, sendJson, readJson, rateLimiter } from './http.js';
-import { can } from './roles.js';
+import { can, isExternal } from './roles.js';
 import { sourceById, sourceByCode, sourceLinks, allSources } from './marketing.js';
 import { requestRentals } from './crm.js';
-import { agentsOfSource, allStaff } from './access.js';
+import { agentsOfSource, allStaff, staffById } from './access.js';
 import { publishRequest, addTakenListener } from './staff.js';
 import { getFleet, plateKey } from './fleet.js';
 import { priceActive, priceView, listSeasons } from './price.js';
@@ -41,6 +41,9 @@ import { telegramEnabled, sendMessage } from './telegram/api.js';
 import { mailEnabled, sendMail } from './mail.js';
 import { escapeHtml, VEHICLE_TYPES } from './format.js';
 import { todayIso } from './dates.js';
+import { tail9, ownClientTails, isOwnClient } from './agentClients.js';
+
+export { ownClientTails, isOwnClient };
 
 const DAY_MS = 86400000;
 const ACCRUE_EVERY_MS = 60 * 60 * 1000;
@@ -86,6 +89,8 @@ const TEXTS = {
     accruedLine: '• {model} {from}–{to}: аренда {sum}, комиссия {amount}',
     payout: '💸 <b>Записана выплата {amount}</b> ({date}). Остаток к выплате: {balance}.',
     subjectTaken: 'Заявка #{id} взята в работу', subjectAccrued: 'Начислена комиссия {total}', subjectPayout: 'Выплата {amount}',
+    handover: '💵 <b>Офис принял от вас {amount}</b>{kept}. Сейчас на руках: {hand}, вернуть в офис: {office}.',
+    handoverKept: ', комиссию {kept} вы оставили себе', subjectHandover: 'Офис принял {amount}',
     link: '👉 Ваш кабинет: {url}'
   },
   en: {
@@ -94,6 +99,8 @@ const TEXTS = {
     accruedLine: '• {model} {from}–{to}: rental {sum}, commission {amount}',
     payout: '💸 <b>Payout recorded: {amount}</b> ({date}). Balance to pay: {balance}.',
     subjectTaken: 'Request #{id} was taken', subjectAccrued: 'Commission accrued: {total}', subjectPayout: 'Payout {amount}',
+    handover: '💵 <b>The office received {amount} from you</b>{kept}. On hand now: {hand}, to return to the office: {office}.',
+    handoverKept: ', you kept your commission {kept}', subjectHandover: 'Office received {amount}',
     link: '👉 Your cabinet: {url}'
   },
   th: {
@@ -102,6 +109,8 @@ const TEXTS = {
     accruedLine: '• {model} {from}–{to}: ค่าเช่า {sum}, ค่าคอมมิชชั่น {amount}',
     payout: '💸 <b>บันทึกการจ่ายเงิน {amount}</b> ({date}) ยอดคงเหลือ: {balance}',
     subjectTaken: 'รับคำขอ #{id} แล้ว', subjectAccrued: 'ค่าคอมมิชชั่น {total}', subjectPayout: 'จ่ายเงิน {amount}',
+    handover: '💵 <b>สำนักงานรับเงิน {amount} จากคุณแล้ว</b>{kept} เงินสดในมือตอนนี้: {hand} ต้องคืนสำนักงาน: {office}',
+    handoverKept: ' (คุณเก็บค่าคอมมิชชั่น {kept} ไว้เอง)', subjectHandover: 'สำนักงานรับเงิน {amount}',
     link: '👉 หน้าของคุณ: {url}'
   }
 };
@@ -115,23 +124,26 @@ const dm = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}` : '?');
 
 /** Сообщение всем агентам источника: Telegram, если не дошло — письмо */
 async function notifyAgents(sourceId, build) {
-  for (const agent of agentsOfSource(sourceId)) {
-    const lang = langOf(agent.email);
-    const { text, subject } = build(lang);
-    const body = `${text}\n\n${tx(lang, 'link', { url: `${config.staff.url}/#cabinet` })}`;
-    if (telegramEnabled && agent.telegramId) {
-      try {
-        await sendMessage(agent.telegramId, body, { disable_web_page_preview: true });
-        continue;
-      } catch (err) {
-        console.error(`Agent notice to ${agent.email || agent.name} via Telegram failed (${err.message})`);
-      }
+  for (const agent of agentsOfSource(sourceId)) await notifyAgent(agent, build);
+}
+
+/** Сообщение одному агенту: Telegram, если не дошло — письмо */
+async function notifyAgent(agent, build) {
+  const lang = langOf(agent.email);
+  const { text, subject } = build(lang);
+  const body = `${text}\n\n${tx(lang, 'link', { url: `${config.staff.url}/#cabinet` })}`;
+  if (telegramEnabled && agent.telegramId) {
+    try {
+      await sendMessage(agent.telegramId, body, { disable_web_page_preview: true });
+      return;
+    } catch (err) {
+      console.error(`Agent notice to ${agent.email || agent.name} via Telegram failed (${err.message})`);
     }
-    if (!mailEnabled || !agent.email) continue;
-    const plain = body.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-    await sendMail({ to: agent.email, subject, text: plain })
-      .catch((err) => console.error(`Agent notice mail to ${agent.email} failed:`, err.message));
   }
+  if (!mailEnabled || !agent.email) return;
+  const plain = body.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  await sendMail({ to: agent.email, subject, text: plain })
+    .catch((err) => console.error(`Agent notice mail to ${agent.email} failed:`, err.message));
 }
 
 /** Заявку агента взяли в работу (Telegram-кнопка, «+» в WhatsApp-группе) */
@@ -328,6 +340,9 @@ export async function agentCabinetData(staff, url) {
     accruals: accruals.map((a) => ({ requestId: a.request_id, model: a.model, from: a.date_from, to: a.date_to, sum: a.sum, percent: a.percent, amount: a.amount, at: a.accrued_at })),
     payouts: payouts.map((p) => ({ id: p.id, amount: p.amount, date: p.paid_on, method: p.method || '', note: p.note || '', by: p.by_name || p.by_email || '' })),
     requests,
+    // Наличные на руках: свои — агенту вне офиса; в просмотре — у каждого агента источника
+    cash: preview ? agentsOfSource(s.id).filter(outsideAgent).map(agentCash) : isExternal(staff) ? [agentCash(staff)] : [],
+    canAcceptCash: preview && canAcceptAgentCash(staff),
     prices: url.searchParams.get('prices') === '0' ? null : await pricesForAgent()
   };
 }
@@ -375,42 +390,9 @@ export async function agentRequest(staff, req, res, url) {
 
 /* ------------------------------------------- Агент вне офиса: свои клиенты, бронь */
 
-// Хвост номера для сравнения: последние 9 цифр (код страны и «0» в начале не мешают)
-const tail9 = (phone) => {
-  const digits = String(phone || '').replace(/\D/g, '');
-  return digits.length >= 6 ? digits.slice(-9) : null;
-};
-
 const qa = {
-  sourceRequests: db.raw.prepare('SELECT client_phone FROM requests WHERE source_ref = ?'),
-  ownOps: db.raw.prepare("SELECT form FROM op_drafts WHERE staff_email = ? AND status = 'done'"),
   openOfSource: db.raw.prepare(`SELECT * FROM requests WHERE source_ref = ? AND status IN ('new', 'taken') AND merged_into IS NULL
     AND (kind IS NULL OR kind != 'question') ORDER BY id DESC LIMIT 200`)
-};
-
-/**
- * Свои клиенты агента — хвосты их номеров: пришли по его заявкам и ссылкам (источник из «Маркетинга»)
- * или он сам провёл по ним операцию. Чужих клиентов агент в поиске не видит
- */
-export function ownClientTails(staff) {
-  const out = new Set();
-  const s = staff?.sourceId ? sourceById(staff.sourceId) : null;
-  if (s) for (const r of qa.sourceRequests.all(s.code)) { const t = tail9(r.client_phone); if (t) out.add(t); }
-  if (staff?.email) {
-    for (const r of qa.ownOps.all(staff.email)) {
-      let form = null;
-      try { form = JSON.parse(r.form); } catch { /* пустая форма */ }
-      const t = tail9(form?.clientPhone);
-      if (t) out.add(t);
-    }
-  }
-  return out;
-}
-
-/** Номер — клиент этого агента? */
-export const isOwnClient = (staff, phone, tails = ownClientTails(staff)) => {
-  const t = tail9(phone);
-  return Boolean(t && tails.has(t));
 };
 
 /**
@@ -465,6 +447,129 @@ export async function agentPayoutDelete(staff, req, res) {
   const row = q.payout.get(Number(id) || 0);
   if (!row) throw new HttpError(404, 'unknown_payout');
   q.deletePayout.run(row.id);
+  // Выплата «оставил из наличных» — эти деньги снова у агента на руках (сдача кассы без неё)
+  db.raw.prepare('UPDATE agent_cash SET kept = 0, payout_id = NULL WHERE payout_id = ?').run(row.id);
+  db.raw.prepare('UPDATE agent_cash SET deleted_at = ?, deleted_by = ? WHERE deleted_at IS NULL AND amount = 0 AND kept = 0').run(nowIso(), staff.name || staff.email);
   console.log(`Agent payout #${row.id} (${row.amount} THB, source #${row.source_id}) deleted by ${staff.email}`);
+  sendJson(res, 200, { ok: true });
+}
+
+/* ----------------------------------------- Наличные агента вне офиса (на руках) */
+
+const qc = {
+  moves: db.raw.prepare('SELECT dir, currency, amount, method FROM cash_moves WHERE deleted_at IS NULL AND by_email = ?'),
+  expenses: db.raw.prepare("SELECT currency, amount FROM expenses WHERE deleted_at IS NULL AND method = 'cash' AND by_email = ?"),
+  list: db.raw.prepare('SELECT * FROM agent_cash WHERE staff_email = ? AND deleted_at IS NULL ORDER BY at DESC, id DESC'),
+  one: db.raw.prepare('SELECT * FROM agent_cash WHERE id = ? AND deleted_at IS NULL'),
+  add: db.raw.prepare(`INSERT INTO agent_cash (staff_email, staff_name, source_id, at, currency, amount, kept, payout_id, note, by_email, by_name)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+  remove: db.raw.prepare('UPDATE agent_cash SET deleted_at = ?, deleted_by = ? WHERE id = ?')
+};
+const CASH_CURRENCIES = ['THB', 'USD', 'EUR', 'RUB'];
+const KEPT_METHOD = 'kept_cash';
+
+/** Агент вне офиса (роль с «🤝 Агент вне офиса»), активный */
+const outsideAgent = (s) => Boolean(s?.email) && s.active !== false && s.workStatus !== 'fired' && isExternal({ role: s.roleId });
+
+/**
+ * Наличные агента: что у него на руках по валютам — всё, что он взял наличными у клиентов (касса
+ * портала: выдача, бронь, доплаты), минус отданное наличными (залоги, расходы), минус сданное в офис
+ * и оставленное себе в счёт комиссии. Комиссию к получению он по умолчанию оставляет себе из батов:
+ * keep — сколько оставить, toOffice — сколько вернуть в офис.
+ */
+export function agentCash(agent) {
+  const email = String(agent?.email || '');
+  const hand = {};
+  const add = (cur, n) => { hand[cur] = (hand[cur] || 0) + n; };
+  // Способ не указан (старые записи) — наличные, как в «Финансах»
+  for (const m of email ? qc.moves.all(email) : []) if (!m.method || m.method === 'cash') add(m.currency, m.dir === 'in' ? m.amount : -m.amount);
+  for (const e of email ? qc.expenses.all(email) : []) add(e.currency, -e.amount);
+  const handovers = email ? qc.list.all(email) : [];
+  for (const h of handovers) {
+    if (h.amount) add(h.currency, -h.amount);
+    if (h.kept) add('THB', -h.kept);
+  }
+  const onHand = Object.fromEntries(Object.entries(hand).map(([c, v]) => [c, round(v)]).filter(([, v]) => v));
+  const s = agent?.sourceId ? sourceById(agent.sourceId) : null;
+  const commissionDue = s ? Math.max(0, balanceOf(s.id).balance) : 0;
+  const thb = Math.max(0, onHand.THB || 0);
+  const keep = Math.min(commissionDue, thb);
+  const toOffice = Object.fromEntries(Object.entries(onHand).map(([c, v]) => [c, c === 'THB' ? thb - keep : Math.max(0, v)]).filter(([, v]) => v > 0));
+  return {
+    staffId: agent?.id || null, name: agent?.name || agent?.email || '', onHand, commissionDue, keep, toOffice,
+    lastHandover: handovers[0]?.at || null,
+    handovers: handovers.slice(0, 20).map((h) => ({ id: h.id, at: h.at, currency: h.currency, amount: round(h.amount), kept: h.kept || 0, note: h.note || '', by: h.by_name || h.by_email || '' }))
+  };
+}
+
+/** Все агенты вне офиса с наличными (для «Финансов»): у кого что-то на руках или уже сдавали */
+export function agentsCash() {
+  return allStaff().filter(outsideAgent).map(agentCash).filter((a) => Object.keys(a.onHand).length || a.handovers.length);
+}
+
+/** Кто принимает деньги от агента: «Финансы: меняет», «Маркетинг: меняет» или админ */
+export const canAcceptAgentCash = (staff) => can(staff, 'finance.edit') || can(staff, 'marketing.edit') || can(staff, 'access.admin');
+
+const amountOf = (v) => round(String(v ?? '').replace(/[\s,]/g, ''));
+
+/**
+ * POST …/agent/cash/handover { staffId, amount, currency, kept, note } — агент сдал наличные в офис;
+ * kept — сколько батов он оставил себе в счёт комиссии (это же выплата комиссии в кабинете)
+ */
+export async function agentCashHandover(staff, req, res) {
+  if (!canAcceptAgentCash(staff)) throw new HttpError(403, 'read_only');
+  const body = await readJson(req);
+  const agent = staffById(body.staffId);
+  if (!agent || !outsideAgent(agent)) throw new HttpError(404, 'unknown_agent');
+  const currency = CASH_CURRENCIES.includes(body.currency) ? body.currency : 'THB';
+  const amount = Math.max(0, amountOf(body.amount));
+  const kept = currency === 'THB' ? Math.max(0, amountOf(body.kept)) : 0;
+  if (!(amount > 0) && !(kept > 0)) throw new HttpError(400, 'bad_amount');
+  if (amount > 10000000 || kept > 10000000) throw new HttpError(400, 'bad_amount');
+  const now = agentCash(agent);
+  if (kept > now.commissionDue) throw new HttpError(400, 'kept_above_commission');
+  const s = agent.sourceId ? sourceById(agent.sourceId) : null;
+  if (kept && !s) throw new HttpError(400, 'no_cabinet');
+  const note = clean(body.note, 300) || null;
+  const at = nowIso();
+  let payoutId = null;
+  db.raw.exec('BEGIN');
+  try {
+    if (kept) {
+      payoutId = Number(q.addPayout.run(s.id, kept, todayIso(), KEPT_METHOD, note, staff.email, staff.name || staff.email, at).lastInsertRowid);
+    }
+    qc.add.run(agent.email, agent.name || agent.email, s?.id || null, at, currency, amount, kept, payoutId, note, staff.email, staff.name || staff.email);
+    db.raw.exec('COMMIT');
+  } catch (err) {
+    db.raw.exec('ROLLBACK');
+    throw err;
+  }
+  console.log(`Agent cash: ${agent.email} handed ${amount} ${currency}${kept ? `, kept ${kept} THB commission` : ''} — accepted by ${staff.email}`);
+  const after = agentCash(agent);
+  const money = (o) => Object.entries(o).map(([c, v]) => (c === 'THB' ? baht(v) : `${new Intl.NumberFormat('en-US').format(v)} ${c}`)).join(' + ') || baht(0);
+  const given = currency === 'THB' ? baht(amount) : `${new Intl.NumberFormat('en-US').format(amount)} ${currency}`;
+  notifyAgent(agent, (lang) => ({
+    text: tx(lang, 'handover', { amount: given, kept: kept ? tx(lang, 'handoverKept', { kept: baht(kept) }) : '', hand: money(after.onHand), office: money(after.toOffice) }),
+    subject: tx(lang, 'subjectHandover', { amount: given })
+  })).catch((err) => console.error('Agent handover notice failed:', err.message));
+  sendJson(res, 200, { ok: true, cash: after });
+}
+
+/** POST …/agent/cash/delete { id } — запись о сдаче ошибочна: убрать (и выплату комиссии из неё) */
+export async function agentCashDelete(staff, req, res) {
+  if (!canAcceptAgentCash(staff)) throw new HttpError(403, 'read_only');
+  const { id } = await readJson(req);
+  const row = qc.one.get(Number(id) || 0);
+  if (!row) throw new HttpError(404, 'unknown_handover');
+  db.raw.exec('BEGIN');
+  try {
+    qc.remove.run(nowIso(), staff.name || staff.email, row.id);
+    if (row.payout_id) q.deletePayout.run(row.payout_id);
+    db.raw.exec('COMMIT');
+  } catch (err) {
+    db.raw.exec('ROLLBACK');
+    throw err;
+  }
+  console.log(`Agent cash handover #${row.id} (${row.staff_email}) deleted by ${staff.email}`);
   sendJson(res, 200, { ok: true });
 }

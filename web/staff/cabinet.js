@@ -61,7 +61,9 @@
     const st = {
       data: null, failed: null, source: null, season: null, qr: null, msg: null, payMsg: null, sending: false,
       form: { name: '', phone: '', type: '', model: '', from: '', to: '', comment: '' },
-      pay: { amount: '', date: '', method: '', note: '' }
+      pay: { amount: '', date: '', method: '', note: '' },
+      // Приём наличных от агента: открытая форма (staffId) и её поля
+      cashOpen: null, cash: { amount: '', currency: 'THB', kept: '', note: '' }, cashMsg: null
     };
     // Ноль — «0 ฿», а не прочерк: «к выплате 0» — это ответ, а не «нет данных»
     const money = (n) => (Number(n) ? ctx.money(n) : '0 ฿');
@@ -100,6 +102,7 @@
         <div class="cab-grid">
           <div class="cab-col">
             ${renderRequests(d)}
+            ${d.cash?.length ? renderCash(d) : ''}
             ${renderMoney(d)}
           </div>
           <div class="cab-col">
@@ -235,7 +238,7 @@
         <tr><td>${dm(a.from)}–${dm(a.to)}</td><td>${esc(a.model || '—')}</td><td class="num">${esc(money(a.sum))}</td><td class="num cab-pctcol">${a.percent}%</td><td class="num"><b>${esc(money(a.amount))}</b></td></tr>`).join('');
       const pays = d.payouts.map((p) => `
         <li>
-          <b>${esc(money(p.amount))}</b> · ${esc(dmy(p.date))}${p.method ? ` · ${esc(p.method)}` : ''}${p.note ? ` · ${esc(p.note)}` : ''}
+          <b>${esc(money(p.amount))}</b> · ${esc(dmy(p.date))}${p.method ? ` · ${esc(p.method === 'kept_cash' ? t('cab.keptCash') : p.method)}` : ''}${p.note ? ` · ${esc(p.note)}` : ''}
           ${d.canPay ? `<button type="button" class="link cab-danger" data-cab-paydel="${p.id}">${esc(t('cab.payDelete'))}</button>` : ''}
         </li>`).join('');
       const pay = st.pay;
@@ -263,6 +266,57 @@
           <h4>${esc(t('cab.payouts'))}</h4>
           ${pays ? `<ul class="cab-payouts">${pays}</ul>` : `<p class="cab-muted">${esc(t('cab.noPayouts'))}</p>`}
           ${payForm}
+        </section>`;
+    }
+
+    /** Сумма в валюте: баты — как везде, остальные — «100 USD» */
+    const cur = (v, c) => (c === 'THB' ? money(v) : `${new Intl.NumberFormat('en-US').format(v)} ${c}`);
+    const curList = (obj) => Object.entries(obj || {}).map(([c, v]) => cur(v, c)).join(' · ') || '0 ฿';
+
+    /** «💵 Наличные на руках»: агент вне офиса принимает деньги у клиентов, комиссию оставляет себе */
+    function renderCash(d) {
+      const cards = d.cash.map((a) => {
+        const open = d.canAcceptCash && st.cashOpen === a.staffId;
+        const f = st.cash;
+        const list = a.handovers.slice(0, 6).map((h) => `
+          <li>${esc(dmy(h.at.slice(0, 10)))} · ${h.amount ? `${esc(t('cab.cash.handed'))} <b>${esc(cur(h.amount, h.currency))}</b>` : ''}${h.amount && h.kept ? ' · ' : ''}${h.kept ? `${esc(t('cab.cash.keptOne'))} <b>${esc(money(h.kept))}</b>` : ''}${h.note ? ` · ${esc(h.note)}` : ''}${h.by ? ` <span class="cab-muted">· ${esc(t('cab.cash.by', { name: h.by }))}</span>` : ''}
+            ${d.canAcceptCash ? `<button type="button" class="link cab-danger" data-cab-cashdel="${h.id}">${esc(t('cab.payDelete'))}</button>` : ''}</li>`).join('');
+        const form = open ? `
+          <form class="cab-pay" data-cab-cash="${a.staffId}" novalidate>
+            <h4>${esc(t('cab.cash.acceptTitle'))}</h4>
+            <div class="cab-pay__grid">
+              <label class="field"><span>${esc(t('cab.cash.amount'))}</span><input class="search" name="amount" inputmode="decimal" value="${esc(f.amount)}"></label>
+              <label class="field"><span>${esc(t('cab.cash.currency'))}</span><select class="search" name="currency">${['THB', 'USD', 'EUR', 'RUB'].map((c) => `<option value="${c}"${f.currency === c ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
+              ${f.currency === 'THB' ? `<label class="field"><span>${esc(t('cab.cash.kept'))}</span><input class="search" name="kept" inputmode="decimal" value="${esc(f.kept)}"></label>` : ''}
+              <label class="field"><span>${esc(t('cab.p.note'))}</span><input class="search" name="note" maxlength="300" value="${esc(f.note)}"></label>
+            </div>
+            <p class="cab-tip">${esc(t('cab.cash.acceptTip', { due: money(a.commissionDue) }))}</p>
+            <div class="cab-actions">
+              <button type="submit" class="btn btn--primary btn--small">${esc(t('cab.cash.save'))}</button>
+              <button type="button" class="btn btn--small" data-cab-cashcancel>${esc(t('cab.cash.cancel'))}</button>
+            </div>
+          </form>` : '';
+        return `
+          <div class="cab-cash">
+            ${d.preview ? `<h4>${esc(a.name)}</h4>` : ''}
+            <div class="cab-cash__tiles">
+              <div class="card cab-stat"><span>${esc(t('cab.cash.onHand'))}</span><b>${esc(curList(a.onHand))}</b></div>
+              <div class="card cab-stat"><span>${esc(t('cab.cash.due'))}</span><b>${esc(money(a.commissionDue))}</b></div>
+              <div class="card cab-stat"><span>${esc(t('cab.cash.keep'))}</span><b>${esc(money(a.keep))}</b></div>
+              <div class="card cab-stat cab-stat--main"><span>${esc(t('cab.cash.toOffice'))}</span><b>${esc(curList(a.toOffice))}</b></div>
+            </div>
+            ${a.lastHandover ? `<p class="cab-muted">${esc(t('cab.cash.last', { at: dmy(a.lastHandover.slice(0, 10)) }))}</p>` : ''}
+            ${list ? `<ul class="cab-payouts">${list}</ul>` : ''}
+            ${d.canAcceptCash && !open ? `<button type="button" class="btn btn--small" data-cab-cashopen="${a.staffId}">💵 ${esc(t('cab.cash.accept'))}</button>` : ''}
+            ${form}
+          </div>`;
+      }).join('');
+      return `
+        <section class="card cab-sec" aria-labelledby="cab-cash">
+          <h3 id="cab-cash">💵 ${esc(t('cab.cash.title'))}</h3>
+          <p class="cab-tip">${esc(t('cab.cash.tip'))}</p>
+          ${cards}
+          ${st.cashMsg ? `<p class="cab-msg cab-msg--${st.cashMsg.kind}" role="status">${esc(st.cashMsg.text)}</p>` : ''}
         </section>`;
     }
 
@@ -341,6 +395,40 @@
       }
     }
 
+    const CASH_ERR = { bad_amount: 'cab.err.amount', kept_above_commission: 'cab.cash.errKept', no_cabinet: 'cab.noCabinet', unknown_agent: 'cab.cash.errAgent' };
+
+    /** Открыть форму: по умолчанию «сдаёт всё, что должен офису», комиссию оставляет себе */
+    function openCash(staffId) {
+      const a = st.data.cash.find((x) => x.staffId === staffId);
+      st.cashOpen = staffId;
+      st.cashMsg = null;
+      st.cash = { amount: a?.toOffice?.THB ? String(a.toOffice.THB) : '', currency: 'THB', kept: a?.keep ? String(a.keep) : '', note: '' };
+      ctx.rerender();
+    }
+
+    async function saveCash(staffId) {
+      try {
+        await api('/agent/cash/handover', { body: { staffId, ...st.cash } });
+        st.cashOpen = null;
+        st.cashMsg = { kind: 'ok', text: t('cab.cash.saved') };
+        await load();
+      } catch (err) {
+        st.cashMsg = { kind: 'error', text: t(CASH_ERR[err.code] || 'cab.err.failed') };
+        ctx.rerender();
+      }
+    }
+
+    async function deleteCash(id) {
+      if (!window.confirm(t('cab.cash.deleteConfirm'))) return;
+      try {
+        await api('/agent/cash/delete', { body: { id } });
+        await load();
+      } catch {
+        st.cashMsg = { kind: 'error', text: t('cab.err.failed') };
+        ctx.rerender();
+      }
+    }
+
     async function copy(k, button) {
       const url = st.data.links[k];
       try {
@@ -358,13 +446,16 @@
 
     function onClick(event) {
       if (calc.onClick(event)) return true;
-      const el = event.target.closest('[data-cab-copy], [data-cab-qr], [data-cab-qrdl], [data-cab-season], [data-cab-paydel], [data-cab-close], [data-cab-url]');
+      const el = event.target.closest('[data-cab-copy], [data-cab-qr], [data-cab-qrdl], [data-cab-season], [data-cab-paydel], [data-cab-close], [data-cab-url], [data-cab-cashopen], [data-cab-cashcancel], [data-cab-cashdel]');
       if (!el) return false;
       const d = el.dataset;
       if ('cabUrl' in d) { el.select(); return true; }
       if (d.cabCopy) { copy(d.cabCopy, el); return true; }
       if (d.cabQrdl) { downloadQr(st.data.links[d.cabQrdl], `qr-${st.data.source.code}-${d.cabQrdl}`); return true; }
       if (d.cabPaydel) { deletePayout(Number(d.cabPaydel)); return true; }
+      if (d.cabCashopen) { openCash(Number(d.cabCashopen)); return true; }
+      if (d.cabCashdel) { deleteCash(Number(d.cabCashdel)); return true; }
+      if ('cabCashcancel' in d) { st.cashOpen = null; st.cashMsg = null; ctx.rerender(); return true; }
       if ('cabClose' in d) { ctx.closePreview(); return true; }
       if (d.cabQr) st.qr = st.qr === d.cabQr ? null : d.cabQr;
       if (d.cabSeason) st.season = d.cabSeason;
@@ -375,15 +466,21 @@
     function onInput(event) {
       if (calc.onInput(event)) return true;
       const el = event.target;
-      const form = el.closest('[data-cab-form], [data-cab-pay]');
+      const form = el.closest('[data-cab-form], [data-cab-pay], [data-cab-cash]');
       if (!form || !el.name) return false;
-      (form.matches('[data-cab-form]') ? st.form : st.pay)[el.name] = el.value;
+      (form.matches('[data-cab-form]') ? st.form : form.matches('[data-cab-cash]') ? st.cash : st.pay)[el.name] = el.value;
       return true;
     }
 
     function onChange(event) {
       if (calc.onChange(event)) return true;
       const el = event.target;
+      // Валюта не баты — поле «оставил себе» прячется: комиссия только в батах
+      if (el.closest('[data-cab-cash]') && el.name) {
+        st.cash[el.name] = el.value;
+        if (el.name === 'currency') { if (el.value !== 'THB') st.cash.kept = ''; ctx.rerender(); }
+        return true;
+      }
       if (!el.closest('[data-cab-form]') || !el.name) return false;
       st.form[el.name] = el.value;
       // Тип сменили — подсказки моделей и «по» для дат обновляем
@@ -395,10 +492,11 @@
     }
 
     function onSubmit(event) {
-      const form = event.target.closest('[data-cab-form], [data-cab-pay]');
+      const form = event.target.closest('[data-cab-form], [data-cab-pay], [data-cab-cash]');
       if (!form) return false;
       event.preventDefault();
-      if (form.matches('[data-cab-form]')) { if (!st.sending) send(); }
+      if (form.matches('[data-cab-cash]')) saveCash(Number(form.dataset.cabCash));
+      else if (form.matches('[data-cab-form]')) { if (!st.sending) send(); }
       else savePayout();
       return true;
     }

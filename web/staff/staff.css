@@ -1609,6 +1609,16 @@ button.fin-cl__v:disabled { cursor: default; }
 .cab-table thead th { font-size: 12px; color: var(--muted); font-weight: 600; }
 .cab-prices tbody th { font-weight: 600; }
 .cab-prices__type th { padding-top: 12px; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; border-bottom: 0; }
+.fin-agform { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; align-items: end; }
+.fin-agform .field { min-width: 0; }
+.fin-agform__btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.fin-agform p { grid-column: 1 / -1; margin: 0; }
+.cab-cash { display: grid; gap: 8px; margin-bottom: 12px; }
+.cab-cash + .cab-cash { border-top: 1px solid var(--line); padding-top: 12px; }
+.cab-cash h4 { margin: 0; }
+.cab-cash__tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.cab-cash__tiles .cab-stat b { font-size: 17px; }
+.cab-cash > .btn { justify-self: start; }
 .cab-payouts { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }
 .cab-payouts li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .cab-danger { color: var(--rent); }

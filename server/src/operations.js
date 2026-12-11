@@ -51,7 +51,7 @@ import { bookingExtras, bookingReport, CLIENT_PAY, HANDOVER, isThbDeposit } from
 import { deliveryPrices, DELIVERY_HOURS } from './kb.js';
 import { postFleetEvent, postMoneyEvent, postMoneyCopy } from './wabot.js';
 import { STAFF_PAY, MONEY_KINDS, payees, payeeOf, courierPicks, courierLine } from './payees.js';
-import { saveDocument, deleteDocument, contractFor, contractById, addDocPhotos, docBrief, savePendingPhotos, DocError } from './documents.js';
+import { saveDocument, deleteDocument, contractFor, contractById, addDocPhotos, docBrief, savePendingPhotos, DocError, ownRentals, myStaffId } from './documents.js';
 import { archivePhotos } from './vehicleMedia.js';
 import { currentRates } from './finance.js';
 import { addCashMove, moveById, cancelMove, movesOfOp } from './cashMoves.js';
@@ -189,9 +189,16 @@ export async function opVehicle(staff, req, res, url) {
   const id = Number(url.searchParams.get('id')) || (cid ? Number(contractById(cid)?.data.vehicleId) || 0 : 0);
   const state = await stateById(id, cid, lang);
   if (!state) throw new HttpError(404, 'not_found');
-  // Агент вне офиса не видит, у кого техника сейчас и по какому договору
-  if (isExternal(staff)) Object.assign(state, { renter: null, contract: null, candidates: [] });
+  hideForAgent(staff, state, lang);
   sendJson(res, 200, state);
+}
+
+/** Агент вне офиса не видит, у кого техника сейчас и по какому договору — кроме своей аренды */
+function hideForAgent(staff, state, lang) {
+  if (!isExternal(staff)) return;
+  const own = ownRentals(staff).get(state.vehicle?.id);
+  if (own) Object.assign(state, { candidates: [], contract: contractView(contractById(own), lang) });
+  else Object.assign(state, { renter: null, contract: null, candidates: [] });
 }
 
 /**
@@ -362,7 +369,13 @@ setInterval(() => { try { cleanupDrafts(); } catch (err) { console.error('Draft 
 export async function opDrafts(staff, req, res) {
   if (!anyKind(staff)) throw new HttpError(403, 'no_section_access');
   cleanupDrafts();
-  sendJson(res, 200, { drafts: q.myOpen.all(staff.email).map(draftView), allowed: allowedOps(staff), payees: payees(), couriers: courierPicks(), payCats: payCategories() });
+  // Агент вне офиса: в «Кто вёз» и «кому» — только он; возврат, продление, замена — только его аренды
+  const external = isExternal(staff);
+  const mine = (list) => (external ? list.filter((p) => p.id === myStaffId(staff)) : list);
+  sendJson(res, 200, {
+    drafts: q.myOpen.all(staff.email).map(draftView), allowed: allowedOps(staff), payees: mine(payees()), couriers: mine(courierPicks()), payCats: payCategories(),
+    ownRentals: external ? [...ownRentals(staff).keys()] : undefined
+  });
 }
 
 export async function opDraftCreate(staff, req, res) {
@@ -470,6 +483,7 @@ async function proposalFor(r, kind, count, staff, lang, subject = {}) {
     return out;
   }
   Object.assign(out, chosenV ? await stateById(chosenV.id, subject.contractId, lang) : await vehicleState(r.vehicle, lang));
+  hideForAgent(staff, out, lang);
   out.fields = {
     mileage: String(r.vehicle?.mileage || '').replace(/\D/g, ''), fuel: fuel(r.vehicle?.fuel),
     damages: money(r.damages), deductions: proposedCharges(r.deductions),
@@ -817,6 +831,11 @@ const DOC_KINDS = new Set(['passport', 'licence', 'id_card', 'booking']);
 /** Выполнить операцию по форме; buffers — фото черновика по порядку, kinds — что на каждом (от ИИ) */
 async function applyOp(kind, f, buffers, kinds, staff) {
   const done = [];
+  // Агент вне офиса принимает, продлевает и меняет технику только в своей аренде (свой договор)
+  if (isExternal(staff) && ['return', 'extend', 'swap'].includes(kind)) {
+    const own = ownRentals(staff).get(Number(f.vehicleId) || 0);
+    if (!own || Number(f.contractId) !== own) throw new HttpError(403, 'not_own_rental');
+  }
   const today = todayIso();
   const receiptOf = () => (Number.isInteger(f.receipt) && buffers[f.receipt] ? buffers[f.receipt] : null);
   const all = buffers.filter(Boolean);

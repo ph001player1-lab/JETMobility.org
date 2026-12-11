@@ -5,6 +5,7 @@
 import { activeStaff, staffById } from './access.js';
 import { staffDisplayName } from './staffNames.js';
 import { lidPhones } from './journal/journal.js';
+import { can, isExternal } from './roles.js';
 
 // Зарплата и переработка — выплата сотруднику: кому — обязательно, к технике не привязываем
 export const STAFF_PAY = new Set(['salary', 'overtime']);
@@ -28,10 +29,13 @@ export function payeeOf(id) {
 
 /* --------------------------------------------- Кто вёз (курьер поездки) */
 
-// Курьеры — роль отдела «Логистика» (Диспетчер ⑥ считает их поездки)
-const isCourier = (s) => s?.roleId === 'courier' && s.active !== false && s.workStatus !== 'fired';
+// Курьеры — роль отдела «Логистика» (Диспетчер ⑥ считает их поездки) и агенты вне офиса, которые
+// сами выдают или принимают технику: они тоже возят её клиентам
+const asStaff = (s) => ({ role: s.roleId });
+const agentDriver = (s) => isExternal(asStaff(s)) && (can(asStaff(s), 'op_issue.edit') || can(asStaff(s), 'op_return.edit'));
+const isCourier = (s) => Boolean(s) && (s.roleId === 'courier' || agentDriver(s)) && s.active !== false && s.workStatus !== 'fired';
 
-/** Кого выбрать в «Кто вёз»: курьеры (без уволенных); имя — как в группе */
+/** Кого выбрать в «Кто вёз»: курьеры и агенты-водители (без уволенных); имя — как в группе */
 export function courierPicks() {
   const lids = lidPhones();
   return activeStaff().filter(isCourier).filter((s) => s.name || s.whatsapp).map((s) => ({ id: s.id, name: staffDisplayName(s, lids) }))

@@ -56,7 +56,7 @@
       preset: 'month', data: null, failed: false, loading: false, sort: 'revenue', opsAll: false, upload: null,
       wsOnlyAll: false, groupOnlyAll: false, debtsAll: false, withheldAll: false, loansOpen: false, loansMsg: null,
       disc: null, discAll: false, discMsg: null, receipts: null, receiptsAll: false, ai: null, aiAll: false, aiNoMoney: false, aiPortalAll: false,
-      now: null
+      now: null, agOpen: null, agMsg: null
     };
     // Сверка с бухгалтером: свой период (день, неделя, месяц, свои даты) и выбранный день
     const rc = {
@@ -319,8 +319,55 @@
         <div class="table-wrap"><table class="fin-table fin-table--cash"><thead><tr><th>${trRu('Счёт')}</th><th class="fin-num">${trRu('Сумма')}</th><th>${trRu('По валютам')}</th></tr></thead><tbody>${accounts}</tbody></table></div>
         <h4>${trRu('Кто принял деньги')}</h4>
         <div class="table-wrap"><table class="fin-table fin-table--cash"><thead><tr><th>${trRu('Кто')}</th><th class="fin-num">${trRu('Всего')}</th><th>${trRu('По валютам')}</th><th class="fin-num">${trRu('Отчётов')}</th></tr></thead><tbody>${people}</tbody></table></div>` : '';
-      return section('cash', trRu('Касса: наличные у сотрудников'), table + handoverNote + office + where,
+      return section('cash', trRu('Касса: наличные у сотрудников'), table + handoverNote + renderAgentCash(c) + office + where,
         trRu('Кто сколько принял наличными и сколько сдал. Остаток «на руках» — самое частое место потерь.'));
+    }
+
+    /** Агенты вне офиса: наличные на руках, комиссия, которую оставляют себе, и сколько вернуть в офис */
+    function renderAgentCash(c) {
+      const list = c.agents || [];
+      if (!list.length) return '';
+      const cur = (obj) => money(obj) || '0 THB';
+      const rows = list.map((a) => {
+        const open = c.canAcceptAgent && st.agOpen === a.staffId;
+        const form = open ? `<tr><td colspan="6"><form class="fin-agform" data-fin-agcash="${a.staffId}" novalidate>
+          <label class="field"><span>${trRu('Сдал в офис')}</span><input class="search" name="amount" inputmode="decimal" value="${esc(a.toOffice.THB ? String(a.toOffice.THB) : '')}"></label>
+          <label class="field"><span>${trRu('Валюта')}</span><select class="search" name="currency">${['THB', 'USD', 'EUR', 'RUB'].map((x) => `<option>${x}</option>`).join('')}</select></label>
+          <label class="field"><span>${trRu('Оставил себе, ฿')}</span><input class="search" name="kept" inputmode="decimal" value="${esc(a.keep ? String(a.keep) : '')}"></label>
+          <label class="field"><span>${trRu('Заметка')}</span><input class="search" name="note" maxlength="300"></label>
+          <div class="fin-agform__btns"><button type="submit" class="btn btn--primary btn--small">${trRu('Записать')}</button><button type="button" class="btn btn--small" data-fin-agcancel>${trRu('Отмена')}</button></div>
+          <p class="muted jr-small">${trRu('Комиссию оставляют только из батов. Записанная комиссия — это выплата в кабинете агента.')}</p>
+        </form></td></tr>` : '';
+        const last = a.handovers[0];
+        return `<tr>
+          <td><b>${esc(a.name)}</b>${last ? `<div class="muted jr-small">${trRu('сдал(а)')} ${esc(when(last.at))}${c.canAcceptAgent ? ` · <button type="button" class="link" data-fin-agdel="${last.id}">${trRu('удалить')}</button>` : ''}</div>` : ''}</td>
+          <td class="fin-num" data-label="${trRu('На руках')}">${esc(cur(a.onHand))}</td>
+          <td class="fin-num" data-label="${trRu('Комиссия к получению')}">${esc(baht(a.commissionDue))}</td>
+          <td class="fin-num" data-label="${trRu('Оставляет себе')}">${esc(baht(a.keep))}</td>
+          <td class="fin-num" data-label="${trRu('Вернуть в офис')}"><b class="${Object.keys(a.toOffice).length ? 'fin-more' : ''}">${esc(cur(a.toOffice))}</b></td>
+          <td>${c.canAcceptAgent && !open ? `<button type="button" class="btn btn--small" data-fin-agopen="${a.staffId}">💵 ${trRu('Принять')}</button>` : ''}</td>
+        </tr>${form}`;
+      }).join('');
+      return `<h4>${trRu('Агенты вне офиса')}</h4>
+        <p class="muted jr-small">${trRu('Агент принимает наличные у клиентов и по умолчанию оставляет себе свою комиссию. «Вернуть в офис» — сколько он должен сдать сейчас.')}</p>
+        ${st.agMsg ? `<p class="${st.agMsg.kind === 'ok' ? 'muted' : 'fin-warn'}" role="status">${esc(st.agMsg.text)}</p>` : ''}
+        <div class="table-wrap"><table class="fin-table fin-table--wide fin-table--stack">
+          <thead><tr><th>${trRu('Агент')}</th><th class="fin-num">${trRu('На руках')}</th><th class="fin-num">${trRu('Комиссия к получению')}</th><th class="fin-num">${trRu('Оставляет себе')}</th><th class="fin-num">${trRu('Вернуть в офис')}</th><th></th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table></div>`;
+    }
+
+    const AG_ERR = {
+      bad_amount: 'Введите сумму.', kept_above_commission: 'Оставить себе можно не больше комиссии к получению.',
+      no_cabinet: 'У агента не выбран источник в «Доступах» — комиссию записать некуда.', unknown_agent: 'Агент не найден.'
+    };
+
+    function saveAgentCash(form) {
+      const e = form.elements;
+      const body = { staffId: Number(form.dataset.finAgcash), amount: e.amount.value, currency: e.currency.value, kept: e.kept.value, note: e.note.value };
+      send('/agent/cash/handover', JSON.stringify(body), 'application/json')
+        .then(() => { st.agOpen = null; st.agMsg = { kind: 'ok', text: trRu('Записано. Агенту придёт уведомление.') }; load(); })
+        .catch((err) => { st.agMsg = { kind: 'error', text: trRu(AG_ERR[err.code] || 'Не получилось. Попробуйте ещё раз.') }; ctx.rerender(); });
     }
 
     /* ------------------------------------------------------- 3. Залоги */
@@ -1409,6 +1456,15 @@
         send('/finance/ai-log/retry', JSON.stringify({ id: aiRetry.dataset.finAiretry }), 'application/json').then(() => setTimeout(load, 4000)).catch(() => load());
         return true;
       }
+      const agOpen = el.closest('[data-fin-agopen]');
+      if (agOpen) { st.agOpen = Number(agOpen.dataset.finAgopen); st.agMsg = null; ctx.rerender(); return true; }
+      if (el.closest('[data-fin-agcancel]')) { st.agOpen = null; st.agMsg = null; ctx.rerender(); return true; }
+      const agDel = el.closest('[data-fin-agdel]');
+      if (agDel) {
+        if (!window.confirm(trRu('Удалить эту сдачу денег? Если агент оставлял себе комиссию, выплата тоже удалится.'))) return true;
+        send('/agent/cash/delete', JSON.stringify({ id: Number(agDel.dataset.finAgdel) }), 'application/json').then(load).catch(() => null);
+        return true;
+      }
       const moneyDel = el.closest('[data-fin-moneydel]');
       if (moneyDel) {
         if (!window.confirm(trRu('Удалить эту запись о деньгах? Она пропадёт из «Финансов».'))) return true;
@@ -1516,6 +1572,8 @@
 
     function onSubmit(event) {
       if (rent && rent.onSubmit(event)) return true;
+      const ag = event.target.closest?.('[data-fin-agcash]');
+      if (ag) { event.preventDefault(); saveAgentCash(ag); return true; }
       const form = event.target.closest?.('[data-fin-loans]');
       if (!form) return false;
       event.preventDefault();
