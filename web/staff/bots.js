@@ -77,17 +77,23 @@
     const msgLine = (m) => (m ? `<p class="md-status is-${m.kind}" role="status">${esc(m.text)}</p>` : '');
     /** Почему охранник остановил бота — понятной строкой */
     const guardReason = (g) => t(`bt.g.r.${g.reason}`, { d: g.detail || '' });
+    // Сроки блока: день, неделя, месяц и «без срока» (до «Разблокировать»)
+    const BLOCKS = ['day', 'week', 'month', 'forever'];
     const guardButtons = (key, blocked = false) => `<div class="dc-actions bt-guard__btns">
         <button type="button" class="btn btn--small btn--primary" data-bt-guard="release" data-key="${esc(key)}"${st.guardBusy ? ' disabled' : ''}>✅ ${esc(t(blocked ? 'bt.g.unblock' : 'bt.g.release'))}</button>
-        ${['day', 'week', 'month'].map((a) => `<button type="button" class="btn btn--small btn--danger" data-bt-guard="${a}" data-key="${esc(key)}"${st.guardBusy ? ' disabled' : ''}>⛔ ${esc(t(`bt.g.${a}`))}</button>`).join('')}
+        ${BLOCKS.map((a) => `<button type="button" class="btn btn--small btn--danger" data-bt-guard="${a}" data-key="${esc(key)}"${st.guardBusy ? ' disabled' : ''}>⛔ ${esc(t(`bt.g.${a}`))}</button>`).join('')}
       </div>`;
+    /** Бот заблокирован: до даты или без срока (до «Разблокировать») */
+    const blockedText = (g, here = false) => (g.forever
+      ? t(here ? 'bt.g.blockedHereForever' : 'bt.g.blockedForever', { name: g.decidedBy || '—' })
+      : t(here ? 'bt.g.blockedHere' : 'bt.g.blockedUntil', { date: when(g.until), name: g.decidedBy || '—' }));
 
     /** Сводка: «🛡 Охранник» — кого остановил (решите) и кого заблокировали */
     function guardCard(g) {
       if (!g || (!g.held?.length && !g.blocked?.length)) return '';
       const row = (x, blocked) => `<li class="bt-guard__i${blocked ? ' is-blocked' : ''}">
           <div>${chIcon(x.channel)} <b>${esc(x.name || x.key)}</b> <span class="muted jr-small">${esc(when(x.at))}</span></div>
-          <div>${blocked ? `⛔ ${esc(t('bt.g.blockedUntil', { date: when(x.until), name: x.decidedBy || '—' }))}` : `🛡 ${esc(guardReason(x))}`}</div>
+          <div>${blocked ? `⛔ ${esc(blockedText(x))}` : `🛡 ${esc(guardReason(x))}`}</div>
           ${x.sample && !blocked ? `<div class="bt-guard__text">«${esc(x.sample)}»</div>` : ''}
           <div class="dc-actions"><button type="button" class="btn btn--small" data-bt-chat="${esc(x.key)}">🗨 ${esc(t('bt.g.open'))}</button></div>
           ${blocked ? `<div class="dc-actions"><button type="button" class="btn btn--small" data-bt-guard="release" data-key="${esc(x.key)}"${st.guardBusy ? ' disabled' : ''}>✅ ${esc(t('bt.g.unblock'))}</button></div>` : guardButtons(x.key)}
@@ -104,17 +110,18 @@
       const g = d?.guard;
       if (!g) return '';
       const text = g.state === 'held' ? `🛡 ${t('bt.g.heldHere', { reason: guardReason(g) })}`
-        : g.state === 'blocked' ? `⛔ ${t('bt.g.blockedHere', { date: when(g.until), name: g.decidedBy || '—' })}`
+        : g.state === 'blocked' ? `⛔ ${blockedText(g, true)}`
           : `✅ ${t('bt.g.trustedHere', { date: when(g.until), name: g.decidedBy || '—' })}`;
       const btns = !d.guardDecide ? '' : g.state === 'held' ? guardButtons(g.key)
         : g.state === 'blocked' ? `<div class="dc-actions"><button type="button" class="btn btn--small" data-bt-guard="release" data-key="${esc(g.key)}"${st.guardBusy ? ' disabled' : ''}>✅ ${esc(t('bt.g.unblock'))}</button></div>` : '';
       return `<div class="bt-guard-line bt-guard-line--${esc(g.state)}"><div>${esc(text)}</div>${btns}${msgLine(st.chatGuardMsg)}</div>`;
     }
 
-    /** «Пропустить» / «Заблокировать» на день, неделю, месяц (владелец и админ) */
+    /** «Пропустить» / «Заблокировать» на день, неделю, месяц или без срока (владелец и админ) */
     async function decideGuard(key, action, inChat = false) {
       if (st.guardBusy) return;
-      if (action !== 'release' && !window.confirm(t('bt.g.blockAsk', { period: t(`bt.g.${action}`) }))) return;
+      const ask = action === 'forever' ? t('bt.g.blockAskForever') : t('bt.g.blockAsk', { period: t(`bt.g.${action}`) });
+      if (action !== 'release' && !window.confirm(ask)) return;
       st.guardBusy = true;
       if (inChat) paintChat(); else ctx.rerender();
       try {

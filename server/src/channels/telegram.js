@@ -157,7 +157,7 @@ export async function handleTelegramPrivateMessage(msg) {
   // 🛡 Охранник: робот, попытка взломать бота или выведать чужие данные — бот молчит, решает админ
   // Голосовое — проверяем слова расшифровки, как обычный текст
   const guardText = spoken ? String(spoken).trim() : media ? '' : String(msg.text || '').trim();
-  if (await guardIntake(chat.key, { text: guardText, reply: (text) => telegramUi(msg.chat.id).send(text) })) return undefined;
+  if (await guardIntake(chat.key, { text: guardText })) return undefined;
   // Несколько сообщений подряд — один ответ на все (burst.js); команды, номер, голосовое — сразу,
   // но сначала ответ на уже накопленное (мы уже в очереди этого чата — отвечаем без очереди)
   const text = String(msg.text || '').trim();
@@ -183,6 +183,6 @@ export function handleTelegramClientCallback(query, action, value) {
   const chat = telegramChat(chatId, query.from, query);
   refreshNick(chat);
   // 🛡 Охранник: нажатия кнопок тоже считаются (сотня нажатий в минуту — робот)
-  return guardIntake(chat.key, { text: `🔘 ${title || value || action}`, reply: (text) => telegramUi(chatId).send(text) })
+  return guardIntake(chat.key, { text: `🔘 ${title || value || action}` })
     .then((stop) => (stop ? answerCallback(query) : Promise.resolve(flushBurst(`tg:${chatId}`, true)).then(() => handleClientChoice(chat, action, value))));
 }

@@ -83,7 +83,8 @@
 
     async function decideGuard(key, action) {
       if (st.guardBusy) return;
-      if (action !== 'release' && !window.confirm(t('bt.g.blockAsk', { what: t(`bt.g.${action}`) }))) return;
+      const ask = action === 'forever' ? t('bt.g.blockAskForever') : t('bt.g.blockAsk', { period: t(`bt.g.${action}`) });
+      if (action !== 'release' && !window.confirm(ask)) return;
       st.guardBusy = true;
       ctx.rerender();
       try {
@@ -230,7 +231,7 @@
       const stages = c.stages.length ? `<p class="jr-small">👣 ${c.stages.map((s) => `${esc(t(`dg.step.${s.stage}`))} <span class="muted">${esc(when(s.at))}</span>`).join(' → ')}</p>` : '';
       const guard = c.guard ? `<div class="bt-guard-line bt-guard-line--${esc(c.guard.state)}"><div>🛡 ${esc(t(c.guard.state === 'blocked' ? 'dg.guardBlocked' : 'dg.guardHeld'))} · ${esc(t(`bt.g.r.${c.guard.reason}`) !== `bt.g.r.${c.guard.reason}` ? t(`bt.g.r.${c.guard.reason}`) : c.guard.reason)}</div>
           ${ctx.isBoss() ? `<div class="dc-actions"><button type="button" class="btn btn--small btn--primary" data-dg-guard="release" data-key="${esc(c.key)}"${st.guardBusy ? ' disabled' : ''}>✅ ${esc(t(c.guard.state === 'blocked' ? 'bt.g.unblock' : 'bt.g.release'))}</button>
-            ${c.guard.state === 'blocked' ? '' : ['day', 'week', 'month'].map((a) => `<button type="button" class="btn btn--small btn--danger" data-dg-guard="${a}" data-key="${esc(c.key)}"${st.guardBusy ? ' disabled' : ''}>⛔ ${esc(t(`bt.g.${a}`))}</button>`).join('')}</div>` : ''}
+            ${c.guard.state === 'blocked' ? '' : ['day', 'week', 'month', 'forever'].map((a) => `<button type="button" class="btn btn--small btn--danger" data-dg-guard="${a}" data-key="${esc(c.key)}"${st.guardBusy ? ' disabled' : ''}>⛔ ${esc(t(`bt.g.${a}`))}</button>`).join('')}</div>` : ''}
         </div>` : '';
       const msgs = c.messages.length ? c.messages.map((m) => `<div class="bt-msg bt-msg--${esc(m.who)}">
           <div class="bt-msg__meta">${esc(t(`bt.who.${m.who}`))}${m.by ? ` · ${esc(m.by)}` : ''} · ${esc(when(m.at))}</div>

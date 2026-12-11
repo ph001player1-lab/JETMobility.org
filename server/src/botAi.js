@@ -404,7 +404,7 @@ async function runAi(chat, step, rules, content, schema, normalize) {
     q.add.run(new Date().toISOString(), chat.key, step, suspicion ? `guard:${suspicion}` : out.intent, 1, null, Date.now() - started, usd || 0, model);
     console.log(`Client bot AI: ${chat.key} at «${step}» → ${out.intent}${out.vehicleType ? ` ${out.vehicleType}` : ''}${out.dateFrom ? ` ${out.dateFrom}…${out.dateTo}` : ''}${suspicion ? ` ⚠ ${suspicion}` : ''} (${Date.now() - started} ms)`);
     // 🛡 ИИ заметил попытку — охранник останавливает бота (ответ ИИ клиенту не уходит)
-    if (suspicion && await guardFromAi(chat.key, suspicion, { text: lastClientText(chat.key), lang: out.language, reply: (text) => chat.ui.send(text) })) return { guarded: true, intent: 'guard' };
+    if (suspicion && await guardFromAi(chat.key, suspicion, { text: lastClientText(chat.key) })) return { guarded: true, intent: 'guard' };
     return out;
   } catch (err) {
     const code = err.code || err.message || 'failed';

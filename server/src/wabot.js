@@ -558,11 +558,8 @@ async function threadReply(c, ui, chat, thread, body) {
     ui.send = send;
     ui.choices = choices;
   }
-  // 🛡 Охранник остановил бота — клиенту только нейтральная фраза, в группу ничего
-  if (ai?.guarded) {
-    for (const m of held) await send(m.text);
-    return undefined;
-  }
+  // 🛡 Охранник остановил бота — клиенту ничего, в группу ничего
+  if (ai?.guarded) return undefined;
   if (!ai || !held.length) return statusReply(c, ui, thread, body);
 
   const lang = normalizeLanguage(db.getChatLanguage(c.key) || r.lang);
@@ -610,7 +607,7 @@ function repliedModel(c, body) {
 async function handleClient(c, rawBody) {
   const body = await withTranscript(c, rawBody);
   // Голосовое: охранник проверяет и слова расшифровки (взлом бота, чужие данные)
-  if (body !== rawBody && await guardTranscript(c.key, { text: body.text, reply: (msg) => wabotSend(c.jid, msg) })) return undefined;
+  if (body !== rawBody && await guardTranscript(c.key, { text: body.text })) return undefined;
   const ui = wabotUi(c.key, async (text) => {
     const last = lastReply.get(c.key);
     // Тот же вопрос дважды подряд не повторяем (кроме «передал менеджеру» — его клиент ждёт на каждое сообщение)
@@ -833,7 +830,7 @@ export async function handleWabotInternal(req, res, url) {
       if (c) {
         // 🛡 Охранник: робот, попытка взломать бота или выведать чужие данные — бот молчит, решает админ
         // (не сработал — решение готово сразу, и порядок сообщений тот же, что без охранника)
-        guardIntake(c.key, { text: body.media ? '' : String(body.text || '').trim(), reply: (msg) => wabotSend(c.jid, msg) })
+        guardIntake(c.key, { text: body.media ? '' : String(body.text || '').trim() })
           .then((stop) => { if (!stop) receiveClient(c, body); })
           .catch((err) => { console.error(`WhatsApp bot: guard failed for ${c.key}:`, err.message); receiveClient(c, body); });
       }

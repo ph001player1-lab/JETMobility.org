@@ -236,7 +236,7 @@ export async function botsGuard(staff, req, res) {
   sendJson(res, 200, { settings: guardSettings(), limits: guardLimits(), reasons: GUARD_REASONS, ...guardList() });
 }
 
-/** POST /api/staff/bots/guard/decide { key, action: release | day | week | month } — решение по диалогу */
+/** POST /api/staff/bots/guard/decide { key, action: release | day | week | month | forever } — решение по диалогу */
 export async function botsGuardDecide(staff, req, res) {
   needBoss(staff);
   const body = await readJson(req);

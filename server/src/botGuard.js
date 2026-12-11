@@ -14,10 +14,11 @@
  * Считаем текстовые сообщения и нажатия кнопок; фото, видео, голосовые и файлы — нет.
  *
  * Сработало — бот в этом диалоге молчит (сообщения клиента по-прежнему сохраняются),
- * клиенту — одна нейтральная фраза (только в переписку, которую начал он сам),
+ * клиенту бот не пишет ничего (решение владельца 12.12: без «скоро ответит менеджер»),
  * владельцу и админу — 🔔 в портале, уведомление на телефон и сообщение в Telegram.
  * Решают владелец или админ: «✅ Пропустить» (охранник не трогает диалог 24 часа) или
- * «⛔ Заблокировать» на день, неделю, месяц (бот не отвечает до этой даты).
+ * «⛔ Заблокировать» на день, неделю, месяц (бот не отвечает до этой даты) или без срока
+ * (до «✅ Разблокировать»).
  * Охранник только про бота: менеджер из портала пишет клиенту как обычно.
  * ============================================================================
  */
@@ -25,12 +26,14 @@
 import * as db from './db.js';
 import { config } from './config.js';
 import { nowIso, DAY_MS, BANGKOK_MS } from './util.js';
-import { t } from './i18n.js';
 import { logOut } from './botChats.js';
 
 const HOUR_MS = 3600000;
 export const TRUST_MS = DAY_MS;
 export const BLOCK_DAYS = { day: 1, week: 7, month: 30 };
+/** «⛔ Без срока»: бот молчит, пока владелец или админ не нажмёт «Разблокировать» (дата-заглушка в until) */
+export const FOREVER_UNTIL = '9999-12-31T00:00:00.000Z';
+export const isForever = (until) => String(until || '').startsWith('9999-');
 
 export const GUARD_DEFAULTS = { on: true, perMinute: 10, perHour: 20, perDay: 40, repeats: 5, maxChars: 1500, patterns: true, ai: true };
 const LIMITS = { perMinute: [3, 100], perHour: [5, 500], perDay: [10, 2000], repeats: [2, 50], maxChars: [300, 20000] };
@@ -201,17 +204,11 @@ let notifier = null;
 /** Для тестов: вместо Telegram и уведомлений на телефон */
 export const _test = { onAlert(fn) { notifier = fn; } };
 
-/** Язык по письму сообщения — для первой же фразы, пока язык переписки ещё не известен */
-function scriptLang(text) {
-  const v = String(text || '');
-  return /[Ѐ-ӿ]/.test(v) ? 'ru' : /[฀-๿]/.test(v) ? 'th' : /[一-鿿]/.test(v) ? 'zh' : null;
-}
-
 /**
- * Охранник сработал: бот молчит, клиенту — одна нейтральная фраза (reply), владельцу и админу —
- * сигнал. Повторно (диалог уже ждёт решения) — ничего.
+ * Охранник сработал: бот молчит и клиенту ничего не пишет, владельцу и админу — сигнал.
+ * Повторно (диалог уже ждёт решения) — ничего.
  */
-export async function trip(key, hit, { text = '', lang = null, reply = null } = {}) {
+export async function trip(key, hit, { text = '' } = {}) {
   const now = nowIso();
   const existing = q.get.get(key);
   if (existing?.state === 'held') return false;
@@ -219,9 +216,6 @@ export async function trip(key, hit, { text = '', lang = null, reply = null } = 
   q.log.run(key, now, 'held', hit.reason, String(hit.detail || '').slice(0, 120), null);
   logOut({ key, text: `🛡 Охранник остановил бота: ${reasonRu(hit.reason, hit.detail)}. Ждёт решения владельца или админа.`, who: 'system' });
   console.log(`Bot guard: ${key} held — ${hit.reason}${hit.detail ? ` (${hit.detail})` : ''}`);
-  if (reply) {
-    try { await reply(t(lang || db.getChatLanguage(key) || scriptLang(text) || 'en', 'guard_hold')); } catch (err) { console.error(`Bot guard: reply to ${key} failed:`, err.message); }
-  }
   alertBosses(key, hit, text).catch((err) => console.error('Bot guard alert failed:', err.message));
   return true;
 }
@@ -229,9 +223,9 @@ export async function trip(key, hit, { text = '', lang = null, reply = null } = 
 /**
  * Входящее сообщение клиента, на которое бот собирается ответить (не держит менеджер).
  * Сообщение уже записано в журнал. true — бот молчит (заблокирован, ждёт решения или
- * охранник только что сработал); reply(text) — как ответить клиенту.
+ * охранник только что сработал). Клиенту охранник ничего не пишет.
  */
-export async function guardIntake(key, { text = '', lang = null, reply = null, now = Date.now() } = {}) {
+export async function guardIntake(key, { text = '', now = Date.now() } = {}) {
   const row = guardState(key, now);
   if (row?.state === 'blocked') return true;
   const settings = guardSettings();
@@ -240,7 +234,7 @@ export async function guardIntake(key, { text = '', lang = null, reply = null, n
   if (row?.state === 'trusted') return false;
   const hit = textHit(text, settings) || rateHit(key, text, settings, now);
   if (!hit) return false;
-  await trip(key, hit, { text, lang, reply });
+  await trip(key, hit, { text });
   return true;
 }
 
@@ -248,7 +242,7 @@ export async function guardIntake(key, { text = '', lang = null, reply = null, n
  * Голосовое (WhatsApp): текст расшифровки проверяем так же, как обычное сообщение — частоту охранник
  * уже посчитал при приёме, а слова голосового известны только после расшифровки. true — бот замолчал
  */
-export async function guardTranscript(key, { text = '', lang = null, reply = null } = {}) {
+export async function guardTranscript(key, { text = '' } = {}) {
   const settings = guardSettings();
   if (!settings.on || !String(text || '').trim()) return false;
   const row = guardState(key);
@@ -256,26 +250,27 @@ export async function guardTranscript(key, { text = '', lang = null, reply = nul
   if (row) return true;
   const hit = textHit(text, settings);
   if (!hit) return false;
-  await trip(key, hit, { text, lang, reply });
+  await trip(key, hit, { text });
   return true;
 }
 
 /** ИИ бота заметил попытку (suspicion): injection / data_fishing / bot_like. true — бот замолчал */
-export async function guardFromAi(key, suspicion, { text = '', lang = null, reply = null } = {}) {
+export async function guardFromAi(key, suspicion, { text = '' } = {}) {
   if (!['injection', 'data_fishing', 'bot_like'].includes(suspicion)) return false;
   const settings = guardSettings();
   if (!settings.on || !settings.ai) return false;
   const row = guardState(key);
   if (row?.state === 'trusted') return false;
   if (row) return true;
-  return trip(key, { reason: `ai_${suspicion}`, detail: '' }, { text, lang, reply });
+  return trip(key, { reason: `ai_${suspicion}`, detail: '' }, { text });
 }
 
 /* ------------------------------------------------------------ Решение */
 
 /**
  * Решение владельца или админа: release — пропустить (24 часа без проверок), day / week / month —
- * заблокировать бота в этом диалоге. Ответ — новое состояние.
+ * заблокировать бота в этом диалоге на срок, forever — без срока (до «Разблокировать»).
+ * Ответ — новое состояние.
  */
 export function decide(key, action, staff, now = Date.now()) {
   const row = q.get.get(String(key || ''));
@@ -291,16 +286,16 @@ export function decide(key, action, staff, now = Date.now()) {
     return guardView(key, now);
   }
   const days = BLOCK_DAYS[action];
-  if (!days) {
+  if (!days && action !== 'forever') {
     const err = new Error('bad_action');
     err.code = 'bad_action';
     throw err;
   }
-  const until = new Date(now + days * DAY_MS).toISOString();
+  const until = action === 'forever' ? FOREVER_UNTIL : new Date(now + days * DAY_MS).toISOString();
   if (row) q.decide.run('blocked', until, by, at, key);
   else q.put.run({ key, state: 'blocked', reason: 'manual', detail: null, sample: null, at, until, by, decidedAt: at });
   q.log.run(key, at, `block_${action}`, row?.reason || 'manual', until, by);
-  logOut({ key, text: `⛔ Охранник: ${by} заблокировал(а) бота в этом диалоге до ${bkkDate(until)}.`, who: 'system' });
+  logOut({ key, text: `⛔ Охранник: ${by} заблокировал(а) бота в этом диалоге ${isForever(until) ? 'без срока — до «Разблокировать»' : `до ${bkkDate(until)}`}.`, who: 'system' });
   console.log(`Bot guard: ${key} blocked until ${until} by ${by}`);
   return guardView(key, now);
 }
@@ -313,7 +308,7 @@ const rowView = (row) => {
   const chat = q.chat.get(row.chat_key) || {};
   return {
     key: row.chat_key, state: row.state, reason: row.reason, detail: row.detail || '', sample: row.sample || '',
-    at: row.at, until: row.until, decidedBy: row.decided_by || null, decidedAt: row.decided_at || null,
+    at: row.at, until: row.until, forever: row.state === 'blocked' && isForever(row.until), decidedBy: row.decided_by || null, decidedAt: row.decided_at || null,
     name: chat.name || '', channel: chat.channel || (String(row.chat_key).startsWith('tg:') ? 'telegram' : 'whatsapp')
   };
 };
