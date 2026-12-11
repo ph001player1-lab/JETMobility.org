@@ -619,6 +619,8 @@
     render();
     history.replaceState({ jm: 1, tab: state.tab }, '', `${location.pathname}#${state.tab}`);
     if (opening.startsWith('chat:')) bots.openChat({ key: opening.slice(5) });
+    // Push «🤝 Какой агент?» — карточка брони
+    if (/^deal:\d+$/.test(opening)) setTimeout(() => deals.open(Number(opening.slice(5))), 0);
     loadData();
     if (state.tab === 'site') loadModels();
     if (state.tab === 'server') startServerPolling();
@@ -1024,7 +1026,7 @@
       dlg.addEventListener('click', (event) => {
         if (event.target.closest('[data-warn-close]')) return dlg.close();
         const go = event.target.closest('[data-problem]');
-        if (go) { dlg.close(); goProblem(go.dataset.problem, go.dataset.q || ''); }
+        if (go) { dlg.close(); goProblem(go.dataset.problem, go.dataset.q || '', go.dataset.deal); }
       });
       document.body.appendChild(dlg);
     }
@@ -1363,6 +1365,7 @@
     if (target === 'requests' && tabs().some((x) => x.id === 'requests')) setTab('requests');
     else if (target === 'alerts') openWarn();
     else if (target.startsWith('chat:')) bots.openChat({ key: target.slice(5) });
+    else if (/^deal:\d+$/.test(target)) deals.open(Number(target.slice(5)));
   }
 
   if ('serviceWorker' in navigator) {
@@ -2470,12 +2473,13 @@
       : `<span class="problem__level problem__level--warning">▲ ${esc(t('ov.warning'))}</span>`;
     const body = `${level}<span class="problem__main"><span class="problem__title">${esc(p.title)}</span><span class="problem__detail">${esc(p.detail || '')}</span></span>`;
     return p.target && tabs().some((x) => x.id === p.target.tab)
-      ? `<button type="button" class="problem" data-problem="${esc(p.target.tab)}" data-q="${esc(p.target.q || '')}">${body}<span class="problem__go" aria-hidden="true">›</span></button>`
+      ? `<button type="button" class="problem" data-problem="${esc(p.target.tab)}" data-q="${esc(p.target.q || '')}"${p.target.deal ? ` data-deal="${Number(p.target.deal)}"` : ''}>${body}<span class="problem__go" aria-hidden="true">›</span></button>`
       : `<div class="problem">${body}</div>`;
   }
 
-  /** Перейти к проблеме: машина в «Парке», заявки, модель в «Прайсе», «Журнал» */
-  function goProblem(tab, q) {
+  /** Перейти к проблеме: машина в «Парке», заявки, модель в «Прайсе», «Журнал»; deal — сразу карточка брони («Какой агент?») */
+  function goProblem(tab, q, deal) {
+    if (deal) return deals.open(Number(deal));
     if (tab === 'journal') {
       setTab('journal');
       return journal.show({ plate: q || '' });
@@ -4158,7 +4162,7 @@
       const tab = event.target.closest('[data-tab]');
       if (tab) return setTab(tab.dataset.tab);
       const problem = event.target.closest('[data-problem]');
-      if (problem) return goProblem(problem.dataset.problem, problem.dataset.q || '');
+      if (problem) return goProblem(problem.dataset.problem, problem.dataset.q || '', problem.dataset.deal);
       const pcat = event.target.closest('[data-pcat]');
       if (pcat) {
         state.problemCat = pcat.dataset.pcat;

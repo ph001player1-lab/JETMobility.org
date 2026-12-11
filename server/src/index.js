@@ -37,6 +37,7 @@ import { startMorningSummary } from './morning.js';
 import { startDailyReports } from './dailyReports.js';
 import { startServerStats, recordRequest, version, alertAdminsOnce } from './serverStats.js';
 import { startAgents } from './agent.js';
+import { startAgentMarks } from './agentMarks.js';
 import { startInvestors } from './investor.js';
 import { startItSettings } from './itSettings.js';
 import { startBackups } from './backup.js';
@@ -202,6 +203,7 @@ server.listen(config.port, () => {
   startServerStats();
   startMetrics();
   startAgents();
+  startAgentMarks();
   startInvestors();
   startItSettings();
   startBackups();

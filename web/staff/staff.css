@@ -3939,6 +3939,9 @@ body.gm-incity .as-dockbar { display: none; }
 .fr-loose { border: 1px dashed var(--line); border-radius: 12px; padding: 8px 12px; display: grid; gap: 6px; }
 .fr-note { overflow-wrap: anywhere; }
 .dl-recon { display: grid; gap: 6px; }
+.dl-agent { display: grid; gap: 8px; }
+.dl-agent--ask { border-left: 3px solid var(--warn, #d9a400); padding-left: 10px; }
+.dl-agent__pick { display: flex; flex-wrap: wrap; gap: 6px; }
 .dl-recon__flag { color: var(--warn); font-weight: 600; }
 @media (max-width: 560px) {
   .fr-row__money { grid-template-columns: 1fr 1fr; }

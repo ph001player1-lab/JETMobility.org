@@ -216,11 +216,21 @@ function lookupMaps(rows) {
 /* ------------------------------------------------- Новые клиенты из группы */
 
 /** Контакты отчётов группы и заявок, которых ещё нет в CRM, — новые клиенты */
+/** Номера агентов с кабинетом (последние 9 цифр): такой «Contact» в отчёте — сам агент, а не клиент */
+function agentPhoneTails() {
+  try {
+    return new Set(db.raw.prepare('SELECT whatsapp FROM access_staff WHERE active = 1 AND source_id IS NOT NULL').all()
+      .flatMap((r) => String(r.whatsapp || '').split(/[,;\s]+/)).map(digits).filter((d) => d.length >= 8).map((d) => d.slice(-9)));
+  } catch { return new Set(); }
+}
+const agentContact = (keys, tails) => tails.size > 0 && keys.phones.length > 0 && !keys.telegram && keys.phones.every((p) => tails.has(digits(p).slice(-9)));
+
 function syncContacts() {
   const rows = q.all.all().map(rowOf);
   const maps = lookupMaps(rows);
   const byId = new Map(rows.map((r) => [r.id, r]));
   const reports = db.raw.prepare(`SELECT data FROM wa_messages WHERE kind IN (${REPORT_KINDS.map(() => '?').join(',')}) AND status != 'ignored' ORDER BY ts`).all(...REPORT_KINDS);
+  const agentTails = agentPhoneTails();
   let added = 0;
   // Всё, что уже записано в CRM, — и «общие» номера (у 4+ клиентов), по которым клиента не найти.
   // Нового клиента заводим, только если в контакте есть что-то новое: иначе отчёт с общим
@@ -245,6 +255,7 @@ function syncContacts() {
     if (!contact) continue;
     const keys = contactKeys(contact);
     if (!keys.phones.length && !keys.telegram) continue;
+    if (agentContact(keys, agentTails)) continue;
     const found = maps.match(keys);
     if (found) {
       // Нашли по телефону, а в отчёте ещё и telegram — запомним его у клиента
@@ -363,13 +374,15 @@ async function buildIndex(now = Date.now()) {
   const reports = withoutRepeats(db.raw.prepare(`SELECT id, ts, kind, author, author_name, text, data FROM wa_messages
     WHERE kind IN (${REPORT_KINDS.map(() => '?').join(',')}) AND status != 'ignored' ORDER BY ts`).all(...REPORT_KINDS));
   const parsed = [];
+  const agentTails = agentPhoneTails();
   const open = new Map(); // госномер → аренда, которая сейчас идёт
   const reportClient = new Map();
   for (const row of reports) {
     const m = moneyOf(row, rates);
     parsed.push({ row, m });
     const contact = parseJson(row.data, {}).fields?.contact;
-    const cid = contact ? maps.finalId(maps.match(contactKeys(contact)) || 0) : null;
+    const ckeys = contact ? contactKeys(contact) : null;
+    const cid = ckeys && !agentContact(ckeys, agentTails) ? maps.finalId(maps.match(ckeys) || 0) : null;
     const client = cid ? clients.get(cid) : null;
     const plates = m.plates.map((p) => p.plate);
     const model = m.plates[0]?.model || models.get(plates[0]) || null;
@@ -908,6 +921,47 @@ export async function requestRentals(now = Date.now()) {
       const owner = ownerOf(c.requests, Date.parse(b.ts));
       if (owner) out.get(owner.id).booked = true;
     }
+  }
+  return withAgentMarks(out, clients, today);
+}
+
+/**
+ * Бронь «от агента» (agentMarks.js): аренда по ней (та же машина, начало в днях брони) — заявке агента,
+ * даже если клиент в отчёте о выдаче записан другим номером. У других заявок такая аренда не считается
+ */
+function withAgentMarks(out, clients, today) {
+  let marks = [];
+  try {
+    marks = db.raw.prepare("SELECT request_id, plates, date_from, date_to FROM agent_marks WHERE state = 'set' AND request_id IS NOT NULL").all();
+  } catch { return out; }   // таблицы ещё нет (старая база в тестах)
+  if (!marks.length) return out;
+  const claimed = new Map();   // ключ аренды → заявка агента
+  const all = [...clients.values()].flatMap((c) => c.rentals);
+  for (const m of marks) {
+    if (!out.has(m.request_id)) out.set(m.request_id, { booked: false, rentals: [] });
+    const entry = out.get(m.request_id);
+    entry.booked = true;
+    const plates = new Set(String(m.plates || '').split(',').filter(Boolean).map(plateKey));
+    if (!plates.size || !m.date_from) continue;
+    const lo = Date.parse(`${m.date_from}T00:00:00Z`) - 3 * DAY_MS;
+    const hi = Date.parse(`${m.date_to || m.date_from}T00:00:00Z`) + DAY_MS;
+    for (const rental of all) {
+      if (!rental.plates.some((p) => plates.has(plateKey(p)))) continue;
+      const from = rental.from || bangkokIso(Date.parse(rental.startTs));
+      const at = Date.parse(`${from}T00:00:00Z`);
+      if (!(at >= lo && at < hi)) continue;
+      const key = `${rental.plates[0] || rental.model || 'unit'}|${from}`;
+      claimed.set(key, m.request_id);
+      if (entry.rentals.some((x) => x.key === key)) continue;
+      entry.rentals.push({
+        key, model: rental.model || null, plates: rental.plates, from, to: rental.to || null, startTs: rental.startTs,
+        sum: rental.ws ? rental.ws.sum : Math.round(rental.revenue), rent: rental.ws ? rental.ws.rent : Math.round(rental.rent || 0),
+        active: Boolean(rental.active), ended: !rental.active && Boolean(rental.returnedAt || !rental.to || rental.to < today)
+      });
+    }
+  }
+  for (const [id, entry] of out) {
+    if (entry.rentals.length) entry.rentals = entry.rentals.filter((r) => !claimed.has(r.key) || claimed.get(r.key) === id);
   }
   return out;
 }

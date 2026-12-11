@@ -64,7 +64,7 @@ import { listVehicles, saveVehicle, deleteVehicle, fleetLog, getVehicle, setRepa
 import { listParkings, parkingMap, saveParking, archiveParking, ParkingError } from './parkings.js';
 import { addStatusEvent, eventReport, setEventWa, recentEvents, invalidateStatuses, sameModel, addCheck, addBookingCheck, StatusError, editEvent, getEvent, setStatusFix, markEventCorrection } from './vehicleStatus.js';
 import { vehiclePayments } from './vehiclePay.js';
-import { dealsRoute, dealRoute, dealsFindRoute, dealSwapRoute, dealsOfClient } from './deals.js';
+import { dealsRoute, dealRoute, dealsFindRoute, dealSwapRoute, dealAgentRoute, dealsOfClient } from './deals.js';
 import { dealDeleteRoute } from './dealDelete.js';
 import { rentReconRoute, rentFreeRoute, rentFreeApproveRoute, rentFreeRemoveRoute, rentLinkRoute } from './rentRecon.js';
 import { marketingReport, marketingDetails, saveSource, deleteSource, placeSource, saveSettings, allSources, MarketingError } from './marketing.js';
@@ -1846,6 +1846,8 @@ const ROUTES = {
   'GET /api/staff/deal': signedIn(dealRoute),
   'GET /api/staff/deals/find': signedIn(dealsFindRoute),
   'POST /api/staff/deal/swap': signedIn(dealSwapRoute),
+  // Ответ на «Какой агент?» — строка в «Обзоре» и ⚠ уходит сразу
+  'POST /api/staff/deal/agent': signedIn(async (staff, req, res) => { await dealAgentRoute(staff, req, res); resetProblemsCache(); }),
   'GET /api/staff/finance/rent-recon': signedIn(rentReconRoute),
   'POST /api/staff/rent-free': signedIn(rentFreeRoute),
   'POST /api/staff/rent-free/approve': signedIn(rentFreeApproveRoute),

@@ -37,6 +37,7 @@ import { staffPhones } from './staffUsers.js';
 import { blacklistReports } from './crm.js';
 import { taxAlerts } from './vehicleCare.js';
 import { roleOf, can } from './roles.js';
+import { agentAskProblems } from './agentMarks.js';
 
 const HOUR_MS = 3600000;
 const DAY_MS = 24 * HOUR_MS;
@@ -642,7 +643,8 @@ export async function collectProblems(now = Date.now(), lang = 'en') {
     ...priceProblems(tx, fleet),
     ...(await websiteProblems(tx, fleet).catch(() => [])),
     ...(portal ? statusProblems(tx, portal, now) : []),
-    ...taxProblems(tx, now)
+    ...taxProblems(tx, now),
+    ...agentAskProblems(tx)
   ];
   const level = (p) => (p.level === 'error' ? 0 : 1);
   return problems

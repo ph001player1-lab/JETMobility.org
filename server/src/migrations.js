@@ -1870,8 +1870,51 @@ export const MIGRATIONS = [
   { version: 39, name: 'Удаление статуса админом (аренда, бронь, ремонт) с причиной', up: statusDeletes },
   { version: 40, name: 'Правки сообщений рабочей группы: прочитана ли новая версия', up: waEdits },
   { version: 41, name: 'Своя цена в договоре: менеджер сам даёт скидку до 30 %, причины «Друзья» и «Торг»', up: contractOwnPrice },
-  { version: 42, name: 'Наличные агента вне офиса: сдал в офис, оставил себе комиссию', up: agentCash }
+  { version: 42, name: 'Наличные агента вне офиса: сдал в офис, оставил себе комиссию', up: agentCash },
+  { version: 43, name: 'Бронь «от агента»: отметка, вопрос «какой агент?», заявка агента', up: agentMarks }
 ];
+
+/**
+ * Миграция 43: бронь «от агента» (решение владельца 11.12). Отметка у брони из отчёта группы
+ * (ref «group:<id сообщения>»), брони портала («portal:<id>») или операции брони («op:<id>»):
+ * set — агент записан (заявка с его меткой — request_id; request_made — заявку завела отметка),
+ * ask — в отчёте «Agent» без имени, портал спрашивает автора, админа и группу (ask_wa_id — вопрос бота),
+ * none — «не агент» или отметку сняли
+ */
+function agentMarks(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS agent_marks (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      ref          TEXT NOT NULL UNIQUE,
+      kind         TEXT NOT NULL DEFAULT 'booking',
+      state        TEXT NOT NULL,
+      plates       TEXT,
+      model        TEXT,
+      date_from    TEXT,
+      date_to      TEXT,
+      contact      TEXT,
+      client_name  TEXT,
+      report_at    TEXT,
+      author       TEXT,
+      author_name  TEXT,
+      hint         TEXT,
+      source_id    INTEGER,
+      agent_email  TEXT,
+      agent_name   TEXT,
+      request_id   INTEGER,
+      request_made INTEGER NOT NULL DEFAULT 0,
+      how          TEXT,
+      set_by_email TEXT,
+      set_by_name  TEXT,
+      set_at       TEXT,
+      ask_wa_id    TEXT,
+      asked_at     TEXT,
+      created_at   TEXT NOT NULL,
+      updated_at   TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS agent_marks_state ON agent_marks (state);
+  `);
+}
 
 /**
  * Миграция 42: агент вне офиса сам берёт деньги у клиентов (решение владельца 11.12). Сколько у него

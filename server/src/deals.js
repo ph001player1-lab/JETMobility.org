@@ -38,6 +38,7 @@ import { contractFor, contractById, contractDocs } from './documents.js';
 import { vehiclePayments } from './vehiclePay.js';
 import { clientByContact } from './crm.js';
 import { todayIso } from './dates.js';
+import { cardAgent, refsOf, markOf, setMark, clearMark, agentsList, canSetAgent, canRemoveAgent, setDealResolver } from './agentMarks.js';
 import { opsRights } from './opsRegistry.js';
 import { rentEndMs, isOverdue } from './rentRules.js';
 import { bookingExtras } from './bookingExtras.js';
@@ -876,7 +877,64 @@ export async function dealRoute(staff, req, res, url) {
   if (card.kind === 'rent') card.recon = await reconForCard(c.id, staff);
   // Удалить статус (поставили по ошибке) — только админ; бронь из «＋ Операция» — «✖ Отменить»
   if (canDeleteDeals(staff)) card.del = { block: deleteBlock(c) };
+  // Бронь «от агента»: кто агент, вопрос «какой агент?», кнопки (agentMarks.js)
+  card.agent = agentOfCard(c, staff);
   sendJson(res, 200, { card, canMoney: opts(staff).money, canEdit: can(staff, 'fleet.edit'), canFix: canFixDeals(staff) });
+}
+
+/* ------------------------------------------------------- Бронь «от агента» */
+
+/** Отметка агента у карточки; аренда без своей отметки — по брони, из которой выдана (только посмотреть) */
+function agentOfCard(c, staff) {
+  if (!['booking', 'rent'].includes(c.kind)) return null;
+  const a = cardAgent(refsOf(c.parts[0]), staff);
+  if (c.kind === 'rent' && a && a.state !== 'set') {
+    for (const b of c.bookings || []) {
+      const m = markOf(refsOf(b.card?.parts?.[0]));
+      if (m?.state === 'set') return { ...a, state: 'set', name: m.agent_name, how: m.how, by: m.set_by_name, at: m.set_at, viaBooking: true, canSet: false, canRemove: false, agents: [] };
+    }
+  }
+  return a;
+}
+
+// Номер карточки по ссылке отметки — для push «Какой агент?» и строки в «Обзоре»
+setDealResolver((ref) => {
+  try {
+    for (const c of build().cards.values()) if (['booking', 'rent'].includes(c.kind) && refsOf(c.parts[0]).includes(ref)) return c.id;
+  } catch { /* карточки не собрались — без ссылки */ }
+  return null;
+});
+
+/**
+ * POST …/deal/agent { id, agent: id сотрудника-агента | 'none' } — бронь «от агента».
+ * Ставят (и отвечают на вопрос) менеджеры, владелец, админ; снимают и меняют поставленную — владелец и админ
+ */
+export async function dealAgentRoute(staff, req, res) {
+  need(staff);
+  const body = await readJson(req);
+  const c = dealById(body.id);
+  if (!c || !['booking', 'rent'].includes(c.kind)) throw new HttpError(404, 'not_found');
+  const refs = refsOf(c.parts[0]);
+  if (!refs.length) throw new HttpError(400, 'no_ref');
+  const cur = markOf(refs);
+  if (cur?.state === 'set' ? !canRemoveAgent(staff) : !canSetAgent(staff)) throw new HttpError(403, 'read_only');
+  const by = { email: staff.email, name: staff.name || staff.email };
+  const ref = cur?.ref || refs[refs.length - 1];
+  if (body.agent === 'none') {
+    clearMark(ref, by, cur?.state === 'ask' ? 'answer' : 'removed');
+  } else {
+    const agent = agentsList().find((a) => Number(a.id) === Number(body.agent));
+    if (!agent) throw new HttpError(400, 'unknown_agent');
+    const first = c.parts[0];
+    const last = c.parts[c.parts.length - 1];
+    setMark({
+      ref, kind: c.kind === 'rent' ? 'issue' : 'booking', plates: [...new Set(c.parts.map((p) => p.v.plate))],
+      model: last.v.clientModel || `${last.v.brand} ${last.v.model}`.trim(),
+      from: c.kind === 'rent' ? dayOf(first.start) : c.from, to: c.kind === 'rent' ? (c.until || (c.end ? dayOf(c.end) : null)) : c.to,
+      contact: c.client?.phone || null, clientName: c.client?.name || null
+    }, agent, by, cur?.state === 'ask' ? 'answer' : 'manual');
+  }
+  sendJson(res, 200, { ok: true, agent: agentOfCard(c, staff) });
 }
 
 /** Сверка аренды для окна карточки (rentRecon.js — подгружаем при надобности: он сам читает карточки) */

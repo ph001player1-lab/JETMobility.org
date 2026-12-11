@@ -64,12 +64,14 @@ test('отчёт в группу: «Agent:» вместо «Manager:»', () => {
 test('заявка к брони агента: новая с его меткой и взята им; второй раз — та же', () => {
   const id = saveSource({ name: 'Test Hotel Desk', kind: 'agent', code: 'testdesk' });
   const staff = { ...agent, sourceId: id };
-  const rid = agentBookingRequest(staff, { clientName: 'Test Client', clientPhone: '+66 81 222 3333', from: '2027-02-01', to: '2027-02-03', vehicleType: 'bike', model: 'Honda Click 160' });
+  const made = agentBookingRequest(staff, { clientName: 'Test Client', clientPhone: '+66 81 222 3333', from: '2027-02-01', to: '2027-02-03', vehicleType: 'bike', model: 'Honda Click 160' });
+  assert.equal(made.made, true);
+  const rid = made.id;
   const r = db.getRequest(rid);
   assert.equal(r.source_ref, 'testdesk');
   assert.equal(r.status, 'taken');
   assert.equal(r.taken_by_id, 'portal:agent@test.dev');
-  assert.equal(agentBookingRequest(staff, { clientName: 'Test Client', clientPhone: '081 222 3333' }), rid);
+  assert.deepEqual(agentBookingRequest(staff, { clientName: 'Test Client', clientPhone: '081 222 3333' }), { id: rid, made: false });
   // Свои клиенты: по номеру из его заявки
   assert.ok(ownClientTails(staff).has('812223333'));
   // Агент без источника — без заявки

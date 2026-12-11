@@ -65,6 +65,7 @@ import { aiLang, warnText } from './ai/aiLang.js';
 import { saveClient, clientByContact } from './crm.js';
 import { discountSettings, recordBookingDiscount, setDecisionHandler, OTHER as OTHER_REASON } from './discounts.js';
 import { agentBookingRequest } from './agent.js';
+import { markOwnBooking } from './agentMarks.js';
 import { addServiceRecord, dropServiceOfOp, CareError } from './vehicleCare.js';
 
 const EXPENSES_DIR = path.join(config.dataDir, 'expenses');
@@ -1109,11 +1110,18 @@ async function applyOp(kind, f, buffers, kinds, staff) {
  */
 function agentBookingAfter(opId, form, staff, done) {
   try {
+    const vehicle = getVehicle(form.vehicleId);
+    const model = vehicle?.clientModel || (vehicle ? vehicleName(vehicle) : '');
+    let made = false;
     if (!form.requestId) {
-      const vehicle = getVehicle(form.vehicleId);
-      const id = agentBookingRequest(staff, { clientName: form.clientName, clientPhone: form.clientPhone, from: form.bookFrom, to: form.bookTo,
-        vehicleType: vehicle?.type, model: vehicle?.clientModel || (vehicle ? vehicleName(vehicle) : ''), handover: form.handover === 'delivery' ? 'delivery' : 'pickup' });
-      if (id) { form.requestId = id; done.push({ type: 'request', id }); }
+      const r = agentBookingRequest(staff, { clientName: form.clientName, clientPhone: form.clientPhone, from: form.bookFrom, to: form.bookTo,
+        vehicleType: vehicle?.type, model, handover: form.handover === 'delivery' ? 'delivery' : 'pickup' });
+      if (r) { form.requestId = r.id; made = r.made; done.push({ type: 'request', id: r.id }); }
+    }
+    // Бронь «от агента» — отмечена сразу: видно в карточке брони, аренда по ней идёт ему (agentMarks.js)
+    if (form.requestId) {
+      markOwnBooking({ opId, plate: vehicle?.plate, model, from: form.bookFrom, to: form.bookTo, contact: form.clientPhone, clientName: form.clientName,
+        requestId: form.requestId, made }, staff);
     }
   } catch (err) { console.error(`Booking #${opId}: agent request not created:`, err.message); }
   try {

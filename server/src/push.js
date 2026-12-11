@@ -212,6 +212,12 @@ async function sendTo(email, make) {
   return subs.length;
 }
 
+/** Одному сотруднику на все его устройства (вопрос «какой агент?» автору отчёта); make(lang) — текст */
+export async function pushToStaff(email, make) {
+  if (!email) return 0;
+  return sendTo(email, make);
+}
+
 /** Владельцу и админу на все их устройства (охранник бота и т. п.); make(lang) — текст */
 export async function pushToBosses(make) {
   if (!q.subs.all().length) return 0;

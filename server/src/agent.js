@@ -91,6 +91,9 @@ const TEXTS = {
     subjectTaken: 'Заявка #{id} взята в работу', subjectAccrued: 'Начислена комиссия {total}', subjectPayout: 'Выплата {amount}',
     handover: '💵 <b>Офис принял от вас {amount}</b>{kept}. Сейчас на руках: {hand}, вернуть в офис: {office}.',
     handoverKept: ', комиссию {kept} вы оставили себе', subjectHandover: 'Офис принял {amount}',
+    marked: '🤝 <b>Вам записана бронь</b>: {what}, {dates}. Комиссия — после возврата техники, с суммы аренды.',
+    unmarked: '🤝 Бронь {what}, {dates} больше не записана на вас.',
+    subjectMarked: 'Вам записана бронь {what}', subjectUnmarked: 'Бронь {what} снята с вас',
     link: '👉 Ваш кабинет: {url}'
   },
   en: {
@@ -101,6 +104,9 @@ const TEXTS = {
     subjectTaken: 'Request #{id} was taken', subjectAccrued: 'Commission accrued: {total}', subjectPayout: 'Payout {amount}',
     handover: '💵 <b>The office received {amount} from you</b>{kept}. On hand now: {hand}, to return to the office: {office}.',
     handoverKept: ', you kept your commission {kept}', subjectHandover: 'Office received {amount}',
+    marked: '🤝 <b>A booking is now yours</b>: {what}, {dates}. Commission — after the vehicle is returned, from the rent.',
+    unmarked: '🤝 The booking {what}, {dates} is no longer yours.',
+    subjectMarked: 'Booking {what} is yours', subjectUnmarked: 'Booking {what} removed from you',
     link: '👉 Your cabinet: {url}'
   },
   th: {
@@ -111,6 +117,9 @@ const TEXTS = {
     subjectTaken: 'รับคำขอ #{id} แล้ว', subjectAccrued: 'ค่าคอมมิชชั่น {total}', subjectPayout: 'จ่ายเงิน {amount}',
     handover: '💵 <b>สำนักงานรับเงิน {amount} จากคุณแล้ว</b>{kept} เงินสดในมือตอนนี้: {hand} ต้องคืนสำนักงาน: {office}',
     handoverKept: ' (คุณเก็บค่าคอมมิชชั่น {kept} ไว้เอง)', subjectHandover: 'สำนักงานรับเงิน {amount}',
+    marked: '🤝 <b>บันทึกการจองเป็นของคุณแล้ว</b>: {what}, {dates} ค่าคอมมิชชั่นคิดหลังคืนรถ จากค่าเช่า',
+    unmarked: '🤝 การจอง {what}, {dates} ไม่ได้เป็นของคุณแล้ว',
+    subjectMarked: 'การจอง {what} เป็นของคุณ', subjectUnmarked: 'ยกเลิกการจอง {what} จากคุณ',
     link: '👉 หน้าของคุณ: {url}'
   }
 };
@@ -118,6 +127,7 @@ const langOf = (email) => {
   const lang = db.getSetting(`agent_lang:${email}`);
   return TEXTS[lang] ? lang : 'en';
 };
+export const agentText = (lang, key, params = {}) => tx(lang, key, params);
 const tx = (lang, key, params = {}) => String(TEXTS[lang]?.[key] ?? TEXTS.en[key]).replace(/\{(\w+)\}/g, (m, k) => (k in params ? params[k] : m));
 const baht = (n) => `${new Intl.NumberFormat('en-US').format(round(n))} ฿`;
 const dm = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}` : '?');
@@ -128,7 +138,7 @@ async function notifyAgents(sourceId, build) {
 }
 
 /** Сообщение одному агенту: Telegram, если не дошло — письмо */
-async function notifyAgent(agent, build) {
+export async function notifyAgent(agent, build) {
   const lang = langOf(agent.email);
   const { text, subject } = build(lang);
   const body = `${text}\n\n${tx(lang, 'link', { url: `${config.staff.url}/#cabinet` })}`;
@@ -398,7 +408,7 @@ const qa = {
 /**
  * Бронь агента — к заявке с его меткой (так считается комиссия, как у заявок из кабинета):
  * открытая заявка этого клиента от его источника — она; нет — новая, сразу «взята» агентом.
- * В группы о новой заявке не пишем: туда уходит отчёт о брони. Возвращает id заявки или null
+ * В группы о новой заявке не пишем: туда уходит отчёт о брони. Возвращает { id, made } (made — заявку завели здесь) или null
  * (агент без источника — заявки нет, комиссии тоже)
  */
 export function agentBookingRequest(staff, b) {
@@ -408,7 +418,7 @@ export function agentBookingRequest(staff, b) {
   const open = t ? qa.openOfSource.all(s.code).find((r) => tail9(r.client_phone) === t) : null;
   if (open) {
     if (open.status === 'new') db.takeRequest(open.id, `portal:${staff.email}`, staff.name || staff.email);
-    return open.id;
+    return { id: open.id, made: false };
   }
   const request = db.createRequest({
     channel: 'agent', clientName: clean(b.clientName, 80), clientPhone: clean(b.clientPhone, 30),
@@ -419,7 +429,7 @@ export function agentBookingRequest(staff, b) {
   });
   db.takeRequest(request.id, `portal:${staff.email}`, staff.name || staff.email);
   console.log(`Request #${request.id} for booking by agent ${staff.email} (source ${s.code})`);
-  return request.id;
+  return { id: request.id, made: true };
 }
 
 /** POST …/agent/payout { sourceId, amount, date, method, note } — только «Маркетинг: меняет» */

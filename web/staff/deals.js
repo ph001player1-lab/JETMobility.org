@@ -394,6 +394,7 @@
       st.edit = false;
       st.prefill = null;
       st.freeOpen = false;
+      st.agOpen = false;
       st.delOpen = false;
       st.msg = null;
       dlg.innerHTML = `<div class="sheet__body"><div class="muted">${esc(tr('Загружаю…'))}</div></div>`;
@@ -541,6 +542,71 @@
       return `<div class="dl-block dl-recon"><b>🔎 ${esc(tr('Сверка аренды'))}</b>${out.join('')}</div>`;
     }
 
+    /* ------------------------------------------------- Бронь «от агента» */
+
+    const AG_HOW = {
+      portal: 'сам(а) в портале', manual: 'отметил(а) {by}', answer: 'отметил(а) {by}', name: 'по имени в отчёте группы',
+      phone: 'по номеру в отчёте группы', group: 'ответ в рабочей группе'
+    };
+    const agHow = (a) => (a.viaBooking ? tr('по брони') : tr(AG_HOW[a.how] || '', { by: a.by || '—' }));
+
+    /** Строка «Агент»: кто записан; «Не агент»; кнопка «🤝 От агента» */
+    function agentRow(c) {
+      const a = c.agent;
+      if (!a || a.state === 'ask') return null;
+      if (a.state === 'set') {
+        const btns = a.canRemove && !a.viaBooking && !st.agOpen
+          ? ` <button type="button" class="link jr-small" data-dl-agopen>${esc(tr('Изменить'))}</button> · <button type="button" class="link jr-small" data-dl-agent="none">${esc(tr('Снять'))}</button>` : '';
+        return [tr('Агент'), `🤝 <b>${esc(a.name)}</b> <span class="muted jr-small">· ${esc(agHow(a))}</span>${btns}`];
+      }
+      const was = a.how ? `<span class="muted jr-small">${esc(tr('Не от агента'))}${a.by ? ` · ${esc(a.by)}` : ''}</span> ` : '';
+      if (!a.canSet) return was ? [tr('Агент'), was] : null;
+      return [tr('Агент'), `${was}${st.agOpen ? '' : `<button type="button" class="link" data-dl-agopen>🤝 ${esc(tr('От агента…'))}</button>`}`];
+    }
+
+    /** Вопрос «Чья бронь?» и выбор агента */
+    function agentBlock(c) {
+      const a = c.agent;
+      if (!a) return '';
+      const ask = a.state === 'ask';
+      if (!ask && !st.agOpen) return '';
+      const editable = a.state === 'set' ? a.canRemove : a.canSet;
+      const head = ask
+        ? `<div>❔ <b>${esc(tr('Чья бронь?'))}</b> ${esc(a.hint ? tr('В отчёте написано «Agent {hint}», такого агента нет.', { hint: a.hint }) : tr('В отчёте написано «Agent» без имени.'))}</div>`
+        : `<div><b>🤝 ${esc(tr('Чья бронь?'))}</b> <span class="muted jr-small">${esc(tr('Агенту засчитается комиссия, бронь появится в его кабинете.'))}</span></div>`;
+      if (!editable) return `<div class="dl-block dl-agent${ask ? ' dl-agent--ask' : ''}">${head}<div class="muted jr-small">${esc(tr('Выбрать агента может менеджер, владелец или админ.'))}</div></div>`;
+      const chips = a.agents.length
+        ? a.agents.map((g) => `<button type="button" class="chip" data-dl-agent="${g.id}"${st.saving ? ' disabled' : ''}>🤝 ${esc(g.name)}</button>`).join('')
+        : `<span class="muted jr-small">${esc(tr('Агентов с кабинетом нет: в «Доступах» у агента выберите его источник из «Маркетинга».'))}</span>`;
+      const no = ask ? `<button type="button" class="chip" data-dl-agent="none"${st.saving ? ' disabled' : ''}>✖ ${esc(tr('Не агент'))}</button>` : '';
+      const cancel = st.agOpen ? `<button type="button" class="link jr-small" data-dl-agclose>${esc(tr('Отмена'))}</button>` : '';
+      return `<div class="dl-block dl-agent${ask ? ' dl-agent--ask' : ''}">${head}<div class="dl-agent__pick">${chips}${no}</div>${cancel}</div>`;
+    }
+
+    /** Записать на агента / «Не агент» / снять — и карточку заново */
+    async function agentAct(value) {
+      const a = st.card?.agent;
+      if (!a) return;
+      if (value === 'none' && a.state === 'set' && !window.confirm(tr('Снять агента {name} с этой брони? Комиссия по ней ему не засчитается.', { name: a.name }))) return;
+      if (value !== 'none') {
+        const g = a.agents.find((x) => String(x.id) === String(value));
+        if (!g || !window.confirm(tr('Записать эту бронь на агента {name}? Ему засчитается комиссия.', { name: g.name }))) return;
+      }
+      st.saving = true;
+      paint();
+      try {
+        await api('/deal/agent', { body: { id: st.card.id, agent: value === 'none' ? 'none' : Number(value) } });
+        st.agOpen = false;
+        st.msg = null;
+      } catch (err) {
+        const text = { no_cabinet: 'У этого агента нет кабинета: в «Доступах» выберите его источник из «Маркетинга».', read_only: 'Снять или поменять агента может только владелец или админ.', unknown_agent: 'Агент не найден — обновите страницу.' }[err.code];
+        st.msg = { kind: 'error', text: tr(text || 'Не сохранилось: {e}', { e: err.code || err.message }) };
+      }
+      st.saving = false;
+      try { const data = await api(`/deal?id=${st.card.id}`); st.card = data.card; } catch { /* покажем прежнюю */ }
+      paint();
+    }
+
     /** «Бесплатно»: отметить, подтвердить, снять — и карточку заново (сумма и статус) */
     async function freeAct(path, body) {
       st.saving = true;
@@ -669,7 +735,8 @@
         c.kind === 'service' && c.what ? [tr('Что делали'), esc(c.what)] : null,
         c.issuedTo ? [tr('Выдана'), `<button type="button" class="link" data-dl-open="${c.issuedTo.id}">${esc(titleOf(c.issuedTo))}</button>`] : null,
         c.swapFrom ? [tr('Замена: из'), `<button type="button" class="link" data-dl-open="${c.swapFrom.id}">${esc(titleOf(c.swapFrom))}</button> · ${esc(c.swapFrom.plate)}`] : null,
-        c.swapTo ? [tr('Замена: на'), `<button type="button" class="link" data-dl-open="${c.swapTo.id}">${esc(titleOf(c.swapTo))}</button> · ${esc(c.swapTo.plate)}`] : null
+        c.swapTo ? [tr('Замена: на'), `<button type="button" class="link" data-dl-open="${c.swapTo.id}">${esc(titleOf(c.swapTo))}</button> · ${esc(c.swapTo.plate)}`] : null,
+        agentRow(c)
       ].filter(Boolean);
       const probs = c.problems || [];
       return `<div class="sheet__body dl-card dl-card--${c.kind}">
@@ -682,6 +749,7 @@
         ${stepsOf(c)}
         ${actionsHtml(c)}
         <dl class="dl-dl">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>
+        ${agentBlock(c)}
         ${probs.length ? `<div class="dl-probs"><b>${esc(tr('Ошибки этой карточки'))}</b>${probs.map(problemHtml).join('')}</div>` : ''}
         ${swapsHtml(c)}
         ${moneyHtml(c)}
@@ -833,7 +901,7 @@
 
     function onClick(event) {
       const t = event.target;
-      const el = t.closest('[data-dl-open], [data-dl-view], [data-dl-more], [data-dl-close], [data-dl-back], [data-dl-edit], [data-dl-editclose], [data-dl-swap], [data-dl-doc], [data-dl-client], [data-dl-vehicle], [data-dl-act], [data-dl-plan], [data-dl-freeopen], [data-dl-freeclose], [data-dl-freeapprove], [data-dl-freeremove], [data-dl-delopen], [data-dl-delclose]');
+      const el = t.closest('[data-dl-open], [data-dl-view], [data-dl-more], [data-dl-close], [data-dl-back], [data-dl-edit], [data-dl-editclose], [data-dl-swap], [data-dl-doc], [data-dl-client], [data-dl-vehicle], [data-dl-act], [data-dl-plan], [data-dl-freeopen], [data-dl-freeclose], [data-dl-freeapprove], [data-dl-freeremove], [data-dl-delopen], [data-dl-delclose], [data-dl-agopen], [data-dl-agclose], [data-dl-agent]');
       if (!el) return false;
       const ds = el.dataset;
       const inDialog = Boolean(el.closest('#dl-dialog'));
@@ -861,6 +929,9 @@
       if (ds.dlAct) { doAct(ds.dlAct); return true; }
       if ('dlFreeopen' in ds) { st.freeOpen = true; paint(); return true; }
       if ('dlFreeclose' in ds) { st.freeOpen = false; paint(); return true; }
+      if ('dlAgopen' in ds) { st.agOpen = true; st.msg = null; paint(); return true; }
+      if ('dlAgclose' in ds) { st.agOpen = false; paint(); return true; }
+      if (ds.dlAgent) { agentAct(ds.dlAgent); return true; }
       if ('dlDelopen' in ds) { st.delOpen = true; st.msg = null; paint(); dialogEl().querySelector('[data-dl-del] textarea')?.focus(); return true; }
       if ('dlDelclose' in ds) { st.delOpen = false; paint(); return true; }
       if ('dlFreeapprove' in ds) { freeAct('/rent-free/approve', {}); return true; }
