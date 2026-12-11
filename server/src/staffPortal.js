@@ -133,6 +133,7 @@ import { logisticsRoute } from './logistics.js';
 import { teamJournalRoute } from './teamJournal.js';
 import { teamMetricsRoute, teamMetricsUnitRoute } from './teamMetrics.js';
 import { councilRoute, councilChatRoute, councilAskRoute, councilAskAllRoute, councilClearRoute, councilTaskRoute } from './council.js';
+import { makeFileLink, fileLinkOf, expiredPage } from './fileLinks.js';
 import { docsList, docsOne, docsPrefill, docsSave, docsDelete, docsPdf, docsSign, docsUnsign, docsLink, docsSend, docsPhotoUpload, docsPhotoGet, docsPhotoDelete, contractsOfClient, docsIssue, docsUnissue, contractRenters, docsPendingPhoto } from './documents.js';
 
 const COOKIE = 'jr_staff';
@@ -321,6 +322,8 @@ function needAny(staff, perms) {
 async function requireStaff(req) {
   // Просмотр для разработчика (/diag/portal, ключ диагностики): только чтение, такой запрос не приходит из сети
   if (req[DEV_VIEW]) return DEV_STAFF;
+  // Файл по ссылке на 10 минут (fileLinks.js): сотрудник уже найден по ссылке, входа в этом браузере нет
+  if (req[FILE_VIEW]) return req[FILE_VIEW];
   const token = parseCookies(req)[COOKIE];
   if (!token) throw new HttpError(401, 'not_signed_in');
   const tokenHash = sha256(token);
@@ -1665,6 +1668,32 @@ async function accessStaffDelete(staff, req, res) {
   sendJson(res, 200, { ok: true });
 }
 
+/* --------------------------------------------- Файл по ссылке на 10 минут */
+
+const FILE_VIEW = Symbol('file link');
+
+/** POST /api/staff/file-link { path: '/docs/pdf?id=5' } — ссылка на файл для нового окна (на телефоне это браузер без входа) */
+async function fileLinkCreate(staff, req, res) {
+  const body = await readJson(req, 4 * 1024);
+  const link = makeFileLink(staff.email, body.path);
+  if (!link) throw new HttpError(400, 'bad_path');
+  sendJson(res, 200, link);
+}
+
+/** GET /api/staff/file?t= — файл по ссылке: тот же обработчик и те же права, что у сотрудника, который её взял */
+async function fileLinkOpen(req, res, url) {
+  const link = fileLinkOf(url.searchParams.get('t'));
+  const staff = link ? await findStaff(link.email) : null;
+  const handler = link && ROUTES[`GET /api/staff${link.path}`];
+  if (!staff || !handler) {
+    res.writeHead(410, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(expiredPage());
+    return;
+  }
+  req[FILE_VIEW] = staff;
+  await handler(req, res, new URL(`http://portal/api/staff${link.path}?${link.query}`));
+}
+
 /** Обработчик, которому нужен вошедший сотрудник: handler(staff, req, res, url) */
 const signedIn = (handler) => async (req, res, url) => handler(await requireStaff(req), req, res, url);
 
@@ -1674,6 +1703,9 @@ const ROUTES = {
   'POST /api/staff/login-trouble': loginTroubleRoute,
   'POST /api/staff/logout': logout,
   'GET /api/staff/me': me,
+  // Файл в новом окне (PDF, чек, фото): ссылка на 10 минут — fileLinks.js
+  'POST /api/staff/file-link': signedIn(fileLinkCreate),
+  'GET /api/staff/file': fileLinkOpen,
   'GET /api/staff/fleet': fleet,
   // «Игра» — режим наблюдателя (владелец и админ)
   'GET /api/staff/game/state': signedIn(gameState),

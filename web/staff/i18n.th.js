@@ -359,6 +359,7 @@ window.STAFF_I18N.th = {
   'app.loadingWs': 'กำลังโหลดข้อมูลจาก Avtoprokat…',
   'app.wsOff': 'ยังไม่ได้เชื่อมต่อ Avtoprokat',
   'app.loading': 'กำลังโหลด…',
+  'app.fileFail': 'เปิดไฟล์ไม่ได้ กรุณาลองอีกครั้ง',
   'app.syncProblem': 'ซิงค์ข้อมูลกับ Avtoprokat ไม่สำเร็จ: {error} กำลังแสดงข้อมูลล่าสุดที่โหลดไว้',
   'app.loadFailed': 'โหลดข้อมูลไม่สำเร็จ ตรวจสอบการเชื่อมต่อ ระบบจะลองใหม่อัตโนมัติ',
 

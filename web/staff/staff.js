@@ -2073,6 +2073,27 @@
     show();
     dlg.showModal();
   }
+  /**
+   * Файл в новом окне (PDF, чек, файл отчёта, фото группы). На телефоне портал — приложение, а новое окно —
+   * обычный браузер, где входа нет. Поэтому сначала берём у сервера ссылку на 10 минут на этот файл
+   */
+  async function openFile(path) {
+    let url;
+    try {
+      url = (await api('/file-link', { body: { path } })).url;
+    } catch (err) {
+      alert(`${t('app.fileFail')} (${err.code || err.message})`);
+      return;
+    }
+    const win = window.open(url, '_blank');
+    if (win) { try { win.opener = null; } catch { /* окно другого браузера */ } } else location.href = url;
+  }
+  document.addEventListener('click', (event) => {
+    const a = event.target.closest?.('a[href^="/api/staff/"][target="_blank"]');
+    if (!a || event.defaultPrevented) return;
+    event.preventDefault();
+    openFile(a.getAttribute('href').slice('/api/staff'.length));
+  });
   document.addEventListener('click', (event) => {
     const img = event.target.closest?.('.dc-thumb img, img[data-zoom]');
     if (!img || img.closest('#lightbox')) return;
@@ -2239,7 +2260,7 @@
   /* -------------------------------------------------- Вкладка «Документы» */
 
   const docs = window.STAFF_DOCS.create({
-    api, t, esc, money, dateTime, pick, pushStep, popStep,
+    api, t, esc, money, dateTime, pick, pushStep, popStep, openFile: (path) => openFile(path),
     freeVehicles: (from, to, type) => freeVehicles(from, to, type),
     lang: () => lang,
     requests: () => state.requests,

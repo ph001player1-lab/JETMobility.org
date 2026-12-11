@@ -1255,7 +1255,7 @@
       if (open) { ctx.pushStep?.(); st.view = 'edit'; st.sub = null; st.msg = null; st.quoteNote = null; loadOne(open.dataset.dcOpen).catch(() => { st.msg = { kind: 'error', text: t('app.loadFailed') }; ctx.rerender(); }); return true; }
       if (el.closest('[data-dc-back]')) { ctx.popStep?.(); backToList(); return true; }
       const pdf = el.closest('[data-dc-pdf]');
-      if (pdf) { window.open(`/api/staff/docs/pdf?id=${pdf.dataset.dcPdf}`, '_blank', 'noopener'); return true; }
+      if (pdf) { ctx.openFile(`/docs/pdf?id=${pdf.dataset.dcPdf}`); return true; }
       const sign = el.closest('[data-dc-sign]');
       if (sign) { const [id, who] = sign.dataset.dcSign.split(':'); signDialog(Number(id), who); return true; }
       const link = el.closest('[data-dc-link]');

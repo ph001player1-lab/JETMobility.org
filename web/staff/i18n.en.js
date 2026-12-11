@@ -359,6 +359,7 @@ window.STAFF_I18N.en = {
   'app.loadingWs': 'Loading data from Avtoprokat…',
   'app.wsOff': 'Avtoprokat is not connected',
   'app.loading': 'Loading…',
+  'app.fileFail': 'Could not open the file, please try again',
   'app.syncProblem': 'Avtoprokat sync problem: {error}. Showing the last loaded data.',
   'app.loadFailed': 'Could not load data. Check your connection — retrying automatically.',
 
