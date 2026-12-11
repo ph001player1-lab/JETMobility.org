@@ -115,7 +115,7 @@ import { noteLogin, loginTroubleRoute, loginTroubles, clearTrouble } from './log
 import { avatarsGet, avatarSave } from './avatars.js';
 import { agentCabinet, agentRequest, agentPayout, agentPayoutDelete } from './agent.js';
 import { investorCabinet, investorPayout, investorPayoutDelete, investorList } from './investor.js';
-import { g } from './groupTexts.js';
+import { gReport as g } from './groupTexts.js';
 import { escapeHtml } from './format.js';
 import { getJournal, fixEvent, getTimesheet, getReconcile, getMedia, importHistory } from './journal/api.js';
 import { waStatus, waConfig, waPair, waLogout, observerStatus } from './journal/observer.js';

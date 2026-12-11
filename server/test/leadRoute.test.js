@@ -31,6 +31,8 @@ const push = await import('../src/push.js');
 const { logClientIn, logOut, holdChat, markNoReply } = await import('../src/botChats.js');
 const { questionToOpen } = await import('../src/requestMerge.js');
 const { publishRequest } = await import('../src/staff.js');
+// Тексты для менеджеров здесь проверяем по-русски (по умолчанию — английский, см. requestsLang.test.js)
+(await import('../src/groupTexts.js')).useRequestsLang(() => 'ru');
 
 // Сотрудник с Telegram в «Доступах»
 db.raw.prepare(`INSERT INTO access_staff (name, email, telegram_id, whatsapp, role_id, active, created_at, updated_at)

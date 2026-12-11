@@ -5,7 +5,7 @@
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { LANGUAGES, t } from '../i18n.js';
-import { g } from '../groupTexts.js';
+import { gReport as g } from '../groupTexts.js';
 import { timed } from '../metrics.js';
 
 export const telegramEnabled = Boolean(config.telegram.token);

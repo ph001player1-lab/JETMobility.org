@@ -53,6 +53,8 @@ const push = await import('../src/push.js');
 const { logClientIn, logOut, chatByKey, chatView } = await import('../src/botChats.js');
 const { publishRequest } = await import('../src/staff.js');
 const { noReplyNeeded, isThanks } = await import('../src/thanksText.js');
+// Тексты для менеджеров здесь проверяем по-русски (по умолчанию — английский, см. requestsLang.test.js)
+(await import('../src/groupTexts.js')).useRequestsLang(() => 'ru');
 
 db.raw.prepare(`INSERT INTO access_staff (name, email, telegram_id, whatsapp, role_id, active, created_at, updated_at)
   VALUES ('Lena', 'lena@test', NULL, NULL, 'manager', 1, '2026-01-01', '2026-01-01')`).run();

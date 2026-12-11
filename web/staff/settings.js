@@ -281,6 +281,8 @@
           <form class="mk-form" data-set-wabot-group>
             <label class="field"><span>${trRu('Группа WhatsApp для заявок')}</span><select class="search" name="groupId"><option value="">— ${trRu('не присылать')} —</option>${groups}</select></label>
             <label class="mk-check"><input type="checkbox" name="telegramCopy"${set.telegramCopy ? ' checked' : ''}> ${trRu('Дублировать заявки в Telegram-группу')}</label>
+            <label class="field"><span>${trRu('Язык сообщений о заявках')}</span><select class="search" name="requestsLang">${[['en', '🇬🇧 English'], ['ru', '🇷🇺 Русский']].map(([v, n]) => `<option value="${v}"${(set.requestsLang || 'en') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+            <p class="mk-tip">${trRu('На этом языке бот пишет менеджерам о заявках: карточка, «взял / не могу», сообщения клиента, заметка ИИ. Отчёты владельцу и админу остаются на русском.')}</p>
             <p class="mk-tip">${trRu('Нет нужной группы — добавьте номер бота')} ${esc(phoneText(w.me?.id))} ${trRu('в группу на телефоне, через минуту она появится здесь.')}</p>
             <button type="submit" class="btn btn--small">${trRu('Сохранить')}</button>
           </form>
@@ -1368,7 +1370,7 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       }
       if (form.matches('[data-set-wabot-group]')) {
         const telegramCopy = f.get('telegramCopy') === 'on';
-        api('/wabot/settings', { body: { telegramCopy } }).catch(() => null)
+        api('/wabot/settings', { body: { telegramCopy, requestsLang: f.get('requestsLang') || 'en' } }).catch(() => null)
           .then(() => linkAction('/wabot/config', { groupId: f.get('groupId') },
             f.get('groupId') ? `${trRu('Заявки будут приходить в эту группу')}${telegramCopy ? trRu(' и копией в Telegram') : ''}.` : trRu('Заявки в WhatsApp-группу не приходят — только в Telegram.')));
         return true;

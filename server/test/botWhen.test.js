@@ -12,6 +12,8 @@ const db = await import('../src/db.js');
 const { handleClientText, handleClientChoice } = await import('../src/client.js');
 const { formatStaffRequest } = await import('../src/format.js');
 const m = await import('../src/requestMerge.js');
+// Тексты для менеджеров здесь проверяем по-русски (по умолчанию — английский, см. requestsLang.test.js)
+(await import('../src/groupTexts.js')).useRequestsLang(() => 'ru');
 
 /** Клиент в Telegram с записью всего, что ответил бот */
 function fakeChat(id) {

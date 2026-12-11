@@ -27,7 +27,7 @@ import { mailEnabled, mailFailure } from './mail.js';
 import { adminTelegramIds } from './staffUsers.js';
 import { can } from './roles.js';
 import { trafficReport, startTraffic, trafficSettings, saveTrafficSettings } from './traffic.js';
-import { g, groupLocale } from './groupTexts.js';
+import { gReport as g, groupLocale } from './groupTexts.js';
 import { LIMITS } from './dashboard.js';
 import { observerStatus } from './journal/observer.js';
 import { wabotStatus } from './wabot.js';

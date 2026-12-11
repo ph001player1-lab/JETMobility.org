@@ -765,6 +765,8 @@ window.STAFF_TR.en = {
   "Группа WhatsApp для заявок": "WhatsApp group for requests",
   "не присылать": "do not send",
   "Дублировать заявки в Telegram-группу": "Copy requests to the Telegram group",
+  "Язык сообщений о заявках": "Language of request messages",
+  "На этом языке бот пишет менеджерам о заявках: карточка, «взял / не могу», сообщения клиента, заметка ИИ. Отчёты владельцу и админу остаются на русском.": "The bot writes to managers about requests in this language: the card, “taken / can’t”, client messages, the AI note. Reports to the owner and admin stay in Russian.",
   "Нет нужной группы — добавьте номер бота": "The group is missing — add the bot's number",
   "в группу на телефоне, через минуту она появится здесь.": "to the group on the phone, it will appear here in a minute.",
   "Группа для событий парка (выдача, возврат, бронь, ремонт)": "Group for fleet events (hand-over, return, booking, repair)",

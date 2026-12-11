@@ -27,7 +27,7 @@ import { findStaff } from './staffUsers.js';
 import { config } from './config.js';
 import { telegramEnabled, sendMessage } from './telegram/api.js';
 import { escapeHtml } from './format.js';
-import { g } from './groupTexts.js';
+import { gReport as g } from './groupTexts.js';
 import { taskNotify } from './internalRequests.js';
 import { listVehicles, getVehicle, setRepair, keyOf } from './fleetStore.js';
 import { getPortalSnapshot } from './fleet.js';

@@ -33,7 +33,7 @@ import { aiReady } from './botAi.js';
 import { wabotUi, pickChoice } from './channels/wabot.js';
 import { formatStaffRequest, formatShortDate, escapeHtml } from './format.js';
 import { t, normalizeLanguage } from './i18n.js';
-import { g } from './groupTexts.js';
+import { g, useRequestsLang } from './groupTexts.js';
 import { logClientIn, logOut, heldBy, waKey, noteTranscript, attachImageLater } from './botChats.js';
 import { guardIntake, guardStops, guardTranscript } from './botGuard.js';
 import { sttConfigured, transcribe } from './stt.js';
@@ -64,6 +64,8 @@ const status = {
 /** Идентификатор группы WhatsApp («…@g.us») или null */
 const validGroup = (id) => (typeof id === 'string' && /^[\w.-]+@g\.us$/.test(id) ? id : null);
 
+const REQUEST_LANGS = ['en', 'ru'];
+
 export function wabotSettings() {
   let saved = {};
   try { saved = JSON.parse(db.getSetting('wabot_settings') || '{}') || {}; } catch { /* по умолчанию */ }
@@ -77,9 +79,13 @@ export function wabotSettings() {
     eventsGroup: validGroup(saved.eventsGroup),
     // Деньги из портала (расходы, приходы, залоги, выплаты, предоплаты) → группа бухгалтера;
     // не выбрана — как раньше, в рабочую группу
-    financeGroup: validGroup(saved.financeGroup)
+    financeGroup: validGroup(saved.financeGroup),
+    // Язык сообщений о заявках для менеджеров (карточки, «взял / не могу», сообщения клиента,
+    // заметка ИИ): по умолчанию английский — менеджеры говорят по-английски
+    requestsLang: REQUEST_LANGS.includes(saved.requestsLang) ? saved.requestsLang : 'en'
   };
 }
+useRequestsLang(() => wabotSettings().requestsLang);
 
 
 export function saveWabotSettings(input) {
@@ -90,10 +96,11 @@ export function saveWabotSettings(input) {
   const telegramCopy = typeof input.telegramCopy === 'boolean' ? input.telegramCopy : cur.telegramCopy;
   const eventsGroup = input.eventsGroup !== undefined ? validGroup(input.eventsGroup) : cur.eventsGroup;
   const financeGroup = input.financeGroup !== undefined ? validGroup(input.financeGroup) : cur.financeGroup;
-  db.setSetting('wabot_settings', JSON.stringify({ mode, testNumbers, telegramCopy, eventsGroup, financeGroup }));
+  const requestsLang = REQUEST_LANGS.includes(input.requestsLang) ? input.requestsLang : cur.requestsLang;
+  db.setSetting('wabot_settings', JSON.stringify({ mode, testNumbers, telegramCopy, eventsGroup, financeGroup, requestsLang }));
   // «Маркетинг»: отвечает ли бот в WhatsApp — по этому режиму
   saveMarketingSettings({ bots: { wa: mode === 'on' } });
-  return { mode, testNumbers, telegramCopy, eventsGroup, financeGroup };
+  return { mode, testNumbers, telegramCopy, eventsGroup, financeGroup, requestsLang };
 }
 
 /** Отчёт портала в группу: текст, следом фото (с подписью — меткой портала, если она дана) */

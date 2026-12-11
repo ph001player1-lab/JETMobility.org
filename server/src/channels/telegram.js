@@ -13,7 +13,7 @@ import { inChatOrder } from '../chatQueue.js';
 import { logClientIn, logOut, heldBy, noteTranscript, attachImageLater } from '../botChats.js';
 import { clientWaits } from '../leadRoute.js';
 import { guardIntake, guardStops } from '../botGuard.js';
-import { g } from '../groupTexts.js';
+import { gReport as g } from '../groupTexts.js';
 
 function telegramUi(chatId, query = null) {
   // Всё, что бот пишет клиенту, — и в журнал переписки (вкладка «Боты»)

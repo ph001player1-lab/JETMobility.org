@@ -20,7 +20,7 @@ import { getWsSnapshot } from './ws/sync.js';
 import { getPortalSnapshot } from './fleet.js';
 import { wsEnabled } from './ws/api.js';
 import { telegramEnabled } from './telegram/api.js';
-import { g, gn, groupLang, groupLocale } from './groupTexts.js';
+import { gReport as g, gnReport as gn, groupLang, groupLocale } from './groupTexts.js';
 import { timed } from './metrics.js';
 
 const SEND_HOUR = 10;

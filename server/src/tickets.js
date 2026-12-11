@@ -35,7 +35,7 @@ import { activeStaff, getRole } from './access.js';
 import { findStaff, adminTelegramIds } from './staffUsers.js';
 import { telegramEnabled, sendMessage } from './telegram/api.js';
 import { mailEnabled, sendMail } from './mail.js';
-import { g } from './groupTexts.js';
+import { gReport as g } from './groupTexts.js';
 import { escapeHtml } from './format.js';
 
 export const KINDS = ['bug', 'idea'];

@@ -1,6 +1,10 @@
 /**
- * Тексты для рабочей группы Telegram: карточка заявки, кнопки, ответы бота,
- * утренняя сводка. Язык группы — STAFF_GROUP_LANG (ru — по умолчанию, en).
+ * Тексты для рабочих групп: карточка заявки, кнопки, ответы бота, утренняя сводка.
+ * Два языка:
+ *  - заявки для менеджеров (g, gn) — карточки, «взял / не могу», заметки, сообщения клиента:
+ *    настройка портала «Язык сообщений о заявках» (wabot.js, по умолчанию английский);
+ *  - отчёты владельцу и админу (gReport, gnReport) — утренняя сводка, ежедневные отчёты,
+ *    сервер, тикеты, сервис: STAFF_GROUP_LANG (ru — по умолчанию, en).
  * {name} — подстановка; формы для чисел — { one, few, many, other }.
  */
 
@@ -478,19 +482,34 @@ const TEXTS = {
 
 const LOCALES = { ru: 'ru-RU', en: 'en-GB' };
 
-/** Язык рабочей группы */
+/** Язык отчётов владельцу и админу (утренняя сводка, ежедневные отчёты, сервер) */
 export const groupLang = TEXTS[config.telegram.groupLang] ? config.telegram.groupLang : 'ru';
-
-/** Текст для группы; params подставляются как есть (экранирует вызывающий) */
-export function g(key, params = {}) {
-  const text = TEXTS[groupLang][key] ?? TEXTS.en[key] ?? key;
-  return String(text).replace(/\{(\w+)\}/g, (m, name) => (name in params ? params[name] : m));
-}
-
-/** Число с нужной формой слова: gn('sum.pickups', 3) → «3 выдачи» */
-export function gn(key, n) {
-  const forms = TEXTS[groupLang][key] || TEXTS.en[key];
-  return (forms[new Intl.PluralRules(LOCALES[groupLang]).select(n)] || forms.other).replace('{n}', n);
-}
-
 export const groupLocale = LOCALES[groupLang];
+
+// Язык сообщений о заявках: откуда брать — задаёт wabot.js (настройка портала). Не задан — как отчёты.
+let requestsLangSource = null;
+export function useRequestsLang(fn) { requestsLangSource = fn; }
+export function requestsLang() {
+  let lang = null;
+  try { lang = requestsLangSource?.(); } catch { /* нет настроек — как отчёты */ }
+  return TEXTS[lang] ? lang : groupLang;
+}
+
+const fill = (lang, key, params) => String(TEXTS[lang][key] ?? TEXTS.en[key] ?? key)
+  .replace(/\{(\w+)\}/g, (m, name) => (name in params ? params[name] : m));
+const plural = (lang, key, n) => {
+  const forms = TEXTS[lang][key] || TEXTS.en[key];
+  return (forms[new Intl.PluralRules(LOCALES[lang]).select(n)] || forms.other).replace('{n}', n);
+};
+
+/** Текст о заявке для менеджеров; params подставляются как есть (экранирует вызывающий) */
+export const g = (key, params = {}) => fill(requestsLang(), key, params);
+/** Число с нужной формой слова: gn('card.days', 3) → «3 дня» / «3 days» */
+export const gn = (key, n) => plural(requestsLang(), key, n);
+/** Текст отчёта владельцу и админу — на языке отчётов */
+export const gReport = (key, params = {}) => fill(groupLang, key, params);
+export const gnReport = (key, n) => plural(groupLang, key, n);
+
+// Язык клиента в карточке: по-английски — английским словом, по-русски — как в меню выбора языка
+const LANG_NAMES_EN = { en: '🇬🇧 English', ru: '🇷🇺 Russian', th: '🇹🇭 Thai', zh: '🇨🇳 Chinese' };
+export const clientLangName = (code, title) => (requestsLang() === 'en' ? LANG_NAMES_EN[code] || title : title);

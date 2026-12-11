@@ -1,12 +1,12 @@
 /**
  * Тексты и форматирование: типы техники, даты, карточка заявки для группы.
- * Карточка для сотрудников — на языке рабочей группы (groupTexts.js, по умолчанию русский).
+ * Карточка для сотрудников — на языке сообщений о заявках (groupTexts.js, настройка портала).
  */
 
 import { config } from './config.js';
 import { escapeHtml } from './util.js';
 import { LANGUAGES, t } from './i18n.js';
-import { g, gn, groupLang } from './groupTexts.js';
+import { g, gn, requestsLang, clientLangName } from './groupTexts.js';
 
 export const VEHICLE_TYPES = {
   scooter: { label: 'Скутер', icon: '🛵' },
@@ -16,7 +16,7 @@ export const VEHICLE_TYPES = {
 
 /** Тип техники для сотрудников: '🛵 Скутер' */
 export function vehicleTypeLabel(type) {
-  return VEHICLE_TYPES[type] ? t(groupLang, `type_${type}`) : '—';
+  return VEHICLE_TYPES[type] ? t(requestsLang(), `type_${type}`) : '—';
 }
 
 // Экранирование для HTML и Telegram — общее, в util.js (здесь — для старых импортов)
@@ -73,7 +73,7 @@ export function formatStaffRequest(request) {
   if (contact) lines.push(`👤 ${contact}`);
   if (request.comment) lines.push(g('card.comment', { text: escapeHtml(request.comment) }));
   const lang = LANGUAGES[request.lang];
-  lines.push(`${g('card.source', { channel: channelLabel(request.channel) })}${lang ? g('card.clientLang', { lang: lang.title }) : ''}`);
+  lines.push(`${g('card.source', { channel: channelLabel(request.channel) })}${lang ? g('card.clientLang', { lang: clientLangName(request.lang, lang.title) }) : ''}`);
 
   if (request.status === 'taken') {
     lines.push('');

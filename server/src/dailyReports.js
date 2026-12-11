@@ -38,7 +38,7 @@ import { docState, serviceState } from './vehicleCare.js';
 import { activeStaff } from './access.js';
 import { sendMessage, telegramEnabled, telegramBotUsername } from './telegram/api.js';
 import { getStaffChatId, sendToStaffGroup } from './staff.js';
-import { g, gn, groupLang, groupLocale } from './groupTexts.js';
+import { gReport as g, gnReport as gn, groupLang, groupLocale } from './groupTexts.js';
 import { analyzeDialogs } from './reportAi.js';
 import { saveVerdicts } from './dialogs.js';
 import { aiBotSettings } from './itSettings.js';

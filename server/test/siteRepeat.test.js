@@ -9,6 +9,8 @@ await import('../src/staffPortal.js');
 const db = await import('../src/db.js');
 const m = await import('../src/requestMerge.js');
 const { formatStaffRequest } = await import('../src/format.js');
+// Тексты для менеджеров здесь проверяем по-русски (по умолчанию — английский, см. requestsLang.test.js)
+(await import('../src/groupTexts.js')).useRequestsLang(() => 'ru');
 
 // Выдуманный клиент и номер
 const phone = '+7 900 000 11 22';
