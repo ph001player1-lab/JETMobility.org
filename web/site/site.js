@@ -510,6 +510,7 @@
     if (!$('#book-done').hidden && state.booking.requestId) {
       $('#done-title').textContent = t('done.title', { id: state.booking.requestId });
     }
+    if (state.booking.sent && !$('#book-sent').hidden) showSent(state.booking.sent);
     updateWaLink();
     updateEstimate();
   }
@@ -541,11 +542,15 @@
     setStatus(bookForm, '');
     bookForm.hidden = false;
     $('#book-done').hidden = true;
+    const sent = $('#book-sent');
+    if (sent) sent.hidden = true;
+    showPhoneBox(bookForm, false);
     refreshBookingTexts();
     dialog.showModal();
   }
 
   function updateWaLink() {
+    if (!$('#book-wa')) return;
     const { model } = state.booking;
     const from = bookForm.from.value;
     const to = bookForm.to.value;
@@ -624,8 +629,12 @@
     });
     bookForm.to.addEventListener('change', datesChanged);
 
+    bindMessengerBooking();
     bookForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      // Окно с мессенджерами: «Отправить заявку» — только из блока «Нет WhatsApp и Telegram?»
+      const phoneBox = $('[data-phone-box]', bookForm);
+      if (phoneBox && phoneBox.hidden) return;
       const button = $('button[type="submit"]', bookForm);
       button.disabled = true;
       setStatus(bookForm, t('form.sending'));
@@ -662,13 +671,151 @@
     });
   }
 
+  /* ------------------------------------- Бронь через WhatsApp или Telegram */
+
+  // Сайт с ботом в WhatsApp (jetmobility.org): бронь уходит сообщением в WhatsApp или Telegram с кодом
+  // заявки. Сайт сохраняет черновик под кодом (POST /draft), бот по коду создаёт заявку обычным путём.
+  // Первым пишет клиент — номеру компании ничего не грозит. Телефон — только если мессенджеров нет.
+  const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+
+  function newCode() {
+    const bytes = new Uint8Array(5);
+    if (window.crypto?.getRandomValues) window.crypto.getRandomValues(bytes);
+    else bytes.forEach((_, i) => { bytes[i] = Math.floor(Math.random() * 256); });
+    return [...bytes].map((b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('');
+  }
+
+  function dateError(from, to) {
+    if (!isIso(from) || !isIso(to)) return 'invalid_dates';
+    if (from < todayIso()) return 'date_past';
+    if (to <= from) return 'date_order';
+    if (daysBetween(from, to) > 366) return 'too_long';
+    return null;
+  }
+
+  /** Текст брони для WhatsApp: модель, даты, адрес доставки, комментарий и код заявки */
+  function bookingMessage(code) {
+    const { model, delivery } = state.booking;
+    // «по 20 дек.» + точка в конце фразы → одна точка
+    const lines = [t('wa.book', { model, from: niceDate(bookForm.from.value), to: niceDate(bookForm.to.value) }).replace(/\.\.$/, '.')];
+    const stay = bookForm.stay.value.trim();
+    if (stay) lines.push(t('wa.bookPlace', { place: stay }));
+    else if (delivery.length) lines.push(t('wa.bookDelivery'));
+    const note = bookForm.message.value.trim();
+    if (note) lines.push(t('wa.bookComment', { text: note }));
+    lines.push('', t('wa.bookCode', { code: `JM-${code}` }));
+    return lines.join('\n');
+  }
+
+  const messengerLink = (via, code, text) => (via === 'tg'
+    ? `${TELEGRAM}?start=bk_${code}`
+    : `https://wa.me/${WHATSAPP}?text=${encodeURIComponent(text)}`);
+
+  function saveDraft(body) {
+    try {
+      fetch(`${API}/draft`, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {});
+    } catch { /* без черновика бот прочитает текст как обычное сообщение */ }
+  }
+
+  function showSent({ via, code, href }) {
+    $('#sent-text').textContent = t(via === 'tg' ? 'sent.tg' : 'sent.wa');
+    $('#sent-code').textContent = t('sent.code', { code: `JM-${code}` });
+    const again = $('#sent-again');
+    again.href = href;
+    again.className = `btn btn--block ${via === 'tg' ? 'btn--tg' : 'btn--wa'}`;
+    again.textContent = t(via === 'tg' ? 'sent.againTg' : 'sent.againWa');
+    bookForm.hidden = true;
+    $('#book-sent').hidden = false;
+  }
+
+  function showPhoneBox(form, open) {
+    const box = form && $('[data-phone-box]', form);
+    const button = form && $('[data-phone-open]', form);
+    if (!box || !button) return;
+    box.hidden = !open;
+    button.setAttribute('aria-expanded', String(open));
+    button.hidden = open;
+  }
+
+  function bindPhoneToggle(form) {
+    const button = form && $('[data-phone-open]', form);
+    if (!button) return;
+    button.addEventListener('click', () => {
+      showPhoneBox(form, true);
+      form.name?.focus();
+    });
+  }
+
+  function bindMessengerBooking() {
+    const links = [...bookForm.querySelectorAll('[data-send]')];
+    if (!links.length) return;
+    bindPhoneToggle(bookForm);
+    links.forEach((a) => a.addEventListener('click', (e) => {
+      const via = a.dataset.send;
+      const from = bookForm.from.value;
+      const to = bookForm.to.value;
+      const error = dateError(from, to);
+      if (error || bookForm.website.value) {
+        e.preventDefault();
+        if (error) setStatus(bookForm, t(`err.${error}`), 'error');
+        return;
+      }
+      // Ссылку ставим здесь же, до перехода: браузер откроет её в новой вкладке сам
+      state.booking.code ||= newCode();
+      const { code } = state.booking;
+      const href = messengerLink(via, code, bookingMessage(code));
+      a.href = href;
+      saveDraft({
+        code, via,
+        type: state.booking.type,
+        model: state.booking.model,
+        from, to,
+        delivery: state.booking.delivery,
+        stay: bookForm.stay.value,
+        message: bookForm.message.value,
+        lang: state.lang,
+        refs: REFS,
+        website: bookForm.website.value
+      });
+      state.booking.sent = { via, code, href };
+      setStatus(bookForm, '');
+      setTimeout(() => showSent(state.booking.sent), 0);
+    }));
+  }
+
+  /** Форма «Связаться с нами» на сайте с ботом: WhatsApp — готовый текст, Telegram — черновик с кодом */
+  function bindContactMessengers(form) {
+    const links = [...form.querySelectorAll('[data-contact-send]')];
+    if (!links.length) return;
+    bindPhoneToggle(form);
+    links.forEach((a) => a.addEventListener('click', (e) => {
+      const via = a.dataset.contactSend;
+      const text = form.message.value.trim();
+      if (form.website.value) { e.preventDefault(); return; }
+      if (via === 'wa') {
+        a.href = waLink(text || t('wa.general'));
+        return;
+      }
+      if (!text) {
+        a.href = TELEGRAM;
+        return;
+      }
+      const code = newCode();
+      a.href = `${TELEGRAM}?start=bk_${code}`;
+      saveDraft({ code, via: 'tg', kind: 'question', message: text, lang: state.lang, refs: REFS, website: form.website.value });
+    }));
+  }
+
   /* ------------------------------------------------------- Форма контакта */
 
   function bindContact() {
     const form = $('#contact-form');
     if (!form) return;
+    bindContactMessengers(form);
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const phoneBox = $('[data-phone-box]', form);
+      if (phoneBox && phoneBox.hidden) return;
       const button = $('button[type="submit"]', form);
       if (!form.message.value.trim()) return setStatus(form, t('err.message_required'), 'error');
       button.disabled = true;

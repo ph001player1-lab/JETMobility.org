@@ -18,6 +18,7 @@ import { guardState } from './botGuard.js';
 import { can } from './roles.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { AiError } from './ai/claude.js';
+import { unsentDrafts } from './siteDrafts.js';
 
 export const STAGES = ['dates', 'options', 'model', 'request'];
 export const STATUSES = ['left', 'request', 'talking', 'other'];
@@ -180,7 +181,15 @@ export function dialogsView(params = {}, viewer = null, now = Date.now()) {
   for (const r of rows) if (r.status === 'left' && r.verdict && !r.verdict.stale) causes.set(r.verdict.cause || 'unknown', (causes.get(r.verdict.cause || 'unknown') || 0) + 1);
   const counts = Object.fromEntries(STATUSES.map((s) => [s, rows.filter((r) => r.status === s).length]));
   counts.guard = rows.filter((r) => r.guard).length;
+  // Бронь с сайта: нажали «Отправить в WhatsApp / Telegram», но сообщение с кодом так и не пришло
+  const site = unsentDrafts(new Date(win.from).toISOString(), new Date(win.to).toISOString(), now).map((d) => ({
+    code: d.code, at: d.createdAt, via: d.via, kind: d.data.kind || 'booking', type: d.data.type || null, model: d.data.model || '',
+    from: d.data.from || null, to: d.data.to || null, delivery: (d.data.delivery || []).length > 0 || Boolean(d.data.stay),
+    stay: viewer?.clients ? d.data.stay || '' : '', lang: d.data.lang || '', estimateThb: d.data.estimateThb || null
+  }));
+  counts.site = site.length;
   return {
+    site,
     period: { period: win.period, from: win.fromDay, to: win.toDay },
     funnel,
     causes: [...causes].map(([cause, n]) => ({ cause, n })).sort((a, b) => b.n - a.n),

@@ -46,6 +46,7 @@ import { timed } from './metrics.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { prepayReviewsBetween } from './prepayReviews.js';
+import { draftCounts } from './siteDrafts.js';
 
 export const LOST_KEYS = ['expensive', 'no_vehicle', 'no_answer', 'changed_mind', 'other'];
 const DOCS_DAYS = 14;
@@ -196,7 +197,8 @@ const channelOf = (c) => (CHANNELS.includes(c) ? c : 'other');
 function sourceOf(r) {
   const s = r.source_ref ? sourceByCode(r.source_ref) : null;
   if (s) return s.name;
-  if (r.channel === 'site' && r.site_host) return r.site_host;
+  // С сайта: форма или бронь с сайта, отправленная в WhatsApp / Telegram (siteDrafts.js)
+  if (r.site_host) return r.site_host;
   const heard = String(r.heard_from || '').split(':')[0].trim();
   return heard || null;
 }
@@ -221,7 +223,11 @@ function collectMarketing(win, requests, dialogs) {
   const sources = new Map();
   for (const r of leads) inc(sources, sourceOf(r) || '');
   const keys = new Set(requests.map(chatKeyOf).filter(Boolean));
+  // Брони с сайта: дошли в WhatsApp / Telegram по коду, оставили только телефон, нажали и не отправили
+  const drafts = draftCounts(iso(win.from), iso(win.to));
+  const phoneOnly = leads.filter((r) => r.channel === 'site').length;
   return {
+    siteBook: drafts.made || phoneOnly ? { ...drafts, phone: phoneOnly } : null,
     hosts,
     refs: sorted(refs).slice(0, 4),
     refVisits: q.refVisits.get(win.siteFrom, win.siteTo).n,
@@ -437,6 +443,7 @@ export function formatMarketing(win, data) {
   lines.push(g('rep.leads', { n: m.leads, q: m.questions }) + was(m.leads, p?.leads)
     + (m.dialogs ? g('rep.fromChats', { with: m.withRequest, chats: m.dialogs }) : ''));
   if (m.sources.length) lines.push(g('rep.sources', { list: list(m.sources, (k, n) => `${k ? escapeHtml(k) : g('rep.unknownSource')} ${n}`) }));
+  if (m.siteBook) lines.push(g('rep.siteBook', m.siteBook));
   return cut(lines);
 }
 

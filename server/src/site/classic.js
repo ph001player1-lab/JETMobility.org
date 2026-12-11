@@ -19,7 +19,7 @@ import { pagePath, langPrefix, CATEGORY_BY_TYPE, slugify } from './urls.js';
 import {
   NAV_KEY, esc, icon, isFullPhoto, waLink, tgLink, head, SPRITE, LOCK, crumbs, search,
   modelUrl, badge, photoTag, galleryBlock, descOf, REVIEWS, bookingDialog, dayMonth, homeMeta, categoryMeta, modelCrumbs, modelMeta, notFoundMeta,
-  addressText, routeLink, headerPhones, mapBlock
+  addressText, routeLink, headerPhones, mapBlock, contactMessenger
 } from './common.js';
 
 // Как на старом сайте: меню — авто, мотоциклы, скутеры; на главной — мотоциклы, авто (бордовая полоса), скутеры
@@ -282,13 +282,22 @@ function contact(ctx) {
         </div>
         <form class="cl-form" id="contact-form" novalidate data-reveal>
           <h2>${esc(t('contact.eyebrow'))}</h2>
+          ${brand.whatsappBot ? `
+          <label class="field"><span>${esc(t('form.message'))}</span><textarea name="message" rows="4" required maxlength="1000" placeholder="${esc(t('form.messagePh'))}"></textarea></label>
+          <label class="hp" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off" /></label>
+          ${contactMessenger(ctx, `
+            <label class="field"><span>${esc(t('form.firstName'))}</span><input name="name" autocomplete="given-name" required maxlength="80" placeholder="${esc(t('form.firstNamePh'))}" /></label>
+            <label class="field"><span>${esc(t('form.phone'))}</span><input name="phone" type="tel" autocomplete="tel" required placeholder="${esc(t('form.phonePh'))}" /></label>
+            <label class="field"><span>${esc(t('form.email'))}</span><input name="email" type="email" autocomplete="email" placeholder="${esc(t('form.emailPh'))}" /></label>
+            <button class="cl-submit" type="submit">${esc(t('form.submit'))}</button>`)}
+          <p class="form__status" role="status"></p>` : `
           <label class="field"><span>${esc(t('form.firstName'))}</span><input name="name" autocomplete="given-name" required maxlength="80" placeholder="${esc(t('form.firstNamePh'))}" /></label>
           <label class="field"><span>${esc(t('form.phone'))}</span><input name="phone" type="tel" autocomplete="tel" required placeholder="${esc(t('form.phonePh'))}" /></label>
           <label class="field"><span>${esc(t('form.email'))}</span><input name="email" type="email" autocomplete="email" placeholder="${esc(t('form.emailPh'))}" /></label>
           <label class="field"><span>${esc(t('form.message'))}</span><textarea name="message" rows="4" required maxlength="1000" placeholder="${esc(t('form.messagePh'))}"></textarea></label>
           <label class="hp" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off" /></label>
           <button class="cl-submit" type="submit">${esc(t('form.submit'))}</button>
-          <p class="form__status" role="status"></p>
+          <p class="form__status" role="status"></p>`}
         </form>
       </div>
       ${brand.map ? `<div class="cl-wrap">${mapBlock(ctx, 'cl-map')}</div>` : ''}

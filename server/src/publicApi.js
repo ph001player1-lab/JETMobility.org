@@ -7,8 +7,10 @@
  *   GET  /api/public/availability?type=&from=&to=   — что свободно на даты
  *   GET  /api/public/quote?model=&from=&to=          — расчёт цены модели на даты
  *                                                     (карточка на странице модели)
- *   POST /api/public/request                         — заявка с сайта
+ *   POST /api/public/request                         — заявка с сайта (только телефон)
  *                                                     (уходит в рабочую группу)
+ *   POST /api/public/draft                           — бронь через WhatsApp / Telegram:
+ *                                                     черновик под кодом (siteDrafts.js)
  * Госномера и количество единиц наружу не отдаём.
  * ============================================================================
  */
@@ -21,6 +23,7 @@ import { seasonLook } from './site/data.js';
 import { soldList } from './sold.js';
 import { sourceByCode, countVisit, resolveSiteRefs } from './marketing.js';
 import { placeSiteRequest } from './requestMerge.js';
+import { isDraftCode, saveDraft } from './siteDrafts.js';
 import { todayIso } from './dates.js';
 import { VEHICLE_TYPES } from './format.js';
 import { LANGUAGES } from './i18n.js';
@@ -43,6 +46,8 @@ const phoneLimiter = rateLimiter(60 * 60 * 1000, 3);
 // Форму заполнили быстрее 2 секунд — так отправляет робот; человек просто нажмёт ещё раз
 const MIN_FILL_MS = 2000;
 const visitLimiter = rateLimiter(60 * 60 * 1000, 60);
+// Черновики брони для WhatsApp / Telegram: с одного адреса — не больше 30 в час (без контактов, заявку не создают)
+const draftLimiter = rateLimiter(60 * 60 * 1000, 30);
 // Домены сайтов: по ним заявка без реферального кода относится к своему сайту
 const SITE_HOSTS = ['jetmobility.org', 'kokoncar.com'];
 const siteHostOf = (req) => {
@@ -274,13 +279,7 @@ async function createSiteRequest(req, res) {
     freeUnits = match?.freePlates?.join(', ') || null;
   }
 
-  // Доставка из калькулятора сайта: привезти и/или забрать (за каждую поездку — цена из настроек).
-  // В заявке — строкой «🚚 Доставка: …» (как у бота), а не в комментарии
-  const trips = Array.isArray(body.delivery) ? [...new Set(body.delivery.filter((d) => d === 'to' || d === 'back'))] : [];
-  const deliveryNote = trips.length
-    ? `${trips.map((d) => (d === 'to' ? 'привезти' : 'забрать в конце')).join(' и ')} (+${new Intl.NumberFormat('ru-RU').format(trips.length * deliveryThb())} ฿`
-      + ` с 11:00 до 18:00; в другое время — ${new Intl.NumberFormat('ru-RU').format(deliveryPrices().overtime)} ฿ за поездку)`
-    : null;
+  const { deliveryNote } = deliveryOf(body);
   // Адрес доставки (отель или адрес) — отдельной строкой «📍 Адрес доставки» в карточке.
   // Клиент указал адрес — значит, хочет доставку, даже если в калькуляторе её не отметил
   const stay = String(body.stay || '').trim().slice(0, 200);
@@ -310,6 +309,62 @@ async function createSiteRequest(req, res) {
   sendJson(res, 200, { ok: true, id: placed.request.id });
 }
 
+/**
+ * Доставка из калькулятора сайта: привезти и/или забрать (за каждую поездку — цена из настроек).
+ * В заявке — строкой «🚚 Доставка: …» (как у бота), а не в комментарии
+ */
+function deliveryOf(body) {
+  const trips = Array.isArray(body.delivery) ? [...new Set(body.delivery.filter((d) => d === 'to' || d === 'back'))] : [];
+  const deliveryNote = trips.length
+    ? `${trips.map((d) => (d === 'to' ? 'привезти' : 'забрать в конце')).join(' и ')} (+${new Intl.NumberFormat('ru-RU').format(trips.length * deliveryThb())} ฿`
+      + ` с 11:00 до 18:00; в другое время — ${new Intl.NumberFormat('ru-RU').format(deliveryPrices().overtime)} ฿ за поездку)`
+    : null;
+  return { trips, deliveryNote };
+}
+
+/**
+ * POST /api/public/draft { code, via: 'wa'|'tg', type, model, from, to, delivery, stay, message, lang, refs }
+ * Бронь с сайта через WhatsApp или Telegram (siteDrafts.js): черновик под кодом, который сайт сам придумал
+ * и уже вставил в ссылку мессенджера. Контактов нет — заявку создаст бот, когда клиент пришлёт код.
+ */
+async function createSiteDraft(req, res) {
+  const body = await readJson(req);
+  if (body.website) return sendJson(res, 200, { ok: true });
+  const code = String(body.code || '').toUpperCase();
+  if (!isDraftCode(code)) throw new HttpError(400, 'invalid_code');
+  const via = body.via === 'tg' ? 'tg' : 'wa';
+  const lang = LANGUAGES[body.lang] ? body.lang : null;
+  const sourceRef = resolveSiteRefs(body.refs) || (body.ref && sourceByCode(body.ref)?.active ? String(body.ref).toLowerCase() : null);
+  // Вопрос из формы «Связаться с нами» → Telegram: бот получит его текст как первое сообщение клиента
+  if (body.kind === 'question') {
+    const message = cleanText(body.message, 1000);
+    if (!message) throw new HttpError(400, 'message_required');
+    if (!draftLimiter.hit(clientIp(req))) throw new HttpError(429, 'too_many_requests');
+    saveDraft(code, { kind: 'question', message, lang, sourceRef, host: siteHostOf(req) }, via);
+    return sendJson(res, 200, { ok: true, code });
+  }
+  const type = body.type ? String(body.type) : null;
+  const model = cleanText(body.model, 80) || null;
+  if (!type || !VEHICLE_TYPES[type] || !model) throw new HttpError(400, 'invalid_type');
+  checkDates(body.from, body.to);
+  if (!draftLimiter.hit(clientIp(req))) throw new HttpError(429, 'too_many_requests');
+  const match = (await availableOptions(type, body.from, body.to).catch(() => [])).find((o) => o.model === model);
+  const { trips, deliveryNote } = deliveryOf(body);
+  const stay = String(body.stay || '').trim().slice(0, 200) || null;
+  saveDraft(code, {
+    type, model, from: body.from, to: body.to, delivery: trips, stay,
+    message: cleanText(body.message, 1000) || null,
+    lang,
+    sourceRef,
+    host: siteHostOf(req),
+    estimateThb: match?.price?.total || null,
+    freeUnits: match?.freePlates?.join(', ') || null,
+    handover: (deliveryNote || stay) ? 'delivery' : null,
+    handoverTime: deliveryNote
+  }, via);
+  return sendJson(res, 200, { ok: true, code });
+}
+
 /** POST /api/public/visit { ref } — переход по реферальной ссылке (сайт шлёт один раз за посещение) */
 async function visit(req, res) {
   const body = await readJson(req).catch(() => ({}));
@@ -324,7 +379,8 @@ const ROUTES = {
   'GET /api/public/catalog': catalog,
   'GET /api/public/availability': availability,
   'GET /api/public/quote': quote,
-  'POST /api/public/request': createSiteRequest
+  'POST /api/public/request': createSiteRequest,
+  'POST /api/public/draft': createSiteDraft
 };
 
 export function publicRoute(method, pathname) {

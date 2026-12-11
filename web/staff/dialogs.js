@@ -12,7 +12,8 @@
   'use strict';
 
   const PERIODS = ['today', '7d', '30d', 'custom'];
-  const FILTERS = ['left', 'request', 'talking', 'other', 'guard', 'all'];
+  // site — бронь с сайта: нажали «Отправить в WhatsApp / Telegram», но так и не отправили
+  const FILTERS = ['left', 'request', 'talking', 'other', 'guard', 'site', 'all'];
   const STEP_KEYS = ['start', 'dates', 'options', 'model', 'request'];
   const CH_ICON = { whatsapp: '🟢', telegram: '✈️' };
   const PERIOD_KEY = 'jr_dialogs_period';
@@ -164,11 +165,25 @@
       const select = channels.length > 1 ? `<label class="field dg-channel">
           <select class="search" data-dg-channel aria-label="${esc(t('dg.channel'))}"><option value="">${esc(t('dg.allChannels'))}</option>${channels.map((c) => `<option value="${esc(c)}"${st.channel === c ? ' selected' : ''}>${esc(CH_ICON[c] || '💬')} ${esc(t(`dg.ch.${c}`) !== `dg.ch.${c}` ? t(`dg.ch.${c}`) : c)}</option>`).join('')}</select></label>` : '';
       const rows = d.rows.filter(matches);
+      const body = st.filter === 'site'
+        ? (d.site || []).length ? `<p class="muted jr-small">${esc(t('dg.siteHint'))}</p><ul class="dg-rows">${d.site.map(renderSite).join('')}</ul>` : `<p class="muted">${esc(t('dg.siteNone'))}</p>`
+        : rows.length ? `<ul class="dg-rows">${rows.map(renderRow).join('')}</ul>` : `<p class="muted">${esc(t('dg.emptyFilter'))}</p>`;
       return `<section class="card dg-list"><h3>${esc(t('dg.list'))}</h3>
-        <div class="chips">${chips}</div>${select}
-        ${rows.length ? `<ul class="dg-rows">${rows.map(renderRow).join('')}</ul>` : `<p class="muted">${esc(t('dg.emptyFilter'))}</p>`}
+        <div class="chips">${chips}</div>${st.filter === 'site' ? '' : select}
+        ${body}
         ${d.contacts ? '' : `<p class="muted jr-small">🔒 ${esc(t('dg.noContacts'))}</p>`}
       </section>`;
+    }
+
+    /** Неотправленная бронь с сайта: что выбрали, через какой мессенджер собирались отправить, код */
+    function renderSite(x) {
+      const what = x.kind === 'question' ? t('dg.siteQuestion') : [x.model, x.from && x.to ? `${ctx.shortDate(x.from)}–${ctx.shortDate(x.to)}` : ''].filter(Boolean).join(' · ');
+      return `<li class="dg-row"><div class="dg-row__btn">
+          <span class="dg-row__top"><b>${x.via === 'tg' ? '✈️ Telegram' : '🟢 WhatsApp'}</b> <span class="pill">JM-${esc(x.code)}</span>${x.lang ? `<span class="pill">${esc(x.lang.toUpperCase())}</span>` : ''}
+            <span class="dg-row__time muted">${esc(when(x.at))}</span></span>
+          <span class="dg-row__step">${esc(what || '—')}${x.estimateThb ? ` · ≈ ${esc(new Intl.NumberFormat('en-US').format(x.estimateThb))} ฿` : ''}${x.delivery ? ` · 🚚 ${esc(t('dg.siteDelivery'))}` : ''}</span>
+          ${x.stay ? `<span class="dg-row__why">📍 ${esc(x.stay)}</span>` : ''}
+        </div></li>`;
     }
 
     function stepText(r) {

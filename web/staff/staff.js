@@ -3302,7 +3302,7 @@
           ${r.status === 'taken' ? `<span class="pill pill--taken">${esc(t('req.takenBy', { name: r.takenBy || '' }))}</span>` : r.stage ? '' : `<span class="pill pill--new">${esc(t('req.newPill'))}</span>`}
           ${r.kind === 'question' ? `<span class="pill">${esc(t('ov.question'))}</span>` : ''}
           ${r.mergedInto ? `<span class="pill">🔗 ${esc(t('req.mergedPill', { id: r.mergedInto }))}</span>` : r.archived ? `<span class="pill">${esc(t('req.archivedPill'))}</span>` : ''}
-          <span class="muted" style="font-size:13px">${esc(CHANNELS[r.channel] || r.channel)}${r.lang ? ` · ${esc(LANGS[r.lang] || r.lang)}` : ''}</span>
+          <span class="muted" style="font-size:13px">${esc(CHANNELS[r.channel] || r.channel)}${r.channel === 'site' ? ` · 📞 ${esc(t('bt.phoneOnly'))}` : ''}${r.lang ? ` · ${esc(LANGS[r.lang] || r.lang)}` : ''}</span>
           ${inList ? reqcrm.orderMark(r) : ''}
           <span class="req__time">${esc(dateTime(r.createdAt))}</span>
         </div>

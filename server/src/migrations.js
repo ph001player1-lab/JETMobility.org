@@ -1876,7 +1876,8 @@ export const MIGRATIONS = [
   { version: 45, name: 'Заявка ↔ бронь или аренда; проверки «нужен ли ответ»; предложения ИИ-агентов', up: requestLinks },
   { version: 46, name: 'Правила компании: разделы базы знаний, журнал изменений, предоплата брони', up: companyRules },
   { version: 47, name: 'Предоплата брони ниже правил: список владельцу и админу', up: prepayReviews },
-  { version: 48, name: 'Договоры из отчётов рабочей группы: какой отчёт в каком договоре', up: groupContracts }
+  { version: 48, name: 'Договоры из отчётов рабочей группы: какой отчёт в каком договоре', up: groupContracts },
+  { version: 49, name: 'Бронь с сайта через WhatsApp или Telegram: черновик заявки с кодом', up: siteDrafts }
 ];
 
 /**
@@ -2097,6 +2098,28 @@ function groupContracts(db) {
       by_email   TEXT
     );
     CREATE INDEX IF NOT EXISTS group_contracts_doc ON group_contracts (doc_id);
+  `);
+}
+
+/**
+ * Бронь с сайта через WhatsApp или Telegram (siteDrafts.js): сайт сохраняет черновик заявки под коротким
+ * кодом, клиент сам пишет боту с этим кодом — бот создаёт заявку. Телефона в черновике нет.
+ * via — какую кнопку нажали (wa / tg); claimed_* — кто и когда прислал код, какая заявка создана.
+ */
+function siteDrafts(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS site_drafts (
+      code        TEXT PRIMARY KEY,
+      created_at  TEXT NOT NULL,
+      updated_at  TEXT NOT NULL,
+      via         TEXT,
+      data        TEXT NOT NULL,
+      claimed_at  TEXT,
+      chat_key    TEXT,
+      channel     TEXT,
+      request_id  INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS site_drafts_created ON site_drafts (created_at);
   `);
 }
 

@@ -13,6 +13,7 @@
 
 import fs from 'node:fs';
 import { digits } from './util.js';
+import { phoneKey, samePhone } from './phoneMatch.js';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can } from './roles.js';
@@ -70,13 +71,43 @@ function untakenRequestFor(c, request) {
  * адрес доставки, как передать (доставка / самовывоз, время) и комментарий клиента;
  * open — заявка в работе (не закрыта, не в архиве, не присоединена к другой)
  */
+const REQ_HEAD = `id, created_at, status, kind, model, vehicle_type, date_from, date_to, taken_by_name,
+      client_stay, handover, handover_time, comment, merged_into, archived_at, client_phone`;
+const reqQ = {
+  byChat: db.raw.prepare(`SELECT ${REQ_HEAD} FROM requests WHERE channel != 'test' AND client_chat_id = ? ORDER BY id DESC LIMIT 10`),
+  withPhone: db.raw.prepare(`SELECT ${REQ_HEAD} FROM requests WHERE channel != 'test' AND client_phone IS NOT NULL AND client_phone != '' ORDER BY id DESC LIMIT 3000`)
+};
+
+/** Заявки клиента этого чата: по адресу чата и по телефону (местный «081…» и «+66 81…» — один номер) */
 function requestsOf(c) {
   const phone = c.phone || (/^wa:\d+$/.test(c.chat_key) ? `+${c.chat_key.slice(3)}` : null);
-  return db.raw.prepare(`SELECT id, created_at, status, kind, model, vehicle_type, date_from, date_to, taken_by_name,
-      client_stay, handover, handover_time, comment, merged_into, archived_at FROM requests
-    WHERE channel != 'test' AND (client_chat_id = ? OR (? IS NOT NULL AND client_phone = ?)) ORDER BY id DESC LIMIT 10`)
-    .all(String(c.address), phone, phone)
-    .map(headOf);
+  const byId = new Map(reqQ.byChat.all(String(c.address)).map((r) => [r.id, r]));
+  const tail = phoneKey(phone, true)?.tail;
+  if (tail) {
+    for (const r of reqQ.withPhone.all()) {
+      if (!byId.has(r.id) && digits(r.client_phone).endsWith(tail) && samePhone(phone, r.client_phone, { aIntl: true })) byId.set(r.id, r);
+    }
+  }
+  return [...byId.values()].sort((a, b) => b.id - a.id).slice(0, 10).map(headOf);
+}
+
+/**
+ * Контакт клиента без переписки (заявка «только телефон»): телефон и почта — кому открыты контакты клиентов,
+ * wa — номер для WhatsApp со своего телефона (местный 0XX… — с кодом 66), direct — отметка «Веду с личного номера»
+ */
+function contactOf(r, staff) {
+  const open = can(staff, 'clients.view');
+  const phone = String(r.client_phone || '').trim();
+  const d = digits(phone);
+  const email = /(?:^|\n)email: (\S+@\S+)/.exec(r.comment || '')?.[1] || '';
+  return {
+    phoneOnly: r.channel === 'site',
+    hidden: !open && Boolean(phone || email),
+    phone: open ? phone : '',
+    wa: open && d.length >= 8 ? (/^0\d{8,9}$/.test(d) ? `66${d.slice(1)}` : d) : '',
+    email: open ? email : '',
+    status: r.status, mine: isLeader(r, staff), direct: directOf(r.id)
+  };
 }
 
 /** Заявка для шапки чата (строка из requests) */
@@ -165,8 +196,13 @@ function resolveChat(staff, { key, request }) {
 export async function botsChat(staff, req, res, url) {
   const { chat, request } = resolveChat(staff, { key: url.searchParams.get('key'), request: url.searchParams.get('request') });
   if (!chat) {
-    // Заявка с сайта или клиент ещё не писал боту — переписки нет
-    return sendJson(res, 200, { chat: null, messages: [], requests: request ? [headOf(request)] : [], canWrite: false, client: request?.client_name || '', reason: request ? (request.channel === 'site' ? 'site' : 'no_chat') : 'not_found' });
+    // Заявка с сайта или клиент ещё не писал боту — переписки нет. Клиент оставил только телефон:
+    // показываем его (кому открыты контакты) — звонить или писать со своего телефона, с номера компании первыми не пишем
+    return sendJson(res, 200, {
+      chat: null, messages: [], requests: request ? [headOf(request)] : [], canWrite: false, client: request?.client_name || '',
+      reason: request ? (request.channel === 'site' ? 'site' : 'no_chat') : 'not_found',
+      contact: request ? contactOf(request, staff) : null
+    });
   }
   const contacts = can(staff, 'clients.view');
   const messages = messagesOf(chat.chat_key, 300, viewerOf(staff));

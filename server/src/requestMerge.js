@@ -58,7 +58,11 @@ const q = {
   // Повтор с сайта: адрес и доставку только дописываем в пустые поля — то, что уже в заявке
   // (менеджер мог поправить), не меняем; новое — в заметке
   siteAgain: db.raw.prepare('UPDATE requests SET client_stay = COALESCE(client_stay, ?), comment = ? WHERE id = ?'),
-  handoverFill: db.raw.prepare('UPDATE requests SET handover = COALESCE(handover, ?), handover_time = COALESCE(handover_time, ?) WHERE id = ?')
+  handoverFill: db.raw.prepare('UPDATE requests SET handover = COALESCE(handover, ?), handover_time = COALESCE(handover_time, ?) WHERE id = ?'),
+  // Бронь с сайта через мессенджер легла в открытую заявку: адрес — в пустое поле, сайт — для «Маркетинга»
+  siteMessenger: db.raw.prepare('UPDATE requests SET client_stay = COALESCE(client_stay, ?), comment = ?, site_host = COALESCE(site_host, ?) WHERE id = ?'),
+  // Клиент ответил боту, к какому времени привезти: время — первым, условия доставки с сайта — после
+  siteTime: db.raw.prepare("UPDATE requests SET handover = COALESCE(handover, 'delivery'), handover_time = ? WHERE id = ?")
 };
 
 export class MergeError extends Error {
@@ -234,6 +238,34 @@ export async function placeSiteRequest(who, data) {
     if (prev) await announce(prev, g('merge.anotherGroup', { id: prev.id, newId: request.id }), { withCard: false });
   };
   return { request, how: prev ? 'another' : 'new', prev, post };
+}
+
+/**
+ * Бронь с сайта, отправленная в WhatsApp или Telegram (siteDrafts.js), — заметка в заявке. Если она легла
+ * в уже открытую заявку (та же или заменила прежнюю), адрес доставки и комментарий с сайта дописываем.
+ */
+export function siteMessengerNote(placed, { via, stay, comment, host }) {
+  const { request, how } = placed;
+  const merged = !['new', 'another'].includes(how);
+  if (merged) {
+    const text = String(comment || '').trim();
+    const old = String(request.comment || '');
+    q.siteMessenger.run(String(stay || '').trim().slice(0, 200) || null, text && !old.includes(text) ? [old, text].filter(Boolean).join('\n') : old || null, host || null, request.id);
+  }
+  addNote(request.id, BOT, 'bot', g('merge.siteMessengerNote', { via: via === 'telegram' ? 'Telegram' : 'WhatsApp' }));
+  return db.getRequest(request.id) || request;
+}
+
+/** Клиент написал боту время доставки по брони с сайта — в заявку, заметку и группу */
+export async function siteDeliveryTime(id, time) {
+  const r = db.getRequest(id);
+  if (!r) return null;
+  const said = String(time || '').trim().slice(0, 150);
+  q.siteTime.run([said, r.handover_time].filter(Boolean).join(' · ').slice(0, 300), r.id);
+  addNote(r.id, BOT, 'bot', g('merge.siteTimeNote', { time: said }));
+  const request = db.getRequest(r.id);
+  await announce(request, g('merge.siteTimeGroup', { id: r.id, time: said }), { withCard: false });
+  return request;
 }
 
 /** Та же бронь (модель и даты), что в открытой заявке */

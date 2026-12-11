@@ -14,7 +14,8 @@
   const FLOW = ['new', 'work', 'booked', 'confirmed', 'rent', 'done'];
   const LOST = ['expensive', 'no_vehicle', 'no_answer', 'changed_mind', 'other'];
   const OLD_MS = 14 * 86400000;
-  const CH = { whatsapp: '🟢', telegram: '✈️', site: '🌐', agent: '🤝' };
+  // site — заявка с сайта, где клиент оставил только телефон (переписки нет): 📞
+  const CH = { whatsapp: '🟢', telegram: '✈️', site: '📞', agent: '🤝' };
 
   /** Новый ключ: после смены порядка по умолчанию на «Свежие» все начинают с него */
   const SORT_KEY = 'jr_req_sort2';

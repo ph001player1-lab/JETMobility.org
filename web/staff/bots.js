@@ -317,11 +317,53 @@
       return `<div class="bt-head__info">${lines}</div>`;
     }
 
+    /**
+     * Переписки нет, клиент оставил только телефон: телефон, «Позвонить», «WhatsApp со своего телефона»
+     * и «Веду со своего номера» (отметка в заявке). С номера компании первыми не пишем (CLAUDE.md)
+     */
+    function contactCard(c) {
+      if (!c) return '';
+      if (c.hidden) return `<p class="bt-contact__hint muted">🔒 ${esc(t('bt.contactHidden'))}</p>`;
+      if (!c.phone && !c.email) return '';
+      const id = st.chatOpen?.request;
+      const directBtn = c.direct
+        ? `<span class="pill">📱 ${esc(t('bt.directOn', { name: c.direct.by || '' }))}</span>`
+        : c.status === 'new' || (c.status === 'taken' && c.mine)
+          ? `<button type="button" class="btn btn--small" data-bt-direct="${esc(id)}"${st.directBusy ? ' disabled' : ''}>📱 ${esc(t('bt.directMark'))}</button>` : '';
+      return `<div class="bt-contact">
+          <div class="bt-contact__line">${c.phone ? `📞 <b>${esc(c.phone)}</b>` : ''}${c.email ? `${c.phone ? ' · ' : ''}✉️ <a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : ''}</div>
+          <div class="bt-contact__btns">
+            ${c.phone ? `<a class="btn btn--small" href="tel:${esc(c.phone.replace(/[^\d+]/g, ''))}">📞 ${esc(t('bt.call'))}</a>` : ''}
+            ${c.wa ? `<a class="btn btn--small" href="https://wa.me/${esc(c.wa)}" target="_blank" rel="noopener">💬 ${esc(t('bt.waOwn'))}</a>` : ''}
+            ${directBtn}
+          </div>
+          <p class="bt-contact__hint muted">${esc(t('bt.noFirst'))}</p>
+        </div>`;
+    }
+
+    /** «Веду со своего номера»: новую заявку сначала берём себе, потом — отметка «📱 с личного номера» */
+    async function markDirect(id) {
+      if (st.directBusy) return;
+      st.directBusy = true;
+      st.chatMsg = null;
+      paintChat();
+      try {
+        if (st.chat?.contact?.status === 'new') await api('/requests/take', { body: { id } });
+        await api('/requests/direct', { body: { id, channel: 'phone' } });
+        if (ctx.requestsChanged) ctx.requestsChanged();
+        await fetchChat();
+      } catch {
+        st.chatMsg = { kind: 'error', text: t('bt.failed') };
+      }
+      st.directBusy = false;
+      paintChat({ bar: true });
+    }
+
     function chatHead() {
       const d = st.chat;
       // Переписки нет (клиент не писал на номер компании или боту) — заявка, имя, главное по заявке и «закрыть»
       if (d && !d.chat && st.chatOpen?.request) {
-        return `<div class="sheet__head bt-head"><div><div class="muted">#${esc(st.chatOpen.request)}</div><h2>${esc(d.client || '—')}</h2>${reqInfo(d.requests)}</div>
+        return `<div class="sheet__head bt-head"><div><div class="muted">#${esc(st.chatOpen.request)}${d.contact?.phoneOnly ? ` · <span class="pill">📞 ${esc(t('bt.phoneOnly'))}</span>` : ''}</div><h2>${esc(d.client || '—')}</h2>${reqInfo(d.requests)}${contactCard(d.contact)}</div>
           <div class="bt-head__btns"><button type="button" class="icon-btn icon-btn--plain" data-bt-close aria-label="${esc(t('bt.close'))}">×</button></div></div>`;
       }
       if (!d?.chat) return '';
@@ -370,7 +412,10 @@
 
     function inputBar() {
       const d = st.chat;
-      if (!d?.canWrite) return `<p class="muted bt-nowrite">${esc(t(d?.reason === 'not_written' ? 'bt.notWritten' : d?.chat ? 'bt.cantWrite' : 'bt.noChat'))}</p>`;
+      if (!d?.canWrite) {
+        const key = d?.reason === 'not_written' ? 'bt.notWritten' : d?.chat ? 'bt.cantWrite' : d?.contact?.phoneOnly ? 'bt.noChatPhone' : 'bt.noChat';
+        return `<p class="muted bt-nowrite">${esc(t(key))}</p>${!d?.chat && st.chatMsg ? `<p class="md-status is-${st.chatMsg.kind}">${esc(st.chatMsg.text)}</p>` : ''}`;
+      }
       return `<form class="bt-bar" data-bt-send autocomplete="off">
           <label class="bt-round bt-round--plus" title="${esc(t('bt.photo'))}" aria-label="${esc(t('bt.photo'))}">＋<input type="file" accept="image/*" data-bt-photo hidden></label>
           <textarea class="bt-bar__text" name="text" rows="1" placeholder="${esc(t(ctx.mic && ctx.mic.available() ? 'bt.mic' : 'bt.typeHere'))}"></textarea>
@@ -623,6 +668,8 @@
       if (del) { removeMessage(Number(del.dataset.btDel)); return; }
       const leadTake = el.closest('[data-bt-lead-take]');
       if (leadTake) { takeLead(Number(leadTake.dataset.btLeadTake)); return; }
+      const direct = el.closest('[data-bt-direct]');
+      if (direct) { markDirect(Number(direct.dataset.btDirect)); return; }
       const gd = el.closest('[data-bt-guard]');
       if (gd) { decideGuard(gd.dataset.key, gd.dataset.btGuard, true); return; }
       if (el.closest('[data-bt-take]')) { hold(true); return; }

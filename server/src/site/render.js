@@ -14,7 +14,7 @@ import { pagePath, langPrefix, CATEGORY_BY_TYPE, TYPE_ORDER } from './urls.js';
 import {
   LANG_LABEL, NAV_KEY, esc, money, icon, isFullPhoto, waLink, tgLink, head, SPRITE, LOCK, crumbs, search,
   modelUrl, badge, photoTag, galleryBlock, descOf, REVIEWS, bookingDialog, dayMonth, homeMeta, categoryMeta, modelCrumbs, modelMeta, notFoundMeta,
-  addressText, routeLink, headerPhones, mapBlock
+  addressText, routeLink, headerPhones, mapBlock, contactMessenger
 } from './common.js';
 
 const SECTION_ID = { scooter: 'scooters', motorcycle: 'motorbikes', car: 'cars' };
@@ -297,13 +297,20 @@ function contact(ctx) {
           </div>
         </div>
 
-        <form class="form card" id="contact-form" novalidate>
+        <form class="form card" id="contact-form" novalidate>${brand.whatsappBot ? `
+          <label class="field"><span>${esc(t('form.message'))}</span><textarea name="message" rows="4" required maxlength="1000"></textarea></label>
+          <label class="hp" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off" /></label>
+          ${contactMessenger(ctx, `
+            <label class="field"><span>${esc(t('form.firstName'))}</span><input name="name" autocomplete="given-name" required maxlength="80" /></label>
+            <label class="field"><span>${esc(t('form.phone'))}</span><input name="phone" type="tel" autocomplete="tel" required placeholder="+66 …" /></label>
+            <label class="field"><span>${esc(t('form.email'))}</span><input name="email" type="email" autocomplete="email" /></label>
+            <button class="btn btn--primary" type="submit">${esc(t('form.submit'))}</button>`)}` : `
           <label class="field"><span>${esc(t('form.firstName'))}</span><input name="name" autocomplete="given-name" required maxlength="80" /></label>
           <label class="field"><span>${esc(t('form.phone'))}</span><input name="phone" type="tel" autocomplete="tel" required placeholder="+66 …" /></label>
           <label class="field"><span>${esc(t('form.email'))}</span><input name="email" type="email" autocomplete="email" /></label>
           <label class="field"><span>${esc(t('form.message'))}</span><textarea name="message" rows="4" required maxlength="1000"></textarea></label>
           <label class="hp" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off" /></label>
-          <button class="btn btn--primary" type="submit">${esc(t('form.submit'))}</button>
+          <button class="btn btn--primary" type="submit">${esc(t('form.submit'))}</button>`}
           <p class="form__status" role="status"></p>
         </form>
       </div>

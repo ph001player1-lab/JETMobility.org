@@ -428,7 +428,8 @@ function siteViews(fromDay, toDay) {
 /** Источник заявки: по коду, иначе сайт по домену; null — без метки */
 function attribute(req, byCode, byHost) {
   if (req.source_ref && byCode.has(req.source_ref)) return byCode.get(req.source_ref);
-  if (req.channel === 'site' && req.site_host && byHost.has(req.site_host)) return byHost.get(req.site_host);
+  // С сайта: форма (канал «site») или бронь с сайта, отправленная в WhatsApp / Telegram (siteDrafts.js)
+  if (req.site_host && byHost.has(req.site_host)) return byHost.get(req.site_host);
   return null;
 }
 

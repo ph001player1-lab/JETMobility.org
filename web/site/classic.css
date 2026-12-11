@@ -605,6 +605,19 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
 .done__icon { font-size: 52px; }
 .book__estimate { margin: -4px 0 0; padding: 10px 14px; border-radius: 10px; background: rgba(34, 197, 94, .14); color: #86efac; font-weight: 600; font-size: 14px; }
 .book__estimate.is-warn { background: rgba(245, 158, 11, .14); color: #fcd34d; }
+/* Бронь через WhatsApp или Telegram (сайт с ботом): две большие кнопки, телефон — по ссылке */
+.book__via { margin: 2px 0 -4px; color: var(--soft); font-size: 14px; }
+.book__send { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.book__send .btn { min-height: 52px; padding: 0 12px; text-align: center; }
+.book__nomsg { justify-self: center; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+.book__phone { display: grid; gap: 12px; padding: 14px; border: 1px dashed #33404b; border-radius: 12px; }
+.book__phone[hidden] { display: none; }
+.book__phone .muted { margin: 0; color: var(--muted); font-size: 14px; }
+#sent-code { font: 700 18px var(--font); letter-spacing: .06em; color: var(--text); }
+.cl-form .book__via, .cl-form .book__phone .muted { color: #4b5563; }
+.cl-form .book__nomsg { color: #9a3412; }
+.cl-form .book__phone { border-color: #c4ccd3; }
+@media (max-width: 420px) { .book__send { grid-template-columns: 1fr; } }
 @media (max-width: 480px) { .dialog__vehicle img { width: 96px; height: 68px; } .form__row { grid-template-columns: 1fr; } }
 
 /* ---------------------------------------------------------------------------

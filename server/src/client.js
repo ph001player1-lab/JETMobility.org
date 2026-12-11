@@ -34,7 +34,8 @@ import { aiTurn, aiWanted, validDates, aiLeads, aiLeadTurn } from './botAi.js';
 import { clientBookings, aiAccess } from './aiClientData.js';
 import { modelPhoto, moreModelPhotos, modelInfo } from './botCards.js';
 import { offHoursSince } from './util.js';
-import { placeBooking, questionToOpen, mediaToOpen, openRequestOf, sameBooking, bookingLine } from './requestMerge.js';
+import { placeBooking, questionToOpen, mediaToOpen, openRequestOf, sameBooking, bookingLine, siteMessengerNote, siteDeliveryTime } from './requestMerge.js';
+import { draftCodeIn, draftByCode, claimDraft } from './siteDrafts.js';
 import { g } from './groupTexts.js';
 import { markStage } from './dialogs.js';
 
@@ -571,6 +572,113 @@ async function finishRequest(chat, lang, session, phone, name = chat.name, mode 
   await post();
 }
 
+/* ------------------------------------------------ Бронь с сайта через WhatsApp или Telegram */
+
+// Сайт сохраняет черновик одновременно с открытием мессенджера: если код пришёл раньше — подождать
+export const SITE_DRAFT_WAIT = { ms: 3000 };
+// Ответ на «к какому времени привезти»: время, часть дня или «как можно скорее»
+const TIME_HINT = /\d|утр|дн[её]м|вечер|обед|полдень|ночь|скорее|сразу|morning|noon|afternoon|evening|night|asap|soon|เช้า|บ่าย|เย็น|เที่ยง|ค่ำ|上午|下午|晚上|中午|早上/iu;
+
+/**
+ * Клиент прислал код брони с сайта. Заявка создаётся сразу обычным путём (карточка в группе, «Беру»,
+ * переписка в портале); имя и номер — из мессенджера. Доставка — бот спрашивает, к какому времени привезти.
+ * Тот же код из того же чата — напоминаем номер заявки. false — кода нет или он старый / из другого чата:
+ * сообщение разбираем как обычно (в WhatsApp бронь написана словами — бот поймёт и так).
+ */
+async function bookFromSite(chat, code) {
+  let draft = draftByCode(code);
+  if (!draft && SITE_DRAFT_WAIT.ms) {
+    await new Promise((resolve) => { setTimeout(resolve, SITE_DRAFT_WAIT.ms); });
+    draft = draftByCode(code);
+  }
+  if (!draft || !draft.fresh) return false;
+  const d = draft.data || {};
+  // Вопрос из формы «Связаться с нами» → Telegram: отвечаем на него как на первое сообщение клиента
+  if (d.kind === 'question') {
+    if (draft.claimedAt || !d.message) return false;
+    if (!chatLanguage(chat) && LANGUAGES[d.lang]) db.setChatLanguage(chat.key, d.lang);
+    if (d.sourceRef) { try { rememberChatRef(chat.key, `[ref:${d.sourceRef}]`); } catch { /* метка не обязательна */ } }
+    claimDraft(code, { chatKey: chat.key, channel: chat.channel, requestId: null });
+    console.log(`Client bot: ${chat.key} sent site question ${code}`);
+    await handleClientText(chat, d.message);
+    return true;
+  }
+  if (!d.type || !d.model || !validDates(d.from, d.to)) return false;
+  if (!chatLanguage(chat) && LANGUAGES[d.lang]) db.setChatLanguage(chat.key, d.lang);
+  const lang = normalizeLanguage(chatLanguage(chat) || d.lang);
+  const { ui } = chat;
+  if (draft.claimedAt) {
+    if (draft.chatKey !== chat.key) return false;
+    const r = draft.requestId ? db.getRequest(draft.requestId) : null;
+    if (!r) return false;
+    await ui.send(t(lang, 'request_exists', { id: r.id, what: openLine(lang, ui, r) }));
+    return true;
+  }
+  // Метка источника с сайта — и для заявки, и для чата (следующие брони этого клиента)
+  if (d.sourceRef) { try { rememberChatRef(chat.key, `[ref:${d.sourceRef}]`); } catch { /* метка не обязательна */ } }
+  let placed = await placeBooking(whoOfChat(chat), {
+    channel: chat.channel,
+    clientChatId: chat.id,
+    clientName: chat.name,
+    clientPhone: chat.phone || null,
+    clientUsername: chat.username || null,
+    vehicleType: d.type,
+    dateFrom: d.from,
+    dateTo: d.to,
+    model: d.model,
+    estimateThb: d.estimateThb || null,
+    freeUnits: d.freeUnits || null,
+    lang,
+    sourceRef: d.sourceRef || chatRefOf(chat.key) || null,
+    siteHost: d.host || null,
+    stay: d.stay || null,
+    comment: d.message || null,
+    handover: d.handover || null,
+    handoverTime: d.handoverTime || null
+  });
+  const request = siteMessengerNote(placed, { via: chat.channel, stay: d.stay, comment: d.message, host: d.host });
+  placed = { ...placed, request };
+  claimDraft(code, { chatKey: chat.key, channel: chat.channel, requestId: request.id });
+  markStage(chat.key, 'request');
+  db.clearSession(chat.key);
+  console.log(`Client bot: ${chat.key} sent site booking ${code} → request #${request.id} (${placed.how})`);
+
+  if (placed.how === 'same') {
+    await ui.send(t(lang, 'request_exists', { id: request.id, what: openLine(lang, ui, request) }), { removeKeyboard: true });
+  } else {
+    const typeLabel = t(lang, `type_${request.vehicle_type}`);
+    const what = request.model ? `${typeLabel} ${ui.esc(request.model)}` : typeLabel;
+    const lines = [
+      `✅ ${ui.b(t(lang, placed.how === 'replaced' ? 'request_updated_title' : 'request_title', { id: request.id }))}`,
+      t(lang, 'request_summary', { what, period: `${formatShortDate(request.date_from)} – ${formatShortDate(request.date_to)}`, days: rentalDays(request.date_from, request.date_to) }),
+      request.estimate_thb ? t(lang, 'site_price', { price: formatThb(request.estimate_thb) }) : '',
+      d.stay ? t(lang, 'site_place', { place: ui.esc(d.stay) }) : ''
+    ].filter(Boolean);
+    if (d.handover === 'delivery') {
+      // Доставка: к какому времени привезти — ответ уйдёт в заявку (siteWhenAnswer)
+      db.saveSession(chat.key, { step: 'siteWhen', requestId: request.id, at: new Date().toISOString() });
+      await ui.send(`${lines.join('\n')}\n\n${t(lang, 'site_when', { date: formatShortDate(request.date_from) })}`, { removeKeyboard: true });
+    } else {
+      await ui.send(`${lines.join('\n')}\n\n${tWork(chat.key, lang, 'request_next', { restart: ui.restartHint(lang) })}`, { removeKeyboard: true });
+    }
+  }
+  await chat.afterRequest?.(request);
+  await placed.post();
+  return true;
+}
+
+/** Ответ на «к какому времени привезти» по брони с сайта: время — в заявку и в группу; true — принято */
+async function siteWhenAnswer(chat, session, text) {
+  db.clearSession(chat.key);
+  const said = String(text || '').trim();
+  if (!said || said.length > 150 || !TIME_HINT.test(said) || !session.requestId) return false;
+  const request = await siteDeliveryTime(session.requestId, said);
+  if (!request) return false;
+  const lang = normalizeLanguage(chatLanguage(chat));
+  await chat.ui.send(`${t(lang, 'site_when_saved', { time: chat.ui.esc(said) })}\n\n${tWork(chat.key, lang, 'request_next', { restart: chat.ui.restartHint(lang) })}`);
+  return true;
+}
+
 /* ------------------------------------------------ Исправление выбора словами */
 
 const compact = (v) => String(v || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
@@ -685,11 +793,16 @@ export async function handleClientText(chat, text, contact = null) {
   noteBotChat(chat);
   // Код источника из ссылки на бота («/start ref_КОД», «[ref:КОД]») — для вкладки «Маркетинг»
   try { rememberChatRef(chat.key, text); } catch (err) { console.error('Chat ref failed:', err.message); }
+  // Бронь с сайта: «Код заявки: JM-…» в WhatsApp или «/start bk_…» в Telegram — заявка из черновика (siteDrafts.js)
+  const siteCode = draftCodeIn(text);
+  if (siteCode && await bookFromSite(chat, siteCode)) return undefined;
   await rememberWanted(chat, text);
   const word = firstWord(text);
   if (LANGUAGE_WORDS.includes(word)) return askLanguage(chat);
 
   const session = db.getSession(chat.key);
+  // Бот спросил, к какому времени привезти по брони с сайта: время — в заявку; другое — разбираем как обычно
+  if (session?.step === 'siteWhen' && !RESTART_WORDS.includes(word) && await siteWhenAnswer(chat, session, text)) return undefined;
   // Клиент видит заявку и «Всё верно?»: да — отправляем; нет — меняем; назвал другую модель — она; иначе ИИ
   if (session?.step === 'confirm' && chatLanguage(chat) && !RESTART_WORDS.includes(word) && !isBackText(text)) {
     const lang = normalizeLanguage(chatLanguage(chat));

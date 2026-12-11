@@ -242,6 +242,16 @@ const TEXTS = {
     th: 'เจ้าหน้าที่จะติดต่อกลับเพื่อยืนยันการจองเร็วๆ นี้ค่ะ คำขอใหม่: {restart}',
     zh: '客服会尽快联系您确认预订。新申请：{restart}'
   },
+  // Бронь с сайта, отправленная в WhatsApp или Telegram (siteDrafts.js)
+  site_place: { en: '📍 Delivery: {place}', ru: '📍 Доставка: {place}', th: '📍 จัดส่ง: {place}', zh: '📍 送车地址：{place}' },
+  site_price: { en: '≈ {price} for the rental', ru: '≈ {price} за аренду', th: '≈ {price} ค่าเช่า', zh: '租金约 {price}' },
+  site_when: {
+    en: 'At about what time should we deliver it on {date}? For example: “around 2 pm”.',
+    ru: 'К какому времени примерно привезти {date}? Например: «к 14:00».',
+    th: 'ให้จัดส่งวันที่ {date} ประมาณกี่โมงคะ? เช่น “ประมาณ 14:00 น.”',
+    zh: '{date} 大概几点送到？例如：“14:00 左右”。'
+  },
+  site_when_saved: { en: '👍 Noted: {time}.', ru: '👍 Записали: {time}.', th: '👍 รับทราบค่ะ: {time}', zh: '👍 已记下：{time}。' },
   restart_whatsapp: { en: 'type “start” or send 0', ru: 'напишите «старт» или отправьте 0', th: 'พิมพ์ “start” หรือส่ง 0', zh: '输入“start”或发送 0' },
   choose_please: {
     en: 'Please choose an option 👇',

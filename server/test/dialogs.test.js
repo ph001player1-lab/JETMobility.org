@@ -124,7 +124,7 @@ test('вердикты: причины ухода, «не клиент» не в
   assert.deepEqual(view.causes, [{ cause: 'price', n: 1 }]);
   assert.equal(view.botErrors, 1);
   assert.equal(view.unanalyzed, 0);
-  assert.deepEqual(view.counts, { left: 1, request: 1, talking: 0, other: 1, guard: 0 });
+  assert.deepEqual(view.counts, { left: 1, request: 1, talking: 0, other: 1, guard: 0, site: 0 });
 });
 
 test('клиент написал после разбора — вердикт устарел, диалог снова ждёт разбора', () => {

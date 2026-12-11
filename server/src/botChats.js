@@ -18,6 +18,7 @@
  */
 
 import { digits, nowIso } from './util.js';
+import { samePhone } from './phoneMatch.js';
 import * as db from './db.js';
 import { t, normalizeLanguage } from './i18n.js';
 import { saveChatImage } from './chatMedia.js';
@@ -43,6 +44,7 @@ function workingMinutes(from, to) {
 const q = {
   chat: db.raw.prepare('SELECT * FROM bot_chats WHERE chat_key = ?'),
   byAddress: db.raw.prepare('SELECT * FROM bot_chats WHERE address = ? ORDER BY last_at DESC LIMIT 1'),
+  byTail: db.raw.prepare("SELECT * FROM bot_chats WHERE chat_key LIKE 'wa:%' AND substr(chat_key, -9) = ? ORDER BY last_at DESC LIMIT 5"),
   upsert: db.raw.prepare(`INSERT INTO bot_chats (chat_key, channel, address, name, phone, created_at, last_at)
     VALUES (:key, :channel, :address, :name, :phone, :at, :at)
     ON CONFLICT(chat_key) DO UPDATE SET address = excluded.address,
@@ -203,7 +205,12 @@ export function chatForRequest(r) {
     if (byAddr) return byAddr;
   }
   const phone = digits(r.client_phone);
-  return phone ? chatByKey(`wa:${phone}`) : null;
+  if (!phone) return null;
+  const exact = chatByKey(`wa:${phone}`) || (/^0\d{8,9}$/.test(phone) ? chatByKey(`wa:66${phone.slice(1)}`) : null);
+  if (exact) return exact;
+  // Местный номер с сайта («081…», «81 …») — чат WhatsApp с кодом страны: по последним 9 цифрам
+  if (phone.length < 8) return null;
+  return q.byTail.all(phone.slice(-9)).find((c) => samePhone(r.client_phone, c.chat_key.slice(3), { bIntl: true })) || null;
 }
 
 /** Кто отметил «Ответ не нужен», если это ИИ перед страховкой 30 минут (leadRoute.js) */
