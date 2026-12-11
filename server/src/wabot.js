@@ -27,14 +27,14 @@ import { config } from './config.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can } from './roles.js';
 import * as db from './db.js';
-import { handleClientText, handleClientChoice, isRestartText, isCommandText, answerInThread, tWork, hoursNote, withHours } from './client.js';
+import { handleClientText, handleClientChoice, isRestartText, isCommandText, answerInThread, tWork, hoursNote, withHours, modelOfCaption, pickByReply } from './client.js';
 import { collectBurst, flushBurst } from './burst.js';
 import { aiReady } from './botAi.js';
 import { wabotUi, pickChoice } from './channels/wabot.js';
 import { formatStaffRequest, formatShortDate, escapeHtml } from './format.js';
 import { t, normalizeLanguage } from './i18n.js';
 import { g, useRequestsLang } from './groupTexts.js';
-import { logClientIn, logOut, heldBy, waKey, noteTranscript, attachImageLater } from './botChats.js';
+import { logClientIn, logOut, heldBy, waKey, noteTranscript, attachImageLater, botPhotoCaption } from './botChats.js';
 import { guardIntake, guardStops, guardTranscript } from './botGuard.js';
 import { sttConfigured, transcribe } from './stt.js';
 import { staffPhones } from './staffUsers.js';
@@ -357,7 +357,13 @@ function receiveClient(c, body) {
     // Пока клиент писал, разговор взял менеджер из портала — бот молчит (сообщения уже в портале);
     // или охранник остановил бота в этом диалоге
     if (heldBy(c.key) || guardStops(c.key)) return undefined;
-    return handleClient(c, bodies.length === 1 ? bodies[0] : { ...bodies[bodies.length - 1], text: bodies.map((b) => String(b.text || '').trim()).join('\n') });
+    if (bodies.length === 1) return handleClient(c, bodies[0]);
+    // Несколько сообщений подряд — одним; ответ на фото (свайп) берём из последнего такого сообщения
+    const quoted = [...bodies].reverse().find((b) => b.quotedId) || {};
+    return handleClient(c, {
+      ...bodies[bodies.length - 1], text: bodies.map((b) => String(b.text || '').trim()).join('\n'),
+      quotedId: quoted.quotedId || null, quotedText: quoted.quotedText || '', quotedPhoto: Boolean(quoted.quotedPhoto), quotedOwn: Boolean(quoted.quotedOwn)
+    });
   });
   if (text && !body.media && !isCommandText(text) && !/\[ref:/i.test(text)) {
     collectBurst(c.key, body, answer);
@@ -567,6 +573,16 @@ async function withTranscript(c, body) {
   }
 }
 
+/**
+ * Клиент ответил (свайпом) на фото модели, которое прислал бот: какая это модель (из подписи «1️⃣ *MG3*»).
+ * Подпись — из журнала переписки по id сообщения; нет в журнале — из самого ответа (если это фото от бота)
+ */
+function repliedModel(c, body) {
+  if (!body.quotedId) return null;
+  const caption = botPhotoCaption(c.key, body.quotedId) ?? (body.quotedPhoto && body.quotedOwn ? body.quotedText : null);
+  return caption ? modelOfCaption(c.key, caption) : null;
+}
+
 async function handleClient(c, rawBody) {
   const body = await withTranscript(c, rawBody);
   // Голосовое: охранник проверяет и слова расшифровки (взлом бота, чужие данные)
@@ -590,7 +606,10 @@ async function handleClient(c, rawBody) {
     onManager: async (lang, ai = {}) => ui.send(await askManager(c, lang, ai))
   };
   const text = String(body.text || '').trim();
+  // Ответ на фото модели: «хочу этот», «беру», 👍 — точный выбор; вопрос про неё — ИИ знает, про какую
+  chat.repliedTo = repliedModel(c, body);
   try {
+    if (chat.repliedTo && await pickByReply(chat, chat.repliedTo, text)) return undefined;
     const choice = text ? pickChoice(c.key, text) : null;
     if (choice) return await handleClientChoice(chat, choice.action, choice.value);
     // Язык — по первому сообщению (кириллица, тайский, китайский)

@@ -32,6 +32,9 @@ function numberOf(text) {
   return m ? Number(m[1]) : null;
 }
 
+const tight = (s) => plain(s).replace(/ /g, '');
+const isPickSet = (options) => Array.isArray(options) && options.length > 0 && options.every((o) => String(o?.id || '').startsWith('pick:'));
+
 /** Вариант, который выбрал клиент: по номеру или по названию */
 export function pickChoice(chatKey, text) {
   const row = q.get.get(chatKey);
@@ -43,7 +46,8 @@ export function pickChoice(chatKey, text) {
   if (!found && !n) {
     const v = plain(text);
     if (v) {
-      found = options.find((o) => plain(o.title) === v) || null;
+      // «MG3», «mg 3» — название модели целиком
+      found = options.find((o) => plain(o.title) === v || tight(o.title) === tight(v)) || null;
       if (!found && v.length >= 3) {
         const starts = options.filter((o) => plain(o.title).startsWith(v));
         if (starts.length === 1) [found] = starts;
@@ -56,6 +60,15 @@ export function pickChoice(chatKey, text) {
   return { action: String(found.id).slice(0, at), value: String(found.id).slice(at + 1) };
 }
 
+/** Номера фото моделей (pick:…) больше не действуют; обычное меню не трогаем */
+export function clearPickSet(chatKey) {
+  const row = q.get.get(chatKey);
+  if (!row) return;
+  let options = null;
+  try { options = JSON.parse(row.options); } catch { /* испорчено — убираем */ }
+  if (!options || isPickSet(options)) q.del.run(chatKey);
+}
+
 /**
  * sendPhoto(buffer JPEG, caption) — фото техники от бота; без него фото
  * уходят подписью (текстом).
@@ -63,6 +76,8 @@ export function pickChoice(chatKey, text) {
 export function wabotUi(chatKey, send, sendPhoto = null) {
   const out = [];
   let footer = '';
+  // В этом ответе бот дал новый выбор (меню или номера на фото)
+  let offered = false;
   const lang = () => db.getChatLanguage(chatKey);
   return {
     // client.js: варианты текстом — не дублировать их в самом сообщении
@@ -78,11 +93,17 @@ export function wabotUi(chatKey, send, sendPhoto = null) {
       const main = options.filter((o) => !o.back);
       const back = options.find((o) => o.back);
       q.set.run(chatKey, JSON.stringify(main.map((o) => ({ id: o.id, title: o.title }))), new Date().toISOString());
+      offered = true;
       const lines = main.map((o, i) => `${KEYCAPS[i] || `${i + 1}.`} ${o.title}${o.description ? ` — ${o.description}` : ''}`);
       if (back) lines.push(`0️⃣ ${back.title}`);
       // До выбора языка подсказка на двух языках
       const hint = lang() ? t(lang(), 'reply_number') : `${t('en', 'reply_number').replace(/\s*👆$/u, '')} · ${t('ru', 'reply_number')}`;
       out.push([text, lines.join('\n'), main.length ? hint : ''].filter(Boolean).join('\n\n'));
+    },
+    /** Фото моделей с номерами 1️⃣ 2️⃣ 3️⃣: цифра или название модели в ответе — точный выбор (без ИИ) */
+    pickSet: (models) => {
+      q.set.run(chatKey, JSON.stringify(models.map((m) => ({ id: `pick:${m}`, title: m }))), new Date().toISOString());
+      offered = true;
     },
     ack: async () => {},
     // «Вы выбрали: …» — подтверждение в начале следующего ответа
@@ -92,6 +113,9 @@ export function wabotUi(chatKey, send, sendPhoto = null) {
     /** Отправить накопленное: текст подряд — одним сообщением, фото — каждое отдельно */
     flush: async () => {
       if (!out.length) return;
+      // Разговор ушёл дальше (бот ответил на что-то другое) — номера фото больше не ловим:
+      // «2» в ответ на «сколько шлемов?» — не «вторая машина» (ИИ видит номера в переписке)
+      if (!offered) clearPickSet(chatKey);
       const items = [...out.splice(0), footer].filter(Boolean);
       footer = '';
       let text = [];

@@ -585,6 +585,77 @@ function shownModelIn(text, session) {
   return hits.sort((a, b) => compact(b).length - compact(a).length)[0];
 }
 
+/** Показанные модели, которые названы в тексте (ответ бота): «MG ZS» внутри «MG ZS EV» не считаем отдельно */
+function shownModelsIn(text, session) {
+  const said = compact(text);
+  const models = [...new Set([...(session?.shown || []), ...(session?.lastShown || [])])];
+  const hits = models.filter((m) => compact(m).length >= 3 && said.includes(compact(m)));
+  return hits.filter((m) => !hits.some((o) => o !== m && compact(o).length > compact(m).length && compact(o).includes(compact(m))));
+}
+
+/* --------------------------- Выбор модели: «Хочу этот» без кнопок (WhatsApp) */
+
+const PICK_KEYCAPS = ['1️⃣', '2️⃣', '3️⃣'];
+const KEYCAP_RE = /[0-9]\uFE0F?\u20E3|🔟/gu;
+// Слова, из которых состоит просто выбор: «хочу этот», «беру», «давайте его», «this one», «I'll take it»
+const PICK_FILLER = new Set([
+  'хочу', 'хотим', 'хотела', 'хотел', 'хотелось', 'бы', 'давай', 'давайте', 'вот', 'этот', 'эту', 'эта', 'это', 'этого', 'его', 'её', 'ее',
+  'него', 'неё', 'нее', 'тот', 'ту', 'та', 'беру', 'берём', 'берем', 'возьму', 'возьмём', 'возьмем', 'мне', 'нам', 'пожалуйста', 'плиз',
+  'ок', 'окей', 'да', 'ага', 'угу', 'отлично', 'супер', 'класс', 'хорошо', 'норм', 'нормально', 'подходит', 'нравится', 'понравился',
+  'понравилась', 'понравилось', 'выбираю', 'выбрала', 'выбрал', 'выбрали', 'бронирую', 'бронируем', 'забронируйте', 'забронировать',
+  'оформляем', 'оформите', 'оформить', 'тогда', 'ладно', 'можно', 'и', 'же', 'я', 'мы', 'вариант', 'машину', 'машинку', 'машина',
+  'байк', 'скутер', 'мотоцикл', 'авто',
+  'i', 'we', 'want', 'wanna', 'would', 'like', 'love', 'take', 'll', 'will', 'this', 'that', 'it', 'one', 'the', 'please', 'pls', 'ok',
+  'okay', 'yes', 'yeah', 'yep', 'sure', 'book', 'go', 'with', 'great', 'perfect', 'good', 'nice', 'cool', 'fine', 'choose', 'chose',
+  'pick', 'then', 'let', 's', 'me', 'us', 'd', 'option', 'car', 'bike', 'scooter', 'motorbike'
+]);
+// Тайский и китайский пишутся без пробелов: «เอาคันนี้ค่ะ», «就要这辆吧» — слово целиком из этих кусочков
+const PICK_PIECES = /เอา|คัน|อัน|นี้|ค่ะ|ครับ|คะ|จ้า|โอเค|ได้|เลย|ชอบ|จอง|就|要|这|辆|个|我|好|的|吧|可以|订/gu;
+const PICK_EMOJI = /[✅👍👌🙏🔥💯]/u;
+
+/** «Хочу этот», «беру», «да», «this one», 👍 — только выбор: без вопроса, без названия и без других слов */
+export function isPickWords(text) {
+  const v = String(text || '').trim().toLowerCase();
+  if (!v || v.length > 60 || /[?？]/u.test(v)) return false;
+  const words = v.match(/[\p{L}\p{M}\p{N}]+/gu) || [];
+  if (!words.length) return PICK_EMOJI.test(v);
+  return words.every((w) => PICK_FILLER.has(w) || !w.replace(PICK_PIECES, ''));
+}
+
+/** Модель по подписи фото от бота («1️⃣ *MG3*\n…»): первая строка — одна из показанных клиенту моделей */
+export function modelOfCaption(chatKey, caption) {
+  const line = String(caption || '').split('\n')[0].replace(KEYCAP_RE, ' ').trim();
+  return line ? shownModelIn(line, db.getSession(chatKey)) : null;
+}
+
+/** «1 или 2», «1, 2 или 3» */
+function orList(lang, items) {
+  if (items.length < 2) return items.join('');
+  return `${items.slice(0, -1).join(normalizeLanguage(lang) === 'zh' ? '、' : ', ')} ${t(lang, 'or')} ${items[items.length - 1]}`;
+}
+
+/** «Хочу этот», а показано несколько машин и непонятно, какую, — бот спрашивает, а не угадывает */
+async function askWhich(chat, lang, models) {
+  const options = models.slice(0, 3).map((m, i) => ({ id: Buffer.byteLength(`pick:${m}`) <= 64 ? `pick:${m}` : `pick:${i}`, title: m }));
+  await chat.ui.choices(t(lang, 'pick_which'), options);
+}
+
+/**
+ * WhatsApp: клиент ответил (свайпом) на фото модели. «Хочу этот», «беру», 👍 или название этой модели —
+ * точный выбор, как кнопка «Хочу этот» в Telegram, без ИИ. Вопрос про эту машину — дальше ИИ (он знает, про какую).
+ * true — выбор принят.
+ */
+export async function pickByReply(chat, model, text) {
+  const session = db.getSession(chat.key);
+  const lang = chatLanguage(chat);
+  if (!lang || !model || !pickable(session)) return false;
+  if (!isPickWords(text) && compact(text) !== compact(model)) return false;
+  noteBotChat(chat);
+  console.log(`Client bot: ${chat.key} replied to the photo of ${model} — picked`);
+  await switchModel(chat, normalizeLanguage(lang), session, model);
+  return true;
+}
+
 /** Клиент выбрал (кнопкой «Хочу этот» или словами) другую машину — свободна ли, и дальше к подтверждению */
 async function switchModel(chat, lang, session, model) {
   const aiPath = !!session.lead || ['ai', 'confirm'].includes(session.step);
@@ -975,7 +1046,10 @@ async function aiLead(chat, text, session) {
   const sourceUnknown = !chatSourceKnown(chat.key);
   // Брони клиента, который пишет (роль «🤖 ИИ-бот»: только его — чат, номер, ник; без личных данных)
   const bookings = await clientBookings(chat).catch((err) => { console.error('Client bookings for the AI failed:', err.message); return undefined; });
-  const ctx = { lang: current, text, wantedModel: wantedOf(chat.key)?.model || null, sourceUnknown, heardList: sourceUnknown ? heardList() : [], bookings };
+  // О какой машине разговор сейчас («этот» = она): клиент ответил на её фото, назвал её, или бот рассказывал про неё
+  const named = shownModelIn(text, session);
+  const focusBefore = chat.repliedTo || named || state.focus || null;
+  const ctx = { lang: current, text, wantedModel: wantedOf(chat.key)?.model || null, sourceUnknown, heardList: sourceUnknown ? heardList() : [], bookings, repliedTo: chat.repliedTo || null };
   // Модели, о которых говорит клиент, — первыми в списке свободных
   const prefer = [state.model, ctx.wantedModel, (await modelInText(text).catch(() => null))?.model];
   let found = await freeFor(state, prefer);
@@ -994,7 +1068,8 @@ async function aiLead(chat, text, session) {
   // Клиент сказал, как и когда нужна техника (на вопрос бота или сам) — в заявку
   if (r.handoverTime) Object.assign(next, { handover: r.handover || handoverKind(r.handoverTime), handoverTime: r.handoverTime });
   const changed = next.vehicleType !== state.vehicleType || next.dateFrom !== state.dateFrom || next.dateTo !== state.dateTo;
-  if (changed) Object.assign(next, { model: null, shown: [], lastShown: [] });
+  next.focus = focusBefore;
+  if (changed) Object.assign(next, { model: null, shown: [], lastShown: [], focus: null });
   if (next.vehicleType && validDates(next.dateFrom, next.dateTo)) markStage(chat.key, 'dates');
 
   if (r.intent === 'manager') {
@@ -1047,7 +1122,31 @@ async function aiLead(chat, text, session) {
     }
   }
 
+  // Бот рассказал про одну из показанных машин (фото, календарь, ответ про неё) — «этот» теперь она
+  if (['photos', 'dates'].includes(r.intent) && r.model) next.focus = r.model;
+  else if (r.intent === 'answer' && !named && !chat.repliedTo) {
+    const said = shownModelsIn(r.reply, next);
+    if (said.length === 1) [next.focus] = said;
+    else if (said.length > 1) next.focus = null;
+  }
+
   const free = found.free || [];
+  // «Хочу этот», «беру», «да» без названия модели: «этот» — машина, о которой шёл разговор; ИИ выбрал другую — берём её.
+  // Разговор ни о какой одной не шёл, а показано несколько — спрашиваем, какую (не угадываем)
+  if (r.intent === 'book' && !awaitingWhen && isPickWords(text) && !(r.model && same(r.model, state.model))) {
+    if (focusBefore && !same(focusBefore, r.model)) {
+      console.log(`Client bot AI: ${chat.key} «${text.slice(0, 40)}» → ${r.model || '—'}, but the talk was about ${focusBefore} — taking ${focusBefore}`);
+      db.saveSession(chat.key, next);
+      await switchModel(chat, lang, next, focusBefore);
+      return true;
+    }
+    if (!focusBefore && (next.lastShown || []).length > 1) {
+      console.log(`Client bot AI: ${chat.key} «${text.slice(0, 40)}» — several models shown, asking which one`);
+      db.saveSession(chat.key, next);
+      await askWhich(chat, lang, next.lastShown);
+      return true;
+    }
+  }
   // Ответ на «как и когда» — к подтверждению заявки (та же модель; другую — через «book» ниже)
   // (модель может быть пустой — «подберёт менеджер»)
   if (awaitingWhen && next.handoverTime && !changed && (!r.model || same(r.model, session.model)) && !['show', 'search', 'photos'].includes(r.intent)) {
@@ -1098,12 +1197,14 @@ async function presentOptions(chat, lang, state, free, r) {
   markStage(chat.key, 'dates');
   markStage(chat.key, 'options');
   const shown = [...new Set([...(state.shown || []), ...picks.map((p) => p.f.model)])];
-  db.saveSession(chat.key, { ...state, shown, lastShown: picks.map((p) => p.f.model) });
+  db.saveSession(chat.key, { ...state, shown, lastShown: picks.map((p) => p.f.model), focus: null });
+  // WhatsApp без кнопок: фото с номерами 1️⃣ 2️⃣ 3️⃣ — цифра, название или ответ на фото дают точный выбор
+  const numbered = Boolean(ui.textChoices) && picks.length > 1;
 
   if (r.reply) await ui.send(ui.esc(r.reply));
   for (const [i, { f, pitch }] of picks.entries()) {
     const caption = [
-      ui.b(f.model),
+      `${numbered ? `${PICK_KEYCAPS[i]} ` : ''}${ui.b(f.model)}`,
       f.total ? t(lang, 'card_price', { total: formatThb(f.total), days: f.days, perDay: formatThb(f.perDay) }) : t(lang, 'price_unknown'),
       f.deposit ? t(lang, 'card_deposit', { sum: formatThb(f.deposit) }) : '',
       pitch ? ui.esc(pitch) : ''
@@ -1115,7 +1216,13 @@ async function presentOptions(chat, lang, state, free, r) {
       await ui.photo(photo, caption, { button: { id, title: t(lang, 'want_this') } });
     } else await ui.send(caption);
   }
-  await ui.send(r.outro ? ui.esc(r.outro) : t(lang, 'pick_more'));
+  const outro = r.outro ? ui.esc(r.outro) : t(lang, 'pick_more');
+  if (!numbered) {
+    await ui.send(outro);
+    return true;
+  }
+  await ui.send(`${outro}\n${t(lang, 'pick_reply_hint', { nums: orList(lang, picks.map((_, i) => String(i + 1))) })}`);
+  ui.pickSet?.(picks.map((p) => p.f.model));
   return true;
 }
 
@@ -1183,10 +1290,14 @@ function finishLead(chat, lang, state) {
 
 /** Кнопка «Хочу этот» под фото (Telegram): в кнопке — модель; у старых кнопок номер — тогда модель из подписи под фото */
 const PICK_STEPS = new Set(['ai', 'heard', 'heard_agent', 'heard_other', 'when', 'confirm']);
+/** Сейчас можно выбрать показанную модель: идёт подбор (тип и даты известны) */
+function pickable(session) {
+  return Boolean(session && PICK_STEPS.has(session.step) && session.vehicleType && validDates(session.dateFrom, session.dateTo));
+}
 async function pickShown(chat, lang, value) {
   const session = db.getSession(chat.key);
   await chat.ui.ack();
-  if (!session || !PICK_STEPS.has(session.step) || !session.vehicleType || !validDates(session.dateFrom, session.dateTo)) return startFlow(chat);
+  if (!pickable(session)) return startFlow(chat);
   let model = value;
   if (/^\d+$/.test(String(value))) {
     const caption = String(chat.ui.pressedText?.() || '').split('\n')[0].trim();

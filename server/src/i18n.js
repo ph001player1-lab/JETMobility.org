@@ -519,6 +519,21 @@ const TEXTS = {
     th: 'ชอบคันไหนคะ? หรือให้แนะนำรุ่นอื่นเพิ่มไหมคะ?',
     zh: '您喜欢哪一辆？还是再给您看看别的？'
   },
+  /* WhatsApp: под фото с номерами 1️⃣ 2️⃣ 3️⃣ — как выбрать без кнопок */
+  pick_reply_hint: {
+    en: 'To choose, write the number ({nums}) or reply to the photo 👆',
+    ru: 'Чтобы выбрать, напишите номер ({nums}) или ответьте на фото 👆',
+    th: 'เลือกได้โดยพิมพ์หมายเลข ({nums}) หรือตอบกลับที่รูปค่ะ 👆',
+    zh: '回复编号（{nums}）或直接回复那张照片即可选择 👆'
+  },
+  /* «Хочу этот», а показано несколько — бот не угадывает, а уточняет */
+  pick_which: {
+    en: 'Just to be sure — which one did you choose?',
+    ru: 'Уточните, пожалуйста, какой вариант вы выбрали?',
+    th: 'ขอยืนยันอีกครั้งนะคะ เลือกคันไหนคะ?',
+    zh: '想确认一下——您选的是哪一辆？'
+  },
+  or: { en: 'or', ru: 'или', th: 'หรือ', zh: '或' },
   no_photos: {
     en: 'More photos of every model are on our website https://jetmobility.org/',
     ru: 'Больше фото каждой модели — на нашем сайте https://jetmobility.org/',

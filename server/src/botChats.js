@@ -61,6 +61,7 @@ const q = {
   countSince: db.raw.prepare('SELECT who, COUNT(*) n, COUNT(DISTINCT chat_key) chats FROM bot_messages WHERE at >= ? GROUP BY who'),
   waiting: db.raw.prepare(`SELECT * FROM bot_chats WHERE last_who = 'client' AND last_client_at >= ? ORDER BY last_client_at`),
   transcript: db.raw.prepare('UPDATE bot_messages SET text = ? WHERE chat_key = ? AND ext_id = ?'),
+  botPhoto: db.raw.prepare("SELECT text FROM bot_messages WHERE chat_key = ? AND ext_id = ? AND who = 'bot' AND media = 'photo' ORDER BY id DESC LIMIT 1"),
   transcriptLast: db.raw.prepare(`UPDATE bot_chats SET last_text = ? WHERE chat_key = ? AND last_who = 'client'`),
   // Сообщения клиента после последнего ответа (бота или человека)
   unanswered: db.raw.prepare(`SELECT text, media FROM bot_messages WHERE chat_key = ? AND who = 'client' AND deleted_at IS NULL
@@ -109,6 +110,18 @@ export function logClientIn({ channel, key, address, name = '', phone = null, te
     return record(key, 'client', text, { media, extId });
   } catch (err) {
     console.error('Chat log (in) failed:', err.message);
+    return null;
+  }
+}
+
+/** Подпись фото, которое бот прислал в этот чат (по id сообщения в мессенджере); не фото бота — null */
+export function botPhotoCaption(key, extId) {
+  if (!key || !extId) return null;
+  try {
+    const row = q.botPhoto.get(String(key), String(extId));
+    return row ? String(row.text || '') : null;
+  } catch (err) {
+    console.error('Chat log (photo lookup) failed:', err.message);
     return null;
   }
 }
