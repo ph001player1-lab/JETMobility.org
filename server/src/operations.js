@@ -47,7 +47,7 @@ import { invalidateFleet, getPortalSnapshot, getFleet, plateKey } from './fleet.
 import { quotePlate } from './pricing.js';
 import { rentalDays } from './format.js';
 import { addStatusEvent, eventReport, handoverLine, setEventWa, invalidateStatuses, confirmAfterEvent, StatusError, eventsOfOp, undoEvent, freeOnDates } from './vehicleStatus.js';
-import { bookingExtras, bookingReport, CLIENT_PAY, HANDOVER, isThbDeposit } from './bookingExtras.js';
+import { bookingExtras, bookingReport, CLIENT_PAY, HANDOVER, isThbDeposit, DEPOSIT_CURRENCIES } from './bookingExtras.js';
 import { deliveryPrices, DELIVERY_HOURS } from './kb.js';
 import { postFleetEvent, postMoneyEvent, postMoneyCopy } from './wabot.js';
 import { STAFF_PAY, MONEY_KINDS, payees, payeeOf, courierPicks, courierLine } from './payees.js';
@@ -144,6 +144,8 @@ function activeContract(vehicle, holder) {
 const contractView = (c, lang) => (c ? {
   id: c.id, number: c.number, lang: c.lang, name: c.data.renter?.name || '', phone: c.data.renter?.phone || '',
   from: c.data.from || null, to: c.end || c.data.to || null, deposit: c.data.deposit ?? null, returned: c.returned, perDay: c.data.perDay ?? null,
+  // Залог: валюта и как его оставили — форма возврата подставит их сама
+  depositCur: DEPOSIT_CURRENCIES.includes(c.data.depositCur) ? c.data.depositCur : 'THB', depositMethod: c.data.depositMethod || null,
   vehicleId: c.data.vehicleId || null,
   equipment: c.equipment.map((e) => ({ key: e.key, given: e.ok, label: e.label[lang] || e.label.en }))
 } : null);
@@ -743,6 +745,10 @@ async function addExpense(e, staff, receipt = null) {
 }
 
 const PAY_EN = { cash: 'cash', transfer: 'transfer', card: 'card' };
+/** Валюта возврата залога: выбранная в форме, иначе — валюта залога по договору */
+const refundCurrency = (f, contract) => (DEPOSIT_CURRENCIES.includes(f.refundCur) ? f.refundCur
+  : DEPOSIT_CURRENCIES.includes(contract?.data.depositCur) ? contract.data.depositCur : 'THB');
+
 const moneyText = (amount, currency) => `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(amount)} ${currency}`;
 
 /** Деньги внутри события парка — копией в группу бухгалтера (если она выбрана) */
@@ -856,6 +862,9 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     const damages = money(f.damages);
     const refund = num(f.refundAmount) > 0 ? num(f.refundAmount) : 0;
     if (refund > 0 && !PAY_METHODS.includes(f.refundPay)) throw new HttpError(400, 'method_required');
+    // Залог в другой валюте возвращается полностью: удержания в ฿ клиент платит отдельно («Доплата клиента»)
+    const refundCur = refundCurrency(f, contract);
+    if (refundCur !== 'THB' && deductions.length) throw new HttpError(400, 'deduct_foreign_deposit');
     const renter = contract?.data.renter?.name || null;
     // Копии денег бухгалтеру — только когда возврат прошёл целиком (при ошибке всё откатывается)
     const copies = [];
@@ -867,7 +876,7 @@ async function applyOp(kind, f, buffers, kinds, staff) {
           at: f.at || bkkNow(), mileage: f.mileage, fuel: f.fuel,
           equipment: Array.isArray(f.equipment) ? f.equipment : undefined,
           damages, deductions: deductions.map((x) => chargeAct(x, lang)), extras: extras.map((x) => chargeAct(x, lang)),
-          refundMethod: text(f.refundMethod, 120) || (refund > 0 ? `${moneyText(refund, 'THB')}${f.refundPay ? ` (${(PAY_WORD[lang] || PAY_WORD.en)[f.refundPay] || f.refundPay})` : ''}` : '')
+          refundMethod: text(f.refundMethod, 120) || (refund > 0 ? `${moneyText(refund, refundCur)}${f.refundPay ? ` (${(PAY_WORD[lang] || PAY_WORD.en)[f.refundPay] || f.refundPay})` : ''}` : '')
         }
       }, staff));
       // К акту — фото техники (документы клиента и чеки — нет); из акта они же — в архив техники
@@ -890,7 +899,7 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     }
     // Возврат залога; удержанное остаётся в кассе — его статьи в заметке (выручкой его считает «Закрытие дня»: залог минус возврат)
     if (refund > 0) {
-      const m = addCashMove({ dir: 'out', kind: 'deposit_refund', category: 'deposit', amount: refund, currency: 'THB', method: f.refundPay, vehicleId: vehicle.id, contractId: contract?.id, party: renter,
+      const m = addCashMove({ dir: 'out', kind: 'deposit_refund', category: 'deposit', amount: refund, currency: refundCur, method: f.refundPay, vehicleId: vehicle.id, contractId: contract?.id, party: renter,
         note: `возврат залога при возврате техники${deductions.length ? ` · удержано: ${keptNote(deductions)}` : ''}` }, staff);
       done.push({ type: 'money', dir: 'out', kind: 'deposit_refund', thb: m.thb });
       copies.push(() => moneyCopy('Deposit returned', m, vehicle, [contract?.number, deductions.length ? `kept: ${keptNote(deductions)}` : null].filter(Boolean).join(' · '), staff));
@@ -902,7 +911,7 @@ async function applyOp(kind, f, buffers, kinds, staff) {
       damages.length ? `New damage: ${damages.map((d) => `${d.text}${d.thb ? ` ${moneyText(d.thb, 'THB')}` : ''}`).join('; ')}` : '',
       ...chargeBlock('Kept from deposit', deductions),
       ...chargeBlock('Extra paid', extras),
-      refund > 0 ? `Deposit returned: ${moneyText(refund, 'THB')}${f.refundPay ? ` (${PAY_EN[f.refundPay]})` : ''}` : ''
+      refund > 0 ? `Deposit returned: ${moneyText(refund, refundCur)}${f.refundPay ? ` (${PAY_EN[f.refundPay]})` : ''}` : ''
     ];
     // Аренда в портале открыта — возврат её закрывает, даже если отметка «Верно: Автопрокат» показывала технику
     // свободной (holder тогда пустой, а аренда в портале — без возврата)
@@ -1041,6 +1050,8 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     const refund = kind === 'deposit_refund';
     // Удержания при возврате залога — по статьям, с суммой
     const kept = refund ? charges(f.deductions, 'deduction') : [];
+    const refundCur = refund ? refundCurrency(f, contract) : null;
+    if (refund && refundCur !== 'THB' && kept.length) throw new HttpError(400, 'deduct_foreign_deposit');
     const incCat = payCategoryKeys('income').includes(inc.category) ? inc.category : 'other';
     // Дата денег: прошлый день — полдень того дня по Бангкоку (как у расходов), будущее — нельзя
     const date = moneyDate(refund ? f.refundDate : inc.date);
@@ -1048,7 +1059,7 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     const m = addCashMove({
       at: date === today ? undefined : `${date}T05:00:00.000Z`,
       dir: refund ? 'out' : 'in', kind, category: refund ? 'deposit' : incCat,
-      amount: refund ? f.refundAmount : inc.amount, currency: refund ? 'THB' : inc.currency, method: refund ? f.refundPay : inc.method,
+      amount: refund ? f.refundAmount : inc.amount, currency: refund ? refundCur : inc.currency, method: refund ? f.refundPay : inc.method,
       vehicleId: vehicle?.id, contractId: contract?.id, party: refund ? contract?.data.renter?.name : inc.payer,
       note: refund ? ([kept.length ? `удержано: ${keptNote(kept)}` : '', text(f.note, 200)].filter(Boolean).join(' · ')) : inc.note
     }, staff);

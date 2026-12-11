@@ -2885,7 +2885,6 @@ window.STAFF_TR.en = {
   "Экстренные номера": "Emergency numbers",
   "Номер и название: English, Русский, ไทย. Пустой русский — печатается английский.": "Number and name: English, Russian, Thai. If Russian is empty, English is printed.",
   "Сайт — адрес вида jetmobility.org.": "Website — an address like jetmobility.org.",
-  "Туристическая полиция": "Tourist Police",
   "Экстренный номер — цифры (3–16) и название на английском.": "Emergency number — digits (3–16) and an English name.",
   "По договору бот отвечает клиенту, если тот пишет с телефона или ника из договора; иначе зовёт менеджера. QR-код открывает WhatsApp с готовым текстом — клиент отправляет его сам.": "The bot answers about a contract only if the client writes from the phone or nick in the contract; otherwise it calls a manager. The QR code opens WhatsApp with a ready text — the client sends it themselves."
 };

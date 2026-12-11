@@ -477,9 +477,9 @@
     /* --------------------------- Контакты в договоре (лист «Памятка арендатора») */
 
     const sosRow = (x, i) => `<div class="set-phone set-sos" data-set-sos>
-        <input class="search set-sos__n" name="n" value="${esc(x.n || '')}" inputmode="tel" placeholder="1155" aria-label="${trRu('Номер')} ${i + 1}">
-        <input class="search" name="en" value="${esc(x.en || '')}" placeholder="Tourist Police" aria-label="English">
-        <input class="search" name="ru" value="${esc(x.ru || '')}" placeholder="${trRu('Туристическая полиция')}" aria-label="${trRu('Русский')}">
+        <input class="search set-sos__n" name="n" value="${esc(x.n || '')}" inputmode="tel" placeholder="${trRu('Номер')}" aria-label="${trRu('Номер')} ${i + 1}">
+        <input class="search" name="en" value="${esc(x.en || '')}" placeholder="English" aria-label="English">
+        <input class="search" name="ru" value="${esc(x.ru || '')}" placeholder="${trRu('Русский')}" aria-label="${trRu('Русский')}">
         <input class="search" name="th" value="${esc(x.th || '')}" placeholder="ไทย" aria-label="ไทย">
         <button type="button" class="icon-btn icon-btn--plain" data-set-sosdel aria-label="${trRu('Убрать номер')}">✕</button>
       </div>`;

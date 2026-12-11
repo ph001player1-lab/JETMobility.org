@@ -427,6 +427,12 @@ button.problem:hover { background: var(--surface-2); }
 }
 .cal__label b { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cal__track { position: relative; flex: none; }
+/* Пустая клетка календаря: меню «Бронь с …» / «Выдать сейчас» */
+.cal__row .cal__track[data-cal-empty] { cursor: pointer; }
+.cal-pop { position: fixed; z-index: 60; min-width: 190px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, .18); padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+.cal-pop__head { font-size: 12px; color: var(--muted); padding: 4px 8px 6px; border-bottom: 1px solid var(--line); margin-bottom: 2px; }
+.cal-pop button { text-align: left; background: none; border: 0; border-radius: 6px; padding: 9px 10px; font: inherit; color: var(--text); cursor: pointer; }
+.cal-pop button:hover, .cal-pop button:focus-visible { background: var(--bg); }
 /* Слой колонок дней под всеми строками: начинается за столбцом «Техника» (128px) */
 .cal__cols { position: absolute; top: 0; bottom: 0; left: 128px; pointer-events: none; }
 .cal__day { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); }

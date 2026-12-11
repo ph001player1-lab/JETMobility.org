@@ -503,12 +503,65 @@
       return `${rows}<button type="button" class="link jr-small" data-op-rowadd="${path}">＋ ${esc(label)}</button>`;
     }
 
-    /** «Залог 5 000 − удержано 430 = вернуть 4 570» — подсказка к сумме возврата */
+    // Залог по договору: сумма, валюта, как оставили — форма возврата подставляет их сама
+    const CUR_SYM = { THB: '฿', USD: '$', RUB: '₽', EUR: '€' };
+    const depCur = (p) => p?.contract?.depositCur || 'THB';
+    const refundCurOf = (p, f) => f.refundCur || depCur(p);
+    const curMoney = (n, cur) => (cur === 'THB' ? ctx.money(n) : `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(n)} ${CUR_SYM[cur] || cur}`);
+    const keptSum = (f) => (f.deductions || []).reduce((s, x) => s + (Number(String(x.thb || '').replace(/\D/g, '')) || 0), 0);
+    /** Сколько вернуть: залог в ฿ — минус удержания; в другой валюте — полностью; другая валюта, чем в договоре, — не угадываем */
+    function autoRefund(p, f) {
+      const dep = Number(p?.contract?.deposit) || 0;
+      const cur = refundCurOf(p, f);
+      if (!dep || cur !== depCur(p)) return '';
+      return String(cur === 'THB' ? Math.max(0, dep - keptSum(f)) : dep);
+    }
+    /** Удержания в ฿ из залога в другой валюте не берём: их клиент платит отдельно — переносим в «Доплату клиента» */
+    function moveDeductions(f) {
+      if (f.kind !== 'return' || !(f.deductions || []).length) return;
+      f.extras = [...(f.extras || []), ...f.deductions.map((x) => ({ cat: x.cat || '', thb: x.thb || '', method: '', text: x.text || '' }))];
+      f.deductions = [];
+    }
+    /** Договор выбран: залог, валюта и способ — в форму (один раз; что уже ввели — не трогаем) */
+    function prefillRefund(p, f) {
+      const c = p?.contract;
+      if (c?.id && Number(c.deposit) > 0 && f.refundFor !== c.id) {
+        // Выбрали другую технику (другой договор) — всё по новому договору
+        const switched = Boolean(f.refundFor);
+        f.refundFor = c.id;
+        if (switched || !f.refundCur) f.refundCur = depCur(p);
+        if (switched || !f.refundPay) f.refundPay = c.depositMethod === 'transfer' ? 'transfer' : 'cash';
+        if (switched || f.refundAmount === undefined || f.refundAmount === null || f.refundAmount === '') f.refundAuto = true;
+        st.dirty = true;
+      }
+      if (refundCurOf(p, f) !== 'THB') moveDeductions(f);
+      if (f.refundAuto) f.refundAmount = autoRefund(p, f);
+    }
+    /** Удержания поменялись — сумма возврата следом (пока её не правили руками) */
+    function syncRefund() {
+      const f = st.draft?.form;
+      if (!f?.refundAuto) return;
+      f.refundAmount = autoRefund(st.draft.proposal, f);
+      const el = dlg?.querySelector('[data-op-f="refundAmount"]');
+      if (el) el.value = f.refundAmount;
+    }
+
+    /** «Залог по договору: 300 $ наличными — вернуть полностью» / «… 5 000 ฿ · удержано 430 → вернуть 4 570» */
     function depositText(p, f) {
       const dep = Number(p?.contract?.deposit) || 0;
       if (!dep) return '';
-      const kept = (f.deductions || []).reduce((s, x) => s + (Number(String(x.thb || '').replace(/\D/g, '')) || 0), 0);
-      return t('op.depInfo', { deposit: ctx.money(dep), kept: ctx.money(kept), rest: ctx.money(Math.max(0, dep - kept)) });
+      const cur = depCur(p);
+      const how = ['cash', 'transfer'].includes(p.contract.depositMethod) ? ` ${t(`op.depHow.${p.contract.depositMethod}`)}` : '';
+      const head = t('op.depContract', { deposit: `${curMoney(dep, cur)}${how}` });
+      if (cur !== 'THB') return `${head} — ${t('op.depFull')}`;
+      const kept = keptSum(f);
+      return kept ? `${head} · ${t('op.depRest', { kept: ctx.money(kept), rest: ctx.money(Math.max(0, dep - kept)) })}` : head;
+    }
+    /** Удержания: залог в ฿ — строки; в другой валюте — пояснение (строки — только чтобы убрать уже внесённые) */
+    function deductionsHtml(p, f, note) {
+      const foreign = refundCurOf(p, f) !== 'THB';
+      const rows = !foreign || (f.deductions || []).length ? chargeRows('deductions', f.deductions, t('op.deduction')) : '';
+      return `<div class="op-sub"><b>${esc(t('op.deductions'))}</b>${foreign ? `<span class="muted jr-small">${esc(t(note, { cur: CUR_SYM[refundCurOf(p, f)] || '' }))}</span>` : ''}${rows}</div>`;
     }
     function depositInfo() {
       const box = dlg?.querySelector('[data-op-depinfo]');
@@ -521,6 +574,7 @@
       .map((x) => `<option value="${x.id}"${String(f.courierId || '') === String(x.id) ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`, 'dc-wide') : '');
 
     function returnHtml(p, f) {
+      prefillRefund(p, f);
       const eq = (p.contract?.equipment || []).map((e, i) => e.given ? `<label class="mk-check"><input type="checkbox" data-op-f="equipment.${i}"${f.equipment?.[i] !== false ? ' checked' : ''}> ${esc(e.label)}</label>` : '').join('');
       return `<div class="dc-grid">
           ${fld(t('op.at'), inp('at', f.at, 'type="datetime-local"'), 'dc-span2')}
@@ -529,13 +583,19 @@
         </div>
         ${eq ? `<div class="op-sub"><b>${esc(t('op.equipment'))}</b><div class="dc-eq">${eq}</div></div>` : ''}
         <div class="op-sub"><b>${esc(t('op.damages'))}</b>${moneyRows('damages', f.damages, t('op.damage'))}</div>
-        <div class="op-sub"><b>${esc(t('op.deductions'))}</b>${chargeRows('deductions', f.deductions, t('op.deduction'))}</div>
+        ${deductionsHtml(p, f, 'op.depForeignNote')}
         <div class="op-sub"><b>${esc(t('op.extras'))}</b><span class="muted jr-small">${esc(t('op.extrasHint'))}</span>${chargeRows('extras', f.extras, t('op.extra'), true)}</div>
-        ${refundFields(f)}${depositBox(p, f)}`;
+        ${refundFields(f, p)}${depositBox(p, f)}`;
     }
 
     const paySel = (path, value) => `<select class="search" data-op-f="${path}"><option value="">—</option>${METHODS.map((m) => `<option value="${m}"${value === m ? ' selected' : ''}>${esc(t(`op.pay.${m}`))}</option>`).join('')}</select>`;
-    const refundFields = (f) => `<div class="dc-grid">${fld(t('op.refundAmount'), inp('refundAmount', f.refundAmount, 'inputmode="numeric" placeholder="฿"'))}${fld(t('op.method'), paySel('refundPay', f.refundPay))}</div>`;
+    /** Возврат залога: сумма, валюта (как в договоре — подставлена) и способ */
+    const refundFields = (f, p) => {
+      const cur = refundCurOf(p, f);
+      return `<div class="dc-grid">${fld(t('op.refundAmount'), inp('refundAmount', f.refundAmount, `inputmode="decimal" placeholder="${CUR_SYM[cur] || ''}"`))}
+        ${fld(t('op.refundCur'), `<select class="search" data-op-f="refundCur">${DEP_CURS.map((c) => `<option value="${c}"${cur === c ? ' selected' : ''}>${DEP_LABEL[c]}</option>`).join('')}</select>`)}
+        ${fld(t('op.method'), paySel('refundPay', f.refundPay))}</div>`;
+    };
 
     /** Продление: новая дата возврата, сутки, доплата — сразу видно, сколько */
     function extendHtml(p, f) {
@@ -866,9 +926,10 @@
 
     /** Возврат залога отдельно от возврата техники */
     function refundHtml(p, f) {
-      return `${refundFields(f)}${depositBox(p, f)}
+      prefillRefund(p, f);
+      return `${refundFields(f, p)}${depositBox(p, f)}
         <div class="dc-grid">${fld(t('op.date'), inp('refundDate', f.refundDate || bkkToday(), `type="date" max="${bkkToday()}"`))}</div>
-        <div class="op-sub"><b>${esc(t('op.deductions'))}</b>${chargeRows('deductions', f.deductions, t('op.deduction'))}</div>
+        ${deductionsHtml(p, f, 'op.depForeignNoteInc')}
         ${fld(t('op.what'), inp('note', f.note))}`;
     }
 
@@ -1268,7 +1329,8 @@
         st.dirty = true;
         scheduleSave();
         if (['newTo', 'perDay'].includes(el.dataset.opF)) extendInfo();
-        if (/^deductions\.\d+\.thb$/.test(el.dataset.opF)) depositInfo();
+        if (/^deductions\.\d+\.thb$/.test(el.dataset.opF)) { syncRefund(); depositInfo(); }
+        if (el.dataset.opF === 'refundAmount') st.draft.form.refundAuto = false;
         if (['total', 'perDay', 'deposit'].includes(el.dataset.opF) && st.draft.form.kind === 'booking') st.draft.form[`${el.dataset.opF}Auto`] = false;
         if (el.dataset.opF === 'perDay' && st.draft.form.kind === 'booking') bookPerDay();
         if (el.dataset.opF === 'total' && st.draft.form.kind === 'booking') bookTotalToDay();
@@ -1346,6 +1408,8 @@
         scheduleSave();
         if (el.dataset.opVehicle !== undefined) vehicleChanged(el.dataset.opF, value);
         if (el.dataset.opF === 'depositCur') bookInfo();
+        // Валюта возврата: в другой валюте удержания в ฿ уходят в «Доплату клиента», сумма — заново (если не правили)
+        if (el.dataset.opF === 'refundCur') render();
         if (el.dataset.opF === 'handover') bookDelivery();
         if (el.dataset.opF === 'returnPickup') { bookReturn(); bookInfo(); }
         // Статья: зарплата и переработка — другие поля (сотрудник вместо техники и «Поставщика»)

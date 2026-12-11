@@ -151,3 +151,44 @@ test('Daily Report: доплата при возврате — статьёй и
   assert.equal(all.find((l) => l.ref === `m${extra.id}`).text, 'Fine · parking ticket');
   assert.equal(all.find((l) => l.ref === `m${back.id}`).text, 'Deposit · kept: Fuel 430');
 });
+
+test('возврат: залог в $ — возвращается полностью в $, удержаний в ฿ из него нет, ฿ клиент доплачивает отдельно', async () => {
+  const docs = await import('../src/documents.js');
+  const usdCar = saveVehicle({ plate: '8002', type: 'scooter', brand: 'Test', model: 'Bike', clientModel: 'Test Bike' }, 'boss@test');
+  const contractId = docs.saveDocument({ kind: 'contract', lang: 'en', data: {
+    vehicleId: usdCar.id, model: 'Test Bike', plate: '8002', from: '2026-12-01T12:00', to: '2026-12-05T12:00', perDay: '500', total: '2000',
+    deposit: '300', depositCur: 'USD', depositMethod: 'cash', renter: { name: 'Test Renter', phone: '+66 80 000 0000' } } }, boss);
+
+  // Форма подставит валюту и способ: сервер отдаёт их в договоре
+  const v = res();
+  await ops.opVehicle(boss, {}, v, new URL(`http://x/api/staff/op/vehicle?id=${usdCar.id}&contractId=${contractId}&lang=ru`));
+  assert.deepEqual([v.body.contract.deposit, v.body.contract.depositCur, v.body.contract.depositMethod], [300, 'USD', 'cash']);
+
+  const applyUsd = async (form) => {
+    const id = await newDraft();
+    const r = res();
+    await ops.opDraftApply(boss, req({ id, form: { kind: 'return', vehicleId: usdCar.id, contractId, ...form }, force: true }), r);
+    await settle();
+    return r.body;
+  };
+  // Удержать ฿ из залога в $ нельзя — ничего не записано
+  const before = moves().length;
+  await assert.rejects(applyUsd({ deductions: [{ cat: 'delivery', thb: '500', text: '' }], refundAmount: '300', refundPay: 'cash' }), /deduct_foreign_deposit/);
+  assert.equal(moves().length, before);
+
+  sent.length = 0;
+  const r = await applyUsd({ extras: [{ cat: 'delivery', thb: '500', method: 'cash', text: '' }, { cat: 'fuel', thb: '200', method: 'transfer', text: '' }],
+    refundAmount: '300', refundPay: 'cash' });
+  assert.equal(r.ok, true);
+  const m = moves().slice(before);
+  assert.deepEqual(m.map((x) => [x.kind, x.currency, x.amount, x.method]), [
+    ['return_extra', 'THB', 500, 'cash'], ['return_extra', 'THB', 200, 'transfer'], ['deposit_refund', 'USD', 300, 'cash']]);
+  assert.equal(m[2].thb, 9900, 'в «Финансах» — по курсу 33');
+  const report = toGroup(WORK).at(-1);
+  assert.ok(report.includes('Deposit returned: 300 USD (cash)'), report);
+  assert.ok(!report.includes('Kept from deposit'), report);
+  assert.ok(toGroup(MONEY).some((t) => t.startsWith('Deposit returned: 300 USD')), toGroup(MONEY).join('\n---\n'));
+  // В акте возврата — 300 USD и способ
+  const act = db.raw.prepare("SELECT data FROM documents WHERE kind = 'return' ORDER BY id DESC").get();
+  assert.match(JSON.parse(act.data).refundMethod, /^300 USD/);
+});

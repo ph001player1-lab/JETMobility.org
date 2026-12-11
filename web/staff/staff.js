@@ -2808,6 +2808,48 @@
     docs.openContract(id);
   }
 
+  /* Календарь: нажатие на пустую клетку — новая бронь или выдача этой техники на этот день */
+
+  function closeCalMenu() { document.querySelector('.cal-pop')?.remove(); }
+  const dmy = (day) => `${day.slice(8, 10)}.${day.slice(5, 7)}`;
+
+  // Сейчас по Таиланду, ЧЧ:ММ (кратно 5 минутам) — время выдачи «сейчас»
+  function bangkokHm() {
+    const d = new Date(Math.round(Date.now() / 300000) * 300000 + TZ_OFFSET_MS);
+    return d.toISOString().slice(11, 16);
+  }
+
+  function calNewMenu(track, event) {
+    closeCalMenu();
+    const cal = track.closest('.cal');
+    const dayW = Number(cal?.dataset.dayW) || 0;
+    const start = Number(cal?.dataset.calStart) || 0;
+    if (!dayW || !start) return;
+    const idx = Math.floor((event.clientX - track.getBoundingClientRect().left) / dayW);
+    const dayMs = start + idx * DAY_MS;
+    const today = bangkokDayStart();
+    if (idx < 0 || dayMs < today) return;
+    const [vehicleId, plate, status] = track.dataset.calEmpty.split('|');
+    const day = new Date(dayMs + TZ_OFFSET_MS).toISOString().slice(0, 10);
+    const items = [];
+    if (mayOp('booking')) items.push(`<button type="button" data-cal-new="booking|${vehicleId}|${day}">🔖 ${esc(t('cal.newBooking', { date: dmy(day) }))}</button>`);
+    if (dayMs === today && status === 'free' && mayOp('issue')) items.push(`<button type="button" data-cal-new="issue|${vehicleId}|${day}">🔑 ${esc(t('cal.issueNow'))}</button>`);
+    if (!items.length) return;
+    const menu = document.createElement('div');
+    menu.className = 'cal-pop';
+    menu.setAttribute('role', 'menu');
+    menu.innerHTML = `<div class="cal-pop__head">${esc(plate)} · ${esc(dmy(day))}</div>${items.join('')}`;
+    document.body.appendChild(menu);
+    const r = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(event.clientX, window.innerWidth - r.width - 8))}px`;
+    menu.style.top = `${Math.max(8, Math.min(event.clientY + 6, window.innerHeight - r.height - 8))}px`;
+  }
+
+  // Меню закрывается нажатием мимо него, Esc и прокруткой
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.cal-pop')) closeCalMenu(); }, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCalMenu(); });
+  window.addEventListener('scroll', closeCalMenu, true);
+
   function newContract(prefill = {}) {
     setTab('docs');
     docs.openNew(prefill);
@@ -3127,7 +3169,7 @@
       ${g.cars.map((car) => `
         <div class="cal__row">
           <button type="button" class="cal__label" data-cal-car="${esc(car.plate)}" title="${esc(t('cal.openCar'))}"><b>${esc(carName(car))}</b><span class="muted">${esc(car.plate)}${car.parking ? ` · 🅿 ${esc(car.parking.name)}` : ''}</span></button>
-          <div class="cal__track" style="width:${width}px">
+          <div class="cal__track"${car.vehicleId ? ` data-cal-empty="${car.vehicleId}|${esc(car.plate)}|${car.status || ''}"` : ''} style="width:${width}px">
             ${(segsOf ? segsOf(car) : []).filter((s) => Date.parse(s.to) > start && Date.parse(s.from) < end)
               // Из Автопроката — только то, чего нет в портале на те же дни (иначе две полосы друг на друге)
               .filter((s, _, all) => !s.ws || !all.some((o) => !o.ws && o.kind === s.kind && Date.parse(o.from) < Date.parse(s.to) && Date.parse(s.from) < Date.parse(o.to)))
@@ -3151,7 +3193,7 @@
       ${calendarControls(start, days)}
       ${loading}
       ${list.length ? `<div class="cal-wrap">${header}
-        <div class="cal" data-day-w="${dayWidth}" data-now-x="${nowIn ? Math.round(Math.max(0, nowX - 2 * dayWidth)) : -1}"><div class="cal__grid">${daysBg}${rows}</div></div>
+        <div class="cal" data-day-w="${dayWidth}" data-cal-start="${start}" data-now-x="${nowIn ? Math.round(Math.max(0, nowX - 2 * dayWidth)) : -1}"><div class="cal__grid">${daysBg}${rows}</div></div>
         <div class="cal-hs" data-cal-hs aria-hidden="true"><div class="cal-hs__thumb"></div></div>
       </div>` : nothingFound()}
       <div class="legend">
@@ -4279,6 +4321,17 @@
         return undefined;
       }
       if (calCar) return openVehicle(calCar.dataset.calCar);
+      // Пустое место в строке техники — меню «Бронь с …» / «Выдать сейчас» для этой техники и дня
+      const calEmpty = state.tab === 'calendar' ? event.target.closest('[data-cal-empty]') : null;
+      if (calEmpty && !event.target.closest('.bar')) { calNewMenu(calEmpty, event); return undefined; }
+      const calNew = event.target.closest('[data-cal-new]');
+      if (calNew) {
+        const [kind, vehicleId, day] = calNew.dataset.calNew.split('|');
+        closeCalMenu();
+        if (kind === 'booking') op.openBooking({ vehicleId: Number(vehicleId), bookFrom: day });
+        else newContract({ vehicleId: Number(vehicleId), from: `${day}T${bangkokHm()}` });
+        return undefined;
+      }
       const reqArchive = event.target.closest('[data-req-archive]');
       const reqDelete = event.target.closest('[data-req-delete]');
       if (reqArchive || reqDelete) {
