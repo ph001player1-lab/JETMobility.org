@@ -209,11 +209,33 @@ export async function wabotJoinGroup(invite) {
   return wabotCall('POST', '/join', { invite: String(invite || '').slice(0, 200) });
 }
 
-/** Фото (JPEG-буферы) по одному в группу; ошибка с одним фото не мешает остальным */
+/**
+ * Фото (JPEG-буферы) в группу. Два и больше — альбомом: WhatsApp показывает их одной плиткой,
+ * как фото, выбранные на телефоне разом. Альбом не начался (старый wabot, WhatsApp отказал) —
+ * по одному, как раньше; фото альбома не ушло — шлём его ещё раз отдельно. Ошибка с одним фото
+ * не мешает остальным. Подпись (метка портала в группе бухгалтера) — у каждого фото, как раньше.
+ */
 async function sendImagesTo(group, images, caption = null) {
-  for (const buffer of images.slice(0, 20)) {
+  const list = images.slice(0, 20);
+  let album = null;
+  if (list.length >= 2) {
     try {
-      await wabotCall('POST', '/send-image', { to: group, data: Buffer.from(buffer).toString('base64'), ...(caption ? { caption } : {}) });
+      album = (await wabotCall('POST', '/send-album', { to: group, count: list.length })).album || null;
+    } catch (err) {
+      console.error('Photo album to a WhatsApp group failed, sending one by one:', err.code || err.message);
+    }
+  }
+  for (const buffer of list) {
+    const body = { to: group, data: Buffer.from(buffer).toString('base64'), ...(caption ? { caption } : {}) };
+    try {
+      await wabotCall('POST', '/send-image', album ? { ...body, album } : body);
+      continue;
+    } catch (err) {
+      console.error(album ? 'Album photo to a WhatsApp group failed, sending it alone:' : 'Photo to the work group failed:', err.code || err.message);
+    }
+    if (!album) continue;
+    try {
+      await wabotCall('POST', '/send-image', body);
     } catch (err) {
       console.error('Photo to the work group failed:', err.code || err.message);
     }

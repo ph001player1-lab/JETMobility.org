@@ -424,15 +424,37 @@ async function sendDocument(to, fileName, mimetype, data, caption) {
   return messageId;
 }
 
-/** Фото (JPEG, base64) — в группу вместе с отчётом бота: так, как присылают менеджеры */
-async function sendImage(to, data, caption) {
+/**
+ * Альбом: сначала «родитель» с числом фото, следом фото со ссылкой на него — WhatsApp показывает
+ * их одной плиткой, как фото, выбранные на телефоне разом. Возвращает ключ родителя для /send-image.
+ */
+async function startAlbum(to, count) {
+  if (state.status !== 'connected' || !sock) throw Object.assign(new Error('not connected'), { code: 'not_connected' });
+  const n = Math.round(Number(count) || 0);
+  if (n < 2 || n > 20) throw Object.assign(new Error('bad album'), { code: 'bad_album' });
+  await rateLimit();
+  const jid = toJid(to);
+  const messageId = generateMessageIDV2(sock.user?.id);
+  rememberSent(messageId);
+  const sent = await sock.sendMessage(jid, { album: { expectedImageCount: n } }, { messageId });
+  log(`album ${messageId} started: ${n} photos`);
+  // Ключ родителя — как его вернул WhatsApp (в группе может быть и participant)
+  const key = sent?.key || {};
+  return { id: key.id || messageId, ...(key.participant ? { participant: key.participant } : {}) };
+}
+
+/** Фото (JPEG, base64) — в группу вместе с отчётом бота: так, как присылают менеджеры; album — фото альбома */
+async function sendImage(to, data, caption, album = null) {
   if (state.status !== 'connected' || !sock) throw Object.assign(new Error('not connected'), { code: 'not_connected' });
   const buffer = Buffer.from(String(data || ''), 'base64');
   if (!buffer.length || buffer.length > 8 * 1024 * 1024) throw Object.assign(new Error('bad file'), { code: 'bad_file' });
   await rateLimit();
+  const jid = toJid(to);
   const messageId = generateMessageIDV2(sock.user?.id);
   rememberSent(messageId);
-  await sock.sendMessage(toJid(to), { image: buffer, mimetype: 'image/jpeg', caption: String(caption || '').slice(0, 1000) || undefined }, { messageId });
+  const content = { image: buffer, mimetype: 'image/jpeg', caption: String(caption || '').slice(0, 1000) || undefined };
+  if (album?.id) content.albumParentKey = { remoteJid: jid, fromMe: true, id: String(album.id), ...(album.participant ? { participant: String(album.participant) } : {}) };
+  await sock.sendMessage(jid, content, { messageId });
   countToday('sent');
   return messageId;
 }
@@ -694,10 +716,15 @@ http.createServer(async (req, res) => {
       if (!to || !data) return send(res, 400, { error: 'bad_document' });
       return send(res, 200, { id: await sendDocument(String(to), fileName, mimetype, data, caption) });
     }
+    if (req.method === 'POST' && url.pathname === '/send-album') {
+      const { to, count } = await readJson(req);
+      if (!to) return send(res, 400, { error: 'bad_album' });
+      return send(res, 200, { album: await startAlbum(String(to), count) });
+    }
     if (req.method === 'POST' && url.pathname === '/send-image') {
-      const { to, data, caption } = await readJson(req, 12 * 1024 * 1024);
+      const { to, data, caption, album } = await readJson(req, 12 * 1024 * 1024);
       if (!to || !data) return send(res, 400, { error: 'bad_file' });
-      return send(res, 200, { id: await sendImage(String(to), data, caption) });
+      return send(res, 200, { id: await sendImage(String(to), data, caption, album && typeof album === 'object' ? album : null) });
     }
     // Вложение клиента (голосовое — для распознавания речи): из последних сообщений
     if (req.method === 'POST' && url.pathname === '/media') {
