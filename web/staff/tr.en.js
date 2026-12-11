@@ -2874,5 +2874,18 @@ window.STAFF_TR.en = {
   "кроме отклонённых": "except rejected",
   "Скидки из договоров («Документы») и броней. Скидка ничего не держит: выдать можно сразу. Больше": "Discounts from contracts («Documents») and bookings. A discount blocks nothing: the vehicle can be handed over right away. Over",
   "и «Свои» — в списке «Вне прайса» у владельца и админа. Агент больше": "and «Own people» — in the «Off price» list for the owner and the admin. Agent over",
-  "с одобрения владельца или админа.": "with approval of the owner or the admin."
+  "с одобрения владельца или админа.": "with approval of the owner or the admin.",
+  "WhatsApp для вопросов (номер с ботом)": "WhatsApp for questions (the bot number)",
+  "Сохранено. Новые PDF — уже с этими контактами.": "Saved. New PDFs already use these contacts.",
+  "номер": "number",
+  "В договоре: памятка арендатора": "In the contract: renter memo",
+  "Второй лист договора: куда писать с вопросами по аренде, QR-код в WhatsApp с номером договора и экстренные номера. Телефон и сайт — ещё и внизу всех PDF. Пустое поле — как сейчас (подсказка серым).": "Second page of the contract: where to write with rental questions, a WhatsApp QR code with the contract number and emergency numbers. The phone and website also appear at the bottom of every PDF. An empty field keeps the current value (grey hint).",
+  "Убрать номер": "Remove number",
+  "Номер": "Number",
+  "Экстренные номера": "Emergency numbers",
+  "Номер и название: English, Русский, ไทย. Пустой русский — печатается английский.": "Number and name: English, Russian, Thai. If Russian is empty, English is printed.",
+  "Сайт — адрес вида jetmobility.org.": "Website — an address like jetmobility.org.",
+  "Туристическая полиция": "Tourist Police",
+  "Экстренный номер — цифры (3–16) и название на английском.": "Emergency number — digits (3–16) and an English name.",
+  "По договору бот отвечает клиенту, если тот пишет с телефона или ника из договора; иначе зовёт менеджера. QR-код открывает WhatsApp с готовым текстом — клиент отправляет его сам.": "The bot answers about a contract only if the client writes from the phone or nick in the contract; otherwise it calls a manager. The QR code opens WhatsApp with a ready text — the client sends it themselves."
 };

@@ -2637,6 +2637,7 @@ body.in-game .dock-btn, body.in-scheme .dock-btn { width: 52px; justify-content:
 .set-site h4 { margin: 14px 0 6px; }
 .set-phone { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 6px; }
 .set-phone .search { flex: 1 1 200px; max-width: 280px; }
+.set-sos .search { flex: 1 1 140px; max-width: 220px; } .set-sos .set-sos__n { flex: 0 0 80px; }
 .set-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px 12px; }
 .set-grid .set-wide { grid-column: 1 / -1; }
 .set-mapbox { margin-top: 10px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); }

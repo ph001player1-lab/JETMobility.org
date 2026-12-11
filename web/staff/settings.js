@@ -33,6 +33,7 @@
     bad_url: trRu('Ссылка должна начинаться с https://'), unknown_service: trRu('Сервис не найден — обновите страницу.'), unknown_payment: trRu('Оплата не найдена — обновите страницу.'),
     phone_required: trRu('Нужен хотя бы один телефон.'), bad_phone: trRu('Телефон — от 8 до 15 цифр, с кодом страны.'), bad_whatsapp: trRu('WhatsApp — номер с кодом страны (8–15 цифр).'),
     bad_telegram: trRu('Telegram — имя без @ (латиница, цифры, _; от 5 символов).'), bad_map: trRu('Точка на карте: широта и долгота числами.'),
+    bad_site: trRu('Сайт — адрес вида jetmobility.org.'), bad_emergency: trRu('Экстренный номер — цифры (3–16) и название на английском.'),
     map_not_found: trRu('Не нашёл точку в ссылке. Откройте место в Google Maps, нажмите «Поделиться» и вставьте ссылку — или впишите широту и долготу.'),
     owner_or_admin_only: trRu('Только владелец и админ.'),
     bad_days: trRu('Выберите, когда ставить заявку: от 0 до 3 дней до выдачи.'), no_types: trRu('Отметьте хотя бы один тип техники.'),
@@ -470,7 +471,51 @@
           <div class="dc-actions"><button type="submit" class="btn btn--primary"${st.busy ? ' disabled' : ''}>${trRu('Сохранить')}</button>
             <a class="link jr-small" href="https://jetmobility.org/#contact" target="_blank" rel="noopener">${trRu('открыть сайт')} ↗</a></div>
         </form>
+      </section>${renderContract()}`;
+    }
+
+    /* --------------------------- Контакты в договоре (лист «Памятка арендатора») */
+
+    const sosRow = (x, i) => `<div class="set-phone set-sos" data-set-sos>
+        <input class="search set-sos__n" name="n" value="${esc(x.n || '')}" inputmode="tel" placeholder="1155" aria-label="${trRu('Номер')} ${i + 1}">
+        <input class="search" name="en" value="${esc(x.en || '')}" placeholder="Tourist Police" aria-label="English">
+        <input class="search" name="ru" value="${esc(x.ru || '')}" placeholder="${trRu('Туристическая полиция')}" aria-label="${trRu('Русский')}">
+        <input class="search" name="th" value="${esc(x.th || '')}" placeholder="ไทย" aria-label="ไทย">
+        <button type="button" class="icon-btn icon-btn--plain" data-set-sosdel aria-label="${trRu('Убрать номер')}">✕</button>
+      </div>`;
+
+    function renderContract() {
+      const c = st.site?.contract;
+      if (!c) return '';
+      const df = c.defaults || {};
+      return `<section class="card set-sec set-site"><h3>📄 ${trRu('В договоре: памятка арендатора')}</h3>
+        <p class="muted jr-small">${trRu('Второй лист договора: куда писать с вопросами по аренде, QR-код в WhatsApp с номером договора и экстренные номера. Телефон и сайт — ещё и внизу всех PDF. Пустое поле — как сейчас (подсказка серым).')} ${c.saved ? `${trRu('Последний раз сохранил(а)')} ${esc(c.by || '—')}, ${esc(ctx.dateTime(c.at))}.` : ''}</p>
+        <div data-set-contractmsg>${status(st.contractMsg)}</div>
+        <form data-set-contract novalidate>
+          <div class="set-grid">
+            <label class="field"><span>${trRu('WhatsApp для вопросов (номер с ботом)')}</span><input class="search" name="whatsapp" value="${esc(c.saved && c.whatsappDigits !== digitsOf(df.whatsapp) ? c.whatsapp : '')}" inputmode="tel" placeholder="${esc(df.whatsapp || '')}"></label>
+            <label class="field"><span>${trRu('Телефон')}</span><input class="search" name="phone" value="${esc(c.saved && c.phone !== df.phone ? c.phone : '')}" inputmode="tel" placeholder="${esc(df.phone || '')}"></label>
+            <label class="field"><span>${trRu('Сайт')}</span><input class="search" name="site" value="${esc(c.saved && c.site !== df.site ? c.site : '')}" placeholder="${esc(df.site || '')}"></label>
+          </div>
+          <p class="note">💬 ${trRu('По договору бот отвечает клиенту, если тот пишет с телефона или ника из договора; иначе зовёт менеджера. QR-код открывает WhatsApp с готовым текстом — клиент отправляет его сам.')}</p>
+          <h4>🆘 ${trRu('Экстренные номера')}</h4>
+          <p class="muted jr-small">${trRu('Номер и название: English, Русский, ไทย. Пустой русский — печатается английский.')}</p>
+          <div data-set-soslist>${c.emergency.map(sosRow).join('')}</div>
+          <button type="button" class="link jr-small" data-set-sosadd>＋ ${trRu('номер')}</button>
+          <div class="dc-actions"><button type="submit" class="btn btn--primary"${st.busy ? ' disabled' : ''}>${trRu('Сохранить')}</button></div>
+        </form>
       </section>`;
+    }
+
+    const digitsOf = (v) => String(v || '').replace(/\D/g, '');
+
+    function readContract(form) {
+      const g = (n) => form.elements[n]?.value ?? '';
+      const emergency = [...form.querySelectorAll('[data-set-sos]')].map((row) => {
+        const v = (n) => row.querySelector(`[name="${n}"]`).value.trim();
+        return { n: v('n'), en: v('en'), ru: v('ru'), th: v('th') };
+      }).filter((x) => x.n || x.en);
+      return { whatsapp: g('whatsapp'), phone: g('phone'), site: g('site'), emergency };
     }
 
     function showSiteMsg() {
@@ -1062,6 +1107,13 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       }
       const pdel = el.closest('[data-set-phonedel]');
       if (pdel) { pdel.closest('[data-set-phone]').remove(); return true; }
+      if (el.closest('[data-set-sosadd]')) {
+        const box = document.querySelector('[data-set-soslist]');
+        if (box && box.children.length < 8) box.insertAdjacentHTML('beforeend', sosRow({}, box.children.length));
+        return true;
+      }
+      const sdel = el.closest('[data-set-sosdel]');
+      if (sdel) { sdel.closest('[data-set-sos]').remove(); return true; }
       if (el.closest('[data-set-resolve]')) {
         const form = el.closest('form');
         api('/site-contacts/resolve', { body: { link: form.elements.mapLink.value.trim() } })
@@ -1216,6 +1268,18 @@ bash /opt/kokon/app/deploy/update.sh</pre>
         act(() => api('/site-contacts/save', { body }), trRu('Сохранено. На сайте — в течение минуты.'), 'siteMsg').then(async (ok) => {
           // Ошибка — форма остаётся с тем, что ввели; сохранили — показываем, что теперь на сайте
           if (!ok) { showSiteMsg(); return; }
+          st.site = await api('/site-contacts').catch(() => st.site);
+          ctx.rerender();
+        });
+        return true;
+      }
+      if (form.matches('[data-set-contract]')) {
+        act(() => api('/site-contacts/contract', { body: readContract(form) }), trRu('Сохранено. Новые PDF — уже с этими контактами.'), 'contractMsg').then(async (ok) => {
+          if (!ok) {
+            const box = document.querySelector('[data-set-contractmsg]');
+            if (box) { box.innerHTML = status(st.contractMsg); box.scrollIntoView({ block: 'nearest' }); }
+            return;
+          }
           st.site = await api('/site-contacts').catch(() => st.site);
           ctx.rerender();
         });

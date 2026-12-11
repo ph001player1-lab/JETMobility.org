@@ -162,7 +162,8 @@ function head(title, lang, right, d) {
   </header>${d.sample ? `<div class="wm">${esc(L.sample[lang])} · ${esc(L.sample.th)}</div>` : d.draft ? `<div class="wm wm--draft">${esc(L.draft[lang])}<br>${esc(L.draft.th)}</div>` : ''}`;
 }
 
-const foot = () => `<footer class="ft"><b>${COMPANY.name}</b> · ${esc(COMPANY.addressTh)} · ${COMPANY.phone} · ${COMPANY.site}</footer>`;
+// Телефон и сайт — из «Настройки → Сайт: контакты → В договоре» (d.contacts), иначе как было
+const foot = (d) => `<footer class="ft"><b>${COMPANY.name}</b> · ${esc(COMPANY.addressTh)} · ${esc(d?.contacts?.phone || COMPANY.phone)} · ${esc(d?.contacts?.site || COMPANY.site)}</footer>`;
 
 function signBlock(lang, d, who, key) {
   const s = d.signatures?.[who];
@@ -170,12 +171,45 @@ function signBlock(lang, d, who, key) {
     <span class="who">${esc(who === 'company' ? d.staff || '' : d.renter?.name || '')}${s?.at ? ` · ${esc(L.signedOnline[lang])} ${esc(s.at)}` : ''}</span></div>`;
 }
 
-function signs(lang, d, agreeKey = 'readAgree') {
-  return `<p class="agree">${esc(L[agreeKey][lang])}<small>${esc(L[agreeKey].th)}</small></p>
-    <div class="signs">${signBlock(lang, d, 'renter', 'renterSign')}${signBlock(lang, d, 'company', 'companySign')}</div>`;
+// Фраза «согласен» и подписи — одним блоком: не рвутся, если не помещаются — целиком на следующую страницу.
+// stack — подписи друг под другом (в договоре — в левой колонке рядом с оплатой, чтобы договор помещался на лист)
+function signs(lang, d, agreeKey = 'readAgree', stack = false) {
+  return `<div class="sa${stack ? ' sa--stack' : ''}"><p class="agree">${esc(L[agreeKey][lang])}<small>${esc(L[agreeKey].th)}</small></p>
+    <div class="signs">${signBlock(lang, d, 'renter', 'renterSign')}${signBlock(lang, d, 'company', 'companySign')}</div></div>`;
 }
 
 const noBox = (lang, no, date) => `<div>${lbl('contractNo', lang)}<b class="big">${esc(no)}</b></div><div>${lbl('date', lang)}<b>${esc(date)}</b></div>`;
+
+// Памятка клиенту: вопросы по аренде — WhatsApp (бот отвечает круглосуточно по номеру договора), экстренные номера Таиланда
+const MEMO = {
+  page: { en: 'Renter memo — keep this page', ru: 'Памятка арендатора — сохраните этот лист', th: 'บันทึกสำหรับผู้เช่า — โปรดเก็บไว้' },
+  askT: { en: 'Questions about your rental — 24/7', ru: 'Вопросы по аренде — круглосуточно', th: 'สอบถามเรื่องการเช่า ตลอด 24 ชม.' },
+  ask: { en: 'Message us on WhatsApp and send your contract number {no}. Our assistant answers at any time and calls a manager if needed.',
+    ru: 'Напишите нам в WhatsApp номер договора {no}. Наш помощник ответит в любое время и при необходимости позовёт менеджера.',
+    th: 'ส่งเลขที่สัญญา {no} มาทาง WhatsApp ผู้ช่วยของเราตอบได้ตลอดเวลา และจะติดต่อผู้จัดการให้หากจำเป็น' },
+  scan: { en: 'Scan — WhatsApp opens with your contract number', ru: 'Наведите камеру — откроется WhatsApp с номером договора', th: 'สแกนเพื่อเปิด WhatsApp พร้อมเลขที่สัญญา' },
+  sosT: { en: 'Accident or emergency', ru: 'ДТП или экстренная ситуация', th: 'อุบัติเหตุหรือเหตุฉุกเฉิน' },
+  sos: { en: 'Make sure everyone is safe. If anyone is hurt, call 1669. Call the police, do not move the vehicle before they arrive, take photos — then message us.',
+    ru: 'Убедитесь, что все в безопасности. Есть пострадавшие — звоните 1669. Вызовите полицию, не двигайте технику до её приезда, сфотографируйте место — и напишите нам.',
+    th: 'ตรวจสอบให้ทุกคนปลอดภัย หากมีผู้บาดเจ็บโทร 1669 แจ้งตำรวจ อย่าเคลื่อนย้ายรถก่อนตำรวจมา ถ่ายรูปไว้ แล้วแจ้งเรา' }
+};
+// c.qr — готовый <svg> (documents.js): WhatsApp с номером договора в сообщении, клиент пишет сам
+function memo(d, lang) {
+  const c = d.contacts || {};
+  const sub = (s) => esc(s).replace('{no}', `<b>${esc(d.no)}</b>`);
+  const nums = (c.emergency || []).map((x) => `<div><b>${esc(x.n)}</b><span>${esc(x[lang] || x.en)}${x.th ? `<small>${esc(x.th)}</small>` : ''}</span></div>`).join('');
+  return `<div class="memo">
+    <div class="memo__ask"><div class="memo__t">💬 ${esc(MEMO.askT[lang])}<small>${esc(MEMO.askT.th)}</small></div>
+      <div class="memo__row"><div>
+        <div class="memo__wa">WhatsApp <b>${esc(c.whatsapp || '')}</b></div>
+        <p>${sub(MEMO.ask[lang])}<small>${sub(MEMO.ask.th)}</small></p>
+        <div class="memo__c">${esc(c.phone || '')} · ${esc(c.site || '')}</div></div>
+        ${c.qr ? `<figure class="memo__qr">${c.qr}<figcaption>${esc(MEMO.scan[lang])}<small>${esc(MEMO.scan.th)}</small></figcaption></figure>` : ''}</div></div>
+    ${nums ? `<div class="memo__sos"><div class="memo__t">🆘 ${esc(MEMO.sosT[lang])}<small>${esc(MEMO.sosT.th)}</small></div>
+      <div class="memo__nums">${nums}</div>
+      <p>${esc(MEMO.sos[lang])}<small>${esc(MEMO.sos.th)}</small></p></div>` : ''}
+  </div>`;
+}
 
 /* ---------------------------------------------------------------- Договор */
 
@@ -213,9 +247,10 @@ function contract(d, lang) {
     <h2>${lbl('rules', lang)}</h2>
     <ul class="rules">${rules}</ul>
     <div class="two">
-      <div><h2>${lbl('period', lang)}</h2><div class="grid g2">
+      <div class="col"><h2>${lbl('period', lang)}</h2><div class="grid g2">
         ${field('pickup', d.period.from, lang)}${field('ret', d.period.to, lang)}
-        ${field('pickupPlace', d.period.pickupPlace, lang)}${field('returnPlace', d.period.returnPlace, lang)}</div></div>
+        ${field('pickupPlace', d.period.pickupPlace, lang)}${field('returnPlace', d.period.returnPlace, lang)}</div>
+        ${signs(lang, d, 'readAgree', true)}</div>
       <div><h2>${lbl('charges', lang)}</h2><table class="money">
         <tr><td>${lbl('days', lang)}</td><td class="r">${esc(m.days)}</td></tr>
         ${extras.length && m.baseRent ? `<tr><td>${lbl('rentTariff', lang)}</td><td class="r">${money(m.baseRent)}</td></tr>` : ''}
@@ -230,8 +265,12 @@ function contract(d, lang) {
         <tr class="em"><td>${lbl('balance', lang)}</td><td class="r">${money(balance)}</td></tr>
       </table></div>
     </div>
-    ${signs(lang, d)}
-    ${foot()}
+    ${foot(d)}
+  </section>
+  <section class="page page--memo">
+    ${head(MEMO.page, lang, noBox(lang, d.no, d.date), d)}
+    ${memo(d, lang)}
+    ${foot(d)}
   </section>`;
 }
 
@@ -252,7 +291,7 @@ function photos(d, lang) {
     <div class="grid g3 sm">${field('model', d.vehicle.model, lang)}${field('plate', d.vehicle.plate, lang)}${field('mileage', num(d.handover.mileage), lang)}</div>` : ''}
     <div class="photos">${cells}</div>
     ${n === pages.length - 1 ? signs(lang, d) : ''}
-    ${foot()}
+    ${foot(d)}
   </section>`).join('');
 }
 
@@ -305,7 +344,7 @@ function returnAct(d, lang) {
       <tr class="em"><td>${lbl('extrasTotal', lang)}</td><td class="r">${money(extras.reduce((s, x) => s + (Number(x.thb) || 0), 0))}</td></tr>
     </table>` : ''}
     ${signs(lang, d, 'returnAgree')}
-    ${foot()}
+    ${foot(d)}
   </section>`;
 }
 
@@ -330,7 +369,7 @@ function receipt(d, lang) {
     </table>
     ${p.items.some((x) => x.deposit) ? `<p class="note">${esc(L.depositNote[lang])}<small>${esc(L.depositNote.th)}</small></p>` : ''}
     <div class="signs one">${signBlock(lang, d, 'company', 'receivedBy')}</div>
-    ${foot()}
+    ${foot(d)}
   </section>`;
 }
 
@@ -361,7 +400,7 @@ function addendum(d, lang) {
     ${ext}${sw}
     <p class="note">${esc(L.otherTerms[lang])}<small>${esc(L.otherTerms.th)}</small></p>
     ${signs(lang, d)}
-    ${foot()}
+    ${foot(d)}
   </section>`;
 }
 
@@ -403,11 +442,13 @@ export function renderDocument(kind, d, lang) {
 }
 
 const CSS = `
-@page { size: A4; margin: 0; }
+/* Поля страницы: снизу 24 мм — принтер не обрезает подписи; длинный документ переходит на вторую страницу */
+@page { size: A4; margin: 9mm 11mm 24mm; }
 * { box-sizing: border-box; }
 body { margin: 0; font-family: 'Noto Sans', 'Sarabun', sans-serif; color: #111; font-size: 10.5px; line-height: 1.3; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 small { display: block; font-family: 'Sarabun', 'Noto Sans', sans-serif; color: #555; font-size: 9.5px; font-weight: 400; }
-.page { width: 210mm; height: 297mm; padding: 8mm 11mm 13mm; position: relative; page-break-after: always; overflow: hidden; display: flex; flex-direction: column; gap: 3px; }
+.page { min-height: 262mm; padding-bottom: 9mm; position: relative; break-after: page; display: flex; flex-direction: column; gap: 3px; }
+.page:last-child { break-after: auto; }
 .hd { display: grid; grid-template-columns: 38mm 1fr 52mm; align-items: center; gap: 10px; border-bottom: 2px solid #111; padding-bottom: 6px; }
 .logo { width: 36mm; }
 .tt { text-align: center; } .tt h1 { margin: 0; font-size: 18px; } .th1 { font-family: 'Sarabun'; font-size: 15px; color: #333; }
@@ -436,17 +477,36 @@ h2 .lb small { display: inline; margin-left: 6px; font-size: 10.5px; }
 .pen td, .money td, .money th, .cmp td, .cmp th { border: .5px solid #999; padding: 2px 6px; vertical-align: middle; text-align: left; }
 .r { text-align: right !important; white-space: nowrap; font-weight: 600; }
 .money .em td { background: #f3f0ea; font-weight: 700; }
+/* Тайская подпись — в той же строке: таблицы ниже, договор с допами и скидкой помещается на лист */
+.money td .lb small, .pen td small { display: inline; margin-left: 5px; font-size: 8.5px; }
+.money td, .pen td { padding-top: 1px !important; padding-bottom: 1px !important; }
 .cmp .fuel { width: 20mm; }
 .rules { margin: 0; padding-left: 14px; columns: 2; column-gap: 18px; font-size: 9.8px; } .rules.one { columns: 1; }
 .rules li { break-inside: avoid; margin-bottom: 2px; } .rules li small { font-size: 8.8px; }
 .note { margin: 2px 0; padding: 5px 8px; background: #f3f0ea; border-radius: 4px; }
 .agree { margin: 4px 0 0; font-weight: 600; }
-.signs { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: auto; padding-top: 4px; }
+.signs { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: auto; padding-top: 4px; break-inside: avoid; }
+.sa { margin-top: auto; padding-top: 6px; break-inside: avoid; } .sa .signs { margin-top: 0; }
+.col { display: flex; flex-direction: column; }
+.sa--stack { margin-top: 10px; } .sa--stack .signs { grid-template-columns: 1fr; gap: 14px; }
 .signs.one { grid-template-columns: 1fr; width: 60%; margin-left: auto; }
-.sg .line { border-bottom: 1px solid #111; height: 30px; position: relative; }
+.sg .line { border-bottom: 1px solid #111; height: 40px; position: relative; }
 .sg .line img { position: absolute; left: 0; bottom: 1px; height: 34px; max-width: 100%; object-fit: contain; }
 .sg .who { font-size: 9.5px; color: #333; }
-.ft { position: absolute; left: 11mm; right: 11mm; bottom: 6mm; font-size: 8.5px; color: #555; border-top: .5px solid #999; padding-top: 3px; }
+.ft { position: absolute; left: 0; right: 0; bottom: 0; font-size: 8.5px; color: #555; border-top: .5px solid #999; padding-top: 3px; }
+.memo { display: grid; grid-template-columns: 1fr; gap: 14px; margin-top: 10px; break-inside: avoid; font-size: 13px; }
+.memo > div { border: 1.5px solid #111; border-radius: 6px; padding: 10px 14px; }
+.memo__sos { border-color: #c0362c !important; }
+.memo__t { font-weight: 700; font-size: 16px; } .memo__t small { display: inline; margin-left: 6px; }
+.memo p { margin: 6px 0 0; font-size: 13px; } .memo p small { font-size: 11px; margin-top: 2px; }
+.memo__wa { font-size: 16px; margin-top: 6px; } .memo__wa b { font-size: 22px; }
+.memo__c { font-size: 13px; color: #333; margin-top: 6px; }
+.memo__row { display: flex; gap: 14px; align-items: flex-start; } .memo__row > div { flex: 1; }
+.memo__qr { margin: 4px 0 0; width: 34mm; flex: none; text-align: center; } .memo__qr svg { width: 34mm; height: 34mm; display: block; }
+.memo__qr figcaption { font-size: 9.5px; line-height: 1.25; color: #333; } .memo__qr figcaption small { font-size: 8.5px; }
+.memo__nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(30mm, 1fr)); gap: 8px; margin-top: 8px; }
+.memo__nums div { text-align: center; border: 1px solid #999; border-radius: 4px; padding: 6px 4px; }
+.memo__nums b { display: block; font-size: 30px; color: #c0362c; } .memo__nums span { font-size: 12px; display: block; line-height: 1.2; } .memo__nums small { font-size: 10.5px; }
 .photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .photos figure { margin: 0; } .ph { height: 52mm; border: 1px solid #999; background: #e9ecef; display: flex; align-items: center; justify-content: center; font-size: 24px; color: #9aa; overflow: hidden; }
 .ph img { width: 100%; height: 100%; object-fit: cover; }

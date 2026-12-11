@@ -10,6 +10,8 @@
  *   GET  /api/staff/site-contacts
  *   POST /api/staff/site-contacts/save    { phones, whatsapp, telegram, address, map }
  *   POST /api/staff/site-contacts/resolve { link } — точка по ссылке Google Maps
+ *   POST /api/staff/site-contacts/contract { whatsapp, phone, site, emergency }
+ *        — контакты и экстренные номера на листе «Памятка арендатора» в договоре
  * ============================================================================
  */
 
@@ -17,6 +19,7 @@ import { digits } from './util.js';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can } from './roles.js';
+import { COMPANY } from './docs/templates.js';
 
 const KEY = 'site_contacts_jetmobility';
 export const ADDRESS_LANGS = ['en', 'ru', 'th', 'zh'];
@@ -85,7 +88,7 @@ export function siteContactsRoute(defaultBrand) {
   return async (staff, req, res) => {
     needRights(staff);
     const s = saved();
-    sendJson(res, 200, { contacts: current(defaultBrand), saved: Boolean(s), at: s?.at || null, by: s?.by || null, langs: ADDRESS_LANGS });
+    sendJson(res, 200, { contacts: current(defaultBrand), saved: Boolean(s), at: s?.at || null, by: s?.by || null, langs: ADDRESS_LANGS, contract: contractContacts(defaultBrand) });
   };
 }
 
@@ -130,4 +133,73 @@ export async function siteContactsResolve(staff, req, res) {
   }
   if (!point) throw new HttpError(400, 'map_not_found');
   sendJson(res, 200, { point });
+}
+
+/* ------------------------------------------------- Контакты в договоре */
+
+// Лист 2 договора — «Памятка арендатора»: WhatsApp с ботом (по номеру договора отвечает
+// круглосуточно), телефон, сайт и экстренные номера Таиланда. Пусто — как на сайте.
+const CONTRACT_KEY = 'contract_contacts';
+export const CONTRACT_PHONE = COMPANY.phone;
+export const CONTRACT_SITE = COMPANY.site;
+export const EMERGENCY_DEFAULT = [
+  { n: '1155', en: 'Tourist Police (English)', ru: 'Туристическая полиция (англ.)', th: 'ตำรวจท่องเที่ยว' },
+  { n: '191', en: 'Police', ru: 'Полиция', th: 'ตำรวจ' },
+  { n: '1669', en: 'Ambulance', ru: 'Скорая помощь', th: 'การแพทย์ฉุกเฉิน' },
+  { n: '199', en: 'Fire', ru: 'Пожарные', th: 'ดับเพลิง' }
+];
+
+/** 66987654321 → +66 98 765 4321 (номер для людей) */
+export function phoneDisplay(raw) {
+  const d = digits(raw);
+  if (/^66\d{9}$/.test(d)) return `+66 ${d.slice(2, 4)} ${d.slice(4, 7)} ${d.slice(7)}`;
+  if (/^66\d{8}$/.test(d)) return `+66 ${d.slice(2, 3)} ${d.slice(3, 6)} ${d.slice(6)}`;
+  if (/^7\d{10}$/.test(d)) return `+7 ${d.slice(1, 4)} ${d.slice(4, 7)} ${d.slice(7, 9)} ${d.slice(9)}`;
+  return d ? `+${d}` : '';
+}
+
+let contractCache = null;
+function contractSaved() {
+  if (contractCache) return contractCache.value;
+  let value = null;
+  try { value = JSON.parse(db.getSetting(CONTRACT_KEY) || 'null'); } catch { value = null; }
+  contractCache = { value };
+  return value;
+}
+
+/**
+ * Что печатаем в договоре: { whatsapp: '+66 98 765 4321', whatsappDigits, phone, site, emergency, saved }.
+ * defaultBrand — jetmobility.org из кода: WhatsApp по умолчанию тот, что на кнопках сайта.
+ */
+export function contractContacts(defaultBrand) {
+  const s = contractSaved();
+  const siteWa = applySiteContacts(defaultBrand)?.whatsapp || '';
+  const waDigits = s?.whatsapp || digits(siteWa);
+  return {
+    whatsapp: phoneDisplay(waDigits), whatsappDigits: waDigits,
+    phone: s?.phone || CONTRACT_PHONE, site: s?.site || CONTRACT_SITE,
+    emergency: s?.emergency?.length ? s.emergency : EMERGENCY_DEFAULT,
+    saved: Boolean(s), at: s?.at || null, by: s?.by || null,
+    defaults: { whatsapp: phoneDisplay(siteWa), phone: CONTRACT_PHONE, site: CONTRACT_SITE }
+  };
+}
+
+export async function contractContactsSave(staff, req, res) {
+  needRights(staff);
+  const body = await readJson(req, 16 * 1024);
+  const wa = digits(body.whatsapp);
+  if (wa && (wa.length < 8 || wa.length > 15)) throw new HttpError(400, 'bad_whatsapp');
+  const phone = text(body.phone, 40);
+  if (phone && (digits(phone).length < 8 || digits(phone).length > 15)) throw new HttpError(400, 'bad_phone');
+  const site = text(body.site, 80).replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  if (site && !/^[a-z0-9.-]+\.[a-z]{2,}(\/\S*)?$/i.test(site)) throw new HttpError(400, 'bad_site');
+  const emergency = (Array.isArray(body.emergency) ? body.emergency : []).slice(0, 8)
+    .map((x) => ({ n: text(x?.n, 16), en: text(x?.en, 60), ru: text(x?.ru, 60), th: text(x?.th, 60) }))
+    .filter((x) => x.n);
+  if (emergency.some((x) => !/^[0-9+ -]{3,16}$/.test(x.n) || !x.en)) throw new HttpError(400, 'bad_emergency');
+  const value = { whatsapp: wa, phone, site, emergency, at: new Date().toISOString(), by: staff.name || staff.email };
+  db.setSetting(CONTRACT_KEY, JSON.stringify(value));
+  contractCache = null;
+  console.log(`Contract contacts saved by ${staff.email}`);
+  sendJson(res, 200, { ok: true, at: value.at });
 }

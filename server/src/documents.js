@@ -59,6 +59,9 @@ import { computeDiscount, syncContractDiscount, activeDiscount, dropDocDiscounts
 import { DEPOSIT_CURRENCIES, depositText } from './bookingExtras.js';
 import { payees, payeeOf, courierPicks, courierOf, courierLine } from './payees.js';
 import { deliveryPrices, DELIVERY_HOURS } from './kb.js';
+import { contractContacts } from './siteContacts.js';
+import { jetmobilityDefaults } from './site/brands.js';
+import { qrSvg } from './docs/qr.js';
 
 const DOCS_DIR = path.join(config.dataDir, 'docs');
 const KINDS = ['contract', 'photos', 'return', 'receipt', 'addendum'];
@@ -540,6 +543,20 @@ function photoSrc(docId, file) {
 }
 
 /** Документ → данные для шаблона (договор + свои поля документа) */
+// QR на памятке: WhatsApp компании с готовым текстом «мой договор …» — клиент отправляет сам
+const QR_TEXT = { en: 'Hello! My rental contract {no}', ru: 'Здравствуйте! Мой договор аренды {no}' };
+
+/** Контакты для PDF (настройки «В договоре»); contractNo — в договоре ещё QR-код */
+export function docContacts(contractNo, lang) {
+  const c = contractContacts(jetmobilityDefaults());
+  const out = { whatsapp: c.whatsapp, phone: c.phone, site: c.site, emergency: c.emergency };
+  if (contractNo && c.whatsappDigits) {
+    const text = (QR_TEXT[lang] || QR_TEXT.en).replace('{no}', contractNo);
+    out.qr = qrSvg(`https://wa.me/${c.whatsappDigits}?text=${encodeURIComponent(text)}`);
+  }
+  return out;
+}
+
 function renderData(doc) {
   const contractRow = doc.kind === 'contract' ? doc : getDoc(doc.contract_id);
   const c = rowData(contractRow);
@@ -568,6 +585,7 @@ function renderData(doc) {
     d.money.base = c.fullTotal ?? c.baseTotal;
     d.money.discount = { percent: disc.percent, off: disc.off };
   }
+  d.contacts = docContacts(doc.kind === 'contract' ? d.no : null, lang);
   if (doc.kind === 'contract') d.date = fmtDate(bangkokOf(contractRow.created_at));
   if (doc.kind === 'photos') {
     d.date = fmtDate(bangkokOf(contractRow.created_at));
