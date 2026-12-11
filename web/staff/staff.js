@@ -2172,7 +2172,7 @@
     signedIn: () => Boolean(state.user),
     user: () => state.user?.email || null,
     // Личный вид: помощник кнопкой ✨ или строкой ввода внизу экрана
-    mode: () => state.user?.prefs?.assistant || 'bar',
+    mode: () => state.user?.prefs?.assistant || 'button',
     setMode: async (mode) => {
       const r = await api('/prefs', { body: { assistant: mode } });
       if (state.user) state.user.prefs = r.prefs;

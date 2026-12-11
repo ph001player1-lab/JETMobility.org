@@ -114,7 +114,7 @@ window.STAFF_TR.en = {
   "Вид портала у сотрудников": "Portal look for staff",
   "✨ Кнопка над «＋ Операция»": "✨ Button above «＋ Operation»",
   "⌨️ Строка ввода внизу экрана": "⌨️ Input bar at the bottom of the screen",
-  "Помощник: кнопкой ✨ или строкой ввода, которая всегда видна внизу экрана. Сотрудник может поменять и сам — в окне помощника.": "Assistant: a ✨ button or an input bar always visible at the bottom of the screen. Staff can change it themselves in the assistant window.",
+  "Помощник: кнопкой ✨ или строкой ввода, которая всегда видна внизу экрана. У новых сотрудников — кнопкой ✨. Сотрудник может поменять и сам — в окне помощника.": "Assistant: a ✨ button or an input bar always visible at the bottom of the screen. New staff get the ✨ button. Staff can change it themselves in the assistant window.",
   // «Настройки» → «Внутренние заявки»
   "🗂 Внутренние заявки": "🗂 Internal requests",
   "Внутренние заявки: куда сообщать": "Internal requests: where to notify",

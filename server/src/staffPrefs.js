@@ -2,9 +2,9 @@
  * ============================================================================
  * Личные настройки вида портала (у каждого сотрудника свои)
  * ============================================================================
- *   assistant: 'bar'    — строка ввода помощника всегда внизу экрана по центру
- *                         (＋ скриншот · вопрос · 🎙 · ↑) — так у всех по умолчанию;
- *              'button' — кнопка ✨ справа внизу (над «＋ Операция»).
+ *   assistant: 'button' — кнопка ✨ справа внизу (над «＋ Операция») — так у новых сотрудников;
+ *              'bar'    — строка ввода помощника всегда внизу экрана по центру
+ *                         (＋ скриншот · вопрос · 🎙 · ↑).
  *   anim:      'all'       — все анимации в «Игре» (по умолчанию);
  *              'important' — только важные: деньги, ошибки, клиенты агентов, оплаты инвесторам;
  *              'off'       — без анимаций: техника и люди сразу на своих местах.
@@ -19,6 +19,7 @@ import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can } from './roles.js';
 import { assignees } from './internalRequests.js';
+import { config } from './config.js';
 
 const ASSISTANT = ['button', 'bar'];
 const ANIM = ['all', 'important', 'off'];
@@ -36,7 +37,7 @@ const q = {
 export function prefsOf(email) {
   let saved = {};
   try { saved = JSON.parse(q.get.get(String(email || '').toLowerCase())?.prefs || '{}') || {}; } catch { /* по умолчанию */ }
-  return { assistant: ASSISTANT.includes(saved.assistant) ? saved.assistant : 'bar', anim: ANIM.includes(saved.anim) ? saved.anim : 'all', labels: LABELS.includes(saved.labels) ? saved.labels : 'important',
+  return { assistant: ASSISTANT.includes(saved.assistant) ? saved.assistant : 'button', anim: ANIM.includes(saved.anim) ? saved.anim : 'all', labels: LABELS.includes(saved.labels) ? saved.labels : 'important',
     emo: EMO.includes(saved.emo) ? saved.emo : 'standard' };
 }
 
@@ -53,6 +54,25 @@ if (db.getSetting('prefs_assistant_bar') !== '1') {
   }
   db.setSetting('prefs_assistant_bar', '1');
   if (moved) console.log(`View settings: assistant switched to the input bar for ${moved} staff`);
+}
+
+// Один раз (11.12.2026): у новых сотрудников помощник — кнопкой ✨. Тем, кто уже есть в портале
+// (в «Доступах», входил в портал или в STAFF_EMAILS), записываем их нынешний вид — строку ввода,
+// чтобы у них ничего не поменялось
+if (db.getSetting('prefs_assistant_new_button') !== '1') {
+  const emails = new Set(config.staff.extraEmails);
+  for (const r of db.raw.prepare("SELECT email FROM access_staff WHERE email IS NOT NULL AND email <> ''").all()) emails.add(String(r.email).toLowerCase());
+  for (const r of db.raw.prepare('SELECT DISTINCT email FROM staff_sessions').all()) emails.add(String(r.email).toLowerCase());
+  let kept = 0;
+  for (const email of emails) {
+    let p = {};
+    try { p = JSON.parse(q.get.get(email)?.prefs || '{}') || {}; } catch { /* испорчено — запишем заново */ }
+    if (ASSISTANT.includes(p.assistant)) continue;
+    q.set.run(email, JSON.stringify({ ...p, assistant: 'bar' }), new Date().toISOString(), 'default');
+    kept++;
+  }
+  db.setSetting('prefs_assistant_new_button', '1');
+  if (kept) console.log(`View settings: input bar kept for ${kept} current staff; new staff get the ✨ button`);
 }
 
 function save(email, input, by) {

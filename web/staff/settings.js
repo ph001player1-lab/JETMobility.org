@@ -180,7 +180,7 @@
     /* ------------------------------------------------------------ Связь */
 
     function renderLinks() {
-      return `${renderMap()}${renderTelegram()}${renderWabot()}${renderObserver()}${renderFinSheet()}${status(st.linkMsg)}`;
+      return `${renderMap()}${renderTelegram()}${renderWabot()}${renderObserver()}${renderFinSheet()}${renderOffice()}${status(st.linkMsg)}`;
     }
 
     /** Google-таблица бухгалтера: портал пишет туда каждый Daily Report своим роботом (служебный аккаунт Google) */
@@ -761,10 +761,10 @@ bash /opt/kokon/app/deploy/update.sh</pre>
             <option value="off"${anim(p) === 'off' ? ' selected' : ''}>${trRu('⏸ Анимации: выкл.')}</option>
           </select></span></div>`).join('');
       return `<section class="card set-sec"><h3>🎨 ${trRu('Вид портала у сотрудников')}</h3>
-        <p class="mk-text">${trRu('Помощник: кнопкой ✨ или строкой ввода, которая всегда видна внизу экрана. Сотрудник может поменять и сам — в окне помощника.')}</p>
+        <p class="mk-text">${trRu('Помощник: кнопкой ✨ или строкой ввода, которая всегда видна внизу экрана. У новых сотрудников — кнопкой ✨. Сотрудник может поменять и сам — в окне помощника.')}</p>
         <p class="mk-text">${trRu('Анимации в «Игре»: все; только важные (деньги, ошибки, клиенты агентов, оплаты инвесторам); выкл. — техника и люди сразу на своих местах. Сотрудник может поменять и сам — кнопкой 🎬 в игре.')}</p>
         <form class="mk-form" data-set-look>${rows}
-          <button type="submit" class="btn btn--primary btn--small">${trRu('Сохранить')}</button>${status(st.msg)}</form></section>${renderOffice()}`;
+          <button type="submit" class="btn btn--primary btn--small">${trRu('Сохранить')}</button>${status(st.msg)}</form></section>`;
     }
 
     /** Сеть офиса — для «Игры»: вне рабочего времени «на месте» только те, кто работает через интернет офиса */
@@ -778,7 +778,7 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       const btn = o.hereSaved
         ? `<p class="mk-text">✓ ${trRu('Вы сейчас в сети офиса.')}</p>`
         : `<button type="button" class="btn btn--primary btn--small" data-set-office-add>📍 ${trRu('Мы сейчас в офисе — запомнить эту сеть')}</button>`;
-      return `<section class="card set-sec"><h3>📍 ${trRu('Сеть офиса — для «Игры»')}</h3>
+      return `<section class="card set-sec" id="set-office"><h3>📍 ${trRu('Сеть офиса — для «Игры»')}</h3>
         <p class="mk-text">${trRu('С 10:00 до 19:00 любое действие в портале — «на месте», сеть не важна. До 10:00 и после 19:00 «на месте» только те, кто работает в портале через интернет офиса (Wi-Fi). Остальные — «📱 на связи вне офиса»: в «Команде» есть, в офисе фигурки нет.')}</p>
         <p class="mk-text">${trRu('Нажмите кнопку, когда вы в офисе и подключены к Wi-Fi офиса. Сменился интернет офиса (роутер, провайдер) — нажмите ещё раз. Адреса сотрудников не сохраняются.')}</p>
         ${rows ? `<ul class="set-list">${rows}</ul>` : `<p class="muted">${trRu('Сеть офиса не задана — вечером «на месте» все, кто работает в портале.')}</p>`}
