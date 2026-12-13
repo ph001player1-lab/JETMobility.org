@@ -1,0 +1,740 @@
+/**
+ * ============================================================================
+ * 🔎 Аналитик ⑦ — сверка данных портала (решение владельца 12.12)
+ * ============================================================================
+ * ИИ-бот под Кадровиком (почти всё — правилами, без ИИ). Сверяет портал, рабочую группу WhatsApp
+ * и Автопрокат (WS); финансовая группа и деньги — шаг 2 (позже).
+ * Уверен (не ниже порога, по умолчанию 90 %) — делает сам и пишет в журнал с «Отменить».
+ * Не уверен — гипотеза: строка в ⚠ (владелец и админ) и во вкладке «🔎 Аналитик» с вариантами ответа.
+ *
+ * Правила (уверенность):
+ *  - link_model_dates  — модель и даты брони или аренды совпали ровно с одной открытой заявкой
+ *                        (и у заявки — ровно одна такая бронь): 95, даты ±1 день — 93, только начало — 91;
+ *  - link_plate_dates  — госномер из заявки и даты: 96;
+ *  - link_name_plus    — имя клиента и ещё модель или даты: 92 / 94, имя, модель и даты — 97;
+ *  - link_latest       — тот же телефон или ник у нескольких открытых заявок одного клиента: бронь —
+ *                        к последней (93), остальные — гипотеза «объединить»;
+ *  - group_over_ws / portal_over_ws — портал (отчёт группы или действие в портале) и Автопрокат
+ *                        расходятся 3 рабочих часа, Автопрокат после этого не менялся — «Верно: портал» (93 / 92);
+ *  - fill_vin / fill_color / fill_mileage / fill_year — пустое поле карточки техники, значение есть
+ *                        в договорах (VIN, цвет, пробег) или в Автопрокате (год): 95 / 93 / 95 / 92.
+ * Учится: по каждому правилу считает сделано / отменено / подтвердилось / не подтвердилось.
+ * Правило, которое часто поправляют (больше 20 % из 5 и больше), теряет 15 пунктов — дальше спрашивает.
+ * Перепроверка раз в час: привязку не отвязали за 3 дня — подтвердилась; Автопрокат догнал портал —
+ * подтвердилось; человек поставил «Верно: Автопрокат» или исправил поле — не подтвердилось.
+ * Пробный режим (analyst.dry; первый запуск): только план, «Применить» нажимает владелец или админ.
+ * Никогда: не удаляет, не меняет суммы и то, что ввели люди, не отменяет брони, не пишет клиентам.
+ * Таблицы: analyst_actions, analyst_hypotheses, analyst_rules (миграция 53).
+ * ============================================================================
+ */
+import * as db from './db.js';
+import { nowIso, DAY_MS, workingMinutes } from './util.js';
+import { HttpError, sendJson, readJson } from './http.js';
+import { isOwnerOrAdmin } from './opPerms.js';
+import { aiBotSettings } from './itSettings.js';
+import { aiRolePerms, AI_ANALYST_ROLE } from './access.js';
+import { candidates, matchOf, modelKey, linkRequest, unlinkRequest, linkState, allLinks, openRequests } from './requestLinks.js';
+import { getPortalSnapshot, portalSnapshotNow, invalidateFleet, plateKey } from './fleet.js';
+import { addCheck, lastCheckOf, checksAfter, removeCheck } from './vehicleStatus.js';
+import { listVehicles, fillVehicleField, clearFilledField, getVehicle } from './fleetStore.js';
+import { isSold } from './sold.js';
+import { tail9 } from './agentClients.js';
+import * as ws from './ws/api.js';
+
+export const BY = { email: 'ai:analyst', name: '🔎 Аналитик' };
+const SCAN_BACK_MS = 14 * DAY_MS;
+const WAIT_MIN = 180;                 // рабочих минут расхождения с Автопрокатом до «Верно: портал»
+const LINK_OK_MS = 3 * DAY_MS;        // привязку не отвязали за 3 дня — подтвердилась
+const FIELD_OK_MS = 7 * DAY_MS;       // поле не исправили за неделю — подтвердилось
+const DEMOTE = 15;
+
+// Базовая уверенность правил (без поправки на точность)
+export const RULES = {
+  link_model_dates: 95, link_plate_dates: 96, link_name_plus: 94, link_latest: 93,
+  group_over_ws: 93, portal_over_ws: 92,
+  fill_vin: 95, fill_color: 93, fill_mileage: 95, fill_year: 92
+};
+const TASK_OF_RULE = (rule) => (rule.startsWith('link_') ? 'links' : rule.endsWith('_over_ws') ? 'status' : 'fields');
+
+// Пустые поля карточки, которые показываем в «Чего не хватает» (часть Аналитик заполняет сам)
+export const MISSING_FIELDS = ['vin', 'mileage', 'year', 'color', 'taxUntil', 'cascoUntil', 'serviceDate'];
+
+const q = {
+  action: db.raw.prepare('SELECT * FROM analyst_actions WHERE id = ?'),
+  actionByKey: db.raw.prepare('SELECT id FROM analyst_actions WHERE key = ?'),
+  addAction: db.raw.prepare(`INSERT INTO analyst_actions (at, key, rule, kind, target, data, confidence, state, applied_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+  setAction: db.raw.prepare('UPDATE analyst_actions SET state = ?, data = ?, applied_at = ? WHERE id = ?'),
+  undoAction: db.raw.prepare("UPDATE analyst_actions SET state = 'undone', undone_at = ?, undone_by = ?, verdict = 'wrong', checked_at = ? WHERE id = ?"),
+  verdict: db.raw.prepare('UPDATE analyst_actions SET verdict = ?, checked_at = ? WHERE id = ?'),
+  planned: db.raw.prepare("SELECT * FROM analyst_actions WHERE state = 'planned' ORDER BY id"),
+  unchecked: db.raw.prepare("SELECT * FROM analyst_actions WHERE state = 'applied' AND verdict IS NULL ORDER BY id"),
+  journal: db.raw.prepare("SELECT * FROM analyst_actions WHERE state != 'planned' ORDER BY id DESC LIMIT ?"),
+  between: db.raw.prepare("SELECT id, at, applied_at, kind, rule, target, state FROM analyst_actions WHERE state IN ('applied', 'undone') AND applied_at > ? AND applied_at <= ? ORDER BY applied_at DESC LIMIT ?"),
+  hyp: db.raw.prepare('SELECT * FROM analyst_hypotheses WHERE id = ?'),
+  hypByKey: db.raw.prepare('SELECT id FROM analyst_hypotheses WHERE key = ?'),
+  addHyp: db.raw.prepare(`INSERT INTO analyst_hypotheses (at, key, rule, kind, target, data, confidence) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(key) DO NOTHING`),
+  openHyps: db.raw.prepare("SELECT * FROM analyst_hypotheses WHERE state = 'open' ORDER BY id"),
+  decidedHyps: db.raw.prepare("SELECT * FROM analyst_hypotheses WHERE state != 'open' ORDER BY decided_at DESC LIMIT ?"),
+  hypsBetween: db.raw.prepare("SELECT id, decided_at, kind, state FROM analyst_hypotheses WHERE state IN ('yes', 'no') AND decided_by = ? AND decided_at > ? AND decided_at <= ? LIMIT ?"),
+  decide: db.raw.prepare('UPDATE analyst_hypotheses SET state = ?, answer = ?, decided_by = ?, decided_at = ? WHERE id = ? AND state = ?'),
+  gone: db.raw.prepare("UPDATE analyst_hypotheses SET state = 'gone', decided_at = ? WHERE id = ? AND state = 'open'"),
+  rule: db.raw.prepare('SELECT * FROM analyst_rules WHERE rule = ?'),
+  rules: db.raw.prepare('SELECT * FROM analyst_rules'),
+  bump: (col) => db.raw.prepare(`INSERT INTO analyst_rules (rule, ${col}) VALUES (?, 1) ON CONFLICT(rule) DO UPDATE SET ${col} = ${col} + 1`),
+  docs: db.raw.prepare("SELECT id, kind, contract_id, data, created_at FROM documents WHERE kind IN ('contract', 'return') ORDER BY id")
+};
+const bumpQ = {};
+const bump = (rule, col) => (bumpQ[col] ||= q.bump(col)).run(rule);
+
+const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
+// ⚠ пересчитать сразу после действия (dashboard.js сам импортирует этот модуль — поэтому позже)
+const freshProblems = () => import('./dashboard.js').then((m) => m.resetProblemsCache()).catch(() => null);
+const pctOf = (n, d) => (d ? Math.round((n / d) * 100) : null);
+
+/* ------------------------------------------------------------ Настройки */
+
+export const analystOn = () => aiBotSettings('analyst').on;
+export const isDry = () => db.getSetting('analyst.dry') === '1';
+export function threshold() {
+  const n = Number(db.getSetting('analyst.threshold'));
+  return Number.isFinite(n) && n >= 80 && n <= 99 ? Math.round(n) : 90;
+}
+/** Что Аналитику разрешено ролью «🔎 ИИ: Аналитик» в «Доступах»: { links, status, fields, questions } */
+export function analystTasks() {
+  const p = aiRolePerms(AI_ANALYST_ROLE);
+  return { links: p.links === 'on', status: p.status === 'on', fields: p.fields === 'on', questions: p.questions === 'on' };
+}
+
+/** Уверенность правила с поправкой на точность: часто поправляют — на 15 меньше */
+export function confidenceOf(rule, base = RULES[rule] ?? 80) {
+  const r = q.rule.get(rule);
+  if (!r) return base;
+  const bad = r.undone + r.rejected;
+  const total = r.applied + r.rejected;
+  return total >= 5 && bad / total > 0.2 ? base - DEMOTE : base;
+}
+
+/* ------------------------------------------------------------ Даты и модели */
+
+/** День 'YYYY-MM-DD' из 'YYYY-MM-DD…' или 'DD.MM.YYYY' */
+export function dayOf(v) {
+  const s = String(v || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const m = /^(\d{1,2})[./](\d{1,2})[./](\d{4})/.exec(s);
+  return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : null;
+}
+const dayDiff = (a, b) => Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / DAY_MS);
+
+/** Те же даты: 'exact' — оба дня; 'near' — начало то же, конец ±1 день; 'start' — конца у брони нет; null — нет */
+export function datesMatch(c, r) {
+  const cf = dayOf(c.from);
+  const rf = dayOf(r.date_from);
+  if (!cf || !rf || cf !== rf) return null;
+  const ct = dayOf(c.to);
+  const rt = dayOf(r.date_to);
+  if (!ct || !rt) return 'start';
+  if (ct === rt) return 'exact';
+  return Math.abs(dayDiff(ct, rt)) <= 1 ? 'near' : null;
+}
+
+/** Та же модель: «Honda ADV 350 (2024)» = «ADV 350»; короткое название — с цифрой или из двух слов */
+export function modelMatch(a, b) {
+  const x = modelKey(a);
+  const y = modelKey(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const [short, long] = x.length <= y.length ? [x.split(' '), y.split(' ')] : [y.split(' '), x.split(' ')];
+  if (!(short.some((w) => /\d/.test(w)) || short.length >= 2)) return false;
+  return short.every((w) => long.includes(w));
+}
+
+const plateIn = (plate, text) => {
+  const k = plateKey(plate);
+  return Boolean(k) && k.length >= 3 && new RegExp(`(^|\\D)${k}(\\D|$)`).test(String(text || '').replace(/[\s-]/g, ''));
+};
+const brief = (c) => ({ ref: c.ref, kind: c.kind, plate: c.plate || '', model: c.model || '', from: c.from || null, to: c.to || null, name: c.name || '', at: c.at, by: c.by || null });
+const reqBrief = (r) => ({ id: r.id, name: r.client_name || '', model: r.model || '', from: dayOf(r.date_from), to: dayOf(r.date_to), status: r.status, at: r.created_at });
+
+/* ------------------------------------------------------------ Предложения: заявки */
+
+/**
+ * Брони и аренды без заявки → открытые заявки. Обход «по телефону и нику» (requestLinks.js)
+ * уже привязал однозначные; здесь — то, что он пропустил.
+ */
+async function linkProposals(now, out, hyps) {
+  const list = await candidates(now - SCAN_BACK_MS, now);
+  if (!list.length) return;
+  const open = openRequests(now);
+  if (!open.length) return;
+  const links = allLinks();
+  const taken = new Set(links.filter((l) => l.state === 'linked').map((l) => l.ref));
+  const refused = new Set(links.filter((l) => l.state === 'no').map((l) => `${l.request_id}|${l.ref}`));
+  const hasKind = new Set(links.filter((l) => l.state === 'linked').map((l) => `${l.request_id}|${l.kind}`));
+  const fresh = list.filter((c) => !c.owner && !taken.has(c.ref));
+  // Пары «бронь — заявка» и как совпали
+  const pairs = [];
+  for (const c of fresh) {
+    for (const r of open) {
+      if (Date.parse(r.created_at) > Date.parse(c.at) + DAY_MS) continue;     // заявка — до брони (не позже суток после)
+      if (refused.has(`${r.id}|${c.ref}`) || hasKind.has(`${r.id}|${c.kind}`)) continue;
+      const who = matchOf(c, r);
+      const dates = datesMatch(c, r);
+      const model = modelMatch(c.model, r.model);
+      const plate = c.plate && (plateIn(c.plate, r.comment) || plateIn(c.plate, r.free_units));
+      pairs.push({ c, r, who, dates, model, plate });
+    }
+  }
+  const byRef = new Map();
+  for (const p of pairs) {
+    if (!byRef.has(p.c.ref)) byRef.set(p.c.ref, []);
+    byRef.get(p.c.ref).push(p);
+  }
+
+  // 1) Тот же телефон или ник у нескольких заявок одного клиента — к последней, остальные — «объединить?»
+  for (const [ref, ps] of byRef) {
+    const sure = ps.filter((p) => p.who === 'phone' || p.who === 'nick');
+    if (sure.length < 2) continue;
+    const phones = new Set(sure.map((p) => tail9(p.r.client_phone) || p.r.client_username || p.r.client_chat_id));
+    if (phones.size !== 1) continue;
+    const latest = sure.reduce((a, b) => (b.r.id > a.r.id ? b : a));
+    out.push(linkProp('link_latest', latest, RULES.link_latest));
+    const others = sure.filter((p) => p !== latest).map((p) => p.r.id).sort((a, b) => a - b);
+    hyps.push({ key: `merge:${latest.r.id}:${others.join(',')}`, rule: 'link_latest', kind: 'merge', target: `req:${latest.r.id}`,
+      data: { mainId: latest.r.id, others, name: latest.r.client_name || '', requests: sure.map((p) => reqBrief(p.r)) }, confidence: 70 });
+    byRef.delete(ref);
+  }
+
+  // 2) Без телефона и ника: модель, даты, госномер, имя
+  const scored = [];
+  for (const [, ps] of byRef) {
+    if (ps.some((p) => p.who === 'phone' || p.who === 'nick')) continue;     // это делает обход requestLinks
+    for (const p of ps) {
+      const s = score(p);
+      if (s) scored.push({ ...p, ...s });
+    }
+  }
+  // Однозначно: у брони — одна подходящая заявка, у заявки — одна подходящая бронь
+  const perRef = new Map();
+  const perReq = new Map();
+  for (const s of scored) {
+    perRef.set(s.c.ref, (perRef.get(s.c.ref) || 0) + 1);
+    perReq.set(`${s.r.id}|${s.c.kind}`, (perReq.get(`${s.r.id}|${s.c.kind}`) || 0) + 1);
+  }
+  const doneRefs = new Set();
+  for (const s of scored) {
+    if (perRef.get(s.c.ref) === 1 && perReq.get(`${s.r.id}|${s.c.kind}`) === 1) {
+      out.push(linkProp(s.rule, s, s.confidence));
+      doneRefs.add(s.c.ref);
+    }
+  }
+  // Несколько заявок подходят к одной брони — спросить, к какой (не больше 4 вариантов)
+  for (const [ref, n] of perRef) {
+    if (n < 2 || doneRefs.has(ref)) continue;
+    const ss = scored.filter((s) => s.c.ref === ref).sort((a, b) => b.confidence - a.confidence || b.r.id - a.r.id).slice(0, 4);
+    const best = ss[0].confidence > ss[1].confidence ? ss[0].r.id : null;
+    hyps.push({ key: `link:${ref}`, rule: ss[0].rule, kind: 'link', target: `ref:${ref}`,
+      data: { c: brief(ss[0].c), requests: ss.map((s) => ({ ...reqBrief(s.r), why: s.why })), best }, confidence: Math.min(...ss.map((s) => s.confidence)) - 20 });
+  }
+}
+
+/** Насколько бронь похожа на заявку без телефона и ника: { rule, confidence, why } или null */
+function score(p) {
+  const why = [];
+  if (p.plate) why.push('plate');
+  if (p.who === 'name') why.push('name');
+  if (p.model) why.push('model');
+  if (p.dates) why.push(`dates_${p.dates}`);
+  if (p.plate && p.dates) return { rule: 'link_plate_dates', confidence: RULES.link_plate_dates - (p.dates === 'exact' ? 0 : 3), why };
+  if (p.who === 'name' && (p.model || p.dates)) {
+    const conf = p.model && p.dates === 'exact' ? 97 : p.model && p.dates ? 95 : p.dates === 'exact' ? 94 : p.dates ? 92 : 92;
+    return { rule: 'link_name_plus', confidence: conf, why };
+  }
+  if (p.model && p.dates) return { rule: 'link_model_dates', confidence: p.dates === 'exact' ? 95 : p.dates === 'near' ? 93 : 91, why };
+  return null;
+}
+
+function linkProp(rule, p, confidence) {
+  return { key: `link:${p.c.ref}`, rule, kind: 'link', target: `req:${p.r.id}`, confidence,
+    data: { requestId: p.r.id, ref: p.c.ref, c: brief(p.c), request: reqBrief(p.r), why: p.why || [p.who || 'phone'] } };
+}
+
+/* ------------------------------------------------------------ Предложения: статус техники */
+
+/**
+ * Портал и Автопрокат расходятся 3 рабочих часа, Автопрокат после отчёта группы или действия в портале
+ * не менялся — портал прав («Верно: портал»). Автопрокат менялся позже — спросить владельца или админа.
+ */
+async function statusProposals(now, out, hyps) {
+  const snap = await getPortalSnapshot().catch(() => null);
+  for (const car of snap?.cars || []) {
+    if (!car.needsCheck || car.dateCheck || !car.wsStatus || !car.checkSince) continue;
+    if (workingMinutes(Date.parse(car.checkSince), now) < WAIT_MIN) continue;
+    const src = car.source?.kind;
+    const key = `status:${plateKey(car.plate)}:${car.portalSig}:${car.wsSig}`;
+    const brief0 = { plate: car.plate, model: car.model || '', portalStatus: car.portalStatus, wsStatus: car.wsStatus,
+      src, srcAt: car.source?.at || null, srcBy: car.source?.by || null, portalSig: car.portalSig, wsSig: car.wsSig, since: car.checkSince };
+    const wsLater = car.source?.at && Date.parse(car.checkSince) > Date.parse(car.source.at) + 60 * 1000;
+    if ((src === 'group' || src === 'portal') && !wsLater) {
+      const rule = src === 'group' ? 'group_over_ws' : 'portal_over_ws';
+      out.push({ key, rule, kind: 'status', target: `car:${plateKey(car.plate)}`, confidence: RULES[rule], data: { ...brief0, choice: 'portal' } });
+    } else {
+      hyps.push({ key, rule: 'group_over_ws', kind: 'status', target: `car:${plateKey(car.plate)}`, confidence: 60, data: { ...brief0, best: null } });
+    }
+  }
+}
+
+/* ------------------------------------------------------------ Предложения: пустые поля */
+
+/** Значения полей из договоров и актов возврата: Map(vehicleId → { vin: Map(значение → № договора), color, mileage }) */
+function docValues(vehicles) {
+  const byKey = new Map(vehicles.map((v) => [plateKey(v.plate), v.id]));
+  const ofContract = new Map();
+  const out = new Map();
+  const add = (vid, field, value, from) => {
+    if (!vid || value === null || value === undefined || String(value).trim() === '') return;
+    if (!out.has(vid)) out.set(vid, { vin: new Map(), color: new Map(), mileage: [] });
+    const o = out.get(vid);
+    if (field === 'mileage') { const n = Math.round(Number(value)); if (n > 0 && n < 2000000) o.mileage.push({ value: n, from }); return; }
+    const v = field === 'vin' ? String(value).toUpperCase().replace(/[^A-Z0-9]/g, '') : String(value).trim().toLowerCase().replace(/\s+/g, ' ');
+    if (field === 'vin' && v.length < 6) return;
+    if (!v) return;
+    if (!o[field].has(v)) o[field].set(v, { value: field === 'vin' ? v : String(value).trim(), from });
+  };
+  for (const d of q.docs.all()) {
+    const data = parse(d.data, {});
+    let vid = null;
+    if (d.kind === 'contract') {
+      vid = Number(data.vehicleId) || byKey.get(plateKey(data.plate)) || null;
+      ofContract.set(d.id, vid);
+      add(vid, 'vin', data.vin, `contract:${d.id}`);
+      add(vid, 'color', data.color, `contract:${d.id}`);
+      add(vid, 'mileage', data.mileage, `contract:${d.id}`);
+    } else {
+      vid = ofContract.get(d.contract_id) || Number(data.vehicleId) || null;
+      add(vid, 'mileage', data.mileage, `return:${d.id}`);
+    }
+  }
+  return out;
+}
+
+async function fieldProposals(now, out, hyps) {
+  const vehicles = listVehicles().filter((v) => !isSold(v.plate));
+  const docs = docValues(vehicles);
+  let wsYears = new Map();
+  if (vehicles.some((v) => !v.year)) {
+    try { wsYears = new Map((await ws.getCars()).map((c) => [plateKey(c.number), String(c.year || '')])); } catch { wsYears = new Map(); }
+  }
+  for (const v of vehicles) {
+    const d = docs.get(v.id);
+    const key = (field) => `field:${v.id}:${field}`;
+    const base = { vehicleId: v.id, plate: v.plate, model: v.clientModel || `${v.brand} ${v.model}`.trim() };
+    for (const field of ['vin', 'color']) {
+      if (v[field] || !d || !d[field].size) continue;
+      const vals = [...d[field].values()];
+      if (vals.length === 1) out.push({ key: key(field), rule: `fill_${field}`, kind: 'field', target: `veh:${v.id}`, confidence: RULES[`fill_${field}`], data: { ...base, field, value: vals[0].value, from: vals[0].from } });
+      else hyps.push({ key: `${key(field)}:${vals.length}`, rule: `fill_${field}`, kind: 'field', target: `veh:${v.id}`, confidence: 60, data: { ...base, field, values: vals.slice(0, 4), best: null } });
+    }
+    if ((v.mileage === null || v.mileage === undefined) && d?.mileage.length) {
+      const top = d.mileage.reduce((a, b) => (b.value > a.value ? b : a));
+      out.push({ key: key('mileage'), rule: 'fill_mileage', kind: 'field', target: `veh:${v.id}`, confidence: RULES.fill_mileage, data: { ...base, field: 'mileage', value: top.value, from: top.from } });
+    }
+    if (!v.year) {
+      const y = wsYears.get(plateKey(v.plate));
+      if (/^(19[89]\d|20[0-3]\d)$/.test(y || '')) out.push({ key: key('year'), rule: 'fill_year', kind: 'field', target: `veh:${v.id}`, confidence: RULES.fill_year, data: { ...base, field: 'year', value: y, from: 'ws' } });
+    }
+  }
+}
+
+/** Чего не хватает в карточках техники: [{ field, n, cars: [{ id, plate, model }] }] */
+export function missingData() {
+  const vehicles = listVehicles().filter((v) => !isSold(v.plate));
+  const empty = (v, f) => (f === 'mileage' ? v.mileage === null || v.mileage === undefined : !v[f]);
+  return {
+    total: vehicles.length,
+    fields: MISSING_FIELDS.map((field) => {
+      const cars = vehicles.filter((v) => empty(v, field)).map((v) => ({ id: v.id, plate: v.plate, model: v.clientModel || `${v.brand} ${v.model}`.trim() }));
+      return { field, n: cars.length, cars };
+    })
+  };
+}
+
+/* ------------------------------------------------------------ Сделать и отменить */
+
+/** Ещё в силе? (пробный план и гипотезы проверяются перед действием) */
+function stillValid(p, snap) {
+  if (p.kind === 'link') {
+    const d = p.data;
+    if (linkState(d.requestId, d.ref) === 'linked' || allLinks().some((l) => l.ref === d.ref && l.state === 'linked')) return false;
+    return openRequests().some((r) => r.id === d.requestId);
+  }
+  if (p.kind === 'status') {
+    const car = (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(p.data.plate));
+    return Boolean(car && car.needsCheck && car.portalSig === p.data.portalSig && car.wsSig === p.data.wsSig);
+  }
+  if (p.kind === 'field') {
+    const v = getVehicle(p.data.vehicleId);
+    if (!v) return false;
+    return p.data.field === 'mileage' ? v.mileage === null || v.mileage === undefined : !v[p.data.field];
+  }
+  if (p.kind === 'merge') {
+    const open = new Set(openRequests().map((r) => r.id));
+    return open.has(p.data.mainId) && p.data.others.some((id) => open.has(id));
+  }
+  return false;
+}
+
+/** Сделать предложение; data дополняется тем, что нужно для отмены (номер проверки). false — уже не в силе */
+async function apply(p, snap) {
+  if (!stillValid(p, snap)) return false;
+  const d = p.data;
+  if (p.kind === 'link') {
+    const c = (await candidates(Date.now() - 2 * SCAN_BACK_MS)).find((x) => x.ref === d.ref);
+    if (!c || c.owner) return false;
+    try { linkRequest(d.requestId, c, 'analyst', BY); } catch (err) { console.error(`Analyst link ${d.ref}:`, err.message); return false; }
+    return true;
+  }
+  if (p.kind === 'status') {
+    const car = snap.cars.find((x) => plateKey(x.plate) === plateKey(d.plate));
+    addCheck(car, 'portal', BY, d.src === 'group'
+      ? '🔎 Аналитик: в рабочей группе так, Автопрокат 3 рабочих часа не менялся'
+      : '🔎 Аналитик: в портале так, Автопрокат 3 рабочих часа не менялся');
+    d.checkId = lastCheckOf(d.plate)?.id || null;
+    return true;
+  }
+  if (p.kind === 'field') {
+    const ok = fillVehicleField(d.vehicleId, d.field, d.value, BY.email);
+    if (ok) invalidateFleet();
+    return ok;
+  }
+  return false;
+}
+
+function saveAction(p, conf, state) {
+  const at = nowIso();
+  const info = q.addAction.run(at, p.key, p.rule, p.kind, p.target || null, JSON.stringify(p.data), conf, state, state === 'applied' ? at : null);
+  if (state === 'applied') bump(p.rule, 'applied');
+  return Number(info.lastInsertRowid);
+}
+
+/** Отменить своё действие (владелец, админ). Сам больше не повторит: ссылка помечена «нет», ключ занят */
+export function undoAction(id, staff) {
+  const a = q.action.get(Number(id) || 0);
+  if (!a) throw new HttpError(404, 'not_found');
+  if (a.state !== 'applied') throw new HttpError(409, 'not_applied');
+  const d = parse(a.data, {});
+  const by = { email: staff.email, name: staff.name || staff.email };
+  if (a.kind === 'link') unlinkRequest(d.requestId, d.ref, by);
+  else if (a.kind === 'status') { if (d.checkId) removeCheck(d.checkId); }
+  else if (a.kind === 'field') { if (clearFilledField(d.vehicleId, d.field, d.value, staff.email)) invalidateFleet(); }
+  q.undoAction.run(nowIso(), by.name, nowIso(), a.id);
+  bump(a.rule, 'undone');
+  console.log(`Analyst: action #${a.id} (${a.rule}) undone by ${staff.email}`);
+  return true;
+}
+
+/** «Применить» пробный план: всё запланированное (что ещё в силе) — сделать, пробный режим — выключить */
+export async function applyPlanned(staff) {
+  const snap = await getPortalSnapshot().catch(() => null);
+  let applied = 0;
+  let skipped = 0;
+  for (const a of q.planned.all()) {
+    const p = { ...a, data: parse(a.data, {}) };
+    let ok = false;
+    try { ok = await apply(p, snap); } catch (err) { console.error(`Analyst apply #${a.id}:`, err.message); }
+    q.setAction.run(ok ? 'applied' : 'skipped', JSON.stringify(p.data), ok ? nowIso() : null, a.id);
+    if (ok) { applied += 1; bump(a.rule, 'applied'); } else skipped += 1;
+  }
+  db.setSetting('analyst.dry', '0');
+  console.log(`Analyst: plan applied by ${staff.email} — ${applied} done, ${skipped} no longer needed`);
+  return { applied, skipped };
+}
+
+/* ------------------------------------------------------------ Гипотезы */
+
+const HYP_ANSWERS = {
+  link: (h, a) => a === 'none' || h.data.requests.some((r) => String(r.id) === a),
+  merge: (h, a) => ['yes', 'no'].includes(a),
+  status: (h, a) => ['portal', 'ws'].includes(a),
+  field: (h, a) => a === 'none' || h.data.values.some((v) => v.value === a)
+};
+
+/** Ответ владельца или админа на гипотезу */
+export async function decideHypothesis(id, answer, staff) {
+  const row = q.hyp.get(Number(id) || 0);
+  if (!row) throw new HttpError(404, 'not_found');
+  if (row.state !== 'open') throw new HttpError(409, 'already_decided');
+  const h = { ...row, data: parse(row.data, {}) };
+  const a = String(answer || '');
+  if (!HYP_ANSWERS[h.kind]?.(h, a)) throw new HttpError(400, 'bad_answer');
+  const by = { email: staff.email, name: staff.name || staff.email };
+  let yes = a !== 'none' && a !== 'no';
+  if (h.kind === 'link' && yes) {
+    const c = (await candidates(Date.now() - 2 * SCAN_BACK_MS)).find((x) => x.ref === h.data.c.ref);
+    if (!c) throw new HttpError(409, 'gone');
+    linkRequest(Number(a), c, 'manual', by);
+  } else if (h.kind === 'merge' && yes) {
+    const { mergeRequests } = await import('./requestMerge.js');
+    for (const other of h.data.others) {
+      try { await mergeRequests(h.data.mainId, other, staff); } catch (err) {
+        if (err instanceof HttpError) throw err;
+        throw new HttpError(409, err.code || err.message);
+      }
+    }
+  } else if (h.kind === 'status') {
+    const snap = await getPortalSnapshot();
+    if (!stillValid(h, snap)) throw new HttpError(409, 'gone');
+    const car = snap.cars.find((x) => plateKey(x.plate) === plateKey(h.data.plate));
+    addCheck(car, a, by, '🔎 Аналитик спросил, ответ — в его вкладке');
+    yes = true;
+  } else if (h.kind === 'field' && yes) {
+    if (fillVehicleField(h.data.vehicleId, h.data.field, a, staff.email)) invalidateFleet();
+  }
+  const changed = q.decide.run(yes ? 'yes' : 'no', a, by.name, nowIso(), h.id, 'open').changes;
+  if (!changed) throw new HttpError(409, 'already_decided');
+  // Учёба: совпал ли ответ человека с тем, что Аналитик считал вероятнее
+  if (h.data.best !== undefined && h.data.best !== null) bump(h.rule, String(h.data.best) === a ? 'confirmed' : 'rejected');
+  return true;
+}
+
+/** Гипотезы, которые уже не нужны (бронь привязали, статус проверили, поле заполнили) — убрать */
+function tidyHypotheses(snap) {
+  for (const row of q.openHyps.all()) {
+    const h = { ...row, data: parse(row.data, {}) };
+    let valid = true;
+    if (h.kind === 'link') {
+      valid = !allLinks().some((l) => l.ref === h.data.c.ref && l.state === 'linked')
+        && openRequests().some((r) => h.data.requests.some((x) => x.id === r.id));
+    } else valid = stillValid(h, snap);
+    if (!valid) q.gone.run(nowIso(), h.id);
+  }
+}
+
+/* ------------------------------------------------------------ Обход и перепроверка */
+
+let running = false;
+
+/** Обход: найти, сделать (или запланировать), спросить. { applied, planned, asked } */
+export async function scanAnalyst(now = Date.now()) {
+  if (!analystOn() || running) return { off: !analystOn() };
+  running = true;
+  try {
+    const tasks = analystTasks();
+    const props = [];
+    const hyps = [];
+    if (tasks.links) await linkProposals(now, props, hyps).catch((err) => console.error('Analyst links:', err.message));
+    if (tasks.status) await statusProposals(now, props, hyps).catch((err) => console.error('Analyst status:', err.message));
+    if (tasks.fields) await fieldProposals(now, props, hyps).catch((err) => console.error('Analyst fields:', err.message));
+    const snap = props.some((p) => p.kind === 'status') ? await getPortalSnapshot().catch(() => null) : portalSnapshotNow();
+    const thr = threshold();
+    const dry = isDry();
+    let applied = 0;
+    let planned = 0;
+    let asked = 0;
+    for (const p of props) {
+      if (q.actionByKey.get(p.key) || q.hypByKey.get(p.key)) continue;
+      const conf = confidenceOf(p.rule, p.confidence);
+      if (conf < thr) {
+        // Не уверен — спросить: варианты «да» (то, что он нашёл) и «нет»
+        const h = toHypothesis(p, conf);
+        if (h && q.addHyp.run(nowIso(), h.key, h.rule, h.kind, h.target, JSON.stringify(h.data), h.confidence).changes) asked += 1;
+        continue;
+      }
+      if (dry) { saveAction(p, conf, 'planned'); planned += 1; continue; }
+      let ok = false;
+      try { ok = await apply(p, snap); } catch (err) { console.error(`Analyst ${p.rule} ${p.key}:`, err.message); }
+      if (ok) { saveAction(p, conf, 'applied'); applied += 1; }
+    }
+    for (const h of hyps) {
+      if (q.actionByKey.get(h.key) || q.hypByKey.get(h.key)) continue;
+      if (q.addHyp.run(nowIso(), h.key, h.rule, h.kind, h.target, JSON.stringify(h.data), h.confidence).changes) asked += 1;
+    }
+    tidyHypotheses(snap);
+    if (applied || planned || asked) console.log(`Analyst: ${applied} done, ${planned} planned, ${asked} asked`);
+    return { applied, planned, asked };
+  } finally {
+    running = false;
+  }
+}
+
+/** Предложение ниже порога → гипотеза с тем же ключом */
+function toHypothesis(p, conf) {
+  const d = p.data;
+  if (p.kind === 'link') return { key: p.key, rule: p.rule, kind: 'link', target: p.target, confidence: conf, data: { c: d.c, requests: [{ ...d.request, why: d.why }], best: d.requestId } };
+  if (p.kind === 'status') return { key: p.key, rule: p.rule, kind: 'status', target: p.target, confidence: conf, data: { ...d, best: 'portal' } };
+  if (p.kind === 'field') return { key: p.key, rule: p.rule, kind: 'field', target: p.target, confidence: conf, data: { ...d, values: [{ value: String(d.value), from: d.from }], best: String(d.value) } };
+  return null;
+}
+
+/** Перепроверка сделанного: подтвердилось или нет (учёба) */
+export async function recheckAnalyst(now = Date.now()) {
+  const snap = await getPortalSnapshot().catch(() => null);
+  let ok = 0;
+  let wrong = 0;
+  for (const a of q.unchecked.all()) {
+    const d = parse(a.data, {});
+    const age = now - Date.parse(a.applied_at || a.at);
+    let verdict = null;
+    if (a.kind === 'link') {
+      if (linkState(d.requestId, d.ref) === 'no') verdict = 'wrong';
+      else if (age > LINK_OK_MS) verdict = 'ok';
+    } else if (a.kind === 'status') {
+      const later = d.checkId ? checksAfter(d.plate, d.checkId) : [];
+      const car = (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(d.plate));
+      if (later.some((c) => c.choice === 'ws' && c.by_email !== BY.email)) verdict = 'wrong';
+      else if (car && car.wsStatus && car.wsStatus === car.status && !car.needsCheck) verdict = 'ok';      // Автопрокат догнал портал
+      else if (age > FIELD_OK_MS) verdict = 'ok';
+    } else if (a.kind === 'field') {
+      const v = getVehicle(d.vehicleId);
+      if (v && String(v[d.field] ?? '') !== String(d.value)) verdict = 'wrong';
+      else if (age > FIELD_OK_MS) verdict = 'ok';
+    }
+    if (!verdict) continue;
+    q.verdict.run(verdict, nowIso(), a.id);
+    bump(a.rule, verdict === 'ok' ? 'confirmed' : 'rejected');
+    if (verdict === 'ok') ok += 1; else wrong += 1;
+  }
+  return { ok, wrong };
+}
+
+let timer = null;
+export function startAnalyst() {
+  if (timer) return;
+  let n = 0;
+  const run = async () => {
+    try {
+      await scanAnalyst();
+      if (n++ % 12 === 0) await recheckAnalyst();
+    } catch (err) { console.error('Analyst run failed:', err.message); }
+  };
+  setTimeout(run, 3 * 60 * 1000).unref();
+  timer = setInterval(run, 5 * 60 * 1000);
+  timer.unref();
+}
+
+/* ------------------------------------------------------------ ⚠ и журнал */
+
+/** ⚠ (владелец и админ): вопросы Аналитика и пробный план, который ждёт «Применить» */
+export function analystProblems(tx) {
+  if (!analystOn()) return [];
+  const out = [];
+  const target = { tab: 'analyst' };
+  for (const row of q.openHyps.all()) {
+    const d = parse(row.data, {});
+    const what = row.kind === 'link' ? [d.c?.model, d.c?.plate ? `#${d.c.plate}` : '', d.c?.name].filter(Boolean).join(' · ')
+      : row.kind === 'merge' ? d.requests?.map((r) => `#${r.id}`).join(', ')
+        : row.kind === 'status' ? [d.model, d.plate].filter(Boolean).join(' · ')
+          : [d.model, d.plate].filter(Boolean).join(' · ');
+    out.push({ dept: 'it', group: 'analyst', code: 'analyst_hyp', level: 'warning', target,
+      title: tx.t(`analystHyp.${row.kind}`, { what: what || '—' }), detail: tx.t('analystHyp.detail') });
+  }
+  const plan = q.planned.all().length;
+  if (plan) out.push({ dept: 'it', group: 'analyst', code: 'analyst_plan', level: 'warning', target, title: tx.t('analystPlan.title', { n: plan }), detail: tx.t('analystPlan.detail') });
+  return out;
+}
+
+/** Для журнала «Персонала» и «Игры»: что Аналитик сделал и о чём спросил за (from, to] */
+export function analystEvents(fromIso, toIso, limit = 500) {
+  try {
+    return q.between.all(fromIso, toIso, limit).map((r) => ({ id: `an${r.id}`, at: r.applied_at, kind: r.kind, rule: r.rule, undone: r.state === 'undone' }));
+  } catch { return []; }
+}
+
+/* ------------------------------------------------------------ API */
+
+const view = (a) => ({ id: a.id, at: a.at, appliedAt: a.applied_at, rule: a.rule, kind: a.kind, state: a.state, confidence: a.confidence,
+  verdict: a.verdict, undoneAt: a.undone_at, undoneBy: a.undone_by, data: parse(a.data, {}) });
+const hypView = (h) => ({ id: h.id, at: h.at, rule: h.rule, kind: h.kind, confidence: h.confidence, state: h.state, answer: h.answer,
+  decidedBy: h.decided_by, decidedAt: h.decided_at, data: parse(h.data, {}) });
+
+function guard(staff) {
+  if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'owner_or_admin');
+}
+
+/** Точность правил: [{ rule, base, now, applied, undone, confirmed, rejected, pct }] */
+export function ruleStats() {
+  const rows = new Map(q.rules.all().map((r) => [r.rule, r]));
+  return Object.keys(RULES).map((rule) => {
+    const r = rows.get(rule) || { applied: 0, undone: 0, confirmed: 0, rejected: 0 };
+    const total = r.applied + r.rejected;
+    return { rule, base: RULES[rule], now: confidenceOf(rule), applied: r.applied, undone: r.undone, confirmed: r.confirmed, rejected: r.rejected,
+      pct: pctOf(total - r.undone - r.rejected, total), task: TASK_OF_RULE(rule) };
+  });
+}
+
+/** GET /api/staff/analyst — всё для вкладки «🔎 Аналитик» */
+export async function analystRoute(staff, req, res) {
+  guard(staff);
+  const bot = aiBotSettings('analyst');
+  const journal = q.journal.all(200).map(view);
+  const today = new Date(Date.now() - DAY_MS).toISOString();
+  let extra = {};
+  try { extra = (await import('./analystQuestions.js')).questionsView?.() || {}; } catch { extra = {}; }
+  sendJson(res, 200, {
+    on: bot.on, dry: isDry(), threshold: threshold(), tasks: analystTasks(), model: bot.model || '',
+    summary: {
+      planned: q.planned.all().length,
+      hypotheses: q.openHyps.all().length,
+      applied24h: journal.filter((a) => a.appliedAt && a.appliedAt > today && a.state === 'applied').length,
+      undone: journal.filter((a) => a.state === 'undone').length
+    },
+    plan: q.planned.all().map(view),
+    journal: journal.filter((a) => a.state !== 'skipped').slice(0, 100),
+    hypotheses: q.openHyps.all().map(hypView),
+    decided: q.decidedHyps.all(30).map(hypView),
+    rules: ruleStats(),
+    missing: missingData(),
+    ...extra
+  });
+}
+
+/** POST /api/staff/analyst/apply — «Применить» пробный план */
+export async function analystApplyRoute(staff, req, res) {
+  guard(staff);
+  await readJson(req, 1024).catch(() => ({}));
+  await freshProblems();
+  sendJson(res, 200, { ok: true, ...(await applyPlanned(staff)) });
+}
+
+/** POST /api/staff/analyst/undo { id } */
+export async function analystUndoRoute(staff, req, res) {
+  guard(staff);
+  const body = await readJson(req, 1024);
+  undoAction(body.id, staff);
+  await freshProblems();
+  sendJson(res, 200, { ok: true });
+}
+
+/** POST /api/staff/analyst/decide { id, answer } */
+export async function analystDecideRoute(staff, req, res) {
+  guard(staff);
+  const body = await readJson(req, 2048);
+  await decideHypothesis(body.id, body.answer, staff);
+  await freshProblems();
+  sendJson(res, 200, { ok: true });
+}
+
+/** POST /api/staff/analyst/settings { dry?, threshold? } */
+export async function analystSettingsRoute(staff, req, res) {
+  guard(staff);
+  const body = await readJson(req, 2048);
+  if (body.dry !== undefined) db.setSetting('analyst.dry', body.dry ? '1' : '0');
+  if (body.threshold !== undefined) {
+    const n = Math.round(Number(body.threshold));
+    if (!(n >= 80 && n <= 99)) throw new HttpError(400, 'bad_threshold');
+    db.setSetting('analyst.threshold', String(n));
+  }
+  sendJson(res, 200, { ok: true, dry: isDry(), threshold: threshold() });
+}
+
+/** POST /api/staff/analyst/run — проверить сейчас */
+export async function analystRunRoute(staff, req, res) {
+  guard(staff);
+  await readJson(req, 1024).catch(() => ({}));
+  if (!analystOn()) throw new HttpError(409, 'analyst_off');
+  const out = await scanAnalyst();
+  await recheckAnalyst();
+  await freshProblems();
+  sendJson(res, 200, { ok: true, ...out });
+}

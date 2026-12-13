@@ -287,6 +287,8 @@ if (db.getSetting('access_service_section') !== '1') {
  *   повреждения при возврате (заметки читает ИИ). Только список в «🔧 Сервис», сам ничего не меняет.
  * ⑥ «🚚 ИИ: Диспетчер» (ai_dispatcher) — отчёт по курьерам во вкладке «🚚 Логистика»: поездки,
  *   смены и переработки, отчёты без фото, сообщения курьеров (их читает ИИ). Сам ничего не меняет.
+ * ⑦ «🔎 ИИ: Аналитик» (ai_analyst) — сверка портала, рабочей группы и Автопроката: задачи «заявки»,
+ *   «статус», «поля карточек», «вопросы в группе». Меняет только это — и с «Отменить» в своей вкладке.
  * 🧠 ИИ-агенты отделов (ai_agent_mkt … ai_agent_log) — потолок, как у ③: агент в «Совете» видит раздел,
  *   только если он открыт его роли (и тому, кто спрашивает — это владелец или админ). Только «смотрит»
  *   или «нет»: менять в портале агент не может ничего, задачи ставит человек от своего имени.
@@ -298,6 +300,7 @@ export const AI_ASSISTANT_ROLE = 'ai_assistant';
 export const AI_LEDGER_ROLE = 'ai_ledger';
 export const AI_INSPECTOR_ROLE = 'ai_inspector';
 export const AI_DISPATCHER_ROLE = 'ai_dispatcher';
+export const AI_ANALYST_ROLE = 'ai_analyst';
 // Задачи бота ② и какие запросы к ИИ (purpose в ai_usage) к ним относятся
 export const AI_DOCS_TASKS = [
   { id: 'contracts', purposes: ['contract_photos', 'op_client'] },
@@ -326,6 +329,15 @@ export const AI_DISPATCHER_TASKS = [
   { id: 'shifts', purposes: [] },
   { id: 'photos', purposes: [] },
   { id: 'notes', purposes: ['dispatcher_note'] }
+];
+// Что делает Аналитик ⑦ (analyst.js): привязывает брони и аренды к заявкам, ставит «Верно: портал», когда
+// Автопрокат отстаёт от группы, заполняет пустые поля карточек, спрашивает в рабочей группе (ИИ читает ответ).
+// Не может: удалять, менять суммы и то, что ввели люди, отменять брони, писать клиентам
+export const AI_ANALYST_TASKS = [
+  { id: 'links', purposes: [] },
+  { id: 'status', purposes: [] },
+  { id: 'fields', purposes: [] },
+  { id: 'questions', purposes: ['analyst_answer'] }
 ];
 const RANK = { none: 0, view: 1, on: 1, edit: 2 };
 const maxLevels = () => Object.fromEntries(SECTIONS.map((sec) => [sec.id, sec.levels[0]]));
@@ -362,13 +374,16 @@ const AI_ROLES = {
   // ⑥ Диспетчер: «работает» / «нет» по частям отчёта
   [AI_DISPATCHER_ROLE]: { bot: 'dispatcher', name: '🚚 ИИ: Диспетчер', sections: AI_DISPATCHER_TASKS.map((x) => x.id), levels: () => ['on', 'none'],
     defaults: () => Object.fromEntries(AI_DISPATCHER_TASKS.map((x) => [x.id, 'on'])) },
+  // ⑦ Аналитик: «работает» / «нет» по задачам
+  [AI_ANALYST_ROLE]: { bot: 'analyst', name: '🔎 ИИ: Аналитик', sections: AI_ANALYST_TASKS.map((x) => x.id), levels: () => ['on', 'none'],
+    defaults: () => Object.fromEntries(AI_ANALYST_TASKS.map((x) => [x.id, 'on'])) },
   // 🧠 ИИ-агенты отделов: потолок «смотрит» / «нет» по разделам
   ...Object.fromEntries(Object.keys(AGENT_NAMES).map((dept) => [agentRoleOf(dept), { bot: `head_${dept}`, name: `🧠 ИИ-агент: ${AGENT_NAMES[dept]}`,
     sections: AGENT_SECTIONS, levels: agentLevels, defaults: agentDefaults(dept), ceiling: true, agent: dept }]))
 };
 // Помощник ③ — тоже потолок
 AI_ROLES[AI_ASSISTANT_ROLE].ceiling = true;
-const TASK_ROLES = [AI_DOCS_ROLE, AI_LEDGER_ROLE, AI_INSPECTOR_ROLE, AI_DISPATCHER_ROLE];
+const TASK_ROLES = [AI_DOCS_ROLE, AI_LEDGER_ROLE, AI_INSPECTOR_ROLE, AI_DISPATCHER_ROLE, AI_ANALYST_ROLE];
 export const AI_ROLE_IDS = Object.keys(AI_ROLES);
 export const isAiRole = (id) => AI_ROLE_IDS.includes(String(id || ''));
 const aiRoleOfBot = (bot) => AI_ROLE_IDS.find((id) => AI_ROLES[id].bot === bot) || null;
@@ -436,6 +451,12 @@ export function aiInspectorTaskAllowed(purpose) {
 export function aiDispatcherTaskAllowed(purpose) {
   const task = AI_DISPATCHER_TASKS.find((x) => x.purposes.includes(purpose));
   return !task || aiRolePerms(AI_DISPATCHER_ROLE)[task.id] === 'on';
+}
+
+/** То же для бота ⑦ Аналитика */
+export function aiAnalystTaskAllowed(purpose) {
+  const task = AI_ANALYST_TASKS.find((x) => x.purposes.includes(purpose));
+  return !task || aiRolePerms(AI_ANALYST_ROLE)[task.id] === 'on';
 }
 
 /**

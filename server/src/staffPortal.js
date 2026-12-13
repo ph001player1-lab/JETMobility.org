@@ -134,6 +134,7 @@ import { checkAiSchemas } from './aiCheck.js';
 import { dialogsRoute, dialogChatRoute, dialogsAnalyzeRoute } from './dialogs.js';
 import { teamRoute, teamStatusRoute, teamAiRoute, teamRulesRoute, teamJobRoute, teamJobVersionRoute, teamJobSaveRoute, teamJobProposalRoute, teamGoalsRoute, teamGoalsSaveRoute } from './team.js';
 import { logisticsRoute } from './logistics.js';
+import { analystRoute, analystApplyRoute, analystUndoRoute, analystDecideRoute, analystSettingsRoute, analystRunRoute } from './analyst.js';
 import { teamJournalRoute } from './teamJournal.js';
 import { teamMetricsRoute, teamMetricsUnitRoute } from './teamMetrics.js';
 import { councilRoute, councilChatRoute, councilAskRoute, councilAskAllRoute, councilClearRoute, councilTaskRoute } from './council.js';
@@ -1835,6 +1836,13 @@ const ROUTES = {
   'POST /api/staff/team/goals': signedIn(teamGoalsSaveRoute),
   // «🚚 Логистика» — отчёт Диспетчера ⑥ по курьерам (владелец и админ)
   'GET /api/staff/logistics': signedIn(logisticsRoute),
+  // 🔎 Аналитик ⑦ — владелец и админ (проверка в analyst.js)
+  'GET /api/staff/analyst': signedIn(analystRoute),
+  'POST /api/staff/analyst/apply': signedIn(analystApplyRoute),
+  'POST /api/staff/analyst/undo': signedIn(analystUndoRoute),
+  'POST /api/staff/analyst/decide': signedIn(analystDecideRoute),
+  'POST /api/staff/analyst/settings': signedIn(analystSettingsRoute),
+  'POST /api/staff/analyst/run': signedIn(analystRunRoute),
   'GET /api/staff/team/journal': signedIn(teamJournalRoute),
   'GET /api/staff/team/metrics': signedIn(teamMetricsRoute),
   // «🏛 Совет ИИ-агентов» (владелец и админ)

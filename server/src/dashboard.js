@@ -39,6 +39,7 @@ import { taxAlerts } from './vehicleCare.js';
 import { roleOf, can } from './roles.js';
 import { agentAskProblems } from './agentMarks.js';
 import { requestLinkProblems } from './requestLinks.js';
+import { analystProblems } from './analyst.js';
 
 const HOUR_MS = 3600000;
 const DAY_MS = 24 * HOUR_MS;
@@ -538,6 +539,7 @@ function blacklistProblems(tx, now) {
  */
 function statusProblems(tx, portal, now) {
   const problems = [];
+  const lag = [];
   // Где одна из сторон — «сервис», разбирается механик (отдел «Сервис»), остальное — продажи
   const dept = (car) => (isServiceCheck(car) ? 'service' : 'sales');
   const st = (s) => tx.t(`ws.${s}`);
@@ -564,12 +566,9 @@ function statusProblems(tx, portal, now) {
       });
       continue;
     }
+    // Портал проверен, а Автопрокат ещё не исправили — одной строкой на отдел (ниже)
     if (!car.needsCheck && car.wsMismatch && dc) {
-      problems.push({
-        group: 'reconcile', level: 'warning', target,
-        title: tx.t('wsUntil.title', { car: carName(car) }),
-        detail: tx.t('wsUntil.detail', { date: dmy(car.until), ws: dmy(dc.wsUntil) })
-      });
+      lag.push({ dept: 'sales', car });
       continue;
     }
     if (car.needsCheck) {
@@ -582,12 +581,18 @@ function statusProblems(tx, portal, now) {
           : tx.t('needsCheck.detail', { portal: st(car.portalStatus), src: srcName(car), ws: st(car.wsStatus) })
       });
     } else if (car.wsMismatch) {
-      problems.push({
-        group: 'reconcile', dept: [car.status, car.wsStatus].includes('service') ? 'service' : 'sales', level: 'warning', target,
-        title: tx.t('wsMismatch.title', { car: carName(car) }),
-        detail: tx.t('wsMismatch.detail', { status: st(car.status), ws: st(car.wsStatus) })
-      });
+      lag.push({ dept: [car.status, car.wsStatus].includes('service') ? 'service' : 'sales', car });
     }
+  }
+  // «Автопрокат отстаёт: N машин» — одна строка на отдел вместо строки на каждую машину
+  for (const dept of ['sales', 'service']) {
+    const cars = lag.filter((x) => x.dept === dept).map((x) => x.car);
+    if (!cars.length) continue;
+    const list = cars.slice(0, 8).map((c) => c.plate).join(', ') + (cars.length > 8 ? ` +${cars.length - 8}` : '');
+    problems.push({
+      group: 'reconcile', dept, level: 'warning', code: 'ws_lag', target: cars.length === 1 ? { tab: 'fleet', q: cars[0].plate } : { tab: 'fleet' },
+      title: tx.t('wsLag.title', { n: cars.length }), detail: tx.t('wsLag.detail', { list })
+    });
   }
   return problems;
 }
@@ -626,9 +631,9 @@ export const isServiceCheck = (car) => Boolean(car?.needsCheck) && !car.dateChec
 // расхождения с Автопрокатом по аренде и брони; сервис — налог и страховка, долгий ремонт,
 // проверки статуса со словом «сервис»; маркетинг — сайт и цены; IT и карточки парка — админ.
 // Порядок групп — порядок в списке: долгий ремонт — в самом конце
-const CATEGORY_OF = { requests: 'sales', bookings: 'sales', reconcile: 'sales', system: 'it', data: 'it', website: 'marketing', prices: 'marketing', docs: 'service', service: 'service' };
+const CATEGORY_OF = { requests: 'sales', bookings: 'sales', reconcile: 'sales', system: 'it', data: 'it', analyst: 'it', website: 'marketing', prices: 'marketing', docs: 'service', service: 'service' };
 export const CATEGORIES = ['sales', 'service', 'marketing', 'it'];
-const GROUP_ORDER = ['requests', 'bookings', 'reconcile', 'docs', 'system', 'data', 'website', 'prices', 'service'];
+const GROUP_ORDER = ['requests', 'bookings', 'reconcile', 'docs', 'system', 'data', 'analyst', 'website', 'prices', 'service'];
 export const categoryOf = (p) => p.dept || CATEGORY_OF[p.group] || 'it';
 
 /**
@@ -654,6 +659,7 @@ export async function collectProblems(now = Date.now(), lang = 'en') {
     ...(portal ? statusProblems(tx, portal, now) : []),
     ...taxProblems(tx, now),
     ...agentAskProblems(tx),
+    ...analystProblems(tx),
     ...(await linkProblems(tx, now).catch((err) => { console.error('Request link problems failed:', err.message); return []; }))
   ];
   const level = (p) => (p.level === 'error' ? 0 : 1);

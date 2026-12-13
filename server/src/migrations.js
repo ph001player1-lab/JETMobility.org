@@ -1880,7 +1880,8 @@ export const MIGRATIONS = [
   { version: 49, name: 'Бронь с сайта через WhatsApp или Telegram: черновик заявки с кодом', up: siteDrafts },
   { version: 50, name: 'Агент: своя цена брони, запрос выплаты комиссии (аванс), куда переводить', up: agentOwnPrice },
   { version: 51, name: 'Агент: аванс комиссии по брони, долг, сдача наличных в счёт долга', up: agentAdvances },
-  { version: 52, name: 'Заявки от сотрудников и агентов: отметка в заявке, запомненные номера', up: staffRequests }
+  { version: 52, name: 'Заявки от сотрудников и агентов: отметка в заявке, запомненные номера', up: staffRequests },
+  { version: 53, name: '🔎 Аналитик ⑦: действия, гипотезы, вопросы в группе; отпечатки фото; прошлые аренды', up: analystBot }
 ];
 
 /**
@@ -2231,6 +2232,84 @@ function staffRequests(db) {
       PRIMARY KEY (channel, key)
     );
   `);
+}
+
+/**
+ * Миграция 53: 🔎 Аналитик ⑦ (analyst.js) — сверяет портал, рабочую группу и Автопрокат.
+ *  - analyst_actions: что он сделал сам (или запланировал в пробном режиме) — с «Отменить»;
+ *    verdict — проверка позже: подтвердилось ('ok') или нет ('wrong');
+ *  - analyst_hypotheses: в чём не уверен — вопрос владельцу и админу с вариантами ответа;
+ *  - analyst_rules: точность каждого правила (сделано, отменено, подтвердилось, не подтвердилось);
+ *  - analyst_questions: вопросы в рабочей группе (по-английски, ответом на отчёт);
+ * плюс отпечаток фото (vehicle_media.hash, shot_at — фото возврата не то же, что при выдаче)
+ * и цена с причиной у прошлой аренды (vehicle_events.price, reason — «＋ Прошлая аренда»).
+ */
+function analystBot(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS analyst_actions (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      at         TEXT NOT NULL,
+      key        TEXT NOT NULL UNIQUE,
+      rule       TEXT NOT NULL,
+      kind       TEXT NOT NULL,
+      target     TEXT,
+      data       TEXT,
+      confidence INTEGER NOT NULL,
+      state      TEXT NOT NULL,
+      applied_at TEXT,
+      undone_at  TEXT,
+      undone_by  TEXT,
+      verdict    TEXT,
+      checked_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS analyst_actions_state ON analyst_actions (state, at);
+    CREATE TABLE IF NOT EXISTS analyst_hypotheses (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      at         TEXT NOT NULL,
+      key        TEXT NOT NULL UNIQUE,
+      rule       TEXT NOT NULL,
+      kind       TEXT NOT NULL,
+      target     TEXT,
+      data       TEXT,
+      confidence INTEGER NOT NULL,
+      state      TEXT NOT NULL DEFAULT 'open',
+      answer     TEXT,
+      decided_by TEXT,
+      decided_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS analyst_hypotheses_state ON analyst_hypotheses (state, at);
+    CREATE TABLE IF NOT EXISTS analyst_rules (
+      rule      TEXT PRIMARY KEY,
+      applied   INTEGER NOT NULL DEFAULT 0,
+      undone    INTEGER NOT NULL DEFAULT 0,
+      confirmed INTEGER NOT NULL DEFAULT 0,
+      rejected  INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS analyst_questions (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      at            TEXT NOT NULL,
+      key           TEXT NOT NULL UNIQUE,
+      deal          TEXT,
+      msg_id        TEXT,
+      plate         TEXT,
+      fresh         INTEGER NOT NULL DEFAULT 0,
+      question      TEXT NOT NULL,
+      state         TEXT NOT NULL DEFAULT 'queued',
+      asked_at      TEXT,
+      sent_id       TEXT,
+      answer        TEXT,
+      answer_msg_id TEXT,
+      answered_at   TEXT,
+      data          TEXT
+    );
+    CREATE INDEX IF NOT EXISTS analyst_questions_state ON analyst_questions (state, at);
+  `);
+  addColumns(db, 'vehicle_media', [['hash', 'TEXT'], ['shot_at', 'TEXT']]);
+  addColumns(db, 'vehicle_events', [['price', 'INTEGER'], ['reason', 'TEXT']]);
+  // Аналитик — на Sonnet (как в «Персонале»), первый запуск — пробный: план, «Применить» нажимает человек
+  const set = (key, value) => db.prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING`).run(key, String(value));
+  set('ai.bot.analyst.model', 'claude-sonnet-5-5');
+  set('analyst.dry', '1');
 }
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

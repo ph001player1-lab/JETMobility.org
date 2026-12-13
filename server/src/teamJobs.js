@@ -31,7 +31,8 @@ const BOT_PURPOSES = {
   assistant: ['assistant'],
   ledger: ['group_finance', 'finance_photo', 'finance_report'],
   inspector: ['inspector_note'],
-  dispatcher: ['dispatcher_note']
+  dispatcher: ['dispatcher_note'],
+  analyst: ['analyst_answer']
 };
 export const JOB_BOTS = Object.keys(BOT_PURPOSES);
 export const MAX_AGENT = 6000;

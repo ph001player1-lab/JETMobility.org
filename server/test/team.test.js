@@ -252,5 +252,5 @@ test('доступ: только владелец и админ', async () => {
   let sent = null;
   await team.teamRoute(owner, { url: '/api/staff/team' }, { writeHead() {}, setHeader() {}, end(body) { sent = JSON.parse(body); } });
   assert.ok(sent.people.length >= 4);
-  assert.equal(sent.ai.length, 14);
+  assert.equal(sent.ai.length, 15);
 });

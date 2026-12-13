@@ -20,7 +20,7 @@
  */
 
 import * as db from './db.js';
-import { allStaff, getRole, ADMIN_ROLE, aiRolePerms, AI_DOCS_ROLE, AI_LEDGER_ROLE, AI_INSPECTOR_ROLE, AI_DISPATCHER_ROLE, AI_ROLE } from './access.js';
+import { allStaff, getRole, ADMIN_ROLE, aiRolePerms, AI_DOCS_ROLE, AI_LEDGER_ROLE, AI_INSPECTOR_ROLE, AI_DISPATCHER_ROLE, AI_ANALYST_ROLE, AI_ROLE } from './access.js';
 import { aiBotSettings, aiAllowed, aiBotModel } from './itSettings.js';
 import { AI_STAFF, deptOfRole, aiStatusOf } from './team.js';
 import { botAdditions } from './teamJobs.js';
@@ -35,7 +35,7 @@ const MAX_EVENTS = 120;
 
 const NAME = {
   client: 'Consultant ①', docs: 'Scanner ②', assistant: 'Mentor ③', ledger: 'Accountant-bot ④',
-  inspector: 'Inspector ⑤', dispatcher: 'Dispatcher ⑥', guard: 'Guard ⚙', observer: 'Observer ⚙'
+  inspector: 'Inspector ⑤', dispatcher: 'Dispatcher ⑥', analyst: 'Analyst ⑦', guard: 'Guard ⚙', observer: 'Observer ⚙'
 };
 
 // Как работает каждый (для ИИ — по-английски; люди видят то же в карточке «Персонала»)
@@ -47,6 +47,7 @@ const HOW = {
   ledger: 'AI bot. Reads every message of the work WhatsApp group, photos of receipts and transfers with a sum, and the accountant\'s report, and finds money: payments, deposits, expenses. Puts them into «Финансы» for reconciliation; doubtful ones wait for a person.',
   inspector: 'AI bot (mostly rules). Checks every vehicle: tax and insurance expiry; mileage from group reports and portal operations (writes the highest value into the vehicle card itself and warns on anomalies); damage words in return reports (AI reads them). Gives the mechanic a list in «🔧 Сервис».',
   dispatcher: 'AI bot (mostly rules). Builds the «🚚 Логистика» report from the work group and the portal, per courier and day: trips (issue, return and swap reports in the group and the same operations in the portal; a report line «Courier: name» / «Кто вёз» credits the courier who drove, otherwise the author of the report), shift marks «пришёл»/«ушёл», hours, overtime by the «⚙ Правила», trips outside working hours, reports without photos. Its AI reads courier messages the portal did not understand («задержусь», «еду на Карон»), only from the last 2 days. A courier is anyone whose role in «Доступы» belongs to Logistics; group messages are matched to him by the WhatsApp number in his card (or the same name) — without that his reports and marks are not counted, and a trip reported by someone else without a «Courier:» line counts as «unassigned».',
+  analyst: 'AI bot (mostly rules). Reconciles the portal, the work WhatsApp group and Avtoprokat (WS) for every department. When sure (confidence not below the threshold, 90 by default) it acts itself and writes it to its journal with «Отменить»: links a booking or rental made outside a request to the open request (same model and dates, plate and dates, name plus model or dates; several open requests of one client — the latest one, the rest it offers to merge), marks «Верно: портал» when the group or a portal action and Avtoprokat differ for 3 working hours and Avtoprokat did not change after that, fills empty vehicle card fields (VIN, colour, mileage from contracts and returns, year from Avtoprokat). When not sure it asks the owner and admin (⚠ and the «🔎 Аналитик» tab). It learns: keeps accuracy per rule and a rule that people often correct loses 15 points. It never deletes, changes sums or what people entered, cancels bookings or writes to clients. The first run is a dry run: a plan the owner or admin applies. Also lists what is missing in vehicle cards.',
   observer: 'Script, no AI. The company\'s reader of the WhatsApp groups: it reads the work group and the accountant group (never writes) and passes every message, photo and edit to the portal. If it is offline, every number that comes from the groups stops updating.'
 };
 
@@ -54,7 +55,7 @@ const MINE = {
   mkt: [['client', 'reports_to_you']],
   sales: [['client', 'subordinate'], ['guard', 'subordinate']],
   fin: [['ledger', 'subordinate'], ['observer', 'shared']],
-  hr: [['docs', 'subordinate'], ['assistant', 'subordinate']],
+  hr: [['docs', 'subordinate'], ['assistant', 'subordinate'], ['analyst', 'subordinate']],
   svc: [['inspector', 'subordinate'], ['observer', 'shared']],
   log: [['dispatcher', 'subordinate'], ['observer', 'shared']]
 };
@@ -62,13 +63,16 @@ const MINE = {
 const PEOPLE = { sales: true, fin: true, svc: true, log: true };
 
 // Какие задачи у бота включены в «Доступах» (роль бота)
-const ROLE_OF = { client: AI_ROLE, docs: AI_DOCS_ROLE, ledger: AI_LEDGER_ROLE, inspector: AI_INSPECTOR_ROLE, dispatcher: AI_DISPATCHER_ROLE };
+const ROLE_OF = { client: AI_ROLE, docs: AI_DOCS_ROLE, ledger: AI_LEDGER_ROLE, inspector: AI_INSPECTOR_ROLE, dispatcher: AI_DISPATCHER_ROLE, analyst: AI_ANALYST_ROLE };
 
 let Q = null;
 const q = () => Q || (Q = {
   notes: db.raw.prepare('SELECT status, relevant, COUNT(*) n FROM dispatcher_notes WHERE at > ? AND at <= ? GROUP BY status, relevant'),
   groupMsgs: db.raw.prepare("SELECT COUNT(*) n FROM wa_messages WHERE ts > ? AND ts <= ? AND status != 'ignored'"),
-  guard: db.raw.prepare('SELECT action, COUNT(*) n FROM bot_guard_log WHERE at > ? AND at <= ? GROUP BY action')
+  guard: db.raw.prepare('SELECT action, COUNT(*) n FROM bot_guard_log WHERE at > ? AND at <= ? GROUP BY action'),
+  analyst: db.raw.prepare("SELECT state, COUNT(*) n FROM analyst_actions WHERE applied_at > ? AND applied_at <= ? GROUP BY state"),
+  analystPlan: db.raw.prepare("SELECT COUNT(*) n FROM analyst_actions WHERE state = 'planned'"),
+  analystHyps: db.raw.prepare("SELECT COUNT(*) n FROM analyst_hypotheses WHERE state = 'open'")
 });
 
 const iso = (ms) => new Date(ms).toISOString();
@@ -101,6 +105,13 @@ function numbersOf(id, win, now) {
         if (r.status === 'queued') out.waiting += r.n;
         if (r.status === 'failed') out.failed += r.n;
       }
+      return out;
+    }
+    if (id === 'analyst') {
+      const out = { done: 0, undone: 0, planned: 0, openQuestions: 0 };
+      for (const r of q().analyst.all(...a)) { if (r.state === 'applied') out.done += r.n; if (r.state === 'undone') out.undone += r.n; }
+      out.planned = q().analystPlan.get()?.n || 0;
+      out.openQuestions = q().analystHyps.get()?.n || 0;
       return out;
     }
     if (id === 'guard') {

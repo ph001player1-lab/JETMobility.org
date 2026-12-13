@@ -64,6 +64,8 @@ export const AI_STAFF = [
   { id: 'ledger', kind: 'ai', tier: 'bot', n: 4, dept: 'fin', bot: 'ledger', model: SONNET },
   { id: 'inspector', kind: 'ai', tier: 'bot', n: 5, dept: 'svc', bot: 'inspector', model: HAIKU },
   { id: 'dispatcher', kind: 'ai', tier: 'bot', n: 6, dept: 'log', bot: 'dispatcher', model: HAIKU },
+  // Аналитик: сверка портала, группы и Автопроката для всех отделов — под Кадровиком, как Сканер
+  { id: 'analyst', kind: 'ai', tier: 'bot', n: 7, dept: 'hr', bot: 'analyst', model: SONNET },
   { id: 'guard', kind: 'script', dept: 'sales' },
   // Наблюдатель: читает рабочие группы WhatsApp (сам ничего не пишет); подчиняется напрямую админу
   { id: 'observer', kind: 'script', dept: 'top', locked: true }

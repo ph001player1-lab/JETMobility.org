@@ -40,6 +40,7 @@ import { startAgents } from './agent.js';
 import { startAgentPayouts } from './agentPayouts.js';
 import { startAgentMarks } from './agentMarks.js';
 import { startRequestLinks } from './requestLinks.js';
+import { startAnalyst } from './analyst.js';
 import { startGroupContracts } from './groupContracts.js';
 import { startInvestors } from './investor.js';
 import { startItSettings } from './itSettings.js';
@@ -213,6 +214,8 @@ server.listen(config.port, () => {
   startAgentPayouts();
   startAgentMarks();
   startRequestLinks();
+  // 🔎 Аналитик ⑦: сверка портала, группы и Автопроката (каждые 5 минут, перепроверка — раз в час)
+  startAnalyst();
   startGroupContracts();
   startInvestors();
   startItSettings();

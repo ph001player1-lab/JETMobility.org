@@ -36,7 +36,7 @@ const q = {
   asks: db.raw.prepare("SELECT * FROM request_links WHERE state = 'ask' ORDER BY at, id"),
   byRef: db.raw.prepare("SELECT * FROM request_links WHERE ref = ? AND state = 'linked'"),
   one: db.raw.prepare('SELECT * FROM request_links WHERE request_id = ? AND ref = ?'),
-  seen: db.raw.prepare('SELECT request_id, ref, state FROM request_links'),
+  seen: db.raw.prepare('SELECT request_id, ref, kind, state, by_email FROM request_links'),
   add: db.raw.prepare(`INSERT INTO request_links (request_id, ref, kind, plate, model, date_from, date_to, client, state, how, by_email, by_name, at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(request_id, ref) DO UPDATE SET state = excluded.state, how = excluded.how, by_email = excluded.by_email, by_name = excluded.by_name, at = excluded.at,
@@ -159,6 +159,25 @@ export function linkRequest(requestId, c, how, by) {
   q.note.run(Number(requestId), nowIso(), by?.email || null, by ? String(by.name || by.email || '').slice(0, 80) : '@auto', 'link', `${c.kind}|${what(c)}|${how}`);
   console.log(`Request #${requestId}: linked ${c.ref} (${c.kind}, ${how}) by ${by?.email || 'auto'}`);
 }
+
+/** Отвязать (Аналитик отменяет свою привязку): больше сам не привяжет — ссылка помечена «нет» */
+export function unlinkRequest(requestId, ref, by) {
+  const cur = q.one.get(Number(requestId), ref);
+  if (!cur || cur.state !== 'linked') return false;
+  save(requestId, { ref, kind: cur.kind, plate: cur.plate, model: cur.model, from: cur.date_from, to: cur.date_to, name: cur.client }, 'no', 'off', by);
+  q.note.run(Number(requestId), nowIso(), by?.email || null, by ? String(by.name || by.email || '').slice(0, 80) : '@auto', 'unlink',
+    `${cur.kind}|${what({ ...cur, from: cur.date_from, to: cur.date_to })}`);
+  return true;
+}
+
+/** Состояние ссылки заявки на бронь или аренду: 'linked' | 'ask' | 'no' | null */
+export const linkState = (requestId, ref) => q.one.get(Number(requestId), ref)?.state || null;
+
+/** Все ссылки (Аналитику: что уже привязано, о чём спрашивали) */
+export const allLinks = () => q.seen.all();
+
+/** Открытые заявки клиентов за 45 дней (как в обходе) */
+export const openRequests = (now = Date.now()) => q.open.all(new Date(now - OPEN_BACK_MS).toISOString());
 
 /* ------------------------------------------------------------ Обход */
 

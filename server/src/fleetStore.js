@@ -312,6 +312,32 @@ export function setServiceFields(id, input, by) {
   return changes;
 }
 
+// Пустые поля карточки, которые Аналитик ⑦ может заполнить сам (из договоров, Автопроката, отчётов)
+export const FILLABLE = ['vin', 'color', 'year', 'mileage'];
+const isEmpty = (v) => v === null || v === undefined || String(v).trim() === '';
+
+/** Заполнить пустое поле (только пустое — то, что ввели люди, не трогаем); true — записано */
+export function fillVehicleField(id, field, value, by) {
+  if (!FILLABLE.includes(field) || isEmpty(value)) return false;
+  const old = q.vehicle.get(Number(id) || 0);
+  if (!old || !isEmpty(old[field])) return false;
+  const v = field === 'mileage' ? Math.round(Number(value)) : String(value).trim().slice(0, 60);
+  if (field === 'mileage' && !(v > 0)) return false;
+  db.raw.prepare(`UPDATE fleet_vehicles SET ${field} = ?, updated_at = ?, updated_by = ? WHERE id = ?`).run(v, nowIso(), by, old.id);
+  q.log.run(nowIso(), by, old.plate, 'update', JSON.stringify({ [field]: `— → ${v}` }));
+  return true;
+}
+
+/** Отменить заполнение: очистить поле, только если там всё ещё то, что записали (человек не правил) */
+export function clearFilledField(id, field, value, by) {
+  if (!FILLABLE.includes(field)) return false;
+  const old = q.vehicle.get(Number(id) || 0);
+  if (!old || String(old[field] ?? '') !== String(value ?? '')) return false;
+  db.raw.prepare(`UPDATE fleet_vehicles SET ${field} = NULL, updated_at = ?, updated_by = ? WHERE id = ?`).run(nowIso(), by, old.id);
+  q.log.run(nowIso(), by, old.plate, 'update', JSON.stringify({ [field]: `${value} → —` }));
+  return true;
+}
+
 /** Состояние «ремонт» из смены статуса (В ремонт / Свободна) — без остальных полей карточки */
 /** Пробег и ТО из «＋ Операция»: { mileage, serviceDate, serviceKm } — что передали. Пробег назад не идёт */
 export function updateVehicleStats(id, stats, by) {

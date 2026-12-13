@@ -38,7 +38,7 @@ import { currentRates } from './finance.js';
 import { notifyAdmins, alertAdminsOnce } from './serverStats.js';
 import { telegramEnabled, telegramBotUsername, tg } from './telegram/api.js';
 import { getStaffChatId } from './staff.js';
-import { activeStaff, ADMIN_ROLE, aiRoleView, aiRolesView, aiDocsTaskAllowed, aiLedgerTaskAllowed, aiInspectorTaskAllowed, aiDispatcherTaskAllowed } from './access.js';
+import { activeStaff, ADMIN_ROLE, aiRoleView, aiRolesView, aiDocsTaskAllowed, aiLedgerTaskAllowed, aiInspectorTaskAllowed, aiDispatcherTaskAllowed, aiAnalystTaskAllowed } from './access.js';
 import { discountSettingsView } from './discounts.js';
 import { checkoutTime, setCheckoutTime } from './rentRules.js';
 
@@ -461,6 +461,9 @@ export const AI_BOTS = [
   // ⑥ Диспетчер: отчёт по курьерам — ИИ читает их сообщения, которые портал не понял (остальное — правилами)
   { id: 'dispatcher', keyName: 'ANTHROPIC_API_KEY_DISPATCHER', purposes: ['dispatcher_note'],
     store: { on: 'ai.bot.dispatcher.on', model: 'ai.bot.dispatcher.model', budget: 'ai.bot.dispatcher.budget_usd', depth: 'ai.bot.dispatcher.depth' }, onDefault: true, budgetDefault: 0 },
+  // ⑦ Аналитик: сверка портала, группы и Автопроката — правилами; ИИ читает ответы в рабочей группе
+  { id: 'analyst', keyName: 'ANTHROPIC_API_KEY_ANALYST', purposes: ['analyst_answer'],
+    store: { on: 'ai.bot.analyst.on', model: 'ai.bot.analyst.model', budget: 'ai.bot.analyst.budget_usd', depth: 'ai.bot.analyst.depth' }, onDefault: true, budgetDefault: 0 },
   { id: 'assistant', keyName: 'ANTHROPIC_API_KEY_ASSISTANT', purposes: ['assistant'],
     store: { on: 'ai.bot.assistant.on', model: 'ai.bot.assistant.model', budget: 'ai.bot.assistant.budget_usd', effort: 'ai.bot.assistant.effort', steps: 'ai.bot.assistant.steps' },
     onDefault: true, budgetDefault: 0 },
@@ -568,11 +571,13 @@ export function aiAllowed(purposeOrBot = null) {
   if (bot.id === 'inspector' && purposeOrBot !== 'inspector' && !aiInspectorTaskAllowed(purposeOrBot)) return { ok: false, code: 'ai_task_off', bot: bot.id };
   // Бот ⑥: часть отчёта закрыта его ролью («Доступы» → «🚚 ИИ: Диспетчер»)
   if (bot.id === 'dispatcher' && purposeOrBot !== 'dispatcher' && !aiDispatcherTaskAllowed(purposeOrBot)) return { ok: false, code: 'ai_task_off', bot: bot.id };
+  // Бот ⑦: задача закрыта его ролью («Доступы» → «🔎 ИИ: Аналитик»)
+  if (bot.id === 'analyst' && purposeOrBot !== 'analyst' && !aiAnalystTaskAllowed(purposeOrBot)) return { ok: false, code: 'ai_task_off', bot: bot.id };
   if (bot.budgetUsd > 0 && aiBotMonth(bot.id).usd >= bot.budgetUsd) return { ok: false, code: 'ai_bot_budget', bot: bot.id };
   return { ok: true };
 }
 
-const BOT_TITLES = { client: 'Бот для клиентов', docs: 'Распознавание и обработка', assistant: 'Помощник для сотрудников', ledger: 'Счетовод (деньги)', inspector: 'Инспектор (сервис)', dispatcher: 'Диспетчер (логистика)',
+const BOT_TITLES = { client: 'Бот для клиентов', docs: 'Распознавание и обработка', assistant: 'Помощник для сотрудников', ledger: 'Счетовод (деньги)', inspector: 'Инспектор (сервис)', dispatcher: 'Диспетчер (логистика)', analyst: 'Аналитик (сверка данных)',
   head_mkt: 'ИИ-агент Маркетолог', head_sales: 'ИИ-агент Продажник', head_fin: 'ИИ-агент Казначей', head_hr: 'ИИ-агент Кадровик', head_svc: 'ИИ-агент Механик', head_log: 'ИИ-агент Логист' };
 
 /** Оповещение админам при 80 % и 100 % своего бюджета бота (по разу в месяц) */
@@ -586,7 +591,8 @@ function checkBotBudget(id) {
   const stop = { client: 'до следующего месяца клиентам отвечает обычный бот с меню', docs: 'распознавание фото, переводы и разбор диалогов остановлены до следующего месяца', assistant: 'помощник в портале остановлен до следующего месяца',
     ledger: 'деньги в рабочей группе и отчёт бухгалтера не разбираются до следующего месяца (сообщения дождутся)',
     inspector: 'заметки о повреждениях при возврате не читаются до следующего месяца (налог, страховка и пробег — по-прежнему в списке)',
-    dispatcher: 'сообщения курьеров не читаются до следующего месяца (поездки, смены и фото — по-прежнему в «Логистике»)' }[id]
+    dispatcher: 'сообщения курьеров не читаются до следующего месяца (поездки, смены и фото — по-прежнему в «Логистике»)',
+    analyst: 'ответы в рабочей группе не читаются до следующего месяца (сверка правилами — по-прежнему)' }[id]
     || 'в «Совете ИИ-агентов» он не отвечает до следующего месяца (цифры и проблемы отдела — по-прежнему видны)';
   // Ключ оповещения бота для клиентов — прежний: после обновления то же оповещение не придёт второй раз за месяц
   const key = id === 'client' ? `bot_ai_${pct}_${m.month}` : `ai_bot_${id}_${pct}_${m.month}`;

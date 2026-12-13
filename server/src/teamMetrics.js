@@ -100,7 +100,7 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
   const row = (actor) => people.get(actor) || people.set(actor, personRow()).get(actor);
   const ai = { client: { runs: 0, usd: 0, chats: 0, replies: 0, requests: 0, errors: 0 }, docs: { runs: 0, usd: 0, people: 0, top: [] }, assistant: { runs: 0, usd: 0, people: 0 },
     ledger: { runs: 0, usd: 0, read: 0, money: 0, photos: 0 }, inspector: { runs: 0, usd: 0, read: 0, damage: 0, tasks: 0, km: 0 },
-    dispatcher: { runs: 0, usd: 0, read: 0, relevant: 0 },
+    dispatcher: { runs: 0, usd: 0, read: 0, relevant: 0 }, analyst: { runs: 0, usd: 0, done: 0, undone: 0 },
     // ИИ-агенты: ответы в «🏛 Совете ИИ-агентов» (кому — владелец и админ)
     ...Object.fromEntries(AGENT_DEPTS.map((d) => [`head_${d}`, { runs: 0, usd: 0, people: 0 }])) };
   const guard = { holds: 0, releases: 0, blocks: 0 };
@@ -218,6 +218,7 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
   ai.inspector.damage = ins.damage || 0;
   ai.inspector.tasks = q.inspectorTasks.all(...a)[0]?.n || 0;
   ai.inspector.km = q.inspectorKm.all(...a)[0]?.n || 0;
+  for (const e of events) if (e.actor === 'ai:analyst' && e.type === 'analyst') { if (e.undone) ai.analyst.undone++; else ai.analyst.done++; }
   const dis = q.dispatcherRead.all(...a)[0] || {};
   ai.dispatcher.read = dis.n || 0;
   ai.dispatcher.relevant = dis.relevant || 0;

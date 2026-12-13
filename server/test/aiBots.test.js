@@ -264,7 +264,7 @@ test('роль ③ «🧑‍💼 ИИ: Помощник» — потолок: м
   assert.equal(can({ email: 'a@test', role: 'admin', aiCeiling: 'assistant' }, 'finance.view'), false);
   assert.equal(can({ email: 'a@test', role: 'admin' }, 'finance.view'), true);
   const overview = access.accessOverview([]);
-  assert.deepEqual(overview.aiRoles.map((r) => r.id), ['ai_bot', 'ai_docs', 'ai_assistant', 'ai_ledger', 'ai_inspector', 'ai_dispatcher',
+  assert.deepEqual(overview.aiRoles.map((r) => r.id), ['ai_bot', 'ai_docs', 'ai_assistant', 'ai_ledger', 'ai_inspector', 'ai_dispatcher', 'ai_analyst',
     'ai_agent_mkt', 'ai_agent_sales', 'ai_agent_fin', 'ai_agent_hr', 'ai_agent_svc', 'ai_agent_log']);
   assert.ok(!overview.roles.some((r) => r.id.startsWith('ai_')));
   // вернуть без потолка

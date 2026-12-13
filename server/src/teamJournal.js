@@ -18,6 +18,7 @@ import { aiBotOf } from './itSettings.js';
 import { HttpError, sendJson } from './http.js';
 import { roleOf } from './roles.js';
 import { bangkokDay } from './util.js';
+import { analystEvents } from './analyst.js';
 
 const LIMIT = 1500;           // строк в ответе (самые новые)
 const SOURCE_LIMIT = 5000;    // строк из одного источника
@@ -58,7 +59,7 @@ const q = {
 const BOT_CHANNELS = new Set(['whatsapp', 'telegram', 'wa', 'tg', 'wabot']);
 const channelOf = (key) => (String(key || '').startsWith('tg:') ? 'telegram' : 'whatsapp');
 // К ИИ-сотруднику: ① — бот для клиентов, ② — распознавание и обработка, ③ — Помощник, ④ — Счетовод, ⑤ — Инспектор, ⑥ — Диспетчер
-const AI_OF_BOT = { client: 'client', docs: 'docs', assistant: 'assistant', ledger: 'ledger', inspector: 'inspector', dispatcher: 'dispatcher',
+const AI_OF_BOT = { client: 'client', docs: 'docs', assistant: 'assistant', ledger: 'ledger', inspector: 'inspector', dispatcher: 'dispatcher', analyst: 'analyst',
   // ИИ-агенты: ответы в «🏛 Совете ИИ-агентов»
   head_mkt: 'head_mkt', head_sales: 'head_sales', head_fin: 'head_fin', head_hr: 'head_hr', head_svc: 'head_svc', head_log: 'head_log' };
 
@@ -110,6 +111,8 @@ export async function journalEvents(fromMs, toMs) {
   }
   for (const r of q.botReplies.all(...a)) push('ai:client', { id: `br${r.id}`, at: r.at, type: 'bot_reply', channel: channelOf(r.chat_key), n: r.n });
   for (const r of q.botErrors.all(...a)) push('ai:client', { id: `be${r.id}`, at: r.at, type: 'ai_error', n: r.n });
+  // Аналитик ⑦: что сделал сам (привязал, «Верно: портал», заполнил поле) — с отменой
+  for (const r of analystEvents(a[0], a[1], SOURCE_LIMIT)) push('ai:analyst', { id: r.id, at: r.at, type: 'analyst', kind: r.kind, rule: r.rule, ...(r.undone ? { undone: true } : {}) });
   for (const r of q.aiTasks.all(...a)) {
     const bot = aiBotOf(r.purpose || '');
     if (!bot) continue; // «Проверить ИИ» — не работа бота
@@ -136,6 +139,7 @@ export async function robotEvents(fromMs, toMs, limit = 300) {
   for (const r of q.botErrors.all(...a)) add('client', { id: `be${r.id}`, at: r.at, act: 'error' });
   for (const r of q.guard.all(...a)) add('guard', { id: `gl${r.id}`, at: r.at, act: r.action === 'held' ? 'held' : r.action === 'release' ? 'released' : 'blocked' });
   for (const r of q.kmAuto.all(...a)) add('inspector', { id: `fl${r.id}`, at: r.at, act: 'km', plate: r.plate || null });
+  for (const r of analystEvents(a[0], a[1], limit)) add('analyst', { id: r.id, at: r.at, act: 'task' });
   for (const r of q.aiTasks.all(...a)) {
     const bot = aiBotOf(r.purpose || '');
     if (!bot) continue;

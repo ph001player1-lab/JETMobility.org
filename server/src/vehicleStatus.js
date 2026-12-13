@@ -69,7 +69,10 @@ const q = {
     ON CONFLICT(ref) DO UPDATE SET date_from = excluded.date_from, date_to = excluded.date_to, client_name = excluded.client_name,
       client_phone = excluded.client_phone, by_name = excluded.by_name, at = excluded.at`),
   addCheck: db.raw.prepare(`INSERT INTO vehicle_checks (plate_key, status, choice, portal_sig, ws_sig, note, by_email, by_name, at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+  lastCheck: db.raw.prepare('SELECT * FROM vehicle_checks WHERE plate_key = ? ORDER BY id DESC LIMIT 1'),
+  checksAfter: db.raw.prepare('SELECT * FROM vehicle_checks WHERE plate_key = ? AND id > ? ORDER BY id'),
+  removeCheck: db.raw.prepare('DELETE FROM vehicle_checks WHERE id = ?')
 };
 
 // Когда в WS последний раз менялся статус или период машины (journal/wsHistory.js) — таблицу создаёт миграция
@@ -610,6 +613,19 @@ export function addCheck(car, choice, staff, note = '', closeAt = null) {
   invalidateStatuses();
   console.log(`Vehicle ${car.plate}: status checked by ${staff.email} — «${choice}» is right (${status})`);
   return status;
+}
+
+/** Последняя проверка техники (номер записи — чтобы Аналитик мог отменить свою) */
+export const lastCheckOf = (plate) => q.lastCheck.get(keyOf(plate)) || null;
+
+/** Проверки техники после записи id (кто поправил Аналитика) */
+export const checksAfter = (plate, id) => q.checksAfter.all(keyOf(plate), Number(id) || 0);
+
+/** Убрать проверку (Аналитик отменяет свою «Верно: портал») */
+export function removeCheck(id) {
+  const n = q.removeCheck.run(Number(id) || 0).changes;
+  if (n) invalidateStatuses();
+  return n > 0;
 }
 
 /**
