@@ -788,9 +788,28 @@ button.problem:hover { background: var(--surface-2); }
   display: grid; gap: 2px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line);
   box-shadow: 0 10px 30px rgba(15, 27, 42, .2);
 }
+body.more-open .tabs--bottom { z-index: 36; }
 .tabs-more button { flex-direction: row; justify-content: flex-start; gap: 10px; padding: 10px 12px; border-radius: 10px; font-size: 14px; }
 .tabs-more button[aria-current="page"] { background: var(--surface-2); }
 .tabs-more button svg { flex: none; }
+/* Много вкладок (владелец, админ): плитки по группам, окно прокручивается внутри */
+.tabs-more--groups {
+  left: 8px; min-width: 0; gap: 12px; padding: 10px 8px 8px;
+  max-height: calc(100vh - 120px); max-height: calc(100dvh - 120px - var(--safe-bottom, 0px));
+  overflow-y: auto; overscroll-behavior: contain;
+}
+.tabs-more__group { display: grid; gap: 4px; min-width: 0; }
+.tabs-more__title { padding: 0 6px; font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.tabs-more__grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; }
+.tabs-more .tabs-more__grid button {
+  flex-direction: column; justify-content: flex-start; gap: 4px; min-width: 0; padding: 8px 2px 6px;
+  font-size: 11px; line-height: 1.2; text-align: center; border-radius: 12px;
+}
+.tabs-more__grid button svg { width: 24px; height: 24px; }
+.tabs-more__grid .tab__label { white-space: normal; overflow-wrap: anywhere; hyphens: auto; }
+.tabs-more__grid .count { left: calc(50% + 4px); }
+.tabs-more__extra { border-top: 1px solid var(--line); padding-top: 6px; display: grid; }
+@media (max-width: 340px) { .tabs-more__grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 
 /* --- Плашка «Установить на телефон» --- */
 
@@ -3872,6 +3891,53 @@ body.gm-incity .as-dockbar { display: none; }
 .tm-rules__form .btn { justify-self: start; }
 
 /* «🚚 Логистика» — отчёт Диспетчера ⑥ по курьерам */
+/* --- «🔎 Аналитик» (ИИ-бот ⑦) --- */
+.an { display: grid; gap: 16px; min-width: 0; }
+.an .card { padding: 14px 16px; min-width: 0; display: grid; gap: 10px; }
+@media (max-width: 520px) { .an .card { padding: 12px; } }
+.an h2, .an h3, .an .card > p { margin: 0; }
+.an-off .btn, .an-dry > .btn { justify-self: start; }
+.an-dry { border-color: var(--brand); }
+.an-stats { margin: 0; }
+.an-stats li.is-warn b { color: var(--warn); }
+.an-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.an-item { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 4px 8px; align-items: start; font-size: 14px; }
+.an-item__icon { line-height: 1.4; }
+.an-item__text { min-width: 0; overflow-wrap: anywhere; }
+.an-item.is-undone .an-item__text { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--line); }
+@media (max-width: 520px) { .an-item { grid-template-columns: 24px minmax(0, 1fr); } .an-item > .btn { grid-column: 2; justify-self: start; } }
+.an-hyp { border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; display: grid; gap: 6px; min-width: 0; }
+.an-hyp p { margin: 0; overflow-wrap: anywhere; }
+.an-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.an-btns .btn { white-space: normal; text-align: left; }
+.an-conf { font-variant-numeric: tabular-nums; }
+.an-warn { color: var(--warn); }
+.an-link { background: none; border: 0; padding: 0; color: var(--brand); font: inherit; text-decoration: underline; cursor: pointer; justify-self: start; }
+.an-more summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+.an-more .an-list { margin-top: 8px; }
+.an-miss { border-bottom: 1px solid var(--line); padding-bottom: 6px; min-width: 0; }
+.an-miss:last-child { border-bottom: 0; }
+.an-miss__top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; width: 100%; background: none; border: 0; padding: 4px 0;
+  font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.an-miss__top:disabled { cursor: default; }
+.an-miss__top b { margin-left: auto; font-weight: 600; }
+.an-miss.is-ok b { color: var(--free); }
+.an-cars { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 14px; }
+.an-table { overflow-x: auto; }
+.an-table table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.an-table th, .an-table td { padding: 6px 8px; text-align: left; border-top: 1px solid var(--line); vertical-align: top; }
+.an-table th { color: var(--muted); font-weight: 600; font-size: 12px; }
+.an-table td:not(:first-child), .an-table th:not(:first-child) { text-align: right; white-space: nowrap; }
+/* Телефон: таблица правил — карточками (название сверху, 4 цифры с подписями в строку) */
+@media (max-width: 520px) {
+  .an-table thead { display: none; }
+  .an-table tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px 6px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .an-table td { padding: 0; border: 0; text-align: left !important; font-size: 13px; }
+  .an-table td:first-child { grid-column: 1 / -1; font-weight: 600; }
+  .an-table td[data-l]::before { content: attr(data-l); display: block; color: var(--muted); font-size: 11px; white-space: normal; }
+}
+.an-thr { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.an-thr input { width: 80px; }
 .lg { display: grid; gap: 16px; min-width: 0; }
 .lg-head, .lg-sum, .lg-couriers, .lg-notes-card, .lg-off { display: grid; gap: 10px; min-width: 0; }
 .lg-head h2, .lg-head p, .lg-couriers h3, .lg-notes-card h3, .lg-notes-card p, .lg-off h3, .lg-off p { margin: 0; }

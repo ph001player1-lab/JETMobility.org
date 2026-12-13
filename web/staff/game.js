@@ -1806,11 +1806,12 @@ const ROBOT_INFO = {
   ledger: { name: trRu('Счетовод'), icon: '🧾', p: [26.6, 12.45] },
   inspector: { name: trRu('Инспектор'), icon: '🔦', p: [15.6, 22.0] },
   dispatcher: { name: trRu('Диспетчер'), icon: '📡', p: [11.6, 16.95] },
+  analyst: { name: trRu('Аналитик'), icon: '🔎', p: [13.05, 12.6] },   // у двери серверной, рядом с Кадровиком (не внутри)
   guard: { name: trRu('Охранник'), icon: '🛡️', p: [15.65, 15.3] },
   observer: { name: trRu('Наблюдатель'), icon: '📹', p: [11.25, 11.85] }
 };
 const ROBOT_ORDER = Object.keys(ROBOT_INFO);
-const ROBOT_N = ['', '①', '②', '③', '④', '⑤', '⑥'];
+const ROBOT_N = ['', '①', '②', '③', '④', '⑤', '⑥', '⑦'];
 const TIER_RU = { head: trRu('ИИ-агент'), bot: trRu('ИИ-бот'), script: trRu('скрипт-бот') };
 const RUG_C = [13.2, 13.5];                 // ковёр у дивана: сюда агенты собираются на «Спросить всех»
 const ROBOTS = new Map();                   // id → робот
@@ -1892,6 +1893,7 @@ function robotEvent(r, e) {
     else { robotSay(r, icon); r.fx.work = S.rt + 3; }
   } else if (r.id === 'ledger') { robotSay(r, '🧾'); r.fx.work = S.rt + 3; }
   else if (r.id === 'dispatcher') { robotSay(r, '🗺️'); r.fx.work = S.rt + 3; }
+  else if (r.id === 'analyst') { robotSay(r, '🔎'); r.fx.work = S.rt + 3; }
   else if (r.id === 'inspector') { robotSay(r, '📝'); r.fx.torch = S.rt + 2; }
   else if (r.tier === 'head' && e.act === 'council') {
     if (e.batch) councilGather(e.batch);
@@ -1996,6 +1998,8 @@ function drawRobot(r, sx, sy) {
       if (r.id === 'docs') px(sx - 3, hy + 1, 7, 1, blink('work') ? '#bfdbfe' : off ? '#3a3f47' : '#60a5fa');
       if (r.id === 'ledger') px(sx - 1, hy - 7, 3, 3, blink('work') ? '#ffffff' : '#fbfbf6');
       if (r.id === 'dispatcher') px(sx + 3, hy - 6, 4, 2, blink('work') ? '#ccfbf1' : off ? '#3a3f47' : '#5eead4');
+      // ⑦ Аналитик: лупа у головы (ярче, когда сверяет)
+      if (r.id === 'analyst') { px(sx + 3, hy - 6, 3, 3, blink('work') ? '#fef9c3' : off ? '#3a3f47' : '#facc15'); px(sx + 4, hy - 5, 1, 1, '#ffffff'); px(sx + 5, hy - 3, 2, 1, W); }
       if (r.id === 'inspector') px(sx + 2, hy - 2, 2, 2, blink('torch') ? '#ffffff' : off ? '#3a3f47' : '#fde68a');
       if (r.id === 'assistant') px(sx - 3, hy + 1, 7, 1, glow);
       top = hy - (r.id === 'ledger' || r.id === 'dispatcher' ? 8 : 5);
@@ -2032,7 +2036,7 @@ const ROBOT_ACT = {
   km: trRu('записал пробег'), council: trRu('ответил в «Совете»')
 };
 const ROBOT_TASK = { docs: trRu('распознал для сотрудника'), assistant: trRu('ответил сотруднику'), ledger: trRu('нашёл деньги в сообщении'),
-  inspector: trRu('разобрал заметку о технике'), dispatcher: trRu('разобрал сообщения курьеров') };
+  inspector: trRu('разобрал заметку о технике'), dispatcher: trRu('разобрал сообщения курьеров'), analyst: trRu('сверил данные') };
 const robotActRu = (r, act) => (act === 'task' ? ROBOT_TASK[r.id] || trRu('задача ИИ') : ROBOT_ACT[act] || act);
 async function loadRobotCard(r) {
   const p = new URLSearchParams({ id: r.id });

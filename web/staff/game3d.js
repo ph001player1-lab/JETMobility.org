@@ -2005,6 +2005,25 @@ totalEmissiveRadiance += diffuseColor.rgb * texture2D(uLamp, vLamp.xy).rgb * uLa
       o.holo.castShadow = false;
       o.g.add(o.holo);
     },
+    // ⑦ Аналитик: на штативе-треноге, на груди экран с графиком, в руке большая лупа (линза ярче, когда сверяет)
+    analyst(c, o, acc) {
+      for (const a of [0, 2.09, 4.19]) ad(c, cyl(0.011, 0.011, 0.17, 6), RC.joint, Math.sin(a) * 0.055, 0.075, Math.cos(a) * 0.055, Math.cos(a) * 0.38, 0, -Math.sin(a) * 0.38);
+      ad(c, cyl(0.05, 0.05, 0.03, 12), RC.joint, 0, 0.165, 0);
+      ad(c, RB(0.17, 0.21, 0.13, 0.05), RC.shell, 0, 0.28, 0);
+      ad(c, RB(0.12, 0.08, 0.012, 0.01), RC.visor, 0, 0.3, 0.066);
+      for (let i = 0; i < 3; i++) ad(c, RB(0.018, 0.02 + i * 0.015, 0.004, 0.002), `*${acc}`, -0.03 + i * 0.03, 0.283 + i * 0.0075, 0.074);
+      ad(c, cyl(0.03, 0.035, 0.035, 10), RC.joint, 0, 0.4, 0);
+      rHead(c, acc, 0.415, { w: 0.16, h: 0.13, d: 0.14 });
+      ad(c, rsph(0.02, 8), RC.joint, 0.095, 0.35, 0);
+      ad(c, RB(0.035, 0.11, 0.04, 0.014), RC.shell2, 0.12, 0.31, 0.04, -0.7, 0, 0.25);
+      ad(c, cyl(0.008, 0.008, 0.07, 6), RC.dark, 0.14, 0.28, 0.1, -0.5, 0, 0);
+      ad(c, rtor(0.05, 0.009, 6, 22), RC.joint, 0.15, 0.32, 0.14);
+      const l = coll();
+      ad(l, cyl(0.046, 0.046, 0.004, 22), '#fde047', 0.15, 0.32, 0.14, Math.PI / 2);
+      o.lens = rlamp(l.b, '#fde047', { transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide });
+      o.lens.castShadow = false;
+      o.g.add(o.lens);
+    },
     // Охранник: пост-турникет — лампа (зелёная — пропускает, красная — остановил диалог), шлагбаум, щит
     guard(c, o) {
       ad(c, RB(0.2, 0.03, 0.2, 0.01), RC.joint, 0, 0.015, 0);
@@ -2116,6 +2135,10 @@ totalEmissiveRadiance += diffuseColor.rgb * texture2D(uLamp, vLamp.xy).rgb * uLa
       if (o.holo) {
         rset(o, o.holo, r.off ? dark : '#5eead4');
         o.holo.material.opacity = r.off ? 0.15 : fx.work ? 0.45 + 0.3 * Math.max(0, Math.sin(rt * 8)) : 0.35;
+      }
+      if (o.lens) {
+        rset(o, o.lens, r.off ? dark : fx.work ? (fast ? '#fffbe6' : '#fde047') : '#eab308');
+        o.lens.material.opacity = r.off ? 0.2 : fx.work ? 0.8 : 0.5;
       }
       if (o.lamp) {
         const stop = Boolean(r.stop);

@@ -275,6 +275,12 @@
             <p class="muted jr-small">${esc(t('ac.ai6.note'))}</p><ul class="ac-ai__list">${rows}</ul>
             <p class="muted jr-small">${esc(t('ac.ai6.never'))}</p></div>`;
         }
+        if (role.id === 'ai_analyst') {
+          const rows = role.sections.map((id) => aiRow(role, id, t(`ac.ai7.t.${id}`), '')).join('');
+          return `<div class="ac-ai__card" data-ac-ai-card="${esc(role.id)}"><h4><span class="ac-ai__num">7</span> ${esc(t('ac.ai7.title'))}</h4>
+            <p class="muted jr-small">${esc(t('ac.ai7.note'))}</p><ul class="ac-ai__list">${rows}</ul>
+            <p class="muted jr-small">${esc(t('ac.ai7.never'))}</p></div>`;
+        }
         // 🧠 ИИ-агенты (Совет): потолок, как у ③, — только «смотрит» / «нет»
         if (role.agent) {
           const sees = role.sections.filter((id) => role.perms[id] === 'view');

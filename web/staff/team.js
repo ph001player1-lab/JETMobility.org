@@ -22,7 +22,7 @@
   const TYPE_ICON = { person: '👤', agent: '🧠', bot: '🤖', ai: '🤖', script: '⚙' };
   const typeOf = (x) => (x.kind === 'ai' ? (x.tier === 'head' ? 'agent' : 'bot') : x.kind);
   const STATUS_ICON = { active: '🟢', paused: '⏸️', fired: '⛔', vacant: '＋' };
-  const N_MARK = ['', '①', '②', '③', '④', '⑤', '⑥'];
+  const N_MARK = ['', '①', '②', '③', '④', '⑤', '⑥', '⑦'];
   const VIEW_KEY = 'jr_team_view';
   // Период журнала: [сколько дней назад начало, сколько дней назад конец] по времени Пхукета
   const PERIODS = { today: [0, 0], yesterday: [1, 1], week: [6, 0], month: [29, 0] };
@@ -351,6 +351,7 @@
         case 'bot_reply': return ['💬', `${t('tm.j.botReply', { ch: chName(e.channel) })}${times(e.n)}`];
         case 'bot_request': return ['📨', `${t('tm.j.botRequest')}${req} (${chName(e.channel)})`];
         case 'ai_error': return ['⚠️', `${t('tm.j.aiError')}${times(e.n)}`];
+        case 'analyst': return [{ link: '🔗', status: '✅', field: '✍️', merge: '🧩' }[e.kind] || '🔎', `${tOr(`tm.j.an.${e.kind}`, e.kind)}${e.undone ? ` · ${t('tm.j.cancelled')}` : ''}`];
         case 'ai_task': {
           const who = e.for ? byActor(e.for) : null;
           return ['🧠', `${tOr(`tm.j.p.${e.purpose}`, t('tm.j.p.other'))}${times(e.n)}${who ? ` · ${t('tm.j.forWhom', { name: nameOf(who) })}` : ''}${e.usd ? ` · $${Number(e.usd).toFixed(e.usd < 0.1 ? 3 : 2)}` : ''}`];
@@ -480,6 +481,8 @@
         cells = `${cnt(t('tm.m.ledRead'), m.read)}${cnt(t('tm.m.ledMoney'), m.money)}${cnt(t('tm.m.ledPhotos'), m.photos)}${cnt(t('tm.m.runs'), m.runs)}${cost('tm.m.perMoney', m.money)}`;
       } else if (x.id === 'dispatcher') {
         cells = `${cnt(t('tm.m.dspRead'), m.read)}${cnt(t('tm.m.dspRelevant'), m.relevant)}${cnt(t('tm.m.runs'), m.runs)}${cost('tm.m.perNote', m.read)}`;
+      } else if (x.id === 'analyst') {
+        cells = `${cnt(t('tm.m.anDone'), m.done)}${cnt(t('tm.m.anUndone'), m.undone)}${cnt(t('tm.m.runs'), m.runs)}${cost('tm.m.perAction', m.done)}`;
       } else if (x.id === 'inspector') {
         cells = `${cnt(t('tm.m.insKm'), m.km || 0)}${cnt(t('tm.m.insRead'), m.read)}${cnt(t('tm.m.insDamage'), m.damage)}${cnt(t('tm.m.insTasks'), m.tasks)}${cnt(t('tm.m.runs'), m.runs)}${cost('tm.m.perNote', m.read)}`;
       } else {

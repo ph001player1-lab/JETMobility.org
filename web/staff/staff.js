@@ -105,17 +105,29 @@
   ICONS.team = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20 7h-5V4c0-1.1-.9-2-2-2h-2c-1.1 0-2 .9-2 2v3H4c-1.1 0-2 .9-2 2v11c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V9c0-1.1-.9-2-2-2zM9 12c.83 0 1.5.67 1.5 1.5S9.83 15 9 15s-1.5-.67-1.5-1.5S8.17 12 9 12zm3 6H6v-.43c0-.6.36-1.15.92-1.39.64-.28 1.34-.43 2.08-.43s1.44.15 2.08.43c.55.24.92.78.92 1.39V18zm1-9h-2V4h2v5zm5 7.5h-4V15h4v1.5zm0-3h-4V12h4v1.5z"/></svg>';
   // грузовичок — «🚚 Логистика» (отчёт Диспетчера по курьерам)
   ICONS.logistics = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20 8h-3V4H3c-1.1 0-2 .9-2 2v11h2c0 1.66 1.34 3 3 3s3-1.34 3-3h6c0 1.66 1.34 3 3 3s3-1.34 3-3h2v-5l-3-4zM6 18.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm13.5-9 1.96 2.5H17V9.5h2.5zM18 18.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/></svg>';
+  // лупа — «🔎 Аналитик» (ИИ-бот ⑦: сверка портала, группы и Автопроката)
+  ICONS.analyst = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14zm-2.5-4h1.5v2H7v-2zm2-3h1.5v5H9V7zm2 2h1.5v3H11V9z"/></svg>';
   // «💬 Переписки» (раньше «Боты» и «Диалоги»): два облачка
   ICONS.bots = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 6h-2v9H6v2c0 .55.45 1 1 1h11l4 4V7c0-.55-.45-1-1-1zm-4 6V3c0-.55-.45-1-1-1H3c-.55 0-1 .45-1 1v14l4-4h10c.55 0 1-.45 1-1z"/></svg>';
   ICONS.service = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z"/></svg>';
   // книга — «📚 Правила компании»
   ICONS.rules = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM9 4h2v5l-1-.75L9 9V4zm9 16H6V4h1v9l3-2.25L13 13V4h5v16z"/></svg>';
-  const ALL_TABS = ['cabinet', 'invest', 'overview', 'fleet', 'price', 'journal', 'calendar', 'requests', 'service', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'bots', 'team', 'logistics', 'scheme', 'server', 'rules', 'settings', 'access', 'tickets'];
+  const ALL_TABS = ['cabinet', 'invest', 'overview', 'fleet', 'price', 'journal', 'calendar', 'requests', 'service', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'bots', 'team', 'logistics', 'analyst', 'scheme', 'server', 'rules', 'settings', 'access', 'tickets'];
   // Внизу на телефоне помещается 6 кнопок; если вкладок больше — последние уходят в «Ещё»
   const BOTTOM_MAX = 6;
   // Главные кнопки внизу по роли — первыми (остальные по общему порядку, лишние — в «Ещё»)
   // Механик: «🔧 Сервис» — главная вкладка (открывается первой), за ней календарь
   const BOTTOM_FIRST = { manager: ['requests', 'fleet', 'calendar', 'ops'], mechanic: ['service', 'calendar'] };
+  // «Ещё» на телефоне: если спрятанных вкладок много (у владельца и админа — около 20), они идут
+  // плитками по группам, а окно прокручивается — иначе список не помещается на экран
+  const MORE_GROUPS = [
+    ['sales', ['requests', 'crm', 'ops', 'docs', 'price', 'marketing', 'cabinet']],
+    ['fleet', ['overview', 'fleet', 'calendar', 'service', 'logistics', 'journal']],
+    ['money', ['finance', 'invest']],
+    ['team', ['team', 'analyst', 'bots', 'game', 'rules']],
+    ['system', ['settings', 'access', 'scheme', 'server', 'tickets']]
+  ];
+  const MORE_FLAT_MAX = 6;
   // Вкладка видна, если у роли есть хотя бы одно из этих прав (настраивает админ на вкладке «Доступы»)
   const TAB_PERMISSION = {
     overview: ['overview.view'], fleet: ['fleet.view'], price: ['price.view'], calendar: ['calendar.view'], requests: ['requests.view'],
@@ -141,6 +153,8 @@
     team: [],
     // «🚚 Логистика» — отчёт Диспетчера ⑥ по курьерам (владелец и админ, позже — помощник Логист)
     logistics: [],
+    // «🔎 Аналитик» — журнал, вопросы и план ИИ-бота ⑦ (владелец и админ)
+    analyst: [],
     // «📚 Правила компании» — читают все сотрудники и агенты (кроме инвесторов), меняют владелец и админ
     rules: [],
     // «Кабинет» — по привязке к источнику агента (не по роли) или просмотр из «Маркетинга»
@@ -218,7 +232,7 @@
     }
     if (back) back.hidden = !show;
   }
-  const tabs = () => ALL_TABS.filter((id) => (id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' ? Boolean(state.user) : id === 'rules' ? Boolean(state.user) && state.user.role !== 'investor' : id === 'game' ? gameOn() : id === 'team' || id === 'logistics' ? ['owner', 'admin'].includes(state.user?.role) : TAB_PERMISSION[id].some(can)))
+  const tabs = () => ALL_TABS.filter((id) => (id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' ? Boolean(state.user) : id === 'rules' ? Boolean(state.user) && state.user.role !== 'investor' : id === 'game' ? gameOn() : id === 'team' || id === 'logistics' || id === 'analyst' ? ['owner', 'admin'].includes(state.user?.role) : TAB_PERMISSION[id].some(can)))
     .map((id) => ({ id, title: t(`tab.${id}`) }));
 
   // Календарь по умолчанию — полгода вперёд с сегодня (масштаб как был на 60 днях: 24px на день),
@@ -635,6 +649,7 @@
     if (state.tab === 'bots') bots.load();
     if (state.tab === 'team') team.load();
     if (state.tab === 'logistics') logistics.load();
+    if (state.tab === 'analyst') analyst.load();
     // «📚 Правила»: грузим сразу у всех — значок «🆕», если правила поменялись
     if (tabs().some((tab) => tab.id === 'rules')) rules.load();
     if (state.tab === 'crm') crm.load();
@@ -864,8 +879,23 @@
         + (hiddenErrors ? badgeHtml({ kind: 'error', n: hiddenErrors }) : hiddenWarns ? badgeHtml({ kind: 'warn', n: hiddenWarns }) : '');
       bottom.innerHTML = `${main.map(button).join('')}
         <button type="button" data-more aria-label="${esc(more)}" title="${esc(more)}" aria-expanded="${state.moreOpen}" ${inRest ? 'aria-current="page"' : ''}>${ICONS.more}<span class="tab__label">${esc(more)}</span>${moreDot}</button>
-        ${state.moreOpen ? `<div class="tabs-more" role="menu">${rest.map(button).join('')}${extras.join('')}</div>` : ''}`;
+        ${state.moreOpen ? moreMenu(rest, button, extras) : ''}`;
     }
+    // Открытое «Ещё» поверх строки помощника и круглых кнопок (они ниже по слою)
+    document.body.classList.toggle('more-open', Boolean(state.moreOpen && bottom.querySelector('.tabs-more')));
+  }
+
+  /** Окно «Ещё»: короткий список — строками, длинный — плитками по группам */
+  function moreMenu(rest, button, extras) {
+    if (rest.length <= MORE_FLAT_MAX) return `<div class="tabs-more" role="menu">${rest.map(button).join('')}${extras.join('')}</div>`;
+    const inGroups = new Set(MORE_GROUPS.flatMap(([, ids]) => ids));
+    const groups = MORE_GROUPS.map(([g, ids]) => [g, rest.filter((tab) => ids.includes(tab.id))]);
+    groups.push(['other', rest.filter((tab) => !inGroups.has(tab.id))]);
+    const html = groups.filter(([, list]) => list.length).map(([g, list]) => `<div class="tabs-more__group" role="group" aria-label="${esc(t(`tab.grp.${g}`))}">
+        <div class="tabs-more__title">${esc(t(`tab.grp.${g}`))}</div>
+        <div class="tabs-more__grid">${list.map(button).join('')}</div>
+      </div>`).join('');
+    return `<div class="tabs-more tabs-more--groups" role="menu">${html}${extras.length ? `<div class="tabs-more__extra">${extras.join('')}</div>` : ''}</div>`;
   }
 
   /* ------------------------------------- Установка на телефон как приложение */
@@ -1467,6 +1497,7 @@
     if (tab === 'bots') bots.load();
     if (tab === 'team') team.load();
     if (tab === 'logistics') logistics.load();
+    if (tab === 'analyst') analyst.load();
     if (tab === 'rules') rules.load();
     if (tab === 'crm') crm.load();
     if (tab === 'marketing') marketing.load();
@@ -1574,7 +1605,7 @@
    * быстро, после входа в портал, когда страница свободна, браузер заранее скачивает игру и 3D-графику
    * (кроме режима экономии трафика и выбранной 2D-графики). Сама игра при этом не запускается.
    */
-  const GAME_FILES = { game: 'game.js?v=53', g3d: 'game3d.js?v=11', three: 'vendor/three.module.min.js' };
+  const GAME_FILES = { game: 'game.js?v=55', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
   window.STAFF_GAME_FILES = GAME_FILES;
   let gamePreloaded = false;
   function preloadGame() {
@@ -1653,6 +1684,8 @@
     if (state.tab === 'team' && (!view.querySelector('.tm') || team.canRefresh())) view.innerHTML = team.render();
     // «Логистика»: пока раскрыт курьер — фоновое обновление вкладку не трогает
     if (state.tab === 'logistics' && (!view.querySelector('.lg') || logistics.canRefresh())) view.innerHTML = logistics.render();
+    // «Аналитик»: пока раскрыт список или идёт действие — фоновое обновление вкладку не трогает
+    if (state.tab === 'analyst' && (!view.querySelector('.an') || analyst.canRefresh())) view.innerHTML = analyst.render();
     // «Правила»: пока правят пункт или таблицу предоплаты — фоновое обновление вкладку не трогает
     if (state.tab === 'rules' && (!view.querySelector('.rl') || rules.canRefresh())) view.innerHTML = rules.render();
     if (state.tab === 'crm') view.innerHTML = crm.render();
@@ -2006,6 +2039,18 @@
     // «⚙ Правила» и выключенный Диспетчер — во вкладке «Персонал»
     openTeam: (view) => { team.setView(view); setTab('team'); },
     rerender: () => { if (state.tab === 'logistics') $('#view').innerHTML = logistics.render(); }
+  });
+
+  /* ---------------------------------------------------- Вкладка «🔎 Аналитик» */
+
+  const analyst = window.STAFF_ANALYST.create({
+    api, t, tn, esc,
+    locale: () => LOCALES[lang],
+    lang: () => lang,
+    openVehicle: (plate) => openVehicle(plate),
+    // Карточка Аналитика ⑦ (модель, пауза, инструкция) — во вкладке «Персонал»
+    openTeamMember: (key) => { team.openMember(key); setTab('team'); },
+    rerender: () => { if (state.tab === 'analyst') $('#view').innerHTML = analyst.render(); }
   });
 
   /* ------------------------------------------------- Вкладка «📚 Правила компании» */
@@ -4257,6 +4302,7 @@
       if (state.tab === 'tickets' && tickets.onClick(event)) return;
       if (state.tab === 'team' && team.onClick(event)) return;
       if (state.tab === 'logistics' && logistics.onClick(event)) return;
+      if (state.tab === 'analyst' && analyst.onClick(event)) return;
       if (state.tab === 'rules' && rules.onClick(event)) return;
       if (state.tab === 'scheme' && scheme.onClick(event)) return;
       if (state.tab === 'ops' && ops.onClick(event)) return;
