@@ -50,10 +50,14 @@ const q = {
   all: db.raw.prepare('SELECT * FROM marketing_sources ORDER BY id'),
   byId: db.raw.prepare('SELECT * FROM marketing_sources WHERE id = ?'),
   byCode: db.raw.prepare('SELECT * FROM marketing_sources WHERE code = ?'),
-  insert: db.raw.prepare(`INSERT INTO marketing_sources (name, kind, code, host, contact, channels, cost_type, cost_value, badge, color, notes, col, row, active, created_at, updated_at)
-    VALUES (@name, @kind, @code, @host, @contact, @channels, @cost_type, @cost_value, @badge, @color, @notes, @col, @row, @active, @at, @at)`),
+  insert: db.raw.prepare(`INSERT INTO marketing_sources (name, kind, code, host, contact, channels, cost_type, cost_value, badge, color, notes, col, row, active,
+    own_price, can_advance, payout_to, created_at, updated_at)
+    VALUES (@name, @kind, @code, @host, @contact, @channels, @cost_type, @cost_value, @badge, @color, @notes, @col, @row, @active,
+    @own_price, @can_advance, @payout_to, @at, @at)`),
   update: db.raw.prepare(`UPDATE marketing_sources SET name = @name, kind = @kind, code = @code, host = @host, contact = @contact, channels = @channels,
-    cost_type = @cost_type, cost_value = @cost_value, badge = @badge, color = @color, notes = @notes, active = @active, updated_at = @at WHERE id = @id`),
+    cost_type = @cost_type, cost_value = @cost_value, badge = @badge, color = @color, notes = @notes, active = @active,
+    own_price = @own_price, can_advance = @can_advance, payout_to = @payout_to, updated_at = @at WHERE id = @id`),
+  payoutTo: db.raw.prepare('UPDATE marketing_sources SET payout_to = ?, updated_at = ? WHERE id = ?'),
   place: db.raw.prepare('UPDATE marketing_sources SET col = ?, row = ?, updated_at = ? WHERE id = ?'),
   remove: db.raw.prepare('DELETE FROM marketing_sources WHERE id = ?'),
   visit: db.raw.prepare(`INSERT INTO marketing_visits (day, code, n) VALUES (?, ?, 1)
@@ -87,7 +91,8 @@ if (db.getSetting('marketing_seeded') !== '1') {
   for (const s of seed) {
     q.insert.run({
       name: s.name, kind: s.kind, code: s.code, host: s.host || null, contact: s.contact || null, channels: JSON.stringify(s.channels),
-      cost_type: 'none', cost_value: 0, badge: s.badge || null, color: s.color || null, notes: null, col: s.col, row: s.row, active: 1, at
+      cost_type: 'none', cost_value: 0, badge: s.badge || null, color: s.color || null, notes: null, col: s.col, row: s.row, active: 1,
+      own_price: 1, can_advance: 1, payout_to: null, at
     });
   }
   db.setSetting('marketing_seeded', '1');
@@ -112,7 +117,9 @@ const rowOf = (r) => r && {
   id: r.id, name: r.name, kind: r.kind, code: r.code, host: r.host || '', contact: r.contact || '',
   channels: parseJson(r.channels, []).filter((c) => CHANNELS.includes(c)),
   costType: r.cost_type, costValue: r.cost_value || 0, badge: r.badge || '', color: r.color || '', notes: r.notes || '',
-  col: r.col, row: r.row, active: Boolean(r.active)
+  col: r.col, row: r.row, active: Boolean(r.active),
+  // Агент: «Своя цена» брони, аванс комиссии до конца аренды, куда переводить комиссию
+  ownPrice: r.own_price !== 0, canAdvance: r.can_advance !== 0, payoutTo: r.payout_to || ''
 };
 
 export const sourceByCode = (code) => rowOf(q.byCode.get(String(code || '').toLowerCase()));
@@ -210,6 +217,9 @@ export function saveSource(input) {
     color: /^#[0-9a-f]{6}$/i.test(input.color || '') ? input.color : null,
     notes: String(input.notes || '').trim().slice(0, 1000) || null,
     active: input.active === false ? 0 : 1,
+    own_price: (input.ownPrice ?? old?.ownPrice ?? true) === false ? 0 : 1,
+    can_advance: (input.canAdvance ?? old?.canAdvance ?? true) === false ? 0 : 1,
+    payout_to: (input.payoutTo === undefined ? old?.payoutTo : String(input.payoutTo || '').trim().slice(0, 300)) || null,
     at: new Date().toISOString()
   };
   let id = old?.id;
@@ -217,6 +227,11 @@ export function saveSource(input) {
   else id = Number(q.insert.run({ ...row, col: null, row: null }).lastInsertRowid);
   if (input.manual && typeof input.manual === 'object') setManual(id, input.manual);
   return id;
+}
+
+/** Куда переводить комиссию — агент пишет сам в кабинете (админ — в карточке источника) */
+export function setPayoutTo(id, text) {
+  q.payoutTo.run(String(text || '').trim().slice(0, 300) || null, new Date().toISOString(), Number(id) || 0);
 }
 
 export function placeSource(id, col, row) {

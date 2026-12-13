@@ -68,6 +68,8 @@ const q = {
     AND created_at >= ? AND created_at < ?`),
   accruedBetween: db.raw.prepare('SELECT COALESCE(SUM(amount), 0) n FROM agent_commissions WHERE source_id = ? AND accrued_at >= ? AND accrued_at < ?'),
   lastActive: db.raw.prepare('SELECT MAX(day) d FROM staff_activity WHERE email = ?'),
+  opForm: db.raw.prepare('SELECT form FROM op_drafts WHERE id = ?'),
+  accrueOwn: db.raw.prepare('UPDATE agent_commissions SET own_share = ? WHERE key = ?'),
   lastLogin: db.raw.prepare('SELECT MAX(created_at) at FROM staff_sessions WHERE email = ?')
 };
 
@@ -167,6 +169,33 @@ addTakenListener(async (request) => {
   }));
 });
 
+/* ----------------------------------------------------- «Своя цена» агента */
+
+/**
+ * Условия агента для брони: % комиссии источника и можно ли «Своя цена» (решение владельца 13.12).
+ * Своя цена — не ниже прайса; доля компании — прайс × (100 − %), агенту — цена минус доля
+ */
+export function agentPriceTerms(staff) {
+  const s = staff?.sourceId ? sourceById(staff.sourceId) : null;
+  if (!s) return { percent: 0, ownPrice: false };
+  return { percent: percentOf(s), ownPrice: s.ownPrice !== false };
+}
+
+/** Доля компании при «Своей цене»: прайс × (100 − %) (при 0 % — весь прайс) */
+export const ownPriceShare = (list, percent) => round((Number(list) || 0) * (100 - (Number(percent) || 0)) / 100);
+
+/**
+ * Доля компании за аренду при «Своей цене»: на фактические дни — пропорционально дням брони
+ * (аренду сократили или продлили). agentPrice — из формы брони { share, days }
+ */
+export function ownShareFor(agentPrice, rentalDaysActual) {
+  const share = Number(agentPrice?.share) || 0;
+  const days = Number(agentPrice?.days) || 0;
+  if (!share) return 0;
+  if (!days || !rentalDaysActual || rentalDaysActual === days) return round(share);
+  return round((share * rentalDaysActual) / days);
+}
+
 /* ------------------------------------------------------ Начисление комиссии */
 
 let accruing = null;
@@ -180,8 +209,34 @@ export function accrueCommissions(now = Date.now()) {
   return accruing;
 }
 
+/** «Своя цена» брони агента (из формы брони) или null */
+function agentPriceOf(opId) {
+  if (!opId) return null;
+  try {
+    const p = JSON.parse(q.opForm.get(opId)?.form || '{}')?.agentPrice;
+    return p?.mode === 'own' && Number(p.share) > 0 ? p : null;
+  } catch { return null; }
+}
+
+/** Дней аренды по датам (как в брони: 10.12–19.12 — 9 суток) */
+const daysOf = (from, to) => (from && to ? Math.max(1, Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS)) : 0);
+
+/**
+ * Комиссия агента за аренду: обычный % от суммы аренды или «Своя цена» — сумма аренды минус доля
+ * компании (на фактические дни), не меньше 0. { amount, percent, share }
+ */
+export function rentalCommission(rental, percent) {
+  const own = agentPriceOf(rental.opId);
+  if (own) {
+    const share = ownShareFor(own, daysOf(rental.from, rental.to));
+    return { amount: Math.max(0, round(rental.rent - share)), percent: own.percent ?? percent, share };
+  }
+  return { amount: round((rental.rent * percent) / 100), percent, share: null };
+}
+
 async function doAccrue(now) {
-  const sources = allSources().filter((s) => percentOf(s) > 0);
+  // «Своя цена» бывает и у агента с 0 %: его доля — цена выше прайса
+  const sources = allSources().filter((s) => percentOf(s) > 0 || s.ownPrice !== false);
   if (!sources.length) return 0;
   const rentals = await requestRentals(now);
   const silent = db.getSetting('agent_commissions_init') !== '1';
@@ -191,11 +246,12 @@ async function doAccrue(now) {
       for (const rental of rentals.get(r.id)?.rentals || []) {
         // Комиссия — только с суммы аренды: доставка, топливо, ремонт и другие доп. услуги не в счёт
         if (!rental.ended || rental.rent <= 0) continue;
-        const percent = percentOf(s);
-        const amount = round((rental.rent * percent) / 100);
+        const { amount, percent, share } = rentalCommission(rental, percentOf(s));
+        if (share === null && !percent) continue;
         const key = `${s.id}|${rental.key}`;
         const info = q.accrue.run(key, s.id, r.id, rental.model, rental.plates.join(', '), rental.from, rental.to, rental.rent, percent, amount, nowIso());
         if (!info.changes) continue;
+        if (share !== null) q.accrueOwn.run(share, key);
         if (!fresh.has(s.id)) fresh.set(s.id, []);
         fresh.get(s.id).push({ ...rental, sum: rental.rent, amount });
       }
@@ -326,9 +382,10 @@ export async function agentCabinetData(staff, url) {
     const x = rentals.get(r.id) || { booked: false, rentals: [] };
     const list = x.rentals.map((rental) => {
       const done = accruedKeys.has(`${s.id}|${rental.key}`);
-      const amount = round((rental.rent * percent) / 100);
+      const { amount, share } = rentalCommission(rental, percent);
       if (!done && !rental.ended) pending += amount;
-      return { model: rental.model, from: rental.from, to: rental.to, sum: rental.rent, active: rental.active, ended: rental.ended, accrued: done, commission: amount };
+      return { model: rental.model, from: rental.from, to: rental.to, sum: rental.rent, active: rental.active, ended: rental.ended, accrued: done, commission: amount,
+        ownShare: share };
     });
     const stage = list.length ? 'rental' : x.booked ? 'booked' : r.status === 'taken' ? 'taken' : 'new';
     return {
@@ -347,7 +404,8 @@ export async function agentCabinetData(staff, url) {
     links: sourceLinks(s),
     visits: { days30: q.visits.get(s.code, since30).n, total: q.visits.get(s.code, '0000-00-00').n },
     commission: { percent, accrued, paid, balance, pending: round(pending) },
-    accruals: accruals.map((a) => ({ requestId: a.request_id, model: a.model, from: a.date_from, to: a.date_to, sum: a.sum, percent: a.percent, amount: a.amount, at: a.accrued_at })),
+    accruals: accruals.map((a) => ({ requestId: a.request_id, model: a.model, from: a.date_from, to: a.date_to, sum: a.sum, percent: a.percent, amount: a.amount, at: a.accrued_at,
+      ownShare: a.own_share ?? null })),
     payouts: payouts.map((p) => ({ id: p.id, amount: p.amount, date: p.paid_on, method: p.method || '', note: p.note || '', by: p.by_name || p.by_email || '' })),
     requests,
     // Наличные на руках: свои — агенту вне офиса; в просмотре — у каждого агента источника

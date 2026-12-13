@@ -947,7 +947,7 @@ export async function requestRentals(now = Date.now()) {
 function withAgentMarks(out, clients, today) {
   let marks = [];
   try {
-    marks = db.raw.prepare("SELECT request_id, plates, date_from, date_to FROM agent_marks WHERE state = 'set' AND request_id IS NOT NULL").all();
+    marks = db.raw.prepare("SELECT ref, request_id, plates, date_from, date_to FROM agent_marks WHERE state = 'set' AND request_id IS NOT NULL").all();
   } catch { return out; }   // таблицы ещё нет (старая база в тестах)
   if (!marks.length) return out;
   const claimed = new Map();   // ключ аренды → заявка агента
@@ -958,6 +958,8 @@ function withAgentMarks(out, clients, today) {
     entry.booked = true;
     const plates = new Set(String(m.plates || '').split(',').filter(Boolean).map(plateKey));
     if (!plates.size || !m.date_from) continue;
+    // Бронь агента из портала: по ней «Своя цена» (доля компании — в форме брони)
+    const opId = /^op:\d+$/.test(m.ref || '') ? Number(m.ref.slice(3)) : null;
     const lo = Date.parse(`${m.date_from}T00:00:00Z`) - 3 * DAY_MS;
     const hi = Date.parse(`${m.date_to || m.date_from}T00:00:00Z`) + DAY_MS;
     for (const rental of all) {
@@ -967,9 +969,10 @@ function withAgentMarks(out, clients, today) {
       if (!(at >= lo && at < hi)) continue;
       const key = `${rental.plates[0] || rental.model || 'unit'}|${from}`;
       claimed.set(key, m.request_id);
-      if (entry.rentals.some((x) => x.key === key)) continue;
+      const had = entry.rentals.find((x) => x.key === key);
+      if (had) { if (opId && !had.opId) had.opId = opId; continue; }
       entry.rentals.push({
-        key, model: rental.model || null, plates: rental.plates, from, to: rental.to || null, startTs: rental.startTs,
+        key, opId, model: rental.model || null, plates: rental.plates, from, to: rental.to || null, startTs: rental.startTs,
         sum: rental.ws ? rental.ws.sum : Math.round(rental.revenue), rent: rental.ws ? rental.ws.rent : Math.round(rental.rent || 0),
         active: Boolean(rental.active), ended: !rental.active && Boolean(rental.returnedAt || !rental.to || rental.to < today)
       });

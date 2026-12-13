@@ -235,7 +235,7 @@
 
     function renderMoney(d) {
       const acc = d.accruals.map((a) => `
-        <tr><td>${dm(a.from)}–${dm(a.to)}</td><td>${esc(a.model || '—')}</td><td class="num">${esc(money(a.sum))}</td><td class="num cab-pctcol">${a.percent}%</td><td class="num"><b>${esc(money(a.amount))}</b></td></tr>`).join('');
+        <tr><td>${dm(a.from)}–${dm(a.to)}</td><td>${esc(a.model || '—')}</td><td class="num">${esc(money(a.sum))}</td><td class="num cab-pctcol">${a.ownShare != null ? `<span title="${esc(t('cab.ownShare', { sum: money(a.ownShare) }))}">✏️</span>` : `${a.percent}%`}</td><td class="num"><b>${esc(money(a.amount))}</b></td></tr>`).join('');
       const pays = d.payouts.map((p) => `
         <li>
           <b>${esc(money(p.amount))}</b> · ${esc(dmy(p.date))}${p.method ? ` · ${esc(p.method === 'kept_cash' ? t('cab.keptCash') : p.method)}` : ''}${p.note ? ` · ${esc(p.note)}` : ''}

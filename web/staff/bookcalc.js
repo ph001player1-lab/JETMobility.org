@@ -91,7 +91,11 @@
     row(`💵 <b>${esc(t(where))}</b>`, `<b>${esc(money(c.collect))}</b>${extra ? ` <span class="muted">(${esc(extra)})</span>` : ''}${c.collectForeign ? ` + <b>${esc(foreign(c.collectForeign.amount, c.collectForeign.cur))}</b> <span class="muted">(${esc(t('bk.c.depShort'))})</span>` : ''}`, 'bk-calc__collect');
     // Комиссия агента — сервер присылает только владельцу, админу и самому агенту
     if (c.commission) {
-      row(`🤝 ${esc(t('bk.c.commission', { name: c.commission.name || '' }))}`, esc(`${c.commission.percent}% × ${money(c.commission.base)} = ${money(c.commission.amount)}`), 'bk-calc__com');
+      const cm = c.commission;
+      // «Своя цена»: агенту — аренда минус доля компании (прайс × (100 − %))
+      row(`🤝 ${esc(t('bk.c.commission', { name: cm.name || '' }))}`, esc(cm.own
+        ? `${money(cm.base)} − ${t('bk.c.share', { pct: 100 - (cm.percent || 0) })} ${money(cm.share)} = ${money(cm.amount)}`
+        : `${cm.percent}% × ${money(cm.base)} = ${money(cm.amount)}`), 'bk-calc__com');
     }
     return `<div class="bk-calc"><b class="bk-calc__title">🧮 ${esc(t('bk.c.title'))}</b>
       <table class="bk-calc__t"><tbody>${rows.join('')}</tbody></table>

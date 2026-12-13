@@ -67,7 +67,7 @@ import { saveClient, clientByContact, clientForPrepay } from './crm.js';
 import { prepayPlan, prepayCheck, levelOf, PREPAY_REASONS } from './prepay.js';
 import { recordPrepayReview } from './prepayReviews.js';
 import { discountSettings, recordBookingDiscount, setDecisionHandler, settleCharges, OTHER as OTHER_REASON } from './discounts.js';
-import { agentBookingRequest } from './agent.js';
+import { agentBookingRequest, agentPriceTerms, ownPriceShare } from './agent.js';
 import { markOwnBooking } from './agentMarks.js';
 import { addServiceRecord, dropServiceOfOp, CareError } from './vehicleCare.js';
 
@@ -221,7 +221,8 @@ export async function opQuote(staff, req, res, url) {
   const to = String(url.searchParams.get('to') || '').slice(0, 10);
   const iso = /^\d{4}-\d{2}-\d{2}$/;
   // Агенту вне офиса — его порог скидки и причины (своя цена ниже прайса — с причиной)
-  const agent = isExternal(staff) ? (({ agentPct, approvePct, reasons }) => ({ limit: Math.min(agentPct, approvePct), reasons, other: OTHER_REASON }))(discountSettings()) : null;
+  const agent = isExternal(staff) ? (({ agentPct, approvePct, reasons }) => ({ limit: Math.min(agentPct, approvePct), reasons, other: OTHER_REASON,
+    ...agentPriceTerms(staff) }))(discountSettings()) : null;
   if (!v || !iso.test(from) || !iso.test(to) || to < from) return sendJson(res, 200, { quote: null, delivery, agent });
   const { pricing } = await getFleet();
   const quote = quotePlate(pricing, plateKey(v.plate), from, to);
@@ -277,7 +278,8 @@ export async function opFree(staff, req, res, url) {
 
 /**
  * Бронь агента вне офиса: техника должна быть свободна; своя цена ниже прайса — с причиной.
- * Возвращает { base } — цену по прайсу (для записи скидки) или null
+ * «Своя цена» (agentPriceMode 'own'): не ниже прайса, доля компании — прайс × (100 − %), агенту — остальное.
+ * Возвращает { base, agentPrice } — цену по прайсу (для записи скидки) и условия «Своей цены» (или null)
  */
 export async function agentBookingCheck(staff, vehicle, from, to, f, exceptOpId = null) {
   if (!isExternal(staff)) return null;
@@ -286,6 +288,14 @@ export async function agentBookingCheck(staff, vehicle, from, to, f, exceptOpId 
   const { pricing } = await getFleet();
   const base = quotePlate(pricing, plateKey(vehicle.plate), from, to)?.total || null;
   const total = int(f.total) || 0;
+  if (f.agentPriceMode === 'own') {
+    const terms = agentPriceTerms(staff);
+    if (!terms.ownPrice) throw new HttpError(403, 'agent_own_price_off');
+    if (!base) throw new HttpError(400, 'agent_own_no_list');
+    if (total < base) throw new HttpError(400, 'agent_own_below_list');
+    const share = ownPriceShare(base, terms.percent);
+    return { base, agentPrice: { mode: 'own', list: base, percent: terms.percent, share, agent: total - share, days: rentalDays(from, to) } };
+  }
   if (base && total < base) {
     const reason = text(f.discountReason, 60);
     if (!reason) throw new HttpError(400, 'discount_reason_required');
@@ -1125,7 +1135,12 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     if (missing) throw new HttpError(400, missing);
     // Агент вне офиса: только свободная техника; своя цена ниже прайса — с причиной (скидку запишем после брони)
     const agentCheck = await agentBookingCheck(staff, vehicle, from, to, f);
-    if (agentCheck) f.priceBase = agentCheck.base || '';
+    if (agentCheck) {
+      f.priceBase = agentCheck.base || '';
+      // «Своя цена» агента: доля компании и его часть — в форме брони (по ним начислится комиссия)
+      if (agentCheck.agentPrice) f.agentPrice = agentCheck.agentPrice;
+      else delete f.agentPrice;
+    } else delete f.agentPrice;
     const paid = num(f.paid) || 0;
     const total = int(f.total) || 0;
     // Предоплата может покрыть и доставку, и залог в батах — не больше всей суммы брони

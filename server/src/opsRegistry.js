@@ -412,7 +412,10 @@ export async function opsEdit(staff, req, res) {
     // Агент вне офиса: другая техника или даты — только если свободны (дни этой же брони не мешают);
     // цена ниже прайса — с причиной, как в новой брони
     if (isExternal(staff) && (keyOf(vehicle.plate) !== keyOf(ev.plate) || from !== ev.date_from || to !== ev.date_to || total !== int(form.total))) {
-      await agentBookingCheck(staff, vehicle, from, to, { total, discountReason: ch.discountReason ?? form.discountReason, discountComment: ch.discountComment ?? form.discountComment }, r.id);
+      const agentCheck = await agentBookingCheck(staff, vehicle, from, to, { total, discountReason: ch.discountReason ?? form.discountReason, discountComment: ch.discountComment ?? form.discountComment,
+        agentPriceMode: form.agentPrice?.mode === 'own' ? 'own' : undefined }, r.id);
+      // «Своя цена»: доля компании — по прайсу новых дат или техники
+      if (agentCheck?.agentPrice) form.agentPrice = agentCheck.agentPrice;
     }
     const paid = ch.paid === undefined ? null : (num(ch.paid) || 0);
     const method = ch.payMethod === undefined ? undefined : (PAY_METHODS.includes(ch.payMethod) ? ch.payMethod : null);

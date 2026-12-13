@@ -1877,7 +1877,8 @@ export const MIGRATIONS = [
   { version: 46, name: 'Правила компании: разделы базы знаний, журнал изменений, предоплата брони', up: companyRules },
   { version: 47, name: 'Предоплата брони ниже правил: список владельцу и админу', up: prepayReviews },
   { version: 48, name: 'Договоры из отчётов рабочей группы: какой отчёт в каком договоре', up: groupContracts },
-  { version: 49, name: 'Бронь с сайта через WhatsApp или Telegram: черновик заявки с кодом', up: siteDrafts }
+  { version: 49, name: 'Бронь с сайта через WhatsApp или Telegram: черновик заявки с кодом', up: siteDrafts },
+  { version: 50, name: 'Агент: своя цена брони, запрос выплаты комиссии (аванс), куда переводить', up: agentOwnPrice }
 ];
 
 /**
@@ -2154,6 +2155,47 @@ function prepayReviews(db) {
     );
     CREATE INDEX IF NOT EXISTS prepay_reviews_op ON prepay_reviews (op_id);
     CREATE INDEX IF NOT EXISTS prepay_reviews_open ON prepay_reviews (state) WHERE state IN ('open', 'ask');
+  `);
+}
+
+/**
+ * Миграция 50: агент ставит свою цену брони (не ниже прайса), его доля — цена минус доля компании
+ * (прайс × (100 − %)); запрашивает выплату комиссии из кабинета, финансист закрывает задачу.
+ * marketing_sources: own_price — можно «Своя цена», can_advance — можно просить аванс, payout_to — куда переводить.
+ * agent_commissions.own_share — доля компании при «Своей цене» (null — обычный %).
+ * agent_payouts: аванс по какой аренде (advance_key) и из какого запроса (request_id).
+ * agent_payout_requests — запросы выплаты: сумма, аванс/начислено, задача финансиста, итог
+ */
+function agentOwnPrice(db) {
+  addColumns(db, 'marketing_sources', [['own_price', 'INTEGER NOT NULL DEFAULT 1'], ['can_advance', 'INTEGER NOT NULL DEFAULT 1'], ['payout_to', 'TEXT']]);
+  addColumns(db, 'agent_commissions', [['own_share', 'REAL']]);
+  addColumns(db, 'agent_payouts', [['advance', 'INTEGER NOT NULL DEFAULT 0'], ['request_id', 'INTEGER']]);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS agent_payout_requests (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_id    INTEGER NOT NULL,
+      staff_email  TEXT,
+      staff_name   TEXT,
+      amount       REAL NOT NULL,
+      accrued      REAL NOT NULL DEFAULT 0,
+      advance      REAL NOT NULL DEFAULT 0,
+      lines        TEXT NOT NULL DEFAULT '[]',
+      payout_to    TEXT,
+      note         TEXT,
+      state        TEXT NOT NULL,
+      task_id      INTEGER,
+      wait_until   TEXT,
+      done_how     TEXT,
+      done_amount  REAL,
+      done_method  TEXT,
+      done_note    TEXT,
+      payout_id    INTEGER,
+      done_by      TEXT,
+      done_at      TEXT,
+      created_at   TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS agent_payout_requests_source ON agent_payout_requests (source_id);
+    CREATE INDEX IF NOT EXISTS agent_payout_requests_open ON agent_payout_requests (state) WHERE state IN ('open', 'wait');
   `);
 }
 

@@ -30,12 +30,18 @@ export function priceSnap(pricing, plate, from, to) {
 const isBoss = (staff) => ['admin', 'owner'].includes(roleOf(staff)) || can(staff, 'access.admin');
 
 /** Комиссия агента по брони: { name, percent, base, amount } — владельцу, админу и самому агенту */
-export function bookingCommission(opId, rent, staff) {
+export function bookingCommission(opId, rent, staff, form = null, days = 0) {
   if (!opId || !staff) return null;
   const m = markOf([`op:${opId}`]);
   if (!m || m.state !== 'set' || !m.source_id) return null;
   if (!isBoss(staff) && Number(staff.sourceId) !== Number(m.source_id)) return null;
   const src = sourceById(m.source_id);
+  // «Своя цена» агента: ему — сумма аренды минус доля компании (прайс × (100 − %)), на дни брони
+  const own = form?.agentPrice?.mode === 'own' && Number(form.agentPrice.share) > 0 ? form.agentPrice : null;
+  if (own) {
+    const share = days && own.days && days !== own.days ? Math.round((own.share * days) / own.days) : Math.round(own.share);
+    return { name: m.agent_name || src?.name || '', own: true, percent: own.percent || 0, list: own.list, share, base: rent, amount: Math.max(0, rent - share) };
+  }
   const percent = src?.costType === 'commission' ? Number(src.costValue) || 0 : 0;
   if (!percent) return null;
   return { name: m.agent_name || src.name || '', percent, base: rent, amount: Math.round((rent * percent) / 100) };
@@ -51,7 +57,7 @@ export function calcForCard(b, staff) {
   const quote = snap || priceSnap(pricingNow(), b.plate, b.from, b.to);
   const calc = bookingCalc({ form, from: b.from, to: b.to, quote, prepaid: b.prepaid, prepaidMethod: b.method, at: snap?.at || null });
   calc.live = !snap;
-  const commission = bookingCommission(b.opId, calc.rent, staff);
+  const commission = bookingCommission(b.opId, calc.rent, staff, form, calc.days || 0);
   if (commission) calc.commission = commission;
   return calc;
 }

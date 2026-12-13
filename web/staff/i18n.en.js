@@ -3957,5 +3957,17 @@ window.STAFF_I18N.en = {
   "op.err.booking_prepaid_choose": "Enter the prepayment the customer has already paid, or press «0 — pays on receipt».",
   "op.err.booking_helmet_price_required": "Choose the helmet price: 500, 800, own price or free.",
   "op.err.booking_helmet_free_reason": "Choose why the helmet is free.",
-  "op.err.booking_helmet_free_note": "Write why the helmet is free."
+  "op.err.booking_helmet_free_note": "Write why the helmet is free.",
+  "op.agp.title": "Your commission",
+  "op.agp.pct": "{pct}% of rent",
+  "op.agp.own": "Own price",
+  "op.agp.split": "List {list} · company share ({pct}%) {share}. The client price can't be below the list; everything above the company share is yours.",
+  "op.agp.below": "Your own price can't be below the list ({list}).",
+  "op.agp.you": "You get: {sum}",
+  "op.agp.pctHint": "You get {pct}% of the rent ≈ {sum}. A price below the list needs a reason.",
+  "op.err.agent_own_below_list": "Your own price can't be below the list.",
+  "op.err.agent_own_price_off": "You are not allowed to set your own price. Choose «% of rent».",
+  "op.err.agent_own_no_list": "This vehicle has no list price, so own price is not available. Choose «% of rent».",
+  "bk.c.share": "company share {pct}%",
+  "cab.ownShare": "Own price: company share {sum}, the rest is yours",
 };

@@ -1244,6 +1244,11 @@
               <option value="commission"${v.costType === 'commission' ? ' selected' : ''}>${trRu('комиссия, % от аренды (без доп. услуг)')}</option></select></label>
             <label class="field"><span>${trRu('Сумма или')} %</span><input class="search" name="costValue" inputmode="decimal" value="${v.costValue || ''}" placeholder="0"></label>
           </div>
+          ${v.kind === 'agent' || v.kind === 'partner' || isNew ? `<div class="mk-agent-opts">
+            <label class="mk-check"><input type="checkbox" name="ownPrice"${v.ownPrice !== false ? ' checked' : ''}> ${trRu('Может ставить свою цену брони (не ниже прайса)')}</label>
+            <label class="mk-check"><input type="checkbox" name="canAdvance"${v.canAdvance !== false ? ' checked' : ''}> ${trRu('Может запрашивать аванс комиссии до конца аренды')}</label>
+            <label class="field"><span>${trRu('Куда переводить комиссию')}</span><input class="search" name="payoutTo" maxlength="300" value="${esc(v.payoutTo || '')}" placeholder="${trRu('Банк, номер счёта или телефон PromptPay')}"></label>
+          </div>` : ''}
           <div class="mk-row">
             <label class="field"><span>${trRu('Значок (2–3 буквы)')}</span><input class="search" name="badge" maxlength="3" value="${esc(v.badge)}" placeholder="IG"></label>
             <label class="field"><span>${trRu('Цвет')}</span><select class="search" name="color"><option value="">${trRu('авто')}</option>${COLORS.map((c) => `<option value="${c}"${v.color === c ? ' selected' : ''} style="background:${c}">${c}</option>`).join('')}</select></label>
@@ -1436,7 +1441,8 @@
           id, name: f.get('name'), kind: f.get('kind'), contact: f.get('contact'), code: f.get('code'), host: f.get('host'),
           channels: Object.keys(CH).filter((c) => f.get(`ch_${c}`) === 'on'),
           costType: f.get('costType'), costValue: String(f.get('costValue') || '').replace(',', '.'),
-          badge: f.get('badge'), color: f.get('color'), notes: f.get('notes'), active: f.get('active') === 'on', manual
+          badge: f.get('badge'), color: f.get('color'), notes: f.get('notes'), active: f.get('active') === 'on', manual,
+          ...(form.querySelector('[name="ownPrice"]') ? { ownPrice: f.get('ownPrice') === 'on', canAdvance: f.get('canAdvance') === 'on', payoutTo: f.get('payoutTo') } : {})
         };
         api('/marketing/source', { body }).then(async (r) => {
           const newId = r.result;

@@ -2953,4 +2953,8 @@ window.STAFF_TR.en = {
   "Низкий": "Low",
   "Друг или знакомый": "Friend",
   "Короткая аренда": "Short rental",
+  "Может ставить свою цену брони (не ниже прайса)": "Can set own booking price (not below the list)",
+  "Может запрашивать аванс комиссии до конца аренды": "Can request a commission advance before the rental ends",
+  "Куда переводить комиссию": "Where to send the commission",
+  "Банк, номер счёта или телефон PromptPay": "Bank, account number or PromptPay phone",
 };

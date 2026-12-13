@@ -701,6 +701,24 @@
       const base = st.bookQuote?.total || 0;
       const total = amount(f.total);
       const ag = st.agentInfo;
+      // Комиссия агента: % от аренды или «Своя цена» (не ниже прайса, ему — цена минус доля компании)
+      if (ag?.ownPrice && base) {
+        const own = f.agentPriceMode === 'own';
+        const pct = Number(ag.percent) || 0;
+        const share = Math.round((base * (100 - pct)) / 100);
+        parts.push(`<div class="op-sub op-agprice"><b>🤝 ${esc(t('op.agp.title'))}</b>
+          <div class="chips">
+            <button type="button" class="chip${own ? '' : ' active'}" data-op-agm="pct">💯 ${esc(t('op.agp.pct', { pct }))}</button>
+            <button type="button" class="chip${own ? ' active' : ''}" data-op-agm="own">✏️ ${esc(t('op.agp.own'))}</button>
+          </div>
+          ${own ? `<p class="jr-small">${esc(t('op.agp.split', { list: ctx.money(base), pct: 100 - pct, share: ctx.money(share) }))}</p>
+            ${String(f.total ?? '').trim() !== '' && total < base
+              ? `<p class="op-agp-err">⛔ ${esc(t('op.agp.below', { list: ctx.money(base) }))}</p>`
+              : `<p class="jr-small">💰 <b>${esc(t('op.agp.you', { sum: ctx.money(Math.max(0, total - share)) }))}</b></p>`}`
+            : `<p class="muted jr-small">${esc(t('op.agp.pctHint', { pct, sum: ctx.money(Math.round(((total || base) * pct) / 100)) }))}</p>`}
+        </div>`);
+        if (own) return parts.join('');
+      }
       if (base && String(f.total ?? '').trim() !== '' && total < base) {
         const pct = Math.round(((base - total) / base) * 1000) / 10;
         const reasons = [...(ag?.reasons || []), ag?.other || 'Другое'];
@@ -1449,6 +1467,20 @@
         st.dirty = true; scheduleSave(); render();
         return;
       }
+      // Агент: комиссия «% от аренды» или «Своя цена»
+      const agm = el.closest('[data-op-agm]');
+      if (agm && st.draft?.form) {
+        const f = st.draft.form;
+        f.agentPriceMode = agm.dataset.opAgm === 'own' ? 'own' : 'pct';
+        // Своя цена — не ниже прайса: стартуем с прайса
+        if (f.agentPriceMode === 'own' && st.bookQuote?.total && amount(f.total) < st.bookQuote.total) {
+          f.total = String(st.bookQuote.total);
+          const inpEl = dlg.querySelector('[data-op-f="total"]');
+          if (inpEl) inpEl.value = f.total;
+        }
+        st.dirty = true; scheduleSave(); agentDisc(); bookInfo();
+        return;
+      }
       const hm = el.closest('[data-op-hm]');
       if (hm && st.draft?.form) {
         st.draft.form.helmetMode = hm.dataset.opHm;
@@ -1622,6 +1654,15 @@
           st.msg = { kind: 'error', text: t(`op.err.bk_${miss}`) };
           render();
           dlg.querySelector(`[data-op-f="${miss}"]`)?.focus();
+          return;
+        }
+        // «Своя цена» агента — не ниже прайса
+        const fa = st.draft.form;
+        if (external() && fa.agentPriceMode === 'own' && st.bookQuote?.total && amount(fa.total) < st.bookQuote.total) {
+          st.bookTried = true;
+          st.msg = { kind: 'error', text: t('op.err.agent_own_below_list') };
+          render();
+          dlg.querySelector('[data-op-f="total"]')?.focus();
           return;
         }
         const hmMiss = helmetMissing(st.draft.form);
