@@ -43,6 +43,7 @@ import { marketingSettings, saveSettings as saveMarketingSettings, chatRefOf } f
 import { onRequestTaken, refreshStaffMessage, getStaffChatId, sendToStaffGroup, publishRequest } from './staff.js';
 import { questionToOpen } from './requestMerge.js';
 import { chatLead, clientWaits } from './leadRoute.js';
+import { senderOf, markRequestSender } from './staffSender.js';
 
 export const wabotConfigured = Boolean(config.internal.secret);
 const STALE_MS = 6 * 60 * 1000;
@@ -380,7 +381,7 @@ function receiveClient(c, body) {
   const answer = (bodies) => inChat(c.key, () => {
     // Пока клиент писал, разговор взял менеджер из портала — бот молчит (сообщения уже в портале);
     // или охранник остановил бота в этом диалоге
-    if (heldBy(c.key) || guardStops(c.key)) return undefined;
+    if (heldBy(c.key) || (guardStops(c.key) && !staffOf(c))) return undefined;
     if (bodies.length === 1) return handleClient(c, bodies[0]);
     // Несколько сообщений подряд — одним; ответ на фото (свайп) берём из последнего такого сообщения
     const quoted = [...bodies].reverse().find((b) => b.quotedId) || {};
@@ -604,6 +605,53 @@ function repliedModel(c, body) {
   return caption ? modelOfCaption(c.key, caption) : null;
 }
 
+/** Пишет сотрудник (курьер, механик…) или клиент: по номеру (staffSender.js) */
+const staffOf = (c) => {
+  try {
+    const who = senderOf({ channel: 'whatsapp', phone: c.phone, chatId: c.jid });
+    return who?.kind === 'staff' ? who : null;
+  } catch (err) {
+    console.error(`WhatsApp bot: staff check of ${c.key} failed:`, err.message);
+    return null;
+  }
+};
+
+/**
+ * Сотрудник пишет боту: без продаж, ИИ и напоминаний. Открытая заявка — сообщение в неё
+ * (группе или тому, кто её ведёт); нет — новая заявка с отметкой «👷 Сотрудник» и короткий
+ * ответ «Принято, передал команде»
+ */
+async function staffInbound(c, ui, body, who) {
+  const text = String(body.text || '').trim();
+  const thread = openThread(c);
+  if (thread) {
+    if (!thread.request.sender) markRequestSender(thread.request.id, who);
+    await forwardToGroup(c, thread, body, { human: true })
+      .catch((err) => console.error(`WhatsApp bot: forwarding staff ${c.key} failed:`, err.message));
+    console.log(`WhatsApp bot: staff ${c.key} wrote to open request #${thread.request.id}`);
+    return undefined;
+  }
+  const lang = normalizeLanguage(messageLang(text) || db.getChatLanguage(c.key) || 'en');
+  const label = body.media ? g(MEDIA_KEYS[body.media] || 'wa.media.other') : '';
+  const request = db.createRequest({
+    channel: 'whatsapp', kind: 'question', clientChatId: c.jid, clientName: c.name || who.name || null,
+    clientPhone: c.phone ? `+${c.phone}` : null, lang, comment: text || label || null,
+    sender: 'staff', senderNote: who.note || who.name || null
+  });
+  console.log(`WhatsApp bot: staff ${c.key} wrote — request #${request.id}`);
+  try {
+    await publishRequest(request);
+  } catch (err) {
+    console.error(`Request #${request.id}: publishing failed:`, err.message);
+  }
+  // Вложение — следом за карточкой (менеджеры видят его в группе)
+  if (body.media) await forwardToGroup(c, { request: db.getRequest(request.id) || request }, { ...body, text: '' }).catch(() => null);
+  db.setSetting(`wa_status:${c.key}`, statusSignature(request));
+  ui.allowRepeat = true;
+  await ui.send(t(lang, 'staff_got'));
+  return undefined;
+}
+
 async function handleClient(c, rawBody) {
   const body = await withTranscript(c, rawBody);
   // Голосовое: охранник проверяет и слова расшифровки (взлом бота, чужие данные)
@@ -630,6 +678,9 @@ async function handleClient(c, rawBody) {
   // Ответ на фото модели: «хочу этот», «беру», 👍 — точный выбор; вопрос про неё — ИИ знает, про какую
   chat.repliedTo = repliedModel(c, body);
   try {
+    // Сотрудник (курьер, механик…) — коротко, без продаж
+    const staff = staffOf(c);
+    if (staff) return await staffInbound(c, ui, body, staff);
     if (chat.repliedTo && await pickByReply(chat, chat.repliedTo, text)) return undefined;
     const choice = text ? pickChoice(c.key, text) : null;
     if (choice) return await handleClientChoice(chat, choice.action, choice.value);
@@ -825,6 +876,11 @@ export async function handleWabotInternal(req, res, url) {
           // Заявки нет, а разговор держит сотрудник — клиент ждёт его (страховка 30 минут)
           else clientWaits(c.key, withText);
         });
+        return undefined;
+      }
+      if (c && staffOf(c)) {
+        // Сотрудник — охранник его не останавливает
+        receiveClient(c, body);
         return undefined;
       }
       if (c) {

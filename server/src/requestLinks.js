@@ -46,7 +46,7 @@ const q = {
   events: db.raw.prepare(`SELECT * FROM vehicle_events WHERE kind IN ('reserve', 'rent') AND undone_at IS NULL AND at >= ? ORDER BY at`),
   opForm: db.raw.prepare('SELECT form FROM op_drafts WHERE id = ?'),
   docData: db.raw.prepare('SELECT data FROM documents WHERE id = ?'),
-  open: db.raw.prepare(`SELECT * FROM requests WHERE status IN ('new', 'taken') AND channel != 'test' AND archived_at IS NULL AND merged_into IS NULL
+  open: db.raw.prepare(`SELECT * FROM requests WHERE status IN ('new', 'taken') AND channel != 'test' AND archived_at IS NULL AND merged_into IS NULL AND (sender IS NULL OR sender != 'staff')
     AND (kind IS NULL OR kind != 'question') AND created_at >= ? ORDER BY id DESC`),
   note: db.raw.prepare('INSERT INTO request_notes (request_id, at, by_email, by_name, kind, text) VALUES (?, ?, ?, ?, ?, ?)'),
   request: db.raw.prepare('SELECT * FROM requests WHERE id = ?')

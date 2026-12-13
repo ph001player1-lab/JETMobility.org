@@ -725,8 +725,8 @@ export function requestStats(now = Date.now()) {
   const today = new Date(bangkokDayStart(now)).toISOString();
   const since30 = new Date(now - 30 * DAY_MS).toISOString();
   const rows = db.requestsForStats(since30 < today ? since30 : today);
-  // Вопросы («Связаться с менеджером») ждут ответа, но в счёт заявок по каналам не идут
-  const leads = rows.filter((r) => r.kind !== 'question');
+  // Вопросы («Связаться с менеджером») и заявки сотрудников ждут ответа, но в счёт заявок по каналам не идут
+  const leads = rows.filter((r) => r.kind !== 'question' && r.sender !== 'staff');
   const createdToday = leads.filter((r) => r.created_at >= today);
   return {
     waiting: rows.filter((r) => r.status === 'new').length,

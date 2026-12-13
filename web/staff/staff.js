@@ -2635,7 +2635,7 @@
       </div>`;
   }
 
-  const SOURCE_ICON = { telegram: '✈️', site: '🌐', whatsapp: '💬', instagram: '📷', facebook: '👍' };
+  const SOURCE_ICON = { get telegram() { return window.ChLogo.tg(16); }, site: '🌐', get whatsapp() { return window.ChLogo.wa(16); }, instagram: '📷', facebook: '👍' };
 
   /**
    * Заявки: новые (не взяты в работу), взятые сегодня, всего за сегодня;
@@ -3309,7 +3309,7 @@
           ${r.status === 'taken' ? `<span class="pill pill--taken">${esc(t('req.takenBy', { name: r.takenBy || '' }))}</span>` : r.stage ? '' : `<span class="pill pill--new">${esc(t('req.newPill'))}</span>`}
           ${r.kind === 'question' ? `<span class="pill">${esc(t('ov.question'))}</span>` : ''}
           ${r.mergedInto ? `<span class="pill">🔗 ${esc(t('req.mergedPill', { id: r.mergedInto }))}</span>` : r.archived ? `<span class="pill">${esc(t('req.archivedPill'))}</span>` : ''}
-          <span class="muted" style="font-size:13px">${esc(CHANNELS[r.channel] || r.channel)}${r.channel === 'site' ? ` · 📞 ${esc(t('bt.phoneOnly'))}` : ''}${r.lang ? ` · ${esc(LANGS[r.lang] || r.lang)}` : ''}</span>
+          <span class="muted" style="font-size:13px">${window.ChLogo.of(r.channel, 14)} ${esc(CHANNELS[r.channel] || r.channel)}${r.channel === 'site' ? ` · 📞 ${esc(t('bt.phoneOnly'))}` : ''}${r.lang ? ` · ${esc(LANGS[r.lang] || r.lang)}` : ''}</span>
           ${inList ? reqcrm.orderMark(r) : ''}
           <span class="req__time">${esc(dateTime(r.createdAt))}</span>
         </div>
@@ -3328,7 +3328,7 @@
           <div class="req__actions">
             ${phoneDigits ? `<a class="btn btn--small" href="tel:+${phoneDigits}">${esc(t('req.call'))}</a>
             <a class="btn btn--small" href="https://wa.me/${phoneDigits}" target="_blank" rel="noopener">💬 WhatsApp</a>` : ''}
-            ${nick ? `<a class="btn btn--small" href="https://t.me/${nick}" target="_blank" rel="noopener">✈️ Telegram</a>` : ''}
+            ${nick ? `<a class="btn btn--small" href="https://t.me/${nick}" target="_blank" rel="noopener">${window.ChLogo.tg(14)} Telegram</a>` : ''}
             ${state.canManageRequests ? `
             <button type="button" class="btn btn--small" data-req-archive="${r.id}" data-on="${r.archived ? '0' : '1'}">${esc(r.archived ? t('req.restore') : t('req.toArchive'))}</button>
             <button type="button" class="btn btn--small btn--danger-text" data-req-delete="${r.id}">${esc(t('req.delete'))}</button>` : ''}
@@ -3484,6 +3484,7 @@
               : n.kind === 'link' || n.kind === 'unlink' ? (() => { const [k, w] = String(n.text || '').split('|'); return `🔗 ${t(`req.note.${n.kind}`, { kind: t(`rq.kind.${k === 'rent' ? 'rent' : 'booking'}`), what: w || '' })}`; })()
               : n.kind === 'direct_ai' ? `📱 ${t('req.note.direct_ai', { where: n.text === 'phone' ? t('req.direct.phone') : n.text === 'telegram' ? 'Telegram' : 'WhatsApp' })}`
               : n.kind === 'handover' ? `🤝 ${t('req.note.handover')}: ${n.text || ''}`
+              : n.kind === 'sender' ? (n.text === 'staff' ? `👷 ${t('req.note.senderStaff')}` : `🙋 ${t('req.note.senderClient')}`)
           : t(`req.note.${n.kind}`) + (n.text ? ` (${n.text})` : ''));
     return `<ul class="req-notes">${list.map((n) => `<li><span class="muted">${esc(dateTime(n.at))} · ${esc(n.by === '@ai' ? t('req.note.byAi') : n.by === '@auto' ? t('req.note.byAuto') : n.by || '—')}:</span> ${{ comment: '💬 ', bot: '🤖 ', merge: '🔗 ' }[n.kind] || ''}${esc(what(n))}</li>`).join('')}</ul>`;
   }

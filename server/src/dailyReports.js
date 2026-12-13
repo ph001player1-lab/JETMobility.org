@@ -47,6 +47,7 @@ import { HttpError, sendJson, readJson } from './http.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { prepayReviewsBetween } from './prepayReviews.js';
 import { draftCounts } from './siteDrafts.js';
+import { isStaffDialog } from './staffSender.js';
 
 export const LOST_KEYS = ['expensive', 'no_vehicle', 'no_answer', 'changed_mind', 'other'];
 const DOCS_DAYS = 14;
@@ -57,12 +58,12 @@ const RECIPIENT_ROLES = ['admin', 'owner'];
 
 const q = {
   requests: db.raw.prepare(`SELECT id, created_at, channel, kind, status, source_ref, site_host, heard_from, client_chat_id, client_phone, taken_at, taken_by_name
-    FROM requests WHERE created_at >= ? AND created_at < ? AND channel != 'test' AND merged_into IS NULL ORDER BY id`),
+    FROM requests WHERE created_at >= ? AND created_at < ? AND channel != 'test' AND merged_into IS NULL AND (sender IS NULL OR sender != 'staff') ORDER BY id`),
   taken: db.raw.prepare(`SELECT id, created_at, taken_at, taken_by_name FROM requests
-    WHERE taken_at >= ? AND taken_at < ? AND channel != 'test' AND merged_into IS NULL`),
-  waiting: db.raw.prepare(`SELECT COUNT(*) n FROM requests WHERE status = 'new' AND channel != 'test' AND archived_at IS NULL AND merged_into IS NULL`),
+    WHERE taken_at >= ? AND taken_at < ? AND channel != 'test' AND merged_into IS NULL AND (sender IS NULL OR sender != 'staff')`),
+  waiting: db.raw.prepare(`SELECT COUNT(*) n FROM requests WHERE status = 'new' AND channel != 'test' AND archived_at IS NULL AND merged_into IS NULL AND (sender IS NULL OR sender != 'staff')`),
   lost: db.raw.prepare(`SELECT rs.request_id, rs.lost_reason, rs.stage_by FROM request_stages rs JOIN requests r ON r.id = rs.request_id
-    WHERE rs.stage = 'lost' AND rs.stage_at >= ? AND rs.stage_at < ? AND r.channel != 'test'`),
+    WHERE rs.stage = 'lost' AND rs.stage_at >= ? AND rs.stage_at < ? AND r.channel != 'test' AND (r.sender IS NULL OR r.sender != 'staff')`),
   dialogs: db.raw.prepare(`SELECT m.chat_key, c.channel, c.address, c.phone, c.created_at, MIN(m.at) first_at, MAX(m.at) last_at, COUNT(*) n
     FROM bot_messages m JOIN bot_chats c ON c.chat_key = m.chat_key
     WHERE m.who = 'client' AND m.at >= ? AND m.at < ? GROUP BY m.chat_key ORDER BY last_at`),
@@ -341,7 +342,8 @@ async function collectNumbers(win) {
   const fromIso = iso(win.from);
   const toIso = iso(win.to);
   const requests = q.requests.all(fromIso, toIso);
-  const dialogs = q.dialogs.all(fromIso, toIso);
+  // Переписки сотрудников (курьер спросил про клиента) — не клиентские диалоги
+  const dialogs = q.dialogs.all(fromIso, toIso).filter((d) => !isStaffDialog(d));
   const ops = opsBetween(fromIso, toIso);
   return {
     marketing: collectMarketing(win, requests, dialogs),

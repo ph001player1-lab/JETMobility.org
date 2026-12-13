@@ -19,6 +19,7 @@ import { logOut } from './botChats.js';
 import { activeStaff, setStaffAvatar } from './access.js';
 import { gameRole } from './game.js';
 import { cleanAvatar } from './avatars.js';
+import { setRequestSender } from './staffSender.js';
 
 const START_DELAY_MS = 90 * 1000;
 const FIXER = { email: null, name: 'Бот (исправление)' };
@@ -173,7 +174,26 @@ export function presetAvatars() {
   console.log(`One-off avatars: set for ${done.join(', ') || 'nobody'}`);
 }
 
-const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars];
+/**
+ * Заявка №83: курьер написал на номер бота про клиента, бот принял его за клиента.
+ * Отметка «👷 Сотрудник» и номер запомнен: дальше бот отвечает ему коротко, без продаж
+ */
+export function markRequest83Staff() {
+  const FLAG = 'fix:request83-staff';
+  if (db.getSetting(FLAG)) return;
+  const r = db.getRequest(83);
+  if (!r || r.channel !== 'whatsapp' || r.kind !== 'question' || r.sender) {
+    db.setSetting(FLAG, `skipped ${new Date().toISOString()}`);
+    console.log('One-off: request #83 is not the courier question — not marked');
+    return;
+  }
+  setRequestSender(r, 'staff', FIXER);
+  addNote(r.id, 'sender', 'staff');
+  db.setSetting(FLAG, `done ${new Date().toISOString()}`);
+  console.log('One-off: request #83 marked as written by staff');
+}
+
+const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

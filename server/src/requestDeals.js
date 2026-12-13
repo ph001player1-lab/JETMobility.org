@@ -19,7 +19,7 @@
 
 import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
-import { can } from './roles.js';
+import { can, canFixDeals } from './roles.js';
 import { isOwnerOrAdmin, mayKind } from './opPerms.js';
 import { bookingsByRequest } from './opsRegistry.js';
 import { getEvent, freeOnDates } from './vehicleStatus.js';
@@ -154,7 +154,11 @@ export function dealActions(r, deal, staff) {
     issue: work && open && can(staff, 'docs.edit'),
     lose: mayWork(r, staff) && deal.stage !== 'lost' && deal.stage !== 'done',
     reopen: mayWork(r, staff) && deal.stage === 'lost',
-    move: mayWork(r, staff)
+    move: mayWork(r, staff),
+    // Заявка сотрудника (курьер спросил про клиента): «✅ Решено» — без причины отказа
+    resolve: mayWork(r, staff) && r.sender === 'staff' && !['done', 'lost'].includes(deal.stage),
+    // «👷 Это сотрудник» / «Это клиент» (номер запоминается): менеджер, владелец, админ
+    sender: (canFixDeals(staff) || isOwnerOrAdmin(staff)) && ['whatsapp', 'telegram'].includes(r.channel) && r.sender !== 'agent' && !r.archived_at
   };
 }
 

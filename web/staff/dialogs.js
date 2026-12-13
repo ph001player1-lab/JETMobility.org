@@ -15,7 +15,7 @@
   // site — бронь с сайта: нажали «Отправить в WhatsApp / Telegram», но так и не отправили
   const FILTERS = ['left', 'request', 'talking', 'other', 'guard', 'site', 'all'];
   const STEP_KEYS = ['start', 'dates', 'options', 'model', 'request'];
-  const CH_ICON = { whatsapp: '🟢', telegram: '✈️' };
+  const CH_ICON = { get whatsapp() { return window.ChLogo.wa(15); }, get telegram() { return window.ChLogo.tg(15); } };
   const PERIOD_KEY = 'jr_dialogs_period';
 
   function create(ctx) {
@@ -164,7 +164,7 @@
       }).join('');
       const channels = [...new Set(d.rows.map((r) => r.channel))];
       const select = channels.length > 1 ? `<label class="field dg-channel">
-          <select class="search" data-dg-channel aria-label="${esc(t('dg.channel'))}"><option value="">${esc(t('dg.allChannels'))}</option>${channels.map((c) => `<option value="${esc(c)}"${st.channel === c ? ' selected' : ''}>${esc(CH_ICON[c] || '💬')} ${esc(t(`dg.ch.${c}`) !== `dg.ch.${c}` ? t(`dg.ch.${c}`) : c)}</option>`).join('')}</select></label>` : '';
+          <select class="search" data-dg-channel aria-label="${esc(t('dg.channel'))}"><option value="">${esc(t('dg.allChannels'))}</option>${channels.map((c) => `<option value="${esc(c)}"${st.channel === c ? ' selected' : ''}>${esc(t(`dg.ch.${c}`) !== `dg.ch.${c}` ? t(`dg.ch.${c}`) : c)}</option>`).join('')}</select></label>` : '';
       const rows = d.rows.filter(matches);
       const body = st.filter === 'site'
         ? (d.site || []).length ? `<p class="muted jr-small">${esc(t('dg.siteHint'))}</p><ul class="dg-rows">${d.site.map(renderSite).join('')}</ul>` : `<p class="muted">${esc(t('dg.siteNone'))}</p>`
@@ -180,7 +180,7 @@
     function renderSite(x) {
       const what = x.kind === 'question' ? t('dg.siteQuestion') : [x.model, x.from && x.to ? `${ctx.shortDate(x.from)}–${ctx.shortDate(x.to)}` : ''].filter(Boolean).join(' · ');
       return `<li class="dg-row"><div class="dg-row__btn">
-          <span class="dg-row__top"><b>${x.via === 'tg' ? '✈️ Telegram' : '🟢 WhatsApp'}</b> <span class="pill">JM-${esc(x.code)}</span>${x.lang ? `<span class="pill">${esc(x.lang.toUpperCase())}</span>` : ''}
+          <span class="dg-row__top"><b>${x.via === 'tg' ? `${window.ChLogo.tg(15)} Telegram` : `${window.ChLogo.wa(15)} WhatsApp`}</b> <span class="pill">JM-${esc(x.code)}</span>${x.lang ? `<span class="pill">${esc(x.lang.toUpperCase())}</span>` : ''}
             <span class="dg-row__time muted">${esc(when(x.at))}</span></span>
           <span class="dg-row__step">${esc(what || '—')}${x.estimateThb ? ` · ≈ ${esc(new Intl.NumberFormat('en-US').format(x.estimateThb))} ฿` : ''}${x.delivery ? ` · 🚚 ${esc(t('dg.siteDelivery'))}` : ''}</span>
           ${x.stay ? `<span class="dg-row__why">📍 ${esc(x.stay)}</span>` : ''}
@@ -206,7 +206,7 @@
       const who = r.name || r.phone || t('dg.client');
       return `<li class="dg-row${open ? ' is-open' : ''}${r.guard ? ' is-guard' : ''}">
         <button type="button" class="dg-row__btn" data-dg-open="${esc(r.key)}" aria-expanded="${open}">
-          <span class="dg-row__top"><b>${esc(CH_ICON[r.channel] || '💬')} ${esc(who)}</b>${r.name && r.phone ? ` <span class="muted">${esc(r.phone)}</span>` : ''}
+          <span class="dg-row__top"><b>${CH_ICON[r.channel] || '💬'} ${esc(who)}</b>${r.name && r.phone ? ` <span class="muted">${esc(r.phone)}</span>` : ''}
             ${r.lang ? `<span class="pill">${esc(r.lang.toUpperCase())}</span>` : ''}${r.newClient ? `<span class="pill pill--free">${esc(t('dg.new'))}</span>` : ''}
             <span class="dg-row__time muted">${esc(when(r.lastAt))} · 💬 ${r.messages}</span></span>
           <span class="dg-row__step">${esc(stepText(r))}${r.guard ? ` · 🛡 ${esc(t(r.guard.state === 'blocked' ? 'dg.guardBlocked' : 'dg.guardHeld'))}` : ''}</span>

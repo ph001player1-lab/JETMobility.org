@@ -21,6 +21,7 @@ import { todayIso } from './dates.js';
 import { tg, sendMessage, sendPhoto, inlineKeyboard, answerCallback, displayName, parseCommand } from './telegram/api.js';
 import { sendMorningSummary } from './morning.js';
 import { g } from './groupTexts.js';
+import { withSender } from './staffSender.js';
 import { postRequestToWaGroup, noteTakenInWaGroup, noteInWaGroup, wabotSend, wabotSettings, waGroupChosen, markStatusKnown, wordOf } from './wabot.js';
 import { staffNameByTelegram } from './staffUsers.js';
 import { logOut, firstName } from './botChats.js';
@@ -67,7 +68,9 @@ function staffButtons(request) {
  * не ушла в WhatsApp (бот не на связи) — в Telegram, чтобы не потерялась.
  * Возвращает false, если ни одна группа ещё не подключена.
  */
-export async function publishRequest(request) {
+export async function publishRequest(input) {
+  // Написал сотрудник или агент — отметка в заявке и в карточке (staffSender.js)
+  const request = withSender(input);
   // Каждый канал отдельно: не дошла — запоминаем причину (видно в «Обзоре»)
   let inWhatsApp = false;
   if (waGroupChosen()) {

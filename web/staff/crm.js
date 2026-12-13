@@ -200,9 +200,9 @@
         const d = p.phone.replace(/\D/g, '');
         return `<li>${flag(p.country)} <b>${esc(p.phone)}</b> <span class="muted jr-small">${esc(p.country?.name || '')}</span>
           ${p.bad ? ('<span class="crm-now">' + trRu('проверить номер') + '</span>') : ''}
-          <span class="crm-links"><a href="https://wa.me/${esc(d)}" target="_blank" rel="noopener">WhatsApp</a> · <a href="tel:${esc(p.phone)}">${trRu('Позвонить')}</a></span></li>`;
+          <span class="crm-links"><a href="https://wa.me/${esc(d)}" target="_blank" rel="noopener">${window.ChLogo.wa(14)} WhatsApp</a> · <a href="tel:${esc(p.phone)}">${trRu('Позвонить')}</a></span></li>`;
       }).join('');
-      const tg = c.telegram ? `<li>✈️ <b>${esc(c.telegram)}</b> <span class="crm-links"><a href="https://t.me/${esc(c.telegram.slice(1))}" target="_blank" rel="noopener">Telegram</a></span></li>` : '';
+      const tg = c.telegram ? `<li>${window.ChLogo.tg(15)} <b>${esc(c.telegram)}</b> <span class="crm-links"><a href="https://t.me/${esc(c.telegram.slice(1))}" target="_blank" rel="noopener">Telegram</a></span></li>` : '';
       return phones || tg ? `<ul class="crm-contacts">${phones}${tg}</ul>` : ('<p class="muted">' + trRu('Контактов нет.') + '</p>');
     }
 

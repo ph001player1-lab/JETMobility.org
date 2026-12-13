@@ -19,6 +19,7 @@ import { can } from './roles.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { AiError } from './ai/claude.js';
 import { unsentDrafts } from './siteDrafts.js';
+import { isStaffDialog } from './staffSender.js';
 
 export const STAGES = ['dates', 'options', 'model', 'request'];
 export const STATUSES = ['left', 'request', 'talking', 'other'];
@@ -142,7 +143,8 @@ function rowsFor(win, viewer, now) {
     stages.get(s.chat_key).add(s.stage);
   }
   const verdicts = new Map(q.verdicts.all().map((v) => [v.chat_key, v]));
-  return q.dialogs.all(new Date(win.from).toISOString(), new Date(win.to).toISOString()).map((d) => {
+  // Переписки сотрудников (курьер спросил про клиента) — не клиентские диалоги
+  return q.dialogs.all(new Date(win.from).toISOString(), new Date(win.to).toISOString()).filter((d) => !isStaffDialog(d)).map((d) => {
     const requests = reqs.get(d.chat_key) || [];
     const g = guardState(d.chat_key, now);
     const row = {

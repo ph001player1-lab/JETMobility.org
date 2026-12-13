@@ -703,7 +703,9 @@ export function saveRole(input, by) {
     logChange(by, 'role.update', { role: name, ...(old.name !== name ? { renamed: old.name } : {}), changed });
     return getRole(old.id);
   }
-  const id = `r${Date.now().toString(36)}`;
+  // Две роли в одну миллисекунду не должны получить один номер
+  let id = `r${Date.now().toString(36)}`;
+  for (let i = 1; getRole(id); i++) id = `r${Date.now().toString(36)}${i}`;
   q.addRole.run(id, name, JSON.stringify(perms), 100, now(), now());
   logChange(by, 'role.create', { role: name });
   return getRole(id);

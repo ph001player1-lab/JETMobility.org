@@ -133,7 +133,7 @@ function dataFor(win, viewer, now) {
     money: () => once('money', () => moneyNow(now)),
     deals: () => once('deals', async () => {
       const ctx = await dealContext();
-      return db.listRecentRequests(200).filter((r) => !r.archived_at && r.channel !== 'test').map((r) => ({ r, d: dealOf(r, ctx) }));
+      return db.listRecentRequests(200).filter((r) => !r.archived_at && r.channel !== 'test' && r.sender !== 'staff').map((r) => ({ r, d: dealOf(r, ctx) }));
     }),
     tasks: () => once('tasks', () => tasksFor(viewer)),
     agents: () => once('agents', () => outsideAgents({ from: win.from, to: win.to }, now)),

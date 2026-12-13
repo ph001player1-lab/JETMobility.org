@@ -14,6 +14,8 @@ const TEXTS = {
   ru: {
     'card.title': '🆕 <b>Заявка #{id}</b>',
     'card.question': '💬 <b>Вопрос #{id}</b> — клиент просит связаться',
+    'card.staffSender': '👷 <b>Пишет сотрудник</b>{note} — не клиент',
+    'card.agentSender': '🤝 <b>Пишет агент</b>{note}',
     'card.test': ' <i>(тест)</i>',
     'card.days': { one: '{n} день', few: '{n} дня', many: '{n} дней', other: '{n} дня' },
     'card.total': '💰 ≈ {sum} за весь срок',
@@ -256,6 +258,8 @@ const TEXTS = {
   en: {
     'card.title': '🆕 <b>Request #{id}</b>',
     'card.question': '💬 <b>Question #{id}</b> — a client asks to be contacted',
+    'card.staffSender': '👷 <b>Staff member writing</b>{note} — not a client',
+    'card.agentSender': '🤝 <b>Agent writing</b>{note}',
     'card.test': ' <i>(test)</i>',
     'card.days': { one: '{n} day', other: '{n} days' },
     'card.total': '💰 ≈ {sum} total',

@@ -26,6 +26,7 @@ import { wabotSend, wabotSettings, wabotStatus } from './wabot.js';
 import { listChats, heldBy } from './botChats.js';
 import { guardStops } from './botGuard.js';
 import { samePhone } from './phoneMatch.js';
+import { senderOf } from './staffSender.js';
 
 const KEY = 'bots.reminders';
 const TICK_MS = 10 * 60000;
@@ -136,7 +137,9 @@ export async function upcomingReminders(now = Date.now()) {
     const sent = q.get.get(r.ref);
     const chat = chatOfPhone(known, r.phone);
     // guard — охранник остановил бота в этом диалоге или его заблокировали: напоминание не уходит
-    const status = sent ? sent.status : !digits(r.phone) ? 'no_phone' : !allowedPhone(r.phone) ? 'blocked' : !chat ? 'unknown' : guardStops(chat.chat_key) ? 'guard' : 'planned';
+    // staff — номер сотрудника (курьер взял машину): клиентские напоминания ему не нужны
+    const status = sent ? sent.status : !digits(r.phone) ? 'no_phone' : !allowedPhone(r.phone) ? 'blocked' : !chat ? 'unknown'
+      : guardStops(chat.chat_key) ? 'guard' : senderOf({ channel: 'whatsapp', phone: r.phone })?.kind === 'staff' ? 'staff' : 'planned';
     return { ...r, status, sentAt: sent?.at || null, jid: chat?.address || null, chatKey: chat?.chat_key || null };
   });
 }

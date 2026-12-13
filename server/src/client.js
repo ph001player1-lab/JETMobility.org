@@ -38,6 +38,7 @@ import { placeBooking, questionToOpen, mediaToOpen, openRequestOf, sameBooking, 
 import { draftCodeIn, draftByCode, claimDraft } from './siteDrafts.js';
 import { g } from './groupTexts.js';
 import { markStage } from './dialogs.js';
+import { markRequestSender } from './staffSender.js';
 
 // В списке WhatsApp максимум 10 строк: 9 моделей + «Помогите выбрать»
 const MAX_MODEL_OPTIONS = 9;
@@ -1019,6 +1020,29 @@ async function handOver(chat, lang, reply, note, keep = null) {
     clientUsername: chat.username || null, lang, sourceRef: chatRefOf(chat.key) || null, comment: note || null
   });
   await publishRequest(question).catch((err) => console.error(`Question #${question.id}: publishing failed:`, err.message));
+}
+
+/**
+ * Пишет сотрудник (Telegram; WhatsApp — wabot.js): без продаж, ИИ и напоминаний.
+ * Открытая заявка — сообщение в неё (без ответа: сотрудник знает, что его читают);
+ * нет — новая заявка с отметкой «👷 Сотрудник» и короткий ответ «Принято, передал команде»
+ */
+export async function staffMessage(chat, text, who) {
+  const said = String(text || '').trim();
+  const lang = normalizeLanguage(/[а-яё]/i.test(said) ? 'ru' : /[\u0e00-\u0e7f]/.test(said) ? 'th' : /[\u4e00-\u9fff]/.test(said) ? 'zh' : chatLanguage(chat) || 'en');
+  const open = await questionToOpen(whoOfChat(chat), said).catch((err) => { console.error(`Staff ${chat.key}: not added to the open request:`, err.message); return null; });
+  if (open) {
+    if (!open.sender) markRequestSender(open.id, who);
+    return undefined;
+  }
+  const request = db.createRequest({
+    channel: chat.channel, kind: 'question', clientChatId: chat.id, clientName: chat.name || who.name || null, clientPhone: chat.phone || null,
+    clientUsername: chat.username || null, lang, comment: said || null, sender: 'staff', senderNote: who.note || who.name || null
+  });
+  console.log(`Staff ${chat.key} wrote — request #${request.id}`);
+  await publishRequest(request).catch((err) => console.error(`Request #${request.id}: publishing failed:`, err.message));
+  await chat.ui.send(t(lang, 'staff_got'));
+  return undefined;
 }
 
 /* ------------------------------------------------ Фото и файлы к открытой заявке */

@@ -15,7 +15,8 @@
   const LOST = ['expensive', 'no_vehicle', 'no_answer', 'changed_mind', 'other'];
   const OLD_MS = 14 * 86400000;
   // site — заявка с сайта, где клиент оставил только телефон (переписки нет): 📞
-  const CH = { whatsapp: '🟢', telegram: '✈️', site: '📞', agent: '🤝' };
+  // Канал заявки: настоящие значки WhatsApp и Telegram (logos.js), сайт и агент — как были
+  const CH = { get whatsapp() { return window.ChLogo.wa(15); }, get telegram() { return window.ChLogo.tg(15); }, site: '📞', agent: '🤝' };
 
   /** Новый ключ: после смены порядка по умолчанию на «Свежие» все начинают с него */
   const SORT_KEY = 'jr_req_sort2';
@@ -96,13 +97,26 @@
       if (a.book) out.push(`<button type="button" class="btn btn--small" data-rq-book-other="${r.id}">🔁 ${esc(t(model ? 'rq.bookOther' : 'rq.bookPick'))}</button>`);
       if (a.confirm) out.push(`<button type="button" class="btn btn--small btn--primary" data-rq-confirm="${r.id}">✅ ${esc(t(r.deal?.confirmed ? 'rq.confirmAgain' : 'rq.confirm'))}</button>`);
       if (a.issue && (r.deal?.booking?.state === 'active' || ['work', 'booked', 'confirmed'].includes(r.stage))) out.push(`<button type="button" class="btn btn--small" data-rq-issue="${r.id}">🔑 ${esc(t('rq.issue'))}</button>`);
-      if (a.lose) out.push(`<button type="button" class="btn btn--small btn--danger-text" data-rq-lose="${r.id}">✖ ${esc(t('rq.lose'))}</button>`);
+      if (a.resolve) out.push(`<button type="button" class="btn btn--small btn--primary" data-rq-resolve="${r.id}">✅ ${esc(t('rq.resolve'))}</button>`);
+      if (a.lose && r.sender !== 'staff') out.push(`<button type="button" class="btn btn--small btn--danger-text" data-rq-lose="${r.id}">✖ ${esc(t('rq.lose'))}</button>`);
+      if (a.sender) out.push(r.sender === 'staff'
+        ? `<button type="button" class="btn btn--small" data-rq-sender="client" data-id="${r.id}">🙋 ${esc(t('rq.isClient'))}</button>`
+        : `<button type="button" class="btn btn--small" data-rq-sender="staff" data-id="${r.id}">👷 ${esc(t('rq.isStaff'))}</button>`);
       if (a.reopen) out.push(`<button type="button" class="btn btn--small" data-rq-reopen="${r.id}">↩ ${esc(t('rq.reopen'))}</button>`);
       return out.length ? `<div class="req__actions rq-actions">${out.join('')}</div>` : '';
     }
 
+    /** Пишет сотрудник («👷», не клиент — в клиентские цифры не идёт) или агент («🤝») */
+    function senderLine(r) {
+      if (r.sender !== 'staff' && r.sender !== 'agent') return '';
+      const note = r.senderNote ? ` · ${esc(r.senderNote)}` : '';
+      return `<div class="rq-sender rq-sender--${r.sender}">${r.sender === 'staff' ? `👷 <b>${esc(t('rq.fromStaff'))}</b>${note} <span class="muted">— ${esc(t('rq.fromStaffHint'))}</span>` : `🤝 <b>${esc(t('rq.fromAgent'))}</b>${note}`}</div>`;
+    }
+    /** Метка на маленькой карточке (доска, телефон) */
+    const senderTag = (r) => (r.sender === 'staff' ? `<span class="rq-stag rq-stag--staff">👷 ${esc(t('rq.staffTag'))}</span>` : r.sender === 'agent' ? `<span class="rq-stag rq-stag--agent">🤝 ${esc(t('rq.agentTag'))}</span>` : '');
+
     /** Всё сделочное в карточку заявки (между данными заявки и «взять / комментарий») */
-    const cardBlock = (r) => `${pipeline(r)}${dealBlock(r)}${buttons(r)}`;
+    const cardBlock = (r) => `${senderLine(r)}${pipeline(r)}${dealBlock(r)}${buttons(r)}`;
 
     /* ---------------------------------------------------------- Доска */
 
@@ -120,9 +134,9 @@
       const what = whatOf(r);
       const waitMin = r.stage === 'new' ? Math.floor((Date.now() - Date.parse(r.createdAt)) / 60000) : null;
       const wait = waitMin === null ? '' : waitMin >= 60 ? t('rq.hours', { n: Math.floor(waitMin / 60) }) : t('rq.minutes', { n: waitMin });
-      return `<article class="rqc rqc--${r.stage}${r.mine ? ' rqc--mine' : ''}" data-rq-card="${r.id}"${r.actions?.move ? ' draggable="true"' : ''} tabindex="0">
+      return `<article class="rqc rqc--${r.stage}${r.mine ? ' rqc--mine' : ''}${r.sender === 'staff' ? ' rqc--staff' : ''}" data-rq-card="${r.id}"${r.actions?.move ? ' draggable="true"' : ''} tabindex="0">
           <div class="rqc__top"><b>#${r.id}</b> ${CH[r.channel] || ''}${r.direct ? ` <span title="${esc(t('req.directBadge', { name: r.direct.by || '' }))}">📱</span>` : ''}${r.deal?.unlinked || r.deal?.asks?.length ? ` <span class="rq-flag" title="${esc(t(r.deal.unlinked ? 'rq.unlinked' : 'rq.askWhy', { stage: stageName(r.stage) }))}">⚠</span>` : ''}${r.stage === 'new' ? ` <span class="rqc__wait">⏱ ${esc(wait)}</span>` : ''}</div>
-          <div class="rqc__who">${esc(r.clientName || '—')}${r.clientUsername ? ` <span class="muted">@${esc(r.clientUsername)}</span>` : ''}</div>
+          <div class="rqc__who">${esc(r.clientName || '—')}${r.clientUsername ? ` <span class="muted">@${esc(r.clientUsername)}</span>` : ''} ${senderTag(r)}</div>
           ${what ? `<div class="rqc__what">${esc(what)}</div>` : ''}
           ${extraLines(r, 'rqc__by')}
           ${r.takenBy ? `<div class="rqc__by muted">👤 ${esc(r.takenBy)}</div>` : ''}
@@ -234,6 +248,8 @@
       const model = String(r.model || '').replace(/\s*\(.*$/, '').trim();
       if (r.stage === 'new') {
         if (canWork && r.status === 'new') acts.push(btn(`data-req-take="${r.id}"`, `✋ ${t('rq.q.take')}`, true));
+      } else if (r.stage === 'work' && a.resolve) {
+        acts.push(btn(`data-rq-resolve="${r.id}"`, `✅ ${t('rq.resolve')}`, true));
       } else if (r.stage === 'work') {
         if (a.book) acts.push(btn(model && r.dateFrom ? `data-rq-book="${r.id}"` : `data-rq-book-other="${r.id}"`, `🚗 ${t('rq.q.book')}`, true));
         if (a.lose) acts.push(btn(`data-rq-lose="${r.id}"`, `✖ ${t('rq.lose')}`));
@@ -270,8 +286,8 @@
     function phoneCard(r, canWork, withStage) {
       const h = heat(r);
       const what = whatOf(r);
-      return `<article class="mcrm-c${h === 'now' ? ' mcrm-c--red' : h === 'stuck' ? ' mcrm-c--amber' : ''}" data-rq-card="${r.id}" tabindex="0">
-          <div class="mcrm-c__top"><b>#${r.id}</b> <span>${CH[r.channel] || ''}</span><span class="mcrm-c__who">${esc(r.clientName || '—')}</span>${withStage ? smallPill(r) : ''}${mark(r)}</div>
+      return `<article class="mcrm-c${h === 'now' ? ' mcrm-c--red' : h === 'stuck' ? ' mcrm-c--amber' : ''}${r.sender === 'staff' ? ' mcrm-c--staff' : ''}" data-rq-card="${r.id}" tabindex="0">
+          <div class="mcrm-c__top"><b>#${r.id}</b> <span>${CH[r.channel] || ''}</span><span class="mcrm-c__who">${esc(r.clientName || '—')}</span>${senderTag(r)}${withStage ? smallPill(r) : ''}${mark(r)}</div>
           ${what ? `<div class="mcrm-c__what">${esc(what)}${r.deal?.booking?.prepaid ? ` · <span class="muted">${esc(t('rq.prepaid', { sum: ctx.money(r.deal.booking.prepaid) }))}</span>` : ''}</div>` : ''}
           ${extraLines(r, 'mcrm-c__by')}
           ${r.takenBy ? `<div class="mcrm-c__by muted">👤 ${esc(r.takenBy)}${r.direct ? ' · 📱' : ''}</div>` : ''}
@@ -806,6 +822,19 @@
       }
     }
 
+    /** «👷 Это сотрудник» / «🙋 Это клиент»: номер запоминается, бот дальше отвечает ему так же */
+    async function markSender(b, id, kind) {
+      if (!window.confirm(t(kind === 'staff' ? 'rq.isStaffAsk' : 'rq.isClientAsk'))) return;
+      b.disabled = true;
+      try {
+        await api('/requests/sender', { body: { id, kind } });
+        await ctx.reload();
+      } catch (err) {
+        b.disabled = false;
+        window.alert(t(err.code === 'no_contact' ? 'rq.senderNoContact' : 'rq.failed'));
+      }
+    }
+
     function onClick(event) {
       const el = event.target;
       const pick = (sel) => el.closest(sel);
@@ -820,6 +849,8 @@
       if (pick('[data-rq-send]')) { send(); return true; }
       if ((b = pick('[data-rq-issue]'))) { const r = reqById(b.dataset.rqIssue); if (r) issue(r); return true; }
       if ((b = pick('[data-rq-lose]'))) { openMode('lost', b.dataset.rqLose); return true; }
+      if ((b = pick('[data-rq-resolve]'))) { b.disabled = true; setStage(Number(b.dataset.rqResolve), 'done'); return true; }
+      if ((b = pick('[data-rq-sender]'))) { markSender(b, Number(b.dataset.id), b.dataset.rqSender); return true; }
       if ((b = pick('[data-rq-reopen]'))) { openMode('move', b.dataset.rqReopen, { stage: 'work', reopen: true }); return true; }
       if (pick('[data-rq-move-do]')) { setStage(st.id, st.stage, st.reopen ? { reopen: true } : {}); return true; }
       if (pick('[data-rq-move-now]')) { const r = reqById(st.id); if (r) { if (st.stage === 'rent') issue(r); else bookOther(r); } return true; }

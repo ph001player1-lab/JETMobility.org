@@ -88,8 +88,9 @@ export function createRequest(data) {
   const result = db.prepare(`
     INSERT INTO requests
       (created_at, channel, client_chat_id, client_name, client_phone, vehicle_type, date_from, date_to, comment,
-       model, estimate_thb, free_units, lang, source_ref, site_host, heard_from, kind, client_username, handover, handover_time, client_stay)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       model, estimate_thb, free_units, lang, source_ref, site_host, heard_from, kind, client_username, handover, handover_time, client_stay,
+       sender, sender_note)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     nowIso(),
     data.channel,
@@ -113,7 +114,10 @@ export function createRequest(data) {
     HANDOVER_KINDS.includes(data.handover) ? data.handover : null,
     data.handoverTime ? String(data.handoverTime).trim().slice(0, 300) || null : null,
     // Где живёт клиент: отель или адрес (форма брони на сайте)
-    data.stay ? String(data.stay).trim().slice(0, 200) || null : null
+    data.stay ? String(data.stay).trim().slice(0, 200) || null : null,
+    // Написал сотрудник или агент (staffSender.js); клиент — NULL
+    ['staff', 'agent'].includes(data.sender) ? data.sender : null,
+    data.senderNote ? String(data.senderNote).slice(0, 120) : null
   );
   return getRequest(Number(result.lastInsertRowid));
 }
@@ -272,7 +276,7 @@ export function listRecentRequests(limit = 100) {
 /** Заявки для дашборда (без тестовых): все новые и всё, что создано или взято с sinceIso */
 export function requestsForStats(sinceIso) {
   return db.prepare(`
-    SELECT id, status, channel, kind, created_at, taken_at FROM requests
+    SELECT id, status, channel, kind, sender, created_at, taken_at FROM requests
     WHERE channel != 'test' AND (status = 'new' OR created_at >= ? OR taken_at >= ?)
       AND NOT (status = 'new' AND archived_at IS NOT NULL)
   `).all(sinceIso, sinceIso);

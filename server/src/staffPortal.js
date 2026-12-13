@@ -140,6 +140,7 @@ import { councilRoute, councilChatRoute, councilAskRoute, councilAskAllRoute, co
 import { makeFileLink, fileLinkOf, expiredPage } from './fileLinks.js';
 import { docsGroupList, docsGroupCreate, docsGroupSettings } from './groupContracts.js';
 import { docsList, docsOne, docsPrefill, docsSave, docsDelete, docsPdf, docsSign, docsUnsign, docsLink, docsSend, docsPhotoUpload, docsPhotoGet, docsPhotoDelete, contractsOfClient, docsIssue, docsUnissue, contractRenters, docsPendingPhoto } from './documents.js';
+import { setRequestSender } from './staffSender.js';
 
 const COOKIE = 'jr_staff';
 const MAX_ATTEMPTS = 5;
@@ -898,6 +899,9 @@ async function requests(req, res) {
     mergedInto: r.merged_into || null,
     // 'question' — клиент просил связаться с менеджером (не заявка на аренду)
     kind: r.kind || null,
+    // Написал сотрудник («👷», не клиент) или агент («🤝»), кто именно — staffSender.js
+    sender: r.sender || null,
+    senderNote: r.sender_note || null,
     // Взял(а) этот сотрудник в портале — может вернуть в новые; комментарии и действия из портала
     mine: r.taken_by_id === `portal:${staff.email}` || (Boolean(staff.name) && r.taken_by_name === staff.name),
     notes: notesOf(r.id),
@@ -1060,6 +1064,29 @@ async function requestMergeOptions(staff, req, res, url) {
 }
 
 /** Присоединить заявку other к заявке id: дубль — в архив «объединена в #id», его данные и комментарии — в id */
+/**
+ * «👷 Это сотрудник» / «Это клиент» в заявке: номер запоминается (бот дальше отвечает ему как сотруднику
+ * или как клиенту), открытые заявки этого номера получают ту же отметку. Менеджер, владелец, админ
+ */
+async function requestSender(staff, req, res) {
+  if (!can(staff, 'requests.view') || !(canFixDeals(staff) || isOwnerOrAdmin(staff))) throw new HttpError(403, 'forbidden');
+  const body = await readJson(req, 4 * 1024);
+  const r = db.getRequest(Number(body.id));
+  if (!r || r.channel === 'test') throw new HttpError(404, 'not_found');
+  const kind = body.kind === 'staff' ? 'staff' : body.kind === 'client' ? 'client' : null;
+  if (!kind) throw new HttpError(400, 'bad_kind');
+  try {
+    setRequestSender(r, kind, staff);
+  } catch (err) {
+    if (err.message === 'no_contact') throw new HttpError(409, 'no_contact');
+    throw err;
+  }
+  db.raw.prepare('INSERT INTO request_notes (request_id, at, by_email, by_name, kind, text) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(r.id, new Date().toISOString(), staff.email || null, staff.name || staff.email || null, 'sender', kind);
+  console.log(`Request #${r.id}: marked as ${kind} by ${staff.email}`);
+  sendJson(res, 200, { ok: true });
+}
+
 async function requestMerge(staff, req, res) {
   if (!can(staff, 'requests.view')) throw new HttpError(403, 'no_section_access');
   const body = await readJson(req);
@@ -1741,6 +1768,7 @@ const ROUTES = {
   'POST /api/staff/requests/link': signedIn(requestLinkSave),
   'GET /api/staff/requests/merge': signedIn(requestMergeOptions),
   'POST /api/staff/requests/merge': signedIn(requestMerge),
+  'POST /api/staff/requests/sender': signedIn(requestSender),
   'GET /api/staff/requests/confirm': signedIn(requestConfirmPreview),
   'POST /api/staff/requests/confirm': signedIn(requestConfirm),
   // Внутренние заявки (от коллег и руководства): видны свои, владельцу и админу — все

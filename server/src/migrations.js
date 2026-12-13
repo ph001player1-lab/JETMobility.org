@@ -1879,7 +1879,8 @@ export const MIGRATIONS = [
   { version: 48, name: 'Договоры из отчётов рабочей группы: какой отчёт в каком договоре', up: groupContracts },
   { version: 49, name: 'Бронь с сайта через WhatsApp или Telegram: черновик заявки с кодом', up: siteDrafts },
   { version: 50, name: 'Агент: своя цена брони, запрос выплаты комиссии (аванс), куда переводить', up: agentOwnPrice },
-  { version: 51, name: 'Агент: аванс комиссии по брони, долг, сдача наличных в счёт долга', up: agentAdvances }
+  { version: 51, name: 'Агент: аванс комиссии по брони, долг, сдача наличных в счёт долга', up: agentAdvances },
+  { version: 52, name: 'Заявки от сотрудников и агентов: отметка в заявке, запомненные номера', up: staffRequests }
 ];
 
 /**
@@ -2209,6 +2210,27 @@ function agentAdvances(db) {
   addColumns(db, 'agent_commissions', [['op_id', 'INTEGER']]);
   addColumns(db, 'agent_payouts', [['advance_key', 'TEXT']]);
   addColumns(db, 'agent_cash', [['debt', 'REAL NOT NULL DEFAULT 0']]);
+}
+
+/**
+ * Миграция 52: кто написал боту — сотрудник или агент (staffSender.js).
+ * requests.sender — 'staff' | 'agent' | NULL (клиент); sender_note — роль или имя («Курьер», «Агент Мира»).
+ * staff_contacts — номер (WhatsApp, последние 9 цифр) или чат Telegram, который отметили кнопкой
+ * «👷 Это сотрудник» / «Это клиент»: отметка сильнее «Доступов» и рабочей группы
+ */
+function staffRequests(db) {
+  addColumns(db, 'requests', [['sender', 'TEXT'], ['sender_note', 'TEXT']]);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS staff_contacts (
+      channel TEXT NOT NULL,
+      key     TEXT NOT NULL,
+      kind    TEXT NOT NULL,
+      name    TEXT,
+      set_by  TEXT,
+      set_at  TEXT NOT NULL,
+      PRIMARY KEY (channel, key)
+    );
+  `);
 }
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

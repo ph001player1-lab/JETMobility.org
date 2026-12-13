@@ -7,7 +7,8 @@ import * as db from '../db.js';
 import { escapeHtml } from '../format.js';
 import { tg, sendMessage, sendPhoto, inlineKeyboard, answerCallback, downloadFile } from '../telegram/api.js';
 import { sttConfigured, transcribe } from '../stt.js';
-import { handleClientText, handleClientChoice, isCommandText, mediaForManager } from '../client.js';
+import { handleClientText, handleClientChoice, isCommandText, mediaForManager, staffMessage } from '../client.js';
+import { senderOf } from '../staffSender.js';
 import { collectBurst, flushBurst } from '../burst.js';
 import { inChatOrder } from '../chatQueue.js';
 import { logClientIn, logOut, heldBy, noteTranscript, attachImageLater } from '../botChats.js';
@@ -153,6 +154,13 @@ export async function handleTelegramPrivateMessage(msg) {
   if (heldBy(chat.key)) {
     clientWaits(chat.key, { text: msg.text || msg.caption || spoken || '', media });
     return undefined;
+  }
+  // Сотрудник (курьер, механик…) пишет боту — коротко, без продаж и без охранника (staffSender.js)
+  let staff = null;
+  try { staff = senderOf({ channel: 'telegram', chatId: msg.chat.id, telegramId: msg.from?.id }); } catch (err) { console.error(`Telegram: staff check of ${chat.key} failed:`, err.message); }
+  if (staff?.kind === 'staff') {
+    if (['photo', 'video', 'document', 'location'].includes(media) && await mediaForManager(chat, { media, caption: msg.caption || '', image })) return undefined;
+    return inChatOrder(chat.key, () => staffMessage(chat, msg.text || msg.caption || spoken || (media ? `📎 ${media}` : ''), staff));
   }
   // 🛡 Охранник: робот, попытка взломать бота или выведать чужие данные — бот молчит, решает админ
   // Голосовое — проверяем слова расшифровки, как обычный текст

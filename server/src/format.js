@@ -54,6 +54,10 @@ export function formatStaffRequest(request) {
   const isTest = request.channel === 'test';
 
   lines.push(`${g(request.kind === 'question' ? 'card.question' : 'card.title', { id: request.id })}${isTest ? g('card.test') : ''}`);
+  // Написал сотрудник или агент (staffSender.js)
+  if (request.sender === 'staff' || request.sender === 'agent') {
+    lines.push(g(request.sender === 'staff' ? 'card.staffSender' : 'card.agentSender', { note: request.sender_note ? ` · ${escapeHtml(request.sender_note)}` : '' }));
+  }
   if (request.model) lines.push(`${vehicleTypeLabel(request.vehicle_type)} · <b>${escapeHtml(request.model)}</b>`);
   else if (request.vehicle_type) lines.push(vehicleTypeLabel(request.vehicle_type));
 

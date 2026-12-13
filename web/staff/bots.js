@@ -27,7 +27,7 @@
     };
     const when = (iso) => (iso ? ctx.dateTime(iso) : '—');
     const ago = (min) => (min >= 60 ? t('bt.hours', { n: Math.floor(min / 60), m: min % 60 }) : t('bt.minutes', { n: min }));
-    const chIcon = (ch) => (ch === 'telegram' ? '✈️' : '🟢');
+    const chIcon = (ch) => (ch === 'telegram' ? window.ChLogo.tg(15) : window.ChLogo.wa(15));
     const phone = () => window.matchMedia('(max-width: 720px)').matches;
     const uiLang = () => (['ru', 'en', 'th'].includes(window.STAFF_LANG) ? window.STAFF_LANG : 'ru');
     function readTr() {
