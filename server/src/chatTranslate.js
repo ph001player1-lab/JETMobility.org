@@ -46,6 +46,8 @@ export function scriptOf(text) {
  * Латиница для английского — спрашиваем ИИ (может быть немецкий): он вернёт «уже на этом языке».
  */
 function needs(text, lang) {
+  // Команда меню бота («/language», «/start») — портал покажет её словами, переводить нечего
+  if (/^\/[a-z_]+(@\w+)?$/i.test(String(text || '').trim())) return false;
   const s = scriptOf(text);
   if (!s) return false;
   return s !== lang;

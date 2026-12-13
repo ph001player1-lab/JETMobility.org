@@ -154,7 +154,7 @@ export async function setupTelegram() {
     await tg('setMyCommands', {
       commands: [
         { command: 'start', description: t(lang, 'cmd_start') },
-        { command: 'lang', description: t(lang, 'cmd_lang') }
+        { command: 'language', description: t(lang, 'cmd_lang') }
       ],
       scope: { type: 'all_private_chats' },
       ...(lang ? { language_code: lang } : {})

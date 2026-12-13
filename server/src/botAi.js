@@ -187,8 +187,8 @@ export function aiLeads() {
 
 const mmdd = (s) => (/^\d{2}-\d{2}$/.test(s) ? `${s.slice(3, 5)}.${s.slice(0, 2)}` : s);
 
-/** Каталог с ценами: модель — тип — единиц; цена за день по сроку (1–2/3–6/7–13/14–27/28+ дн.) по сезонам; залог */
-async function catalogFacts() {
+/** Каталог с ценами: модель — тип — единиц; цена за день по сроку (1–2/3–6/7–13/14–27/28+ дн.) по сезонам; залог; перепробег */
+export async function catalogFacts() {
   // Роль «🤖 ИИ-бот»: «Прайс» закрыт — без цен и залогов, «Парк» закрыт — без числа штук
   const access = aiAccess();
   const models = await botCatalog().catch(() => []);
@@ -198,20 +198,25 @@ async function catalogFacts() {
   const lines = [];
   for (const m of models) {
     const parts = [];
+    const overKm = [];
     let deposit = null;
     for (const s of seasons) {
       const rate = rates.get(`${s.id}|model|${m.model}`) || m.plates.map((p) => rates.get(`${s.id}|plate|${p}`)).find(Boolean);
       if (!rate) continue;
       if (rate.deposit && !deposit) deposit = rate.deposit;
+      if (rate.overKm) overKm.push([s.name, rate.overKm]);
       const tiers = rate.tiers.map((v) => (v ? String(v) : '—')).join('/');
       if (rate.tiers.some(Boolean)) parts.push(`${s.name} ${tiers}`);
     }
-    lines.push(`- ${m.model} | ${m.type || '?'}${access.fleet ? ` | ${m.plates.length} pcs` : ''} | ${access.price && parts.length ? parts.join('; ') : 'price: ask manager'}${access.price && deposit ? ` | deposit ${deposit} THB` : ''}`);
+    // Перепробег (сверх 100 км в сутки за весь срок — «📚 Правила» → «Пробег»): одна цена или по сезонам
+    const km = !overKm.length ? '' : new Set(overKm.map(([, v]) => v)).size === 1 ? `${overKm[0][1]} THB/km`
+      : overKm.map(([n, v]) => `${n} ${v}`).join(', ') + ' THB/km';
+    lines.push(`- ${m.model} | ${m.type || '?'}${access.fleet ? ` | ${m.plates.length} pcs` : ''} | ${access.price && parts.length ? parts.join('; ') : 'price: ask manager'}${access.price && deposit ? ` | deposit ${deposit} THB` : ''}${access.price && km ? ` | extra km ${km}` : ''}`);
   }
   return [
     !access.price ? 'Prices and deposits: you cannot see them — a manager tells the client the price.'
       : seasonLines.length ? `Price seasons (dd.mm):\n${seasonLines.join('\n')}` : 'Price seasons: not set — exact prices only from the system after dates.',
-    `Fleet (model | type${access.fleet ? ' | units' : ''} | THB per day by rental length 1–2/3–6/7–13/14–27/28+ days, per season | deposit). Availability for dates is NOT here — the system checks it:\n${lines.join('\n') || '(fleet not loaded)'}`,
+    `Fleet (model | type${access.fleet ? ' | units' : ''} | THB per day by rental length 1–2/3–6/7–13/14–27/28+ days, per season | deposit | extra km — price per km above the mileage limit, per season). Availability for dates is NOT here — the system checks it:\n${lines.join('\n') || '(fleet not loaded)'}`,
     access.calendar ? null : 'Availability: you cannot check it — when the client wants dates, say a manager will check what is free and hand over (intent "manager").'
   ].filter(Boolean).join('\n\n');
 }

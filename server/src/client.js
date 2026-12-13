@@ -43,7 +43,8 @@ import { markRequestSender } from './staffSender.js';
 // В списке WhatsApp максимум 10 строк: 9 моделей + «Помогите выбрать»
 const MAX_MODEL_OPTIONS = 9;
 const RESTART_WORDS = ['/start', 'start', 'старт', 'меню', 'menu', 'начать', 'เมนู', '菜单'];
-const LANGUAGE_WORDS = ['/lang', 'lang', 'language', 'язык', 'ภาษา', '语言'];
+// /language — в меню Telegram; /lang — старое короткое имя команды, набранное руками, тоже работает
+const LANGUAGE_WORDS = ['/language', '/lang', 'lang', 'language', 'язык', 'ภาษา', '语言'];
 // «Назад» словом или «0» (в WhatsApp компании так подписан этот вариант)
 const BACK_WORDS = ['0', 'назад', 'back', '/back', 'ย้อนกลับ', '返回'];
 const DATE_EXAMPLE = '5.11 - 12.11';
@@ -131,8 +132,14 @@ function languageFromText(text) {
   return Object.keys(LANGUAGE_NAMES).find((code) => LANGUAGE_NAMES[code].includes(value)) || null;
 }
 
-async function askLanguage(chat) {
-  db.saveSession(chat.key, { step: 'lang' });
+/**
+ * Выбор языка. keep — сменить язык посреди разговора (команда /language): шаг разговора запомнен
+ * (back) и после выбора вернётся — бот не начинает заново и не забывает открытую заявку.
+ */
+async function askLanguage(chat, { keep = false } = {}) {
+  const prev = keep ? db.getSession(chat.key) : null;
+  const back = prev?.step === 'lang' ? prev.back : prev?.step ? prev : null;
+  db.saveSession(chat.key, back ? { step: 'lang', back } : { step: 'lang' });
   await chat.ui.choices(LANGUAGE_PROMPT, LANGUAGE_OPTIONS, { listButton: LANGUAGE_LIST_BUTTON, sectionTitle: 'Languages' });
 }
 
@@ -799,7 +806,7 @@ export async function handleClientText(chat, text, contact = null) {
   if (siteCode && await bookFromSite(chat, siteCode)) return undefined;
   await rememberWanted(chat, text);
   const word = firstWord(text);
-  if (LANGUAGE_WORDS.includes(word)) return askLanguage(chat);
+  if (LANGUAGE_WORDS.includes(word)) return askLanguage(chat, { keep: Boolean(chatLanguage(chat)) });
 
   const session = db.getSession(chat.key);
   // Бот спросил, к какому времени привезти по брони с сайта: время — в заявку; другое — разбираем как обычно
@@ -833,7 +840,7 @@ export async function handleClientText(chat, text, contact = null) {
     if (code) return chooseLanguage(chat, code);
     // Написал не язык, а вопрос («Hi, need a scooter for a week») — ИИ поймёт язык и ответит
     if (await tryAi(chat, text, session)) return undefined;
-    return askLanguage(chat);
+    return askLanguage(chat, { keep: true });
   }
   if (RESTART_WORDS.includes(word)) return startFlow(chat);
   if (!session || !chatLanguage(chat)) {
@@ -1446,9 +1453,23 @@ async function pickShown(chat, lang, value) {
 
 async function chooseLanguage(chat, code) {
   if (!LANGUAGES[code]) return chat.ui.ack();
+  const back = db.getSession(chat.key)?.back || null;
   db.setChatLanguage(chat.key, code);
   await chat.ui.ack();
   await chat.ui.closeChoices(LANGUAGES[code].title);
+  // Открытая заявка — не здороваемся заново: язык сменён, заявка у менеджера
+  const open = await openRequestOf(whoOfChat(chat)).catch((err) => { console.error(`Open request of ${chat.key} not checked:`, err.message); return null; });
+  if (open) {
+    if (back) db.saveSession(chat.key, back);
+    else if (leadOn(chat)) db.saveSession(chat.key, { step: 'ai', at: new Date().toISOString() });
+    else db.clearSession(chat.key);
+    return chat.ui.send(t(code, 'lang_open', { lang: LANGUAGES[code].title, id: open.id }));
+  }
+  // Сменил язык посреди разговора — продолжаем с того же места
+  if (back) {
+    db.saveSession(chat.key, back);
+    return chat.ui.send(t(code, 'lang_continue', { lang: LANGUAGES[code].title }));
+  }
   return startFlow(chat);
 }
 

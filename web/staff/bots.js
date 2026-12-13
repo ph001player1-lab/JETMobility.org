@@ -277,8 +277,8 @@
             ? ` <button type="button" class="bt-msg__delbtn" data-bt-del="${m.id}" title="${esc(t('bt.del'))}" aria-label="${esc(t('bt.del'))}"${st.deleting ? ' disabled' : ''}>${st.deleting === m.id ? esc(t('bt.deleting')) : '🗑'}</button>` : ''}</div>
           ${m.deleted ? `<div class="bt-msg__del">${esc(t('bt.deleted', { name: m.deleted.by || '—', time: when(m.deleted.at) }))}</div>` : ''}
           ${m.photo ? `<img class="bt-msg__photo" src="/api/staff/bots/photo?id=${m.id}" alt="${esc(t('bt.media.photo'))}" loading="lazy" data-zoom>` : ''}
-          <div class="bt-msg__text">${m.media && !m.photo ? `${media[m.media] || '📎'} ${esc(t(`bt.media.${m.media}`))}${m.text ? '<br>' : ''}` : ''}${esc(m.text).replace(/\n/g, '<br>')}</div>
-          ${trLine(m)}
+          <div class="bt-msg__text">${m.media && !m.photo ? `${media[m.media] || '📎'} ${esc(t(`bt.media.${m.media}`))}${m.text ? '<br>' : ''}` : ''}${cmdText(m) || esc(m.text).replace(/\n/g, '<br>')}</div>
+          ${cmdText(m) ? '' : trLine(m)}
         </div>`).join('');
     }
 
@@ -290,6 +290,14 @@
       const reason = note[window.STAFF_LANG] || note.en || note.ru || Object.values(note)[0] || '—';
       const text = n.ai ? t('bt.noReply.ai', { reason }) : t('bt.noReply.by', { name: n.by || '—' });
       return `<p class="bt-noreply">${esc(text)} · ${esc(when(n.at))}</p>`;
+    }
+
+    /** Клиент нажал команду в меню бота Telegram («/language») — словами, без перевода; не команда — '' */
+    function cmdText(m) {
+      const c = m.who === 'client' && !m.media ? String(m.text || '').trim().match(/^\/([a-z_]+)(@\w+)?$/i) : null;
+      if (!c) return '';
+      const name = { start: t('bt.cmd.start'), language: t('bt.cmd.language'), lang: t('bt.cmd.language') }[c[1].toLowerCase()];
+      return `<span class="muted">⚙ ${esc(name ? t('bt.cmd.menu', { name }) : t('bt.cmd.other', { cmd: `/${c[1]}` }))}</span>`;
     }
 
     /** Перевод сообщения на язык портала — серым под оригиналом */

@@ -428,6 +428,19 @@ const TEXTS = {
     th: '📋 คำถามของคุณดูแลโดยเจ้าหน้าที่ {name} — จะติดต่อคุณทาง WhatsApp ค่ะ',
     zh: '📋 您的问题由客服 {name} 负责，会通过 WhatsApp 联系您。'
   },
+  // Сменил язык командой /language: открытая заявка — не начинаем заново; посреди разговора — продолжаем
+  lang_open: {
+    en: 'Language: {lang}. Your request #{id} is with a manager — the reply will come here.',
+    ru: 'Язык: {lang}. Ваша заявка #{id} у менеджера — ответ придёт сюда.',
+    th: 'ภาษา: {lang} คำขอ #{id} ของคุณอยู่กับผู้จัดการแล้ว จะตอบกลับที่นี่ค่ะ',
+    zh: '语言：{lang}。您的申请 #{id} 已交给经理，回复会发到这里。'
+  },
+  lang_continue: {
+    en: 'Language: {lang}. Let\'s continue — what can I help with?',
+    ru: 'Язык: {lang}. Продолжаем — чем помочь?',
+    th: 'ภาษา: {lang} คุยต่อได้เลยค่ะ มีอะไรให้ช่วยคะ?',
+    zh: '语言：{lang}。我们继续——请问需要什么帮助？'
+  },
   // ИИ ведёт разговор: приветствие на /start и «меню» (без меню-кнопок), подписи под фото моделей
   lead_hello: {
     en: 'Hello! 👋 I\'m the virtual manager of JET Mobility. What would you like to rent — a scooter, a motorbike or a car — and for which dates?',
