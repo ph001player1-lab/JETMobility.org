@@ -127,11 +127,12 @@ test('строка Аналитика под предупреждением: ж�
     p({ code: 'something_new' }),
     p({ code: 'analyst_hyp', hyp: h })
   ], 'en', now);
-  assert.deepEqual(out.map((x) => x.an.state), ['waiting', 'asked', 'planned', 'thinks', 'needs', 'needs', 'waiting']);
+  assert.deepEqual(out.map((x) => x.an.state), ['waiting', 'asked', 'planned', 'thinks', 'thinks', 'needs', 'waiting']);
   assert.equal(out[0].an.hyp, h);
   assert.match(out[0].an.text, /waits for your answer: Test Car #5963: free/);
   assert.match(out[1].an.text, /asked in the work group/);
   assert.match(out[2].an.text, /trial mode/);
+  assert.match(out[4].an.text, /^⏳/, 'налог: Аналитик сам ищет продление');
   assert.equal(out[6].an.hyp, h, 'вопрос самого Аналитика — свой');
   // Список «Обзора» не меняется: строка — у копии
   const src = [p({ code: 'needs_check', plate: '5963' })];

@@ -1883,7 +1883,8 @@ export const MIGRATIONS = [
   { version: 52, name: 'Заявки от сотрудников и агентов: отметка в заявке, запомненные номера', up: staffRequests },
   { version: 53, name: '🔎 Аналитик ⑦: действия, гипотезы, вопросы в группе; отпечатки фото; прошлые аренды', up: analystBot },
   { version: 54, name: 'Повтор отчёта в группе (не учитывается); рассуждение Аналитика', up: repeatsAndReasons },
-  { version: 55, name: '📚 Правила компании: условия пробега (100 км в сутки, безлимит 2 000 ฿)', up: mileageRule }
+  { version: 55, name: '📚 Правила компании: условия пробега (100 км в сутки, безлимит 2 000 ฿)', up: mileageRule },
+  { version: 56, name: 'Аналитик: фото документов (налог, страховка), прочитанные ИИ', up: analystDocReads }
 ];
 
 /**
@@ -2327,6 +2328,21 @@ function repeatsAndReasons(db) {
   // reason — почему «Нет, по-другому» (старые данные, не тот клиент, другое); explain — вывод Аналитика
   // (факты с источником и временем, что считает и почему; ИИ или правила; кэш по языку)
   addColumns(db, 'analyst_hypotheses', [['reason', 'TEXT'], ['explain', 'TEXT']]);
+}
+
+/**
+ * Миграция 56: Аналитик читает срок налога и страховки с фото документа в рабочей группе — один раз
+ * на сообщение (результат ИИ хранится, чтобы не платить повторно).
+ */
+function analystDocReads(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS analyst_doc_reads (
+      message_id TEXT PRIMARY KEY,
+      at         TEXT NOT NULL,
+      result     TEXT,
+      error      TEXT
+    );
+  `);
 }
 
 /**

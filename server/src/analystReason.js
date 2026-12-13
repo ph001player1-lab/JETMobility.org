@@ -71,7 +71,9 @@ export function paramsOf(kind, d = {}) {
   if (kind === 'field') {
     const froms = d.values ? d.values.map((v) => v.from) : [d.from];
     const docs = froms.map((f) => /^(?:contract|return):(\d+)$/.exec(String(f || ''))).filter(Boolean).map((m) => m[1]);
-    return { plate: d.plate || '', msg: '', docs };
+    // Налог и страховка: сообщение рабочей группы (новая дата или фото документа)
+    const msg = froms.map((f) => /^(?:group|photo):(.+)$/.exec(String(f || ''))).find(Boolean)?.[1] || '';
+    return { plate: d.plate || '', msg, docs };
   }
   if (kind === 'pay') {
     const p = d.pay || {};
@@ -117,7 +119,10 @@ export function optionsOf(h) {
     return [{ key: 'portal', label: `portal is right (${d.portalStatus || '?'})` }, { key: 'ws', label: `Avtoprokat is right (${d.wsStatus || '?'})` }];
   }
   if (h.kind === 'field') {
-    return [...(d.values || []).map((v) => ({ key: String(v.value), label: `${d.field} = ${v.value} (from ${v.from})` })), { key: 'none', label: 'none of these values' }];
+    // Продление налога или страховки: был старый срок, вариант — новый
+    const was = Object.prototype.hasOwnProperty.call(d, 'old') ? `, was ${d.old || 'empty'}` : '';
+    return [...(d.values || []).map((v) => ({ key: String(v.value), label: `${d.field} = ${v.value} (from ${v.from}${was}${v.note ? `: «${clip(v.note, 120)}»` : ''})` })),
+      { key: 'none', label: was ? 'not renewed / none of these dates' : 'none of these values' }];
   }
   if (h.kind === 'pay') {
     return [...(d.rentals || []).map((r) => ({ key: r.key, pct: r.pct, label: `rental ${car(r)} ${r.fromDay || ''}–${r.toDay || ''}${r.why?.length ? ` (${r.why.join(', ')})` : ''}` })),

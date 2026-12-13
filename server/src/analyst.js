@@ -18,7 +18,9 @@
  *  - group_over_ws / portal_over_ws — портал (отчёт группы или действие в портале) и Автопрокат
  *                        расходятся 3 рабочих часа, Автопрокат после этого не менялся — «Верно: портал» (93 / 92);
  *  - fill_vin / fill_color / fill_mileage / fill_year — пустое поле карточки техники, значение есть
- *                        в договорах (VIN, цвет, пробег) или в Автопрокате (год): 95 / 93 / 95 / 92.
+ *                        в договорах (VIN, цвет, пробег) или в Автопрокате (год): 95 / 93 / 95 / 92;
+ *  - doc_*             — новый срок налога и страховки: дата в сообщении группы 95, ответ в группе 95,
+ *                        фото документа (читает ИИ) 93, расход «Налог»/«Страховка» 92, догадка 80 (analystDocs.js).
  * Учится: по каждому правилу считает сделано / отменено / подтвердилось / не подтвердилось.
  * Правило, которое часто поправляют (больше 20 % из 5 и больше), теряет 15 пунктов — дальше спрашивает.
  * Перепроверка раз в час: привязку не отвязали за 3 дня — подтвердилась; Автопрокат догнал портал —
@@ -45,6 +47,7 @@ import { tail9 } from './agentClients.js';
 import * as ws from './ws/api.js';
 import { STATUS_RULES, statusRuleProposals, statusOptions, statusView, optionOf, bestKey, applyStatusOption, undoEndService, statusRuleValid } from './analystStatus.js';
 import { MONEY_RULES, MONEY_KINDS, moneyProposals, moneyStillValid, moneyApply, moneyUndo, MONEY_ANSWERS, moneyDecide, moneyVerdict, moneyWhat } from './analystMoney.js';
+import { DOC_RULES, docProposals, renewalValid, writeDoc, undoDoc } from './analystDocs.js';
 
 export const BY = { email: 'ai:analyst', name: '🔎 Аналитик' };
 const SCAN_BACK_MS = 14 * DAY_MS;
@@ -59,7 +62,8 @@ export const RULES = {
   group_over_ws: 93, portal_over_ws: 92,
   fill_vin: 95, fill_color: 93, fill_mileage: 95, fill_year: 92,
   ...STATUS_RULES,
-  ...MONEY_RULES
+  ...MONEY_RULES,
+  ...DOC_RULES
 };
 const TASK_OF_RULE = (rule) => (rule.startsWith('link_') ? 'links' : rule.endsWith('_over_ws') || rule in STATUS_RULES ? 'status'
   : rule in MONEY_RULES ? 'money' : 'fields');
@@ -102,6 +106,8 @@ const bumpQ = {};
 const bump = (rule, col) => (bumpQ[col] ||= q.bump(col)).run(rule);
 
 const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
+/** Предложение по полю — продление срока (налог, страховка): в карточке уже есть старый срок или он пуст, но записан в old */
+const isRenewal = (d) => d && Object.prototype.hasOwnProperty.call(d, 'old') && ['taxUntil', 'cascoUntil'].includes(d.field);
 // ⚠ пересчитать сразу после действия (dashboard.js сам импортирует этот модуль — поэтому позже)
 const freshProblems = () => import('./dashboard.js').then((m) => m.resetProblemsCache()).catch(() => null);
 const pctOf = (n, d) => (d ? Math.round((n / d) * 100) : null);
@@ -394,6 +400,8 @@ function stillValid(p, snap) {
     return Boolean(car && car.needsCheck && car.portalSig === p.data.portalSig && car.wsSig === p.data.wsSig);
   }
   if (p.kind === 'field') {
+    // Продление налога или страховки (есть old) — в силе, пока в карточке старый срок
+    if (isRenewal(p.data)) return renewalValid(p.data);
     const v = getVehicle(p.data.vehicleId);
     if (!v) return false;
     return p.data.field === 'mileage' ? v.mileage === null || v.mileage === undefined : !v[p.data.field];
@@ -432,7 +440,7 @@ async function apply(p, snap) {
     return true;
   }
   if (p.kind === 'field') {
-    const ok = fillVehicleField(d.vehicleId, d.field, d.value, BY.email);
+    const ok = isRenewal(d) ? writeDoc(d.vehicleId, d.field, d.value, BY.email) : fillVehicleField(d.vehicleId, d.field, d.value, BY.email);
     if (ok) invalidateFleet();
     return ok;
   }
@@ -459,7 +467,9 @@ export function undoAction(id, staff) {
     if (d.checkId) removeCheck(d.checkId);
     invalidateFleet();
   }
-  else if (a.kind === 'field') { if (clearFilledField(d.vehicleId, d.field, d.value, staff.email)) invalidateFleet(); }
+  else if (a.kind === 'field') {
+    if (isRenewal(d) ? undoDoc(d, staff.email) : clearFilledField(d.vehicleId, d.field, d.value, staff.email)) invalidateFleet();
+  }
   else if (MONEY_KINDS.has(a.kind)) moneyUndo(a.kind, d);
   q.undoAction.run(nowIso(), by.name, nowIso(), a.id);
   bump(a.rule, 'undone');
@@ -539,7 +549,8 @@ export async function decideHypothesis(id, answer, staff, reason = '', { formDon
     const best = bestKey(h.data, statusOptions(h.data, car));
     if (best) bump(h.rule, best === o.key ? 'confirmed' : 'rejected');
   } else if (h.kind === 'field' && yes) {
-    if (fillVehicleField(h.data.vehicleId, h.data.field, a, staff.email)) invalidateFleet();
+    if (isRenewal(h.data) && !renewalValid(h.data)) throw new HttpError(409, 'gone');
+    if (isRenewal(h.data) ? writeDoc(h.data.vehicleId, h.data.field, a, staff.email) : fillVehicleField(h.data.vehicleId, h.data.field, a, staff.email)) invalidateFleet();
   } else if (MONEY_KINDS.has(h.kind)) {
     yes = await moneyDecide(h, a, staff, by);
   }
@@ -582,6 +593,7 @@ export async function scanAnalyst(now = Date.now()) {
     if (tasks.links) await linkProposals(now, props, hyps).catch((err) => console.error('Analyst links:', err.message));
     if (tasks.status) await statusProposals(now, props, hyps).catch((err) => console.error('Analyst status:', err.message));
     if (tasks.fields) await fieldProposals(now, props, hyps).catch((err) => console.error('Analyst fields:', err.message));
+    if (tasks.fields) await docProposals(now, props, hyps).catch((err) => console.error('Analyst tax/insurance:', err.message));
     if (tasks.money) {
       const open = q.openHyps.all();
       const ctx = { openMoney: open.filter((h) => MONEY_KINDS.has(h.kind)).length, openKeys: open.map((h) => h.key),
@@ -635,12 +647,35 @@ export async function scanAnalyst(now = Date.now()) {
   }
 }
 
+/**
+ * Одно предложение сразу (ответ в рабочей группе): как в обходе — уверен и не пробный режим — делает,
+ * пробный — в план, не уверен — вопрос владельцу и админу. 'applied' | 'planned' | 'asked' | 'exists' | 'skipped'
+ */
+export async function proposeNow(p) {
+  if (q.actionByKey.get(p.key) || q.hypByKey.get(p.key)) return 'exists';
+  const conf = confidenceOf(p.rule, p.confidence);
+  let out = 'skipped';
+  if (conf < threshold()) {
+    const h = toHypothesis(p, conf);
+    out = h && q.addHyp.run(nowIso(), h.key, h.rule, h.kind, h.target, JSON.stringify(h.data), h.confidence).changes ? 'asked' : 'exists';
+  } else if (isDry()) {
+    saveAction(p, conf, 'planned');
+    out = 'planned';
+  } else {
+    let ok = false;
+    try { ok = await apply(p, null); } catch (err) { console.error(`Analyst ${p.rule} ${p.key}:`, err.message); }
+    if (ok) { saveAction(p, conf, 'applied'); out = 'applied'; }
+  }
+  await freshProblems();
+  return out;
+}
+
 /** Предложение ниже порога → гипотеза с тем же ключом */
 function toHypothesis(p, conf) {
   const d = p.data;
   if (p.kind === 'link') return { key: p.key, rule: p.rule, kind: 'link', target: p.target, confidence: conf, data: { c: d.c, requests: [{ ...d.request, why: d.why }], best: d.requestId } };
   if (p.kind === 'status') return { key: p.key, rule: p.rule, kind: 'status', target: p.target, confidence: conf, data: { ...d, best: d.best || 'portal' } };
-  if (p.kind === 'field') return { key: p.key, rule: p.rule, kind: 'field', target: p.target, confidence: conf, data: { ...d, values: [{ value: String(d.value), from: d.from }], best: String(d.value) } };
+  if (p.kind === 'field') return { key: p.key, rule: p.rule, kind: 'field', target: p.target, confidence: conf, data: { ...d, values: [{ value: String(d.value), from: d.from, ...(d.note ? { note: d.note } : {}) }], best: String(d.value) } };
   if (p.kind === 'pay') return { key: p.key, rule: p.rule, kind: 'pay', target: p.target, confidence: conf, data: { pay: d.pay, rentals: d.variants, nonePct: d.nonePct, best: d.rentalKey } };
   if (p.kind === 'expense') return { key: p.key, rule: p.rule, kind: 'expense', target: p.target, confidence: conf, data: { expense: d.expense, cars: d.variants, nonePct: d.nonePct, best: String(d.vehicleId) } };
   return null;

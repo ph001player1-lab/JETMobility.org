@@ -26,7 +26,7 @@ const q = {
   hyps: db.raw.prepare("SELECT id, kind, rule, target, data, confidence FROM analyst_hypotheses WHERE state = 'open' ORDER BY id"),
   planned: db.raw.prepare("SELECT id, kind, rule, target, data, confidence FROM analyst_actions WHERE state = 'planned' ORDER BY id"),
   fixed: db.raw.prepare("SELECT id, kind, rule, target, data, confidence, applied_at FROM analyst_actions WHERE state = 'applied' AND applied_at > ? ORDER BY applied_at DESC"),
-  asked: db.raw.prepare("SELECT id, plate, state, at, asked_at, deal, data FROM analyst_questions WHERE state IN ('queued', 'asked') ORDER BY id DESC")
+  asked: db.raw.prepare("SELECT id, key, plate, state, at, asked_at, deal, data FROM analyst_questions WHERE state IN ('queued', 'asked') ORDER BY id DESC")
 };
 
 const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
@@ -53,7 +53,7 @@ const TEXTS = {
     'h.repairNoDate': '📌 нужна дата «до» от механика — Аналитик её не знает',
     'h.repairOverlap': '📌 нужно ваше решение: клиенту другая техника или ремонт короче',
     'h.bookingDates': '📌 даты брони в портале и Автопрокате разные — пока выбираете вы в «Парке» (в плане: спрашивать в группе)',
-    'h.tax': '📌 нужна новая дата: внесите в карточку или пришлите фото документа в рабочую группу (даты налога и страховки Аналитик пока не читает)',
+    'h.tax': '⏳ ищет продление: расход «Налог» или «Страховка» по машине, новая дата или фото документа в группах. Нашёл — внесёт сам (не уверен — спросит вас); ничего нет — спросит в рабочей группе (до 3 вопросов в день)',
     'h.fleetCard': '📌 карточки «Парка» и Автопроката — пока правите вы, Аналитик их не сверяет',
     'h.wsWait': '⏳ ждёт, пока внесут в Автопрокат, потом сверит',
     'h.agentAsk': '📌 нужно выбрать агента в карточке брони',
@@ -87,7 +87,7 @@ const TEXTS = {
     'h.repairNoDate': '📌 needs the «until» date from the mechanic — the Analyst does not know it',
     'h.repairOverlap': '📌 needs your decision: another vehicle for the client or a shorter repair',
     'h.bookingDates': '📌 booking dates differ in the portal and Avtoprokat — you choose in «Fleet» for now (planned: ask the group)',
-    'h.tax': '📌 needs the new date: enter it in the card or send a photo of the document to the work group (the Analyst does not read tax and insurance dates yet)',
+    'h.tax': '⏳ looks for the renewal: a «Tax» or «Insurance» expense for the vehicle, a new date or a document photo in the groups. Found — enters it (not sure — asks you); nothing — asks in the work group (up to 3 questions a day)',
     'h.fleetCard': '📌 «Fleet» and Avtoprokat cards — you fix them for now, the Analyst does not check them',
     'h.wsWait': '⏳ waits until Avtoprokat is updated, then checks',
     'h.agentAsk': '📌 pick the agent in the booking card',
@@ -121,7 +121,7 @@ const TEXTS = {
     'h.repairNoDate': '📌 ต้องมีวันที่ «ถึง» จากช่าง — Analyst ไม่รู้',
     'h.repairOverlap': '📌 ต้องให้คุณตัดสิน: รถคันอื่นให้ลูกค้า หรือซ่อมให้สั้นลง',
     'h.bookingDates': '📌 วันที่จองในพอร์ทัลและ Avtoprokat ต่างกัน — ตอนนี้คุณเลือกใน «Fleet» (แผน: ถามในกลุ่ม)',
-    'h.tax': '📌 ต้องมีวันที่ใหม่: กรอกในการ์ดหรือส่งรูปเอกสารในกลุ่มงาน (Analyst ยังไม่อ่านวันที่ภาษีและประกัน)',
+    'h.tax': '⏳ หาการต่ออายุ: ค่าใช้จ่าย «ภาษี» หรือ «ประกัน» ของรถ วันที่ใหม่หรือรูปเอกสารในกลุ่ม เจอแล้ว — กรอกเอง (ไม่แน่ใจ — ถามคุณ) ไม่เจอ — ถามในกลุ่มงาน (ไม่เกิน 3 คำถามต่อวัน)',
     'h.fleetCard': '📌 การ์ด «Fleet» และ Avtoprokat — ตอนนี้คุณแก้เอง Analyst ไม่ตรวจ',
     'h.wsWait': '⏳ รอให้แก้ใน Avtoprokat แล้วจะตรวจ',
     'h.agentAsk': '📌 เลือกเอเจนต์ในการ์ดการจอง',
@@ -159,6 +159,10 @@ function translator(lang) {
 /* ------------------------------------------------------------ Что в вопросе или действии — словами */
 
 const carOf = (d) => [d.model, d.plate ? `#${d.plate}` : ''].filter(Boolean).join(' ');
+// Срок (налог, страховка, ТО) — «10.03.2027»
+const valueOf = (field, v) => (/Until$|Date$/.test(String(field || '')) && /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? `${v.slice(8, 10)}.${v.slice(5, 7)}.${v.slice(0, 4)}` : v);
+// Предупреждения о налоге — только вопросы и действия по срокам налога и страховки (не VIN той же машины)
+const DOC_FIELDS = new Set(['taxUntil', 'cascoUntil']);
 const bkDay = (x) => (!x ? '' : String(x).length <= 10 ? String(x) : new Date(Date.parse(x) + BKK_MS).toISOString().slice(0, 10));
 
 /** Статус словами: «свободна с 10 дек., 18:55», «бронь 15.12–23.12» */
@@ -180,7 +184,7 @@ function hypWhat(kind, d, tx, car) {
   }
   if (kind === 'merge') return tx.t('w.merge', { list: (d.requests || []).map((r) => `#${r.id}`).join(', '), main: d.mainId });
   if (kind === 'field') {
-    return d.best !== undefined && d.best !== null ? tx.t('w.field', { car: carOf(d), field: tx.field(d.field), value: d.best })
+    return d.best !== undefined && d.best !== null ? tx.t('w.field', { car: carOf(d), field: tx.field(d.field), value: valueOf(d.field, d.best) })
       : tx.t('w.fieldAsk', { car: carOf(d), field: tx.field(d.field) });
   }
   if (kind === 'pay') {
@@ -198,7 +202,7 @@ function hypWhat(kind, d, tx, car) {
 function actionWhat(kind, d, tx) {
   if (kind === 'status') return d.mode === 'service_done' ? tx.t('w.svcDone', { car: carOf(d), at: tx.at(d.msgAt) }) : tx.t('w.portal', { car: carOf(d) });
   if (kind === 'link') return tx.t('w.link', { car: carOf(d.c || {}), req: d.requestId });
-  if (kind === 'field') return tx.t('w.field', { car: carOf(d), field: tx.field(d.field), value: d.value });
+  if (kind === 'field') return tx.t('w.field', { car: carOf(d), field: tx.field(d.field), value: valueOf(d.field, d.value) });
   if (kind === 'pay') return tx.t('w.pay', { what: moneyWhat('pay', d), car: carOf(d.rental || {}) });
   if (kind === 'expense') return tx.t('w.expense', { what: moneyWhat('expense', d), car: carOf(d) });
   return '';
@@ -277,24 +281,28 @@ export function analystNotes(problems, lang = 'en', now = Date.now()) {
   let planned;
   let fixed;
   let asked;
+  let askedTax;
   try {
     hyps = index(q.hyps.all());
     planned = index(q.planned.all());
     fixed = index(q.fixed.all(new Date(now - FIXED_MS).toISOString()));
     asked = new Map();
+    askedTax = new Map();
     for (const r of q.asked.all()) {
       if (!r.plate) continue;
       const k = `car:${plateKey(r.plate)}`;
-      if (!asked.has(k)) asked.set(k, r);
+      // Вопрос о налоге — к предупреждению о налоге, остальные — к статусу машины
+      const m = String(r.key || '').startsWith('tax:') ? askedTax : asked;
+      if (!m.has(k)) m.set(k, r);
     }
   } catch (err) {
     console.error('Analyst overview notes failed:', err.message);
     return problems;
   }
   const hypById = new Map([...hyps.values()].flat().map((h) => [h.id, h]));
-  const pick = (map, keys, kinds) => {
+  const pick = (map, keys, kinds, only = null) => {
     for (const k of keys) {
-      const hit = (map.get(k) || []).find((x) => !kinds || kinds.includes(x.kind));
+      const hit = (map.get(k) || []).find((x) => (!kinds || kinds.includes(x.kind)) && (!only || only(x)));
       if (hit) return hit;
     }
     return null;
@@ -311,13 +319,16 @@ export function analystNotes(problems, lang = 'en', now = Date.now()) {
     const kinds = fam ? KINDS[fam] || null : null;
     const keys = keysOfProblem(p);
     if (kinds && keys.length) {
-      const h = pick(hyps, keys, kinds);
+      // Налог: только сроки; «Чего не хватает» (VIN, цвет): всё, кроме сроков
+      const only = fam === 'docs' ? (x) => DOC_FIELDS.has(x.d.field) : fam === 'data' ? (x) => !DOC_FIELDS.has(x.d.field) : null;
+      const h = pick(hyps, keys, kinds, only);
       if (h) return { ...p, an: waitingNote(h) };
-      const qq = fam === 'status' ? keys.map((k) => asked.get(k)).find(Boolean) : null;
+      const qq = fam === 'status' ? keys.map((k) => asked.get(k)).find(Boolean)
+        : fam === 'docs' ? keys.map((k) => askedTax.get(k)).find(Boolean) : null;
       if (qq) return { ...p, an: { state: 'asked', text: qq.state === 'asked' ? tx.t('asked', { at: tx.at(qq.asked_at || qq.at) }) : tx.t('queued') } };
-      const a = pick(planned, keys, kinds);
+      const a = pick(planned, keys, kinds, only);
       if (a) return { ...p, an: { state: 'planned', action: a.id, pct: a.confidence, text: tx.t('planned', { what: actionWhat(a.kind, a.d, tx), pct: a.confidence }) } };
-      const f = pick(fixed, keys, kinds);
+      const f = pick(fixed, keys, kinds, only);
       if (f) return { ...p, an: { state: 'fixed', action: f.id, text: tx.t('fixed', { at: tx.at(f.applied_at), what: actionWhat(f.kind, f.d, tx) }) } };
     }
     const hint = HINT[type] || GROUP_HINT[p.group] || 'h.other';

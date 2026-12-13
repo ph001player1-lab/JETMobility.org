@@ -89,7 +89,11 @@
       const [k, id] = String(f || '').split(':');
       return tOr(`an.from.${k}`, k, { n: id || '' });
     }
-    const fieldValue = (f, v) => (f === 'mileage' ? `${num(v)} km` : String(v ?? ''));
+    // Срок (налог, страховка, ТО) — «10.03.2027»
+    const fieldValue = (f, v) => (f === 'mileage' ? `${num(v)} km`
+      : /Until$|Date$/.test(String(f || '')) && /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? `${v.slice(8, 10)}.${v.slice(5, 7)}.${v.slice(0, 4)}` : String(v ?? ''));
+    /** Продление налога или страховки: «было: 10.03.2026» */
+    const oldText = (d) => (d && Object.prototype.hasOwnProperty.call(d, 'old') ? (d.old ? t('an.do.old', { old: fieldValue(d.field, d.old) }) : t('an.do.oldNone')) : '');
     /** Бронь или аренда из группы/Автопроката — коротко */
     const cLine = (c) => [tOr(`an.k.${c.kind}`, c.kind), car(c), dates(c.from, c.to), c.name ? `(${c.name})` : ''].filter(Boolean).join(' ');
     const reqLine = (r) => [`#${r.id}`, r.name, r.model, dates(r.from, r.to)].filter(Boolean).join(' · ');
@@ -141,7 +145,10 @@
       if (kind === 'status') {
         return t(d.src === 'group' ? 'an.do.statusGroup' : 'an.do.statusPortal', { car: car(d), portal: statusName(d.portalStatus), ws: statusName(d.wsStatus) });
       }
-      if (kind === 'field') return t('an.do.field', { car: car(d), field: fieldName(d.field), value: fieldValue(d.field, d.value), from: fromName(d.from) });
+      if (kind === 'field') {
+        const old = oldText(d);
+        return t('an.do.field', { car: car(d), field: fieldName(d.field), value: fieldValue(d.field, d.value), from: fromName(d.from) }) + (old ? ` · ${old}` : '');
+      }
       if (kind === 'merge') return t('an.do.merge', { list: (d.requests || []).map((r) => `#${r.id}`).join(', '), main: `#${d.mainId}` });
       if (kind === 'pay') return t('an.do.pay', { money: payLine(d.pay || {}), rental: rentLine(d.rental || {}) });
       if (kind === 'expense') {
@@ -168,7 +175,9 @@
       if (kind === 'field') {
         const froms = d.values ? d.values.map((v) => v.from) : [d.from];
         const docs = froms.map((f) => /^(?:contract|return):(\d+)$/.exec(String(f || ''))).filter(Boolean).map((m) => m[1]);
-        return { plate: d.plate || '', msg: '', docs: docs.join(','), cal: false };
+        // Налог и страховка: сообщение рабочей группы (текст или фото документа)
+        const msg = froms.map((f) => /^(?:group|photo):(.+)$/.exec(String(f || ''))).find(Boolean)?.[1] || '';
+        return { plate: d.plate || '', msg, docs: docs.join(','), cal: false };
       }
       // Деньги: машина лучшего варианта (календарь аренд), сообщение группы, строки бухгалтера ±1 день
       if (kind === 'pay') {
@@ -498,8 +507,10 @@
         q = t('an.q.status', { car: car(x), portal: statusName(x.portalStatus), ws: statusName(x.wsStatus) });
         opts = [['portal', t('an.q.portal'), x.best === 'portal'], ['ws', t('an.q.ws'), x.best === 'ws']];
       } else if (h.kind === 'field') {
-        q = t('an.q.field', { car: car(x), field: fieldName(x.field) });
-        opts = [...(x.values || []).map((v) => [String(v.value), `${fieldValue(x.field, v.value)} — ${fromName(v.from)}`, String(x.best) === String(v.value)]), ['none', t('an.q.noneField'), false]];
+        const renewal = Object.prototype.hasOwnProperty.call(x, 'old');
+        q = renewal ? t('an.q.doc', { car: car(x), field: fieldName(x.field), old: x.old ? fieldValue(x.field, x.old) : '—' }) : t('an.q.field', { car: car(x), field: fieldName(x.field) });
+        opts = [...(x.values || []).map((v) => [String(v.value), `${fieldValue(x.field, v.value)} — ${fromName(v.from)}${v.note ? ` ${quote(v.note)}` : ''}`, String(x.best) === String(v.value)]),
+          ['none', renewal ? t('an.q.docNone') : t('an.q.noneField'), false]];
       } else if (h.kind === 'pay') {
         q = t(x.after ? 'an.q.payAgain' : 'an.q.pay', { money: payLine(x.pay || {}), was: x.after ? rentLine(x.after.rental || {}) : '' });
         vars = (x.rentals || []).map((r) => ({ pct: r.pct, text: rentLine(r), sub: `${rentPaid(r)}${r.why?.length ? ` · ${whyText(r.why)}` : ''}` }));

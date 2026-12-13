@@ -13,7 +13,9 @@
  *  Старые дела — один вопрос на сделку, между вопросами о разных сделках перерыв 1 час (решение владельца 13.12):
  *   - аренда просрочена, возврата нет: «returned / extended to DD.MM»;
  *   - бронь не выдана 3 часа после начала: «issued / cancelled / new date DD.MM»;
- *   - в Автопрокате продлили, в группе ничего (только когда сверка с Автопрокатом включена): «yes / no».
+ *   - в Автопрокате продлили, в группе ничего (только когда сверка с Автопрокатом включена): «yes / no»;
+ *   - налог и страховка (พ.ร.บ.) истекли или осталось ≤ 7 дней, а продления Аналитик не нашёл: «новая дата
+ *     или фото документа» (не больше 3 таких вопросов в день; разбор ответа — analystDocs.js).
  *  Нет ответа 2 рабочих часа — не повторяет (ошибка и так в ⚠). Ответ своими словами разбирают правила,
  *  потом ИИ (задача «Спрашивать в рабочей группе» роли Аналитика); непонятен — строка в ⚠ с текстом ответа.
  *
@@ -46,6 +48,7 @@ const EXPIRE_WORK_MIN = 120;          // без ответа 2 рабочих ч
 const NEXT_DAY_HOUR = 12;
 const UNCLEAR_SHOW_MS = 2 * DAY_MS;   // «Не понял ответ» — в ⚠ два дня
 const LAST_KEY = 'analyst.q_last';
+const TAX_PER_DAY = 3;                // вопросов «налог продлили?» в день — не засорять группу
 const MARK = (id) => `[portal #an${id}]`;
 
 const q = {
@@ -62,7 +65,7 @@ const q = {
   reports: db.raw.prepare(`SELECT id, ts, kind, author, author_name, text, data, status FROM wa_messages
     WHERE kind IN ('booking', 'issue', 'extension', 'return') AND status != 'ignored' AND ts >= ? ORDER BY ts`),
   report: db.raw.prepare('SELECT id, ts, kind, author, author_name, text, data, status FROM wa_messages WHERE id = ?'),
-  replies: db.raw.prepare(`SELECT id, ts, author, author_name, text FROM wa_messages
+  replies: db.raw.prepare(`SELECT id, ts, author, author_name, text, media_count FROM wa_messages
     WHERE (quoted_id = ? OR quoted_id = ?) AND ts > ? ORDER BY ts`),
   // Последний отчёт группы по госномеру (чтобы спросить ответом на него)
   lastReport: db.raw.prepare(`SELECT m.id, m.author, m.text FROM wa_messages m JOIN wa_message_plates p ON p.message_id = m.id
@@ -71,7 +74,8 @@ const q = {
   // Вопросы по гипотезе (deal = 'hyp:<id>'): открытый и сколько всего
   hypOpen: db.raw.prepare("SELECT * FROM analyst_questions WHERE deal = ? AND state IN ('queued', 'asked') ORDER BY id DESC LIMIT 1"),
   hypCount: db.raw.prepare('SELECT COUNT(*) AS n FROM analyst_questions WHERE deal = ?'),
-  hypState: db.raw.prepare('SELECT state FROM analyst_hypotheses WHERE id = ?')
+  hypState: db.raw.prepare('SELECT state FROM analyst_hypotheses WHERE id = ?'),
+  taxAsked: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_questions WHERE key LIKE 'tax:%' AND asked_at >= ?")
 };
 
 const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
@@ -136,6 +140,10 @@ function oldText(row, d) {
   if (d.kind === 'hyp') return `🔎 ${d.body}\nReply to this message in your own words.\n${MARK(row.id)}`;
   if (d.kind === 'overdue') return `🔎 ${d.what}: rent ended ${dm(d.until)}. Returned?\nReply: «returned» or «extended to DD.MM».\n${MARK(row.id)}`;
   if (d.kind === 'notissued') return `🔎 ${d.what}: booking from ${dm(d.from)} — issued?\nReply: «issued», «cancelled» or «new date DD.MM».\n${MARK(row.id)}`;
+  if (d.kind === 'tax') {
+    const dmy = `${dm(d.until)}.${String(d.until || '').slice(0, 4)}`;
+    return `🔎 ${d.what}: tax & insurance (พ.ร.บ.) ${d.days < 0 ? 'expired' : 'expires'} ${dmy}. Renewed?\nReply with the new date (DD.MM.YYYY) or send a photo of the new document. «not yet» — if not renewed yet.\n${MARK(row.id)}`;
+  }
   return `🔎 Avtoprokat: ${d.what} extended to ${dm(d.wsUntil)} — correct?\nReply «yes» or «no».\n${MARK(row.id)}`;
 }
 
@@ -384,12 +392,18 @@ async function oldCandidates(now) {
       out.push({ key: `wsext:${pk}:${car.dateCheck.wsUntil}`, prio: 3, data: { ...base, kind: 'wsext', wsUntil: car.dateCheck.wsUntil, portalUntil: car.dateCheck.portalUntil } });
     }
   }
+  // Налог и страховка: продления не нашёл — спросить в группе (самые просроченные — первыми)
+  const { docAskList } = await import('./analystDocs.js');
+  for (const x of docAskList(todayIso(new Date(now)))) {
+    out.push({ key: `tax:${plateKey(x.plate) || x.vehicleId}:${x.until}`, prio: 4, data: { kind: 'tax', what: x.what, plate: x.plate, vehicleId: x.vehicleId, until: x.until, days: x.days } });
+  }
   return { list: out.sort((a, b) => a.prio - b.prio), snap };
 }
 
 /** Дело ещё есть в снимке? (вопрос в очереди про решённое дело — не задаём) */
-function stillOpen(d, snap, now) {
+function stillOpen(d, snap, now, docAskOpen = null) {
   if (d.kind === 'hyp') return q.hypState.get(Number(d.hypId) || 0)?.state === 'open';
+  if (d.kind === 'tax') return docAskOpen ? docAskOpen(d) : true;
   const car = (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(d.plate));
   if (!car) return false;
   if (d.kind === 'overdue') return Boolean(car.overdue) && car.until === d.until;
@@ -407,6 +421,8 @@ async function askOld(row, d, now) {
     const rep = msg || (d.plate ? q.lastReport.get(plateKey(d.plate), 'issue', 'booking') : null);
     return send(row, oldText(row, d), rep ? quoteOf(rep.id, rep.author, rep.text) : null, { ...d, reportId: rep?.id || null }, now);
   }
+  // Налог — не по сделке: отдельным сообщением
+  if (d.kind === 'tax') return send(row, oldText(row, d), null, { ...d }, now);
   const kinds = d.kind === 'overdue' ? ['issue', 'extension'] : d.kind === 'notissued' ? ['booking', 'booking'] : ['issue', 'extension'];
   const rep = q.lastReport.get(plateKey(d.plate), kinds[0], kinds[1]);
   const text = oldText(row, d);
@@ -471,6 +487,22 @@ async function applyOld(row, d, ans, snap) {
 }
 
 async function oldAnswer(row, d, replies, snap, now) {
+  // Налог продлили? Дата, фото документа или «not yet» — разбирает analystDocs.js, записывает Аналитик
+  if (d.kind === 'tax') {
+    const { docAnswer } = await import('./analystDocs.js');
+    const last = replies[replies.length - 1];
+    const text = replies.map((r) => String(r.text || '').trim()).filter(Boolean).join('\n') || (last.media_count ? '📷' : '');
+    d.answers = [...(d.answers || []), { at: last.ts, by: last.author_name || (last.author ? `+${last.author}` : ''), text: clip(text, 300) }];
+    const res = await docAnswer(row, d, replies, now);
+    d.result = res.result;
+    if (res.proposal) {
+      const { proposeNow } = await import('./analyst.js');
+      d.done = await proposeNow(res.proposal);
+    }
+    q.answered.run(res.state, clip(text, 300), last.id, last.ts, JSON.stringify(d), row.id);
+    console.log(`Analyst question ${row.key}: tax answer → ${d.result}${d.done ? ` (${d.done})` : ''}`);
+    return;
+  }
   // Ответ на вопрос по гипотезе — новый факт для вывода Аналитика; решает по-прежнему владелец или админ
   if (d.kind === 'hyp') {
     const text = replies.map((r) => String(r.text || '').trim()).filter(Boolean).join('\n');
@@ -521,8 +553,9 @@ export async function scanQuestions(now = Date.now()) {
       const d = parse(row.data, {});
       const seen = d.seenTs || row.asked_at;
       const reportId = row.fresh ? row.msg_id : d.reportId;
+      // Ответ фото (без подписи) — только на вопрос о налоге: фото нового документа
       const replies = q.replies.all(row.sent_id || '-', reportId || row.sent_id || '-', seen)
-        .filter((r) => String(r.text || '').trim() && !String(r.text).includes('[portal '));
+        .filter((r) => (String(r.text || '').trim() || (d.kind === 'tax' && r.media_count > 0)) && !String(r.text || '').includes('[portal '));
       if (replies.length) {
         d.seenTs = replies[replies.length - 1].ts;
         if (row.fresh) await freshAnswer(row, d, replies, now);
@@ -539,6 +572,7 @@ export async function scanQuestions(now = Date.now()) {
       q.add.run(nowIsoStr, c.key, `car:${plateKey(c.data.plate)}`, null, c.data.plate, 0, oldText({ id: 0 }, c.data), JSON.stringify({ ...c.data, prio: c.prio }));
     }
     // Очередь: решённое или устаревшее — убрать
+    const { docAskOpen } = await import('./analystDocs.js');
     const queued = q.inState.all('queued');
     for (const row of queued) {
       const d = parse(row.data, {});
@@ -546,7 +580,7 @@ export async function scanQuestions(now = Date.now()) {
       const stale = row.fresh ? (() => {
         const r = q.report.get(row.msg_id);
         return !r || now - Date.parse(r.ts) > (d.next ? DAY_MS : FRESH_MS) || !missingOf(r.kind, parse(r.data, {}), r.text).length;
-      })() : !stillOpen(d, snap, now);
+      })() : !stillOpen(d, snap, now, docAskOpen);
       if (stale) q.setState.run('gone', JSON.stringify(d), row.id);
     }
     if (isDry() || !isWorkTime(now)) return { asked: 0, dry: isDry() };
@@ -560,7 +594,11 @@ export async function scanQuestions(now = Date.now()) {
     // 5. Один новый вопрос: свежие отчёты раньше старых дел; между разными сделками — перерыв 1 час
     const last = Date.parse(db.getSetting(LAST_KEY) || '') || 0;
     if (now - last < PAUSE_MS) return { asked: 0, pause: true };
+    // Налог — не больше 3 вопросов в день
+    const dayStart = new Date(Date.parse(`${todayIso(new Date(now))}T00:00:00+07:00`)).toISOString();
+    const taxFull = q.taxAsked.get(dayStart).n >= TAX_PER_DAY;
     const next = q.inState.all('queued').map((row) => ({ row, d: parse(row.data, {}) }))
+      .filter((x) => !(taxFull && x.d.kind === 'tax'))
       .sort((a, b) => (b.row.fresh - a.row.fresh) || ((a.d.prio ?? 0) - (b.d.prio ?? 0)) || (a.row.id - b.row.id))[0];
     if (!next) return { asked: 0 };
     const ok = next.row.fresh ? await askFresh(next.row, next.d, now) : await askOld(next.row, next.d, now);
@@ -644,7 +682,9 @@ export function questionProblems(tx, now = Date.now()) {
     const target = { tab: 'fleet', q: row.plate || '' };
     const what = d.what || (row.plate ? `#${row.plate}` : '—');
     if (row.state === 'unclear') {
-      out.push({ dept: 'sales', group: 'bookings', code: 'analyst_unclear', level: 'warning', target,
+      // Ответ про налог — к документам (как само предупреждение о налоге), остальное — продажам
+      const where = d.kind === 'tax' ? { group: 'docs' } : { dept: 'sales', group: 'bookings' };
+      out.push({ ...where, code: 'analyst_unclear', level: 'warning', target,
         title: tx.t('analystQ.unclear', { what }), detail: tx.t('analystQ.unclearDetail', { answer: clip(row.answer, 200) }) });
     } else if (row.state === 'answered' && d.result === 'followup') {
       out.push({ dept: 'sales', group: 'bookings', code: 'analyst_followup', level: 'warning', target,
