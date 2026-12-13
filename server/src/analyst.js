@@ -89,6 +89,8 @@ const q = {
   addHyp: db.raw.prepare(`INSERT INTO analyst_hypotheses (at, key, rule, kind, target, data, confidence) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(key) DO NOTHING`),
   openHyps: db.raw.prepare("SELECT * FROM analyst_hypotheses WHERE state = 'open' ORDER BY id"),
+  openHypsN: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_hypotheses WHERE state = 'open'"),
+  fixedSinceN: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_actions WHERE state = 'applied' AND applied_at > ?"),
   decidedHyps: db.raw.prepare("SELECT * FROM analyst_hypotheses WHERE state != 'open' ORDER BY decided_at DESC LIMIT ?"),
   hypsBetween: db.raw.prepare("SELECT id, decided_at, kind, state FROM analyst_hypotheses WHERE state IN ('yes', 'no') AND decided_by = ? AND decided_at > ? AND decided_at <= ? LIMIT ?"),
   decide: db.raw.prepare('UPDATE analyst_hypotheses SET state = ?, answer = ?, decided_by = ?, decided_at = ? WHERE id = ? AND state = ?'),
@@ -832,6 +834,24 @@ export async function analystRoute(staff, req, res) {
     wsCompare: wsCompareOn(), wsOnly,
     ...extra
   });
+}
+
+/**
+ * Строка Аналитика в «Обзоре» (владелец и админ): сколько исправил сам за сутки и сколько ждёт ответа.
+ * Нажатие ведёт во вкладку к этим карточкам (решение 13.12)
+ */
+export function analystCounts(now = Date.now()) {
+  return { fixed24h: q.fixedSinceN.get(new Date(now - DAY_MS).toISOString()).n, waiting: q.openHypsN.get().n };
+}
+
+/** GET /api/staff/analyst/action?id= — одно действие: что сделал, почему и по какому вопросу (окно из «Обзора») */
+export async function analystActionRoute(staff, req, res, url) {
+  guard(staff);
+  const a = q.action.get(Number(url.searchParams.get('id')) || 0);
+  if (!a) throw new HttpError(404, 'not_found');
+  const action = view(a);
+  const { questionOfAnswer } = await import('./analystQuestions.js');
+  sendJson(res, 200, { action, question: questionOfAnswer(action.data.from) });
 }
 
 /** POST /api/staff/analyst/apply — «Применить» пробный план */

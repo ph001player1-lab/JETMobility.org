@@ -136,7 +136,7 @@ import { checkAiSchemas } from './aiCheck.js';
 import { dialogsRoute, dialogChatRoute, dialogsAnalyzeRoute } from './dialogs.js';
 import { teamRoute, teamStatusRoute, teamAiRoute, teamRulesRoute, teamJobRoute, teamJobVersionRoute, teamJobSaveRoute, teamJobProposalRoute, teamGoalsRoute, teamGoalsSaveRoute } from './team.js';
 import { logisticsRoute } from './logistics.js';
-import { analystRoute, analystApplyRoute, analystUndoRoute, analystDecideRoute, analystSettingsRoute, analystRunRoute, analystOn } from './analyst.js';
+import { analystRoute, analystApplyRoute, analystUndoRoute, analystDecideRoute, analystSettingsRoute, analystRunRoute, analystOn, analystCounts, analystActionRoute } from './analyst.js';
 import { analystNotes } from './analystOverview.js';
 import { analystExplainRoute, analystCheckRoute } from './analystReason.js';
 import { analystEvidenceRoute } from './analystEvidence.js';
@@ -1141,7 +1141,9 @@ async function dashboard(req, res, url) {
   const all = [...await problemsCached(lang), ...bossProblems(staff, lang)];
   // Под каждым предупреждением — что думает Аналитик (решение 13.12); кнопки — только владельцу и админу
   const problems = analystOn() ? analystNotes(all, lang) : all;
-  sendJson(res, 200, { problems, outlook: bookingOutlook(), requests: requestStats(), limits: LIMITS });
+  // Владельцу и админу — строка «🔎 Аналитик за сутки исправил сам N · ждут ответа M» с переходом к карточкам
+  const analyst = analystOn() && isOwnerOrAdmin(staff) ? analystCounts() : null;
+  sendJson(res, 200, { problems, outlook: bookingOutlook(), requests: requestStats(), limits: LIMITS, analyst });
 }
 
 /**
@@ -1864,6 +1866,7 @@ const ROUTES = {
   // 🔎 Аналитик ⑦ — владелец и админ (проверка в analyst.js)
   'GET /api/staff/analyst': signedIn(analystRoute),
   'GET /api/staff/analyst/evidence': signedIn(analystEvidenceRoute),
+  'GET /api/staff/analyst/action': signedIn(analystActionRoute),
   'POST /api/staff/analyst/apply': signedIn(analystApplyRoute),
   'POST /api/staff/analyst/undo': signedIn(analystUndoRoute),
   'POST /api/staff/analyst/decide': signedIn(analystDecideRoute),

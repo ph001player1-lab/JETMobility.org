@@ -27,16 +27,17 @@
   function create(ctx) {
     const { api, t, esc } = ctx;
     // ev — «основание» с сервера (ключ: машина|сообщение|документы|первый день календаря);
-    // evFrom — куда пролистан календарь; planEv — раскрытые «▸ Основание» в плане; msgOpen — раскрытые сообщения
+    // evFrom — куда пролистан календарь; msgOpen — раскрытые сообщения
     // reason — вывод Аналитика по вопросу (id → { data, loading, failed, at }); hypEv — «Основание» вопроса
     // раскрыто/свёрнуто вручную (иначе: компьютер — раскрыто, телефон — свёрнуто); check/no — открытые панели
     // «Проверь ещё» и «Нет, по-другому»; noWhy — выбранная причина; keep — набранный текст (переживает перерисовку)
-    const st = { data: null, loading: false, failed: false, busy: '', msg: null, open: new Set(), journalAll: false,
-      ev: new Map(), evFrom: new Map(), planEv: new Set(), msgOpen: new Set(),
-      reason: new Map(), hypEv: new Map(), check: new Set(), no: new Set(), noWhy: new Map(), keep: new Map(),
-      // «Ждут вашего ответа»: статусы и данные или финансы (решение 13.12); null — где есть вопросы
-      hypTab: null };
-    // Финансовые вопросы — отдельным списком
+    // col — выбранная плитка (телефон: какая колонка видна; компьютер: подсвечена); fam — «Все / Статусы и данные / Финансы»;
+    // colAll — колонки, раскрытые целиком; jAll — весь журнал; extraOpen — раскрыт блок «⚙ Настройки…»; scrollTo — куда прокрутить
+    const st = { data: null, loading: false, failed: false, busy: '', msg: null, open: new Set(),
+      col: null, fam: 'all', colAll: new Set(), jAll: false, extraOpen: false, scrollTo: null,
+      ev: new Map(), evFrom: new Map(), msgOpen: new Set(),
+      reason: new Map(), hypEv: new Map(), check: new Set(), no: new Set(), noWhy: new Map(), keep: new Map() };
+    // Финансовые вопросы и действия — фильтр «💰 Финансы»
     const MONEY_HYP = new Set(['pay', 'expense', 'money']);
     const REASON_TTL = 5 * 60000;
     const NO_WHY = ['saw', 'group', 'data', 'told'];
@@ -71,6 +72,16 @@
       }
       st.loading = false;
       rr();
+      if (st.scrollTo) { const k = st.scrollTo; st.scrollTo = null; scrollToCol(k); }
+    }
+    /** Компьютер: все колонки видны — прокрутить к нужной; телефон: показана только она */
+    function scrollToCol(k) {
+      requestAnimationFrame(() => document.querySelector(`[data-an-colbox="${k}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+    }
+    /** Открыть вкладку на нужной колонке (из «Обзора») */
+    function show(col) {
+      st.col = [...COLS, 'log'].includes(col) ? col : null;
+      st.scrollTo = st.col;
     }
 
     /* ---------------------------------------------------------- Помощники */
@@ -80,6 +91,14 @@
     const day = (d) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}` : '…');
     const dates = (from, to) => (from || to ? `${day(from)}–${day(to)}` : '');
     const when = (iso) => (iso ? new Date(iso).toLocaleString(ctx.locale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' }) : '');
+    /** Коротко для карточки доски: сегодня — только время, раньше — только дата */
+    const whenShort = (iso) => {
+      if (!iso) return '';
+      const day = (x) => new Date(x).toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' });
+      return day(iso) === day(Date.now())
+        ? new Date(iso).toLocaleTimeString(ctx.locale(), { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' })
+        : new Date(iso).toLocaleDateString(ctx.locale(), { day: 'numeric', month: 'short', timeZone: 'Asia/Bangkok' });
+    };
     const statusName = (s) => (s ? tOr(`status.${s}`, s) : '—');
     const fieldName = (f) => tOr(`an.f.${f}`, f);
     const ruleName = (r) => tOr(`an.r.${r}`, r);
@@ -379,16 +398,46 @@
 
     /* -------------------------------------------------------------- Экран */
 
+    /* ------------------------------------------- Доска (решение 13.12): короткие карточки по колонкам */
+
+    // Колонки: ждут вас → выясняет (план, вопросы в группе) → сделал сам → решено вами; «📜 Журнал» — всё подряд по времени
+    const COLS = ['wait', 'work', 'self', 'done'];
+    const COL_ICON = { wait: '❓', work: '🕒', self: '✅', done: '✔️', log: '📜' };
+    const COL_CAP = 8;
+    const LOG_CAP = 12;
+    const WORK_Q = new Set(['queued', 'asked', 'unclear']);
+
     function render() {
       return `<div class="an">${renderHead()}${renderBody()}</div>`;
     }
 
     function renderHead() {
+      const d = st.data;
+      const dis = st.busy ? ' disabled' : '';
+      const btns = d ? `<div class="an-head__btns">
+          <button type="button" class="btn btn--small" data-an-run${dis || (d.on ? '' : ' disabled')}>🔄 ${esc(t('an.run'))}</button>
+          <button type="button" class="btn btn--small" data-an-team>🪪 ${esc(t('an.card'))}</button>
+        </div>` : '';
       return `<section class="card an-head">
-        <h2>🔎 ${esc(t('tab.analyst'))}</h2>
-        <p class="muted">${esc(t('an.lead'))}</p>
+        <div class="an-head__top"><h2>🔎 ${esc(t('tab.analyst'))}</h2>${btns}</div>
+        <p class="muted jr-small">${esc(t('an.lead'))}</p>
       </section>`;
     }
+
+    /** Что в какой колонке; фильтр «Статусы и данные / Финансы» — для всех колонок */
+    function columns() {
+      const d = st.data;
+      const ok = (kind) => st.fam === 'all' || (st.fam === 'money') === MONEY_HYP.has(kind);
+      const qs = (d.questions?.list || []).filter((x) => WORK_Q.has(x.state));
+      return {
+        wait: d.hypotheses.filter((h) => ok(h.kind)).map((x) => ({ type: 'hyp', x })),
+        work: [...d.plan.filter((a) => ok(a.kind)).map((x) => ({ type: 'act', x })), ...(st.fam === 'money' ? [] : qs.map((x) => ({ type: 'q', x })))],
+        self: d.journal.filter((a) => ok(a.kind)).map((x) => ({ type: 'act', x })),
+        done: d.decided.filter((h) => ok(h.kind)).map((x) => ({ type: 'dec', x }))
+      };
+    }
+    /** Колонка на телефоне: выбранная плиткой, иначе первая непустая из «ждут вас → выясняет → сделал сам» */
+    const shownCol = (c) => st.col || ['wait', 'work', 'self'].find((k) => c[k].length) || 'wait';
 
     function renderBody() {
       if (st.failed) return `<p class="empty">${esc(t('app.loadFailed'))}</p>`;
@@ -397,37 +446,213 @@
       const msg = st.msg && !st.msg.hyp ? `<p class="md-status${st.msg.error ? ' is-error' : ''}" role="status">${esc(st.msg.text)}</p>` : '';
       const off = d.on ? '' : `<section class="card an-off"><h3>⏸️ ${esc(t('an.off'))}</h3><p>${esc(t('an.offText'))}</p>
         <button type="button" class="btn btn--small" data-an-team>🪪 ${esc(t('an.offOpen'))}</button></section>`;
-      const s = d.summary || {};
-      const stats = `<section class="card an-sum"><ul class="tm-stats an-stats">
-        ${d.dry ? tile(s.planned, `🧪 ${t('an.t.planned')}`, { warn: s.planned > 0 }) : ''}
-        ${tile(s.hypotheses, `❓ ${t('an.t.hyps')}`, { warn: s.hypotheses > 0 })}
-        ${tile(s.applied24h, `✅ ${t('an.t.done')}`)}
-        ${tile(s.undone, `↩ ${t('an.t.undone')}`)}
-      </ul>${msg}</section>`;
-      // Ниже вопросов — две колонки на компьютере (журнал, вопросы в группе, карточки, правила, настройки)
-      return `${off}${stats}${renderDry()}${renderHyps()}<div class="an-grid">${renderJournal()}${renderQuestions()}${renderMissing()}${renderWs()}${renderRules()}${renderSettings()}</div>`;
+      const c = columns();
+      const log = logEvents();
+      const col = shownCol(c);
+      // Компьютер: доска из 4 колонок и журнал; телефон: одна колонка (или журнал) — по плитке
+      return `${off}${renderTiles(c, log, col)}${msg}${renderDry()}${renderFam()}
+        <div class="an-main" data-col="${col}">${renderBoard(c, col)}${renderLog(log)}</div>
+        ${renderExtra()}`;
     }
 
-    /** Пробный режим: план и «Применить» */
+    /** Плитки-счётчики: нажатие ведёт к своим карточкам */
+    function renderTiles(c, log, col) {
+      const s = st.data.summary || {};
+      const n = { wait: c.wait.length, work: c.work.length, self: c.self.length, done: c.done.length, log: log.length };
+      return `<div class="mcrm-tiles an-tiles" role="group" aria-label="${esc(t('tab.analyst'))}">${[...COLS, 'log'].map((k) => {
+        const cls = `${k === 'wait' && n[k] ? ' is-hot' : ''}${k === col ? ' is-on' : ''}${n[k] ? '' : ' is-zero'}`;
+        const sub = k === 'self' && s.applied24h ? `<em class="an-tile__sub">${esc(t('an.b.today', { n: s.applied24h }))}</em>` : '';
+        return `<button type="button" class="mcrm-t${cls}" data-an-col="${k}" aria-pressed="${k === col}"><b>${n[k]}</b><small>${COL_ICON[k]} ${esc(t(`an.b.${k}`))}</small>${sub}</button>`;
+      }).join('')}</div>`;
+    }
+
+    /** «Все / Статусы и данные / Финансы»: цифра — сколько ждут вашего ответа */
+    function renderFam() {
+      const hs = st.data.hypotheses;
+      const money = hs.filter((h) => MONEY_HYP.has(h.kind)).length;
+      const chips = [['all', t('an.b.all'), hs.length], ['data', `🚗 ${t('an.ht.data')}`, hs.length - money], ['money', `💰 ${t('an.ht.money')}`, money]];
+      return `<div class="chips an-fam" role="group" aria-label="${esc(t('an.b.fam'))}">
+        ${chips.map(([k, l, n]) => `<button type="button" class="chip" data-an-fam="${k}" aria-pressed="${st.fam === k}">${esc(l)} <b>${n}</b></button>`).join('')}
+        <span class="muted jr-small">${esc(t('an.b.famHint'))}</span>
+      </div>`;
+    }
+
+    function renderBoard(c, col) {
+      return `<div class="anb">${COLS.map((k) => {
+        const list = c[k];
+        const all = st.colAll.has(k);
+        const shown = all ? list : list.slice(0, COL_CAP);
+        const more = list.length > COL_CAP ? `<button type="button" class="an-link anb__more" data-an-colall="${k}">${esc(all ? t('an.b.less') : t('an.showAll', { n: list.length }))}</button>` : '';
+        const lead = t(`an.b.${k}Lead`) + (k === 'work' && st.data.questions && !st.data.questions.on ? ` ${t('an.qsOff')}` : '');
+        return `<section class="anb__col${k === col ? ' is-shown' : ''}${st.col === k ? ' is-on' : ''}" data-an-colbox="${k}">
+          <h3 class="anb__head"><span>${COL_ICON[k]} ${esc(t(`an.b.${k}`))}</span><b>${list.length}</b></h3>
+          <p class="anb__lead muted">${esc(lead)}</p>
+          ${shown.length ? shown.map(shortCard).join('') : `<p class="anb__empty muted">${esc(t(`an.b.${k}None`))}</p>`}
+          ${more}
+        </section>`;
+      }).join('')}</div>`;
+    }
+
+    /** Убрать машину в начале текста — она уже в первой строке карточки */
+    const stripCar = (text, head) => (head && String(text).startsWith(head) ? String(text).slice(head.length).replace(/^[\s:—–-]+/, '') : String(text));
+    /** Машина (или сумма) — первая строка короткой карточки */
+    function carOf(kind, d) {
+      if (d.plate) return car(d);
+      if (d.c?.plate || d.c?.model) return car(d.c);
+      if (d.rental?.plate) return car(d.rental);
+      if (d.pay) return thb(d.pay.thb);
+      if (d.expense) return thb(d.expense.thb);
+      if (kind === 'merge') return d.name || '';
+      return '';
+    }
+    const verdictText = (a) => (a.state === 'planned' ? `🧪 ${t('an.c.planned')}`
+      : a.state === 'undone' && a.data?.selfUndo ? `↩ ${t(`an.self.${a.data.selfUndo}`)}`
+        : a.state === 'undone' ? `↩ ${t('an.undoneBy', { name: a.undoneBy || '—' })}`
+          : a.verdict === 'ok' ? `✅ ${t('an.v.ok')}` : a.verdict === 'wrong' ? `❌ ${t('an.v.wrong')}` : `⏳ ${t('an.v.wait')}`);
+
+    /** Короткая карточка: машина и суть; нажатие — окно со всем разбором */
+    function shortCard({ type, x }) {
+      const d = x.data || {};
+      let head = carOf(x.kind, d) || tOr(`an.hk.${x.kind}`, x.kind || '');
+      let icon = KIND_ICON[x.kind] || '•';
+      let gist = '';
+      let meta = '';
+      let cls = '';
+      if (type === 'hyp') {
+        const best = x.kind === 'status' ? statusOpt(x, x.status?.best) : null;
+        icon = HYP_ICON[x.kind] || '❓';
+        gist = stripCar(hypModel(x).q, head) + (best ? ` · ${t('an.b.think', { x: statusWords(best) })}` : '');
+        meta = `${x.confidence}%`;
+        cls = ' is-wait';
+      } else if (type === 'q') {
+        head = x.plate ? `#${x.plate}` : t('an.b.groupQ');
+        icon = Q_ICON[x.state] || '💬';
+        gist = x.text;
+        meta = whenShort(x.at);
+      } else if (type === 'dec') {
+        icon = x.state === 'yes' ? '✔️' : x.state === 'gone' ? '💨' : '✖️';
+        gist = x.state === 'gone' ? t('an.b.gone') : stripCar(answerText(x), head);
+        meta = whenShort(x.decidedAt);
+      } else {
+        gist = stripCar(actionText(x.kind, d), head);
+        meta = x.state === 'planned' ? `🧪 ${x.confidence}%` : `${x.state === 'undone' ? '↩ ' : ''}${whenShort(x.appliedAt || x.at)}`;
+        if (x.state === 'undone') cls = ' is-undone';
+      }
+      return `<button type="button" class="anc${cls}" data-an-card="${type}:${x.id}">
+        <span class="anc__top"><span aria-hidden="true">${icon}</span><b class="anc__car">${esc(head)}</b></span>
+        <span class="anc__gist">${esc(gist)}</span>
+        ${meta ? `<span class="anc__meta">${esc(meta)}</span>` : ''}
+      </button>`;
+    }
+
+    /** Журнал: что сделал сам, что отменили, о чём спросил вас и группу, что вы ответили — по времени */
+    function logEvents() {
+      const d = st.data;
+      const ev = [];
+      const add = (at, icon, text, ref, cls = '') => { if (at) ev.push({ at: String(at), icon, text, ref, cls }); };
+      for (const a of d.journal) {
+        add(a.appliedAt || a.at, KIND_ICON[a.kind] || '✅', `${t('an.l.self')}: ${actionText(a.kind, a.data || {})}`, `act:${a.id}`);
+        if (a.state === 'undone') add(a.undoneAt, '↩', a.data?.selfUndo ? t(`an.self.${a.data.selfUndo}`) : t('an.l.undone', { name: a.undoneBy || '—' }), `act:${a.id}`, 'is-undo');
+      }
+      for (const a of d.plan) add(a.at, '🧪', `${t('an.l.plan')}: ${actionText(a.kind, a.data || {})}`, `act:${a.id}`);
+      for (const h of d.hypotheses) add(h.at, '❓', `${t('an.l.ask')}: ${hypModel(h).q}`, `hyp:${h.id}`, 'is-wait');
+      for (const h of d.decided) {
+        add(h.decidedAt, h.state === 'yes' ? '✔️' : h.state === 'gone' ? '💨' : '✖️',
+          h.state === 'gone' ? `${tOr(`an.hk.${h.kind}`, h.kind)}: ${t('an.b.gone')}` : `${h.decidedBy || '—'}: ${answerText(h)}`, `dec:${h.id}`);
+      }
+      for (const x of d.questions?.list || []) add(x.at, '💬', `${t('an.l.group')}: ${x.text}${x.answer ? ` → «${x.answer}»` : ''}`, `q:${x.id}`);
+      return ev.sort((a, b) => b.at.localeCompare(a.at));
+    }
+
+    function renderLog(log) {
+      const shown = st.jAll ? log : log.slice(0, LOG_CAP);
+      const rows = shown.map((e) => `<li><button type="button" class="anl${e.cls ? ` ${e.cls}` : ''}" data-an-card="${esc(e.ref)}">
+          <span class="anl__at">${esc(when(e.at))}</span><span class="anl__x"><span aria-hidden="true">${e.icon}</span> ${esc(e.text)}</span>
+        </button></li>`).join('');
+      const more = log.length > LOG_CAP ? `<button type="button" class="an-link" data-an-all>${esc(st.jAll ? t('an.b.less') : t('an.showAll', { n: log.length }))}</button>` : '';
+      return `<section class="card an-log${st.col === 'log' ? ' is-on' : ''}" data-an-colbox="log">
+        <h3>📜 ${esc(t('an.l.title'))}</h3>
+        <p class="muted jr-small">${esc(t('an.l.lead'))}</p>
+        ${rows ? `<ul class="an-log__list">${rows}</ul>${more}` : `<p class="muted">${esc(t('an.journalNone'))}</p>`}
+      </section>`;
+    }
+
+    /** Настройки, точность правил, пустые поля, Автопрокат — свёрнуто внизу */
+    function renderExtra() {
+      return `<details class="card an-extra"${st.extraOpen ? ' open' : ''}>
+        <summary data-an-extra>⚙ ${esc(t('an.b.extra'))}</summary>
+        <div class="an-grid">${renderSettings()}${renderMissing()}${renderWs()}${renderRules()}</div>
+      </details>`;
+    }
+
+    /** Пробный режим: «Применить» — пункты плана в колонке «Выясняет» */
     function renderDry() {
       const d = st.data;
       if (!d.dry && !d.plan.length) return '';
-      const list = d.plan.length
-        ? `<ul class="an-list">${d.plan.map((a) => {
-          const open = st.planEv.has(a.id);
-          const can = Boolean(evParams(a.kind, a.data));
-          return `<li class="an-item"><span class="an-item__icon">${KIND_ICON[a.kind] || '•'}</span>
-            <span class="an-item__text">${esc(actionText(a.kind, a.data))}<small class="muted"> · ${esc(ruleName(a.rule))} ${conf(a.confidence)}</small></span>
-            ${can ? `<button type="button" class="an-link an-why" data-an-why="${esc(String(a.id))}" aria-expanded="${open}">${open ? '▴' : '▸'} ${esc(t('an.ev.why'))}</button>` : ''}
-            ${open ? `<div class="an-item__ev">${evBlock(a.kind, a.data)}</div>` : ''}</li>`;
-        }).join('')}</ul>`
-        : `<p class="muted">${esc(t('an.planEmpty'))}</p>`;
-      const apply = d.plan.length ? `<button type="button" class="btn btn--primary" data-an-apply${st.busy ? ' disabled' : ''}>✅ ${esc(t('an.apply', { n: d.plan.length }))}</button>` : '';
-      return `<section class="card an-dry">
-        <h3>🧪 ${esc(t('an.dryTitle'))}</h3>
-        <p class="muted jr-small">${esc(t(d.dry ? 'an.dryText' : 'an.planLeft'))}</p>
-        ${list}${apply}
-      </section>`;
+      const apply = d.plan.length ? `<button type="button" class="btn btn--primary btn--small" data-an-apply${st.busy ? ' disabled' : ''}>✅ ${esc(t('an.apply', { n: d.plan.length }))}</button>` : '';
+      return `<section class="card an-dry"><p class="jr-small"><b>🧪 ${esc(t('an.dryTitle'))}.</b> ${esc(t(d.dry ? 'an.dryText' : 'an.planLeft'))}</p>${apply}</section>`;
+    }
+
+    /* ------------------------------------------------- Окно карточки: весь разбор */
+
+    /** Вопрос в группе, по ответу на который Аналитик что-то внёс (from: «answer:ID») */
+    function questionOf(from) {
+      const m = /^answer:(\d+)$/.exec(String(from || ''));
+      return m ? (st.data?.questions?.list || []).find((x) => x.id === Number(m[1])) || null : null;
+    }
+    const dl = (rows) => `<dl class="an-ev__sum">${rows.filter(Boolean).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
+
+    /** Что сделал (или собирается сделать) сам: что, когда, почему, по какому вопросу, основание; «Отменить» */
+    function actCard(a, question = null) {
+      const d = a.data || {};
+      const why = autoWhy(a);
+      const qx = question || questionOf(d.from);
+      const qBlock = qx ? `<div class="an-rs"><p class="an-rs__h">💬 ${esc(t('an.c.question'))} · ${esc(when(qx.at))}</p><p>${esc(qx.text)}</p>
+        ${qx.answer ? `<p>🗨 <b>${esc(t('an.c.answer'))}:</b> ${esc(qx.answer)}</p>` : ''}</div>` : '';
+      const undo = a.state === 'applied' ? `<div class="an-btns"><button type="button" class="btn btn--small" data-an-undo="${esc(String(a.id))}"${st.busy ? ' disabled' : ''}>↩ ${esc(t('an.undo'))}</button></div>` : '';
+      return `<div class="an-det">
+        <p class="an-hyp__q">${KIND_ICON[a.kind] || '•'} ${esc(carOf(a.kind, d) || tOr(`an.hk.${a.kind}`, a.kind))}</p>
+        ${dl([
+          [t('an.c.what'), actionText(a.kind, d)],
+          [t('an.c.when'), when(a.appliedAt || a.at)],
+          why ? [t('an.c.why'), why] : null,
+          [t('an.c.rule'), `${ruleName(a.rule)} · ${a.confidence}%`],
+          [t('an.c.check'), verdictText(a)]
+        ])}
+        ${qBlock}
+        ${evParams(a.kind, d) ? evBlock(a.kind, d) : ''}
+        ${undo}
+      </div>`;
+    }
+
+    /** Вопрос, на который уже ответили (или он снялся сам) */
+    function decCard(h) {
+      return `<div class="an-det">
+        <p class="an-hyp__q">${HYP_ICON[h.kind] || '❓'} ${esc(hypModel(h).q)}</p>
+        ${dl([
+          [t('an.c.answer'), h.state === 'gone' ? t('an.b.gone') : answerText(h)],
+          h.state === 'gone' ? null : [t('an.c.who'), `${h.decidedBy || '—'} · ${when(h.decidedAt)}`],
+          h.reason ? [t('an.c.reason'), h.reason] : null,
+          h.data?.task ? [t('an.c.task'), t('an.q.task', { n: h.data.task })] : null,
+          [t('an.c.asked'), `${when(h.at)} · ${ruleName(h.rule)} · ${h.confidence}%`]
+        ])}
+        ${evParams(h.kind, h.data) ? evBlock(h.kind, h.data) : ''}
+      </div>`;
+    }
+
+    /** Вопрос в рабочей группе */
+    function qCard(x) {
+      return `<div class="an-det">
+        <p class="an-hyp__q">💬 ${esc(x.plate ? `#${x.plate}` : t('an.b.groupQ'))}</p>
+        <p class="an-det__text">${esc(x.text)}</p>
+        ${dl([
+          [t('an.c.state'), `${Q_ICON[x.state] || ''} ${tOr(`an.qs.${x.state}`, x.state)}`],
+          [t('an.c.when'), when(x.at)],
+          x.answer ? [t('an.c.answer'), x.answer] : null,
+          x.tries ? [t('an.c.tries'), String(x.tries)] : null,
+          x.task ? [t('an.c.task'), `T-${x.task}`] : null
+        ])}
+      </div>`;
     }
 
     /* ---------------------------------------- Вывод Аналитика (вариант 2) */
@@ -673,31 +898,6 @@
       </li>`;
     }
 
-    /** Гипотезы: Аналитик не уверен — спрашивает */
-    function renderHyps() {
-      const d = st.data;
-      const money = d.hypotheses.filter((h) => MONEY_HYP.has(h.kind));
-      const data = d.hypotheses.filter((h) => !MONEY_HYP.has(h.kind));
-      const tab = st.hypTab || (data.length || !money.length ? 'data' : 'money');
-      const shown = tab === 'money' ? money : data;
-      const list = shown.map(hypCard).join('');
-      const tabs = `<div class="chips an-hyptabs" role="group" aria-label="${esc(t('an.hypsTitle'))}">
-        ${[['data', `🚗 ${t('an.ht.data')}`, data.length], ['money', `💰 ${t('an.ht.money')}`, money.length]].map(([k, l, n]) => `<button type="button" class="chip" data-an-hyptab="${k}" aria-pressed="${tab === k}">${esc(l)} <b>${n}</b></button>`).join('')}
-      </div>`;
-      const decided = d.decided.length ? `<details class="an-more"><summary>${esc(t('an.decided', { n: d.decided.length }))}</summary>
-        <ul class="an-list">${d.decided.map((h) => `<li class="an-item"><span class="an-item__icon">${h.state === 'yes' ? '✅' : '✖️'}</span>
-          <span class="an-item__text">${esc(t(`an.hk.${h.kind}`))}: ${esc(answerText(h))}${h.data?.task ? ` · 📨 ${esc(t('an.q.task', { n: h.data.task }))}` : ''}
-          ${h.reason ? `<small>✋ ${esc(h.reason)}</small>` : ''}
-          <small class="muted"> · ${esc(h.decidedBy || '')} · ${esc(when(h.decidedAt))}</small></span></li>`).join('')}</ul></details>` : '';
-      return `<section class="card an-hyps">
-        <h3>❓ ${esc(t('an.hypsTitle'))}</h3>
-        <p class="muted jr-small">${esc(t('an.hypsLead'))}</p>
-        ${tabs}
-        ${list ? `<ul class="an-list an-list--hyps">${list}</ul>` : `<p class="muted">${esc(t(d.hypotheses.length ? 'an.ht.empty' : 'an.hypsNone'))}</p>`}
-        ${decided}
-      </section>`;
-    }
-
     /** Ответ на вопрос — словами (у денег ответ — ключ аренды или номер машины) */
     function answerText(h) {
       const a = h.answer;
@@ -713,21 +913,6 @@
       return a === 'none' || a === 'no' ? t('an.q.no') : a;
     }
 
-    /** Вопросы в рабочей группе (analystQuestions.js) */
-    function renderQuestions() {
-      const qs = st.data.questions;
-      if (!qs) return '';
-      const list = (qs.list || []).map((x) => `<li class="an-item"><span class="an-item__icon">${Q_ICON[x.state] || '❓'}</span>
-        <span class="an-item__text">${x.plate ? `<b>${esc(x.plate)}</b> ` : ''}${esc(x.text || '')}
-        ${x.answer ? `<br><small>💬 ${esc(x.answer)}</small>` : ''}
-        <small class="muted"> · ${esc(tOr(`an.qs.${x.state}`, x.state))} · ${esc(when(x.at))}</small></span></li>`).join('');
-      return `<section class="card an-qs">
-        <h3>💬 ${esc(t('an.qsTitle'))}</h3>
-        <p class="muted jr-small">${esc(t(qs.on ? 'an.qsLead' : 'an.qsOff'))}</p>
-        ${list ? `<ul class="an-list">${list}</ul>` : `<p class="muted">${esc(t('an.qsNone'))}</p>`}
-      </section>`;
-    }
-
     /** Короткое «Почему» у того, что Аналитик сделал сам: по правилу, без ИИ */
     function autoWhy(a) {
       const d = a.data || {};
@@ -737,34 +922,6 @@
       if (a.kind === 'field') return d.from ? t('an.rs.auto.from', { from: fromName(d.from) }) : '';
       const list = d.why || d.rental?.why;
       return list?.length ? t('an.rs.auto.match', { list: whyText(list) }) : '';
-    }
-
-    /** Журнал: что сделал сам, с «Отменить» */
-    function renderJournal() {
-      const d = st.data;
-      const all = d.journal;
-      const shown = st.journalAll ? all : all.slice(0, 15);
-      const verdict = (a) => (a.state === 'undone' && a.data?.selfUndo ? `↩ ${t(`an.self.${a.data.selfUndo}`)}`
-        : a.state === 'undone' ? `↩ ${t('an.undoneBy', { name: a.undoneBy || '—' })}` : a.verdict === 'ok' ? `✅ ${t('an.v.ok')}` : a.verdict === 'wrong' ? `❌ ${t('an.v.wrong')}` : `⏳ ${t('an.v.wait')}`);
-      const rows = shown.map((a) => {
-        const open = st.planEv.has(a.id);
-        const can = Boolean(evParams(a.kind, a.data));
-        const why = autoWhy(a);
-        return `<li class="an-item${a.state === 'undone' ? ' is-undone' : ''}"><span class="an-item__icon">${KIND_ICON[a.kind] || '•'}</span>
-        <span class="an-item__text">${esc(actionText(a.kind, a.data))}
-          ${why ? `<small class="an-item__why">🔎 ${esc(why)}</small>` : ''}
-          <small class="muted"> · ${esc(when(a.appliedAt || a.at))} · ${esc(ruleName(a.rule))} ${conf(a.confidence)} · ${esc(verdict(a))}</small></span>
-        ${can ? `<button type="button" class="an-link an-why" data-an-why="${esc(String(a.id))}" aria-expanded="${open}">${open ? '▴' : '▸'} ${esc(t('an.ev.why'))}</button>` : ''}
-        ${a.state === 'applied' ? `<button type="button" class="btn btn--small" data-an-undo="${esc(String(a.id))}"${st.busy ? ' disabled' : ''}>↩ ${esc(t('an.undo'))}</button>` : ''}
-        ${open ? `<div class="an-item__ev">${evBlock(a.kind, a.data)}</div>` : ''}
-      </li>`;
-      }).join('');
-      const more = all.length > shown.length ? `<button type="button" class="an-link" data-an-all>${esc(t('an.showAll', { n: all.length }))}</button>` : '';
-      return `<section class="card an-journal">
-        <h3>📜 ${esc(t('an.journal'))}</h3>
-        <p class="muted jr-small">${esc(t('an.journalLead'))}</p>
-        ${rows ? `<ul class="an-list">${rows}</ul>${more}` : `<p class="muted">${esc(t('an.journalNone'))}</p>`}
-      </section>`;
     }
 
     /** Чего не хватает в карточках техники */
@@ -843,9 +1000,7 @@
         <div class="mk-label">${esc(t('an.tasks'))}</div>
         <ul class="set-bot__sees">${tasks}</ul>
         <div class="an-btns">
-          <button type="button" class="btn btn--small" data-an-run${dis || (d.on ? '' : ' disabled')}>🔄 ${esc(t('an.run'))}</button>
           <button type="button" class="btn btn--small" data-goto="access">🔐 ${esc(t('an.rights'))}</button>
-          <button type="button" class="btn btn--small" data-an-team>🪪 ${esc(t('an.card'))}</button>
         </div>
       </section>`;
     }
@@ -861,8 +1016,9 @@
       try {
         const r = await api(path, { body: body || {} });
         if (onOk) onOk(r);
-        // Ответ из окна «Обзора» — окно закрывается, «Обзор» обновляется
-        if (key === 'decide') modalAnswered(body.id);
+        // Ответ или «Отменить» в окне — окно закрывается («Обзор» обновляется)
+        if (key === 'decide') modalDone('hyp', body.id);
+        if (key === 'undo') modalDone('act', body.id);
         st.msg = { text: typeof okText === 'function' ? okText(r) : okText };
         st.ev.clear();
         await load();
@@ -894,8 +1050,25 @@
         act('decide', '/analyst/decide', body, t('an.decidedOk'), () => { st.no.delete(id); st.check.delete(id); st.noWhy.delete(id); st.keep.delete(`why:${id}`); st.keep.delete(`note:${id}`); st.reason.delete(id); });
         return true;
       }
-      const htab = el.closest('[data-an-hyptab]');
-      if (htab) { st.hypTab = htab.dataset.anHyptab; rr(); return true; }
+      const colBtn = el.closest('[data-an-col]');
+      if (colBtn) { st.col = colBtn.dataset.anCol; rr(); scrollToCol(st.col); return true; }
+      const fam = el.closest('[data-an-fam]');
+      if (fam) { st.fam = fam.dataset.anFam; rr(); return true; }
+      const colAll = el.closest('[data-an-colall]');
+      if (colAll) {
+        const k = colAll.dataset.anColall;
+        if (st.colAll.has(k)) st.colAll.delete(k); else st.colAll.add(k);
+        rr();
+        return true;
+      }
+      const card = el.closest('[data-an-card]');
+      if (card) {
+        const [type, id] = card.dataset.anCard.split(':');
+        openItem(type, Number(id), {}, true);
+        return true;
+      }
+      // Блок «⚙ Настройки…»: открывает сам браузер, здесь — запомнить для перерисовки
+      if (el.closest('[data-an-extra]')) { st.extraOpen = !st.extraOpen; return true; }
       const frm = el.closest('[data-an-form]');
       if (frm) { openForm(Number(frm.dataset.anForm), frm.dataset.anAnswer); return true; }
       const ost = el.closest('[data-an-otherst]');
@@ -953,18 +1126,11 @@
         act('run', '/analyst/run', {}, (r) => t('an.ran', { done: r.applied || 0, planned: r.planned || 0, asked: r.asked || 0 }));
         return true;
       }
-      if (el.closest('[data-an-all]')) { st.journalAll = true; rr(); return true; }
+      if (el.closest('[data-an-all]')) { st.jAll = !st.jAll; rr(); return true; }
       const miss = el.closest('[data-an-miss]');
       if (miss) {
         const f = miss.dataset.anMiss;
         if (st.open.has(f)) st.open.delete(f); else st.open.add(f);
-        rr();
-        return true;
-      }
-      const why = el.closest('[data-an-why]');
-      if (why) {
-        const id = Number(why.dataset.anWhy);
-        if (st.planEv.has(id)) st.planEv.delete(id); else st.planEv.add(id);
         rr();
         return true;
       }
@@ -1061,10 +1227,13 @@
       rr();
     }
 
-    /* ------------------- Окно из «Обзора» (решение 13.12, вариант Б): карточка вопроса поверх страницы */
+    /* ---------- Окно карточки (решение 13.12): вопрос, сделанное, решённое, вопрос в группе — из вкладки и из «Обзора» */
 
-    // modal — { id, title, detail, changed }: вопрос Аналитика и предупреждение «Обзора», к которому он относится
+    // modal — { type: hyp|act|dec|q, id, title, detail, changed, inTab, extra, loading }:
+    // title/detail — предупреждение «Обзора», из которого открыли; extra — действие с сервера, если его нет в списке
     let modal = null;
+    const MODAL_TITLE = { hyp: 'an.m.title', act: 'an.m.act', dec: 'an.m.dec', q: 'an.m.q' };
+    const COL_OF = { hyp: 'wait', dec: 'done', q: 'work' };
     function modalEl() {
       let dlg = document.getElementById('an-modal');
       if (dlg) return dlg;
@@ -1080,50 +1249,86 @@
         // Кнопки карточки — здесь; дальше клик не идёт (иначе вкладка «Аналитик» ответила бы второй раз)
         event.stopPropagation();
         if (event.target.closest('[data-an-mclose]')) { dlg.close(); return; }
-        if (event.target.closest('[data-an-mtab]')) { dlg.close(); ctx.openTab?.(); return; }
+        if (event.target.closest('[data-an-mtab]')) {
+          const x = modal && findItem(modal.type, modal.id);
+          show(modal?.type === 'act' ? (x?.state === 'planned' ? 'work' : 'self') : COL_OF[modal?.type]);
+          dlg.close();
+          ctx.openTab?.();
+          return;
+        }
         onClick(event);
       });
       document.body.appendChild(dlg);
       return dlg;
     }
+    /** Карточка по типу и номеру: из списков вкладки (сделанное давно — с сервера) */
+    function findItem(type, id) {
+      const d = st.data;
+      if (!d) return null;
+      if (type === 'hyp') return d.hypotheses.find((x) => x.id === id) || null;
+      if (type === 'act') return d.journal.find((x) => x.id === id) || d.plan.find((x) => x.id === id) || (modal?.extra?.action?.id === id ? modal.extra.action : null);
+      if (type === 'dec') return d.decided.find((x) => x.id === id) || null;
+      if (type === 'q') return (d.questions?.list || []).find((x) => x.id === id) || null;
+      return null;
+    }
     function renderModal() {
       const dlg = document.getElementById('an-modal');
       if (!dlg || !modal) return;
-      const h = st.data?.hypotheses.find((x) => x.id === modal.id);
-      const body = !st.data ? `<p class="empty">${esc(t(st.failed ? 'app.loadFailed' : 'app.loading'))}</p>`
-        : h ? `<ul class="an-list an-list--hyps">${hypCard(h)}</ul>`
-        : `<p class="ok-line">${esc(t('an.m.gone'))}</p>`;
+      const x = findItem(modal.type, modal.id);
+      const body = !st.data || modal.loading ? `<p class="empty">${esc(t(st.failed ? 'app.loadFailed' : 'app.loading'))}</p>`
+        : !x ? `<p class="ok-line">${esc(t(modal.type === 'hyp' ? 'an.m.gone' : 'an.m.goneItem'))}</p>`
+          : modal.type === 'hyp' ? `<ul class="an-list an-list--hyps">${hypCard(x)}</ul>`
+            : modal.type === 'dec' ? decCard(x)
+              : modal.type === 'q' ? qCard(x)
+                : actCard(x, modal.extra?.question || null);
+      const title = modal.type === 'act' && x?.state === 'planned' ? 'an.m.plan' : MODAL_TITLE[modal.type] || 'an.m.title';
       const top = dlg.scrollTop;
       dlg.innerHTML = `<div class="sheet__body an-m">
-        <div class="sheet__head"><h2>🔎 ${esc(t('an.m.title'))}</h2><button type="button" class="icon-btn icon-btn--plain" data-an-mclose aria-label="${esc(t('vh.close'))}">×</button></div>
-        <p class="an-m__warn"><b>⚠ ${esc(t('an.m.warn'))}:</b> ${esc(modal.title || '')}${modal.detail ? `<small class="muted">${esc(modal.detail)}</small>` : ''}</p>
+        <div class="sheet__head"><h2>🔎 ${esc(t(title))}</h2><button type="button" class="icon-btn icon-btn--plain" data-an-mclose aria-label="${esc(t('vh.close'))}">×</button></div>
+        ${modal.title ? `<p class="an-m__warn"><b>⚠ ${esc(t('an.m.warn'))}:</b> ${esc(modal.title)}${modal.detail ? `<small class="muted">${esc(modal.detail)}</small>` : ''}</p>` : ''}
         ${body}
-        <button type="button" class="an-link an-m__tab" data-an-mtab>🔎 ${esc(t('an.m.tab'))} ›</button>
+        ${modal.inTab ? '' : `<button type="button" class="an-link an-m__tab" data-an-mtab>🔎 ${esc(t('an.m.tab'))} ›</button>`}
       </div>`;
       dlg.scrollTop = top;
     }
-    /** Открыть вопрос Аналитика окном (из «Обзора» или окна ⚠) */
-    async function openCard(id, problem = {}) {
-      modal = { id: Number(id), title: problem.title || '', detail: problem.detail || '', changed: false };
+    /** Открыть карточку окном: из вкладки (inTab) или из «Обзора» и окна ⚠ (с предупреждением сверху) */
+    async function openItem(type, id, problem = {}, inTab = false) {
+      if (!MODAL_TITLE[type]) return;
+      const m = { type, id: Number(id), title: problem.title || '', detail: problem.detail || '', changed: false, inTab, extra: null, loading: false };
+      modal = m;
       st.msg = null;
       const dlg = modalEl();
       renderModal();
       if (!dlg.open) dlg.showModal();
-      if (!st.data || !st.data.hypotheses.some((x) => x.id === modal.id)) await load();
-      else renderModal();
+      if (!st.data || (type === 'hyp' && !findItem('hyp', m.id))) await load();
+      if (modal !== m) return;
+      // Сделанное давно, или по ответу в группе, которого уже нет в списке вопросов, — с сервера
+      if (type === 'act' && st.data) {
+        const a = findItem('act', m.id);
+        const from = String(a?.data?.from || '');
+        if (!a || (from.startsWith('answer:') && !questionOf(from))) {
+          m.loading = true;
+          renderModal();
+          try { m.extra = await api(`/analyst/action?id=${m.id}`); } catch { /* окно скажет, что пункта нет */ }
+          m.loading = false;
+        }
+      }
+      if (modal === m) renderModal();
     }
-    /** Ответ дан — окно закрывается, «Обзор» обновляется */
-    function modalAnswered(id) {
-      if (!modal || modal.id !== Number(id)) return;
+    const openCard = (id, problem = {}) => openItem('hyp', id, problem);
+    const openAction = (id, problem = {}) => openItem('act', id, problem);
+    /** Ответ дан или сделанное отменено — окно закрывается, «Обзор» обновляется */
+    function modalDone(type, id) {
+      if (!modal || modal.type !== type || modal.id !== Number(id)) return;
       modal.changed = true;
       document.getElementById('an-modal')?.close();
     }
 
     // Пока что-то раскрыто или идёт действие — фоновое обновление вкладку не перерисовывает
-    const canRefresh = () => !st.loading && !st.busy && st.open.size === 0 && !st.journalAll && st.planEv.size === 0 && st.msgOpen.size === 0
-      && st.check.size === 0 && st.no.size === 0;
+    const canRefresh = () => !st.loading && !st.busy && st.open.size === 0 && !st.jAll && st.colAll.size === 0 && st.msgOpen.size === 0
+      && st.check.size === 0 && st.no.size === 0 && !document.getElementById('an-modal')?.open;
 
-    return { load, render, onClick, canRefresh, formSaved, formClosed, openCard };
+    return { load, render, onClick, canRefresh, formSaved, formClosed, openCard, openAction, show };
   }
 
   window.STAFF_ANALYST = { create };

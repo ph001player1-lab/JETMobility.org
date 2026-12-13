@@ -2596,10 +2596,14 @@
     const a = p.an;
     if (!a?.text) return '';
     const boss = ['owner', 'admin'].includes(state.user?.role);
+    const pa = `data-an-title="${esc(p.title || '')}" data-an-detail="${esc(p.detail || '')}"`;
+    // «Исправил сам» и «в плане» — окно решения: что поменял, почему, по какому вопросу (решение 13.12)
+    const why = a.action ? `<button type="button" class="btn btn--small" data-an-openact="${Number(a.action)}" ${pa}>🔎 ${esc(t('ov.anWhy'))}</button>` : '';
     const btn = !boss ? ''
-      : a.state === 'waiting' && a.hyp ? `<button type="button" class="btn btn--small btn--primary" data-an-open="${Number(a.hyp)}" data-an-title="${esc(p.title || '')}" data-an-detail="${esc(p.detail || '')}">🔎 ${esc(t('ov.anOpen'))}</button>`
-        : a.state === 'fixed' && a.action ? `<button type="button" class="btn btn--small" data-an-ovundo="${Number(a.action)}">↩ ${esc(t('an.undo'))}</button>`
-          : ['planned', 'asked'].includes(a.state) ? `<button type="button" class="btn btn--small" data-an-ovtab>🔎 ${esc(t('ov.anTab'))}</button>` : '';
+      : a.state === 'waiting' && a.hyp ? `<button type="button" class="btn btn--small btn--primary" data-an-open="${Number(a.hyp)}" ${pa}>🔎 ${esc(t('ov.anOpen'))}</button>`
+        : a.state === 'fixed' && a.action ? `${why}<button type="button" class="btn btn--small" data-an-ovundo="${Number(a.action)}">↩ ${esc(t('an.undo'))}</button>`
+          : a.state === 'planned' ? why
+            : a.state === 'asked' ? `<button type="button" class="btn btn--small" data-an-ovtab="work">🔎 ${esc(t('ov.anTab'))}</button>` : '';
     return `<div class="problem__an is-${esc(a.state || 'needs')}"><span class="problem__an-text"><b>🔎 ${esc(t('ov.an'))}:</b> ${esc(a.text)}</span>${btn}</div>`;
   }
   /** «↩ Отменить» под предупреждением: то, что Аналитик исправил сам */
@@ -2653,8 +2657,25 @@
    * по нажатию на категорию — только она; в каждой сначала ошибки,
    * по нажатию на проблему — нужная машина, заявка или модель
    */
+  /**
+   * Владельцу и админу — строка «🔎 Аналитик: исправил сам за сутки N · ждут вашего ответа M» (решение 13.12):
+   * нажатие ведёт во вкладку «Аналитик» к этим карточкам
+   */
+  function analystStrip() {
+    const a = state.dashboard?.analyst;
+    if (!a || !['owner', 'admin'].includes(state.user?.role)) return '';
+    return `<div class="ov-an">
+      <span>🔎 <b>${esc(t('ov.an'))}:</b></span>
+      <button type="button" class="ov-an__b" data-an-ovtab="self">✅ ${esc(t('ov.anFixed', { n: a.fixed24h }))}</button>
+      <button type="button" class="ov-an__b${a.waiting ? ' is-hot' : ''}" data-an-ovtab="wait">❓ ${esc(t('ov.anWaiting', { n: a.waiting }))}</button>
+    </div>`;
+  }
+
   function renderProblems() {
     if (!state.dashboard && !state.offline && !state.dashboardFailed) return '';
+    return analystStrip() + problemsBlock();
+  }
+  function problemsBlock() {
     const everything = [...clientProblems(), ...(state.dashboard?.problems || [])];
     // «🔄 Ждём Автопрокат»: портал проверен, Автопрокат ещё не исправили — не ошибка, свёрнутым блоком внизу
     const waiting = everything.filter((p) => p.quiet);
@@ -4428,9 +4449,12 @@
       // Строка Аналитика под предупреждением «Обзора» и окна ⚠
       const anOpen = event.target.closest('[data-an-open]');
       if (anOpen) return analyst.openCard(Number(anOpen.dataset.anOpen), { title: anOpen.dataset.anTitle, detail: anOpen.dataset.anDetail });
+      const anAct = event.target.closest('[data-an-openact]');
+      if (anAct) return analyst.openAction(Number(anAct.dataset.anOpenact), { title: anAct.dataset.anTitle, detail: anAct.dataset.anDetail });
       const anUndo = event.target.closest('[data-an-ovundo]');
       if (anUndo) return analystUndo(Number(anUndo.dataset.anOvundo));
-      if (event.target.closest('[data-an-ovtab]')) return setTab('analyst');
+      const anTab = event.target.closest('[data-an-ovtab]');
+      if (anTab) { document.getElementById('warn-dialog')?.close(); analyst.show(anTab.dataset.anOvtab); return setTab('analyst'); }
       // Калькулятор машины — в окне поверх любой вкладки
       if (carCalc.onClick(event)) return;
       // Карточки брони, аренды и сервиса — в «Парке», CRM, календаре и окне карточки

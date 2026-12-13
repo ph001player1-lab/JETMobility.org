@@ -138,3 +138,32 @@ test('вопрос в рабочей группе: кого спросить, о
   assert.equal(docs.docAskOpen(d), false, 'срок поменялся — вопрос больше не нужен');
   run('DELETE FROM analyst_hypotheses');
 });
+
+test('«Обзор»: счётчики Аналитика; окно «Почему так» — действие и вопрос группы, на который ответили', async () => {
+  const before = an.analystCounts(now);
+  const v6 = car('9806', docs.addDays(today, -2));
+  const qid = Number(run(`INSERT INTO analyst_questions (at, key, plate, question, state, asked_at, answer, answered_at, data)
+    VALUES (?, 'test:9806', '9806', ?, 'answered', ?, 'renewed', ?, '{"tries":1}')`,
+  iso(now - 7200e3), 'Tax 9806 renewed?\n[portal #A1]', iso(now - 7200e3), iso(now - 3600e3)).lastInsertRowid);
+  const newDate = docs.addDays(today, 360);
+  const prop = { key: 'test:doc:9806', rule: 'doc_answer', kind: 'field', target: `veh:${v6.id}`, confidence: 95,
+    data: { kind: 'tax', vehicleId: v6.id, plate: '9806', field: 'taxUntil', old: v6.taxUntil, value: newDate, from: `answer:${qid}`, note: 'renewed' } };
+  assert.equal(await an.proposeNow(prop), 'applied');
+  assert.equal(an.analystCounts(now).fixed24h, before.fixed24h + 1);
+  const id = db.raw.prepare("SELECT id FROM analyst_actions WHERE key = 'test:doc:9806'").get().id;
+
+  const call = async (who, qs) => {
+    const res = { status: 0, body: null, writeHead(s) { this.status = s; }, end(b) { this.body = JSON.parse(b); } };
+    await an.analystActionRoute(who, {}, res, new URL(`http://x/api/staff/analyst/action?${qs}`));
+    return res;
+  };
+  const res = await call(admin, `id=${id}`);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.action.id, id);
+  assert.equal(res.body.action.state, 'applied');
+  assert.equal(res.body.question.id, qid);
+  assert.equal(res.body.question.text, 'Tax 9806 renewed?', 'без служебной метки портала');
+  assert.equal(res.body.question.answer, 'renewed');
+  await assert.rejects(call(admin, 'id=999999'), (e) => e.status === 404);
+  await assert.rejects(call({ email: 'm@test.dev', name: 'Test M', role: 'manager' }, `id=${id}`), (e) => e.status === 403);
+});

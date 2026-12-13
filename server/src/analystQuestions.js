@@ -696,14 +696,24 @@ export function questionProblems(tx, now = Date.now()) {
 }
 
 /** Для вкладки «🔎 Аналитик»: { questions: { on, list } } */
+/** Вопрос в группе для вкладки и окна: без пометки [portal #…], в одну строку */
+function questionRow(r) {
+  const d = parse(r.data, {});
+  return { id: r.id, at: r.asked_at || r.at, plate: r.plate || '', text: String(r.question || '').replace(/\n?\[portal[^\]]*\]\s*$/, '').replace(/\n/g, ' '),
+    state: r.state, answer: r.answer || '', tries: d.tries || 0, task: d.task || null };
+}
+
 export function questionsView() {
   const on = analystOn() && analystTasks().questions;
-  const list = q.recent.all(60).filter((r) => r.state !== 'gone').slice(0, 40).map((r) => {
-    const d = parse(r.data, {});
-    return { id: r.id, at: r.asked_at || r.at, plate: r.plate || '', text: String(r.question || '').replace(/\n?\[portal[^\]]*\]\s*$/, '').replace(/\n/g, ' '),
-      state: r.state, answer: r.answer || '', tries: d.tries || 0, task: d.task || null };
-  });
+  const list = q.recent.all(60).filter((r) => r.state !== 'gone').slice(0, 40).map(questionRow);
   return { questions: { on, list } };
+}
+
+/** Вопрос, по ответу на который Аналитик что-то внёс (from: «answer:ID») — для окна «почему так решил» */
+export function questionOfAnswer(from) {
+  const m = /^answer:(\d+)$/.exec(String(from || ''));
+  const r = m ? q.byId.get(Number(m[1])) : null;
+  return r ? questionRow(r) : null;
 }
 
 let timer = null;
