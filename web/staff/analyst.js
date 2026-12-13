@@ -10,11 +10,19 @@
 
   const FIELD_ICON = { vin: '🔢', mileage: '🛞', year: '📅', color: '🎨', taxUntil: '🧾', cascoUntil: '🛡', serviceDate: '🔧' };
   const KIND_ICON = { link: '🔗', status: '✅', field: '✍️', merge: '🧩' };
+  // Вопрос ещё не решён — значок вопроса (✅ выглядел как «уже сделано»)
+  const HYP_ICON = { link: '🔗', status: '❓', field: '✍️', merge: '🧩' };
+  const SEG_ICON = { rent: '🔑', reserve: '📅', service: '🔧' };
+  const DAY_MS = 86400000;
+  const CAL_SHIFT = 14;
   const Q_ICON = { queued: '🕒', asked: '❓', answered: '✅', unclear: '🤔', expired: '⌛', escalated: '📨' };
 
   function create(ctx) {
     const { api, t, esc } = ctx;
-    const st = { data: null, loading: false, failed: false, busy: '', msg: null, open: new Set(), journalAll: false };
+    // ev — «основание» с сервера (ключ: машина|сообщение|документы|первый день календаря);
+    // evFrom — куда пролистан календарь; planEv — раскрытые «▸ Основание» в плане; msgOpen — раскрытые сообщения
+    const st = { data: null, loading: false, failed: false, busy: '', msg: null, open: new Set(), journalAll: false,
+      ev: new Map(), evFrom: new Map(), planEv: new Set(), msgOpen: new Set() };
 
     async function load() {
       st.loading = true;
@@ -61,6 +69,166 @@
       return kind;
     }
 
+    /* ------------------------------------------------ Основание для решения */
+
+    /** Что показать рядом с вопросом или строкой плана: машина, сообщение группы, документы */
+    function evParams(kind, d) {
+      if (kind === 'status') return { plate: d.plate || '', msg: '', docs: '', cal: true };
+      if (kind === 'link') {
+        const c = d.c || {};
+        const ref = String(c.ref || '');
+        return { plate: c.plate || '', msg: ref.startsWith('group:') ? ref.slice(6) : '', docs: '', cal: Boolean(c.plate) };
+      }
+      if (kind === 'field') {
+        const froms = d.values ? d.values.map((v) => v.from) : [d.from];
+        const docs = froms.map((f) => /^(?:contract|return):(\d+)$/.exec(String(f || ''))).filter(Boolean).map((m) => m[1]);
+        return { plate: d.plate || '', msg: '', docs: docs.join(','), cal: false };
+      }
+      return null;
+    }
+
+    function ensureEv(key, p, from) {
+      if (st.ev.has(key)) return;
+      st.ev.set(key, { loading: true });
+      const qs = new URLSearchParams();
+      if (p.plate) qs.set('plate', p.plate);
+      if (p.msg) qs.set('msg', p.msg);
+      if (p.docs) qs.set('docs', p.docs);
+      if (from) qs.set('from', from);
+      setTimeout(async () => {
+        try {
+          st.ev.set(key, { data: await api(`/analyst/evidence?${qs}`) });
+        } catch {
+          st.ev.set(key, { failed: true });
+        }
+        ctx.rerender();
+      }, 0);
+    }
+
+    const dShort = (d) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}` : '…');
+    const dayNum = (d) => Date.parse(`${d}T00:00:00Z`) / DAY_MS;
+    const addDay = (d, n) => new Date((dayNum(d) + n) * DAY_MS).toISOString().slice(0, 10);
+    const span = (x) => (x.from || x.to ? `${dShort(x.from)} → ${x.to ? dShort(x.to) : '…'}` : '');
+
+    /** Откуда в портале: отчёт группы, действие в портале, проверка */
+    function sourceText(src) {
+      if (!src || !src.kind || src.kind === 'none') return '';
+      const vars = { at: when(src.at), by: src.by || '—' };
+      if (src.kind === 'group') return t('an.ev.srcGroup', vars);
+      if (src.kind === 'portal') return t('an.ev.srcPortal', vars);
+      if (src.kind === 'check') return t('an.ev.srcCheck', vars);
+      if (src.kind === 'ws') return t('an.ev.srcWs');
+      return '';
+    }
+
+    function evSummary(x) {
+      const p = x.portal;
+      const w = x.ws || {};
+      const portal = p ? [statusName(p.status), span(p), p.client, p.overdue ? `⚠️ ${t('an.ev.overdue')}` : ''].filter(Boolean).join(' · ') : '—';
+      const pSrc = p ? sourceText(p.source) : '';
+      const ws = w.off ? t('an.ev.wsOff') : w.missing ? t('an.ev.wsMissing')
+        : [statusName(w.status), span(w)].filter(Boolean).join(' · ');
+      const wsWhen = w.changedAt ? t('an.ev.wsChanged', { at: when(w.changedAt) }) : '';
+      return `<dl class="an-ev__sum">
+        <dt>🟦 ${esc(t('an.ev.portal'))}</dt><dd>${esc(portal)}${pSrc ? `<small class="muted">${esc(pSrc)}</small>` : ''}</dd>
+        <dt>🟧 ${esc(t('an.ev.ws'))}</dt><dd>${esc(ws)}${wsWhen ? `<small class="muted">${esc(wsWhen)}</small>` : ''}</dd>
+      </dl>`;
+    }
+
+    /** Мини-календарь: строки «Портал» и «Автопрокат», 4 недели, ◀ ▶ листают на 2 недели */
+    function evCalendar(base, c) {
+      if (!c) return '';
+      const first = dayNum(c.from);
+      const col = (d) => Math.round(dayNum(d) - first) + 1;
+      const head = [];
+      for (let i = 0; i < c.days; i++) {
+        const d = addDay(c.from, i);
+        const mon = d.endsWith('-01') || i === 0;
+        head.push(`<span class="an-cal__d${d === c.today ? ' is-today' : ''}${mon ? ' is-mon' : ''}" style="grid-column:${i + 1}">${mon ? esc(dShort(d)) : esc(String(Number(d.slice(8, 10))))}</span>`);
+      }
+      const today = c.today >= c.from && c.today <= c.to ? `<span class="an-cal__now" style="grid-column:${col(c.today)}" aria-hidden="true"></span>` : '';
+      const seg = (it, ws) => {
+        const label = [statusName(it.kind), `${dShort(it.from)}–${dShort(it.to)}`, it.client].filter(Boolean).join(' · ');
+        return `<span class="an-seg an-seg--${esc(it.kind)}${ws ? ' is-ws' : ''}${it.late ? ' is-late' : ''}" style="grid-column:${col(it.from)} / ${col(it.to) + 1}" title="${esc(label)}">${esc(it.client || statusName(it.kind))}</span>`;
+      };
+      let unknown = '';
+      if (c.wsKnown) {
+        if (c.wsKnown.from > c.from) unknown += `<span class="an-seg an-seg--unk" style="grid-column:1 / ${col(c.wsKnown.from)}" title="${esc(t('an.ev.wsUnknown'))}"></span>`;
+        if (c.wsKnown.to < c.to) unknown += `<span class="an-seg an-seg--unk" style="grid-column:${col(c.wsKnown.to) + 1} / ${c.days + 1}" title="${esc(t('an.ev.wsUnknown'))}"></span>`;
+      }
+      const lane = (name, items, ws, extra = '') => `<span class="an-cal__label">${esc(name)}</span>
+        <div class="an-cal__lane">${today}${extra}${items.map((it) => seg(it, ws)).join('')}</div>`;
+      const wsLane = c.ws ? lane(t('an.ev.ws'), c.ws, true, unknown) : '';
+      // То же текстом: на телефоне подсказку по нажатию не видно
+      const lines = [...c.portal.map((it) => ({ ...it, who: t('an.ev.portal') })), ...(c.ws || []).map((it) => ({ ...it, who: t('an.ev.ws') }))]
+        .sort((a, b) => a.from.localeCompare(b.from))
+        .map((it) => `<li>${SEG_ICON[it.kind] || '•'} <b>${esc(it.who)}:</b> ${esc(statusName(it.kind))} ${esc(`${dShort(it.from)}–${dShort(it.to)}`)}${it.client ? ` · ${esc(it.client)}` : ''}${it.late ? ` · ⚠️ ${esc(t('an.ev.overdue'))}` : ''}</li>`).join('');
+      return `<div class="an-cal">
+        <div class="an-cal__nav">
+          <button type="button" class="btn btn--small" data-an-cal="${esc(base)}" data-an-cal-to="${esc(addDay(c.from, -CAL_SHIFT))}" aria-label="${esc(t('an.ev.back'))}">◀</button>
+          <span>📅 ${esc(dShort(c.from))} — ${esc(dShort(c.to))}</span>
+          <button type="button" class="btn btn--small" data-an-cal="${esc(base)}" data-an-cal-to="${esc(addDay(c.from, CAL_SHIFT))}" aria-label="${esc(t('an.ev.fwd'))}">▶</button>
+          <button type="button" class="an-link" data-an-cal="${esc(base)}" data-an-cal-to="">${esc(t('an.ev.today'))}</button>
+        </div>
+        <div class="an-cal__scroll"><div class="an-cal__grid" style="--days:${c.days}">
+          <span class="an-cal__label"></span><div class="an-cal__head">${head.join('')}</div>
+          ${lane(t('an.ev.portal'), c.portal, false)}${wsLane}
+        </div></div>
+        ${lines ? `<ul class="an-cal__list">${lines}</ul>` : `<p class="muted jr-small">${esc(t('an.ev.calEmpty'))}</p>`}
+      </div>`;
+    }
+
+    function evMessages(list) {
+      if (!list.length) return `<p class="muted jr-small">💬 ${esc(t('an.ev.noMsgs'))}</p>`;
+      const rows = list.map((m) => {
+        const open = st.msgOpen.has(m.id);
+        const first = String(m.text || '').replace(/\s+/g, ' ').trim();
+        const short = first.length > 70 ? `${first.slice(0, 70)}…` : first || (m.mediaCount ? `📷 ${m.mediaCount}` : '—');
+        const body = open ? `<div class="an-msg__body">
+            ${m.text ? `<pre class="an-msg__text">${esc(m.text)}</pre>` : ''}
+            ${m.media.length ? `<div class="an-msg__photos" data-zoom-group>${m.media.map((id) => `<img data-zoom src="/api/staff/journal/media?id=${esc(String(id))}" alt="" loading="lazy">`).join('')}</div>`
+              : m.mediaCount ? `<p class="muted jr-small">📷 ${esc(t('an.ev.photosHidden', { n: m.mediaCount }))}</p>` : ''}
+          </div>` : '';
+        return `<li class="an-msg${m.pinned ? ' is-pinned' : ''}">
+          <button type="button" class="an-msg__top" data-an-msg="${esc(m.id)}" aria-expanded="${open}">
+            <span>${m.pinned ? '📌 ' : ''}${esc(when(m.ts))} · ${esc(m.author || '—')}${m.mediaCount ? ` · 📷 ${m.mediaCount}` : ''}</span>
+            <span class="an-msg__short">«${esc(short)}»</span>
+            <span class="muted" aria-hidden="true">${open ? '▴' : '▸'}</span>
+          </button>${body}
+        </li>`;
+      }).join('');
+      return `<div class="an-ev__msgs"><p class="an-ev__h">💬 ${esc(t('an.ev.msgs'))}</p><ul class="an-msgs">${rows}</ul>
+        ${list.some((m) => m.pinned) ? `<p class="muted jr-small">📌 ${esc(t('an.ev.pinned'))}</p>` : ''}</div>`;
+    }
+
+    function evDocs(list) {
+      if (!list.length) return '';
+      return `<div class="an-ev__docs">${list.map((d) => `<button type="button" class="btn btn--small" data-an-pdf="${esc(String(d.id))}">📄 ${esc(t(d.kind === 'return' ? 'an.ev.docReturn' : 'an.ev.docContract', { n: d.number, at: dShort(String(d.at || '').slice(0, 10)) }))}</button>`).join('')}</div>`;
+    }
+
+    /** Блок «Что известно» для вопроса или строки плана */
+    function evBlock(kind, d) {
+      const p = evParams(kind, d);
+      if (!p || (!p.plate && !p.msg && !p.docs)) return '';
+      const base = `${p.plate}|${p.msg}|${p.docs}`;
+      const from = st.evFrom.get(base) || '';
+      const key = `${base}|${from}`;
+      const e = st.ev.get(key);
+      if (!e) ensureEv(key, p, from);
+      if (!e || e.loading) return `<div class="an-ev"><p class="muted jr-small">${esc(t('app.loading'))}</p></div>`;
+      if (e.failed) return `<div class="an-ev"><p class="muted jr-small">${esc(t('app.loadFailed'))}</p></div>`;
+      const x = e.data;
+      const car = x.plate ? `<button type="button" class="an-link" data-an-car="${esc(x.plate)}">🚗 ${esc(t('an.ev.car'))}</button>` : '';
+      return `<div class="an-ev">
+        <p class="an-ev__h">🔍 ${esc(t('an.ev.title'))}</p>
+        ${p.cal && x.plate ? evSummary(x) : ''}
+        ${p.cal ? evCalendar(base, x.cal) : ''}
+        ${evDocs(x.docs || [])}
+        ${evMessages(x.messages || [])}
+        ${car}
+      </div>`;
+    }
+
     /* -------------------------------------------------------------- Экран */
 
     function render() {
@@ -96,8 +264,14 @@
       const d = st.data;
       if (!d.dry && !d.plan.length) return '';
       const list = d.plan.length
-        ? `<ul class="an-list">${d.plan.map((a) => `<li class="an-item"><span class="an-item__icon">${KIND_ICON[a.kind] || '•'}</span>
-            <span class="an-item__text">${esc(actionText(a.kind, a.data))}<small class="muted"> · ${esc(ruleName(a.rule))} ${conf(a.confidence)}</small></span></li>`).join('')}</ul>`
+        ? `<ul class="an-list">${d.plan.map((a) => {
+          const open = st.planEv.has(a.id);
+          const can = Boolean(evParams(a.kind, a.data));
+          return `<li class="an-item"><span class="an-item__icon">${KIND_ICON[a.kind] || '•'}</span>
+            <span class="an-item__text">${esc(actionText(a.kind, a.data))}<small class="muted"> · ${esc(ruleName(a.rule))} ${conf(a.confidence)}</small></span>
+            ${can ? `<button type="button" class="an-link an-why" data-an-why="${esc(String(a.id))}" aria-expanded="${open}">${open ? '▴' : '▸'} ${esc(t('an.ev.why'))}</button>` : ''}
+            ${open ? `<div class="an-item__ev">${evBlock(a.kind, a.data)}</div>` : ''}</li>`;
+        }).join('')}</ul>`
         : `<p class="muted">${esc(t('an.planEmpty'))}</p>`;
       const apply = d.plan.length ? `<button type="button" class="btn btn--primary" data-an-apply${st.busy ? ' disabled' : ''}>✅ ${esc(t('an.apply', { n: d.plan.length }))}</button>` : '';
       return `<section class="card an-dry">
@@ -129,8 +303,9 @@
         }
         const btns = opts.map(([a, label, best]) => `<button type="button" class="btn btn--small${best ? ' btn--primary' : ''}" data-an-decide="${esc(String(h.id))}" data-an-answer="${esc(a)}"${st.busy ? ' disabled' : ''}>${best ? '⭐ ' : ''}${esc(label)}</button>`).join('');
         return `<li class="an-hyp">
-          <p><span class="an-item__icon">${KIND_ICON[h.kind] || '❓'}</span> ${esc(q)}</p>
+          <p><span class="an-item__icon">${HYP_ICON[h.kind] || '❓'}</span> ${esc(q)}</p>
           <p class="muted jr-small">${esc(ruleName(h.rule))} · ${esc(when(h.at))}</p>
+          ${evBlock(h.kind, x)}
           <div class="an-btns">${btns}</div>
         </li>`;
       }).join('');
@@ -273,6 +448,7 @@
       try {
         const r = await api(path, { body: body || {} });
         st.msg = { text: typeof okText === 'function' ? okText(r) : okText };
+        st.ev.clear();
         await load();
       } catch (err) {
         const code = err?.code || err?.message || '';
@@ -322,6 +498,28 @@
         ctx.rerender();
         return true;
       }
+      const why = el.closest('[data-an-why]');
+      if (why) {
+        const id = Number(why.dataset.anWhy);
+        if (st.planEv.has(id)) st.planEv.delete(id); else st.planEv.add(id);
+        ctx.rerender();
+        return true;
+      }
+      const cal = el.closest('[data-an-cal]');
+      if (cal) {
+        if (cal.dataset.anCalTo) st.evFrom.set(cal.dataset.anCal, cal.dataset.anCalTo); else st.evFrom.delete(cal.dataset.anCal);
+        ctx.rerender();
+        return true;
+      }
+      const msg = el.closest('[data-an-msg]');
+      if (msg) {
+        const id = msg.dataset.anMsg;
+        if (st.msgOpen.has(id)) st.msgOpen.delete(id); else st.msgOpen.add(id);
+        ctx.rerender();
+        return true;
+      }
+      const pdf = el.closest('[data-an-pdf]');
+      if (pdf) { ctx.openFile(`/docs/pdf?id=${pdf.dataset.anPdf}`); return true; }
       const c = el.closest('[data-an-car]');
       if (c) { ctx.openVehicle(c.dataset.anCar); return true; }
       if (el.closest('[data-an-team]')) { ctx.openTeamMember('ai:analyst'); return true; }
@@ -329,7 +527,7 @@
     }
 
     // Пока что-то раскрыто или идёт действие — фоновое обновление вкладку не перерисовывает
-    const canRefresh = () => !st.loading && !st.busy && st.open.size === 0 && !st.journalAll;
+    const canRefresh = () => !st.loading && !st.busy && st.open.size === 0 && !st.journalAll && st.planEv.size === 0 && st.msgOpen.size === 0;
 
     return { load, render, onClick, canRefresh };
   }

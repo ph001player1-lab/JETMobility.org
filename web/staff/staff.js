@@ -2048,6 +2048,7 @@
     locale: () => LOCALES[lang],
     lang: () => lang,
     openVehicle: (plate) => openVehicle(plate),
+    openFile: (path) => openFile(path),
     // Карточка Аналитика ⑦ (модель, пауза, инструкция) — во вкладке «Персонал»
     openTeamMember: (key) => { team.openMember(key); setTab('team'); },
     rerender: () => { if (state.tab === 'analyst') $('#view').innerHTML = analyst.render(); }

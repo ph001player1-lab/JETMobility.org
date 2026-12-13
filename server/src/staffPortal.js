@@ -137,6 +137,7 @@ import { dialogsRoute, dialogChatRoute, dialogsAnalyzeRoute } from './dialogs.js
 import { teamRoute, teamStatusRoute, teamAiRoute, teamRulesRoute, teamJobRoute, teamJobVersionRoute, teamJobSaveRoute, teamJobProposalRoute, teamGoalsRoute, teamGoalsSaveRoute } from './team.js';
 import { logisticsRoute } from './logistics.js';
 import { analystRoute, analystApplyRoute, analystUndoRoute, analystDecideRoute, analystSettingsRoute, analystRunRoute } from './analyst.js';
+import { analystEvidenceRoute } from './analystEvidence.js';
 import { teamJournalRoute } from './teamJournal.js';
 import { teamMetricsRoute, teamMetricsUnitRoute } from './teamMetrics.js';
 import { councilRoute, councilChatRoute, councilAskRoute, councilAskAllRoute, councilClearRoute, councilTaskRoute } from './council.js';
@@ -1852,6 +1853,7 @@ const ROUTES = {
   'GET /api/staff/logistics': signedIn(logisticsRoute),
   // 🔎 Аналитик ⑦ — владелец и админ (проверка в analyst.js)
   'GET /api/staff/analyst': signedIn(analystRoute),
+  'GET /api/staff/analyst/evidence': signedIn(analystEvidenceRoute),
   'POST /api/staff/analyst/apply': signedIn(analystApplyRoute),
   'POST /api/staff/analyst/undo': signedIn(analystUndoRoute),
   'POST /api/staff/analyst/decide': signedIn(analystDecideRoute),
