@@ -1266,6 +1266,8 @@
       await ensureDraft();
       // Выбранная техника — на сервер до фото: при возврате он сразу сверит их с фото выдачи
       try { await flushSave(); } catch { /* сохранится позже */ }
+      // Ошибка прошлой загрузки («старое фото» и т. п.) к новым фото не относится
+      if (st.msg?.kind === 'error') st.msg = null;
       let n = 0;
       for (const file of files) {
         st.uploading = t('op.uploading', { i: ++n, n: files.length });
