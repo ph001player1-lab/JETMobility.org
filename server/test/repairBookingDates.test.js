@@ -40,11 +40,11 @@ test('ремонт до даты: в календаре до конца этог
   let car = snap({ id: 2, plate: '7102', model: 'Test', status: 'In Repair', repairUntil: '2026-12-14' }, now);
   const svc = car.segments.find((s) => s.kind === 'service');
   assert.equal(svc.to, iso(at('2026-12-15', '00:00')), 'день «до» включительно');
-  assert.deepEqual(car.repair, { until: '2026-12-14', late: false, noDate: false });
+  assert.deepEqual(car.repair, { until: '2026-12-14', from: null, late: false, noDate: false }, 'начало ремонта неизвестно — в журнале нет записи');
   assert.equal(car.plan.find((p) => p.kind === 'service').to, '2026-12-14');
 
   car = snap({ id: 3, plate: '7103', model: 'Test', status: 'In Repair' }, now);
-  assert.deepEqual(car.repair, { until: null, late: false, noDate: true });
+  assert.deepEqual(car.repair, { until: null, from: null, late: false, noDate: true });
   assert.equal(car.plan.find((p) => p.kind === 'service').to, null);
 
   car = snap({ id: 4, plate: '7104', model: 'Test', status: 'In Repair', repairUntil: '2026-12-08' }, now);

@@ -105,7 +105,7 @@ function vehicleProblems(tx, snapshot, now) {
     const pickup = current.kind === 'reserve' ? Math.max(current.from, Date.parse(car.pickupAt) || 0) : null;
     if (current.kind === 'reserve' && now - pickup >= LIMITS.bookingNotIssuedHours * HOUR_MS) {
       problems.push({
-        group: 'bookings', level: 'error', target,
+        group: 'bookings', type: 'booking_not_issued', level: 'error', target,
         title: tx.t('bookingNotIssued.title', { car: carName(car) }),
         detail: tx.t('bookingNotIssued.detail', { when: since(tx, pickup, now, windowFrom) })
       });
@@ -113,7 +113,7 @@ function vehicleProblems(tx, snapshot, now) {
     // Срок аренды прошёл, а возврата в группе (или в портале) нет
     if (car.overdue && car.until) {
       problems.push({
-        group: 'bookings', level: 'error', target,
+        group: 'bookings', type: 'rent_overdue', level: 'error', target,
         title: tx.t('rentOverdue.title', { car: carName(car) }),
         detail: tx.t('rentOverdue.detail', { date: `${car.until.slice(8, 10)}.${car.until.slice(5, 7)}${car.returnAt ? ` ${new Date(Date.parse(car.returnAt) + 7 * 3600000).toISOString().slice(11, 16)}` : ''}` })
       });
@@ -124,7 +124,7 @@ function vehicleProblems(tx, snapshot, now) {
       const noEnd = current.to >= windowTo - 60000;
       if (noEnd && now - current.from >= LIMITS.longServiceDays * DAY_MS) {
         problems.push({
-          group: 'service', level: 'warning', target,
+          group: 'service', type: 'long_service', level: 'warning', target,
           title: tx.t('longService.title', { car: carName(car) }),
           detail: tx.t('longService.detail', { when: since(tx, current.from, now, windowFrom), end: tx.t('longService.noEnd') })
         });
@@ -194,7 +194,7 @@ function taxProblems(tx, now) {
   return taxAlerts(today).map((a) => {
     const car = `${a.vehicle.clientModel || `${a.vehicle.brand} ${a.vehicle.model}`.trim()} #${a.vehicle.plate}`;
     return {
-      group: 'docs', level: a.level === 'expired' ? 'error' : 'warning', target: { tab: 'fleet', q: a.vehicle.plate },
+      group: 'docs', type: 'tax', level: a.level === 'expired' ? 'error' : 'warning', target: { tab: 'fleet', q: a.vehicle.plate },
       title: tx.t(a.level === 'expired' ? 'taxExpired.title' : 'taxSoon.title', { car }),
       detail: tx.t(a.level === 'expired' ? 'taxExpired.detail' : 'taxSoon.detail', { date: dm(a.until), n: Math.abs(a.days) })
     };
@@ -209,7 +209,7 @@ export function matchProblems(tx, snapshot, fleet) {
     const unit = unitByPlate.get(plateKey(car.plate));
     if (!unit) {
       problems.push({
-        group: 'data', level: 'warning', target: { tab: 'fleet', q: car.plate },
+        group: 'data', type: 'not_in_sheet', level: 'warning', target: { tab: 'fleet', q: car.plate },
         // Название из WS — без «(9999)» в конце: госномер и так рядом
         title: tx.t('notInSheet.title', { car: `${String(car.wsModel || 'Vehicle').replace(/\s*\(\d+\)\s*$/, '')} · ${car.plate}` }),
         detail: tx.t('notInSheet.detail')
@@ -219,7 +219,7 @@ export function matchProblems(tx, snapshot, fleet) {
     // Разная модель в WS и в парке: ни одно название не входит в другое (Haval H6 ≠ Haval Jolion)
     if (!sameModel(car.wsModel, [unit.wsName, unit.model])) {
       problems.push({
-        group: 'data', level: 'warning', target: { tab: 'fleet', q: car.plate },
+        group: 'data', type: 'model_diff', level: 'warning', target: { tab: 'fleet', q: car.plate },
         title: tx.t('modelDiff.title', { car: `${unit.model || unit.wsName} · ${car.plate}` }),
         detail: tx.t('modelDiff.detail', { ws: car.wsModel, portal: unit.wsName || unit.model })
       });
@@ -231,7 +231,7 @@ export function matchProblems(tx, snapshot, fleet) {
     const key = plateKey(unit.plate);
     if (!key || wsPlates.has(key)) continue;
     problems.push({
-      group: 'data', level: 'warning',
+      group: 'data', type: 'not_in_ws', level: 'warning',
       target: { tab: 'fleet', q: unit.plate },
       title: tx.t('notInWs.title', { car: `${unit.model || 'Vehicle'} · ${unit.plate}` }),
       detail: tx.t('notInWs.detail')
@@ -412,7 +412,7 @@ function requestProblems(tx, now) {
       const why = r.wa_post_error || r.tg_post_error
         ? `${tx.t('notDelivered.why', { wa: r.wa_post_error || tx.t('noGroup'), tg: r.tg_post_error || tx.t('noGroup') })} ` : '';
       problems.push({
-        group: 'requests', level: 'error', target: { tab: 'requests' },
+        group: 'requests', type: 'req_not_delivered', req: r.id, level: 'error', target: { tab: 'requests' },
         title: tx.t('notDelivered.title', { what }),
         detail: `${why}${tx.t('notDelivered.detail', { when: tx.dateTime(created) })}`
       });
@@ -420,20 +420,20 @@ function requestProblems(tx, now) {
     }
     if (r.wa_post_error && !r.wa_group_message_id) {
       problems.push({
-        group: 'requests', level: 'warning', target: { tab: 'requests' },
+        group: 'requests', type: 'req_not_delivered', req: r.id, level: 'warning', target: { tab: 'requests' },
         title: tx.t('notDeliveredWa.title', { what }), detail: tx.t('notDeliveredWa.detail', { error: r.wa_post_error })
       });
     }
     if (r.tg_post_error && !r.staff_message_id) {
       problems.push({
-        group: 'requests', level: 'warning', target: { tab: 'requests' },
+        group: 'requests', type: 'req_not_delivered', req: r.id, level: 'warning', target: { tab: 'requests' },
         title: tx.t('notDeliveredTg.title', { what }), detail: tx.t('notDeliveredTg.detail', { error: r.tg_post_error })
       });
     }
     const waited = workingMinutes(created, now);
     if (waited >= LIMITS.requestWaitMinutes) {
       problems.push({
-        group: 'requests', level: 'error', target: { tab: 'requests' },
+        group: 'requests', type: 'req_no_answer', req: r.id, level: 'error', target: { tab: 'requests' },
         title: tx.t('noAnswer.title', { what }),
         detail: tx.t('noAnswer.detail', {
           wait: waited >= 120 ? tx.t('wait.hm', { h: Math.floor(waited / 60), m: waited % 60 }) : tx.t('wait.m', { m: waited }),
@@ -529,7 +529,7 @@ export function whatsappProblems(tx, now = Date.now()) {
 /** Бронь, выдача или продление клиенту из чёрного списка CRM — видно всем, кто видит главную */
 function blacklistProblems(tx, now) {
   return blacklistReports(now).map((r) => ({
-    group: 'bookings', level: 'error', target: { tab: 'journal', q: r.plate || '' },
+    group: 'bookings', type: 'blacklist', level: 'error', target: { tab: 'journal', q: r.plate || '' },
     title: tx.t('blacklist.title', { car: [r.model, r.plate ? `#${r.plate}` : ''].filter(Boolean).join(' ') || '—' }),
     detail: tx.t(`blacklist.${r.kind}`, { when: tx.dateTime(Date.parse(r.ts)), date: r.from ? r.from.split('-').reverse().join('.') : '—' })
   }));

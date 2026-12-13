@@ -64,6 +64,8 @@ const q = {
   addPast: db.raw.prepare(`INSERT INTO vehicle_events (plate_key, plate, kind, date_from, date_to, note, by_email, by_name, at, client_name, client_phone, price, reason)
     VALUES (?, ?, 'past', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   checks: db.raw.prepare('SELECT * FROM vehicle_checks ORDER BY id'),
+  // Когда техника встала в ремонт: последняя запись «… → in_repair» журнала «Парка» (начало сервиса в календаре)
+  repairLog: db.raw.prepare(`SELECT plate, at, details FROM fleet_log WHERE action = 'update' AND instr(details, '"repair"') > 0 ORDER BY id`),
   bookingChecks: db.raw.prepare('SELECT * FROM booking_checks'),
   addBookingCheck: db.raw.prepare(`INSERT INTO booking_checks (sig, plate_key, choice, by_email, by_name, at) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(sig) DO UPDATE SET choice = excluded.choice, by_email = excluded.by_email, by_name = excluded.by_name, at = excluded.at`),
@@ -268,6 +270,21 @@ function addDays(iso, n) {
  * { updatedAt, windowFrom, windowTo, cars: [{ id, plate, model, wsModel, type, status, freeFrom, freeWeek, segments, … }] }.
  * units — техника из fleet.js (без архива): plate, type, model, wsName, status (In Repair / Needs Repair / Free).
  */
+/** Начало ремонта по технике: Map(ключ номера → мс последнего входа в «в ремонте»; вышла из ремонта — нет) */
+export function repairStarts() {
+  const out = new Map();
+  for (const r of q.repairLog.all()) {
+    let d;
+    try { d = JSON.parse(r.details); } catch { continue; }
+    const m = /^(\S+)\s*→\s*(\S+)$/.exec(String(d?.repair || ''));
+    const key = keyOf(r.plate);
+    if (!m || !key) continue;
+    if (m[2] === 'in_repair') { if (m[1] !== 'in_repair') out.set(key, Date.parse(r.at)); }
+    else out.delete(key);
+  }
+  return out;
+}
+
 export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOverride } = {}) {
   // wsOverride — свой снимок WS (счётчик «Есть только в Автопрокате» при выключенной сверке); в кэш не идёт
   const own = wsOverride !== undefined;
@@ -284,6 +301,7 @@ export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOver
   const bookingOk = new Map(q.bookingChecks.all().map((c) => [c.sig, c]));
   const wsWinTo = ws?.windowTo ? Date.parse(ws.windowTo) : null;
   const wsChanged = ws ? wsChangedAt() : new Map();
+  const repairFrom = repairStarts();
   // Самая ранняя и самая поздняя запись по всему парку (аренды, брони, отрезки WS) — для календаря:
   // «Вся история» и докуда листать вперёд
   let first = Infinity;
@@ -321,7 +339,9 @@ export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOver
     // (сегодня не свободна, механику — «срок ремонта прошёл»); без даты — до конца окна, как раньше
     const repairUntil = u.status === 'In Repair' && isIso(u.repairUntil) ? u.repairUntil : null;
     const repairEnd = repairUntil ? Math.max(dayStart(repairUntil), dayStart(dayOf(now))) + DAY_MS : null;
-    if (u.status === 'In Repair') segments.push({ kind: 'service', from: now - 60000, to: repairEnd === null ? windowTo : Math.min(repairEnd, windowTo), card: true });
+    // Начало — когда поставили «в ремонте» (журнал «Парка»), не «сейчас»: календарь и «Аналитик» видят настоящие даты
+    const repairStart = u.status === 'In Repair' ? Math.min(repairFrom.get(keyOf(u.plate)) ?? Infinity, now - 60000) : null;
+    if (u.status === 'In Repair') segments.push({ kind: 'service', from: Math.max(repairStart, windowFrom), to: repairEnd === null ? windowTo : Math.min(repairEnd, windowTo), card: true });
     segments.sort((a, b) => a.from - b.from);
     const portalStatus = statusOf(segments, now);
 
@@ -361,6 +381,11 @@ export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOver
     }
     // Будущее в Автопрокате (кроме совпавшего с бронью портала и проверенного «Верно: портал») — в календаре пунктиром
     // и в занятости, даже когда сейчас портал и WS совпадают или проверено «Верно: портал» (проверка — только про сейчас)
+    // Бронь только в Автопрокате, которую владелец или админ отметил «Брони нет» (Аналитик) — не рисуем и не занимаем
+    for (const x of wsBook) if (bookingOk.get(wsOnlySig(key, x.from, x.open ? 'open' : x.to))) wsHidden.add(x.seg);
+    // Будущие брони только в Автопрокате (в портале на эти дни брони нет) — Аналитик спрашивает, вносить ли
+    const wsOnly = wsBook.filter((x) => !wsHidden.has(x.seg) && !bookings.some((b) => x.from <= b.to && b.from <= x.to))
+      .map((x) => ({ from: x.from, to: x.open ? null : x.to, seen: x.to, sig: wsOnlySig(key, x.from, x.open ? 'open' : x.to) }));
     const wsAhead = wsSegs.filter((x) => x.from > now && !wsHidden.has(x));
     for (const r of h.rents) seen(r.from, r.to);
     if (h.rent) seen(h.rent.start, planEnd ?? now);
@@ -486,10 +511,11 @@ export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOver
       last: h.last, history: [...h.log].reverse(), deposit: null, tariffs: [], holder,
       segments: effective.map((x) => ({ kind: x.kind, from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString(), ...(x.client ? { client: x.client } : {}), ...(x.ws ? { ws: true } : {}), ...(x.ok ? { ok: true } : {}), ...(x.late ? { late: true } : {}), ...(x.opId ? { opId: x.opId } : {}) })),
       ahead: ahead.map((x) => ({ from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString() })),
-      plan, conflicts, bookingChecks,
+      plan, conflicts, bookingChecks, wsOnly,
       // Ремонт: до какого дня; дата прошла, а техника ещё в ремонте; в ремонте без даты (указать)
       repair: u.status === 'In Repair' && wsRightAt === null
-        ? { until: repairUntil, late: Boolean(repairUntil) && repairUntil < dayOf(now), noDate: !repairUntil } : null
+        ? { until: repairUntil, from: repairFrom.has(keyOf(u.plate)) ? new Date(repairStart).toISOString() : null,
+          late: Boolean(repairUntil) && repairUntil < dayOf(now), noDate: !repairUntil } : null
     };
   });
   const iso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
@@ -614,6 +640,18 @@ export function addBookingCheck(car, sig, staff) {
   invalidateStatuses();
   console.log(`Vehicle ${car.plate}: booking dates checked by ${staff.email} — portal is right (${c.portalFrom}–${c.portalTo}, WS ${c.wsFrom}–${c.wsTo || '…'})`);
   return c;
+}
+
+/** Подпись брони «только в Автопрокате» (для «Брони нет»): номер и даты в WS */
+export const wsOnlySig = (plate, from, to) => `${keyOf(plate)}|wsonly|${from}|${to || 'open'}`;
+
+/** «Брони нет»: бронь есть только в Автопрокате, в портал её не вносим — календарь и занятость её не учитывают */
+export function ignoreWsBooking(plate, from, to, staff) {
+  const sig = wsOnlySig(plate, from, to);
+  q.addBookingCheck.run(sig, keyOf(plate), 'portal', staff.email, staff.name || staff.email, new Date().toISOString());
+  invalidateStatuses();
+  console.log(`Vehicle ${plate}: Avtoprokat-only booking ${from}–${to || '…'} marked «no booking» by ${staff.email}`);
+  return sig;
 }
 
 export function addCheck(car, choice, staff, note = '', closeAt = null) {

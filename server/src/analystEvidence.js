@@ -87,9 +87,13 @@ export async function evidenceOf({ plate = '', msg = '', docs = [], from = '', a
       out.plate = car.plate;
       out.model = car.model || null;
       const h = car.holder;
+      const st = car.portalStatus || car.status || null;
+      // Ремонт — его даты (с начала ремонта до «до»), а не даты ближайшей брони (у неё свой держатель)
+      const svc = st === 'service' && car.repair;
       out.portal = {
-        status: car.portalStatus || car.status || null,
-        from: h?.from || null, to: h?.to || (car.repair?.until ?? null), client: clientName(h?.client),
+        status: st,
+        from: svc ? (car.repair.from ? dayOf(Date.parse(car.repair.from)) : null) : h?.from || null,
+        to: svc ? car.repair.until || null : h?.to || (car.repair?.until ?? null), client: svc ? null : clientName(h?.client),
         returnAt: car.returnAt || null, overdue: Boolean(car.overdue),
         source: car.source ? { kind: car.source.kind, by: car.source.by || null, at: car.source.at || null } : null
       };

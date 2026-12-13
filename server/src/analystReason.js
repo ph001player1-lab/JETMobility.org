@@ -27,8 +27,9 @@ import { nowIso, DAY_MS } from './util.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { evidenceOf } from './analystEvidence.js';
-import { plateKey } from './fleet.js';
+import { plateKey, getPortalSnapshot } from './fleet.js';
 import { aiAllowed } from './itSettings.js';
+import { statusOptions, bestKey } from './analystStatus.js';
 
 export const SOURCE_ORDER = ['group', 'portal', 'acc', 'doc', 'ws'];
 const LANGS = new Set(['ru', 'en', 'th']);
@@ -59,7 +60,9 @@ const dayNum = (d) => Date.parse(`${d}T00:00:00Z`) / DAY_MS;
 
 /** Машина, сообщение группы, документы и строки бухгалтера по вопросу (как «Основание» во вкладке) */
 export function paramsOf(kind, d = {}) {
-  if (kind === 'status') return { plate: d.plate || '', msg: '', docs: [] };
+  if (kind === 'status') {
+    return { plate: d.plate || '', msg: d.msgId ? String(d.msgId) : '', docs: [], days: d.mode === 'ws_booking' && d.from ? [d.from, d.to || d.seen || d.from] : null };
+  }
   if (kind === 'link') {
     const c = d.c || {};
     const ref = String(c.ref || '');
@@ -105,6 +108,12 @@ export function optionsOf(h) {
   }
   if (h.kind === 'merge') return [{ key: 'yes', label: `merge into request #${d.mainId}` }, { key: 'no', label: 'do not merge' }];
   if (h.kind === 'status') {
+    // Варианты — статусы словами (withStatusOptions); у каждого — источники, которые за него
+    if (d.options?.length) {
+      const src = { group: 'work group', portal: 'portal', ws: 'Avtoprokat' };
+      return d.options.map((o) => ({ key: o.key,
+        label: `${o.status === 'none' ? 'no such booking, do not enter it in the portal' : o.status}${o.from ? ` from ${String(o.from).slice(0, 16).replace('T', ' ')}` : ''}${o.to ? ` until ${o.to}` : ''} (supported by: ${o.srcs.map((x) => src[x] || x).join(', ')})` }));
+    }
     return [{ key: 'portal', label: `portal is right (${d.portalStatus || '?'})` }, { key: 'ws', label: `Avtoprokat is right (${d.wsStatus || '?'})` }];
   }
   if (h.kind === 'field') {
@@ -250,7 +259,20 @@ export function ruleReason(h, facts, options) {
   const against = [];
   const add = (list, f) => { if (f && list.length < 4 && !list.some((x) => x.fact === f.id)) list.push({ fact: f.id }); };
   const msgs = facts.filter((f) => f.k === 'msg' && f.src === 'group').sort((a, b) => Number(b.pinned) - Number(a.pinned));
-  if (h.kind === 'status') {
+  if (h.kind === 'status' && h.data?.options?.length) {
+    // За вариант — его источники (сообщение группы, статус в портале, отрезок Автопроката), против — источники других
+    const opt = (key) => h.data.options.find((o) => o.key === key) || null;
+    const of = (src, o) => {
+      if (src === 'group') return msgs.slice(0, 2);
+      const seg = facts.find((f) => f.k === 'seg' && f.src === src && f.kind === o.status && (!o.from || !f.from || f.from <= String(o.to || o.from).slice(0, 10)));
+      return [seg || facts.find((f) => f.k === 'status' && f.src === src)];
+    };
+    const mine = opt(pick);
+    for (const src of mine?.srcs || []) of(src, mine).forEach((f) => add(why, f));
+    for (const o of h.data.options.filter((x) => x.key !== pick)) {
+      for (const src of o.srcs.filter((x) => !(mine?.srcs || []).includes(x))) of(src, o).forEach((f) => add(against, f));
+    }
+  } else if (h.kind === 'status') {
     const portal = facts.find((f) => f.k === 'status' && f.src === 'portal');
     const ws = facts.find((f) => f.k === 'status' && f.src === 'ws');
     const side = pick === 'ws' ? [ws, portal] : [portal, ws];
@@ -372,7 +394,7 @@ export async function explainHypothesis(id, lang = 'ru', { force = false, deep =
   const job = (async () => {
     const row = q.hyp.get(Number(id) || 0);
     if (!row) throw new HttpError(404, 'not_found');
-    const h = { ...row, data: parse(row.data, {}) };
+    const h = await withStatusOptions({ ...row, data: parse(row.data, {}) });
     const ex = parse(row.explain, {});
     const isDeep = deep === null ? Boolean(ex.deep) : deep;
     const notes = ex.notes || [];
@@ -405,6 +427,36 @@ export async function explainHypothesis(id, lang = 'ru', { force = false, deep =
 function viewOf(ex, facts, reason, options) {
   return { reason, facts, deep: Boolean(ex.deep), notes: ex.notes || [], checked: ex.checked || null, asked: ex.asked || null, at: ex.at || null,
     options: options.map((o) => o.key) };
+}
+
+/** Статус: варианты словами по нынешнему снимку портала (и что из них Аналитик считает вероятнее) */
+export async function withStatusOptions(h) {
+  if (h.kind !== 'status') return h;
+  const snap = await getPortalSnapshot().catch(() => null);
+  const car = (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(h.data.plate)) || null;
+  const options = statusOptions(h.data, car);
+  return { ...h, data: { ...h.data, options, best: bestKey(h.data, options) } };
+}
+
+/**
+ * В (решение 13.12): прежде чем Аналитик сам поменяет статус — вывод ИИ. Не согласен с правилом —
+ * сам не делает, спрашивает владельца (в заголовке — оба ответа). ИИ недоступен — по правилам (null)
+ */
+export async function aiSecondOpinion(p, lang = 'ru') {
+  if (!aiAllowed('analyst').ok) return null;
+  const h = await withStatusOptions({ id: 0, kind: p.kind, rule: p.rule, confidence: p.confidence,
+    data: { ...p.data, best: p.data.best ?? (p.data.choice === 'portal' ? 'portal' : null) } });
+  const options = optionsOf(h);
+  if (!options.length) return null;
+  try {
+    const facts = await factsOf(h);
+    const rule = ruleReason(h, facts, options);
+    const r = checkAi(await aiReason(h, facts, options, rule, lang), facts, options, rule);
+    return r ? { agree: !r.aiPick, aiPick: r.aiPick || null, doubt: r.doubt || null, rulePick: rule.pick } : null;
+  } catch (err) {
+    if (!QUIET_AI.has(err.code)) console.error(`Analyst second opinion ${p.key}:`, err.code || err.message);
+    return null;
+  }
 }
 
 /** Короткое «Почему» для действия, которое Аналитик сделал сам (без ИИ): правило и главный факт */

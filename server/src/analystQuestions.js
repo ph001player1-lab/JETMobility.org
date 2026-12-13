@@ -581,6 +581,8 @@ const carEn = (x) => [x?.model, x?.plate ? `#${x.plate}` : ''].filter(Boolean).j
  */
 export function hypQuestionText(h) {
   const d = h.data || {};
+  if (h.kind === 'status' && d.mode === 'service_done') return `${carEn(d)}: is the repair finished and is it free now? The portal still shows «service».`;
+  if (h.kind === 'status' && d.mode === 'ws_booking') return `${carEn(d)}: is there a booking ${d.from || '?'} – ${d.to || d.seen || '?'}? It is only in Avtoprokat, not in the portal.`;
   if (h.kind === 'status') return `${carEn(d)}: the portal shows «${d.portalStatus || '?'}», Avtoprokat shows «${d.wsStatus || '?'}». Which is right now?`;
   if (h.kind === 'link') {
     const c = d.c || {};

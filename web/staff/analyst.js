@@ -19,6 +19,10 @@
   const DAY_MS = 86400000;
   const CAL_SHIFT = 14;
   const Q_ICON = { queued: '🕒', asked: '❓', answered: '✅', unclear: '🤔', expired: '⌛', escalated: '📨' };
+  // Вопрос о статусе — варианты словами: значок статуса и источники, которые за него
+  const ST_ICON = { free: '✅', service: '🔧', rent: '🔑', reserve: '📅', none: '🚫' };
+  const SRC_ICON = { group: '💬', portal: '🟦', ws: '🟧' };
+  const BKK_MS = 7 * 3600000;
 
   function create(ctx) {
     const { api, t, esc } = ctx;
@@ -29,7 +33,11 @@
     // «Проверь ещё» и «Нет, по-другому»; noWhy — выбранная причина; keep — набранный текст (переживает перерисовку)
     const st = { data: null, loading: false, failed: false, busy: '', msg: null, open: new Set(), journalAll: false,
       ev: new Map(), evFrom: new Map(), planEv: new Set(), msgOpen: new Set(),
-      reason: new Map(), hypEv: new Map(), check: new Set(), no: new Set(), noWhy: new Map(), keep: new Map() };
+      reason: new Map(), hypEv: new Map(), check: new Set(), no: new Set(), noWhy: new Map(), keep: new Map(),
+      // «Ждут вашего ответа»: статусы и данные или финансы (решение 13.12); null — где есть вопросы
+      hypTab: null };
+    // Финансовые вопросы — отдельным списком
+    const MONEY_HYP = new Set(['pay', 'expense', 'money']);
     const REASON_TTL = 5 * 60000;
     const NO_WHY = ['saw', 'group', 'data', 'told'];
     // Ответы «ничего не менять»: «Да» по ним — не «внести», а «верно»
@@ -44,6 +52,7 @@
       const k = a?.dataset?.anKeep;
       const pos = k ? [a.selectionStart, a.selectionEnd] : null;
       ctx.rerender();
+      renderModal();
       if (!k) return;
       const el = document.querySelector(`[data-an-keep="${CSS.escape(k)}"]`);
       if (!el) return;
@@ -97,10 +106,38 @@
     const srcName = (k) => t(`an.src.${k}`);
     const srcSum = (x, k) => x[k === 'portal' ? 'received' : k];
     const tile = (value, label, { warn = false } = {}) => `<li class="${warn ? 'is-warn' : ''}"><b>${esc(String(value))}</b><span>${esc(label)}</span></li>`;
+    /** День по Бангкоку: из «2026-12-15» или из момента ISO */
+    const bkDay = (x) => (!x ? '' : String(x).length <= 10 ? String(x) : new Date(Date.parse(x) + BKK_MS).toISOString().slice(0, 10));
+    /** День — «15.12», момент — «10 дек., 18:55» */
+    const atText = (x) => (!x ? '' : String(x).length <= 10 ? day(String(x)) : when(x));
+
+    /** Статус словами: «✅ Свободна с 10 дек., 18:55», «🔧 В сервисе до 15.12», «📅 Бронь 15.12–23.12» */
+    function statusWords(o) {
+      const ic = ST_ICON[o.status] || '❓';
+      if (o.status === 'none') return `${ic} ${t('an.st.none')}`;
+      if (o.status === 'reserve') return `${ic} ${t('an.st.reserve')} ${dates(bkDay(o.from), bkDay(o.to))}`.trim();
+      const parts = [tOr(`an.st.${o.status}`, statusName(o.status))];
+      if (o.from) parts.push(t('an.st.from', { x: atText(o.from) }));
+      if (o.to) parts.push(t('an.st.until', { x: atText(o.to) }));
+      return `${ic} ${parts.join(' ')}`;
+    }
+    const srcChips = (list) => (list || []).map((k) => `<span class="an-srcchip is-${esc(k)}">${SRC_ICON[k] || ''} ${esc(t(`an.rs.src.${k}`))}</span>`).join('');
+    /** Вариант вопроса о статусе по ключу ответа */
+    const statusOpt = (h, key) => (h.kind === 'status' ? (h.status?.options || []).find((o) => o.key === key) || null : null);
+
+    /** Варианты статуса с источниками и «Дальше»: ближайшие брони */
+    function statusBlock(sv) {
+      const rows = sv.options.map((o) => `<li class="${sv.best === o.key ? 'is-best' : ''}"><span class="an-stl__st">${esc(statusWords(o))}${sv.best === o.key ? ` <small>⭐</small>` : ''}</span>
+        <span class="an-stl__src">${o.status === 'none' ? `<small class="muted">${esc(t('an.st.noneWhy'))}</small>` : srcChips(o.srcs)}</span></li>`).join('');
+      const next = (sv.next || []).map((n) => `${t('an.st.reserve')} ${dates(n.from, n.to)}${n.client ? ` · ${n.client}` : ''} · ${SRC_ICON[n.src] || ''} ${t(`an.rs.src.${n.src}`)}`);
+      return `<ul class="an-stl">${rows}</ul>
+        <p class="an-stl__next">📅 <b>${esc(t('an.st.next'))}</b> ${esc(next.length ? next.join('; ') : t('an.st.nextNone'))}</p>`;
+    }
 
     /** Что Аналитик сделал или предлагает — одной строкой */
     function actionText(kind, d) {
       if (kind === 'link') return t('an.do.link', { what: cLine(d.c || {}), req: d.requestId ? reqLine(d.request || { id: d.requestId }) : '' });
+      if (kind === 'status' && d.mode === 'service_done') return t('an.do.serviceDone', { car: car(d), at: atText(d.msgAt) });
       if (kind === 'status') {
         return t(d.src === 'group' ? 'an.do.statusGroup' : 'an.do.statusPortal', { car: car(d), portal: statusName(d.portalStatus), ws: statusName(d.wsStatus) });
       }
@@ -118,7 +155,10 @@
 
     /** Что показать рядом с вопросом или строкой плана: машина, сообщение группы, документы */
     function evParams(kind, d) {
-      if (kind === 'status') return { plate: d.plate || '', msg: '', docs: '', cal: true, days: null };
+      if (kind === 'status') {
+        return { plate: d.plate || '', msg: d.msgId ? String(d.msgId) : '', docs: '', cal: true,
+          days: d.mode === 'ws_booking' && d.from ? [bkDay(d.from), bkDay(d.to || d.seen || d.from)] : null };
+      }
       if (kind === 'link') {
         const c = d.c || {};
         const ref = String(c.ref || '');
@@ -448,6 +488,12 @@
       } else if (h.kind === 'merge') {
         q = t('an.q.merge', { name: x.name || '—', list: (x.requests || []).map((r) => reqLine(r)).join('; '), main: `#${x.mainId}` });
         opts = [['yes', t('an.q.mergeYes', { main: `#${x.mainId}` }), false], ['no', t('an.q.mergeNo'), false]];
+      } else if (h.kind === 'status' && h.status?.options?.length) {
+        // Решение 13.12: спрашиваем не «где верно», а какой статус у техники сейчас
+        const sv = h.status;
+        q = sv.mode === 'ws_booking' ? t('an.q.wsBook', { car: car(x), dates: dates(bkDay(x.from), bkDay(x.to || x.seen)) }) : t('an.q.statusNow', { car: car(x) });
+        opts = sv.options.map((o) => [o.key, statusWords(o), sv.best === o.key]);
+        sums = statusBlock(sv);
       } else if (h.kind === 'status') {
         q = t('an.q.status', { car: car(x), portal: statusName(x.portalStatus), ws: statusName(x.wsStatus) });
         opts = [['portal', t('an.q.portal'), x.best === 'portal'], ['ws', t('an.q.ws'), x.best === 'ws']];
@@ -486,12 +532,23 @@
       const nothing = NOTHING.has(pick);
       if (h.kind === 'link') return nothing ? t('an.chg.linkNone') : t('an.chg.link', { req: `#${pick}` });
       if (h.kind === 'merge') return nothing ? t('an.chg.mergeNo') : t('an.chg.merge', { main: `#${x.mainId}` });
+      const so = statusOpt(h, pick);
+      if (so) return statusChange(so);
       if (h.kind === 'status') return pick === 'ws' ? t('an.chg.statusWs', { status: statusName(x.wsStatus) }) : t('an.chg.statusPortal', { status: statusName(x.portalStatus) });
       if (h.kind === 'field') return nothing ? t('an.chg.fieldNone') : t('an.chg.field', { field: fieldName(x.field), value: fieldValue(x.field, pick) });
       if (h.kind === 'pay') return nothing ? t('an.chg.payNone') : t('an.chg.pay', { rental: rentLine((x.rentals || []).find((r) => r.key === pick) || {}) });
       if (h.kind === 'expense') return nothing ? t('an.chg.expNone') : t('an.chg.expense', { car: car((x.cars || []).find((c) => String(c.vehicleId) === pick) || {}) });
       if (h.kind === 'money') return nothing ? t('an.chg.moneyOk') : t('an.chg.money', { src: srcName(pick), sum: thb(srcSum(x, pick)) });
       return '';
+    }
+
+    /** Что сделает «Да» у варианта статуса */
+    function statusChange(o) {
+      if (o.act === 'portal') return t('an.chg.stPortal');
+      if (o.act === 'ws') return t('an.chg.stWs', { status: statusWords(o) });
+      if (o.act === 'end_service') return t('an.chg.stEnd', { at: atText(o.from) });
+      if (o.act === 'no_booking') return t('an.chg.stNoBook');
+      return tOr(`an.chg.stForm.${o.status}`, t('an.chg.stForm.free'));
     }
 
     const pctClass = (n) => (n >= 90 ? 'is-hi' : n >= 70 ? 'is-mid' : 'is-lo');
@@ -514,6 +571,7 @@
       const by = x.by === 'ai' ? `🤖 ${t('an.rs.byAi')}` : `📐 ${t(x.aiError ? 'an.rs.byRulesOff' : 'an.rs.byRules')}`;
       return `<div class="an-rs${x.doubt ? ' is-doubt' : ''}">
         <p class="an-rs__head">🔎 <b>${esc(t('an.rs.think'))}</b> ${esc(m.label(x.pick))} <span class="an-rs__pct ${pctClass(x.pct)}">${esc(t('an.rs.pct', { n: x.pct }))}</span></p>
+        ${x.aiPick || h.data.aiPick ? `<p class="an-rs__both">📐 ${esc(t('an.rs.byRule', { x: m.label(x.pick) }))} · 🤖 ${esc(t('an.rs.byAiPick', { x: m.label(x.aiPick || h.data.aiPick) }))}</p>` : ''}
         ${x.text ? `<p class="an-rs__text">${esc(x.text)}</p>` : ''}
         ${doubt}
         ${why ? `<p class="an-rs__h">✔ ${esc(t('an.rs.why'))}</p><ul class="an-rs__list is-why">${why}</ul>` : ''}
@@ -550,7 +608,9 @@
       const dis = st.busy ? ' disabled' : '';
       const sel = st.noWhy.get(h.id) || '';
       const chips = NO_WHY.map((k) => `<button type="button" class="an-chip${sel === k ? ' is-on' : ''}" data-an-nor="${id}" data-why="${k}" aria-pressed="${sel === k}">${esc(t(`an.no.${k}`))}</button>`).join('');
-      const other = m.opts.filter((o) => o[0] !== pick).map(([a, label]) => `<button type="button" class="btn btn--small" data-an-decide="${id}" data-an-answer="${esc(a)}" data-an-no="1"${dis}>${esc(label)}</button>`).join('');
+      const other = m.opts.filter((o) => o[0] !== pick).map(([a, label]) => `<button type="button" class="btn btn--small" ${statusOpt(h, a)?.act === 'form' ? 'data-an-form' : 'data-an-decide'}="${id}" data-an-answer="${esc(a)}" data-an-no="1"${dis}>${esc(label)}</button>`).join('')
+        // Статус не из списка — обычное окно «Сменить статус»
+        + (h.kind === 'status' && (h.status?.vehicleId || h.data.vehicleId) ? `<button type="button" class="btn btn--small" data-an-otherst="${id}"${dis}>✏️ ${esc(t('an.st.other'))}</button>` : '');
       return `<div class="an-rs__panel">
         <p class="an-rs__h">✋ ${esc(t('an.no.what'))}</p>
         <div class="an-chips">${chips}</div>
@@ -569,11 +629,13 @@
       const id = String(h.id);
       const dis = st.busy ? ' disabled' : '';
       const varList = m.vars.length ? `<ul class="an-vars">${m.vars.map((v) => `<li><b class="an-vars__pct">${esc(String(v.pct ?? 0))}%</b> <span>${esc(v.text)}${v.sub ? `<small class="muted">${esc(v.sub)}</small>` : ''}</span></li>`).join('')}</ul>` : '';
-      const yesOk = NOTHING.has(pick) || (h.kind === 'status' && pick === 'portal');
+      const so = statusOpt(h, pick);
+      const yesOk = NOTHING.has(pick) || (h.kind === 'status' && (pick === 'portal' || so?.act === 'portal' || so?.act === 'no_booking'));
+      const yesForm = so?.act === 'form';
       const checkOpen = st.check.has(h.id);
       const noOpen = st.no.has(h.id);
       const acts = `<div class="an-btns an-rs__acts">
-        <button type="button" class="btn btn--small btn--primary" data-an-decide="${id}" data-an-answer="${esc(pick)}" title="${esc(m.label(pick))}"${dis}>✅ ${esc(t(yesOk ? 'an.rs.yesOk' : 'an.rs.yes'))}</button>
+        <button type="button" class="btn btn--small btn--primary" ${yesForm ? 'data-an-form' : 'data-an-decide'}="${id}" data-an-answer="${esc(pick)}" title="${esc(m.label(pick))}"${dis}>✅ ${esc(t(yesForm ? 'an.rs.yesForm' : yesOk ? 'an.rs.yesOk' : 'an.rs.yes'))}</button>
         <button type="button" class="btn btn--small${checkOpen ? ' is-on' : ''}" data-an-checkopen="${id}" aria-expanded="${checkOpen}"${dis}>🔍 ${esc(t('an.rs.check'))}</button>
         <button type="button" class="btn btn--small${noOpen ? ' is-on' : ''}" data-an-noopen="${id}" aria-expanded="${noOpen}"${dis}>✋ ${esc(t('an.rs.no'))}</button>
       </div>`;
@@ -603,7 +665,14 @@
     /** Гипотезы: Аналитик не уверен — спрашивает */
     function renderHyps() {
       const d = st.data;
-      const list = d.hypotheses.map(hypCard).join('');
+      const money = d.hypotheses.filter((h) => MONEY_HYP.has(h.kind));
+      const data = d.hypotheses.filter((h) => !MONEY_HYP.has(h.kind));
+      const tab = st.hypTab || (data.length || !money.length ? 'data' : 'money');
+      const shown = tab === 'money' ? money : data;
+      const list = shown.map(hypCard).join('');
+      const tabs = `<div class="chips an-hyptabs" role="group" aria-label="${esc(t('an.hypsTitle'))}">
+        ${[['data', `🚗 ${t('an.ht.data')}`, data.length], ['money', `💰 ${t('an.ht.money')}`, money.length]].map(([k, l, n]) => `<button type="button" class="chip" data-an-hyptab="${k}" aria-pressed="${tab === k}">${esc(l)} <b>${n}</b></button>`).join('')}
+      </div>`;
       const decided = d.decided.length ? `<details class="an-more"><summary>${esc(t('an.decided', { n: d.decided.length }))}</summary>
         <ul class="an-list">${d.decided.map((h) => `<li class="an-item"><span class="an-item__icon">${h.state === 'yes' ? '✅' : '✖️'}</span>
           <span class="an-item__text">${esc(t(`an.hk.${h.kind}`))}: ${esc(answerText(h))}${h.data?.task ? ` · 📨 ${esc(t('an.q.task', { n: h.data.task }))}` : ''}
@@ -612,7 +681,8 @@
       return `<section class="card an-hyps">
         <h3>❓ ${esc(t('an.hypsTitle'))}</h3>
         <p class="muted jr-small">${esc(t('an.hypsLead'))}</p>
-        ${list ? `<ul class="an-list an-list--hyps">${list}</ul>` : `<p class="muted">${esc(t('an.hypsNone'))}</p>`}
+        ${tabs}
+        ${list ? `<ul class="an-list an-list--hyps">${list}</ul>` : `<p class="muted">${esc(t(d.hypotheses.length ? 'an.ht.empty' : 'an.hypsNone'))}</p>`}
         ${decided}
       </section>`;
     }
@@ -624,6 +694,11 @@
       if (h.kind === 'pay') return a === 'none' ? t('an.q.payNone') : rentLine((x.rentals || []).find((r) => r.key === a) || { plate: a });
       if (h.kind === 'expense') return a === 'none' ? t('an.q.expNone') : car((x.cars || []).find((c) => String(c.vehicleId) === a) || {}) || a;
       if (h.kind === 'money') return a === 'ok' ? t('an.q.mOk') : t('an.q.mPick', { src: srcName(a), sum: thb(srcSum(x, a)) });
+      if (h.kind === 'status') {
+        // Старые ответы «portal» / «ws»; новые — статус словами (окно портала — с пометкой)
+        const what = a === 'portal' ? t('an.q.portal') : a === 'ws' ? t('an.q.ws') : a === 'none' ? `${ST_ICON.none} ${t('an.st.none')}` : `${ST_ICON[a] || ''} ${tOr(`an.st.${a}`, statusName(a))}`;
+        return `${car(x)}: ${what}${x.applied?.form ? ` · ${t('an.st.viaForm')}` : ''}`;
+      }
       return a === 'none' || a === 'no' ? t('an.q.no') : a;
     }
 
@@ -646,6 +721,7 @@
     function autoWhy(a) {
       const d = a.data || {};
       if (a.kind === 'link') return d.why?.length ? t('an.rs.auto.match', { list: whyText(d.why) }) : '';
+      if (a.kind === 'status' && d.mode === 'service_done') return t('an.rs.auto.svcDone', { text: quote(d.text) });
       if (a.kind === 'status') return t(d.src === 'group' ? 'an.rs.auto.group' : 'an.rs.auto.portal');
       if (a.kind === 'field') return d.from ? t('an.rs.auto.from', { from: fromName(d.from) }) : '';
       const list = d.why || d.rental?.why;
@@ -774,6 +850,8 @@
       try {
         const r = await api(path, { body: body || {} });
         if (onOk) onOk(r);
+        // Ответ из окна «Обзора» — окно закрывается, «Обзор» обновляется
+        if (key === 'decide') modalAnswered(body.id);
         st.msg = { text: typeof okText === 'function' ? okText(r) : okText };
         st.ev.clear();
         await load();
@@ -805,6 +883,12 @@
         act('decide', '/analyst/decide', body, t('an.decidedOk'), () => { st.no.delete(id); st.check.delete(id); st.noWhy.delete(id); st.keep.delete(`why:${id}`); st.keep.delete(`note:${id}`); st.reason.delete(id); });
         return true;
       }
+      const htab = el.closest('[data-an-hyptab]');
+      if (htab) { st.hypTab = htab.dataset.anHyptab; rr(); return true; }
+      const frm = el.closest('[data-an-form]');
+      if (frm) { openForm(Number(frm.dataset.anForm), frm.dataset.anAnswer); return true; }
+      const ost = el.closest('[data-an-otherst]');
+      if (ost) { openForm(Number(ost.dataset.anOtherst), null); return true; }
       const chk = el.closest('[data-an-checkopen]');
       if (chk) {
         const id = Number(chk.dataset.anCheckopen);
@@ -894,6 +978,54 @@
       return false;
     }
 
+    /* ------------------------------------- «Да» = окно портала (выдача, бронь, смена статуса) */
+
+    // Бронь открывается окном «＋ Операция»: сохранили — staff.js зовёт formSaved, закрыли — formClosed
+    let pendingForm = null;
+
+    /** Ответ «из окна»: портал уже поменял человек, Аналитик записывает ответ и учится */
+    function formDone(id, answer) {
+      act('decide', '/analyst/decide', { id, answer, formDone: true }, t('an.st.formOk'), () => { st.no.delete(id); st.check.delete(id); st.reason.delete(id); });
+    }
+
+    /**
+     * Статуса нет в портале — открыть обычное окно с машиной и датами (клиента Аналитик не придумывает).
+     * answer null — «Другой статус…»: окно «Сменить статус», ответ — то, что выбрали в окне
+     */
+    function openForm(id, answer) {
+      const h = (st.data?.hypotheses || []).find((x) => x.id === id);
+      if (!h) return;
+      const x = h.data;
+      const o = answer ? statusOpt(h, answer) : null;
+      const vid = Number(h.status?.vehicleId || x.vehicleId) || null;
+      const fail = () => { st.msg = { error: true, text: t('an.st.noCar'), hyp: id }; rr(); };
+      if (!vid) { fail(); return; }
+      st.msg = null;
+      if (o?.status === 'reserve') {
+        pendingForm = { id, answer, at: Date.now() };
+        ctx.openBooking({ vehicleId: vid, bookFrom: bkDay(o.from) || undefined, bookTo: bkDay(o.to) || undefined });
+        return;
+      }
+      const kind = o?.status || x.portalStatus || 'free';
+      const pre = {};
+      if (o?.status === 'rent') {
+        if (o.to) pre.to = bkDay(o.to);
+        // Выдали раньше — «Когда фактически выдали» (время по Бангкоку)
+        if (o.from && String(o.from).length > 10) pre.issuedAt = new Date(Date.parse(o.from) + BKK_MS).toISOString().slice(0, 16);
+      } else if (o?.status === 'service' && o.to) pre.to = bkDay(o.to);
+      if (x.mode === 'ws_booking' || x.msgId) pre.note = t('an.st.formNote');
+      const ok = ctx.openStatus(vid, kind, pre, (r) => formDone(id, answer || r?.kind || kind));
+      if (ok === false) fail();
+    }
+
+    /** Окно «＋ Операция» сохранено: если его открыл Аналитик (бронь) — записать ответ */
+    function formSaved() {
+      const p = pendingForm;
+      pendingForm = null;
+      if (p && Date.now() - p.at < 60 * 60000) formDone(p.id, p.answer);
+    }
+    const formClosed = () => { pendingForm = null; };
+
     /** «Проверь ещё»: deep — глубже, group — вопрос в рабочей группе, note — своими словами */
     async function checkMore(id, how) {
       const text = how === 'note' ? String(document.querySelector(`[data-an-keep="note:${id}"]`)?.value || '').trim() : '';
@@ -918,11 +1050,69 @@
       rr();
     }
 
+    /* ------------------- Окно из «Обзора» (решение 13.12, вариант Б): карточка вопроса поверх страницы */
+
+    // modal — { id, title, detail, changed }: вопрос Аналитика и предупреждение «Обзора», к которому он относится
+    let modal = null;
+    function modalEl() {
+      let dlg = document.getElementById('an-modal');
+      if (dlg) return dlg;
+      dlg = document.createElement('dialog');
+      dlg.id = 'an-modal';
+      dlg.className = 'sheet an-modal';
+      dlg.addEventListener('close', () => {
+        const was = modal;
+        modal = null;
+        if (was?.changed) ctx.afterModal?.();
+      });
+      dlg.addEventListener('click', (event) => {
+        // Кнопки карточки — здесь; дальше клик не идёт (иначе вкладка «Аналитик» ответила бы второй раз)
+        event.stopPropagation();
+        if (event.target.closest('[data-an-mclose]')) { dlg.close(); return; }
+        if (event.target.closest('[data-an-mtab]')) { dlg.close(); ctx.openTab?.(); return; }
+        onClick(event);
+      });
+      document.body.appendChild(dlg);
+      return dlg;
+    }
+    function renderModal() {
+      const dlg = document.getElementById('an-modal');
+      if (!dlg || !modal) return;
+      const h = st.data?.hypotheses.find((x) => x.id === modal.id);
+      const body = !st.data ? `<p class="empty">${esc(t(st.failed ? 'app.loadFailed' : 'app.loading'))}</p>`
+        : h ? `<ul class="an-list an-list--hyps">${hypCard(h)}</ul>`
+        : `<p class="ok-line">${esc(t('an.m.gone'))}</p>`;
+      const top = dlg.scrollTop;
+      dlg.innerHTML = `<div class="sheet__body an-m">
+        <div class="sheet__head"><h2>🔎 ${esc(t('an.m.title'))}</h2><button type="button" class="icon-btn icon-btn--plain" data-an-mclose aria-label="${esc(t('vh.close'))}">×</button></div>
+        <p class="an-m__warn"><b>⚠ ${esc(t('an.m.warn'))}:</b> ${esc(modal.title || '')}${modal.detail ? `<small class="muted">${esc(modal.detail)}</small>` : ''}</p>
+        ${body}
+        <button type="button" class="an-link an-m__tab" data-an-mtab>🔎 ${esc(t('an.m.tab'))} ›</button>
+      </div>`;
+      dlg.scrollTop = top;
+    }
+    /** Открыть вопрос Аналитика окном (из «Обзора» или окна ⚠) */
+    async function openCard(id, problem = {}) {
+      modal = { id: Number(id), title: problem.title || '', detail: problem.detail || '', changed: false };
+      st.msg = null;
+      const dlg = modalEl();
+      renderModal();
+      if (!dlg.open) dlg.showModal();
+      if (!st.data || !st.data.hypotheses.some((x) => x.id === modal.id)) await load();
+      else renderModal();
+    }
+    /** Ответ дан — окно закрывается, «Обзор» обновляется */
+    function modalAnswered(id) {
+      if (!modal || modal.id !== Number(id)) return;
+      modal.changed = true;
+      document.getElementById('an-modal')?.close();
+    }
+
     // Пока что-то раскрыто или идёт действие — фоновое обновление вкладку не перерисовывает
     const canRefresh = () => !st.loading && !st.busy && st.open.size === 0 && !st.journalAll && st.planEv.size === 0 && st.msgOpen.size === 0
       && st.check.size === 0 && st.no.size === 0;
 
-    return { load, render, onClick, canRefresh };
+    return { load, render, onClick, canRefresh, formSaved, formClosed, openCard };
   }
 
   window.STAFF_ANALYST = { create };

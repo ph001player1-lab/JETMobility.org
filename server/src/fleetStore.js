@@ -362,9 +362,9 @@ export function updateVehicleStats(id, stats, by) {
 /**
  * Состояние «ремонт» (статус «Сервис» / «Свободна», отмена операции).
  * until — ремонт до какого дня (YYYY-MM-DD): в ремонт — новая дата (не передана — прежняя);
- * из ремонта — дата стирается
+ * из ремонта — дата стирается. at — время записи в журнале (Аналитик: «ремонт закончен» написали в группе раньше)
  */
-export function setRepair(id, repair, by, until) {
+export function setRepair(id, repair, by, until, at = null) {
   const old = q.vehicle.get(Number(id) || 0);
   if (!old || !REPAIR.includes(repair)) return;
   const day = /^\d{4}-\d{2}-\d{2}$/.test(String(until || '')) ? until : null;
@@ -375,7 +375,20 @@ export function setRepair(id, repair, by, until) {
   if (old.repair !== repair) changes.repair = `${old.repair} → ${repair}`;
   if ((old.repair_until || null) !== nextUntil) changes.repairUntil = `${old.repair_until || '—'} → ${nextUntil || '—'}`;
   // id записи журнала: удаление ремонта админом скрывает и её (карточка «Сервис» не остаётся «из ремонта»)
-  return Number(q.log.run(nowIso(), by, old.plate, 'update', JSON.stringify(changes)).lastInsertRowid);
+  return Number(q.log.run(at || nowIso(), by, old.plate, 'update', JSON.stringify(changes)).lastInsertRowid);
+}
+
+/**
+ * Отменить свою смену ремонта (Аналитик, «Отменить»): вернуть прежнее состояние и убрать его запись
+ * из журнала — сервис идёт дальше с прежнего начала, а не начинается заново
+ */
+export function restoreRepair(id, repair, until, { logId = null, logBy = '', by = '' } = {}) {
+  const old = q.vehicle.get(Number(id) || 0);
+  if (!old || !REPAIR.includes(repair)) return false;
+  db.raw.prepare('UPDATE fleet_vehicles SET repair = ?, repair_until = ?, updated_at = ?, updated_by = ? WHERE id = ?')
+    .run(repair, repair === 'in_repair' ? until || null : null, nowIso(), by || logBy, old.id);
+  if (logId) db.raw.prepare('DELETE FROM fleet_log WHERE id = ? AND by = ?').run(Number(logId), logBy);
+  return true;
 }
 
 /**

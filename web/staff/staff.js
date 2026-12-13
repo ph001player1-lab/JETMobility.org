@@ -1062,6 +1062,8 @@
       dlg.addEventListener('close', () => { warn.open = false; });
       dlg.addEventListener('click', (event) => {
         if (event.target.closest('[data-warn-close]')) return dlg.close();
+        // «Открыть вкладку» Аналитика — окно ⚠ закрыть (сам переход — общий обработчик)
+        if (event.target.closest('[data-an-ovtab]')) return dlg.close();
         const go = event.target.closest('[data-problem]');
         if (go) { dlg.close(); goProblem(go.dataset.problem, go.dataset.q || '', go.dataset.deal, go.dataset.doc); }
       });
@@ -2051,6 +2053,12 @@
     openFile: (path) => openFile(path),
     // Карточка Аналитика ⑦ (модель, пауза, инструкция) — во вкладке «Персонал»
     openTeamMember: (key) => { team.openMember(key); setTab('team'); },
+    // «Да» по статусу, которого нет в портале: обычное окно с машиной и датами (решение 13.12)
+    openBooking: (prefill) => op.openBooking(prefill),
+    openStatus: (vehicleId, kind, prefill, onSaved) => vehicles.openStatus(vehicleId, kind, prefill, async (r) => { await loadData(); onSaved?.(r); }),
+    // Окно вопроса из «Обзора»: «Открыть во вкладке» и обновление «Обзора» и ⚠ после ответа
+    openTab: () => { document.getElementById('warn-dialog')?.close(); setTab('analyst'); },
+    afterModal: () => loadData(),
     rerender: () => { if (state.tab === 'analyst') $('#view').innerHTML = analyst.render(); }
   });
 
@@ -2221,8 +2229,8 @@
     // «📚 Правила» из формы брони — сразу нужный раздел
     openRules: (sec) => { rules.setSection(sec); setTab('rules'); },
     // Подтвердили — статусы и документы поменялись
-    onApplied: () => { deals.forget(); loadData(); if (state.tab === 'docs') docs.load(); if (state.tab === 'finance') finance.load(); },
-    onClosed: () => refreshOpBadge(),
+    onApplied: () => { deals.forget(); loadData(); if (state.tab === 'docs') docs.load(); if (state.tab === 'finance') finance.load(); analyst.formSaved(); },
+    onClosed: () => { refreshOpBadge(); analyst.formClosed(); },
     onContext: (c) => pulse.setOp(c)
   });
 
@@ -2574,9 +2582,36 @@
       ? `<span class="problem__level problem__level--error">● ${esc(t('ov.error'))}</span>`
       : `<span class="problem__level problem__level--warning">▲ ${esc(t('ov.warning'))}</span>`;
     const body = `${level}<span class="problem__main"><span class="problem__title">${esc(p.title)}</span><span class="problem__detail">${esc(p.detail || '')}</span></span>`;
-    return p.target && tabs().some((x) => x.id === p.target.tab)
+    const item = p.target && tabs().some((x) => x.id === p.target.tab)
       ? `<button type="button" class="problem" data-problem="${esc(p.target.tab)}" data-q="${esc(p.target.q || '')}"${p.target.deal ? ` data-deal="${Number(p.target.deal)}"` : ''}${p.target.doc ? ` data-doc="${Number(p.target.doc)}"` : ''}>${body}<span class="problem__go" aria-hidden="true">›</span></button>`
       : `<div class="problem">${body}</div>`;
+    return item + analystLine(p);
+  }
+
+  /**
+   * Строка Аналитика под предупреждением (решение 13.12): что он о нём думает и что делает.
+   * Владелец и админ — с кнопками (вопрос окном, «Отменить», вкладка), остальные — только текст.
+   */
+  function analystLine(p) {
+    const a = p.an;
+    if (!a?.text) return '';
+    const boss = ['owner', 'admin'].includes(state.user?.role);
+    const btn = !boss ? ''
+      : a.state === 'waiting' && a.hyp ? `<button type="button" class="btn btn--small btn--primary" data-an-open="${Number(a.hyp)}" data-an-title="${esc(p.title || '')}" data-an-detail="${esc(p.detail || '')}">🔎 ${esc(t('ov.anOpen'))}</button>`
+        : a.state === 'fixed' && a.action ? `<button type="button" class="btn btn--small" data-an-ovundo="${Number(a.action)}">↩ ${esc(t('an.undo'))}</button>`
+          : ['planned', 'asked'].includes(a.state) ? `<button type="button" class="btn btn--small" data-an-ovtab>🔎 ${esc(t('ov.anTab'))}</button>` : '';
+    return `<div class="problem__an is-${esc(a.state || 'needs')}"><span class="problem__an-text"><b>🔎 ${esc(t('ov.an'))}:</b> ${esc(a.text)}</span>${btn}</div>`;
+  }
+  /** «↩ Отменить» под предупреждением: то, что Аналитик исправил сам */
+  async function analystUndo(id) {
+    if (!window.confirm(t('ov.anUndoAsk'))) return;
+    try {
+      await api('/analyst/undo', { body: { id } });
+    } catch {
+      window.alert(t('an.err.other'));
+      return;
+    }
+    await loadData();
   }
 
   /**
@@ -4390,6 +4425,12 @@
         setTab(home.dataset.whoHome);
         return;
       }
+      // Строка Аналитика под предупреждением «Обзора» и окна ⚠
+      const anOpen = event.target.closest('[data-an-open]');
+      if (anOpen) return analyst.openCard(Number(anOpen.dataset.anOpen), { title: anOpen.dataset.anTitle, detail: anOpen.dataset.anDetail });
+      const anUndo = event.target.closest('[data-an-ovundo]');
+      if (anUndo) return analystUndo(Number(anUndo.dataset.anOvundo));
+      if (event.target.closest('[data-an-ovtab]')) return setTab('analyst');
       // Калькулятор машины — в окне поверх любой вкладки
       if (carCalc.onClick(event)) return;
       // Карточки брони, аренды и сервиса — в «Парке», CRM, календаре и окне карточки

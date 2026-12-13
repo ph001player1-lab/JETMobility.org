@@ -136,7 +136,8 @@ import { checkAiSchemas } from './aiCheck.js';
 import { dialogsRoute, dialogChatRoute, dialogsAnalyzeRoute } from './dialogs.js';
 import { teamRoute, teamStatusRoute, teamAiRoute, teamRulesRoute, teamJobRoute, teamJobVersionRoute, teamJobSaveRoute, teamJobProposalRoute, teamGoalsRoute, teamGoalsSaveRoute } from './team.js';
 import { logisticsRoute } from './logistics.js';
-import { analystRoute, analystApplyRoute, analystUndoRoute, analystDecideRoute, analystSettingsRoute, analystRunRoute } from './analyst.js';
+import { analystRoute, analystApplyRoute, analystUndoRoute, analystDecideRoute, analystSettingsRoute, analystRunRoute, analystOn } from './analyst.js';
+import { analystNotes } from './analystOverview.js';
 import { analystExplainRoute, analystCheckRoute } from './analystReason.js';
 import { analystEvidenceRoute } from './analystEvidence.js';
 import { teamJournalRoute } from './teamJournal.js';
@@ -1137,7 +1138,9 @@ async function dashboard(req, res, url) {
   const staff = await requireStaff(req);
   needAny(staff, ['overview.view']);
   const lang = url.searchParams.get('lang') || 'en';
-  const problems = [...await problemsCached(lang), ...bossProblems(staff, lang)];
+  const all = [...await problemsCached(lang), ...bossProblems(staff, lang)];
+  // Под каждым предупреждением — что думает Аналитик (решение 13.12); кнопки — только владельцу и админу
+  const problems = analystOn() ? analystNotes(all, lang) : all;
   sendJson(res, 200, { problems, outlook: bookingOutlook(), requests: requestStats(), limits: LIMITS });
 }
 
@@ -1152,7 +1155,9 @@ async function alertsRoute(staff, req, res, url) {
   const lang = url.searchParams.get('lang') || 'en';
   const all = depts.length || seesOverview ? [...await problemsCached(lang), ...bossProblems(staff, lang)] : [];
   // «🔄 Ждём Автопрокат» (quiet) — только блоком в «Обзоре»: не в ⚠ и не в счётчиках вкладок
-  const problems = all.filter((p) => !p.quiet && depts.includes(p.category));
+  const mine = all.filter((p) => !p.quiet && depts.includes(p.category));
+  // Строка Аналитика и в окне ⚠ — то же, что под предупреждением в «Обзоре»
+  const problems = analystOn() && mine.length ? analystNotes(mine, lang) : mine;
   const byTab = {};
   for (const p of problems) if (p.level === 'error' && p.target?.tab) byTab[p.target.tab] = (byTab[p.target.tab] || 0) + 1;
   sendJson(res, 200, {

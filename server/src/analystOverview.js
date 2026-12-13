@@ -1,0 +1,326 @@
+/**
+ * ============================================================================
+ * 🔎 Аналитик в «Обзоре» (решение владельца 13.12)
+ * ============================================================================
+ * Под каждым предупреждением «Обзора» — строка: что о нём думает Аналитик. Цель Аналитика — свести
+ * предупреждения к нулю сверкой данных (портал, рабочая группа, финансовая группа, Автопрокат).
+ * Состояния строки:
+ *  - waiting — ждёт вашего ответа (вопрос во вкладке «🔎 Аналитик»; владелец и админ открывают карточку окном);
+ *  - asked   — спросил в рабочей группе, ждёт ответа;
+ *  - planned — сделал бы сам, но включён пробный режим: нужно «Применить»;
+ *  - fixed   — исправил сам за последние 24 часа (владелец и админ могут «Отменить»);
+ *  - thinks  — разбирается по своим правилам (когда и что сделает);
+ *  - needs   — пока не сверяет сам: что нужно, чтобы предупреждение ушло.
+ * Менеджер видит только текст, без кнопок. Текст — на языке портала (en / ru / th; my — как en).
+ * ============================================================================
+ */
+import * as db from './db.js';
+import { plateKey, portalSnapshotNow } from './fleet.js';
+import { statusOptions, bestKey } from './analystStatus.js';
+import { moneyWhat } from './analystMoney.js';
+
+const FIXED_MS = 24 * 3600000;
+const BKK_MS = 7 * 3600000;
+
+const q = {
+  hyps: db.raw.prepare("SELECT id, kind, rule, target, data, confidence FROM analyst_hypotheses WHERE state = 'open' ORDER BY id"),
+  planned: db.raw.prepare("SELECT id, kind, rule, target, data, confidence FROM analyst_actions WHERE state = 'planned' ORDER BY id"),
+  fixed: db.raw.prepare("SELECT id, kind, rule, target, data, confidence, applied_at FROM analyst_actions WHERE state = 'applied' AND applied_at > ? ORDER BY applied_at DESC"),
+  asked: db.raw.prepare("SELECT id, plate, state, at, asked_at, deal, data FROM analyst_questions WHERE state IN ('queued', 'asked') ORDER BY id DESC")
+};
+
+const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
+
+/* ------------------------------------------------------------ Тексты */
+
+const TEXTS = {
+  ru: {
+    waiting: '❓ ждёт вашего ответа: {what} · {pct}%', aiNo: ' · ИИ не согласен',
+    asked: '💬 спросил в рабочей группе {at} — ждёт ответа', queued: '💬 спросит в рабочей группе (вопросы — с 10:00 до 19:00, с перерывом)',
+    planned: '📝 предлагает: {what} · {pct}% — пробный режим, нужно «Применить»',
+    fixed: '✅ исправил сам {at}: {what}',
+    'st.free': 'свободна', 'st.service': 'в сервисе', 'st.rent': 'в аренде', 'st.reserve': 'бронь', 'st.none': 'брони нет',
+    from: 'с {x}', until: 'до {x}',
+    'w.link': 'бронь {car} → заявка #{req}', 'w.linkNone': 'бронь {car} — к какой заявке?', 'w.merge': 'объединить заявки {list} в #{main}',
+    'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: какое значение {field}?',
+    'w.pay': 'деньги {what} → аренда {car}', 'w.payAsk': 'деньги {what} — к какой аренде?', 'w.expense': 'расход {what} → {car}', 'w.expenseAsk': 'расход {what} — на какую машину?',
+    'w.money': 'аренда {what}: какая сумма верна?', 'w.portal': '{car}: «Верно: портал»', 'w.svcDone': '{car}: ремонт снят с {at}',
+    'h.needsCheck': '⏳ сверит группу, портал и Автопрокат через 3 рабочих часа после расхождения: уверен — исправит сам, нет — спросит вас',
+    'h.wsExtended': '⏳ спросит в рабочей группе, продлили ли аренду; ответ «да» — внесёт продление',
+    'h.notIssued': '⏳ спросит в рабочей группе, выдали ли технику — не раньше 12:00 следующего дня',
+    'h.overdue': '⏳ спросит в рабочей группе, вернули ли технику — не раньше 12:00 следующего дня',
+    'h.repairLate': '⏳ следит за рабочей группой: напишут «ремонт закончен» с номером — снимет ремонт сам. Иначе механику продлить дату',
+    'h.repairNoDate': '📌 нужна дата «до» от механика — Аналитик её не знает',
+    'h.repairOverlap': '📌 нужно ваше решение: клиенту другая техника или ремонт короче',
+    'h.bookingDates': '📌 даты брони в портале и Автопрокате разные — пока выбираете вы в «Парке» (в плане: спрашивать в группе)',
+    'h.tax': '📌 нужна новая дата: внесите в карточку или пришлите фото документа в рабочую группу (даты налога и страховки Аналитик пока не читает)',
+    'h.fleetCard': '📌 карточки «Парка» и Автопроката — пока правите вы, Аналитик их не сверяет',
+    'h.wsWait': '⏳ ждёт, пока внесут в Автопрокат, потом сверит',
+    'h.agentAsk': '📌 нужно выбрать агента в карточке брони',
+    'h.unclear': '📌 не понял ответ в группе — ответьте понятнее или исправьте в портале',
+    'h.followup': '📌 по ответу в группе нужно действие в портале',
+    'h.reqLink': '⏳ ищет бронь для заявки по модели и датам: уверен — свяжет сам',
+    'h.reqAnswer': '📌 ответить клиенту — дело менеджера, Аналитик клиентам не пишет',
+    'h.plan': '📌 откройте вкладку «🔎 Аналитик» и нажмите «Применить»',
+    'h.blacklist': '📌 проверьте клиента сами',
+    'h.marketing': '📌 сайт и цены Аналитик пока не сверяет',
+    'h.system': '📌 системное — Аналитик это не исправит, см. текст выше',
+    'h.boss': '📌 решение владельца или админа',
+    'h.other': '📌 это Аналитик пока не сверяет — в плане'
+  },
+  en: {
+    waiting: '❓ waits for your answer: {what} · {pct}%', aiNo: ' · AI disagrees',
+    asked: '💬 asked in the work group {at} — waiting for an answer', queued: '💬 will ask in the work group (questions 10:00–19:00, with breaks)',
+    planned: '📝 proposes: {what} · {pct}% — trial mode, press «Apply»',
+    fixed: '✅ fixed it {at}: {what}',
+    'st.free': 'free', 'st.service': 'in service', 'st.rent': 'rented', 'st.reserve': 'booking', 'st.none': 'no booking',
+    from: 'since {x}', until: 'until {x}',
+    'w.link': 'booking {car} → request #{req}', 'w.linkNone': 'booking {car} — which request?', 'w.merge': 'merge requests {list} into #{main}',
+    'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: which {field}?',
+    'w.pay': 'money {what} → rental {car}', 'w.payAsk': 'money {what} — which rental?', 'w.expense': 'expense {what} → {car}', 'w.expenseAsk': 'expense {what} — which vehicle?',
+    'w.money': 'rental {what}: which sum is right?', 'w.portal': '{car}: «Correct: portal»', 'w.svcDone': '{car}: repair ended at {at}',
+    'h.needsCheck': '⏳ will check the group, portal and Avtoprokat 3 working hours after the mismatch: sure — fixes it, not sure — asks you',
+    'h.wsExtended': '⏳ will ask the work group whether the rental was extended; «yes» — enters the extension',
+    'h.notIssued': '⏳ will ask the work group whether the vehicle was issued — not before 12:00 next day',
+    'h.overdue': '⏳ will ask the work group whether the vehicle was returned — not before 12:00 next day',
+    'h.repairLate': '⏳ watches the work group: «repair finished» with the plate — ends the repair itself. Otherwise the mechanic extends the date',
+    'h.repairNoDate': '📌 needs the «until» date from the mechanic — the Analyst does not know it',
+    'h.repairOverlap': '📌 needs your decision: another vehicle for the client or a shorter repair',
+    'h.bookingDates': '📌 booking dates differ in the portal and Avtoprokat — you choose in «Fleet» for now (planned: ask the group)',
+    'h.tax': '📌 needs the new date: enter it in the card or send a photo of the document to the work group (the Analyst does not read tax and insurance dates yet)',
+    'h.fleetCard': '📌 «Fleet» and Avtoprokat cards — you fix them for now, the Analyst does not check them',
+    'h.wsWait': '⏳ waits until Avtoprokat is updated, then checks',
+    'h.agentAsk': '📌 pick the agent in the booking card',
+    'h.unclear': '📌 did not understand the group answer — answer clearer or fix it in the portal',
+    'h.followup': '📌 the group answer needs an action in the portal',
+    'h.reqLink': '⏳ looks for a booking for the request by model and dates: sure — links it',
+    'h.reqAnswer': '📌 answering the client is the manager’s job, the Analyst does not write to clients',
+    'h.plan': '📌 open the «🔎 Analyst» tab and press «Apply»',
+    'h.blacklist': '📌 check the client yourself',
+    'h.marketing': '📌 the Analyst does not check the website and prices yet',
+    'h.system': '📌 system issue — the Analyst cannot fix it, see the text above',
+    'h.boss': '📌 owner or admin decision',
+    'h.other': '📌 the Analyst does not check this yet — it is planned'
+  },
+  th: {
+    waiting: '❓ รอคำตอบของคุณ: {what} · {pct}%', aiNo: ' · AI ไม่เห็นด้วย',
+    asked: '💬 ถามในกลุ่มงานแล้ว {at} — รอคำตอบ', queued: '💬 จะถามในกลุ่มงาน (10:00–19:00 มีช่วงพัก)',
+    planned: '📝 เสนอ: {what} · {pct}% — โหมดทดลอง กด «ใช้»',
+    fixed: '✅ แก้เองแล้ว {at}: {what}',
+    'st.free': 'ว่าง', 'st.service': 'อยู่ในศูนย์บริการ', 'st.rent': 'ให้เช่าอยู่', 'st.reserve': 'จอง', 'st.none': 'ไม่มีการจอง',
+    from: 'ตั้งแต่ {x}', until: 'ถึง {x}',
+    'w.link': 'การจอง {car} → คำขอ #{req}', 'w.linkNone': 'การจอง {car} — คำขอไหน?', 'w.merge': 'รวมคำขอ {list} เข้า #{main}',
+    'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: {field} ค่าไหน?',
+    'w.pay': 'เงิน {what} → การเช่า {car}', 'w.payAsk': 'เงิน {what} — การเช่าไหน?', 'w.expense': 'ค่าใช้จ่าย {what} → {car}', 'w.expenseAsk': 'ค่าใช้จ่าย {what} — รถคันไหน?',
+    'w.money': 'การเช่า {what}: ยอดไหนถูก?', 'w.portal': '{car}: «ถูก: พอร์ทัล»', 'w.svcDone': '{car}: จบการซ่อมเมื่อ {at}',
+    'h.needsCheck': '⏳ จะตรวจกลุ่ม พอร์ทัล และ Avtoprokat หลังไม่ตรงกัน 3 ชั่วโมงทำงาน: มั่นใจ — แก้เอง ไม่มั่นใจ — ถามคุณ',
+    'h.wsExtended': '⏳ จะถามในกลุ่มงานว่าต่อการเช่าไหม ตอบ «ใช่» — บันทึกการต่อ',
+    'h.notIssued': '⏳ จะถามในกลุ่มงานว่าส่งรถแล้วไหม — ไม่ก่อน 12:00 วันถัดไป',
+    'h.overdue': '⏳ จะถามในกลุ่มงานว่าคืนรถแล้วไหม — ไม่ก่อน 12:00 วันถัดไป',
+    'h.repairLate': '⏳ ดูกลุ่มงาน: ถ้าเขียน «ซ่อมเสร็จ» พร้อมทะเบียน — จบการซ่อมเอง ไม่งั้นช่างต่อวันที่',
+    'h.repairNoDate': '📌 ต้องมีวันที่ «ถึง» จากช่าง — Analyst ไม่รู้',
+    'h.repairOverlap': '📌 ต้องให้คุณตัดสิน: รถคันอื่นให้ลูกค้า หรือซ่อมให้สั้นลง',
+    'h.bookingDates': '📌 วันที่จองในพอร์ทัลและ Avtoprokat ต่างกัน — ตอนนี้คุณเลือกใน «Fleet» (แผน: ถามในกลุ่ม)',
+    'h.tax': '📌 ต้องมีวันที่ใหม่: กรอกในการ์ดหรือส่งรูปเอกสารในกลุ่มงาน (Analyst ยังไม่อ่านวันที่ภาษีและประกัน)',
+    'h.fleetCard': '📌 การ์ด «Fleet» และ Avtoprokat — ตอนนี้คุณแก้เอง Analyst ไม่ตรวจ',
+    'h.wsWait': '⏳ รอให้แก้ใน Avtoprokat แล้วจะตรวจ',
+    'h.agentAsk': '📌 เลือกเอเจนต์ในการ์ดการจอง',
+    'h.unclear': '📌 ไม่เข้าใจคำตอบในกลุ่ม — ตอบให้ชัดขึ้นหรือแก้ในพอร์ทัล',
+    'h.followup': '📌 คำตอบในกลุ่มต้องทำต่อในพอร์ทัล',
+    'h.reqLink': '⏳ หาการจองสำหรับคำขอตามรุ่นและวันที่: มั่นใจ — เชื่อมเอง',
+    'h.reqAnswer': '📌 ตอบลูกค้าเป็นงานของผู้จัดการ Analyst ไม่เขียนถึงลูกค้า',
+    'h.plan': '📌 เปิดแท็บ «🔎 Analyst» แล้วกด «ใช้»',
+    'h.blacklist': '📌 ตรวจลูกค้าเอง',
+    'h.marketing': '📌 Analyst ยังไม่ตรวจเว็บไซต์และราคา',
+    'h.system': '📌 ปัญหาระบบ — Analyst แก้ไม่ได้ ดูข้อความด้านบน',
+    'h.boss': '📌 เจ้าของหรือแอดมินตัดสิน',
+    'h.other': '📌 Analyst ยังไม่ตรวจเรื่องนี้ — อยู่ในแผน'
+  }
+};
+const FIELD = {
+  ru: { vin: 'VIN', mileage: 'пробег', year: 'год', color: 'цвет', taxUntil: 'налог до', cascoUntil: 'страховка до', serviceDate: 'дата ТО' },
+  en: { vin: 'VIN', mileage: 'mileage', year: 'year', color: 'colour', taxUntil: 'tax until', cascoUntil: 'insurance until', serviceDate: 'service date' },
+  th: { vin: 'VIN', mileage: 'เลขไมล์', year: 'ปี', color: 'สี', taxUntil: 'ภาษีถึง', cascoUntil: 'ประกันถึง', serviceDate: 'วันเข้าศูนย์' }
+};
+
+function translator(lang) {
+  const code = TEXTS[lang] ? lang : 'en';
+  const t = (key, v = {}) => String(TEXTS[code][key] ?? TEXTS.en[key] ?? key).replace(/\{(\w+)\}/g, (m, k) => (k in v ? String(v[k] ?? '') : m));
+  const fmt = new Intl.DateTimeFormat({ ru: 'ru-RU', en: 'en-GB', th: 'th-TH-u-ca-gregory' }[code], { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const at = (x) => {
+    if (!x) return '';
+    if (String(x).length <= 10) return `${String(x).slice(8, 10)}.${String(x).slice(5, 7)}`;
+    const ms = Date.parse(x);
+    return Number.isFinite(ms) ? fmt.format(new Date(ms)) : '';
+  };
+  return { code, t, at, field: (f) => FIELD[code]?.[f] || FIELD.en[f] || f };
+}
+
+/* ------------------------------------------------------------ Что в вопросе или действии — словами */
+
+const carOf = (d) => [d.model, d.plate ? `#${d.plate}` : ''].filter(Boolean).join(' ');
+const bkDay = (x) => (!x ? '' : String(x).length <= 10 ? String(x) : new Date(Date.parse(x) + BKK_MS).toISOString().slice(0, 10));
+
+/** Статус словами: «свободна с 10 дек., 18:55», «бронь 15.12–23.12» */
+function statusText(o, tx) {
+  if (!o) return '';
+  if (o.status === 'reserve') return `${tx.t('st.reserve')} ${tx.at(bkDay(o.from))}–${tx.at(bkDay(o.to))}`;
+  return [tx.t(`st.${o.status}`), o.from ? tx.t('from', { x: tx.at(o.from) }) : '', o.to ? tx.t('until', { x: tx.at(o.to) }) : ''].filter(Boolean).join(' ');
+}
+
+function hypWhat(kind, d, tx, car) {
+  if (kind === 'status') {
+    const opts = statusOptions(d, car);
+    const best = opts.find((o) => o.key === bestKey(d, opts)) || null;
+    return best ? `${carOf(d)}: ${statusText(best, tx)}` : carOf(d);
+  }
+  if (kind === 'link') {
+    const req = d.best && d.best !== 'none' ? d.best : null;
+    return req ? tx.t('w.link', { car: carOf(d.c || {}), req }) : tx.t('w.linkNone', { car: carOf(d.c || {}) });
+  }
+  if (kind === 'merge') return tx.t('w.merge', { list: (d.requests || []).map((r) => `#${r.id}`).join(', '), main: d.mainId });
+  if (kind === 'field') {
+    return d.best !== undefined && d.best !== null ? tx.t('w.field', { car: carOf(d), field: tx.field(d.field), value: d.best })
+      : tx.t('w.fieldAsk', { car: carOf(d), field: tx.field(d.field) });
+  }
+  if (kind === 'pay') {
+    const r = (d.rentals || []).find((x) => x.key === d.best);
+    return r ? tx.t('w.pay', { what: moneyWhat('pay', d), car: carOf(r) }) : tx.t('w.payAsk', { what: moneyWhat('pay', d) });
+  }
+  if (kind === 'expense') {
+    const c = (d.cars || []).find((x) => String(x.vehicleId) === String(d.best));
+    return c ? tx.t('w.expense', { what: moneyWhat('expense', d), car: carOf(c) }) : tx.t('w.expenseAsk', { what: moneyWhat('expense', d) });
+  }
+  if (kind === 'money') return tx.t('w.money', { what: moneyWhat('money', d) });
+  return '';
+}
+
+function actionWhat(kind, d, tx) {
+  if (kind === 'status') return d.mode === 'service_done' ? tx.t('w.svcDone', { car: carOf(d), at: tx.at(d.msgAt) }) : tx.t('w.portal', { car: carOf(d) });
+  if (kind === 'link') return tx.t('w.link', { car: carOf(d.c || {}), req: d.requestId });
+  if (kind === 'field') return tx.t('w.field', { car: carOf(d), field: tx.field(d.field), value: d.value });
+  if (kind === 'pay') return tx.t('w.pay', { what: moneyWhat('pay', d), car: carOf(d.rental || {}) });
+  if (kind === 'expense') return tx.t('w.expense', { what: moneyWhat('expense', d), car: carOf(d) });
+  return '';
+}
+
+/* ------------------------------------------------------------ Какие вопросы к какому предупреждению */
+
+// Вид предупреждения → семья: какие вопросы и действия Аналитика к нему относятся
+const FAMILY = {
+  needs_check: 'status', ws_extended: 'status', booking_dates: 'status', booking_not_issued: 'status', rent_overdue: 'status',
+  repair_late: 'status', repair_no_date: 'status', long_service: 'status', repair_overlap: 'status', ws_wait: 'status',
+  agent_ask: 'status', analyst_unclear: 'status', analyst_followup: 'status',
+  tax: 'docs', not_in_sheet: 'data', not_in_ws: 'data', model_diff: 'data',
+  req_link_ask: 'requests', req_unlinked: 'requests', req_no_answer: 'requests', req_not_delivered: 'requests'
+};
+const KINDS = { status: ['status'], docs: ['field'], data: ['field'], requests: ['link', 'merge'] };
+// Что он сделает сам (thinks) или что нужно (needs)
+const HINT = {
+  needs_check: 'h.needsCheck', ws_extended: 'h.wsExtended', booking_dates: 'h.bookingDates', booking_not_issued: 'h.notIssued',
+  rent_overdue: 'h.overdue', repair_late: 'h.repairLate', long_service: 'h.repairLate', repair_no_date: 'h.repairNoDate',
+  repair_overlap: 'h.repairOverlap', ws_wait: 'h.wsWait', agent_ask: 'h.agentAsk', analyst_unclear: 'h.unclear', analyst_followup: 'h.followup',
+  tax: 'h.tax', not_in_sheet: 'h.fleetCard', not_in_ws: 'h.fleetCard', model_diff: 'h.fleetCard',
+  req_link_ask: 'h.reqLink', req_unlinked: 'h.reqLink', req_no_answer: 'h.reqAnswer', req_not_delivered: 'h.reqAnswer',
+  analyst_plan: 'h.plan', blacklist: 'h.blacklist'
+};
+// Скидки «Вне прайса», предоплаты, выплаты агентам — решение владельца или админа
+const GROUP_HINT = { website: 'h.marketing', prices: 'h.marketing', system: 'h.system', discounts: 'h.boss', agents: 'h.boss' };
+
+/** Ключи вопроса или действия: машина (car:…) и заявки (req:…) */
+function keysOf(kind, target, d) {
+  const out = new Set();
+  const car = (p) => { if (p) out.add(`car:${plateKey(p)}`); };
+  if (String(target || '').startsWith('car:')) out.add(target);
+  if (String(target || '').startsWith('req:')) out.add(target);
+  if (kind === 'status' || kind === 'field') car(d.plate);
+  if (kind === 'link') { car(d.c?.plate); if (d.requestId) out.add(`req:${d.requestId}`); for (const r of d.requests || []) out.add(`req:${r.id}`); }
+  if (kind === 'merge') for (const r of d.requests || []) out.add(`req:${r.id}`);
+  if (kind === 'pay') car(d.rental?.plate || (d.rentals || []).find((r) => r.key === d.best)?.plate);
+  if (kind === 'expense') car(d.plate || (d.cars || []).find((c) => String(c.vehicleId) === String(d.best))?.plate);
+  if (kind === 'money') car(d.rental?.plate);
+  return [...out];
+}
+
+/** Вид предупреждения: код или тип (у старых строк кода нет — им ставится type) */
+const typeOf = (p) => p.code || p.type || null;
+/** Машина и заявка предупреждения */
+function keysOfProblem(p) {
+  const out = [];
+  const plate = p.plate || (p.target?.tab === 'fleet' ? p.target.q : null);
+  if (plate) out.push(`car:${plateKey(plate)}`);
+  if (p.req) out.push(`req:${p.req}`);
+  return out;
+}
+
+/* ------------------------------------------------------------ Строка под предупреждением */
+
+/**
+ * problems — список «Обзора»; к каждому добавляется an: { state, text, hyp?, action?, pct? }.
+ * lang — язык портала; now — для «за 24 часа»
+ */
+export function analystNotes(problems, lang = 'en', now = Date.now()) {
+  const tx = translator(lang);
+  let snap = null;
+  try { snap = portalSnapshotNow(); } catch { snap = null; }
+  const carFor = (plate) => (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(plate)) || null;
+  const index = (rows) => {
+    const m = new Map();
+    for (const r of rows) {
+      const d = parse(r.data, {});
+      const item = { ...r, d };
+      for (const k of keysOf(r.kind, r.target, d)) { if (!m.has(k)) m.set(k, []); m.get(k).push(item); }
+    }
+    return m;
+  };
+  let hyps;
+  let planned;
+  let fixed;
+  let asked;
+  try {
+    hyps = index(q.hyps.all());
+    planned = index(q.planned.all());
+    fixed = index(q.fixed.all(new Date(now - FIXED_MS).toISOString()));
+    asked = new Map();
+    for (const r of q.asked.all()) {
+      if (!r.plate) continue;
+      const k = `car:${plateKey(r.plate)}`;
+      if (!asked.has(k)) asked.set(k, r);
+    }
+  } catch (err) {
+    console.error('Analyst overview notes failed:', err.message);
+    return problems;
+  }
+  const hypById = new Map([...hyps.values()].flat().map((h) => [h.id, h]));
+  const pick = (map, keys, kinds) => {
+    for (const k of keys) {
+      const hit = (map.get(k) || []).find((x) => !kinds || kinds.includes(x.kind));
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const waitingNote = (h) => ({ state: 'waiting', hyp: h.id, pct: h.confidence,
+    text: tx.t('waiting', { what: hypWhat(h.kind, h.d, tx, carFor(h.d.plate || h.d.c?.plate || '')), pct: h.confidence }) + (h.d.aiPick ? tx.t('aiNo') : '') });
+
+  return problems.map((p) => {
+    if (p.an) return p;
+    const type = typeOf(p);
+    // Строка самого Аналитика «Аналитик спрашивает…» — его вопрос
+    if (p.hyp && hypById.has(p.hyp)) return { ...p, an: waitingNote(hypById.get(p.hyp)) };
+    const fam = FAMILY[type];
+    const kinds = fam ? KINDS[fam] || null : null;
+    const keys = keysOfProblem(p);
+    if (kinds && keys.length) {
+      const h = pick(hyps, keys, kinds);
+      if (h) return { ...p, an: waitingNote(h) };
+      const qq = fam === 'status' ? keys.map((k) => asked.get(k)).find(Boolean) : null;
+      if (qq) return { ...p, an: { state: 'asked', text: qq.state === 'asked' ? tx.t('asked', { at: tx.at(qq.asked_at || qq.at) }) : tx.t('queued') } };
+      const a = pick(planned, keys, kinds);
+      if (a) return { ...p, an: { state: 'planned', action: a.id, pct: a.confidence, text: tx.t('planned', { what: actionWhat(a.kind, a.d, tx), pct: a.confidence }) } };
+      const f = pick(fixed, keys, kinds);
+      if (f) return { ...p, an: { state: 'fixed', action: f.id, text: tx.t('fixed', { at: tx.at(f.applied_at), what: actionWhat(f.kind, f.d, tx) }) } };
+    }
+    const hint = HINT[type] || GROUP_HINT[p.group] || 'h.other';
+    return { ...p, an: { state: TEXTS.en[hint]?.startsWith('⏳') ? 'thinks' : 'needs', text: tx.t(hint) } };
+  });
+}

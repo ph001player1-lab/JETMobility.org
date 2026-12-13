@@ -1,0 +1,244 @@
+/**
+ * ============================================================================
+ * 🔎 Аналитик — вопросы о статусе словами (решение владельца 13.12)
+ * ============================================================================
+ * Владелец решает не «где верно — в портале или в Автопрокате», а какой статус у техники сейчас:
+ * «✅ Свободна с 10.12, 18:55», «🔧 В сервисе до 15.12», «🔑 В аренде до 20.12», «📅 Бронь 15.12–23.12».
+ * У каждого варианта — источники, которые за него (💬 рабочая группа, 🟦 портал, 🟧 Автопрокат).
+ * Ответ меняет портал:
+ *  - «свободна», а в портале ремонт — ремонт снят со времени сообщения группы (событие «свободна»,
+ *    механику задача закрывается сама); «свободна», а в портале аренда или бронь — «Верно: Автопрокат»;
+ *  - статус портала — «Верно: портал»;
+ *  - аренды, брони или ремонта нет в портале — открывается обычное окно (выдача, бронь, смена статуса)
+ *    с машиной и датами: клиента Аналитик не придумывает.
+ * Правила:
+ *  - group_service_done — в рабочей группе «ремонт закончен / готова к аренде» с номером после того, как
+ *    техника встала в ремонт: Автопрокат тоже «свободна» (или сверка выключена) — снимает сам (95),
+ *    иначе спрашивает (80);
+ *  - ws_only_booking — бронь на будущее есть только в Автопрокате: внести в портал или «Брони нет».
+ * ============================================================================
+ */
+import * as db from './db.js';
+import { workingMinutes } from './util.js';
+import { plateKey } from './fleet.js';
+import { getWsSnapshot, wsCompareOn } from './ws/sync.js';
+import { serviceDoneOf } from './journal/parse.js';
+import { getVehicle, setRepair, restoreRepair } from './fleetStore.js';
+import { addStatusEvent, undoEvent, addCheck, lastCheckOf, repairStarts, ignoreWsBooking } from './vehicleStatus.js';
+
+export const STATUS_RULES = { group_service_done: 95, ws_only_booking: 60 };
+const WAIT_MIN = 180;          // рабочих минут: бронь только в Автопрокате — ждём, вдруг её внесут в портал сами
+const TEXT_MAX = 200;
+
+const q = {
+  msgs: db.raw.prepare(`SELECT m.id, m.ts, m.author_name, m.text FROM wa_messages m
+    WHERE m.id IN (SELECT message_id FROM wa_message_plates WHERE plate = ? OR plate = ?) AND m.status != 'ignored'
+      AND m.ts > ? AND instr(COALESCE(m.text, ''), '[portal ') = 0 ORDER BY m.ts DESC LIMIT 30`)
+};
+let wsStateQ = null;
+
+const clip = (s, n = TEXT_MAX) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
+const iso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
+const BANGKOK_MS = 7 * 3600000;
+const dayOf = (ms) => new Date(ms + BANGKOK_MS).toISOString().slice(0, 10);
+
+/** Когда в Автопрокате последний раз менялась машина (мс) */
+function wsChangedMs(plate) {
+  try {
+    wsStateQ ||= db.raw.prepare('SELECT plate, MAX(updated_at) at FROM ws_car_state GROUP BY plate');
+    const key = plateKey(plate);
+    const row = wsStateQ.all().find((r) => plateKey(r.plate) === key);
+    return row ? Date.parse(row.at) : null;
+  } catch { return null; }
+}
+
+/** Отрезок Автопроката сейчас: { status, from, to } (to — последний день) */
+function wsNow(plate, now = Date.now()) {
+  const ws = getWsSnapshot();
+  const car = (ws?.cars || []).find((c) => plateKey(c.plate) === plateKey(plate));
+  if (!car) return null;
+  const seg = (car.segments || []).find((s) => Date.parse(s.from) <= now && now < Date.parse(s.to) && s.kind !== 'free');
+  const changed = wsChangedMs(plate);
+  if (!seg) return { status: car.status || 'free', from: car.status === 'free' || !car.status ? iso(changed) : null, to: null };
+  return { status: seg.kind, from: seg.from, to: dayOf(Date.parse(seg.to) - 1) };
+}
+
+/* ------------------------------------------------------------ «Ремонт закончен» */
+
+/**
+ * Техника в ремонте в портале, а в рабочей группе после начала ремонта написали «ремонт закончен /
+ * готова к аренде» с её номером: { msg, start }. Нет начала ремонта в журнале — не угадываем
+ */
+export function serviceDoneMsg(car, v, starts = repairStarts()) {
+  if (!v || v.repair !== 'in_repair' || !car) return null;
+  const start = starts.get(plateKey(car.plate));
+  if (!start) return null;
+  const rows = q.msgs.all(car.plate, plateKey(car.plate), new Date(start).toISOString());
+  const m = rows.find((r) => serviceDoneOf(r.text));
+  return m ? { msg: m, start } : null;
+}
+
+/** Предложения: ремонт закончен (сам — 95 или вопрос — 80) и брони только в Автопрокате (вопрос). handled — номера */
+export function statusRuleProposals(snap, now, out, hyps, handled) {
+  const starts = repairStarts();
+  const wsOn = wsCompareOn();
+  for (const car of snap?.cars || []) {
+    const key = plateKey(car.plate);
+    const v = car.vehicleId ? getVehicle(car.vehicleId) : null;
+    const done = serviceDoneMsg(car, v, starts);
+    if (done) {
+      const m = done.msg;
+      const wsAgrees = !wsOn || !car.wsStatus || car.wsStatus === 'free';
+      const data = {
+        mode: 'service_done', plate: car.plate, model: car.model || '', vehicleId: v.id, portalStatus: car.portalStatus, wsStatus: wsOn ? car.wsStatus : null,
+        msgId: m.id, msgAt: m.ts, msgBy: m.author_name || null, text: clip(m.text), repairFrom: iso(done.start), repairUntil: v.repairUntil || null, best: 'free'
+      };
+      const p = { key: `svcdone:${key}:${m.id}`, rule: 'group_service_done', kind: 'status', target: `car:${key}`, data };
+      if (wsAgrees) out.push({ ...p, confidence: STATUS_RULES.group_service_done });
+      else hyps.push({ ...p, confidence: 80 });
+      handled.add(key);
+      continue;
+    }
+    if (!wsOn) continue;
+    for (const b of car.wsOnly || []) {
+      const since = wsChangedMs(car.plate);
+      if (since && workingMinutes(since, now) < WAIT_MIN) continue;
+      hyps.push({ key: `wsbook:${b.sig}`, rule: 'ws_only_booking', kind: 'status', target: `car:${key}`, confidence: STATUS_RULES.ws_only_booking,
+        data: { mode: 'ws_booking', plate: car.plate, model: car.model || '', vehicleId: car.vehicleId || null, from: b.from, to: b.to, seen: b.seen, sig: b.sig,
+          portalStatus: car.portalStatus, wsStatus: car.wsStatus, best: 'reserve' } });
+    }
+  }
+}
+
+/* ------------------------------------------------------------ Варианты ответа */
+
+/** Даты статуса в портале: аренда — с выдачи до срока, бронь, ремонт — с начала до «до», свободна — с какого момента */
+function portalDates(car, status) {
+  if (!car) return {};
+  const h = car.holder;
+  if (status === 'rent') return { from: h?.kind === 'rent' ? h.from : null, to: car.until || h?.to || null };
+  if (status === 'reserve') return { from: h?.from || null, to: h?.to || null };
+  if (status === 'service') return { from: car.repair?.from || null, to: car.repair?.until || null };
+  return { from: car.source?.at || null };
+}
+
+const STATUS_ORDER = ['free', 'service', 'rent', 'reserve'];
+
+/**
+ * Варианты: [{ key, status, from, to, srcs: ['group'|'portal'|'ws'], act }], act — что сделает «Да»:
+ * portal (верно: портал), ws (верно: Автопрокат), end_service (снять ремонт), no_booking («Брони нет»),
+ * form (открыть окно портала с машиной и датами)
+ */
+export function statusOptions(d, car, now = Date.now()) {
+  if (d.mode === 'ws_booking') {
+    return [
+      { key: 'reserve', status: 'reserve', from: d.from, to: d.to || d.seen || null, srcs: ['ws'], act: 'form' },
+      { key: 'none', status: 'none', from: d.from, to: d.to || d.seen || null, srcs: ['group', 'portal'], act: 'no_booking' }
+    ];
+  }
+  const opts = [];
+  const add = (o) => {
+    if (!o.status) return;
+    const same = opts.find((x) => x.status === o.status);
+    if (!same) { opts.push({ key: o.status, ...o, srcs: [...o.srcs] }); return; }
+    for (const s of o.srcs) if (!same.srcs.includes(s)) same.srcs.push(s);
+    if (!same.from) same.from = o.from || null;
+    if (!same.to) same.to = o.to || null;
+  };
+  const ps = car?.portalStatus || d.portalStatus || null;
+  if (d.mode === 'service_done') add({ status: 'free', from: d.msgAt, to: null, srcs: ['group'] });
+  if (ps) add({ status: ps, ...portalDates(car, ps), srcs: car?.source?.kind === 'group' && ps !== 'service' ? ['group', 'portal'] : ['portal'] });
+  const wsOn = wsCompareOn();
+  const w = wsOn && (car?.wsStatus || d.wsStatus) ? (wsNow(d.plate, now) || { status: car?.wsStatus || d.wsStatus }) : null;
+  if (w) add({ status: car?.wsStatus || w.status, from: w.from, to: w.to, srcs: ['ws'] });
+  for (const o of opts) {
+    o.act = o.status === ps ? 'portal'
+      : o.status === 'free' && ps === 'service' ? 'end_service'
+        : o.status === 'free' && (ps === 'rent' || ps === 'reserve') && car?.wsStatus === 'free' ? 'ws'
+          : 'form';
+  }
+  return opts.sort((a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status));
+}
+
+/** Что Аналитик считает вероятнее: ключ варианта (старые вопросы — «portal» / «ws» → статус) */
+export function bestKey(d, options) {
+  const b = d.best;
+  if (b === undefined || b === null) return null;
+  const key = b === 'portal' ? d.portalStatus : b === 'ws' ? d.wsStatus : String(b);
+  return options.some((o) => o.key === key) ? key : null;
+}
+
+/** Что впереди по машине: ближайшие брони (портал и только Автопрокат) */
+export function nextOf(car, now = Date.now()) {
+  const today = dayOf(now);
+  return (car?.plan || []).filter((p) => p.kind === 'reserve' && p.from > today).slice(0, 3)
+    .map((p) => ({ from: p.from, to: p.to || null, src: p.src === 'ws' ? 'ws' : 'portal', client: p.client ? clip(typeof p.client === 'object' ? p.client.name : p.client, 60) : null }));
+}
+
+/** Для вкладки: варианты словами, что вероятнее, что впереди по машине */
+export function statusView(d, car, now = Date.now()) {
+  const options = statusOptions(d, car, now);
+  return { options, best: bestKey(d, options), next: nextOf(car, now), mode: d.mode || null, vehicleId: car?.vehicleId || d.vehicleId || null };
+}
+
+/** Ключ ответа → вариант (старые ответы «portal» / «ws» — тоже) */
+export function optionOf(d, options, answer) {
+  const key = answer === 'portal' ? d.portalStatus : answer === 'ws' ? d.wsStatus : answer;
+  const o = options.find((x) => x.key === key);
+  if (o) return o;
+  // Старый вопрос: «ws» — Автопрокат прав, даже если сейчас статусы совпали иначе
+  if (answer === 'ws') return { key: 'ws', status: d.wsStatus, act: 'ws', srcs: ['ws'] };
+  if (answer === 'portal') return { key: 'portal', status: d.portalStatus, act: 'portal', srcs: ['portal'] };
+  return null;
+}
+
+/* ------------------------------------------------------------ Сделать и отменить */
+
+/**
+ * Применить вариант: car — из снимка портала, d — данные вопроса, by — кто ({ email, name }).
+ * Возвращает, что нужно для отмены. act 'form' сервер не делает (это окно портала) — HttpError у вызывающего
+ */
+export function applyStatusOption(o, { car, d, by, note }) {
+  if (o.act === 'portal') {
+    if (car?.needsCheck) addCheck(car, 'portal', by, note);
+    return { checkId: car?.needsCheck ? lastCheckOf(car.plate)?.id || null : null };
+  }
+  if (o.act === 'ws') {
+    addCheck(car, 'ws', by, note);
+    return { checkId: lastCheckOf(car.plate)?.id || null };
+  }
+  if (o.act === 'end_service') {
+    const v = getVehicle(d.vehicleId || car?.vehicleId);
+    if (!v || v.repair !== 'in_repair') return null;
+    // Время — сообщения группы («ремонт закончен»), иначе сейчас
+    const at = Math.min(Date.parse(d.msgAt || '') || Date.now(), Date.now());
+    const ev = addStatusEvent(v, { kind: 'free', note }, by, at);
+    const logId = setRepair(v.id, 'ok', by.email, undefined, new Date(at).toISOString());
+    return { eventId: ev.id, logId: logId || null, vehicleId: v.id, oldUntil: v.repairUntil || null, freeAt: new Date(at).toISOString() };
+  }
+  if (o.act === 'no_booking') {
+    ignoreWsBooking(d.plate, d.from, d.to || 'open', by);
+    return { sig: d.sig || null };
+  }
+  return null;
+}
+
+/** Отменить «снять ремонт» Аналитика: событие «свободна» отменено, ремонт — как был (с прежним «до») */
+export function undoEndService(d, staff) {
+  if (d.eventId) { try { undoEvent(d.eventId, staff); } catch { /* уже отменено */ } }
+  const v = getVehicle(d.vehicleId);
+  if (v && v.repair === 'ok') restoreRepair(v.id, 'in_repair', d.oldUntil, { logId: d.logId, logBy: 'ai:analyst', by: staff.email });
+}
+
+/** Вопрос ещё в силе? (ремонт ещё стоит и начался до сообщения; бронь только в Автопрокате ещё есть) */
+export function statusRuleValid(d, car) {
+  if (d.mode === 'service_done') {
+    const v = getVehicle(d.vehicleId);
+    if (!v || v.repair !== 'in_repair') return false;
+    const start = repairStarts().get(plateKey(d.plate));
+    return Boolean(start) && start < Date.parse(d.msgAt);
+  }
+  if (d.mode === 'ws_booking') return Boolean(car && (car.wsOnly || []).some((b) => b.sig === d.sig));
+  return null;
+}
+

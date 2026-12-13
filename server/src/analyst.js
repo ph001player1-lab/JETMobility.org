@@ -43,6 +43,7 @@ import { listVehicles, fillVehicleField, clearFilledField, getVehicle } from './
 import { isSold } from './sold.js';
 import { tail9 } from './agentClients.js';
 import * as ws from './ws/api.js';
+import { STATUS_RULES, statusRuleProposals, statusOptions, statusView, optionOf, bestKey, applyStatusOption, undoEndService, statusRuleValid } from './analystStatus.js';
 import { MONEY_RULES, MONEY_KINDS, moneyProposals, moneyStillValid, moneyApply, moneyUndo, MONEY_ANSWERS, moneyDecide, moneyVerdict, moneyWhat } from './analystMoney.js';
 
 export const BY = { email: 'ai:analyst', name: '🔎 Аналитик' };
@@ -57,9 +58,10 @@ export const RULES = {
   link_model_dates: 95, link_plate_dates: 96, link_name_plus: 94, link_latest: 93,
   group_over_ws: 93, portal_over_ws: 92,
   fill_vin: 95, fill_color: 93, fill_mileage: 95, fill_year: 92,
+  ...STATUS_RULES,
   ...MONEY_RULES
 };
-const TASK_OF_RULE = (rule) => (rule.startsWith('link_') ? 'links' : rule.endsWith('_over_ws') ? 'status'
+const TASK_OF_RULE = (rule) => (rule.startsWith('link_') ? 'links' : rule.endsWith('_over_ws') || rule in STATUS_RULES ? 'status'
   : rule in MONEY_RULES ? 'money' : 'fields');
 
 // Пустые поля карточки, которые показываем в «Чего не хватает» (часть Аналитик заполняет сам)
@@ -279,7 +281,11 @@ function linkProp(rule, p, confidence) {
  */
 async function statusProposals(now, out, hyps) {
   const snap = await getPortalSnapshot().catch(() => null);
+  // «Ремонт закончен» в группе и брони только в Автопрокате (analystStatus.js); по этим машинам — один вопрос
+  const handled = new Set();
+  statusRuleProposals(snap, now, out, hyps, handled);
   for (const car of snap?.cars || []) {
+    if (handled.has(plateKey(car.plate))) continue;
     if (!car.needsCheck || car.dateCheck || !car.wsStatus || !car.checkSince) continue;
     if (workingMinutes(Date.parse(car.checkSince), now) < WAIT_MIN) continue;
     const src = car.source?.kind;
@@ -383,6 +389,8 @@ function stillValid(p, snap) {
   }
   if (p.kind === 'status') {
     const car = (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(p.data.plate));
+    const own = statusRuleValid(p.data, car);
+    if (own !== null) return own;
     return Boolean(car && car.needsCheck && car.portalSig === p.data.portalSig && car.wsSig === p.data.wsSig);
   }
   if (p.kind === 'field') {
@@ -406,6 +414,13 @@ async function apply(p, snap) {
     const c = (await candidates(Date.now() - 2 * SCAN_BACK_MS)).find((x) => x.ref === d.ref);
     if (!c || c.owner) return false;
     try { linkRequest(d.requestId, c, 'analyst', BY); } catch (err) { console.error(`Analyst link ${d.ref}:`, err.message); return false; }
+    return true;
+  }
+  if (p.kind === 'status' && d.mode === 'service_done') {
+    const car = snap?.cars.find((x) => plateKey(x.plate) === plateKey(d.plate)) || null;
+    const done = applyStatusOption({ act: 'end_service' }, { car, d, by: BY, note: `🔎 Аналитик: в рабочей группе «${String(d.text || '').slice(0, 120)}»` });
+    if (!done) return false;
+    Object.assign(d, done);
     return true;
   }
   if (p.kind === 'status') {
@@ -439,7 +454,11 @@ export function undoAction(id, staff) {
   const d = parse(a.data, {});
   const by = { email: staff.email, name: staff.name || staff.email };
   if (a.kind === 'link') unlinkRequest(d.requestId, d.ref, by);
-  else if (a.kind === 'status') { if (d.checkId) removeCheck(d.checkId); }
+  else if (a.kind === 'status') {
+    if (d.eventId || d.logId) undoEndService(d, staff);
+    if (d.checkId) removeCheck(d.checkId);
+    invalidateFleet();
+  }
   else if (a.kind === 'field') { if (clearFilledField(d.vehicleId, d.field, d.value, staff.email)) invalidateFleet(); }
   else if (MONEY_KINDS.has(a.kind)) moneyUndo(a.kind, d);
   q.undoAction.run(nowIso(), by.name, nowIso(), a.id);
@@ -470,13 +489,13 @@ export async function applyPlanned(staff) {
 const HYP_ANSWERS = {
   link: (h, a) => a === 'none' || h.data.requests.some((r) => String(r.id) === a),
   merge: (h, a) => ['yes', 'no'].includes(a),
-  status: (h, a) => ['portal', 'ws'].includes(a),
+  status: (h, a) => ['portal', 'ws', 'none', 'free', 'rent', 'reserve', 'service'].includes(a),
   field: (h, a) => a === 'none' || h.data.values.some((v) => v.value === a),
   ...MONEY_ANSWERS
 };
 
 /** Ответ владельца или админа на гипотезу */
-export async function decideHypothesis(id, answer, staff, reason = '') {
+export async function decideHypothesis(id, answer, staff, reason = '', { formDone = false } = {}) {
   const row = q.hyp.get(Number(id) || 0);
   if (!row) throw new HttpError(404, 'not_found');
   if (row.state !== 'open') throw new HttpError(409, 'already_decided');
@@ -497,12 +516,28 @@ export async function decideHypothesis(id, answer, staff, reason = '') {
         throw new HttpError(409, err.code || err.message);
       }
     }
+  } else if (h.kind === 'status' && formDone) {
+    // Окно портала (выдача, бронь, смена статуса) уже сохранил человек — портал изменён им; ответ только записываем
+    const d = h.data;
+    const best = d.best === 'portal' ? d.portalStatus : d.best === 'ws' ? d.wsStatus : d.best;
+    if (best !== undefined && best !== null) bump(h.rule, String(best) === a ? 'confirmed' : 'rejected');
+    h.data.applied = { form: true, by: by.name, at: nowIso() };
   } else if (h.kind === 'status') {
+    // Ответ — статус словами (или старый «portal» / «ws»): что он меняет в портале — analystStatus.js
     const snap = await getPortalSnapshot();
     if (!stillValid(h, snap)) throw new HttpError(409, 'gone');
-    const car = snap.cars.find((x) => plateKey(x.plate) === plateKey(h.data.plate));
-    addCheck(car, a, by, '🔎 Аналитик спросил, ответ — в его вкладке');
-    yes = true;
+    const car = snap.cars.find((x) => plateKey(x.plate) === plateKey(h.data.plate)) || null;
+    const o = optionOf(h.data, statusOptions(h.data, car), a);
+    if (!o) throw new HttpError(400, 'bad_answer');
+    if (o.act === 'form') throw new HttpError(409, 'use_form');
+    if ((o.act === 'portal' || o.act === 'ws') && !car) throw new HttpError(409, 'gone');
+    const done = applyStatusOption(o, { car, d: h.data, by, note: '🔎 Аналитик спросил, ответ — в его вкладке' });
+    if (done) h.data.applied = { ...done, by: by.name, at: nowIso() };
+    invalidateFleet();
+    yes = o.act !== 'no_booking';
+    // Учёба: старые ответы «portal» / «ws» — к ключу статуса
+    const best = bestKey(h.data, statusOptions(h.data, car));
+    if (best) bump(h.rule, best === o.key ? 'confirmed' : 'rejected');
   } else if (h.kind === 'field' && yes) {
     if (fillVehicleField(h.data.vehicleId, h.data.field, a, staff.email)) invalidateFleet();
   } else if (MONEY_KINDS.has(h.kind)) {
@@ -512,9 +547,9 @@ export async function decideHypothesis(id, answer, staff, reason = '') {
   if (!changed) throw new HttpError(409, 'already_decided');
   const why = String(reason || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
   if (why) q.setReason.run(why, h.id);
-  if (h.data.task) q.setHypData.run(JSON.stringify(h.data), h.id);
+  if (h.data.task || h.data.applied) q.setHypData.run(JSON.stringify(h.data), h.id);
   // Учёба: совпал ли ответ человека с тем, что Аналитик считал вероятнее
-  if (h.data.best !== undefined && h.data.best !== null) bump(h.rule, String(h.data.best) === a ? 'confirmed' : 'rejected');
+  if (h.kind !== 'status' && h.data.best !== undefined && h.data.best !== null) bump(h.rule, String(h.data.best) === a ? 'confirmed' : 'rejected');
   return true;
 }
 
@@ -534,6 +569,7 @@ function tidyHypotheses(snap) {
 /* ------------------------------------------------------------ Обход и перепроверка */
 
 let running = false;
+const aiSeen = new Map();
 
 /** Обход: найти, сделать (или запланировать), спросить. { applied, planned, asked } */
 export async function scanAnalyst(now = Date.now()) {
@@ -567,6 +603,21 @@ export async function scanAnalyst(now = Date.now()) {
         if (h && q.addHyp.run(nowIso(), h.key, h.rule, h.kind, h.target, JSON.stringify(h.data), h.confidence).changes) asked += 1;
         continue;
       }
+      // В: статус сам меняет, только если ИИ согласен (ИИ выключен — по правилам). Не согласен — вопрос с обоими ответами
+      if (p.kind === 'status') {
+        const { aiSecondOpinion } = await import('./analystReason.js');
+        // Один вопрос ИИ на одно предложение за 6 часов (не сделалось — не спрашиваем ИИ каждые 5 минут)
+        const seen = aiSeen.get(p.key);
+        const ai = seen && now - seen.at < 6 * 3600000 ? seen.ai : await aiSecondOpinion(p);
+        if (!seen || now - seen.at >= 6 * 3600000) aiSeen.set(p.key, { at: now, ai });
+        if (aiSeen.size > 500) aiSeen.clear();
+        if (ai && !ai.agree) {
+          const h = toHypothesis(p, conf);
+          h.data = { ...h.data, aiPick: ai.aiPick, aiDoubt: ai.doubt };
+          if (q.addHyp.run(nowIso(), h.key, h.rule, h.kind, h.target, JSON.stringify(h.data), h.confidence).changes) asked += 1;
+          continue;
+        }
+      }
       if (dry) { saveAction(p, conf, 'planned'); planned += 1; continue; }
       let ok = false;
       try { ok = await apply(p, snap); } catch (err) { console.error(`Analyst ${p.rule} ${p.key}:`, err.message); }
@@ -588,7 +639,7 @@ export async function scanAnalyst(now = Date.now()) {
 function toHypothesis(p, conf) {
   const d = p.data;
   if (p.kind === 'link') return { key: p.key, rule: p.rule, kind: 'link', target: p.target, confidence: conf, data: { c: d.c, requests: [{ ...d.request, why: d.why }], best: d.requestId } };
-  if (p.kind === 'status') return { key: p.key, rule: p.rule, kind: 'status', target: p.target, confidence: conf, data: { ...d, best: 'portal' } };
+  if (p.kind === 'status') return { key: p.key, rule: p.rule, kind: 'status', target: p.target, confidence: conf, data: { ...d, best: d.best || 'portal' } };
   if (p.kind === 'field') return { key: p.key, rule: p.rule, kind: 'field', target: p.target, confidence: conf, data: { ...d, values: [{ value: String(d.value), from: d.from }], best: String(d.value) } };
   if (p.kind === 'pay') return { key: p.key, rule: p.rule, kind: 'pay', target: p.target, confidence: conf, data: { pay: d.pay, rentals: d.variants, nonePct: d.nonePct, best: d.rentalKey } };
   if (p.kind === 'expense') return { key: p.key, rule: p.rule, kind: 'expense', target: p.target, confidence: conf, data: { expense: d.expense, cars: d.variants, nonePct: d.nonePct, best: String(d.vehicleId) } };
@@ -676,7 +727,7 @@ export function analystProblems(tx) {
       : row.kind === 'merge' ? d.requests?.map((r) => `#${r.id}`).join(', ')
         : MONEY_KINDS.has(row.kind) ? moneyWhat(row.kind, d)
           : [d.model, d.plate].filter(Boolean).join(' · ');
-    out.push({ dept: 'it', group: 'analyst', code: 'analyst_hyp', level: 'warning', target,
+    out.push({ dept: 'it', group: 'analyst', code: 'analyst_hyp', hyp: row.id, level: 'warning', target,
       title: tx.t(`analystHyp.${row.kind}`, { what: what || '—' }), detail: tx.t('analystHyp.detail') });
   }
   const plan = q.planned.all().length;
@@ -725,6 +776,10 @@ export async function analystRoute(staff, req, res) {
   const { wsOnlySummary } = await import('./wsSettings.js');
   const { wsCompareOn } = await import('./ws/sync.js');
   const wsOnly = await wsOnlySummary().catch(() => ({ n: 0, list: [] }));
+  // Вопросы о статусе — словами: варианты по нынешнему снимку портала (analystStatus.js)
+  const snap = await getPortalSnapshot().catch(() => null);
+  const carOf = (plate) => (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(plate)) || null;
+  const withStatus = (h) => (h.kind === 'status' ? { ...h, status: statusView(h.data, carOf(h.data.plate)) } : h);
   sendJson(res, 200, {
     on: bot.on, dry: isDry(), threshold: threshold(), tasks: analystTasks(), model: bot.model || '',
     summary: {
@@ -735,7 +790,7 @@ export async function analystRoute(staff, req, res) {
     },
     plan: q.planned.all().map(view),
     journal: journal.filter((a) => a.state !== 'skipped').slice(0, 100),
-    hypotheses: q.openHyps.all().map(hypView),
+    hypotheses: q.openHyps.all().map(hypView).map(withStatus),
     decided: q.decidedHyps.all(30).map(hypView),
     rules: ruleStats(),
     missing: missingData(),
@@ -761,11 +816,11 @@ export async function analystUndoRoute(staff, req, res) {
   sendJson(res, 200, { ok: true });
 }
 
-/** POST /api/staff/analyst/decide { id, answer } */
+/** POST /api/staff/analyst/decide { id, answer, reason?, formDone? } — formDone: окно портала уже сохранено */
 export async function analystDecideRoute(staff, req, res) {
   guard(staff);
   const body = await readJson(req, 2048);
-  await decideHypothesis(body.id, body.answer, staff, body.reason);
+  await decideHypothesis(body.id, body.answer, staff, body.reason, { formDone: body.formDone === true });
   await freshProblems();
   sendJson(res, 200, { ok: true });
 }

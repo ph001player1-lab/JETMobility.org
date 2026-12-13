@@ -253,6 +253,18 @@ button.problem:hover { background: var(--surface-2); }
 .problem__detail { font-size: 13px; color: var(--muted); }
 .problem__go { flex: none; font-size: 20px; color: var(--muted); line-height: 1; padding-top: 2px; }
 .problems__errors { font-size: 13px; font-weight: 700; color: var(--rent); }
+/* 🔎 Строка Аналитика под предупреждением (решение 13.12): текст; владельцу и админу — кнопка */
+.problem__an { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: -4px; padding: 0 14px 10px 120px; font-size: 12.5px; color: var(--muted); }
+.problem__an-text { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.problem__an-text b { color: var(--text); font-weight: 600; }
+.problem__an.is-waiting .problem__an-text { color: var(--text); }
+.problem__an .btn { flex: none; }
+/* Окно вопроса Аналитика поверх «Обзора» */
+.sheet.an-modal { width: min(1000px, calc(100% - 16px)); }
+.an-m .an-list--hyps { margin: 0; padding: 0; list-style: none; }
+.an-m__warn { margin: 0; padding: 8px 12px; border-radius: 12px; background: var(--rent-bg); font-size: 13px; overflow-wrap: anywhere; }
+.an-m__warn small { display: block; margin-top: 2px; }
+.an-m__tab { justify-self: start; }
 
 /* Заявки: источники */
 .subsection-title { margin: 16px 2px 8px; font-size: 13px; font-weight: 700; color: var(--muted); }
@@ -302,7 +314,7 @@ button.problem:hover { background: var(--surface-2); }
 .pcat .problem { border-top: 0; }
 .pcat .problem + .problem { border-top: 1px dashed var(--line); }
 .pcat__more { display: block; margin: 0 14px 10px; font-size: 13px; }
-@media (max-width: 420px) { .problem { flex-wrap: wrap; gap: 4px 10px; } .problem__level { width: auto; } .problem__main { flex-basis: 100%; order: 3; } .problem__go { margin-left: auto; } }
+@media (max-width: 420px) { .problem { flex-wrap: wrap; gap: 4px 10px; } .problem__level { width: auto; } .problem__main { flex-basis: 100%; order: 3; } .problem__go { margin-left: auto; } .problem__an { padding-left: 14px; } }
 
 /* График загрузки парка на 14 дней */
 .load { margin-top: 10px; padding: 14px 14px 10px; }
@@ -4056,6 +4068,20 @@ body.gm-incity .as-dockbar { display: none; }
 .an-mtiles b { font-size: 16px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .an-mtiles li.is-best { border-color: var(--free); background: var(--free-bg); }
 .an-mtiles li.is-diff { border-color: var(--reserve); background: var(--reserve-bg); }
+/* Вопрос о статусе — варианты словами и источники за каждый (решение 13.12) */
+.an-stl { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.an-stl li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+.an-stl li.is-best { border-color: var(--free); background: var(--free-bg); }
+.an-stl__st { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.an-stl__src { display: flex; flex-wrap: wrap; gap: 4px; }
+.an-srcchip { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); white-space: nowrap; }
+.an-srcchip.is-group { background: var(--free-bg); }
+.an-srcchip.is-portal { background: var(--service-bg); }
+.an-srcchip.is-ws { background: var(--reserve-bg); }
+.an-stl__next { margin: 6px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+.an-hyptabs { margin: 4px 0 10px; }
+.an-hyptabs .chip b { margin-left: 4px; font-variant-numeric: tabular-nums; }
+.an-rs__both { margin: 2px 0 6px; font-weight: 600; color: var(--warn); overflow-wrap: anywhere; }
 .an-item__why { display: block; color: var(--muted); }
 .an-acc .an-more summary, .an-cal__list .an-more summary { font-size: 12px; }
 .lg { display: grid; gap: 16px; min-width: 0; }

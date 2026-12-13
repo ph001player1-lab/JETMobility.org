@@ -238,14 +238,14 @@ export function requestLinkProblems(tx, deals, now = Date.now()) {
   for (const { r, d } of deals) {
     const who = `#${r.id}${r.client_name ? ` · ${r.client_name}` : ''}`;
     for (const a of d.asks || []) {
-      out.push({ dept: 'sales', group: 'requests', code: 'req_link_ask', level: 'warning', target: { tab: 'requests' },
+      out.push({ dept: 'sales', group: 'requests', code: 'req_link_ask', req: r.id, level: 'warning', target: { tab: 'requests' },
         title: tx.t('reqLinkAsk.title', { what: who }),
         detail: tx.t('reqLinkAsk.detail', { car: what({ ...a, model: a.vehicle }), client: a.client || '—', lead: r.taken_by_name || '—' }) });
     }
     if (d.unlinked && d.stageAt) {
       const min = workingMinutes(Date.parse(d.stageAt), now);
       if (min < UNLINKED_MIN) continue;
-      out.push({ dept: 'sales', group: 'requests', code: 'req_unlinked', level: 'warning', target: { tab: 'requests' },
+      out.push({ dept: 'sales', group: 'requests', code: 'req_unlinked', req: r.id, level: 'warning', target: { tab: 'requests' },
         title: tx.t('reqUnlinked.title', { what: who }),
         detail: tx.t('reqUnlinked.detail', { stage: tx.t(`stage.${d.stage}`), lead: r.taken_by_name || '—', h: Math.floor(min / 60) }) });
     }

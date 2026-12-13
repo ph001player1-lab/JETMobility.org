@@ -131,6 +131,30 @@ export function kindOf(text) {
   return null;
 }
 
+// «Ремонт закончен / готова к аренде» (решение владельца 13.12): сообщение — не отчёт по шаблону, а заметка;
+// Аналитик по нему снимает «в ремонте» в портале. Любое «ещё не», «будет», «нужно» — не считаем
+const SERVICE_DONE = [
+  /\b(repair|service|maintenance|fixing|work)s?\b[^.\n]{0,40}\b(completed?|done|finished|over)\b/,
+  /\b(completed?|done|finished)\b[^.\n]{0,20}\b(repair|service|maintenance)\b/,
+  /\bready\s+(for|to)\s+(rent|rental|use|go|pick ?up|issue|delivery)\b/,
+  /\b(is|are|now|all)\s+(fixed|repaired)\b|^\s*(fixed|repaired)\b/,
+  /\bback\s+from\s+(the\s+)?(service|repair|garage|workshop)\b/,
+  /ремонт[^.\n]{0,30}(законч|заверш|готов|сделан)|(законч|заверш)[а-я]*\s+ремонт/,
+  /готов[аоы]?\s+к\s+(аренде|выдаче|работе)|почин(или|ил|ена|ен)(?![а-яё])|отремонтирован/
+];
+const NOT_DONE = /n[’']t\b|\b(not|never|still|yet|will|would|going to|need|needs|waiting|wait|until|tomorrow|after|when|if|maybe|soon|later|cannot|can't|isn't|won't)\b|(^|[^а-яё])не(?![а-яё])|ещ[её]|пока|будет|завтра|нужн|жд[её]м|после|когда|если/;
+
+/**
+ * Сообщение говорит, что ремонт закончен и техника готова (без «ещё не», «будет», «нужно»).
+ * Только текст: машину Аналитик берёт из госномеров сообщения
+ */
+export function serviceDoneOf(text) {
+  const body = clean(text).toLowerCase();
+  if (!body || body.length > 600) return false;
+  if (!SERVICE_DONE.some((re) => re.test(body))) return false;
+  return !NOT_DONE.test(body);
+}
+
 /**
  * Полный разбор: { kind, status, plates: [{ plate, model, role }], fields }
  * role: 'main' — машина операции, 'from' / 'to' — при замене.

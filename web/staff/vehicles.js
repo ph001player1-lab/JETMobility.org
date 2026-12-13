@@ -921,7 +921,8 @@
         const r = await api('/fleet/status', { body: { vehicleId: d.vehicle.id, kind: d.kind, ...data, docId: d.prefill?.docId || null } });
         st.saving = false;
         closeDialog();
-        d.onSaved?.(r);
+        // kind — что выбрали в окне (Аналитик записывает это как ответ)
+        d.onSaved?.({ ...r, kind: d.kind });
         st.msg = { kind: r.wa === 'failed' ? 'error' : 'ok', text: `${t('fs.saved', { plate: d.vehicle.plate })} ${t(`fs.wa.${r.wa}`)}` };
         await ctx.reload();
       } catch (err) {
