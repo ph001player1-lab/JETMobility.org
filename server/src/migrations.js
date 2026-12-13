@@ -1882,7 +1882,8 @@ export const MIGRATIONS = [
   { version: 51, name: 'Агент: аванс комиссии по брони, долг, сдача наличных в счёт долга', up: agentAdvances },
   { version: 52, name: 'Заявки от сотрудников и агентов: отметка в заявке, запомненные номера', up: staffRequests },
   { version: 53, name: '🔎 Аналитик ⑦: действия, гипотезы, вопросы в группе; отпечатки фото; прошлые аренды', up: analystBot },
-  { version: 54, name: 'Повтор отчёта в группе (не учитывается); рассуждение Аналитика', up: repeatsAndReasons }
+  { version: 54, name: 'Повтор отчёта в группе (не учитывается); рассуждение Аналитика', up: repeatsAndReasons },
+  { version: 55, name: '📚 Правила компании: условия пробега (100 км в сутки, безлимит 2 000 ฿)', up: mileageRule }
 ];
 
 /**
@@ -2326,6 +2327,28 @@ function repeatsAndReasons(db) {
   // reason — почему «Нет, по-другому» (старые данные, не тот клиент, другое); explain — вывод Аналитика
   // (факты с источником и временем, что считает и почему; ИИ или правила; кэш по языку)
   addColumns(db, 'analyst_hypotheses', [['reason', 'TEXT'], ['explain', 'TEXT']]);
+}
+
+/**
+ * Миграция 55: правило «Пробег» в «📚 Правилах компании» (раздел «Аренда») — для бота, сайта и
+ * сотрудников. Уже есть (ключ mileage_terms) — не трогаем: текст могли поправить в портале.
+ */
+function mileageRule(db) {
+  if (db.prepare("SELECT id FROM kb_items WHERE key = 'mileage_terms'").get()) return;
+  const sort = (db.prepare('SELECT COALESCE(MAX(sort), 0) m FROM kb_items').get().m || 0) + 10;
+  const tr = JSON.stringify({
+    en: { title: 'Mileage', body: '100 km per day is included in the rental price. The limit adds up over the whole rental period (for example, 7 days — 700 km). Kilometres above the limit are charged according to the price list of the chosen model. Unlimited mileage for the whole rental period can be purchased for 2,000 THB.' },
+    th: { title: 'ระยะทาง', body: 'ค่าเช่ารวมระยะทาง 100 กม. ต่อวัน โดยนับรวมตลอดระยะเวลาเช่า (เช่น 7 วัน — 700 กม.) ระยะทางที่เกินกำหนดคิดค่าบริการตามราคาของรุ่นที่เลือก สามารถซื้อระยะทางไม่จำกัดตลอดการเช่าได้ในราคา 2,000 บาท' },
+    zh: { title: '里程', body: '租金包含每天100公里，限额按整个租期累计（例如7天——700公里）。超出限额的公里数按所选车型的价目表收费。整个租期的不限里程可加购，价格为2,000泰铢。' }
+  });
+  const at = new Date().toISOString();
+  const title = 'Пробег';
+  db.prepare(`INSERT INTO kb_items (icon, title, body, for_client, for_staff, for_site, site_tr, sort, updated_at, updated_by, section, key)
+    VALUES ('🛣', ?, ?, 1, 1, 1, ?, ?, ?, 'система', 'rent', 'mileage_terms')`).run(
+    title,
+    'В стоимость аренды включено 100 км в сутки. Лимит пробега суммируется за весь срок аренды (например, 7 суток — 700 км). При превышении лимита дополнительный пробег оплачивается согласно прайс-листу выбранной модели. Безлимитный пробег на весь срок аренды можно приобрести за 2 000 ฿.',
+    tr, sort, at);
+  db.prepare("INSERT INTO rules_log (at, by_name, section, title, what) VALUES (?, 'система', 'rent', ?, 'новое правило')").run(at, title);
 }
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */
