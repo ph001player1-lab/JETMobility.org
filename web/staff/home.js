@@ -2,10 +2,10 @@
  *
  * То же, что рабочее место роли в «Игре», только обычным экраном портала и без карты: данные — те же
  * (сервер: GET /api/staff/home → server/src/gameDesk.js homeDesk), поэтому цифры в Игре и здесь совпадают.
- *  • менеджер — новая заявка сверху («✋ Беру»), входящие, задачи на сегодня, план на 2 дня,
+ *  • менеджер — новая заявка сверху («💬 Переписка» и «✋ Беру»), входящие, задачи на сегодня, план на 2 дня,
  *    «Ответ клиенту», «Брони и аренды сегодня», заявки по этапам («Мои / Все»), кнопки операций;
- *  • механик — заявки сервиса по этапам («✋ Принял»), техника в сервисе, скоро ТО, возвраты на осмотр;
- *  • курьер — «🏠 Мой маршрут»: выдачи и возвраты по времени с адресом, что на завтра, деньги на руках.
+ *  • механик — заявки сервиса по этапам («👁 Посмотреть» и «✋ Принял»), техника в сервисе, скоро ТО, возвраты на осмотр;
+ *  • курьер — «🏠 Мой маршрут»: выдачи и возвраты по времени с адресом («👁 Посмотреть» и «🔑 Выдать» / «↩️ Принять»), что на завтра, деньги на руках.
  * Смен («на смене с …») и перерыва здесь нет — решение владельца: смены видны только в Игре.
  * У владельца и админа своего экрана нет («Обзор»), у финансиста и маркетолога — свои вкладки.
  */
@@ -35,14 +35,20 @@
     async function load(fresh = false) {
       if (st.loading && !fresh) return;
       st.loading = true;
+      // Ответ последнего запроса главнее: свежий (после «Беру» или ответа в переписке) не перетрёт старый
+      const seq = (st.seq = (st.seq || 0) + 1);
       try {
-        st.data = await api(`/home?lang=${ctx.lang()}${fresh ? '&fresh=1' : ''}`);
+        const data = await api(`/home?lang=${ctx.lang()}${fresh ? '&fresh=1' : ''}`);
+        if (seq !== st.seq) return;
+        st.data = data;
         st.failed = false;
       } catch (err) {
         if (err.status === 401) throw err;
+        if (seq !== st.seq) return;
         st.failed = !st.data;
+      } finally {
+        if (seq === st.seq) st.loading = false;
       }
-      st.loading = false;
       ctx.rerender();
     }
 
@@ -95,6 +101,20 @@
       </section>`;
     }
 
+    /**
+     * Новая заявка: сначала посмотреть, потом брать. Менеджеру — «💬 Переписка» (окно переписки в портале:
+     * ответил клиенту — заявка его сама, закрыл без ответа — висит в новых) и «✋ Беру».
+     * Механику — «👁 Посмотреть» (карточка заявки сервиса) и «✋ Принял».
+     */
+    function reqBtns(x, canTake) {
+      return `<button type="button" class="btn btn--small btn--primary" data-hm-chat="${x.id}">💬 ${esc(t('req.chat'))}</button>`
+        + (canTake ? `<button type="button" class="btn btn--small" data-hm-take="${x.id}">✋ ${esc(t('home.take'))}</button>` : '');
+    }
+    function jobBtns(x, canTake) {
+      return `<button type="button" class="btn btn--small btn--primary" data-hm-job="${x.id}">👁 ${esc(t('home.view'))}</button>`
+        + (canTake ? `<button type="button" class="btn btn--small" data-hm-jtake="${x.id}">✋ ${esc(t('home.accept'))}</button>` : '');
+    }
+
     /* Новая заявка — крупной плашкой сверху (менеджеру); механику — новая заявка сервиса */
     function banner(d) {
       const p = d.panel || {};
@@ -108,7 +128,7 @@
           <span class="hm-alert__ic">${chIcon(x.ch)}</span>
           <button type="button" class="hm-alert__tx" data-hm-req="${x.id}"><b>${late ? `⏰ ${esc(t('home.waits', { age: age(x.age) }))}` : `🔔 ${esc(t('home.newRequest'))}`} <span>№${x.id}</span></b>
             <span>${esc(what)}${x.from ? ` · ${esc(dates(x.from, x.to))}` : ''}</span><small>${esc(sub)}</small></button>
-          <span class="hm-alert__bt">${p.crm.canTake ? `<button type="button" class="btn btn--primary btn--small" data-hm-take="${x.id}">✋ ${esc(t('home.take'))}</button>` : ''}<button type="button" class="btn btn--small" data-hm-req="${x.id}">${esc(t('home.open'))}</button></span>
+          <span class="hm-alert__bt">${reqBtns(x, p.crm.canTake)}</span>
           <button type="button" class="hm-alert__x" data-hm-hide="r${x.id}" aria-label="${esc(t('home.hide'))}">✕</button>
         </section>`;
       }
@@ -121,7 +141,7 @@
           <span class="hm-alert__ic">${JOB_ICON[x.kind] || '🔧'}</span>
           <button type="button" class="hm-alert__tx" data-hm-job="${x.id}"><b>${late ? `⏰ ${esc(t('home.waits', { age: age(x.age) }))}` : `🔔 ${esc(t('home.newJob'))}`} <span>${esc(t('home.jobNo', { id: x.id }))}</span></b>
             <span>${prio(x)}${esc(jobTitle(x))}${x.plate ? ` · ${esc(car(x))}` : ''}</span>${list.length > 1 ? `<small>${esc(t('home.moreNew', { n: list.length - 1 }))}</small>` : ''}</button>
-          <span class="hm-alert__bt"><button type="button" class="btn btn--primary btn--small" data-hm-jtake="${x.id}">✋ ${esc(t('home.accept'))}</button><button type="button" class="btn btn--small" data-hm-job="${x.id}">${esc(t('home.open'))}</button></span>
+          <span class="hm-alert__bt">${jobBtns(x, true)}</span>
           <button type="button" class="hm-alert__x" data-hm-hide="j${x.id}" aria-label="${esc(t('home.hide'))}">✕</button>
         </section>`;
       }
@@ -182,19 +202,28 @@
       const list = d.inbox || [];
       const rows = list.map((x, i) => {
         const [icon, title, sub, hot] = inboxLine(x);
-        const take = x.kind === 'request' && x.take ? `<button type="button" class="btn btn--small btn--primary" data-hm-take="${x.id}">${esc(t('home.takeShort'))}</button>` : '';
-        return `<li class="hm-in${hot ? ' is-hot' : ''}"><button type="button" class="hm-in__main" data-hm-in="${i}"><span class="hm-in__ic">${icon}</span><span><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span></button>${take}</li>`;
+        const take = x.kind === 'request' ? `<span class="hm-bt">${reqBtns(x, x.take)}</span>` : '';
+        return `<li class="hm-in${hot ? ' is-hot' : ''}${take ? ' has-bt' : ''}"><button type="button" class="hm-in__main" data-hm-in="${i}"><span class="hm-in__ic">${icon}</span><span><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span></button>${take}</li>`;
       }).join('');
       return `<section class="card hm-sec"><h3>📥 ${esc(t('home.inbox'))}${list.length ? ` <span class="hm-n">${list.length}</span>` : ''}</h3>
         ${rows ? `<ul class="hm-list">${rows}</ul>` : `<p class="muted">✓ ${esc(t('home.inboxEmpty'))}</p>`}</section>`;
     }
 
     /* Строка выдачи или возврата: время, что, техника, клиент; у курьера — куда ехать */
-    function planRow(x, key, { place = false } = {}) {
+    /**
+     * Строка плана. С acts (сегодняшний маршрут курьера, план менеджера на сегодня) — две кнопки:
+     * «👁 Посмотреть» (карточка брони или аренды) и «🔑 Выдать» / «↩️ Принять» (та же форма, что
+     * кнопка в карточке). Кнопки действия нет, если уже сделано или прав нет.
+     */
+    function planRow(x, key, { place = false, acts = false } = {}) {
       const where = place && x.place ? (x.place.delivery ? `🚚 ${x.place.address || t('home.deliveryNoAddr')}` : `🏢 ${t('home.inOffice')}`) : '';
-      return `<li class="hm-plan${x.done ? ' is-done' : ''}${x.late ? ' is-hot' : ''}"><button type="button" class="hm-plan__main" data-hm-plan="${esc(key)}">
+      const kind = x.kind === 'pickup' ? 'issue' : 'return';
+      const doIt = acts && !x.done && x.dealCard?.id && ctx.mayOp(kind)
+        ? `<button type="button" class="btn btn--small" data-hm-deal="${esc(key)}" data-hm-do="${kind}">${kind === 'issue' ? `🔑 ${esc(t('home.doIssue'))}` : `↩️ ${esc(t('home.doReturn'))}`}</button>` : '';
+      const btns = acts && !x.done && x.dealCard?.id ? `<span class="hm-bt"><button type="button" class="btn btn--small btn--primary" data-hm-plan="${esc(key)}">👁 ${esc(t('home.view'))}</button>${doIt}</span>` : '';
+      return `<li class="hm-plan${x.done ? ' is-done' : ''}${x.late ? ' is-hot' : ''}${btns ? ' has-bt' : ''}"><button type="button" class="hm-plan__main" data-hm-plan="${esc(key)}">
         <time>${esc(timeOf(x))}</time><span>${x.kind === 'pickup' ? '🔑' : '↩️'} ${esc(kindWord(x))} ·<b>${esc(car(x))}</b>${x.client ? ` · ${esc(x.client)}` : ''}${x.done ? ' ✓' : ''}
-        ${where ? `<small>${esc(where)}</small>` : ''}</span></button></li>`;
+        ${where ? `<small>${esc(where)}</small>` : ''}</span></button>${btns}</li>`;
     }
     function planList(items, prefix, empty, opts) {
       return items.length ? `<ul class="hm-list">${items.map((x, i) => planRow(x, `${prefix}:${i}`, opts)).join('')}</ul>` : `<p class="muted">${esc(empty)}</p>`;
@@ -213,7 +242,7 @@
         <div class="hm-col">${crmBlock(p.crm)}</div>
         <div class="hm-col">
           <section class="card hm-sec"><h3>📋 ${esc(t('home.today'))}${p.today.length ? ` <small>${esc(t('home.doneOf', { done, n: p.today.length }))}</small>` : ''}</h3>
-            ${planList(p.today, 'today', t('home.todayEmpty'))}</section>
+            ${planList(p.today, 'today', t('home.todayEmpty'), { acts: true })}</section>
           ${aheadHtml}
         </div></div>`;
     }
@@ -237,8 +266,8 @@
         const mark = x.stage === 'new' ? t('home.waits', { age: age(x.age) })
           : x.stage === 'rent' && x.end ? t('home.until', { day: dm(x.end) })
             : x.stage === 'done' || x.stage === 'lost' ? dm(x.closed) : t('home.idle', { age: age(x.idle) });
-        const take = x.stage === 'new' && c.canTake ? `<button type="button" class="btn btn--small btn--primary" data-hm-take="${x.id}">${esc(t('home.takeShort'))}</button>` : '';
-        return `<li class="hm-card${hot ? ' is-hot' : ''}"><button type="button" class="hm-card__main" data-hm-req="${x.id}">
+        const take = x.stage === 'new' ? `<span class="hm-bt">${reqBtns(x, c.canTake)}</span>` : '';
+        return `<li class="hm-card${hot ? ' is-hot' : ''}${take ? ' has-bt' : ''}"><button type="button" class="hm-card__main" data-hm-req="${x.id}">
           <span class="hm-card__top"><span class="hm-ch">${chIcon(x.ch)}</span><b>№${x.id}</b>${tile === 'all' ? `<span class="pill pill--taken">${esc(t(`rq.stage.${x.stage}`))}</span>` : ''}<small class="hm-card__mark">${esc(mark)}</small></span>
           <span>${x.q ? `💬 ${esc(t('home.question'))}` : esc(x.what || t('home.noModel'))}${x.from ? ` · ${esc(dates(x.from, x.to))}` : ''}</span>
           ${x.client || x.by ? `<small>${esc([x.client, x.by ? `👤 ${x.by}` : ''].filter(Boolean).join(' · '))}</small>` : ''}</button>${take}</li>`;
@@ -286,8 +315,8 @@
         const hot = x.overdue || (x.stage === 'new' && x.age >= JOB_HOT_MIN) || x.priority === 'urgent';
         const due = dayOf(x.due);
         const mark = x.stage === 'done' ? `✓ ${dm(x.closed)}` : x.overdue ? t('home.dueWas', { day: dm(due) }) : x.stage === 'new' ? t('home.waits', { age: age(x.age) }) : due ? t('home.until', { day: dm(due) }) : t('home.idle', { age: age(x.idle) });
-        const take = x.stage === 'new' && c.lead ? `<button type="button" class="btn btn--small btn--primary" data-hm-jtake="${x.id}">✋ ${esc(t('home.accept'))}</button>` : '';
-        return `<li class="hm-card${hot ? ' is-hot' : ''}"><button type="button" class="hm-card__main" data-hm-job="${x.id}">
+        const take = x.stage === 'new' ? `<span class="hm-bt">${jobBtns(x, c.lead)}</span>` : '';
+        return `<li class="hm-card${hot ? ' is-hot' : ''}${take ? ' has-bt' : ''}"><button type="button" class="hm-card__main" data-hm-job="${x.id}">
           <span class="hm-card__top"><span class="hm-ch">${JOB_ICON[x.kind] || '🗂'}</span><b>${esc(t('home.jobNo', { id: x.id }))}</b>${tile === 'all' ? `<span class="pill pill--taken">${esc(t(`sv.stage.${x.stage}`))}</span>` : ''}<small class="hm-card__mark">${esc(mark)}</small></span>
           <span>${prio(x)}${esc(jobTitle(x))}${x.plate ? ` · ${esc(car(x))}` : ''}</span>${x.by ? `<small>👤 ${esc(x.by)}</small>` : ''}</button>${take}</li>`;
       }).join('');
@@ -306,7 +335,7 @@
       const day = new Date(Date.now() + 7 * 3600000 + DAY_MS).toISOString().slice(0, 10);
       return `<div class="hm-cols">
         <div class="hm-col"><section class="card hm-sec"><h3>🛵 ${esc(t('home.route'))}${p.route.length ? ` <small>${esc(t('home.doneOf', { done, n: p.route.length }))}</small>` : ''}</h3>
-          ${planList(p.route, 'route', t('home.todayEmpty'), { place: true })}</section></div>
+          ${planList(p.route, 'route', t('home.todayEmpty'), { place: true, acts: true })}</section></div>
         <div class="hm-col"><section class="card hm-sec"><h3>📅 ${esc(t('home.tomorrow'))} <small>${esc(weekday(day))}</small></h3>
           ${planList(tomorrow, 'tmr', t('home.nothingPlanned'), { place: true })}</section></div>
       </div>`;
@@ -360,6 +389,8 @@
       if ((b = el('[data-hm-take]'))) { busy(b, () => ctx.takeRequest(Number(b.dataset.hmTake)), 'home.failed'); return true; }
       if ((b = el('[data-hm-jtake]'))) { busy(b, () => ctx.serviceStage(Number(b.dataset.hmJtake), 'accepted'), 'home.failed'); return true; }
       if ((b = el('[data-hm-hide]'))) { st.hidden.add(b.dataset.hmHide); ctx.rerender(); return true; }
+      if ((b = el('[data-hm-chat]'))) { ctx.openChat(Number(b.dataset.hmChat)); return true; }
+      if ((b = el('[data-hm-do]'))) { const x = planItem(b.dataset.hmDeal); if (x?.dealCard?.id) ctx.dealAct(x.dealCard.id, b.dataset.hmDo); return true; }
       if ((b = el('[data-hm-req]'))) { ctx.openRequest(Number(b.dataset.hmReq)); return true; }
       if ((b = el('[data-hm-job]'))) { ctx.openServiceJob(Number(b.dataset.hmJob)); return true; }
       if ((b = el('[data-hm-crm]'))) { st.crmTile = b.dataset.hmCrm; ctx.rerender(); return true; }

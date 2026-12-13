@@ -4453,3 +4453,11 @@ body.gm-incity .as-dockbar { display: none; }
   .hm-gauges { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hm-crm .hm-list { max-height: none; }
 }
+
+/* «Мой день»: две кнопки под карточкой — сначала посмотреть («💬 Переписка» / «👁 Посмотреть»), потом взять или сделать */
+.hm-in.has-bt, .hm-card.has-bt, .hm-plan.has-bt { flex-wrap: wrap; row-gap: 0; }
+.hm-bt { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; padding: 0 10px 9px; min-width: 0; }
+.hm-bt > .btn { margin-right: 0; flex: none; }
+@media (max-width: 560px) {
+  .hm-bt > .btn { flex: 1; }
+}

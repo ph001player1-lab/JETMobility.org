@@ -1920,7 +1920,7 @@
     dialogs: () => dialogs,
     openRequests: () => setTab('requests'),
     // Заявку взяли себе из переписки — обновить список заявок
-    requestsChanged: () => { loadData(); },
+    requestsChanged: () => { loadData(); if (state.tab === 'home') myDay.load(true); },
     // Ответили клиенту, взяли или вернули разговор — число на вкладке браузера сразу
     attentionChanged: () => { loadAttention(); },
     rerender: () => {
@@ -2062,7 +2062,10 @@
       return setTab('requests');
     },
     takeRequest: async (id) => { await api('/requests/take', { body: { id } }); loadData(); },
+    // «💬 Переписка» — окно переписки в портале; ответил клиенту — заявка его (requestsChanged ниже освежит экран)
+    openChat: (id) => bots.openChat({ request: Number(id) }),
     openDeal: (id) => deals.open(Number(id)),
+    dealAct: (id, action) => deals.act(Number(id), action).catch(() => deals.open(Number(id))),
     openVehicle: (plate) => openVehicle(plate),
     openTarget: (target) => gamePortal.openTarget(target),
     openOp: (kind) => op.openKind(kind, {}),

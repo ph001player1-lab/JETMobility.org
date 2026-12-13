@@ -4706,4 +4706,7 @@ window.STAFF_I18N.ru = {
   "home.route": "Маршрут на сегодня",
   "home.alreadyTaken": "Уже взяли",
   "home.failed": "Не вышло, ещё раз",
+  "home.view": "Посмотреть",
+  "home.doIssue": "Выдать",
+  "home.doReturn": "Принять",
 };

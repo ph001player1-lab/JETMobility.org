@@ -4705,4 +4705,7 @@ window.STAFF_I18N.en = {
   "home.route": "Today's route",
   "home.alreadyTaken": "Already taken",
   "home.failed": "Failed, try again",
+  "home.view": "View",
+  "home.doIssue": "Hand over",
+  "home.doReturn": "Take back",
 };

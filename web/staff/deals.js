@@ -428,6 +428,20 @@
       }
     }
 
+    /**
+     * Кнопка карточки без открытия окна — «🔑 Выдать» / «↩️ Принять» с «🏠 Мой день»: карточку берём
+     * с сервера и делаем то же, что её кнопка (форма выдачи с данными брони, форма возврата).
+     */
+    async function act(id, a) {
+      const data = await api(`/deal?id=${encodeURIComponent(id)}`);
+      st.card = data.card;
+      st.canEdit = data.canEdit;
+      st.canFix = Boolean(data.canFix);
+      st.canMoney = data.canMoney;
+      st.edit = false;
+      doAct(a);
+    }
+
     function paint() {
       const dlg = dialogEl();
       const keep = dlg.querySelector('.sheet__body')?.scrollTop || 0;
@@ -1086,7 +1100,7 @@
     let resizeTimer = null;
     window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(repaintSections, 150); });
 
-    return { section, afterRender, onClick, open, openAt, clientBlock, searchHits, forget, noOf };
+    return { section, afterRender, onClick, open, openAt, act, clientBlock, searchHits, forget, noOf };
   }
 
   window.STAFF_DEALS = { create };

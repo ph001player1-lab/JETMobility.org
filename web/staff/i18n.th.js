@@ -4605,4 +4605,7 @@ window.STAFF_I18N.th = {
   "home.route": "เส้นทางวันนี้",
   "home.alreadyTaken": "มีคนรับแล้ว",
   "home.failed": "ไม่สำเร็จ ลองอีกครั้ง",
+  "home.view": "ดู",
+  "home.doIssue": "ส่งมอบ",
+  "home.doReturn": "รับคืน",
 };
