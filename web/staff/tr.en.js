@@ -2992,4 +2992,8 @@ window.STAFF_TR.en = {
   "после окончания аренды": "after the rental ends",
   "фото выбрано": "photo selected",
   "Комиссия агентам": "Agent commission",
+  "выдано наличными из кассы": "paid in cash from the till",
+  "Выдал наличными из кассы": "Paid in cash from the till",
+  "Фото расписки (если есть)": "Photo of the signed receipt (if any)",
+  "Расход запишется на вас — наличными из кассы.": "The expense is recorded under you — cash from the till.",
 };

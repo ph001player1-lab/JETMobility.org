@@ -99,7 +99,7 @@ const TEXTS = {
     asked: '🕓 <b>Запрос выплаты {amount} отправлен</b>. Финансист переведёт или зачтёт из наличных, вам придёт сообщение.',
     paidDone: '💸 <b>Комиссия выплачена: {amount}</b> ({how}).',
     paidLater: '⏳ <b>Аванс {amount} выплатят после окончания аренды</b> — после {date}.',
-    howTransfer: 'перевод', howCash: 'из ваших наличных',
+    howTransfer: 'перевод', howCash: 'из ваших наличных', howTill: 'наличными в офисе',
     subjectAsked: 'Запрос выплаты {amount}', subjectPaid: 'Комиссия выплачена: {amount}', subjectLater: 'Аванс {amount} — после {date}',
     link: '👉 Ваш кабинет: {url}'
   },
@@ -117,7 +117,7 @@ const TEXTS = {
     asked: '🕓 <b>Payout request {amount} sent</b>. The accountant will transfer it or offset it from your cash; you will get a message.',
     paidDone: '💸 <b>Commission paid: {amount}</b> ({how}).',
     paidLater: '⏳ <b>The advance {amount} will be paid after the rental ends</b> — after {date}.',
-    howTransfer: 'transfer', howCash: 'from your cash',
+    howTransfer: 'transfer', howCash: 'from your cash', howTill: 'in cash at the office',
     subjectAsked: 'Payout request {amount}', subjectPaid: 'Commission paid: {amount}', subjectLater: 'Advance {amount} — after {date}',
     link: '👉 Your cabinet: {url}'
   },
@@ -135,7 +135,7 @@ const TEXTS = {
     asked: '🕓 <b>ส่งคำขอรับเงิน {amount} แล้ว</b> ฝ่ายบัญชีจะโอนหรือหักจากเงินสดของคุณ คุณจะได้รับข้อความ',
     paidDone: '💸 <b>จ่ายค่าคอมมิชชั่นแล้ว: {amount}</b> ({how})',
     paidLater: '⏳ <b>เงินล่วงหน้า {amount} จะจ่ายหลังสิ้นสุดการเช่า</b> — หลัง {date}',
-    howTransfer: 'โอน', howCash: 'จากเงินสดของคุณ',
+    howTransfer: 'โอน', howCash: 'จากเงินสดของคุณ', howTill: 'เงินสดที่สำนักงาน',
     subjectAsked: 'คำขอรับเงิน {amount}', subjectPaid: 'จ่ายค่าคอมมิชชั่นแล้ว: {amount}', subjectLater: 'เงินล่วงหน้า {amount} — หลัง {date}',
     link: '👉 หน้าของคุณ: {url}'
   }

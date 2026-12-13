@@ -1,5 +1,5 @@
 // Запрос выплаты комиссии агентом (решения владельца 13.12): «Ожидается» (аванс) и «Начислено», задача
-// финансисту, «Перевёл» / «Зачёл из наличных» / «После окончания аренды», долг, расход «Комиссия агентам».
+// финансисту, «Перевёл» / «Выдал из кассы» / «Зачёл из наличных» / «После окончания аренды», долг, расход «Комиссия агентам».
 // Данные выдуманные.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -158,6 +158,27 @@ test('«Зачёл из наличных»: только если батов н�
   const exp = db.raw.prepare("SELECT * FROM expenses WHERE category = 'agents' ORDER BY id DESC").get();
   assert.equal(exp.by_email, 'agent.p@test.dev');
   assert.equal(exp.method, 'cash');
+});
+
+test('«Выдал наличными из кассы»: расход — наличными того, кто выдал; наличные агента не трогаем', async () => {
+  booking(30000, '2099-04-01', '2099-04-11', '7104');
+  const before = agentMod.agentCash(row).onHand.THB;
+  const r = await payouts.requestPayout(agent, { amount: 500 });
+  const ok = await payouts.closePayout(finance, { id: r.id, how: 'till', photo: 'не картинка' });
+  assert.equal(ok.doneHow, 'till');
+  assert.equal(ok.doneMethod, 'cash');
+  const exp = db.raw.prepare("SELECT * FROM expenses WHERE category = 'agents' ORDER BY id DESC").get();
+  assert.equal(exp.by_email, 'fin@test.dev');
+  assert.equal(exp.method, 'cash');
+  assert.equal(exp.thb, 500);
+  assert.equal(agentMod.agentCash(row).onHand.THB, before);
+  const paid = db.raw.prepare('SELECT * FROM agent_payouts WHERE request_id = ?').all(r.id);
+  assert.equal(paid[0].method, 'cash');
+  // Старый вид формы: «Перевёл» со способом «наличные» — тоже из кассы
+  const r2 = await payouts.requestPayout(agent, { amount: 200 });
+  const ok2 = await payouts.closePayout(finance, { id: r2.id, how: 'transfer', method: 'cash' });
+  assert.equal(ok2.doneHow, 'till');
+  assert.equal(tasks().filter((t) => t.title.includes('Test Agent P')).every((t) => t.stage === 'done'), true);
 });
 
 test('агент отменяет свой открытый запрос; чужой — нельзя', async () => {

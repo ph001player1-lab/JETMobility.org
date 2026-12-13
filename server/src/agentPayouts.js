@@ -146,7 +146,8 @@ async function tellBosses(r, lines, kind = 'asked') {
     asked: { ru: '🤝 Агент {name} запросил выплату {amount} — {what}. Задача у финансиста.', en: '🤝 Agent {name} asked for a payout {amount} — {what}. Task for the accountant.', th: '🤝 ตัวแทน {name} ขอรับเงิน {amount} — {what} งานของฝ่ายบัญชี' },
     paid: { ru: '💸 Агенту {name} выплачено {amount} ({how}).', en: '💸 Agent {name} was paid {amount} ({how}).', th: '💸 จ่ายตัวแทน {name} แล้ว {amount} ({how})' }
   }[kind];
-  const how = { transfer: { ru: 'перевод', en: 'transfer', th: 'โอน' }, cash: { ru: 'из наличных агента', en: 'from the agent’s cash', th: 'จากเงินสดตัวแทน' } }[r.done_how] || {};
+  const how = { transfer: { ru: 'перевод', en: 'transfer', th: 'โอน' }, cash: { ru: 'из наличных агента', en: 'from the agent’s cash', th: 'จากเงินสดตัวแทน' },
+    till: { ru: 'наличными из кассы', en: 'in cash from the till', th: 'เงินสดจากสำนักงาน' } }[r.done_how] || {};
   const make = (lang) => TXT[lang].replace('{name}', r.staff_name || r.staff_email).replace('{amount}', baht(r.done_amount || r.amount))
     .replace('{what}', shortWhat(lines, lang)).replace('{how}', how[lang] || '');
   await pushToBosses((lang) => ({ title: make(lang).slice(0, 60), body: make(lang), tag: `agentpay:${r.id}`, url: '/?open=finance:agentpay' }))
@@ -224,7 +225,8 @@ export async function closePayout(staff, body = {}) {
   if (!s) throw new PayoutError('unknown_source', 404);
   const agent = agentOfRequest(r);
   const asked = parse(r.lines);
-  const how = String(body.how || '');
+  // Старый вид «перевёл + способ: наличные» = выдал из кассы
+  const how = body.how === 'transfer' && body.method === 'cash' ? 'till' : String(body.how || '');
   const who = staff.name || staff.email;
   const at = new Date().toISOString();
 
@@ -240,7 +242,8 @@ export async function closePayout(staff, body = {}) {
     }
     return view(q.one.get(r.id));
   }
-  if (how !== 'transfer' && how !== 'cash') throw new PayoutError('bad_how');
+  // transfer — перевели; till — выдали наличными из кассы; cash — зачли из наличных, что у агента на руках
+  if (!['transfer', 'till', 'cash'].includes(how)) throw new PayoutError('bad_how');
 
   // Сумма: по умолчанию запрошенная; меньше — можно (перевели часть), больше — нельзя
   const amount = body.amount === undefined || body.amount === '' ? r.amount : amountOf(body.amount);
@@ -251,7 +254,7 @@ export async function closePayout(staff, body = {}) {
   if (amount > availableOf(pic)) throw new PayoutError('above_available');
   const lines = allocate(pic, amount);
   if (!lines) throw new PayoutError('above_available');
-  const method = how === 'cash' ? 'kept_cash' : (['transfer', 'cash', 'card'].includes(body.method) ? body.method : 'transfer');
+  const method = how === 'cash' ? 'kept_cash' : how === 'till' ? 'cash' : (['transfer', 'card'].includes(body.method) ? body.method : 'transfer');
   if (how === 'cash') {
     const hand = agent ? Math.max(0, agentCash(agent).onHand.THB || 0) : 0;
     if (hand < amount) throw new PayoutError('not_enough_cash');
@@ -277,22 +280,24 @@ export async function closePayout(staff, body = {}) {
     db.raw.exec('ROLLBACK');
     throw err;
   }
-  // Расход в «Финансах»: «Комиссия агентам» (наличными агента — из его рук, иначе — переводом)
+  // Расход в «Финансах»: «Комиссия агентам» (наличными агента — из его рук, из кассы — наличными того,
+  // кто выдал, иначе — переводом)
   try {
     await addExpense({
       amount, currency: 'THB', category: 'agents', method: how === 'cash' ? 'cash' : method === 'kept_cash' ? 'transfer' : method,
       vendor: r.staff_name || r.staff_email,
-      note: [`Agent commission${anyAdvance ? ' (advance)' : ''} — ${s.name}`, how === 'cash' ? 'from agent cash' : null, note].filter(Boolean).join(' · ')
+      note: [`Agent commission${anyAdvance ? ' (advance)' : ''} — ${s.name}`, how === 'cash' ? 'from agent cash' : how === 'till' ? 'cash from the till' : null, note].filter(Boolean).join(' · ')
     }, how === 'cash' && agent ? { email: agent.email, name: agent.name || agent.email } : staff, receipt);
   } catch (err) {
     console.error(`Agent payout request #${r.id}: expense not recorded:`, err.message);
   }
-  if (r.task_id) await finishTask(r.task_id, staff, `${how === 'cash' ? 'Зачтено из наличных агента' : 'Переведено'}: ${baht(amount)}`).catch(() => {});
+  const doneText = { cash: 'Зачтено из наличных агента', till: 'Выдано наличными из кассы', transfer: 'Переведено' }[how];
+  if (r.task_id) await finishTask(r.task_id, staff, `${doneText}: ${baht(amount)}`).catch(() => {});
   console.log(`Agent payout request #${r.id}: ${how} ${amount} THB by ${staff.email}`);
   const done = q.one.get(r.id);
   if (agent) {
     notifyAgent(agent, (lang) => ({
-      text: agentText(lang, 'paidDone', { amount: baht(amount), how: agentText(lang, how === 'cash' ? 'howCash' : 'howTransfer') }),
+      text: agentText(lang, 'paidDone', { amount: baht(amount), how: agentText(lang, { cash: 'howCash', till: 'howTill', transfer: 'howTransfer' }[how]) }),
       subject: agentText(lang, 'subjectPaid', { amount: baht(amount) })
     })).catch(() => {});
   }

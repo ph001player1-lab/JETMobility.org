@@ -431,7 +431,7 @@
 
     /* ------------------------------------------- Выплаты агентам (запросы из кабинета) */
 
-    const AP_HOW = { transfer: trRu('переведено'), cash: trRu('зачтено из наличных агента'), cancel: trRu('агент отменил'), later: trRu('после окончания аренды') };
+    const AP_HOW = { transfer: trRu('переведено'), till: trRu('выдано наличными из кассы'), cash: trRu('зачтено из наличных агента'), cancel: trRu('агент отменил'), later: trRu('после окончания аренды') };
     const AP_ERR = {
       above_request: 'Больше, чем просил агент.', above_available: 'Больше, чем агенту сейчас причитается (аренду могли сократить или отменить).',
       not_enough_cash: 'У агента на руках меньше наших батов, чем эта сумма.', later_only_advance: '«После окончания аренды» — только для аванса.',
@@ -441,7 +441,8 @@
 
     /**
      * «🤝 Выплаты агентам»: агент запросил выплату в кабинете — у финансиста задача, здесь он её закрывает:
-     * «Перевёл» (сумма, способ, фото чека), «Зачёл из наличных агента», для аванса — «После окончания аренды»
+     * «Перевёл» (сумма, способ, фото чека), «Выдал наличными из кассы», «Зачёл из наличных агента»,
+     * для аванса — «После окончания аренды»
      */
     function renderAgentPay() {
       const ap = st.ap;
@@ -455,8 +456,12 @@
         const form = open ? `<form class="fin-agform" data-fin-ap="${r.id}" data-how="${st.apHow}" novalidate>
             ${st.apHow === 'transfer' ? `
               <label class="field"><span>${trRu('Сумма, ฿')}</span><input class="search" name="amount" inputmode="numeric" value="${esc(f.amount || String(r.amount))}"></label>
-              <label class="field"><span>${trRu('Способ')}</span><select class="search" name="method">${[['transfer', trRu('Перевод')], ['cash', trRu('Наличные из кассы')], ['card', trRu('Карта')]].map(([k, l]) => `<option value="${k}"${f.method === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+              <label class="field"><span>${trRu('Способ')}</span><select class="search" name="method">${[['transfer', trRu('Перевод')], ['card', trRu('Карта')]].map(([k, l]) => `<option value="${k}"${f.method === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
               <label class="field"><span>${trRu('Фото чека')}</span><input type="file" accept="image/*" data-fin-apphoto>${st.apPhoto ? `<span class="muted jr-small">✓ ${trRu('фото выбрано')}</span>` : ''}</label>`
+              : st.apHow === 'till' ? `
+              <label class="field"><span>${trRu('Сумма, ฿')}</span><input class="search" name="amount" inputmode="numeric" value="${esc(f.amount || String(r.amount))}"></label>
+              <label class="field"><span>${trRu('Фото расписки (если есть)')}</span><input type="file" accept="image/*" data-fin-apphoto>${st.apPhoto ? `<span class="muted jr-small">✓ ${trRu('фото выбрано')}</span>` : ''}</label>
+              <p class="muted jr-small">${trRu('Расход запишется на вас — наличными из кассы.')}</p>`
               : st.apHow === 'cash' ? `
               <label class="field"><span>${trRu('Сумма, ฿')}</span><input class="search" name="amount" inputmode="numeric" value="${esc(f.amount || String(Math.min(r.amount, r.cashThb)))}"></label>`
                 : `<p class="muted jr-small">${trRu('Агент увидит «выплата после окончания аренды». В этот день запрос снова придёт вам задачей.')}</p>`}
@@ -465,6 +470,7 @@
           </form>` : '';
         const buttons = ap.canClose && !open && r.state === 'open' ? `<div class="fin-ap__btns">
             <button type="button" class="btn btn--primary btn--small" data-fin-apopen="${r.id}" data-how="transfer">💸 ${trRu('Перевёл')}</button>
+            <button type="button" class="btn btn--small" data-fin-apopen="${r.id}" data-how="till">💵 ${trRu('Выдал наличными из кассы')}</button>
             <button type="button" class="btn btn--small" data-fin-apopen="${r.id}" data-how="cash"${r.cashThb > 0 ? '' : ' disabled'}>🤝 ${trRu('Зачёл из наличных агента')}</button>
             ${r.canLater ? `<button type="button" class="btn btn--small" data-fin-apopen="${r.id}" data-how="later">⏳ ${trRu('После окончания аренды')}</button>` : ''}
           </div>` : '';
@@ -510,7 +516,8 @@
       const how = form.dataset.how;
       const body = { id: Number(form.dataset.finAp), how, note: e.note?.value || '' };
       if (how !== 'later') body.amount = e.amount?.value || '';
-      if (how === 'transfer') { body.method = e.method?.value || 'transfer'; if (st.apPhoto) body.photo = st.apPhoto; }
+      if (how === 'transfer') body.method = e.method?.value || 'transfer';
+      if ((how === 'transfer' || how === 'till') && st.apPhoto) body.photo = st.apPhoto;
       st.apBusy = true;
       ctx.rerender();
       send('/agent/payout/close', JSON.stringify(body), 'application/json')
