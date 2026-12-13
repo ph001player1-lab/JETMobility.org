@@ -110,14 +110,60 @@
     /** Стоит у знакомого: где, кто, телефон, карта; за сколько предупредить */
     function parkingLine(car) {
       const p = car.parking;
-      if (!p) return '';
+      const change = canEdit() && car.vehicleId
+        ? ` · <button type="button" class="link" data-vh-pk-pick="${car.vehicleId}">${esc(t('pk.edit'))}</button>` : '';
+      if (!p) return car.vehicleId ? `<div class="vh-park">🅿 ${esc(t('pk.stand'))}: 🏢 ${esc(t('pk.atOffice'))}${change}</div>` : '';
       const parts = [
         p.person ? esc(p.person) : '',
         p.phone ? `<a href="tel:${esc(p.phone.replace(/[^\d+]/g, ''))}">${esc(p.phone)}</a>` : '',
         p.mapUrl ? `<a href="${esc(p.mapUrl)}" target="_blank" rel="noopener">🗺 ${esc(t('pk.map'))}</a>` : '',
         p.inUse ? esc(t('pk.inUseShort', { h: p.leadHours })) : ''
       ].filter(Boolean);
-      return `<div class="vh-park">🅿 ${esc(t('pk.line', { name: p.name }))}${parts.length ? ` · ${parts.join(' · ')}` : ''}</div>`;
+      return `<div class="vh-park">🅿 ${esc(t('pk.line', { name: p.name }))}${parts.length ? ` · ${parts.join(' · ')}` : ''}${change}</div>`;
+    }
+
+    /** Окно «Где стоит техника»: у офиса или одно из мест; «＋ Новое место» — форма места, потом снова сюда */
+    function parkingPick(d) {
+      const v = byId(d.vehicleId) || {};
+      const cur = d.chosen === undefined ? (v.parkingId || null) : d.chosen;
+      const list = parkings().filter((p) => !p.archived || p.id === v.parkingId);
+      const opt = (value, text, sub) => `<label class="pk-pick"><input type="radio" name="parkingId" value="${value || ''}"${(value || null) === cur ? ' checked' : ''}>
+          <span>${text}${sub ? `<br><small class="muted">${sub}</small>` : ''}</span></label>`;
+      return `
+        <form class="sheet__body vh-form" data-vh-pkpick-form novalidate>
+          <div class="sheet__head">
+            <div><div class="muted">${esc(nameOf(v))} <span class="car__plate">${esc(v.plate || '')}</span></div><h2>🅿 ${esc(t('pk.pickTitle'))}</h2></div>
+            <button type="button" class="icon-btn icon-btn--plain" data-vh-close aria-label="${esc(t('vh.close'))}">×</button>
+          </div>
+          <div class="pk-picks">
+            ${opt(null, `🏢 ${esc(t('pk.office'))}`)}
+            ${list.map((p) => opt(p.id, `🅿 ${esc(p.name)}`, [p.person, p.phone].filter(Boolean).map(esc).join(' · '))).join('')}
+          </div>
+          <div class="vh-actions"><button type="button" class="btn btn--small" data-vh-pk-new="${esc(d.vehicleId)}">＋ ${esc(t('pk.newPlace'))}</button></div>
+          <div data-vh-dmsg>${st.msg ? `<p class="vh-msg vh-msg--${st.msg.kind}" role="status">${esc(st.msg.text)}</p>` : ''}</div>
+          <div class="vh-actions">
+            <button type="submit" class="btn btn--primary">${esc(t('vh.save'))}</button>
+            <button type="button" class="btn" data-vh-close>${esc(t('vh.cancel'))}</button>
+          </div>
+        </form>`;
+    }
+
+    async function saveParkingPick(form) {
+      const vehicleId = st.dialog?.vehicleId;
+      const raw = form.querySelector('input[name=parkingId]:checked')?.value || '';
+      st.saving = true;
+      st.msg = null;
+      refreshDialogMsg();
+      try {
+        await api('/fleet/parking', { body: { vehicleId, parkingId: raw ? Number(raw) : null } });
+        st.saving = false;
+        await ctx.reload();
+        closeDialog();
+      } catch (err) {
+        st.saving = false;
+        st.msg = { kind: 'error', text: t(err.code === 'bad_parking' ? 'pk.err.parking' : 'vh.err.failed') };
+        refreshDialogMsg();
+      }
     }
 
     /** Окно «Внешние парковки»: места, техника на каждом; добавить и изменить — «Парк: меняет» */
@@ -172,7 +218,8 @@
           <div data-vh-dmsg></div>
           <div class="vh-actions">
             <button type="submit" class="btn btn--primary">${esc(t('vh.save'))}</button>
-            <button type="button" class="btn" data-vh-parkings>${esc(t('vh.cancel'))}</button>
+            ${d.back ? `<button type="button" class="btn" data-vh-pk-pick="${esc(d.back)}">${esc(t('vh.cancel'))}</button>`
+              : `<button type="button" class="btn" data-vh-parkings>${esc(t('vh.cancel'))}</button>`}
           </div>
         </form>`;
     }
@@ -196,11 +243,14 @@
       st.msg = null;
       refreshDialogMsg();
       try {
-        await api('/parkings/save', { body: data });
+        const res = await api('/parkings/save', { body: data });
         st.saving = false;
         await ctx.reload();
         st.msg = { kind: 'ok', text: t('pk.saved', { name: data.name }) };
-        await openParkings();
+        const back = st.dialog?.back;
+        // новое место из окна «Где стоит техника» — вернуться туда, новое место уже выбрано
+        if (back) openDialog({ type: 'pkpick', vehicleId: back, chosen: res?.parking?.id || null }, true);
+        else await openParkings();
         st.msg = null;
       } catch (err) {
         st.saving = false;
@@ -325,7 +375,7 @@
       st.dialog = d;
       if (!keepMsg) st.msg = null;
       const dlg = dialogEl();
-      dlg.innerHTML = d.type === 'parkings' ? parkingsView(d) : d.type === 'parking' ? parkingForm(d)
+      dlg.innerHTML = d.type === 'parkings' ? parkingsView(d) : d.type === 'parking' ? parkingForm(d) : d.type === 'pkpick' ? parkingPick(d)
         : d.type === 'check' ? checkForm(d) : d.type === 'status' ? statusForm(d) : d.kind === 'archive' ? archiveForm(d) : vehicleForm(d);
       if (!dlg.open) dlg.showModal();
       dlg.querySelector('input:not([type=hidden]), select, textarea')?.focus();
@@ -958,7 +1008,7 @@
 
     function onClick(event) {
       if (care.onClick(event)) return true;
-      const el = event.target.closest('[data-vh-new], [data-vh-edit], [data-vh-add-ws], [data-vh-archive], [data-vh-archive-edit], [data-vh-restore], [data-vh-delete], [data-vh-close], [data-vh-archive-box] > summary, [data-vh-view], [data-vh-onlyprob], [data-vh-onlycheck], [data-vh-check], [data-vh-extend], [data-vh-status], [data-vh-kind], [data-vh-model], [data-vh-doc], [data-vh-client], [data-vh-newdoc], [data-vh-planedit], [data-vh-planclose], [data-vh-planws], [data-vh-wsright], [data-vh-bookok], [data-vh-parkings], [data-vh-onlyext], [data-vh-pk-edit], [data-vh-pk-archive], [data-vh-pk-restore]');
+      const el = event.target.closest('[data-vh-new], [data-vh-edit], [data-vh-add-ws], [data-vh-archive], [data-vh-archive-edit], [data-vh-restore], [data-vh-delete], [data-vh-close], [data-vh-archive-box] > summary, [data-vh-view], [data-vh-onlyprob], [data-vh-onlycheck], [data-vh-check], [data-vh-extend], [data-vh-status], [data-vh-kind], [data-vh-model], [data-vh-doc], [data-vh-client], [data-vh-newdoc], [data-vh-planedit], [data-vh-planclose], [data-vh-planws], [data-vh-wsright], [data-vh-bookok], [data-vh-parkings], [data-vh-onlyext], [data-vh-pk-edit], [data-vh-pk-archive], [data-vh-pk-restore], [data-vh-pk-pick], [data-vh-pk-new]');
       if (!el) return false;
       const d = el.dataset;
       if (el.matches('summary')) { st.archiveOpen = !el.parentElement.open; return false; }
@@ -984,6 +1034,8 @@
       if ('vhOnlyprob' in d) { st.onlyProblems = !st.onlyProblems; ctx.rerender(); return true; }
       if ('vhOnlyext' in d) { st.onlyExternal = !st.onlyExternal; ctx.rerender(); return true; }
       if ('vhParkings' in d) { st.msg = null; openParkings(); return true; }
+      if (d.vhPkPick) { openDialog({ type: 'pkpick', vehicleId: Number(d.vhPkPick) }); return true; }
+      if (d.vhPkNew) { openDialog({ type: 'parking', parking: null, back: Number(d.vhPkNew) }); return true; }
       if (d.vhPkEdit) {
         const list = st.dialog?.list || parkings();
         openDialog({ type: 'parking', parking: d.vhPkEdit === 'new' ? null : list.find((p) => p.id === Number(d.vhPkEdit)) || parkingById(d.vhPkEdit) });
@@ -1079,6 +1131,8 @@
       if (care.onSubmit(event)) return true;
       const planForm = event.target.closest('[data-vh-planform]');
       if (planForm) { event.preventDefault(); savePlan(planForm); return true; }
+      const pickForm = event.target.closest('[data-vh-pkpick-form]');
+      if (pickForm) { event.preventDefault(); if (!st.saving) saveParkingPick(pickForm); return true; }
       const pkForm = event.target.closest('[data-vh-pk-form]');
       if (pkForm) { event.preventDefault(); if (!st.saving) saveParkingForm(pkForm); return true; }
       const form = event.target.closest('[data-vh-form], [data-vh-archive-form], [data-vh-status-form], [data-vh-check-form]');

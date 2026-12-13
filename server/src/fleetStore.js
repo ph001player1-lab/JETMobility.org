@@ -378,6 +378,23 @@ export function setRepair(id, repair, by, until) {
   return Number(q.log.run(nowIso(), by, old.plate, 'update', JSON.stringify(changes)).lastInsertRowid);
 }
 
+/**
+ * Где стоит техника, когда свободна: внешняя парковка (id) или у офиса (null) — строка «🅿 Стоянка» в карточке.
+ * Возвращает true, если поменялось. Неизвестное или убранное в архив место — FleetError('bad_parking')
+ */
+export function setVehicleParking(id, parkingInput, by) {
+  const old = q.vehicle.get(Number(id) || 0);
+  if (!old) throw new FleetError('not_found');
+  const parkingId = Number(parkingInput) > 0 ? Math.round(Number(parkingInput)) : null;
+  if (parkingId && !parkingOk(parkingId)) throw new FleetError('bad_parking');
+  if ((old.parking_id || null) === parkingId) return false;
+  const name = (pid) => (pid ? db.raw.prepare('SELECT name FROM parkings WHERE id = ?').get(pid)?.name || `#${pid}` : 'office');
+  q.setParking.run(parkingId, old.id);
+  q.log.run(nowIso(), by, old.plate, 'parking', JSON.stringify({ parking: `${name(old.parking_id)} → ${name(parkingId)}` }));
+  console.log(`Fleet: ${old.plate} parking ${name(old.parking_id)} → ${name(parkingId)} by ${by}`);
+  return true;
+}
+
 /** Запись в журнал «Парка» (видна в «Персонал» → «Журнал»): удаление статуса и т. п. */
 export function logFleet(by, plate, action, details = {}) {
   q.log.run(nowIso(), by, plate, action, JSON.stringify(details));

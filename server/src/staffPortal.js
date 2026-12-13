@@ -60,7 +60,7 @@ import { roleOf, roleNameOf, permissionsOf, can, canAny, canFixDeals, canService
 import { accessOverview, saveRole, deleteRole, saveStaff, deleteStaff, importStaffList, AccessError, staffEmailsWithRole } from './access.js';
 import { financeReport, saveLoans } from './finance.js';
 import { soldList, markSold, unmarkSold, markSoldList, isSold, SoldError } from './sold.js';
-import { listVehicles, saveVehicle, deleteVehicle, fleetLog, getVehicle, setRepair, FleetError } from './fleetStore.js';
+import { listVehicles, saveVehicle, deleteVehicle, fleetLog, getVehicle, setRepair, setVehicleParking, FleetError } from './fleetStore.js';
 import { listParkings, parkingMap, saveParking, archiveParking, ParkingError } from './parkings.js';
 import { addStatusEvent, eventReport, setEventWa, recentEvents, invalidateStatuses, sameModel, addCheck, addBookingCheck, StatusError, editEvent, getEvent, setStatusFix, markEventCorrection, confirmAfterEvent } from './vehicleStatus.js';
 import { vehiclePayments } from './vehiclePay.js';
@@ -1416,6 +1416,15 @@ async function parkingSave(staff, req, res) {
   sendJson(res, 200, { parking });
 }
 
+/** POST /api/staff/fleet/parking { vehicleId, parkingId } — где стоит техника: место (id) или у офиса (null) */
+async function fleetParkingSet(staff, req, res) {
+  if (!can(staff, 'fleet.edit')) throw new HttpError(403, 'read_only');
+  const body = await readJson(req);
+  const changed = fleetCall(() => setVehicleParking(body.vehicleId, body.parkingId, staff.email));
+  if (changed) invalidateFleet();
+  sendJson(res, 200, { ok: true, changed });
+}
+
 /** POST /api/staff/parkings/archive { id, archived } — убрать место из списка (или вернуть) */
 async function parkingArchive(staff, req, res) {
   if (!can(staff, 'fleet.edit')) throw new HttpError(403, 'read_only');
@@ -1947,6 +1956,7 @@ const ROUTES = {
   'POST /api/staff/rent-link': signedIn(rentLinkRoute),
   'POST /api/staff/fleet/check': signedIn(fleetCheckRoute),
   'POST /api/staff/fleet/booking-check': signedIn(fleetBookingCheckRoute),
+  'POST /api/staff/fleet/parking': signedIn(fleetParkingSet),
   'POST /api/staff/fleet/past-rent': signedIn(async (staff, req, res) => { await pastRentRoute(staff, req, res); resetProblemsCache(); }),
   'POST /api/staff/fleet/vehicle/delete': signedIn(fleetVehicleDelete),
   'GET /api/staff/fleet/service': signedIn(fleetServiceGet),

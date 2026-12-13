@@ -1112,7 +1112,7 @@ window.STAFF_I18N.en = {
   "pk.notInUse": "just keeps it",
   "pk.line": "External parking: {name}",
   "pk.title": "External parking",
-  "pk.tip": "Our vehicles kept by friends: offered to clients as usual; when rented, the friend hands the vehicle over. The place is chosen in the vehicle card (✏️ Edit → «Where it stands when free»).",
+  "pk.tip": "Our vehicles kept by friends: offered to clients as usual; when rented, the friend hands the vehicle over. The place is chosen in the vehicle card: the «🅿 Parking» line → «Edit».",
   "pk.empty": "No places yet.",
   "pk.add": "Add a place",
   "pk.archived": "Removed places ({n})",
@@ -4188,4 +4188,8 @@ window.STAFF_I18N.en = {
   "op.sameShort.group": "from group {date}",
   "op.sameShort.card": "already in card",
   "tm.j.fl.past_rent": "Fleet: entered a past rental",
+  "pk.stand": "Parking",
+  "pk.atOffice": "at the office",
+  "pk.pickTitle": "Where the vehicle stands",
+  "pk.newPlace": "New place",
 };

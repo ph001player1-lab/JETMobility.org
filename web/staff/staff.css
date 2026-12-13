@@ -4161,3 +4161,7 @@ body.gm-incity .as-dockbar { display: none; }
 .mcrm-c.mcrm-c--staff { border-style: dashed; border-color: color-mix(in srgb, var(--muted) 55%, var(--line)); box-shadow: none; }
 /* Значки WhatsApp / Telegram (logos.js) */
 .ch-logo { display: inline-block; vertical-align: -3px; flex: none; }
+.pk-picks { display: grid; gap: 6px; margin: 8px 0; }
+.pk-pick { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; cursor: pointer; }
+.pk-pick input { margin-top: 3px; }
+.pk-pick:has(input:checked) { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 8%, transparent); }
