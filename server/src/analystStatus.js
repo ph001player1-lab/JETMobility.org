@@ -15,7 +15,9 @@
  *  - group_service_done — в рабочей группе «ремонт закончен / готова к аренде» с номером после того, как
  *    техника встала в ремонт: Автопрокат тоже «свободна» (или сверка выключена) — снимает сам (95),
  *    иначе спрашивает (80);
- *  - ws_only_booking — бронь на будущее есть только в Автопрокате: внести в портал или «Брони нет».
+ *  - ws_only_booking — бронь на будущее есть только в Автопрокате: внести в портал или «Брони нет»;
+ *  - даты брони в портале, Автопрокате и рабочей группе разные, бронь пересекается с арендой или другой
+ *    бронью — analystBookings.js.
  * ============================================================================
  */
 import * as db from './db.js';
@@ -25,8 +27,9 @@ import { getWsSnapshot, wsCompareOn } from './ws/sync.js';
 import { serviceDoneOf } from './journal/parse.js';
 import { getVehicle, setRepair, restoreRepair } from './fleetStore.js';
 import { addStatusEvent, undoEvent, addCheck, lastCheckOf, repairStarts, ignoreWsBooking } from './vehicleStatus.js';
+import { BOOKING_RULES, isBookingMode, bookingRuleProposals, bookingOptions, applyBookingOption, bookingRuleValid } from './analystBookings.js';
 
-export const STATUS_RULES = { group_service_done: 95, ws_only_booking: 60 };
+export const STATUS_RULES = { group_service_done: 95, ws_only_booking: 60, ...BOOKING_RULES };
 const WAIT_MIN = 180;          // рабочих минут: бронь только в Автопрокате — ждём, вдруг её внесут в портал сами
 const TEXT_MAX = 200;
 
@@ -99,6 +102,8 @@ export function statusRuleProposals(snap, now, out, hyps, handled) {
       handled.add(key);
       continue;
     }
+    // Даты будущих броней (портал, Автопрокат, группа) и пересечения броней в портале
+    bookingRuleProposals({ ...car, bookingChecks: wsOn ? car.bookingChecks : [] }, now, out, hyps);
     if (!wsOn) continue;
     for (const b of car.wsOnly || []) {
       const since = wsChangedMs(car.plate);
@@ -130,6 +135,7 @@ const STATUS_ORDER = ['free', 'service', 'rent', 'reserve'];
  * form (открыть окно портала с машиной и датами)
  */
 export function statusOptions(d, car, now = Date.now()) {
+  if (isBookingMode(d)) return bookingOptions(d);
   if (d.mode === 'ws_booking') {
     return [
       { key: 'reserve', status: 'reserve', from: d.from, to: d.to || d.seen || null, srcs: ['ws'], act: 'form' },
@@ -164,6 +170,7 @@ export function statusOptions(d, car, now = Date.now()) {
 export function bestKey(d, options) {
   const b = d.best;
   if (b === undefined || b === null) return null;
+  if (isBookingMode(d)) return options.some((o) => o.key === String(b)) ? String(b) : null;
   const key = b === 'portal' ? d.portalStatus : b === 'ws' ? d.wsStatus : String(b);
   return options.some((o) => o.key === key) ? key : null;
 }
@@ -183,6 +190,7 @@ export function statusView(d, car, now = Date.now()) {
 
 /** Ключ ответа → вариант (старые ответы «portal» / «ws» — тоже) */
 export function optionOf(d, options, answer) {
+  if (isBookingMode(d)) return options.find((x) => x.key === answer) || null;
   const key = answer === 'portal' ? d.portalStatus : answer === 'ws' ? d.wsStatus : answer;
   const o = options.find((x) => x.key === key);
   if (o) return o;
@@ -199,6 +207,7 @@ export function optionOf(d, options, answer) {
  * Возвращает, что нужно для отмены. act 'form' сервер не делает (это окно портала) — HttpError у вызывающего
  */
 export function applyStatusOption(o, { car, d, by, note }) {
+  if (String(o.act).startsWith('book_')) return applyBookingOption(o, { car, d, by });
   if (o.act === 'portal') {
     if (car?.needsCheck) addCheck(car, 'portal', by, note);
     return { checkId: car?.needsCheck ? lastCheckOf(car.plate)?.id || null : null };
@@ -232,6 +241,7 @@ export function undoEndService(d, staff) {
 
 /** Вопрос ещё в силе? (ремонт ещё стоит и начался до сообщения; бронь только в Автопрокате ещё есть) */
 export function statusRuleValid(d, car) {
+  if (isBookingMode(d)) return bookingRuleValid(d, car);
   if (d.mode === 'service_done') {
     const v = getVehicle(d.vehicleId);
     if (!v || v.repair !== 'in_repair') return false;

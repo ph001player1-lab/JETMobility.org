@@ -90,10 +90,13 @@ export async function evidenceOf({ plate = '', msg = '', docs = [], from = '', a
       const st = car.portalStatus || car.status || null;
       // Ремонт — его даты (с начала ремонта до «до»), а не даты ближайшей брони (у неё свой держатель)
       const svc = st === 'service' && car.repair;
+      // Свободна сейчас — без дат и клиента: у свободной машины держатель — ближайшая бронь,
+      // читалось бы «Свободно · 18.12 → 22.12». Брони видны в календаре ниже
+      const free = st === 'free';
       out.portal = {
         status: st,
-        from: svc ? (car.repair.from ? dayOf(Date.parse(car.repair.from)) : null) : h?.from || null,
-        to: svc ? car.repair.until || null : h?.to || (car.repair?.until ?? null), client: svc ? null : clientName(h?.client),
+        from: free ? null : svc ? (car.repair.from ? dayOf(Date.parse(car.repair.from)) : null) : h?.from || null,
+        to: free ? null : svc ? car.repair.until || null : h?.to || (car.repair?.until ?? null), client: svc || free ? null : clientName(h?.client),
         returnAt: car.returnAt || null, overdue: Boolean(car.overdue),
         source: car.source ? { kind: car.source.kind, by: car.source.by || null, at: car.source.at || null } : null
       };

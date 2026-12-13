@@ -41,6 +41,9 @@ const TEXTS = {
     planned: '📝 предлагает: {what} · {pct}% — пробный режим, нужно «Применить»',
     fixed: '✅ исправил сам {at}: {what}',
     'st.free': 'свободна', 'st.service': 'в сервисе', 'st.rent': 'в аренде', 'st.reserve': 'бронь', 'st.none': 'брони нет',
+    'st.two': 'две разные брони (вторая {x})', 'st.b_done': 'бронь {x} выполнена — клиент взял раньше', 'st.b_keep': 'верна бронь {x}, другая — дубль',
+    'st.b_other': 'разные клиенты — нужна другая машина',
+    'w.bookMove': '{car}: бронь перенесена на {x}', 'w.bookPortal': '{car}: даты брони в портале верные',
     from: 'с {x}', until: 'до {x}',
     'w.link': 'бронь {car} → заявка #{req}', 'w.linkNone': 'бронь {car} — к какой заявке?', 'w.merge': 'объединить заявки {list} в #{main}',
     'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: какое значение {field}?',
@@ -53,7 +56,8 @@ const TEXTS = {
     'h.repairLate': '⏳ следит за рабочей группой: напишут «ремонт закончен» с номером — снимет ремонт сам. Иначе механику продлить дату',
     'h.repairNoDate': '📌 нужна дата «до» от механика — Аналитик её не знает',
     'h.repairOverlap': '📌 нужно ваше решение: клиенту другая техника или ремонт короче',
-    'h.bookingDates': '📌 даты брони в портале и Автопрокате разные — пока выбираете вы в «Парке» (в плане: спрашивать в группе)',
+    'h.bookingOverlap': '⏳ спросит вас через 3 рабочих часа: тот же клиент взял раньше (бронь выполнена), дубль брони или другой клиент',
+    'h.bookingDates': '⏳ через 3 рабочих часа сверит с рабочей группой: сообщение группы совпало с Автопрокатом и оно новее — перенесёт бронь в портале сам, совпало с порталом — «Верно: портал»; не уверен — спросит вас',
     'h.tax': '⏳ ищет продление: расход «Налог» или «Страховка» по машине, новая дата или фото документа в группах. Нашёл — внесёт сам (не уверен — спросит вас); ничего нет — спросит в рабочей группе (до 3 вопросов в день)',
     'h.fleetCard': '⏳ ищет машину в рабочей группе, в портале и Автопрокате и спросит вас, что сделать (сам карточки не правит)',
     'h.fleetSelf': '📌 вы ответили «по-другому» — поправьте карточку в «Парке» или в Автопрокате',
@@ -79,6 +83,9 @@ const TEXTS = {
     planned: '📝 proposes: {what} · {pct}% — trial mode, press «Apply»',
     fixed: '✅ fixed it {at}: {what}',
     'st.free': 'free', 'st.service': 'in service', 'st.rent': 'rented', 'st.reserve': 'booking', 'st.none': 'no booking',
+    'st.two': 'two different bookings (the second one {x})', 'st.b_done': 'booking {x} is done — the client took it earlier', 'st.b_keep': 'booking {x} is right, the other one is a duplicate',
+    'st.b_other': 'different clients — another vehicle is needed',
+    'w.bookMove': '{car}: booking moved to {x}', 'w.bookPortal': '{car}: booking dates in the portal are right',
     from: 'since {x}', until: 'until {x}',
     'w.link': 'booking {car} → request #{req}', 'w.linkNone': 'booking {car} — which request?', 'w.merge': 'merge requests {list} into #{main}',
     'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: which {field}?',
@@ -91,7 +98,8 @@ const TEXTS = {
     'h.repairLate': '⏳ watches the work group: «repair finished» with the plate — ends the repair itself. Otherwise the mechanic extends the date',
     'h.repairNoDate': '📌 needs the «until» date from the mechanic — the Analyst does not know it',
     'h.repairOverlap': '📌 needs your decision: another vehicle for the client or a shorter repair',
-    'h.bookingDates': '📌 booking dates differ in the portal and Avtoprokat — you choose in «Fleet» for now (planned: ask the group)',
+    'h.bookingOverlap': '⏳ will ask you after 3 working hours: the same client took it earlier (booking done), a duplicate booking or another client',
+    'h.bookingDates': '⏳ after 3 working hours checks the work group: the group message matches Avtoprokat and is newer — moves the portal booking itself, matches the portal — «Correct: portal»; not sure — asks you',
     'h.tax': '⏳ looks for the renewal: a «Tax» or «Insurance» expense for the vehicle, a new date or a document photo in the groups. Found — enters it (not sure — asks you); nothing — asks in the work group (up to 3 questions a day)',
     'h.fleetCard': '⏳ looks for the vehicle in the work group, the portal and Avtoprokat and will ask you what to do (does not edit cards himself)',
     'h.fleetSelf': '📌 you answered «something else» — fix the card in «Fleet» or in Avtoprokat',
@@ -117,6 +125,9 @@ const TEXTS = {
     planned: '📝 เสนอ: {what} · {pct}% — โหมดทดลอง กด «ใช้»',
     fixed: '✅ แก้เองแล้ว {at}: {what}',
     'st.free': 'ว่าง', 'st.service': 'อยู่ในศูนย์บริการ', 'st.rent': 'ให้เช่าอยู่', 'st.reserve': 'จอง', 'st.none': 'ไม่มีการจอง',
+    'st.two': 'การจองสองรายการ (รายการที่สอง {x})', 'st.b_done': 'การจอง {x} เสร็จแล้ว — ลูกค้ารับรถก่อน', 'st.b_keep': 'การจอง {x} ถูก อีกรายการซ้ำ',
+    'st.b_other': 'ลูกค้าต่างกัน — ต้องใช้รถคันอื่น',
+    'w.bookMove': '{car}: ย้ายการจองเป็น {x}', 'w.bookPortal': '{car}: วันที่จองในพอร์ทัลถูกต้อง',
     from: 'ตั้งแต่ {x}', until: 'ถึง {x}',
     'w.link': 'การจอง {car} → คำขอ #{req}', 'w.linkNone': 'การจอง {car} — คำขอไหน?', 'w.merge': 'รวมคำขอ {list} เข้า #{main}',
     'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: {field} ค่าไหน?',
@@ -129,7 +140,8 @@ const TEXTS = {
     'h.repairLate': '⏳ ดูกลุ่มงาน: ถ้าเขียน «ซ่อมเสร็จ» พร้อมทะเบียน — จบการซ่อมเอง ไม่งั้นช่างต่อวันที่',
     'h.repairNoDate': '📌 ต้องมีวันที่ «ถึง» จากช่าง — Analyst ไม่รู้',
     'h.repairOverlap': '📌 ต้องให้คุณตัดสิน: รถคันอื่นให้ลูกค้า หรือซ่อมให้สั้นลง',
-    'h.bookingDates': '📌 วันที่จองในพอร์ทัลและ Avtoprokat ต่างกัน — ตอนนี้คุณเลือกใน «Fleet» (แผน: ถามในกลุ่ม)',
+    'h.bookingOverlap': '⏳ จะถามคุณหลัง 3 ชั่วโมงทำงาน: ลูกค้าคนเดิมรับรถก่อน (การจองเสร็จ) การจองซ้ำ หรือคนละลูกค้า',
+    'h.bookingDates': '⏳ หลัง 3 ชั่วโมงทำงานจะเทียบกับกลุ่มงาน: ข้อความกลุ่มตรงกับ Avtoprokat และใหม่กว่า — ย้ายการจองในพอร์ทัลเอง ตรงกับพอร์ทัล — «ถูก: พอร์ทัล» ไม่แน่ใจ — ถามคุณ',
     'h.tax': '⏳ หาการต่ออายุ: ค่าใช้จ่าย «ภาษี» หรือ «ประกัน» ของรถ วันที่ใหม่หรือรูปเอกสารในกลุ่ม เจอแล้ว — กรอกเอง (ไม่แน่ใจ — ถามคุณ) ไม่เจอ — ถามในกลุ่มงาน (ไม่เกิน 3 คำถามต่อวัน)',
     'h.fleetCard': '⏳ ค้นหารถในกลุ่มงาน พอร์ทัล และ Avtoprokat แล้วจะถามคุณว่าจะทำอะไร (ไม่แก้การ์ดเอง)',
     'h.fleetSelf': '📌 คุณตอบ «อย่างอื่น» — แก้การ์ดใน «Fleet» หรือใน Avtoprokat',
@@ -181,7 +193,10 @@ const bkDay = (x) => (!x ? '' : String(x).length <= 10 ? String(x) : new Date(Da
 /** Статус словами: «свободна с 10 дек., 18:55», «бронь 15.12–23.12» */
 function statusText(o, tx) {
   if (!o) return '';
-  if (o.status === 'reserve') return `${tx.t('st.reserve')} ${tx.at(bkDay(o.from))}–${tx.at(bkDay(o.to))}`;
+  const span = (a, b) => `${tx.at(bkDay(a))}–${tx.at(bkDay(b))}`;
+  if (o.status === 'reserve') return `${tx.t('st.reserve')} ${span(o.from, o.to)}`;
+  if (o.status === 'two' || o.status === 'b_done' || o.status === 'b_keep') return tx.t(`st.${o.status}`, { x: span(o.from, o.to) });
+  if (o.status === 'b_other') return tx.t('st.b_other');
   return [tx.t(`st.${o.status}`), o.from ? tx.t('from', { x: tx.at(o.from) }) : '', o.to ? tx.t('until', { x: tx.at(o.to) }) : ''].filter(Boolean).join(' ');
 }
 
@@ -225,6 +240,9 @@ export function fleetWhat(d, pick, tx) {
 }
 
 function actionWhat(kind, d, tx) {
+  if (kind === 'status' && d.mode === 'booking_dates') {
+    return d.moved ? tx.t('w.bookMove', { car: carOf(d), x: `${tx.at(d.moved.from)}–${tx.at(d.moved.to)}` }) : tx.t('w.bookPortal', { car: carOf(d) });
+  }
   if (kind === 'status') return d.mode === 'service_done' ? tx.t('w.svcDone', { car: carOf(d), at: tx.at(d.msgAt) }) : tx.t('w.portal', { car: carOf(d) });
   if (kind === 'link') return tx.t('w.link', { car: carOf(d.c || {}), req: d.requestId });
   if (kind === 'field') return tx.t('w.field', { car: carOf(d), field: tx.field(d.field), value: valueOf(d.field, d.value) });
@@ -239,7 +257,7 @@ function actionWhat(kind, d, tx) {
 const FAMILY = {
   needs_check: 'status', ws_extended: 'status', booking_dates: 'status', booking_not_issued: 'status', rent_overdue: 'status',
   repair_late: 'status', repair_no_date: 'status', long_service: 'status', repair_overlap: 'status', ws_wait: 'status',
-  agent_ask: 'status', analyst_unclear: 'status', analyst_followup: 'status',
+  agent_ask: 'status', analyst_unclear: 'status', analyst_followup: 'status', booking_overlap: 'status',
   tax: 'docs', not_in_sheet: 'fleet', not_in_ws: 'fleet', model_diff: 'fleet',
   req_link_ask: 'requests', req_unlinked: 'requests', req_no_answer: 'requests', req_not_delivered: 'requests'
 };
@@ -250,7 +268,7 @@ const FLEET_MODE = { not_in_ws: 'nows', not_in_sheet: 'nosheet', model_diff: 'mo
 const HINT = {
   needs_check: 'h.needsCheck', ws_extended: 'h.wsExtended', booking_dates: 'h.bookingDates', booking_not_issued: 'h.notIssued',
   rent_overdue: 'h.overdue', repair_late: 'h.repairLate', long_service: 'h.repairLate', repair_no_date: 'h.repairNoDate',
-  repair_overlap: 'h.repairOverlap', ws_wait: 'h.wsWait', agent_ask: 'h.agentAsk', analyst_unclear: 'h.unclear', analyst_followup: 'h.followup',
+  repair_overlap: 'h.repairOverlap', booking_overlap: 'h.bookingOverlap', ws_wait: 'h.wsWait', agent_ask: 'h.agentAsk', analyst_unclear: 'h.unclear', analyst_followup: 'h.followup',
   tax: 'h.tax', not_in_sheet: 'h.fleetCard', not_in_ws: 'h.fleetCard', model_diff: 'h.fleetCard',
   req_link_ask: 'h.reqLink', req_unlinked: 'h.reqLink', req_no_answer: 'h.reqAnswer', req_not_delivered: 'h.reqAnswer',
   analyst_plan: 'h.plan', blacklist: 'h.blacklist'

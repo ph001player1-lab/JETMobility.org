@@ -188,6 +188,31 @@ function bookingDateProblems(tx, snapshot, now) {
   return problems;
 }
 
+/**
+ * В портале бронь пересекается с арендой или с другой бронью (не с ремонтом — это repair_overlap) — ошибка продажам:
+ * тот же клиент взял раньше, дубль брони или клиенту нужна другая машина. Аналитик спрашивает владельца (analystBookings.js)
+ */
+function bookingOverlapProblems(tx, snapshot) {
+  const problems = [];
+  const dm = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}` : '…');
+  for (const car of snapshot.cars) {
+    const plan = car.plan || [];
+    for (const [i, j] of car.conflicts || []) {
+      const a = plan[i];
+      const b = plan[j];
+      if (!a || !b || a.kind === 'service' || b.kind === 'service' || (a.kind !== 'reserve' && b.kind !== 'reserve')) continue;
+      const [x, y] = b.kind === 'rent' ? [b, a] : [a, b];
+      const what = (p) => `${tx.t(p.kind === 'rent' ? 'bookingOverlap.rent' : 'bookingOverlap.reserve')} ${dm(p.from)}–${dm(p.to)}`;
+      problems.push({
+        group: 'bookings', code: 'booking_overlap', level: 'error', target: { tab: 'fleet', q: car.plate }, plate: car.plate,
+        title: tx.t('bookingOverlap.title', { car: carName(car) }),
+        detail: tx.t(x.kind === 'rent' ? 'bookingOverlap.detailRent' : 'bookingOverlap.detail', { a: what(x), b: what(y) })
+      });
+    }
+  }
+  return problems;
+}
+
 /** Налог и ОСАГО техники: истёк — ошибка, истекает за 30 дней — предупреждение (продлить заранее) */
 function taxProblems(tx, now) {
   const today = bangkokIso(now);
@@ -680,6 +705,7 @@ export async function collectProblems(now = Date.now(), lang = 'en') {
     ...(portal ? vehicleProblems(tx, portal, now) : []),
     ...(portal ? repairProblems(tx, portal) : []),
     ...(portal ? bookingDateProblems(tx, portal, now) : []),
+    ...(portal ? bookingOverlapProblems(tx, portal) : []),
     ...(snapshot ? matchProblems(tx, snapshot, fleet) : []),
     ...priceProblems(tx, fleet),
     ...(await websiteProblems(tx, fleet).catch(() => [])),

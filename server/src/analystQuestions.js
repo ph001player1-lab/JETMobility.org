@@ -709,6 +709,17 @@ const carEn = (x) => [x?.model, x?.plate ? `#${x.plate}` : ''].filter(Boolean).j
 export function hypQuestionText(h) {
   const d = h.data || {};
   if (h.kind === 'status' && d.mode === 'service_done') return `${carEn(d)}: is the repair finished and is it free now? The portal still shows «service».`;
+  if (h.kind === 'status' && d.mode === 'booking_dates') {
+    const ws = `${dm(d.wsFrom)}–${d.wsTo ? dm(d.wsTo) : '…'}`;
+    const g = d.group && !d.eqP && !d.eqW ? `, the group message says ${dm(d.group.from)}–${dm(d.group.to)}` : '';
+    return `${carEn(d)}: booking dates differ — portal ${dm(d.portalFrom)}–${dm(d.portalTo)}, Avtoprokat ${ws}${g}. Which dates are right${d.touch ? ', or are these two different bookings' : ''}?`;
+  }
+  if (h.kind === 'status' && d.mode === 'book_overlap' && d.type === 'rent') {
+    return `${carEn(d)}: booking ${dm(d.b?.from)}–${dm(d.b?.to)} overlaps the current rental ${dm(d.a?.from)}–${dm(d.a?.to)}. Did the same client take it earlier (booking done), or is it another client who needs a different vehicle?`;
+  }
+  if (h.kind === 'status' && d.mode === 'book_overlap') {
+    return `${carEn(d)}: two bookings overlap — ${dm(d.a?.from)}–${dm(d.a?.to)} and ${dm(d.b?.from)}–${dm(d.b?.to)}. Is one of them a duplicate (which dates are right), or are these two clients?`;
+  }
   if (h.kind === 'status' && d.mode === 'ws_booking') return `${carEn(d)}: is there a booking ${d.from || '?'} – ${d.to || d.seen || '?'}? It is only in Avtoprokat, not in the portal.`;
   if (h.kind === 'status') return `${carEn(d)}: the portal shows «${d.portalStatus || '?'}», Avtoprokat shows «${d.wsStatus || '?'}». Which is right now?`;
   if (h.kind === 'link') {

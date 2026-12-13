@@ -70,6 +70,9 @@ const q = {
   addBookingCheck: db.raw.prepare(`INSERT INTO booking_checks (sig, plate_key, choice, by_email, by_name, at) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(sig) DO UPDATE SET choice = excluded.choice, by_email = excluded.by_email, by_name = excluded.by_name, at = excluded.at`),
   fixes: db.raw.prepare('SELECT * FROM status_fixes'),
+  fix: db.raw.prepare('SELECT * FROM status_fixes WHERE ref = ?'),
+  fixDel: db.raw.prepare('DELETE FROM status_fixes WHERE ref = ?'),
+  removeBookingCheck: db.raw.prepare('DELETE FROM booking_checks WHERE sig = ?'),
   fixSet: db.raw.prepare(`INSERT INTO status_fixes (ref, date_from, date_to, client_name, client_phone, by_name, at) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(ref) DO UPDATE SET date_from = excluded.date_from, date_to = excluded.date_to, client_name = excluded.client_name,
       client_phone = excluded.client_phone, by_name = excluded.by_name, at = excluded.at`),
@@ -152,6 +155,9 @@ function histories() {
   const fixes = new Map(q.fixes.all().map((f) => [f.ref, f]));
   // Удалённые админом (аренда или бронь из отчёта группы — ошибка): отчёт по этой технике не считаем
   const hidden = hiddenRefs();
+  // Ответы Аналитику о брони, которая пересекается с арендой или другой бронью: «выполнена» (клиент взял раньше)
+  // или «дубль» (та же бронь второй раз, с другими датами) — bookingMarks()
+  const marks = bookingMarks();
   for (const r of q.reports.all(...REPORT_KINDS)) {
     if (hidden.has(`group:${r.id}:${keyOf(r.plate)}`)) continue;
     const f = parseJson(r.data).fields || {};
@@ -231,9 +237,11 @@ function histories() {
         break;
       case 'booking': case 'p_reserve':
         if (it.role === 'main' || it.src === 'portal') {
+          // Дубль другой брони (ответ Аналитику) — не бронь
+          if (marks[`${it.src}:${it.ref}`]?.kind === 'dup') break;
           const from = it.from || dayOf(it.ts);
           const b = { from, to: it.to && it.to >= from ? it.to : from, at: it.ts, src: it.src, ref: it.ref, client: it.client || null, contact: it.contact || null, docId: it.docId || null, fixed: it.fixed || false,
-            by: it.by || null, opId: it.opId || null, note: it.note || null };
+            by: it.by || null, opId: it.opId || null, note: it.note || null, fixAt: it.fixAt || null };
           // Та же бронь второй раз (те же даты, клиент тот же или не указан) — одна бронь
           const twin = st.allBookings.find((x) => x.from === b.from && x.to === b.to && (!personOf(x) || !personOf(b) || sameClient(x, b)));
           if (twin) {
@@ -250,7 +258,10 @@ function histories() {
     // Клиент приехал раньше брони и взял технику на те же дни: его бронь внутри аренды — выполнена
     if (st.rent && st.rent.until && st.bookings.length) {
       const startDay = dayOf(st.rent.start);
-      const mine = st.bookings.filter((b) => sameClient(b, st.rent) && b.from >= addDays(startDay, -1) && b.to <= addDays(st.rent.until, 1));
+      // …или владелец ответил Аналитику «бронь выполнена — клиент взял раньше» (бронь начинается внутри аренды)
+      const mine = st.bookings.filter((b) => b.from >= addDays(startDay, -1) && (
+        (sameClient(b, st.rent) && b.to <= addDays(st.rent.until, 1))
+        || (marks[`${b.src}:${b.ref}`]?.kind === 'done' && b.from <= addDays(st.rent.until, 1))));
       for (const b of mine) { b.issued = { ts: st.rent.opener.ts, src: st.rent.src, ref: st.rent.ref }; st.rent.bookings.push(b); }
       if (mine.length) st.bookings = st.bookings.filter((b) => !mine.includes(b));
     }
@@ -365,18 +376,26 @@ export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOver
       .map((x) => ({ seg: x, from: dayOf(x.from), to: dayOf(x.to - 1), open: wsWinTo !== null && x.to >= wsWinTo - 60000 }));
     const wsHidden = new Set();
     const bookingChecks = [];
+    // Бронь Автопроката, которая совпала с одной бронью портала, с другой бронью портала не сравниваем
+    // (две брони подряд: день сдачи одной — день выдачи другой — не «даты разные»)
+    const sameAs = (b, x) => x.from === b.from && (x.open ? b.to >= x.to : x.to === b.to);
+    const matched = new Set(wsBook.filter((x) => bookings.some((b) => sameAs(b, x))).map((x) => x.seg));
     for (const b of bookings) {
       if (wsWinTo === null || dayStart(b.from) >= wsWinTo) continue;
-      const cross = wsBook.filter((x) => x.from <= b.to && b.from <= x.to);
-      const same = cross.find((x) => x.from === b.from && (x.open ? b.to >= x.to : x.to === b.to));
+      const same = wsBook.find((x) => sameAs(b, x));
       if (same) { wsHidden.add(same.seg); continue; }
+      const cross = wsBook.filter((x) => !matched.has(x.seg) && x.from <= b.to && b.from <= x.to);
       if (!cross.length) continue;
       const x = cross[0];
       const sig = `${key}|${b.src}:${b.ref}|${b.from}|${b.to}|${x.from}|${x.open ? 'open' : x.to}`;
       const ok = bookingOk.get(sig);
       if (ok) wsHidden.add(x.seg);
+      // portalAt — когда бронь портала внесли или поправили, wsAt — когда в Автопрокате последний раз меняли машину (Аналитик)
+      const portalAt = Math.max(b.at || 0, b.fixAt || 0);
       bookingChecks.push({ sig, src: b.src, ref: b.ref, portalFrom: b.from, portalTo: b.to, wsFrom: x.from, wsTo: x.open ? null : x.to, wsSeen: x.to,
-        since: new Date(Math.max(b.at || 0, wsChanged.get(key) || 0) || now).toISOString(),
+        since: new Date(Math.max(portalAt, wsChanged.get(key) || 0) || now).toISOString(),
+        portalAt: portalAt ? new Date(portalAt).toISOString() : null, wsAt: wsChanged.get(key) ? new Date(wsChanged.get(key)).toISOString() : null,
+        opId: b.opId || null, dups: (b.dups || []).map((d) => ({ src: d.src, ref: d.ref })),
         checked: ok ? { by: ok.by_name || ok.by_email, at: ok.at } : null });
     }
     // Будущее в Автопрокате (кроме совпавшего с бронью портала и проверенного «Верно: портал») — в календаре пунктиром
@@ -539,8 +558,8 @@ function planOf(h, bookings, u, wsSegs, now, wsRightAt = null) {
   if (wsRightAt !== null) {
     bookings = bookings.filter((b) => !wrong(dayStart(b.from), dayStart(b.to) + DAY_MS));
   }
-  if (h.rent && !wrong(h.rent.start, Infinity)) plan.push({ kind: 'rent', from: dayOf(h.rent.start), to: h.rent.until || null, src: h.rent.src, ref: h.rent.ref, client: who(h.rent), docId: h.rent.docId || null, fixed: h.rent.fixed || false, active: true, startTs: h.rent.start });
-  for (const b of bookings) plan.push({ kind: 'reserve', from: b.from, to: b.to, src: b.src, ref: b.ref, client: who(b), docId: b.docId || null, fixed: b.fixed || false, active: b.from <= today });
+  if (h.rent && !wrong(h.rent.start, Infinity)) plan.push({ kind: 'rent', from: dayOf(h.rent.start), to: h.rent.until || null, src: h.rent.src, ref: h.rent.ref, client: who(h.rent), docId: h.rent.docId || null, fixed: h.rent.fixed || false, active: true, startTs: h.rent.start, at: h.rent.opener?.ts || h.rent.start });
+  for (const b of bookings) plan.push({ kind: 'reserve', from: b.from, to: b.to, src: b.src, ref: b.ref, client: who(b), docId: b.docId || null, fixed: b.fixed || false, active: b.from <= today, at: Math.max(b.at || 0, b.fixAt || 0) || null, opId: b.opId || null });
   if (u.status === 'In Repair' && wsRightAt === null) {
     const until = isIso(u.repairUntil) ? (u.repairUntil < today ? today : u.repairUntil) : null;
     plan.push({ kind: 'service', from: today, to: until, src: 'card', ref: null, client: null, active: true, ...(until && until !== u.repairUntil ? { late: u.repairUntil } : {}) });
@@ -640,6 +659,35 @@ export function addBookingCheck(car, sig, staff) {
   invalidateStatuses();
   console.log(`Vehicle ${car.plate}: booking dates checked by ${staff.email} — portal is right (${c.portalFrom}–${c.portalTo}, WS ${c.wsFrom}–${c.wsTo || '…'})`);
   return c;
+}
+
+/** Убрать «Верно: портал» по датам брони (Аналитик отменил своё действие) */
+export function removeBookingCheck(sig) {
+  q.removeBookingCheck.run(String(sig));
+  invalidateStatuses();
+}
+
+/** Исправление брони или аренды из отчёта группы (что было — для «Отменить» Аналитика) */
+export const getStatusFix = (ref) => q.fix.get(String(ref)) || null;
+/** Убрать исправление: снова даты и клиент из самого отчёта */
+export function clearStatusFix(ref) {
+  q.fixDel.run(String(ref));
+  invalidateStatuses();
+}
+
+/**
+ * Брони, о которых владелец или админ ответил Аналитику: { 'src:ref': { kind: 'done' | 'dup', at, by } }.
+ * done — бронь выполнена (тот же клиент взял технику раньше, бронь внутри аренды), dup — дубль другой брони
+ */
+export function bookingMarks() {
+  try { return JSON.parse(db.getSetting('analyst.booking_marks') || '{}') || {}; } catch { return {}; }
+}
+export function setBookingMark(ref, kind, staff) {
+  const all = bookingMarks();
+  if (kind) all[String(ref)] = { kind, at: new Date().toISOString(), by: staff?.name || staff?.email || null };
+  else delete all[String(ref)];
+  db.setSetting('analyst.booking_marks', JSON.stringify(all));
+  invalidateStatuses();
 }
 
 /** Подпись брони «только в Автопрокате» (для «Брони нет»): номер и даты в WS */

@@ -30,6 +30,7 @@ import { evidenceOf } from './analystEvidence.js';
 import { plateKey, getPortalSnapshot } from './fleet.js';
 import { aiAllowed } from './itSettings.js';
 import { statusOptions, bestKey } from './analystStatus.js';
+import { isBookingMode, bookingLabel } from './analystBookings.js';
 
 export const SOURCE_ORDER = ['group', 'portal', 'acc', 'doc', 'ws'];
 const LANGS = new Set(['ru', 'en', 'th']);
@@ -61,7 +62,9 @@ const dayNum = (d) => Date.parse(`${d}T00:00:00Z`) / DAY_MS;
 /** Машина, сообщение группы, документы и строки бухгалтера по вопросу (как «Основание» во вкладке) */
 export function paramsOf(kind, d = {}) {
   if (kind === 'status') {
-    return { plate: d.plate || '', msg: d.msgId ? String(d.msgId) : '', docs: [], days: d.mode === 'ws_booking' && d.from ? [d.from, d.to || d.seen || d.from] : null };
+    const days = Array.isArray(d.days) && d.days[0] ? [d.days[0], d.days[1] || d.days[0]]
+      : d.mode === 'ws_booking' && d.from ? [d.from, d.to || d.seen || d.from] : null;
+    return { plate: d.plate || '', msg: d.msgId ? String(d.msgId) : '', docs: [], days };
   }
   if (kind === 'link') {
     const c = d.c || {};
@@ -116,6 +119,8 @@ export function optionsOf(h) {
     // Варианты — статусы словами (withStatusOptions); у каждого — источники, которые за него
     if (d.options?.length) {
       const src = { group: 'work group', portal: 'portal', ws: 'Avtoprokat' };
+      // Даты брони и пересечения броней — свои подписи (analystBookings.js)
+      if (isBookingMode(d)) return d.options.map((o) => ({ key: o.key, label: `${bookingLabel(o)}${o.srcs.length ? ` (supported by: ${o.srcs.map((x) => src[x] || x).join(', ')})` : ''}` }));
       return d.options.map((o) => ({ key: o.key,
         label: `${o.status === 'none' ? 'no such booking, do not enter it in the portal' : o.status}${o.from ? ` from ${String(o.from).slice(0, 16).replace('T', ' ')}` : ''}${o.to ? ` until ${o.to}` : ''} (supported by: ${o.srcs.map((x) => src[x] || x).join(', ')})` }));
     }
@@ -238,7 +243,10 @@ export async function factsOf(h, { deep = false, notes = [] } = {}) {
   }
   if (ev?.portal) {
     const x = ev.portal;
-    push({ src: 'portal', at: x.source?.at || null, k: 'status', status: x.status, from: x.from, to: x.to, client: clip(x.client, 60) || null,
+    // «Свободна сейчас» — без дат: у свободной машины from/to — даты ближайшей брони, читалось бы «свободна 18.12–22.12».
+    // Сами брони — отрезками календаря ниже
+    const free = x.status === 'free';
+    push({ src: 'portal', at: x.source?.at || null, k: 'status', status: x.status, from: free ? null : x.from, to: free ? null : x.to, client: free ? null : clip(x.client, 60) || null,
       overdue: x.overdue || false, by: x.source?.by || null, via: x.source?.kind || null });
   }
   if (ev?.ws && !ev.ws.off && !ev.ws.missing) {

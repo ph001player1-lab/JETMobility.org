@@ -20,7 +20,9 @@
   const CAL_SHIFT = 14;
   const Q_ICON = { queued: '🕒', asked: '❓', answered: '✅', unclear: '🤔', expired: '⌛', escalated: '📨' };
   // Вопрос о статусе — варианты словами: значок статуса и источники, которые за него
-  const ST_ICON = { free: '✅', service: '🔧', rent: '🔑', reserve: '📅', none: '🚫' };
+  const ST_ICON = { free: '✅', service: '🔧', rent: '🔑', reserve: '📅', none: '🚫', two: '📅📅', b_done: '✔️', b_keep: '📅', b_other: '🔀' };
+  // Вопросы о броне: даты разные (портал, Автопрокат, группа), бронь пересекается с арендой или другой бронью
+  const BOOK_MODES = new Set(['booking_dates', 'book_overlap']);
   const SRC_ICON = { group: '💬', portal: '🟦', ws: '🟧' };
   const BKK_MS = 7 * 3600000;
 
@@ -35,7 +37,7 @@
     // colAll — колонки, раскрытые целиком; jAll — весь журнал; extraOpen — раскрыт блок «⚙ Настройки…»; scrollTo — куда прокрутить
     const st = { data: null, loading: false, failed: false, busy: '', msg: null, open: new Set(),
       col: null, fam: 'all', colAll: new Set(), jAll: false, extraOpen: false, scrollTo: null,
-      ev: new Map(), evFrom: new Map(), msgOpen: new Set(),
+      ev: new Map(), evFrom: new Map(), calLeft: new Map(), msgOpen: new Set(),
       reason: new Map(), hypEv: new Map(), check: new Set(), no: new Set(), noWhy: new Map(), keep: new Map() };
     // Финансовые вопросы и действия — фильтр «💰 Финансы»
     const MONEY_HYP = new Set(['pay', 'expense', 'money']);
@@ -181,6 +183,10 @@
       const ic = ST_ICON[o.status] || '❓';
       if (o.status === 'none') return `${ic} ${t('an.st.none')}`;
       if (o.status === 'reserve') return `${ic} ${t('an.st.reserve')} ${dates(bkDay(o.from), bkDay(o.to))}`.trim();
+      if (o.status === 'two') return `${ic} ${t('an.st.two', { x: dates(bkDay(o.from), bkDay(o.to)) })}`;
+      if (o.status === 'b_done') return `${ic} ${t('an.st.bDone', { x: dates(bkDay(o.from), bkDay(o.to)), rent: o.rent ? dates(bkDay(o.rent.from), bkDay(o.rent.to)) : '' })}`;
+      if (o.status === 'b_keep') return `${ic} ${t('an.st.bKeep', { x: dates(bkDay(o.from), bkDay(o.to)), dup: o.dup ? dates(bkDay(o.dup.from), bkDay(o.dup.to)) : '' })}`;
+      if (o.status === 'b_other') return `${ic} ${t('an.st.bOther')}`;
       const parts = [tOr(`an.st.${o.status}`, statusName(o.status))];
       if (o.from) parts.push(t('an.st.from', { x: atText(o.from) }));
       if (o.to) parts.push(t('an.st.until', { x: atText(o.to) }));
@@ -203,6 +209,10 @@
     function actionText(kind, d) {
       if (kind === 'link') return t('an.do.link', { what: cLine(d.c || {}), req: d.requestId ? reqLine(d.request || { id: d.requestId }) : '' });
       if (kind === 'status' && d.mode === 'service_done') return t('an.do.serviceDone', { car: car(d), at: atText(d.msgAt) });
+      if (kind === 'status' && d.mode === 'booking_dates') {
+        return d.moved ? t('an.do.bookMove', { car: car(d), was: dates(bkDay(d.portalFrom), bkDay(d.portalTo)), x: dates(bkDay(d.moved.from), bkDay(d.moved.to)) })
+          : t('an.do.bookPortal', { car: car(d), x: dates(bkDay(d.portalFrom), bkDay(d.portalTo)), ws: dates(bkDay(d.wsFrom), bkDay(d.wsTo || d.wsSeen)) });
+      }
       if (kind === 'status') {
         return t(d.src === 'group' ? 'an.do.statusGroup' : 'an.do.statusPortal', { car: car(d), portal: statusName(d.portalStatus), ws: statusName(d.wsStatus) });
       }
@@ -225,8 +235,9 @@
     /** Что показать рядом с вопросом или строкой плана: машина, сообщение группы, документы */
     function evParams(kind, d) {
       if (kind === 'status') {
-        return { plate: d.plate || '', msg: d.msgId ? String(d.msgId) : '', docs: '', cal: true,
-          days: d.mode === 'ws_booking' && d.from ? [bkDay(d.from), bkDay(d.to || d.seen || d.from)] : null };
+        const days = Array.isArray(d.days) && d.days[0] ? [bkDay(d.days[0]), bkDay(d.days[1] || d.days[0])]
+          : d.mode === 'ws_booking' && d.from ? [bkDay(d.from), bkDay(d.to || d.seen || d.from)] : null;
+        return { plate: d.plate || '', msg: d.msgId ? String(d.msgId) : '', docs: '', cal: true, days };
       }
       if (kind === 'fleet') return { plate: d.plate || '', msg: '', docs: '', cal: Boolean(d.plate) };
       if (kind === 'obs') return { plate: d.plate || '', msg: d.messageId ? String(d.messageId) : '', docs: '', cal: false };
@@ -346,6 +357,9 @@
       // Списком — только то, что на дни вопроса (±3 дня; без дат — около сегодня), остальное под «ещё N»
       const [a, b] = days || [c.today, c.today];
       const near = (it) => it.from <= addDay(b, 3) && it.to >= addDay(a, -3);
+      // С какого дня показывать полосу: дни вопроса (за 2 дня до них), иначе сегодня — прокрутка после вставки (scrollCals)
+      const pin = a >= c.from && a <= c.to ? a : c.today >= c.from && c.today <= c.to ? c.today : c.from;
+      const start = Math.max(1, col(pin) - 2);
       const all = [...c.portal.map((it) => ({ ...it, who: t('an.ev.portal') })), ...(c.ws || []).map((it) => ({ ...it, who: t('an.ev.ws') }))]
         .sort((x, y) => x.from.localeCompare(y.from));
       const li = (it) => `<li>${SEG_ICON[it.kind] || '•'} <b>${esc(it.who)}:</b> ${esc(statusName(it.kind))} ${esc(`${dShort(it.from)}–${dShort(it.to)}`)}${it.client ? ` · ${esc(it.client)}` : ''}${it.late ? ` · ⚠️ ${esc(t('an.ev.overdue'))}` : ''}</li>`;
@@ -360,7 +374,7 @@
           <button type="button" class="btn btn--small" data-an-cal="${esc(base)}" data-an-cal-to="${esc(addDay(c.from, CAL_SHIFT))}" aria-label="${esc(t('an.ev.fwd'))}">▶</button>
           <button type="button" class="an-link" data-an-cal="${esc(base)}" data-an-cal-to="">${esc(t('an.ev.today'))}</button>
         </div>
-        <div class="an-cal__scroll"><div class="an-cal__grid" style="--days:${c.days}">
+        <div class="an-cal__scroll" data-an-cal-key="${esc(`${base}|${c.from}`)}" data-an-cal-start="${start}"><div class="an-cal__grid" style="--days:${c.days}">
           <span class="an-cal__label"></span><div class="an-cal__head">${head.join('')}</div>
           ${lane(t('an.ev.portal'), c.portal, false)}${wsLane}
         </div></div>
@@ -422,7 +436,7 @@
       if (!p || (!p.plate && !p.msg && !p.docs && !p.acc)) return '';
       const accKey = p.acc ? `${p.acc.kind}:${p.acc.from}:${p.acc.to}` : '';
       const base = `${p.plate}|${p.msg}|${p.docs}|${accKey}`;
-      const from = st.evFrom.get(base) || '';
+      const from = st.evFrom.has(base) ? st.evFrom.get(base) : calFromFor(p.days);
       const key = `${base}|${from}`;
       const e = st.ev.get(key);
       if (!e) ensureEv(key, p, from);
@@ -453,8 +467,39 @@
     const WORK_Q = new Set(['queued', 'asked', 'unclear']);
 
     function render() {
+      requestAnimationFrame(() => scrollCals(document));
       return `<div class="an">${renderHead()}${renderBody()}</div>`;
     }
+
+    /** Окно календаря по умолчанию: дни вопроса дальше двух недель от сегодня — окно с недели до них */
+    function calFromFor(days) {
+      if (!days || !days[0]) return '';
+      const today = new Date().toISOString().slice(0, 10);
+      const lo = addDay(today, -14);
+      const hi = addDay(today, 13);
+      if (days[0] >= lo && (days[1] || days[0]) <= hi) return '';
+      return addDay(days[0], -7);
+    }
+    /** Мини-календарь шире экрана: сразу показать дни вопроса; после перерисовки — там, куда листали рукой */
+    function scrollCals(root) {
+      for (const el of root.querySelectorAll('.an-cal__scroll[data-an-cal-start]')) {
+        if (el.dataset.anCalDone) continue;
+        el.dataset.anCalDone = '1';
+        if (el.scrollWidth <= el.clientWidth + 1) continue;
+        const kept = st.calLeft.get(el.dataset.anCalKey);
+        if (kept !== undefined) { el.scrollLeft = kept; continue; }
+        const cell = el.querySelector(`.an-cal__head > :nth-child(${Number(el.dataset.anCalStart) || 1})`);
+        const label = el.querySelector('.an-cal__label');
+        if (!cell) continue;
+        const left = cell.getBoundingClientRect().left - el.getBoundingClientRect().left + el.scrollLeft - (label ? label.offsetWidth + 6 : 0);
+        el.scrollLeft = Math.max(0, left);
+      }
+    }
+    // Куда листали календарь рукой — запомнить (перерисовка не сбивает)
+    document.addEventListener('scroll', (e) => {
+      const el = e.target;
+      if (el instanceof Element && el.classList.contains('an-cal__scroll') && el.dataset.anCalDone) st.calLeft.set(el.dataset.anCalKey, el.scrollLeft);
+    }, true);
 
     function renderHead() {
       const d = st.data;
@@ -833,7 +878,10 @@
       } else if (h.kind === 'status' && h.status?.options?.length) {
         // Решение 13.12: спрашиваем не «где верно», а какой статус у техники сейчас
         const sv = h.status;
-        q = sv.mode === 'ws_booking' ? t('an.q.wsBook', { car: car(x), dates: dates(bkDay(x.from), bkDay(x.to || x.seen)) }) : t('an.q.statusNow', { car: car(x) });
+        q = sv.mode === 'ws_booking' ? t('an.q.wsBook', { car: car(x), dates: dates(bkDay(x.from), bkDay(x.to || x.seen)) })
+          : sv.mode === 'booking_dates' ? t('an.q.bookDates', { car: car(x) })
+            : sv.mode === 'book_overlap' ? t(x.type === 'rent' ? 'an.q.bookOverRent' : 'an.q.bookOver', { car: car(x) })
+              : t('an.q.statusNow', { car: car(x) });
         opts = sv.options.map((o) => [o.key, statusWords(o), sv.best === o.key]);
         sums = statusBlock(sv);
       } else if (h.kind === 'status') {
@@ -909,6 +957,11 @@
       if (o.act === 'ws') return t('an.chg.stWs', { status: statusWords(o) });
       if (o.act === 'end_service') return t('an.chg.stEnd', { at: atText(o.from) });
       if (o.act === 'no_booking') return t('an.chg.stNoBook');
+      if (o.act === 'book_portal') return t('an.chg.bookPortal');
+      if (o.act === 'book_move') return t('an.chg.bookMove', { x: dates(bkDay(o.from), bkDay(o.to)) }) + (o.sum ? ` ${t('an.chg.bookSum')}` : '');
+      if (o.act === 'book_done') return t('an.chg.bookDone');
+      if (o.act === 'book_dup') return t('an.chg.bookDup', { x: o.dup ? dates(bkDay(o.dup.from), bkDay(o.dup.to)) : '' });
+      if (o.act === 'book_other') return t('an.chg.bookOther');
       return tOr(`an.chg.stForm.${o.status}`, t('an.chg.stForm.free'));
     }
 
@@ -991,7 +1044,8 @@
       const dis = st.busy ? ' disabled' : '';
       const varList = m.vars.length ? `<ul class="an-vars">${m.vars.map((v) => `<li><b class="an-vars__pct">${esc(String(v.pct ?? 0))}%</b> <span>${esc(v.text)}${v.sub ? `<small class="muted">${esc(v.sub)}</small>` : ''}</span></li>`).join('')}</ul>` : '';
       const so = statusOpt(h, pick);
-      const yesOk = NOTHING.has(pick) || (h.kind === 'obs' && pick === 'keep') || (h.kind === 'status' && (pick === 'portal' || so?.act === 'portal' || so?.act === 'no_booking'));
+      const yesOk = NOTHING.has(pick) || (h.kind === 'obs' && pick === 'keep')
+        || (h.kind === 'status' && (pick === 'portal' || ['portal', 'no_booking', 'book_portal', 'book_other'].includes(so?.act)));
       const yesForm = so?.act === 'form';
       const checkOpen = st.check.has(h.id);
       const noOpen = st.no.has(h.id);
@@ -1030,6 +1084,11 @@
       if (h.kind === 'pay') return a === 'none' ? t('an.q.payNone') : rentLine((x.rentals || []).find((r) => r.key === a) || { plate: a });
       if (h.kind === 'expense') return a === 'none' ? t('an.q.expNone') : car((x.cars || []).find((c) => String(c.vehicleId) === a) || {}) || a;
       if (h.kind === 'money') return a === 'ok' ? t('an.q.mOk') : t('an.q.mPick', { src: srcName(a), sum: thb(srcSum(x, a)) });
+      if (h.kind === 'status' && BOOK_MODES.has(x.mode)) {
+        // Брони: ответ — вариант словами (даты, «две брони», «выполнена», «дубль»)
+        const o = (h.status?.options || []).find((v) => v.key === a);
+        return `${car(x)}: ${o ? statusWords(o) : tOr(`an.bk.${a}`, a)}${x.applied?.form ? ` · ${t('an.st.viaForm')}` : ''}`;
+      }
       if (h.kind === 'status') {
         // Старые ответы «portal» / «ws»; новые — статус словами (окно портала — с пометкой)
         const what = a === 'portal' ? t('an.q.portal') : a === 'ws' ? t('an.q.ws') : a === 'none' ? `${ST_ICON.none} ${t('an.st.none')}` : `${ST_ICON[a] || ''} ${tOr(`an.st.${a}`, statusName(a))}`;
@@ -1045,6 +1104,9 @@
       const d = a.data || {};
       if (a.kind === 'link') return d.why?.length ? t('an.rs.auto.match', { list: whyText(d.why) }) : '';
       if (a.kind === 'status' && d.mode === 'service_done') return t('an.rs.auto.svcDone', { text: quote(d.text) });
+      if (a.kind === 'status' && d.mode === 'booking_dates') {
+        return d.group ? t(d.moved ? 'an.rs.auto.bookWs' : 'an.rs.auto.bookPortal', { text: quote(d.group.text), at: atText(d.group.at) }) : '';
+      }
       if (a.kind === 'status') return t(d.src === 'group' ? 'an.rs.auto.group' : 'an.rs.auto.portal');
       if (a.kind === 'field') return d.from ? t('an.rs.auto.from', { from: fromName(d.from) }) : '';
       if (a.kind === 'obs') return d.aiWhy ? t('an.rs.auto.obs', { why: d.aiWhy, pct: d.aiConf ?? a.confidence }) : '';
@@ -1291,7 +1353,8 @@
       }
       const cal = el.closest('[data-an-cal]');
       if (cal) {
-        if (cal.dataset.anCalTo) st.evFrom.set(cal.dataset.anCal, cal.dataset.anCalTo); else st.evFrom.delete(cal.dataset.anCal);
+        // «Сегодня» — пустое «с» (окно вокруг сегодня), а не окно по дням вопроса
+        st.evFrom.set(cal.dataset.anCal, cal.dataset.anCalTo || '');
         rr();
         return true;
       }
@@ -1333,7 +1396,7 @@
       const fail = () => { st.msg = { error: true, text: t('an.st.noCar'), hyp: id }; rr(); };
       if (!vid) { fail(); return; }
       st.msg = null;
-      if (o?.status === 'reserve') {
+      if (o?.status === 'reserve' || o?.status === 'two') {
         pendingForm = { id, answer, at: Date.now() };
         ctx.openBooking({ vehicleId: vid, bookFrom: bkDay(o.from) || undefined, bookTo: bkDay(o.to) || undefined });
         return;
@@ -1445,6 +1508,7 @@
         ${modal.inTab ? '' : `<button type="button" class="an-link an-m__tab" data-an-mtab>🔎 ${esc(t('an.m.tab'))} ›</button>`}
       </div>`;
       dlg.scrollTop = top;
+      scrollCals(dlg);
     }
     /** Открыть карточку окном: из вкладки (inTab) или из «Обзора» и окна ⚠ (с предупреждением сверху) */
     async function openItem(type, id, problem = {}, inTab = false) {

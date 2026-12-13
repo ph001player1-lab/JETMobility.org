@@ -49,6 +49,7 @@ import { isSold } from './sold.js';
 import { tail9 } from './agentClients.js';
 import * as ws from './ws/api.js';
 import { STATUS_RULES, statusRuleProposals, statusOptions, statusView, optionOf, bestKey, applyStatusOption, undoEndService, statusRuleValid } from './analystStatus.js';
+import { isBookingMode, undoBooking } from './analystBookings.js';
 import { MONEY_RULES, MONEY_KINDS, moneyProposals, moneyStillValid, moneyApply, moneyUndo, MONEY_ANSWERS, moneyDecide, moneyVerdict, moneyWhat } from './analystMoney.js';
 import { DOC_RULES, docProposals, renewalValid, writeDoc, undoDoc } from './analystDocs.js';
 import { FLEET_RULES, fleetProposals, FLEET_ANSWERS, fleetStillValid, fleetDecide } from './analystFleet.js';
@@ -437,6 +438,17 @@ async function apply(p, snap) {
     try { linkRequest(d.requestId, c, 'analyst', BY); } catch (err) { console.error(`Analyst link ${d.ref}:`, err.message); return false; }
     return true;
   }
+  // Даты брони: перенести бронь портала на даты группы и Автопроката или «Верно: портал» (analystBookings.js)
+  if (p.kind === 'status' && isBookingMode(d)) {
+    const car = snap?.cars.find((x) => plateKey(x.plate) === plateKey(d.plate)) || null;
+    const o = optionOf(d, statusOptions(d, car), d.auto);
+    if (!o || o.act === 'form') return false;
+    const done = applyStatusOption(o, { car, d, by: BY });
+    if (!done) return false;
+    Object.assign(d, done);
+    invalidateFleet();
+    return true;
+  }
   if (p.kind === 'status' && d.mode === 'service_done') {
     const car = snap?.cars.find((x) => plateKey(x.plate) === plateKey(d.plate)) || null;
     const done = applyStatusOption({ act: 'end_service' }, { car, d, by: BY, note: `🔎 Аналитик: в рабочей группе «${String(d.text || '').slice(0, 120)}»` });
@@ -476,6 +488,7 @@ export function undoAction(id, staff) {
   const by = { email: staff.email, name: staff.name || staff.email };
   if (a.kind === 'link') unlinkRequest(d.requestId, d.ref, by);
   else if (a.kind === 'status') {
+    if (isBookingMode(d)) undoBooking(d, staff);
     if (d.eventId || d.logId) undoEndService(d, staff);
     if (d.checkId) removeCheck(d.checkId);
     invalidateFleet();
@@ -513,7 +526,8 @@ export async function applyPlanned(staff) {
 const HYP_ANSWERS = {
   link: (h, a) => a === 'none' || h.data.requests.some((r) => String(r.id) === a),
   merge: (h, a) => ['yes', 'no'].includes(a),
-  status: (h, a) => ['portal', 'ws', 'none', 'free', 'rent', 'reserve', 'service'].includes(a),
+  status: (h, a) => (isBookingMode(h.data) ? ['portal', 'ws', 'group', 'two', 'done', 'other', 'keepA', 'keepB']
+    : ['portal', 'ws', 'none', 'free', 'rent', 'reserve', 'service']).includes(a),
   field: (h, a) => a === 'none' || h.data.values.some((v) => v.value === a),
   fleet: FLEET_ANSWERS,
   obs: OBS_ANSWERS,
@@ -560,7 +574,7 @@ export async function decideHypothesis(id, answer, staff, reason = '', { formDon
     const done = applyStatusOption(o, { car, d: h.data, by, note: '🔎 Аналитик спросил, ответ — в его вкладке' });
     if (done) h.data.applied = { ...done, by: by.name, at: nowIso() };
     invalidateFleet();
-    yes = o.act !== 'no_booking';
+    yes = o.act !== 'no_booking' && o.act !== 'book_other';
     // Учёба: старые ответы «portal» / «ws» — к ключу статуса
     const best = bestKey(h.data, statusOptions(h.data, car));
     if (best) bump(h.rule, best === o.key ? 'confirmed' : 'rejected');
@@ -732,6 +746,9 @@ export async function recheckAnalyst(now = Date.now()) {
     } else if (a.kind === 'link') {
       if (linkState(d.requestId, d.ref) === 'no') verdict = 'wrong';
       else if (age > LINK_OK_MS) verdict = 'ok';
+    } else if (a.kind === 'status' && isBookingMode(d)) {
+      // Даты брони: человек не отменил за неделю — подтвердилось
+      if (age > FIELD_OK_MS) verdict = 'ok';
     } else if (a.kind === 'status') {
       const later = d.checkId ? checksAfter(d.plate, d.checkId) : [];
       const car = (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(d.plate));
