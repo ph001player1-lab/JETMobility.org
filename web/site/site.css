@@ -430,3 +430,17 @@ a.vcard__media { text-decoration: none; }
 .map__btn { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; padding: 0 16px; border-radius: 999px; background: #0e7c86; color: #fff; font-weight: 600; text-decoration: none; }
 .map__btn--ghost { background: transparent; color: inherit; border: 1px solid currentColor; }
 @media (max-width: 640px) { .map iframe { height: 280px; } .map__btn { flex: 1 1 100%; } }
+
+/* Подбор по датам: занятые на ваши даты — ниже свободных; подсказка «⬇ Ещё N» */
+.results__busybar { display: block; margin: 36px 0 20px; padding: 12px 16px; border-radius: var(--radius); background: var(--sand); color: var(--navy); font-weight: 600; text-align: center; text-decoration: none; }
+.results__busy { margin-top: 20px; }
+.results__busybar:not([hidden]) + .results__busy { margin-top: 0; }
+.vcard.is-busy .vcard__media img { opacity: .6; filter: grayscale(.35); }
+.more-hint {
+  position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); z-index: 40; transform: translateX(-50%);
+  padding: 11px 20px; border: 0; border-radius: 999px; cursor: pointer; white-space: nowrap;
+  background: var(--navy); color: var(--white); font-family: inherit; font-size: 15px; font-weight: 700; line-height: 1.2; box-shadow: 0 8px 24px rgba(11, 31, 51, .3);
+}
+.more-hint[hidden] { display: none; }
+@media (max-width: 640px) { .more-hint { bottom: calc(12px + env(safe-area-inset-bottom, 0px)); padding: 8px 14px; font-size: 14px; } }
+

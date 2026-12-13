@@ -436,7 +436,7 @@ export function renderCategory(ctx, data, type) {
 ${search(ctx, type, true)}
     <section class="cl-section" id="${SECTION_ID[type]}">
       <div class="cl-wrap">
-        ${data.error || !items.length ? emptyText(ctx, data.error) : `<div class="cl-grid">${items.map((item) => card(ctx, item)).join('')}\n        </div>`}
+        ${data.error || !items.length ? emptyText(ctx, data.error) : `<div class="cl-grid" data-more-list data-type="${type}">${items.map((item) => card(ctx, item)).join('')}\n        </div>`}
       </div>
     </section>
 ${otherCategories(ctx, data, type)}

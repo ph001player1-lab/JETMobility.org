@@ -284,6 +284,45 @@ export async function findAvailableModels(vehicleType, from, to) {
 }
 
 /**
+ * Модели нужного типа, занятые на даты (сайт показывает их под свободными): [{ model, freeFrom }].
+ * freeFrom — с какого дня модель можно взять: первый день внутри срока, с которого хоть одна
+ * единица свободна до конца срока; нет такого — первый свободный день после срока (ищем 90 дней).
+ * null — не нашли, или единицы свободны, но их «придержали» принятые заявки (дату не обещаем).
+ */
+export async function busyModels(vehicleType, from, to, freeNames = []) {
+  await loadFleet();
+  const units = loadedUnits();
+  const skip = new Set(freeNames);
+  const snapshot = portalSnapshot(units);
+  const carByPlate = new Map(snapshot.cars.map((c) => [plateKey(c.plate), c]));
+  const byModel = new Map();
+  for (const u of units) {
+    if (u.type !== vehicleType || !u.model || skip.has(u.model)) continue;
+    if (!byModel.has(u.model)) byModel.set(u.model, []);
+    const car = carByPlate.get(plateKey(u.plate));
+    if (car) byModel.get(u.model).push(car);
+  }
+  const iso = (t) => new Date(t).toISOString().slice(0, 10);
+  const start = Date.parse(`${from}T00:00:00Z`);
+  const end = Date.parse(`${to}T00:00:00Z`);
+  const result = [];
+  for (const [model, cars] of byModel) {
+    let freeFrom = null;
+    if (cars.length && !cars.some((c) => freeOnDates(c, from, to))) {
+      for (let t = start + 86400000; t <= end && !freeFrom; t += 86400000) {
+        if (cars.some((c) => freeOnDates(c, iso(t), to))) freeFrom = iso(t);
+      }
+      for (let t = end + 86400000; t <= start + 90 * 86400000 && !freeFrom; t += 86400000) {
+        if (cars.some((c) => freeOnDates(c, iso(t), iso(t)))) freeFrom = iso(t);
+      }
+    }
+    result.push({ model, freeFrom });
+  }
+  // Раньше освобождается — выше; без даты — в конце
+  return result.sort((a, b) => (a.freeFrom || '9999').localeCompare(b.freeFrom || '9999') || a.model.localeCompare(b.model));
+}
+
+/**
  * Выбранная клиентом модель (на сайте) на даты: сколько дней из срока свободна лучшая её
  * единица и в какие дни, плюс похожие модели, свободные на весь срок (ближе по цене — первыми).
  * Свободна на 50% срока и больше, но не вся — предлагаем её на эти дни и замену на остальные.

@@ -164,7 +164,7 @@ export function search(ctx, type = null, plain = false) {
     </section>
 
     <section class="section results" id="results" hidden>
-      <div class="container">
+      <div class="container" data-more-list>
         <div class="section__head">
           <div>
             <p class="eyebrow eyebrow--dark">${esc(t('results.eyebrow'))}</p>
@@ -174,6 +174,8 @@ export function search(ctx, type = null, plain = false) {
         </div>
         <p class="error" id="results-error" hidden></p>
         <div class="grid" id="results-grid"></div>
+        <a class="results__busybar" id="results-busybar" href="#results-busy" hidden></a>
+        <div class="grid results__busy" id="results-busy" hidden></div>
       </div>
     </section>`;
 }

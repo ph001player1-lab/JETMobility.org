@@ -75,6 +75,37 @@
   }
 
   const typeLabel = (type) => t(`type.${type}`);
+
+  // «3 скутера», «из 7 скутеров»: русские формы по числу, английский — единственное/множественное,
+  // тайский и китайский — счётное слово
+  const NOUNS = {
+    ru: { scooter: ['скутер', 'скутера', 'скутеров'], motorcycle: ['мотоцикл', 'мотоцикла', 'мотоциклов'], car: ['автомобиль', 'автомобиля', 'автомобилей'] },
+    en: { scooter: ['scooter', 'scooters'], motorcycle: ['motorbike', 'motorbikes'], car: ['car', 'cars'] },
+    zh: { scooter: ['踏板车'], motorcycle: ['摩托车'], car: ['汽车'] }
+  };
+  const ruForm = (n) => {
+    const mod10 = n % 10;
+    const mod100 = n % 100;
+    return mod10 === 1 && mod100 !== 11 ? 0 : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? 1 : 2;
+  };
+  const isOne = (n) => (state.lang === 'ru' ? ruForm(n) === 0 : n === 1);
+  /** «3 скутера» / «3 scooters» / «3 คัน» / «3 辆» */
+  function countText(type, n) {
+    const forms = NOUNS[state.lang]?.[type];
+    if (state.lang === 'ru' && forms) return `${n} ${forms[ruForm(n)]}`;
+    if (state.lang === 'en' && forms) return `${n} ${forms[n === 1 ? 0 : 1]}`;
+    if (state.lang === 'zh') return `${n} 辆`;
+    if (state.lang === 'th') return `${n} คัน`;
+    return String(n);
+  }
+  /** Слово после «из N»: «из 7 скутеров», «из 21 скутера»; английский — по числу */
+  function nounOf(type, m) {
+    const forms = NOUNS[state.lang]?.[type];
+    if (!forms) return '';
+    if (state.lang === 'ru') return forms[ruForm(m) === 0 ? 1 : 2];
+    if (state.lang === 'en') return forms[m === 1 ? 0 : 1];
+    return forms[0];
+  }
   const niceDate = (iso) => new Intl.DateTimeFormat(LOCALES[state.lang], { timeZone: 'UTC', day: 'numeric', month: 'short' })
     .format(new Date(`${iso}T00:00:00Z`));
 
@@ -315,11 +346,61 @@
       grid.innerHTML = error ? '' : '<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>';
       return;
     }
-    $('#results-title').textContent = t('results.title', { period, days: daysText(search.days) });
+    // Занятые на эти даты — только те, что есть на сайте (у проданных и скрытых карточек нет)
+    const busy = (state.results.busy || []).filter((b) => state.catalog.has(b.model) || !state.catalog.size);
+    const total = models.length + busy.length;
+    $('#results-title').textContent = busy.length
+      ? t('results.of', { n: models.length, m: total, noun: nounOf(search.type, total), period: `${period} (${daysText(search.days)})` })
+      : t('results.title', { period, days: daysText(search.days) });
     const askText = t('wa.need', { type: typeLabel(search.type).toLowerCase(), from: niceDate(search.from), to: niceDate(search.to) });
     grid.innerHTML = models.length
       ? models.map((o) => resultCard(o, search)).join('')
       : `<p class="muted">${t('results.none', { link: `<a href="${esc(waLink(askText))}" target="_blank" rel="noopener">${esc(t('results.noneLink'))}</a>` })}</p>`;
+    const bar = $('#results-busybar');
+    const busyGrid = $('#results-busy');
+    $('#results [data-more-list]').dataset.type = search.type;
+    bar.hidden = !busy.length || !models.length;
+    busyGrid.hidden = !busy.length;
+    const many = (n) => ({ count: countText(search.type, n), n, noun: nounOf(search.type, n) });
+    bar.textContent = busy.length ? t(isOne(busy.length) ? 'results.busy1' : 'results.busyN', many(busy.length)) : '';
+    busyGrid.innerHTML = busy.map((b) => busyCard(b, search)).join('');
+    window.dispatchEvent(new Event('jm:more'));
+  }
+
+  /** Карточка модели, занятой на выбранные даты: тот же вид, «Занят на ваши даты» и с какого дня свободна */
+  function busyCard(item, search) {
+    const info = state.catalog.get(item.model) || { model: item.model, type: search.type };
+    const href = modelUrl(info);
+    const when = item.freeFrom ? t('card.freeFrom', { date: niceDate(item.freeFrom) }) : t('card.freeLater');
+    const waText = t('wa.modelDates', { model: item.model, from: niceDate(search.from), to: niceDate(search.to) });
+    const more = href ? `<a class="${CLASSIC ? 'cl-btn cl-btn--dark' : 'btn btn--primary btn--sm'}" href="${esc(href)}">${esc(t('card.seeMore'))}</a>` : '';
+    if (!CLASSIC) {
+      return `
+      <article class="vcard is-busy">
+        ${media({ ...info, model: item.model }, `<span class="badge badge--busy">${esc(t('badge.busyDates'))}</span>`)}
+        <div class="vcard__body">
+          <h3>${href ? `<a href="${esc(href)}">${esc(item.model)}</a>` : esc(item.model)}</h3>
+          <div class="vcard__price"><span class="vcard__ask">${esc(when)}</span></div>
+          <div class="vcard__actions">${more}<a class="btn btn--wa btn--sm" href="${esc(waLink(waText))}" target="_blank" rel="noopener" aria-label="${esc(item.model)} — WhatsApp">${icon('wa')}</a></div>
+        </div>
+      </article>`;
+    }
+    const words = item.model.split(/\s+/);
+    const n = /^royal enfield/i.test(item.model) ? 2 : 1;
+    const photo = info.photo
+      ? `<img src="${esc(info.photo)}" alt="${esc(item.model)}" loading="lazy" width="320" height="220" data-icon="${TYPE_ICON[info.type] || '🚘'}" />`
+      : `<span class="vcard__placeholder" aria-hidden="true">${TYPE_ICON[info.type] || '🚘'}</span>`;
+    return `
+      <article class="cl-card is-busy">
+        <${href ? `a href="${esc(href)}"` : 'div'} class="cl-card__media${isFullPhoto(info.photo) ? ' is-photo' : ''}"><span class="badge badge--busy">${esc(t('badge.busyDates'))}</span>${photo}</${href ? 'a' : 'div'}>
+        <h3 class="cl-card__title">${href ? `<a href="${esc(href)}">` : '<span>'}<b>${esc(words.slice(0, n).join(' '))}</b> <span>${esc(words.slice(n).join(' ')) || '&nbsp;'}</span>${href ? '</a>' : '</span>'}</h3>
+        <ul class="cl-card__pills">${descOf(info) ? `<li>${ICON_SPEC}<span>${esc(descOf(info))}</span></li>` : '<li class="is-empty" aria-hidden="true"></li>'}<li class="cl-card__when"><span>${esc(when)}</span></li></ul>
+        <div class="cl-card__actions">
+          ${more || `<button class="cl-btn cl-btn--dark" type="button" data-book="${esc(item.model)}" data-type="${esc(search.type)}">${esc(t('card.book'))}</button>`}
+          <a class="cl-btn cl-btn--wa cl-btn--round" href="${esc(waLink(waText))}" target="_blank" rel="noopener" aria-label="WhatsApp" title="WhatsApp">${icon('wa', 22)}</a>
+          <a class="cl-btn cl-btn--tg cl-btn--round" href="${esc(TELEGRAM)}" target="_blank" rel="noopener" aria-label="Telegram" title="Telegram">${icon('tg', 22)}</a>
+        </div>
+      </article>`;
   }
 
   function bindSearch() {
@@ -341,7 +422,7 @@
       try {
         const data = await api(`/availability?type=${encodeURIComponent(search.type)}&from=${search.from}&to=${search.to}`);
         state.search = { ...search, days: data.days };
-        state.results = { search: state.search, models: data.models, error: null };
+        state.results = { search: state.search, models: data.models, busy: data.busy || [], error: null };
       } catch (err) {
         state.results = { search, models: null, error: err };
       } finally {
@@ -862,19 +943,34 @@
         entry.target.classList.add('is-in');
         observer.unobserve(entry.target);
       }
-    }, { rootMargin: '0px 0px -8% 0px', threshold: 0.08 });
+    }, { rootMargin: '0px 0px 15% 0px', threshold: 0 });
     items.forEach((el) => observer.observe(el));
   }
 
-  // Стрелки карусели листают примерно на ширину экрана
+  // Карусели: стрелки листают примерно на ширину экрана; счётчик «1 / 6»; у правого края —
+  // затемнение со стрелкой, пока есть что листать; на телефоне лента один раз «вздрагивает»,
+  // чтобы было видно, что её можно листать пальцем
   function bindSliders() {
-    document.querySelectorAll('[data-slider]').forEach((slider) => {
+    const sliders = [...document.querySelectorAll('[data-slider]')];
+    sliders.forEach((slider) => {
       const track = $('.cl-slider__track', slider);
       const prev = $('[data-slide="-1"]', slider);
       const next = $('[data-slide="1"]', slider);
+      const cards = track.children.length;
+      const count = document.createElement('div');
+      count.className = 'cl-slider__count';
+      count.setAttribute('aria-hidden', 'true');
+      slider.append(count);
       const update = () => {
+        const end = track.scrollLeft + track.clientWidth >= track.scrollWidth - 8;
         prev.disabled = track.scrollLeft < 8;
-        next.disabled = track.scrollLeft + track.clientWidth >= track.scrollWidth - 8;
+        next.disabled = end;
+        slider.classList.toggle('is-end', end);
+        const first = track.children[0];
+        const step = first ? first.getBoundingClientRect().width + parseFloat(getComputedStyle(track).columnGap || '0') : 0;
+        const at = step ? Math.min(cards, Math.round(track.scrollLeft / step) + 1) : 1;
+        count.textContent = `${end ? cards : at} / ${cards}`;
+        count.hidden = track.scrollWidth <= track.clientWidth + 8;
       };
       slider.addEventListener('click', (e) => {
         const arrow = e.target.closest('[data-slide]');
@@ -884,6 +980,71 @@
       window.addEventListener('resize', update);
       update();
     });
+    // «Вздрагивание» — только на сенсорном экране, один раз за посещение, у первой ленты на экране
+    let nudged = false;
+    try { nudged = sessionStorage.getItem('jm_nudge') === '1'; } catch { nudged = false; }
+    if (nudged || !sliders.length || !('IntersectionObserver' in window)) return;
+    if (!matchMedia('(hover: none)').matches || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const seen = new IntersectionObserver((entries) => {
+      const hit = entries.find((e) => e.isIntersecting);
+      if (!hit || nudged) return;
+      const track = $('.cl-slider__track', hit.target);
+      if (!track || track.scrollLeft > 8 || track.scrollWidth <= track.clientWidth + 8) return;
+      nudged = true;
+      seen.disconnect();
+      try { sessionStorage.setItem('jm_nudge', '1'); } catch { /* только это посещение */ }
+      setTimeout(() => {
+        track.classList.add('is-nudge');
+        track.addEventListener('animationend', () => track.classList.remove('is-nudge'), { once: true });
+      }, 500);
+    }, { threshold: 0.6 });
+    sliders.forEach((slider) => seen.observe(slider));
+  }
+
+  // Подсказка «⬇ Ещё 3 скутера»: внизу экрана, пока в списке (результаты подбора, раздел)
+  // есть карточки ниже экрана. Нажатие — к первой из них; дошли до конца — подсказка прячется
+  function bindMoreHint() {
+    const hint = document.createElement('button');
+    hint.type = 'button';
+    hint.className = 'more-hint';
+    hint.hidden = true;
+    document.body.append(hint);
+    let target = null;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const vh = window.innerHeight;
+      target = null;
+      let below = [];
+      let type = '';
+      for (const list of document.querySelectorAll('[data-more-list]')) {
+        if (list.closest('[hidden]') || !list.offsetParent) continue;
+        const r = list.getBoundingClientRect();
+        // Список должен уже начаться на экране
+        if (r.top > vh - 120 || r.bottom < 0) continue;
+        below = [...list.querySelectorAll('.cl-card, .vcard')].filter((c) => !c.closest('[hidden]') && c.getBoundingClientRect().top > vh - 70);
+        if (below.length) { type = list.dataset.type || ''; break; }
+      }
+      // Полоса «Ещё N заняты — ниже ↓» уже на экране — она говорит то же самое
+      const bar = document.getElementById('results-busybar');
+      const br = bar && !bar.hidden ? bar.getBoundingClientRect() : null;
+      const barSeen = br && br.top < vh && br.bottom > 0;
+      if (!below.length || barSeen || document.querySelector('dialog[open]')) { hint.hidden = true; return; }
+      target = below[0];
+      const n = below.length;
+      hint.textContent = `⬇ ${t('more.hint', type ? { count: countText(type, n), n, noun: nounOf(type, n) } : { count: n, n, noun: '' }).trim()}`;
+      hint.hidden = false;
+    };
+    const later = () => { if (!frame) frame = requestAnimationFrame(update); };
+    hint.addEventListener('click', () => {
+      if (!target) return;
+      const top = target.getBoundingClientRect().top + window.scrollY - 90;
+      window.scrollTo({ top, behavior: 'smooth' });
+    });
+    window.addEventListener('scroll', later, { passive: true });
+    window.addEventListener('resize', later);
+    window.addEventListener('jm:more', () => setTimeout(later, 50));
+    later();
   }
 
   // Фото на странице модели: стрелки, миниатюры, счётчик, клавиши ← →.
@@ -948,6 +1109,7 @@
   bindContact();
   bindReveal();
   bindSliders();
+  bindMoreHint();
   bindGalleries();
   loadCatalog();
 })();

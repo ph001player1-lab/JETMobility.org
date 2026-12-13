@@ -229,7 +229,18 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
   border-bottom-left-radius: 50% 50px; border-bottom-right-radius: 50% 50px;
 }
 
-.cl-slider { position: relative; }
+.cl-slider { position: relative; --slider-bg: var(--bg); }
+.cl-band .cl-slider { --slider-bg: var(--maroon); }
+/* У правого края — затемнение (а на телефоне ещё и ›), пока есть что листать */
+.cl-slider::after {
+  content: ""; position: absolute; top: 0; bottom: 10px; right: calc(50% - 50vw); width: 90px; z-index: 2; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--slider-bg) 92%); transition: opacity .3s;
+}
+.cl-slider.is-end::after { opacity: 0; }
+.cl-slider__count { margin-top: 6px; text-align: center; font: 600 14px var(--font); color: var(--soft); letter-spacing: .06em; font-variant-numeric: tabular-nums; }
+/* Лента один раз «вздрагивает» на телефоне — видно, что её можно листать */
+.cl-slider__track.is-nudge > * { animation: cl-nudge .9s ease-in-out; }
+@keyframes cl-nudge { 0%, 100% { transform: none; } 45% { transform: translateX(-56px); } }
 .cl-slider__track {
   /* Только вбок: иначе лента прокручивается и по вертикали, а метки «Свободен» уезжают вверх */
   display: grid; grid-auto-flow: column; grid-auto-columns: 242px; gap: 10px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain;
@@ -245,9 +256,12 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
 }
 .cl-slider__arrow--prev { left: -54px; }
 .cl-slider__arrow--next { right: -54px; }
-.cl-slider__arrow:disabled { opacity: 0; pointer-events: none; }
+.cl-slider__arrow:disabled { opacity: .3; pointer-events: none; }
 @media (max-width: 1400px) { .cl-slider__arrow--prev { left: -18px; } .cl-slider__arrow--next { right: 0; } }
-@media (hover: none), (max-width: 760px) { .cl-slider__arrow { display: none; } }
+@media (hover: none), (max-width: 760px) {
+  .cl-slider__arrow { display: none; }
+  .cl-slider::after { content: "›"; width: 56px; display: flex; align-items: center; justify-content: flex-end; padding-right: 8px; font: 400 40px/1 var(--font); color: rgba(255, 255, 255, .85); }
+}
 
 /* --- Карточка модели --- */
 
@@ -297,18 +311,22 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
 .badge--free { color: #7ee2a0; }
 .badge--busy { color: #f2b36b; }
 
-.cl-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 258px)); justify-content: center; gap: 44px 34px; }
-@media (max-width: 960px) { .cl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px 14px; } }
+/* Одна сетка для раздела и для подбора по датам: 4 в ряд на компьютере, 3 — на планшете, 2 — на телефоне */
+.cl-grid, .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px 20px; }
+@media (max-width: 1100px) { .cl-grid, .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .cl-grid, .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 12px; } }
 @media (max-width: 640px) {
   .cl-section { padding: 50px 0; }
   .cl-head h1, .cl-head h2 { font-size: 30px; }
-  .cl-slider__track { grid-auto-columns: 72%; padding-right: 18px; }
+  .cl-slider__track { grid-auto-columns: 80%; padding-right: 18px; }
   .cl-card__title b { font-size: 20px; }
   .cl-card__title span { font-size: 15px; }
   .cl-card__pills li { font-size: 14px; padding: 0 12px 0 14px; min-height: 40px; }
-  .cl-grid .cl-card__actions { gap: 4px; }
-  .cl-grid .cl-card__actions .cl-btn--dark { font-size: 13px; padding: 0 4px; }
-  .cl-grid .cl-btn--round { width: 40px; height: 40px; min-height: 40px; }
+  /* Две карточки в ряд: главная кнопка — своей строкой, WhatsApp и Telegram под ней */
+  .cl-grid .cl-card__actions { grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+  .cl-grid .cl-card__actions .cl-btn--dark { grid-column: 1 / -1; min-height: 42px; font-size: 14px; padding: 0 6px; }
+  .cl-grid .cl-btn--round { width: 40px; height: 40px; min-height: 40px; justify-self: end; }
+  .cl-grid .cl-btn--round + .cl-btn--round { justify-self: start; }
   .cl-band { padding: 80px 0 90px; border-bottom-left-radius: 50% 40px; border-bottom-right-radius: 50% 40px; }
   .cl-band::before { height: 30px; border-bottom-left-radius: 50% 30px; border-bottom-right-radius: 50% 30px; }
 }
@@ -565,7 +583,6 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
 .eyebrow { margin: 0 0 8px; font-size: 13px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: #f0a08f; }
 .link { background: none; border: 0; padding: 0; color: #f0a08f; font: 600 15px var(--font-btn); cursor: pointer; }
 .error { color: #fca5a5; font-weight: 600; }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 30px 16px; }
 .skeleton { height: 360px; border-radius: 14px; background: linear-gradient(90deg, #111a21 25%, #17222b 37%, #111a21 63%); background-size: 400% 100%; animation: cl-shimmer 1.4s ease infinite; }
 @keyframes cl-shimmer { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
 .cl-card__total { margin: -2px 0 10px; text-align: center; color: var(--soft); font-size: 14px; }
@@ -575,11 +592,35 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
 .cl-card__quote span { display: grid; gap: 1px; }
 .cl-card__quote b { font: 700 20px var(--font); font-variant-numeric: tabular-nums; }
 .cl-card__quote small { font-size: 12px; line-height: 1.3; color: var(--soft); }
+/* Занятые на ваши даты: ниже свободных, фото приглушено, вместо цены — с какого дня свободен */
+.results__busybar {
+  display: flex; align-items: center; justify-content: center; gap: 8px; margin: 44px 0 28px; padding: 14px 18px; border-radius: 14px;
+  background: var(--bg-2); border: 1px solid var(--line); color: #f2b36b; font: 600 16px var(--font); text-decoration: none; text-align: center;
+}
+.results__busybar:hover { border-color: #f2b36b; }
+.results__busy { margin-top: 28px; }
+.results__busybar:not([hidden]) + .results__busy { margin-top: 0; }
+.cl-card.is-busy .cl-card__media img { opacity: .6; filter: grayscale(.35); }
+.cl-card__pills li.cl-card__when { justify-content: center; padding: 0 14px; color: #f2b36b; text-align: center; }
+
+/* «⬇ Ещё 3 скутера» — внизу экрана, пока ниже есть карточки */
+.more-hint {
+  position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); z-index: 40; transform: translateX(-50%);
+  padding: 11px 20px; border: 0; border-radius: 999px; cursor: pointer; white-space: nowrap;
+  background: rgba(240, 160, 143, .96); color: #1a0703; font: 700 15px var(--font); box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+  animation: more-hint-in .35s ease;
+}
+.more-hint[hidden] { display: none; }
+@keyframes more-hint-in { from { opacity: 0; transform: translate(-50%, 12px); } }
 @media (max-width: 640px) {
-  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 12px; }
-  .grid .cl-card__actions { gap: 4px; }
-  .grid .cl-card__actions .cl-btn--dark { font-size: 13px; padding: 0 4px; }
-  .grid .cl-btn--round { width: 40px; height: 40px; min-height: 40px; }
+  /* Две карточки в ряд: главная кнопка — своей строкой, WhatsApp и Telegram под ней */
+  .grid .cl-card__actions { grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+  .grid .cl-card__actions .cl-btn--dark { grid-column: 1 / -1; min-height: 42px; font-size: 14px; padding: 0 6px; }
+  .grid .cl-btn--round { width: 40px; height: 40px; min-height: 40px; justify-self: end; }
+  .grid .cl-btn--round + .cl-btn--round { justify-self: start; }
+  .results .section__head h2 { font-size: 22px; line-height: 1.3; }
+  .results__busybar { margin: 32px 0 20px; padding: 12px 14px; font-size: 15px; }
+  .more-hint { bottom: calc(12px + env(safe-area-inset-bottom, 0px)); padding: 8px 14px; font-size: 14px; }
 }
 
 /* --- Окно бронирования --- */
