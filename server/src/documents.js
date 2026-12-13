@@ -52,7 +52,7 @@ import { renderDocument, LANGS, docTitle, COMPANY } from './docs/templates.js';
 import { htmlToPdf, PdfError, chromiumPath } from './docs/pdf.js';
 import { wabotSendDocument, wabotSend, wabotStatus, postFleetEvent, postMoneyCopy } from './wabot.js';
 import { writtenWaChat } from './botChats.js';
-import { addStatusEvent, undoEvent, eventReport, handoverLine, setEventWa, getEvent, StatusError, freeOnDates } from './vehicleStatus.js';
+import { addStatusEvent, undoEvent, eventReport, handoverLine, setEventWa, getEvent, StatusError, freeOnDates, actualIssueAt } from './vehicleStatus.js';
 import { invalidateFleet } from './fleet.js';
 import { isSold } from './sold.js';
 import { archivePhotos } from './vehicleMedia.js';
@@ -1187,6 +1187,7 @@ export async function docsSend(staff, req, res) {
 
 /* --------------------------------------- Выдача техники по договору (статус) */
 
+
 /**
  * POST /api/staff/docs/issue { id } — по договору ставим статус техники: выдача сегодня
  * («В аренде» до даты возврата) или бронь на даты договора, с клиентом; событие — в группу.
@@ -1194,7 +1195,7 @@ export async function docsSend(staff, req, res) {
  */
 export async function docsIssue(staff, req, res) {
   needEdit(staff);
-  const { id } = await readJson(req);
+  const { id, issuedAt } = await readJson(req);
   const doc = getDoc(id);
   if (!doc || doc.kind !== 'contract') throw new HttpError(404, 'unknown_contract');
   if (!isOwnDoc(staff, doc)) throw new HttpError(403, 'not_own');
@@ -1209,7 +1210,11 @@ export async function docsIssue(staff, req, res) {
   if (Number(c.paid) > 0 && !methodFromText(c.payMethod)) throw new HttpError(400, 'pay_method_required');
   const today = bangkokNow().slice(0, 10);
   const from = (c.from || '').slice(0, 10);
-  const kind = from && from > today ? 'reserve' : 'rent';
+  // «Когда фактически выдали» — выдачу внесли позже: аренда в портале начинается с этого момента (любая дата в прошлом)
+  const at = actualIssueAt(issuedAt);
+  if (at === undefined) throw new HttpError(400, 'bad_issued_at');
+  const kind = at === null && from && from > today ? 'reserve' : 'rent';
+  if (at !== null && c.to.slice(0, 10) < today) throw new HttpError(400, 'date_past');
   // Бронь из отчёта группы уже стоит — вторую бронь по договору не ставим; выдать — в день выдачи
   if (c.source === 'group' && kind === 'reserve') throw new HttpError(409, 'booked_in_group');
   // Агент вне офиса выдаёт только свободную на даты договора технику (его бронь по договору не мешает)
@@ -1220,7 +1225,7 @@ export async function docsIssue(staff, req, res) {
   }
   let event;
   try {
-    event = addStatusEvent(vehicle, { kind, from, to: c.to.slice(0, 10), clientName: c.renter?.name, clientPhone: c.renter?.phone, note: doc.number, docId: doc.id }, staff);
+    event = addStatusEvent(vehicle, { kind, from, to: c.to.slice(0, 10), clientName: c.renter?.name, clientPhone: c.renter?.phone, note: doc.number, docId: doc.id }, staff, at ?? Date.now());
   } catch (err) {
     if (err instanceof StatusError) throw new HttpError(400, err.code);
     throw err;

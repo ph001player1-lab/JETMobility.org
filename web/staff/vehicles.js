@@ -869,8 +869,12 @@
       const k = d.kind || 'rent';
       const p = d.prefill || {};
       const val = (x) => (x ? ` value="${esc(x)}"` : '');
+      // Выдали раньше, вносят сейчас — «Когда фактически выдали» (пусто — сейчас; любая прошлая дата, время Бангкока)
+      const nowLocal = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 16);
       const dates = k === 'rent'
-        ? `<label class="field"><span>${esc(t('fs.until'))}</span><input class="search" type="date" name="to" min="${ctx.today()}"${val(p.to)}></label>`
+        ? `<label class="field"><span>${esc(t('fs.until'))}</span><input class="search" type="date" name="to" min="${ctx.today()}"${val(p.to)}></label>
+           <label class="field"><span>${esc(t('fs.issuedAt'))}</span><input class="search" type="datetime-local" name="issuedAt" max="${nowLocal}"${val(p.issuedAt)}></label>
+           <p class="muted jr-small vh-wide">${esc(t('fs.issuedAtTip'))}</p>`
         : k === 'reserve'
           ? `<label class="field"><span>${esc(t('fs.from'))}</span><input class="search" type="date" name="from" min="${ctx.today()}"${val(p.from)}></label>
              <label class="field"><span>${esc(t('fs.to'))}</span><input class="search" type="date" name="to" min="${ctx.today()}"${val(p.to)}></label>`
@@ -907,6 +911,9 @@
     async function saveStatus(form) {
       const data = Object.fromEntries(new FormData(form));
       const d = st.dialog;
+      // Время выдачи — по Бангкоку; пусто — сейчас
+      if (data.issuedAt) data.issuedAt = `${String(data.issuedAt).slice(0, 16)}:00+07:00`;
+      else delete data.issuedAt;
       st.saving = true;
       st.msg = null;
       refreshDialogMsg();
@@ -919,7 +926,7 @@
         await ctx.reload();
       } catch (err) {
         st.saving = false;
-        st.msg = { kind: 'error', text: t({ date_required: 'fs.err.dates', date_past: 'fs.err.past', date_order: 'fs.err.order', repair_until_required: 'fs.err.repairUntil', repair_until_past: 'fs.err.repairPast' }[err.code] || 'vh.err.failed') };
+        st.msg = { kind: 'error', text: t({ date_required: 'fs.err.dates', date_past: 'fs.err.past', date_order: 'fs.err.order', repair_until_required: 'fs.err.repairUntil', repair_until_past: 'fs.err.repairPast', bad_issued_at: 'fs.err.issuedAt' }[err.code] || 'vh.err.failed') };
         refreshDialogMsg();
       }
     }

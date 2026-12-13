@@ -1277,6 +1277,61 @@
       ctx.rerender();
     }
 
+    /* ------------------------------------------------------------ Выдача */
+
+    /**
+     * Окно «Выдать»: вопрос и для аренды — «Когда фактически выдали» (пусто — сейчас, любая прошлая дата и время,
+     * время Бангкока). Выдали раньше и вносят позже — аренда в календаре с того времени, в группу — «entered later»
+     */
+    function issueDialog(id, ask, reserve, d) {
+      let dlg = document.getElementById('dc-issuebox');
+      if (!dlg) {
+        dlg = document.createElement('dialog');
+        dlg.id = 'dc-issuebox';
+        dlg.className = 'sheet';
+        document.body.append(dlg);
+      }
+      const nowLocal = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 16);
+      const from = String(d.from || '');
+      const fromLocal = /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(from) ? from.slice(0, 16) : (/^\d{4}-\d\d-\d\d$/.test(from) ? `${from}T12:00` : '');
+      const fromBtn = !reserve && fromLocal && fromLocal < nowLocal
+        ? `<button type="button" class="chip" data-dc-issuefrom="${esc(fromLocal)}">${esc(t('dc.issuedAtFrom', { at: `${dmy(fromLocal.slice(0, 10))} ${fromLocal.slice(11, 16)}` }))}</button>` : '';
+      dlg.innerHTML = `<form class="sheet__body" method="dialog" novalidate>
+        <h3>🔑 ${esc(t(reserve ? 'dc.issueReserve' : 'dc.issueRent'))}</h3>
+        <p>${esc(ask)}</p>
+        ${reserve ? '' : `<label class="field"><span>${esc(t('dc.issuedAt'))}</span>
+          <input class="search" type="datetime-local" name="issuedAt" max="${nowLocal}"></label>
+          ${fromBtn ? `<div class="chips">${fromBtn}</div>` : ''}
+          <p class="muted jr-small">${esc(t('dc.issuedAtTip'))}</p>`}
+        <p class="md-status is-error" data-dc-issuemsg hidden></p>
+        <div class="dc-actions"><button type="button" class="btn btn--primary" data-dc-issuego>${esc(t('dc.issueGo'))}</button>
+          <button type="button" class="btn" data-dc-issuecancel>${esc(t('dc.cancel'))}</button></div></form>`;
+      dlg.showModal();
+      const input = dlg.querySelector('[name="issuedAt"]');
+      const msg = dlg.querySelector('[data-dc-issuemsg]');
+      const fb = dlg.querySelector('[data-dc-issuefrom]');
+      if (fb) fb.onclick = () => { input.value = fb.dataset.dcIssuefrom; };
+      dlg.querySelector('[data-dc-issuecancel]').onclick = () => dlg.close();
+      dlg.querySelector('[data-dc-issuego]').onclick = async (e) => {
+        const v = input?.value || '';
+        if (v && !/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(v)) { msg.hidden = false; msg.textContent = t('dc.err.bad_issued_at'); return; }
+        if (v && v.slice(0, 16) > nowLocal) { msg.hidden = false; msg.textContent = t('dc.err.bad_issued_at'); return; }
+        e.target.disabled = true;
+        try {
+          const r = await api('/docs/issue', { body: { id, issuedAt: v ? `${v.slice(0, 16)}:00+07:00` : null } });
+          dlg.close();
+          st.msg = { kind: 'ok', text: t(r.kind === 'reserve' ? 'dc.issuedOkReserve' : 'dc.issuedOkRent') + (r.wa === 'sent' ? ` ${t('dc.toGroup')}` : '') };
+          if (st.id) await loadOne(st.id, false);
+          await refreshList();
+          ctx.rerender();
+        } catch (err) {
+          e.target.disabled = false;
+          msg.hidden = false;
+          msg.textContent = errText(err);
+        }
+      };
+    }
+
     /* ------------------------------------------------------------ Подпись */
 
     function signDialog(id, who) {
@@ -1438,9 +1493,7 @@
         const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
         const reserve = d.from && d.from.slice(0, 10) > today;
         const ask = t(reserve ? 'dc.issueAskReserve' : 'dc.issueAskRent', { vehicle: `${d.model || ''} · ${d.plate || ''}`, from: dmy(d.from?.slice(0, 10)), to: dmy(d.to?.slice(0, 10)), client: d.renter?.name || '—' });
-        if (!window.confirm(ask)) return true;
-        issue.disabled = true;
-        act(() => api('/docs/issue', { body: { id: Number(issue.dataset.dcIssue) } }), (r) => t(r.kind === 'reserve' ? 'dc.issuedOkReserve' : 'dc.issuedOkRent') + (r.wa === 'sent' ? ` ${t('dc.toGroup')}` : ''));
+        issueDialog(Number(issue.dataset.dcIssue), ask, reserve, d);
         return true;
       }
       const unissue = el.closest('[data-dc-unissue]');

@@ -62,7 +62,7 @@ import { financeReport, saveLoans } from './finance.js';
 import { soldList, markSold, unmarkSold, markSoldList, isSold, SoldError } from './sold.js';
 import { listVehicles, saveVehicle, deleteVehicle, fleetLog, getVehicle, setRepair, setVehicleParking, FleetError } from './fleetStore.js';
 import { listParkings, parkingMap, saveParking, archiveParking, ParkingError } from './parkings.js';
-import { addStatusEvent, eventReport, setEventWa, recentEvents, invalidateStatuses, sameModel, addCheck, addBookingCheck, StatusError, editEvent, getEvent, setStatusFix, markEventCorrection, confirmAfterEvent } from './vehicleStatus.js';
+import { addStatusEvent, eventReport, setEventWa, recentEvents, invalidateStatuses, sameModel, addCheck, addBookingCheck, StatusError, editEvent, getEvent, setStatusFix, markEventCorrection, confirmAfterEvent, actualIssueAt } from './vehicleStatus.js';
 import { vehiclePayments } from './vehiclePay.js';
 import { dealsRoute, dealRoute, dealsFindRoute, dealSwapRoute, dealAgentRoute, dealsOfClient } from './deals.js';
 import { dealDeleteRoute } from './dealDelete.js';
@@ -795,9 +795,13 @@ async function fleetStatusApply(staff, body) {
   const vehicle = getVehicle(body.vehicleId);
   if (!vehicle || isSold(vehicle.plate)) throw new HttpError(404, 'not_found');
   const before = (await getPortalSnapshot().catch(() => null))?.cars.find((c) => c.vehicleId === vehicle.id);
+  // «Когда фактически выдали» (только «Аренда»): выдачу вносят позже — аренда начинается с этого времени, любая дата
+  const at = body.kind === 'rent' ? actualIssueAt(body.issuedAt) : null;
+  if (at === undefined) throw new HttpError(400, 'bad_issued_at');
+  if (at !== null && String(body.to || '') < todayIso()) throw new HttpError(400, 'date_past');
   let event;
   try {
-    event = addStatusEvent(vehicle, body, staff);
+    event = addStatusEvent(vehicle, body, staff, at ?? Date.now());
   } catch (err) {
     if (err instanceof StatusError) throw new HttpError(400, err.code);
     throw err;

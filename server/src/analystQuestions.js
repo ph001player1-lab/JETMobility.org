@@ -40,7 +40,9 @@ const FRESH_MS = 2 * 3600000;
 const MAX_TRIES = 4;                  // уточнений по одной операции
 const PAUSE_MS = 60 * 60000;          // перерыв между вопросами о разных сделках (1 час, решение владельца 13.12)
 const EXPIRE_WORK_MIN = 120;          // без ответа 2 рабочих часа — не повторяем
-const NOT_ISSUED_MS = 3 * 3600000;    // бронь не выдана 3 часа после начала
+// «Выдана?» и «Вернули?» — не в тот же день: на выдачу и возврат есть весь день. Спрашиваем не раньше
+// 12:00 следующего дня после дня выдачи (возврата) — решение владельца 13.12
+const NEXT_DAY_HOUR = 12;
 const UNCLEAR_SHOW_MS = 2 * DAY_MS;   // «Не понял ответ» — в ⚠ два дня
 const LAST_KEY = 'analyst.q_last';
 const MARK = (id) => `[portal #an${id}]`;
@@ -70,6 +72,8 @@ const q = {
 const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
 const dm = (iso) => (iso ? `${String(iso).slice(8, 10)}.${String(iso).slice(5, 7)}` : '…');
 const clip = (s, n = 300) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
+/** 12:00 по Бангкоку следующего дня после дня day (YYYY-MM-DD) */
+export const nextDayNoon = (day) => Date.parse(`${day}T${String(NEXT_DAY_HOUR).padStart(2, '0')}:00:00+07:00`) + DAY_MS;
 const isWorkTime = (now) => { const h = new Date(now + BANGKOK_MS).getUTCHours(); return h >= WORK_FROM_H && h < WORK_TO_H; };
 const carName = (car) => [car.model || car.wsModel, car.plate].filter(Boolean).join(' ');
 
@@ -161,7 +165,8 @@ export function ruleAnswer(kind, text, now = Date.now()) {
   }
   if (kind === 'notissued') {
     if (RE.cancelled.test(s)) return { action: 'cancelled', date: null };
-    if (RE.issued.test(s)) return { action: 'issued', date: null };
+    // «issued 12.12» — выдали в этот день (не позже сегодня); просто «issued» — в день брони
+    if (RE.issued.test(s)) return { action: 'issued', date: date && date <= todayIso(new Date(now)) ? date : null };
     if (date && (RE.newDate.test(s) || /^\s*[\d./\s-]+\s*$/.test(s))) return { action: 'new_date', date };
     return null;
   }
@@ -174,7 +179,7 @@ const OLD_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['action', 'date'],
   properties: {
     action: { type: 'string', enum: ['returned', 'extended', 'issued', 'cancelled', 'new_date', 'yes', 'no', 'unclear'] },
-    date: { type: 'string', description: 'YYYY-MM-DD for «extended to» or «new date», else empty' }
+    date: { type: 'string', description: 'YYYY-MM-DD for «extended to», «new date» or the day it was issued («issued 12.12»), else empty' }
   }
 };
 const FRESH_SCHEMA = {
@@ -355,16 +360,17 @@ async function oldCandidates(now) {
     const what = carName(car);
     const base = { what, plate: car.plate, vehicleId: car.vehicleId || null };
     if (car.overdue && car.until) {
-      out.push({ key: `overdue:${pk}:${car.until}`, prio: 0, data: { ...base, kind: 'overdue', until: car.until } });
+      if (now >= nextDayNoon(car.until)) out.push({ key: `overdue:${pk}:${car.until}`, prio: 0, data: { ...base, kind: 'overdue', until: car.until } });
       continue;
     }
     const cur = (car.segments || []).find((s) => Date.parse(s.from) <= now && now < Date.parse(s.to));
     if (cur?.kind === 'reserve') {
+      // День выдачи — день начала брони (или расчётный час выдачи, если он позже)
       const pickup = Math.max(Date.parse(cur.from), Date.parse(car.pickupAt) || 0);
-      if (now - pickup >= NOT_ISSUED_MS) {
+      if (now >= nextDayNoon(todayIso(new Date(pickup)))) {
         const from = todayIso(new Date(Date.parse(cur.from)));
         const to = todayIso(new Date(Date.parse(cur.to) - 1));
-        out.push({ key: `notissued:${pk}:${from}`, prio: from === todayIso(new Date(now)) ? 1 : 2, data: { ...base, kind: 'notissued', from, to, client: cur.client || null } });
+        out.push({ key: `notissued:${pk}:${from}`, prio: from === todayIso(new Date(now)) ? 1 : 2, data: { ...base, kind: 'notissued', from, to, client: cur.client?.name || null, phone: cur.client?.phone || null, pickupAt: car.pickupAt || null } });
         continue;
       }
     }
@@ -394,15 +400,28 @@ async function askOld(row, d, now) {
   return send(row, text, rep ? quoteOf(rep.id, rep.author, rep.text) : null, { ...d, reportId: rep?.id || null }, now);
 }
 
+/**
+ * Когда выдали по ответу «issued»: в день брони — в расчётный час выдачи брони (как в «Парке»), в другой названный
+ * день («issued 12.12») — в 12:00 того дня; не позже сейчас. Ответ пришёл позже — аренда всё равно с дня выдачи
+ */
+export function issuedAtOf(d, day = null, now = Date.now()) {
+  const pickup = Date.parse(d.pickupAt || '');
+  const onDay = (x) => Date.parse(`${x}T12:00:00+07:00`);
+  let at = day && day !== d.from ? onDay(day)
+    : (Number.isFinite(pickup) && todayIso(new Date(pickup)) === d.from ? pickup : d.from ? onDay(d.from) : now);
+  if (!Number.isFinite(at)) at = now;
+  return Math.min(at, now);
+}
+
 /** Внести ответ на старое дело в портал (от имени Аналитика) */
 async function applyOld(row, d, ans, snap) {
   const car = (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(d.plate));
   const vehicle = car?.vehicleId ? getVehicle(car.vehicleId) : null;
   const by = { email: BY.email, name: BY.name };
-  const status = async (input, note) => {
+  const status = async (input, note, at = Date.now()) => {
     if (!vehicle) return 'no_vehicle';
     try {
-      const ev = addStatusEvent(vehicle, { ...input, note }, by);
+      const ev = addStatusEvent(vehicle, { ...input, note }, by, at);
       setEventWa(ev.id, 'off');
       invalidateFleet();
       invalidateStatuses();
@@ -417,12 +436,15 @@ async function applyOld(row, d, ans, snap) {
   if (ans.action === 'returned') return status({ kind: 'free' }, 'Returned · answer in the work group');
   if (ans.action === 'extended') {
     const rent = (car?.segments || []).find((x) => x.kind === 'rent' && x.client);
-    return status({ kind: 'rent', to: ans.date, clientName: rent?.client || null }, 'Extension · answer in the work group');
+    return status({ kind: 'rent', to: ans.date, clientName: rent?.client?.name || null, clientPhone: rent?.client?.phone || null }, 'Extension · answer in the work group');
   }
   if (ans.action === 'issued') {
-    const to = d.to && d.to >= todayIso() ? d.to : null;
+    // Бронь могла уже кончиться (ответ пришёл позже) — аренда всё равно с дня выдачи, дальше спросим «вернули?»
+    const to = d.to || null;
     if (!to) return 'date_required';
-    return status({ kind: 'rent', to, clientName: d.client || null }, 'Issued · answer in the work group');
+    // Старые записи очереди хранили клиента целиком
+    const client = d.client && typeof d.client === 'object' ? d.client : { name: d.client || null, phone: d.phone || null };
+    return status({ kind: 'rent', to, clientName: client.name || null, clientPhone: client.phone || null }, 'Issued · answer in the work group', issuedAtOf(d, ans.date));
   }
   if (ans.action === 'yes' || ans.action === 'no') {
     if (!car) return 'no_vehicle';

@@ -22,6 +22,7 @@ import { cleanAvatar } from './avatars.js';
 import { setRequestSender } from './staffSender.js';
 import { glueOldRepeats } from './journal/journal.js';
 import { invalidateStatuses } from './vehicleStatus.js';
+import { checkoutTime } from './rentRules.js';
 
 const START_DELAY_MS = 90 * 1000;
 const FIXER = { email: null, name: 'Бот (исправление)' };
@@ -225,7 +226,47 @@ export function glueRepeats() {
   console.log(`One-off: glued ${glued.length} repeated group reports`);
 }
 
-const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats];
+/**
+ * Выдачи, которые Аналитик внёс по ответу «issued» в рабочей группе до исправления 13.12: аренда началась в момент
+ * ответа (а не в день брони), а клиент записался как «[object Object]». Берём клиента и день выдачи из брони той же
+ * машины, время — расчётный час выдачи (как в «Парке»). Другие события с «[object Object]» — тоже чиним по брони
+ */
+export function fixAnalystIssued() {
+  const FLAG = 'fix:analyst-issued-1';
+  if (db.getSetting(FLAG)) return;
+  const BAD = '[object Object]';
+  const reserveOf = db.raw.prepare(`SELECT * FROM vehicle_events WHERE plate_key = ? AND kind = 'reserve' AND id < ? AND undone_at IS NULL
+    ORDER BY id DESC LIMIT 1`);
+  const rows = db.raw.prepare(`SELECT * FROM vehicle_events WHERE undone_at IS NULL AND ((by_email = 'ai:analyst' AND kind = 'rent'
+    AND note LIKE 'Issued · answer%') OR client_name = ?) ORDER BY id`).all(BAD);
+  const setAt = db.raw.prepare('UPDATE vehicle_events SET at = ? WHERE id = ?');
+  const setClient = db.raw.prepare('UPDATE vehicle_events SET client_name = ?, client_phone = ? WHERE id = ?');
+  let moved = 0;
+  let named = 0;
+  for (const e of rows) {
+    const r = reserveOf.get(e.plate_key, e.id);
+    const day = new Date(Date.parse(e.at) + 7 * 3600000).toISOString().slice(0, 10);
+    const covers = r && r.date_from && r.date_to && r.date_from <= day && day <= r.date_to;
+    if (e.client_name === BAD || (!e.client_name && covers)) {
+      const name = covers && r.client_name && r.client_name !== BAD ? r.client_name : null;
+      setClient.run(name, covers ? r.client_phone || e.client_phone || null : e.client_phone || null, e.id);
+      named += 1;
+    }
+    if (covers && e.by_email === 'ai:analyst' && e.kind === 'rent') {
+      const at = Date.parse(`${r.date_from}T${checkoutTime()}:00+07:00`);
+      if (Number.isFinite(at) && at < Date.parse(e.at)) {
+        setAt.run(new Date(at).toISOString(), e.id);
+        moved += 1;
+      }
+    }
+  }
+  invalidateStatuses();
+  const now = new Date().toISOString();
+  db.setSetting(FLAG, `done ${now}: moved ${moved}, client ${named}`);
+  console.log(`One-off: analyst issues — moved ${moved}, client fixed ${named}`);
+}
+
+const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

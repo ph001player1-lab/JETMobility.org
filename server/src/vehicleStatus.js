@@ -381,7 +381,10 @@ export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOver
     const portalSig = `${h.last ? `${h.last.src}:${h.last.ref}` : 'none'}|${u.status === 'In Repair' ? 'In Repair' : 'Free'}`;
     const wsSig = dateCase ? `rent@${wsUntil}` : wsStatus || 'none';
     const chk = checks.get(key);
-    const checked = chk && String(chk.portal_sig).replace(/\|Needs Repair$/, '|Free') === portalSig && chk.ws_sig === wsSig ? chk : null;
+    // «Верно: портал» — в силе, только пока в портале то же, что было при проверке: событие задним числом
+    // (возврат, закрытая аренда) подпись портала не меняет, а статус меняет — старая проверка его не подменяет
+    const checked = chk && String(chk.portal_sig).replace(/\|Needs Repair$/, '|Free') === portalSig && chk.ws_sig === wsSig
+      && (chk.choice !== 'portal' || chk.status === portalStatus) ? chk : null;
     const both = () => [...segments, ...wsSegs].sort((a, b) => a.from - b.from);
     let status = portalStatus;
     let effective = segments;
@@ -712,6 +715,17 @@ export class StatusError extends Error {
  * rent — с сегодня до даты «to»; reserve — на даты from–to; free — вернули (аренда закрыта);
  * service — в ремонт (флаг ставит вызывающий в карточке). Возвращает событие.
  */
+/**
+ * «Когда фактически выдали»: ISO-время в прошлом → мс; пусто или «сейчас» (меньше 5 минут назад) → null;
+ * в будущем или не время → undefined (ошибка). Ограничения «не раньше N дней» нет — решение владельца 13.12
+ */
+export function actualIssueAt(value, now = Date.now()) {
+  if (value === undefined || value === null || value === '') return null;
+  const ms = Date.parse(String(value));
+  if (!Number.isFinite(ms) || ms > now + 60000) return undefined;
+  return now - ms < 5 * 60000 ? null : ms;
+}
+
 export function addStatusEvent(vehicle, input, staff, now = Date.now()) {
   const kind = EVENT_KINDS.includes(input.kind) ? input.kind : null;
   if (!kind) throw new StatusError('bad_status');
@@ -739,7 +753,10 @@ export function addStatusEvent(vehicle, input, staff, now = Date.now()) {
     if (to < today) throw new StatusError('date_past');
   }
   const note = String(input.note ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 300) || null;
+  // Клиент мог прийти целиком ({ name, phone }) — берём имя и телефон, а не «[object Object]»
+  const plain = (v, key) => (v && typeof v === 'object' ? v[key] : v);
   const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) || null;
+  input = { ...input, clientName: plain(input.clientName, 'name'), clientPhone: plain(input.clientPhone, 'phone') ?? (input.clientName && typeof input.clientName === 'object' ? input.clientName.phone : undefined) };
   // Клиент — для выдачи и брони (кто арендует; номер — в отчёт группы строкой Contact, по ней CRM найдёт клиента)
   const withClient = kind === 'rent' || kind === 'reserve';
   const info = q.addEvent.run(key, vehicle.plate, kind, from, to, note, staff.email, staff.name || staff.email, new Date(now).toISOString(),
@@ -851,6 +868,11 @@ export function eventReport(e, vehicleName, extra = []) {
   const lines = [`${head}`, `#${e.plate} ${vehicleName || ''}`.trim()];
   if (e.date_from) lines.push(`From: ${dm(e.date_from)}`);
   if (e.date_to) lines.push(`To: ${dm(e.date_to)}`);
+  // Выдачу внесли позже, чем выдали («Когда фактически выдали»): время выдачи — отдельной строкой
+  if (e.kind === 'rent' && e.at && Date.now() - Date.parse(e.at) > 30 * 60000) {
+    const t = new Date(Date.parse(e.at) + 7 * 3600000).toISOString();
+    lines.push(`Issued: ${dm(t)} ${t.slice(11, 16)} (entered later)`);
+  }
   // Клиент — строкой Contact, как в отчётах (CRM свяжет аренду с клиентом)
   if (e.client_name || e.client_phone) lines.push(`Contact: ${[e.client_name, e.client_phone].filter(Boolean).join(' ')}`);
   if (e.note) lines.push(e.note);
