@@ -64,7 +64,16 @@
     const vName = (v) => [v.brand, v.model].filter(Boolean).join(' ') || v.clientModel || v.plate;
     // Ошибка ИИ — ещё и его ответ (по нему видно, что не так: фото, запрос, ключ)
     const aiDetail = (err) => (String(err?.code || '').startsWith('ai_') && err?.data?.detail ? ` ${t('dc.err.ai_detail')}: «${err.data.detail}»` : '');
+    // «Это фото уже было при выдаче 05.12» — что за фото совпало (detail: «#2 · issue 05.12»)
+    const sameText = (detail, short = false) => {
+      const m = /(?:#(\d+) · )?(\w+) ([\d.]+)/.exec(String(detail || ''));
+      if (!m) return '';
+      const where = ['issue', 'return', 'group'].includes(m[2]) ? m[2] : 'card';
+      const what = t(`op.${short ? 'sameShort' : 'same'}.${where}`, { date: m[3] });
+      return m[1] ? `${t('op.photoN', { n: m[1] })}: ${what}` : what.charAt(0).toUpperCase() + what.slice(1);
+    };
     const errText = (err) => {
+      if (err?.code === 'photo_from_issue') return t('op.err.photo_from_issue', { what: sameText(err.data?.detail) || t('op.same.any') });
       const own = t(`op.err.${err?.code}`);
       if (own !== `op.err.${err?.code}`) return own;
       const dc = t(`dc.err.${err?.code}`);
@@ -195,13 +204,20 @@
       if (!hint) return `${head}<p class="muted jr-small">⬆️ ${esc(t('op.pickKind'))}</p>${foot}`;
       const who = subjectHtml(hint, f);
       const ready = subjectReady(hint, f);
-      const photos = (d?.photos || []).map((ph) => `<figure class="dc-thumb"><img src="/api/staff/op/draft/photo?id=${d.id}&i=${ph.i}&k=${ph.key}" alt="" loading="lazy">
-        <button type="button" class="icon-btn" data-op-photodel="${ph.i}" aria-label="${esc(t('dc.delete'))}">✕</button></figure>`).join('');
+      // Возврат: фото, уже бывшее при выдаче, и фото, снятое до выдачи, — помечены прямо на миниатюре
+      const photoFlag = (ph) => (ph.same ? `<figcaption class="op-photo-flag is-bad">⛔ ${esc(sameText(ph.same, true))}</figcaption>`
+        : ph.old ? `<figcaption class="op-photo-flag">⚠ ${esc(t('op.photoOld', { date: ph.old.slice(8, 10) + '.' + ph.old.slice(5, 7) }))}</figcaption>` : '');
+      const photos = (d?.photos || []).map((ph) => `<figure class="dc-thumb${ph.same ? ' is-same' : ''}"><img src="/api/staff/op/draft/photo?id=${d.id}&i=${ph.i}&k=${ph.key}" alt="" loading="lazy">
+        <button type="button" class="icon-btn" data-op-photodel="${ph.i}" aria-label="${esc(t('dc.delete'))}">✕</button>${photoFlag(ph)}</figure>`).join('');
+      const sameCount = (d?.photos || []).filter((ph) => ph.same).length;
+      const oldCount = (d?.photos || []).filter((ph) => ph.old && !ph.same).length;
+      const photoNote = sameCount ? `<p class="op-warn is-bad jr-small">⛔ ${esc(t('op.photosSame', { n: sameCount }))}</p>`
+        : oldCount ? `<p class="op-warn jr-small">⚠ ${esc(t('op.photosOld', { n: oldCount }))}</p>` : '';
       return `${head}
         ${who ? `<section class="op-step"><h3 class="op-step__h">2. ${esc(t('op.step.who'))}</h3>${who}</section>` : ''}
         <section class="op-step"><h3 class="op-step__h">${who ? 3 : 2}. ${esc(t('op.step.photos'))}</h3>
           <div class="op-photos">
-            ${photos ? `<div class="dc-thumbs">${photos}</div>` : `<p class="muted jr-small">${esc(t('op.photosHint'))}</p>`}
+            ${photos ? `<div class="dc-thumbs">${photos}</div>${photoNote}` : `<p class="muted jr-small">${esc(t('op.photosHint'))}</p>`}
             <div class="dc-actions">
               <label class="btn btn--small${busy ? ' is-disabled' : ''}"><span>📷 ${esc(t('op.camera'))}</span><input type="file" accept="image/*" capture="environment" data-op-files hidden></label>
               <label class="btn btn--small${busy ? ' is-disabled' : ''}"><span>🖼 ${esc(t('op.gallery'))}</span><input type="file" accept="image/*" multiple data-op-files hidden></label>
@@ -1248,6 +1264,8 @@
 
     async function addFiles(files) {
       await ensureDraft();
+      // Выбранная техника — на сервер до фото: при возврате он сразу сверит их с фото выдачи
+      try { await flushSave(); } catch { /* сохранится позже */ }
       let n = 0;
       for (const file of files) {
         st.uploading = t('op.uploading', { i: ++n, n: files.length });

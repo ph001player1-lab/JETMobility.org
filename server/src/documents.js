@@ -56,6 +56,7 @@ import { addStatusEvent, undoEvent, eventReport, handoverLine, setEventWa, getEv
 import { invalidateFleet } from './fleet.js';
 import { isSold } from './sold.js';
 import { archivePhotos } from './vehicleMedia.js';
+import { photoMeta } from './photoCheck.js';
 import { computeDiscount, syncContractDiscount, activeDiscount, dropDocDiscounts, setDecisionHandler, discountSettings, canApprove, DiscountError, OTHER as OTHER_REASON, OWN as OWN_REASON } from './discounts.js';
 import { DEPOSIT_CURRENCIES, depositText } from './bookingExtras.js';
 import { payees, payeeOf, courierPicks, courierOf, courierLine } from './payees.js';
@@ -1367,7 +1368,7 @@ export async function docsPhotoUpload(staff, req, res, url) {
   fs.writeFileSync(path.join(DOCS_DIR, String(doc.id), file), buffer);
   data.photos.push({ file, caption, at: bangkokNow().slice(0, 16) });
   const vehicle = getVehicle(rowData(contract).vehicleId);
-  if (vehicle) archivePhotos(vehicle, [{ buffer, caption }], { kind: 'issue', ref: contract.number, staff });
+  if (vehicle) archivePhotos(vehicle, [{ buffer, caption, ...photoMeta(url) }], { kind: 'issue', ref: contract.number, staff });
   // Новое фото — подписи приложения снимаем (подписывали без него)
   if (Object.keys(signaturesOf(doc)).length) removeSignatureFiles(doc.id);
   q.update.run(doc.lang, JSON.stringify(data), '{}', now(), by(staff), doc.id);

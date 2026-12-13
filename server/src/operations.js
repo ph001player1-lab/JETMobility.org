@@ -54,6 +54,8 @@ import { postFleetEvent, postMoneyEvent, postMoneyCopy } from './wabot.js';
 import { STAFF_PAY, MONEY_KINDS, payees, payeeOf, courierPicks, courierLine } from './payees.js';
 import { saveDocument, deleteDocument, contractFor, contractById, addDocPhotos, docBrief, savePendingPhotos, DocError, ownRentals, myStaffId } from './documents.js';
 import { archivePhotos } from './vehicleMedia.js';
+import { photoMeta, sameAsEarlier, returnPhotoFlags } from './photoCheck.js';
+import { bangkokDay } from './util.js';
 import { currentRates } from './finance.js';
 import { addCashMove, moveById, cancelMove, movesOfOp } from './cashMoves.js';
 import { opScope, currentOpId } from './opContext.js';
@@ -364,11 +366,34 @@ export function draftExpiresAt(updatedIso) {
   return new Date((day + 1) * DAY_MS + CLEANUP_HOUR * 3600000 - BKK_MS).toISOString();
 }
 
+/** Черновик возврата с выбранной техникой → эта техника (для проверки фото), иначе null */
+function returnVehicle(row) {
+  const form = parse(row.form, null);
+  if ((row.hint || form?.kind) !== 'return' || !form?.vehicleId) return null;
+  return getVehicle(form.vehicleId) || null;
+}
+/** «issue 05.12» — что за фото совпало и когда (портал покажет «уже было при выдаче 05.12») */
+const sameDetail = (same) => `${same.kind} ${String(bangkokDay(Date.parse(same.at))).slice(5).split('-').reverse().join('.')}`;
+
+/** Пометки к фото черновика возврата: то же, что при выдаче / снято до выдачи */
+function draftPhotoFlags(row, photos) {
+  const vehicle = row.status === 'open' ? returnVehicle(row) : null;
+  if (!vehicle || !photos.length) return [];
+  return returnPhotoFlags(vehicle, photos, (i) => {
+    try { return fs.readFileSync(path.join(draftDir(row.id), photos[i].file)); } catch { return null; }
+  });
+}
+
 function draftView(row) {
+  const list = parse(row.photos, []);
+  const flags = draftPhotoFlags(row, list);
   return {
     id: row.id, hint: row.hint || null, note: row.note || '', status: row.status, version: row.version,
     filled: draftHasContent(row), expiresAt: draftExpiresAt(row.updated_at),
-    photos: parse(row.photos, []).map((p, i) => ({ i, at: p.at, key: String(p.file).replace(/\W/g, '').slice(-12) })),
+    photos: list.map((p, i) => ({
+      i, at: p.at, key: String(p.file).replace(/\W/g, '').slice(-12),
+      ...(flags[i]?.same ? { same: sameDetail(flags[i].same) } : {}), ...(flags[i]?.old ? { old: flags[i].old } : {})
+    })),
     proposal: parse(row.proposal, null), form: parse(row.form, null), result: parse(row.result, null),
     createdAt: row.created_at, updatedAt: row.updated_at
   };
@@ -441,10 +466,15 @@ export async function opDraftPhotoAdd(staff, req, res, url) {
   if (photos.length >= MAX_DRAFT_PHOTOS) throw new HttpError(400, 'too_many_photos');
   const buffer = await readBody(req, 6 * 1024 * 1024);
   if (buffer.length < 1000 || buffer[0] !== 0xff || buffer[1] !== 0xd8) throw new HttpError(400, 'bad_photo');
+  const meta = photoMeta(url);
+  // Возврат: то же фото, что уже было у этой техники (при выдаче), не принимаем — нужно новое
+  const vehicle = returnVehicle(row);
+  const same = vehicle ? sameAsEarlier(vehicle, meta, buffer) : null;
+  if (same) throw Object.assign(new HttpError(409, 'photo_from_issue'), { detail: sameDetail(same) });
   const file = `p-${crypto.randomBytes(6).toString('hex')}.jpg`;
   fs.mkdirSync(draftDir(row.id), { recursive: true });
   fs.writeFileSync(path.join(draftDir(row.id), file), buffer);
-  photos.push({ file, at: new Date().toISOString() });
+  photos.push({ file, at: new Date().toISOString(), ...Object.fromEntries(Object.entries(meta).filter(([, v]) => v)) });
   sendJson(res, 200, { draft: draftView(saveDraft(row, { photos: JSON.stringify(photos) })) });
 }
 
@@ -877,7 +907,7 @@ function needVehicle(id) {
 const DOC_KINDS = new Set(['passport', 'licence', 'id_card', 'booking']);
 
 /** Выполнить операцию по форме; buffers — фото черновика по порядку, kinds — что на каждом (от ИИ) */
-async function applyOp(kind, f, buffers, kinds, staff) {
+async function applyOp(kind, f, buffers, kinds, staff, meta = []) {
   const done = [];
   // Агент вне офиса принимает, продлевает и меняет технику только в своей аренде (свой договор)
   if (isExternal(staff) && ['return', 'extend', 'swap'].includes(kind)) {
@@ -890,7 +920,7 @@ async function applyOp(kind, f, buffers, kinds, staff) {
   // Фото техники (и прочее, кроме документов и чека) — для архива карточки
   const vehiclePhotos = buffers.map((buffer, i) => ({ buffer, kind: kinds[i], i }))
     .filter((p) => p.buffer && !DOC_KINDS.has(p.kind) && p.kind !== 'receipt' && p.i !== f.receipt)
-    .map((p) => ({ buffer: p.buffer, caption: VEHICLE_CAPTION[p.kind] || 'other' }));
+    .map((p) => ({ buffer: p.buffer, caption: VEHICLE_CAPTION[p.kind] || 'other', ph: meta[p.i]?.ph, shot: meta[p.i]?.shot }));
 
   if (kind === 'return') {
     const vehicle = needVehicle(f.vehicleId);
@@ -1383,10 +1413,17 @@ export async function opDraftApply(staff, req, res) {
     if (twin) return sendJson(res, 409, { error: 'duplicate', duplicate: twin });
   }
   if (!q.claim.run(new Date().toISOString(), row.id).changes) throw new HttpError(409, 'op_in_progress');
+  // Возврат: фото техники, уже бывшее при выдаче, не проводим (снять новое)
+  if (kind === 'return') {
+    const photos = parse(row.photos, []);
+    const flags = draftPhotoFlags({ ...row, hint: 'return', form: JSON.stringify(form) }, photos);
+    const bad = flags.findIndex((x, i) => x?.same && !DOC_KINDS.has(kinds[i]) && kinds[i] !== 'receipt' && i !== form.receipt);
+    if (bad >= 0) throw Object.assign(new HttpError(409, 'photo_from_issue'), { detail: `#${bad + 1} · ${sameDetail(flags[bad].same)}` });
+  }
   const docs = [];
   let done;
   try {
-    done = await opScope.run({ opId: row.id, docs }, () => applyOp(kind, form, draftBuffers(row), kinds, staff));
+    done = await opScope.run({ opId: row.id, docs }, () => applyOp(kind, form, draftBuffers(row), kinds, staff, parse(row.photos, [])));
   } catch (err) {
     // Ничего не должно остаться наполовину: записанное — отменить, черновик — снова открыть
     await rollbackOp({ ...row, form: JSON.stringify(form) }, docs, staff, `операция не завершена: ${err.code || err.message}`)
@@ -1419,9 +1456,10 @@ export async function opDraftAttach(staff, req, res) {
   const contract = contractById(body.contractId);
   if (!contract) throw new HttpError(400, 'unknown_contract');
   const buffers = draftBuffers(row);
+  const meta = parse(row.photos, []);
   const captions = new Set(Object.values(VEHICLE_CAPTION));
   const list = (Array.isArray(body.photos) ? body.photos : []).filter((p) => captions.has(p?.caption) && buffers[p.index])
-    .map((p) => ({ buffer: buffers[p.index], caption: p.caption }));
+    .map((p) => ({ buffer: buffers[p.index], caption: p.caption, ph: meta[p.index]?.ph, shot: meta[p.index]?.shot }));
   let added = 0;
   if (list.length) {
     const docId = docCall(() => saveDocument({ kind: 'photos', contractId: contract.id, lang: contract.lang, data: {} }, staff));

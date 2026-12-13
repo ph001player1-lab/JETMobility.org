@@ -1946,6 +1946,12 @@ button.fin-cl__v:disabled { cursor: default; }
 .dc-thumb { margin: 0; position: relative; aspect-ratio: 4 / 3; border-radius: 8px; overflow: hidden; background: var(--surface-2); }
 .dc-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .dc-thumb .icon-btn { position: absolute; top: 4px; right: 4px; background: rgba(0, 0, 0, .55); color: #fff; border-radius: 50%; width: 26px; height: 26px; }
+/* Возврат: фото с выдачи и снятое до выдачи — пометка на миниатюре */
+.dc-thumb.is-same { outline: 3px solid var(--bad); outline-offset: -3px; }
+.op-photo-flag { position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 6px; font-size: 11px; line-height: 1.25; color: #fff; background: rgba(150, 100, 0, .85); }
+.op-photo-flag.is-bad { background: rgba(170, 30, 30, .88); }
+.op-warn { margin: 6px 0 0; color: var(--warn); }
+.op-warn.is-bad { color: var(--bad); font-weight: 600; }
 .dc-signbox { width: min(640px, 96vw); }
 .dc-signbox .sheet__body { display: grid; gap: 10px; }
 .dc-pad { width: 100%; height: 220px; border: 2px dashed var(--line); border-radius: 12px; background: #fff; touch-action: none; }

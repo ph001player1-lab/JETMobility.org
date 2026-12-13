@@ -2199,10 +2199,7 @@
     freeToday: () => freeVehicles(bkkToday(), bkkToday()),
     // Что с техникой сейчас (статус, арендатор) — для поиска в «С кем»
     car: (vehicleId) => cars().find((c) => c.vehicleId === vehicleId) || null,
-    prepareShot: async (file) => {
-      const canvas = toCanvas(await decodeFile(file), 1600);
-      return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
-    },
+    prepareShot: (file) => shotWithMark(file, 1600),
     uploadImage: (url, blob) => uploadImage(url, blob),
     newContractFromDraft: (draft) => { setTab('docs'); docs.openNewFromDraft(draft); },
     openContract: (id) => openContract(id),
@@ -2337,10 +2334,7 @@
     lang: () => lang,
     requests: () => state.requests,
     uploadImage: (url, blob) => uploadImage(url, blob),
-    prepareShot: async (file) => {
-      const canvas = toCanvas(await decodeFile(file), 1600);
-      return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
-    },
+    prepareShot: (file) => shotWithMark(file, 1600),
     rerender: () => { if (state.tab === 'docs') $('#view').innerHTML = docs.render(); }
   });
 
@@ -3647,6 +3641,97 @@
     return img;
   }
 
+  /**
+   * Фото техники → JPEG для сервера с меткой: отпечаток картинки (dHash), sha256 исходного файла
+   * и когда снято (EXIF, иначе дата файла). По метке сервер узнаёт при возврате старое фото с выдачи
+   */
+  async function shotWithMark(file, maxSide) {
+    const canvas = toCanvas(await decodeFile(file), maxSide);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    if (blob) {
+      try { blob.mark = { ph: dHash(canvas), sha: await fileSha(file), shot: await shotDate(file) }; } catch { /* без метки */ }
+    }
+    return blob;
+  }
+
+  /** Отпечаток картинки: 9×8 средних яркостей, бит — «правая клетка светлее левой» (16 hex) */
+  function dHash(source) {
+    const W = 288;
+    const H = 256; // клетки по 32×32
+    const small = document.createElement('canvas');
+    small.width = W;
+    small.height = H;
+    const g = small.getContext('2d');
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(source, 0, 0, W, H);
+    const d = g.getImageData(0, 0, W, H).data;
+    const cell = new Float64Array(72);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        cell[(y >> 5) * 9 + (x >> 5)] += d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+      }
+    }
+    let hex = '';
+    for (let r = 0; r < 8; r++) {
+      let byte = 0;
+      for (let c = 0; c < 8; c++) byte = (byte << 1) | (cell[r * 9 + c] < cell[r * 9 + c + 1] ? 1 : 0);
+      hex += byte.toString(16).padStart(2, '0');
+    }
+    return hex;
+  }
+
+  async function fileSha(file) {
+    if (!window.crypto?.subtle || file.size > 25e6) return '';
+    const buf = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  /** Когда снято: дата из EXIF (время телефона, без пояса — Бангкок), иначе дата файла */
+  async function shotDate(file) {
+    let exif = '';
+    try { exif = exifDate(new DataView(await file.slice(0, 256 * 1024).arrayBuffer())); } catch { /* нет EXIF */ }
+    if (exif) return exif;
+    return file.lastModified ? new Date(file.lastModified).toISOString() : '';
+  }
+
+  function exifDate(v) {
+    if (v.getUint16(0) !== 0xffd8) return '';
+    let p = 2;
+    while (p + 10 < v.byteLength) {
+      const marker = v.getUint16(p);
+      if (marker === 0xffe1 && v.getUint32(p + 4) === 0x45786966) { // «Exif»
+        const t = p + 10;
+        const le = v.getUint16(t) === 0x4949;
+        const u16 = (o) => v.getUint16(t + o, le);
+        const u32 = (o) => v.getUint32(t + o, le);
+        const str = (e) => {
+          const n = u32(e + 4);
+          const at = n > 4 ? u32(e + 8) : e + 8;
+          let out = '';
+          for (let i = 0; i < Math.min(n, 40) - 1; i++) out += String.fromCharCode(v.getUint8(t + at + i));
+          return out;
+        };
+        const tags = (ifd) => {
+          const out = {};
+          for (let i = 0, n = u16(ifd); i < n && i < 300; i++) out[u16(ifd + 2 + i * 12)] = ifd + 2 + i * 12;
+          return out;
+        };
+        const ifd0 = tags(u32(4));
+        const ex = ifd0[0x8769] ? tags(u32(ifd0[0x8769] + 8)) : {};
+        const dt = ex[0x9003] ? str(ex[0x9003]) : (ifd0[0x0132] ? str(ifd0[0x0132]) : '');
+        const off = ex[0x9011] ? str(ex[0x9011]) : '';
+        const m = /^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)/.exec(dt);
+        if (!m) return '';
+        const zone = /^[+-]\d\d:\d\d$/.test(off) ? off : '+07:00';
+        return `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}${zone}`;
+      }
+      if ((marker & 0xff00) !== 0xff00 || marker === 0xffda) break;
+      p += 2 + v.getUint16(p + 2);
+    }
+    return '';
+  }
+
   function toCanvas(source, maxSide) {
     const w = source.width;
     const h = source.height;
@@ -4071,11 +4156,13 @@
 
   async function uploadImage(url, blob) {
     if (blob.size > MAX_UPLOAD) throw Object.assign(new Error(), { code: 'body_too_large' });
-    const response = await fetch(`${API}${url}`, {
+    // Метка фото техники (отпечаток, дата съёмки) — в адресе, само фото — телом
+    const mark = Object.entries(blob.mark || {}).filter(([, v]) => v).map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('');
+    const response = await fetch(`${API}${url}${mark && !url.includes('?') ? '?' : ''}${mark}`, {
       method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': blob.type }, body: blob
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw Object.assign(new Error(), { status: response.status, code: data.error });
+    if (!response.ok) throw Object.assign(new Error(), { status: response.status, code: data.error, data });
     return data;
   }
 
