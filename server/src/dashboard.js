@@ -40,6 +40,7 @@ import { roleOf, can } from './roles.js';
 import { agentAskProblems } from './agentMarks.js';
 import { requestLinkProblems } from './requestLinks.js';
 import { analystProblems } from './analyst.js';
+import { questionProblems } from './analystQuestions.js';
 
 const HOUR_MS = 3600000;
 const DAY_MS = 24 * HOUR_MS;
@@ -661,6 +662,7 @@ export async function collectProblems(now = Date.now(), lang = 'en') {
     ...taxProblems(tx, now),
     ...agentAskProblems(tx),
     ...analystProblems(tx),
+    ...questionProblems(tx, now),
     ...(await linkProblems(tx, now).catch((err) => { console.error('Request link problems failed:', err.message); return []; }))
   ];
   const level = (p) => (p.level === 'error' ? 0 : 1);

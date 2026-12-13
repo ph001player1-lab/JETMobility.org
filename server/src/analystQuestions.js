@@ -1,0 +1,564 @@
+/**
+ * ============================================================================
+ * 🔎 Аналитик ⑦ — вопросы в рабочей группе WhatsApp (решение владельца 12.12)
+ * ============================================================================
+ * Источник правды — рабочая группа: если в отчёте чего-то не хватает или дело «повисло», Аналитик
+ * спрашивает в группе с номера компании, по-английски, ответом на отчёт, только с 10:00 до 19:00.
+ *
+ *  Свежий отчёт (моложе 30 минут) — Booking / Rent / Extension / Accepted без главного (госномер, даты,
+ *  телефон или ник клиента, сумма аренды, залог): «Please add: …». До 4 уточнений подряд по одной операции
+ *  (следующее — только после ответа). После 4 не понял — внутренняя заявка админу со всей перепиской.
+ *  Ответ дописывается в отчёт группы (journal.amendReport) — портал видит его, как будто так и написали.
+ *
+ *  Старые дела — один вопрос на сделку, между вопросами о разных сделках перерыв 15 минут:
+ *   - аренда просрочена, возврата нет: «returned / extended to DD.MM»;
+ *   - бронь не выдана 3 часа после начала: «issued / cancelled / new date DD.MM»;
+ *   - в Автопрокате продлили, в группе ничего (только когда сверка с Автопрокатом включена): «yes / no».
+ *  Нет ответа 2 рабочих часа — не повторяет (ошибка и так в ⚠). Ответ своими словами разбирают правила,
+ *  потом ИИ (задача «Спрашивать в рабочей группе» роли Аналитика); непонятен — строка в ⚠ с текстом ответа.
+ *
+ * Никогда: не отменяет брони (только строка в ⚠ «отмените в карточке»), не меняет суммы, не пишет клиентам.
+ * Пробный режим Аналитика: вопросы только копятся в списке вкладки «🔎 Аналитик», в группу не уходят.
+ * Таблица analyst_questions (миграция 53).
+ * ============================================================================
+ */
+import * as db from './db.js';
+import { nowIso, DAY_MS, workingMinutes, WORK_FROM_H, WORK_TO_H, BANGKOK_MS, escapeHtml } from './util.js';
+import { analystOn, analystTasks, isDry, BY } from './analyst.js';
+import { amendReport } from './journal/journal.js';
+import { parseDate } from './journal/parse.js';
+import { getPortalSnapshot, invalidateFleet, plateKey } from './fleet.js';
+import { addStatusEvent, addCheck, confirmAfterEvent, setEventWa, invalidateStatuses, StatusError } from './vehicleStatus.js';
+import { getVehicle } from './fleetStore.js';
+import { activeStaff } from './access.js';
+import { roleOf } from './roles.js';
+import { todayIso } from './dates.js';
+
+const FRESH_MS = 30 * 60000;          // свежий отчёт — спрашиваем, пока ему меньше 30 минут
+const MAX_TRIES = 4;                  // уточнений по одной операции
+const PAUSE_MS = 15 * 60000;          // перерыв между вопросами о разных сделках
+const EXPIRE_WORK_MIN = 120;          // без ответа 2 рабочих часа — не повторяем
+const NOT_ISSUED_MS = 3 * 3600000;    // бронь не выдана 3 часа после начала
+const UNCLEAR_SHOW_MS = 2 * DAY_MS;   // «Не понял ответ» — в ⚠ два дня
+const LAST_KEY = 'analyst.q_last';
+const MARK = (id) => `[portal #an${id}]`;
+
+const q = {
+  byKey: db.raw.prepare('SELECT * FROM analyst_questions WHERE key = ?'),
+  byId: db.raw.prepare('SELECT * FROM analyst_questions WHERE id = ?'),
+  add: db.raw.prepare(`INSERT INTO analyst_questions (at, key, deal, msg_id, plate, fresh, question, state, data)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?) ON CONFLICT(key) DO NOTHING`),
+  inState: db.raw.prepare('SELECT * FROM analyst_questions WHERE state = ? ORDER BY id'),
+  asked: db.raw.prepare("UPDATE analyst_questions SET state = 'asked', question = ?, asked_at = ?, sent_id = ?, data = ? WHERE id = ?"),
+  setState: db.raw.prepare('UPDATE analyst_questions SET state = ?, data = ? WHERE id = ?'),
+  answered: db.raw.prepare('UPDATE analyst_questions SET state = ?, answer = ?, answer_msg_id = ?, answered_at = ?, data = ? WHERE id = ?'),
+  recent: db.raw.prepare('SELECT * FROM analyst_questions ORDER BY id DESC LIMIT ?'),
+  since: db.raw.prepare('SELECT * FROM analyst_questions WHERE at >= ? ORDER BY id DESC'),
+  reports: db.raw.prepare(`SELECT id, ts, kind, author, author_name, text, data, status FROM wa_messages
+    WHERE kind IN ('booking', 'issue', 'extension', 'return') AND status != 'ignored' AND ts >= ? ORDER BY ts`),
+  report: db.raw.prepare('SELECT id, ts, kind, author, author_name, text, data, status FROM wa_messages WHERE id = ?'),
+  replies: db.raw.prepare(`SELECT id, ts, author, author_name, text FROM wa_messages
+    WHERE (quoted_id = ? OR quoted_id = ?) AND ts > ? ORDER BY ts`),
+  // Последний отчёт группы по госномеру (чтобы спросить ответом на него)
+  lastReport: db.raw.prepare(`SELECT m.id, m.author, m.text FROM wa_messages m JOIN wa_message_plates p ON p.message_id = m.id
+    WHERE p.plate = ? AND m.kind IN (?, ?) AND m.status != 'ignored' AND instr(COALESCE(m.text, ''), '[portal ') = 0
+    ORDER BY m.ts DESC LIMIT 1`)
+};
+
+const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
+const dm = (iso) => (iso ? `${String(iso).slice(8, 10)}.${String(iso).slice(5, 7)}` : '…');
+const clip = (s, n = 300) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
+const isWorkTime = (now) => { const h = new Date(now + BANGKOK_MS).getUTCHours(); return h >= WORK_FROM_H && h < WORK_TO_H; };
+const carName = (car) => [car.model || car.wsModel, car.plate].filter(Boolean).join(' ');
+
+/* ------------------------------------------------------------ Чего не хватает в отчёте */
+
+const RENT_KEYS = ['rent', 'rent_delivery', 'received', 'booking_received', 'total', 'left', 'to_receive'];
+const DEPOSIT_KEYS = ['deposit', 'deposit_received'];
+const NO_DEPOSIT_RE = /\b(no|without|w\/o)\s+deposit\b|\bdeposit\s*[:\-–]?\s*(no|none|0|nil)\b|без\s+залога/i;
+
+// Подсказка в вопросе — как дописать (по-английски, как пишут отчёты)
+export const FIELD_HINT = {
+  plate: 'plate number (#1234)',
+  dates: 'rental dates (From: DD.MM, To: DD.MM)',
+  to: 'return date (To: DD.MM)',
+  contact: 'client phone or nick (Contact: …)',
+  rent: 'rent amount (Rent: … THB)',
+  deposit: 'deposit (Deposit: … or «no deposit»)'
+};
+const FIELD_RU = { plate: 'госномер', dates: 'даты', to: 'дата возврата', contact: 'телефон или ник клиента', rent: 'сумма аренды', deposit: 'залог' };
+
+/** Чего не хватает в отчёте группы: ['plate', 'to', …] */
+export function missingOf(kind, data, text = '') {
+  const f = data?.fields || {};
+  const money = f.money || [];
+  const hasPlate = (data?.plates || []).some((p) => p.role === 'main');
+  const hasEnd = Boolean(f.to || f.days || f.months);
+  const out = [];
+  if (kind === 'booking') {
+    if (!f.from || !hasEnd) out.push('dates');
+    if (!f.contact) out.push('contact');
+  } else if (kind === 'issue') {
+    if (!hasPlate) out.push('plate');
+    if (!hasEnd) out.push('to');
+    if (!f.contact) out.push('contact');
+    if (!money.some((m) => RENT_KEYS.includes(m.key))) out.push('rent');
+    if (!money.some((m) => DEPOSIT_KEYS.includes(m.key)) && !f.noDeposit && !NO_DEPOSIT_RE.test(`${text}\n${f.analystAdd || ''}`)) out.push('deposit');
+  } else if (kind === 'extension') {
+    if (!hasPlate) out.push('plate');
+    if (!hasEnd) out.push('to');
+  } else if (kind === 'return') {
+    if (!hasPlate) out.push('plate');
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------ Тексты вопросов */
+
+function freshText(row, missing, how) {
+  const list = missing.map((k) => FIELD_HINT[k]).join(', ');
+  const head = how === 'again' ? '📝 Thanks! Still missing' : how === 'unclear' ? '🤔 Sorry, I didn\'t get it. Please add' : '📝 Please add to this report';
+  return `${head}: ${list}.\nReply to this message.\n${MARK(row.id)}`;
+}
+
+function oldText(row, d) {
+  if (d.kind === 'overdue') return `🔎 ${d.what}: rent ended ${dm(d.until)}. Returned?\nReply: «returned» or «extended to DD.MM».\n${MARK(row.id)}`;
+  if (d.kind === 'notissued') return `🔎 ${d.what}: booking from ${dm(d.from)} — issued?\nReply: «issued», «cancelled» or «new date DD.MM».\n${MARK(row.id)}`;
+  return `🔎 Avtoprokat: ${d.what} extended to ${dm(d.wsUntil)} — correct?\nReply «yes» or «no».\n${MARK(row.id)}`;
+}
+
+/* ------------------------------------------------------------ Разбор ответа */
+
+const RE = {
+  returned: /\b(returned|is back|came back|got (it|the \w+) back|accepted|вернул[аи]?|вернули|сдал[аи]?|приняли)\b/i,
+  extended: /\b(extend(ed|s)?|extension|prolong(ed)?|продлил[аи]?|продлили|продлен[аы]?)\b/i,
+  issued: /\b(issued|rented( out)?|given|handed( over)?|delivered|picked up|took it|выдал[аи]?|выдали|выдан[аы]?)\b/i,
+  cancelled: /\b(cancel+ed|cancel|canceled|not coming|отмен\w*)/i,
+  newDate: /\b(new date|moved|postponed?|reschedul\w*|another date|перенес\w*|перенос\w*)\b/i,
+  yes: /^\s*(yes|yep|yeah|correct|right|true|confirmed?|да|верно|ок|ok|okay|👍)(?![\p{L}])/iu,
+  no: /^\s*(no|nope|wrong|incorrect|not true|нет|неверно)(?![\p{L}])/iu
+};
+
+/** Дата из ответа: ближайшая будущая (в декабре «05.01» — январь следующего года) */
+function dateIn(text, now) {
+  const iso = parseDate(text, new Date(now));
+  if (!iso) return null;
+  const today = todayIso(new Date(now));
+  if (iso < today && Date.parse(`${today}T00:00:00Z`) - Date.parse(`${iso}T00:00:00Z`) > 60 * DAY_MS) return `${Number(iso.slice(0, 4)) + 1}${iso.slice(4)}`;
+  return iso;
+}
+
+/** Ответ на старое дело правилами: { action, date } или null */
+export function ruleAnswer(kind, text, now = Date.now()) {
+  const s = String(text || '');
+  const date = dateIn(s, now);
+  if (kind === 'overdue') {
+    if (RE.extended.test(s) && date) return { action: 'extended', date };
+    if (RE.returned.test(s) && !RE.extended.test(s)) return { action: 'returned', date: null };
+    return null;
+  }
+  if (kind === 'notissued') {
+    if (RE.cancelled.test(s)) return { action: 'cancelled', date: null };
+    if (RE.issued.test(s)) return { action: 'issued', date: null };
+    if (date && (RE.newDate.test(s) || /^\s*[\d./\s-]+\s*$/.test(s))) return { action: 'new_date', date };
+    return null;
+  }
+  if (RE.yes.test(s)) return { action: 'yes', date: null };
+  if (RE.no.test(s)) return { action: 'no', date: null };
+  return null;
+}
+
+const OLD_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['action', 'date'],
+  properties: {
+    action: { type: 'string', enum: ['returned', 'extended', 'issued', 'cancelled', 'new_date', 'yes', 'no', 'unclear'] },
+    date: { type: 'string', description: 'YYYY-MM-DD for «extended to» or «new date», else empty' }
+  }
+};
+const FRESH_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['understood', 'lines'],
+  properties: {
+    understood: { type: 'boolean' },
+    lines: { type: 'array', items: { type: 'string' }, description: 'Report lines in the company format, e.g. «To: 15.12.2026», «Contact: +66…», «Rent: 12000 THB», «Deposit: 5000 THB», «no deposit», «#1234»' }
+  }
+};
+
+async function askAi(system, text, schema) {
+  const { askStructured } = await import('./ai/claude.js');
+  const { result } = await askStructured({ system, content: [{ type: 'text', text }], schema, purpose: 'analyst_answer', bot: 'analyst', effort: 'low', staff: null });
+  return result;
+}
+
+async function aiOld(kind, question, answer, now) {
+  try {
+    const r = await askAi(`You read short answers of rental company staff in a WhatsApp work group (English, Russian or Thai, often brief).
+Today is ${todayIso(new Date(now))} (Bangkok). Classify the answer to the bot question. Use «unclear» when unsure. Never guess dates.`,
+    `Question: ${question}\nAnswer: ${answer}`, OLD_SCHEMA);
+    if (!r || r.action === 'unclear') return null;
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(r.date || '') ? r.date : null;
+    if ((r.action === 'extended' || r.action === 'new_date') && !date) return null;
+    const allowed = { overdue: ['returned', 'extended'], notissued: ['issued', 'cancelled', 'new_date'], wsext: ['yes', 'no'] }[kind] || [];
+    return allowed.includes(r.action) ? { action: r.action, date } : null;
+  } catch (err) {
+    console.error('Analyst answer AI failed:', err.code || err.message);
+    return null;
+  }
+}
+
+async function aiFresh(reportText, missing, answer, now) {
+  try {
+    const r = await askAi(`You help fill a rental report from a WhatsApp work group. Staff answered what was missing, in free words.
+Today is ${todayIso(new Date(now))} (Bangkok). Turn the answer into report lines in the company format. Only what the answer says; never invent.`,
+    `Report:\n${reportText}\n\nMissing: ${missing.map((k) => FIELD_HINT[k]).join(', ')}\n\nAnswer: ${answer}`, FRESH_SCHEMA);
+    return r?.understood ? (r.lines || []).map((l) => clip(l, 120)).filter(Boolean).slice(0, 8) : [];
+  } catch (err) {
+    console.error('Analyst fresh answer AI failed:', err.code || err.message);
+    return [];
+  }
+}
+
+/* ------------------------------------------------------------ Группа */
+
+async function groupOf() {
+  const { wabotSettings } = await import('./wabot.js');
+  return wabotSettings().eventsGroup || null;
+}
+
+/** Отправить вопрос (ответом на отчёт или на прошлый вопрос бота) */
+async function send(row, text, quoted, data, now) {
+  const { wabotSend } = await import('./wabot.js');
+  const group = await groupOf();
+  if (!group) return false;
+  try {
+    const id = await wabotSend(group, text, quoted);
+    q.asked.run(text, new Date(now).toISOString(), id ? String(id) : null, JSON.stringify(data), row.id);
+    db.setSetting(LAST_KEY, new Date(now).toISOString());
+    return true;
+  } catch (err) {
+    console.error(`Analyst question ${row.key}: sending failed:`, err.code || err.message);
+    return false;
+  }
+}
+
+const quoteOf = (msgId, author, text) => (msgId ? { id: msgId, participant: author ? `${String(author).replace(/\D/g, '')}@s.whatsapp.net` : undefined, text: clip(text) } : null);
+
+/* ------------------------------------------------------------ Свежие отчёты */
+
+function freshCandidates(now) {
+  const from = new Date(now - FRESH_MS).toISOString();
+  for (const r of q.reports.all(from)) {
+    if (String(r.text || '').includes('[portal ') || Date.parse(r.ts) > now) continue;
+    const data = parse(r.data, {});
+    const missing = missingOf(r.kind, data, r.text);
+    if (!missing.length) continue;
+    const plate = (data.plates || []).find((p) => p.role === 'main')?.plate || null;
+    q.add.run(nowIso(), `fresh:${r.id}`, `group:${r.id}`, r.id, plate, 1, freshText({ id: 0 }, missing, 'first'),
+      JSON.stringify({ kind: r.kind, missing, tries: 0, asks: [], answers: [], author: r.author, authorName: r.author_name }));
+  }
+}
+
+/** Ответ на свежий вопрос: дописать отчёт, спросить ещё или передать админу */
+async function freshAnswer(row, d, replies, now) {
+  const report = q.report.get(row.msg_id);
+  if (!report) { q.setState.run('gone', JSON.stringify(d), row.id); return; }
+  const text = replies.map((r) => String(r.text || '').trim()).filter(Boolean).join('\n');
+  const last = replies[replies.length - 1];
+  d.answers.push({ at: last.ts, by: last.author_name || (last.author ? `+${last.author}` : ''), text: clip(text, 500) });
+  let res = amendReport(row.msg_id, text);
+  const before = d.missing;
+  let now2 = res ? missingOf(report.kind, parse(res.row.data, {}), res.row.text) : before;
+  // Правилами не дописалось ничего из нужного — ИИ переводит ответ в строки отчёта
+  if (now2.length && now2.length === before.length && now2.every((k) => before.includes(k))) {
+    const lines = await aiFresh(report.text, before, text, now);
+    if (lines.length) {
+      res = amendReport(row.msg_id, lines.join('\n')) || res;
+      if (res) now2 = missingOf(report.kind, parse(res.row.data, {}), res.row.text);
+    }
+  }
+  if (res) { invalidateStatuses(); invalidateFleet(); }
+  const got = before.filter((k) => !now2.includes(k));
+  d.filled = [...new Set([...(d.filled || []), ...got])];
+  d.missing = now2;
+  if (!now2.length) {
+    q.answered.run('answered', clip(text, 500), last.id, last.ts, JSON.stringify(d), row.id);
+    console.log(`Analyst question ${row.key}: report completed (${got.join(', ')})`);
+    return;
+  }
+  if (d.tries >= MAX_TRIES) {
+    q.answered.run('escalated', clip(text, 500), last.id, last.ts, JSON.stringify(d), row.id);
+    await escalate(row, d, report).catch((err) => console.error(`Analyst question ${row.key}: escalation failed:`, err.message));
+    return;
+  }
+  // Следующее уточнение по той же операции — сразу, без перерыва; после 19:00 — утром (в очереди)
+  d.next = got.length ? 'again' : 'unclear';
+  q.answered.run(isWorkTime(now) ? 'asked' : 'queued', clip(text, 500), last.id, last.ts, JSON.stringify(d), row.id);
+  if (isWorkTime(now)) await askFresh(q.byId.get(row.id), d, now);
+}
+
+async function askFresh(row, d, now) {
+  const report = q.report.get(row.msg_id);
+  if (!report) return false;
+  const how = d.next || 'first';
+  const text = freshText(row, d.missing, how);
+  // Первый вопрос — ответом на отчёт; следующие — ответом на свой прошлый вопрос
+  const quoted = how === 'first' || !row.sent_id ? quoteOf(report.id, report.author, report.text) : { id: row.sent_id, fromMe: true, text: '' };
+  d.tries = (d.tries || 0) + 1;
+  d.asks = [...(d.asks || []), { at: new Date(now).toISOString(), text: text.replace(/\n\[portal[^\]]*\]$/, '') }];
+  delete d.next;
+  return send(row, text, quoted, d, now);
+}
+
+/** После 4 уточнений не понял — внутренняя заявка админу со всей перепиской + Telegram */
+async function escalate(row, d, report) {
+  const thread = [
+    `Отчёт группы (${report.author_name || '—'}):`, clip(report.text, 800), '',
+    ...d.asks.flatMap((a, i) => [`❓ Вопрос ${i + 1}: ${a.text}`, d.answers[i] ? `💬 ${d.answers[i].by}: ${d.answers[i].text}` : '💬 —'])
+  ];
+  const body = {
+    title: `🔎 Не смог уточнить отчёт группы${row.plate ? ` #${row.plate}` : ''}`,
+    details: [`Аналитик спросил ${d.tries} раза, но в отчёте всё ещё нет: ${d.missing.map((k) => FIELD_RU[k]).join(', ')}.`, '', ...thread,
+      '', 'Разберитесь с автором отчёта и внесите данные в портал.'].join('\n'),
+    priority: 'normal'
+  };
+  const { createTask, TaskError } = await import('./internalRequests.js');
+  const admins = activeStaff().filter((s) => roleOf({ role: s.roleId }) === 'admin');
+  const admin = admins.find((s) => s.telegramId) || admins[0] || null;
+  const portal = { email: BY.email, name: BY.name };
+  let task;
+  try {
+    task = await createTask(portal, { ...body, assigneeEmail: admin?.email || '' }, { quiet: true });
+  } catch (err) {
+    if (!(err instanceof TaskError) || err.code !== 'bad_assignee') throw err;
+    task = await createTask(portal, { ...body, assigneeEmail: '' }, { quiet: true });
+  }
+  d.task = task.id;
+  q.setState.run('escalated', JSON.stringify(d), row.id);
+  const { notifyAdmins } = await import('./serverStats.js');
+  notifyAdmins(`🔎 <b>Аналитик не смог уточнить отчёт группы</b>${row.plate ? ` #${escapeHtml(row.plate)}` : ''} после ${d.tries} вопросов.\nНе хватает: ${escapeHtml(d.missing.map((k) => FIELD_RU[k]).join(', '))}.\nЗаявка T-${task.id} — во вкладке «Заявки».`).catch(() => null);
+  console.log(`Analyst question ${row.key}: escalated to admin → T-${task.id}`);
+}
+
+/* ------------------------------------------------------------ Старые дела */
+
+/** Дела из снимка портала: просрочка, невыданная бронь, продление в Автопрокате */
+async function oldCandidates(now) {
+  const snap = await getPortalSnapshot().catch(() => null);
+  if (!snap) return { list: [], snap: null };
+  const { wsCompareOn } = await import('./ws/sync.js');
+  const ws = wsCompareOn();
+  const out = [];
+  for (const car of snap.cars || []) {
+    const pk = plateKey(car.plate);
+    if (!pk) continue;
+    const what = carName(car);
+    const base = { what, plate: car.plate, vehicleId: car.vehicleId || null };
+    if (car.overdue && car.until) {
+      out.push({ key: `overdue:${pk}:${car.until}`, prio: 0, data: { ...base, kind: 'overdue', until: car.until } });
+      continue;
+    }
+    const cur = (car.segments || []).find((s) => Date.parse(s.from) <= now && now < Date.parse(s.to));
+    if (cur?.kind === 'reserve') {
+      const pickup = Math.max(Date.parse(cur.from), Date.parse(car.pickupAt) || 0);
+      if (now - pickup >= NOT_ISSUED_MS) {
+        const from = todayIso(new Date(Date.parse(cur.from)));
+        const to = todayIso(new Date(Date.parse(cur.to) - 1));
+        out.push({ key: `notissued:${pk}:${from}`, prio: from === todayIso(new Date(now)) ? 1 : 2, data: { ...base, kind: 'notissued', from, to, client: cur.client || null } });
+        continue;
+      }
+    }
+    if (ws && car.needsCheck && car.dateCheck?.kind === 'ws_longer') {
+      out.push({ key: `wsext:${pk}:${car.dateCheck.wsUntil}`, prio: 3, data: { ...base, kind: 'wsext', wsUntil: car.dateCheck.wsUntil, portalUntil: car.dateCheck.portalUntil } });
+    }
+  }
+  return { list: out.sort((a, b) => a.prio - b.prio), snap };
+}
+
+/** Дело ещё есть в снимке? (вопрос в очереди про решённое дело — не задаём) */
+function stillOpen(d, snap, now) {
+  const car = (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(d.plate));
+  if (!car) return false;
+  if (d.kind === 'overdue') return Boolean(car.overdue) && car.until === d.until;
+  if (d.kind === 'notissued') {
+    const cur = (car.segments || []).find((s) => Date.parse(s.from) <= now && now < Date.parse(s.to));
+    return cur?.kind === 'reserve';
+  }
+  return Boolean(car.needsCheck) && car.dateCheck?.kind === 'ws_longer' && car.dateCheck.wsUntil === d.wsUntil;
+}
+
+async function askOld(row, d, now) {
+  const kinds = d.kind === 'overdue' ? ['issue', 'extension'] : d.kind === 'notissued' ? ['booking', 'booking'] : ['issue', 'extension'];
+  const rep = q.lastReport.get(plateKey(d.plate), kinds[0], kinds[1]);
+  const text = oldText(row, d);
+  return send(row, text, rep ? quoteOf(rep.id, rep.author, rep.text) : null, { ...d, reportId: rep?.id || null }, now);
+}
+
+/** Внести ответ на старое дело в портал (от имени Аналитика) */
+async function applyOld(row, d, ans, snap) {
+  const car = (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(d.plate));
+  const vehicle = car?.vehicleId ? getVehicle(car.vehicleId) : null;
+  const by = { email: BY.email, name: BY.name };
+  const status = async (input, note) => {
+    if (!vehicle) return 'no_vehicle';
+    try {
+      const ev = addStatusEvent(vehicle, { ...input, note }, by);
+      setEventWa(ev.id, 'off');
+      invalidateFleet();
+      invalidateStatuses();
+      const after = (await getPortalSnapshot().catch(() => null))?.cars.find((c) => c.vehicleId === vehicle.id);
+      confirmAfterEvent(car, after, input, by, 'по ответу в рабочей группе');
+      return 'done';
+    } catch (err) {
+      if (err instanceof StatusError) return err.code;
+      throw err;
+    }
+  };
+  if (ans.action === 'returned') return status({ kind: 'free' }, 'Returned · answer in the work group');
+  if (ans.action === 'extended') {
+    const rent = (car?.segments || []).find((x) => x.kind === 'rent' && x.client);
+    return status({ kind: 'rent', to: ans.date, clientName: rent?.client || null }, 'Extension · answer in the work group');
+  }
+  if (ans.action === 'issued') {
+    const to = d.to && d.to >= todayIso() ? d.to : null;
+    if (!to) return 'date_required';
+    return status({ kind: 'rent', to, clientName: d.client || null }, 'Issued · answer in the work group');
+  }
+  if (ans.action === 'yes' || ans.action === 'no') {
+    if (!car) return 'no_vehicle';
+    try { addCheck(car, ans.action === 'yes' ? 'ws' : 'portal', by, 'по ответу в рабочей группе'); } catch (err) { if (err instanceof StatusError) return err.code; throw err; }
+    invalidateFleet();
+    invalidateStatuses();
+    return 'done';
+  }
+  // Отмену и перенос брони Аналитик сам не делает — строка в ⚠ для продаж
+  return 'followup';
+}
+
+async function oldAnswer(row, d, replies, snap, now) {
+  for (const r of replies) {
+    const text = String(r.text || '').trim();
+    if (!text) continue;
+    const ans = ruleAnswer(d.kind, text, now) || await aiOld(d.kind, row.question, text, now);
+    d.answers = [...(d.answers || []), { at: r.ts, by: r.author_name || (r.author ? `+${r.author}` : ''), text: clip(text, 300) }];
+    if (!ans) {
+      q.answered.run('unclear', clip(text, 300), r.id, r.ts, JSON.stringify(d), row.id);
+      console.log(`Analyst question ${row.key}: unclear answer`);
+      return;
+    }
+    d.action = ans.action;
+    d.date = ans.date;
+    d.result = await applyOld(row, d, ans, snap).catch((err) => { console.error(`Analyst question ${row.key}: apply failed:`, err.message); return 'error'; });
+    const state = d.result === 'done' || d.result === 'followup' ? 'answered' : 'unclear';
+    q.answered.run(state, clip(text, 300), r.id, r.ts, JSON.stringify(d), row.id);
+    console.log(`Analyst question ${row.key}: ${ans.action} → ${d.result}`);
+    return;
+  }
+}
+
+/* ------------------------------------------------------------ Обход */
+
+let running = false;
+
+/** Один проход: ответы, просрочка вопросов, новые вопросы (не больше одного нового за проход) */
+export async function scanQuestions(now = Date.now()) {
+  if (running || !analystOn() || !analystTasks().questions) return { off: true };
+  if (!(await groupOf())) return { off: true, noGroup: true };
+  running = true;
+  try {
+    const nowIsoStr = new Date(now).toISOString();
+    const old = await oldCandidates(now);
+    const snap = old.snap || null;
+    // 1. Ответы на заданные вопросы
+    for (const row of q.inState.all('asked')) {
+      const d = parse(row.data, {});
+      const seen = d.seenTs || row.asked_at;
+      const reportId = row.fresh ? row.msg_id : d.reportId;
+      const replies = q.replies.all(row.sent_id || '-', reportId || row.sent_id || '-', seen)
+        .filter((r) => String(r.text || '').trim() && !String(r.text).includes('[portal '));
+      if (replies.length) {
+        d.seenTs = replies[replies.length - 1].ts;
+        if (row.fresh) await freshAnswer(row, d, replies, now);
+        else await oldAnswer(row, d, replies, snap, now);
+        continue;
+      }
+      // 2. Без ответа 2 рабочих часа — не повторяем
+      if (workingMinutes(Date.parse(row.asked_at), now) >= EXPIRE_WORK_MIN) q.setState.run('expired', JSON.stringify(d), row.id);
+    }
+    // 3. Новые дела в очередь
+    freshCandidates(now);
+    for (const c of old.list || []) {
+      if (q.byKey.get(c.key)) continue;
+      q.add.run(nowIsoStr, c.key, `car:${plateKey(c.data.plate)}`, null, c.data.plate, 0, oldText({ id: 0 }, c.data), JSON.stringify({ ...c.data, prio: c.prio }));
+    }
+    // Очередь: решённое или устаревшее — убрать
+    const queued = q.inState.all('queued');
+    for (const row of queued) {
+      const d = parse(row.data, {});
+      // Свежий — только пока отчёту меньше 30 минут; уточнение (после ответа) ждёт до суток
+      const stale = row.fresh ? (() => {
+        const r = q.report.get(row.msg_id);
+        return !r || now - Date.parse(r.ts) > (d.next ? DAY_MS : FRESH_MS) || !missingOf(r.kind, parse(r.data, {}), r.text).length;
+      })() : !stillOpen(d, snap, now);
+      if (stale) q.setState.run('gone', JSON.stringify(d), row.id);
+    }
+    if (isDry() || !isWorkTime(now)) return { asked: 0, dry: isDry() };
+    // 4. Уточнения по той же операции (ответ пришёл после 19:00) — без перерыва
+    let asked = 0;
+    for (const row of q.inState.all('queued')) {
+      const d = parse(row.data, {});
+      if (row.fresh && d.next && await askFresh(row, d, now)) asked += 1;
+    }
+    if (asked) return { asked };
+    // 5. Один новый вопрос: свежие отчёты раньше старых дел; между разными сделками — перерыв 15 минут
+    const last = Date.parse(db.getSetting(LAST_KEY) || '') || 0;
+    if (now - last < PAUSE_MS) return { asked: 0, pause: true };
+    const next = q.inState.all('queued').map((row) => ({ row, d: parse(row.data, {}) }))
+      .sort((a, b) => (b.row.fresh - a.row.fresh) || ((a.d.prio ?? 0) - (b.d.prio ?? 0)) || (a.row.id - b.row.id))[0];
+    if (!next) return { asked: 0 };
+    const ok = next.row.fresh ? await askFresh(next.row, next.d, now) : await askOld(next.row, next.d, now);
+    return { asked: ok ? 1 : 0 };
+  } finally {
+    running = false;
+  }
+}
+
+/* ------------------------------------------------------------ ⚠ и вкладка */
+
+/** ⚠ (продажи): непонятный ответ в группе; «отменили» / «новая дата» — внести в карточку */
+export function questionProblems(tx, now = Date.now()) {
+  if (!analystOn()) return [];
+  const out = [];
+  for (const row of q.since.all(new Date(now - UNCLEAR_SHOW_MS).toISOString())) {
+    const d = parse(row.data, {});
+    const target = { tab: 'fleet', q: row.plate || '' };
+    const what = d.what || (row.plate ? `#${row.plate}` : '—');
+    if (row.state === 'unclear') {
+      out.push({ dept: 'sales', group: 'bookings', code: 'analyst_unclear', level: 'warning', target,
+        title: tx.t('analystQ.unclear', { what }), detail: tx.t('analystQ.unclearDetail', { answer: clip(row.answer, 200) }) });
+    } else if (row.state === 'answered' && d.result === 'followup') {
+      out.push({ dept: 'sales', group: 'bookings', code: 'analyst_followup', level: 'warning', target,
+        title: tx.t(d.action === 'cancelled' ? 'analystQ.cancelled' : 'analystQ.newDate', { what, date: dm(d.date) }),
+        detail: tx.t('analystQ.followupDetail', { answer: clip(row.answer, 200) }) });
+    }
+  }
+  return out;
+}
+
+/** Для вкладки «🔎 Аналитик»: { questions: { on, list } } */
+export function questionsView() {
+  const on = analystOn() && analystTasks().questions;
+  const list = q.recent.all(60).filter((r) => r.state !== 'gone').slice(0, 40).map((r) => {
+    const d = parse(r.data, {});
+    return { id: r.id, at: r.asked_at || r.at, plate: r.plate || '', text: String(r.question || '').replace(/\n?\[portal[^\]]*\]\s*$/, '').replace(/\n/g, ' '),
+      state: r.state, answer: r.answer || '', tries: d.tries || 0, task: d.task || null };
+  });
+  return { questions: { on, list } };
+}
+
+let timer = null;
+export function startAnalystQuestions() {
+  if (timer) return;
+  const run = () => scanQuestions().catch((err) => console.error('Analyst questions failed:', err.message));
+  setTimeout(run, 4 * 60 * 1000).unref();
+  timer = setInterval(run, 2 * 60 * 1000);
+  timer.unref();
+}

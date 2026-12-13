@@ -215,16 +215,54 @@ export function storeMessage(msg) {
  */
 export function editMessage(id, text) {
   const row = q.get.get(id);
-  if (!row || row.edited_by) return false;
-  const parsed = parseMessage(text, new Date(row.ts));
+  // Исправленное человеком не трогаем; дописанное Аналитиком (ответ в группе) — разбираем вместе с дописанным
+  if (!row || (row.edited_by && row.edited_by !== ANALYST)) return false;
+  const add = row.edited_by === ANALYST ? JSON.parse(row.data || '{}').analystAdd || '' : '';
+  const parsed = parseMessage(add ? `${text}\n${add}` : text, new Date(row.ts));
   db.raw.prepare("UPDATE wa_messages SET text = ?, kind = ?, status = ?, data = ?, parser = ?, wa_edit = 'ok', wa_edit_at = ? WHERE id = ?")
-    .run(text, parsed.kind, parsed.status, JSON.stringify({ plates: parsed.plates, fields: parsed.fields }), PARSER_VERSION,
+    .run(text, parsed.kind, parsed.status, JSON.stringify({ plates: parsed.plates, fields: parsed.fields, ...(add ? { analystAdd: add } : {}) }), PARSER_VERSION,
       new Date().toISOString(), id);
   savePlates(id, parsed.plates);
   if (row.source === 'live' && parsed.kind !== 'media' && row.kind === 'media') {
     linkMedia({ id, ts: row.ts, author: row.author, quotedId: row.quoted_id, albumId: row.album_id, kind: parsed.kind });
   }
   return true;
+}
+
+const ANALYST = 'ai:analyst';
+
+/**
+ * Аналитик дописывает отчёт ответом автора в группе («To: 15.12», «Contact: …»): разбор отчёта вместе
+ * с дописанным — только то, чего в отчёте не было (поля, исправленные человеком, остаются). Текст отчёта
+ * не меняется, дописанное — в data.analystAdd. Возвращает { row, added: ['to', 'contact', …] } или null
+ */
+export function amendReport(id, addText) {
+  const row = q.get.get(id);
+  const add = String(addText || '').trim();
+  if (!row || !add) return null;
+  const data = JSON.parse(row.data || '{}');
+  const extra = [data.analystAdd, add].filter(Boolean).join('\n');
+  const parsed = parseMessage(`${row.text}\n${extra}`, new Date(row.ts));
+  const base = data.fields || {};
+  const fields = { ...base };
+  const added = [];
+  for (const [k, v] of Object.entries(parsed.fields || {})) {
+    if (k === 'money') continue;
+    if (v === null || v === undefined || v === '') continue;
+    if (base[k] === null || base[k] === undefined || base[k] === '') { fields[k] = v; added.push(k); }
+  }
+  const seen = new Set((base.money || []).map((m) => m.key));
+  const money = [...(base.money || [])];
+  for (const m of parsed.fields?.money || []) if (!seen.has(m.key)) { money.push(m); seen.add(m.key); added.push(`money:${m.key}`); }
+  if (money.length) fields.money = money;
+  const main = (data.plates || []).some((p) => p.role === 'main');
+  const plates = main ? data.plates : (parsed.plates?.length ? parsed.plates : data.plates || []);
+  if (!main && plates.some((p) => p.role === 'main')) added.push('plate');
+  const status = row.status === 'ignored' ? 'ignored' : parsed.status === 'ok' ? 'ok' : row.status;
+  db.raw.prepare('UPDATE wa_messages SET status = ?, data = ?, edited_by = COALESCE(edited_by, ?), edited_at = COALESCE(edited_at, ?) WHERE id = ?')
+    .run(status, JSON.stringify({ ...data, plates, fields, analystAdd: extra }), ANALYST, new Date().toISOString(), id);
+  savePlates(id, plates);
+  return { row: q.get.get(id), added };
 }
 
 /**

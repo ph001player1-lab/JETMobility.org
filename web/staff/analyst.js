@@ -10,7 +10,7 @@
 
   const FIELD_ICON = { vin: '🔢', mileage: '🛞', year: '📅', color: '🎨', taxUntil: '🧾', cascoUntil: '🛡', serviceDate: '🔧' };
   const KIND_ICON = { link: '🔗', status: '✅', field: '✍️', merge: '🧩' };
-  const Q_ICON = { asked: '❓', answered: '✅', unclear: '🤔', expired: '⌛', escalated: '📨' };
+  const Q_ICON = { queued: '🕒', asked: '❓', answered: '✅', unclear: '🤔', expired: '⌛', escalated: '📨' };
 
   function create(ctx) {
     const { api, t, esc } = ctx;
