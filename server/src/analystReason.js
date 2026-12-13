@@ -1,0 +1,477 @@
+/**
+ * ============================================================================
+ * 🔎 Аналитик — вывод по вопросу (решение владельца 13.12, вариант 2)
+ * ============================================================================
+ * Владелец видит не «что где записано», а вывод: что Аналитик считает, почему, насколько уверен,
+ * что против, каким может быть другой ответ и что это бы подтвердило. Решает: «Да, внести»,
+ * «Проверь ещё» или «Нет, по-другому».
+ *
+ *  - Факты: всё, что известно по вопросу, — каждый с источником и временем (рабочая группа, портал,
+ *    бухгалтер, договор, Автопрокат, заявка, ответ в группе, заметка владельца). Телефоны в текстах
+ *    скрыты: ИИ они не нужны.
+ *  - Вывод пишет ИИ (модель Аналитика, «Персонал»): каждая строка «Почему» и «Против» обязана ссылаться
+ *    на факт; строку без факта портал не показывает. Проценты — от правил (их проверяет история точности).
+ *    ИИ не согласен с правилом — «⚠ сомневаюсь», сам Аналитик по такому вопросу ничего не делает.
+ *  - ИИ выключен, бюджет исчерпан или ответ не разобрали — вывод по правилам (без затрат).
+ *  - Порядок источников (главнее — выше): рабочая группа → действия в портале → бухгалтер и финансовая
+ *    группа → договор → Автопрокат (только для сравнения). Ясный отчёт группы побеждает, если против него
+ *    не два других источника.
+ *  - Кэш: вывод хранится у вопроса (analyst_hypotheses.explain) по языку и пересчитывается, только когда
+ *    изменились факты. «Проверь ещё»: глубже в прошлое (30 дней и финансовая группа), своими словами
+ *    (заметка — новый факт) или вопрос в рабочей группе (по правилам вопросов: 10–19, перерыв 1 час).
+ * ============================================================================
+ */
+import crypto from 'node:crypto';
+import * as db from './db.js';
+import { nowIso, DAY_MS } from './util.js';
+import { HttpError, sendJson, readJson } from './http.js';
+import { isOwnerOrAdmin } from './opPerms.js';
+import { evidenceOf } from './analystEvidence.js';
+import { plateKey } from './fleet.js';
+
+export const SOURCE_ORDER = ['group', 'portal', 'acc', 'doc', 'ws'];
+const LANGS = new Set(['ru', 'en', 'th']);
+const LANG_NAME = { ru: 'Russian', en: 'English', th: 'Thai' };
+const MONEY_SRC = ['contract', 'group', 'portal', 'acc'];
+const DEEP_DAYS = 30;
+const TEXT_MAX = 300;
+// Кто смотрит основание для ИИ: без права на фото (фото ИИ не отправляем)
+const SYSTEM = { email: 'ai:analyst', name: '🔎 Аналитик', role: 'ai_analyst' };
+
+const q = {
+  hyp: db.raw.prepare('SELECT * FROM analyst_hypotheses WHERE id = ?'),
+  setExplain: db.raw.prepare('UPDATE analyst_hypotheses SET explain = ? WHERE id = ?'),
+  fin: db.raw.prepare(`SELECT ts, author_name, text FROM fin_reports WHERE ts >= ? AND ts < ? AND text IS NOT NULL AND text != ''
+    ORDER BY ts DESC LIMIT 60`)
+};
+
+const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
+const clip = (s, n = TEXT_MAX) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
+// Телефоны и длинные номера — не в ИИ и не в вывод
+const maskPhones = (s) => String(s || '').replace(/\+?\d[\d\s-]{7,}\d/g, '[phone]');
+const addDay = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+const dayNum = (d) => Date.parse(`${d}T00:00:00Z`) / DAY_MS;
+
+/* ------------------------------------------------------------ Что смотреть */
+
+/** Машина, сообщение группы, документы и строки бухгалтера по вопросу (как «Основание» во вкладке) */
+export function paramsOf(kind, d = {}) {
+  if (kind === 'status') return { plate: d.plate || '', msg: '', docs: [] };
+  if (kind === 'link') {
+    const c = d.c || {};
+    const ref = String(c.ref || '');
+    return { plate: c.plate || '', msg: ref.startsWith('group:') ? ref.slice(6) : '', docs: [] };
+  }
+  if (kind === 'field') {
+    const froms = d.values ? d.values.map((v) => v.from) : [d.from];
+    const docs = froms.map((f) => /^(?:contract|return):(\d+)$/.exec(String(f || ''))).filter(Boolean).map((m) => m[1]);
+    return { plate: d.plate || '', msg: '', docs };
+  }
+  if (kind === 'pay') {
+    const p = d.pay || {};
+    const list = d.rentals || [];
+    const r = list.find((x) => x.key === d.best) || list[0] || {};
+    const key = String(p.key || '');
+    return { plate: r.plate || '', msg: key.startsWith('g') ? key.slice(1) : '', docs: [],
+      acc: p.day ? { from: addDay(p.day, -1), to: addDay(p.day, 1), kind: 'income' } : null, days: p.day ? [p.day, p.day] : null };
+  }
+  if (kind === 'expense') {
+    const e = d.expense || {};
+    const list = d.cars || [];
+    const c = list.find((x) => String(x.vehicleId) === String(d.best)) || list[0] || {};
+    return { plate: c.plate || '', msg: c.msgId || d.msgId || '', docs: [],
+      acc: e.date ? { from: addDay(e.date, -1), to: addDay(e.date, 1), kind: 'expense' } : null, days: e.date ? [e.date, e.date] : null };
+  }
+  if (kind === 'money') {
+    const r = d.rental || {};
+    const to = r.toDay || r.fromDay ? addDay(r.toDay || r.fromDay, 1) : '';
+    const from = r.fromDay ? (dayNum(to) - dayNum(r.fromDay) > 39 ? addDay(to, -39) : addDay(r.fromDay, -1)) : '';
+    return { plate: r.plate || '', msg: '', docs: r.contractId ? [String(r.contractId)] : [],
+      acc: from ? { from, to, kind: 'income' } : null, days: r.fromDay ? [r.fromDay, r.toDay || r.fromDay] : null };
+  }
+  return { plate: '', msg: '', docs: [] };
+}
+
+/** Ответы на вопрос: ключ, подпись для ИИ, процент (если правило его считало) */
+export function optionsOf(h) {
+  const d = h.data || {};
+  const car = (x) => [x.model, x.plate ? `#${x.plate}` : ''].filter(Boolean).join(' ');
+  if (h.kind === 'link') {
+    return [...(d.requests || []).map((r) => ({ key: String(r.id), label: `request #${r.id} ${clip(r.name, 40)} ${r.model || ''} ${r.from || ''}–${r.to || ''}`.trim() })),
+      { key: 'none', label: 'none of these requests' }];
+  }
+  if (h.kind === 'merge') return [{ key: 'yes', label: `merge into request #${d.mainId}` }, { key: 'no', label: 'do not merge' }];
+  if (h.kind === 'status') {
+    return [{ key: 'portal', label: `portal is right (${d.portalStatus || '?'})` }, { key: 'ws', label: `Avtoprokat is right (${d.wsStatus || '?'})` }];
+  }
+  if (h.kind === 'field') {
+    return [...(d.values || []).map((v) => ({ key: String(v.value), label: `${d.field} = ${v.value} (from ${v.from})` })), { key: 'none', label: 'none of these values' }];
+  }
+  if (h.kind === 'pay') {
+    return [...(d.rentals || []).map((r) => ({ key: r.key, pct: r.pct, label: `rental ${car(r)} ${r.fromDay || ''}–${r.toDay || ''}${r.why?.length ? ` (${r.why.join(', ')})` : ''}` })),
+      { key: 'none', pct: d.nonePct, label: 'not a rental payment' }];
+  }
+  if (h.kind === 'expense') {
+    return [...(d.cars || []).map((c) => ({ key: String(c.vehicleId), pct: c.pct, label: `car ${car(c)}${c.why?.length ? ` (${c.why.join(', ')})` : ''}` })),
+      { key: 'none', pct: d.nonePct, label: 'not a car expense' }];
+  }
+  if (h.kind === 'money') {
+    const sum = (k) => d[k === 'portal' ? 'received' : k];
+    return [...MONEY_SRC.filter((k) => sum(k) !== null && sum(k) !== undefined).map((k) => ({ key: k, label: `${k} sum ${sum(k)} THB is right` })),
+      { key: 'ok', label: 'all is fine, nothing to fix' }];
+  }
+  return [];
+}
+
+/** Что считает правило: ответ и процент */
+function rulePick(h, options) {
+  const best = h.data?.best === undefined || h.data?.best === null ? null : String(h.data.best);
+  const pick = options.some((o) => o.key === best) ? best : options[0]?.key || null;
+  const opt = options.find((o) => o.key === pick);
+  const pct = Number.isFinite(opt?.pct) ? opt.pct : Number(h.confidence) || 0;
+  return { pick, pct: Math.max(0, Math.min(99, Math.round(pct))) };
+}
+
+/* ------------------------------------------------------------ Факты */
+
+/**
+ * Всё, что известно по вопросу: [{ id: 'F1', src, at, k, … }]. src — источник (group, portal, acc, doc, ws,
+ * req, fin, answer, note); k — вид. Тексты — с телефонами, закрытыми [phone]
+ */
+export async function factsOf(h, { deep = false, notes = [] } = {}) {
+  const d = h.data || {};
+  const p = paramsOf(h.kind, d);
+  const facts = [];
+  const push = (f) => facts.push({ id: `F${facts.length + 1}`, ...f });
+  if (h.kind === 'link' || h.kind === 'merge') {
+    for (const r of (d.requests || []).slice(0, 6)) {
+      push({ src: 'req', at: r.at || null, k: 'req', reqId: r.id, name: clip(r.name, 60), model: r.model || null, from: r.from || null, to: r.to || null, why: r.why || null });
+    }
+  }
+  if (h.kind === 'link' && d.c) {
+    const c = d.c;
+    push({ src: String(c.ref || '').startsWith('group:') ? 'group' : 'portal', at: c.at || null, k: 'deal', kind: c.kind || null, plate: c.plate || null,
+      model: c.model || null, from: c.from || null, to: c.to || null, name: clip(c.name, 60) || null });
+  }
+  if (h.kind === 'pay' && d.pay) {
+    const pay = d.pay;
+    push({ src: pay.src === 'group' ? 'group' : 'portal', at: pay.day || null, k: 'money', thb: pay.thb ?? null, who: clip(pay.who, 40) || null, note: maskPhones(clip(pay.note, 160)) || null });
+  }
+  if (h.kind === 'expense' && d.expense) {
+    const e = d.expense;
+    push({ src: 'portal', at: e.date || null, k: 'expense', thb: e.thb ?? null, category: e.category || null, who: clip(e.who, 40) || null, note: maskPhones(clip(e.text, 160)) || null });
+  }
+  if (h.kind === 'money') {
+    const r = d.rental || {};
+    for (const k of MONEY_SRC) {
+      const v = d[k === 'portal' ? 'received' : k];
+      if (v !== null && v !== undefined) push({ src: k === 'contract' ? 'doc' : k, at: null, k: 'sum', sumOf: k, thb: v, plate: r.plate || null, from: r.fromDay || null, to: r.toDay || null });
+    }
+  }
+  if (h.kind === 'field') {
+    for (const v of d.values || []) push({ src: String(v.from || '').startsWith('ws') ? 'ws' : 'doc', at: null, k: 'value', field: d.field, value: String(v.value), from: v.from || null });
+  }
+  let ev = null;
+  if (p.plate || p.msg || p.docs.length || p.acc) {
+    ev = await evidenceOf({ plate: p.plate, msg: p.msg, docs: p.docs, acc: p.acc, msgLimit: deep ? 15 : 4 }, SYSTEM).catch(() => null);
+  }
+  if (ev?.portal) {
+    const x = ev.portal;
+    push({ src: 'portal', at: x.source?.at || null, k: 'status', status: x.status, from: x.from, to: x.to, client: clip(x.client, 60) || null,
+      overdue: x.overdue || false, by: x.source?.by || null, via: x.source?.kind || null });
+  }
+  if (ev?.ws && !ev.ws.off && !ev.ws.missing) {
+    push({ src: 'ws', at: ev.ws.changedAt || null, k: 'status', status: ev.ws.status, from: ev.ws.from, to: ev.ws.to });
+  }
+  // Календарь — только отрезки на дни вопроса (или вокруг сегодня)
+  if (ev?.cal) {
+    const [a, b] = p.days || [ev.cal.today, ev.cal.today];
+    const near = (s) => s.from <= addDay(b, 3) && s.to >= addDay(a, -3);
+    for (const s of (ev.cal.portal || []).filter(near).slice(0, 6)) push({ src: 'portal', at: null, k: 'seg', kind: s.kind, from: s.from, to: s.to, client: clip(s.client, 60) || null });
+    for (const s of (ev.cal.ws || []).filter(near).slice(0, 6)) push({ src: 'ws', at: null, k: 'seg', kind: s.kind, from: s.from, to: s.to, client: clip(s.client, 60) || null });
+  }
+  for (const m of ev?.messages || []) {
+    if (!deep && Date.now() - Date.parse(m.ts) > DEEP_DAYS * DAY_MS && !m.pinned) continue;
+    push({ src: 'group', at: m.ts, k: 'msg', author: clip(m.author, 40), text: maskPhones(clip(m.text, deep ? 500 : TEXT_MAX)), pinned: m.pinned || false });
+  }
+  for (const doc of ev?.docs || []) push({ src: 'doc', at: doc.at || null, k: 'doc', kind: doc.kind, number: doc.number });
+  for (const day of ev?.acc?.days || []) {
+    const lines = day.lines || [];
+    const mine = lines.filter((l) => l.mine);
+    for (const l of (mine.length ? mine : lines).slice(0, deep ? 8 : 3)) push({ src: 'acc', at: day.day, k: 'acc', text: maskPhones(clip(l.text, 160)), thb: l.thb ?? null, mine: Boolean(l.mine) });
+  }
+  // Глубже: финансовая группа (бухгалтер) в дни вопроса
+  if (deep && p.days) {
+    const from = `${addDay(p.days[0], -2)}T00:00:00Z`;
+    const to = `${addDay(p.days[1], 3)}T00:00:00Z`;
+    const pk = plateKey(p.plate);
+    const thb = h.kind === 'pay' ? Number(d.pay?.thb) : h.kind === 'expense' ? Number(d.expense?.thb) : null;
+    const hit = (t) => (pk && String(t).replace(/\D/g, ' ').split(/\s+/).includes(pk))
+      || (thb && String(t).replace(/[,\s]/g, '').includes(String(thb)));
+    for (const r of q.fin.all(from, to).filter((r) => hit(r.text)).slice(0, 6)) {
+      push({ src: 'fin', at: r.ts, k: 'msg', author: clip(r.author_name, 40), text: maskPhones(clip(r.text, 400)) });
+    }
+  }
+  for (const n of notes) push({ src: n.src === 'answer' ? 'answer' : 'note', at: n.at, k: 'note', author: clip(n.by, 40), text: maskPhones(clip(n.text, 500)) });
+  return facts;
+}
+
+/** Факт одной строкой — для ИИ (по-английски, без телефонов) */
+function factText(f) {
+  const span = f.from || f.to ? ` ${f.from || '?'}→${f.to || '?'}` : '';
+  const src = { group: 'work group', portal: 'portal', acc: 'accountant report', doc: 'contract/document', ws: 'Avtoprokat (only for comparison)',
+    req: 'client request', fin: 'accountant group', answer: 'answer in the work group', note: 'owner note' }[f.src] || f.src;
+  const at = f.at ? `, ${String(f.at).slice(0, 16).replace('T', ' ')}` : '';
+  let body = '';
+  if (f.k === 'msg' || f.k === 'note') body = `${f.author ? `${f.author}: ` : ''}"${f.text}"${f.pinned ? ' (the portal relies on this message)' : ''}`;
+  else if (f.k === 'status') body = `status ${f.status || '?'}${span}${f.client ? `, client ${f.client}` : ''}${f.overdue ? ', overdue' : ''}${f.via ? `, set by ${f.via}${f.by ? ` (${f.by})` : ''}` : ''}`;
+  else if (f.k === 'seg') body = `calendar: ${f.kind}${span}${f.client ? `, ${f.client}` : ''}`;
+  else if (f.k === 'req') body = `request #${f.reqId}: ${f.name || ''} ${f.model || ''}${span}${f.why ? ` (match: ${[].concat(f.why).join(', ')})` : ''}`;
+  else if (f.k === 'deal') body = `${f.kind || 'deal'} ${f.model || ''} #${f.plate || '?'}${span}${f.name ? `, client ${f.name}` : ''}`;
+  else if (f.k === 'money') body = `money ${f.thb} THB${f.who ? ` by ${f.who}` : ''}${f.note ? `: "${f.note}"` : ''}`;
+  else if (f.k === 'expense') body = `expense ${f.thb} THB ${f.category || ''}${f.who ? ` by ${f.who}` : ''}${f.note ? `: "${f.note}"` : ''}`;
+  else if (f.k === 'sum') body = `${f.sumOf} total for the rental: ${f.thb} THB`;
+  else if (f.k === 'value') body = `${f.field} = ${f.value} (from ${f.from})`;
+  else if (f.k === 'doc') body = `${f.kind} No ${f.number}`;
+  else if (f.k === 'acc') body = `${f.mine ? '(this car) ' : ''}"${f.text}"${f.thb !== null ? ` = ${f.thb} THB` : ''}`;
+  return `${f.id} [${src}${at}] ${body}`;
+}
+
+/* ------------------------------------------------------------ Вывод по правилам */
+
+/** Без ИИ: почему — факты в пользу ответа правила (по порядку источников), против — то, что расходится */
+export function ruleReason(h, facts, options) {
+  const { pick, pct } = rulePick(h, options);
+  const rank = (f) => { const i = SOURCE_ORDER.indexOf(f.src); return i < 0 ? 9 : i; };
+  const why = [];
+  const against = [];
+  const add = (list, f) => { if (f && list.length < 4 && !list.some((x) => x.fact === f.id)) list.push({ fact: f.id }); };
+  const msgs = facts.filter((f) => f.k === 'msg' && f.src === 'group').sort((a, b) => Number(b.pinned) - Number(a.pinned));
+  if (h.kind === 'status') {
+    const portal = facts.find((f) => f.k === 'status' && f.src === 'portal');
+    const ws = facts.find((f) => f.k === 'status' && f.src === 'ws');
+    const side = pick === 'ws' ? [ws, portal] : [portal, ws];
+    if (pick !== 'ws') msgs.slice(0, 2).forEach((f) => add(why, f));
+    add(why, side[0]);
+    add(against, side[1]);
+  } else if (h.kind === 'link' || h.kind === 'merge') {
+    add(why, facts.find((f) => f.k === 'req' && String(f.reqId) === pick) || facts.find((f) => f.k === 'req'));
+    add(why, facts.find((f) => f.k === 'deal'));
+    msgs.slice(0, 1).forEach((f) => add(why, f));
+  } else if (h.kind === 'field') {
+    add(why, facts.find((f) => f.k === 'value' && f.value === pick));
+    facts.filter((f) => f.k === 'value' && f.value !== pick).forEach((f) => add(against, f));
+  } else if (h.kind === 'money') {
+    const val = facts.find((f) => f.k === 'sum' && f.sumOf === pick);
+    add(why, val);
+    facts.filter((f) => f.k === 'sum' && f !== val && val && f.thb === val.thb).forEach((f) => add(why, f));
+    facts.filter((f) => f.k === 'sum' && val && f.thb !== val.thb).forEach((f) => add(against, f));
+  } else {
+    add(why, facts.find((f) => f.k === 'money' || f.k === 'expense'));
+    msgs.slice(0, 2).forEach((f) => add(why, f));
+    facts.filter((f) => f.k === 'acc' && f.mine).slice(0, 2).forEach((f) => add(why, f));
+    add(why, facts.find((f) => f.k === 'status' && f.src === 'portal'));
+  }
+  // Ответы в группе и заметки владельца — всегда на виду
+  facts.filter((f) => f.k === 'note').forEach((f) => add(why, f));
+  why.sort((a, b) => rank(facts.find((f) => f.id === a.fact)) - rank(facts.find((f) => f.id === b.fact)));
+  // Второй по вероятности ответ
+  const others = options.filter((o) => o.key !== pick);
+  const withPct = others.filter((o) => Number.isFinite(o.pct)).sort((a, b) => b.pct - a.pct);
+  const altOpt = withPct[0] || others[0] || null;
+  const alt = altOpt ? { pick: altOpt.key, pct: Number.isFinite(altOpt.pct) ? altOpt.pct : Math.max(0, 100 - pct) } : null;
+  return { by: 'rules', pick, pct, why, against, alt, confirm: null, doubt: null, text: null };
+}
+
+/* ------------------------------------------------------------ Вывод ИИ */
+
+const SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['pick', 'agree', 'summary', 'why', 'against', 'alt', 'confirm', 'doubt'],
+  properties: {
+    pick: { type: 'string', description: 'Key of the answer you consider right (one of the option keys)' },
+    agree: { type: 'boolean', description: 'true if you agree with the rule answer' },
+    summary: { type: 'string', description: 'One short sentence: what is most likely true' },
+    why: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['fact', 'text'],
+      properties: { fact: { type: 'string', description: 'Fact id like F3' }, text: { type: 'string' } } } },
+    against: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['fact', 'text'],
+      properties: { fact: { type: 'string' }, text: { type: 'string' } } } },
+    alt: { type: 'object', additionalProperties: false, required: ['pick', 'text'],
+      properties: { pick: { type: 'string', description: 'Second most likely option key, or empty' }, text: { type: 'string' } } },
+    confirm: { type: 'string', description: 'What fact would confirm the conclusion or the alternative (short), or empty' },
+    doubt: { type: 'string', description: 'If you disagree with the rule answer: why (short). Otherwise empty' }
+  }
+};
+
+const SYSTEM_PROMPT = (lang) => `You are the Analyst of a vehicle rental company in Phuket. You check data between the staff portal,
+the WhatsApp work group, the accountant and Avtoprokat (an old rental system). The owner must decide one question.
+Write your conclusion for the owner in ${LANG_NAME[lang] || 'Russian'}: plain short sentences, no jargon.
+
+Source priority (higher wins): 1) work group reports, 2) actions in the portal, 3) accountant and accountant group,
+4) contract, 5) Avtoprokat — only for comparison, it is often late. A clear work group report wins unless two other
+sources contradict it; then say so and be less sure.
+
+Rules:
+- Use ONLY the facts given. Every «why» and «against» line must cite exactly one fact id (F1, F2…) it is based on.
+- Never invent dates, sums, names or phone numbers. Phones are hidden as [phone] — do not ask for them.
+- «pick» and «alt.pick» must be option keys from the list. The rule answer is given; set agree=false only with a clear reason in «doubt».
+- At most 4 «why» lines and 3 «against» lines, each under 160 characters.`;
+
+async function aiReason(h, facts, options, rule, lang) {
+  const { askStructured } = await import('./ai/claude.js');
+  const text = [
+    `Question type: ${h.kind}. Rule: ${h.rule}. Rule answer: ${rule.pick} (${rule.pct}%).`,
+    `Options:\n${options.map((o) => `- ${o.key}: ${o.label}${Number.isFinite(o.pct) ? ` (${o.pct}%)` : ''}`).join('\n')}`,
+    `Facts:\n${facts.map(factText).join('\n') || '(none)'}`
+  ].join('\n\n');
+  const { result } = await askStructured({ system: SYSTEM_PROMPT(lang), content: [{ type: 'text', text }], schema: SCHEMA,
+    purpose: 'analyst_reason', bot: 'analyst', effort: 'low', staff: null });
+  return result;
+}
+
+/** Ответ ИИ — только то, что опирается на факты и известные ответы */
+export function checkAi(r, facts, options, rule) {
+  if (!r || typeof r !== 'object') return null;
+  const ids = new Set(facts.map((f) => f.id));
+  const keys = new Set(options.map((o) => o.key));
+  const lines = (list, max) => (Array.isArray(list) ? list : [])
+    .filter((x) => x && ids.has(String(x.fact)) && clip(x.text, 200))
+    .slice(0, max).map((x) => ({ fact: String(x.fact), text: maskPhones(clip(x.text, 200)) }));
+  const why = lines(r.why, 4);
+  if (!why.length) return null;
+  const pickAi = keys.has(String(r.pick)) ? String(r.pick) : rule.pick;
+  // Не согласен с правилом — сомневается (вывод — по-прежнему ответ правила, Аналитик сам ничего не делает)
+  const disagree = pickAi !== rule.pick || r.agree === false;
+  const altKey = r.alt && keys.has(String(r.alt.pick)) && String(r.alt.pick) !== rule.pick ? String(r.alt.pick) : (disagree ? pickAi : null);
+  const altRule = rule.alt?.pick === altKey ? rule.alt.pct : null;
+  return {
+    by: 'ai', pick: rule.pick, pct: rule.pct, text: maskPhones(clip(r.summary, 240)) || null,
+    why, against: lines(r.against, 3),
+    alt: altKey && altKey !== rule.pick ? { pick: altKey, pct: altRule ?? Math.max(0, 100 - rule.pct), text: maskPhones(clip(r.alt?.text, 200)) || null } : null,
+    confirm: maskPhones(clip(r.confirm, 200)) || null,
+    doubt: disagree ? (maskPhones(clip(r.doubt, 200)) || '—') : null,
+    aiPick: disagree ? pickAi : null
+  };
+}
+
+/* ------------------------------------------------------------ Кэш и вызов */
+
+const sigOf = (facts, rule) => crypto.createHash('sha1').update(JSON.stringify([facts, rule.pick, rule.pct])).digest('hex').slice(0, 16);
+const inflight = new Map();
+
+/**
+ * Вывод по вопросу на языке lang: { reason, facts, deep, notes, checked, at }. Тот же набор фактов —
+ * из кэша (без нового запроса к ИИ). force — пересчитать (после «Проверь ещё»)
+ */
+export async function explainHypothesis(id, lang = 'ru', { force = false, deep = null } = {}) {
+  lang = LANGS.has(lang) ? lang : 'ru';
+  const key = `${id}:${lang}`;
+  if (inflight.has(key) && !force) return inflight.get(key);
+  const job = (async () => {
+    const row = q.hyp.get(Number(id) || 0);
+    if (!row) throw new HttpError(404, 'not_found');
+    const h = { ...row, data: parse(row.data, {}) };
+    const ex = parse(row.explain, {});
+    const isDeep = deep === null ? Boolean(ex.deep) : deep;
+    const notes = ex.notes || [];
+    const options = optionsOf(h);
+    const facts = await factsOf(h, { deep: isDeep, notes });
+    const rule = ruleReason(h, facts, options);
+    const sig = sigOf(facts, rule);
+    const cached = ex.byLang?.[lang];
+    if (!force && cached && ex.sig === sig) return viewOf(ex, facts, cached, options);
+    let reason = rule;
+    if (row.state === 'open') {
+      try {
+        reason = checkAi(await aiReason(h, facts, options, rule, lang), facts, options, rule) || rule;
+      } catch (err) {
+        // ИИ выключен, бюджет исчерпан, сбой — вывод по правилам
+        if (err.code !== 'ai_off' && err.code !== 'budget') console.error(`Analyst reason #${id}:`, err.code || err.message);
+        reason = { ...rule, aiError: err.code || 'error' };
+      }
+    }
+    const next = { ...ex, sig, deep: isDeep, notes, at: nowIso(), byLang: { ...(ex.sig === sig ? ex.byLang : {}), [lang]: reason } };
+    q.setExplain.run(JSON.stringify(next), row.id);
+    return viewOf(next, facts, reason, options);
+  })();
+  inflight.set(key, job);
+  try { return await job; } finally { inflight.delete(key); }
+}
+
+function viewOf(ex, facts, reason, options) {
+  return { reason, facts, deep: Boolean(ex.deep), notes: ex.notes || [], checked: ex.checked || null, asked: ex.asked || null, at: ex.at || null,
+    options: options.map((o) => o.key) };
+}
+
+/** Короткое «Почему» для действия, которое Аналитик сделал сам (без ИИ): правило и главный факт */
+export function autoWhy(p) {
+  const d = p.data || {};
+  if (p.kind === 'link') return { rule: p.rule, match: d.why || null };
+  if (p.kind === 'status') return { rule: p.rule, src: d.src || null, wsStatus: d.wsStatus || null, portalStatus: d.portalStatus || null };
+  if (p.kind === 'field') return { rule: p.rule, from: d.from || null };
+  return { rule: p.rule };
+}
+
+/* ------------------------------------------------------------ «Проверь ещё» */
+
+/**
+ * how: 'deep' — глубже в прошлое и финансовая группа; 'note' — своими словами (text);
+ * 'group' — вопрос в рабочей группе (по правилам вопросов). Возвращает вывод и что изменилось
+ */
+export async function checkMore(id, how, { text = '', lang = 'ru', staff = null } = {}) {
+  const row = q.hyp.get(Number(id) || 0);
+  if (!row) throw new HttpError(404, 'not_found');
+  if (row.state !== 'open') throw new HttpError(409, 'already_decided');
+  const ex = parse(row.explain, {});
+  const before = ex.byLang?.[lang] || ex.byLang?.ru || null;
+  if (how === 'group') {
+    const { queueHypQuestion } = await import('./analystQuestions.js');
+    const asked = await queueHypQuestion({ ...row, data: parse(row.data, {}) }, staff);
+    const next = { ...parse(q.hyp.get(row.id).explain, {}), asked: { at: nowIso(), ...asked } };
+    q.setExplain.run(JSON.stringify(next), row.id);
+    return { ...(await explainHypothesis(id, lang)), queued: asked };
+  }
+  if (how === 'note') {
+    const note = clip(text, 500);
+    if (!note) throw new HttpError(400, 'empty');
+    ex.notes = [...(ex.notes || []), { src: 'note', at: nowIso(), by: staff?.name || staff?.email || '', text: note }].slice(-6);
+    q.setExplain.run(JSON.stringify(ex), row.id);
+  } else if (how !== 'deep') throw new HttpError(400, 'bad_how');
+  const out = await explainHypothesis(id, lang, { force: true, deep: how === 'deep' ? true : null });
+  const after = out.reason;
+  const changed = Boolean(before) && (before.pick !== after.pick || before.pct !== after.pct || Boolean(before.doubt) !== Boolean(after.doubt) || before.aiPick !== after.aiPick);
+  const checked = { at: nowIso(), how, changed, before: before ? { pick: before.pick, pct: before.pct, doubt: Boolean(before.doubt) } : null };
+  const saved = parse(q.hyp.get(row.id).explain, {});
+  q.setExplain.run(JSON.stringify({ ...saved, checked }), row.id);
+  return { ...out, checked };
+}
+
+/** Ответ в рабочей группе на вопрос по гипотезе: новый факт, вывод пересчитывается (без ожидания) */
+export function onGroupAnswer(hypId, answer) {
+  const row = q.hyp.get(Number(hypId) || 0);
+  if (!row || row.state !== 'open') return false;
+  const ex = parse(row.explain, {});
+  ex.notes = [...(ex.notes || []), { src: 'answer', at: answer.at || nowIso(), by: answer.by || '', text: clip(answer.text, 500) }].slice(-6);
+  ex.checked = { at: nowIso(), how: 'group', changed: null, before: null };
+  q.setExplain.run(JSON.stringify(ex), row.id);
+  return true;
+}
+
+/* ------------------------------------------------------------ Маршруты */
+
+function guard(staff) {
+  if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'owner_or_admin');
+}
+
+/** POST /api/staff/analyst/explain { id, lang } */
+export async function analystExplainRoute(staff, req, res) {
+  guard(staff);
+  const body = await readJson(req, 2048);
+  sendJson(res, 200, await explainHypothesis(body.id, body.lang));
+}
+
+/** POST /api/staff/analyst/check { id, how: 'deep' | 'note' | 'group', text?, lang } */
+export async function analystCheckRoute(staff, req, res) {
+  guard(staff);
+  const body = await readJson(req, 4096);
+  sendJson(res, 200, await checkMore(body.id, String(body.how || ''), { text: body.text, lang: body.lang, staff }));
+}

@@ -20,6 +20,8 @@ import { activeStaff, setStaffAvatar } from './access.js';
 import { gameRole } from './game.js';
 import { cleanAvatar } from './avatars.js';
 import { setRequestSender } from './staffSender.js';
+import { glueOldRepeats } from './journal/journal.js';
+import { invalidateStatuses } from './vehicleStatus.js';
 
 const START_DELAY_MS = 90 * 1000;
 const FIXER = { email: null, name: 'Бот (исправление)' };
@@ -193,7 +195,37 @@ export function markRequest83Staff() {
   console.log('One-off: request #83 marked as written by staff');
 }
 
-const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff];
+/**
+ * Повторы отчётов в рабочей группе до 13.12 (решение владельца): менеджер отправлял отчёт «Rented» дважды
+ * через секунды, и у машины было по две аренды на одну. Склеиваем: повтор не учитывается, фото — к первому.
+ * Что было привязано к повтору (оплата к аренде, договор из группы, отметка агента, связь с заявкой),
+ * переходит к первому отчёту; запись Счетовода по повтору — «не учитывать», чтобы наличные не считались дважды
+ */
+export function glueRepeats() {
+  const FLAG = 'fix:glue-repeats-1';
+  if (db.getSetting(FLAG)) return;
+  const glued = glueOldRepeats('2026-11-01T00:00:00.000Z');
+  const now = new Date().toISOString();
+  const has = (table) => Boolean(db.raw.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table));
+  for (const g of glued) {
+    if (has('rent_pay_links')) {
+      db.raw.prepare('UPDATE OR IGNORE rent_pay_links SET pay_key = ? WHERE pay_key = ?').run(`g${g.of}`, `g${g.repeat}`);
+      db.raw.prepare('DELETE FROM rent_pay_links WHERE pay_key = ?').run(`g${g.repeat}`);
+    }
+    if (has('group_contracts')) db.raw.prepare('UPDATE OR IGNORE group_contracts SET ref = ? WHERE ref = ?').run(`group:${g.of}`, `group:${g.repeat}`);
+    if (has('agent_marks')) db.raw.prepare('UPDATE OR IGNORE agent_marks SET ref = ? WHERE ref = ?').run(`group:${g.of}`, `group:${g.repeat}`);
+    if (has('request_links')) db.raw.prepare('UPDATE request_links SET ref = ? WHERE ref = ?').run(`group:${g.of}`, `group:${g.repeat}`);
+    if (has('fin_ai')) {
+      db.raw.prepare("UPDATE fin_ai SET status = 'ignored', ignored_by = ?, updated_at = ? WHERE message_id = ? AND status != 'skip'")
+        .run('Повтор отчёта', now, g.repeat);
+    }
+  }
+  invalidateStatuses();
+  db.setSetting(FLAG, `done ${now}: ${glued.length}`);
+  console.log(`One-off: glued ${glued.length} repeated group reports`);
+}
+
+const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

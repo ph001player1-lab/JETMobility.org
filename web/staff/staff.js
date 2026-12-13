@@ -2099,9 +2099,10 @@
 
   // Любая миниатюра (договор, операция, архив техники): нажал — фото на весь экран;
   // нажал на фото — в натуральную величину (рассмотреть номер, царапину); ‹ › и свайп — соседние
+  // Видео из рабочей группы (плитка с ▶, data-video) — в том же просмотре, играет со звуком
   function openLightbox(img) {
     const group = img.closest('[data-zoom-group], .dc-thumbs');
-    const list = group ? [...group.querySelectorAll('img')] : [img];
+    const list = group ? [...group.querySelectorAll('img, [data-video]')].filter((el) => !el.closest('[data-video]') || el.matches('[data-video]')) : [img];
     let i = Math.max(0, list.indexOf(img));
     let dlg = document.getElementById('lightbox');
     if (!dlg) {
@@ -2110,18 +2111,31 @@
       dlg.className = 'lightbox';
       document.body.appendChild(dlg);
     }
-    dlg.innerHTML = `<div class="lb-stage"><img class="lb-img" alt=""></div>
+    dlg.innerHTML = `<div class="lb-stage"><img class="lb-img" alt=""><video class="lb-img lb-video" controls playsinline hidden></video></div>
       <button type="button" class="lb-btn lb-close" aria-label="${esc(t('vh.close'))}">×</button>
       ${list.length > 1 ? '<button type="button" class="lb-btn lb-prev" aria-label="‹">‹</button><button type="button" class="lb-btn lb-next" aria-label="›">›</button>' : ''}
       <div class="lb-count"></div>`;
     const stage = dlg.querySelector('.lb-stage');
-    const big = dlg.querySelector('.lb-img');
+    const big = dlg.querySelector('img.lb-img');
+    const vid = dlg.querySelector('.lb-video');
     const show = () => {
-      big.src = list[i].currentSrc || list[i].src;
+      const video = list[i].dataset?.video;
+      vid.pause();
+      big.hidden = Boolean(video);
+      vid.hidden = !video;
+      if (video) {
+        big.removeAttribute('src');
+        vid.src = video;
+        vid.play().catch(() => { /* браузер не дал включить сам — есть кнопка ▶ */ });
+      } else {
+        vid.removeAttribute('src');
+        big.src = list[i].currentSrc || list[i].src;
+      }
       stage.classList.remove('is-zoomed');
       dlg.querySelector('.lb-count').textContent = list.length > 1 ? `${i + 1} / ${list.length}` : '';
     };
     const step = (d) => { i = (i + d + list.length) % list.length; show(); };
+    dlg.onclose = () => { vid.pause(); vid.removeAttribute('src'); };
     dlg.onclick = (e) => {
       if (e.target.closest('.lb-close') || e.target === stage || e.target === dlg) { dlg.close(); return; }
       if (e.target.closest('.lb-prev')) { step(-1); return; }
@@ -2161,7 +2175,7 @@
     openFile(a.getAttribute('href').slice('/api/staff'.length));
   });
   document.addEventListener('click', (event) => {
-    const img = event.target.closest?.('.dc-thumb img, img[data-zoom]');
+    const img = event.target.closest?.('.dc-thumb img, img[data-zoom], [data-video]');
     if (!img || img.closest('#lightbox')) return;
     event.preventDefault();
     event.stopPropagation();

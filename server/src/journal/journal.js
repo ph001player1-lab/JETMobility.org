@@ -47,7 +47,7 @@ const q = {
   plate: db.raw.prepare('INSERT OR IGNORE INTO wa_message_plates (message_id, plate, role) VALUES (?, ?, ?)'),
   clearPlates: db.raw.prepare('DELETE FROM wa_message_plates WHERE message_id = ?'),
   get: db.raw.prepare('SELECT * FROM wa_messages WHERE id = ?'),
-  stale: db.raw.prepare('SELECT id, ts, text FROM wa_messages WHERE parser < ? AND edited_by IS NULL'),
+  stale: db.raw.prepare('SELECT id, ts, text, status, data, repeat_of FROM wa_messages WHERE parser < ? AND edited_by IS NULL'),
   update: db.raw.prepare('UPDATE wa_messages SET kind = ?, status = ?, data = ?, parser = ? WHERE id = ?'),
   fix: db.raw.prepare('UPDATE wa_messages SET kind = ?, status = ?, data = ?, edited_by = ?, edited_at = ? WHERE id = ?'),
   media: db.raw.prepare('SELECT id, message_id, report_id, mime, sensitive FROM wa_media WHERE report_id = ? OR message_id = ? ORDER BY id'),
@@ -61,13 +61,21 @@ const q = {
     WHERE report_id IS NULL AND message_id IN (
       SELECT id FROM wa_messages WHERE author = ? AND kind = 'media' AND ts BETWEEN ? AND ?)`),
   waitingReport: db.raw.prepare(`
-    SELECT id, kind FROM wa_messages WHERE (quoted_id = ? OR quoted_id = ?) AND kind != 'media' ORDER BY ts LIMIT 1`),
+    SELECT id, kind, repeat_of FROM wa_messages WHERE (quoted_id = ? OR quoted_id = ?) AND kind != 'media' ORDER BY ts LIMIT 1`),
   // Подпись — у одного из фото альбома: остальные фото того же альбома — к этому отчёту
   linkAlbum: db.raw.prepare(`
     UPDATE wa_media SET report_id = ?, sensitive = ?, delete_after = CASE WHEN ? = 1 THEN NULL ELSE delete_after END
     WHERE report_id IS NULL AND message_id IN (SELECT id FROM wa_messages WHERE album_id = ? OR id = ?)`),
   albumReport: db.raw.prepare(`
-    SELECT id, kind FROM wa_messages WHERE album_id = ? AND kind != 'media' AND id != ? ORDER BY ts LIMIT 1`),
+    SELECT id, kind, repeat_of FROM wa_messages WHERE album_id = ? AND kind != 'media' AND id != ? ORDER BY ts LIMIT 1`),
+  // Повтор отчёта: кандидаты — живые отчёты того же вида за 10 минут до, ещё не повторы и учитываемые
+  repeatCandidates: db.raw.prepare(`
+    SELECT id, ts, author, kind, text, data, status, edited_by FROM wa_messages
+    WHERE source = 'live' AND kind = ? AND status != 'ignored' AND repeat_of IS NULL AND ts >= ? AND ts <= ? AND id != ?
+    ORDER BY ts DESC`),
+  setRepeat: db.raw.prepare("UPDATE wa_messages SET repeat_of = ?, status = 'ignored' WHERE id = ?"),
+  repeatsOf: db.raw.prepare('SELECT id, ts FROM wa_messages WHERE repeat_of = ? ORDER BY ts'),
+  moveMedia: db.raw.prepare('UPDATE wa_media SET report_id = ? WHERE report_id = ? OR (message_id = ? AND report_id IS NULL)'),
   // Прошлое текстовое сообщение того же автора: фото до него к новому отчёту не относятся
   // Имя, под которым номер пишет в группе (для упоминаний «@66…»)
   nameOf: db.raw.prepare("SELECT author_name FROM wa_messages WHERE author = ? AND author_name IS NOT NULL AND author_name != '' ORDER BY ts DESC LIMIT 1"),
@@ -185,6 +193,73 @@ function savePlates(id, plates) {
   for (const p of plates || []) q.plate.run(id, p.plate, p.role);
 }
 
+/* ------------------------------------------------- Повтор отчёта */
+
+/**
+ * Повтор отчёта (решение владельца 13.12). Менеджер отправляет тот же отчёт в группу второй раз через
+ * секунды — отличается только упоминание @ (кто принял наличные). Раньше второй отчёт открывал вторую
+ * аренду, и у машины было по две карточки на одну аренду. Теперь повтор хранится, но не учитывается
+ * (status 'ignored', repeat_of — первый отчёт), его фото — к первому. Повтор — это:
+ *   живой отчёт того же автора, того же вида, по тем же машинам, не позже 10 минут после первого, и
+ *   текст тот же без упоминаний — или почти тот же (одно мелкое исправление) при тех же датах.
+ * Во втором случае в повторе что-то исправили (сумму, контакт) — первый отчёт получает исправленный текст,
+ * если его не правили вручную в портале. Разные даты — это уже другой отчёт, его не склеиваем.
+ */
+export const REPEAT_MS = 10 * 60000;
+const REPEAT_KINDS = new Set(OPERATION_KINDS);
+const PORTAL_MARK = '[portal ';
+const plateSet = (plates) => [...new Set((plates || []).map((p) => String(p.plate || '')).filter(Boolean))].sort().join(',');
+
+/** Первый отчёт, который повторяет это сообщение: { row, fix } (fix — в повторе исправление) или null */
+export function repeatOrigin(msg, parsed) {
+  if (msg.source !== 'live' || !msg.text || String(msg.text).includes(PORTAL_MARK) || !REPEAT_KINDS.has(parsed.kind)) return null;
+  const plates = plateSet(parsed.plates);
+  if (!plates) return null;
+  const at = Date.parse(msg.ts);
+  const who = authorKey(msg.author);
+  const key = textKey(msg.text);
+  for (const row of q.repeatCandidates.all(parsed.kind, new Date(at - REPEAT_MS).toISOString(), msg.ts, msg.id)) {
+    if (authorKey(row.author) !== who || String(row.text || '').includes(PORTAL_MARK)) continue;
+    const data = JSON.parse(row.data || '{}');
+    if (plateSet(data.plates) !== plates) continue;
+    if (textKey(row.text) === key) return { row, fix: false };
+    const f = data.fields || {};
+    const g = parsed.fields || {};
+    if (sameText(row.text, msg.text) && (f.from || null) === (g.from || null) && (f.to || null) === (g.to || null)) return { row, fix: true };
+  }
+  return null;
+}
+
+/** Склеить повтор с первым отчётом: повтор не учитывается, его фото — к первому, исправление — в первый */
+function glueRepeat(repeat, origin) {
+  q.setRepeat.run(origin.row.id, repeat.id);
+  q.moveMedia.run(origin.row.id, repeat.id, repeat.id);
+  if (origin.fix && !origin.row.edited_by) editMessage(origin.row.id, repeat.text, { repeat: true });
+}
+
+/** Отчёт, к которому на самом деле относятся фото: у повтора — первый отчёт */
+const mainReport = (r) => (r ? { id: r.repeat_of || r.id, kind: r.kind } : null);
+
+/**
+ * Разово (после выкатки): склеить повторы, пришедшие до этого правила. Идём по времени; то, что уже
+ * склеено или исправлено человеком, не трогаем. Возвращает [{ repeat, of }]
+ */
+export function glueOldRepeats(since) {
+  const rows = db.raw.prepare(`SELECT * FROM wa_messages WHERE source = 'live' AND ts >= ? AND status != 'ignored'
+    AND repeat_of IS NULL AND edited_by IS NULL AND kind IN (${OPERATION_KINDS.map(() => '?').join(',')}) ORDER BY ts`)
+    .all(since, ...OPERATION_KINDS);
+  const glued = [];
+  for (const row of rows) {
+    const data = JSON.parse(row.data || '{}');
+    const origin = repeatOrigin({ id: row.id, source: row.source, ts: row.ts, author: row.author, text: row.text },
+      { kind: row.kind, plates: data.plates, fields: data.fields });
+    if (!origin) continue;
+    glueRepeat(row, origin);
+    glued.push({ repeat: row.id, of: origin.row.id, ts: row.ts });
+  }
+  return glued;
+}
+
 /**
  * Сохранить сообщение. msg: { id, source, ts, author, authorName, text,
  * mediaCount, quotedId, albumId }. Возвращает разбор или null, если уже было.
@@ -199,12 +274,19 @@ export function storeMessage(msg) {
     }
   }
   const data = JSON.stringify({ plates: parsed.plates, fields: parsed.fields });
+  const origin = repeatOrigin(msg, parsed);
   const result = q.insert.run(
     msg.id, msg.source, msg.ts, String(msg.author || ''), msg.authorName || null, msg.text || '',
-    msg.mediaCount || 0, msg.quotedId || null, msg.albumId || null, parsed.kind, parsed.status, data, PARSER_VERSION
+    msg.mediaCount || 0, msg.quotedId || null, msg.albumId || null, parsed.kind, origin ? 'ignored' : parsed.status, data, PARSER_VERSION
   );
   if (!result.changes) return null;
   savePlates(msg.id, parsed.plates);
+  if (origin) {
+    // Повтор: не учитывается; его фото (и те, что придут к нему потом) — к первому отчёту
+    linkMedia({ ...msg, kind: parsed.kind }, origin.row.id);
+    glueRepeat({ id: msg.id, text: msg.text }, origin);
+    return { ...parsed, repeatOf: origin.row.id };
+  }
   if (msg.source === 'live' && parsed.kind !== 'media') linkMedia({ ...msg, kind: parsed.kind });
   return parsed;
 }
@@ -213,15 +295,24 @@ export function storeMessage(msg) {
  * Сотрудник отредактировал сообщение в WhatsApp — переразбираем: госномер, даты, суммы (если его не исправляли
  * вручную в портале — ручная правка главнее). Отчёт, к которому раньше не нашли фото, ищет их снова
  */
-export function editMessage(id, text) {
+export function editMessage(id, text, { repeat = false } = {}) {
   const row = q.get.get(id);
   // Исправленное человеком не трогаем; дописанное Аналитиком (ответ в группе) — разбираем вместе с дописанным
   if (!row || (row.edited_by && row.edited_by !== ANALYST)) return false;
+  // Исправили повтор отчёта: повтор по-прежнему не учитывается, исправление — в первый отчёт
+  if (row.repeat_of && !repeat) {
+    db.raw.prepare("UPDATE wa_messages SET text = ?, wa_edit = 'ok', wa_edit_at = ? WHERE id = ?").run(text, new Date().toISOString(), id);
+    const first = q.get.get(row.repeat_of);
+    if (first && first.status !== 'ignored') editMessage(first.id, text, { repeat: true });
+    return true;
+  }
   const add = row.edited_by === ANALYST ? JSON.parse(row.data || '{}').analystAdd || '' : '';
   const parsed = parseMessage(add ? `${text}\n${add}` : text, new Date(row.ts));
-  db.raw.prepare("UPDATE wa_messages SET text = ?, kind = ?, status = ?, data = ?, parser = ?, wa_edit = 'ok', wa_edit_at = ? WHERE id = ?")
-    .run(text, parsed.kind, parsed.status, JSON.stringify({ plates: parsed.plates, fields: parsed.fields, ...(add ? { analystAdd: add } : {}) }), PARSER_VERSION,
-      new Date().toISOString(), id);
+  // Исправление пришло повтором отчёта — это не правка в WhatsApp: отметку «исправлено» не ставим
+  db.raw.prepare(`UPDATE wa_messages SET text = ?, kind = ?, status = ?, data = ?, parser = ?${repeat ? '' : ", wa_edit = 'ok', wa_edit_at = ?"} WHERE id = ?`)
+    .run(text, parsed.kind, row.status === 'ignored' ? 'ignored' : parsed.status,
+      JSON.stringify({ plates: parsed.plates, fields: parsed.fields, ...(add ? { analystAdd: add } : {}) }), PARSER_VERSION,
+      ...(repeat ? [] : [new Date().toISOString()]), id);
   savePlates(id, parsed.plates);
   if (row.source === 'live' && parsed.kind !== 'media' && row.kind === 'media') {
     linkMedia({ id, ts: row.ts, author: row.author, quotedId: row.quoted_id, albumId: row.album_id, kind: parsed.kind });
@@ -278,29 +369,47 @@ export function markEditUnread(id) {
   return true;
 }
 
-/** Сообщение удалили в группе — в журнале оно больше не считается */
+/**
+ * Сообщение удалили в группе — в журнале оно больше не считается. Удалили первый отчёт, у которого есть
+ * повтор (менеджер заметил, что отправил дважды, и удалил первый), — считается повтор, фото переходят к нему
+ */
 export function revokeMessage(id) {
-  return Number(db.raw.prepare("UPDATE wa_messages SET status = 'ignored' WHERE id = ?").run(id).changes) > 0;
+  const row = q.get.get(id);
+  const done = Number(db.raw.prepare("UPDATE wa_messages SET status = 'ignored', data = json_set(COALESCE(data, '{}'), '$.revoked', 1) WHERE id = ?")
+    .run(id).changes) > 0;
+  if (done && row && !row.repeat_of && row.status !== 'ignored') {
+    const next = q.repeatsOf.all(id).map((r) => q.get.get(r.id)).find((r) => r && !JSON.parse(r.data || '{}').revoked);
+    if (next) {
+      const parsed = parseMessage(next.text, new Date(next.ts));
+      db.raw.prepare('UPDATE wa_messages SET repeat_of = NULL, status = ? WHERE id = ?').run(parsed.status, next.id);
+      db.raw.prepare('UPDATE wa_messages SET repeat_of = ? WHERE repeat_of = ? AND id != ?').run(next.id, id, next.id);
+      db.raw.prepare('UPDATE wa_media SET report_id = ? WHERE report_id = ?').run(next.id, id);
+    }
+  }
+  return done;
 }
 
 /* --------------------------------------------------------- Фото */
 
-/** Отчёт пришёл: привязываем фото, на которые он ответил, или альбом того же автора за 15 минут до */
-function linkMedia(report) {
+/**
+ * Отчёт пришёл: привязываем фото, на которые он ответил, или альбом того же автора за 15 минут до.
+ * target — к какому отчёту привязать (у повтора — к первому)
+ */
+function linkMedia(report, target = report.id) {
   const sensitive = SENSITIVE_KINDS.has(report.kind) ? 1 : 0;
   let linked = 0;
-  if (report.quotedId) linked = Number(q.linkQuoted.run(report.id, sensitive, sensitive, report.quotedId, report.quotedId).changes);
-  if (report.albumId) linked += Number(q.linkAlbum.run(report.id, sensitive, sensitive, report.albumId, report.albumId).changes);
+  if (report.quotedId) linked = Number(q.linkQuoted.run(target, sensitive, sensitive, report.quotedId, report.quotedId).changes);
+  if (report.albumId) linked += Number(q.linkAlbum.run(target, sensitive, sensitive, report.albumId, report.albumId).changes);
   if (!linked && RECENT_PHOTO_KINDS.has(report.kind)) {
     const at = Date.parse(report.ts);
     const prev = q.prevText.get(report.author, report.ts, report.id)?.ts;
     const from = Math.max(at - RECENT_PHOTO_MS, prev ? Date.parse(prev) + 1000 : 0);
-    linked = Number(q.linkRecent.run(report.id, sensitive, sensitive, report.author,
+    linked = Number(q.linkRecent.run(target, sensitive, sensitive, report.author,
       new Date(from).toISOString(), report.ts).changes);
   }
   // Подпись прямо под фото: само сообщение и есть фото отчёта
   db.raw.prepare('UPDATE wa_media SET report_id = ?, sensitive = ?, delete_after = CASE WHEN ? = 1 THEN NULL ELSE delete_after END WHERE message_id = ? AND report_id IS NULL')
-    .run(report.id, sensitive, sensitive, report.id);
+    .run(target, sensitive, sensitive, report.id);
   return linked;
 }
 
@@ -315,14 +424,39 @@ export function saveMedia(messageId, buffer, mime) {
   fs.writeFileSync(path.join(mediaDir, month, name), buffer);
   // Отчёт уже пришёл: фото — ответ на него или из того же альбома, что и подпись
   // Фото с подписью — фото самого этого сообщения
-  const report = (message.kind !== 'media' ? { id: message.id, kind: message.kind } : null)
+  // У повтора отчёта фото — к первому отчёту
+  const report = mainReport((message.kind !== 'media' ? message : null)
     || q.waitingReport.get(messageId, message.album_id || messageId)
-    || (message.album_id ? q.albumReport.get(message.album_id, messageId) : null);
+    || (message.album_id ? q.albumReport.get(message.album_id, messageId) : null));
   const sensitive = report && SENSITIVE_KINDS.has(report.kind) ? 1 : 0;
   const deleteAfter = sensitive ? null : new Date(Date.parse(message.ts) + MEDIA_KEEP_DAYS * DAY_MS).toISOString();
   const info = q.addMedia.run(messageId, report?.id || null, `${month}/${name}`, mime || 'image/jpeg', buffer.length,
     new Date().toISOString(), sensitive, deleteAfter);
   return Number(info.lastInsertRowid);
+}
+
+/**
+ * Фото и видео сообщения для показа (решение владельца 13.12): сколько фото и сколько видео на самом деле,
+ * и честно — почему файла нет: 'export' — сообщение из выгрузки чата (в выгрузке файлов нет);
+ * 'gone' — удалено по сроку хранения; 'hidden' — у человека нет права видеть фото группы;
+ * 'lost' — файл не дошёл до портала. files — номера и типы файлов (только тем, кому открыты)
+ */
+export function mediaSummary(row, privateOk, limit = 50) {
+  const all = q.media.all(row.id, row.id);
+  const videos = all.filter((m) => String(m.mime || '').startsWith('video/')).length;
+  const count = Number(row.media_count) || 0;
+  let missing = null;
+  if (!privateOk && (all.length || count)) missing = 'hidden';
+  else if (!all.length && count) {
+    const old = Date.now() - Date.parse(row.ts) > SENSITIVE_KEEP_DAYS * DAY_MS;
+    missing = row.source === 'export' ? 'export' : old ? 'gone' : 'lost';
+  }
+  return {
+    files: privateOk ? all.slice(0, limit).map((m) => ({ id: m.id, mime: m.mime || 'image/jpeg' })) : [],
+    photos: all.length ? all.length - videos : count,
+    videos,
+    missing
+  };
 }
 
 export function mediaFile(id) {
@@ -459,7 +593,11 @@ export function reparseStale() {
   try {
     for (const row of rows) {
       const parsed = parseMessage(row.text, new Date(row.ts));
-      q.update.run(parsed.kind, parsed.status, JSON.stringify({ plates: parsed.plates, fields: parsed.fields }), PARSER_VERSION, row.id);
+      // Повтор отчёта и удалённое в группе так и остаются неучтёнными
+      const revoked = Boolean(JSON.parse(row.data || '{}').revoked);
+      const keep = row.status === 'ignored' && (row.repeat_of || revoked);
+      q.update.run(parsed.kind, keep ? 'ignored' : parsed.status,
+        JSON.stringify({ plates: parsed.plates, fields: parsed.fields, ...(revoked ? { revoked: 1 } : {}) }), PARSER_VERSION, row.id);
       savePlates(row.id, parsed.plates);
     }
     db.raw.exec('COMMIT');
@@ -503,8 +641,14 @@ export function toEvent(row, phones, privateOk) {
     edited: row.edited_by ? { by: row.edited_by, at: row.edited_at } : undefined,
     // Исправлено в WhatsApp: 'ok' — новая версия прочитана; 'unread' — прочитать не удалось, проверьте
     waEdit: row.wa_edit || undefined,
-    media: privateOk ? q.media.all(row.id, row.id).map((m) => ({ id: m.id, mime: m.mime })) : [],
-    mediaCount: row.media_count
+    ...(() => {
+      const ms = mediaSummary(row, privateOk);
+      return { media: ms.files, photos: ms.photos, videos: ms.videos, mediaMissing: ms.missing };
+    })(),
+    mediaCount: row.media_count,
+    // Этот отчёт отправили в группу ещё раз (повтор не учитывается) — или это сам повтор
+    repeats: row.repeat_of ? undefined : q.repeatsOf.all(row.id).map((r) => r.ts),
+    repeatOf: row.repeat_of || undefined
   };
 }
 

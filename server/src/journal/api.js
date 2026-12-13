@@ -98,12 +98,24 @@ export async function getMedia(staff, req, res, url) {
   need(staff, 'journal.private');
   const file = journal.mediaFile(url.searchParams.get('id'));
   if (!file) throw new HttpError(404, 'not_found');
-  res.writeHead(200, {
-    'Content-Type': file.mime || 'image/jpeg',
-    'Content-Length': fs.statSync(file.path).size,
-    // Только в браузере сотрудника, не в общих кэшах
-    'Cache-Control': 'private, max-age=86400'
-  });
+  const size = fs.statSync(file.path).size;
+  // Только в браузере сотрудника, не в общих кэшах
+  const head = { 'Content-Type': file.mime || 'image/jpeg', 'Cache-Control': 'private, max-age=86400', 'Accept-Ranges': 'bytes' };
+  // Видео браузер (особенно iPhone) читает кусками — отдаём запрошенный кусок
+  const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''));
+  if (range && size > 0 && (range[1] || range[2])) {
+    const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+    if (start >= size || start > end) {
+      res.writeHead(416, { 'Content-Range': `bytes */${size}` });
+      res.end();
+      return;
+    }
+    res.writeHead(206, { ...head, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
+    fs.createReadStream(file.path, { start, end }).pipe(res);
+    return;
+  }
+  res.writeHead(200, { ...head, 'Content-Length': size });
   fs.createReadStream(file.path).pipe(res);
 }
 

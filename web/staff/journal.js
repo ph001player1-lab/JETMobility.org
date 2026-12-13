@@ -194,9 +194,9 @@
           ${f.contact ? `<div class="jr-contact">👤 ${esc(f.contact)}</div>` : ''}
           ${f.assignees?.length ? `<div class="jr-assign">👷 ${f.assignees.map(esc).join(', ')}</div>` : ''}
           ${notes.length ? `<div class="jr-notes">${notes.slice(0, 3).map(esc).join('<br>')}</div>` : ''}
-          ${e.media?.length ? `<div class="jr-photos">${e.media.map((m) => `
-            <a href="/api/staff/journal/media?id=${m.id}" target="_blank" rel="noopener"><img src="/api/staff/journal/media?id=${m.id}" alt="" loading="lazy"></a>`).join('')}</div>`
-            : e.mediaCount && !ctx.can('journal.private') ? `<div class="muted jr-small">📷 ${esc(t('jr.photosHidden'))}</div>` : ''}
+          ${e.media?.length ? `<div class="jr-photos" data-zoom-group>${window.WaMedia.tiles(e.media, esc)}</div>` : ''}
+          ${e.mediaMissing ? `<div class="muted jr-small">${esc(window.WaMedia.counts(e.photos, e.videos))} — ${esc(window.WaMedia.missing(e.mediaMissing, t))}</div>` : ''}
+          ${e.repeats?.length ? `<div class="jr-repeat">🔁 ${esc(t('jr.repeat', { at: e.repeats.map((x) => ctx.time(x)).join(', ') }))}</div>` : ''}
           ${e.text && !chat && !shift ? `<details class="jr-raw"${st.open.has(e.id) ? ' open' : ''} data-jr-raw="${esc(e.id)}"><summary>${esc(t('jr.raw'))}</summary><pre>${esc(e.text)}</pre></details>` : ''}
           ${e.blacklist ? `<p class="jr-blacklist">⛔ ${esc(t('jr.blacklist'))}</p>` : ''}
           ${e.waEdit === 'unread' ? `<p class="jr-review-note">✏️ ${esc(t('jr.waEditUnread'))}</p>`

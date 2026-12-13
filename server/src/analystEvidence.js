@@ -21,6 +21,7 @@ import { getPortalSnapshot, calendarSnapshot, plateKey } from './fleet.js';
 import { getWsSnapshot, wsCompareOn } from './ws/sync.js';
 import { can } from './roles.js';
 import { accountantEvidence } from './analystMoney.js';
+import { mediaSummary } from './journal/journal.js';
 
 const BANGKOK_MS = 7 * 3600000;
 export const SPAN_DAYS = 14;          // календарь: столько дней назад и вперёд от середины
@@ -30,11 +31,10 @@ const MEDIA_MAX = 8;
 const LANE_KINDS = new Set(['rent', 'reserve', 'service']);
 
 const q = {
-  msgs: db.raw.prepare(`SELECT m.id, m.ts, m.author_name, m.text, m.kind, m.media_count
+  msgs: db.raw.prepare(`SELECT m.id, m.ts, m.author_name, m.text, m.kind, m.media_count, m.source
     FROM wa_messages m WHERE m.id IN (SELECT message_id FROM wa_message_plates WHERE plate = ? OR plate = ?)
       AND m.status != 'ignored' ORDER BY m.ts DESC LIMIT ?`),
-  msg: db.raw.prepare('SELECT id, ts, author_name, text, kind, media_count FROM wa_messages WHERE id = ?'),
-  media: db.raw.prepare('SELECT id FROM wa_media WHERE report_id = ? OR message_id = ? ORDER BY id LIMIT ?'),
+  msg: db.raw.prepare('SELECT id, ts, author_name, text, kind, media_count, source FROM wa_messages WHERE id = ?'),
   wsState: db.raw.prepare('SELECT plate, updated_at FROM ws_car_state'),
   doc: db.raw.prepare('SELECT id, kind, number, contract_id, created_at FROM documents WHERE id = ?')
 };
@@ -66,17 +66,17 @@ function laneItem(s, fromMs, toMs) {
 
 /** Сообщение группы для показа: текст, автор, фото (номера фото — только тем, кому открыты фото группы) */
 function messageView(m, staff, pinned) {
-  const media = can(staff, 'journal.private') ? q.media.all(m.id, m.id, MEDIA_MAX).map((x) => x.id) : [];
+  const ms = mediaSummary(m, can(staff, 'journal.private'), MEDIA_MAX);
   const text = String(m.text || '');
   return { id: m.id, ts: m.ts, author: m.author_name || '', kind: m.kind, text: text.length > TEXT_MAX ? `${text.slice(0, TEXT_MAX)}…` : text,
-    media, mediaCount: m.media_count || 0, pinned: Boolean(pinned) };
+    media: ms.files, photos: ms.photos, videos: ms.videos, mediaMissing: ms.missing, mediaCount: m.media_count || 0, pinned: Boolean(pinned) };
 }
 
 /**
  * Основание по машине (и сообщению, и документам). plate — госномер; msg — id сообщения группы;
  * docs — номера документов (договор, акт возврата); from — первый день календаря
  */
-export async function evidenceOf({ plate = '', msg = '', docs = [], from = '', acc = null } = {}, staff, now = Date.now()) {
+export async function evidenceOf({ plate = '', msg = '', docs = [], from = '', acc = null, msgLimit = MSG_LIMIT } = {}, staff, now = Date.now()) {
   const out = { plate: plate || null, model: null, portal: null, ws: null, cal: null, messages: [], docs: [], acc: null };
   const key = plateKey(plate);
   let pin = msg ? String(msg) : null;
@@ -126,7 +126,7 @@ export async function evidenceOf({ plate = '', msg = '', docs = [], from = '', a
     out.cal = { from: first, to: dayOf(toMs - 1), today: dayOf(now), days: 2 * SPAN_DAYS, portal: portalLane, ws: wsLane, wsKnown };
 
     // Сообщения группы по машине: последние и то, на которое опирается портал
-    const rows = q.msgs.all(plate, key, MSG_LIMIT);
+    const rows = q.msgs.all(plate, key, msgLimit);
     if (pin && !rows.some((m) => String(m.id) === pin)) {
       const p = q.msg.get(pin);
       if (p) rows.push(p);

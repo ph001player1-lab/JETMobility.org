@@ -1881,7 +1881,8 @@ export const MIGRATIONS = [
   { version: 50, name: 'Агент: своя цена брони, запрос выплаты комиссии (аванс), куда переводить', up: agentOwnPrice },
   { version: 51, name: 'Агент: аванс комиссии по брони, долг, сдача наличных в счёт долга', up: agentAdvances },
   { version: 52, name: 'Заявки от сотрудников и агентов: отметка в заявке, запомненные номера', up: staffRequests },
-  { version: 53, name: '🔎 Аналитик ⑦: действия, гипотезы, вопросы в группе; отпечатки фото; прошлые аренды', up: analystBot }
+  { version: 53, name: '🔎 Аналитик ⑦: действия, гипотезы, вопросы в группе; отпечатки фото; прошлые аренды', up: analystBot },
+  { version: 54, name: 'Повтор отчёта в группе (не учитывается); рассуждение Аналитика', up: repeatsAndReasons }
 ];
 
 /**
@@ -2310,6 +2311,21 @@ function analystBot(db) {
   const set = (key, value) => db.prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING`).run(key, String(value));
   set('ai.bot.analyst.model', 'claude-sonnet-5-5');
   set('analyst.dry', '1');
+}
+
+/**
+ * Миграция 54 (решение владельца 13.12):
+ *  — повтор отчёта: менеджер отправляет тот же отчёт второй раз через секунды (отличается только упоминание @).
+ *    Повтор хранится, но не учитывается: repeat_of — сообщение, которое он повторяет;
+ *  — рассуждение Аналитика по вопросу (что предлагает, почему, что против) и «Проверь ещё» — в data вопроса,
+ *    причина «Нет, по-другому» — в reason
+ */
+function repeatsAndReasons(db) {
+  addColumns(db, 'wa_messages', [['repeat_of', 'TEXT']]);
+  db.exec('CREATE INDEX IF NOT EXISTS wa_messages_repeat ON wa_messages (repeat_of)');
+  // reason — почему «Нет, по-другому» (старые данные, не тот клиент, другое); explain — вывод Аналитика
+  // (факты с источником и временем, что считает и почему; ИИ или правила; кэш по языку)
+  addColumns(db, 'analyst_hypotheses', [['reason', 'TEXT'], ['explain', 'TEXT']]);
 }
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

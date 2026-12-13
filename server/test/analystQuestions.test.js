@@ -1,5 +1,5 @@
 // 🔎 Аналитик ⑦ — вопросы в рабочей группе: чего не хватает в отчёте, «Please add: …» ответом на отчёт,
-// ответ дописывается в отчёт, до 4 уточнений и заявка админу, перерыв 15 минут между сделками, пробный режим,
+// ответ дописывается в отчёт, до 4 уточнений и заявка админу, перерыв 1 час между сделками, пробный режим,
 // старое дело (просрочка) — «returned» вносит возврат. Данные выдуманные.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -139,15 +139,17 @@ test('4 непонятных ответа — заявка админу со в�
   assert.ok(db.raw.prepare('SELECT id FROM wa_messages WHERE id = ?').get(id));
 });
 
-test('два отчёта сразу: второй вопрос — через 15 минут; пробный режим — только очередь', async () => {
+test('два отчёта сразу: второй вопрос — через час; пробный режим — только очередь', async () => {
   reset();
   report('RENT\n\nYamaha NMAX #9703\n\nDate: 13.12.26\nReturn: 16.12.26\nRent: 3000 THB\nDeposit: 3000 THB', NOON - 1 * MIN);
   report('RENT\n\nYamaha NMAX #9704\n\nDate: 13.12.26\nReturn: 16.12.26\nRent: 3000 THB\nDeposit: 3000 THB', NOON - 1 * MIN);
   await aq.scanQuestions(NOON);
   assert.equal(sent.length, 1);
   await aq.scanQuestions(NOON + 5 * MIN);
-  assert.equal(sent.length, 1, 'перерыв 15 минут между разными сделками');
-  await aq.scanQuestions(NOON + 16 * MIN);
+  assert.equal(sent.length, 1, 'перерыв 1 час между разными сделками');
+  await aq.scanQuestions(NOON + 40 * MIN);
+  assert.equal(sent.length, 1, 'через 40 минут — ещё рано');
+  await aq.scanQuestions(NOON + 61 * MIN);
   assert.equal(sent.length, 2);
 
   reset();
@@ -162,13 +164,15 @@ test('два отчёта сразу: второй вопрос — через 1
   assert.doesNotMatch(view.list[0].text, /\[portal/);
 });
 
-test('после 19:00 не спрашивает; отчёт старше 30 минут — не спрашивает', async () => {
+test('после 19:00 не спрашивает; отчёт старше 2 часов — не спрашивает', async () => {
   reset();
   const evening = Date.parse(`${todayIso()}T20:00:00+07:00`);
   report('RENT\n\nYamaha NMAX #9706\n\nDate: 13.12.26\nReturn: 16.12.26\nRent: 3000 THB\nDeposit: 3000 THB', evening - MIN);
   await aq.scanQuestions(evening);
   assert.equal(sent.length, 0);
   await aq.scanQuestions(evening + 40 * MIN);
+  assert.equal(rows()[0].state, 'queued', 'через 40 минут отчёт ещё свежий');
+  await aq.scanQuestions(evening + 125 * MIN);
   assert.equal(rows()[0].state, 'gone', 'утром про старый отчёт не спросит');
 });
 
@@ -181,7 +185,7 @@ test('просрочка: «Returned?» → «returned» вносит возвр
   invalidateFleet();
   const car = (await getPortalSnapshot()).cars.find((c) => c.plate === '9707');
   assert.equal(car.overdue, true);
-  // 15:00 — свежих отчётов прошлых тестов уже нет (старше 30 минут)
+  // 15:00 — свежих отчётов прошлых тестов уже нет (старше 2 часов)
   const T = NOON + 3 * 3600e3;
   await aq.scanQuestions(T);
   const q1 = sent.find((s) => /9707/.test(s.text));

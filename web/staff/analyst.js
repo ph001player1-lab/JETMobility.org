@@ -227,15 +227,17 @@
       const rows = list.map((m) => {
         const open = st.msgOpen.has(m.id);
         const first = String(m.text || '').replace(/\s+/g, ' ').trim();
-        const short = first.length > 70 ? `${first.slice(0, 70)}…` : first || (m.mediaCount ? `📷 ${m.mediaCount}` : '—');
+        // Сколько на самом деле фото и видео (у отчёта — и фото альбома), а не число из самого сообщения
+        const counted = window.WaMedia.counts(m.photos, m.videos);
+        const short = first.length > 70 ? `${first.slice(0, 70)}…` : first || counted || '—';
         const body = open ? `<div class="an-msg__body">
             ${m.text ? `<pre class="an-msg__text">${esc(m.text)}</pre>` : ''}
-            ${m.media.length ? `<div class="an-msg__photos" data-zoom-group>${m.media.map((id) => `<img data-zoom src="/api/staff/journal/media?id=${esc(String(id))}" alt="" loading="lazy">`).join('')}</div>`
-              : m.mediaCount ? `<p class="muted jr-small">📷 ${esc(t('an.ev.photosHidden', { n: m.mediaCount }))}</p>` : ''}
+            ${m.media.length ? `<div class="an-msg__photos" data-zoom-group>${window.WaMedia.tiles(m.media, esc)}</div>` : ''}
+            ${m.mediaMissing ? `<p class="muted jr-small">${esc(counted)} — ${esc(window.WaMedia.missing(m.mediaMissing, t))}</p>` : ''}
           </div>` : '';
         return `<li class="an-msg${m.pinned ? ' is-pinned' : ''}">
           <button type="button" class="an-msg__top" data-an-msg="${esc(m.id)}" aria-expanded="${open}">
-            <span>${m.pinned ? '📌 ' : ''}${esc(when(m.ts))} · ${esc(m.author || '—')}${m.mediaCount ? ` · 📷 ${m.mediaCount}` : ''}</span>
+            <span>${m.pinned ? '📌 ' : ''}${esc(when(m.ts))} · ${esc(m.author || '—')}${counted ? ` · ${esc(counted)}` : ''}</span>
             <span class="an-msg__short">«${esc(short)}»</span>
             <span class="muted" aria-hidden="true">${open ? '▴' : '▸'}</span>
           </button>${body}
