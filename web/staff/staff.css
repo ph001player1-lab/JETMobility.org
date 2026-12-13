@@ -4117,6 +4117,13 @@ body.gm-incity .as-dockbar { display: none; }
 .an-det { display: grid; gap: 10px; min-width: 0; }
 .an-det p { margin: 0; overflow-wrap: anywhere; }
 .an-det__text { white-space: pre-wrap; }
+.an-q__rep { display: grid; gap: 6px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2, rgba(127,127,127,.08)); }
+.an-q__thread { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.an-q__thread li { display: grid; gap: 2px; padding-left: 10px; border-left: 3px solid var(--line, rgba(127,127,127,.3)); overflow-wrap: anywhere; }
+.an-q__ans { display: grid; gap: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line, rgba(127,127,127,.3)); }
+.an-q__ans textarea { width: 100%; box-sizing: border-box; font: inherit; }
+.an-q__row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.an-q__row input[type=date] { min-height: 34px; font: inherit; }
 .an-dry { gap: 8px; }
 .an-dry > p { margin: 0; }
 /* Строка Аналитика наверху «Обзора» (владелец и админ) */

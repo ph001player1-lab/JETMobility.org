@@ -3,14 +3,16 @@
  * 🔎 Аналитик ⑦ — вопросы в рабочей группе WhatsApp (решение владельца 12.12)
  * ============================================================================
  * Источник правды — рабочая группа: если в отчёте чего-то не хватает или дело «повисло», Аналитик
- * спрашивает в группе с номера компании, по-английски, ответом на отчёт, только с 10:00 до 19:00.
+ * спрашивает в группе с номера компании, по-английски, ответом на отчёт.
  *
  *  Свежий отчёт (моложе 2 часов) — Booking / Rent / Extension / Accepted без главного (госномер, даты,
- *  телефон или ник клиента, сумма аренды, залог): «Please add: …». До 4 уточнений подряд по одной операции
+ *  телефон или ник клиента, сумма аренды, залог): «Please add: …» — сразу, в любое время и без перерыва:
+ *  сотрудник только что написал, чем раньше уточнить, тем лучше. До 4 уточнений подряд по одной операции
  *  (следующее — только после ответа). После 4 не понял — внутренняя заявка админу со всей перепиской.
  *  Ответ дописывается в отчёт группы (journal.amendReport) — портал видит его, как будто так и написали.
  *
- *  Старые дела — один вопрос на сделку, между вопросами о разных сделках перерыв 1 час (решение владельца 13.12):
+ *  Старые дела — один вопрос на сделку; новый вопрос о прошлой сделке отвлекает менеджера, поэтому только
+ *  с 10:00 до 19:00 и не чаще раза в 2 часа (решение владельца 13.12):
  *   - аренда просрочена, возврата нет: «returned / extended to DD.MM»;
  *   - бронь не выдана 3 часа после начала: «issued / cancelled / new date DD.MM»;
  *   - в Автопрокате продлили, в группе ничего (только когда сверка с Автопрокатом включена): «yes / no»;
@@ -31,17 +33,16 @@ import { amendReport } from './journal/journal.js';
 import { parseDate } from './journal/parse.js';
 import { getPortalSnapshot, invalidateFleet, plateKey } from './fleet.js';
 import { addStatusEvent, addCheck, confirmAfterEvent, setEventWa, invalidateStatuses, StatusError } from './vehicleStatus.js';
-import { getVehicle } from './fleetStore.js';
+import { getVehicle, setVehicleDocs } from './fleetStore.js';
 import { activeStaff } from './access.js';
 import { roleOf } from './roles.js';
 import { todayIso } from './dates.js';
 import { HttpError } from './http.js';
 
-// Свежий отчёт — спрашиваем, пока ему меньше 2 часов: при перерыве в час между сделками вопрос
-// по второму отчёту, пришедшему одновременно с первым, иначе бы потерялся
+// Свежий отчёт — спрашиваем, пока ему меньше 2 часов (потом — уже не «только что написал»)
 const FRESH_MS = 2 * 3600000;
 const MAX_TRIES = 4;                  // уточнений по одной операции
-const PAUSE_MS = 60 * 60000;          // перерыв между вопросами о разных сделках (1 час, решение владельца 13.12)
+const PAUSE_MS = 2 * 60 * 60000;      // новый вопрос о прошлой сделке («отвлекает менеджера») — не чаще раза в 2 часа (решение владельца 13.12)
 const EXPIRE_WORK_MIN = 120;          // без ответа 2 рабочих часа — не повторяем
 // «Выдана?» и «Вернули?» — не в тот же день: на выдачу и возврат есть весь день. Спрашиваем не раньше
 // 12:00 следующего дня после дня выдачи (возврата) — решение владельца 13.12
@@ -253,7 +254,8 @@ async function send(row, text, quoted, data, now) {
   try {
     const id = await wabotSend(group, text, quoted);
     q.asked.run(text, new Date(now).toISOString(), id ? String(id) : null, JSON.stringify(data), row.id);
-    db.setSetting(LAST_KEY, new Date(now).toISOString());
+    // Перерыв считается только от вопросов о прошлых сделках: уточнение свежего отчёта — не «отвлечение»
+    if (!row.fresh) db.setSetting(LAST_KEY, new Date(now).toISOString());
     return true;
   } catch (err) {
     console.error(`Analyst question ${row.key}: sending failed:`, err.code || err.message);
@@ -310,10 +312,10 @@ async function freshAnswer(row, d, replies, now) {
     await escalate(row, d, report).catch((err) => console.error(`Analyst question ${row.key}: escalation failed:`, err.message));
     return;
   }
-  // Следующее уточнение по той же операции — сразу, без перерыва; после 19:00 — утром (в очереди)
+  // Следующее уточнение по той же операции — сразу, в любое время (сотрудник только что ответил)
   d.next = got.length ? 'again' : 'unclear';
-  q.answered.run(isWorkTime(now) ? 'asked' : 'queued', clip(text, 500), last.id, last.ts, JSON.stringify(d), row.id);
-  if (isWorkTime(now)) await askFresh(q.byId.get(row.id), d, now);
+  q.answered.run('asked', clip(text, 500), last.id, last.ts, JSON.stringify(d), row.id);
+  if (!isDry()) await askFresh(q.byId.get(row.id), d, now);
 }
 
 async function askFresh(row, d, now) {
@@ -442,11 +444,13 @@ export function issuedAtOf(d, day = null, now = Date.now()) {
   return Math.min(at, now);
 }
 
-/** Внести ответ на старое дело в портал (от имени Аналитика) */
-async function applyOld(row, d, ans, snap) {
+/** Внести ответ на старое дело в портал: от имени Аналитика (ответ в группе) или того, кто ответил в портале */
+async function applyOld(row, d, ans, snap, who = null) {
   const car = (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(d.plate));
   const vehicle = car?.vehicleId ? getVehicle(car.vehicleId) : null;
-  const by = { email: BY.email, name: BY.name };
+  const by = who || { email: BY.email, name: BY.name };
+  const src = who ? 'answer in the portal' : 'answer in the work group';
+  const srcRu = who ? 'по ответу в портале (вопрос Аналитика)' : 'по ответу в рабочей группе';
   const status = async (input, note, at = Date.now()) => {
     if (!vehicle) return 'no_vehicle';
     try {
@@ -455,17 +459,17 @@ async function applyOld(row, d, ans, snap) {
       invalidateFleet();
       invalidateStatuses();
       const after = (await getPortalSnapshot().catch(() => null))?.cars.find((c) => c.vehicleId === vehicle.id);
-      confirmAfterEvent(car, after, input, by, 'по ответу в рабочей группе');
+      confirmAfterEvent(car, after, input, by, srcRu);
       return 'done';
     } catch (err) {
       if (err instanceof StatusError) return err.code;
       throw err;
     }
   };
-  if (ans.action === 'returned') return status({ kind: 'free' }, 'Returned · answer in the work group');
+  if (ans.action === 'returned') return status({ kind: 'free' }, `Returned · ${src}`);
   if (ans.action === 'extended') {
     const rent = (car?.segments || []).find((x) => x.kind === 'rent' && x.client);
-    return status({ kind: 'rent', to: ans.date, clientName: rent?.client?.name || null, clientPhone: rent?.client?.phone || null }, 'Extension · answer in the work group');
+    return status({ kind: 'rent', to: ans.date, clientName: rent?.client?.name || null, clientPhone: rent?.client?.phone || null }, `Extension · ${src}`);
   }
   if (ans.action === 'issued') {
     // Бронь могла уже кончиться (ответ пришёл позже) — аренда всё равно с дня выдачи, дальше спросим «вернули?»
@@ -473,11 +477,11 @@ async function applyOld(row, d, ans, snap) {
     if (!to) return 'date_required';
     // Старые записи очереди хранили клиента целиком
     const client = d.client && typeof d.client === 'object' ? d.client : { name: d.client || null, phone: d.phone || null };
-    return status({ kind: 'rent', to, clientName: client.name || null, clientPhone: client.phone || null }, 'Issued · answer in the work group', issuedAtOf(d, ans.date));
+    return status({ kind: 'rent', to, clientName: client.name || null, clientPhone: client.phone || null }, `Issued · ${src}`, issuedAtOf(d, ans.date));
   }
   if (ans.action === 'yes' || ans.action === 'no') {
     if (!car) return 'no_vehicle';
-    try { addCheck(car, ans.action === 'yes' ? 'ws' : 'portal', by, 'по ответу в рабочей группе'); } catch (err) { if (err instanceof StatusError) return err.code; throw err; }
+    try { addCheck(car, ans.action === 'yes' ? 'ws' : 'portal', by, srcRu); } catch (err) { if (err instanceof StatusError) return err.code; throw err; }
     invalidateFleet();
     invalidateStatuses();
     return 'done';
@@ -535,6 +539,91 @@ async function oldAnswer(row, d, replies, snap, now) {
   }
 }
 
+/* ------------------------------------------------------------ Ответ из портала */
+
+/**
+ * Владелец или админ уже знает ответ — отвечает прямо в карточке вопроса (вкладка «Аналитик», «Выясняет»):
+ * тот же разбор, что у ответа в группе, но от его имени. Вопрос больше не задаётся (или не ждёт ответа в группе)
+ */
+const PORTAL_ACTIONS = {
+  fresh: ['text'],
+  overdue: ['returned', 'extended'],
+  notissued: ['issued', 'cancelled', 'new_date'],
+  wsext: ['yes', 'no'],
+  tax: ['date', 'not_yet']
+};
+const OPEN = new Set(['queued', 'asked', 'unclear']);
+const ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export async function answerInPortal(id, body, staff, now = Date.now()) {
+  const row = q.byId.get(Number(id) || 0);
+  if (!row) throw new HttpError(404, 'not_found');
+  if (!OPEN.has(row.state)) throw new HttpError(409, 'not_open');
+  const d = parse(row.data, {});
+  const kind = row.fresh ? 'fresh' : d.kind;
+  const action = String(body?.action || '');
+  const by = staff.name || staff.email;
+  const at = new Date(now).toISOString();
+  const note = (text) => { d.answers = [...(d.answers || []), { at, by, text: clip(text, 300), portal: true }]; };
+  const done = (state, text) => {
+    note(text);
+    d.portalBy = by;
+    q.answered.run(state, clip(`${text} — ${by}, портал`, 300), null, at, JSON.stringify(d), row.id);
+    return { state, result: d.result || null };
+  };
+  if (action === 'drop') { d.result = 'dropped'; return done('gone', 'больше не спрашивать'); }
+  if (!(PORTAL_ACTIONS[kind] || []).includes(action)) throw new HttpError(400, 'bad_action');
+  const date = ISO_RE.test(String(body?.date || '')) ? String(body.date) : null;
+
+  if (kind === 'fresh') {
+    const text = String(body?.text || '').trim().slice(0, 1000);
+    if (!text) throw new HttpError(400, 'text_required');
+    const report = q.report.get(row.msg_id);
+    if (!report) { q.setState.run('gone', JSON.stringify(d), row.id); return { state: 'gone' }; }
+    const before = d.missing || missingOf(report.kind, parse(report.data, {}), report.text);
+    let res = amendReport(row.msg_id, text);
+    let left = res ? missingOf(report.kind, parse(res.row.data, {}), res.row.text) : before;
+    if (left.length && left.length === before.length) {
+      const lines = await aiFresh(report.text, before, text, now);
+      if (lines.length) {
+        res = amendReport(row.msg_id, lines.join('\n')) || res;
+        if (res) left = missingOf(report.kind, parse(res.row.data, {}), res.row.text);
+      }
+    }
+    if (res) { invalidateStatuses(); invalidateFleet(); }
+    d.filled = [...new Set([...(d.filled || []), ...before.filter((k) => !left.includes(k))])];
+    d.missing = left;
+    if (!left.length) { d.result = 'filled'; return done('answered', text); }
+    note(text);
+    q.setState.run(row.state, JSON.stringify(d), row.id);
+    return { state: row.state, missing: left };
+  }
+
+  if (kind === 'tax') {
+    if (action === 'date') {
+      if (!date) throw new HttpError(400, 'date_required');
+      if (!d.vehicleId || !getVehicle(d.vehicleId)) throw new HttpError(409, 'no_vehicle');
+      setVehicleDocs(d.vehicleId, { taxUntil: date }, staff.email);
+      invalidateFleet();
+      d.result = 'date';
+      return done('answered', `tax until ${date}`);
+    }
+    d.result = 'not_yet';
+    return done('answered', 'not yet');
+  }
+
+  // Просрочка, «выдана?», продление в Автопрокате — как ответ в группе, но от имени отвечающего
+  if ((action === 'extended' || action === 'new_date') && !date) throw new HttpError(400, 'date_required');
+  const ans = { action, date: action === 'issued' ? (date && date <= todayIso(new Date(now)) ? date : null) : date };
+  const snap = await getPortalSnapshot().catch(() => null);
+  const result = await applyOld(row, d, ans, snap, { email: staff.email, name: by });
+  if (result !== 'done' && result !== 'followup') throw new HttpError(409, result);
+  d.action = action;
+  d.date = ans.date;
+  d.result = result;
+  return done('answered', `${action}${ans.date ? ` ${ans.date}` : ''}`);
+}
+
 /* ------------------------------------------------------------ Обход */
 
 let running = false;
@@ -583,26 +672,26 @@ export async function scanQuestions(now = Date.now()) {
       })() : !stillOpen(d, snap, now, docAskOpen);
       if (stale) q.setState.run('gone', JSON.stringify(d), row.id);
     }
-    if (isDry() || !isWorkTime(now)) return { asked: 0, dry: isDry() };
-    // 4. Уточнения по той же операции (ответ пришёл после 19:00) — без перерыва
+    if (isDry()) return { asked: 0, dry: true };
+    // 4. Свежий отчёт (сотрудник только что написал, чего-то не хватает) — уточнить сразу, в любое время
+    //    и без перерыва: чем раньше, тем лучше (решение владельца 13.12)
     let asked = 0;
     for (const row of q.inState.all('queued')) {
-      const d = parse(row.data, {});
-      if (row.fresh && d.next && await askFresh(row, d, now)) asked += 1;
+      if (row.fresh && await askFresh(row, parse(row.data, {}), now)) asked += 1;
     }
-    if (asked) return { asked };
-    // 5. Один новый вопрос: свежие отчёты раньше старых дел; между разными сделками — перерыв 1 час
+    // 5. Новый вопрос о прошлой сделке отвлекает менеджера: только в рабочее время и не чаще раза в 2 часа
+    if (!isWorkTime(now)) return { asked };
     const last = Date.parse(db.getSetting(LAST_KEY) || '') || 0;
-    if (now - last < PAUSE_MS) return { asked: 0, pause: true };
+    if (now - last < PAUSE_MS) return { asked, pause: true };
     // Налог — не больше 3 вопросов в день
     const dayStart = new Date(Date.parse(`${todayIso(new Date(now))}T00:00:00+07:00`)).toISOString();
     const taxFull = q.taxAsked.get(dayStart).n >= TAX_PER_DAY;
-    const next = q.inState.all('queued').map((row) => ({ row, d: parse(row.data, {}) }))
+    const next = q.inState.all('queued').filter((row) => !row.fresh).map((row) => ({ row, d: parse(row.data, {}) }))
       .filter((x) => !(taxFull && x.d.kind === 'tax'))
-      .sort((a, b) => (b.row.fresh - a.row.fresh) || ((a.d.prio ?? 0) - (b.d.prio ?? 0)) || (a.row.id - b.row.id))[0];
-    if (!next) return { asked: 0 };
-    const ok = next.row.fresh ? await askFresh(next.row, next.d, now) : await askOld(next.row, next.d, now);
-    return { asked: ok ? 1 : 0 };
+      .sort((a, b) => ((a.d.prio ?? 0) - (b.d.prio ?? 0)) || (a.row.id - b.row.id))[0];
+    if (!next) return { asked };
+    const ok = await askOld(next.row, next.d, now);
+    return { asked: asked + (ok ? 1 : 0) };
   } finally {
     running = false;
   }
@@ -651,7 +740,7 @@ export function hypQuestionText(h) {
 
 /**
  * «Проверь ещё → спросить в группе»: вопрос в очередь (вне очереди старых дел, но по правилам вопросов:
- * 10:00–19:00, перерыв 1 час между разными сделками). Уже спрошено и ждёт ответа — второй не ставим
+ * 10:00–19:00, перерыв 2 часа между вопросами о прошлых сделках). Уже спрошено и ждёт ответа — второй не ставим
  */
 export async function queueHypQuestion(h, staff = null) {
   if (!analystOn() || !analystTasks().questions) throw new HttpError(409, 'questions_off');
@@ -699,8 +788,17 @@ export function questionProblems(tx, now = Date.now()) {
 /** Вопрос в группе для вкладки и окна: без пометки [portal #…], в одну строку */
 function questionRow(r) {
   const d = parse(r.data, {});
+  const kind = r.fresh ? 'fresh' : d.kind || null;
+  // Свежий вопрос — к отчёту группы: его текст виден в карточке (на что отвечать)
+  const rep = r.fresh && r.msg_id ? q.report.get(r.msg_id) : null;
   return { id: r.id, at: r.asked_at || r.at, plate: r.plate || '', text: String(r.question || '').replace(/\n?\[portal[^\]]*\]\s*$/, '').replace(/\n/g, ' '),
-    state: r.state, answer: r.answer || '', tries: d.tries || 0, task: d.task || null };
+    state: r.state, answer: r.answer || '', tries: d.tries || 0, task: d.task || null,
+    kind, what: d.what || null, missing: d.missing || [], until: d.until || null, from: d.from || null, to: d.to || null,
+    wsUntil: d.wsUntil || null, portalUntil: d.portalUntil || null, hypId: d.hypId || null, vehicleId: d.vehicleId || null,
+    msgId: r.fresh ? r.msg_id : d.reportId || d.msg || null, result: d.result || null,
+    answers: (d.answers || []).slice(-6).map((a) => ({ at: a.at, by: a.by || '', text: a.text || '', portal: Boolean(a.portal) })),
+    report: rep ? { at: rep.ts, by: rep.author_name || '', text: String(rep.text || '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 700), kind: rep.kind } : null,
+    actions: PORTAL_ACTIONS[kind] || [] };
 }
 
 export function questionsView() {

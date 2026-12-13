@@ -1,5 +1,5 @@
 // 🔎 Аналитик ⑦ — вопросы в рабочей группе: чего не хватает в отчёте, «Please add: …» ответом на отчёт,
-// ответ дописывается в отчёт, до 4 уточнений и заявка админу, перерыв 1 час между сделками, пробный режим,
+// ответ дописывается в отчёт, до 4 уточнений и заявка админу, свежее — сразу, прошлые сделки — раз в 2 часа, пробный режим,
 // старое дело (просрочка) — «returned» вносит возврат. Данные выдуманные.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -139,18 +139,14 @@ test('4 непонятных ответа — заявка админу со в�
   assert.ok(db.raw.prepare('SELECT id FROM wa_messages WHERE id = ?').get(id));
 });
 
-test('два отчёта сразу: второй вопрос — через час; пробный режим — только очередь', async () => {
+test('два свежих отчёта сразу: оба уточняет сразу, без перерыва; пробный режим — только очередь', async () => {
   reset();
-  report('RENT\n\nYamaha NMAX #9703\n\nDate: 13.12.26\nReturn: 16.12.26\nRent: 3000 THB\nDeposit: 3000 THB', NOON - 1 * MIN);
-  report('RENT\n\nYamaha NMAX #9704\n\nDate: 13.12.26\nReturn: 16.12.26\nRent: 3000 THB\nDeposit: 3000 THB', NOON - 1 * MIN);
+  const a = report('RENT\n\nYamaha NMAX #9703\n\nDate: 13.12.26\nReturn: 16.12.26\nRent: 3000 THB\nDeposit: 3000 THB', NOON - 1 * MIN);
+  const b = report('RENT\n\nYamaha NMAX #9704\n\nDate: 13.12.26\nReturn: 16.12.26\nRent: 3000 THB\nDeposit: 3000 THB', NOON - 1 * MIN);
   await aq.scanQuestions(NOON);
-  assert.equal(sent.length, 1);
-  await aq.scanQuestions(NOON + 5 * MIN);
-  assert.equal(sent.length, 1, 'перерыв 1 час между разными сделками');
-  await aq.scanQuestions(NOON + 40 * MIN);
-  assert.equal(sent.length, 1, 'через 40 минут — ещё рано');
-  await aq.scanQuestions(NOON + 61 * MIN);
-  assert.equal(sent.length, 2);
+  const on = (id) => sent.filter((x) => x.quoted?.id === id).length;
+  assert.equal(on(a) + on(b), 2, 'свежие отчёты — оба сразу');
+  assert.equal(db.getSetting('analyst.q_last') || '', '', 'уточнение свежего отчёта не начинает перерыв для старых дел');
 
   reset();
   db.setSetting('analyst.dry', '1');
@@ -164,16 +160,15 @@ test('два отчёта сразу: второй вопрос — через �
   assert.doesNotMatch(view.list[0].text, /\[portal/);
 });
 
-test('после 19:00 не спрашивает; отчёт старше 2 часов — не спрашивает', async () => {
+test('после 19:00 свежий отчёт уточняет сразу; отчёт старше 2 часов — не спрашивает', async () => {
   reset();
   const evening = Date.parse(`${todayIso()}T20:00:00+07:00`);
-  report('RENT\n\nYamaha NMAX #9706\n\nDate: 13.12.26\nReturn: 16.12.26\nRent: 3000 THB\nDeposit: 3000 THB', evening - MIN);
+  const fresh = report('RENT\n\nYamaha NMAX #9706\n\nDate: 13.12.26\nReturn: 16.12.26\nRent: 3000 THB\nDeposit: 3000 THB', evening - MIN);
+  const old = report('RENT\n\nYamaha NMAX #9708\n\nDate: 13.12.26\nReturn: 16.12.26\nRent: 3000 THB\nDeposit: 3000 THB', evening - 125 * MIN);
   await aq.scanQuestions(evening);
-  assert.equal(sent.length, 0);
-  await aq.scanQuestions(evening + 40 * MIN);
-  assert.equal(rows()[0].state, 'queued', 'через 40 минут отчёт ещё свежий');
-  await aq.scanQuestions(evening + 125 * MIN);
-  assert.equal(rows()[0].state, 'gone', 'утром про старый отчёт не спросит');
+  assert.equal(sent.filter((x) => x.quoted?.id === fresh).length, 1, 'сотрудник только что написал — уточнить сразу, и вечером тоже');
+  assert.equal(sent.filter((x) => x.quoted?.id === old).length, 0, 'отчёту больше 2 часов — уже не спрашивает');
+  assert.ok(sent.every((x) => x.quoted?.id === fresh), 'после 19:00 о прошлых сделках не спрашивает');
 });
 
 test('просрочка: «Returned?» → «returned» вносит возврат от имени Аналитика; непонятный ответ — строка в ⚠', async () => {
@@ -234,4 +229,65 @@ test('«Выдана?» — не в день выдачи: только с 12:00
   assert.ok(!keys().some((k) => k.startsWith('notissued:9708')), 'бронь с сегодня — не спрашиваем сегодня');
   assert.equal(aq.nextDayNoon('2026-12-12'), Date.parse('2026-12-13T12:00:00+07:00'));
   db.setSetting('analyst.dry', '0');
+});
+
+test('ответ из портала: дописать отчёт, «Вернули», налог датой, «Больше не спрашивать»; ответ — от имени отвечающего', async () => {
+  reset();
+  const boss = { email: 'boss@test.dev', name: 'Test Owner', role: 'owner' };
+  const { getVehicle } = await import('../src/fleetStore.js');
+  // 1. Свежий отчёт без даты возврата и контакта: сначала только дата — вопрос остаётся, затем контакт — закрыт
+  const id = report('RENT\n\nHonda ADV 350 #9711\n\nDate: 13.12.26\nRent: 9000 THB\nDeposit: 5000 THB', NOON - 5 * MIN);
+  await aq.scanQuestions(NOON);
+  const qf = rows().find((r) => r.msg_id === id);
+  assert.equal(qf.state, 'asked');
+  const part = await aq.answerInPortal(qf.id, { action: 'text', text: 'To: 20.12.26' }, boss, NOON + MIN);
+  assert.deepEqual(part.missing, ['contact'], 'не хватает только контакта');
+  assert.equal(rows().find((r) => r.id === qf.id).state, 'asked');
+  const full = await aq.answerInPortal(qf.id, { action: 'text', text: 'Contact: +66 80 000 0004' }, boss, NOON + 2 * MIN);
+  assert.equal(full.state, 'answered');
+  const msg = JSON.parse(db.raw.prepare('SELECT data FROM wa_messages WHERE id = ?').get(id).data);
+  assert.equal(msg.fields.to, '2026-12-20');
+  assert.equal(msg.fields.contact, '+66 80 000 0004');
+  const view = aq.questionsView().questions.list.find((x) => x.id === qf.id);
+  assert.equal(view.kind, 'fresh');
+  assert.equal(view.answers.length, 2);
+  assert.equal(view.answers[1].portal, true);
+  assert.equal(view.answers[1].by, 'Test Owner');
+  assert.match(view.report.text, /^RENT/);
+  await assert.rejects(aq.answerInPortal(qf.id, { action: 'text', text: 'x' }, boss), (e) => e.status === 409 && e.message === 'not_open');
+
+  // 2. Просрочка: «Вернули» из портала — статус «свободна» от имени отвечающего, не Аналитика
+  const unit = saveVehicle({ plate: '9712', model: 'Test Scooter', type: 'scooter', status: 'Free' }, 'test');
+  addStatusEvent(unit, { kind: 'rent', to: todayIso(new Date(Date.now() - 86400e3)) }, { email: 'm@test.dev', name: 'Test Manager' }, Date.now() - 3 * 86400e3);
+  invalidateStatuses();
+  invalidateFleet();
+  await aq.scanQuestions(NOON + 3 * 3600e3);
+  const qo = rows().find((r) => r.plate === '9712');
+  assert.ok(qo, 'вопрос о просрочке');
+  await assert.rejects(aq.answerInPortal(qo.id, { action: 'extended' }, boss), (e) => e.status === 400 && e.message === 'date_required');
+  await assert.rejects(aq.answerInPortal(qo.id, { action: 'yes' }, boss), (e) => e.status === 400 && e.message === 'bad_action');
+  const ret = await aq.answerInPortal(qo.id, { action: 'returned' }, boss);
+  assert.equal(ret.state, 'answered');
+  const ev = db.raw.prepare("SELECT * FROM vehicle_events WHERE plate = '9712' ORDER BY id DESC LIMIT 1").get();
+  assert.equal(ev.kind, 'free');
+  assert.equal(ev.by_email, 'boss@test.dev');
+  assert.match(ev.note, /answer in the portal/);
+
+  // 3. Налог: новый срок из портала — в карточку машины
+  const car = saveVehicle({ plate: '9713', model: 'Test Car', type: 'car', status: 'Free' }, 'test');
+  run(`INSERT INTO analyst_questions (at, key, deal, msg_id, plate, fresh, question, state, data) VALUES (?, 'tax:9713:t', 'car:9713', NULL, '9713', 0, 'tax?', 'asked', ?)`,
+    iso(NOON), JSON.stringify({ kind: 'tax', what: 'Test Car #9713', plate: '9713', vehicleId: car.id, until: '2026-12-20', days: 7 }));
+  const qt = rows().find((r) => r.key === 'tax:9713:t');
+  await assert.rejects(aq.answerInPortal(qt.id, { action: 'date', date: '20.12.2027' }, boss), (e) => e.message === 'date_required');
+  assert.equal((await aq.answerInPortal(qt.id, { action: 'date', date: '2027-12-20' }, boss)).state, 'answered');
+  assert.equal(getVehicle(car.id).taxUntil, '2027-12-20');
+
+  // 4. «Больше не спрашивать» — вопрос снят, в списке его нет
+  run(`INSERT INTO analyst_questions (at, key, deal, msg_id, plate, fresh, question, state, data) VALUES (?, 'wsext:9713:x', 'car:9713', NULL, '9713', 0, 'ws?', 'queued', ?)`,
+    iso(NOON), JSON.stringify({ kind: 'wsext', what: 'Test Car #9713', plate: '9713', wsUntil: '2026-12-25', portalUntil: '2026-12-22' }));
+  const qw = rows().find((r) => r.key === 'wsext:9713:x');
+  assert.equal(aq.questionsView().questions.list.find((x) => x.id === qw.id).actions.join(','), 'yes,no');
+  assert.equal((await aq.answerInPortal(qw.id, { action: 'drop' }, boss)).state, 'gone');
+  assert.ok(!aq.questionsView().questions.list.some((x) => x.id === qw.id));
+  await assert.rejects(aq.answerInPortal(99999, { action: 'drop' }, boss), (e) => e.status === 404);
 });

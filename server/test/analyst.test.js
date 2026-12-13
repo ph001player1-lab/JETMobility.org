@@ -197,3 +197,24 @@ test('пробный план с ⚠ «Аналитик подготовил»; 
   assert.deepEqual(an.analystProblems(tx), []);
   db.setSetting('ai.bot.analyst.on', 'on');
 });
+
+test('выход из пробного режима один раз: план применён, пробный выключен; включили снова сами — остаётся', async () => {
+  reset();
+  db.setSetting('analyst.dry', '1');
+  db.setSetting('analyst.dry_exit', '');
+  const id = request({ clientName: 'Test Vera', model: 'Honda PCX 160', dateFrom: '2026-12-11', dateTo: '2026-12-15' });
+  report(RENT('Honda PCX 160', '9741', '11.12.26', '15.12.26', 'Test Other'));
+  const planned = (await an.scanAnalyst(now)).planned;
+  assert.ok(planned >= 1, 'в пробном режиме — только план');
+  assert.equal(linkOf(id), null);
+  const out = await an.leaveDryOnce();
+  assert.equal(out.applied + out.skipped, planned);
+  assert.equal(an.isDry(), false);
+  assert.ok(linkOf(id), 'план применён');
+  assert.ok(db.getSetting('analyst.dry_exit'));
+  // Владелец включил пробный режим сам — второй раз не выключаем
+  db.setSetting('analyst.dry', '1');
+  assert.equal(await an.leaveDryOnce(), null);
+  assert.equal(an.isDry(), true);
+  db.setSetting('analyst.dry', '0');
+});

@@ -640,11 +640,33 @@
       </div>`;
     }
 
-    /** Вопрос в рабочей группе */
+    /** Вопрос в рабочей группе: о чём спросил, что известно, и ответ прямо здесь (если вы уже знаете) */
     function qCard(x) {
-      return `<div class="an-det">
-        <p class="an-hyp__q">💬 ${esc(x.plate ? `#${x.plate}` : t('an.b.groupQ'))}</p>
+      const id = x.id;
+      const open = WORK_Q.has(x.state);
+      const dis = st.busy ? ' disabled' : '';
+      const missing = (x.missing || []).map((k) => tOr(`an.q.miss.${k}`, k)).join(', ');
+      const ctxLine = x.kind === 'overdue' ? t('an.q.ctx.overdue', { d: dShort(x.until) })
+        : x.kind === 'notissued' ? t('an.q.ctx.notissued', { d: dShort(x.from) })
+          : x.kind === 'wsext' ? t('an.q.ctx.wsext', { ws: dShort(x.wsUntil), p: dShort(x.portalUntil) })
+            : x.kind === 'tax' ? t('an.q.ctx.tax', { d: x.until ? `${dShort(x.until)}.${String(x.until).slice(0, 4)}` : '…' }) : '';
+      const rep = x.report ? `<div class="an-q__rep">
+          <p class="an-ev__h">📝 ${esc(t('an.q.report'))}${x.report.by ? ` · ${esc(x.report.by)}` : ''} · ${esc(when(x.report.at))}</p>
+          <p class="an-det__text">${esc(x.report.text)}</p>
+          ${missing ? `<p class="jr-small"><b>${esc(t('an.q.missing'))}:</b> ${esc(missing)}</p>` : ''}
+        </div>` : '';
+      const thread = (x.answers || []).length ? `<ul class="an-q__thread">${x.answers.map((a) => `<li>
+          <span class="muted jr-small">${esc(when(a.at))} · ${esc(a.by || '—')}${a.portal ? ` · ${esc(t('an.q.portal'))}` : ''}</span>
+          <span>${esc(a.text)}</span></li>`).join('')}</ul>` : '';
+      const ev = x.kind === 'tax' ? evBlock('field', { plate: x.plate })
+        : x.plate || x.msgId ? evBlock('status', { plate: x.plate, msgId: x.msgId }) : '';
+      const msg = st.msg?.q === id ? `<p class="md-status${st.msg.error ? ' is-error' : ''}" role="status">${esc(st.msg.text)}</p>` : '';
+      return `<div class="an-det an-q">
+        <p class="an-hyp__q">💬 ${esc(x.plate ? `#${x.plate}` : t('an.b.groupQ'))}${x.what ? ` · ${esc(x.what)}` : ''}</p>
+        ${ctxLine ? `<p class="jr-small">${esc(ctxLine)}</p>` : ''}
+        <p class="an-ev__h">🔎 ${esc(t('an.q.asked'))}</p>
         <p class="an-det__text">${esc(x.text)}</p>
+        ${rep}
         ${dl([
           [t('an.c.state'), `${Q_ICON[x.state] || ''} ${tOr(`an.qs.${x.state}`, x.state)}`],
           [t('an.c.when'), when(x.at)],
@@ -652,6 +674,39 @@
           x.tries ? [t('an.c.tries'), String(x.tries)] : null,
           x.task ? [t('an.c.task'), `T-${x.task}`] : null
         ])}
+        ${thread}
+        ${open ? qAnswer(x, dis) : ''}
+        ${msg}
+        ${ev}
+      </div>`;
+    }
+
+    /** Кнопки ответа по виду вопроса — тот же разбор, что у ответа в группе */
+    function qAnswer(x, dis) {
+      const id = x.id;
+      const b = (act, label, need = '', cls = 'btn btn--small') => `<button type="button" class="${cls}" data-an-qans="${id}" data-act="${act}"${need ? ` data-need="${need}"` : ''}${dis}>${esc(label)}</button>`;
+      const date = (ph) => `<input type="date" data-an-keep="qd:${id}" value="${kept(`qd:${id}`)}" aria-label="${esc(ph)}">`;
+      let body = '';
+      if (x.kind === 'fresh') {
+        body = `<textarea rows="3" maxlength="1000" data-an-keep="qt:${id}" placeholder="${esc(t('an.q.textPh'))}">${kept(`qt:${id}`)}</textarea>
+          <div class="an-q__row">${b('text', `✍️ ${t('an.q.addText')}`, 'text', 'btn btn--small btn--primary')}</div>`;
+      } else if (x.kind === 'overdue') {
+        body = `<div class="an-q__row">${b('returned', `✅ ${t('an.q.returned')}`, '', 'btn btn--small btn--primary')}</div>
+          <div class="an-q__row">${date(t('an.q.extendedTo'))}${b('extended', `📅 ${t('an.q.extendedTo')}`, 'date')}</div>`;
+      } else if (x.kind === 'notissued') {
+        body = `<div class="an-q__row">${date(t('an.q.issuedOn'))}${b('issued', `✅ ${t('an.q.issued')}`, 'opt', 'btn btn--small btn--primary')}${b('cancelled', `✖ ${t('an.q.cancelled')}`)}${b('new_date', `📅 ${t('an.q.newDate')}`, 'date')}</div>
+          <p class="muted jr-small">${esc(t('an.q.issuedHint'))}</p>`;
+      } else if (x.kind === 'wsext') {
+        body = `<div class="an-q__row">${b('yes', `🟧 ${t('an.q.wsYes')}`)}${b('no', `🟦 ${t('an.q.wsNo')}`)}</div>`;
+      } else if (x.kind === 'tax') {
+        body = `<div class="an-q__row">${date(t('an.q.taxNew'))}${b('date', `📅 ${t('an.q.taxNew')}`, 'date', 'btn btn--small btn--primary')}${b('not_yet', `⏳ ${t('an.q.notYet')}`)}</div>`;
+      } else if (x.kind === 'hyp' && x.hypId) {
+        body = `<div class="an-q__row"><button type="button" class="btn btn--small btn--primary" data-an-card="hyp:${x.hypId}">❓ ${esc(t('an.q.openHyp'))}</button></div>`;
+      }
+      return `<div class="an-q__ans">
+        <p class="an-ev__h">🙋 ${esc(t('an.q.know'))}</p>
+        ${body}
+        <div class="an-q__row">${b('drop', `🚫 ${t('an.q.drop')}`)}</div>
       </div>`;
     }
 
@@ -1008,7 +1063,29 @@
     /* ----------------------------------------------------------- События */
 
     const ERR = { gone: 'an.err.gone', already_decided: 'an.err.decided', bad_threshold: 'an.err.threshold', analyst_off: 'an.err.off', not_applied: 'an.err.gone',
-      questions_off: 'an.err.questionsOff', no_group: 'an.err.noGroup', empty: 'an.err.empty', bad_how: 'an.err.other' };
+      questions_off: 'an.err.questionsOff', no_group: 'an.err.noGroup', empty: 'an.err.empty', bad_how: 'an.err.other',
+      not_open: 'an.err.decided', not_found: 'an.err.gone', text_required: 'an.q.needText', date_required: 'an.q.needDate', no_vehicle: 'an.st.noCar' };
+
+    /** Ответ на вопрос группы из портала */
+    function answerQ(btn) {
+      const id = Number(btn.dataset.anQans);
+      const action = btn.dataset.act;
+      const body = { id, action };
+      const val = (k) => String(document.querySelector(`[data-an-keep="${k}:${id}"]`)?.value || '').trim();
+      const fail = (k) => { st.msg = { error: true, text: t(k), q: id }; rr(); };
+      if (btn.dataset.need === 'text') {
+        body.text = val('qt');
+        if (!body.text) return fail('an.q.needText');
+      }
+      if (btn.dataset.need === 'date' || btn.dataset.need === 'opt') {
+        body.date = val('qd');
+        if (btn.dataset.need === 'date' && !body.date) return fail('an.q.needDate');
+        if (!body.date) delete body.date;
+      }
+      if (action === 'drop' && !window.confirm(t('an.q.dropAsk'))) return;
+      act('qans', '/analyst/question', body, (r) => (r.missing?.length ? t('an.q.still', { x: r.missing.map((k) => tOr(`an.q.miss.${k}`, k)).join(', ') })
+        : r.result === 'followup' ? t('an.q.followup') : action === 'drop' ? t('an.q.dropped') : t('an.q.saved')), () => { st.keep.delete(`qt:${id}`); st.keep.delete(`qd:${id}`); });
+    }
     async function act(key, path, body, okText, onOk = null) {
       st.busy = key;
       st.msg = null;
@@ -1019,12 +1096,15 @@
         // Ответ или «Отменить» в окне — окно закрывается («Обзор» обновляется)
         if (key === 'decide') modalDone('hyp', body.id);
         if (key === 'undo') modalDone('act', body.id);
-        st.msg = { text: typeof okText === 'function' ? okText(r) : okText };
+        // Ответ на вопрос: всё ясно — окно закрывается; в отчёте ещё чего-то нет — остаётся открытым
+        const qOpen = key === 'qans' && r?.missing?.length;
+        if (key === 'qans' && !qOpen) modalDone('q', body.id);
+        st.msg = { text: typeof okText === 'function' ? okText(r) : okText, q: qOpen ? body.id : null };
         st.ev.clear();
         await load();
       } catch (err) {
         const code = err?.code || err?.message || '';
-        st.msg = { error: true, text: t(ERR[code] || 'an.err.other'), hyp: key === 'decide' ? body.id : null };
+        st.msg = { error: true, text: t(ERR[code] || 'an.err.other'), hyp: key === 'decide' ? body.id : null, q: key === 'qans' ? body.id : null };
       }
       st.busy = '';
       rr();
@@ -1061,6 +1141,8 @@
         rr();
         return true;
       }
+      const qa = el.closest('[data-an-qans]');
+      if (qa) { answerQ(qa); return true; }
       const card = el.closest('[data-an-card]');
       if (card) {
         const [type, id] = card.dataset.anCard.split(':');

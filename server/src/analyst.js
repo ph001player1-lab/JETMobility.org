@@ -27,7 +27,8 @@
  * подтвердилось; человек поставил «Верно: Автопрокат» или исправил поле — не подтвердилось.
  * Деньги: деньги без машины → к аренде, расход без машины → к машине, после аренды — договор, группа,
  * портал и бухгалтер сходятся? (не сходятся — вопрос, ответ — задача финансисту). Суммы не меняет.
- * Пробный режим (analyst.dry; первый запуск): только план, «Применить» нажимает владелец или админ.
+ * Пробный режим (analyst.dry): только план, «Применить» нажимает владелец или админ. С 13.12 выключен: при
+ * первом обходе после обновления план применяется один раз (analyst.dry_exit), дальше Аналитик работает сам.
  * Никогда: не удаляет, не меняет суммы и то, что ввели люди, не отменяет брони, не пишет клиентам.
  * Таблицы: analyst_actions, analyst_hypotheses, analyst_rules (миграция 53).
  * ============================================================================
@@ -737,11 +738,23 @@ function moneyFlip(a, d, flip) {
 }
 
 let timer = null;
+/**
+ * Пробный режим больше не нужен (решение владельца 13.12): один раз применить план и работать самому.
+ * Если потом владелец или админ включит пробный режим сам — он остаётся (второй раз не выключаем)
+ */
+export async function leaveDryOnce() {
+  if (db.getSetting('analyst.dry_exit') || !analystOn()) return null;
+  const out = isDry() ? await applyPlanned(BY) : null;
+  db.setSetting('analyst.dry_exit', nowIso());
+  return out || { applied: 0 };
+}
+
 export function startAnalyst() {
   if (timer) return;
   let n = 0;
   const run = async () => {
     try {
+      await leaveDryOnce();
       await scanAnalyst();
       if (n++ % 12 === 0) await recheckAnalyst();
     } catch (err) { console.error('Analyst run failed:', err.message); }
@@ -880,6 +893,16 @@ export async function analystDecideRoute(staff, req, res) {
   sendJson(res, 200, { ok: true });
 }
 
+/** POST /api/staff/analyst/question { id, action, date?, text? } — ответ на вопрос Аналитика прямо в портале */
+export async function analystQuestionRoute(staff, req, res) {
+  guard(staff);
+  const body = await readJson(req, 4096);
+  const { answerInPortal } = await import('./analystQuestions.js');
+  const out = await answerInPortal(body.id, body, staff);
+  await freshProblems();
+  sendJson(res, 200, { ok: true, ...out });
+}
+
 /** POST /api/staff/analyst/settings { dry?, threshold? } */
 export async function analystSettingsRoute(staff, req, res) {
   guard(staff);
@@ -898,6 +921,7 @@ export async function analystRunRoute(staff, req, res) {
   guard(staff);
   await readJson(req, 1024).catch(() => ({}));
   if (!analystOn()) throw new HttpError(409, 'analyst_off');
+  await leaveDryOnce();
   const out = await scanAnalyst();
   await recheckAnalyst();
   await freshProblems();

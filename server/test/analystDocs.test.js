@@ -166,4 +166,6 @@ test('«Обзор»: счётчики Аналитика; окно «Почем
   assert.equal(res.body.question.answer, 'renewed');
   await assert.rejects(call(admin, 'id=999999'), (e) => e.status === 404);
   await assert.rejects(call({ email: 'm@test.dev', name: 'Test M', role: 'manager' }, `id=${id}`), (e) => e.status === 403);
+  // Ответ на вопрос группы из портала — тоже только владелец и админ
+  await assert.rejects(an.analystQuestionRoute({ email: 'm@test.dev', name: 'Test M', role: 'manager' }, {}, {}), (e) => e.status === 403);
 });
