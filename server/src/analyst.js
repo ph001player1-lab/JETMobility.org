@@ -3,7 +3,8 @@
  * 🔎 Аналитик ⑦ — сверка данных портала (решение владельца 12.12)
  * ============================================================================
  * ИИ-бот под Кадровиком (почти всё — правилами, без ИИ). Сверяет портал, рабочую группу WhatsApp
- * и Автопрокат (WS); финансовая группа и деньги — шаг 2 (позже).
+ * и Автопрокат (WS); шаг 2 (13.12) — деньги: касса портала, отчёты групп, договоры, отчёт бухгалтера
+ * и записи Счетовода (правила pay_* / exp_* / money_check — в analystMoney.js).
  * Уверен (не ниже порога, по умолчанию 90 %) — делает сам и пишет в журнал с «Отменить».
  * Не уверен — гипотеза: строка в ⚠ (владелец и админ) и во вкладке «🔎 Аналитик» с вариантами ответа.
  *
@@ -22,6 +23,8 @@
  * Правило, которое часто поправляют (больше 20 % из 5 и больше), теряет 15 пунктов — дальше спрашивает.
  * Перепроверка раз в час: привязку не отвязали за 3 дня — подтвердилась; Автопрокат догнал портал —
  * подтвердилось; человек поставил «Верно: Автопрокат» или исправил поле — не подтвердилось.
+ * Деньги: деньги без машины → к аренде, расход без машины → к машине, после аренды — договор, группа,
+ * портал и бухгалтер сходятся? (не сходятся — вопрос, ответ — задача финансисту). Суммы не меняет.
  * Пробный режим (analyst.dry; первый запуск): только план, «Применить» нажимает владелец или админ.
  * Никогда: не удаляет, не меняет суммы и то, что ввели люди, не отменяет брони, не пишет клиентам.
  * Таблицы: analyst_actions, analyst_hypotheses, analyst_rules (миграция 53).
@@ -40,6 +43,7 @@ import { listVehicles, fillVehicleField, clearFilledField, getVehicle } from './
 import { isSold } from './sold.js';
 import { tail9 } from './agentClients.js';
 import * as ws from './ws/api.js';
+import { MONEY_RULES, MONEY_KINDS, moneyProposals, moneyStillValid, moneyApply, moneyUndo, MONEY_ANSWERS, moneyDecide, moneyVerdict, moneyWhat } from './analystMoney.js';
 
 export const BY = { email: 'ai:analyst', name: '🔎 Аналитик' };
 const SCAN_BACK_MS = 14 * DAY_MS;
@@ -52,9 +56,11 @@ const DEMOTE = 15;
 export const RULES = {
   link_model_dates: 95, link_plate_dates: 96, link_name_plus: 94, link_latest: 93,
   group_over_ws: 93, portal_over_ws: 92,
-  fill_vin: 95, fill_color: 93, fill_mileage: 95, fill_year: 92
+  fill_vin: 95, fill_color: 93, fill_mileage: 95, fill_year: 92,
+  ...MONEY_RULES
 };
-const TASK_OF_RULE = (rule) => (rule.startsWith('link_') ? 'links' : rule.endsWith('_over_ws') ? 'status' : 'fields');
+const TASK_OF_RULE = (rule) => (rule.startsWith('link_') ? 'links' : rule.endsWith('_over_ws') ? 'status'
+  : rule in MONEY_RULES ? 'money' : 'fields');
 
 // Пустые поля карточки, которые показываем в «Чего не хватает» (часть Аналитик заполняет сам)
 export const MISSING_FIELDS = ['vin', 'mileage', 'year', 'color', 'taxUntil', 'cascoUntil', 'serviceDate'];
@@ -65,6 +71,7 @@ const q = {
   addAction: db.raw.prepare(`INSERT INTO analyst_actions (at, key, rule, kind, target, data, confidence, state, applied_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   setAction: db.raw.prepare('UPDATE analyst_actions SET state = ?, data = ?, applied_at = ? WHERE id = ?'),
+  setActionData: db.raw.prepare('UPDATE analyst_actions SET data = ? WHERE id = ?'),
   undoAction: db.raw.prepare("UPDATE analyst_actions SET state = 'undone', undone_at = ?, undone_by = ?, verdict = 'wrong', checked_at = ? WHERE id = ?"),
   verdict: db.raw.prepare('UPDATE analyst_actions SET verdict = ?, checked_at = ? WHERE id = ?'),
   planned: db.raw.prepare("SELECT * FROM analyst_actions WHERE state = 'planned' ORDER BY id"),
@@ -80,6 +87,8 @@ const q = {
   hypsBetween: db.raw.prepare("SELECT id, decided_at, kind, state FROM analyst_hypotheses WHERE state IN ('yes', 'no') AND decided_by = ? AND decided_at > ? AND decided_at <= ? LIMIT ?"),
   decide: db.raw.prepare('UPDATE analyst_hypotheses SET state = ?, answer = ?, decided_by = ?, decided_at = ? WHERE id = ? AND state = ?'),
   gone: db.raw.prepare("UPDATE analyst_hypotheses SET state = 'gone', decided_at = ? WHERE id = ? AND state = 'open'"),
+  goneKey: db.raw.prepare("UPDATE analyst_hypotheses SET state = 'gone', decided_at = ? WHERE key = ? AND state = 'open'"),
+  setHypData: db.raw.prepare('UPDATE analyst_hypotheses SET data = ? WHERE id = ?'),
   rule: db.raw.prepare('SELECT * FROM analyst_rules WHERE rule = ?'),
   rules: db.raw.prepare('SELECT * FROM analyst_rules'),
   bump: (col) => db.raw.prepare(`INSERT INTO analyst_rules (rule, ${col}) VALUES (?, 1) ON CONFLICT(rule) DO UPDATE SET ${col} = ${col} + 1`),
@@ -101,10 +110,10 @@ export function threshold() {
   const n = Number(db.getSetting('analyst.threshold'));
   return Number.isFinite(n) && n >= 80 && n <= 99 ? Math.round(n) : 90;
 }
-/** Что Аналитику разрешено ролью «🔎 ИИ: Аналитик» в «Доступах»: { links, status, fields, questions } */
+/** Что Аналитику разрешено ролью «🔎 ИИ: Аналитик» в «Доступах»: { links, status, fields, questions, money } */
 export function analystTasks() {
   const p = aiRolePerms(AI_ANALYST_ROLE);
-  return { links: p.links === 'on', status: p.status === 'on', fields: p.fields === 'on', questions: p.questions === 'on' };
+  return { links: p.links === 'on', status: p.status === 'on', fields: p.fields === 'on', questions: p.questions === 'on', money: p.money === 'on' };
 }
 
 /** Уверенность правила с поправкой на точность: часто поправляют — на 15 меньше */
@@ -364,6 +373,7 @@ export function missingData() {
 
 /** Ещё в силе? (пробный план и гипотезы проверяются перед действием) */
 function stillValid(p, snap) {
+  if (MONEY_KINDS.has(p.kind)) return moneyStillValid(p);
   if (p.kind === 'link') {
     const d = p.data;
     if (linkState(d.requestId, d.ref) === 'linked' || allLinks().some((l) => l.ref === d.ref && l.state === 'linked')) return false;
@@ -389,6 +399,7 @@ function stillValid(p, snap) {
 async function apply(p, snap) {
   if (!stillValid(p, snap)) return false;
   const d = p.data;
+  if (MONEY_KINDS.has(p.kind)) return moneyApply(p, BY);
   if (p.kind === 'link') {
     const c = (await candidates(Date.now() - 2 * SCAN_BACK_MS)).find((x) => x.ref === d.ref);
     if (!c || c.owner) return false;
@@ -428,6 +439,7 @@ export function undoAction(id, staff) {
   if (a.kind === 'link') unlinkRequest(d.requestId, d.ref, by);
   else if (a.kind === 'status') { if (d.checkId) removeCheck(d.checkId); }
   else if (a.kind === 'field') { if (clearFilledField(d.vehicleId, d.field, d.value, staff.email)) invalidateFleet(); }
+  else if (MONEY_KINDS.has(a.kind)) moneyUndo(a.kind, d);
   q.undoAction.run(nowIso(), by.name, nowIso(), a.id);
   bump(a.rule, 'undone');
   console.log(`Analyst: action #${a.id} (${a.rule}) undone by ${staff.email}`);
@@ -457,7 +469,8 @@ const HYP_ANSWERS = {
   link: (h, a) => a === 'none' || h.data.requests.some((r) => String(r.id) === a),
   merge: (h, a) => ['yes', 'no'].includes(a),
   status: (h, a) => ['portal', 'ws'].includes(a),
-  field: (h, a) => a === 'none' || h.data.values.some((v) => v.value === a)
+  field: (h, a) => a === 'none' || h.data.values.some((v) => v.value === a),
+  ...MONEY_ANSWERS
 };
 
 /** Ответ владельца или админа на гипотезу */
@@ -490,9 +503,12 @@ export async function decideHypothesis(id, answer, staff) {
     yes = true;
   } else if (h.kind === 'field' && yes) {
     if (fillVehicleField(h.data.vehicleId, h.data.field, a, staff.email)) invalidateFleet();
+  } else if (MONEY_KINDS.has(h.kind)) {
+    yes = await moneyDecide(h, a, staff, by);
   }
   const changed = q.decide.run(yes ? 'yes' : 'no', a, by.name, nowIso(), h.id, 'open').changes;
   if (!changed) throw new HttpError(409, 'already_decided');
+  if (h.data.task) q.setHypData.run(JSON.stringify(h.data), h.id);
   // Учёба: совпал ли ответ человека с тем, что Аналитик считал вероятнее
   if (h.data.best !== undefined && h.data.best !== null) bump(h.rule, String(h.data.best) === a ? 'confirmed' : 'rejected');
   return true;
@@ -526,6 +542,12 @@ export async function scanAnalyst(now = Date.now()) {
     if (tasks.links) await linkProposals(now, props, hyps).catch((err) => console.error('Analyst links:', err.message));
     if (tasks.status) await statusProposals(now, props, hyps).catch((err) => console.error('Analyst status:', err.message));
     if (tasks.fields) await fieldProposals(now, props, hyps).catch((err) => console.error('Analyst fields:', err.message));
+    if (tasks.money) {
+      const open = q.openHyps.all();
+      const ctx = { openMoney: open.filter((h) => MONEY_KINDS.has(h.kind)).length, openKeys: open.map((h) => h.key),
+        gone: (key) => q.goneKey.run(nowIso(), key) };
+      await moneyProposals(now, props, hyps, ctx).catch((err) => console.error('Analyst money:', err.message));
+    }
     const snap = props.some((p) => p.kind === 'status') ? await getPortalSnapshot().catch(() => null) : portalSnapshotNow();
     const thr = threshold();
     const dry = isDry();
@@ -564,6 +586,8 @@ function toHypothesis(p, conf) {
   if (p.kind === 'link') return { key: p.key, rule: p.rule, kind: 'link', target: p.target, confidence: conf, data: { c: d.c, requests: [{ ...d.request, why: d.why }], best: d.requestId } };
   if (p.kind === 'status') return { key: p.key, rule: p.rule, kind: 'status', target: p.target, confidence: conf, data: { ...d, best: 'portal' } };
   if (p.kind === 'field') return { key: p.key, rule: p.rule, kind: 'field', target: p.target, confidence: conf, data: { ...d, values: [{ value: String(d.value), from: d.from }], best: String(d.value) } };
+  if (p.kind === 'pay') return { key: p.key, rule: p.rule, kind: 'pay', target: p.target, confidence: conf, data: { pay: d.pay, rentals: d.variants, nonePct: d.nonePct, best: d.rentalKey } };
+  if (p.kind === 'expense') return { key: p.key, rule: p.rule, kind: 'expense', target: p.target, confidence: conf, data: { expense: d.expense, cars: d.variants, nonePct: d.nonePct, best: String(d.vehicleId) } };
   return null;
 }
 
@@ -572,11 +596,17 @@ export async function recheckAnalyst(now = Date.now()) {
   const snap = await getPortalSnapshot().catch(() => null);
   let ok = 0;
   let wrong = 0;
+  const cache = {};
   for (const a of q.unchecked.all()) {
     const d = parse(a.data, {});
     const age = now - Date.parse(a.applied_at || a.at);
     let verdict = null;
-    if (a.kind === 'link') {
+    if (MONEY_KINDS.has(a.kind)) {
+      let r;
+      try { r = await moneyVerdict(a, d, now, cache); } catch (err) { console.error(`Analyst recheck #${a.id}:`, err.message); continue; }
+      if (r.flip) { moneyFlip(a, d, r.flip); wrong += 1; continue; }
+      verdict = r.verdict;
+    } else if (a.kind === 'link') {
       if (linkState(d.requestId, d.ref) === 'no') verdict = 'wrong';
       else if (age > LINK_OK_MS) verdict = 'ok';
     } else if (a.kind === 'status') {
@@ -596,6 +626,22 @@ export async function recheckAnalyst(now = Date.now()) {
     if (verdict === 'ok') ok += 1; else wrong += 1;
   }
   return { ok, wrong };
+}
+
+/**
+ * Аналитик сам поправил своё после проверки: деньги — отвязал (аренда оплачена и без них) и спросил снова;
+ * расход — у бухгалтера он у другой машины, перенёс (новое действие в журнал)
+ */
+function moneyFlip(a, d, flip) {
+  if (flip.undo) moneyUndo(a.kind, d);
+  q.setActionData.run(JSON.stringify({ ...d, selfUndo: flip.note }), a.id);
+  q.undoAction.run(nowIso(), BY.name, nowIso(), a.id);
+  bump(a.rule, 'rejected');
+  if (flip.hyp && !q.hypByKey.get(flip.hyp.key)) {
+    q.addHyp.run(nowIso(), flip.hyp.key, flip.hyp.rule, flip.hyp.kind, flip.hyp.target, JSON.stringify(flip.hyp.data), flip.hyp.confidence);
+  }
+  if (flip.action && !q.actionByKey.get(flip.action.key)) saveAction(flip.action, flip.action.confidence, 'applied');
+  console.log(`Analyst: #${a.id} (${a.rule}) corrected by itself — ${flip.note}`);
 }
 
 let timer = null;
@@ -624,7 +670,7 @@ export function analystProblems(tx) {
     const d = parse(row.data, {});
     const what = row.kind === 'link' ? [d.c?.model, d.c?.plate ? `#${d.c.plate}` : '', d.c?.name].filter(Boolean).join(' · ')
       : row.kind === 'merge' ? d.requests?.map((r) => `#${r.id}`).join(', ')
-        : row.kind === 'status' ? [d.model, d.plate].filter(Boolean).join(' · ')
+        : MONEY_KINDS.has(row.kind) ? moneyWhat(row.kind, d)
           : [d.model, d.plate].filter(Boolean).join(' · ');
     out.push({ dept: 'it', group: 'analyst', code: 'analyst_hyp', level: 'warning', target,
       title: tx.t(`analystHyp.${row.kind}`, { what: what || '—' }), detail: tx.t('analystHyp.detail') });

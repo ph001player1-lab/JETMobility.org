@@ -231,7 +231,7 @@ export function startFinBot() {
 const REVENUE_ITEMS = new Set(['rent', 'extension', 'delivery', 'pickup', 'helmet', 'child_seat', 'service', 'other']);
 
 /** Отчёт бухгалтера → суммы дня в батах и по машинам */
-function accountantFigures(data, rates) {
+export function accountantFigures(data, rates) {
   const thb = (x) => (x.currency === 'THB' ? x.amount : x.amount * (rates[x.currency] || 0));
   const sum = { revenue: 0, prepaid: 0, depositsIn: 0, depositsOut: 0, refunds: 0, expenses: 0, handover: 0, unknownCurrency: 0 };
   const plates = new Map();

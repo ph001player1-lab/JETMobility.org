@@ -187,7 +187,7 @@ function rowOfCard(c, ctx) {
     key, id: c.id, num: c.num, wsOnly: false, vehicleId: f.row.vehicleId, plate: f.row.plate, model: f.row.model,
     client: f.row.client?.name || '', from: f.row.start, to: f.row.end, until: c.until || null, fromDay, toDay,
     open: Boolean(c.open), state: c.state, contract: f.contract ? { id: f.contract.id, number: f.contract.number } : null,
-    expected, received, links: linked.map((p) => p.key), free: freeView(ctx.frees.get(key))
+    expected, received, charged, links: linked.map((p) => p.key), free: freeView(ctx.frees.get(key))
   };
   r.diff = expected.thb == null ? null : received - expected.thb;
   r.status = statusOf(r);
@@ -359,6 +359,28 @@ function rentalOf(key) {
   }
   const m = /^ws:(\d{1,8}):(\d{4}-\d{2}-\d{2})$/.exec(s);
   return m ? { key: s, plate: m[1] } : null;
+}
+
+/* ------------------------------------------------ Для Аналитика ⑦ (analystMoney.js) */
+
+/** Деньги без машины ещё есть (не отменены): ключ m<id> или g<id> */
+export const payExists = (payKey) => Boolean(payOf(String(payKey || ''), currentRates().rates));
+/** Аренда с таким ключом есть: d<id> или ws:<госномер>:<день> */
+export const rentalExists = (key) => Boolean(rentalOf(key));
+/** К какой аренде привязаны деньги: { rental_key, by_email, … } или null */
+export const payLinkOf = (payKey) => db.raw.prepare('SELECT * FROM rent_pay_links WHERE pay_key = ?').get(String(payKey || '')) || null;
+/** Привязать деньги к аренде (by — { email, name }) */
+export function linkPay(payKey, rentalKey, by) {
+  q().putLink.run(payKey, rentalKey, by.email, by.name, new Date().toISOString());
+  invalidateRentRecon();
+}
+/** Отвязать деньги — только если они всё ещё у этой аренды; true — отвязал */
+export function unlinkPay(payKey, rentalKey) {
+  const l = payLinkOf(payKey);
+  if (!l || l.rental_key !== rentalKey) return false;
+  q().delLink.run(payKey);
+  invalidateRentRecon();
+  return true;
 }
 
 /** GET /api/staff/finance/rent-recon?month= */

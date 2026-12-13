@@ -7,9 +7,10 @@
  *  - портал и Автопрокат рядом: что стоит, с какого числа, кто внёс, когда меняли;
  *  - мини-календарь машины: две строки «Портал» и «Автопрокат», по 2 недели назад и вперёд (листается);
  *  - последние сообщения рабочей группы по машине (текст, фото); 📌 — то, на которое опирается портал;
- *  - договор или акт, из которого взято значение поля (открыть PDF).
+ *  - договор или акт, из которого взято значение поля (открыть PDF);
+ *  - деньги (шаг 2): строки отчёта бухгалтера за дни (приход по машине или расходы дня).
  * Только чтение, владелец и админ (как вся вкладка).
- * GET /api/staff/analyst/evidence?plate=&msg=&docs=&from=YYYY-MM-DD
+ * GET /api/staff/analyst/evidence?plate=&msg=&docs=&from=YYYY-MM-DD&accFrom=&accTo=&accKind=income|expense
  * ============================================================================
  */
 import * as db from './db.js';
@@ -19,6 +20,7 @@ import { isOwnerOrAdmin } from './opPerms.js';
 import { getPortalSnapshot, calendarSnapshot, plateKey } from './fleet.js';
 import { getWsSnapshot, wsCompareOn } from './ws/sync.js';
 import { can } from './roles.js';
+import { accountantEvidence } from './analystMoney.js';
 
 const BANGKOK_MS = 7 * 3600000;
 export const SPAN_DAYS = 14;          // календарь: столько дней назад и вперёд от середины
@@ -74,8 +76,8 @@ function messageView(m, staff, pinned) {
  * Основание по машине (и сообщению, и документам). plate — госномер; msg — id сообщения группы;
  * docs — номера документов (договор, акт возврата); from — первый день календаря
  */
-export async function evidenceOf({ plate = '', msg = '', docs = [], from = '' } = {}, staff, now = Date.now()) {
-  const out = { plate: plate || null, model: null, portal: null, ws: null, cal: null, messages: [], docs: [] };
+export async function evidenceOf({ plate = '', msg = '', docs = [], from = '', acc = null } = {}, staff, now = Date.now()) {
+  const out = { plate: plate || null, model: null, portal: null, ws: null, cal: null, messages: [], docs: [], acc: null };
   const key = plateKey(plate);
   let pin = msg ? String(msg) : null;
   if (key) {
@@ -138,6 +140,10 @@ export async function evidenceOf({ plate = '', msg = '', docs = [], from = '' } 
     const d = q.doc.get(Number(id) || 0);
     if (d) out.docs.push({ id: d.id, kind: d.kind, number: d.number, at: d.created_at });
   }
+  // Отчёт бухгалтера: не больше 40 дней (финансы видит владелец и админ — как эта вкладка)
+  if (acc && isDay(acc.from) && isDay(acc.to) && acc.from <= acc.to && Date.parse(acc.to) - Date.parse(acc.from) <= 40 * DAY_MS) {
+    out.acc = { kind: acc.kind, days: accountantEvidence(plate, acc.from, acc.to, acc.kind) };
+  }
   return out;
 }
 
@@ -148,6 +154,8 @@ export async function analystEvidenceRoute(staff, req, res, url) {
   const plate = String(p.get('plate') || '').trim().slice(0, 32);
   const msg = String(p.get('msg') || '').trim().slice(0, 200);
   const docs = String(p.get('docs') || '').split(',').map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0);
-  if (!plate && !msg && !docs.length) throw new HttpError(400, 'nothing');
-  sendJson(res, 200, await evidenceOf({ plate, msg, docs, from: p.get('from') || '' }, staff));
+  const acc = isDay(p.get('accFrom')) && isDay(p.get('accTo'))
+    ? { from: p.get('accFrom'), to: p.get('accTo'), kind: p.get('accKind') === 'expense' ? 'expense' : 'income' } : null;
+  if (!plate && !msg && !docs.length && !acc) throw new HttpError(400, 'nothing');
+  sendJson(res, 200, await evidenceOf({ plate, msg, docs, from: p.get('from') || '', acc }, staff));
 }

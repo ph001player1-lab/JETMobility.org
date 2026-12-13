@@ -351,7 +351,7 @@
         case 'bot_reply': return ['💬', `${t('tm.j.botReply', { ch: chName(e.channel) })}${times(e.n)}`];
         case 'bot_request': return ['📨', `${t('tm.j.botRequest')}${req} (${chName(e.channel)})`];
         case 'ai_error': return ['⚠️', `${t('tm.j.aiError')}${times(e.n)}`];
-        case 'analyst': return [{ link: '🔗', status: '✅', field: '✍️', merge: '🧩' }[e.kind] || '🔎', `${tOr(`tm.j.an.${e.kind}`, e.kind)}${e.undone ? ` · ${t('tm.j.cancelled')}` : ''}`];
+        case 'analyst': return [{ link: '🔗', status: '✅', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾' }[e.kind] || '🔎', `${tOr(`tm.j.an.${e.kind}`, e.kind)}${e.undone ? ` · ${t('tm.j.cancelled')}` : ''}`];
         case 'ai_task': {
           const who = e.for ? byActor(e.for) : null;
           return ['🧠', `${tOr(`tm.j.p.${e.purpose}`, t('tm.j.p.other'))}${times(e.n)}${who ? ` · ${t('tm.j.forWhom', { name: nameOf(who) })}` : ''}${e.usd ? ` · $${Number(e.usd).toFixed(e.usd < 0.1 ? 3 : 2)}` : ''}`];
