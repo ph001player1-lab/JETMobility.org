@@ -4021,4 +4021,6 @@ window.STAFF_I18N.en = {
   "bt.rs.staff": "staff — no reminders",
   "req.note.senderStaff": "marked the number as staff",
   "req.note.senderClient": "marked the number as a client",
+  "ov.wsWait": "🔄 Waiting for Avtoprokat · {n}",
+  "ov.wsWaitNote": "Checked in the portal, not yet fixed in Avtoprokat. Not an error: not counted in ⚠.",
 };

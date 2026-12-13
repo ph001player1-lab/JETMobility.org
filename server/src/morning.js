@@ -16,7 +16,7 @@ import { escapeHtml } from './format.js';
 import { todayIso } from './dates.js';
 import { collectProblems, bookingOutlook, CATEGORIES, checkWaiting } from './dashboard.js';
 import { getStaffChatId, sendToStaffGroup } from './staff.js';
-import { getWsSnapshot } from './ws/sync.js';
+import { getWsSnapshot, wsCompareOn } from './ws/sync.js';
 import { getPortalSnapshot } from './fleet.js';
 import { wsEnabled } from './ws/api.js';
 import { telegramEnabled } from './telegram/api.js';
@@ -61,7 +61,7 @@ export function formatSummary(problems, outlook, snapshot, now = Date.now()) {
     if (toCheck.length > MAX_CHECK_LINES) lines.push(g('sum.more', { n: toCheck.length - MAX_CHECK_LINES }));
   }
   // Они уже в блоке выше — в списке проблем не повторяем
-  problems = problems.filter((p) => !(p.group === 'reconcile' && p.level === 'error'));
+  problems = problems.filter((p) => !p.quiet && !(p.group === 'reconcile' && p.level === 'error'));
   lines.push('');
   if (!problems.length) {
     lines.push(g('sum.none'));
@@ -101,7 +101,7 @@ async function tick() {
   const day = todayIso(new Date(now));
   if (db.getSetting('morning_summary_day') === day) return;
   // Ждём первый снимок WS (для сверки в «Проблемах»), но не дольше нескольких минут
-  if (wsEnabled && !getWsSnapshot() && local.getUTCMinutes() < WAIT_DATA_UNTIL_MINUTE) return;
+  if (wsEnabled && wsCompareOn() && !getWsSnapshot() && local.getUTCMinutes() < WAIT_DATA_UNTIL_MINUTE) return;
   sending = true;
   try {
     await sendMorningSummary();

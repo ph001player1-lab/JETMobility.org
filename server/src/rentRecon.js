@@ -42,7 +42,7 @@ import { quoteDetail } from './pricing.js';
 import { moneyOf, currentRates } from './finance.js';
 import { activeMoves } from './cashMoves.js';
 import { RENT_CATEGORIES } from './payCategories.js';
-import { getWsSnapshot } from './ws/sync.js';
+import { getWsSnapshot, wsCompareOn } from './ws/sync.js';
 import { historyRentsBetween, rentHistoryState } from './ws/rentHistory.js';
 import { listVehicles } from './fleetStore.js';
 import { bangkokDay as dayOf } from './util.js';
@@ -223,6 +223,7 @@ export function wsRentsBetween(fromMs, toMs, snap = getWsSnapshot(), history = h
 
 /** Аренды только в Автопрокате: аренда, на которую в портале нет аренды этой техники */
 function wsOnlyRows(fromMs, toMs, cardsByVehicle, ctx) {
+  if (!wsCompareOn()) return [];   // «Не сверять с Автопрокатом»
   const byKey = new Map(listVehicles().map((v) => [plateKey(v.plate), v]));
   const out = [];
   for (const seg of wsRentsBetween(fromMs, toMs)) {

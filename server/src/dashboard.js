@@ -20,7 +20,7 @@
 
 import * as db from './db.js';
 import { workingMinutes } from './util.js';
-import { getWsSnapshot, wsSyncStatus } from './ws/sync.js';
+import { getWsSnapshot, wsSyncStatus, wsCompareOn } from './ws/sync.js';
 import { wsEnabled } from './ws/api.js';
 import { getFleet, fleetStatus, sheetsEnabled, plateKey, portalSnapshotNow } from './fleet.js';
 import { sameModel } from './vehicleStatus.js';
@@ -449,7 +449,9 @@ function systemProblems(tx, now) {
   const add = (level, key, detail) => problems.push({ group: 'system', code: key, level, title: tx.t(`${key}.title`, detail?.title), detail: detail?.text ?? tx.t(`${key}.detail`) });
   const failure = (f) => ({ text: tx.t('failure.detail', { when: tx.dateTime(Date.parse(f.at)), error: f.message }) });
   const sync = wsSyncStatus();
-  if (!wsEnabled) {
+  if (!wsCompareOn()) {
+    // «Не сверять с Автопрокатом»: связь с ним больше не нужна — её поломки не ошибка
+  } else if (!wsEnabled) {
     add('error', 'wsOff');
   } else if (!sync.lastSyncAt) {
     add('error', 'wsNoData', { text: sync.error ? tx.t('wsNoData.error', { error: sync.error }) : tx.t('wsNoData.first') });
@@ -566,9 +568,9 @@ function statusProblems(tx, portal, now) {
       });
       continue;
     }
-    // Портал проверен, а Автопрокат ещё не исправили — одной строкой на отдел (ниже)
+    // Портал проверен, а Автопрокат ещё не исправили — в блок «🔄 Ждём Автопрокат» (ниже)
     if (!car.needsCheck && car.wsMismatch && dc) {
-      lag.push({ dept: 'sales', car });
+      lag.push({ dept: 'sales', car, portal: dmy(dc.portalUntil), ws: dmy(dc.wsUntil), dates: true });
       continue;
     }
     if (car.needsCheck) {
@@ -581,17 +583,16 @@ function statusProblems(tx, portal, now) {
           : tx.t('needsCheck.detail', { portal: st(car.portalStatus), src: srcName(car), ws: st(car.wsStatus) })
       });
     } else if (car.wsMismatch) {
-      lag.push({ dept: [car.status, car.wsStatus].includes('service') ? 'service' : 'sales', car });
+      lag.push({ dept: [car.status, car.wsStatus].includes('service') ? 'service' : 'sales', car, portal: st(car.portalStatus || car.status), ws: st(car.wsStatus) });
     }
   }
-  // «Автопрокат отстаёт: N машин» — одна строка на отдел вместо строки на каждую машину
-  for (const dept of ['sales', 'service']) {
-    const cars = lag.filter((x) => x.dept === dept).map((x) => x.car);
-    if (!cars.length) continue;
-    const list = cars.slice(0, 8).map((c) => c.plate).join(', ') + (cars.length > 8 ? ` +${cars.length - 8}` : '');
+  // «🔄 Ждём Автопрокат»: портал проверен, Автопрокат ещё не исправили. Это не ошибка: строки идут
+  // отдельным свёрнутым блоком внизу «Обзора», не входят в счётчик ⚠ и вкладок, без push (quiet)
+  for (const x of lag) {
     problems.push({
-      group: 'reconcile', dept, level: 'warning', code: 'ws_lag', target: cars.length === 1 ? { tab: 'fleet', q: cars[0].plate } : { tab: 'fleet' },
-      title: tx.t('wsLag.title', { n: cars.length }), detail: tx.t('wsLag.detail', { list })
+      group: 'wswait', dept: x.dept, level: 'warning', quiet: true, code: 'ws_wait', target: { tab: 'fleet', q: x.car.plate }, plate: x.car.plate,
+      title: tx.t('wsWait.title', { car: carName(x.car) }),
+      detail: tx.t(x.dates ? 'wsWait.dates' : 'wsWait.status', { portal: x.portal, ws: x.ws })
     });
   }
   return problems;
@@ -631,9 +632,9 @@ export const isServiceCheck = (car) => Boolean(car?.needsCheck) && !car.dateChec
 // расхождения с Автопрокатом по аренде и брони; сервис — налог и страховка, долгий ремонт,
 // проверки статуса со словом «сервис»; маркетинг — сайт и цены; IT и карточки парка — админ.
 // Порядок групп — порядок в списке: долгий ремонт — в самом конце
-const CATEGORY_OF = { requests: 'sales', bookings: 'sales', reconcile: 'sales', system: 'it', data: 'it', analyst: 'it', website: 'marketing', prices: 'marketing', docs: 'service', service: 'service' };
+const CATEGORY_OF = { requests: 'sales', bookings: 'sales', reconcile: 'sales', system: 'it', data: 'it', analyst: 'it', wswait: 'sales', website: 'marketing', prices: 'marketing', docs: 'service', service: 'service' };
 export const CATEGORIES = ['sales', 'service', 'marketing', 'it'];
-const GROUP_ORDER = ['requests', 'bookings', 'reconcile', 'docs', 'system', 'data', 'analyst', 'website', 'prices', 'service'];
+const GROUP_ORDER = ['requests', 'bookings', 'reconcile', 'docs', 'system', 'data', 'analyst', 'website', 'prices', 'service', 'wswait'];
 export const categoryOf = (p) => p.dept || CATEGORY_OF[p.group] || 'it';
 
 /**
@@ -700,6 +701,7 @@ export function overviewCounts(problems) {
   let errors = 0;
   let warns = 0;
   for (const p of problems || []) {
+    if (p.quiet) continue;   // «🔄 Ждём Автопрокат» — не в счётчике
     if (p.level === 'error') errors += 1;
     else warns += 1;
   }

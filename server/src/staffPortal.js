@@ -77,6 +77,7 @@ import { gameState, gameLog, gameBreak, moneyNow, gameAllowed } from './game.js'
 import { notePulse, parsePulse } from './presence.js';
 import { markPulse } from './staffActivity.js';
 import { fromOffice, officeNetRoute, isWorkTime } from './officeNet.js';
+import { wsSettingsRoute } from './wsSettings.js';
 import { gameDesk, gameLayoutSave, gameLayoutRole } from './gameDesk.js';
 import { gameRobotRoute } from './gameRobots.js';
 import { financeAiLog, financeAiIgnore, financeAiRetry } from './groupFinance.js';
@@ -1143,7 +1144,8 @@ async function alertsRoute(staff, req, res, url) {
   const seesOverview = can(staff, 'overview.view');
   const lang = url.searchParams.get('lang') || 'en';
   const all = depts.length || seesOverview ? [...await problemsCached(lang), ...bossProblems(staff, lang)] : [];
-  const problems = all.filter((p) => depts.includes(p.category));
+  // «🔄 Ждём Автопрокат» (quiet) — только блоком в «Обзоре»: не в ⚠ и не в счётчиках вкладок
+  const problems = all.filter((p) => !p.quiet && depts.includes(p.category));
   const byTab = {};
   for (const p of problems) if (p.level === 'error' && p.target?.tab) byTab[p.target.tab] = (byTab[p.target.tab] || 0) + 1;
   sendJson(res, 200, {
@@ -1753,6 +1755,8 @@ const ROUTES = {
   'POST /api/staff/game/break': signedIn(gameBreak),
   'POST /api/staff/pulse': signedIn(pulseRoute),
   'GET /api/staff/office-net': signedIn(officeNetRoute),
+  'GET /api/staff/settings/ws': signedIn(wsSettingsRoute),
+  'POST /api/staff/settings/ws': signedIn(wsSettingsRoute),
   'POST /api/staff/office-net': signedIn(officeNetRoute),
   'GET /api/staff/requests': requests,
   'POST /api/staff/requests/archive': signedIn(requestArchive),

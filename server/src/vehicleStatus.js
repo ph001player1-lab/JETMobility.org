@@ -253,9 +253,11 @@ function addDays(iso, n) {
  * { updatedAt, windowFrom, windowTo, cars: [{ id, plate, model, wsModel, type, status, freeFrom, freeWeek, segments, … }] }.
  * units — техника из fleet.js (без архива): plate, type, model, wsName, status (In Repair / Needs Repair / Free).
  */
-export function portalSnapshot(units, now = Date.now(), win = null) {
-  const ws = getWsSnapshot();
-  if (!win && cache && now - cache.at < CACHE_MS && cache.units === units && cache.ws === ws) return cache.snapshot;
+export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOverride } = {}) {
+  // wsOverride — свой снимок WS (счётчик «Есть только в Автопрокате» при выключенной сверке); в кэш не идёт
+  const own = wsOverride !== undefined;
+  const ws = own ? wsOverride : getWsSnapshot();
+  if (!win && !own && cache && now - cache.at < CACHE_MS && cache.units === units && cache.ws === ws) return cache.snapshot;
   // win — свои даты для календаря ({ from, to } в мс): прошлое и дальше месяца вперёд; в общий кэш не идёт
   const windowFrom = win ? win.from : now - WINDOW_BACK_DAYS * DAY_MS;
   const windowTo = win ? win.to : now + WINDOW_DAYS * DAY_MS;
@@ -475,7 +477,7 @@ export function portalSnapshot(units, now = Date.now(), win = null) {
   const iso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
   const snapshot = { updatedAt: new Date(now).toISOString(), windowFrom: new Date(windowFrom).toISOString(), windowTo: new Date(windowTo).toISOString(), cars, source: 'portal',
     calFirst: iso(first), calLast: iso(last) };
-  if (!win) cache = { at: now, units, ws, snapshot };
+  if (!win && !own) cache = { at: now, units, ws, snapshot };
   return snapshot;
 }
 

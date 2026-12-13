@@ -475,6 +475,17 @@ export async function getPortalSnapshot() {
   return portalSnapshotNow();
 }
 
+/**
+ * Брони и аренды, которые есть только в Автопрокате (в портале на эти дни ничего) — текущие и будущие.
+ * Считает и при выключенной сверке: так видно, безопасно ли ставить «Не сверять с Автопрокатом»
+ */
+export async function wsOnlyPlan(ws) {
+  await loadFleet();
+  if (!ws) return [];
+  const snap = portalSnapshot(loadedUnits(), Date.now(), null, { ws });
+  return snap.cars.flatMap((c) => (c.plan || []).filter((p) => p.src === 'ws').map((p) => ({ plate: c.plate, model: c.model, kind: p.kind, from: p.from, to: p.to })));
+}
+
 /** Занятость техники на любые даты (календарь: прошлое и дальше месяца вперёд); from, to — мс */
 export async function calendarSnapshot(from, to) {
   await loadFleet();

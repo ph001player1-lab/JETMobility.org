@@ -16,6 +16,7 @@ import { carSegments, statusAt, freeFromAt, isFreeBetween, mapLimit } from './ti
 import { getFleet, plateKey } from '../fleet.js';
 import { recordWsSnapshot } from '../journal/wsHistory.js';
 import { isSold, rememberSoldModels } from '../sold.js';
+import * as db from '../db.js';
 
 const DAY_MS = 86400000;
 // 20 дней назад — чтобы видеть, что машина в ремонте дольше 15 дней или давно ждёт выдачи по брони
@@ -98,8 +99,24 @@ export function syncWs() {
   return running;
 }
 
-/** Последний снимок парка из Автопроката (null — ещё не загружен); отмеченные проданными — сразу без них */
+/**
+ * Галочка «Не сверять с Автопрокатом» (Настройки → Связь, владелец и админ): статусы, календарь, бот и сайт —
+ * только из портала и рабочей группы, сверок с Автопрокатом нет. Автопрокат по-прежнему загружается,
+ * ничего не удаляется: снимешь галочку — всё вернётся как было
+ */
+export const WS_COMPARE_KEY = 'ws.compare';
+export const wsCompareOn = () => db.getSetting(WS_COMPARE_KEY) !== 'off';
+
+/**
+ * Последний снимок парка из Автопроката для сверок (null — ещё не загружен или сверка выключена галочкой);
+ * отмеченные проданными — сразу без них
+ */
 export function getWsSnapshot() {
+  return wsCompareOn() ? getWsSnapshotRaw() : null;
+}
+
+/** Снимок Автопроката даже при выключенной сверке — для счётчика «Есть только в Автопрокате» у Аналитика */
+export function getWsSnapshotRaw() {
   if (!snapshot || !snapshot.cars.some((c) => isSold(c.plate))) return snapshot;
   return { ...snapshot, cars: snapshot.cars.filter((c) => !isSold(c.plate)) };
 }

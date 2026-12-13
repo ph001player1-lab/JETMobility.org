@@ -671,6 +671,10 @@ export async function analystRoute(staff, req, res) {
   const today = new Date(Date.now() - DAY_MS).toISOString();
   let extra = {};
   try { extra = (await import('./analystQuestions.js')).questionsView?.() || {}; } catch { extra = {}; }
+  // «Есть только в Автопрокате: N» — видно, можно ли ставить «Не сверять с Автопрокатом» (Настройки → Связь)
+  const { wsOnlySummary } = await import('./wsSettings.js');
+  const { wsCompareOn } = await import('./ws/sync.js');
+  const wsOnly = await wsOnlySummary().catch(() => ({ n: 0, list: [] }));
   sendJson(res, 200, {
     on: bot.on, dry: isDry(), threshold: threshold(), tasks: analystTasks(), model: bot.model || '',
     summary: {
@@ -685,6 +689,7 @@ export async function analystRoute(staff, req, res) {
     decided: q.decidedHyps.all(30).map(hypView),
     rules: ruleStats(),
     missing: missingData(),
+    wsCompare: wsCompareOn(), wsOnly,
     ...extra
   });
 }

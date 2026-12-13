@@ -3921,4 +3921,6 @@ window.STAFF_I18N.th = {
   "bt.rs.staff": "พนักงาน — ไม่เตือน",
   "req.note.senderStaff": "ทำเครื่องหมายเบอร์ว่าเป็นพนักงาน",
   "req.note.senderClient": "ทำเครื่องหมายเบอร์ว่าเป็นลูกค้า",
+  "ov.wsWait": "🔄 รอ Avtoprokat · {n}",
+  "ov.wsWaitNote": "ตรวจในพอร์ทัลแล้ว แต่ Avtoprokat ยังไม่แก้ ไม่ใช่ข้อผิดพลาด: ไม่นับใน ⚠",
 };

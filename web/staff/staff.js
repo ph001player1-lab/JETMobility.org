@@ -2516,7 +2516,7 @@
 
   /** Строка проблемы: ● ошибка / ▲ предупреждение; по нажатию — туда, где её исправляют */
   function problemItem(p) {
-    const level = p.level === 'error'
+    const level = p.quiet ? '<span class="problem__level problem__level--wait" aria-hidden="true">🔄</span>' : p.level === 'error'
       ? `<span class="problem__level problem__level--error">● ${esc(t('ov.error'))}</span>`
       : `<span class="problem__level problem__level--warning">▲ ${esc(t('ov.warning'))}</span>`;
     const body = `${level}<span class="problem__main"><span class="problem__title">${esc(p.title)}</span><span class="problem__detail">${esc(p.detail || '')}</span></span>`;
@@ -2566,8 +2566,16 @@
    */
   function renderProblems() {
     if (!state.dashboard && !state.offline && !state.dashboardFailed) return '';
-    const problems = [...clientProblems(), ...(state.dashboard?.problems || [])];
-    if (!problems.length) return `<div class="ok-line">${esc(t('ov.noProblems'))}</div>`;
+    const everything = [...clientProblems(), ...(state.dashboard?.problems || [])];
+    // «🔄 Ждём Автопрокат»: портал проверен, Автопрокат ещё не исправили — не ошибка, свёрнутым блоком внизу
+    const waiting = everything.filter((p) => p.quiet);
+    const problems = everything.filter((p) => !p.quiet);
+    const waitBlock = waiting.length ? `
+      <details class="card wswait">
+        <summary><b>${esc(t('ov.wsWait', { n: waiting.length }))}</b> <span class="muted jr-small">${esc(t('ov.wsWaitNote'))}</span></summary>
+        ${waiting.map(problemItem).join('')}
+      </details>` : '';
+    if (!problems.length) return `<div class="ok-line">${esc(t('ov.noProblems'))}</div>${waitBlock}`;
     const errors = problems.filter((p) => p.level === 'error').length;
     const byCategory = CATEGORIES.map((c) => [c, problems.filter((p) => (p.category || 'it') === c)]);
     const filter = state.problemCat;
@@ -2592,7 +2600,7 @@
         </div>
         <div class="pchips" role="group">${chips}</div>
         ${sections}
-      </section>`;
+      </section>${waitBlock}`;
   }
 
   /** Загрузка парка на 14 дней: доля техники в аренде и в брони по дням */

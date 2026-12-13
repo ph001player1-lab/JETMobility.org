@@ -95,9 +95,9 @@
             api('/pay-categories').catch(() => null), api('/settings/reports').catch(() => null)]);
           Object.assign(st, { site, backup, care, cats, reports });
         } else {
-          const [data, wabot, wa, site, tasks, look, backup, office, finSheet, care, cats, reports] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null), api('/prefs/staff').catch(() => null), api('/backup').catch(() => null), api('/office-net').catch(() => null),
-            api('/settings/fin-sheet').catch(() => null), api('/settings/care').catch(() => null), api('/pay-categories').catch(() => null), api('/settings/reports').catch(() => null)]);
-          Object.assign(st, { data, wabot, wa, site, tasks, look, backup, office, finSheet, care, cats, reports });
+          const [data, wabot, wa, site, tasks, look, backup, office, finSheet, care, cats, reports, wsSet] = await Promise.all([api('/settings'), api('/wabot').catch(() => null), api('/wa').catch(() => null), api('/site-contacts').catch(() => null), api('/settings/tasks').catch(() => null), api('/prefs/staff').catch(() => null), api('/backup').catch(() => null), api('/office-net').catch(() => null),
+            api('/settings/fin-sheet').catch(() => null), api('/settings/care').catch(() => null), api('/pay-categories').catch(() => null), api('/settings/reports').catch(() => null), api('/settings/ws').catch(() => null)]);
+          Object.assign(st, { data, wabot, wa, site, tasks, look, backup, office, finSheet, care, cats, reports, wsSet });
         }
         st.failed = false;
       } catch {
@@ -166,7 +166,33 @@
     /* ------------------------------------------------------------ Связь */
 
     function renderLinks() {
-      return `${renderMap()}${renderTelegram()}${renderWabot()}${renderObserver()}${renderFinSheet()}${renderOffice()}${status(st.linkMsg)}`;
+      return `${renderMap()}${renderTelegram()}${renderWabot()}${renderObserver()}${renderWsCompare()}${renderFinSheet()}${renderOffice()}${status(st.linkMsg)}`;
+    }
+
+    /**
+     * Автопрокат: галочка «Не сверять с Автопрокатом» (решение владельца: отказываемся от Автопроката).
+     * Пока «Есть только в Автопрокате» не 0 — предупреждаем: бот и сайт будут считать эту технику свободной
+     */
+    function renderWsCompare() {
+      const w = st.wsSet;
+      if (!w) return '';
+      const when = (iso) => (iso ? new Date(iso).toLocaleString(window.STAFF_LOCALE || 'ru-RU', { timeZone: 'Asia/Bangkok', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
+      const dm = (d) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}` : '…');
+      const kind = { rent: trRu('аренда'), reserve: trRu('бронь'), service: trRu('сервис') };
+      const only = w.onlyWs || { n: 0, list: [] };
+      const list = only.n ? `<ul class="set-list">${only.list.map((x) => `<li>${esc(x.model || '')} <span class="plate">#${esc(x.plate)}</span> · ${esc(kind[x.kind] || x.kind)} ${esc(dm(x.from))}–${esc(dm(x.to))}</li>`).join('')}${only.n > only.list.length ? `<li class="muted">+${only.n - only.list.length}</li>` : ''}</ul>` : '';
+      const onlyLine = only.n
+        ? `<p class="warn">⚠ ${trRu('Есть только в Автопрокате:')} <b>${only.n}</b> ${trRu('броней и аренд. Внесите их в портал до того, как ставить галочку, иначе бот и сайт будут считать эту технику свободной.')}</p>${list}`
+        : `<p class="mk-text">✓ ${trRu('Есть только в Автопрокате: 0 — всё, что есть в Автопрокате, есть и в портале.')}</p>`;
+      const sync = !w.enabled ? trRu('Автопрокат не подключён.') : `${trRu('Последняя загрузка:')} ${when(w.lastSyncAt)}${w.error ? ` · ${trRu('ошибка:')} ${esc(w.error)}` : ''}`;
+      return `<section class="card set-sec" id="set-ws"><h3>🗂 ${trRu('Автопрокат')}</h3>
+        <p class="muted jr-small">${sync}</p>
+        <label class="mk-check"><input type="checkbox" data-set-ws-off${w.compare ? '' : ' checked'}${st.busy ? ' disabled' : ''}> <b>${trRu('Не сверять с Автопрокатом')}</b></label>
+        <p class="mk-text">${trRu('Статусы, календарь, бот и сайт — только из портала и рабочей группы. Нет проверок «портал или Автопрокат», блока «🔄 Ждём Автопрокат» и сверки аренд «только в Автопрокате». Данные Автопроката не удаляются: снимете галочку — всё вернётся.')}</p>
+        ${w.changedAt ? `<p class="muted jr-small">${trRu('Последнее изменение:')} ${esc(w.changedBy || '')} · ${when(w.changedAt)}</p>` : ''}
+        ${onlyLine}
+        ${status(st.wsMsg)}
+      </section>`;
     }
 
     /** Google-таблица бухгалтера: портал пишет туда каждый Daily Report своим роботом (служебный аккаунт Google) */
@@ -989,6 +1015,13 @@ bash /opt/kokon/app/deploy/update.sh</pre>
           .then((r) => { st.bkMsg = { kind: 'ok', text: r.status === 'too_big' ? trRu('Копия больше предела для письма — ушло письмо без вложения. Скачайте копию кнопкой.') : `${trRu('Копия отправлена:')} ${r.to.join(', ')}` }; })
           .catch((err) => { st.bkMsg = { kind: 'error', text: errText(err) }; })
           .finally(() => { st.busy = false; reloadBackup(); });
+        return true;
+      }
+      const wsOff = el.closest('[data-set-ws-off]');
+      if (wsOff) {
+        const off = wsOff.checked;
+        act(async () => { st.wsSet = await api('/settings/ws', { body: { compare: !off } }); },
+          off ? trRu('Сверка с Автопрокатом выключена.') : trRu('Сверка с Автопрокатом включена.'), 'wsMsg').then(() => ctx.rerender());
         return true;
       }
       const offDel = el.closest('[data-set-office-del]');

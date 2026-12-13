@@ -237,6 +237,11 @@ a.btn { text-decoration: none; }
 .problems__head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 12px 14px; background: var(--rent-bg); }
 .problems__head h2 { margin: 0; font-size: 16px; }
 .problems__head .muted { font-size: 13px; }
+/* «🔄 Ждём Автопрокат» — свёрнутый блок внизу «Обзора», не ошибка */
+.wswait { margin-top: 12px; padding: 0; overflow: hidden; }
+.wswait > summary { padding: 12px 14px; cursor: pointer; }
+.wswait > summary .muted { display: block; margin-top: 2px; }
+.problem__level--wait { flex: 0 0 auto; }
 .problem { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 11px 14px; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: inherit; text-align: left; }
 button.problem { cursor: pointer; }
 button.problem:hover { background: var(--surface-2); }

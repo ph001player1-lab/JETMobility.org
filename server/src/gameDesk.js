@@ -126,7 +126,8 @@ const fleetNow = () => cached('fleet', 15000, async () => {
   return (snap?.cars || []).filter((c) => !isSold(c.plate));
 });
 
-const problemsNow = (lang, now) => problemsCached(lang, now);
+// «🔄 Ждём Автопрокат» (quiet) в Игру не идёт: это не ошибка, а ожидание Автопроката
+const problemsNow = (lang, now) => problemsCached(lang, now).then((list) => list.filter((p) => !p.quiet));
 
 
 const carBase = (c) => ({ plate: c.plate || '', model: c.model || c.wsModel || '', type: typeOf(c.type) });
