@@ -26,6 +26,7 @@ import { AI_STAFF, deptOfRole, aiStatusOf } from './team.js';
 import { botAdditions } from './teamJobs.js';
 import { journalEvents } from './teamJournal.js';
 import { observerStatus } from './journal/observer.js';
+import { observerAccuracy } from './analystObserver.js';
 import { guardSettings } from './botGuard.js';
 import { betaTool } from '@anthropic-ai/sdk/helpers/beta/json-schema';
 
@@ -47,15 +48,15 @@ const HOW = {
   ledger: 'AI bot. Reads every message of the work WhatsApp group, photos of receipts and transfers with a sum, and the accountant\'s report, and finds money: payments, deposits, expenses. Puts them into «Финансы» for reconciliation; doubtful ones wait for a person.',
   inspector: 'AI bot (mostly rules). Checks every vehicle: tax and insurance expiry; mileage from group reports and portal operations (writes the highest value into the vehicle card itself and warns on anomalies); damage words in return reports (AI reads them). Gives the mechanic a list in «🔧 Сервис».',
   dispatcher: 'AI bot (mostly rules). Builds the «🚚 Логистика» report from the work group and the portal, per courier and day: trips (issue, return and swap reports in the group and the same operations in the portal; a report line «Courier: name» / «Кто вёз» credits the courier who drove, otherwise the author of the report), shift marks «пришёл»/«ушёл», hours, overtime by the «⚙ Правила», trips outside working hours, reports without photos. Its AI reads courier messages the portal did not understand («задержусь», «еду на Карон»), only from the last 2 days. A courier is anyone whose role in «Доступы» belongs to Logistics; group messages are matched to him by the WhatsApp number in his card (or the same name) — without that his reports and marks are not counted, and a trip reported by someone else without a «Courier:» line counts as «unassigned».',
-  analyst: 'AI bot (mostly rules). Reconciles the portal, the work WhatsApp group and Avtoprokat (WS) for every department. When sure (confidence not below the threshold, 90 by default) it acts itself and writes it to its journal with «Отменить»: links a booking or rental made outside a request to the open request (same model and dates, plate and dates, name plus model or dates; several open requests of one client — the latest one, the rest it offers to merge), marks «Верно: портал» when the group or a portal action and Avtoprokat differ for 3 working hours and Avtoprokat did not change after that, fills empty vehicle card fields (VIN, colour, mileage from contracts and returns, year from Avtoprokat). «Not in Avtoprokat», «Not in the portal fleet» and «Different model» warnings: it never edits cards itself — it looks for the vehicle in work group messages (by plate, without a plate by model), portal events and Avtoprokat and asks the owner with a conclusion (in use — enter in Avtoprokat, same vehicle under another plate, add the card, vehicle gone — archive). When not sure it asks the owner and admin (⚠ and the «🔎 Аналитик» tab). It learns: keeps accuracy per rule and a rule that people often correct loses 15 points. It never deletes, changes sums or what people entered, cancels bookings or writes to clients. A trial mode (plan only) can be switched on by the owner or admin. Also lists what is missing in vehicle cards.',
-  observer: 'Script, no AI. The company\'s reader of the WhatsApp groups: it reads the work group and the accountant group (never writes) and passes every message, photo and edit to the portal. If it is offline, every number that comes from the groups stops updating.'
+  analyst: 'AI bot (mostly rules). Reconciles the portal, the work WhatsApp group and Avtoprokat (WS) for every department. When sure (confidence not below the threshold, 90 by default) it acts itself and writes it to its journal with «Отменить»: links a booking or rental made outside a request to the open request (same model and dates, plate and dates, name plus model or dates; several open requests of one client — the latest one, the rest it offers to merge), marks «Верно: портал» when the group or a portal action and Avtoprokat differ for 3 working hours and Avtoprokat did not change after that, fills empty vehicle card fields (VIN, colour, mileage from contracts and returns, year from Avtoprokat). «Not in Avtoprokat», «Not in the portal fleet» and «Different model» warnings: it never edits cards itself — it looks for the vehicle in work group messages (by plate, without a plate by model), portal events and Avtoprokat and asks the owner with a conclusion (in use — enter in Avtoprokat, same vehicle under another plate, add the card, vehicle gone — archive). When not sure it asks the owner and admin (⚠ and the «🔎 Аналитик» tab). It learns: keeps accuracy per rule and a rule that people often correct loses 15 points. It also checks the Observer: 4 times a day (11:00, 14:00, 17:00, 20:00) its AI compares the Observer\'s records of work group messages of the last 2 days (kind, plates, dates) with the message text and fixes a wrong record when sure, otherwise asks the owner; records a person fixed it never touches. It never deletes, changes sums or what people entered, cancels bookings or writes to clients. A trial mode (plan only) can be switched on by the owner or admin. Also lists what is missing in vehicle cards.',
+  observer: 'Script, no AI. The company\'s reader of the WhatsApp groups: it reads the work group and the accountant group (never writes) and passes every message, photo and edit to the portal. If it is offline, every number that comes from the groups stops updating. It is a program and can misread a report (wrong vehicle, wrong kind, wrong dates), so it belongs to the HR Officer: 4 times a day (11:00, 14:00, 17:00, 20:00) Analyst ⑦ compares its records of the last 2 days with the message text and fixes them (sure at 90 % or more) or asks the owner. Its accuracy (right / fixed records) is in its card; below 90 % for a week the HR Officer asks the admin to fix the reading rules.'
 };
 
 const MINE = {
   mkt: [['client', 'reports_to_you']],
   sales: [['client', 'subordinate'], ['guard', 'subordinate']],
   fin: [['ledger', 'subordinate'], ['observer', 'shared']],
-  hr: [['docs', 'subordinate'], ['assistant', 'subordinate'], ['analyst', 'subordinate']],
+  hr: [['docs', 'subordinate'], ['assistant', 'subordinate'], ['analyst', 'subordinate'], ['observer', 'subordinate']],
   svc: [['inspector', 'subordinate'], ['observer', 'shared']],
   log: [['dispatcher', 'subordinate'], ['observer', 'shared']]
 };
@@ -126,7 +127,8 @@ function numbersOf(id, win, now) {
     if (id === 'observer') {
       const s = observerStatus(now);
       return { online: s.connected, link: s.link, lastMessageAt: s.lastMessageAt || null, messagesToday: s.today ?? null,
-        groupMessagesInPeriod: q().groupMsgs.get(...a).n, unreadableKinds: Array.isArray(s.unreadable) ? s.unreadable.length : 0 };
+        groupMessagesInPeriod: q().groupMsgs.get(...a).n, unreadableKinds: Array.isArray(s.unreadable) ? s.unreadable.length : 0,
+        accuracyChecks: observerAccuracy(...a) };
     }
   } catch (err) {
     console.error(`Team brief numbers ${id} failed:`, err.message);

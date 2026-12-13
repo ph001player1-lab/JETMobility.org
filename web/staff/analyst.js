@@ -11,9 +11,9 @@
   'use strict';
 
   const FIELD_ICON = { vin: '🔢', mileage: '🛞', year: '📅', color: '🎨', taxUntil: '🧾', cascoUntil: '🛡', serviceDate: '🔧' };
-  const KIND_ICON = { link: '🔗', status: '✅', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗' };
+  const KIND_ICON = { link: '🔗', status: '✅', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗', obs: '👁' };
   // Вопрос ещё не решён — значок вопроса (✅ выглядел как «уже сделано»)
-  const HYP_ICON = { link: '🔗', status: '❓', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗' };
+  const HYP_ICON = { link: '🔗', status: '❓', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗', obs: '👁' };
   const MONEY_SRC = ['contract', 'group', 'portal', 'acc'];
   const SEG_ICON = { rent: '🔑', reserve: '📅', service: '🔧' };
   const DAY_MS = 86400000;
@@ -129,6 +129,22 @@
       if (x.said) li.push(`🗣 ${t('an.fl.said', { portal: x.model, p: x.said.portal, ws: x.wsModel, w: x.said.ws })}`);
       return `<ul class="an-flist">${li.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`;
     }
+    /** Запись Наблюдателя словами: «Выдача · #4077 · 10.12–19.12», замена — «#1 → #2» */
+    function recText(r) {
+      if (!r) return '—';
+      const pl = (p) => (p ? `#${p}` : '?');
+      return [tOr(`jr.kind.${r.kind}`, r.kind), (r.main || []).map(pl).join(', '), r.from || r.to ? `${pl(r.from)} → ${pl(r.to)}` : '',
+        dates(r.dFrom, r.dTo), r.status === 'review' ? t('an.obs.review') : ''].filter(Boolean).join(' · ');
+    }
+    /** Сообщение группы, запись Наблюдателя и как прочитал ИИ */
+    function obsBlock(x) {
+      const li = [
+        `💬 ${[x.author, when(x.ts)].filter(Boolean).join(' · ')}: «${x.text || ''}»`,
+        `👁 ${t('an.obs.was', { rec: recText(x.record) })}`,
+        `🔎 ${t('an.obs.ai', { rec: recText(x.fix) })}${x.aiWhy ? ` — ${x.aiWhy}` : ''}`
+      ];
+      return `<ul class="an-flist">${li.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`;
+    }
     const conf = (n) => `<span class="an-conf" title="${esc(t('an.confHint'))}">${esc(String(n))}%</span>`;
     function fromName(f) {
       const [k, id] = String(f || '').split(':');
@@ -200,6 +216,7 @@
         return d.from ? t('an.do.expenseFlip', { exp: expLine(d.expense || {}), car: car(d), from: car(d.from) })
           : t('an.do.expense', { exp: expLine(d.expense || {}), car: car(d) });
       }
+      if (kind === 'obs') return t('an.do.obs', { was: recText(d.record), now: recText(d.fix) });
       return kind;
     }
 
@@ -212,6 +229,7 @@
           days: d.mode === 'ws_booking' && d.from ? [bkDay(d.from), bkDay(d.to || d.seen || d.from)] : null };
       }
       if (kind === 'fleet') return { plate: d.plate || '', msg: '', docs: '', cal: Boolean(d.plate) };
+      if (kind === 'obs') return { plate: d.plate || '', msg: d.messageId ? String(d.messageId) : '', docs: '', cal: false };
       if (kind === 'link') {
         const c = d.c || {};
         const ref = String(c.ref || '');
@@ -787,6 +805,7 @@
       if (f.k === 'count') return t('an.fl.msgs', { n30: f.n30, n90: f.n90 }) + (f.by === 'model' ? ` ${t('an.fl.byModel')}` : '');
       if (f.k === 'twins') return t('an.fl.twins', { list: f.plates });
       if (f.k === 'said') return t('an.fl.said', { portal: f.model, p: f.portal, ws: f.wsModel, w: f.ws });
+      if (f.k === 'rec') return `${t(f.side === 'ai' ? 'an.obs.recAi' : 'an.obs.recObs')}: ${recText(f.rec)}${f.why ? ` — ${f.why}` : ''}`;
       return '';
     }
 
@@ -854,6 +873,11 @@
         opts = (x.options || []).map((k) => [k, fleetOpt(x, k), x.best === k]);
         sums = fleetBlock(x);
       }
+      if (h.kind === 'obs') {
+        q = t('an.q.obs', { at: when(x.ts) });
+        opts = [['fix', t('an.q.obsFix', { rec: recText(x.fix) }), true], ['keep', t('an.q.obsKeep', { rec: recText(x.record) }), false]];
+        sums = obsBlock(x);
+      }
       const label = (k) => (opts.find((o) => o[0] === k) || [k, k])[1];
       return { q, opts, vars, sums, label };
     }
@@ -875,6 +899,7 @@
         const key = String(pick || 'none').startsWith('same:') ? 'same' : String(pick || 'none');
         return t(`an.chg.fl.${key}`, { car: plateCar(x), model: x.card?.clientModel || x.model || '' });
       }
+      if (h.kind === 'obs') return pick === 'keep' ? t('an.chg.obsKeep') : t('an.chg.obs', { rec: recText(x.fix) });
       return '';
     }
 
@@ -966,7 +991,7 @@
       const dis = st.busy ? ' disabled' : '';
       const varList = m.vars.length ? `<ul class="an-vars">${m.vars.map((v) => `<li><b class="an-vars__pct">${esc(String(v.pct ?? 0))}%</b> <span>${esc(v.text)}${v.sub ? `<small class="muted">${esc(v.sub)}</small>` : ''}</span></li>`).join('')}</ul>` : '';
       const so = statusOpt(h, pick);
-      const yesOk = NOTHING.has(pick) || (h.kind === 'status' && (pick === 'portal' || so?.act === 'portal' || so?.act === 'no_booking'));
+      const yesOk = NOTHING.has(pick) || (h.kind === 'obs' && pick === 'keep') || (h.kind === 'status' && (pick === 'portal' || so?.act === 'portal' || so?.act === 'no_booking'));
       const yesForm = so?.act === 'form';
       const checkOpen = st.check.has(h.id);
       const noOpen = st.no.has(h.id);
@@ -1011,6 +1036,7 @@
         return `${car(x)}: ${what}${x.applied?.form ? ` · ${t('an.st.viaForm')}` : ''}`;
       }
       if (h.kind === 'fleet') return `${plateCar(x)}: ${fleetOpt(x, a)}`;
+      if (h.kind === 'obs') return a === 'keep' ? t('an.q.obsKeep', { rec: recText(x.record) }) : t('an.q.obsFix', { rec: recText(x.fix) });
       return a === 'none' || a === 'no' ? t('an.q.no') : a;
     }
 
@@ -1021,6 +1047,7 @@
       if (a.kind === 'status' && d.mode === 'service_done') return t('an.rs.auto.svcDone', { text: quote(d.text) });
       if (a.kind === 'status') return t(d.src === 'group' ? 'an.rs.auto.group' : 'an.rs.auto.portal');
       if (a.kind === 'field') return d.from ? t('an.rs.auto.from', { from: fromName(d.from) }) : '';
+      if (a.kind === 'obs') return d.aiWhy ? t('an.rs.auto.obs', { why: d.aiWhy, pct: d.aiConf ?? a.confidence }) : '';
       const list = d.why || d.rental?.why;
       return list?.length ? t('an.rs.auto.match', { list: whyText(list) }) : '';
     }

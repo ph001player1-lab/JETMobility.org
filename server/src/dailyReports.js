@@ -48,6 +48,7 @@ import { isOwnerOrAdmin } from './opPerms.js';
 import { prepayReviewsBetween } from './prepayReviews.js';
 import { draftCounts } from './siteDrafts.js';
 import { isStaffDialog } from './staffSender.js';
+import { observerAccuracy, accuracyLow, observerWeekTask } from './analystObserver.js';
 
 export const LOST_KEYS = ['expensive', 'no_vehicle', 'no_answer', 'changed_mind', 'other'];
 const DOCS_DAYS = 14;
@@ -366,6 +367,10 @@ export async function collectPeriod({ from, to, today = false }, now = Date.now(
 /** Всё для отчёта: цифры, у недели — ещё прошлая неделя для сравнения, разбор ИИ (если включён) */
 export async function collectReport(win, { ai = false } = {}) {
   const data = await collectNumbers(win);
+  // Неделя: точность Наблюдателя (Аналитик проверяет его записи) — Кадровику
+  if (win.kind === 'week') {
+    try { data.observer = observerAccuracy(new Date(win.from).toISOString(), new Date(win.to).toISOString()); } catch { data.observer = null; }
+  }
   if (win.prev) {
     const p = await collectNumbers({ ...win, ...win.prev, prev: null, siteFrom: bangkokDay(win.prev.from), siteTo: bangkokDay(win.prev.to - 1) });
     data.prev = { marketing: p.marketing, sales: p.sales, service: p.service };
@@ -532,10 +537,19 @@ export function formatService(win, data, full = true) {
   return cut(lines);
 }
 
-/** Сообщения отчёта: лично — три, в группу — продажи и сервис без денег, сотрудников и разбора */
+/** Неделя: точность Наблюдателя ниже 90 % — строка от Кадровика (лично владельцу и админу) */
+export function formatObserver(win, data) {
+  const a = data.observer;
+  if (win.kind !== 'week' || !accuracyLow(a)) return '';
+  return [`<b>${escapeHtml(g('rep.obsTitle'))}</b>`, escapeHtml(g('rep.obsLow', { pct: a.pct, ok: a.ok, of: a.ok + a.wrong, wrong: a.wrong })),
+    escapeHtml(g('rep.obsTask'))].join('\n');
+}
+
+/** Сообщения отчёта: лично — три (за неделю — ещё Кадровик, если Наблюдатель ошибается), в группу — продажи и сервис без денег, сотрудников и разбора */
 export function reportTexts(win, data) {
+  const hr = formatObserver(win, data);
   return {
-    personal: [formatMarketing(win, data), formatSales(win, data, true), formatService(win, data)],
+    personal: [formatMarketing(win, data), formatSales(win, data, true), formatService(win, data), ...(hr ? [hr] : [])],
     group: [formatSales(win, data, false), formatService(win, data, false)]
   };
 }
@@ -559,6 +573,10 @@ export async function sendReport(kind, { only = null, group = null, now = Date.n
   const toGroup = group ?? (!only && settings.group);
   const data = await collectReport(win, { ai: settings.ai && people.some((p) => p.telegramId) });
   const texts = reportTexts(win, data);
+  // Неделя по расписанию: Наблюдатель ошибается — задача админу (раз в неделю)
+  if (kind === 'week' && !only && personal && accuracyLow(data.observer)) {
+    observerWeekTask(data.observer, bangkokDay(win.from)).catch((err) => console.error('Observer accuracy task failed:', err.message));
+  }
   const status = { at: new Date(now).toISOString(), kind, manual: Boolean(only) || !personal, delivered: [], failed: [], group: null, ai: data.ai?.error || (data.ai?.off ? 'off' : 'ok') };
   const sentCount = new Map();
   for (const person of people) {

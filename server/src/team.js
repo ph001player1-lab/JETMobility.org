@@ -22,6 +22,7 @@ import { roleOf } from './roles.js';
 import { allStaff, setStaffWorkStatus, getRole, AccessError, ADMIN_ROLE, aiRolesView } from './access.js';
 import { AI_MODELS, AGENT_DEPTHS, ASSISTANT_EFFORTS, ASSISTANT_STEPS, BOT_DEPTHS, aiAllowed, aiBotModel, aiBotMonth, aiBotSettings, aiBotToday, saveAiBot, SettingsError } from './itSettings.js';
 import { observerStatus } from './journal/observer.js';
+import { observerAccuracyNow } from './analystObserver.js';
 import { guardSettings, saveGuardSettings } from './botGuard.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { bangkokDay, BANGKOK_MS } from './util.js';
@@ -67,8 +68,9 @@ export const AI_STAFF = [
   // Аналитик: сверка портала, группы и Автопроката для всех отделов — под Кадровиком, как Сканер
   { id: 'analyst', kind: 'ai', tier: 'bot', n: 7, dept: 'hr', bot: 'analyst', model: SONNET },
   { id: 'guard', kind: 'script', dept: 'sales' },
-  // Наблюдатель: читает рабочие группы WhatsApp (сам ничего не пишет); подчиняется напрямую админу
-  { id: 'observer', kind: 'script', dept: 'top', locked: true }
+  // Наблюдатель: читает рабочие группы WhatsApp (сам ничего не пишет). С 13.12 — в отделе Кадровика:
+  // его записи 4 раза в день проверяет Аналитик ⑦, точность — в карточке и у Кадровика
+  { id: 'observer', kind: 'script', dept: 'hr', locked: true }
 ];
 const aiDef = (id) => AI_STAFF.find((x) => x.id === id) || null;
 export const STATUSES = ['active', 'paused', 'fired'];
@@ -130,6 +132,7 @@ function aiView(def, now) {
     out.locked = true;
     out.observer = { configured: Boolean(o.configured), connected: o.connected, link: o.link, group: o.groupSubject || null, finGroup: o.financeGroupSubject || null,
       today: o.today?.received ?? 0, lastMessageAt: o.lastMessageAt || null };
+    try { out.accuracy = observerAccuracyNow(now); } catch { out.accuracy = null; }
     return out;
   }
   if (def.kind === 'script') {

@@ -1884,7 +1884,8 @@ export const MIGRATIONS = [
   { version: 53, name: '🔎 Аналитик ⑦: действия, гипотезы, вопросы в группе; отпечатки фото; прошлые аренды', up: analystBot },
   { version: 54, name: 'Повтор отчёта в группе (не учитывается); рассуждение Аналитика', up: repeatsAndReasons },
   { version: 55, name: '📚 Правила компании: условия пробега (100 км в сутки, безлимит 2 000 ฿)', up: mileageRule },
-  { version: 56, name: 'Аналитик: фото документов (налог, страховка), прочитанные ИИ', up: analystDocReads }
+  { version: 56, name: 'Аналитик: фото документов (налог, страховка), прочитанные ИИ', up: analystDocReads },
+  { version: 57, name: 'Аналитик проверяет записи Наблюдателя: итог по каждому сообщению', up: analystObserverChecks }
 ];
 
 /**
@@ -2334,6 +2335,26 @@ function repeatsAndReasons(db) {
  * Миграция 56: Аналитик читает срок налога и страховки с фото документа в рабочей группе — один раз
  * на сообщение (результат ИИ хранится, чтобы не платить повторно).
  */
+/**
+ * Миграция 57: Аналитик проверяет записи Наблюдателя (analystObserver.js, решение владельца 13.12).
+ * По каждому сообщению рабочей группы — один итог: верно ('ok'), исправил сам ('fixed'), спросил ('asked'),
+ * владелец исправил ('wrong') или оставил ('kept'), ИИ не понял ('unclear'). rec_status — как Наблюдатель
+ * записал сообщение ('ok' / 'review' — не понял). Из этого — точность Наблюдателя у Кадровика.
+ */
+function analystObserverChecks(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS analyst_obs_checks (
+      message_id TEXT PRIMARY KEY,
+      at         TEXT NOT NULL,
+      ts         TEXT NOT NULL,
+      verdict    TEXT NOT NULL,
+      rec_status TEXT,
+      conf       INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS analyst_obs_checks_ts ON analyst_obs_checks (ts);
+  `);
+}
+
 function analystDocReads(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS analyst_doc_reads (

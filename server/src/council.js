@@ -45,6 +45,7 @@ import { discountStats } from './discounts.js';
 import { stopwatch } from './metrics.js';
 import { teamBrief, teamJournalTool } from './teamBrief.js';
 import { salesTools } from './councilSales.js';
+import { observerAccuracy, OBS_LOW_PCT } from './analystObserver.js';
 
 export const PERIODS = ['today', 'yesterday', '7d', '30d'];
 // Сколько дней агент может взять за раз своими инструментами (любой день или диапазон)
@@ -256,6 +257,10 @@ const BOARDS = {
     if (budgets.length) problems.push(problem('aiBudget', { ids: budgets.map((b) => b.id) }));
     const noRate = m.unit === 'days' ? m.people.filter((p) => p.days && !p.dayRate && !p.actor.startsWith('p:main')).length : 0;
     if (noRate) problems.push(problem('noRate', { n: noRate }));
+    // Наблюдатель — в отделе Кадровика: точность его записей (проверяет Аналитик ⑦ 4 раза в день)
+    const acc = observerAccuracy(new Date(win.from).toISOString(), new Date(Math.min(win.to, Date.now())).toISOString());
+    nums.push(n('obsAcc', acc.pct, 'pct'));
+    if (acc.ok + acc.wrong >= 10 && acc.pct < OBS_LOW_PCT) problems.push(problem('obsLow', { pct: acc.pct, wrong: acc.wrong, of: acc.ok + acc.wrong }));
     return { nums, problems };
   },
 

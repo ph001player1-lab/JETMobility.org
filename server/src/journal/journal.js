@@ -323,6 +323,19 @@ export function editMessage(id, text, { repeat = false } = {}) {
 const ANALYST = 'ai:analyst';
 
 /**
+ * Аналитик проверяет Наблюдателя (analystObserver.js): записать исправленную запись — вид, машины, даты — или
+ * вернуть прежнюю («Отменить»). editedBy — кто исправил ('ai:analyst' или почта владельца или админа);
+ * при «Отменить» — как было до правки (может быть пусто)
+ */
+export function setRecord(id, { kind, status, data, editedBy = null, editedAt = null }) {
+  const obj = typeof data === 'string' ? JSON.parse(data || '{}') : data;
+  db.raw.prepare('UPDATE wa_messages SET kind = ?, status = ?, data = ?, edited_by = ?, edited_at = ? WHERE id = ?')
+    .run(kind, status, JSON.stringify(obj), editedBy, editedAt, id);
+  savePlates(id, obj.plates || []);
+  return q.get.get(id);
+}
+
+/**
  * Аналитик дописывает отчёт ответом автора в группе («To: 15.12», «Contact: …»): разбор отчёта вместе
  * с дописанным — только то, чего в отчёте не было (поля, исправленные человеком, остаются). Текст отчёта
  * не меняется, дописанное — в data.analystAdd. Возвращает { row, added: ['to', 'contact', …] } или null
@@ -638,7 +651,7 @@ export function toEvent(row, phones, privateOk) {
     plates: data.plates || [],
     fields,
     text: privateOk ? row.text : undefined,
-    edited: row.edited_by ? { by: row.edited_by, at: row.edited_at } : undefined,
+    edited: row.edited_by ? { by: row.edited_by === ANALYST ? '🔎 Аналитик' : row.edited_by, at: row.edited_at } : undefined,
     // Исправлено в WhatsApp: 'ok' — новая версия прочитана; 'unread' — прочитать не удалось, проверьте
     waEdit: row.wa_edit || undefined,
     ...(() => {

@@ -252,7 +252,7 @@
       const d = st.data;
       // Админ над владельцем: сначала админы, потом владельцы
       const top = d.people.filter((p) => p.dept === 'top').sort((a, b) => (a.roleId === 'admin' ? 0 : 1) - (b.roleId === 'admin' ? 0 : 1));
-      // Скрипты, которые подчиняются напрямую админу (Наблюдатель)
+      // Скрипты, которые подчиняются напрямую админу (с 13.12 таких нет: Наблюдатель — в отделе Кадровика)
       const direct = d.ai.filter((x) => x.kind === 'script' && x.dept === 'top');
       const depts = d.depts.map((dep) => {
         const head = d.ai.find((x) => x.tier === 'head' && x.dept === dep.id);
@@ -351,7 +351,7 @@
         case 'bot_reply': return ['💬', `${t('tm.j.botReply', { ch: chName(e.channel) })}${times(e.n)}`];
         case 'bot_request': return ['📨', `${t('tm.j.botRequest')}${req} (${chName(e.channel)})`];
         case 'ai_error': return ['⚠️', `${t('tm.j.aiError')}${times(e.n)}`];
-        case 'analyst': return [{ link: '🔗', status: '✅', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾' }[e.kind] || '🔎', `${tOr(`tm.j.an.${e.kind}`, e.kind)}${e.undone ? ` · ${t('tm.j.cancelled')}` : ''}`];
+        case 'analyst': return [{ link: '🔗', status: '✅', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', obs: '👁' }[e.kind] || '🔎', `${tOr(`tm.j.an.${e.kind}`, e.kind)}${e.undone ? ` · ${t('tm.j.cancelled')}` : ''}`];
         case 'ai_task': {
           const who = e.for ? byActor(e.for) : null;
           return ['🧠', `${tOr(`tm.j.p.${e.purpose}`, t('tm.j.p.other'))}${times(e.n)}${who ? ` · ${t('tm.j.forWhom', { name: nameOf(who) })}` : ''}${e.usd ? ` · $${Number(e.usd).toFixed(e.usd < 0.1 ? 3 : 2)}` : ''}`];
@@ -661,12 +661,29 @@
     }
 
     function renderScript(x) {
-      if (x.id === 'observer') return `<p class="muted jr-small">${esc(t('tm.scriptNote'))}</p>`;
+      if (x.id === 'observer') return observerAccuracy(x);
       return `<ul class="tm-spent">
           <li><span>${esc(t('tm.holdsMonth'))}</span><b>${x.month?.holds || 0}</b></li>
           <li><span>${esc(t('tm.releasesMonth'))}</span><b>${x.month?.releases || 0}</b></li>
         </ul>
         <p class="muted jr-small">${esc(t('tm.scriptNote'))}</p>`;
+    }
+
+    /** Наблюдатель: точность записей за сегодня и 7 дней (проверяет Аналитик ⑦ в 11, 14, 17 и 20 часов) */
+    function observerAccuracy(x) {
+      const a = x.accuracy;
+      const note = `<p class="muted jr-small">${esc(t('tm.scriptNote'))}</p>`;
+      if (!a) return note;
+      const pct = (s) => (s.pct === null || s.pct === undefined ? '—' : `${s.pct}%`);
+      const row = (label, s) => `<li><span>${esc(label)}</span><b>${esc(pct(s))}</b><span class="muted jr-small">${esc(t('tm.obsAccLine', { checked: s.checked, ok: s.ok, wrong: s.wrong, asked: s.asked }))}</span></li>`;
+      const judged = a.week.ok + a.week.wrong;
+      const low = a.week.pct !== null && judged >= 10 && a.week.pct < a.low;
+      const last = /^\d{4}-\d{2}-\d{2}T\d+$/.test(String(a.last || '')) ? `${a.last.slice(8, 10)}.${a.last.slice(5, 7)} ${a.last.slice(11)}:00` : '';
+      return `<div class="mk-label">🎯 ${esc(t('tm.obsAcc'))}</div>
+        <ul class="tm-spent">${row(t('tm.today'), a.today)}${row(t('tm.obsWeek'), a.week)}</ul>
+        ${low ? `<p class="error jr-small">⚠️ ${esc(t('tm.obsLow', { pct: a.week.pct, low: a.low }))}</p>` : ''}
+        <p class="muted jr-small">${esc(t('tm.obsAccHint'))}${last ? ` ${esc(t('tm.obsLast', { at: last }))}` : ''}</p>
+        ${note}`;
     }
 
     /* ----------------------------------------------------------- События */

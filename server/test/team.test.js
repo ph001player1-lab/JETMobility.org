@@ -87,9 +87,10 @@ test('список: люди по отделам, ИИ и скрипт, моде
   assert.deepEqual(ai(view, 'head_mkt').depths, ['low', 'medium', 'high', 'xhigh'], 'ИИ-агентам — до «Очень глубоко (Extra)», без Max');
   assert.ok(!ai(view, 'client').depths.includes('xhigh'), 'ИИ-ботам Extra не нужен');
   assert.equal(ai(view, 'head_mkt').depth, 'medium');
-  // Наблюдатель — скрипт напрямую под админом, всегда работает; у ботов — их роль и имя своего ключа
+  // Наблюдатель — скрипт в отделе Кадровика (решение 13.12: его записи проверяет Аналитик), всегда работает;
+  // у ботов — их роль и имя своего ключа
   assert.equal(ai(view, 'observer').kind, 'script');
-  assert.equal(ai(view, 'observer').dept, 'top');
+  assert.equal(ai(view, 'observer').dept, 'hr');
   assert.equal(ai(view, 'observer').locked, true);
   assert.equal(ai(view, 'observer').status, 'active');
   assert.equal(ai(view, 'client').role.id, 'ai_bot');

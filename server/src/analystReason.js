@@ -98,6 +98,8 @@ export function paramsOf(kind, d = {}) {
       acc: from ? { from, to, kind: 'income' } : null, days: r.fromDay ? [r.fromDay, r.toDay || r.fromDay] : null };
   }
   if (kind === 'fleet') return { plate: d.plate || '', msg: '', docs: [] };
+  // Запись Наблюдателя: само сообщение группы (закреплено) и машина
+  if (kind === 'obs') return { plate: d.plate || '', msg: d.messageId ? String(d.messageId) : '', docs: [] };
   return { plate: '', msg: '', docs: [] };
 }
 
@@ -139,7 +141,20 @@ export function optionsOf(h) {
       { key: 'ok', label: 'all is fine, nothing to fix' }];
   }
   if (h.kind === 'fleet') return (d.options || []).map((key) => ({ key, label: fleetLabel(d, key) }));
+  if (h.kind === 'obs') {
+    return [{ key: 'fix', pct: d.aiConf, label: `the AI version is right: ${recEn(d.fix)}` },
+      { key: 'keep', label: `the Observer record is right: ${recEn(d.record)}` }];
+  }
   return [];
+}
+
+/** Запись Наблюдателя для ИИ: вид, машины, даты */
+function recEn(r) {
+  if (!r) return '?';
+  const pl = (x) => (x ? `#${x}` : '?');
+  return [r.kind, (r.main || []).length ? r.main.map(pl).join(', ') : '', r.from || r.to ? `${pl(r.from)} → ${pl(r.to)}` : '',
+    r.dFrom || r.dTo ? `${r.dFrom || '?'}→${r.dTo || '?'}` : '', r.status === 'review' ? '(Observer did not understand it)' : '']
+    .filter(Boolean).join(' ');
 }
 
 /** Карточки «Парка» и Автопроката: что значит каждый ответ — для ИИ */
@@ -212,6 +227,11 @@ export async function factsOf(h, { deep = false, notes = [] } = {}) {
     for (const v of d.values || []) push({ src: String(v.from || '').startsWith('ws') ? 'ws' : 'doc', at: null, k: 'value', field: d.field, value: String(v.value), from: v.from || null });
   }
   if (h.kind === 'fleet') fleetFacts(d, push, deep);
+  if (h.kind === 'obs') {
+    // Две записи одного сообщения: как записал Наблюдатель и как прочитал ИИ (с его «почему»)
+    push({ src: 'portal', at: d.ts || null, k: 'rec', side: 'observer', rec: d.record || null });
+    push({ src: 'group', at: d.ts || null, k: 'rec', side: 'ai', rec: d.fix || null, why: d.aiWhy || null });
+  }
   let ev = null;
   if (p.plate || p.msg || p.docs.length || p.acc) {
     ev = await evidenceOf({ plate: p.plate, msg: p.msg, docs: p.docs, acc: p.acc, msgLimit: deep ? 15 : 4 }, SYSTEM).catch(() => null);
@@ -301,6 +321,7 @@ function factText(f) {
   else if (f.k === 'count') body = `work group messages about this vehicle (${f.by === 'model' ? 'found by model name, the vehicle has no plate' : 'by plate'}): ${f.n30} in 30 days, ${f.n90} in 90 days`;
   else if (f.k === 'twins') body = `the portal already has other vehicles of this model: ${f.plates}`;
   else if (f.k === 'said') body = `work group messages with this plate name the portal model «${f.model}» ${f.portal} times and the Avtoprokat model «${f.wsModel}» ${f.ws} times`;
+  else if (f.k === 'rec') body = f.side === 'ai' ? `AI reading of the message: ${recEn(f.rec)}${f.why ? ` — ${f.why}` : ''}` : `Observer record of the message: ${recEn(f.rec)}`;
   return `${f.id} [${src}${at}] ${body}`;
 }
 
@@ -347,6 +368,12 @@ export function ruleReason(h, facts, options) {
     ['said', 'count', 'events', 'card'].forEach((k) => add(why, fact(k)));
     msgs.slice(0, 2).forEach((f) => add(why, f));
     add(against, fact('twins'));
+  } else if (h.kind === 'obs') {
+    // За ответ — само сообщение и запись, с которой согласен; против — другая запись
+    const rec = (side) => facts.find((f) => f.k === 'rec' && f.side === side);
+    msgs.slice(0, 1).forEach((f) => add(why, f));
+    add(why, rec(pick === 'keep' ? 'observer' : 'ai'));
+    add(against, rec(pick === 'keep' ? 'ai' : 'observer'));
   } else if (h.kind === 'money') {
     const val = facts.find((f) => f.k === 'sum' && f.sumOf === pick);
     add(why, val);

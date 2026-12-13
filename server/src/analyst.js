@@ -20,7 +20,9 @@
  *  - fill_vin / fill_color / fill_mileage / fill_year — пустое поле карточки техники, значение есть
  *                        в договорах (VIN, цвет, пробег) или в Автопрокате (год): 95 / 93 / 95 / 92;
  *  - doc_*             — новый срок налога и страховки: дата в сообщении группы 95, ответ в группе 95,
- *                        фото документа (читает ИИ) 93, расход «Налог»/«Страховка» 92, догадка 80 (analystDocs.js).
+ *                        фото документа (читает ИИ) 93, расход «Налог»/«Страховка» 92, догадка 80 (analystDocs.js);
+ *  - obs_fix           — запись Наблюдателя (вид, госномер, даты) расходится с текстом сообщения группы:
+ *                        уверенность — от ИИ; 4 раза в день, сообщения за 2 дня (analystObserver.js).
  * Учится: по каждому правилу считает сделано / отменено / подтвердилось / не подтвердилось.
  * Правило, которое часто поправляют (больше 20 % из 5 и больше), теряет 15 пунктов — дальше спрашивает.
  * Перепроверка раз в час: привязку не отвязали за 3 дня — подтвердилась; Автопрокат догнал портал —
@@ -50,6 +52,7 @@ import { STATUS_RULES, statusRuleProposals, statusOptions, statusView, optionOf,
 import { MONEY_RULES, MONEY_KINDS, moneyProposals, moneyStillValid, moneyApply, moneyUndo, MONEY_ANSWERS, moneyDecide, moneyVerdict, moneyWhat } from './analystMoney.js';
 import { DOC_RULES, docProposals, renewalValid, writeDoc, undoDoc } from './analystDocs.js';
 import { FLEET_RULES, fleetProposals, FLEET_ANSWERS, fleetStillValid, fleetDecide } from './analystFleet.js';
+import { OBS_RULES, obsStillValid, obsApply, obsUndo, OBS_ANSWERS, obsDecide, obsVerdict, obsGone, observerTick, checkObserver } from './analystObserver.js';
 
 export const BY = { email: 'ai:analyst', name: '🔎 Аналитик' };
 const SCAN_BACK_MS = 14 * DAY_MS;
@@ -66,9 +69,10 @@ export const RULES = {
   ...STATUS_RULES,
   ...MONEY_RULES,
   ...DOC_RULES,
-  ...FLEET_RULES
+  ...FLEET_RULES,
+  ...OBS_RULES
 };
-const TASK_OF_RULE = (rule) => (rule.startsWith('link_') ? 'links' : rule.endsWith('_over_ws') || rule in STATUS_RULES ? 'status'
+const TASK_OF_RULE = (rule) => (rule.startsWith('link_') ? 'links' : rule.endsWith('_over_ws') || rule in STATUS_RULES || rule in OBS_RULES ? 'status'
   : rule in MONEY_RULES ? 'money' : 'fields');
 
 // Пустые поля карточки, которые показываем в «Чего не хватает» (часть Аналитик заполняет сам)
@@ -412,6 +416,7 @@ function stillValid(p, snap) {
     return p.data.field === 'mileage' ? v.mileage === null || v.mileage === undefined : !v[p.data.field];
   }
   if (p.kind === 'fleet') return fleetStillValid(p.data);
+  if (p.kind === 'obs') return obsStillValid(p.data);
   if (p.kind === 'merge') {
     const open = new Set(openRequests().map((r) => r.id));
     return open.has(p.data.mainId) && p.data.others.some((id) => open.has(id));
@@ -424,6 +429,8 @@ async function apply(p, snap) {
   if (!stillValid(p, snap)) return false;
   const d = p.data;
   if (MONEY_KINDS.has(p.kind)) return moneyApply(p, BY);
+  // Запись Наблюдателя: исправить (что было — в data.before для «Отменить»)
+  if (p.kind === 'obs') return obsApply(d, BY);
   if (p.kind === 'link') {
     const c = (await candidates(Date.now() - 2 * SCAN_BACK_MS)).find((x) => x.ref === d.ref);
     if (!c || c.owner) return false;
@@ -477,6 +484,7 @@ export function undoAction(id, staff) {
     if (isRenewal(d) ? undoDoc(d, staff.email) : clearFilledField(d.vehicleId, d.field, d.value, staff.email)) invalidateFleet();
   }
   else if (MONEY_KINDS.has(a.kind)) moneyUndo(a.kind, d);
+  else if (a.kind === 'obs') obsUndo(d);
   q.undoAction.run(nowIso(), by.name, nowIso(), a.id);
   bump(a.rule, 'undone');
   console.log(`Analyst: action #${a.id} (${a.rule}) undone by ${staff.email}`);
@@ -508,6 +516,7 @@ const HYP_ANSWERS = {
   status: (h, a) => ['portal', 'ws', 'none', 'free', 'rent', 'reserve', 'service'].includes(a),
   field: (h, a) => a === 'none' || h.data.values.some((v) => v.value === a),
   fleet: FLEET_ANSWERS,
+  obs: OBS_ANSWERS,
   ...MONEY_ANSWERS
 };
 
@@ -565,6 +574,11 @@ export async function decideHypothesis(id, answer, staff, reason = '', { formDon
     const done = fleetDecide(h, a, by);
     if (done) h.data.applied = { ...done, by: by.name, at: nowIso() };
     yes = Boolean(done);
+  } else if (h.kind === 'obs') {
+    // Запись Наблюдателя: «как думает ИИ» — исправить (от имени ответившего), «верно у Наблюдателя» — оставить
+    const done = obsDecide(h, a, by);
+    if (done) h.data.applied = { ...done, by: by.name, at: nowIso() };
+    yes = a === 'fix';
   }
   const changed = q.decide.run(yes ? 'yes' : 'no', a, by.name, nowIso(), h.id, 'open').changes;
   if (!changed) throw new HttpError(409, 'already_decided');
@@ -585,7 +599,10 @@ function tidyHypotheses(snap) {
       valid = !allLinks().some((l) => l.ref === h.data.c.ref && l.state === 'linked')
         && openRequests().some((r) => h.data.requests.some((x) => x.id === r.id));
     } else valid = stillValid(h, snap);
-    if (!valid) q.gone.run(nowIso(), h.id);
+    if (!valid) {
+      q.gone.run(nowIso(), h.id);
+      if (h.kind === 'obs') obsGone(h.data);
+    }
   }
 }
 
@@ -669,7 +686,8 @@ export async function proposeNow(p) {
   if (q.actionByKey.get(p.key) || q.hypByKey.get(p.key)) return 'exists';
   const conf = confidenceOf(p.rule, p.confidence);
   let out = 'skipped';
-  if (conf < threshold()) {
+  // p.ask — сам не делает в любом случае (например, сообщению Наблюдателя больше 2 дней)
+  if (conf < threshold() || p.ask) {
     const h = toHypothesis(p, conf);
     out = h && q.addHyp.run(nowIso(), h.key, h.rule, h.kind, h.target, JSON.stringify(h.data), h.confidence).changes ? 'asked' : 'exists';
   } else if (isDry()) {
@@ -692,6 +710,7 @@ function toHypothesis(p, conf) {
   if (p.kind === 'field') return { key: p.key, rule: p.rule, kind: 'field', target: p.target, confidence: conf, data: { ...d, values: [{ value: String(d.value), from: d.from, ...(d.note ? { note: d.note } : {}) }], best: String(d.value) } };
   if (p.kind === 'pay') return { key: p.key, rule: p.rule, kind: 'pay', target: p.target, confidence: conf, data: { pay: d.pay, rentals: d.variants, nonePct: d.nonePct, best: d.rentalKey } };
   if (p.kind === 'expense') return { key: p.key, rule: p.rule, kind: 'expense', target: p.target, confidence: conf, data: { expense: d.expense, cars: d.variants, nonePct: d.nonePct, best: String(d.vehicleId) } };
+  if (p.kind === 'obs') return { key: p.key, rule: p.rule, kind: 'obs', target: p.target, confidence: conf, data: { ...d, best: 'fix' } };
   return null;
 }
 
@@ -723,6 +742,8 @@ export async function recheckAnalyst(now = Date.now()) {
       const v = getVehicle(d.vehicleId);
       if (v && String(v[d.field] ?? '') !== String(d.value)) verdict = 'wrong';
       else if (age > FIELD_OK_MS) verdict = 'ok';
+    } else if (a.kind === 'obs') {
+      verdict = obsVerdict(a, d, now);
     }
     if (!verdict) continue;
     q.verdict.run(verdict, nowIso(), a.id);
@@ -767,6 +788,8 @@ export function startAnalyst() {
     try {
       await leaveDryOnce();
       await scanAnalyst();
+      // 11:00, 14:00, 17:00, 20:00 — проверка записей Наблюдателя (задача «Статусы» роли Аналитика)
+      if (analystOn() && analystTasks().status) await observerTick(proposeNow);
       if (n++ % 12 === 0) await recheckAnalyst();
     } catch (err) { console.error('Analyst run failed:', err.message); }
   };
@@ -934,7 +957,9 @@ export async function analystRunRoute(staff, req, res) {
   if (!analystOn()) throw new HttpError(409, 'analyst_off');
   await leaveDryOnce();
   const out = await scanAnalyst();
+  // «Проверить сейчас» — и записи Наблюдателя (только ещё не проверенные)
+  const observer = analystTasks().status ? await checkObserver({ propose: proposeNow }) : null;
   await recheckAnalyst();
   await freshProblems();
-  sendJson(res, 200, { ok: true, ...out });
+  sendJson(res, 200, { ok: true, ...out, observer });
 }
