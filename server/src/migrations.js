@@ -1878,7 +1878,8 @@ export const MIGRATIONS = [
   { version: 47, name: 'Предоплата брони ниже правил: список владельцу и админу', up: prepayReviews },
   { version: 48, name: 'Договоры из отчётов рабочей группы: какой отчёт в каком договоре', up: groupContracts },
   { version: 49, name: 'Бронь с сайта через WhatsApp или Telegram: черновик заявки с кодом', up: siteDrafts },
-  { version: 50, name: 'Агент: своя цена брони, запрос выплаты комиссии (аванс), куда переводить', up: agentOwnPrice }
+  { version: 50, name: 'Агент: своя цена брони, запрос выплаты комиссии (аванс), куда переводить', up: agentOwnPrice },
+  { version: 51, name: 'Агент: аванс комиссии по брони, долг, сдача наличных в счёт долга', up: agentAdvances }
 ];
 
 /**
@@ -2197,6 +2198,17 @@ function agentOwnPrice(db) {
     CREATE INDEX IF NOT EXISTS agent_payout_requests_source ON agent_payout_requests (source_id);
     CREATE INDEX IF NOT EXISTS agent_payout_requests_open ON agent_payout_requests (state) WHERE state IN ('open', 'wait');
   `);
+}
+
+/**
+ * Миграция 51: аванс комиссии агенту и долг. agent_commissions.op_id — бронь портала, по которой начислено;
+ * agent_payouts.advance_key — по какой брони или аренде выплачен аванс (advance = 1, пока она не закончилась);
+ * agent_cash.debt — сколько из сданных батов ушло в счёт долга агента (выплатили авансом больше, чем начислилось)
+ */
+function agentAdvances(db) {
+  addColumns(db, 'agent_commissions', [['op_id', 'INTEGER']]);
+  addColumns(db, 'agent_payouts', [['advance_key', 'TEXT']]);
+  addColumns(db, 'agent_cash', [['debt', 'REAL NOT NULL DEFAULT 0']]);
 }
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

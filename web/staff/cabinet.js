@@ -63,7 +63,9 @@
       form: { name: '', phone: '', type: '', model: '', from: '', to: '', comment: '' },
       pay: { amount: '', date: '', method: '', note: '' },
       // Приём наличных от агента: открытая форма (staffId) и её поля
-      cashOpen: null, cash: { amount: '', currency: 'THB', kept: '', note: '' }, cashMsg: null
+      cashOpen: null, cash: { amount: '', currency: 'THB', kept: '', note: '' }, cashMsg: null,
+      // Запрос выплаты комиссии агентом: поля формы (null — ещё не трогали: по умолчанию вся сумма) и ответ
+      ask: { amount: null, payoutTo: null, note: '' }, askMsg: null, asking: false
     };
     // Ноль — «0 ฿», а не прочерк: «к выплате 0» — это ответ, а не «нет данных»
     const money = (n) => (Number(n) ? ctx.money(n) : '0 ฿');
@@ -101,6 +103,7 @@
         ${renderStats(d)}
         <div class="cab-grid">
           <div class="cab-col">
+            ${d.payout ? renderPayout(d) : ''}
             ${renderRequests(d)}
             ${d.cash?.length ? renderCash(d) : ''}
             ${renderMoney(d)}
@@ -132,14 +135,68 @@
     function renderStats(d) {
       const c = d.commission;
       const tile = (label, value, cls = '') => `<div class="card cab-stat ${cls}"><span>${esc(label)}</span><b>${esc(value)}</b></div>`;
+      const p = d.payout;
       return `<div class="cab-stats">
-        ${tile(t('cab.balance'), money(c.balance), 'cab-stat--main')}
+        ${tile(t('cab.balance'), money(p ? p.accruedDue : c.balance), 'cab-stat--main')}
+        ${tile(t('cab.pending'), money(p ? p.expected : c.pending))}
         ${tile(t('cab.accrued'), money(c.accrued))}
         ${tile(t('cab.paid'), money(c.paid))}
-        ${tile(t('cab.pending'), money(c.pending))}
-        ${tile(t('cab.requests'), String(d.requests.length))}
+        ${p?.debt > 0 ? tile(t('cab.po.debt'), money(p.debt), 'cab-stat--debt') : tile(t('cab.requests'), String(d.requests.length))}
         ${tile(t('cab.visits30'), String(d.visits.days30))}
       </div>`;
+    }
+
+    /** Что за бронь или аренда: «ADV 350 #1234 · 10.12–19.12» */
+    const whatOf = (x) => [x.model || '', x.plates?.length ? `#${x.plates.join(', #')}` : '', `${dm(x.from)}–${dm(x.to)}`].filter(Boolean).join(' · ');
+
+    /**
+     * «💸 Выплата комиссии»: сколько можно запросить сейчас и из чего это складывается (начислено,
+     * авансы по броням и арендам, долг), форма запроса для самого агента, открытый запрос, последние
+     */
+    function renderPayout(d) {
+      const p = d.payout;
+      const lines = [];
+      if (p.accruedDue > 0) lines.push(`<li><span>${esc(t('cab.po.lineAccrued'))}</span><b>${esc(money(p.accruedDue))}</b></li>`);
+      for (const x of p.items) {
+        const extra = [t('cab.po.commission', { sum: money(x.commission) }), x.paid != null ? t('cab.po.clientPaid', { sum: money(x.paid) }) : '',
+          x.advancePaid ? t('cab.po.advPaid', { sum: money(x.advancePaid) }) : ''].filter(Boolean).join(' · ');
+        lines.push(`<li><span>${esc(whatOf(x))}<small>${esc(extra)}</small></span><b>${x.available ? esc(money(x.available)) : '—'}</b></li>`);
+      }
+      if (p.debt > 0) lines.push(`<li class="cab-po__debt"><span>${esc(t('cab.po.lineDebt'))}</span><b>−${esc(money(p.debt))}</b></li>`);
+      const how = (r) => t(`cab.po.how.${r.state === 'cancelled' ? 'cancel' : r.doneHow || 'transfer'}`);
+      const recent = p.recent.map((r) => `<li>${esc(dmy((r.doneAt || r.createdAt).slice(0, 10)))} · <b>${esc(money(r.state === 'done' ? r.doneAmount : r.amount))}</b> — ${esc(how(r))}</li>`).join('');
+      let body = '';
+      if (p.open) {
+        body = `<div class="cab-po__open" role="status">
+          <b>${esc(p.open.state === 'wait' ? t('cab.po.wait', { sum: money(p.open.amount), date: dm(p.open.waitUntil) }) : t('cab.po.open', { sum: money(p.open.amount), date: dmy(p.open.createdAt.slice(0, 10)) }))}</b>
+          ${p.canAsk && p.open.state === 'open' ? `<button type="button" class="btn btn--small" data-cab-pocancel="${p.open.id}">${esc(t('cab.po.cancel'))}</button>` : ''}
+        </div>`;
+      } else if (p.canAsk && p.available > 0) {
+        const f = st.ask;
+        body = `<form class="cab-pay" data-cab-ask novalidate>
+          <div class="cab-pay__grid">
+            <label class="field"><span>${esc(t('cab.po.amount'))}</span><input class="search" name="amount" inputmode="numeric" value="${esc(f.amount ?? String(p.available))}"></label>
+            <label class="field"><span>${esc(t('cab.po.to'))}</span><input class="search" name="payoutTo" maxlength="300" placeholder="${esc(t('cab.po.toPh'))}" value="${esc(f.payoutTo ?? p.payoutTo)}"></label>
+            <label class="field cab-pay__wide"><span>${esc(t('cab.po.note'))}</span><input class="search" name="note" maxlength="300" value="${esc(f.note)}"></label>
+          </div>
+          <div class="cab-actions">
+            <button type="submit" class="btn btn--primary btn--small"${st.asking ? ' disabled' : ''}>💸 ${esc(t('cab.po.ask'))}</button>
+          </div>
+          <p class="cab-tip">${esc(t('cab.po.askTip'))}</p>
+        </form>`;
+      } else if (p.canAsk) {
+        body = `<p class="cab-muted">${esc(t(p.items.length || p.recent.length ? 'cab.po.nothingPaid' : 'cab.po.nothing'))}</p>`;
+      }
+      return `
+        <section class="card cab-sec cab-po" aria-labelledby="cab-po">
+          <h3 id="cab-po">💸 ${esc(t('cab.po.title'))}</h3>
+          <p class="cab-po__avail">${esc(t('cab.po.available'))} <b>${esc(money(p.availableIgnoringOpen))}</b></p>
+          ${lines.length ? `<ul class="cab-po__lines">${lines.join('')}</ul>` : ''}
+          ${!p.canAdvance ? `<p class="cab-muted">${esc(t('cab.po.noAdvance'))}</p>` : ''}
+          ${body}
+          ${st.askMsg ? `<p class="cab-msg cab-msg--${st.askMsg.kind}" role="status">${esc(st.askMsg.text)}</p>` : ''}
+          ${recent ? `<h4>${esc(t('cab.po.recent'))}</h4><ul class="cab-payouts">${recent}</ul>` : ''}
+        </section>`;
     }
 
     function renderLinks(d) {
@@ -238,7 +295,7 @@
         <tr><td>${dm(a.from)}–${dm(a.to)}</td><td>${esc(a.model || '—')}</td><td class="num">${esc(money(a.sum))}</td><td class="num cab-pctcol">${a.ownShare != null ? `<span title="${esc(t('cab.ownShare', { sum: money(a.ownShare) }))}">✏️</span>` : `${a.percent}%`}</td><td class="num"><b>${esc(money(a.amount))}</b></td></tr>`).join('');
       const pays = d.payouts.map((p) => `
         <li>
-          <b>${esc(money(p.amount))}</b> · ${esc(dmy(p.date))}${p.method ? ` · ${esc(p.method === 'kept_cash' ? t('cab.keptCash') : p.method)}` : ''}${p.note ? ` · ${esc(p.note)}` : ''}
+          <b>${esc(money(p.amount))}</b> · ${esc(dmy(p.date))}${p.method ? ` · ${esc(METHOD[p.method] ? t(METHOD[p.method]) : p.method)}` : ''}${p.advance ? ` · <span class="pill">${esc(t('cab.po.advance'))}</span>` : ''}${p.note ? ` · ${esc(p.note)}` : ''}
           ${d.canPay ? `<button type="button" class="link cab-danger" data-cab-paydel="${p.id}">${esc(t('cab.payDelete'))}</button>` : ''}
         </li>`).join('');
       const pay = st.pay;
@@ -269,6 +326,9 @@
         </section>`;
     }
 
+    // Способ выплаты словами (старые выплаты — как записали)
+    const METHOD = { kept_cash: 'cab.keptCash', debt_return: 'cab.m.debt', transfer: 'cab.m.transfer', cash: 'cab.m.cash', card: 'cab.m.card' };
+
     /** Сумма в валюте: баты — как везде, остальные — «100 USD» */
     const cur = (v, c) => (c === 'THB' ? money(v) : `${new Intl.NumberFormat('en-US').format(v)} ${c}`);
     const curList = (obj) => Object.entries(obj || {}).map(([c, v]) => cur(v, c)).join(' · ') || '0 ฿';
@@ -279,7 +339,7 @@
         const open = d.canAcceptCash && st.cashOpen === a.staffId;
         const f = st.cash;
         const list = a.handovers.slice(0, 6).map((h) => `
-          <li>${esc(dmy(h.at.slice(0, 10)))} · ${h.amount ? `${esc(t('cab.cash.handed'))} <b>${esc(cur(h.amount, h.currency))}</b>` : ''}${h.amount && h.kept ? ' · ' : ''}${h.kept ? `${esc(t('cab.cash.keptOne'))} <b>${esc(money(h.kept))}</b>` : ''}${h.note ? ` · ${esc(h.note)}` : ''}${h.by ? ` <span class="cab-muted">· ${esc(t('cab.cash.by', { name: h.by }))}</span>` : ''}
+          <li>${esc(dmy(h.at.slice(0, 10)))} · ${h.amount ? `${esc(t('cab.cash.handed'))} <b>${esc(cur(h.amount, h.currency))}</b>` : ''}${h.amount && h.kept ? ' · ' : ''}${h.kept ? `${esc(t('cab.cash.keptOne'))} <b>${esc(money(h.kept))}</b>` : ''}${h.debt ? ` (${esc(t('cab.cash.debtOne', { sum: money(h.debt) }))})` : ''}${h.note ? ` · ${esc(h.note)}` : ''}${h.by ? ` <span class="cab-muted">· ${esc(t('cab.cash.by', { name: h.by }))}</span>` : ''}
             ${d.canAcceptCash ? `<button type="button" class="link cab-danger" data-cab-cashdel="${h.id}">${esc(t('cab.payDelete'))}</button>` : ''}</li>`).join('');
         const form = open ? `
           <form class="cab-pay" data-cab-cash="${a.staffId}" novalidate>
@@ -302,7 +362,8 @@
             <div class="cab-cash__tiles">
               <div class="card cab-stat"><span>${esc(t('cab.cash.onHand'))}</span><b>${esc(curList(a.onHand))}</b></div>
               <div class="card cab-stat"><span>${esc(t('cab.cash.due'))}</span><b>${esc(money(a.commissionDue))}</b></div>
-              <div class="card cab-stat"><span>${esc(t('cab.cash.keep'))}</span><b>${esc(money(a.keep))}</b></div>
+              ${a.debt > 0 ? `<div class="card cab-stat cab-stat--debt"><span>${esc(t('cab.po.debt'))}</span><b>${esc(money(a.debt))}</b></div>`
+                : `<div class="card cab-stat"><span>${esc(t('cab.cash.keep'))}</span><b>${esc(money(a.keep))}</b></div>`}
               <div class="card cab-stat cab-stat--main"><span>${esc(t('cab.cash.toOffice'))}</span><b>${esc(curList(a.toOffice))}</b></div>
             </div>
             ${a.lastHandover ? `<p class="cab-muted">${esc(t('cab.cash.last', { at: dmy(a.lastHandover.slice(0, 10)) }))}</p>` : ''}
@@ -395,6 +456,37 @@
       }
     }
 
+    const ASK_ERR = { payout_open: 'cab.po.err.open', above_available: 'cab.po.err.above', bad_amount: 'cab.err.amount', no_cabinet: 'cab.noCabinet' };
+
+    async function askPayout() {
+      const p = st.data.payout;
+      st.asking = true;
+      st.askMsg = null;
+      ctx.rerender();
+      try {
+        await api('/agent/payout/request', { body: { amount: st.ask.amount ?? String(p.available), payoutTo: st.ask.payoutTo ?? p.payoutTo, note: st.ask.note } });
+        st.ask = { amount: null, payoutTo: null, note: '' };
+        st.askMsg = { kind: 'ok', text: t('cab.po.sent') };
+        await load();
+      } catch (err) {
+        st.askMsg = { kind: 'error', text: t(ASK_ERR[err.code] || 'cab.err.failed') };
+      }
+      st.asking = false;
+      ctx.rerender();
+    }
+
+    async function cancelAsk(id) {
+      if (!window.confirm(t('cab.po.cancelConfirm'))) return;
+      try {
+        await api('/agent/payout/cancel', { body: { id } });
+        st.askMsg = null;
+        await load();
+      } catch {
+        st.askMsg = { kind: 'error', text: t('cab.err.failed') };
+        ctx.rerender();
+      }
+    }
+
     const CASH_ERR = { bad_amount: 'cab.err.amount', kept_above_commission: 'cab.cash.errKept', no_cabinet: 'cab.noCabinet', unknown_agent: 'cab.cash.errAgent' };
 
     /** Открыть форму: по умолчанию «сдаёт всё, что должен офису», комиссию оставляет себе */
@@ -446,13 +538,14 @@
 
     function onClick(event) {
       if (calc.onClick(event)) return true;
-      const el = event.target.closest('[data-cab-copy], [data-cab-qr], [data-cab-qrdl], [data-cab-season], [data-cab-paydel], [data-cab-close], [data-cab-url], [data-cab-cashopen], [data-cab-cashcancel], [data-cab-cashdel]');
+      const el = event.target.closest('[data-cab-copy], [data-cab-qr], [data-cab-qrdl], [data-cab-season], [data-cab-paydel], [data-cab-close], [data-cab-url], [data-cab-cashopen], [data-cab-cashcancel], [data-cab-cashdel], [data-cab-pocancel]');
       if (!el) return false;
       const d = el.dataset;
       if ('cabUrl' in d) { el.select(); return true; }
       if (d.cabCopy) { copy(d.cabCopy, el); return true; }
       if (d.cabQrdl) { downloadQr(st.data.links[d.cabQrdl], `qr-${st.data.source.code}-${d.cabQrdl}`); return true; }
       if (d.cabPaydel) { deletePayout(Number(d.cabPaydel)); return true; }
+      if (d.cabPocancel) { cancelAsk(Number(d.cabPocancel)); return true; }
       if (d.cabCashopen) { openCash(Number(d.cabCashopen)); return true; }
       if (d.cabCashdel) { deleteCash(Number(d.cabCashdel)); return true; }
       if ('cabCashcancel' in d) { st.cashOpen = null; st.cashMsg = null; ctx.rerender(); return true; }
@@ -466,9 +559,9 @@
     function onInput(event) {
       if (calc.onInput(event)) return true;
       const el = event.target;
-      const form = el.closest('[data-cab-form], [data-cab-pay], [data-cab-cash]');
+      const form = el.closest('[data-cab-form], [data-cab-pay], [data-cab-cash], [data-cab-ask]');
       if (!form || !el.name) return false;
-      (form.matches('[data-cab-form]') ? st.form : form.matches('[data-cab-cash]') ? st.cash : st.pay)[el.name] = el.value;
+      (form.matches('[data-cab-form]') ? st.form : form.matches('[data-cab-cash]') ? st.cash : form.matches('[data-cab-ask]') ? st.ask : st.pay)[el.name] = el.value;
       return true;
     }
 
@@ -492,10 +585,11 @@
     }
 
     function onSubmit(event) {
-      const form = event.target.closest('[data-cab-form], [data-cab-pay], [data-cab-cash]');
+      const form = event.target.closest('[data-cab-form], [data-cab-pay], [data-cab-cash], [data-cab-ask]');
       if (!form) return false;
       event.preventDefault();
-      if (form.matches('[data-cab-cash]')) saveCash(Number(form.dataset.cabCash));
+      if (form.matches('[data-cab-ask]')) { if (!st.asking) askPayout(); }
+      else if (form.matches('[data-cab-cash]')) saveCash(Number(form.dataset.cabCash));
       else if (form.matches('[data-cab-form]')) { if (!st.sending) send(); }
       else savePayout();
       return true;
@@ -503,7 +597,7 @@
 
     /** Фоновое обновление не трогает вкладку, пока заполняют форму */
     function canRefresh() {
-      return !document.activeElement?.closest?.('.cab input, .cab textarea, .cab select') && !st.sending;
+      return !document.activeElement?.closest?.('.cab input, .cab textarea, .cab select') && !st.sending && !st.asking;
     }
 
     return { load, render, onClick, onInput, onChange, onSubmit, canRefresh, previewSource: () => st.source };

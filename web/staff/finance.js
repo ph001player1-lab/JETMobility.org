@@ -58,7 +58,9 @@
       preset: 'month', data: null, failed: false, loading: false, sort: 'revenue', opsAll: false, upload: null,
       wsOnlyAll: false, groupOnlyAll: false, debtsAll: false, withheldAll: false, loansOpen: false, loansMsg: null,
       disc: null, discAll: false, discMsg: null, receipts: null, receiptsAll: false, ai: null, aiAll: false, aiNoMoney: false, aiPortalAll: false,
-      now: null, agOpen: null, agMsg: null
+      now: null, agOpen: null, agMsg: null,
+      // Запросы выплаты комиссии агентам: список, открытая форма (id запроса и как закрыть), поля, фото чека
+      ap: null, apOpen: null, apHow: null, apForm: { amount: '', method: 'transfer', note: '' }, apPhoto: null, apMsg: null, apBusy: false
     };
     // Сверка с бухгалтером: свой период (день, неделя, месяц, свои даты) и выбранный день
     const rc = {
@@ -118,8 +120,13 @@
       daily?.load();
       rent?.load();
       api('/finance/now').then((x) => { st.now = x; ctx.rerender(); }).catch(() => null);
+      loadAgentPay();
       loadRecon();
       return loadPeriod();
+    }
+
+    function loadAgentPay() {
+      return api('/agent/payout/requests').then((x) => { st.ap = x; ctx.rerender(); }).catch(() => { st.ap = null; });
     }
 
     async function loadPeriod() {
@@ -420,6 +427,101 @@
           <thead><tr><th>${trRu('Агент')}</th><th class="fin-num">${trRu('На руках')}</th><th class="fin-num">${trRu('Комиссия к получению')}</th><th class="fin-num">${trRu('Оставляет себе')}</th><th class="fin-num">${trRu('Вернуть в офис')}</th><th></th></tr></thead>
           <tbody>${rows}</tbody>
         </table></div>`;
+    }
+
+    /* ------------------------------------------- Выплаты агентам (запросы из кабинета) */
+
+    const AP_HOW = { transfer: trRu('переведено'), cash: trRu('зачтено из наличных агента'), cancel: trRu('агент отменил'), later: trRu('после окончания аренды') };
+    const AP_ERR = {
+      above_request: 'Больше, чем просил агент.', above_available: 'Больше, чем агенту сейчас причитается (аренду могли сократить или отменить).',
+      not_enough_cash: 'У агента на руках меньше наших батов, чем эта сумма.', later_only_advance: '«После окончания аренды» — только для аванса.',
+      already_closed: 'Этот запрос уже закрыт.', read_only: 'Закрыть запрос может финансист, владелец или админ.', bad_amount: 'Впишите сумму.'
+    };
+    const apWhat = (l) => [l.model || '', (l.plates || []).length ? `#${l.plates.join(', #')}` : '', `${day(l.from)} — ${day(l.to)}`].filter(Boolean).join(' · ');
+
+    /**
+     * «🤝 Выплаты агентам»: агент запросил выплату в кабинете — у финансиста задача, здесь он её закрывает:
+     * «Перевёл» (сумма, способ, фото чека), «Зачёл из наличных агента», для аванса — «После окончания аренды»
+     */
+    function renderAgentPay() {
+      const ap = st.ap;
+      if (!ap || (!ap.open.length && !ap.recent.length)) return '';
+      const cards = ap.open.map((r) => {
+        const lines = r.lines.map((l) => (l.kind === 'accrued' ? `<li>${trRu('Начислено (закончившиеся аренды)')}: <b>${esc(baht(l.amount))}</b></li>`
+          : l.kind === 'debt' ? `<li class="fin-less">${trRu('Минус долг агента')}: <b>${esc(baht(l.amount))}</b></li>`
+            : `<li>${trRu('Аванс')}: ${esc(apWhat(l))} — ${trRu('аренда')} ${esc(baht(l.rent))}, ${trRu('клиент заплатил')} ${esc(baht(l.paid))}, ${trRu('комиссия')} ${esc(baht(l.commission))} → <b>${esc(baht(l.amount))}</b></li>`)).join('');
+        const open = ap.canClose && st.apOpen === r.id;
+        const f = st.apForm;
+        const form = open ? `<form class="fin-agform" data-fin-ap="${r.id}" data-how="${st.apHow}" novalidate>
+            ${st.apHow === 'transfer' ? `
+              <label class="field"><span>${trRu('Сумма, ฿')}</span><input class="search" name="amount" inputmode="numeric" value="${esc(f.amount || String(r.amount))}"></label>
+              <label class="field"><span>${trRu('Способ')}</span><select class="search" name="method">${[['transfer', trRu('Перевод')], ['cash', trRu('Наличные из кассы')], ['card', trRu('Карта')]].map(([k, l]) => `<option value="${k}"${f.method === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+              <label class="field"><span>${trRu('Фото чека')}</span><input type="file" accept="image/*" data-fin-apphoto>${st.apPhoto ? `<span class="muted jr-small">✓ ${trRu('фото выбрано')}</span>` : ''}</label>`
+              : st.apHow === 'cash' ? `
+              <label class="field"><span>${trRu('Сумма, ฿')}</span><input class="search" name="amount" inputmode="numeric" value="${esc(f.amount || String(Math.min(r.amount, r.cashThb)))}"></label>`
+                : `<p class="muted jr-small">${trRu('Агент увидит «выплата после окончания аренды». В этот день запрос снова придёт вам задачей.')}</p>`}
+            <label class="field"><span>${trRu('Заметка')}</span><input class="search" name="note" maxlength="300" value="${esc(f.note)}"></label>
+            <div class="fin-agform__btns"><button type="submit" class="btn btn--primary btn--small"${st.apBusy ? ' disabled' : ''}>${trRu('Записать')}</button><button type="button" class="btn btn--small" data-fin-apcancel>${trRu('Отмена')}</button></div>
+          </form>` : '';
+        const buttons = ap.canClose && !open && r.state === 'open' ? `<div class="fin-ap__btns">
+            <button type="button" class="btn btn--primary btn--small" data-fin-apopen="${r.id}" data-how="transfer">💸 ${trRu('Перевёл')}</button>
+            <button type="button" class="btn btn--small" data-fin-apopen="${r.id}" data-how="cash"${r.cashThb > 0 ? '' : ' disabled'}>🤝 ${trRu('Зачёл из наличных агента')}</button>
+            ${r.canLater ? `<button type="button" class="btn btn--small" data-fin-apopen="${r.id}" data-how="later">⏳ ${trRu('После окончания аренды')}</button>` : ''}
+          </div>` : '';
+        return `<li class="fin-ap">
+          <div class="fin-ap__head"><b>${esc(r.agent)}</b>${r.source && r.source !== r.agent ? ` <span class="muted">· ${esc(r.source)}</span>` : ''} — <b class="fin-more">${esc(baht(r.amount))}</b>
+            <span class="muted jr-small">${esc(when(r.createdAt))}</span>
+            ${r.state === 'wait' ? `<span class="pill">⏳ ${trRu('после')} ${esc(day(r.waitUntil))}</span>` : ''}</div>
+          <ul class="fin-ap__lines">${lines}</ul>
+          <p class="muted jr-small">${trRu('Наличных батов у агента')}: <b>${esc(baht(r.cashThb))}</b> · ${trRu('Куда переводить')}: ${r.payoutTo ? `<b>${esc(r.payoutTo)}</b>` : trRu('не указано — спросите агента')}${r.note ? ` · «${esc(r.note)}»` : ''}</p>
+          ${buttons}${form}
+        </li>`;
+      }).join('');
+      const recent = ap.recent.slice(0, 5).map((r) => `<li>${esc(when(r.doneAt || r.createdAt))} · ${esc(r.agent)} — <b>${esc(baht(r.state === 'done' ? r.doneAmount : r.amount))}</b>, ${esc(AP_HOW[r.state === 'cancelled' ? 'cancel' : r.doneHow] || '')}${r.doneBy ? ` <span class="muted">· ${esc(r.doneBy)}</span>` : ''}</li>`).join('');
+      return section('agentpay', `🤝 ${trRu('Выплаты агентам')}${ap.open.length ? ` (${ap.open.length})` : ''}`,
+        `${st.apMsg ? status(st.apMsg) : ''}${cards ? `<ul class="fin-ap__list">${cards}</ul>` : `<p class="muted">${trRu('Открытых запросов нет.')}</p>`}
+        ${recent ? `<h4>${trRu('Закрытые за 30 дней')}</h4><ul class="fin-ap__recent">${recent}</ul>` : ''}`,
+        trRu('Агент запрашивает выплату в своём кабинете: начисленное за закончившиеся аренды или аванс по брони, которая ещё идёт. Владельцу и админу приходит уведомление, финансисту — задача. Выплата запишется в кабинет агента и в расходы «Комиссия агентам».'));
+    }
+
+    async function photoData(file) {
+      const src = await (window.createImageBitmap ? createImageBitmap(file) : new Promise((ok, fail) => {
+        const img = new Image();
+        img.onload = () => ok(img);
+        img.onerror = fail;
+        img.src = URL.createObjectURL(file);
+      }));
+      const w = src.width || src.naturalWidth;
+      const h = src.height || src.naturalHeight;
+      const scale = Math.min(1, 1600 / Math.max(w, h));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(w * scale));
+      canvas.height = Math.max(1, Math.round(h * scale));
+      const g = canvas.getContext('2d');
+      g.fillStyle = '#ffffff';
+      g.fillRect(0, 0, canvas.width, canvas.height);
+      g.drawImage(src, 0, 0, canvas.width, canvas.height);
+      src.close?.();
+      return canvas.toDataURL('image/jpeg', 0.85);
+    }
+
+    function saveAgentPay(form) {
+      const e = form.elements;
+      const how = form.dataset.how;
+      const body = { id: Number(form.dataset.finAp), how, note: e.note?.value || '' };
+      if (how !== 'later') body.amount = e.amount?.value || '';
+      if (how === 'transfer') { body.method = e.method?.value || 'transfer'; if (st.apPhoto) body.photo = st.apPhoto; }
+      st.apBusy = true;
+      ctx.rerender();
+      send('/agent/payout/close', JSON.stringify(body), 'application/json')
+        .then(() => {
+          st.apOpen = null; st.apHow = null; st.apPhoto = null; st.apForm = { amount: '', method: 'transfer', note: '' };
+          st.apMsg = { kind: 'ok', text: how === 'later' ? trRu('Записано: аванс — после окончания аренды. Агенту придёт уведомление.') : trRu('Записано. Выплата — в кабинете агента и в расходах.') };
+          loadAgentPay();
+          loadPeriod();
+        })
+        .catch((err) => { st.apMsg = { kind: 'error', text: trRu(AP_ERR[err.code] || 'Не получилось. Попробуйте ещё раз.') }; })
+        .finally(() => { st.apBusy = false; ctx.rerender(); });
     }
 
     const AG_ERR = {
@@ -1465,7 +1567,7 @@
       const presets = PRESETS.map(([id, label]) => `<button type="button" class="chip" data-fin-preset="${id}" aria-pressed="${st.preset === id}">${esc(label)}</button>`).join('');
       const d = st.data;
       // Сверху — всегда: 4 цифры, валюта в кассе, сверка с бухгалтером (у неё свой период)
-      const top = `${daily ? daily.render() : ''}${renderNow()}${renderVault()}${d ? renderDuplicates(d) : ''}${renderRecon()}
+      const top = `${daily ? daily.render() : ''}${renderAgentPay()}${renderNow()}${renderVault()}${d ? renderDuplicates(d) : ''}${renderRecon()}
         <h2 class="fin-rest__title">${trRu('Разделы за период')}</h2><div class="chips">${presets}</div>`;
       if (st.failed) return `<div class="fin">${top}<div class="empty">${esc(st.failed)}</div></div>`;
       if (!d) return `<div class="fin">${top}<div class="empty">${trRu('Загружаем…')}</div></div>`;
@@ -1543,6 +1645,14 @@
         send('/finance/ai-log/retry', JSON.stringify({ id: aiRetry.dataset.finAiretry }), 'application/json').then(() => setTimeout(load, 4000)).catch(() => load());
         return true;
       }
+      const apOpen = el.closest('[data-fin-apopen]');
+      if (apOpen) {
+        st.apOpen = Number(apOpen.dataset.finApopen); st.apHow = apOpen.dataset.how; st.apMsg = null; st.apPhoto = null;
+        st.apForm = { amount: '', method: 'transfer', note: '' };
+        ctx.rerender();
+        return true;
+      }
+      if (el.closest('[data-fin-apcancel]')) { st.apOpen = null; st.apHow = null; st.apPhoto = null; ctx.rerender(); return true; }
       const agOpen = el.closest('[data-fin-agopen]');
       if (agOpen) { st.agOpen = Number(agOpen.dataset.finAgopen); st.agMsg = null; ctx.rerender(); return true; }
       if (el.closest('[data-fin-agcancel]')) { st.agOpen = null; st.agMsg = null; ctx.rerender(); return true; }
@@ -1635,6 +1745,18 @@
     function onChange(event) {
       if (daily && daily.onChange(event)) return true;
       if (rent && rent.onChange(event)) return true;
+      // Выплата агенту: фото чека — сжатое JPEG; поля формы — в черновик (переживут перерисовку)
+      const apPhoto = event.target.closest?.('[data-fin-apphoto]');
+      if (apPhoto) {
+        const file = apPhoto.files?.[0];
+        if (file) {
+          photoData(file).then((data) => { st.apPhoto = data; st.apMsg = null; }).catch(() => { st.apMsg = { kind: 'error', text: trRu('Не получилось прочитать фото.') }; })
+            .finally(() => ctx.rerender());
+        }
+        return true;
+      }
+      const apField = event.target.closest?.('[data-fin-ap]');
+      if (apField && event.target.name) { st.apForm[event.target.name] = event.target.value; return true; }
       const rdate = event.target.closest?.('[data-fin-rdate]');
       if (rdate) { pickDay(rdate.value); return true; }
       const rfrom = event.target.closest?.('[data-fin-rfrom], [data-fin-rto]');
@@ -1659,6 +1781,8 @@
 
     function onSubmit(event) {
       if (rent && rent.onSubmit(event)) return true;
+      const apf = event.target.closest?.('[data-fin-ap]');
+      if (apf) { event.preventDefault(); if (!st.apBusy) saveAgentPay(apf); return true; }
       const ag = event.target.closest?.('[data-fin-agcash]');
       if (ag) { event.preventDefault(); saveAgentCash(ag); return true; }
       const form = event.target.closest?.('[data-fin-loans]');

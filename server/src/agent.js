@@ -42,8 +42,9 @@ import { mailEnabled, sendMail } from './mail.js';
 import { escapeHtml, VEHICLE_TYPES } from './format.js';
 import { todayIso } from './dates.js';
 import { tail9, ownClientTails, isOwnClient } from './agentClients.js';
+import { percentOf, ownPriceShare, ownShareFor, rentalCommission, balanceOf, expectedOf, settleAdvances, payoutPicture, availableOf, payoutRequestsOf } from './agentMoney.js';
 
-export { ownClientTails, isOwnClient };
+export { ownClientTails, isOwnClient, ownPriceShare, ownShareFor, rentalCommission };
 
 const DAY_MS = 86400000;
 const ACCRUE_EVERY_MS = 60 * 60 * 1000;
@@ -68,13 +69,12 @@ const q = {
     AND created_at >= ? AND created_at < ?`),
   accruedBetween: db.raw.prepare('SELECT COALESCE(SUM(amount), 0) n FROM agent_commissions WHERE source_id = ? AND accrued_at >= ? AND accrued_at < ?'),
   lastActive: db.raw.prepare('SELECT MAX(day) d FROM staff_activity WHERE email = ?'),
-  opForm: db.raw.prepare('SELECT form FROM op_drafts WHERE id = ?'),
   accrueOwn: db.raw.prepare('UPDATE agent_commissions SET own_share = ? WHERE key = ?'),
+  accrueOp: db.raw.prepare('UPDATE agent_commissions SET op_id = ? WHERE key = ?'),
   lastLogin: db.raw.prepare('SELECT MAX(created_at) at FROM staff_sessions WHERE email = ?')
 };
 
 const round = (n) => Math.round(Number(n) || 0);
-const percentOf = (s) => (s?.costType === 'commission' ? Number(s.costValue) || 0 : 0);
 const phoneTail = (phone) => {
   const digits = String(phone || '').replace(/\D/g, '');
   return digits.length >= 4 ? digits.slice(-4) : null;
@@ -96,6 +96,11 @@ const TEXTS = {
     marked: '🤝 <b>Вам записана бронь</b>: {what}, {dates}. Комиссия — после возврата техники, с суммы аренды.',
     unmarked: '🤝 Бронь {what}, {dates} больше не записана на вас.',
     subjectMarked: 'Вам записана бронь {what}', subjectUnmarked: 'Бронь {what} снята с вас',
+    asked: '🕓 <b>Запрос выплаты {amount} отправлен</b>. Финансист переведёт или зачтёт из наличных, вам придёт сообщение.',
+    paidDone: '💸 <b>Комиссия выплачена: {amount}</b> ({how}).',
+    paidLater: '⏳ <b>Аванс {amount} выплатят после окончания аренды</b> — после {date}.',
+    howTransfer: 'перевод', howCash: 'из ваших наличных',
+    subjectAsked: 'Запрос выплаты {amount}', subjectPaid: 'Комиссия выплачена: {amount}', subjectLater: 'Аванс {amount} — после {date}',
     link: '👉 Ваш кабинет: {url}'
   },
   en: {
@@ -109,6 +114,11 @@ const TEXTS = {
     marked: '🤝 <b>A booking is now yours</b>: {what}, {dates}. Commission — after the vehicle is returned, from the rent.',
     unmarked: '🤝 The booking {what}, {dates} is no longer yours.',
     subjectMarked: 'Booking {what} is yours', subjectUnmarked: 'Booking {what} removed from you',
+    asked: '🕓 <b>Payout request {amount} sent</b>. The accountant will transfer it or offset it from your cash; you will get a message.',
+    paidDone: '💸 <b>Commission paid: {amount}</b> ({how}).',
+    paidLater: '⏳ <b>The advance {amount} will be paid after the rental ends</b> — after {date}.',
+    howTransfer: 'transfer', howCash: 'from your cash',
+    subjectAsked: 'Payout request {amount}', subjectPaid: 'Commission paid: {amount}', subjectLater: 'Advance {amount} — after {date}',
     link: '👉 Your cabinet: {url}'
   },
   th: {
@@ -122,6 +132,11 @@ const TEXTS = {
     marked: '🤝 <b>บันทึกการจองเป็นของคุณแล้ว</b>: {what}, {dates} ค่าคอมมิชชั่นคิดหลังคืนรถ จากค่าเช่า',
     unmarked: '🤝 การจอง {what}, {dates} ไม่ได้เป็นของคุณแล้ว',
     subjectMarked: 'การจอง {what} เป็นของคุณ', subjectUnmarked: 'ยกเลิกการจอง {what} จากคุณ',
+    asked: '🕓 <b>ส่งคำขอรับเงิน {amount} แล้ว</b> ฝ่ายบัญชีจะโอนหรือหักจากเงินสดของคุณ คุณจะได้รับข้อความ',
+    paidDone: '💸 <b>จ่ายค่าคอมมิชชั่นแล้ว: {amount}</b> ({how})',
+    paidLater: '⏳ <b>เงินล่วงหน้า {amount} จะจ่ายหลังสิ้นสุดการเช่า</b> — หลัง {date}',
+    howTransfer: 'โอน', howCash: 'จากเงินสดของคุณ',
+    subjectAsked: 'คำขอรับเงิน {amount}', subjectPaid: 'จ่ายค่าคอมมิชชั่นแล้ว: {amount}', subjectLater: 'เงินล่วงหน้า {amount} — หลัง {date}',
     link: '👉 หน้าของคุณ: {url}'
   }
 };
@@ -181,21 +196,6 @@ export function agentPriceTerms(staff) {
   return { percent: percentOf(s), ownPrice: s.ownPrice !== false };
 }
 
-/** Доля компании при «Своей цене»: прайс × (100 − %) (при 0 % — весь прайс) */
-export const ownPriceShare = (list, percent) => round((Number(list) || 0) * (100 - (Number(percent) || 0)) / 100);
-
-/**
- * Доля компании за аренду при «Своей цене»: на фактические дни — пропорционально дням брони
- * (аренду сократили или продлили). agentPrice — из формы брони { share, days }
- */
-export function ownShareFor(agentPrice, rentalDaysActual) {
-  const share = Number(agentPrice?.share) || 0;
-  const days = Number(agentPrice?.days) || 0;
-  if (!share) return 0;
-  if (!days || !rentalDaysActual || rentalDaysActual === days) return round(share);
-  return round((share * rentalDaysActual) / days);
-}
-
 /* ------------------------------------------------------ Начисление комиссии */
 
 let accruing = null;
@@ -207,31 +207,6 @@ let accruing = null;
 export function accrueCommissions(now = Date.now()) {
   if (!accruing) accruing = doAccrue(now).finally(() => { accruing = null; });
   return accruing;
-}
-
-/** «Своя цена» брони агента (из формы брони) или null */
-function agentPriceOf(opId) {
-  if (!opId) return null;
-  try {
-    const p = JSON.parse(q.opForm.get(opId)?.form || '{}')?.agentPrice;
-    return p?.mode === 'own' && Number(p.share) > 0 ? p : null;
-  } catch { return null; }
-}
-
-/** Дней аренды по датам (как в брони: 10.12–19.12 — 9 суток) */
-const daysOf = (from, to) => (from && to ? Math.max(1, Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS)) : 0);
-
-/**
- * Комиссия агента за аренду: обычный % от суммы аренды или «Своя цена» — сумма аренды минус доля
- * компании (на фактические дни), не меньше 0. { amount, percent, share }
- */
-export function rentalCommission(rental, percent) {
-  const own = agentPriceOf(rental.opId);
-  if (own) {
-    const share = ownShareFor(own, daysOf(rental.from, rental.to));
-    return { amount: Math.max(0, round(rental.rent - share)), percent: own.percent ?? percent, share };
-  }
-  return { amount: round((rental.rent * percent) / 100), percent, share: null };
 }
 
 async function doAccrue(now) {
@@ -252,10 +227,13 @@ async function doAccrue(now) {
         const info = q.accrue.run(key, s.id, r.id, rental.model, rental.plates.join(', '), rental.from, rental.to, rental.rent, percent, amount, nowIso());
         if (!info.changes) continue;
         if (share !== null) q.accrueOwn.run(share, key);
+        if (rental.opId) q.accrueOp.run(rental.opId, key);
         if (!fresh.has(s.id)) fresh.set(s.id, []);
         fresh.get(s.id).push({ ...rental, sum: rental.rent, amount });
       }
     }
+    // Авансы по закончившимся арендам — в счёт начисленного; по отменённым броням — в долг
+    try { settleAdvances(s, expectedOf(s, rentals)); } catch (err) { console.error(`Agent source #${s.id}: advances not settled:`, err.message); }
   }
   db.setSetting('agent_commissions_init', '1');
   let count = 0;
@@ -295,14 +273,6 @@ function cabinetSource(staff, url) {
   const s = sourceById(staff.sourceId);
   if (!s) throw new HttpError(404, 'unknown_source');
   return { source: s, preview: false };
-}
-
-function balanceOf(sourceId) {
-  const accruals = q.accruals.all(sourceId);
-  const payouts = q.payouts.all(sourceId);
-  const accrued = accruals.reduce((sum, a) => sum + a.amount, 0);
-  const paid = payouts.reduce((sum, p) => sum + p.amount, 0);
-  return { accruals, payouts, accrued: round(accrued), paid: round(paid), balance: round(accrued - paid) };
 }
 
 /** Цены для клиентов: все сезоны, по моделям (без особых цен отдельных машин) */
@@ -358,6 +328,24 @@ export function outsideAgents({ from, to }, now = Date.now()) {
   return { list };
 }
 
+/**
+ * Блок «Выплата комиссии» в кабинете: ожидается, начислено, долг, сколько можно запросить сейчас,
+ * по каким броням и арендам; открытый запрос и последние. Запросить может только сам агент
+ */
+function payoutView(s, pay, staff, preview) {
+  const recent = payoutRequestsOf(s.id);
+  return {
+    expected: pay.expected, accruedDue: pay.accruedDue, debt: pay.debt, advanceOut: pay.advanceOut,
+    available: pay.available, availableIgnoringOpen: availableOf(pay),
+    canAdvance: s.canAdvance !== false, payoutTo: s.payoutTo || '',
+    canAsk: !preview && Boolean(staff?.sourceId) && staff.sourceId === s.id,
+    items: pay.items.map((x) => ({ key: x.key, kind: x.kind, model: x.model, plates: x.plates, from: x.from, to: x.to, rent: x.rent, paid: x.paid,
+      commission: x.commission, advancePaid: x.advancePaid, available: x.available })),
+    open: recent.find((r) => r.state === 'open' || r.state === 'wait') || null,
+    recent: recent.filter((r) => r.state !== 'open' && r.state !== 'wait').slice(0, 3)
+  };
+}
+
 export async function agentCabinet(staff, req, res, url) {
   sendJson(res, 200, await agentCabinetData(staff, url));
 }
@@ -369,11 +357,17 @@ export async function agentCabinetData(staff, url) {
   if (!preview && TEXTS[lang]) db.setSetting(`agent_lang:${staff.email}`, lang);
 
   let rentals = new Map();
+  let rentalsOk = true;
   try {
     rentals = await requestRentals();
   } catch (err) {
+    rentalsOk = false;
     console.error('Agent cabinet rentals failed:', err.message);
   }
+  // Ожидается (брони и аренды, что не закончились), авансы по ним, долг
+  const expected = expectedOf(s, rentals);
+  if (rentalsOk) settleAdvances(s, expected);
+  const pay = payoutPicture(s, expected, s.canAdvance !== false);
   const { accruals, payouts, accrued, paid, balance } = balanceOf(s.id);
   const accruedKeys = new Set(accruals.map((a) => a.key));
   const percent = percentOf(s);
@@ -403,10 +397,13 @@ export async function agentCabinetData(staff, url) {
     source: { id: s.id, name: s.name, kind: s.kind, code: s.code, active: s.active },
     links: sourceLinks(s),
     visits: { days30: q.visits.get(s.code, since30).n, total: q.visits.get(s.code, '0000-00-00').n },
-    commission: { percent, accrued, paid, balance, pending: round(pending) },
+    commission: { percent, accrued, paid, balance, pending: round(Math.max(pending, pay.expected)) },
+    // Запрос выплаты: начислено к выплате, долг, ожидается, сколько можно запросить сейчас
+    payout: payoutView(s, pay, staff, preview),
     accruals: accruals.map((a) => ({ requestId: a.request_id, model: a.model, from: a.date_from, to: a.date_to, sum: a.sum, percent: a.percent, amount: a.amount, at: a.accrued_at,
       ownShare: a.own_share ?? null })),
-    payouts: payouts.map((p) => ({ id: p.id, amount: p.amount, date: p.paid_on, method: p.method || '', note: p.note || '', by: p.by_name || p.by_email || '' })),
+    payouts: payouts.map((p) => ({ id: p.id, amount: p.amount, date: p.paid_on, method: p.method || '', note: p.note || '', by: p.by_name || p.by_email || '',
+      advance: Boolean(p.advance) })),
     requests,
     // Наличные на руках: свои — агенту вне офиса; в просмотре — у каждого агента источника
     cash: preview ? agentsOfSource(s.id).filter(outsideAgent).map(agentCash) : isExternal(staff) ? [agentCash(staff)] : [],
@@ -515,8 +512,8 @@ export async function agentPayoutDelete(staff, req, res) {
   const row = q.payout.get(Number(id) || 0);
   if (!row) throw new HttpError(404, 'unknown_payout');
   q.deletePayout.run(row.id);
-  // Выплата «оставил из наличных» — эти деньги снова у агента на руках (сдача кассы без неё)
-  db.raw.prepare('UPDATE agent_cash SET kept = 0, payout_id = NULL WHERE payout_id = ?').run(row.id);
+  // Выплата «оставил из наличных» или «в счёт долга» — сдача кассы снова без неё
+  db.raw.prepare('UPDATE agent_cash SET kept = 0, debt = 0, payout_id = NULL WHERE payout_id = ?').run(row.id);
   db.raw.prepare('UPDATE agent_cash SET deleted_at = ?, deleted_by = ? WHERE deleted_at IS NULL AND amount = 0 AND kept = 0').run(nowIso(), staff.name || staff.email);
   console.log(`Agent payout #${row.id} (${row.amount} THB, source #${row.source_id}) deleted by ${staff.email}`);
   sendJson(res, 200, { ok: true });
@@ -531,10 +528,13 @@ const qc = {
   one: db.raw.prepare('SELECT * FROM agent_cash WHERE id = ? AND deleted_at IS NULL'),
   add: db.raw.prepare(`INSERT INTO agent_cash (staff_email, staff_name, source_id, at, currency, amount, kept, payout_id, note, by_email, by_name)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-  remove: db.raw.prepare('UPDATE agent_cash SET deleted_at = ?, deleted_by = ? WHERE id = ?')
+  remove: db.raw.prepare('UPDATE agent_cash SET deleted_at = ?, deleted_by = ? WHERE id = ?'),
+  setDebt: db.raw.prepare('UPDATE agent_cash SET debt = ? WHERE id = ?'),
+  openRequest: db.raw.prepare("SELECT accrued FROM agent_payout_requests WHERE source_id = ? AND state IN ('open', 'wait') ORDER BY id DESC LIMIT 1")
 };
 const CASH_CURRENCIES = ['THB', 'USD', 'EUR', 'RUB'];
 const KEPT_METHOD = 'kept_cash';
+const DEBT_METHOD = 'debt_return';
 
 /** Агент вне офиса (роль с «🤝 Агент вне офиса»), активный */
 const outsideAgent = (s) => Boolean(s?.email) && s.active !== false && s.workStatus !== 'fired' && isExternal({ role: s.roleId });
@@ -554,19 +554,25 @@ export function agentCash(agent) {
   for (const e of email ? qc.expenses.all(email) : []) add(e.currency, -e.amount);
   const handovers = email ? qc.list.all(email) : [];
   for (const h of handovers) {
-    if (h.amount) add(h.currency, -h.amount);
+    // Часть сданных батов — в счёт долга: из наличных на руках её не вычитаем
+    if (h.amount) add(h.currency, -(h.amount - (h.debt || 0)));
     if (h.kept) add('THB', -h.kept);
   }
   const onHand = Object.fromEntries(Object.entries(hand).map(([c, v]) => [c, round(v)]).filter(([, v]) => v));
   const s = agent?.sourceId ? sourceById(agent.sourceId) : null;
-  const commissionDue = s ? Math.max(0, balanceOf(s.id).balance) : 0;
+  const balance = s ? balanceOf(s.id).balance : 0;
+  // Начисленное, которое агент уже попросил перевести, себе из наличных не оставляет
+  const asked = s ? (qc.openRequest.get(s.id)?.accrued || 0) : 0;
+  const commissionDue = Math.max(0, balance - asked);
+  // Долг (аванс больше начисленного) — тоже вернуть в офис
+  const debt = Math.max(0, -balance);
   const thb = Math.max(0, onHand.THB || 0);
   const keep = Math.min(commissionDue, thb);
-  const toOffice = Object.fromEntries(Object.entries(onHand).map(([c, v]) => [c, c === 'THB' ? thb - keep : Math.max(0, v)]).filter(([, v]) => v > 0));
+  const toOffice = Object.fromEntries(Object.entries(onHand).map(([c, v]) => [c, c === 'THB' ? thb - keep + debt : Math.max(0, v)]).filter(([, v]) => v > 0));
   return {
-    staffId: agent?.id || null, name: agent?.name || agent?.email || '', onHand, commissionDue, keep, toOffice,
+    staffId: agent?.id || null, name: agent?.name || agent?.email || '', onHand, commissionDue, debt, keep, toOffice,
     lastHandover: handovers[0]?.at || null,
-    handovers: handovers.slice(0, 20).map((h) => ({ id: h.id, at: h.at, currency: h.currency, amount: round(h.amount), kept: h.kept || 0, note: h.note || '', by: h.by_name || h.by_email || '' }))
+    handovers: handovers.slice(0, 20).map((h) => ({ id: h.id, at: h.at, currency: h.currency, amount: round(h.amount), kept: h.kept || 0, debt: round(h.debt || 0), note: h.note || '', by: h.by_name || h.by_email || '' }))
   };
 }
 
@@ -600,19 +606,24 @@ export async function agentCashHandover(staff, req, res) {
   if (kept && !s) throw new HttpError(400, 'no_cabinet');
   const note = clean(body.note, 300) || null;
   const at = nowIso();
+  // Долг агента (выплатили авансом больше, чем начислилось) закрывается сданными батами первым делом
+  const debtPart = currency === 'THB' && s ? Math.min(now.debt || 0, amount) : 0;
   let payoutId = null;
   db.raw.exec('BEGIN');
   try {
     if (kept) {
       payoutId = Number(q.addPayout.run(s.id, kept, todayIso(), KEPT_METHOD, note, staff.email, staff.name || staff.email, at).lastInsertRowid);
+    } else if (debtPart) {
+      payoutId = Number(q.addPayout.run(s.id, -debtPart, todayIso(), DEBT_METHOD, note, staff.email, staff.name || staff.email, at).lastInsertRowid);
     }
-    qc.add.run(agent.email, agent.name || agent.email, s?.id || null, at, currency, amount, kept, payoutId, note, staff.email, staff.name || staff.email);
+    const cashId = Number(qc.add.run(agent.email, agent.name || agent.email, s?.id || null, at, currency, amount, kept, payoutId, note, staff.email, staff.name || staff.email).lastInsertRowid);
+    if (debtPart) qc.setDebt.run(debtPart, cashId);
     db.raw.exec('COMMIT');
   } catch (err) {
     db.raw.exec('ROLLBACK');
     throw err;
   }
-  console.log(`Agent cash: ${agent.email} handed ${amount} ${currency}${kept ? `, kept ${kept} THB commission` : ''} — accepted by ${staff.email}`);
+  console.log(`Agent cash: ${agent.email} handed ${amount} ${currency}${kept ? `, kept ${kept} THB commission` : ''}${debtPart ? `, ${debtPart} THB against debt` : ''} — accepted by ${staff.email}`);
   const after = agentCash(agent);
   const money = (o) => Object.entries(o).map(([c, v]) => (c === 'THB' ? baht(v) : `${new Intl.NumberFormat('en-US').format(v)} ${c}`)).join(' + ') || baht(0);
   const given = currency === 'THB' ? baht(amount) : `${new Intl.NumberFormat('en-US').format(amount)} ${currency}`;

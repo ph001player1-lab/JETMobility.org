@@ -1633,6 +1633,19 @@ button.fin-cl__v:disabled { cursor: default; }
 .cab-pay h4 { margin: 0; }
 .cab-pay__grid { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 @media (max-width: 480px) { .cab-pay__grid { grid-template-columns: minmax(0, 1fr); } }
+.cab-pay__wide { grid-column: 1 / -1; }
+/* Выплата комиссии агенту: из чего складывается сумма, открытый запрос, долг */
+.cab-stat--debt { border-color: var(--rent); }
+.cab-stat--debt b { color: var(--rent); }
+.cab-po__avail { margin: 0; font-size: 14px; }
+.cab-po__avail b { font-size: 18px; color: var(--free); font-variant-numeric: tabular-nums; }
+.cab-po__lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }
+.cab-po__lines li { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+.cab-po__lines li span { min-width: 0; overflow-wrap: anywhere; }
+.cab-po__lines small { display: block; color: var(--muted); font-size: 12px; }
+.cab-po__lines b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cab-po__debt b { color: var(--rent); }
+.cab-po__open { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); }
 .cab-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
 
 .cab-form input[type="date"] { min-width: 0; width: 100%; }

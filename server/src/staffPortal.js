@@ -124,6 +124,7 @@ import { wabotPortalStatus, wabotPortalSettings, wabotPortalConfig, wabotPortalP
 import { groupStatusByPlate } from './journal/reconcile.js';
 import { discountsReport, discountsDecide, discountsReview, discountsSettingsRoute, discountProblems, canApprove as canApproveDiscount } from './discounts.js';
 import { prepayProblems, prepayReviewRoute } from './prepayReviews.js';
+import { payoutProblems, payoutRequestRoute, payoutCancelRoute, payoutCloseRoute, payoutListRoute } from './agentPayouts.js';
 import { backupRoute, backupDownload, backupSendNow } from './backup.js';
 import { kbRoute, kbSaveRoute, kbDeleteRoute, kbMoveRoute, kbDeliveryRoute } from './kb.js';
 import { rulesRoute, rulesCheckoutRoute, rulesDiscountsRoute, rulesPrepayRoute } from './companyRules.js';
@@ -1093,7 +1094,8 @@ async function requestDelete(staff, req, res) {
 }
 
 /** Строки только для владельца и админа: скидки «Вне прайса» и скидки агентов на одобрение (не в группы, не в push) */
-const bossProblems = (staff, lang) => (canApproveDiscount(staff) ? [...discountProblems(lang), ...prepayProblems(lang)] : []);
+// Агент запросил выплату — владельцу и админу уведомление (задача у финансиста)
+const bossProblems = (staff, lang) => (canApproveDiscount(staff) ? [...discountProblems(lang), ...prepayProblems(lang), ...payoutProblems(lang)] : []);
 
 async function dashboard(req, res, url) {
   const staff = await requireStaff(req);
@@ -1952,6 +1954,10 @@ const ROUTES = {
   'POST /api/staff/agent/request': signedIn(agentRequest),
   'POST /api/staff/agent/payout': signedIn(agentPayout),
   'POST /api/staff/agent/payout/delete': signedIn(agentPayoutDelete),
+  'POST /api/staff/agent/payout/request': signedIn(payoutRequestRoute),
+  'POST /api/staff/agent/payout/cancel': signedIn(payoutCancelRoute),
+  'POST /api/staff/agent/payout/close': signedIn(payoutCloseRoute),
+  'GET /api/staff/agent/payout/requests': signedIn(payoutListRoute),
   'POST /api/staff/agent/cash/handover': signedIn(agentCashHandover),
   'POST /api/staff/agent/cash/delete': signedIn(agentCashDelete),
   'GET /api/staff/investor': signedIn(investorCabinet),

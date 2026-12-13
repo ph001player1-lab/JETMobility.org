@@ -37,6 +37,7 @@ import { startMorningSummary } from './morning.js';
 import { startDailyReports } from './dailyReports.js';
 import { startServerStats, recordRequest, version, alertAdminsOnce } from './serverStats.js';
 import { startAgents } from './agent.js';
+import { startAgentPayouts } from './agentPayouts.js';
 import { startAgentMarks } from './agentMarks.js';
 import { startRequestLinks } from './requestLinks.js';
 import { startGroupContracts } from './groupContracts.js';
@@ -208,6 +209,8 @@ server.listen(config.port, () => {
   startServerStats();
   startMetrics();
   startAgents();
+  // Аванс агенту «после окончания аренды»: в день окончания — снова задача финансисту
+  startAgentPayouts();
   startAgentMarks();
   startRequestLinks();
   startGroupContracts();

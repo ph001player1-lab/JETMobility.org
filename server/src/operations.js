@@ -113,12 +113,12 @@ const q = {
 
 const CATEGORY_RU = {
   fuel: 'Топливо', repair: 'Ремонт и мастерская', wash: 'Мойка', delivery: 'Доставка и такси', office: 'Офис', insurance: 'Страховки',
-  tax: 'Налоги', ads: 'Реклама', it: 'IT и подписки', salary: 'Зарплата', overtime: 'Переработки сотрудников', owners: 'Выплаты владельцам машин', refunds: 'Возвраты за аренду',
+  tax: 'Налоги', ads: 'Реклама', it: 'IT и подписки', salary: 'Зарплата', overtime: 'Переработки сотрудников', owners: 'Выплаты владельцам машин', refunds: 'Возвраты за аренду', agents: 'Комиссия агентам',
   vehicles: 'Покупка машин и взносы', personal: 'Личные', other: 'Прочее'
 };
 const CATEGORY_EN = {
   fuel: 'Fuel', repair: 'Repair', wash: 'Wash', delivery: 'Delivery/taxi', office: 'Office', insurance: 'Insurance', tax: 'Tax', ads: 'Ads',
-  it: 'IT', salary: 'Salary', overtime: 'Staff overtime', owners: 'Owner payout', refunds: 'Refund', vehicles: 'Vehicle purchase', personal: 'Personal', other: 'Other'
+  it: 'IT', salary: 'Salary', overtime: 'Staff overtime', owners: 'Owner payout', refunds: 'Refund', agents: 'Agent commission', vehicles: 'Vehicle purchase', personal: 'Personal', other: 'Other'
 };
 
 // Кто какие операции проводит — opPerms.js
@@ -751,7 +751,7 @@ const careCall = (fn) => {
 const moneyDate = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && v <= todayIso() ? v : todayIso());
 
 /** Расход: в базу (бат по курсу), чек — файлом; в группу бухгалтера (или рабочую) — строкой «Expense:» с меткой портала */
-async function addExpense(e, staff, receipt = null) {
+export async function addExpense(e, staff, receipt = null) {
   const amount = num(e.amount);
   if (!(amount > 0)) throw new HttpError(400, 'bad_amount');
   const currency = /^[A-Z]{3}$/.test(String(e.currency || '')) ? e.currency : 'THB';

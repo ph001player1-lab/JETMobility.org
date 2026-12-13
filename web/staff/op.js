@@ -13,7 +13,7 @@
 
   const KINDS = ['booking', 'issue', 'return', 'swap', 'extend', 'service', 'expense', 'income', 'deposit_refund', 'payout'];
   const ICON = { booking: '🔖', issue: '🔑', return: '↩️', swap: '🔁', extend: '📅', service: '🔧', expense: '🧾', income: '💰', deposit_refund: '💵', payout: '👛' };
-  const CATEGORIES = ['fuel', 'repair', 'wash', 'delivery', 'office', 'insurance', 'tax', 'ads', 'it', 'salary', 'overtime', 'owners', 'refunds', 'vehicles', 'personal', 'other'];
+  const CATEGORIES = ['fuel', 'repair', 'wash', 'delivery', 'office', 'insurance', 'tax', 'ads', 'it', 'salary', 'overtime', 'owners', 'refunds', 'agents', 'vehicles', 'personal', 'other'];
   const CURRENCIES = ['THB', 'USD', 'EUR', 'RUB', 'GBP'];
   const ACTIONS = ['to_repair', 'from_repair', 'maintenance', 'mileage'];
   // Работы ТО — как в сервисной книжке (care.js)

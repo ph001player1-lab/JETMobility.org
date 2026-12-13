@@ -73,3 +73,15 @@ test('расчёт брони: строка комиссии «Своей цен
   // Обычный %: 10 % от аренды
   assert.equal(bookingCommission(9901, 20000, { role: 'owner' }, {}, 9).amount, 2000);
 });
+
+test('бронь 16–23 (8 суток включительно): доля компании не режется, пока аренда не изменилась', () => {
+  const now = new Date().toISOString();
+  const form = { bookFrom: '2027-01-16', bookTo: '2027-01-23', agentPrice: { mode: 'own', list: 19720, percent: 10, share: 17748, agent: 2972, days: 8 } };
+  const opId = Number(db.raw.prepare(`INSERT INTO op_drafts (staff_email, status, form, created_at, updated_at) VALUES ('agent@test.dev', 'done', ?, ?, ?)`)
+    .run(JSON.stringify(form), now, now).lastInsertRowid);
+  // Бронь как есть и аренда по договору 16 12:00 – 23 12:00 — те же дни
+  assert.equal(rentalCommission({ opId, rent: 20720, from: '2027-01-16', to: '2027-01-23' }, 10).amount, 2972);
+  assert.equal(rentalCommission({ opId, rent: 20720, from: '2027-01-16T12:00', to: '2027-01-23T12:00' }, 10).amount, 2972);
+  // Продлили на 2 дня (9 по датам против 7): доля 17 748 × 9 / 7 = 22 819
+  assert.equal(rentalCommission({ opId, rent: 25650, from: '2027-01-16', to: '2027-01-25' }, 10).share, 22819);
+});

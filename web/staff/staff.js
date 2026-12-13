@@ -1365,7 +1365,7 @@
     return renderPushBar();
   }
 
-  /** Ссылка из уведомления: /?open=requests — вкладка «Заявки», /?open=chat:<ключ> — разговор с клиентом */
+  /** Ссылка из уведомления: /?open=requests — вкладка «Заявки», /?open=chat:<ключ> — разговор с клиентом, /?open=finance:<раздел> */
   function openFromLink(url) {
     let target = '';
     try { target = new URL(url, location.origin).searchParams.get('open') || ''; } catch { return; }
@@ -1373,6 +1373,8 @@
     else if (target === 'alerts') openWarn();
     else if (target.startsWith('chat:')) bots.openChat({ key: target.slice(5) });
     else if (/^deal:\d+$/.test(target)) deals.open(Number(target.slice(5)));
+    // /?open=finance:agentpay — «Финансы», раздел (запрос выплаты агента)
+    else if (/^finance:[a-z]+$/.test(target) && tabs().some((x) => x.id === 'finance')) goProblem('finance', target.slice(8));
   }
 
   if ('serviceWorker' in navigator) {
