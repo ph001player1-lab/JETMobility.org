@@ -379,6 +379,11 @@ export function getFleet() {
   return loadFleet();
 }
 
+/** Цены «Прайса» из уже загруженного парка (без загрузки); null — парк ещё не загружен */
+export function pricingNow() {
+  return cache?.pricing || null;
+}
+
 /** Перечитать таблицу при следующем обращении (после правки с сайта сотрудников) */
 export function invalidateFleet() {
   if (cache) cache.loadedAt = 0;

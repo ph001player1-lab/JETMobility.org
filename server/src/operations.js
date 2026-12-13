@@ -44,10 +44,11 @@ import { todayIso } from './dates.js';
 import { getVehicle, vehicleByPlate, updateVehicleStats, setRepair } from './fleetStore.js';
 import { isSold } from './sold.js';
 import { invalidateFleet, getPortalSnapshot, getFleet, plateKey } from './fleet.js';
-import { quotePlate } from './pricing.js';
+import { quotePlate, TIER_LABELS } from './pricing.js';
+import { priceSnap } from './bookingCalcView.js';
 import { rentalDays } from './format.js';
 import { addStatusEvent, eventReport, handoverLine, setEventWa, invalidateStatuses, confirmAfterEvent, StatusError, eventsOfOp, undoEvent, freeOnDates } from './vehicleStatus.js';
-import { bookingExtras, bookingReport, CLIENT_PAY, HANDOVER, isThbDeposit, DEPOSIT_CURRENCIES } from './bookingExtras.js';
+import { bookingExtras, bookingReport, bookingCalc, CLIENT_PAY, HANDOVER, HELMET_MODES, HELMET_FREE, isThbDeposit, DEPOSIT_CURRENCIES } from './bookingExtras.js';
 import { deliveryPrices, DELIVERY_HOURS } from './kb.js';
 import { postFleetEvent, postMoneyEvent, postMoneyCopy } from './wabot.js';
 import { STAFF_PAY, MONEY_KINDS, payees, payeeOf, courierPicks, courierLine } from './payees.js';
@@ -224,6 +225,8 @@ export async function opQuote(staff, req, res, url) {
   if (!v || !iso.test(from) || !iso.test(to) || to < from) return sendJson(res, 200, { quote: null, delivery, agent });
   const { pricing } = await getFleet();
   const quote = quotePlate(pricing, plateKey(v.plate), from, to);
+  // Сезоны и ступень цены — для «🧮 Расчёт» в форме брони (как в калькуляторе)
+  const snap = priceSnap(pricing, v.plate, from, to);
   // Свободна ли техника на эти даты (правка брони — без её собственных дней)
   const free = await vehicleFree(v.id, from, to, Number(url.searchParams.get('opId')) || null);
   // Предоплата по правилам компании: сезон, срок, уровень клиента; сумма — от введённой (или по прайсу)
@@ -232,7 +235,8 @@ export async function opQuote(staff, req, res, url) {
     console.error('Prepay plan failed:', err.message);
     return null;
   });
-  sendJson(res, 200, { quote: { days: rentalDays(from, to), ...(quote || {}) }, delivery, free, agent, prepay });
+  sendJson(res, 200, { quote: { days: rentalDays(from, to), ...(quote || {}), ...(snap ? { tier: snap.tier, tierLabel: TIER_LABELS[snap.tier] || null, parts: snap.parts } : {}) },
+    delivery, free, agent, prepay });
 }
 
 /** Предоплата брони по правилам + уровень клиента из CRM (клиент из базы или по телефону) */
@@ -311,6 +315,15 @@ export function bookingMissing(f = {}) {
     if (!filled(f.returnFee)) return 'booking_return_fee_required';
     if (!bookingExtras({ returnPickup: 'yes', returnTime: f.returnTime })?.returnTime) return 'booking_return_time_required';
   }
+  // Шлемы: цена за шлем на всю аренду (500, 800, своя) или «Бесплатно» с причиной
+  if (Number(String(f.helmets ?? '').replace(/[^\d]/g, '')) > 0) {
+    if (!HELMET_MODES.includes(f.helmetMode)) return 'booking_helmet_price_required';
+    if (f.helmetMode === 'own' && !(Number(String(f.helmetPrice ?? '').replace(/[^\d]/g, '')) > 0)) return 'booking_helmet_price_required';
+    if (f.helmetMode === 'free' && !HELMET_FREE.includes(f.helmetFreeReason)) return 'booking_helmet_free_reason';
+    if (f.helmetMode === 'free' && f.helmetFreeReason === 'other' && !String(f.helmetFreeNote || '').trim()) return 'booking_helmet_free_note';
+  }
+  // Предоплата: сумма, которую клиент уже заплатил, или «0 — оплатит при получении» (пусто — нельзя)
+  if (!filled(f.paid)) return 'booking_prepaid_choose';
   return null;
 }
 
@@ -1117,29 +1130,34 @@ async function applyOp(kind, f, buffers, kinds, staff) {
     const total = int(f.total) || 0;
     // Предоплата может покрыть и доставку, и залог в батах — не больше всей суммы брони
     const ex = bookingExtras(f) || {};
-    const due = total + (ex.deliveryFee || 0) + (ex.returnFee || 0) + (ex.deposit && isThbDeposit(ex) ? ex.deposit : 0);
+    const due = total + (ex.deliveryFee || 0) + (ex.returnFee || 0) + (ex.helmetFee ? ex.helmetFee * ex.helmets : 0) + (ex.deposit && isThbDeposit(ex) ? ex.deposit : 0);
     if (total && paid > due) throw new HttpError(400, 'prepaid_over_total');
     const method = PAY_METHODS.includes(f.payMethod) ? f.payMethod : null;
     if (paid > 0 && !method) throw new HttpError(400, 'method_required');
     // Предоплата по правилам компании: меньше стандарта — только с причиной; ниже правил — владельцу и админу
     const plan = await bookingPrepay({ clientId: f.clientId, phone }, from, to, total);
     const check = prepayCheck(plan, paid);
-    const reason = check.reasonNeeded ? (PREPAY_REASONS.includes(f.prepayReason) ? f.prepayReason : null) : null;
+    // «Оплатит при получении» — только при предоплате 0
+    const reason = check.reasonNeeded ? (PREPAY_REASONS.includes(f.prepayReason) && !(f.prepayReason === 'onsite' && paid > 0) ? f.prepayReason : null) : null;
     if (check.reasonNeeded && !reason) throw new HttpError(400, 'prepay_reason_required');
     const reasonNote = reason ? text(f.prepayComment, 200) : '';
     if (reason === 'other' && !reasonNote) throw new HttpError(400, 'prepay_comment_required');
     f.prepay = { required: plan.required, why: plan.why, season: plan.season?.name || null, level: plan.level, standard: plan.standard, floor: plan.floor,
-      paid, below: check.below, under: check.under, reason, comment: reasonNote || null };
+      paid, below: check.below, under: check.under, reason, comment: reasonNote || null, onsite: paid === 0 };
+    // Цена по «Прайсу» на даты брони — сохраняем: прайс может поменяться, а расчёт брони — нет
+    f.priceSnap = priceSnap((await getFleet()).pricing, vehicle.plate, from, to);
     let m = null;
     if (paid > 0) {
       m = addCashMove({ dir: 'in', kind: 'booking', category: 'rent', amount: paid, currency: 'THB', method, vehicleId: vehicle.id, party: name, note: `предоплата брони ${from.slice(8, 10)}.${from.slice(5, 7)}–${to.slice(8, 10)}.${to.slice(5, 7)}` }, staff);
     }
-    // Сумма аренды, предоплата и остаток — строками, как в отчётах группы
-    const paidLine = [total ? `Total: ${moneyText(total, 'THB')}` : '', m ? `Prepaid: ${moneyText(m.amount, 'THB')}${method ? ` (${PAY_EN[method]})` : ''}` : '',
-      total ? `Left: ${moneyText(Math.max(0, total - paid), 'THB')}` : ''].filter(Boolean).join(' · ');
+    // Расчёт брони: аренда по сезонам, допы, предоплата, сколько взять при доставке (выдаче)
+    const calc = bookingCalc({ form: f, from, to, quote: f.priceSnap, prepaid: m ? m.amount : 0, prepaidMethod: method });
+    // Сумма аренды, предоплата и сколько взять — строками, как в отчётах группы
+    const paidLine = [total ? `Total: ${moneyText(calc.total, 'THB')}` : '', m ? `Prepaid: ${moneyText(m.amount, 'THB')}${method ? ` (${PAY_EN[method]})` : ''}` : '',
+      calc.total || calc.deposit ? `To collect: ${moneyText(calc.collect, 'THB')}${calc.collectForeign ? ` + ${calc.collectForeign.amount} ${calc.collectForeign.cur}` : ''}` : ''].filter(Boolean).join(' · ');
     // Отчёт в группу в формате компании: сутки, аренда, залог, доставка, итого, как заплатит, шлемы, контакт, менеджер
     const report = bookingReport({ vehicle: vehicle.clientModel || vehicleName(vehicle), plate: vehicle.plate, from, to, form: f, prepaid: m ? m.amount : 0, prepaidMethod: method,
-      clientName: name, clientPhone: phone, manager: staff.name || staff.email, agent: isExternal(staff), prepay: f.prepay });
+      clientName: name, clientPhone: phone, manager: staff.name || staff.email, agent: isExternal(staff), prepay: f.prepay, calc });
     // Фото брони (скриншот переписки и т. п.) — только в отчёт группы, в архив техники не идут
     done.push(await setStatus(vehicle, { kind: 'reserve', from, to, clientName: name, clientPhone: phone, note: [paidLine, text(f.note, 200)].filter(Boolean).join(' · ') }, staff, all, [], report));
     if (m) {
@@ -1199,7 +1217,7 @@ function prepayAfter(opId, form, staff, done) {
     done.push({ type: 'prepay_review', id: r.id, state: r.state });
   } catch (err) { console.error(`Booking #${opId}: prepay review not recorded:`, err.message); }
 }
-const PREPAY_REASON_RU = { regular: 'Постоянный клиент', haggle: 'Торг', friend: 'Друг или знакомый', short: 'Короткая аренда', other: 'Другое' };
+const PREPAY_REASON_RU = { regular: 'Постоянный клиент', haggle: 'Торг', friend: 'Друг или знакомый', short: 'Короткая аренда', onsite: 'Оплатит при получении', other: 'Другое' };
 
 /** Отклонили скидку брони агента — в брони цена по прайсу (как у договора) */
 setDecisionHandler((d) => {

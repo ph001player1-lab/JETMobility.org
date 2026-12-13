@@ -1091,6 +1091,13 @@
       const trips = readExtras(form).filter((e) => !TRIPS.includes(e.key));
       if (x.handover === 'delivery') trips.push({ key: 'delivery', thb: String(x.deliveryFee || 0), qty: 1, time: x.time || '', timeSet: true });
       if (x.returnPickup) trips.push({ key: 'pickup', thb: String(x.returnFee || 0), qty: 1, time: x.returnTime || '', timeSet: true });
+      // Шлемы с ценой из брони (500 / 800 / своя за всю аренду; «Бесплатно» — 0 ฿) — строкой доп. услуг
+      const helmetKeys = ['helmet500', 'helmet800', 'helmet'];
+      if (x.helmets && (x.helmetFree || x.helmetFee)) {
+        const key = x.helmetFree ? 'helmet' : x.helmetFee === 500 ? 'helmet500' : x.helmetFee === 800 ? 'helmet800' : 'helmet';
+        trips.splice(0, trips.length, ...trips.filter((e) => !helmetKeys.includes(e.key)));
+        trips.push({ key, thb: String(x.helmetFree ? 0 : x.helmetFee), qty: x.helmets });
+      }
       writeExtras(form, trips);
       drawExtras(form);
       // Сумма брони ниже прайса — «своя цена» (скидка, нужна причина); иначе это и есть аренда

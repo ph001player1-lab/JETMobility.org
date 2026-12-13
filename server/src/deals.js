@@ -39,7 +39,7 @@ import { vehiclePayments } from './vehiclePay.js';
 import { clientByContact } from './crm.js';
 import { todayIso } from './dates.js';
 import { cardAgent, refsOf, markOf, setMark, clearMark, agentsList, canSetAgent, canRemoveAgent, setDealResolver } from './agentMarks.js';
-import { opsRights } from './opsRegistry.js';
+import { opsRights, bookingCalcOf } from './opsRegistry.js';
 import { rentEndMs, isOverdue } from './rentRules.js';
 import { bookingExtras } from './bookingExtras.js';
 import { hiddenRefs, deletesOfPlate } from './statusHidden.js';
@@ -880,6 +880,12 @@ export async function dealRoute(staff, req, res, url) {
   if (canDeleteDeals(staff)) card.del = { block: deleteBlock(c) };
   // Бронь «от агента»: кто агент, вопрос «какой агент?», кнопки (agentMarks.js)
   card.agent = agentOfCard(c, staff);
+  // Бронь из «＋ Операция»: «🧮 Расчёт» — аренда по сезонам, допы, сколько взять (комиссия — владельцу, админу, агенту)
+  if (card.kind === 'booking') {
+    const opId = c.parts[c.parts.length - 1]?.opId;
+    const calc = opId ? bookingCalcOf(opId, staff) : null;
+    if (calc) card.calc = opts(staff).money ? calc : null;
+  }
   sendJson(res, 200, { card, canMoney: opts(staff).money, canEdit: can(staff, 'fleet.edit'), canFix: canFixDeals(staff) });
 }
 

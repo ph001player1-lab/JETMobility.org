@@ -55,13 +55,15 @@
         const x = b.extras;
         if (x) {
           const dep = x.deposit ? (!x.depositCur || x.depositCur === 'THB' ? ctx.money(x.deposit) : x.depositCur === 'RUB' ? `${x.deposit} ₽` : `${{ USD: '$', EUR: '€' }[x.depositCur] || ''}${x.deposit}`) : '';
-          const pay = [dep ? t('rq.bkDeposit', { sum: dep }) : '', x.deliveryFee ? t('rq.bkDelivery', { sum: ctx.money(x.deliveryFee) }) : '', x.returnFee ? t('rq.bkReturn', { sum: ctx.money(x.returnFee) }) : '',
+          // Есть «🧮 Расчёт» — залог и цены доставки там, тут только как заплатит клиент
+          const pay = [dep && !b.calc ? t('rq.bkDeposit', { sum: dep }) : '', x.deliveryFee && !b.calc ? t('rq.bkDelivery', { sum: ctx.money(x.deliveryFee) }) : '', x.returnFee && !b.calc ? t('rq.bkReturn', { sum: ctx.money(x.returnFee) }) : '',
             x.clientPay ? t('rq.bkPay', { how: t(`op.cpay.${x.clientPay}`) }) : ''].filter(Boolean).join(' · ');
           if (pay) lines.push(`💵 ${esc(pay)}`);
           const more = [x.handover === 'pickup' ? `🏢 ${esc(t('op.handover.pickup').replace(/^🏢\s*/, ''))}` : '', x.address ? `📍 ${esc(x.address)}` : '', x.time ? `🕒 ${esc(x.time)}` : '', x.helmets ? `🪖 ${esc(t('rq.helmets', { n: x.helmets }))}` : '',
             x.childSeat ? `👶 ${esc(t('rq.childSeat', { n: x.childSeat }))}` : ''].filter(Boolean).join(' · ');
           if (more) lines.push(more);
         }
+        if (b.calc && ctx.bookCalc) lines.push(ctx.bookCalc(b.calc));
       } else if (b?.state === 'cancelled') lines.push(`<span class="muted">🚫 ${esc(t('rq.bookingCancelled', { vehicle: b.vehicle || '' }))}</span>`);
       // Бронь или аренда, оформленная не из заявки (отчёт группы или портал) и привязанная к ней
       const l = d.linked;

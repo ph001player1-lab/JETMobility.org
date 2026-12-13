@@ -681,12 +681,14 @@
           ${ret ? `<p class="muted jr-small" data-op-rethint>${esc(retHint(f))}</p>` : ''}
         </div>
         <div class="dc-grid">
-          ${fld(t('op.prepaid'), inp('paid', f.paid, 'inputmode="numeric" placeholder="฿"'))}
-          ${fld(t('op.method'), paySel('payMethod', f.payMethod))}
+          ${fld(req(t('op.prepaid')), inp('paid', f.paid, 'inputmode="numeric" placeholder="฿"', miss('paid')))}
+          ${amount(f.paid) > 0 ? fld(t('op.method'), paySel('payMethod', f.payMethod)) : ''}
         </div>
+        <p class="muted jr-small">${esc(t('op.prepaidHint'))}</p>
+        <div class="chips"><button type="button" class="chip${onsite(f) ? ' active' : ''}" data-op-onsite>💵 ${esc(t('op.pp.onsite'))}</button></div>
         <div data-op-prepay>${prepayHtml(f)}</div>
-        <p class="muted jr-small" data-op-bookinfo>${esc(bookInfoText(f))}</p>
         ${bookingExtrasHtml(f)}
+        <div data-op-bookinfo>${bookInfoHtml(f)}</div>
         ${fld(t('op.bookNote'), inp('note', f.note))}`;
     }
     /**
@@ -719,7 +721,10 @@
 
     /* ---------------------------------------------- Предоплата брони по правилам компании */
 
-    const PP_REASONS = ['regular', 'haggle', 'friend', 'short', 'other'];
+    const PP_REASONS = ['regular', 'haggle', 'friend', 'short', 'onsite', 'other'];
+    // «0 — оплатит при получении»: предоплату не брали, клиент платит всё при доставке (выдаче)
+    const onsite = (f) => String(f.paid ?? '').trim() !== '' && amount(f.paid) === 0 && f.prepayReason === 'onsite';
+    const ppReasons = (f) => PP_REASONS.filter((r) => r !== 'onsite' || amount(f.paid) === 0);
     // Сумма, клиент, даты, техника — от них зависит предоплата по правилам
     const ppKeyOf = (f) => `${f.vehicleId}|${f.bookFrom}|${f.bookTo}|${amount(f.total)}|${f.clientId || ''}|${String(f.clientPhone || '').trim()}`;
     const quoteUrl = (f) => `/op/quote?vehicleId=${f.vehicleId}&from=${f.bookFrom}&to=${f.bookTo}&total=${amount(f.total) || ''}`
@@ -748,13 +753,13 @@
       const steps = p.steps.filter((s) => s.n - 1 >= p.start && !(p.locked && s.n - 1 > p.start));
       const paid = amount(f.paid);
       const chk = ppCheck(f);
-      const reasonMiss = st.bookTried && chk.below && !PP_REASONS.includes(f.prepayReason);
+      const reasonMiss = st.bookTried && chk.below && !ppReasons(f).includes(f.prepayReason);
       const other = chk.below && f.prepayReason === 'other';
       return `<div class="op-sub op-pp"><b>💳 ${esc(t('op.pp.title'))}</b>
         <p class="muted jr-small">${esc(t('op.pp.rule', { season: seasonName(p), days: p.days, sum: ctx.money(p.standard), level: t(`op.pp.lv.${p.level}`) }))} · ${rulesLink}</p>
         <div class="chips">${steps.map((s) => `<button type="button" class="chip${s.amount !== null && paid === s.amount && String(f.paid ?? '').trim() !== '' ? ' active' : ''}" data-op-pp="${s.amount ?? ''}">${'①②③'[s.n - 1] || ''} ${esc(stepLabel(s))}</button>`).join('')}</div>
         ${chk.below ? `<p class="jr-small"><b>${esc(t('op.pp.reason'))} *</b></p>
-          <div class="chips${reasonMiss ? ' op-missing' : ''}">${PP_REASONS.map((r) => `<button type="button" class="chip${f.prepayReason === r ? ' active' : ''}" data-op-ppr="${r}">${esc(t(`op.pp.r.${r}`))}</button>`).join('')}</div>
+          <div class="chips${reasonMiss ? ' op-missing' : ''}">${ppReasons(f).map((r) => `<button type="button" class="chip${f.prepayReason === r ? ' active' : ''}" data-op-ppr="${r}">${esc(t(`op.pp.r.${r}`))}</button>`).join('')}</div>
           ${other ? fld(`${t('op.pp.comment')} *`, inp('prepayComment', f.prepayComment, 'maxlength="200"', st.bookTried && !String(f.prepayComment || '').trim() ? ' op-missing' : ''), 'dc-wide') : ''}
           ${chk.under ? `<p class="muted jr-small">⚠️ ${esc(t(external() ? 'op.pp.underAgent' : 'op.pp.under'))}</p>` : ''}` : ''}
       </div>`;
@@ -778,27 +783,48 @@
     /** Перед «Подтвердить»: предоплата меньше правил — нужна причина (и своя причина для «Другое») */
     function prepayMissing(f) {
       if (!ppCheck(f).below) return null;
-      if (!PP_REASONS.includes(f.prepayReason)) return 'prepay_reason_required';
+      if (!ppReasons(f).includes(f.prepayReason)) return 'prepay_reason_required';
       if (f.prepayReason === 'other' && !String(f.prepayComment || '').trim()) return 'prepay_comment_required';
       return null;
     }
 
-    /** Что ещё к брони: шлемы (байк) или детское кресло (машина) */
+    const HELMET_MODES = ['500', '800', 'free', 'own'];
+    const HELMET_FREE = ['regular', 'long', 'gift', 'other'];
+    /** Что ещё к брони: шлемы (байк) — сколько и почём за всю аренду, или детское кресло (машина) */
     function bookingExtrasHtml(f) {
       const v = vehicles().find((x) => String(x.id) === String(f.vehicleId));
       const car = v?.type === 'car';
-      const num = (path, max) => `<select class="search" data-op-f="${path}">${Array.from({ length: max + 1 }, (_, i) => `<option value="${i}"${String(f[path] ?? 0) === String(i) ? ' selected' : ''}>${i}</option>`).join('')}</select>`;
+      const num = (path, max) => `<select class="search" data-op-f="${path}" data-op-rerender>${Array.from({ length: max + 1 }, (_, i) => `<option value="${i}"${String(f[path] ?? 0) === String(i) ? ' selected' : ''}>${i}</option>`).join('')}</select>`;
+      const helmets = (!v || !car) && amount(f.helmets) > 0;
+      const miss = st.bookTried && helmetMissing(f);
       return `<div class="op-sub"><b>${esc(t('op.bkExtras'))}</b>
         <div class="dc-grid">
           ${!v || !car ? fld(`🪖 ${t('op.helmets')}`, num('helmets', 4)) : ''}
           ${!v || car ? fld(`👶 ${t('op.childSeat')}`, num('childSeat', 3)) : ''}
         </div>
+        ${helmets ? `<p class="jr-small"><b>${esc(t('op.hm.price'))} *</b></p>
+          <div class="chips${miss === 'booking_helmet_price_required' && !f.helmetMode ? ' op-missing' : ''}">${HELMET_MODES.map((m) => `<button type="button" class="chip${f.helmetMode === m ? ' active' : ''}" data-op-hm="${m}">${esc(m === 'free' ? t('op.hm.free') : m === 'own' ? t('op.hm.own') : ctx.money(Number(m)))}</button>`).join('')}</div>
+          ${f.helmetMode === 'own' ? `<div class="dc-grid">${fld(`${t('op.hm.ownPrice')} *`, inp('helmetPrice', f.helmetPrice, 'inputmode="numeric" placeholder="฿"', miss === 'booking_helmet_price_required' ? ' op-missing' : ''))}</div>` : ''}
+          ${f.helmetMode === 'free' ? `<p class="jr-small"><b>${esc(t('op.hm.why'))} *</b></p>
+            <div class="chips${miss === 'booking_helmet_free_reason' ? ' op-missing' : ''}">${HELMET_FREE.map((r) => `<button type="button" class="chip${f.helmetFreeReason === r ? ' active' : ''}" data-op-hfr="${r}">${esc(t(`bk.hf.${r}`))}</button>`).join('')}</div>
+            ${f.helmetFreeReason === 'other' ? fld(`${t('op.pp.comment')} *`, inp('helmetFreeNote', f.helmetFreeNote, 'maxlength="120"', miss === 'booking_helmet_free_note' ? ' op-missing' : ''), 'dc-wide') : ''}` : ''}
+          <p class="muted jr-small">${esc(t('op.hm.hint'))}</p>` : ''}
         <p class="muted jr-small">${esc(t('op.bkExtrasHint'))}</p></div>`;
+    }
+    /** Шлемы есть — нужна цена: 500, 800, своя (больше 0) или бесплатно с причиной (как проверит сервер) */
+    function helmetMissing(f) {
+      const v = vehicles().find((x) => String(x.id) === String(f.vehicleId));
+      if (v?.type === 'car' || !(amount(f.helmets) > 0)) return null;
+      if (!HELMET_MODES.includes(f.helmetMode)) return 'booking_helmet_price_required';
+      if (f.helmetMode === 'own' && !(amount(f.helmetPrice) > 0)) return 'booking_helmet_price_required';
+      if (f.helmetMode === 'free' && !HELMET_FREE.includes(f.helmetFreeReason)) return 'booking_helmet_free_reason';
+      if (f.helmetMode === 'free' && f.helmetFreeReason === 'other' && !String(f.helmetFreeNote || '').trim()) return 'booking_helmet_free_note';
+      return null;
     }
     /** Обязательное поле брони пустое (0 — не пусто: «без залога», «доставка бесплатно») */
     function bookEmpty(f, path) {
       const v = String(f[path] ?? '').trim();
-      if (['total', 'deposit', 'deliveryFee', 'returnFee'].includes(path)) return v.replace(/[^\d]/g, '') === '';
+      if (['total', 'deposit', 'deliveryFee', 'returnFee', 'paid'].includes(path)) return v.replace(/[^\d]/g, '') === '';
       if (path === 'deliveryTime' || path === 'returnTime') return !/^\d{2}:\d{2}$/.test(v);
       return !v;
     }
@@ -807,6 +833,7 @@
       const need = ['total', 'deposit', 'clientPay', 'handover'];
       if (f.handover === 'delivery') need.push('deliveryFee', 'deliveryTime', 'deliveryAddress');
       if (f.returnPickup === 'yes') need.push('returnTime', 'returnFee');
+      need.push('paid');
       return need.find((k) => (k === 'clientPay' ? !CLIENT_PAY.includes(f.clientPay) : k === 'handover' ? !HANDOVER.includes(f.handover) : bookEmpty(f, k))) || null;
     }
     const minutes = (hhmm) => { const m = /^(\d{1,2}):(\d{2})/.exec(hhmm || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
@@ -885,23 +912,14 @@
     // Залог: баты, доллары, рубли, евро (не баты — отдельно от суммы в батах)
     const DEP_CURS = ['THB', 'USD', 'USDT', 'RUB', 'EUR'];
     const DEP_LABEL = ({ THB: '฿ THB', USD: '$ USD', USDT: '₮ USDT', RUB: '₽ RUB', EUR: '€ EUR' });
-    const CUR_SIGN = { USD: '$', EUR: '€', RUB: '₽' };
-    const depForeign = (n, cur) => (cur === 'RUB' ? `${n} ₽` : `${CUR_SIGN[cur] || ''}${n}`);
-    /** Под суммой: цена по «Прайсу» и сколько останется взять при выдаче */
-    function bookInfoText(f) {
-      const parts = [];
-      if (st.bookQuote?.total) parts.push(t('op.bookQuote', { days: st.bookQuote.days, sum: ctx.money(st.bookQuote.total) }));
-      else if (st.bookQuote) parts.push(t('op.bookNoPrice'));
-      // Всего к оплате: аренда + доставка + залог в батах; залог в долларах, рублях, евро — отдельно
-      const usd = f.depositCur && f.depositCur !== 'THB' ? amount(f.deposit) : 0;
-      const fee = (f.handover === 'pickup' ? 0 : amount(f.deliveryFee)) + (f.returnPickup === 'yes' ? amount(f.returnFee) : 0);
-      const sum = amount(f.total) + fee + (usd ? 0 : amount(f.deposit));
-      if (sum > 0 || usd) {
-        const plusUsd = usd ? depForeign(usd, f.depositCur) : '';
-        parts.push(t('op.bkTotal', { sum: [sum ? ctx.money(sum) : '', plusUsd].filter(Boolean).join(' + ') }));
-        parts.push(t('op.bookLeft', { sum: [ctx.money(Math.max(0, sum - amount(f.paid))), plusUsd].filter(Boolean).join(' + ') }));
-      }
-      return parts.join(' · ') || t('op.bookHint');
+    /** «🧮 Расчёт» под формой: аренда по сезонам «Прайса», допы, итого, предоплата, залог, сколько взять при доставке */
+    function bookInfoHtml(f) {
+      const calc = window.STAFF_BOOKCALC;
+      if (!calc || !f.vehicleId || !datesOk(f)) return `<p class="muted jr-small">${esc(t('op.bookHint'))}</p>`;
+      const paid = String(f.paid ?? '').trim() === '' ? null : amount(f.paid);
+      const c = calc.build(f, st.bookQuote, paid);
+      return `${st.bookQuote && !st.bookQuote.total ? `<p class="muted jr-small">${esc(t('op.bookNoPrice'))}</p>` : ''}
+        ${calc.html(c, { t, esc, money: ctx.money, seasonName: ctx.seasonName })}`;
     }
     /** Дней брони, как в договоре: с дня выдачи по день возврата включительно */
     function bookDays(f) {
@@ -930,7 +948,7 @@
     }
     function bookInfo() {
       const box = dlg?.querySelector('[data-op-bookinfo]');
-      if (box && st.draft?.form) box.textContent = bookInfoText(st.draft.form);
+      if (box && st.draft?.form) box.innerHTML = bookInfoHtml(st.draft.form);
     }
     /** Цена брони по «Прайсу»: подставляем, пока сумму не вписали руками */
     async function bookingQuote() {
@@ -1420,9 +1438,29 @@
       if (ppStep && st.draft?.form) {
         const f = st.draft.form;
         f.paid = ppStep.dataset.opPp || '0';
-        const input = dlg.querySelector('[data-op-f="paid"]');
-        if (input) input.value = f.paid;
-        st.dirty = true; scheduleSave(); bookInfo(); prepayBox();
+        if (amount(f.paid) > 0 && f.prepayReason === 'onsite') f.prepayReason = '';
+        st.dirty = true; scheduleSave(); render();
+        return;
+      }
+      // «0 — оплатит при получении»: предоплата 0, причина — «Оплатит при получении»
+      if (el.closest('[data-op-onsite]') && st.draft?.form) {
+        const f = st.draft.form;
+        if (onsite(f)) { f.paid = ''; f.prepayReason = ''; } else { f.paid = '0'; f.prepayReason = 'onsite'; }
+        st.dirty = true; scheduleSave(); render();
+        return;
+      }
+      const hm = el.closest('[data-op-hm]');
+      if (hm && st.draft?.form) {
+        st.draft.form.helmetMode = hm.dataset.opHm;
+        st.dirty = true; scheduleSave(); render();
+        if (hm.dataset.opHm === 'own') dlg.querySelector('[data-op-f="helmetPrice"]')?.focus();
+        return;
+      }
+      const hfr = el.closest('[data-op-hfr]');
+      if (hfr && st.draft?.form) {
+        st.draft.form.helmetFreeReason = hfr.dataset.opHfr;
+        st.dirty = true; scheduleSave(); render();
+        if (hfr.dataset.opHfr === 'other') dlg.querySelector('[data-op-f="helmetFreeNote"]')?.focus();
         return;
       }
       const ppReason = el.closest('[data-op-ppr]');
@@ -1466,10 +1504,16 @@
         if (el.dataset.opF === 'deliveryTime' && st.draft.form.kind === 'booking') { bookDelivery(); bookInfo(); }
         if (el.dataset.opF === 'returnFee' && st.draft.form.kind === 'booking') { st.draft.form.returnFeeAuto = false; const h = dlg.querySelector('[data-op-rethint]'); if (h) h.textContent = retHint(st.draft.form); }
         if (el.dataset.opF === 'returnTime' && st.draft.form.kind === 'booking') { bookReturn(); bookInfo(); }
-        if (['total', 'paid', 'perDay', 'deposit', 'deliveryFee', 'returnFee'].includes(el.dataset.opF)) bookInfo();
+        if (['total', 'paid', 'perDay', 'deposit', 'deliveryFee', 'returnFee', 'helmetPrice', 'helmetFreeNote'].includes(el.dataset.opF)) bookInfo();
         // Предоплата: другая сумма или телефон клиента — пересчитать по правилам; другая предоплата — причина
         if (['total', 'perDay', 'clientPhone'].includes(el.dataset.opF) && st.draft.form.kind === 'booking') { clearTimeout(ppTimer); ppTimer = setTimeout(loadPrepay, 500); }
-        if (el.dataset.opF === 'paid' && st.draft.form.kind === 'booking') prepayBox();
+        if (el.dataset.opF === 'paid' && st.draft.form.kind === 'booking') {
+          const f = st.draft.form;
+          const had = dlg.querySelector('[data-op-f="payMethod"]') !== null;
+          if (amount(f.paid) > 0 && f.prepayReason === 'onsite') f.prepayReason = '';
+          // Способ оплаты нужен только при предоплате больше 0 — поле появляется и пропадает
+          if (had !== amount(f.paid) > 0) { render(); dlg.querySelector('[data-op-f="paid"]')?.focus(); } else { prepayBox(); dlg.querySelector('[data-op-onsite]')?.classList.toggle('active', onsite(f)); }
+        }
         if (['bookFrom', 'bookTo'].includes(el.dataset.opF)) { if (st.draft.form.kind === 'booking') { bookPerDay(); bookInfo(); } clearTimeout(quoteTimer); quoteTimer = setTimeout(bookingQuote, 400); }
         // Агент выбирает даты до техники — список свободной на эти даты
         if (['bookFrom', 'bookTo'].includes(el.dataset.opF) && external() && st.draft.form.kind === 'booking' && !st.draft.form.vehicleId) { clearTimeout(freeTimer); freeTimer = setTimeout(loadAgentFree, 350); }
@@ -1578,6 +1622,14 @@
           st.msg = { kind: 'error', text: t(`op.err.bk_${miss}`) };
           render();
           dlg.querySelector(`[data-op-f="${miss}"]`)?.focus();
+          return;
+        }
+        const hmMiss = helmetMissing(st.draft.form);
+        if (hmMiss) {
+          st.bookTried = true;
+          st.msg = { kind: 'error', text: t(`op.err.${hmMiss}`) };
+          render();
+          dlg.querySelector('[data-op-hm]')?.scrollIntoView?.({ block: 'center' });
           return;
         }
         const pp = prepayMissing(st.draft.form);

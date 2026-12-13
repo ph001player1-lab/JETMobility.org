@@ -27,6 +27,7 @@
  * Хранится в форме операции брони; отсюда — в отчёт, карточку брони, заявку и договор при выдаче.
  */
 import { rentalDays } from './format.js';
+import { TIER_LABELS } from './pricing.js';
 
 // Залог — в батах, долларах, рублях или евро (в другой валюте его не складываем с батами)
 export const DEPOSIT_CURRENCIES = ['THB', 'USD', 'USDT', 'RUB', 'EUR'];
@@ -38,6 +39,9 @@ export const depositText = (amount, cur) => `${new Intl.NumberFormat('en-US').fo
 export const CLIENT_PAY = ['cash', 'transfer', 'usdt', 'card'];
 // Как клиент получит технику: привезём (доставка) или заберёт сам в офисе
 export const HANDOVER = ['delivery', 'pickup'];
+// Шлем — цена за шлем на всю аренду: 500, 800, своя или бесплатно (с причиной)
+export const HELMET_MODES = ['500', '800', 'own', 'free'];
+export const HELMET_FREE = ['regular', 'long', 'gift', 'other'];
 const CLIENT_PAY_EN = { cash: 'in cash', transfer: 'by transfer', usdt: 'in USDT', card: 'by card' };
 const PAY_EN = { cash: 'cash', transfer: 'transfer', card: 'card' };
 
@@ -79,10 +83,66 @@ export function bookingExtras(form = {}) {
     address: pickup ? '' : clean(form.deliveryAddress, 300),
     time: cleanTime(form.deliveryTime)
   };
+  // Цена шлема: за шлем на всю аренду; «бесплатно» — с причиной. Нет выбора (старые брони) — цена неизвестна
+  if (x.helmets) {
+    const mode = HELMET_MODES.includes(form.helmetMode) ? form.helmetMode : '';
+    if (mode === 'free') {
+      x.helmetFree = HELMET_FREE.includes(form.helmetFreeReason) ? form.helmetFreeReason : 'other';
+      x.helmetFreeNote = clean(form.helmetFreeNote, 120);
+    } else if (mode) x.helmetFee = mode === 'own' ? amount(form.helmetPrice, 1e5) : Number(mode);
+  }
   const out = {};
   for (const [k, v] of Object.entries(x)) if (v) out[k] = v;
   if (out.deposit) out.depositCur = DEPOSIT_CURRENCIES.includes(form.depositCur) ? form.depositCur : 'THB';
   return Object.keys(out).length ? out : null;
+}
+
+/** Шлемы брони в батах: { n, per, thb, free, note }; цена не указана (старые брони) — per: null */
+/** Шлемы брони — строкой доп. услуг договора (цена за шлем на всю аренду; «Бесплатно» — 0 ฿); цены нет — null */
+export function helmetExtra(x) {
+  if (!x?.helmets) return null;
+  if (x.helmetFree) return { key: 'helmet', thb: 0, qty: x.helmets };
+  if (!x.helmetFee) return null;
+  return { key: x.helmetFee === 500 ? 'helmet500' : x.helmetFee === 800 ? 'helmet800' : 'helmet', thb: x.helmetFee, qty: x.helmets };
+}
+
+export function helmetsOf(x) {
+  if (!x?.helmets) return null;
+  if (x.helmetFree) return { n: x.helmets, per: 0, thb: 0, free: x.helmetFree, note: x.helmetFreeNote || '' };
+  if (x.helmetFee) return { n: x.helmets, per: x.helmetFee, thb: x.helmets * x.helmetFee, free: null, note: '' };
+  return { n: x.helmets, per: null, thb: 0, free: null, note: '' };
+}
+
+/**
+ * «🧮 Расчёт» брони — в форме, карточке брони и отчёте группы:
+ * аренда по сезонам (как в калькуляторе), допы, итого, предоплата, залог и сколько взять при доставке (выдаче).
+ * quote — quoteDetail по «Прайсу» (или null); colors — Map(id сезона → цвет); prepaid — уже получено (касса).
+ */
+export function bookingCalc({ form = {}, from = null, to = null, quote = null, colors = null, prepaid = 0, prepaidMethod = null, at = null } = {}) {
+  const x = bookingExtras(form) || {};
+  const days = from && to ? rentalDays(from, to) : quote?.days || null;
+  const rent = amount(form.total, 1e8);
+  const parts = (quote?.parts || []).map((p) => ({ season: p.season, seasonId: p.seasonId ?? null, color: p.color || colors?.get(String(p.seasonId)) || null,
+    from: p.from, to: p.to, days: p.days, price: p.price, sum: p.sum }));
+  const extras = [];
+  if (isDelivery(x)) extras.push({ key: 'delivery', thb: x.deliveryFee || 0, time: x.time || '' });
+  if (x.returnPickup) extras.push({ key: 'pickup', thb: x.returnFee || 0, time: x.returnTime || '' });
+  const h = helmetsOf(x);
+  if (h) extras.push({ key: 'helmets', ...h });
+  const extrasThb = extras.reduce((a, e) => a + (e.thb || 0), 0);
+  const total = rent + extrasThb;
+  const paid = Math.max(0, Math.round(Number(prepaid) || 0));
+  const thbDeposit = x.deposit && isThbDeposit(x) ? x.deposit : 0;
+  const collect = Math.max(0, total + thbDeposit - paid);
+  return {
+    at: at || null, days, tier: quote ? quote.tier : null, tierLabel: quote ? TIER_LABELS[quote.tier] || null : null,
+    parts, list: quote?.total ?? null, rent, discount: quote?.total && rent < quote.total ? quote.total - rent : 0,
+    extras, extrasThb, total, prepaid: paid, prepaidMethod: paid ? prepaidMethod || null : null, onsite: paid === 0,
+    deposit: x.deposit || 0, depositCur: x.deposit ? x.depositCur : null,
+    // При доставке (или выдаче в офисе) взять: остаток аренды с допами + залог в батах; залог в валюте — отдельно
+    collect, collectDeposit: Math.min(thbDeposit, collect), collectForeign: x.deposit && !isThbDeposit(x) ? { amount: x.deposit, cur: x.depositCur } : null,
+    handover: isDelivery(x) ? 'delivery' : x.handover || ''
+  };
 }
 
 /** Бронь с доставкой: так выбрано, а в старых бронях (без выбора) — есть адрес или цена доставки */
@@ -92,7 +152,19 @@ const num = (n) => new Intl.NumberFormat('en-US').format(n);
 const thb = (n) => `${num(n)} thb`;
 const ddmmyy = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(2, 4)}` : '—');
 
-const PREPAY_REASON_EN = { regular: 'regular customer', haggle: 'negotiated', friend: 'friend', short: 'short rental', other: 'other' };
+const PREPAY_REASON_EN = { regular: 'regular customer', haggle: 'negotiated', friend: 'friend', short: 'short rental', onsite: 'pays on receipt', other: 'other' };
+const HELMET_FREE_EN = { regular: 'regular customer', long: 'long rental', gift: 'gift / promo', other: 'other' };
+// Сезоны «Прайса» в отчёте группы — по-английски (свои названия — как есть)
+const SEASON_EN = { 'пик': 'Peak', 'высокий': 'High', 'средний': 'Mid', 'низкий': 'Low' };
+const seasonEn = (name) => SEASON_EN[String(name || '').trim().toLowerCase()] || String(name || '').trim() || '—';
+/** «Helmets: 2 × 500 = 1,000 thb» / «Helmet: 1 — free (regular customer)» / «Helmets: 2 (price not set)» */
+function helmetLine(h) {
+  if (!h) return null;
+  const head = `${h.n === 1 ? 'Helmet' : 'Helmets'}: ${h.n}`;
+  if (h.free) return `${head} — free (${HELMET_FREE_EN[h.free] || h.free}${h.note ? `: ${clean(h.note, 80)}` : ''})`;
+  if (h.per) return `${head} × ${num(h.per)} = ${thb(h.thb)}`;
+  return `${head} (price not set)`;
+}
 
 /**
  * Отчёт о брони в группу (без метки портала — её добавит отправка).
@@ -100,22 +172,29 @@ const PREPAY_REASON_EN = { regular: 'regular customer', haggle: 'negotiated', fr
  */
 export function bookingReport(b) {
   const x = bookingExtras(b.form) || {};
-  const rent = amount(b.form?.total, 1e8);
+  const prepaid = Math.max(0, Math.round(Number(b.prepaid) || 0));
+  // Расчёт брони (сохранённый при брони; без него — из формы, без сезонов)
+  const c = b.calc || bookingCalc({ form: b.form, from: b.from, to: b.to, prepaid, prepaidMethod: b.prepaidMethod });
+  const rent = c.rent;
   const days = b.from && b.to ? rentalDays(b.from, b.to) : null;
   const delivery = isDelivery(x);
   // Залог в другой валюте — отдельно от батов: «Total: 21,000 thb + 500 usd»
   const foreign = x.deposit && !isThbDeposit(x) ? `${num(x.deposit)} ${x.depositCur.toLowerCase()}` : null;
-  const sumThb = rent + (x.deliveryFee || 0) + (x.returnFee || 0) + (x.deposit && !foreign ? x.deposit : 0);
-  const prepaid = Math.max(0, Math.round(Number(b.prepaid) || 0));
+  const sumThb = c.total + (x.deposit && !foreign ? x.deposit : 0);
   const blocks = [];
   blocks.push([b.head || (delivery ? 'Booking & delivery' : 'Booking'), `${b.vehicle || ''} #${b.plate}`.trim()]);
   blocks.push([`From: ${ddmmyy(b.from)}`, `To: ${ddmmyy(b.to)}`, days ? `${days} ${days === 1 ? 'day' : 'days'}` : null]);
+  // Аренда по сезонам, как в калькуляторе: «Rent 29 days: 7×417 (Mid) + 22×680 (Peak) = 17,879 thb»
+  const bySeason = c.parts?.length && c.list ? `Rent ${c.days || days} ${(c.days || days) === 1 ? 'day' : 'days'}: ${c.parts.map((p) => `${p.days}×${num(p.price)} (${seasonEn(p.season)})`).join(' + ')} = ${thb(c.list)}` : null;
   blocks.push([
-    x.perDay ? `${thb(x.perDay)} per day` : null,
-    rent ? `Rent: ${thb(rent)}` : null,
+    bySeason,
+    bySeason && rent !== c.list ? `Agreed rent: ${thb(rent)}` : null,
+    !bySeason && x.perDay ? `${thb(x.perDay)} per day` : null,
+    !bySeason && rent ? `Rent: ${thb(rent)}` : null,
     x.deposit ? `Deposit: ${foreign || thb(x.deposit)}` : null,
     x.deliveryFee ? `Delivery: ${thb(x.deliveryFee)}` : null,
-    x.returnFee ? `Pick-up at return: ${thb(x.returnFee)}` : null
+    x.returnFee ? `Pick-up at return: ${thb(x.returnFee)}` : null,
+    helmetLine(helmetsOf(x))
   ]);
   if (sumThb || foreign) {
     blocks.push([
@@ -126,14 +205,17 @@ export function bookingReport(b) {
   // Предоплата по правилам компании: невозвратная; меньше правил — с причиной
   const pp = b.prepay || null;
   const why = pp?.reason ? `${PREPAY_REASON_EN[pp.reason] || pp.reason}${pp.comment ? ` (${clean(pp.comment, 120)})` : ''}` : '';
+  // Сколько взять при доставке (выдаче в офисе): остаток с допами + залог в батах; залог в валюте — отдельно
+  const where = delivery ? ' on delivery' : x.handover === 'pickup' ? ' at pickup' : '';
+  const collect = sumThb || foreign ? `To collect${where}: ${[c.collect ? `${thb(c.collect)}${c.collectDeposit ? ` (incl. deposit ${num(c.collectDeposit)})` : ''}` : null,
+    foreign ? `deposit ${foreign}` : null].filter(Boolean).join(' + ') || '0 thb'}` : null;
   blocks.push(prepaid
     ? [`Booking payment received: ${thb(prepaid)}${PAY_EN[b.prepaidMethod] ? ` (${PAY_EN[b.prepaidMethod]})` : ''}.${pp?.required || pp?.reason ? ' Non-refundable.' : ''}`,
-      pp?.below && pp.standard ? `By the rules: ${thb(pp.standard)} — less because: ${why}` : null,
-      rent || x.deliveryFee || x.returnFee ? `Left to pay: ${[thb(Math.max(0, sumThb - prepaid)), foreign].filter(Boolean).join(' + ')}` : null]
-    : [pp?.below && why ? `No booking payment — ${why}.` : 'No booking payments received.',
-      pp?.below && pp.standard ? `By the rules: ${thb(pp.standard)}` : null]);
+      pp?.below && pp.standard ? `By the rules: ${thb(pp.standard)} — less because: ${why}` : null, collect]
+    : [pp?.reason === 'onsite' || (!pp?.below && b.form?.prepayReason === 'onsite') ? `No booking payment — customer pays ${delivery ? 'on delivery' : 'on receipt'}.`
+      : pp?.below && why ? `No booking payment — ${why}.` : 'No booking payments received.',
+      pp?.below && pp.standard ? `By the rules: ${thb(pp.standard)}` : null, collect]);
   blocks.push([
-    x.helmets ? `Helmet: ${x.helmets}.` : null,
     x.childSeat ? `Child seat: ${x.childSeat}.` : null,
     x.address ? `Address: ${x.address}` : null,
     x.handover === 'pickup' ? `Pickup at the office${x.time ? `: ${x.time}` : ''}` : x.time ? `${delivery ? 'Delivery time' : 'Time'}: ${x.time}` : null,

@@ -4043,3 +4043,17 @@ body.gm-incity .as-dockbar { display: none; }
 .dc-gitem { display: grid; gap: 6px; margin-top: 8px; padding: 12px 14px; min-width: 0; }
 .dc-gintro p { margin: 0; }
 .dc-gitem .dc-actions { margin-top: 2px; }
+
+/* «🧮 Расчёт» брони (bookcalc.js): форма брони, «Операции», карточка брони в «Парке», заявка */
+.bk-calc { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); max-width: 520px; }
+.bk-calc__title { display: block; margin-bottom: 6px; }
+.bk-calc__t { width: 100%; border-collapse: collapse; font-size: 13px; }
+.bk-calc__t td { padding: 3px 0; vertical-align: top; }
+.bk-calc__t td:last-child { text-align: right; white-space: nowrap; padding-left: 10px; font-variant-numeric: tabular-nums; }
+.bk-calc__t td small { color: var(--muted); }
+.bk-calc__h td, .bk-calc__h td:last-child { color: var(--muted); padding-bottom: 4px; text-align: left; white-space: normal; padding-left: 0; }
+.bk-calc__dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
+.bk-calc__sum td { border-top: 1px solid var(--line); padding-top: 5px; }
+.bk-calc__collect td { border-top: 1px solid var(--line); padding-top: 6px; font-size: 14px; color: var(--brand); }
+.bk-calc__com td { color: var(--muted); }
+@media (max-width: 480px) { .bk-calc__t td:last-child { white-space: normal; } }

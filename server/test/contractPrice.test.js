@@ -121,7 +121,7 @@ test('бронь: забор техники отдельной строкой �
   assert.match(text, /Total: 9,400 thb \+ 100 eur/);
   assert.match(text, /We pick up the vehicle: 20\.12\.26 19:00/);
   assert.equal(bookingExtras({ returnPickup: '', returnFee: '900' }), null);
-  const base = { total: '8000', deposit: '0', clientPay: 'cash', handover: 'pickup' };
+  const base = { total: '8000', deposit: '0', clientPay: 'cash', handover: 'pickup', paid: '0' };
   assert.equal(bookingMissing({ ...base, returnPickup: 'yes', returnTime: '19:00' }), 'booking_return_fee_required');
   assert.equal(bookingMissing({ ...base, returnPickup: 'yes', returnFee: '0' }), 'booking_return_time_required');
   assert.equal(bookingMissing({ ...base, returnPickup: 'yes', returnFee: '0', returnTime: '19:00' }), null);

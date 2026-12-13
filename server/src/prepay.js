@@ -25,7 +25,8 @@ import { logRule } from './rulesLog.js';
 const KEY = 'prepay_rules';
 export const STEP_KINDS = ['pct', 'thb', 'none'];
 export const LEVELS = ['new', 'regular', 'own', 'problem'];
-export const PREPAY_REASONS = ['regular', 'haggle', 'friend', 'short', 'other'];
+// «Оплатит при получении» — предоплаты нет, клиент платит при доставке или выдаче (без комментария)
+export const PREPAY_REASONS = ['regular', 'haggle', 'friend', 'short', 'onsite', 'other'];
 const MAX_DAYS = 90;
 const MAX_THB = 1000000;
 const DAY_MS = 86400000;

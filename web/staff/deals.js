@@ -171,16 +171,18 @@
     function extrasRows(c) {
       const x = c.extras;
       if (!x) return [];
-      const fee = x.deliveryFee ? money(x.deliveryFee) : '';
+      // Ниже блок «🧮 Расчёт»: цены (сутки, залог, доставка, забор, шлемы) — там, тут не повторяем
+      const calc = Boolean(c.calc);
+      const fee = x.deliveryFee && !calc ? money(x.deliveryFee) : '';
       const place = [x.address ? placeHtml(x.address) : '', x.time ? `🕒 ${esc(x.time)}` : '', fee ? esc(fee) : ''].filter(Boolean).join(' · ');
-      const back = x.returnPickup ? [x.returnTime ? `🕒 ${esc(x.returnTime)}` : '', esc(x.returnFee ? money(x.returnFee) : tr('бесплатно'))].filter(Boolean).join(' · ') : '';
+      const back = x.returnPickup ? [x.returnTime ? `🕒 ${esc(x.returnTime)}` : '', calc ? '' : esc(x.returnFee ? money(x.returnFee) : tr('бесплатно'))].filter(Boolean).join(' · ') || '✓' : '';
       return [
-        x.perDay ? [tr('Цена за сутки'), esc(money(x.perDay))] : null,
-        x.deposit ? [tr('Залог'), esc(!x.depositCur || x.depositCur === 'THB' ? money(x.deposit) : x.depositCur === 'RUB' ? `${x.deposit} ₽` : `${{ USD: '$', EUR: '€' }[x.depositCur] || ''}${x.deposit}`)] : null,
+        x.perDay && !calc ? [tr('Цена за сутки'), esc(money(x.perDay))] : null,
+        x.deposit && !calc ? [tr('Залог'), esc(!x.depositCur || x.depositCur === 'THB' ? money(x.deposit) : x.depositCur === 'RUB' ? `${x.deposit} ₽` : `${{ USD: '$', EUR: '€' }[x.depositCur] || ''}${x.deposit}`)] : null,
         x.clientPay ? [tr('Клиент заплатит'), esc(tr(CLIENT_PAY[x.clientPay] || x.clientPay))] : null,
         delivery(x) ? [tr('Доставка'), place] : x.handover === 'pickup' ? [tr('Время выдачи'), `🏢 ${esc(tr('в офисе'))}${x.time ? ` · 🕒 ${esc(x.time)}` : ''}`] : x.time ? [tr('Время выдачи'), place] : null,
         back ? [tr('Забор техники'), back] : null,
-        x.helmets ? [tr('Шлемы'), esc(String(x.helmets))] : null,
+        x.helmets && !calc ? [tr('Шлемы'), esc(String(x.helmets))] : null,
         x.childSeat ? [tr('Детское кресло'), esc(String(x.childSeat))] : null
       ].filter(Boolean);
     }
@@ -749,6 +751,7 @@
         ${stepsOf(c)}
         ${actionsHtml(c)}
         <dl class="dl-dl">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>
+        ${c.calc ? ctx.bookCalc(c.calc) : ''}
         ${agentBlock(c)}
         ${probs.length ? `<div class="dl-probs"><b>${esc(tr('Ошибки этой карточки'))}</b>${probs.map(problemHtml).join('')}</div>` : ''}
         ${swapsHtml(c)}

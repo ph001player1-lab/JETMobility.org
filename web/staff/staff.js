@@ -2137,8 +2137,13 @@
     return false;
   };
   const anyOp = () => ['booking', 'issue', 'return', 'swap', 'extend', 'service', 'expense', 'income', 'deposit_refund', 'payout'].some(mayOp);
+  // «🧮 Расчёт» брони — один вид в «Операциях», «Парке» и «Заявках» (web/staff/bookcalc.js)
+  const seasonNameOf = (name) => (I18N.en[`season.${name}`] ? t(`season.${name}`) : name);
+  const bookCalc = (calc) => window.STAFF_BOOKCALC?.html(calc, { t, esc, money, seasonName: seasonNameOf }) || '';
+
   const op = window.STAFF_OP.create({
     api, t, esc, dateTime, money, pick,
+    seasonName: seasonNameOf,
     lang: () => lang,
     mayOp,
     // Агент вне офиса: бронь только свободной техники, свои клиенты
@@ -2165,7 +2170,7 @@
   /* ------------------------------------- Заявка как сделка: этапы, кнопки, доска */
 
   const reqcrm = window.STAFF_REQCRM.create({
-    api, t, esc, dateTime, money,
+    api, t, esc, dateTime, money, bookCalc,
     shortDate: (iso) => shortDate(iso),
     requests: () => state.requests || [],
     tasks: () => state.tasks || [],
@@ -2183,7 +2188,7 @@
   /* ------------------------------------------------------ «Операции» */
 
   const ops = window.STAFF_OPS.create({
-    api, t, esc, dateTime, money,
+    api, t, esc, dateTime, money, bookCalc,
     lang: () => lang,
     vehicles: () => state.fleet?.vehicles || [],
     rerender: () => { if (state.tab === 'ops') $('#view').innerHTML = ops.render(); },
@@ -2305,7 +2310,7 @@
   /* ------------------------- Карточки брони, аренды и сервиса (deals.js) */
 
   const deals = window.STAFF_DEALS.create({
-    api, esc, money, dateTime,
+    api, esc, money, dateTime, bookCalc,
     statusName: (status) => STATUS[status] || status,
     canBook: () => mayOp('booking'),
     canDocs: () => can('docs.view') || can('docs.edit'),

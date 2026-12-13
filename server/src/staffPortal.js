@@ -103,7 +103,7 @@ import { prefsOf, prefsSelf, prefsStaff } from './staffPrefs.js';
 import { sttConfigured, staffVoice } from './stt.js';
 import { opDrafts, opDraftCreate, opDraftGet, opDraftPhotoAdd, opDraftPhotoGet, opDraftPhotoDelete, opDraftUpdate, opDraftCancel, opDraftRecognize, opDraftManual, opDraftClient,
   opDraftApply, opDraftAttach, opVehicle, opQuote, opFree, expensesList, expensePhoto, expenseDelete, moneyDelete, allowedOps } from './operations.js';
-import { opsList, opsOne, opsCancel, opsEdit, opsBookings, staffOps } from './opsRegistry.js';
+import { opsList, opsOne, opsCancel, opsEdit, opsBookings, staffOps, bookingCalcOf } from './opsRegistry.js';
 import { siteContactsRoute, siteContactsSave, siteContactsResolve, contractContactsSave } from './siteContacts.js';
 import { jetmobilityDefaults } from './site/brands.js';
 import { importCashbook } from './cashbook.js';
@@ -924,6 +924,8 @@ function withDeal(r, ctx, staff) {
   const deal = dealOf(r, ctx);
   // Телефон клиента в брони — как в заявке: только тем, кому открыты контакты
   if (deal.booking && !can(staff, 'clients.view')) deal.booking.clientPhone = '';
+  // «🧮 Расчёт» брони: аренда по сезонам, допы, сколько взять при доставке (комиссия — владельцу, админу, агенту)
+  if (deal.booking && deal.booking.state !== 'cancelled') deal.booking.calc = bookingCalcOf(deal.booking.opId, staff);
   return { stage: deal.stage, deal, actions: dealActions(r, deal, staff) };
 }
 

@@ -31,7 +31,7 @@ import { listVehicles } from './fleetStore.js';
 import { isSold } from './sold.js';
 import { checkoutTime } from './rentRules.js';
 import { bookingForContract } from './opsRegistry.js';
-import { DEPOSIT_CURRENCIES } from './bookingExtras.js';
+import { DEPOSIT_CURRENCIES, helmetExtra } from './bookingExtras.js';
 import { addDaysIso } from './util.js';
 
 const SETTING = 'groupContracts';
@@ -328,7 +328,8 @@ function fromPlan(car, p, hist) {
         ...(x.deposit ? { deposit: x.deposit, depositCur: x.depositCur || 'THB', depositMethod: 'cash' } : {}),
         pickupPlace: x.address || '',
         extras: [...(x.deliveryFee ? [{ key: 'delivery', thb: x.deliveryFee, ...(x.time ? { time: x.time } : {}) }] : []),
-          ...(x.returnFee ? [{ key: 'pickup', thb: x.returnFee, ...(x.returnTime ? { time: x.returnTime } : {}) }] : [])]
+          ...(x.returnFee ? [{ key: 'pickup', thb: x.returnFee, ...(x.returnTime ? { time: x.returnTime } : {}) }] : []),
+          ...(car.type !== 'car' && helmetExtra(x) ? [helmetExtra(x)] : [])]
       });
       if (x.time) data.from = `${p.from}T${x.time}`;
       if (car.type !== 'car' && x.helmets) data.equipment = [{ key: 'helmets', ok: true, count: x.helmets }];

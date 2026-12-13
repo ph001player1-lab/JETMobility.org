@@ -152,11 +152,12 @@
         ${line(t('ops.vehicle'), v ? esc(`${v.name || ''} #${v.plate}`.trim()) : c.plates.length ? esc(c.plates.map((p) => `#${p}`).join(', ')) : '')}
         ${line(t('ops.client'), esc(c.client))}
         ${line(t('ops.dates'), c.from && c.to ? esc(`${dmy(c.from)} – ${dmy(c.to)}`) : c.to ? esc(`→ ${dmy(c.to)}`) : '')}
-        ${b ? line(t('ops.bTotal'), b.total ? esc(money(b.total)) : '—') : ''}
-        ${b ? line(t('ops.bPrepaid'), `${esc(money(b.prepaid))}${b.method ? ` · ${esc(t(`op.pay.${b.method}`))}` : ''}`) : ''}
-        ${b && b.total ? line(t('ops.bLeft'), esc(money(b.left))) : ''}
+        ${b && !b.calc ? line(t('ops.bTotal'), b.total ? esc(money(b.total)) : '—') : ''}
+        ${b && !b.calc ? line(t('ops.bPrepaid'), `${esc(money(b.prepaid))}${b.method ? ` · ${esc(t(`op.pay.${b.method}`))}` : ''}`) : ''}
+        ${b && !b.calc && b.total ? line(t('ops.bLeft'), esc(money(b.left))) : ''}
         ${b && b.refunded ? line(t('ops.bRefunded'), esc(money(b.refunded))) : ''}
-        ${b?.extras ? extrasLines(b.extras) : ''}
+        ${b?.extras ? extrasLines(b.extras, Boolean(b.calc)) : ''}
+        ${b?.calc && c.state !== 'cancelled' ? ctx.bookCalc(b.calc) : ''}
         ${c.note ? line(t('ops.note'), esc(c.note)) : ''}
         ${c.state === 'cancelled' ? `<p class="ops-cancelled">✕ ${esc(t('ops.cancelledBy', { by: c.stateBy || '—', at: ctx.dateTime(c.stateAt) }))}${c.stateReason ? ` — «${esc(c.stateReason)}»` : ''}
           ${info.mode ? `<br>${esc(t(`ops.refund.done.${info.mode}`, { back: money(info.returned || 0), kept: money(info.kept || 0) }))}` : ''}</p>` : ''}
@@ -165,17 +166,20 @@
 
     const CUR_SIGN = { USD: '$', EUR: '€', RUB: '₽' };
     const depText = (n, cur) => (!cur || cur === 'THB' ? money(n) : cur === 'RUB' ? `${n} ₽` : `${CUR_SIGN[cur] || ''}${n}`);
-    /** Бронь: цена за сутки, залог, как заплатит клиент, доставка, шлемы, детское кресло */
-    function extrasLines(x) {
-      const place = [x.address ? esc(x.address) : '', x.time ? `🕒 ${esc(x.time)}` : '', x.deliveryFee ? esc(money(x.deliveryFee)) : ''].filter(Boolean).join(' · ');
-      const back = x.returnPickup ? [x.returnTime ? `🕒 ${esc(x.returnTime)}` : '', x.returnFee ? esc(money(x.returnFee)) : esc(t('op.free'))].filter(Boolean).join(' · ') : '';
-      return `${x.perDay ? line(t('dc.perDay'), esc(money(x.perDay))) : ''}
-        ${x.deposit ? line(t('op.bkDeposit'), esc(depText(x.deposit, x.depositCur))) : ''}
+    /**
+     * Бронь: цена за сутки, залог, как заплатит клиент, доставка, шлемы, детское кресло.
+     * calc — ниже блок «🧮 Расчёт»: деньги (цена за сутки, залог, цены доставки и шлемов) — там, тут не повторяем
+     */
+    function extrasLines(x, calc = false) {
+      const place = [x.address ? esc(x.address) : '', x.time ? `🕒 ${esc(x.time)}` : '', x.deliveryFee && !calc ? esc(money(x.deliveryFee)) : ''].filter(Boolean).join(' · ');
+      const back = x.returnPickup ? [x.returnTime ? `🕒 ${esc(x.returnTime)}` : '', calc ? '' : x.returnFee ? esc(money(x.returnFee)) : esc(t('op.free'))].filter(Boolean).join(' · ') : '';
+      return `${x.perDay && !calc ? line(t('dc.perDay'), esc(money(x.perDay))) : ''}
+        ${x.deposit && !calc ? line(t('op.bkDeposit'), esc(depText(x.deposit, x.depositCur))) : ''}
         ${x.clientPay ? line(t('op.bkClientPay'), esc(t(`op.cpay.${x.clientPay}`))) : ''}
         ${x.handover ? line(t('op.bkHandoverHow'), esc(t(`op.handover.${x.handover}`))) : ''}
         ${place ? line(`📍 ${t('op.deliveryAddress')}`, place) : ''}
         ${back ? line(`🔙 ${t('op.retPickup')}`, back) : ''}
-        ${x.helmets ? line(`🪖 ${t('op.helmets')}`, esc(String(x.helmets))) : ''}
+        ${x.helmets && !calc ? line(`🪖 ${t('op.helmets')}`, esc(String(x.helmets))) : ''}
         ${x.childSeat ? line(`👶 ${t('op.childSeat')}`, esc(String(x.childSeat))) : ''}`;
     }
 
@@ -228,6 +232,10 @@
             ${fld(`🕒 ${t('op.retTime')}`, inp('returnTime', f.returnTime, 'type="time" step="900"'))}${fld(t('op.retFee'), inp('returnFee', f.returnFee, 'inputmode="numeric"'))}
             ${fld(t('op.bkClientPay'), `<select class="search" name="clientPay"><option value="">—</option>${CLIENT_PAY.map((k) => `<option value="${k}"${f.clientPay === k ? ' selected' : ''}>${esc(t(`op.cpay.${k}`))}</option>`).join('')}</select>`)}
             ${fld(`🪖 ${t('op.helmets')}`, numSel('helmets', f.helmets, 4))}${fld(`👶 ${t('op.childSeat')}`, numSel('childSeat', f.childSeat, 3))}
+            ${fld(`🪖 ${t('op.hm.price')}`, `<select class="search" name="helmetMode"><option value="">—</option>${['500', '800', 'free', 'own'].map((k) => `<option value="${k}"${f.helmetMode === k ? ' selected' : ''}>${esc(k === 'free' ? t('op.hm.free') : k === 'own' ? t('op.hm.own') : money(Number(k)))}</option>`).join('')}</select>`)}
+            ${fld(t('op.hm.ownPrice'), inp('helmetPrice', f.helmetPrice, 'inputmode="numeric" placeholder="฿"'))}
+            ${fld(t('op.hm.why'), `<select class="search" name="helmetFreeReason"><option value="">—</option>${['regular', 'long', 'gift', 'other'].map((k) => `<option value="${k}"${f.helmetFreeReason === k ? ' selected' : ''}>${esc(t(`bk.hf.${k}`))}</option>`).join('')}</select>`)}
+            ${fld(t('op.pp.comment'), inp('helmetFreeNote', f.helmetFreeNote, 'maxlength="120"'))}
             ${fld(`🕒 ${t('op.deliveryTime')}`, inp('deliveryTime', f.deliveryTime, 'type="time" step="900"'))}
             ${fld(`📍 ${t('op.deliveryAddress')}`, inp('deliveryAddress', f.deliveryAddress, `maxlength="300" placeholder="${esc(t('op.deliveryAddressPh'))}"`), 'dc-wide')}
           </div>`;
@@ -373,7 +381,7 @@
       if (isExp && form.elements.staffId && !g('staffId')) { st.msg = { kind: 'error', text: t('op.err.payee_required') }; showMsg(); form.elements.staffId.focus(); return; }
       const changes = c.kind === 'booking'
         ? { vehicleId: Number(g('vehicleId')) || null, from: g('from'), to: g('to'), clientName: g('clientName'), clientPhone: g('clientPhone'), total: g('total'), paid: g('paid'), payMethod: g('payMethod'), note: g('note'),
-          ...Object.fromEntries(['handover', 'perDay', 'deposit', 'depositCur', 'deliveryFee', 'clientPay', 'helmets', 'childSeat', 'deliveryTime', 'deliveryAddress', 'returnPickup', 'returnTime', 'returnFee'].map((k) => [k, g(k)])) }
+          ...Object.fromEntries(['handover', 'perDay', 'deposit', 'depositCur', 'deliveryFee', 'clientPay', 'helmets', 'childSeat', 'deliveryTime', 'deliveryAddress', 'returnPickup', 'returnTime', 'returnFee', 'helmetMode', 'helmetPrice', 'helmetFreeReason', 'helmetFreeNote'].map((k) => [k, g(k)])) }
         : { amount: g('amount'), method: g('method'), note: g('note'), ...(isExp ? { category: g('category'), ...(form.elements.staffId ? { staffId: Number(g('staffId')) } : {}) } : {}) };
       act(() => api('/ops/edit', { body: { id: c.id, changes } }), t('ops.savedOk'));
     }

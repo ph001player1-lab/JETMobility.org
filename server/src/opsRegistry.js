@@ -26,7 +26,6 @@ import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can, isExternal } from './roles.js';
 import { getVehicle, vehicleByPlate, setRepair, keyOf } from './fleetStore.js';
-import { invalidateFleet } from './fleet.js';
 import { eventsOfOp, eventsBetween, getEvent, undoEvent, redoEvent, editEvent, StatusError } from './vehicleStatus.js';
 import { addCashMove, movesOfOp, movesOfEvent, cancelMove, updateMove } from './cashMoves.js';
 import { postFleetEvent, postMoneyEvent, postMoneyCopy } from './wabot.js';
@@ -36,13 +35,16 @@ import { isOwnerOrAdmin, allowedOps, anyKind } from './opPerms.js';
 import { PAY_METHODS, EXPENSE_CATEGORIES } from './ai/operation.js';
 import { todayIso } from './dates.js';
 import { payCategoryName, CAT_LANGS } from './payCategories.js';
-import { bookingExtras, bookingReport, extrasDiff, isDelivery, isThbDeposit } from './bookingExtras.js';
+import { bookingExtras, bookingReport, bookingCalc, extrasDiff, isDelivery, isThbDeposit } from './bookingExtras.js';
+import { calcForCard, priceSnap } from './bookingCalcView.js';
+import { getFleet, invalidateFleet } from './fleet.js';
 import { agentBookingCheck } from './operations.js';
 import { dropBookingDiscount } from './discounts.js';
 import { dropPrepayReview } from './prepayReviews.js';
 
 // Поля брони «что ещё нужно» (в форме операции и в правке из «Операций»)
-const EXTRA_FIELDS = ['handover', 'perDay', 'deposit', 'depositCur', 'deliveryFee', 'clientPay', 'helmets', 'childSeat', 'deliveryAddress', 'deliveryTime', 'returnPickup', 'returnFee', 'returnTime'];
+const EXTRA_FIELDS = ['handover', 'perDay', 'deposit', 'depositCur', 'deliveryFee', 'clientPay', 'helmets', 'helmetMode', 'helmetPrice', 'helmetFreeReason', 'helmetFreeNote',
+  'childSeat', 'deliveryAddress', 'deliveryTime', 'returnPickup', 'returnFee', 'returnTime'];
 
 // Статья прихода (доставка, штраф…) — названием на языках портала; у залога и выдачи денег — нет
 const catNames = (m) => (m.dir === 'in' && m.category && m.category !== 'deposit' ? Object.fromEntries(CAT_LANGS.map((l) => [l, payCategoryName(m.category, l)])) : null);
@@ -92,6 +94,19 @@ function bookingMoney(moves) {
   return { ins, prepaid: sum(ins), refunded: sum(back), method: ins[0]?.method || null };
 }
 
+/** «🧮 Расчёт» брони «＋ Операция» по её номеру — для карточки брони в «Парке» и карточки заявки */
+export function bookingCalcOf(opId, staff) {
+  const r = opId ? qq().op.get(Number(opId)) : null;
+  if (!r || r.status !== 'done') return null;
+  const form = parse(r.form, {}) || {};
+  if (form.kind !== 'booking') return null;
+  const ev = eventsOfOp(r.id).filter((e) => e.kind === 'reserve').pop() || null;
+  const b = bookingMoney(movesOfOp(r.id));
+  const v = form.vehicleId ? getVehicle(form.vehicleId) : null;
+  return calcForCard({ opId: r.id, form, plate: ev?.plate || v?.plate || null, from: ev?.date_from || form.bookFrom || null, to: ev?.date_to || form.bookTo || null,
+    prepaid: b.prepaid - b.refunded, method: b.method }, staff);
+}
+
 /** Строка списка по операции «＋ Операция» (full — для карточки: всё, что она создала) */
 function opItem(r, staff, full = false) {
   const form = parse(r.form, {}) || {};
@@ -124,8 +139,14 @@ function opItem(r, staff, full = false) {
     const b = bookingMoney(moves);
     const extras = bookingExtras(form);
     // Остаток: аренда + доставка + залог в батах − предоплата (залог в долларах — отдельно)
-    const due = int(form.total) + (extras?.deliveryFee || 0) + (extras?.returnFee || 0) + (extras?.deposit && isThbDeposit(extras) ? extras.deposit : 0);
+    const due = int(form.total) + (extras?.deliveryFee || 0) + (extras?.returnFee || 0) + (extras?.helmetFee ? extras.helmetFee * extras.helmets : 0)
+      + (extras?.deposit && isThbDeposit(extras) ? extras.deposit : 0);
     item.booking = { total: int(form.total), prepaid: b.prepaid, refunded: b.refunded, method: b.method, left: due ? Math.max(0, due - b.prepaid) : null, extras };
+    // «🧮 Расчёт» — в карточке: аренда по сезонам, допы, сколько взять при доставке (комиссия — владельцу, админу, агенту)
+    if (full) {
+      item.booking.calc = calcForCard({ opId: r.id, form, plate: vehicle?.plate || ev?.plate || null, from: item.from, to: item.to, prepaid: b.prepaid - b.refunded, method: b.method }, staff);
+      item.booking.left = item.booking.calc.collect;
+    }
   }
   if (!full) return item;
   return {
@@ -399,7 +420,7 @@ export async function opsEdit(staff, req, res) {
     const prepaid = paid === null ? b.prepaid : paid;
     // Предоплата может покрыть и доставку, и залог в батах — не больше всей суммы брони
     const exNow = bookingExtras({ ...form, ...Object.fromEntries(EXTRA_FIELDS.filter((k) => ch[k] !== undefined).map((k) => [k, ch[k]])) }) || {};
-    const due = (total || 0) + (exNow.deliveryFee || 0) + (exNow.returnFee || 0) + (exNow.deposit && isThbDeposit(exNow) ? exNow.deposit : 0);
+    const due = (total || 0) + (exNow.deliveryFee || 0) + (exNow.returnFee || 0) + (exNow.helmetFee ? exNow.helmetFee * exNow.helmets : 0) + (exNow.deposit && isThbDeposit(exNow) ? exNow.deposit : 0);
     if (total && prepaid > due) throw new HttpError(400, 'prepaid_over_total');
     // Предоплата без способа оплаты — нельзя (касса и Daily Report разойдутся)
     if (prepaid > 0 && !(method === undefined ? b.ins[0]?.method : method)) throw new HttpError(400, 'method_required');
@@ -416,7 +437,10 @@ export async function opsEdit(staff, req, res) {
       updateMove(b.ins[0].id, { method });
       what.push(`способ оплаты → ${method || '—'}`);
     }
-    const payLine = [total ? `Total: ${money(total)}` : '', prepaid ? `Prepaid: ${money(prepaid)}` : '', total ? `Left: ${money(Math.max(0, total - prepaid))}` : ''].filter(Boolean).join(' · ');
+    // Сколько взять при доставке (выдаче): аренда + допы + залог в батах − предоплата
+    const collect = Math.max(0, (total || 0) + (exNow.deliveryFee || 0) + (exNow.returnFee || 0) + (exNow.helmetFee ? exNow.helmetFee * exNow.helmets : 0)
+      + (exNow.deposit && isThbDeposit(exNow) ? exNow.deposit : 0) - prepaid);
+    const payLine = [total ? `Total: ${money(total)}` : '', prepaid ? `Prepaid: ${money(prepaid)}` : '', total ? `To collect: ${money(collect)}` : ''].filter(Boolean).join(' · ');
     const note = [payLine, text(ch.note ?? form.note ?? '', 200)].filter(Boolean).join(' · ');
     const e2 = statusCall(() => editEvent(ev.id, { plate: vehicle.plate, from, to, clientName: ch.clientName, clientPhone: ch.clientPhone, note }));
     const dd = (a, b) => [a, b].map((x) => (x ? `${x.slice(8, 10)}.${x.slice(5, 7)}` : '—')).join('–');
@@ -433,6 +457,13 @@ export async function opsEdit(staff, req, res) {
     const extras = bookingExtras(extrasForm);
     what.push(...extrasDiff(extrasBefore, extras));
     for (const k of EXTRA_FIELDS) if (ch[k] !== undefined) form[k] = ch[k] === null ? '' : String(ch[k]);
+    // Предоплату убрали (0) или причины ещё нет — «оплатит при получении»; другую причину (друг, торг) не трогаем
+    if (paid === 0 && (b.prepaid > 0 || !form.prepayReason)) form.prepayReason = 'onsite';
+    else if (paid > 0 && form.prepayReason === 'onsite') form.prepayReason = '';
+    // Цена по «Прайсу» на даты брони: другие даты или техника — снимок заново (иначе — как при брони)
+    if (!form.priceSnap || keyOf(vehicle.plate) !== keyOf(ev.plate) || from !== ev.date_from || to !== ev.date_to) {
+      form.priceSnap = priceSnap((await getFleet()).pricing, vehicle.plate, from, to) || form.priceSnap || null;
+    }
     Object.assign(form, {
       vehicleId: vehicle.id, bookFrom: from, bookTo: to, total: total ?? '', paid: String(prepaid || ''),
       ...(method !== undefined ? { payMethod: method || '' } : {}),
@@ -440,9 +471,11 @@ export async function opsEdit(staff, req, res) {
       ...(ch.note !== undefined ? { note: text(ch.note, 200) } : {})
     });
     invalidateFleet();
+    const calc = bookingCalc({ form, from: e2.date_from, to: e2.date_to, quote: form.priceSnap, prepaid, prepaidMethod: method === undefined ? b.ins[0]?.method : method });
     report = bookingReport({ head: isDelivery(extras) ? 'Booking & delivery changed' : 'Booking changed', vehicle: nameOf(vehicle), plate: e2.plate,
       from: e2.date_from, to: e2.date_to, form, prepaid, prepaidMethod: method === undefined ? b.ins[0]?.method : method,
-      clientName: e2.client_name, clientPhone: e2.client_phone, manager: who(staff), agent: isExternal(staff) });
+      clientName: e2.client_name, clientPhone: e2.client_phone, manager: who(staff), agent: isExternal(staff), calc,
+      prepay: prepaid === 0 && form.prepayReason === 'onsite' ? { ...(form.prepay || {}), reason: 'onsite', below: false } : form.prepay });
   } else if (['income', 'deposit_refund', 'extend'].includes(kind)) {
     const m = moves.find((x) => live(x) && (kind !== 'extend' || x.kind === 'extension'));
     if (!m) throw new HttpError(409, 'not_active');
