@@ -4070,6 +4070,9 @@ body.gm-incity .as-dockbar { display: none; }
 .an-mtiles li.is-diff { border-color: var(--reserve); background: var(--reserve-bg); }
 /* Вопрос о статусе — варианты словами и источники за каждый (решение 13.12) */
 .an-stl { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+/* Аналитик: что нашёл о машине «Парка» / Автопроката */
+.an-flist { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; font-size: .9em; }
+.an-flist li { overflow-wrap: anywhere; }
 .an-stl li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
 .an-stl li.is-best { border-color: var(--free); background: var(--free-bg); }
 .an-stl__st { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }

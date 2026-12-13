@@ -49,6 +49,7 @@ import * as ws from './ws/api.js';
 import { STATUS_RULES, statusRuleProposals, statusOptions, statusView, optionOf, bestKey, applyStatusOption, undoEndService, statusRuleValid } from './analystStatus.js';
 import { MONEY_RULES, MONEY_KINDS, moneyProposals, moneyStillValid, moneyApply, moneyUndo, MONEY_ANSWERS, moneyDecide, moneyVerdict, moneyWhat } from './analystMoney.js';
 import { DOC_RULES, docProposals, renewalValid, writeDoc, undoDoc } from './analystDocs.js';
+import { FLEET_RULES, fleetProposals, FLEET_ANSWERS, fleetStillValid, fleetDecide } from './analystFleet.js';
 
 export const BY = { email: 'ai:analyst', name: '🔎 Аналитик' };
 const SCAN_BACK_MS = 14 * DAY_MS;
@@ -64,7 +65,8 @@ export const RULES = {
   fill_vin: 95, fill_color: 93, fill_mileage: 95, fill_year: 92,
   ...STATUS_RULES,
   ...MONEY_RULES,
-  ...DOC_RULES
+  ...DOC_RULES,
+  ...FLEET_RULES
 };
 const TASK_OF_RULE = (rule) => (rule.startsWith('link_') ? 'links' : rule.endsWith('_over_ws') || rule in STATUS_RULES ? 'status'
   : rule in MONEY_RULES ? 'money' : 'fields');
@@ -409,6 +411,7 @@ function stillValid(p, snap) {
     if (!v) return false;
     return p.data.field === 'mileage' ? v.mileage === null || v.mileage === undefined : !v[p.data.field];
   }
+  if (p.kind === 'fleet') return fleetStillValid(p.data);
   if (p.kind === 'merge') {
     const open = new Set(openRequests().map((r) => r.id));
     return open.has(p.data.mainId) && p.data.others.some((id) => open.has(id));
@@ -504,6 +507,7 @@ const HYP_ANSWERS = {
   merge: (h, a) => ['yes', 'no'].includes(a),
   status: (h, a) => ['portal', 'ws', 'none', 'free', 'rent', 'reserve', 'service'].includes(a),
   field: (h, a) => a === 'none' || h.data.values.some((v) => v.value === a),
+  fleet: FLEET_ANSWERS,
   ...MONEY_ANSWERS
 };
 
@@ -556,6 +560,11 @@ export async function decideHypothesis(id, answer, staff, reason = '', { formDon
     if (isRenewal(h.data) ? writeDoc(h.data.vehicleId, h.data.field, a, staff.email) : fillVehicleField(h.data.vehicleId, h.data.field, a, staff.email)) invalidateFleet();
   } else if (MONEY_KINDS.has(h.kind)) {
     yes = await moneyDecide(h, a, staff, by);
+  } else if (h.kind === 'fleet') {
+    // Карточки «Парка» и Автопроката: делает выбранное (добавить, в архив, отметка «ждём Автопрокат»)
+    const done = fleetDecide(h, a, by);
+    if (done) h.data.applied = { ...done, by: by.name, at: nowIso() };
+    yes = Boolean(done);
   }
   const changed = q.decide.run(yes ? 'yes' : 'no', a, by.name, nowIso(), h.id, 'open').changes;
   if (!changed) throw new HttpError(409, 'already_decided');
@@ -597,6 +606,8 @@ export async function scanAnalyst(now = Date.now()) {
     if (tasks.status) await statusProposals(now, props, hyps).catch((err) => console.error('Analyst status:', err.message));
     if (tasks.fields) await fieldProposals(now, props, hyps).catch((err) => console.error('Analyst fields:', err.message));
     if (tasks.fields) await docProposals(now, props, hyps).catch((err) => console.error('Analyst tax/insurance:', err.message));
+    // Карточки «Парка» и Автопроката — только вопросы владельцу (сам Аналитик их не правит)
+    if (tasks.fields) await fleetProposals(now, props, hyps).catch((err) => console.error('Analyst fleet cards:', err.message));
     if (tasks.money) {
       const open = q.openHyps.all();
       const ctx = { openMoney: open.filter((h) => MONEY_KINDS.has(h.kind)).length, openKeys: open.map((h) => h.key),

@@ -11,9 +11,9 @@
   'use strict';
 
   const FIELD_ICON = { vin: '🔢', mileage: '🛞', year: '📅', color: '🎨', taxUntil: '🧾', cascoUntil: '🛡', serviceDate: '🔧' };
-  const KIND_ICON = { link: '🔗', status: '✅', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️' };
+  const KIND_ICON = { link: '🔗', status: '✅', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗' };
   // Вопрос ещё не решён — значок вопроса (✅ выглядел как «уже сделано»)
-  const HYP_ICON = { link: '🔗', status: '❓', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️' };
+  const HYP_ICON = { link: '🔗', status: '❓', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗' };
   const MONEY_SRC = ['contract', 'group', 'portal', 'acc'];
   const SEG_ICON = { rent: '🔑', reserve: '📅', service: '🔧' };
   const DAY_MS = 86400000;
@@ -103,6 +103,32 @@
     const fieldName = (f) => tOr(`an.f.${f}`, f);
     const ruleName = (r) => tOr(`an.r.${r}`, r);
     const car = (d) => [d.model, d.plate ? `#${d.plate}` : ''].filter(Boolean).join(' ');
+    // Машина «Парка» или Автопроката: без госномера — с пометкой
+    const plateCar = (d) => [d.model, d.plate ? `#${d.plate}` : t('an.fl.noPlate')].filter(Boolean).join(' ');
+    const FL_TYPE = { scooter: '🛵', motorcycle: '🏍', car: '🚗' };
+    /** Ответ на вопрос о карточке — словами */
+    function fleetOpt(x, k) {
+      const key = String(k || '');
+      if (key.startsWith('same:')) {
+        const sm = (x.similar || []).find((y) => y.key === key) || {};
+        return t(x.mode === 'nows' ? 'an.fl.sameWs' : 'an.fl.samePortal', { car: plateCar(sm) });
+      }
+      if (key === 'add') return t('an.fl.add', { type: FL_TYPE[x.card?.type] || '', model: x.card?.clientModel || x.model || '' });
+      return tOr(`an.fl.${key}`, key);
+    }
+    /** Что Аналитик нашёл о машине: группа, портал, Автопрокат, похожие */
+    function fleetBlock(x) {
+      const li = [];
+      const m = x.msgs || {};
+      li.push(`💬 ${t('an.fl.msgs', { n30: m.n30 || 0, n90: m.n90 || 0 })}${m.by === 'model' ? ` ${t('an.fl.byModel')}` : ''}${m.lastAt ? ` · ${t('an.fl.last', { at: when(m.lastAt) })}` : ''}`);
+      if (x.portal) li.push(`🟦 ${t('an.fl.events', { n: x.portal.n90 || 0 })}${x.portal.last ? ` · ${t('an.fl.last', { at: when(x.portal.last.at) })}` : ''}`);
+      if (x.mode === 'nosheet') li.push(`🟧 ${x.wsBusy?.length ? t('an.fl.wsBusy', { list: x.wsBusy.map((b) => `${SEG_ICON[b.kind] || '•'} ${dShort(b.from)}–${dShort(b.to)}`).join(', ') }) : t('an.fl.wsFree')}`);
+      if (x.portalStatus) li.push(`🟦 ${t('an.fl.portalNow', { st: statusName(x.portalStatus) })}`);
+      for (const sm of x.similar || []) li.push(`🔁 ${t('an.fl.simF', { car: plateCar(sm) })}${sm.typo ? ` · ${t('an.fl.typo')}` : ''}`);
+      if (x.twins?.length) li.push(`👯 ${t('an.fl.twins', { list: x.twins.map((p) => `#${p}`).join(', ') })}`);
+      if (x.said) li.push(`🗣 ${t('an.fl.said', { portal: x.model, p: x.said.portal, ws: x.wsModel, w: x.said.ws })}`);
+      return `<ul class="an-flist">${li.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`;
+    }
     const conf = (n) => `<span class="an-conf" title="${esc(t('an.confHint'))}">${esc(String(n))}%</span>`;
     function fromName(f) {
       const [k, id] = String(f || '').split(':');
@@ -185,6 +211,7 @@
         return { plate: d.plate || '', msg: d.msgId ? String(d.msgId) : '', docs: '', cal: true,
           days: d.mode === 'ws_booking' && d.from ? [bkDay(d.from), bkDay(d.to || d.seen || d.from)] : null };
       }
+      if (kind === 'fleet') return { plate: d.plate || '', msg: '', docs: '', cal: Boolean(d.plate) };
       if (kind === 'link') {
         const c = d.c || {};
         const ref = String(c.ref || '');
@@ -503,6 +530,7 @@
       if (d.pay) return thb(d.pay.thb);
       if (d.expense) return thb(d.expense.thb);
       if (kind === 'merge') return d.name || '';
+      if (kind === 'fleet') return d.model || '';
       return '';
     }
     const verdictText = (a) => (a.state === 'planned' ? `🧪 ${t('an.c.planned')}`
@@ -656,7 +684,7 @@
           ${missing ? `<p class="jr-small"><b>${esc(t('an.q.missing'))}:</b> ${esc(missing)}</p>` : ''}
         </div>` : '';
       const thread = (x.answers || []).length ? `<ul class="an-q__thread">${x.answers.map((a) => `<li>
-          <span class="muted jr-small">${esc(when(a.at))} · ${esc(a.by || '—')}${a.portal ? ` · ${esc(t('an.q.portal'))}` : ''}</span>
+          <span class="muted jr-small">${esc(when(a.at))} · ${esc(a.by || '—')}${a.portal ? ` · ${esc(t('an.q.inPortal'))}` : ''}</span>
           <span>${esc(a.text)}</span></li>`).join('')}</ul>` : '';
       const ev = x.kind === 'tax' ? evBlock('field', { plate: x.plate })
         : x.plate || x.msgId ? evBlock('status', { plate: x.plate, msgId: x.msgId }) : '';
@@ -753,6 +781,12 @@
       if (f.k === 'value') return `${fieldName(f.field)} = ${fieldValue(f.field, f.value)} (${fromName(f.from)})`;
       if (f.k === 'doc') return t(f.kind === 'return' ? 'an.rs.docReturn' : 'an.rs.docContract', { n: f.number || '—' });
       if (f.k === 'acc') return `${f.mine ? '👉 ' : ''}${qt(f.text, 100)}${f.thb !== null && f.thb !== undefined ? ` — ${thb(f.thb)}` : ''}`;
+      if (f.k === 'card') return [plateCar(f), f.status ? statusName(f.status) : '', f.busy, f.wsModel ? quote(f.wsModel) : ''].filter(Boolean).join(' · ');
+      if (f.k === 'similar') return t('an.fl.simF', { car: plateCar(f) }) + (f.typo ? ` · ${t('an.fl.typo')}` : '');
+      if (f.k === 'events') return t('an.fl.events', { n: f.n });
+      if (f.k === 'count') return t('an.fl.msgs', { n30: f.n30, n90: f.n90 }) + (f.by === 'model' ? ` ${t('an.fl.byModel')}` : '');
+      if (f.k === 'twins') return t('an.fl.twins', { list: f.plates });
+      if (f.k === 'said') return t('an.fl.said', { portal: f.model, p: f.portal, ws: f.wsModel, w: f.ws });
       return '';
     }
 
@@ -813,6 +847,13 @@
         }).join('')}</ul><p class="muted jr-small">${esc(t('an.q.mHint'))}</p>`;
         opts = [...MONEY_SRC.filter((k) => srcSum(x, k) !== null && srcSum(x, k) !== undefined).map((k) => [k, t('an.q.mPick', { src: srcName(k), sum: thb(srcSum(x, k)) }), x.best === k]), ['ok', t('an.q.mOk'), false]];
       }
+      if (h.kind === 'fleet') {
+        const nm = plateCar(x);
+        q = x.mode === 'model' ? t('an.q.fleetModel', { car: nm, portal: x.model || '—', ws: x.wsModel || '—' })
+          : t(x.mode === 'nows' ? 'an.q.fleetNows' : 'an.q.fleetNosheet', { car: nm });
+        opts = (x.options || []).map((k) => [k, fleetOpt(x, k), x.best === k]);
+        sums = fleetBlock(x);
+      }
       const label = (k) => (opts.find((o) => o[0] === k) || [k, k])[1];
       return { q, opts, vars, sums, label };
     }
@@ -830,6 +871,10 @@
       if (h.kind === 'pay') return nothing ? t('an.chg.payNone') : t('an.chg.pay', { rental: rentLine((x.rentals || []).find((r) => r.key === pick) || {}) });
       if (h.kind === 'expense') return nothing ? t('an.chg.expNone') : t('an.chg.expense', { car: car((x.cars || []).find((c) => String(c.vehicleId) === pick) || {}) });
       if (h.kind === 'money') return nothing ? t('an.chg.moneyOk') : t('an.chg.money', { src: srcName(pick), sum: thb(srcSum(x, pick)) });
+      if (h.kind === 'fleet') {
+        const key = String(pick || 'none').startsWith('same:') ? 'same' : String(pick || 'none');
+        return t(`an.chg.fl.${key}`, { car: plateCar(x), model: x.card?.clientModel || x.model || '' });
+      }
       return '';
     }
 
@@ -965,6 +1010,7 @@
         const what = a === 'portal' ? t('an.q.portal') : a === 'ws' ? t('an.q.ws') : a === 'none' ? `${ST_ICON.none} ${t('an.st.none')}` : `${ST_ICON[a] || ''} ${tOr(`an.st.${a}`, statusName(a))}`;
         return `${car(x)}: ${what}${x.applied?.form ? ` · ${t('an.st.viaForm')}` : ''}`;
       }
+      if (h.kind === 'fleet') return `${plateCar(x)}: ${fleetOpt(x, a)}`;
       return a === 'none' || a === 'no' ? t('an.q.no') : a;
     }
 

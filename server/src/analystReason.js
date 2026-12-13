@@ -97,6 +97,7 @@ export function paramsOf(kind, d = {}) {
     return { plate: r.plate || '', msg: '', docs: r.contractId ? [String(r.contractId)] : [],
       acc: from ? { from, to, kind: 'income' } : null, days: r.fromDay ? [r.fromDay, r.toDay || r.fromDay] : null };
   }
+  if (kind === 'fleet') return { plate: d.plate || '', msg: '', docs: [] };
   return { plate: '', msg: '', docs: [] };
 }
 
@@ -137,7 +138,29 @@ export function optionsOf(h) {
     return [...MONEY_SRC.filter((k) => sum(k) !== null && sum(k) !== undefined).map((k) => ({ key: k, label: `${k} sum ${sum(k)} THB is right` })),
       { key: 'ok', label: 'all is fine, nothing to fix' }];
   }
+  if (h.kind === 'fleet') return (d.options || []).map((key) => ({ key, label: fleetLabel(d, key) }));
   return [];
+}
+
+/** Карточки «Парка» и Автопроката: что значит каждый ответ — для ИИ */
+function fleetLabel(d, key) {
+  if (key.startsWith('same:')) {
+    const s = (d.similar || []).find((x) => x.key === key) || {};
+    const where = d.mode === 'nows' ? 'Avtoprokat vehicle' : 'portal card';
+    return `same vehicle as the ${where} ${s.model || ''} ${s.plate ? `#${s.plate}` : 'without a plate'}${s.typo ? ' (plates differ by one digit)' : ''}: fix the plate in Avtoprokat`;
+  }
+  const c = d.card || {};
+  return {
+    keep: 'the vehicle is in use: keep the portal card, it must be entered in Avtoprokat',
+    archive: 'the vehicle is gone: move the portal card to the archive',
+    add: `add a portal card from Avtoprokat data (${c.type || '?'}, «${c.clientModel || d.model}»${c.like ? `, like #${c.like}` : ''})`,
+    wsfix: 'a real vehicle without a plate in Avtoprokat: enter the plate in Avtoprokat',
+    ignore: 'the vehicle is gone: hide it from the warnings',
+    alias: 'one vehicle, the names just differ: remember the Avtoprokat name',
+    portal: 'the portal model is right: fix the name in Avtoprokat',
+    card: 'the Avtoprokat model is right: the portal card is wrong (the owner fixes it)',
+    none: 'something else: the owner handles it'
+  }[key] || key;
 }
 
 /** Что считает правило: ответ и процент */
@@ -188,6 +211,7 @@ export async function factsOf(h, { deep = false, notes = [] } = {}) {
   if (h.kind === 'field') {
     for (const v of d.values || []) push({ src: String(v.from || '').startsWith('ws') ? 'ws' : 'doc', at: null, k: 'value', field: d.field, value: String(v.value), from: v.from || null });
   }
+  if (h.kind === 'fleet') fleetFacts(d, push, deep);
   let ev = null;
   if (p.plate || p.msg || p.docs.length || p.acc) {
     ev = await evidenceOf({ plate: p.plate, msg: p.msg, docs: p.docs, acc: p.acc, msgLimit: deep ? 15 : 4 }, SYSTEM).catch(() => null);
@@ -233,6 +257,26 @@ export async function factsOf(h, { deep = false, notes = [] } = {}) {
   return facts;
 }
 
+/** Факты по карточке «Парка» или Автопроката: что есть, похожие, события портала, сообщения группы */
+function fleetFacts(d, push, deep) {
+  const day = (x) => String(x || '').slice(0, 10);
+  if (d.mode === 'nosheet') {
+    push({ src: 'ws', at: null, k: 'card', side: 'ws', model: d.model, plate: d.plate || null, status: d.wsStatus || null,
+      busy: (d.wsBusy || []).map((x) => `${x.kind} ${day(x.from)}→${day(x.to)}`).join(', ') || null });
+  } else {
+    push({ src: 'portal', at: null, k: 'card', side: 'portal', model: d.model, plate: d.plate, status: d.portalStatus || null, wsModel: d.wsModel || null });
+  }
+  for (const x of d.similar || []) push({ src: d.mode === 'nows' ? 'ws' : 'portal', at: null, k: 'similar', model: x.model, plate: x.plate || null, typo: Boolean(x.typo) });
+  if (d.portal) push({ src: 'portal', at: d.portal.last?.at || null, k: 'events', n: d.portal.n90, last: d.portal.last?.kind || null });
+  if (d.msgs) push({ src: 'group', at: d.msgs.lastAt || null, k: 'count', n30: d.msgs.n30, n90: d.msgs.n90, by: d.msgs.by });
+  if (d.twins?.length) push({ src: 'portal', at: null, k: 'twins', plates: d.twins.map((x) => `#${x}`).join(', ') });
+  if (d.said) push({ src: 'group', at: null, k: 'said', model: d.model, wsModel: d.wsModel, portal: d.said.portal, ws: d.said.ws });
+  // Без госномера сообщения нашлись по модели — показываем их (по госномеру их покажет evidenceOf)
+  if (d.msgs?.by === 'model') {
+    for (const m of (d.msgs.list || []).slice(0, deep ? 5 : 3)) push({ src: 'group', at: m.ts, k: 'msg', author: clip(m.author, 40), text: maskPhones(clip(m.text, deep ? 500 : TEXT_MAX)) });
+  }
+}
+
 /** Факт одной строкой — для ИИ (по-английски, без телефонов) */
 function factText(f) {
   const span = f.from || f.to ? ` ${f.from || '?'}→${f.to || '?'}` : '';
@@ -251,6 +295,12 @@ function factText(f) {
   else if (f.k === 'value') body = `${f.field} = ${f.value} (from ${f.from})`;
   else if (f.k === 'doc') body = `${f.kind} No ${f.number}`;
   else if (f.k === 'acc') body = `${f.mine ? '(this car) ' : ''}"${f.text}"${f.thb !== null ? ` = ${f.thb} THB` : ''}`;
+  else if (f.k === 'card') body = `${f.side === 'ws' ? 'Avtoprokat' : 'portal'} card: ${f.model || '?'} ${f.plate ? `#${f.plate}` : 'without a plate'}${f.status ? `, status ${f.status}` : ''}${f.busy ? `, busy: ${f.busy}` : ''}${f.wsModel ? `, Avtoprokat name «${f.wsModel}»` : ''}`;
+  else if (f.k === 'similar') body = `unmatched vehicle with the same model: ${f.model || '?'} ${f.plate ? `#${f.plate}` : 'without a plate'}${f.typo ? ' (plate differs by one digit)' : ''}`;
+  else if (f.k === 'events') body = `portal actions with this plate in 90 days: ${f.n}${f.last ? `, last: ${f.last}` : ''}`;
+  else if (f.k === 'count') body = `work group messages about this vehicle (${f.by === 'model' ? 'found by model name, the vehicle has no plate' : 'by plate'}): ${f.n30} in 30 days, ${f.n90} in 90 days`;
+  else if (f.k === 'twins') body = `the portal already has other vehicles of this model: ${f.plates}`;
+  else if (f.k === 'said') body = `work group messages with this plate name the portal model «${f.model}» ${f.portal} times and the Avtoprokat model «${f.wsModel}» ${f.ws} times`;
   return `${f.id} [${src}${at}] ${body}`;
 }
 
@@ -291,6 +341,12 @@ export function ruleReason(h, facts, options) {
   } else if (h.kind === 'field') {
     add(why, facts.find((f) => f.k === 'value' && f.value === pick));
     facts.filter((f) => f.k === 'value' && f.value !== pick).forEach((f) => add(against, f));
+  } else if (h.kind === 'fleet') {
+    const fact = (k) => facts.find((f) => f.k === k);
+    if (String(pick).startsWith('same:')) add(why, fact('similar'));
+    ['said', 'count', 'events', 'card'].forEach((k) => add(why, fact(k)));
+    msgs.slice(0, 2).forEach((f) => add(why, f));
+    add(against, fact('twins'));
   } else if (h.kind === 'money') {
     const val = facts.find((f) => f.k === 'sum' && f.sumOf === pick);
     add(why, val);

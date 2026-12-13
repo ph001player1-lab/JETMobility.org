@@ -41,6 +41,7 @@ import { agentAskProblems } from './agentMarks.js';
 import { requestLinkProblems } from './requestLinks.js';
 import { analystProblems } from './analyst.js';
 import { questionProblems } from './analystQuestions.js';
+import { fleetMarks } from './analystFleet.js';
 
 const HOUR_MS = 3600000;
 const DAY_MS = 24 * HOUR_MS;
@@ -203,21 +204,38 @@ function taxProblems(tx, now) {
 
 export function matchProblems(tx, snapshot, fleet) {
   const problems = [];
+  // Решения владельца по вопросам Аналитика (analystFleet.js): «ждём Автопрокат», «та же машина», «не показывать»
+  const marks = fleetMarks();
+  const wait = (car, plate, key, vars) => problems.push({
+    group: 'wswait', dept: 'sales', level: 'warning', quiet: true, code: 'ws_wait', target: { tab: 'fleet', q: plate }, plate,
+    title: tx.t('wsWait.title', { car }), detail: tx.t(key, vars)
+  });
+  const wsCar = (c) => `${String(c.wsModel || 'Vehicle').replace(/\s*\(\d+\)\s*$/, '')}${c.plate ? ` · ${c.plate}` : ''}`;
   // Модель — из парка портала прямо сейчас (снимок WS обновляется раз в 10 минут)
   const unitByPlate = new Map((fleet?.units || []).map((u) => [plateKey(u.plate), u]));
   for (const car of snapshot.cars) {
     const unit = unitByPlate.get(plateKey(car.plate));
     if (!unit) {
+      const m = marks[`w:${car.id}`];
+      if (m?.kind === 'ignore') continue;
+      // «Та же машина» — одна строка ожидания у карточки портала; без госномера — внести номер в Автопрокат
+      if (m?.kind === 'same') continue;
+      if (m?.kind === 'wsfix') { wait(wsCar(car), car.plate, 'wsWait.noPlate', {}); continue; }
       problems.push({
-        group: 'data', type: 'not_in_sheet', level: 'warning', target: { tab: 'fleet', q: car.plate },
+        group: 'data', type: 'not_in_sheet', level: 'warning', target: { tab: 'fleet', q: car.plate }, plate: car.plate || undefined, wsId: car.id,
         // Название из WS — без «(9999)» в конце: госномер и так рядом
-        title: tx.t('notInSheet.title', { car: `${String(car.wsModel || 'Vehicle').replace(/\s*\(\d+\)\s*$/, '')} · ${car.plate}` }),
+        title: tx.t('notInSheet.title', { car: wsCar(car) }),
         detail: tx.t('notInSheet.detail')
       });
       continue;
     }
     // Разная модель в WS и в парке: ни одно название не входит в другое (Haval H6 ≠ Haval Jolion)
-    if (!sameModel(car.wsModel, [unit.wsName, unit.model])) {
+    const mm = marks[`m:${plateKey(car.plate)}`];
+    if (!sameModel(car.wsModel, [unit.wsName, unit.model, mm?.kind === 'alias' ? mm.other : ''].filter(Boolean))) {
+      if (mm?.kind === 'wsname') {
+        wait(`${unit.model || unit.wsName} · ${car.plate}`, car.plate, 'wsWait.model', { ws: car.wsModel, portal: unit.wsName || unit.model });
+        continue;
+      }
       problems.push({
         group: 'data', type: 'model_diff', level: 'warning', target: { tab: 'fleet', q: car.plate },
         title: tx.t('modelDiff.title', { car: `${unit.model || unit.wsName} · ${car.plate}` }),
@@ -230,10 +248,17 @@ export function matchProblems(tx, snapshot, fleet) {
   for (const unit of fleet.units) {
     const key = plateKey(unit.plate);
     if (!key || wsPlates.has(key)) continue;
+    const car = `${unit.model || 'Vehicle'} · ${unit.plate}`;
+    const m = marks[`p:${key}`];
+    if (m?.kind === 'keep') { wait(car, unit.plate, 'wsWait.addCar', {}); continue; }
+    if (m?.kind === 'same') {
+      wait(car, unit.plate, m.other ? 'wsWait.plate' : 'wsWait.noPlate', { other: m.other || '' });
+      continue;
+    }
     problems.push({
       group: 'data', type: 'not_in_ws', level: 'warning',
       target: { tab: 'fleet', q: unit.plate },
-      title: tx.t('notInWs.title', { car: `${unit.model || 'Vehicle'} · ${unit.plate}` }),
+      title: tx.t('notInWs.title', { car }),
       detail: tx.t('notInWs.detail')
     });
   }

@@ -26,7 +26,8 @@ const q = {
   hyps: db.raw.prepare("SELECT id, kind, rule, target, data, confidence FROM analyst_hypotheses WHERE state = 'open' ORDER BY id"),
   planned: db.raw.prepare("SELECT id, kind, rule, target, data, confidence FROM analyst_actions WHERE state = 'planned' ORDER BY id"),
   fixed: db.raw.prepare("SELECT id, kind, rule, target, data, confidence, applied_at FROM analyst_actions WHERE state = 'applied' AND applied_at > ? ORDER BY applied_at DESC"),
-  asked: db.raw.prepare("SELECT id, key, plate, state, at, asked_at, deal, data FROM analyst_questions WHERE state IN ('queued', 'asked') ORDER BY id DESC")
+  asked: db.raw.prepare("SELECT id, key, plate, state, at, asked_at, deal, data FROM analyst_questions WHERE state IN ('queued', 'asked') ORDER BY id DESC"),
+  fleetNo: db.raw.prepare("SELECT id, kind, rule, target, data, confidence FROM analyst_hypotheses WHERE kind = 'fleet' AND state = 'no' ORDER BY id DESC LIMIT 200")
 };
 
 const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
@@ -54,7 +55,11 @@ const TEXTS = {
     'h.repairOverlap': '📌 нужно ваше решение: клиенту другая техника или ремонт короче',
     'h.bookingDates': '📌 даты брони в портале и Автопрокате разные — пока выбираете вы в «Парке» (в плане: спрашивать в группе)',
     'h.tax': '⏳ ищет продление: расход «Налог» или «Страховка» по машине, новая дата или фото документа в группах. Нашёл — внесёт сам (не уверен — спросит вас); ничего нет — спросит в рабочей группе (до 3 вопросов в день)',
-    'h.fleetCard': '📌 карточки «Парка» и Автопроката — пока правите вы, Аналитик их не сверяет',
+    'h.fleetCard': '⏳ ищет машину в рабочей группе, в портале и Автопрокате и спросит вас, что сделать (сам карточки не правит)',
+    'h.fleetSelf': '📌 вы ответили «по-другому» — поправьте карточку в «Парке» или в Автопрокате',
+    'f.keep': '{car}: работает — внести в Автопрокат', 'f.same': '{car}: та же машина, что {other} в Автопрокате', 'f.archive': '{car}: техники больше нет — в архив',
+    'f.add': '{car}: добавить карточку в «Парк»', 'f.wsfix': '{car}: внести госномер в Автопрокат', 'f.ignore': '{car}: техники нет — не показывать',
+    'f.alias': '{car}: одна машина, названия разные', 'f.portal': '{car}: модель портала верна — исправить в Автопрокате', 'f.card': '{car}: неверна модель в портале', 'f.none': '{car}: что сделать?',
     'h.wsWait': '⏳ ждёт, пока внесут в Автопрокат, потом сверит',
     'h.agentAsk': '📌 нужно выбрать агента в карточке брони',
     'h.unclear': '📌 не понял ответ в группе — ответьте понятнее или исправьте в портале',
@@ -88,7 +93,11 @@ const TEXTS = {
     'h.repairOverlap': '📌 needs your decision: another vehicle for the client or a shorter repair',
     'h.bookingDates': '📌 booking dates differ in the portal and Avtoprokat — you choose in «Fleet» for now (planned: ask the group)',
     'h.tax': '⏳ looks for the renewal: a «Tax» or «Insurance» expense for the vehicle, a new date or a document photo in the groups. Found — enters it (not sure — asks you); nothing — asks in the work group (up to 3 questions a day)',
-    'h.fleetCard': '📌 «Fleet» and Avtoprokat cards — you fix them for now, the Analyst does not check them',
+    'h.fleetCard': '⏳ looks for the vehicle in the work group, the portal and Avtoprokat and will ask you what to do (does not edit cards himself)',
+    'h.fleetSelf': '📌 you answered «something else» — fix the card in «Fleet» or in Avtoprokat',
+    'f.keep': '{car}: in use — add to Avtoprokat', 'f.same': '{car}: same vehicle as {other} in Avtoprokat', 'f.archive': '{car}: vehicle is gone — to the archive',
+    'f.add': '{car}: add a card to «Fleet»', 'f.wsfix': '{car}: enter the plate in Avtoprokat', 'f.ignore': '{car}: vehicle is gone — hide it',
+    'f.alias': '{car}: one vehicle, different names', 'f.portal': '{car}: portal model is right — fix Avtoprokat', 'f.card': '{car}: portal model is wrong', 'f.none': '{car}: what to do?',
     'h.wsWait': '⏳ waits until Avtoprokat is updated, then checks',
     'h.agentAsk': '📌 pick the agent in the booking card',
     'h.unclear': '📌 did not understand the group answer — answer clearer or fix it in the portal',
@@ -122,7 +131,11 @@ const TEXTS = {
     'h.repairOverlap': '📌 ต้องให้คุณตัดสิน: รถคันอื่นให้ลูกค้า หรือซ่อมให้สั้นลง',
     'h.bookingDates': '📌 วันที่จองในพอร์ทัลและ Avtoprokat ต่างกัน — ตอนนี้คุณเลือกใน «Fleet» (แผน: ถามในกลุ่ม)',
     'h.tax': '⏳ หาการต่ออายุ: ค่าใช้จ่าย «ภาษี» หรือ «ประกัน» ของรถ วันที่ใหม่หรือรูปเอกสารในกลุ่ม เจอแล้ว — กรอกเอง (ไม่แน่ใจ — ถามคุณ) ไม่เจอ — ถามในกลุ่มงาน (ไม่เกิน 3 คำถามต่อวัน)',
-    'h.fleetCard': '📌 การ์ด «Fleet» และ Avtoprokat — ตอนนี้คุณแก้เอง Analyst ไม่ตรวจ',
+    'h.fleetCard': '⏳ ค้นหารถในกลุ่มงาน พอร์ทัล และ Avtoprokat แล้วจะถามคุณว่าจะทำอะไร (ไม่แก้การ์ดเอง)',
+    'h.fleetSelf': '📌 คุณตอบ «อย่างอื่น» — แก้การ์ดใน «Fleet» หรือใน Avtoprokat',
+    'f.keep': '{car}: ใช้งานอยู่ — เพิ่มใน Avtoprokat', 'f.same': '{car}: คันเดียวกับ {other} ใน Avtoprokat', 'f.archive': '{car}: ไม่มีรถแล้ว — ย้ายไปคลัง',
+    'f.add': '{car}: เพิ่มการ์ดใน «Fleet»', 'f.wsfix': '{car}: ใส่ทะเบียนใน Avtoprokat', 'f.ignore': '{car}: ไม่มีรถแล้ว — ซ่อน',
+    'f.alias': '{car}: คันเดียวกัน ชื่อต่างกัน', 'f.portal': '{car}: รุ่นในพอร์ทัลถูก — แก้ Avtoprokat', 'f.card': '{car}: รุ่นในพอร์ทัลผิด', 'f.none': '{car}: ทำอย่างไร?',
     'h.wsWait': '⏳ รอให้แก้ใน Avtoprokat แล้วจะตรวจ',
     'h.agentAsk': '📌 เลือกเอเจนต์ในการ์ดการจอง',
     'h.unclear': '📌 ไม่เข้าใจคำตอบในกลุ่ม — ตอบให้ชัดขึ้นหรือแก้ในพอร์ทัล',
@@ -196,7 +209,19 @@ function hypWhat(kind, d, tx, car) {
     return c ? tx.t('w.expense', { what: moneyWhat('expense', d), car: carOf(c) }) : tx.t('w.expenseAsk', { what: moneyWhat('expense', d) });
   }
   if (kind === 'money') return tx.t('w.money', { what: moneyWhat('money', d) });
+  if (kind === 'fleet') return fleetWhat(d, d.best, tx);
   return '';
+}
+
+/** Карточки «Парка» и Автопроката: что Аналитик считает вероятнее — словами */
+export function fleetWhat(d, pick, tx) {
+  const carName = carOf({ model: d.model, plate: d.plate }) || (d.wsId ? `Avtoprokat #${d.wsId}` : '');
+  const key = String(pick || 'none');
+  if (key.startsWith('same:')) {
+    const s = (d.similar || []).find((x) => x.key === key) || {};
+    return tx.t('f.same', { car: carName, other: s.plate ? `#${s.plate}` : (s.model || '—') });
+  }
+  return tx.t(`f.${key}`, { car: carName });
 }
 
 function actionWhat(kind, d, tx) {
@@ -215,10 +240,12 @@ const FAMILY = {
   needs_check: 'status', ws_extended: 'status', booking_dates: 'status', booking_not_issued: 'status', rent_overdue: 'status',
   repair_late: 'status', repair_no_date: 'status', long_service: 'status', repair_overlap: 'status', ws_wait: 'status',
   agent_ask: 'status', analyst_unclear: 'status', analyst_followup: 'status',
-  tax: 'docs', not_in_sheet: 'data', not_in_ws: 'data', model_diff: 'data',
+  tax: 'docs', not_in_sheet: 'fleet', not_in_ws: 'fleet', model_diff: 'fleet',
   req_link_ask: 'requests', req_unlinked: 'requests', req_no_answer: 'requests', req_not_delivered: 'requests'
 };
-const KINDS = { status: ['status'], docs: ['field'], data: ['field'], requests: ['link', 'merge'] };
+const KINDS = { status: ['status'], docs: ['field'], data: ['field'], requests: ['link', 'merge'], fleet: ['fleet'] };
+// Вид предупреждения о карточках → вид вопроса Аналитика
+const FLEET_MODE = { not_in_ws: 'nows', not_in_sheet: 'nosheet', model_diff: 'model' };
 // Что он сделает сам (thinks) или что нужно (needs)
 const HINT = {
   needs_check: 'h.needsCheck', ws_extended: 'h.wsExtended', booking_dates: 'h.bookingDates', booking_not_issued: 'h.notIssued',
@@ -237,6 +264,13 @@ function keysOf(kind, target, d) {
   const car = (p) => { if (p) out.add(`car:${plateKey(p)}`); };
   if (String(target || '').startsWith('car:')) out.add(target);
   if (String(target || '').startsWith('req:')) out.add(target);
+  if (String(target || '').startsWith('ws:')) out.add(target);
+  if (kind === 'fleet') {
+    car(d.plate);
+    if (d.wsId) out.add(`ws:${d.wsId}`);
+    // Пара «та же машина»: вопрос и у предупреждения второй стороны
+    for (const x of d.similar || []) { car(x.plate); if (x.wsId) out.add(`ws:${x.wsId}`); }
+  }
   if (kind === 'status' || kind === 'field') car(d.plate);
   if (kind === 'link') { car(d.c?.plate); if (d.requestId) out.add(`req:${d.requestId}`); for (const r of d.requests || []) out.add(`req:${r.id}`); }
   if (kind === 'merge') for (const r of d.requests || []) out.add(`req:${r.id}`);
@@ -244,6 +278,12 @@ function keysOf(kind, target, d) {
   if (kind === 'expense') car(d.plate || (d.cars || []).find((c) => String(c.vehicleId) === String(d.best))?.plate);
   if (kind === 'money') car(d.rental?.plate);
   return [...out];
+}
+
+/** Вопрос о карточке подходит к предупреждению: тот же вид, или это вторая сторона пары «та же машина» */
+function fleetFits(d, type, keys) {
+  if (d.mode === FLEET_MODE[type]) return true;
+  return type !== 'model_diff' && (d.similar || []).some((x) => keys.includes(`ws:${x.wsId}`) || (x.plate && keys.includes(`car:${plateKey(x.plate)}`)));
 }
 
 /** Вид предупреждения: код или тип (у старых строк кода нет — им ставится type) */
@@ -254,6 +294,7 @@ function keysOfProblem(p) {
   const plate = p.plate || (p.target?.tab === 'fleet' ? p.target.q : null);
   if (plate) out.push(`car:${plateKey(plate)}`);
   if (p.req) out.push(`req:${p.req}`);
+  if (p.wsId) out.push(`ws:${p.wsId}`);
   return out;
 }
 
@@ -282,8 +323,10 @@ export function analystNotes(problems, lang = 'en', now = Date.now()) {
   let fixed;
   let asked;
   let askedTax;
+  let fleetNo;
   try {
     hyps = index(q.hyps.all());
+    fleetNo = index(q.fleetNo.all());
     planned = index(q.planned.all());
     fixed = index(q.fixed.all(new Date(now - FIXED_MS).toISOString()));
     asked = new Map();
@@ -320,7 +363,8 @@ export function analystNotes(problems, lang = 'en', now = Date.now()) {
     const keys = keysOfProblem(p);
     if (kinds && keys.length) {
       // Налог: только сроки; «Чего не хватает» (VIN, цвет): всё, кроме сроков
-      const only = fam === 'docs' ? (x) => DOC_FIELDS.has(x.d.field) : fam === 'data' ? (x) => !DOC_FIELDS.has(x.d.field) : null;
+      const only = fam === 'docs' ? (x) => DOC_FIELDS.has(x.d.field) : fam === 'data' ? (x) => !DOC_FIELDS.has(x.d.field)
+        : fam === 'fleet' ? (x) => fleetFits(x.d, type, keys) : null;
       const h = pick(hyps, keys, kinds, only);
       if (h) return { ...p, an: waitingNote(h) };
       const qq = fam === 'status' ? keys.map((k) => asked.get(k)).find(Boolean)
@@ -331,6 +375,8 @@ export function analystNotes(problems, lang = 'en', now = Date.now()) {
       const f = pick(fixed, keys, kinds, only);
       if (f) return { ...p, an: { state: 'fixed', action: f.id, text: tx.t('fixed', { at: tx.at(f.applied_at), what: actionWhat(f.kind, f.d, tx) }) } };
     }
+    // Карточки: владелец ответил «по-другому» — правит сам
+    if (fam === 'fleet' && keys.length && pick(fleetNo, keys, ['fleet'], (x) => fleetFits(x.d, type, keys))) return { ...p, an: { state: 'needs', text: tx.t('h.fleetSelf') } };
     const hint = HINT[type] || GROUP_HINT[p.group] || 'h.other';
     return { ...p, an: { state: TEXTS.en[hint]?.startsWith('⏳') ? 'thinks' : 'needs', text: tx.t(hint) } };
   });
