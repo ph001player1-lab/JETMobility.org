@@ -24,8 +24,33 @@
     const { api, t, esc } = ctx;
     // ev — «основание» с сервера (ключ: машина|сообщение|документы|первый день календаря);
     // evFrom — куда пролистан календарь; planEv — раскрытые «▸ Основание» в плане; msgOpen — раскрытые сообщения
+    // reason — вывод Аналитика по вопросу (id → { data, loading, failed, at }); hypEv — «Основание» вопроса
+    // раскрыто/свёрнуто вручную (иначе: компьютер — раскрыто, телефон — свёрнуто); check/no — открытые панели
+    // «Проверь ещё» и «Нет, по-другому»; noWhy — выбранная причина; keep — набранный текст (переживает перерисовку)
     const st = { data: null, loading: false, failed: false, busy: '', msg: null, open: new Set(), journalAll: false,
-      ev: new Map(), evFrom: new Map(), planEv: new Set(), msgOpen: new Set() };
+      ev: new Map(), evFrom: new Map(), planEv: new Set(), msgOpen: new Set(),
+      reason: new Map(), hypEv: new Map(), check: new Set(), no: new Set(), noWhy: new Map(), keep: new Map() };
+    const REASON_TTL = 5 * 60000;
+    const NO_WHY = ['saw', 'group', 'data', 'told'];
+    // Ответы «ничего не менять»: «Да» по ним — не «внести», а «верно»
+    const NOTHING = new Set(['none', 'no', 'ok']);
+    const wide = () => window.matchMedia('(min-width: 1000px)').matches;
+
+    /** Перерисовать, сохранив набранный текст в полях панелей */
+    function rr() {
+      document.querySelectorAll('[data-an-keep]').forEach((el) => st.keep.set(el.dataset.anKeep, el.value));
+      // Курсор остаётся в поле, даже если в это время пришёл вывод по другому вопросу
+      const a = document.activeElement;
+      const k = a?.dataset?.anKeep;
+      const pos = k ? [a.selectionStart, a.selectionEnd] : null;
+      ctx.rerender();
+      if (!k) return;
+      const el = document.querySelector(`[data-an-keep="${CSS.escape(k)}"]`);
+      if (!el) return;
+      el.focus();
+      try { el.setSelectionRange(pos[0], pos[1]); } catch { /* поле без курсора */ }
+    }
+    const kept = (k) => esc(st.keep.get(k) || '');
 
     async function load() {
       st.loading = true;
@@ -36,7 +61,7 @@
         st.failed = true;
       }
       st.loading = false;
-      ctx.rerender();
+      rr();
     }
 
     /* ---------------------------------------------------------- Помощники */
@@ -93,11 +118,12 @@
 
     /** Что показать рядом с вопросом или строкой плана: машина, сообщение группы, документы */
     function evParams(kind, d) {
-      if (kind === 'status') return { plate: d.plate || '', msg: '', docs: '', cal: true };
+      if (kind === 'status') return { plate: d.plate || '', msg: '', docs: '', cal: true, days: null };
       if (kind === 'link') {
         const c = d.c || {};
         const ref = String(c.ref || '');
-        return { plate: c.plate || '', msg: ref.startsWith('group:') ? ref.slice(6) : '', docs: '', cal: Boolean(c.plate) };
+        return { plate: c.plate || '', msg: ref.startsWith('group:') ? ref.slice(6) : '', docs: '', cal: Boolean(c.plate),
+          days: c.from ? [String(c.from).slice(0, 10), String(c.to || c.from).slice(0, 10)] : null };
       }
       if (kind === 'field') {
         const froms = d.values ? d.values.map((v) => v.from) : [d.from];
@@ -111,7 +137,7 @@
         const r = d.rental || list.find((x) => x.key === (d.best || d.rentalKey)) || list[0] || {};
         const key = String(p.key || '');
         return { plate: r.plate || '', msg: key.startsWith('g') ? key.slice(1) : '', docs: '', cal: Boolean(r.plate),
-          acc: p.day ? { from: addDay(p.day, -1), to: addDay(p.day, 1), kind: 'income' } : null };
+          acc: p.day ? { from: addDay(p.day, -1), to: addDay(p.day, 1), kind: 'income' } : null, days: p.day ? [p.day, p.day] : null };
       }
       if (kind === 'expense') {
         const e = d.expense || {};
@@ -125,7 +151,7 @@
         const to = addDay(r.toDay || r.fromDay, 1);
         const from = r.fromDay ? (dayNum(to) - dayNum(r.fromDay) > 39 ? addDay(to, -39) : addDay(r.fromDay, -1)) : '';
         return { plate: r.plate || '', msg: '', docs: r.contractId ? String(r.contractId) : '', cal: Boolean(r.plate),
-          acc: from ? { from, to, kind: 'income' } : null };
+          acc: from ? { from, to, kind: 'income' } : null, days: r.fromDay ? [r.fromDay, r.toDay || r.fromDay] : null };
       }
       return null;
     }
@@ -145,7 +171,7 @@
         } catch {
           st.ev.set(key, { failed: true });
         }
-        ctx.rerender();
+        rr();
       }, 0);
     }
 
@@ -180,7 +206,7 @@
     }
 
     /** Мини-календарь: строки «Портал» и «Автопрокат», 4 недели, ◀ ▶ листают на 2 недели */
-    function evCalendar(base, c) {
+    function evCalendar(base, c, days = null) {
       if (!c) return '';
       const first = dayNum(c.from);
       const col = (d) => Math.round(dayNum(d) - first) + 1;
@@ -204,9 +230,16 @@
         <div class="an-cal__lane">${today}${extra}${items.map((it) => seg(it, ws)).join('')}</div>`;
       const wsLane = c.ws ? lane(t('an.ev.ws'), c.ws, true, unknown) : '';
       // То же текстом: на телефоне подсказку по нажатию не видно
-      const lines = [...c.portal.map((it) => ({ ...it, who: t('an.ev.portal') })), ...(c.ws || []).map((it) => ({ ...it, who: t('an.ev.ws') }))]
-        .sort((a, b) => a.from.localeCompare(b.from))
-        .map((it) => `<li>${SEG_ICON[it.kind] || '•'} <b>${esc(it.who)}:</b> ${esc(statusName(it.kind))} ${esc(`${dShort(it.from)}–${dShort(it.to)}`)}${it.client ? ` · ${esc(it.client)}` : ''}${it.late ? ` · ⚠️ ${esc(t('an.ev.overdue'))}` : ''}</li>`).join('');
+      // Списком — только то, что на дни вопроса (±3 дня; без дат — около сегодня), остальное под «ещё N»
+      const [a, b] = days || [c.today, c.today];
+      const near = (it) => it.from <= addDay(b, 3) && it.to >= addDay(a, -3);
+      const all = [...c.portal.map((it) => ({ ...it, who: t('an.ev.portal') })), ...(c.ws || []).map((it) => ({ ...it, who: t('an.ev.ws') }))]
+        .sort((x, y) => x.from.localeCompare(y.from));
+      const li = (it) => `<li>${SEG_ICON[it.kind] || '•'} <b>${esc(it.who)}:</b> ${esc(statusName(it.kind))} ${esc(`${dShort(it.from)}–${dShort(it.to)}`)}${it.client ? ` · ${esc(it.client)}` : ''}${it.late ? ` · ⚠️ ${esc(t('an.ev.overdue'))}` : ''}</li>`;
+      const main = all.filter(near);
+      const rest = all.filter((it) => !near(it));
+      const lines = main.map(li).join('') + (rest.length
+        ? `<li><details class="an-more"><summary>${esc(t('an.ev.more', { n: rest.length }))}</summary><ul class="an-cal__list">${rest.map(li).join('')}</ul></details></li>` : '');
       return `<div class="an-cal">
         <div class="an-cal__nav">
           <button type="button" class="btn btn--small" data-an-cal="${esc(base)}" data-an-cal-to="${esc(addDay(c.from, -CAL_SHIFT))}" aria-label="${esc(t('an.ev.back'))}">◀</button>
@@ -258,7 +291,15 @@
       const days = (acc.days || []).filter((x) => x.lines.length);
       const title = `📒 ${esc(t(acc.kind === 'expense' ? 'an.ev.accExp' : 'an.ev.acc'))}`;
       if (!days.length) return `<div class="an-ev__acc"><p class="an-ev__h">${title}</p><p class="muted jr-small">${esc(t('an.ev.accNone'))}</p></div>`;
-      const rows = days.map((x) => `<li><b>${esc(dShort(x.day))}</b><ul>${x.lines.map((l) => `<li class="${l.mine ? 'is-mine' : ''}">${l.mine ? '👉 ' : ''}${esc(l.text)}${l.thb !== null && l.thb !== undefined ? ` — <b>${esc(thb(l.thb))}</b>` : ''}</li>`).join('')}</ul></li>`).join('');
+      const line = (l) => `<li class="${l.mine ? 'is-mine' : ''}">${l.mine ? '👉 ' : ''}${esc(l.text)}${l.thb !== null && l.thb !== undefined ? ` — <b>${esc(thb(l.thb))}</b>` : ''}</li>`;
+      // День — одной строкой: строки этой машины, остальные машины — под «+ ещё N» (нет строк машины — первые две)
+      const rows = days.map((x) => {
+        const mine = x.lines.filter((l) => l.mine);
+        const shown = mine.length ? mine : x.lines.slice(0, 2);
+        const rest = x.lines.filter((l) => !shown.includes(l));
+        const more = rest.length ? `<li><details class="an-more"><summary>${esc(t('an.ev.accMore', { n: rest.length }))}</summary><ul>${rest.map(line).join('')}</ul></details></li>` : '';
+        return `<li><b>${esc(dShort(x.day))}</b><ul>${shown.map(line).join('')}${more}</ul></li>`;
+      }).join('');
       return `<div class="an-ev__acc"><p class="an-ev__h">${title}</p><ul class="an-acc">${rows}</ul></div>`;
     }
 
@@ -279,7 +320,7 @@
       return `<div class="an-ev">
         <p class="an-ev__h">🔍 ${esc(t('an.ev.title'))}</p>
         ${p.cal && x.plate ? evSummary(x) : ''}
-        ${p.cal ? evCalendar(base, x.cal) : ''}
+        ${p.cal ? evCalendar(base, x.cal, p.days) : ''}
         ${evDocs(x.docs || [])}
         ${evAcc(x.acc)}
         ${p.plate || p.msg ? evMessages(x.messages || []) : ''}
@@ -304,7 +345,7 @@
       if (st.failed) return `<p class="empty">${esc(t('app.loadFailed'))}</p>`;
       if (!st.data) return `<p class="empty">${esc(t('app.loading'))}</p>`;
       const d = st.data;
-      const msg = st.msg ? `<p class="md-status${st.msg.error ? ' is-error' : ''}" role="status">${esc(st.msg.text)}</p>` : '';
+      const msg = st.msg && !st.msg.hyp ? `<p class="md-status${st.msg.error ? ' is-error' : ''}" role="status">${esc(st.msg.text)}</p>` : '';
       const off = d.on ? '' : `<section class="card an-off"><h3>⏸️ ${esc(t('an.off'))}</h3><p>${esc(t('an.offText'))}</p>
         <button type="button" class="btn btn--small" data-an-team>🪪 ${esc(t('an.offOpen'))}</button></section>`;
       const s = d.summary || {};
@@ -314,7 +355,8 @@
         ${tile(s.applied24h, `✅ ${t('an.t.done')}`)}
         ${tile(s.undone, `↩ ${t('an.t.undone')}`)}
       </ul>${msg}</section>`;
-      return `${off}${stats}${renderDry()}${renderHyps()}${renderQuestions()}${renderJournal()}${renderMissing()}${renderWs()}${renderRules()}${renderSettings()}`;
+      // Ниже вопросов — две колонки на компьютере (журнал, вопросы в группе, карточки, правила, настройки)
+      return `${off}${stats}${renderDry()}${renderHyps()}<div class="an-grid">${renderJournal()}${renderQuestions()}${renderMissing()}${renderWs()}${renderRules()}${renderSettings()}</div>`;
     }
 
     /** Пробный режим: план и «Применить» */
@@ -339,57 +381,233 @@
       </section>`;
     }
 
+    /* ---------------------------------------- Вывод Аналитика (вариант 2) */
+
+    const SRC_ICON = { group: '💬', portal: '🟦', acc: '📒', doc: '📄', ws: '🟧', req: '📨', fin: '💵', answer: '🗨', note: '✍️' };
+    let reasonChain = Promise.resolve();
+
+    /** Вывод по вопросу: грузится по очереди; пока грузится новый — виден прежний */
+    function reasonOf(h) {
+      const r = st.reason.get(h.id);
+      const lang = ctx.lang();
+      if (!r || (!r.loading && (r.lang !== lang || Date.now() - r.at > REASON_TTL))) loadReason(h.id, lang, r);
+      return st.reason.get(h.id);
+    }
+    function loadReason(id, lang, prev = null) {
+      st.reason.set(id, { data: prev?.data || null, loading: true, lang, at: prev?.at || 0 });
+      reasonChain = reasonChain.then(async () => {
+        try {
+          st.reason.set(id, { data: await api('/analyst/explain', { body: { id, lang } }), lang, at: Date.now() });
+        } catch {
+          st.reason.set(id, { data: prev?.data || null, failed: true, lang, at: Date.now() });
+        }
+        if (st.data?.hypotheses.some((h) => h.id === id)) rr();
+      });
+    }
+
+    const cut = (s, n) => { const v = String(s || '').replace(/\s+/g, ' ').trim(); return v.length > n ? `${v.slice(0, n)}…` : v; };
+    const factWhen = (at) => (!at ? '' : String(at).length <= 10 ? dShort(String(at)) : when(at));
+    const factSrc = (f) => [`${SRC_ICON[f.src] || '•'} ${tOr(`an.rs.src.${f.src}`, f.src)}`, factWhen(f.at)].filter(Boolean).join(' · ');
+
+    /** Факт словами: что именно записано в источнике */
+    function factBody(f) {
+      const qt = (s, n = 140) => (s ? `«${cut(s, n)}»` : '');
+      const sp = f.from || f.to ? `${dShort(f.from)}–${dShort(f.to)}` : '';
+      if (f.k === 'msg' || f.k === 'note') return [f.author, qt(f.text)].filter(Boolean).join(': ');
+      if (f.k === 'status') return [statusName(f.status), sp, f.client, f.overdue ? `⚠️ ${t('an.ev.overdue')}` : ''].filter(Boolean).join(' · ');
+      if (f.k === 'seg') return [`${SEG_ICON[f.kind] || '•'} ${statusName(f.kind)}`, sp, f.client].filter(Boolean).join(' · ');
+      if (f.k === 'req') return [`#${f.reqId}`, f.name, f.model, sp].filter(Boolean).join(' · ');
+      if (f.k === 'deal') return cLine(f);
+      if (f.k === 'money') return [thb(f.thb), f.who, qt(f.note, 80)].filter(Boolean).join(' · ');
+      if (f.k === 'expense') return [thb(f.thb), catName(f.category), f.who, qt(f.note, 80)].filter(Boolean).join(' · ');
+      if (f.k === 'sum') return `${srcName(f.sumOf)}: ${thb(f.thb)}`;
+      if (f.k === 'value') return `${fieldName(f.field)} = ${fieldValue(f.field, f.value)} (${fromName(f.from)})`;
+      if (f.k === 'doc') return t(f.kind === 'return' ? 'an.rs.docReturn' : 'an.rs.docContract', { n: f.number || '—' });
+      if (f.k === 'acc') return `${f.mine ? '👉 ' : ''}${qt(f.text, 100)}${f.thb !== null && f.thb !== undefined ? ` — ${thb(f.thb)}` : ''}`;
+      return '';
+    }
+
+    /** Строка «Почему»/«Против»: слова ИИ (или сам факт) и под ней — источник, время и факт */
+    function reasonLine(x, facts) {
+      const f = facts.find((y) => y.id === x.fact);
+      if (!f) return '';
+      const sub = x.text ? `${factSrc(f)} · ${cut(factBody(f), 120)}` : factSrc(f);
+      return `<li><span>${esc(x.text || factBody(f))}</span><small class="an-rs__src">${esc(sub)}</small></li>`;
+    }
+
+    /** Вопрос, ответы ([ключ, подпись, лучший]), проценты вариантов и суммы — по виду вопроса */
+    function hypModel(h) {
+      const x = h.data;
+      let q = '';
+      let opts = [];
+      let vars = [];
+      let sums = '';
+      if (h.kind === 'link') {
+        q = t('an.q.link', { what: cLine(x.c || {}) });
+        opts = [...(x.requests || []).map((r) => [String(r.id), reqLine(r), String(x.best) === String(r.id)]), ['none', t('an.q.none'), false]];
+      } else if (h.kind === 'merge') {
+        q = t('an.q.merge', { name: x.name || '—', list: (x.requests || []).map((r) => reqLine(r)).join('; '), main: `#${x.mainId}` });
+        opts = [['yes', t('an.q.mergeYes', { main: `#${x.mainId}` }), false], ['no', t('an.q.mergeNo'), false]];
+      } else if (h.kind === 'status') {
+        q = t('an.q.status', { car: car(x), portal: statusName(x.portalStatus), ws: statusName(x.wsStatus) });
+        opts = [['portal', t('an.q.portal'), x.best === 'portal'], ['ws', t('an.q.ws'), x.best === 'ws']];
+      } else if (h.kind === 'field') {
+        q = t('an.q.field', { car: car(x), field: fieldName(x.field) });
+        opts = [...(x.values || []).map((v) => [String(v.value), `${fieldValue(x.field, v.value)} — ${fromName(v.from)}`, String(x.best) === String(v.value)]), ['none', t('an.q.noneField'), false]];
+      } else if (h.kind === 'pay') {
+        q = t(x.after ? 'an.q.payAgain' : 'an.q.pay', { money: payLine(x.pay || {}), was: x.after ? rentLine(x.after.rental || {}) : '' });
+        vars = (x.rentals || []).map((r) => ({ pct: r.pct, text: rentLine(r), sub: `${rentPaid(r)}${r.why?.length ? ` · ${whyText(r.why)}` : ''}` }));
+        vars.push({ pct: x.nonePct, text: t('an.q.payNone') });
+        opts = [...(x.rentals || []).map((r) => [r.key, `${car(r)} ${dates(r.fromDay, r.toDay)}`, x.best === r.key]), ['none', t('an.q.payNone'), false]];
+      } else if (h.kind === 'expense') {
+        q = t('an.q.expense', { exp: expLine(x.expense || {}) });
+        vars = (x.cars || []).map((c) => ({ pct: c.pct, text: car(c), sub: whyText(c.why) }));
+        vars.push({ pct: x.nonePct, text: t('an.q.expNone') });
+        opts = [...(x.cars || []).map((c) => [String(c.vehicleId), car(c), String(x.best) === String(c.vehicleId)]), ['none', t('an.q.expNone'), false]];
+      } else if (h.kind === 'money') {
+        const r = x.rental || {};
+        q = t('an.q.money', { rental: rentLine(r) });
+        // Плитки сумм: ⭐ — что Аналитик считает верным, жёлтым — суммы, которые с ней расходятся
+        const bestSum = x.best ? srcSum(x, x.best) : null;
+        sums = `<ul class="an-mtiles">${MONEY_SRC.map((k) => {
+          const v = srcSum(x, k);
+          const diff = bestSum !== null && bestSum !== undefined && v !== null && v !== undefined && v !== bestSum;
+          return `<li class="${x.best === k ? 'is-best' : ''}${diff ? ' is-diff' : ''}"><span>${esc(srcName(k))}</span><b>${esc(thb(v))}</b>${x.best === k ? `<small>⭐ ${esc(t('an.q.mBest'))}</small>` : ''}</li>`;
+        }).join('')}</ul><p class="muted jr-small">${esc(t('an.q.mHint'))}</p>`;
+        opts = [...MONEY_SRC.filter((k) => srcSum(x, k) !== null && srcSum(x, k) !== undefined).map((k) => [k, t('an.q.mPick', { src: srcName(k), sum: thb(srcSum(x, k)) }), x.best === k]), ['ok', t('an.q.mOk'), false]];
+      }
+      const label = (k) => (opts.find((o) => o[0] === k) || [k, k])[1];
+      return { q, opts, vars, sums, label };
+    }
+
+    /** Что изменится в портале, если ответить «Да» */
+    function changeText(h, pick) {
+      const x = h.data;
+      const nothing = NOTHING.has(pick);
+      if (h.kind === 'link') return nothing ? t('an.chg.linkNone') : t('an.chg.link', { req: `#${pick}` });
+      if (h.kind === 'merge') return nothing ? t('an.chg.mergeNo') : t('an.chg.merge', { main: `#${x.mainId}` });
+      if (h.kind === 'status') return pick === 'ws' ? t('an.chg.statusWs', { status: statusName(x.wsStatus) }) : t('an.chg.statusPortal', { status: statusName(x.portalStatus) });
+      if (h.kind === 'field') return nothing ? t('an.chg.fieldNone') : t('an.chg.field', { field: fieldName(x.field), value: fieldValue(x.field, pick) });
+      if (h.kind === 'pay') return nothing ? t('an.chg.payNone') : t('an.chg.pay', { rental: rentLine((x.rentals || []).find((r) => r.key === pick) || {}) });
+      if (h.kind === 'expense') return nothing ? t('an.chg.expNone') : t('an.chg.expense', { car: car((x.cars || []).find((c) => String(c.vehicleId) === pick) || {}) });
+      if (h.kind === 'money') return nothing ? t('an.chg.moneyOk') : t('an.chg.money', { src: srcName(pick), sum: thb(srcSum(x, pick)) });
+      return '';
+    }
+
+    const pctClass = (n) => (n >= 90 ? 'is-hi' : n >= 70 ? 'is-mid' : 'is-lo');
+
+    /** «🔎 Аналитик считает …»: вывод, почему, против, другой вариант, что подтвердит, что изменится */
+    function reasonHtml(h, m, r) {
+      if (!r || (!r.data && r.loading)) return `<div class="an-rs"><p class="muted jr-small">🔎 ${esc(t('an.rs.loading'))}</p></div>`;
+      if (!r.data) return `<div class="an-rs"><p class="muted jr-small">${esc(t('an.rs.failed'))}</p></div>`;
+      const { reason: x, facts } = r.data;
+      const why = (x.why || []).map((w) => reasonLine(w, facts)).join('');
+      const against = (x.against || []).map((w) => reasonLine(w, facts)).join('');
+      // Заметки и ответы из группы, на которые вывод не сослался, всё равно видны: свои слова не теряются
+      const cited = new Set([...(x.why || []), ...(x.against || [])].map((w) => w.fact));
+      const own = facts.filter((f) => f.k === 'note' && !cited.has(f.id)).map((f) => reasonLine({ fact: f.id }, facts)).join('');
+      const alt = x.alt ? `<p class="an-rs__alt">🔀 <b>${esc(t('an.rs.alt'))}</b> ${esc(m.label(x.alt.pick))} · ${esc(t('an.rs.pct', { n: x.alt.pct }))}${x.alt.text ? `<small>${esc(x.alt.text)}</small>` : ''}</p>` : '';
+      const doubt = x.doubt ? `<p class="an-rs__doubt">⚠ <b>${esc(t('an.rs.doubt'))}</b> ${x.doubt !== '—' ? esc(x.doubt) : ''}${x.aiPick ? ` <small>${esc(t('an.rs.aiPick', { x: m.label(x.aiPick) }))}</small>` : ''}</p>` : '';
+      const c = r.data.checked;
+      const checked = c ? `<p class="an-rs__note">🔍 ${esc(t(c.changed ? 'an.rs.changed' : c.changed === false ? 'an.rs.same' : 'an.rs.newFact', { at: when(c.at) }))}</p>` : '';
+      const asked = r.data.asked ? `<p class="an-rs__note">💬 ${esc(t('an.rs.asked', { at: when(r.data.asked.at) }))}</p>` : '';
+      const by = x.by === 'ai' ? `🤖 ${t('an.rs.byAi')}` : `📐 ${t(x.aiError ? 'an.rs.byRulesOff' : 'an.rs.byRules')}`;
+      return `<div class="an-rs${x.doubt ? ' is-doubt' : ''}">
+        <p class="an-rs__head">🔎 <b>${esc(t('an.rs.think'))}</b> ${esc(m.label(x.pick))} <span class="an-rs__pct ${pctClass(x.pct)}">${esc(t('an.rs.pct', { n: x.pct }))}</span></p>
+        ${x.text ? `<p class="an-rs__text">${esc(x.text)}</p>` : ''}
+        ${doubt}
+        ${why ? `<p class="an-rs__h">✔ ${esc(t('an.rs.why'))}</p><ul class="an-rs__list is-why">${why}</ul>` : ''}
+        ${against ? `<p class="an-rs__h">✖ ${esc(t('an.rs.against'))}</p><ul class="an-rs__list is-against">${against}</ul>` : ''}
+        ${own ? `<p class="an-rs__h">📝 ${esc(t('an.rs.notes'))}</p><ul class="an-rs__list is-note">${own}</ul>` : ''}
+        ${alt}
+        ${x.confirm ? `<p class="an-rs__confirm">🔎 <b>${esc(t('an.rs.confirm'))}</b> ${esc(x.confirm)}</p>` : ''}
+        <p class="an-rs__chg">✏️ <b>${esc(t('an.rs.change'))}</b> ${esc(changeText(h, x.pick))}</p>
+        ${checked}${asked}
+        <p class="an-rs__by muted">${esc(by)}${r.data.deep ? ` · 🔭 ${esc(t('an.rs.deepOn'))}` : ''}${r.loading ? ` · ${esc(t('an.rs.updating'))}` : ''}</p>
+      </div>`;
+    }
+
+    /** «🔍 Проверь ещё»: глубже, вопрос в группе или своими словами */
+    function checkPanel(h, r) {
+      const id = String(h.id);
+      const dis = st.busy ? ' disabled' : '';
+      const deep = r?.data?.deep;
+      return `<div class="an-rs__panel">
+        <p class="an-rs__h">🔍 ${esc(t('an.rs.checkHow'))}</p>
+        <div class="an-btns">
+          <button type="button" class="btn btn--small" data-an-check="${id}" data-how="deep"${dis || (deep ? ' disabled' : '')}>🔭 ${esc(t(deep ? 'an.rs.deepDone' : 'an.rs.deep'))}</button>
+          <button type="button" class="btn btn--small" data-an-check="${id}" data-how="group"${dis}>💬 ${esc(t('an.rs.group'))}</button>
+        </div>
+        <label class="mk-label" for="an-note-${id}">✍️ ${esc(t('an.rs.note'))}</label>
+        <textarea id="an-note-${id}" rows="2" maxlength="500" data-an-keep="note:${id}" placeholder="${esc(t('an.rs.notePh'))}">${kept(`note:${id}`)}</textarea>
+        <div class="an-btns"><button type="button" class="btn btn--small" data-an-check="${id}" data-how="note"${dis}>${esc(t('an.rs.noteSave'))}</button></div>
+      </div>`;
+    }
+
+    /** «✋ Нет, по-другому»: что не так и какой ответ верный */
+    function noPanel(h, m, pick) {
+      const id = String(h.id);
+      const dis = st.busy ? ' disabled' : '';
+      const sel = st.noWhy.get(h.id) || '';
+      const chips = NO_WHY.map((k) => `<button type="button" class="an-chip${sel === k ? ' is-on' : ''}" data-an-nor="${id}" data-why="${k}" aria-pressed="${sel === k}">${esc(t(`an.no.${k}`))}</button>`).join('');
+      const other = m.opts.filter((o) => o[0] !== pick).map(([a, label]) => `<button type="button" class="btn btn--small" data-an-decide="${id}" data-an-answer="${esc(a)}" data-an-no="1"${dis}>${esc(label)}</button>`).join('');
+      return `<div class="an-rs__panel">
+        <p class="an-rs__h">✋ ${esc(t('an.no.what'))}</p>
+        <div class="an-chips">${chips}</div>
+        <input type="text" maxlength="200" data-an-keep="why:${id}" placeholder="${esc(t('an.no.whyPh'))}" value="${kept(`why:${id}`)}">
+        <p class="an-rs__h">${esc(t('an.no.how'))}</p>
+        <div class="an-btns">${other}</div>
+      </div>`;
+    }
+
+    /** Карточка вопроса: слева — вывод и ответ, справа — «Основание» (компьютер — раскрыто, телефон — свёрнуто) */
+    function hypCard(h) {
+      const m = hypModel(h);
+      const r = reasonOf(h);
+      const best = m.opts.find((o) => o[2]) || m.opts[0] || [''];
+      const pick = r?.data?.reason?.pick && m.opts.some((o) => o[0] === r.data.reason.pick) ? r.data.reason.pick : best[0];
+      const id = String(h.id);
+      const dis = st.busy ? ' disabled' : '';
+      const varList = m.vars.length ? `<ul class="an-vars">${m.vars.map((v) => `<li><b class="an-vars__pct">${esc(String(v.pct ?? 0))}%</b> <span>${esc(v.text)}${v.sub ? `<small class="muted">${esc(v.sub)}</small>` : ''}</span></li>`).join('')}</ul>` : '';
+      const yesOk = NOTHING.has(pick) || (h.kind === 'status' && pick === 'portal');
+      const checkOpen = st.check.has(h.id);
+      const noOpen = st.no.has(h.id);
+      const acts = `<div class="an-btns an-rs__acts">
+        <button type="button" class="btn btn--small btn--primary" data-an-decide="${id}" data-an-answer="${esc(pick)}" title="${esc(m.label(pick))}"${dis}>✅ ${esc(t(yesOk ? 'an.rs.yesOk' : 'an.rs.yes'))}</button>
+        <button type="button" class="btn btn--small${checkOpen ? ' is-on' : ''}" data-an-checkopen="${id}" aria-expanded="${checkOpen}"${dis}>🔍 ${esc(t('an.rs.check'))}</button>
+        <button type="button" class="btn btn--small${noOpen ? ' is-on' : ''}" data-an-noopen="${id}" aria-expanded="${noOpen}"${dis}>✋ ${esc(t('an.rs.no'))}</button>
+      </div>`;
+      const hasEv = (() => { const p = evParams(h.kind, h.data); return Boolean(p && (p.plate || p.msg || p.docs || p.acc)); })();
+      const evOpen = st.hypEv.has(h.id) ? st.hypEv.get(h.id) : wide();
+      const side = hasEv ? `<div class="an-hyp__side">
+          <button type="button" class="an-link an-why" data-an-hypev="${id}" aria-expanded="${evOpen}">${evOpen ? '▴' : '▸'} ${esc(t('an.ev.why'))}</button>
+          ${evOpen ? evBlock(h.kind, h.data) : ''}
+        </div>` : '';
+      return `<li class="an-hyp">
+        <p class="an-hyp__q"><span class="an-item__icon">${HYP_ICON[h.kind] || '❓'}</span> ${esc(m.q)}</p>
+        <p class="muted jr-small">${esc(ruleName(h.rule))} · ${esc(when(h.at))}</p>
+        <div class="an-hyp__cols${side ? '' : ' is-one'}">
+          <div class="an-hyp__main">
+            ${reasonHtml(h, m, r)}
+            ${varList}${m.sums}
+            ${acts}
+            ${st.msg?.hyp === h.id ? `<p class="md-status${st.msg.error ? ' is-error' : ''}" role="status">${esc(st.msg.text)}</p>` : ''}
+            ${checkOpen ? checkPanel(h, r) : ''}
+            ${noOpen ? noPanel(h, m, pick) : ''}
+          </div>
+          ${side}
+        </div>
+      </li>`;
+    }
+
     /** Гипотезы: Аналитик не уверен — спрашивает */
     function renderHyps() {
       const d = st.data;
-      const list = d.hypotheses.map((h) => {
-        const x = h.data;
-        let q = '';
-        let opts = [];
-        let vars = [];
-        let sums = '';
-        if (h.kind === 'link') {
-          q = t('an.q.link', { what: cLine(x.c || {}) });
-          opts = [...(x.requests || []).map((r) => [String(r.id), reqLine(r), String(x.best) === String(r.id)]), ['none', t('an.q.none'), false]];
-        } else if (h.kind === 'merge') {
-          q = t('an.q.merge', { name: x.name || '—', list: (x.requests || []).map((r) => reqLine(r)).join('; '), main: `#${x.mainId}` });
-          opts = [['yes', t('an.q.mergeYes', { main: `#${x.mainId}` }), false], ['no', t('an.q.mergeNo'), false]];
-        } else if (h.kind === 'status') {
-          q = t('an.q.status', { car: car(x), portal: statusName(x.portalStatus), ws: statusName(x.wsStatus) });
-          opts = [['portal', t('an.q.portal'), x.best === 'portal'], ['ws', t('an.q.ws'), x.best === 'ws']];
-        } else if (h.kind === 'field') {
-          q = t('an.q.field', { car: car(x), field: fieldName(x.field) });
-          opts = [...(x.values || []).map((v) => [String(v.value), `${fieldValue(x.field, v.value)} — ${fromName(v.from)}`, String(x.best) === String(v.value)]), ['none', t('an.q.noneField'), false]];
-        } else if (h.kind === 'pay') {
-          q = t(x.after ? 'an.q.payAgain' : 'an.q.pay', { money: payLine(x.pay || {}), was: x.after ? rentLine(x.after.rental || {}) : '' });
-          vars = (x.rentals || []).map((r) => ({ pct: r.pct, text: rentLine(r), sub: `${rentPaid(r)}${r.why?.length ? ` · ${whyText(r.why)}` : ''}` }));
-          vars.push({ pct: x.nonePct, text: t('an.q.payNone') });
-          opts = [...(x.rentals || []).map((r) => [r.key, `${car(r)} ${dates(r.fromDay, r.toDay)}`, x.best === r.key]), ['none', t('an.q.payNone'), false]];
-        } else if (h.kind === 'expense') {
-          q = t('an.q.expense', { exp: expLine(x.expense || {}) });
-          vars = (x.cars || []).map((c) => ({ pct: c.pct, text: car(c), sub: whyText(c.why) }));
-          vars.push({ pct: x.nonePct, text: t('an.q.expNone') });
-          opts = [...(x.cars || []).map((c) => [String(c.vehicleId), car(c), String(x.best) === String(c.vehicleId)]), ['none', t('an.q.expNone'), false]];
-        } else if (h.kind === 'money') {
-          const r = x.rental || {};
-          q = t('an.q.money', { rental: rentLine(r) });
-          sums = `<dl class="an-ev__sum an-sums">${MONEY_SRC.map((k) => `<dt>${esc(srcName(k))}</dt><dd class="${x.best === k ? 'is-best' : ''}">${esc(thb(srcSum(x, k)))}${x.best === k ? ` <small class="muted">⭐ ${esc(t('an.q.mBest'))}</small>` : ''}</dd>`).join('')}</dl>
-            <p class="muted jr-small">${esc(t('an.q.mHint'))}</p>`;
-          opts = [...MONEY_SRC.filter((k) => srcSum(x, k) !== null && srcSum(x, k) !== undefined).map((k) => [k, t('an.q.mPick', { src: srcName(k), sum: thb(srcSum(x, k)) }), x.best === k]), ['ok', t('an.q.mOk'), false]];
-        }
-        const varList = vars.length ? `<ul class="an-vars">${vars.map((v) => `<li><b class="an-vars__pct">${esc(String(v.pct ?? 0))}%</b> <span>${esc(v.text)}${v.sub ? `<small class="muted">${esc(v.sub)}</small>` : ''}</span></li>`).join('')}</ul>` : '';
-        const btns = opts.map(([a, label, best]) => `<button type="button" class="btn btn--small${best ? ' btn--primary' : ''}" data-an-decide="${esc(String(h.id))}" data-an-answer="${esc(a)}"${st.busy ? ' disabled' : ''}>${best ? '⭐ ' : ''}${esc(label)}</button>`).join('');
-        return `<li class="an-hyp">
-          <p><span class="an-item__icon">${HYP_ICON[h.kind] || '❓'}</span> ${esc(q)}</p>
-          <p class="muted jr-small">${esc(ruleName(h.rule))} · ${esc(when(h.at))}</p>
-          ${varList}${sums}
-          ${evBlock(h.kind, x)}
-          <div class="an-btns">${btns}</div>
-        </li>`;
-      }).join('');
+      const list = d.hypotheses.map(hypCard).join('');
       const decided = d.decided.length ? `<details class="an-more"><summary>${esc(t('an.decided', { n: d.decided.length }))}</summary>
         <ul class="an-list">${d.decided.map((h) => `<li class="an-item"><span class="an-item__icon">${h.state === 'yes' ? '✅' : '✖️'}</span>
           <span class="an-item__text">${esc(t(`an.hk.${h.kind}`))}: ${esc(answerText(h))}${h.data?.task ? ` · 📨 ${esc(t('an.q.task', { n: h.data.task }))}` : ''}
+          ${h.reason ? `<small>✋ ${esc(h.reason)}</small>` : ''}
           <small class="muted"> · ${esc(h.decidedBy || '')} · ${esc(when(h.decidedAt))}</small></span></li>`).join('')}</ul></details>` : '';
       return `<section class="card an-hyps">
         <h3>❓ ${esc(t('an.hypsTitle'))}</h3>
@@ -424,6 +642,16 @@
       </section>`;
     }
 
+    /** Короткое «Почему» у того, что Аналитик сделал сам: по правилу, без ИИ */
+    function autoWhy(a) {
+      const d = a.data || {};
+      if (a.kind === 'link') return d.why?.length ? t('an.rs.auto.match', { list: whyText(d.why) }) : '';
+      if (a.kind === 'status') return t(d.src === 'group' ? 'an.rs.auto.group' : 'an.rs.auto.portal');
+      if (a.kind === 'field') return d.from ? t('an.rs.auto.from', { from: fromName(d.from) }) : '';
+      const list = d.why || d.rental?.why;
+      return list?.length ? t('an.rs.auto.match', { list: whyText(list) }) : '';
+    }
+
     /** Журнал: что сделал сам, с «Отменить» */
     function renderJournal() {
       const d = st.data;
@@ -431,11 +659,19 @@
       const shown = st.journalAll ? all : all.slice(0, 15);
       const verdict = (a) => (a.state === 'undone' && a.data?.selfUndo ? `↩ ${t(`an.self.${a.data.selfUndo}`)}`
         : a.state === 'undone' ? `↩ ${t('an.undoneBy', { name: a.undoneBy || '—' })}` : a.verdict === 'ok' ? `✅ ${t('an.v.ok')}` : a.verdict === 'wrong' ? `❌ ${t('an.v.wrong')}` : `⏳ ${t('an.v.wait')}`);
-      const rows = shown.map((a) => `<li class="an-item${a.state === 'undone' ? ' is-undone' : ''}"><span class="an-item__icon">${KIND_ICON[a.kind] || '•'}</span>
+      const rows = shown.map((a) => {
+        const open = st.planEv.has(a.id);
+        const can = Boolean(evParams(a.kind, a.data));
+        const why = autoWhy(a);
+        return `<li class="an-item${a.state === 'undone' ? ' is-undone' : ''}"><span class="an-item__icon">${KIND_ICON[a.kind] || '•'}</span>
         <span class="an-item__text">${esc(actionText(a.kind, a.data))}
+          ${why ? `<small class="an-item__why">🔎 ${esc(why)}</small>` : ''}
           <small class="muted"> · ${esc(when(a.appliedAt || a.at))} · ${esc(ruleName(a.rule))} ${conf(a.confidence)} · ${esc(verdict(a))}</small></span>
+        ${can ? `<button type="button" class="an-link an-why" data-an-why="${esc(String(a.id))}" aria-expanded="${open}">${open ? '▴' : '▸'} ${esc(t('an.ev.why'))}</button>` : ''}
         ${a.state === 'applied' ? `<button type="button" class="btn btn--small" data-an-undo="${esc(String(a.id))}"${st.busy ? ' disabled' : ''}>↩ ${esc(t('an.undo'))}</button>` : ''}
-      </li>`).join('');
+        ${open ? `<div class="an-item__ev">${evBlock(a.kind, a.data)}</div>` : ''}
+      </li>`;
+      }).join('');
       const more = all.length > shown.length ? `<button type="button" class="an-link" data-an-all>${esc(t('an.showAll', { n: all.length }))}</button>` : '';
       return `<section class="card an-journal">
         <h3>📜 ${esc(t('an.journal'))}</h3>
@@ -529,22 +765,24 @@
 
     /* ----------------------------------------------------------- События */
 
-    const ERR = { gone: 'an.err.gone', already_decided: 'an.err.decided', bad_threshold: 'an.err.threshold', analyst_off: 'an.err.off', not_applied: 'an.err.gone' };
-    async function act(key, path, body, okText) {
+    const ERR = { gone: 'an.err.gone', already_decided: 'an.err.decided', bad_threshold: 'an.err.threshold', analyst_off: 'an.err.off', not_applied: 'an.err.gone',
+      questions_off: 'an.err.questionsOff', no_group: 'an.err.noGroup', empty: 'an.err.empty', bad_how: 'an.err.other' };
+    async function act(key, path, body, okText, onOk = null) {
       st.busy = key;
       st.msg = null;
-      ctx.rerender();
+      rr();
       try {
         const r = await api(path, { body: body || {} });
+        if (onOk) onOk(r);
         st.msg = { text: typeof okText === 'function' ? okText(r) : okText };
         st.ev.clear();
         await load();
       } catch (err) {
         const code = err?.code || err?.message || '';
-        st.msg = { error: true, text: t(ERR[code] || 'an.err.other') };
+        st.msg = { error: true, text: t(ERR[code] || 'an.err.other'), hyp: key === 'decide' ? body.id : null };
       }
       st.busy = '';
-      ctx.rerender();
+      rr();
     }
 
     function onClick(event) {
@@ -556,7 +794,48 @@
       }
       const dec = el.closest('[data-an-decide]');
       if (dec) {
-        act('decide', '/analyst/decide', { id: Number(dec.dataset.anDecide), answer: dec.dataset.anAnswer }, t('an.decidedOk'));
+        const id = Number(dec.dataset.anDecide);
+        const body = { id, answer: dec.dataset.anAnswer };
+        // «Нет, по-другому»: причина — выбранная кнопка и свои слова
+        if (dec.dataset.anNo) {
+          const k = st.noWhy.get(id);
+          const own = String(document.querySelector(`[data-an-keep="why:${id}"]`)?.value || '').trim();
+          body.reason = [k ? t(`an.no.${k}`) : '', own].filter(Boolean).join(': ');
+        }
+        act('decide', '/analyst/decide', body, t('an.decidedOk'), () => { st.no.delete(id); st.check.delete(id); st.noWhy.delete(id); st.keep.delete(`why:${id}`); st.keep.delete(`note:${id}`); st.reason.delete(id); });
+        return true;
+      }
+      const chk = el.closest('[data-an-checkopen]');
+      if (chk) {
+        const id = Number(chk.dataset.anCheckopen);
+        if (st.check.has(id)) st.check.delete(id); else { st.check.add(id); st.no.delete(id); }
+        rr();
+        return true;
+      }
+      const noo = el.closest('[data-an-noopen]');
+      if (noo) {
+        const id = Number(noo.dataset.anNoopen);
+        if (st.no.has(id)) st.no.delete(id); else { st.no.add(id); st.check.delete(id); }
+        rr();
+        return true;
+      }
+      const nor = el.closest('[data-an-nor]');
+      if (nor) {
+        const id = Number(nor.dataset.anNor);
+        if (st.noWhy.get(id) === nor.dataset.why) st.noWhy.delete(id); else st.noWhy.set(id, nor.dataset.why);
+        rr();
+        return true;
+      }
+      const more = el.closest('[data-an-check]');
+      if (more) {
+        checkMore(Number(more.dataset.anCheck), more.dataset.how);
+        return true;
+      }
+      const hev = el.closest('[data-an-hypev]');
+      if (hev) {
+        const id = Number(hev.dataset.anHypev);
+        st.hypEv.set(id, !(st.hypEv.has(id) ? st.hypEv.get(id) : wide()));
+        rr();
         return true;
       }
       const undo = el.closest('[data-an-undo]');
@@ -579,32 +858,32 @@
         act('run', '/analyst/run', {}, (r) => t('an.ran', { done: r.applied || 0, planned: r.planned || 0, asked: r.asked || 0 }));
         return true;
       }
-      if (el.closest('[data-an-all]')) { st.journalAll = true; ctx.rerender(); return true; }
+      if (el.closest('[data-an-all]')) { st.journalAll = true; rr(); return true; }
       const miss = el.closest('[data-an-miss]');
       if (miss) {
         const f = miss.dataset.anMiss;
         if (st.open.has(f)) st.open.delete(f); else st.open.add(f);
-        ctx.rerender();
+        rr();
         return true;
       }
       const why = el.closest('[data-an-why]');
       if (why) {
         const id = Number(why.dataset.anWhy);
         if (st.planEv.has(id)) st.planEv.delete(id); else st.planEv.add(id);
-        ctx.rerender();
+        rr();
         return true;
       }
       const cal = el.closest('[data-an-cal]');
       if (cal) {
         if (cal.dataset.anCalTo) st.evFrom.set(cal.dataset.anCal, cal.dataset.anCalTo); else st.evFrom.delete(cal.dataset.anCal);
-        ctx.rerender();
+        rr();
         return true;
       }
       const msg = el.closest('[data-an-msg]');
       if (msg) {
         const id = msg.dataset.anMsg;
         if (st.msgOpen.has(id)) st.msgOpen.delete(id); else st.msgOpen.add(id);
-        ctx.rerender();
+        rr();
         return true;
       }
       const pdf = el.closest('[data-an-pdf]');
@@ -615,8 +894,33 @@
       return false;
     }
 
+    /** «Проверь ещё»: deep — глубже, group — вопрос в рабочей группе, note — своими словами */
+    async function checkMore(id, how) {
+      const text = how === 'note' ? String(document.querySelector(`[data-an-keep="note:${id}"]`)?.value || '').trim() : '';
+      if (how === 'note' && !text) { st.msg = { error: true, text: t('an.err.empty'), hyp: id }; rr(); return; }
+      st.busy = `check:${id}`;
+      st.msg = null;
+      rr();
+      try {
+        const data = await api('/analyst/check', { body: { id, how, text, lang: ctx.lang() } });
+        st.reason.set(id, { data, lang: ctx.lang(), at: Date.now() });
+        st.check.delete(id);
+        if (how === 'note') st.keep.delete(`note:${id}`);
+        const q = data.queued;
+        st.msg = { hyp: id, text: how === 'group'
+          ? t(q?.already ? 'an.rs.already' : q?.dry ? 'an.rs.queuedDry' : q && !q.workTime ? 'an.rs.queuedLater' : q?.pauseUntil ? 'an.rs.queuedPause' : 'an.rs.queued', { at: q?.pauseUntil ? when(q.pauseUntil) : '' })
+          : t(data.checked?.changed ? 'an.rs.changedMsg' : 'an.rs.sameMsg') };
+      } catch (err) {
+        const code = err?.code || err?.message || '';
+        st.msg = { error: true, text: t(ERR[code] || 'an.err.other'), hyp: id };
+      }
+      st.busy = '';
+      rr();
+    }
+
     // Пока что-то раскрыто или идёт действие — фоновое обновление вкладку не перерисовывает
-    const canRefresh = () => !st.loading && !st.busy && st.open.size === 0 && !st.journalAll && st.planEv.size === 0 && st.msgOpen.size === 0;
+    const canRefresh = () => !st.loading && !st.busy && st.open.size === 0 && !st.journalAll && st.planEv.size === 0 && st.msgOpen.size === 0
+      && st.check.size === 0 && st.no.size === 0;
 
     return { load, render, onClick, canRefresh };
   }

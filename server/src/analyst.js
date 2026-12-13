@@ -86,6 +86,8 @@ const q = {
   decidedHyps: db.raw.prepare("SELECT * FROM analyst_hypotheses WHERE state != 'open' ORDER BY decided_at DESC LIMIT ?"),
   hypsBetween: db.raw.prepare("SELECT id, decided_at, kind, state FROM analyst_hypotheses WHERE state IN ('yes', 'no') AND decided_by = ? AND decided_at > ? AND decided_at <= ? LIMIT ?"),
   decide: db.raw.prepare('UPDATE analyst_hypotheses SET state = ?, answer = ?, decided_by = ?, decided_at = ? WHERE id = ? AND state = ?'),
+  // «Нет, по-другому» — почему (кнопка-причина или свои слова): Аналитик учится и видно в «Решённых»
+  setReason: db.raw.prepare('UPDATE analyst_hypotheses SET reason = ? WHERE id = ?'),
   gone: db.raw.prepare("UPDATE analyst_hypotheses SET state = 'gone', decided_at = ? WHERE id = ? AND state = 'open'"),
   goneKey: db.raw.prepare("UPDATE analyst_hypotheses SET state = 'gone', decided_at = ? WHERE key = ? AND state = 'open'"),
   setHypData: db.raw.prepare('UPDATE analyst_hypotheses SET data = ? WHERE id = ?'),
@@ -474,7 +476,7 @@ const HYP_ANSWERS = {
 };
 
 /** Ответ владельца или админа на гипотезу */
-export async function decideHypothesis(id, answer, staff) {
+export async function decideHypothesis(id, answer, staff, reason = '') {
   const row = q.hyp.get(Number(id) || 0);
   if (!row) throw new HttpError(404, 'not_found');
   if (row.state !== 'open') throw new HttpError(409, 'already_decided');
@@ -508,6 +510,8 @@ export async function decideHypothesis(id, answer, staff) {
   }
   const changed = q.decide.run(yes ? 'yes' : 'no', a, by.name, nowIso(), h.id, 'open').changes;
   if (!changed) throw new HttpError(409, 'already_decided');
+  const why = String(reason || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
+  if (why) q.setReason.run(why, h.id);
   if (h.data.task) q.setHypData.run(JSON.stringify(h.data), h.id);
   // Учёба: совпал ли ответ человека с тем, что Аналитик считал вероятнее
   if (h.data.best !== undefined && h.data.best !== null) bump(h.rule, String(h.data.best) === a ? 'confirmed' : 'rejected');
@@ -692,7 +696,7 @@ export function analystEvents(fromIso, toIso, limit = 500) {
 const view = (a) => ({ id: a.id, at: a.at, appliedAt: a.applied_at, rule: a.rule, kind: a.kind, state: a.state, confidence: a.confidence,
   verdict: a.verdict, undoneAt: a.undone_at, undoneBy: a.undone_by, data: parse(a.data, {}) });
 const hypView = (h) => ({ id: h.id, at: h.at, rule: h.rule, kind: h.kind, confidence: h.confidence, state: h.state, answer: h.answer,
-  decidedBy: h.decided_by, decidedAt: h.decided_at, data: parse(h.data, {}) });
+  decidedBy: h.decided_by, decidedAt: h.decided_at, reason: h.reason || null, data: parse(h.data, {}) });
 
 function guard(staff) {
   if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'owner_or_admin');
@@ -761,7 +765,7 @@ export async function analystUndoRoute(staff, req, res) {
 export async function analystDecideRoute(staff, req, res) {
   guard(staff);
   const body = await readJson(req, 2048);
-  await decideHypothesis(body.id, body.answer, staff);
+  await decideHypothesis(body.id, body.answer, staff, body.reason);
   await freshProblems();
   sendJson(res, 200, { ok: true });
 }

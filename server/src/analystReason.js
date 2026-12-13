@@ -28,6 +28,7 @@ import { HttpError, sendJson, readJson } from './http.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { evidenceOf } from './analystEvidence.js';
 import { plateKey } from './fleet.js';
+import { aiAllowed } from './itSettings.js';
 
 export const SOURCE_ORDER = ['group', 'portal', 'acc', 'doc', 'ws'];
 const LANGS = new Set(['ru', 'en', 'th']);
@@ -35,6 +36,8 @@ const LANG_NAME = { ru: 'Russian', en: 'English', th: 'Thai' };
 const MONEY_SRC = ['contract', 'group', 'portal', 'acc'];
 const DEEP_DAYS = 30;
 const TEXT_MAX = 300;
+// ИИ выключен, нет ключа, исчерпан лимит или бюджет — обычное дело, не ошибка в журнале сервера
+const QUIET_AI = new Set(['ai_bot_off', 'ai_no_key', 'ai_limit', 'ai_bot_budget', 'ai_task_off']);
 // Кто смотрит основание для ИИ: без права на фото (фото ИИ не отправляем)
 const SYSTEM = { email: 'ai:analyst', name: '🔎 Аналитик', role: 'ai_analyst' };
 
@@ -378,14 +381,16 @@ export async function explainHypothesis(id, lang = 'ru', { force = false, deep =
     const rule = ruleReason(h, facts, options);
     const sig = sigOf(facts, rule);
     const cached = ex.byLang?.[lang];
-    if (!force && cached && ex.sig === sig) return viewOf(ex, facts, cached, options);
+    // Вывод по правилам из-за недоступного ИИ — не навсегда: ИИ снова доступен — пересчитать
+    const retryAi = Boolean(cached?.aiError) && row.state === 'open' && aiAllowed('analyst').ok;
+    if (!force && cached && ex.sig === sig && !retryAi) return viewOf(ex, facts, cached, options);
     let reason = rule;
     if (row.state === 'open') {
       try {
         reason = checkAi(await aiReason(h, facts, options, rule, lang), facts, options, rule) || rule;
       } catch (err) {
         // ИИ выключен, бюджет исчерпан, сбой — вывод по правилам
-        if (err.code !== 'ai_off' && err.code !== 'budget') console.error(`Analyst reason #${id}:`, err.code || err.message);
+        if (!QUIET_AI.has(err.code)) console.error(`Analyst reason #${id}:`, err.code || err.message);
         reason = { ...rule, aiError: err.code || 'error' };
       }
     }

@@ -33,6 +33,7 @@ import { getVehicle } from './fleetStore.js';
 import { activeStaff } from './access.js';
 import { roleOf } from './roles.js';
 import { todayIso } from './dates.js';
+import { HttpError } from './http.js';
 
 // Свежий отчёт — спрашиваем, пока ему меньше 2 часов: при перерыве в час между сделками вопрос
 // по второму отчёту, пришедшему одновременно с первым, иначе бы потерялся
@@ -66,7 +67,11 @@ const q = {
   // Последний отчёт группы по госномеру (чтобы спросить ответом на него)
   lastReport: db.raw.prepare(`SELECT m.id, m.author, m.text FROM wa_messages m JOIN wa_message_plates p ON p.message_id = m.id
     WHERE p.plate = ? AND m.kind IN (?, ?) AND m.status != 'ignored' AND instr(COALESCE(m.text, ''), '[portal ') = 0
-    ORDER BY m.ts DESC LIMIT 1`)
+    ORDER BY m.ts DESC LIMIT 1`),
+  // Вопросы по гипотезе (deal = 'hyp:<id>'): открытый и сколько всего
+  hypOpen: db.raw.prepare("SELECT * FROM analyst_questions WHERE deal = ? AND state IN ('queued', 'asked') ORDER BY id DESC LIMIT 1"),
+  hypCount: db.raw.prepare('SELECT COUNT(*) AS n FROM analyst_questions WHERE deal = ?'),
+  hypState: db.raw.prepare('SELECT state FROM analyst_hypotheses WHERE id = ?')
 };
 
 const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
@@ -128,6 +133,7 @@ function freshText(row, missing, how) {
 }
 
 function oldText(row, d) {
+  if (d.kind === 'hyp') return `🔎 ${d.body}\nReply to this message in your own words.\n${MARK(row.id)}`;
   if (d.kind === 'overdue') return `🔎 ${d.what}: rent ended ${dm(d.until)}. Returned?\nReply: «returned» or «extended to DD.MM».\n${MARK(row.id)}`;
   if (d.kind === 'notissued') return `🔎 ${d.what}: booking from ${dm(d.from)} — issued?\nReply: «issued», «cancelled» or «new date DD.MM».\n${MARK(row.id)}`;
   return `🔎 Avtoprokat: ${d.what} extended to ${dm(d.wsUntil)} — correct?\nReply «yes» or «no».\n${MARK(row.id)}`;
@@ -383,6 +389,7 @@ async function oldCandidates(now) {
 
 /** Дело ещё есть в снимке? (вопрос в очереди про решённое дело — не задаём) */
 function stillOpen(d, snap, now) {
+  if (d.kind === 'hyp') return q.hypState.get(Number(d.hypId) || 0)?.state === 'open';
   const car = (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(d.plate));
   if (!car) return false;
   if (d.kind === 'overdue') return Boolean(car.overdue) && car.until === d.until;
@@ -394,6 +401,12 @@ function stillOpen(d, snap, now) {
 }
 
 async function askOld(row, d, now) {
+  // Вопрос по гипотезе — ответом на сообщение группы, о котором вопрос (или на последний отчёт по машине)
+  if (d.kind === 'hyp') {
+    const msg = d.msg ? q.report.get(d.msg) : null;
+    const rep = msg || (d.plate ? q.lastReport.get(plateKey(d.plate), 'issue', 'booking') : null);
+    return send(row, oldText(row, d), rep ? quoteOf(rep.id, rep.author, rep.text) : null, { ...d, reportId: rep?.id || null }, now);
+  }
   const kinds = d.kind === 'overdue' ? ['issue', 'extension'] : d.kind === 'notissued' ? ['booking', 'booking'] : ['issue', 'extension'];
   const rep = q.lastReport.get(plateKey(d.plate), kinds[0], kinds[1]);
   const text = oldText(row, d);
@@ -458,6 +471,18 @@ async function applyOld(row, d, ans, snap) {
 }
 
 async function oldAnswer(row, d, replies, snap, now) {
+  // Ответ на вопрос по гипотезе — новый факт для вывода Аналитика; решает по-прежнему владелец или админ
+  if (d.kind === 'hyp') {
+    const text = replies.map((r) => String(r.text || '').trim()).filter(Boolean).join('\n');
+    const last = replies[replies.length - 1];
+    const by = last.author_name || (last.author ? `+${last.author}` : '');
+    d.answers = [...(d.answers || []), { at: last.ts, by, text: clip(text, 500) }];
+    const { onGroupAnswer } = await import('./analystReason.js');
+    d.result = onGroupAnswer(d.hypId, { at: last.ts, by, text }) ? 'note' : 'gone';
+    q.answered.run('answered', clip(text, 300), last.id, last.ts, JSON.stringify(d), row.id);
+    console.log(`Analyst question ${row.key}: answer added to hypothesis #${d.hypId}`);
+    return;
+  }
   for (const r of replies) {
     const text = String(r.text || '').trim();
     if (!text) continue;
@@ -543,6 +568,67 @@ export async function scanQuestions(now = Date.now()) {
   } finally {
     running = false;
   }
+}
+
+/* ------------------------------------------------------------ Вопрос по гипотезе */
+
+const thbEn = (n) => (n === null || n === undefined ? '—' : `${Number(n).toLocaleString('en-US')} THB`);
+const carEn = (x) => [x?.model, x?.plate ? `#${x.plate}` : ''].filter(Boolean).join(' ');
+
+/**
+ * Вопрос в рабочую группу по гипотезе Аналитика — по-английски, без имён и телефонов клиентов
+ * (только машина, даты, суммы и номера заявок)
+ */
+export function hypQuestionText(h) {
+  const d = h.data || {};
+  if (h.kind === 'status') return `${carEn(d)}: the portal shows «${d.portalStatus || '?'}», Avtoprokat shows «${d.wsStatus || '?'}». Which is right now?`;
+  if (h.kind === 'link') {
+    const c = d.c || {};
+    const reqs = (d.requests || []).slice(0, 3).map((r) => `#${r.id} ${r.model || ''} ${dm(r.from)}–${dm(r.to)}`.replace(/\s+/g, ' ').trim()).join('; ');
+    return `${c.kind === 'rent' ? 'Rental' : 'Booking'} ${carEn(c)} ${dm(c.from)}–${dm(c.to)}: which client request is it? ${reqs}${reqs ? ' — or none of them?' : ''}`;
+  }
+  if (h.kind === 'merge') return `Requests ${(d.requests || []).map((r) => `#${r.id}`).join(', ')}: the same client? Merge into #${d.mainId}?`;
+  if (h.kind === 'field') {
+    const vals = (d.values || []).slice(0, 4).map((v) => String(v.value)).join(' or ');
+    return `${carEn(d)}: ${d.field} — which is right: ${vals}?`;
+  }
+  if (h.kind === 'pay') {
+    const p = d.pay || {};
+    const list = (d.rentals || []).slice(0, 3).map((r) => `${carEn(r)} ${dm(r.fromDay)}–${dm(r.toDay)}`).join('; ');
+    return `Payment ${thbEn(p.thb)} on ${dm(p.day)}${p.who ? ` (${clip(p.who, 40)})` : ''}: which rental is it for? ${list}${list ? ' — or not a rental?' : ''}`;
+  }
+  if (h.kind === 'expense') {
+    const e = d.expense || {};
+    const list = (d.cars || []).slice(0, 3).map(carEn).join(', ');
+    return `Expense ${thbEn(e.thb)}${e.category ? ` (${e.category})` : ''} on ${dm(e.date)}: which car? ${list}${list ? ' — or not a car expense?' : ''}`;
+  }
+  if (h.kind === 'money') {
+    const r = d.rental || {};
+    return `${carEn(r)} rental ${dm(r.fromDay)}–${dm(r.toDay)}: contract ${thbEn(d.contract)}, group report ${thbEn(d.group)}, portal ${thbEn(d.received)}, accountant ${thbEn(d.acc)}. Which sum is right?`;
+  }
+  return 'Please check this case.';
+}
+
+/**
+ * «Проверь ещё → спросить в группе»: вопрос в очередь (вне очереди старых дел, но по правилам вопросов:
+ * 10:00–19:00, перерыв 1 час между разными сделками). Уже спрошено и ждёт ответа — второй не ставим
+ */
+export async function queueHypQuestion(h, staff = null) {
+  if (!analystOn() || !analystTasks().questions) throw new HttpError(409, 'questions_off');
+  if (!(await groupOf())) throw new HttpError(409, 'no_group');
+  const deal = `hyp:${h.id}`;
+  const open = q.hypOpen.get(deal);
+  if (open) return { questionId: open.id, state: open.state, already: true, dry: isDry() };
+  const { paramsOf } = await import('./analystReason.js');
+  const p = paramsOf(h.kind, h.data || {});
+  const n = q.hypCount.get(deal).n + 1;
+  const data = { kind: 'hyp', hypId: h.id, plate: p.plate || null, msg: p.msg || null, what: carEn(h.data?.c || h.data?.rental || h.data || {}),
+    body: hypQuestionText(h), prio: -1, by: staff?.name || staff?.email || null };
+  const info = q.add.run(nowIso(), `${deal}:${n}`, deal, p.msg || null, p.plate || null, 0, oldText({ id: 0 }, data), JSON.stringify(data));
+  const now = Date.now();
+  const last = Date.parse(db.getSetting(LAST_KEY) || '') || 0;
+  return { questionId: Number(info.lastInsertRowid) || null, state: 'queued', dry: isDry(), workTime: isWorkTime(now),
+    pauseUntil: now - last < PAUSE_MS ? new Date(last + PAUSE_MS).toISOString() : null };
 }
 
 /* ------------------------------------------------------------ ⚠ и вкладка */

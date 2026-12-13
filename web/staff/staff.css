@@ -4011,6 +4011,53 @@ body.gm-incity .as-dockbar { display: none; }
 .an-acc ul li { overflow-wrap: anywhere; }
 .an-acc ul li.is-mine { font-weight: 600; }
 .an-thr input { width: 80px; }
+/* Вопрос Аналитика: вывод и ответ слева, «Основание» справа (компьютер); телефон — одной колонкой */
+.an-hyp__q { font-weight: 600; }
+.an-hyp__cols { display: grid; gap: 10px; min-width: 0; }
+.an-hyp__main, .an-hyp__side { display: grid; gap: 8px; min-width: 0; align-content: start; }
+.an-grid { display: grid; gap: 16px; min-width: 0; align-items: start; }
+@media (min-width: 1000px) {
+  .an-hyp__cols { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; }
+  .an-hyp__cols.is-one { grid-template-columns: minmax(0, 1fr); }
+  .an-hyp__side { border-left: 1px solid var(--line); padding-left: 14px; }
+  .an-hyp__side .an-ev { border-top: 0; padding-top: 0; }
+  .an-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.an-rs { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); min-width: 0; font-size: 14px; }
+.an-rs.is-doubt { box-shadow: inset 3px 0 0 var(--warn); }
+.an-rs p { margin: 0; overflow-wrap: anywhere; }
+.an-rs__head { font-size: 15px; }
+.an-rs__pct { display: inline-block; margin-left: 4px; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.an-rs__pct.is-hi { background: var(--free-bg); color: var(--free); }
+.an-rs__pct.is-mid { background: var(--reserve-bg); color: var(--warn); }
+.an-rs__pct.is-lo { background: var(--rent-bg); color: var(--rent); }
+.an-rs__doubt { color: var(--warn); }
+.an-rs__doubt small, .an-rs__alt small { display: block; color: var(--muted); }
+.an-rs__h { font-weight: 600; font-size: 13px; color: var(--muted); }
+.an-rs__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.an-rs__list li { display: grid; gap: 1px; padding-left: 10px; border-left: 3px solid var(--free); min-width: 0; overflow-wrap: anywhere; }
+.an-rs__list.is-against li { border-left-color: var(--rent); }
+.an-rs__list.is-note li { border-left-color: var(--line); }
+.an-rs__src { color: var(--muted); font-size: 12px; }
+.an-rs__chg { padding-top: 6px; border-top: 1px dashed var(--line); }
+.an-rs__by, .an-rs__note { font-size: 12px; }
+.an-rs__acts .btn.is-on { border-color: var(--brand); color: var(--brand); }
+.an-rs__panel { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--brand); border-radius: 12px; min-width: 0; }
+.an-rs__panel textarea, .an-rs__panel input[type="text"] { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; padding: 6px 8px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); }
+.an-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.an-chip { border: 1px solid var(--line); background: var(--surface); color: var(--text); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+.an-chip.is-on { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 14%, var(--surface)); color: var(--brand); font-weight: 600; }
+/* Суммы по аренде плитками: ⭐ — что верно по мнению Аналитика, жёлтым — что с ней расходится */
+.an-mtiles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+@media (max-width: 640px) { .an-mtiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.an-mtiles li { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+.an-mtiles span, .an-mtiles small { font-size: 12px; color: var(--muted); }
+.an-mtiles b { font-size: 16px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.an-mtiles li.is-best { border-color: var(--free); background: var(--free-bg); }
+.an-mtiles li.is-diff { border-color: var(--reserve); background: var(--reserve-bg); }
+.an-item__why { display: block; color: var(--muted); }
+.an-acc .an-more summary, .an-cal__list .an-more summary { font-size: 12px; }
 .lg { display: grid; gap: 16px; min-width: 0; }
 .lg-head, .lg-sum, .lg-couriers, .lg-notes-card, .lg-off { display: grid; gap: 10px; min-width: 0; }
 .lg-head h2, .lg-head p, .lg-couriers h3, .lg-notes-card h3, .lg-notes-card p, .lg-off h3, .lg-off p { margin: 0; }

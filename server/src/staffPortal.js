@@ -137,6 +137,7 @@ import { dialogsRoute, dialogChatRoute, dialogsAnalyzeRoute } from './dialogs.js
 import { teamRoute, teamStatusRoute, teamAiRoute, teamRulesRoute, teamJobRoute, teamJobVersionRoute, teamJobSaveRoute, teamJobProposalRoute, teamGoalsRoute, teamGoalsSaveRoute } from './team.js';
 import { logisticsRoute } from './logistics.js';
 import { analystRoute, analystApplyRoute, analystUndoRoute, analystDecideRoute, analystSettingsRoute, analystRunRoute } from './analyst.js';
+import { analystExplainRoute, analystCheckRoute } from './analystReason.js';
 import { analystEvidenceRoute } from './analystEvidence.js';
 import { teamJournalRoute } from './teamJournal.js';
 import { teamMetricsRoute, teamMetricsUnitRoute } from './teamMetrics.js';
@@ -1861,6 +1862,9 @@ const ROUTES = {
   'POST /api/staff/analyst/apply': signedIn(analystApplyRoute),
   'POST /api/staff/analyst/undo': signedIn(analystUndoRoute),
   'POST /api/staff/analyst/decide': signedIn(analystDecideRoute),
+  // Вывод Аналитика по вопросу (ИИ, при сбое — по правилам) и «Проверь ещё»
+  'POST /api/staff/analyst/explain': signedIn(analystExplainRoute),
+  'POST /api/staff/analyst/check': signedIn(analystCheckRoute),
   'POST /api/staff/analyst/settings': signedIn(analystSettingsRoute),
   'POST /api/staff/analyst/run': signedIn(analystRunRoute),
   'GET /api/staff/team/journal': signedIn(teamJournalRoute),
