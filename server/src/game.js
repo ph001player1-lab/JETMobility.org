@@ -157,9 +157,9 @@ const q = {
   actMedia: later('SELECT MIN(id) id, plate, kind, by_name, MAX(at) at, COUNT(*) n FROM vehicle_media WHERE at >= ? GROUP BY vehicle_id, kind, by_name ORDER BY at DESC LIMIT 40'),
   actMoves: db.raw.prepare("SELECT id, at, plate, by_email, by_name FROM cash_moves WHERE at >= ? AND category = 'damage' AND plate IS NOT NULL AND deleted_at IS NULL ORDER BY at DESC LIMIT 20"),
   actExpenses: db.raw.prepare("SELECT id, created_at at, plate, by_email, by_name FROM expenses WHERE created_at >= ? AND category IN ('repair', 'wash') AND plate IS NOT NULL AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 20"),
-  actStatus: db.raw.prepare('SELECT id, plate, kind, by_email, by_name, at FROM vehicle_events WHERE at >= ? AND undone_at IS NULL ORDER BY at DESC LIMIT 60'),
+  actStatus: db.raw.prepare("SELECT id, plate, kind, by_email, by_name, at FROM vehicle_events WHERE at >= ? AND undone_at IS NULL AND kind != 'past' ORDER BY at DESC LIMIT 60"),
   // события для ленты и анимаций: (from, to], самые новые первыми
-  evStatus: db.raw.prepare('SELECT id, plate, kind, by_email, by_name, at, undone_at FROM vehicle_events WHERE at > ? AND at <= ? ORDER BY at DESC LIMIT ?'),
+  evStatus: db.raw.prepare("SELECT id, plate, kind, by_email, by_name, at, undone_at FROM vehicle_events WHERE at > ? AND at <= ? AND kind != 'past' ORDER BY at DESC LIMIT ?"),
   // trip — доставка или забор у клиента (курьер едет за край карты)
   evGroup: db.raw.prepare(`SELECT m.id, m.ts, m.kind, m.author, m.author_name, GROUP_CONCAT(p.plate) plates,
     (instr(lower(m.text), 'deliver') > 0 OR instr(lower(m.text), 'pick up') > 0 OR instr(lower(m.text), 'pickup') > 0) trip FROM wa_messages m

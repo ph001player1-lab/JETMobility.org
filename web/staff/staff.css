@@ -3175,6 +3175,9 @@ body.in-game.as-barmode:not(.gm-full) .gm-stage { height: calc(100dvh - 216px); 
 .dl-row--service, .dl-blk--service, .dl-ic--service, .dl-card--service, .dl-row--plan, .dl-blk--plan { --k: var(--service); --kb: var(--service-bg); }
 .dl-sec { display: grid; gap: 8px; margin-top: 4px; min-width: 0; }
 .dl-sec__head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* «Аренд всего: N, из них бесплатных: M» и «＋ Прошлая аренда» над лентой */
+.dl-stats { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin: 4px 0 6px; color: var(--muted); }
+.dl-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: -2px 0 8px; }
 .dl-views { display: flex; gap: 6px; margin-left: auto; }
 .dl-views .chip { min-height: 30px; padding: 0 10px; font-size: 13px; }
 .dl-errpill { background: var(--rent-bg); color: var(--rent); }

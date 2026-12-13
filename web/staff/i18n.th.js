@@ -4087,4 +4087,5 @@ window.STAFF_I18N.th = {
   "op.sameShort.return": "จากรับคืนครั้งก่อน {date}",
   "op.sameShort.group": "จากกลุ่ม {date}",
   "op.sameShort.card": "มีในการ์ดแล้ว",
+  "tm.j.fl.past_rent": "รถ: บันทึกการเช่าที่ผ่านมา",
 };

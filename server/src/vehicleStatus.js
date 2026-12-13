@@ -55,11 +55,14 @@ const q = {
   ofOp: db.raw.prepare('SELECT * FROM vehicle_events WHERE op_id = ? ORDER BY id'),
   redo: db.raw.prepare('UPDATE vehicle_events SET undone_at = NULL, undone_by = NULL WHERE id = ?'),
   editEvent: db.raw.prepare('UPDATE vehicle_events SET plate_key = ?, plate = ?, date_from = ?, date_to = ?, note = ?, client_name = ?, client_phone = ?, edited_at = ? WHERE id = ?'),
-  between: db.raw.prepare('SELECT * FROM vehicle_events WHERE at >= ? AND at < ? ORDER BY at DESC'),
+  // «Прошлая аренда» (внесена задним числом) — не действие с техникой сейчас: в «Операциях» и последних событиях её нет
+  between: db.raw.prepare("SELECT * FROM vehicle_events WHERE at >= ? AND at < ? AND kind != 'past' ORDER BY at DESC"),
   markFix: db.raw.prepare('UPDATE vehicle_events SET edited_at = ? WHERE id = ?'),
   undo: db.raw.prepare('UPDATE vehicle_events SET undone_at = ?, undone_by = ? WHERE id = ? AND undone_at IS NULL'),
   setWa: db.raw.prepare('UPDATE vehicle_events SET wa_status = ?, wa_error = ? WHERE id = ?'),
-  lastEvents: db.raw.prepare('SELECT * FROM vehicle_events WHERE plate_key = ? AND undone_at IS NULL ORDER BY id DESC LIMIT ?'),
+  lastEvents: db.raw.prepare("SELECT * FROM vehicle_events WHERE plate_key = ? AND undone_at IS NULL AND kind != 'past' ORDER BY id DESC LIMIT ?"),
+  addPast: db.raw.prepare(`INSERT INTO vehicle_events (plate_key, plate, kind, date_from, date_to, note, by_email, by_name, at, client_name, client_phone, price, reason)
+    VALUES (?, ?, 'past', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   checks: db.raw.prepare('SELECT * FROM vehicle_checks ORDER BY id'),
   bookingChecks: db.raw.prepare('SELECT * FROM booking_checks'),
   addBookingCheck: db.raw.prepare(`INSERT INTO booking_checks (sig, plate_key, choice, by_email, by_name, at) VALUES (?, ?, ?, ?, ?, ?)
@@ -162,7 +165,8 @@ function histories() {
     const client = e.client_name || e.client_phone ? { name: e.client_name || '', phone: e.client_phone || '' } : null;
     items.push({ plate: e.plate_key, ts: Date.parse(e.at), kind: `p_${e.kind}`, role: 'main', from: e.date_from, to: e.date_to, src: 'portal', ref: e.id, by: e.by_name || e.by_email, client, docId: e.doc_id || null,
       fixed: Boolean(e.edited_at), fixAt: e.edited_at ? Date.parse(e.edited_at) : null, fixFrom: e.kind === 'rent' && isIso(e.date_from) ? e.date_from : null,
-      opId: e.op_id || null, note: e.note || null });
+      opId: e.op_id || null, note: e.note || null,
+      past: e.kind === 'past' ? { price: Number(e.price) || 0, reason: e.reason || '', note: e.note || '', by: e.by_name || e.by_email, at: e.at } : null });
   }
   items.sort((a, b) => a.ts - b.ts);
 
@@ -194,6 +198,17 @@ function histories() {
       for (const b of done) { b.issued = { ts: it.ts, src: it.src, ref: it.ref }; st.rent.bookings.push(b); }
       st.bookings = st.bookings.filter((b) => !done.includes(b));
     };
+    // Прошлая аренда (внесена задним числом): закрытая аренда на свои даты — в календаре, карточках и сверке денег.
+    // Текущий статус она не трогает: ни открытой аренды, ни «последнего события»
+    if (it.kind === 'p_past') {
+      if (!isIso(it.from) || !isIso(it.to)) continue;
+      const a = dayStart(it.from) + 12 * 3600000;
+      const b = Math.max(dayStart(it.to) + 12 * 3600000, a + 12 * 3600000);
+      const step = stepOf(it);
+      st.rents.push({ start: a, from: a, to: b, end: b, until: it.to, src: 'portal', ref: it.ref, client: it.client || null, contact: null,
+        docId: null, fixed: false, fixAt: null, opener: step, steps: [step], bookings: [], closedBy: null, past: it.past });
+      continue;
+    }
     switch (it.kind) {
       case 'issue': case 'p_rent': st.closedFix = null; open(); break;
       case 'extension': case 'payment': case 'pickup_task':
@@ -734,6 +749,32 @@ export function addStatusEvent(vehicle, input, staff, now = Date.now()) {
   return q.event.get(Number(info.lastInsertRowid));
 }
 
+/**
+ * «＋ Прошлая аренда» в карточке техники: аренда, которой нет в портале (была до перехода, тест, для своих).
+ * input: { from, to, clientName?, clientPhone?, price, reason?, note? }. Даты — в прошлом (to ≤ сегодня), from ≤ to;
+ * цена — целые баты ≥ 0 (0 — бесплатно, тогда причина обязательна). Пересечение с другими арендами проверяет вызывающий
+ */
+export function addPastRent(vehicle, input, staff, now = Date.now()) {
+  const key = keyOf(vehicle.plate);
+  if (!key) throw new StatusError('plate_required');
+  const from = isIso(input.from) ? input.from : null;
+  const to = isIso(input.to) ? input.to : null;
+  if (!from || !to) throw new StatusError('date_required');
+  if (to < from) throw new StatusError('date_order');
+  if (to > dayOf(now)) throw new StatusError('past_future');
+  const raw = String(input.price ?? '').replace(/[\s,]/g, '');
+  if (!/^\d{1,7}$/.test(raw)) throw new StatusError('price_required');
+  const price = Number(raw);
+  const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) || null;
+  const reason = clean(input.reason, 200);
+  if (price === 0 && !reason) throw new StatusError('reason_required');
+  const info = q.addPast.run(key, vehicle.plate, from, to, clean(input.note, 300), staff.email, staff.name || staff.email, new Date(now).toISOString(),
+    clean(input.clientName, 100), clean(input.clientPhone, 40), price, reason);
+  invalidateStatuses();
+  console.log(`Vehicle ${vehicle.plate}: past rent ${from}…${to} added by ${staff.email}`);
+  return q.event.get(Number(info.lastInsertRowid));
+}
+
 export const setEventWa = (id, status, error = null) => q.setWa.run(status, error, id);
 export const getEvent = (id) => q.event.get(Number(id) || 0) || null;
 export const recentEvents = (plate, n = 5) => q.lastEvents.all(keyOf(plate), n).map((e) => ({
@@ -776,6 +817,12 @@ export function editEvent(id, input, now = Date.now()) {
     if (to < dayOf(now)) throw new StatusError('date_past');
   }
   if (e.kind === 'rent' && !to) throw new StatusError('date_required');
+  // Прошлая аренда остаётся прошлой: обе даты, по порядку, не позже сегодня
+  if (e.kind === 'past') {
+    if (!from || !to) throw new StatusError('date_required');
+    if (to < from) throw new StatusError('date_order');
+    if (to > dayOf(now)) throw new StatusError('past_future');
+  }
   const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) || null;
   q.editEvent.run(key, plate, from, to, input.note === undefined ? e.note : clean(input.note, 300),
     input.clientName === undefined ? e.client_name : clean(input.clientName, 100), input.clientPhone === undefined ? e.client_phone : clean(input.clientPhone, 40),

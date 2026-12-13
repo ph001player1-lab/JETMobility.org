@@ -4188,4 +4188,5 @@ window.STAFF_I18N.ru = {
   "op.sameShort.return": "с прошлого возврата {date}",
   "op.sameShort.group": "из группы {date}",
   "op.sameShort.card": "уже в карточке",
+  "tm.j.fl.past_rent": "Парк: внёс(ла) прошлую аренду",
 };

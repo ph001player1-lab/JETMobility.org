@@ -67,6 +67,7 @@ import { vehiclePayments } from './vehiclePay.js';
 import { dealsRoute, dealRoute, dealsFindRoute, dealSwapRoute, dealAgentRoute, dealsOfClient } from './deals.js';
 import { dealDeleteRoute } from './dealDelete.js';
 import { rentReconRoute, rentFreeRoute, rentFreeApproveRoute, rentFreeRemoveRoute, rentLinkRoute } from './rentRecon.js';
+import { pastRentRoute } from './pastRent.js';
 import { marketingReport, marketingDetails, saveSource, deleteSource, placeSource, saveSettings, allSources, MarketingError } from './marketing.js';
 import { crmList, crmClient, saveClient, setTags, addNote, mergeClients, importClients, CrmError } from './crm.js';
 import { recognizeContractPhotos, AiError } from './ai/recognize.js';
@@ -1946,6 +1947,7 @@ const ROUTES = {
   'POST /api/staff/rent-link': signedIn(rentLinkRoute),
   'POST /api/staff/fleet/check': signedIn(fleetCheckRoute),
   'POST /api/staff/fleet/booking-check': signedIn(fleetBookingCheckRoute),
+  'POST /api/staff/fleet/past-rent': signedIn(async (staff, req, res) => { await pastRentRoute(staff, req, res); resetProblemsCache(); }),
   'POST /api/staff/fleet/vehicle/delete': signedIn(fleetVehicleDelete),
   'GET /api/staff/fleet/service': signedIn(fleetServiceGet),
   'POST /api/staff/fleet/service': signedIn(fleetServiceAdd),

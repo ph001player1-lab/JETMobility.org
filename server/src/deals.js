@@ -63,7 +63,9 @@ const qq = () => Q || (Q = {
   repairs: db.raw.prepare(`SELECT id, at, by, plate, details FROM fleet_log WHERE action = 'update' AND instr(details, '"repair"') > 0 ORDER BY id`),
   undoneReserves: db.raw.prepare("SELECT * FROM vehicle_events WHERE kind = 'reserve' AND undone_at IS NOT NULL ORDER BY at"),
   serviceNotes: db.raw.prepare("SELECT * FROM vehicle_events WHERE kind IN ('service', 'free') AND undone_at IS NULL ORDER BY at"),
-  op: db.raw.prepare('SELECT id, form, state, state_at, state_by, state_reason, state_info FROM op_drafts WHERE id = ?')
+  op: db.raw.prepare('SELECT id, form, state, state_at, state_by, state_reason, state_info FROM op_drafts WHERE id = ?'),
+  // Отметки «Бесплатно» (сверка аренд, rentRecon.js): аренда портала — ключ d<номер карточки>
+  frees: db.raw.prepare('SELECT rental_key FROM rent_free')
 });
 
 const dayStart = (iso) => Date.parse(`${iso}T00:00:00+07:00`);
@@ -98,7 +100,9 @@ function collect(now) {
         kind: 'rent', origin: `rent:${r.src}:${r.ref}:${key}`, key, v, start: r.start, end: r.end ?? null, until: r.until || null,
         src: r.src, ref: r.ref, client: clientOf(r.client || r.contact), docId: r.docId || null, fixed: Boolean(r.fixed),
         opener: r.opener, steps: r.steps || [r.opener], closedBy: r.closedBy || null,
-        bookingOrigins: (r.bookings || []).map((b) => `booking:${b.src}:${b.ref}:${key}`)
+        bookingOrigins: (r.bookings || []).map((b) => `booking:${b.src}:${b.ref}:${key}`),
+        // «＋ Прошлая аренда»: цена, причина, кто внёс
+        past: r.past || null
       });
     }
     for (const b of h.allBookings || []) {
@@ -573,8 +577,20 @@ function brief(c, { vehicleId = null, contacts = false } = {}) {
     // Бронь: в Автопрокате другие даты { from, to|null, seen, sig, checked } — «Верно: Автопрокат» / «Верно: портал»
     wsDates: c.wsDates || null,
     // Бронь из «＋ Операция»: шлемы, детское кресло, куда и к какому времени доставить
-    extras: c.kind === 'booking' ? extrasOf(last) : null
+    extras: c.kind === 'booking' ? extrasOf(last) : null,
+    // Прошлая аренда, внесённая задним числом: { price, reason, note, by, at }
+    past: c.kind === 'rent' && c.parts[0].past ? c.parts[0].past : null
   };
+}
+
+/** Аренда бесплатно: прошлая аренда за 0 ฿, отметка «Бесплатно» в сверке или договор со скидкой до 0 */
+function isFreeRent(c, frees) {
+  if (c.kind !== 'rent') return false;
+  const past = c.parts[0].past;
+  if (past) return past.price === 0;
+  if (frees.has(`d${c.id}`)) return true;
+  const d = contractOfCard(c)?.data;
+  return Boolean(d && !(Number(d.total) > 0) && d.discount && Number(d.baseTotal) > 0);
 }
 
 /** «Что ещё нужно» к брони — из формы операции брони (только брони портала) */
@@ -696,8 +712,12 @@ export function dealsOfVehicle(vehicleId, { contacts = false, money = false, now
   const { byVehicle } = build(now);
   const list = byVehicle.get(v.id) || [];
   const moneyMap = money ? moneyByCard(v, list, now) : null;
-  const cards = list.map((c) => briefWithMoney(c, { vehicleId: v.id, contacts }, moneyMap))
+  const frees = new Set(qq().frees.all().map((r) => r.rental_key));
+  const freeIds = new Set(list.filter((c) => isFreeRent(c, frees)).map((c) => c.id));
+  const cards = list.map((c) => ({ ...briefWithMoney(c, { vehicleId: v.id, contacts }, moneyMap), free: freeIds.has(c.id) }))
     .sort((a, b) => b.span.from.localeCompare(a.span.from));
+  // «Аренд всего: N, из них бесплатных: M» — над лентой в карточке техники
+  const stats = { rents: cards.filter((c) => c.kind === 'rent').length, free: freeIds.size };
   // Плановое ТО (дата в карточке техники) — впереди, без номера
   const plan = v.nextServiceDate && v.nextServiceDate > todayIso() && v.repair !== 'in_repair'
     ? { kind: 'service_plan', from: v.nextServiceDate, km: v.nextServiceKm ?? null } : null;
@@ -705,7 +725,7 @@ export function dealsOfVehicle(vehicleId, { contacts = false, money = false, now
   const car = portalSnapshotNow()?.cars.find((x) => x.vehicleId === v.id);
   const wsOnly = (car?.plan || []).filter((p) => p.src === 'ws').map((p) => ({ kind: p.kind, from: p.from, to: p.to, active: p.active }));
   // Удалённые админом (поставили по ошибке): номер, даты, кто, когда, почему
-  return { vehicleId: v.id, plate: v.plate, now: iso(now), cards, plan, wsOnly, deleted: deletesOfPlate(plateKey(v.plate)) };
+  return { vehicleId: v.id, plate: v.plate, now: iso(now), cards, plan, wsOnly, deleted: deletesOfPlate(plateKey(v.plate)), stats };
 }
 
 /** Почему карточку нельзя удалить кнопкой «Удалить» (null — можно): бронь из «＋ Операция» — «✖ Отменить» */

@@ -4187,4 +4187,5 @@ window.STAFF_I18N.en = {
   "op.sameShort.return": "from last return {date}",
   "op.sameShort.group": "from group {date}",
   "op.sameShort.card": "already in card",
+  "tm.j.fl.past_rent": "Fleet: entered a past rental",
 };

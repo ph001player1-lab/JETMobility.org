@@ -133,9 +133,20 @@
       const toggle = wide ? `<span class="dl-views">
           <button type="button" class="chip" data-dl-view="line" aria-pressed="${view === 'line'}">📆 ${esc(tr('Лента'))}</button>
           <button type="button" class="chip" data-dl-view="list" aria-pressed="${view === 'list'}">☰ ${esc(tr('Список'))}</button></span>` : '';
+      // Пусто — всё равно лента (пустая сетка дней): видно, что записей нет, и есть куда внести прошлую аренду
+      const any = data.cards.length || data.plan || data.wsOnly.length;
       return `<div class="dl-sec__head"><b>${esc(tr('Брони · аренды · сервис'))}</b>${errs ? ` <span class="pill dl-errpill">⚠️ ${esc(tr('ошибок: {n}', { n: errs }))}</span>` : ''}${toggle}</div>
-        ${data.cards.length || data.plan || data.wsOnly.length ? (view === 'line' ? timeline(data) : listHtml(data)) : `<div class="muted">${esc(tr('Пока нет ни броней, ни аренд, ни ремонтов.'))}</div>`}
+        ${statsHtml(data)}
+        ${any && view === 'list' ? listHtml(data) : timeline(data)}
+        ${any ? '' : `<div class="muted jr-small">${esc(tr('Пока нет ни броней, ни аренд, ни ремонтов.'))}</div>`}
         ${deletedHtml(data)}`;
+    }
+    /** «Аренд всего: N, из них бесплатных: M» и «＋ Прошлая аренда» (владелец, админ, менеджер) */
+    function statsHtml(data) {
+      const s = data.stats || { rents: 0, free: 0 };
+      const text = s.free ? tr('Аренд всего: {n}, из них бесплатных: {m}', { n: s.rents, m: s.free }) : tr('Аренд всего: {n}', { n: s.rents });
+      const add = data.canFix ? ` · <button type="button" class="link jr-small" data-dl-pastopen="${data.vehicleId}">＋ ${esc(tr('Прошлая аренда'))}</button>` : '';
+      return `<div class="dl-stats jr-small"><span>${esc(text)}</span>${add}</div>`;
     }
     /** Удалённые админом записи: что, когда, кто и почему */
     const DEL_KIND = { rent: 'Аренда', booking: 'Бронь', service: 'Ремонт' };
@@ -191,6 +202,7 @@
       const phase = phaseOf(c);
       const who = c.kind === 'service' ? c.what : c.client?.name || c.client?.phone || '';
       const sub = [datesText(c), who, c.kind === 'rent' ? tr('{n} дн.', { n: daysOf(c) }) : '', c.money?.in ? tr('оплачено {sum}', { sum: money(c.money.in) }) : '',
+        c.free ? `🎁 ${tr('бесплатно')}` : '', c.past ? `📝 ${tr('внесена задним числом')}${c.past.price ? ` · ${money(c.past.price)}` : ''}` : '',
         extrasShort(c), withPlate ? `${c.model} · ${c.plate}` : ''].filter(Boolean).join(' · ');
       const links = [
         c.swapFrom ? `${tr('замена: из')} ${titleOf(c.swapFrom)}` : '', c.swapTo ? `${tr('замена: на')} ${titleOf(c.swapTo)}` : '',
@@ -282,10 +294,10 @@
         const c = it.c;
         const who = c.kind === 'service' ? c.what : c.client?.name || c.client?.phone || '';
         const bad = worst(c);
-        const tip = [titleOf(c), stateText(c), datesText(c), who].filter(Boolean).join(' · ');
+        const tip = [titleOf(c), stateText(c), datesText(c), who, c.free ? `🎁 ${tr('бесплатно')}` : ''].filter(Boolean).join(' · ');
         return `<button type="button" class="dl-blk dl-blk--${c.kind} dl-blk--${phaseOf(c)}${bad ? ` dl-blk--${bad}` : ''}${c.state === 'cancelled' ? ' dl-blk--off' : ''}" data-dl-open="${c.id}"
           style="${box}" title="${esc(tip)}">
-          <b>${bad === 'bad' ? '⛔ ' : bad === 'warn' ? '⚠️ ' : ''}${ICON[c.kind]} ${esc(noOf(c))}</b><span>${esc(who || stateText(c))}</span><small>${esc(datesText(c))}</small></button>`;
+          <b>${bad === 'bad' ? '⛔ ' : bad === 'warn' ? '⚠️ ' : ''}${ICON[c.kind]} ${esc(noOf(c))}${c.free ? ' 🎁' : ''}</b><span>${esc(who || stateText(c))}</span><small>${esc(datesText(c))}${c.free ? ` · ${esc(tr('бесплатно'))}` : ''}</small></button>`;
       }).join('');
       const height = HEAD_H + Math.max(1, lanes.length) * LANE_H + 4;
       // Ошибки — списком под лентой (по карточкам, с переходом)
@@ -383,7 +395,7 @@
         dlg.id = 'dl-dialog';
         dlg.className = 'sheet dl-sheet';
         document.body.append(dlg);
-        dlg.addEventListener('close', () => { st.card = null; st.stack = []; st.edit = false; st.prefill = null; st.delOpen = false; });
+        dlg.addEventListener('close', () => { st.card = null; st.stack = []; st.edit = false; st.prefill = null; st.delOpen = false; st.past = null; });
       }
       return dlg;
     }
@@ -459,7 +471,8 @@
       changed: 'Замена техники', swap_in: 'Замена: выдана эта техника', end_return: 'Возврат', end_p_free: 'Возврат (портал)', end_changed: 'Замена: эту технику сдали',
       end_issue: 'Закрыта следующей выдачей (возврат не отмечен)', end_p_rent: 'Закрыта следующей выдачей (возврат не отмечен)',
       booked: 'Бронь', issued: 'Бронь выдана', cancelled: 'Бронь отменена',
-      repair_in: 'В ремонт', repair_out: 'Из ремонта', p_service: 'Статус «В ремонте»', p_free: 'Статус «Свободна»'
+      repair_in: 'В ремонт', repair_out: 'Из ремонта', p_service: 'Статус «В ремонте»', p_free: 'Статус «Свободна»',
+      p_past: 'Прошлая аренда внесена (портал)'
     };
     function historyHtml(c) {
       if (!c.history?.length) return '';
@@ -502,7 +515,7 @@
 
     /* ------------------------------------------- Сверка аренды и «Бесплатно» */
 
-    const R_SRC = { contract: 'по договору', contract_free: 'бесплатно по договору (скидка)', group: 'по отчёту в группе', booking: 'по сумме брони', tariff: 'по тарифу', unknown: 'цена неизвестна' };
+    const R_SRC = { contract: 'по договору', contract_free: 'бесплатно по договору (скидка)', group: 'по отчёту в группе', booking: 'по сумме брони', tariff: 'по тарифу', past: 'по прошлой аренде (внесено вручную)', past_free: 'бесплатно (прошлая аренда)', unknown: 'цена неизвестна' };
     const R_PRICE = { no_contract: 'договора нет', no_price: 'в договоре нет цены' };
     const R_REASON = { partner: 'Партнёр', friend: 'Друг, знакомый', test_drive: 'Тест-драйв', own: 'Своя поездка', other: 'Другое' };
     const R_STATUS = { none: '🔴 Аренда была, денег нет', part: '🟠 Частично или оплатят при возврате', paid: '🟢 Оплачено', free: '⚪ Бесплатно' };
@@ -733,6 +746,7 @@
         [tr('Клиент'), client ? `${esc(client)}${crm}` : `<span class="muted">—</span>`],
         [tr('Техника'), `${esc(c.model)} · ${vehicles}`],
         [tr('Даты'), esc(`${datesText(c)}${c.kind === 'rent' ? ` · ${tr('{n} дн.', { n: daysOf(c) })}` : ''}`)],
+        ...pastRows(c),
         ...extrasRows(c),
         c.kind === 'service' && c.what ? [tr('Что делали'), esc(c.what)] : null,
         c.issuedTo ? [tr('Выдана'), `<button type="button" class="link" data-dl-open="${c.issuedTo.id}">${esc(titleOf(c.issuedTo))}</button>`] : null,
@@ -813,6 +827,89 @@
         const text = { reason_required: 'Напишите причину удаления.', admin_only: 'Удалять может только админ.', op_booking: 'Эту бронь удалите кнопкой «✖ Отменить».', not_found: 'Карточка уже удалена или изменилась.' }[err.code];
         st.msg = { kind: 'error', text: tr(text || 'Не удалилось: {e}', { e: err.code || err.message }) };
         paint();
+      }
+    }
+
+    /** Прошлая аренда (внесена задним числом): цена или «бесплатно», причина, кто и когда внёс */
+    function pastRows(c) {
+      const p = c.past;
+      if (!p) return [];
+      return [
+        [tr('Цена'), p.price ? esc(money(p.price)) : `🎁 ${esc(tr('бесплатно'))}`],
+        p.reason ? [tr('Причина'), esc(p.reason)] : null,
+        p.note ? [tr('Заметка'), esc(p.note)] : null,
+        [tr('Внесена задним числом'), esc([p.by, ctx.dateTime(p.at)].filter(Boolean).join(' · '))]
+      ].filter(Boolean);
+    }
+
+    /** «＋ Прошлая аренда»: окно с формой — даты, кто брал, цена (0 — бесплатно, тогда причина), заметка */
+    const PAST_REASONS = ['Тест для сотрудника', 'Для своих', 'Партнёр', 'Была до портала'];
+    function openPast(vehicleId) {
+      const data = st.byVeh.get(vehicleId)?.data;
+      st.card = null;
+      st.past = { vehicleId, plate: data?.plate || '', saving: false, msg: null, values: {} };
+      const dlg = dialogEl();
+      paintPast();
+      if (!dlg.open) dlg.showModal();
+      dlg.querySelector('[data-dl-past] input[name="from"]')?.focus();
+    }
+    function paintPast() {
+      const p = st.past;
+      if (!p) return;
+      const v = p.values;
+      const today = ctx.todayIso ? ctx.todayIso() : new Date(Date.now() + BKK).toISOString().slice(0, 10);
+      const chips = PAST_REASONS.map((r) => `<button type="button" class="chip" data-dl-pastreason="${esc(tr(r))}">${esc(tr(r))}</button>`).join('');
+      dialogEl().innerHTML = `<div class="sheet__body"><div class="sheet__head"><h2>＋ ${esc(tr('Прошлая аренда'))}</h2>
+          <button type="button" class="icon-btn icon-btn--plain" data-dl-close aria-label="×">×</button></div>
+        <p class="muted jr-small">${esc(tr('Аренда, которой нет в портале: была раньше, тест, для своих. Появится в календаре техники, в карточках и в сверке аренд. Текущий статус техники не меняется.'))}${p.plate ? ` · <b>${esc(p.plate)}</b>` : ''}</p>
+        <form class="dl-form" data-dl-past novalidate>
+          <div class="dl-form__row">
+            <label class="field"><span>${esc(tr('Выдана'))}</span><input class="search" type="date" name="from" max="${today}" value="${esc(v.from || '')}" required></label>
+            <label class="field"><span>${esc(tr('Вернули'))}</span><input class="search" type="date" name="to" max="${today}" value="${esc(v.to || '')}" required></label>
+          </div>
+          <div class="dl-form__row">
+            <label class="field"><span>${esc(tr('Кто брал'))}</span><input class="search" name="clientName" value="${esc(v.clientName || '')}" autocomplete="off"></label>
+            <label class="field"><span>${esc(tr('Телефон'))}</span><input class="search" name="clientPhone" value="${esc(v.clientPhone || '')}" inputmode="tel" autocomplete="off"></label>
+          </div>
+          <div class="dl-form__row">
+            <label class="field"><span>${esc(tr('Цена за всю аренду, ฿ (0 — бесплатно)'))}</span><input class="search" name="price" inputmode="numeric" value="${esc(v.price ?? '')}" required></label>
+          </div>
+          <label class="field"><span>${esc(tr('Причина (для бесплатной — обязательно)'))}</span><input class="search" name="reason" value="${esc(v.reason || '')}" maxlength="200" autocomplete="off"></label>
+          <div class="dl-chips">${chips}</div>
+          <label class="field"><span>${esc(tr('Заметка'))}</span><input class="search" name="note" value="${esc(v.note || '')}" maxlength="300" autocomplete="off"></label>
+          ${p.msg ? `<p class="${p.msg.kind === 'error' ? 'warn' : 'muted'}">${esc(p.msg.text)}</p>` : ''}
+          <div class="vh-actions"><button type="submit" class="btn btn--small btn--primary"${p.saving ? ' disabled' : ''}>${esc(tr('Сохранить'))}</button>
+            <button type="button" class="btn btn--small" data-dl-close>${esc(tr('Отмена'))}</button></div>
+        </form></div>`;
+    }
+    const PAST_ERR = {
+      date_required: 'Укажите обе даты.', date_order: 'Дата возврата раньше даты выдачи.', past_future: 'Прошлая аренда — только даты до сегодня включительно.',
+      price_required: 'Укажите цену целым числом (0 — бесплатно).', reason_required: 'Для бесплатной аренды напишите причину.',
+      past_overlap: 'На эти дни у техники уже есть аренда: {d}.', read_only: 'Нет прав вносить аренду.', not_found: 'Техника не найдена.'
+    };
+    async function savePast(form) {
+      const p = st.past;
+      if (!p || p.saving) return;
+      const f = new FormData(form);
+      p.values = Object.fromEntries(['from', 'to', 'clientName', 'clientPhone', 'price', 'reason', 'note'].map((k) => [k, String(f.get(k) || '').trim()]));
+      const v = p.values;
+      const local = !v.from || !v.to ? 'date_required' : v.to < v.from ? 'date_order' : !/^\d{1,7}$/.test(v.price.replace(/[\s,]/g, '')) ? 'price_required'
+        : Number(v.price.replace(/[\s,]/g, '')) === 0 && !v.reason ? 'reason_required' : null;
+      if (local) { p.msg = { kind: 'error', text: tr(PAST_ERR[local]) }; paintPast(); return; }
+      p.saving = true;
+      p.msg = null;
+      paintPast();
+      try {
+        await api('/fleet/past-rent', { body: { vehicleId: p.vehicleId, ...v } });
+        st.past = null;
+        close();
+        forget();
+        await ctx.reloadFleet?.();
+        await load(p.vehicleId);
+      } catch (err) {
+        p.saving = false;
+        p.msg = { kind: 'error', text: PAST_ERR[err.code] ? tr(PAST_ERR[err.code], { d: err.data?.detail || '' }) : tr('Не сохранилось: {e}', { e: err.code || err.message }) };
+        paintPast();
       }
     }
 
@@ -904,7 +1001,7 @@
 
     function onClick(event) {
       const t = event.target;
-      const el = t.closest('[data-dl-open], [data-dl-view], [data-dl-more], [data-dl-close], [data-dl-back], [data-dl-edit], [data-dl-editclose], [data-dl-swap], [data-dl-doc], [data-dl-client], [data-dl-vehicle], [data-dl-act], [data-dl-plan], [data-dl-freeopen], [data-dl-freeclose], [data-dl-freeapprove], [data-dl-freeremove], [data-dl-delopen], [data-dl-delclose], [data-dl-agopen], [data-dl-agclose], [data-dl-agent]');
+      const el = t.closest('[data-dl-open], [data-dl-view], [data-dl-more], [data-dl-close], [data-dl-back], [data-dl-edit], [data-dl-editclose], [data-dl-swap], [data-dl-doc], [data-dl-client], [data-dl-vehicle], [data-dl-act], [data-dl-plan], [data-dl-freeopen], [data-dl-freeclose], [data-dl-freeapprove], [data-dl-freeremove], [data-dl-delopen], [data-dl-delclose], [data-dl-agopen], [data-dl-agclose], [data-dl-agent], [data-dl-pastopen], [data-dl-pastreason]');
       if (!el) return false;
       const ds = el.dataset;
       const inDialog = Boolean(el.closest('#dl-dialog'));
@@ -937,6 +1034,8 @@
       if (ds.dlAgent) { agentAct(ds.dlAgent); return true; }
       if ('dlDelopen' in ds) { st.delOpen = true; st.msg = null; paint(); dialogEl().querySelector('[data-dl-del] textarea')?.focus(); return true; }
       if ('dlDelclose' in ds) { st.delOpen = false; paint(); return true; }
+      if (ds.dlPastopen) { openPast(Number(ds.dlPastopen)); return true; }
+      if (ds.dlPastreason) { const input = el.closest('form')?.querySelector('input[name="reason"]'); if (input) { input.value = ds.dlPastreason; input.focus(); } return true; }
       if ('dlFreeapprove' in ds) { freeAct('/rent-free/approve', {}); return true; }
       if ('dlFreeremove' in ds) { if (window.confirm(tr('Снять отметку «Бесплатно» с этой аренды?'))) freeAct('/rent-free/remove', {}); return true; }
       // ТО по плану: форма «Сервис» с этой техникой
@@ -958,6 +1057,12 @@
         event.preventDefault();
         const f = new FormData(free);
         freeAct('/rent-free', { reason: f.get('reason'), comment: f.get('comment') || '' });
+        return;
+      }
+      const past = event.target.closest?.('[data-dl-past]');
+      if (past) {
+        event.preventDefault();
+        savePast(past);
         return;
       }
       const del = event.target.closest?.('[data-dl-del]');
