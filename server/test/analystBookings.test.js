@@ -125,7 +125,7 @@ test('брони только касаются (день сдачи — день
   assert.equal(d.best, 'two');
   assert.equal(d.touch, true);
   const opts = bk.bookingOptions(d);
-  assert.deepEqual(opts.map((o) => [o.key, o.act]), [['portal', 'book_portal'], ['ws', 'book_move'], ['two', 'form']]);
+  assert.deepEqual(opts.map((o) => [o.key, o.act]), [['portal', 'book_portal'], ['ws', 'book_move'], ['two', 'form'], ['none', 'book_cancel']]);
   await assert.rejects(an.decideHypothesis(h.id, 'two', admin), (e) => e.status === 409 && e.message === 'use_form');
   assert.equal(await an.decideHypothesis(h.id, 'two', admin, '', { formDone: true }), true);
 });
@@ -197,8 +197,10 @@ test('две брони на одни дни: «вторая верна» — п
 
 test('вопрос в группу — по-английски, без клиентов: даты портала, Автопроката и группы', async () => {
   const { hypQuestionText } = await import('../src/analystQuestions.js');
-  assert.match(hypQuestionText({ kind: 'status', data: { mode: 'booking_dates', plate: '7301', model: 'Bike', portalFrom: '2026-12-10', portalTo: '2026-12-15', wsFrom: '2026-12-11', wsTo: null } }),
-    /portal 10\.12–15\.12, Avtoprokat 11\.12–…/);
+  const q = hypQuestionText({ kind: 'status', data: { mode: 'booking_dates', plate: '7301', model: 'Bike', portalFrom: '2026-12-10', portalTo: '2026-12-15', wsFrom: '2026-12-11', wsTo: null } });
+  // Только даты и «отменили?»: сотрудник знает факт, а не какая система права
+  assert.match(q, /which booking dates are right — 10\.12–15\.12 or 11\.12–…\? Or was the booking cancelled\?/);
+  assert.doesNotMatch(q, /portal|Avtoprokat/i);
   assert.match(hypQuestionText({ kind: 'status', data: { mode: 'book_overlap', type: 'rent', plate: '7305', a: { from: '2026-12-01', to: '2026-12-20' }, b: { from: '2026-12-05', to: '2026-12-09' } } }),
     /booking 05\.12–09\.12 overlaps the current rental 01\.12–20\.12/);
 });
@@ -211,4 +213,36 @@ test('пересечение по снимку без Автопроката: п
   const c = portalSnapshot([unit], now).cars[0];
   assert.equal(c.conflicts.length, 1, 'ремонт пересекается с бронью');
   assert.equal(bk.overlapPairs(c).length, 0, 'это не вопрос о броне — «ремонт пересекается»');
+});
+
+test('«Брони нет — клиент отменил»: бронь портала снимается, Автопрокат не сверяется; «Отменить» — как было', async () => {
+  reset();
+  const v = car('7311');
+  const e = addStatusEvent(v, { kind: 'reserve', from: dayIso(6), to: dayIso(9) }, admin, now - 4 * DAY);
+  ws([{ plate: '7311', book: [[dayIso(7), dayIso(10)]] }]);
+  await an.scanAnalyst(now);
+  const h = db.raw.prepare("SELECT * FROM analyst_hypotheses WHERE target = 'car:7311' AND rule = 'booking_dates'").get();
+  assert.ok(h, 'вопрос есть');
+  const opt = bk.bookingOptions(JSON.parse(h.data)).find((o) => o.key === 'none');
+  assert.equal(opt.status, 'b_none');
+  assert.equal(opt.act, 'book_cancel', 'бронь без операции — снимается сразу');
+  assert.equal(await an.decideHypothesis(h.id, 'none', admin), true);
+  assert.ok(getEvent(e.id).undone_at, 'бронь портала снята');
+  let c = await snapOf('7311');
+  assert.ok(!(c.plan || []).some((p) => p.kind === 'reserve'), 'в плане брони нет');
+  assert.ok(!(c.bookingChecks || []).some((x) => !x.checked), 'даты больше не сверяются');
+  assert.ok(!(c.wsOnly || []).length, 'бронь Автопроката не просится в портал');
+  // «Отменить» (то, что сделано, лежит в ответе) — бронь и сверка с Автопрокатом как были
+  const applied = JSON.parse(db.raw.prepare('SELECT data FROM analyst_hypotheses WHERE id = ?').get(h.id).data).applied;
+  assert.ok(applied.cancelled.length && applied.wsSig, 'что сделано — записано');
+  bk.undoBooking(applied, admin);
+  assert.equal(getEvent(e.id).undone_at, null, '«Отменить» вернул бронь');
+  c = await snapOf('7311');
+  assert.ok((c.plan || []).some((p) => p.kind === 'reserve'), 'бронь снова в плане');
+});
+
+test('«Брони нет» у брони из «＋ Операция» — только через отмену в «Операциях» (окно), сам ничего не снимает', () => {
+  const opts = bk.bookingOptions({ mode: 'booking_dates', portalFrom: '2026-12-10', portalTo: '2026-12-12', wsFrom: '2026-12-11', wsTo: '2026-12-13', opId: 77 });
+  const o = opts.find((x) => x.key === 'none');
+  assert.deepEqual([o.act, o.op], ['form', 77]);
 });

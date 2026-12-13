@@ -526,7 +526,7 @@ export async function applyPlanned(staff) {
 const HYP_ANSWERS = {
   link: (h, a) => a === 'none' || h.data.requests.some((r) => String(r.id) === a),
   merge: (h, a) => ['yes', 'no'].includes(a),
-  status: (h, a) => (isBookingMode(h.data) ? ['portal', 'ws', 'group', 'two', 'done', 'other', 'keepA', 'keepB']
+  status: (h, a) => (isBookingMode(h.data) ? ['portal', 'ws', 'group', 'two', 'none', 'done', 'other', 'keepA', 'keepB']
     : ['portal', 'ws', 'none', 'free', 'rent', 'reserve', 'service']).includes(a),
   field: (h, a) => a === 'none' || h.data.values.some((v) => v.value === a),
   fleet: FLEET_ANSWERS,

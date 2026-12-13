@@ -25,7 +25,7 @@ import { workingMinutes } from './util.js';
 import { plateKey } from './fleet.js';
 import {
   addBookingCheck, removeBookingCheck, editEvent, getEvent, setStatusFix, getStatusFix, clearStatusFix,
-  setBookingMark
+  setBookingMark, undoEvent, redoEvent, ignoreWsBooking
 } from './vehicleStatus.js';
 
 export const BOOKING_RULES = { booking_group_ws: 95, booking_group_portal: 92, booking_dates: 65, booking_overlap: 60 };
@@ -242,6 +242,9 @@ export function bookingOptions(d) {
   ];
   if (g && !d.eqP && !d.eqW) opts.push({ key: 'group', status: 'reserve', from: g.from, to: g.to, srcs: ['group'], act: 'book_move', sum });
   if (d.touch) opts.push({ key: 'two', status: 'two', from: d.wsFrom, to: d.wsTo || d.wsSeen, srcs: ['portal', 'ws'], act: 'form' });
+  // Брони нет совсем: клиент отменил — бронь портала снимается, бронь Автопроката не учитывается.
+  // Бронь из «＋ Операция» (может быть предоплата) — отменяется только в «Операциях» (op — её номер)
+  opts.push({ key: 'none', status: 'b_none', from: d.portalFrom, to: d.portalTo, srcs: [], act: d.opId ? 'form' : 'book_cancel', op: d.opId || null });
   return opts;
 }
 
@@ -253,6 +256,7 @@ export function bookingLabel(o) {
   if (o.status === 'b_done') return `booking ${span} is fulfilled: the same client took the vehicle earlier (current rental ${o.rent?.from || '?'} – ${o.rent?.to || '?'})`;
   if (o.status === 'b_keep') return `booking ${span} is right, the other booking ${o.dup?.from || '?'} – ${o.dup?.to || '?'} is a duplicate`;
   if (o.status === 'b_other') return 'different clients: the booking needs another vehicle (the manager moves it, nothing changes now)';
+  if (o.status === 'b_none') return 'there is no booking at all: the client cancelled (remove it in the portal, ignore the Avtoprokat one). Pick it only if a fact says so';
   return span;
 }
 
@@ -300,7 +304,28 @@ export function applyBookingOption(o, { car, d, by }) {
     return { mark };
   }
   if (o.act === 'book_other') return { none: true };
+  if (o.act === 'book_cancel') return cancelBooking(car, d, by);
   return null;
+}
+
+/** «Брони нет»: снять бронь портала (и её повторы), бронь из отчёта группы — отметкой; бронь Автопроката не учитывать */
+function cancelBooking(car, d, by) {
+  const refs = [{ src: d.src, ref: d.ref }, ...(d.dups || [])];
+  const cancelled = [];
+  for (const r of refs) {
+    if (r.src === 'portal') {
+      const e = getEvent(r.ref);
+      if (!e || e.undone_at || e.kind !== 'reserve') continue;
+      undoEvent(r.ref, by);
+      cancelled.push({ src: 'portal', ref: r.ref });
+    } else {
+      setBookingMark(`group:${r.ref}`, 'none', by);
+      cancelled.push({ src: 'group', ref: r.ref });
+    }
+  }
+  const plate = car?.plate || d.plate;
+  const wsSig = d.wsFrom && plate ? ignoreWsBooking(plate, d.wsFrom, d.wsTo || 'open', by) : null;
+  return cancelled.length || wsSig ? { cancelled, wsSig } : null;
 }
 
 /** Отменить сделанное Аналитиком по брони: «Верно: портал», перенос дат, отметку брони */
@@ -316,6 +341,15 @@ export function undoBooking(d, staff) {
     }
   }
   if (d.mark) setBookingMark(d.mark, null, staff);
+  for (const c of d.cancelled || []) {
+    try {
+      if (c.src === 'portal') redoEvent(c.ref);
+      else setBookingMark(`group:${c.ref}`, null, staff);
+    } catch (err) {
+      console.error(`Analyst undo cancel ${c.src}:${c.ref}:`, err.message);
+    }
+  }
+  if (d.wsSig) removeBookingCheck(d.wsSig);
 }
 
 /** Вопрос ещё в силе? (даты всё ещё разные и не проверены; пересечение ещё есть) */

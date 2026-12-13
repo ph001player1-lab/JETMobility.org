@@ -710,9 +710,11 @@ export function hypQuestionText(h) {
   const d = h.data || {};
   if (h.kind === 'status' && d.mode === 'service_done') return `${carEn(d)}: is the repair finished and is it free now? The portal still shows «service».`;
   if (h.kind === 'status' && d.mode === 'booking_dates') {
-    const ws = `${dm(d.wsFrom)}–${d.wsTo ? dm(d.wsTo) : '…'}`;
-    const g = d.group && !d.eqP && !d.eqW ? `, the group message says ${dm(d.group.from)}–${dm(d.group.to)}` : '';
-    return `${carEn(d)}: booking dates differ — portal ${dm(d.portalFrom)}–${dm(d.portalTo)}, Avtoprokat ${ws}${g}. Which dates are right${d.touch ? ', or are these two different bookings' : ''}?`;
+    // Только даты: какая бронь верная (без «портал / Автопрокат» — сотрудник знает факт, а не систему)
+    const spans = [`${dm(d.portalFrom)}–${dm(d.portalTo)}`, `${dm(d.wsFrom)}–${d.wsTo ? dm(d.wsTo) : '…'}`];
+    if (d.group && !d.eqP && !d.eqW) spans.push(`${dm(d.group.from)}–${dm(d.group.to)}`);
+    const list = [...new Set(spans)].join(' or ');
+    return `${carEn(d)}: which booking dates are right — ${list}?${d.touch ? ' Or are these two different bookings?' : ''} Or was the booking cancelled?`;
   }
   if (h.kind === 'status' && d.mode === 'book_overlap' && d.type === 'rent') {
     return `${carEn(d)}: booking ${dm(d.b?.from)}–${dm(d.b?.to)} overlaps the current rental ${dm(d.a?.from)}–${dm(d.a?.to)}. Did the same client take it earlier (booking done), or is it another client who needs a different vehicle?`;

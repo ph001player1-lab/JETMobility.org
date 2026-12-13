@@ -237,8 +237,8 @@ function histories() {
         break;
       case 'booking': case 'p_reserve':
         if (it.role === 'main' || it.src === 'portal') {
-          // Дубль другой брони (ответ Аналитику) — не бронь
-          if (marks[`${it.src}:${it.ref}`]?.kind === 'dup') break;
+          // Дубль другой брони или «брони нет — отменили» (ответ Аналитику) — не бронь
+          if (['dup', 'none'].includes(marks[`${it.src}:${it.ref}`]?.kind)) break;
           const from = it.from || dayOf(it.ts);
           const b = { from, to: it.to && it.to >= from ? it.to : from, at: it.ts, src: it.src, ref: it.ref, client: it.client || null, contact: it.contact || null, docId: it.docId || null, fixed: it.fixed || false,
             by: it.by || null, opId: it.opId || null, note: it.note || null, fixAt: it.fixAt || null };
@@ -401,7 +401,8 @@ export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOver
     // Будущее в Автопрокате (кроме совпавшего с бронью портала и проверенного «Верно: портал») — в календаре пунктиром
     // и в занятости, даже когда сейчас портал и WS совпадают или проверено «Верно: портал» (проверка — только про сейчас)
     // Бронь только в Автопрокате, которую владелец или админ отметил «Брони нет» (Аналитик) — не рисуем и не занимаем
-    for (const x of wsBook) if (bookingOk.get(wsOnlySig(key, x.from, x.open ? 'open' : x.to))) wsHidden.add(x.seg);
+    const wsNone = new Set(wsBook.filter((x) => bookingOk.get(wsOnlySig(key, x.from, x.open ? 'open' : x.to))).map((x) => x.seg));
+    for (const s of wsNone) wsHidden.add(s);
     // Будущие брони только в Автопрокате (в портале на эти дни брони нет) — Аналитик спрашивает, вносить ли
     const wsOnly = wsBook.filter((x) => !wsHidden.has(x.seg) && !bookings.some((b) => x.from <= b.to && b.from <= x.to))
       .map((x) => ({ from: x.from, to: x.open ? null : x.to, seen: x.to, sig: wsOnlySig(key, x.from, x.open ? 'open' : x.to) }));
@@ -477,7 +478,8 @@ export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOver
       effective = both();
     }
     // Только портал (проверено «Верно: портал» или сейчас совпадает) — плюс будущее из WS (см. выше)
-    const wsInPlan = effective === segments ? wsAhead : wsSegs;
+    // Отмеченное «Брони нет» (Аналитик) не рисуем и при расхождении статусов
+    const wsInPlan = effective === segments ? wsAhead : wsSegs.filter((x) => !wsNone.has(x));
     if (effective === segments && wsAhead.length) effective = [...segments, ...wsAhead].sort((a, b) => a.from - b.from);
     // С какого момента расхождение: последнее изменение в портале (отчёт, событие), в WS или момент, когда статус
     // в портале стал нынешним сам по времени (бронь по дням началась в 00:00) — что позже
@@ -677,7 +679,8 @@ export function clearStatusFix(ref) {
 
 /**
  * Брони, о которых владелец или админ ответил Аналитику: { 'src:ref': { kind: 'done' | 'dup', at, by } }.
- * done — бронь выполнена (тот же клиент взял технику раньше, бронь внутри аренды), dup — дубль другой брони
+ * done — бронь выполнена (тот же клиент взял технику раньше, бронь внутри аренды), dup — дубль другой брони,
+ * none — брони нет (клиент отменил)
  */
 export function bookingMarks() {
   try { return JSON.parse(db.getSetting('analyst.booking_marks') || '{}') || {}; } catch { return {}; }

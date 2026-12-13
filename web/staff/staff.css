@@ -4372,3 +4372,84 @@ body.gm-incity .as-dockbar { display: none; }
 .pk-pick { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; cursor: pointer; }
 .pk-pick input { margin-top: 3px; }
 .pk-pick:has(input:checked) { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 8%, transparent); }
+
+/* «🏠 Мой день» / «Мой маршрут» — свой рабочий экран сотрудника (home.js): то же, что место роли в Игре */
+.hm { display: grid; gap: 12px; min-width: 0; }
+.hm .card { padding: 14px 16px; min-width: 0; }
+.hm h2 { margin: 0; font-size: 20px; }
+.hm h3 { margin: 0 0 10px; font-size: 16px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.hm h3 small, .hm h4 small { font-weight: 500; color: var(--muted); font-size: 12px; }
+.hm h4 { margin: 0 0 6px; font-size: 14px; }
+.hm p.muted { margin: 4px 0 0; }
+.hm-head__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.hm-wallet { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.hm-money { display: inline-flex; align-items: baseline; gap: 6px; padding: 6px 12px; border-radius: 999px; background: var(--surface-2); font-size: 13px; }
+.hm-money span { color: var(--muted); }
+.hm-n { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px; background: var(--brand); color: var(--brand-ink); font-size: 12px; }
+/* Новая заявка — плашкой сверху */
+.hm-alert { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 10px; border-left: 5px solid var(--reserve); }
+.hm-alert.is-late { border-left-color: var(--rent); background: var(--rent-bg); }
+.hm-alert__ic { font-size: 22px; line-height: 1; }
+.hm-alert__tx { display: grid; gap: 2px; min-width: 0; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.hm-alert__tx b span { color: var(--muted); font-weight: 600; }
+.hm-alert__tx small { color: var(--muted); }
+.hm-alert__bt { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.hm-alert__x { width: 32px; height: 32px; border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: 16px; cursor: pointer; }
+/* Кнопки операций */
+.hm-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.hm-actions .btn { flex: 0 1 auto; }
+/* Приборы */
+.hm-gauges { margin: 0; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.hm-gauges li { background: var(--surface); border: 1px solid var(--line); }
+.hm-gauges small { font-size: 11px; color: var(--muted); }
+.hm-gauges li.is-bad b { color: var(--rent); }
+/* Списки */
+.hm-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.hm-in, .hm-card, .hm-plan { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); min-width: 0; }
+.hm-in.is-hot, .hm-card.is-hot, .hm-plan.is-hot { border-color: var(--rent); background: var(--rent-bg); }
+.hm-in .btn, .hm-card .btn { margin-right: 8px; flex: none; }
+.hm-in__main, .hm-card__main, .hm-plan__main { flex: 1; min-width: 0; display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.hm-in__main > span:last-child, .hm-plan__main > span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.hm-in__main small, .hm-card__main small, .hm-plan__main small { color: var(--muted); font-size: 12px; }
+.hm-in__ic { font-size: 18px; line-height: 1.2; }
+.hm-card__main { flex-direction: column; gap: 3px; }
+.hm-card__main > span { overflow-wrap: anywhere; }
+.hm-card__top { display: flex; align-items: center; gap: 6px; width: 100%; flex-wrap: wrap; }
+.hm-card__mark { margin-left: auto; }
+.hm-ch { display: inline-flex; align-items: center; }
+.hm-plan__main time { flex: none; min-width: 52px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.hm-plan.is-done { opacity: .6; }
+.hm-rows .hm-row { padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.hm-rows .hm-row small { color: var(--muted); }
+/* Заявки по этапам (как мини-CRM в Игре) */
+.hm-crm__bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.hm-crm__bar h3 { margin: 0; margin-right: auto; }
+.hm-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+.hm-seg button { min-height: 32px; padding: 0 12px; border: 0; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.hm-seg button[aria-pressed="true"] { background: var(--brand); color: var(--brand-ink); font-weight: 700; }
+.hm-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
+.hm-tiles--jobs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.hm-tile { display: grid; gap: 1px; justify-items: center; padding: 6px 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); color: var(--muted); font: inherit; cursor: pointer; min-width: 0; }
+.hm-tile b { font-size: 18px; color: var(--text); }
+.hm-tile small { font-size: 11px; text-align: center; overflow-wrap: anywhere; }
+.hm-tile.has { background: var(--surface); }
+.hm-tile.is-hot b { color: var(--rent); }
+.hm-tile[aria-pressed="true"] { border-color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand); color: var(--text); }
+.hm-crm .hm-list { max-height: 520px; overflow-y: auto; }
+/* Две колонки на компьютере, одна на телефоне */
+.hm-cols { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+.hm-col { display: grid; gap: 12px; min-width: 0; }
+.hm-ahead { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 860px) {
+  .hm-cols, .hm-ahead { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 560px) {
+  .hm .card { padding: 12px; }
+  .hm-alert { grid-template-columns: auto 1fr auto; }
+  .hm-alert__bt { grid-column: 1 / -1; justify-content: stretch; }
+  .hm-alert__bt .btn { flex: 1; }
+  .hm-alert__x { grid-row: 1; grid-column: 3; }
+  .hm-actions .btn { flex: 1 1 calc(50% - 4px); }
+  .hm-gauges { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hm-crm .hm-list { max-height: none; }
+}

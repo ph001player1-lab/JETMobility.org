@@ -74,12 +74,12 @@ import { recognizeContractPhotos, AiError } from './ai/recognize.js';
 import { aiLang } from './ai/aiLang.js';
 import { renterOf, parsePhotos, contractProposal } from './ai/proposal.js';
 import { mediaCounts, fleetMediaList, fleetMediaFile } from './vehicleMedia.js';
-import { gameState, gameLog, gameBreak, moneyNow, gameAllowed } from './game.js';
+import { gameState, gameLog, gameBreak, moneyNow, gameAllowed, homeRoleOf } from './game.js';
 import { notePulse, parsePulse } from './presence.js';
 import { markPulse } from './staffActivity.js';
 import { fromOffice, officeNetRoute, isWorkTime } from './officeNet.js';
 import { wsSettingsRoute } from './wsSettings.js';
-import { gameDesk, gameLayoutSave, gameLayoutRole } from './gameDesk.js';
+import { gameDesk, gameLayoutSave, gameLayoutRole, homeDesk } from './gameDesk.js';
 import { gameRobotRoute } from './gameRobots.js';
 import { financeAiLog, financeAiIgnore, financeAiRetry } from './groupFinance.js';
 import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored as finIgnore, finMessages, parsing as finParsing, moneyJournal, latestVault, reportDaysBetween } from './finbot.js';
@@ -302,6 +302,8 @@ function publicUser(staff) {
     investor: staff.investorPercent !== null && staff.investorPercent !== undefined,
     // «Игра» (гейм-мод): админ включает или выключает каждому сотруднику в «Доступах»
     game: gameAllowed(staff),
+    // Свой рабочий экран «🏠 Мой день»: manager | service | delivery (курьер — «Мой маршрут»); остальным — null
+    home: homeRoleOf(staff),
     // Личный вид портала: помощник кнопкой или строкой ввода
     prefs: prefsOf(staff.email),
     // 🎙 на телефоне: голос распознаёт наш сервер (Whisper)
@@ -1772,6 +1774,8 @@ const ROUTES = {
   'GET /api/staff/game/state': signedIn(gameState),
   'GET /api/staff/game/log': signedIn(gameLog),
   'GET /api/staff/game/desk': signedIn(gameDesk),
+  // «🏠 Мой день» / «🏠 Мой маршрут» — свой рабочий экран менеджера, механика и курьера
+  'GET /api/staff/home': signedIn(homeDesk),
   'GET /api/staff/game/robot': signedIn(gameRobotRoute),
   'POST /api/staff/game/layout': signedIn(gameLayoutSave),
   'POST /api/staff/game/layout/role': signedIn(gameLayoutRole),
@@ -2123,7 +2127,7 @@ const DEV_VIEW = Symbol('developer view');
 const DEV_STAFF = { email: 'developer@diag', name: 'Developer (read-only)', role: 'admin', readOnly: true };
 // Только чтение: без «Доступов», «Настроек» (ключи) и файлов (фото, документы клиентов)
 export const DEV_PATHS = ['/fleet', '/fleet/payments', '/fleet/calendar', '/deals', '/deal', '/deals/find', '/dashboard', '/requests', '/finance', '/finance/ai-log', '/journal', '/journal/reconcile',
-  '/journal/timesheet', '/crm', '/crm/client', '/tickets', '/ops', '/ops/one', '/ops/bookings', '/expenses', '/game/state', '/game/log', '/game/desk',
+  '/journal/timesheet', '/crm', '/crm/client', '/tickets', '/ops', '/ops/one', '/ops/bookings', '/expenses', '/game/state', '/game/log', '/game/desk', '/home',
   '/price', '/price/quote', '/server', '/server/status', '/metrics', '/scheme', '/wabot', '/wa', '/docs', '/docs/one', '/marketing', '/marketing/details',
   '/discounts', '/models', '/site-contacts', '/kb', '/pay-categories', '/parkings', '/finance/recon', '/finance/journal', '/finance/now', '/finance/close', '/finance/daily', '/finance/rent-recon', '/rules'];
 

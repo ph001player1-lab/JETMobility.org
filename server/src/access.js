@@ -261,6 +261,18 @@ if (db.getSetting('access_service_section') !== '1') {
   db.setSetting('access_service_section', '1');
 }
 
+// Курьер сам выдаёт и забирает технику и берёт деньги («🏠 Мой маршрут», решение владельца): один раз —
+// ролям курьера «＋ Операция: выдача, возврат, деньги» и «Документы: меняет» (выдача — это договор).
+// Дальше — «Доступы»
+if (db.getSetting('access_courier_ops') !== '1') {
+  for (const role of q.roles.all()) {
+    if (!/courier|курьер/i.test(`${role.id} ${role.name}`)) continue;
+    const perms = JSON.parse(role.perms || '{}');
+    q.updateRole.run(role.name, JSON.stringify({ ...perms, op_issue: 'edit', op_return: 'edit', op_money: 'edit', docs: 'edit' }), now(), role.id);
+  }
+  db.setSetting('access_courier_ops', '1');
+}
+
 /* ------------------------------------------------------- Роли трёх ИИ-ботов */
 
 /**

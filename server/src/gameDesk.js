@@ -22,7 +22,8 @@ import * as db from './db.js';
 import { HttpError, sendJson } from './http.js';
 import { can, roleOf, canFixDeals, canServiceFix } from './roles.js';
 import { ADMIN_ROLE } from './access.js';
-import { gameAllowed, gameRole, moneyNow, walletOf, worldScope, setScopeResolver } from './game.js';
+import { gameAllowed, gameRole, moneyNow, walletOf, worldScope, setScopeResolver, homeRoleOf } from './game.js';
+import { bookingExtras } from './bookingExtras.js';
 import { getPortalSnapshot } from './fleet.js';
 import { listVehicles } from './fleetStore.js';
 import { isSold } from './sold.js';
@@ -109,7 +110,12 @@ const SQL = {
     FROM requests WHERE channel != 'test' AND merged_into IS NULL AND (created_at >= ? OR archived_at IS NULL) ORDER BY created_at DESC LIMIT 800`,
   // Последний комментарий или отметка по заявке — тоже «движение» (для зависших заявок)
   lastNote: 'SELECT request_id id, MAX(at) at FROM request_notes GROUP BY request_id',
-  askedSince: "SELECT COUNT(*) n FROM assistant_messages WHERE role = 'user' AND at >= ?"
+  askedSince: "SELECT COUNT(*) n FROM assistant_messages WHERE role = 'user' AND at >= ?",
+  // Маршрут курьера: форма брони (куда и к какому времени везти) и договор аренды (забрать у клиента)
+  opForm: 'SELECT form FROM op_drafts WHERE id = ?',
+  // Последняя выдача этой техники по договору (продление договор не меняет)
+  rentDoc: `SELECT d.data FROM vehicle_events e JOIN documents d ON d.id = e.doc_id
+    WHERE e.kind = 'rent' AND e.undone_at IS NULL AND e.plate = ? ORDER BY e.at DESC LIMIT 1`
 };
 const prepared = {};
 const q = new Proxy({}, { get: (_, k) => (prepared[k] ||= db.raw.prepare(SQL[k])) });
@@ -153,7 +159,7 @@ function dayPlan(cars, now, withClients, offset = 0) {
       // Клиент в статусе — объект { name, phone }: во «Входящие» и в план — только имя
       const client = withClients ? (typeof s.client === 'string' ? s.client : s.client?.name) || null : null;
       if (s.kind === 'reserve' && from >= a && from < b) {
-        out.push({ kind: 'pickup', at: s.from, allDay: from === a, ...carBase(c), client, done: !offset && c.status === 'rent', dealCard: cardOf(c, 'reserve', s.from) });
+        out.push({ kind: 'pickup', at: s.from, allDay: from === a, ...carBase(c), client, done: !offset && c.status === 'rent', dealCard: cardOf(c, 'reserve', s.from), opId: s.opId || null });
       }
       // Аренда продолжается сразу (проверка «Верно: WS» обрезает аренду портала, дальше идёт аренда из WS) — это не возврат
       if (s.kind === 'rent' && !s.late && to >= a && to < b && !rentGoesOn(c.segments, s, to)) {
@@ -508,14 +514,41 @@ async function serviceDesk(staff, ctx) {
   };
 }
 
+/**
+ * Куда ехать курьеру: выдача — из формы брони (доставка или «заберёт в офисе», адрес, время);
+ * возврат — из договора аренды и его брони (забрать у клиента, адрес, время). Нет данных — пусто
+ */
+function placeOf(x) {
+  const parse = (t) => { try { return JSON.parse(t || '{}') || {}; } catch { return {}; } };
+  const formOf = (id) => (id ? parse(q.opForm.get(id)?.form) : null);
+  try {
+    if (x.kind === 'pickup') {
+      const e = x.opId ? bookingExtras(formOf(x.opId) || {}) : null;
+      if (!e) return null;
+      return { delivery: e.handover ? e.handover === 'delivery' : Boolean(e.address || e.deliveryFee), address: e.address || '', time: e.time || '' };
+    }
+    const doc = parse(q.rentDoc.get(x.plate)?.data);
+    const pick = (doc.extras || []).find((v) => v.key === 'pickup');
+    const e = doc.bookingOpId ? bookingExtras(formOf(doc.bookingOpId) || {}) : null;
+    if (!pick && !e?.returnPickup) return null;
+    return { delivery: true, address: e?.address || '', time: e?.returnTime || pick?.time || '' };
+  } catch (err) {
+    console.error('Game desk: place failed:', err.message);
+    return null;
+  }
+}
+const withPlaces = (list) => list.map((x) => ({ ...x, place: placeOf(x) }));
+
 async function deliveryDesk(staff, ctx) {
   const { now, cars, viewAs } = ctx;
-  const plan = todayPlan(cars, now, can(staff, 'clients.view'));
+  const withClients = can(staff, 'clients.view');
+  const plan = withPlaces(todayPlan(cars, now, withClients));
   const wallet = viewAs ? null : await safe('wallet', () => walletOf(staff.name, now));
   const done = plan.filter((x) => x.done).length;
   return {
     inbox: [...taskItems(staff, now), ...soonItems(plan, now)],
-    panel: { kind: 'delivery', route: plan.slice(0, 12) },
+    // Маршрут на сегодня и что на завтра — по времени, с адресом доставки или забора
+    panel: { kind: 'delivery', route: plan.slice(0, 12), tomorrow: withPlaces(dayPlan(cars, now, withClients, 1)).slice(0, 12) },
     gauges: [
       { k: 'route', v: done, of: plan.length },
       { k: 'wallet', v: wallet ? wallet.op : null, dep: wallet ? wallet.dep : null }
@@ -666,6 +699,36 @@ async function walletMoney(staff, viewAs, now) {
 async function cashMoney(now) {
   const m = await safe('money', () => moneyNow(now));
   return m ? [{ k: 'cash', v: round(m.cashToday) }, { k: 'deps', v: round(m.depositsHeld) }] : [];
+}
+
+/**
+ * GET /api/staff/home?lang=&as= — свой рабочий экран «🏠 Мой день» (вкладка портала): то же, что рабочее
+ * место роли в Игре, без карты. Менеджер, механик, курьер; галочка «Игра» не нужна. Владелец и админ
+ * могут посмотреть экран роли (as=manager|service|delivery) — без своих заявок и кошелька.
+ * Смен («на смене с …») и перерыва здесь нет — решение владельца: смены видны только в Игре
+ */
+export async function homeDesk(staff, req, res, url) {
+  const now = Date.now();
+  const mine = homeRoleOf(staff);
+  const boss = isBoss(deskRoleOf(staff));
+  const asked = url.searchParams.get('as');
+  const role = boss && ['manager', 'service', 'delivery'].includes(asked) ? asked : mine;
+  if (!role) throw new HttpError(403, 'no_home');
+  const viewAs = role !== mine;
+  // После своего действия («✋ Беру», «✋ Принял») — заявки без 30-секундного кэша, сразу на новом этапе
+  if (url.searchParams.get('fresh') === '1') memo.delete('deals');
+  const lang = ['en', 'ru', 'th'].includes(url.searchParams.get('lang')) ? url.searchParams.get('lang') : 'en';
+  const scope = worldScope(staff, deskRoleOf(staff), []);
+  const [cars, deals] = await Promise.all([fleetNow(), safe('deals', () => dealsNow(now), [])]);
+  const desk = await DESKS[role](staff, { now, lang, cars, deals, scope, viewAs, who: null });
+  sendJson(res, 200, {
+    role, viewAs,
+    me: { name: staff.name || staff.email || '' },
+    money: await walletMoney(staff, viewAs, now),
+    inbox: sortInbox(desk.inbox || [], { requestsFirst: role === 'manager' }),
+    panel: desk.panel,
+    gauges: desk.gauges || []
+  });
 }
 
 /** GET /api/staff/game/desk?as=&who=&lang= */

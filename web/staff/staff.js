@@ -112,16 +112,18 @@
   ICONS.service = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z"/></svg>';
   // книга — «📚 Правила компании»
   ICONS.rules = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM9 4h2v5l-1-.75L9 9V4zm9 16H6V4h1v9l3-2.25L13 13V4h5v16z"/></svg>';
-  const ALL_TABS = ['cabinet', 'invest', 'overview', 'fleet', 'price', 'journal', 'calendar', 'requests', 'service', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'bots', 'team', 'logistics', 'analyst', 'scheme', 'server', 'rules', 'settings', 'access', 'tickets'];
+  // домик — «🏠 Мой день» (менеджер, механик) и «🏠 Мой маршрут» (курьер): свой рабочий экран
+  ICONS.home = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8h5z"/></svg>';
+  const ALL_TABS = ['home', 'cabinet', 'invest', 'overview', 'fleet', 'price', 'journal', 'calendar', 'requests', 'service', 'docs', 'ops', 'crm', 'marketing', 'game', 'finance', 'bots', 'team', 'logistics', 'analyst', 'scheme', 'server', 'rules', 'settings', 'access', 'tickets'];
   // Внизу на телефоне помещается 6 кнопок; если вкладок больше — последние уходят в «Ещё»
   const BOTTOM_MAX = 6;
   // Главные кнопки внизу по роли — первыми (остальные по общему порядку, лишние — в «Ещё»)
-  // Механик: «🔧 Сервис» — главная вкладка (открывается первой), за ней календарь
+  // Механик: «🔧 Сервис», за ней календарь; у кого есть свой экран «🏠 Мой день» — он самый первый
   const BOTTOM_FIRST = { manager: ['requests', 'fleet', 'calendar', 'ops'], mechanic: ['service', 'calendar'] };
   // «Ещё» на телефоне: если спрятанных вкладок много (у владельца и админа — около 20), они идут
   // плитками по группам, а окно прокручивается — иначе список не помещается на экран
   const MORE_GROUPS = [
-    ['sales', ['requests', 'crm', 'ops', 'docs', 'price', 'marketing', 'cabinet']],
+    ['sales', ['home', 'requests', 'crm', 'ops', 'docs', 'price', 'marketing', 'cabinet']],
     ['fleet', ['overview', 'fleet', 'calendar', 'service', 'logistics', 'journal']],
     ['money', ['finance', 'invest']],
     ['team', ['team', 'analyst', 'bots', 'game', 'rules']],
@@ -160,13 +162,18 @@
     // «Кабинет» — по привязке к источнику агента (не по роли) или просмотр из «Маркетинга»
     cabinet: [],
     // «Инвестор» — у кого в «Доступах» есть доля, или просмотр владельцем/админом
-    invest: []
+    invest: [],
+    // «🏠 Мой день» — по роли (сервер: user.home — manager, service или delivery)
+    home: []
   };
   const can = (perm) => Boolean(state.user?.permissions?.includes(perm));
   /** Механик — роль «Работник сервиса» или любая роль, где «🔧 Сервис: меняет» (кроме владельца и админа) */
   const isMechanic = () => Boolean(state.user) && (state.user.role === 'service' || (can('service.edit') && !['owner', 'admin'].includes(state.user.role)));
   /** Главные кнопки внизу — первыми по роли */
-  const bottomFirst = () => (isMechanic() ? BOTTOM_FIRST.mechanic : BOTTOM_FIRST[state.user?.role] || []);
+  const bottomFirst = () => {
+    const list = isMechanic() ? BOTTOM_FIRST.mechanic : BOTTOM_FIRST[state.user?.role] || [];
+    return state.user?.home ? ['home', ...list.filter((id) => id !== 'home')] : list;
+  };
   /** Вкладки, доступные роли вошедшего сотрудника */
   const cabinetVisible = () => Boolean(state.user?.sourceId || state.cabinetPreview);
   const investVisible = () => Boolean(state.user?.investor || state.investorPreview);
@@ -232,8 +239,10 @@
     }
     if (back) back.hidden = !show;
   }
-  const tabs = () => ALL_TABS.filter((id) => (id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' ? Boolean(state.user) : id === 'rules' ? Boolean(state.user) && state.user.role !== 'investor' : id === 'game' ? gameOn() : id === 'team' || id === 'logistics' || id === 'analyst' ? ['owner', 'admin'].includes(state.user?.role) : TAB_PERMISSION[id].some(can)))
-    .map((id) => ({ id, title: t(`tab.${id}`) }));
+  const tabs = () => ALL_TABS.filter((id) => (id === 'home' ? Boolean(state.user?.home) : id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' ? Boolean(state.user) : id === 'rules' ? Boolean(state.user) && state.user.role !== 'investor' : id === 'game' ? gameOn() : id === 'team' || id === 'logistics' || id === 'analyst' ? ['owner', 'admin'].includes(state.user?.role) : TAB_PERMISSION[id].some(can)))
+    .map((id) => ({ id, title: tabTitle(id) }));
+  /** У курьера свой экран называется «🏠 Мой маршрут» */
+  const tabTitle = (id) => (id === 'home' && state.user?.home === 'delivery' ? t('tab.homeRoute') : t(`tab.${id}`));
 
   // Календарь по умолчанию — полгода вперёд с сегодня (масштаб как был на 60 днях: 24px на день),
   // а если есть запись дальше — до неё
@@ -623,6 +632,8 @@
     renderWho();
     const fromHash = location.hash.slice(1);
     if (tabs().some((tab) => tab.id === fromHash)) state.tab = fromHash;
+    // Свой рабочий экран «🏠 Мой день» — первым (менеджер, механик, курьер)
+    else if (state.user?.home && tabs().some((tab) => tab.id === 'home')) state.tab = 'home';
     // Механик открывает приложение на своей вкладке «🔧 Сервис»
     else if (isMechanic() && tabs().some((tab) => tab.id === 'service')) state.tab = 'service';
     // Открыли из уведомления: /?open=requests или /?open=chat:<ключ>
@@ -650,6 +661,7 @@
     if (state.tab === 'team') team.load();
     if (state.tab === 'logistics') logistics.load();
     if (state.tab === 'analyst') analyst.load();
+    if (state.tab === 'home') myDay.load();
     // «📚 Правила»: грузим сразу у всех — значок «🆕», если правила поменялись
     if (tabs().some((tab) => tab.id === 'rules')) rules.load();
     if (state.tab === 'crm') crm.load();
@@ -711,6 +723,8 @@
       loadAttention();
       loadAlerts();
       if (state.tab === 'service' || isMechanic()) service.load();
+      // «🏠 Мой день» — освежаем вместе со всем порталом
+      if (state.tab === 'home') myDay.load();
     } catch (err) {
       if (err.status === 401) return showLogin('email', err.code === 'no_access' ? ERRORS.no_access : '');
       // Связи с сервером нет — это проблема IT, показываем её в окне «Проблемы»
@@ -1500,6 +1514,7 @@
     if (tab === 'team') team.load();
     if (tab === 'logistics') logistics.load();
     if (tab === 'analyst') analyst.load();
+    if (tab === 'home') myDay.load();
     if (tab === 'rules') rules.load();
     if (tab === 'crm') crm.load();
     if (tab === 'marketing') marketing.load();
@@ -1578,8 +1593,6 @@
     // «Игра»: стандартный или эмоциональный режим (сценки) — у каждого сотрудника свой
     emoMode: () => state.user?.prefs?.emo || 'standard',
     setEmoMode: async (mode) => { const r = await api('/prefs', { body: { emo: mode } }); if (state.user) state.user.prefs = r.prefs; },
-    // «☕ Перерыв» — свой: персонаж идёт отдохнуть, «Вернулся» — снова за работу
-    setBreak: (on) => api('/game/break', { body: { on: Boolean(on) } }),
     // Внешность персонажа: своя; владельцу и админу — любого
     avatars: () => api('/avatars'),
     saveAvatar: (id, avatar) => api('/avatar', { body: { id, avatar } }),
@@ -1607,7 +1620,7 @@
    * быстро, после входа в портал, когда страница свободна, браузер заранее скачивает игру и 3D-графику
    * (кроме режима экономии трафика и выбранной 2D-графики). Сама игра при этом не запускается.
    */
-  const GAME_FILES = { game: 'game.js?v=55', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
+  const GAME_FILES = { game: 'game.js?v=56', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
   window.STAFF_GAME_FILES = GAME_FILES;
   let gamePreloaded = false;
   function preloadGame() {
@@ -1673,6 +1686,7 @@
       state.calJump = null;
       calendarAfterRender(jump ?? left);
     }
+    if (state.tab === 'home') view.innerHTML = myDay.render();
     if (state.tab === 'requests') { view.innerHTML = renderRequests(); reqcrm.afterRender(); }
     if (state.tab === 'site') view.innerHTML = renderSite();
     if (state.tab === 'server') renderServer();
@@ -2032,6 +2046,32 @@
     rerender: () => { if (state.tab === 'team') $('#view').innerHTML = team.render(); }
   });
 
+  /* ------------------------------------------------- Вкладка «🏠 Мой день» */
+
+  // То же, что рабочее место роли в «Игре» (те же данные с сервера), обычным экраном; окна — те же, что из Игры
+  const myDay = window.STAFF_HOME.create({
+    api, t, esc,
+    locale: () => LOCALES[lang],
+    lang: () => lang,
+    mayOp: (kind) => mayOp(kind),
+    hasTab: (id) => tabs().some((x) => x.id === id),
+    setTab: (tab) => setTab(tab),
+    openRequest: (id) => {
+      if ((state.requests || []).some((r) => r.id === Number(id))) return reqcrm.openCard(Number(id));
+      state.reqFilter = 'all';
+      return setTab('requests');
+    },
+    takeRequest: async (id) => { await api('/requests/take', { body: { id } }); loadData(); },
+    openDeal: (id) => deals.open(Number(id)),
+    openVehicle: (plate) => openVehicle(plate),
+    openTarget: (target) => gamePortal.openTarget(target),
+    openOp: (kind) => op.openKind(kind, {}),
+    newContract: () => newContract(),
+    openServiceJob: (id) => service.openCard(Number(id)),
+    serviceStage: (id, stage) => gamePortal.serviceStage(id, stage),
+    rerender: () => { if (state.tab === 'home') $('#view').innerHTML = myDay.render(); }
+  });
+
   /* ---------------------------------------------------- Вкладка «Логистика» */
 
   const logistics = window.STAFF_LOGISTICS.create({
@@ -2056,6 +2096,8 @@
     // «Да» по статусу, которого нет в портале: обычное окно с машиной и датами (решение 13.12)
     openBooking: (prefill) => op.openBooking(prefill),
     openStatus: (vehicleId, kind, prefill, onSaved) => vehicles.openStatus(vehicleId, kind, prefill, async (r) => { await loadData(); onSaved?.(r); }),
+    // «Брони нет» у брони из «＋ Операция»: карточка операции сразу в режиме отмены (там предоплата)
+    openOpsCard: (id, mode) => ops.openCard(id, { mode }),
     // Окно вопроса из «Обзора»: «Открыть во вкладке» и обновление «Обзора» и ⚠ после ответа
     openTab: () => { document.getElementById('warn-dialog')?.close(); setTab('analyst'); },
     afterModal: () => loadData(),
@@ -4469,6 +4511,7 @@
       if (state.tab === 'tickets' && tickets.onClick(event)) return;
       if (state.tab === 'team' && team.onClick(event)) return;
       if (state.tab === 'logistics' && logistics.onClick(event)) return;
+      if (state.tab === 'home' && myDay.onClick(event)) return;
       if (state.tab === 'analyst' && analyst.onClick(event)) return;
       if (state.tab === 'rules' && rules.onClick(event)) return;
       if (state.tab === 'scheme' && scheme.onClick(event)) return;

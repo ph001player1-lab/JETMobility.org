@@ -20,7 +20,7 @@
   const CAL_SHIFT = 14;
   const Q_ICON = { queued: '🕒', asked: '❓', answered: '✅', unclear: '🤔', expired: '⌛', escalated: '📨' };
   // Вопрос о статусе — варианты словами: значок статуса и источники, которые за него
-  const ST_ICON = { free: '✅', service: '🔧', rent: '🔑', reserve: '📅', none: '🚫', two: '📅📅', b_done: '✔️', b_keep: '📅', b_other: '🔀' };
+  const ST_ICON = { free: '✅', service: '🔧', rent: '🔑', reserve: '📅', none: '🚫', two: '📅📅', b_done: '✔️', b_keep: '📅', b_other: '🔀', b_none: '❌' };
   // Вопросы о броне: даты разные (портал, Автопрокат, группа), бронь пересекается с арендой или другой бронью
   const BOOK_MODES = new Set(['booking_dates', 'book_overlap']);
   const SRC_ICON = { group: '💬', portal: '🟦', ws: '🟧' };
@@ -187,6 +187,7 @@
       if (o.status === 'b_done') return `${ic} ${t('an.st.bDone', { x: dates(bkDay(o.from), bkDay(o.to)), rent: o.rent ? dates(bkDay(o.rent.from), bkDay(o.rent.to)) : '' })}`;
       if (o.status === 'b_keep') return `${ic} ${t('an.st.bKeep', { x: dates(bkDay(o.from), bkDay(o.to)), dup: o.dup ? dates(bkDay(o.dup.from), bkDay(o.dup.to)) : '' })}`;
       if (o.status === 'b_other') return `${ic} ${t('an.st.bOther')}`;
+      if (o.status === 'b_none') return `${ic} ${t('an.st.bNone')}`;
       const parts = [tOr(`an.st.${o.status}`, statusName(o.status))];
       if (o.from) parts.push(t('an.st.from', { x: atText(o.from) }));
       if (o.to) parts.push(t('an.st.until', { x: atText(o.to) }));
@@ -210,6 +211,7 @@
       if (kind === 'link') return t('an.do.link', { what: cLine(d.c || {}), req: d.requestId ? reqLine(d.request || { id: d.requestId }) : '' });
       if (kind === 'status' && d.mode === 'service_done') return t('an.do.serviceDone', { car: car(d), at: atText(d.msgAt) });
       if (kind === 'status' && d.mode === 'booking_dates') {
+        if (d.cancelled) return t('an.do.bookCancel', { car: car(d), x: dates(bkDay(d.portalFrom), bkDay(d.portalTo)) });
         return d.moved ? t('an.do.bookMove', { car: car(d), was: dates(bkDay(d.portalFrom), bkDay(d.portalTo)), x: dates(bkDay(d.moved.from), bkDay(d.moved.to)) })
           : t('an.do.bookPortal', { car: car(d), x: dates(bkDay(d.portalFrom), bkDay(d.portalTo)), ws: dates(bkDay(d.wsFrom), bkDay(d.wsTo || d.wsSeen)) });
       }
@@ -957,7 +959,9 @@
       if (o.act === 'ws') return t('an.chg.stWs', { status: statusWords(o) });
       if (o.act === 'end_service') return t('an.chg.stEnd', { at: atText(o.from) });
       if (o.act === 'no_booking') return t('an.chg.stNoBook');
-      if (o.act === 'book_portal') return t('an.chg.bookPortal');
+      if (o.act === 'book_portal') return t('an.chg.bookPortal', { x: dates(bkDay(o.from), bkDay(o.to)) });
+      if (o.status === 'b_none' && o.op) return t('an.chg.bookCancelOp');
+      if (o.act === 'book_cancel') return t('an.chg.bookCancel', { x: dates(bkDay(o.from), bkDay(o.to)) });
       if (o.act === 'book_move') return t('an.chg.bookMove', { x: dates(bkDay(o.from), bkDay(o.to)) }) + (o.sum ? ` ${t('an.chg.bookSum')}` : '');
       if (o.act === 'book_done') return t('an.chg.bookDone');
       if (o.act === 'book_dup') return t('an.chg.bookDup', { x: o.dup ? dates(bkDay(o.dup.from), bkDay(o.dup.to)) : '' });
@@ -1396,6 +1400,13 @@
       const fail = () => { st.msg = { error: true, text: t('an.st.noCar'), hyp: id }; rr(); };
       if (!vid) { fail(); return; }
       st.msg = null;
+      // «Брони нет» у брони из «＋ Операция»: отмена в «Операциях» (там предоплата), вопрос закроется сам
+      if (o?.status === 'b_none' && o.op) {
+        st.msg = { text: t('an.st.cancelInOps'), hyp: id };
+        rr();
+        ctx.openOpsCard?.(o.op, 'cancel');
+        return;
+      }
       if (o?.status === 'reserve' || o?.status === 'two') {
         pendingForm = { id, answer, at: Date.now() };
         ctx.openBooking({ vehicleId: vid, bookFrom: bkDay(o.from) || undefined, bookTo: bkDay(o.to) || undefined });

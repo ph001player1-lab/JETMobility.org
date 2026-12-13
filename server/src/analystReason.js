@@ -435,7 +435,9 @@ Rules:
 - Use ONLY the facts given. Every «why» and «against» line must cite exactly one fact id (F1, F2…) it is based on.
 - Never invent dates, sums, names or phone numbers. Phones are hidden as [phone] — do not ask for them.
 - «pick» and «alt.pick» must be option keys from the list. The rule answer is given; set agree=false only with a clear reason in «doubt».
-- At most 4 «why» lines and 3 «against» lines, each under 160 characters.`;
+- At most 4 «why» lines and 3 «against» lines, each under 160 characters.
+- Write «summary» as a fact about the vehicle (for example «Бронь 19.12–24.12», «В аренде до 20.12», «Свободна с 10.12»),
+  never as «верно в портале» or «верно в Автопрокате»: the owner decides what is true, not which system is right.`;
 
 async function aiReason(h, facts, options, rule, lang) {
   const { askStructured } = await import('./ai/claude.js');

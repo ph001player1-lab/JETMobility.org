@@ -65,9 +65,11 @@ export const isExternal = (staff) => roleOf(staff) !== ADMIN_ROLE && can(staff, 
 
 /**
  * Проверка статуса (что верно — портал или WS) и правка дат и клиента сделки: владелец и админ
- * («Парк: меняет») и менеджеры (операции аренды — кто оформляет брони и выдачи); агентам — нет
+ * («Парк: меняет») и менеджеры (кто оформляет брони или продления); агентам — нет. Курьеру с одной
+ * выдачей и возвратом («🏠 Мой маршрут») — тоже нет: он отдаёт и забирает технику, сделки правит менеджер
  */
-export const canFixDeals = (staff) => can(staff, 'fleet.edit') || (!isExternal(staff) && canAny(staff, RENT_RIGHTS));
+const DEAL_FIX_RIGHTS = ['op_booking.edit', 'op_extend.edit'];
+export const canFixDeals = (staff) => can(staff, 'fleet.edit') || (!isExternal(staff) && canAny(staff, DEAL_FIX_RIGHTS));
 /** Удалить статус (аренда, бронь, ремонт — поставили по ошибке): только админ, не ИИ от его имени */
 export const canDeleteDeals = (staff) => roleOf(staff) === ADMIN_ROLE && !staff?.aiCeiling;
 

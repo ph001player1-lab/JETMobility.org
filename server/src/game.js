@@ -475,6 +475,21 @@ export function eventsBetween(idx, fromMs, toMs, limit) {
 export const gameAllowed = (staff) => Boolean(staff) && (roleOf(staff) === ADMIN_ROLE || staff.game !== false);
 const needGame = (staff) => { if (!gameAllowed(staff)) throw new HttpError(403, 'no_game'); };
 
+/**
+ * Свой рабочий экран «🏠 Мой день» (вкладка портала, решение владельца): менеджер, механик и курьер
+ * («🏠 Мой маршрут»). У владельца и админа — «Обзор», у финансиста и маркетолога — свои вкладки,
+ * у агента и инвестора — кабинет. Роли нет или роль ИИ-бота — экрана нет
+ */
+export const HOME_ROLES = ['manager', 'service', 'delivery'];
+export function homeRoleOf(staff) {
+  if (!staff) return null;
+  const id = roleOf(staff);
+  if (!id || id === 'none' || id === ADMIN_ROLE || /^ai_/.test(id)) return null;
+  if (staff.sourceId || (staff.investorPercent !== null && staff.investorPercent !== undefined) || can(staff, 'agent_mode.on')) return null;
+  const r = gameRole(id);
+  return HOME_ROLES.includes(r) ? r : null;
+}
+
 export async function gameLog(staff, req, res, url) {
   needGame(staff);
   if (!can(staff, 'game.view')) throw new HttpError(403, 'no_section_access');

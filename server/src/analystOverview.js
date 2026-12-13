@@ -42,8 +42,8 @@ const TEXTS = {
     fixed: '✅ исправил сам {at}: {what}',
     'st.free': 'свободна', 'st.service': 'в сервисе', 'st.rent': 'в аренде', 'st.reserve': 'бронь', 'st.none': 'брони нет',
     'st.two': 'две разные брони (вторая {x})', 'st.b_done': 'бронь {x} выполнена — клиент взял раньше', 'st.b_keep': 'верна бронь {x}, другая — дубль',
-    'st.b_other': 'разные клиенты — нужна другая машина',
-    'w.bookMove': '{car}: бронь перенесена на {x}', 'w.bookPortal': '{car}: даты брони в портале верные',
+    'st.b_other': 'разные клиенты — нужна другая машина', 'st.b_none': 'брони нет — клиент отменил',
+    'w.bookMove': '{car}: бронь перенесена на {x}', 'w.bookPortal': '{car}: бронь {x} — даты верные', 'w.bookCancel': '{car}: бронь {x} снята — клиент отменил',
     from: 'с {x}', until: 'до {x}',
     'w.link': 'бронь {car} → заявка #{req}', 'w.linkNone': 'бронь {car} — к какой заявке?', 'w.merge': 'объединить заявки {list} в #{main}',
     'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: какое значение {field}?',
@@ -84,8 +84,8 @@ const TEXTS = {
     fixed: '✅ fixed it {at}: {what}',
     'st.free': 'free', 'st.service': 'in service', 'st.rent': 'rented', 'st.reserve': 'booking', 'st.none': 'no booking',
     'st.two': 'two different bookings (the second one {x})', 'st.b_done': 'booking {x} is done — the client took it earlier', 'st.b_keep': 'booking {x} is right, the other one is a duplicate',
-    'st.b_other': 'different clients — another vehicle is needed',
-    'w.bookMove': '{car}: booking moved to {x}', 'w.bookPortal': '{car}: booking dates in the portal are right',
+    'st.b_other': 'different clients — another vehicle is needed', 'st.b_none': 'no booking — the client cancelled',
+    'w.bookMove': '{car}: booking moved to {x}', 'w.bookPortal': '{car}: booking {x} — the dates are right', 'w.bookCancel': '{car}: booking {x} removed — the client cancelled',
     from: 'since {x}', until: 'until {x}',
     'w.link': 'booking {car} → request #{req}', 'w.linkNone': 'booking {car} — which request?', 'w.merge': 'merge requests {list} into #{main}',
     'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: which {field}?',
@@ -126,8 +126,8 @@ const TEXTS = {
     fixed: '✅ แก้เองแล้ว {at}: {what}',
     'st.free': 'ว่าง', 'st.service': 'อยู่ในศูนย์บริการ', 'st.rent': 'ให้เช่าอยู่', 'st.reserve': 'จอง', 'st.none': 'ไม่มีการจอง',
     'st.two': 'การจองสองรายการ (รายการที่สอง {x})', 'st.b_done': 'การจอง {x} เสร็จแล้ว — ลูกค้ารับรถก่อน', 'st.b_keep': 'การจอง {x} ถูก อีกรายการซ้ำ',
-    'st.b_other': 'ลูกค้าต่างกัน — ต้องใช้รถคันอื่น',
-    'w.bookMove': '{car}: ย้ายการจองเป็น {x}', 'w.bookPortal': '{car}: วันที่จองในพอร์ทัลถูกต้อง',
+    'st.b_other': 'ลูกค้าต่างกัน — ต้องใช้รถคันอื่น', 'st.b_none': 'ไม่มีการจอง — ลูกค้ายกเลิก',
+    'w.bookMove': '{car}: ย้ายการจองเป็น {x}', 'w.bookPortal': '{car}: การจอง {x} — วันที่ถูกต้อง', 'w.bookCancel': '{car}: ยกเลิกการจอง {x} — ลูกค้ายกเลิก',
     from: 'ตั้งแต่ {x}', until: 'ถึง {x}',
     'w.link': 'การจอง {car} → คำขอ #{req}', 'w.linkNone': 'การจอง {car} — คำขอไหน?', 'w.merge': 'รวมคำขอ {list} เข้า #{main}',
     'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: {field} ค่าไหน?',
@@ -196,7 +196,7 @@ function statusText(o, tx) {
   const span = (a, b) => `${tx.at(bkDay(a))}–${tx.at(bkDay(b))}`;
   if (o.status === 'reserve') return `${tx.t('st.reserve')} ${span(o.from, o.to)}`;
   if (o.status === 'two' || o.status === 'b_done' || o.status === 'b_keep') return tx.t(`st.${o.status}`, { x: span(o.from, o.to) });
-  if (o.status === 'b_other') return tx.t('st.b_other');
+  if (o.status === 'b_other' || o.status === 'b_none') return tx.t(`st.${o.status}`);
   return [tx.t(`st.${o.status}`), o.from ? tx.t('from', { x: tx.at(o.from) }) : '', o.to ? tx.t('until', { x: tx.at(o.to) }) : ''].filter(Boolean).join(' ');
 }
 
@@ -241,7 +241,9 @@ export function fleetWhat(d, pick, tx) {
 
 function actionWhat(kind, d, tx) {
   if (kind === 'status' && d.mode === 'booking_dates') {
-    return d.moved ? tx.t('w.bookMove', { car: carOf(d), x: `${tx.at(d.moved.from)}–${tx.at(d.moved.to)}` }) : tx.t('w.bookPortal', { car: carOf(d) });
+    const span = `${tx.at(d.portalFrom)}–${tx.at(d.portalTo)}`;
+    if (d.cancelled) return tx.t('w.bookCancel', { car: carOf(d), x: span });
+    return d.moved ? tx.t('w.bookMove', { car: carOf(d), x: `${tx.at(d.moved.from)}–${tx.at(d.moved.to)}` }) : tx.t('w.bookPortal', { car: carOf(d), x: span });
   }
   if (kind === 'status') return d.mode === 'service_done' ? tx.t('w.svcDone', { car: carOf(d), at: tx.at(d.msgAt) }) : tx.t('w.portal', { car: carOf(d) });
   if (kind === 'link') return tx.t('w.link', { car: carOf(d.c || {}), req: d.requestId });
