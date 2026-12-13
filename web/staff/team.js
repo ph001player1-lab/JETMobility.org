@@ -675,8 +675,9 @@
       const note = `<p class="muted jr-small">${esc(t('tm.scriptNote'))}</p>`;
       if (!a) return note;
       const pct = (s) => (s.pct === null || s.pct === undefined ? '—' : `${s.pct}%`);
-      const row = (label, s) => `<li><span>${esc(label)}</span><b>${esc(pct(s))}</b><span class="muted jr-small">${esc(t('tm.obsAccLine', { checked: s.checked, ok: s.ok, wrong: s.wrong, asked: s.asked }))}</span></li>`;
-      const judged = a.week.ok + a.week.wrong;
+      // «верно N, исправил Аналитик M, не понял K → разобрал Аналитик L» (+ «ждут ответа», если есть)
+      const row = (label, s) => `<li><span>${esc(label)}</span><b>${esc(pct(s))}</b><span class="muted jr-small">${esc(t('tm.obsAccLine', { checked: s.checked, ok: s.ok, wrong: s.wrong || 0, missed: s.missed || 0, parsed: (s.parsed || 0) + (s.author || 0) }))}${s.asked ? ` · ${esc(t('tm.obsAsked', { n: s.asked }))}` : ''}</span></li>`;
+      const judged = a.week.ok + a.week.wrong + (a.week.missed || 0);
       const low = a.week.pct !== null && judged >= 10 && a.week.pct < a.low;
       const last = /^\d{4}-\d{2}-\d{2}T\d+$/.test(String(a.last || '')) ? `${a.last.slice(8, 10)}.${a.last.slice(5, 7)} ${a.last.slice(11)}:00` : '';
       return `<div class="mk-label">🎯 ${esc(t('tm.obsAcc'))}</div>

@@ -1,6 +1,6 @@
 // 👁 Аналитик проверяет Наблюдателя (решение 13.12): 4 раза в день ИИ сверяет записи Наблюдателя с текстом сообщений
-// группы за 2 дня; уверен (90 % и больше) — исправляет сам с «Отменить», нет — вопрос владельцу; запись, исправленную
-// человеком, не трогает; точность — в карточке Наблюдателя, у Кадровика и в недельном отчёте. Данные выдуманные, ИИ — подставной.
+// группы за 60 дней; уверен (90 % и больше) и сообщению не больше 2 дней — исправляет сам с «Отменить», иначе вопрос
+// владельцу; запись, исправленную человеком, не трогает; точность — в карточке Наблюдателя, у Кадровика и в недельном отчёте. Данные выдуманные, ИИ — подставной.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tempDataDir } from './helpers.js';
@@ -63,12 +63,12 @@ test('разбор записи: версия ИИ — только отличи
   assert.deepEqual(ob.aiFix(rec, { kind: 'issue', plate: '' }).fix.main, ['1234']);
 });
 
-test('проверка: уверен — исправляет сам, не уверен — спрашивает, человеческое и старое не трогает', async () => {
+test('проверка: уверен — исправляет сам, не уверен — спрашивает, человеческое не трогает, старое тоже проверяет', async () => {
   // Задача «Статусы» у роли Аналитика включена по умолчанию, порог 90
   db.setSetting('analyst.dry', '0');
   const out = await ob.checkObserver({ now, propose: an.proposeNow, ask: fakeAi });
   assert.ok(!seen.includes(humanId), 'исправленное человеком ИИ не показывают');
-  assert.ok(!seen.includes(oldId), 'старше 2 дней — не проверяет');
+  assert.ok(seen.includes(oldId), 'старше 2 дней тоже проверяет (60 дней)');
   assert.equal(out.fixed, 1);
   assert.equal(out.asked, 1);
   assert.equal(out.unclear, 1);
@@ -147,7 +147,7 @@ test('точность: в карточке Наблюдателя (теперь
   const a = ob.observerAccuracy(iso(now - DAY), iso(now));
   assert.equal(a.wrong, 1, 'ошибка, которую исправил владелец');
   assert.ok(a.ok >= 2, 'верные и «оставить как есть»');
-  assert.equal(a.pct, Math.round((a.ok / (a.ok + a.wrong)) * 100));
+  assert.equal(a.pct, Math.round((a.ok / (a.ok + a.wrong + a.missed)) * 100));
 
   const view = teamView({ ...admin, roleId: 'admin' });
   const obs = view.ai.find((x) => x.id === 'observer');

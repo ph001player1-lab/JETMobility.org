@@ -53,9 +53,6 @@ const TEXTS = {
     'h.wsExtended': '⏳ спросит в рабочей группе, продлили ли аренду; ответ «да» — внесёт продление',
     'h.notIssued': '⏳ спросит в рабочей группе, выдали ли технику — не раньше 12:00 следующего дня',
     'h.overdue': '⏳ спросит в рабочей группе, вернули ли технику — не раньше 12:00 следующего дня',
-    'h.repairLate': '⏳ следит за рабочей группой: напишут «ремонт закончен» с номером — снимет ремонт сам. Иначе механику продлить дату',
-    'h.repairNoDate': '📌 нужна дата «до» от механика — Аналитик её не знает',
-    'h.repairOverlap': '📌 нужно ваше решение: клиенту другая техника или ремонт короче',
     'h.bookingOverlap': '⏳ спросит вас через 3 рабочих часа: тот же клиент взял раньше (бронь выполнена), дубль брони или другой клиент',
     'h.bookingDates': '⏳ через 3 рабочих часа сверит с рабочей группой: сообщение группы совпало с Автопрокатом и оно новее — перенесёт бронь в портале сам, совпало с порталом — «Верно: портал»; не уверен — спросит вас',
     'h.tax': '⏳ ищет продление: расход «Налог» или «Страховка» по машине, новая дата или фото документа в группах. Нашёл — внесёт сам (не уверен — спросит вас); ничего нет — спросит в рабочей группе (до 3 вопросов в день)',
@@ -65,7 +62,6 @@ const TEXTS = {
     'f.add': '{car}: добавить карточку в «Парк»', 'f.wsfix': '{car}: внести госномер в Автопрокат', 'f.ignore': '{car}: техники нет — не показывать',
     'f.alias': '{car}: одна машина, названия разные', 'f.portal': '{car}: модель портала верна — исправить в Автопрокате', 'f.card': '{car}: неверна модель в портале', 'f.none': '{car}: что сделать?',
     'h.wsWait': '⏳ ждёт, пока внесут в Автопрокат, потом сверит',
-    'h.agentAsk': '📌 нужно выбрать агента в карточке брони',
     'h.unclear': '📌 не понял ответ в группе — ответьте понятнее или исправьте в портале',
     'h.followup': '📌 по ответу в группе нужно действие в портале',
     'h.reqLink': '⏳ ищет бронь для заявки по модели и датам: уверен — свяжет сам',
@@ -75,7 +71,22 @@ const TEXTS = {
     'h.marketing': '📌 сайт и цены Аналитик пока не сверяет',
     'h.system': '📌 системное — Аналитик это не исправит, см. текст выше',
     'h.boss': '📌 решение владельца или админа',
-    'h.other': '📌 это Аналитик пока не сверяет — в плане'
+    'w.obs': '{car}: запись Наблюдателя от {at} — исправить?', 'w.obsFixed': '{car}: запись Наблюдателя от {at} исправлена',
+    'w.cash': 'деньги {x} — внести в «Финансы»?', 'w.cashDone': 'деньги {x} внесены в «Финансы»',
+    'a.repair_until': '{car}: ремонт до {x}', 'a.repair_done': '{car}: ремонт закончен', 'a.service_book': '{car}: запись в сервисную книжку',
+    'a.breakdown': '{car}: поломка у клиента — задача менеджеру (замена), потом механику', 'a.delivery': '{car}: доставка — задача курьеру',
+    'a.repair_overlap': '{car}: ремонт задевает бронь — перенести бронь или сократить ремонт?', 'a.agent': '{car}: бронь от агента — какого?',
+    'a.agentSet': '{car}: бронь от агента {x}',
+    'h.repairNoDate': '⏳ ищет дату «до» в рабочей группе: нашёл — внесёт сам, нет — спросит механика в группе',
+    'h.repairLate': '⏳ с 12:00 следующего дня ищет «готово» в группе или закрытую заявку «🔧 Сервиса»: нашёл — снимет ремонт сам, нет — спросит механика, закончен ли ремонт',
+    'h.repairOverlap': '⏳ ищет свободную машину той же модели или похожую и спросит вас: перенести бронь (задача менеджеру) или сократить ремонт',
+    'h.agentAsk': '⏳ ищет агента по имени и телефону в отчёте: уверен — отметит сам, нет — спросит вас',
+    'h.reqDone': '📌 по заявке уже есть бронь или аренда — Аналитик переведёт заявку на этот этап',
+    'h.prices': '📌 цену вносят владелец или админ во вкладке «Прайс» — Аналитик цены сам не меняет',
+    'h.website': '📌 на сайте не хватает того, что написано выше — внесите в «Парке» или «Прайсе»',
+    'h.disc': '📌 скидка или предоплата вне правил компании — решают владелец или админ («Ок» / «Взять доплату»)',
+    'h.agentPay': '📌 выплата агенту — задача финансисту, Аналитик деньги не переводит',
+    'h.other': '📌 это нужно сделать человеку — Аналитик тут ничего не меняет, см. текст выше'
   },
   en: {
     waiting: '❓ waits for your answer: {what} · {pct}%', aiNo: ' · AI disagrees',
@@ -95,9 +106,6 @@ const TEXTS = {
     'h.wsExtended': '⏳ will ask the work group whether the rental was extended; «yes» — enters the extension',
     'h.notIssued': '⏳ will ask the work group whether the vehicle was issued — not before 12:00 next day',
     'h.overdue': '⏳ will ask the work group whether the vehicle was returned — not before 12:00 next day',
-    'h.repairLate': '⏳ watches the work group: «repair finished» with the plate — ends the repair itself. Otherwise the mechanic extends the date',
-    'h.repairNoDate': '📌 needs the «until» date from the mechanic — the Analyst does not know it',
-    'h.repairOverlap': '📌 needs your decision: another vehicle for the client or a shorter repair',
     'h.bookingOverlap': '⏳ will ask you after 3 working hours: the same client took it earlier (booking done), a duplicate booking or another client',
     'h.bookingDates': '⏳ after 3 working hours checks the work group: the group message matches Avtoprokat and is newer — moves the portal booking itself, matches the portal — «Correct: portal»; not sure — asks you',
     'h.tax': '⏳ looks for the renewal: a «Tax» or «Insurance» expense for the vehicle, a new date or a document photo in the groups. Found — enters it (not sure — asks you); nothing — asks in the work group (up to 3 questions a day)',
@@ -107,7 +115,6 @@ const TEXTS = {
     'f.add': '{car}: add a card to «Fleet»', 'f.wsfix': '{car}: enter the plate in Avtoprokat', 'f.ignore': '{car}: vehicle is gone — hide it',
     'f.alias': '{car}: one vehicle, different names', 'f.portal': '{car}: portal model is right — fix Avtoprokat', 'f.card': '{car}: portal model is wrong', 'f.none': '{car}: what to do?',
     'h.wsWait': '⏳ waits until Avtoprokat is updated, then checks',
-    'h.agentAsk': '📌 pick the agent in the booking card',
     'h.unclear': '📌 did not understand the group answer — answer clearer or fix it in the portal',
     'h.followup': '📌 the group answer needs an action in the portal',
     'h.reqLink': '⏳ looks for a booking for the request by model and dates: sure — links it',
@@ -117,7 +124,22 @@ const TEXTS = {
     'h.marketing': '📌 the Analyst does not check the website and prices yet',
     'h.system': '📌 system issue — the Analyst cannot fix it, see the text above',
     'h.boss': '📌 owner or admin decision',
-    'h.other': '📌 the Analyst does not check this yet — it is planned'
+    'w.obs': '{car}: Observer record of {at} — fix it?', 'w.obsFixed': '{car}: Observer record of {at} fixed',
+    'w.cash': 'money {x} — enter into «Finance»?', 'w.cashDone': 'money {x} entered into «Finance»',
+    'a.repair_until': '{car}: repair until {x}', 'a.repair_done': '{car}: repair finished', 'a.service_book': '{car}: service book entry',
+    'a.breakdown': '{car}: breakdown at the client — task to a manager (replacement), then to the mechanic', 'a.delivery': '{car}: delivery — task to a courier',
+    'a.repair_overlap': '{car}: repair hits a booking — move the booking or shorten the repair?', 'a.agent': '{car}: booking from an agent — which one?',
+    'a.agentSet': '{car}: booking from agent {x}',
+    'h.repairNoDate': '⏳ looks for the «until» date in the work group: found — enters it, not found — asks the mechanic in the group',
+    'h.repairLate': '⏳ from 12:00 the next day looks for «ready» in the group or a closed «🔧 Service» job: found — ends the repair, not found — asks the mechanic whether it is finished',
+    'h.repairOverlap': '⏳ looks for a free vehicle of the same or a similar model and asks you: move the booking (task to a manager) or shorten the repair',
+    'h.agentAsk': '⏳ looks for the agent by name and phone in the report: sure — marks it, not sure — asks you',
+    'h.reqDone': '📌 the request already has a booking or rental — the Analyst moves the request to that stage',
+    'h.prices': '📌 prices are entered by the owner or admin in «Price» — the Analyst does not change prices',
+    'h.website': '📌 the website lacks what is written above — add it in «Fleet» or «Price»',
+    'h.disc': '📌 a discount or prepayment outside the company rules — the owner or admin decides («OK» / «Take the difference»)',
+    'h.agentPay': '📌 agent payout — a task for the finance person, the Analyst does not move money',
+    'h.other': '📌 a person has to do this — the Analyst changes nothing here, see the text above'
   },
   th: {
     waiting: '❓ รอคำตอบของคุณ: {what} · {pct}%', aiNo: ' · AI ไม่เห็นด้วย',
@@ -137,9 +159,6 @@ const TEXTS = {
     'h.wsExtended': '⏳ จะถามในกลุ่มงานว่าต่อการเช่าไหม ตอบ «ใช่» — บันทึกการต่อ',
     'h.notIssued': '⏳ จะถามในกลุ่มงานว่าส่งรถแล้วไหม — ไม่ก่อน 12:00 วันถัดไป',
     'h.overdue': '⏳ จะถามในกลุ่มงานว่าคืนรถแล้วไหม — ไม่ก่อน 12:00 วันถัดไป',
-    'h.repairLate': '⏳ ดูกลุ่มงาน: ถ้าเขียน «ซ่อมเสร็จ» พร้อมทะเบียน — จบการซ่อมเอง ไม่งั้นช่างต่อวันที่',
-    'h.repairNoDate': '📌 ต้องมีวันที่ «ถึง» จากช่าง — Analyst ไม่รู้',
-    'h.repairOverlap': '📌 ต้องให้คุณตัดสิน: รถคันอื่นให้ลูกค้า หรือซ่อมให้สั้นลง',
     'h.bookingOverlap': '⏳ จะถามคุณหลัง 3 ชั่วโมงทำงาน: ลูกค้าคนเดิมรับรถก่อน (การจองเสร็จ) การจองซ้ำ หรือคนละลูกค้า',
     'h.bookingDates': '⏳ หลัง 3 ชั่วโมงทำงานจะเทียบกับกลุ่มงาน: ข้อความกลุ่มตรงกับ Avtoprokat และใหม่กว่า — ย้ายการจองในพอร์ทัลเอง ตรงกับพอร์ทัล — «ถูก: พอร์ทัล» ไม่แน่ใจ — ถามคุณ',
     'h.tax': '⏳ หาการต่ออายุ: ค่าใช้จ่าย «ภาษี» หรือ «ประกัน» ของรถ วันที่ใหม่หรือรูปเอกสารในกลุ่ม เจอแล้ว — กรอกเอง (ไม่แน่ใจ — ถามคุณ) ไม่เจอ — ถามในกลุ่มงาน (ไม่เกิน 3 คำถามต่อวัน)',
@@ -149,7 +168,6 @@ const TEXTS = {
     'f.add': '{car}: เพิ่มการ์ดใน «Fleet»', 'f.wsfix': '{car}: ใส่ทะเบียนใน Avtoprokat', 'f.ignore': '{car}: ไม่มีรถแล้ว — ซ่อน',
     'f.alias': '{car}: คันเดียวกัน ชื่อต่างกัน', 'f.portal': '{car}: รุ่นในพอร์ทัลถูก — แก้ Avtoprokat', 'f.card': '{car}: รุ่นในพอร์ทัลผิด', 'f.none': '{car}: ทำอย่างไร?',
     'h.wsWait': '⏳ รอให้แก้ใน Avtoprokat แล้วจะตรวจ',
-    'h.agentAsk': '📌 เลือกเอเจนต์ในการ์ดการจอง',
     'h.unclear': '📌 ไม่เข้าใจคำตอบในกลุ่ม — ตอบให้ชัดขึ้นหรือแก้ในพอร์ทัล',
     'h.followup': '📌 คำตอบในกลุ่มต้องทำต่อในพอร์ทัล',
     'h.reqLink': '⏳ หาการจองสำหรับคำขอตามรุ่นและวันที่: มั่นใจ — เชื่อมเอง',
@@ -159,7 +177,22 @@ const TEXTS = {
     'h.marketing': '📌 Analyst ยังไม่ตรวจเว็บไซต์และราคา',
     'h.system': '📌 ปัญหาระบบ — Analyst แก้ไม่ได้ ดูข้อความด้านบน',
     'h.boss': '📌 เจ้าของหรือแอดมินตัดสิน',
-    'h.other': '📌 Analyst ยังไม่ตรวจเรื่องนี้ — อยู่ในแผน'
+    'w.obs': '{car}: บันทึกของ Observer เมื่อ {at} — แก้ไหม?', 'w.obsFixed': '{car}: แก้บันทึกของ Observer เมื่อ {at} แล้ว',
+    'w.cash': 'เงิน {x} — ลงใน «การเงิน» ไหม?', 'w.cashDone': 'ลงเงิน {x} ใน «การเงิน» แล้ว',
+    'a.repair_until': '{car}: ซ่อมถึง {x}', 'a.repair_done': '{car}: ซ่อมเสร็จ', 'a.service_book': '{car}: บันทึกในสมุดบริการ',
+    'a.breakdown': '{car}: รถเสียที่ลูกค้า — งานให้ผู้จัดการ (เปลี่ยนรถ) แล้วให้ช่าง', 'a.delivery': '{car}: ส่งรถ — งานให้คนส่งรถ',
+    'a.repair_overlap': '{car}: การซ่อมทับการจอง — ย้ายการจองหรือซ่อมให้สั้นลง?', 'a.agent': '{car}: การจองจากเอเจนต์ — คนไหน?',
+    'a.agentSet': '{car}: การจองจากเอเจนต์ {x}',
+    'h.repairNoDate': '⏳ หาวันที่ «ถึง» ในกลุ่มงาน: เจอ — ใส่เอง ไม่เจอ — ถามช่างในกลุ่ม',
+    'h.repairLate': '⏳ ตั้งแต่ 12:00 วันถัดไป หา «เสร็จแล้ว» ในกลุ่มหรืองาน «🔧 บริการ» ที่ปิดแล้ว: เจอ — จบการซ่อมเอง ไม่เจอ — ถามช่างว่าซ่อมเสร็จไหม',
+    'h.repairOverlap': '⏳ หารถว่างรุ่นเดียวกันหรือคล้ายกัน แล้วถามคุณ: ย้ายการจอง (งานให้ผู้จัดการ) หรือซ่อมให้สั้นลง',
+    'h.agentAsk': '⏳ หาเอเจนต์จากชื่อและเบอร์ในรายงาน: มั่นใจ — ทำเครื่องหมายเอง ไม่มั่นใจ — ถามคุณ',
+    'h.reqDone': '📌 คำขอนี้มีการจองหรือการเช่าแล้ว — Analyst ย้ายคำขอไปขั้นนั้น',
+    'h.prices': '📌 เจ้าของหรือแอดมินใส่ราคาใน «ราคา» — Analyst ไม่เปลี่ยนราคาเอง',
+    'h.website': '📌 เว็บไซต์ยังขาดสิ่งที่เขียนด้านบน — เพิ่มใน «Fleet» หรือ «ราคา»',
+    'h.disc': '📌 ส่วนลดหรือมัดจำนอกกฎบริษัท — เจ้าของหรือแอดมินตัดสิน («ตกลง» / «เก็บส่วนต่าง»)',
+    'h.agentPay': '📌 จ่ายเอเจนต์ — งานของฝ่ายการเงิน Analyst ไม่โอนเงิน',
+    'h.other': '📌 ต้องให้คนทำ — Analyst ไม่เปลี่ยนอะไรตรงนี้ ดูข้อความด้านบน'
   }
 };
 const FIELD = {
@@ -225,8 +258,20 @@ function hypWhat(kind, d, tx, car) {
   }
   if (kind === 'money') return tx.t('w.money', { what: moneyWhat('money', d) });
   if (kind === 'fleet') return fleetWhat(d, d.best, tx);
+  if (kind === 'obs') return tx.t('w.obs', { at: tx.at(d.ts), car: carOf(d) || '—' });
+  if (kind === 'act' || kind === 'cash') return actWhat(kind, d, tx);
   return '';
 }
+
+/** Действие по сообщению группы или по предупреждению (act) и деньги из сообщения (cash) — словами */
+function actWhat(kind, d, tx, done = false) {
+  const car = carOf(d) || '—';
+  if (kind === 'cash') return tx.t(done ? 'w.cashDone' : 'w.cash', { x: moneyLine(d) });
+  if (d.mode === 'agent' && done && d.agentName) return tx.t('a.agentSet', { car, x: d.agentName });
+  if (d.mode === 'repair_until') return tx.t('a.repair_until', { car, x: tx.at(d.until) });
+  return tx.t(`a.${d.mode}`, { car });
+}
+const moneyLine = (d) => [`${Number(d.amount || 0).toLocaleString('en-US')} ${d.currency || 'THB'}`, d.category || '', d.plate ? `#${d.plate}` : ''].filter(Boolean).join(' · ');
 
 /** Карточки «Парка» и Автопроката: что Аналитик считает вероятнее — словами */
 export function fleetWhat(d, pick, tx) {
@@ -250,6 +295,8 @@ function actionWhat(kind, d, tx) {
   if (kind === 'field') return tx.t('w.field', { car: carOf(d), field: tx.field(d.field), value: valueOf(d.field, d.value) });
   if (kind === 'pay') return tx.t('w.pay', { what: moneyWhat('pay', d), car: carOf(d.rental || {}) });
   if (kind === 'expense') return tx.t('w.expense', { what: moneyWhat('expense', d), car: carOf(d) });
+  if (kind === 'obs') return tx.t('w.obsFixed', { at: tx.at(d.ts), car: carOf(d) || '—' });
+  if (kind === 'act' || kind === 'cash') return actWhat(kind, d, tx, true);
   return '';
 }
 
@@ -263,7 +310,7 @@ const FAMILY = {
   tax: 'docs', not_in_sheet: 'fleet', not_in_ws: 'fleet', model_diff: 'fleet',
   req_link_ask: 'requests', req_unlinked: 'requests', req_no_answer: 'requests', req_not_delivered: 'requests'
 };
-const KINDS = { status: ['status'], docs: ['field'], data: ['field'], requests: ['link', 'merge'], fleet: ['fleet'] };
+const KINDS = { status: ['status', 'act'], docs: ['field'], data: ['field'], requests: ['link', 'merge'], fleet: ['fleet'] };
 // Вид предупреждения о карточках → вид вопроса Аналитика
 const FLEET_MODE = { not_in_ws: 'nows', not_in_sheet: 'nosheet', model_diff: 'model' };
 // Что он сделает сам (thinks) или что нужно (needs)
@@ -273,10 +320,12 @@ const HINT = {
   repair_overlap: 'h.repairOverlap', booking_overlap: 'h.bookingOverlap', ws_wait: 'h.wsWait', agent_ask: 'h.agentAsk', analyst_unclear: 'h.unclear', analyst_followup: 'h.followup',
   tax: 'h.tax', not_in_sheet: 'h.fleetCard', not_in_ws: 'h.fleetCard', model_diff: 'h.fleetCard',
   req_link_ask: 'h.reqLink', req_unlinked: 'h.reqLink', req_no_answer: 'h.reqAnswer', req_not_delivered: 'h.reqAnswer',
-  analyst_plan: 'h.plan', blacklist: 'h.blacklist'
+  analyst_plan: 'h.plan', blacklist: 'h.blacklist', agent_payout: 'h.agentPay',
+  disc_pending: 'h.disc', off_price: 'h.disc', prepay_ask: 'h.disc', prepay_low: 'h.disc'
 };
 // Скидки «Вне прайса», предоплаты, выплаты агентам — решение владельца или админа
-const GROUP_HINT = { website: 'h.marketing', prices: 'h.marketing', system: 'h.system', discounts: 'h.boss', agents: 'h.boss' };
+const GROUP_HINT = { website: 'h.website', prices: 'h.prices', system: 'h.system', discounts: 'h.disc', agents: 'h.boss', wswait: 'h.wsWait',
+  analyst: 'h.plan', docs: 'h.tax', requests: 'h.reqAnswer', service: 'h.repairLate' };
 
 /** Ключи вопроса или действия: машина (car:…) и заявки (req:…) */
 function keysOf(kind, target, d) {
@@ -291,7 +340,7 @@ function keysOf(kind, target, d) {
     // Пара «та же машина»: вопрос и у предупреждения второй стороны
     for (const x of d.similar || []) { car(x.plate); if (x.wsId) out.add(`ws:${x.wsId}`); }
   }
-  if (kind === 'status' || kind === 'field') car(d.plate);
+  if (kind === 'status' || kind === 'field' || kind === 'act' || kind === 'obs' || kind === 'cash') car(d.plate);
   if (kind === 'link') { car(d.c?.plate); if (d.requestId) out.add(`req:${d.requestId}`); for (const r of d.requests || []) out.add(`req:${r.id}`); }
   if (kind === 'merge') for (const r of d.requests || []) out.add(`req:${r.id}`);
   if (kind === 'pay') car(d.rental?.plate || (d.rentals || []).find((r) => r.key === d.best)?.plate);
@@ -362,7 +411,10 @@ export function analystNotes(problems, lang = 'en', now = Date.now()) {
     console.error('Analyst overview notes failed:', err.message);
     return problems;
   }
-  const hypById = new Map([...hyps.values()].flat().map((h) => [h.id, h]));
+  // Все открытые вопросы — и те, у которых нет машины или заявки (деньги, записи Наблюдателя): иначе их строка
+  // в «Обзоре» читалась бы «пока не сверяет»
+  let hypById;
+  try { hypById = new Map(q.hyps.all().map((r) => [r.id, { ...r, d: parse(r.data, {}) }])); } catch { hypById = new Map(); }
   const pick = (map, keys, kinds, only = null) => {
     for (const k of keys) {
       const hit = (map.get(k) || []).find((x) => (!kinds || kinds.includes(x.kind)) && (!only || only(x)));

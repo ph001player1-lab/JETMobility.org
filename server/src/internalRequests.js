@@ -209,6 +209,26 @@ export async function finishTask(id, staff, note) {
   return q.get.get(row.id);
 }
 
+/** Заявка по номеру (Аналитик: закрыта ли поставленная им задача) */
+export const taskRow = (id) => q.get.get(Number(id) || 0) || null;
+
+/**
+ * Отменить задачу, которую поставил Аналитик («Отменить» его действия): «отменена», если ещё не готова.
+ * Исполнителю — лично, в группы не пишем
+ */
+export async function dropTask(id, staff, note) {
+  const row = q.get.get(Number(id) || 0);
+  if (!row || row.stage === 'done' || row.stage === 'lost') return row || null;
+  const at = now();
+  q.stage.run('lost', at, nameOf(staff || {}), at, row.id);
+  q.note.run(row.id, at, staff?.email || null, nameOf(staff || {}), 'stage_lost', clean(note, 500) || null);
+  console.log(`Internal request T-${row.id}: ${row.stage} → lost (${clean(note, 80)})`);
+  if (row.assignee_email && row.assignee_email !== staff?.email) {
+    await tell(row.assignee_email, g('task.cancelled', { id: row.id, who: escapeHtml(nameOf(staff || {})), title: escapeHtml(row.title), note: note ? `\n«${escapeHtml(clean(note, 500))}»` : '' }));
+  }
+  return q.get.get(row.id);
+}
+
 function rowFor(staff, id) {
   const row = q.get.get(Number(id) || 0);
   if (!row || !visible(row, staff)) throw new TaskError('not_found', 404);

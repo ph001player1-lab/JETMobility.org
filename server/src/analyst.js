@@ -54,6 +54,7 @@ import { MONEY_RULES, MONEY_KINDS, moneyProposals, moneyStillValid, moneyApply, 
 import { DOC_RULES, docProposals, renewalValid, writeDoc, undoDoc } from './analystDocs.js';
 import { FLEET_RULES, fleetProposals, FLEET_ANSWERS, fleetStillValid, fleetDecide } from './analystFleet.js';
 import { OBS_RULES, obsStillValid, obsApply, obsUndo, OBS_ANSWERS, obsDecide, obsVerdict, obsGone, observerTick, checkObserver } from './analystObserver.js';
+import { ACT_RULES, actStillValid, actApply, actUndo, ACT_ANSWERS, actDecide, actVerdict, actTick, cashExists, repairProposals, agentProposals } from './analystActs.js';
 
 export const BY = { email: 'ai:analyst', name: '🔎 Аналитик' };
 const SCAN_BACK_MS = 14 * DAY_MS;
@@ -71,10 +72,12 @@ export const RULES = {
   ...MONEY_RULES,
   ...DOC_RULES,
   ...FLEET_RULES,
-  ...OBS_RULES
+  ...OBS_RULES,
+  ...ACT_RULES
 };
-const TASK_OF_RULE = (rule) => (rule.startsWith('link_') ? 'links' : rule.endsWith('_over_ws') || rule in STATUS_RULES || rule in OBS_RULES ? 'status'
-  : rule in MONEY_RULES ? 'money' : 'fields');
+const TASK_OF_RULE = (rule) => (rule.startsWith('link_') || rule === 'agent_detect' ? 'links'
+  : rule in MONEY_RULES || rule === 'cash_msg' ? 'money'
+    : rule.endsWith('_over_ws') || rule in STATUS_RULES || rule in OBS_RULES || rule in ACT_RULES ? 'status' : 'fields');
 
 // Пустые поля карточки, которые показываем в «Чего не хватает» (часть Аналитик заполняет сам)
 export const MISSING_FIELDS = ['vin', 'mileage', 'year', 'color', 'taxUntil', 'cascoUntil', 'serviceDate'];
@@ -91,6 +94,9 @@ const q = {
   planned: db.raw.prepare("SELECT * FROM analyst_actions WHERE state = 'planned' ORDER BY id"),
   unchecked: db.raw.prepare("SELECT * FROM analyst_actions WHERE state = 'applied' AND verdict IS NULL ORDER BY id"),
   journal: db.raw.prepare("SELECT * FROM analyst_actions WHERE state != 'planned' ORDER BY id DESC LIMIT ?"),
+  // Сделанные действия по сообщениям группы за 30 дней (поломка у клиента: задача менеджеру → заявка механику)
+  recentActs: db.raw.prepare("SELECT id, data FROM analyst_actions WHERE kind = 'act' AND state = 'applied' AND applied_at > ?"),
+  yesActHyps: db.raw.prepare("SELECT id, data FROM analyst_hypotheses WHERE kind = 'act' AND state = 'yes' AND decided_at > ?"),
   between: db.raw.prepare("SELECT id, at, applied_at, kind, rule, target, state FROM analyst_actions WHERE state IN ('applied', 'undone') AND applied_at > ? AND applied_at <= ? ORDER BY applied_at DESC LIMIT ?"),
   hyp: db.raw.prepare('SELECT * FROM analyst_hypotheses WHERE id = ?'),
   hypByKey: db.raw.prepare('SELECT id FROM analyst_hypotheses WHERE key = ?'),
@@ -418,6 +424,9 @@ function stillValid(p, snap) {
   }
   if (p.kind === 'fleet') return fleetStillValid(p.data);
   if (p.kind === 'obs') return obsStillValid(p.data);
+  if (p.kind === 'act') return actStillValid(p.data, snap);
+  // Деньги из сообщения: пока такой суммы нет в «Финансах»
+  if (p.kind === 'cash') return !cashExists(p.data);
   if (p.kind === 'merge') {
     const open = new Set(openRequests().map((r) => r.id));
     return open.has(p.data.mainId) && p.data.others.some((id) => open.has(id));
@@ -432,6 +441,8 @@ async function apply(p, snap) {
   if (MONEY_KINDS.has(p.kind)) return moneyApply(p, BY);
   // Запись Наблюдателя: исправить (что было — в data.before для «Отменить»)
   if (p.kind === 'obs') return obsApply(d, BY);
+  // Ремонт, сервисная книжка, поломка, доставка, агент — analystActs.js (деньги сам никогда не вносит)
+  if (p.kind === 'act') return actApply(d, BY);
   if (p.kind === 'link') {
     const c = (await candidates(Date.now() - 2 * SCAN_BACK_MS)).find((x) => x.ref === d.ref);
     if (!c || c.owner) return false;
@@ -498,10 +509,15 @@ export function undoAction(id, staff) {
   }
   else if (MONEY_KINDS.has(a.kind)) moneyUndo(a.kind, d);
   else if (a.kind === 'obs') obsUndo(d);
-  q.undoAction.run(nowIso(), by.name, nowIso(), a.id);
-  bump(a.rule, 'undone');
-  console.log(`Analyst: action #${a.id} (${a.rule}) undone by ${staff.email}`);
-  return true;
+  const finish = () => {
+    q.undoAction.run(nowIso(), by.name, nowIso(), a.id);
+    bump(a.rule, 'undone');
+    console.log(`Analyst: action #${a.id} (${a.rule}) undone by ${staff.email}`);
+    return true;
+  };
+  // Действия по сообщениям группы (задачи, ремонт, сервисная книжка) — отмена асинхронная
+  if (a.kind === 'act') return actUndo(d, staff).then(finish);
+  return finish();
 }
 
 /** «Применить» пробный план: всё запланированное (что ещё в силе) — сделать, пробный режим — выключить */
@@ -531,6 +547,8 @@ const HYP_ANSWERS = {
   field: (h, a) => a === 'none' || h.data.values.some((v) => v.value === a),
   fleet: FLEET_ANSWERS,
   obs: OBS_ANSWERS,
+  act: ACT_ANSWERS,
+  cash: ACT_ANSWERS,
   ...MONEY_ANSWERS
 };
 
@@ -593,6 +611,11 @@ export async function decideHypothesis(id, answer, staff, reason = '', { formDon
     const done = obsDecide(h, a, by);
     if (done) h.data.applied = { ...done, by: by.name, at: nowIso() };
     yes = a === 'fix';
+  } else if (h.kind === 'act' || h.kind === 'cash') {
+    // Ремонт, поломка, доставка, агент — делает от имени ответившего; деньги — только после окна «＋ Операция»
+    const r = await actDecide(h, a, by, { formDone });
+    if (r.applied) h.data.applied = { ...r.applied, by: by.name, at: nowIso() };
+    yes = r.yes;
   }
   const changed = q.decide.run(yes ? 'yes' : 'no', a, by.name, nowIso(), h.id, 'open').changes;
   if (!changed) throw new HttpError(409, 'already_decided');
@@ -635,6 +658,13 @@ export async function scanAnalyst(now = Date.now()) {
     const hyps = [];
     if (tasks.links) await linkProposals(now, props, hyps).catch((err) => console.error('Analyst links:', err.message));
     if (tasks.status) await statusProposals(now, props, hyps).catch((err) => console.error('Analyst status:', err.message));
+    // Шаг 3: ремонт без даты — дата из сообщений группы; ремонт поперёк брони — вопрос
+    if (tasks.status) {
+      const rsnap = await getPortalSnapshot().catch(() => null);
+      if (rsnap) await repairProposals(rsnap, now, props, hyps).catch((err) => console.error('Analyst repairs:', err.message));
+    }
+    // Шаг 4: «Agent» в отчёте без имени — какой агент
+    if (tasks.links) await agentProposals(now, props, hyps).catch((err) => console.error('Analyst agents:', err.message));
     if (tasks.fields) await fieldProposals(now, props, hyps).catch((err) => console.error('Analyst fields:', err.message));
     if (tasks.fields) await docProposals(now, props, hyps).catch((err) => console.error('Analyst tax/insurance:', err.message));
     // Карточки «Парка» и Автопроката — только вопросы владельцу (сам Аналитик их не правит)
@@ -725,6 +755,7 @@ function toHypothesis(p, conf) {
   if (p.kind === 'pay') return { key: p.key, rule: p.rule, kind: 'pay', target: p.target, confidence: conf, data: { pay: d.pay, rentals: d.variants, nonePct: d.nonePct, best: d.rentalKey } };
   if (p.kind === 'expense') return { key: p.key, rule: p.rule, kind: 'expense', target: p.target, confidence: conf, data: { expense: d.expense, cars: d.variants, nonePct: d.nonePct, best: String(d.vehicleId) } };
   if (p.kind === 'obs') return { key: p.key, rule: p.rule, kind: 'obs', target: p.target, confidence: conf, data: { ...d, best: 'fix' } };
+  if (p.kind === 'act' || p.kind === 'cash') return { key: p.key, rule: p.rule, kind: p.kind, target: p.target, confidence: conf, data: { ...d, best: d.best || 'yes' } };
   return null;
 }
 
@@ -761,6 +792,8 @@ export async function recheckAnalyst(now = Date.now()) {
       else if (age > FIELD_OK_MS) verdict = 'ok';
     } else if (a.kind === 'obs') {
       verdict = obsVerdict(a, d, now);
+    } else if (a.kind === 'act') {
+      try { verdict = await actVerdict(a, d, now); } catch (err) { console.error(`Analyst recheck #${a.id}:`, err.message); continue; }
     }
     if (!verdict) continue;
     q.verdict.run(verdict, nowIso(), a.id);
@@ -786,6 +819,19 @@ function moneyFlip(a, d, flip) {
   console.log(`Analyst: #${a.id} (${a.rule}) corrected by itself — ${flip.note}`);
 }
 
+/** Поломка у клиента: менеджер решил замену (закрыл задачу) — заявка механику в «🔧 Сервис» */
+export async function breakdownTick(now = Date.now()) {
+  const since = new Date(now - 30 * DAY_MS).toISOString();
+  const made = await actTick(q.recentActs.all(since), (id, d) => q.setActionData.run(JSON.stringify(d), id))
+    + await actTick(q.yesActHyps.all(since), (id, d) => {
+      const row = q.hyp.get(id);
+      const hd = parse(row?.data, {});
+      q.setHypData.run(JSON.stringify({ ...hd, jobId: d.jobId }), id);
+    });
+  if (made) await freshProblems();
+  return made;
+}
+
 let timer = null;
 /**
  * Пробный режим больше не нужен (решение владельца 13.12): один раз применить план и работать самому.
@@ -807,6 +853,8 @@ export function startAnalyst() {
       await scanAnalyst();
       // 11:00, 14:00, 17:00, 20:00 — проверка записей Наблюдателя (задача «Статусы» роли Аналитика)
       if (analystOn() && analystTasks().status) await observerTick(proposeNow);
+      // Поломка у клиента: менеджер закрыл задачу — заявка механику
+      if (analystOn()) await breakdownTick();
       if (n++ % 12 === 0) await recheckAnalyst();
     } catch (err) { console.error('Analyst run failed:', err.message); }
   };
@@ -827,9 +875,12 @@ export function analystProblems(tx) {
     const what = row.kind === 'link' ? [d.c?.model, d.c?.plate ? `#${d.c.plate}` : '', d.c?.name].filter(Boolean).join(' · ')
       : row.kind === 'merge' ? d.requests?.map((r) => `#${r.id}`).join(', ')
         : MONEY_KINDS.has(row.kind) ? moneyWhat(row.kind, d)
-          : [d.model, d.plate].filter(Boolean).join(' · ');
+          : row.kind === 'cash' ? [`${d.amount} ${d.currency === 'THB' || !d.currency ? '฿' : d.currency}`, d.plate ? `#${d.plate}` : ''].filter(Boolean).join(' · ')
+            : [d.model, d.plate].filter(Boolean).join(' · ');
+    // Действие по сообщению: свой заголовок у «какой агент?» и «ремонт задевает бронь»
+    const key = row.kind === 'act' && ['agent', 'repair_overlap'].includes(d.mode) ? `analystHyp.act_${d.mode}` : `analystHyp.${row.kind}`;
     out.push({ dept: 'it', group: 'analyst', code: 'analyst_hyp', hyp: row.id, level: 'warning', target,
-      title: tx.t(`analystHyp.${row.kind}`, { what: what || '—' }), detail: tx.t('analystHyp.detail') });
+      title: tx.t(key, { what: what || '—' }), detail: tx.t('analystHyp.detail') });
   }
   const plan = q.planned.all().length;
   if (plan) out.push({ dept: 'it', group: 'analyst', code: 'analyst_plan', level: 'warning', target, title: tx.t('analystPlan.title', { n: plan }), detail: tx.t('analystPlan.detail') });
@@ -930,7 +981,7 @@ export async function analystApplyRoute(staff, req, res) {
 export async function analystUndoRoute(staff, req, res) {
   guard(staff);
   const body = await readJson(req, 1024);
-  undoAction(body.id, staff);
+  await undoAction(body.id, staff);
   await freshProblems();
   sendJson(res, 200, { ok: true });
 }

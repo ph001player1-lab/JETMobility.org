@@ -260,7 +260,8 @@ const BOARDS = {
     // Наблюдатель — в отделе Кадровика: точность его записей (проверяет Аналитик ⑦ 4 раза в день)
     const acc = observerAccuracy(new Date(win.from).toISOString(), new Date(Math.min(win.to, Date.now())).toISOString());
     nums.push(n('obsAcc', acc.pct, 'pct'));
-    if (acc.ok + acc.wrong >= 10 && acc.pct < OBS_LOW_PCT) problems.push(problem('obsLow', { pct: acc.pct, wrong: acc.wrong, of: acc.ok + acc.wrong }));
+    const judged = acc.ok + acc.wrong + (acc.missed || 0);
+    if (judged >= 10 && acc.pct < OBS_LOW_PCT) problems.push(problem('obsLow', { pct: acc.pct, wrong: acc.wrong + (acc.missed || 0), of: judged }));
     return { nums, problems };
   },
 

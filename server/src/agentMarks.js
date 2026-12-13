@@ -219,6 +219,17 @@ export function clearMark(ref, by, how = 'removed') {
   return markRow(ref);
 }
 
+/** «Отменить» отметку Аналитика: агента снять, вопрос «какой агент?» — снова открыт */
+export function reaskMark(ref, by) {
+  const prev = markRow(ref);
+  if (!prev) return null;
+  if (prev.state === 'set') unlink(prev, by.name);
+  db.raw.prepare("UPDATE agent_marks SET state = 'ask', how = NULL, set_by_email = NULL, set_by_name = NULL, set_at = NULL, updated_at = ? WHERE id = ?")
+    .run(nowIso(), prev.id);
+  console.log(`Agent mark ${ref}: back to «ask» (undo by ${by.email || by.name || '—'})`);
+  return markRow(ref);
+}
+
 /** Бронь агента из портала (он сам в «＋ Операция») — отметка сразу */
 export function markOwnBooking({ opId, plate, model, from, to, contact, clientName, requestId, made }, staff) {
   const agent = agentsList().find((a) => Number(a.id) === Number(staff?.staffId ?? staff?.id));

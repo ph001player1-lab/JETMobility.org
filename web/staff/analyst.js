@@ -11,9 +11,12 @@
   'use strict';
 
   const FIELD_ICON = { vin: '🔢', mileage: '🛞', year: '📅', color: '🎨', taxUntil: '🧾', cascoUntil: '🛡', serviceDate: '🔧' };
-  const KIND_ICON = { link: '🔗', status: '✅', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗', obs: '👁' };
+  const KIND_ICON = { link: '🔗', status: '✅', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗', obs: '👁', act: '🛠', cash: '💵' };
+  // Действие по сообщению группы — значок по виду (ремонт, сервис, поломка, доставка, агент)
+  const ACT_ICON = { repair_until: '🔧', repair_done: '✅', service_book: '📗', breakdown: '🆘', delivery: '🚚', repair_overlap: '🔧', agent: '🤝' };
   // Вопрос ещё не решён — значок вопроса (✅ выглядел как «уже сделано»)
-  const HYP_ICON = { link: '🔗', status: '❓', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗', obs: '👁' };
+  const HYP_ICON = { link: '🔗', status: '❓', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗', obs: '👁', act: '🛠', cash: '💵' };
+  const iconOf = (map, kind, d) => (kind === 'act' && ACT_ICON[d?.mode]) || map[kind] || (map === HYP_ICON ? '❓' : '•');
   const MONEY_SRC = ['contract', 'group', 'portal', 'acc'];
   const SEG_ICON = { rent: '🔑', reserve: '📅', service: '🔧' };
   const DAY_MS = 86400000;
@@ -40,7 +43,7 @@
       ev: new Map(), evFrom: new Map(), calLeft: new Map(), msgOpen: new Set(),
       reason: new Map(), hypEv: new Map(), check: new Set(), no: new Set(), noWhy: new Map(), keep: new Map() };
     // Финансовые вопросы и действия — фильтр «💰 Финансы»
-    const MONEY_HYP = new Set(['pay', 'expense', 'money']);
+    const MONEY_HYP = new Set(['pay', 'expense', 'money', 'cash']);
     const REASON_TTL = 5 * 60000;
     const NO_WHY = ['saw', 'group', 'data', 'told'];
     // Ответы «ничего не менять»: «Да» по ним — не «внести», а «верно»
@@ -147,6 +150,12 @@
       ];
       return `<ul class="an-flist">${li.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`;
     }
+    /** Сообщение группы и как его понял ИИ */
+    function msgBlock(x) {
+      const li = [`💬 ${[x.author, when(x.ts)].filter(Boolean).join(' · ')}: «${x.text || ''}»`,
+        `🔎 ${actText(x.amount && !x.mode ? 'cash' : 'act', x)}${x.aiWhy ? ` — ${x.aiWhy}` : ''}`];
+      return `<ul class="an-flist">${li.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`;
+    }
     const conf = (n) => `<span class="an-conf" title="${esc(t('an.confHint'))}">${esc(String(n))}%</span>`;
     function fromName(f) {
       const [k, id] = String(f || '').split(':');
@@ -229,7 +238,25 @@
           : t('an.do.expense', { exp: expLine(d.expense || {}), car: car(d) });
       }
       if (kind === 'obs') return t('an.do.obs', { was: recText(d.record), now: recText(d.fix) });
+      if (kind === 'act' || kind === 'cash') return actText(kind, d);
       return kind;
+    }
+
+    /** Сумма в своей валюте: «500 ฿», «200 USD» */
+    const money = (n, cur) => (n === null || n === undefined ? '—' : !cur || cur === 'THB' ? `${num(n)} ฿` : `${num(n)} ${cur}`);
+    const works = (list) => (list || []).map((w) => tOr(`cr.w.${w}`, w)).join(', ');
+    /** Действие по сообщению группы или деньги — словами */
+    function actText(kind, d) {
+      if (kind === 'cash') {
+        return t(d.dir === 'in' ? 'an.do.cashIn' : 'an.do.cashOut', { sum: money(d.amount, d.currency), cat: catName(d.category), car: car(d) || '—', day: day(d.day) });
+      }
+      const vars = { car: car(d) || '—', until: day(d.until), from: day(d.from), to: day(d.to), when: d.when ? day(d.when) : '—',
+        works: works(d.works) || '—', km: d.km ? `${num(d.km)} km` : '', next: d.nextKm ? `${num(d.nextKm)} km` : '',
+        agent: d.agentName || '', sum: d.amount ? money(d.amount, d.currency) : '', what: t(d.what === 'rent' ? 'an.act.rent' : 'an.act.booking') };
+      if (d.mode === 'service_book') return t('an.do.svcBook', vars) + (vars.km ? ` · ${vars.km}` : '') + (vars.next ? ` · ${t('an.do.next', vars)}` : '');
+      if (d.mode === 'breakdown') return t('an.do.breakdown', vars) + (d.taskId ? ` · ${t(d.jobId ? 'an.do.jobMade' : 'an.do.taskMade', { n: d.taskId })}` : '');
+      if (d.mode === 'delivery') return t('an.do.delivery', vars) + (vars.sum ? ` · ${t('an.do.collect', vars)}` : '');
+      return tOr(`an.do.act.${d.mode}`, d.mode, vars);
     }
 
     /* ------------------------------------------------ Основание для решения */
@@ -243,6 +270,17 @@
       }
       if (kind === 'fleet') return { plate: d.plate || '', msg: '', docs: '', cal: Boolean(d.plate) };
       if (kind === 'obs') return { plate: d.plate || '', msg: d.messageId ? String(d.messageId) : '', docs: '', cal: false };
+      // Действие по сообщению: само сообщение и машина (календарь — у ремонта и брони)
+      if (kind === 'act') {
+        const ref = String(d.ref || '');
+        const msg = d.messageId ? String(d.messageId) : ref.startsWith('group:') ? ref.slice(6) : '';
+        const days = d.from ? [String(d.from).slice(0, 10), String(d.to || d.from).slice(0, 10)] : null;
+        return { plate: d.plate || '', msg, docs: '', cal: Boolean(d.plate) && ['repair_until', 'repair_overlap', 'agent', 'repair_done'].includes(d.mode), days };
+      }
+      if (kind === 'cash') {
+        return { plate: d.plate || '', msg: d.messageId ? String(d.messageId) : '', docs: '', cal: false,
+          acc: d.day ? { from: addDay(d.day, -1), to: addDay(d.day, 1), kind: d.dir === 'in' ? 'income' : 'expense' } : null };
+      }
       if (kind === 'link') {
         const c = d.c || {};
         const ref = String(c.ref || '');
@@ -594,6 +632,7 @@
       if (d.rental?.plate) return car(d.rental);
       if (d.pay) return thb(d.pay.thb);
       if (d.expense) return thb(d.expense.thb);
+      if (kind === 'cash') return money(d.amount, d.currency);
       if (kind === 'merge') return d.name || '';
       if (kind === 'fleet') return d.model || '';
       return '';
@@ -607,13 +646,13 @@
     function shortCard({ type, x }) {
       const d = x.data || {};
       let head = carOf(x.kind, d) || tOr(`an.hk.${x.kind}`, x.kind || '');
-      let icon = KIND_ICON[x.kind] || '•';
+      let icon = iconOf(KIND_ICON, x.kind, d);
       let gist = '';
       let meta = '';
       let cls = '';
       if (type === 'hyp') {
         const best = x.kind === 'status' ? statusOpt(x, x.status?.best) : null;
-        icon = HYP_ICON[x.kind] || '❓';
+        icon = iconOf(HYP_ICON, x.kind, d);
         gist = stripCar(hypModel(x).q, head) + (best ? ` · ${t('an.b.think', { x: statusWords(best) })}` : '');
         meta = `${x.confidence}%`;
         cls = ' is-wait';
@@ -644,7 +683,7 @@
       const ev = [];
       const add = (at, icon, text, ref, cls = '') => { if (at) ev.push({ at: String(at), icon, text, ref, cls }); };
       for (const a of d.journal) {
-        add(a.appliedAt || a.at, KIND_ICON[a.kind] || '✅', `${t('an.l.self')}: ${actionText(a.kind, a.data || {})}`, `act:${a.id}`);
+        add(a.appliedAt || a.at, iconOf(KIND_ICON, a.kind, a.data) || '✅', `${t('an.l.self')}: ${actionText(a.kind, a.data || {})}`, `act:${a.id}`);
         if (a.state === 'undone') add(a.undoneAt, '↩', a.data?.selfUndo ? t(`an.self.${a.data.selfUndo}`) : t('an.l.undone', { name: a.undoneBy || '—' }), `act:${a.id}`, 'is-undo');
       }
       for (const a of d.plan) add(a.at, '🧪', `${t('an.l.plan')}: ${actionText(a.kind, a.data || {})}`, `act:${a.id}`);
@@ -704,7 +743,7 @@
         ${qx.answer ? `<p>🗨 <b>${esc(t('an.c.answer'))}:</b> ${esc(qx.answer)}</p>` : ''}</div>` : '';
       const undo = a.state === 'applied' ? `<div class="an-btns"><button type="button" class="btn btn--small" data-an-undo="${esc(String(a.id))}"${st.busy ? ' disabled' : ''}>↩ ${esc(t('an.undo'))}</button></div>` : '';
       return `<div class="an-det">
-        <p class="an-hyp__q">${KIND_ICON[a.kind] || '•'} ${esc(carOf(a.kind, d) || tOr(`an.hk.${a.kind}`, a.kind))}</p>
+        <p class="an-hyp__q">${iconOf(KIND_ICON, a.kind, d)} ${esc(carOf(a.kind, d) || tOr(`an.hk.${a.kind}`, a.kind))}</p>
         ${dl([
           [t('an.c.what'), actionText(a.kind, d)],
           [t('an.c.when'), when(a.appliedAt || a.at)],
@@ -721,7 +760,7 @@
     /** Вопрос, на который уже ответили (или он снялся сам) */
     function decCard(h) {
       return `<div class="an-det">
-        <p class="an-hyp__q">${HYP_ICON[h.kind] || '❓'} ${esc(hypModel(h).q)}</p>
+        <p class="an-hyp__q">${iconOf(HYP_ICON, h.kind, h.data)} ${esc(hypModel(h).q)}</p>
         ${dl([
           [t('an.c.answer'), h.state === 'gone' ? t('an.b.gone') : answerText(h)],
           h.state === 'gone' ? null : [t('an.c.who'), `${h.decidedBy || '—'} · ${when(h.decidedAt)}`],
@@ -742,7 +781,10 @@
       const ctxLine = x.kind === 'overdue' ? t('an.q.ctx.overdue', { d: dShort(x.until) })
         : x.kind === 'notissued' ? t('an.q.ctx.notissued', { d: dShort(x.from) })
           : x.kind === 'wsext' ? t('an.q.ctx.wsext', { ws: dShort(x.wsUntil), p: dShort(x.portalUntil) })
-            : x.kind === 'tax' ? t('an.q.ctx.tax', { d: x.until ? `${dShort(x.until)}.${String(x.until).slice(0, 4)}` : '…' }) : '';
+            : x.kind === 'tax' ? t('an.q.ctx.tax', { d: x.until ? `${dShort(x.until)}.${String(x.until).slice(0, 4)}` : '…' })
+              : x.kind === 'repair_date' ? t('an.q.ctx.repairDate', { d: dShort(x.from) })
+                : x.kind === 'repair_late' ? t('an.q.ctx.repairLate', { d: dShort(x.until) })
+                  : x.kind === 'msg' ? t('an.q.ctx.msg') : '';
       const rep = x.report ? `<div class="an-q__rep">
           <p class="an-ev__h">📝 ${esc(t('an.q.report'))}${x.report.by ? ` · ${esc(x.report.by)}` : ''} · ${esc(when(x.report.at))}</p>
           <p class="an-det__text">${esc(x.report.text)}</p>
@@ -780,7 +822,7 @@
       const b = (act, label, need = '', cls = 'btn btn--small') => `<button type="button" class="${cls}" data-an-qans="${id}" data-act="${act}"${need ? ` data-need="${need}"` : ''}${dis}>${esc(label)}</button>`;
       const date = (ph) => `<input type="date" data-an-keep="qd:${id}" value="${kept(`qd:${id}`)}" aria-label="${esc(ph)}">`;
       let body = '';
-      if (x.kind === 'fresh') {
+      if (x.kind === 'fresh' || x.kind === 'msg') {
         body = `<textarea rows="3" maxlength="1000" data-an-keep="qt:${id}" placeholder="${esc(t('an.q.textPh'))}">${kept(`qt:${id}`)}</textarea>
           <div class="an-q__row">${b('text', `✍️ ${t('an.q.addText')}`, 'text', 'btn btn--small btn--primary')}</div>`;
       } else if (x.kind === 'overdue') {
@@ -791,6 +833,8 @@
           <p class="muted jr-small">${esc(t('an.q.issuedHint'))}</p>`;
       } else if (x.kind === 'wsext') {
         body = `<div class="an-q__row">${b('yes', `🟧 ${t('an.q.wsYes')}`)}${b('no', `🟦 ${t('an.q.wsNo')}`)}</div>`;
+      } else if (x.kind === 'repair_date' || x.kind === 'repair_late') {
+        body = `<div class="an-q__row">${date(t('an.q.repairUntil'))}${b('until', `📅 ${t('an.q.repairUntil')}`, 'date', 'btn btn--small btn--primary')}${b('done', `✅ ${t('an.q.repairDone')}`)}</div>`;
       } else if (x.kind === 'tax') {
         body = `<div class="an-q__row">${date(t('an.q.taxNew'))}${b('date', `📅 ${t('an.q.taxNew')}`, 'date', 'btn btn--small btn--primary')}${b('not_yet', `⏳ ${t('an.q.notYet')}`)}</div>`;
       } else if (x.kind === 'hyp' && x.hypId) {
@@ -853,6 +897,10 @@
       if (f.k === 'twins') return t('an.fl.twins', { list: f.plates });
       if (f.k === 'said') return t('an.fl.said', { portal: f.model, p: f.portal, ws: f.wsModel, w: f.ws });
       if (f.k === 'rec') return `${t(f.side === 'ai' ? 'an.obs.recAi' : 'an.obs.recObs')}: ${recText(f.rec)}${f.why ? ` — ${f.why}` : ''}`;
+      // Как ИИ понял сообщение — словами из самого вопроса (у факта для ИИ — английский текст)
+      if (f.k === 'act') return `${t('an.obs.recAi')}${f.why ? `: ${f.why}` : ''}`;
+      if (f.k === 'agent') return t('an.act.agentWhy', { name: f.name, list: String(f.reasons || '').split(', ').map((r) => tOr(`an.agw.${r.replace(/:.*/, '')}`, r)).join(', ') });
+      if (f.k === 'free') return t('an.act.free', { car: plateCar(f), x: dates(f.from, f.to) }) + (f.same ? ` · ${t('an.act.same')}` : '');
       return '';
     }
 
@@ -928,6 +976,29 @@
         opts = [['fix', t('an.q.obsFix', { rec: recText(x.fix) }), true], ['keep', t('an.q.obsKeep', { rec: recText(x.record) }), false]];
         sums = obsBlock(x);
       }
+      if (h.kind === 'cash') {
+        q = t('an.q.cash', { at: when(x.ts) });
+        opts = [['yes', t('an.q.cashYes', { x: actText('cash', x) }), true], ['no', t('an.q.cashNo'), false]];
+        sums = msgBlock(x);
+      }
+      if (h.kind === 'act') {
+        if (x.mode === 'agent') {
+          q = t('an.q.agent', { car: car(x) || '—', x: dates(x.from, x.to) });
+          const list = x.agents || (x.agentId ? [{ id: x.agentId, name: x.agentName, reasons: x.reasons }] : []);
+          opts = [...list.map((a) => [String(a.id), `🤝 ${a.name}`, String(x.best) === String(a.id)]), ['none', t('an.q.agentNone'), x.best === 'none']];
+          const why = list.filter((a) => a.reasons?.length).map((a) => `🤝 ${t('an.act.agentWhy', { name: a.name, list: a.reasons.map((r) => tOr(`an.agw.${r.replace(/:.*/, '')}`, r)).join(', ') })}`);
+          sums = `<ul class="an-flist">${[`💬 ${[x.author, x.hint ? quote(x.hint) : ''].filter(Boolean).join(': ') || t('an.q.agentNoHint')}`, ...why].map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`;
+        } else if (x.mode === 'repair_overlap') {
+          q = t('an.q.overlap', { car: car(x), until: day(x.until), what: t(x.what === 'rent' ? 'an.act.rent' : 'an.act.booking'), x: dates(x.from, x.to) });
+          opts = [...(x.variants || []).map((v) => [`move:${v.plate}`, t('an.q.overlapMove', { car: car(v) }) + (v.same ? '' : ` (${t('an.act.similar')})`), x.best === `move:${v.plate}`]),
+            ...(x.shortUntil ? [['shorten', t('an.q.overlapShort', { d: day(x.shortUntil) }), x.best === 'shorten']] : []),
+            ['self', t('an.q.overlapSelf'), x.best === 'self']];
+        } else {
+          q = t('an.q.act', { at: when(x.ts) });
+          opts = [['yes', t('an.q.actYes', { x: actText('act', x) }), true], ['no', t('an.q.actNo'), false]];
+          sums = msgBlock(x);
+        }
+      }
       const label = (k) => (opts.find((o) => o[0] === k) || [k, k])[1];
       return { q, opts, vars, sums, label };
     }
@@ -950,6 +1021,16 @@
         return t(`an.chg.fl.${key}`, { car: plateCar(x), model: x.card?.clientModel || x.model || '' });
       }
       if (h.kind === 'obs') return pick === 'keep' ? t('an.chg.obsKeep') : t('an.chg.obs', { rec: recText(x.fix) });
+      if (h.kind === 'cash') return nothing ? t('an.chg.cashNo') : t('an.chg.cash');
+      if (h.kind === 'act') {
+        if (x.mode === 'agent') return pick === 'none' ? t('an.chg.agentNone') : t('an.chg.agent', { name: ((x.agents || []).find((a) => String(a.id) === pick) || { name: x.agentName || pick }).name });
+        if (x.mode === 'repair_overlap') {
+          if (pick === 'self') return t('an.chg.overlapSelf');
+          if (pick === 'shorten') return t('an.chg.overlapShort', { d: day(x.shortUntil) });
+          return t('an.chg.overlapMove', { plate: `#${String(pick).slice(5)}` });
+        }
+        return nothing ? t('an.chg.actNo') : tOr(`an.chg.act.${x.mode}`, actText('act', x), { car: car(x), until: day(x.until) });
+      }
       return '';
     }
 
@@ -1026,7 +1107,7 @@
       const dis = st.busy ? ' disabled' : '';
       const sel = st.noWhy.get(h.id) || '';
       const chips = NO_WHY.map((k) => `<button type="button" class="an-chip${sel === k ? ' is-on' : ''}" data-an-nor="${id}" data-why="${k}" aria-pressed="${sel === k}">${esc(t(`an.no.${k}`))}</button>`).join('');
-      const other = m.opts.filter((o) => o[0] !== pick).map(([a, label]) => `<button type="button" class="btn btn--small" ${statusOpt(h, a)?.act === 'form' ? 'data-an-form' : 'data-an-decide'}="${id}" data-an-answer="${esc(a)}" data-an-no="1"${dis}>${esc(label)}</button>`).join('')
+      const other = m.opts.filter((o) => o[0] !== pick).map(([a, label]) => `<button type="button" class="btn btn--small" ${h.kind === 'cash' && a === 'yes' ? 'data-an-cash' : statusOpt(h, a)?.act === 'form' ? 'data-an-form' : 'data-an-decide'}="${id}" data-an-answer="${esc(a)}" data-an-no="1"${dis}>${esc(label)}</button>`).join('')
         // Статус не из списка — обычное окно «Сменить статус»
         + (h.kind === 'status' && (h.status?.vehicleId || h.data.vehicleId) ? `<button type="button" class="btn btn--small" data-an-otherst="${id}"${dis}>✏️ ${esc(t('an.st.other'))}</button>` : '');
       return `<div class="an-rs__panel">
@@ -1051,10 +1132,12 @@
       const yesOk = NOTHING.has(pick) || (h.kind === 'obs' && pick === 'keep')
         || (h.kind === 'status' && (pick === 'portal' || ['portal', 'no_booking', 'book_portal', 'book_other'].includes(so?.act)));
       const yesForm = so?.act === 'form';
+      // Деньги из сообщения: «Внести» — окно «＋ Операция» с суммой; сохранили — вопрос закрыт
+      const yesCash = h.kind === 'cash' && pick === 'yes';
       const checkOpen = st.check.has(h.id);
       const noOpen = st.no.has(h.id);
       const acts = `<div class="an-btns an-rs__acts">
-        <button type="button" class="btn btn--small btn--primary" ${yesForm ? 'data-an-form' : 'data-an-decide'}="${id}" data-an-answer="${esc(pick)}" title="${esc(m.label(pick))}"${dis}>✅ ${esc(t(yesForm ? 'an.rs.yesForm' : yesOk ? 'an.rs.yesOk' : 'an.rs.yes'))}</button>
+        <button type="button" class="btn btn--small btn--primary" ${yesCash ? 'data-an-cash' : yesForm ? 'data-an-form' : 'data-an-decide'}="${id}" data-an-answer="${esc(pick)}" title="${esc(m.label(pick))}"${dis}>✅ ${esc(t(yesCash ? 'an.rs.yesCash' : yesForm ? 'an.rs.yesForm' : yesOk ? 'an.rs.yesOk' : 'an.rs.yes'))}</button>
         <button type="button" class="btn btn--small${checkOpen ? ' is-on' : ''}" data-an-checkopen="${id}" aria-expanded="${checkOpen}"${dis}>🔍 ${esc(t('an.rs.check'))}</button>
         <button type="button" class="btn btn--small${noOpen ? ' is-on' : ''}" data-an-noopen="${id}" aria-expanded="${noOpen}"${dis}>✋ ${esc(t('an.rs.no'))}</button>
       </div>`;
@@ -1065,7 +1148,7 @@
           ${evOpen ? evBlock(h.kind, h.data) : ''}
         </div>` : '';
       return `<li class="an-hyp">
-        <p class="an-hyp__q"><span class="an-item__icon">${HYP_ICON[h.kind] || '❓'}</span> ${esc(m.q)}</p>
+        <p class="an-hyp__q"><span class="an-item__icon">${iconOf(HYP_ICON, h.kind, h.data)}</span> ${esc(m.q)}</p>
         <p class="muted jr-small">${esc(ruleName(h.rule))} · ${esc(when(h.at))}</p>
         <div class="an-hyp__cols${side ? '' : ' is-one'}">
           <div class="an-hyp__main">
@@ -1100,6 +1183,11 @@
       }
       if (h.kind === 'fleet') return `${plateCar(x)}: ${fleetOpt(x, a)}`;
       if (h.kind === 'obs') return a === 'keep' ? t('an.q.obsKeep', { rec: recText(x.record) }) : t('an.q.obsFix', { rec: recText(x.fix) });
+      if (h.kind === 'cash') return a === 'yes' ? t('an.q.cashDone', { x: actText('cash', x) }) : t('an.q.cashNo');
+      if (h.kind === 'act') {
+        const m = hypModel(h);
+        return a === 'no' ? t('an.q.actNo') : m.label(a);
+      }
       return a === 'none' || a === 'no' ? t('an.q.no') : a;
     }
 
@@ -1114,6 +1202,9 @@
       if (a.kind === 'status') return t(d.src === 'group' ? 'an.rs.auto.group' : 'an.rs.auto.portal');
       if (a.kind === 'field') return d.from ? t('an.rs.auto.from', { from: fromName(d.from) }) : '';
       if (a.kind === 'obs') return d.aiWhy ? t('an.rs.auto.obs', { why: d.aiWhy, pct: d.aiConf ?? a.confidence }) : '';
+      if (a.kind === 'act' && d.mode === 'agent') return d.reasons?.length ? t('an.rs.auto.agent', { list: d.reasons.map((r) => tOr(`an.agw.${r.replace(/:.*/, '')}`, r)).join(', ') }) : '';
+      if (a.kind === 'act' && d.src === 'group_date') return t('an.rs.auto.repairGroup', { text: quote(d.text) });
+      if (a.kind === 'act') return t('an.rs.auto.act', { text: quote(d.text), why: d.aiWhy || '', pct: d.aiConf ?? a.confidence });
       const list = d.why || d.rental?.why;
       return list?.length ? t('an.rs.auto.match', { list: whyText(list) }) : '';
     }
@@ -1292,6 +1383,8 @@
       if (el.closest('[data-an-extra]')) { st.extraOpen = !st.extraOpen; return true; }
       const frm = el.closest('[data-an-form]');
       if (frm) { openForm(Number(frm.dataset.anForm), frm.dataset.anAnswer); return true; }
+      const cash = el.closest('[data-an-cash]');
+      if (cash) { openCash(Number(cash.dataset.anCash)); return true; }
       const ost = el.closest('[data-an-otherst]');
       if (ost) { openForm(Number(ost.dataset.anOtherst), null); return true; }
       const chk = el.closest('[data-an-checkopen]');
@@ -1431,6 +1524,19 @@
       if (p && Date.now() - p.at < 60 * 60000) formDone(p.id, p.answer);
     }
     const formClosed = () => { pendingForm = null; };
+
+    /** Деньги из сообщения группы: окно «＋ Операция» (расход или приход) с суммой, статьёй, машиной и текстом */
+    function openCash(id) {
+      const h = (st.data?.hypotheses || []).find((x) => x.id === id);
+      if (!h || !ctx.openOp) return;
+      const x = h.data;
+      const key = x.dir === 'in' ? 'income' : 'expense';
+      const note = `${t('an.cash.note')}: ${String(x.text || '').replace(/\s+/g, ' ').slice(0, 200)}`;
+      st.msg = null;
+      pendingForm = { id, answer: 'yes', at: Date.now() };
+      ctx.openOp(key, { vehicleId: x.vehicleId || undefined,
+        form: { [key]: { amount: String(x.amount || ''), currency: x.currency || 'THB', category: x.category || '', note, ...(x.day ? { date: x.day } : {}) } } });
+    }
 
     /** «Проверь ещё»: deep — глубже, group — вопрос в рабочей группе, note — своими словами */
     async function checkMore(id, how) {

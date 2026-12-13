@@ -2098,6 +2098,8 @@
     openTeamMember: (key) => { team.openMember(key); setTab('team'); },
     // «Да» по статусу, которого нет в портале: обычное окно с машиной и датами (решение 13.12)
     openBooking: (prefill) => op.openBooking(prefill),
+    // Деньги из сообщения группы: «Внести» — окно «＋ Операция» с суммой (сохранили — formSaved закрывает вопрос)
+    openOp: (kind, prefill) => op.openKind(kind, prefill),
     openStatus: (vehicleId, kind, prefill, onSaved) => vehicles.openStatus(vehicleId, kind, prefill, async (r) => { await loadData(); onSaved?.(r); }),
     // «Брони нет» у брони из «＋ Операция»: карточка операции сразу в режиме отмены (там предоплата)
     openOpsCard: (id, mode) => ops.openCard(id, { mode }),

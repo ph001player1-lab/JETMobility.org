@@ -3,14 +3,22 @@
  * 👁 Аналитик проверяет Наблюдателя (решение владельца 13.12)
  * ============================================================================
  * Наблюдатель — программа: читает рабочую группу WhatsApp и записывает каждое сообщение — вид операции,
- * госномер (при замене — «откуда / куда»), даты «с / по». Он может ошибиться: не та машина, не то событие.
- * 4 раза в день (11:00, 14:00, 17:00, 20:00 по Пхукету) ИИ Аналитика сверяет его записи с текстом сообщений
- * за последние 2 дня (только текст, фото заново не читает):
- *  - запись верна — отметка «верно»;
- *  - ошибка и ИИ уверен не ниже порога (90 %) — Аналитик исправляет запись сам: в журнале Аналитика
- *    «Почему так» и «Отменить»;
- *  - не уверен — вопрос владельцу и админу в «Ждут вас»: сообщение, запись Наблюдателя, как думает ИИ.
- * Запись, которую исправил человек, не трогает. Каждое проверенное сообщение — в analyst_obs_checks:
+ * госномер (при замене — «откуда / куда»), даты «с / по», суммы, пробег, топливо. Люди пишут как хотят —
+ * программа может ошибиться или не понять. 4 раза в день (11:00, 14:00, 17:00, 20:00 по Пхукету) Аналитик
+ * проходит по ВСЕМ сообщениям группы за 60 дней, которые ещё не проверял (сначала новые):
+ *  - без ИИ: сообщения портала [portal …] — не трогает; «ok / да / спасибо» — переписка; ответы на вопросы
+ *    бота — их разбирает analystQuestions.js; всё это тоже считается проверенным;
+ *  - распознанные: ИИ сверяет запись с текстом — вид, госномер, даты, суммы (залог, доставка, аренда),
+ *    пробег и топливо. Ошибка, ИИ уверен не ниже порога (90 %) и сообщению не больше 2 дней — исправляет
+ *    сам («Почему так», «Отменить»); иначе вопрос владельцу и админу в «Ждут вас»;
+ *  - непонятые (Наблюдатель «не понял» или счёл перепиской, а это работа): ИИ разбирает и вносит в портал
+ *    (analystActs.js) — запись операции, ремонт до даты, конец ремонта, сервисная книжка, поломка у клиента
+ *    (задача менеджеру, потом заявка механику), доставка (задача курьеру). Деньги — никогда сам: готовая
+ *    операция в «Ждут вас → 💰 Финансы» с кнопкой «Внести». Старше 2 дней — только запись и сервисная книжка;
+ *  - не хватает данных (нет госномера и т. п.) — вопрос автору ответом на его сообщение (analystQuestions.js,
+ *    до 4 уточнений, потом задача админу).
+ * Запись, которую исправил человек, не трогает. Вопросов по старым сообщениям в «Ждут вас» — не больше 10
+ * сразу: остальное подождёт, пока владелец ответит. Каждое проверенное сообщение — в analyst_obs_checks:
  * из этого точность Наблюдателя (карточка Наблюдателя в «Персонале», Кадровик, недельный отчёт).
  * ============================================================================
  */
@@ -21,31 +29,52 @@ import { aiAllowed } from './itSettings.js';
 import { OPERATION_KINDS, setRecord } from './journal/journal.js';
 import { activeStaff } from './access.js';
 import { roleOf } from './roles.js';
+import { invalidateFleet } from './fleet.js';
+import { invalidateStatuses } from './vehicleStatus.js';
+import { fromMessage, cashExists } from './analystActs.js';
 
 export const OBS_RULES = { obs_fix: 90 };
 /** Часы проверки по Пхукету */
 export const OBS_SLOTS = [11, 14, 17, 20];
 const BKK_MS = 7 * 3600000;
-const WINDOW_MS = 2 * DAY_MS;
+/** Сколько дней группы смотрит Аналитик (решение владельца 13.12: 60 — чтобы найти нужное) */
+export const WINDOW_DAYS = 60;
+const WINDOW_MS = WINDOW_DAYS * DAY_MS;
+/** Старше — сам не правит и не делает действий (кроме сервисной книжки), только спрашивает */
+const SELF_FIX_MS = 2 * DAY_MS;
 const BATCH = 20;
-const MAX_RUN = 80;
+const MAX_RUN = 100;
+/** Открытых вопросов по старым сообщениям — не больше стольких сразу */
+const OLD_ASK_CAP = 10;
 const OK_AFTER_MS = 7 * DAY_MS;
 const ANALYST = 'ai:analyst';
 /** Ниже этой точности (из 10 и больше проверенных за неделю) — Кадровик ставит задачу админу */
 export const OBS_LOW_PCT = 90;
 const AI_KINDS = [...OPERATION_KINDS, 'note'];
 const SWAP = new Set(['changed', 'change_task']);
+const ACTIONS = ['none', 'repair_until', 'repair_done', 'service', 'breakdown', 'delivery', 'money', 'ask'];
+const WORKS = ['oil', 'oil_filter', 'air_filter', 'brakes', 'tires', 'other'];
+// Действия — для сообщений, которые Наблюдатель не понял, счёл перепиской или записал как «сервис»
+const ACT_KINDS = new Set(['note', 'service']);
+const MONEY = [['deposit', ['deposit', 'deposit_received']], ['rent', ['rent', 'rent_delivery']], ['delivery', ['delivery']]];
 
 let Q = null;
 const q = () => Q || (Q = {
-  // Сообщения за 2 дня, которые ещё не проверяли: без фото без подписи, отметок смены, повторов и исправленного людьми
-  msgs: db.raw.prepare(`SELECT id, ts, author_name, text, kind, status, data, edited_by FROM wa_messages
-    WHERE source = 'live' AND ts > ? AND ts <= ? AND repeat_of IS NULL AND kind NOT IN ('media', 'question', 'shift_start', 'shift_end')
-      AND (edited_by IS NULL OR edited_by = ?) AND id NOT IN (SELECT message_id FROM analyst_obs_checks) ORDER BY ts LIMIT ?`),
-  msg: db.raw.prepare('SELECT id, ts, author_name, text, kind, status, data, edited_by, edited_at FROM wa_messages WHERE id = ?'),
+  // Сообщения за 60 дней, которые ещё не проверяли (сначала новые): без сообщений портала, фото без подписи,
+  // отметок смены, повторов и исправленного людьми. quoted_text — на что ответили (ответ на вопрос бота)
+  msgs: db.raw.prepare(`SELECT m.id, m.ts, m.author, m.author_name, m.text, m.kind, m.status, m.data, m.edited_by, m.quoted_id,
+      qm.text AS quoted_text FROM wa_messages m LEFT JOIN wa_messages qm ON qm.id = m.quoted_id
+    WHERE m.source = 'live' AND m.ts > ? AND m.ts <= ? AND m.repeat_of IS NULL AND m.kind NOT IN ('media', 'question', 'shift_start', 'shift_end')
+      AND instr(COALESCE(m.text, ''), '[portal ') = 0
+      AND (m.edited_by IS NULL OR m.edited_by = ?) AND m.id NOT IN (SELECT message_id FROM analyst_obs_checks) ORDER BY m.ts DESC LIMIT ?`),
+  msg: db.raw.prepare('SELECT id, ts, author, author_name, text, kind, status, data, edited_by, edited_at FROM wa_messages WHERE id = ?'),
   addCheck: db.raw.prepare('INSERT OR IGNORE INTO analyst_obs_checks (message_id, at, ts, verdict, rec_status, conf) VALUES (?, ?, ?, ?, ?, ?)'),
   setCheck: db.raw.prepare('UPDATE analyst_obs_checks SET verdict = ? WHERE message_id = ?'),
-  stats: db.raw.prepare('SELECT verdict, rec_status, COUNT(*) n FROM analyst_obs_checks WHERE ts > ? AND ts <= ? GROUP BY verdict, rec_status')
+  dropCheck: db.raw.prepare('DELETE FROM analyst_obs_checks WHERE message_id = ?'),
+  stats: db.raw.prepare('SELECT verdict, rec_status, COUNT(*) n FROM analyst_obs_checks WHERE ts > ? AND ts <= ? GROUP BY verdict, rec_status'),
+  // Открытые вопросы владельцу по старым сообщениям (старше 2 дней)
+  oldOpen: db.raw.prepare(`SELECT COUNT(*) n FROM analyst_hypotheses WHERE state = 'open' AND kind IN ('obs', 'act', 'cash')
+    AND target LIKE 'msg:%' AND json_extract(data, '$.ts') < ?`)
 });
 
 const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
@@ -54,32 +83,60 @@ const clip = (s, n) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
 const maskPhones = (s) => String(s || '').replace(/\+?\d[\d\s-]{7,}\d/g, '[phone]');
 const digits = (v) => (String(v || '').match(/\d{2,5}/) || [''])[0];
 const isoDay = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
+const num = (v) => { const n = Number(String(v ?? '').replace(/[\s,]/g, '')); return Number.isFinite(n) && n > 0 ? n : null; };
 
 /* ------------------------------------------------------------ Что проверять */
 
-// Обычная переписка без госномера и без слов отчёта — не отчёт, ИИ её не показываем
-const REPORT_WORDS = /\b(rent(ed)?|book(ing|ed)?|return(ed)?|accept(ed)?|deliver(y|ed)?|pick ?up|change[ds]?|extension|extend(ed)?|payment|paid|deposit|service|repair|swap)\b/i;
+// Обычная переписка без госномера и без слов отчёта — не отчёт: ИИ её не показываем, считаем «переписка»
+const REPORT_WORDS = /\b(rent(ed)?|book(ing|ed)?|return(ed)?|accept(ed)?|deliver(y|ed)?|pick ?up|change[ds]?|extension|extend(ed)?|payment|paid|pay|deposit|service|repair|swap|broken?|fix(ed)?|oil|filter|brakes?|tires?|tyres?|flat|accident|not working|does ?n'?t work|ready|garage|fuel|petrol|wash|cash|transfer|refund)\b/i;
+// По-русски \b не работает (кириллица — не «буква» для \b): корни слов без границ
+const REPORT_WORDS_RU = /(ремонт|сломал|сломан|не работает|прокол|авари|масл|фильтр|тормоз|колес|готов|доставк|отвез|забрал|выдал|вернул|продлил|залог|оплат|заплатил|бензин|мойк|помыл|налич|перевод|возврат)/i;
+// Сумма, пробег или номер (3 цифры и больше) — тоже повод проверить
 export const worthChecking = (row) => row.kind !== 'note'
-  || (String(row.text || '').trim().length >= 12 && (/#\s?\d{2,5}\b/.test(row.text) || REPORT_WORDS.test(row.text)));
+  || (String(row.text || '').trim().length >= 12 && (/#\s?\d{2,5}\b|\d{3,}/.test(row.text) || REPORT_WORDS.test(row.text) || REPORT_WORDS_RU.test(row.text)));
+/** Ответ на вопрос бота (на сообщение с меткой портала) — его разбирает analystQuestions.js */
+const isBotAnswer = (row) => String(row.quoted_text || '').includes('[portal ');
 
-/** Запись Наблюдателя: вид, машины, даты */
+const moneyOf = (f, keys) => {
+  const m = (f.money || []).find((x) => keys.includes(x.key));
+  const a = m?.amounts?.[0];
+  return a && Number(a.amount) > 0 ? { amount: Number(a.amount), currency: a.currency || 'THB' } : null;
+};
+
+/** Запись Наблюдателя: вид, машины, даты, суммы, пробег, топливо */
 export function recordOf(row) {
   const data = parse(row.data, {});
   const plates = data.plates || [];
   const f = data.fields || {};
-  return {
+  const rec = {
     kind: row.kind, status: row.status,
     main: plates.filter((p) => p.role === 'main').map((p) => p.plate),
     from: plates.find((p) => p.role === 'from')?.plate || null,
     to: plates.find((p) => p.role === 'to')?.plate || null,
     model: plates.find((p) => p.model)?.model || f.model || null,
-    dFrom: f.from || null, dTo: f.to || null
+    dFrom: f.from || null, dTo: f.to || null,
+    km: Number(f.mileage?.[0]?.km) || null,
+    fuel: Number.isFinite(Number(f.fuel?.[0]?.percent)) && f.fuel?.length ? Number(f.fuel[0].percent) : null
   };
+  for (const [k, keys] of MONEY) rec[k] = moneyOf(f, keys);
+  return rec;
 }
+// Подпись записи: вид, машины, даты (как раньше — открытые вопросы со старой подписью остаются в силе) …
 const sigOf = (r) => JSON.stringify([r.kind, [...(r.main || [])].sort(), r.from || null, r.to || null, r.dFrom || null, r.dTo || null]);
+// … и суммы, пробег, топливо
+const sig2Of = (r) => JSON.stringify([...MONEY.map(([k]) => (r[k] ? `${r[k].amount} ${r[k].currency}` : null)), r.km || null, r.fuel ?? null]);
 
-/** Версия ИИ поверх записи: что отличается (вид, госномер, «откуда / куда», даты) */
-export function aiFix(rec, a) {
+/** Число есть в тексте (с разделителями тысяч: «61 000», «5,000»)? — ИИ не выдумывает суммы */
+export function numberInText(n, text) {
+  const norm = String(text || '').replace(/(\d)[\s,.](?=\d{3}(?!\d))/g, '$1');
+  return new RegExp(`(^|[^\\d])${Number(n)}([^\\d]|$)`).test(norm);
+}
+
+/**
+ * Версия ИИ поверх записи: что отличается (вид, госномер, «откуда / куда», даты, суммы, пробег, топливо).
+ * Сумму или пробег меняет, только если её нет в записи или записанного числа нет в тексте, а число ИИ в тексте есть
+ */
+export function aiFix(rec, a, text = '') {
   const kind = AI_KINDS.includes(a.kind) ? a.kind : rec.kind;
   const fix = { ...rec, main: [...rec.main], kind };
   const diff = [];
@@ -104,10 +161,22 @@ export function aiFix(rec, a) {
     const d = isoDay(v);
     if (d && d !== rec[k]) { fix[k] = d; diff.push(k); }
   }
+  const trusted = (old) => old !== null && old !== undefined && numberInText(old, text);
+  for (const [k] of MONEY) {
+    const n = num(a[k]);
+    if (!n || !numberInText(n, text) || (rec[k] && (rec[k].amount === n || trusted(rec[k].amount)))) continue;
+    const cur = k === 'deposit' && /^[A-Z]{3}$/.test(String(a.depositCur || '')) ? a.depositCur : rec[k]?.currency || 'THB';
+    fix[k] = { amount: n, currency: cur };
+    diff.push(k);
+  }
+  const km = num(a.km);
+  if (km && km >= 10 && numberInText(km, text) && km !== rec.km && !trusted(rec.km)) { fix.km = km; diff.push('km'); }
+  const fuel = num(a.fuel);
+  if (fuel && fuel <= 100 && numberInText(fuel, text) && fuel !== rec.fuel && !trusted(rec.fuel)) { fix.fuel = fuel; diff.push('fuel'); }
   return { fix, diff };
 }
 
-/** Данные сообщения по исправленной записи (суммы, пробег, заметки — как были) */
+/** Данные сообщения по исправленной записи (заметки и прочее — как были) */
 export function dataOf(row, fix) {
   const data = parse(row.data, {});
   const old = data.plates || [];
@@ -123,6 +192,19 @@ export function dataOf(row, fix) {
   const fields = { ...(data.fields || {}) };
   if (fix.dFrom) fields.from = fix.dFrom;
   if (fix.dTo) fields.to = fix.dTo;
+  for (const [k, keys] of MONEY) {
+    const m = fix[k];
+    if (!m || (rec[k] && rec[k].amount === m.amount && rec[k].currency === m.currency)) continue;
+    const money = [...(fields.money || [])];
+    const i = money.findIndex((x) => keys.includes(x.key));
+    const entry = { key: i >= 0 ? money[i].key : keys[0], label: i >= 0 ? money[i].label : k, amounts: [{ amount: m.amount, currency: m.currency }],
+      text: i >= 0 ? money[i].text : `${k}: ${m.amount} ${m.currency}`, analyst: true };
+    if (i >= 0) money[i] = entry; else money.push(entry);
+    fields.money = money;
+  }
+  const plate = fix.main[0] || fix.to || null;
+  if (fix.km && fix.km !== rec.km) fields.mileage = [{ km: fix.km, plate }, ...(fields.mileage || []).slice(1)];
+  if (fix.fuel !== null && fix.fuel !== undefined && fix.fuel !== rec.fuel) fields.fuel = [{ percent: fix.fuel, plate }, ...(fields.fuel || []).slice(1)];
   return { ...data, plates, fields };
 }
 
@@ -137,6 +219,7 @@ export function statusOf(kind, plates, was) {
 
 /* ------------------------------------------------------------ ИИ */
 
+const str = (description) => ({ type: 'string', description });
 const SCHEMA = {
   type: 'object', additionalProperties: false, required: ['items'],
   properties: {
@@ -144,18 +227,34 @@ const SCHEMA = {
       type: 'array',
       items: {
         type: 'object', additionalProperties: false,
-        required: ['id', 'verdict', 'kind', 'plate', 'plateFrom', 'plateTo', 'from', 'to', 'confidence', 'why'],
+        required: ['id', 'verdict', 'kind', 'plate', 'plateFrom', 'plateTo', 'from', 'to', 'deposit', 'depositCur', 'rent', 'delivery', 'km', 'fuel',
+          'action', 'until', 'nextKm', 'works', 'amount', 'currency', 'dir', 'category', 'question', 'confidence', 'why'],
         properties: {
-          id: { type: 'string', description: 'Message id as given (M1, M2…)' },
-          verdict: { type: 'string', enum: ['ok', 'fix', 'unclear'] },
+          id: str('Message id as given (M1, M2…)'),
+          verdict: { type: 'string', enum: ['ok', 'fix', 'unclear', 'chat'] },
           kind: { type: 'string', enum: AI_KINDS, description: 'The right kind of the message' },
-          plate: { type: 'string', description: 'Main vehicle plate digits (2–5 digits after #) or empty' },
-          plateFrom: { type: 'string', description: 'Only for changed / change_task: the old vehicle plate, else empty' },
-          plateTo: { type: 'string', description: 'Only for changed / change_task: the new vehicle plate, else empty' },
-          from: { type: 'string', description: 'Start date YYYY-MM-DD from the text, or empty' },
-          to: { type: 'string', description: 'End / return date YYYY-MM-DD from the text, or empty' },
+          plate: str('Main vehicle plate digits (2–5 digits after #) or empty'),
+          plateFrom: str('Only for changed / change_task: the old vehicle plate, else empty'),
+          plateTo: str('Only for changed / change_task: the new vehicle plate, else empty'),
+          from: str('Start date YYYY-MM-DD from the text, or empty'),
+          to: str('End / return date YYYY-MM-DD from the text, or empty'),
+          deposit: str('Deposit amount, digits only, as written in the text, or empty'),
+          depositCur: str('Deposit currency: THB, USD, EUR, RUB or empty'),
+          rent: str('Rent amount from the «Rent» line, digits only, as written, or empty'),
+          delivery: str('Delivery fee, digits only, as written, or empty'),
+          km: str('Mileage (odometer) in km, digits only, or empty'),
+          fuel: str('Fuel level in %, digits only, or empty'),
+          action: { type: 'string', enum: ACTIONS, description: 'What the portal must do for a message that is not a standard report (see rules), else none' },
+          until: str('For repair_until: the day the repair ends, YYYY-MM-DD, else empty'),
+          nextKm: str('For service: next service at this mileage, digits, else empty'),
+          works: { type: 'array', items: { type: 'string', enum: WORKS }, description: 'For service: works done' },
+          amount: str('For money or delivery: the sum, digits only, else empty'),
+          currency: str('For money or delivery: THB, USD, EUR, RUB or empty'),
+          dir: { type: 'string', enum: ['in', 'out', ''], description: 'For money: in — company received, out — company paid' },
+          category: str('For money: fuel, repair, wash, delivery, office, salary, other (out) or rent, extension, delivery, deposit, other (in)'),
+          question: str('For ask: one short question in English to the author about what is missing; for breakdown: the problem in a few words'),
           confidence: { type: 'integer', description: 'How sure you are that your version is right, 0–100' },
-          why: { type: 'string', description: 'One short sentence in Russian for the owner: what is wrong in the record and why' }
+          why: str('One short sentence in Russian for the owner: what is wrong in the record (or what to do) and why')
         }
       }
     }
@@ -163,7 +262,7 @@ const SCHEMA = {
 };
 
 const SYSTEM = `You check the Observer — a program that reads the WhatsApp work group of a vehicle rental company in Phuket
-(scooters, motorbikes, cars) and turns every message into a record: kind of operation, vehicle plate(s) and dates.
+(scooters, motorbikes, cars) and turns every message into a record: kind of operation, vehicle plate(s), dates, sums, mileage, fuel.
 Staff write reports in English by templates; the first line is the kind:
 - booking — «Booking …» (a new booking);
 - issue — «Rented …» (the vehicle is handed to the client);
@@ -173,22 +272,34 @@ Staff write reports in English by templates; the first line is the kind:
 - extension — «Extension …»; payment — «Payment / Monthly payment / Extra payment …»;
 - service — «Need service / Service …» (repair);
 - note — ordinary chat, not an operation.
-Plates are 2–5 digits after «#». Dates are in the text (From / To / Date / Return …).
+Plates are 2–5 digits after «#». Dates are in the text (From / To / Date / Return …). Sums: «Deposit: 5000 THB», «Rent: 12000», «Delivery: 500».
 
 For each message compare its text with the Observer's record:
-- ok — the record is right (kind, plates and dates match the text);
-- fix — the record is wrong: give the right kind, plate(s) and dates from the text;
-- unclear — the text does not say enough to tell.
-Rules: use ONLY the message text. Never invent plates or dates: if the text has no plate, plate is empty.
-Judge only the kind, plates and the from/to dates — ignore sums, mileage, fuel, helmets and notes.
-Dates as YYYY-MM-DD; the year is the year of the message time (December → January means the next year).
-confidence — how sure you are that your version (kind + plates + dates) is right. «why» — one short sentence in Russian.`;
+- ok — the record is right; fix — the record is wrong (give the right values); unclear — the text does not say enough;
+- chat — just talk («ok», «thanks», questions between staff), nothing for the portal.
+Fill kind, plates, dates, deposit/rent/delivery, km, fuel as the TEXT says (empty when the text has none).
+Rules: use ONLY the message text. Never invent plates, dates or sums: if the text has no plate, plate is empty.
+Sums and km exactly as written (digits only, no thousands separators). Dates as YYYY-MM-DD; the year is the year of
+the message time (December → January means the next year).
+
+action — what the portal must do when the message is not a standard report (or a «service» report):
+- repair_until — a vehicle went to repair and the text says until when («ready in 4–5 days» → the later day; «until 20.12»);
+- repair_done — the repair is finished, the vehicle is ready;
+- service — maintenance done (oil, filters, brakes, tires): works + km + nextKm («next service at 61 000 km»);
+- breakdown — a client's vehicle broke down / does not work (the client needs another vehicle);
+- delivery — «to deliver / отвезти» a vehicle to a client (plate, date, sum to collect in amount);
+- money — money moved without a report (fuel paid, wash, received cash …): amount, currency, dir, category;
+- ask — a report misses something important (no plate, no dates): put a short English question in «question»;
+- none — nothing else to do.
+confidence — how sure you are that your version is right. «why» — one short sentence in Russian.`;
 
 const recLine = (r) => [
   `kind=${r.kind}`, r.status === 'review' ? '(Observer did not understand it)' : '',
   r.main.length ? `plate=${r.main.map((p) => `#${p}`).join(', ')}` : 'plate=none',
   r.from || r.to ? `from_plate=${r.from ? `#${r.from}` : '?'} to_plate=${r.to ? `#${r.to}` : '?'}` : '',
-  r.dFrom ? `from=${r.dFrom}` : '', r.dTo ? `to=${r.dTo}` : ''
+  r.dFrom ? `from=${r.dFrom}` : '', r.dTo ? `to=${r.dTo}` : '',
+  ...MONEY.map(([k]) => (r[k] ? `${k}=${r[k].amount} ${r[k].currency}` : '')),
+  r.km ? `km=${r.km}` : '', r.fuel !== null && r.fuel !== undefined ? `fuel=${r.fuel}%` : ''
 ].filter(Boolean).join(' ');
 
 async function askAi(rows) {
@@ -208,22 +319,41 @@ async function askAi(rows) {
 let running = false;
 
 /**
- * Проверить записи Наблюдателя за 2 дня, которые ещё не проверяли.
- * propose — как у Аналитика (analyst.js: proposeNow): уверен — делает, нет — спрашивает. { checked, ok, fixed, asked, unclear }
- * ask — для тестов: вместо ИИ (rows → items)
+ * Проверить сообщения группы за 60 дней, которые ещё не проверяли (сначала новые).
+ * propose — как у Аналитика (analyst.js: proposeNow): уверен — делает, нет — спрашивает.
+ * ask — для тестов: вместо ИИ (rows → items); askAuthor — для тестов: вместо вопроса автору в группе.
+ * { checked, ok, fixed, asked, unclear, chat, answer, parsed, author }
  */
-export async function checkObserver({ now = Date.now(), propose, ask = null } = {}) {
+export async function checkObserver({ now = Date.now(), propose, ask = null, askAuthor = null } = {}) {
   if (running) return { busy: true };
   if (!ask) {
     const allowed = aiAllowed('analyst');
     if (!allowed.ok) return { off: allowed.code };
   }
   running = true;
-  const out = { checked: 0, ok: 0, fixed: 0, asked: 0, unclear: 0 };
+  const out = { checked: 0, ok: 0, fixed: 0, asked: 0, unclear: 0, chat: 0, answer: 0, parsed: 0, author: 0 };
+  const ctx = { oldAsked: 0, askAuthor };
   try {
-    const rows = q().msgs.all(iso(now - WINDOW_MS), iso(now), ANALYST, MAX_RUN * 4).filter(worthChecking).slice(0, MAX_RUN);
+    ctx.oldAsked = q().oldOpen.get(iso(now - SELF_FIX_MS)).n;
+    const all = q().msgs.all(iso(now - WINDOW_MS), iso(now), ANALYST, MAX_RUN * 3);
+    const rows = [];
+    // Без ИИ: переписка и ответы на вопросы бота — проверены
+    for (const row of all) {
+      if (rows.length >= MAX_RUN) break;
+      const verdict = isBotAnswer(row) ? 'answer' : !worthChecking(row) ? 'chat' : null;
+      if (verdict) {
+        q().addCheck.run(row.id, iso(now), row.ts, verdict, row.kind === 'note' ? 'note' : row.status, 0);
+        out.checked += 1;
+        out[verdict] += 1;
+        continue;
+      }
+      rows.push(row);
+    }
     for (let i = 0; i < rows.length; i += BATCH) {
-      const part = rows.slice(i, i + BATCH);
+      // Вопросов по старым сообщениям уже много — старые ждут ответов владельца (не проверяем, чтобы не платить зря)
+      let part = rows.slice(i, i + BATCH);
+      if (ctx.oldAsked >= OLD_ASK_CAP) part = part.filter((r) => now - Date.parse(r.ts) <= SELF_FIX_MS);
+      if (!part.length) break;
       let items;
       try { items = await (ask || askAi)(part); } catch (err) {
         console.error('Analyst observer check:', err.code || err.message);
@@ -233,7 +363,8 @@ export async function checkObserver({ now = Date.now(), propose, ask = null } = 
       for (const [n, row] of part.entries()) {
         const a = byId.get(`M${n + 1}`);
         if (!a) continue;
-        const res = await handle(row, a, now, propose);
+        const res = await handle(row, a, now, propose, ctx);
+        if (!res) continue;
         out.checked += 1;
         out[res] = (out[res] || 0) + 1;
       }
@@ -241,29 +372,64 @@ export async function checkObserver({ now = Date.now(), propose, ask = null } = 
   } finally {
     running = false;
   }
-  if (out.checked) console.log(`Analyst checked the Observer: ${out.checked} messages — ${out.ok} right, ${out.fixed} fixed, ${out.asked} asked, ${out.unclear} unclear`);
+  if (out.checked) {
+    console.log(`Analyst checked the Observer: ${out.checked} messages — ${out.ok} right, ${out.fixed} fixed, ${out.parsed} parsed, `
+      + `${out.asked} asked, ${out.author} asked the author, ${out.unclear} unclear, ${out.chat + out.answer} chat`);
+  }
   return out;
 }
 
-async function handle(row, a, now, propose) {
+async function handle(row, a, now, propose, ctx) {
   const rec = recordOf(row);
   const conf = Math.max(0, Math.min(99, Math.round(Number(a.confidence) || 0)));
-  const mark = (verdict) => { q().addCheck.run(row.id, iso(now), row.ts, verdict, row.status, conf); return verdict; };
-  if (a.verdict === 'unclear') return mark('unclear');
-  const { fix, diff } = aiFix(rec, a);
-  if (a.verdict !== 'fix' || !diff.length) return mark('ok');
-  const plate = fix.to || fix.main[0] || rec.to || rec.main[0] || '';
-  const p = {
-    key: `obs:${row.id}`, rule: 'obs_fix', kind: 'obs', target: `msg:${row.id}`, confidence: conf,
-    // Сообщению больше 2 дней — сам не правит, спрашивает
-    ask: now - Date.parse(row.ts) > WINDOW_MS,
-    data: { messageId: row.id, ts: row.ts, author: clip(row.author_name, 40) || null, text: clip(row.text, 600),
-      plate: plate || null, model: rec.model, record: rec, fix, diff, aiWhy: clip(a.why, 240) || null, aiConf: conf, sig: sigOf(rec) }
+  const recStatus = row.kind === 'note' ? 'note' : row.status;
+  const mark = (verdict) => { q().addCheck.run(row.id, iso(now), row.ts, verdict, recStatus, conf); return verdict; };
+  const old = now - Date.parse(row.ts) > SELF_FIX_MS;
+  if (a.verdict === 'chat') return mark('chat');
+  if (a.verdict === 'unclear' && (!a.action || a.action === 'none')) return mark('unclear');
+  const run = async (p) => {
+    const r = propose ? await propose(p) : 'skipped';
+    if (r === 'asked' && old) ctx.oldAsked += 1;
+    return r;
   };
-  const r = propose ? await propose(p) : 'skipped';
-  if (r === 'applied') return mark('fixed');
-  if (r === 'asked' || r === 'planned') return mark('asked');
-  return mark('unclear');
+  let verdict = null;
+  // 1. Запись Наблюдателя: вид, номер, даты, суммы, пробег, топливо
+  const { fix, diff } = aiFix(rec, a, row.text);
+  if (a.verdict === 'fix' && diff.length) {
+    if (old && ctx.oldAsked >= OLD_ASK_CAP) return null;   // подождёт: вопросов по старым и так много
+    const plate = fix.to || fix.main[0] || rec.to || rec.main[0] || '';
+    const r = await run({
+      key: `obs:${row.id}`, rule: 'obs_fix', kind: 'obs', target: `msg:${row.id}`, confidence: conf,
+      // Сообщению больше 2 дней — сам не правит, спрашивает
+      ask: old,
+      data: { messageId: row.id, ts: row.ts, author: clip(row.author_name, 40) || null, text: clip(row.text, 600),
+        plate: plate || null, model: rec.model, record: rec, fix, diff, aiWhy: clip(a.why, 240) || null, aiConf: conf, sig: sigOf(rec), sig2: sig2Of(rec) }
+    });
+    verdict = r === 'applied' ? 'fixed' : r === 'asked' || r === 'planned' || r === 'exists' ? 'asked' : null;
+  }
+  // 2. Не отчёт по шаблону (или «сервис»): ремонт, сервисная книжка, поломка, доставка, деньги
+  const action = ACTIONS.includes(a.action) ? a.action : 'none';
+  if (action !== 'none' && action !== 'ask' && (ACT_KINDS.has(row.kind) || row.status === 'review')) {
+    const p = fromMessage(row, { ...a, plate: a.plate || fix.main[0] || fix.to || '' }, { now, old, conf });
+    if (p && !(p.kind === 'cash' && cashExists(p.data))) {
+      const r = await run(p);
+      if (r === 'applied') verdict = verdict === 'asked' ? 'asked' : 'parsed';
+      else if (r === 'asked' || r === 'planned' || r === 'exists') verdict = verdict || (p.kind === 'cash' ? 'parsed' : 'asked');
+    } else if (p) verdict = verdict || 'parsed';   // деньги уже в «Финансах»
+  }
+  // 3. Не хватает данных — вопрос автору ответом на его сообщение (только свежие: старое уже не вспомнят)
+  if (action === 'ask' && !old && clip(a.question, 300)) {
+    const { askAboutMessage } = await import('./analystQuestions.js');
+    const ok = await (ctx.askAuthor || askAboutMessage)(row, clip(a.question, 300), now);
+    if (ok) verdict = verdict || 'author';
+  }
+  if (verdict) return mark(verdict);
+  return mark(a.verdict === 'unclear' ? 'unclear' : 'ok');
+}
+
+/** Ответ автора дописан в сообщение — проверить его ещё раз на ближайшей проверке */
+export function recheckMessage(id) {
+  q().dropCheck.run(id);
 }
 
 /* ------------------------------------------------------------ Действие, отмена, ответ */
@@ -272,8 +438,11 @@ async function handle(row, a, now, propose) {
 export function obsStillValid(d) {
   const row = q().msg.get(d.messageId);
   if (!row || (row.edited_by && row.edited_by !== ANALYST)) return false;
-  return sigOf(recordOf(row)) === d.sig;
+  const rec = recordOf(row);
+  // sig2 (суммы, пробег, топливо) — у вопросов с 13.12; у старых только sig
+  return sigOf(rec) === d.sig && (!d.sig2 || sig2Of(rec) === d.sig2);
 }
+const fullSig = (r) => `${sigOf(r)}|${sig2Of(r)}`;
 
 /** Исправить запись: by — Аналитик (сам) или владелец / админ (ответ на вопрос). Для «Отменить» — что было */
 export function obsApply(d, by) {
@@ -283,8 +452,11 @@ export function obsApply(d, by) {
   const status = statusOf(d.fix.kind, data.plates, row.status);
   d.before = { kind: row.kind, status: row.status, data: row.data, editedBy: row.edited_by || null, editedAt: row.edited_at || null };
   d.after = { kind: d.fix.kind, status, data: JSON.stringify(data) };
-  d.fixSig = sigOf(d.fix);
+  d.fixSig = d.sig2 ? fullSig(recordOf({ ...row, kind: d.fix.kind, status, data: d.after.data })) : sigOf(d.fix);
   setRecord(row.id, { kind: d.fix.kind, status, data, editedBy: by.email, editedAt: nowIso() });
+  // Запись поменялась — статусы машин и парк пересчитать
+  invalidateFleet();
+  invalidateStatuses();
   return true;
 }
 
@@ -293,6 +465,8 @@ export function obsUndo(d) {
   const row = q().msg.get(d.messageId);
   if (row && d.before && row.edited_by === ANALYST && row.data === d.after?.data && row.kind === d.after?.kind) {
     setRecord(row.id, { ...d.before });
+    invalidateFleet();
+    invalidateStatuses();
   }
   q().setCheck.run('kept', d.messageId);
 }
@@ -317,7 +491,10 @@ export function obsDecide(h, a, by) {
 export function obsVerdict(a, d, now = Date.now()) {
   const row = q().msg.get(d.messageId);
   if (!row) return null;
-  if (row.edited_by && row.edited_by !== ANALYST) return sigOf(recordOf(row)) === d.fixSig ? 'ok' : 'wrong';
+  if (row.edited_by && row.edited_by !== ANALYST) {
+    const rec = recordOf(row);
+    return (d.sig2 ? fullSig(rec) : sigOf(rec)) === d.fixSig ? 'ok' : 'wrong';
+  }
   return now - Date.parse(a.applied_at || a.at) > OK_AFTER_MS ? 'ok' : null;
 }
 
@@ -343,29 +520,44 @@ export async function observerTick(propose, now = Date.now()) {
 
 /* ------------------------------------------------------------ Точность */
 
+// Наблюдатель ошибся: исправил Аналитик или владелец
+const WRONG = new Set(['fixed', 'wrong']);
+// Наблюдатель не понял (или счёл перепиской), а это работа: разобрал Аналитик, спросил автора или владельца
+const MISSED = new Set(['fixed', 'wrong', 'parsed', 'author', 'asked']);
+
 /**
- * Точность Наблюдателя за (from, to]: проверено, верно, ошибок (исправил Аналитик или владелец),
- * ждут ответа, ИИ не понял, «не понял» сам Наблюдатель; pct — верно / (верно + ошибок)
+ * Точность Наблюдателя за (from, to]. checked — сколько сообщений проверил Аналитик;
+ * ok — запись верна; wrong — распознал неверно (исправил Аналитик или владелец);
+ * missed — не понял, а это работа; parsed — из них разобрал и внёс Аналитик; asked — ждут ответа владельца;
+ * author — Аналитик спросил автора; unclear — ИИ тоже не понял; chat — переписка и ответы на вопросы бота;
+ * review — «не понял» сам Наблюдатель. pct — верно / (верно + ошибок + не понял, а это работа)
  */
 export function observerAccuracy(fromIso, toIso) {
-  const out = { checked: 0, ok: 0, wrong: 0, asked: 0, unclear: 0, review: 0, pct: null };
+  const out = { checked: 0, ok: 0, wrong: 0, missed: 0, parsed: 0, asked: 0, author: 0, unclear: 0, chat: 0, review: 0, pct: null };
   let rows = [];
   try { rows = q().stats.all(fromIso, toIso); } catch { return out; }
   for (const r of rows) {
     out.checked += r.n;
+    const recognized = r.rec_status === 'ok' || r.rec_status === 'ignored';
     if (r.rec_status === 'review') out.review += r.n;
-    if (r.verdict === 'ok' || r.verdict === 'kept') out.ok += r.n;
-    else if (r.verdict === 'fixed' || r.verdict === 'wrong') out.wrong += r.n;
-    else if (r.verdict === 'asked') out.asked += r.n;
-    else out.unclear += r.n;
+    if (r.verdict === 'ok' || r.verdict === 'kept') { out.ok += r.n; continue; }
+    if (r.verdict === 'chat' || r.verdict === 'answer') { out.chat += r.n; continue; }
+    if (r.verdict === 'asked') out.asked += r.n;
+    if (r.verdict === 'author') out.author += r.n;
+    if (r.verdict === 'unclear') out.unclear += r.n;
+    if (recognized && WRONG.has(r.verdict)) out.wrong += r.n;
+    else if (!recognized && MISSED.has(r.verdict)) {
+      out.missed += r.n;
+      if (r.verdict !== 'asked' && r.verdict !== 'author') out.parsed += r.n;
+    }
   }
-  const judged = out.ok + out.wrong;
+  const judged = out.ok + out.wrong + out.missed;
   out.pct = judged ? Math.round((out.ok / judged) * 100) : null;
   return out;
 }
 
-/** Точность низкая: за период проверено (верно + ошибок) не меньше 10 и верных меньше 90 % */
-export const accuracyLow = (a) => Boolean(a) && a.pct !== null && a.ok + a.wrong >= 10 && a.pct < OBS_LOW_PCT;
+/** Точность низкая: за период оценено (верно + ошибок + пропусков) не меньше 10 и верных меньше 90 % */
+export const accuracyLow = (a) => Boolean(a) && a.pct !== null && a.ok + a.wrong + (a.missed || 0) >= 10 && a.pct < OBS_LOW_PCT;
 
 /**
  * Недельный отчёт: точность ниже 90 % — Кадровик ставит админу задачу поправить правила разбора (раз в неделю).
@@ -376,7 +568,8 @@ export async function observerWeekTask(a, weekKey) {
   db.setSetting('analyst.obs_task_week', weekKey);
   const body = {
     title: `👥 Наблюдатель ошибается: верных записей за неделю ${a.pct} %`,
-    details: [`Аналитик проверил записи Наблюдателя за неделю: верно ${a.ok}, ошибок ${a.wrong} (исправил Аналитик или вы), ждут ответа ${a.asked}, Наблюдатель сам не понял ${a.review}.`,
+    details: [`Аналитик проверил сообщения рабочей группы за неделю: верно ${a.ok}, ошибок ${a.wrong} (исправил Аналитик или вы), `
+      + `не понял ${a.missed} (из них разобрал Аналитик ${a.parsed}), ждут ответа ${a.asked}.`,
       '', `Это меньше ${OBS_LOW_PCT} %. Посмотрите во вкладке «🔎 Аналитик» (журнал, значок 👁), какие отчёты Наблюдатель читает неверно,`,
       'и поправьте правила разбора или попросите сотрудников писать отчёты по шаблону.'].join('\n'),
     priority: 'normal'

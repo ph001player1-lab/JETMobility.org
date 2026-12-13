@@ -541,7 +541,7 @@ export function formatService(win, data, full = true) {
 export function formatObserver(win, data) {
   const a = data.observer;
   if (win.kind !== 'week' || !accuracyLow(a)) return '';
-  return [`<b>${escapeHtml(g('rep.obsTitle'))}</b>`, escapeHtml(g('rep.obsLow', { pct: a.pct, ok: a.ok, of: a.ok + a.wrong, wrong: a.wrong })),
+  return [`<b>${escapeHtml(g('rep.obsTitle'))}</b>`, escapeHtml(g('rep.obsLow', { pct: a.pct, ok: a.ok, of: a.ok + a.wrong + (a.missed || 0), wrong: a.wrong + (a.missed || 0) })),
     escapeHtml(g('rep.obsTask'))].join('\n');
 }
 

@@ -38,7 +38,7 @@ import { blacklistReports } from './crm.js';
 import { taxAlerts } from './vehicleCare.js';
 import { roleOf, can } from './roles.js';
 import { agentAskProblems } from './agentMarks.js';
-import { requestLinkProblems } from './requestLinks.js';
+import { requestLinkProblems, allLinks } from './requestLinks.js';
 import { analystProblems } from './analyst.js';
 import { questionProblems } from './analystQuestions.js';
 import { fleetMarks } from './analystFleet.js';
@@ -453,6 +453,9 @@ async function linkProblems(tx, now) {
 
 function requestProblems(tx, now) {
   const problems = [];
+  // У заявки уже есть бронь или аренда (привязана) — «ждёт ответа» не показываем: с клиентом уже работают
+  let linked = new Set();
+  try { linked = new Set(allLinks().filter((l) => l.state === 'linked').map((l) => Number(l.request_id))); } catch { linked = new Set(); }
   for (const r of db.listActiveRequests()) {
     if (r.status !== 'new') continue;
     const created = Date.parse(r.created_at);
@@ -481,7 +484,7 @@ function requestProblems(tx, now) {
       });
     }
     const waited = workingMinutes(created, now);
-    if (waited >= LIMITS.requestWaitMinutes) {
+    if (waited >= LIMITS.requestWaitMinutes && !linked.has(Number(r.id))) {
       problems.push({
         group: 'requests', type: 'req_no_answer', req: r.id, level: 'error', target: { tab: 'requests' },
         title: tx.t('noAnswer.title', { what }),

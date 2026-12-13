@@ -435,6 +435,19 @@ function taskInput(body) {
   return { title, details: clean(body?.details, 3000) || null, due, vehicle, person, priority: PRIORITIES.includes(body?.priority) ? body.priority : 'normal' };
 }
 
+/**
+ * Заявка механику от Аналитика (поломка у клиента — после того как менеджер решил замену): один раз на ключ.
+ * null — такая уже есть
+ */
+export async function createAutoJob({ key, vehicleId, title, details }, by, now = Date.now()) {
+  if (key && q().byKey.get(key)) return null;
+  const vehicle = vehicleId ? getVehicle(vehicleId) : null;
+  const row = insertJob({ kind: 'task', key, vehicle, title: clean(title, 200), details: clean(details, 3000) || null, priority: 'high', by }, now);
+  console.log(`Service job S-${row.id} by ${by?.email || '—'} (auto ${key || '—'})`);
+  await tellNew(row);
+  return row;
+}
+
 /** Новая заявка механику от сотрудника */
 export async function createJob(staff, body, now = Date.now()) {
   if (!canSeeJobs(staff)) throw new JobError('no_section_access', 403);

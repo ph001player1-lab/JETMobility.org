@@ -36,7 +36,7 @@ export const SOURCE_ORDER = ['group', 'portal', 'acc', 'doc', 'ws'];
 const LANGS = new Set(['ru', 'en', 'th']);
 const LANG_NAME = { ru: 'Russian', en: 'English', th: 'Thai' };
 const MONEY_SRC = ['contract', 'group', 'portal', 'acc'];
-const DEEP_DAYS = 30;
+const DEEP_DAYS = 60;
 const TEXT_MAX = 300;
 // ИИ выключен, нет ключа, исчерпан лимит или бюджет — обычное дело, не ошибка в журнале сервера
 const QUIET_AI = new Set(['ai_bot_off', 'ai_no_key', 'ai_limit', 'ai_bot_budget', 'ai_task_off']);
@@ -103,6 +103,17 @@ export function paramsOf(kind, d = {}) {
   if (kind === 'fleet') return { plate: d.plate || '', msg: '', docs: [] };
   // Запись Наблюдателя: само сообщение группы (закреплено) и машина
   if (kind === 'obs') return { plate: d.plate || '', msg: d.messageId ? String(d.messageId) : '', docs: [] };
+  // Действие по сообщению группы (ремонт, сервис, поломка, доставка, агент) и деньги из сообщения
+  if (kind === 'act') {
+    const ref = String(d.ref || '');
+    const msg = d.messageId ? String(d.messageId) : ref.startsWith('group:') ? ref.slice(6) : '';
+    const days = d.from ? [String(d.from).slice(0, 10), String(d.to || d.from).slice(0, 10)] : null;
+    return { plate: d.plate || '', msg, docs: [], days };
+  }
+  if (kind === 'cash') {
+    return { plate: d.plate || '', msg: d.messageId ? String(d.messageId) : '', docs: [],
+      acc: d.day ? { from: addDay(d.day, -1), to: addDay(d.day, 1), kind: d.dir === 'in' ? 'income' : 'expense' } : null, days: d.day ? [d.day, d.day] : null };
+  }
   return { plate: '', msg: '', docs: [] };
 }
 
@@ -150,7 +161,39 @@ export function optionsOf(h) {
     return [{ key: 'fix', pct: d.aiConf, label: `the AI version is right: ${recEn(d.fix)}` },
       { key: 'keep', label: `the Observer record is right: ${recEn(d.record)}` }];
   }
+  if (h.kind === 'cash') {
+    return [{ key: 'yes', pct: d.aiConf, label: `enter it in Finances: ${actEn(d)}` },
+      { key: 'no', label: 'do not enter it (already entered, not company money or misread)' }];
+  }
+  if (h.kind === 'act') {
+    if (d.mode === 'agent') {
+      const list = d.agents || (d.agentId ? [{ id: d.agentId, name: d.agentName, reasons: d.reasons || [] }] : []);
+      return [...list.map((x) => ({ key: String(x.id), label: `agent ${x.name}${x.reasons?.length ? ` (match: ${x.reasons.join(', ')})` : ''}` })),
+        { key: 'none', label: 'not an agent deal' }];
+    }
+    if (d.mode === 'repair_overlap') {
+      return [...(d.variants || []).map((x) => ({ key: `move:${x.plate}`, label: `offer the client #${x.plate} ${x.model || ''}${x.same ? ' (same model)' : ' (similar)'}` })),
+        ...(d.shortUntil ? [{ key: 'shorten', label: `finish the repair by ${d.shortUntil}` }] : []),
+        { key: 'self', label: 'the owner decides himself' }];
+    }
+    return [{ key: 'yes', pct: d.aiConf, label: `do it: ${actEn(d)}` }, { key: 'no', label: 'do not do it (misread or not needed)' }];
+  }
   return [];
+}
+
+/** Действие или деньги по сообщению — для ИИ */
+function actEn(d) {
+  const car = [d.model, d.plate ? `#${d.plate}` : ''].filter(Boolean).join(' ') || 'no vehicle';
+  if (d.amount) return `${d.dir === 'in' ? 'income' : 'expense'} ${d.amount} ${d.currency || 'THB'}, ${d.category || 'other'}, ${car}, ${d.day || ''}`;
+  return {
+    repair_until: `${car} in repair until ${d.until}`,
+    repair_done: `${car} repair finished`,
+    service_book: `${car} service book: ${(d.works || []).join(', ') || '—'}${d.km ? `, ${d.km} km` : ''}${d.nextKm ? `, next at ${d.nextKm} km` : ''}`,
+    breakdown: `${car} broke down at a client: task to a manager (replace the vehicle), then a repair job for the mechanic`,
+    delivery: `delivery task for a courier ${d.when || ''}${d.amount ? `, collect ${d.amount} ${d.currency || 'THB'}` : ''}`,
+    repair_overlap: `${car} in repair until ${d.until}, but a ${d.what === 'rent' ? 'rental' : 'booking'} starts ${d.from}`,
+    agent: `deal ${car} ${d.from || ''}–${d.to || ''} marked «Agent» without a name`
+  }[d.mode] || d.mode;
 }
 
 /** Запись Наблюдателя для ИИ: вид, машины, даты */
@@ -236,6 +279,20 @@ export async function factsOf(h, { deep = false, notes = [] } = {}) {
     // Две записи одного сообщения: как записал Наблюдатель и как прочитал ИИ (с его «почему»)
     push({ src: 'portal', at: d.ts || null, k: 'rec', side: 'observer', rec: d.record || null });
     push({ src: 'group', at: d.ts || null, k: 'rec', side: 'ai', rec: d.fix || null, why: d.aiWhy || null });
+  }
+  if (h.kind === 'act' || h.kind === 'cash') {
+    // Само сообщение (если его нет в базе — из вопроса), как его понял ИИ, и по агенту — откуда совпадение
+    if (d.text && !p.msg) push({ src: 'group', at: d.ts || null, k: 'msg', author: clip(d.author, 40), text: maskPhones(clip(d.text, TEXT_MAX)), pinned: true });
+    // Агент и «ремонт задевает бронь» — не из одного сообщения: их «как понял ИИ» не нужен
+    if (d.messageId) push({ src: 'group', at: d.ts || null, k: 'act', act: actEn(d), why: d.aiWhy || null });
+    if (d.mode === 'agent') {
+      for (const x of (d.agents || (d.agentId ? [{ name: d.agentName, reasons: d.reasons }] : [])).filter((y) => y.reasons?.length).slice(0, 4)) {
+        push({ src: 'req', at: null, k: 'agent', name: clip(x.name, 40), reasons: x.reasons.join(', ') });
+      }
+    }
+    if (d.mode === 'repair_overlap') {
+      for (const x of (d.variants || []).slice(0, 4)) push({ src: 'portal', at: null, k: 'free', plate: x.plate, model: x.model || null, same: Boolean(x.same), from: d.from, to: d.to });
+    }
   }
   let ev = null;
   if (p.plate || p.msg || p.docs.length || p.acc) {
@@ -329,6 +386,9 @@ function factText(f) {
   else if (f.k === 'count') body = `work group messages about this vehicle (${f.by === 'model' ? 'found by model name, the vehicle has no plate' : 'by plate'}): ${f.n30} in 30 days, ${f.n90} in 90 days`;
   else if (f.k === 'twins') body = `the portal already has other vehicles of this model: ${f.plates}`;
   else if (f.k === 'said') body = `work group messages with this plate name the portal model «${f.model}» ${f.portal} times and the Avtoprokat model «${f.wsModel}» ${f.ws} times`;
+  else if (f.k === 'act') body = `AI reading of the message: ${f.act}${f.why ? ` — ${f.why}` : ''}`;
+  else if (f.k === 'agent') body = `agent ${f.name} matches: ${f.reasons}`;
+  else if (f.k === 'free') body = `${f.model || ''} #${f.plate} is free${f.from ? ` ${f.from}→${f.to || f.from}` : ''}${f.same ? ' (same model)' : ''}`;
   else if (f.k === 'rec') body = f.side === 'ai' ? `AI reading of the message: ${recEn(f.rec)}${f.why ? ` — ${f.why}` : ''}` : `Observer record of the message: ${recEn(f.rec)}`;
   return `${f.id} [${src}${at}] ${body}`;
 }
@@ -382,6 +442,14 @@ export function ruleReason(h, facts, options) {
     msgs.slice(0, 1).forEach((f) => add(why, f));
     add(why, rec(pick === 'keep' ? 'observer' : 'ai'));
     add(against, rec(pick === 'keep' ? 'ai' : 'observer'));
+  } else if (h.kind === 'act' || h.kind === 'cash') {
+    // За — сообщение и как его понял ИИ; агент — совпадения; ремонт и бронь — свободная машина
+    msgs.slice(0, 1).forEach((f) => add(why, f));
+    add(why, facts.find((f) => f.k === 'act'));
+    facts.filter((f) => f.k === 'agent' && (pick === 'none' || f.name)).slice(0, 2).forEach((f) => add(pick === 'none' ? against : why, f));
+    if (String(pick).startsWith('move:')) add(why, facts.find((f) => f.k === 'free' && `move:${f.plate}` === pick));
+    add(why, facts.find((f) => f.k === 'status' && f.src === 'portal'));
+    if (h.kind === 'cash') facts.filter((f) => f.k === 'acc').slice(0, 2).forEach((f) => add(against, f));
   } else if (h.kind === 'money') {
     const val = facts.find((f) => f.k === 'sum' && f.sumOf === pick);
     add(why, val);

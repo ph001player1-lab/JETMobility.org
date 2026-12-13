@@ -17,7 +17,12 @@
  *   - бронь не выдана 3 часа после начала: «issued / cancelled / new date DD.MM»;
  *   - в Автопрокате продлили, в группе ничего (только когда сверка с Автопрокатом включена): «yes / no»;
  *   - налог и страховка (พ.ร.บ.) истекли или осталось ≤ 7 дней, а продления Аналитик не нашёл: «новая дата
- *     или фото документа» (не больше 3 таких вопросов в день; разбор ответа — analystDocs.js).
+ *     или фото документа» (не больше 3 таких вопросов в день; разбор ответа — analystDocs.js);
+ *   - техника в ремонте без даты окончания (даты нет и в сообщениях группы): «until DD.MM / ready»;
+ *   - дата ремонта прошла, а техника ещё в ремонте (с 12:00 следующего дня): «ready / until DD.MM».
+ *  Сообщение группы, в котором не хватает данных (нашёл Аналитик на проверке Наблюдателя, analystObserver.js):
+ *  вопрос автору ответом на его сообщение — как свежий отчёт (сразу, без перерыва), до 4 уточнений, потом
+ *  задача админу. Ответ дописывается в сообщение, и Аналитик проверяет его заново.
  *  Нет ответа 2 рабочих часа — не повторяет (ошибка и так в ⚠). Ответ своими словами разбирают правила,
  *  потом ИИ (задача «Спрашивать в рабочей группе» роли Аналитика); непонятен — строка в ⚠ с текстом ответа.
  *
@@ -33,7 +38,7 @@ import { amendReport } from './journal/journal.js';
 import { parseDate } from './journal/parse.js';
 import { getPortalSnapshot, invalidateFleet, plateKey } from './fleet.js';
 import { addStatusEvent, addCheck, confirmAfterEvent, setEventWa, invalidateStatuses, StatusError } from './vehicleStatus.js';
-import { getVehicle, setVehicleDocs } from './fleetStore.js';
+import { getVehicle, setVehicleDocs, setRepair } from './fleetStore.js';
 import { activeStaff } from './access.js';
 import { roleOf } from './roles.js';
 import { todayIso } from './dates.js';
@@ -51,6 +56,10 @@ const UNCLEAR_SHOW_MS = 2 * DAY_MS;   // «Не понял ответ» — в �
 const LAST_KEY = 'analyst.q_last';
 const TAX_PER_DAY = 3;                // вопросов «налог продлили?» в день — не засорять группу
 const MARK = (id) => `[portal #an${id}]`;
+// Вопрос автору по сообщению группы: само сообщение — не старше 3 дней (дальше уже не вспомнят)
+const MSG_KEEP_MS = 3 * DAY_MS;
+// «До какого числа ремонт?» — не раньше чем через 3 часа после начала ремонта (вдруг сами укажут)
+const REPAIR_ASK_AFTER_MS = 3 * 3600000;
 
 const q = {
   byKey: db.raw.prepare('SELECT * FROM analyst_questions WHERE key = ?'),
@@ -76,7 +85,8 @@ const q = {
   hypOpen: db.raw.prepare("SELECT * FROM analyst_questions WHERE deal = ? AND state IN ('queued', 'asked') ORDER BY id DESC LIMIT 1"),
   hypCount: db.raw.prepare('SELECT COUNT(*) AS n FROM analyst_questions WHERE deal = ?'),
   hypState: db.raw.prepare('SELECT state FROM analyst_hypotheses WHERE id = ?'),
-  taxAsked: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_questions WHERE key LIKE 'tax:%' AND asked_at >= ?")
+  taxAsked: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_questions WHERE key LIKE 'tax:%' AND asked_at >= ?"),
+  msgAnswered: db.raw.prepare('UPDATE analyst_questions SET state = ?, question = ?, data = ? WHERE id = ?')
 };
 
 const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
@@ -131,7 +141,11 @@ export function missingOf(kind, data, text = '') {
 
 /* ------------------------------------------------------------ Тексты вопросов */
 
-function freshText(row, missing, how) {
+function freshText(row, missing, how, d = null) {
+  if (d?.kind === 'msg') {
+    const head = how === 'again' ? '🤔 Thanks! One more question' : how === 'unclear' ? '🤔 Sorry, I didn\'t get it' : '🔎 Please clarify';
+    return `${head}: ${d.question}\nReply to this message.\n${MARK(row.id)}`;
+  }
   const list = missing.map((k) => FIELD_HINT[k]).join(', ');
   const head = how === 'again' ? '📝 Thanks! Still missing' : how === 'unclear' ? '🤔 Sorry, I didn\'t get it. Please add' : '📝 Please add to this report';
   return `${head}: ${list}.\nReply to this message.\n${MARK(row.id)}`;
@@ -141,6 +155,8 @@ function oldText(row, d) {
   if (d.kind === 'hyp') return `🔎 ${d.body}\nReply to this message in your own words.\n${MARK(row.id)}`;
   if (d.kind === 'overdue') return `🔎 ${d.what}: rent ended ${dm(d.until)}. Returned?\nReply: «returned» or «extended to DD.MM».\n${MARK(row.id)}`;
   if (d.kind === 'notissued') return `🔎 ${d.what}: booking from ${dm(d.from)} — issued?\nReply: «issued», «cancelled» or «new date DD.MM».\n${MARK(row.id)}`;
+  if (d.kind === 'repair_date') return `🔎 ${d.what}: in repair since ${dm(d.from)}. Until when?\nReply: «until DD.MM» or «ready» if it is already fixed.\n${MARK(row.id)}`;
+  if (d.kind === 'repair_late') return `🔎 ${d.what}: repair was planned until ${dm(d.until)}. Is it ready?\nReply: «ready» or a new date «until DD.MM».\n${MARK(row.id)}`;
   if (d.kind === 'tax') {
     const dmy = `${dm(d.until)}.${String(d.until || '').slice(0, 4)}`;
     return `🔎 ${d.what}: tax & insurance (พ.ร.บ.) ${d.days < 0 ? 'expired' : 'expires'} ${dmy}. Renewed?\nReply with the new date (DD.MM.YYYY) or send a photo of the new document. «not yet» — if not renewed yet.\n${MARK(row.id)}`;
@@ -157,7 +173,8 @@ const RE = {
   cancelled: /\b(cancel+ed|cancel|canceled|not coming|отмен\w*)/i,
   newDate: /\b(new date|moved|postponed?|reschedul\w*|another date|перенес\w*|перенос\w*)\b/i,
   yes: /^\s*(yes|yep|yeah|correct|right|true|confirmed?|да|верно|ок|ok|okay|👍)(?![\p{L}])/iu,
-  no: /^\s*(no|nope|wrong|incorrect|not true|нет|неверно)(?![\p{L}])/iu
+  no: /^\s*(no|nope|wrong|incorrect|not true|нет|неверно)(?![\p{L}])/iu,
+  ready: /\b(ready|done|finished|fixed|repaired|ok now|works now|готов\w*|сделал\w*|починил\w*|отремонтир\w*)\b/i
 };
 
 /** Дата из ответа: ближайшая будущая (в декабре «05.01» — январь следующего года) */
@@ -178,6 +195,12 @@ export function ruleAnswer(kind, text, now = Date.now()) {
     if (RE.returned.test(s) && !RE.extended.test(s)) return { action: 'returned', date: null };
     return null;
   }
+  if (kind === 'repair_date' || kind === 'repair_late') {
+    // «until 20.12», «ready by 20.12» — ремонт до даты; «ready», «done» — ремонт закончен
+    if (date && date >= todayIso(new Date(now))) return { action: 'until', date };
+    if (RE.ready.test(s) && !/\bnot\s+(yet\s+)?(ready|done|finished|fixed)\b|не\s+готов/i.test(s)) return { action: 'done', date: null };
+    return null;
+  }
   if (kind === 'notissued') {
     if (RE.cancelled.test(s)) return { action: 'cancelled', date: null };
     // «issued 12.12» — выдали в этот день (не позже сегодня); просто «issued» — в день брони
@@ -193,8 +216,8 @@ export function ruleAnswer(kind, text, now = Date.now()) {
 const OLD_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['action', 'date'],
   properties: {
-    action: { type: 'string', enum: ['returned', 'extended', 'issued', 'cancelled', 'new_date', 'yes', 'no', 'unclear'] },
-    date: { type: 'string', description: 'YYYY-MM-DD for «extended to», «new date» or the day it was issued («issued 12.12»), else empty' }
+    action: { type: 'string', enum: ['returned', 'extended', 'issued', 'cancelled', 'new_date', 'yes', 'no', 'until', 'done', 'unclear'] },
+    date: { type: 'string', description: 'YYYY-MM-DD for «extended to», «new date», «repair until» or the day it was issued («issued 12.12»), else empty' }
   }
 };
 const FRESH_SCHEMA = {
@@ -218,8 +241,9 @@ Today is ${todayIso(new Date(now))} (Bangkok). Classify the answer to the bot qu
     `Question: ${question}\nAnswer: ${answer}`, OLD_SCHEMA);
     if (!r || r.action === 'unclear') return null;
     const date = /^\d{4}-\d{2}-\d{2}$/.test(r.date || '') ? r.date : null;
-    if ((r.action === 'extended' || r.action === 'new_date') && !date) return null;
-    const allowed = { overdue: ['returned', 'extended'], notissued: ['issued', 'cancelled', 'new_date'], wsext: ['yes', 'no'] }[kind] || [];
+    if ((r.action === 'extended' || r.action === 'new_date' || r.action === 'until') && !date) return null;
+    const allowed = { overdue: ['returned', 'extended'], notissued: ['issued', 'cancelled', 'new_date'], wsext: ['yes', 'no'],
+      repair_date: ['until', 'done'], repair_late: ['until', 'done'] }[kind] || [];
     return allowed.includes(r.action) ? { action: r.action, date } : null;
   } catch (err) {
     console.error('Analyst answer AI failed:', err.code || err.message);
@@ -287,6 +311,12 @@ async function freshAnswer(row, d, replies, now) {
   const text = replies.map((r) => String(r.text || '').trim()).filter(Boolean).join('\n');
   const last = replies[replies.length - 1];
   d.answers.push({ at: last.ts, by: last.author_name || (last.author ? `+${last.author}` : ''), text: clip(text, 500) });
+  if (d.kind === 'msg') {
+    msgAnswer(row, d, text);
+    q.answered.run('answered', clip(text, 500), last.id, last.ts, JSON.stringify(d), row.id);
+    console.log(`Analyst question ${row.key}: answer added to the message, re-check on the next Observer check`);
+    return;
+  }
   let res = amendReport(row.msg_id, text);
   const before = d.missing;
   let now2 = res ? missingOf(report.kind, parse(res.row.data, {}), res.row.text) : before;
@@ -322,13 +352,53 @@ async function askFresh(row, d, now) {
   const report = q.report.get(row.msg_id);
   if (!report) return false;
   const how = d.next || 'first';
-  const text = freshText(row, d.missing, how);
+  const text = freshText(row, d.missing, how, d);
   // Первый вопрос — ответом на отчёт; следующие — ответом на свой прошлый вопрос
   const quoted = how === 'first' || !row.sent_id ? quoteOf(report.id, report.author, report.text) : { id: row.sent_id, fromMe: true, text: '' };
   d.tries = (d.tries || 0) + 1;
   d.asks = [...(d.asks || []), { at: new Date(now).toISOString(), text: text.replace(/\n\[portal[^\]]*\]$/, '') }];
   delete d.next;
   return send(row, text, quoted, d, now);
+}
+
+const lackOf = (d) => (d.kind === 'msg' ? clip(d.question, 200) : (d.missing || []).map((k) => FIELD_RU[k]).join(', '));
+
+/** Ответ автора (или из портала) дописать в сообщение группы — Наблюдатель перечитает его, Аналитик проверит заново */
+function msgAnswer(row, d, text) {
+  const res = amendReport(row.msg_id, text);
+  if (res) { invalidateStatuses(); invalidateFleet(); }
+  d.result = res ? 'amended' : 'noted';
+  import('./analystObserver.js').then((m) => m.recheckMessage(row.msg_id)).catch(() => null);
+}
+
+/**
+ * Вопрос автору по сообщению группы (Аналитик на проверке Наблюдателя: не хватает данных). Как свежий отчёт:
+ * сразу, без перерыва; ответ дописывается в сообщение и оно проверяется заново. Уже ждём ответа — не дублируем;
+ * после 4 вопросов — задача админу. true — вопрос задан или ждёт отправки
+ */
+export async function askAboutMessage(msg, question, now = Date.now()) {
+  if (!analystOn() || !analystTasks().questions || !msg?.id) return false;
+  const text = clip(question, 300);
+  if (!text) return false;
+  const key = `msg:${msg.id}`;
+  const row = q.byKey.get(key);
+  if (!row) {
+    q.add.run(new Date(now).toISOString(), key, `group:${msg.id}`, msg.id, null, 1, freshText({ id: 0 }, [], 'first', { kind: 'msg', question: text }),
+      JSON.stringify({ kind: 'msg', question: text, tries: 0, asks: [], answers: [], author: msg.author || null, authorName: msg.author_name || null }));
+    return true;
+  }
+  if (row.state === 'queued' || row.state === 'asked') return true;
+  const d = parse(row.data, {});
+  if (row.state !== 'answered') return false;   // без ответа (expired), передано админу, убрано — не спрашиваем снова
+  if ((d.tries || 0) >= MAX_TRIES) {
+    const report = q.report.get(row.msg_id);
+    if (report) await escalate(row, d, report).catch((err) => console.error(`Analyst question ${key}: escalation failed:`, err.message));
+    return true;
+  }
+  d.question = text;
+  d.next = 'again';
+  q.msgAnswered.run('queued', freshText({ id: row.id }, [], 'again', d), JSON.stringify(d), row.id);
+  return true;
 }
 
 /** После 4 уточнений не понял — внутренняя заявка админу со всей перепиской + Telegram */
@@ -339,7 +409,7 @@ async function escalate(row, d, report) {
   ];
   const body = {
     title: `🔎 Не смог уточнить отчёт группы${row.plate ? ` #${row.plate}` : ''}`,
-    details: [`Аналитик спросил ${d.tries} раза, но в отчёте всё ещё нет: ${d.missing.map((k) => FIELD_RU[k]).join(', ')}.`, '', ...thread,
+    details: [d.kind === 'msg' ? `Аналитик спросил ${d.tries} раза, но так и не понял: ${d.question}` : `Аналитик спросил ${d.tries} раза, но в отчёте всё ещё нет: ${lackOf(d)}.`, '', ...thread,
       '', 'Разберитесь с автором отчёта и внесите данные в портал.'].join('\n'),
     priority: 'normal'
   };
@@ -357,7 +427,7 @@ async function escalate(row, d, report) {
   d.task = task.id;
   q.setState.run('escalated', JSON.stringify(d), row.id);
   const { notifyAdmins } = await import('./serverStats.js');
-  notifyAdmins(`🔎 <b>Аналитик не смог уточнить отчёт группы</b>${row.plate ? ` #${escapeHtml(row.plate)}` : ''} после ${d.tries} вопросов.\nНе хватает: ${escapeHtml(d.missing.map((k) => FIELD_RU[k]).join(', '))}.\nЗаявка T-${task.id} — во вкладке «Заявки».`).catch(() => null);
+  notifyAdmins(`🔎 <b>Аналитик не смог уточнить отчёт группы</b>${row.plate ? ` #${escapeHtml(row.plate)}` : ''} после ${d.tries} вопросов.\nНе хватает: ${escapeHtml(lackOf(d))}.\nЗаявка T-${task.id} — во вкладке «Заявки».`).catch(() => null);
   console.log(`Analyst question ${row.key}: escalated to admin → T-${task.id}`);
 }
 
@@ -393,6 +463,16 @@ async function oldCandidates(now) {
     if (ws && car.needsCheck && car.dateCheck?.kind === 'ws_longer') {
       out.push({ key: `wsext:${pk}:${car.dateCheck.wsUntil}`, prio: 3, data: { ...base, kind: 'wsext', wsUntil: car.dateCheck.wsUntil, portalUntil: car.dateCheck.portalUntil } });
     }
+    // Ремонт: дата прошла (с 12:00 следующего дня) — «готово?»; без даты (и в группе её нет) — «до какого числа?»
+    const r = car.repair;
+    if (r?.late && r.until && now >= nextDayNoon(r.until)) {
+      out.push({ key: `repair_late:${pk}:${r.until}`, prio: 3, data: { ...base, kind: 'repair_late', until: r.until } });
+    } else if (r?.noDate && car.vehicleId) {
+      const start = Date.parse(r.from || '') || 0;
+      if (start && now - start >= REPAIR_ASK_AFTER_MS) {
+        out.push({ key: `repair_date:${pk}:${todayIso(new Date(start))}`, prio: 3, data: { ...base, kind: 'repair_date', from: todayIso(new Date(start)) } });
+      }
+    }
   }
   // Налог и страховка: продления не нашёл — спросить в группе (самые просроченные — первыми)
   const { docAskList } = await import('./analystDocs.js');
@@ -409,6 +489,8 @@ function stillOpen(d, snap, now, docAskOpen = null) {
   const car = (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(d.plate));
   if (!car) return false;
   if (d.kind === 'overdue') return Boolean(car.overdue) && car.until === d.until;
+  if (d.kind === 'repair_late') return Boolean(car.repair?.late) && car.repair.until === d.until;
+  if (d.kind === 'repair_date') return Boolean(car.repair?.noDate);
   if (d.kind === 'notissued') {
     const cur = (car.segments || []).find((s) => Date.parse(s.from) <= now && now < Date.parse(s.to));
     return cur?.kind === 'reserve';
@@ -425,6 +507,11 @@ async function askOld(row, d, now) {
   }
   // Налог — не по сделке: отдельным сообщением
   if (d.kind === 'tax') return send(row, oldText(row, d), null, { ...d }, now);
+  // Ремонт — ответом на последний отчёт «service» по машине (обычно механика), иначе отдельным сообщением
+  if (d.kind === 'repair_date' || d.kind === 'repair_late') {
+    const rep = q.lastReport.get(plateKey(d.plate), 'service', 'service');
+    return send(row, oldText(row, d), rep ? quoteOf(rep.id, rep.author, rep.text) : null, { ...d, reportId: rep?.id || null }, now);
+  }
   const kinds = d.kind === 'overdue' ? ['issue', 'extension'] : d.kind === 'notissued' ? ['booking', 'booking'] : ['issue', 'extension'];
   const rep = q.lastReport.get(plateKey(d.plate), kinds[0], kinds[1]);
   const text = oldText(row, d);
@@ -479,6 +566,32 @@ async function applyOld(row, d, ans, snap, who = null) {
     const client = d.client && typeof d.client === 'object' ? d.client : { name: d.client || null, phone: d.phone || null };
     return status({ kind: 'rent', to, clientName: client.name || null, clientPhone: client.phone || null }, `Issued · ${src}`, issuedAtOf(d, ans.date));
   }
+  if (ans.action === 'until') {
+    if (!vehicle) return 'no_vehicle';
+    if (!ans.date || ans.date < todayIso()) return 'date_required';
+    // Ремонт до даты: техника и так в ремонте — меняется только «до» (календарь и ⚠ берут его отсюда)
+    d.before = { repair: vehicle.repair, until: vehicle.repairUntil || null };
+    d.logId = setRepair(vehicle.id, 'in_repair', by.email, ans.date) || null;
+    invalidateFleet();
+    invalidateStatuses();
+    return 'done';
+  }
+  if (ans.action === 'done') {
+    if (!vehicle) return 'no_vehicle';
+    if (vehicle.repair !== 'in_repair') return 'done';
+    const { applyStatusOption } = await import('./analystStatus.js');
+    try {
+      const res = applyStatusOption({ act: 'end_service' }, { car, d: { vehicleId: vehicle.id, msgAt: d.answerAt || null }, by, note: `Repair finished · ${src}` });
+      if (!res) return 'no_vehicle';
+      Object.assign(d, { eventId: res.eventId, endLogId: res.logId });
+    } catch (err) {
+      if (err instanceof StatusError) return err.code;
+      throw err;
+    }
+    invalidateFleet();
+    invalidateStatuses();
+    return 'done';
+  }
   if (ans.action === 'yes' || ans.action === 'no') {
     if (!car) return 'no_vehicle';
     try { addCheck(car, ans.action === 'yes' ? 'ws' : 'portal', by, srcRu); } catch (err) { if (err instanceof StatusError) return err.code; throw err; }
@@ -531,6 +644,7 @@ async function oldAnswer(row, d, replies, snap, now) {
     }
     d.action = ans.action;
     d.date = ans.date;
+    d.answerAt = r.ts;
     d.result = await applyOld(row, d, ans, snap).catch((err) => { console.error(`Analyst question ${row.key}: apply failed:`, err.message); return 'error'; });
     const state = d.result === 'done' || d.result === 'followup' ? 'answered' : 'unclear';
     q.answered.run(state, clip(text, 300), r.id, r.ts, JSON.stringify(d), row.id);
@@ -550,7 +664,10 @@ const PORTAL_ACTIONS = {
   overdue: ['returned', 'extended'],
   notissued: ['issued', 'cancelled', 'new_date'],
   wsext: ['yes', 'no'],
-  tax: ['date', 'not_yet']
+  tax: ['date', 'not_yet'],
+  repair_date: ['until', 'done'],
+  repair_late: ['until', 'done'],
+  msg: ['text']
 };
 const OPEN = new Set(['queued', 'asked', 'unclear']);
 const ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -560,7 +677,7 @@ export async function answerInPortal(id, body, staff, now = Date.now()) {
   if (!row) throw new HttpError(404, 'not_found');
   if (!OPEN.has(row.state)) throw new HttpError(409, 'not_open');
   const d = parse(row.data, {});
-  const kind = row.fresh ? 'fresh' : d.kind;
+  const kind = kindOf(row, d);
   const action = String(body?.action || '');
   const by = staff.name || staff.email;
   const at = new Date(now).toISOString();
@@ -574,6 +691,14 @@ export async function answerInPortal(id, body, staff, now = Date.now()) {
   if (action === 'drop') { d.result = 'dropped'; return done('gone', 'больше не спрашивать'); }
   if (!(PORTAL_ACTIONS[kind] || []).includes(action)) throw new HttpError(400, 'bad_action');
   const date = ISO_RE.test(String(body?.date || '')) ? String(body.date) : null;
+
+  if (kind === 'msg') {
+    const text = String(body?.text || '').trim().slice(0, 1000);
+    if (!text) throw new HttpError(400, 'text_required');
+    if (!q.report.get(row.msg_id)) { q.setState.run('gone', JSON.stringify(d), row.id); return { state: 'gone' }; }
+    msgAnswer(row, d, text);
+    return done('answered', text);
+  }
 
   if (kind === 'fresh') {
     const text = String(body?.text || '').trim().slice(0, 1000);
@@ -613,7 +738,7 @@ export async function answerInPortal(id, body, staff, now = Date.now()) {
   }
 
   // Просрочка, «выдана?», продление в Автопрокате — как ответ в группе, но от имени отвечающего
-  if ((action === 'extended' || action === 'new_date') && !date) throw new HttpError(400, 'date_required');
+  if ((action === 'extended' || action === 'new_date' || action === 'until') && !date) throw new HttpError(400, 'date_required');
   const ans = { action, date: action === 'issued' ? (date && date <= todayIso(new Date(now)) ? date : null) : date };
   const snap = await getPortalSnapshot().catch(() => null);
   const result = await applyOld(row, d, ans, snap, { email: staff.email, name: by });
@@ -666,7 +791,10 @@ export async function scanQuestions(now = Date.now()) {
     for (const row of queued) {
       const d = parse(row.data, {});
       // Свежий — только пока отчёту меньше 2 часов; уточнение (после ответа) ждёт до суток
-      const stale = row.fresh ? (() => {
+      const stale = d.kind === 'msg' ? (() => {
+        const r = q.report.get(row.msg_id);
+        return !r || now - Date.parse(r.ts) > MSG_KEEP_MS;
+      })() : row.fresh ? (() => {
         const r = q.report.get(row.msg_id);
         return !r || now - Date.parse(r.ts) > (d.next ? DAY_MS : FRESH_MS) || !missingOf(r.kind, parse(r.data, {}), r.text).length;
       })() : !stillOpen(d, snap, now, docAskOpen);
@@ -799,9 +927,11 @@ export function questionProblems(tx, now = Date.now()) {
 
 /** Для вкладки «🔎 Аналитик»: { questions: { on, list } } */
 /** Вопрос в группе для вкладки и окна: без пометки [portal #…], в одну строку */
+const kindOf = (r, d) => (d.kind === 'msg' ? 'msg' : r.fresh ? 'fresh' : d.kind || null);
+
 function questionRow(r) {
   const d = parse(r.data, {});
-  const kind = r.fresh ? 'fresh' : d.kind || null;
+  const kind = kindOf(r, d);
   // Свежий вопрос — к отчёту группы: его текст виден в карточке (на что отвечать)
   const rep = r.fresh && r.msg_id ? q.report.get(r.msg_id) : null;
   return { id: r.id, at: r.asked_at || r.at, plate: r.plate || '', text: String(r.question || '').replace(/\n?\[portal[^\]]*\]\s*$/, '').replace(/\n/g, ' '),
