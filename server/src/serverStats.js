@@ -298,6 +298,13 @@ function history(now) {
   return rows;
 }
 
+/** WhatsApp-бот не на связи: с какого времени и сколько раз подряд не вошёл (строка лампы «НЕТ WA-БОТА») */
+function wabotDetail(now) {
+  const bot = wabotStatus(now);
+  if (bot.connected || !bot.down?.since) return null;
+  return { since: bot.down.since, attempts: bot.down.attempts, code: bot.down.code, outbox: bot.outbox };
+}
+
 function lampsFor(host, engine, traffic, now) {
   const integrations = integrationLamps(now);
   const lamps = [
@@ -311,7 +318,7 @@ function lampsFor(host, engine, traffic, now) {
     { id: 'telegram', level: integrations.telegram },
     { id: 'mail', level: integrations.mail },
     { id: 'whatsapp', level: integrations.whatsapp },
-    { id: 'wabot', level: integrations.wabot }
+    { id: 'wabot', level: integrations.wabot, detail: wabotDetail(now) }
   ];
   // Прогноз выше лимита — жёлтая, даже если сейчас мало
   const t = lamps.find((l) => l.id === 'traffic');

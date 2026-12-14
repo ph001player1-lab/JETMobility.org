@@ -24,7 +24,7 @@
 import { digits } from './util.js';
 import { config } from './config.js';
 import { HttpError, sendJson, readJson } from './http.js';
-import { can } from './roles.js';
+import { can, roleOf } from './roles.js';
 import * as db from './db.js';
 import { handleClientText, handleClientChoice, isRestartText, isCommandText, answerInThread, tWork, hoursNote, withHours, modelOfCaption, pickByReply } from './client.js';
 import { collectBurst, flushBurst } from './burst.js';
@@ -44,6 +44,7 @@ import { onRequestTaken, refreshStaffMessage, getStaffChatId, sendToStaffGroup, 
 import { questionToOpen } from './requestMerge.js';
 import { chatLead, clientWaits } from './leadRoute.js';
 import { senderOf, markRequestSender } from './staffSender.js';
+import { enqueueReport, drainOutbox, waitsForBot, outboxSize } from './waOutbox.js';
 
 export const wabotConfigured = Boolean(config.internal.secret);
 const STALE_MS = 6 * 60 * 1000;
@@ -55,7 +56,9 @@ const MODES = ['off', 'test', 'on'];
 
 const status = {
   connected: false, status: null, me: null, groupId: null, groupSubject: null,
-  members: new Set(), lastSeenAt: null, lastInboundAt: null, today: null, undecrypted: []
+  members: new Set(), lastSeenAt: null, lastInboundAt: null, today: null, undecrypted: [],
+  // Не на связи: причина обрыва, неудачных входов подряд, какой версией входит (wabot/src/reconnect.js)
+  down: null
 };
 
 
@@ -103,7 +106,10 @@ export function saveWabotSettings(input) {
   return { mode, testNumbers, telegramCopy, eventsGroup, financeGroup, requestsLang };
 }
 
-/** Отчёт портала в группу: текст, следом фото (с подписью — меткой портала, если она дана) */
+/**
+ * Отчёт портала в группу: текст, следом фото (с подписью — меткой портала, если она дана).
+ * Бот не на связи — отчёт ждёт в очереди и уходит после подключения (waOutbox.js): 'queued'
+ */
 async function postToGroup(group, text, images = [], caption = null) {
   if (!group) return { status: 'off' };
   try {
@@ -112,14 +118,20 @@ async function postToGroup(group, text, images = [], caption = null) {
     if (images.length) sendImagesTo(group, images, caption).catch(() => null);
     return { status: 'sent', id, images: images.length };
   } catch (err) {
-    console.error('Portal report to a WhatsApp group failed:', err.code || err.message);
-    return { status: 'failed', error: err.code || err.message };
+    const code = err.code || err.message;
+    if (waitsForBot(code)) {
+      enqueueReport(group, text, images.length);
+      console.error(`Portal report to a WhatsApp group queued: the bot is offline (${code})`);
+      return { status: 'queued', error: code };
+    }
+    console.error('Portal report to a WhatsApp group failed:', code);
+    return { status: 'failed', error: code };
   }
 }
 
 /**
  * Событие парка (ручной статус в портале) — в рабочую группу текстом отчёта.
- * { status: 'sent' | 'off' | 'failed', id?, error? }
+ * { status: 'sent' | 'queued' | 'off' | 'failed', id?, error? }
  */
 export function postFleetEvent(text, images = []) {
   return postToGroup(wabotSettings().eventsGroup, text, images);
@@ -168,8 +180,37 @@ export function wabotStatus(now = Date.now()) {
     // С какого времени WhatsApp отвечает «rate-overlimit» (null — не ограничивает)
     limitedAt: status.limitedAt || null,
     // Последний раз на связи (для оповещения «бот молчит»); null — ещё не подключали
-    lastOkAt: lastOk || null
+    lastOkAt: lastOk || null,
+    // Почему не на связи (для «Настроек» и лампы «Сервера»); на связи — null
+    down: fresh && status.connected ? null : downOf(status.down || {}, lastOk),
+    // Отчётов портала ждут бота
+    outbox: outboxSize()
   };
+}
+
+/**
+ * Почему бот не на связи: с какого времени (последний раз на связи), текст и код ошибки WhatsApp,
+ * неудачных входов подряд, какой версией WhatsApp Web входит и что уже пробовал сам
+ */
+export function downOf(src, lastOk) {
+  return {
+    since: lastOk || null,
+    error: src.error ? String(src.error).slice(0, 200) : null,
+    code: Number(src.lastCode) || null,
+    attempts: Math.max(0, Number(src.attempts) || 0),
+    version: src.version ? String(src.version).slice(0, 30) : null,
+    goodVersion: src.goodVersion ? String(src.goodVersion).slice(0, 30) : null,
+    fallback: Boolean(src.fallback),
+    routeReset: Boolean(src.routeReset)
+  };
+}
+
+/** Отправить отчёты из очереди (бот снова на связи); через 5 секунд — бот успеет осмотреться */
+function flushOutbox() {
+  setTimeout(() => {
+    drainOutbox({ send: (to, text) => wabotCall('POST', '/send', { to, text }) })
+      .catch((err) => console.error('WhatsApp outbox failed:', err.message));
+  }, 5000).unref?.();
 }
 
 function saveStatus(body) {
@@ -181,11 +222,14 @@ function saveStatus(body) {
     lastSeenAt: new Date().toISOString(), lastInboundAt: body.lastInboundAt || null,
     today: body.today?.date ? { date: String(body.today.date).slice(0, 10), received: Number(body.today.received) || 0, sent: Number(body.today.sent) || 0 } : null,
     undecrypted: Array.isArray(body.undecrypted) ? body.undecrypted.slice(-30) : [],
-    limitedAt: body.limitedAt || null
+    limitedAt: body.limitedAt || null,
+    down: body.connected ? null : downOf(body, null)
   });
   // Ответы в группе для скидок бот должен читать — сверяем список групп с настройками
   syncWatch(Array.isArray(body.watch) ? body.watch : []);
   if (status.connected) {
+    // Снова на связи — отчёты, которые ждали бота, уходят в группы
+    if (outboxSize()) flushOutbox();
     db.setSetting('wabot_last_ok', status.lastSeenAt);
     // Номер для ссылок wa.me во вкладке «Маркетинг» — номер бота, если ещё не задан
     if (status.me?.id && !marketingSettings().waNumber) saveMarketingSettings({ waNumber: status.me.id });
@@ -923,6 +967,8 @@ export async function wabotPortalStatus(staff, req, res) {
   if (!can(staff, 'marketing.view')) throw new HttpError(403, 'no_section_access');
   const base = {
     settings: wabotSettings(), canEdit: can(staff, 'marketing.edit'), members: status.members.size, today: status.today,
+    // «Привязать номер заново» — только владелец и админ; отчётов ждут бота
+    canRelink: canRelink(staff), outbox: outboxSize(),
     // Рабочая группа наблюдателя — подсказка, куда писать события парка; группа бухгалтера — куда деньги
     observerGroup: observerGroup(),
     financeGroup: observerFinanceGroup()
@@ -936,6 +982,7 @@ export async function wabotPortalStatus(staff, req, res) {
   sendJson(res, 200, {
     ...base,
     reachable: true,
+    down: live.status === 'connected' ? null : downOf(live, db.getSetting('wabot_last_ok')),
     status: live.status,
     qr: live.qrSvg ? `data:image/svg+xml;base64,${Buffer.from(live.qrSvg).toString('base64')}` : null,
     pairingCode: live.pairingCode,
@@ -969,6 +1016,19 @@ export async function wabotPortalPair(staff, req, res) {
   needEdit(staff);
   const { phone } = await readJson(req);
   sendJson(res, 200, await wabotCall('POST', '/pair', { phone: String(phone || '') }));
+}
+
+const canRelink = (staff) => roleOf(staff) === 'owner' || can(staff, 'access.admin');
+
+/**
+ * «Привязать номер заново» (бот давно не на связи): стереть сессию WhatsApp на сервере и показать
+ * QR-код. Только владелец и админ. Отчёты в очереди остаются и уйдут после привязки
+ */
+export async function wabotPortalRelink(staff, req, res) {
+  if (!canRelink(staff)) throw new HttpError(403, 'owner_or_admin_only');
+  console.log(`WhatsApp bot re-link started by ${staff.email}`);
+  db.setSetting('wabot_last_ok', '');
+  sendJson(res, 200, await wabotCall('POST', '/relink'));
 }
 
 export async function wabotPortalLogout(staff, req, res) {

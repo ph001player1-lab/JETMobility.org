@@ -919,7 +919,7 @@ export function dailyText(rec, staff) {
 /**
  * POST: отправить сохранённый отчёт дня { day } в группу бухгалтера (её нет — в рабочую).
  * Пишет номер бота с меткой портала; финансовый бот такие сообщения не разбирает.
- * → { status: 'sent' | 'off' | 'failed', view }
+ * → { status: 'sent' | 'queued' | 'off' | 'failed', view }
  */
 export async function sendDaily(body, staff, now = Date.now()) {
   if (!canCheck(staff)) throw new DailyError('check_not_allowed');
@@ -934,9 +934,10 @@ export async function sendDaily(body, staff, now = Date.now()) {
     console.error(`Daily report ${day} to WhatsApp failed:`, err.message);
     res = { status: 'failed' };
   }
-  if (res.status === 'sent') {
-    q().wa.run('sent', new Date(now).toISOString(), staff.name || staff.email, day);
-    console.log(`Daily report ${day} sent to WhatsApp by ${staff.email}`);
+  // В очереди — уйдёт, когда бот подключится: отмечаем как отправленный, чтобы не отправили второй раз
+  if (res.status === 'sent' || res.status === 'queued') {
+    q().wa.run(res.status, new Date(now).toISOString(), staff.name || staff.email, day);
+    console.log(`Daily report ${day} ${res.status === 'sent' ? 'sent to' : 'queued for'} WhatsApp by ${staff.email}`);
   }
   return { status: res.status, view: dailyView(day, staff, now) };
 }

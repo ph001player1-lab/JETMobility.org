@@ -127,6 +127,9 @@
       wabot: () => ({}),
       traffic: () => ({ used: `${gbOf(tr.used || 0)} ${h.t('srv.u.GB')}`, limit: `${num(tr.limitGb, 0)} ${h.t('srv.u.GB')}`, percent: num(tr.usedPercent || 0, 0), forecast: `${gbOf(tr.forecast || 0)} ${h.t('srv.u.GB')}` })
     }[id];
+    // Бот WhatsApp: с какого времени не на связи и сколько раз подряд не вошёл
+    const bot = id === 'wabot' ? r.lamps.find((l) => l.id === 'wabot')?.detail : null;
+    if (bot) return h.t('srv.msg.wabotLong', { since: h.dateTime(bot.since), attempts: bot.attempts || 0 });
     return h.t(`srv.msg.${id}`, p ? p() : {});
   }
 

@@ -31,7 +31,8 @@
   const WA = {
     sent: () => `✓ ${trRu('Отчёт отправлен в WhatsApp-группу бухгалтера.')}`,
     off: () => trRu('Группа WhatsApp не выбрана — админ: «Настройки» → «Связь».'),
-    failed: () => trRu('WhatsApp сейчас не отвечает — попробуйте ещё раз через минуту.')
+    failed: () => trRu('WhatsApp сейчас не отвечает — попробуйте ещё раз через минуту.'),
+    queued: () => `⏱ ${trRu('Бот WhatsApp не на связи — отчёт уйдёт в группу сам, когда он подключится.')}`
   };
   const SHEET = {
     ok: () => `✓ ${trRu('Записано в Google-таблицу')}`,
@@ -337,7 +338,7 @@
       try {
         const res = await send('/finance/daily/send', JSON.stringify({ day: st.day }), 'application/json');
         if (res.view?.day === st.day) st.data = res.view;
-        st.msg = { kind: res.status === 'sent' ? 'ok' : 'error', text: (WA[res.status] || WA.failed)() };
+        st.msg = { kind: res.status === 'sent' || res.status === 'queued' ? 'ok' : 'error', text: (WA[res.status] || WA.failed)() };
       } catch (err) {
         st.msg = { kind: 'error', text: ERR[err.code] || WA.failed() };
       }

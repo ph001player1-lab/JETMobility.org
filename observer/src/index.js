@@ -30,11 +30,16 @@ import makeWASocket, {
   fetchLatestWaWebVersion, fetchLatestBaileysVersion
 } from 'baileys';
 import QRCode from 'qrcode';
+import { pickVersion, shouldResetRoute, parseGoodVersion, sameVersion, versionText } from './reconnect.js';
 import { openSecret, secretStore, unpad } from './msgSecret.js';
 
 const DATA_DIR = process.env.DATA_DIR || '/data';
 const AUTH_DIR = path.join(DATA_DIR, 'auth');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
+// Последняя версия WhatsApp Web, с которой вход прошёл (reconnect.js)
+const GOOD_VERSION_FILE = path.join(DATA_DIR, 'wa-version.json');
+// Пока файла нет (первый запуск после обновления 14.12.2026) — версия, с которой Наблюдатель входил в тот день
+const SEED_GOOD_VERSION = [2, 3000, 1058868746];
 // Секреты недавних сообщений группы — чтобы прочитать правку «нового вида» и после перезапуска
 const SECRETS_FILE = path.join(DATA_DIR, 'msg-secrets.json');
 const BOT_URL = (process.env.BOT_INTERNAL_URL || 'http://bot:3001').replace(/\/+$/, '');
@@ -490,6 +495,29 @@ async function refreshGroups() {
 
 let sock = null;
 let retryMs = 2000;
+// Неудачных входов подряд (обрыв, а «вошли» не было) и был ли уже вход без адреса сервера (reconnect.js)
+let fails = 0;
+let routeResetDone = false;
+
+function loadGoodVersion() {
+  try {
+    return parseGoodVersion(fs.readFileSync(GOOD_VERSION_FILE, 'utf8'));
+  } catch {
+    return SEED_GOOD_VERSION;
+  }
+}
+let goodVersion = loadGoodVersion();
+
+/** Запомнить рабочую версию (null — WhatsApp её больше не принимает) */
+function saveGoodVersion(version) {
+  if (version ? sameVersion(version, goodVersion) : !goodVersion) return;
+  goodVersion = version;
+  try {
+    fs.writeFileSync(GOOD_VERSION_FILE, JSON.stringify({ version, at: new Date().toISOString() }));
+  } catch (err) {
+    log('cannot save the working WhatsApp version:', err.message);
+  }
+}
 
 /**
  * Сторож соединения. Бывает, что WhatsApp держит связь (пинги идут), но сообщения не доставляет
@@ -541,7 +569,19 @@ async function currentWaVersion() {
 async function start() {
   fs.mkdirSync(AUTH_DIR, { recursive: true });
   const { state: auth, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-  const version = await currentWaVersion();
+  const latest = await currentWaVersion();
+  // С новой версией несколько раз подряд не входит — рабочая (reconnect.js)
+  const { version, fallback } = pickVersion({ latest, good: goodVersion, fails });
+  if (fallback) log(`login fails with ${versionText(latest)} — trying the working version ${versionText(version)}`);
+  // И так не входит — один раз за обрыв без сохранённого адреса сервера WhatsApp: он выберет другой
+  if (shouldResetRoute({ fails, resetDone: routeResetDone })) {
+    routeResetDone = true;
+    if (auth.creds.routingInfo) {
+      delete auth.creds.routingInfo;
+      await saveCreds();
+    }
+    log('login keeps failing — logging in without the saved WhatsApp server address');
+  }
   sock = makeWASocket({
     ...(version ? { version } : {}),
     auth,
@@ -557,6 +597,7 @@ async function start() {
     getMessage: async () => undefined
   });
   const current = sock;
+  let opened = false;
 
   current.ev.on('creds.update', saveCreds);
 
@@ -567,7 +608,11 @@ async function start() {
       state.qrSvg = await QRCode.toString(update.qr, { type: 'svg', margin: 1 });
     }
     if (update.connection === 'open') {
+      opened = true;
       retryMs = 2000;
+      fails = 0;
+      routeResetDone = false;
+      if (version) saveGoodVersion(version);
       lastUpsertAt = Date.now();
       Object.assign(state, {
         status: 'connected', qrSvg: null, pairingCode: null, error: null,
@@ -587,15 +632,28 @@ async function start() {
         state.status = 'logged_out';
         state.me = null;
         fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+        fails = 0;
+        routeResetDone = false;
         reportStatus();
         setTimeout(start, 3000);
         return;
       }
+      // Вход не прошёл (после привязки по QR WhatsApp сам просит переподключиться — это не неудача)
+      if (!opened && code !== DisconnectReason.restartRequired) fails++;
       state.status = 'reconnecting';
       reportStatus();
-      // 405 — WhatsApp не принимает версию: узнаём актуальную и пробуем почти сразу
-      if (code === 405 && !versionStale) { versionStale = true; retryMs = Math.min(retryMs, 10000); }
-      log(`connection closed (${code || 'no code'}), retry in ${Math.round(retryMs / 1000)} s`);
+      // 405 — WhatsApp не принимает версию: узнаём актуальную и пробуем почти сразу;
+      // не приняли рабочую — больше её не предлагаем
+      if (code === 405) {
+        if (fallback) {
+          log(`WhatsApp no longer accepts the working version ${versionText(version)}`);
+          saveGoodVersion(null);
+        } else if (!versionStale) {
+          versionStale = true;
+          retryMs = Math.min(retryMs, 10000);
+        }
+      }
+      log(`connection closed (${code || 'no code'}), retry in ${Math.round(retryMs / 1000)} s${fails ? ` · failed logins in a row: ${fails}` : ''}`);
       setTimeout(start, retryMs);
       retryMs = Math.min(retryMs * 2, 5 * 60 * 1000);
     }

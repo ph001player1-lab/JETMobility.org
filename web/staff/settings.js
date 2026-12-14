@@ -110,7 +110,7 @@
     let ticks = 0;
     async function tick() {
       ticks++;
-      const linking = [st.wabot, st.wa].some((w) => w && ['qr', 'connecting', 'starting'].includes(w.status));
+      const linking = [st.wabot, st.wa].some((w) => w && ['qr', 'connecting', 'starting', 'logged_out'].includes(w.status));
       if (st.view !== 'links' || (!linking && ticks % 12)) return;
       const [wabot, wa] = await Promise.all([api('/wabot').catch(() => st.wabot), api('/wa').catch(() => st.wa)]);
       st.wabot = wabot;
@@ -314,8 +314,45 @@
             <button type="submit" class="btn btn--small">${trRu('Получить код')}</button>
           </form>
           ${w.pairingCode ? `<p class="jr-code">${esc(w.pairingCode)}</p><p class="mk-tip">${trRu('На телефоне: «Связанные устройства» → «Привязать устройство» → «Связать по номеру телефона».')}</p>` : ''}`;
-      } else body = `<p class="mk-text">${trRu('Состояние:')} ${esc(w.status || '—')}</p>`;
+      } else body = wabotDownHtml(w);
       return `<section class="card set-sec" id="set-wabot"><h3>💬 WhatsApp-${trRu('бот для клиентов')}</h3>${body}</section>`;
+    }
+
+    // Что ответил WhatsApp при последнем обрыве — словами (коды Baileys)
+    const WA_REASON = {
+      401: 'номер отвязали на телефоне', 403: 'WhatsApp не пускает это устройство', 405: 'WhatsApp не принимает версию',
+      408: 'WhatsApp не ответил вовремя', 411: 'связь оборвалась', 428: 'связь оборвалась', 440: 'номер открыли в другом месте',
+      500: 'WhatsApp не подтвердил вход', 503: 'сервис WhatsApp недоступен', 515: 'WhatsApp попросил переподключиться'
+    };
+    function wabotReason(d) {
+      const word = d.code && WA_REASON[d.code] ? trRu(WA_REASON[d.code]) : null;
+      const raw = [d.code, d.error].filter(Boolean).join(': ');
+      return word ? `${word}${raw ? ` (${raw})` : ''}` : raw;
+    }
+
+    /**
+     * Бот не на связи: с какого времени, сколько раз подряд не вошёл, что ответил WhatsApp, что уже пробовал сам,
+     * сколько отчётов ждут. Дольше 15 минут — владельцу и админу кнопка «Привязать номер заново»
+     */
+    function wabotDownHtml(w) {
+      const d = w.down || {};
+      const mins = d.since ? Math.floor((Date.now() - Date.parse(d.since)) / 60000) : null;
+      const facts = [];
+      if (d.attempts) facts.push(`${trRu('Неудачных входов подряд:')} <b>${num(d.attempts)}</b>`);
+      if (d.code || d.error) facts.push(`${trRu('Ответ WhatsApp:')} ${esc(wabotReason(d))}`);
+      if (d.version) facts.push(`${trRu('Версия WhatsApp Web:')} ${esc(d.version)}${d.fallback ? ` — ${trRu('рабочая: с новой войти не удалось')}` : ''}`);
+      if (d.routeReset) facts.push(trRu('Уже пробовал войти через другой сервер WhatsApp.'));
+      if (w.outbox) facts.push(`${trRu('Отчётов портала ждут бота:')} <b>${num(w.outbox)}</b> — ${trRu('уйдут в группы, когда он подключится')}`);
+      const head = `<p class="warn">⚠ ${trRu('Бот не на связи с WhatsApp')}${w.status === 'reconnecting' ? ` — ${trRu('пробует войти снова')}` : ''}.${d.since ? ` ${trRu('Последний раз на связи:')} ${esc(ctx.dateTime(d.since))}.` : ''}</p>`;
+      const list = facts.length ? `<ul class="mk-tip">${facts.map((f) => `<li>${f}</li>`).join('')}</ul>` : '';
+      let relink = '';
+      if (w.canRelink && (mins === null || mins >= 15)) {
+        relink = `<p class="mk-tip">${trRu('Сам не подключается — привяжите номер заново. Портал сотрёт вход бота на сервере и покажет QR-код. Понадобится телефон с номером бота: WhatsApp → «Связанные устройства» → «Привязать устройство». Отчёты из очереди не пропадут.')}</p>
+          <button type="button" class="btn btn--small mk-danger" data-set-wabot-relink>🔗 ${trRu('Привязать номер заново')}</button>`;
+      } else if (w.canRelink) {
+        relink = `<p class="mk-tip">${trRu('Если через 15 минут бот не подключится сам, здесь появится кнопка «Привязать номер заново».')}</p>`;
+      }
+      return head + list + relink;
     }
 
     function renderObserver() {
@@ -1088,6 +1125,10 @@ bash /opt/kokon/app/deploy/update.sh</pre>
       if (el.matches('[data-set-copy]')) { el.select(); return true; }
       if (el.closest('[data-set-wabot-logout]')) {
         if (window.confirm(trRu('Отвязать номер компании от бота? Бот перестанет отвечать клиентам, пока номер не привяжут снова.'))) linkAction('/wabot/logout', {}, trRu('Номер отвязан.'));
+        return true;
+      }
+      if (el.closest('[data-set-wabot-relink]')) {
+        if (window.confirm(trRu('Привязать номер заново? Бот забудет текущий вход в WhatsApp и покажет QR-код. Отсканировать его нужно телефоном с номером бота.'))) linkAction('/wabot/relink', {}, trRu('Вход стёрт — отсканируйте QR-код.'));
         return true;
       }
       if (el.closest('[data-set-wa-logout]')) {

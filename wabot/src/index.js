@@ -18,7 +18,7 @@
  *
  * Связь с ботом — только внутри Docker-сети, с общим секретом INTERNAL_SECRET:
  *   wabot → бот:  http://bot:3001/internal/wabot/{message,status}
- *   бот → wabot:  http://wabot:3200/{status,send,delete,forward,react,config,pair,logout}
+ *   бот → wabot:  http://wabot:3200/{status,send,delete,forward,react,config,pair,logout,relink}
  * ============================================================================
  */
 
@@ -32,10 +32,15 @@ import makeWASocket, {
   fetchLatestWaWebVersion, fetchLatestBaileysVersion
 } from 'baileys';
 import QRCode from 'qrcode';
+import { pickVersion, shouldResetRoute, parseGoodVersion, sameVersion, versionText } from './reconnect.js';
 
 const DATA_DIR = process.env.DATA_DIR || '/data';
 const AUTH_DIR = path.join(DATA_DIR, 'auth');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
+// Последняя версия WhatsApp Web, с которой вход прошёл (reconnect.js)
+const GOOD_VERSION_FILE = path.join(DATA_DIR, 'wa-version.json');
+// Пока файла нет (первый запуск после обновления 14.12.2026) — версия, с которой бот входил до обрыва в тот день
+const SEED_GOOD_VERSION = [2, 3000, 1058857603];
 const BOT_URL = (process.env.BOT_INTERNAL_URL || 'http://bot:3001').replace(/\/+$/, '');
 const SECRET = process.env.INTERNAL_SECRET || '';
 const PORT = Number(process.env.PORT) || 3200;
@@ -110,6 +115,13 @@ const state = {
   // Телефоны участников рабочей группы: им бот как клиентам не отвечает
   members: [],
   error: null,
+  // Не на связи: код последнего обрыва, неудачных входов подряд, какой версией входим
+  lastCode: null,
+  attempts: 0,
+  version: null,
+  goodVersion: null,
+  fallback: false,
+  routeReset: false,
   connectedAt: null,
   lastInboundAt: null,
   today: { date: null, received: 0, sent: 0 },
@@ -172,7 +184,14 @@ function reportStatus() {
     lastInboundAt: state.lastInboundAt,
     today: state.today,
     undecrypted: state.undecrypted,
-    limitedAt: state.limitedAt || null
+    limitedAt: state.limitedAt || null,
+    error: state.error,
+    lastCode: state.lastCode,
+    attempts: state.attempts,
+    version: state.version,
+    goodVersion: state.goodVersion,
+    fallback: state.fallback,
+    routeReset: state.routeReset
   }));
 }
 
@@ -545,6 +564,78 @@ async function refreshGroups() {
 
 let sock = null;
 let retryMs = 2000;
+let retryTimer = null;
+// «Привязать заново» начинает новое поколение: вход, который уже начался, сокет не создаёт
+let startGen = 0;
+// Неудачных входов подряд (обрыв, а «вошли» не было) и был ли уже вход без адреса сервера (reconnect.js)
+let fails = 0;
+let routeResetDone = false;
+
+function loadGoodVersion() {
+  try {
+    return parseGoodVersion(fs.readFileSync(GOOD_VERSION_FILE, 'utf8'));
+  } catch {
+    return SEED_GOOD_VERSION;
+  }
+}
+let goodVersion = loadGoodVersion();
+state.goodVersion = versionText(goodVersion);
+
+/** Запомнить рабочую версию (null — WhatsApp её больше не принимает) */
+function saveGoodVersion(version) {
+  if (version ? sameVersion(version, goodVersion) : !goodVersion) return;
+  goodVersion = version;
+  state.goodVersion = versionText(version);
+  try {
+    fs.writeFileSync(GOOD_VERSION_FILE, JSON.stringify({ version, at: new Date().toISOString() }));
+  } catch (err) {
+    log('cannot save the working WhatsApp version:', err.message);
+  }
+}
+
+function scheduleStart(ms) {
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    start().catch((err) => {
+      log('start failed:', err.message);
+      scheduleStart(60000);
+    });
+  }, ms);
+}
+
+/** Начать с чистого листа: ключи входа стёрты, ждём новый QR-код */
+function clearSession() {
+  fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+  fails = 0;
+  routeResetDone = false;
+  Object.assign(state, {
+    status: 'logged_out', me: null, qrSvg: null, pairingCode: null, error: null, lastCode: null,
+    attempts: 0, fallback: false, routeReset: false, connectedAt: null
+  });
+}
+
+/**
+ * Привязать номер заново (портал: «Отвязать номер» и «Привязать номер заново»): на связи — сначала
+ * отвязываемся на телефоне; не на связи — просто закрываем. Ключи входа стираем, через секунду — QR-код
+ */
+async function relink(why) {
+  log(`${why} requested by admin — removing the WhatsApp session`);
+  startGen++;
+  clearTimeout(retryTimer);
+  retryTimer = null;
+  const old = sock;
+  sock = null;
+  if (old) {
+    if (state.status === 'connected') {
+      await Promise.race([old.logout().catch(() => null), new Promise((r) => setTimeout(r, 5000))]);
+    }
+    try { old.end(undefined); } catch { /* уже закрыт */ }
+  }
+  clearSession();
+  reportStatus();
+  scheduleStart(1000);
+}
 
 /**
  * Версия WhatsApp Web, которой представляемся. Зашитая в библиотеку со временем устаревает —
@@ -573,9 +664,26 @@ async function currentWaVersion() {
 }
 
 async function start() {
+  const gen = startGen;
   fs.mkdirSync(AUTH_DIR, { recursive: true });
   const { state: auth, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-  const version = await currentWaVersion();
+  const latest = await currentWaVersion();
+  // Пока ждали — номер начали привязывать заново: этот вход уже не нужен
+  if (gen !== startGen) return;
+  // С новой версией несколько раз подряд не входит — рабочая (reconnect.js)
+  const { version, fallback } = pickVersion({ latest, good: goodVersion, fails });
+  if (fallback && !state.fallback) log(`login fails with ${versionText(latest)} — trying the working version ${versionText(version)}`);
+  Object.assign(state, { version: versionText(version), fallback });
+  // И так не входит — один раз за обрыв без сохранённого адреса сервера WhatsApp: он выберет другой
+  if (shouldResetRoute({ fails, resetDone: routeResetDone })) {
+    routeResetDone = true;
+    state.routeReset = true;
+    if (auth.creds.routingInfo) {
+      delete auth.creds.routingInfo;
+      await saveCreds();
+    }
+    log('login keeps failing — logging in without the saved WhatsApp server address');
+  }
   sock = makeWASocket({
     ...(version ? { version } : {}),
     auth,
@@ -588,8 +696,10 @@ async function start() {
     getMessage: async () => undefined
   });
   const current = sock;
+  let opened = false;
 
-  current.ev.on('creds.update', saveCreds);
+  // Ключи пишет только текущий сокет: старый после «Привязать заново» не вернёт стёртую сессию
+  current.ev.on('creds.update', () => (current === sock ? saveCreds() : null));
 
   current.ev.on('connection.update', async (update) => {
     if (current !== sock) return;
@@ -599,13 +709,18 @@ async function start() {
       reportStatus();
     }
     if (update.connection === 'open') {
+      opened = true;
       retryMs = 2000;
+      fails = 0;
+      routeResetDone = false;
+      if (version) saveGoodVersion(version);
       Object.assign(state, {
-        status: 'connected', qrSvg: null, pairingCode: null, error: null,
+        status: 'connected', qrSvg: null, pairingCode: null, error: null, lastCode: null,
+        attempts: 0, fallback: false, routeReset: false,
         connectedAt: new Date().toISOString(),
         me: { id: digits(current.user?.id), name: current.user?.name || null }
       });
-      log(`connected as ${state.me.id}`);
+      log(`connected as ${state.me.id}${version ? ` (WhatsApp Web ${versionText(version)})` : ''}`);
       try { await current.sendPresenceUpdate('unavailable'); } catch { /* не важно */ }
       reportStatus();
       // Сразу после входа WhatsApp сам синхронизирует группы — свой запрос чуть позже
@@ -613,22 +728,32 @@ async function start() {
     }
     if (update.connection === 'close') {
       const code = update.lastDisconnect?.error?.output?.statusCode;
-      state.error = update.lastDisconnect?.error?.message || null;
       if (code === DisconnectReason.loggedOut) {
         log('logged out — waiting for a new link');
-        state.status = 'logged_out';
-        state.me = null;
-        fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+        clearSession();
         reportStatus();
-        setTimeout(start, 3000);
+        scheduleStart(3000);
         return;
       }
-      state.status = 'reconnecting';
+      // Вход не прошёл (после привязки по QR WhatsApp сам просит переподключиться — это не неудача)
+      if (!opened && code !== DisconnectReason.restartRequired) fails++;
+      Object.assign(state, {
+        status: 'reconnecting', error: update.lastDisconnect?.error?.message || null, lastCode: code || null, attempts: fails
+      });
       reportStatus();
-      // 405 — WhatsApp не принимает версию: узнаём актуальную и пробуем почти сразу
-      if (code === 405 && !versionStale) { versionStale = true; retryMs = Math.min(retryMs, 10000); }
-      log(`connection closed (${code || 'no code'}), retry in ${Math.round(retryMs / 1000)} s`);
-      setTimeout(start, retryMs);
+      // 405 — WhatsApp не принимает версию: узнаём актуальную и пробуем почти сразу;
+      // не приняли рабочую — больше её не предлагаем
+      if (code === 405) {
+        if (fallback) {
+          log(`WhatsApp no longer accepts the working version ${versionText(version)}`);
+          saveGoodVersion(null);
+        } else if (!versionStale) {
+          versionStale = true;
+          retryMs = Math.min(retryMs, 10000);
+        }
+      }
+      log(`connection closed (${code || 'no code'}), retry in ${Math.round(retryMs / 1000)} s${fails ? ` · failed logins in a row: ${fails}` : ''}`);
+      scheduleStart(retryMs);
       retryMs = Math.min(retryMs * 2, 5 * 60 * 1000);
     }
   });
@@ -807,9 +932,9 @@ http.createServer(async (req, res) => {
       state.pairingCode = await sock.requestPairingCode(number);
       return send(res, 200, { code: state.pairingCode });
     }
-    if (req.method === 'POST' && url.pathname === '/logout') {
-      log('logout requested by admin');
-      try { await sock.logout(); } catch { /* уже отключён */ }
+    if (req.method === 'POST' && (url.pathname === '/logout' || url.pathname === '/relink')) {
+      // «Отвязать номер» (на связи) и «Привязать номер заново» (не входит): одно и то же — новый QR-код
+      await relink(url.pathname === '/logout' ? 'unlink' : 're-link');
       return send(res, 200, { ok: true });
     }
     return send(res, 404, { error: 'not_found' });

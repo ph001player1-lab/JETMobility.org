@@ -1320,7 +1320,7 @@
         try {
           const r = await api('/docs/issue', { body: { id, issuedAt: v ? `${v.slice(0, 16)}:00+07:00` : null } });
           dlg.close();
-          st.msg = { kind: 'ok', text: t(r.kind === 'reserve' ? 'dc.issuedOkReserve' : 'dc.issuedOkRent') + (r.wa === 'sent' ? ` ${t('dc.toGroup')}` : '') };
+          st.msg = { kind: 'ok', text: t(r.kind === 'reserve' ? 'dc.issuedOkReserve' : 'dc.issuedOkRent') + (r.wa === 'sent' ? ` ${t('dc.toGroup')}` : r.wa === 'queued' ? ` ${t('dc.toGroupLater')}` : '') };
           if (st.id) await loadOne(st.id, false);
           await refreshList();
           ctx.rerender();

@@ -834,7 +834,7 @@
         const dlg = dialogEl();
         dlg.innerHTML = `<div class="sheet__body"><div class="sheet__head"><h2>🗑 ${esc(tr('Удалено: {no}', { no: r.no || titleOf(c) }))}</h2>
           <button type="button" class="icon-btn icon-btn--plain" data-dl-close aria-label="×">×</button></div>
-          <p class="muted">${esc(tr({ sent: 'Сообщение об удалении ушло в рабочую группу.', off: 'Рабочая группа не настроена — сообщение не ушло.' }[r.wa] || 'Сообщение в рабочую группу не ушло: бот не ответил.'))}</p>
+          <p class="muted">${esc(tr({ sent: 'Сообщение об удалении ушло в рабочую группу.', queued: 'Бот WhatsApp не на связи — сообщение уйдёт в рабочую группу, когда он подключится.', off: 'Рабочая группа не настроена — сообщение не ушло.' }[r.wa] || 'Сообщение в рабочую группу не ушло: бот не ответил.'))}</p>
           <div class="vh-actions"><button type="button" class="btn btn--small" data-dl-close>${esc(tr('Закрыть'))}</button></div></div>`;
       } catch (err) {
         st.saving = false;

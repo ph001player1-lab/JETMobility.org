@@ -360,7 +360,8 @@ export async function sendTaxReminders(now = Date.now()) {
   const items = dueTaxReminders(listVehicles().filter((v) => !isSold(v.plate)), today);
   if (!items.length) return { status: 'none' };
   const r = await postFleetEvent(taxReminderText(items, today));
-  if (r.status === 'sent') {
+  // В очереди — уйдёт, когда бот подключится: второй раз не напоминаем
+  if (r.status === 'sent' || r.status === 'queued') {
     const at = new Date(now).toISOString();
     for (const x of items) q.remind.run(x.key, at);
     console.log(`Tax reminders: ${items.length} vehicles → work group`);

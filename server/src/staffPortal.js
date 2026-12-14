@@ -122,7 +122,7 @@ import { gReport as g } from './groupTexts.js';
 import { escapeHtml } from './format.js';
 import { getJournal, fixEvent, getTimesheet, getReconcile, getMedia, importHistory } from './journal/api.js';
 import { waStatus, waConfig, waPair, waLogout, observerStatus } from './journal/observer.js';
-import { wabotPortalStatus, wabotPortalSettings, wabotPortalConfig, wabotPortalPair, wabotPortalLogout, wabotSettings, postFleetEvent } from './wabot.js';
+import { wabotPortalStatus, wabotPortalSettings, wabotPortalConfig, wabotPortalPair, wabotPortalLogout, wabotPortalRelink, wabotSettings, postFleetEvent } from './wabot.js';
 import { groupStatusByPlate } from './journal/reconcile.js';
 import { discountsReport, discountsDecide, discountsReview, discountsSettingsRoute, discountProblems, canApprove as canApproveDiscount } from './discounts.js';
 import { prepayProblems, prepayReviewRoute } from './prepayReviews.js';
@@ -1929,6 +1929,7 @@ const ROUTES = {
   'POST /api/staff/wabot/config': signedIn(wabotPortalConfig),
   'POST /api/staff/wabot/pair': signedIn(wabotPortalPair),
   'POST /api/staff/wabot/logout': signedIn(wabotPortalLogout),
+  'POST /api/staff/wabot/relink': signedIn(wabotPortalRelink),
   'GET /api/staff/access': signedIn(accessGet),
   'POST /api/staff/access/role': signedIn(accessRole),
   'POST /api/staff/access/role/delete': signedIn(accessRoleDelete),
