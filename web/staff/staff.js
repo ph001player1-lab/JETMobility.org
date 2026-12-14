@@ -1620,7 +1620,7 @@
    * быстро, после входа в портал, когда страница свободна, браузер заранее скачивает игру и 3D-графику
    * (кроме режима экономии трафика и выбранной 2D-графики). Сама игра при этом не запускается.
    */
-  const GAME_FILES = { game: 'game.js?v=57', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
+  const GAME_FILES = { game: 'game.js?v=58', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
   window.STAFF_GAME_FILES = GAME_FILES;
   let gamePreloaded = false;
   function preloadGame() {
@@ -4757,7 +4757,7 @@
       const id = location.hash.slice(1);
       if (state.user && id !== state.tab && tabs().some((tab) => tab.id === id)) setTab(id, { replace: true });
     });
-    setInterval(() => { if (state.tab === 'journal') journal.tick(); if (state.tab === 'settings' && !document.hidden) settings.tick(); }, 5000);
+    setInterval(() => { if (state.tab === 'journal') journal.tick(); if (state.tab === 'settings' && !document.hidden) settings.tick(); if (state.tab === 'finance') finance.tick(); }, 5000);
     document.addEventListener('input', (event) => {
       if (carCalc.onInput(event)) return;
       if (state.tab === 'journal' && journal.onInput(event)) return;

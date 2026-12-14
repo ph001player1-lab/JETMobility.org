@@ -43,7 +43,7 @@
       ev: new Map(), evFrom: new Map(), calLeft: new Map(), msgOpen: new Set(),
       reason: new Map(), hypEv: new Map(), check: new Set(), no: new Set(), noWhy: new Map(), keep: new Map() };
     // Финансовые вопросы и действия — фильтр «💰 Финансы»
-    const MONEY_HYP = new Set(['pay', 'expense', 'money', 'cash']);
+    const MONEY_HYP = new Set(['pay', 'expense', 'money', 'cash', 'twin']);
     const REASON_TTL = 5 * 60000;
     const NO_WHY = ['saw', 'group', 'data', 'told'];
     // Ответы «ничего не менять»: «Да» по ним — не «внести», а «верно»
@@ -151,6 +151,21 @@
       return `<ul class="an-flist">${li.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`;
     }
     /** Сообщение группы и как его понял ИИ */
+    /** Одни и те же деньги: сумма портала, машина, часть отчёта */
+    function twinVars(d) {
+      const g = d.group || {};
+      const sum = (d.portals || []).reduce((s, p) => s + (Number(p.thb) || 0), 0);
+      return { sum: thb(sum), car: g.plate ? `#${g.plate}` : '—', part: tOr(`an.tw.${d.part}`, d.part || ''), partSum: thb(d.partThb), day: day(g.day) };
+    }
+    /** Записи бухгалтера в портале и отчёт группы рядом: что с чем сравниваем */
+    function twinBlock(x) {
+      const g = x.group || {};
+      const li = (x.portals || []).map((p) => `💵 ${t('an.tw.portal')}: ${thb(p.thb)} · ${t(p.method === 'cash' ? 'an.tw.cash' : 'an.tw.transfer')} · ${[p.by, when(p.at)].filter(Boolean).join(' · ')}`);
+      li.push(`💬 ${t('an.tw.group')}: ${[g.author, when(g.at)].filter(Boolean).join(' · ')} — ${t('an.tw.inReport', { part: tOr(`an.tw.${x.part}`, x.part || ''), sum: thb(x.partThb) })}`);
+      if (x.diff) li.push(`± ${t('an.tw.diff', { sum: thb(Math.abs(x.diff)) })}`);
+      if (x.why?.length) li.push(`🔎 ${whyText(x.why)}`);
+      return `<ul class="an-flist">${li.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>${g.text ? `<p class="muted jr-small an-twtext">«${esc(g.text)}»</p>` : ''}`;
+    }
     function msgBlock(x) {
       const li = [`💬 ${[x.author, when(x.ts)].filter(Boolean).join(' · ')}: «${x.text || ''}»`,
         `🔎 ${actText(x.amount && !x.mode ? 'cash' : 'act', x)}${x.aiWhy ? ` — ${x.aiWhy}` : ''}`];
@@ -239,6 +254,7 @@
       }
       if (kind === 'obs') return t('an.do.obs', { was: recText(d.record), now: recText(d.fix) });
       if (kind === 'act' || kind === 'cash') return actText(kind, d);
+      if (kind === 'twin') return t('an.do.twin', twinVars(d));
       return kind;
     }
 
@@ -310,6 +326,12 @@
         const c = d.vehicleId ? d : list.find((x) => String(x.vehicleId) === String(d.best)) || list[0] || {};
         return { plate: c.plate || '', msg: c.msgId || d.msgId || '', docs: '', cal: false,
           acc: e.date ? { from: addDay(e.date, -1), to: addDay(e.date, 1), kind: 'expense' } : null };
+      }
+      // Одни и те же деньги: отчёт группы и строки бухгалтера ±1 день
+      if (kind === 'twin') {
+        const g = d.group || {};
+        return { plate: g.plate || '', msg: g.id ? String(g.id) : '', docs: '', cal: false,
+          acc: g.day ? { from: addDay(g.day, -1), to: addDay(g.day, 1), kind: 'income' } : null };
       }
       if (kind === 'money') {
         const r = d.rental || {};
@@ -629,6 +651,7 @@
     /** Машина (или сумма) — первая строка короткой карточки */
     function carOf(kind, d) {
       if (d.plate) return car(d);
+      if (kind === 'twin' && d.group?.plate) return `#${d.group.plate}`;
       if (d.c?.plate || d.c?.model) return car(d.c);
       if (d.rental?.plate) return car(d.rental);
       if (d.pay) return thb(d.pay.thb);
@@ -1001,6 +1024,11 @@
         opts = [['fix', t('an.q.obsFix', { rec: recText(x.fix) }), true], ['keep', t('an.q.obsKeep', { rec: recText(x.record) }), false]];
         sums = obsBlock(x);
       }
+      if (h.kind === 'twin') {
+        q = t('an.q.twin', twinVars(x));
+        opts = [['same', t('an.q.twinSame'), true], ['apart', t('an.q.twinApart'), false]];
+        sums = twinBlock(x);
+      }
       if (h.kind === 'cash') {
         q = t('an.q.cash', { at: when(x.ts) });
         opts = [['yes', t('an.q.cashYes', { x: actText('cash', x) }), true], ['no', t('an.q.cashNo'), false]];
@@ -1050,6 +1078,7 @@
       }
       if (h.kind === 'obs') return pick === 'keep' ? t('an.chg.obsKeep') : t('an.chg.obs', { rec: recText(x.fix) });
       if (h.kind === 'cash') return nothing ? t('an.chg.cashNo') : t('an.chg.cash');
+      if (h.kind === 'twin') return pick === 'apart' ? t('an.chg.twinApart') : t('an.chg.twinSame', twinVars(x));
       if (h.kind === 'act') {
         if (x.mode === 'agent') return pick === 'none' ? t('an.chg.agentNone') : t('an.chg.agent', { name: ((x.agents || []).find((a) => String(a.id) === pick) || { name: x.agentName || pick }).name });
         if (x.mode === 'repair_overlap') {
@@ -1212,6 +1241,7 @@
       if (h.kind === 'fleet') return `${plateCar(x)}: ${fleetOpt(x, a)}`;
       if (h.kind === 'obs') return a === 'keep' ? t('an.q.obsKeep', { rec: recText(x.record) }) : t('an.q.obsFix', { rec: recText(x.fix) });
       if (h.kind === 'cash') return a === 'yes' ? t('an.q.cashDone', { x: actText('cash', x) }) : t('an.q.cashNo');
+      if (h.kind === 'twin') return a === 'apart' ? t('an.q.twinApart') : t('an.q.twinSame');
       if (h.kind === 'act') {
         const m = hypModel(h);
         return a === 'no' ? t('an.q.actNo') : m.label(a);

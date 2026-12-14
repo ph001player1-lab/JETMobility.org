@@ -26,6 +26,13 @@
  *  к какой аренде они; через 14 дней без возражений — подтвердилась. Расход: у бухгалтера та же сумма у этой
  *  машины — подтвердился; у другой машины — Аналитик переносит расход на неё (в журнал); неделя — подтвердился.
  * Человек отвязал деньги или поменял машину у расхода — «не подтвердилось» (учёба правила).
+ * 4. Одни и те же деньги (moneyTwins.js): правило склеивает само, если сумма портала точно равна части
+ *  отчёта группы. Остальное — Аналитик: та же машина ±1 день и
+ *  - twin_cur   — та же сумма в валюте (курс посчитан по-разному): 96;
+ *  - twin_sum   — две записи портала вместе — часть отчёта: 93;
+ *  - twin_near  — разница не больше 1,5 %: 92;  twin_close — до 5 %: 85;  twin_far — до 15 %: 75.
+ *  90 и больше — склеивает сам (журнал, «Отменить»); меньше — вопрос «Одни и те же деньги / Разные деньги».
+ *  Склейка через неделю без возражений — подтвердилась; человек разделил — «не подтвердилось».
  * ============================================================================
  */
 import * as db from './db.js';
@@ -37,6 +44,7 @@ import { currentRates } from './finance.js';
 import { listVehicles, getVehicle } from './fleetStore.js';
 import { invalidateFleet } from './fleet.js';
 import { isSold } from './sold.js';
+import { nearTwins, twinMap, linkTwin, splitTwin, clearTwin, twinDecision } from './moneyTwins.js';
 
 const BACK_DAYS = 40;                 // деньги и расходы — за 40 дней
 const CHECK_FROM_DAYS = 1;            // сверка аренды — через день после возврата (успеет отчёт бухгалтера)
@@ -48,9 +56,11 @@ export const CAR_CATEGORIES = new Set(['fuel', 'repair', 'wash', 'insurance', 't
 export const MONEY_RULES = {
   pay_acc: 96, pay_name: 94, pay_amount: 92,
   exp_text: 97, exp_acc: 96, exp_ledger: 93, exp_service: 85,
-  money_check: 60
+  money_check: 60,
+  twin_cur: 96, twin_sum: 93, twin_near: 92, twin_close: 85, twin_far: 75
 };
-export const MONEY_KINDS = new Set(['pay', 'expense', 'money']);
+export const MONEY_KINDS = new Set(['pay', 'expense', 'money', 'twin']);
+const TWIN_OK_MS = 7 * DAY_MS;
 // Слова, по которым модель не узнать (марки, цвета, «тест»)
 const WEAK = new Set(['honda', 'yamaha', 'suzuki', 'kawasaki', 'vespa', 'piaggio', 'bmw', 'ducati', 'triumph', 'harley', 'davidson',
   'haval', 'toyota', 'ford', 'test', 'car', 'bike', 'scooter', 'moto', 'grey', 'gray', 'white', 'black', 'blue', 'red', 'green',
@@ -58,6 +68,7 @@ const WEAK = new Set(['honda', 'yamaha', 'suzuki', 'kawasaki', 'vespa', 'piaggio
 
 const q = {
   moveText: db.raw.prepare('SELECT note, party, by_name FROM cash_moves WHERE id = ?'),
+  moveAlive: db.raw.prepare('SELECT id FROM cash_moves WHERE id = ? AND deleted_at IS NULL'),
   msgText: db.raw.prepare('SELECT text, author_name FROM wa_messages WHERE id = ?'),
   looseExpenses: db.raw.prepare(`SELECT id, date, thb, amount, currency, category, vendor, note, method, by_name, created_at FROM expenses
     WHERE deleted_at IS NULL AND (plate IS NULL OR plate = '') AND vehicle_id IS NULL AND date >= ? ORDER BY date, id`),
@@ -396,8 +407,42 @@ export async function moneyProposals(now, props, hyps, ctx = {}) {
       data: { rental: rentalView(r), ...m } });
     room -= 1;
   }
-  // Вопрос «не сходится», а теперь сходится (или цифры другие) — убрать
-  for (const key of ctx.openKeys || []) if (key.startsWith('money:') && !live.has(key)) ctx.gone?.(key);
+  // 4. Одни и те же деньги в портале и в отчёте группы, которые правило не склеило (суммы чуть разные, две записи)
+  for (const c of nearTwins(Date.parse(`${from}T00:00:00+07:00`))) {
+    const data = twinData(c);
+    const ids = data.portals.map((x) => x.id);
+    const key = `twin:${ids.join('+')}:${data.group.id}`;
+    live.add(key);
+    const target = `twin:${ids.join('+')}`;
+    if (c.conf >= 90) props.push({ key, rule: c.rule, kind: 'twin', target, confidence: c.conf, data });
+    else push({ hyp: { key, rule: c.rule, kind: 'twin', target, confidence: Math.min(c.conf, 80), data } });
+  }
+  // Вопрос «не сходится», а теперь сходится (или цифры другие) — убрать; пара уже склеена или разделена — тоже
+  for (const key of ctx.openKeys || []) if ((key.startsWith('money:') || key.startsWith('twin:')) && !live.has(key)) ctx.gone?.(key);
+}
+
+/* ------------------------------------------------------------ 4. Одни и те же деньги */
+
+/** Для вопроса и журнала: записи портала, отчёт группы, какая часть и разница */
+function twinData(c) {
+  const g = c.group;
+  return {
+    portals: c.portals.map((p) => ({ id: Number(String(p.id).slice(2)), at: p.ts, day: bangkokDay(p.at), thb: round(p.m.moneyIn), by: p.author || '',
+      method: p.m.cashLike ? 'cash' : 'transfer', plate: p.m.plates[0]?.plate || '', what: p.m.deposit > 0 ? 'deposit' : p.m.rent > 0 ? 'rent' : 'extras' })),
+    group: { id: String(g.id), at: g.ts, day: bangkokDay(g.at), kind: g.kind, author: g.author_name || g.author || '', plate: g.m.plates[0]?.plate || '',
+      total: round(g.m.moneyIn), revenue: round(g.m.revenue), deposit: round(g.m.deposit), text: String(g.text || '').slice(0, 700) },
+    part: c.part, partThb: c.partThb, diff: c.diff, why: c.why
+  };
+}
+
+/** Пара ещё не решена: записи портала есть и не склеены, отчёт есть, «разные деньги» никто не отмечал */
+function twinValid(d) {
+  const map = twinMap();
+  if (!map.groups.has(String(d.group?.id))) return false;
+  return (d.portals || []).every((p) => {
+    const row = q.moveAlive.get(p.id);
+    return row && !map.byPortal.has(p.id) && twinDecision(p.id, d.group.id)?.state !== 'apart';
+  });
 }
 
 /* ------------------------------------------------------------ Сделать, отменить, ответ */
@@ -410,6 +455,7 @@ export function moneyStillValid(p) {
     const e = q.expense.get(d.expense?.id);
     return Boolean(e && !e.deleted_at && !String(e.plate || '').trim() && !e.vehicle_id);
   }
+  if (p.kind === 'twin') return twinValid(p.data || {});
   return p.kind === 'money';
 }
 
@@ -429,6 +475,10 @@ export function moneyApply(p, by) {
     if (ok) invalidateFleet();
     return ok;
   }
+  if (p.kind === 'twin') {
+    for (const x of d.portals) linkTwin(x.id, d.group.id, d.part, 'analyst', by?.name || 'Аналитик');
+    return true;
+  }
   return false;
 }
 
@@ -440,13 +490,15 @@ export function moneyUndo(kind, d) {
     if (ok) invalidateFleet();
     return ok;
   }
+  if (kind === 'twin') return (d.portals || []).map((x) => clearTwin(x.id, d.group.id)).some(Boolean);
   return false;
 }
 
 export const MONEY_ANSWERS = {
   pay: (h, a) => a === 'none' || (h.data.rentals || []).some((r) => r.key === a),
   expense: (h, a) => a === 'none' || (h.data.cars || []).some((c) => String(c.vehicleId) === a),
-  money: (h, a) => a === 'ok' || (['contract', 'group', 'portal', 'acc'].includes(a) && h.data[a === 'portal' ? 'received' : a] != null)
+  money: (h, a) => a === 'ok' || (['contract', 'group', 'portal', 'acc'].includes(a) && h.data[a === 'portal' ? 'received' : a] != null),
+  twin: (h, a) => ['same', 'apart'].includes(a)
 };
 
 const financier = async () => {
@@ -473,6 +525,15 @@ export async function moneyDecide(h, a, staff, by) {
     if (!v || q.setExpenseCar.run(v.plate, v.id, d.expense.id).changes !== 1) throw new HttpError(409, 'gone');
     invalidateFleet();
     return true;
+  }
+  if (h.kind === 'twin') {
+    if (!twinValid(d)) throw new HttpError(409, 'gone');
+    // «Разные деньги» — правило эту пару больше не склеивает; «одни и те же» — считать один раз, по отчёту группы
+    for (const x of d.portals) {
+      if (a === 'same') linkTwin(x.id, d.group.id, d.part, 'human', by.name);
+      else splitTwin(x.id, d.group.id, by.name);
+    }
+    return a === 'same';
   }
   if (h.kind === 'money') {
     // Суммы Аналитик не меняет: задача финансисту исправить остальное
@@ -550,6 +611,12 @@ export async function moneyVerdict(a, d, now = Date.now(), cache = {}) {
     if (now - Date.parse(a.applied_at || a.at) > EXP_OK_MS) return { verdict: 'ok' };
     return { verdict: null };
   }
+  if (a.kind === 'twin') {
+    // Человек разделил («разные деньги») или отменил склейку — не подтвердилось; неделя без возражений — подтвердилась
+    if ((d.portals || []).some((x) => twinDecision(x.id, d.group.id)?.state !== 'linked')) return { verdict: 'wrong' };
+    if (now - Date.parse(a.applied_at || a.at) > TWIN_OK_MS) return { verdict: 'ok' };
+    return { verdict: null };
+  }
   return { verdict: null };
 }
 
@@ -558,6 +625,10 @@ export function moneyWhat(kind, d) {
   if (kind === 'pay') return [thbRu(d.pay?.thb), d.pay?.who, dmy(d.pay?.day)].filter(Boolean).join(' · ');
   if (kind === 'expense') return [thbRu(d.expense?.thb), d.expense?.category, dmy(d.expense?.date)].filter(Boolean).join(' · ');
   if (kind === 'money') return [d.rental?.model, d.rental?.plate ? `#${d.rental.plate}` : '', `${dmy(d.rental?.fromDay)}–${dmy(d.rental?.toDay)}`].filter(Boolean).join(' ');
+  if (kind === 'twin') {
+    const sum = (d.portals || []).reduce((s, x) => s + (x.thb || 0), 0);
+    return [thbRu(sum), d.group?.plate ? `#${d.group.plate}` : '', dmy(d.group?.day)].filter(Boolean).join(' · ');
+  }
   return '';
 }
 

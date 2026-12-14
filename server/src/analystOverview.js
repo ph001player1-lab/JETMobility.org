@@ -48,7 +48,7 @@ const TEXTS = {
     'w.link': 'бронь {car} → заявка #{req}', 'w.linkNone': 'бронь {car} — к какой заявке?', 'w.merge': 'объединить заявки {list} в #{main}',
     'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: какое значение {field}?',
     'w.pay': 'деньги {what} → аренда {car}', 'w.payAsk': 'деньги {what} — к какой аренде?', 'w.expense': 'расход {what} → {car}', 'w.expenseAsk': 'расход {what} — на какую машину?',
-    'w.money': 'аренда {what}: какая сумма верна?', 'w.portal': '{car}: «Верно: портал»', 'w.svcDone': '{car}: ремонт снят с {at}',
+    'w.money': 'аренда {what}: какая сумма верна?', 'w.twin': '{what}: в портале и в отчёте группы — одни и те же деньги', 'w.twinAsk': '{what}: в портале и в отчёте группы — одни и те же деньги?', 'w.portal': '{car}: «Верно: портал»', 'w.svcDone': '{car}: ремонт снят с {at}',
     'h.needsCheck': '⏳ сверит группу, портал и Автопрокат через 3 рабочих часа после расхождения: уверен — исправит сам, нет — спросит вас',
     'h.wsExtended': '⏳ спросит в рабочей группе, продлили ли аренду; ответ «да» — внесёт продление',
     'h.notIssued': '⏳ спросит в рабочей группе, выдали ли технику — не раньше 12:00 следующего дня',
@@ -101,7 +101,7 @@ const TEXTS = {
     'w.link': 'booking {car} → request #{req}', 'w.linkNone': 'booking {car} — which request?', 'w.merge': 'merge requests {list} into #{main}',
     'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: which {field}?',
     'w.pay': 'money {what} → rental {car}', 'w.payAsk': 'money {what} — which rental?', 'w.expense': 'expense {what} → {car}', 'w.expenseAsk': 'expense {what} — which vehicle?',
-    'w.money': 'rental {what}: which sum is right?', 'w.portal': '{car}: «Correct: portal»', 'w.svcDone': '{car}: repair ended at {at}',
+    'w.money': 'rental {what}: which sum is right?', 'w.twin': '{what}: the portal entry and the group report are the same money', 'w.twinAsk': '{what}: are the portal entry and the group report the same money?', 'w.portal': '{car}: «Correct: portal»', 'w.svcDone': '{car}: repair ended at {at}',
     'h.needsCheck': '⏳ will check the group, portal and Avtoprokat 3 working hours after the mismatch: sure — fixes it, not sure — asks you',
     'h.wsExtended': '⏳ will ask the work group whether the rental was extended; «yes» — enters the extension',
     'h.notIssued': '⏳ will ask the work group whether the vehicle was issued — not before 12:00 next day',
@@ -154,7 +154,7 @@ const TEXTS = {
     'w.link': 'การจอง {car} → คำขอ #{req}', 'w.linkNone': 'การจอง {car} — คำขอไหน?', 'w.merge': 'รวมคำขอ {list} เข้า #{main}',
     'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: {field} ค่าไหน?',
     'w.pay': 'เงิน {what} → การเช่า {car}', 'w.payAsk': 'เงิน {what} — การเช่าไหน?', 'w.expense': 'ค่าใช้จ่าย {what} → {car}', 'w.expenseAsk': 'ค่าใช้จ่าย {what} — รถคันไหน?',
-    'w.money': 'การเช่า {what}: ยอดไหนถูก?', 'w.portal': '{car}: «ถูก: พอร์ทัล»', 'w.svcDone': '{car}: จบการซ่อมเมื่อ {at}',
+    'w.money': 'การเช่า {what}: ยอดไหนถูก?', 'w.twin': '{what}: รายการในพอร์ทัลกับรายงานกลุ่มเป็นเงินก้อนเดียวกัน', 'w.twinAsk': '{what}: รายการในพอร์ทัลกับรายงานกลุ่มเป็นเงินก้อนเดียวกันไหม?', 'w.portal': '{car}: «ถูก: พอร์ทัล»', 'w.svcDone': '{car}: จบการซ่อมเมื่อ {at}',
     'h.needsCheck': '⏳ จะตรวจกลุ่ม พอร์ทัล และ Avtoprokat หลังไม่ตรงกัน 3 ชั่วโมงทำงาน: มั่นใจ — แก้เอง ไม่มั่นใจ — ถามคุณ',
     'h.wsExtended': '⏳ จะถามในกลุ่มงานว่าต่อการเช่าไหม ตอบ «ใช่» — บันทึกการต่อ',
     'h.notIssued': '⏳ จะถามในกลุ่มงานว่าส่งรถแล้วไหม — ไม่ก่อน 12:00 วันถัดไป',
@@ -257,6 +257,7 @@ function hypWhat(kind, d, tx, car) {
     return c ? tx.t('w.expense', { what: moneyWhat('expense', d), car: carOf(c) }) : tx.t('w.expenseAsk', { what: moneyWhat('expense', d) });
   }
   if (kind === 'money') return tx.t('w.money', { what: moneyWhat('money', d) });
+  if (kind === 'twin') return tx.t('w.twinAsk', { what: moneyWhat('twin', d) });
   if (kind === 'fleet') return fleetWhat(d, d.best, tx);
   if (kind === 'obs') return tx.t('w.obs', { at: tx.at(d.ts), car: carOf(d) || '—' });
   if (kind === 'act' || kind === 'cash') return actWhat(kind, d, tx);
@@ -295,6 +296,7 @@ function actionWhat(kind, d, tx) {
   if (kind === 'field') return tx.t('w.field', { car: carOf(d), field: tx.field(d.field), value: valueOf(d.field, d.value) });
   if (kind === 'pay') return tx.t('w.pay', { what: moneyWhat('pay', d), car: carOf(d.rental || {}) });
   if (kind === 'expense') return tx.t('w.expense', { what: moneyWhat('expense', d), car: carOf(d) });
+  if (kind === 'twin') return tx.t('w.twin', { what: moneyWhat('twin', d) });
   if (kind === 'obs') return tx.t('w.obsFixed', { at: tx.at(d.ts), car: carOf(d) || '—' });
   if (kind === 'act' || kind === 'cash') return actWhat(kind, d, tx, true);
   return '';
@@ -346,6 +348,7 @@ function keysOf(kind, target, d) {
   if (kind === 'pay') car(d.rental?.plate || (d.rentals || []).find((r) => r.key === d.best)?.plate);
   if (kind === 'expense') car(d.plate || (d.cars || []).find((c) => String(c.vehicleId) === String(d.best))?.plate);
   if (kind === 'money') car(d.rental?.plate);
+  if (kind === 'twin') car(d.group?.plate);
   return [...out];
 }
 

@@ -1888,7 +1888,8 @@ export const MIGRATIONS = [
   { version: 57, name: 'Аналитик проверяет записи Наблюдателя: итог по каждому сообщению', up: analystObserverChecks },
   { version: 58, name: '📚 Правила компании: страховка мотоциклов и скутеров (Por Ror Bor)', up: insuranceRule },
   { version: 59, name: 'Аналитик читает фото рабочей группы: приборная панель, техпаспорт', up: analystPhotoReads },
-  { version: 60, name: 'Финансы: рыночная оценка техники, своя оценка, баланс по дням', up: balanceAndValues }
+  { version: 60, name: 'Финансы: рыночная оценка техники, своя оценка, баланс по дням', up: balanceAndValues },
+  { version: 61, name: 'Финансы: одни и те же деньги в портале и в отчёте группы (склейка и «разные деньги»)', up: moneyTwinsTable }
 ];
 
 /**
@@ -2532,6 +2533,27 @@ function balanceAndValues(db) {
       rates TEXT,
       at    TEXT NOT NULL
     );
+  `);
+}
+
+/**
+ * Миграция 61: запись «＋ Операция» в портале и отчёт рабочей группы — одни и те же деньги (moneyTwins.js).
+ * Правило склеивает само; здесь — только решения: 'linked' (склеил Аналитик или человек), 'apart' (разные деньги).
+ */
+function moneyTwinsTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS money_twins (
+      portal_id INTEGER NOT NULL,
+      group_id  TEXT NOT NULL,
+      state     TEXT NOT NULL,
+      part      TEXT,
+      src       TEXT NOT NULL,
+      by_name   TEXT,
+      note      TEXT,
+      at        TEXT NOT NULL,
+      PRIMARY KEY (portal_id, group_id)
+    );
+    CREATE INDEX IF NOT EXISTS money_twins_group ON money_twins (group_id);
   `);
 }
 

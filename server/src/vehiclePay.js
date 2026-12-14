@@ -12,6 +12,7 @@ import * as db from './db.js';
 import { activeMoves } from './cashMoves.js';
 import { moneyOf, currentRates } from './finance.js';
 import { plateKey } from './fleet.js';
+import { twinMap } from './moneyTwins.js';
 
 let groupRows = null;
 const groupStmt = () => groupRows || (groupRows = db.raw.prepare(`SELECT m.id, m.ts, m.kind, m.author, m.author_name, m.text, m.data, p.plate FROM wa_message_plates p JOIN wa_messages m ON m.id = p.message_id
@@ -28,10 +29,14 @@ const expenseStmt = () => expenseRows || (expenseRows = db.raw.prepare('SELECT *
 export function vehiclePayments(v) {
   const key = plateKey(v.plate);
   const items = [];
+  const { byPortal } = twinMap();
   for (const m of activeMoves()) {
     if (m.vehicle_id !== v.id && plateKey(m.plate) !== key) continue;
+    // Запись бухгалтера, которую подтверждает отчёт группы: показываем отметкой, в суммы не идёт (twin.counted)
+    const t = byPortal.get(m.id);
     items.push({ at: m.at, src: 'portal', kind: m.kind, category: m.category, thb: m.dir === 'in' ? m.thb : -m.thb, method: m.method, who: m.by_name || m.by_email, note: m.note || '',
-      moveId: m.id, opId: m.op_id || null, eventId: m.event_id || null, contractId: m.contract_id || null });
+      moveId: m.id, opId: m.op_id || null, eventId: m.event_id || null, contractId: m.contract_id || null,
+      ...(t ? { twin: { groupId: t.groupId, part: t.part, src: t.src, counted: Boolean(t.cover.moneyIn) } } : {}) });
   }
   for (const e of expenseStmt().all(v.id, v.plate)) {
     items.push({ at: e.created_at, src: 'expense', kind: 'expense', category: e.category, thb: -e.thb, method: e.method, who: e.by_name || e.by_email, note: [e.vendor, e.note].filter(Boolean).join(' — '), expenseId: e.id });

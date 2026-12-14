@@ -178,7 +178,8 @@ function rowOfCard(c, ctx) {
   const expected = past && !(f.contract?.data?.total > 0)
     ? (past.price > 0 ? { thb: past.price, src: 'past', price: null } : { thb: 0, src: 'past_free', price: null, note: past.reason || '' })
     : expectedOf(f, charged, f.contract?.data?.total > 0 || charged > 0 || f.bookingTotal ? null : tariffOf(ctx.pricing, firstPlate, fromDay, toDay));
-  const portal = [...f.items, ...f.bookingItems].filter((x) => x.src === 'portal' && x.category !== 'deposit').reduce((s, x) => s + x.thb, 0);
+  // Запись бухгалтера, которую подтверждает отчёт группы, — те же деньги (moneyTwins.js): один раз
+  const portal = [...f.items, ...f.bookingItems].filter((x) => x.src === 'portal' && x.category !== 'deposit' && !x.twin?.counted).reduce((s, x) => s + x.thb, 0);
   const bookingGroup = f.bookingItems.filter((x) => x.src === 'group' && x.category !== 'deposit' && x.thb > 0).reduce((s, x) => s + x.thb, 0);
   const key = `d${c.id}`;
   const linked = ctx.linkedTo.get(key) || [];

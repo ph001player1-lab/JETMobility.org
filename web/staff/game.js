@@ -4584,9 +4584,9 @@ function balanceSection(s) {
   const flow = (n) => `${n > 0 ? '+' : ''}${money(n)}`;
   const link = portal && portal.openTarget ? ` <button type="button" class="gm-link" data-gm-act="balance">${trRu('подробно')} →</button>` : '';
   return `<section><h4>💼 ${trRu('Баланс')} <small>${trRu('предварительно')}</small>${link}</h4><p>`
-    + `💵 ${trRu('Свободные деньги:')} <b>${usd(s.free)}</b> <small>(${money(s.free)})</small><br>`
-    + `🏛 ${trRu('Собственный капитал:')} <b>${usd(s.equity)}</b> <small>(${money(s.equity)})</small><br>`
-    + `<small>${trRu('Деньги')} ${usd(s.money)} · ${trRu('дебиторка')} ${usd(s.recv)}${s.old ? ` (⚠ >30 ${trRu('дн')}: ${usd(s.old)})` : ''}<br>${trRu('Пассивы')} ${usd(s.liab)} · ${trRu('техника')} ${usd(s.vehicles)}</small><br>`
+    + `💵 ${trRu('Свободные деньги:')} <b>${money(s.free)}</b>${s.usd ? ` <small>(${usd(s.free)})</small>` : ''}<br>`
+    + `🏛 ${trRu('Собственный капитал:')} <b>${money(s.equity)}</b>${s.usd ? ` <small>(${usd(s.equity)})</small>` : ''}<br>`
+    + `<small>${trRu('Деньги')} ${money(s.money)} · ${trRu('дебиторка')} ${money(s.recv)}${s.old ? ` (⚠ >30 ${trRu('дн')}: ${money(s.old)})` : ''}<br>${trRu('Пассивы')} ${money(s.liab)} · ${trRu('техника')} ${money(s.vehicles)}</small><br>`
     + `📈 ${trRu('Поток сегодня:')} <b>${flow(s.today?.change || 0)}</b> <small>(${trRu('от работы')} ${flow(s.today?.work || 0)})</small><br>`
     + `📅 ${trRu('Поток за месяц:')} <b>${flow(s.month?.change || 0)}</b> <small>(${trRu('тот же период раньше')} ${flow(s.before?.change || 0)})</small>`
     + `${s.loansDue ? `<br>🏦 ${trRu('Кредиты к оплате до конца месяца:')} <b>${money(s.loansDue)}</b>` : ''}</p></section>`;
@@ -4899,8 +4899,8 @@ const MONEY_LABEL = { free: trRu('Свободные деньги'), equity: trR
 function moneyHtml() {
   const d = DESK.data;
   if (!d || !d.money.length) return '';
-  // Свободные деньги и капитал (владелец, админ) — в долларах, баты в подсказке
-  return d.money.map((m) => `<span class="gm-m"${m.usd !== undefined && m.usd !== null ? ` title="${esc(money(m.v))}"` : ''}><small>${esc(MONEY_LABEL[m.k] || m.k)}</small><b class="${m.k === 'income' ? 'gm-big' : ''}">${m.v === null || m.v === undefined ? '—' : m.usd !== undefined && m.usd !== null ? usdText(m.usd) : (m.k === 'today' && m.v > 0 ? '+' : '') + money(m.v)}</b></span>`).join('');
+  // Свободные деньги и капитал (владелец, админ) — в батах, доллары в подсказке
+  return d.money.map((m) => `<span class="gm-m"${m.usd !== undefined && m.usd !== null ? ` title="${esc(usdText(m.usd))}"` : ''}><small>${esc(MONEY_LABEL[m.k] || m.k)}</small><b class="${m.k === 'income' ? 'gm-big' : ''}">${m.v === null || m.v === undefined ? '—' : (m.k === 'today' && m.v > 0 ? '+' : '') + money(m.v)}</b></span>`).join('');
 }
 
 /* --- «Входящие»: одна очередь на всё --- */

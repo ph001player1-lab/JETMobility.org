@@ -18,7 +18,8 @@
     const tr = (s, p) => window.trRu(s, p);
     const st = {
       view: ['today', 'month', 'prev'].includes(read(VIEW_KEY, 'today')) ? read(VIEW_KEY, 'today') : 'today',
-      cur: read(CUR_KEY, 'usd') === 'thb' ? 'thb' : 'usd',
+      // По умолчанию баты, доллары рядом мелко (выбор «$» запоминается)
+      cur: read(CUR_KEY, 'thb') === 'usd' ? 'usd' : 'thb',
       data: null, values: null, loading: false, failed: false, open: null, flowOpen: null, msg: null, ownFor: null, seq: 0
     };
     const fmtNum = new Intl.NumberFormat(window.STAFF_LOCALE || 'ru-RU', { maximumFractionDigits: 0 });
@@ -162,7 +163,7 @@
       if (!ctx.isBoss?.()) return '';
       const views = [['today', tr('Сегодня')], ['month', tr('Месяц')], ['prev', tr('Прошлый месяц')]]
         .map(([id, label]) => `<button type="button" class="chip" data-bal-view="${id}" aria-pressed="${st.view === id}">${esc(label)}</button>`).join('');
-      const curs = [['usd', '$'], ['thb', '฿']].map(([id, label]) => `<button type="button" class="chip" data-bal-cur="${id}" aria-pressed="${st.cur === id}">${label}</button>`).join('');
+      const curs = [['thb', '฿'], ['usd', '$']].map(([id, label]) => `<button type="button" class="chip" data-bal-cur="${id}" aria-pressed="${st.cur === id}">${label}</button>`).join('');
       const head = `<div class="fin-bal__head"><h2>💼 ${tr('Баланс и денежный поток')}</h2><div class="chips">${views}</div><div class="chips">${curs}</div></div>`;
       if (st.failed) return `<section class="fin-bal" id="fin-balance">${head}<div class="empty">${tr('Не удалось загрузить баланс.')}</div></section>`;
       if (!st.data) return `<section class="fin-bal" id="fin-balance">${head}<div class="empty">${tr('Загружаем…')}</div></section>`;

@@ -117,12 +117,24 @@
       return [monthStart, today];
     }
 
+    /** Кассы и итоги баланса сейчас (плитки сверху) */
+    function loadNow() {
+      st.nowAt = Date.now();
+      api('/finance/now').then((x) => { st.now = x; ctx.rerender(); }).catch(() => null);
+    }
+
+    /** Раз в 5 секунд, пока вкладка открыта: плитки — раз в минуту, как в «Игре» (цифры не расходятся) */
+    function tick() {
+      if (document.hidden || !st.nowAt || Date.now() - st.nowAt < 60000) return;
+      loadNow();
+    }
+
     /** Вкладка открылась: кассы, сверка с бухгалтером (сегодня — если день не выбирали) и разделы за период */
     function load() {
       daily?.load();
       rent?.load();
       bal?.load();
-      api('/finance/now').then((x) => { st.now = x; ctx.rerender(); }).catch(() => null);
+      loadNow();
       loadAgentPay();
       loadRecon();
       return loadPeriod();
@@ -868,11 +880,11 @@
       const usd = (n) => (s?.usd ? `${num(n / s.usd)} $` : baht(n));
       const cash = s ? `
         <button type="button" class="stat fin-tile fin-tile--link${s.free < 0 ? ' fin-tile--bad' : ''}" data-fin-go="balance">
-          <div class="stat__label">${trRu('💼 Свободные деньги')}</div><div class="stat__value">${esc(usd(s.free))}</div>
-          <div class="muted jr-small">${esc(baht(s.free))} · ${trRu('деньги')} ${esc(usd(s.money))} · ${trRu('дебиторка')} ${esc(usd(s.recv))}${s.old ? ` (⚠ >30 ${trRu('дн')}: ${esc(usd(s.old))})` : ''}</div></button>
+          <div class="stat__label">${trRu('💼 Свободные деньги')}</div><div class="stat__value">${esc(baht(s.free))}</div>
+          <div class="muted jr-small">${s.usd ? `${esc(usd(s.free))} · ` : ''}${trRu('деньги')} ${esc(baht(s.money))} · ${trRu('дебиторка')} ${esc(baht(s.recv))}${s.old ? ` (⚠ >30 ${trRu('дн')}: ${esc(baht(s.old))})` : ''}</div></button>
         <button type="button" class="stat fin-tile fin-tile--link${s.equity < 0 ? ' fin-tile--bad' : ''}" data-fin-go="balance">
-          <div class="stat__label">${trRu('🏛 Собственный капитал')}</div><div class="stat__value">${esc(usd(s.equity))}</div>
-          <div class="muted jr-small">${esc(baht(s.equity))} · ${trRu('пассивы')} ${esc(usd(s.liab))} · ${trRu('техника')} ${esc(usd(s.vehicles))}${s.usd ? ` · 1 $ = ${esc(String(Math.round(s.usd * 100) / 100))} ฿` : ''}</div></button>`
+          <div class="stat__label">${trRu('🏛 Собственный капитал')}</div><div class="stat__value">${esc(baht(s.equity))}</div>
+          <div class="muted jr-small">${s.usd ? `${esc(usd(s.equity))} · ` : ''}${trRu('пассивы')} ${esc(baht(s.liab))} · ${trRu('техника')} ${esc(baht(s.vehicles))}${s.usd ? ` · 1 $ = ${esc(String(Math.round(s.usd * 100) / 100))} ฿` : ''}</div></button>`
         : `${tile(trRu('💰 Операционная касса'), baht(f.cashToday), ai ? `${trRu('в сейфе офиса')} ${baht(f.office?.op)}, ${trRu('на руках у сотрудников')} ${baht(f.onHand?.op)}` : trRu('наличный приход за сегодня (ИИ-касса ещё не заполнена)'))}
         ${tile(trRu('🔒 Залоговая касса'), baht(f.depositsHeld), ai ? `${trRu('в залоговом сейфе')} ${baht(f.office?.dep)}, ${trRu('на руках')} ${baht(f.onHand?.dep)}` : trRu('залоги на руках по отчётам группы'))}`;
       return `<div class="stats fin-tiles fin-now">
@@ -1556,9 +1568,16 @@
         }
         if (o.deposit) parts.push(`${trRu('залог')} ${baht(o.deposit)}`);
         if (o.moneyOut) parts.push(`${trRu('возвращено')} ${baht(o.moneyOut)}`);
+        // Запись портала, которая подтверждает отчёт группы: деньги посчитаны по отчёту
+        if (o.twin && !parts.length) parts.push(`${baht(o.twin.thb)} — ${trRu('подтверждает отчёт группы')} (${twinPart(o.twin.part)})`);
+        else if (o.twin) parts.push(trRu('подтверждает отчёт группы'));
+        const ok = o.confirmed?.length ? o.confirmed : null;
+        const okSum = ok ? ok.reduce((x, c) => x + (Number(c.thb) || 0), 0) : 0;
+        const okLine = ok ? `<div class="fin-op__ok">✓ ${trRu('подтверждено:')} ${ok.map((c) => `${esc(c.by || '—')} ${esc(baht(c.thb))} ${c.method === 'cash' ? trRu('наличными') : trRu('переводом')}`).join(', ')}${
+          o.moneyIn > 0 && okSum < o.moneyIn - 1 ? ` · <b>${trRu('подтверждено')} ${esc(baht(okSum))} ${trRu('из')} ${esc(baht(o.moneyIn))}</b>` : ''}</div>` : '';
         return `<li>
           <div><span class="jr-kind jr-kind--task">${esc(KIND[o.kind] || o.kind)}</span>${String(o.id).startsWith('pm') ? (' <span class="pill">＋ ' + trRu('Операция') + '</span>') : ''} <span class="muted">${esc(when(o.ts))} · ${esc(o.author)}</span> ${plates(o.plates)}</div>
-          <div class="fin-op__money">${esc(parts.join(' · '))}${o.receiver ? ` <span class="muted">— ${trRu('принял(а)')} ${esc(o.receiver)}</span>` : ''}</div>
+          <div class="fin-op__money">${esc(parts.join(' · '))}${o.receiver ? ` <span class="muted">— ${trRu('принял(а)')} ${esc(o.receiver)}</span>` : ''}</div>${okLine}
           ${String(o.id).startsWith('pm') ? (st.receipts?.canDelete ? `<button type="button" class="link jr-small fin-less" data-fin-moneydel="${esc(o.id)}">${trRu('удалить ошибочную запись')}</button>` : '') : journalLink(o.plates[0], trRu('Открыть в журнале'))}
         </li>`;
       }).join('');
@@ -1567,12 +1586,60 @@
     }
 
     /** Деньги записаны в портале и ещё раз отчётом в группе — проверить и лишнее отметить в журнале */
+    // Часть отчёта группы, которую подтверждает запись портала
+    const TWIN_PART = {
+      rent: 'аренда', deposit: 'залог', revenue: 'выручка', in: 'весь приход', prepaid: 'предоплата', booking_received: 'предоплата',
+      extras: 'допы', total: 'весь отчёт', net: 'отчёт без залога', received: 'получено', other: 'прочее', rent_delivery: 'аренда с доставкой',
+      extension: 'продление', extra_received: 'доплата', delivery: 'доставка', pickup_fee: 'забор', helmet_fee: 'шлемы', box: 'бокс',
+      child_seat: 'детское кресло', overtime: 'переработка', fuel_fee: 'бензин'
+    };
+    const TWIN_SRC = { rule: 'само', analyst: 'Аналитик', human: 'вручную' };
+    const twinPart = (p) => trRu(TWIN_PART[p] || 'часть отчёта');
+    const twinBtn = (action, x, label, ghost) => `<button type="button" class="btn btn--small${ghost ? ' btn--ghost' : ''}" data-fin-twin="${action}"
+      data-p="${esc(x.portalId)}" data-g="${esc(x.groupId)}" data-part="${esc(x.part || 'in')}">${trRu(label)}</button>`;
+
+    /** Пары «портал + отчёт группы»: под вопросом (кнопки) и склеенные (посчитаны один раз) */
     function renderDuplicates(d) {
       const list = d.duplicates || [];
-      if (!list.length) return '';
-      return `<div class="fin-warn fin-dup" data-fin-dup>⚠️ <b>${trRu('Возможно, деньги записаны дважды')}</b> — ${trRu('в портале и ещё раз отчётом в группе (та же машина и сумма):')}
-        <ul>${list.map((x) => `<li><span class="plate">#${esc(x.plate)}</span> ${esc(baht(x.thb))} · ${trRu('в портале:')} ${esc(x.portalBy || '—')}, ${esc(when(x.portalAt))} · ${trRu('в группе:')} ${esc(x.author || '—')}, ${esc(when(x.at))}</li>`).join('')}</ul>
-        <span class="muted jr-small">${trRu('Если это одна и та же оплата — отметьте отчёт группы «не учитывать» в «Журнале». Портал сам пишет такие отчёты в группу, сотрудникам дублировать их не нужно.')}</span></div>`;
+      const glued = d.glued || [];
+      const can = Boolean(d.canTwins);
+      const msg = st.twinMsg ? `<div class="fin-twin__msg">${esc(st.twinMsg.text)}${st.twinMsg.undo && can
+        ? ` <button type="button" class="link" data-fin-twin="clear" data-p="${esc(st.twinMsg.undo.p)}" data-g="${esc(st.twinMsg.undo.g)}">↩ ${trRu('Отменить')}</button>` : ''}</div>` : '';
+      let html = '';
+      if (list.length) {
+        html += `<div class="fin-warn fin-dup" data-fin-dup>⚠️ <b>${trRu('Возможно, деньги записаны дважды')}</b> — ${trRu('в портале и ещё раз отчётом в группе (та же машина и сумма):')}
+          <ul>${list.map((x) => `<li><span class="plate">#${esc(x.plate)}</span> ${esc(baht(x.thb))} (${esc(twinPart(x.part))}) · ${trRu('в портале:')} ${esc(x.portalBy || '—')}, ${esc(when(x.portalAt))} · ${trRu('в группе:')} ${esc(x.author || '—')}, ${esc(when(x.at))}
+            ${can ? `<span class="fin-twin__btns">${twinBtn('same', x, 'Одни и те же деньги')} ${twinBtn('apart', x, 'Это разные деньги', true)}</span>` : ''}</li>`).join('')}</ul>
+          <span class="muted jr-small">${can
+    ? trRu('«Одни и те же деньги» — портал посчитает их один раз, по отчёту группы. «Это разные деньги» — пара больше не показывается.')
+    : trRu('Решает владелец, админ или бухгалтер.')}</span>${msg}</div>`;
+      }
+      if (glued.length) {
+        const more = d.gluedCount > glued.length ? ` <span class="muted">(${trRu('показаны последние')} ${glued.length})</span>` : '';
+        html += `<details class="fin-glued"${st.gluedOpen ? ' open' : ''} data-fin-glued><summary>✓ <b>${trRu('Склеено:')} ${d.gluedCount}</b> · ${esc(baht(d.gluedSum))} —
+          ${trRu('запись бухгалтера в портале подтверждает отчёт группы, деньги посчитаны один раз')}</summary>
+          <ul>${glued.map((x) => `<li><span class="plate">#${esc(x.plate)}</span> ${esc(baht(x.thb))} (${esc(twinPart(x.part))}${x.partThb && Math.abs(x.partThb - x.thb) > 1 ? ` ${esc(baht(x.partThb))}` : ''})
+            · ${trRu('в портале:')} ${esc(x.portalBy || '—')}, ${esc(when(x.portalAt))} · ${trRu('в группе:')} ${esc(x.author || '—')}, ${esc(when(x.at))}
+            <span class="pill">${esc(trRu(TWIN_SRC[x.src] || x.src))}</span>${x.approx ? ` <span class="pill">${trRu('≈ сумма отличается')}</span>` : ''}
+            ${can ? ` ${twinBtn('apart', x, 'Это разные деньги', true)}` : ''}</li>`).join('')}</ul>${more}${list.length ? '' : msg}</details>`;
+      } else if (!list.length && msg) html += msg;
+      return html;
+    }
+
+    /** Решение по паре: одни и те же / разные / отменить */
+    async function twinDecide(btn) {
+      const action = btn.dataset.finTwin;
+      const p = btn.dataset.p;
+      const g = btn.dataset.g;
+      btn.disabled = true;
+      try {
+        await send('/finance/twins', JSON.stringify({ action, portalId: p, groupId: g, part: btn.dataset.part }), 'application/json');
+        const text = { same: trRu('Сохранено: одни и те же деньги, посчитаны один раз.'), apart: trRu('Сохранено: это разные деньги.'), clear: trRu('Решение отменено.') }[action];
+        st.twinMsg = { text, undo: action === 'clear' ? null : { p, g } };
+      } catch (err) {
+        st.twinMsg = { text: `${trRu('Не получилось сохранить')}${err?.code ? ` (${err.code})` : ''}` };
+      }
+      load();
     }
 
     /** Набранное в «Закрытии дня» не теряется, когда экран обновляется сам; курсор — на месте */
@@ -1638,6 +1705,10 @@
       if (sort) { st.sort = sort.dataset.finSort; ctx.rerender(); return true; }
       const all = el.closest('[data-fin-all]');
       if (all) { st[all.dataset.finAll] = true; ctx.rerender(); return true; }
+      const twin = el.closest('[data-fin-twin]');
+      if (twin) { twinDecide(twin); return true; }
+      const gl = el.closest('[data-fin-glued] > summary');
+      if (gl) { st.gluedOpen = !gl.parentElement.open; return false; }
       const dec = el.closest('[data-fin-decide]');
       if (dec) { const [id, ok] = dec.dataset.finDecide.split(':'); dec.disabled = true; decide(Number(id), ok === '1'); return true; }
       const rev = el.closest('[data-fin-review]');
@@ -1825,7 +1896,7 @@
 
     const onInput = (event) => Boolean(daily && daily.onInput(event));
 
-    return { load, render, onClick, onChange, onSubmit, onInput };
+    return { load, tick, render, onClick, onChange, onSubmit, onInput };
   }
 
   window.STAFF_FINANCE = { create };

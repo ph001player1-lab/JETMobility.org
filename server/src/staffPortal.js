@@ -60,6 +60,7 @@ import { roleOf, roleNameOf, permissionsOf, can, canAny, canFixDeals, canService
 import { accessOverview, saveRole, deleteRole, saveStaff, deleteStaff, importStaffList, AccessError, staffEmailsWithRole } from './access.js';
 import { financeReport, saveLoans, loanDetails, currentRates } from './finance.js';
 import { balancePortal, balanceShortCached } from './balance.js';
+import { linkTwin, splitTwin, clearTwin, twinDecision } from './moneyTwins.js';
 import { fleetValue, valuesSummary, setOwnValue, estimateNow } from './vehicleValues.js';
 import { soldList, markSold, unmarkSold, markSoldList, isSold, SoldError } from './sold.js';
 import { listVehicles, saveVehicle, deleteVehicle, fleetLog, getVehicle, setRepair, setVehicleParking, FleetError } from './fleetStore.js';
@@ -804,7 +805,8 @@ async function fleetPayments(staff, req, res, url) {
   const v = getVehicle(url.searchParams.get('vehicleId'));
   if (!v) throw new HttpError(404, 'not_found');
   const items = vehiclePayments(v).map(({ moveId, opId, eventId, contractId, expenseId, ...x }) => x);
-  const sum = (f) => Math.round(items.filter(f).reduce((s2, x) => s2 + x.thb, 0));
+  // Запись бухгалтера, подтверждающая отчёт группы, — те же деньги: в итог один раз
+  const sum = (f) => Math.round(items.filter((x) => !x.twin?.counted).filter(f).reduce((s2, x) => s2 + x.thb, 0));
   sendJson(res, 200, { items: items.slice(0, 200), total: items.length, in: sum((x) => x.thb > 0), out: sum((x) => x.thb < 0) });
 }
 
@@ -1604,7 +1606,32 @@ async function finance(staff, req, res, url) {
   report.cash.holders = report.cash.holders.filter((h) => !names.has(h.name));
   report.cash.agents = agents;
   report.cash.canAcceptAgent = canAcceptAgentCash(staff);
+  // «Одни и те же деньги / Это разные деньги»: владелец, админ, бухгалтер
+  report.canTwins = isOwnerOrAdmin(staff) || roleOf(staff) === 'finance';
   sendJson(res, 200, report);
+}
+
+/**
+ * POST /api/staff/finance/twins { portalId, groupId, action, part } — запись портала и отчёт группы:
+ * 'same' — одни и те же деньги (считать один раз), 'apart' — разные деньги, 'clear' — отменить решение.
+ * Владелец, админ и бухгалтер (роль «Финансист»).
+ */
+async function financeTwins(staff, req, res) {
+  if (!isOwnerOrAdmin(staff) && roleOf(staff) !== 'finance') throw new HttpError(403, 'no_section_access');
+  const body = await readJson(req);
+  const portalId = Number(String(body.portalId || '').replace(/^pm/, ''));
+  const groupId = String(body.groupId || '').slice(0, 200);
+  if (!portalId || !groupId) throw new HttpError(400, 'bad_request');
+  const move = db.raw.prepare('SELECT id FROM cash_moves WHERE id = ? AND deleted_at IS NULL').get(portalId);
+  const msg = db.raw.prepare('SELECT id FROM wa_messages WHERE id = ?').get(groupId);
+  if (!move || !msg) throw new HttpError(404, 'not_found');
+  const PARTS = ['rent', 'deposit', 'revenue', 'in', 'prepaid', 'extras', 'total', 'net', 'received', 'other', 'booking_received', 'rent_delivery', 'extension', 'extra_received'];
+  const note = String(body.note || '').slice(0, 300) || null;
+  if (body.action === 'same') linkTwin(portalId, groupId, PARTS.includes(body.part) ? body.part : 'in', 'human', staff.name, note);
+  else if (body.action === 'apart') splitTwin(portalId, groupId, staff.name, note);
+  else if (body.action === 'clear') clearTwin(portalId, groupId, true);
+  else throw new HttpError(400, 'bad_action');
+  sendJson(res, 200, { ok: true, decision: twinDecision(portalId, groupId) });
 }
 
 /** POST /api/staff/finance/loans { text } — платежи по кредитам машин, только админ */
@@ -2054,6 +2081,7 @@ const ROUTES = {
   'POST /api/staff/parkings/save': signedIn(parkingSave),
   'POST /api/staff/parkings/archive': signedIn(parkingArchive),
   'POST /api/staff/finance/loans': signedIn(financeLoans),
+  'POST /api/staff/finance/twins': signedIn(financeTwins),
   'GET /api/staff/finance/balance': signedIn(balancePortal),
   'GET /api/staff/finance/values': signedIn(financeValues),
   'POST /api/staff/finance/values/own': signedIn(financeValueOwn),

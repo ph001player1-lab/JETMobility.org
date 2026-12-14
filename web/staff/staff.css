@@ -1174,6 +1174,14 @@ button.fin-cl__v:disabled { cursor: default; }
 .fin-badge--bad { background: var(--rent-bg); color: var(--rent); }
 .fin-warn { margin: 10px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--reserve-bg); color: var(--ink, inherit); font-size: 14px; }
 .fin-dup ul { margin: 6px 0; padding-left: 18px; }
+.fin-dup li { margin: 4px 0; }
+.fin-twin__btns { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: 4px; vertical-align: middle; }
+.fin-twin__msg { margin-top: 6px; font-size: 13px; }
+.fin-glued { margin: 10px 0 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line, #ddd); font-size: 14px; }
+.fin-glued summary { cursor: pointer; }
+.fin-glued ul { margin: 6px 0; padding-left: 18px; }
+.fin-glued li { margin: 4px 0; }
+.fin-op__ok { font-size: 13px; color: var(--free, #1a7f37); }
 .fin-loans { margin-top: 10px; display: grid; gap: 8px; max-width: 420px; }
 .fin-loans textarea { width: 100%; min-height: 120px; font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
 @media (max-width: 640px) {
@@ -4526,3 +4534,4 @@ body.gm-incity .as-dockbar { display: none; }
 .fin-tile--link:hover .stat__label { color: var(--brand); }
 .gm-link { background: none; border: 0; padding: 0 0 0 6px; font: inherit; font-size: 12px; color: var(--brand); cursor: pointer; text-decoration: underline; }
 .vh-value { margin-top: 8px; }
+.an-twtext { white-space: pre-wrap; max-height: 9em; overflow: auto; }

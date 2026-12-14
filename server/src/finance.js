@@ -27,10 +27,11 @@ import { cashbookMeta, cashbookRows, PURPOSE_GROUP } from './cashbook.js';
 import { itPaymentsBetween } from './itSettings.js';
 import { portalExpensesBetween, portalMoneyRows } from './operations.js';
 import { portalBookingForecast } from './opsRegistry.js';
+import { countedPortalRows, twinMap, twinDecision } from './moneyTwins.js';
 
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
-const MONEY_KINDS = ['booking', 'issue', 'extension', 'payment', 'return', 'changed', 'pickup_task'];
+export const MONEY_KINDS = ['booking', 'issue', 'extension', 'payment', 'return', 'changed', 'pickup_task'];
 
 /* ---------------------------------------------------------------- Курсы */
 
@@ -555,7 +556,8 @@ export function profitByDay({ from, to }, now = Date.now()) {
     SELECT id, ts, kind, author, author_name, text, data FROM wa_messages
     WHERE kind IN (${MONEY_KINDS.map(() => '?').join(',')}) AND status != 'ignored' AND ts >= ? AND ts < ? AND instr(COALESCE(text, ''), '[portal ') = 0
     ORDER BY ts`).all(...MONEY_KINDS, isoOf(start), isoOf(end))),
-  ...portalMoneyRows().filter((r) => r.at >= start && r.at < end)];
+  // Запись портала, которую подтверждает отчёт группы, — деньги уже в отчёте (moneyTwins.js)
+  ...countedPortalRows().filter((r) => r.at >= start && r.at < end)];
   const revenue = new Map();
   for (const row of rows) {
     const m = row.m || moneyOf(row, rates);
@@ -590,7 +592,7 @@ export function moneyByDay({ from, to }, now = Date.now()) {
     SELECT id, ts, kind, author, author_name, text, data FROM wa_messages
     WHERE kind IN (${MONEY_KINDS.map(() => '?').join(',')}) AND status != 'ignored' AND ts >= ? AND ts < ? AND instr(COALESCE(text, ''), '[portal ') = 0
     ORDER BY ts`).all(...MONEY_KINDS, isoOf(start), isoOf(end))),
-  ...portalMoneyRows().filter((r) => r.at >= start && r.at < end)];
+  ...countedPortalRows().filter((r) => r.at >= start && r.at < end)];
   const byDay = new Map();
   const dayOf = (d) => byDay.get(d) || byDay.set(d, { day: d, revenue: 0, prepaid: 0, depositsIn: 0, depositsOut: 0, ops: [] }).get(d);
   for (const row of rows) {
@@ -647,6 +649,19 @@ export function moneyRowsBetween(fromMs, untilMs) {
     WHERE kind IN (${MONEY_KINDS.map(() => '?').join(',')}) AND status != 'ignored' AND ts >= ? AND ts < ? AND instr(COALESCE(text, ''), '[portal ') = 0
     ORDER BY ts`).all(...MONEY_KINDS, isoOf(fromMs), isoOf(untilMs))),
   ...portalMoneyRows().filter((r) => r.at >= fromMs && r.at < untilMs)].sort((x, y) => x.at - y.at);
+}
+
+/** Одно и то же имя (кто внёс в портал и кто принял по отчёту) — без регистра и пробелов */
+const sameName = (a, b) => Boolean(a && b) && String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+
+/** Сумма части отчёта группы (для «склеено»: какая часть отчёта подтверждена) */
+function partThb(m, part) {
+  const k = m.keys || {};
+  if (part === 'in') return m.moneyIn;
+  if (part === 'net') return m.moneyIn - (k.deposit || k.deposit_received || 0);
+  if (part === 'deposit') return k.deposit || k.deposit_received || 0;
+  if (['rent', 'revenue', 'extras', 'prepaid'].includes(part)) return m[part];
+  return k[part] || 0;
 }
 
 /** Владелец (Алексей): его наличные — не касса компании */
@@ -771,7 +786,9 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
     SELECT id, ts, kind, author, author_name, text, data FROM wa_messages
     WHERE kind IN (${MONEY_KINDS.map(() => '?').join(',')}) AND status != 'ignored' AND ts < ? AND instr(COALESCE(text, ''), '[portal ') = 0
     ORDER BY ts`).all(...MONEY_KINDS, isoOf(Math.max(end, now + DAY_MS)))),
-  ...portalMoneyRows().filter((r) => r.at < Math.max(end, now + DAY_MS))].sort((a, b) => a.at - b.at);
+  // Запись портала, которую подтверждает отчёт группы (бухгалтер по чекам), — деньги считаются по отчёту
+  ...countedPortalRows().filter((r) => r.at < Math.max(end, now + DAY_MS))].sort((a, b) => a.at - b.at);
+  const twins = twinMap();
   const phones = await staffPhones();
   const who = (row) => phones.get(row.author) || row.author_name || (/^\d{8,}$/.test(row.author) ? `+${row.author}` : row.author);
   // Упоминание номером («@66…» или внутренний номер WhatsApp) → имя, под которым он пишет в группу
@@ -851,6 +868,22 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
       h.events.push([at, -m.moneyOut]);
       if (inPeriod) h.paidOut += m.moneyOut;
     }
+    // Бухгалтер внесла эти наличные в портал (подтвердила отчёт): у автора отчёта они уже сданы ей
+    const confirmed = row.portal ? null : twins.byGroup.get(String(row.id));
+    if (confirmed && m.cashIn && at <= now && !isOwner(cashHolder)) {
+      let left = m.cashIn;
+      for (const t of confirmed) {
+        if (!t.cash || !t.cover.moneyIn || left <= 0) continue;
+        const x = Math.min(t.thb, left);
+        left -= x;
+        if (sameName(t.by, cashHolder)) continue;
+        const tAt = Math.max(at, Date.parse(t.at));
+        if (tAt > now) continue;
+        const h = holder(cashHolder);
+        h.events.push([tAt, -x]);
+        if (tAt >= start && tAt < end) h.handed += x;
+      }
+    }
     // Удержано из залога: залог (из отчёта о возврате или из выдачи) минус возвращённое
     if (row.kind === 'return' && m.plates.length) {
       const dep = m.returnDeposit || m.plates.reduce((s, p) => s + (lastDeposit.get(p.plate) || 0), 0);
@@ -871,7 +904,15 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
     if (!row.portal && recStart !== null && at >= recStart && at < recEnd && (m.revenue || prepaid || m.deposit || m.moneyOut)) {
       recOps.push({ id: row.id, at, kind: row.kind, author: who(row), plates: m.plates.map((p) => p.plate), rent: m.rent, extras: m.extras, prepaid, deposit: m.deposit, out: m.moneyOut });
     }
-    if (!m.revenue && !m.moneyIn && !m.moneyOut && !m.deposit && !prepaid) continue;
+    const twinOut = row.twin ? { twin: { groupId: row.twin.groupId, part: row.twin.part, src: row.twin.src, thb: row.twin.thb } } : {};
+    if (!m.revenue && !m.moneyIn && !m.moneyOut && !m.deposit && !prepaid) {
+      // Запись бухгалтера, которую целиком подтверждает отчёт группы: в списке видна, в суммах — нет
+      if (row.twin) {
+        operations.push({ id: row.id, ts: row.ts, kind: row.kind, author: who(row), plates: m.plates.map((p) => p.plate),
+          revenue: 0, moneyIn: 0, moneyOut: 0, deposit: 0, receiver: null, cash: m.cashLike, transfer: m.transferLike, keys: m.keys, ...twinOut });
+      }
+      continue;
+    }
     summary.reports++;
     summary.revenue += m.revenue;
     summary.rent += m.rent;
@@ -924,7 +965,10 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
     operations.push({
       id: row.id, ts: row.ts, kind: row.kind, author: who(row), plates: m.plates.map((p) => p.plate),
       revenue: m.revenue, moneyIn: m.moneyIn, moneyOut: m.moneyOut, deposit: m.deposit, receiver: receiverName(m.receiver),
-      cash: m.cashLike, transfer: m.transferLike, keys: m.keys
+      cash: m.cashLike, transfer: m.transferLike, keys: m.keys,
+      // «✓ подтверждено»: записи портала (бухгалтер по чекам) с теми же деньгами
+      confirmed: confirmed ? confirmed.map((t) => ({ portalId: t.portalId, by: t.by, thb: t.thb, method: t.method, part: t.part, at: t.at, src: t.src })) : undefined,
+      ...twinOut
     });
   }
 
@@ -968,16 +1012,32 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
 
   // Возможный повтор: деньги уже записаны в портале (выдача, продление, приход), а кто-то ещё
   // написал их отчётом в группе — та же машина, в пределах 12 часов, та же сумма
+  // Склеенные (moneyTwins.js) — уже не повтор; «Это разные деньги» — тоже не показываем
   const duplicates = [];
-  const portalIn = parsed.filter(({ row, m }) => row.portal && m.moneyIn > 0 && m.plates.length);
+  const portalIn = parsed.filter(({ row, m }) => row.portal && !row.twin && m.moneyIn > 0 && m.plates.length);
   for (const { row, m } of parsed) {
     if (row.portal || !m.plates.length || !(m.moneyIn > 0 || m.revenue > 0 || m.deposit > 0) || row.at < start || row.at >= end) continue;
     const amounts = new Set([m.moneyIn, m.revenue, m.deposit, m.rent].filter((x) => x > 0).map(Math.round));
     const twin = portalIn.find(({ row: p, m: pm }) => Math.abs(p.at - row.at) < 12 * 3600000
       && pm.plates.some((x) => m.plates.some((y) => String(y.plate).replace(/\D/g, '') === String(x.plate).replace(/\D/g, '')))
-      && amounts.has(Math.round(pm.moneyIn)));
-    if (twin) duplicates.push({ groupId: row.id, portalId: twin.row.id, at: isoOf(row.at), portalAt: twin.row.ts, plate: twin.m.plates[0].plate, thb: round(twin.m.moneyIn), author: who(row), portalBy: twin.row.author });
+      && amounts.has(Math.round(pm.moneyIn)) && twinDecision(String(p.id).slice(2), row.id)?.state !== 'apart');
+    if (!twin) continue;
+    // Какая часть отчёта совпала (для кнопки «Одни и те же деньги»)
+    const x = Math.round(twin.m.moneyIn);
+    const part = [['rent', m.rent], ['deposit', m.deposit], ['revenue', m.revenue], ['in', m.moneyIn]].find(([, v]) => Math.round(v) === x)?.[0] || 'in';
+    duplicates.push({ groupId: row.id, portalId: twin.row.id, at: isoOf(row.at), portalAt: twin.row.ts, plate: twin.m.plates[0].plate, thb: round(twin.m.moneyIn), part, author: who(row), portalBy: twin.row.author });
   }
+  // Склеено: запись портала подтверждает отчёт группы (за период — по времени отчёта или записи)
+  const glued = [];
+  for (const t of twins.byPortal.values()) {
+    const g = twins.groups.get(t.groupId);
+    const pAt = Date.parse(t.at);
+    const gAt = Date.parse(t.groupAt);
+    if (!((pAt >= start && pAt < end) || (gAt >= start && gAt < end))) continue;
+    glued.push({ portalId: t.portalId, groupId: t.groupId, plate: t.plate, thb: t.thb, part: t.part, src: t.src, approx: Boolean(t.approx), method: t.method,
+      portalAt: t.at, portalBy: t.by, at: t.groupAt, groupKind: t.groupKind, author: g ? who(g) : null, partThb: g ? round(partThb(g.m, t.part)) : null });
+  }
+  glued.sort((a, b) => String(b.at).localeCompare(String(a.at)));
 
   const debtList = findDebts(parsed, now, who);
   const overdue = debtList.filter((d) => d.overdue);
@@ -1112,6 +1172,9 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
     forecast: { ...forecast, total: round(forecast.total), prepaid: round(forecast.prepaid), left: round(forecast.left) },
     prepaidFuture: { sum: round(prepaidFuture.sum), count: prepaidFuture.count, list: prepaidFuture.list.sort((a, b) => a.from.localeCompare(b.from)).slice(0, 80) },
     duplicates: duplicates.slice(0, 30),
+    glued: glued.slice(0, 60),
+    gluedCount: glued.length,
+    gluedSum: round(glued.reduce((x, t) => x + t.thb, 0)),
     vehicles: vehicleRows,
     soldVehicles: soldVehicles(parsed, soldMap),
     loans: loanMap,

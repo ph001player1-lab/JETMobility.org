@@ -510,7 +510,9 @@ function moneyByCard(vehicle, cards, now) {
 
 /** Итоги денег карточки: пришло, ушло, залог, сумма и долг по договору, бронь — сумма и предоплата */
 function moneySum(c, items, contract, bookingTotal) {
-  const sum = (f) => Math.round(items.filter(f).reduce((s, x) => s + x.thb, 0));
+  // Запись бухгалтера, которую подтверждает отчёт группы, — те же деньги: считаем один раз (по отчёту)
+  const counted = items.filter((x) => !x.twin?.counted);
+  const sum = (f) => Math.round(counted.filter(f).reduce((s, x) => s + x.thb, 0));
   const m = {
     in: sum((x) => x.thb > 0), out: -sum((x) => x.thb < 0),
     depositIn: sum((x) => x.thb > 0 && x.category === 'deposit'), depositOut: -sum((x) => x.thb < 0 && x.category === 'deposit'),
