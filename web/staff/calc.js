@@ -4,6 +4,9 @@
  * сумма: каждый день по своему сезону, ступень цены — по длине всей аренды, залог —
  * по сезону дня выдачи; день выдачи и день возврата оплачиваются оба. Считает сервер
  * (/price/quote) — так же, как бот. Тексты — i18n (pr.calc*).
+ * «💰 Бюджет» (не в карточке одной машины): все модели на эти даты (/price/fit) — что
+ * укладывается в сумму за всю аренду или в сутки, ближе к бюджету — выше, только свободные
+ * (кнопка «Показать и занятые»), ниже — «Чуть дороже, до +20%». Нажали модель — она в расчёте.
  */
 (function () {
   'use strict';
@@ -17,6 +20,11 @@
   const dmIso = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
   const dmyIso = (iso) => `${dmIso(iso)}.${iso.slice(0, 4)}`;
   const clampDays = (n) => Math.max(1, Math.min(365, Math.round(n) || 1));
+  const TYPE_ICON = { scooter: '🛵', motorcycle: '🏍', car: '🚗' };
+  const FIT_TYPES = ['scooter', 'motorcycle', 'car'];
+  // «Чуть дороже»: до +20% к бюджету, не больше 3 моделей
+  const FIT_OVER = 1.2;
+  const FIT_OVER_MAX = 3;
 
   /** Текст на цветной полосе сезона: тёмный на светлом цвете, белый на тёмном */
   function inkOn(hex) {
@@ -37,6 +45,8 @@
     const money = (n) => ctx.money(n);
     // plate — одна машина (карточка в «Парке»): без выбора модели, цена этой машины
     const c = { model: '', plate: '', label: '', from: bkkToday(), n: 7, result: null, error: null, cal: false, seq: 0 };
+    // Подбор по бюджету: сумма, «за всю аренду» / «в сутки», тип, показать занятые; data — ответ /price/fit на даты key
+    const b = { budget: 0, mode: 'total', type: 'all', busy: false, data: null, key: '', error: false, seq: 0 };
     const sel = `[data-calc-box="${opts.key}"]`;
     const box = () => document.querySelector(sel);
     const partColor = (p) => p.color || '#8a96a8';
@@ -44,7 +54,8 @@
 
     function html({ title = t('pr.calc') } = {}) {
       const to = isoOk(c.from) && c.n >= 1 ? addDays(c.from, c.n) : '';
-      const models = opts.models ? opts.models() : [];
+      const listed = opts.models ? opts.models() : [];
+      const models = c.model && !listed.includes(c.model) ? [...listed, c.model] : listed;
       const pick = c.plate
         ? `<div class="field pr-calc__model"><span>${esc(t('pr.calcCar'))}</span><b class="pr-calc__car">${esc(c.label || c.model)}</b></div>`
         : `<label class="field pr-calc__model"><span>${esc(t('pr.model'))}</span><select class="search" data-pr-calc-model>
@@ -61,6 +72,7 @@
           <label class="field"><span>${esc(t('pr.calcTo'))}</span><input class="search" type="date" data-pr-calc-to value="${esc(to)}"></label>
         </div>
         <div class="pr-calc__quick"><span>${esc(t('pr.calcQuick'))}</span>${[7, 14, 30, 60].map((n) => `<button type="button" class="btn btn--small" data-pr-calc-set="${n}" aria-pressed="${c.n === n}">${n}</button>`).join('')}</div>
+        ${c.plate ? '' : fitHtml()}
         <div class="pr-calc__out" data-pr-calc-out>${out()}</div>
       </section>`;
     }
@@ -112,6 +124,93 @@
         ${q.deposit ? `<p class="pr-calc__dep">${esc(t('pr.calcDepWhy', { sum: money(q.deposit), season: partName(first), date: dmIso(first.from) }))}</p>` : ''}`;
     }
 
+    /* ------------------------------------------------ 💰 Подбор по бюджету */
+
+    const fitKey = () => (isoOk(c.from) && c.n >= 1 ? `${c.from}|${c.n}` : '');
+    const fitValue = (m) => (b.mode === 'day' ? m.perDay : m.total);
+
+    function fitHtml() {
+      const modes = ['total', 'day'].map((m) => `<button type="button" class="chip" data-pr-fit-mode="${m}" aria-pressed="${b.mode === m}">${esc(t(m === 'day' ? 'pr.fitDay' : 'pr.fitTotal'))}</button>`).join('');
+      return `<div class="pr-fit" data-pr-fit>
+        <div class="pr-fit__row">
+          <label class="field pr-fit__budget"><span>${esc(t('pr.fitBudget'))}</span>
+            <input class="search" inputmode="numeric" data-pr-fit-budget value="${b.budget ? esc(String(b.budget)) : ''}" placeholder="${esc(t('pr.fitHint'))}" autocomplete="off"></label>
+          <div class="chips pr-fit__modes" role="group" aria-label="${esc(t('pr.fitBudget'))}">${modes}</div>
+        </div>
+        <div class="pr-fit__out" data-pr-fit-out>${fitOut()}</div>
+      </div>`;
+    }
+
+    function fitRow(m, over = false) {
+      const on = m.model === c.model;
+      const sub = b.mode === 'day'
+        ? [t('pr.fitSum', { sum: money(m.total), days: c.n + 1 }), m.deposit ? t('pr.calcDep', { sum: money(m.deposit) }) : '']
+        : [t('pr.calcAvg', { sum: money(m.perDay) }), m.deposit ? t('pr.calcDep', { sum: money(m.deposit) }) : ''];
+      const free = m.free > 0 ? t('pr.fitFree', { n: m.free, of: m.count }) : t('pr.fitBusy');
+      return `<button type="button" class="pr-fit__item${on ? ' is-on' : ''}${m.free > 0 ? '' : ' is-busy'}${over ? ' is-over' : ''}" data-pr-fit-pick="${esc(m.model)}" aria-pressed="${on}">
+        <span class="pr-fit__name">${TYPE_ICON[m.type] || '•'} ${esc(m.model)}</span>
+        <b class="pr-fit__sum">${esc(money(fitValue(m)))}${b.mode === 'day' ? `<small>${esc(t('pr.fitPerDay'))}</small>` : ''}</b>
+        <span class="pr-fit__sub">${sub.filter(Boolean).map((x) => esc(x)).join(' · ')}</span>
+        <span class="pr-fit__free${m.free > 0 ? '' : ' is-busy'}">${esc(free)}</span>
+      </button>`;
+    }
+
+    function fitOut() {
+      if (!b.budget) return `<p class="muted jr-small">${esc(t('pr.fitIntro'))}</p>`;
+      if (!fitKey()) return `<p class="md-status is-error">${esc(t('pr.badDates'))}</p>`;
+      if (b.error) return `<p class="md-status is-error">${esc(t('pr.loadFailed'))}</p>`;
+      if (!b.data || b.key !== fitKey()) return `<p class="muted">${esc(t('pr.calcBusy'))}</p>`;
+      const all = b.data.models || [];
+      const present = FIT_TYPES.filter((ty) => all.some((m) => m.type === ty));
+      const typeOk = (m) => b.type === 'all' || m.type === b.type;
+      const inType = all.filter(typeOk);
+      const val = fitValue;
+      // Подходят: не дороже бюджета, ближе к бюджету — выше
+      const fits = inType.filter((m) => val(m) <= b.budget).sort((x, y) => val(y) - val(x) || x.model.localeCompare(y.model));
+      const freeFits = fits.filter((m) => m.free > 0);
+      const busyFits = fits.filter((m) => m.free <= 0);
+      const shown = b.busy ? fits : freeFits;
+      // Чуть дороже: до +20%, ближе к бюджету — выше; занятые — только если их показывают
+      const over = inType.filter((m) => val(m) > b.budget && val(m) <= b.budget * FIT_OVER && (b.busy || m.free > 0))
+        .sort((x, y) => val(x) - val(y)).slice(0, FIT_OVER_MAX);
+      const chips = present.length > 1
+        ? `<div class="chips pr-fit__types">${['all', ...present].map((ty) => `<button type="button" class="chip" data-pr-fit-type="${ty}" aria-pressed="${b.type === ty}">${ty === 'all' ? esc(t('pr.all')) : `${TYPE_ICON[ty]} ${esc(t(`pr.type.${ty}`))}`}</button>`).join('')}</div>`
+        : '';
+      const head = `<p class="pr-fit__head"><b>${esc(t('pr.fitCount', { n: freeFits.length }))}</b>${b.busy && busyFits.length ? ` <span class="muted">${esc(t('pr.fitBusyCount', { n: busyFits.length }))}</span>` : ''}</p>`;
+      const list = shown.length
+        ? `<div class="pr-fit__list">${shown.map((m) => fitRow(m)).join('')}</div>`
+        : `<p class="muted">${esc(t(fits.length ? 'pr.fitNoneFree' : 'pr.fitNone'))}</p>`;
+      const busyBtn = busyFits.length
+        ? `<button type="button" class="btn btn--small pr-fit__busybtn" data-pr-fit-busy aria-pressed="${b.busy}">${esc(b.busy ? t('pr.fitHideBusy') : t('pr.fitShowBusy', { n: busyFits.length }))}</button>`
+        : '';
+      const overBox = over.length
+        ? `<div class="pr-fit__overbox"><p class="pr-fit__head">${esc(t('pr.fitOver'))}</p><div class="pr-fit__list">${over.map((m) => fitRow(m, true)).join('')}</div></div>`
+        : '';
+      return `${chips}${head}${list}${busyBtn}${overBox}`;
+    }
+
+    /** Модели на даты для бюджета: запрос только когда бюджет введён и даты другие */
+    let fitTimer = null;
+    function fitLoad(delay = 0) {
+      clearTimeout(fitTimer);
+      const key = fitKey();
+      if (c.plate || !b.budget || !key || (b.key === key && b.data)) { paintFit(); return; }
+      b.error = false;
+      paintFit();
+      fitTimer = setTimeout(() => {
+        const seq = ++b.seq;
+        api(`/price/fit?from=${c.from}&days=${c.n}`)
+          .then((r) => { if (seq === b.seq) { b.data = r; b.key = key; paintFit(); } })
+          .catch(() => { if (seq === b.seq) { b.error = true; paintFit(); } });
+      }, delay);
+    }
+
+    function paintFit() {
+      const el = box()?.querySelector('[data-pr-fit-out]');
+      if (el) el.innerHTML = fitOut();
+      box()?.querySelectorAll('[data-pr-fit-mode]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.prFitMode === b.mode)));
+    }
+
     /** Календарь аренды: месяцы, дни в цвете сезона с ценой дня; рамка — день выдачи и день возврата */
     function calendarHtml(r) {
       const loc = ctx.locale ? ctx.locale() : 'ru-RU';
@@ -149,6 +248,7 @@
       clearTimeout(timer);
       c.error = null;
       paint();
+      fitLoad(delay);
       if ((!c.model && !c.plate) || !isoOk(c.from) || !(c.n >= 1)) return;
       timer = setTimeout(() => {
         const seq = ++c.seq;
@@ -189,12 +289,37 @@
       const set = el.closest('[data-pr-calc-set]');
       if (set) { c.n = clampDays(Number(set.dataset.prCalcSet)); recalc(); return true; }
       if (el.closest('[data-pr-calc-cal]')) { c.cal = !c.cal; paint(); return true; }
+      const mode = el.closest('[data-pr-fit-mode]');
+      if (mode) { b.mode = mode.dataset.prFitMode === 'day' ? 'day' : 'total'; paintFit(); return true; }
+      const type = el.closest('[data-pr-fit-type]');
+      if (type) { b.type = type.dataset.prFitType; paintFit(); return true; }
+      if (el.closest('[data-pr-fit-busy]')) { b.busy = !b.busy; paintFit(); return true; }
+      const pick = el.closest('[data-pr-fit-pick]');
+      if (pick) {
+        // Модель из подбора — в расчёт (в списке моделей её может не быть — добавим)
+        c.model = pick.dataset.prFitPick;
+        c.result = null;
+        const select = box()?.querySelector('[data-pr-calc-model]');
+        if (select) {
+          if (![...select.options].some((o) => o.value === c.model)) select.add(new Option(c.model, c.model));
+          select.value = c.model;
+        }
+        recalc();
+        box()?.querySelector('[data-pr-calc-out]')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        return true;
+      }
       return false;
     }
 
     function onInput(event) {
       if (!inside(event)) return false;
       const el = event.target;
+      if (el.matches('[data-pr-fit-budget]')) {
+        const digits = el.value.replace(/[^\d]/g, '').slice(0, 9);
+        b.budget = Number(digits) || 0;
+        fitLoad(250);
+        return true;
+      }
       if (!el.matches('[data-pr-calc-n]')) return false;
       const digits = el.value.replace(/[^\d]/g, '');
       if (digits) { c.n = clampDays(Number(digits)); recalc(300); }
@@ -217,6 +342,7 @@
       }
       // Ушли из поля «Дней» — показать число, по которому считаем (итог не перерисовываем: под нажатием кнопка)
       if (el.matches('[data-pr-calc-n]')) { el.value = String(c.n); return true; }
+      if (el.matches('[data-pr-fit-budget]')) { el.value = b.budget ? String(b.budget) : ''; return true; }
       return false;
     }
 

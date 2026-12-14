@@ -4,7 +4,9 @@
  * ============================================================================
  * Страницы, тексты и каталог собирает сервер (server/src/site) — скрипт
  * добавляет то, что зависит от действий посетителя:
- * - подбор по датам: GET /api/public/availability;
+ * - подбор по датам: GET /api/public/availability; «💰 Ваш бюджет» над результатами —
+ *   только модели не дороже бюджета (за всю аренду или в сутки), ближе к бюджету — выше,
+ *   ниже — «Чуть дороже, до +20%» (до 3 моделей);
  * - калькулятор на странице модели: GET /api/public/quote (тот же расчёт, что
  *   в портале), «ступени» сезона, доставка, даты идут дальше — в окно брони;
  * - окно брони и форма «Contact us»: POST /api/public/request → рабочая
@@ -43,8 +45,13 @@
     results: null,
     booking: null,
     // Карточка расчёта на странице модели: { preset(), setDates(from, to) }
-    calc: null
+    calc: null,
+    // Фильтр по бюджету в результатах подбора: сумма в ฿ (0 — без фильтра), 'total' | 'day'
+    budget: { value: 0, mode: 'total' }
   };
+  // «Чуть дороже»: до +20% к бюджету, не больше 3 моделей
+  const BUDGET_OVER = 1.2;
+  const BUDGET_OVER_MAX = 3;
 
   /* ---------------------------------------------------------------- Языки */
 
@@ -342,24 +349,42 @@
     errorBox.hidden = !error;
     errorBox.textContent = error ? errorText(error, 'results.error') : '';
     if (!models) {
+      if ($('#results-over')) $('#results-over').hidden = true;
       $('#results-title').textContent = period;
       grid.innerHTML = error ? '' : '<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>';
       return;
     }
     // Занятые на эти даты — только те, что есть на сайте (у проданных и скрытых карточек нет)
-    const busy = (state.results.busy || []).filter((b) => state.catalog.has(b.model) || !state.catalog.size);
-    const total = models.length + busy.length;
-    $('#results-title').textContent = busy.length
-      ? t('results.of', { n: models.length, m: total, noun: nounOf(search.type, total), period: `${period} (${daysText(search.days)})` })
-      : t('results.title', { period, days: daysText(search.days) });
+    const allBusy = (state.results.busy || []).filter((b) => state.catalog.has(b.model) || !state.catalog.size);
+    const total = models.length + allBusy.length;
+    // Бюджет: не дороже — ближе к бюджету выше; «чуть дороже» — до +20%; без точной цены на даты не сравниваем
+    const budget = state.budget.value;
+    const val = (price) => (state.budget.mode === 'day' ? price?.perDay : price?.total) || 0;
+    const priced = budget ? models.filter((o) => o.price?.total) : models;
+    const fit = budget ? priced.filter((o) => val(o.price) <= budget).sort((a, b) => val(b.price) - val(a.price)) : models;
+    const over = budget ? priced.filter((o) => val(o.price) > budget && val(o.price) <= budget * BUDGET_OVER)
+      .sort((a, b) => val(a.price) - val(b.price)).slice(0, BUDGET_OVER_MAX) : [];
+    const busy = budget ? allBusy.filter((b) => b.price?.total && val(b.price) <= budget) : allBusy;
+    const periodDays = `${period} (${daysText(search.days)})`;
+    $('#results-title').textContent = budget
+      ? t('budget.of', { n: fit.length, m: total, noun: nounOf(search.type, total), period: periodDays })
+      : allBusy.length
+        ? t('results.of', { n: models.length, m: total, noun: nounOf(search.type, total), period: periodDays })
+        : t('results.title', { period, days: daysText(search.days) });
     const askText = t('wa.need', { type: typeLabel(search.type).toLowerCase(), from: niceDate(search.from), to: niceDate(search.to) });
-    grid.innerHTML = models.length
-      ? models.map((o) => resultCard(o, search)).join('')
-      : `<p class="muted">${t('results.none', { link: `<a href="${esc(waLink(askText))}" target="_blank" rel="noopener">${esc(t('results.noneLink'))}</a>` })}</p>`;
+    const askLink = `<a href="${esc(waLink(askText))}" target="_blank" rel="noopener">${esc(t('results.noneLink'))}</a>`;
+    grid.innerHTML = fit.length
+      ? fit.map((o) => resultCard(o, search)).join('')
+      : `<p class="muted">${!models.length ? t('results.none', { link: askLink }) : over.length ? esc(t('budget.none')) : t('budget.noneAtAll', { link: askLink })}</p>`;
+    const overBox = $('#results-over');
+    if (overBox) {
+      overBox.hidden = !over.length;
+      $('#results-over-grid').innerHTML = over.map((o) => resultCard(o, search)).join('');
+    }
     const bar = $('#results-busybar');
     const busyGrid = $('#results-busy');
     $('#results [data-more-list]').dataset.type = search.type;
-    bar.hidden = !busy.length || !models.length;
+    bar.hidden = !busy.length || !fit.length;
     busyGrid.hidden = !busy.length;
     const many = (n) => ({ count: countText(search.type, n), n, noun: nounOf(search.type, n) });
     bar.textContent = busy.length ? t(isOne(busy.length) ? 'results.busy1' : 'results.busyN', many(busy.length)) : '';
@@ -430,6 +455,24 @@
       }
       renderResults();
     });
+
+    // «💰 Ваш бюджет»: фильтр уже найденных моделей — без нового запроса
+    const budgetInput = $('#budget-input');
+    if (budgetInput) {
+      budgetInput.addEventListener('input', () => {
+        const digits = budgetInput.value.replace(/[^\d]/g, '').slice(0, 9);
+        state.budget.value = Number(digits) || 0;
+        if (state.results?.models) renderResults();
+      });
+      budgetInput.addEventListener('change', () => {
+        budgetInput.value = state.budget.value ? new Intl.NumberFormat('en-US').format(state.budget.value) : '';
+      });
+      document.querySelectorAll('[data-budget-mode]').forEach((btn) => btn.addEventListener('click', () => {
+        state.budget.mode = btn.dataset.budgetMode === 'day' ? 'day' : 'total';
+        document.querySelectorAll('[data-budget-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+        if (state.results?.models) renderResults();
+      }));
+    }
 
     $('#results-close').addEventListener('click', () => {
       $('#results').hidden = true;

@@ -1474,6 +1474,32 @@ button.fin-cl__v:disabled { cursor: default; }
 .pr-calc--narrow .pr-calc__form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .pr-calc--narrow .pr-calc__model { grid-column: 1 / -1; }
 .pr-calc__car { display: block; padding: 6px 0 2px; font-size: 16px; }
+/* «💰 Бюджет» в калькуляторе: сумма + «за всю аренду / в сутки», список моделей под бюджет */
+.pr-fit { display: grid; gap: 8px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 12px; background: var(--surface-2); }
+.pr-fit__row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; }
+.pr-fit__budget { flex: 1 1 180px; max-width: 260px; }
+.pr-fit__budget .search { font-variant-numeric: tabular-nums; }
+.pr-fit__modes { padding-bottom: 4px; }
+.pr-fit__out { display: grid; gap: 8px; }
+.pr-fit__out p { margin: 0; }
+.pr-fit__head { font-size: 14px; }
+.pr-fit__list { display: grid; gap: 6px; max-height: 340px; overflow-y: auto; overscroll-behavior: contain; }
+.pr-fit__item {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: baseline; text-align: left;
+  width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer;
+}
+.pr-fit__item:hover { border-color: var(--brand); }
+.pr-fit__item.is-on { border: 2px solid var(--brand); padding: 7px 9px; background: color-mix(in srgb, var(--brand) 8%, var(--surface)); }
+.pr-fit__item.is-busy { opacity: .72; }
+.pr-fit__item.is-over { border-style: dashed; }
+.pr-fit__name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-fit__sum { font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+.pr-fit__sum small { font-size: 12px; font-weight: 500; color: var(--muted); margin-left: 2px; }
+.pr-fit__sub { font-size: 12px; color: var(--muted); min-width: 0; }
+.pr-fit__free { font-size: 12px; font-weight: 600; color: var(--free); text-align: right; white-space: nowrap; }
+.pr-fit__free.is-busy { color: var(--muted); }
+.pr-fit__busybtn { justify-self: start; }
+.pr-fit__overbox { display: grid; gap: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
 /* Окно калькулятора машины («Парк»): без второй рамки внутри окна */
 .calc-sheet { width: min(640px, calc(100% - 16px)); }
 .calc-sheet .pr-calc { border: 0; box-shadow: none; background: none; padding: 0; }

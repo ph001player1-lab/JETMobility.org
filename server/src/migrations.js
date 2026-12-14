@@ -1885,7 +1885,8 @@ export const MIGRATIONS = [
   { version: 54, name: 'Повтор отчёта в группе (не учитывается); рассуждение Аналитика', up: repeatsAndReasons },
   { version: 55, name: '📚 Правила компании: условия пробега (100 км в сутки, безлимит 2 000 ฿)', up: mileageRule },
   { version: 56, name: 'Аналитик: фото документов (налог, страховка), прочитанные ИИ', up: analystDocReads },
-  { version: 57, name: 'Аналитик проверяет записи Наблюдателя: итог по каждому сообщению', up: analystObserverChecks }
+  { version: 57, name: 'Аналитик проверяет записи Наблюдателя: итог по каждому сообщению', up: analystObserverChecks },
+  { version: 58, name: '📚 Правила компании: страховка мотоциклов и скутеров (Por Ror Bor)', up: insuranceRule }
 ];
 
 /**
@@ -2385,6 +2386,92 @@ function mileageRule(db) {
     title,
     'В стоимость аренды включено 100 км в сутки. Лимит пробега суммируется за весь срок аренды (например, 7 суток — 700 км). При превышении лимита дополнительный пробег оплачивается согласно прайс-листу выбранной модели. Безлимитный пробег на весь срок аренды можно приобрести за 2 000 ฿.',
     tr, sort, at);
+  db.prepare("INSERT INTO rules_log (at, by_name, section, title, what) VALUES (?, 'система', 'rent', ?, 'новое правило')").run(at, title);
+}
+
+/** Миграция 58: правило «Страховка мотоциклов и скутеров» (Por Ror Bor) в «📚 Правила компании» — для бота, сотрудников и сайта */
+function insuranceRule(db) {
+  if (db.prepare("SELECT id FROM kb_items WHERE key = 'insurance_terms'").get()) return;
+  const sort = (db.prepare('SELECT COALESCE(MAX(sort), 0) m FROM kb_items').get().m || 0) + 10;
+  const tr = JSON.stringify({
+    en: {
+      title: 'Motorbike and scooter insurance',
+      body: [
+        'Our motorbikes and scooters are covered by compulsory Por Ror Bor insurance (พ.ร.บ.). It is third-party liability insurance: it protects people injured in an accident, not the motorbike itself.',
+        'What it covers:',
+        '• Immediately, without waiting for fault to be determined: initial compensation of 30,000–35,000 THB per person.',
+        '• Once liability is established:',
+        '– medical treatment — up to 80,000 THB per person;',
+        '– death — 500,000 THB per person;',
+        '– loss of body parts — 200,000–500,000 THB per person;',
+        '– hospital stay — 200 THB per day, up to 20 days.',
+        'What it does not cover:',
+        '• damage to the company\'s motorbike;',
+        '• loss or theft of the motorbike;',
+        '• third-party property (other cars, motorbikes, fences, etc.);',
+        '• the company\'s loss of income while the motorbike cannot be rented out.',
+        'Damage to the motorbike, theft, third-party property and downtime are paid by the renter, under the rental agreement.'
+      ].join('\n')
+    },
+    th: {
+      title: 'ประกันภัยรถจักรยานยนต์และสกู๊ตเตอร์',
+      body: [
+        'รถจักรยานยนต์และสกู๊ตเตอร์ของเรามีประกันภัยภาคบังคับ พ.ร.บ. (Por Ror Bor) ซึ่งเป็นประกันความรับผิดต่อบุคคลภายนอก คุ้มครองผู้ประสบภัยจากอุบัติเหตุ ไม่ได้คุ้มครองตัวรถ',
+        'ความคุ้มครอง:',
+        '• ค่าเสียหายเบื้องต้น ไม่ต้องรอพิสูจน์ความผิด: 30,000–35,000 บาทต่อคน',
+        '• เมื่อพิสูจน์ความรับผิดแล้ว:',
+        '– ค่ารักษาพยาบาล สูงสุด 80,000 บาทต่อคน',
+        '– เสียชีวิต 500,000 บาทต่อคน',
+        '– สูญเสียอวัยวะ 200,000–500,000 บาทต่อคน',
+        '– ค่าชดเชยกรณีนอนโรงพยาบาล 200 บาทต่อวัน สูงสุด 20 วัน',
+        'ไม่คุ้มครอง:',
+        '• ความเสียหายของรถจักรยานยนต์ของบริษัท',
+        '• รถสูญหายหรือถูกขโมย',
+        '• ทรัพย์สินของบุคคลภายนอก (รถยนต์ รถจักรยานยนต์ รั้ว ฯลฯ)',
+        '• การขาดรายได้ของบริษัทระหว่างที่ไม่สามารถให้เช่ารถได้',
+        'ผู้เช่าเป็นผู้รับผิดชอบค่าเสียหายของรถ การสูญหาย ทรัพย์สินของบุคคลภายนอก และค่าเสียโอกาส ตามสัญญาเช่า'
+      ].join('\n')
+    },
+    zh: {
+      title: '摩托车和踏板车保险',
+      body: [
+        '我们的摩托车和踏板车均投保了泰国强制险 Por Ror Bor（พ.ร.บ.）。这是第三者责任险：保障的是交通事故中的受害人，而不是车辆本身。',
+        '保障范围：',
+        '• 无需等待责任认定即可获得初步赔偿：每人30,000–35,000泰铢。',
+        '• 责任认定后：',
+        '– 医疗费用——每人最高80,000泰铢；',
+        '– 身故——每人500,000泰铢；',
+        '– 肢体伤残——每人200,000–500,000泰铢；',
+        '– 住院津贴——每天200泰铢，最多20天。',
+        '不保障：',
+        '• 公司摩托车的损坏；',
+        '• 摩托车丢失或被盗；',
+        '• 第三方财产（他人的汽车、摩托车、围栏等）；',
+        '• 摩托车无法出租期间公司的收入损失。',
+        '车辆损坏、被盗、第三方财产损失及停租损失由承租人按租赁合同承担。'
+      ].join('\n')
+    }
+  });
+  const at = new Date().toISOString();
+  const title = 'Страховка мотоциклов и скутеров';
+  const body = [
+    'Наши мотоциклы и скутеры застрахованы обязательной страховкой Por Ror Bor (พ.ร.บ.). Это страхование гражданской ответственности: оно защищает людей, пострадавших в ДТП, а не сам мотоцикл.',
+    'Что покрывает:',
+    '• Сразу, без выяснения, кто виноват: первичное возмещение 30 000–35 000 ฿ на человека.',
+    '• После установления ответственности:',
+    '– лечение — до 80 000 ฿ на человека;',
+    '– смерть — 500 000 ฿ на человека;',
+    '– утрата частей тела — 200 000–500 000 ฿ на человека;',
+    '– пребывание в больнице — 200 ฿ в день, до 20 дней.',
+    'Что не покрывает:',
+    '• повреждение мотоцикла компании;',
+    '• утрату или кражу мотоцикла;',
+    '• имущество третьих лиц (чужие машины, мотоциклы, заборы и т. п.);',
+    '• упущенную выгоду компании, пока мотоцикл нельзя сдавать в аренду.',
+    'Ущерб мотоциклу, кражу, чужое имущество и простой оплачивает арендатор — по договору.'
+  ].join('\n');
+  db.prepare(`INSERT INTO kb_items (icon, title, body, for_client, for_staff, for_site, site_tr, sort, updated_at, updated_by, section, key)
+    VALUES ('🛡', ?, ?, 1, 1, 1, ?, ?, ?, 'система', 'rent', 'insurance_terms')`).run(title, body, tr, sort, at);
   db.prepare("INSERT INTO rules_log (at, by_name, section, title, what) VALUES (?, 'система', 'rent', ?, 'новое правило')").run(at, title);
 }
 

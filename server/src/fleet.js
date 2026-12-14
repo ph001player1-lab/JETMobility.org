@@ -323,6 +323,39 @@ export async function busyModels(vehicleType, from, to, freeNames = []) {
 }
 
 /**
+ * Подбор по бюджету (калькулятор портала и сайт): все модели на даты — цена, залог и сколько
+ * единиц свободно. Цена — самая дешёвая свободная единица (как в подборе и заявке), нет
+ * свободных — самая дешёвая из всех. Модели без цены на эти даты пропускаем: их не сравнить
+ * с бюджетом. holdRequests — вычесть единицы, которые «держат» заявки бота (как на сайте).
+ *   [{ model, type, total, perDay, deposit, free, count }]
+ */
+export async function budgetModels(from, to, { type = null, holdRequests = false } = {}) {
+  const { pricing } = await loadFleet();
+  const units = loadedUnits().filter((u) => u.model && u.plate && (!type || u.type === type));
+  const snapshot = portalSnapshot(units);
+  const carByPlate = new Map(snapshot.cars.map((c) => [plateKey(c.plate), c]));
+  const held = holdRequests ? heldByModel(from, to) : new Map();
+  const byModel = new Map();
+  for (const u of units) {
+    const row = byModel.get(u.model) || { model: u.model, type: u.type || null, plates: [], freePlates: [] };
+    if (!row.type && u.type) row.type = u.type;
+    row.plates.push(u.plate);
+    const car = carByPlate.get(plateKey(u.plate));
+    if (car && freeOnDates(car, from, to)) row.freePlates.push(u.plate);
+    byModel.set(u.model, row);
+  }
+  const cheapest = (plates) => plates.map((p) => quotePlate(pricing, plateKey(p), from, to)).filter(Boolean).sort((a, b) => a.total - b.total)[0] || null;
+  const out = [];
+  for (const row of byModel.values()) {
+    const free = Math.max(0, row.freePlates.length - (held.get(row.model) || 0));
+    const q = (free ? cheapest(row.freePlates) : null) || cheapest(row.plates);
+    if (!q?.total) continue;
+    out.push({ model: row.model, type: row.type, total: q.total, perDay: q.perDay, deposit: q.deposit || 0, free, count: row.plates.length });
+  }
+  return out.sort((a, b) => a.total - b.total || a.model.localeCompare(b.model));
+}
+
+/**
  * Выбранная клиентом модель (на сайте) на даты: сколько дней из срока свободна лучшая её
  * единица и в какие дни, плюс похожие модели, свободные на весь срок (ближе по цене — первыми).
  * Свободна на 50% срока и больше, но не вся — предлагаем её на эти дни и замену на остальные.

@@ -172,8 +172,20 @@ export function search(ctx, type = null, plain = false) {
           </div>
           <button class="link" type="button" id="results-close">${esc(t('results.clear'))}</button>
         </div>
+        <div class="results__budget" id="results-budget" role="group" aria-label="${esc(t('budget.label'))}">
+          <label class="results__budget-field"><span>${esc(t('budget.label'))}</span>
+            <span class="results__budget-input"><input type="text" inputmode="numeric" autocomplete="off" id="budget-input" placeholder="${esc(t('budget.placeholder'))}" /><b aria-hidden="true">฿</b></span></label>
+          <div class="results__budget-modes">
+            <button type="button" class="results__chip" data-budget-mode="total" aria-pressed="true">${esc(t('budget.total'))}</button>
+            <button type="button" class="results__chip" data-budget-mode="day" aria-pressed="false">${esc(t('budget.day'))}</button>
+          </div>
+        </div>
         <p class="error" id="results-error" hidden></p>
         <div class="grid" id="results-grid"></div>
+        <div class="results__over" id="results-over" hidden>
+          <h3 class="results__overtitle">${esc(t('budget.over'))}</h3>
+          <div class="grid" id="results-over-grid"></div>
+        </div>
         <a class="results__busybar" id="results-busybar" href="#results-busy" hidden></a>
         <div class="grid results__busy" id="results-busy" hidden></div>
       </div>

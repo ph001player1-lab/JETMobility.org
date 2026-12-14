@@ -4,7 +4,8 @@
  * ============================================================================
  *   GET  /api/public/catalog                         — модели, цены, фото,
  *                                                     свободна ли сейчас
- *   GET  /api/public/availability?type=&from=&to=   — что свободно на даты (и что занято — «свободен с»)
+ *   GET  /api/public/availability?type=&from=&to=   — что свободно на даты (и что занято — «свободен с»);
+ *                                                     цены на даты — по ним сайт фильтрует «💰 Ваш бюджет»
  *   GET  /api/public/quote?model=&from=&to=          — расчёт цены модели на даты
  *                                                     (карточка на странице модели)
  *   POST /api/public/request                         — заявка с сайта (только телефон)
@@ -17,7 +18,7 @@
 
 import { publicSign } from './documents.js';
 import { HttpError, sendJson, readJson, clientIp, rateLimiter } from './http.js';
-import { findAvailableModels, busyModels, getFleet, sheetsEnabled, portalSnapshotNow, wantedModelOffer, plateKey } from './fleet.js';
+import { findAvailableModels, busyModels, budgetModels, getFleet, sheetsEnabled, portalSnapshotNow, wantedModelOffer, plateKey } from './fleet.js';
 import { quoteDetail, seasonFor } from './pricing.js';
 import { seasonLook } from './site/data.js';
 import { soldList } from './sold.js';
@@ -174,11 +175,19 @@ async function availableOptions(type, from, to) {
   return options;
 }
 
-/** Занятые на даты модели (под свободными на сайте) — в том же кэше, что и свободные */
+/**
+ * Занятые на даты модели (под свободными на сайте) — в том же кэше, что и свободные.
+ * С ценой на эти даты: фильтр «💰 Ваш бюджет» отбирает и занятые
+ */
 async function busyOptions(type, from, to, options) {
   const entry = availabilityCache.get(`${type}|${from}|${to}`);
   if (entry?.busy) return entry.busy;
-  const busy = sheetsEnabled ? await busyModels(type, from, to, options.map((o) => o.model)) : [];
+  const list = sheetsEnabled ? await busyModels(type, from, to, options.map((o) => o.model)) : [];
+  const prices = new Map((sheetsEnabled ? await budgetModels(from, to, { type }).catch(() => []) : []).map((m) => [m.model, m]));
+  const busy = list.map((b) => {
+    const p = prices.get(b.model);
+    return p ? { ...b, price: { total: p.total, perDay: p.perDay } } : b;
+  });
   if (entry) entry.busy = busy;
   return busy;
 }

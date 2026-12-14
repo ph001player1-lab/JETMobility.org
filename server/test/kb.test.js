@@ -12,9 +12,9 @@ const { kbList, kbText, kbSite, kbSave, kbDelete, kbMove, kbVersion, deliveryThb
 const boss = { email: 'boss@test', name: 'Boss' };
 const empty = { en: { title: '', body: '' }, th: { title: '', body: '' }, zh: { title: '', body: '' } };
 
-test('миграция: три правила для ботов и сайта + «Предоплата брони» и «Пробег», с переводами', () => {
+test('миграция: три правила для ботов и сайта + «Предоплата брони», «Пробег» и «Страховка», с переводами', () => {
   const items = kbList();
-  assert.equal(items.length, 5);
+  assert.equal(items.length, 6);
   assert.equal(items.filter((x) => x.key === 'prepay_terms').length, 1);
   const km = items.find((x) => x.key === 'mileage_terms');
   assert.equal(km.section, 'rent');
@@ -26,7 +26,18 @@ test('миграция: три правила для ботов и сайта + 
   assert.match(kbText('client'), /Доставка по Пхукету: Доставка и возврат по всему Пхукету, место не важно\. С 11:00 до 18:00 — 500 ฿ в одну сторону/);
   assert.match(kbText('client'), /В другое время — 900 ฿.*обычно это 800 ฿/);
   assert.match(kbText('staff'), /до 18:00/);
-  for (const lang of ['ru', 'en', 'th', 'zh']) assert.equal(kbSite(lang).length, 5, lang);
+  for (const lang of ['ru', 'en', 'th', 'zh']) assert.equal(kbSite(lang).length, 6, lang);
+  // Страховка: только мотоциклы и скутеры, Por Ror Bor, «оплачивает арендатор — по договору»
+  const ins = items.find((x) => x.key === 'insurance_terms');
+  assert.equal(ins.section, 'rent');
+  assert.equal(ins.icon, '🛡');
+  assert.match(kbText('client'), /Страховка мотоциклов и скутеров: Наши мотоциклы и скутеры застрахованы обязательной страховкой Por Ror Bor/);
+  assert.match(kbText('client'), /лечение — до 80 000 ฿ на человека/);
+  assert.match(kbText('client'), /оплачивает арендатор — по договору/);
+  assert.match(kbText('staff'), /Por Ror Bor/);
+  assert.ok(kbSite('en').some((x) => x.title === 'Motorbike and scooter insurance' && /under the rental agreement/.test(x.body) && x.body.includes('\n')));
+  assert.ok(kbSite('th').some((x) => /พ\.ร\.บ\./.test(x.body)));
+  assert.ok(kbSite('zh').some((x) => x.title === '摩托车和踏板车保险'));
   assert.match(kbSite('en')[0].body, /500 ฿/);
 });
 
@@ -40,7 +51,7 @@ test('новый пункт для сайта без ИИ: сохранён, н�
   assert.ok(!kbText('staff').includes('Шлемы'));
   assert.ok(kbSite('ru').some((x) => x.title === 'Шлемы'));
   assert.ok(!kbSite('en').some((x) => x.body.includes('helmet')));
-  assert.equal(kbSite('en').length, 5);
+  assert.equal(kbSite('en').length, 6);
 });
 
 test('перевод руками: сохраняется как есть, ИИ не нужен', async () => {

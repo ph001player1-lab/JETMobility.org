@@ -44,7 +44,7 @@ import { HttpError, sendJson, readJson, readBody, parseCookies, clientIp, rateLi
 import { findStaff, normalizeEmail, isValidEmail, adminList, isAdminEmail } from './staffUsers.js';
 import { mailEnabled, sendMail } from './mail.js';
 import { getWsSnapshot, wsSyncStatus } from './ws/sync.js';
-import { getFleet, sheetsEnabled, plateKey, invalidateFleet as invalidateFleetCache, getPortalSnapshot, calendarSnapshot } from './fleet.js';
+import { getFleet, sheetsEnabled, plateKey, invalidateFleet as invalidateFleetCache, getPortalSnapshot, calendarSnapshot, budgetModels } from './fleet.js';
 import { tariffOn, quoteDetail, TIER_LABELS } from './pricing.js';
 import { addDaysIso } from './util.js';
 import { priceActive, priceView, listSeasons, applyChanges, revertChange, PriceError } from './price.js';
@@ -1039,6 +1039,21 @@ async function priceQuote(staff, req, res, url) {
   });
 }
 
+/**
+ * Подбор по бюджету в калькуляторе («Прайс», «Кабинет» агента и партнёра): все модели на даты —
+ * сумма, в сутки, залог, сколько свободно из скольких. Бюджет фильтрует браузер. Права — как у
+ * калькулятора; госномеров в ответе нет.
+ */
+async function priceFit(staff, req, res, url) {
+  if (!staff.sourceId) needAny(staff, ['price.view', 'fleet.view', 'marketing.view', 'access.admin']);
+  const from = String(url.searchParams.get('from') || '');
+  const n = Number(url.searchParams.get('days'));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !Number.isInteger(n) || n < 1 || n > 365) throw new HttpError(400, 'bad_dates');
+  const to = addDaysIso(from, n);
+  const models = await budgetModels(from, to);
+  sendJson(res, 200, { from, to, days: n + 1, models });
+}
+
 /* ------------------------------------------- Заявки: работа из портала */
 
 async function requestWork(staff, req, res, action) {
@@ -1901,6 +1916,7 @@ const ROUTES = {
   'POST /api/staff/price/revert': signedIn(priceRevert),
   'POST /api/staff/price/import': signedIn(priceImport),
   'GET /api/staff/price/quote': signedIn(priceQuote),
+  'GET /api/staff/price/fit': signedIn(priceFit),
   'POST /api/staff/requests/delete': signedIn(requestDelete),
   'GET /api/staff/dashboard': dashboard,
   'GET /api/staff/alerts': signedIn(alertsRoute),
@@ -2129,7 +2145,7 @@ const DEV_STAFF = { email: 'developer@diag', name: 'Developer (read-only)', role
 // Только чтение: без «Доступов», «Настроек» (ключи) и файлов (фото, документы клиентов)
 export const DEV_PATHS = ['/fleet', '/fleet/payments', '/fleet/calendar', '/deals', '/deal', '/deals/find', '/dashboard', '/requests', '/finance', '/finance/ai-log', '/journal', '/journal/reconcile',
   '/journal/timesheet', '/crm', '/crm/client', '/tickets', '/ops', '/ops/one', '/ops/bookings', '/expenses', '/game/state', '/game/log', '/game/desk', '/home',
-  '/price', '/price/quote', '/server', '/server/status', '/metrics', '/scheme', '/wabot', '/wa', '/docs', '/docs/one', '/marketing', '/marketing/details',
+  '/price', '/price/quote', '/price/fit', '/server', '/server/status', '/metrics', '/scheme', '/wabot', '/wa', '/docs', '/docs/one', '/marketing', '/marketing/details',
   '/discounts', '/models', '/site-contacts', '/kb', '/pay-categories', '/parkings', '/finance/recon', '/finance/journal', '/finance/now', '/finance/close', '/finance/daily', '/finance/rent-recon', '/rules'];
 
 /** GET-запрос портала от имени «разработчика»: { status, body } (JSON как у портала) */
