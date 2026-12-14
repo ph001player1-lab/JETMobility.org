@@ -3,7 +3,8 @@
  * Ссылка на файл на 10 минут — чтобы файл открывался вне портала
  * ============================================================================
  * На телефоне портал установлен как приложение. «PDF», чек расхода, файл отчёта
- * бухгалтера, фото из журнала группы, вложение Помощника, скриншот в «Ошибках»
+ * бухгалтера, фото из журнала группы, вложение Помощника, скриншот в «Ошибках»,
+ * файл, отправленный клиенту из переписки,
  * открываются в новом окне — а это уже обычный
  * браузер телефона, и входа в портал там нет (сервер отвечал «not_signed_in»).
  *
@@ -18,7 +19,7 @@
 import crypto from 'node:crypto';
 
 /** Что можно открыть по такой ссылке (путь после /api/staff) */
-export const FILE_PATHS = ['/docs/pdf', '/expenses/photo', '/finance/recon/file', '/journal/media', '/assistant/file', '/tickets/shot'];
+export const FILE_PATHS = ['/docs/pdf', '/expenses/photo', '/finance/recon/file', '/journal/media', '/assistant/file', '/tickets/shot', '/bots/file'];
 const PARAMS = ['id', 'download'];
 export const LINK_TTL_MS = 10 * 60 * 1000;
 const MAX_LINKS = 5000;

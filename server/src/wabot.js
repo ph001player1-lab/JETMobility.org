@@ -357,6 +357,62 @@ export async function wabotSendDocument(to, fileName, buffer, caption = '') {
   return id;
 }
 
+/**
+ * Фото и файлы клиенту от менеджера из портала. Фото: одно — как раньше, 2 и больше — альбомом
+ * (WhatsApp покажет их одной плиткой), подпись — у первого. Файлы — документами следом; если фото
+ * нет, подпись — у первого файла. Альбом не начался — фото уходят по одному. Каждое ушедшее фото
+ * и файл — в переписку портала (файл можно открыть). Первое не ушло — ошибка (клиенту ничего
+ * не ушло); не ушло что-то потом — остальные отправляем, ответ — сколько не ушло.
+ * images — [Buffer JPEG], files — [{ buffer, name, mime, ext }].
+ */
+export async function wabotSendFiles(to, { images = [], files = [], caption = '', logText = '' }, meta = {}) {
+  const log = (extra, text, extId) => logOut({ address: to, channel: 'whatsapp', text, who: meta.who || 'manager', staff: meta.staff || null, extId, extTo: to, ...extra });
+  let sent = 0;
+  let failed = 0;
+  let album = null;
+  if (images.length >= 2) {
+    try {
+      album = (await wabotCall('POST', '/send-album', { to, count: images.length })).album || null;
+    } catch (err) {
+      console.error('Photo album to a client failed, sending one by one:', err.code || err.message);
+    }
+  }
+  const step = async (fn) => {
+    try {
+      await fn();
+      sent += 1;
+    } catch (err) {
+      if (!sent) throw err;
+      failed += 1;
+      console.error('Chat attachment to a client failed:', err.code || err.message);
+    }
+  };
+  for (const [i, buffer] of images.entries()) {
+    const first = i === 0;
+    await step(async () => {
+      const body = { to, data: buffer.toString('base64'), ...(first && caption ? { caption } : {}) };
+      let id;
+      try {
+        id = (await wabotCall('POST', '/send-image', album ? { ...body, album } : body)).id;
+      } catch (err) {
+        if (!album) throw err;
+        id = (await wabotCall('POST', '/send-image', body)).id;
+      }
+      log({ media: 'photo', image: buffer }, first ? logText : '', id);
+    });
+  }
+  for (const [i, f] of files.entries()) {
+    const first = !images.length && i === 0;
+    await step(async () => {
+      const id = (await wabotCall('POST', '/send-document', {
+        to, fileName: f.name, mimetype: f.mime, data: f.buffer.toString('base64'), ...(first && caption ? { caption } : {})
+      })).id;
+      log({ media: 'document', file: { buffer: f.buffer, ext: f.ext, name: f.name } }, first ? logText : '', id);
+    });
+  }
+  return { sent, failed };
+}
+
 /** Вложение сообщения (фото) из WhatsApp-бота: Buffer или null */
 async function waMedia(id) {
   const media = await wabotCall('POST', '/media', { id });

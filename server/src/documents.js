@@ -40,6 +40,7 @@ import * as db from './db.js';
 import { config } from './config.js';
 import { HttpError, sendJson, readJson, readBody, clientIp, rateLimiter } from './http.js';
 import { can, isExternal } from './roles.js';
+import { phoneKey, samePhone } from './phoneMatch.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { isOwnClient, ownClientTails } from './agentClients.js';
 import { addCashMove, movesOfEvent, cancelMove, methodFromText } from './cashMoves.js';
@@ -965,6 +966,39 @@ async function sendToClient(doc, phone) {
   await wabotSendDocument(address, fileName(doc), pdf, caption);
   q.setSent.run(now(), `+${digits}`, doc.id);
   return `+${digits}`;
+}
+
+/* --------------------------------------------- Документы клиента для переписки */
+
+const CHAT_DOC_KINDS = ['contract', 'addendum', 'receipt', 'return', 'photos'];
+
+/**
+ * «📎 → Договор клиента» в переписке портала: договоры, где телефон арендатора — телефон этого
+ * клиента (чат WhatsApp или телефон, который клиент дал в Telegram), новые сверху, и документы
+ * к ним. Только тем, кому открыт раздел «Документы» (агенту — его договоры). Нет телефона — пусто:
+ * чужой договор клиенту не уйдёт.
+ */
+export function clientDocs(staff, phone, limit = 6) {
+  if ((!can(staff, 'docs.view') && !can(staff, 'docs.edit')) || !phoneKey(phone, true)) return [];
+  const out = [];
+  for (const row of q.contracts.all(1000)) {
+    const c = rowData(row);
+    if (!samePhone(c.renter?.phone, phone, { bIntl: true }) || !isOwnDoc(staff, row)) continue;
+    for (const doc of [row, ...q.children.all(row.id)]) {
+      if (!CHAT_DOC_KINDS.includes(doc.kind)) continue;
+      out.push({ id: doc.id, kind: doc.kind, number: doc.number, contract: row.number, model: c.model || '', plate: c.plate || '', from: c.from || null, to: c.to || null, name: fileName(doc) });
+    }
+    if (out.length >= limit) break;
+  }
+  return out.slice(0, limit);
+}
+
+/** PDF документа клиенту из переписки: { buffer, name }. Документ не этого клиента — DocError('not_client') */
+export async function clientDocPdf(staff, id, phone) {
+  const doc = getDoc(id);
+  if (!doc || !CHAT_DOC_KINDS.includes(doc.kind)) throw new DocError('unknown_document');
+  if (!clientDocs(staff, phone, 1000).some((d) => d.id === doc.id)) throw new DocError('not_client');
+  return { buffer: await documentPdf(doc), name: fileName(doc) };
 }
 
 /* ------------------------------------------------------------- Маршруты */

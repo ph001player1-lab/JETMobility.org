@@ -430,7 +430,7 @@ async function revoke(to, id) {
 async function sendDocument(to, fileName, mimetype, data, caption) {
   if (state.status !== 'connected' || !sock) throw Object.assign(new Error('not connected'), { code: 'not_connected' });
   const buffer = Buffer.from(String(data || ''), 'base64');
-  if (!buffer.length || buffer.length > 8 * 1024 * 1024) throw Object.assign(new Error('bad file'), { code: 'bad_file' });
+  if (!buffer.length || buffer.length > 16 * 1024 * 1024) throw Object.assign(new Error('bad file'), { code: 'bad_file' });
   await rateLimit();
   const messageId = generateMessageIDV2(sock.user?.id);
   rememberSent(messageId);
@@ -837,7 +837,8 @@ http.createServer(async (req, res) => {
       return send(res, 200, { ok: true });
     }
     if (req.method === 'POST' && url.pathname === '/send-document') {
-      const { to, fileName, mimetype, data, caption } = await readJson(req, 12 * 1024 * 1024);
+      // Файл клиенту из переписки портала — до 16 МБ (в base64 это около 22 МБ)
+      const { to, fileName, mimetype, data, caption } = await readJson(req, 24 * 1024 * 1024);
       if (!to || !data) return send(res, 400, { error: 'bad_document' });
       return send(res, 200, { id: await sendDocument(String(to), fileName, mimetype, data, caption) });
     }

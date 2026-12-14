@@ -20,7 +20,9 @@
     const { api, t, esc } = ctx;
     const st = {
       view: 'chats', data: null, chats: null, filter: 'all', q: '', failed: false,
-      chat: null, chatOpen: null, chatMsg: null, sending: false, image: null, timer: null, chatTimer: null,
+      chat: null, chatOpen: null, chatMsg: null, sending: false, timer: null,
+      // 📎 attach — что уйдёт клиенту (фото, файлы, договоры), attMenu — меню открыто, cat — каталог
+      attach: [], attMenu: false, cat: null, chatTimer: null,
       // Перевод переписки на язык портала (вкл. по умолчанию); ответ менеджера — на язык клиента при отправке.
       // pending — сообщение отправляется (переводится): видно внизу переписки, пока не ушло
       trOn: readTr(), pending: null
@@ -242,11 +244,12 @@
         dlg.id = 'bt-dialog';
         dlg.className = 'sheet bt-sheet';
         document.body.append(dlg);
-        dlg.addEventListener('close', () => { st.chatOpen = null; st.chat = null; st.image = null; clearTimeout(st.chatTimer); waitingChanged(); });
+        dlg.addEventListener('close', () => { st.chatOpen = null; st.chat = null; resetAttach(); clearTimeout(st.chatTimer); waitingChanged(); });
         dlg.addEventListener('click', onDialogClick);
         dlg.addEventListener('submit', onDialogSubmit);
         dlg.addEventListener('change', onDialogChange);
         dlg.addEventListener('input', onDialogInput);
+        bindDrop(dlg);
         bindMic(dlg);
         // Телефон: окно — по видимой части экрана, чтобы строка ввода была над клавиатурой
         if (window.visualViewport) {
@@ -277,7 +280,8 @@
             ? ` <button type="button" class="bt-msg__delbtn" data-bt-del="${m.id}" title="${esc(t('bt.del'))}" aria-label="${esc(t('bt.del'))}"${st.deleting ? ' disabled' : ''}>${st.deleting === m.id ? esc(t('bt.deleting')) : '🗑'}</button>` : ''}</div>
           ${m.deleted ? `<div class="bt-msg__del">${esc(t('bt.deleted', { name: m.deleted.by || '—', time: when(m.deleted.at) }))}</div>` : ''}
           ${m.photo ? `<img class="bt-msg__photo" src="/api/staff/bots/photo?id=${m.id}" alt="${esc(t('bt.media.photo'))}" loading="lazy" data-zoom>` : ''}
-          <div class="bt-msg__text">${m.media && !m.photo ? `${media[m.media] || '📎'} ${esc(t(`bt.media.${m.media}`))}${m.text ? '<br>' : ''}` : ''}${cmdText(m) || esc(m.text).replace(/\n/g, '<br>')}</div>
+          ${m.file ? `<a class="bt-msg__file" href="/api/staff/bots/file?id=${m.id}" target="_blank" rel="noopener">📄 <span>${esc(m.file.name)}</span></a>` : ''}
+          <div class="bt-msg__text">${m.media && !m.photo && !m.file ? `${media[m.media] || '📎'} ${esc(t(`bt.media.${m.media}`))}${m.text ? '<br>' : ''}` : ''}${cmdText(m) || esc(m.text).replace(/\n/g, '<br>')}</div>
           ${cmdText(m) ? '' : trLine(m)}
         </div>`).join('');
     }
@@ -434,13 +438,13 @@
         const key = d?.reason === 'not_written' ? 'bt.notWritten' : d?.chat ? 'bt.cantWrite' : d?.contact?.phoneOnly ? 'bt.noChatPhone' : 'bt.noChat';
         return `<p class="muted bt-nowrite">${esc(t(key))}</p>${!d?.chat && st.chatMsg ? `<p class="md-status is-${st.chatMsg.kind}">${esc(st.chatMsg.text)}</p>` : ''}`;
       }
-      return `<form class="bt-bar" data-bt-send autocomplete="off">
-          <label class="bt-round bt-round--plus" title="${esc(t('bt.photo'))}" aria-label="${esc(t('bt.photo'))}">＋<input type="file" accept="image/*" data-bt-photo hidden></label>
+      return `${st.attMenu ? attMenu() : ''}${attStrip()}<form class="bt-bar" data-bt-send autocomplete="off">
+          <button type="button" class="bt-round bt-round--plus bt-round--att" data-bt-att aria-expanded="${Boolean(st.attMenu)}" title="${esc(t('bt.att.btn'))}" aria-label="${esc(t('bt.att.btn'))}">📎</button>
           <textarea class="bt-bar__text" name="text" rows="1" placeholder="${esc(t(ctx.mic && ctx.mic.available() ? 'bt.mic' : 'bt.typeHere'))}"></textarea>
           ${ctx.mic && ctx.mic.available() ? `<button type="button" class="bt-round bt-round--mic" data-bt-mic aria-label="${esc(t('bt.mic'))}" title="${esc(t('bt.mic'))}">🎙</button>` : ''}
           <button type="submit" class="bt-round bt-round--send" aria-label="${esc(t('bt.send'))}" title="${esc(t('bt.send'))}" disabled>↑</button>
         </form>
-        <div class="bt-bar__note">${st.image ? `📷 ${esc(st.image.name)} <button type="button" class="link" data-bt-photo-drop>${esc(t('bt.remove'))}</button> · ` : ''}${willTranslate() ? `<span class="jr-small bt-trnote">🌐 ${esc(t('bt.trNote'))}</span> ` : ''}<span class="muted jr-small">${esc(t('bt.signNote'))}</span>
+        <div class="bt-bar__note">${willTranslate() ? `<span class="jr-small bt-trnote">🌐 ${esc(t('bt.trNote'))}</span> ` : ''}<span class="muted jr-small">${esc(t('bt.signNote'))}</span>
           ${st.chatMsg ? `<span class="md-status is-${st.chatMsg.kind}">${esc(st.chatMsg.text)}</span>` : ''}</div>`;
     }
 
@@ -453,7 +457,7 @@
       if (!p) return '';
       return `<div class="bt-msg bt-msg--manager bt-msg--pending" aria-live="polite">
           <div class="bt-msg__meta"><span class="bt-spin" aria-hidden="true"></span> ${esc(t(p.translating ? 'bt.trSending' : 'bt.sending'))}</div>
-          ${p.image ? `<div class="bt-msg__text">📷 ${esc(p.image)}</div>` : ''}
+          ${p.photos || p.files ? `<div class="bt-msg__text">${p.photos ? `📷 ${p.photos}` : ''}${p.photos && p.files ? ' · ' : ''}${p.files ? `📄 ${p.files}` : ''}</div>` : ''}
           ${p.text ? `<div class="bt-msg__text">${esc(p.text).replace(/\n/g, '<br>')}</div>` : ''}
         </div>`;
     }
@@ -469,7 +473,8 @@
       const typed = oldForm?.elements.text.value || '';
       const hadFocus = Boolean(oldForm?.contains(document.activeElement));
       if (full || !dlg.querySelector('.bt-sheet__body')) {
-        dlg.innerHTML = `<div class="sheet__body bt-sheet__body"><div data-bt-headbox></div><div class="bt-msgs" data-bt-msgs data-zoom-group></div><div data-bt-leadbox></div><div class="bt-barbox" data-bt-barbox></div></div>`;
+        dlg.innerHTML = `<div class="sheet__body bt-sheet__body"><div data-bt-headbox></div><div class="bt-msgs" data-bt-msgs data-zoom-group></div><div data-bt-leadbox></div><div class="bt-barbox" data-bt-barbox></div><div class="bt-cat" data-bt-catbox hidden></div></div>`;
+        paintCat();
       }
       dlg.querySelector('[data-bt-headbox]').innerHTML = chatHead();
       const lead = leadLine();
@@ -519,7 +524,7 @@
       st.chatMsg = null;
       st.chatGuardMsg = null;
       st.headMore = false;
-      st.image = null;
+      resetAttach();
       st.pending = null;
       const dlg = dialogEl();
       paintChat({ full: true });
@@ -538,27 +543,39 @@
      */
     async function send(form) {
       const text = form.elements.text.value.trim();
-      if ((!text && !st.image) || st.sending) return;
+      if ((!text && !st.attach.length) || st.sending) return;
       const translate = Boolean(text) && st.trOn;
-      const image = st.image;
+      // Вложения уходят вместе с текстом (текст — подписью); не ушло — вернутся в строку
+      const att = st.attach;
+      const photos = att.filter((a) => a.kind === 'photo');
+      const files = att.filter((a) => a.kind === 'file');
+      const docs = att.filter((a) => a.kind === 'doc');
       const open = st.chatOpen;
       st.sending = true;
       st.chatMsg = null;
-      st.pending = { text, image: image?.name || null, translating: translate && willTranslate() };
+      st.attach = [];
+      st.attMenu = false;
+      st.pending = { text, photos: photos.length, files: files.length + docs.length, translating: translate && willTranslate() };
       form.elements.text.value = '';
       paintChat({ bar: true });
       try {
-        const r = await api('/bots/chat/send', { body: { ...chatTarget(), text, translate, tl: uiLang(), image: image?.data || null } });
+        const r = await api('/bots/chat/send', {
+          body: {
+            ...chatTarget(), text, translate, tl: uiLang(),
+            images: photos.map((a) => a.data), files: files.map((a) => ({ name: a.name, data: a.data })), docs: docs.map((a) => a.id)
+          }
+        });
         // Пока отправлялось, открыли другой чат — его переписку не трогаем
         if (st.chatOpen === open) {
           st.chat = { ...st.chat, messages: r.messages, chat: r.chat, ...(r.took ? { lead: r.lead, requests: r.requests } : {}) };
           // Ответил клиенту — новая заявка стала его (как «Беру»)
           if (r.took) st.chatMsg = { kind: 'ok', text: t('bt.tookOnReply', { id: r.took }) };
+          // Часть вложений не дошла (первое дошло) — сколько не ушло
+          if (r.failed) st.chatMsg = { kind: 'error', text: t('bt.att.failed', { n: r.failed }) };
         }
         if (r.took && ctx.requestsChanged) ctx.requestsChanged();
         // Ответили клиенту — он больше не ждёт: число на вкладке браузера и 🔔 — сразу
         waitingChanged();
-        if (st.image === image) st.image = null;
         st.pending = null;
         st.sending = false;
         paintChat({ bar: true });
@@ -566,7 +583,8 @@
         st.pending = null;
         st.sending = false;
         if (st.chatOpen !== open) return;
-        st.chatMsg = { kind: 'error', text: t(err.code === 'translate_failed' ? 'bt.trFailed' : err.code === 'send_failed' ? 'bt.sendFailed' : 'bt.failed') };
+        if (!st.attach.length) st.attach = att;
+        st.chatMsg = { kind: 'error', text: t(SEND_ERRORS[err.code] || 'bt.failed', { n: st.chat?.attach?.maxPhotos || 10, files: st.chat?.attach?.maxFiles || 5 }) };
         paintChat({ bar: true });
         const ta = document.querySelector('#bt-dialog .bt-bar__text');
         if (ta && !ta.value.trim()) {
@@ -580,7 +598,7 @@
     function updateSend(ta) {
       const btn = ta.form?.querySelector('[type=submit]');
       // Пока предыдущее сообщение переводится и уходит — ↑ ждёт
-      if (btn) btn.disabled = st.sending || (!ta.value.trim() && !st.image);
+      if (btn) btn.disabled = st.sending || (!ta.value.trim() && !st.attach.length);
       // Высота — по тексту (до 160 px); пустое поле — в одну строку
       ta.style.height = 'auto';
       if (ta.value) ta.style.height = `${Math.min(160, ta.scrollHeight)}px`;
@@ -618,32 +636,276 @@
       });
     }
 
-    /** Фото клиенту: уменьшаем до 1600 px и переводим в JPEG (так проходит любое фото с телефона, в т.ч. HEIC) */
-    async function onDialogChange(event) {
-      const input = event.target.closest('[data-bt-photo]');
-      const file = input?.files?.[0];
-      if (!file) return;
-      input.value = '';
-      if (file.size > 25 * 1024 * 1024) { st.chatMsg = { kind: 'error', text: t('bt.tooBig') }; paintChat(); return; }
-      try {
-        const src = await decodePhoto(file);
-        const w = src.width || src.naturalWidth;
-        const h = src.height || src.naturalHeight;
-        const scale = Math.min(1, 1600 / Math.max(w, h));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(w * scale));
-        canvas.height = Math.max(1, Math.round(h * scale));
-        const g = canvas.getContext('2d');
-        g.fillStyle = '#ffffff';
-        g.fillRect(0, 0, canvas.width, canvas.height);
-        g.drawImage(src, 0, 0, canvas.width, canvas.height);
-        src.close?.();
-        st.image = { name: file.name, data: canvas.toDataURL('image/jpeg', 0.85) };
-        st.chatMsg = null;
-      } catch {
-        st.chatMsg = { kind: 'error', text: t('bt.badPhoto') };
+    /* ------------------------------------------- 📎 Фото и файлы клиенту */
+
+    const MB = 1024 * 1024;
+    const FILE_EXT = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'txt', 'csv'];
+    const maxPhotos = () => st.chat?.attach?.maxPhotos || 10;
+    const maxFiles = () => st.chat?.attach?.maxFiles || 5;
+    const maxFileMb = () => st.chat?.attach?.maxFileMb || 16;
+    const photosIn = () => st.attach.filter((a) => a.kind === 'photo').length;
+    const filesIn = () => st.attach.filter((a) => a.kind !== 'photo').length;
+    /** Ошибки отправки с вложениями — понятным текстом */
+    const SEND_ERRORS = {
+      translate_failed: 'bt.trFailed', send_failed: 'bt.sendFailed', too_many: 'bt.att.tooMany', too_big: 'bt.att.tooBigAll',
+      body_too_large: 'bt.att.tooBigAll', bad_file: 'bt.att.badType', bad_image: 'bt.badPhoto', doc_not_client: 'bt.att.docNotClient',
+      pdf_unavailable: 'bt.att.pdfFail'
+    };
+    /** Можно прикреплять: писать клиенту можно и сообщение сейчас не уходит */
+    const canAttach = () => Boolean(st.chat?.canWrite) && !st.sending && Boolean(document.getElementById('bt-dialog')?.open);
+
+    function resetAttach() {
+      st.attach = [];
+      st.attMenu = false;
+      st.cat = null;
+    }
+
+    /** Договор клиента одной строкой: «Договор JM-2026-0012 · Honda ADV 350 1234 · 10.12–19.12» */
+    const docLabel = (d) => [`${t(`dc.kind.${d.kind}`)}${d.number ? ` ${d.number}` : ''}`, [d.model, d.plate].filter(Boolean).join(' '),
+      d.from ? `${ctx.shortDate(d.from)}–${ctx.shortDate(d.to)}` : ''].filter(Boolean).join(' · ');
+
+    /** Меню 📎: фото с устройства, фото модели из каталога, договоры клиента (кому открыты «Документы»), файл */
+    function attMenu() {
+      const docs = st.chat?.attach?.docs || [];
+      const added = new Set(st.attach.filter((a) => a.kind === 'doc').map((a) => a.id));
+      return `<div class="bt-attmenu" role="menu">
+          <label class="bt-attmenu__item" role="menuitem">📷 ${esc(t('bt.att.photos', { n: maxPhotos() }))}<input type="file" accept="image/*" multiple data-bt-photo hidden></label>
+          <button type="button" class="bt-attmenu__item" role="menuitem" data-bt-cat>🏍 ${esc(t('bt.att.catalog'))}</button>
+          ${docs.length ? `<div class="bt-attmenu__group">📑 ${esc(t('bt.att.docs'))}</div>${docs.map((d) => `<button type="button" class="bt-attmenu__item bt-attmenu__doc" role="menuitem" data-bt-doc="${d.id}"${added.has(d.id) ? ' disabled' : ''}>${esc(docLabel(d))}</button>`).join('')}` : ''}
+          <label class="bt-attmenu__item" role="menuitem">📄 ${esc(t('bt.att.file', { mb: maxFileMb() }))}<input type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.csv" multiple data-bt-file hidden></label>
+          ${phone() ? '' : `<p class="bt-attmenu__hint">${esc(t('bt.att.dropHint'))}</p>`}
+        </div>`;
+    }
+
+    /** Что уйдёт: миниатюры фото и названия файлов, ✕ — убрать; текст из поля — подписью */
+    function attStrip() {
+      if (!st.attach.length) return '';
+      const p = photosIn();
+      const f = filesIn();
+      const chips = st.attach.map((a, i) => (a.kind === 'photo'
+        ? `<span class="bt-upl__ph"><img src="${a.thumb}" alt="${esc(a.name)}"><button type="button" class="bt-upl__x" data-bt-att-del="${i}" aria-label="${esc(t('bt.remove'))}" title="${esc(t('bt.remove'))}">✕</button></span>`
+        : `<span class="bt-upl__file">${a.kind === 'doc' ? '📑' : '📄'} <span class="bt-upl__name">${esc(a.name)}</span><button type="button" class="bt-upl__x" data-bt-att-del="${i}" aria-label="${esc(t('bt.remove'))}" title="${esc(t('bt.remove'))}">✕</button></span>`)).join('');
+      const counts = [p ? `📷 ${p}` : '', f ? `📄 ${f}` : ''].filter(Boolean).join(' · ');
+      return `<div class="bt-upl"><div class="bt-upl__list">${chips}</div><div class="bt-upl__sum">${counts} · ${esc(t('bt.att.caption'))}</div></div>`;
+    }
+
+    /** Картинка → JPEG data URL не больше max px по длинной стороне; прозрачное — на белом */
+    function toJpeg(src, max, quality = 0.85) {
+      const w = src.naturalWidth || src.width;
+      const h = src.naturalHeight || src.height;
+      const scale = Math.min(1, max / Math.max(w, h));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(w * scale));
+      canvas.height = Math.max(1, Math.round(h * scale));
+      const g = canvas.getContext('2d');
+      g.fillStyle = '#ffffff';
+      g.fillRect(0, 0, canvas.width, canvas.height);
+      g.drawImage(src, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL('image/jpeg', quality);
+    }
+
+    const readDataUrl = (file) => new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+
+    const isImage = (file) => /^image\//.test(file.type || '') || /\.(jpe?g|png|webp|gif|heic|heif|bmp)$/i.test(file.name || '');
+
+    /**
+     * Добавить файлы (выбор, перетаскивание, вставка): картинки — фото (уменьшаем до 1600 px, JPEG —
+     * так проходит любое фото с телефона), остальное — файлом (PDF, Word, Excel, текст, до 16 МБ).
+     * Лишнее сверх лимита не добавляем и говорим почему.
+     */
+    async function addAll(list) {
+      const problems = [];
+      for (const file of list) {
+        if (isImage(file)) {
+          if (photosIn() >= maxPhotos()) { problems.push(t('bt.att.maxPhotos', { n: maxPhotos() })); continue; }
+          if (file.size > 25 * MB) { problems.push(t('bt.tooBig')); continue; }
+          try {
+            const src = await decodePhoto(file);
+            st.attach.push({ kind: 'photo', name: file.name || 'photo.jpg', data: toJpeg(src, 1600), thumb: toJpeg(src, 160, 0.7) });
+            src.close?.();
+          } catch {
+            problems.push(t('bt.badPhoto'));
+          }
+          continue;
+        }
+        const ext = String(file.name || '').split('.').pop().toLowerCase();
+        if (!FILE_EXT.includes(ext)) { problems.push(t('bt.att.badType')); continue; }
+        if (file.size > maxFileMb() * MB) { problems.push(t('bt.att.tooBig', { mb: maxFileMb() })); continue; }
+        if (filesIn() >= maxFiles()) { problems.push(t('bt.att.maxFiles', { n: maxFiles() })); continue; }
+        try {
+          st.attach.push({ kind: 'file', name: file.name, data: await readDataUrl(file) });
+        } catch {
+          problems.push(t('bt.att.badType'));
+        }
       }
+      st.chatMsg = problems.length ? { kind: 'error', text: [...new Set(problems)].join(' ') } : null;
       paintChat({ bar: true });
+    }
+
+    /** Выбрали фото или файлы в меню 📎; другая модель в каталоге */
+    async function onDialogChange(event) {
+      const model = event.target.closest('[data-bt-cat-model]');
+      if (model) { openCatalog(model.value); return; }
+      const input = event.target.closest('[data-bt-photo], [data-bt-file]');
+      const list = [...(input?.files || [])];
+      if (!input) return;
+      input.value = '';
+      st.attMenu = false;
+      if (!list.length) { paintChat({ bar: true }); return; }
+      await addAll(list);
+    }
+
+    /* «🏍 Фото модели из каталога»: те же фото, что на сайте; по умолчанию — модель из заявки */
+
+    const catQuery = () => (st.chatOpen?.key ? `key=${encodeURIComponent(st.chatOpen.key)}` : `request=${st.chatOpen?.request}`);
+
+    async function openCatalog(model) {
+      st.attMenu = false;
+      const prev = st.cat;
+      st.cat = { loading: true, models: prev?.models || [], model: model || null, photos: [], sel: new Set(), adding: false, error: false };
+      if (!prev) paintChat({ bar: true });
+      paintCat();
+      const open = st.chatOpen;
+      try {
+        const r = await api(`/bots/chat/catalog?${catQuery()}&model=${encodeURIComponent(model || '')}`);
+        if (!st.cat || st.chatOpen !== open) return;
+        st.cat = { ...st.cat, loading: false, models: r.models || [], model: r.model, photos: r.photos || [] };
+      } catch {
+        if (!st.cat) return;
+        st.cat = { ...st.cat, loading: false, error: true };
+      }
+      paintCat();
+    }
+
+    function catFoot() {
+      const c = st.cat;
+      const room = Math.max(0, maxPhotos() - photosIn());
+      return `<span class="bt-cat__room">${esc(t('bt.cat.room', { n: room }))}</span>
+        <button type="button" class="btn btn--primary" data-bt-cat-add${c.sel.size && !c.adding ? '' : ' disabled'}>${esc(c.adding ? t('bt.cat.adding') : t('bt.cat.add', { n: c.sel.size }))}</button>`;
+    }
+
+    function paintCat() {
+      const box = document.querySelector('#bt-dialog [data-bt-catbox]');
+      if (!box) return;
+      const c = st.cat;
+      box.hidden = !c;
+      if (!c) { box.innerHTML = ''; return; }
+      const models = [...c.models].sort((a, b) => String(a.type).localeCompare(String(b.type)) || a.model.localeCompare(b.model));
+      const opts = models.map((m) => `<option value="${esc(m.model)}"${m.model === c.model ? ' selected' : ''}>${esc(m.model)} · ${m.count}</option>`).join('');
+      const grid = c.loading ? `<p class="muted">${esc(t('app.loading'))}</p>`
+        : c.error ? `<p class="md-status is-error">${esc(t('bt.failed'))}</p>`
+          : !c.model ? `<p class="muted">${esc(t('bt.cat.pick'))}</p>`
+            : !c.photos.length ? `<p class="muted">${esc(t('bt.cat.none'))}</p>`
+              : `<div class="bt-cat__grid">${c.photos.map((ph, i) => `<button type="button" class="bt-cat__ph" data-bt-cat-pick="${i}" aria-pressed="${c.sel.has(i)}"><img src="${esc(ph.thumb)}" alt="${esc(c.model)} ${i + 1}" loading="lazy"><span class="bt-cat__tick" aria-hidden="true">✓</span></button>`).join('')}</div>`;
+      box.innerHTML = `<div class="bt-cat__head"><b>🏍 ${esc(t('bt.att.catalog'))}</b><button type="button" class="btn btn--small" data-bt-cat-close aria-label="${esc(t('bt.cat.close'))}">✕</button></div>
+        <label class="bt-cat__sel"><span>${esc(t('bt.cat.model'))}</span><select data-bt-cat-model>${c.model ? '' : '<option value="" selected>—</option>'}${opts}</select></label>
+        <div class="bt-cat__body">${grid}</div>
+        <div class="bt-cat__foot" data-bt-catfoot>${catFoot()}</div>`;
+    }
+
+    /** Отметить фото (не больше, чем осталось места до 10) — без перерисовки сетки */
+    function pickCat(btn) {
+      const c = st.cat;
+      const i = Number(btn.dataset.btCatPick);
+      if (c.sel.has(i)) c.sel.delete(i);
+      else if (c.sel.size < maxPhotos() - photosIn()) c.sel.add(i);
+      btn.setAttribute('aria-pressed', String(c.sel.has(i)));
+      const foot = document.querySelector('#bt-dialog [data-bt-catfoot]');
+      if (foot) foot.innerHTML = catFoot();
+    }
+
+    const loadImg = (src) => new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = src;
+    });
+
+    /** «Добавить N фото»: фото сайта (WebP, PNG) переводим в JPEG — так их принимает WhatsApp */
+    async function addCatalog() {
+      const c = st.cat;
+      if (!c?.sel.size || c.adding) return;
+      c.adding = true;
+      const foot = document.querySelector('#bt-dialog [data-bt-catfoot]');
+      if (foot) foot.innerHTML = catFoot();
+      const picks = [...c.sel].sort((a, b) => a - b).slice(0, Math.max(0, maxPhotos() - photosIn())).map((i) => c.photos[i]);
+      let bad = 0;
+      for (const [n, ph] of picks.entries()) {
+        try {
+          const img = await loadImg(ph.src);
+          st.attach.push({ kind: 'photo', name: `${c.model} ${n + 1}.jpg`, data: toJpeg(img, 1600), thumb: toJpeg(img, 160, 0.7) });
+        } catch {
+          bad += 1;
+        }
+      }
+      st.cat = null;
+      paintCat();
+      st.chatMsg = bad ? { kind: 'error', text: t('bt.badPhoto') } : null;
+      paintChat({ bar: true });
+    }
+
+    /** Нажатия в меню 📎, в строке вложений и в каталоге. true — нажатие обработано */
+    function onAttachClick(el) {
+      if (el.closest('[data-bt-att]')) {
+        st.attMenu = !st.attMenu;
+        paintChat({ bar: true });
+        return true;
+      }
+      const del = el.closest('[data-bt-att-del]');
+      if (del) {
+        st.attach.splice(Number(del.dataset.btAttDel), 1);
+        st.chatMsg = null;
+        paintChat({ bar: true });
+        return true;
+      }
+      if (el.closest('[data-bt-cat]')) { openCatalog(st.chat?.attach?.models?.[0] || ''); return true; }
+      if (el.closest('[data-bt-cat-close]')) { st.cat = null; paintCat(); return true; }
+      const pick = el.closest('[data-bt-cat-pick]');
+      if (pick && st.cat) { pickCat(pick); return true; }
+      if (el.closest('[data-bt-cat-add]')) { addCatalog(); return true; }
+      const doc = el.closest('[data-bt-doc]');
+      if (doc) {
+        const d = (st.chat?.attach?.docs || []).find((x) => String(x.id) === doc.dataset.btDoc);
+        st.attMenu = false;
+        if (d && !st.attach.some((a) => a.kind === 'doc' && a.id === d.id)) {
+          if (filesIn() >= maxFiles()) st.chatMsg = { kind: 'error', text: t('bt.att.maxFiles', { n: maxFiles() }) };
+          else st.attach.push({ kind: 'doc', id: d.id, name: d.name || `${docLabel(d)}.pdf` });
+        }
+        paintChat({ bar: true });
+        return true;
+      }
+      return false;
+    }
+
+    /** Компьютер: файл можно перетащить в окно переписки или вставить скриншот (Ctrl+V) */
+    function bindDrop(dlg) {
+      const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+      dlg.addEventListener('dragover', (e) => {
+        if (!canAttach() || !hasFiles(e)) return;
+        e.preventDefault();
+        dlg.classList.add('bt-drop');
+      });
+      dlg.addEventListener('dragleave', (e) => {
+        if (!dlg.contains(e.relatedTarget)) dlg.classList.remove('bt-drop');
+      });
+      dlg.addEventListener('drop', (e) => {
+        dlg.classList.remove('bt-drop');
+        const list = [...(e.dataTransfer?.files || [])];
+        if (!canAttach() || !list.length) return;
+        e.preventDefault();
+        addAll(list);
+      });
+      dlg.addEventListener('paste', (e) => {
+        const list = [...(e.clipboardData?.files || [])];
+        if (!canAttach() || !list.length) return;
+        e.preventDefault();
+        addAll(list);
+      });
     }
 
     /** «Ждут ответа» поменялось — пересчитать число на вкладке браузера и 🔔 (не ждать 30 секунд) */
@@ -680,6 +942,9 @@
 
     function onDialogClick(event) {
       const el = event.target;
+      // Меню 📎 закрывается нажатием мимо него
+      if (st.attMenu && !el.closest('.bt-attmenu') && !el.closest('[data-bt-att]')) { st.attMenu = false; paintChat({ bar: true }); }
+      if (onAttachClick(el)) return;
       if (el.closest('[data-bt-close]')) { dialogEl().close(); return; }
       if (el.closest('[data-bt-more]')) { st.headMore = !st.headMore; paintChat(); return; }
       const del = el.closest('[data-bt-del]');
@@ -692,7 +957,6 @@
       if (gd) { decideGuard(gd.dataset.key, gd.dataset.btGuard, true); return; }
       if (el.closest('[data-bt-take]')) { hold(true); return; }
       if (el.closest('[data-bt-release]')) { hold(false); return; }
-      if (el.closest('[data-bt-photo-drop]')) { st.image = null; paintChat({ bar: true }); return; }
       if (el.closest('[data-bt-tr]')) {
         st.trOn = !st.trOn;
         saveTr(st.trOn);

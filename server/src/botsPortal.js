@@ -19,9 +19,9 @@ import { HttpError, sendJson, readJson } from './http.js';
 import { can } from './roles.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { config } from './config.js';
-import { sendMessage, sendPhoto, tg } from './telegram/api.js';
+import { sendMessage, sendPhoto, sendMediaGroup, sendDocument, tg } from './telegram/api.js';
 import { escapeHtml } from './format.js';
-import { wabotStatus, wabotSettings, wabotSend, wabotSendImage, wabotDelete } from './wabot.js';
+import { wabotStatus, wabotSettings, wabotSend, wabotSendFiles, wabotDelete } from './wabot.js';
 import { observerStatus } from './journal/observer.js';
 import { finMessages } from './finbot.js';
 import {
@@ -29,7 +29,8 @@ import {
   managerSign, firstName, leaderOf, todayCounts, waitingClients, workingMinutes, logOut, messageMedia,
   messageForDelete, canDeleteMessage, markDeleted, DELETE_MS, clientWrote
 } from './botChats.js';
-import { chatImageFile } from './chatMedia.js';
+import { chatImageFile, chatFile, imageMime, docType, cleanFileName, MAX_FILE_BYTES } from './chatMedia.js';
+import { clientDocs, clientDocPdf, DocError } from './documents.js';
 import { CLIENT_STYLE_DEFAULT } from './botStyle.js';
 import { directOf } from './requestDirect.js';
 import { isLeader, takeByReply } from './requestWork.js';
@@ -213,8 +214,150 @@ export async function botsChat(staff, req, res, url) {
     ...(clientWrote(chat) ? {} : { reason: 'not_written' }),
     tr: translationView(chat, messages, url.searchParams.get('tl'), staff),
     // 🛡 Охранник остановил бота или его заблокировали — решают владелец и админ
-    guard: guardView(chat.chat_key), guardDecide: isOwnerOrAdmin(staff)
+    guard: guardView(chat.chat_key), guardDecide: isOwnerOrAdmin(staff),
+    // 📎: модели из заявок клиента (фото каталога), его договоры (кому открыты «Документы»), лимиты
+    attach: attachInfo(chat, staff)
   });
+}
+
+/* ------------------------------------------------ 📎 Фото и файлы клиенту */
+
+const MAX_PHOTOS = 10;
+const MAX_FILES = 5;
+const MAX_FILES_TOTAL = 24 * 1024 * 1024;
+const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
+
+/** Телефон клиента этого чата: WhatsApp — номер чата, Telegram — если клиент его дал */
+const chatPhone = (c) => c.phone || (/^wa:\d+$/.test(c.chat_key) ? `+${c.chat_key.slice(3)}` : null);
+
+function attachInfo(chat, staff) {
+  const models = [...new Set(requestsOf(chat).map((r) => r.what).filter(Boolean))].slice(0, 5);
+  return { models, docs: clientDocs(staff, chatPhone(chat)), maxPhotos: MAX_PHOTOS, maxFiles: MAX_FILES, maxFileMb: MAX_FILE_BYTES / 1024 / 1024 };
+}
+
+/** Фото каталога — только файлы сайта: внешние адреса портал не может переложить в JPEG */
+const localPhoto = (src) => /^\/(img|uploads)\/[\w\-./]+$/.test(String(src || '')) && !String(src).includes('..');
+
+/**
+ * GET /api/staff/bots/chat/catalog?key | request & model= — «🏍 Фото модели из каталога»:
+ * модели с фото и фото выбранной (те же, что на сайте). Права — как у самой переписки.
+ */
+export async function botsChatCatalog(staff, req, res, url) {
+  const { chat } = resolveChat(staff, { key: url.searchParams.get('key'), request: url.searchParams.get('request') });
+  if (!chat) throw new HttpError(404, 'no_chat');
+  // Каталог сайта — динамический импорт: publicApi тянет за собой половину сервера
+  const { getCatalog } = await import('./publicApi.js');
+  const data = await getCatalog();
+  const photosOf = (m) => (m.gallery || []).filter((g) => localPhoto(g.src)).map((g) => ({ src: g.src, thumb: localPhoto(g.thumb) ? g.thumb : g.src }));
+  const models = (data.models || []).map((m) => ({ model: m.model, type: m.type, count: photosOf(m).length })).filter((m) => m.count);
+  const want = String(url.searchParams.get('model') || '').trim().toLowerCase();
+  const list = data.models || [];
+  const found = !want ? null : list.find((m) => m.model.toLowerCase() === want)
+    || list.find((m) => m.model.toLowerCase().includes(want) || want.includes(m.model.toLowerCase())) || null;
+  sendJson(res, 200, { models, model: found?.model || null, photos: found ? photosOf(found) : [] });
+}
+
+/** Фото из запроса: data URL JPEG (портал сам уменьшает и переводит в JPEG) → [Buffer] */
+function parseImages(body) {
+  const list = [...(Array.isArray(body.images) ? body.images : []), ...(body.image ? [body.image] : [])];
+  if (list.length > MAX_PHOTOS) throw new HttpError(400, 'too_many');
+  return list.map((value) => {
+    const m = /^data:image\/(?:jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(value || ''));
+    const buffer = m ? Buffer.from(m[1], 'base64') : null;
+    if (!buffer || buffer.length > MAX_PHOTO_BYTES || imageMime(buffer) !== 'image/jpeg') throw new HttpError(400, 'bad_image');
+    return buffer;
+  });
+}
+
+/** Файлы из запроса ({ name, data: data URL }) и договоры клиента (id) → [{ buffer, name, mime, ext }] */
+async function parseFiles(body, chat, staff) {
+  const raw = Array.isArray(body.files) ? body.files : [];
+  const docs = Array.isArray(body.docs) ? body.docs : [];
+  if (raw.length + docs.length > MAX_FILES) throw new HttpError(400, 'too_many');
+  const out = [];
+  for (const f of raw) {
+    const m = /^data:[\w.+/-]*;base64,([A-Za-z0-9+/=]+)$/.exec(String(f?.data || ''));
+    const buffer = m ? Buffer.from(m[1], 'base64') : null;
+    if (!buffer?.length) throw new HttpError(400, 'bad_file');
+    if (buffer.length > MAX_FILE_BYTES) throw new HttpError(400, 'too_big');
+    const name = cleanFileName(f.name);
+    const type = docType(name, buffer);
+    if (!type) throw new HttpError(400, 'bad_file');
+    out.push({ buffer, name, ...type });
+  }
+  for (const id of docs) {
+    try {
+      const pdf = await clientDocPdf(staff, id, chatPhone(chat));
+      out.push({ buffer: pdf.buffer, name: pdf.name, ext: 'pdf', mime: 'application/pdf' });
+    } catch (err) {
+      if (err instanceof DocError) throw new HttpError(err.code === 'not_client' ? 403 : err.code === 'pdf_unavailable' ? 503 : 400, err.code === 'not_client' ? 'doc_not_client' : err.code);
+      throw err;
+    }
+  }
+  if (out.reduce((sum, f) => sum + f.buffer.length, 0) > MAX_FILES_TOTAL) throw new HttpError(400, 'too_big');
+  return out;
+}
+
+/**
+ * Telegram: одно фото — фото, 2 и больше — альбомом (подпись у первого), файлы — документами.
+ * Каждое ушедшее — в переписку портала. Первое не ушло — ошибка; не ушло потом — считаем.
+ */
+async function sendTelegramFiles(chat, { images, files, html, text }, staff) {
+  let sent = 0;
+  let failed = 0;
+  const log = (extra, logText, extId) => logOut({ key: chat.chat_key, text: logText, who: 'manager', staff, extId, ...extra });
+  const step = async (fn) => {
+    try {
+      await fn();
+      sent += 1;
+    } catch (err) {
+      if (!sent) throw err;
+      failed += 1;
+      console.error(`Chat ${chat.chat_key}: attachment failed:`, err.message);
+    }
+  };
+  if (images.length === 1) {
+    await step(async () => {
+      const r = await sendPhoto(chat.address, images[0], html, 'image/jpeg');
+      log({ media: 'photo', image: images[0] }, text, r?.message_id ?? null);
+    });
+  } else if (images.length > 1) {
+    await step(async () => {
+      const list = await sendMediaGroup(chat.address, images, html);
+      images.forEach((buffer, i) => log({ media: 'photo', image: buffer }, i === 0 ? text : '', list?.[i]?.message_id ?? null));
+    });
+  }
+  for (const [i, f] of files.entries()) {
+    const first = !images.length && i === 0;
+    await step(async () => {
+      const r = await sendDocument(chat.address, f.buffer, f.name, first ? html : '', f.mime);
+      log({ media: 'document', file: { buffer: f.buffer, ext: f.ext, name: f.name } }, first ? text : '', r?.message_id ?? null);
+    });
+  }
+  return { sent, failed };
+}
+
+/** Фото и файлы переписки видит тот, кому открыта сама переписка (менеджер — диалоги с заявкой) */
+function needChatMedia(staff, m) {
+  if (isOwnerOrAdmin(staff)) return;
+  const c = chatByKey(m.chat_key);
+  if (!c || !can(staff, 'requests.view') || !requestsOf(c).length) throw new HttpError(403, 'owner_only');
+}
+
+/** GET /api/staff/bots/file?id= — файл, который менеджер отправил клиенту (PDF — в окне, остальное — скачать) */
+export async function botsFile(staff, req, res, url) {
+  const m = messageMedia(url.searchParams.get('id'));
+  if (!m?.media_ref) throw new HttpError(404, 'not_found');
+  needChatMedia(staff, m);
+  const file = chatFile(m.media_ref);
+  if (!file) throw new HttpError(404, 'not_found');
+  const name = cleanFileName(m.media_name || `file.${file.ext}`);
+  res.writeHead(200, {
+    'Content-Type': file.mime, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff',
+    'Content-Disposition': `${file.ext === 'pdf' ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name)}`,
+    ...(file.ext === 'pdf' ? {} : { 'Content-Security-Policy': "default-src 'none'; sandbox" })
+  });
+  fs.createReadStream(file.path).pipe(res);
 }
 
 /**
@@ -275,11 +418,8 @@ function translationView(chat, messages, tl, staff) {
 export async function botsPhoto(staff, req, res, url) {
   const m = messageMedia(url.searchParams.get('id'));
   if (!m?.media_ref) throw new HttpError(404, 'not_found');
-  if (!isOwnerOrAdmin(staff)) {
-    // Менеджер — только диалоги, у которых есть заявка (как сама переписка)
-    const c = chatByKey(m.chat_key);
-    if (!c || !can(staff, 'requests.view') || !requestsOf(c).length) throw new HttpError(403, 'owner_only');
-  }
+  // Менеджер — только диалоги, у которых есть заявка (как сама переписка)
+  needChatMedia(staff, m);
   const file = chatImageFile(m.media_ref);
   if (!file) throw new HttpError(404, 'not_found');
   res.writeHead(200, { 'Content-Type': file.mime, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
@@ -287,18 +427,23 @@ export async function botsPhoto(staff, req, res, url) {
 }
 
 /**
- * POST /api/staff/bots/chat/send { key | request, text, image, translate, tl } — сообщение клиенту
- * от менеджера. translate — перевод включён: текст сначала переводим на язык клиента (менеджер
- * пишет на любом языке), клиенту уходит перевод, в переписке под ним — написанное менеджером.
- * Перевод не получился — ничего не отправляем (ошибка translate_failed).
+ * POST /api/staff/bots/chat/send { key | request, text, images, files, docs, translate, tl } —
+ * сообщение клиенту от менеджера. translate — перевод включён: текст сначала переводим на язык
+ * клиента (менеджер пишет на любом языке), клиенту уходит перевод, в переписке под ним — написанное
+ * менеджером. Перевод не получился — ничего не отправляем (ошибка translate_failed).
+ * 📎: images — до 10 фото (JPEG, data URL), files — файлы ({ name, data }), docs — id договоров
+ * этого клиента; всего файлов до 5. Фото — альбомом, файлы — документами, текст — подписью.
  */
 export async function botsChatSend(staff, req, res) {
-  const body = await readJson(req, 12 * 1024 * 1024);
+  const body = await readJson(req, 40 * 1024 * 1024);
   const { chat, request } = resolveChat(staff, body);
   if (!chat) throw new HttpError(404, 'no_chat');
   // Первым с номера компании не пишем: клиент сам ни разу не писал в этот чат (CLAUDE.md)
   if (!clientWrote(chat)) throw new HttpError(409, 'not_written');
   let text = String(body.text || '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]+/g, ' ').trim().slice(0, 3000);
+  // Вложения проверяем до перевода: не тратим перевод на то, что не уйдёт
+  const images = parseImages(body);
+  const files = await parseFiles(body, chat, staff);
   let original = '';
   if (body.translate && text && STAFF_LANGS.includes(body.tl)) {
     try {
@@ -313,27 +458,31 @@ export async function botsChatSend(staff, req, res) {
       throw err;
     }
   }
-  const imageType = /^data:image\/(jpeg|png|webp);base64,/.exec(String(body.image || ''))?.[1] || null;
-  const image = imageType ? String(body.image).split(',')[1] : null;
-  if (!text && !image) throw new HttpError(400, 'empty');
+  if (!text && !images.length && !files.length) throw new HttpError(400, 'empty');
   const lang = db.getChatLanguage(chat.chat_key) || 'en';
   // Клиенту — только имя (без почты и ника); нет имени в «Доступах» — просто «менеджер JET Mobility»
   const sign = managerSign(lang, firstName(staff.name));
   const meta = { who: 'manager', staff, logText: text };
+  const attached = images.length + files.length;
+  let failed = 0;
   try {
     if (chat.channel === 'whatsapp') {
-      if (image) await wabotSendImage(chat.address, image, [`*${sign}*`, text].filter(Boolean).join('\n'), meta);
+      if (attached) failed = (await wabotSendFiles(chat.address, { images, files, caption: [`*${sign}*`, text].filter(Boolean).join('\n'), logText: text }, meta)).failed;
       else await wabotSend(chat.address, `*${sign}*\n${text}`, null, meta);
     } else {
       const html = `<b>${escapeHtml(sign)}</b>${text ? `\n${escapeHtml(text)}` : ''}`;
-      const sent = image ? await sendPhoto(chat.address, Buffer.from(image, 'base64'), html, `image/${imageType}`) : await sendMessage(chat.address, html);
-      // Telegram: журнал пишем здесь (бот-адаптер пишет только свои ответы); id — чтобы можно было удалить
-      logOut({ key: chat.chat_key, text, who: 'manager', staff, media: image ? 'photo' : null, image: image ? Buffer.from(image, 'base64') : null, extId: sent?.message_id ?? null });
+      if (attached) failed = (await sendTelegramFiles(chat, { images, files, html, text }, staff)).failed;
+      else {
+        const sent = await sendMessage(chat.address, html);
+        // Telegram: журнал пишем здесь (бот-адаптер пишет только свои ответы); id — чтобы можно было удалить
+        logOut({ key: chat.chat_key, text, who: 'manager', staff, extId: sent?.message_id ?? null });
+      }
     }
   } catch (err) {
     console.error(`Chat ${chat.chat_key}: manager message failed:`, err.code || err.message);
     throw new HttpError(502, 'send_failed');
   }
+  if (attached) console.log(`Chat ${chat.chat_key}: ${images.length} photo(s), ${files.length} file(s) from «${staff.name || staff.email}»${failed ? `, ${failed} not sent` : ''}`);
   // Отправлен перевод — в переписке под ним будет то, что менеджер написал на своём языке
   if (original) rememberTranslation(text, body.tl, original);
   // Ответил человек — разговор ведёт он (бот молчит 2 часа, каждое сообщение продлевает)
@@ -352,7 +501,7 @@ export async function botsChatSend(staff, req, res) {
     }
   }
   const lead = took ? leadView(chat, db.getRequest(took), staff) : undefined;
-  sendJson(res, 200, { ok: true, messages: messagesOf(chat.chat_key, 300, viewerOf(staff)), chat: chatView(chatByKey(chat.chat_key), { contacts: can(staff, 'clients.view') }), took, ...(took ? { lead, requests: requestsOf(chat) } : {}) });
+  sendJson(res, 200, { ok: true, messages: messagesOf(chat.chat_key, 300, viewerOf(staff)), chat: chatView(chatByKey(chat.chat_key), { contacts: can(staff, 'clients.view') }), took, ...(failed ? { failed } : {}), ...(took ? { lead, requests: requestsOf(chat) } : {}) });
 }
 
 /** Кто смотрит переписку — для «🗑 Удалить» у его сообщений (владелец и админ — у всех сообщений менеджеров) */

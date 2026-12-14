@@ -109,6 +109,33 @@ export async function sendPhoto(chatId, buffer, caption = '', mime = 'image/jpeg
   return call('sendPhoto', { method: 'POST', body: form }, PHOTO_TIMEOUT_MS, chatId);
 }
 
+/**
+ * Несколько фото одним альбомом (2–10, JPEG) — подпись у первого. Ответ Telegram — список
+ * отправленных сообщений (по одному на фото), id нужны, чтобы менеджер мог удалить ошибку.
+ */
+export async function sendMediaGroup(chatId, buffers, caption = '') {
+  const form = new FormData();
+  form.set('chat_id', String(chatId));
+  const media = buffers.slice(0, 10).map((buffer, i) => {
+    form.set(`photo${i}`, new Blob([buffer], { type: 'image/jpeg' }), `photo${i}.jpg`);
+    return { type: 'photo', media: `attach://photo${i}`, ...(i === 0 && caption ? { caption: caption.slice(0, 1024), parse_mode: 'HTML' } : {}) };
+  });
+  form.set('media', JSON.stringify(media));
+  return call('sendMediaGroup', { method: 'POST', body: form }, PHOTO_TIMEOUT_MS * 3, chatId);
+}
+
+/** Файл документом (PDF, Word, Excel…) — с именем, как его увидит клиент, подпись в HTML */
+export async function sendDocument(chatId, buffer, fileName, caption = '', mime = 'application/octet-stream') {
+  const form = new FormData();
+  form.set('chat_id', String(chatId));
+  if (caption) {
+    form.set('caption', caption.slice(0, 1024));
+    form.set('parse_mode', 'HTML');
+  }
+  form.set('document', new Blob([buffer], { type: mime }), String(fileName || 'file').slice(0, 120));
+  return call('sendDocument', { method: 'POST', body: form }, PHOTO_TIMEOUT_MS * 3, chatId);
+}
+
 export function inlineKeyboard(rows) {
   return { inline_keyboard: rows };
 }

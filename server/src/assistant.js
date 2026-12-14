@@ -118,7 +118,7 @@ const TABS = [
   ['marketing', ['marketing.view'], '«Маркетинг» — источники клиентов, агенты'],
   ['game', [], '«Игра» — живая картина работы: мир компании и рабочее место своей роли'],
   ['finance', ['finance.view'], '«Финансы» — деньги, кассы, сверка с бухгалтером'],
-  ['bots', ['bots.view'], '«Переписки» — все переписки клиентов с ботами и менеджерами, «Внимание», кого остановил охранник'],
+  ['bots', ['bots.view'], '«Переписки» — все переписки клиентов с ботами и менеджерами, «Внимание», кого остановил охранник; 📎 в переписке — фото и файлы клиенту'],
   ['dialogs', ['dialogs.view'], '«Переписки» → «Без заявки» — разговоры с ботами без заявки: воронка, почему ушли, разбор ИИ'],
   ['settings', ['access.admin'], '«Настройки» — связь, ключи, оплаты сервисов, ИИ'],
   ['access', ['access.admin'], '«Доступы» — сотрудники и роли'],
@@ -374,6 +374,7 @@ Rules:
 - Dates: today and the current time in Phuket are in the message; convert «завтра», «на выходных», «с 5 по 9» to YYYY-MM-DD.
 - Actions you can do: create an internal request for a colleague, create a ticket «Ошибка / предложение», add a comment to a client request. Do them only when the person clearly asks; if who or what is unclear, ask one short question first. After doing it, say the number (internal request «В-12», ticket «#5»).
 - You do not make bookings, issues, returns, money operations, contracts or messages to clients. Say which button does it: «＋ Операция» for bookings, issue, return and money; the request card in «Заявки» for confirming a booking or writing to the client; «Документы» for contracts.
+- Sending a photo or a file to a client: open the client's chat (the request card in «Заявки» → «💬 Переписка», or «Переписки» → the client) and press 📎 left of the text field. Options: photos from the phone or computer (up to 10 at once, the client gets them as one album), photos of the model from the website catalogue, the client's contract as PDF (only for those who can open «Документы»), or a file (PDF, Word, Excel, up to 16 MB). On a computer a file can also be dragged into the chat window or a screenshot pasted with Ctrl+V. Text typed in the field goes as the caption. It works only in a chat where the client wrote first: the company never writes to a client first.
 - If something in the portal doesn't work or looks wrong, offer to create a ticket; if the person sent a screenshot, attach it.
 ${kbStaff()}${can(staff, 'fleet.edit') ? `- Reconciliation with Avtoprokat (WS): when the person sends a screenshot from Avtoprokat or a contract, read plate, status, dates and client from it, compare with vehicle_card, and for each real difference call propose_fleet_fix (rental dates and client, status free / rent, booking dates and client, a missing booking — never money). Then say briefly what will change and ask them to press «✓ Подтвердить» under the answer — only that button changes the portal; never say it is already done. If something on the screenshot is unreadable, ask instead of guessing.
 ` : `- You cannot change «Парк» for this person's role: for a correction, suggest asking a colleague who can edit «Парк» (or set an internal request).

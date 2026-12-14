@@ -1890,7 +1890,8 @@ export const MIGRATIONS = [
   { version: 59, name: 'Аналитик читает фото рабочей группы: приборная панель, техпаспорт', up: analystPhotoReads },
   { version: 60, name: 'Финансы: рыночная оценка техники, своя оценка, баланс по дням', up: balanceAndValues },
   { version: 61, name: 'Финансы: одни и те же деньги в портале и в отчёте группы (склейка и «разные деньги»)', up: moneyTwinsTable },
-  { version: 62, name: 'Неуверенность данных: цифры по дням (сумма, «не нашли оплату», ⚠, пустые поля)', up: uncertaintyHistory }
+  { version: 62, name: 'Неуверенность данных: цифры по дням (сумма, «не нашли оплату», ⚠, пустые поля)', up: uncertaintyHistory },
+  { version: 63, name: 'Переписка: имя файла, отправленного клиенту', up: chatFileName }
 ];
 
 /**
@@ -2579,6 +2580,14 @@ function uncertaintyHistory(db) {
       parts        TEXT
     );
   `);
+}
+
+/**
+ * Миграция 63: файл, который менеджер отправил клиенту из переписки (PDF, Word, Excel…) —
+ * его имя (как увидел клиент). Сам файл — в DATA_DIR/chat-media, ссылка — в media_ref ('doc:…').
+ */
+function chatFileName(db) {
+  addColumns(db, 'bot_messages', [['media_name', 'TEXT']]);
 }
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

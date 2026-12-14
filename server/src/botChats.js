@@ -21,7 +21,7 @@ import { digits, nowIso } from './util.js';
 import { samePhone } from './phoneMatch.js';
 import * as db from './db.js';
 import { t, normalizeLanguage } from './i18n.js';
-import { saveChatImage } from './chatMedia.js';
+import { saveChatImage, saveChatFile } from './chatMedia.js';
 import { noReplyNeeded } from './thanksText.js';
 import { takerEmail } from './access.js';
 
@@ -52,11 +52,11 @@ const q = {
   touch: db.raw.prepare(`UPDATE bot_chats SET last_at = :at, last_who = :who, last_text = :text,
     last_client_at = CASE WHEN :who = 'client' THEN :at ELSE last_client_at END,
     last_human_at = CASE WHEN :who = 'manager' THEN :at ELSE last_human_at END WHERE chat_key = :key`),
-  add: db.raw.prepare('INSERT INTO bot_messages (chat_key, at, who, by_email, by_name, text, media, ext_id, media_ref, ext_to) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+  add: db.raw.prepare('INSERT INTO bot_messages (chat_key, at, who, by_email, by_name, text, media, ext_id, media_ref, ext_to, media_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
   forDelete: db.raw.prepare('SELECT id, chat_key, at, who, by_email, by_name, ext_id, ext_to, deleted_at FROM bot_messages WHERE id = ?'),
   markDeleted: db.raw.prepare('UPDATE bot_messages SET deleted_at = ?, deleted_by = ? WHERE id = ? AND deleted_at IS NULL'),
   setRef: db.raw.prepare('UPDATE bot_messages SET media_ref = ? WHERE id = ?'),
-  one: db.raw.prepare('SELECT id, chat_key, media, media_ref FROM bot_messages WHERE id = ?'),
+  one: db.raw.prepare('SELECT id, chat_key, media, media_ref, media_name FROM bot_messages WHERE id = ?'),
   messages: db.raw.prepare('SELECT * FROM bot_messages WHERE chat_key = ? ORDER BY id DESC LIMIT ?'),
   list: db.raw.prepare('SELECT * FROM bot_chats ORDER BY last_at DESC LIMIT ?'),
   hold: db.raw.prepare('UPDATE bot_chats SET handled_by = ?, handled_email = ?, handled_until = ? WHERE chat_key = ?'),
@@ -80,12 +80,14 @@ const plain = (html) => String(html || '').replace(/<br\s*\/?>/g, '\n').replace(
 export const waKey = (phone, jid) => (digits(phone) ? `wa:${digits(phone)}` : `wa:${jid}`);
 
 /** Записать сообщение; ответ — его номер (к нему потом можно приложить фото) */
-function record(key, who, text, { media = null, staff = null, extId = null, extTo = null, image = null } = {}) {
+function record(key, who, text, { media = null, staff = null, extId = null, extTo = null, image = null, file = null } = {}) {
   const at = nowIso();
   const body = clean(text);
-  const ref = image ? saveChatImage(image) : null;
+  // file — { buffer, ext, name }: файл, который менеджер отправил клиенту (открыть его можно из переписки)
+  const ref = image ? saveChatImage(image) : file ? saveChatFile(file.buffer, file.ext) : null;
   const ext = extId != null && extId !== '' ? String(extId) : null;
-  const id = Number(q.add.run(key, at, who, staff?.email || null, staff ? String(staff.name || staff.email) : null, body, media, ext, ref, ext && extTo ? String(extTo) : null).lastInsertRowid);
+  const id = Number(q.add.run(key, at, who, staff?.email || null, staff ? String(staff.name || staff.email) : null, body, media, ext, ref, ext && extTo ? String(extTo) : null,
+    file?.name ? String(file.name).slice(0, 120) : null).lastInsertRowid);
   q.touch.run({ key, at, who, text: (body || (media ? `[${media}]` : '')).slice(0, 200) });
   return id;
 }
@@ -144,7 +146,7 @@ export function noteTranscript(key, extId, text) {
  * image — фото (Buffer), если ушло фото: сохраним, в переписке будет миниатюра. Ответ — номер сообщения.
  * extId — id сообщения в мессенджере, extTo — куда ушло (WhatsApp jid): по ним сообщение можно удалить у клиента
  */
-export function logOut({ key = null, address = null, channel = null, text, who = 'bot', staff = null, media = null, image = null, extId = null, extTo = null }) {
+export function logOut({ key = null, address = null, channel = null, text, who = 'bot', staff = null, media = null, image = null, file = null, extId = null, extTo = null }) {
   try {
     let chatKey = key;
     if (!chatKey && address) chatKey = q.byAddress.get(String(address))?.chat_key || null;
@@ -154,7 +156,7 @@ export function logOut({ key = null, address = null, channel = null, text, who =
     if (!chatKey) return null;
     // Первым написали мы (клиент ещё не писал) — диалог заводим здесь
     if (!q.chat.get(chatKey) && address && channel) q.upsert.run({ key: chatKey, channel, address: String(address), name: '', phone: null, at: nowIso() });
-    return record(chatKey, who, plain(text), { staff, media, image, extId, extTo });
+    return record(chatKey, who, plain(text), { staff, media, image, file, extId, extTo });
   } catch (err) {
     console.error('Chat log (out) failed:', err.message);
     return null;
@@ -243,7 +245,9 @@ export function messagesOf(key, limit = 300, viewer = null) {
   return q.messages.all(String(key), Math.min(1000, limit)).reverse().map((m) => ({
     id: m.id, at: m.at, who: m.who, by: m.by_name || null, text: m.text || '', media: m.media || null,
     // Фото сохранено — портал покажет миниатюру (GET /api/staff/bots/photo?id=)
-    photo: Boolean(m.media_ref),
+    photo: String(m.media_ref || '').startsWith('file:'),
+    // Файл, отправленный клиенту, — его имя; открыть: GET /api/staff/bots/file?id=
+    ...(String(m.media_ref || '').startsWith('doc:') ? { file: { name: m.media_name || 'file' } } : {}),
     deleted: m.deleted_at ? { at: m.deleted_at, by: m.deleted_by || null } : null,
     ...(viewer ? { canDelete: canDeleteMessage(m, viewer) } : {})
   }));

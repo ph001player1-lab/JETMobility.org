@@ -96,7 +96,7 @@ import { isOwnerOrAdmin, mayKind } from './opPerms.js';
 import { careOf, careIntervals, setCareIntervals, serviceBook, addServiceRecord, deleteServiceRecord, importDocs, renewDoc, CareError, WORKS, DEFAULT_INTERVALS } from './vehicleCare.js';
 import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, directRequest, handoverRequest, handoverTeam, notesOf, WorkError } from './requestWork.js';
 import { directAll } from './requestDirect.js';
-import { botsOverview, botsChats, botsChat, botsChatSend, botsChatDelete, botsChatHold, botsSettings, botsRemindersRun, botsPhoto, botsGuard, botsGuardDecide } from './botsPortal.js';
+import { botsOverview, botsChats, botsChat, botsChatSend, botsChatDelete, botsChatHold, botsSettings, botsRemindersRun, botsPhoto, botsFile, botsChatCatalog, botsGuard, botsGuardDecide } from './botsPortal.js';
 import { chatForRequest, needsReply } from './botChats.js';
 import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm } from './requestDeals.js';
 import { requestLinksRoute, requestLinkSave } from './requestLinks.js';
@@ -1935,6 +1935,8 @@ const ROUTES = {
   'POST /api/staff/bots/chat/send': signedIn(botsChatSend),
   'POST /api/staff/bots/chat/delete': signedIn(botsChatDelete),
   'GET /api/staff/bots/photo': signedIn(botsPhoto),
+  'GET /api/staff/bots/file': signedIn(botsFile),
+  'GET /api/staff/bots/chat/catalog': signedIn(botsChatCatalog),
   'POST /api/staff/bots/chat/take': signedIn((staff, req, res) => botsChatHold(staff, req, res, true)),
   'POST /api/staff/bots/chat/release': signedIn((staff, req, res) => botsChatHold(staff, req, res, false)),
   'GET /api/staff/bots/guard': signedIn(botsGuard),
