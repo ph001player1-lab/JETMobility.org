@@ -486,7 +486,11 @@
       } else if (x.id === 'dispatcher') {
         cells = `${cnt(t('tm.m.dspRead'), m.read)}${cnt(t('tm.m.dspRelevant'), m.relevant)}${cnt(t('tm.m.runs'), m.runs)}${cost('tm.m.perNote', m.read)}`;
       } else if (x.id === 'analyst') {
-        cells = `${cnt(t('tm.m.anDone'), m.done)}${cnt(t('tm.m.anUndone'), m.undone)}${cnt(t('tm.m.runs'), m.runs)}${cost('tm.m.perAction', m.done)}`;
+        // 🎯 Цель — к нулю (решение 14.12): неуверенность в ฿, ⚠ ошибки и предупреждения, пустые поля карточек
+        const g = m.goal;
+        const zero = esc(t('tm.m.goal0'));
+        const goal = g ? `${cell(t('tm.m.anUnc'), esc(thbS(g.thb)), { dim: !g.thb, sub: zero })}${cell(t('tm.m.anWarn'), esc(`${num(g.errors)} / ${num(g.warnings)}`), { dim: !g.errors && !g.warnings, sub: zero })}${cell(t('tm.m.anEmpty'), esc(num(g.missing)), { dim: !g.missing, sub: zero })}` : '';
+        cells = `${goal}${cnt(t('tm.m.anDone'), m.done)}${cnt(t('tm.m.anUndone'), m.undone)}${cnt(t('tm.m.runs'), m.runs)}${cost('tm.m.perAction', m.done)}`;
       } else if (x.id === 'inspector') {
         cells = `${cnt(t('tm.m.insKm'), m.km || 0)}${cnt(t('tm.m.insRead'), m.read)}${cnt(t('tm.m.insDamage'), m.damage)}${cnt(t('tm.m.insTasks'), m.tasks)}${cnt(t('tm.m.runs'), m.runs)}${cost('tm.m.perNote', m.read)}`;
       } else {

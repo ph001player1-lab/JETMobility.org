@@ -603,7 +603,8 @@
       const log = logEvents();
       const col = shownCol(c);
       // Компьютер: доска из 4 колонок и журнал; телефон: одна колонка (или журнал) — по плитке
-      return `${off}${renderTiles(c, log, col)}${msg}${renderDry()}${renderFam()}
+      // 🎯 Цель — 0 (решение 14.12): ⚠, пустые поля, неуверенность в ฿ и «не нашли оплату»
+      return `${off}${ctx.unc ? ctx.unc.render('analyst') : ''}${renderTiles(c, log, col)}${msg}${renderDry()}${renderFam()}
         <div class="an-main" data-col="${col}">${renderBoard(c, col)}${renderLog(log)}</div>
         ${renderExtra()}`;
     }
@@ -1389,6 +1390,8 @@
         if (key === 'qans' && !qOpen) modalDone('q', body.id);
         st.msg = { text: typeof okText === 'function' ? okText(r) : okText, q: qOpen ? body.id : null };
         st.ev.clear();
+        // 🎯 Сумма неуверенности — пересчитать (ответ убирает деньги вопроса)
+        ctx.unc?.refresh();
         await load();
       } catch (err) {
         const code = err?.code || err?.message || '';
@@ -1400,6 +1403,7 @@
 
     function onClick(event) {
       const el = event.target;
+      if (ctx.unc && ctx.unc.onClick(event)) return true;
       if (el.closest('[data-an-apply]')) {
         if (!window.confirm(t('an.applyAsk', { n: st.data?.plan.length || 0 }))) return true;
         act('apply', '/analyst/apply', {}, (r) => t('an.applied', { n: r.applied || 0, skip: r.skipped || 0 }));
@@ -1680,7 +1684,7 @@
         <div class="sheet__head"><h2>🔎 ${esc(t(title))}</h2><button type="button" class="icon-btn icon-btn--plain" data-an-mclose aria-label="${esc(t('vh.close'))}">×</button></div>
         ${modal.title ? `<p class="an-m__warn"><b>⚠ ${esc(t('an.m.warn'))}:</b> ${esc(modal.title)}${modal.detail ? `<small class="muted">${esc(modal.detail)}</small>` : ''}</p>` : ''}
         ${body}
-        ${modal.inTab ? '' : `<button type="button" class="an-link an-m__tab" data-an-mtab>🔎 ${esc(t('an.m.tab'))} ›</button>`}
+        ${modal.inTab || st.data?.limited ? '' : `<button type="button" class="an-link an-m__tab" data-an-mtab>🔎 ${esc(t('an.m.tab'))} ›</button>`}
       </div>`;
       dlg.scrollTop = top;
       scrollCals(dlg);

@@ -26,6 +26,7 @@ import * as db from './db.js';
 import { nowIso, DAY_MS } from './util.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { isOwnerOrAdmin } from './opPerms.js';
+import { mayAnswerKind } from './analystMoney.js';
 import { evidenceOf } from './analystEvidence.js';
 import { plateKey, getPortalSnapshot } from './fleet.js';
 import { aiAllowed } from './itSettings.js';
@@ -692,20 +693,23 @@ export function onGroupAnswer(hypId, answer) {
 
 /* ------------------------------------------------------------ Маршруты */
 
-function guard(staff) {
-  if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'owner_or_admin');
+/** Владелец и админ — любой вопрос, бухгалтер — денежный (решение 14.12) */
+function guard(staff, id) {
+  if (isOwnerOrAdmin(staff)) return;
+  const row = q.hyp.get(Number(id) || 0);
+  if (!row || !mayAnswerKind(staff, row.kind)) throw new HttpError(403, 'owner_or_admin');
 }
 
 /** POST /api/staff/analyst/explain { id, lang } */
 export async function analystExplainRoute(staff, req, res) {
-  guard(staff);
   const body = await readJson(req, 2048);
+  guard(staff, body.id);
   sendJson(res, 200, await explainHypothesis(body.id, body.lang));
 }
 
 /** POST /api/staff/analyst/check { id, how: 'deep' | 'note' | 'group', text?, lang } */
 export async function analystCheckRoute(staff, req, res) {
-  guard(staff);
   const body = await readJson(req, 4096);
+  guard(staff, body.id);
   sendJson(res, 200, await checkMore(body.id, String(body.how || ''), { text: body.text, lang: body.lang, staff }));
 }

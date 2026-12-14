@@ -1882,10 +1882,29 @@
     }, true);
   }
 
+  /* ------------------------------------- 🎯 Неуверенность данных (Аналитик, Финансы) */
+
+  // Цель — 0 (решение 14.12): владелец и админ — во вкладке «Аналитик», они же и бухгалтер — в «Финансах».
+  // analyst, finance и deals объявлены ниже — к моменту нажатия уже есть
+  const unc = window.STAFF_UNC ? window.STAFF_UNC.create({
+    api, esc,
+    role: () => state.user?.role,
+    openCard: (id) => analyst.openCard(id),
+    openDeal: (id) => deals.open(Number(id)),
+    goTab: (tab) => setTab(tab),
+    rerender: () => {
+      if (state.tab === 'finance') $('#view').innerHTML = finance.render();
+      else if (state.tab === 'analyst') $('#view').innerHTML = analyst.render();
+    }
+  }) : null;
+  const seesUnc = () => ['owner', 'admin', 'finance'].includes(state.user?.role);
+
   /* ------------------------------------------------------ Вкладка «Финансы» */
 
   const finance = window.STAFF_FINANCE.create({
     api, t, esc, can,
+    unc,
+    seesUnc,
     // «💼 Баланс» и итоги вместо двух касс — только владельцу и админу
     isBoss: () => ['owner', 'admin'].includes(state.user?.role),
     locale: () => LOCALES[lang],
@@ -2091,7 +2110,7 @@
   /* ---------------------------------------------------- Вкладка «🔎 Аналитик» */
 
   const analyst = window.STAFF_ANALYST.create({
-    api, t, tn, esc,
+    api, t, tn, esc, unc,
     locale: () => LOCALES[lang],
     lang: () => lang,
     openVehicle: (plate) => openVehicle(plate),
@@ -2107,7 +2126,7 @@
     openOpsCard: (id, mode) => ops.openCard(id, { mode }),
     // Окно вопроса из «Обзора»: «Открыть во вкладке» и обновление «Обзора» и ⚠ после ответа
     openTab: () => { document.getElementById('warn-dialog')?.close(); setTab('analyst'); },
-    afterModal: () => loadData(),
+    afterModal: () => { unc?.refresh(); loadData(); },
     rerender: () => { if (state.tab === 'analyst') $('#view').innerHTML = analyst.render(); }
   });
 
@@ -2717,6 +2736,7 @@
       <span>🔎 <b>${esc(t('ov.an'))}:</b></span>
       <button type="button" class="ov-an__b" data-an-ovtab="self">✅ ${esc(t('ov.anFixed', { n: a.fixed24h }))}</button>
       <button type="button" class="ov-an__b${a.waiting ? ' is-hot' : ''}" data-an-ovtab="wait">❓ ${esc(t('ov.anWaiting', { n: a.waiting }))}</button>
+      ${a.uncertainty ? `<button type="button" class="ov-an__b${a.uncertainty.thb ? ' is-hot' : ''}" data-an-ovtab="unc">🎯 ${esc(t('ov.anUnc', { sum: Math.round(a.uncertainty.thb) ? money(Math.round(a.uncertainty.thb)) : '0 ฿' }))}</button>` : ''}
     </div>`;
   }
 

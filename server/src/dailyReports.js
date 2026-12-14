@@ -579,6 +579,17 @@ export function formatFinance(win, f) {
     prevPeriod: escapeHtml(span(f.beforeFrom, f.beforeTo)), prev: thb(f.before.change) }));
   if (f.loansDue) lines.push(g('rep.fin.loans', { sum: money(f.loansDue) }));
   if (rate) lines.push(g('rep.fin.rate', { rate: escapeHtml(String(Math.round(rate * 100) / 100)) }));
+  // 🎯 Неуверенность данных (решение 14.12): цель — ноль; за день, по понедельникам — за неделю и с начала месяца
+  const u = f.uncertainty;
+  if (u) {
+    const week = win.kind === 'week';
+    const base = week ? u.trend?.weekAgo : u.trend?.yesterday;
+    lines.push('', g('rep.fin.unc', { thb: money(u.thb), n: u.questions })
+      + (base ? g(week ? 'rep.fin.uncWeek' : 'rep.fin.uncDay', { ch: thb(u.thb - base.thb) }) : ''));
+    const ms = u.trend?.monthStart;
+    if (week && ms && ms.day !== f.day) lines.push(g('rep.fin.uncMonth', { date: escapeHtml(ddmm(ms.day)), ch: thb(u.thb - ms.thb) }));
+    lines.push(g('rep.fin.uncGoal', { nf: money(u.notFound), nfN: u.notFoundN, err: u.errors, warn: u.warnings, miss: u.missing }));
+  }
   return lines.join('\n');
 }
 
@@ -587,7 +598,16 @@ async function financeFor(win) {
   try {
     const { balanceShort } = await import('./balance.js');
     const week = win.kind === 'week' ? { from: bangkokDay(win.from), to: bangkokDay(win.to - DAY_MS) } : null;
-    return await balanceShort(win.now, { week });
+    const f = await balanceShort(win.now, { week });
+    if (!f) return f;
+    // 🎯 Неуверенность данных — свежая на момент отчёта; сбой — финансы без этой строки
+    let uncertainty = null;
+    try {
+      const m = await import('./uncertainty.js');
+      m.invalidateUncertainty();
+      uncertainty = await m.uncertaintyShort(win.now);
+    } catch (err) { console.error('Report uncertainty failed:', err?.message || err); }
+    return { ...f, uncertainty };
   } catch (err) {
     console.error('Report finance block failed:', err?.message || err);
     return null;

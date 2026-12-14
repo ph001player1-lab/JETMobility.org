@@ -50,7 +50,7 @@ import { tail9 } from './agentClients.js';
 import * as ws from './ws/api.js';
 import { STATUS_RULES, statusRuleProposals, statusOptions, statusView, optionOf, bestKey, applyStatusOption, undoEndService, statusRuleValid } from './analystStatus.js';
 import { isBookingMode, undoBooking } from './analystBookings.js';
-import { MONEY_RULES, MONEY_KINDS, moneyProposals, moneyStillValid, moneyApply, moneyUndo, MONEY_ANSWERS, moneyDecide, moneyVerdict, moneyWhat } from './analystMoney.js';
+import { MONEY_RULES, MONEY_KINDS, FIN_KINDS, isAccountant, mayAnswerKind, moneyProposals, moneyStillValid, moneyApply, moneyUndo, MONEY_ANSWERS, moneyDecide, moneyVerdict, moneyWhat } from './analystMoney.js';
 import { DOC_RULES, docProposals, renewalValid, writeDoc, undoDoc } from './analystDocs.js';
 import { PHOTO_RULES } from './analystPhotoRules.js';
 import { photoProposals, photoStillValid, photoApply, photoUndo, photoDecide, photoTick } from './analystPhotos.js';
@@ -128,7 +128,11 @@ const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch
 /** Предложение по полю — продление срока (налог, страховка): в карточке уже есть старый срок или он пуст, но записан в old */
 const isRenewal = (d) => d && Object.prototype.hasOwnProperty.call(d, 'old') && ['taxUntil', 'cascoUntil'].includes(d.field);
 // ⚠ пересчитать сразу после действия (dashboard.js сам импортирует этот модуль — поэтому позже)
-const freshProblems = () => import('./dashboard.js').then((m) => m.resetProblemsCache()).catch(() => null);
+// ⚠ и «неуверенность данных» — пересчитать после ответа или действия
+const freshProblems = () => Promise.all([
+  import('./dashboard.js').then((m) => m.resetProblemsCache()).catch(() => null),
+  import('./uncertainty.js').then((m) => m.invalidateUncertainty()).catch(() => null)
+]);
 const pctOf = (n, d) => (d ? Math.round((n / d) * 100) : null);
 
 /* ------------------------------------------------------------ Настройки */
@@ -922,6 +926,24 @@ const hypView = (h) => ({ id: h.id, at: h.at, rule: h.rule, kind: h.kind, confid
 function guard(staff) {
   if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'owner_or_admin');
 }
+/** Вопрос Аналитика: владелец и админ — любой, бухгалтер — денежный (решение 14.12) */
+export function guardHyp(staff, id) {
+  if (isOwnerOrAdmin(staff)) return;
+  const row = q.hyp.get(Number(id) || 0);
+  if (!row || !mayAnswerKind(staff, row.kind)) throw new HttpError(403, 'owner_or_admin');
+}
+
+/** Бухгалтеру — только денежные вопросы, решения и сделанное по деньгам (окно карточки из «Финансов») */
+function accountantView(staff, res) {
+  const fin = (x) => FIN_KINDS.has(x.kind);
+  const journal = q.journal.all(200).map(view).filter((a) => a.state !== 'skipped' && fin(a)).slice(0, 60);
+  sendJson(res, 200, {
+    limited: true, on: aiBotSettings('analyst').on, dry: isDry(), threshold: threshold(), tasks: analystTasks(), model: '',
+    summary: { planned: 0, hypotheses: q.openHyps.all().filter(fin).length, applied24h: 0, undone: 0 },
+    plan: [], journal, hypotheses: q.openHyps.all().map(hypView).filter(fin), decided: q.decidedHyps.all(60).map(hypView).filter(fin).slice(0, 30),
+    rules: [], missing: { total: 0, fields: [] }, wsCompare: true, wsOnly: { n: 0, list: [] }, questions: { on: false, list: [] }
+  });
+}
 
 /** Точность правил: [{ rule, base, now, applied, undone, confirmed, rejected, pct }] */
 export function ruleStats() {
@@ -936,6 +958,7 @@ export function ruleStats() {
 
 /** GET /api/staff/analyst — всё для вкладки «🔎 Аналитик» */
 export async function analystRoute(staff, req, res) {
+  if (!isOwnerOrAdmin(staff) && isAccountant(staff)) return accountantView(staff, res);
   guard(staff);
   const bot = aiBotSettings('analyst');
   const journal = q.journal.all(200).map(view);
@@ -1006,8 +1029,8 @@ export async function analystUndoRoute(staff, req, res) {
 
 /** POST /api/staff/analyst/decide { id, answer, reason?, formDone? } — formDone: окно портала уже сохранено */
 export async function analystDecideRoute(staff, req, res) {
-  guard(staff);
   const body = await readJson(req, 2048);
+  guardHyp(staff, body.id);
   await decideHypothesis(body.id, body.answer, staff, body.reason, { formDone: body.formDone === true });
   await freshProblems();
   sendJson(res, 200, { ok: true });

@@ -41,6 +41,7 @@ import { startAgentPayouts } from './agentPayouts.js';
 import { startAgentMarks } from './agentMarks.js';
 import { startRequestLinks } from './requestLinks.js';
 import { startAnalyst } from './analyst.js';
+import { startUncertainty } from './uncertainty.js';
 import { startAnalystQuestions } from './analystQuestions.js';
 import { startGroupContracts } from './groupContracts.js';
 import { startInvestors } from './investor.js';
@@ -219,6 +220,8 @@ server.listen(config.port, () => {
   startRequestLinks();
   // 🔎 Аналитик ⑦: сверка портала, группы и Автопроката (каждые 5 минут, перепроверка — раз в час)
   startAnalyst();
+  // 🎯 Неуверенность данных: цифры дня в историю раз в час
+  startUncertainty();
   startAnalystQuestions();
   startGroupContracts();
   startInvestors();

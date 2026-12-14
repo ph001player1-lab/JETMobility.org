@@ -1889,7 +1889,8 @@ export const MIGRATIONS = [
   { version: 58, name: '📚 Правила компании: страховка мотоциклов и скутеров (Por Ror Bor)', up: insuranceRule },
   { version: 59, name: 'Аналитик читает фото рабочей группы: приборная панель, техпаспорт', up: analystPhotoReads },
   { version: 60, name: 'Финансы: рыночная оценка техники, своя оценка, баланс по дням', up: balanceAndValues },
-  { version: 61, name: 'Финансы: одни и те же деньги в портале и в отчёте группы (склейка и «разные деньги»)', up: moneyTwinsTable }
+  { version: 61, name: 'Финансы: одни и те же деньги в портале и в отчёте группы (склейка и «разные деньги»)', up: moneyTwinsTable },
+  { version: 62, name: 'Неуверенность данных: цифры по дням (сумма, «не нашли оплату», ⚠, пустые поля)', up: uncertaintyHistory }
 ];
 
 /**
@@ -2554,6 +2555,29 @@ function moneyTwinsTable(db) {
       PRIMARY KEY (portal_id, group_id)
     );
     CREATE INDEX IF NOT EXISTS money_twins_group ON money_twins (group_id);
+  `);
+}
+
+/**
+ * Миграция 62: неуверенность данных по дням (решение владельца 14.12) — одна строка на день (Бангкок),
+ * обновляется до конца дня: сумма вопросов Аналитика с деньгами, «не нашли оплату», вопросы, ⚠, пустые поля.
+ * parts — [[причина, число, сумма]]
+ */
+function uncertaintyHistory(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS data_uncertainty (
+      day          TEXT PRIMARY KEY,
+      at           TEXT NOT NULL,
+      thb          INTEGER NOT NULL DEFAULT 0,
+      not_found    INTEGER NOT NULL DEFAULT 0,
+      questions    INTEGER NOT NULL DEFAULT 0,
+      no_sum       INTEGER NOT NULL DEFAULT 0,
+      errors       INTEGER NOT NULL DEFAULT 0,
+      warnings     INTEGER NOT NULL DEFAULT 0,
+      missing      INTEGER NOT NULL DEFAULT 0,
+      cars_missing INTEGER NOT NULL DEFAULT 0,
+      parts        TEXT
+    );
   `);
 }
 

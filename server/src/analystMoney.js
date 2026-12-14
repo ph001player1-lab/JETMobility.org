@@ -38,6 +38,8 @@
 import * as db from './db.js';
 import { DAY_MS, bangkokDay, digits, addDaysIso } from './util.js';
 import { HttpError } from './http.js';
+import { isOwnerOrAdmin } from './opPerms.js';
+import { roleOf } from './roles.js';
 import { rentRecon, payExists, rentalExists, payLinkOf, linkPay, unlinkPay } from './rentRecon.js';
 import { reportsBetween, accountantFigures } from './finbot.js';
 import { currentRates } from './finance.js';
@@ -60,6 +62,11 @@ export const MONEY_RULES = {
   twin_cur: 96, twin_sum: 93, twin_near: 92, twin_close: 85, twin_far: 75
 };
 export const MONEY_KINDS = new Set(['pay', 'expense', 'money', 'twin']);
+// Денежные вопросы Аналитика (и «деньги в сообщении группы») видит и решает ещё бухгалтер (решение 14.12)
+export const FIN_KINDS = new Set([...MONEY_KINDS, 'cash']);
+export const isAccountant = (staff) => roleOf(staff) === 'finance';
+/** Может ли сотрудник смотреть и решать вопрос Аналитика этого вида: владелец и админ — любой, бухгалтер — денежный */
+export const mayAnswerKind = (staff, kind) => isOwnerOrAdmin(staff) || (isAccountant(staff) && FIN_KINDS.has(kind));
 const TWIN_OK_MS = 7 * DAY_MS;
 // Слова, по которым модель не узнать (марки, цвета, «тест»)
 const WEAK = new Set(['honda', 'yamaha', 'suzuki', 'kawasaki', 'vespa', 'piaggio', 'bmw', 'ducati', 'triumph', 'harley', 'davidson',

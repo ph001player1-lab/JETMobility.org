@@ -20,7 +20,7 @@ import { isOwnerOrAdmin } from './opPerms.js';
 import { getPortalSnapshot, calendarSnapshot, plateKey } from './fleet.js';
 import { getWsSnapshot, wsCompareOn } from './ws/sync.js';
 import { can } from './roles.js';
-import { accountantEvidence } from './analystMoney.js';
+import { accountantEvidence, isAccountant } from './analystMoney.js';
 import { mediaSummary } from './journal/journal.js';
 
 const BANGKOK_MS = 7 * 3600000;
@@ -156,7 +156,8 @@ export async function evidenceOf({ plate = '', msg = '', docs = [], from = '', a
 
 /** GET /api/staff/analyst/evidence */
 export async function analystEvidenceRoute(staff, req, res, url) {
-  if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'owner_or_admin');
+  // Бухгалтер — тоже: она отвечает на денежные вопросы Аналитика (решение 14.12)
+  if (!isOwnerOrAdmin(staff) && !isAccountant(staff)) throw new HttpError(403, 'owner_or_admin');
   const p = url.searchParams;
   const plate = String(p.get('plate') || '').trim().slice(0, 32);
   const msg = String(p.get('msg') || '').trim().slice(0, 200);

@@ -222,6 +222,8 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
   ai.inspector.tasks = q.inspectorTasks.all(...a)[0]?.n || 0;
   ai.inspector.km = q.inspectorKm.all(...a)[0]?.n || 0;
   for (const e of events) if (e.actor === 'ai:analyst' && e.type === 'analyst') { if (e.undone) ai.analyst.undone++; else ai.analyst.done++; }
+  // 🎯 Цель Аналитика — к нулю: неуверенность в ฿, ⚠, пустые поля (последний подсчёт дня; решение 14.12)
+  try { ai.analyst.goal = (await import('./uncertainty.js')).uncertaintyLatest(); } catch { ai.analyst.goal = null; }
   const dis = q.dispatcherRead.all(...a)[0] || {};
   ai.dispatcher.read = dis.n || 0;
   ai.dispatcher.relevant = dis.relevant || 0;

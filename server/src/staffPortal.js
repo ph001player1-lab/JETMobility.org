@@ -144,6 +144,7 @@ import { analystRoute, analystApplyRoute, analystUndoRoute, analystDecideRoute, 
 import { analystNotes } from './analystOverview.js';
 import { analystExplainRoute, analystCheckRoute } from './analystReason.js';
 import { analystEvidenceRoute } from './analystEvidence.js';
+import { uncertaintyRoute, uncertaintyShort } from './uncertainty.js';
 import { teamJournalRoute } from './teamJournal.js';
 import { teamMetricsRoute, teamMetricsUnitRoute } from './teamMetrics.js';
 import { councilRoute, councilChatRoute, councilAskRoute, councilAskAllRoute, councilClearRoute, councilTaskRoute } from './council.js';
@@ -1181,6 +1182,8 @@ async function dashboard(req, res, url) {
   const problems = analystOn() ? analystNotes(all, lang) : all;
   // Владельцу и админу — строка «🔎 Аналитик за сутки исправил сам N · ждут ответа M» с переходом к карточкам
   const analyst = analystOn() && isOwnerOrAdmin(staff) ? analystCounts() : null;
+  // 🎯 Неуверенность данных (решение 14.12): сумма вопросов Аналитика с деньгами — третьей кнопкой строки Аналитика
+  if (analyst) analyst.uncertainty = await uncertaintyShort().catch(() => null);
   sendJson(res, 200, { problems, outlook: bookingOutlook(), requests: requestStats(), limits: LIMITS, analyst });
 }
 
@@ -1956,6 +1959,7 @@ const ROUTES = {
   // 🔎 Аналитик ⑦ — владелец и админ (проверка в analyst.js)
   'GET /api/staff/analyst': signedIn(analystRoute),
   'GET /api/staff/analyst/evidence': signedIn(analystEvidenceRoute),
+  'GET /api/staff/uncertainty': signedIn(uncertaintyRoute),
   'GET /api/staff/analyst/action': signedIn(analystActionRoute),
   'POST /api/staff/analyst/apply': signedIn(analystApplyRoute),
   'POST /api/staff/analyst/undo': signedIn(analystUndoRoute),
@@ -2222,7 +2226,7 @@ const DEV_STAFF = { email: 'developer@diag', name: 'Developer (read-only)', role
 export const DEV_PATHS = ['/fleet', '/fleet/payments', '/fleet/calendar', '/deals', '/deal', '/deals/find', '/dashboard', '/requests', '/finance', '/finance/ai-log', '/journal', '/journal/reconcile',
   '/journal/timesheet', '/crm', '/crm/client', '/tickets', '/ops', '/ops/one', '/ops/bookings', '/expenses', '/game/state', '/game/log', '/game/desk', '/home',
   '/price', '/price/quote', '/price/fit', '/server', '/server/status', '/metrics', '/scheme', '/wabot', '/wa', '/docs', '/docs/one', '/marketing', '/marketing/details',
-  '/discounts', '/models', '/site-contacts', '/kb', '/pay-categories', '/parkings', '/finance/recon', '/finance/journal', '/finance/now', '/finance/close', '/finance/daily', '/finance/rent-recon', '/rules'];
+  '/discounts', '/models', '/site-contacts', '/kb', '/pay-categories', '/parkings', '/finance/recon', '/finance/journal', '/finance/now', '/finance/close', '/finance/daily', '/finance/rent-recon', '/rules', '/uncertainty'];
 
 /** GET-запрос портала от имени «разработчика»: { status, body } (JSON как у портала) */
 export async function developerGet(pathname, params) {

@@ -1663,7 +1663,9 @@
       const presets = PRESETS.map(([id, label]) => `<button type="button" class="chip" data-fin-preset="${id}" aria-pressed="${st.preset === id}">${esc(label)}</button>`).join('');
       const d = st.data;
       // Сверху — всегда: 4 цифры, валюта в кассе, сверка с бухгалтером (у неё свой период)
-      const top = `${daily ? daily.render() : ''}${renderAgentPay()}${renderNow()}${bal ? bal.render() : ''}${renderVault()}${d ? renderDuplicates(d) : ''}${renderRecon()}
+      // 🎯 Цель — 0: неуверенность данных и «не нашли оплату» — владелец, админ и бухгалтер (решение 14.12)
+      const unc = ctx.unc && ctx.seesUnc?.() ? ctx.unc.render('finance') : '';
+      const top = `${daily ? daily.render() : ''}${renderAgentPay()}${renderNow()}${bal ? bal.render() : ''}${unc}${renderVault()}${d ? renderDuplicates(d) : ''}${renderRecon()}
         <h2 class="fin-rest__title">${trRu('Разделы за период')}</h2><div class="chips">${presets}</div>`;
       if (st.failed) return `<div class="fin">${top}<div class="empty">${esc(st.failed)}</div></div>`;
       if (!d) return `<div class="fin">${top}<div class="empty">${trRu('Загружаем…')}</div></div>`;
@@ -1697,6 +1699,7 @@
       if (daily && daily.onClick(event)) return true;
       if (rent && rent.onClick(event)) return true;
       if (bal && bal.onClick(event)) return true;
+      if (ctx.unc && ctx.unc.onClick(event)) return true;
       const preset = el.closest('[data-fin-preset]');
       if (preset) { st.preset = preset.dataset.finPreset; st.upload = null; st.loansMsg = null; st.discMsg = null; loadPeriod(); return true; }
       const go = el.closest('[data-fin-go]');
