@@ -52,6 +52,8 @@ import { STATUS_RULES, statusRuleProposals, statusOptions, statusView, optionOf,
 import { isBookingMode, undoBooking } from './analystBookings.js';
 import { MONEY_RULES, MONEY_KINDS, moneyProposals, moneyStillValid, moneyApply, moneyUndo, MONEY_ANSWERS, moneyDecide, moneyVerdict, moneyWhat } from './analystMoney.js';
 import { DOC_RULES, docProposals, renewalValid, writeDoc, undoDoc } from './analystDocs.js';
+import { PHOTO_RULES } from './analystPhotoRules.js';
+import { photoProposals, photoStillValid, photoApply, photoUndo, photoDecide, photoTick } from './analystPhotos.js';
 import { FLEET_RULES, fleetProposals, FLEET_ANSWERS, fleetStillValid, fleetDecide } from './analystFleet.js';
 import { OBS_RULES, obsStillValid, obsApply, obsUndo, OBS_ANSWERS, obsDecide, obsVerdict, obsGone, observerTick, checkObserver } from './analystObserver.js';
 import { ACT_RULES, actStillValid, actApply, actUndo, ACT_ANSWERS, actDecide, actVerdict, actTick, cashExists, repairProposals, agentProposals } from './analystActs.js';
@@ -71,6 +73,7 @@ export const RULES = {
   ...STATUS_RULES,
   ...MONEY_RULES,
   ...DOC_RULES,
+  ...PHOTO_RULES,
   ...FLEET_RULES,
   ...OBS_RULES,
   ...ACT_RULES
@@ -416,6 +419,8 @@ function stillValid(p, snap) {
     return Boolean(car && car.needsCheck && car.portalSig === p.data.portalSig && car.wsSig === p.data.wsSig);
   }
   if (p.kind === 'field') {
+    // С фото рабочей группы (панель, техпаспорт) — analystPhotos.js
+    if (p.data?.photo) return photoStillValid(p.data);
     // Продление налога или страховки (есть old) — в силе, пока в карточке старый срок
     if (isRenewal(p.data)) return renewalValid(p.data);
     const v = getVehicle(p.data.vehicleId);
@@ -476,7 +481,8 @@ async function apply(p, snap) {
     return true;
   }
   if (p.kind === 'field') {
-    const ok = isRenewal(d) ? writeDoc(d.vehicleId, d.field, d.value, BY.email) : fillVehicleField(d.vehicleId, d.field, d.value, BY.email);
+    const ok = d.photo ? photoApply(d, BY.email)
+      : isRenewal(d) ? writeDoc(d.vehicleId, d.field, d.value, BY.email) : fillVehicleField(d.vehicleId, d.field, d.value, BY.email);
     if (ok) invalidateFleet();
     return ok;
   }
@@ -505,7 +511,9 @@ export function undoAction(id, staff) {
     invalidateFleet();
   }
   else if (a.kind === 'field') {
-    if (isRenewal(d) ? undoDoc(d, staff.email) : clearFilledField(d.vehicleId, d.field, d.value, staff.email)) invalidateFleet();
+    const done = d.photo ? photoUndo(d, staff.email)
+      : isRenewal(d) ? undoDoc(d, staff.email) : clearFilledField(d.vehicleId, d.field, d.value, staff.email);
+    if (done) invalidateFleet();
   }
   else if (MONEY_KINDS.has(a.kind)) moneyUndo(a.kind, d);
   else if (a.kind === 'obs') obsUndo(d);
@@ -596,6 +604,13 @@ export async function decideHypothesis(id, answer, staff, reason = '', { formDon
     // Учёба: старые ответы «portal» / «ws» — к ключу статуса
     const best = bestKey(h.data, statusOptions(h.data, car));
     if (best) bump(h.rule, best === o.key ? 'confirmed' : 'rejected');
+  } else if (h.kind === 'field' && h.data.photo) {
+    // С фото: «чей техпаспорт», «в карточке так, на фото так», пробег текста или фото
+    if (!photoStillValid(h.data)) throw new HttpError(409, 'gone');
+    const done = photoDecide(h, a, by);
+    if (done && a !== 'none') h.data.applied = { by: by.name, at: nowIso() };
+    yes = a !== 'none';
+    invalidateFleet();
   } else if (h.kind === 'field' && yes) {
     if (isRenewal(h.data) && !renewalValid(h.data)) throw new HttpError(409, 'gone');
     if (isRenewal(h.data) ? writeDoc(h.data.vehicleId, h.data.field, a, staff.email) : fillVehicleField(h.data.vehicleId, h.data.field, a, staff.email)) invalidateFleet();
@@ -667,6 +682,8 @@ export async function scanAnalyst(now = Date.now()) {
     if (tasks.links) await agentProposals(now, props, hyps).catch((err) => console.error('Analyst agents:', err.message));
     if (tasks.fields) await fieldProposals(now, props, hyps).catch((err) => console.error('Analyst fields:', err.message));
     if (tasks.fields) await docProposals(now, props, hyps).catch((err) => console.error('Analyst tax/insurance:', err.message));
+    // Фото рабочей группы: пробег с панели, VIN и год с техпаспорта (прочитаны в часы проверки)
+    if (tasks.fields) { try { photoProposals(now, props, hyps); } catch (err) { console.error('Analyst photos:', err.message); } }
     // Карточки «Парка» и Автопроката — только вопросы владельцу (сам Аналитик их не правит)
     if (tasks.fields) await fleetProposals(now, props, hyps).catch((err) => console.error('Analyst fleet cards:', err.message));
     if (tasks.money) {
@@ -853,6 +870,7 @@ export function startAnalyst() {
       await scanAnalyst();
       // 11:00, 14:00, 17:00, 20:00 — проверка записей Наблюдателя (задача «Статусы» роли Аналитика)
       if (analystOn() && analystTasks().status) await observerTick(proposeNow);
+      if (analystOn() && analystTasks().fields) await photoTick();
       // Поломка у клиента: менеджер закрыл задачу — заявка механику
       if (analystOn()) await breakdownTick();
       if (n++ % 12 === 0) await recheckAnalyst();

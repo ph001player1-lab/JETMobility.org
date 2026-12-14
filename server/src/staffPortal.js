@@ -61,6 +61,7 @@ import { accessOverview, saveRole, deleteRole, saveStaff, deleteStaff, importSta
 import { financeReport, saveLoans } from './finance.js';
 import { soldList, markSold, unmarkSold, markSoldList, isSold, SoldError } from './sold.js';
 import { listVehicles, saveVehicle, deleteVehicle, fleetLog, getVehicle, setRepair, setVehicleParking, FleetError } from './fleetStore.js';
+import { photoMarks } from './analystPhotos.js';
 import { listParkings, parkingMap, saveParking, archiveParking, ParkingError } from './parkings.js';
 import { addStatusEvent, eventReport, setEventWa, recentEvents, invalidateStatuses, sameModel, addCheck, addBookingCheck, StatusError, editEvent, getEvent, setStatusFix, markEventCorrection, confirmAfterEvent, actualIssueAt } from './vehicleStatus.js';
 import { vehiclePayments } from './vehiclePay.js';
@@ -553,6 +554,9 @@ async function fleet(req, res) {
       // Налог, КАСКО, следующее ТО по каждой технике — карточка, фильтры «Налог/ОСАГО» и «Нужно ТО»
       byVehicle: fleetView ? Object.fromEntries(vehicles.map((v) => [v.id, careOf(v, today, intervals)])) : {}
     },
+    // «📷 с фото»: VIN, год, цвет, пробег в карточке совпадают с фото рабочей группы (Аналитик ⑦); само фото —
+    // тем, кому открыты фото журнала
+    ...(fleetView ? { photoMarks: photoMarksFor(can(staff, 'journal.private')) } : {}),
     eventsToGroup: Boolean(wabotSettings().eventsGroup),
     // Карточки техники из портала (первоисточник) — тем, кому открыт «Парк»
     ...(fleetView ? { vehicles } : bookOnly ? { vehicles: vehicles.map(lightVehicle) } : {}),
@@ -565,6 +569,19 @@ async function fleet(req, res) {
     group: Object.fromEntries([...groupStatusByPlate()].map(([plate, g]) => [plate, { status: g.status, at: g.at, kind: g.kind }])),
     ...prices
   });
+}
+
+/** Отметки «📷 с фото» по машинам; без права на фото журнала — без номера фото */
+function photoMarksFor(withPhoto) {
+  try {
+    const marks = photoMarks();
+    if (withPhoto) return marks;
+    return Object.fromEntries(Object.entries(marks).map(([id, m]) => [id, Object.fromEntries(Object.entries(m)
+      .map(([f, x]) => [f, { at: x.at, ...(x.fuel ? { fuel: x.fuel } : {}) }]))]));
+  } catch (err) {
+    console.error('Photo marks:', err.message);
+    return {};
+  }
 }
 
 /* ------------------------------------- Быстрый выбор клиента из базы */

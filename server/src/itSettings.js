@@ -462,7 +462,7 @@ export const AI_BOTS = [
   { id: 'dispatcher', keyName: 'ANTHROPIC_API_KEY_DISPATCHER', purposes: ['dispatcher_note'],
     store: { on: 'ai.bot.dispatcher.on', model: 'ai.bot.dispatcher.model', budget: 'ai.bot.dispatcher.budget_usd', depth: 'ai.bot.dispatcher.depth' }, onDefault: true, budgetDefault: 0 },
   // ⑦ Аналитик: сверка портала, группы и Автопроката — правилами; ИИ читает ответы в рабочей группе
-  { id: 'analyst', keyName: 'ANTHROPIC_API_KEY_ANALYST', purposes: ['analyst_answer', 'analyst_reason'],
+  { id: 'analyst', keyName: 'ANTHROPIC_API_KEY_ANALYST', purposes: ['analyst_answer', 'analyst_reason', 'analyst_doc', 'analyst_observer', 'analyst_photo_sort', 'analyst_photo_read'],
     store: { on: 'ai.bot.analyst.on', model: 'ai.bot.analyst.model', budget: 'ai.bot.analyst.budget_usd', depth: 'ai.bot.analyst.depth' }, onDefault: true, budgetDefault: 0 },
   { id: 'assistant', keyName: 'ANTHROPIC_API_KEY_ASSISTANT', purposes: ['assistant'],
     store: { on: 'ai.bot.assistant.on', model: 'ai.bot.assistant.model', budget: 'ai.bot.assistant.budget_usd', effort: 'ai.bot.assistant.effort', steps: 'ai.bot.assistant.steps' },

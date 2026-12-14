@@ -16,7 +16,7 @@
   const ACT_ICON = { repair_until: '🔧', repair_done: '✅', service_book: '📗', breakdown: '🆘', delivery: '🚚', repair_overlap: '🔧', agent: '🤝' };
   // Вопрос ещё не решён — значок вопроса (✅ выглядел как «уже сделано»)
   const HYP_ICON = { link: '🔗', status: '❓', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗', obs: '👁', act: '🛠', cash: '💵' };
-  const iconOf = (map, kind, d) => (kind === 'act' && ACT_ICON[d?.mode]) || map[kind] || (map === HYP_ICON ? '❓' : '•');
+  const iconOf = (map, kind, d) => (kind === 'act' && ACT_ICON[d?.mode]) || (kind === 'field' && d?.photo ? '📷' : '') || map[kind] || (map === HYP_ICON ? '❓' : '•');
   const MONEY_SRC = ['contract', 'group', 'portal', 'acc'];
   const SEG_ICON = { rent: '🔑', reserve: '📅', service: '🔧' };
   const DAY_MS = 86400000;
@@ -291,7 +291,8 @@
         const froms = d.values ? d.values.map((v) => v.from) : [d.from];
         const docs = froms.map((f) => /^(?:contract|return):(\d+)$/.exec(String(f || ''))).filter(Boolean).map((m) => m[1]);
         // Налог и страховка: сообщение рабочей группы (текст или фото документа)
-        const msg = froms.map((f) => /^(?:group|photo):(.+)$/.exec(String(f || ''))).find(Boolean)?.[1] || '';
+        // Фото рабочей группы (панель, техпаспорт) — то же сообщение с фото
+        const msg = froms.map((f) => /^(?:group|photo|book|dash):(.+)$/.exec(String(f || ''))).find(Boolean)?.[1] || '';
         return { plate: d.plate || '', msg, docs: docs.join(','), cal: false };
       }
       // Деньги: машина лучшего варианта (календарь аренд), сообщение группы, строки бухгалтера ±1 день
@@ -782,6 +783,7 @@
         : x.kind === 'notissued' ? t('an.q.ctx.notissued', { d: dShort(x.from) })
           : x.kind === 'wsext' ? t('an.q.ctx.wsext', { ws: dShort(x.wsUntil), p: dShort(x.portalUntil) })
             : x.kind === 'tax' ? t('an.q.ctx.tax', { d: x.until ? `${dShort(x.until)}.${String(x.until).slice(0, 4)}` : '…' })
+              : x.kind === 'regbook' ? t('an.q.ctx.regbook', { x: missing || '—' })
               : x.kind === 'repair_date' ? t('an.q.ctx.repairDate', { d: dShort(x.from) })
                 : x.kind === 'repair_late' ? t('an.q.ctx.repairLate', { d: dShort(x.until) })
                   : x.kind === 'msg' ? t('an.q.ctx.msg') : '';
@@ -793,7 +795,7 @@
       const thread = (x.answers || []).length ? `<ul class="an-q__thread">${x.answers.map((a) => `<li>
           <span class="muted jr-small">${esc(when(a.at))} · ${esc(a.by || '—')}${a.portal ? ` · ${esc(t('an.q.inPortal'))}` : ''}</span>
           <span>${esc(a.text)}</span></li>`).join('')}</ul>` : '';
-      const ev = x.kind === 'tax' ? evBlock('field', { plate: x.plate })
+      const ev = x.kind === 'tax' || x.kind === 'regbook' ? evBlock('field', { plate: x.plate })
         : x.plate || x.msgId ? evBlock('status', { plate: x.plate, msgId: x.msgId }) : '';
       const msg = st.msg?.q === id ? `<p class="md-status${st.msg.error ? ' is-error' : ''}" role="status">${esc(st.msg.text)}</p>` : '';
       return `<div class="an-det an-q">
@@ -837,6 +839,9 @@
         body = `<div class="an-q__row">${date(t('an.q.repairUntil'))}${b('until', `📅 ${t('an.q.repairUntil')}`, 'date', 'btn btn--small btn--primary')}${b('done', `✅ ${t('an.q.repairDone')}`)}</div>`;
       } else if (x.kind === 'tax') {
         body = `<div class="an-q__row">${date(t('an.q.taxNew'))}${b('date', `📅 ${t('an.q.taxNew')}`, 'date', 'btn btn--small btn--primary')}${b('not_yet', `⏳ ${t('an.q.notYet')}`)}</div>`;
+      } else if (x.kind === 'regbook') {
+        body = `<div class="an-q__row">${b('none', `🚫 ${t('an.q.noBook')}`)}</div>
+          <p class="muted jr-small">${esc(t('an.q.regbookHint'))}</p>`;
       } else if (x.kind === 'hyp' && x.hypId) {
         body = `<div class="an-q__row"><button type="button" class="btn btn--small btn--primary" data-an-card="hyp:${x.hypId}">❓ ${esc(t('an.q.openHyp'))}</button></div>`;
       }
@@ -937,6 +942,22 @@
       } else if (h.kind === 'status') {
         q = t('an.q.status', { car: car(x), portal: statusName(x.portalStatus), ws: statusName(x.wsStatus) });
         opts = [['portal', t('an.q.portal'), x.best === 'portal'], ['ws', t('an.q.ws'), x.best === 'ws']];
+      } else if (h.kind === 'field' && x.photo && x.mode === 'which') {
+        // Техпаспорт с другим госномером, чем в отчёте: чей он
+        q = t('an.q.photoWhich', { plate: x.bookPlate || '—' });
+        opts = [...(x.values || []).map((v) => [String(v.value), v.note || String(v.value), String(x.best) === String(v.value)]), ['none', t('an.q.photoWhichNone'), false]];
+      } else if (h.kind === 'field' && x.photo && x.overwrite) {
+        // В карточке так, на фото так (пробег: в тексте отчёта так, на фото так)
+        q = x.field === 'mileage' && x.textKm ? t('an.q.photoKm', { car: car(x), text: fieldValue('mileage', x.textKm), photo: fieldValue('mileage', x.value) })
+          : x.jump ? t('an.q.photoJump', { car: car(x), card: fieldValue('mileage', x.old), photo: fieldValue('mileage', x.value) })
+            : t('an.q.photoFix', { car: car(x), field: fieldName(x.field), card: fieldValue(x.field, x.old), photo: fieldValue(x.field, x.value) });
+        opts = [...(x.values || []).filter((v) => String(v.value) !== '').map((v) => [String(v.value), `${fieldValue(x.field, v.value)} — ${fromName(v.from)}${v.note ? ` ${quote(v.note)}` : ''}`, String(x.best) === String(v.value)]),
+          ['none', t('an.q.photoNone'), false]];
+      } else if (h.kind === 'field' && x.photo) {
+        // С фото, но не уверен (плохо видно, госномера на техпаспорте нет) — верно ли прочитал
+        q = t('an.q.photoFill', { car: car(x), field: fieldName(x.field) });
+        opts = [...(x.values || []).map((v) => [String(v.value), `${fieldValue(x.field, v.value)} — ${fromName(v.from)}${v.note ? ` ${quote(v.note)}` : ''}`, String(x.best) === String(v.value)]),
+          ['none', t('an.q.photoNone'), false]];
       } else if (h.kind === 'field') {
         const renewal = Object.prototype.hasOwnProperty.call(x, 'old');
         q = renewal ? t('an.q.doc', { car: car(x), field: fieldName(x.field), old: x.old ? fieldValue(x.field, x.old) : '—' }) : t('an.q.field', { car: car(x), field: fieldName(x.field) });
@@ -963,6 +984,10 @@
           return `<li class="${x.best === k ? 'is-best' : ''}${diff ? ' is-diff' : ''}"><span>${esc(srcName(k))}</span><b>${esc(thb(v))}</b>${x.best === k ? `<small>⭐ ${esc(t('an.q.mBest'))}</small>` : ''}</li>`;
         }).join('')}</ul><p class="muted jr-small">${esc(t('an.q.mHint'))}</p>`;
         opts = [...MONEY_SRC.filter((k) => srcSum(x, k) !== null && srcSum(x, k) !== undefined).map((k) => [k, t('an.q.mPick', { src: srcName(k), sum: thb(srcSum(x, k)) }), x.best === k]), ['ok', t('an.q.mOk'), false]];
+      }
+      // Фото рабочей группы, с которого прочитано, — сразу в вопросе (открывается крупно)
+      if (h.kind === 'field' && x.photo?.mediaId && window.WaMedia) {
+        sums = `<p class="an-qphoto" data-zoom-group><img data-zoom src="${esc(window.WaMedia.url(x.photo.mediaId))}" alt="" loading="lazy"></p>${sums}`;
       }
       if (h.kind === 'fleet') {
         const nm = plateCar(x);
@@ -1012,6 +1037,9 @@
       const so = statusOpt(h, pick);
       if (so) return statusChange(so);
       if (h.kind === 'status') return pick === 'ws' ? t('an.chg.statusWs', { status: statusName(x.wsStatus) }) : t('an.chg.statusPortal', { status: statusName(x.portalStatus) });
+      if (h.kind === 'field' && x.mode === 'which') {
+        return nothing ? t('an.chg.photoWhichNone') : t('an.chg.photoWhich', { car: (x.values || []).find((v) => String(v.value) === pick)?.note || pick });
+      }
       if (h.kind === 'field') return nothing ? t('an.chg.fieldNone') : t('an.chg.field', { field: fieldName(x.field), value: fieldValue(x.field, pick) });
       if (h.kind === 'pay') return nothing ? t('an.chg.payNone') : t('an.chg.pay', { rental: rentLine((x.rentals || []).find((r) => r.key === pick) || {}) });
       if (h.kind === 'expense') return nothing ? t('an.chg.expNone') : t('an.chg.expense', { car: car((x.cars || []).find((c) => String(c.vehicleId) === pick) || {}) });

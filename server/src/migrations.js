@@ -1886,7 +1886,8 @@ export const MIGRATIONS = [
   { version: 55, name: '📚 Правила компании: условия пробега (100 км в сутки, безлимит 2 000 ฿)', up: mileageRule },
   { version: 56, name: 'Аналитик: фото документов (налог, страховка), прочитанные ИИ', up: analystDocReads },
   { version: 57, name: 'Аналитик проверяет записи Наблюдателя: итог по каждому сообщению', up: analystObserverChecks },
-  { version: 58, name: '📚 Правила компании: страховка мотоциклов и скутеров (Por Ror Bor)', up: insuranceRule }
+  { version: 58, name: '📚 Правила компании: страховка мотоциклов и скутеров (Por Ror Bor)', up: insuranceRule },
+  { version: 59, name: 'Аналитик читает фото рабочей группы: приборная панель, техпаспорт', up: analystPhotoReads }
 ];
 
 /**
@@ -2473,6 +2474,30 @@ function insuranceRule(db) {
   db.prepare(`INSERT INTO kb_items (icon, title, body, for_client, for_staff, for_site, site_tr, sort, updated_at, updated_by, section, key)
     VALUES ('🛡', ?, ?, 1, 1, 1, ?, ?, ?, 'система', 'rent', 'insurance_terms')`).run(title, body, tr, sort, at);
   db.prepare("INSERT INTO rules_log (at, by_name, section, title, what) VALUES (?, 'система', 'rent', ?, 'новое правило')").run(at, title);
+}
+
+/**
+ * Миграция 59: фото рабочей группы, которые Аналитик рассортировал и прочитал (решение владельца 14.12).
+ * Одна строка — одно фото: что на нём (kind), что прочитано (result, JSON), к какой машине относится.
+ * Каждое фото сортируется и читается один раз; backfill = 1 — разовый проход по старым фото.
+ */
+function analystPhotoReads(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS analyst_photo_reads (
+      media_id   INTEGER PRIMARY KEY,
+      message_id TEXT NOT NULL,
+      ts         TEXT NOT NULL,
+      kind       TEXT,
+      sorted_at  TEXT,
+      read_at    TEXT,
+      result     TEXT,
+      error      TEXT,
+      vehicle_id INTEGER,
+      backfill   INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS analyst_photo_reads_msg ON analyst_photo_reads (message_id);
+    CREATE INDEX IF NOT EXISTS analyst_photo_reads_kind ON analyst_photo_reads (kind, read_at);
+  `);
 }
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

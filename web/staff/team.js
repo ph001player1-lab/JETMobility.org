@@ -655,9 +655,21 @@
           <label class="field"><span>${esc(t('tm.budget'))}</span><input class="search" name="budgetUsd" inputmode="decimal" value="${esc(x.budgetUsd ?? 0)}"></label>
           <p class="muted jr-small">${esc(t('tm.budgetHint'))}</p>
           ${x.stepsList ? `<label class="field"><span>${esc(t('tm.steps'))}</span><select class="search" name="steps">${x.stepsList.map((n) => `<option value="${n}"${x.steps === n ? ' selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}
+          ${x.photos ? photoLimitsBlock(x.photos) : ''}
           <p class="muted jr-small">🔑 ${esc(t(x.ownKey ? 'tm.keyOwn' : 'tm.keyShared'))}${x.keyName && !x.ownKey ? ` ${esc(t('tm.keyOptional'))} <code>${esc(x.keyName)}</code>` : ''}</p>
           <button type="submit" class="btn btn--primary btn--small"${st.busy ? ' disabled' : ''}>${esc(t('tm.save'))}</button>
         </form>${spent}`;
+    }
+
+    /** Аналитик ⑦: фото рабочей группы — сколько в день разобрать и прочитать, сделано сегодня, старые фото за год */
+    function photoLimitsBlock(p) {
+      const lim = (name, key) => `<label class="field"><span>${esc(t(`tm.ph.${key}`))} · ${esc(t('tm.ph.today', { n: p.today?.[key] || 0 }))}</span><input class="search" name="${name}" inputmode="numeric" value="${esc(p.limits?.[key] ?? '')}"></label>`;
+      const b = p.backfill || {};
+      const back = b.finished ? t('tm.ph.backDone') : t('tm.ph.backLeft', { left: b.left || 0, total: b.total || 0 });
+      return `<div class="mk-label">📷 ${esc(t('tm.ph.title'))}</div>
+        <p class="muted jr-small">${esc(t('tm.ph.lead'))}</p>
+        ${lim('photoSort', 'sort')}${lim('photoRead', 'read')}${lim('photoBack', 'back')}
+        <p class="muted jr-small">${esc(back)} · ${esc(t('tm.ph.usd', { usd: usd(p.usdToday || 0) }))}</p>`;
     }
 
     function renderScript(x) {
@@ -781,6 +793,7 @@
       const f = new FormData(form);
       const body = { id: form.dataset.tmAi, model: f.get('model'), depth: f.get('depth'), budgetUsd: f.get('budgetUsd') };
       if (f.has('steps')) body.steps = Number(f.get('steps'));
+      for (const k of ['photoSort', 'photoRead', 'photoBack']) if (f.has(k)) body[k] = Number(f.get(k));
       call('/team/ai', body, t('tm.saved'));
       return true;
     }

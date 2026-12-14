@@ -75,7 +75,8 @@ export function paramsOf(kind, d = {}) {
     const froms = d.values ? d.values.map((v) => v.from) : [d.from];
     const docs = froms.map((f) => /^(?:contract|return):(\d+)$/.exec(String(f || ''))).filter(Boolean).map((m) => m[1]);
     // Налог и страховка: сообщение рабочей группы (новая дата или фото документа)
-    const msg = froms.map((f) => /^(?:group|photo):(.+)$/.exec(String(f || ''))).find(Boolean)?.[1] || '';
+    // VIN, год, цвет, пробег с фото: само сообщение с фото техпаспорта или панели (book:/dash:)
+    const msg = froms.map((f) => /^(?:group|photo|book|dash):(.+)$/.exec(String(f || ''))).find(Boolean)?.[1] || '';
     return { plate: d.plate || '', msg, docs };
   }
   if (kind === 'pay') {
@@ -272,7 +273,15 @@ export async function factsOf(h, { deep = false, notes = [] } = {}) {
     }
   }
   if (h.kind === 'field') {
-    for (const v of d.values || []) push({ src: String(v.from || '').startsWith('ws') ? 'ws' : 'doc', at: null, k: 'value', field: d.field, value: String(v.value), from: v.from || null });
+    // Откуда значение: карточка — портал, фото и сообщения — рабочая группа, договор — документ
+    const srcOf = (from) => {
+      const f = String(from || '');
+      if (f.startsWith('ws')) return 'ws';
+      if (f === 'card') return 'portal';
+      if (/^(?:group|photo|book|dash):/.test(f)) return 'group';
+      return 'doc';
+    };
+    for (const v of d.values || []) push({ src: srcOf(v.from), at: null, k: 'value', field: d.field, value: String(v.value), from: v.from || null });
   }
   if (h.kind === 'fleet') fleetFacts(d, push, deep);
   if (h.kind === 'obs') {
@@ -298,7 +307,9 @@ export async function factsOf(h, { deep = false, notes = [] } = {}) {
   if (p.plate || p.msg || p.docs.length || p.acc) {
     ev = await evidenceOf({ plate: p.plate, msg: p.msg, docs: p.docs, acc: p.acc, msgLimit: deep ? 15 : 4 }, SYSTEM).catch(() => null);
   }
-  if (ev?.portal) {
+  // Поля карточки (VIN, год, цвет, пробег, налог, страховка): статус и календарь машины к вопросу не относятся
+  const statusFacts = h.kind !== 'field';
+  if (ev?.portal && statusFacts) {
     const x = ev.portal;
     // «Свободна сейчас» — без дат: у свободной машины from/to — даты ближайшей брони, читалось бы «свободна 18.12–22.12».
     // Сами брони — отрезками календаря ниже
@@ -306,11 +317,11 @@ export async function factsOf(h, { deep = false, notes = [] } = {}) {
     push({ src: 'portal', at: x.source?.at || null, k: 'status', status: x.status, from: free ? null : x.from, to: free ? null : x.to, client: free ? null : clip(x.client, 60) || null,
       overdue: x.overdue || false, by: x.source?.by || null, via: x.source?.kind || null });
   }
-  if (ev?.ws && !ev.ws.off && !ev.ws.missing) {
+  if (ev?.ws && !ev.ws.off && !ev.ws.missing && statusFacts) {
     push({ src: 'ws', at: ev.ws.changedAt || null, k: 'status', status: ev.ws.status, from: ev.ws.from, to: ev.ws.to });
   }
   // Календарь — только отрезки на дни вопроса (или вокруг сегодня)
-  if (ev?.cal) {
+  if (ev?.cal && statusFacts) {
     const [a, b] = p.days || [ev.cal.today, ev.cal.today];
     const near = (s) => s.from <= addDay(b, 3) && s.to >= addDay(a, -3);
     for (const s of (ev.cal.portal || []).filter(near).slice(0, 6)) push({ src: 'portal', at: null, k: 'seg', kind: s.kind, from: s.from, to: s.to, client: clip(s.client, 60) || null });

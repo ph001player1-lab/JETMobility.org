@@ -338,6 +338,25 @@ export function clearFilledField(id, field, value, by) {
   return true;
 }
 
+/**
+ * Записать поле поверх (VIN, год, цвет, пробег) — только по решению человека или отмене Аналитика;
+ * пробег может стать пустым (null). true — записано (с записью в журнал карточки)
+ */
+export function setVehicleField(id, field, value, by) {
+  if (!FILLABLE.includes(field)) return false;
+  const old = q.vehicle.get(Number(id) || 0);
+  if (!old) return false;
+  let v;
+  if (field === 'mileage') {
+    v = value === null || value === undefined || value === '' ? null : Math.round(Number(value));
+    if (v !== null && !(v > 0)) return false;
+  } else v = isEmpty(value) ? null : String(value).trim().slice(0, 60);
+  if (String(old[field] ?? '') === String(v ?? '')) return false;
+  db.raw.prepare(`UPDATE fleet_vehicles SET ${field} = ?, updated_at = ?, updated_by = ? WHERE id = ?`).run(v, nowIso(), by, old.id);
+  q.log.run(nowIso(), by, old.plate, 'update', JSON.stringify({ [field]: `${old[field] ?? '—'} → ${v ?? '—'}` }));
+  return true;
+}
+
 /** Состояние «ремонт» из смены статуса (В ремонт / Свободна) — без остальных полей карточки */
 /** Пробег и ТО из «＋ Операция»: { mileage, serviceDate, serviceKm } — что передали. Пробег назад не идёт */
 export function updateVehicleStats(id, stats, by) {

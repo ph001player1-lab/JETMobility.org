@@ -23,6 +23,7 @@ import { allStaff, setStaffWorkStatus, getRole, AccessError, ADMIN_ROLE, aiRoles
 import { AI_MODELS, AGENT_DEPTHS, ASSISTANT_EFFORTS, ASSISTANT_STEPS, BOT_DEPTHS, aiAllowed, aiBotModel, aiBotMonth, aiBotSettings, aiBotToday, saveAiBot, SettingsError } from './itSettings.js';
 import { observerStatus } from './journal/observer.js';
 import { observerAccuracyNow } from './analystObserver.js';
+import { photoStats, setPhotoLimits } from './analystPhotos.js';
 import { guardSettings, saveGuardSettings } from './botGuard.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { bangkokDay, BANGKOK_MS } from './util.js';
@@ -155,6 +156,8 @@ function aiView(def, now) {
     });
     // Помощник ③: сколько раз за один вопрос может заглянуть в портал
     if (def.bot === 'assistant') Object.assign(out, { steps: s.steps, stepsList: ASSISTANT_STEPS });
+    // Аналитик ⑦: фото рабочей группы — лимиты на день, сделано сегодня, старые фото за год
+    if (def.id === 'analyst') { try { out.photos = photoStats(now); } catch { out.photos = null; } }
     return out;
   }
   return Object.assign(out, vacantSettings(def), { depths: HEAD_DEPTHS, month: { usd: 0, requests: 0 }, today: { usd: 0, requests: 0 } });
@@ -308,11 +311,14 @@ export async function teamRulesRoute(staff, req, res) {
   sendJson(res, 200, teamView(staff));
 }
 
-/** POST /api/staff/team/ai { id, model?, depth?, budgetUsd?, steps? } */
+/** POST /api/staff/team/ai { id, model?, depth?, budgetUsd?, steps?, photoSort?, photoRead?, photoBack? } */
 export async function teamAiRoute(staff, req, res) {
   need(staff);
   const body = await readJson(req);
   saveTeamAi({ id: body.id, model: body.model, depth: body.depth, budgetUsd: body.budgetUsd, steps: body.steps });
+  if (body.id === 'analyst' && ['photoSort', 'photoRead', 'photoBack'].some((k) => body[k] !== undefined)) {
+    setPhotoLimits({ sort: body.photoSort, read: body.photoRead, back: body.photoBack });
+  }
   sendJson(res, 200, teamView(staff));
 }
 

@@ -274,12 +274,21 @@
     /** Колонка «Инвестор» в таблице — владельцу и админу всегда («компания», если инвестора нет) */
     const showInvestorCol = () => canEdit();
 
+    /** «📷 с фото, 14.12»: значение Аналитик прочитал с фото группы; миниатюра открывает фото */
+    function photoMark(v, field) {
+      const m = fleet().photoMarks?.[v.id]?.[field];
+      if (!m) return '';
+      const fuel = field === 'mileage' && m.fuel ? ` · ⛽ ${esc(t(`vh.fuel.${m.fuel}`))}` : '';
+      const img = m.mediaId ? `<img data-zoom src="${esc(window.WaMedia.url(m.mediaId))}" alt="" loading="lazy">` : '';
+      return ` <span class="vh-pmark" title="${esc(t('vh.photoMarkHint'))}">${img}📷 ${esc(t('vh.photoMark', { d: dm(new Date(m.at).toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' })) }))}${fuel}</span>`;
+    }
+
     function details(v) {
       const rows = [
         [t('vh.f.brandModel'), `${v.brand} ${v.model}`.trim()],
-        [t('vh.f.year'), v.year], [t('vh.f.color'), v.color],
-        [t('vh.f.body'), v.body ? t(`body.${v.body}`) : v.bodyAuto ? t('vh.body.auto', { name: t(`body.${v.bodyAuto}`) }) : ''], [t('vh.f.vin'), v.vin],
-        [t('vh.f.mileage'), v.mileage !== null ? `${num(v.mileage)} ${t('vh.km')}` : ''],
+        [t('vh.f.year'), v.year, 'year'], [t('vh.f.color'), v.color, 'color'],
+        [t('vh.f.body'), v.body ? t(`body.${v.body}`) : v.bodyAuto ? t('vh.body.auto', { name: t(`body.${v.bodyAuto}`) }) : ''], [t('vh.f.vin'), v.vin, 'vin'],
+        [t('vh.f.mileage'), v.mileage !== null ? `${num(v.mileage)} ${t('vh.km')}` : '', 'mileage'],
         [t('vh.f.service'), [v.serviceDate && ctx.shortDate(v.serviceDate), v.serviceKm !== null && `${num(v.serviceKm)} ${t('vh.km')}`].filter(Boolean).join(' · ')],
         [t('vh.f.nextService'), [v.nextServiceDate && ctx.shortDate(v.nextServiceDate), v.nextServiceKm !== null && `${num(v.nextServiceKm)} ${t('vh.km')}`].filter(Boolean).join(' · ')],
         [t('vh.f.responsible'), v.responsible], [t('vh.f.inventoryDate'), v.inventoryDate && ctx.shortDate(v.inventoryDate)],
@@ -289,7 +298,7 @@
       ].filter(([, value]) => value);
       return `
         ${v.repair !== 'ok' ? `<p class="vh-repair">🔧 ${esc(t(`vh.repair.${v.repair}`))}${v.repairUntil ? ` · ${esc(t('vh.repairUntilShort', { date: dm(v.repairUntil) }))}` : ''}</p>` : ''}
-        ${rows.length ? `<dl class="vh-dl">${rows.map(([k, value]) => `<dt>${esc(k)}</dt><dd>${esc(value)}</dd>`).join('')}</dl>` : ''}`;
+        ${rows.length ? `<dl class="vh-dl">${rows.map(([k, value, field]) => `<dt>${esc(k)}</dt><dd>${esc(value)}${field ? photoMark(v, field) : ''}</dd>`).join('')}</dl>` : ''}`;
     }
 
     function actions(v, { noStatus = false } = {}) {

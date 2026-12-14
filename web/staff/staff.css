@@ -1734,6 +1734,8 @@ button.fin-cl__v:disabled { cursor: default; }
 .vh-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; font-size: 14px; }
 .vh-dl dt { color: var(--muted); }
 .vh-dl dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.vh-pmark { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 1px 6px 1px 2px; border-radius: 999px; background: var(--chip, rgba(127,127,127,.12)); color: var(--muted); font-size: 12px; white-space: nowrap; vertical-align: middle; }
+.vh-pmark img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; cursor: zoom-in; }
 .vh-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .vh-nows { margin-top: 18px; }
 .vh-card .vh-block { margin-top: 6px; }
@@ -4087,6 +4089,8 @@ body.gm-incity .as-dockbar { display: none; }
 .an-chip { border: 1px solid var(--line); background: var(--surface); color: var(--text); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 13px; cursor: pointer; }
 .an-chip.is-on { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 14%, var(--surface)); color: var(--brand); font-weight: 600; }
 /* Суммы по аренде плитками: ⭐ — что верно по мнению Аналитика, жёлтым — что с ней расходится */
+.an-qphoto { margin: 0 0 8px; }
+.an-qphoto img { display: block; max-width: 100%; max-height: 240px; border-radius: 10px; border: 1px solid var(--line); cursor: zoom-in; object-fit: contain; }
 .an-mtiles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 @media (max-width: 640px) { .an-mtiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .an-mtiles li { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; }

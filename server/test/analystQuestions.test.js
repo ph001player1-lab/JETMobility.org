@@ -291,3 +291,19 @@ test('ответ из портала: дописать отчёт, «Верну�
   assert.ok(!aq.questionsView().questions.list.some((x) => x.id === qw.id));
   await assert.rejects(aq.answerInPortal(99999, { action: 'drop' }, boss), (e) => e.status === 404);
 });
+
+test('просьба «пришлите фото техпаспорта»: «no book» в группе и «Техпаспорта нет» в портале — больше не спрашивать', async () => {
+  reset();
+  const car = saveVehicle({ plate: '9714', model: 'Test Bike', type: 'scooter', status: 'Free' }, 'test');
+  const boss = { email: 'boss@test.dev', name: 'Test Boss', role: 'owner' };
+  run(`INSERT INTO analyst_questions (at, key, deal, msg_id, plate, fresh, question, state, data) VALUES (?, 'regbook:9714:t', 'car:9714', NULL, '9714', 0, 'book?', 'asked', ?)`,
+    iso(NOON), JSON.stringify({ kind: 'regbook', what: 'Test Bike #9714', plate: '9714', vehicleId: car.id, missing: ['vin', 'year'] }));
+  const qr = rows().find((r) => r.key === 'regbook:9714:t');
+  const view = aq.questionsView().questions.list.find((x) => x.id === qr.id);
+  assert.equal(view.kind, 'regbook');
+  assert.deepEqual(view.missing, ['vin', 'year']);
+  assert.equal(view.actions.join(','), 'none');
+  const res = await aq.answerInPortal(qr.id, { action: 'none' }, boss);
+  assert.equal(res.state, 'answered');
+  assert.equal(JSON.parse(rows().find((r) => r.id === qr.id).data).result, 'none');
+});

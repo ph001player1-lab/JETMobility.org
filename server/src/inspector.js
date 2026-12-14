@@ -52,6 +52,8 @@ const KM_FREE_RATIO = 3;
 const KM_FREE_MIN = 10000;
 // Кто записал пробег в карточку (fleet_log.by) — Инспектор
 export const INSPECTOR_BY = 'ai:inspector';
+// Пробег пишут и роботы: Инспектор (из отчётов) и Аналитик (с фото панели) — их записи не «ручные»
+const AI_KM = new Set([INSPECTOR_BY, 'ai:analyst']);
 export const MILEAGE_DAYS = 30;
 export const DAMAGE_DAYS = 14;
 const TICK_MS = 10 * 60000;
@@ -301,7 +303,7 @@ export function autoWriteMileage(now = Date.now()) {
   // Человек поменял пробег в карточке позже отчёта — его число главнее (например, исправил ошибку вниз)
   const manualAt = new Map();
   for (const [key, list] of hist) {
-    const last = list.filter((h) => h.by !== INSPECTOR_BY).map((h) => h.at).sort().pop();
+    const last = list.filter((h) => !AI_KM.has(h.by)).map((h) => h.at).sort().pop();
     if (last) manualAt.set(key, last);
   }
   for (const r of kmReadings(vehicles, [], nowIso(now - MILEAGE_DAYS * DAY))) {
@@ -316,6 +318,20 @@ export function autoWriteMileage(now = Date.now()) {
   }
   if (done.length) console.log(`Inspector: mileage from the group: ${done.map((d) => `${d.plate}=${d.km}`).join(', ')}`);
   return done;
+}
+
+/**
+ * Можно ли записать в карточку пробег km, названный в момент at (Аналитик — с фото панели), по тем же
+ * правилам, что из отчётов: 'ok' | 'not_higher' (не больше карточки) | 'manual_later' (человек правил
+ * пробег позже) | 'jump' (больше, чем машина могла проехать)
+ */
+export function kmWriteCheck(v, km, at) {
+  if (!v || !(km > (v.mileage ?? 0))) return 'not_higher';
+  const list = kmHistory().get(keyOf(v.plate)) || [];
+  const manual = list.filter((h) => !AI_KM.has(h.by)).map((h) => h.at).sort().pop() || '';
+  if (String(at || '') <= manual) return 'manual_later';
+  if (kmJump(v.type, cardBefore(list, at, v.mileage), km, at)) return 'jump';
+  return 'ok';
 }
 
 function damageItems(vehicles, ops, now) {
