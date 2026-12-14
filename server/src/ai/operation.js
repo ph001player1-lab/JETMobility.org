@@ -18,7 +18,7 @@ export const OP_KINDS = ['booking', 'issue', 'return', 'swap', 'extend', 'servic
 // Статьи прихода — список в «Настройках» (payCategories.js); ИИ получает его в запросе
 export const SERVICE_ACTIONS = ['to_repair', 'from_repair', 'maintenance', 'mileage'];
 // Статьи расходов — те же, что во «Финансах»
-export const EXPENSE_CATEGORIES = ['fuel', 'repair', 'wash', 'delivery', 'office', 'insurance', 'tax', 'ads', 'it', 'salary', 'overtime', 'owners', 'refunds', 'agents', 'vehicles', 'personal', 'other'];
+export const EXPENSE_CATEGORIES = ['fuel', 'repair', 'wash', 'delivery', 'office', 'insurance', 'tax', 'ads', 'it', 'salary', 'overtime', 'owners', 'refunds', 'agents', 'loan', 'vehicles', 'personal', 'other'];
 export const PAY_METHODS = ['cash', 'transfer', 'card'];
 
 const money = obj({ text: str, thb: str });

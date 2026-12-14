@@ -453,7 +453,7 @@ export const AI_BOTS = [
     purposes: ['contract_photos', 'operation', 'op_client', 'expense', 'vehicle_body', 'chat_translate', 'kb_translate', 'pay_categories', 'daily_report'],
     store: { on: 'ai.bot.docs.on', model: 'ai.bot.docs.model', budget: 'ai.bot.docs.budget_usd', depth: 'ai.bot.docs.depth' }, onDefault: true, budgetDefault: 0 },
   // ④ Счетовод: деньги в рабочей группе (все сообщения и фото чеков и переводов) и отчёт бухгалтера
-  { id: 'ledger', keyName: 'ANTHROPIC_API_KEY_LEDGER', purposes: ['group_finance', 'finance_photo', 'finance_report'],
+  { id: 'ledger', keyName: 'ANTHROPIC_API_KEY_LEDGER', purposes: ['group_finance', 'finance_photo', 'finance_report', 'vehicle_value'],
     store: { on: 'ai.bot.ledger.on', model: 'ai.bot.ledger.model', budget: 'ai.bot.ledger.budget_usd', depth: 'ai.bot.ledger.depth' }, onDefault: true, budgetDefault: 0 },
   // ⑤ Инспектор: список механику — ИИ читает заметки в отчётах о возврате (налог, страховка и пробег — правилами)
   { id: 'inspector', keyName: 'ANTHROPIC_API_KEY_INSPECTOR', purposes: ['inspector_note'],
@@ -642,9 +642,10 @@ export function aiBotsView() {
 }
 
 /** Записать расход на один запрос к ИИ; при 80 % и 100 % лимита — оповещение админам (раз в месяц) */
-export function recordAiUsage({ model, inputTokens = 0, outputTokens = 0, purpose = null, by = null }) {
+export function recordAiUsage({ model, inputTokens = 0, outputTokens = 0, purpose = null, by = null, extraUsd = 0 }) {
   const [pin, pout] = AI_PRICES[model] || AI_PRICES['claude-opus-5-5'];
-  const usd = (inputTokens * pin + outputTokens * pout) / 1e6;
+  // extraUsd — платные инструменты сервера (поиск в интернете: 10 $ за 1000 поисков)
+  const usd = (inputTokens * pin + outputTokens * pout) / 1e6 + (Number(extraUsd) || 0);
   q.aiInsert.run(new Date().toISOString(), model, inputTokens, outputTokens, usd, purpose, by);
   const bot = purpose ? aiBotOf(purpose) : null;
   if (bot) checkBotBudget(bot);

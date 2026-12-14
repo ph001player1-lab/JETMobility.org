@@ -191,6 +191,9 @@ test('итог дня в группу: с Daily Report — весь отчёт, 
   assert.match(text, /INCOME\nScooter A \(1111\)\n• Rent 3,000 THB\n• Deposit 200 USD/);
   assert.match(text, /• Rent \+ delivery 120 USDT \(transfer\)\n {3}\(transferred\)/);
   assert.match(text, /Total: 9,100 THB\nSafe: 1,200 USD · 50 EUR\nJet account: 25,000 THB\nCheck: ✓\n\[portal #day-2026-12-05 · Accountant\]$/);
+  // Внизу «Vault» и «Income» — двумя строками, без «Vault + Income»
+  assert.match(text, /\n\nVault: 10,000 THB\nIncome: [\d,]+ THB\nReturned: /);
+  assert.doesNotMatch(text, /Vault \+ Income/);
   const plain = fd.dayClosedText('2026-12-03', { record: { ...view.record, totals: { diff: -350 }, comment: 'short 350' } }, acc, true);
   assert.match(plain, /^✏️ Day corrected · 03\.12\.2026\nIncome: 5,000 THB\nExpenses: 1,000 THB\nCash: 9,100 THB · 1,200 USD\nJet account: 25,000 THB\nCheck: −350 THB\nComment: short 350\n/);
 });

@@ -265,7 +265,8 @@ function depositState(rows, day, rates) {
     if (m.deposit && plates.length) for (const p of plates) last.set(p, { thb: m.deposit / plates.length, at: row.at });
   }
   const held = [...last.entries()].filter(([, x]) => x.at >= end - HELD_DAYS * DAY_MS);
-  return { withheld: round(withheld), withheldList, held: round(held.reduce((s, [, x]) => s + x.thb, 0)), heldCars: held.length };
+  return { withheld: round(withheld), withheldList, held: round(held.reduce((s, [, x]) => s + x.thb, 0)), heldCars: held.length,
+    heldList: held.map(([plate, x]) => ({ plate, thb: round(x.thb), at: new Date(x.at).toISOString() })).sort((a, b) => b.thb - a.thb) };
 }
 
 /** Строки кассы: наличные ฿, доллары, евро и валюта из отчёта или прошлого дня */
@@ -310,7 +311,8 @@ function dayData(day, rates) {
         g: { in: round(sumOf(fl.g.dep.in)), out: round(sumOf(fl.g.dep.out)) },
         p: { in: round(sumOf(fl.p.dep.in)), out: round(sumOf(fl.p.dep.out)) }
       },
-      ...dep
+      // Список машин с залогом — только для «💼 Баланса», в запись дня не идёт
+      ...Object.fromEntries(Object.entries(dep).filter(([k]) => k !== 'heldList'))
     },
     transfers: { p: prevTransfers === null ? null : round(prevTransfers + trIn - trOut), prev: prevTransfers, in: round(trIn), out: round(trOut) },
     cashKeys: cashKeys(r?.cash, prevData?.values.cash),
@@ -323,6 +325,19 @@ function dayData(day, rates) {
     } : null,
     snap: f.snap
   };
+}
+
+/** Залоги клиентов «в кассе» на конец дня (для «💼 Баланса»): { held, cars, list: [{ plate, thb, at }] } */
+export function depositsHeldOn(day, rates = liveRates()) {
+  const b = dayStart(day) + DAY_MS;
+  const d = depositState(moneyRowsBetween(b - HISTORY_DAYS * DAY_MS, b + REPEAT_MS), day, rates);
+  return { held: d.held, cars: d.heldCars, list: d.heldList.slice(0, 80) };
+}
+
+/** Курс, сохранённый при закрытии дня (null — день не закрыт) */
+export function closedRates(day) {
+  const r = getClose(day)?.data?.rates;
+  return r && Number(r.USD) > 0 ? r : null;
 }
 
 /** Что поменялось в источниках закрытого дня: [{ key: 'income'|'expense'|'report', src, was, now }] */

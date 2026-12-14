@@ -44,7 +44,7 @@ const CHECK_TO_DAYS = 20;
 const PAY_OK_DAYS = 14;               // привязку не тронули 14 дней после конца аренды — подтвердилась
 const EXP_OK_MS = 7 * DAY_MS;
 const OPEN_LIMIT = 40;                // открытых денежных вопросов не больше — остальные подождут
-export const CAR_CATEGORIES = new Set(['fuel', 'repair', 'wash', 'insurance', 'tax', 'vehicles']);
+export const CAR_CATEGORIES = new Set(['fuel', 'repair', 'wash', 'insurance', 'tax', 'vehicles', 'loan']);
 export const MONEY_RULES = {
   pay_acc: 96, pay_name: 94, pay_amount: 92,
   exp_text: 97, exp_acc: 96, exp_ledger: 93, exp_service: 85,

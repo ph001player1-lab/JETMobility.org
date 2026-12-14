@@ -545,11 +545,61 @@ export function formatObserver(win, data) {
     escapeHtml(g('rep.obsTask'))].join('\n');
 }
 
-/** Сообщения отчёта: лично — три (за неделю — ещё Кадровик, если Наблюдатель ошибается), в группу — продажи и сервис без денег, сотрудников и разбора */
+/* ------------------------------------------------------------ Финансы (лично владельцу и админу) */
+
+const num = (n) => new Intl.NumberFormat('ru-RU').format(Math.round(n || 0)).replace(/[\u00a0\u202f]/g, ' ');
+const signed = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${num(Math.abs(n))}`;
+const ddmm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+const span = (from, to) => (from === to ? ddmm(from) : `${Number(from.slice(8, 10))}–${ddmm(to)}`);
+
+/**
+ * 4-е сообщение: баланс коротко (balance.js balanceShort). Крупные суммы — в $, рядом — ฿;
+ * поток — в ฿. За неделю (понедельник) — поток прошедшей недели против недели до неё.
+ */
+export function formatFinance(win, f) {
+  if (!f) return '';
+  const rate = Number(f.usd) || 0;
+  const usd = (n) => escapeHtml(rate ? `${num(n / rate)} $` : formatThb(Math.round(n || 0)));
+  const thb = (n) => escapeHtml(`${signed(n)} ฿`);
+  const lines = [
+    g('rep.fin.title', { date: escapeHtml(ddmm(f.day)) }),
+    g('rep.fin.free', { usd: usd(f.free), thb: money(f.free) }),
+    g('rep.fin.equity', { usd: usd(f.equity), thb: money(f.equity) }),
+    '',
+    g('rep.fin.assets', { money: usd(f.money), recv: usd(f.recv) }) + (f.old ? g('rep.fin.old', { old: usd(f.old) }) : ''),
+    g('rep.fin.liab', { liab: usd(f.liab), vehicles: usd(f.vehicles) }),
+    ''
+  ];
+  if (win.kind === 'week' && f.week) {
+    lines.push(g('rep.fin.week', { flow: thb(f.week.change), work: escapeHtml(signed(f.week.work)), prev: thb(f.weekPrev.change) }));
+  } else {
+    lines.push(g('rep.fin.today', { flow: thb(f.today.change), work: escapeHtml(signed(f.today.work)) }));
+  }
+  lines.push(g('rep.fin.month', { period: escapeHtml(span(`${f.day.slice(0, 7)}-01`, f.day)), flow: thb(f.month.change),
+    prevPeriod: escapeHtml(span(f.beforeFrom, f.beforeTo)), prev: thb(f.before.change) }));
+  if (f.loansDue) lines.push(g('rep.fin.loans', { sum: money(f.loansDue) }));
+  if (rate) lines.push(g('rep.fin.rate', { rate: escapeHtml(String(Math.round(rate * 100) / 100)) }));
+  return lines.join('\n');
+}
+
+/** Баланс для отчёта; сбой — без финансового сообщения (остальные уходят) */
+async function financeFor(win) {
+  try {
+    const { balanceShort } = await import('./balance.js');
+    const week = win.kind === 'week' ? { from: bangkokDay(win.from), to: bangkokDay(win.to - DAY_MS) } : null;
+    return await balanceShort(win.now, { week });
+  } catch (err) {
+    console.error('Report finance block failed:', err?.message || err);
+    return null;
+  }
+}
+
+/** Сообщения отчёта: лично — маркетинг, продажи, сервис, финансы (за неделю — ещё Кадровик, если Наблюдатель ошибается), в группу — продажи и сервис без денег, сотрудников и разбора */
 export function reportTexts(win, data) {
   const hr = formatObserver(win, data);
+  const fin = formatFinance(win, data.finance);
   return {
-    personal: [formatMarketing(win, data), formatSales(win, data, true), formatService(win, data), ...(hr ? [hr] : [])],
+    personal: [formatMarketing(win, data), formatSales(win, data, true), formatService(win, data), ...(fin ? [fin] : []), ...(hr ? [hr] : [])],
     group: [formatSales(win, data, false), formatService(win, data, false)]
   };
 }
@@ -572,6 +622,8 @@ export async function sendReport(kind, { only = null, group = null, now = Date.n
   const people = personal ? (only ? [only] : reportRecipients(settings)) : [];
   const toGroup = group ?? (!only && settings.group);
   const data = await collectReport(win, { ai: settings.ai && people.some((p) => p.telegramId) });
+  // Финансы — только в личные сообщения (владельцу и админу), в группу не уходят
+  if (people.length) data.finance = await financeFor(win);
   const texts = reportTexts(win, data);
   // Неделя по расписанию: Наблюдатель ошибается — задача админу (раз в неделю)
   if (kind === 'week' && !only && personal && accuracyLow(data.observer)) {

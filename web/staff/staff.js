@@ -1620,7 +1620,7 @@
    * быстро, после входа в портал, когда страница свободна, браузер заранее скачивает игру и 3D-графику
    * (кроме режима экономии трафика и выбранной 2D-графики). Сама игра при этом не запускается.
    */
-  const GAME_FILES = { game: 'game.js?v=56', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
+  const GAME_FILES = { game: 'game.js?v=57', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
   window.STAFF_GAME_FILES = GAME_FILES;
   let gamePreloaded = false;
   function preloadGame() {
@@ -1886,6 +1886,8 @@
 
   const finance = window.STAFF_FINANCE.create({
     api, t, esc, can,
+    // «💼 Баланс» и итоги вместо двух касс — только владельцу и админу
+    isBoss: () => ['owner', 'admin'].includes(state.user?.role),
     locale: () => LOCALES[lang],
     dateTime,
     shortDate: (iso) => shortDate(iso),
@@ -2958,6 +2960,8 @@
   const bkkToday = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
   const vehicles = window.STAFF_VEHICLES.create({
     api, t, esc, money, dateTime, pick,
+    // «💎 Рыночная оценка» в карточке — только владельцу и админу
+    isBoss: () => ['owner', 'admin'].includes(state.user?.role),
     // Статус «Бронь» в «Парке» — форма брони с суммой и предоплатой
     canBook: () => mayOp('booking'),
     // «Внести продление» (в Автопрокате продлили) — «＋ Операция → Продление» с техникой и новой датой
@@ -3124,6 +3128,7 @@
                 <li><span class="dot dot--${s.kind}"></span>${esc(STATUS[s.kind])}: ${esc(dateTime(s.from))} → ${esc(dateTime(s.to))}</li>`).join('')}</ul>`
                 : `<div class="muted">${esc(t('fleet.nothing30'))}</div>`}
             </div>`}
+            ${vehicles.valueBlock(car)}
             ${vehicles.paymentsBlock(car)}
             ${vehicles.historyBlock(car)}
             ${vehicles.mediaBlock(car)}

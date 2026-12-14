@@ -599,8 +599,8 @@ export async function opsBookings(staff, req, res, url) {
   sendJson(res, 200, { items: items.map(({ byEmail, ...b }) => b) });
 }
 
-/** Брони портала на прогноз «Финансов»: { from, total, prepaid } */
-export const portalBookingForecast = () => activeBookings().map((b) => ({ from: b.from, total: b.total || 0, prepaid: b.prepaid || 0 }));
+/** Брони портала на прогноз «Финансов» и предоплаты в «💼 Балансе»: { id, plates, from, total, prepaid } */
+export const portalBookingForecast = () => activeBookings().map((b) => ({ id: b.opId, plates: b.plate ? [b.plate] : [], from: b.from, total: b.total || 0, prepaid: b.prepaid || 0 }));
 
 /* ------------------------------------------------ Для ежедневных отчётов */
 

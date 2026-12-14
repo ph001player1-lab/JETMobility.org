@@ -14,7 +14,7 @@
   const FILTER_KINDS = ['booking', 'issue', 'return', 'swap', 'extend', 'service', 'expense', 'income', 'deposit_refund', 'payout', 'status', 'contract', 'cancelled'];
   const METHODS = ['cash', 'transfer', 'card'];
   const CLIENT_PAY = ['cash', 'transfer', 'usdt', 'card'];
-  const CATEGORIES = ['fuel', 'repair', 'wash', 'delivery', 'office', 'insurance', 'tax', 'ads', 'it', 'salary', 'overtime', 'owners', 'refunds', 'agents', 'vehicles', 'personal', 'other'];
+  const CATEGORIES = ['fuel', 'repair', 'wash', 'delivery', 'office', 'insurance', 'tax', 'ads', 'it', 'salary', 'overtime', 'owners', 'refunds', 'agents', 'loan', 'vehicles', 'personal', 'other'];
   // Зарплата и переработка — на сотрудника, без техники
   const STAFF_PAY = ['salary', 'overtime'];
   // 1 — «Сегодня»

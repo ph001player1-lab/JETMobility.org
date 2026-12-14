@@ -28,6 +28,7 @@ import { roleOf } from './roles.js';
 import { workingMinutes, BANGKOK_MS } from './util.js';
 import { activitySlots, slotOf } from './staffActivity.js';
 import { teamRules } from './teamRules.js';
+import { valuesSummary } from './vehicleValues.js';
 
 const DAY_MS = 86400000;
 const UNIT_KEY = 'team.metrics.unit';
@@ -213,6 +214,8 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
   ai.ledger.read = led.n || 0;
   ai.ledger.money = led.money || 0;
   ai.ledger.photos = led.photos || 0;
+  // Рыночная оценка парка раз в месяц (поиск объявлений): сколько моделей, расход, последняя ошибка
+  try { ai.ledger.values = valuesSummary(); } catch (err) { console.error('Values summary failed:', err?.message || err); }
   const ins = q.inspectorRead.all(...a)[0] || {};
   ai.inspector.read = ins.n || 0;
   ai.inspector.damage = ins.damage || 0;

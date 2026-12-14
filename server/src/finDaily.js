@@ -262,6 +262,12 @@ function prevOf(day) {
   return last ? { day: last.day, total: totalsOf(last.report).total, safe: last.report.safe, account: last.report.account } : null;
 }
 
+/**
+ * Касса компании на конец дня day по отчётам бухгалтера: её отчёт за этот день, иначе из группы,
+ * иначе последний раньше — { day, total (наличные ฿), safe: { USD: … }, account } или null («💼 Баланс»)
+ */
+export const cashAsOf = (day) => prevOf(addDays(day, 1));
+
 /** Заготовка нового дня: Vault = Total прошлого дня, сейф и счёт — как вчера */
 function blankFor(prev) {
   return { vault: Math.max(0, prev?.total || 0), income: [], returned: [], expenses: [], safe: { ...(prev?.safe || {}) }, account: prev?.account ?? null };
@@ -863,7 +869,8 @@ function reportLines(rep) {
   block('INCOME', rep.income);
   block('RETURNED', rep.returned);
   block('EXPENSES', rep.expenses);
-  out.push('', `Vault + Income: ${money(t.incomeSum)}`, `Returned: ${money(t.returned)}`, `Expenses: ${money(t.expenses)}`, `Total: ${money(t.total)}`);
+  // «Vault + Income» — двумя строками: касса на начало дня и приход за день (решение владельца 14.12)
+  out.push('', `Vault: ${money(rep.vault)}`, `Income: ${money(t.income)}`, `Returned: ${money(t.returned)}`, `Expenses: ${money(t.expenses)}`, `Total: ${money(t.total)}`);
   const safe = Object.entries(rep.safe).map(([c, v]) => money(v, c));
   if (safe.length) out.push(`Safe: ${safe.join(' · ')}`);
   if (rep.account !== null) out.push(`Jet account: ${money(rep.account)}`);

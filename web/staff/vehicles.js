@@ -686,6 +686,40 @@
       if (box) loadPays(box);
     }, true);
 
+    /**
+     * «💎 Рыночная оценка» — владельцу и админу: оценка Счетовода ④ по объявлениям раз в месяц или своя оценка.
+     * Список по всему парку грузится один раз (5 минут хватает), строка заполняется после загрузки
+     */
+    const values = { data: null, at: 0, pending: null, failed: false };
+    function valueBlock(car) {
+      if (!ctx.isBoss?.() || !car.plate) return '';
+      if (!values.data || Date.now() - values.at > 300000) loadValues();
+      return `<div class="vh-value jr-small" data-vh-value="${esc(car.plate)}">${valueLine(car.plate)}</div>`;
+    }
+    const plateKey = (p) => String(p || '').toLowerCase().replace(/[^0-9a-zа-яก-๙]/gi, '');
+    function valueLine(plate) {
+      if (!values.data) return values.failed ? '' : `<span class="muted">💎 ${esc(t('app.loading'))}</span>`;
+      const v = values.data.list.find((x) => plateKey(x.plate) === plateKey(plate));
+      if (!v) return '';
+      const rate = Number(values.data.usd) || 0;
+      const usd = (n) => (rate ? ` (≈ ${ctx.money(Math.round(n / rate)).replace('฿', '$')})` : '');
+      if (!v.thb) return `<span class="muted">💎 ${esc(t('vv.none'))}</span>`;
+      if (v.src === 'own') return `💎 ${esc(t('vv.own'))} <b>${esc(ctx.money(v.thb))}</b>${esc(usd(v.thb))}${v.note ? ` · <span class="muted">${esc(v.note)}</span>` : ''}`;
+      const month = v.month ? `${v.month.slice(5, 7)}.${v.month.slice(0, 4)}` : '';
+      const links = (v.links || []).slice(0, 4).map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${i + 1}</a>`).join(' ');
+      return `💎 ${esc(t('vv.market'))} <b>~${esc(ctx.money(v.thb))}</b>${esc(usd(v.thb))}${month ? `, ${esc(month)}` : ''}${v.n ? `, ${esc(t('vv.listings', { n: v.n }))}` : ''}${v.approx ? ` · <span class="muted">${esc(t('vv.approx'))}</span>` : ''}${links ? ` · <span class="muted">${esc(t('vv.links'))}</span> ${links}` : ''}`;
+    }
+    function loadValues() {
+      if (values.pending) return;
+      values.pending = api('/finance/values')
+        .then((d) => { values.data = d; values.at = Date.now(); values.failed = false; })
+        .catch(() => { values.failed = true; values.at = Date.now(); })
+        .finally(() => {
+          values.pending = null;
+          for (const el of document.querySelectorAll('[data-vh-value]')) el.innerHTML = valueLine(el.dataset.vhValue);
+        });
+    }
+
     /** Архив фото техники (служебный, не сайт): выдачи, возвраты, замены, ремонт, чеки — по действиям */
     const media = new Map();
     function mediaBlock(car) {
@@ -1180,7 +1214,7 @@
     }
 
     return {
-      cardBlock, toolbar, renderNotInWs, renderArchive, renderTable, rowAlert, problemBadges, wsLine, investorLine, lastLine, historyBlock, mediaBlock, statusText, filterProblems, view, afterRender,
+      cardBlock, toolbar, renderNotInWs, renderArchive, renderTable, rowAlert, problemBadges, wsLine, investorLine, lastLine, historyBlock, mediaBlock, valueBlock, statusText, filterProblems, view, afterRender,
       planBlock, paymentsBlock,
       /** Открыть карточку из другой вкладки (календарь): вид «карточки» без сохранения выбора */
       showCards: () => { st.view = 'cards'; },

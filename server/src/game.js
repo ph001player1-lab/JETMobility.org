@@ -28,6 +28,7 @@ import { bodyOf, learnBodies } from './vehicleLook.js';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can, roleOf } from './roles.js';
+import { isOwnerOrAdmin } from './opPerms.js';
 import { activeStaff, getRole, ADMIN_ROLE } from './access.js';
 import { staffPhones } from './staffUsers.js';
 import { staffDisplayName, phonesOf } from './staffNames.js';
@@ -687,6 +688,11 @@ export async function gameState(staff, req, res, url) {
   const meId = scope.viewAs ? null : idx.list.find((s) => low(s.email) === low(staff.email))?.id ?? null;
   let robots = null;
   try { robots = await robotsOf(staff, scope, sinceMs, now); } catch (err) { console.error('Game robots failed:', err.message); }
+  // Владелец и админ (не «смотреть как»): вместо двух касс — итоги баланса коротко, как в Telegram в 19:30
+  const fin = gameFinance(finance, now);
+  if (!scope.viewAs && isOwnerOrAdmin(staff)) {
+    try { fin.short = await (await import('./balance.js')).balanceShortCached(now); } catch (err) { console.error('Game balance failed:', err?.message || err); }
+  }
   sendJson(res, 200, worldFor({
     now: iso(now),
     cursor: iso(now),
@@ -698,7 +704,7 @@ export async function gameState(staff, req, res, url) {
       id: r.id, at: r.created_at, channel: r.channel, kind: r.kind || null, what: r.model || r.vehicle_type || '',
       from: r.date_from, to: r.date_to, status: r.status, takenBy: r.taken_by_name || null, takenAt: r.taken_at || null, site: r.site_host || null
     })),
-    finance: gameFinance(finance, now),
+    finance: fin,
     site: siteView(now),
     chats: botChatsActive(now),
     events: eventsBetween(idx, sinceMs, now, FEED_LIMIT),

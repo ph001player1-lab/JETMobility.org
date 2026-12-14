@@ -389,7 +389,7 @@ export function ledgerAt(untilIso) {
   if (!done) return null;
   const staffNames = activeStaff().map((s) => s.name).filter((n) => /\p{L}/u.test(n || ''));
   const b = balancesOf(allMoves(staffNames, currentRates().rates).filter((it) => String(it.at) < untilIso));
-  return { op: b.totals.op, dep: b.totals.dep, total: b.totals.op + b.totals.dep };
+  return { op: b.totals.op, dep: b.totals.dep, total: b.totals.op + b.totals.dep, staff: b.staff };
 }
 
 const accLabel = (a) => (a.type === 'staff' ? a.name || 'сотрудник' : ACC_RU[a.type] || a.type);

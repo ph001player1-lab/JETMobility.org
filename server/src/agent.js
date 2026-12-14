@@ -581,6 +581,9 @@ export function agentsCash() {
   return allStaff().filter(outsideAgent).map(agentCash).filter((a) => Object.keys(a.onHand).length || a.handovers.length);
 }
 
+/** Все агенты вне офиса (и без наличных) — для «💼 Баланса»: наличные у агента и его начисленная комиссия */
+export const agentsBalance = () => allStaff().filter(outsideAgent).map(agentCash);
+
 /** Кто принимает деньги от агента: «Финансы: меняет», «Маркетинг: меняет» или админ */
 export const canAcceptAgentCash = (staff) => can(staff, 'finance.edit') || can(staff, 'marketing.edit') || can(staff, 'access.admin');
 

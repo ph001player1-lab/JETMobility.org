@@ -1887,7 +1887,8 @@ export const MIGRATIONS = [
   { version: 56, name: 'Аналитик: фото документов (налог, страховка), прочитанные ИИ', up: analystDocReads },
   { version: 57, name: 'Аналитик проверяет записи Наблюдателя: итог по каждому сообщению', up: analystObserverChecks },
   { version: 58, name: '📚 Правила компании: страховка мотоциклов и скутеров (Por Ror Bor)', up: insuranceRule },
-  { version: 59, name: 'Аналитик читает фото рабочей группы: приборная панель, техпаспорт', up: analystPhotoReads }
+  { version: 59, name: 'Аналитик читает фото рабочей группы: приборная панель, техпаспорт', up: analystPhotoReads },
+  { version: 60, name: 'Финансы: рыночная оценка техники, своя оценка, баланс по дням', up: balanceAndValues }
 ];
 
 /**
@@ -2497,6 +2498,40 @@ function analystPhotoReads(db) {
     );
     CREATE INDEX IF NOT EXISTS analyst_photo_reads_msg ON analyst_photo_reads (message_id);
     CREATE INDEX IF NOT EXISTS analyst_photo_reads_kind ON analyst_photo_reads (kind, read_at);
+  `);
+}
+
+/** Миграция 60: рыночная оценка техники (Счетовод ④ раз в месяц по объявлениям), «своя оценка»
+ *  владельца/админа по машине и снимок баланса на конец дня (прошлые дни не «плывут») */
+function balanceAndValues(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS vehicle_values (
+      model_key TEXT NOT NULL,
+      month     TEXT NOT NULL,
+      model     TEXT,
+      year      INTEGER,
+      thb       INTEGER,
+      n         INTEGER NOT NULL DEFAULT 0,
+      approx    INTEGER NOT NULL DEFAULT 0,
+      links     TEXT,
+      usd       REAL,
+      error     TEXT,
+      at        TEXT NOT NULL,
+      PRIMARY KEY (model_key, month)
+    );
+    CREATE TABLE IF NOT EXISTS vehicle_value_own (
+      plate_key TEXT PRIMARY KEY,
+      thb       INTEGER NOT NULL,
+      note      TEXT,
+      by        TEXT,
+      at        TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS balance_days (
+      day   TEXT PRIMARY KEY,
+      data  TEXT NOT NULL,
+      rates TEXT,
+      at    TEXT NOT NULL
+    );
   `);
 }
 

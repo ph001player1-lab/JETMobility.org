@@ -4491,3 +4491,38 @@ body.gm-incity .as-dockbar { display: none; }
 @media (max-width: 560px) {
   .hm-bt > .btn { flex: 1; }
 }
+
+/* «Финансы» → «💼 Баланс и денежный поток» (finbalance.js, владелец и админ) */
+.fin-bal { padding: 16px 18px; margin: 0 0 14px; border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); scroll-margin-top: 120px; }
+@media (max-width: 640px) { .fin-bal { padding: 14px 12px; } }
+.fin-bal__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.fin-bal__head h2 { margin: 0; font-size: 18px; flex: 1 1 auto; }
+.fin-bal__big { margin: 8px 0 12px; }
+.fin-bal__big .stat__value { font-size: 22px; }
+.fin-bal__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin: 0 0 12px; }
+.fin-bal__group { min-width: 0; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.fin-bal__group h3 { margin: 0 0 6px; font-size: 14px; }
+.fin-bal__row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; width: 100%; padding: 6px 0; border: 0; border-bottom: 1px dashed var(--line);
+  background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.fin-bal__row b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fin-bal__row.is-open, .fin-bal__row:hover { color: var(--brand); }
+.fin-bal__row--warn > span { color: var(--warn); }
+.fin-bal__total { cursor: default; border-bottom: 0; font-weight: 700; }
+.fin-bal__total:hover { color: inherit; }
+.fin-bal__more { padding: 6px 0 8px 10px; border-left: 3px solid var(--line); margin: 4px 0 6px; }
+.fin-bal__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.fin-bal__list li { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: 14px; }
+.fin-bal__list li > span { min-width: 0; overflow-wrap: anywhere; }
+.fin-bal__list li b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fin-bal__own { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.fin-bal__own .search { width: 160px; }
+.fin-bal__warn { color: var(--warn); font-size: 13px; margin: 0 0 6px; }
+.fin-bal__flow th button.link { text-align: left; }
+.fin-bal__flow .fin-bal__hl { background: color-mix(in srgb, var(--brand) 8%, transparent); }
+.fin-bal__sum th, .fin-bal__sum td { font-weight: 700; }
+.fin-bal__frow.is-open th button.link { color: var(--brand); }
+/* Плитки владельца и админа вместо двух касс (кратко, как в Telegram) */
+.fin-tile--link { border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.fin-tile--link:hover .stat__label { color: var(--brand); }
+.gm-link { background: none; border: 0; padding: 0 0 0 6px; font: inherit; font-size: 12px; color: var(--brand); cursor: pointer; text-decoration: underline; }
+.vh-value { margin-top: 8px; }

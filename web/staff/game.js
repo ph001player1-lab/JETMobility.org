@@ -36,6 +36,7 @@ function hash(x, y) {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 const money = (n) => `${n < 0 ? '−' : ''}${Math.abs(Math.round(n)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} ฿`;
+const usdText = (n) => `${n < 0 ? '−' : ''}${Math.abs(Math.round(n)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} $`;
 const shadeCache = new Map();
 function shade(hex, f) {
   const key = hex + '|' + f;
@@ -4569,12 +4570,26 @@ function teamHtml({ compact = false, extras = 9, rows = false } = {}) {
   const more = [
     scope.full || scope.requests ? `<section><h4>${trRu('Сайт и боты')}</h4><p>🌐 ${trRu('На сайте сейчас:')} <b>${siteInfo.online || 0}</b>${src ? ` <small>(${src})</small>` : ''}<br>💬 ${trRu('Пишут ботам (10 мин):')} <b>${chatInfo.active || 0}</b><br>📨 ${trRu('Новых заявок:')} <b>${REQ.length}</b></p></section>` : '',
     `<section><h4>${trRu('Парк — как в «Обзоре»')}</h4>${fleetTable()}</section>`,
-    finInfo ? `<section><h4>${trRu('Касса')}${finSource() === 'ai' ? trRu(' · ИИ-касса (тест)') : ''}</h4><p>${finSource() === 'ai'
+    finInfo && finInfo.short ? balanceSection(finInfo.short) : '',
+    finInfo && !finInfo.short ? `<section><h4>${trRu('Касса')}${finSource() === 'ai' ? trRu(' · ИИ-касса (тест)') : ''}</h4><p>${finSource() === 'ai'
       ? `💰 ${trRu('Операционные:')} <b>${money(S.safes.op)}</b> <small>(${trRu('в офисе')} ${money(finInfo.office.op)}, ${trRu('у сотрудников')} ${money(finInfo.onHand.op)})</small><br>🔒 ${trRu('Залоги:')} <b>${money(S.safes.dep)}</b> <small>(${trRu('в офисе')} ${money(finInfo.office.dep)}, ${trRu('у сотрудников')} ${money(finInfo.onHand.dep)})</small>`
       : `💰 ${trRu('Приход наличными сегодня:')} <b>${money(S.safes.op)}</b><br>🔒 ${trRu('Залоги на руках:')} <b>${money(S.safes.dep)}</b>`}</p></section>` : '',
     finInfo && finInfo.profit ? `<section><h4>${trRu('Прибыль')}${finInfo.audit && finInfo.audit.done ? '' : trRu(' · ⚠ не сверено')}</h4><p>📈 ${trRu('Сегодня:')} <b>${signedMoney(finInfo.profit.today.profit)}</b><br>📅 ${esc(monthRu(finInfo.profit.month))}: <b>${signedMoney(finInfo.profit.total.profit)}</b></p></section>` : ''
   ].filter(Boolean);
   return `<section><h4>${trRu('Команда · на месте')} ${here} ${trRu('из')} ${list.length}</h4><ul class="gm-units">${units || ('<li class="gm-empty">' + trRu('Сотрудников в «Доступах» нет') + '</li>')}</ul></section>${more.slice(0, extras).join('')}`;
+}
+/** Владелец и админ: итоги баланса коротко — как 4-е сообщение в Telegram в 19:30 (вместо двух касс) */
+function balanceSection(s) {
+  const usd = (n) => (s.usd ? usdText(n / s.usd) : money(n));
+  const flow = (n) => `${n > 0 ? '+' : ''}${money(n)}`;
+  const link = portal && portal.openTarget ? ` <button type="button" class="gm-link" data-gm-act="balance">${trRu('подробно')} →</button>` : '';
+  return `<section><h4>💼 ${trRu('Баланс')} <small>${trRu('предварительно')}</small>${link}</h4><p>`
+    + `💵 ${trRu('Свободные деньги:')} <b>${usd(s.free)}</b> <small>(${money(s.free)})</small><br>`
+    + `🏛 ${trRu('Собственный капитал:')} <b>${usd(s.equity)}</b> <small>(${money(s.equity)})</small><br>`
+    + `<small>${trRu('Деньги')} ${usd(s.money)} · ${trRu('дебиторка')} ${usd(s.recv)}${s.old ? ` (⚠ >30 ${trRu('дн')}: ${usd(s.old)})` : ''}<br>${trRu('Пассивы')} ${usd(s.liab)} · ${trRu('техника')} ${usd(s.vehicles)}</small><br>`
+    + `📈 ${trRu('Поток сегодня:')} <b>${flow(s.today?.change || 0)}</b> <small>(${trRu('от работы')} ${flow(s.today?.work || 0)})</small><br>`
+    + `📅 ${trRu('Поток за месяц:')} <b>${flow(s.month?.change || 0)}</b> <small>(${trRu('тот же период раньше')} ${flow(s.before?.change || 0)})</small>`
+    + `${s.loansDue ? `<br>🏦 ${trRu('Кредиты к оплате до конца месяца:')} <b>${money(s.loansDue)}</b>` : ''}</p></section>`;
 }
 /** «Команда» без прокрутки: не влезло — отсутствующие одной строкой, потом доп. разделы снизу прочь */
 function renderPanel() {
@@ -4879,12 +4894,13 @@ function asHtml() {
   const now = d.viewAs ? DESK_TITLE[d.role] || d.role : trRu('Я');
   return `<button type="button" class="gm-as gm-asdd" data-gm-open="as" aria-haspopup="true">👁 ${esc(now)} ▾</button><span class="gm-asl">${trRu('Смотреть как:')}</span>${pill(d.own, trRu('Я'))}${d.roles.filter((r) => r !== 'owner').map((r) => pill(r, DESK_TITLE[r])).join('')}${who}`;
 }
-const MONEY_LABEL = { cash: trRu('Касса'), deps: trRu('Залоги'), wallet: trRu('На руках'), walletOp: trRu('У меня на руках'), walletDep: trRu('Залоги на руках'), repairToday: trRu('Ремонт сегодня'), adsToday: trRu('Реклама сегодня'),
+const MONEY_LABEL = { free: trRu('Свободные деньги'), equity: trRu('Собственный капитал'), cash: trRu('Касса'), deps: trRu('Залоги'), wallet: trRu('На руках'), walletOp: trRu('У меня на руках'), walletDep: trRu('Залоги на руках'), repairToday: trRu('Ремонт сегодня'), adsToday: trRu('Реклама сегодня'),
   income: trRu('Мой доход за месяц'), today: trRu('сегодня'), balance: trRu('К выплате') };
 function moneyHtml() {
   const d = DESK.data;
   if (!d || !d.money.length) return '';
-  return d.money.map((m) => `<span class="gm-m"><small>${esc(MONEY_LABEL[m.k] || m.k)}</small><b class="${m.k === 'income' ? 'gm-big' : ''}">${m.v === null || m.v === undefined ? '—' : (m.k === 'today' && m.v > 0 ? '+' : '') + money(m.v)}</b></span>`).join('');
+  // Свободные деньги и капитал (владелец, админ) — в долларах, баты в подсказке
+  return d.money.map((m) => `<span class="gm-m"${m.usd !== undefined && m.usd !== null ? ` title="${esc(money(m.v))}"` : ''}><small>${esc(MONEY_LABEL[m.k] || m.k)}</small><b class="${m.k === 'income' ? 'gm-big' : ''}">${m.v === null || m.v === undefined ? '—' : m.usd !== undefined && m.usd !== null ? usdText(m.usd) : (m.k === 'today' && m.v > 0 ? '+' : '') + money(m.v)}</b></span>`).join('');
 }
 
 /* --- «Входящие»: одна очередь на всё --- */
@@ -6392,6 +6408,7 @@ function build() {
     else if (k === 'emo') setEmoMode(EMO.mode === 'emotional' ? 'standard' : 'emotional', true);
     else if (k === 'layout') { if (LAY.edit) layExit(); else layEnter(); }
     else if (k === 'finance') { if (S.zoom < 2) zoomAt(cssW / 2, cssH / 2, 2); centerOn(26.5, 13.4); }
+    else if (k === 'balance') { if (portal && portal.openTarget) portal.openTarget({ tab: 'finance' }); }
     else if (k === 'panel') root.querySelector('[data-gm-panel]').classList.toggle('gm-open');
     else if (k === 'rotate-cancel') { if (portal && portal.exitFull) portal.exitFull(); }
     else if (k === 'rotate-stay') { document.body.classList.add('gm-portrait-ok'); try { localStorage.setItem('gm.portraitOk', '1'); } catch (err) { /* без хранилища */ } }

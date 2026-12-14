@@ -326,7 +326,9 @@ export const AI_DOCS_TASKS = [
 export const AI_LEDGER_TASKS = [
   { id: 'group', purposes: ['group_finance'] },
   { id: 'photos', purposes: ['finance_photo'] },
-  { id: 'accountant', purposes: ['finance_report'] }
+  { id: 'accountant', purposes: ['finance_report'] },
+  // Раз в месяц: рыночная оценка техники по объявлениям в интернете (vehicleValues.js) — для «💼 Баланса»
+  { id: 'values', purposes: ['vehicle_value'] }
 ];
 // Проверки Инспектора ⑤: налог и страховка, пробег (по правилам, без ИИ), повреждения при возврате (ИИ)
 export const AI_INSPECTOR_TASKS = [

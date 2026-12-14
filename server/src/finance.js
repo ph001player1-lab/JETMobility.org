@@ -210,6 +210,8 @@ const HANDOVER_RE = /^(cash\s*)?hand\s?over\s*[:\-–—]|^сдача кассы
 const CATEGORIES = [
   // Первой: «аванс комиссии агенту» не должен уйти в зарплату
   ['agents', 'Комиссия агентам', /agent commission|комисси[яи] агент/i],
+  // Платёж по кредиту за машину: уменьшает остаток долга («Финансы» → «Кредиты»), не операционный расход
+  ['loan', 'Кредит', /\bloan|кредит|install?ment|рассрочк|leasing|лизинг|ไฟแนนซ์/i],
   ['overtime', 'Переработки сотрудников', /over ?time|переработ|сверхуроч/i],
   ['salary', 'Зарплата', /salary|зарплат|аванс/i],
   ['tax', 'Налоги', /\btax|налог/i],
@@ -228,8 +230,9 @@ const CATEGORIES = [
   ['other', 'Прочее', /[\s\S]/]
 ];
 const CATEGORY_LABEL = Object.fromEntries(CATEGORIES.map(([k, l]) => [k, l]));
-// Не расходы бизнеса (в прибыль не входят): покупка машин — вложения, личные — деньги владельца
-const NOT_OPERATING = new Set(['vehicles', 'personal']);
+// Не расходы бизнеса (в прибыль не входят): покупка машин — вложения, кредит — возврат долга
+// (в денежном потоке — отдельной строкой), личные — деньги владельца
+const NOT_OPERATING = new Set(['vehicles', 'personal', 'loan']);
 // Деньги сотрудникам — не расходы конкретной машины
 const STAFF_PAY = new Set(['salary', 'overtime']);
 // Статьи кассы WS → те же статьи
@@ -366,26 +369,131 @@ function expensesFor(a, b, cashMeta, notes) {
 
 /* ------------------------------------------------------ Кредиты по машинам */
 
-/** Платёж по кредиту в месяц по госномеру: { '5257': 12000 } (вводит админ) */
-export function loans() {
-  try {
-    return JSON.parse(db.getSetting('fin_loans') || '{}') || {};
-  } catch {
-    return {};
+/**
+ * Кредиты по госномеру (вводит админ): платёж в месяц и остаток долга на день ввода.
+ * Хранится { '5257': { monthly: 12000, remaining: 350000, setAt: '2026-12-14' } };
+ * старая запись — просто число (платёж в месяц, остатка нет).
+ */
+function loanRecords() {
+  let raw = {};
+  try { raw = JSON.parse(db.getSetting('fin_loans') || '{}') || {}; } catch { raw = {}; }
+  const out = {};
+  for (const [plate, v] of Object.entries(raw)) {
+    if (typeof v === 'number') { if (v > 0) out[plate] = { monthly: Math.round(v), remaining: null, setAt: null }; continue; }
+    if (!v || typeof v !== 'object') continue;
+    const monthly = Number(v.monthly) > 0 ? Math.round(v.monthly) : 0;
+    const remaining = Number(v.remaining) >= 0 && v.remaining !== null && v.remaining !== '' ? Math.round(v.remaining) : null;
+    if (monthly || remaining) out[plate] = { monthly, remaining, setAt: /^\d{4}-\d{2}-\d{2}$/.test(v.setAt || '') ? v.setAt : null };
   }
+  return out;
 }
 
-/** Список «госномер — платёж в месяц» по строке: «5257 12000», «#7836 — 9 500» */
-export function saveLoans(text, by) {
+/** Платёж по кредиту в месяц по госномеру: { '5257': 12000 } */
+export function loans() {
+  return Object.fromEntries(Object.entries(loanRecords()).filter(([, v]) => v.monthly).map(([p, v]) => [p, v.monthly]));
+}
+
+/**
+ * Платежи «🏦 Кредит» по машинам за [a, b): расходы портала и «Expense:» в группе (касса WS статьи
+ * кредита не знает). { '5257': [{ at, day, thb, text }] }
+ */
+export function loanPaymentsBetween(a, b) {
+  const { rates } = currentRates();
+  const out = {};
+  const add = (plate, x) => { const k = String(plate || '').replace(/\D/g, ''); if (k) (out[k] = out[k] || []).push(x); };
+  for (const e of portalExpensesBetween(a, b)) if (e.category === 'loan') add(e.plate, { at: isoOf(e.at), day: bangkokIso(e.at), thb: round(e.thb), text: e.text, src: 'portal' });
+  // В группе госномер пишут и без «#» («Expense: 12000 THB loan 5257») — берём номер из списка кредитов, не сумму
+  const loanPlates = new Set(Object.keys(loanRecords()));
+  const plateIn = (text) => (String(text || '').replace(/\d[\d\s,.]*\s*(?:thb|฿|бат\S*|usd|\$|rub|₽|руб\S*|eur|€)/gi, ' ')
+    .match(/\b\d{2,5}\b/g) || []).find((x) => loanPlates.has(x)) || null;
+  for (const n of groupCashNotes(rates, a, b)) {
+    if (n.type !== 'expense' || n.category !== 'loan' || n.at < a || n.at >= b) continue;
+    add(n.plate || plateIn(n.text), { at: isoOf(n.at), day: bangkokIso(n.at), thb: round(n.thb), text: n.text, src: 'group' });
+  }
+  return out;
+}
+
+/**
+ * Кредиты на день asOf (YYYY-MM-DD, по умолчанию сегодня): остаток = введённый остаток −
+ * платежи «🏦 Кредит» после дня ввода (до asOf включительно); asOf раньше дня ввода — плюс
+ * платежи между ними. [{ plate, monthly, remaining, setRemaining, setAt, paidSince, paidMonth, payments }]
+ */
+export function loanDetails(asOf = null, now = Date.now()) {
+  const day = asOf || bangkokIso(now);
+  const recs = loanRecords();
+  const plates = Object.keys(recs);
+  if (!plates.length) return [];
+  const sets = plates.map((p) => recs[p].setAt).filter(Boolean).sort();
+  const first = [sets[0] || day, day, `${day.slice(0, 8)}01`].sort()[0];
+  const pays = loanPaymentsBetween(dayStart(first), dayStart(day) + DAY_MS);
+  const monthStart = `${day.slice(0, 8)}01`;
+  return plates.map((plate) => {
+    const r = recs[plate];
+    const list = (pays[plate] || []).filter((x) => x.day <= day);
+    const sumOf = (xs) => xs.reduce((s, x) => s + x.thb, 0);
+    let remaining = null;
+    if (r.remaining !== null) {
+      // Платёж в день ввода уже учтён в введённом остатке
+      const after = r.setAt ? sumOf(list.filter((x) => x.day > r.setAt)) : 0;
+      const before = r.setAt && day < r.setAt ? sumOf((pays[plate] || []).filter((x) => x.day > day && x.day <= r.setAt)) : 0;
+      remaining = Math.max(0, r.remaining - after + before);
+    }
+    return {
+      plate, monthly: r.monthly, remaining, setRemaining: r.remaining, setAt: r.setAt,
+      paidMonth: round(sumOf(list.filter((x) => x.day >= monthStart))),
+      payments: list.slice(-12).reverse()
+    };
+  }).sort((a, b) => (b.remaining || 0) - (a.remaining || 0) || b.monthly - a.monthly);
+}
+
+/** Строка «5257 — 12 000 — 350 000»: госномер, платёж в месяц, остаток (необязательно) */
+export function parseLoanLine(line) {
+  const m = /^\s*#?\s*(\d{2,5})\b\s*[—–\-:;|/\t]?\s*(.*)$/.exec(String(line || ''));
+  if (!m) return null;
+  const rest = m[2].replace(/\s*(?:thb|฿|бат(?:ов)?)\b\.?/gi, ' ').trim();
+  if (!rest) return null;
+  // Числа разделены тире, «;», «|», «/» или табом; без них — пробелом (тогда «12 000» — одно число)
+  let parts = rest.split(/\s*(?:[—–;|/\t]|\s-\s)\s*/).map((x) => x.trim()).filter(Boolean);
+  if (parts.length === 1) {
+    const toks = parts[0].split(/\s+/);
+    parts = toks.length === 2 && /^\d{3}$/.test(toks[1]) ? [toks.join('')] : toks;
+  }
+  const monthly = parseNumber(parts[0]);
+  const remaining = parts.length > 1 ? parseNumber(parts[1]) : null;
+  if (!(monthly >= 0) && !(remaining >= 0)) return null;
+  if (!(monthly > 0) && !(remaining > 0)) return null;
+  return { plate: m[1], monthly: monthly > 0 ? Math.round(monthly) : 0, remaining: remaining !== null && remaining >= 0 ? Math.round(remaining) : null };
+}
+
+/**
+ * Список «госномер — платёж в месяц — остаток» по строке. Остаток не указан — прежний остаток
+ * машины (если был). День ввода остатка — сегодня, если остаток новый или изменился.
+ */
+export function saveLoans(text, by, now = Date.now()) {
+  const was = loanRecords();
+  const today = bangkokIso(now);
   const map = {};
   for (const line of String(text || '').split(/\r?\n/).slice(0, 300)) {
-    const m = /^\s*#?\s*(\d{2,5})\D+?(\d[\d\s,.]*)\s*(?:thb|฿|бат)?\s*$/i.exec(line);
-    const amount = m ? parseNumber(m[2]) : null;
-    if (m && amount > 0) map[m[1]] = Math.round(amount);
+    const r = parseLoanLine(line);
+    if (!r) continue;
+    const old = was[r.plate];
+    // Не указали остаток — оставляем прежний (с его днём ввода); указали тот же, что сейчас посчитан, — не трогаем
+    let remaining = r.remaining;
+    let setAt = remaining === null ? null : today;
+    if (remaining === null && old?.remaining !== null && old?.remaining !== undefined) { remaining = old.remaining; setAt = old.setAt; }
+    map[r.plate] = { monthly: r.monthly, remaining, setAt };
+  }
+  // Остаток, который портал уже уменьшил платежами, приходит из формы как посчитанный — не сдвигаем день ввода
+  const now0 = Object.fromEntries(loanDetails(today, now).map((x) => [x.plate, x]));
+  for (const [plate, v] of Object.entries(map)) {
+    const cur = now0[plate];
+    if (cur && v.setAt === today && cur.remaining !== null && cur.remaining === v.remaining && was[plate]?.setAt) {
+      map[plate] = { ...v, remaining: was[plate].remaining, setAt: was[plate].setAt };
+    }
   }
   db.setSetting('fin_loans', JSON.stringify(map));
   console.log(`Finance loans saved by ${by}: ${Object.keys(map).length} vehicles`);
-  return map;
+  return loans();
 }
 
 /* --------------------------------------------------- Зарплата по табелю */
@@ -504,9 +612,13 @@ export function moneyByDay({ from, to }, now = Date.now()) {
   for (let t = start; t < end; t += DAY_MS) {
     const d = dayOf(bangkokIso(t));
     const exp = expensesFor(t, t + DAY_MS, cashMeta, notes);
+    // Не операционные — для денежного потока: кредиты, покупка машин, личные владельца
+    const notOp = (key) => round(exp.notOperating.find((c) => c.key === key)?.sum || 0);
     days.push({
       day: d.day, revenue: round(d.revenue), prepaid: round(d.prepaid), depositsIn: round(d.depositsIn), depositsOut: round(d.depositsOut),
-      expenses: round(exp.total), expensesAll: round(exp.total + exp.notOperating.reduce((s, c) => s + c.sum, 0)), ops: d.ops
+      expenses: round(exp.total), expensesAll: round(exp.total + exp.notOperating.reduce((s, c) => s + c.sum, 0)),
+      loan: notOp('loan'), vehicleBuy: notOp('vehicles'), personal: notOp('personal'),
+      categories: exp.categories.map((c) => ({ key: c.key, label: c.label, sum: c.sum })), ops: d.ops
     });
   }
   return days;
@@ -688,6 +800,8 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
   const revenueByPlate = new Map();
   const rentals = new Map();
   const forecast = { bookings: 0, total: 0, prepaid: 0, left: 0 };
+  // Предоплаты всех будущих броней (без 30-дневного окна) — пассив в «💼 Балансе»
+  const prepaidFuture = { sum: 0, count: 0, list: [] };
   const today = bangkokIso(now);
   const in30 = bangkokIso(now + 30 * DAY_MS);
   const parsed = [];
@@ -715,6 +829,11 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
       forecast.total += m.bookingTotal;
       forecast.prepaid += m.prepaid;
       forecast.left += m.left || Math.max(0, m.bookingTotal - m.prepaid);
+    }
+    if (row.kind === 'booking' && m.prepaid && m.from && m.from >= today && at <= now && at >= now - 180 * DAY_MS) {
+      prepaidFuture.sum += m.prepaid;
+      prepaidFuture.count++;
+      prepaidFuture.list.push({ src: 'group', id: row.id, plates: m.plates.map((p) => p.plate), from: m.from, prepaid: round(m.prepaid) });
     }
     // Наличные: кто принял (или автор отчёта), кто вернул залог наличными
     // (кто — «by @…» в отчёте, иначе автор отчёта; одинаково для принятого и выданного)
@@ -835,6 +954,11 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
 
   // Брони из «＋ Операция» — тоже в прогноз на 30 дней
   for (const b of portalBookingForecast()) {
+    if (b.prepaid && b.from && b.from >= today) {
+      prepaidFuture.sum += b.prepaid;
+      prepaidFuture.count++;
+      prepaidFuture.list.push({ src: 'portal', id: b.id || null, plates: b.plates || [], from: b.from, prepaid: round(b.prepaid) });
+    }
     if (!b.from || b.from < today || b.from > in30) continue;
     forecast.bookings++;
     forecast.total += b.total;
@@ -979,14 +1103,20 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
     },
     debts: {
       overdueSum: overdue.reduce((s, d) => s + d.amount, 0), overdueCount: overdue.length,
+      // Для «💼 Баланса»: просрочка до 30 дней и старше (старше — «под вопросом», в капитал не входит)
+      late30Sum: overdue.filter((d) => d.late <= 30).reduce((s, d) => s + d.amount, 0), late30Count: overdue.filter((d) => d.late <= 30).length,
+      oldSum: overdue.filter((d) => d.late > 30).reduce((s, d) => s + d.amount, 0), oldCount: overdue.filter((d) => d.late > 30).length,
       upcomingSum: upcoming.reduce((s, d) => s + d.amount, 0), upcomingCount: upcoming.length,
       list: debtList.slice(0, 60)
     },
     forecast: { ...forecast, total: round(forecast.total), prepaid: round(forecast.prepaid), left: round(forecast.left) },
+    prepaidFuture: { sum: round(prepaidFuture.sum), count: prepaidFuture.count, list: prepaidFuture.list.sort((a, b) => a.from.localeCompare(b.from)).slice(0, 80) },
     duplicates: duplicates.slice(0, 30),
     vehicles: vehicleRows,
     soldVehicles: soldVehicles(parsed, soldMap),
     loans: loanMap,
+    // Кредиты с остатком долга (платёж в месяц, остаток, платежи «🏦 Кредит»)
+    loanList: loanDetails(null, now),
     operations: operations.reverse().slice(0, 300)
   };
 }

@@ -75,7 +75,7 @@ function aiErrorOf(err) {
 /** Станция схемы по задаче: ответы клиентам, деньги, остальное — портал */
 export function aiMetricKey(purpose) {
   if (purpose === 'client_bot' || purpose === 'reply_check') return 'ai.bot';
-  if (purpose === 'group_finance' || purpose === 'finance_photo' || purpose === 'finance_report') return 'ai.fin';
+  if (purpose === 'group_finance' || purpose === 'finance_photo' || purpose === 'finance_report' || purpose === 'vehicle_value') return 'ai.fin';
   // Переводчик переписки: сообщения клиентов — на язык сотрудника, ответы — на язык клиента
   if (purpose === 'chat_translate') return 'ai.tr';
   return 'ai.portal';
@@ -90,7 +90,20 @@ export async function askStructured(opts) {
   return timed(aiMetricKey(opts.purpose), () => askOnce(opts));
 }
 
-async function askOnce({ system, content, schema, purpose, staff, model: wanted = null, effort = 'medium', bot: botId = null }) {
+/** JSON-объект из текста ответа (от первой «{» до последней «}») */
+export function jsonPart(text) {
+  const s = String(text || '');
+  const a = s.indexOf('{');
+  const b = s.lastIndexOf('}');
+  return a >= 0 && b > a ? s.slice(a, b + 1) : s;
+}
+
+/** Поиск в интернете: 10 $ за 1000 запросов поиска */
+const WEB_SEARCH_USD = 0.01;
+/** Сколько раз продолжать ответ, который сервер прервал на долгом поиске (pause_turn) */
+const MAX_RESUMES = 4;
+
+async function askOnce({ system, content, schema, purpose, staff, model: wanted = null, effort = 'medium', bot: botId = null, webSearch = null }) {
   // Модель — бота задачи («Настройки» → «🤖 ИИ-боты»; не выбрана — общая); задача может попросить свою
   // (например, подешевле для перевода)
   const bot = aiBotOf(botId || purpose || 'docs') || 'docs';
@@ -101,38 +114,57 @@ async function askOnce({ system, content, schema, purpose, staff, model: wanted 
     model,
     max_tokens: 16000,
     // «Дополнения от админа» к инструкции бота («Персонал» → карточка бота) — только в его задачах
-    system: withAdditions(system, bot, purpose),
-    output_config: { effort, format: { type: 'json_schema', schema } },
+    // С поиском в интернете ответ идёт текстом с цитатами — схему ответа не задаём (с цитатами её не
+    // принимают), а просим JSON в тексте
+    system: withAdditions(webSearch ? `${system}\n\nОтветь только одним JSON-объектом по этой схеме, без текста до и после:\n${JSON.stringify(schema)}` : system, bot, purpose),
+    output_config: webSearch ? { effort } : { effort, format: { type: 'json_schema', schema } },
     messages: [{ role: 'user', content }]
   };
+  // Поиск в интернете (например, объявления о продаже для рыночной оценки техники)
+  if (webSearch) params.tools = [{ type: 'web_search_20260318', name: 'web_search', max_uses: webSearch.maxUses || 5 }];
   // Opus и Sonnet: если фильтр безопасности ошибочно откажет — тот же запрос выполнит запасная модель
   const withFallback = model !== 'claude-haiku-5-5';
   const send = (fallback) => (fallback
     ? claude(bot).beta.messages.create({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' })
     : claude(bot).messages.create(params));
-  let response;
-  try {
-    response = await send(withFallback);
-  } catch (err) {
-    // Запрос с запасной моделью отклонён (400) — ещё раз тот же запрос без неё: эта возможность
-    // может быть недоступна для ключа или модели
-    if (!(withFallback && err instanceof Anthropic.BadRequestError)) throw aiErrorOf(err);
-    console.error(`Claude 400 with fallbacks (${apiMessage(err)}) — retrying without`);
+  let useFallback = withFallback;
+  const sendOnce = async () => {
     try {
-      response = await send(false);
-    } catch (err2) {
-      throw aiErrorOf(err2);
+      return await send(useFallback);
+    } catch (err) {
+      // Запрос с запасной моделью отклонён (400) — ещё раз тот же запрос без неё: эта возможность
+      // может быть недоступна для ключа или модели
+      if (!(useFallback && err instanceof Anthropic.BadRequestError)) throw aiErrorOf(err);
+      console.error(`Claude 400 with fallbacks (${apiMessage(err)}) — retrying without`);
+      useFallback = false;
+      try {
+        return await send(false);
+      } catch (err2) {
+        throw aiErrorOf(err2);
+      }
     }
+  };
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let searches = 0;
+  let response;
+  for (let round = 0; ; round += 1) {
+    response = await sendOnce();
+    // Кэш подсказки: запись — ×1.25 цены входа, чтение — ×0.1 (считаем как «обычные» токены по цене)
+    const u = response.usage || {};
+    inputTokens += (u.input_tokens || 0) + Math.round((u.cache_creation_input_tokens || 0) * 1.25) + Math.round((u.cache_read_input_tokens || 0) * 0.1);
+    outputTokens += u.output_tokens || 0;
+    searches += u.server_tool_use?.web_search_requests || 0;
+    // Долгий поиск сервер прерывает (pause_turn): отправляем его ответ обратно — он продолжит с того места
+    if (response.stop_reason !== 'pause_turn' || round >= MAX_RESUMES) break;
+    params.messages = [{ role: 'user', content }, { role: 'assistant', content: response.content }];
   }
-  // Кэш подсказки: запись — ×1.25 цены входа, чтение — ×0.1 (считаем как «обычные» токены по цене)
-  const u = response.usage || {};
-  const inputTokens = (u.input_tokens || 0) + Math.round((u.cache_creation_input_tokens || 0) * 1.25) + Math.round((u.cache_read_input_tokens || 0) * 0.1);
-  const usd = recordAiUsage({ model, inputTokens, outputTokens: u.output_tokens || 0, purpose, by: staff?.email || null });
+  const usd = recordAiUsage({ model, inputTokens, outputTokens, purpose, by: staff?.email || null, extraUsd: searches * WEB_SEARCH_USD });
   if (response.stop_reason === 'refusal') throw new AiError('ai_refused');
   if (response.stop_reason === 'max_tokens') throw new AiError('ai_failed');
   const text = response.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
   try {
-    return { result: JSON.parse(text), model, usd };
+    return { result: JSON.parse(webSearch ? jsonPart(text) : text), model, usd, searches };
   } catch {
     throw new AiError('ai_failed');
   }

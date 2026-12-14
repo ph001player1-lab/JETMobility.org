@@ -478,7 +478,11 @@
         const top = (m.top || []).map((p) => `${esc(tOr(`tm.j.p.${p.purpose}`, p.purpose))} ×${esc(num(p.n))}`).join(', ');
         cells = `${cnt(t('tm.m.tasksAi'), m.runs)}${cnt(t('tm.m.helped'), m.people)}${cost('tm.m.perTask', m.runs)}${top ? `<div class="tm-mcell tm-mcell--wide"><dt>${esc(t('tm.m.top'))}</dt><dd><small>${top}</small></dd></div>` : ''}`;
       } else if (x.id === 'ledger') {
-        cells = `${cnt(t('tm.m.ledRead'), m.read)}${cnt(t('tm.m.ledMoney'), m.money)}${cnt(t('tm.m.ledPhotos'), m.photos)}${cnt(t('tm.m.runs'), m.runs)}${cost('tm.m.perMoney', m.money)}`;
+        // Рыночная оценка техники (раз в месяц, поиск объявлений): моделей, расход, ошибка
+        const v = m.values;
+        const verr = v?.status?.error ? `<br><span class="error">${esc(t('tm.m.valErr', { code: v.status.error.code || '' }))}${v.status.error.detail ? ` — ${esc(String(v.status.error.detail).slice(0, 160))}` : ''}</span>` : '';
+        const vals = v ? `<div class="tm-mcell tm-mcell--wide"><dt>${esc(t('tm.m.values'))}</dt><dd><small>${esc(t('tm.m.valLine', { month: `${v.month.slice(5, 7)}.${v.month.slice(0, 4)}`, ok: num(v.ok), n: num(v.models), usd: usdS(v.usd), left: num(v.left) }))}${verr}</small></dd></div>` : '';
+        cells = `${cnt(t('tm.m.ledRead'), m.read)}${cnt(t('tm.m.ledMoney'), m.money)}${cnt(t('tm.m.ledPhotos'), m.photos)}${cnt(t('tm.m.runs'), m.runs)}${cost('tm.m.perMoney', m.money)}${vals}`;
       } else if (x.id === 'dispatcher') {
         cells = `${cnt(t('tm.m.dspRead'), m.read)}${cnt(t('tm.m.dspRelevant'), m.relevant)}${cnt(t('tm.m.runs'), m.runs)}${cost('tm.m.perNote', m.read)}`;
       } else if (x.id === 'analyst') {

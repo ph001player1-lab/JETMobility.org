@@ -125,7 +125,7 @@
       const expenses = thb('expenses');
       const bad = COLS.some(([c]) => lines(c).some((l) => Number.isNaN(l.amount))) || Number.isNaN(r.vault)
         || Object.values(r.safe).some((v) => Number.isNaN(v)) || Number.isNaN(r.account);
-      return { income, returned, expenses, incomeSum: r.vault + income, total: r.vault + income - returned - expenses, other: { income: other('income'), returned: other('returned'), expenses: other('expenses') }, bad };
+      return { vault: r.vault, income, returned, expenses, incomeSum: r.vault + income, total: r.vault + income - returned - expenses, other: { income: other('income'), returned: other('returned'), expenses: other('expenses') }, bad };
     }
 
     /* ------------------------------------------------------------ Экран */
@@ -230,7 +230,8 @@
     function totalsHtml(t) {
       const extra = (s) => (s ? ` <span class="muted">+ ${esc(s)}</span>` : '');
       return `${t.bad ? `<p class="md-status is-error">${trRu('Есть сумма не числом — поправьте (например 1500 или 1,500).')}</p>` : ''}
-        <div><span>Vault + Income</span><b>${fmt(t.incomeSum)} THB</b>${extra(t.other.income)}</div>
+        <div><span>Vault</span><b>${fmt(t.vault)} THB</b></div>
+        <div><span>Income</span><b>${fmt(t.income)} THB</b>${extra(t.other.income)}</div>
         <div><span>Returned</span><b>${fmt(t.returned)} THB</b>${extra(t.other.returned)}</div>
         <div><span>Expenses</span><b>${fmt(t.expenses)} THB</b>${extra(t.other.expenses)}</div>
         <div class="fin-dr__total"><span>Total</span><b>${fmt(t.total)} THB</b></div>`;

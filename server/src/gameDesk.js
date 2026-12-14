@@ -695,10 +695,18 @@ async function walletMoney(staff, viewAs, now) {
   return [{ k: 'walletOp', v: round(w.op) }, ...(w.dep === null || w.dep === undefined ? [] : [{ k: 'walletDep', v: round(w.dep) }])];
 }
 
-/** Касса и залоги компании — в верхней строке у владельца, админа и финансиста */
+/** Касса и залоги компании — в верхней строке у финансиста */
 async function cashMoney(now) {
   const m = await safe('money', () => moneyNow(now));
   return m ? [{ k: 'cash', v: round(m.cashToday) }, { k: 'deps', v: round(m.depositsHeld) }] : [];
+}
+
+/** Владелец и админ: вместо двух касс — свободные деньги и собственный капитал (как в Telegram в 19:30) */
+async function bossMoney(now) {
+  const s = await safe('balance', async () => (await import('./balance.js')).balanceShortCached(now));
+  if (!s) return cashMoney(now);
+  const usd = (n) => (s.usd ? Math.round(n / s.usd) : null);
+  return [{ k: 'free', v: round(s.free), usd: usd(s.free) }, { k: 'equity', v: round(s.equity), usd: usd(s.equity) }];
 }
 
 /**
@@ -780,7 +788,8 @@ export async function gameDesk(staff, req, res, url) {
   // Деньги в верхней строке: касса и залоги компании — владельцу, админу и финансисту;
   // остальным сотрудникам — только свой кошелёк; агенту и инвестору — свой доход (из их рабочего места)
   let money = desk.money || [];
-  if (['owner', 'admin', 'finance'].includes(role)) money = await cashMoney(now);
+  if (['owner', 'admin'].includes(role)) money = await bossMoney(now);
+  else if (role === 'finance') money = await cashMoney(now);
   else if (!['agent', 'investor'].includes(role)) money = await walletMoney(staff, viewAs, now);
 
   sendJson(res, 200, {

@@ -42,9 +42,8 @@ const report = (plate, text, ms, photos = 1) => {
 const kinds = new Map();
 const reads = new Map();
 const calls = { sheet: 0, sort: 0, read: 0 };
-let sheetImgs = [];
 const ai = {
-  sheet: async (images) => { calls.sheet += 1; sheetImgs = images; return 'SHEET'; },
+  sheet: async () => { calls.sheet += 1; return 'SHEET'; },
   sort: async (images, sheet) => {
     calls.sort += 1;
     // С листом номера с 1, без листа — с 0

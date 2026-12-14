@@ -74,6 +74,8 @@
     const daily = window.STAFF_FIN_DAILY ? window.STAFF_FIN_DAILY.create({ ...ctx, send: (...a) => send(...a), onSaved: () => loadRecon() }) : null;
     // «🔎 Сверка аренд» — свой месяц (finrent.js)
     const rent = window.STAFF_FIN_RENT ? window.STAFF_FIN_RENT.create(ctx) : null;
+    // «💼 Баланс и денежный поток» — владелец и админ (finbalance.js)
+    const bal = window.STAFF_FIN_BALANCE ? window.STAFF_FIN_BALANCE.create(ctx) : null; // сам решает по роли при каждом показе
 
     // Даты и числа — всегда по-русски, время по Бангкоку
     const fmtNum = new Intl.NumberFormat(window.STAFF_LOCALE || 'ru-RU', { maximumFractionDigits: 0 });
@@ -119,6 +121,7 @@
     function load() {
       daily?.load();
       rent?.load();
+      bal?.load();
       api('/finance/now').then((x) => { st.now = x; ctx.rerender(); }).catch(() => null);
       loadAgentPay();
       loadRecon();
@@ -177,7 +180,7 @@
         const r = await send('/finance/loans', JSON.stringify({ text }), 'application/json');
         st.loansOpen = false;
         await load();
-        st.loansMsg = { kind: 'ok', text: `✓ ${trRu('Сохранено машин с кредитом:')} ${Object.keys(r.loans).length}.` };
+        st.loansMsg = { kind: 'ok', text: `✓ ${trRu('Сохранено машин с кредитом:')} ${(r.loanList || []).length || Object.keys(r.loans).length}.` };
         ctx.rerender();
       } catch (err) {
         st.loansMsg = { kind: 'error', text: ERRORS[err.code] || trRu('Не удалось сохранить.') };
@@ -591,13 +594,21 @@
 
     function renderLoans(d) {
       if (!ctx.can('access.admin')) return '';
-      const count = Object.keys(d.loans || {}).length;
-      if (!st.loansOpen) return `<button type="button" class="btn btn--small" data-fin-loans-open>💳 ${trRu('Платежи по кредитам')}${count ? ` (${count})` : ''}</button>${status(st.loansMsg)}`;
-      const text = Object.entries(d.loans || {}).map(([plate, sum]) => `${plate} ${sum}`).join('\n');
+      const list = d.loanList || [];
+      const count = list.length || Object.keys(d.loans || {}).length;
+      // Остаток долга уменьшают расходы статьи «🏦 Кредит» по этой машине
+      const table = list.length ? `<table class="fin-table fin-loans__list"><thead><tr><th>${trRu('Машина')}</th><th>${trRu('В месяц')}</th><th>${trRu('Остаток долга')}</th><th>${trRu('Заплачено в этом месяце')}</th></tr></thead><tbody>
+        ${list.map((l) => `<tr><td><span class="plate">#${esc(l.plate)}</span></td><td class="fin-num" data-label="${trRu('В месяц')}">${esc(l.monthly ? num(l.monthly) : '—')}</td>
+          <td class="fin-num" data-label="${trRu('Остаток долга')}">${l.remaining !== null && l.remaining !== undefined ? `<b>${esc(num(l.remaining))}</b>` : `<span class="muted jr-small">${trRu('не указан')}</span>`}</td>
+          <td class="fin-num" data-label="${trRu('Заплачено в этом месяце')}">${esc(l.paidMonth ? num(l.paidMonth) : '—')}</td></tr>`).join('')}</tbody></table>` : '';
+      if (!st.loansOpen) return `${table}<button type="button" class="btn btn--small" data-fin-loans-open>💳 ${trRu('Кредиты по машинам')}${count ? ` (${count})` : ''}</button>${status(st.loansMsg)}`;
+      const text = list.length
+        ? list.map((l) => [l.plate, l.monthly || 0, ...(l.remaining !== null && l.remaining !== undefined ? [l.remaining] : [])].join(' — ')).join('\n')
+        : Object.entries(d.loans || {}).map(([plate, sum]) => `${plate} — ${sum}`).join('\n');
       return `
         <form class="fin-loans" data-fin-loans>
-          <label class="field"><span>${trRu('Платёж по кредиту в месяц: госномер и сумма в батах, по строке')}</span>
-            <textarea name="loans" class="search" rows="6" placeholder="5257 12000&#10;7836 9500">${esc(text)}</textarea></label>
+          <label class="field"><span>${trRu('По строке на машину: госномер — платёж в месяц — остаток долга (в батах). Каждый расход «🏦 Кредит» по машине уменьшает остаток.')}</span>
+            <textarea name="loans" class="search" rows="6" placeholder="5257 — 12 000 — 350 000&#10;7836 — 9 500 — 120 000">${esc(text)}</textarea></label>
           <div class="ac-form__buttons"><button type="submit" class="btn btn--primary btn--small">${trRu('Сохранить')}</button>
             <button type="button" class="btn btn--small" data-fin-loans-cancel>${trRu('Отмена')}</button></div>
         </form>${status(st.loansMsg)}`;
@@ -852,9 +863,20 @@
       const today = p.today || {};
       const month = p.total || {};
       const monthLabel = p.month ? monthName(p.month) : trRu('этот месяц');
+      // Владелец и админ: вместо двух касс — итоги баланса коротко (как 4-е сообщение в Telegram в 19:30)
+      const s = f.short;
+      const usd = (n) => (s?.usd ? `${num(n / s.usd)} $` : baht(n));
+      const cash = s ? `
+        <button type="button" class="stat fin-tile fin-tile--link${s.free < 0 ? ' fin-tile--bad' : ''}" data-fin-go="balance">
+          <div class="stat__label">${trRu('💼 Свободные деньги')}</div><div class="stat__value">${esc(usd(s.free))}</div>
+          <div class="muted jr-small">${esc(baht(s.free))} · ${trRu('деньги')} ${esc(usd(s.money))} · ${trRu('дебиторка')} ${esc(usd(s.recv))}${s.old ? ` (⚠ >30 ${trRu('дн')}: ${esc(usd(s.old))})` : ''}</div></button>
+        <button type="button" class="stat fin-tile fin-tile--link${s.equity < 0 ? ' fin-tile--bad' : ''}" data-fin-go="balance">
+          <div class="stat__label">${trRu('🏛 Собственный капитал')}</div><div class="stat__value">${esc(usd(s.equity))}</div>
+          <div class="muted jr-small">${esc(baht(s.equity))} · ${trRu('пассивы')} ${esc(usd(s.liab))} · ${trRu('техника')} ${esc(usd(s.vehicles))}${s.usd ? ` · 1 $ = ${esc(String(Math.round(s.usd * 100) / 100))} ฿` : ''}</div></button>`
+        : `${tile(trRu('💰 Операционная касса'), baht(f.cashToday), ai ? `${trRu('в сейфе офиса')} ${baht(f.office?.op)}, ${trRu('на руках у сотрудников')} ${baht(f.onHand?.op)}` : trRu('наличный приход за сегодня (ИИ-касса ещё не заполнена)'))}
+        ${tile(trRu('🔒 Залоговая касса'), baht(f.depositsHeld), ai ? `${trRu('в залоговом сейфе')} ${baht(f.office?.dep)}, ${trRu('на руках')} ${baht(f.onHand?.dep)}` : trRu('залоги на руках по отчётам группы'))}`;
       return `<div class="stats fin-tiles fin-now">
-        ${tile(trRu('💰 Операционная касса'), baht(f.cashToday), ai ? `${trRu('в сейфе офиса')} ${baht(f.office?.op)}, ${trRu('на руках у сотрудников')} ${baht(f.onHand?.op)}` : trRu('наличный приход за сегодня (ИИ-касса ещё не заполнена)'))}
-        ${tile(trRu('🔒 Залоговая касса'), baht(f.depositsHeld), ai ? `${trRu('в залоговом сейфе')} ${baht(f.office?.dep)}, ${trRu('на руках')} ${baht(f.onHand?.dep)}` : trRu('залоги на руках по отчётам группы'))}
+        ${cash}
         ${tile(trRu('📈 Прибыль сегодня'), `${today.profit >= 0 ? '+' : ''}${baht(today.profit)}`, `${trRu('выручка')} ${baht(today.revenue)} − ${trRu('расходы')} ${baht(today.expenses)}${today.expensesKnown ? '' : trRu(' (расходов за день нет)')}`, today.profit < 0 ? 'bad' : '')}
         ${tile(`📅 ${trRu('Прибыль:')} ${monthLabel}`, `${month.profit >= 0 ? '+' : ''}${baht(month.profit)}`, `${trRu('выручка')} ${baht(month.revenue)} − ${trRu('расходы')} ${baht(month.expenses)}${f.audit && !f.audit.done ? trRu(' · ⚠ не сверено') : ''}`, month.profit < 0 ? 'bad' : '')}
       </div>`;
@@ -1574,7 +1596,7 @@
       const presets = PRESETS.map(([id, label]) => `<button type="button" class="chip" data-fin-preset="${id}" aria-pressed="${st.preset === id}">${esc(label)}</button>`).join('');
       const d = st.data;
       // Сверху — всегда: 4 цифры, валюта в кассе, сверка с бухгалтером (у неё свой период)
-      const top = `${daily ? daily.render() : ''}${renderAgentPay()}${renderNow()}${renderVault()}${d ? renderDuplicates(d) : ''}${renderRecon()}
+      const top = `${daily ? daily.render() : ''}${renderAgentPay()}${renderNow()}${bal ? bal.render() : ''}${renderVault()}${d ? renderDuplicates(d) : ''}${renderRecon()}
         <h2 class="fin-rest__title">${trRu('Разделы за период')}</h2><div class="chips">${presets}</div>`;
       if (st.failed) return `<div class="fin">${top}<div class="empty">${esc(st.failed)}</div></div>`;
       if (!d) return `<div class="fin">${top}<div class="empty">${trRu('Загружаем…')}</div></div>`;
@@ -1607,6 +1629,7 @@
       if (!el.closest('.fin')) return false;
       if (daily && daily.onClick(event)) return true;
       if (rent && rent.onClick(event)) return true;
+      if (bal && bal.onClick(event)) return true;
       const preset = el.closest('[data-fin-preset]');
       if (preset) { st.preset = preset.dataset.finPreset; st.upload = null; st.loansMsg = null; st.discMsg = null; loadPeriod(); return true; }
       const go = el.closest('[data-fin-go]');
@@ -1788,6 +1811,7 @@
 
     function onSubmit(event) {
       if (rent && rent.onSubmit(event)) return true;
+      if (bal && bal.onSubmit(event)) return true;
       const apf = event.target.closest?.('[data-fin-ap]');
       if (apf) { event.preventDefault(); if (!st.apBusy) saveAgentPay(apf); return true; }
       const ag = event.target.closest?.('[data-fin-agcash]');

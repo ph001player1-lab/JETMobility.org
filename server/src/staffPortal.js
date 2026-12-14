@@ -58,7 +58,9 @@ import { bookingOutlook, requestStats, LIMITS, checkWaiting, bookingCheckWaiting
 const invalidateFleet = () => { invalidateFleetCache(); resetProblemsCache(); };
 import { roleOf, roleNameOf, permissionsOf, can, canAny, canFixDeals, canServiceFix, isExternal } from './roles.js';
 import { accessOverview, saveRole, deleteRole, saveStaff, deleteStaff, importStaffList, AccessError, staffEmailsWithRole } from './access.js';
-import { financeReport, saveLoans } from './finance.js';
+import { financeReport, saveLoans, loanDetails, currentRates } from './finance.js';
+import { balancePortal, balanceShortCached } from './balance.js';
+import { fleetValue, valuesSummary, setOwnValue, estimateNow } from './vehicleValues.js';
 import { soldList, markSold, unmarkSold, markSoldList, isSold, SoldError } from './sold.js';
 import { listVehicles, saveVehicle, deleteVehicle, fleetLog, getVehicle, setRepair, setVehicleParking, FleetError } from './fleetStore.js';
 import { photoMarks } from './analystPhotos.js';
@@ -1402,7 +1404,12 @@ async function finCloseMonth(staff, req, res) {
 /** GET /api/staff/finance/now — кассы и прибыль сейчас (как в игре) */
 async function finNowRoute(staff, req, res) {
   needAny(staff, ['finance.view']);
-  sendJson(res, 200, await moneyNow());
+  const data = await moneyNow();
+  // Владелец и админ видят итоги баланса вместо двух касс; бухгалтер — кассы, как было
+  if (isOwnerOrAdmin(staff)) {
+    try { data.short = await balanceShortCached(); } catch (err) { console.error('Balance short failed:', err?.message || err); }
+  }
+  sendJson(res, 200, data);
 }
 
 /** GET /api/staff/finance/recon/file?id= — фото или файл отчёта */
@@ -1604,7 +1611,27 @@ async function finance(staff, req, res, url) {
 async function financeLoans(staff, req, res) {
   if (!can(staff, 'access.admin')) throw new HttpError(403, 'admin_only');
   const { text } = await readJson(req);
-  sendJson(res, 200, { loans: saveLoans(String(text || '').slice(0, 20000), staff.email) });
+  sendJson(res, 200, { loans: saveLoans(String(text || '').slice(0, 20000), staff.email), loanList: loanDetails() });
+}
+
+/** GET /api/staff/finance/values — рыночная и своя оценка техники (владелец и админ) */
+async function financeValues(staff, req, res) {
+  if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'owner_or_admin_only');
+  sendJson(res, 200, { ...fleetValue(), summary: valuesSummary(), usd: currentRates().rates.USD || null });
+}
+
+/** POST /api/staff/finance/values/own { plate, thb, note } — своя оценка машины (0 — снова рыночная) */
+async function financeValueOwn(staff, req, res) {
+  if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'owner_or_admin_only');
+  const body = await readJson(req);
+  sendJson(res, 200, { value: setOwnValue(body, staff) });
+}
+
+/** POST /api/staff/finance/values/run — «Оценить сейчас»: до 10 моделей в фоне */
+async function financeValuesRun(staff, req, res) {
+  if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'owner_or_admin_only');
+  estimateNow(Date.now(), { limit: 10, retryToday: true }).catch((err) => console.error('Vehicle values run failed:', err?.message || err));
+  sendJson(res, 200, { started: true, left: valuesSummary().left });
 }
 
 /** POST /api/staff/finance/cashbook — загрузить «Кассу» из WS (.xlsx), только админ */
@@ -2027,6 +2054,10 @@ const ROUTES = {
   'POST /api/staff/parkings/save': signedIn(parkingSave),
   'POST /api/staff/parkings/archive': signedIn(parkingArchive),
   'POST /api/staff/finance/loans': signedIn(financeLoans),
+  'GET /api/staff/finance/balance': signedIn(balancePortal),
+  'GET /api/staff/finance/values': signedIn(financeValues),
+  'POST /api/staff/finance/values/own': signedIn(financeValueOwn),
+  'POST /api/staff/finance/values/run': signedIn(financeValuesRun),
   'GET /api/staff/marketing': signedIn(marketingRoute),
   'GET /api/staff/marketing/details': signedIn(async (staff, req, res, url) => {
     needAny(staff, ['marketing.view']);
