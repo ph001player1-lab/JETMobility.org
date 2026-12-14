@@ -1891,7 +1891,8 @@ export const MIGRATIONS = [
   { version: 60, name: 'Финансы: рыночная оценка техники, своя оценка, баланс по дням', up: balanceAndValues },
   { version: 61, name: 'Финансы: одни и те же деньги в портале и в отчёте группы (склейка и «разные деньги»)', up: moneyTwinsTable },
   { version: 62, name: 'Неуверенность данных: цифры по дням (сумма, «не нашли оплату», ⚠, пустые поля)', up: uncertaintyHistory },
-  { version: 63, name: 'Переписка: имя файла, отправленного клиенту', up: chatFileName }
+  { version: 63, name: 'Переписка: имя файла, отправленного клиенту', up: chatFileName },
+  { version: 64, name: 'Заявка: бронь отменена — вопрос ведущему «Заявка ещё нужна?»', up: bookingCancelAsk }
 ];
 
 /**
@@ -2588,6 +2589,14 @@ function uncertaintyHistory(db) {
  */
 function chatFileName(db) {
   addColumns(db, 'bot_messages', [['media_name', 'TEXT']]);
+}
+
+/**
+ * Миграция 64: бронь по заявке отменили (не как тест) — заявка больше не держит машину, а ведущему
+ * вопрос «Бронь отменена. Заявка ещё нужна? Закрыть / Оставить» (op — какая бронь, «Оставить» снимает вопрос)
+ */
+function bookingCancelAsk(db) {
+  addColumns(db, 'request_stages', [['cancel_op', 'INTEGER'], ['cancel_at', 'TEXT'], ['cancel_reason', 'TEXT'], ['cancel_kept_at', 'TEXT']]);
 }
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

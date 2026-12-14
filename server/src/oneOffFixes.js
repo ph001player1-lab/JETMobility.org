@@ -266,7 +266,33 @@ export function fixAnalystIssued() {
   console.log(`One-off: analyst issues — moved ${moved}, client fixed ${named}`);
 }
 
-const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued];
+/**
+ * Заявка #82 — тестовая бронь агента из кабинета (op232): бронь отменили 13.12 с причиной «тест»,
+ * а заявка осталась в «В работе» и держала ADV 350 до 10.01 — сайт показывал модель занятой
+ * (решение владельца 14.12). Закрываем так же, как теперь закрывается любая заявка тестовой брони.
+ */
+export async function closeTestRequest82() {
+  const FLAG = 'fix:request82-test';
+  if (db.getSetting(FLAG)) return;
+  const r = db.getRequest(82);
+  const op = db.raw.prepare('SELECT id, form, state, state_reason, state_info, done_at, updated_at FROM op_drafts WHERE id = 232').get();
+  let form = {};
+  let info = {};
+  try { form = JSON.parse(op?.form || '{}') || {}; info = JSON.parse(op?.state_info || '{}') || {}; } catch { /* битая запись — проверка ниже не пройдёт */ }
+  const ok = r && r.channel === 'agent' && ['new', 'taken'].includes(r.status) && !r.archived_at && !r.merged_into
+    && op && op.state === 'cancelled' && Number(form.requestId) === 82 && /тест|test/i.test(op.state_reason || '');
+  if (!ok) {
+    db.setSetting(FLAG, `skipped ${new Date().toISOString()}`);
+    console.log('One-off: request #82 is not the open request of the cancelled test booking — not closed');
+    return;
+  }
+  const { afterBookingCancel } = await import('./requestDeals.js');
+  const done = await afterBookingCancel({ requestId: 82, opId: 232, opAt: op.done_at || op.updated_at, reason: op.state_reason, mode: info.mode || 'mistake' });
+  db.setSetting(FLAG, `${done || 'nothing'} ${new Date().toISOString()}`);
+  console.log(`One-off: request #82 of the cancelled test booking — ${done || 'nothing to do'}`);
+}
+
+const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

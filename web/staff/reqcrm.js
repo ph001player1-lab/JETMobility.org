@@ -66,6 +66,12 @@
         }
         if (b.calc && ctx.bookCalc) lines.push(ctx.bookCalc(b.calc));
       } else if (b?.state === 'cancelled') lines.push(`<span class="muted">🚫 ${esc(t('rq.bookingCancelled', { vehicle: b.vehicle || '' }))}</span>`);
+      // Бронь отменили (не тест) — заявка больше не держит машину; ведущий решает, нужна ли она ещё
+      if (d.cancelAsk) {
+        lines.push(`<div class="rq-ask">❓ <b>${esc(t('rq.cancelAsk'))}</b>${d.cancelAsk.reason ? ` <span class="muted">(${esc(d.cancelAsk.reason)})</span>` : ''}
+          ${r.actions?.cancelAsk ? `<span class="rq-ask__btns"><button type="button" class="btn btn--small btn--danger-text" data-rq-lose="${r.id}">✖ ${esc(t('rq.cancelClose'))}</button>
+          <button type="button" class="btn btn--small btn--primary" data-rq-keep="${r.id}">${esc(t('rq.cancelKeep'))}</button></span>` : ''}</div>`);
+      }
       // Бронь или аренда, оформленная не из заявки (отчёт группы или портал) и привязанная к ней
       const l = d.linked;
       if (l) {
@@ -135,7 +141,7 @@
       const waitMin = r.stage === 'new' ? Math.floor((Date.now() - Date.parse(r.createdAt)) / 60000) : null;
       const wait = waitMin === null ? '' : waitMin >= 60 ? t('rq.hours', { n: Math.floor(waitMin / 60) }) : t('rq.minutes', { n: waitMin });
       return `<article class="rqc rqc--${r.stage}${r.mine ? ' rqc--mine' : ''}${r.sender === 'staff' ? ' rqc--staff' : ''}" data-rq-card="${r.id}"${r.actions?.move ? ' draggable="true"' : ''} tabindex="0">
-          <div class="rqc__top"><b>#${r.id}</b> ${CH[r.channel] || ''}${r.direct ? ` <span title="${esc(t('req.directBadge', { name: r.direct.by || '' }))}">📱</span>` : ''}${r.deal?.unlinked || r.deal?.asks?.length ? ` <span class="rq-flag" title="${esc(t(r.deal.unlinked ? 'rq.unlinked' : 'rq.askWhy', { stage: stageName(r.stage) }))}">⚠</span>` : ''}${r.stage === 'new' ? ` <span class="rqc__wait">⏱ ${esc(wait)}</span>` : ''}</div>
+          <div class="rqc__top"><b>#${r.id}</b> ${CH[r.channel] || ''}${r.direct ? ` <span title="${esc(t('req.directBadge', { name: r.direct.by || '' }))}">📱</span>` : ''}${r.deal?.unlinked || r.deal?.asks?.length || r.deal?.cancelAsk ? ` <span class="rq-flag" title="${esc(t(r.deal.unlinked ? 'rq.unlinked' : r.deal.cancelAsk ? 'rq.cancelAsk' : 'rq.askWhy', { stage: stageName(r.stage) }))}">⚠</span>` : ''}${r.stage === 'new' ? ` <span class="rqc__wait">⏱ ${esc(wait)}</span>` : ''}</div>
           <div class="rqc__who">${esc(r.clientName || '—')}${r.clientUsername ? ` <span class="muted">@${esc(r.clientUsername)}</span>` : ''} ${senderTag(r)}</div>
           ${what ? `<div class="rqc__what">${esc(what)}</div>` : ''}
           ${extraLines(r, 'rqc__by')}
@@ -822,6 +828,18 @@
       }
     }
 
+    /** «Оставить»: бронь отменили, а заявка ещё нужна — снова держит машину, вопрос снимается */
+    async function keepAfterCancel(b, id) {
+      b.disabled = true;
+      try {
+        await api('/requests/cancel-keep', { body: { id } });
+        await ctx.reload();
+      } catch (err) {
+        b.disabled = false;
+        window.alert(t(err.code === 'not_yours' ? 'req.notYours' : 'rq.failed'));
+      }
+    }
+
     /** «👷 Это сотрудник» / «🙋 Это клиент»: номер запоминается, бот дальше отвечает ему так же */
     async function markSender(b, id, kind) {
       if (!window.confirm(t(kind === 'staff' ? 'rq.isStaffAsk' : 'rq.isClientAsk'))) return;
@@ -851,6 +869,7 @@
       if ((b = pick('[data-rq-lose]'))) { openMode('lost', b.dataset.rqLose); return true; }
       if ((b = pick('[data-rq-resolve]'))) { b.disabled = true; setStage(Number(b.dataset.rqResolve), 'done'); return true; }
       if ((b = pick('[data-rq-sender]'))) { markSender(b, Number(b.dataset.id), b.dataset.rqSender); return true; }
+      if ((b = pick('[data-rq-keep]'))) { keepAfterCancel(b, Number(b.dataset.rqKeep)); return true; }
       if ((b = pick('[data-rq-reopen]'))) { openMode('move', b.dataset.rqReopen, { stage: 'work', reopen: true }); return true; }
       if (pick('[data-rq-move-do]')) { setStage(st.id, st.stage, st.reopen ? { reopen: true } : {}); return true; }
       if (pick('[data-rq-move-now]')) { const r = reqById(st.id); if (r) { if (st.stage === 'rent') issue(r); else bookOther(r); } return true; }

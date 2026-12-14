@@ -29,7 +29,7 @@ import { config } from './config.js';
 import { noteInWaGroup, imageInWaGroup, htmlToWa } from './wabot.js';
 import { refreshStaffMessage, noteInTgGroup, imageInTgGroup, publishRequest } from './staff.js';
 import { imageMime } from './chatMedia.js';
-import { requestLead, markWaiting } from './leadRoute.js';
+import { requestLead, markWaiting, untakenNew } from './leadRoute.js';
 
 const OPEN_DAYS = 30;
 const OPEN_STAGES = new Set(['new', 'work', 'booked', 'confirmed']);
@@ -75,6 +75,8 @@ const localTime = (iso) => new Intl.DateTimeFormat('ru-RU', { timeZone: config.t
   .format(new Date(iso)).replace(',', '');
 const BOT = { email: null, name: 'Бот' };
 const addNote = (id, who, kind, text) => q.note.run(Number(id), nowIso(), who.email || null, String(who.name || who.email || '').slice(0, 80), kind, text ? String(text).slice(0, 2000) : null);
+/** Запись бота в историю заявки (например, что клиент спросил, пока заявку никто не взял) */
+export const botNote = (id, text) => addNote(id, BOT, 'bot', text);
 
 /* ------------------------------------------------------------ Тот же клиент */
 
@@ -287,6 +289,8 @@ export async function questionToOpen(who, note) {
     markWaiting(lead.chatKey, open.id);
     return open;
   }
+  // Заявку ещё никто не взял: её карточка уже в группе — вопрос только в портале (leadRoute.js)
+  if (untakenNew(open)) return open;
   await announce(open, g('merge.questionGroup', { id: open.id, text }), { withCard: false });
   return open;
 }
@@ -307,6 +311,8 @@ export async function mediaToOpen(open, { what, caption = '', images = [] }) {
     markWaiting(lead.chatKey, open.id);
     return;
   }
+  // Заявку ещё никто не взял — фото и файлы только в портале (карточка уже в группе)
+  if (untakenNew(open)) return;
   await announce(open, g('merge.mediaGroup', { id: open.id, text }), { withCard: false });
   const r = db.getRequest(open.id) || open;
   for (const image of images.slice(0, 10)) {

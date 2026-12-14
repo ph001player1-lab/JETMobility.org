@@ -31,7 +31,7 @@ import { rememberChatRef, chatRefOf, chatSourceKnown, heardOptions, resolveHeard
 import { LANGUAGES, LANGUAGE_PROMPT, LANGUAGE_LIST_BUTTON, normalizeLanguage, t } from './i18n.js';
 import { noteBotChat } from './gameLive.js';
 import { aiTurn, aiWanted, validDates, aiLeads, aiLeadTurn } from './botAi.js';
-import { clientBookings, aiAccess } from './aiClientData.js';
+import { clientBookings, aiAccess, requestOfChat } from './aiClientData.js';
 import { modelPhoto, moreModelPhotos, modelInfo } from './botCards.js';
 import { offHoursSince } from './util.js';
 import { placeBooking, questionToOpen, mediaToOpen, openRequestOf, sameBooking, bookingLine, siteMessengerNote, siteDeliveryTime } from './requestMerge.js';
@@ -257,6 +257,12 @@ function afterModel(chat, lang, session) {
 }
 
 /**
+ * Своя заявка клиента не прячет от него машину: заявка «держит» единицу модели для него же
+ * (fleet.js), и без этого клиент видел бы занятой модель, которую сам и попросил.
+ */
+const ownRequest = (chat) => (chat ? (r) => requestOfChat(r, chat) : null);
+
+/**
  * После дат показываем свободные модели. Если таблица не подключена или
  * недоступна — заявку подберёт менеджер.
  */
@@ -266,7 +272,7 @@ async function offerModels(chat, lang, session) {
   let options = [];
   if (sheetsEnabled) {
     try {
-      options = (await findAvailableModels(session.vehicleType, session.dateFrom, session.dateTo)).slice(0, MAX_MODEL_OPTIONS);
+      options = (await findAvailableModels(session.vehicleType, session.dateFrom, session.dateTo, { except: ownRequest(chat) })).slice(0, MAX_MODEL_OPTIONS);
     } catch (err) {
       console.error('Fleet lookup failed:', err.message);
       return afterModel(chat, lang, session);
@@ -284,7 +290,7 @@ async function offerModels(chat, lang, session) {
   let partial = null;
   if (w && (!w.type || w.type === session.vehicleType)) {
     try {
-      const offer = await wantedModelOffer(w.model, session.dateFrom, session.dateTo, session.vehicleType);
+      const offer = await wantedModelOffer(w.model, session.dateFrom, session.dateTo, session.vehicleType, { except: ownRequest(chat) });
       const isWanted = (o) => o.model.toLowerCase() === w.model.toLowerCase();
       if (offer.fully && options.some(isWanted)) {
         options = [...options.filter(isWanted), ...options.filter((o) => !isWanted(o))];
@@ -775,7 +781,7 @@ export async function pickByReply(chat, model, text) {
 /** Клиент выбрал (кнопкой «Хочу этот» или словами) другую машину — свободна ли, и дальше к подтверждению */
 async function switchModel(chat, lang, session, model) {
   const aiPath = !!session.lead || ['ai', 'confirm'].includes(session.step);
-  const { free } = await freeFor(session, [], { role: aiPath });
+  const { free } = await freeFor(session, [], { role: aiPath, chat });
   const pick = (free || []).find((o) => same(o.model, model));
   if (!pick) {
     if (session.step === 'when') {
@@ -948,7 +954,7 @@ async function tryAi(chat, text, session, { thread = null } = {}) {
   const base = session?.step === 'lang' ? null : session;
 
   if (r.intent === 'manager') {
-    // Обращение уже у менеджеров: сообщение клиента они видят в группе — новый вопрос не нужен
+    // Обращение уже у менеджеров: сообщение клиента они видят (ведущий, «Переписка» портала) — новый вопрос не нужен
     if (thread) {
       await ui.send(withHours(chat.key, lang, reply || t(lang, 'forwarded'), { once: true }));
       return r;
@@ -1136,7 +1142,7 @@ function leadState(session) {
  * Свободные на даты модели с точной суммой, залогом и описанием (для ИИ и подписей под фото).
  * prefer — модели, о которых говорит клиент (выбранная, со страницы сайта, названная в сообщении): они первыми.
  */
-async function freeFor(state, prefer = [], { role = true } = {}) {
+async function freeFor(state, prefer = [], { role = true, chat = null } = {}) {
   if (!state.vehicleType || !validDates(state.dateFrom, state.dateTo)) return { free: null };
   // Роль «🤖 ИИ-бот»: «Календарь» закрыт — наличие не проверяем (подбор — менеджеру); «Прайс» закрыт — без сумм и залогов.
   // Кнопочный бот (без ИИ) роль не касается — у него всё как раньше
@@ -1145,7 +1151,7 @@ async function freeFor(state, prefer = [], { role = true } = {}) {
   try {
     const days = rentalDays(state.dateFrom, state.dateTo);
     const wanted = new Set(prefer.filter(Boolean).map((m) => String(m).trim().toLowerCase()));
-    const all = await findAvailableModels(state.vehicleType, state.dateFrom, state.dateTo);
+    const all = await findAvailableModels(state.vehicleType, state.dateFrom, state.dateTo, { except: ownRequest(chat) });
     const list = [...all.filter((o) => wanted.has(o.model.toLowerCase())), ...all.filter((o) => !wanted.has(o.model.toLowerCase()))].slice(0, MAX_FREE_FOR_AI);
     const free = await Promise.all(list.map(async (o) => {
       const info = await modelInfo(o.model);
@@ -1155,7 +1161,7 @@ async function freeFor(state, prefer = [], { role = true } = {}) {
         perDay: access.price ? o.price?.perDay || o.price?.fromPerDay || null : null,
         // Залог — как в калькуляторе «Прайса»: по сезону дня выдачи; нет в прайсе — с карточки модели
         deposit: access.price ? o.price?.deposit || info?.deposit || null : null,
-        units: o.freePlates.length,
+        units: o.units ?? o.freePlates.length,
         plates: o.freePlates,
         about: info?.description || ''
       };
@@ -1196,7 +1202,7 @@ async function aiLead(chat, text, session) {
   const ctx = { lang: current, text, wantedModel: wantedOf(chat.key)?.model || null, sourceUnknown, heardList: sourceUnknown ? heardList() : [], bookings, repliedTo: chat.repliedTo || null };
   // Модели, о которых говорит клиент, — первыми в списке свободных
   const prefer = [state.model, ctx.wantedModel, (await modelInText(text).catch(() => null))?.model];
-  let found = await freeFor(state, prefer);
+  let found = await freeFor(state, prefer, { chat });
   let r = await aiLeadTurn(chat, { ...ctx, state: { ...state, awaitingConfirm, awaitingWhen }, ...found });
   if (!r) { pauseLead(chat); return false; }
   if (r.guarded) return true;
@@ -1228,7 +1234,7 @@ async function aiLead(chat, text, session) {
 
   // Тип и даты только что стали известны (или сменились): проверяем наличие и спрашиваем ИИ снова, что показать
   if (changed && next.vehicleType && validDates(next.dateFrom, next.dateTo) && r.intent !== 'photos') {
-    found = await freeFor(next, prefer);
+    found = await freeFor(next, prefer, { chat });
     if (found.freeError) {
       // Наличие не проверить — заявку подберёт менеджер
       db.saveSession(chat.key, next);

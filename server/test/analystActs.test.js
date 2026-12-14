@@ -205,6 +205,8 @@ test('шаг 3: ремонт без даты — дата из сообщени�
   // В ремонте без даты (старые записи, Автопрокат): в портале «до» теперь обязательно
   db.raw.prepare("UPDATE fleet_vehicles SET repair = 'in_repair', repair_until = NULL WHERE id = ?").run(v.id);
   msg('#5600 in garage, ready in 3 days', now - HOUR);
+  // «через 3 дня» — от дня сообщения (за час до «сейчас» после полуночи по Бангкоку это вчера)
+  const until3 = new Date(Date.parse(`${todayIso(new Date(now - HOUR))}T00:00:00Z`) + 3 * DAY).toISOString().slice(0, 10);
   fresh();
   const snap = await getPortalSnapshot();
   const car = snap.cars.find((c) => c.plate === '5600');
@@ -214,9 +216,9 @@ test('шаг 3: ремонт без даты — дата из сообщени�
   await acts.repairProposals(snap, now, props, hyps);
   const p = props.find((x) => x.data.plate === '5600');
   assert.equal(p.rule, 'repair_group_date');
-  assert.equal(p.data.until, plusDays(3));
+  assert.equal(p.data.until, until3);
   assert.equal(await an.proposeNow(p), 'applied');
-  assert.equal(getVehicle(v.id).repairUntil, plusDays(3));
+  assert.equal(getVehicle(v.id).repairUntil, until3);
 
   // Ответы на вопросы о ремонте: дата — «до», «ready» — закончен, «not ready yet» — непонятно
   assert.deepEqual(aq.ruleAnswer('repair_late', 'ready', now), { action: 'done', date: null });

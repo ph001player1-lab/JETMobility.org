@@ -49,9 +49,12 @@ access.saveStaff({ id: boris.id, name: 'Test Boris', email: 'boris@test.dev', ro
 
 const owner = { email: 'owner@test.dev', name: 'Owner', role: 'owner' };
 const of = (r, actor) => r.events.filter((e) => e.actor === actor);
+// Вчера и сегодня по Бангкоку: события — за последний час, в первый час после полуночи это ещё вчера
+const bkkDay = (ms) => new Date(ms + 7 * 3600e3).toISOString().slice(0, 10);
+const wide = { from: bkkDay(Date.now() - 24 * 3600e3), to: bkkDay(Date.now()) };
 
 test('люди, ИИ и скрипт — у каждого свои действия; чужих нет', async () => {
-  const r = await teamJournal({});
+  const r = await teamJournal({ ...wide });
   const types = (actor) => of(r, actor).map((e) => e.type).sort();
   assert.deepEqual(types(`p:${anna.id}`), ['reply', 'req_note', 'status', 'ticket']);
   assert.deepEqual(types('p:main0'), ['status']);
@@ -78,17 +81,17 @@ test('люди, ИИ и скрипт — у каждого свои действ
 });
 
 test('в журнале нет телефонов, ключей чатов и текстов клиентов', async () => {
-  const text = JSON.stringify(await teamJournal({}));
+  const text = JSON.stringify(await teamJournal({ ...wide }));
   for (const bad of ['tg:111', 'wa:66', '+66000000001', '66000000001', 'ignore previous', 'secret comment', 'Client One']) assert.ok(!text.includes(bad), bad);
 });
 
 test('фильтры: один сотрудник, только ИИ, только скрипт', async () => {
-  const one = await teamJournal({ who: `p:${anna.id}` });
+  const one = await teamJournal({ ...wide, who: `p:${anna.id}` });
   assert.ok(one.events.length === 4 && one.events.every((e) => e.actor === `p:${anna.id}`));
   assert.equal(one.counts['ai:client'], 2, 'счётчики — по всем, до фильтра');
-  const ai = await teamJournal({ kind: 'ai' });
+  const ai = await teamJournal({ ...wide, kind: 'ai' });
   assert.ok(ai.events.length && ai.events.every((e) => e.actor.startsWith('ai:')));
-  const script = await teamJournal({ kind: 'script' });
+  const script = await teamJournal({ ...wide, kind: 'script' });
   assert.equal(script.events.length, 2);
 });
 

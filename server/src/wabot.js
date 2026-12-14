@@ -41,8 +41,8 @@ import { observerGroup, observerFinanceGroup } from './journal/observer.js';
 import { count, timed } from './metrics.js';
 import { marketingSettings, saveSettings as saveMarketingSettings, chatRefOf } from './marketing.js';
 import { onRequestTaken, refreshStaffMessage, getStaffChatId, sendToStaffGroup, publishRequest } from './staff.js';
-import { questionToOpen } from './requestMerge.js';
-import { chatLead, clientWaits } from './leadRoute.js';
+import { questionToOpen, botNote } from './requestMerge.js';
+import { chatLead, clientWaits, untakenNew } from './leadRoute.js';
 import { senderOf, markRequestSender } from './staffSender.js';
 import { enqueueReport, drainOutbox, waitsForBot, outboxSize } from './waOutbox.js';
 
@@ -545,7 +545,7 @@ const MEDIA_KEYS = { photo: 'wa.media.photo', video: 'wa.media.video', voice: 'w
  * Фото, видео, голосовые, файлы, геопозицию бот пересылает следом — менеджеры
  * видят их прямо в группе (телефон бота им недоступен).
  */
-async function forwardToGroup(c, thread, body, { bot = '', note = '', human = false } = {}) {
+async function forwardToGroup(c, thread, body, { bot = '', note = '', human = false, first = false } = {}) {
   // Разговор ведёт сотрудник (держит его в портале или ведёт заявку) — группе не шлём, ни текст,
   // ни вложения: ему лично (leadRoute.js — Telegram, телефон, 🔔). human — клиент ждёт человека
   // (бот молчит или передал менеджеру): для страховки «30 минут без ответа — строка в группу»
@@ -553,6 +553,16 @@ async function forwardToGroup(c, thread, body, { bot = '', note = '', human = fa
   if (lead) {
     if (human) clientWaits(c.key, body, thread.request.id);
     console.log(`WhatsApp bot: ${c.key} is handled by «${lead.name}» — message to them, not to the group`);
+    return;
+  }
+  // Новую заявку ещё никто не взял: её карточка уже в группе, остальное — в портале («Переписка»,
+  // 🔔, «клиент написал» на карточке). Что бот передал менеджеру — в историю заявки.
+  // Через 30 рабочих минут без «Беру» — одна строка в группу (leadRoute.js). first — вложение
+  // самой заявки (идёт следом за карточкой)
+  const current = db.getRequest(thread.request.id) || thread.request;
+  if (!first && untakenNew(current)) {
+    if (note) botNote(current.id, g('merge.questionNote', { text: String(note).trim().slice(0, 300) }));
+    console.log(`WhatsApp bot: ${c.key} wrote to new request #${current.id} — nobody took it yet, the message stays in the portal`);
     return;
   }
   const text = String(body.text || '').trim();
@@ -652,7 +662,8 @@ async function threadReply(c, ui, chat, thread, body) {
   ui.choices = async (v, options) => { held.push({ text: v, options }); };
   let ai = false;
   try {
-    ai = await answerInThread(chat, text, { kind: r.kind, id: r.id, takenBy: r.status === 'taken' ? r.taken_by_name : null });
+    ai = await answerInThread(chat, text, { kind: r.kind, id: r.id, takenBy: r.status === 'taken' ? r.taken_by_name : null,
+      model: r.kind === 'question' ? null : r.model || null, from: r.date_from || null, to: r.date_to || null });
   } catch (err) {
     console.error(`WhatsApp bot: AI in open thread of ${c.key} failed:`, err.message);
   } finally {
@@ -745,7 +756,7 @@ async function staffInbound(c, ui, body, who) {
     console.error(`Request #${request.id}: publishing failed:`, err.message);
   }
   // Вложение — следом за карточкой (менеджеры видят его в группе)
-  if (body.media) await forwardToGroup(c, { request: db.getRequest(request.id) || request }, { ...body, text: '' }).catch(() => null);
+  if (body.media) await forwardToGroup(c, { request: db.getRequest(request.id) || request }, { ...body, text: '' }, { first: true }).catch(() => null);
   db.setSetting(`wa_status:${c.key}`, statusSignature(request));
   ui.allowRepeat = true;
   await ui.send(t(lang, 'staff_got'));

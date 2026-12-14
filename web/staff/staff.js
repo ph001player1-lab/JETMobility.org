@@ -639,6 +639,8 @@
     // Открыли из уведомления: /?open=requests или /?open=chat:<ключ>
     const opening = new URLSearchParams(location.search).get('open') || '';
     if (opening === 'requests' && tabs().some((tab) => tab.id === 'requests')) state.tab = 'requests';
+    // Push «Бронь отменена. Заявка ещё нужна?» — вкладка «Заявки» и карточка, когда список загрузится
+    if (/^request:\d+$/.test(opening) && tabs().some((tab) => tab.id === 'requests')) { state.tab = 'requests'; state.openRequestId = Number(opening.slice(8)); }
     // Push «⚠ Новые ошибки отдела» — сразу список
     if (opening === 'alerts') setTimeout(openWarn, 0);
     // Старая вкладка «Диалоги» — теперь «Без заявки» внутри «💬 Переписок»
@@ -708,6 +710,8 @@
       // Календарь на свои даты — тоже освежить (старая картинка видна, пока грузится новая)
       if (state.calData) state.calData.stale = true;
       state.requests = requests.requests || [];
+      if (state.openRequestId && state.requests.some((r) => r.id === state.openRequestId)) { const id = state.openRequestId; setTimeout(() => reqcrm.openCard(id), 0); }
+      state.openRequestId = null;
       state.canManageRequests = Boolean(requests.canManage);
       // Взять в работу, «не могу», комментарий — всем, кому открыты заявки; вернуть в новые — свою или владелец/админ
       state.canWorkRequests = Boolean(requests.canWork);
@@ -1419,6 +1423,12 @@
     else if (target === 'alerts') openWarn();
     else if (target.startsWith('chat:')) bots.openChat({ key: target.slice(5) });
     else if (/^deal:\d+$/.test(target)) deals.open(Number(target.slice(5)));
+    else if (/^request:\d+$/.test(target) && tabs().some((x) => x.id === 'requests')) {
+      setTab('requests');
+      const id = Number(target.slice(8));
+      if ((state.requests || []).some((r) => r.id === id)) reqcrm.openCard(id);
+      else { state.openRequestId = id; loadData(); }
+    }
     // /?open=finance:agentpay — «Финансы», раздел (запрос выплаты агента)
     else if (/^finance:[a-z]+$/.test(target) && tabs().some((x) => x.id === 'finance')) goProblem('finance', target.slice(8));
   }

@@ -191,3 +191,36 @@ test('страховка: менеджер ответил, клиент сраз
   lead.markWaiting(key, r.id, t2);
   assert.equal(wait(), t2);
 });
+
+test('новая невзятая заявка: вопрос клиента — в заявку, не в группу; через 30 рабочих минут — одна строка, ночью — нет', async () => {
+  const key = 'wa:66811110020';
+  const addr = '66811110020@s.whatsapp.net';
+  logClientIn({ channel: 'whatsapp', key, address: addr, name: 'Nina', phone: '+66811110020', text: 'hi' });
+  const r = db.createRequest({ channel: 'whatsapp', clientChatId: addr, clientName: 'Nina', clientPhone: '+66811110020', vehicleType: 'motorcycle', model: 'Test ADV' });
+  // Заявка пришла в 18:50 (вечер), первое сообщение — до неё
+  db.raw.prepare('UPDATE requests SET created_at = ? WHERE id = ?').run(new Date(at('2026-12-12', '18:50')).toISOString(), r.id);
+  db.raw.prepare('UPDATE bot_messages SET at = ? WHERE chat_key = ?').run(new Date(at('2026-12-12', '18:45')).toISOString(), key);
+  await publishRequest(db.getRequest(r.id));
+  await lead.leadScan(at('2026-12-12', '18:55'));   // первый обход — запоминает, не пишет
+  assert.equal(lead.untakenNew(db.getRequest(r.id)), true);
+
+  const n0 = groupLines().length;
+  const open = await questionToOpen({ channel: 'whatsapp', chatId: addr, phone: '+66811110020' }, 'is a helmet included?');
+  assert.equal(open?.id, r.id);
+  assert.equal(groupLines().length, n0, 'вопрос по новой заявке — группа молчит');
+  assert.ok(db.raw.prepare("SELECT 1 FROM request_notes WHERE request_id = ? AND kind = 'bot'").get(r.id), 'вопрос — в заметках заявки');
+  logClientIn({ channel: 'whatsapp', key, address: addr, name: 'Nina', text: 'is a helmet included?' });
+  logClientIn({ channel: 'whatsapp', key, address: addr, name: 'Nina', text: 'hello?' });
+
+  await lead.leadScan(at('2026-12-13', '08:00'));
+  assert.equal(groupLines().length, n0, 'ночь: 10 рабочих минут — рано');
+  await lead.leadScan(at('2026-12-13', '10:15'));
+  assert.equal(groupLines().length, n0, '25 рабочих минут — рано');
+  await lead.leadScan(at('2026-12-13', '10:21'));
+  const mine = groupLines().slice(n0).filter((l) => l.includes(`#${r.id}`));
+  assert.equal(mine.length, 1);
+  assert.match(mine[0], new RegExp(`Заявку #${r.id} Nina ещё никто не взял \\(31 мин\\)`));
+  assert.match(mine[0], /Клиент дописал сообщений: 2/);
+  await lead.leadScan(at('2026-12-13', '12:00'));
+  assert.equal(groupLines().filter((l) => l.includes(`Заявку #${r.id}`)).length, 1, 'повторно не пишем');
+});

@@ -219,10 +219,36 @@ export function plateKey(plate) {
   return String(plate || '').replace(/\D/g, '');
 }
 
-/** Сколько единиц каждой модели уже «держат» заявки бота на эти даты */
-function heldByModel(from, to) {
+// Заявки, которые «держат» машину (requestDeals.js holdingRequests): без брони, договора и привязанной
+// аренды — те уже занимают машину в календаре. Кэш 10 секунд: сайт и бот спрашивают часто.
+let holdCache = null;
+async function holdList() {
+  if (holdCache && Date.now() - holdCache.at < 10000) return holdCache.list;
+  let list;
+  try {
+    const { holdingRequests } = await import('./requestDeals.js');
+    list = holdingRequests();
+  } catch (err) {
+    console.error('Fleet: requests that hold a bike could not be checked, counting all open requests:', err.message);
+    list = listActiveRequests();
+  }
+  holdCache = { at: Date.now(), list };
+  return list;
+}
+
+/** Заявки изменились (новая, бронь, отказ) — пересчитать, кто держит машины */
+export function resetHolds() {
+  holdCache = null;
+}
+
+/**
+ * Сколько единиц каждой модели «держат» заявки на эти даты.
+ * except(request) → true — эту заявку не считать (бот говорит с её же клиентом: своя заявка не прячет машину).
+ */
+async function heldByModel(from, to, except = null) {
   const held = new Map();
-  for (const request of listActiveRequests()) {
+  for (const request of await holdList()) {
+    if (except && except(request)) continue;
     if (request.model && overlaps(request, from, to)) held.set(request.model, (held.get(request.model) || 0) + 1);
   }
   return held;
@@ -246,11 +272,12 @@ function freeByPortal(units, vehicleType, from, to) {
 }
 
 /**
- * Свободные модели нужного типа на даты: [{ model, freePlates, price }].
+ * Свободные модели нужного типа на даты: [{ model, freePlates, units, held, price }].
  * Занятость — по статусам портала, цены — из «Прайса». Заявки, которые уже
- * приняты ботом на эти даты, «придерживают» единицы.
+ * приняты ботом на эти даты, «придерживают» единицы: units — сколько свободно за их вычетом,
+ * held — сколько придержано. except(request) — заявку не считать (своя заявка клиента).
  */
-export async function findAvailableModels(vehicleType, from, to) {
+export async function findAvailableModels(vehicleType, from, to, { except = null } = {}) {
   const { catalog, pricing } = await loadFleet();
   // Тот же список, что у снимка статусов (снимок не пересчитывается на каждый запрос)
   const units = loadedUnits();
@@ -259,10 +286,11 @@ export async function findAvailableModels(vehicleType, from, to) {
 
   const byModel = freeByPortal(units, vehicleType, from, to);
 
-  const held = heldByModel(from, to);
+  const held = await heldByModel(from, to, except);
   const result = [];
   for (const [model, { plates }] of byModel) {
-    if (plates.length - (held.get(model) || 0) <= 0) continue;
+    const heldN = held.get(model) || 0;
+    if (plates.length - heldN <= 0) continue;
     // Цена: сезонный прайс (самая дешёвая из свободных единиц) → цена «от» из каталога
     const quoted = plates
       .map((plate) => ({ plate, price: quotePlate(pricing, plateKey(plate), from, to) }))
@@ -270,7 +298,7 @@ export async function findAvailableModels(vehicleType, from, to) {
       .sort((a, b) => a.price.total - b.price.total);
     // Самую дешёвую единицу ставим первой — менеджер увидит её в карточке заявки
     const freePlates = quoted.length ? [quoted[0].plate, ...plates.filter((p) => p !== quoted[0].plate)] : plates;
-    result.push({ model, freePlates, price: quoted[0]?.price || priceFor(catalog.get(model), days) });
+    result.push({ model, freePlates, units: plates.length - heldN, held: heldN, price: quoted[0]?.price || priceFor(catalog.get(model), days) });
   }
 
   // Сначала модели с ценой (от дешёвых к дорогим), потом без цены по алфавиту
@@ -284,10 +312,12 @@ export async function findAvailableModels(vehicleType, from, to) {
 }
 
 /**
- * Модели нужного типа, занятые на даты (сайт показывает их под свободными): [{ model, freeFrom }].
+ * Модели нужного типа, занятые на даты (сайт показывает их под свободными): [{ model, freeFrom, held }].
  * freeFrom — с какого дня модель можно взять: первый день внутри срока, с которого хоть одна
  * единица свободна до конца срока; нет такого — первый свободный день после срока (ищем 90 дней).
  * null — не нашли, или единицы свободны, но их «придержали» принятые заявки (дату не обещаем).
+ * held — по календарю модель свободна на весь срок, но все свободные единицы держат заявки:
+ * сайт пишет «⏳ Под запросом — оставьте заявку, менеджер подтвердит» (такие — первыми).
  */
 export async function busyModels(vehicleType, from, to, freeNames = []) {
   await loadFleet();
@@ -308,7 +338,8 @@ export async function busyModels(vehicleType, from, to, freeNames = []) {
   const result = [];
   for (const [model, cars] of byModel) {
     let freeFrom = null;
-    if (cars.length && !cars.some((c) => freeOnDates(c, from, to))) {
+    const held = cars.some((c) => freeOnDates(c, from, to));
+    if (cars.length && !held) {
       for (let t = start + 86400000; t <= end && !freeFrom; t += 86400000) {
         if (cars.some((c) => freeOnDates(c, iso(t), to))) freeFrom = iso(t);
       }
@@ -316,10 +347,10 @@ export async function busyModels(vehicleType, from, to, freeNames = []) {
         if (cars.some((c) => freeOnDates(c, iso(t), iso(t)))) freeFrom = iso(t);
       }
     }
-    result.push({ model, freeFrom });
+    result.push({ model, freeFrom, held });
   }
-  // Раньше освобождается — выше; без даты — в конце
-  return result.sort((a, b) => (a.freeFrom || '9999').localeCompare(b.freeFrom || '9999') || a.model.localeCompare(b.model));
+  // «Под запросом» — первыми; дальше раньше освобождается — выше; без даты — в конце
+  return result.sort((a, b) => Number(b.held) - Number(a.held) || (a.freeFrom || '9999').localeCompare(b.freeFrom || '9999') || a.model.localeCompare(b.model));
 }
 
 /**
@@ -334,7 +365,7 @@ export async function budgetModels(from, to, { type = null, holdRequests = false
   const units = loadedUnits().filter((u) => u.model && u.plate && (!type || u.type === type));
   const snapshot = portalSnapshot(units);
   const carByPlate = new Map(snapshot.cars.map((c) => [plateKey(c.plate), c]));
-  const held = holdRequests ? heldByModel(from, to) : new Map();
+  const held = holdRequests ? await heldByModel(from, to) : new Map();
   const byModel = new Map();
   for (const u of units) {
     const row = byModel.get(u.model) || { model: u.model, type: u.type || null, plates: [], freePlates: [] };
@@ -359,9 +390,11 @@ export async function budgetModels(from, to, { type = null, holdRequests = false
  * Выбранная клиентом модель (на сайте) на даты: сколько дней из срока свободна лучшая её
  * единица и в какие дни, плюс похожие модели, свободные на весь срок (ближе по цене — первыми).
  * Свободна на 50% срока и больше, но не вся — предлагаем её на эти дни и замену на остальные.
- *   { model, type, days, freeDays, ranges: [{ from, to }], fully, partial, similar: [{ model, price }] }
+ * Считает заявки так же, как список свободных: все единицы, свободные на весь срок, держат
+ * заявки — fully = false, held = true («⏳ Под запросом»). except — как у findAvailableModels.
+ *   { model, type, days, freeDays, ranges: [{ from, to }], fully, partial, held, similar: [{ model, price }] }
  */
-export async function wantedModelOffer(model, from, to, vehicleType = null) {
+export async function wantedModelOffer(model, from, to, vehicleType = null, { except = null } = {}) {
   const { catalog } = await loadFleet();
   const units = loadedUnits();
   const want = String(model || '').trim().toLowerCase();
@@ -372,11 +405,13 @@ export async function wantedModelOffer(model, from, to, vehicleType = null) {
   const snapshot = portalSnapshot(units);
   const carByPlate = new Map(snapshot.cars.map((c) => [plateKey(c.plate), c]));
   let best = null;
+  let fullUnits = 0;
   for (const u of mine) {
     const car = carByPlate.get(plateKey(u.plate));
     if (!car) continue;
     const free = dayList.map((d) => freeOnDates(car, d, d));
     const n = free.filter(Boolean).length;
+    if (n === dayList.length && dayList.length) fullUnits += 1;
     if (!best || n > best.n) best = { n, free };
   }
   const ranges = [];
@@ -387,16 +422,19 @@ export async function wantedModelOffer(model, from, to, vehicleType = null) {
   });
   const freeDays = best?.n || 0;
   const days = dayList.length;
-  const fully = days > 0 && freeDays === days;
+  const name = mine[0]?.model || model;
+  // Свободные на весь срок единицы держат заявки — модель «под запросом», а не свободна
+  const held = days > 0 && freeDays === days && fullUnits - ((await heldByModel(from, to, except)).get(name) || 0) <= 0;
+  const fully = days > 0 && freeDays === days && !held;
   let similar = [];
   if (!fully && type) {
     const ref = sortPrice(catalog.get(model) ? priceFor(catalog.get(model), days) : null);
-    similar = (await findAvailableModels(type, from, to)).filter((o) => o.model.toLowerCase() !== want)
+    similar = (await findAvailableModels(type, from, to, { except })).filter((o) => o.model.toLowerCase() !== want)
       .sort((a, b) => (ref ? Math.abs(sortPrice(a.price) - ref) - Math.abs(sortPrice(b.price) - ref) : 0))
       .slice(0, 3).map((o) => ({ model: o.model, price: o.price || null }));
   }
   return {
-    model, type, days, freeDays, fully, partial: !fully && freeDays > 0 && freeDays * 2 >= days,
+    model, type, days, freeDays, fully, held, partial: !fully && !held && freeDays > 0 && freeDays * 2 >= days,
     ranges: ranges.map(({ from: f, to: t2 }) => ({ from: f, to: t2 })), similar
   };
 }
@@ -459,6 +497,7 @@ export function pricingNow() {
 /** Перечитать таблицу при следующем обращении (после правки с сайта сотрудников) */
 export function invalidateFleet() {
   if (cache) cache.loadedAt = 0;
+  holdCache = null;
 }
 
 /** Снимок статусов портала прямо сейчас (для «Обзора», сводки, сайта); null — парк ещё не загружен */

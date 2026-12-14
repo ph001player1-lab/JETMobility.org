@@ -361,7 +361,8 @@ export async function aiTurn(chat, { session = null, lang = null, text = '', thr
       `Chat language so far: ${lang || 'not chosen yet'}.`,
       `Scripted bot step: ${STEP_TEXT[step] || step}.${known ? ` Already known: ${known}.` : ''}`,
       // Открытая заявка или вопрос у менеджеров — ИИ всё равно отвечает сам, что может
-      ...(thread ? [`The client already has an open ${thread.kind === 'question' ? 'question' : 'request'} #${thread.id} with the managers (${thread.takenBy ? `taken by ${thread.takenBy}` : 'waiting for a manager'}). The managers see this message and your reply.`] : []),
+      ...(thread ? [`The client already has an open ${thread.kind === 'question' ? 'question' : 'request'} #${thread.id} with the managers (${thread.takenBy ? `taken by ${thread.takenBy}` : 'waiting for a manager'}). The managers see this message and your reply.`
+        + (thread.model && thread.from && thread.to ? ` The request is for ${thread.model}, ${thread.from} → ${thread.to}. Until a manager confirms it, the request holds one unit of this model for the client, so the company website may show it as busy or "on request" for these dates — it is held for this client, not taken by someone else. If the client asks why the website shows it busy, explain this honestly (e.g. "Your request #${thread.id} holds the bike for you until a manager confirms it").` : '')] : []),
       ...(bookings !== undefined ? ['', bookingsBlock(bookings)] : []),
       '',
       'Conversation (oldest first; answer the LAST client message):',

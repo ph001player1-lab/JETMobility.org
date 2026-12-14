@@ -21,6 +21,12 @@
  * менеджера, прислал фото или файл. Ответ сотрудника в переписке, «Ответ не нужен» в 🔔,
  * закрытая или отданная заявка — ожидание снято.
  *
+ * Новая заявка, которую ещё никто не взял (решение владельца 14.12): в группу — только её карточка.
+ * Дальнейшие сообщения клиента, ответы бота, фото и файлы в группу не идут — они в портале
+ * («Переписка», 🔔, «клиент написал» на карточке). Страховка: заявку никто не взял за 30 минут
+ * рабочего времени — одна строка в группу «⏰ Заявку #89 ещё никто не взял (30 мин), клиент
+ * дописал 2». Ночью рабочее время не идёт: по ночной заявке строка придёт в 10:30.
+ *
  * Telegram-сообщение ведущему — по его Telegram ID из «Доступов» или по привязке
  * «🔗 Привязать мой Telegram» («Настройки» → «Отчёты»); бот пишет только тому, кто
  * хотя бы раз нажал у него «Start».
@@ -61,8 +67,16 @@ const q = {
   // Каждое решение ИИ-проверки — для Продажника в «Совете» (почему решила так); храним 60 дней
   check: db.raw.prepare('INSERT INTO reply_checks (chat_key, request_id, at, needs_reply, moved, reason) VALUES (?, ?, ?, ?, ?, ?)'),
   oldChecks: db.raw.prepare('DELETE FROM reply_checks WHERE at < ?'),
-  note: db.raw.prepare('INSERT INTO request_notes (request_id, at, by_email, by_name, kind, text) VALUES (?, ?, ?, ?, ?, ?)')
+  note: db.raw.prepare('INSERT INTO request_notes (request_id, at, by_email, by_name, kind, text) VALUES (?, ?, ?, ?, ?, ?)'),
+  clientSince: db.raw.prepare(`SELECT COUNT(*) n FROM bot_messages WHERE chat_key = ? AND who = 'client' AND at > ?`)
 };
+
+/**
+ * Новая клиентская заявка, которую ещё никто не взял: её карточка уже в группе, дальнейшие
+ * сообщения клиента туда не шлём (они в портале). Заявки сотрудников (👷) — как раньше:
+ * это разговор с командой.
+ */
+export const untakenNew = (r) => Boolean(r) && r.status === 'new' && !r.archived_at && !r.merged_into && r.sender !== 'staff' && r.channel !== 'test';
 
 /* ------------------------------------------------------------------ Кто ведёт */
 
@@ -288,6 +302,51 @@ async function checkWaits(now) {
   }
 }
 
+const UNTAKEN_KEY = 'untaken_alerted';
+
+/** Заявки, о которых группе уже напомнили «никто не взял»; null — ещё ни разу не считали (первый обход) */
+function untakenDone() {
+  try {
+    const v = JSON.parse(db.getSetting(UNTAKEN_KEY) || 'null');
+    return Array.isArray(v) ? new Set(v.map(Number)) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Новую заявку никто не взял за 30 минут рабочего времени — одна строка в группу (ответом на её
+ * карточку). После обновления портала (первый обход) уже опоздавшие заявки только запоминаем:
+ * пачки старых напоминаний не будет.
+ */
+async function checkUntaken(now) {
+  const saved = untakenDone();
+  const done = saved || new Set();
+  const keep = new Set();
+  for (const r of db.listActiveRequests().filter(untakenNew)) {
+    if (done.has(r.id)) { keep.add(r.id); continue; }
+    const at = Date.parse(r.created_at);
+    if (!Number.isFinite(at) || now - at > WAIT_MAX_MS) continue;
+    const min = workingMinutes(at, now);
+    if (min < WAIT_ALERT_MIN) continue;
+    keep.add(r.id);
+    if (!saved) continue;
+    // Менеджер ведёт клиента со своего номера (📱) или держит переписку — заявкой уже занимаются
+    if (directOf(r.id) || requestLead(r)) continue;
+    const c = chatForRequest(r);
+    const n = c ? q.clientSince.get(c.chat_key, r.created_at).n : 0;
+    const who = String(c?.name || r.client_name || '').replace(/[<>&]/g, '').trim();
+    const line = g(n ? 'lead.untakenMore' : 'lead.untaken', { id: r.id, who, min, n }).replace(/\s{2,}/g, ' ');
+    try {
+      await announceLine(r, line);
+      console.log(`Request #${r.id}: nobody took it for ${min} working min — told the group`);
+    } catch (err) {
+      console.error(`Request #${r.id}: «not taken» note to the group failed:`, err.message);
+    }
+  }
+  db.setSetting(UNTAKEN_KEY, JSON.stringify([...keep]));
+}
+
 /* ---------------------------------------------------------------- Обход */
 
 let busy = false;
@@ -297,6 +356,7 @@ export async function leadScan(now = Date.now()) {
   try {
     await dmNew(now);
     await checkWaits(now);
+    await checkUntaken(now);
   } catch (err) {
     console.error('Lead route scan failed:', err.message);
   } finally {

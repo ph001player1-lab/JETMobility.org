@@ -152,7 +152,9 @@ test('точность: в карточке Наблюдателя (теперь
   const view = teamView({ ...admin, roleId: 'admin' });
   const obs = view.ai.find((x) => x.id === 'observer');
   assert.equal(obs.dept, 'hr', 'Наблюдатель — в отделе Кадровика');
-  assert.ok(obs.accuracy.today.checked >= 4);
+  // Сообщения — за 3 часа до «сейчас»: в первые 3 часа после полуночи по Бангкоку это вчера — смотрим неделю
+  const sameDay = new Date(now - 3 * HOUR + 7 * HOUR).toISOString().slice(0, 10) === new Date(now + 7 * HOUR).toISOString().slice(0, 10);
+  assert.ok((sameDay ? obs.accuracy.today : obs.accuracy.week).checked >= 4);
 
   // Недельный отчёт: строка Кадровика только когда точность ниже 90 % (10 и больше проверенных)
   const win = { kind: 'week', from: now - 7 * DAY, to: now, now };

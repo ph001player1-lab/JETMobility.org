@@ -98,7 +98,7 @@ import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, d
 import { directAll } from './requestDirect.js';
 import { botsOverview, botsChats, botsChat, botsChatSend, botsChatDelete, botsChatHold, botsSettings, botsRemindersRun, botsPhoto, botsFile, botsChatCatalog, botsGuard, botsGuardDecide } from './botsPortal.js';
 import { chatForRequest, needsReply } from './botChats.js';
-import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm } from './requestDeals.js';
+import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm, requestCancelKeep } from './requestDeals.js';
 import { requestLinksRoute, requestLinkSave } from './requestLinks.js';
 import { mergeCandidates, mergeRequests, MergeError } from './requestMerge.js';
 import { tasksRoute, tasksSave, tasksStage, tasksComment, tasksArchive, tasksDelete, tasksNotifyRoute } from './internalRequests.js';
@@ -1884,6 +1884,7 @@ const ROUTES = {
   'POST /api/staff/requests/handover': signedIn((staff, req, res) => requestWork(staff, req, res, 'handover')),
   // Сделка: этап (доска, отказ), варианты техники для брони, подтверждение брони клиенту
   'POST /api/staff/requests/stage': signedIn(requestStage),
+  'POST /api/staff/requests/cancel-keep': signedIn(requestCancelKeep),
   'GET /api/staff/requests/deal': signedIn(requestDealOptions),
   'GET /api/staff/requests/links': signedIn(requestLinksRoute),
   'POST /api/staff/requests/link': signedIn(requestLinkSave),
