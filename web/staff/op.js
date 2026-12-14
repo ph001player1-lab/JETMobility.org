@@ -58,6 +58,13 @@
     // Язык интерфейса: на нём сервер и ИИ пишут предупреждения и описания
     const lang = () => (['en', 'ru', 'th'].includes(ctx.lang()) ? ctx.lang() : 'en');
     const dm = (iso) => (iso ? `${String(iso).slice(8, 10)}.${String(iso).slice(5, 7)}` : '');
+    // Сегодня по Бангкоку (YYYY-MM-DD)
+    const bkkToday = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+    // Когда вернут: дата, по которой портал считает просрочку (с учётом продления), иначе — дата аренды
+    const rentEnd = (car) => {
+      const end = String(car?.until || car?.holder?.to || '').slice(0, 10);
+      return /^\d{4}-\d{2}-\d{2}$/.test(end) ? end : null;
+    };
     const vehicles = () => (ctx.vehicles() || []).filter((v) => v.id);
     // Агент вне офиса: бронь — только свободной техники (сначала даты, потом список), только свои клиенты
     const external = () => Boolean(ctx.external?.());
@@ -366,16 +373,38 @@
         return '';
       }
       const rank = ({ car }) => (sort === 'rent' ? (car?.status === 'rent' ? 0 : 1) : sort === 'free' ? (car?.status === 'free' ? 0 : car?.status === 'service' ? 2 : 1) : 0);
-      list.sort((a, b) => rank(a) - rank(b) || vName(a.v).localeCompare(vName(b.v)));
+      // Аренды — по сроку возврата: просроченные, сегодня, дальше по дате, без даты — в конце
+      const today = bkkToday();
+      const due = ({ car }) => {
+        if (car?.status !== 'rent') return [3, ''];
+        const end = rentEnd(car);
+        if (car.overdue || (end && end < today)) return [0, end || ''];
+        return end ? [1, end] : [2, ''];
+      };
+      const byDue = (a, b) => {
+        if (sort !== 'rent') return 0;
+        const [ga, da] = due(a); const [gb, db] = due(b);
+        return ga - gb || (da < db ? -1 : da > db ? 1 : 0);
+      };
+      list.sort((a, b) => rank(a) - rank(b) || byDue(a, b) || vName(a.v).localeCompare(vName(b.v)));
       if (!list.length) return `<p class="muted jr-small">${esc(t('op.vehicleNone'))}</p>`;
-      return list.slice(0, 8).map(({ v, car }) => `<button type="button" class="pick-item" data-op-vpick="${v.id}">
+      // Все аренды, а не первые 8: рамка прокручивается; сверху — сколько их и что можно искать по номеру
+      const head = !q && sort === 'rent' ? `<p class="muted jr-small op-vcount">${esc(t('op.rentCount', { n: list.length }))}</p>` : '';
+      return head + list.slice(0, 60).map(({ v, car }) => `<button type="button" class="pick-item" data-op-vpick="${v.id}">
           <span>${vIcon(v)} <b>${esc(vName(v))}</b> <span class="muted">${esc(v.plate)}</span></span>
           <span class="pick-badges">${carBadge(car)}</span></button>`).join('');
     }
     function carBadge(car) {
       if (!car) return '';
       const who = car.renter?.name ? ` · ${esc(car.renter.name)}` : '';
-      if (car.status === 'rent') return `<span class="pill pill--rent">${esc(t('op.st.rent', { to: dm(car.holder?.to || car.freeFrom) }))}${who}</span>`;
+      if (car.status === 'rent') {
+        const end = rentEnd(car);
+        const today = bkkToday();
+        const text = car.overdue || (end && end < today) ? (end ? t('op.st.overdue', { to: dm(end) }) : t('op.st.overdueNoDate'))
+          : end === today ? t('op.st.today')
+            : end ? t('op.st.rent', { to: dm(end) }) : t('op.st.rentNoDate');
+        return `<span class="pill pill--rent">${esc(text)}${who}</span>`;
+      }
       if (car.status === 'reserve' || car.holder?.kind === 'reserve') return `<span class="pill pill--reserve">${esc(t('op.st.reserve', { from: dm(car.holder?.from) }))}${who}</span>`;
       if (car.status === 'service') return `<span class="pill pill--service">${esc(t('op.st.service'))}</span>`;
       return `<span class="pill pill--free">✓ ${esc(t('op.st.free'))}</span>`;
@@ -497,7 +526,8 @@
     }
     function statusLine(p) {
       if (!p.holder) return '';
-      return `<p class="muted jr-small">${p.holder.kind === 'rent' ? '🔴' : '🟠'} ${esc(t(p.holder.kind === 'rent' ? 'op.inRent' : 'op.booked', { to: dm(p.holder.to), from: dm(p.holder.from), name: p.renter?.name || '' }))}</p>`;
+      const key = p.holder.kind === 'rent' ? (p.holder.to ? 'op.inRent' : 'op.inRentNoDate') : 'op.booked';
+      return `<p class="muted jr-small">${p.holder.kind === 'rent' ? '🔴' : '🟠'} ${esc(t(key, { to: dm(p.holder.to), from: dm(p.holder.from), name: p.renter?.name || '' }))}</p>`;
     }
 
     function moneyRows(path, list, label) {
@@ -650,8 +680,6 @@
         <div class="dc-grid">${fld(t('op.paidNow'), inp('paid', f.paid, 'inputmode="numeric" placeholder="฿"'))}${fld(t('op.method'), paySel('payMethod', f.payMethod))}</div>`;
     }
 
-    // Сегодня по Бангкоку (YYYY-MM-DD)
-    const bkkToday = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
 
     /**
      * Бронь: даты, цена, залог, как заплатит клиент, как получит технику (доставка — цена, время, адрес),
