@@ -4451,6 +4451,8 @@ body.gm-incity .as-dockbar { display: none; }
 .rq-stag { display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; vertical-align: middle; }
 .rq-stag--staff { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); }
 .rq-stag--agent { background: color-mix(in srgb, var(--tickets) 16%, transparent); color: var(--tickets); }
+.rq-sender--test { background: color-mix(in srgb, var(--warn) 12%, transparent); }
+.rq-stag--test { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
 .rqc.rqc--staff { border-left-style: dashed; border-left-color: var(--muted); }
 .mcrm-c.mcrm-c--staff { border-style: dashed; border-color: color-mix(in srgb, var(--muted) 55%, var(--line)); box-shadow: none; }
 /* Значки WhatsApp / Telegram (logos.js) */

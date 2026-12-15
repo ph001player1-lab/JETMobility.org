@@ -80,3 +80,58 @@ test('диалог сотрудника с ботом не попадает в �
   assert.equal(sender.isStaffDialog({ chat_key: 'wa:66810009003', channel: 'whatsapp' }), true);
   assert.equal(sender.isStaffDialog({ chat_key: 'wa:66810007777', channel: 'whatsapp' }), false);
 });
+
+test('«тест»: слова команды и только цифра', () => {
+  for (const w of ['тест', 'Тест!', 'test', '/test', 'тест бота', 'Test bot']) assert.equal(sender.isTestStart(w), true, w);
+  for (const w of ['тестовый', 'test drive', 'стоп тест']) assert.equal(sender.isTestStart(w), false, w);
+  for (const w of ['стоп тест', 'Stop test', 'тест стоп']) assert.equal(sender.isTestStop(w), true, w);
+  for (const w of ['2', '2.', ' 3) ', '1️⃣', '🔟']) assert.equal(sender.isBareNumber(w), true, w);
+  for (const w of ['22 января', '2 шлема', 'где ключи']) assert.equal(sender.isBareNumber(w), false, w);
+});
+
+test('«тест»: 2 часа, заявки с отметкой «🧪 Тест», старые заявки сотрудника не подхватываются', async () => {
+  const who = { channel: 'whatsapp', phone: '+66810009001', chatId: '66810009001@s.whatsapp.net' };
+  // Старый вопрос сотрудника до теста
+  const old = db.createRequest({ channel: 'whatsapp', clientPhone: '+66810009001', clientChatId: who.chatId, clientName: 'Rider', kind: 'question', comment: '2' });
+  sender.markRequestSender(old.id, { kind: 'staff', note: 'Test courier · Test Rider' });
+  db.raw.prepare("UPDATE requests SET created_at = ? WHERE id = ?").run(new Date(Date.now() - 3600 * 1000).toISOString(), old.id);
+  assert.equal(sender.clientTestOf(who), null);
+  const t = sender.startClientTest(who);
+  assert.ok(Date.parse(t.until) - Date.now() > 1.9 * 3600 * 1000);
+  assert.ok(sender.clientTestOf({ channel: 'whatsapp', phone: '0810009001' }), 'тот же номер в другой записи');
+  // Заявка в тесте — с отметкой «🧪 Тест»
+  const req = db.createRequest({ channel: 'whatsapp', clientPhone: '+66810009001', clientChatId: who.chatId, clientName: 'Rider', kind: 'booking', model: 'Honda ADV 350', dateFrom: '2027-01-08', dateTo: '2027-01-29', vehicleType: 'bike' });
+  const r = sender.withSender(db.getRequest(req.id));
+  assert.equal(r.sender, 'staff');
+  // Номер отмечен кнопкой «Это сотрудник» выше — имя из заявки
+  assert.match(r.sender_note, /^🧪 Тест · Rider$/);
+  assert.equal(sender.isTestRequest(r), true);
+  assert.equal(sender.isStaffRequest(r), true);
+  assert.equal(sender.isTestRequest(db.getRequest(old.id)), false);
+  // В тесте — только заявки теста; вне теста — без тестовых
+  const test = sender.clientTestOf(who);
+  assert.equal(sender.sameMode(db.getRequest(old.id), test), false);
+  assert.equal(sender.sameMode(r, test), true);
+  assert.equal(sender.sameMode(r, null), false);
+  assert.equal(sender.sameMode(db.getRequest(old.id), null), true);
+  const since = new Date(Date.now() - 86400000).toISOString();
+  assert.equal(db.openRequestForClient(who.chatId, '+66810009001', since, { skipTest: true }).id, old.id);
+  assert.equal(db.openRequestForClient(who.chatId, '+66810009001', since).id, req.id);
+  // Повторный «тест» продлевает, но начало теста то же
+  assert.equal(sender.startClientTest(who).since, t.since);
+  assert.equal(sender.stopClientTest(who), true);
+  assert.equal(sender.clientTestOf(who), null);
+  assert.equal(sender.stopClientTest(who), false);
+  // После теста новая заявка — обычная отметка сотрудника
+  const after = db.createRequest({ channel: 'whatsapp', clientPhone: '+66810009001', clientChatId: who.chatId, clientName: 'Rider', kind: 'question', comment: 'где ключи' });
+  assert.equal(sender.withSender(db.getRequest(after.id)).sender_note, 'Rider');
+});
+
+test('«тест» в Telegram — по чату', () => {
+  const who = { channel: 'telegram', chatId: 700001 };
+  sender.startClientTest(who);
+  assert.ok(sender.clientTestOf({ channel: 'telegram', chatId: '700001' }));
+  const req = db.createRequest({ channel: 'telegram', clientChatId: '700001', clientName: 'Rider', kind: 'question', comment: 'need a bike' });
+  assert.equal(sender.isTestRequest(sender.withSender(db.getRequest(req.id))), true);
+  sender.stopClientTest(who);
+});

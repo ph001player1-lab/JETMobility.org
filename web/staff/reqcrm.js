@@ -105,21 +105,30 @@
       if (a.issue && (r.deal?.booking?.state === 'active' || ['work', 'booked', 'confirmed'].includes(r.stage))) out.push(`<button type="button" class="btn btn--small" data-rq-issue="${r.id}">🔑 ${esc(t('rq.issue'))}</button>`);
       if (a.resolve) out.push(`<button type="button" class="btn btn--small btn--primary" data-rq-resolve="${r.id}">✅ ${esc(t('rq.resolve'))}</button>`);
       if (a.lose && r.sender !== 'staff') out.push(`<button type="button" class="btn btn--small btn--danger-text" data-rq-lose="${r.id}">✖ ${esc(t('rq.lose'))}</button>`);
-      if (a.sender) out.push(r.sender === 'staff'
+      // Заявка из теста бота («🧪 Тест») — номер сотрудника не переводим в клиенты
+      if (a.sender && !isTest(r)) out.push(r.sender === 'staff'
         ? `<button type="button" class="btn btn--small" data-rq-sender="client" data-id="${r.id}">🙋 ${esc(t('rq.isClient'))}</button>`
         : `<button type="button" class="btn btn--small" data-rq-sender="staff" data-id="${r.id}">👷 ${esc(t('rq.isStaff'))}</button>`);
       if (a.reopen) out.push(`<button type="button" class="btn btn--small" data-rq-reopen="${r.id}">↩ ${esc(t('rq.reopen'))}</button>`);
       return out.length ? `<div class="req__actions rq-actions">${out.join('')}</div>` : '';
     }
 
+    /** Заявка из теста бота: сотрудник писал боту как клиент (отметка «🧪 Тест · …») */
+    const isTest = (r) => r.sender === 'staff' && String(r.senderNote || '').startsWith('🧪');
+
     /** Пишет сотрудник («👷», не клиент — в клиентские цифры не идёт) или агент («🤝») */
     function senderLine(r) {
       if (r.sender !== 'staff' && r.sender !== 'agent') return '';
+      // Сотрудник проверял бота как клиент («тест»): только в портале, не в группе и не в цифрах
+      if (isTest(r)) {
+        const who = String(r.senderNote || '').replace(/^🧪[^·]*·?\s*/u, '');
+        return `<div class="rq-sender rq-sender--test">🧪 <b>${esc(t('rq.fromTest'))}</b>${who ? ` · ${esc(who)}` : ''} <span class="muted">— ${esc(t('rq.fromTestHint'))}</span></div>`;
+      }
       const note = r.senderNote ? ` · ${esc(r.senderNote)}` : '';
       return `<div class="rq-sender rq-sender--${r.sender}">${r.sender === 'staff' ? `👷 <b>${esc(t('rq.fromStaff'))}</b>${note} <span class="muted">— ${esc(t('rq.fromStaffHint'))}</span>` : `🤝 <b>${esc(t('rq.fromAgent'))}</b>${note}`}</div>`;
     }
     /** Метка на маленькой карточке (доска, телефон) */
-    const senderTag = (r) => (r.sender === 'staff' ? `<span class="rq-stag rq-stag--staff">👷 ${esc(t('rq.staffTag'))}</span>` : r.sender === 'agent' ? `<span class="rq-stag rq-stag--agent">🤝 ${esc(t('rq.agentTag'))}</span>` : '');
+    const senderTag = (r) => (isTest(r) ? `<span class="rq-stag rq-stag--test">🧪 ${esc(t('rq.testTag'))}</span>` : r.sender === 'staff' ? `<span class="rq-stag rq-stag--staff">👷 ${esc(t('rq.staffTag'))}</span>` : r.sender === 'agent' ? `<span class="rq-stag rq-stag--agent">🤝 ${esc(t('rq.agentTag'))}</span>` : '');
 
     /** Всё сделочное в карточку заявки (между данными заявки и «взять / комментарий») */
     const cardBlock = (r) => `${senderLine(r)}${pipeline(r)}${dealBlock(r)}${buttons(r)}`;

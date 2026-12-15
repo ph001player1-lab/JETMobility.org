@@ -114,8 +114,11 @@ export function withSender(r) {
   let who = null;
   try { who = senderOfRequest(r); } catch (err) { console.error(`Request #${r.id}: sender check failed:`, err.message); }
   if (!who) return r;
+  // Сотрудник проверяет бота как клиент («тест») — заявка с отметкой «🧪 Тест»
+  const test = who.kind === 'staff' && clientTestOf({ channel: r.channel, phone: r.client_phone, chatId: r.client_chat_id });
+  if (test) who = { ...who, note: [TEST_MARK, who.note || who.name].filter(Boolean).join(' · ') };
   markRequestSender(r.id, who);
-  console.log(`Request #${r.id}: written by ${who.kind} (${who.how})`);
+  console.log(`Request #${r.id}: written by ${who.kind} (${who.how})${test ? ', test' : ''}`);
   return { ...r, sender: who.kind, sender_note: String(who.note || who.name || '').slice(0, 120) || null };
 }
 
@@ -158,3 +161,63 @@ export function isStaffDialog(d) {
 
 /** Заявка от сотрудника (не клиентская): в отчётах, воронке, CRM её не считаем */
 export const isStaffRequest = (r) => r?.sender === 'staff';
+
+/* ------------------------------------- 🧪 Тест: сотрудник говорит с ботом как клиент */
+
+/*
+ * Сотрудник пишет боту «тест» — 2 часа бот говорит с ним как с клиентом (меню, даты, модели, ИИ);
+ * «стоп тест» — раньше. Заявки из теста — с отметкой «🧪 Тест · …»: только в портале (не в группы),
+ * не в клиентских цифрах (это заявки сотрудника) и не держат машину. Старые заявки сотрудника
+ * тест не трогает, а заявки теста потом не подхватывают его обычные сообщения.
+ */
+export const TEST_MARK = '🧪 Тест';
+export const TEST_HOURS = 2;
+const TEST_START = /^\s*\/?(?:тест|test|ทดสอบ|测试)(?:\s+(?:бота|bot))?\s*[!.]*\s*$/i;
+const TEST_STOP = /^\s*\/?(?:стоп\s*тест|тест\s*стоп|stop\s*test|test\s*stop|หยุดทดสอบ|停止测试)\s*[!.]*\s*$/i;
+export const isTestStart = (text) => TEST_START.test(String(text || ''));
+export const isTestStop = (text) => TEST_STOP.test(String(text || ''));
+
+// Только цифра (ответ на меню клиента) — от сотрудника это не вопрос команде
+export const isBareNumber = (text) => /^\s*(?:\d{1,2}|🔟|\d\uFE0F?\u20E3)\s*[.)]?\s*$/u.test(String(text || ''));
+
+const testKeyOf = (who) => {
+  const key = contactKey(who?.channel, { phone: who?.phone || null, chatId: who?.channel === 'telegram' ? (who?.telegramId ?? who?.chatId) : who?.chatId });
+  return key ? `client_test:${who.channel}:${key}` : null;
+};
+
+/** Идёт ли тест у этого контакта: { since, until } или null. who: { channel, phone, chatId } */
+export function clientTestOf(who) {
+  const key = testKeyOf(who);
+  if (!key) return null;
+  let v = null;
+  try { v = JSON.parse(db.getSetting(key) || 'null'); } catch { v = null; }
+  return v?.until && Date.parse(v.until) > Date.now() ? v : null;
+}
+
+/** Начать тест (или продлить на 2 часа): { since, until } */
+export function startClientTest(who, hours = TEST_HOURS) {
+  const key = testKeyOf(who);
+  if (!key) throw new Error('no_contact');
+  const since = clientTestOf(who)?.since || nowIso();
+  const v = { since, until: new Date(Date.now() + hours * 3600 * 1000).toISOString() };
+  db.setSetting(key, JSON.stringify(v));
+  return v;
+}
+
+/** Закончить тест; true — тест шёл */
+export function stopClientTest(who) {
+  const key = testKeyOf(who);
+  if (!key) return false;
+  const was = Boolean(clientTestOf(who));
+  db.setSetting(key, '');
+  return was;
+}
+
+/** Заявка из теста сотрудника */
+export const isTestRequest = (r) => r?.sender === 'staff' && String(r?.sender_note || '').startsWith(TEST_MARK);
+
+/**
+ * Подходит ли заявка разговору: в тесте — только заявки этого теста (не старые вопросы сотрудника),
+ * вне теста — любые, кроме тестовых. test — clientTestOf(…)
+ */
+export const sameMode = (r, test) => (test ? String(r?.created_at || '') >= test.since : !isTestRequest(r));

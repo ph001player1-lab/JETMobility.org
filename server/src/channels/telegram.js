@@ -7,8 +7,8 @@ import * as db from '../db.js';
 import { escapeHtml } from '../format.js';
 import { tg, sendMessage, sendPhoto, inlineKeyboard, answerCallback, downloadFile } from '../telegram/api.js';
 import { sttConfigured, transcribe } from '../stt.js';
-import { handleClientText, handleClientChoice, isCommandText, mediaForManager, staffMessage } from '../client.js';
-import { senderOf } from '../staffSender.js';
+import { handleClientText, handleClientChoice, isCommandText, mediaForManager, staffMessage, staffTestCommand } from '../client.js';
+import { senderOf, clientTestOf, isTestStart, isTestStop } from '../staffSender.js';
 import { collectBurst, flushBurst } from '../burst.js';
 import { inChatOrder } from '../chatQueue.js';
 import { logClientIn, logOut, heldBy, noteTranscript, attachImageLater } from '../botChats.js';
@@ -158,14 +158,20 @@ export async function handleTelegramPrivateMessage(msg) {
   // Сотрудник (курьер, механик…) пишет боту — коротко, без продаж и без охранника (staffSender.js)
   let staff = null;
   try { staff = senderOf({ channel: 'telegram', chatId: msg.chat.id, telegramId: msg.from?.id }); } catch (err) { console.error(`Telegram: staff check of ${chat.key} failed:`, err.message); }
-  if (staff?.kind === 'staff') {
+  // «тест» — 2 часа бот говорит с сотрудником как с клиентом (меню, даты, модели), «стоп тест» — раньше
+  const testing = staff?.kind === 'staff' && Boolean(clientTestOf({ channel: 'telegram', chatId: msg.chat.id }));
+  if (staff?.kind === 'staff' && !media && (isTestStart(msg.text) || isTestStop(msg.text))) {
+    await flushBurst(chat.key, true);
+    return inChatOrder(chat.key, () => staffTestCommand(chat, msg.text));
+  }
+  if (staff?.kind === 'staff' && !testing) {
     if (['photo', 'video', 'document', 'location'].includes(media) && await mediaForManager(chat, { media, caption: msg.caption || '', image })) return undefined;
     return inChatOrder(chat.key, () => staffMessage(chat, msg.text || msg.caption || spoken || (media ? `📎 ${media}` : ''), staff));
   }
   // 🛡 Охранник: робот, попытка взломать бота или выведать чужие данные — бот молчит, решает админ
-  // Голосовое — проверяем слова расшифровки, как обычный текст
+  // Голосовое — проверяем слова расшифровки, как обычный текст. Сотрудника в тесте не проверяет
   const guardText = spoken ? String(spoken).trim() : media ? '' : String(msg.text || '').trim();
-  if (await guardIntake(chat.key, { text: guardText })) return undefined;
+  if (!testing && await guardIntake(chat.key, { text: guardText })) return undefined;
   // Несколько сообщений подряд — один ответ на все (burst.js); команды, номер, голосовое — сразу,
   // но сначала ответ на уже накопленное (мы уже в очереди этого чата — отвечаем без очереди)
   const text = String(msg.text || '').trim();

@@ -115,3 +115,11 @@ test('новая невзятая заявка: untakenNew — только кл
   db.takeRequest(r.id, 'portal:lena@test.dev', 'Lena');
   assert.equal(untakenNew(db.getRequest(r.id)), false, 'взятая — уже не «новая»');
 });
+
+test('заявка сотрудника (и его «🧪 Тест») машину не держит', () => {
+  const staff = make({ sender: 'staff', senderNote: '🧪 Тест · Test Rider' });
+  const client = make();
+  const set = holds();
+  assert.equal(set.has(staff.id), false);
+  assert.equal(set.has(client.id), true);
+});

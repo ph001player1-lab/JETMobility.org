@@ -159,7 +159,8 @@ export function dealOf(r, ctx) {
  * «Завершена» — не держат. Снимок парка не нужен (этап «в аренде / завершена» тут не важен).
  */
 export function holdingRequests() {
-  const list = db.listActiveRequests().filter((r) => r.model && r.date_from && r.date_to && r.kind !== 'question' && !r.merged_into);
+  // Заявки сотрудников (и его «🧪 Тест») машину не держат: это не клиент
+  const list = db.listActiveRequests().filter((r) => r.model && r.date_from && r.date_to && r.kind !== 'question' && !r.merged_into && r.sender !== 'staff');
   if (!list.length) return [];
   const ctx = {
     bookings: bookingsByRequest(), contracts: contractsByRequest(), holders: new Map(), renting: new Set(), snapOk: false, snapAt: null,

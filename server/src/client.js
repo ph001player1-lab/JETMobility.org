@@ -38,7 +38,7 @@ import { placeBooking, questionToOpen, mediaToOpen, openRequestOf, sameBooking, 
 import { draftCodeIn, draftByCode, claimDraft } from './siteDrafts.js';
 import { g } from './groupTexts.js';
 import { markStage } from './dialogs.js';
-import { markRequestSender } from './staffSender.js';
+import { markRequestSender, isTestStart, isTestStop, isBareNumber, startClientTest, stopClientTest, TEST_HOURS } from './staffSender.js';
 
 // В списке WhatsApp максимум 10 строк: 9 моделей + «Помогите выбрать»
 const MAX_MODEL_OPTIONS = 9;
@@ -1040,9 +1040,47 @@ async function handOver(chat, lang, reply, note, keep = null) {
  * Открытая заявка — сообщение в неё (без ответа: сотрудник знает, что его читают);
  * нет — новая заявка с отметкой «👷 Сотрудник» и короткий ответ «Принято, передал команде»
  */
+const staffLang = (chat, said) => normalizeLanguage(/[а-яё]/i.test(said) ? 'ru' : /[\u0e00-\u0e7f]/.test(said) ? 'th' : /[\u4e00-\u9fff]/.test(said) ? 'zh' : chatLanguage(chat) || 'en');
+
+/**
+ * 🧪 Сотрудник проверяет бота как клиент: «тест» — 2 часа бот говорит с ним как с клиентом
+ * (меню, даты, модели, ИИ), «стоп тест» — раньше (staffSender.js). true — это была команда теста.
+ * Для WhatsApp и Telegram: chat — как для handleClientText
+ */
+export async function staffTestCommand(chat, text) {
+  const said = String(text || '').trim();
+  const start = isTestStart(said);
+  if (!start && !isTestStop(said)) return false;
+  const who = whoOfChat(chat);
+  const lang = staffLang(chat, said);
+  // Начинаем с чистого листа: старое меню и шаг разговора — не в счёт
+  db.clearSession(chat.key);
+  chat.onTestReset?.();
+  if (chat.ui) chat.ui.allowRepeat = true;
+  if (!start) {
+    stopClientTest(who);
+    console.log(`Staff ${chat.key}: client test stopped`);
+    await chat.ui.send(t(lang, 'staff_test_off'));
+    return true;
+  }
+  startClientTest(who);
+  // Язык — как у клиента: по слову «тест» (кириллица, тайский, китайский); латиница — бот спросит
+  if (!chatLanguage(chat) && /[а-яё\u0e00-\u0e7f\u4e00-\u9fff]/i.test(said)) db.setChatLanguage(chat.key, lang);
+  console.log(`Staff ${chat.key}: client test started`);
+  await chat.ui.send(t(lang, 'staff_test_on', { hours: TEST_HOURS }));
+  await startFlow(chat);
+  return true;
+}
+
 export async function staffMessage(chat, text, who) {
   const said = String(text || '').trim();
-  const lang = normalizeLanguage(/[а-яё]/i.test(said) ? 'ru' : /[\u0e00-\u0e7f]/.test(said) ? 'th' : /[\u4e00-\u9fff]/.test(said) ? 'zh' : chatLanguage(chat) || 'en');
+  const lang = staffLang(chat, said);
+  // Только цифра (ответ на старое меню клиента) — не вопрос команде: подсказка, заявку не создаём
+  if (isBareNumber(said)) {
+    console.log(`Staff ${chat.key}: bare number — hint, no request`);
+    await chat.ui.send(t(lang, 'staff_hint'));
+    return undefined;
+  }
   const open = await questionToOpen(whoOfChat(chat), said).catch((err) => { console.error(`Staff ${chat.key}: not added to the open request:`, err.message); return null; });
   if (open) {
     if (!open.sender) markRequestSender(open.id, who);

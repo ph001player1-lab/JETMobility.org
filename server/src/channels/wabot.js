@@ -60,6 +60,11 @@ export function pickChoice(chatKey, text) {
   return { action: String(found.id).slice(0, at), value: String(found.id).slice(at + 1) };
 }
 
+/** Забыть меню чата целиком (сотрудник начал или закончил «тест») */
+export function clearChoices(chatKey) {
+  q.del.run(chatKey);
+}
+
 /** Номера фото моделей (pick:…) больше не действуют; обычное меню не трогаем */
 export function clearPickSet(chatKey) {
   const row = q.get.get(chatKey);

@@ -30,6 +30,7 @@ import { noteInWaGroup, imageInWaGroup, htmlToWa } from './wabot.js';
 import { refreshStaffMessage, noteInTgGroup, imageInTgGroup, publishRequest } from './staff.js';
 import { imageMime } from './chatMedia.js';
 import { requestLead, markWaiting, untakenNew } from './leadRoute.js';
+import { clientTestOf, sameMode, isTestRequest } from './staffSender.js';
 
 const OPEN_DAYS = 30;
 const OPEN_STAGES = new Set(['new', 'work', 'booked', 'confirmed']);
@@ -114,7 +115,9 @@ async function stagesOf(rows) {
 /** Заявки этого клиента за 30 дней (не в архиве, не объединённые), новые первыми — с этапом */
 export async function clientRequests(who, { exceptId = null } = {}) {
   const since = new Date(Date.now() - OPEN_DAYS * 86400000).toISOString();
-  const rows = q.recent.all(since).filter((r) => r.id !== Number(exceptId) && sameClient(r, who));
+  // Сотрудник проверяет бота («тест»): только заявки этого теста; вне теста тестовые не берём (staffSender.js)
+  const test = who?.channel ? clientTestOf(who) : null;
+  const rows = q.recent.all(since).filter((r) => r.id !== Number(exceptId) && sameClient(r, who) && sameMode(r, test));
   const stages = await stagesOf(rows);
   return rows.map((r) => ({ ...r, stage: stages.get(r.id) || 'new' }));
 }
@@ -137,6 +140,8 @@ export function bookingLine(r) {
 /** В группы: строка о том, что случилось, — ответом на карточку заявки; карточка Telegram обновляется */
 export async function announce(request, line, { withCard = true } = {}) {
   const r = db.getRequest(request.id) || request;
+  // Заявка из теста сотрудника — только в портале
+  if (isTestRequest(r)) return;
   const card = withCard ? `\n\n${formatStaffRequest(r)}` : '';
   let posted = false;
   try {
@@ -311,8 +316,8 @@ export async function mediaToOpen(open, { what, caption = '', images = [] }) {
     markWaiting(lead.chatKey, open.id);
     return;
   }
-  // Заявку ещё никто не взял — фото и файлы только в портале (карточка уже в группе)
-  if (untakenNew(open)) return;
+  // Заявку ещё никто не взял — фото и файлы только в портале (карточка уже в группе); тест — тоже
+  if (untakenNew(open) || isTestRequest(open)) return;
   await announce(open, g('merge.mediaGroup', { id: open.id, text }), { withCard: false });
   const r = db.getRequest(open.id) || open;
   for (const image of images.slice(0, 10)) {

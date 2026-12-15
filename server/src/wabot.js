@@ -26,10 +26,10 @@ import { config } from './config.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can, roleOf } from './roles.js';
 import * as db from './db.js';
-import { handleClientText, handleClientChoice, isRestartText, isCommandText, answerInThread, tWork, hoursNote, withHours, modelOfCaption, pickByReply } from './client.js';
+import { handleClientText, handleClientChoice, isRestartText, isCommandText, answerInThread, tWork, hoursNote, withHours, modelOfCaption, pickByReply, staffTestCommand } from './client.js';
 import { collectBurst, flushBurst } from './burst.js';
 import { aiReady } from './botAi.js';
-import { wabotUi, pickChoice } from './channels/wabot.js';
+import { wabotUi, pickChoice, clearChoices } from './channels/wabot.js';
 import { formatStaffRequest, formatShortDate, escapeHtml } from './format.js';
 import { t, normalizeLanguage } from './i18n.js';
 import { g, useRequestsLang } from './groupTexts.js';
@@ -43,7 +43,7 @@ import { marketingSettings, saveSettings as saveMarketingSettings, chatRefOf } f
 import { onRequestTaken, refreshStaffMessage, getStaffChatId, sendToStaffGroup, publishRequest } from './staff.js';
 import { questionToOpen, botNote } from './requestMerge.js';
 import { chatLead, clientWaits, untakenNew } from './leadRoute.js';
-import { senderOf, markRequestSender } from './staffSender.js';
+import { senderOf, markRequestSender, clientTestOf, sameMode, isTestRequest, isBareNumber } from './staffSender.js';
 import { enqueueReport, drainOutbox, waitsForBot, outboxSize } from './waOutbox.js';
 
 export const wabotConfigured = Boolean(config.internal.secret);
@@ -504,9 +504,11 @@ export const wordOf = (r, acc = false) => g(r?.kind === 'question' ? (acc ? 'wor
 
 /** Открытое обращение клиента: заявка или вопрос — новые или взятые за последние 3 дня */
 function openThread(c) {
-  const since = new Date(Date.now() - OPEN_DAYS * 86400000).toISOString();
-  const request = db.openRequestForClient(c.jid, c.phone ? `+${c.phone}` : null, since);
-  return request ? { request } : null;
+  // Сотрудник проверяет бота («тест») — только заявки этого теста; вне теста тестовые не берём
+  const test = clientTestOf({ channel: 'whatsapp', phone: c.phone, chatId: c.jid });
+  const since = test?.since || new Date(Date.now() - OPEN_DAYS * 86400000).toISOString();
+  const request = db.openRequestForClient(c.jid, c.phone ? `+${c.phone}` : null, since, { skipTest: !test });
+  return request && sameMode(request, test) ? { request } : null;
 }
 
 /**
@@ -560,6 +562,12 @@ async function forwardToGroup(c, thread, body, { bot = '', note = '', human = fa
   // Через 30 рабочих минут без «Беру» — одна строка в группу (leadRoute.js). first — вложение
   // самой заявки (идёт следом за карточкой)
   const current = db.getRequest(thread.request.id) || thread.request;
+  // Заявка из теста сотрудника («тест») — только в портале
+  if (isTestRequest(current)) {
+    if (note) botNote(current.id, g('merge.questionNote', { text: String(note).trim().slice(0, 300) }));
+    console.log(`WhatsApp bot: ${c.key} wrote to test request #${current.id} — not sent to the group`);
+    return;
+  }
   if (!first && untakenNew(current)) {
     if (note) botNote(current.id, g('merge.questionNote', { text: String(note).trim().slice(0, 300) }));
     console.log(`WhatsApp bot: ${c.key} wrote to new request #${current.id} — nobody took it yet, the message stays in the portal`);
@@ -734,6 +742,14 @@ const staffOf = (c) => {
  */
 async function staffInbound(c, ui, body, who) {
   const text = String(body.text || '').trim();
+  // Только цифра или ответ на старое меню клиента — не вопрос команде: подсказка «напишите «тест»»,
+  // заявку не создаём и в группу не шлём
+  if (!body.media && text && (isBareNumber(text) || pickChoice(c.key, text))) {
+    console.log(`WhatsApp bot: staff ${c.key} answered a menu — hint, no request`);
+    ui.allowRepeat = true;
+    await ui.send(t(normalizeLanguage(messageLang(text) || db.getChatLanguage(c.key) || 'en'), 'staff_hint'));
+    return undefined;
+  }
   const thread = openThread(c);
   if (thread) {
     if (!thread.request.sender) markRequestSender(thread.request.id, who);
@@ -783,15 +799,21 @@ async function handleClient(c, rawBody) {
     managerOption: true,
     // Новая заявка: клиент только что получил её номер — статус «ждёт менеджера» не повторяем
     afterRequest: (request) => db.setSetting(`wa_status:${c.key}`, statusSignature(request)),
+    // Сотрудник начал или закончил «тест»: старое меню не в счёт
+    onTestReset: () => clearChoices(c.key),
     onManager: async (lang, ai = {}) => ui.send(await askManager(c, lang, ai))
   };
   const text = String(body.text || '').trim();
   // Ответ на фото модели: «хочу этот», «беру», 👍 — точный выбор; вопрос про неё — ИИ знает, про какую
   chat.repliedTo = repliedModel(c, body);
   try {
-    // Сотрудник (курьер, механик…) — коротко, без продаж
+    // Сотрудник (курьер, механик…) — коротко, без продаж. «тест» — 2 часа бот говорит с ним как с
+    // клиентом (меню, даты, модели), «стоп тест» — раньше (staffSender.js)
     const staff = staffOf(c);
-    if (staff) return await staffInbound(c, ui, body, staff);
+    if (staff) {
+      if (!body.media && await staffTestCommand(chat, text)) return undefined;
+      if (!clientTestOf({ channel: 'whatsapp', phone: c.phone, chatId: c.jid })) return await staffInbound(c, ui, body, staff);
+    }
     if (chat.repliedTo && await pickByReply(chat, chat.repliedTo, text)) return undefined;
     const choice = text ? pickChoice(c.key, text) : null;
     if (choice) return await handleClientChoice(chat, choice.action, choice.value);

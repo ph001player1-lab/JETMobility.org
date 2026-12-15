@@ -21,7 +21,7 @@ import { todayIso } from './dates.js';
 import { tg, sendMessage, sendPhoto, inlineKeyboard, answerCallback, displayName, parseCommand } from './telegram/api.js';
 import { sendMorningSummary } from './morning.js';
 import { g } from './groupTexts.js';
-import { withSender } from './staffSender.js';
+import { withSender, isTestRequest } from './staffSender.js';
 import { postRequestToWaGroup, noteTakenInWaGroup, noteInWaGroup, wabotSend, wabotSettings, waGroupChosen, markStatusKnown, wordOf } from './wabot.js';
 import { staffNameByTelegram } from './staffUsers.js';
 import { logOut, firstName } from './botChats.js';
@@ -71,6 +71,11 @@ function staffButtons(request) {
 export async function publishRequest(input) {
   // Написал сотрудник или агент — отметка в заявке и в карточке (staffSender.js)
   const request = withSender(input);
+  // Сотрудник проверяет бота («тест») — заявка только в портале, группам не мешаем
+  if (isTestRequest(request)) {
+    console.log(`Request #${request.id}: staff test — not sent to the groups`);
+    return true;
+  }
   // Каждый канал отдельно: не дошла — запоминаем причину (видно в «Обзоре»)
   let inWhatsApp = false;
   if (waGroupChosen()) {

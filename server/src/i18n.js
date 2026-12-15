@@ -278,6 +278,26 @@ const TEXTS = {
     th: 'รับทราบ ส่งต่อให้ทีมแล้ว ✅',
     zh: '收到，已转给团队 ✅'
   },
+  // Сотрудник прислал только цифру (ответ на меню клиента) — заявку не создаём
+  staff_hint: {
+    en: 'You are on the staff list, so the bot doesn\'t show you the client menu. To try the bot as a client, write «test». A question for the team — just write it in words.',
+    ru: 'Вы в списке сотрудников, поэтому бот не показывает вам меню клиента. Чтобы проверить бота как клиент, напишите «тест». Вопрос команде — напишите его словами.',
+    th: 'คุณอยู่ในรายชื่อพนักงาน บอทจึงไม่แสดงเมนูลูกค้า หากต้องการทดลองบอทแบบลูกค้า พิมพ์ «test» ถ้ามีคำถามถึงทีม พิมพ์เป็นข้อความได้เลย',
+    zh: '您在员工名单中，所以机器人不显示客户菜单。要以客户身份测试机器人，请发送「test」。给团队的问题请直接用文字写。'
+  },
+  // «тест»: 2 часа бот говорит с сотрудником как с клиентом
+  staff_test_on: {
+    en: '🧪 Client mode for {hours} hours. The bot talks to you like to a client: menu, dates, models. Requests from the test are only in the portal, marked «🧪 Test»: they don\'t go to the group and don\'t count in reports. To finish earlier, write «stop test».',
+    ru: '🧪 Режим клиента на {hours} часа. Бот говорит с вами как с клиентом: меню, даты, модели. Заявки из теста видны только в портале с отметкой «🧪 Тест»: в группу они не уходят и в отчёты не попадают. Закончить раньше — напишите «стоп тест».',
+    th: '🧪 โหมดลูกค้า {hours} ชั่วโมง บอทจะคุยกับคุณเหมือนลูกค้า: เมนู วันที่ รุ่นรถ คำขอจากการทดสอบจะอยู่ในพอร์ทัลเท่านั้น มีป้าย «🧪 Test» ไม่ส่งเข้ากลุ่มและไม่นับในรายงาน หากต้องการจบก่อน พิมพ์ «stop test»',
+    zh: '🧪 客户模式 {hours} 小时。机器人会像对待客户一样与您对话：菜单、日期、车型。测试中的申请只在门户中显示，标记为「🧪 测试」：不会发到群里，也不计入报告。想提前结束，请发送「stop test」。'
+  },
+  staff_test_off: {
+    en: 'Test finished. The bot answers you as a staff member again.',
+    ru: 'Тест закончен. Бот снова отвечает вам как сотруднику.',
+    th: 'จบการทดสอบแล้ว บอทจะตอบคุณในฐานะพนักงานเหมือนเดิม',
+    zh: '测试结束。机器人将重新以员工身份回复您。'
+  },
   media_forwarded: {
     en: 'Received — passed it to the manager ✅',
     ru: 'Получили, передали менеджеру ✅',

@@ -146,11 +146,13 @@ export function setPostError(id, channel, message) {
 }
 
 /** Открытая заявка клиента WhatsApp: новая или взятая после sinceIso (последняя) */
-export function openRequestForClient(chatId, phone, sinceIso) {
+export function openRequestForClient(chatId, phone, sinceIso, { skipTest = false } = {}) {
+  // skipTest — без заявок из теста сотрудника («🧪 Тест», staffSender.js)
   return db.prepare(`SELECT * FROM requests WHERE channel = 'whatsapp' AND archived_at IS NULL
       AND (client_chat_id = ? OR (? IS NOT NULL AND client_phone = ?))
       AND ((status = 'new' AND created_at >= ?) OR (status = 'taken' AND taken_at >= ?))
-    ORDER BY id DESC LIMIT 1`).get(String(chatId), phone, phone, String(sinceIso), String(sinceIso)) || null;
+      AND (? = 0 OR NOT (COALESCE(sender, '') = 'staff' AND COALESCE(sender_note, '') LIKE '🧪%'))
+    ORDER BY id DESC LIMIT 1`).get(String(chatId), phone, phone, String(sinceIso), String(sinceIso), skipTest ? 1 : 0) || null;
 }
 
 /** Невзятые заявки в группе WhatsApp, пришедшие после sinceIso (для «+» без ответа на карточку) */
