@@ -64,6 +64,31 @@ test('owner «view as manager» sees what the manager sees (no agents)', async (
   assert.ok(!ids(r).some((id) => id.startsWith('head_')));
 });
 
+test('AI money ($) in the panel: owner/admin only, not in «view as», scripts without money', async () => {
+  it.saveAiBot('ledger', { budgetUsd: 1 });
+  it.recordAiUsage({ model: 'claude-opus-5-5', inputTokens: 100000, outputTokens: 10000, purpose: 'ledger', by: null });
+  const r = await robotsFor(owner, worldScope(owner, 'owner'), since);
+  // Итог: весь расход на ИИ за месяц и общий лимит из «Настроек»
+  assert.deepEqual(r.money, { monthUsd: it.aiMonth().usd, limitUsd: it.aiSettings().limitUsd });
+  assert.ok(r.money.monthUsd > 0);
+  const ledger = r.list.find((x) => x.id === 'ledger');
+  assert.deepEqual(ledger.money, { limitUsd: 1, monthUsd: it.aiBotMonth('ledger').usd });
+  assert.ok(ledger.money.monthUsd > 0);
+  // Без своего лимита — 0 («общий» в таблице)
+  assert.equal(r.list.find((x) => x.id === 'head_sales').money.limitUsd, it.aiBotSettings('head_sales').budgetUsd);
+  assert.equal(r.list.find((x) => x.id === 'guard').money, null);
+  assert.equal(r.list.find((x) => x.id === 'observer').money, null);
+  // Расход сотрудников не больше общего итога
+  const sum = r.list.reduce((s, x) => s + (x.money ? x.money.monthUsd : 0), 0);
+  assert.ok(sum <= r.money.monthUsd + 0.01);
+  const m = await robotsFor(manager, worldScope(manager, 'manager'), since);
+  assert.equal(m.money, undefined);
+  assert.ok(m.list.every((x) => x.money === undefined));
+  const va = await robotsFor(owner, { ...worldScope(owner, 'owner', [], true), viewAs: true, full: true }, since);
+  assert.equal(va.money, undefined);
+  assert.ok(va.list.every((x) => x.money === undefined));
+});
+
 test('paused robot is shown dark, fired is not shown', async () => {
   it.saveAiBot('dispatcher', { on: false });
   let r = await robotsFor(owner, worldScope(owner, 'owner'), since);

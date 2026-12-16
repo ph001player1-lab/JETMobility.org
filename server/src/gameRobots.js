@@ -10,7 +10,8 @@
  *   - агентам и инвесторам роботов не показываем (у них свой мир «Игры»);
  *   - действия с деньгами (Счетовод) — только тем, кому видна касса; переписки с
  *     клиентами (Консультант, Охранник) — тем, кому видны заявки;
- *   - стоимость в карточке робота — только владельцу и админу.
+ *   - стоимость в карточке робота и колонки «Лимит/мес» / «Потрачено» в панели — только
+ *     владельцу и админу (и не в «смотреть как»), в долларах.
  *   GET /api/staff/game/robot?id=…&as=…&who=… — карточка робота: что сделал сегодня
  * ============================================================================
  */
@@ -20,7 +21,7 @@ import { robotEvents } from './teamJournal.js';
 import { guardPending } from './botGuard.js';
 import { inspectorItems, inspectorOn } from './inspector.js';
 import { observerStatus } from './journal/observer.js';
-import { aiBotToday, aiBotMonth } from './itSettings.js';
+import { aiBotToday, aiBotMonth, aiBotsMonthUsd, aiBotSettings, aiMonth, aiSettings } from './itSettings.js';
 import { ADMIN_ROLE } from './access.js';
 import { roleOf } from './roles.js';
 import { gameAllowed, gameScope, setRobotsProvider } from './game.js';
@@ -59,12 +60,23 @@ export async function robotsFor(staff, scope, sinceMs, now = Date.now()) {
   if (scope.outsider) return null;
   const agents = seesAgents(staff, scope);
   // Уволенных и ещё не построенных в Игре нет
+  // Деньги на ИИ ($) — только владельцу и админу, не в «смотреть как»: свой лимит (0 — общий) и расход за месяц
+  const spent = isBoss(staff) && !scope.viewAs ? aiBotsMonthUsd(now) : null;
   const list = aiRoster().filter((r) => r.status !== 'vacant' && r.status !== 'fired' && (agents || r.tier !== 'head'))
-    .map(({ id, tier, dept, n, status, budget }) => ({ id, tier, dept, n, status, budget }));
+    .map(({ id, tier, dept, n, status, budget }) => {
+      const out = { id, tier, dept, n, status, budget };
+      if (spent) {
+        const bot = AI_STAFF.find((d) => d.id === id)?.bot;
+        out.money = bot ? { limitUsd: aiBotSettings(bot).budgetUsd, monthUsd: spent[bot] || 0 } : null;
+      }
+      return out;
+    });
   const events = (await robotEvents(sinceMs, now)).filter((e) => robotVisible(e, scope, agents));
   const ob = observerStatus(now);
   return {
     list,
+    // Итог за месяц: весь расход на ИИ (и тот, что не относится ни к одному сотруднику) и общий лимит из «Настроек»
+    ...(spent ? { money: { monthUsd: aiMonth(now).usd, limitUsd: aiSettings().limitUsd } } : {}),
     guard: { held: scope.requests ? guardPending().length : 0 },
     kmwarn: kmWarnPlates(now),
     observer: { link: ob.configured ? ob.link : 'off' },

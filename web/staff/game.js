@@ -1817,14 +1817,16 @@ const TIER_RU = { head: trRu('ИИ-агент'), bot: trRu('ИИ-бот'), scrip
 const RUG_C = [13.2, 13.5];                 // ковёр у дивана: сюда агенты собираются на «Спросить всех»
 const ROBOTS = new Map();                   // id → робот
 const RSEEN = new Set();                    // события роботов, которые уже показали
-const ROBO = { held: 0, kmwarn: new Set(), link: 'off', gather: null };
+const ROBO = { held: 0, kmwarn: new Set(), link: 'off', gather: null, money: null };
 const robotName = (r) => `${ROBOT_INFO[r.id].name}${r.n ? ` ${ROBOT_N[r.n] || ''}` : ''}`;
 const robotLit = (r) => r.status === 'active';
 function robotSay(r, text, sec = 2.6) { if (r && S.anim !== 'off') r.bubble = { text, until: S.rt + sec }; }
 /** Мир прислал роботов: кто есть, их состояние и что сделали; silent — первая загрузка (только запомнить) */
 function applyRobots(R, silent) {
-  if (!R) { ROBOTS.clear(); ROBO.held = 0; ROBO.kmwarn = new Set(); return; }
+  if (!R) { ROBOTS.clear(); ROBO.held = 0; ROBO.kmwarn = new Set(); ROBO.money = null; return; }
   ROBO.held = (R.guard && R.guard.held) || 0;
+  // Деньги на ИИ — сервер присылает только владельцу и админу (не в «смотреть как»)
+  ROBO.money = R.money || null;
   ROBO.kmwarn = new Set((R.kmwarn || []).map(plateKey));
   ROBO.link = (R.observer && R.observer.link) || 'off';
   const ids = new Set();
@@ -1838,7 +1840,7 @@ function applyRobots(R, silent) {
         moving: false, step: 0, seed: rnd(0, 6), look: null, bubble: null, hit: null, headY: 0, co: null, wait: null, q: [], fx: {}, err: false, card: null };
       ROBOTS.set(x.id, r);
     }
-    Object.assign(r, { tier: x.tier, dept: x.dept, n: x.n || null, status: x.status, budget: Boolean(x.budget) });
+    Object.assign(r, { tier: x.tier, dept: x.dept, n: x.n || null, status: x.status, budget: Boolean(x.budget), money: x.money || null });
     // приостановили посреди дела — сразу на место
     if (!robotLit(r) && (r.co || r.path.length)) { r.co = null; r.wait = null; r.q = []; r.path = []; r.x = r.home[0]; r.y = r.home[1]; r.look = null; }
   }
@@ -2084,15 +2086,43 @@ function robotCardHtml(r, x) {
     <span class="gm-pill gm-${st[1]}">${esc(st[0])}</span>${body}${acts ? `<div class="gm-vacts">${acts}</div>` : ''}
     <div class="gm-note2">${trRu('Робот двигается только по записям портала — тем же, что в журнале «Персонала». Нет записи — стоит на месте.')}</div>`;
 }
+/** Доллары для расхода на ИИ: $12, $3.40 */
+const aiUsd = (v) => { const n = Math.round((Number(v) || 0) * 100) / 100; return `$${n % 1 ? n.toFixed(2) : String(n)}`; };
+/** 80 % лимита и больше — оранжевый, лимит кончился — красный (лимит 0 — своего нет) */
+const aiLevel = (spent, limit) => (limit > 0 ? (spent >= limit ? 'bad' : spent >= limit * 0.8 ? 'warn' : '') : '');
+/** Колонки «Лимит/мес» и «Потрачено» ($): скрипт-ботам ИИ не нужен — «—»; без своего лимита — «общий» */
+function robotMoneyCells(r) {
+  const m = r.money;
+  if (!m) return '<td class="gm-rm">—</td><td class="gm-rm">—</td>';
+  const limit = Number(m.limitUsd) || 0;
+  const spent = Number(m.monthUsd) || 0;
+  const level = aiLevel(spent, limit);
+  return `<td class="gm-rm">${limit > 0 ? aiUsd(limit) : esc(trRu('общий'))}</td><td class="gm-rm${level ? ` gm-${level}` : ''}">${aiUsd(spent)}</td>`;
+}
+/** Строка в шапке панели: весь расход на ИИ за месяц из общего лимита («Настройки») */
+function robotsMoneyLine() {
+  const m = ROBO.money;
+  if (!m) return '';
+  const limit = Number(m.limitUsd) || 0;
+  const level = aiLevel(Number(m.monthUsd) || 0, limit);
+  const of = limit > 0 ? trRu('из {limit} общего лимита', { limit: aiUsd(limit) }) : trRu('общего лимита нет');
+  return `<br>💰 ${trRu('ИИ за месяц:')} <b class="gm-rmt${level ? ` gm-${level}` : ''}">${aiUsd(m.monthUsd)}</b> ${esc(of)}`;
+}
 /** Блок слева у владельца и админа: ИИ-сотрудники — строкой на каждого; нажатие — к роботу и его карточка */
 function robotsTable() {
   const list = ROBOT_ORDER.map((id) => ROBOTS.get(id)).filter(Boolean);
   if (!list.length) return '';
+  const pay = Boolean(ROBO.money);
   const rows = list.map((r) => {
     const st = !robotLit(r) ? [trRu('приостановлен'), 'idle'] : r.budget ? [trRu('нет лимита'), 'warn'] : r.co || r.q.length ? [trRu('занят делом'), 'info'] : [trRu('на месте'), 'ok'];
-    return `<tr data-gm-robot="${esc(r.id)}"><td><i style="background:${DEPT_COLOR[r.dept] || '#94a3b8'}"></i>${ROBOT_INFO[r.id].icon} ${esc(robotName(r))}</td><td>${esc(TIER_RU[r.tier] || '')}</td><td class="gm-ust gm-${st[1]}">${esc(st[0])}</td></tr>`;
+    const name = `<i style="background:${DEPT_COLOR[r.dept] || '#94a3b8'}"></i>${ROBOT_INFO[r.id].icon} ${esc(robotName(r))}`;
+    const tier = esc(TIER_RU[r.tier] || '');
+    // С деньгами тип — мелкой строкой под именем (колонка не влезает в блок), на телефоне его нет
+    const who = pay ? `<td>${name}<small class="gm-rtier">${tier}</small></td>` : `<td>${name}</td><td>${tier}</td>`;
+    return `<tr data-gm-robot="${esc(r.id)}">${who}<td class="gm-ust gm-${st[1]}">${esc(st[0])}</td>${pay ? robotMoneyCells(r) : ''}</tr>`;
   }).join('');
-  return `<table class="gm-tt gm-rtt"><tbody>${rows}</tbody></table>`;
+  const head = pay ? `<thead><tr><th></th><th></th><th class="gm-rm">${esc(trRu('Лимит/мес'))}</th><th class="gm-rm">${esc(trRu('Потрачено'))}</th></tr></thead>` : '';
+  return `<table class="gm-tt gm-rtt${pay ? ' gm-rtt--pay' : ''}">${head}<tbody>${rows}</tbody></table>`;
 }
 
 /* --- 1. агент привёз клиента --- */
@@ -5174,7 +5204,7 @@ function bossParts(p) {
     ] : []),
     crmPart(p.crm),
     // Команда — во вкладке «👥 Команда»; боты — блоком слева
-    part('bots', `🤖 ${trRu('ИИ-сотрудники')}`, () => `<p>💬 ${trRu('Пишут ботам сейчас:')} <b>${p.bots.chats}</b><br>⏳ ${trRu('Ждут ответа человека:')} <b>${p.bots.attention}</b><br>✨ ${trRu('Вопросов Наставнику сегодня:')} <b>${p.bots.asked}</b></p>${robotsTable()}`, { left: true })
+    part('bots', `🤖 ${trRu('ИИ-сотрудники')}`, () => `<p>💬 ${trRu('Пишут ботам сейчас:')} <b>${p.bots.chats}</b><br>⏳ ${trRu('Ждут ответа человека:')} <b>${p.bots.attention}</b><br>✨ ${trRu('Вопросов Наставнику сегодня:')} <b>${p.bots.asked}</b>${robotsMoneyLine()}</p>${robotsTable()}`, { left: true })
   ];
 }
 function managerParts(p) {

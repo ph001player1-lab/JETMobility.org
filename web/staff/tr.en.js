@@ -1754,6 +1754,13 @@ window.STAFF_TR.en = {
   "Воронка": "Funnel",
   "Заявка → бронь": "Request → booking",
   "Боты и помощник": "Bots and assistant",
+  /* Деньги на ИИ в панели «🤖 ИИ-сотрудники» (владелец и админ), $ */
+  "ИИ за месяц:": "AI this month:",
+  "из {limit} общего лимита": "of the {limit} common limit",
+  "общего лимита нет": "no common limit",
+  "Лимит/мес": "Limit/mo",
+  "Потрачено": "Spent",
+  "общий": "common",
   "Пишут ботам сейчас:": "Chatting with bots now:",
   "Ждут ответа человека:": "Waiting for a person to reply:",
   "Вопросов помощнику сегодня:": "Questions to the assistant today:",

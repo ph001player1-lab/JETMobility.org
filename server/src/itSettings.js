@@ -550,6 +550,18 @@ export function aiBotMonth(id, now = Date.now()) {
     byPurpose: rows.map((r) => ({ purpose: r.purpose || 'other', requests: r.n, usd: Math.round(r.usd * 100) / 100 })).sort((a, z) => z.usd - a.usd) };
 }
 
+/** Расход всех ботов за текущий месяц одним запросом: { бот: $ } (для панели «Игры») */
+export function aiBotsMonthUsd(now = Date.now()) {
+  const { from, to } = monthBounds(now);
+  const out = {};
+  for (const r of q.aiByPurpose.all(from, to)) {
+    const bot = aiBotOf(r.purpose || '');
+    if (bot) out[bot] = (out[bot] || 0) + r.usd;
+  }
+  for (const k of Object.keys(out)) out[k] = Math.round(out[k] * 100) / 100;
+  return out;
+}
+
 /**
  * Можно ли сейчас звать ИИ. Без аргумента — общее: ключ задан и общий лимит не исчерпан.
  * С задачей или ботом — этот бот: включён, есть ключ (свой или общий), общий лимит и свой бюджет не исчерпаны.
