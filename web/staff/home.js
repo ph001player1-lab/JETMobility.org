@@ -336,11 +336,38 @@
       const tomorrow = p.tomorrow || [];
       const day = new Date(Date.now() + 7 * 3600000 + DAY_MS).toISOString().slice(0, 10);
       return `<div class="hm-cols">
-        <div class="hm-col"><section class="card hm-sec"><h3>🛵 ${esc(t('home.route'))}${p.route.length ? ` <small>${esc(t('home.doneOf', { done, n: p.route.length }))}</small>` : ''}</h3>
+        <div class="hm-col">${tasksBlock(p.tasks || [], d.viewAs)}<section class="card hm-sec"><h3>🛵 ${esc(t('home.route'))}${p.route.length ? ` <small>${esc(t('home.doneOf', { done, n: p.route.length }))}</small>` : ''}</h3>
           ${planList(p.route, 'route', t('home.todayEmpty'), { place: true, acts: true })}</section></div>
         <div class="hm-col"><section class="card hm-sec"><h3>📅 ${esc(t('home.tomorrow'))} <small>${esc(weekday(day))}</small></h3>
           ${planList(tomorrow, 'tmr', t('home.nothingPlanned'), { place: true })}</section></div>
       </div>`;
+    }
+
+    /**
+     * Задания из рабочей группы «To pick up / To change» с @курьером: время, машина, где, что взять и вернуть.
+     * Закрываются сами, когда в группе или в портале отмечен возврат (замена). Владелец и админ видят, кому поручено
+     */
+    function tasksBlock(tasks, viewAs) {
+      if (!tasks.length) return '';
+      const link = (s) => (/^https?:\/\//i.test(s) ? `<a href="${esc(s)}" target="_blank" rel="noopener">📍 ${esc(t('home.task.map'))}</a>` : `📍 ${esc(s)}`);
+      const rows = tasks.map((x) => {
+        const what = x.task === 'change' ? `🔁 ${t('home.task.change')}` : `🛵 ${t('home.task.pickup')}`;
+        const cars = x.task === 'change' && x.plateTo ? `${car(x)} → ${car({ model: x.modelTo, plate: x.plateTo })}` : car(x);
+        const who = viewAs ? (x.nobody ? t('home.task.nobody') : x.assignees.join(', ')) : x.nobody ? t('home.task.nobody') : '';
+        const extra = [
+          ...x.money.map((m) => `<li>💵 ${esc(m)}</li>`),
+          x.helmets !== null ? `<li>⛑ ${esc(t('home.task.helmets', { n: x.helmets }))}</li>` : '',
+          x.contact ? `<li>☎ ${esc(x.contact)}</li>` : '',
+          ...x.notes.map((n) => `<li>${esc(n)}</li>`),
+          `<li class="muted">${esc(t('home.task.from', { who: x.author, at: hh(x.ts) }))}</li>`
+        ].join('');
+        return `<li class="hm-task"><details><summary>
+          <time>${esc(x.at || x.time || '—')}</time><span><b>${esc(what)}</b><span>${esc(cars)}${who ? ` <small class="pill">${esc(who)}</small>` : ''}</span>
+          ${x.location ? `<small>${link(x.location)}</small>` : ''}</span></summary>
+          <ul class="hm-task__more">${extra}</ul></details></li>`;
+      }).join('');
+      return `<section class="card hm-sec"><h3>📲 ${esc(t('home.task.title'))} <small>${tasks.length}</small></h3>
+        <p class="muted jr-small">${esc(t('home.task.tip'))}</p><ul class="hm-list">${rows}</ul></section>`;
     }
 
     /* ------------------------------------------------------------- Нажатия */

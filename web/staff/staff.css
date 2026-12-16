@@ -1824,6 +1824,9 @@ button.fin-cl__v:disabled { cursor: default; }
 .vh-check-btn { min-height: 30px; padding: 0 10px; font-size: 12px; border-color: var(--rent); color: var(--rent); margin-top: 4px; }
 .vh-ext-btn { min-height: 30px; padding: 0 10px; font-size: 12px; margin-top: 4px; }
 .vh-ck-ext { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; padding: 10px 12px; border-radius: 10px; background: var(--reserve-bg); color: var(--warn); font-size: 13px; font-weight: 600; }
+.vh-route { margin: 10px 0 12px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--reserve-bg); display: grid; gap: 8px; justify-items: start; }
+.vh-route p { margin: 0; font-size: 14px; }
+.vh-route .muted { font-size: 12px; }
 .vh-onlycheck[aria-pressed="true"] { background: var(--rent); border-color: var(--rent); color: #fff; }
 .vh-hist { margin-top: 8px; font-size: 13px; }
 .vh-hist summary { cursor: pointer; color: var(--muted); font-weight: 600; }
@@ -4568,6 +4571,15 @@ body.gm-incity .as-dockbar { display: none; }
 .hm-ch { display: inline-flex; align-items: center; }
 .hm-plan__main time { flex: none; min-width: 52px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .hm-plan.is-done { opacity: .6; }
+/* Задания курьеру из рабочей группы («To pick up / To change» с @курьером) */
+.hm-task { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); min-width: 0; }
+.hm-task summary { display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px; cursor: pointer; list-style: none; }
+.hm-task summary::-webkit-details-marker { display: none; }
+.hm-task summary time { flex: none; min-width: 52px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.hm-task summary > span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.hm-task summary small { color: var(--muted); font-size: 12px; }
+.hm-task__more { list-style: none; margin: 0; padding: 0 12px 10px 74px; display: grid; gap: 3px; font-size: 13px; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .hm-task__more { padding-left: 12px; } }
 .hm-rows .hm-row { padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .hm-rows .hm-row small { color: var(--muted); }
 /* Заявки по этапам (как мини-CRM в Игре) */

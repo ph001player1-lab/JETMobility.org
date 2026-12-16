@@ -130,7 +130,7 @@ test('продление без договора в портале: новая �
   const car = portalSnapshot([{ id: v.id, plate: '9105', model: 'Test Car', status: 'Free' }]).cars[0];
   assert.equal(car.status, 'rent');
   assert.equal(car.until, day(3));
-  assert.ok(sent.some((m) => m.to === '111@g.us' && /Extension/.test(m.text) && /Paid: 1,000 THB/.test(m.text)), 'отчёт о продлении в рабочую группу');
+  assert.ok(sent.some((m) => m.to === '111@g.us' && /^Extension of the rental/.test(m.text) && /Received: 1,000 thb/.test(m.text)), 'отчёт о продлении в рабочую группу');
 
   // Не в аренде — продлевать нечего
   const free = saveVehicle({ plate: '9106', type: 'car', brand: 'Test', model: 'Car', clientModel: 'Test Car' }, 'boss@test');

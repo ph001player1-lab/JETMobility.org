@@ -53,14 +53,15 @@ import { renderDocument, LANGS, docTitle, COMPANY } from './docs/templates.js';
 import { htmlToPdf, PdfError, chromiumPath } from './docs/pdf.js';
 import { wabotSendDocument, wabotSend, wabotStatus, postFleetEvent, postMoneyCopy } from './wabot.js';
 import { writtenWaChat } from './botChats.js';
-import { addStatusEvent, undoEvent, eventReport, handoverLine, setEventWa, getEvent, StatusError, freeOnDates, actualIssueAt } from './vehicleStatus.js';
+import { addStatusEvent, undoEvent, issuedLater, setEventWa, getEvent, StatusError, freeOnDates, actualIssueAt } from './vehicleStatus.js';
 import { invalidateFleet } from './fleet.js';
 import { isSold } from './sold.js';
 import { archivePhotos } from './vehicleMedia.js';
 import { photoMeta } from './photoCheck.js';
 import { computeDiscount, syncContractDiscount, activeDiscount, dropDocDiscounts, setDecisionHandler, discountSettings, canApprove, DiscountError, OTHER as OTHER_REASON, OWN as OWN_REASON } from './discounts.js';
-import { DEPOSIT_CURRENCIES, depositText } from './bookingExtras.js';
-import { payees, payeeOf, courierPicks, courierOf, courierLine } from './payees.js';
+import { DEPOSIT_CURRENCIES } from './bookingExtras.js';
+import { payees, payeeOf, courierPicks, courierOf } from './payees.js';
+import { issueReport, vehicleTitle, portalMark, amountText, receivedLine } from './groupReport.js';
 import { deliveryPrices, DELIVERY_HOURS } from './kb.js';
 import { contractContacts } from './siteContacts.js';
 import { jetmobilityDefaults } from './site/brands.js';
@@ -1272,15 +1273,24 @@ export async function docsIssue(staff, req, res) {
   if (kind === 'rent' && c.bookingOpId) markBookingIssued(c.bookingOpId, doc, staff);
   invalidateFleet();
   const name = vehicle.clientModel || `${vehicle.brand} ${vehicle.model}`.trim();
-  // В группу — отчёт и фото: техника при выдаче и документы клиента (документы потом удаляются)
-  // Пробег и топливо при выдаче (из договора), деньги — строками перед меткой портала
-  const report = eventReport(event, name, [kind === 'rent' ? courierLine(c.courierId) : '', kind === 'rent' ? handoverLine(c.mileage, c.fuel) : '', ...priceLines(c, doc.id), ...moneyLines]);
+  // В группу — отчёт шаблоном людей и фото: техника при выдаче и документы клиента (документы потом удаляются).
+  // Место, топливо и пробег при выдаче (из договора), даты, цена, деньги, шлемы, кто вёз, клиент
+  const helmets = (c.equipment || []).find((e) => e.key === 'helmets' && e.ok)?.count || 0;
+  const report = issueReport({
+    head: kind === 'reserve' ? 'Booking' : 'Rented', title: vehicleTitle(name, vehicle.plate),
+    location: kind === 'rent' ? c.pickupPlace : '', fuel: kind === 'rent' ? c.fuel : null, mileage: kind === 'rent' ? c.mileage : null,
+    from: event.date_from || from, to: event.date_to || c.to, issuedLater: issuedLater(event),
+    price: issuePrice(c, doc.id), money: moneyLines, helmets: kind === 'rent' ? helmets : 0,
+    courier: kind === 'rent' ? courierOf(c.courierId)?.name || '' : '',
+    contact: { name: c.renter?.name, phone: c.renter?.phone },
+    mark: portalMark(event.id, staff.name || staff.email, doc.number)
+  });
   const wa = await postFleetEvent(report, [...contractPhotoBuffers(doc.id), ...takePendingPhotos(doc.id)]);
   setEventWa(event.id, wa.status, wa.error || null);
   // Деньги при выдаче — копией бухгалтеру (если её группа выбрана)
   if (moneyLines.length) {
     postMoneyCopy([`${kind === 'reserve' ? 'Booking' : 'Rented'}: #${vehicle.plate} ${name} · ${doc.number}${c.renter?.name ? ` · ${c.renter.name}` : ''}`, ...moneyLines,
-      `[portal #${event.id} · ${staff.name || staff.email}]`].join('\n')).catch((err) => console.error('Money copy to the finance group failed:', err.message));
+      portalMark(event.id, staff.name || staff.email)].join('\n')).catch((err) => console.error('Money copy to the finance group failed:', err.message));
   }
   console.log(`Contract ${doc.number}: ${vehicle.plate} set «${kind}» by ${staff.email}`);
   sendJson(res, 200, { ok: true, kind, wa: wa.status });
@@ -1299,14 +1309,13 @@ function issueMoney(doc, c, vehicle, event, kind, staff) {
   const by = taker ? { ...staff, email: taker.email || staff.email, name: taker.name } : staff;
   const base = { currency: 'THB', method, vehicleId: vehicle.id, contractId: doc.id, party: c.renter?.name, eventId: event.id };
   const lines = [];
-  const how = method ? ` (${method})` : '';
-  const fmt = (n) => `${new Intl.NumberFormat('en-US').format(n)} THB`;
   const thbDeposit = !c.depositCur || c.depositCur === 'THB';
-  const depositHow = (m) => (m === 'transfer' ? ` (transfer${c.depositTo ? ` → ${c.depositTo}` : ''})` : m ? ` (${m})` : '');
+  // Залог переводом — на чей счёт («by transfer to …»)
+  const depWhat = (m) => `deposit${m === 'transfer' && c.depositTo ? `, to ${c.depositTo}` : ''}`;
   if (kind === 'reserve') {
     if (!(paid > 0)) return [];
     addCashMove({ ...base, dir: 'in', kind: 'booking', category: 'rent', amount: paid, note: `предоплата по договору ${doc.number}` }, by);
-    return [`Prepaid: ${fmt(paid)}${how}`, ...(taker ? [`Received by: ${taker.name}`] : [])];
+    return [`Booking payment received: ${amountText(paid)}${method ? ` ${PAY_HOW_EN[method]}` : ''}`, ...(taker ? [`Received by: ${taker.name}`] : [])];
   }
   const split = splitIssuePaid(c);
   if (split.rent > 0) addCashMove({ ...base, dir: 'in', kind: 'issue', category: 'rent', amount: split.rent, note: `оплата по договору ${doc.number}` }, by);
@@ -1321,23 +1330,39 @@ function issueMoney(doc, c, vehicle, event, kind, staff) {
   if (!thbDeposit && Number(c.deposit) > 0) {
     addCashMove({ ...base, currency: c.depositCur, method: depMethod, dir: 'in', kind: 'issue', category: 'deposit', amount: Number(c.deposit), note: `залог по договору ${doc.number}${c.depositTo ? ` → ${c.depositTo}` : ''}` }, by);
   }
-  if (c.prepaid) lines.push(`Prepaid at booking: ${fmt(c.prepaid)}`);
-  if (split.rent > 0) lines.push(`Paid: ${fmt(split.rent)}${how}`);
-  for (const x of split.extras) lines.push(`${x.text}: ${fmt(x.amount)}${how}`);
-  if (split.deposit > 0) lines.push(`Deposit: ${fmt(split.deposit)}${depositHow(depMethod)}`);
-  if (!thbDeposit && Number(c.deposit) > 0) lines.push(`Deposit: ${depositText(c.deposit, c.depositCur)}${depositHow(depMethod)}`);
+  if (c.prepaid) lines.push(`Prepaid at booking: ${amountText(c.prepaid)}`);
+  if (split.rent > 0) lines.push(receivedLine({ amount: split.rent, cur: 'THB', method, what: 'rent' }));
+  for (const x of split.extras) lines.push(receivedLine({ amount: x.amount, cur: 'THB', method, what: x.text }));
+  if (split.deposit > 0) lines.push(receivedLine({ amount: split.deposit, cur: 'THB', method: depMethod, what: depWhat(depMethod) }));
+  if (!thbDeposit && Number(c.deposit) > 0) lines.push(receivedLine({ amount: Number(c.deposit), cur: c.depositCur, method: depMethod, what: depWhat(depMethod) }));
   if (lines.length && taker) lines.push(`Received by: ${taker.name}`);
   return lines;
 }
 const PAY_METHODS_OK = ['cash', 'transfer', 'card'];
+const PAY_HOW_EN = { cash: 'in cash', transfer: 'by transfer', card: 'by card' };
 
-/** В отчёт о выдаче: доп. услуги и своя цена (полный прайс → цена, скидка, причина) */
-function priceLines(c, contractId) {
-  const fmt = (n) => `${new Intl.NumberFormat('en-US').format(n)} THB`;
+/**
+ * Цена в отчёт о выдаче — как пишут люди: аренда, допы, залог, итого («Total: 3,900 thb + 300 usd»);
+ * своя цена — «Full price … → … (−%, причина)»
+ */
+function issuePrice(c, contractId) {
   const out = [];
-  if (c.extras?.length) out.push(`Extras: ${c.extras.map((x) => `${extraLabel(x, 'en')}${x.qty > 1 ? ` ×${x.qty}` : ''} ${x.thb ? fmt(x.thb * x.qty) : 'free'}`).join(', ')}`);
+  const rent = Number(c.total) || 0;
+  if (rent) out.push(`Rent: ${amountText(rent)}`);
   const d = c.discount ? activeDiscount(contractId) : null;
-  if (d && d.status !== 'rejected') out.push(`Full price ${fmt(c.fullTotal ?? d.base)} → ${fmt(c.payTotal ?? d.final)} (−${d.percent}%, ${d.reason})`);
+  if (d && d.status !== 'rejected') out.push(`Full price: ${amountText(c.fullTotal ?? d.base)} → ${amountText(c.payTotal ?? d.final)} (−${d.percent}%, ${d.reason})`);
+  let extras = 0;
+  for (const x of c.extras || []) {
+    const sum = (Number(x.thb) || 0) * (Number(x.qty) || 1);
+    extras += sum;
+    out.push(`${extraLabel(x, 'en')}${x.qty > 1 ? ` ×${x.qty}` : ''}: ${sum ? amountText(sum) : 'free'}`);
+  }
+  const thbDeposit = !c.depositCur || c.depositCur === 'THB';
+  const deposit = Number(c.deposit) || 0;
+  if (deposit) out.push(`Deposit: ${amountText(deposit, thbDeposit ? 'THB' : c.depositCur)}`);
+  const thb = rent + extras + (thbDeposit ? deposit : 0);
+  const foreign = !thbDeposit && deposit ? amountText(deposit, c.depositCur) : '';
+  if (out.length && (thb || foreign)) out.push(`Total: ${[thb ? amountText(thb) : '', foreign].filter(Boolean).join(' + ')}`);
   return out;
 }
 

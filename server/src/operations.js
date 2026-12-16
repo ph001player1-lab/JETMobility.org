@@ -41,17 +41,19 @@ import { HttpError, sendJson, readJson, readBody } from './http.js';
 import { can, isExternal } from './roles.js';
 import { isOwnerOrAdmin, mayKind, anyKind, allowedOps } from './opPerms.js';
 import { todayIso } from './dates.js';
-import { getVehicle, vehicleByPlate, updateVehicleStats, setRepair } from './fleetStore.js';
+import { getVehicle, vehicleByPlate, updateVehicleStats, setRepair, setVehicleParking, FleetError } from './fleetStore.js';
+import { getParking } from './parkings.js';
+import { returnReport, extensionReport, swapReport, serviceReport, readyReport, vehicleTitle, portalMark } from './groupReport.js';
 import { isSold } from './sold.js';
 import { invalidateFleet, getPortalSnapshot, getFleet, plateKey } from './fleet.js';
 import { quotePlate, TIER_LABELS } from './pricing.js';
 import { priceSnap } from './bookingCalcView.js';
 import { rentalDays } from './format.js';
-import { addStatusEvent, eventReport, handoverLine, setEventWa, invalidateStatuses, confirmAfterEvent, StatusError, eventsOfOp, undoEvent, freeOnDates } from './vehicleStatus.js';
+import { addStatusEvent, eventReport, setEventWa, invalidateStatuses, confirmAfterEvent, StatusError, eventsOfOp, undoEvent, freeOnDates } from './vehicleStatus.js';
 import { bookingExtras, bookingReport, bookingCalc, CLIENT_PAY, HANDOVER, HELMET_MODES, HELMET_FREE, isThbDeposit, DEPOSIT_CURRENCIES } from './bookingExtras.js';
 import { deliveryPrices, DELIVERY_HOURS } from './kb.js';
 import { postFleetEvent, postMoneyEvent, postMoneyCopy } from './wabot.js';
-import { STAFF_PAY, MONEY_KINDS, payees, payeeOf, courierPicks, courierLine } from './payees.js';
+import { STAFF_PAY, MONEY_KINDS, payees, payeeOf, courierPicks, courierOf } from './payees.js';
 import { saveDocument, deleteDocument, contractFor, contractById, addDocPhotos, docBrief, savePendingPhotos, DocError, ownRentals, myStaffId } from './documents.js';
 import { archivePhotos } from './vehicleMedia.js';
 import { photoMeta, sameAsEarlier, returnPhotoFlags } from './photoCheck.js';
@@ -736,8 +738,12 @@ export async function opDraftClient(staff, req, res) {
 
 /* --------------------------------------------------------- Применить */
 
-/** Статус техники — как из «Парка»: событие, ремонт в карточке, отчёт в группу */
-async function setStatus(vehicle, input, staff, images = [], details = [], report = null) {
+/**
+ * Статус техники — как из «Парка»: событие, ремонт в карточке, отчёт в группу.
+ * report: функция (метка портала) → текст шаблоном людей (groupReport.js); строка — текст, метка добавится;
+ * false — в группу не пишем (одно сообщение на две машины пишет вызывающий); нет — общий отчёт eventReport
+ */
+async function setStatus(vehicle, input, staff, images = [], details = [], report = null, ref = null) {
   const before = (await getPortalSnapshot().catch(() => null))?.cars.find((c) => c.vehicleId === vehicle.id);
   let event;
   try {
@@ -752,11 +758,39 @@ async function setStatus(vehicle, input, staff, images = [], details = [], repor
   invalidateStatuses();
   const after = (await getPortalSnapshot().catch(() => null))?.cars.find((c) => c.vehicleId === vehicle.id);
   confirmAfterEvent(before, after, input, staff, 'статус поставлен из «＋ Операция»');
-  // Свой текст отчёта (бронь — в формате компании) или обычный; метка портала — в конце, как всегда
-  const text = report ? `${report}\n[portal #${event.id} · ${event.by_name || event.by_email}]` : eventReport(event, vehicle.clientModel || vehicleName(vehicle), details);
+  const done = { type: 'status', kind: input.kind, plate: vehicle.plate, eventId: event.id };
+  if (report === false) return done;
+  // Свой текст отчёта (шаблоном людей) или общий; метка портала — последней строкой, после пустой
+  const mark = portalMark(event.id, event.by_name || event.by_email, ref);
+  const text = typeof report === 'function' ? report(mark) : report ? `${report}\n\n${mark}` : eventReport(event, vehicle.clientModel || vehicleName(vehicle), details);
   const wa = await postFleetEvent(text, images);
   setEventWa(event.id, wa.status, wa.error || null);
-  return { type: 'status', kind: input.kind, plate: vehicle.plate, eventId: event.id, wa: wa.status, photos: wa.status === 'sent' ? images.length : 0 };
+  return { ...done, wa: wa.status, photos: wa.status === 'sent' ? images.length : 0 };
+}
+
+const titleOf = (v) => vehicleTitle(v.clientModel || vehicleName(v), v.plate);
+const courierName = (id) => courierOf(id)?.name || '';
+/** Чем расплачивались — словами для группы («Fuel: tank not full») */
+const chargeWhat = (x) => `${payCategoryName(x.cat, 'en')}${x.text ? `: ${x.text}` : ''}`;
+
+/**
+ * «Где вернули» при возврате: офис, стоянка из списка или адрес. Строка «Location» в группу;
+ * офис и стоянка — место техники в карточке (адрес клиента место не меняет). null — не указали
+ */
+function returnPlace(f) {
+  const where = String(f.returnWhere || '');
+  if (where === 'office') return { location: 'office', parking: null };
+  if (where === 'parking') {
+    const p = getParking(f.returnParking);
+    if (!p || p.archived) throw new HttpError(400, 'bad_parking');
+    return { location: p.name, parking: p.id };
+  }
+  if (where === 'address') {
+    const a = text(f.returnAddress, 160);
+    if (!a) throw new HttpError(400, 'address_required');
+    return { location: a, parking: undefined };
+  }
+  return null;
 }
 
 const docCall = (fn) => {
@@ -939,6 +973,8 @@ async function applyOp(kind, f, buffers, kinds, staff, meta = []) {
     const refundCur = refundCurrency(f, contract);
     if (refundCur !== 'THB' && deductions.length) throw new HttpError(400, 'deduct_foreign_deposit');
     const renter = contract?.data.renter?.name || null;
+    // «Где вернули»: офис, стоянка или адрес — строка «Location» в группу и место техники в карточке
+    const place = returnPlace(f);
     // Копии денег бухгалтеру — только когда возврат прошёл целиком (при ошибке всё откатывается)
     const copies = [];
     if (contract) {
@@ -977,25 +1013,34 @@ async function applyOp(kind, f, buffers, kinds, staff, meta = []) {
       done.push({ type: 'money', dir: 'out', kind: 'deposit_refund', thb: m.thb });
       copies.push(() => moneyCopy('Deposit returned', m, vehicle, [contract?.number, deductions.length ? `kept: ${keptNote(deductions)}` : null].filter(Boolean).join(' · '), staff));
     }
-    // Отчёт в рабочую группу — всё, что внесли: пробег, топливо, повреждения, удержания, доплата, залог
-    const details = [
-      courierLine(f.courierId),
-      handoverLine(f.mileage, f.fuel),
-      damages.length ? `New damage: ${damages.map((d) => `${d.text}${d.thb ? ` ${moneyText(d.thb, 'THB')}` : ''}`).join('; ')}` : '',
-      ...chargeBlock('Kept from deposit', deductions),
-      ...chargeBlock('Extra paid', extras),
-      refund > 0 ? `Deposit returned: ${moneyText(refund, refundCur)}${f.refundPay ? ` (${PAY_EN[f.refundPay]})` : ''}` : ''
-    ];
+    // Отчёт в рабочую группу — шаблоном людей: место, топливо, пробег, деньги, повреждения, кто забрал, клиент
+    const { holder, car: carState, renter: holderRenter } = await carNow(vehicle.id);
+    const who = contract?.data.renter || holderRenter || null;
+    // Что выдали по договору и не вернули (галочка снята в форме) — строкой «Not returned»
+    const missing = (contract?.equipment || []).filter((e, i) => e?.ok && f.equipment?.[i] === false).map((e) => e.label?.en || e.key);
+    const report = (mark) => returnReport({
+      title: titleOf(vehicle), location: place?.location || '', fuel: f.fuel, mileage: f.mileage,
+      received: extras.map((x) => ({ amount: x.thb, cur: 'THB', method: x.method, what: chargeWhat(x) })),
+      kept: deductions.map((x) => ({ thb: x.thb, what: chargeWhat(x) })),
+      returned: refund > 0 ? { amount: refund, cur: refundCur, method: f.refundPay } : null,
+      damages, missing, courier: courierName(f.courierId), contact: { name: who?.name, phone: who?.phone }, mark
+    });
+    const ref = contract?.number || null;
     // Аренда в портале открыта — возврат её закрывает, даже если отметка «Верно: Автопрокат» показывала технику
     // свободной (holder тогда пустой, а аренда в портале — без возврата)
-    const { holder, car: carState } = await carNow(vehicle.id);
-    if (holder || carState?.portalStatus === 'rent' || vehicle.repair !== 'ok') done.push(await setStatus(vehicle, { kind: 'free', note: contract ? contract.number : 'Return' }, staff, all, details));
+    if (holder || carState?.portalStatus === 'rent' || vehicle.repair !== 'ok') done.push(await setStatus(vehicle, { kind: 'free', note: contract ? contract.number : 'Return' }, staff, all, [], report, ref));
     else {
       // Статус уже «свободна» (например, отметили в группе) — отчёт всё равно в группу, без нового статуса
-      const lines = ['Accepted', `#${vehicle.plate} ${vehicle.clientModel || vehicleName(vehicle)}`.trim(), contract ? contract.number : 'Return', ...details.filter(Boolean),
-        `[portal #op${currentOpId() || 0} · ${staff.name || staff.email}]`];
-      const wa = await postFleetEvent(lines.join('\n'), all);
+      const wa = await postFleetEvent(report(portalMark(`op${currentOpId() || 0}`, staff.name || staff.email, ref)), all);
       done.push({ type: 'report', plate: vehicle.plate, wa: wa.status, photos: wa.status === 'sent' ? all.length : 0 });
+    }
+    // Место техники после возврата: офис или стоянка (адрес клиента место не меняет)
+    if (place && place.parking !== undefined) {
+      try {
+        if (setVehicleParking(vehicle.id, place.parking, staff.email)) invalidateFleet();
+      } catch (err) {
+        if (!(err instanceof FleetError)) throw err;
+      }
     }
     if (updateVehicleStats(vehicle.id, { mileage: int(f.mileage) }, staff.email)) done.push({ type: 'mileage', plate: vehicle.plate, mileage: int(f.mileage) });
     for (const send of copies) send();
@@ -1017,15 +1062,20 @@ async function applyOp(kind, f, buffers, kinds, staff, meta = []) {
     done.push({ type: 'doc', kind: 'addendum', ...add });
     archivePhotos(oldV, vehiclePhotos, { kind: 'swap', ref: add.number, staff });
     archivePhotos(newV, vehiclePhotos, { kind: 'swap', ref: add.number, staff });
-    // В группу — пробег и топливо обеих машин и причина замены
+    // В группу — одно сообщение, как пишут люди: «Changed the bikes», с какой на какую, топливо и пробег, причина
     const reason = text(f.reason, 200);
-    const oldName = `#${oldV.plate} ${oldV.clientModel || vehicleName(oldV)}`.trim();
-    const newName = `#${newV.plate} ${newV.clientModel || vehicleName(newV)}`.trim();
-    done.push(await setStatus(oldV, { kind: 'free', note: `${contract.number} · ${add.number}` }, staff, all,
-      [`Swap → ${newName}`, courierLine(f.courierId), handoverLine(f.mileage, f.fuel), reason ? `Reason: ${reason}` : '']));
-    const rentNew = await setStatus(newV, { kind: 'rent', to, clientName: contract.data.renter?.name, clientPhone: contract.data.renter?.phone, note: `${contract.number} · ${add.number}`, docId: contract.id }, staff, [],
-      [`Swap from ${oldName}`, handoverLine(f.newMileage, f.newFuel), reason ? `Reason: ${reason}` : '']);
-    done.push(rentNew);
+    const note = `${contract.number} · ${add.number}`;
+    const freeOld = await setStatus(oldV, { kind: 'free', note }, staff, [], [], false);
+    const rentNew = await setStatus(newV, { kind: 'rent', to, clientName: contract.data.renter?.name, clientPhone: contract.data.renter?.phone, note, docId: contract.id }, staff, [], [], false);
+    const kindOf = (v) => (v.type === 'car' ? 'car' : v.type ? 'bike' : null);
+    const wa = await postFleetEvent(swapReport({
+      kind: kindOf(oldV) === kindOf(newV) ? kindOf(oldV) : null,
+      from: { title: titleOf(oldV), fuel: f.fuel, mileage: f.mileage }, to: { title: titleOf(newV), fuel: f.newFuel, mileage: f.newMileage },
+      reason, courier: courierName(f.courierId), contact: { name: contract.data.renter?.name, phone: contract.data.renter?.phone },
+      mark: portalMark(freeOld.eventId, staff.name || staff.email, contract.number)
+    }), all);
+    for (const r of [freeOld, rentNew]) setEventWa(r.eventId, wa.status, wa.error || null);
+    done.push({ ...freeOld, wa: wa.status, photos: wa.status === 'sent' ? all.length : 0 }, { ...rentNew, wa: wa.status, photos: 0 });
     // Карточка аренды: та же аренда продолжается на новой технике или новая аренда — как выбрали в форме
     if (['continue', 'new'].includes(f.swapMode)) presetSwapMode(rentNew.eventId, newV.plate, f.swapMode, staff);
     updateVehicleStats(oldV.id, { mileage: int(f.mileage) }, staff.email);
@@ -1039,8 +1089,15 @@ async function applyOp(kind, f, buffers, kinds, staff, meta = []) {
     const note = text(f.note, 300);
     archivePhotos(vehicle, vehiclePhotos, { kind: 'service', ref: note || null, staff });
     const statusPhotos = all.filter((b) => b !== receiptOf());
-    if (action === 'to_repair') done.push(await setStatus(vehicle, { kind: 'service', to: f.repairUntil, note }, staff, statusPhotos));
-    if (action === 'from_repair') done.push(await setStatus(vehicle, { kind: 'free', note: note || 'Из ремонта' }, staff, statusPhotos));
+    if (action === 'to_repair') {
+      done.push(await setStatus(vehicle, { kind: 'service', to: f.repairUntil, note }, staff, statusPhotos, [],
+        (mark) => serviceReport({ title: titleOf(vehicle), until: f.repairUntil, mileage: f.mileage, note, mark })));
+    }
+    // Из ремонта — «Ready for rent», не «Accepted»: никто не подумает, что технику вернул клиент
+    if (action === 'from_repair') {
+      done.push(await setStatus(vehicle, { kind: 'free', note: note || 'Из ремонта' }, staff, statusPhotos, [],
+        (mark) => readyReport({ title: titleOf(vehicle), mileage: f.mileage, note, mark })));
+    }
     if (action === 'maintenance') {
       // ТО — запись в сервисной книжке (что сделали); с маслом сдвигает «следующее ТО»
       const rec = careCall(() => addServiceRecord(vehicle.id, { day: today, km: int(f.mileage), works: f.works, other: f.worksOther, note }, staff, `op:${currentOpId() || 0}`));
@@ -1081,7 +1138,8 @@ async function applyOp(kind, f, buffers, kinds, staff, meta = []) {
     archivePhotos(vehicle, vehiclePhotos, { kind: 'extend', ref: `until ${until}`, staff });
     const paidLine = paid > 0 ? `Paid: ${moneyText(paid, 'THB')}${f.payMethod ? ` (${PAY_EN[f.payMethod]})` : ''}` : (extra ? `To collect: ${moneyText(extra, 'THB')}` : '');
     done.push(await setStatus(vehicle, { kind: 'rent', to: newTo, clientName: renter?.name, clientPhone: renter?.phone,
-      note: ['Extension', paidLine].filter(Boolean).join(' · ') }, staff, all));
+      note: ['Extension', paidLine].filter(Boolean).join(' · ') }, staff, all, [],
+    (mark) => extensionReport({ title: titleOf(vehicle), from: end, to: newTo, days, extra, paid, method: f.payMethod, contact: { name: renter?.name, phone: renter?.phone }, mark })));
   }
 
   if (kind === 'extend' && Number(f.contractId)) {
@@ -1113,7 +1171,9 @@ async function applyOp(kind, f, buffers, kinds, staff, meta = []) {
     archivePhotos(vehicle, vehiclePhotos, { kind: 'extend', ref: add.number, staff });
     const paidLine = paid > 0 ? `Paid: ${moneyText(paid, 'THB')}${f.payMethod ? ` (${PAY_EN[f.payMethod]})` : ''}` : (extra ? `To collect: ${moneyText(extra, 'THB')}` : '');
     done.push(await setStatus(vehicle, { kind: 'rent', to: newTo, clientName: contract.data.renter?.name, clientPhone: contract.data.renter?.phone, docId: contract.id,
-      note: [`Extension ${add.number}`, paidLine].filter(Boolean).join(' · ') }, staff, all));
+      note: [`Extension ${add.number}`, paidLine].filter(Boolean).join(' · ') }, staff, all, [],
+    (mark) => extensionReport({ title: titleOf(vehicle), from: end, to: newTo, days, extra, paid, method: f.payMethod,
+      contact: { name: contract.data.renter?.name, phone: contract.data.renter?.phone }, mark }), contract.number));
   }
 
   if (kind === 'income' || kind === 'deposit_refund') {

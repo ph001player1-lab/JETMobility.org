@@ -1005,6 +1005,14 @@
             ${ctx.pick ? `<div class="vh-wide">${ctx.pick.clientBox('vh-client', t('pick.client'))}</div>` : ''}
             <label class="field"><span>${esc(t('fs.client'))}</span><input class="search" name="clientName" maxlength="100" autocomplete="off"${val(p.clientName)}></label>
             <label class="field"><span>${esc(t('fs.clientPhone'))}</span><input class="search" name="clientPhone" inputmode="tel" maxlength="40" placeholder="+66 81 234 5678"${val(p.clientPhone)}></label>` : '';
+      // Выдача и возврат — полной формой (топливо, пробег, деньги, фото; в группу — отчёт как у людей).
+      // Это окно — для исправлений: где статус «выдаёт» или «возвращает» без формы, нужна причина
+      const car = (fleet().cars || []).find((c) => c.vehicleId === v.id);
+      const cur = car?.portalStatus || car?.status || null;
+      const route = statusRoute(k, car, cur);
+      const needReason = reasonNeeded(k, cur);
+      const reason = `<label class="field vh-wide"><span>${esc(t('fs.reason'))}${needReason ? ' *' : ''}</span><input class="search" name="reason" maxlength="200"${needReason ? ' required' : ''} placeholder="${esc(t(needReason ? 'fs.reasonPh' : 'fs.reasonOpt'))}"${val(p.reason)}></label>`;
+      const tip = !fleet().eventsToGroup ? 'fs.tipNoGroup' : needReason ? 'fs.tipFix' : k === 'service' ? 'fs.tipService' : 'fs.tipGroup';
       return `
         <form class="sheet__body vh-form" data-vh-status-form novalidate>
           <div class="sheet__head">
@@ -1014,21 +1022,59 @@
           <div class="chips vh-kinds" role="group" aria-label="${esc(t('fs.title'))}">
             ${STATUS_KINDS.map((x) => `<button type="button" class="chip" data-vh-kind="${x}" aria-pressed="${x === k}"><span class="dot dot--${x}"></span>${esc(t(`fs.kind.${x}`))}</button>`).join('')}
           </div>
+          ${route}
           <div class="vh-grid">${dates}${client}
+            ${reason}
             <label class="field vh-wide"><span>${esc(t('fs.note'))}</span><input class="search" name="note" maxlength="300" placeholder="${esc(t('fs.notePh'))}"${val(p.note)}></label>
           </div>
-          <p class="muted jr-small">${esc(t(fleet().eventsToGroup ? 'fs.tipGroup' : 'fs.tipNoGroup'))}</p>
+          <p class="muted jr-small">${esc(t(tip))}</p>
           <div data-vh-dmsg></div>
           <div class="vh-actions">
-            <button type="submit" class="btn btn--primary">${esc(t('fs.save'))}</button>
+            <button type="submit" class="btn ${route ? '' : 'btn--primary'}">${esc(t(route ? 'fs.saveFix' : 'fs.save'))}</button>
             <button type="button" class="btn" data-vh-close>${esc(t('vh.cancel'))}</button>
           </div>
         </form>`;
     }
 
+    /** Причина обязательна: «Свободна» у машины в аренде или брони, «Аренда» и «Бронь» без формы (как на сервере) */
+    const reasonNeeded = (k, cur) => k === 'rent' || k === 'reserve' || (k === 'free' && (cur === 'rent' || cur === 'reserve'));
+
+    /**
+     * Б1: «Свободна» у машины в аренде — сначала «↩ Оформить возврат» (полная форма), «Аренда» у свободной —
+     * «📄 Оформить выдачу» (договор). Короткое окно ниже остаётся для исправлений с причиной.
+     */
+    function statusRoute(k, car, cur) {
+      if (!car) return '';
+      const cl = car.holder?.client;
+      const who = (typeof cl === 'object' ? cl?.name || cl?.phone : cl) || car.holder?.contact || '';
+      if (k === 'free' && cur === 'rent' && ctx.canReturn?.()) {
+        return `<div class="vh-route">
+          <p>${esc(t('fs.b1.rented', { who: who || '—', date: car.until ? dm(car.until) : '—' }))}</p>
+          <button type="button" class="btn btn--primary" data-vh-toreturn="${car.vehicleId}">↩ ${esc(t('fs.b1.return'))}</button>
+          <p class="muted jr-small">${esc(t('fs.b1.fixTip'))}</p>
+        </div>`;
+      }
+      if (k === 'rent' && cur !== 'rent' && ctx.canIssue?.()) {
+        return `<div class="vh-route">
+          <p>${esc(t(cur === 'reserve' ? 'fs.b1.booked' : 'fs.b1.free', { who: who || '—' }))}</p>
+          <button type="button" class="btn btn--primary" data-vh-toissue="${esc(car.id)}">📄 ${esc(t('fs.b1.issue'))}</button>
+          <p class="muted jr-small">${esc(t('fs.b1.fixTip'))}</p>
+        </div>`;
+      }
+      return '';
+    }
+
     async function saveStatus(form) {
       const data = Object.fromEntries(new FormData(form));
       const d = st.dialog;
+      data.reason = String(data.reason || '').trim();
+      // Исправление без причины не сохраняем — в группе иначе подумают, что машину выдали или вернули
+      if (!data.reason && form.querySelector('[name="reason"][required]')) {
+        st.msg = { kind: 'error', text: t('fs.err.reason') };
+        refreshDialogMsg();
+        form.querySelector('[name="reason"]')?.focus();
+        return;
+      }
       // Время выдачи — по Бангкоку; пусто — сейчас
       if (data.issuedAt) data.issuedAt = `${String(data.issuedAt).slice(0, 16)}:00+07:00`;
       else delete data.issuedAt;
@@ -1045,7 +1091,7 @@
         await ctx.reload();
       } catch (err) {
         st.saving = false;
-        st.msg = { kind: 'error', text: t({ date_required: 'fs.err.dates', date_past: 'fs.err.past', date_order: 'fs.err.order', repair_until_required: 'fs.err.repairUntil', repair_until_past: 'fs.err.repairPast', bad_issued_at: 'fs.err.issuedAt' }[err.code] || 'vh.err.failed') };
+        st.msg = { kind: 'error', text: t({ date_required: 'fs.err.dates', date_past: 'fs.err.past', date_order: 'fs.err.order', repair_until_required: 'fs.err.repairUntil', repair_until_past: 'fs.err.repairPast', bad_issued_at: 'fs.err.issuedAt', reason_required: 'fs.err.reason' }[err.code] || 'vh.err.failed') };
         refreshDialogMsg();
       }
     }
@@ -1139,7 +1185,7 @@
       if (partsNew) { ctx.openParts?.(partsNew.dataset.vhParts); return true; }
       const partsOpen = event.target.closest('[data-vh-parts-open]');
       if (partsOpen) { ctx.openPartsCard?.(Number(partsOpen.dataset.vhPartsOpen)); return true; }
-      const el = event.target.closest('[data-vh-new], [data-vh-edit], [data-vh-add-ws], [data-vh-archive], [data-vh-archive-edit], [data-vh-restore], [data-vh-delete], [data-vh-close], [data-vh-archive-box] > summary, [data-vh-view], [data-vh-onlyprob], [data-vh-onlycheck], [data-vh-check], [data-vh-extend], [data-vh-status], [data-vh-kind], [data-vh-model], [data-vh-doc], [data-vh-client], [data-vh-newdoc], [data-vh-planedit], [data-vh-planclose], [data-vh-planws], [data-vh-wsright], [data-vh-bookok], [data-vh-parkings], [data-vh-onlyext], [data-vh-pk-edit], [data-vh-pk-archive], [data-vh-pk-restore], [data-vh-pk-pick], [data-vh-pk-new], [data-vh-plate]');
+      const el = event.target.closest('[data-vh-new], [data-vh-edit], [data-vh-add-ws], [data-vh-archive], [data-vh-archive-edit], [data-vh-restore], [data-vh-delete], [data-vh-close], [data-vh-archive-box] > summary, [data-vh-view], [data-vh-onlyprob], [data-vh-onlycheck], [data-vh-check], [data-vh-extend], [data-vh-status], [data-vh-kind], [data-vh-toreturn], [data-vh-toissue], [data-vh-model], [data-vh-doc], [data-vh-client], [data-vh-newdoc], [data-vh-planedit], [data-vh-planclose], [data-vh-planws], [data-vh-wsright], [data-vh-bookok], [data-vh-parkings], [data-vh-onlyext], [data-vh-pk-edit], [data-vh-pk-archive], [data-vh-pk-restore], [data-vh-pk-pick], [data-vh-pk-new], [data-vh-plate]');
       if (!el) return false;
       const d = el.dataset;
       if (el.matches('summary')) { st.archiveOpen = !el.parentElement.open; return false; }
@@ -1191,9 +1237,17 @@
       if (d.vhStatus) { const v = byId(d.vhStatus); if (v) openDialog({ type: 'status', vehicle: v, kind: 'rent' }); return true; }
       if (d.vhDoc) { ctx.openContract(Number(d.vhDoc)); return true; }
       if (d.vhClient) { ctx.openClient(Number(d.vhClient)); return true; }
-      if (d.vhNewdoc) {
+      // Б1: из окна «Сменить статус» — полная форма возврата или договор выдачи
+      if (d.vhToreturn) {
+        const car = (fleet().cars || []).find((c) => c.vehicleId === Number(d.vhToreturn));
+        closeDialog();
+        ctx.openReturn(Number(d.vhToreturn), car?.holder?.kind === 'rent' ? car.holder.docId || 0 : 0);
+        return true;
+      }
+      if (d.vhToissue) closeDialog();
+      if (d.vhNewdoc || d.vhToissue) {
         // Новый договор: техника выбрана; клиент и даты — из текущей брони или аренды, если есть
-        const car = (fleet().cars || []).find((c) => String(c.id) === String(d.vhNewdoc));
+        const car = (fleet().cars || []).find((c) => String(c.id) === String(d.vhNewdoc || d.vhToissue));
         if (car) {
           const h = car.holder;
           ctx.newContract({

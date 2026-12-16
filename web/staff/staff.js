@@ -2301,6 +2301,8 @@
     // Агент вне офиса: бронь только свободной техники, свои клиенты
     external: () => Boolean(state.user?.external),
     vehicles: () => state.fleet?.vehicles || [],
+    // «Где вернули» при возврате: стоянки из «Парка»
+    parkings: () => state.fleet?.parkings || [],
     freeToday: () => freeVehicles(bkkToday(), bkkToday()),
     // Что с техникой сейчас (статус, арендатор) — для поиска в «С кем»
     car: (vehicleId) => cars().find((c) => c.vehicleId === vehicleId) || null,
@@ -3009,6 +3011,10 @@
     // «Внести продление» (в Автопрокате продлили) — «＋ Операция → Продление» с техникой и новой датой
     canExtend: () => mayOp('extend'),
     openExtend: (vehicleId, newTo) => op.openKind('extend', { vehicleId, form: { newTo } }),
+    // «Сменить статус» (Б1): возврат и выдача — полной формой, а не коротким окном
+    canReturn: () => mayOp('return'),
+    openReturn: (vehicleId, contractId) => op.openKind('return', { vehicleId, contractId: contractId || 0 }),
+    canIssue: () => mayOp('issue'),
     // История оплат по технике в карточке — финансам и тем, кто меняет «Парк»
     canPayments: () => can('finance.view') || can('fleet.edit'),
     openBooking: (prefill) => op.openBooking(prefill),

@@ -101,13 +101,17 @@ test('возврат: удержания и доплата по статьям �
   const [report] = toGroup(WORK);
   const lines = report.split('\n');
   assert.equal(lines[0], 'Accepted');
-  assert.equal(lines[1], '#8001 Test Car');
-  assert.ok(lines.includes('Mileage: 69,997 km · Fuel: 7/8'), report);
-  assert.ok(lines.includes('Kept from deposit: 630 THB'), report);
-  assert.ok(lines.includes('• Fuel 430 THB (tank not full)'), report);
-  assert.ok(lines.includes('• Cleaning 200 THB'), report);
-  assert.ok(lines.includes('Extra paid: Late return 500 THB (2 h late), cash'), report);
-  assert.ok(lines.includes('Deposit returned: 4,370 THB (transfer)'), report);
+  // Шаблон людей: «Model #plate», топливо в процентах, пробег без km, деньги «thb in cash», метка — после пустой строки
+  assert.equal(lines[1], 'Test Car #8001');
+  assert.equal(lines[2], '');
+  assert.ok(lines.includes('Fuel: 88%'), report);
+  assert.ok(lines.includes('Mileage: 69,997'), report);
+  assert.ok(lines.includes('Received: 500 thb in cash (Late return: 2 h late)'), report);
+  assert.ok(lines.includes('Kept from deposit: 630 thb'), report);
+  assert.ok(lines.includes('• 430 thb (Fuel: tank not full)'), report);
+  assert.ok(lines.includes('• 200 thb (Cleaning)'), report);
+  assert.ok(lines.includes('Returned: 4,370 thb by transfer (deposit)'), report);
+  assert.equal(lines.at(-2), '');
   assert.match(lines.at(-1), /^\[portal #op\d+ · Boss\]$/);
 
   const m = moves().slice(before);
@@ -185,7 +189,7 @@ test('возврат: залог в $ — возвращается полнос�
     ['return_extra', 'THB', 500, 'cash'], ['return_extra', 'THB', 200, 'transfer'], ['deposit_refund', 'USD', 300, 'cash']]);
   assert.equal(m[2].thb, 9900, 'в «Финансах» — по курсу 33');
   const report = toGroup(WORK).at(-1);
-  assert.ok(report.includes('Deposit returned: 300 USD (cash)'), report);
+  assert.ok(report.includes('Returned: 300 usd in cash (deposit)'), report);
   assert.ok(!report.includes('Kept from deposit'), report);
   assert.ok(toGroup(MONEY).some((t) => t.startsWith('Deposit returned: 300 USD')), toGroup(MONEY).join('\n---\n'));
   // В акте возврата — 300 USD и способ

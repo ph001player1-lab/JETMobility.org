@@ -1582,6 +1582,8 @@
         if (o.from && String(o.from).length > 10) pre.issuedAt = new Date(Date.parse(o.from) + BKK_MS).toISOString().slice(0, 16);
       } else if (o?.status === 'service' && o.to) pre.to = bkDay(o.to);
       if (x.mode === 'ws_booking' || x.msgId) pre.note = t('an.st.formNote');
+      // Причина для «Status update» в группе (окно смены статуса — для исправлений, причина обязательна)
+      pre.reason = "answer to the Analyst's question";
       const ok = ctx.openStatus(vid, kind, pre, (r) => formDone(id, answer || r?.kind || kind));
       if (ok === false) fail();
     }

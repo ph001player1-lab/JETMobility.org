@@ -31,6 +31,8 @@ import { freeFromAt, isFreeBetween } from './ws/timeline.js';
 import { getWsSnapshot } from './ws/sync.js';
 import { rentEndMs, isOverdue, checkoutTime } from './rentRules.js';
 import { hiddenRefs } from './statusHidden.js';
+import { compose, vehicleTitle, datesBlock, contactBlock, portalMark, ddmmyy, statusWords, statusUpdateReport, serviceReport, readyReport } from './groupReport.js';
+import { getParking } from './parkings.js';
 
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
@@ -960,35 +962,72 @@ export function editEvent(id, input, now = Date.now()) {
   return getEvent(e.id);
 }
 
-/** Строка отчёта: пробег и топливо — что известно («Mileage: 12,345 km · Fuel: 7/8») */
-export function handoverLine(mileage, fuel) {
-  const km = Number(String(mileage ?? '').replace(/\D/g, ''));
-  const parts = [];
-  if (km > 0) parts.push(`Mileage: ${new Intl.NumberFormat('en-US').format(km)} km`);
-  if (/^[0-8]$/.test(String(fuel ?? '').trim())) parts.push(`Fuel: ${String(fuel).trim()}/8`);
-  return parts.join(' · ');
+/** Выдачу внесли позже, чем выдали («Когда фактически выдали»): «13.12.2026 10:00», иначе '' */
+export function issuedLater(e) {
+  if (e.kind !== 'rent' || !e.at || Date.now() - Date.parse(e.at) <= 30 * 60000) return '';
+  const t = new Date(Date.parse(e.at) + 7 * 3600000).toISOString();
+  return `${t.slice(8, 10)}.${t.slice(5, 7)}.${t.slice(0, 4)} ${t.slice(11, 16)}`;
 }
 
 /**
- * Текст для рабочей группы — в формате отчётов (журнал его узнаёт), с меткой портала.
- * extra — строки подробностей (пробег, топливо, деньги) перед меткой: сообщения с меткой
- * журнал и разбор денег пропускают, так что деньги в них не посчитаются ещё раз
+ * Текст для рабочей группы — шаблоном отчётов людей (groupReport.js), с меткой портала последней строкой.
+ * extra — строки подробностей отдельным блоком: сообщения с меткой журнал и разбор денег пропускают,
+ * так что деньги в них не посчитаются ещё раз
  */
-export function eventReport(e, vehicleName, extra = []) {
-  const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
-  const head = { rent: 'Rented', free: 'Accepted', reserve: 'Booking', service: 'Service' }[e.kind];
-  const lines = [`${head}`, `#${e.plate} ${vehicleName || ''}`.trim()];
-  if (e.date_from) lines.push(`From: ${dm(e.date_from)}`);
-  if (e.date_to) lines.push(`To: ${dm(e.date_to)}`);
-  // Выдачу внесли позже, чем выдали («Когда фактически выдали»): время выдачи — отдельной строкой
-  if (e.kind === 'rent' && e.at && Date.now() - Date.parse(e.at) > 30 * 60000) {
-    const t = new Date(Date.parse(e.at) + 7 * 3600000).toISOString();
-    lines.push(`Issued: ${dm(t)} ${t.slice(11, 16)} (entered later)`);
+/** Где стоит свободная техника — словами для группы: стоянка или офис */
+const placeWords = (v) => (v?.parkingId ? getParking(v.parkingId)?.name || 'parking' : 'office');
+
+/** Что было с техникой по снимку портала — словами для «Was:» (rented to …, booked …, in service …, free (office)) */
+// Клиент в снимке — строка (отчёт группы, Автопрокат) или { name, phone } (портал)
+const holderName = (h) => {
+  const c = h?.client;
+  return (c && typeof c === 'object' ? c.name || c.phone : c) || h?.contact || null;
+};
+
+export function carWords(car, vehicle) {
+  if (!car) return '';
+  const h = car.holder;
+  const st = car.portalStatus || car.status;
+  if (st === 'rent') return statusWords({ kind: 'rent', client: holderName(h), to: car.until || h?.to || null });
+  if (st === 'reserve') return statusWords({ kind: 'reserve', client: holderName(h), from: h?.from || null, to: h?.to || null });
+  if (st === 'service') return statusWords({ kind: 'service', to: vehicle?.repairUntil || null });
+  if (st === 'free') return statusWords({ kind: 'free', place: placeWords(vehicle) });
+  return '';
+}
+
+/**
+ * Смена статуса без выдачи и возврата — сообщение в рабочую группу в виде, как пишут люди:
+ * с причиной — «Status update» (сейчас / было / причина), «в ремонт» — «Service», из ремонта — «Ready for rent»,
+ * иначе — обычный отчёт события. vehicle — карточка до смены (для «Was:»), before — снимок портала до смены.
+ */
+export function statusChangeText(e, vehicle, before, reason = '', who = null) {
+  const name = vehicle?.clientModel || `${vehicle?.brand || ''} ${vehicle?.model || ''}`.trim();
+  const title = vehicleTitle(name, e.plate);
+  const mark = portalMark(e.id, who || e.by_name || e.by_email);
+  if (reason) {
+    const now = e.kind === 'free' ? statusWords({ kind: 'free', place: placeWords(vehicle) })
+      : statusWords({ kind: e.kind, client: e.client_name, from: e.date_from, to: e.date_to });
+    const contact = e.kind === 'rent' || e.kind === 'reserve' ? { name: e.client_name, phone: e.client_phone } : null;
+    return statusUpdateReport({ title, now, was: carWords(before, vehicle), reason, contact, mark });
   }
-  // Клиент — строкой Contact, как в отчётах (CRM свяжет аренду с клиентом)
-  if (e.client_name || e.client_phone) lines.push(`Contact: ${[e.client_name, e.client_phone].filter(Boolean).join(' ')}`);
-  if (e.note) lines.push(e.note);
-  for (const x of extra) if (x) lines.push(String(x));
-  lines.push(`${PORTAL_MARK}${e.id} · ${e.by_name || e.by_email}]`);
-  return lines.join('\n');
+  if (e.kind === 'service') return serviceReport({ title, until: e.date_to, note: e.note, mark });
+  if (e.kind === 'free' && (before?.portalStatus === 'service' || vehicle?.repair === 'in_repair')) return readyReport({ title, note: e.note, mark });
+  return eventReport(e, name);
+}
+
+/** Смене статуса вручную нужна причина: «Свободна» у машины в аренде или брони, «Аренда» и «Бронь» без договора */
+export const statusNeedsReason = (kind, before) => kind === 'rent' || kind === 'reserve'
+  || (kind === 'free' && ['rent', 'reserve'].includes(before?.portalStatus || before?.status));
+
+export function eventReport(e, vehicleName, extra = []) {
+  const head = { rent: 'Rented', free: 'Accepted', reserve: 'Booking', service: 'Service' }[e.kind];
+  const later = issuedLater(e);
+  return compose([
+    [head, vehicleTitle(vehicleName, e.plate)],
+    e.kind === 'service' ? [e.date_to ? `Until: ${ddmmyy(e.date_to)}` : null]
+      : [...datesBlock(e.date_from, e.date_to), later ? `Issued: ${later} (entered later)` : null],
+    (extra || []).filter(Boolean).map(String),
+    [e.note || null],
+    contactBlock(e.client_name, e.client_phone)
+  ], portalMark(e.id, e.by_name || e.by_email));
 }

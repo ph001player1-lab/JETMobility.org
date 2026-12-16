@@ -43,7 +43,8 @@ import { aiBotSettings } from './itSettings.js';
 import { aiRolePerms, AI_ANALYST_ROLE } from './access.js';
 import { candidates, matchOf, modelKey, linkRequest, unlinkRequest, linkState, allLinks, openRequests } from './requestLinks.js';
 import { getPortalSnapshot, portalSnapshotNow, invalidateFleet, plateKey } from './fleet.js';
-import { addCheck, lastCheckOf, checksAfter, removeCheck } from './vehicleStatus.js';
+import { addCheck, lastCheckOf, checksAfter, removeCheck, getEvent, setEventWa, statusChangeText } from './vehicleStatus.js';
+import { postFleetEvent } from './wabot.js';
 import { listVehicles, fillVehicleField, clearFilledField, getVehicle } from './fleetStore.js';
 import { isSold } from './sold.js';
 import { tail9 } from './agentClients.js';
@@ -60,6 +61,26 @@ import { OBS_RULES, obsStillValid, obsApply, obsUndo, OBS_ANSWERS, obsDecide, ob
 import { ACT_RULES, actStillValid, actApply, actUndo, ACT_ANSWERS, actDecide, actVerdict, actTick, cashExists, repairProposals, agentProposals } from './analystActs.js';
 
 export const BY = { email: 'ai:analyst', name: '🔎 Аналитик' };
+
+/**
+ * Аналитик поменял статус не по сообщению группы (по деньгам или по ответу во вкладке) — в рабочую группу
+ * «Status update»: сейчас, было, причина, как исправление вручную. По ответу в группе — не пишем: там всё уже есть.
+ */
+async function groupStatusUpdate(eventId, vehicle, before, reason, who = 'Analyst') {
+  const e = getEvent(eventId);
+  if (!e) return;
+  try {
+    const wa = await postFleetEvent(statusChangeText(e, vehicle, before, reason, who));
+    setEventWa(e.id, wa.status, wa.error || null);
+  } catch (err) { console.error(`Analyst status update #${eventId}:`, err.message); }
+}
+
+/** Причина возврата по деньгам — для группы, по-английски */
+function moneyReason(d) {
+  const r = d.refund;
+  const when = r?.at ? ` ${String(r.at).slice(8, 10)}.${String(r.at).slice(5, 7)}` : '';
+  return `deposit returned${when}${r ? ` (${r.amount} ${String(r.currency || '').toLowerCase()})` : ''}, no return report in the group — found by the Analyst`;
+}
 const SCAN_BACK_MS = 14 * DAY_MS;
 const WAIT_MIN = 180;                 // рабочих минут расхождения с Автопрокатом до «Верно: портал»
 const LINK_OK_MS = 3 * DAY_MS;        // привязку не отвязали за 3 дня — подтвердилась
@@ -476,10 +497,13 @@ async function apply(p, snap) {
     const car = snap?.cars.find((x) => plateKey(x.plate) === plateKey(d.plate)) || null;
     const o = optionOf(d, statusOptions(d, car), d.best);
     if (!o || o.act === 'keep' || ((o.act === 'ws' || o.act === 'portal') && !car)) return false;
+    const vehicle = car ? getVehicle(car.vehicleId) : null;
     const done = applyStatusOption(o, { car, d, by: BY, note: d.mode === 'money_extend' ? '🔎 Аналитик: продление оплачено, в Автопрокате срок позже' : null });
     if (!done) return false;
     Object.assign(d, done);
     invalidateFleet();
+    // Вернули по деньгам, отчёта в группе нет — группа узнаёт «Status update» с причиной
+    if (done.eventId) await groupStatusUpdate(done.eventId, vehicle, car, moneyReason(d));
     return true;
   }
   if (p.kind === 'status' && d.mode === 'service_done') {
@@ -614,9 +638,12 @@ export async function decideHypothesis(id, answer, staff, reason = '', { formDon
     if (!o) throw new HttpError(400, 'bad_answer');
     if (o.act === 'form') throw new HttpError(409, 'use_form');
     if ((o.act === 'portal' || o.act === 'ws') && !car) throw new HttpError(409, 'gone');
+    const vehicle = car ? getVehicle(car.vehicleId) : h.data.vehicleId ? getVehicle(h.data.vehicleId) : null;
     const done = applyStatusOption(o, { car, d: h.data, by, note: '🔎 Аналитик спросил, ответ — в его вкладке' });
     if (done) h.data.applied = { ...done, by: by.name, at: nowIso() };
     invalidateFleet();
+    // Ответ во вкладке поменял статус — в группе этого никто не писал: «Status update» с причиной
+    if (done?.eventId) await groupStatusUpdate(done.eventId, vehicle, car, 'answer to the Analyst\'s question in the portal', by.name);
     yes = o.act !== 'no_booking' && o.act !== 'book_other' && o.act !== 'keep';
     // Учёба: старые ответы «portal» / «ws» — к ключу статуса
     const best = bestKey(h.data, statusOptions(h.data, car));

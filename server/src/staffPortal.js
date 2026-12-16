@@ -67,7 +67,7 @@ import { listVehicles, saveVehicle, deleteVehicle, fleetLog, getVehicle, setRepa
 import { changePlate, PlateError } from './plateAlias.js';
 import { photoMarks } from './analystPhotos.js';
 import { listParkings, parkingMap, saveParking, archiveParking, ParkingError } from './parkings.js';
-import { addStatusEvent, eventReport, setEventWa, recentEvents, invalidateStatuses, sameModel, addCheck, addBookingCheck, StatusError, editEvent, getEvent, setStatusFix, markEventCorrection, confirmAfterEvent, actualIssueAt } from './vehicleStatus.js';
+import { addStatusEvent, statusChangeText, statusNeedsReason, setEventWa, recentEvents, invalidateStatuses, sameModel, addCheck, addBookingCheck, StatusError, editEvent, getEvent, setStatusFix, markEventCorrection, confirmAfterEvent, actualIssueAt } from './vehicleStatus.js';
 import { vehiclePayments } from './vehiclePay.js';
 import { dealsRoute, dealRoute, dealsFindRoute, dealSwapRoute, dealAgentRoute, dealsOfClient, invalidateDeals } from './deals.js';
 import { dealDeleteRoute } from './dealDelete.js';
@@ -816,16 +816,27 @@ async function fleetPayments(staff, req, res, url) {
   sendJson(res, 200, { items: items.slice(0, 200), total: items.length, in: sum((x) => x.thb > 0), out: sum((x) => x.thb < 0) });
 }
 
+/**
+ * «Сменить статус» в карточке техники — только для исправлений: выдача и возврат идут полной формой («＋ Операция»).
+ * «Свободна» у машины в аренде или брони, «Аренда» и «Бронь» без договора — с причиной; в группу — «Status update».
+ */
 async function fleetStatusRoute(staff, req, res) {
   if (!can(staff, 'fleet.edit')) throw new HttpError(403, 'read_only');
-  sendJson(res, 200, { ok: true, ...(await fleetStatusApply(staff, await readJson(req))) });
+  const body = await readJson(req);
+  const reason = String(body.reason ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  sendJson(res, 200, { ok: true, ...(await fleetStatusApply(staff, body, { reason, manual: true })) });
 }
 
-/** Смена статуса: событие портала + отчёт в рабочую группу (карточка техники и предложение помощника) */
-async function fleetStatusApply(staff, body) {
+/**
+ * Смена статуса: событие портала + отчёт в рабочую группу (карточка техники, заявки механику, предложение помощника).
+ * opts.manual — окно «Сменить статус»: где нужна причина (statusNeedsReason), без неё — 400 reason_required.
+ */
+async function fleetStatusApply(staff, body, opts = {}) {
   const vehicle = getVehicle(body.vehicleId);
   if (!vehicle || isSold(vehicle.plate)) throw new HttpError(404, 'not_found');
   const before = (await getPortalSnapshot().catch(() => null))?.cars.find((c) => c.vehicleId === vehicle.id);
+  const reason = opts.reason || '';
+  if (opts.manual && !reason && statusNeedsReason(body.kind, before)) throw new HttpError(400, 'reason_required');
   // «Когда фактически выдали» (только «Аренда»): выдачу вносят позже — аренда начинается с этого времени, любая дата
   const at = body.kind === 'rent' ? actualIssueAt(body.issuedAt) : null;
   if (at === undefined) throw new HttpError(400, 'bad_issued_at');
@@ -845,8 +856,8 @@ async function fleetStatusApply(staff, body) {
   // Статус поставил владелец или админ — это и есть проверка: портал верен (WS исправят отдельно)
   const after = (await getPortalSnapshot().catch(() => null))?.cars.find((c) => c.vehicleId === vehicle.id);
   confirmAfterEvent(before, after, body, staff, 'статус поставлен вручную');
-  const name = vehicle.clientModel || `${vehicle.brand} ${vehicle.model}`.trim();
-  const wa = await postFleetEvent(eventReport(event, name));
+  // Как пишут люди: исправление — «Status update» с причиной, ремонт — «Service», из ремонта — «Ready for rent»
+  const wa = await postFleetEvent(statusChangeText(event, vehicle, before, reason));
   setEventWa(event.id, wa.status, wa.error || null);
   return { event: { id: event.id, kind: event.kind }, wa: wa.status, events: recentEvents(vehicle.plate) };
 }
@@ -884,7 +895,8 @@ async function assistantFixRoute(staff, req, res) {
     await fleetPlanApply(staff, plan.body);
     result = { op: 'plan' };
   } else {
-    const r = await fleetStatusApply(staff, plan.body);
+    // Исправление по подсказке помощника — «Status update» с причиной
+    const r = await fleetStatusApply(staff, plan.body, { reason: 'correction confirmed in the portal assistant' });
     // Аренда началась раньше сегодняшнего дня — дата начала в событии (как исправление в карточке)
     if (plan.fromFix) { editEvent(r.event.id, { from: plan.fromFix }); invalidateStatuses(); invalidateFleet(); }
     result = { op: 'status', event: r.event.id, wa: r.wa };

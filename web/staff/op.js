@@ -657,11 +657,30 @@
     const courierSel = (f) => ((st.couriers || []).length ? fld(`🛵 ${t('op.courier')}`, `<select class="search" data-op-f="courierId"><option value="">${esc(t('op.courierNone'))}</option>${st.couriers
       .map((x) => `<option value="${x.id}"${String(f.courierId || '') === String(x.id) ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`, 'dc-wide') : '');
 
+    /**
+     * «Где вернули»: офис, стоянка из списка или адрес клиента — строка «Location» в группу;
+     * офис и стоянка — ещё и место техники в карточке (адрес место не меняет)
+     */
+    function returnPlaceFld(f) {
+      const w = f.returnWhere || '';
+      const parks = (ctx.parkings?.() || []).filter((x) => !x.archived);
+      const kinds = ['', 'office', ...(parks.length ? ['parking'] : []), 'address'];
+      const sel = fld(`📍 ${t('op.returnWhere')}`, `<select class="search" data-op-f="returnWhere" data-op-rerender>${kinds
+        .map((k) => `<option value="${k}"${w === k ? ' selected' : ''}>${k ? esc(t(`op.where.${k}`)) : '—'}</option>`).join('')}</select>`);
+      if (w === 'parking') {
+        return sel + fld(`${t('op.where.parking')} *`, `<select class="search" data-op-f="returnParking" required><option value="">—</option>${parks
+          .map((x) => `<option value="${x.id}"${String(f.returnParking || '') === String(x.id) ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`);
+      }
+      if (w === 'address') return sel + fld(`${t('op.where.address')} *`, inp('returnAddress', f.returnAddress, 'maxlength="160" required'));
+      return sel;
+    }
+
     function returnHtml(p, f) {
       prefillRefund(p, f);
       const eq = (p.contract?.equipment || []).map((e, i) => e.given ? `<label class="mk-check"><input type="checkbox" data-op-f="equipment.${i}"${f.equipment?.[i] !== false ? ' checked' : ''}> ${esc(e.label)}</label>` : '').join('');
       return `<div class="dc-grid">
           ${fld(t('op.at'), inp('at', f.at, 'type="datetime-local"'), 'dc-span2')}
+          ${returnPlaceFld(f)}
           ${fld(t('dc.mileage'), inp('mileage', f.mileage, 'inputmode="numeric"', unsure('mileage')))}${fld(t('dc.fuel'), fuelSel('fuel', f.fuel))}
           ${courierSel(f)}
         </div>
