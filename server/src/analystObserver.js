@@ -33,6 +33,7 @@ import { invalidateFleet } from './fleet.js';
 import { invalidateStatuses } from './vehicleStatus.js';
 import { fromMessage, cashExists } from './analystActs.js';
 import { canonKey } from './plateAlias.js';
+import { listVehicles, keyOf } from './fleetStore.js';
 
 export const OBS_RULES = { obs_fix: 90 };
 /** Часы проверки по Пхукету */
@@ -289,6 +290,7 @@ action — what the portal must do when the message is not a standard report (or
 - repair_done — the repair is finished, the vehicle is ready;
 - service — maintenance done (oil, filters, brakes, tires): works + km + nextKm («next service at 61 000 km»);
 - breakdown — a client's vehicle broke down / does not work (the client needs another vehicle);
+  a part listed under «Known ordered parts» of that vehicle is NOT a breakdown: the company already ordered it and rents the vehicle without it;
 - delivery — «to deliver / отвезти» a vehicle to a client (plate, date, sum to collect in amount);
 - money — money moved without a report (fuel paid, wash, received cash …): amount, currency, dir, category;
 - ask — a report misses something important (no plate, no dates): put a short English question in «question»;
@@ -306,11 +308,21 @@ const recLine = (r) => [
 
 async function askAi(rows) {
   const { askStructured } = await import('./ai/claude.js');
-  const text = rows.map((r, i) => [
-    `M${i + 1} (${new Date(Date.parse(r.ts) + BKK_MS).toISOString().slice(0, 16).replace('T', ' ')} Phuket time)`,
-    `Text: """${maskPhones(clip(r.text, 1500))}"""`,
-    `Observer record: ${recLine(recordOf(r))}`
-  ].join('\n')).join('\n\n');
+  // Заказанные детали («🛒 Заказ запчастей»): их нехватка — не поломка у клиента
+  const { openPartsByVehicle } = await import('./serviceJobs.js');
+  const parts = openPartsByVehicle();
+  const idByPlate = new Map(listVehicles().map((v) => [keyOf(v.plate), v.id]));
+  const knownOf = (plates) => plates.flatMap((p) => (parts.get(idByPlate.get(keyOf(p))) || []).flatMap((o) => o.items.map((x) => x.name)));
+  const text = rows.map((r, i) => {
+    const rec = recordOf(r);
+    const known = knownOf(rec.main || []);
+    return [
+      `M${i + 1} (${new Date(Date.parse(r.ts) + BKK_MS).toISOString().slice(0, 16).replace('T', ' ')} Phuket time)`,
+      `Text: """${maskPhones(clip(r.text, 1500))}"""`,
+      `Observer record: ${recLine(rec)}`,
+      known.length ? `Known ordered parts: ${known.slice(0, 10).join('; ')}` : ''
+    ].filter(Boolean).join('\n');
+  }).join('\n\n');
   const { result } = await askStructured({ system: SYSTEM, content: [{ type: 'text', text }], schema: SCHEMA,
     purpose: 'analyst_observer', bot: 'analyst', effort: 'low', staff: null });
   return Array.isArray(result?.items) ? result.items : [];

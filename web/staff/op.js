@@ -298,6 +298,7 @@
         const name = v ? `${vName(v)} · ${v.plate}` : vs?.vehicle ? `${vs.vehicle.model} · ${vs.vehicle.plate}` : `#${f.vehicleId}`;
         return `<div class="op-chosen" data-op-chosen="vehicle"><span>${vIcon(v)} <b>${esc(name)}</b></span>
             <button type="button" class="link jr-small" data-op-unpick="vehicle">${esc(t('op.change'))}</button></div>
+          ${PARTS_KINDS.includes(kind) ? partsKnown(f.vehicleId) : ''}
           ${vs ? `${statusLine(vs)}${SUBJECT[kind]?.contract ? contractLine(vs, kind) : ''}` : ''}`;
       }
       return `<div class="op-vpick">
@@ -500,8 +501,23 @@
       if (kind === 'issue') return `${head}${issueHtml(p)}`;
       const FORMS = { booking: bookingHtml, return: returnHtml, swap: swapHtml, extend: extendHtml, service: serviceHtml, expense: expenseHtml, income: incomeHtml, deposit_refund: refundHtml, payout: payoutHtml };
       const form = FORMS[kind](p, f);
-      return `${head}<form class="op-form" data-op-form data-nodraft novalidate>${form}
+      // Машина операции — плашка уже в шаге «С кем»; при замене — ещё новая машина
+      const known = kind === 'swap' ? partsKnown(f.newVehicleId) : '';
+      return `${head}${known}<form class="op-form" data-op-form data-nodraft novalidate>${form}
         <div class="dc-actions"><button type="submit" class="btn btn--primary"${st.busy || !subjectReady(st.draft.hint || kind, f) ? ' disabled' : ''}>✓ ${esc(t('op.confirm'))}</button></div></form>`;
+    }
+
+    /**
+     * 🛒 У машины уже заказаны запчасти (вкладка «Сервис»): при выдаче, возврате и замене — плашка сразу,
+     * как выбрали машину, чтобы известную нехватку детали не записали клиенту как новое повреждение
+     */
+    const PARTS_KINDS = ['issue', 'return', 'swap'];
+    function partsKnown(vehicleId) {
+      const car = vehicleId && ctx.car ? ctx.car(vehicleId) : null;
+      const list = car?.parts || [];
+      if (!list.length) return '';
+      const what = list.map((o) => (o.items || []).map((i) => i.name).join(', ') || o.title).join('; ');
+      return `<p class="op-parts">🛒 ${esc(t('op.partsKnown', { plate: car.plate || '', what }))}</p>`;
     }
 
     const unsure = (name) => (st.draft?.proposal?.unsure || []).includes(name) ? ' op-unsure' : '';
@@ -786,7 +802,9 @@
     const PP_REASONS = ['regular', 'haggle', 'friend', 'short', 'onsite', 'other'];
     // «0 — оплатит при получении»: предоплату не брали, клиент платит всё при доставке (выдаче)
     const onsite = (f) => String(f.paid ?? '').trim() !== '' && amount(f.paid) === 0 && f.prepayReason === 'onsite';
-    const ppReasons = (f) => PP_REASONS.filter((r) => r !== 'onsite' || amount(f.paid) === 0);
+    // «⚠ Только по предоплате» (клиент уже пропадал с брони) — «оплатит при получении» нельзя: список причин от сервера
+    const ppReasons = (f) => PP_REASONS.filter((r) => (st.prepay?.reasons || PP_REASONS).includes(r) && (r !== 'onsite' || amount(f.paid) === 0));
+    const boss = () => Boolean(ctx.isBoss?.());
     // Сумма, клиент, даты, техника — от них зависит предоплата по правилам
     const ppKeyOf = (f) => `${f.vehicleId}|${f.bookFrom}|${f.bookTo}|${amount(f.total)}|${f.clientId || ''}|${String(f.clientPhone || '').trim()}`;
     const quoteUrl = (f) => `/op/quote?vehicleId=${f.vehicleId}&from=${f.bookFrom}&to=${f.bookTo}&total=${amount(f.total) || ''}`
@@ -817,7 +835,7 @@
       const chk = ppCheck(f);
       const reasonMiss = st.bookTried && chk.below && !ppReasons(f).includes(f.prepayReason);
       const other = chk.below && f.prepayReason === 'other';
-      return `<div class="op-sub op-pp"><b>💳 ${esc(t('op.pp.title'))}</b>
+      return `<div class="op-sub op-pp">${goneWarn(p)}<b>💳 ${esc(t('op.pp.title'))}</b>
         <p class="muted jr-small">${esc(t('op.pp.rule', { season: seasonName(p), days: p.days, sum: ctx.money(p.standard), level: t(`op.pp.lv.${p.level}`) }))} · ${rulesLink}</p>
         <div class="chips">${steps.map((s) => `<button type="button" class="chip${s.amount !== null && paid === s.amount && String(f.paid ?? '').trim() !== '' ? ' active' : ''}" data-op-pp="${s.amount ?? ''}">${'①②③'[s.n - 1] || ''} ${esc(stepLabel(s))}</button>`).join('')}</div>
         ${chk.below ? `<p class="jr-small"><b>${esc(t('op.pp.reason'))} *</b></p>
@@ -825,6 +843,14 @@
           ${other ? fld(`${t('op.pp.comment')} *`, inp('prepayComment', f.prepayComment, 'maxlength="200"', st.bookTried && !String(f.prepayComment || '').trim() ? ' op-missing' : ''), 'dc-wide') : ''}
           ${chk.under ? `<p class="muted jr-small">⚠️ ${esc(t(external() ? 'op.pp.underAgent' : 'op.pp.under'))}</p>` : ''}` : ''}
       </div>`;
+    }
+    /** Клиент уже пропадал с брони — «⚠ Только по предоплате»: сколько раз и последняя бронь */
+    function goneWarn(p) {
+      if (!p?.prepayOnly) return '';
+      const gone = p.client?.gone || [];
+      const last = gone[0];
+      const lastText = last ? t('op.po.last', { card: last.card || '', date: last.from ? `${last.from.slice(8, 10)}.${last.from.slice(5, 7)}` : '' }) : '';
+      return `<p class="op-po">⚠ ${esc(gone.length ? t('op.po.gone', { n: gone.length }) : t('op.po.mark'))}${lastText ? `: ${esc(lastText)}` : ''}. <b>${esc(t('op.po.only'))}</b>${boss() ? '' : ` — ${esc(t('op.po.noZero'))}`}</p>`;
     }
     function prepayBox() {
       const box = dlg?.querySelector('[data-op-prepay]');
@@ -844,6 +870,8 @@
     }
     /** Перед «Подтвердить»: предоплата меньше правил — нужна причина (и своя причина для «Другое») */
     function prepayMissing(f) {
+      // Только по предоплате: без предоплаты — только владелец или админ (с причиной)
+      if (st.prepay?.prepayOnly && !(amount(f.paid) > 0) && !boss()) return 'prepay_only';
       if (!ppCheck(f).below) return null;
       if (!ppReasons(f).includes(f.prepayReason)) return 'prepay_reason_required';
       if (f.prepayReason === 'other' && !String(f.prepayComment || '').trim()) return 'prepay_comment_required';

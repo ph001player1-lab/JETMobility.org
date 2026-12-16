@@ -8,6 +8,10 @@
  *   prep        — подготовка к выдаче (бронь на ближайшие дни) — если включено в «Настройках».
  * Внутренние (task) — от сотрудников: владелец, админ, менеджер ставят задачу механику.
  * Налог и ОСАГО — работа менеджера, сюда не попадают.
+ * «🛒 Заказ запчастей» (parts) — ставят механик, менеджер, владелец, админ: машина ездит, статус не меняется.
+ *   Этапы заказа: new «Нужно заказать» → parts «Заказано» → work «Пришло» → done «Установлено» | lost «Отменён».
+ *   info: { items [{name, qty}], shop, price, expected, orderedBy/At, arrivedBy/At, installedBy/At, photos }.
+ *   «Установлено» — запись в сервисную книжку; фото — в архив машины (вид service, ref parts:<id>).
  *
  * Этапы: new (новая) → accepted (принял) → work (в работе) → parts (ждёт запчасти) → done | lost.
  * «В работе» может поставить технике «в ремонте» (её нельзя выдать), «Готово» — вернуть «свободна»
@@ -34,10 +38,13 @@ import { getPortalSnapshot } from './fleet.js';
 import { isSold } from './sold.js';
 import { careIntervals, serviceState, addServiceRecord, CareError, WORKS } from './vehicleCare.js';
 import { todayIso } from './dates.js';
+import { archivePhotos } from './vehicleMedia.js';
 
 export const JOB_STAGES = ['new', 'accepted', 'work', 'parts', 'done', 'lost'];
 export const JOB_OPEN = ['new', 'accepted', 'work', 'parts'];
-export const JOB_KINDS = ['task', 'maintenance', 'repair', 'prep'];
+export const JOB_KINDS = ['task', 'maintenance', 'repair', 'prep', 'parts'];
+// Заявки, которые ставят люди (не портал сам)
+const HUMAN_KINDS = ['task', 'parts'];
 export const PRIORITIES = ['normal', 'high', 'urgent'];
 export const PREP_TYPES = ['scooter', 'motorcycle', 'car'];
 const DAY = 86400000;
@@ -82,6 +89,20 @@ function rights(row, staff) {
   const open = JOB_OPEN.includes(row.stage);
   const lead = canLeadJobs(staff);
   const own = row.created_by_email === staff.email;
+  if (row.kind === 'parts') {
+    // Заказать и отметить «Пришло» — механик, кто поставил заказ, владелец, админ; «Установлено» — механик, владелец, админ
+    const move = lead || own || isOwnerOrAdmin(staff);
+    return {
+      accept: false,
+      parts: move && row.stage === 'new',
+      work: move && ['new', 'parts'].includes(row.stage),
+      done: open && (lead || isOwnerOrAdmin(staff)),
+      cancel: open && move,
+      edit: open && move,
+      assign: open && lead,
+      comment: true
+    };
+  }
   return {
     accept: lead && row.stage === 'new',
     work: lead && ['new', 'accepted', 'parts'].includes(row.stage),
@@ -155,7 +176,8 @@ function insertJob(fields, now) {
     assignee_email: fields.assignee?.email || null, assignee_name: fields.assignee?.name || null,
     by_email: fields.by?.email || null, by_name: fields.by ? nameOf(fields.by) : null
   }).lastInsertRowid);
-  q().note.run(id, at, fields.by?.email || null, fields.by ? nameOf(fields.by) : null, fields.kind === 'task' ? 'create' : 'auto', fields.stage === 'work' ? 'in_repair' : null);
+  q().note.run(id, at, fields.by?.email || null, fields.by ? nameOf(fields.by) : null, HUMAN_KINDS.includes(fields.kind) ? 'create' : 'auto',
+    fields.stage === 'work' && fields.kind !== 'parts' ? 'in_repair' : null);
   return q().get.get(id);
 }
 
@@ -279,7 +301,8 @@ export function syncJobs(cars = null, now = Date.now()) {
       } else if (row.kind === 'repair' && v.repair === 'ok') { autoClose(row, 'done', 'park', now); closed++; }
     }
     // Ремонт без заявки: по технике нет открытой заявки (кроме подготовки к выдаче)
-    const busy = new Set(q().open.all().filter((r) => r.kind !== 'prep' && r.vehicle_id).map((r) => r.vehicle_id));
+    // Заказ запчастей ремонтом не считается: машина с заказом может получить и заявку «Ремонт»
+    const busy = new Set(q().open.all().filter((r) => r.kind !== 'prep' && r.kind !== 'parts' && r.vehicle_id).map((r) => r.vehicle_id));
     // Закрытая механиком заявка не возвращается, пока длится тот же ремонт. Ремонт кончился —
     // «ремонт» снят в карточке и техника не «в ремонте» в «Парке» (снимка нет — по последнему известному)
     const hold = repairHold();
@@ -353,7 +376,7 @@ export function jobView(row, staff, { vehicles, statuses, now = Date.now() } = {
   const notes = q().notes.all(row.id);
   const moved = [row.stage_at, row.created_at, notes.length ? notes[notes.length - 1].at : null].filter(Boolean).sort().pop();
   return {
-    id: row.id, kind: row.kind, auto: row.kind !== 'task',
+    id: row.id, kind: row.kind, auto: !HUMAN_KINDS.includes(row.kind),
     vehicleId: row.vehicle_id || null, plate: v?.plate || row.plate || null, model: modelOf(v), type: v?.type || null,
     vehicleStatus: statuses?.get(row.vehicle_id) || null, repair: v?.repair || null,
     title: row.title || '', details: row.details || '', info: parse(row.info),
@@ -399,7 +422,7 @@ async function tell(email, text) {
 
 /** Новая внутренняя заявка — механику (не назначили — всем механикам) */
 async function tellNew(row) {
-  const text = g('svc.new', {
+  const text = g(row.kind === 'parts' ? 'svc.parts.new' : 'svc.new', {
     id: row.id, from: escapeHtml(row.created_by_name || row.created_by_email || ''), vehicle: vehicleLine(row), title: escapeHtml(row.title || ''),
     due: row.due ? g('task.due', { due: dueText(row.due) }) : '', priority: row.priority === 'urgent' ? g('task.urgent') : row.priority === 'high' ? g('task.high') : ''
   });
@@ -458,8 +481,122 @@ export async function createJob(staff, body, now = Date.now()) {
   return row;
 }
 
+/* ------------------------------------------------------------ 🛒 Заказ запчастей */
+
+const PARTS_ITEMS_MAX = 20;
+const PARTS_PHOTOS_MAX = 10;
+const PHOTO_B64_MAX = 9 * 1024 * 1024;
+const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+
+/** Детали заказа: [{ name, qty }] — название от 2 букв, 1–99 штук, до 20 строк */
+export function partsItems(list) {
+  const items = (Array.isArray(list) ? list : [])
+    .map((x) => ({ name: clean(x?.name, 120), qty: Math.max(1, Math.min(99, Math.round(Number(x?.qty) || 1))) }))
+    .filter((x) => x.name.length >= 2)
+    .slice(0, PARTS_ITEMS_MAX);
+  if (!items.length) throw new JobError('items_required');
+  return items;
+}
+export const partsTitle = (items) => clean(items.map((x) => `${x.name}${x.qty > 1 ? ` ×${x.qty}` : ''}`).join(', '), 200);
+
+/** Где заказали, цена (฿), когда ждём — то, что пришло в запросе (остальное — как было) */
+function orderFields(body, info = {}) {
+  const out = { ...info };
+  if (body?.shop !== undefined) out.shop = clean(body.shop, 300) || null;
+  if (body?.price !== undefined) {
+    const raw = String(body.price ?? '').replace(/[\s,]/g, '');
+    const price = raw === '' ? null : Math.round(Number(raw));
+    if (price !== null && !(price >= 0 && price <= 10000000)) throw new JobError('bad_price');
+    out.price = price;
+  }
+  if (body?.expected !== undefined) out.expected = isDay(body.expected) ? String(body.expected) : null;
+  return out;
+}
+
+/** Фото из браузера (JPEG, base64 или data:) → буферы; не JPEG архив пропустит сам */
+function photoBuffers(list) {
+  const out = [];
+  for (const p of (Array.isArray(list) ? list : []).slice(0, PARTS_PHOTOS_MAX)) {
+    const b64 = String(typeof p === 'string' ? p : p?.data || '').replace(/^data:image\/[a-z]+;base64,/, '');
+    if (!b64 || b64.length > PHOTO_B64_MAX) throw new JobError('bad_photo');
+    out.push(Buffer.from(b64, 'base64'));
+  }
+  return out;
+}
+
+/** Фото к заказу — в архив машины (видны в карточке машины и в заказе); сколько сохранили */
+function savePartsPhotos(vehicle, row, buffers, caption, staff, now) {
+  if (!vehicle || !buffers.length) return 0;
+  return archivePhotos(vehicle, buffers.map((buffer) => ({ buffer, caption })), { kind: 'service', ref: `parts:${row.id}`, staff, at: nowIso(now) });
+}
+
+const setInfo = (row, info, due) => q().info.run(JSON.stringify(info), due, row.priority, row.id);
+
+/**
+ * Новый заказ запчастей: { vehicleId, items [{name, qty}], shop?, price?, expected?, details?, ordered? (уже заказали),
+ * assigneeEmail?, photos? [base64 JPEG] }. Машина ездит дальше — статус не меняем
+ */
+export async function createParts(staff, body, now = Date.now()) {
+  if (!canSeeJobs(staff)) throw new JobError('no_section_access', 403);
+  const vehicle = getVehicle(body?.vehicleId);
+  if (!vehicle) throw new JobError('bad_vehicle');
+  const items = partsItems(body?.items);
+  const photos = photoBuffers(body?.photos);
+  const ordered = body?.ordered === true;
+  const email = String(body?.assigneeEmail || '').trim().toLowerCase();
+  const person = email ? mechanics().find((m) => m.email === email) : null;
+  if (email && !person) throw new JobError('bad_assignee');
+  const info = orderFields(body, { items, shop: null, price: null, expected: null });
+  if (ordered) Object.assign(info, { orderedBy: nameOf(staff), orderedAt: nowIso(now) });
+  const row = insertJob({ kind: 'parts', vehicle, title: partsTitle(items), details: clean(body?.details, 1000) || null, info,
+    due: info.expected, priority: PRIORITIES.includes(body?.priority) ? body.priority : 'normal', stage: ordered ? 'parts' : 'new', assignee: person, by: staff }, now);
+  const saved = savePartsPhotos(vehicle, row, photos, 'Запчасти', staff, now);
+  if (saved) setInfo(row, { ...info, photos: saved }, info.expected);
+  console.log(`Parts order S-${row.id} #${vehicle.plate} by ${staff.email}: ${items.length} item(s), ${saved} photo(s)`);
+  await tellNew(q().get.get(row.id));
+  return { row: q().get.get(row.id), warn: photos.length > saved ? 'photos_skipped' : null };
+}
+
+/** Правка заказа: детали, магазин, цена, когда ждём, комментарий, ещё фото */
+export function editParts(staff, body, now = Date.now()) {
+  const row = rowFor(staff, body?.id);
+  if (row.kind !== 'parts') throw new JobError('bad_kind');
+  if (!rights(row, staff).edit) throw new JobError('read_only', 403);
+  const vehicle = row.vehicle_id ? getVehicle(row.vehicle_id) : null;
+  const items = partsItems(body?.items);
+  const photos = photoBuffers(body?.photos);
+  const was = parse(row.info) || {};
+  const info = orderFields(body, { ...was, items });
+  q().edit.run(row.vehicle_id, row.plate, partsTitle(items), body?.details === undefined ? row.details : clean(body.details, 1000) || null,
+    row.stage === 'parts' || row.stage === 'new' ? info.expected : row.due, row.priority, nowIso(now), row.id);
+  const saved = savePartsPhotos(vehicle, row, photos, 'Запчасти', staff, now);
+  setInfo(q().get.get(row.id), { ...info, photos: (was.photos || 0) + saved }, q().get.get(row.id).due);
+  q().note.run(row.id, nowIso(now), staff.email, nameOf(staff), 'edit', saved ? `photos:${saved}` : null);
+  return { row: q().get.get(row.id), warn: photos.length > saved ? 'photos_skipped' : null };
+}
+
+/** Заказы запчастей, которые ещё не установлены: Map(vehicleId → [...]) — «Парк», карточка машины, выдача и возврат */
+export function openPartsByVehicle() {
+  const out = new Map();
+  for (const row of q().open.all()) {
+    if (row.kind !== 'parts' || !row.vehicle_id) continue;
+    const i = parse(row.info) || {};
+    const list = out.get(row.vehicle_id) || [];
+    list.push({ id: row.id, stage: row.stage, items: i.items || [], title: row.title || '', orderedAt: i.orderedAt || null, expected: i.expected || null, arrivedAt: i.arrivedAt || null });
+    out.set(row.vehicle_id, list);
+  }
+  return out;
+}
+
+/** Деталь не пришла в срок: заказано, дата «ждём» прошла — предупреждение механику (отдел «Сервис») */
+export function lateParts(today = todayIso()) {
+  return q().open.all().filter((row) => row.kind === 'parts' && row.stage === 'parts' && row.due && row.due.slice(0, 10) < today)
+    .map((row) => ({ id: row.id, vehicleId: row.vehicle_id, plate: row.plate, title: row.title || '', expected: row.due.slice(0, 10) }));
+}
+
 export function editJob(staff, body, now = Date.now()) {
   const row = rowFor(staff, body?.id);
+  if (row.kind === 'parts') return editParts(staff, body, now);
   if (!rights(row, staff).edit) throw new JobError('read_only', 403);
   const v = taskInput(body);
   q().edit.run(v.vehicle?.id || null, v.vehicle?.plate || null, v.title, v.details, v.due, v.priority, nowIso(now), row.id);
@@ -494,6 +631,7 @@ export async function stageJob(staff, body, now = Date.now()) {
   if (!allowed) throw new JobError('not_allowed', 403);
   const note = clean(body?.note, 500) || null;
   const vehicle = row.vehicle_id ? getVehicle(row.vehicle_id) : null;
+  if (row.kind === 'parts') return stageParts(staff, row, stage, body, note, vehicle, now);
   // «В работе» с галочкой «в ремонт» — до какого дня ремонт (без даты статус «Сервис» не ставят)
   if (stage === 'work' && body?.repair === true && vehicle && !/^\d{4}-\d{2}-\d{2}$/.test(String(body.repairUntil || ''))) throw new JobError('repair_until_required');
   const label = `S-${row.id}${row.title ? `: ${clean(row.title, 120)}` : ''}`;
@@ -548,6 +686,52 @@ export async function stageJob(staff, body, now = Date.now()) {
   if ((stage === 'done' || stage === 'lost') && row.created_by_email && row.created_by_email !== staff.email) {
     await tell(row.created_by_email, g(stage === 'done' ? 'svc.done' : 'svc.cancelled', {
       id: row.id, who: escapeHtml(nameOf(staff)), vehicle: vehicleLine(row), title: escapeHtml(row.title || ''), note: note ? `\n«${escapeHtml(note)}»` : ''
+    }));
+  }
+  return { row: q().get.get(row.id), warn, record };
+}
+
+/**
+ * Этап заказа запчастей. parts «Заказано»: { shop?, price?, expected? }; work «Пришло»; done «Установлено»:
+ * { km?, photos? } — запись в сервисную книжку «Запчасти: …» и фото в архив машины. Статус машины не трогаем
+ */
+async function stageParts(staff, row, stage, body, note, vehicle, now) {
+  const at = nowIso(now);
+  const who = nameOf(staff);
+  let info = parse(row.info) || {};
+  let due = row.due;
+  let record = null;
+  let warn = null;
+  if (stage === 'parts') {
+    info = orderFields(body, { ...info, orderedBy: who, orderedAt: at });
+    due = info.expected;
+  }
+  if (stage === 'work') { info = { ...info, arrivedBy: who, arrivedAt: at }; due = null; }
+  if (stage === 'done') {
+    const photos = photoBuffers(body?.photos);
+    if (vehicle) {
+      const names = (info.items || []).map((x) => `${x.name}${x.qty > 1 ? ` ×${x.qty}` : ''}`).join(', ');
+      try {
+        const day = todayIso(new Date(now));
+        record = addServiceRecord(vehicle.id, { day, km: body?.km ?? '', works: [], other: clean(`🛒 ${names}`, 120), note }, staff, `job:${row.id}`, day);
+      } catch (err) {
+        if (err instanceof CareError) throw new JobError(err.code);
+        throw err;
+      }
+    }
+    const saved = savePartsPhotos(vehicle, row, photos, 'Установлено', staff, now);
+    if (photos.length > saved) warn = 'photos_skipped';
+    info = { ...info, installedBy: who, installedAt: at, photos: (info.photos || 0) + saved };
+    due = null;
+  }
+  setInfo(row, info, due);
+  q().stage.run(stage, at, who, at, row.id);
+  q().note.run(row.id, at, staff.email, who, `stage_${stage}`, [note, record ? `book:${record.id}` : null].filter(Boolean).join(' · ') || null);
+  console.log(`Parts order S-${row.id}: ${row.stage} → ${stage} by ${staff.email}`);
+  if (row.created_by_email && row.created_by_email !== staff.email && ['parts', 'work', 'done', 'lost'].includes(stage)) {
+    await tell(row.created_by_email, g(`svc.parts.${stage}`, {
+      id: row.id, who: escapeHtml(who), vehicle: vehicleLine(row), title: escapeHtml(row.title || ''),
+      due: stage === 'parts' && info.expected ? g('task.due', { due: dueText(info.expected) }) : '', note: note ? `\n«${escapeHtml(note)}»` : ''
     }));
   }
   return { row: q().get.get(row.id), warn, record };
@@ -620,6 +804,12 @@ export const jobsSave = async (staff, req, res) => {
     return row;
   }, staff);
 };
-export const jobsStage = async (staff, req, res) => { const body = await readJson(req, 16 * 1024); return handle(res, () => stageJob(staff, body), staff); };
+// «Установлено» у заказа запчастей — с фото (до 10)
+export const jobsStage = async (staff, req, res) => { const body = await readJson(req, 25 * 1024 * 1024); return handle(res, () => stageJob(staff, body), staff); };
+/** POST /api/staff/service/parts — новый заказ запчастей или правка (id), с фото */
+export const partsSave = async (staff, req, res) => {
+  const body = await readJson(req, 25 * 1024 * 1024);
+  return handle(res, () => (body.id ? editParts(staff, body) : createParts(staff, body)), staff);
+};
 export const jobsAssign = async (staff, req, res) => { const body = await readJson(req, 4 * 1024); return handle(res, () => assignJob(staff, body), staff); };
 export const jobsComment = async (staff, req, res) => { const body = await readJson(req, 16 * 1024); return handle(res, () => commentJob(staff, body), staff); };

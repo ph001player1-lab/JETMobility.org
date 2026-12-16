@@ -9,11 +9,12 @@
 
   const FILTERS = [
     ['all', trRu('Все')], ['rent', trRu('Сейчас в аренде')], ['booking', trRu('Бронь')], ['debt', trRu('Должны')], ['regular', trRu('Постоянные')],
-    ['lost', trRu('Давно не были')], ['new', trRu('Новые')], ['vip', 'VIP'], ['problem', trRu('Проблемные')], ['blacklist', trRu('Чёрный список')],
+    ['lost', trRu('Давно не были')], ['new', trRu('Новые')], ['vip', 'VIP'], ['problem', trRu('Проблемные')], ['prepay_only', trRu('Только по предоплате')], ['blacklist', trRu('Чёрный список')],
     ['dupes', trRu('Дубли')], ['badPhone', trRu('Проверить номер')]
   ];
   // «Свой» — без предоплаты брони по правилам компании («📚 Правила» → «Деньги»)
-  const TAG_LABEL = { regular: trRu('Постоянный'), vip: 'VIP', own: trRu('Свой'), problem: trRu('Проблемный'), blacklist: trRu('Чёрный список') };
+  // «⚠ Только по предоплате» — ставится сама, когда бронь отменили с причиной «Клиент пропал»; снять — владелец или админ
+  const TAG_LABEL = { regular: trRu('Постоянный'), vip: 'VIP', own: trRu('Свой'), problem: trRu('Проблемный'), prepay_only: `⚠ ${trRu('Только по предоплате')}`, blacklist: trRu('Чёрный список') };
   const SOURCE = { ws: trRu('из списка клиентов WS'), group: trRu('из отчётов в группе'), request: trRu('из заявки'), manual: trRu('добавлен вручную') };
   const CHANNEL = { telegram: 'Telegram', whatsapp: 'WhatsApp', site: trRu('сайт'), web: trRu('сайт') };
   const ERRORS = {
@@ -24,7 +25,8 @@
     note_required: trRu('Напишите заметку.'),
     not_found: trRu('Клиент не найден — возможно, его объединили с другим.'),
     same_client: trRu('Это один и тот же клиент.'),
-    body_too_large: trRu('Файл слишком большой (больше 20 МБ).')
+    body_too_large: trRu('Файл слишком большой (больше 20 МБ).'),
+    owner_admin_only: trRu('Снять «Только по предоплате» может только владелец или админ.')
   };
 
   function create(ctx) {
@@ -215,9 +217,10 @@
       return `<div class="chips crm-tagchips">${Object.entries(TAG_LABEL).map(([id, label]) => {
         const on = c.tags.includes(id);
         const auto = id === 'regular' && !on && c.autoRegular;
-        return `<button type="button" class="chip crm-tagchip crm-tagchip--${id}" data-crm-tag="${id}" aria-pressed="${on}">${esc(label)}${auto ? (' <span class="chip__n">' + trRu('авто') + '</span>') : ''}</button>`;
+        const locked = id === 'prepay_only' && on && !ctx.isBoss?.();
+        return `<button type="button" class="chip crm-tagchip crm-tagchip--${id}" data-crm-tag="${id}" aria-pressed="${on}"${locked ? ` disabled title="${esc(ERRORS.owner_admin_only)}"` : ''}>${esc(label)}${auto ? (' <span class="chip__n">' + trRu('авто') + '</span>') : ''}</button>`;
       }).join('')}</div>
-      <p class="muted jr-small">${trRu('«Постоянный» ставится сам, если клиент брал 2 раза и больше. «Свой» — бронь без предоплаты. «Чёрный список» — портал предупредит в журнале и на главной, если клиент снова появится в брони или выдаче.')}</p>`;
+      <p class="muted jr-small">${trRu('«Постоянный» ставится сам, если клиент брал 2 раза и больше. «Свой» — бронь без предоплаты. «Только по предоплате» — ставится сама, если клиент пропал после брони: любая бронь только с предоплатой; снять может владелец или админ. «Чёрный список» — портал предупредит в журнале и на главной, если клиент снова появится в брони или выдаче.')}</p>`;
     }
 
     // Переход в карточку техники в «Парке»
@@ -288,13 +291,28 @@
       }).join('')}</ul>`;
     }
 
+    /** Клиент пропадал после брони: когда, какая бронь, машина, даты; 2 раза и больше — владельцу и админу «Проблемный?» */
+    function goneBlock(card) {
+      const c = card.client;
+      const gone = card.gone || [];
+      if (!gone.length && !c.tags.includes('prepay_only')) return '';
+      const rows = gone.map((g) => `<li>${esc(date(g.at))} · ${esc([g.card, g.plate ? `#${g.plate}` : '', g.from ? `${short(g.from)}${g.to ? ` — ${short(g.to)}` : ''}` : ''].filter(Boolean).join(' · '))}${g.prepaid ? '' : ` · ${trRu('предоплаты не было')}`}</li>`).join('');
+      const ask = gone.length >= 2 && !c.tags.includes('problem') && !c.tags.includes('blacklist') && ctx.isBoss?.() && canEdit()
+        ? `<p class="jr-small">${trRu('Пропадал уже {n} раза. Отметить «Проблемный»?', { n: gone.length })} <button type="button" class="btn btn--small" data-crm-tag="problem">${trRu('Отметить «Проблемный»')}</button></p>` : '';
+      return `<div class="crm-gone">
+        <p class="crm-gone__head">⚠ ${trRu('Только по предоплате')}${gone.length ? ` · ${trRu('пропадал после брони:')} ${gone.length}` : ''}</p>
+        ${rows ? `<ul class="crm-gone__list">${rows}</ul>` : ''}
+        <p class="muted jr-small">${trRu('Любая новая бронь — только с предоплатой, даже короткая. Без предоплаты может забронировать только владелец или админ, с причиной. Бот клиенту причину не называет.')}</p>
+        ${ask}</div>`;
+    }
+
     function notesBlock(card) {
       const form = canEdit() ? `
         <form class="crm-note-form" data-crm-note>
           <textarea name="text" class="search" rows="2" maxlength="2000" placeholder="${trRu('Заметка: договорённости, особенности клиента…')}"></textarea>
           <button type="submit" class="btn btn--primary btn--small">${trRu('Добавить')}</button>
         </form>` : '';
-      const list = card.notes.map((n) => `<li class="crm-note${n.kind === 'system' ? ' crm-note--system' : ''}">
+      const list = card.notes.map((n) => `<li class="crm-note${n.kind === 'system' ? ' crm-note--system' : ''}${n.kind === 'gone' ? ' crm-note--gone' : ''}">
         <div class="muted jr-small">${esc(when(n.at))} · ${esc(n.by)}</div><div>${esc(n.text)}</div></li>`).join('');
       return `${form}${list ? `<ul class="crm-notes">${list}</ul>` : ('<p class="muted">' + trRu('Заметок пока нет.') + '</p>')}`;
     }
@@ -326,6 +344,7 @@
           <section class="card fin-sec crm-head${black ? ' crm-head--black' : ''}">
             <h2 class="crm-name">${esc(c.name)}</h2>
             ${black ? ('<p class="crm-blacknote">⛔ ' + trRu('Клиент в чёрном списке') + '</p>') : ''}
+            ${goneBlock(card)}
             <p class="muted jr-small">${esc(SOURCE[c.source] || '')}${c.wsName && c.wsName !== c.name ? ` · ${trRu('в')} WS: ${esc(c.wsName)}` : ''} · ${trRu('в CRM с')} ${esc(date(c.createdAt))}</p>
             ${st.editing ? contactForm(c) : `${contacts(c)}${canEdit() ? ('<button type="button" class="link jr-small" data-crm-edit>' + trRu('Изменить контакт') + '</button>') : ''}`}
             ${tagsBlock(card)}

@@ -245,8 +245,11 @@ export async function opQuote(staff, req, res, url) {
 /** Предоплата брони по правилам + уровень клиента из CRM (клиент из базы или по телефону) */
 async function bookingPrepay({ clientId, phone }, from, to, total) {
   const client = await clientForPrepay({ clientId, contact: String(phone || '').trim() }).catch(() => null);
-  const plan = prepayPlan({ from, to, total, level: levelOf(client) });
-  return { ...plan, client: client ? { id: client.id, rentals: client.rentals } : null, reasons: PREPAY_REASONS };
+  // «⚠ Только по предоплате» (уже пропадал с брони): предоплата нужна всегда, «оплатит при получении» — нельзя
+  const prepayOnly = Boolean(client?.tags?.includes('prepay_only'));
+  const plan = prepayPlan({ from, to, total, level: levelOf(client), prepayOnly });
+  return { ...plan, client: client ? { id: client.id, rentals: client.rentals, gone: client.gone || [] } : null,
+    reasons: prepayOnly ? PREPAY_REASONS.filter((r) => r !== 'onsite') : PREPAY_REASONS };
 }
 
 /** Свободна ли техника на даты (true/false); null — статусы сейчас не посчитать */
@@ -1182,13 +1185,15 @@ async function applyOp(kind, f, buffers, kinds, staff, meta = []) {
     // Предоплата по правилам компании: меньше стандарта — только с причиной; ниже правил — владельцу и админу
     const plan = await bookingPrepay({ clientId: f.clientId, phone }, from, to, total);
     const check = prepayCheck(plan, paid);
-    // «Оплатит при получении» — только при предоплате 0
-    const reason = check.reasonNeeded ? (PREPAY_REASONS.includes(f.prepayReason) && !(f.prepayReason === 'onsite' && paid > 0) ? f.prepayReason : null) : null;
+    // Клиент «⚠ Только по предоплате»: без предоплаты бронирует только владелец или админ (с причиной)
+    if (plan.prepayOnly && paid === 0 && !isOwnerOrAdmin(staff)) throw new HttpError(400, 'prepay_only');
+    // «Оплатит при получении» — только при предоплате 0 и не для клиента «⚠ Только по предоплате»
+    const reason = check.reasonNeeded ? (PREPAY_REASONS.includes(f.prepayReason) && !(f.prepayReason === 'onsite' && (paid > 0 || plan.prepayOnly)) ? f.prepayReason : null) : null;
     if (check.reasonNeeded && !reason) throw new HttpError(400, 'prepay_reason_required');
     const reasonNote = reason ? text(f.prepayComment, 200) : '';
     if (reason === 'other' && !reasonNote) throw new HttpError(400, 'prepay_comment_required');
     f.prepay = { required: plan.required, why: plan.why, season: plan.season?.name || null, level: plan.level, standard: plan.standard, floor: plan.floor,
-      paid, below: check.below, under: check.under, reason, comment: reasonNote || null, onsite: paid === 0 };
+      paid, below: check.below, under: check.under, reason, comment: reasonNote || null, onsite: paid === 0, ...(plan.prepayOnly ? { prepayOnly: true } : {}) };
     // Цена по «Прайсу» на даты брони — сохраняем: прайс может поменяться, а расчёт брони — нет
     f.priceSnap = priceSnap((await getFleet()).pricing, vehicle.plate, from, to);
     let m = null;

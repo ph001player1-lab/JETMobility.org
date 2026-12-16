@@ -86,6 +86,7 @@ const TEXTS = {
     'h.website': '📌 на сайте не хватает того, что написано выше — внесите в «Парке» или «Прайсе»',
     'h.disc': '📌 скидка или предоплата вне правил компании — решают владелец или админ («Ок» / «Взять доплату»)',
     'h.agentPay': '📌 выплата агенту — задача финансисту, Аналитик деньги не переводит',
+    'h.partsLate': '📌 механик отмечает в заказе «Пришло» или ставит новую дату — заказы запчастей Аналитик не меняет',
     'h.other': '📌 это нужно сделать человеку — Аналитик тут ничего не меняет, см. текст выше'
   },
   en: {
@@ -139,6 +140,7 @@ const TEXTS = {
     'h.website': '📌 the website lacks what is written above — add it in «Fleet» or «Price»',
     'h.disc': '📌 a discount or prepayment outside the company rules — the owner or admin decides («OK» / «Take the difference»)',
     'h.agentPay': '📌 agent payout — a task for the finance person, the Analyst does not move money',
+    'h.partsLate': '📌 the mechanic marks «Arrived» in the order or sets a new date — the Analyst does not change parts orders',
     'h.other': '📌 a person has to do this — the Analyst changes nothing here, see the text above'
   },
   th: {
@@ -192,6 +194,7 @@ const TEXTS = {
     'h.website': '📌 เว็บไซต์ยังขาดสิ่งที่เขียนด้านบน — เพิ่มใน «Fleet» หรือ «ราคา»',
     'h.disc': '📌 ส่วนลดหรือมัดจำนอกกฎบริษัท — เจ้าของหรือแอดมินตัดสิน («ตกลง» / «เก็บส่วนต่าง»)',
     'h.agentPay': '📌 จ่ายเอเจนต์ — งานของฝ่ายการเงิน Analyst ไม่โอนเงิน',
+    'h.partsLate': '📌 ช่างกด «มาถึงแล้ว» ในคำสั่งซื้อ หรือตั้งวันที่ใหม่ — Analyst ไม่แก้คำสั่งซื้ออะไหล่',
     'h.other': '📌 ต้องให้คนทำ — Analyst ไม่เปลี่ยนอะไรตรงนี้ ดูข้อความด้านบน'
   }
 };
@@ -323,7 +326,7 @@ const HINT = {
   tax: 'h.tax', not_in_sheet: 'h.fleetCard', not_in_ws: 'h.fleetCard', model_diff: 'h.fleetCard',
   req_link_ask: 'h.reqLink', req_unlinked: 'h.reqLink', req_no_answer: 'h.reqAnswer', req_not_delivered: 'h.reqAnswer',
   analyst_plan: 'h.plan', blacklist: 'h.blacklist', agent_payout: 'h.agentPay',
-  disc_pending: 'h.disc', off_price: 'h.disc', prepay_ask: 'h.disc', prepay_low: 'h.disc'
+  disc_pending: 'h.disc', off_price: 'h.disc', prepay_ask: 'h.disc', prepay_low: 'h.disc', parts_late: 'h.partsLate'
 };
 // Скидки «Вне прайса», предоплаты, выплаты агентам — решение владельца или админа
 const GROUP_HINT = { website: 'h.website', prices: 'h.prices', system: 'h.system', discounts: 'h.disc', agents: 'h.boss', wswait: 'h.wsWait',

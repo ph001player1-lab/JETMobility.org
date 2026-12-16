@@ -281,7 +281,12 @@ export async function opsCancel(staff, req, res) {
   const found = itemById(body.id, staff, true);
   const { item } = found;
   if (!item.canCancel) throw new HttpError(403, item.state !== 'done' ? 'already_cancelled' : 'cancel_not_allowed');
-  const reason = text(body.reason, 200);
+  // Бронь: причина кнопкой (клиент пропал, отказался, мы отменили, другое) + комментарий — bookingCancel.js
+  const bc = await import('./bookingCancel.js');
+  const isBooking = found.event ? found.event.kind === 'reserve' : item.kind === 'booking';
+  const code = isBooking && bc.CANCEL_REASONS.includes(body.reasonCode) ? body.reasonCode : null;
+  if (code === 'other' && text(body.reason, 200).length < 3) throw new HttpError(400, 'comment_required');
+  const reason = code ? bc.reasonText(code, text(body.reason, 200)).slice(0, 200) : text(body.reason, 200);
   if (reason.length < 3) throw new HttpError(400, 'reason_required');
   const lines = [];
   const info = {};
@@ -292,8 +297,10 @@ export async function opsCancel(staff, req, res) {
     statusCall(() => undoEvent(e.id, staff));
     let paid = 0;
     for (const m of movesOfEvent(e.id)) if (live(m)) { cancelMove(m.id, staff, reason); paid += 1; }
+    if (code) await afterBookingReason(bc, code, text(body.reason, 200), [e], { client: { name: e.client_name || '', phone: e.client_phone || '' }, prepaid: 0, item }, staff);
     invalidateFleet();
-    const wa = await tellGroup([`Cancelled`, `#${e.plate} ${item.vehicle?.name || ''}`.trim(), `${KIND_EN.status}: ${e.kind}`, `Reason: ${reason}`], e.id, staff, paid ? 'both' : 'fleet');
+    const wa = await tellGroup([`Cancelled`, `#${e.plate} ${item.vehicle?.name || ''}`.trim(), `${KIND_EN.status}: ${e.kind}`,
+      `Reason: ${code ? bc.reasonText(code, text(body.reason, 200), 'en') : reason}`], e.id, staff, paid ? 'both' : 'fleet');
     console.log(`Operation ev${e.id} cancelled by ${staff.email}`);
     return sendJson(res, 200, { ok: true, wa });
   }
@@ -340,13 +347,19 @@ export async function opsCancel(staff, req, res) {
     if (v) setRepair(v.id, e.kind === 'service' ? 'ok' : 'in_repair', staff.email);
   }
   for (const x of qq().expOfOp.all(r.id)) if (live(x)) qq().expDel.run(new Date().toISOString(), who(staff), reason, x.id);
+  if (code) info.reasonCode = code;
   qq().setState.run('cancelled', new Date().toISOString(), who(staff), reason, JSON.stringify(info), r.id);
+  if (code) {
+    const form = parse(r.form, {}) || {};
+    await afterBookingReason(bc, code, text(body.reason, 200), eventsOfOp(r.id).filter((e) => e.kind === 'reserve'),
+      { client: { name: text(form.clientName, 100), phone: text(form.clientPhone, 40) }, crmId: Number(form.clientId) || null, prepaid: info.kept || 0, item }, staff);
+  }
   invalidateFleet();
   const docs = item.docs.map((d) => d.number).filter(Boolean);
   const wa = await tellGroup([
     'Cancelled', plate ? `#${plate} ${item.vehicle?.name || ''}`.trim() : null,
     `${KIND_EN[kind] || kind}${item.from && item.to ? ` ${item.from.split('-').reverse().join('.')}–${item.to.split('-').reverse().join('.')}` : ''}${item.client ? ` · ${item.client}` : ''}`,
-    ...lines, docs.length ? `Documents stay: ${docs.join(', ')}` : null, `Reason: ${reason}`
+    ...lines, docs.length ? `Documents stay: ${docs.join(', ')}` : null, `Reason: ${code ? bc.reasonText(code, text(body.reason, 200), 'en') : reason}`
   ], `op${r.id}`, staff, MONEY_KINDS.has(kind) ? 'money' : hadMoney ? 'both' : 'fleet');
   console.log(`Operation op${r.id} («${kind}») cancelled by ${staff.email}`);
   // Бронь по заявке: тест или ошибка — заявка закрывается сама, иначе вопрос ведущему (requestDeals.js)
@@ -360,6 +373,29 @@ export async function opsCancel(staff, req, res) {
     }
   }
   sendJson(res, 200, { ok: true, wa });
+}
+
+/**
+ * Отмена брони портала с причиной-кодом: запись в booking_cancels (у каждой брони — своё событие портала);
+ * «Клиент пропал» — заметка клиенту в CRM и метка «⚠ Только по предоплате»
+ */
+async function afterBookingReason(bc, code, comment, events, { client, crmId = null, prepaid = 0, item }, staff) {
+  try {
+    const first = events[0];
+    if (!first) return;
+    const refs = events.map((e) => `portal:${e.id}`);
+    // Номер карточки брони («Б-0012»): карточка по первому событию брони
+    const num = db.raw.prepare('SELECT num FROM deal_cards WHERE origin = ?').get(`booking:portal:${first.id}:${first.plate_key}`)?.num;
+    const cardNo = num ? `Б-${String(num).padStart(4, '0')}` : null;
+    const cancelId = bc.recordCancel({ refKey: refs[0], refs, plateKey: first.plate_key, plate: first.plate, cardNo, from: first.date_from, to: first.date_to || first.date_from,
+      code, comment: comment || null, client, crmId, prepaid }, staff);
+    if (code === 'gone') {
+      await bc.markClientGone({ cancelId, cardNo: cardNo || '', plate: first.plate, model: item.vehicle?.name || '', from: first.date_from, to: first.date_to || first.date_from,
+        prepaid, client, crmId }, staff);
+    }
+  } catch (err) {
+    console.error('Booking cancel reason failed:', err.message);
+  }
 }
 
 /* ------------------------------------------------------------ Изменить */

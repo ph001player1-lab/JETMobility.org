@@ -49,6 +49,7 @@ const q = {
       AND instr(m.text, '${PORTAL_MARK}') = 0
     ORDER BY m.ts`),
   events: db.raw.prepare('SELECT * FROM vehicle_events WHERE undone_at IS NULL ORDER BY at'),
+  cancels: db.raw.prepare('SELECT id, ref_key, refs, reason, comment, by_name, by_email, at FROM booking_cancels'),
   event: db.raw.prepare('SELECT * FROM vehicle_events WHERE id = ?'),
   addEvent: db.raw.prepare(`INSERT INTO vehicle_events (plate_key, plate, kind, date_from, date_to, note, by_email, by_name, at, client_name, client_phone, doc_id, op_id)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
@@ -158,6 +159,8 @@ function histories() {
   // Ответы Аналитику о брони, которая пересекается с арендой или другой бронью: «выполнена» (клиент взял раньше)
   // или «дубль» (та же бронь второй раз, с другими датами) — bookingMarks()
   const marks = bookingMarks();
+  // Брони, отменённые с причиной («✖ Отменить бронь»): остаются в истории машины, но её не занимают
+  const cancels = cancelledBookings();
   for (const r of q.reports.all(...REPORT_KINDS)) {
     if (hidden.has(`group:${r.id}:${keyOf(r.plate)}`)) continue;
     const f = parseJson(r.data).fields || {};
@@ -240,16 +243,19 @@ function histories() {
           // Дубль другой брони или «брони нет — отменили» (ответ Аналитику) — не бронь
           if (['dup', 'none'].includes(marks[`${it.src}:${it.ref}`]?.kind)) break;
           const from = it.from || dayOf(it.ts);
+          const cx = cancels.get(it.src === 'group' ? `group:${it.ref}:${keyOf(it.plate)}` : `portal:${it.ref}`) || null;
           const b = { from, to: it.to && it.to >= from ? it.to : from, at: it.ts, src: it.src, ref: it.ref, client: it.client || null, contact: it.contact || null, docId: it.docId || null, fixed: it.fixed || false,
-            by: it.by || null, opId: it.opId || null, note: it.note || null, fixAt: it.fixAt || null };
-          // Та же бронь второй раз (те же даты, клиент тот же или не указан) — одна бронь
-          const twin = st.allBookings.find((x) => x.from === b.from && x.to === b.to && (!personOf(x) || !personOf(b) || sameClient(x, b)));
+            by: it.by || null, opId: it.opId || null, note: it.note || null, fixAt: it.fixAt || null, cancelled: cx };
+          // Та же бронь второй раз (те же даты, клиент тот же или не указан) — одна бронь.
+          // Отменённая и новая на те же даты (клиент вернулся) — разные брони
+          const twin = st.allBookings.find((x) => x.from === b.from && x.to === b.to && Boolean(x.cancelled) === Boolean(cx) && (!personOf(x) || !personOf(b) || sameClient(x, b)));
           if (twin) {
             (twin.dups ||= []).push({ src: b.src, ref: b.ref });
             if (!twin.client && !twin.contact) { twin.client = b.client; twin.contact = b.contact; }
             break;
           }
-          st.bookings.push(b);
+          // Отменённая — только в истории (карточка брони «отменена»), машину не занимает
+          if (!cx) st.bookings.push(b);
           st.allBookings.push(b);
         }
         break;
@@ -692,6 +698,23 @@ export function setBookingMark(ref, kind, staff) {
   db.setSetting('analyst.booking_marks', JSON.stringify(all));
   invalidateStatuses();
 }
+
+/**
+ * Брони, отменённые с причиной (bookingCancel.js): ключ group:<id сообщения>:<номер> или portal:<id события>
+ * (и вторые отчёты той же брони — дубли) → { id, at, by, code, comment }
+ */
+export function cancelledBookings() {
+  const map = new Map();
+  let rows = [];
+  try { rows = q.cancels.all(); } catch { return map; }
+  for (const r of rows) {
+    const x = { id: r.id, ts: Date.parse(r.at), by: r.by_name || r.by_email || null, code: r.reason, comment: r.comment || null };
+    map.set(r.ref_key, x);
+    for (const k of parseList(r.refs)) if (!map.has(k)) map.set(k, x);
+  }
+  return map;
+}
+const parseList = (text) => { try { const a = JSON.parse(text || '[]'); return Array.isArray(a) ? a.map(String) : []; } catch { return []; } };
 
 /** Подпись брони «только в Автопрокате» (для «Брони нет»): номер и даты в WS */
 export const wsOnlySig = (plate, from, to) => `${keyOf(plate)}|wsonly|${from}|${to || 'open'}`;

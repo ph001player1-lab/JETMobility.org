@@ -33,6 +33,7 @@ import { chatImageFile, chatFile, imageMime, docType, cleanFileName, MAX_FILE_BY
 import { clientDocs, clientDocPdf, DocError } from './documents.js';
 import { CLIENT_STYLE_DEFAULT } from './botStyle.js';
 import { directOf } from './requestDirect.js';
+import { prepayOnlyView } from './crm.js';
 import { isLeader, takeByReply } from './requestWork.js';
 import { botAiSettings, saveBotAiSettings, botAiToday, botAiBlock, botBudget } from './botAi.js';
 import { sttHealth } from './stt.js';
@@ -73,7 +74,7 @@ function untakenRequestFor(c, request) {
  * open — заявка в работе (не закрыта, не в архиве, не присоединена к другой)
  */
 const REQ_HEAD = `id, created_at, status, kind, model, vehicle_type, date_from, date_to, taken_by_name,
-      client_stay, handover, handover_time, comment, merged_into, archived_at, client_phone`;
+      client_stay, handover, handover_time, comment, merged_into, archived_at, client_phone, client_username`;
 const reqQ = {
   byChat: db.raw.prepare(`SELECT ${REQ_HEAD} FROM requests WHERE channel != 'test' AND client_chat_id = ? ORDER BY id DESC LIMIT 10`),
   withPhone: db.raw.prepare(`SELECT ${REQ_HEAD} FROM requests WHERE channel != 'test' AND client_phone IS NOT NULL AND client_phone != '' ORDER BY id DESC LIMIT 3000`)
@@ -216,7 +217,9 @@ export async function botsChat(staff, req, res, url) {
     // 🛡 Охранник остановил бота или его заблокировали — решают владелец и админ
     guard: guardView(chat.chat_key), guardDecide: isOwnerOrAdmin(staff),
     // 📎: модели из заявок клиента (фото каталога), его договоры (кому открыты «Документы»), лимиты
-    attach: attachInfo(chat, staff)
+    attach: attachInfo(chat, staff),
+    // Клиент уже пропадал с брони — «⚠ Только по предоплате» (по телефону или нику)
+    prepayOnly: prepayOnlyView(chatContact(chat))
   });
 }
 
@@ -229,6 +232,12 @@ const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
 
 /** Телефон клиента этого чата: WhatsApp — номер чата, Telegram — если клиент его дал */
 const chatPhone = (c) => c.phone || (/^wa:\d+$/.test(c.chat_key) ? `+${c.chat_key.slice(3)}` : null);
+
+/** Телефон и @ник клиента этого чата (ник — из его заявок в Telegram): для метки «⚠ Только по предоплате» */
+function chatContact(c) {
+  const nicks = reqQ.byChat.all(String(c.address)).map((r) => r.client_username).filter(Boolean).map((u) => `@${String(u).replace(/^@/, '')}`);
+  return [chatPhone(c), ...new Set(nicks)].filter(Boolean).join(' ');
+}
 
 function attachInfo(chat, staff) {
   const models = [...new Set(requestsOf(chat).map((r) => r.what).filter(Boolean))].slice(0, 5);

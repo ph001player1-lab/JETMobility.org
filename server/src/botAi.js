@@ -25,7 +25,7 @@ import { bangkokDay as bkkToday, offHoursSince } from './util.js';
 import * as db from './db.js';
 import { askStructured } from './ai/claude.js';
 import { aiAllowed, aiBotSettings, aiBotMonth, aiBotModel, saveAiBot } from './itSettings.js';
-import { clientBookings, bookingsBlock, aiAccess } from './aiClientData.js';
+import { clientBookings, bookingsBlock, aiAccess, prepayOnlyLine } from './aiClientData.js';
 import { alertAdminsOnce } from './serverStats.js';
 import { botCatalog } from './fleet.js';
 import { listSeasons, allRates } from './price.js';
@@ -344,6 +344,8 @@ export async function aiTurn(chat, { session = null, lang = null, text = '', thr
   if (!aiReady()) return null;
   // Брони клиента, который пишет (по роли «🤖 ИИ-бот», только его: чат, номер, ник)
   const bookings = await clientBookings(chat).catch((err) => { console.error('Client bookings for the AI failed:', err.message); return undefined; });
+  // Клиент уже пропадал с брони — только по предоплате (причину не называть)
+  const prepayRule = await prepayOnlyLine(chat).catch(() => null);
   const step = session?.step || (lang ? 'none' : 'lang');
   const known = [
     session?.vehicleType ? `vehicle type ${session.vehicleType}` : null,
@@ -364,6 +366,7 @@ export async function aiTurn(chat, { session = null, lang = null, text = '', thr
       ...(thread ? [`The client already has an open ${thread.kind === 'question' ? 'question' : 'request'} #${thread.id} with the managers (${thread.takenBy ? `taken by ${thread.takenBy}` : 'waiting for a manager'}). The managers see this message and your reply.`
         + (thread.model && thread.from && thread.to ? ` The request is for ${thread.model}, ${thread.from} → ${thread.to}. Until a manager confirms it, the request holds one unit of this model for the client, so the company website may show it as busy or "on request" for these dates — it is held for this client, not taken by someone else. If the client asks why the website shows it busy, explain this honestly (e.g. "Your request #${thread.id} holds the bike for you until a manager confirms it").` : '')] : []),
       ...(bookings !== undefined ? ['', bookingsBlock(bookings)] : []),
+      ...(prepayRule ? [prepayRule] : []),
       '',
       'Conversation (oldest first; answer the LAST client message):',
       ...history
@@ -509,6 +512,8 @@ const thb = (n) => `${Math.round(Number(n) || 0).toLocaleString('en-US')} THB`;
  * heard, heardText, handover, handoverTime, managerNote } или null (тогда отвечает обычный бот).
  */
 export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, free = null, freeError = false, justSearched = false, modelDates = null, wantedModel = null, sourceUnknown = false, heardList = [], bookings, repliedTo = null } = {}) {
+  // Клиент уже пропадал с брони — только по предоплате (причину не называть)
+  const prepayRule = await prepayOnlyLine(chat).catch(() => null);
   if (!aiReady()) return null;
   const access = aiAccess();
   const today = bkkToday();
@@ -556,6 +561,7 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
       ...freeBlock,
       ...datesBlock,
       ...(bookings !== undefined ? ['', bookingsBlock(bookings)] : []),
+      ...(prepayRule ? [prepayRule] : []),
       justSearched ? '\nThe system has just checked availability for these dates: present the options now (intent "show"), or say that nothing is free.' : null,
       '',
       'Conversation (oldest first; answer the LAST client message):',

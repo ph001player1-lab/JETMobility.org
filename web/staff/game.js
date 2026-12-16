@@ -5228,7 +5228,7 @@ const JOB_OPEN = ['new', 'accepted', 'work', 'parts'];
 const JOB_RU = { new: trRu('новые'), accepted: trRu('принял'), work: trRu('в работе'), parts: trRu('запчасти'), done: trRu('готово'), all: trRu('все') };
 const JOB_HEAD = { new: trRu('Новые'), accepted: trRu('Принятые'), work: trRu('В работе'), parts: trRu('Ждут запчасти'), done: trRu('Готово за неделю'), all: trRu('Все заявки') };
 const JOB_SORT = { new: trRu('сначала давние'), accepted: trRu('сначала срочные'), work: trRu('сначала срочные'), parts: trRu('сначала давние'), done: trRu('сначала свежие'), all: '' };
-const JOB_ICON = { maintenance: '🛢', repair: '🔧', prep: '🧽', task: '🗂' };
+const JOB_ICON = { maintenance: '🛢', repair: '🔧', prep: '🧽', task: '🗂', parts: '🛒' };
 const JOB_ORDER = Object.fromEntries(JOB_TILES.map((k, i) => [k, i]));
 const JOB_PRIO = { urgent: 0, high: 1, normal: 2 };
 const JOB = { tile: null, mine: store.get('gm.jobs.mine') === '1' };
@@ -5275,7 +5275,7 @@ function jobsPart(c, canOpen) {
   const counts = { all: pool.length };
   JOB_TILES.forEach((k) => { if (k !== 'all') counts[k] = 0; });
   pool.forEach((x) => { counts[x.stage] = (counts[x.stage] || 0) + 1; });
-  const tile = JOB_TILES.includes(JOB.tile) ? JOB.tile : counts.new ? 'new' : counts.work ? 'work' : 'accepted';
+  const tile = JOB_TILES.includes(JOB.tile) ? JOB.tile : counts.new ? 'new' : counts.work ? 'work' : counts.accepted || !counts.parts ? 'accepted' : 'parts';
   const list = pool.filter((x) => tile === 'all' || x.stage === tile).sort(jobSort);
   const mineOn = JOB.mine && c.mineToggle;
   const tiles = JOB_TILES.map((k) => `<button type="button" class="gm-crm-t${counts[k] ? ' gm-has' : ''}${k === 'new' && counts.new ? ' gm-hot' : ''}${k === 'done' ? ' gm-per' : ''}" data-gm-job-tile="${k}" aria-pressed="${k === tile}"${k === 'done' ? ` title="${trRu('за неделю')}"` : ''}><b>${counts[k]}</b><small>${JOB_RU[k]}</small></button>`).join('');

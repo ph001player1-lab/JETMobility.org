@@ -25,7 +25,7 @@ import { workingMinutes } from './util.js';
 import { plateKey } from './fleet.js';
 import {
   addBookingCheck, removeBookingCheck, editEvent, getEvent, setStatusFix, getStatusFix, clearStatusFix,
-  setBookingMark, undoEvent, redoEvent, ignoreWsBooking
+  setBookingMark, undoEvent, redoEvent, ignoreWsBooking, cancelledBookings
 } from './vehicleStatus.js';
 
 export const BOOKING_RULES = { booking_group_ws: 95, booking_group_portal: 92, booking_dates: 65, booking_overlap: 60 };
@@ -99,8 +99,10 @@ function msgDates(m) {
 export function groupBookingMsg(car, days, ref, now = Date.now()) {
   const others = new Set((car.plan || []).filter((p) => p.src === 'group' && String(p.ref) !== String(ref)).map((p) => String(p.ref)));
   const rows = q.msgs.all(car.plate, plateKey(car.plate), new Date(now - BACK_MS).toISOString());
+  // Бронь, отменённая с причиной («✖ Отменить бронь») — не довод «бронь есть»
+  const cancelled = cancelledBookings();
   for (const m of rows) {
-    if (others.has(String(m.id))) continue;
+    if (others.has(String(m.id)) || cancelled.has(`group:${m.id}:${plateKey(car.plate)}`)) continue;
     const d = msgDates(m);
     if (!d || d.to < days[0] || d.from > days[1]) continue;
     return { id: m.id, at: m.ts, by: m.author_name || null, kind: m.kind, from: d.from, to: d.to, text: clip(m.text) };

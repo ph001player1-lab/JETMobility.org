@@ -22,6 +22,7 @@ import { readFirstSheet } from './xlsx.js';
 import { moneyOf, withoutRepeats, findDebts, currentRates } from './finance.js';
 import { groupStatusByPlate } from './journal/reconcile.js';
 import { getFleet, plateKey } from './fleet.js';
+import { cancelledBookings } from './vehicleStatus.js';
 import { staffPhones } from './staffUsers.js';
 
 const DAY_MS = 86400000;
@@ -39,6 +40,8 @@ export const TAGS = [
   // «Свой» (друг, партнёр): бронь без предоплаты (правила компании → предоплата)
   ['own', 'Свой'],
   ['problem', 'Проблемный'],
+  // Бронь пропала (клиент не вышел на связь) — каждая бронь только с предоплатой, даже короткая (bookingCancel.js)
+  ['prepay_only', 'Только по предоплате'],
   ['blacklist', 'Чёрный список']
 ];
 const TAG_IDS = TAGS.map(([id]) => id);
@@ -379,6 +382,8 @@ async function buildIndex(now = Date.now()) {
   const agentTails = agentPhoneTails();
   const open = new Map(); // госномер → аренда, которая сейчас идёт
   const reportClient = new Map();
+  // Брони, отменённые с причиной («✖ Отменить бронь»): в «будущих бронях» клиента их нет (пропавшие — в goneOf)
+  const cancelled = cancelledBookings();
   for (const row of reports) {
     const m = moneyOf(row, rates);
     parsed.push({ row, m });
@@ -389,6 +394,7 @@ async function buildIndex(now = Date.now()) {
     const plates = m.plates.map((p) => p.plate);
     const model = m.plates[0]?.model || models.get(plates[0]) || null;
     if (row.kind === 'booking') {
+      if (plates.length && plates.every((p) => cancelled.has(`group:${row.id}:${plateKey(p)}`))) continue;
       if (client) {
         client.bookings.push({ id: row.id, ts: row.ts, plates, model, from: m.from, to: m.to, total: Math.round(m.bookingTotal), prepaid: Math.round(m.prepaid) });
         reportClient.set(row.id, client.id);
@@ -586,7 +592,7 @@ export async function clientForPrepay({ clientId = null, contact = '' } = {}, no
   if (id) id = idx.maps.finalId(id);
   if (!idx.clients.get(id) && contact) id = idx.maps.finalId(idx.maps.match(contactKeys(contact)) || 0);
   const c = idx.clients.get(id);
-  return c ? { id: c.id, name: c.name, tags: [...c.tags], rentals: c.stats.rentals, regular: Boolean(c.flags.regular) } : null;
+  return c ? { id: c.id, name: c.name, tags: [...c.tags], rentals: c.stats.rentals, regular: Boolean(c.flags.regular), gone: goneOf(c.id) } : null;
 }
 
 /** Клиент по телефону или @telegram: { id, name, phone } или null */
@@ -622,10 +628,10 @@ export async function clientsByName(name, now = Date.now()) {
 
 /* ---------------------------------------------------------------- Список */
 
-export const FILTERS = ['all', 'rent', 'booking', 'debt', 'regular', 'lost', 'new', 'vip', 'problem', 'blacklist', 'dupes', 'badPhone'];
+export const FILTERS = ['all', 'rent', 'booking', 'debt', 'regular', 'lost', 'new', 'vip', 'problem', 'prepay_only', 'blacklist', 'dupes', 'badPhone'];
 const inFilter = (c, f) => {
   if (f === 'all') return true;
-  if (['vip', 'problem', 'blacklist'].includes(f)) return c.tags.includes(f);
+  if (['vip', 'problem', 'prepay_only', 'blacklist'].includes(f)) return c.tags.includes(f);
   if (f === 'dupes') return c.dupes.length > 0;
   return Boolean(c.flags[f]);
 };
@@ -714,6 +720,8 @@ export async function crmClient(id, now = Date.now()) {
     })),
     requests: c.requests.slice(-20).reverse(),
     notes: q.notes.all(c.id).map((n) => ({ id: n.id, at: n.at, by: n.by, kind: n.kind, text: n.text })),
+    // Брони, где клиент пропал; 2 раза и больше без «Проблемного» — владельцу и админу предложение отметить
+    gone: goneOf(c.id),
     dupes: c.dupes.map((d) => {
       const o = clients.get(d.id);
       return o ? { id: o.id, name: o.name, phone: o.phones[0] || o.telegram || null, rentals: o.stats.rentals, reason: d.reason } : null;
@@ -768,12 +776,46 @@ export function setTags(id, tags, by) {
   return next;
 }
 
-export function addNote(id, text, by) {
+/** Заметка в карточку клиента; kind — 'note' (сотрудник) или 'gone' (бронь пропала — bookingCancel.js) */
+export function addNote(id, text, by, kind = 'note') {
   const row = active(id);
   const body = String(text || '').trim().slice(0, 2000);
   if (!body) throw new CrmError('note_required');
-  q.addNote.run(row.id, nowIso(), by, 'note', body);
+  q.addNote.run(row.id, nowIso(), by, ['note', 'gone'].includes(kind) ? kind : 'note', body);
   invalidate();
+}
+
+/** Клиент после объединений дублей: id главной карточки (или null — такого нет) */
+export function finalClientId(id) {
+  let row = q.byId.get(Number(id) || 0);
+  for (let i = 0; row?.merged_into && i < 10; i++) row = q.byId.get(row.merged_into);
+  return row && !row.merged_into ? row.id : null;
+}
+
+/** Метки клиента (главной карточки): [] — нет такого */
+export const tagsOf = (id) => rowOf(q.byId.get(finalClientId(id) || 0))?.tags || [];
+
+/** Добавить метку (если её ещё нет) — с записью «Метки добавлены» в заметках */
+export function addTag(id, tag, by) {
+  const main = finalClientId(id);
+  if (!main || !TAG_IDS.includes(tag)) return false;
+  const tags = tagsOf(main);
+  if (tags.includes(tag)) return false;
+  setTags(main, [...tags, tag], by);
+  return true;
+}
+
+let goneQ = null;
+/**
+ * Брони, где клиент пропал (bookingCancel.js, причина «Клиент пропал»): по карточке CRM с её дублями —
+ * [{ card, plate, from, to, at, prepaid }] от новых к старым
+ */
+export function goneOf(id) {
+  const main = finalClientId(id);
+  if (!main) return [];
+  const rows = (goneQ ||= db.raw.prepare("SELECT * FROM booking_cancels WHERE reason = 'gone' AND crm_id IS NOT NULL ORDER BY at DESC")).all();
+  return rows.filter((r) => finalClientId(r.crm_id) === main)
+    .map((r) => ({ card: r.card_no || null, plate: r.plate || null, from: r.date_from || null, to: r.date_to || null, at: r.at, prepaid: r.prepaid || 0 }));
 }
 
 /** Объединить дубль from в клиента into: телефоны, telegram, метки, заметки; имя WS — тоже */
@@ -805,15 +847,17 @@ export function mergeClients(intoId, fromId, by) {
 
 let blacklistCache = null;
 
-function blacklistMaps() {
-  if (blacklistCache && Date.now() - blacklistCache.at < CACHE_MS) return blacklistCache;
+/** Телефоны и ники клиентов с меткой tag (blacklist, prepay_only) → клиент; общий номер (у 4+ клиентов) не считаем */
+function tagMaps(tag) {
+  if (blacklistCache && Date.now() - blacklistCache.at < CACHE_MS && blacklistCache.maps[tag]) return blacklistCache.maps[tag];
+  if (!blacklistCache || Date.now() - blacklistCache.at >= CACHE_MS) blacklistCache = { at: Date.now(), maps: {} };
   const rows = q.all.all().map(rowOf);
   const shared = sharedKeys(rows);
   const byId = new Map(rows.map((r) => [r.id, r]));
   const listed = (r) => {
     let x = r;
     for (let i = 0; x?.mergedInto && i < 10; i++) x = byId.get(x.mergedInto);
-    return x?.tags.includes('blacklist') ? x : null;
+    return x?.tags.includes(tag) ? x : null;
   };
   const phones = new Map();
   const tgs = new Map();
@@ -823,23 +867,47 @@ function blacklistMaps() {
     for (const p of r.phones) { const k = phoneKey(p); if (k && !shared.has(k)) phones.set(k, target); }
     if (r.telegram) tgs.set(r.telegram, target);
   }
-  blacklistCache = { at: Date.now(), phones, tgs };
-  return blacklistCache;
+  blacklistCache.maps[tag] = { phones, tgs };
+  return blacklistCache.maps[tag];
+}
+
+function taggedBy(tag, contact) {
+  if (!contact) return null;
+  const { phones, tgs } = tagMaps(tag);
+  if (!phones.size && !tgs.size) return null;
+  const keys = contactKeys(contact);
+  return keys.phones.map((p) => phones.get(phoneKey(p))).find(Boolean) || (keys.telegram && tgs.get(keys.telegram)) || null;
 }
 
 /** Клиент из чёрного списка по строке «Contact»: { id, name } или null */
 export function blacklisted(contact) {
-  if (!contact) return null;
-  const { phones, tgs } = blacklistMaps();
-  if (!phones.size && !tgs.size) return null;
-  const keys = contactKeys(contact);
-  const hit = keys.phones.map((p) => phones.get(phoneKey(p))).find(Boolean) || (keys.telegram && tgs.get(keys.telegram));
+  const hit = taggedBy('blacklist', contact);
   return hit ? { id: hit.id, name: hit.name } : null;
+}
+
+/**
+ * Клиент с меткой «⚠ Только по предоплате» по телефону или @нику: { id, name, gone: [...] } или null —
+ * для заявки, шапки переписки, формы брони и бота (бот говорит только «нужна предоплата», без причины)
+ */
+export function prepayOnlyBy(contact) {
+  const hit = taggedBy('prepay_only', contact);
+  return hit ? { id: hit.id, name: hit.name, gone: goneOf(hit.id) } : null;
+}
+
+/** «⚠ Только по предоплате» для заявки и шапки переписки: { times, last: { card, plate, from } } или null */
+export function prepayOnlyView(contact) {
+  if (!contact) return null;
+  try {
+    const hit = prepayOnlyBy(contact);
+    if (!hit) return null;
+    const last = hit.gone[0] || null;
+    return { times: hit.gone.length, last: last ? { card: last.card, plate: last.plate, from: last.from } : null };
+  } catch { return null; }
 }
 
 /** Брони и выдачи клиентам из чёрного списка: свежие (3 дня) и брони на будущее */
 export function blacklistReports(now = Date.now()) {
-  const { phones, tgs } = blacklistMaps();
+  const { phones, tgs } = tagMaps('blacklist');
   if (!phones.size && !tgs.size) return [];
   const today = bangkokIso(now);
   const rows = db.raw.prepare(`SELECT id, ts, kind, data FROM wa_messages WHERE kind IN ('booking', 'issue', 'extension') AND status != 'ignored' AND ts >= ? ORDER BY ts DESC`)

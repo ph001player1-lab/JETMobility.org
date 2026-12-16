@@ -71,10 +71,11 @@ import { addStatusEvent, eventReport, setEventWa, recentEvents, invalidateStatus
 import { vehiclePayments } from './vehiclePay.js';
 import { dealsRoute, dealRoute, dealsFindRoute, dealSwapRoute, dealAgentRoute, dealsOfClient, invalidateDeals } from './deals.js';
 import { dealDeleteRoute } from './dealDelete.js';
+import { dealCancelRoute } from './bookingCancel.js';
 import { rentReconRoute, rentFreeRoute, rentFreeApproveRoute, rentFreeRemoveRoute, rentLinkRoute } from './rentRecon.js';
 import { pastRentRoute } from './pastRent.js';
 import { marketingReport, marketingDetails, saveSource, deleteSource, placeSource, saveSettings, allSources, MarketingError } from './marketing.js';
-import { crmList, crmClient, saveClient, setTags, addNote, mergeClients, importClients, CrmError } from './crm.js';
+import { crmList, crmClient, saveClient, setTags, tagsOf, addNote, mergeClients, importClients, CrmError, prepayOnlyView } from './crm.js';
 import { recognizeContractPhotos, AiError } from './ai/recognize.js';
 import { aiLang } from './ai/aiLang.js';
 import { renterOf, parsePhotos, contractProposal } from './ai/proposal.js';
@@ -91,7 +92,7 @@ import { reconcile, reportFile, uploadReport, reparse as finReparse, setIgnored 
 import { canCheck, checksBetween, checkedDaysOf, getCheck, setCheck, nextMonth, CheckError } from './finChecks.js';
 import { dayClose, closeDay, setMonthClose, closesBetween, getClose, CloseError } from './finClose.js';
 import { inspectorRoute, inspectorHide, inspectorMileage, markItem as markInspectorItem } from './inspector.js';
-import { jobsRoute, jobsSave, jobsStage, jobsAssign, jobsComment, setStatusApplier, setJobCreatedHook, prepSettings, setPrepSettings, syncJobsSoon, JobError, PREP_TYPES } from './serviceJobs.js';
+import { jobsRoute, jobsSave, jobsStage, jobsAssign, jobsComment, partsSave, openPartsByVehicle, setStatusApplier, setJobCreatedHook, prepSettings, setPrepSettings, syncJobsSoon, JobError, PREP_TYPES } from './serviceJobs.js';
 import { dailyView, saveDaily, importDaily, sendDaily, DailyError, finSheetSettings, setFinSheet, checkFinSheet, postDayClosed } from './finDaily.js';
 import { isOwnerOrAdmin, mayKind } from './opPerms.js';
 import { careOf, careIntervals, setCareIntervals, serviceBook, addServiceRecord, deleteServiceRecord, importDocs, renewDoc, CareError, WORKS, DEFAULT_INTERVALS } from './vehicleCare.js';
@@ -517,6 +518,8 @@ async function fleet(req, res) {
   const contacts = can(staff, 'clients.view');
   const renters = fleetView ? await Promise.all(cars.map((car) => renterOf(car).catch(() => null))) : [];
   const media = fleetView ? mediaCounts() : new Map();
+  // Заказы запчастей, которые ещё не установлены: строка «🛒 ждёт деталь» в «Парке», карточке, выдаче и возврате
+  const partsOf = fleetView ? openPartsByVehicle() : new Map();
   // Телефоны клиентов в плане и на календаре — только тем, кому видны контакты клиентов
   const hidePhone = (c) => (c && !contacts ? { ...c, phone: '' } : c);
   cars = cars.map((car, i) => ({
@@ -524,6 +527,7 @@ async function fleet(req, res) {
     plan: (car.plan || []).map((p) => ({ ...p, client: hidePhone(p.client) })),
     segments: (car.segments || []).map((x) => (x.client ? { ...x, client: hidePhone(x.client) } : x)),
     media: media.get(car.vehicleId) || 0,
+    parts: partsOf.get(car.vehicleId) || [],
     renter: renters[i] ? { ...renters[i], phone: contacts ? renters[i].phone : null } : null,
     // Проверка, где одна из сторон «сервис», — её решает и механик
     serviceCheck: isServiceCheck(car),
@@ -937,6 +941,8 @@ async function requests(req, res) {
     // Написал сотрудник («👷», не клиент) или агент («🤝»), кто именно — staffSender.js
     sender: r.sender || null,
     senderNote: r.sender_note || null,
+    // Клиент уже пропадал с брони — «⚠ Только по предоплате» (по телефону или нику, crm.js): сколько раз и последняя
+    prepayOnly: prepayOnlyView([r.client_phone, r.client_username ? `@${String(r.client_username).replace(/^@/, '')}` : ''].filter(Boolean).join(' ')),
     // Взял(а) этот сотрудник в портале — может вернуть в новые; комментарии и действия из портала
     mine: r.taken_by_id === `portal:${staff.email}` || (Boolean(staff.name) && r.taken_by_name === staff.name),
     notes: notesOf(r.id),
@@ -1737,7 +1743,7 @@ function crmEdit(handler) {
   return async (staff, req, res) => {
     if (!can(staff, 'crm.edit')) throw new HttpError(403, 'read_only');
     const body = await readJson(req);
-    const id = await crmCall(() => handler(body, staff.email));
+    const id = await crmCall(() => handler(body, staff.email, staff));
     sendJson(res, 200, await crmCall(() => crmClient(id)));
   };
 }
@@ -1930,6 +1936,7 @@ const ROUTES = {
   'POST /api/staff/service/stage': signedIn(jobsStage),
   'POST /api/staff/service/assign': signedIn(jobsAssign),
   'POST /api/staff/service/comment': signedIn(jobsComment),
+  'POST /api/staff/service/parts': signedIn(partsSave),
   // Инспектор ⑤: список механику (налог и страховка, пробег, повреждения при возврате)
   'GET /api/staff/service/inspector': signedIn(inspectorRoute),
   'POST /api/staff/service/inspector/hide': signedIn(inspectorHide),
@@ -2085,6 +2092,7 @@ const ROUTES = {
   'GET /api/staff/fleet/calendar': signedIn(fleetCalendar),
   'GET /api/staff/deals': signedIn(dealsRoute),
   'POST /api/staff/deal/delete': signedIn(dealDeleteRoute),
+  'POST /api/staff/deal/cancel': signedIn(dealCancelRoute),
   'GET /api/staff/deal': signedIn(dealRoute),
   'GET /api/staff/deals/find': signedIn(dealsFindRoute),
   'POST /api/staff/deal/swap': signedIn(dealSwapRoute),
@@ -2128,7 +2136,12 @@ const ROUTES = {
   'GET /api/staff/crm': signedIn(crmListRoute),
   'GET /api/staff/crm/client': signedIn(crmClientRoute),
   'POST /api/staff/crm/client': signedIn(crmEdit((b, by) => saveClient(b, by))),
-  'POST /api/staff/crm/tags': signedIn(crmEdit((b, by) => { setTags(b.id, b.tags, by); return b.id; })),
+  'POST /api/staff/crm/tags': signedIn(crmEdit((b, by, staff) => {
+    // «⚠ Только по предоплате» снимают только владелец и админ (ставят и менеджеры)
+    if (tagsOf(b.id).includes('prepay_only') && !(b.tags || []).includes('prepay_only') && !isOwnerOrAdmin(staff)) throw new CrmError('owner_admin_only');
+    setTags(b.id, b.tags, by);
+    return b.id;
+  })),
   'POST /api/staff/crm/note': signedIn(crmEdit((b, by) => { addNote(b.id, b.text, by); return b.id; })),
   'POST /api/staff/crm/merge': signedIn(crmEdit((b, by) => mergeClients(b.into, b.from, by))),
   'POST /api/staff/crm/import': signedIn(crmImport),

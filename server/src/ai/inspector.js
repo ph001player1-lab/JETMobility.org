@@ -18,6 +18,8 @@ scratches, dents, a broken or bad mirror, lights, tyres, brakes, a chain, a crac
 NOT damage: fuel level and fuel charges, cleaning, late return, delivery or pick-up fees, deposit and money, helmets returned,
 the customer's plans, wishes to install new equipment, availability of the vehicle.
 A part that "was already in bad condition" IS still something to check.
+If the request lists KNOWN missing or broken parts that the company has already ordered, a mention of those parts is NOT new damage
+(the vehicle was rented out without them) — answer damage=false unless the report mentions something else.
 If there is damage, write one short line for the mechanic (at most 90 characters) in Russian (ru), English (en) and Thai (th):
 what to check or fix and where, e.g. "Проверить правое зеркало — в плохом состоянии".
 Never include names, phone numbers, money amounts or contract numbers. If there is no damage, return damage=false and empty lines.`;
@@ -45,10 +47,12 @@ export function maskNote(text) {
     .slice(0, 1500);
 }
 
-/** { result: { damage, ru, en, th }, model, usd } */
-export async function readReturnNote({ text, model }) {
+/** { result: { damage, ru, en, th }, model, usd }. known — детали, уже заказанные («🛒 Заказ запчастей») */
+export async function readReturnNote({ text, model, known = [] }) {
+  const list = (Array.isArray(known) ? known : []).map((x) => String(x).slice(0, 120)).filter(Boolean).slice(0, 20);
+  const knownText = list.length ? `\n\nKNOWN missing or broken parts, already ordered (not new damage): ${list.join('; ')}` : '';
   return askStructured({
     system: SYSTEM, schema: SCHEMA, purpose: 'inspector_note', staff: null, model, effort: 'low',
-    content: [{ type: 'text', text: `Return report: """${maskNote(text)}"""` }]
+    content: [{ type: 'text', text: `Return report: """${maskNote(text)}"""${knownText}` }]
   });
 }

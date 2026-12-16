@@ -42,6 +42,7 @@ import { requestLinkProblems, allLinks } from './requestLinks.js';
 import { analystProblems } from './analyst.js';
 import { questionProblems } from './analystQuestions.js';
 import { fleetMarks } from './analystFleet.js';
+import { lateParts } from './serviceJobs.js';
 
 const HOUR_MS = 3600000;
 const DAY_MS = 24 * HOUR_MS;
@@ -135,6 +136,17 @@ function vehicleProblems(tx, snapshot, now) {
   return problems;
 }
 
+
+/** Заказ запчастей: заказано, а дата «ждём» прошла — механику (отдел «Сервис»): отметить «Пришло» или новую дату */
+function partsProblems(tx, now) {
+  const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+  const today = new Date(now + 7 * 3600000).toISOString().slice(0, 10);
+  return lateParts(today).map((x) => ({
+    group: 'service', code: 'parts_late', level: 'warning', plate: x.plate, target: { tab: 'service', q: x.plate || '', job: x.id },
+    title: tx.t('partsLate.title', { car: x.plate ? `#${x.plate}` : `S-${x.id}` }),
+    detail: tx.t('partsLate.detail', { what: x.title, date: dm(x.expected), id: x.id })
+  }));
+}
 
 /**
  * Ремонт из карточки: в ремонте без даты «до» — предупреждение механику (указать); дата прошла, а техника
@@ -714,6 +726,7 @@ export async function collectProblems(now = Date.now(), lang = 'en') {
     ...(await websiteProblems(tx, fleet).catch(() => [])),
     ...(portal ? statusProblems(tx, portal, now) : []),
     ...taxProblems(tx, now),
+    ...partsProblems(tx, now),
     ...agentAskProblems(tx),
     ...analystProblems(tx),
     ...questionProblems(tx, now),

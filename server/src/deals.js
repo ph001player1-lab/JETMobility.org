@@ -30,7 +30,7 @@ import { digits, bangkokDay as dayOf } from './util.js';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can, canFixDeals, canDeleteDeals } from './roles.js';
-import { statusHistories } from './vehicleStatus.js';
+import { statusHistories, cancelledBookings } from './vehicleStatus.js';
 import { listVehicles, getVehicle } from './fleetStore.js';
 import { isSold } from './sold.js';
 import { plateKey, portalSnapshotNow, invalidateFleet } from './fleet.js';
@@ -109,12 +109,15 @@ function collect(now) {
       eps.push({
         kind: 'booking', origin: `booking:${b.src}:${b.ref}:${key}`, key, v, start: b.at, from: b.from, to: b.to, src: b.src, ref: b.ref,
         client: clientOf(b.client || b.contact), docId: b.docId || null, fixed: Boolean(b.fixed), by: b.by || null, opId: b.opId || null, note: b.note || null,
-        dups: b.dups || [], issued: b.issued ? { ts: b.issued.ts, origin: `rent:${b.issued.src}:${b.issued.ref}:${key}` } : null, cancelled: null
+        dups: b.dups || [], issued: b.issued ? { ts: b.issued.ts, origin: `rent:${b.issued.src}:${b.issued.ref}:${key}` } : null,
+        // «✖ Отменить бронь» (bookingCancel.js): причина-код и комментарий
+        cancelled: b.cancelled ? { ts: b.cancelled.ts, by: b.cancelled.by, reason: b.cancelled.comment || null, code: b.cancelled.code } : null
       });
     }
   }
 
-  // Брони портала, снятые отменой операции — «отменена»; выдачей по договору — «выдана»
+  // Брони портала, снятые отменой операции — «отменена» (с причиной-кодом, если выбрали); выдачей по договору — «выдана»
+  const cancels = cancelledBookings();
   for (const e of qq().undoneReserves.all()) {
     const v = byKey.get(e.plate_key);
     if (!v) continue;
@@ -126,7 +129,10 @@ function collect(now) {
       src: 'portal', ref: e.id, client: clientOf({ name: e.client_name, phone: e.client_phone }), docId: e.doc_id || null, fixed: Boolean(e.edited_at),
       by: e.by_name || e.by_email || null, opId: e.op_id || null, note: e.note || null,
       issued: issuedDoc ? { ts: Date.parse(op.state_at || e.undone_at), docId: issuedDoc, origin: null } : null,
-      cancelled: issuedDoc ? null : { ts: Date.parse(e.undone_at), by: op?.state_by || e.undone_by || null, reason: op?.state_reason || null }
+      cancelled: issuedDoc ? null : (() => {
+        const cx = cancels.get(`portal:${e.id}`);
+        return { ts: Date.parse(e.undone_at), by: op?.state_by || e.undone_by || null, reason: cx ? cx.comment : op?.state_reason || null, code: cx?.code || null };
+      })()
     });
   }
 
@@ -615,7 +621,7 @@ function historyOf(c) {
     if (c.kind === 'booking') {
       rows.push({ at: iso(p.start), kind: 'booked', by: p.by, src: p.src, from: p.from, to: p.to, note: p.note || '' });
       if (p.issued) rows.push({ at: iso(p.issued.ts), kind: 'issued', src: p.src });
-      if (p.cancelled) rows.push({ at: iso(p.cancelled.ts), kind: 'cancelled', by: p.cancelled.by, note: p.cancelled.reason || '' });
+      if (p.cancelled) rows.push({ at: iso(p.cancelled.ts), kind: 'cancelled', by: p.cancelled.by, note: p.cancelled.reason || '', code: p.cancelled.code || null });
       continue;
     }
     // Первый шаг части: продление той же аренды или выдача другой техники по замене («та же аренда»)
@@ -902,6 +908,8 @@ export async function dealRoute(staff, req, res, url) {
   const card = await full(c, opts(staff));
   // Бронь из портала: отменить и поменять технику — как во вкладке «Операции» (те же права)
   if (card.kind === 'booking' && card.src === 'portal' && ['planned', 'waiting', 'missed'].includes(card.state)) card.ops = opsRights(`ev${card.ref}`, staff);
+  // Бронь из отчёта группы: «✖ Отменить бронь» с причиной (bookingCancel.js) — менеджер, владелец, админ
+  if (card.kind === 'booking' && card.src === 'group' && ['planned', 'waiting', 'missed'].includes(card.state) && canFixDeals(staff)) card.cancel = { reasons: ['gone', 'refused', 'ours', 'other'] };
   // Аренда: откуда сумма («в договоре нет цены» — видно всем), «Бесплатно» с причиной; суммы — тем, кому открыты оплаты
   if (card.kind === 'rent') card.recon = await reconForCard(c.id, staff);
   // Удалить статус (поставили по ошибке) — только админ; бронь из «＋ Операция» — «✖ Отменить»

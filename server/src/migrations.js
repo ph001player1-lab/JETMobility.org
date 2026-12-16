@@ -1893,7 +1893,8 @@ export const MIGRATIONS = [
   { version: 62, name: 'Неуверенность данных: цифры по дням (сумма, «не нашли оплату», ⚠, пустые поля)', up: uncertaintyHistory },
   { version: 63, name: 'Переписка: имя файла, отправленного клиенту', up: chatFileName },
   { version: 64, name: 'Заявка: бронь отменена — вопрос ведущему «Заявка ещё нужна?»', up: bookingCancelAsk },
-  { version: 65, name: 'Смена госномера: старый номер помнится и ведёт к той же машине', up: plateAliases }
+  { version: 65, name: 'Смена госномера: старый номер помнится и ведёт к той же машине', up: plateAliases },
+  { version: 66, name: 'Отмена брони с причиной («Клиент пропал» и др.) — для любой брони, и из отчёта группы', up: bookingCancels }
 ];
 
 /**
@@ -2616,6 +2617,37 @@ function plateAliases(db) {
       by_name    TEXT
     );
     CREATE INDEX IF NOT EXISTS plate_aliases_new ON plate_aliases (new_key);
+  `);
+}
+
+/**
+ * Миграция 66: бронь отменили с причиной (bookingCancel.js) — gone (клиент пропал), refused, ours, other.
+ * ref_key — group:<id сообщения> или portal:<id события>; refs — те же брони вторым отчётом (дубли).
+ * Отчёты группы не меняются: отменённая бронь остаётся в истории машины, но не занимает её.
+ * crm_id — клиент CRM (для «пропадал N раз» и метки «⚠ Только по предоплате»)
+ */
+function bookingCancels(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS booking_cancels (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      ref_key      TEXT NOT NULL UNIQUE,
+      refs         TEXT,
+      plate_key    TEXT,
+      plate        TEXT,
+      card_no      TEXT,
+      date_from    TEXT,
+      date_to      TEXT,
+      reason       TEXT NOT NULL,
+      comment      TEXT,
+      client_name  TEXT,
+      client_phone TEXT,
+      crm_id       INTEGER,
+      prepaid      INTEGER NOT NULL DEFAULT 0,
+      by_email     TEXT,
+      by_name      TEXT,
+      at           TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS booking_cancels_crm ON booking_cancels (crm_id, reason);
   `);
 }
 

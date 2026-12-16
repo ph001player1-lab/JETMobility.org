@@ -17,7 +17,7 @@
   const CRM_OPEN = ['new', 'work', 'booked', 'confirmed', 'rent'];
   const JOB_TILES = ['new', 'accepted', 'work', 'parts', 'done', 'all'];
   const JOB_OPEN = ['new', 'accepted', 'work', 'parts'];
-  const JOB_ICON = { maintenance: '🛢', repair: '🔧', prep: '🧽', task: '🗂' };
+  const JOB_ICON = { maintenance: '🛢', repair: '🔧', prep: '🧽', task: '🗂', parts: '🛒' };
   const JOB_PRIO = { urgent: 0, high: 1, normal: 2 };
   // Новая заявка ждёт дольше — красным (менеджеру — 15 минут, механику — час)
   const REQ_HOT_MIN = 15;
@@ -111,6 +111,8 @@
         + (canTake ? `<button type="button" class="btn btn--small" data-hm-take="${x.id}">✋ ${esc(t('home.take'))}</button>` : '');
     }
     function jobBtns(x, canTake) {
+      // Заказ запчастей не «берут»: его заказывают — только «👁 Посмотреть»
+      if (x.kind === 'parts') canTake = false;
       return `<button type="button" class="btn btn--small btn--primary" data-hm-job="${x.id}">👁 ${esc(t('home.view'))}</button>`
         + (canTake ? `<button type="button" class="btn btn--small" data-hm-jtake="${x.id}">✋ ${esc(t('home.accept'))}</button>` : '');
     }
@@ -305,7 +307,7 @@
       const pool = c.items.filter((x) => x.stage !== 'lost' && (!mineOn || x.mine || (x.stage === 'new' && !x.by)));
       const counts = { all: pool.length };
       for (const k of JOB_TILES) if (k !== 'all') counts[k] = pool.filter((x) => x.stage === k).length;
-      const tile = JOB_TILES.includes(st.jobTile) ? st.jobTile : counts.new ? 'new' : counts.work ? 'work' : 'accepted';
+      const tile = JOB_TILES.includes(st.jobTile) ? st.jobTile : counts.new ? 'new' : counts.work ? 'work' : counts.accepted || !counts.parts ? 'accepted' : 'parts';
       const list = pool.filter((x) => tile === 'all' || x.stage === tile)
         .sort((a, b) => (tile === 'done' ? Date.parse(b.closed || 0) - Date.parse(a.closed || 0) : (b.overdue - a.overdue) || (JOB_PRIO[a.priority] - JOB_PRIO[b.priority]) || (b.age - a.age)));
       const tiles = JOB_TILES.map((k) => `<button type="button" class="hm-tile${counts[k] ? ' has' : ''}${k === 'new' && counts.new ? ' is-hot' : ''}" data-hm-jtile="${k}" aria-pressed="${k === tile}">
@@ -317,7 +319,7 @@
         const mark = x.stage === 'done' ? `✓ ${dm(x.closed)}` : x.overdue ? t('home.dueWas', { day: dm(due) }) : x.stage === 'new' ? t('home.waits', { age: age(x.age) }) : due ? t('home.until', { day: dm(due) }) : t('home.idle', { age: age(x.idle) });
         const take = x.stage === 'new' ? `<span class="hm-bt">${jobBtns(x, c.lead)}</span>` : '';
         return `<li class="hm-card${hot ? ' is-hot' : ''}${take ? ' has-bt' : ''}"><button type="button" class="hm-card__main" data-hm-job="${x.id}">
-          <span class="hm-card__top"><span class="hm-ch">${JOB_ICON[x.kind] || '🗂'}</span><b>${esc(t('home.jobNo', { id: x.id }))}</b>${tile === 'all' ? `<span class="pill pill--taken">${esc(t(`sv.stage.${x.stage}`))}</span>` : ''}<small class="hm-card__mark">${esc(mark)}</small></span>
+          <span class="hm-card__top"><span class="hm-ch">${JOB_ICON[x.kind] || '🗂'}</span><b>${esc(t('home.jobNo', { id: x.id }))}</b>${tile === 'all' ? `<span class="pill pill--taken">${esc(t(`${x.kind === 'parts' ? 'sv.ps' : 'sv.stage'}.${x.stage}`))}</span>` : ''}<small class="hm-card__mark">${esc(mark)}</small></span>
           <span>${prio(x)}${esc(jobTitle(x))}${x.plate ? ` · ${esc(car(x))}` : ''}</span>${x.by ? `<small>👤 ${esc(x.by)}</small>` : ''}</button>${take}</li>`;
       }).join('');
       const open = canOpen ? `<button type="button" class="btn btn--small" data-hm-act="tab:service">↗ ${esc(t('home.a.service'))}</button>` : '';

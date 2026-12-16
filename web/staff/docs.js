@@ -1283,6 +1283,15 @@
      * Окно «Выдать»: вопрос и для аренды — «Когда фактически выдали» (пусто — сейчас, любая прошлая дата и время,
      * время Бангкока). Выдали раньше и вносят позже — аренда в календаре с того времени, в группу — «entered later»
      */
+    /** 🛒 Заказанные запчасти машины — «это не повреждение клиента» (как в «＋ Операция») */
+    function partsKnown(vehicleId) {
+      const car = vehicleId && ctx.car ? ctx.car(vehicleId) : null;
+      const list = car?.parts || [];
+      if (!list.length) return '';
+      const what = list.map((o) => (o.items || []).map((i) => i.name).join(', ') || o.title).join('; ');
+      return `<p class="op-parts">🛒 ${esc(t('op.partsKnown', { plate: car.plate || '', what }))}</p>`;
+    }
+
     function issueDialog(id, ask, reserve, d) {
       let dlg = document.getElementById('dc-issuebox');
       if (!dlg) {
@@ -1299,6 +1308,7 @@
       dlg.innerHTML = `<form class="sheet__body" method="dialog" novalidate>
         <h3>🔑 ${esc(t(reserve ? 'dc.issueReserve' : 'dc.issueRent'))}</h3>
         <p>${esc(ask)}</p>
+        ${partsKnown(d.vehicleId)}
         ${reserve ? '' : `<label class="field"><span>${esc(t('dc.issuedAt'))}</span>
           <input class="search" type="datetime-local" name="issuedAt" max="${nowLocal}"></label>
           ${fromBtn ? `<div class="chips">${fromBtn}</div>` : ''}

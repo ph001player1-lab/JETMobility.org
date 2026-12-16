@@ -652,6 +652,8 @@
     if (opening.startsWith('chat:')) bots.openChat({ key: opening.slice(5) });
     // Push «🤝 Какой агент?» — карточка брони
     if (/^deal:\d+$/.test(opening)) setTimeout(() => deals.open(Number(opening.slice(5))), 0);
+    // Push «Клиент пропал 2-й раз — «Проблемный»?» — карточка клиента в CRM
+    if (/^crm:\d+$/.test(opening) && tabs().some((x) => x.id === 'crm')) setTimeout(() => openClient(Number(opening.slice(4))), 0);
     loadData();
     if (state.tab === 'site') loadModels();
     if (state.tab === 'server') startServerPolling();
@@ -1083,7 +1085,7 @@
         // «Открыть вкладку» Аналитика — окно ⚠ закрыть (сам переход — общий обработчик)
         if (event.target.closest('[data-an-ovtab]')) return dlg.close();
         const go = event.target.closest('[data-problem]');
-        if (go) { dlg.close(); goProblem(go.dataset.problem, go.dataset.q || '', go.dataset.deal, go.dataset.doc); }
+        if (go) { dlg.close(); goProblem(go.dataset.problem, go.dataset.q || '', go.dataset.deal, go.dataset.doc, go.dataset.job); }
       });
       document.body.appendChild(dlg);
     }
@@ -1423,6 +1425,7 @@
     else if (target === 'alerts') openWarn();
     else if (target.startsWith('chat:')) bots.openChat({ key: target.slice(5) });
     else if (/^deal:\d+$/.test(target)) deals.open(Number(target.slice(5)));
+    else if (/^crm:\d+$/.test(target) && tabs().some((x) => x.id === 'crm')) openClient(Number(target.slice(4)));
     else if (/^request:\d+$/.test(target) && tabs().some((x) => x.id === 'requests')) {
       setTab('requests');
       const id = Number(target.slice(8));
@@ -1630,7 +1633,7 @@
    * быстро, после входа в портал, когда страница свободна, браузер заранее скачивает игру и 3D-графику
    * (кроме режима экономии трафика и выбранной 2D-графики). Сама игра при этом не запускается.
    */
-  const GAME_FILES = { game: 'game.js?v=59', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
+  const GAME_FILES = { game: 'game.js?v=60', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
   window.STAFF_GAME_FILES = GAME_FILES;
   let gamePreloaded = false;
   function preloadGame() {
@@ -2291,6 +2294,7 @@
 
   const op = window.STAFF_OP.create({
     api, t, esc, dateTime, money, pick,
+    isBoss: () => ['owner', 'admin'].includes(state.user?.role),
     seasonName: seasonNameOf,
     lang: () => lang,
     mayOp,
@@ -2353,7 +2357,10 @@
     // Перерисовать вкладку и значок новых заявок на кнопке
     rerender: () => { if (state.tab === 'service') $('#view').innerHTML = service.render(); if (state.user) renderTabs(); },
     // Статус техники мог поменяться («в ремонте» / «свободна») — освежить «Парк», календарь и заявки
-    onChanged: () => { deals.forget(); loadData(); }
+    onChanged: () => { deals.forget(); loadData(); },
+    // Заказ запчастей: «💸 Внести расход» — «＋ Операция» с машиной и суммой
+    openOp: (kind, prefill) => op.openKind(kind, prefill),
+    mayExpense: () => mayOp('expense')
   });
 
   /* ------------------------------------------- «Помощник» сотрудников (кнопка ✨) */
@@ -2431,6 +2438,8 @@
 
   const docs = window.STAFF_DOCS.create({
     api, t, esc, money, dateTime, pick, pushStep, popStep, openFile: (path) => openFile(path),
+    // Машина из «Парка» (заказанные запчасти — плашка при выдаче)
+    car: (vehicleId) => cars().find((c) => c.vehicleId === vehicleId) || null,
     freeVehicles: (from, to, type) => freeVehicles(from, to, type),
     lang: () => lang,
     requests: () => state.requests,
@@ -2475,6 +2484,7 @@
     // Брони и аренды клиента — карточками
     dealsBlock: (list) => deals.clientBlock(list),
     api, esc, can, pushStep, popStep,
+    isBoss: () => ['owner', 'admin'].includes(state.user?.role),
     today: () => bkkToday(),
     canSetStatus: () => Boolean(state.fleet?.canSetStatus),
     canDocsEdit: () => can('docs.edit'),
@@ -2661,7 +2671,7 @@
       : `<span class="problem__level problem__level--warning">▲ ${esc(t('ov.warning'))}</span>`;
     const body = `${level}<span class="problem__main"><span class="problem__title">${esc(p.title)}</span><span class="problem__detail">${esc(p.detail || '')}</span></span>`;
     const item = p.target && tabs().some((x) => x.id === p.target.tab)
-      ? `<button type="button" class="problem" data-problem="${esc(p.target.tab)}" data-q="${esc(p.target.q || '')}"${p.target.deal ? ` data-deal="${Number(p.target.deal)}"` : ''}${p.target.doc ? ` data-doc="${Number(p.target.doc)}"` : ''}>${body}<span class="problem__go" aria-hidden="true">›</span></button>`
+      ? `<button type="button" class="problem" data-problem="${esc(p.target.tab)}" data-q="${esc(p.target.q || '')}"${p.target.deal ? ` data-deal="${Number(p.target.deal)}"` : ''}${p.target.doc ? ` data-doc="${Number(p.target.doc)}"` : ''}${p.target.job ? ` data-job="${Number(p.target.job)}"` : ''}>${body}<span class="problem__go" aria-hidden="true">›</span></button>`
       : `<div class="problem">${body}</div>`;
     return item + analystLine(p);
   }
@@ -2700,8 +2710,10 @@
    * Перейти к проблеме: машина в «Парке», заявки, модель в «Прайсе», «Журнал»; deal — сразу карточка брони
    * («Какой агент?»); doc — договор («Вне прайса»); «Финансы» с q — к своему разделу (disc — «Скидки»)
    */
-  function goProblem(tab, q, deal, doc) {
+  function goProblem(tab, q, deal, doc, job) {
     if (deal) return deals.open(Number(deal));
+    // Заявка механику (заказ запчастей): вкладка «Сервис» и сама заявка
+    if (job && tab === 'service') { setTab('service'); return service.openCard(Number(job)); }
     if (doc) return openContract(Number(doc));
     if (tab === 'finance') {
       setTab('finance');
@@ -3024,7 +3036,11 @@
     canCrm: () => can('crm.view'),
     openContract: (id) => openContract(id),
     newContract: (prefill) => newContract(prefill),
-    openClient: (id) => openClient(id)
+    openClient: (id) => openClient(id),
+    // 🛒 Заказ запчастей — окно «Сервиса» поверх «Парка» (вкладку не меняем)
+    canParts: () => can('service.view') || can('service.edit'),
+    openParts: (vehicleId) => service.openParts(vehicleId),
+    openPartsCard: (id) => service.openCard(id)
   });
 
   /* ------------------------- Переходы между «Парком», CRM и «Документами» */
@@ -3133,6 +3149,7 @@
         ${vehicles.wsLine(car)}
         ${vehicles.renterLine(car)}
         ${vehicles.parkingLine(car)}
+        ${vehicles.partsLine(car)}
         ${vehicles.investorLine(car)}
         ${vehicles.problemBadges(car)}
         <div class="car__meta">
@@ -3152,7 +3169,7 @@
               ${tiers ? `<dt>${esc(t('fleet.catalog'))}</dt><dd>${esc(tiers)}</dd>` : ''}
               <dt>${esc(t('fleet.next7'))}</dt><dd>${esc(t(car.freeWeek ? 'fleet.freeWeek' : 'fleet.busyWeek'))}</dd>
             </dl>
-            ${tariff?.tiers ? `<div><button type="button" class="btn btn--small" data-car-calc="${car.id}">🧮 ${esc(t('pr.calcOpen'))}</button></div>` : ''}
+            ${tariff?.tiers || vehicles.partsButton(car) ? `<div class="car__btns">${tariff?.tiers ? `<button type="button" class="btn btn--small" data-car-calc="${car.id}">🧮 ${esc(t('pr.calcOpen'))}</button>` : ''}${vehicles.partsButton(car)}</div>` : ''}
             ${car.vehicleId ? deals.section(car) : car.plan ? vehicles.planBlock(car) : `<div><b>${esc(t('fleet.next30'))}</b>
               ${upcoming.length ? `<ul class="seg-list">${upcoming.map((s) => `
                 <li><span class="dot dot--${s.kind}"></span>${esc(STATUS[s.kind])}: ${esc(dateTime(s.from))} → ${esc(dateTime(s.to))}</li>`).join('')}</ul>`
@@ -4578,7 +4595,7 @@
       const tab = event.target.closest('[data-tab]');
       if (tab) return setTab(tab.dataset.tab);
       const problem = event.target.closest('[data-problem]');
-      if (problem) return goProblem(problem.dataset.problem, problem.dataset.q || '', problem.dataset.deal, problem.dataset.doc);
+      if (problem) return goProblem(problem.dataset.problem, problem.dataset.q || '', problem.dataset.deal, problem.dataset.doc, problem.dataset.job);
       const pcat = event.target.closest('[data-pcat]');
       if (pcat) {
         state.problemCat = pcat.dataset.pcat;

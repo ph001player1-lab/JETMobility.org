@@ -381,6 +381,14 @@
       paintChat({ bar: true });
     }
 
+    /** Клиент уже пропадал после брони: «⚠ Только по предоплате» — видно сотруднику, клиенту причину не называем */
+    function poHead(d) {
+      const p = d?.prepayOnly;
+      if (!p) return '';
+      const last = p.last ? t('rq.po.last', { card: p.last.card || '', date: p.last.from ? `${p.last.from.slice(8, 10)}.${p.last.from.slice(5, 7)}` : '' }) : '';
+      return `<div class="bt-head__po">⚠ <b>${esc(t('rq.po.only'))}</b>${p.times ? ` · ${esc(t('rq.po.gone', { n: p.times }))}` : ''}${last ? ` · ${esc(last)}` : ''}</div>`;
+    }
+
     function chatHead() {
       const d = st.chat;
       // Переписки нет (клиент не писал на номер компании или боту) — заявка, имя, главное по заявке и «закрыть»
@@ -396,7 +404,7 @@
           <div><div class="muted">${chIcon(c.channel)} ${esc(c.channel === 'telegram' ? 'Telegram' : 'WhatsApp')}${c.phone ? ` · ${esc(c.phone)}` : ''}</div><h2>${esc(c.name || c.phone || c.key)}</h2>
             <div class="bt-head__state">${held ? `🧑‍💼 ${esc(t('bt.heldBy', { name: held.name, until: ctx.dateTime(held.until) }))}` : `🤖 ${esc(t('bt.botAnswers'))}`} · ${trState()}</div>
             ${reqs ? `<div class="bt-head__reqs">${reqs}</div>` : ''}
-            ${reqInfo(d.requests)}${guardLine(d)}</div>
+            ${reqInfo(d.requests)}${poHead(d)}${guardLine(d)}</div>
           <div class="bt-head__btns">
             ${held ? `<button type="button" class="btn btn--small" data-bt-release>🤖 ${esc(t('bt.toBot'))}</button>` : `<button type="button" class="btn btn--small" data-bt-take>🧑‍💼 ${esc(t('bt.take'))}</button>`}
             <button type="button" class="icon-btn icon-btn--plain" data-bt-close aria-label="${esc(t('bt.close'))}">×</button>

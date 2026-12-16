@@ -1242,6 +1242,14 @@ button.fin-cl__v:disabled { cursor: default; }
 .crm-rental--active { border-left: 3px solid var(--rent); padding-left: 8px; }
 .crm-debt { color: var(--rent); }
 .crm-note--system { color: var(--muted); font-size: 13px; }
+.op-po { margin: 0 0 6px; padding: 8px 10px; border-radius: 10px; font-size: 13px; color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--surface)); }
+.crm-note--gone { border-left: 3px solid var(--warn); padding-left: 8px; }
+.crm-tag--prepay_only { background: color-mix(in srgb, var(--warn) 14%, var(--surface)); color: var(--warn); }
+.crm-tagchip--prepay_only[aria-pressed="true"] { background: var(--warn); color: #fff; border-color: var(--warn); }
+.crm-gone { display: grid; gap: 4px; margin: 0 0 8px; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--warn) 10%, var(--surface)); }
+.crm-gone__head { margin: 0; color: var(--warn); font-weight: 700; }
+.crm-gone__list { margin: 0; padding-left: 18px; font-size: 13px; }
+.crm-gone p { margin: 0; }
 .crm-note-form { display: grid; gap: 8px; margin-bottom: 10px; }
 .crm-note-form textarea { width: 100%; resize: vertical; }
 .crm-form { display: grid; gap: 8px; max-width: 520px; margin: 6px 0 10px; }
@@ -3423,6 +3431,13 @@ button.dl-doc:hover { border-color: var(--brand); }
 .dl-acts { display: flex; flex-wrap: wrap; gap: 6px; }
 .dl-acts .btn { min-height: 38px; }
 .dl-danger { color: var(--rent); border-color: color-mix(in srgb, var(--rent) 45%, var(--line)); }
+/* Отмена брони: причины кнопками, подсказка про метку клиента */
+.dl-cx__reasons { display: flex; flex-wrap: wrap; gap: 6px; }
+.dl-cx__chip { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; cursor: pointer; }
+.dl-cx__chip input { margin: 0; accent-color: var(--rent); }
+.dl-cx__chip:has(input:checked) { border-color: var(--rent); background: color-mix(in srgb, var(--rent) 10%, var(--surface)); }
+.dl-cx__hint { padding: 8px 10px; border-radius: 10px; font-size: 13px; color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--surface)); }
+.dl-cx__hint[hidden] { display: none; }
 @media (max-width: 520px) { .dl-acts .btn { flex: 1 1 calc(50% - 6px); justify-content: center; } }
 @media (max-width: 520px) {
   .dl-dl { grid-template-columns: 1fr; gap: 0; }
@@ -3715,6 +3730,28 @@ body.gm-incity .as-dockbar { display: none; }
 .svc { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }   /* колонка = ширина экрана: широкая доска не раздвигает шапку */
 .svc-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .svc-head__sum { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
+/* 🛒 Заказ запчастей: кнопки в шапке, этап заказа на карточке, детали, строки формы, фото */
+.svc-head__btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.svc-ps { display: inline-block; padding: 0 6px; border-radius: 999px; background: var(--reserve-bg); color: var(--text); font-size: 11px; font-weight: 700; }
+.svc-items { margin: 6px 0; padding-left: 20px; display: grid; gap: 2px; }
+.svc-parts-note { margin: 4px 0 0; font-size: 12px; }
+.svc-photos { margin: 6px 0; }
+.svc-pi-list { display: grid; gap: 6px; margin: 4px 0 6px; }
+.svc-pi { display: grid; grid-template-columns: minmax(0, 1fr) 64px 28px; gap: 6px; align-items: center; }
+.svc-pi .search { min-width: 0; }
+.svc-photo-pick { display: grid; gap: 6px; }
+.svc-photo-prev { display: flex; flex-wrap: wrap; gap: 6px; }
+.svc-photo-prev:empty { display: none; }
+.svc-photo-th { position: relative; width: 64px; height: 64px; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); }
+.svc-photo-th img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.svc-photo-th .icon-btn { position: absolute; top: 0; right: 0; width: 22px; height: 22px; min-width: 0; padding: 0; background: rgba(0, 0, 0, .55); color: #fff; border-radius: 0 0 0 8px; }
+.svc-photo-add { justify-self: start; cursor: pointer; }
+.vh-parts { margin: 4px 0 0; font-size: 12px; font-weight: 600; color: var(--muted); }
+.vh-parts .link { font-weight: 600; text-align: left; }
+.vh-parts__one.warn { color: var(--rent); }
+.vh-parts-t { color: var(--muted); }
+.car__btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.op-parts { margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: var(--reserve-bg); border: 1px solid var(--reserve); font-size: 14px; }
 .svc-kinds, .svc-toggles { flex-wrap: wrap; }
 .svc-sep { flex: 0 0 8px; }
 .svc-note { margin: 0; font-size: 13px; }
@@ -4471,6 +4508,9 @@ body.gm-incity .as-dockbar { display: none; }
 .rq-stag { display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; vertical-align: middle; }
 .rq-stag--staff { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); }
 .rq-stag--agent { background: color-mix(in srgb, var(--tickets) 16%, transparent); color: var(--tickets); }
+.rq-sender--po { background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--warn); }
+.rq-stag--po { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.bt-head__po { margin-top: 4px; padding: 4px 8px; border-radius: 8px; font-size: 13px; color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); }
 .rq-sender--test { background: color-mix(in srgb, var(--warn) 12%, transparent); }
 .rq-stag--test { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
 .rqc.rqc--staff { border-left-style: dashed; border-left-color: var(--muted); }

@@ -105,6 +105,19 @@ const STAGE_EN = {
 const dm = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}` : '?');
 
 /** Блок для подсказки ИИ: брони этого клиента (или что их нет / что смотреть их нельзя) */
+/**
+ * Клиент уже пропадал с брони («⚠ Только по предоплате», crm.js): строка для ИИ — бронь только с предоплатой,
+ * причину клиенту не называть. Иначе null
+ */
+export async function prepayOnlyLine(chat) {
+  const contact = [chat?.phone, chat?.username ? `@${String(chat.username).replace(/^@/, '')}` : ''].filter(Boolean).join(' ');
+  if (!contact) return null;
+  const { prepayOnlyBy } = await import('./crm.js');
+  if (!prepayOnlyBy(contact)) return null;
+  return 'Booking rule for THIS client: any booking needs a prepayment (no "pay on arrival", even for a short rental). '
+    + 'If the client wants to book, say a prepayment is required to hold the vehicle and the manager will tell the amount. Never say why or mention past bookings.';
+}
+
 export function bookingsBlock(list) {
   if (list === null) return 'Bookings of this client: you cannot look them up. Any question about the client\'s own booking or rental → intent "manager".';
   if (!list.length) return 'Bookings of this client: none found for this chat, its phone number or Telegram nick. If the client asks about their booking → say you cannot find it by this number and hand over to a manager (intent "manager").';

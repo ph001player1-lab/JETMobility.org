@@ -406,7 +406,7 @@
         dlg.id = 'dl-dialog';
         dlg.className = 'sheet dl-sheet';
         document.body.append(dlg);
-        dlg.addEventListener('close', () => { st.card = null; st.stack = []; st.edit = false; st.prefill = null; st.delOpen = false; st.past = null; });
+        dlg.addEventListener('close', () => { st.card = null; st.stack = []; st.edit = false; st.prefill = null; st.delOpen = false; st.cxOpen = false; st.past = null; });
       }
       return dlg;
     }
@@ -421,6 +421,7 @@
       st.freeOpen = false;
       st.agOpen = false;
       st.delOpen = false;
+      st.cxOpen = false;
       st.msg = null;
       dlg.innerHTML = `<div class="sheet__body"><div class="muted">${esc(tr('Загружаю…'))}</div></div>`;
       if (!dlg.open) dlg.showModal();
@@ -491,6 +492,8 @@
         ${x.open ? `<button type="button" class="link" data-dl-open="${x.open}">` : '<span>'}<b>${esc(x.t)}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ''}${x.open ? '</button>' : '</span>'}</li>`).join('')}</ol>`;
     }
 
+    /** Причины отмены брони (код с сервера → подпись) */
+    const CX_REASON = { gone: '🙈 Клиент пропал (не вышел на связь)', refused: 'Клиент отказался', ours: 'Мы отменили', other: 'Другое' };
     const HIST = {
       issue: 'Выдача (отчёт группы)', p_rent: 'Аренда (портал)', p_extend: 'Продление (портал)', extension: 'Продление', payment: 'Оплата', pickup_task: 'Забрать технику',
       changed: 'Замена техники', swap_in: 'Замена: выдана эта техника', end_return: 'Возврат', end_p_free: 'Возврат (портал)', end_changed: 'Замена: эту технику сдали',
@@ -503,7 +506,7 @@
       if (!c.history?.length) return '';
       return `<details class="dl-hist" open><summary>${esc(tr('История'))}</summary><ol>${c.history.map((h) => {
         const extra = [h.to && ['extension', 'p_rent', 'p_extend', 'issue', 'payment'].includes(h.kind) ? `${tr('до')} ${d(h.to)}` : '', h.from && h.kind === 'booked' ? `${d(h.from)} → ${d(h.to)}` : '',
-          h.note, c.vehicles.length > 1 && h.plate ? h.plate : '', h.by, h.src === 'group' ? tr('отчёт группы') : ''].filter(Boolean).join(' · ');
+          h.code && CX_REASON[h.code] ? tr(CX_REASON[h.code]) : '', h.note, c.vehicles.length > 1 && h.plate ? h.plate : '', h.by, h.src === 'group' ? tr('отчёт группы') : ''].filter(Boolean).join(' · ');
         return `<li>${esc(ctx.dateTime(h.at))} · <b>${esc(tr(HIST[h.kind] || h.kind))}</b>${extra ? ` · ${esc(extra)}` : ''}</li>`;
       }).join('')}</ol></details>`;
     }
@@ -720,6 +723,7 @@
         if (ctx.canIssue?.()) b.push(btn('issue', '🔑', 'Выдать', ' btn--primary'));
         if (c.ops?.canEdit) b.push(btn('other', '🔁', 'Другая машина'));
         if (c.ops?.canCancel) b.push(btn('cancel', '✖', 'Отменить', ' dl-danger'));
+        else if (c.cancel && !st.cxOpen) b.push(btn('cancel_group', '✖', 'Отменить', ' dl-danger'));
       } else if (c.kind === 'service' && c.state === 'active') {
         if (may('service')) b.push(btn('ready', '✅', 'Готово — из ремонта', ' btn--primary'));
         if (may('expense')) b.push(btn('expense', '🧾', 'Расход на ремонт'));
@@ -747,6 +751,7 @@
         return;
       }
       if (a === 'ws_dates_portal') { bookingOk(c); return; }
+      if (a === 'cancel_group') { st.cxOpen = true; st.cxReason = ''; st.msg = null; paint(); return; }
       const vehicleId = c.vehicleId;
       const forOp = { vehicleId, contractId: c.contract?.id || 0 };
       close();
@@ -777,7 +782,8 @@
         c.issuedTo ? [tr('Выдана'), `<button type="button" class="link" data-dl-open="${c.issuedTo.id}">${esc(titleOf(c.issuedTo))}</button>`] : null,
         c.swapFrom ? [tr('Замена: из'), `<button type="button" class="link" data-dl-open="${c.swapFrom.id}">${esc(titleOf(c.swapFrom))}</button> · ${esc(c.swapFrom.plate)}`] : null,
         c.swapTo ? [tr('Замена: на'), `<button type="button" class="link" data-dl-open="${c.swapTo.id}">${esc(titleOf(c.swapTo))}</button> · ${esc(c.swapTo.plate)}`] : null,
-        agentRow(c)
+        agentRow(c),
+        cancelRow(c)
       ].filter(Boolean);
       const probs = c.problems || [];
       return `<div class="sheet__body dl-card dl-card--${c.kind}">
@@ -797,11 +803,74 @@
         ${moneyHtml(c)}
         ${reconHtml(c)}
         ${docsHtml(c)}
-        ${st.msg && !st.delOpen ? `<p class="vh-msg vh-msg--${st.msg.kind}" role="status">${esc(st.msg.text)}</p>` : ''}
+        ${cancelHtml(c)}
+        ${st.msg && !st.delOpen && !st.cxOpen ? `<p class="vh-msg vh-msg--${st.msg.kind}" role="status">${esc(st.msg.text)}</p>` : ''}
         ${editHtml(c)}
         ${delHtml(c)}
         ${historyHtml(c)}
       </div>`;
+    }
+
+    /** Отменённая бронь: причина и кто отменил */
+    function cancelRow(c) {
+      if (c.kind !== 'booking' || c.state !== 'cancelled') return null;
+      const h = [...(c.history || [])].reverse().find((x) => x.kind === 'cancelled');
+      if (!h) return null;
+      const why = [h.code && CX_REASON[h.code] ? tr(CX_REASON[h.code]) : '', h.note].filter(Boolean).join(' — ');
+      return [tr('Причина отмены'), esc([why || '—', h.by].filter(Boolean).join(' · '))];
+    }
+
+    /** «✖ Отменить бронь» (бронь из отчёта группы): причина обязательна. Бронь остаётся в истории зачёркнутой */
+    function cancelHtml(c) {
+      if (!st.cxOpen || !c.cancel) return '';
+      const chips = c.cancel.reasons.map((r) => `<label class="chip dl-cx__chip"><input type="radio" name="reason" value="${r}"${st.cxReason === r ? ' checked' : ''} required> ${esc(tr(CX_REASON[r] || r))}</label>`).join('');
+      const gone = `<div class="dl-cx__hint" data-dl-cxhint${st.cxReason === 'gone' ? '' : ' hidden'}>⚠ ${esc(tr('Клиенту поставим отметку «Только по предоплате» и запишем в его карточку: какая бронь, машина и даты. Следующая бронь — только с предоплатой.'))}</div>`;
+      return `<form class="dl-form dl-cx" data-dl-cx novalidate>
+        <b>✖ ${esc(tr('Отменить «{no}»?', { no: titleOf(c) }))}</b>
+        <div class="jr-small">${esc(tr('Бронь не удаляется: останется в истории машины зачёркнутой. Машина станет свободной на эти дни.'))}</div>
+        <div class="dl-cx__reasons" role="radiogroup" aria-label="${esc(tr('Причина'))}">${chips}</div>
+        ${gone}
+        <label class="field"><span data-dl-cxlabel>${esc(tr(st.cxReason === 'other' ? 'Комментарий *' : 'Комментарий (необязательно)'))}</span>
+          <textarea class="search" name="comment" rows="2" maxlength="300"></textarea></label>
+        <div class="muted jr-small">${esc(tr('В рабочую группу уйдёт сообщение об отмене.'))}</div>
+        ${st.msg ? `<p class="vh-msg vh-msg--${st.msg.kind}" role="status">${esc(st.msg.text)}</p>` : ''}
+        <div class="vh-actions"><button type="submit" class="btn btn--small dl-danger"${st.saving ? ' disabled' : ''}>✖ ${esc(tr('Отменить бронь'))}</button>
+          <button type="button" class="btn btn--small" data-dl-cxclose>${esc(tr('Назад'))}</button></div>
+      </form>`;
+    }
+    async function cancelCard(form) {
+      const c = st.card;
+      const f = new FormData(form);
+      const reason = String(f.get('reason') || '');
+      const comment = String(f.get('comment') || '').trim();
+      st.cxReason = reason;
+      if (!reason) { st.msg = { kind: 'error', text: tr('Выберите причину отмены.') }; paint(); return; }
+      if (reason === 'other' && comment.length < 3) { st.msg = { kind: 'error', text: tr('Напишите, почему отменили.') }; paint(); return; }
+      st.saving = true;
+      st.msg = null;
+      paint();
+      try {
+        const r = await api('/deal/cancel', { body: { id: c.id, reason, comment } });
+        st.saving = false;
+        st.cxOpen = false;
+        forget();
+        await ctx.reloadFleet?.();
+        const wa = tr({ sent: 'Сообщение об отмене ушло в рабочую группу.', queued: 'Бот WhatsApp не на связи — сообщение уйдёт в рабочую группу, когда он подключится.', off: 'Рабочая группа не настроена — сообщение не ушло.' }[r.wa] || 'Сообщение в рабочую группу не ушло: бот не ответил.');
+        const who = r.client?.crmId
+          ? `<p>⚠ ${esc(tr('Клиенту поставлена отметка «Только по предоплате». Пропадал раз: {n}.', { n: r.client.times || 1 }))}${ctx.canCrm() ? ` <button type="button" class="link" data-dl-client="${r.client.crmId}">${esc(tr('карточка клиента'))} ›</button>` : ''}</p>` : '';
+        const dlg = dialogEl();
+        dlg.innerHTML = `<div class="sheet__body"><div class="sheet__head"><h2>✖ ${esc(tr('Бронь отменена: {no}', { no: r.no || titleOf(c) }))}</h2>
+          <button type="button" class="icon-btn icon-btn--plain" data-dl-close aria-label="×">×</button></div>
+          ${who}<p class="muted">${esc(wa)}</p>
+          <div class="vh-actions"><button type="button" class="btn btn--small" data-dl-open="${c.id}">${esc(tr('Открыть карточку'))}</button>
+            <button type="button" class="btn btn--small" data-dl-close>${esc(tr('Закрыть'))}</button></div></div>`;
+      } catch (err) {
+        st.saving = false;
+        const text = { reason_required: 'Выберите причину отмены.', comment_required: 'Напишите, почему отменили.', already_cancelled: 'Эта бронь уже отменена.',
+          booking_closed: 'Бронь уже выдана — отменять нечего.', use_ops_cancel: 'Эту бронь отмените через «Операции».', read_only: 'Отменять брони могут менеджер, владелец и админ.', not_found: 'Карточка уже изменилась — откройте её заново.' }[err.code];
+        st.msg = { kind: 'error', text: tr(text || 'Не отменилось: {e}', { e: err.code || err.message }) };
+        paint();
+      }
     }
 
     /** Удалить статус (только админ): запись по ошибке — с причиной. Деньги и документы не трогаем */
@@ -1026,7 +1095,7 @@
 
     function onClick(event) {
       const t = event.target;
-      const el = t.closest('[data-dl-open], [data-dl-view], [data-dl-more], [data-dl-close], [data-dl-back], [data-dl-edit], [data-dl-editclose], [data-dl-swap], [data-dl-doc], [data-dl-client], [data-dl-vehicle], [data-dl-act], [data-dl-plan], [data-dl-freeopen], [data-dl-freeclose], [data-dl-freeapprove], [data-dl-freeremove], [data-dl-delopen], [data-dl-delclose], [data-dl-agopen], [data-dl-agclose], [data-dl-agent], [data-dl-pastopen], [data-dl-pastreason]');
+      const el = t.closest('[data-dl-open], [data-dl-view], [data-dl-more], [data-dl-close], [data-dl-back], [data-dl-edit], [data-dl-editclose], [data-dl-swap], [data-dl-doc], [data-dl-client], [data-dl-vehicle], [data-dl-act], [data-dl-plan], [data-dl-freeopen], [data-dl-freeclose], [data-dl-freeapprove], [data-dl-freeremove], [data-dl-delopen], [data-dl-delclose], [data-dl-agopen], [data-dl-agclose], [data-dl-agent], [data-dl-pastopen], [data-dl-pastreason], [data-dl-cxclose]');
       if (!el) return false;
       const ds = el.dataset;
       const inDialog = Boolean(el.closest('#dl-dialog'));
@@ -1059,6 +1128,7 @@
       if (ds.dlAgent) { agentAct(ds.dlAgent); return true; }
       if ('dlDelopen' in ds) { st.delOpen = true; st.msg = null; paint(); dialogEl().querySelector('[data-dl-del] textarea')?.focus(); return true; }
       if ('dlDelclose' in ds) { st.delOpen = false; paint(); return true; }
+      if ('dlCxclose' in ds) { st.cxOpen = false; st.msg = null; paint(); return true; }
       if (ds.dlPastopen) { openPast(Number(ds.dlPastopen)); return true; }
       if (ds.dlPastreason) { const input = el.closest('form')?.querySelector('input[name="reason"]'); if (input) { input.value = ds.dlPastreason; input.focus(); } return true; }
       if ('dlFreeapprove' in ds) { freeAct('/rent-free/approve', {}); return true; }
@@ -1090,6 +1160,12 @@
         savePast(past);
         return;
       }
+      const cx = event.target.closest?.('[data-dl-cx]');
+      if (cx) {
+        event.preventDefault();
+        cancelCard(cx);
+        return;
+      }
       const del = event.target.closest?.('[data-dl-del]');
       if (del) {
         event.preventDefault();
@@ -1100,6 +1176,17 @@
       if (!form) return;
       event.preventDefault();
       saveEdit(form);
+    });
+    // Отмена брони: причина выбрана — подсказка про метку клиента и «комментарий обязателен» для «Другое»
+    document.addEventListener('change', (event) => {
+      const r = event.target.closest?.('[data-dl-cx] input[name="reason"]');
+      if (!r) return;
+      st.cxReason = r.value;
+      const form = r.closest('form');
+      const hint = form.querySelector('[data-dl-cxhint]');
+      if (hint) hint.hidden = r.value !== 'gone';
+      const label = form.querySelector('[data-dl-cxlabel]');
+      if (label) label.textContent = tr(r.value === 'other' ? 'Комментарий *' : 'Комментарий (необязательно)');
     });
     // Строка-карточка — с клавиатуры тоже
     document.addEventListener('keydown', (event) => {

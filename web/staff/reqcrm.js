@@ -130,8 +130,17 @@
     /** Метка на маленькой карточке (доска, телефон) */
     const senderTag = (r) => (isTest(r) ? `<span class="rq-stag rq-stag--test">🧪 ${esc(t('rq.testTag'))}</span>` : r.sender === 'staff' ? `<span class="rq-stag rq-stag--staff">👷 ${esc(t('rq.staffTag'))}</span>` : r.sender === 'agent' ? `<span class="rq-stag rq-stag--agent">🤝 ${esc(t('rq.agentTag'))}</span>` : '');
 
+    /** Клиент уже пропадал после брони — «⚠ Только по предоплате» (клиенту причину не называем) */
+    function poLine(r) {
+      const p = r.prepayOnly;
+      if (!p) return '';
+      const last = p.last ? t('rq.po.last', { card: p.last.card || '', date: p.last.from ? `${p.last.from.slice(8, 10)}.${p.last.from.slice(5, 7)}` : '' }) : '';
+      return `<div class="rq-sender rq-sender--po">⚠ <b>${esc(t('rq.po.only'))}</b>${p.times ? ` · ${esc(t('rq.po.gone', { n: p.times }))}` : ''}${last ? ` · ${esc(last)}` : ''}</div>`;
+    }
+    const poTag = (r) => (r.prepayOnly ? `<span class="rq-stag rq-stag--po" title="${esc(t('rq.po.only'))}">⚠ ${esc(t('rq.po.tag'))}</span>` : '');
+
     /** Всё сделочное в карточку заявки (между данными заявки и «взять / комментарий») */
-    const cardBlock = (r) => `${senderLine(r)}${pipeline(r)}${dealBlock(r)}${buttons(r)}`;
+    const cardBlock = (r) => `${senderLine(r)}${poLine(r)}${pipeline(r)}${dealBlock(r)}${buttons(r)}`;
 
     /* ---------------------------------------------------------- Доска */
 
@@ -151,7 +160,7 @@
       const wait = waitMin === null ? '' : waitMin >= 60 ? t('rq.hours', { n: Math.floor(waitMin / 60) }) : t('rq.minutes', { n: waitMin });
       return `<article class="rqc rqc--${r.stage}${r.mine ? ' rqc--mine' : ''}${r.sender === 'staff' ? ' rqc--staff' : ''}" data-rq-card="${r.id}"${r.actions?.move ? ' draggable="true"' : ''} tabindex="0">
           <div class="rqc__top"><b>#${r.id}</b> ${CH[r.channel] || ''}${r.direct ? ` <span title="${esc(t('req.directBadge', { name: r.direct.by || '' }))}">📱</span>` : ''}${r.deal?.unlinked || r.deal?.asks?.length || r.deal?.cancelAsk ? ` <span class="rq-flag" title="${esc(t(r.deal.unlinked ? 'rq.unlinked' : r.deal.cancelAsk ? 'rq.cancelAsk' : 'rq.askWhy', { stage: stageName(r.stage) }))}">⚠</span>` : ''}${r.stage === 'new' ? ` <span class="rqc__wait">⏱ ${esc(wait)}</span>` : ''}</div>
-          <div class="rqc__who">${esc(r.clientName || '—')}${r.clientUsername ? ` <span class="muted">@${esc(r.clientUsername)}</span>` : ''} ${senderTag(r)}</div>
+          <div class="rqc__who">${esc(r.clientName || '—')}${r.clientUsername ? ` <span class="muted">@${esc(r.clientUsername)}</span>` : ''} ${senderTag(r)}${poTag(r)}</div>
           ${what ? `<div class="rqc__what">${esc(what)}</div>` : ''}
           ${extraLines(r, 'rqc__by')}
           ${r.takenBy ? `<div class="rqc__by muted">👤 ${esc(r.takenBy)}</div>` : ''}
@@ -302,7 +311,7 @@
       const h = heat(r);
       const what = whatOf(r);
       return `<article class="mcrm-c${h === 'now' ? ' mcrm-c--red' : h === 'stuck' ? ' mcrm-c--amber' : ''}${r.sender === 'staff' ? ' mcrm-c--staff' : ''}" data-rq-card="${r.id}" tabindex="0">
-          <div class="mcrm-c__top"><b>#${r.id}</b> <span>${CH[r.channel] || ''}</span><span class="mcrm-c__who">${esc(r.clientName || '—')}</span>${senderTag(r)}${withStage ? smallPill(r) : ''}${mark(r)}</div>
+          <div class="mcrm-c__top"><b>#${r.id}</b> <span>${CH[r.channel] || ''}</span><span class="mcrm-c__who">${esc(r.clientName || '—')}</span>${senderTag(r)}${poTag(r)}${withStage ? smallPill(r) : ''}${mark(r)}</div>
           ${what ? `<div class="mcrm-c__what">${esc(what)}${r.deal?.booking?.prepaid ? ` · <span class="muted">${esc(t('rq.prepaid', { sum: ctx.money(r.deal.booking.prepaid) }))}</span>` : ''}</div>` : ''}
           ${extraLines(r, 'mcrm-c__by')}
           ${r.takenBy ? `<div class="mcrm-c__by muted">👤 ${esc(r.takenBy)}${r.direct ? ' · 📱' : ''}</div>` : ''}

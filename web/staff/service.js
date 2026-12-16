@@ -6,6 +6,8 @@
  *   Этапы: Новая → Принял → В работе → Ждёт запчасти → Готово / Отменена.
  *   Ведёт механик («🔧 Сервис: меняет»); менеджер («смотрит») видит всё, ставит заявки и пишет комментарии.
  *   «Готово» — запись в сервисную книжку (пробег, что сделали) и «техника свободна».
+ *   «🛒 Заказ запчастей»: машина ездит, статус не меняется. Этапы заказа: Нужно заказать → Заказано → Пришло →
+ *   Установлено (запись в сервисную книжку, фото — в архив машины). Ставят механик, менеджер, владелец, админ.
  *   Сверху — список Инспектора ⑤ (inspector.js): налог и страховка, пробег, повреждения при возврате.
  *   Сам задач он не ставит: «＋ Задача» открывает уже заполненную форму, «Скрыть» убирает пункт.
  * Сервер — serviceJobs.js. Тексты — i18n (sv.*).
@@ -15,8 +17,12 @@
 
   const STAGES = ['new', 'accepted', 'work', 'parts', 'done', 'lost'];
   const OPEN = ['new', 'accepted', 'work', 'parts'];
-  const KINDS = ['maintenance', 'repair', 'prep', 'task'];
-  const ICON = { maintenance: '🛢', repair: '🔧', prep: '🧽', task: '🗂' };
+  const KINDS = ['maintenance', 'repair', 'prep', 'task', 'parts'];
+  const ICON = { maintenance: '🛢', repair: '🔧', prep: '🧽', task: '🗂', parts: '🛒' };
+  // Заказ запчастей: до 20 деталей и до 10 фото; фото сжимаем в браузере до 1600 точек
+  const PARTS_ITEMS = 20;
+  const PARTS_PHOTOS = 10;
+  const PHOTO_PX = 1600;
   const TYPE_ICON = { scooter: '🛵', motorcycle: '🏍', car: '🚗' };
   const PRIO = { urgent: 0, high: 1, normal: 2 };
   // Закрытые старше недели — под кнопкой «показать»
@@ -27,7 +33,9 @@
   // Телефон (экран уже 700 точек): «Важное» (мини-CRM как в «Игре») или «Список»; доски нет
   const NARROW = '(max-width: 699.98px)';
   const narrow = () => { try { return window.matchMedia(NARROW).matches; } catch { return false; } };
-  const TILES = ['new', 'accepted', 'work', 'parts', 'done', 'k:maintenance', 'k:repair', 'all'];
+  const TILES = ['new', 'accepted', 'work', 'parts', 'done', 'k:maintenance', 'k:repair', 'k:parts', 'all'];
+  // Плитка вида «🛒 Заказы» — своя подпись (этап «Ждёт запчасти» тоже parts)
+  const tileKey = (k) => (k === 'k:parts' ? 'order' : k.replace('k:', ''));
   const PARTS_STUCK_MS = 3 * 86400000;
   const PILL = { new: 'new', accepted: 'booked', work: 'work', parts: 'confirmed', done: 'done', lost: 'lost' };
   // Инспектор ⑤: группы списка и какие открыты (пробег — свёрнут: он бывает длинным)
@@ -54,11 +62,14 @@
       data: null, failed: false, loading: false, kind: '', mine: false, view: savedView(), showOld: false,
       mode: null, id: null, busy: false, msg: null, comment: false, flash: null,
       tile: null,
-      prefill: null, insp: { data: null, loading: false, busy: false, open: inOpenSaved() }
+      prefill: null, insp: { data: null, loading: false, busy: false, open: inOpenSaved() },
+      // Заказ запчастей: фото, выбранные в окне (уже сжатые), номера строк деталей, фото заказов из архива машины
+      photos: [], rows: [0], media: {}
     };
     let flashTimer = null;
 
     const num = (n) => new Intl.NumberFormat('en-US').format(n);
+    const bkkDay = (iso) => new Date(Date.parse(iso) + 7 * 3600000).toISOString().slice(0, 10);
     const dm = (iso) => (iso ? `${String(iso).slice(8, 10)}.${String(iso).slice(5, 7)}` : '');
     const dueText = (due) => (due ? `${dm(due)}${due.length > 10 ? ` ${due.slice(11, 16)}` : ''}` : '');
     const today = () => st.data?.today || new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
@@ -66,6 +77,8 @@
     const byId = (id) => jobs().find((x) => x.id === Number(id)) || null;
     const no = (x) => t('sv.no', { id: x.id });
     const stageName = (s) => t(`sv.stage.${s}`);
+    // Этап заявки словами: у заказа запчастей свои названия (Нужно заказать, Заказано, Пришло, Установлено)
+    const stageOf = (x) => (x.kind === 'parts' ? t(`sv.ps.${x.stage}`) : stageName(x.stage));
     const overdue = (x) => OPEN.includes(x.stage) && Boolean(x.due) && x.due.slice(0, 10) < today();
     const ago = (min) => (min >= 1440 ? t('sv.days', { n: Math.floor(min / 1440) }) : min >= 60 ? t('sv.hours', { n: Math.floor(min / 60) }) : t('sv.minutes', { n: min }));
     const errText = (err) => {
@@ -133,6 +146,14 @@
         return parts.join(' · ');
       }
       if (x.kind === 'prep') return i.text || '';
+      if (x.kind === 'parts') {
+        const bits = [];
+        if (i.orderedAt) bits.push(t('sv.pt.orderedOn', { day: dm(bkkDay(i.orderedAt)) }));
+        if (i.expected && ['new', 'parts'].includes(x.stage)) bits.push(t('sv.pt.waitUntil', { day: dm(i.expected) }));
+        if (i.arrivedAt) bits.push(t('sv.pt.arrivedOn', { day: dm(bkkDay(i.arrivedAt)) }));
+        if (i.price) bits.push(`${num(i.price)} ฿`);
+        return bits.join(' · ');
+      }
       if (x.kind === 'repair' && i.src === 'ws') return t('sv.fromWs');
       if (x.kind === 'repair' && i.src === 'park') return t('sv.fromPark');
       return '';
@@ -156,10 +177,10 @@
 
     function mini(x) {
       const late = overdue(x);
-      const info = x.kind === 'maintenance' ? infoLine(x) : '';
+      const info = x.kind === 'maintenance' || x.kind === 'parts' ? infoLine(x) : '';
       return `<article class="rqc svc-c svc-c--${x.stage}${x.mine ? ' svc-c--mine' : ''}${late ? ' svc-c--late' : ''}" data-sv-card="${x.id}" tabindex="0">
           <div class="rqc__top"><b>${ICON[x.kind] || ''} ${esc(no(x))}</b>${prioMark(x)}${x.due ? ` <span class="rqc__due${late ? ' is-late' : ''}">⏰ ${esc(dueText(x.due))}</span>` : ''}</div>
-          <div class="rqc__who">${esc(titleOf(x))}</div>
+          <div class="rqc__who">${x.kind === 'parts' ? `<span class="svc-ps">${esc(stageOf(x))}</span> ` : ''}${esc(titleOf(x))}</div>
           ${x.plate ? `<div class="rqc__what">${vehicleText(x)}${statusPill(x)}</div>` : ''}
           ${info ? `<div class="rqc__by muted">${esc(info)}</div>` : ''}
           <div class="rqc__by muted">👤 ${esc(x.to || t('sv.nobody'))}${x.stage === 'new' ? ` · <span class="svc-wait">⏱ ${esc(ago(x.idle))}</span>` : ''}${x.notes?.some((n) => n.kind === 'comment') ? ' · 💬' : ''}</div>
@@ -200,7 +221,8 @@
 
     const msOf = (iso) => Date.parse(iso) || 0;
     const minSince = (iso) => Math.max(0, Math.floor((Date.now() - msOf(iso)) / 60000));
-    const partsStuck = (x) => x.stage === 'parts' && Date.now() - msOf(x.stageAt) > PARTS_STUCK_MS;
+    // Ждёт запчасти дольше 3 дней; у заказа запчастей — по своей дате «ждём» (overdue)
+    const partsStuck = (x) => x.kind !== 'parts' && x.stage === 'parts' && Date.now() - msOf(x.stageAt) > PARTS_STUCK_MS;
     /** Цвет карточки: новые и срочные; зависли — запчасти дольше 3 дней, срок прошёл; остальное — по плану */
     function heat(x) {
       if (!OPEN.includes(x.stage)) return 'closed';
@@ -218,6 +240,7 @@
       if (x.stage === 'lost') return tag('', stageName('lost'));
       if (overdue(x)) return tag('bad', t('sv.m.late', { day: dueText(x.due) }));
       if (x.stage === 'new') return tag(minSince(x.createdAt) >= 60 ? 'bad' : '', t('sv.m.waits', { time: ago(minSince(x.createdAt)) }));
+      if (x.kind === 'parts' && x.stage !== 'new') return tag(x.stage === 'work' ? 'warn' : '', stageOf(x));
       if (x.stage === 'parts') return tag(partsStuck(x) ? 'bad' : '', t('sv.m.parts', { time: ago(minSince(x.stageAt)) }));
       if (due === today()) return tag('warn', t('sv.m.today', { time: x.due.length > 10 ? x.due.slice(11, 16) : '' }).trim());
       if (x.idle >= 1440) return tag('bad', t('sv.m.idle', { time: ago(x.idle) }));
@@ -229,6 +252,13 @@
       const a = x.actions || {};
       const b = [];
       const btn = (stage, text, primary) => `<button type="button" class="btn btn--small${primary ? ' btn--primary' : ''}" data-sv-quick="${stage}" data-sv-id="${x.id}">${esc(text)}</button>`;
+      if (x.kind === 'parts') {
+        if (a.parts) b.push(btn('parts', t('sv.pt.do.parts'), true));
+        if (a.work && x.stage === 'parts') b.push(btn('work', t('sv.pt.do.work'), true));
+        if (a.done && x.stage === 'work') b.push(btn('done', t('sv.pt.do.done'), true));
+        if (b.length < 2 && OPEN.includes(x.stage)) b.push(`<button type="button" class="btn btn--small" data-sv-qcomment="${x.id}">💬 ${esc(t('sv.comment'))}</button>`);
+        return b.length ? `<div class="mcrm-c__btns">${b.slice(0, 3).join('')}</div>` : '';
+      }
       if (a.accept) b.push(btn('accepted', `✋ ${t('sv.accept')}`, true));
       if (a.work) b.push(btn('work', `▶ ${t(x.stage === 'parts' ? 'sv.q.resume' : 'sv.work')}`, !a.accept));
       if (a.done && x.stage === 'work') b.push(btn('done', `✔ ${t('sv.done')}`, true));
@@ -238,7 +268,7 @@
     }
 
     const carText = (x) => (x.plate ? `${x.model || ''}${x.model ? ' · ' : ''}${x.plate}` : '');
-    const pill = (x) => `<span class="pill rq-pill rq-pill--${PILL[x.stage] || 'done'} mcrm-pill">${esc(stageName(x.stage))}</span>`;
+    const pill = (x) => `<span class="pill rq-pill rq-pill--${PILL[x.stage] || 'done'} mcrm-pill">${esc(stageOf(x))}</span>`;
 
     function phoneCard(x, withStage) {
       const h = heat(x);
@@ -261,12 +291,12 @@
       const tiles = TILES.map((k) => {
         const n = pool.filter((x) => inTile(x, k)).length;
         const cls = k === tile ? ' is-on' : k === 'new' && n ? ' is-hot' : !n ? ' is-zero' : '';
-        return `<button type="button" class="mcrm-t${cls}" data-sv-tile="${k}" aria-pressed="${k === tile}"><b>${n}</b><small>${esc(t(`sv.tile.${k.replace('k:', '')}`))}</small></button>`;
+        return `<button type="button" class="mcrm-t${cls}" data-sv-tile="${k}" aria-pressed="${k === tile}"><b>${n}</b><small>${esc(t(`sv.tile.${tileKey(k)}`))}</small></button>`;
       }).join('');
       let body;
       if (tile) {
         const items = pool.filter((x) => inTile(x, tile)).sort(phoneOrder);
-        const key = tile.replace('k:', '');
+        const key = tileKey(tile);
         body = `<div class="mcrm-lh"><b>${esc(t(`sv.tile.${key}`))} · ${items.length}</b><small>${esc(t(`sv.sort.${['done', 'all'].includes(key) ? key : 'open'}`))}</small></div>
           ${items.map((x) => phoneCard(x, !['new', 'accepted', 'work', 'parts', 'done'].includes(tile))).join('') || `<p class="muted mcrm-empty">${esc(t('sv.tileEmpty'))}</p>`}`;
       } else {
@@ -299,7 +329,8 @@
       return `<div class="svc">
         <div class="svc-head">
           <div class="svc-head__sum">${newN ? `<span class="pill pill--rent">🆕 ${esc(t('sv.newN', { n: newN }))}</span>` : ''}${late ? ` <span class="pill rq-pill--lost">⏰ ${esc(t('sv.lateN', { n: late }))}</span>` : ''}${!newN && !late ? `<span class="muted">${esc(t('sv.allGood'))}</span>` : ''}</div>
-          <button type="button" class="btn btn--primary btn--small" data-sv-new>＋ ${esc(t('sv.newBtn'))}</button>
+          <span class="svc-head__btns"><button type="button" class="btn btn--small" data-sv-parts-new>🛒 ${esc(t('sv.partsBtn'))}</button>
+          <button type="button" class="btn btn--primary btn--small" data-sv-new>＋ ${esc(t('sv.newBtn'))}</button></span>
         </div>
         ${crm ? '' : `<div class="chips svc-kinds">${kinds.map(chip).join('')}</div>`}
         <div class="chips svc-toggles">
@@ -447,8 +478,10 @@
 
     /* ------------------------------------------------------------ Карточка */
 
-    function noteLine(n) {
+    function noteLine(n, x) {
       const [text, book] = String(n.text || '').split(/ · (?=book:)/);
+      // У заказа запчастей этапы называются по-своему: «Заказано», «Пришло», «Установлено»
+      const stageName = (s) => (x?.kind === 'parts' ? t(`sv.ps.${s}`) : t(`sv.stage.${s}`));
       let what;
       if (n.kind === 'comment') what = `💬 ${esc(n.text)}`;
       else if (n.kind.startsWith('stage_')) {
@@ -479,6 +512,7 @@
     function buttons(x) {
       const a = x.actions || {};
       const b = [];
+      if (x.kind === 'parts') return partsButtons(x);
       if (a.accept) b.push(`<button type="button" class="btn btn--small btn--primary" data-sv-go="accepted">✋ ${esc(t('sv.accept'))}</button>`);
       if (a.work) b.push(`<button type="button" class="btn btn--small${a.accept ? '' : ' btn--primary'}" data-sv-go="work">▶ ${esc(t(x.stage === 'parts' ? 'sv.resume' : 'sv.work'))}</button>`);
       if (a.parts) b.push(`<button type="button" class="btn btn--small" data-sv-go="parts">⏸ ${esc(t('sv.parts'))}</button>`);
@@ -486,14 +520,209 @@
       if (a.edit) b.push(`<button type="button" class="btn btn--small" data-sv-edit>✏ ${esc(t('sv.edit'))}</button>`);
       if (!st.comment) b.push(`<button type="button" class="btn btn--small" data-sv-comment>💬 ${esc(t('sv.comment'))}</button>`);
       if (a.cancel) b.push(`<button type="button" class="btn btn--small btn--danger-text" data-sv-go="lost">✖ ${esc(t('sv.cancel'))}</button>`);
-      const form = st.comment ? `<form class="req-note-form" data-sv-comment-form>
+      return `<div class="req__actions rq-actions">${b.join('')}</div>${commentForm()}`;
+    }
+
+    function commentForm() {
+      return st.comment ? `<form class="req-note-form" data-sv-comment-form>
           <textarea class="search" name="text" rows="2" maxlength="2000" required placeholder="${esc(t('sv.commentPh'))}"></textarea>
           <div class="req__actions"><button type="submit" class="btn btn--small btn--primary"${st.busy ? ' disabled' : ''}>${esc(t('sv.commentSave'))}</button>
           <button type="button" class="btn btn--small" data-sv-comment-cancel>${esc(t('sv.back'))}</button></div></form>` : '';
-      return `<div class="req__actions rq-actions">${b.join('')}</div>${form}`;
+    }
+
+    /* ------------------------------------------------------------ 🛒 Заказ запчастей */
+
+    const partsNames = (x) => (x.info?.items || []).map((i) => `${i.name}${i.qty > 1 ? ` ×${i.qty}` : ''}`).join(', ');
+    // Расход по заказу: «Ремонт и мастерская» с пометкой «Запчасти» — в «Финансах» на эту машину
+    const canExpense = () => Boolean(ctx.openOp && ctx.mayExpense?.());
+
+    function partsButtons(x) {
+      const a = x.actions || {};
+      const b = [];
+      if (a.parts) b.push(`<button type="button" class="btn btn--small btn--primary" data-sv-go="parts">📦 ${esc(t('sv.pt.do.parts'))}</button>`);
+      if (a.work) b.push(`<button type="button" class="btn btn--small${a.parts ? '' : ' btn--primary'}" data-sv-go="work">✅ ${esc(t('sv.pt.do.work'))}</button>`);
+      if (a.done) b.push(`<button type="button" class="btn btn--small${a.parts || a.work ? '' : ' btn--primary'}" data-sv-go="done">🔩 ${esc(t('sv.pt.do.done'))}</button>`);
+      if (x.info?.price > 0 && x.vehicleId && x.stage !== 'lost' && canExpense()) b.push(`<button type="button" class="btn btn--small" data-sv-expense>💸 ${esc(t('sv.pt.expense'))}</button>`);
+      if (a.edit) b.push(`<button type="button" class="btn btn--small" data-sv-edit>✏ ${esc(t('sv.edit'))}</button>`);
+      if (!st.comment) b.push(`<button type="button" class="btn btn--small" data-sv-comment>💬 ${esc(t('sv.comment'))}</button>`);
+      if (a.cancel) b.push(`<button type="button" class="btn btn--small btn--danger-text" data-sv-go="lost">✖ ${esc(t('sv.pt.do.lost'))}</button>`);
+      return `<div class="req__actions rq-actions">${b.join('')}</div>${commentForm()}`;
+    }
+
+    /** Ссылка на магазин — кликабельна; остальное — текстом */
+    const shopHtml = (shop) => (/^https?:\/\/\S+$/i.test(shop || '') ? `<a href="${esc(shop)}" target="_blank" rel="noopener noreferrer">${esc(shop.replace(/^https?:\/\//i, '').slice(0, 60))}</a>` : esc(shop || ''));
+
+    function partsInfo(x) {
+      const i = x.info || {};
+      const at = (iso) => (iso ? dm(bkkDay(iso)) : '');
+      const rows = [];
+      if (i.shop) rows.push(`🏪 ${shopHtml(i.shop)}`);
+      if (i.price) rows.push(`💰 ${esc(num(i.price))} ฿`);
+      if (i.orderedAt) rows.push(`📦 ${esc(t('sv.pt.ordered', { day: at(i.orderedAt), who: i.orderedBy || '' }))}`);
+      if (i.expected && ['new', 'parts'].includes(x.stage)) rows.push(`${overdue(x) ? '⏰ ' : '📅 '}${esc(t(overdue(x) ? 'sv.pt.late' : 'sv.pt.expected', { day: dm(i.expected) }))}`);
+      if (i.arrivedAt) rows.push(`✅ ${esc(t('sv.pt.arrived', { day: at(i.arrivedAt), who: i.arrivedBy || '' }))}`);
+      if (i.installedAt) rows.push(`🔩 ${esc(t('sv.pt.installed', { day: at(i.installedAt), who: i.installedBy || '' }))}`);
+      return rows.map((r) => `<div class="req__line${r.startsWith('⏰') ? ' rt-late' : ''}">${r}</div>`).join('');
+    }
+
+    function partsCard(x) {
+      const items = (x.info?.items || []).map((i) => `<li>${esc(i.name)}${i.qty > 1 ? ` <b>×${i.qty}</b>` : ''}</li>`).join('');
+      const notes = (x.notes || []).map((n) => noteLine(n, x)).filter(Boolean);
+      const photos = x.info?.photos ? `<div class="svc-photos" data-sv-photos="${x.id}">${photosHtml(x)}</div>` : '';
+      return `<article class="card req svc-card svc-card--parts">
+          <div class="req__head">
+            <span class="pill rq-pill svc-pill--${x.stage}">${esc(stageOf(x))}</span>
+            <span class="pill">🛒 ${esc(t('sv.k.parts'))}</span>
+            ${prioPill(x)}
+            <span class="req__time">${esc(ctx.dateTime(x.createdAt))}</span>
+          </div>
+          ${x.plate ? `<div class="req__line">${vehicleText(x)}${statusPill(x)}</div>` : ''}
+          <p class="muted svc-parts-note">${esc(t('sv.pt.rentOk'))}</p>
+          <ul class="svc-items">${items}</ul>
+          ${partsInfo(x)}
+          ${x.details ? `<div class="req__line">${esc(x.details).replace(/\n/g, '<br>')}</div>` : ''}
+          ${photos}
+          <div class="req__line">👤 ${esc(x.from || '—')} → <b>${esc(x.to || t('sv.nobody'))}</b></div>
+          ${x.actions?.assign ? assignSelect(x) : ''}
+          ${notes.length ? `<ul class="req-notes">${notes.join('')}</ul>` : ''}
+          ${buttons(x)}
+        </article>`;
+    }
+
+    /** Фото заказа — из архива машины (ref «parts:<id>»); грузим один раз на открытие карточки */
+    function photosHtml(x) {
+      const m = st.media[x.vehicleId];
+      if (!m) { loadMedia(x.vehicleId); return `<span class="muted">${esc(t('sv.pt.photosLoading'))}</span>`; }
+      if (m.error) return `<span class="muted">📷 ${esc(t('sv.pt.photosN', { n: x.info.photos }))}</span>`;
+      const list = (m.groups || []).filter((g) => g.ref === `parts:${x.id}`).flatMap((g) => g.photos.map((p) => ({ ...p, caption: p.caption || g.caption || '' })));
+      if (!list.length) return `<span class="muted">📷 ${esc(t('sv.pt.photosN', { n: x.info.photos }))}</span>`;
+      return `<div class="dc-thumbs vm-thumbs" data-zoom-group>${list.map((p) => `<figure class="dc-thumb"><img src="/api/staff/fleet/media/file?id=${Number(p.id)}" alt="" loading="lazy" data-zoom>${p.caption ? `<figcaption>${esc(p.caption)}</figcaption>` : ''}</figure>`).join('')}</div>`;
+    }
+
+    async function loadMedia(vehicleId) {
+      if (!vehicleId || st.media[vehicleId]) return;
+      st.media[vehicleId] = null;
+      try {
+        st.media[vehicleId] = { groups: (await api(`/fleet/media?vehicleId=${encodeURIComponent(vehicleId)}`)).groups || [] };
+      } catch {
+        st.media[vehicleId] = { error: true };
+      }
+      for (const el of dialogEl().querySelectorAll('[data-sv-photos]')) {
+        const x = byId(el.dataset.svPhotos);
+        if (x && x.vehicleId === vehicleId) el.innerHTML = photosHtml(x);
+      }
+    }
+
+    /** Фото с телефона: уменьшаем до 1600 точек, JPEG — так их и хранит архив машины */
+    async function shrink(file) {
+      const src = window.createImageBitmap ? await createImageBitmap(file) : null;
+      if (!src) throw new Error('decode');
+      const k = Math.min(1, PHOTO_PX / Math.max(src.width, src.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(src.width * k));
+      canvas.height = Math.max(1, Math.round(src.height * k));
+      const g = canvas.getContext('2d');
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, canvas.width, canvas.height);
+      g.drawImage(src, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL('image/jpeg', 0.82);
+    }
+
+    const photoPicker = () => `<div class="field svc-photo-pick"><span>📷 ${esc(t('sv.pt.photos'))}</span>
+        <div class="svc-photo-prev" data-sv-photo-prev>${photoPrev()}</div>
+        ${st.photos.length < PARTS_PHOTOS ? `<label class="btn btn--small svc-photo-add">＋ ${esc(t('sv.pt.addPhoto'))}<input type="file" accept="image/*" multiple hidden data-sv-photo-input></label>` : ''}
+      </div>`;
+    const photoPrev = () => st.photos.map((src, i) => `<span class="svc-photo-th"><img src="${src}" alt=""><button type="button" class="icon-btn icon-btn--plain" data-sv-photo-del="${i}" aria-label="${esc(t('sv.pt.photoDel'))}">×</button></span>`).join('');
+
+    async function addPhotos(input) {
+      const files = [...(input.files || [])].filter((f) => /^image\//.test(f.type)).slice(0, PARTS_PHOTOS - st.photos.length);
+      input.value = '';
+      for (const f of files) {
+        try { st.photos.push(await shrink(f)); } catch { st.msg = { kind: 'error', text: t('sv.err.bad_photo') }; }
+      }
+      paint();
+    }
+
+    /** Строки деталей: имя + сколько; «＋ Ещё деталь» добавляет строку (имена полей разные — ввод не теряется) */
+    const itemRow = (i, it = {}) => `<div class="svc-pi" data-sv-pi="${i}">
+        <input class="search" name="pi_name_${i}" maxlength="120" placeholder="${esc(t('sv.pt.itemPh'))}" value="${esc(it.name || '')}"${i === 0 ? ' required' : ''}>
+        <input class="search svc-pi__qty" name="pi_qty_${i}" type="number" min="1" max="99" inputmode="numeric" value="${esc(String(it.qty || 1))}" aria-label="${esc(t('sv.pt.qty'))}">
+        ${i ? `<button type="button" class="icon-btn icon-btn--plain" data-sv-pi-del="${i}" aria-label="${esc(t('sv.pt.itemDel'))}">×</button>` : '<span></span>'}
+      </div>`;
+
+    function vehicleOptions(selected) {
+      const vehicles = [...ctx.vehicles()].filter((v) => v.plate).sort((a, b) => String(a.plate).localeCompare(String(b.plate)));
+      const vName = (v) => [v.clientModel || [v.brand, v.model].filter(Boolean).join(' '), v.plate].filter(Boolean).join(' · ');
+      const opt = (v) => `<option value="${esc(v.id)}"${selected === v.id ? ' selected' : ''}>${esc(vName(v))}</option>`;
+      const groups = ['scooter', 'motorcycle', 'car'].map((type) => {
+        const list = vehicles.filter((v) => v.type === type);
+        return list.length ? `<optgroup label="${esc(t(`type.${type}`))}">${list.map(opt).join('')}</optgroup>` : '';
+      }).join('');
+      return { count: vehicles.length, html: groups + vehicles.filter((v) => !['scooter', 'motorcycle', 'car'].includes(v.type)).map(opt).join('') };
+    }
+
+    function partsForm(x) {
+      const p = x || st.prefill || {};
+      const i = x?.info || {};
+      const items = x ? (i.items || []) : [];
+      while (st.rows.length < Math.max(1, items.length)) st.rows.push(st.rows.length);
+      const v = vehicleOptions(p.vehicleId || null);
+      const mech = st.data.mechanics || [];
+      return `<form class="rt-form svc-parts-form" data-sv-parts-form="${x?.id || ''}">
+          <p class="muted">${esc(t('sv.pt.formHint'))}</p>
+          ${x ? `<p><b>${vehicleText(x)}</b></p>` : `<label class="field">${esc(t('sv.vehicle'))} *<select name="vehicleId" required><option value="">${esc(t('sv.pt.pickVehicle'))}</option>${v.html}</select></label>`}
+          <div class="field"><span>${esc(t('sv.pt.items'))} *</span>
+            <div class="svc-pi-list" data-sv-pi-list>${st.rows.map((n) => itemRow(n, items[n])).join('')}</div>
+            ${st.rows.length < PARTS_ITEMS ? `<button type="button" class="btn btn--small" data-sv-pi-add>＋ ${esc(t('sv.pt.addItem'))}</button>` : ''}
+          </div>
+          <label class="field">${esc(t('sv.pt.shop'))}<input class="search" name="shop" maxlength="300" value="${esc(i.shop || '')}" placeholder="${esc(t('sv.pt.shopPh'))}"></label>
+          <div class="rt-form__row">
+            <label class="field">${esc(t('sv.pt.price'))}<input class="search" name="price" inputmode="numeric" maxlength="9" value="${esc(i.price ? String(i.price) : '')}"></label>
+            <label class="field">${esc(t('sv.pt.expectedOn'))}<input class="search" type="date" name="expected" value="${esc(i.expected || '')}"></label>
+          </div>
+          ${x ? '' : `<label class="check"><input type="checkbox" name="ordered"> ${esc(t('sv.pt.alreadyOrdered'))}</label>`}
+          <label class="field">${esc(t('sv.details'))}<textarea class="search" name="details" rows="2" maxlength="1000" placeholder="${esc(t('sv.pt.detailsPh'))}">${esc(x?.details || '')}</textarea></label>
+          ${photoPicker()}
+          ${x ? '' : `<label class="field">${esc(t('sv.to'))}<select name="assignee"><option value="">${esc(t(mech.length ? 'sv.anyMechanic' : 'sv.nobody'))}</option>${mech.map((m) => `<option value="${esc(m.email)}">${esc(m.name)}</option>`).join('')}${noEmailOpts()}</select></label>`}
+          <div class="md-buttons"><button type="button" class="btn" data-sv-${x ? 'to-card' : 'close'}>${esc(t(x ? 'sv.back' : 'sv.cancelForm'))}</button>
+            <button type="submit" class="btn btn--primary"${st.busy ? ' disabled' : ''}>${esc(t(x ? 'sv.save' : 'sv.pt.create'))}</button></div>
+        </form>`;
+    }
+
+    /** Этапы заказа: «Заказано» — где, цена, когда ждём; «Установлено» — пробег и фото; «Отменить» — почему */
+    function partsStageForm(x, stage) {
+      const i = x.info || {};
+      const fields = [];
+      if (stage === 'parts') {
+        fields.push(`<label class="field">${esc(t('sv.pt.shop'))}<input class="search" name="shop" maxlength="300" value="${esc(i.shop || '')}" placeholder="${esc(t('sv.pt.shopPh'))}"></label>
+          <div class="rt-form__row">
+            <label class="field">${esc(t('sv.pt.price'))}<input class="search" name="price" inputmode="numeric" maxlength="9" value="${esc(i.price ? String(i.price) : '')}"></label>
+            <label class="field">${esc(t('sv.pt.expectedOn'))}<input class="search" type="date" name="expected" min="${today()}" value="${esc(i.expected && i.expected >= today() ? i.expected : '')}"></label>
+          </div>`);
+      }
+      if (stage === 'done') {
+        fields.push(`<label class="field">${esc(t('sv.km'))}<input class="search" name="km" inputmode="numeric" maxlength="9"></label>
+          ${photoPicker()}
+          <p class="muted">${esc(t('sv.pt.doneHint'))}</p>`);
+      }
+      const ph = { parts: 'sv.pt.notePhParts', done: 'sv.notePhDone', lost: 'sv.notePhLost' }[stage];
+      return `<form class="rq-lost svc-stage" data-sv-pstage-form="${stage}">
+          <p><b>🛒 ${esc(partsNames(x))}</b>${x.plate ? ` · ${vehicleText(x)}` : ''}</p>
+          ${fields.join('')}
+          <textarea class="search" name="note" rows="2" maxlength="500" placeholder="${esc(t(ph))}"></textarea>
+          <div class="md-buttons"><button type="button" class="btn" data-sv-to-card>${esc(t('sv.back'))}</button>
+            <button type="submit" class="btn ${stage === 'lost' ? 'btn--danger' : 'btn--primary'}"${st.busy ? ' disabled' : ''}>${esc(t(`sv.pt.do.${stage}`))}</button></div>
+        </form>`;
+    }
+
+    /** Расход по заказу — в «＋ Операция» уже заполнено: машина, сумма, «Ремонт и мастерская», где купили */
+    function partsExpense(x) {
+      const i = x.info || {};
+      ctx.openOp('expense', { vehicleId: x.vehicleId, form: { expense: { amount: i.price || '', category: 'repair', vendor: /^https?:/i.test(i.shop || '') ? '' : (i.shop || ''), note: `🛒 ${t('sv.pt.expenseNote')}: ${partsNames(x)}`.slice(0, 200) } } });
     }
 
     function fullCard(x) {
+      if (x.kind === 'parts') return partsCard(x);
       const late = overdue(x);
       const info = infoLine(x);
       const notes = (x.notes || []).map(noteLine).filter(Boolean);
@@ -534,6 +763,7 @@
     }
 
     function stageForm(x, stage) {
+      if (x.kind === 'parts') return partsStageForm(x, stage);
       const hasVehicle = Boolean(x.vehicleId);
       const inService = x.vehicleStatus === 'service';
       const parts = [];
@@ -599,14 +829,17 @@
 
     function paint() {
       const dlg = dialogEl();
-      const x = st.mode === 'new' ? null : byId(st.id);
-      if (st.mode !== 'new' && !x) { if (dlg.open) dlg.close(); return; }
+      const fresh = st.mode === 'new' || st.mode === 'partsNew';
+      const x = fresh ? null : byId(st.id);
+      if (!fresh && !x) { if (dlg.open) dlg.close(); return; }
       const head = (title, sub) => `<div class="sheet__head"><div><div class="muted">${esc(sub || '')}</div><h2>${esc(title)}</h2></div>
         <button type="button" class="icon-btn icon-btn--plain" data-sv-close aria-label="${esc(t('sv.close'))}">×</button></div>`;
       const msg = st.msg ? `<p class="md-status is-${st.msg.kind}" role="status">${esc(st.msg.text)}</p>` : '';
       let body = '';
       if (st.mode === 'card') body = `${head(titleOf(x), `${ICON[x.kind] || ''} ${no(x)}`)}${fullCard(x)}${msg}`;
+      else if (st.mode === 'partsNew' || (st.mode === 'edit' && x.kind === 'parts')) body = `${head(t(x ? 'sv.pt.editTitle' : 'sv.pt.newTitle'), x ? no(x) : '🛒')}${partsForm(x)}${msg}`;
       else if (st.mode === 'new' || st.mode === 'edit') body = `${head(t(x ? 'sv.editTitle' : 'sv.newTitle'), x ? no(x) : '')}${taskForm(x)}${msg}`;
+      else if (STAGES.includes(st.mode) && x.kind === 'parts') body = `${head(t(`sv.pt.go.${st.mode}`), no(x))}${stageForm(x, st.mode)}${msg}`;
       else if (STAGES.includes(st.mode)) body = `${head(t(`sv.go.${st.mode}`), no(x))}${stageForm(x, st.mode)}${msg}`;
       // То же окно рисуем заново (ошибка, «Сохраняю…») — введённое не теряем
       const same = dlg.open && !st.fresh && st.painted === `${st.mode}:${st.id}`;
@@ -623,7 +856,7 @@
     }
 
     function open(mode, id = null, prefill = null) {
-      Object.assign(st, { mode, id: id === null ? null : Number(id), msg: null, busy: false, comment: false, prefill, fresh: true });
+      Object.assign(st, { mode, id: id === null ? null : Number(id), msg: null, busy: false, comment: false, prefill, fresh: true, photos: [], rows: [0] });
       paint();
     }
 
@@ -644,6 +877,13 @@
       open('new');
     }
 
+    /** «🛒 Заказать запчасти» из карточки машины — машина уже выбрана */
+    function openParts(vehicleId = null) {
+      const go = () => open('partsNew', null, vehicleId ? { vehicleId } : null);
+      if (!st.data) { load().then(go).catch(() => {}); return; }
+      go();
+    }
+
     /* ------------------------------------------------------------ Действия */
 
     async function call(path, body, { okText = null, close = false } = {}) {
@@ -656,7 +896,10 @@
         st.busy = false;
         st.comment = false;
         st.fresh = true;
+        st.photos = [];
+        if (r.job?.vehicleId && r.job.kind === 'parts') delete st.media[r.job.vehicleId];
         if (r.warn === 'status_failed') flash(t('sv.warn.status'), 'error');
+        else if (r.warn === 'photos_skipped') flash(t('sv.warn.photos'), 'error');
         else if (okText) flash(okText);
         if (r.job && st.data) {
           const i = st.data.jobs.findIndex((j) => j.id === r.job.id);
@@ -679,6 +922,13 @@
 
     /** Нажали этап: без вопросов — «Принял»; «В работу» — сразу, если не про статус техники; остальное — окно */
     function go(x, stage) {
+      if (x.kind === 'parts') {
+        // «Пришло» — сразу; «Заказано», «Установлено», «Отменить» — окно
+        if (stage === 'work') return call('/service/stage', { id: x.id, stage }, { okText: t('sv.pt.ok.work', { no: no(x) }) });
+        Object.assign(st, { mode: stage, msg: null, photos: [] });
+        paint();
+        return null;
+      }
       if (stage === 'accepted') return call('/service/stage', { id: x.id, stage }, { okText: t('sv.ok.accepted', { no: no(x) }) });
       if (stage === 'work' && !(x.vehicleId && x.vehicleStatus === 'free')) return call('/service/stage', { id: x.id, stage }, { okText: t('sv.ok.work', { no: no(x) }) });
       st.mode = stage;
@@ -694,12 +944,32 @@
       if (event.target.closest('[data-sv-to-card]')) { st.mode = 'card'; st.msg = null; paint(); return; }
       const goBtn = event.target.closest('[data-sv-go]');
       if (goBtn && x) { go(x, goBtn.dataset.svGo); return; }
-      if (event.target.closest('[data-sv-edit]') && x) { st.mode = 'edit'; st.msg = null; paint(); return; }
+      if (event.target.closest('[data-sv-edit]') && x) { Object.assign(st, { mode: 'edit', msg: null, photos: [], rows: [0] }); paint(); return; }
+      if (event.target.closest('[data-sv-expense]') && x) { dlg.close(); partsExpense(x); return; }
+      if (event.target.closest('[data-sv-pi-add]')) {
+        const list = dlg.querySelector('[data-sv-pi-list]');
+        const n = Math.max(...st.rows) + 1;
+        st.rows.push(n);
+        list.insertAdjacentHTML('beforeend', itemRow(n));
+        list.querySelector(`[name="pi_name_${n}"]`)?.focus();
+        if (st.rows.length >= PARTS_ITEMS) event.target.closest('[data-sv-pi-add]').remove();
+        return;
+      }
+      const piDel = event.target.closest('[data-sv-pi-del]');
+      if (piDel) {
+        st.rows = st.rows.filter((n) => n !== Number(piDel.dataset.svPiDel));
+        piDel.closest('[data-sv-pi]').remove();
+        return;
+      }
+      const phDel = event.target.closest('[data-sv-photo-del]');
+      if (phDel) { st.photos.splice(Number(phDel.dataset.svPhotoDel), 1); paint(); return; }
       if (event.target.closest('[data-sv-comment]') && x) { st.comment = true; paint(); dlg.querySelector('[data-sv-comment-form] textarea')?.focus(); return; }
       if (event.target.closest('[data-sv-comment-cancel]')) { st.comment = false; paint(); }
     }
 
     function onDialogChange(event) {
+      const file = event.target.closest('[data-sv-photo-input]');
+      if (file) { addPhotos(file); return; }
       const sel = event.target.closest('[data-sv-assign]');
       if (!sel) return;
       const x = byId(sel.dataset.svAssign);
@@ -732,6 +1002,36 @@
           body.record = { km: km ? Number(km) : '', works, other: e.other.value.trim() };
         }
         call('/service/stage', body, { okText: t(`sv.ok.${stage}`, { no: no(x) }), close: stage !== 'work' });
+        return;
+      }
+      if (form.matches('[data-sv-parts-form]')) {
+        const e = form.elements;
+        const items = st.rows.map((n) => ({ name: (e[`pi_name_${n}`]?.value || '').trim(), qty: Number(e[`pi_qty_${n}`]?.value) || 1 })).filter((it) => it.name.length >= 2);
+        if (!items.length) { st.msg = { kind: 'error', text: t('sv.err.items_required') }; paint(); return; }
+        const price = e.price.value.replace(/[\s,]/g, '');
+        if (price && !/^\d+$/.test(price)) { st.msg = { kind: 'error', text: t('sv.err.bad_price') }; paint(); return; }
+        const body = { items, shop: e.shop.value.trim(), price, expected: e.expected.value, details: e.details.value.trim(), photos: st.photos };
+        if (x) body.id = x.id;
+        else Object.assign(body, { vehicleId: e.vehicleId.value, ordered: e.ordered.checked, assigneeEmail: e.assignee.value });
+        if (!x && !body.vehicleId) { st.msg = { kind: 'error', text: t('sv.err.bad_vehicle') }; paint(); return; }
+        call('/service/parts', body, { okText: t(x ? 'sv.ok.saved' : 'sv.pt.ok.created') });
+        return;
+      }
+      if (form.matches('[data-sv-pstage-form]') && x) {
+        const stage = form.dataset.svPstageForm;
+        const e = form.elements;
+        const body = { id: x.id, stage, note: e.note.value.trim() };
+        if (stage === 'parts') {
+          const price = e.price.value.replace(/[\s,]/g, '');
+          if (price && !/^\d+$/.test(price)) { st.msg = { kind: 'error', text: t('sv.err.bad_price') }; paint(); return; }
+          Object.assign(body, { shop: e.shop.value.trim(), price, expected: e.expected.value });
+        }
+        if (stage === 'done') {
+          const km = e.km.value.replace(/[\s,.]/g, '');
+          if (km && !/^\d+$/.test(km)) { st.msg = { kind: 'error', text: t('sv.err.bad_km') }; paint(); return; }
+          Object.assign(body, { km: km ? Number(km) : '', photos: st.photos });
+        }
+        call('/service/stage', body, { okText: t(`sv.pt.ok.${stage}`, { no: no(x) }), close: stage === 'lost' });
         return;
       }
       if (form.matches('[data-sv-task-form]')) {
@@ -779,6 +1079,7 @@
       const card = event.target.closest('[data-sv-card]');
       if (card) { open('card', card.dataset.svCard); return true; }
       if (event.target.closest('[data-sv-new]')) { open('new'); return true; }
+      if (event.target.closest('[data-sv-parts-new]')) { open('partsNew'); return true; }
       const kind = event.target.closest('[data-sv-kind]');
       if (kind) { st.kind = kind.dataset.svKind; ctx.rerender(); return true; }
       const mine = event.target.closest('[data-sv-mine]');
@@ -800,7 +1101,7 @@
       return false;
     }
 
-    return { load, render, onClick, onKey, newCount, openCard, openNew, hasData: () => Boolean(st.data) };
+    return { load, render, onClick, onKey, newCount, openCard, openNew, openParts, hasData: () => Boolean(st.data) };
   }
 
   window.STAFF_SERVICE = { create };

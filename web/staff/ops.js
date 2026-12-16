@@ -266,8 +266,17 @@
             ${fld(t('ops.refund.amount'), inp('amount', '', 'inputmode="numeric" placeholder="฿"'), 'ops-refund-amount')}
             ${fld(t('op.method'), paySel('method', b.method || ''), 'ops-refund-method')}
           </div></fieldset>` : '';
+      // Бронь: причина кнопкой («Клиент пропал» — клиенту метка «Только по предоплате»), комментарий
+      if (isBooking(c)) {
+        const chips = CX_CODES.map((r) => `<label class="chip dl-cx__chip"><input type="radio" name="reasonCode" value="${r}" required> ${esc(t(`ops.cx.${r}`))}</label>`).join('');
+        return `${modes}<div class="dc-wide"><div class="jr-small"><b>${esc(t('ops.reason'))} *</b></div><div class="dl-cx__reasons" role="radiogroup">${chips}</div>
+          <div class="dl-cx__hint" data-ops-cxhint hidden>⚠ ${esc(t('ops.cx.goneHint'))}</div></div>
+          ${fld(t('ops.cx.comment'), inp('reason', '', 'maxlength="200"'), 'dc-wide')}`;
+      }
       return `${modes}${fld(t('ops.reason'), inp('reason', '', `required minlength="3" placeholder="${esc(t('ops.reasonHint'))}"`), 'dc-wide')}`;
     }
+    const CX_CODES = ['gone', 'refused', 'ours', 'other'];
+    const isBooking = (c) => c.kind === 'booking' || (c.kind === 'status' && c.status === 'reserve');
 
     function syncRefund() {
       const form = dlg?.querySelector('[data-ops-form="cancel"]');
@@ -352,6 +361,10 @@
 
     function onDialogChange(event) {
       if (event.target.name === 'mode') syncRefund();
+      if (event.target.name === 'reasonCode') {
+        const hint = dlg.querySelector('[data-ops-cxhint]');
+        if (hint) hint.hidden = event.target.value !== 'gone';
+      }
       // Статья расхода поменялась — показать или убрать выбор сотрудника (введённое не теряем)
       if (event.target.matches('[data-ops-cat]')) {
         const form = event.target.form;
@@ -370,9 +383,11 @@
       const g = (n) => form.elements[n]?.value ?? '';
       const c = st.card;
       if (form.dataset.opsForm === 'cancel') {
-        if (g('reason').trim().length < 3) { st.msg = { kind: 'error', text: t('ops.err.reason_required') }; showMsg(); form.elements.reason.focus(); return; }
+        const code = form.elements.reasonCode ? g('reasonCode') : '';
+        if (form.elements.reasonCode && !code) { st.msg = { kind: 'error', text: t('ops.err.reason_required') }; showMsg(); return; }
+        if ((!code || code === 'other') && g('reason').trim().length < 3) { st.msg = { kind: 'error', text: t(code ? 'ops.err.comment_required' : 'ops.err.reason_required') }; showMsg(); form.elements.reason.focus(); return; }
         const refund = form.elements.mode ? { mode: g('mode'), amount: g('amount'), method: g('method') } : null;
-        act(() => api('/ops/cancel', { body: { id: c.id, reason: g('reason'), refund } }), t('ops.cancelledOk'));
+        act(() => api('/ops/cancel', { body: { id: c.id, reason: g('reason'), refund, ...(code ? { reasonCode: code } : {}) } }), t(code === 'gone' ? 'ops.cx.goneOk' : 'ops.cancelledOk'));
         return;
       }
       const isExp = (c.expenses || []).some((y) => !y.cancelled) && c.kind !== 'booking';

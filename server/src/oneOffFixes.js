@@ -16,7 +16,7 @@ import { findAvailableModels } from './fleet.js';
 import { mergeRequests } from './requestMerge.js';
 import { telegramEnabled, sendMessage } from './telegram/api.js';
 import { logOut } from './botChats.js';
-import { activeStaff, setStaffAvatar } from './access.js';
+import { activeStaff, setStaffAvatar, ADMIN_ROLE } from './access.js';
 import { gameRole } from './game.js';
 import { cleanAvatar } from './avatars.js';
 import { setRequestSender } from './staffSender.js';
@@ -364,7 +364,67 @@ export async function fixPlate9534({ ai = {} } = {}) {
   console.log(`One-off: BYD Atto 9534 → 9321 — ${done.join(', ') || 'nothing to do'}`);
 }
 
-const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534];
+/**
+ * Ford Ranger 4039, бронь Б-0111 (14.12.2026 → 05.03.2027, решение владельца 16.12): клиент перестал выходить
+ * на связь, предоплаты не было. Отменяем бронь с причиной «Клиент пропал» (у клиента в CRM — запись и
+ * «⚠ Только по предоплате», в группу — «Cancelled»). У машины нет пластиковых решёток боковых воздуховодов
+ * на передних крыльях — ставим «🛒 Заказ запчастей» с фото владельца (посторонние люди, чужой номер и
+ * наклейка размыты). Машина остаётся свободной для аренды
+ */
+const PHOTOS_4039 = new URL('../assets/fixes/4039/', import.meta.url);
+const PARTS_4039 = 'Решётка бокового воздуховода переднего крыла';
+const PARTS_NOTE_4039 = 'По фото владельца нет пластиковых решёток в воздуховодах на передних крыльях (левом и правом). '
+  + 'Механик: уточните количество и номер детали, отметьте «📦 Заказано», когда закажете. Машину можно сдавать.';
+
+export async function fixBooking4039Parts() {
+  const FLAG = 'fix:4039-gone-parts';
+  if (db.getSetting(FLAG)) return;
+  const done = [];
+  const key = (p) => String(p || '').replace(/\D/g, '');
+  const { dealByNo, invalidateDeals } = await import('./deals.js');
+  const { cancelBooking } = await import('./bookingCancel.js');
+  // 1. Бронь Б-0111 — та самая (4039, 14.12 → 05.03, из отчёта группы) и ещё не закрыта
+  const c = dealByNo('Б-0111');
+  const last = c?.parts?.[c.parts.length - 1];
+  const same = c && c.kind === 'booking' && key(last?.v?.plate) === '4039'
+    && String(c.from || '').startsWith('2026-12-14') && String(c.to || '').startsWith('2027-03-05');
+  if (!same) done.push('booking not found');
+  else if (c.state === 'cancelled') done.push('booking already cancelled');
+  else if (!['planned', 'waiting', 'missed'].includes(c.state) || last.src !== 'group') done.push(`booking left (${c.state}, ${last.src})`);
+  else {
+    const r = await cancelBooking(c.id, 'gone', null, FIXER);
+    done.push(`booking cancelled (wa ${r.wa || '-'}, crm ${r.client?.crmId ? 'yes' : 'no'})`);
+  }
+  // 2. Заказ деталей на Ford 4039 — один раз (открытого заказа с этой деталью ещё нет)
+  const { listVehicles } = await import('./fleetStore.js');
+  const cars = listVehicles().filter((v) => key(v.plate) === '4039' && /ranger|ford/i.test(`${v.brand || ''} ${v.model || ''} ${v.clientModel || ''}`));
+  if (cars.length !== 1) done.push(`parts: car 4039 not found (${cars.length})`);
+  else {
+    const { openPartsByVehicle, createParts } = await import('./serviceJobs.js');
+    const open = openPartsByVehicle().get(cars[0].id) || [];
+    if (open.some((j) => String(j.title || '').includes(PARTS_4039))) done.push('parts order already open');
+    else {
+      const files = fs.readdirSync(PHOTOS_4039).filter((f) => f.endsWith('.jpg')).sort();
+      const photos = files.map((f) => fs.readFileSync(new URL(f, PHOTOS_4039)).toString('base64'));
+      const { row } = await createParts({ ...FIXER, role: ADMIN_ROLE },
+        { vehicleId: cars[0].id, items: [{ name: PARTS_4039, qty: 2 }], details: PARTS_NOTE_4039, photos });
+      done.push(`parts order S-${row.id}`);
+    }
+  }
+  invalidateStatuses();
+  invalidateDeals();
+  const { invalidateFleet } = await import('./fleet.js');
+  invalidateFleet();
+  const { resetCatalog } = await import('./publicApi.js');
+  resetCatalog();
+  const { resetProblemsCache } = await import('./dashboard.js');
+  resetProblemsCache();
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${done.join(', ')}`);
+  console.log(`One-off: Ford 4039 — ${done.join(', ')}`);
+}
+
+const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
+  fixBooking4039Parts];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

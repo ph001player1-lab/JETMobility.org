@@ -38,7 +38,7 @@ import { aiBotSettings, aiAllowed, aiBotModel } from './itSettings.js';
 import { listVehicles, getVehicle, updateVehicleStats, keyOf } from './fleetStore.js';
 import { isSold } from './sold.js';
 import { docState } from './vehicleCare.js';
-import { canSeeJobs, canLeadJobs } from './serviceJobs.js';
+import { canSeeJobs, canLeadJobs, openPartsByVehicle } from './serviceJobs.js';
 import { todayIso } from './dates.js';
 import { readReturnNote } from './ai/inspector.js';
 
@@ -398,10 +398,14 @@ export async function scanNotes(ai = readReturnNote, now = Date.now()) {
   if (!inspectorOn() || !inspectorTasks().damage) return { read: 0 };
   queueNotes(now);
   let read = 0;
+  // Детали, которые уже заказаны («🛒 Заказ запчастей»): их нехватка — не новое повреждение клиента
+  const parts = openPartsByVehicle();
+  const idByPlate = new Map(listVehicles().map((v) => [keyOf(v.plate), v.id]));
+  const knownOf = (plate) => (parts.get(idByPlate.get(keyOf(plate || ''))) || []).flatMap((o) => o.items.map((x) => x.name));
   for (const row of q().queued.all(nowIso(now - DAMAGE_DAYS * DAY), PER_TICK)) {
     if (!aiAllowed('inspector_note').ok) break;
     try {
-      const out = await ai({ text: row.text, model: aiBotModel('inspector') });
+      const out = await ai({ text: row.text, model: aiBotModel('inspector'), known: knownOf(row.plate) });
       const r = out.result || {};
       const damage = r.damage === true;
       q().noteDone.run(damage ? 1 : 0, damage ? clean(r.ru, 140) : null, damage ? clean(r.en, 140) : null, damage ? clean(r.th, 140) : null,

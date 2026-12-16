@@ -42,6 +42,7 @@ const DEFAULTS = {
   'низкий': { freeDays: 7, steps: [thb(10000), none] }
 };
 const FALLBACK = { freeDays: 7, steps: [thb(10000), none] };
+const FALLBACK_STEP = thb(10000);
 
 const parse = (text) => { try { return JSON.parse(text || 'null'); } catch { return null; } };
 const defaultsFor = (name) => DEFAULTS[String(name || '').trim().toLowerCase()] || FALLBACK;
@@ -156,10 +157,13 @@ const round100 = (n) => Math.max(100, Math.round(n / 100) * 100);
  *   ступень: меньше неё — «ниже правил» (владельцу и админу; агенту — на одобрение).
  *   total — сумма аренды; нет — процентные ступени без суммы (amount null).
  */
-export function prepayPlan({ from, to, total = 0, level = 'new', rules = prepayRules() }) {
+export function prepayPlan({ from, to, total = 0, level = 'new', rules = prepayRules(), prepayOnly = false }) {
   const lv = LEVELS.includes(level) ? level : 'new';
   const { season, days } = rentalSeason(rules, from, to);
   const base = { required: false, why: null, season: season ? { id: season.id, name: season.name } : null, days, freeDays: season?.freeDays ?? null, steps: [], start: 0, standard: 0, floor: 0, level: lv, locked: lv === 'problem' };
+  // «⚠ Только по предоплате» (клиент уже пропадал с брони): предоплата нужна всегда — и короткой аренде,
+  // и постоянному, и «Своему»; без предоплаты — только владелец или админ, с причиной
+  if (prepayOnly) return onlyPrepayPlan(base, season, total);
   if (!season) return { ...base, why: 'noseason' };
   const sum = Math.max(0, Math.round(Number(total) || 0));
   const steps = [];
@@ -183,6 +187,15 @@ export function prepayPlan({ from, to, total = 0, level = 'new', rules = prepayR
   const floor = paidSteps.length ? (paidSteps[paidSteps.length - 1].amount ?? 0) : 0;
   if (steps[start].kind === 'none') return { ...plan, start, why: 'level' };
   return { ...plan, required: true, start, standard, floor };
+}
+
+/** План для клиента «⚠ Только по предоплате»: первая платная ступень сезона (сезона нет или ступеней нет — 10 000 ฿) */
+function onlyPrepayPlan(base, season, total) {
+  const sum = Math.max(0, Math.round(Number(total) || 0));
+  const first = (season?.steps || []).find((x) => x.kind !== 'none') || FALLBACK_STEP;
+  const amount = first.kind === 'pct' ? (sum ? round100((sum * first.value) / 100) : null) : sum ? Math.min(first.value, sum) : first.value;
+  const step = { n: 1, kind: first.kind, value: first.value, amount };
+  return { ...base, required: true, why: null, steps: [step], start: 0, standard: amount ?? 0, floor: amount ?? 0, locked: true, prepayOnly: true };
 }
 
 /**

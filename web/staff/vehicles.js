@@ -122,6 +122,27 @@
       return `<div class="vh-park">🅿 ${esc(t('pk.line', { name: p.name }))}${parts.length ? ` · ${parts.join(' · ')}` : ''}${change}</div>`;
     }
 
+    /**
+     * 🛒 Заказ запчастей по машине (вкладка «Сервис»): машина ездит, деталь ждём — строка под статусом.
+     * Кнопка «🛒 Заказать запчасти» — тем, кому открыт «Сервис» (механик, менеджер, владелец, админ)
+     */
+    function partsLine(car) {
+      const list = car.parts || [];
+      const canOrder = car.vehicleId && ctx.canParts?.();
+      const day = (iso) => (iso ? dm(String(iso).slice(0, 10)) : '');
+      const one = (o) => {
+        const what = (o.items || []).map((i) => `${i.name}${i.qty > 1 ? ` ×${i.qty}` : ''}`).join(', ') || o.title;
+        const late = o.stage === 'parts' && o.expected && o.expected < ctx.today();
+        const when = o.stage === 'work' ? t('vh.parts.arrived')
+          : o.stage === 'new' ? t('vh.parts.toOrder')
+            : [o.orderedAt ? t('vh.parts.orderedOn', { day: day(new Date(Date.parse(o.orderedAt) + 7 * 3600000).toISOString()) }) : '', o.expected ? t(late ? 'vh.parts.late' : 'vh.parts.wait', { day: day(o.expected) }) : ''].filter(Boolean).join(', ');
+        return `<button type="button" class="link vh-parts__one${late ? ' warn' : ''}" data-vh-parts-open="${o.id}">🛒 ${esc(t('vh.parts.line', { what }))}${when ? ` · ${esc(when)}` : ''}</button>`;
+      };
+      if (!list.length) return '';
+      return `<div class="vh-parts">${list.map(one).join('<br>')}${canOrder ? ` · <button type="button" class="link" data-vh-parts="${car.vehicleId}">＋ ${esc(t('vh.parts.more'))}</button>` : ''}</div>`;
+    }
+    const partsButton = (car) => (car.vehicleId && ctx.canParts?.() ? `<button type="button" class="btn btn--small" data-vh-parts="${car.vehicleId}">🛒 ${esc(t('vh.parts.order'))}</button>` : '');
+
     /** Окно «Где стоит техника»: у офиса или одно из мест; «＋ Новое место» — форма места, потом снова сюда */
     function parkingPick(d) {
       const v = byId(d.vehicleId) || {};
@@ -851,7 +872,7 @@
         const v = car.vehicleId ? byId(car.vehicleId) : null;
         const service = v ? [v.nextServiceDate && dm(v.nextServiceDate), v.nextServiceKm && `${num(v.nextServiceKm)} ${t('vh.km')}`].filter(Boolean).join(' · ') : '';
         return `<tr class="vh-tr${(car.problems || []).some((p) => p.level === 'error') ? ' vh-tr--error' : (car.problems || []).length ? ' vh-tr--warn' : ''}">
-          <td class="vh-col-p">${rowAlert(car)}<b class="car__plate">${esc(car.plate || '—')}</b>${car.vehicleId ? wasLine(car.vehicleId) : ''}${car.parking ? `<div class="jr-small" title="${esc(t('pk.line', { name: car.parking.name }))}">🅿 ${esc(car.parking.name)}</div>` : ''}</td>
+          <td class="vh-col-p">${rowAlert(car)}<b class="car__plate">${esc(car.plate || '—')}</b>${car.vehicleId ? wasLine(car.vehicleId) : ''}${car.parking ? `<div class="jr-small" title="${esc(t('pk.line', { name: car.parking.name }))}">🅿 ${esc(car.parking.name)}</div>` : ''}${(car.parts || []).length ? `<div class="jr-small vh-parts-t" title="${esc((car.parts || []).map((o) => o.title).join('; '))}">🛒 ${esc(t('vh.parts.short'))}</div>` : ''}</td>
           <td><b>${esc(car.model || car.wsModel || '—')}</b><div class="muted jr-small"><span class="vh-plate-m">${rowAlert(car)}</span><span class="car__plate vh-plate-m">${esc(car.plate || '—')}</span>${TYPE_ICON[car.type] || ''} ${esc(v ? `${v.brand} ${v.model}`.trim() : car.wsModel || '')}</div></td>
           <td><span class="pill pill--${car.status}">${esc(statusText(car))}</span><div class="muted jr-small vh-src-t">${esc(sourceText(car))}</div>
             ${car.needsCheck && canCheckCar(car) ? `<button type="button" class="btn btn--small vh-check-btn" data-vh-check="${car.vehicleId}">🔍 ${esc(t('ck.btn'))}</button>` : ''}${extendBtn(car, 'btn btn--small vh-ext-btn')}</td>
@@ -1114,6 +1135,10 @@
 
     function onClick(event) {
       if (care.onClick(event)) return true;
+      const partsNew = event.target.closest('[data-vh-parts]');
+      if (partsNew) { ctx.openParts?.(partsNew.dataset.vhParts); return true; }
+      const partsOpen = event.target.closest('[data-vh-parts-open]');
+      if (partsOpen) { ctx.openPartsCard?.(Number(partsOpen.dataset.vhPartsOpen)); return true; }
       const el = event.target.closest('[data-vh-new], [data-vh-edit], [data-vh-add-ws], [data-vh-archive], [data-vh-archive-edit], [data-vh-restore], [data-vh-delete], [data-vh-close], [data-vh-archive-box] > summary, [data-vh-view], [data-vh-onlyprob], [data-vh-onlycheck], [data-vh-check], [data-vh-extend], [data-vh-status], [data-vh-kind], [data-vh-model], [data-vh-doc], [data-vh-client], [data-vh-newdoc], [data-vh-planedit], [data-vh-planclose], [data-vh-planws], [data-vh-wsright], [data-vh-bookok], [data-vh-parkings], [data-vh-onlyext], [data-vh-pk-edit], [data-vh-pk-archive], [data-vh-pk-restore], [data-vh-pk-pick], [data-vh-pk-new], [data-vh-plate]');
       if (!el) return false;
       const d = el.dataset;
@@ -1277,7 +1302,7 @@
       /** Открыть карточку из другой вкладки (календарь): вид «карточки» без сохранения выбора */
       showCards: () => { st.view = 'cards'; },
       renterLine: (car) => renterHtml(car),
-      parkingLine,
+      parkingLine, partsLine, partsButton,
       onClick, onSubmit, onChange, canEdit, dialogOpen: () => Boolean(st.dialog), oldPlates, wasLine,
       /** Смена статуса из другой вкладки (CRM, договор): вид, даты, клиент заполнены; onSaved — после сохранения */
       openStatus: (vehicleId, kind = 'rent', prefill = {}, onSaved = null) => {
