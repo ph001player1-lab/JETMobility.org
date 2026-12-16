@@ -48,13 +48,14 @@ import { listVehicles, fillVehicleField, clearFilledField, getVehicle } from './
 import { isSold } from './sold.js';
 import { tail9 } from './agentClients.js';
 import * as ws from './ws/api.js';
-import { STATUS_RULES, statusRuleProposals, statusOptions, statusView, optionOf, bestKey, applyStatusOption, undoEndService, statusRuleValid } from './analystStatus.js';
+import { STATUS_RULES, statusRuleProposals, statusOptions, statusView, optionOf, bestKey, applyStatusOption, undoEndService, statusRuleValid, MONEY_MODES } from './analystStatus.js';
 import { isBookingMode, undoBooking } from './analystBookings.js';
 import { MONEY_RULES, MONEY_KINDS, FIN_KINDS, isAccountant, mayAnswerKind, moneyProposals, moneyStillValid, moneyApply, moneyUndo, MONEY_ANSWERS, moneyDecide, moneyVerdict, moneyWhat } from './analystMoney.js';
 import { DOC_RULES, docProposals, renewalValid, writeDoc, undoDoc } from './analystDocs.js';
 import { PHOTO_RULES } from './analystPhotoRules.js';
 import { photoProposals, photoStillValid, photoApply, photoUndo, photoDecide, photoTick } from './analystPhotos.js';
 import { FLEET_RULES, fleetProposals, FLEET_ANSWERS, fleetStillValid, fleetDecide } from './analystFleet.js';
+import { PLATE_RULES, plateProposals } from './analystPlates.js';
 import { OBS_RULES, obsStillValid, obsApply, obsUndo, OBS_ANSWERS, obsDecide, obsVerdict, obsGone, observerTick, checkObserver } from './analystObserver.js';
 import { ACT_RULES, actStillValid, actApply, actUndo, ACT_ANSWERS, actDecide, actVerdict, actTick, cashExists, repairProposals, agentProposals } from './analystActs.js';
 
@@ -75,6 +76,7 @@ export const RULES = {
   ...DOC_RULES,
   ...PHOTO_RULES,
   ...FLEET_RULES,
+  ...PLATE_RULES,
   ...OBS_RULES,
   ...ACT_RULES
 };
@@ -469,6 +471,17 @@ async function apply(p, snap) {
     invalidateFleet();
     return true;
   }
+  // Деньги как факты: «вернули» (событие «свободна») или «продлили до даты Автопроката» («Верно: Автопрокат»)
+  if (p.kind === 'status' && MONEY_MODES.has(d.mode)) {
+    const car = snap?.cars.find((x) => plateKey(x.plate) === plateKey(d.plate)) || null;
+    const o = optionOf(d, statusOptions(d, car), d.best);
+    if (!o || o.act === 'keep' || ((o.act === 'ws' || o.act === 'portal') && !car)) return false;
+    const done = applyStatusOption(o, { car, d, by: BY, note: d.mode === 'money_extend' ? '🔎 Аналитик: продление оплачено, в Автопрокате срок позже' : null });
+    if (!done) return false;
+    Object.assign(d, done);
+    invalidateFleet();
+    return true;
+  }
   if (p.kind === 'status' && d.mode === 'service_done') {
     const car = snap?.cars.find((x) => plateKey(x.plate) === plateKey(d.plate)) || null;
     const done = applyStatusOption({ act: 'end_service' }, { car, d, by: BY, note: `🔎 Аналитик: в рабочей группе «${String(d.text || '').slice(0, 120)}»` });
@@ -604,7 +617,7 @@ export async function decideHypothesis(id, answer, staff, reason = '', { formDon
     const done = applyStatusOption(o, { car, d: h.data, by, note: '🔎 Аналитик спросил, ответ — в его вкладке' });
     if (done) h.data.applied = { ...done, by: by.name, at: nowIso() };
     invalidateFleet();
-    yes = o.act !== 'no_booking' && o.act !== 'book_other';
+    yes = o.act !== 'no_booking' && o.act !== 'book_other' && o.act !== 'keep';
     // Учёба: старые ответы «portal» / «ws» — к ключу статуса
     const best = bestKey(h.data, statusOptions(h.data, car));
     if (best) bump(h.rule, best === o.key ? 'confirmed' : 'rejected');
@@ -690,6 +703,11 @@ export async function scanAnalyst(now = Date.now()) {
     if (tasks.fields) { try { photoProposals(now, props, hyps); } catch (err) { console.error('Analyst photos:', err.message); } }
     // Карточки «Парка» и Автопроката — только вопросы владельцу (сам Аналитик их не правит)
     if (tasks.fields) await fleetProposals(now, props, hyps).catch((err) => console.error('Analyst fleet cards:', err.message));
+    // Отчёт с госномером, которого нет в парке: опечатка — исправить запись, сменили номер — вопрос, иначе — автору
+    if (tasks.fields) {
+      const ask = isDry() ? null : async (row, text) => (await import('./analystQuestions.js')).askAboutMessage(row, text, now);
+      await plateProposals(now, props, hyps, { ask }).catch((err) => console.error('Analyst unknown plates:', err.message));
+    }
     if (tasks.money) {
       const open = q.openHyps.all();
       const ctx = { openMoney: open.filter((h) => MONEY_KINDS.has(h.kind)).length, openKeys: open.map((h) => h.key),

@@ -216,6 +216,7 @@ function fleetLabel(d, key) {
   }
   const c = d.card || {};
   return {
+    change: `the vehicle got a new plate: rename the portal card #${d.plate} → #${d.newPlate || '?'} (all history stays with the vehicle)`,
     keep: 'the vehicle is in use: keep the portal card, it must be entered in Avtoprokat',
     archive: 'the vehicle is gone: move the portal card to the archive',
     add: `add a portal card from Avtoprokat data (${c.type || '?'}, «${c.clientModel || d.model}»${c.like ? `, like #${c.like}` : ''})`,
@@ -357,6 +358,13 @@ export async function factsOf(h, { deep = false, notes = [] } = {}) {
 /** Факты по карточке «Парка» или Автопроката: что есть, похожие, события портала, сообщения группы */
 function fleetFacts(d, push, deep) {
   const day = (x) => String(x || '').slice(0, 10);
+  if (d.mode === 'plate') {
+    push({ src: 'portal', at: null, k: 'card', side: 'portal', model: d.model, plate: d.plate, status: d.portalStatus || null });
+    push({ src: 'group', at: d.ts || null, k: 'newplate', plate: d.newPlate, why: d.why || [], kind: d.kind || null, from: d.dFrom || null, to: d.dTo || null, until: d.until || null });
+    if (d.text) push({ src: 'group', at: d.ts || null, k: 'msg', author: clip(d.author, 40), text: maskPhones(clip(d.text, deep ? 500 : TEXT_MAX)), pinned: true });
+    if (d.msgs) push({ src: 'group', at: d.msgs.lastAt || null, k: 'count', n30: d.msgs.n30, n90: d.msgs.n90, by: 'newplate' });
+    return;
+  }
   if (d.mode === 'nosheet') {
     push({ src: 'ws', at: null, k: 'card', side: 'ws', model: d.model, plate: d.plate || null, status: d.wsStatus || null,
       busy: (d.wsBusy || []).map((x) => `${x.kind} ${day(x.from)}→${day(x.to)}`).join(', ') || null });
@@ -367,6 +375,9 @@ function fleetFacts(d, push, deep) {
   if (d.portal) push({ src: 'portal', at: d.portal.last?.at || null, k: 'events', n: d.portal.n90, last: d.portal.last?.kind || null });
   if (d.msgs) push({ src: 'group', at: d.msgs.lastAt || null, k: 'count', n30: d.msgs.n30, n90: d.msgs.n90, by: d.msgs.by });
   if (d.twins?.length) push({ src: 'portal', at: null, k: 'twins', plates: d.twins.map((x) => `#${x}`).join(', ') });
+  // Деньги как факты: возврат залога и оплата продления после начала аренды
+  if (d.refund) push({ src: 'money', at: d.refund.at, k: 'money', what: 'refund', thb: d.refund.thb ?? null, who: clip(d.refund.by, 40) || null, note: null });
+  if (d.extension) push({ src: 'money', at: d.extension.at, k: 'money', what: 'extension', thb: d.extension.thb ?? null, who: clip(d.extension.by, 40) || null, note: null });
   if (d.said) push({ src: 'group', at: null, k: 'said', model: d.model, wsModel: d.wsModel, portal: d.said.portal, ws: d.said.ws });
   // Без госномера сообщения нашлись по модели — показываем их (по госномеру их покажет evidenceOf)
   if (d.msgs?.by === 'model') {
@@ -378,7 +389,7 @@ function fleetFacts(d, push, deep) {
 function factText(f) {
   const span = f.from || f.to ? ` ${f.from || '?'}→${f.to || '?'}` : '';
   const src = { group: 'work group', portal: 'portal', acc: 'accountant report', doc: 'contract/document', ws: 'Avtoprokat (only for comparison)',
-    req: 'client request', fin: 'accountant group', answer: 'answer in the work group', note: 'owner note' }[f.src] || f.src;
+    req: 'client request', fin: 'accountant group', answer: 'answer in the work group', note: 'owner note', money: 'money in the portal (Finance)' }[f.src] || f.src;
   const at = f.at ? `, ${String(f.at).slice(0, 16).replace('T', ' ')}` : '';
   let body = '';
   if (f.k === 'msg' || f.k === 'note') body = `${f.author ? `${f.author}: ` : ''}"${f.text}"${f.pinned ? ' (the portal relies on this message)' : ''}`;
@@ -386,16 +397,17 @@ function factText(f) {
   else if (f.k === 'seg') body = `calendar: ${f.kind}${span}${f.client ? `, ${f.client}` : ''}`;
   else if (f.k === 'req') body = `request #${f.reqId}: ${f.name || ''} ${f.model || ''}${span}${f.why ? ` (match: ${[].concat(f.why).join(', ')})` : ''}`;
   else if (f.k === 'deal') body = `${f.kind || 'deal'} ${f.model || ''} #${f.plate || '?'}${span}${f.name ? `, client ${f.name}` : ''}`;
-  else if (f.k === 'money') body = `money ${f.thb} THB${f.who ? ` by ${f.who}` : ''}${f.note ? `: "${f.note}"` : ''}`;
+  else if (f.k === 'money') body = `money ${f.what === 'refund' ? '(deposit returned) ' : f.what === 'extension' ? '(extension paid) ' : ''}${f.thb} THB${f.who ? ` by ${f.who}` : ''}${f.note ? `: "${f.note}"` : ''}`;
   else if (f.k === 'expense') body = `expense ${f.thb} THB ${f.category || ''}${f.who ? ` by ${f.who}` : ''}${f.note ? `: "${f.note}"` : ''}`;
   else if (f.k === 'sum') body = `${f.sumOf} total for the rental: ${f.thb} THB`;
   else if (f.k === 'value') body = `${f.field} = ${f.value} (from ${f.from})`;
   else if (f.k === 'doc') body = `${f.kind} No ${f.number}`;
   else if (f.k === 'acc') body = `${f.mine ? '(this car) ' : ''}"${f.text}"${f.thb !== null ? ` = ${f.thb} THB` : ''}`;
   else if (f.k === 'card') body = `${f.side === 'ws' ? 'Avtoprokat' : 'portal'} card: ${f.model || '?'} ${f.plate ? `#${f.plate}` : 'without a plate'}${f.status ? `, status ${f.status}` : ''}${f.busy ? `, busy: ${f.busy}` : ''}${f.wsModel ? `, Avtoprokat name «${f.wsModel}»` : ''}`;
+  else if (f.k === 'newplate') body = `the ${f.kind || 'report'} names plate #${f.plate} which is not in the fleet${f.until ? `; the portal rent of this vehicle ends ${String(f.until).slice(0, 10)}` : ''}; matches this vehicle by: ${[].concat(f.why || []).join(', ') || '—'}`;
   else if (f.k === 'similar') body = `unmatched vehicle with the same model: ${f.model || '?'} ${f.plate ? `#${f.plate}` : 'without a plate'}${f.typo ? ' (plate differs by one digit)' : ''}`;
   else if (f.k === 'events') body = `portal actions with this plate in 90 days: ${f.n}${f.last ? `, last: ${f.last}` : ''}`;
-  else if (f.k === 'count') body = `work group messages about this vehicle (${f.by === 'model' ? 'found by model name, the vehicle has no plate' : 'by plate'}): ${f.n30} in 30 days, ${f.n90} in 90 days`;
+  else if (f.k === 'count') body = `work group messages ${f.by === 'newplate' ? 'with the new plate' : `about this vehicle (${f.by === 'model' ? 'found by model name, the vehicle has no plate' : 'by plate'})`}: ${f.n30} in 30 days, ${f.n90} in 90 days`;
   else if (f.k === 'twins') body = `the portal already has other vehicles of this model: ${f.plates}`;
   else if (f.k === 'said') body = `work group messages with this plate name the portal model «${f.model}» ${f.portal} times and the Avtoprokat model «${f.wsModel}» ${f.ws} times`;
   else if (f.k === 'act') body = `AI reading of the message: ${f.act}${f.why ? ` — ${f.why}` : ''}`;
@@ -445,7 +457,7 @@ export function ruleReason(h, facts, options) {
   } else if (h.kind === 'fleet') {
     const fact = (k) => facts.find((f) => f.k === k);
     if (String(pick).startsWith('same:')) add(why, fact('similar'));
-    ['said', 'count', 'events', 'card'].forEach((k) => add(why, fact(k)));
+    ['newplate', 'said', 'count', 'events', 'card'].forEach((k) => add(why, fact(k)));
     msgs.slice(0, 2).forEach((f) => add(why, f));
     add(against, fact('twins'));
   } else if (h.kind === 'obs') {

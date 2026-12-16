@@ -65,6 +65,7 @@ import { deliveryPrices, DELIVERY_HOURS } from './kb.js';
 import { contractContacts } from './siteContacts.js';
 import { jetmobilityDefaults } from './site/brands.js';
 import { qrSvg } from './docs/qr.js';
+import { canonKey } from './plateAlias.js';
 
 const DOCS_DIR = path.join(config.dataDir, 'docs');
 const KINDS = ['contract', 'photos', 'return', 'receipt', 'addendum'];
@@ -675,7 +676,8 @@ const signBase = () => (process.env.SIGN_BASE_URL || `https://${config.site.jetm
 /* ------------------------------------------- Договор к аренде (для «Парка», CRM) */
 
 const allContracts = db.raw.prepare("SELECT id, number, data, created_at FROM documents WHERE kind = 'contract' ORDER BY id DESC");
-const keyOfPlate = (plate) => String(plate || '').replace(/\D/g, '');
+// Договор со старым номером (табличку сменили) — договор той же машины
+const keyOfPlate = (plate) => canonKey(plate);
 // Договоры с разобранными данными — на несколько секунд (в «Парке» их ищут для каждой машины)
 let contractCache = null;
 const contractRows = () => {

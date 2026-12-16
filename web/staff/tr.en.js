@@ -40,6 +40,7 @@ window.STAFF_TR.en = {
   "Только в Автопрокате": "Only in Avtoprokat",
   "в портале на эти дни ничего": "nothing in the portal for these days",
   "Внести бронь в портал": "Add the booking to the portal",
+  "просрочка {n} дн.": "overdue {n} d",
   "Впереди": "Ahead",
   "Было": "Past",
   "Свернуть": "Show less",

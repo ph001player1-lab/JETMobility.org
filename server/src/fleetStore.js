@@ -17,6 +17,7 @@
 import { nowIso } from './util.js';
 import * as db from './db.js';
 import { BODIES, guessBody } from './vehicleLook.js';
+import { aliasOf, oldPlatesOf } from './plateAlias.js';
 
 export const TYPES = ['scooter', 'motorcycle', 'car'];
 export const REPAIR = ['ok', 'needs_repair', 'in_repair'];
@@ -90,7 +91,9 @@ const publicVehicle = (v) => ({
   parkingId: v.parking_id || null,
   // Кузов в «Игре»: выбран вручную (body) и как определили по модели (bodyAuto)
   body: BODIES.includes(v.body) ? v.body : '', bodyAuto: guessBody(v.type, v.client_model || `${v.brand || ''} ${v.model || ''}`.trim()).body,
-  updatedAt: v.updated_at, updatedBy: v.updated_by || ''
+  updatedAt: v.updated_at, updatedBy: v.updated_by || '',
+  // Прежние госномера (🔁 Сменить госномер): «9321 (было 9534)», поиск по старому номеру
+  oldPlates: oldPlatesOf(v.plate_key || keyOf(v.plate))
 });
 
 export const listVehicles = () => q.vehicles.all().map(publicVehicle);
@@ -206,10 +209,14 @@ export function saveVehicle(input, by) {
   // Ремонт до: в ремонт ставят только с датой; не в ремонте — даты нет
   const repairUntil = input.repairUntil === undefined ? undefined : dateOrNull(input.repairUntil);
   const same = q.byKey.get(plateKey);
+  // Прежний номер другой машины (табличку сменили) — к нему привязана её история
+  const alias = aliasOf(plateKey);
   if (input.id) {
     const old = q.vehicle.get(Number(input.id));
     if (!old) throw new FleetError('not_found');
     if (same && same.id !== old.id) throw new FleetError('plate_taken');
+    // Другой госномер — только кнопкой «🔁 Сменить госномер» (plateAlias.js): там история машины переходит на новый
+    if ((old.plate_key || keyOf(old.plate)) !== plateKey) throw new FleetError('plate_change');
     if (row.repair === 'in_repair' && old.repair !== 'in_repair' && !repairUntil) throw new FleetError('repair_until_required');
     q.update.run({ ...row, id: old.id });
     const untilNow = row.repair === 'in_repair' ? (repairUntil === undefined ? old.repair_until || null : repairUntil) : null;
@@ -246,6 +253,7 @@ export function saveVehicle(input, by) {
     return publicVehicle(q.vehicle.get(old.id));
   }
   if (same) throw new FleetError('plate_taken');
+  if (alias) throw new FleetError('plate_was_other');
   if (row.repair === 'in_repair' && !repairUntil) throw new FleetError('repair_until_required');
   const info = q.insert.run({ ...row, sheet_id: null });
   if (row.repair === 'in_repair') db.raw.prepare('UPDATE fleet_vehicles SET repair_until = ? WHERE id = ?').run(repairUntil, Number(info.lastInsertRowid));

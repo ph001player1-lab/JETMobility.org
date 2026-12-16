@@ -32,6 +32,7 @@ import { roleOf } from './roles.js';
 import { invalidateFleet } from './fleet.js';
 import { invalidateStatuses } from './vehicleStatus.js';
 import { fromMessage, cashExists } from './analystActs.js';
+import { canonKey } from './plateAlias.js';
 
 export const OBS_RULES = { obs_fix: 90 };
 /** Часы проверки по Пхукету */
@@ -81,7 +82,8 @@ const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch
 const iso = (ms) => new Date(ms).toISOString();
 const clip = (s, n) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
 const maskPhones = (s) => String(s || '').replace(/\+?\d[\d\s-]{7,}\d/g, '[phone]');
-const digits = (v) => (String(v || '').match(/\d{2,5}/) || [''])[0];
+// Госномер из текста; сменённый номер (plateAlias.js) — нынешний номер той же машины
+const digits = (v) => { const d = (String(v || '').match(/\d{2,5}/) || [''])[0]; return d ? canonKey(d) : d; };
 const isoDay = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
 const num = (v) => { const n = Number(String(v ?? '').replace(/[\s,]/g, '')); return Number.isFinite(n) && n > 0 ? n : null; };
 
@@ -122,9 +124,9 @@ export function recordOf(row) {
   return rec;
 }
 // Подпись записи: вид, машины, даты (как раньше — открытые вопросы со старой подписью остаются в силе) …
-const sigOf = (r) => JSON.stringify([r.kind, [...(r.main || [])].sort(), r.from || null, r.to || null, r.dFrom || null, r.dTo || null]);
+export const sigOf = (r) => JSON.stringify([r.kind, [...(r.main || [])].sort(), r.from || null, r.to || null, r.dFrom || null, r.dTo || null]);
 // … и суммы, пробег, топливо
-const sig2Of = (r) => JSON.stringify([...MONEY.map(([k]) => (r[k] ? `${r[k].amount} ${r[k].currency}` : null)), r.km || null, r.fuel ?? null]);
+export const sig2Of = (r) => JSON.stringify([...MONEY.map(([k]) => (r[k] ? `${r[k].amount} ${r[k].currency}` : null)), r.km || null, r.fuel ?? null]);
 
 /** Число есть в тексте (с разделителями тысяч: «61 000», «5,000»)? — ИИ не выдумывает суммы */
 export function numberInText(n, text) {
@@ -454,6 +456,9 @@ export function obsApply(d, by) {
   d.after = { kind: d.fix.kind, status, data: JSON.stringify(data) };
   d.fixSig = d.sig2 ? fullSig(recordOf({ ...row, kind: d.fix.kind, status, data: d.after.data })) : sigOf(d.fix);
   setRecord(row.id, { kind: d.fix.kind, status, data, editedBy: by.email, editedAt: nowIso() });
+  // Опечатка автора в госномере (analystPlates.js): Наблюдатель записал как написано — он прав; и перепроверка
+  // не должна вернуть номер из текста обратно
+  if (d.typo) q().addCheck.run(row.id, nowIso(), row.ts, 'ok', row.status, d.aiConf || 0);
   // Запись поменялась — статусы машин и парк пересчитать
   invalidateFleet();
   invalidateStatuses();
@@ -483,7 +488,7 @@ export function obsDecide(h, a, by) {
   if (a === 'keep') { q().setCheck.run('kept', h.data.messageId); return null; }
   if (!obsStillValid(h.data)) throw new HttpError(409, 'gone');
   obsApply(h.data, by);
-  q().setCheck.run('wrong', h.data.messageId);
+  q().setCheck.run(h.data.typo ? 'ok' : 'wrong', h.data.messageId);
   return { fix: true };
 }
 

@@ -9,6 +9,7 @@ import { HttpError } from '../http.js';
 import { plateKey, getPortalSnapshot } from '../fleet.js';
 import { listVehicles } from '../fleetStore.js';
 import { isSold } from '../sold.js';
+import { canonKey } from '../plateAlias.js';
 import { clientOfReport, clientByContact, clientsByName } from '../crm.js';
 import { contractFor } from '../documents.js';
 import { warnText } from './aiLang.js';
@@ -63,9 +64,11 @@ export async function renterOf(car) {
 export function vehicleByPhoto(v) {
   const digitsOnly = String(v?.plateNumber || '').replace(/\D/g, '') || (String(v?.plate || '').match(/(\d{3,5})\D*$/) || [])[1] || '';
   if (digitsOnly.length < 3) return { vehicle: null, candidates: [] };
-  const full = plateKey(v.plate);
+  // Старый номер (табличку сменили) — та же машина
+  const full = canonKey(v.plate);
+  const exact = canonKey(digitsOnly);
   const all = listVehicles().filter((x) => !isSold(x.plate));
-  let found = all.filter((x) => { const k = plateKey(x.plate); return k === digitsOnly || k === full || k.endsWith(digitsOnly); });
+  let found = all.filter((x) => { const k = plateKey(x.plate); return k === exact || k === full || k.endsWith(digitsOnly); });
   if (found.length > 1 && v.model) {
     const byModel = found.filter((x) => sameName(vehicleName(x), v.model));
     if (byModel.length) found = byModel;

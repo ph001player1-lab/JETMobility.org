@@ -21,8 +21,12 @@ import { gameRole } from './game.js';
 import { cleanAvatar } from './avatars.js';
 import { setRequestSender } from './staffSender.js';
 import { glueOldRepeats } from './journal/journal.js';
-import { invalidateStatuses } from './vehicleStatus.js';
+import fs from 'node:fs';
+import { invalidateStatuses, statusHistories, closeHiddenRent } from './vehicleStatus.js';
 import { checkoutTime } from './rentRules.js';
+import { getVehicle } from './fleetStore.js';
+import { changePlate } from './plateAlias.js';
+import { archivePhotos } from './vehicleMedia.js';
 
 const START_DELAY_MS = 90 * 1000;
 const FIXER = { email: null, name: 'Бот (исправление)' };
@@ -292,7 +296,75 @@ export async function closeTestRequest82() {
   console.log(`One-off: request #82 of the cancelled test booking — ${done || 'nothing to do'}`);
 }
 
-const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82];
+/**
+ * BYD Atto 9534 (аренда A-0213, решение владельца 16.12): машине поменяли табличку на 9321. Отчёт о продлении
+ * 12.12 (10–15.12, #9321) портал разобрал, но к машине не привязал — номера 9321 не было в парке.
+ * Отчёта о возврате не было; по продлению и Автопрокату машину вернули 15.12 в 16:00, залог вернули 16.12.
+ * Делаем: номер → 9321 (9534 помнится, продление само встаёт в A-0213), закрываем аренду 15.12 16:00
+ * с пометкой, кладём 6 фото осмотра (отражения размыты) последними и перечитываем фото выдачи 7.12.
+ * Предупреждения «Не вернули в срок», «Нужна проверка» и вопрос Аналитика 105 уходят сами: им больше не на что смотреть
+ */
+const PHOTOS_9321 = new URL('../assets/fixes/9321/', import.meta.url);
+const ISSUE_9534 = 'AC6064AE5D6903ADDED39B7E48EAFB52';
+const RETURN_9321 = Date.parse('2026-12-15T16:00:00+07:00');
+const PHOTOS_AT = '2026-12-16T05:59:00.000Z';
+const NOTE_9321 = 'отчёта о возврате не было, закрыто по продлению в группе и Автопрокату';
+const CAPTION_9321 = 'осмотр после возврата';
+
+export async function fixPlate9534({ ai = {} } = {}) {
+  const FLAG = 'fix:plate-9534-9321';
+  if (db.getSetting(FLAG)) return;
+  const done = [];
+  // 1. Номер: та же машина (BYD Atto, id 99), а 9321 в парке ни у кого
+  let v = getVehicle(99);
+  const key = (p) => String(p || '').replace(/\D/g, '');
+  const model = (x) => `${x?.brand || ''} ${x?.model || ''} ${x?.clientModel || ''}`;
+  if (v && key(v.plate) === '9534' && /atto/i.test(model(v))) {
+    changePlate(99, '9321', 'fix');
+    const { invalidateFleet } = await import('./fleet.js');
+    invalidateFleet();
+    invalidateStatuses();
+    done.push('plate');
+  } else if (!v || key(v.plate) !== '9321' || !/atto/i.test(model(v))) {
+    db.setSetting(FLAG, `skipped ${new Date().toISOString()}`);
+    console.log('One-off: vehicle 99 is not BYD Atto 9534/9321 — plate fix skipped');
+    return;
+  }
+  v = getVehicle(99);
+  // 2. Аренда открыта (Аналитик мог закрыть её сам по возврату залога) — закрыть 15.12 в 16:00
+  const h = statusHistories().get('9321');
+  if (h?.rent) {
+    closeHiddenRent({ plate: v.plate }, FIXER, RETURN_9321, NOTE_9321);
+    done.push('return');
+  }
+  // 3. Фото осмотра — последними в архиве машины (один раз)
+  const has = db.raw.prepare('SELECT 1 FROM vehicle_media WHERE vehicle_id = ? AND caption = ? LIMIT 1').get(v.id, CAPTION_9321);
+  if (!has) {
+    const files = fs.readdirSync(PHOTOS_9321).filter((f) => f.endsWith('.jpg')).sort();
+    const photos = files.map((f) => ({ buffer: fs.readFileSync(new URL(f, PHOTOS_9321)), caption: CAPTION_9321 }));
+    const n = archivePhotos(v, photos, { kind: 'return', staff: FIXER, at: PHOTOS_AT });
+    if (n) done.push(`photos ${n}`);
+  }
+  // 4. Фото выдачи 7.12 — Аналитик перечитает (панель → пробег); без ИИ — отсортирует обычный проход
+  try {
+    const { rereadMessagePhotos } = await import('./analystPhotos.js');
+    const r = await rereadMessagePhotos(ISSUE_9534, { ai });
+    done.push(`issue photos ${r.photos} (queued ${r.queued}, sorted ${r.sorted})`);
+  } catch (err) {
+    done.push(`issue photos later (${err.code || err.message})`);
+  }
+  invalidateStatuses();
+  const { invalidateDeals } = await import('./deals.js');
+  invalidateDeals();
+  const { resetCatalog } = await import('./publicApi.js');
+  resetCatalog();
+  const { resetProblemsCache } = await import('./dashboard.js');
+  resetProblemsCache();
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${done.join(', ') || 'nothing'}`);
+  console.log(`One-off: BYD Atto 9534 → 9321 — ${done.join(', ') || 'nothing to do'}`);
+}
+
+const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

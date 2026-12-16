@@ -26,7 +26,7 @@
   const ST_ICON = { free: '✅', service: '🔧', rent: '🔑', reserve: '📅', none: '🚫', two: '📅📅', b_done: '✔️', b_keep: '📅', b_other: '🔀', b_none: '❌' };
   // Вопросы о броне: даты разные (портал, Автопрокат, группа), бронь пересекается с арендой или другой бронью
   const BOOK_MODES = new Set(['booking_dates', 'book_overlap']);
-  const SRC_ICON = { group: '💬', portal: '🟦', ws: '🟧' };
+  const SRC_ICON = { group: '💬', portal: '🟦', ws: '🟧', money: '💰' };
   const BKK_MS = 7 * 3600000;
 
   function create(ctx) {
@@ -119,6 +119,7 @@
         return t(x.mode === 'nows' ? 'an.fl.sameWs' : 'an.fl.samePortal', { car: plateCar(sm) });
       }
       if (key === 'add') return t('an.fl.add', { type: FL_TYPE[x.card?.type] || '', model: x.card?.clientModel || x.model || '' });
+      if (key === 'change') return t('an.fl.change', { plate: `#${x.newPlate || '?'}` });
       return tOr(`an.fl.${key}`, key);
     }
     /** Что Аналитик нашёл о машине: группа, портал, Автопрокат, похожие */
@@ -132,8 +133,11 @@
       for (const sm of x.similar || []) li.push(`🔁 ${t('an.fl.simF', { car: plateCar(sm) })}${sm.typo ? ` · ${t('an.fl.typo')}` : ''}`);
       if (x.twins?.length) li.push(`👯 ${t('an.fl.twins', { list: x.twins.map((p) => `#${p}`).join(', ') })}`);
       if (x.said) li.push(`🗣 ${t('an.fl.said', { portal: x.model, p: x.said.portal, ws: x.wsModel, w: x.said.ws })}`);
+      if (x.mode === 'plate') li.push(`🔁 ${t('an.fl.newPlate', { plate: `#${x.newPlate || '?'}`, list: whyWords(x.why) })}`);
       return `<ul class="an-flist">${li.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`;
     }
+    /** Что совпало у машины с отчётом: «та же модель, даты сходятся с арендой» */
+    const whyWords = (list) => [].concat(list || []).map((k) => tOr(`an.fl.why.${k}`, k)).join(', ') || '—';
     /** Запись Наблюдателя словами: «Выдача · #4077 · 10.12–19.12», замена — «#1 → #2» */
     function recText(r) {
       if (!r) return '—';
@@ -146,7 +150,8 @@
       const li = [
         `💬 ${[x.author, when(x.ts)].filter(Boolean).join(' · ')}: «${x.text || ''}»`,
         `👁 ${t('an.obs.was', { rec: recText(x.record) })}`,
-        `🔎 ${t('an.obs.ai', { rec: recText(x.fix) })}${x.aiWhy ? ` — ${x.aiWhy}` : ''}`
+        `🔎 ${t('an.obs.ai', { rec: recText(x.fix) })}${x.aiWhy ? ` — ${x.aiWhy}` : ''}`,
+        ...(x.typo ? [`🔁 ${t('an.obs.typo', { was: `#${x.typo.was}`, now: `#${x.typo.now}`, list: whyWords(x.typo.why) })}`] : [])
       ];
       return `<ul class="an-flist">${li.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`;
     }
@@ -284,7 +289,7 @@
           : d.mode === 'ws_booking' && d.from ? [bkDay(d.from), bkDay(d.to || d.seen || d.from)] : null;
         return { plate: d.plate || '', msg: d.msgId ? String(d.msgId) : '', docs: '', cal: true, days };
       }
-      if (kind === 'fleet') return { plate: d.plate || '', msg: '', docs: '', cal: Boolean(d.plate) };
+      if (kind === 'fleet') return { plate: d.plate || '', msg: d.mode === 'plate' && d.messageId ? String(d.messageId) : '', docs: '', cal: Boolean(d.plate) };
       if (kind === 'obs') return { plate: d.plate || '', msg: d.messageId ? String(d.messageId) : '', docs: '', cal: false };
       // Действие по сообщению: само сообщение и машина (календарь — у ремонта и брони)
       if (kind === 'act') {
@@ -878,7 +883,7 @@
 
     /* ---------------------------------------- Вывод Аналитика (вариант 2) */
 
-    const SRC_ICON = { group: '💬', portal: '🟦', acc: '📒', doc: '📄', ws: '🟧', req: '📨', fin: '💵', answer: '🗨', note: '✍️' };
+    const SRC_ICON = { group: '💬', portal: '🟦', acc: '📒', doc: '📄', ws: '🟧', req: '📨', fin: '💵', answer: '🗨', note: '✍️', money: '💰' };
     let reasonChain = Promise.resolve();
 
     /** Вывод по вопросу: грузится по очереди; пока грузится новый — виден прежний */
@@ -913,7 +918,7 @@
       if (f.k === 'seg') return [`${SEG_ICON[f.kind] || '•'} ${statusName(f.kind)}`, sp, f.client].filter(Boolean).join(' · ');
       if (f.k === 'req') return [`#${f.reqId}`, f.name, f.model, sp].filter(Boolean).join(' · ');
       if (f.k === 'deal') return cLine(f);
-      if (f.k === 'money') return [thb(f.thb), f.who, qt(f.note, 80)].filter(Boolean).join(' · ');
+      if (f.k === 'money') return [f.what ? t(`an.rs.money.${f.what}`) : '', thb(f.thb), f.who, qt(f.note, 80)].filter(Boolean).join(' · ');
       if (f.k === 'expense') return [thb(f.thb), catName(f.category), f.who, qt(f.note, 80)].filter(Boolean).join(' · ');
       if (f.k === 'sum') return `${srcName(f.sumOf)}: ${thb(f.thb)}`;
       if (f.k === 'value') return `${fieldName(f.field)} = ${fieldValue(f.field, f.value)} (${fromName(f.from)})`;
@@ -921,8 +926,9 @@
       if (f.k === 'acc') return `${f.mine ? '👉 ' : ''}${qt(f.text, 100)}${f.thb !== null && f.thb !== undefined ? ` — ${thb(f.thb)}` : ''}`;
       if (f.k === 'card') return [plateCar(f), f.status ? statusName(f.status) : '', f.busy, f.wsModel ? quote(f.wsModel) : ''].filter(Boolean).join(' · ');
       if (f.k === 'similar') return t('an.fl.simF', { car: plateCar(f) }) + (f.typo ? ` · ${t('an.fl.typo')}` : '');
+      if (f.k === 'newplate') return t('an.fl.newPlate', { plate: `#${f.plate || '?'}`, list: whyWords(f.why) });
       if (f.k === 'events') return t('an.fl.events', { n: f.n });
-      if (f.k === 'count') return t('an.fl.msgs', { n30: f.n30, n90: f.n90 }) + (f.by === 'model' ? ` ${t('an.fl.byModel')}` : '');
+      if (f.k === 'count') return t('an.fl.msgs', { n30: f.n30, n90: f.n90 }) + (f.by === 'model' ? ` ${t('an.fl.byModel')}` : f.by === 'newplate' ? ` ${t('an.fl.byNewPlate')}` : '');
       if (f.k === 'twins') return t('an.fl.twins', { list: f.plates });
       if (f.k === 'said') return t('an.fl.said', { portal: f.model, p: f.portal, ws: f.wsModel, w: f.ws });
       if (f.k === 'rec') return `${t(f.side === 'ai' ? 'an.obs.recAi' : 'an.obs.recObs')}: ${recText(f.rec)}${f.why ? ` — ${f.why}` : ''}`;
@@ -1016,7 +1022,8 @@
       if (h.kind === 'fleet') {
         const nm = plateCar(x);
         q = x.mode === 'model' ? t('an.q.fleetModel', { car: nm, portal: x.model || '—', ws: x.wsModel || '—' })
-          : t(x.mode === 'nows' ? 'an.q.fleetNows' : 'an.q.fleetNosheet', { car: nm });
+          : x.mode === 'plate' ? t('an.q.fleetPlate', { car: nm, plate: `#${x.newPlate || '?'}` })
+            : t(x.mode === 'nows' ? 'an.q.fleetNows' : 'an.q.fleetNosheet', { car: nm });
         opts = (x.options || []).map((k) => [k, fleetOpt(x, k), x.best === k]);
         sums = fleetBlock(x);
       }
@@ -1075,7 +1082,7 @@
       if (h.kind === 'money') return nothing ? t('an.chg.moneyOk') : t('an.chg.money', { src: srcName(pick), sum: thb(srcSum(x, pick)) });
       if (h.kind === 'fleet') {
         const key = String(pick || 'none').startsWith('same:') ? 'same' : String(pick || 'none');
-        return t(`an.chg.fl.${key}`, { car: plateCar(x), model: x.card?.clientModel || x.model || '' });
+        return t(`an.chg.fl.${key}`, { car: plateCar(x), model: x.card?.clientModel || x.model || '', plate: x.newPlate ? `#${x.newPlate}` : '' });
       }
       if (h.kind === 'obs') return pick === 'keep' ? t('an.chg.obsKeep') : t('an.chg.obs', { rec: recText(x.fix) });
       if (h.kind === 'cash') return nothing ? t('an.chg.cashNo') : t('an.chg.cash');

@@ -21,8 +21,12 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import * as db from '../db.js';
-import { parseMessage } from './parse.js';
+import { parseMessage as parseRaw } from './parse.js';
+import { canonParsed, canonKey } from '../plateAlias.js';
 import { parseExport } from './exportImport.js';
+
+// Разбор отчёта: сменённый госномер (plateAlias.js) сразу ведёт к нынешнему номеру машины
+const parseMessage = (text, ref) => canonParsed(parseRaw(text, ref));
 
 // Увеличивайте при изменении parse.js — при старте сервер переразберёт старые сообщения
 // 2 — «250 euro» — сумма в EUR; топливо и пробег второй машины на следующей строке
@@ -678,7 +682,7 @@ export function listMessages(filter = {}) {
   if (filter.status) { where.push('status = ?'); params.push(filter.status); } else where.push("status != 'ignored'");
   // Фото из выгрузки — без самих файлов, в ленте от них толку нет
   if (kinds.includes('media')) where.push("NOT (kind = 'media' AND source = 'export')");
-  if (filter.plate) { where.push('id IN (SELECT message_id FROM wa_message_plates WHERE plate = ?)'); params.push(String(filter.plate).replace(/\D/g, '')); }
+  if (filter.plate) { where.push('id IN (SELECT message_id FROM wa_message_plates WHERE plate = ?)'); params.push(canonKey(filter.plate)); }
   if (filter.author) { where.push('(author = ? OR author_name = ?)'); params.push(filter.author, filter.author); }
   if (filter.q) { where.push('text LIKE ?'); params.push(`%${String(filter.q).slice(0, 60)}%`); }
   if (filter.before) { where.push('ts < ?'); params.push(filter.before); }

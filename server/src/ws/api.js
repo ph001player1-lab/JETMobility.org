@@ -14,6 +14,7 @@
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { timed } from '../metrics.js';
+import { canonPlate } from '../plateAlias.js';
 
 export const wsEnabled = Boolean(config.ws.baseUrl && config.ws.user && config.ws.password);
 
@@ -114,11 +115,21 @@ export const getCities = cached(CITIES_CACHE_MS, async () => {
   return (data.cities || []).filter((c) => !c.archive);
 });
 
-/** Все машины, которые сейчас в кластере: { car_id, model, number, city_id, year } */
-export const getCars = cached(CARS_CACHE_MS, async () => {
+const getCarsRaw = cached(CARS_CACHE_MS, async () => {
   const data = await dataRequest('car_list');
   return data.cars || [];
 });
+
+/**
+ * Все машины, которые сейчас в кластере: { car_id, model, number, city_id, year }. Номер, который в портале
+ * сменили (🔁 Сменить госномер), а в Автопрокате ещё нет, — уже новый; как в Автопрокате — wsNumber
+ */
+export async function getCars() {
+  return (await getCarsRaw()).map((c) => {
+    const number = canonPlate(c.number);
+    return number === c.number ? c : { ...c, number, wsNumber: c.number };
+  });
+}
 
 /** Тарифы «сетки для сайта» и залог: Map(car_id → { deposit, tariffs[] }) */
 export const getTariffs = cached(CARS_CACHE_MS, async () => {

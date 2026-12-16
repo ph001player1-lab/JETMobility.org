@@ -250,8 +250,12 @@
         // Часть на этой технике (аренда с заменой — на другой технике дальше или раньше)
         const mine = c.vehicles.filter((v) => v.vehicleId === data.vehicleId);
         const from = mine.length ? Math.min(...mine.map((v) => Date.parse(v.from))) : Date.parse(c.span.from);
-        const to = mine.length ? Math.max(...mine.map((v) => Date.parse(v.to))) : Date.parse(c.span.to);
-        items.push({ c, from, to });
+        let to = mine.length ? Math.max(...mine.map((v) => Date.parse(v.to))) : Date.parse(c.span.to);
+        // Не вернули в срок: вагончик — по договорённым датам, дальше до «сегодня» — красный хвост «просрочка»
+        const planEnd = c.kind === 'rent' && c.overdueDays && c.planEnd ? Date.parse(c.planEnd) : null;
+        const late = planEnd && planEnd > from && planEnd < to ? { from: planEnd, to } : null;
+        if (late) to = planEnd;
+        items.push({ c, from, to, late });
       }
       if (data.plan) items.push({ plan: data.plan, from: Date.parse(`${data.plan.from}T00:00:00+07:00`), to: Date.parse(`${data.plan.from}T00:00:00+07:00`) + DAY });
       for (const w of data.wsOnly) items.push({ ws: w, from: Date.parse(`${w.from}T00:00:00+07:00`), to: Date.parse(`${w.to}T00:00:00+07:00`) + DAY });
@@ -263,14 +267,17 @@
       const width = x(end);
       // Дорожки: вагончик не наезжает на соседний (подпись видна целиком)
       const lanes = [];
-      const placed = items.filter((it) => it.to > start).sort((a, b) => a.from - b.from).map((it) => {
+      // Вагончик — строго по датам; короткому подпись — справа от него (место на дорожке под подпись занято)
+      const placed = items.filter((it) => (it.late?.to || it.to) > start).sort((a, b) => a.from - b.from).map((it) => {
         const left = Math.max(0, x(it.from));
         const w = Math.max(x(it.to) - left, 6);
-        const right = left + Math.max(w, MIN_W);
+        const narrow = w < MIN_W;
+        const tail = it.late ? x(it.late.to) : 0;
+        const right = Math.max(left + (narrow ? w + 4 + MIN_W : w), tail);
         let lane = lanes.findIndex((r) => r + 6 <= left);
         if (lane < 0) { lane = lanes.length; lanes.push(0); }
         lanes[lane] = right;
-        return { ...it, left, w, lane };
+        return { ...it, left, w, lane, narrow };
       });
       const months = [];
       for (let m = start; m < end; m = monthStart(m, 1)) {
@@ -279,25 +286,29 @@
       }
       const blocks = placed.map((it) => {
         const top = HEAD_H + it.lane * LANE_H;
-        const box = `left:${it.left}px;width:${Math.max(it.w, MIN_W)}px;top:${top}px;--d:${it.w}px`;
+        const box = `left:${it.left}px;width:${it.w}px;top:${top}px;--lw:${MIN_W}px`;
+        const nw = it.narrow ? ' dl-blk--narrow' : '';
         if (it.plan) {
           const act = ctx.mayOp?.('service') ? ` data-dl-plan="${data.vehicleId}"` : '';
           const tag = act ? 'button type="button"' : 'div';
-          return `<${tag} class="dl-blk dl-blk--plan${act ? ' dl-blk--act' : ''}"${act} style="${box}" title="${esc(tr('ТО по плану'))}"><b>${ICON.service_plan} ${esc(tr('ТО по плану'))}</b><small>${esc(d(it.plan.from))}</small>${act ? `<small class="dl-blk__act">🔧 ${esc(tr('В ремонт / ТО'))}</small>` : ''}</${act ? 'button' : 'div'}>`;
+          return `<${tag} class="dl-blk dl-blk--plan${nw}${act ? ' dl-blk--act' : ''}"${act} style="${box}" title="${esc(tr('ТО по плану'))}"><b>${ICON.service_plan} ${esc(tr('ТО по плану'))}</b><small>${esc(d(it.plan.from))}</small>${act ? `<small class="dl-blk__act">🔧 ${esc(tr('В ремонт / ТО'))}</small>` : ''}</${act ? 'button' : 'div'}>`;
         }
         if (it.ws) {
           // Бронь только в Автопрокате — кнопкой «Внести бронь в портал» (форма брони с этой техникой и датами)
           const act = it.ws.kind === 'reserve' && ctx.canBook?.() ? ` data-vh-planws="${data.vehicleId}:${it.ws.from}:${it.ws.to}"` : '';
           const tag = act ? 'button type="button"' : 'div';
-          return `<${tag} class="dl-blk dl-blk--ws${act ? ' dl-blk--act' : ''}"${act} style="${box}" title="${esc(tr('в портале на эти дни ничего'))}"><b>${esc(tr('Автопрокат'))} · ${esc(ctx.statusName(it.ws.kind))}</b><small>${esc(`${d(it.ws.from)} → ${d(it.ws.to)}`)}</small>${act ? `<small class="dl-blk__act">＋ ${esc(tr('Внести бронь в портал'))}</small>` : ''}</${act ? 'button' : 'div'}>`;
+          return `<${tag} class="dl-blk dl-blk--ws${nw}${act ? ' dl-blk--act' : ''}"${act} style="${box}" title="${esc(tr('в портале на эти дни ничего'))}"><b>${esc(tr('Автопрокат'))} · ${esc(ctx.statusName(it.ws.kind))}</b><small>${esc(`${d(it.ws.from)} → ${d(it.ws.to)}`)}</small>${act ? `<small class="dl-blk__act">＋ ${esc(tr('Внести бронь в портал'))}</small>` : ''}</${act ? 'button' : 'div'}>`;
         }
         const c = it.c;
         const who = c.kind === 'service' ? c.what : c.client?.name || c.client?.phone || '';
         const bad = worst(c);
         const tip = [titleOf(c), stateText(c), datesText(c), who, c.free ? `🎁 ${tr('бесплатно')}` : ''].filter(Boolean).join(' · ');
-        return `<button type="button" class="dl-blk dl-blk--${c.kind} dl-blk--${phaseOf(c)}${bad ? ` dl-blk--${bad}` : ''}${c.state === 'cancelled' ? ' dl-blk--off' : ''}" data-dl-open="${c.id}"
+        // Просрочка: от договорённого конца до «сегодня» — красная штриховка с числом дней
+        const late = it.late ? `<button type="button" class="dl-late" data-dl-open="${c.id}" style="left:${it.left + it.w}px;width:${Math.max(x(it.late.to) - it.left - it.w, 4)}px;top:${top}px"
+          title="${esc(tr('просрочка {n} дн.', { n: c.overdueDays }))}"><span>${esc(tr('просрочка {n} дн.', { n: c.overdueDays }))}</span></button>` : '';
+        return `<button type="button" class="dl-blk dl-blk--${c.kind} dl-blk--${phaseOf(c)}${nw}${bad ? ` dl-blk--${bad}` : ''}${c.state === 'cancelled' ? ' dl-blk--off' : ''}" data-dl-open="${c.id}"
           style="${box}" title="${esc(tip)}">
-          <b>${bad === 'bad' ? '⛔ ' : bad === 'warn' ? '⚠️ ' : ''}${ICON[c.kind]} ${esc(noOf(c))}${c.free ? ' 🎁' : ''}</b><span>${esc(who || stateText(c))}</span><small>${esc(datesText(c))}${c.free ? ` · ${esc(tr('бесплатно'))}` : ''}</small></button>`;
+          <b>${bad === 'bad' ? '⛔ ' : bad === 'warn' ? '⚠️ ' : ''}${ICON[c.kind]} ${esc(noOf(c))}${c.free ? ' 🎁' : ''}</b><span>${esc(who || stateText(c))}</span><small>${esc(datesText(c))}${c.free ? ` · ${esc(tr('бесплатно'))}` : ''}</small></button>${late}`;
       }).join('');
       const height = HEAD_H + Math.max(1, lanes.length) * LANE_H + 4;
       // Ошибки — списком под лентой (по карточкам, с переходом)

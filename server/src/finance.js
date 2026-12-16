@@ -28,6 +28,7 @@ import { itPaymentsBetween } from './itSettings.js';
 import { portalExpensesBetween, portalMoneyRows } from './operations.js';
 import { portalBookingForecast } from './opsRegistry.js';
 import { countedPortalRows, twinMap, twinDecision } from './moneyTwins.js';
+import { canonKey } from './plateAlias.js';
 
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
@@ -401,7 +402,7 @@ export function loans() {
 export function loanPaymentsBetween(a, b) {
   const { rates } = currentRates();
   const out = {};
-  const add = (plate, x) => { const k = String(plate || '').replace(/\D/g, ''); if (k) (out[k] = out[k] || []).push(x); };
+  const add = (plate, x) => { const k = canonKey(plate); if (k) (out[k] = out[k] || []).push(x); };
   for (const e of portalExpensesBetween(a, b)) if (e.category === 'loan') add(e.plate, { at: isoOf(e.at), day: bangkokIso(e.at), thb: round(e.thb), text: e.text, src: 'portal' });
   // В группе госномер пишут и без «#» («Expense: 12000 THB loan 5257») — берём номер из списка кредитов, не сумму
   const loanPlates = new Set(Object.keys(loanRecords()));

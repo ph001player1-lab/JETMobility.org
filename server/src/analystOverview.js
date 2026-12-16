@@ -60,7 +60,7 @@ const TEXTS = {
     'h.fleetSelf': '📌 вы ответили «по-другому» — поправьте карточку в «Парке» или в Автопрокате',
     'f.keep': '{car}: работает — внести в Автопрокат', 'f.same': '{car}: та же машина, что {other} в Автопрокате', 'f.archive': '{car}: техники больше нет — в архив',
     'f.add': '{car}: добавить карточку в «Парк»', 'f.wsfix': '{car}: внести госномер в Автопрокат', 'f.ignore': '{car}: техники нет — не показывать',
-    'f.alias': '{car}: одна машина, названия разные', 'f.portal': '{car}: модель портала верна — исправить в Автопрокате', 'f.card': '{car}: неверна модель в портале', 'f.none': '{car}: что сделать?',
+    'f.alias': '{car}: одна машина, названия разные', 'f.portal': '{car}: модель портала верна — исправить в Автопрокате', 'f.card': '{car}: неверна модель в портале', 'f.none': '{car}: что сделать?', 'f.change': '{car}: сменили госномер на {other}',
     'h.wsWait': '⏳ ждёт, пока внесут в Автопрокат, потом сверит',
     'h.unclear': '📌 не понял ответ в группе — ответьте понятнее или исправьте в портале',
     'h.followup': '📌 по ответу в группе нужно действие в портале',
@@ -113,7 +113,7 @@ const TEXTS = {
     'h.fleetSelf': '📌 you answered «something else» — fix the card in «Fleet» or in Avtoprokat',
     'f.keep': '{car}: in use — add to Avtoprokat', 'f.same': '{car}: same vehicle as {other} in Avtoprokat', 'f.archive': '{car}: vehicle is gone — to the archive',
     'f.add': '{car}: add a card to «Fleet»', 'f.wsfix': '{car}: enter the plate in Avtoprokat', 'f.ignore': '{car}: vehicle is gone — hide it',
-    'f.alias': '{car}: one vehicle, different names', 'f.portal': '{car}: portal model is right — fix Avtoprokat', 'f.card': '{car}: portal model is wrong', 'f.none': '{car}: what to do?',
+    'f.alias': '{car}: one vehicle, different names', 'f.portal': '{car}: portal model is right — fix Avtoprokat', 'f.card': '{car}: portal model is wrong', 'f.none': '{car}: what to do?', 'f.change': '{car}: new plate {other}',
     'h.wsWait': '⏳ waits until Avtoprokat is updated, then checks',
     'h.unclear': '📌 did not understand the group answer — answer clearer or fix it in the portal',
     'h.followup': '📌 the group answer needs an action in the portal',
@@ -166,7 +166,7 @@ const TEXTS = {
     'h.fleetSelf': '📌 คุณตอบ «อย่างอื่น» — แก้การ์ดใน «Fleet» หรือใน Avtoprokat',
     'f.keep': '{car}: ใช้งานอยู่ — เพิ่มใน Avtoprokat', 'f.same': '{car}: คันเดียวกับ {other} ใน Avtoprokat', 'f.archive': '{car}: ไม่มีรถแล้ว — ย้ายไปคลัง',
     'f.add': '{car}: เพิ่มการ์ดใน «Fleet»', 'f.wsfix': '{car}: ใส่ทะเบียนใน Avtoprokat', 'f.ignore': '{car}: ไม่มีรถแล้ว — ซ่อน',
-    'f.alias': '{car}: คันเดียวกัน ชื่อต่างกัน', 'f.portal': '{car}: รุ่นในพอร์ทัลถูก — แก้ Avtoprokat', 'f.card': '{car}: รุ่นในพอร์ทัลผิด', 'f.none': '{car}: ทำอย่างไร?',
+    'f.alias': '{car}: คันเดียวกัน ชื่อต่างกัน', 'f.portal': '{car}: รุ่นในพอร์ทัลถูก — แก้ Avtoprokat', 'f.card': '{car}: รุ่นในพอร์ทัลผิด', 'f.none': '{car}: ทำอย่างไร?', 'f.change': '{car}: เปลี่ยนทะเบียนเป็น {other}',
     'h.wsWait': '⏳ รอให้แก้ใน Avtoprokat แล้วจะตรวจ',
     'h.unclear': '📌 ไม่เข้าใจคำตอบในกลุ่ม — ตอบให้ชัดขึ้นหรือแก้ในพอร์ทัล',
     'h.followup': '📌 คำตอบในกลุ่มต้องทำต่อในพอร์ทัล',
@@ -282,7 +282,7 @@ export function fleetWhat(d, pick, tx) {
     const s = (d.similar || []).find((x) => x.key === key) || {};
     return tx.t('f.same', { car: carName, other: s.plate ? `#${s.plate}` : (s.model || '—') });
   }
-  return tx.t(`f.${key}`, { car: carName });
+  return tx.t(`f.${key}`, { car: carName, other: d.newPlate ? `#${d.newPlate}` : '—' });
 }
 
 function actionWhat(kind, d, tx) {

@@ -2622,7 +2622,7 @@
       if (state.filters.type !== 'all' && car.type !== state.filters.type) return false;
       if (state.filters.status !== 'all' && car.status !== state.filters.status) return false;
       if (!q) return true;
-      return [car.plate, car.model, car.wsModel, car.renter?.name, car.renter?.phone].some((v) => String(v || '').toLowerCase().includes(q))
+      return [car.plate, car.model, car.wsModel, car.renter?.name, car.renter?.phone, ...vehicles.oldPlates(car.vehicleId)].some((v) => String(v || '').toLowerCase().includes(q))
         || String(car.plate).replace(/\D/g, '').includes(q.replace(/\D/g, '') || '\u0000');
     });
   }
@@ -3126,7 +3126,7 @@
         <div class="car__head">
           <div class="row__main">
             <div class="car__title">${esc(carName(car))}</div>
-            <div>${vehicles.rowAlert(car)}<span class="car__plate">${esc(car.plate)}</span><span class="muted" style="font-size:13px">${esc(TYPE_ONE[car.type] || '')}</span></div>
+            <div>${vehicles.rowAlert(car)}<span class="car__plate">${esc(car.plate)}</span>${car.vehicleId ? vehicles.wasLine(car.vehicleId) : ''}<span class="muted" style="font-size:13px">${esc(TYPE_ONE[car.type] || '')}</span></div>
           </div>
           <span class="pill pill--${car.status}"><span class="dot dot--${car.status}"></span>${esc(vehicles.statusText(car))}</span>
         </div>

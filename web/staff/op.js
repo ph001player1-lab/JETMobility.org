@@ -1102,10 +1102,22 @@
     /** Возврат залога отдельно от возврата техники */
     function refundHtml(p, f) {
       prefillRefund(p, f);
-      return `${refundFields(f, p)}${depositBox(p, f)}
+      return `${rentOpenAsk(p, f)}${refundFields(f, p)}${depositBox(p, f)}
         <div class="dc-grid">${fld(t('op.date'), inp('refundDate', f.refundDate || bkkToday(), `type="date" max="${bkkToday()}"`))}</div>
         ${deductionsHtml(p, f, 'op.depForeignNoteInc')}
         ${fld(t('op.what'), inp('note', f.note))}`;
+    }
+
+    /**
+     * Возврат залога, а аренда в портале ещё открыта: «Машину вернули?» — «Оформить возврат» меняет вид операции
+     * на «Возврат» с той же машиной (залог вернётся в нём же), «Нет» — только возврат залога
+     */
+    function rentOpenAsk(p, f) {
+      if (p?.holder?.kind !== 'rent' || f.rentOpenNo || !allowed().includes('return')) return '';
+      const n = p.contract?.number || '';
+      return `<div class="op-dupe op-rentask"><p>🔑 ${esc(t(n ? 'op.rentOpenAsk' : 'op.rentOpenAskNoNum', { n }))}</p>
+        <div class="dc-actions"><button type="button" class="btn btn--primary" data-op-hint="return">↩️ ${esc(t('op.rentOpenReturn'))}</button>
+        <button type="button" class="btn" data-op-rentno>${esc(t('op.rentOpenNo'))}</button></div></div>`;
     }
 
     /** Выплата: зарплата, владельцу техники — расход со статьёй и «кому» */
@@ -1479,6 +1491,11 @@
           prefillRefund(st.draft.proposal, f);
           st.dirty = true; scheduleSave(); render();
         }
+        return;
+      }
+      if (el.closest('[data-op-rentno]') && st.draft?.form) {
+        st.draft.form.rentOpenNo = true;
+        st.dirty = true; scheduleSave(); render();
         return;
       }
       const rowAdd = el.closest('[data-op-rowadd]');

@@ -17,7 +17,10 @@
  *    иначе спрашивает (80);
  *  - ws_only_booking — бронь на будущее есть только в Автопрокате: внести в портал или «Брони нет»;
  *  - даты брони в портале, Автопрокате и рабочей группе разные, бронь пересекается с арендой или другой
- *    бронью — analystBookings.js.
+ *    бронью — analystBookings.js;
+ *  - деньги как факты (решение владельца 16.12): аренда в портале открыта, срок прошёл, а залог уже вернули —
+ *    «вернули» (money_return: сам — 92, если и Автопрокат «свободна»; иначе спрашивает — 85); оплатили
+ *    продление, а в Автопрокате срок позже — «продлили до даты Автопроката» (money_extend, сам — 90).
  * ============================================================================
  */
 import * as db from './db.js';
@@ -29,7 +32,7 @@ import { getVehicle, setRepair, restoreRepair } from './fleetStore.js';
 import { addStatusEvent, undoEvent, addCheck, lastCheckOf, repairStarts, ignoreWsBooking } from './vehicleStatus.js';
 import { BOOKING_RULES, isBookingMode, bookingRuleProposals, bookingOptions, applyBookingOption, bookingRuleValid } from './analystBookings.js';
 
-export const STATUS_RULES = { group_service_done: 95, ws_only_booking: 60, ...BOOKING_RULES };
+export const STATUS_RULES = { group_service_done: 95, ws_only_booking: 60, money_return: 85, money_extend: 90, ...BOOKING_RULES };
 const WAIT_MIN = 180;          // рабочих минут: бронь только в Автопрокате — ждём, вдруг её внесут в портал сами
 const TEXT_MAX = 200;
 
@@ -65,6 +68,79 @@ function wsNow(plate, now = Date.now()) {
   if (!seg) return { status: car.status || 'free', from: car.status === 'free' || !car.status ? iso(changed) : null, to: null };
   return { status: seg.kind, from: seg.from, to: dayOf(Date.parse(seg.to) - 1) };
 }
+
+/* ------------------------------------------------------------ Деньги как факты */
+
+let moneyQ = null;
+let moveQ = null;
+/** Деньги в портале по машине после начала аренды: возврат залога и оплата продления (не отменённые) */
+function moneyAfter(vehicleId, sinceIso) {
+  moneyQ ||= db.raw.prepare(`SELECT id, at, kind, category, amount, currency, thb, by_name FROM cash_moves
+    WHERE deleted_at IS NULL AND vehicle_id = ? AND at > ?
+      AND ((dir = 'out' AND kind = 'deposit_refund') OR (dir = 'in' AND (kind = 'extension' OR category = 'extension')))
+    ORDER BY at DESC, id DESC`);
+  return moneyQ.all(Number(vehicleId) || 0, sinceIso);
+}
+/** Запись денег ещё есть (не отменена) */
+function moveAlive(id) {
+  moveQ ||= db.raw.prepare('SELECT 1 FROM cash_moves WHERE id = ? AND deleted_at IS NULL');
+  return Boolean(id && moveQ.get(Number(id)));
+}
+
+/** Конец последней аренды в Автопрокате (мс): уже прошёл и позже начала аренды портала */
+function wsRentEnd(plate, sinceMs, now) {
+  const car = (getWsSnapshot()?.cars || []).find((c) => plateKey(c.plate) === plateKey(plate));
+  let end = null;
+  for (const s of car?.segments || []) {
+    const to = Date.parse(s.to);
+    if (s.kind === 'rent' && to <= now && to > sinceMs && (!end || to > end)) end = to;
+  }
+  return end;
+}
+
+const moneyBrief = (m) => (m ? { id: m.id, at: m.at, amount: m.amount, currency: m.currency, thb: m.thb, by: m.by_name || null } : null);
+
+export const MONEY_MODES = new Set(['money_return', 'money_extend']);
+
+/**
+ * Деньги как факты по машине из снимка портала: { key, rule, confidence, data } или null.
+ * Аренда в портале открыта, срок прошёл, залог вернули после её начала — «вернули» (время — конец аренды в
+ * Автопрокате, если он раньше возврата залога, иначе время возврата залога). Оплатили продление, в Автопрокате
+ * срок позже — «продлили до даты Автопроката»
+ */
+export function moneyFact(car, now = Date.now(), wsOn = wsCompareOn()) {
+  if (!car?.vehicleId || car.portalStatus !== 'rent' || car.holder?.kind !== 'rent' || !car.holder.from) return null;
+  const start = Date.parse(car.holder.from);
+  if (!Number.isFinite(start)) return null;
+  const moves = moneyAfter(car.vehicleId, new Date(start).toISOString());
+  const refund = moves.find((m) => m.kind === 'deposit_refund') || null;
+  const ext = moves.find((m) => m.kind !== 'deposit_refund') || null;
+  const key = plateKey(car.plate);
+  const base = {
+    plate: car.plate, model: car.model || '', vehicleId: car.vehicleId, portalStatus: 'rent', wsStatus: wsOn ? car.wsStatus || null : null,
+    rentFrom: car.holder.from, until: car.until || null, refund: moneyBrief(refund), extension: moneyBrief(ext)
+  };
+  if (refund && car.overdue) {
+    const wsFree = wsOn && car.wsStatus === 'free';
+    const wsEnd = wsFree ? wsRentEnd(car.plate, start, now) : null;
+    const refundAt = Date.parse(refund.at);
+    const at = Math.min(wsEnd ? Math.min(wsEnd, refundAt) : refundAt, now);
+    return { key: `moneyret:${key}:${refund.id}`, rule: 'money_return', confidence: wsFree ? 92 : STATUS_RULES.money_return,
+      data: { mode: 'money_return', ...base, wsEnd: iso(wsEnd), returnAt: iso(at), best: 'free' } };
+  }
+  const dc = car.dateCheck;
+  if (ext && wsOn && car.needsCheck && dc?.kind === 'ws_longer' && dc.wsUntil) {
+    return { key: `moneyext:${key}:${dc.wsUntil}:${ext.id}`, rule: 'money_extend', confidence: STATUS_RULES.money_extend,
+      data: { mode: 'money_extend', ...base, wsUntil: dc.wsUntil, portalUntil: dc.portalUntil || car.until || null, best: 'rent_ws' } };
+  }
+  return null;
+}
+
+/** Залог по машине уже вернули — Аналитик решает по деньгам (вопрос «вернули?» в группу не нужен) */
+export const moneyReturnKey = (car, now = Date.now()) => {
+  const f = moneyFact(car, now);
+  return f?.rule === 'money_return' ? f.key : null;
+};
 
 /* ------------------------------------------------------------ «Ремонт закончен» */
 
@@ -102,6 +178,14 @@ export function statusRuleProposals(snap, now, out, hyps, handled) {
       handled.add(key);
       continue;
     }
+    // Деньги как факты: залог вернули — «вернули», оплатили продление — «продлили» (до даты Автопроката)
+    const mf = moneyFact(car, now, wsOn);
+    if (mf) {
+      const p = { key: mf.key, rule: mf.rule, kind: 'status', target: `car:${key}`, data: mf.data };
+      (mf.confidence >= 90 ? out : hyps).push({ ...p, confidence: mf.confidence });
+      handled.add(key);
+      continue;
+    }
     // Даты будущих броней (портал, Автопрокат, группа) и пересечения броней в портале
     bookingRuleProposals({ ...car, bookingChecks: wsOn ? car.bookingChecks : [] }, now, out, hyps);
     if (!wsOn) continue;
@@ -136,6 +220,19 @@ const STATUS_ORDER = ['free', 'service', 'rent', 'reserve'];
  */
 export function statusOptions(d, car, now = Date.now()) {
   if (isBookingMode(d)) return bookingOptions(d);
+  if (d.mode === 'money_return') {
+    // «Вернули» — по возврату залога (и Автопрокату, если там свободна); «Ещё в аренде» — как в портале
+    return [
+      { key: 'free', status: 'free', from: d.returnAt, to: null, srcs: d.wsStatus === 'free' ? ['money', 'ws'] : ['money'], act: 'return' },
+      { key: 'rent', status: 'rent', from: d.rentFrom || null, to: d.until || null, srcs: ['portal'], act: 'keep' }
+    ];
+  }
+  if (d.mode === 'money_extend') {
+    return [
+      { key: 'rent_ws', status: 'rent', from: d.rentFrom || null, to: d.wsUntil, srcs: ['ws', 'money'], act: 'ws' },
+      { key: 'rent_portal', status: 'rent', from: d.rentFrom || null, to: d.portalUntil, srcs: ['portal'], act: 'portal' }
+    ];
+  }
   if (d.mode === 'ws_booking') {
     return [
       { key: 'reserve', status: 'reserve', from: d.from, to: d.to || d.seen || null, srcs: ['ws'], act: 'form' },
@@ -229,12 +326,30 @@ export function applyStatusOption(o, { car, d, by, note }) {
     ignoreWsBooking(d.plate, d.from, d.to || 'open', by);
     return { sig: d.sig || null };
   }
+  if (o.act === 'return') {
+    // Возврат по деньгам: событие «свободна» со времени возврата (аренда в портале закрывается; в группу не пишем)
+    const v = getVehicle(d.vehicleId || car?.vehicleId);
+    if (!v) return null;
+    const at = Math.min(Date.parse(o.from || d.returnAt || '') || Date.now(), Date.now());
+    const ev = addStatusEvent(v, { kind: 'free', note: note || moneyNote(d) }, by, at);
+    return { eventId: ev.id, vehicleId: v.id, freeAt: iso(at) };
+  }
+  // «Ещё в аренде» — портал не меняется; дальше Аналитик спросит в группе, как обычно
+  if (o.act === 'keep') return { kept: true };
   return null;
+}
+
+/** Заметка к возврату по деньгам */
+function moneyNote(d) {
+  const r = d.refund;
+  return `🔎 Аналитик: залог вернули${r ? ` ${String(r.at).slice(0, 10)} (${r.amount} ${r.currency}${r.by ? `, ${r.by}` : ''})` : ''}${d.wsStatus === 'free' ? ', в Автопрокате свободна' : ''}`;
 }
 
 /** Отменить «снять ремонт» Аналитика: событие «свободна» отменено, ремонт — как был (с прежним «до») */
 export function undoEndService(d, staff) {
   if (d.eventId) { try { undoEvent(d.eventId, staff); } catch { /* уже отменено */ } }
+  // Возврат по деньгам: только событие «свободна» (ремонта не было)
+  if (MONEY_MODES.has(d.mode)) return;
   const v = getVehicle(d.vehicleId);
   if (v && v.repair === 'ok') restoreRepair(v.id, 'in_repair', d.oldUntil, { logId: d.logId, logBy: 'ai:analyst', by: staff.email });
 }
@@ -249,6 +364,12 @@ export function statusRuleValid(d, car) {
     return Boolean(start) && start < Date.parse(d.msgAt);
   }
   if (d.mode === 'ws_booking') return Boolean(car && (car.wsOnly || []).some((b) => b.sig === d.sig));
+  if (d.mode === 'money_return') {
+    return Boolean(car && car.portalStatus === 'rent' && car.overdue && (car.until || null) === (d.until || null) && moveAlive(d.refund?.id));
+  }
+  if (d.mode === 'money_extend') {
+    return Boolean(car && car.needsCheck && car.dateCheck?.kind === 'ws_longer' && car.dateCheck.wsUntil === d.wsUntil && moveAlive(d.extension?.id));
+  }
   return null;
 }
 

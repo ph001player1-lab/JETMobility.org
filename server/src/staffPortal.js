@@ -64,11 +64,12 @@ import { linkTwin, splitTwin, clearTwin, twinDecision } from './moneyTwins.js';
 import { fleetValue, valuesSummary, setOwnValue, estimateNow } from './vehicleValues.js';
 import { soldList, markSold, unmarkSold, markSoldList, isSold, SoldError } from './sold.js';
 import { listVehicles, saveVehicle, deleteVehicle, fleetLog, getVehicle, setRepair, setVehicleParking, FleetError } from './fleetStore.js';
+import { changePlate, PlateError } from './plateAlias.js';
 import { photoMarks } from './analystPhotos.js';
 import { listParkings, parkingMap, saveParking, archiveParking, ParkingError } from './parkings.js';
 import { addStatusEvent, eventReport, setEventWa, recentEvents, invalidateStatuses, sameModel, addCheck, addBookingCheck, StatusError, editEvent, getEvent, setStatusFix, markEventCorrection, confirmAfterEvent, actualIssueAt } from './vehicleStatus.js';
 import { vehiclePayments } from './vehiclePay.js';
-import { dealsRoute, dealRoute, dealsFindRoute, dealSwapRoute, dealAgentRoute, dealsOfClient } from './deals.js';
+import { dealsRoute, dealRoute, dealsFindRoute, dealSwapRoute, dealAgentRoute, dealsOfClient, invalidateDeals } from './deals.js';
 import { dealDeleteRoute } from './dealDelete.js';
 import { rentReconRoute, rentFreeRoute, rentFreeApproveRoute, rentFreeRemoveRoute, rentLinkRoute } from './rentRecon.js';
 import { pastRentRoute } from './pastRent.js';
@@ -1250,6 +1251,27 @@ async function fleetVehicle(staff, req, res) {
   sendJson(res, 200, { vehicle });
 }
 
+/**
+ * POST /api/staff/fleet/plate { id, plate } — 🔁 Сменить госномер (владелец и админ, plateAlias.js): табличку
+ * поменяли, машина та же — вся история переходит на новый номер, старый номер помнится
+ */
+async function fleetPlate(staff, req, res) {
+  if (!isOwnerOrAdmin(staff)) throw new HttpError(403, 'forbidden');
+  const body = await readJson(req);
+  let out;
+  try {
+    out = changePlate(body.id, body.plate, staff.email);
+  } catch (err) {
+    if (err instanceof PlateError) throw new HttpError(err.code === 'not_found' ? 404 : 400, err.code);
+    throw err;
+  }
+  invalidateFleet();
+  invalidateStatuses();
+  invalidateDeals();
+  resetCatalog();
+  sendJson(res, 200, { ...out, vehicle: getVehicle(out.vehicleId) });
+}
+
 /* ------------------------------------- Сверка с отчётом бухгалтера */
 
 const isDayStr = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
@@ -2056,6 +2078,7 @@ const ROUTES = {
   'POST /api/staff/finance/ai-log/retry': signedIn(financeAiRetry),
   'POST /api/staff/fleet/sold': signedIn(fleetSold),
   'POST /api/staff/fleet/vehicle': signedIn(fleetVehicle),
+  'POST /api/staff/fleet/plate': signedIn(fleetPlate),
   'POST /api/staff/fleet/status': signedIn(fleetStatusRoute),
   'POST /api/staff/fleet/plan/edit': signedIn(fleetPlanEdit),
   'GET /api/staff/fleet/payments': signedIn(fleetPayments),

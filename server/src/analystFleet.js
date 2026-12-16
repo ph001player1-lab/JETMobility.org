@@ -23,9 +23,11 @@ import { getWsSnapshot } from './ws/sync.js';
 import { getFleet, plateKey, invalidateFleet, portalSnapshotNow } from './fleet.js';
 import { saveVehicle, listVehicles, TYPES } from './fleetStore.js';
 import { markSold, isSold } from './sold.js';
-import { modelKey, sameModel } from './vehicleStatus.js';
+import { modelKey, sameModel, invalidateStatuses } from './vehicleStatus.js';
+import { changePlate, PlateError } from './plateAlias.js';
+import { plateChangeValid, PLATE_RULES } from './analystPlates.js';
 
-export const FLEET_RULES = { fleet_nows: 80, fleet_nosheet: 80, fleet_model: 75 };
+export const FLEET_RULES = { fleet_nows: 80, fleet_nosheet: 80, fleet_model: 75, fleet_plate: PLATE_RULES.fleet_plate };
 const MARKS_KEY = 'analyst.fleet_marks';
 const RECENT_DAYS = 30;
 const LOOK_DAYS = 90;
@@ -246,6 +248,8 @@ export const FLEET_ANSWERS = (h, a) => (h.data.options || []).includes(a);
 
 /** Вопрос ещё в силе: предупреждение есть и решения по нему нет */
 export function fleetStillValid(d) {
+  // «Сменили госномер» (analystPlates.js) — без Автопроката
+  if (d.mode === 'plate') return plateChangeValid(d);
   const snap = getWsSnapshot();
   if (!snap) return false;
   const marks = fleetMarks();
@@ -266,6 +270,20 @@ export function fleetDecide(h, a, by) {
   const mark = (kind, extra = {}) => ({ kind, at: nowIso(), by: by.name, ...extra });
   const note = `🔎 ${by.name}`;
   if (a === 'none') return null;
+  if (d.mode === 'plate') {
+    if (a !== 'change') throw new HttpError(400, 'bad_answer');
+    try {
+      changePlate(d.vehicleId, d.newPlate, by.email);
+    } catch (err) {
+      if (err instanceof PlateError) throw new HttpError(409, err.code);
+      throw err;
+    }
+    invalidateFleet();
+    invalidateStatuses();
+    import('./deals.js').then((m) => m.invalidateDeals()).catch(() => null);
+    import('./publicApi.js').then((m) => m.resetCatalog()).catch(() => null);
+    return { act: 'plate', other: d.newPlate };
+  }
   if (d.mode === 'nows') {
     if (a === 'keep') { setMark(`p:${pk}`, mark('keep')); return { act: 'keep' }; }
     if (a === 'archive') {

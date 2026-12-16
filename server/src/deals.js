@@ -497,8 +497,14 @@ function moneyByCard(vehicle, cards, now) {
         || (item.contractId && c.kind === 'rent' && c.docId === item.contractId));
       if (!hit) {
         const booking = ['booking', 'booking_refund'].includes(item.kind);
+        // Возврат залога и оплата продления приходят и позже (бухгалтер внёс на следующий день): до 3 дней после
+        // конца аренды, пока на машине не началась следующая аренда (решение владельца 16.12, деньги как факты)
+        const late = (item.category === 'deposit' && item.thb < 0) || item.kind === 'extension' || item.category === 'extension';
+        const nextStarted = (p) => parts.some(({ c: c2, p: p2 }) => c2.kind === 'rent' && p2 !== p && p2.start > p.end && p2.start <= t);
+        const after = (p) => p.end != null && t > p.end && t <= p.end + 3 * DAY_MS && !nextStarted(p);
         const fits = parts.filter(({ c, p }) => (booking ? c.kind === 'booking' : c.kind === 'rent')
-          && (booking ? t >= p.start - 3600000 && t <= (c.end ?? p.span.to) + DAY_MS : t >= p.start - 6 * 3600000 && t <= (p.end ?? now) + 18 * 3600000));
+          && (booking ? t >= p.start - 3600000 && t <= (c.end ?? p.span.to) + DAY_MS
+            : t >= p.start - 6 * 3600000 && (t <= (p.end ?? now) + 18 * 3600000 || (late && after(p)))));
         // Несколько подходят (возврат и выдача в один день) — та, что началась ближе к оплате
         hit = fits.sort((a, b) => Math.abs(t - a.p.start) - Math.abs(t - b.p.start))[0] || null;
       }

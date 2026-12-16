@@ -88,6 +88,7 @@ const q = {
   hypOpen: db.raw.prepare("SELECT * FROM analyst_questions WHERE deal = ? AND state IN ('queued', 'asked') ORDER BY id DESC LIMIT 1"),
   hypCount: db.raw.prepare('SELECT COUNT(*) AS n FROM analyst_questions WHERE deal = ?'),
   hypState: db.raw.prepare('SELECT state FROM analyst_hypotheses WHERE id = ?'),
+  hypKeyNo: db.raw.prepare("SELECT 1 FROM analyst_hypotheses WHERE key = ? AND state = 'no' LIMIT 1"),
   taxAsked: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_questions WHERE key LIKE 'tax:%' AND asked_at >= ?"),
   regAsked: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_questions WHERE key LIKE 'regbook:%' AND asked_at >= ?"),
   msgAnswered: db.raw.prepare('UPDATE analyst_questions SET state = ?, question = ?, data = ? WHERE id = ?')
@@ -445,6 +446,7 @@ async function oldCandidates(now) {
   const snap = await getPortalSnapshot().catch(() => null);
   if (!snap) return { list: [], snap: null };
   const { wsCompareOn } = await import('./ws/sync.js');
+  const { moneyReturnKey } = await import('./analystStatus.js');
   const ws = wsCompareOn();
   const out = [];
   for (const car of snap.cars || []) {
@@ -453,6 +455,10 @@ async function oldCandidates(now) {
     const what = carName(car);
     const base = { what, plate: car.plate, vehicleId: car.vehicleId || null };
     if (car.overdue && car.until) {
+      // Залог уже вернули — «вернули?» решает Аналитик по деньгам (сам или вопросом владельцу), группу не спрашиваем.
+      // Ответили «ещё в аренде» — спросим в группе, как обычно
+      const mk = moneyReturnKey(car, now);
+      if (mk && !q.hypKeyNo.get(mk)) continue;
       if (now >= nextDayNoon(car.until)) out.push({ key: `overdue:${pk}:${car.until}`, prio: 0, data: { ...base, kind: 'overdue', until: car.until } });
       continue;
     }

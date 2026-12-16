@@ -16,6 +16,7 @@ import { carSegments, statusAt, freeFromAt, isFreeBetween, mapLimit } from './ti
 import { getFleet, plateKey } from '../fleet.js';
 import { recordWsSnapshot } from '../journal/wsHistory.js';
 import { isSold, rememberSoldModels } from '../sold.js';
+import { canonPlate, hasAliases } from '../plateAlias.js';
 import * as db from '../db.js';
 
 const DAY_MS = 86400000;
@@ -117,8 +118,13 @@ export function getWsSnapshot() {
 
 /** Снимок Автопроката даже при выключенной сверке — для счётчика «Есть только в Автопрокате» у Аналитика */
 export function getWsSnapshotRaw() {
-  if (!snapshot || !snapshot.cars.some((c) => isSold(c.plate))) return snapshot;
-  return { ...snapshot, cars: snapshot.cars.filter((c) => !isSold(c.plate)) };
+  if (!snapshot) return snapshot;
+  // Номер сменили в портале после последней загрузки Автопроката — снимок сразу с новым номером
+  const renamed = hasAliases() && snapshot.cars.some((c) => canonPlate(c.plate) !== c.plate);
+  if (!renamed && !snapshot.cars.some((c) => isSold(c.plate))) return snapshot;
+  const cars = snapshot.cars.filter((c) => !isSold(c.plate))
+    .map((c) => { const plate = canonPlate(c.plate); return plate === c.plate ? c : { ...c, plate, wsPlate: c.plate }; });
+  return { ...snapshot, cars };
 }
 
 /** Для тестов: подставить снимок WS */

@@ -1892,7 +1892,8 @@ export const MIGRATIONS = [
   { version: 61, name: 'Финансы: одни и те же деньги в портале и в отчёте группы (склейка и «разные деньги»)', up: moneyTwinsTable },
   { version: 62, name: 'Неуверенность данных: цифры по дням (сумма, «не нашли оплату», ⚠, пустые поля)', up: uncertaintyHistory },
   { version: 63, name: 'Переписка: имя файла, отправленного клиенту', up: chatFileName },
-  { version: 64, name: 'Заявка: бронь отменена — вопрос ведущему «Заявка ещё нужна?»', up: bookingCancelAsk }
+  { version: 64, name: 'Заявка: бронь отменена — вопрос ведущему «Заявка ещё нужна?»', up: bookingCancelAsk },
+  { version: 65, name: 'Смена госномера: старый номер помнится и ведёт к той же машине', up: plateAliases }
 ];
 
 /**
@@ -2597,6 +2598,25 @@ function chatFileName(db) {
  */
 function bookingCancelAsk(db) {
   addColumns(db, 'request_stages', [['cancel_op', 'INTEGER'], ['cancel_at', 'TEXT'], ['cancel_reason', 'TEXT'], ['cancel_kept_at', 'TEXT']]);
+}
+
+/**
+ * Миграция 65: смена госномера (plateAlias.js). old_key — цифры старого номера: отчёты группы и
+ * Автопрокат со старым номером попадают к машине с новым. Вся история машины переписана на новый номер
+ */
+function plateAliases(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS plate_aliases (
+      old_key    TEXT PRIMARY KEY,
+      new_key    TEXT NOT NULL,
+      old_plate  TEXT NOT NULL,
+      new_plate  TEXT NOT NULL,
+      vehicle_id INTEGER,
+      at         TEXT NOT NULL,
+      by_name    TEXT
+    );
+    CREATE INDEX IF NOT EXISTS plate_aliases_new ON plate_aliases (new_key);
+  `);
 }
 
 /** Применить недостающие миграции (list — для тестов); номер — в PRAGMA user_version */

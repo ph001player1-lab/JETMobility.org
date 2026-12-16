@@ -483,6 +483,25 @@ export async function checkPhotos(now = Date.now(), { ai = {} } = {}) {
 }
 
 /**
+ * Перечитать фото одного отчёта как свежие (разовые исправления, oneOffFixes.js): фото из прохода по старым
+ * (backfill) рассортированы, но панели в них не читались — ставим их в очередь чтения; ещё не рассортированные —
+ * сортируем сейчас как новые. Читает их обычная проверка фото (в часы проверки). { photos, queued, sorted }
+ */
+export async function rereadMessagePhotos(messageId, { ai = {} } = {}) {
+  const rows = db.raw.prepare(`SELECT m.id, m.message_id, m.mime, w.ts, a.media_id AS done
+    FROM wa_media m JOIN wa_messages w ON w.id = m.message_id LEFT JOIN analyst_photo_reads a ON a.media_id = m.id
+    WHERE (m.message_id = ? OR m.report_id = ?) AND m.mime LIKE 'image/%' ORDER BY m.id`).all(String(messageId), String(messageId));
+  const queue = db.raw.prepare(`UPDATE analyst_photo_reads SET backfill = 0
+    WHERE media_id = ? AND backfill = 1 AND kind = 'dashboard' AND read_at IS NULL AND error IS NULL`);
+  let queued = 0;
+  for (const r of rows) if (r.done && queue.run(r.id).changes) queued++;
+  const fresh = rows.filter((r) => !r.done);
+  const sorted = fresh.length ? await sortBatch(fresh, false, ai) : 0;
+  marksCache = null;
+  return { photos: rows.length, queued, sorted };
+}
+
+/**
  * Ответ на просьбу «пришлите фото техпаспорта»: прочитать фото ответа сразу (без сортировки, они про эту
  * машину). Машина — та, о которой спрашивали, если на техпаспорте не другой госномер из парка.
  */

@@ -307,7 +307,8 @@
         ctx.canSetStatus() && !noStatus ? `<button type="button" class="btn btn--small btn--primary" data-vh-status="${v.id}">🔄 ${esc(t('fs.change'))}</button>` : '',
         canEdit() ? `<button type="button" class="btn btn--small" data-vh-edit="${v.id}">✏️ ${esc(t('vh.edit'))}</button>` : '',
         ctx.canEditModel() ? `<button type="button" class="btn btn--small" data-vh-model="${esc(model)}">🖼 ${esc(t('vh.photoDesc'))}</button>` : '',
-        canEdit() ? `<button type="button" class="btn btn--small" data-vh-archive="${v.id}">🗄 ${esc(t('vh.toArchive'))}</button>` : ''
+        canEdit() ? `<button type="button" class="btn btn--small" data-vh-archive="${v.id}">🗄 ${esc(t('vh.toArchive'))}</button>` : '',
+        ctx.isBoss?.() ? `<button type="button" class="btn btn--small" data-vh-plate="${v.id}">🔁 ${esc(t('vh.plateChange'))}</button>` : ''
       ].filter(Boolean);
       return buttons.length ? `<div class="vh-actions">${buttons.join('')}</div>` : '';
     }
@@ -325,14 +326,14 @@
       const wsKeys = new Set((fleet().cars || []).map((c) => keyOf(c.plate)));
       const query = String(q || '').trim().toLowerCase();
       const list = vehicles().filter((v) => !wsKeys.has(keyOf(v.plate)))
-        .filter((v) => !query || [v.plate, nameOf(v), v.brand, v.model].some((x) => String(x || '').toLowerCase().includes(query)));
+        .filter((v) => !query || [v.plate, nameOf(v), v.brand, v.model, ...(v.oldPlates || [])].some((x) => String(x || '').toLowerCase().includes(query)));
       if (!list.length) return '';
       const items = list.map((v) => `
         <article class="card car vh-card" data-vh-card="${v.id}">
           <div class="car__head">
             <div class="row__main">
               <div class="car__title">${esc(nameOf(v))}</div>
-              <div><span class="car__plate">${esc(v.plate || '—')}</span><span class="muted" style="font-size:13px">${TYPE_ICON[v.type] || ''} ${esc(v.type ? t(`type.${v.type}`) : '')}</span></div>
+              <div><span class="car__plate">${esc(v.plate || '—')}</span>${wasLine(v.id)}<span class="muted" style="font-size:13px">${TYPE_ICON[v.type] || ''} ${esc(v.type ? t(`type.${v.type}`) : '')}</span></div>
             </div>
           </div>
           <div class="vh-block">${care.block(v)}${details(v)}${actions(v)}</div>
@@ -385,7 +386,7 @@
       if (!keepMsg) st.msg = null;
       const dlg = dialogEl();
       dlg.innerHTML = d.type === 'parkings' ? parkingsView(d) : d.type === 'parking' ? parkingForm(d) : d.type === 'pkpick' ? parkingPick(d)
-        : d.type === 'check' ? checkForm(d) : d.type === 'status' ? statusForm(d) : d.kind === 'archive' ? archiveForm(d) : vehicleForm(d);
+        : d.type === 'check' ? checkForm(d) : d.type === 'status' ? statusForm(d) : d.type === 'plate' ? plateForm(d) : d.kind === 'archive' ? archiveForm(d) : vehicleForm(d);
       if (!dlg.open) dlg.showModal();
       dlg.querySelector('input:not([type=hidden]), select, textarea')?.focus();
     }
@@ -422,7 +423,60 @@
       const type = kind === 'date' ? 'date' : 'text';
       const extra = kind === 'num' ? ' inputmode="numeric"' : max ? ` maxlength="${max}"` : '';
       const list = name === 'clientModel' ? ' list="vh-models"' : name === 'brand' ? ' list="vh-brands"' : '';
+      if (name === 'plate' && v.id) {
+        // Другой госномер — кнопкой «🔁 Сменить госномер»: там история машины переходит на новый номер
+        return `<label class="field">${label}<input class="search" type="text" name="plate" value="${esc(value)}" readonly>
+          <small class="muted">${esc(t(ctx.isBoss?.() ? 'vh.plateReadonlyBoss' : 'vh.plateReadonly'))}</small></label>`;
+      }
       return `<label class="field">${label}<input class="search" type="${type}" name="${name}" value="${esc(value === null ? '' : String(value))}"${extra}${list} autocomplete="off"></label>`;
+    }
+
+    /** Прежние госномера машины (🔁 Сменить госномер): ['9534'] */
+    const oldPlates = (vehicleId) => byId(vehicleId)?.oldPlates || [];
+    const wasLine = (vehicleId) => {
+      const list = oldPlates(vehicleId);
+      return list.length ? `<span class="muted jr-small vh-was">${esc(t('vh.plateWas', { plates: list.join(', ') }))}</span>` : '';
+    };
+
+    /** 🔁 Сменить госномер (владелец и админ): табличку поменяли, машина та же */
+    function plateForm(d) {
+      const v = d.vehicle;
+      return `
+        <form class="sheet__body vh-form" data-vh-plate-form novalidate>
+          <div class="sheet__head">
+            <div><div class="muted">${esc(nameOf(v))} <span class="car__plate">${esc(v.plate)}</span></div><h2>🔁 ${esc(t('vh.plateTitle'))}</h2></div>
+            <button type="button" class="icon-btn icon-btn--plain" data-vh-close aria-label="${esc(t('vh.close'))}">×</button>
+          </div>
+          <p class="jr-small">${esc(t('vh.plateTip', { old: v.plate }))}</p>
+          <div class="vh-grid">
+            <label class="field"><span>${esc(t('vh.plateNew'))} *</span><input class="search" type="text" name="plate" maxlength="20" autocomplete="off" required></label>
+          </div>
+          <p class="muted jr-small">${esc(t('vh.plateWsHint', { old: v.plate }))}</p>
+          <div data-vh-dmsg></div>
+          <div class="vh-actions">
+            <button type="submit" class="btn btn--primary">🔁 ${esc(t('vh.plateSave'))}</button>
+            <button type="button" class="btn" data-vh-close>${esc(t('vh.cancel'))}</button>
+          </div>
+        </form>`;
+    }
+
+    async function savePlate(form) {
+      const d = st.dialog;
+      const plate = String(new FormData(form).get('plate') || '').trim();
+      st.saving = true;
+      st.msg = null;
+      refreshDialogMsg();
+      try {
+        const r = await api('/fleet/plate', { body: { id: d.vehicle.id, plate } });
+        st.saving = false;
+        closeDialog();
+        st.msg = { kind: 'ok', text: t('vh.plateDone', { old: r.oldPlate, plate: r.newPlate }) };
+        await ctx.reload();
+      } catch (err) {
+        st.saving = false;
+        st.msg = { kind: 'error', text: t({ plate_required: 'vh.err.plate', same_plate: 'vh.err.plateSame', plate_taken: 'vh.err.taken', plate_was_other: 'vh.err.plateWasOther', forbidden: 'vh.err.plateBoss' }[err.code] || 'vh.err.failed') };
+        refreshDialogMsg();
+      }
     }
 
     /** Чья машина (кабинет инвестора) и особая доля для неё — владелец и админ */
@@ -797,7 +851,7 @@
         const v = car.vehicleId ? byId(car.vehicleId) : null;
         const service = v ? [v.nextServiceDate && dm(v.nextServiceDate), v.nextServiceKm && `${num(v.nextServiceKm)} ${t('vh.km')}`].filter(Boolean).join(' · ') : '';
         return `<tr class="vh-tr${(car.problems || []).some((p) => p.level === 'error') ? ' vh-tr--error' : (car.problems || []).length ? ' vh-tr--warn' : ''}">
-          <td class="vh-col-p">${rowAlert(car)}<b class="car__plate">${esc(car.plate || '—')}</b>${car.parking ? `<div class="jr-small" title="${esc(t('pk.line', { name: car.parking.name }))}">🅿 ${esc(car.parking.name)}</div>` : ''}</td>
+          <td class="vh-col-p">${rowAlert(car)}<b class="car__plate">${esc(car.plate || '—')}</b>${car.vehicleId ? wasLine(car.vehicleId) : ''}${car.parking ? `<div class="jr-small" title="${esc(t('pk.line', { name: car.parking.name }))}">🅿 ${esc(car.parking.name)}</div>` : ''}</td>
           <td><b>${esc(car.model || car.wsModel || '—')}</b><div class="muted jr-small"><span class="vh-plate-m">${rowAlert(car)}</span><span class="car__plate vh-plate-m">${esc(car.plate || '—')}</span>${TYPE_ICON[car.type] || ''} ${esc(v ? `${v.brand} ${v.model}`.trim() : car.wsModel || '')}</div></td>
           <td><span class="pill pill--${car.status}">${esc(statusText(car))}</span><div class="muted jr-small vh-src-t">${esc(sourceText(car))}</div>
             ${car.needsCheck && canCheckCar(car) ? `<button type="button" class="btn btn--small vh-check-btn" data-vh-check="${car.vehicleId}">🔍 ${esc(t('ck.btn'))}</button>` : ''}${extendBtn(car, 'btn btn--small vh-ext-btn')}</td>
@@ -979,7 +1033,8 @@
 
     const ERR = {
       plate_required: 'vh.err.plate', type_required: 'vh.err.type', model_required: 'vh.err.model', plate_taken: 'vh.err.taken',
-      bad_number: 'vh.err.number', bad_date: 'vh.err.date', repair_until_required: 'fs.err.repairUntil', invalid_price: 'vh.err.price', invalid_date: 'vh.err.date', bad_percent: 'vh.err.percent', bad_parking: 'pk.err.parking'
+      bad_number: 'vh.err.number', bad_date: 'vh.err.date', repair_until_required: 'fs.err.repairUntil', invalid_price: 'vh.err.price', invalid_date: 'vh.err.date', bad_percent: 'vh.err.percent', bad_parking: 'pk.err.parking',
+      plate_change: 'vh.err.plateChange', plate_was_other: 'vh.err.plateWasOther'
     };
     const errText = (err) => t(ERR[err.code] || 'vh.err.failed');
 
@@ -1059,7 +1114,7 @@
 
     function onClick(event) {
       if (care.onClick(event)) return true;
-      const el = event.target.closest('[data-vh-new], [data-vh-edit], [data-vh-add-ws], [data-vh-archive], [data-vh-archive-edit], [data-vh-restore], [data-vh-delete], [data-vh-close], [data-vh-archive-box] > summary, [data-vh-view], [data-vh-onlyprob], [data-vh-onlycheck], [data-vh-check], [data-vh-extend], [data-vh-status], [data-vh-kind], [data-vh-model], [data-vh-doc], [data-vh-client], [data-vh-newdoc], [data-vh-planedit], [data-vh-planclose], [data-vh-planws], [data-vh-wsright], [data-vh-bookok], [data-vh-parkings], [data-vh-onlyext], [data-vh-pk-edit], [data-vh-pk-archive], [data-vh-pk-restore], [data-vh-pk-pick], [data-vh-pk-new]');
+      const el = event.target.closest('[data-vh-new], [data-vh-edit], [data-vh-add-ws], [data-vh-archive], [data-vh-archive-edit], [data-vh-restore], [data-vh-delete], [data-vh-close], [data-vh-archive-box] > summary, [data-vh-view], [data-vh-onlyprob], [data-vh-onlycheck], [data-vh-check], [data-vh-extend], [data-vh-status], [data-vh-kind], [data-vh-model], [data-vh-doc], [data-vh-client], [data-vh-newdoc], [data-vh-planedit], [data-vh-planclose], [data-vh-planws], [data-vh-wsright], [data-vh-bookok], [data-vh-parkings], [data-vh-onlyext], [data-vh-pk-edit], [data-vh-pk-archive], [data-vh-pk-restore], [data-vh-pk-pick], [data-vh-pk-new], [data-vh-plate]');
       if (!el) return false;
       const d = el.dataset;
       if (el.matches('summary')) { st.archiveOpen = !el.parentElement.open; return false; }
@@ -1085,6 +1140,7 @@
       if ('vhOnlyprob' in d) { st.onlyProblems = !st.onlyProblems; ctx.rerender(); return true; }
       if ('vhOnlyext' in d) { st.onlyExternal = !st.onlyExternal; ctx.rerender(); return true; }
       if ('vhParkings' in d) { st.msg = null; openParkings(); return true; }
+      if (d.vhPlate) { const v = byId(d.vhPlate); if (v) openDialog({ type: 'plate', vehicle: v }); return true; }
       if (d.vhPkPick) { openDialog({ type: 'pkpick', vehicleId: Number(d.vhPkPick) }); return true; }
       if (d.vhPkNew) { openDialog({ type: 'parking', parking: null, back: Number(d.vhPkNew) }); return true; }
       if (d.vhPkEdit) {
@@ -1184,6 +1240,8 @@
       if (planForm) { event.preventDefault(); savePlan(planForm); return true; }
       const pickForm = event.target.closest('[data-vh-pkpick-form]');
       if (pickForm) { event.preventDefault(); if (!st.saving) saveParkingPick(pickForm); return true; }
+      const plateF = event.target.closest('[data-vh-plate-form]');
+      if (plateF) { event.preventDefault(); if (!st.saving) savePlate(plateF); return true; }
       const pkForm = event.target.closest('[data-vh-pk-form]');
       if (pkForm) { event.preventDefault(); if (!st.saving) saveParkingForm(pkForm); return true; }
       const form = event.target.closest('[data-vh-form], [data-vh-archive-form], [data-vh-status-form], [data-vh-check-form]');
@@ -1220,7 +1278,7 @@
       showCards: () => { st.view = 'cards'; },
       renterLine: (car) => renterHtml(car),
       parkingLine,
-      onClick, onSubmit, onChange, canEdit, dialogOpen: () => Boolean(st.dialog),
+      onClick, onSubmit, onChange, canEdit, dialogOpen: () => Boolean(st.dialog), oldPlates, wasLine,
       /** Смена статуса из другой вкладки (CRM, договор): вид, даты, клиент заполнены; onSaved — после сохранения */
       openStatus: (vehicleId, kind = 'rent', prefill = {}, onSaved = null) => {
         const v = byId(vehicleId);
