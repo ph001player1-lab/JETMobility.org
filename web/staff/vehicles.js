@@ -703,6 +703,7 @@
           ${wsDatesBlock(car, p, i, editable && !form)}
           ${editable && !form ? `<button type="button" class="link jr-small" data-vh-planedit="${car.id}:${i}">✏️ ${esc(t(p.src === 'ws' ? 'fpl.toPortal' : 'fpl.edit'))}</button>` : ''}
           ${p.src === 'ws' && p.kind === 'reserve' && ctx.canBook?.() ? `<button type="button" class="link jr-small" data-vh-planws="${car.vehicleId}:${p.from}:${p.to}">＋ ${esc(t('fpl.toPortal'))}</button>` : ''}
+          ${p.src === 'ws' && p.kind === 'reserve' ? ctx.wsiButton?.(car.plate, p.from) || '' : ''}
           ${form}
         </li>`;
       }).join('');

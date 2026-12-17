@@ -62,6 +62,7 @@ const qq = () => Q || (Q = {
   op: db.raw.prepare('SELECT * FROM op_drafts WHERE id = ?'),
   setState: db.raw.prepare('UPDATE op_drafts SET state = ?, state_at = ?, state_by = ?, state_reason = ?, state_info = ? WHERE id = ?'),
   setForm: db.raw.prepare('UPDATE op_drafts SET form = ?, edited_at = ?, history = ? WHERE id = ?'),
+  setFormOnly: db.raw.prepare('UPDATE op_drafts SET form = ? WHERE id = ?'),
   expOfOp: db.raw.prepare('SELECT * FROM expenses WHERE op_id = ? ORDER BY id'),
   expFree: db.raw.prepare('SELECT * FROM expenses WHERE op_id IS NULL AND date >= ? AND date <= ? ORDER BY id'),
   expDel: db.raw.prepare('UPDATE expenses SET deleted_at = ?, deleted_by = ?, deleted_reason = ? WHERE id = ? AND deleted_at IS NULL'),
@@ -94,6 +95,16 @@ function bookingMoney(moves) {
   return { ins, prepaid: sum(ins), refunded: sum(back), method: ins[0]?.method || null };
 }
 
+/**
+ * Предоплата брони с учётом переноса из Автопроката: в портале денег брони нет (предоплату получили раньше,
+ * её ищут в «Финансах») — берём сумму со скриншота, пока в портал не внесут саму оплату
+ */
+function prepaidOf(b, form) {
+  if (b.ins.length) return { prepaid: b.prepaid - b.refunded, method: b.method };
+  const ws = Math.max(0, Math.round(Number(form?.wsImport?.prepaid) || 0));
+  return { prepaid: Math.max(0, ws - b.refunded), method: ws ? form.wsImport.prepaidMethod || null : null, ws: ws > 0 };
+}
+
 /** «🧮 Расчёт» брони «＋ Операция» по её номеру — для карточки брони в «Парке» и карточки заявки */
 export function bookingCalcOf(opId, staff) {
   const r = opId ? qq().op.get(Number(opId)) : null;
@@ -101,10 +112,10 @@ export function bookingCalcOf(opId, staff) {
   const form = parse(r.form, {}) || {};
   if (form.kind !== 'booking') return null;
   const ev = eventsOfOp(r.id).filter((e) => e.kind === 'reserve').pop() || null;
-  const b = bookingMoney(movesOfOp(r.id));
+  const p = prepaidOf(bookingMoney(movesOfOp(r.id)), form);
   const v = form.vehicleId ? getVehicle(form.vehicleId) : null;
   return calcForCard({ opId: r.id, form, plate: ev?.plate || v?.plate || null, from: ev?.date_from || form.bookFrom || null, to: ev?.date_to || form.bookTo || null,
-    prepaid: b.prepaid - b.refunded, method: b.method }, staff);
+    prepaid: p.prepaid, method: p.method }, staff);
 }
 
 /** Строка списка по операции «＋ Операция» (full — для карточки: всё, что она создала) */
@@ -141,10 +152,13 @@ function opItem(r, staff, full = false) {
     // Остаток: аренда + доставка + залог в батах − предоплата (залог в долларах — отдельно)
     const due = int(form.total) + (extras?.deliveryFee || 0) + (extras?.returnFee || 0) + (extras?.helmetFee ? extras.helmetFee * extras.helmets : 0)
       + (extras?.deposit && isThbDeposit(extras) ? extras.deposit : 0);
-    item.booking = { total: int(form.total), prepaid: b.prepaid, refunded: b.refunded, method: b.method, left: due ? Math.max(0, due - b.prepaid) : null, extras };
+    const p = prepaidOf(b, form);
+    item.booking = { total: int(form.total), prepaid: b.ins.length ? b.prepaid : p.prepaid, refunded: b.refunded, method: p.method, left: due ? Math.max(0, due - p.prepaid) : null, extras };
+    // Перенесена из Автопроката: метка «📥», предоплата со скриншота и что уточнить у клиента («❓»)
+    if (form.wsImport) item.booking.ws = { prepaid: p.ws ? p.prepaid : 0, ask: wsAsk(form), importId: form.wsImport.importId || null };
     // «🧮 Расчёт» — в карточке: аренда по сезонам, допы, сколько взять при доставке (комиссия — владельцу, админу, агенту)
     if (full) {
-      item.booking.calc = calcForCard({ opId: r.id, form, plate: vehicle?.plate || ev?.plate || null, from: item.from, to: item.to, prepaid: b.prepaid - b.refunded, method: b.method }, staff);
+      item.booking.calc = calcForCard({ opId: r.id, form, plate: vehicle?.plate || ev?.plate || null, from: item.from, to: item.to, prepaid: p.prepaid, method: p.method }, staff);
       item.booking.left = item.booking.calc.collect;
     }
   }
@@ -463,10 +477,13 @@ export async function opsEdit(staff, req, res) {
       // «Своя цена»: доля компании — по прайсу новых дат или техники
       if (agentCheck?.agentPrice) form.agentPrice = agentCheck.agentPrice;
     }
-    const paid = ch.paid === undefined ? null : (num(ch.paid) || 0);
+    let paid = ch.paid === undefined ? null : (num(ch.paid) || 0);
     const method = ch.payMethod === undefined ? undefined : (PAY_METHODS.includes(ch.payMethod) ? ch.payMethod : null);
     const b = bookingMoney(moves);
-    const prepaid = paid === null ? b.prepaid : paid;
+    // Бронь из Автопроката: предоплата со скриншота (денег в портале нет). Та же сумма в форме — не новые деньги
+    const wsPaid = form.wsImport && !b.ins.length ? prepaidOf(b, form).prepaid : null;
+    if (wsPaid !== null && paid === wsPaid) paid = null;
+    const prepaid = paid === null ? (wsPaid ?? b.prepaid) : paid;
     // Предоплата может покрыть и доставку, и залог в батах — не больше всей суммы брони
     const exNow = bookingExtras({ ...form, ...Object.fromEntries(EXTRA_FIELDS.filter((k) => ch[k] !== undefined).map((k) => [k, ch[k]])) }) || {};
     const due = (total || 0) + (exNow.deliveryFee || 0) + (exNow.returnFee || 0) + (exNow.helmetFee ? exNow.helmetFee * exNow.helmets : 0) + (exNow.deposit && isThbDeposit(exNow) ? exNow.deposit : 0);
@@ -505,6 +522,13 @@ export async function opsEdit(staff, req, res) {
     for (const k of EXTRA_FIELDS) if (ch[k] !== undefined) extrasForm[k] = ch[k];
     const extras = bookingExtras(extrasForm);
     what.push(...extrasDiff(extrasBefore, extras));
+    // Бронь из Автопроката: уточнили и поменяли — «❓ уточнить» по этому пункту снимается
+    if (form.wsImport && Array.isArray(form.wsImport.ask)) {
+      const changed = (keys) => keys.some((k) => ch[k] !== undefined && String(ch[k] ?? '') !== String(form[k] ?? ''));
+      const done = new Set([...(changed(['handover', 'deliveryAddress', 'deliveryTime']) ? ['place'] : []), ...(changed(['helmets', 'helmetMode']) ? ['helmets'] : []),
+        ...(ch.clientPay ? ['pay'] : [])]);
+      form.wsImport.ask = form.wsImport.ask.filter((x) => !done.has(x));
+    }
     for (const k of EXTRA_FIELDS) if (ch[k] !== undefined) form[k] = ch[k] === null ? '' : String(ch[k]);
     // Предоплату убрали (0) или причины ещё нет — «оплатит при получении»; другую причину (друг, торг) не трогаем
     if (paid === 0 && (b.prepaid > 0 || !form.prepayReason)) form.prepayReason = 'onsite';
@@ -574,10 +598,11 @@ export function activeBookings(vehicleId = null) {
     const ev = eventsOfOp(r.id).find((e) => !e.undone_at && e.kind === 'reserve');
     if (!ev || (ev.date_to && ev.date_to < today) || (key && keyOf(ev.plate) !== key)) continue;
     const v = vehicleByPlate(ev.plate);
-    const b = bookingMoney(movesOfOp(r.id));
+    const p = prepaidOf(bookingMoney(movesOfOp(r.id)), form);
     out.push({
       opId: r.id, vehicleId: v?.id || null, plate: ev.plate, vehicle: nameOf(v), from: ev.date_from, to: ev.date_to,
-      clientName: ev.client_name || '', clientPhone: ev.client_phone || '', total: int(form.total), prepaid: b.prepaid - b.refunded, method: b.method,
+      clientName: ev.client_name || '', clientPhone: ev.client_phone || '', total: int(form.total), prepaid: p.prepaid, method: p.method,
+      ...(form.wsImport ? { ws: { ask: wsAsk(form) } } : {}),
       // Прайс на день брони (снимок): поменяли цены позже — при выдаче цена брони, а не новый прайс
       listTotal: int(form.priceSnap?.total) || null, priceAt: form.priceSnap?.at || null,
       // Документы клиента из брони (паспорт, права) — договор при выдаче заполнится сам
@@ -588,6 +613,40 @@ export function activeBookings(vehicleId = null) {
     });
   }
   return out.sort((a, b) => String(a.from).localeCompare(String(b.from)));
+}
+
+/** Что уточнить у клиента по брони из Автопроката: place — место и время, helmets — шлемы, pay — как заплатит */
+export const wsAsk = (form) => (Array.isArray(form?.wsImport?.ask) ? form.wsImport.ask.filter((x) => ['place', 'helmets', 'pay'].includes(x)) : []);
+
+/**
+ * Отменить бронь «＋ Операция» тихо — без отчёта в группу и без возврата денег (их в брони нет):
+ * «Отменить» у переноса из Автопроката (Аналитик поставил бронь, человек не согласен). true — отменили
+ */
+export function cancelOpQuietly(opId, staff, reason) {
+  const r = qq().op.get(Number(opId) || 0);
+  if (!r || r.status !== 'done' || (r.state && r.state !== 'issued')) return false;
+  if (r.state === 'issued') throw new HttpError(409, 'booking_issued');
+  for (const e of eventsOfOp(r.id).filter((x) => !x.undone_at)) statusCall(() => undoEvent(e.id, staff));
+  for (const m of movesOfOp(r.id)) if (live(m)) cancelMove(m.id, staff, reason);
+  dropBookingDiscount(r.id);
+  dropPrepayReview(r.id);
+  qq().setState.run('cancelled', new Date().toISOString(), who(staff), reason, JSON.stringify({ quiet: true }), r.id);
+  invalidateFleet();
+  console.log(`Operation op${r.id} cancelled quietly by ${staff.email}: ${reason}`);
+  return true;
+}
+
+/** Убрать «❓ уточнить» у брони из Автопроката (уточнили у клиента): what — один пункт или все */
+export function clearWsAsk(opId, what, staff) {
+  const r = qq().op.get(Number(opId) || 0);
+  if (!r || r.status !== 'done') throw new HttpError(404, 'not_found');
+  const form = parse(r.form, {}) || {};
+  if (!form.wsImport) throw new HttpError(409, 'not_imported');
+  const before = wsAsk(form);
+  form.wsImport.ask = what ? before.filter((x) => x !== what) : [];
+  form.wsImport.askDone = { at: new Date().toISOString(), by: who(staff) };
+  qq().setFormOnly.run(JSON.stringify(form), r.id);
+  return form.wsImport.ask;
 }
 
 export const bookingForContract = (opId) => activeBookings().find((b) => b.opId === Number(opId)) || null;

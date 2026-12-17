@@ -198,6 +198,10 @@
       if (x.kind === 'return' && x.late) return ['↩️', t('home.in.lateReturn', { age: age(x.lateMin) }), [t('home.in.wasAt', { time: hh(x.at) }), car(x), x.client].filter(Boolean).join(' · '), true];
       if (x.kind === 'return') return ['↩️', `${timeOf(x)} · ${kindWord(x)}`, [car(x), x.client].filter(Boolean).join(' · '), false];
       if (x.kind === 'repair') return ['🔧', t('home.in.repair'), car(x), false];
+      // Бронь перенесена из Автопроката: уточнить у клиента место и шлемы (сами клиенту не пишем)
+      if (x.kind === 'ws_ask') {
+        return ['❓', t('home.in.wsAsk'), [car(x), dates(x.from, x.to), x.client, (x.ask || []).map((a) => t(`wsi.ask.${a}`)).join(', ')].filter(Boolean).join(' · '), true];
+      }
       return ['•', x.title || '', x.detail || '', false];
     }
     function inbox(d) {
@@ -394,6 +398,7 @@
       if (x.kind === 'task') return ctx.setTab('requests');
       if (x.kind === 'error' && x.target) return ctx.openTarget(x.target);
       if ((x.kind === 'pickup' || x.kind === 'return') && x.dealCard?.id) return ctx.openDeal(x.dealCard.id);
+      if (x.kind === 'ws_ask' && x.opId && ctx.openOpsCard) return ctx.openOpsCard(x.opId);
       if (x.plate) return ctx.openVehicle(x.plate);
       return null;
     }

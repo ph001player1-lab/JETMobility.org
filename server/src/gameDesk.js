@@ -40,6 +40,7 @@ import { botChatsActive } from './gameLive.js';
 import { dealAt } from './deals.js';
 import { layoutsFor, saveMyLayout, saveRoleLayout } from './gameLayout.js';
 import { courierTasks } from './courierTasks.js';
+import { wsAskItems } from './wsImport.js';
 
 const BKK = 7 * 3600000;
 const DAY = 86400000;
@@ -420,6 +421,8 @@ async function managerDesk(staff, ctx) {
       ...checkItems(cars, now, { can: canFixDeals(staff), clients: withClients }),
       // Ошибки отдела продаж (сервис, сайт и IT разбирают другие — решение владельца)
       ...errorItems(problems.filter((p) => p.category === 'sales')),
+      // Бронь перенесли из Автопроката, а места выдачи или шлемов не было — уточнить у клиента за 2 дня до выдачи
+      ...(await safe('wsAsk', () => wsAskItems(now, withClients), [])).map((x) => ({ ...x, model: x.vehicle })),
       ...soonItems(plan, now)
     ],
     panel: {

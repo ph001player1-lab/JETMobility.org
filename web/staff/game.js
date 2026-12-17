@@ -4998,6 +4998,10 @@ function inboxText(x) {
   if (x.kind === 'return' && x.late) return ['↩️', '#d6453d', `${trRu('Возврат опаздывает')}${dealNo(x)} · ${ageStr(x.lateMin)}`, `${trRu('был в')} ${hhmm(x.at)} · ${car}${x.client ? ` · ${x.client}` : ''}`];
   if (x.kind === 'return') return ['↩️', '#2f6fd0', `${hhmm(x.at)} · ${trRu('возврат')}${dealNo(x)}`, `${car}${x.client ? ` · ${x.client}` : ''}`];
   if (x.kind === 'repair') return ['🔧', '#e57a1e', trRu('Нужен ремонт'), car];
+  if (x.kind === 'ws_ask') {
+    const what = (x.ask || []).map((a) => trRu(a === 'helmets' ? 'шлемы' : 'место выдачи')).join(', ');
+    return ['❓', '#e5a50a', `${trRu('Уточнить у клиента')}: ${what}`, `${car}${x.from ? ` · ${dmShort(x.from)}${x.to ? `–${dmShort(x.to)}` : ''}` : ''}${x.client ? ` · ${x.client}` : ''}`];
+  }
   if (x.code === 'no_role') return ['ℹ️', '#8b9097', trRu('Ваша роль ещё не настроена для игры'), trRu('Попросите админа указать её в «Доступах»')];
   if (x.code === 'accrued') return ['＋', '#3ccf6e', `${trRu('Начислено')} ${money(x.sum)}`, x.what || ''];
   if (x.code === 'leads') return ['📈', '#ff8547', trRu('Новые заявки по вашей ссылке'), `${x.n} ${trRu('сегодня')}`];

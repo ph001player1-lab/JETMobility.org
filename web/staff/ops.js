@@ -151,6 +151,7 @@
         ${line(t('ops.by'), esc(c.by || '—'))}
         ${line(t('ops.vehicle'), v ? esc(`${v.name || ''} #${v.plate}`.trim()) : c.plates.length ? esc(c.plates.map((p) => `#${p}`).join(', ')) : '')}
         ${line(t('ops.client'), esc(c.client))}
+        ${b?.ws ? wsLines(c, b.ws) : ''}
         ${line(t('ops.dates'), c.from && c.to ? esc(`${dmy(c.from)} – ${dmy(c.to)}`) : c.to ? esc(`→ ${dmy(c.to)}`) : '')}
         ${b && !b.calc ? line(t('ops.bTotal'), b.total ? esc(money(b.total)) : '—') : ''}
         ${b && !b.calc ? line(t('ops.bPrepaid'), `${esc(money(b.prepaid))}${b.method ? ` · ${esc(t(`op.pay.${b.method}`))}` : ''}`) : ''}
@@ -162,6 +163,17 @@
         ${c.state === 'cancelled' ? `<p class="ops-cancelled">✕ ${esc(t('ops.cancelledBy', { by: c.stateBy || '—', at: ctx.dateTime(c.stateAt) }))}${c.stateReason ? ` — «${esc(c.stateReason)}»` : ''}
           ${info.mode ? `<br>${esc(t(`ops.refund.done.${info.mode}`, { back: money(info.returned || 0), kept: money(info.kept || 0) }))}` : ''}</p>` : ''}
         ${c.state === 'issued' ? `<p class="ops-issued">🔑 ${esc(t('ops.issuedBy', { no: info.number || '' }))}</p>` : ''}`;
+    }
+
+    /**
+     * Бронь перенесена из Автопроката по скриншоту: пометка и что уточнить у клиента
+     * (место, шлемы) — «✓ Уточнили» снимает пункт. Клиенту сами ничего не пишем.
+     */
+    function wsLines(c, ws) {
+      const ask = c.state === 'cancelled' ? [] : ws.ask || [];
+      const rows = ask.map((k) => `<div class="ops-ws__ask">❓ ${esc(t(`wsi.ask.${k}`))}
+        <button type="button" class="link jr-small" data-ops-wsasked="${esc(k)}">✓ ${esc(t('ops.wsAsked'))}</button></div>`).join('');
+      return line('📥', `${esc(t('ops.fromWs'))}${rows ? `<div class="ops-ws">${esc(t('ops.wsAskLead'))}${rows}</div>` : ''}`);
     }
 
     const CUR_SIGN = { USD: '$', EUR: '€', RUB: '₽' };
@@ -351,6 +363,12 @@
       if (mode) { st.mode = mode.dataset.opsMode; st.msg = null; st.editCat = null; renderCard(); return; }
       const doc = el.closest('[data-ops-doc]');
       if (doc) { dlg.close(); ctx.openContract(Number(doc.dataset.opsDoc)); return; }
+      const asked = el.closest('[data-ops-wsasked]');
+      if (asked) {
+        const opId = Number(String(st.card.id).replace(/^op/, ''));
+        act(() => api('/wsimport/asked', { body: { opId, what: asked.dataset.opsWsasked } }), t('ops.wsAskedOk'));
+        return;
+      }
       if (el.closest('[data-ops-issue]')) {
         const c = st.card;
         const opId = Number(String(c.id).replace(/^op/, ''));

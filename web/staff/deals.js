@@ -228,7 +228,8 @@
         <span class="dl-row__main"><b>${esc(tr('ТО по плану'))}</b><span class="dl-row__sub">${esc([d(data.plan.from), data.plan.km ? `${data.plan.km} km` : ''].filter(Boolean).join(' · '))}</span>${planBtn}</span></div>` : '';
       const ws = data.wsOnly.map((w) => `<div class="dl-row dl-row--ws"><span class="dl-ic">🗂</span>
         <span class="dl-row__main"><b>${esc(tr('Только в Автопрокате'))}: ${esc(ctx.statusName(w.kind))}</b><span class="dl-row__sub">${esc(`${d(w.from)} → ${d(w.to)}`)} · ${esc(tr('в портале на эти дни ничего'))}</span>
-        ${w.kind === 'reserve' && ctx.canBook?.() ? `<button type="button" class="link jr-small" data-vh-planws="${data.vehicleId}:${w.from}:${w.to}">＋ ${esc(tr('Внести бронь в портал'))}</button>` : ''}</span></div>`).join('');
+        ${w.kind === 'reserve' && ctx.canBook?.() ? `<button type="button" class="link jr-small" data-vh-planws="${data.vehicleId}:${w.from}:${w.to}">＋ ${esc(tr('Внести бронь в портал'))}</button>` : ''}
+        ${w.kind === 'reserve' ? ctx.wsiButton?.(data.plate, w.from) || '' : ''}</span></div>`).join('');
       const showAll = st.more.has(data.vehicleId);
       const past = showAll ? groups.past : groups.past.slice(0, PAST_SHOWN);
       const block = (title, html) => (html ? `<div class="dl-grp">${esc(title)}</div>${html}` : '');

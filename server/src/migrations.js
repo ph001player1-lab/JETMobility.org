@@ -1894,7 +1894,8 @@ export const MIGRATIONS = [
   { version: 63, name: 'Переписка: имя файла, отправленного клиенту', up: chatFileName },
   { version: 64, name: 'Заявка: бронь отменена — вопрос ведущему «Заявка ещё нужна?»', up: bookingCancelAsk },
   { version: 65, name: 'Смена госномера: старый номер помнится и ведёт к той же машине', up: plateAliases },
-  { version: 66, name: 'Отмена брони с причиной («Клиент пропал» и др.) — для любой брони, и из отчёта группы', up: bookingCancels }
+  { version: 66, name: 'Отмена брони с причиной («Клиент пропал» и др.) — для любой брони, и из отчёта группы', up: bookingCancels },
+  { version: 67, name: 'Перенос броней из Автопроката по скриншотам', up: wsImports }
 ];
 
 /**
@@ -2648,6 +2649,53 @@ function bookingCancels(db) {
       at           TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS booking_cancels_crm ON booking_cancels (crm_id, reason);
+  `);
+}
+
+/**
+ * Миграция 67: перенос броней из Автопроката (решение владельца 17.12). Скриншот «Редактор брони» —
+ * ws_import_shots (kind: booking — сама бронь, payments — вкладка «Оплаты», other — не то);
+ * ws_imports — бронь Автопроката, которую переносим: sig — её подпись в списке «только в Автопрокате»
+ * (госномер|wsonly|с|по), state: reading / check (спросить человека) / done (бронь портала op_id) /
+ * undone (отменили) / exists (в портале уже есть) / dropped (удалили); data — прочитанное со скриншота,
+ * ask — что уточнить у клиента (место, шлемы, оплата), siblings — те же даты у других машин
+ */
+function wsImports(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ws_imports (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      at           TEXT NOT NULL,
+      by_email     TEXT,
+      by_name      TEXT,
+      plate        TEXT,
+      plate_key    TEXT,
+      sig          TEXT,
+      ws_from      TEXT,
+      ws_to        TEXT,
+      state        TEXT NOT NULL DEFAULT 'reading',
+      why          TEXT,
+      data         TEXT,
+      op_id        INTEGER,
+      action_id    INTEGER,
+      parent_id    INTEGER,
+      updated_at   TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ws_imports_sig ON ws_imports (sig);
+    CREATE INDEX IF NOT EXISTS ws_imports_op ON ws_imports (op_id);
+    CREATE TABLE IF NOT EXISTS ws_import_shots (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      import_id    INTEGER,
+      file         TEXT NOT NULL,
+      kind         TEXT,
+      state        TEXT NOT NULL DEFAULT 'reading',
+      data         TEXT,
+      error        TEXT,
+      by_email     TEXT,
+      by_name      TEXT,
+      sig          TEXT,
+      at           TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ws_import_shots_import ON ws_import_shots (import_id);
   `);
 }
 

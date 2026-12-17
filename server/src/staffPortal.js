@@ -148,6 +148,7 @@ import { analystRoute, analystApplyRoute, analystUndoRoute, analystDecideRoute, 
 import { analystNotes } from './analystOverview.js';
 import { analystExplainRoute, analystCheckRoute } from './analystReason.js';
 import { analystEvidenceRoute } from './analystEvidence.js';
+import { wsImportList, wsImportShot, wsImportShotGet, wsImportAct, wsImportAsked } from './wsImport.js';
 import { uncertaintyRoute, uncertaintyShort } from './uncertainty.js';
 import { teamJournalRoute } from './teamJournal.js';
 import { teamMetricsRoute, teamMetricsUnitRoute } from './teamMetrics.js';
@@ -2030,6 +2031,12 @@ const ROUTES = {
   // 🔎 Аналитик ⑦ — владелец и админ (проверка в analyst.js)
   'GET /api/staff/analyst': signedIn(analystRoute),
   'GET /api/staff/analyst/evidence': signedIn(analystEvidenceRoute),
+  // «📥 Перенос из Автопроката»: брони только в Автопрокате → скриншот → бронь портала (wsImport.js)
+  'GET /api/staff/wsimport': signedIn(wsImportList),
+  'POST /api/staff/wsimport/shot': signedIn(wsImportShot),
+  'GET /api/staff/wsimport/shot': signedIn(wsImportShotGet),
+  'POST /api/staff/wsimport/act': signedIn(wsImportAct),
+  'POST /api/staff/wsimport/asked': signedIn(wsImportAsked),
   'GET /api/staff/uncertainty': signedIn(uncertaintyRoute),
   'GET /api/staff/analyst/action': signedIn(analystActionRoute),
   'POST /api/staff/analyst/apply': signedIn(analystApplyRoute),

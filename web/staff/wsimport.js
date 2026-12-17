@@ -1,0 +1,302 @@
+/* «📥 Перенос из Автопроката» — брони, которые есть только в Автопрокате, переносим в портал по скриншоту.
+ *
+ * Где: блок во вкладке «🔎 Аналитик» (все брони) и окно из карточки машины («📷 По скриншоту» у строки
+ * «Только в Автопрокате»). Скриншот «Редактор брони» (и, если есть, вкладки «Оплаты») — вставить
+ * Ctrl+V, перетащить или выбрать файл; можно несколько сразу. ИИ Аналитика читает, сверяет госномер и
+ * даты и ставит бронь сам (без отчёта в группу и без новых денег) или просит «Проверить».
+ * Переносить могут владелец, админ и менеджеры. Сервер: server/src/wsImport.js (/api/staff/wsimport…).
+ */
+(function () {
+  'use strict';
+
+  const POLL_MS = 3000;
+  const STATE_ICON = { reading: '⏳', check: '❓', done: '✅', undone: '↩️', exists: 'ℹ️', dropped: '🗑' };
+
+  function create(ctx) {
+    const { api, t, esc } = ctx;
+    const st = { data: null, loading: false, failed: false, plate: '', sig: null, msg: null, busy: '', timer: null, uploading: 0 };
+    const num = (n) => Number(n || 0).toLocaleString(ctx.locale());
+    const day = (d) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}` : '…');
+    const money = (n, cur) => (!n ? '—' : !cur || cur === 'THB' ? `${num(n)} ฿` : `${num(n)} ${cur}`);
+    const tOr = (key, fallback, vars) => { const v = t(key, vars); return v === key ? fallback : v; };
+
+    /* ------------------------------------------------------------ Данные */
+
+    async function load() {
+      if (st.loading) return;
+      st.loading = true;
+      try {
+        st.data = await api(`/wsimport${st.plate ? `?plate=${encodeURIComponent(st.plate)}` : ''}`);
+        st.failed = false;
+        // Переносы, которые были до открытия страницы; новые показываем сверху в «Только что»
+        if (!st.known) st.known = new Set((st.data.imports || []).map((x) => x.id));
+        // «Загружено, Аналитик читает» — снять, когда всё прочитано
+        if (st.msg && !st.msg.error && !st.data.reading && !st.uploading) st.msg = null;
+      } catch {
+        st.failed = true;
+      }
+      st.loading = false;
+      paint();
+      clearTimeout(st.timer);
+      // Скриншот читается (10–30 с) — обновлять, пока не прочитан
+      if (st.data?.reading || st.uploading) st.timer = setTimeout(() => { if (shown()) load(); }, POLL_MS);
+    }
+    const shown = () => Boolean(document.getElementById('wsi-block') || document.getElementById('wsi-modal')?.open);
+
+    /* ------------------------------------------------------------ Вид */
+
+    /** Блок во вкладке «🔎 Аналитик» */
+    function block() {
+      if (!st.data && !st.loading && !st.plate) setTimeout(load, 0);
+      return `<section class="card wsi" id="wsi-block">${inner()}</section>`;
+    }
+    function paint() {
+      const el = document.getElementById('wsi-block');
+      if (el && !st.plate) el.innerHTML = inner();
+      const dlg = document.getElementById('wsi-modal');
+      if (dlg?.open) dlg.querySelector('.wsi-m')?.replaceChildren(...frag(inner()));
+    }
+    const frag = (html) => { const tpl = document.createElement('template'); tpl.innerHTML = html; return [...tpl.content.childNodes]; };
+
+    function inner() {
+      const d = st.data;
+      const head = `<h3>📥 ${esc(t('wsi.title'))}${d?.rows?.length ? ` <span class="wsi-n">${d.rows.length}</span>` : ''}</h3>`;
+      if (st.failed) return `${head}<p class="empty">${esc(t('app.loadFailed'))}</p>`;
+      if (!d) return `${head}<p class="muted">${esc(t('app.loading'))}</p>`;
+      const msg = st.msg ? `<p class="md-status${st.msg.error ? ' is-error' : ''}" role="status">${esc(st.msg.text)}</p>` : '';
+      const open = d.imports.filter((x) => ['reading', 'check', 'exists'].includes(x.state));
+      const finished = d.imports.filter((x) => ['done', 'undone'].includes(x.state));
+      // Сверху: перенесённые при вас и те, где ждём ответа «тот же клиент?»
+      const fresh = finished.filter((x) => !st.plate && (!st.known?.has(x.id) || (x.state === 'done' && x.siblings?.length && !x.same)));
+      const done = finished.filter((x) => !fresh.includes(x));
+      const loose = (d.shots || []).filter((s) => !st.plate);
+      return `${head}
+        <p class="muted jr-small">${esc(t('wsi.lead'))}</p>
+        ${drop()}${msg}
+        ${loose.length ? `<ul class="wsi-list">${loose.map(shotRow).join('')}</ul>` : ''}
+        ${open.length ? `<h4>❓ ${esc(t('wsi.check'))}</h4><ul class="wsi-list">${open.map(impCard).join('')}</ul>` : ''}
+        ${fresh.length ? `<h4>✅ ${esc(t('wsi.recent'))}</h4><ul class="wsi-list">${fresh.map(impCard).join('')}</ul>` : ''}
+        ${d.rows.length ? `<h4>🗂 ${esc(t('wsi.wsOnly', { n: d.rows.length }))}</h4><ul class="wsi-list">${d.rows.map(wsRow).join('')}</ul>`
+          : `<p class="ok-line">✅ ${esc(t('wsi.none'))}</p>`}
+        ${done.length ? `<details class="wsi-done"${st.plate ? ' open' : ''}><summary>✅ ${esc(t('wsi.done', { n: done.length }))}</summary><ul class="wsi-list">${done.map(impCard).join('')}</ul></details>` : ''}`;
+    }
+
+    function drop() {
+      const busy = st.uploading ? ` · ⏳ ${esc(t('wsi.uploading', { n: st.uploading }))}` : '';
+      const target = st.sig ? `<small class="wsi-drop__for">${esc(t('wsi.for', { what: rowName(st.data?.rows?.find((r) => r.sig === st.sig)) }))}</small>` : '';
+      return `<div class="wsi-drop" data-wsi-drop tabindex="0">
+        <span>📷 ${esc(t('wsi.drop'))}${busy}</span>${target}
+        <button type="button" class="btn btn--small" data-wsi-pick>${esc(t('wsi.pick'))}</button>
+        <input type="file" accept="image/*" multiple hidden data-wsi-file>
+      </div>`;
+    }
+    const rowName = (r) => (r ? `${r.model || ''} #${r.plate} · ${day(r.from)}–${r.to ? day(r.to) : '…'}` : '');
+
+    /** Бронь только в Автопрокате: машина, даты, перенос (если начат) и «📷 Скриншот» */
+    function wsRow(r) {
+      const imp = r.import;
+      const state = imp ? `<span class="wsi-st wsi-st--${imp.state}">${STATE_ICON[imp.state] || ''} ${esc(t(`wsi.st.${imp.state}`))}</span>` : '';
+      const on = st.sig === r.sig;
+      return `<li class="wsi-row${on ? ' is-on' : ''}">
+        <span class="wsi-row__main"><b>${esc(r.model || '—')} #${esc(r.plate)}</b>
+          <small>${esc(day(r.from))} → ${r.to ? esc(day(r.to)) : esc(t('wsi.open', { day: day(r.seen) }))}</small></span>
+        ${state}
+        <button type="button" class="btn btn--small${on ? ' btn--primary' : ''}" data-wsi-for="${esc(r.sig)}">📷 ${esc(t(on ? 'wsi.forOn' : 'wsi.shot'))}</button>
+      </li>`;
+    }
+
+    /** Скриншот, который ни к чему не привязан: читается или не получился */
+    function shotRow(s) {
+      const text = s.state === 'reading' ? `⏳ ${t('wsi.reading')}` : `⚠️ ${tOr(`wsi.err.${s.error}`, t('wsi.err.other'), { e: s.error })}`;
+      return `<li class="wsi-row wsi-row--shot">${thumb(s.id)}<span class="wsi-row__main"><b>${esc(text)}</b><small>${esc(s.by || '')}</small></span>
+        ${s.state === 'reading' ? '' : `<button type="button" class="btn btn--small" data-wsi-dropshot="${s.id}">🗑 ${esc(t('wsi.del'))}</button>`}</li>`;
+    }
+    // Нажатие на миниатюру — общий просмотр фото портала (img[data-zoom])
+    const thumb = (id) => `<span class="wsi-thumb"><img src="${ctx.apiBase}/wsimport/shot?id=${id}" alt="" loading="lazy" data-zoom></span>`;
+
+    /** Перенос: что прочитано со скриншота, что сделано, что уточнить, кнопки */
+    function impCard(x) {
+      const s = x.shot;
+      const why = x.why ? ` · ${tOr(`wsi.why.${x.why}`, x.why)}` : '';
+      const who = x.analyst ? `🔎 ${t('wsi.byAnalyst')}` : x.by;
+      const head = `<span class="wsi-st wsi-st--${x.state}">${STATE_ICON[x.state] || ''} ${esc(t(`wsi.st.${x.state}`))}${esc(why)}</span>`;
+      const lines = [
+        s.client || s.phone ? `👤 ${[s.client, s.phone].filter(Boolean).join(' · ')}` : '',
+        `📅 ${day(s.start)} ${s.startTime || ''} → ${day(s.end)} ${s.endTime || ''}${s.days ? ` · ${t('wsi.days', { n: s.days })}` : ''}`,
+        s.perDay ? `🧮 ${s.tariff ? `${s.tariff}: ` : ''}${num(s.perDay)} × ${s.days} = ${money(s.rent || s.perDay * s.days)}` : s.total ? `🧮 ${money(s.total)}` : '',
+        s.deposit ? `🔒 ${t('wsi.deposit')}: ${money(s.deposit, s.depositCurrency)}` : '',
+        s.extras.length ? `➕ ${s.extras.map((e) => `${e.name}${e.qty > 1 ? ` ×${e.qty}` : ''}${e.thb ? ` ${money(e.thb)}` : ''}`).join(', ')}` : '',
+        s.issuePlace ? `📍 ${s.issuePlace}` : ''
+      ].filter(Boolean);
+      const pay = x.prepaid?.amount ? `<p class="jr-small">💰 ${esc(t('wsi.prepaid', { sum: money(x.prepaid.amount) }))} · ${esc(x.prepaid.found
+        ? t(x.prepaid.found.src === 'group' ? 'wsi.payGroup' : 'wsi.payPortal', { text: x.prepaid.found.text })
+        : x.state === 'done' ? t('wsi.payAsk') : t('wsi.payLater'))}</p>` : '';
+      const place = x.placeFrom && x.placeFrom !== 'ws'
+        ? `<p class="jr-small">📍 ${esc(t(x.placeFrom === 'chat' ? 'wsi.placeChat' : 'wsi.placeGroup'))}${x.placeQuote ? `: «${esc(x.placeQuote)}»` : ''}</p>` : '';
+      const ask = x.state === 'done' && x.ask.length ? `<p class="wsi-ask">❓ ${esc(t('wsi.ask', { list: x.ask.map((a) => t(`wsi.ask.${a}`)).join(', ') }))}</p>` : '';
+      const sibs = x.siblings.length && !x.same ? `<div class="wsi-same"><p>🚗 ${esc(t('wsi.same', { list: x.siblings.map((y) => `${y.model || ''} #${y.plate}`).join(', ') }))}</p>
+          <button type="button" class="btn btn--small btn--primary" data-wsi-same="${x.id}:yes">✓ ${esc(t('wsi.sameYes'))}</button>
+          <button type="button" class="btn btn--small" data-wsi-same="${x.id}:no">${esc(t('wsi.sameNo'))}</button></div>`
+        : x.same ? `<p class="jr-small muted">🚗 ${esc(t(x.same.answer === 'yes' ? 'wsi.sameDone' : 'wsi.sameSkip', { by: x.same.by || '' }))}</p>`
+        : x.parent ? `<p class="jr-small muted">🚗 ${esc(t('wsi.sameOf', { plate: st.data?.imports?.find((y) => y.id === x.parent)?.plate || '—' }))}</p>` : '';
+      const dis = st.busy ? ' disabled' : '';
+      const btns = [
+        x.state === 'check' && x.why !== 'no_client' && x.why !== 'no_car' && x.why !== 'no_dates'
+          ? `<button type="button" class="btn btn--small btn--primary" data-wsi-act="apply:${x.id}"${dis}>✅ ${esc(t('wsi.apply'))}</button>` : '',
+        ['check', 'exists'].includes(x.state) ? `<button type="button" class="btn btn--small" data-wsi-act="drop:${x.id}"${dis}>🗑 ${esc(t('wsi.del'))}</button>` : '',
+        x.state === 'done' && x.opState !== 'issued' && x.opState !== 'cancelled' ? `<button type="button" class="btn btn--small" data-wsi-act="undo:${x.id}"${dis}>↩️ ${esc(t('wsi.undo'))}</button>` : '',
+        x.opId && ctx.openOpsCard ? `<button type="button" class="link jr-small" data-wsi-op="${x.opId}">📅 ${esc(t('wsi.openBooking'))}</button>` : '',
+        `<button type="button" class="link jr-small" data-wsi-car="${esc(x.plate)}">🚗 #${esc(x.plate)}</button>`
+      ].filter(Boolean).join(' ');
+      return `<li class="wsi-imp wsi-imp--${x.state}">
+        <div class="wsi-imp__head">${head}<small class="muted">${esc(who || '')} · ${esc(when(x.at))}</small></div>
+        <div class="wsi-imp__body">
+          <div class="wsi-thumbs">${x.shots.map((s2) => thumb(s2.id)).join('')}</div>
+          <div><b>${esc(s.model || '')} #${esc(x.plate || s.plate || '—')}</b>${lines.map((l) => `<div class="jr-small">${esc(l)}</div>`).join('')}</div>
+        </div>
+        ${pay}${place}${ask}${sibs}
+        <div class="wsi-btns">${btns}</div>
+      </li>`;
+    }
+    const when = (iso) => (iso ? new Date(iso).toLocaleString(ctx.locale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' }) : '');
+
+    /* ------------------------------------------------------------ Окно (карточка машины) */
+
+    function modalEl() {
+      let dlg = document.getElementById('wsi-modal');
+      if (dlg) return dlg;
+      dlg = document.createElement('dialog');
+      dlg.id = 'wsi-modal';
+      dlg.className = 'sheet wsi-modal';
+      dlg.addEventListener('close', () => {
+        const changed = st.changed;
+        st.plate = '';
+        st.sig = null;
+        st.msg = null;
+        st.changed = false;
+        st.data = null;
+        if (changed) ctx.afterChange?.();
+        if (document.getElementById('wsi-block')) load();
+      });
+      document.body.appendChild(dlg);
+      return dlg;
+    }
+    /** Окно по одной машине; from — день начала брони Автопроката, к которой сразу привязывать скриншот */
+    function open(plate, from = '') {
+      const dlg = modalEl();
+      st.plate = String(plate || '');
+      st.sig = null;
+      st.msg = null;
+      st.data = null;
+      dlg.innerHTML = `<div class="sheet__body">
+        <div class="sheet__head"><h2>📥 ${esc(t('wsi.title'))}</h2><button type="button" class="icon-btn icon-btn--plain" data-wsi-close aria-label="${esc(t('vh.close'))}">×</button></div>
+        <div class="wsi wsi-m">${inner()}</div></div>`;
+      if (!dlg.open) dlg.showModal();
+      load().then(() => {
+        // Нажали у одной брони (или она у машины одна) — скриншот сразу к ней
+        const rows = st.data?.rows || [];
+        const row = rows.find((r) => from && r.from === from) || (rows.length === 1 ? rows[0] : null);
+        if (row) { st.sig = row.sig; paint(); }
+      });
+    }
+
+    /* ------------------------------------------------------------ Загрузка скриншотов */
+
+    async function upload(files) {
+      const list = [...files].filter((f) => f && /^image\//.test(f.type));
+      if (!list.length) return;
+      st.msg = null;
+      st.uploading += list.length;
+      paint();
+      let failed = 0;
+      for (const f of list) {
+        try {
+          const blob = await ctx.prepareShot(f);
+          await ctx.uploadImage(`/wsimport/shot${st.sig ? `?sig=${encodeURIComponent(st.sig)}` : ''}`, blob);
+          st.changed = true;
+        } catch (err) {
+          failed += 1;
+          st.msg = { error: true, text: t('wsi.upFail', { e: err.code || err.status || '' }) };
+        }
+        st.uploading -= 1;
+      }
+      if (!failed) st.msg = { text: t('wsi.upOk', { n: list.length }) };
+      await load();
+    }
+
+    async function act(what, id, extra = {}) {
+      st.busy = `${what}:${id}`;
+      st.msg = null;
+      paint();
+      try {
+        await api('/wsimport/act', { method: 'POST', body: { act: what, id: Number(id), ...extra } });
+        st.changed = true;
+        st.msg = { text: t(`wsi.ok.${what}`) };
+      } catch (err) {
+        st.msg = { error: true, text: tOr(`wsi.err.${err.code}`, t('wsi.err.other', { e: err.code || '' })) };
+      }
+      st.busy = '';
+      await load();
+      ctx.afterChange?.();
+    }
+
+    /* ------------------------------------------------------------ События: всё через data-wsi-* */
+
+    const inside = (el) => el.closest('#wsi-block, #wsi-modal');
+    document.addEventListener('click', (event) => {
+      const el = event.target.closest('[data-wsi-open], [data-wsi-close], [data-wsi-pick], [data-wsi-for], [data-wsi-act], [data-wsi-same], [data-wsi-op], [data-wsi-car], [data-wsi-dropshot]');
+      if (!el || (!el.dataset.wsiOpen && !inside(el))) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const ds = el.dataset;
+      if (ds.wsiOpen) { open(ds.wsiOpen, ds.wsiFrom || ''); return; }
+      if ('wsiClose' in ds) { document.getElementById('wsi-modal')?.close(); return; }
+      if ('wsiPick' in ds) { el.parentElement.querySelector('[data-wsi-file]')?.click(); return; }
+      if (ds.wsiFor) { st.sig = st.sig === ds.wsiFor ? null : ds.wsiFor; paint(); document.querySelector('[data-wsi-drop]')?.focus(); return; }
+      if (ds.wsiAct) { const [what, id] = ds.wsiAct.split(':'); if (what === 'undo' && !window.confirm(t('wsi.undoAsk'))) return; act(what, id); return; }
+      if (ds.wsiSame) { const [id, answer] = ds.wsiSame.split(':'); act('same', id, { answer }); return; }
+      if (ds.wsiDropshot) { act('drop', 0, { shot: Number(ds.wsiDropshot) }); return; }
+      if (ds.wsiOp) { ctx.openOpsCard(Number(ds.wsiOp)); return; }
+      if (ds.wsiCar) { document.getElementById('wsi-modal')?.close(); ctx.openVehicle(ds.wsiCar); }
+    }, true);
+    document.addEventListener('change', (event) => {
+      const input = event.target.closest?.('[data-wsi-file]');
+      if (!input) return;
+      upload(input.files);
+      input.value = '';
+    }, true);
+    // Перетащить файлы на поле
+    document.addEventListener('dragover', (event) => {
+      const zone = event.target.closest?.('[data-wsi-drop]');
+      if (!zone) return;
+      event.preventDefault();
+      zone.classList.add('is-over');
+    });
+    document.addEventListener('dragleave', (event) => event.target.closest?.('[data-wsi-drop]')?.classList.remove('is-over'));
+    document.addEventListener('drop', (event) => {
+      const zone = event.target.closest?.('[data-wsi-drop]');
+      if (!zone) return;
+      event.preventDefault();
+      zone.classList.remove('is-over');
+      upload(event.dataTransfer?.files || []);
+    });
+    // Ctrl+V: окно открыто или блок на экране, а курсор не в поле ввода
+    document.addEventListener('paste', (event) => {
+      const where = document.getElementById('wsi-modal')?.open ? document.getElementById('wsi-modal') : document.getElementById('wsi-block');
+      if (!where) return;
+      const a = document.activeElement;
+      if (a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && a.type !== 'file')) && !inside(a)) return;
+      const files = [...(event.clipboardData?.items || [])].filter((i) => i.kind === 'file' && /^image\//.test(i.type)).map((i) => i.getAsFile());
+      if (!files.length) return;
+      event.preventDefault();
+      upload(files);
+    });
+
+    /** Кнопка «📷 По скриншоту» у брони «только в Автопрокате» (карточка машины) */
+    const button = (plate, from) => (ctx.canUse?.() ? `<button type="button" class="link jr-small" data-wsi-open="${esc(plate)}" data-wsi-from="${esc(from || '')}">📷 ${esc(t('wsi.byShot'))}</button>` : '');
+
+    return { block, open, load, button, canUse: () => Boolean(ctx.canUse?.()) };
+  }
+
+  window.STAFF_WSIMPORT = { create };
+})();

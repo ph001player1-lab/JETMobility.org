@@ -101,11 +101,13 @@ export const RULES = {
   ...PLATE_RULES,
   ...DATE_RULES,
   ...OBS_RULES,
-  ...ACT_RULES
+  ...ACT_RULES,
+  // Перенос брони из Автопроката по скриншоту (wsImport.js): совпали госномер и даты, есть имя и телефон
+  ws_import: 95
 };
 const TASK_OF_RULE = (rule) => (rule.startsWith('link_') || rule === 'agent_detect' ? 'links'
   : rule in MONEY_RULES || rule === 'cash_msg' ? 'money'
-    : rule.endsWith('_over_ws') || rule in STATUS_RULES || rule in OBS_RULES || rule in ACT_RULES || rule in DATE_RULES ? 'status' : 'fields');
+    : rule.endsWith('_over_ws') || rule in STATUS_RULES || rule in OBS_RULES || rule in ACT_RULES || rule in DATE_RULES || rule === 'ws_import' ? 'status' : 'fields');
 
 // Пустые поля карточки, которые показываем в «Чего не хватает» (часть Аналитик заполняет сам)
 export const MISSING_FIELDS = ['vin', 'mileage', 'year', 'color', 'taxUntil', 'cascoUntil', 'serviceDate'];
@@ -539,6 +541,17 @@ function saveAction(p, conf, state) {
   return Number(info.lastInsertRowid);
 }
 
+/**
+ * Аналитик сам перенёс бронь из Автопроката (wsImport.js) — запись в «Сделал сам» с «Отменить».
+ * Возвращает id действия
+ */
+export function recordWsImport(importId, data) {
+  const key = `wsimport:${importId}`;
+  const old = q.actionByKey.get(key);
+  if (old) return old.id;
+  return saveAction({ key, rule: 'ws_import', kind: 'wsimport', target: data.opId ? `op:${data.opId}` : null, data }, confidenceOf('ws_import'), 'applied');
+}
+
 /** Отменить своё действие (владелец, админ). Сам больше не повторит: ссылка помечена «нет», ключ занят */
 export function undoAction(id, staff) {
   const a = q.action.get(Number(id) || 0);
@@ -568,6 +581,8 @@ export function undoAction(id, staff) {
   };
   // Действия по сообщениям группы (задачи, ремонт, сервисная книжка) — отмена асинхронная
   if (a.kind === 'act') return actUndo(d, staff).then(finish);
+  // Бронь из Автопроката — тихо отменить бронь портала (без группы), перенос — «отменён»
+  if (a.kind === 'wsimport') return import('./wsImport.js').then((m) => m.undoImport(d.importId, staff, true)).then(finish);
   return finish();
 }
 
@@ -862,6 +877,11 @@ export async function recheckAnalyst(now = Date.now()) {
       else if (age > FIELD_OK_MS) verdict = 'ok';
     } else if (a.kind === 'obs') {
       verdict = obsVerdict(a, d, now);
+    } else if (a.kind === 'wsimport') {
+      // Бронь из Автопроката: отменили бронь портала (не Аналитик) — ошибся; неделя без отмены — подтвердилось
+      const op = d.opId ? db.raw.prepare('SELECT state, status FROM op_drafts WHERE id = ?').get(d.opId) : null;
+      if (op && (op.state || op.status) === 'cancelled') verdict = 'wrong';
+      else if (age > FIELD_OK_MS) verdict = 'ok';
     } else if (a.kind === 'act') {
       try { verdict = await actVerdict(a, d, now); } catch (err) { console.error(`Analyst recheck #${a.id}:`, err.message); continue; }
     }

@@ -1633,7 +1633,7 @@
    * быстро, после входа в портал, когда страница свободна, браузер заранее скачивает игру и 3D-графику
    * (кроме режима экономии трафика и выбранной 2D-графики). Сама игра при этом не запускается.
    */
-  const GAME_FILES = { game: 'game.js?v=60', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
+  const GAME_FILES = { game: 'game.js?v=61', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
   window.STAFF_GAME_FILES = GAME_FILES;
   let gamePreloaded = false;
   function preloadGame() {
@@ -2105,6 +2105,8 @@
     openChat: (id) => bots.openChat({ request: Number(id) }),
     openDeal: (id) => deals.open(Number(id)),
     dealAct: (id, action) => deals.act(Number(id), action).catch(() => deals.open(Number(id))),
+    // Бронь из Автопроката с «❓ уточнить» — карточка операции (там «✓ Уточнили»)
+    openOpsCard: (id) => ops.openCard(`op${id}`),
     openVehicle: (plate) => openVehicle(plate),
     openTarget: (target) => gamePortal.openTarget(target),
     openOp: (kind) => op.openKind(kind, {}),
@@ -2125,10 +2127,29 @@
     rerender: () => { if (state.tab === 'logistics') $('#view').innerHTML = logistics.render(); }
   });
 
+  /* ------------------------------------------- «📥 Перенос из Автопроката» (скриншоты) */
+
+  const wsi = window.STAFF_WSIMPORT.create({
+    api, t, esc,
+    apiBase: API,
+    locale: () => LOCALES[lang],
+    // Владелец, админ и менеджеры (решение владельца 17.12)
+    canUse: () => ['owner', 'admin', 'manager'].includes(state.user?.role),
+    uploadImage: (url, blob) => uploadImage(url, blob),
+    // Скриншот — до 2000 px по большей стороне, JPEG (мелкий текст Автопроката читается)
+    prepareShot: async (file) => {
+      const canvas = toCanvas(await decodeFile(file), 2000);
+      return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.88));
+    },
+    openVehicle: (plate) => openVehicle(plate),
+    openOpsCard: (id) => ops.openCard(`op${id}`),
+    afterChange: () => loadData()
+  });
+
   /* ---------------------------------------------------- Вкладка «🔎 Аналитик» */
 
   const analyst = window.STAFF_ANALYST.create({
-    api, t, tn, esc, unc,
+    api, t, tn, esc, unc, wsi,
     locale: () => LOCALES[lang],
     lang: () => lang,
     openVehicle: (plate) => openVehicle(plate),
@@ -2470,6 +2491,8 @@
 
   const deals = window.STAFF_DEALS.create({
     api, esc, money, dateTime, bookCalc,
+    // Бронь только в Автопрокате — «📷 По скриншоту» (перенос в портал)
+    wsiButton: (plate, from) => wsi.button(plate, from),
     statusName: (status) => STATUS[status] || status,
     canBook: () => mayOp('booking'),
     canDocs: () => can('docs.view') || can('docs.edit'),
@@ -3024,6 +3047,8 @@
     isBoss: () => ['owner', 'admin'].includes(state.user?.role),
     // Статус «Бронь» в «Парке» — форма брони с суммой и предоплатой
     canBook: () => mayOp('booking'),
+    // Бронь только в Автопрокате — «📷 По скриншоту» (перенос в портал)
+    wsiButton: (plate, from) => wsi.button(plate, from),
     // «Внести продление» (в Автопрокате продлили) — «＋ Операция → Продление» с техникой и новой датой
     canExtend: () => mayOp('extend'),
     openExtend: (vehicleId, newTo) => op.openKind('extend', { vehicleId, form: { newTo } }),

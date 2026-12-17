@@ -10,7 +10,7 @@
  *     с меткой [portal #N], и такие сообщения журнал второй раз не считает;
  *   - «В ремонте» из карточки техники.
  * Из этого — «снимок» парка в том же виде, что был из WS (статус сейчас, когда
- * освободится, занятость на 30 дней): по нему работают «Парк», календарь,
+ * освободится, занятость на 90 дней): по нему работают «Парк», календарь,
  * «Обзор», утренняя сводка, сайт и боты (свободна ли техника на даты).
  *
  * Сверка с WS.Автопрокат (так решил владелец):
@@ -38,7 +38,7 @@ import { datesFor } from './journal/parse.js';
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
 const WINDOW_BACK_DAYS = 20;
-const WINDOW_DAYS = 30;
+const WINDOW_DAYS = 90;
 const CACHE_MS = 20 * 1000;
 export const EVENT_KINDS = ['rent', 'free', 'reserve', 'service'];
 const REPORT_KINDS = ['issue', 'return', 'changed', 'extension', 'payment', 'pickup_task', 'booking'];
@@ -382,7 +382,7 @@ export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOver
     const pickupAt = curBooking ? pickupOf(curBooking.from, wsSegs) : null;
     // Будущие брони: портал против Автопроката. Пересекаются, а дни разные — «Даты брони разные» (bookingChecks);
     // «Верно: портал» — подпись в booking_checks (бронь портала и даты в WS; поменялось — проверка снова нужна).
-    // Совпавшие и проверенные брони WS дальше не рисуем; брони портала за окном WS (30 дней) не сравниваем
+    // Совпавшие и проверенные брони WS дальше не рисуем; брони портала за окном WS (90 дней) не сравниваем
     const wsBook = wsSegs.filter((x) => x.kind === 'reserve' && x.from > now)
       .map((x) => ({ seg: x, from: dayOf(x.from), to: dayOf(x.to - 1), open: wsWinTo !== null && x.to >= wsWinTo - 60000 }));
     const wsHidden = new Set();

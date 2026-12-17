@@ -224,7 +224,10 @@ export function recordBookingDiscount(input, staff) {
   if (!reason) throw new DiscountError('reason_required');
   if (reason === OTHER && !comment) throw new DiscountError('comment_required');
   const { final, percent } = computeDiscount(input.base, 'price', input.final);
-  const { status, review } = ruleFor(staff, percent, reason);
+  const rule = ruleFor(staff, percent, reason);
+  const status = rule.status;
+  // Перенос из Автопроката: цена уже согласована, но владелец и админ видят её в «Вне прайса» всегда
+  const review = input.review === 'open' ? 'open' : rule.review;
   const opId = Number(input.opId) || 0;
   const id = Number(q.insert.run(-opId, `Бронь #${opId}`, input.plate || '', input.model || '', input.client || '', Math.round(input.base), 'price', final,
     final, percent, reason, comment, status, staff?.email || null, staff?.name || staff?.email || null, new Date().toISOString(), review).lastInsertRowid);

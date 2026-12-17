@@ -1357,6 +1357,74 @@ async function newClient(form, staff) {
 }
 
 /**
+ * Бронь из Автопроката (перенос по скриншоту, wsImport.js; решение владельца 17.12): как бронь «＋ Операция»,
+ * но без отчёта в рабочую группу и без новых денег — предоплата уже была, её ищут в «Финансах» (не нашли —
+ * вопрос «Внести»). f — форма брони (vehicleId, bookFrom, bookTo, clientName, clientPhone, total, деньги, допы)
+ * и f.wsImport — что прочитано со скриншота и что уточнить. Цена со скриншота уже согласована: причину
+ * скидки не спрашиваем, но ниже прайса — в «Вне прайса» с причиной «Из Автопроката». { opId, done, form }
+ */
+export async function importWsBooking(f, staff) {
+  const vehicle = needVehicle(f.vehicleId);
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(String(f.bookFrom || '')) ? f.bookFrom : null;
+  const to = /^\d{4}-\d{2}-\d{2}$/.test(String(f.bookTo || '')) ? f.bookTo : null;
+  if (!from || !to) throw new HttpError(400, 'booking_dates');
+  if (to < from) throw new HttpError(400, 'date_order');
+  if (to < todayIso()) throw new HttpError(400, 'booking_past');
+  const name = text(f.clientName, 100);
+  const phone = text(f.clientPhone, 40);
+  if (!name) throw new HttpError(400, 'client_required');
+  if (phone.replace(/\D/g, '').length < 6) throw new HttpError(400, 'phone_required');
+  const form = { ...f, kind: 'booking', paid: '0', clientName: name, clientPhone: phone };
+  const prepaid = Math.max(0, Math.round(Number(f.wsImport?.prepaid) || 0));
+  form.prepay = { imported: true, paid: prepaid, onsite: prepaid === 0 };
+  form.priceSnap = priceSnap((await getFleet()).pricing, vehicle.plate, from, to);
+  const at = new Date().toISOString();
+  const opId = Number(q.draftNew.run(staff.email, 'booking', 'Автопрокат', at, at).lastInsertRowid);
+  let row = q.draft.get(opId);
+  q.claim.run(at, opId);
+  const docs = [];
+  let done;
+  try {
+    const ex = bookingExtras(form) || {};
+    const calc = bookingCalc({ form, from, to, quote: form.priceSnap, prepaid, prepaidMethod: null });
+    const note = ['📥 Автопрокат', calc.rent ? `Total: ${moneyText(calc.total, 'THB')}` : '', prepaid ? `Prepaid: ${moneyText(prepaid, 'THB')}` : '',
+      ex.deposit ? `Deposit: ${ex.deposit} ${ex.depositCur || 'THB'}` : ''].filter(Boolean).join(' · ');
+    done = await opScope.run({ opId, docs }, async () => [await setStatus(vehicle, { kind: 'reserve', from, to, clientName: name, clientPhone: phone, note }, staff, [], [], false)]);
+  } catch (err) {
+    await rollbackOp({ ...row, form: JSON.stringify(form) }, docs, staff, `перенос из Автопроката не завершён: ${err.code || err.message}`)
+      .catch((e) => console.error(`Operation #${opId} rollback failed:`, e.message));
+    saveDraft(q.draft.get(opId), { status: 'cancelled', photos: '[]', form: JSON.stringify(form) });
+    throw err;
+  }
+  if (!form.clientId) {
+    const known = await clientByContact(phone).catch(() => null);
+    if (known?.id) form.clientId = known.id;
+    else {
+      const added = await newClient(form, staff);
+      if (added) { form.clientId = added.id; done.push(added); }
+    }
+  }
+  // Цена ниже прайса (прайс — на те же сутки, что в Автопрокате) — в список «Вне прайса» владельцу и админу
+  try {
+    const days = Number(f.wsImport?.days) || 0;
+    const portalDays = form.priceSnap?.days || 0;
+    const list = form.priceSnap?.total || 0;
+    const base = list && days && portalDays ? Math.round(list / portalDays * days) : list;
+    const total = int(form.total) || 0;
+    if (base && total && total < base * 0.98) {
+      const d = recordBookingDiscount({ opId, plate: vehicle.plate, model: vehicle.clientModel || vehicleName(vehicle), client: name, base, final: total,
+        reason: 'Из Автопроката', comment: f.wsImport?.tariff ? `тариф ${f.wsImport.tariff}` : null, review: 'open' }, staff);
+      if (d) done.push({ type: 'discount', id: d.id, percent: d.percent, status: d.status });
+    }
+  } catch (err) { console.error(`Booking #${opId} (Avtoprokat): discount not recorded:`, err.code || err.message); }
+  q.markDone.run(new Date().toISOString(), staff.name || staff.email, opId);
+  row = q.draft.get(opId);
+  saveDraft(row, { status: 'done', form: JSON.stringify(form), result: JSON.stringify(done), photos: '[]' });
+  console.log(`Operation «booking» #${opId} (from Avtoprokat) by ${staff.email}: #${vehicle.plate} ${from}–${to}`);
+  return { opId, done, form };
+}
+
+/**
  * Операция упала на середине: отменить всё, что она успела записать, — как «Отменить»
  * во вкладке «Операции»: деньги и расходы помечаются отменёнными, статусы снимаются,
  * созданные документы удаляются. Если в группу уже ушёл отчёт — туда же «Cancelled».

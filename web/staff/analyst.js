@@ -11,11 +11,11 @@
   'use strict';
 
   const FIELD_ICON = { vin: '🔢', mileage: '🛞', year: '📅', color: '🎨', taxUntil: '🧾', cascoUntil: '🛡', serviceDate: '🔧' };
-  const KIND_ICON = { link: '🔗', status: '✅', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗', obs: '👁', act: '🛠', cash: '💵' };
+  const KIND_ICON = { link: '🔗', status: '✅', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗', obs: '👁', act: '🛠', cash: '💵', wsimport: '📥' };
   // Действие по сообщению группы — значок по виду (ремонт, сервис, поломка, доставка, агент)
   const ACT_ICON = { repair_until: '🔧', repair_done: '✅', service_book: '📗', breakdown: '🆘', delivery: '🚚', repair_overlap: '🔧', agent: '🤝' };
   // Вопрос ещё не решён — значок вопроса (✅ выглядел как «уже сделано»)
-  const HYP_ICON = { link: '🔗', status: '❓', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗', obs: '👁', act: '🛠', cash: '💵' };
+  const HYP_ICON = { link: '🔗', status: '❓', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗', obs: '👁', act: '🛠', cash: '💵', wsimport: '📥' };
   const iconOf = (map, kind, d) => (kind === 'act' && ACT_ICON[d?.mode]) || (kind === 'field' && d?.photo ? '📷' : '') || map[kind] || (map === HYP_ICON ? '❓' : '•');
   const MONEY_SRC = ['contract', 'group', 'portal', 'acc'];
   const SEG_ICON = { rent: '🔑', reserve: '📅', service: '🔧' };
@@ -274,6 +274,12 @@
       if (kind === 'obs') return t('an.do.obs', { was: recText(d.record), now: recText(d.fix) });
       if (kind === 'act' || kind === 'cash') return actText(kind, d);
       if (kind === 'twin') return t('an.do.twin', twinVars(d));
+      // Бронь перенесена из Автопроката по скриншоту
+      if (kind === 'wsimport') {
+        const asks = (d.ask || []).map((k) => t(`wsi.ask.${k}`)).join(', ');
+        return t('an.do.wsimport', { car: car(d), x: dates(String(d.from || '').slice(0, 10), String(d.to || '').slice(0, 10)), client: d.client || '—', sum: thb(d.total) })
+          + (asks ? ` · ❓ ${asks}` : '');
+      }
       return kind;
     }
 
@@ -311,6 +317,9 @@
         const msg = d.messageId ? String(d.messageId) : ref.startsWith('group:') ? ref.slice(6) : '';
         const days = d.from ? [String(d.from).slice(0, 10), String(d.to || d.from).slice(0, 10)] : null;
         return { plate: d.plate || '', msg, docs: '', cal: Boolean(d.plate) && ['repair_until', 'repair_overlap', 'agent', 'repair_done'].includes(d.mode), days };
+      }
+      if (kind === 'wsimport') {
+        return { plate: d.plate || '', msg: '', docs: '', cal: Boolean(d.plate), days: d.from ? [String(d.from).slice(0, 10), String(d.to || d.from).slice(0, 10)] : null };
       }
       if (kind === 'cash') {
         return { plate: d.plate || '', msg: d.messageId ? String(d.messageId) : '', docs: '', cal: false,
@@ -623,7 +632,7 @@
       const col = shownCol(c);
       // Компьютер: доска из 4 колонок и журнал; телефон: одна колонка (или журнал) — по плитке
       // 🎯 Цель — 0 (решение 14.12): ⚠, пустые поля, неуверенность в ฿ и «не нашли оплату»
-      return `${off}${ctx.unc ? ctx.unc.render('analyst') : ''}${renderTiles(c, log, col)}${msg}${renderDry()}${renderFam()}
+      return `${off}${ctx.unc ? ctx.unc.render('analyst') : ''}${renderTiles(c, log, col)}${ctx.wsi ? ctx.wsi.block() : ''}${msg}${renderDry()}${renderFam()}
         <div class="an-main" data-col="${col}">${renderBoard(c, col)}${renderLog(log)}</div>
         ${renderExtra()}`;
     }
@@ -1285,6 +1294,7 @@
       if (a.kind === 'obs') return d.aiWhy ? t('an.rs.auto.obs', { why: d.aiWhy, pct: d.aiConf ?? a.confidence }) : '';
       if (a.kind === 'act' && d.mode === 'agent') return d.reasons?.length ? t('an.rs.auto.agent', { list: d.reasons.map((r) => tOr(`an.agw.${r.replace(/:.*/, '')}`, r)).join(', ') }) : '';
       if (a.kind === 'act' && d.src === 'group_date') return t('an.rs.auto.repairGroup', { text: quote(d.text) });
+      if (a.kind === 'wsimport') return t('an.rs.auto.wsimport');
       if (a.kind === 'act') return t('an.rs.auto.act', { text: quote(d.text), why: d.aiWhy || '', pct: d.aiConf ?? a.confidence });
       const list = d.why || d.rental?.why;
       return list?.length ? t('an.rs.auto.match', { list: whyText(list) }) : '';

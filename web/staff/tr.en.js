@@ -3279,4 +3279,6 @@ window.STAFF_TR.en = {
   "Отменять брони могут менеджер, владелец и админ.": "Bookings can be cancelled by a manager, the owner and admin.",
   "Карточка уже изменилась — откройте её заново.": "The card has changed — open it again.",
   "Не отменилось: {e}": "Not cancelled: {e}",
+  "Уточнить у клиента": "Clarify with the client",
+  "место выдачи": "pick-up place",
 };

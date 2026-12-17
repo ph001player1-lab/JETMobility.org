@@ -4724,3 +4724,43 @@ button.unc-item:hover { border-color: var(--brand); }
   .unc-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .unc-t b { font-size: 18px; }
 }
+
+/* «📥 Перенос из Автопроката»: блок в «Аналитике» и окно из карточки машины */
+.wsi { display: grid; gap: 10px; padding: 14px 16px; min-width: 0; }
+.wsi.wsi-m { padding: 0; }
+.wsi h3 { margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wsi h4 { margin: 6px 0 0; font-size: 14px; }
+.wsi-n { display: inline-block; min-width: 22px; padding: 1px 7px; border-radius: 999px; background: var(--reserve-bg); color: var(--text); font-size: 13px; text-align: center; }
+.wsi-drop { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 14px; border: 2px dashed var(--line); border-radius: var(--radius); background: var(--bg); outline: none; }
+.wsi-drop:focus-visible, .wsi-drop.is-over { border-color: var(--brand); background: var(--reserve-bg); }
+.wsi-drop > span { flex: 1 1 220px; min-width: 0; }
+.wsi-drop__for { flex-basis: 100%; color: var(--muted); }
+.wsi-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.wsi-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; }
+.wsi-row.is-on { border-color: var(--brand); }
+.wsi-row__main { flex: 1 1 200px; min-width: 0; display: grid; }
+.wsi-row__main small { color: var(--muted); }
+.wsi-st { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--service-bg); font-size: 12px; font-weight: 600; }
+.wsi-st--done { background: var(--free-bg); }
+.wsi-st--check, .wsi-st--reading { background: var(--reserve-bg); }
+.wsi-st--undone, .wsi-st--dropped { background: var(--bg); color: var(--muted); }
+.wsi-imp { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; min-width: 0; }
+.wsi-imp--check { border-color: var(--reserve); }
+.wsi-imp__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; }
+.wsi-imp__body { display: flex; gap: 10px; align-items: flex-start; min-width: 0; }
+.wsi-imp__body > div:last-child { min-width: 0; overflow-wrap: anywhere; }
+.wsi-thumbs { display: flex; flex-wrap: wrap; gap: 4px; flex: 0 0 auto; max-width: 140px; }
+.wsi-thumb img { display: block; width: 64px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); cursor: zoom-in; }
+.wsi-ask { margin: 0; padding: 6px 10px; border-radius: 10px; background: var(--reserve-bg); font-size: 13px; }
+.wsi-same { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 10px; border-radius: 10px; background: var(--bg); }
+.wsi-same p { flex-basis: 100%; margin: 0; font-size: 13px; }
+.wsi-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.wsi-done summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.sheet.wsi-modal { width: min(720px, calc(100% - 16px)); }
+.ops-ws { display: grid; gap: 4px; margin-top: 4px; font-size: 13px; }
+.ops-ws__ask { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 8px; border-radius: 8px; background: var(--reserve-bg); }
+@media (max-width: 520px) {
+  .wsi { padding: 12px; }
+  .wsi-imp__body { flex-direction: column; }
+  .wsi-thumbs { max-width: none; }
+}
