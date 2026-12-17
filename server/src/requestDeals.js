@@ -34,10 +34,23 @@ import { chatForRequest, managerSign, logOut, holdChat, clientWrote } from './bo
 import { takeFromPortal, WorkError } from './requestWork.js';
 import { config } from './config.js';
 import { linksByRequest, asksByRequest, modelKey } from './requestLinks.js';
+import { todayIso } from './dates.js';
 
 export const STAGES = ['new', 'work', 'booked', 'confirmed', 'rent', 'done', 'lost'];
-export const LOST_REASONS = ['expensive', 'no_vehicle', 'no_answer', 'changed_mind', 'other'];
+export const LOST_REASONS = ['expensive', 'no_vehicle', 'no_answer', 'changed_mind', 'no_show', 'other'];
 const DAY_MS = 86400000;
+
+/** День YYYY-MM-DD ± n дней */
+const shiftDay = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+
+/**
+ * Дата выдачи по заявке прошла, а брони, договора и выдачи нет (решение владельца 17.12):
+ *   - с дня после даты выдачи — ведущему вопрос «Дата выдачи прошла, брони нет» (Отказ / Внести бронь);
+ *   - дата выдачи прошла больше суток назад — заявка больше не держит машину (бот и сайт видят её свободной).
+ * Сутки запаса — чтобы менеджер или Аналитик успели связать заявку с выдачей.
+ */
+export const pickupPassed = (r, today = todayIso()) => Boolean(r?.date_from) && r.date_from < today;
+export const holdExpired = (r, today = todayIso()) => Boolean(r?.date_from) && r.date_from < shiftDay(today, -1);
 
 const q = {
   get: db.raw.prepare('SELECT * FROM request_stages WHERE request_id = ?'),
@@ -81,7 +94,7 @@ export async function dealContext() {
     if (car.holder?.kind === 'rent' && car.holder.src) renting.add(`${car.holder.src}:${car.holder.ref}`);
   }
   return { bookings: bookingsByRequest(), contracts, holders, renting, snapOk: Boolean(snap), snapAt: snap?.updatedAt || null, stages: new Map(q.all.all().map((s) => [s.request_id, s])),
-    links: linksByRequest(), asks: asksByRequest() };
+    links: linksByRequest(), asks: asksByRequest(), today: todayIso() };
 }
 
 /** Договор выдан: аренда (идёт или закончилась) или бронь по договору */
@@ -126,6 +139,10 @@ export function dealOf(r, ctx) {
   const manual = s?.stage && STAGES.includes(s.stage) && (!dataAt || s.stage_at > dataAt);
   if (manual) stage = s.stage;
   const hasVehicle = Boolean((booking && booking.state !== 'cancelled') || contractRow || issue || link);
+  // Бронь отменили (не тест) — вопрос ведущему «Заявка ещё нужна? Закрыть / Оставить», пока не ответил
+  const cancelAsk = booking?.state === 'cancelled' && s?.cancel_op && Number(s.cancel_op) === booking.opId && !s.cancel_kept_at
+    && !['lost', 'done'].includes(stage) && ['new', 'taken'].includes(r.status) && !r.archived_at
+    ? { opId: booking.opId, at: s.cancel_at, reason: s.cancel_reason || '' } : null;
   // Просил одно, взял другое — видно в карточке (и в отчётах Продажника)
   const asked = String(r.model || '').replace(/\s*\(.*$/, '').trim();
   const took = (booking && booking.state !== 'cancelled' ? booking.vehicle : '') || link?.vehicle || '';
@@ -139,15 +156,24 @@ export function dealOf(r, ctx) {
     confirmed,
     lost: stage === 'lost' ? { reason: s?.lost_reason || 'other', note: s?.lost_note || '' } : null,
     linked: link,
-    // Бронь отменили (не тест) — вопрос ведущему «Заявка ещё нужна? Закрыть / Оставить», пока не ответил
-    cancelAsk: booking?.state === 'cancelled' && s?.cancel_op && Number(s.cancel_op) === booking.opId && !s.cancel_kept_at
-      && !['lost', 'done'].includes(stage) && ['new', 'taken'].includes(r.status) && !r.archived_at
-      ? { opId: booking.opId, at: s.cancel_at, reason: s.cancel_reason || '' } : null,
+    cancelAsk,
     asks: ctx.asks?.get(r.id) || [],
+    // Дата выдачи прошла, а брони, договора и выдачи нет — «Отказ (клиент не пришёл)» / «Внести бронь»
+    staleAsk: cancelAsk ? null : staleOf(r, { stage, booking, contractRow, issue, link, today: ctx.today }),
     swap: asked && took && modelKey(asked) !== modelKey(took) ? { asked, took } : null,
     // Перенесли на «Бронь» / «Аренда» руками, а техники нет — жёлтая метка «Техника не привязана»
     unlinked: ['booked', 'confirmed', 'rent'].includes(stage) && !hasVehicle
   };
+}
+
+/** Вопрос «Дата выдачи прошла, брони нет»: заявка клиента в работе (новая или взятая), без брони, договора и выдачи */
+function staleOf(r, { stage, booking, contractRow, issue, link, today }) {
+  if (!pickupPassed(r, today || todayIso())) return null;
+  if (r.kind === 'question' || r.sender === 'staff' || r.merged_into || r.archived_at || !['new', 'taken'].includes(r.status)) return null;
+  if (!['new', 'work'].includes(stage)) return null;
+  // Отменённая бронь не в счёт: «Заявка ещё нужна?» — главнее (cancelAsk), после «Оставить» спросим про дату
+  if ((booking && booking.state !== 'cancelled') || contractRow || issue || link) return null;
+  return { from: r.date_from, to: r.date_to || null, expired: holdExpired(r, today || todayIso()) };
 }
 
 /**
@@ -156,15 +182,18 @@ export function dealOf(r, ctx) {
  * ещё нет ни брони, ни договора, ни привязанной аренды. Бронь или аренда на машине уже занимает её
  * в календаре — второй раз не держим; бронь отменили — заявка больше не держит (пока ведущий не
  * ответит «Оставить» на вопрос «Заявка ещё нужна?»). Отказ и
- * «Завершена» — не держат. Снимок парка не нужен (этап «в аренде / завершена» тут не важен).
+ * «Завершена» — не держат. Дата выдачи прошла больше суток назад, а брони нет (клиент не пришёл) —
+ * тоже не держит (решение владельца 17.12). Снимок парка не нужен (этап «в аренде / завершена» тут не важен).
  */
 export function holdingRequests() {
   // Заявки сотрудников (и его «🧪 Тест») машину не держат: это не клиент
-  const list = db.listActiveRequests().filter((r) => r.model && r.date_from && r.date_to && r.kind !== 'question' && !r.merged_into && r.sender !== 'staff');
+  const today = todayIso();
+  const list = db.listActiveRequests().filter((r) => r.model && r.date_from && r.date_to && r.kind !== 'question' && !r.merged_into && r.sender !== 'staff'
+    && !holdExpired(r, today));
   if (!list.length) return [];
   const ctx = {
     bookings: bookingsByRequest(), contracts: contractsByRequest(), holders: new Map(), renting: new Set(), snapOk: false, snapAt: null,
-    stages: new Map(q.all.all().map((x) => [x.request_id, x])), links: linksByRequest(), asks: new Map()
+    stages: new Map(q.all.all().map((x) => [x.request_id, x])), links: linksByRequest(), asks: new Map(), today
   };
   return list.filter((r) => {
     const d = dealOf(r, ctx);
@@ -254,6 +283,8 @@ export function dealActions(r, deal, staff) {
     resolve: mayWork(r, staff) && r.sender === 'staff' && !['done', 'lost'].includes(deal.stage),
     // «Бронь отменена. Заявка ещё нужна?» — «Закрыть» (отказ с причиной) / «Оставить»
     cancelAsk: mayWork(r, staff) && Boolean(deal.cancelAsk),
+    // «Дата выдачи прошла, брони нет» — «❌ Отказ (клиент не пришёл)» / «📅 Внести бронь»
+    stale: mayWork(r, staff) && Boolean(deal.staleAsk),
     // «👷 Это сотрудник» / «Это клиент» (номер запоминается): менеджер, владелец, админ
     sender: (canFixDeals(staff) || isOwnerOrAdmin(staff)) && ['whatsapp', 'telegram'].includes(r.channel) && r.sender !== 'agent' && !r.archived_at
   };

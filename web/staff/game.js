@@ -4826,7 +4826,7 @@ const DESK_TITLE = { owner: trRu('Владелец'), admin: trRu('Админ'),
 const DESK_COLOR = { owner: '#c9a227', admin: '#c9a227', manager: '#2f6fd0', finance: '#2e9a6a', service: '#e57a1e', delivery: '#17a2a2',
   agent: '#d6453d', investor: '#3ccf6e', marketing: '#8e44ad', viewer: '#8b9097' };
 const STAGE_RU = { new: trRu('новые'), work: trRu('в работе'), booked: trRu('бронь'), confirmed: trRu('подтв.'), rent: trRu('в аренде'), done: trRu('готово'), lost: trRu('потеряно') };
-const LOST_RU = { expensive: trRu('дорого'), no_vehicle: trRu('нет техники'), no_answer: trRu('не ответили'), changed_mind: trRu('передумали'), other: trRu('другое') };
+const LOST_RU = { expensive: trRu('дорого'), no_vehicle: trRu('нет техники'), no_answer: trRu('не ответили'), changed_mind: trRu('передумали'), no_show: trRu('не пришёл'), other: trRu('другое') };
 const CH_SHORT = { site: trRu('сайт'), web: trRu('сайт'), telegram: 'Telegram', tg: 'Telegram', whatsapp: 'WhatsApp', wa: 'WhatsApp', wabot: 'WhatsApp', agent: trRu('агент'), partner: trRu('партнёр') };
 const deskRole = () => (DESK.data ? DESK.data.role : null);
 const isOutsider = () => scope.outsider || ['agent', 'investor'].includes(deskRole());
@@ -4998,6 +4998,7 @@ function inboxText(x) {
   if (x.kind === 'return' && x.late) return ['↩️', '#d6453d', `${trRu('Возврат опаздывает')}${dealNo(x)} · ${ageStr(x.lateMin)}`, `${trRu('был в')} ${hhmm(x.at)} · ${car}${x.client ? ` · ${x.client}` : ''}`];
   if (x.kind === 'return') return ['↩️', '#2f6fd0', `${hhmm(x.at)} · ${trRu('возврат')}${dealNo(x)}`, `${car}${x.client ? ` · ${x.client}` : ''}`];
   if (x.kind === 'repair') return ['🔧', '#e57a1e', trRu('Нужен ремонт'), car];
+  if (x.kind === 'stale') return ['📅', x.expired ? '#d6453d' : '#e5a50a', `${trRu('Заявка')} #${x.id}: ${trRu('дата выдачи прошла, брони нет')}`, `${x.what || '—'}${x.from ? ` · ${dmShort(x.from)}${x.to ? `–${dmShort(x.to)}` : ''}` : ''}`];
   if (x.kind === 'ws_ask') {
     const what = (x.ask || []).map((a) => trRu(a === 'helmets' ? 'шлемы' : 'место выдачи')).join(', ');
     return ['❓', '#e5a50a', `${trRu('Уточнить у клиента')}: ${what}`, `${car}${x.from ? ` · ${dmShort(x.from)}${x.to ? `–${dmShort(x.to)}` : ''}` : ''}${x.client ? ` · ${x.client}` : ''}`];
@@ -5041,6 +5042,7 @@ function focusVehicle(plate) {
 async function inboxClick(x) {
   if (!portal) return;
   if (x.kind === 'request') return portal.openRequest ? portal.openRequest(x.id) : portal.openRequests(x.question ? 'all' : 'new');
+  if (x.kind === 'stale') return portal.openRequest ? portal.openRequest(x.id) : portal.openRequests('all');
   if (x.kind === 'task') return portal.openRequests('all');
   if (x.kind === 'error' && x.target) return portal.openTarget(x.target);
   if (x.code === 'recon') return portal.hasTab('finance') && portal.setTab('finance');

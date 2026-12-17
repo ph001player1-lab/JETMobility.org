@@ -3281,4 +3281,6 @@ window.STAFF_TR.en = {
   "Не отменилось: {e}": "Not cancelled: {e}",
   "Уточнить у клиента": "Clarify with the client",
   "место выдачи": "pick-up place",
+  "дата выдачи прошла, брони нет": "pick-up date passed, no booking",
+  "не пришёл": "did not come",
 };

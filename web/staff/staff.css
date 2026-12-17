@@ -4756,6 +4756,17 @@ button.unc-item:hover { border-color: var(--brand); }
 .wsi-same p { flex-basis: 100%; margin: 0; font-size: 13px; }
 .wsi-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .wsi-done summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.wsi-steps { margin: 0; padding-left: 20px; display: grid; gap: 2px; color: var(--muted); }
+.wsi-st--go { border: 0; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; color: inherit; }
+.wsi-st--go:hover { text-decoration: underline; }
+.wsi-imp.is-flash { box-shadow: 0 0 0 3px var(--brand); transition: box-shadow .3s; }
+.wsi-fix { display: grid; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--reserve-bg); }
+.wsi-fix p { margin: 0; }
+.wsi-todo { font-size: 13px; font-weight: 600; }
+.wsi-fix__fields { display: flex; flex-wrap: wrap; gap: 6px 10px; }
+.wsi-fix__f { display: grid; gap: 2px; flex: 1 1 150px; min-width: 0; font-size: 12px; color: var(--muted); }
+.wsi-fix__f--wide { flex-basis: 100%; }
+.wsi-fix__f input, .wsi-fix__f select { width: 100%; min-width: 0; box-sizing: border-box; font-size: 14px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); }
 .sheet.wsi-modal { width: min(720px, calc(100% - 16px)); }
 .ops-ws { display: grid; gap: 4px; margin-top: 4px; font-size: 13px; }
 .ops-ws__ask { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 8px; border-radius: 8px; background: var(--reserve-bg); }

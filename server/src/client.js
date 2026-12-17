@@ -1189,7 +1189,11 @@ async function freeFor(state, prefer = [], { role = true, chat = null } = {}) {
   try {
     const days = rentalDays(state.dateFrom, state.dateTo);
     const wanted = new Set(prefer.filter(Boolean).map((m) => String(m).trim().toLowerCase()));
-    const all = await findAvailableModels(state.vehicleType, state.dateFrom, state.dateTo, { except: ownRequest(chat) });
+    const found = await findAvailableModels(state.vehicleType, state.dateFrom, state.dateTo, { except: ownRequest(chat), withHeld: true });
+    // Под запросом другого клиента: по календарю свободна, но все свободные единицы держат чужие заявки —
+    // бот не называет её ни свободной, ни занятой (решение владельца 17.12)
+    const onRequest = found.filter((o) => o.heldOnly).map((o) => ({ model: o.model, until: o.heldUntil }));
+    const all = found.filter((o) => !o.heldOnly);
     const list = [...all.filter((o) => wanted.has(o.model.toLowerCase())), ...all.filter((o) => !wanted.has(o.model.toLowerCase()))].slice(0, MAX_FREE_FOR_AI);
     const free = await Promise.all(list.map(async (o) => {
       const info = await modelInfo(o.model);
@@ -1204,7 +1208,7 @@ async function freeFor(state, prefer = [], { role = true, chat = null } = {}) {
         about: info?.description || ''
       };
     }));
-    return { free };
+    return { free, onRequest };
   } catch (err) {
     console.error('Fleet lookup for the AI failed:', err.message);
     return { free: null, freeError: true };
@@ -1300,7 +1304,7 @@ async function aiLead(chat, text, session) {
 
   // «Когда свободна модель?» — календарь этой модели на 60 дней, и ИИ отвечает ещё раз уже с датами
   if (r.intent === 'dates') {
-    const md = r.model && aiAccess().calendar ? await modelFreeRanges(r.model, todayIso(), 60).catch((err) => { console.error('Model free dates failed:', err.message); return null; }) : null;
+    const md = r.model && aiAccess().calendar ? await modelFreeRanges(r.model, todayIso(), 60, { except: ownRequest(chat) }).catch((err) => { console.error('Model free dates failed:', err.message); return null; }) : null;
     const second = md ? await aiLeadTurn(chat, { ...ctx, lang, state: next, ...found, modelDates: md }) : null;
     if (second?.guarded) return true;
     r = second && second.intent !== 'dates' ? (second.reply ? second : { ...second, reply: r.reply }) : { ...r, intent: 'answer' };

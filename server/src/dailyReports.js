@@ -50,7 +50,7 @@ import { draftCounts } from './siteDrafts.js';
 import { isStaffDialog } from './staffSender.js';
 import { observerAccuracy, accuracyLow, observerWeekTask } from './analystObserver.js';
 
-export const LOST_KEYS = ['expensive', 'no_vehicle', 'no_answer', 'changed_mind', 'other'];
+export const LOST_KEYS = ['expensive', 'no_vehicle', 'no_answer', 'changed_mind', 'no_show', 'other'];
 const DOCS_DAYS = 14;
 const STALE_JOB_DAYS = 3;
 // Telegram принимает до 4096 символов в сообщении

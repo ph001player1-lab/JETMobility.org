@@ -12,7 +12,7 @@
 
   const STAGES = ['new', 'work', 'booked', 'confirmed', 'rent', 'done', 'lost'];
   const FLOW = ['new', 'work', 'booked', 'confirmed', 'rent', 'done'];
-  const LOST = ['expensive', 'no_vehicle', 'no_answer', 'changed_mind', 'other'];
+  const LOST = ['expensive', 'no_vehicle', 'no_answer', 'changed_mind', 'no_show', 'other'];
   const OLD_MS = 14 * 86400000;
   // site — заявка с сайта, где клиент оставил только телефон (переписки нет): 📞
   // Канал заявки: настоящие значки WhatsApp и Telegram (logos.js), сайт и агент — как были
@@ -71,6 +71,13 @@
         lines.push(`<div class="rq-ask">❓ <b>${esc(t('rq.cancelAsk'))}</b>${d.cancelAsk.reason ? ` <span class="muted">(${esc(d.cancelAsk.reason)})</span>` : ''}
           ${r.actions?.cancelAsk ? `<span class="rq-ask__btns"><button type="button" class="btn btn--small btn--danger-text" data-rq-lose="${r.id}">✖ ${esc(t('rq.cancelClose'))}</button>
           <button type="button" class="btn btn--small btn--primary" data-rq-keep="${r.id}">${esc(t('rq.cancelKeep'))}</button></span>` : ''}</div>`);
+      }
+      // Дата выдачи прошла, брони нет: клиент не пришёл — отказ; пришёл или перенёс — внести бронь (с новыми датами)
+      if (d.staleAsk) {
+        const model = String(r.model || '').replace(/\s*\(.*$/, '').trim();
+        lines.push(`<div class="rq-ask">❓ <b>${esc(t('rq.staleAsk', { date: dm(d.staleAsk.from) }))}</b>${d.staleAsk.expired ? ` <span class="muted">(${esc(t('rq.staleFree'))})</span>` : ''}
+          ${r.actions?.stale ? `<span class="rq-ask__btns"><button type="button" class="btn btn--small btn--danger-text" data-rq-noshow="${r.id}">❌ ${esc(t('rq.staleNoShow'))}</button>
+          ${r.actions?.book ? `<button type="button" class="btn btn--small btn--primary" ${model ? `data-rq-book="${r.id}"` : `data-rq-book-other="${r.id}"`}>📅 ${esc(t('rq.staleBook'))}</button>` : ''}</span>` : ''}</div>`);
       }
       // Бронь или аренда, оформленная не из заявки (отчёт группы или портал) и привязанная к ней
       const l = d.linked;
@@ -159,7 +166,7 @@
       const waitMin = r.stage === 'new' ? Math.floor((Date.now() - Date.parse(r.createdAt)) / 60000) : null;
       const wait = waitMin === null ? '' : waitMin >= 60 ? t('rq.hours', { n: Math.floor(waitMin / 60) }) : t('rq.minutes', { n: waitMin });
       return `<article class="rqc rqc--${r.stage}${r.mine ? ' rqc--mine' : ''}${r.sender === 'staff' ? ' rqc--staff' : ''}" data-rq-card="${r.id}"${r.actions?.move ? ' draggable="true"' : ''} tabindex="0">
-          <div class="rqc__top"><b>#${r.id}</b> ${CH[r.channel] || ''}${siteTag(r, true)}${r.direct ? ` <span title="${esc(t('req.directBadge', { name: r.direct.by || '' }))}">📱</span>` : ''}${r.deal?.unlinked || r.deal?.asks?.length || r.deal?.cancelAsk ? ` <span class="rq-flag" title="${esc(t(r.deal.unlinked ? 'rq.unlinked' : r.deal.cancelAsk ? 'rq.cancelAsk' : 'rq.askWhy', { stage: stageName(r.stage) }))}">⚠</span>` : ''}${r.stage === 'new' ? ` <span class="rqc__wait">⏱ ${esc(wait)}</span>` : ''}</div>
+          <div class="rqc__top"><b>#${r.id}</b> ${CH[r.channel] || ''}${siteTag(r, true)}${r.direct ? ` <span title="${esc(t('req.directBadge', { name: r.direct.by || '' }))}">📱</span>` : ''}${r.deal?.unlinked || r.deal?.asks?.length || r.deal?.cancelAsk || r.deal?.staleAsk ? ` <span class="rq-flag" title="${esc(t(r.deal.unlinked ? 'rq.unlinked' : r.deal.cancelAsk ? 'rq.cancelAsk' : r.deal.staleAsk ? 'rq.staleAsk' : 'rq.askWhy', { stage: stageName(r.stage), date: dm(r.deal.staleAsk?.from || '') }))}">⚠</span>` : ''}${r.stage === 'new' ? ` <span class="rqc__wait">⏱ ${esc(wait)}</span>` : ''}</div>
           <div class="rqc__who">${esc(r.clientName || '—')}${r.clientUsername ? ` <span class="muted">@${esc(r.clientUsername)}</span>` : ''} ${senderTag(r)}${poTag(r)}</div>
           ${what ? `<div class="rqc__what">${esc(what)}</div>` : ''}
           ${extraLines(r, 'rqc__by')}
@@ -579,7 +586,7 @@
       } else if (st.mode === 'lost') {
         body = `${head(t('rq.loseTitle'))}
           <form class="rq-lost" data-rq-lost-form>
-            ${LOST.map((k, i) => `<label class="check"><input type="radio" name="reason" value="${k}"${i === 0 ? ' checked' : ''}> ${esc(t(`rq.lost.${k}`))}</label>`).join('')}
+            ${LOST.map((k, i) => `<label class="check"><input type="radio" name="reason" value="${k}"${(st.reason ? k === st.reason : i === 0) ? ' checked' : ''}> ${esc(t(`rq.lost.${k}`))}</label>`).join('')}
             <textarea class="search" name="note" rows="2" maxlength="300" placeholder="${esc(t('rq.loseNote'))}"></textarea>
             <p class="muted">${esc(t('rq.noClientMsg'))}</p>
             <div class="md-buttons"><button type="button" class="btn" data-rq-close>${esc(t('rq.cancel'))}</button>
@@ -630,7 +637,7 @@
     }
 
     function openMode(mode, id, extra = {}) {
-      Object.assign(st, { mode, id: Number(id), msg: null, busy: false, preview: null, options: null, stage: null, links: null }, extra);
+      Object.assign(st, { mode, id: Number(id), msg: null, busy: false, preview: null, options: null, stage: null, links: null, reason: null }, extra);
       paint();
     }
 
@@ -1001,6 +1008,8 @@
       if (pick('[data-rq-send]')) { send(); return true; }
       if ((b = pick('[data-rq-issue]'))) { const r = reqById(b.dataset.rqIssue); if (r) issue(r); return true; }
       if ((b = pick('[data-rq-lose]'))) { openMode('lost', b.dataset.rqLose); return true; }
+      // «❌ Отказ (клиент не пришёл)» — то же окно отказа, причина уже выбрана
+      if ((b = pick('[data-rq-noshow]'))) { openMode('lost', b.dataset.rqNoshow, { reason: 'no_show' }); return true; }
       if ((b = pick('[data-rq-resolve]'))) { b.disabled = true; setStage(Number(b.dataset.rqResolve), 'done'); return true; }
       if ((b = pick('[data-rq-sender]'))) { markSender(b, Number(b.dataset.id), b.dataset.rqSender); return true; }
       if ((b = pick('[data-rq-keep]'))) { keepAfterCancel(b, Number(b.dataset.rqKeep)); return true; }
@@ -1096,7 +1105,10 @@
     }
 
     return { stagePill, cardBlock, board, phone, setTile: (k) => { st.tile = k || null; }, taskCard, onClick, onSubmit, onInput, afterRender, openCard: (id) => openMode('card', id), newTask, overdue, arrange, tools, orderMark, searching,
-      siteBlock, setSearch: (q) => { st.q = String(q || ''); st.tile = null; }, has: (id) => Boolean(reqById(id)) };
+      siteBlock, setSearch: (q) => { st.q = String(q || ''); st.tile = null; }, has: (id) => Boolean(reqById(id)),
+      // «📅 Внести бронь» из «Мой день» — та же форма брони, что кнопка в карточке заявки
+      book: (id) => { const r = reqById(id); if (!r) return false; if (String(r.model || '').trim() && r.dateFrom) bookThis(r); else bookOther(r); return true; },
+      noShow: (id) => { if (!reqById(id)) return false; openMode('lost', id, { reason: 'no_show' }); return true; } };
   }
 
   window.STAFF_REQCRM = { create };

@@ -230,3 +230,74 @@ test('окно Автопроката — 90 дней вперёд', async () =>
   const snap = await getPortalSnapshot();
   assert.ok(snap.cars.length >= 4);
 });
+
+// Хватает одного телефона; чего нет на скриншоте — сотрудник дописывает в карточке «❓ Проверить» (17.12)
+saveVehicle({ plate: '8801', type: 'scooter', brand: 'Honda', model: 'PCX 160', clientModel: 'Honda PCX 160' }, admin.email);
+saveVehicle({ plate: '8802', type: 'scooter', brand: 'Honda', model: 'Click 160', clientModel: 'Honda Click 160' }, admin.email);
+saveVehicle({ plate: '8803', type: 'scooter', brand: 'Honda', model: 'Scoopy', clientModel: 'Honda Scoopy' }, admin.email);
+saveVehicle({ plate: '8804', type: 'scooter', brand: 'Honda', model: 'Lead 125', clientModel: 'Honda Lead 125' }, admin.email);
+const F2 = iso(now + 30 * DAY);
+const T2 = iso(now + 37 * DAY);
+const setWs2 = () => _setWsSnapshot({
+  updatedAt: new Date().toISOString(), windowFrom: new Date(now - 30 * DAY).toISOString(), windowTo: new Date(now + 90 * DAY).toISOString(),
+  cars: ['8801', '8802', '8804'].map((plate, i) => ({ id: `x${i}`, plate, model: 'Honda', status: 'free', segments: [seg(F2, T2)] }))
+});
+const SHOT2 = { ...SHOT, start: F2, end: T2, days: 7, perDay: 300, rent: 2100, total: 2100 };
+const { getVehicle, vehicleByPlate } = await import('../src/fleetStore.js');
+
+test('shotContact: номер в поле имени — это телефон; меньше 6 цифр — телефона нет', () => {
+  assert.deepEqual(wi.shotContact({ clientName: '+66 81 000 0009', clientPhone: '' }), { name: '', phone: '+66 81 000 0009' });
+  assert.deepEqual(wi.shotContact({ clientName: 'Test Client', clientPhone: '12-34' }), { name: 'Test Client', phone: '' });
+  assert.deepEqual(wi.shotContact({ clientName: '', clientPhone: '+66 81 000 0008' }), { name: '', phone: '+66 81 000 0008' });
+});
+
+test('только телефон: Аналитик вносит сам, клиент по номеру, «❓ имя» в «уточнить»', async () => {
+  setWs2();
+  fresh();
+  const sig = (await wsRow('8801')).sig;
+  const imp = await wi.readShot(addShot(admin, sig), reader({ ...SHOT2, plate: '8801', model: 'HONDA PCX 160', clientName: '+66 81 000 0009', clientPhone: '' }));
+  assert.equal(imp.state, 'done', imp.why);
+  const form = formOf(imp.op_id);
+  assert.equal(form.clientPhone, '+66 81 000 0009');
+  assert.equal(form.wsImport.ask[0], 'name', 'имя уточнить у клиента');
+  const d = JSON.parse(db.raw.prepare('SELECT data FROM ws_imports WHERE id = ?').get(imp.id).data);
+  assert.equal(d.shot.clientName, '', 'в карточке переноса имя пустое, а не номер');
+});
+
+test('нет телефона — поле в карточке: «Внести бронь» с телефоном и именем', async () => {
+  const sig = (await wsRow('8802')).sig;
+  const imp = await wi.readShot(addShot(admin, sig), reader({ ...SHOT2, plate: '8802', model: 'HONDA CLICK 160', clientName: 'Test Walker', clientPhone: '' }));
+  assert.deepEqual([imp.state, imp.why], ['check', 'no_client']);
+  await assert.rejects(() => wi.applyImport(imp.id, admin, { fix: { phone: '', name: '' } }), /no_client/);
+  const done = await wi.applyImport(imp.id, admin, { fix: { phone: '+66 81 000 0007', name: '' } });
+  assert.equal(done.state, 'done');
+  const form = formOf(done.op_id);
+  assert.deepEqual([form.clientName, form.clientPhone], ['Test Walker', '+66 81 000 0007']);
+  assert.ok(!form.wsImport.ask.includes('name'), 'имя есть на скриншоте — не уточнять');
+});
+
+test('нет машины с таким госномером — выбрать из парка; даты наоборот — ошибка', async () => {
+  const imp = await wi.readShot(addShot(admin), reader({ ...SHOT2, plate: '9990', model: 'HONDA SCOOPY', clientPhone: '+66 81 000 0006' }));
+  assert.deepEqual([imp.state, imp.why], ['check', 'no_car']);
+  const car = vehicleByPlate('8803');
+  await assert.rejects(() => wi.applyImport(imp.id, admin, { fix: { vehicleId: car.id, from: T2, to: F2 } }), /date_order/);
+  const done = await wi.applyImport(imp.id, admin, { fix: { vehicleId: car.id } });
+  assert.equal(done.state, 'done');
+  assert.equal(done.plate, '8803', 'госномер переноса — выбранной машины');
+  assert.equal(getVehicle(car.id).plate, '8803');
+  assert.equal(formOf(done.op_id).vehicleId, car.id);
+});
+
+test('старый перенос «нет имени», а телефон есть — Аналитик вносит его при следующем открытии', async () => {
+  const sig = (await wsRow('8804')).sig;
+  const imp = await wi.readShot(addShot(admin, sig), reader({ ...SHOT2, plate: '8804', model: 'HONDA LEAD 125', clientName: '', clientPhone: '' }));
+  assert.equal(imp.why, 'no_client');
+  // Как было до 17.12: телефон прочитан, а перенос остановился без имени
+  const d = JSON.parse(db.raw.prepare('SELECT data FROM ws_imports WHERE id = ?').get(imp.id).data);
+  d.shot.clientPhone = '+66 81 000 0005';
+  run('UPDATE ws_imports SET data = ? WHERE id = ?', JSON.stringify(d), imp.id);
+  assert.equal(await wi.recheckNoClient(), 1);
+  const after = db.raw.prepare('SELECT * FROM ws_imports WHERE id = ?').get(imp.id);
+  assert.equal(after.state, 'done');
+  assert.ok(after.action_id, 'в «Сделал сам» Аналитика');
+});

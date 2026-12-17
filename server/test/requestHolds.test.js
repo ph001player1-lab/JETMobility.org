@@ -123,3 +123,32 @@ test('заявка сотрудника (и его «🧪 Тест») машин
   assert.equal(set.has(staff.id), false);
   assert.equal(set.has(client.id), true);
 });
+
+test('дата выдачи прошла, брони нет: ведущему «❌ Отказ / 📅 Внести бронь»; через сутки заявка не держит; бронь — вопроса нет', async () => {
+  const { todayIso } = await import('../src/dates.js');
+  const shift = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400e3).toISOString().slice(0, 10);
+  const today = todayIso();
+  assert.equal(deals.pickupPassed({ date_from: shift(today, -1) }, today), true);
+  assert.equal(deals.pickupPassed({ date_from: today }, today), false, 'день выдачи сегодня — ещё ждём');
+  assert.equal(deals.holdExpired({ date_from: shift(today, -1) }, today), false, 'сутки запаса');
+  assert.equal(deals.holdExpired({ date_from: shift(today, -2) }, today), true);
+
+  const old = make({ dateFrom: shift(today, -3), dateTo: shift(today, 4) });
+  const fresh = make({ dateFrom: shift(today, -1), dateTo: shift(today, 4) });
+  db.takeRequest(old.id, 'portal:lena@test.dev', 'Lena');
+  const h = holds();
+  assert.ok(!h.has(old.id), 'клиент не пришёл больше суток — машину не держит');
+  assert.ok(h.has(fresh.id), 'вчерашняя ещё держит');
+  let d = await dealNow(old.id);
+  assert.deepEqual([d.staleAsk?.from, d.staleAsk?.expired], [shift(today, -3), true]);
+  assert.equal(deals.dealActions(db.getRequest(old.id), d, lena).stale, true, 'ведущий видит кнопки');
+  assert.equal(deals.dealActions(db.getRequest(old.id), d, { email: 'other@test.dev', name: 'Other', role: 'manager' }).stale, false, 'чужой — нет');
+  assert.equal((await dealNow(fresh.id)).staleAsk?.expired, false);
+  assert.ok(deals.LOST_REASONS.includes('no_show'), 'причина отказа «не пришёл»');
+
+  booking(old.id);
+  d = await dealNow(old.id);
+  assert.equal(d.staleAsk, null, 'бронь есть — вопроса нет');
+  const later = make({ dateFrom: shift(today, 2), dateTo: shift(today, 4) });
+  assert.equal((await dealNow(later.id)).staleAsk, null, 'дата выдачи впереди — вопроса нет');
+});

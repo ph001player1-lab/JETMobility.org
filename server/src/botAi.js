@@ -450,7 +450,9 @@ Rules:
 - When the client asks how many are free or left, give the exact number of free units from the free list ("2 free"); the number is not in the list — do not name one.
 - The client's own bookings (the block "Bookings of this client") are the only bookings you may talk about; never mention other clients, their bookings or plate numbers.
 - If nothing is free, say so kindly and suggest other dates or another vehicle type (intent "answer").
-- With "Free dates of …" in the message: tell the client the nearest free periods of that model from it (at most 3, the dates in the client's language, e.g. "from 13 to 20 December") and offer to book it for those dates; intent "answer", or "show" when the free list for the client's dates is there too and the client wants options now. A day not in that list is booked. Never say you cannot see the dates.
+- A model or a day "On request" is held by another client's request that a manager has not confirmed yet: it is neither free nor busy. Never show it as free (no intent "show" with it) and never say it is busy or booked. Say it is under another client's request (until the date given, if any) and offer to pass it to a manager, who will check whether it can be booked; if the client wants it, intent "manager" with a managerNote naming the model and the client's dates.
+- When the client doubts or disputes availability ("check again", "but the website says it is free", "you are wrong"), never agree just because they insist and never say "you are right" or "I rechecked" unless the system data in THIS message shows something different from what you said before. Repeat in plain words what the system shows now for that model and their dates: free, busy, or on request, and until which date. If the client still insists, hand over to a manager (intent "manager") with a managerNote naming the model and the dates.
+- With "Free dates of …" in the message: tell the client the nearest free periods of that model from it (at most 3, the dates in the client's language, e.g. "from 13 to 20 December") and offer to book it for those dates; intent "answer", or "show" when the free list for the client's dates is there too and the client wants options now. Days "On request" are not free and not booked (see the rule about "On request"); any other day not in that list is booked. Never say you cannot see the dates.
 - Never send the client to the website to look for availability or free dates: the system checks them for you (intents "search" and "dates"). Give the website link only when the client asks for the website or wants to see all the models.
 - Never write numbered lists, bullet lists, menus or "reply 1/2/3". Write like a person in a messenger: plain text, no markdown, 1–3 short sentences, an everyday friendly tone, an emoji only now and then.
 - Do not greet again if the bot has already written in this conversation. The first bot message of a conversation: a short hello introducing yourself as the virtual manager of JET Mobility, then ask what they would like to rent and for which dates — unless the client already said it.
@@ -511,7 +513,7 @@ const thb = (n) => `${Math.round(Number(n) || 0).toLocaleString('en-US')} THB`;
  * Ответ: { language, intent, reply, outro, vehicleType, dateFrom, dateTo, wishes, options, model,
  * heard, heardText, handover, handoverTime, managerNote } или null (тогда отвечает обычный бот).
  */
-export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, free = null, freeError = false, justSearched = false, modelDates = null, wantedModel = null, sourceUnknown = false, heardList = [], bookings, repliedTo = null } = {}) {
+export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, free = null, onRequest = [], freeError = false, justSearched = false, modelDates = null, wantedModel = null, sourceUnknown = false, heardList = [], bookings, repliedTo = null } = {}) {
   // Клиент уже пропадал с брони — только по предоплате (причину не называть)
   const prepayRule = await prepayOnlyLine(chat).catch(() => null);
   if (!aiReady()) return null;
@@ -533,19 +535,27 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
   if (free && free.length) {
     freeBlock = [
       '',
-      `Free for the client's dates (${state.dateFrom} → ${state.dateTo}, ${free[0].days} days; exact, from the company system; any other model is busy on these dates):`,
+      `Free for the client's dates (${state.dateFrom} → ${state.dateTo}, ${free[0].days} days; exact, from the company system; any other model is busy on these dates, except the ones listed below as "On request"):`,
       ...free.map((o) => `- ${o.model} | ${o.total ? `total ${thb(o.total)} | ${thb(o.perDay)} per day` : 'price: the manager will tell'}${o.deposit ? ` | deposit ${thb(o.deposit)}` : ''}${access.fleet ? ` | ${o.units} free` : ''}${shown.has(o.model.toLowerCase()) ? ' | already shown to the client' : ''}${o.about ? ` | ${o.about}` : ''}`)
     ];
-  } else if (free) {
+  } else if (free && !onRequest?.length) {
     freeBlock = ['', `Free for the client's dates: nothing — every ${state.vehicleType} is busy from ${state.dateFrom} to ${state.dateTo}.`];
+  } else if (free) {
+    freeBlock = ['', `Free for the client's dates: nothing (${state.dateFrom} → ${state.dateTo}).`];
   } else if (freeError) {
     freeBlock = ['', 'Availability cannot be checked right now: say a manager will pick the options and use intent "book" with an empty model once the client is ready.'];
   }
   // «Когда свободна модель»: периоды из календаря портала на 60 дней
   const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+  // Под запросом другого клиента: свободна по календарю, но все свободные единицы держит чужая заявка
+  if (free && onRequest?.length) {
+    freeBlock.push(`On request for these dates (free in the calendar, but every free unit is held by another client's request until a manager confirms or releases it; neither free nor busy): ${onRequest.map((o) => `${o.model}${o.until ? ` (held until ${dm(o.until)})` : ''}`).join(', ')}.`);
+  }
+  const span = (r) => (r.from === r.to ? dm(r.from) : `${dm(r.from)}–${dm(r.to)}`);
   const datesBlock = modelDates ? ['', modelDates.ranges.length
-    ? `Free dates of ${modelDates.model} from ${modelDates.from} to ${modelDates.to} (exact, from the company system;${access.fleet ? ` ${modelDates.units} pcs;` : ''} any day not listed is booked): ${modelDates.ranges.slice(0, 8).map((r) => (r.from === r.to ? dm(r.from) : `${dm(r.from)}–${dm(r.to)}`)).join(', ')}.`
-    : `Free dates of ${modelDates.model}: none from ${modelDates.from} to ${modelDates.to} — every unit is booked; offer similar models.`] : [];
+    ? `Free dates of ${modelDates.model} from ${modelDates.from} to ${modelDates.to} (exact, from the company system;${access.fleet ? ` ${modelDates.units} pcs;` : ''} any day not listed below is booked): ${modelDates.ranges.slice(0, 8).map(span).join(', ')}.`
+    : `Free dates of ${modelDates.model}: none from ${modelDates.from} to ${modelDates.to}${modelDates.held?.length ? '' : ' — every unit is booked; offer similar models'}.`,
+  ...(modelDates.held?.length ? [`On request (held by another client's request until a manager confirms or releases it; neither free nor booked): ${modelDates.held.slice(0, 6).map(span).join(', ')}.`] : [])] : [];
   const content = [{
     type: 'text',
     text: [

@@ -8,9 +8,11 @@
  * «📥 Перенос из Автопроката» (вкладка «🔎 Аналитик» или карточка машины). Дальше:
  *   1. ИИ Аналитика читает скриншот (ai/wsBooking.js): клиент, даты, машина, цена, залог, допы, места.
  *   2. Скриншот сверяется с бронью Автопроката по госномеру и датам.
- *   3. Совпало, есть имя и телефон, Аналитик включён — он сам ставит бронь в портал: без отчёта
+ *   3. Совпало, есть телефон клиента, Аналитик включён — он сам ставит бронь в портал: без отчёта
  *      в группу, без новых денег, с меткой «📥 из Автопроката». В «Сделал сам» — с «Отменить».
- *      Не совпало или данных мало — «Проверить»: человек жмёт «Внести как на скриншоте» или «Удалить».
+ *      Имени на скриншоте нет — берёт из базы клиентов по телефону; нет и там — клиент по номеру и «❓ имя».
+ *      Не совпало или данных мало — «Проверить»: в карточке поля (телефон и имя, даты, машина) и
+ *      «✅ Внести бронь»; «Убрать» — только для чужого скриншота.
  *   4. Места выдачи нет («[Не выбрано]») — ищет в рабочей группе (60 дней) и в переписке клиента;
  *      не нашёл — «самовывоз из офиса» и «❓ уточнить»; у байка без шлемов в допах — 0 и «❓ уточнить».
  *      За 2 дня до выдачи — задача менеджеру в «🏠 Мой день». Клиенту сами ничего не пишем.
@@ -29,7 +31,7 @@ import { can, roleOf } from './roles.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { todayIso } from './dates.js';
 import { getPortalSnapshot, invalidateFleet, plateKey } from './fleet.js';
-import { getVehicle, vehicleByPlate } from './fleetStore.js';
+import { getVehicle, vehicleByPlate, listVehicles } from './fleetStore.js';
 import { canonKey } from './plateAlias.js';
 
 export const DIR = path.join(config.dataDir, 'ws-imports');
@@ -45,6 +47,22 @@ const nowIso = () => new Date().toISOString();
 const who = (staff) => staff?.name || staff?.email || '';
 const digits = (v) => String(v ?? '').replace(/\D/g, '');
 const dm = (d) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}` : '—');
+const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
+
+/**
+ * Клиент со скриншота: телефон — из поля телефона; ИИ записал номер в поле имени — это тоже телефон.
+ * Хватает одного телефона (решение владельца 17.12): имя потом из базы клиентов. { name, phone }
+ */
+export function shotContact(shot) {
+  let name = String(shot?.clientName || '').trim();
+  let phone = String(shot?.clientPhone || '').trim();
+  if (name && !/\p{L}/u.test(name) && digits(name).length >= 6) {
+    if (digits(phone).length < 6) phone = name;
+    name = '';
+  }
+  return { name, phone: digits(phone).length >= 6 ? phone : '' };
+}
 
 let Q = null;
 const q = () => Q || (Q = {
@@ -200,7 +218,7 @@ async function placeBooking(s, data, staff) {
   const why = !vehicleByPlate(plate) ? 'no_car'
     : byButton && !match ? 'other_dates'
       : !row ? (await inPortal(plate, data.start, data.end) ? 'in_portal' : 'no_ws')
-        : !data.clientName || digits(data.clientPhone).length < 6 ? 'no_client'
+        : !shotContact(data).phone ? 'no_client'
           : !data.start || !data.end ? 'no_dates' : null;
   const state = why === 'in_portal' ? 'exists' : why ? 'check' : 'reading';
   q().set.run(state, why, JSON.stringify(d), plate, plateKey(plate), sig, row?.from || data.start || null, row?.to || data.end || null, at, imp.id);
@@ -325,26 +343,49 @@ async function placeFromMessages(shot, vehicle, staff) {
  * Поставить бронь портала по переносу. staff — кто ставит (Аналитик или человек).
  * byAnalyst — Аналитик сам: запись в «Сделал сам» с «Отменить». Возвращает перенос
  */
-export async function applyImport(id, staff, { byAnalyst = false, place = undefined } = {}) {
+export async function applyImport(id, staff, { byAnalyst = false, place = undefined, fix = null } = {}) {
   const imp = q().one.get(Number(id) || 0);
   if (!imp) throw new HttpError(404, 'not_found');
   if (imp.state === 'done') throw new HttpError(409, 'already_done');
   const d = parse(imp.data, {});
-  const shot = d.shot;
-  if (!shot) throw new HttpError(409, 'no_shot');
-  const vehicle = vehicleByPlate(imp.plate || shot.plate);
+  if (!d.shot) throw new HttpError(409, 'no_shot');
+  // Сотрудник дополнил в карточке «❓ Проверить»: телефон и имя, даты, машину
+  const shot = { ...d.shot };
+  if (fix?.phone) shot.clientPhone = clean(fix.phone, 40);
+  if (fix?.name) shot.clientName = clean(fix.name, 100);
+  if (fix && isDay(fix.from) && isDay(fix.to)) {
+    if (fix.to < fix.from) throw new HttpError(400, 'date_order');
+    Object.assign(shot, { start: fix.from, end: fix.to });
+  }
+  const vehicle = fix?.vehicleId ? getVehicle(Number(fix.vehicleId)) : vehicleByPlate(imp.plate || shot.plate);
   if (!vehicle) throw new HttpError(409, 'no_car');
-  if (!shot.clientName || digits(shot.clientPhone).length < 6) throw new HttpError(409, 'no_client');
+  if (!shot.start || !shot.end) throw new HttpError(409, 'no_dates');
+  // Хватает телефона: имени нет — из базы клиентов по телефону; нет и там — клиент по номеру и «❓ имя»
+  const contact = shotContact(shot);
+  if (!contact.phone) throw new HttpError(409, 'no_client');
+  let askName = false;
+  if (!contact.name) {
+    const { clientByContact } = await import('./crm.js');
+    const known = await clientByContact(contact.phone).catch(() => null);
+    if (known?.name) contact.name = known.name;
+    else { contact.name = contact.phone; askName = true; }
+  }
+  Object.assign(shot, { clientName: contact.name, clientPhone: contact.phone });
   const full = getVehicle(vehicle.id) || vehicle;
   // Место и шлемы не видны на скриншоте — поискать в сообщениях
   const plain = formFromShot(shot, full, null);
   const found = place !== undefined ? place : plain.ask.length ? await placeFromMessages(shot, full, staff) : null;
   const { form, ask, placeFrom, placeQuote } = found ? formFromShot(shot, full, found) : plain;
+  if (askName) ask.unshift('name');
   const prepaid = d.pay?.prepaid ?? shot.prepaid ?? 0;
   form.wsImport = { importId: imp.id, at: nowIso(), by: who(staff), tariff: shot.tariff || '', perDay: shot.perDay || 0, days: shot.days || 0,
     startTime: shot.startTime || '', endTime: shot.endTime || '', prepaid, ask, placeFrom, placeQuote };
   const { importWsBooking } = await import('./operations.js');
   const r = await importWsBooking(form, staff);
+  // Дополненное сотрудником — в перенос (видно в карточке); машину выбрали другую — госномер переноса тоже
+  if (fix) d.fixed = { by: who(staff), at: nowIso(), ...Object.fromEntries(Object.entries({ name: fix.name, from: fix.from, to: fix.to, vehicleId: fix.vehicleId }).filter(([, v]) => v)) };
+  d.shot = { ...d.shot, clientName: askName ? '' : contact.name, clientPhone: contact.phone, start: shot.start, end: shot.end };
+  if (full.plate !== imp.plate) q().set.run(imp.state, imp.why, JSON.stringify(d), full.plate, plateKey(full.plate), imp.sig, imp.ws_from || shot.start, imp.ws_to || shot.end, nowIso(), imp.id);
   d.opId = r.opId;
   d.ask = ask;
   d.placeFrom = placeFrom;
@@ -527,6 +568,35 @@ function resumeStuck() {
   if (Date.now() - lastResume < 60000) return;
   lastResume = Date.now();
   for (const s of q().stuck.all(new Date(Date.now() - 3 * 60000).toISOString())) enqueue(s.id);
+  recheckNoClient().catch((err) => console.error('WS import: re-check of «no client» imports failed:', err.message));
+}
+
+/**
+ * Раньше перенос останавливался без имени клиента («нет имени или телефона»). Теперь хватает телефона:
+ * такие переносы Аналитик проверяет заново и вносит сам (включён и не в пробном режиме), иначе — «Проверить»
+ * с кнопкой «✅ Внести бронь». Без телефона — остаются «❓ Проверить» (решение владельца 17.12)
+ */
+export async function recheckNoClient() {
+  const list = q().recent.all(new Date(Date.now() - 30 * DAY_MS).toISOString()).filter((x) => x.state === 'check' && x.why === 'no_client');
+  let done = 0;
+  for (const imp of list) {
+    const d = parse(imp.data, {});
+    if (!d.shot || !shotContact(d.shot).phone || !vehicleByPlate(imp.plate) || !d.shot.start || !d.shot.end) continue;
+    const { analystOn, analystTasks, isDry, BY } = await import('./analyst.js');
+    if (analystOn() && analystTasks().status && !isDry()) {
+      try {
+        await applyImport(imp.id, BY, { byAnalyst: true });
+        done += 1;
+        continue;
+      } catch (err) {
+        q().setState.run('check', err.code || err.message || 'failed', nowIso(), imp.id);
+        continue;
+      }
+    }
+    q().setState.run('check', 'confirm', nowIso(), imp.id);
+  }
+  if (list.length) console.log(`WS import: ${list.length} «no client» import(s) re-checked, ${done} placed by the Analyst`);
+  return done;
 }
 
 /** GET /api/staff/wsimport?plate= — брони «только в Автопрокате» и переносы за 30 дней */
@@ -545,9 +615,15 @@ export async function wsImportList(staff, req, res, url) {
   const bySig = new Map(imports.filter((x) => x.sig && !['undone', 'dropped'].includes(x.state)).map((x) => [x.sig, x]));
   const loose = q().looseShots.all(new Date(Date.now() - 2 * DAY_MS).toISOString())
     .filter((x) => x.state !== 'done').map((x) => ({ id: x.id, state: x.state, error: x.error, kind: x.kind, at: x.at, by: x.by_name || x.by_email, sig: x.sig }));
+  // «Нет машины с таким госномером» — выбор машины из парка прямо в карточке
+  const cars = imports.some((x) => x.state === 'check' && x.why === 'no_car')
+    ? listVehicles().filter((v) => v.status !== 'archived' && v.plate).map((v) => ({ id: v.id, plate: v.plate, model: v.clientModel || v.model || '' }))
+      .sort((a, b) => a.model.localeCompare(b.model) || a.plate.localeCompare(b.plate))
+    : [];
   sendJson(res, 200, {
     rows: rows.map((r) => ({ ...r, import: bySig.get(r.sig) || null })),
     imports,
+    cars,
     shots: loose,
     reading: loose.filter((x) => x.state === 'reading').length + imports.filter((x) => x.state === 'reading').length
   });
@@ -558,7 +634,12 @@ export async function wsImportAct(staff, req, res) {
   need(staff);
   const body = await readJson(req);
   const id = Number(body.id) || 0;
-  if (body.act === 'apply') return sendJson(res, 200, { ok: true, import: view(await applyImport(id, staff), staff) });
+  if (body.act === 'apply') {
+    // Поля из карточки «❓ Проверить»: телефон и имя, даты, машина (то, чего не было на скриншоте)
+    const f = body.fix && typeof body.fix === 'object' ? body.fix : null;
+    const fix = f ? { phone: clean(f.phone, 40), name: clean(f.name, 100), from: isDay(f.from) ? f.from : '', to: isDay(f.to) ? f.to : '', vehicleId: Number(f.vehicleId) || 0 } : null;
+    return sendJson(res, 200, { ok: true, import: view(await applyImport(id, staff, { fix }), staff) });
+  }
   if (body.act === 'drop') {
     if (body.shot) {
       const s = q().shot.get(Number(body.shot) || 0);
@@ -578,7 +659,7 @@ export async function wsImportAsked(staff, req, res) {
   if (!mayImport(staff) && !can(staff, 'requests.view')) throw new HttpError(403, 'no_access');
   const body = await readJson(req);
   const { clearWsAsk } = await import('./opsRegistry.js');
-  const ask = clearWsAsk(Number(body.opId) || 0, ['place', 'helmets', 'pay'].includes(body.what) ? body.what : null, staff);
+  const ask = clearWsAsk(Number(body.opId) || 0, ['name', 'place', 'helmets', 'pay'].includes(body.what) ? body.what : null, staff);
   const imp = q().byOp.get(Number(body.opId) || 0);
   if (imp) {
     const d = parse(imp.data, {});
