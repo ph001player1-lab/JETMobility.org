@@ -20,7 +20,7 @@ import { activeStaff, setStaffAvatar, ADMIN_ROLE } from './access.js';
 import { gameRole } from './game.js';
 import { cleanAvatar } from './avatars.js';
 import { setRequestSender } from './staffSender.js';
-import { glueOldRepeats } from './journal/journal.js';
+import { glueOldRepeats, reparseBlocks } from './journal/journal.js';
 import fs from 'node:fs';
 import { invalidateStatuses, statusHistories, closeHiddenRent } from './vehicleStatus.js';
 import { checkoutTime } from './rentRules.js';
@@ -457,8 +457,21 @@ export async function fixJolionPeak() {
   console.log(`One-off: Jolion peak 28+ — ${done.join(', ')}`);
 }
 
+/**
+ * Отчёты о нескольких машинах за 60 дней (решение владельца 17.12): у каждой машины теперь свои даты.
+ * Пример — 3954: в «Changed the bikes» 29.11 даты новой машины перекрывало продление старой (#9370 23–28.11)
+ */
+export function rereadMultiBlockReports(now = Date.now()) {
+  const FLAG = 'oneoff_reread_blocks_60d';
+  if (db.getSetting(FLAG)) return;
+  const ids = reparseBlocks(new Date(now - 60 * 86400000).toISOString());
+  if (ids.length) invalidateStatuses();
+  db.setSetting(FLAG, `done ${new Date(now).toISOString()}: ${ids.length} (${ids.slice(0, 20).join(', ')})`);
+  console.log(`One-off: re-read ${ids.length} multi-vehicle reports`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
-  fixBooking4039Parts, fixJolionPeak];
+  fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

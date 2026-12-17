@@ -625,6 +625,34 @@ export function reparseStale() {
   return rows.length;
 }
 
+/**
+ * Разово: отчёты за последние дни, где после дат первой машины идёт вторая машина со своими датами
+ * («Changed the bikes»: новая машина и продление старой). Раньше даты операции брались из последнего блока —
+ * перечитываем только такие сообщения (исправленные вручную или Аналитиком не трогаем). Возвращает номера
+ */
+export function reparseBlocks(sinceIso) {
+  const rows = db.raw.prepare("SELECT id, ts, text, status, data, repeat_of FROM wa_messages WHERE ts >= ? AND edited_by IS NULL AND kind != 'chat'").all(sinceIso);
+  const done = [];
+  db.raw.exec('BEGIN');
+  try {
+    for (const row of rows) {
+      const parsed = parseMessage(row.text, new Date(row.ts));
+      if (!parsed.fields?.blocks?.length) continue;
+      const revoked = Boolean(JSON.parse(row.data || '{}').revoked);
+      const keep = row.status === 'ignored' && (row.repeat_of || revoked);
+      q.update.run(parsed.kind, keep ? 'ignored' : parsed.status,
+        JSON.stringify({ plates: parsed.plates, fields: parsed.fields, ...(revoked ? { revoked: 1 } : {}) }), PARSER_VERSION, row.id);
+      savePlates(row.id, parsed.plates);
+      done.push(row.id);
+    }
+    db.raw.exec('COMMIT');
+  } catch (err) {
+    db.raw.exec('ROLLBACK');
+    throw err;
+  }
+  return done;
+}
+
 /* ----------------------------------------------------------- Чтение */
 
 const displayAuthor = (row, phones) => phones.get(row.author) || row.author_name || (/^\d{8,}$/.test(row.author) ? `+${row.author}` : row.author);

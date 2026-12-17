@@ -1953,6 +1953,11 @@
     canDialogs: () => can('dialogs.view'),
     dialogs: () => dialogs,
     openRequests: () => setTab('requests'),
+    // «→ заявка #N» у кода с сайта в переписке: открыть карточку (нет в списке — найти по номеру);
+    // код без заявки — поиск по коду в «Заявках» (там черновик и «Создать заявку»)
+    openRequest: (id) => { setTab('requests'); if (reqcrm.has(id)) reqcrm.openCard(id); else { reqcrm.setSearch(`#${id}`); render(); } },
+    searchRequests: (q) => { reqcrm.setSearch(q); setTab('requests'); },
+    siteBlock: (list) => reqcrm.siteBlock(list),
     // Заявку взяли себе из переписки — обновить список заявок
     requestsChanged: () => { loadData(); if (state.tab === 'home') myDay.load(true); },
     // Ответили клиенту, взяли или вернули разговор — число на вкладке браузера сразу
@@ -2328,6 +2333,7 @@
     assignees: () => state.assignees || [],
     me: () => state.user?.email || '',
     renderCard: (r) => renderRequest(r),
+    canWork: () => Boolean(state.canWorkRequests),
     openBooking: (prefill) => op.openBooking(prefill),
     newContract: (prefill) => newContract(prefill),
     openContract: (id) => openContract(id),
@@ -2695,6 +2701,16 @@
           : a.state === 'planned' ? why
             : a.state === 'asked' ? `<button type="button" class="btn btn--small" data-an-ovtab="work">🔎 ${esc(t('ov.anTab'))}</button>` : '';
     return `<div class="problem__an is-${esc(a.state || 'needs')}"><span class="problem__an-text"><b>🔎 ${esc(t('ov.an'))}:</b> ${esc(a.text)}</span>${btn}</div>`;
+  }
+  /**
+   * Карточка техники (решение 17.12): предупреждения «Обзора» по этой машине и под каждым — строка Аналитика,
+   * как в «Обзоре» (владелец и админ — с кнопками, остальные — только текст)
+   */
+  function carAnalyst(car) {
+    const src = state.dashboard?.problems || warn.data?.problems || [];
+    const list = src.filter((p) => p.target?.tab === 'fleet' && p.target.q && p.target.q === car.plate && p.an?.text);
+    if (!list.length) return '';
+    return `<div class="vh-an">${list.map((p) => `<div class="vh-an__row"><div class="vh-an__warn">${p.quiet ? '🔄' : p.level === 'error' ? '⛔' : '⚠️'} ${esc(p.title)}${p.detail ? ` <span class="muted">· ${esc(p.detail)}</span>` : ''}</div>${analystLine(p)}</div>`).join('')}</div>`;
   }
   /** «↩ Отменить» под предупреждением: то, что Аналитик исправил сам */
   async function analystUndo(id) {
@@ -3158,6 +3174,7 @@
         ${vehicles.partsLine(car)}
         ${vehicles.investorLine(car)}
         ${vehicles.problemBadges(car)}
+        ${carAnalyst(car)}
         <div class="car__meta">
           <span>${freeText(car)}</span>
           ${priceText ? `<span>${esc(t('fleet.price'))} <b>${esc(priceText)}</b></span>` : ''}
@@ -3536,6 +3553,7 @@
           ${inList ? reqcrm.orderMark(r) : ''}
           <span class="req__time">${esc(dateTime(r.createdAt))}</span>
         </div>
+        ${reqcrm.siteBlock(r.site)}
         ${what ? `<div class="req__line"><b>${esc(what)}</b></div>` : ''}
         ${r.dateFrom ? `<div class="req__line">📅 ${esc(shortDate(r.dateFrom))} – ${esc(shortDate(r.dateTo))} · ${esc(tn('n.days', days))}${r.estimateThb ? ` · ≈ ${esc(money(r.estimateThb))}` : ''}</div>` : ''}
         <div class="req__line">👤 ${esc(r.clientName || '—')}${r.clientPhone ? ` · ${esc(r.clientPhone)}` : ''}${nick ? ` · <a href="https://t.me/${nick}" target="_blank" rel="noopener">@${esc(nick)}</a>` : ''}</div>
@@ -4776,7 +4794,7 @@
       if (state.tab === 'fleet' && vehicles.onClick(event)) return;
       // Формы, поля, кнопки и раскрывающиеся блоки (история, оплаты, архив фото, «Сейчас и впереди»)
       // внутри карточки машины не сворачивают её
-      if (event.target.closest('.vh-actions, .car details, .car form, .car input, .car select, .car textarea, .car label, .car button, .vh-plan, .dl-sec')) return;
+      if (event.target.closest('.vh-actions, .car details, .car form, .car input, .car select, .car textarea, .car label, .car button, .vh-plan, .dl-sec, .vh-an')) return;
       const car = event.target.closest('[data-car]');
       if (car && !event.target.closest('a')) {
         const id = Number(car.dataset.car);

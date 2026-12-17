@@ -18,6 +18,9 @@ import * as db from './db.js';
 import { plateKey, portalSnapshotNow } from './fleet.js';
 import { statusOptions, bestKey } from './analystStatus.js';
 import { moneyWhat } from './analystMoney.js';
+import { docAskList, EARLY_DAYS, ASK_DAYS, TAX_PER_DAY, addDays } from './analystDocs.js';
+import { analystTasks } from './analyst.js';
+import { WORK_TO_H } from './util.js';
 
 const FIXED_MS = 24 * 3600000;
 const BKK_MS = 7 * 3600000;
@@ -27,7 +30,9 @@ const q = {
   planned: db.raw.prepare("SELECT id, kind, rule, target, data, confidence FROM analyst_actions WHERE state = 'planned' ORDER BY id"),
   fixed: db.raw.prepare("SELECT id, kind, rule, target, data, confidence, applied_at FROM analyst_actions WHERE state = 'applied' AND applied_at > ? ORDER BY applied_at DESC"),
   asked: db.raw.prepare("SELECT id, key, plate, state, at, asked_at, deal, data FROM analyst_questions WHERE state IN ('queued', 'asked') ORDER BY id DESC"),
-  fleetNo: db.raw.prepare("SELECT id, kind, rule, target, data, confidence FROM analyst_hypotheses WHERE kind = 'fleet' AND state = 'no' ORDER BY id DESC LIMIT 200")
+  fleetNo: db.raw.prepare("SELECT id, kind, rule, target, data, confidence FROM analyst_hypotheses WHERE kind = 'fleet' AND state = 'no' ORDER BY id DESC LIMIT 200"),
+  taxQueued: db.raw.prepare("SELECT plate FROM analyst_questions WHERE state = 'queued' AND key LIKE 'tax:%' ORDER BY id"),
+  taxAsked: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_questions WHERE key LIKE 'tax:%' AND asked_at >= ?")
 };
 
 const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
@@ -55,6 +60,11 @@ const TEXTS = {
     'h.overdue': '⏳ спросит в рабочей группе, вернули ли технику — не раньше 12:00 следующего дня',
     'h.bookingOverlap': '⏳ спросит вас через 3 рабочих часа: тот же клиент взял раньше (бронь выполнена), дубль брони или другой клиент',
     'h.bookingDates': '⏳ через 3 рабочих часа сверит с рабочей группой: сообщение группы совпало с Автопрокатом и оно новее — перенесёт бронь в портале сам, совпало с порталом — «Верно: портал»; не уверен — спросит вас',
+    'tax.checked': 'проверил расходы «Налог» и «Страховка» и сообщения групп с {from} — продления не нашёл',
+    'tax.today': 'спросит в рабочей группе сегодня (очередь: {pos}-я из {n})',
+    'tax.queue': 'спросит в рабочей группе {date} (очередь: {pos}-я из {n})',
+    'tax.later': 'если не найдёт — спросит в рабочей группе {date}',
+    'tax.noAsk': 'вопросы в рабочей группе выключены в «Доступах»',
     'h.tax': '⏳ ищет продление: расход «Налог» или «Страховка» по машине, новая дата или фото документа в группах. Нашёл — внесёт сам (не уверен — спросит вас); ничего нет — спросит в рабочей группе (до 3 вопросов в день)',
     'h.fleetCard': '⏳ ищет машину в рабочей группе, в портале и Автопрокате и спросит вас, что сделать (сам карточки не правит)',
     'h.fleetSelf': '📌 вы ответили «по-другому» — поправьте карточку в «Парке» или в Автопрокате',
@@ -71,7 +81,7 @@ const TEXTS = {
     'h.marketing': '📌 сайт и цены Аналитик пока не сверяет',
     'h.system': '📌 системное — Аналитик это не исправит, см. текст выше',
     'h.boss': '📌 решение владельца или админа',
-    'w.obs': '{car}: запись Наблюдателя от {at} — исправить?', 'w.obsFixed': '{car}: запись Наблюдателя от {at} исправлена',
+    'w.dateTypo': '{car}: в отчёте от {at} ошибка в месяце? {was} → {now}', 'w.dateTypoFixed': '{car}: в отчёте от {at} исправлен месяц: {was} → {now}', 'w.obs': '{car}: запись Наблюдателя от {at} — исправить?', 'w.obsFixed': '{car}: запись Наблюдателя от {at} исправлена',
     'w.cash': 'деньги {x} — внести в «Финансы»?', 'w.cashDone': 'деньги {x} внесены в «Финансы»',
     'a.repair_until': '{car}: ремонт до {x}', 'a.repair_done': '{car}: ремонт закончен', 'a.service_book': '{car}: запись в сервисную книжку',
     'a.breakdown': '{car}: поломка у клиента — задача менеджеру (замена), потом механику', 'a.delivery': '{car}: доставка — задача курьеру',
@@ -109,6 +119,11 @@ const TEXTS = {
     'h.overdue': '⏳ will ask the work group whether the vehicle was returned — not before 12:00 next day',
     'h.bookingOverlap': '⏳ will ask you after 3 working hours: the same client took it earlier (booking done), a duplicate booking or another client',
     'h.bookingDates': '⏳ after 3 working hours checks the work group: the group message matches Avtoprokat and is newer — moves the portal booking itself, matches the portal — «Correct: portal»; not sure — asks you',
+    'tax.checked': 'checked «Tax» and «Insurance» expenses and group messages since {from} — no renewal found',
+    'tax.today': 'will ask in the work group today (queue: {pos} of {n})',
+    'tax.queue': 'will ask in the work group on {date} (queue: {pos} of {n})',
+    'tax.later': 'if nothing turns up — will ask in the work group on {date}',
+    'tax.noAsk': 'work-group questions are off in «Access»',
     'h.tax': '⏳ looks for the renewal: a «Tax» or «Insurance» expense for the vehicle, a new date or a document photo in the groups. Found — enters it (not sure — asks you); nothing — asks in the work group (up to 3 questions a day)',
     'h.fleetCard': '⏳ looks for the vehicle in the work group, the portal and Avtoprokat and will ask you what to do (does not edit cards himself)',
     'h.fleetSelf': '📌 you answered «something else» — fix the card in «Fleet» or in Avtoprokat',
@@ -125,7 +140,7 @@ const TEXTS = {
     'h.marketing': '📌 the Analyst does not check the website and prices yet',
     'h.system': '📌 system issue — the Analyst cannot fix it, see the text above',
     'h.boss': '📌 owner or admin decision',
-    'w.obs': '{car}: Observer record of {at} — fix it?', 'w.obsFixed': '{car}: Observer record of {at} fixed',
+    'w.dateTypo': '{car}: wrong month in the report of {at}? {was} → {now}', 'w.dateTypoFixed': '{car}: month fixed in the report of {at}: {was} → {now}', 'w.obs': '{car}: Observer record of {at} — fix it?', 'w.obsFixed': '{car}: Observer record of {at} fixed',
     'w.cash': 'money {x} — enter into «Finance»?', 'w.cashDone': 'money {x} entered into «Finance»',
     'a.repair_until': '{car}: repair until {x}', 'a.repair_done': '{car}: repair finished', 'a.service_book': '{car}: service book entry',
     'a.breakdown': '{car}: breakdown at the client — task to a manager (replacement), then to the mechanic', 'a.delivery': '{car}: delivery — task to a courier',
@@ -163,6 +178,11 @@ const TEXTS = {
     'h.overdue': '⏳ จะถามในกลุ่มงานว่าคืนรถแล้วไหม — ไม่ก่อน 12:00 วันถัดไป',
     'h.bookingOverlap': '⏳ จะถามคุณหลัง 3 ชั่วโมงทำงาน: ลูกค้าคนเดิมรับรถก่อน (การจองเสร็จ) การจองซ้ำ หรือคนละลูกค้า',
     'h.bookingDates': '⏳ หลัง 3 ชั่วโมงทำงานจะเทียบกับกลุ่มงาน: ข้อความกลุ่มตรงกับ Avtoprokat และใหม่กว่า — ย้ายการจองในพอร์ทัลเอง ตรงกับพอร์ทัล — «ถูก: พอร์ทัล» ไม่แน่ใจ — ถามคุณ',
+    'tax.checked': 'ตรวจค่าใช้จ่าย «ภาษี» และ «ประกัน» และข้อความในกลุ่มตั้งแต่ {from} แล้ว — ไม่พบการต่ออายุ',
+    'tax.today': 'จะถามในกลุ่มงานวันนี้ (คิว: {pos} จาก {n})',
+    'tax.queue': 'จะถามในกลุ่มงานวันที่ {date} (คิว: {pos} จาก {n})',
+    'tax.later': 'ถ้ายังไม่เจอ — จะถามในกลุ่มงานวันที่ {date}',
+    'tax.noAsk': 'ปิดการถามในกลุ่มงานไว้ใน «สิทธิ์»',
     'h.tax': '⏳ หาการต่ออายุ: ค่าใช้จ่าย «ภาษี» หรือ «ประกัน» ของรถ วันที่ใหม่หรือรูปเอกสารในกลุ่ม เจอแล้ว — กรอกเอง (ไม่แน่ใจ — ถามคุณ) ไม่เจอ — ถามในกลุ่มงาน (ไม่เกิน 3 คำถามต่อวัน)',
     'h.fleetCard': '⏳ ค้นหารถในกลุ่มงาน พอร์ทัล และ Avtoprokat แล้วจะถามคุณว่าจะทำอะไร (ไม่แก้การ์ดเอง)',
     'h.fleetSelf': '📌 คุณตอบ «อย่างอื่น» — แก้การ์ดใน «Fleet» หรือใน Avtoprokat',
@@ -179,7 +199,7 @@ const TEXTS = {
     'h.marketing': '📌 Analyst ยังไม่ตรวจเว็บไซต์และราคา',
     'h.system': '📌 ปัญหาระบบ — Analyst แก้ไม่ได้ ดูข้อความด้านบน',
     'h.boss': '📌 เจ้าของหรือแอดมินตัดสิน',
-    'w.obs': '{car}: บันทึกของ Observer เมื่อ {at} — แก้ไหม?', 'w.obsFixed': '{car}: แก้บันทึกของ Observer เมื่อ {at} แล้ว',
+    'w.dateTypo': '{car}: รายงานเมื่อ {at} เดือนผิดหรือไม่? {was} → {now}', 'w.dateTypoFixed': '{car}: แก้เดือนในรายงานเมื่อ {at} แล้ว: {was} → {now}', 'w.obs': '{car}: บันทึกของ Observer เมื่อ {at} — แก้ไหม?', 'w.obsFixed': '{car}: แก้บันทึกของ Observer เมื่อ {at} แล้ว',
     'w.cash': 'เงิน {x} — ลงใน «การเงิน» ไหม?', 'w.cashDone': 'ลงเงิน {x} ใน «การเงิน» แล้ว',
     'a.repair_until': '{car}: ซ่อมถึง {x}', 'a.repair_done': '{car}: ซ่อมเสร็จ', 'a.service_book': '{car}: บันทึกในสมุดบริการ',
     'a.breakdown': '{car}: รถเสียที่ลูกค้า — งานให้ผู้จัดการ (เปลี่ยนรถ) แล้วให้ช่าง', 'a.delivery': '{car}: ส่งรถ — งานให้คนส่งรถ',
@@ -220,6 +240,9 @@ function translator(lang) {
 /* ------------------------------------------------------------ Что в вопросе или действии — словами */
 
 const carOf = (d) => [d.model, d.plate ? `#${d.plate}` : ''].filter(Boolean).join(' ');
+/** Ошибка в месяце: «05.11–17.11» и «05.12–17.12» */
+const ddmm = (iso) => (iso ? `${String(iso).slice(8, 10)}.${String(iso).slice(5, 7)}` : '…');
+const typoSpans = (t) => ({ was: `${ddmm(t.was?.from)}–${ddmm(t.was?.to)}`, now: `${ddmm(t.now?.from)}–${ddmm(t.now?.to)}` });
 // Срок (налог, страховка, ТО) — «10.03.2027»
 const valueOf = (field, v) => (/Until$|Date$/.test(String(field || '')) && /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? `${v.slice(8, 10)}.${v.slice(5, 7)}.${v.slice(0, 4)}` : v);
 // Предупреждения о налоге — только вопросы и действия по срокам налога и страховки (не VIN той же машины)
@@ -262,6 +285,7 @@ function hypWhat(kind, d, tx, car) {
   if (kind === 'money') return tx.t('w.money', { what: moneyWhat('money', d) });
   if (kind === 'twin') return tx.t('w.twinAsk', { what: moneyWhat('twin', d) });
   if (kind === 'fleet') return fleetWhat(d, d.best, tx);
+  if (kind === 'obs' && d.dateTypo) return tx.t('w.dateTypo', { at: tx.at(d.ts), car: carOf(d) || '—', ...typoSpans(d.dateTypo) });
   if (kind === 'obs') return tx.t('w.obs', { at: tx.at(d.ts), car: carOf(d) || '—' });
   if (kind === 'act' || kind === 'cash') return actWhat(kind, d, tx);
   return '';
@@ -300,6 +324,7 @@ function actionWhat(kind, d, tx) {
   if (kind === 'pay') return tx.t('w.pay', { what: moneyWhat('pay', d), car: carOf(d.rental || {}) });
   if (kind === 'expense') return tx.t('w.expense', { what: moneyWhat('expense', d), car: carOf(d) });
   if (kind === 'twin') return tx.t('w.twin', { what: moneyWhat('twin', d) });
+  if (kind === 'obs' && d.dateTypo) return tx.t('w.dateTypoFixed', { at: tx.at(d.ts), car: carOf(d) || '—', ...typoSpans(d.dateTypo) });
   if (kind === 'obs') return tx.t('w.obsFixed', { at: tx.at(d.ts), car: carOf(d) || '—' });
   if (kind === 'act' || kind === 'cash') return actWhat(kind, d, tx, true);
   return '';
@@ -373,6 +398,54 @@ function keysOfProblem(p) {
   return out;
 }
 
+/* ------------------------------------------------------------ Налог: итог, а не план */
+
+const bkkDay = (ms) => new Date(ms + BKK_MS).toISOString().slice(0, 10);
+
+/**
+ * Очередь вопросов «налог продлили?» (решение 17.12): госномер → { pos, n, date } — какой по счёту и примерно
+ * когда спросит (не больше TAX_PER_DAY в день, только в рабочее время). Сначала уже стоящие в очереди, потом те,
+ * кого Аналитик поставит на ближайшем обходе (тот же порядок — самые просроченные первыми)
+ */
+function taxQueue(now) {
+  const today = bkkDay(now);
+  const list = [];
+  const seen = new Set();
+  const add = (plate) => { const k = plateKey(plate); if (k && !seen.has(k)) { seen.add(k); list.push(k); } };
+  for (const r of q.taxQueued.all()) add(r.plate);
+  for (const x of docAskList(today)) add(x.plate);
+  const dayStart = new Date(Date.parse(`${today}T00:00:00+07:00`)).toISOString();
+  const hour = new Date(now + BKK_MS).getUTCHours();
+  const left = hour < WORK_TO_H ? Math.max(0, TAX_PER_DAY - q.taxAsked.get(dayStart).n) : 0;
+  const out = new Map();
+  list.forEach((k, i) => {
+    const pos = i + 1;
+    const off = pos <= left ? 0 : Math.ceil((pos - left) / TAX_PER_DAY);
+    out.set(k, { pos, n: list.length, date: addDays(today, off), today: off === 0 });
+  });
+  return out;
+}
+
+/**
+ * Строка о налоге: что проверил (расходы и сообщения групп с until − 90 дней) и что дальше — место в очереди
+ * вопросов и день, когда спросит; уже спросил — когда. null — Аналитик налог не ищет (задача выключена) или срока нет
+ */
+function taxNote(p, qq, tx, queue, now) {
+  const until = /^\d{4}-\d{2}-\d{2}$/.test(String(p.until || '')) ? p.until : null;
+  if (!until) return null;
+  const tasks = analystTasks();
+  if (!tasks.fields) return null;
+  const checked = tx.t('tax.checked', { from: ddmm(addDays(until, -EARLY_DAYS)) });
+  if (qq?.state === 'asked') return { state: 'asked', text: `${checked} · ${tx.t('asked', { at: tx.at(qq.asked_at || qq.at) })}` };
+  if (!tasks.questions) return { state: 'needs', text: `${checked} · ${tx.t('tax.noAsk')}` };
+  const today = bkkDay(now);
+  const askFrom = addDays(until, -ASK_DAYS);
+  if (askFrom > today) return { state: 'thinks', text: `${checked} · ${tx.t('tax.later', { date: ddmm(askFrom) })}` };
+  const place = queue().get(plateKey(p.plate || p.target?.q || ''));
+  if (!place) return { state: 'thinks', text: `${checked} · ${tx.t('queued')}` };
+  return { state: 'thinks', text: `${checked} · ${tx.t(place.today ? 'tax.today' : 'tax.queue', { date: ddmm(place.date), pos: place.pos, n: place.n })}` };
+}
+
 /* ------------------------------------------------------------ Строка под предупреждением */
 
 /**
@@ -431,6 +504,10 @@ export function analystNotes(problems, lang = 'en', now = Date.now()) {
   const waitingNote = (h) => ({ state: 'waiting', hyp: h.id, pct: h.confidence,
     text: tx.t('waiting', { what: hypWhat(h.kind, h.d, tx, carFor(h.d.plate || h.d.c?.plate || '')), pct: h.confidence }) + (h.d.aiPick ? tx.t('aiNo') : '') });
 
+  // Очередь вопросов о налоге — один раз на весь список и только если есть предупреждение о налоге
+  let taxPlaces = null;
+  const queue = () => { if (!taxPlaces) { try { taxPlaces = taxQueue(now); } catch { taxPlaces = new Map(); } } return taxPlaces; };
+
   return problems.map((p) => {
     if (p.an) return p;
     const type = typeOf(p);
@@ -447,6 +524,11 @@ export function analystNotes(problems, lang = 'en', now = Date.now()) {
       if (h) return { ...p, an: waitingNote(h) };
       const qq = fam === 'status' ? keys.map((k) => asked.get(k)).find(Boolean)
         : fam === 'docs' ? keys.map((k) => askedTax.get(k)).find(Boolean) : null;
+      // Налог: итог — что проверил, место в очереди и когда спросит (решение 17.12)
+      if (type === 'tax' && !pick(planned, keys, kinds, only) && !pick(fixed, keys, kinds, only)) {
+        const note = taxNote(p, qq, tx, queue, now);
+        if (note) return { ...p, an: note };
+      }
       if (qq) return { ...p, an: { state: 'asked', text: qq.state === 'asked' ? tx.t('asked', { at: tx.at(qq.asked_at || qq.at) }) : tx.t('queued') } };
       const a = pick(planned, keys, kinds, only);
       if (a) return { ...p, an: { state: 'planned', action: a.id, pct: a.confidence, text: tx.t('planned', { what: actionWhat(a.kind, a.d, tx), pct: a.confidence }) } };

@@ -41,6 +41,7 @@ import { reminderSettings, saveReminderSettings, upcomingReminders, recentRemind
 import { aiSettings, AI_MODELS } from './itSettings.js';
 import { STAFF_LANGS, translationsFor, replyLangOf, translateForClient, rememberTranslation } from './chatTranslate.js';
 import { AiError } from './ai/claude.js';
+import { draftsByRequest } from './siteDrafts.js';
 import { guardSettings, saveGuardSettings, guardLimits, guardList, guardView, guardState, decide, GUARD_REASONS } from './botGuard.js';
 
 const STYLE_KEY = 'bots.client.style';
@@ -90,7 +91,8 @@ function requestsOf(c) {
       if (!byId.has(r.id) && digits(r.client_phone).endsWith(tail) && samePhone(phone, r.client_phone, { aIntl: true })) byId.set(r.id, r);
     }
   }
-  return [...byId.values()].sort((a, b) => b.id - a.id).slice(0, 10).map(headOf);
+  const sites = draftsByRequest();
+  return [...byId.values()].sort((a, b) => b.id - a.id).slice(0, 10).map((r) => headOf(r, sites));
 }
 
 /**
@@ -113,11 +115,13 @@ function contactOf(r, staff) {
 }
 
 /** Заявка для шапки чата (строка из requests) */
-const headOf = (r) => ({
+const headOf = (r, sites = draftsByRequest()) => ({
   id: r.id, at: r.created_at, status: r.status, kind: r.kind || null, what: r.model || r.vehicle_type || '', from: r.date_from, to: r.date_to, takenBy: r.taken_by_name || null,
   open: ['new', 'taken'].includes(r.status) && !r.merged_into && !r.archived_at,
   merged: Boolean(r.merged_into),
-  stay: r.client_stay || null, handover: r.handover || null, handoverTime: r.handover_time || null, comment: r.comment || null
+  stay: r.client_stay || null, handover: r.handover || null, handoverTime: r.handover_time || null, comment: r.comment || null,
+  // Бронь с сайта по коду: код и что клиент выбрал (siteDrafts.js)
+  site: sites.get(Number(r.id)) || null
 });
 
 /** «Внимание»: заявки, которые никто не взял; клиенты, которые ждут ответа человека */

@@ -22,6 +22,7 @@ import { getWsSnapshot } from '../ws/sync.js';
 import { workingMinutes } from '../dashboard.js';
 import { liveSince } from './journal.js';
 import { currentSegment } from './wsHistory.js';
+import { datesFor } from './parse.js';
 
 export const GRACE_WORK_MINUTES = 180;
 // Рабочий день 10:00–19:00: дольше — «красный», счёт в днях
@@ -46,8 +47,8 @@ export function groupStatusByPlate() {
     else if (row.kind === 'booking') status = byPlate.get(row.plate)?.status === 'rent' ? null : 'reserve';
     else status = 'rent';
     if (!status) continue;
-    const fields = JSON.parse(row.data || '{}').fields || {};
-    byPlate.set(row.plate, { status, at: row.ts, id: row.id, kind: row.kind, author: row.author, authorName: row.author_name, from: fields.from || null, to: fields.to || null });
+    const dates = datesFor(JSON.parse(row.data || '{}').fields, row.plate);
+    byPlate.set(row.plate, { status, at: row.ts, id: row.id, kind: row.kind, author: row.author, authorName: row.author_name, from: dates.from, to: dates.to });
   }
   return byPlate;
 }

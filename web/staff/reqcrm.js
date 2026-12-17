@@ -159,7 +159,7 @@
       const waitMin = r.stage === 'new' ? Math.floor((Date.now() - Date.parse(r.createdAt)) / 60000) : null;
       const wait = waitMin === null ? '' : waitMin >= 60 ? t('rq.hours', { n: Math.floor(waitMin / 60) }) : t('rq.minutes', { n: waitMin });
       return `<article class="rqc rqc--${r.stage}${r.mine ? ' rqc--mine' : ''}${r.sender === 'staff' ? ' rqc--staff' : ''}" data-rq-card="${r.id}"${r.actions?.move ? ' draggable="true"' : ''} tabindex="0">
-          <div class="rqc__top"><b>#${r.id}</b> ${CH[r.channel] || ''}${r.direct ? ` <span title="${esc(t('req.directBadge', { name: r.direct.by || '' }))}">📱</span>` : ''}${r.deal?.unlinked || r.deal?.asks?.length || r.deal?.cancelAsk ? ` <span class="rq-flag" title="${esc(t(r.deal.unlinked ? 'rq.unlinked' : r.deal.cancelAsk ? 'rq.cancelAsk' : 'rq.askWhy', { stage: stageName(r.stage) }))}">⚠</span>` : ''}${r.stage === 'new' ? ` <span class="rqc__wait">⏱ ${esc(wait)}</span>` : ''}</div>
+          <div class="rqc__top"><b>#${r.id}</b> ${CH[r.channel] || ''}${siteTag(r, true)}${r.direct ? ` <span title="${esc(t('req.directBadge', { name: r.direct.by || '' }))}">📱</span>` : ''}${r.deal?.unlinked || r.deal?.asks?.length || r.deal?.cancelAsk ? ` <span class="rq-flag" title="${esc(t(r.deal.unlinked ? 'rq.unlinked' : r.deal.cancelAsk ? 'rq.cancelAsk' : 'rq.askWhy', { stage: stageName(r.stage) }))}">⚠</span>` : ''}${r.stage === 'new' ? ` <span class="rqc__wait">⏱ ${esc(wait)}</span>` : ''}</div>
           <div class="rqc__who">${esc(r.clientName || '—')}${r.clientUsername ? ` <span class="muted">@${esc(r.clientUsername)}</span>` : ''} ${senderTag(r)}${poTag(r)}</div>
           ${what ? `<div class="rqc__what">${esc(what)}</div>` : ''}
           ${extraLines(r, 'rqc__by')}
@@ -311,7 +311,7 @@
       const h = heat(r);
       const what = whatOf(r);
       return `<article class="mcrm-c${h === 'now' ? ' mcrm-c--red' : h === 'stuck' ? ' mcrm-c--amber' : ''}${r.sender === 'staff' ? ' mcrm-c--staff' : ''}" data-rq-card="${r.id}" tabindex="0">
-          <div class="mcrm-c__top"><b>#${r.id}</b> <span>${CH[r.channel] || ''}</span><span class="mcrm-c__who">${esc(r.clientName || '—')}</span>${senderTag(r)}${poTag(r)}${withStage ? smallPill(r) : ''}${mark(r)}</div>
+          <div class="mcrm-c__top"><b>#${r.id}</b> <span>${CH[r.channel] || ''}${siteTag(r, false)}</span><span class="mcrm-c__who">${esc(r.clientName || '—')}</span>${senderTag(r)}${poTag(r)}${withStage ? smallPill(r) : ''}${mark(r)}</div>
           ${what ? `<div class="mcrm-c__what">${esc(what)}${r.deal?.booking?.prepaid ? ` · <span class="muted">${esc(t('rq.prepaid', { sum: ctx.money(r.deal.booking.prepaid) }))}</span>` : ''}</div>` : ''}
           ${extraLines(r, 'mcrm-c__by')}
           ${r.takenBy ? `<div class="mcrm-c__by muted">👤 ${esc(r.takenBy)}${r.direct ? ' · 📱' : ''}</div>` : ''}
@@ -380,7 +380,9 @@
     function matchReq(r, list) {
       const b = r.deal?.booking || {};
       const hay = lower([`#${r.id}`, r.clientName, r.clientUsername ? `@${r.clientUsername}` : '', r.clientPhone, r.model, b.vehicle, b.plate, r.stay, r.comment,
-        r.takenBy, r.handoverTime, stageName(r.stage), r.deal?.contract?.number, ...(r.notes || []).map((n) => n.text)].join(' '));
+        r.takenBy, r.handoverTime, stageName(r.stage), r.deal?.contract?.number, ...(r.notes || []).map((n) => n.text),
+        // Код брони с сайта: находится и «JM-SN27W», и «SN27W»
+        ...(r.site || []).flatMap((x) => [x.code, String(x.code || '').replace(/^JM-/, '')])].join(' '));
       const digits = String(r.clientPhone || '').replace(/\D/g, '');
       return list.every((w) => {
         const num = w.replace(/^#/, '');
@@ -400,6 +402,115 @@
     }
     const searching = () => words().length > 0;
 
+    /* ------------------------------------------- Код брони с сайта (JM-XXXXX) */
+
+    // Код без похожих символов (siteDrafts.js): «JM-SN27W», «jm sn27w», «SN27W»
+    const CODE_RE = /^(JM[\s-]*)?([23456789ABCDEFGHJKMNPQRSTUVWXYZ]{5})$/i;
+    function codeOfSearch() {
+      const m = CODE_RE.exec(String(st.q || '').trim());
+      return m ? { code: m[2].toUpperCase(), prefixed: Boolean(m[1]) } : null;
+    }
+
+    /** Что клиент выбрал на сайте: модель, даты, доставка, адрес, комментарий, когда отправил */
+    function siteBody(x) {
+      const dlv = (x.delivery || []).length === 2 ? t('site.dlv.both') : x.delivery?.[0] === 'to' ? t('site.dlv.to') : x.delivery?.[0] === 'back' ? t('site.dlv.back') : '';
+      const via = x.channel === 'telegram' || (!x.channel && x.via === 'tg') ? 'Telegram' : 'WhatsApp';
+      const lines = [
+        x.kind === 'question' ? `💬 ${t('site.question')}` : [x.model, x.from ? `${dm(x.from)}–${dm(x.to)}` : ''].filter(Boolean).join(' · '),
+        dlv ? `🚚 ${t('site.delivery')}: ${dlv}` : '',
+        x.stay ? `📍 ${t('site.address')}: ${x.stay}` : '',
+        x.handoverTime ? `🕑 ${t('site.time')}: ${x.handoverTime}` : '',
+        x.message ? `💬 ${t('site.comment')}: ${x.message}` : '',
+        x.estimateThb ? `≈ ${ctx.money(x.estimateThb)}` : ''
+      ].filter(Boolean);
+      return `<div class="rq-site__body">${lines.map((l) => `<div>${esc(l)}</div>`).join('')}<div class="muted">${esc(t('site.sent', { time: ctx.dateTime(x.at), via }))}</div></div>`;
+    }
+
+    // Раскрытые «🌐 С сайта» — остаются раскрытыми, когда портал перерисовывает экран
+    const siteOpen = new Set();
+    document.addEventListener('toggle', (e) => {
+      const d = e.target;
+      if (!d?.matches?.('details.rq-site')) return;
+      if (d.open) siteOpen.add(d.dataset.siteCode); else siteOpen.delete(d.dataset.siteCode);
+    }, true);
+
+    /** «🌐 С сайта · JM-XXXXX» в карточке заявки и шапке переписки; нажали — что клиент выбрал */
+    function siteBlock(list) {
+      if (!list?.length) return '';
+      return list.map((x) => `<details class="rq-site" data-site-code="${esc(x.code)}"${siteOpen.has(x.code) ? ' open' : ''}><summary>🌐 ${esc(t('site.from'))} · <b>${esc(x.code)}</b></summary>${siteBody(x)}</details>`).join('');
+    }
+    const siteTag = (r, withCode) => (r.site?.length ? ` <span class="rq-sitetag" title="${esc(`${t('site.from')} · ${r.site[0].code}`)}">🌐${withCode ? ` ${esc(r.site[0].code)}` : ''}</span>` : '');
+
+    /** Ищут по коду, а заявки с ним в списке нет: черновик с сайта, заявка по коду или «Создать заявку» */
+    function siteBox() {
+      const c = codeOfSearch();
+      if (!c) return '';
+      const s = st.site;
+      if (!s || s.code !== c.code) { loadSite(c.code); return `<p class="muted rq-sitebox__note">${esc(t('site.loading'))}</p>`; }
+      if (s.loading) return `<p class="muted rq-sitebox__note">${esc(t('site.loading'))}</p>`;
+      if (s.err) return c.prefixed ? `<p class="md-status is-error rq-sitebox__note">${esc(t('site.loadErr'))}</p>` : '';
+      const d = s.data;
+      // Без «JM-» пять букв могут быть и словом — молчим, если такого кода нет
+      if (!d?.found) return c.prefixed ? `<p class="muted rq-sitebox__note">🔎 ${esc(t('site.notFound', { code: `JM-${c.code}` }))}</p>` : '';
+      const r = d.request;
+      let tail;
+      if (r) {
+        const where = r.archived ? t('site.reqArchived') : r.takenBy ? t('req.takenBy', { name: r.takenBy }) : t('req.newPill');
+        tail = `<p class="rq-sitebox__req">📋 ${esc(t('site.hasRequest', { id: r.id }))} · <span class="muted">${esc(where)}</span></p>
+          <button type="button" class="btn btn--small btn--primary" data-rq-site-open="${r.id}">${esc(t('site.open', { id: r.id }))}</button>`;
+      } else if (d.claimedAt) {
+        tail = `<p class="muted">${esc(t('site.claimedNoReq'))}</p>`;
+      } else {
+        const form = ctx.canWork() ? `
+          <form class="rq-siteform" data-rq-site-form="${esc(c.code)}">
+            <p class="muted">${esc(t('site.createHint'))}</p>
+            <div class="rq-siteform__row">
+              <input class="search" name="name" maxlength="80" required autocomplete="off" placeholder="${esc(t('site.name'))}" aria-label="${esc(t('site.name'))}">
+              <input class="search" name="phone" maxlength="64" required autocomplete="off" placeholder="${esc(t('site.phone'))}" aria-label="${esc(t('site.phone'))}">
+            </div>
+            ${s.msg ? `<p class="md-status is-error" role="status">${esc(s.msg)}</p>` : ''}
+            <button type="submit" class="btn btn--small btn--primary"${st.busy ? ' disabled' : ''}>＋ ${esc(t('site.create'))}</button>
+          </form>` : '';
+        tail = `<p class="muted">${esc(t('site.unsent'))}${d.fresh ? '' : ` ${esc(t('site.old'))}`}</p>${form}`;
+      }
+      return `<div class="card rq-sitebox">
+          <div class="rq-sitebox__h">🌐 <b>${esc(d.code)}</b> · ${esc(t('site.from'))}</div>
+          ${siteBody(d)}
+          ${tail}
+        </div>`;
+    }
+
+    async function loadSite(code) {
+      st.site = { code, loading: true };
+      try {
+        const data = await api(`/requests/site-code?code=${encodeURIComponent(code)}`);
+        if (st.site?.code === code) st.site = { code, data };
+      } catch (err) {
+        if (st.site?.code === code) st.site = { code, err: err.code || err.message };
+      }
+      ctx.rerender();
+    }
+
+    /** «Создать заявку» из черновика: имя и телефон (или @ник) со слов клиента; заявка — на того, кто создал */
+    async function createFromCode(form) {
+      if (st.busy) return;
+      st.busy = true;
+      const code = form.dataset.rqSiteForm;
+      try {
+        const res = await api('/requests/from-code', { body: { code, name: form.elements.name.value, phone: form.elements.phone.value } });
+        st.site = null;
+        st.q = `#${res.id}`;
+        await ctx.reload();
+        ctx.flash(t('site.created', { id: res.id }));
+      } catch (err) {
+        const known = ['contact_required', 'already_used', 'not_found', 'bad_code'].includes(err.code);
+        st.site = { ...st.site, msg: known ? t(`site.err.${err.code}`, { id: err.data?.requestId || '—' }) : err.message };
+        ctx.rerender();
+      } finally {
+        st.busy = false;
+      }
+    }
+
     /** Метка под порядок «Свежие»: «активность 2 ч назад» */
     function orderMark(r) {
       if (st.sort === 'fresh') return `<span class="rq-om">🕑 ${esc(t('rq.freshAgo', { time: agoText(activity(r)) }))}</span>`;
@@ -412,7 +523,7 @@
       return `<div class="rq-tools">
           <input class="search rq-tools__q" type="search" data-rq-search value="${esc(st.q)}" placeholder="${esc(t('rq.searchPh'))}" aria-label="${esc(t('rq.searchPh'))}" autocomplete="off">
           <div class="chips rq-tools__sort" role="group" aria-label="${esc(t('rq.orderBy'))}"><span class="muted rq-tools__lbl">${esc(t('rq.orderBy'))}</span>${chips}</div>
-        </div>${searching() ? `<p class="muted rq-tools__found">${esc(t('rq.found', { n: found }))} · <button type="button" class="link" data-rq-search-clear>${esc(t('rq.searchClear'))}</button></p>` : ''}`;
+        </div>${searching() ? `<p class="muted rq-tools__found">${esc(t('rq.found', { n: found }))} · <button type="button" class="link" data-rq-search-clear>${esc(t('rq.searchClear'))}</button></p>` : ''}${searching() && !found ? siteBox() : ''}`;
     }
 
     /** Ввод в поиске: перерисовать и вернуть курсор на место */
@@ -876,6 +987,11 @@
       const pick = (sel) => el.closest(sel);
       let b;
       if (pick('[data-rq-close]')) { dialogEl().close(); return true; }
+      if ((b = pick('[data-rq-site-open]'))) {
+        const id = Number(b.dataset.rqSiteOpen);
+        if (reqById(id)) openMode('card', id); else { st.q = `#${id}`; ctx.rerender(); }
+        return true;
+      }
       if (taskClick(el)) return true;
       if ((b = pick('[data-rq-card]')) && !pick('button, a')) { openMode('card', b.dataset.rqCard); return true; }
       if ((b = pick('[data-rq-book]'))) { const r = reqById(b.dataset.rqBook); if (r) bookThis(r); return true; }
@@ -912,6 +1028,8 @@
 
     function onSubmit(event) {
       if (taskSubmit(event)) return true;
+      const siteForm = event.target.closest?.('[data-rq-site-form]');
+      if (siteForm) { event.preventDefault(); createFromCode(siteForm); return true; }
       const form = event.target.closest?.('[data-rq-lost-form]');
       if (!form) return false;
       event.preventDefault();
@@ -977,7 +1095,8 @@
       if (form) setTimeout(() => form.focus(), 50);
     }
 
-    return { stagePill, cardBlock, board, phone, setTile: (k) => { st.tile = k || null; }, taskCard, onClick, onSubmit, onInput, afterRender, openCard: (id) => openMode('card', id), newTask, overdue, arrange, tools, orderMark, searching };
+    return { stagePill, cardBlock, board, phone, setTile: (k) => { st.tile = k || null; }, taskCard, onClick, onSubmit, onInput, afterRender, openCard: (id) => openMode('card', id), newTask, overdue, arrange, tools, orderMark, searching,
+      siteBlock, setSearch: (q) => { st.q = String(q || ''); st.tile = null; }, has: (id) => Boolean(reqById(id)) };
   }
 
   window.STAFF_REQCRM = { create };

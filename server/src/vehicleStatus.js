@@ -33,6 +33,7 @@ import { rentEndMs, isOverdue, checkoutTime } from './rentRules.js';
 import { hiddenRefs } from './statusHidden.js';
 import { compose, vehicleTitle, datesBlock, contactBlock, portalMark, ddmmyy, statusWords, statusUpdateReport, serviceReport, readyReport } from './groupReport.js';
 import { getParking } from './parkings.js';
+import { datesFor } from './journal/parse.js';
 
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
@@ -165,7 +166,9 @@ function histories() {
   const cancels = cancelledBookings();
   for (const r of q.reports.all(...REPORT_KINDS)) {
     if (hidden.has(`group:${r.id}:${keyOf(r.plate)}`)) continue;
-    const f = parseJson(r.data).fields || {};
+    // Отчёт о нескольких машинах: у каждой свои даты (новая машина — даты аренды, старая — своё продление)
+    const f = { ...(parseJson(r.data).fields || {}) };
+    Object.assign(f, datesFor(f, r.plate));
     const fix = fixes.get(`group:${r.id}`);
     const contact = fix && (fix.client_name || fix.client_phone) ? { name: fix.client_name || '', phone: fix.client_phone || '' } : contactOf(f.contact);
     items.push({ plate: r.plate, ts: Date.parse(r.ts), kind: r.kind, role: r.role,

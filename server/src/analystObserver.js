@@ -470,7 +470,8 @@ export function obsApply(d, by) {
   setRecord(row.id, { kind: d.fix.kind, status, data, editedBy: by.email, editedAt: nowIso() });
   // Опечатка автора в госномере (analystPlates.js): Наблюдатель записал как написано — он прав; и перепроверка
   // не должна вернуть номер из текста обратно
-  if (d.typo) q().addCheck.run(row.id, nowIso(), row.ts, 'ok', row.status, d.aiConf || 0);
+  // Ошибка автора в месяце (analystDateTypos.js) — тоже не ошибка Наблюдателя
+  if (d.typo || d.dateTypo) q().addCheck.run(row.id, nowIso(), row.ts, 'ok', row.status, d.aiConf || 0);
   // Запись поменялась — статусы машин и парк пересчитать
   invalidateFleet();
   invalidateStatuses();
@@ -500,7 +501,7 @@ export function obsDecide(h, a, by) {
   if (a === 'keep') { q().setCheck.run('kept', h.data.messageId); return null; }
   if (!obsStillValid(h.data)) throw new HttpError(409, 'gone');
   obsApply(h.data, by);
-  q().setCheck.run(h.data.typo ? 'ok' : 'wrong', h.data.messageId);
+  q().setCheck.run(h.data.typo || h.data.dateTypo ? 'ok' : 'wrong', h.data.messageId);
   return { fix: true };
 }
 

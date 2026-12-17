@@ -178,3 +178,52 @@ test('заявка «только телефон» находит чат WhatsAp
   const other = db.createRequest({ channel: 'site', clientName: 'Test Other', clientPhone: '+7 912 812 340000', vehicleType: 'car' });
   assert.equal(chatForRequest(db.getRequest(other.id)), null);
 });
+
+test('код в портале: «JM-…», «jm …» и пять знаков — один код; у заявки виден код и что выбрал клиент', async () => {
+  const { siteCodeLookup } = await import('../src/siteCodes.js');
+  assert.equal(drafts.codeOfQuery('JM-WA2CD'), 'WA2CD');
+  assert.equal(drafts.codeOfQuery(' jm wa2cd '), 'WA2CD');
+  assert.equal(drafts.codeOfQuery('wa2cd'), 'WA2CD');
+  assert.equal(drafts.codeOfQuery('honda'), null);
+  assert.equal(drafts.codeOfQuery('JM-WA2C'), null);
+  // Клиент прислал код в WhatsApp — код привязан к его заявке
+  drafts.saveDraft('WB5CD', draft({ stay: 'Test Hotel, Kata', delivery: ['to'], estimateThb: 7500 }), 'wa');
+  const c = fakeChat('whatsapp', '66810000303', { phone: '+66810000303' });
+  await handleClientText(c.chat, 'Хочу забронировать Test Car\n\nКод заявки: JM-WB5CD');
+  const r = lastRequest('66810000303');
+  const site = drafts.draftsByRequest().get(r.id);
+  assert.equal(site?.[0]?.code, 'JM-WB5CD');
+  assert.equal(site[0].model, 'Test Car');
+  assert.deepEqual(site[0].delivery, ['to']);
+  assert.equal(site[0].stay, 'Test Hotel, Kata');
+  assert.equal(site[0].channel, 'whatsapp');
+  const found = siteCodeLookup('SN-nope') || siteCodeLookup('jm-wb5cd');
+  assert.equal(found.found, true);
+  assert.equal(found.request.id, r.id);
+  assert.deepEqual(siteCodeLookup('JM-ZZZZZ'), { code: 'JM-ZZZZZ', found: false });
+});
+
+test('«Создать заявку» по коду: клиент назвал код по телефону — заявка на сотрудника, второй раз нельзя', async () => {
+  const { requestFromCode, siteCodeLookup } = await import('../src/siteCodes.js');
+  drafts.saveDraft('PH3KX', draft({ model: 'Test Bike', type: 'bike', from: '2027-04-01', to: '2027-04-08', stay: 'Test Villa', delivery: ['to', 'back'] }), 'wa');
+  const staff = { email: 'manager@example.test', name: 'Test Manager', role: 'manager' };
+  await assert.rejects(() => requestFromCode(staff, { code: 'JM-PH3KX', name: 'Test Client', phone: '12' }), (err) => err.code === 'contact_required');
+  const res = await requestFromCode(staff, { code: 'jm-ph3kx', name: 'Test Client', phone: '+66 81 000 0202' });
+  const r = db.getRequest(res.id);
+  assert.equal(r.channel, 'site');
+  assert.equal(r.model, 'Test Bike');
+  assert.equal(r.date_from, '2027-04-01');
+  assert.equal(r.client_stay, 'Test Villa');
+  assert.equal(r.status, 'taken');
+  assert.equal(r.taken_by_name, 'Test Manager');
+  // Черновик закрыт этой заявкой; код теперь ведёт к ней
+  assert.equal(siteCodeLookup('PH3KX').request.id, res.id);
+  await assert.rejects(() => requestFromCode(staff, { code: 'PH3KX', name: 'Test Client', phone: '+66810000202' }),
+    (err) => err.code === 'already_used' && err.requestId === res.id);
+  // Только ник Telegram — тоже можно
+  drafts.saveDraft('NK4QW', draft({ kind: 'question', message: 'есть ли детское кресло?' }), 'tg');
+  const q = await requestFromCode(staff, { code: 'NK4QW', name: 'Test Nick', phone: '@test_nick_client' });
+  const rq = db.getRequest(q.id);
+  assert.equal(rq.client_username, 'test_nick_client');
+  assert.equal(rq.kind, 'question');
+});

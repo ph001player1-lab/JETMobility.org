@@ -151,10 +151,24 @@
         `💬 ${[x.author, when(x.ts)].filter(Boolean).join(' · ')}: «${x.text || ''}»`,
         `👁 ${t('an.obs.was', { rec: recText(x.record) })}`,
         `🔎 ${t('an.obs.ai', { rec: recText(x.fix) })}${x.aiWhy ? ` — ${x.aiWhy}` : ''}`,
-        ...(x.typo ? [`🔁 ${t('an.obs.typo', { was: `#${x.typo.was}`, now: `#${x.typo.now}`, list: whyWords(x.typo.why) })}`] : [])
+        ...(x.typo ? [`🔁 ${t('an.obs.typo', { was: `#${x.typo.was}`, now: `#${x.typo.now}`, list: whyWords(x.typo.why) })}`] : []),
+        ...(x.dateTypo ? [`📅 ${dateTypoText(x.dateTypo)}`] : [])
       ];
       return `<ul class="an-flist">${li.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`;
     }
+    /** Ошибка в месяце: «05.11–17.11 → 05.12–17.12» и что сошлось (дни, сумма, продолжение, Автопрокат) */
+    function dateTypoText(dt) {
+      const c = dt.checks || {};
+      const mark = (v) => (v === true ? '✅' : v === false ? '❌' : '—');
+      const list = [
+        c.days !== null && c.days !== undefined ? `${mark(c.days)} ${t('an.dt.days', { n: dt.n ?? '—' })}` : '',
+        c.sum !== null && c.sum !== undefined ? `${mark(c.sum)} ${t('an.dt.sum', { sum: thb(dt.sum) })}` : '',
+        c.cont !== null && c.cont !== undefined ? `${mark(c.cont)} ${t('an.dt.cont', { d: dShortW(dt.prevEnd) })}` : '',
+        c.ws !== null && c.ws !== undefined ? `${mark(c.ws)} ${dt.wsFrom ? t('an.dt.ws', { x: `${dShortW(dt.wsFrom)}–${dShortW(dt.wsTo)}` }) : t('an.dt.wsNo')}` : ''
+      ].filter(Boolean).join(' · ');
+      return `${t('an.dt.head', { was: `${dShortW(dt.was?.from)}–${dShortW(dt.was?.to)}`, now: `${dShortW(dt.now?.from)}–${dShortW(dt.now?.to)}` })}${list ? ` — ${list}` : ''}`;
+    }
+    const dShortW = (d) => (d ? `${String(d).slice(8, 10)}.${String(d).slice(5, 7)}` : '…');
     /** Сообщение группы и как его понял ИИ */
     /** Одни и те же деньги: сумма портала, машина, часть отчёта */
     function twinVars(d) {
@@ -932,6 +946,7 @@
       if (f.k === 'twins') return t('an.fl.twins', { list: f.plates });
       if (f.k === 'said') return t('an.fl.said', { portal: f.model, p: f.portal, ws: f.wsModel, w: f.ws });
       if (f.k === 'rec') return `${t(f.side === 'ai' ? 'an.obs.recAi' : 'an.obs.recObs')}: ${recText(f.rec)}${f.why ? ` — ${f.why}` : ''}`;
+      if (f.k === 'datecheck') return dateTypoText(f);
       // Как ИИ понял сообщение — словами из самого вопроса (у факта для ИИ — английский текст)
       if (f.k === 'act') return `${t('an.obs.recAi')}${f.why ? `: ${f.why}` : ''}`;
       if (f.k === 'agent') return t('an.act.agentWhy', { name: f.name, list: String(f.reasons || '').split(', ').map((r) => tOr(`an.agw.${r.replace(/:.*/, '')}`, r)).join(', ') });

@@ -237,6 +237,9 @@
 
     /* -------------------------------------------------- Окно переписки */
 
+    /** Закрыть окно переписки (переходим в «Заявки») */
+    const closeChat = () => { const d = document.getElementById('bt-dialog'); if (d?.open) d.close(); };
+
     function dialogEl() {
       let dlg = document.getElementById('bt-dialog');
       if (!dlg) {
@@ -283,7 +286,25 @@
           ${m.file ? `<a class="bt-msg__file" href="/api/staff/bots/file?id=${m.id}" target="_blank" rel="noopener">📄 <span>${esc(m.file.name)}</span></a>` : ''}
           <div class="bt-msg__text">${m.media && !m.photo && !m.file ? `${media[m.media] || '📎'} ${esc(t(`bt.media.${m.media}`))}${m.text ? '<br>' : ''}` : ''}${cmdText(m) || esc(m.text).replace(/\n/g, '<br>')}</div>
           ${cmdText(m) ? '' : trLine(m)}
+          ${siteLink(m)}
         </div>`).join('');
+    }
+
+    // Код брони с сайта в сообщении клиента: «JM-SN27W» в WhatsApp, «/start bk_SN27W» в Telegram (siteDrafts.js)
+    const SITE_CODE = '[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{5}';
+    const WA_CODE = new RegExp(`(?:^|[^A-Za-z0-9])JM-(${SITE_CODE})(?![A-Za-z0-9])`, 'i');
+    const TG_CODE = new RegExp(`^/start\\s+bk_(${SITE_CODE})\\s*$`, 'i');
+    /** «→ заявка #N» под сообщением клиента с кодом; заявки по коду нет — «🌐 JM-XXXXX» открывает поиск по коду */
+    function siteLink(m) {
+      if (m.who !== 'client' || m.deleted) return '';
+      const text = String(m.text || '').trim();
+      const found = TG_CODE.exec(text) || WA_CODE.exec(text);
+      if (!found) return '';
+      const code = `JM-${found[1].toUpperCase()}`;
+      const r = (st.chat?.requests || []).find((x) => (x.site || []).some((y) => y.code === code));
+      return r
+        ? `<button type="button" class="link bt-msg__site" data-bt-req-open="${r.id}">🌐 ${esc(code)} → ${esc(t('site.link', { id: r.id }))}</button>`
+        : `<button type="button" class="link bt-msg__site" data-bt-site-code="${esc(code)}">🌐 ${esc(code)} · ${esc(t('site.findCode'))}</button>`;
     }
 
     /** «Ответ не нужен» к последнему сообщению клиента: кто отметил (ИИ — с причиной) — серым под перепиской */
@@ -332,6 +353,7 @@
       const what = r.kind === 'question' ? t('bt.question') : [r.what, r.from ? `${ctx.shortDate(r.from)}–${ctx.shortDate(r.to)}` : ''].filter(Boolean).join(' · ');
       const lines = [
         `<div>📋 <b>#${r.id}</b>${what ? ` ${esc(what)}` : ''}</div>`,
+        ctx.siteBlock ? ctx.siteBlock(r.site) : '',
         r.stay ? `<div>📍 ${esc(t('req.stay'))}: <b>${esc(r.stay)}</b></div>` : '',
         r.handoverTime ? `<div>${esc(t(r.handover === 'delivery' ? 'req.delivery' : r.handover === 'pickup' ? 'req.pickup' : 'req.handover', { time: r.handoverTime }))}</div>` : '',
         r.comment ? `<div class="bt-head__comment${st.headMore ? ' is-open' : ''}" data-bt-more role="button" tabindex="0">💬 ${esc(t('req.clientComment'))}: ${esc(r.comment).replace(/\n/g, '<br>')}</div>` : ''
@@ -954,6 +976,11 @@
       if (st.attMenu && !el.closest('.bt-attmenu') && !el.closest('[data-bt-att]')) { st.attMenu = false; paintChat({ bar: true }); }
       if (onAttachClick(el)) return;
       if (el.closest('[data-bt-close]')) { dialogEl().close(); return; }
+      // Код с сайта под сообщением клиента: заявка по коду или поиск кода в «Заявках»
+      const reqOpen = el.closest('[data-bt-req-open]');
+      if (reqOpen) { closeChat(); ctx.openRequest(Number(reqOpen.dataset.btReqOpen)); return; }
+      const siteCode = el.closest('[data-bt-site-code]');
+      if (siteCode) { closeChat(); ctx.searchRequests(siteCode.dataset.btSiteCode); return; }
       if (el.closest('[data-bt-more]')) { st.headMore = !st.headMore; paintChat(); return; }
       const del = el.closest('[data-bt-del]');
       if (del) { removeMessage(Number(del.dataset.btDel)); return; }
@@ -998,6 +1025,7 @@
       if (chat) { openChat({ key: chat.dataset.btChat }); return true; }
       const req = el.closest('[data-bt-request]');
       if (req) { ctx.openRequests(); return true; }
+
       return false;
     }
 

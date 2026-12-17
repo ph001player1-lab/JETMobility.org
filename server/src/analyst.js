@@ -57,6 +57,7 @@ import { PHOTO_RULES } from './analystPhotoRules.js';
 import { photoProposals, photoStillValid, photoApply, photoUndo, photoDecide, photoTick } from './analystPhotos.js';
 import { FLEET_RULES, fleetProposals, FLEET_ANSWERS, fleetStillValid, fleetDecide } from './analystFleet.js';
 import { PLATE_RULES, plateProposals } from './analystPlates.js';
+import { DATE_RULES, dateTypoProposals } from './analystDateTypos.js';
 import { OBS_RULES, obsStillValid, obsApply, obsUndo, OBS_ANSWERS, obsDecide, obsVerdict, obsGone, observerTick, checkObserver } from './analystObserver.js';
 import { ACT_RULES, actStillValid, actApply, actUndo, ACT_ANSWERS, actDecide, actVerdict, actTick, cashExists, repairProposals, agentProposals } from './analystActs.js';
 
@@ -98,12 +99,13 @@ export const RULES = {
   ...PHOTO_RULES,
   ...FLEET_RULES,
   ...PLATE_RULES,
+  ...DATE_RULES,
   ...OBS_RULES,
   ...ACT_RULES
 };
 const TASK_OF_RULE = (rule) => (rule.startsWith('link_') || rule === 'agent_detect' ? 'links'
   : rule in MONEY_RULES || rule === 'cash_msg' ? 'money'
-    : rule.endsWith('_over_ws') || rule in STATUS_RULES || rule in OBS_RULES || rule in ACT_RULES ? 'status' : 'fields');
+    : rule.endsWith('_over_ws') || rule in STATUS_RULES || rule in OBS_RULES || rule in ACT_RULES || rule in DATE_RULES ? 'status' : 'fields');
 
 // Пустые поля карточки, которые показываем в «Чего не хватает» (часть Аналитик заполняет сам)
 export const MISSING_FIELDS = ['vin', 'mileage', 'year', 'color', 'taxUntil', 'cascoUntil', 'serviceDate'];
@@ -717,6 +719,8 @@ export async function scanAnalyst(now = Date.now()) {
     const hyps = [];
     if (tasks.links) await linkProposals(now, props, hyps).catch((err) => console.error('Analyst links:', err.message));
     if (tasks.status) await statusProposals(now, props, hyps).catch((err) => console.error('Analyst status:', err.message));
+    // Ошибка в месяце в датах отчёта («To: 04.11» вместо 04.12): сверка с днями, суммой, прошлой арендой, Автопрокатом
+    if (tasks.status) { try { dateTypoProposals(now, props, hyps); } catch (err) { console.error('Analyst date typos:', err.message); } }
     // Шаг 3: ремонт без даты — дата из сообщений группы; ремонт поперёк брони — вопрос
     if (tasks.status) {
       const rsnap = await getPortalSnapshot().catch(() => null);

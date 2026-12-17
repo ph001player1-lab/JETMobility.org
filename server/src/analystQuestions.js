@@ -35,7 +35,8 @@ import * as db from './db.js';
 import { nowIso, DAY_MS, workingMinutes, WORK_FROM_H, WORK_TO_H, BANGKOK_MS, escapeHtml } from './util.js';
 import { analystOn, analystTasks, isDry, BY } from './analyst.js';
 import { amendReport } from './journal/journal.js';
-import { parseDate } from './journal/parse.js';
+import { parseDate, datesFor } from './journal/parse.js';
+import { TAX_PER_DAY } from './analystDocs.js';
 import { getPortalSnapshot, invalidateFleet, plateKey } from './fleet.js';
 import { addStatusEvent, addCheck, confirmAfterEvent, setEventWa, invalidateStatuses, StatusError } from './vehicleStatus.js';
 import { getVehicle, setVehicleDocs, setRepair } from './fleetStore.js';
@@ -55,7 +56,6 @@ const EXPIRE_WORK_MIN = 120;          // без ответа 2 рабочих ч
 const NEXT_DAY_HOUR = 12;
 const UNCLEAR_SHOW_MS = 2 * DAY_MS;   // «Не понял ответ» — в ⚠ два дня
 const LAST_KEY = 'analyst.q_last';
-const TAX_PER_DAY = 3;                // вопросов «налог продлили?» в день — не засорять группу
 const REG_PER_DAY = 2;                // просьб «пришлите фото техпаспорта» в день (решение владельца 14.12)
 const NO_BOOK = /\bno book\b|\bno\b.*\bbook\b|don'?t have|do not have|not here|\bbank\b|leasing|finance company|нет техпаспорта|техпаспорта нет|в банке|лизинг|ไม่มี|อยู่ที่ไฟแนนซ์|ไฟแนนซ์/i;
 const MARK = (id) => `[portal #an${id}]`;
@@ -84,6 +84,10 @@ const q = {
   lastReport: db.raw.prepare(`SELECT m.id, m.author, m.text FROM wa_messages m JOIN wa_message_plates p ON p.message_id = m.id
     WHERE p.plate = ? AND m.kind IN (?, ?) AND m.status != 'ignored' AND instr(COALESCE(m.text, ''), '[portal ') = 0
     ORDER BY m.ts DESC LIMIT 1`),
+  // Последний отчёт о сроке аренды (выдача, продление, замена на эту машину) — откуда дата «аренда кончилась»
+  lastRentReport: db.raw.prepare(`SELECT m.id, m.ts, m.kind, m.data, p.role FROM wa_messages m JOIN wa_message_plates p ON p.message_id = m.id
+    WHERE p.plate = ? AND (m.kind IN ('issue', 'extension') OR (m.kind = 'changed' AND p.role = 'to')) AND m.status != 'ignored'
+      AND m.repeat_of IS NULL AND instr(COALESCE(m.text, ''), '[portal ') = 0 ORDER BY m.ts DESC LIMIT 1`),
   // Вопросы по гипотезе (deal = 'hyp:<id>'): открытый и сколько всего
   hypOpen: db.raw.prepare("SELECT * FROM analyst_questions WHERE deal = ? AND state IN ('queued', 'asked') ORDER BY id DESC LIMIT 1"),
   hypCount: db.raw.prepare('SELECT COUNT(*) AS n FROM analyst_questions WHERE deal = ?'),
@@ -158,7 +162,7 @@ function freshText(row, missing, how, d = null) {
 
 function oldText(row, d) {
   if (d.kind === 'hyp') return `🔎 ${d.body}\nReply to this message in your own words.\n${MARK(row.id)}`;
-  if (d.kind === 'overdue') return `🔎 ${d.what}: rent ended ${dm(d.until)}. Returned?\nReply: «returned» or «extended to DD.MM».\n${MARK(row.id)}`;
+  if (d.kind === 'overdue') return `🔎 ${d.what}: rent ended ${dm(d.until)}${d.why ? ` (${d.why})` : ''}. Returned?\nReply: «returned» or «extended to DD.MM».\n${MARK(row.id)}`;
   if (d.kind === 'notissued') return `🔎 ${d.what}: booking from ${dm(d.from)} — issued?\nReply: «issued», «cancelled» or «new date DD.MM».\n${MARK(row.id)}`;
   if (d.kind === 'repair_date') return `🔎 ${d.what}: in repair since ${dm(d.from)}. Until when?\nReply: «until DD.MM» or «ready» if it is already fixed.\n${MARK(row.id)}`;
   if (d.kind === 'repair_late') return `🔎 ${d.what}: repair was planned until ${dm(d.until)}. Is it ready?\nReply: «ready» or a new date «until DD.MM».\n${MARK(row.id)}`;
@@ -445,7 +449,7 @@ async function escalate(row, d, report) {
 async function oldCandidates(now) {
   const snap = await getPortalSnapshot().catch(() => null);
   if (!snap) return { list: [], snap: null };
-  const { wsCompareOn } = await import('./ws/sync.js');
+  const { wsCompareOn, getWsSnapshot } = await import('./ws/sync.js');
   const { moneyReturnKey } = await import('./analystStatus.js');
   const ws = wsCompareOn();
   const out = [];
@@ -459,7 +463,15 @@ async function oldCandidates(now) {
       // Ответили «ещё в аренде» — спросим в группе, как обычно
       const mk = moneyReturnKey(car, now);
       if (mk && !q.hypKeyNo.get(mk)) continue;
-      if (now >= nextDayNoon(car.until)) out.push({ key: `overdue:${pk}:${car.until}`, prio: 0, data: { ...base, kind: 'overdue', until: car.until } });
+      // По Автопрокату аренда ещё идёт (срок позже) — не «вернули?», а «продлили до …?»
+      const dc = car.dateCheck;
+      if (ws && car.needsCheck && dc?.kind === 'ws_longer' && dc.wsUntil && dc.wsUntil >= todayIso(new Date(now))) {
+        out.push({ key: `wsext:${pk}:${dc.wsUntil}`, prio: 3, data: { ...base, kind: 'wsext', wsUntil: dc.wsUntil, portalUntil: dc.portalUntil } });
+        continue;
+      }
+      if (now >= nextDayNoon(car.until)) {
+        out.push({ key: `overdue:${pk}:${car.until}`, prio: 0, data: { ...base, kind: 'overdue', until: car.until, why: overdueWhy(car, ws ? getWsSnapshot() : null, now) } });
+      }
       continue;
     }
     const cur = (car.segments || []).find((s) => Date.parse(s.from) <= now && now < Date.parse(s.to));
@@ -498,6 +510,39 @@ async function oldCandidates(now) {
       data: { kind: 'regbook', what: x.what, plate: x.plate, vehicleId: x.vehicleId, missing: x.missing } });
   }
   return { list: out.sort((a, b) => a.prio - b.prio), snap };
+}
+
+/**
+ * Откуда срок «аренда кончилась» — для вопроса в группе: последний отчёт (выдача, продление, замена) с его датами
+ * и срок аренды в Автопрокате. «extension of 12.12: 05.12–17.12; Avtoprokat: until 17.12 16:00»
+ */
+export function overdueWhy(car, wsSnap, now = Date.now()) {
+  const parts = [];
+  const rep = q.lastRentReport.get(plateKey(car.plate));
+  if (rep) {
+    const f = parse(rep.data, {}).fields || {};
+    const dd = datesFor(f, rep.kind === 'changed' ? null : plateKey(car.plate));
+    const what = rep.kind === 'extension' ? 'extension' : rep.kind === 'changed' ? 'vehicle change' : 'rent';
+    const span = dd.from || dd.to ? `${dd.from ? dm(dd.from) : '…'}–${dd.to ? dm(dd.to) : '…'}` : null;
+    parts.push(`${what} report of ${dm(todayIso(new Date(rep.ts)))}${span ? `: ${span}` : ''}`);
+  }
+  if (wsSnap) {
+    const end = wsRentEndOf(wsSnap, car.plate, now);
+    if (end) parts.push(`Avtoprokat: until ${dm(todayIso(new Date(end)))} ${new Date(end + BANGKOK_MS).toISOString().slice(11, 16)}`);
+  }
+  return parts.join('; ') || null;
+}
+
+/** Конец последней начавшейся аренды в Автопрокате (мс) */
+function wsRentEndOf(wsSnap, plate, now) {
+  let end = null;
+  let start = -Infinity;
+  const car = (wsSnap?.cars || []).find((c) => plateKey(c.plate) === plateKey(plate));
+  for (const s of car?.segments || []) {
+    const from = Date.parse(s.from);
+    if (s.kind === 'rent' && from <= now && from > start) { start = from; end = Date.parse(s.to); }
+  }
+  return Number.isFinite(end) ? end : null;
 }
 
 /** Дело ещё есть в снимке? (вопрос в очереди про решённое дело — не задаём) */
@@ -901,6 +946,11 @@ export function hypQuestionText(h) {
   if (h.kind === 'field') {
     const vals = (d.values || []).slice(0, 4).map((v) => String(v.value)).join(' or ');
     return `${carEn(d)}: ${d.field} — which is right: ${vals}?`;
+  }
+  if (h.kind === 'obs' && d.dateTypo) {
+    const t = d.dateTypo;
+    const span = (x) => `${x.from ? dm(x.from) : '…'}–${dm(x.to)}`;
+    return `${carEn(d)}: the report of ${dm(todayIso(new Date(d.ts)))} says ${span(t.was)}. Is it ${span(t.now)} (wrong month)?`;
   }
   if (h.kind === 'pay') {
     const p = d.pay || {};

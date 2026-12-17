@@ -233,6 +233,7 @@ function taxProblems(tx, now) {
     const car = `${a.vehicle.clientModel || `${a.vehicle.brand} ${a.vehicle.model}`.trim()} #${a.vehicle.plate}`;
     return {
       group: 'docs', type: 'tax', level: a.level === 'expired' ? 'error' : 'warning', target: { tab: 'fleet', q: a.vehicle.plate },
+      plate: a.vehicle.plate, until: a.until,
       title: tx.t(a.level === 'expired' ? 'taxExpired.title' : 'taxSoon.title', { car }),
       detail: tx.t(a.level === 'expired' ? 'taxExpired.detail' : 'taxSoon.detail', { date: dm(a.until), n: Math.abs(a.days) })
     };

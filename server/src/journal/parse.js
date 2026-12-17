@@ -178,6 +178,8 @@ export function parseMessage(text, ref = new Date()) {
   if (firstPlate) plates.push({ plate: firstPlate, model: null, role: 'main' });
   let noteMode = false;
   let lastLabel = null;
+  // Блок второй машины в одном отчёте: её даты, дни, цена в сутки (см. «Машины» ниже)
+  let block = null;
 
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
@@ -210,6 +212,12 @@ export function parseMessage(text, ref = new Date()) {
     if (plate && (!lv || /^(from|to|fron)$/.test(lv.label))) {
       const role = lv?.label === 'to' ? 'to' : lv && /^(from|fron)$/.test(lv.label) ? 'from' : 'main';
       if (!plates.some((p) => p.plate === plate && p.role === role)) plates.push({ plate, model: modelOf(line), role });
+      // Вторая машина после дат первой («Changed the bikes»: новая машина с датами, ниже старая со своим
+      // продлением): с этой строки даты, дни и цена в сутки — её, а не всей операции (datesFor)
+      if (role === 'main' && plates.length > 1 && (fields.from || fields.to || fields.days)) {
+        block = { plate, from: null, to: null, days: null, perDay: null };
+        (fields.blocks ||= []).push(block);
+      }
       continue;
     }
     if (MODEL_KINDS.has(kind) && !plate && !lv && (plates.length === 0 || (plates.length === 1 && !plates[0].model && i === 1)) && !fields.model && i <= 3 && !/^(contact|telegram|whatsapp)$/i.test(line) && !/\d+\s*(days?|months?)\b/i.test(line)) {
@@ -237,10 +245,10 @@ export function parseMessage(text, ref = new Date()) {
       if (lastLabel === 'location' && !fields.location) { fields.location = line; continue; }
       const days = line.match(/^(\d+)\s*days?\b/i);
       const months = line.match(/^(\d+)\s*months?\b/i);
-      if (days) { fields.days = Number(days[1]); continue; }
+      if (days) { (block || fields).days = Number(days[1]); continue; }
       if (months) { fields.months = Number(months[1]); continue; }
       const perDay = line.match(/([\d,.]+)\s*(thb|baht|usd|usdt|€|\$)\s*per day/i);
-      if (perDay) { fields.perDay = { amount: parseNumber(perDay[1]), currency: CURRENCIES[perDay[2].toLowerCase()] }; continue; }
+      if (perDay) { (block || fields).perDay = { amount: parseNumber(perDay[1]), currency: CURRENCIES[perDay[2].toLowerCase()] }; continue; }
       if (/^no helmets?\b/i.test(line)) { fields.helmets = 0; continue; }
       if (/^no booking payments? received/i.test(line)) { fields.bookingPaid = false; continue; }
       if (/^(telegram|whatsapp|line)$/i.test(line)) continue;
@@ -259,9 +267,10 @@ export function parseMessage(text, ref = new Date()) {
     }
     if (label === 'fuel' && /%/.test(value)) { pushPercent(fields, value); lastLabel = 'fuel'; continue; }
     if (label === 'mileage') { pushMileage(fields, value); lastLabel = 'mileage'; continue; }
-    if (/^(from|fron|date|rental start(ed)?)$/.test(label)) { fields.from = parseDate(value, ref) || fields.from; continue; }
-    if (/^(to|return|rental end(s)?|rental ends)$/.test(label)) { fields.to = parseDate(value, ref) || fields.to; continue; }
-    if (label === 'day' || label === 'days') { const n = parseInt(value, 10); if (n) fields.days = n; continue; }
+    // Даты — операции или машины своего блока; первая дата операции дальше уже не перезаписывается чужой
+    if (/^(from|fron|date|rental start(ed)?)$/.test(label)) { const t = block || fields; t.from = parseDate(value, ref) || t.from; continue; }
+    if (/^(to|return|rental end(s)?|rental ends)$/.test(label)) { const t = block || fields; t.to = parseDate(value, ref) || t.to; continue; }
+    if (label === 'day' || label === 'days') { const n = parseInt(value, 10); if (n) (block || fields).days = n; continue; }
     if (label === 'next payment' || label === 'next pay' || label === 'payment next month') { fields.nextPayment = parseDate(value, ref); continue; }
     if (/^(time|delivery time|pick up time)$/.test(label)) { fields.time = value; continue; }
     // Кто вёз: курьер, который сам доставил или забрал (отчёт пишет другой) — Диспетчер засчитает поездку ему
@@ -290,6 +299,9 @@ export function parseMessage(text, ref = new Date()) {
     fields.notes.push(line);
   }
 
+  if (fields.blocks) {
+    fields.blocks = fields.blocks.map((b) => Object.fromEntries(Object.entries(b).filter(([, v]) => v !== null)));
+  }
   if (!fields.money.length) delete fields.money;
   if (!fields.notes.length) delete fields.notes;
   if (!fields.assignees.length) delete fields.assignees;
@@ -321,6 +333,17 @@ function pushMileage(fields, text) {
     const value = parseNumber(m[1]);
     if (value && value >= 10) (fields.mileage ||= []).push({ km: value, plate: m[2] || null });
   }
+}
+
+/**
+ * Даты операции для этой машины: в отчёте о нескольких машинах у каждой свой блок («Changed the bikes»:
+ * новая машина с датами, ниже старая со своим продлением). Нет своего блока или в нём нет дат — даты операции
+ */
+export function datesFor(fields, plate) {
+  const f = fields || {};
+  const b = plate ? (f.blocks || []).find((x) => x.plate === String(plate)) : null;
+  if (!b || (!b.from && !b.to)) return { from: f.from || null, to: f.to || null, days: f.days || null, perDay: f.perDay || null };
+  return { from: b.from || null, to: b.to || null, days: b.days || null, perDay: b.perDay || null };
 }
 
 /** Госномера, упомянутые в обычной переписке («MG3 #2474 не заводится») */

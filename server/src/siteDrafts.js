@@ -49,7 +49,8 @@ const q = {
   claim: db.raw.prepare('UPDATE site_drafts SET claimed_at = ?, chat_key = ?, channel = ?, request_id = ? WHERE code = ? AND claimed_at IS NULL'),
   unsent: db.raw.prepare('SELECT * FROM site_drafts WHERE claimed_at IS NULL AND created_at >= ? AND created_at < ? ORDER BY created_at DESC LIMIT ?'),
   made: db.raw.prepare('SELECT * FROM site_drafts WHERE created_at >= ? AND created_at < ?'),
-  prune: db.raw.prepare('DELETE FROM site_drafts WHERE created_at < ?')
+  prune: db.raw.prepare('DELETE FROM site_drafts WHERE created_at < ?'),
+  linked: db.raw.prepare('SELECT * FROM site_drafts WHERE request_id IS NOT NULL ORDER BY created_at')
 };
 
 const parse = (raw) => { try { return JSON.parse(raw) || {}; } catch { return {}; } };
@@ -87,6 +88,41 @@ export function draftByCode(code, now = Date.now()) {
 /** По коду создана заявка: true — отметили (второй раз тот же код уже не создаст заявку) */
 export function claimDraft(code, { chatKey, channel, requestId }, now = Date.now()) {
   return q.claim.run(new Date(now).toISOString(), chatKey || null, channel || null, requestId || null, code).changes > 0;
+}
+
+/**
+ * Код в поиске сотрудника: «JM-SN27W», «jm sn27w», «SN27W» → «SN27W»; не похоже на код — null.
+ * Только код целиком: по началу кода не ищем
+ */
+export function codeOfQuery(text) {
+  const s = String(text || '').trim().toUpperCase().replace(/^JM[\s-]*/, '');
+  return isDraftCode(s) ? s : null;
+}
+
+/**
+ * Что клиент выбрал на сайте — для карточки заявки и шапки переписки (личного в черновике нет)
+ */
+export function draftBrief(d) {
+  if (!d) return null;
+  const x = d.data || {};
+  return {
+    code: `JM-${d.code}`, at: d.createdAt, via: d.via, channel: d.channel || null, claimedAt: d.claimedAt, requestId: d.requestId,
+    kind: x.kind === 'question' ? 'question' : 'booking', type: x.type || null, model: x.model || null, from: x.from || null, to: x.to || null,
+    delivery: Array.isArray(x.delivery) ? x.delivery.filter((v) => v === 'to' || v === 'back') : [],
+    stay: x.stay || null, handover: x.handover || null, handoverTime: x.handoverTime || null,
+    message: x.message ? String(x.message).slice(0, 1000) : null, estimateThb: Number(x.estimateThb) || null, host: x.host || null
+  };
+}
+
+/** Коды сайта по заявкам: Map(номер заявки → [черновик…]) — у одной заявки их может быть несколько */
+export function draftsByRequest() {
+  const out = new Map();
+  for (const r of q.linked.all()) {
+    const d = draftBrief(view(r));
+    if (!out.has(r.request_id)) out.set(r.request_id, []);
+    out.get(r.request_id).push(d);
+  }
+  return out;
 }
 
 /** Не отправленные в мессенджер черновики за период (старше UNSENT_AFTER_MIN минут) — для «💬 Диалоги» */

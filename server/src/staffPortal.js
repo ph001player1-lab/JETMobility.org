@@ -103,6 +103,8 @@ import { chatForRequest, needsReply } from './botChats.js';
 import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm, requestCancelKeep } from './requestDeals.js';
 import { requestLinksRoute, requestLinkSave } from './requestLinks.js';
 import { mergeCandidates, mergeRequests, MergeError } from './requestMerge.js';
+import { draftsByRequest } from './siteDrafts.js';
+import { siteCodeLookup, requestFromCode } from './siteCodes.js';
 import { tasksRoute, tasksSave, tasksStage, tasksComment, tasksArchive, tasksDelete, tasksNotifyRoute } from './internalRequests.js';
 import { reportsSettingsRoute, reportsSendRoute } from './dailyReports.js';
 import { assistantRoute, assistantAsk, assistantClear, assistantLog, assistantFile } from './assistant.js';
@@ -920,6 +922,8 @@ async function requests(req, res) {
   const contacts = can(staff, 'clients.view');
   const ctx = await dealContext();
   const directs = directAll();
+  // Бронь с сайта по коду (JM-XXXXX): код и что клиент выбрал — личного в черновике нет
+  const sites = draftsByRequest();
   const rows = db.listRecentRequests(100).map((r) => { const chat = chatForRequest(r); return {
     id: r.id,
     createdAt: r.created_at,
@@ -940,6 +944,7 @@ async function requests(req, res) {
     // Где живёт клиент: отель или адрес (с формы брони на сайте)
     stay: r.client_stay || null,
     comment: r.comment,
+    site: sites.get(r.id) || null,
     lang: r.lang,
     status: r.status,
     takenBy: r.taken_by_name,
@@ -1118,6 +1123,26 @@ async function requestWork(staff, req, res, action) {
     throw err;
   }
   sendJson(res, 200, { ok: true, notes: notesOf(body.id), ...extra });
+}
+
+/** Код брони с сайта из поиска «Заявок»: черновик и заявка по нему (или «клиент не отправил») */
+async function requestSiteCode(staff, req, res, url) {
+  if (!can(staff, 'requests.view')) throw new HttpError(403, 'no_section_access');
+  const found = siteCodeLookup(url.searchParams.get('code'));
+  if (!found) throw new HttpError(400, 'bad_code');
+  sendJson(res, 200, found);
+}
+
+/** «Создать заявку» из черновика с сайта: клиент назвал код по телефону или на личный номер */
+async function requestFromSiteCode(staff, req, res) {
+  if (!can(staff, 'requests.view')) throw new HttpError(403, 'no_section_access');
+  const body = await readJson(req, 4 * 1024);
+  try {
+    sendJson(res, 200, { ok: true, ...(await requestFromCode(staff, body)) });
+  } catch (err) {
+    if (err.code === 'already_used') return sendJson(res, 409, { error: 'already_used', requestId: err.requestId || null });
+    throw err;
+  }
 }
 
 /** «🔗 Объединить»: другие заявки того же клиента за 30 дней — кандидаты в дубли */
@@ -1916,6 +1941,8 @@ const ROUTES = {
   'POST /api/staff/office-net': signedIn(officeNetRoute),
   'GET /api/staff/requests': requests,
   'POST /api/staff/requests/archive': signedIn(requestArchive),
+  'GET /api/staff/requests/site-code': signedIn(requestSiteCode),
+  'POST /api/staff/requests/from-code': signedIn(requestFromSiteCode),
   'POST /api/staff/requests/take': signedIn((staff, req, res) => requestWork(staff, req, res, 'take')),
   'POST /api/staff/requests/decline': signedIn((staff, req, res) => requestWork(staff, req, res, 'decline')),
   'POST /api/staff/requests/release': signedIn((staff, req, res) => requestWork(staff, req, res, 'release')),

@@ -169,3 +169,25 @@ test('«Обзор»: счётчики Аналитика; окно «Почем
   // Ответ на вопрос группы из портала — тоже только владелец и админ
   await assert.rejects(an.analystQuestionRoute({ email: 'm@test.dev', name: 'Test M', role: 'manager' }, {}, {}), (e) => e.status === 403);
 });
+
+test('«Обзор»: строка о налоге — что проверил, место в очереди и когда спросит; спросил — когда (решение 17.12)', () => {
+  const ddmm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+  const soon = docs.addDays(today, 20);
+  const late = docs.addDays(today, -3);
+  car('9808', soon);
+  car('9807', late);
+  const line = (plate, until) => analystNotes([{ type: 'tax', group: 'docs', target: { tab: 'fleet', q: plate }, plate, until }], 'ru', now)[0].an;
+  const a = line('9808', soon);
+  assert.equal(a.state, 'thinks');
+  assert.match(a.text, new RegExp(`проверил расходы «Налог» и «Страховка» и сообщения групп с ${ddmm(docs.addDays(soon, -90))} — продления не нашёл`));
+  assert.match(a.text, new RegExp(`если не найдёт — спросит в рабочей группе ${ddmm(docs.addDays(soon, -7))}`), 'до срока больше 7 дней — спросит за неделю');
+  const b = line('9807', late);
+  assert.match(b.text, /спросит в рабочей группе (сегодня|\d\d\.\d\d) \(очередь: \d+-я из \d+\)/, 'срок прошёл — место в очереди');
+  // Спросил — когда, и что проверил
+  run(`INSERT INTO analyst_questions (at, key, plate, question, state, asked_at, data) VALUES (?, ?, '9807', 'Tax 9807?', 'asked', ?, '{"kind":"tax"}')`,
+    iso(now - 600e3), `tax:9807:${late}`, iso(now - 600e3));
+  const c = line('9807', late);
+  assert.equal(c.state, 'asked');
+  assert.match(c.text, /продления не нашёл · 💬 спросил в рабочей группе .* — ждёт ответа/);
+  run("DELETE FROM analyst_questions WHERE plate = '9807'");
+});

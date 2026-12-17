@@ -31,10 +31,11 @@ import { mediaFile } from './journal/journal.js';
 // Базовая уверенность правил (analyst.js добавляет их к RULES)
 export const DOC_RULES = { doc_text: 95, doc_answer: 95, doc_photo: 93, doc_expense: 92, doc_guess: 80 };
 export const DOC_FIELDS = ['taxUntil', 'cascoUntil'];
-const EARLY_DAYS = 90;       // продлевают заранее — до 90 дней до срока
+export const EARLY_DAYS = 90; // продлевают заранее — до 90 дней до срока
 const LATE_DAYS = 31;        // оплата позже срока больше чем на месяц — срок от даты оплаты (спросит)
 const NO_DATE_DAYS = 365;    // срока не было — смотрим оплаты за год
 export const ASK_DAYS = 7;   // ничего не нашёл, осталось ≤ 7 дней или истёк — вопрос в рабочей группе
+export const TAX_PER_DAY = 3; // вопросов «налог продлили?» в день — не засорять группу
 const READS_PER_SCAN = 3;    // фото документов, которые ИИ читает за один обход
 const PHOTOS_PER_MSG = 3;
 const PHOTO_MAX_BYTES = 5 * 1024 * 1024;

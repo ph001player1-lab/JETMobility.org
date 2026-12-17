@@ -159,6 +159,11 @@ export function optionsOf(h) {
       { key: 'ok', label: 'all is fine, nothing to fix' }];
   }
   if (h.kind === 'fleet') return (d.options || []).map((key) => ({ key, label: fleetLabel(d, key) }));
+  if (h.kind === 'obs' && d.dateTypo) {
+    const t = d.dateTypo;
+    return [{ key: 'fix', pct: d.aiConf, label: `wrong month in the report: the rent is ${spanEn(t.now)}, in rent until ${t.now.to}` },
+      { key: 'keep', label: `the dates are right as written: ${spanEn(t.was)}` }];
+  }
   if (h.kind === 'obs') {
     return [{ key: 'fix', pct: d.aiConf, label: `the AI version is right: ${recEn(d.fix)}` },
       { key: 'keep', label: `the Observer record is right: ${recEn(d.record)}` }];
@@ -199,6 +204,17 @@ function actEn(d) {
 }
 
 /** Запись Наблюдателя для ИИ: вид, машины, даты */
+const spanEn = (x) => `${x?.from || '?'}→${x?.to || '?'}`;
+
+/** Проверки ошибки в месяце словами (для ИИ): что сошлось с новыми датами */
+function dateChecksEn(t) {
+  const c = t.checks || {};
+  const yn = (v) => (v === true ? 'yes' : v === false ? 'NO' : 'cannot check');
+  return [`days in the report ${t.n ?? '?'} match: ${yn(c.days)}`, `price per day × days = report sum ${t.sum ?? '?'} THB: ${yn(c.sum)}`,
+    `continues the previous rent (ended ${t.prevEnd || '?'}): ${yn(c.cont)}`,
+    `inside the Avtoprokat rent${t.wsFrom ? ` ${t.wsFrom}→${t.wsTo}` : ''} while the written dates are not: ${yn(c.ws)}`].join('; ');
+}
+
 function recEn(r) {
   if (!r) return '?';
   const pl = (x) => (x ? `#${x}` : '?');
@@ -290,6 +306,8 @@ export async function factsOf(h, { deep = false, notes = [] } = {}) {
     // Две записи одного сообщения: как записал Наблюдатель и как прочитал ИИ (с его «почему»)
     push({ src: 'portal', at: d.ts || null, k: 'rec', side: 'observer', rec: d.record || null });
     push({ src: 'group', at: d.ts || null, k: 'rec', side: 'ai', rec: d.fix || null, why: d.aiWhy || null });
+    // Ошибка в месяце: с какими датами сверял и что сошлось
+    if (d.dateTypo) push({ src: d.dateTypo.checks?.ws ? 'ws' : 'group', at: d.ts || null, k: 'datecheck', ...d.dateTypo });
   }
   if (h.kind === 'act' || h.kind === 'cash') {
     // Само сообщение (если его нет в базе — из вопроса), как его понял ИИ, и по агенту — откуда совпадение
@@ -413,6 +431,7 @@ function factText(f) {
   else if (f.k === 'act') body = `AI reading of the message: ${f.act}${f.why ? ` — ${f.why}` : ''}`;
   else if (f.k === 'agent') body = `agent ${f.name} matches: ${f.reasons}`;
   else if (f.k === 'free') body = `${f.model || ''} #${f.plate} is free${f.from ? ` ${f.from}→${f.to || f.from}` : ''}${f.same ? ' (same model)' : ''}`;
+  else if (f.k === 'datecheck') body = `the report dates ${spanEn(f.was)} look like a wrong month; with a month added ${spanEn(f.now)}: ${dateChecksEn(f)}`;
   else if (f.k === 'rec') body = f.side === 'ai' ? `AI reading of the message: ${recEn(f.rec)}${f.why ? ` — ${f.why}` : ''}` : `Observer record of the message: ${recEn(f.rec)}`;
   return `${f.id} [${src}${at}] ${body}`;
 }
@@ -466,6 +485,7 @@ export function ruleReason(h, facts, options) {
     msgs.slice(0, 1).forEach((f) => add(why, f));
     add(why, rec(pick === 'keep' ? 'observer' : 'ai'));
     add(against, rec(pick === 'keep' ? 'ai' : 'observer'));
+    add(pick === 'keep' ? against : why, facts.find((f) => f.k === 'datecheck'));
   } else if (h.kind === 'act' || h.kind === 'cash') {
     // За — сообщение и как его понял ИИ; агент — совпадения; ремонт и бронь — свободная машина
     msgs.slice(0, 1).forEach((f) => add(why, f));
