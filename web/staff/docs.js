@@ -29,6 +29,28 @@
     const days = (from, to) => (from && to && to.slice(0, 10) >= from.slice(0, 10)
       ? Math.round((Date.parse(`${to.slice(0, 10)}T00:00:00Z`) - Date.parse(`${from.slice(0, 10)}T00:00:00Z`)) / 86400000) + 1 : '');
 
+    /**
+     * Согласованная цена аренды (st.agreed): { src: 'booking' | 'group', days, base, at, now }.
+     * Бронь из портала — прайс на день брони; черновик из отчёта группы — сумма из отчёта.
+     * Пока число дней то же, новый прайс её не подменяет (now — сколько было бы по текущему).
+     */
+    function agreedOf(d) {
+      const pf = d?.priceFrom;
+      if (pf && Number(pf.base) > 0 && Number(pf.days) > 0) return { ...pf };
+      if (d?.group && Number(d.baseTotal) > 0 && days(d.from, d.to)) return { src: 'group', vehicleId: d.vehicleId || null, days: days(d.from, d.to), base: Number(d.baseTotal), at: null, now: null };
+      return null;
+    }
+    // Та же машина и то же число дней — цена остаётся согласованной
+    const agreedHolds = (form) => Boolean(st.agreed && (!st.agreed.vehicleId || String(st.agreed.vehicleId) === String(form.elements.vehicleId.value))
+      && Number(days(form.elements.from.value, form.elements.to.value)) === Number(st.agreed.days));
+    /** Строка под ценой: «🔒 Цена брони от 16.12 — прайс до изменения…» или «📥 Цена из отчёта группы…» */
+    function agreedNote(a) {
+      if (!a) return '';
+      const now = a.now && a.now !== a.base ? t('dc.agreed.now', { now: money(a.now) }) : '';
+      if (a.src === 'booking') return a.now && a.now !== a.base ? `🔒 ${t('dc.agreed.booking', { date: dmy(a.at || '').slice(0, 5) })} ${now}` : '';
+      return `📥 ${t('dc.agreed.group', { total: money(a.base) })}${now ? ` ${now}` : ''}`;
+    }
+
     /* ------------------------------------------------------------ Данные */
 
     async function load() {
@@ -46,6 +68,7 @@
       st.one = await api(`/docs/one?id=${id}`);
       st.id = st.one.contract.id;
       st.form = { ...st.one.contract.data, lang: st.one.contract.lang };
+      st.agreed = agreedOf(st.form);
       if (rerender) ctx.rerender();
     }
 
@@ -64,6 +87,7 @@
       st.sub = null;
       st.msg = null;
       st.quoteNote = null;
+      st.agreed = null;
       st.bookings = [];
       resetAi();
       st.form = { lang: uiLang() === 'ru' ? 'ru' : 'en', from: `${now.slice(0, 10)}T12:00`, to: '', equipment: null, fuel: 4, ...prefill, renter: { ...(prefill.renter || {}) } };
@@ -562,6 +586,12 @@
       q('[data-dc-paidhint]').textContent = due || foreign ? t('dc.dueNow', { sum: money(due), foreign }) : '';
     }
 
+    /** Цена брони по прошлому прайсу — строкой в карточке договора */
+    function agreedBanner(c) {
+      const a = c.data?.priceFrom;
+      return a?.src === 'booking' && a.now && a.now !== a.base ? `<div class="dc-banner dc-banner--ok">${esc(agreedNote(a))}</div>` : '';
+    }
+
     /**
      * Скидка договора: агента — ждёт одобрения / отклонена; дана — строка со скидкой и «Вне прайса»:
      * владельцу и админу — «✅ Ок» и «💰 Взять доплату»; остальным — что решили
@@ -973,7 +1003,7 @@
           <h2 class="dc-title">${c ? `${esc(c.number)}` : esc(t('dc.newContract'))}</h2>
         </div>
         ${st.msg ? `<p class="md-status is-${st.msg.kind}" role="status">${esc(st.msg.text)}</p>` : ''}
-        ${c ? `<section class="card dc-sec"><h3>📄 ${esc(t('dc.kind.contract'))}</h3>${groupBanner(c)}${discountBanner(c)}${docActions(c)}${issueBlock(c)}</section>` : ''}
+        ${c ? `<section class="card dc-sec"><h3>📄 ${esc(t('dc.kind.contract'))}</h3>${groupBanner(c)}${agreedBanner(c)}${discountBanner(c)}${docActions(c)}${issueBlock(c)}</section>` : ''}
         ${!c && canEdit() ? aiBlock() : ''}
         ${contractForm()}
         ${c ? `${photosBlock()}${subBlock('receipt')}${subBlock('return')}${subBlock('addendum')}` : ''}
@@ -1100,9 +1130,22 @@
       }
       writeExtras(form, trips);
       drawExtras(form);
-      // Сумма брони ниже прайса — «своя цена» (скидка, нужна причина); иначе это и есть аренда
+      // Сумма брони ниже прайса — «своя цена» (скидка, нужна причина); иначе это и есть аренда.
+      // Прайс — на день брони (снимок при брони): поменяли цены позже — клиенту цена брони, без скидки
       if (b.total) {
-        const base = num(form.elements.baseTotal.value);
+        const now = num(form.elements.baseTotal.value);
+        const base = num(b.listTotal) || now;
+        const nDays = Number(days(form.elements.from.value, form.elements.to.value)) || 0;
+        // День брони — по времени Таиланда (снимок записан в UTC)
+        const at = Date.parse(b.priceAt || b.at || '');
+        st.agreed = b.listTotal && nDays ? { src: 'booking', vehicleId: form.elements.vehicleId.value || b.vehicleId || null, days: nDays, base,
+          at: Number.isFinite(at) ? new Date(at + 7 * 3600000).toISOString().slice(0, 10) : null, now: null } : null;
+        if (st.agreed) {
+          form.elements.baseTotal.value = base;
+          const note = form.querySelector('[data-dc-quote]');
+          st.quoteNote = agreedNote(st.agreed) || st.quoteNote;
+          if (note && st.quoteNote) note.textContent = st.quoteNote;
+        }
         if (base && b.total < base) {
           setRadio(form, 'priceMode', 'custom');
           form.elements.customTotal.value = b.total + extrasTotal(trips);
@@ -1122,8 +1165,11 @@
       }
       if (x.childSeat && form.elements.eq_child_seat) form.elements.eq_child_seat.checked = true;
       recalc(form);
+      // Цена брони по прайсу на день брони: узнать текущий на эти даты — для строки «прайс до изменения» (цену брони это не меняет)
+      if (st.agreed) refreshQuote(form, false);
     }
     function dropBooking(form) {
+      if (st.agreed?.src === 'booking') st.agreed = null;
       form.elements.bookingOpId.value = '';
       st.form.bookingOpId = null;
       st.form.prepaid = null;
@@ -1153,7 +1199,8 @@
           deposit: g('deposit'), depositCur: g('depositCur'), depositMethod: g('depositMethod'), depositTo: g('depositTo'),
           paid: g('paid'), paidAuto: Boolean(form.elements.paid?.dataset.auto), payMethod: g('payMethod'), cashBy: g('cashBy') || null, courierId: g('courierId') || null,
           requestId: g('requestId') || st.form.requestId || null,
-          bookingOpId: g('bookingOpId') || null
+          bookingOpId: g('bookingOpId') || null,
+          priceFrom: agreedHolds(form) && num(g('baseTotal')) === st.agreed.base ? st.agreed : null
         }
       };
     }
@@ -1184,7 +1231,12 @@
         const gn = form.querySelector('[data-dc-gnote]');
         if (gn) gn.innerHTML = !st.id && p.groupContract ? `<p class="dc-booking dc-booking--on">📥 ${esc(t('dc.grp.exists', { number: p.groupContract.number, client: p.groupContract.client || '—' }))}
           <button type="button" class="btn btn--small btn--primary" data-dc-open="${p.groupContract.id}">${esc(t('dc.grp.openIt'))}</button></p>` : '';
-        if (p.quote?.total) {
+        if (p.quote?.total && agreedHolds(form)) {
+          // Цена согласована (бронь по прошлому прайсу, отчёт группы) — оставляем её, показываем текущую
+          form.elements.baseTotal.value = st.agreed.base;
+          st.agreed.now = p.quote.total;
+          st.quoteNote = agreedNote(st.agreed) || t('dc.priceFrom', { days: p.quote.days, total: money(st.agreed.base) });
+        } else if (p.quote?.total) {
           form.elements.baseTotal.value = p.quote.total;
           // Залог «Прайса» — в батах: подставляем, если залог в батах или его ещё нет
           if (p.quote.deposit && (form.elements.depositCur.value === 'THB' || !num(form.elements.deposit.value))) {

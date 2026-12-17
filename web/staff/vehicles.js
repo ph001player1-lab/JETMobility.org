@@ -1045,8 +1045,9 @@
      */
     function statusRoute(k, car, cur) {
       if (!car) return '';
-      const cl = car.holder?.client;
-      const who = (typeof cl === 'object' ? cl?.name || cl?.phone : cl) || car.holder?.contact || '';
+      // Клиент и контакт — строкой или { name, phone } («@ник» из отчёта группы)
+      const word = (x) => (x && typeof x === 'object' ? x.name || x.phone || '' : x || '');
+      const who = word(car.holder?.client) || word(car.holder?.contact);
       if (k === 'free' && cur === 'rent' && ctx.canReturn?.()) {
         return `<div class="vh-route">
           <p>${esc(t('fs.b1.rented', { who: who || '—', date: car.until ? dm(car.until) : '—' }))}</p>

@@ -62,6 +62,9 @@ test('причина нужна: «Свободна» у машины в аре�
 test('«Was:» — имя клиента и когда в снимке он записан объектом { name, phone }', () => {
   assert.equal(carWords({ portalStatus: 'rent', until: '2026-12-18', holder: { client: { name: 'Test Renter', phone: '+66 81 000 0001' } } }, CRV), 'rented to Test Renter until 18.12.26');
   assert.equal(carWords({ portalStatus: 'reserve', holder: { client: { phone: '+66 81 000 0002' }, from: '2026-12-20' } }, CRV), 'booked for +66 81 000 0002 20.12.26');
+  // Арендатор только контактом-объектом («@ник» из отчёта группы)
+  assert.equal(carWords({ portalStatus: 'rent', until: '2026-12-18', holder: { client: '', contact: { name: '@test_nick', phone: '' } } }, CRV), 'rented to @test_nick until 18.12.26');
+  assert.equal(carWords({ portalStatus: 'rent', until: '2026-12-18', holder: { contact: { name: '', phone: '' } } }, CRV), 'rented until 18.12.26');
 });
 
 test('статус словами для «Was:»', () => {

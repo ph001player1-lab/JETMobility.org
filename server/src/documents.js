@@ -236,8 +236,23 @@ function cleanContract(data, { relaxed = false } = {}) {
     courierId: courierOf(data.courierId) ? Number(data.courierId) : null,
     // Бронь из «＋ Операция»: её предоплата уже в кассе; «Оплачено» — сколько заплатили при выдаче
     bookingOpId: int(data.bookingOpId, 1, 1e9), prepaid: int(data.prepaid, 0, 1e8),
+    priceFrom: priceFromOf(data.priceFrom, data.baseTotal),
     ...priceWithDiscount(data, from, to)
   };
+}
+
+/**
+ * Откуда цена аренды, если не из текущего «Прайса»: бронь по прошлому прайсу (src 'booking', at — день брони)
+ * или отчёт группы ('group'). base — согласованная аренда, now — сколько было бы по текущему прайсу. Только для показа.
+ */
+function priceFromOf(pf, baseTotal) {
+  if (!pf || typeof pf !== 'object' || !['booking', 'group'].includes(pf.src)) return null;
+  // Только для показа: неверное значение — просто без этой строки, договор сохраняется
+  const n = (v, min, max) => { try { return int(v, min, max); } catch { return null; } };
+  const base = n(pf.base, 1, 1e8);
+  if (!base || base !== n(baseTotal, 0, 1e8)) return null;
+  const at = isDate(String(pf.at || '').slice(0, 10)) ? String(pf.at).slice(0, 10) : null;
+  return { src: pf.src, vehicleId: n(pf.vehicleId, 1, 1e9), days: n(pf.days, 1, 3660), base, at, now: n(pf.now, 0, 1e8) };
 }
 
 /** Доп. услуги из формы: известные — со своим названием, «своё» — с названием менеджера */

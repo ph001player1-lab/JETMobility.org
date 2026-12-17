@@ -126,3 +126,18 @@ test('бронь: забор техники отдельной строкой �
   assert.equal(bookingMissing({ ...base, returnPickup: 'yes', returnFee: '0' }), 'booking_return_time_required');
   assert.equal(bookingMissing({ ...base, returnPickup: 'yes', returnFee: '0', returnTime: '19:00' }), null);
 });
+
+test('бронь по прошлому прайсу: цена брони — «Полный прайс» без скидки, строка «прайс до изменения» сохраняется', () => {
+  const pf = { src: 'booking', vehicleId: 5, days: 28, base: 38920, at: '2026-12-16T08:00:00.000Z', now: 44520 };
+  const id = saveDocument(contract({ baseTotal: '38920', priceMode: 'full', priceFrom: pf }), manager);
+  const d = dataOf(id);
+  assert.equal(d.priceMode, 'full');
+  assert.equal(d.total, 38920);
+  assert.equal(d.discount, null);
+  assert.deepEqual(d.priceFrom, { src: 'booking', vehicleId: 5, days: 28, base: 38920, at: '2026-12-16', now: 44520 });
+  // Аренду поменяли вручную — строки нет; мусор в ней договор не ломает
+  assert.equal(dataOf(saveDocument(contract({ baseTotal: '40000', priceFrom: pf }), manager)).priceFrom, null);
+  const junk = saveDocument(contract({ baseTotal: '38920', priceFrom: { ...pf, vehicleId: 'x', days: -1, now: 'abc' } }), manager);
+  assert.deepEqual(dataOf(junk).priceFrom, { src: 'booking', vehicleId: null, days: null, base: 38920, at: '2026-12-16', now: null });
+  assert.equal(dataOf(saveDocument(contract({ baseTotal: '38920', priceFrom: { ...pf, src: 'other' } }), manager)).priceFrom, null);
+});

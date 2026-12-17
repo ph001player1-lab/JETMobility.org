@@ -980,8 +980,9 @@ const placeWords = (v) => (v?.parkingId ? getParking(v.parkingId)?.name || 'park
 /** Что было с техникой по снимку портала — словами для «Was:» (rented to …, booked …, in service …, free (office)) */
 // Клиент в снимке — строка (отчёт группы, Автопрокат) или { name, phone } (портал)
 const holderName = (h) => {
-  const c = h?.client;
-  return (c && typeof c === 'object' ? c.name || c.phone : c) || h?.contact || null;
+  // Клиент и контакт бывают строкой или { name, phone } (контакт — «@ник» из отчёта группы)
+  const word = (x) => (x && typeof x === 'object' ? x.name || x.phone || null : x || null);
+  return word(h?.client) || word(h?.contact);
 };
 
 export function carWords(car, vehicle) {

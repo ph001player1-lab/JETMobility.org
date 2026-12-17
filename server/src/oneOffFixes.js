@@ -423,8 +423,42 @@ export async function fixBooking4039Parts() {
   console.log(`One-off: Ford 4039 — ${done.join(', ')}`);
 }
 
+/**
+ * Haval Jolion, «Пик» (20.12–20.01), ступень 28+ дней: 1 390 → 1 590 ฿ в сутки (решение владельца 17.12).
+ * Через «Прайс» — изменение в его истории, его можно отменить там же. Только если там всё ещё 1 390:
+ * другую цену (уже поправили вручную) не трогаем. Брони, сделанные раньше, сохраняют свою цену.
+ */
+export const JOLION_PEAK = { model: /jolion/i, tier: 4, from: 1390, to: 1590 };
+
+export async function fixJolionPeak() {
+  const FLAG = 'oneoff_jolion_peak_1590';
+  if (db.getSetting(FLAG)) return;
+  const { listSeasons, allRates, applyChanges } = await import('./price.js');
+  const peak = listSeasons().filter((s) => /пик|peak/i.test(s.name) && s.periods.some((p) => p.from === '12-20' && p.to === '01-20'));
+  const done = [];
+  if (peak.length !== 1) done.push(`peak season not found (${peak.length})`);
+  else {
+    const rates = [...allRates().values()].filter((r) => r.seasonId === peak[0].id && JOLION_PEAK.model.test(`${r.model || ''} ${r.key}`));
+    const change = rates.filter((r) => r.tiers[JOLION_PEAK.tier] === JOLION_PEAK.from)
+      .map((r) => ({ seasonId: r.seasonId, scope: r.scope, key: r.key, model: r.model, deposit: r.deposit, overKm: r.overKm,
+        tiers: r.tiers.map((v, i) => (i === JOLION_PEAK.tier ? JOLION_PEAK.to : v)) }));
+    if (!change.length) done.push(`nothing to change (${rates.map((r) => `${r.scope}:${r.key}=${r.tiers[JOLION_PEAK.tier]}`).join(', ') || 'no rates'})`);
+    else {
+      const r = applyChanges({ rates: change }, { email: null, name: 'Разовая правка (решение владельца)' },
+        'Haval Jolion, «Пик», от 28 дней: 1 390 → 1 590 ฿ в сутки (брони, сделанные раньше, — по своей цене)');
+      done.push(`history #${r.id}: ${change.map((x) => `${x.scope}:${x.key}`).join(', ')}`);
+      const { invalidateFleet } = await import('./fleet.js');
+      invalidateFleet();
+      const { resetCatalog } = await import('./publicApi.js');
+      resetCatalog();
+    }
+  }
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${done.join(', ')}`);
+  console.log(`One-off: Jolion peak 28+ — ${done.join(', ')}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
-  fixBooking4039Parts];
+  fixBooking4039Parts, fixJolionPeak];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {
