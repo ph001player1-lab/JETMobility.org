@@ -27,7 +27,7 @@ import { VEHICLE_TYPES, formatShortDate, formatThb, rentalDays } from './format.
 import { parseDateRange, todayIso } from './dates.js';
 import { findAvailableModels, sheetsEnabled, wantedModelOffer, modelInText, modelFreeRanges } from './fleet.js';
 import { publishRequest } from './staff.js';
-import { rememberChatRef, chatRefOf, chatSourceKnown, heardOptions, resolveHeard, rememberHeard } from './marketing.js';
+import { rememberChatRef, chatRefOf, chatSourceKnown, heardOptions, resolveHeard, rememberHeard, heardKeyOfText, setRequestHeard } from './marketing.js';
 import { LANGUAGES, LANGUAGE_PROMPT, LANGUAGE_LIST_BUTTON, normalizeLanguage, t } from './i18n.js';
 import { noteBotChat } from './gameLive.js';
 import { aiTurn, aiWanted, validDates, aiLeads, aiLeadTurn } from './botAi.js';
@@ -201,7 +201,7 @@ async function goBack(chat, lang, session) {
     case 'model': return askDates(chat, lang, session);
     case 'heard': return session.modelShown ? offerModels(chat, lang, session) : askDates(chat, lang, session);
     case 'heard_agent':
-    case 'heard_other': return askHeard(chat, lang, session);
+    case 'heard_other': return session.afterRequest ? showHeardLast(chat, lang, session.afterRequest) : askHeard(chat, lang, session);
     case 'when':
       // С вопроса «во сколько» — к выбору «доставка / заберу в офисе»; с него — к выбору модели (ИИ — «что поменять»)
       if (session.handover) return askWhen(chat, lang, { ...session, handover: null }, session.confirmPhone, session.confirmName);
@@ -230,15 +230,60 @@ async function askHeard(chat, lang, session) {
   await chat.ui.choices(t(lang, 'ask_heard'), withBack(lang, options), { listButton: t(lang, 'heard_list_button'), sectionTitle: t(lang, 'heard_list_button') });
 }
 
-/** Ответ записан — дальше телефон или сразу заявка */
+/** Ответ записан — дальше телефон или сразу заявка; спрашивали после заявки — в заявку и «Спасибо» */
 async function afterHeard(chat, lang, session, answer) {
   rememberHeard(chat.key, answer);
+  if (session.afterRequest) return heardSaved(chat, lang, session.afterRequest, answer);
   return afterModel(chat, lang, { ...session, heardCode: answer.code, heardText: answer.code ? null : answer.text, heardAsked: true });
+}
+
+/**
+ * «Откуда вы о нас узнали?» — последним вопросом, когда заявка уже ушла менеджерам (решение владельца 18.12:
+ * посреди оформления вопрос сбивал клиента). Один раз на чат; источник уже известен (ссылка с кодом, агент,
+ * ответ раньше) — не спрашиваем. Ответ — кнопкой, цифрой в WhatsApp или словами; не ответил — не переспрашиваем.
+ */
+async function askHeardAfter(chat, lang, request) {
+  if (!request?.id || request.source_ref || request.heard_from || chatSourceKnown(chat.key)) return;
+  if (request.sender === 'staff') return;
+  await showHeardLast(chat, lang, request.id);
+}
+
+/** Меню «откуда узнали» после заявки (без «Назад»: заявка уже ушла) */
+async function showHeardLast(chat, lang, requestId) {
+  db.saveSession(chat.key, { step: 'heardAfter', afterRequest: requestId, at: new Date().toISOString() });
+  const options = heardOptions().map((o) => ({ id: `heard:${o.key}`, title: typeof o.label === 'string' ? o.label : t(lang, o.label.text) }));
+  await chat.ui.choices(t(lang, 'ask_heard_last'), options, { listButton: t(lang, 'heard_list_button'), sectionTitle: t(lang, 'heard_list_button') });
+}
+
+async function heardSaved(chat, lang, requestId, answer) {
+  db.clearSession(chat.key);
+  try { setRequestHeard(requestId, answer); } catch (err) { console.error(`Heard answer for request ${requestId} not saved:`, err.message); }
+  console.log(`Client bot: ${chat.key} heard about us — ${answer.code || answer.text} (request #${requestId})`);
+  await chat.ui.send(t(lang, 'heard_thanks'));
+}
+
+/**
+ * Ответ словами на «откуда узнали» после заявки. Похоже на ответ («из инстаграма», «друзья») — в заявку;
+ * иначе (вопрос, «когда ответит менеджер», «спасибо») — false: вопрос снят, сообщение разбираем как обычно
+ */
+async function heardAfterAnswer(chat, session, text) {
+  db.clearSession(chat.key);
+  const key = heardKeyOfText(text);
+  if (!key || !session.afterRequest) return false;
+  const lang = normalizeLanguage(chatLanguage(chat));
+  const answer = resolveHeard(key, text);
+  rememberHeard(chat.key, answer);
+  await heardSaved(chat, lang, session.afterRequest, answer);
+  return true;
 }
 
 async function chooseHeard(chat, lang, key) {
   const session = db.getSession(chat.key);
-  if (!session || session.step !== 'heard') { await chat.ui.ack(); return startFlow(chat); }
+  // Меню после заявки: клиент уже ответил или вопрос снят — просто «Спасибо», без нового разговора
+  if (!session || !['heard', 'heardAfter'].includes(session.step)) {
+    await chat.ui.ack();
+    return session || !chatSourceKnown(chat.key) ? startFlow(chat) : chat.ui.send(t(lang, 'heard_thanks'));
+  }
   const option = heardOptions().find((o) => o.key === key);
   if (!option) return chat.ui.ack();
   await chat.ui.ack();
@@ -251,8 +296,8 @@ async function chooseHeard(chat, lang, key) {
   return afterHeard(chat, lang, session, resolveHeard(key));
 }
 
+/** Модель выбрана — сразу заявка на подтверждение («откуда узнали» — после заявки, askHeardAfter) */
 function afterModel(chat, lang, session) {
-  if (!session.heardAsked && !chatSourceKnown(chat.key)) return askHeard(chat, lang, session);
   return askConfirm(chat, lang, session);
 }
 
@@ -584,6 +629,7 @@ async function finishRequest(chat, lang, session, phone, name = chat.name, mode 
 
   await chat.afterRequest?.(request);
   await post();
+  if (how !== 'same') await askHeardAfter(chat, lang, request);
 }
 
 /* ------------------------------------------------ Бронь с сайта через WhatsApp или Telegram */
@@ -814,9 +860,15 @@ export async function handleClientText(chat, text, contact = null) {
   const word = firstWord(text);
   if (LANGUAGE_WORDS.includes(word)) return askLanguage(chat, { keep: Boolean(chatLanguage(chat)) });
 
-  const session = db.getSession(chat.key);
+  let session = db.getSession(chat.key);
   // Бот спросил, к какому времени привезти по брони с сайта: время — в заявку; другое — разбираем как обычно
   if (session?.step === 'siteWhen' && !RESTART_WORDS.includes(word) && await siteWhenAnswer(chat, session, text)) return undefined;
+  // Последний вопрос «откуда узнали» (заявка уже ушла): ответ — в заявку; другое — вопрос снят, разбираем как обычно
+  if (session?.step === 'heardAfter') {
+    if (!RESTART_WORDS.includes(word) && await heardAfterAnswer(chat, session, text)) return undefined;
+    db.clearSession(chat.key);
+    session = null;
+  }
   // Клиент видит заявку и «Всё верно?»: да — отправляем; нет — меняем; назвал другую модель — она; иначе ИИ
   if (session?.step === 'confirm' && chatLanguage(chat) && !RESTART_WORDS.includes(word) && !isBackText(text)) {
     const lang = normalizeLanguage(chatLanguage(chat));
@@ -886,6 +938,13 @@ export async function handleClientText(chat, text, contact = null) {
 
     case 'heard_agent':
     case 'heard_other': {
+      // После заявки клиент вместо названия спросил о другом — вопрос снят, отвечает ИИ (или обычный бот)
+      if (session.afterRequest && (/[?？]/u.test(text || '') || String(text || '').trim().length > 120)) {
+        db.clearSession(chat.key);
+        if (leadOn(chat) && await aiLead(chat, text, null)) return undefined;
+        if (await tryAi(chat, text, null)) return undefined;
+        return chat.ui.send(tWork(chat.key, lang, 'request_next', { restart: chat.ui.restartHint(lang) }));
+      }
       if (!String(text || '').trim()) return askText(chat, lang, t(lang, session.step === 'heard_agent' ? 'ask_heard_agent' : 'ask_heard_other'));
       const model = shownModelIn(text, session);
       if (model && !same(model, session.model)) return switchModel(chat, lang, { ...session, step: 'heard' }, model);
@@ -1438,8 +1497,8 @@ function heardFromAi(r) {
 }
 
 /**
- * Клиент выбрал модель (словами или кнопкой «Хочу этот»): «откуда узнали» (один раз; ИИ спрашивает
- * в ответе, иначе — меню, не больше двух раз) — и заявка на подтверждение клиенту
+ * Клиент выбрал модель (словами или кнопкой «Хочу этот») — заявка на подтверждение клиенту.
+ * Сам сказал, откуда узнал о нас, — запоминаем (спрашивать не будем)
  */
 async function bookModel(chat, lang, state, pick, r) {
   const { ui } = chat;
@@ -1456,19 +1515,7 @@ async function bookModel(chat, lang, state, pick, r) {
     rememberHeard(chat.key, heard);
     Object.assign(next, { heardCode: heard.code, heardText: heard.code ? null : heard.text });
   }
-  const needHeard = !heard && !next.heardCode && !next.heardText && !next.heardAsked && !chatSourceKnown(chat.key);
-  // ИИ спросил «откуда узнали» в конце ответа — ждём ответ словами
-  if (needHeard && !next.askedHeard && r?.reply) {
-    db.saveSession(chat.key, { ...next, askedHeard: true });
-    await ui.send(ui.esc(r.reply));
-    return true;
-  }
-  const menus = next.heardMenus || 0;
-  if (needHeard && menus < 2) {
-    if (r?.reply) await ui.send(ui.esc(r.reply));
-    await askHeard(chat, lang, { ...next, lead: true, heardAsked: false, askedHeard: true, heardMenus: menus + 1 });
-    return true;
-  }
+  // «Откуда узнали» здесь не спрашиваем — последним вопросом после заявки (askHeardAfter)
   if (r?.reply) await ui.send(ui.esc(r.reply));
   await askConfirm(chat, lang, next);
   // true обязательно: иначе aiLead вернёт пустое и обычный бот снова покажет список моделей

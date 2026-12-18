@@ -24,12 +24,11 @@ function fakeChat(id, username = null) {
   return { chat: { channel: 'telegram', key: `tg:${id}`, id, name: 'Ann', username, ui }, out, last: () => out[out.length - 1] };
 }
 
-/** Тип → даты → «откуда узнали» → самовывоз — и карточка «Всё верно?» */
+/** Тип → даты → самовывоз — и карточка «Всё верно?» («откуда узнали» — после заявки) */
 async function upToConfirm(c) {
   db.setChatLanguage(c.chat.key, 'ru');
   await handleClientChoice(c.chat, 'type', 'scooter');
   await handleClientText(c.chat, '5.03 - 12.03');
-  await handleClientChoice(c.chat, 'heard', 'friends');
   await handleClientText(c.chat, 'заберу в офисе около 11');
   assert.equal(db.getSession(c.chat.key).step, 'confirm');
 }
@@ -50,8 +49,10 @@ test('без ника: после «Да» — просьба о номере; �
   assert.equal(r.client_phone, '+66800000001');
   assert.equal(r.client_username, null);
   assert.equal(r.handover, 'pickup');
-  assert.ok(c.last().removeKeyboard, 'клавиатура с кнопкой номера убрана');
-  assert.equal(db.getSession(c.chat.key), null);
+  assert.ok(c.out.some((x) => x.removeKeyboard), 'клавиатура с кнопкой номера убрана');
+  // Заявка ушла — последним вопросом «откуда узнали»
+  assert.equal(db.getSession(c.chat.key).step, 'heardAfter');
+  assert.match(c.last().text, /последний вопрос: откуда вы о нас узнали/);
 });
 
 test('без ника: «Пропустить» — заявка без номера', async () => {
@@ -62,7 +63,7 @@ test('без ника: «Пропустить» — заявка без номе
   const [r] = requests(952);
   assert.ok(r);
   assert.equal(r.client_phone, null);
-  assert.ok(c.last().removeKeyboard);
+  assert.ok(c.out.some((x) => x.removeKeyboard));
 });
 
 test('без ника: номер словами — в заявке', async () => {

@@ -27,12 +27,11 @@ function fakeChat(id) {
   return { chat: { channel: 'telegram', key: `tg:${id}`, id, name: 'Ann', ui }, out, last: () => out[out.length - 1] };
 }
 
-/** Тип → даты → (свободных моделей нет — подберёт менеджер) → «откуда узнали» */
+/** Тип → даты → (свободных моделей нет — подберёт менеджер); «откуда узнали» — после заявки */
 async function upToModel(c) {
   db.setChatLanguage(c.chat.key, 'ru');
   await handleClientChoice(c.chat, 'type', 'scooter');
   await handleClientText(c.chat, '5.03 - 12.03');
-  await handleClientChoice(c.chat, 'heard', 'friends');
 }
 
 const lastRequest = (chatId) => db.raw.prepare('SELECT * FROM requests WHERE client_chat_id = ? ORDER BY id DESC LIMIT 1').get(String(chatId));

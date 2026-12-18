@@ -50,6 +50,7 @@ const q = {
   all: db.raw.prepare('SELECT * FROM marketing_sources ORDER BY id'),
   byId: db.raw.prepare('SELECT * FROM marketing_sources WHERE id = ?'),
   byCode: db.raw.prepare('SELECT * FROM marketing_sources WHERE code = ?'),
+  setRequestHeard: db.raw.prepare('UPDATE requests SET source_ref = COALESCE(source_ref, ?), heard_from = COALESCE(heard_from, ?) WHERE id = ?'),
   insert: db.raw.prepare(`INSERT INTO marketing_sources (name, kind, code, host, contact, channels, cost_type, cost_value, badge, color, notes, col, row, active,
     own_price, can_advance, payout_to, created_at, updated_at)
     VALUES (@name, @kind, @code, @host, @contact, @channels, @cost_type, @cost_value, @badge, @color, @notes, @col, @row, @active,
@@ -391,6 +392,48 @@ export function resolveHeard(key, typed = '') {
     return { code: hit ? hit.code : null, text: `отель или агент: ${String(typed).trim().slice(0, 80)}` };
   }
   return { code: null, text: `другое: ${String(typed).trim().slice(0, 120)}` };
+}
+
+// Ответ словами на «откуда узнали» после заявки: ключ варианта по словам клиента (без ИИ)
+const HEARD_WORDS = [
+  ['maps', /google|гугл|карт|\bmaps?\b|แผนที่|地图/iu],
+  ['site', /сайт|\bsite\b|website|jetmobility|เว็บ|网站/iu],
+  ['ads', /реклам|advert|\bads?\b|โฆษณา|广告/iu],
+  ['agent', /отел|гостиниц|hotel|агент|\bagent|โรงแรม|ตัวแทน|酒店|代理/iu],
+  ['friends', /друг|друз|знаком|рекоменд|посовет|friend|recommend|เพื่อน|朋友/iu],
+  ['repeat', /уже брал|брали у вас|раньше|снова|постоянн|again|before|last time|returning|เคยเช่า|以前|再次/iu]
+];
+const SOCIAL_WORDS = [
+  ['Instagram', /instagram|insta\b|инстаграм|инст/iu],
+  ['Facebook', /facebook|фейсбук|\bfb\b/iu],
+  ['TikTok', /tik ?tok|тик ?ток/iu],
+  ['YouTube', /youtube|ютуб/iu]
+];
+
+/**
+ * Ответ словами («из инстаграма», «google maps», «друзья посоветовали») → ключ варианта из heardOptions();
+ * соцсеть, которой нет в списке источников, — «other». Не похоже на ответ — null (сообщение разбирают как обычно)
+ */
+export function heardKeyOfText(text) {
+  const v = String(text || '').trim();
+  if (!v || v.length > 80 || /[?？]/u.test(v)) return null;
+  const options = heardOptions();
+  for (const [name, re] of SOCIAL_WORDS) {
+    if (!re.test(v)) continue;
+    const hit = options.find((o) => typeof o.label === 'string' && o.label.toLowerCase() === name.toLowerCase());
+    return hit ? hit.key : 'other';
+  }
+  // Название соцсети из списка источников целиком («VK», «Threads»)
+  const said = ` ${v.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
+  const named = options.find((o) => typeof o.label === 'string' && said.includes(` ${o.label.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `));
+  if (named) return named.key;
+  for (const [key, re] of HEARD_WORDS) if (re.test(v)) return key;
+  return null;
+}
+
+/** Ответ «откуда узнали» после заявки — в саму заявку (источник уже есть — не трогаем) */
+export function setRequestHeard(requestId, { code, text }) {
+  q.setRequestHeard.run(code || null, code ? null : (text || null), requestId);
 }
 
 /** Запомнить ответ «откуда узнали» для чата, чтобы не спрашивать снова */

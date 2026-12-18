@@ -4,8 +4,10 @@
  * ============================================================================
  *   pickup — накануне выдачи по брони (вечером, с 18:00 по Пхукету)
  *   return — накануне возврата по текущей аренде (тоже вечером)
- *   nudge  — клиент пропал посреди оформления (бот спросил даты или модель,
- *            клиент молчит 3 часа): одно ненавязчивое «аренда ещё актуальна?»
+ *   nudge  — клиент пропал посреди оформления (бот спросил тип, даты или модель, показал
+ *            варианты с ценами или заявку на подтверждение; клиент молчит 3 часа): одно
+ *            ненавязчивое «аренда ещё актуальна?». WhatsApp и Telegram (решение владельца 18.12);
+ *            открытая заявка у менеджеров — не пишем
  * Брони и аренды — из статусов портала (отчёты группы и события портала):
  * телефон клиента там должен быть. Каждое напоминание — один раз (bot_reminders).
  * Только тем, кто уже писал (всегда, выключить нельзя — запрет владельца, CLAUDE.md):
@@ -23,7 +25,10 @@ import * as db from './db.js';
 import { t, normalizeLanguage } from './i18n.js';
 import { getPortalSnapshot } from './fleet.js';
 import { wabotSend, wabotSettings, wabotStatus } from './wabot.js';
-import { listChats, heldBy } from './botChats.js';
+import { listChats, heldBy, logOut } from './botChats.js';
+import { config } from './config.js';
+import { escapeHtml } from './format.js';
+import { sendMessage as tgSend } from './telegram/api.js';
 import { guardStops } from './botGuard.js';
 import { samePhone } from './phoneMatch.js';
 import { senderOf } from './staffSender.js';
@@ -42,7 +47,10 @@ const q = {
   knownChats: db.raw.prepare("SELECT chat_key, address, phone FROM bot_chats WHERE channel = 'whatsapp' AND last_client_at IS NOT NULL"),
   get: db.raw.prepare('SELECT * FROM bot_reminders WHERE ref = ?'),
   add: db.raw.prepare('INSERT OR IGNORE INTO bot_reminders (ref, kind, at, phone, name, what, day, status, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
-  recent: db.raw.prepare('SELECT * FROM bot_reminders ORDER BY id DESC LIMIT ?')
+  recent: db.raw.prepare('SELECT * FROM bot_reminders ORDER BY id DESC LIMIT ?'),
+  // Заявка чата у менеджеров (новая или взятая): «ещё актуально?» не нужно — с клиентом уже работают
+  openRequest: db.raw.prepare(`SELECT 1 FROM requests WHERE client_chat_id = ? AND status IN ('new', 'taken')
+    AND merged_into IS NULL AND archived_at IS NULL LIMIT 1`)
 };
 
 export function reminderSettings() {
@@ -177,24 +185,54 @@ async function eveningReminders(now, force) {
   return n;
 }
 
-/** Клиент пропал посреди оформления: бот спросил даты или модель, клиент молчит 3 часа — одно напоминание */
-async function nudges(now, force) {
+// Шаги посреди оформления: тип, даты, модель (обычный бот); выбор модели, заявка на подтверждение,
+// «как и когда», номер (Telegram). ИИ ведёт разговор (шаг 'ai') — если уже известен тип или показаны варианты
+const NUDGE_STEPS = new Set(['type', 'dates', 'model', 'heard', 'heard_agent', 'heard_other', 'when', 'confirm', 'phone']);
+
+/** Клиент пропал посреди оформления — это и есть повод для «аренда ещё актуальна?» */
+export function midBooking(session) {
+  if (!session) return false;
+  if (NUDGE_STEPS.has(session.step)) return true;
+  return session.step === 'ai' && Boolean(session.vehicleType || session.lastShown?.length || session.shown?.length || session.model);
+}
+
+/** «Ещё актуально?» в Telegram: в чат клиента (он писал боту сам) + в журнал переписки */
+async function sendTelegramNudge(r, text) {
+  try {
+    const sent = await tgSend(r.address, escapeHtml(text));
+    logOut({ key: r.chatKey, text, who: 'bot', extId: sent?.message_id ?? null });
+    q.add.run(r.ref, r.kind, new Date().toISOString(), r.phone || '', r.name || null, null, null, 'sent', null);
+    console.log(`Reminder nudge sent to ${r.chatKey}`);
+  } catch (err) {
+    q.add.run(r.ref, r.kind, new Date().toISOString(), r.phone || '', r.name || null, null, null, 'failed', String(err.code || err.message).slice(0, 120));
+    console.error(`Reminder nudge to ${r.chatKey} failed:`, err.code || err.message);
+  }
+}
+
+/**
+ * Клиент пропал посреди оформления (спросили тип, даты или модель, показали варианты с ценами или заявку
+ * на подтверждение), молчит 3 часа — одно напоминание. WhatsApp и Telegram; только в чат, где клиент писал сам
+ */
+async function nudges(now, force, { wa: waOn = true } = {}) {
   if (!reminderSettings().nudge) return 0;
   const hour = bkkHour(now);
   if (!force && (hour < 10 || hour >= 20)) return 0;
   let n = 0;
   for (const c of listChats(300)) {
-    if (c.channel !== 'whatsapp' || c.last_who !== 'bot' || !c.last_client_at) continue;
+    const wa = c.channel === 'whatsapp';
+    if (!((wa && waOn) || (c.channel === 'telegram' && config.telegram.token)) || c.last_who !== 'bot' || !c.last_client_at || !c.address) continue;
     const quiet = now - Date.parse(c.last_at);
     if (quiet < NUDGE_AFTER_MS || quiet > DAY_MS) continue;
     const session = db.getSession(c.chat_key);
-    if (!session || !['dates', 'model'].includes(session.step) || heldBy(c.chat_key) || guardStops(c.chat_key)) continue;
+    if (!midBooking(session) || heldBy(c.chat_key) || guardStops(c.chat_key) || q.openRequest.get(String(c.address))) continue;
     const phone = c.phone || (/^wa:\d+$/.test(c.chat_key) ? c.chat_key.slice(3) : '');
-    if (!allowedPhone(phone)) continue;
+    if (wa && !allowedPhone(phone)) continue;
     const ref = `nudge:${c.chat_key}:${c.last_client_at}`;
     if (q.get.get(ref)) continue;
     const lang = normalizeLanguage(db.getChatLanguage(c.chat_key) || 'en');
-    await sendOne({ ref, kind: 'nudge', phone, name: c.name, what: null, day: null, jid: c.address }, t(lang, 'remind_nudge'));
+    const r = { ref, kind: 'nudge', phone, name: c.name, what: null, day: null, jid: c.address, address: c.address, chatKey: c.chat_key };
+    if (wa) await sendOne(r, t(lang, 'remind_nudge'));
+    else await sendTelegramNudge(r, t(lang, 'remind_nudge'));
     n += 1;
   }
   return n;
@@ -203,10 +241,12 @@ async function nudges(now, force) {
 let running = false;
 /** Проверка напоминаний (раз в 10 минут). force — «Отправить сейчас» из портала: без окна по времени */
 export async function remindersTick(now = Date.now(), { force = false } = {}) {
-  if (running || !wabotStatus().connected) return 0;
+  if (running) return 0;
   running = true;
   try {
-    return (await eveningReminders(now, force)) + (await nudges(now, force));
+    // WhatsApp не подключён — вечерние напоминания ждут; «ещё актуально?» в Telegram уходит и без него
+    const wa = wabotStatus().connected;
+    return (wa ? await eveningReminders(now, force) : 0) + (await nudges(now, force, { wa }));
   } catch (err) {
     console.error('Reminders failed:', err.message);
     return 0;
