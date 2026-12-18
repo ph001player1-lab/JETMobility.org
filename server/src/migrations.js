@@ -1897,7 +1897,8 @@ export const MIGRATIONS = [
   { version: 66, name: 'Отмена брони с причиной («Клиент пропал» и др.) — для любой брони, и из отчёта группы', up: bookingCancels },
   { version: 67, name: 'Перенос броней из Автопроката по скриншотам', up: wsImports },
   { version: 68, name: 'Страховка: полис PRB для автомобилей, скутеров и мотоциклов, без сайта', up: insurancePrb },
-  { version: 69, name: 'Реклама агента (метка объявления WhatsApp), техника продаж, приоритет заявок', up: adsAndSales }
+  { version: 69, name: 'Реклама агента (метка объявления WhatsApp), техника продаж, приоритет заявок', up: adsAndSales },
+  { version: 70, name: '📚 Правила компании: документы для аренды и поездки за пределы Пхукета', up: docsTripsRules }
 ];
 
 /**
@@ -2822,6 +2823,39 @@ function wsImports(db) {
     );
     CREATE INDEX IF NOT EXISTS ws_import_shots_import ON ws_import_shots (import_id);
   `);
+}
+
+/**
+ * Правила «Документы для аренды» и «Поездки за пределы Пхукета» (ответы владельца 18.12): для бота,
+ * сотрудников и сайта, с переводами. Бот отвечает на эти вопросы сам, а не «уточню у менеджера».
+ */
+export const DOCS_TRIPS_RULES = [
+  {
+    key: 'documents_terms', icon: '🪪',
+    ru: { title: 'Документы для аренды', body: 'Для аренды нужен документ, удостоверяющий личность: паспорт или водительские права. Подойдёт и фото документа. Оригинал в залог не берём — только фотографируем для договора. Разрешение на работу (work permit) паспорт или права не заменяет. Водительские права для аренды не обязательны — ни для скутеров и мотоциклов, ни для автомобилей; ответственность за управление без прав несёт арендатор.' },
+    en: { title: 'Documents for rental', body: 'To rent, you need an identity document: a passport or a driving licence. A photo of the document is also fine. We do not keep the original as a deposit — we only take a photo for the contract. A work permit does not replace a passport or a driving licence. A driving licence is not required to rent a scooter, motorbike or car; the renter is responsible for driving without the proper licence.' },
+    th: { title: 'เอกสารสำหรับการเช่า', body: 'การเช่าต้องใช้เอกสารยืนยันตัวตน: หนังสือเดินทางหรือใบขับขี่ ใช้รูปถ่ายของเอกสารก็ได้ เราไม่เก็บเอกสารตัวจริงไว้เป็นมัดจำ เพียงถ่ายรูปไว้สำหรับสัญญา ใบอนุญาตทำงาน (work permit) ใช้แทนหนังสือเดินทางหรือใบขับขี่ไม่ได้ การเช่าสกู๊ตเตอร์ มอเตอร์ไซค์ หรือรถยนต์ไม่จำเป็นต้องมีใบขับขี่ แต่ผู้เช่าต้องรับผิดชอบเองในการขับขี่โดยไม่มีใบขับขี่ที่ถูกต้อง' },
+    zh: { title: '租车证件', body: '租车需要一份身份证件：护照或驾照，证件照片也可以。我们不扣押证件原件作为押金，只拍照用于合同。工作许可证（work permit）不能代替护照或驾照。租用踏板车、摩托车或汽车不强制要求驾照，但无相应驾照驾驶的责任由租车人承担。' }
+  },
+  {
+    key: 'trips_terms', icon: '🗺',
+    ru: { title: 'Поездки за пределы Пхукета', body: 'На любой нашей технике — автомобиле, скутере или мотоцикле — можно ездить за пределы Пхукета, например в Хуахин или Бангкок. Предупреждать заранее не нужно, доплаты за выезд нет. Действуют обычные условия пробега: 100 км в сутки суммируются за весь срок аренды, сверх лимита — по прайсу модели; безлимитный пробег на весь срок — 2 000 ฿.' },
+    en: { title: 'Trips outside Phuket', body: 'You can take any of our vehicles — car, scooter or motorbike — outside Phuket, for example to Hua Hin or Bangkok. There is no need to tell us in advance and no extra fee for leaving Phuket. The usual mileage terms apply: 100 km per day, added up over the whole rental; kilometres above the limit are charged according to the model\'s price list; unlimited mileage for the whole rental is 2,000 THB.' },
+    th: { title: 'เดินทางออกนอกภูเก็ต', body: 'รถทุกคันของเรา ทั้งรถยนต์ สกู๊ตเตอร์ และมอเตอร์ไซค์ ขับออกนอกภูเก็ตได้ เช่น ไปหัวหินหรือกรุงเทพฯ ไม่ต้องแจ้งล่วงหน้าและไม่มีค่าธรรมเนียมเพิ่มสำหรับการออกนอกภูเก็ต ใช้เงื่อนไขระยะทางตามปกติ: 100 กม. ต่อวัน นับรวมตลอดระยะเวลาเช่า ส่วนที่เกินคิดตามราคาของรุ่น ระยะทางไม่จำกัดตลอดการเช่า 2,000 บาท' },
+    zh: { title: '离开普吉岛出行', body: '我们所有的车辆——汽车、踏板车或摩托车——都可以开出普吉岛，例如去华欣或曼谷。无需提前告知，出岛不另收费。适用常规里程条款：每天100公里，按整个租期累计；超出部分按车型价目表收费；整个租期不限里程为2,000泰铢。' }
+  }
+];
+
+/** Миграция 70: правила из DOCS_TRIPS_RULES. Уже есть (по ключу) — не трогаем: текст могли поправить в портале */
+function docsTripsRules(db) {
+  const at = new Date().toISOString();
+  for (const r of DOCS_TRIPS_RULES) {
+    if (db.prepare('SELECT id FROM kb_items WHERE key = ?').get(r.key)) continue;
+    const sort = (db.prepare('SELECT COALESCE(MAX(sort), 0) m FROM kb_items').get().m || 0) + 10;
+    db.prepare(`INSERT INTO kb_items (icon, title, body, for_client, for_staff, for_site, site_tr, sort, updated_at, updated_by, section, key)
+      VALUES (?, ?, ?, 1, 1, 1, ?, ?, ?, 'система', 'rent', ?)`).run(r.icon, r.ru.title, r.ru.body, JSON.stringify({ en: r.en, th: r.th, zh: r.zh }), sort, at, r.key);
+    db.prepare("INSERT INTO rules_log (at, by_name, section, title, what) VALUES (?, 'система', 'rent', ?, 'новое правило')").run(at, r.ru.title);
+  }
 }
 
 /**

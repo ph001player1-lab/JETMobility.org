@@ -12,9 +12,9 @@ const { kbList, kbText, kbSite, kbSave, kbDelete, kbMove, kbVersion, deliveryThb
 const boss = { email: 'boss@test', name: 'Boss' };
 const empty = { en: { title: '', body: '' }, th: { title: '', body: '' }, zh: { title: '', body: '' } };
 
-test('миграция: три правила для ботов и сайта + «Предоплата брони», «Пробег» и «Страховка» (без сайта), с переводами', () => {
+test('миграция: три правила для ботов и сайта + «Предоплата брони», «Пробег», «Страховка» (без сайта), «Документы» и «Поездки», с переводами', () => {
   const items = kbList();
-  assert.equal(items.length, 6);
+  assert.equal(items.length, 8);
   assert.equal(items.filter((x) => x.key === 'prepay_terms').length, 1);
   const km = items.find((x) => x.key === 'mileage_terms');
   assert.equal(km.section, 'rent');
@@ -28,7 +28,7 @@ test('миграция: три правила для ботов и сайта + 
   assert.match(kbText('client'), /В другое время — 900 ฿.*обычно это 800 ฿/);
   assert.match(kbText('staff'), /до 18:00/);
   for (const lang of ['ru', 'en', 'th', 'zh']) {
-    assert.equal(kbSite(lang).length, 5, lang);
+    assert.equal(kbSite(lang).length, 7, lang);
     assert.ok(!kbSite(lang).some((x) => /PRB|Por Ror Bor/.test(x.body)), `страховки нет на сайте (${lang})`);
   }
   // Страховка (миграция 68): полис PRB для автомобилей, скутеров и мотоциклов — текст владельца, переводы, не на сайте
@@ -53,6 +53,24 @@ test('миграция: три правила для ботов и сайта + 
   assert.match(ins.tr.zh.body, /20,000 泰铢/);
   for (const l of ['en', 'th', 'zh']) assert.equal(ins.tr[l].body.split('\n').length, ins.body.split('\n').length, `строк столько же (${l})`);
   assert.match(kbSite('en')[0].body, /500 ฿/);
+  // Документы и поездки за пределы Пхукета (миграция 70): ответы владельца 18.12 — для бота, сотрудников и сайта
+  const doc = items.find((x) => x.key === 'documents_terms');
+  assert.equal(doc.section, 'rent');
+  assert.equal(doc.title, 'Документы для аренды');
+  assert.ok(doc.client && doc.staff && doc.site);
+  assert.match(doc.body, /паспорт или водительские права\. Подойдёт и фото документа\. Оригинал в залог не берём/);
+  assert.match(doc.body, /Разрешение на работу \(work permit\) паспорт или права не заменяет/);
+  assert.match(doc.body, /ни для скутеров и мотоциклов, ни для автомобилей/);
+  const trip = items.find((x) => x.key === 'trips_terms');
+  assert.equal(trip.title, 'Поездки за пределы Пхукета');
+  assert.match(trip.body, /Предупреждать заранее не нужно, доплаты за выезд нет/);
+  assert.match(trip.body, /100 км в сутки.*2 000 ฿/);
+  assert.match(kbText('client'), /- Документы для аренды: Для аренды нужен документ/);
+  assert.match(kbText('client'), /- Поездки за пределы Пхукета: На любой нашей технике/);
+  assert.ok(!kbText('client').includes('[Only when the client asks about insurance] Документы'));
+  assert.ok(kbSite('en').some((x) => x.title === 'Documents for rental' && /work permit/.test(x.body)));
+  assert.ok(kbSite('th').some((x) => x.title === 'เดินทางออกนอกภูเก็ต'));
+  assert.ok(kbSite('zh').some((x) => x.title === '离开普吉岛出行' && /2,000泰铢/.test(x.body)));
 });
 
 test('новый пункт для сайта без ИИ: сохранён, на других языках не показан', async () => {
@@ -65,7 +83,7 @@ test('новый пункт для сайта без ИИ: сохранён, н�
   assert.ok(!kbText('staff').includes('Шлемы'));
   assert.ok(kbSite('ru').some((x) => x.title === 'Шлемы'));
   assert.ok(!kbSite('en').some((x) => x.body.includes('helmet')));
-  assert.equal(kbSite('en').length, 5);
+  assert.equal(kbSite('en').length, 7);
 });
 
 test('перевод руками: сохраняется как есть, ИИ не нужен', async () => {
