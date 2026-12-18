@@ -19,6 +19,11 @@
  *   5. Предоплату со скриншота как новые деньги не вносит: ищет в «Финансах» и в группе, не нашёл —
  *      вопрос «Внести» (деньги вносит только человек).
  *   6. У других машин те же даты — «тот же клиент?»; «Да» — перенос с тем же клиентом и ценой.
+ *   7. Аренда сейчас только в Автопрокате (в портале её нет; решение владельца 18.12) — та же строка в списке
+ *      с «🔑 аренда»: по скриншоту портал открывает аренду с её дня и часа выдачи до даты возврата — событием
+ *      портала без отчёта в группу и без денег; старая проверка «Верно: Автопрокат» снимается (портал и
+ *      Автопрокат теперь совпадают). Начало аренды раньше окна Автопроката — день берём со скриншота.
+ *      «Отменить» — событие отменено, проверка возвращена.
  * ============================================================================
  */
 import fs from 'node:fs';
@@ -104,23 +109,31 @@ function need(staff) {
 
 /* ------------------------------------------------------------ Брони «только в Автопрокате» */
 
-/** Список из снимка портала: [{ sig, plate, key, vehicleId, model, from, to, seen, open }] */
+/**
+ * Список из снимка портала: [{ sig, kind, plate, key, vehicleId, model, from, to, seen, open, fromOpen }].
+ * kind 'reserve' — бронь только в Автопрокате, 'rent' — аренда сейчас только в Автопрокате
+ */
 export async function wsOnlyList() {
   const snap = await getPortalSnapshot().catch(() => null);
   const out = [];
   for (const c of snap?.cars || []) {
-    for (const x of c.wsOnly || []) {
-      out.push({ sig: x.sig, plate: c.plate, key: plateKey(c.plate), vehicleId: c.vehicleId || null, model: c.model || '', from: x.from, to: x.to, seen: x.seen, open: !x.to });
-    }
+    const base = { plate: c.plate, key: plateKey(c.plate), vehicleId: c.vehicleId || null, model: c.model || '' };
+    for (const x of c.wsOnly || []) out.push({ ...base, sig: x.sig, kind: 'reserve', from: x.from, to: x.to, seen: x.seen, open: !x.to, fromOpen: false });
+    const r = c.wsRent;
+    if (r) out.push({ ...base, sig: r.sig, kind: 'rent', from: r.from, to: r.to, seen: r.seen, open: !r.to, fromOpen: Boolean(r.fromOpen) });
   }
   return out.sort((a, b) => String(a.from).localeCompare(String(b.from)) || String(a.plate).localeCompare(String(b.plate)));
 }
 
-/** Скриншот совпал с бронью Автопроката: тот же госномер, то же начало, тот же конец (или бронь уходит за окно) */
+/**
+ * Скриншот совпал с бронью Автопроката: тот же госномер, то же начало, тот же конец (или бронь уходит за окно).
+ * Аренда, начавшаяся раньше окна Автопроката: начало на скриншоте — не позже края окна
+ */
 export function matchRow(rows, shot) {
   const key = digits(shot.plate);
   if (!key || !shot.start) return null;
-  return rows.find((r) => r.key === key && r.from === shot.start && (r.to ? r.to === shot.end : Boolean(shot.end) && shot.end >= r.seen)) || null;
+  return rows.find((r) => r.key === key && (r.fromOpen ? shot.start <= r.from : r.from === shot.start)
+    && (r.to ? r.to === shot.end : Boolean(shot.end) && shot.end >= r.seen)) || null;
 }
 
 /* ------------------------------------------------------------ Загрузка и чтение */
@@ -202,7 +215,7 @@ async function placeBooking(s, data, staff) {
   const sig = row?.sig || null;
   // Уже есть перенос этой брони: не внесён — заменить прочитанное; внесён — скриншот просто остаётся при нём
   let imp = sig ? q().bySig.get(sig) : null;
-  const d = { ...(imp ? parse(imp.data, {}) : {}), shot: data, shotId: s.id };
+  const d = { ...(imp ? parse(imp.data, {}) : {}), shot: data, shotId: s.id, kind: row?.kind === 'rent' ? 'rent' : 'reserve' };
   if (imp && imp.state === 'done') {
     q().saveShot.run('booking', 'done', JSON.stringify(data), null, imp.id, s.id);
     return imp;
@@ -360,6 +373,7 @@ export async function applyImport(id, staff, { byAnalyst = false, place = undefi
   const vehicle = fix?.vehicleId ? getVehicle(Number(fix.vehicleId)) : vehicleByPlate(imp.plate || shot.plate);
   if (!vehicle) throw new HttpError(409, 'no_car');
   if (!shot.start || !shot.end) throw new HttpError(409, 'no_dates');
+  if (d.kind === 'rent' || String(imp.sig || '').startsWith('wsrent:')) return applyRent(imp, d, shot, vehicle, staff, { byAnalyst, fix });
   // Хватает телефона: имени нет — из базы клиентов по телефону; нет и там — клиент по номеру и «❓ имя»
   const contact = shotContact(shot);
   if (!contact.phone) throw new HttpError(409, 'no_client');
@@ -403,6 +417,60 @@ export async function applyImport(id, staff, { byAnalyst = false, place = undefi
   if (prepaid > 0) await setPrepaid(fresh, d, prepaid, staff);
   await findSiblings(q().one.get(imp.id));
   console.log(`WS import #${imp.id}: booking op${r.opId} #${full.plate} ${form.bookFrom}–${form.bookTo} by ${staff.email}${ask.length ? ` · ask ${ask.join(',')}` : ''}`);
+  return q().one.get(imp.id);
+}
+
+/** Час выдачи со скриншота (ЧЧ:ММ) в день start по Бангкоку → мс; часа нет — полдень */
+export function rentStartMs(start, time) {
+  const hm = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(time || '').trim());
+  return Date.parse(`${start}T${hm ? `${hm[1].padStart(2, '0')}:${hm[2]}` : '12:00'}:00+07:00`);
+}
+
+/**
+ * Аренда сейчас только в Автопрокате → аренда в портале: событие «аренда» с часа выдачи до даты возврата
+ * (без отчёта в группу, без денег), снята старая проверка «Верно: Автопрокат»
+ */
+async function applyRent(imp, d, shot, vehicle, staff, { byAnalyst = false, fix = null } = {}) {
+  const now = Date.now();
+  const at = rentStartMs(shot.start, shot.startTime);
+  if (!Number.isFinite(at) || at > now) throw new HttpError(409, 'rent_future');
+  if (shot.end < todayIso()) throw new HttpError(409, 'rent_over');
+  const contact = shotContact(shot);
+  if (!contact.phone) throw new HttpError(409, 'no_client');
+  if (!contact.name) {
+    const { clientByContact } = await import('./crm.js');
+    const known = await clientByContact(contact.phone).catch(() => null);
+    contact.name = known?.name || '';
+  }
+  const full = getVehicle(vehicle.id) || vehicle;
+  const snap = await getPortalSnapshot().catch(() => null);
+  const car = (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(full.plate)) || null;
+  if (car && car.portalStatus === 'rent' && !car.wsRent) throw new HttpError(409, 'in_portal');
+  const vs = await import('./vehicleStatus.js');
+  // Проверка «Верно: Автопрокат» больше не нужна: аренда теперь в портале. Для «Отменить» — запоминаем её
+  const last = vs.lastCheckOf(full.plate);
+  const chk = last && last.choice === 'ws' ? last : null;
+  const ev = vs.addStatusEvent(full, { kind: 'rent', to: shot.end, clientName: contact.name || contact.phone, clientPhone: contact.phone,
+    note: '📥 из Автопроката (перенос по скриншоту, без отчёта в группу)' }, staff, at);
+  vs.setEventWa(ev.id, 'off');
+  vs.markEventCorrection(ev.id);
+  if (chk) vs.removeCheck(chk.id);
+  if (fix) d.fixed = { by: who(staff), at: nowIso(), ...Object.fromEntries(Object.entries({ name: fix.name, from: fix.from, to: fix.to, vehicleId: fix.vehicleId }).filter(([, v]) => v)) };
+  d.shot = { ...d.shot, clientName: contact.name, clientPhone: contact.phone, start: shot.start, end: shot.end };
+  d.kind = 'rent';
+  d.eventId = ev.id;
+  d.check = chk ? { plate_key: chk.plate_key, status: chk.status, choice: chk.choice, portal_sig: chk.portal_sig, ws_sig: chk.ws_sig, note: chk.note,
+    by_email: chk.by_email, by_name: chk.by_name, at: chk.at } : null;
+  let actionId = null;
+  if (byAnalyst) {
+    const { recordWsImport } = await import('./analyst.js');
+    actionId = recordWsImport(imp.id, { importId: imp.id, kind: 'rent', eventId: ev.id, plate: full.plate, model: full.clientModel || full.model || '', vehicleId: full.id,
+      from: shot.start, to: shot.end, client: contact.name || contact.phone, total: Number(shot.total) || 0, prepaid: 0, ask: [] });
+  }
+  if (full.plate !== imp.plate) q().set.run(imp.state, imp.why, JSON.stringify(d), full.plate, plateKey(full.plate), imp.sig, imp.ws_from || shot.start, imp.ws_to || shot.end, nowIso(), imp.id);
+  q().setOp.run(null, actionId, JSON.stringify(d), nowIso(), imp.id);
+  invalidateFleet();
+  console.log(`WS import #${imp.id}: rent event #${ev.id} #${full.plate} ${shot.start}–${shot.end} by ${staff.email}`);
   return q().one.get(imp.id);
 }
 
@@ -519,6 +587,13 @@ export async function undoImport(id, staff, fromAnalyst = false) {
     await undoAction(imp.action_id, staff);
     return q().one.get(imp.id);
   }
+  const d = parse(imp.data, {});
+  if (d.kind === 'rent' && d.eventId) {
+    // Аренда из Автопроката: событие отменено, проверка «Верно: Автопрокат» — как была
+    const vs = await import('./vehicleStatus.js');
+    try { vs.undoEvent(d.eventId, staff); } catch { /* уже отменено */ }
+    if (d.check) vs.restoreCheck(d.check);
+  }
   const { cancelOpQuietly } = await import('./opsRegistry.js');
   if (imp.op_id) cancelOpQuietly(imp.op_id, staff, 'перенос из Автопроката отменён');
   q().setState.run('undone', null, nowIso(), imp.id);
@@ -548,6 +623,7 @@ function view(imp, staff, opState = null) {
   return {
     id: imp.id, at: imp.at, by: imp.by_name || imp.by_email, plate: imp.plate, sig: imp.sig, from: imp.ws_from, to: imp.ws_to,
     state: imp.state, why: imp.why, opId: imp.op_id || null, opState, analyst: Boolean(imp.action_id), parent: imp.parent_id || null,
+    kind: d.kind === 'rent' || String(imp.sig || '').startsWith('wsrent:') ? 'rent' : 'reserve', eventId: d.eventId || null,
     shot: {
       client: clients ? s.clientName || '' : s.clientName ? '•••' : '', phone: clients ? s.clientPhone || '' : '',
       start: s.start || '', startTime: s.startTime || '', end: s.end || '', endTime: s.endTime || '', days: s.days || 0, model: s.model || '',

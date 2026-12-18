@@ -4750,6 +4750,7 @@ button.unc-item:hover { border-color: var(--brand); }
 .wsi-row__main { flex: 1 1 200px; min-width: 0; display: grid; }
 .wsi-row__main small { color: var(--muted); }
 .wsi-st { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--service-bg); font-size: 12px; font-weight: 600; }
+.wsi-kind { display: inline-block; padding: 1px 7px; border-radius: 999px; background: var(--rent-bg); color: var(--rent); font-size: 12px; font-weight: 600; }
 .wsi-st--done { background: var(--free-bg); }
 .wsi-st--check, .wsi-st--reading { background: var(--reserve-bg); }
 .wsi-st--undone, .wsi-st--dropped { background: var(--bg); color: var(--muted); }

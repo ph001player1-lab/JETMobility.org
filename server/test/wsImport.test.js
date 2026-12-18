@@ -224,9 +224,9 @@ test('права: владелец, админ, менеджер — да; ме�
   assert.equal(wi.mayImport({ email: 'x@test.dev', role: 'mechanic' }), false);
 });
 
-test('окно Автопроката — 90 дней вперёд', async () => {
+test('окно Автопроката — 180 дней вперёд (решение 18.12)', async () => {
   const sync = fs.readFileSync(new URL('../src/ws/sync.js', import.meta.url), 'utf8');
-  assert.match(sync, /WINDOW_DAYS = 90/);
+  assert.match(sync, /WINDOW_DAYS = 180/);
   const snap = await getPortalSnapshot();
   assert.ok(snap.cars.length >= 4);
 });

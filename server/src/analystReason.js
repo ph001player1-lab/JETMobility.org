@@ -64,7 +64,7 @@ const dayNum = (d) => Date.parse(`${d}T00:00:00Z`) / DAY_MS;
 export function paramsOf(kind, d = {}) {
   if (kind === 'status') {
     const days = Array.isArray(d.days) && d.days[0] ? [d.days[0], d.days[1] || d.days[0]]
-      : d.mode === 'ws_booking' && d.from ? [d.from, d.to || d.seen || d.from] : null;
+      : (d.mode === 'ws_booking' || d.mode === 'ws_rent') && d.from ? [d.from, d.to || d.seen || d.from] : null;
     // Аренда ↔ бронь: оба сообщения — об аренде (факт) и о брони (под вопросом)
     if (d.mode === 'book_overlap' && d.v === 2) {
       const pair = [[d.rentMsg, 'rent'], [d.bookMsg, 'book']].filter((x) => x[0]);

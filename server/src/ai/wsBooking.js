@@ -43,7 +43,7 @@ const SCHEMA = obj({
 
 const SYSTEM = `You read a screenshot of a booking in the car and bike rental program «WS.Автопрокат» (Russian interface).
 Two screens are possible:
-- "booking": the booking editor (Редактор брони): client (Клиент) with name and phone, start (Начало) and end (Окончание) date and time, number of days, the vehicle as «MODEL (PLATE)», tariff (Тариф) like «28+» with a price per day, rent sum, deposit (Залог), additional services (Доп. услуги), issue place (Место выдачи) and return place (Место возврата), total (Итого).
+- "booking": the booking editor (Редактор брони) or the editor of a rental that is already running (Редактор аренды / Аренда) — read both the same way: client (Клиент) with name and phone, start (Начало) and end (Окончание) date and time, number of days, the vehicle as «MODEL (PLATE)», tariff (Тариф) like «28+» with a price per day, rent sum, deposit (Залог), additional services (Доп. услуги), issue place (Место выдачи) and return place (Место возврата), total (Итого).
 - "payments": the payments tab (Оплаты) with a list of received payments (date, sum, method).
 Anything else — screen "other".
 

@@ -49,7 +49,7 @@ import { listVehicles, fillVehicleField, clearFilledField, getVehicle } from './
 import { isSold } from './sold.js';
 import { tail9 } from './agentClients.js';
 import * as ws from './ws/api.js';
-import { STATUS_RULES, statusRuleProposals, statusOptions, statusView, optionOf, bestKey, applyStatusOption, undoEndService, statusRuleValid, MONEY_MODES } from './analystStatus.js';
+import { STATUS_RULES, statusRuleProposals, statusOptions, statusView, optionOf, bestKey, applyStatusOption, undoEndService, undoRentUntil, statusRuleValid, MONEY_MODES } from './analystStatus.js';
 import { isBookingMode, undoBooking } from './analystBookings.js';
 import { MONEY_RULES, MONEY_KINDS, FIN_KINDS, isAccountant, mayAnswerKind, moneyProposals, moneyStillValid, moneyApply, moneyUndo, MONEY_ANSWERS, moneyDecide, moneyVerdict, moneyWhat } from './analystMoney.js';
 import { DOC_RULES, docProposals, renewalValid, writeDoc, undoDoc } from './analystDocs.js';
@@ -510,6 +510,17 @@ async function apply(p, snap) {
     if (done.eventId) await groupStatusUpdate(done.eventId, vehicle, car, moneyReason(d));
     return true;
   }
+  // Аренда без даты возврата — срок как в Автопрокате (сам — только когда точность правила выросла до 90%)
+  if (p.kind === 'status' && d.mode === 'rent_nodate') {
+    const car = snap?.cars.find((x) => plateKey(x.plate) === plateKey(d.plate)) || null;
+    if (!statusRuleValid(d, car)) return false;
+    const o = optionOf(d, statusOptions(d, car), 'rent_ws');
+    const done = o ? applyStatusOption(o, { car, d, by: BY }) : null;
+    if (!done) return false;
+    Object.assign(d, done);
+    invalidateFleet();
+    return true;
+  }
   if (p.kind === 'status' && d.mode === 'service_done') {
     const car = snap?.cars.find((x) => plateKey(x.plate) === plateKey(d.plate)) || null;
     const done = applyStatusOption({ act: 'end_service' }, { car, d, by: BY, note: `🔎 Аналитик: в рабочей группе «${String(d.text || '').slice(0, 120)}»` });
@@ -564,6 +575,7 @@ export function undoAction(id, staff) {
     if (isBookingMode(d)) undoBooking(d, staff);
     if (d.eventId || d.logId) undoEndService(d, staff);
     if (d.checkId) removeCheck(d.checkId);
+    if (d.fixRef) undoRentUntil(d);
     invalidateFleet();
   }
   else if (a.kind === 'field') {
@@ -653,7 +665,7 @@ export async function decideHypothesis(id, answer, staff, reason = '', { formDon
     const car = snap.cars.find((x) => plateKey(x.plate) === plateKey(h.data.plate)) || null;
     const o = optionOf(h.data, statusOptions(h.data, car), a);
     if (!o) throw new HttpError(400, 'bad_answer');
-    if (o.act === 'form') throw new HttpError(409, 'use_form');
+    if (o.act === 'form' || o.act === 'card' || o.act === 'shot') throw new HttpError(409, 'use_form');
     if ((o.act === 'portal' || o.act === 'ws') && !car) throw new HttpError(409, 'gone');
     const vehicle = car ? getVehicle(car.vehicleId) : h.data.vehicleId ? getVehicle(h.data.vehicleId) : null;
     const done = applyStatusOption(o, { car, d: h.data, by, note: '🔎 Аналитик спросил, ответ — в его вкладке' });
@@ -661,7 +673,7 @@ export async function decideHypothesis(id, answer, staff, reason = '', { formDon
     invalidateFleet();
     // Ответ во вкладке поменял статус — в группе этого никто не писал: «Status update» с причиной
     if (done?.eventId) await groupStatusUpdate(done.eventId, vehicle, car, 'answer to the Analyst\'s question in the portal', by.name);
-    yes = o.act !== 'no_booking' && o.act !== 'book_other' && o.act !== 'keep';
+    yes = o.act !== 'no_booking' && o.act !== 'book_other' && o.act !== 'keep' && o.act !== 'no_rent';
     // Учёба: старые ответы «portal» / «ws» — к ключу статуса
     const best = bestKey(h.data, statusOptions(h.data, car));
     if (best) bump(h.rule, best === o.key ? 'confirmed' : 'rejected');
@@ -880,7 +892,10 @@ export async function recheckAnalyst(now = Date.now()) {
     } else if (a.kind === 'wsimport') {
       // Бронь из Автопроката: отменили бронь портала (не Аналитик) — ошибся; неделя без отмены — подтвердилось
       const op = d.opId ? db.raw.prepare('SELECT state, status FROM op_drafts WHERE id = ?').get(d.opId) : null;
+      // Аренда из Автопроката: кто-то отменил событие аренды — ошибся
+      const ev = d.eventId ? db.raw.prepare('SELECT undone_at FROM vehicle_events WHERE id = ?').get(d.eventId) : null;
       if (op && (op.state || op.status) === 'cancelled') verdict = 'wrong';
+      else if (ev?.undone_at) verdict = 'wrong';
       else if (age > FIELD_OK_MS) verdict = 'ok';
     } else if (a.kind === 'act') {
       try { verdict = await actVerdict(a, d, now); } catch (err) { console.error(`Analyst recheck #${a.id}:`, err.message); continue; }

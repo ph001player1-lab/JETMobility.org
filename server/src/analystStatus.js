@@ -16,11 +16,15 @@
  *    техника встала в ремонт: Автопрокат тоже «свободна» (или сверка выключена) — снимает сам (95),
  *    иначе спрашивает (80);
  *  - ws_only_booking — бронь на будущее есть только в Автопрокате: внести в портал или «Брони нет»;
+ *  - ws_only_rent — аренда сейчас идёт только в Автопрокате: внести по скриншоту (перенос) или «Аренды нет»;
  *  - даты брони в портале, Автопрокате и рабочей группе разные, бронь пересекается с арендой или другой
  *    бронью — analystBookings.js;
  *  - деньги как факты (решение владельца 16.12): аренда в портале открыта, срок прошёл, а залог уже вернули —
  *    «вернули» (money_return: сам — 92, если и Автопрокат «свободна»; иначе спрашивает — 85); оплатили
- *    продление, а в Автопрокате срок позже — «продлили до даты Автопроката» (money_extend, сам — 90).
+ *    продление, а в Автопрокате срок позже — «продлили до даты Автопроката» (money_extend, сам — 90);
+ *  - rent_nodate — аренда в портале без даты возврата, а в Автопрокате у неё срок (решение владельца 18.12):
+ *    «внести дату из Автопроката?» (вопрос — 85). Дата ложится исправлением отчёта группы, открывшего аренду
+ *    (как «Изменить» в карточке аренды); в группу не пишем, «Отменить» возвращает как было.
  * ============================================================================
  */
 import * as db from './db.js';
@@ -29,10 +33,10 @@ import { plateKey } from './fleet.js';
 import { getWsSnapshot, wsCompareOn } from './ws/sync.js';
 import { serviceDoneOf } from './journal/parse.js';
 import { getVehicle, setRepair, restoreRepair } from './fleetStore.js';
-import { addStatusEvent, undoEvent, addCheck, lastCheckOf, repairStarts, ignoreWsBooking } from './vehicleStatus.js';
+import { addStatusEvent, undoEvent, addCheck, lastCheckOf, repairStarts, ignoreWsBooking, getStatusFix, setStatusFix, clearStatusFix } from './vehicleStatus.js';
 import { BOOKING_RULES, isBookingMode, bookingRuleProposals, bookingOptions, applyBookingOption, bookingRuleValid } from './analystBookings.js';
 
-export const STATUS_RULES = { group_service_done: 95, ws_only_booking: 60, money_return: 85, money_extend: 90, ...BOOKING_RULES };
+export const STATUS_RULES = { group_service_done: 95, ws_only_booking: 60, ws_only_rent: 70, money_return: 85, money_extend: 90, rent_nodate: 85, ...BOOKING_RULES };
 const WAIT_MIN = 180;          // рабочих минут: бронь только в Автопрокате — ждём, вдруг её внесут в портал сами
 const TEXT_MAX = 200;
 
@@ -186,6 +190,14 @@ export function statusRuleProposals(snap, now, out, hyps, handled) {
       handled.add(key);
       continue;
     }
+    // Аренда без даты возврата, а в Автопрокате срок есть — «внести дату из Автопроката?» (решение 18.12).
+    // Аренда в Автопрокате дальше окна (срока не видно) — только предупреждение: дату вносят в карточке аренды
+    const nd = wsOn ? car.noDate : null;
+    if (nd && !nd.open && nd.src === 'group' && nd.ref) {
+      hyps.push({ key: `nodate:${key}:${nd.wsUntil}`, rule: 'rent_nodate', kind: 'status', target: `car:${key}`, confidence: STATUS_RULES.rent_nodate,
+        data: { mode: 'rent_nodate', plate: car.plate, model: car.model || '', vehicleId: car.vehicleId || null, portalStatus: 'rent', wsStatus: car.wsStatus,
+          rentFrom: nd.from, wsUntil: nd.wsUntil, src: nd.src, ref: nd.ref, best: 'rent_ws' } });
+    }
     // Даты будущих броней (портал, Автопрокат, группа) и пересечения броней в портале
     bookingRuleProposals({ ...car, bookingChecks: wsOn ? car.bookingChecks : [] }, now, out, hyps, snap?.cars || []);
     if (!wsOn) continue;
@@ -195,6 +207,16 @@ export function statusRuleProposals(snap, now, out, hyps, handled) {
       hyps.push({ key: `wsbook:${b.sig}`, rule: 'ws_only_booking', kind: 'status', target: `car:${key}`, confidence: STATUS_RULES.ws_only_booking,
         data: { mode: 'ws_booking', plate: car.plate, model: car.model || '', vehicleId: car.vehicleId || null, from: b.from, to: b.to, seen: b.seen, sig: b.sig,
           portalStatus: car.portalStatus, wsStatus: car.wsStatus, best: 'reserve' } });
+    }
+    // Аренда сейчас только в Автопрокате (решение 18.12): «Внести аренду?» — по скриншоту Автопроката
+    // (перенос, как броней: клиент со скриншота, без отчёта в группу и без денег) или «Аренды нет»
+    const wr = car.wsRent;
+    if (wr && !car.needsCheck) {
+      const since = wsChangedMs(car.plate);
+      if (since && workingMinutes(since, now) < WAIT_MIN) continue;
+      hyps.push({ key: wr.sig, rule: 'ws_only_rent', kind: 'status', target: `car:${key}`, confidence: STATUS_RULES.ws_only_rent,
+        data: { mode: 'ws_rent', plate: car.plate, model: car.model || '', vehicleId: car.vehicleId || null, from: wr.from, fromOpen: Boolean(wr.fromOpen),
+          to: wr.to, seen: wr.seen, sig: wr.sig, portalStatus: car.portalStatus, wsStatus: car.wsStatus, best: 'rent' } });
     }
   }
 }
@@ -231,6 +253,20 @@ export function statusOptions(d, car, now = Date.now()) {
     return [
       { key: 'rent_ws', status: 'rent', from: d.rentFrom || null, to: d.wsUntil, srcs: ['ws', 'money'], act: 'ws' },
       { key: 'rent_portal', status: 'rent', from: d.rentFrom || null, to: d.portalUntil, srcs: ['portal'], act: 'portal' }
+    ];
+  }
+  if (d.mode === 'rent_nodate') {
+    // «Да» — срок как в Автопрокате; другая дата — карточка техники (там «Изменить» у аренды)
+    return [
+      { key: 'rent_ws', status: 'rent', from: d.rentFrom || null, to: d.wsUntil, srcs: ['ws'], act: 'rent_until' },
+      { key: 'r_other', status: 'r_other', from: d.rentFrom || null, to: null, srcs: [], act: 'card' }
+    ];
+  }
+  if (d.mode === 'ws_rent') {
+    // «Да» — окно переноса из Автопроката с этой арендой (скриншот), «Аренды нет» — «Верно: портал»
+    return [
+      { key: 'rent', status: 'rent', from: d.fromOpen ? null : d.from, to: d.to || null, srcs: ['ws'], act: 'shot' },
+      { key: 'none', status: 'r_none', from: null, to: null, srcs: ['portal'], act: 'no_rent' }
     ];
   }
   if (d.mode === 'ws_booking') {
@@ -322,6 +358,12 @@ export function applyStatusOption(o, { car, d, by, note }) {
     const logId = setRepair(v.id, 'ok', by.email, undefined, new Date(at).toISOString());
     return { eventId: ev.id, logId: logId || null, vehicleId: v.id, oldUntil: v.repairUntil || null, freeAt: new Date(at).toISOString() };
   }
+  if (o.act === 'no_rent') {
+    // Аренды нет — «Верно: портал» (новая правка Автопроката снимет проверку, и Аналитик спросит снова)
+    if (!car || !car.wsStatus) return null;
+    addCheck(car, 'portal', by, note || '🔎 Аналитик: аренды нет, верно в портале');
+    return { checkId: lastCheckOf(car.plate)?.id || null };
+  }
   if (o.act === 'no_booking') {
     ignoreWsBooking(d.plate, d.from, d.to || 'open', by);
     return { sig: d.sig || null };
@@ -336,6 +378,16 @@ export function applyStatusOption(o, { car, d, by, note }) {
   }
   // «Ещё в аренде» — портал не меняется; дальше Аналитик спросит в группе, как обычно
   if (o.act === 'keep') return { kept: true };
+  if (o.act === 'rent_until') {
+    // Срок аренды — исправлением отчёта группы, который её открыл (сам отчёт не меняется). Было исправление —
+    // его даты начала и клиента сохраняем, для «Отменить» запоминаем, как было
+    if (d.src !== 'group' || !d.ref || !/^\d{4}-\d{2}-\d{2}$/.test(String(o.to || ''))) return null;
+    const ref = `group:${d.ref}`;
+    const old = getStatusFix(ref);
+    setStatusFix(ref, { from: old?.date_from || null, to: o.to, clientName: old?.client_name || '', clientPhone: old?.client_phone || '' }, by);
+    return { fixRef: ref, until: o.to,
+      oldFix: old ? { from: old.date_from || null, to: old.date_to || null, clientName: old.client_name || '', clientPhone: old.client_phone || '', by: old.by_name || '' } : null };
+  }
   return null;
 }
 
@@ -354,6 +406,14 @@ export function undoEndService(d, staff) {
   if (v && v.repair === 'ok') restoreRepair(v.id, 'in_repair', d.oldUntil, { logId: d.logId, logBy: 'ai:analyst', by: staff.email });
 }
 
+/** Отменить «внести дату возврата»: исправление отчёта — как было (или убрать) */
+export function undoRentUntil(d) {
+  if (!d.fixRef) return;
+  const o = d.oldFix;
+  if (o) setStatusFix(d.fixRef, { from: o.from, to: o.to, clientName: o.clientName, clientPhone: o.clientPhone }, { name: o.by || '🔎 Аналитик' });
+  else clearStatusFix(d.fixRef);
+}
+
 /** Вопрос ещё в силе? (ремонт ещё стоит и начался до сообщения; бронь только в Автопрокате ещё есть) */
 export function statusRuleValid(d, car) {
   if (isBookingMode(d)) return bookingRuleValid(d, car);
@@ -364,6 +424,9 @@ export function statusRuleValid(d, car) {
     return Boolean(start) && start < Date.parse(d.msgAt);
   }
   if (d.mode === 'ws_booking') return Boolean(car && (car.wsOnly || []).some((b) => b.sig === d.sig));
+  if (d.mode === 'ws_rent') return Boolean(car && !car.needsCheck && car.wsRent?.sig === d.sig);
+  // Дату внесли (в карточке или ответом) или в Автопрокате срок другой — вопрос снят
+  if (d.mode === 'rent_nodate') return Boolean(car?.noDate && !car.noDate.open && car.noDate.wsUntil === d.wsUntil);
   if (d.mode === 'money_return') {
     return Boolean(car && car.portalStatus === 'rent' && car.overdue && (car.until || null) === (d.until || null) && moveAlive(d.refund?.id));
   }

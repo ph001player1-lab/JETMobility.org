@@ -939,6 +939,9 @@ export function hypQuestionText(h) {
   if (h.kind === 'status' && d.mode === 'book_overlap') {
     return `${carEn(d)}: two bookings overlap — ${dm(d.a?.from)}–${dm(d.a?.to)} and ${dm(d.b?.from)}–${dm(d.b?.to)}. Is one of them a duplicate (which dates are right), or are these two clients?`;
   }
+  // Аренда без даты возврата: до какого числа (дата из Автопроката — без источника, решение 18.12)
+  if (h.kind === 'status' && d.mode === 'rent_nodate') return `${carEn(d)}: the rental since ${dm(d.rentFrom)} has no return date. Is it until ${dm(d.wsUntil)}?`;
+  if (h.kind === 'status' && d.mode === 'ws_rent') return `${carEn(d)}: is it rented now${d.fromOpen ? '' : ` since ${dm(d.from)}`}${d.to ? ` until ${dm(d.to)}` : ''}? The portal shows no rental. Or was the vehicle returned?`;
   if (h.kind === 'status' && d.mode === 'ws_booking') return `${carEn(d)}: is there a booking ${d.from || '?'} – ${d.to || d.seen || '?'}? It is only in Avtoprokat, not in the portal.`;
   if (h.kind === 'status') return `${carEn(d)}: the portal shows «${d.portalStatus || '?'}», Avtoprokat shows «${d.wsStatus || '?'}». Which is right now?`;
   if (h.kind === 'link') {

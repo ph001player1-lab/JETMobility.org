@@ -23,7 +23,7 @@
   const CAL_SHIFT = 14;
   const Q_ICON = { queued: '🕒', asked: '❓', answered: '✅', unclear: '🤔', expired: '⌛', escalated: '📨' };
   // Вопрос о статусе — варианты словами: значок статуса и источники, которые за него
-  const ST_ICON = { free: '✅', service: '🔧', rent: '🔑', reserve: '📅', none: '🚫', two: '📅📅', b_done: '✔️', b_keep: '📅', b_other: '🔀', b_none: '❌', b_noshow: '🚫', b_moved: '➡️' };
+  const ST_ICON = { free: '✅', service: '🔧', rent: '🔑', reserve: '📅', none: '🚫', r_none: '🚫', two: '📅📅', b_done: '✔️', b_keep: '📅', b_other: '🔀', b_none: '❌', b_noshow: '🚫', b_moved: '➡️' };
   // Вопросы о броне: даты разные (портал, Автопрокат, группа), бронь пересекается с арендой или другой бронью
   const BOOK_MODES = new Set(['booking_dates', 'book_overlap']);
   const SRC_ICON = { group: '💬', portal: '🟦', ws: '🟧', money: '💰' };
@@ -231,6 +231,8 @@
       if (o.status === 'b_keep') return `${ic} ${t('an.st.bKeep', { x: dates(bkDay(o.from), bkDay(o.to)), dup: o.dup ? dates(bkDay(o.dup.from), bkDay(o.dup.to)) : '' })}`;
       if (o.status === 'b_other') return `${ic} ${t('an.st.bOther')}`;
       if (o.status === 'b_none') return `${ic} ${t('an.st.bNone')}`;
+      if (o.status === 'r_other') return `✏️ ${t('an.st.rOther')}`;
+      if (o.status === 'r_none') return `${ic} ${t('an.st.rNone')}`;
       if (o.status === 'b_noshow') return `${ic} ${t('an.st.bNoShow', { x: dates(bkDay(o.from), bkDay(o.to)) })}`;
       if (o.status === 'b_moved') return `${ic} ${t('an.st.bMoved', { x: dates(bkDay(o.from), bkDay(o.to)), to: o.elsewhere?.plate ? `#${o.elsewhere.plate}` : '—' })}`;
       const parts = [tOr(`an.st.${o.status}`, statusName(o.status))];
@@ -302,6 +304,7 @@
       // Бронь перенесена из Автопроката по скриншоту
       if (kind === 'wsimport') {
         const asks = (d.ask || []).map((k) => t(`wsi.ask.${k}`)).join(', ');
+        if (d.kind === 'rent') return t('an.do.wsimportRent', { car: car(d), x: dates(String(d.from || '').slice(0, 10), String(d.to || '').slice(0, 10)), client: d.client || '—' });
         return t('an.do.wsimport', { car: car(d), x: dates(String(d.from || '').slice(0, 10), String(d.to || '').slice(0, 10)), client: d.client || '—', sum: thb(d.total) })
           + (asks ? ` · ❓ ${asks}` : '');
       }
@@ -331,7 +334,7 @@
     function evParams(kind, d) {
       if (kind === 'status') {
         const days = Array.isArray(d.days) && d.days[0] ? [bkDay(d.days[0]), bkDay(d.days[1] || d.days[0])]
-          : d.mode === 'ws_booking' && d.from ? [bkDay(d.from), bkDay(d.to || d.seen || d.from)] : null;
+          : (d.mode === 'ws_booking' || d.mode === 'ws_rent') && d.from ? [bkDay(d.from), bkDay(d.to || d.seen || d.from)] : null;
         // Аренда ↔ бронь: оба сообщения с подписями «аренда — факт» и «бронь под вопросом», договор на бронь
         if (d.mode === 'book_overlap' && d.v === 2) {
           const pair = [[d.rentMsg, 'rent'], [d.bookMsg, 'book']].filter((x) => x[0]);
@@ -1022,6 +1025,8 @@
         // Решение 13.12: спрашиваем не «где верно», а какой статус у техники сейчас
         const sv = h.status;
         q = sv.mode === 'ws_booking' ? t('an.q.wsBook', { car: car(x), dates: dates(bkDay(x.from), bkDay(x.to || x.seen)) })
+          : sv.mode === 'ws_rent' ? t('an.q.wsRent', { car: car(x), dates: dates(x.fromOpen ? null : bkDay(x.from), x.to ? bkDay(x.to) : null) })
+          : sv.mode === 'rent_nodate' ? t('an.q.rentNoDate', { car: car(x), from: day(bkDay(x.rentFrom)), until: day(bkDay(x.wsUntil)) })
           : sv.mode === 'booking_dates' ? t('an.q.bookDates', { car: car(x) })
             : sv.mode === 'book_overlap' && x.type === 'rent' && x.case === 'noshow'
               ? t('an.q.bookNoShow', { car: car(x), at: bkDay(x.a?.from) ? day(bkDay(x.a.from)) : '', to: bkDay(x.a?.to) ? day(bkDay(x.a.to)) : '…', x: dates(bkDay(x.b?.from), bkDay(x.b?.to)) })
@@ -1174,6 +1179,10 @@
       if (o.act === 'book_done') return t('an.chg.bookDone');
       if (o.act === 'book_dup') return t('an.chg.bookDup', { x: o.dup ? dates(bkDay(o.dup.from), bkDay(o.dup.to)) : '' });
       if (o.act === 'book_other') return t('an.chg.bookOther');
+      if (o.act === 'rent_until') return t('an.chg.rentUntil', { d: day(bkDay(o.to)) });
+      if (o.act === 'card') return t('an.chg.card');
+      if (o.act === 'shot') return t('an.chg.shot');
+      if (o.act === 'no_rent') return t('an.chg.noRent');
       return tOr(`an.chg.stForm.${o.status}`, t('an.chg.stForm.free'));
     }
 
@@ -1234,7 +1243,11 @@
       const dis = st.busy ? ' disabled' : '';
       const sel = st.noWhy.get(h.id) || '';
       const chips = NO_WHY.map((k) => `<button type="button" class="an-chip${sel === k ? ' is-on' : ''}" data-an-nor="${id}" data-why="${k}" aria-pressed="${sel === k}">${esc(t(`an.no.${k}`))}</button>`).join('');
-      const other = m.opts.filter((o) => o[0] !== pick).map(([a, label]) => `<button type="button" class="btn btn--small" ${h.kind === 'cash' && a === 'yes' ? 'data-an-cash' : statusOpt(h, a)?.act === 'form' ? 'data-an-form' : 'data-an-decide'}="${id}" data-an-answer="${esc(a)}" data-an-no="1"${dis}>${esc(label)}</button>`).join('')
+      // «✏️ Другая дата» — карточка техники (там «Изменить» у аренды), ответ не записываем: вопрос снимется сам
+      const other = m.opts.filter((o) => o[0] !== pick).map(([a, label]) => (statusOpt(h, a)?.act === 'card'
+        ? `<button type="button" class="btn btn--small" data-an-car="${esc(h.data.plate || '')}"${dis}>${esc(label)}</button>`
+        : statusOpt(h, a)?.act === 'shot' ? shotBtn(h, label, '')
+        : `<button type="button" class="btn btn--small" ${h.kind === 'cash' && a === 'yes' ? 'data-an-cash' : statusOpt(h, a)?.act === 'form' ? 'data-an-form' : 'data-an-decide'}="${id}" data-an-answer="${esc(a)}" data-an-no="1"${dis}>${esc(label)}</button>`)).join('')
         // Статус не из списка — обычное окно «Сменить статус»
         + (h.kind === 'status' && (h.status?.vehicleId || h.data.vehicleId) ? `<button type="button" class="btn btn--small" data-an-otherst="${id}"${dis}>✏️ ${esc(t('an.st.other'))}</button>` : '');
       return `<div class="an-rs__panel">
@@ -1245,6 +1258,9 @@
         <div class="an-btns">${other}</div>
       </div>`;
     }
+
+    /** «Да, внести по скриншоту»: окно «📥 Перенос из Автопроката» сразу на этой аренде (wsimport.js) */
+    const shotBtn = (h, label, cls) => `<button type="button" class="btn btn--small${cls}" data-wsi-open="${esc(h.data.plate || '')}" data-wsi-from="${esc(h.data.from || '')}"${st.busy ? ' disabled' : ''}>${esc(label)}</button>`;
 
     /** Карточка вопроса: слева — вывод и ответ, справа — «Основание» (компьютер — раскрыто, телефон — свёрнуто) */
     function hypCard(h) {
@@ -1264,7 +1280,7 @@
       const checkOpen = st.check.has(h.id);
       const noOpen = st.no.has(h.id);
       const acts = `<div class="an-btns an-rs__acts">
-        <button type="button" class="btn btn--small btn--primary" ${yesCash ? 'data-an-cash' : yesForm ? 'data-an-form' : 'data-an-decide'}="${id}" data-an-answer="${esc(pick)}" title="${esc(m.label(pick))}"${dis}>✅ ${esc(t(yesCash ? 'an.rs.yesCash' : yesForm ? 'an.rs.yesForm' : yesOk ? 'an.rs.yesOk' : 'an.rs.yes'))}</button>
+        ${so?.act === 'shot' ? shotBtn(h, `📷 ${t('an.rs.yesShot')}`, ' btn--primary') : `<button type="button" class="btn btn--small btn--primary" ${yesCash ? 'data-an-cash' : yesForm ? 'data-an-form' : 'data-an-decide'}="${id}" data-an-answer="${esc(pick)}" title="${esc(m.label(pick))}"${dis}>✅ ${esc(t(yesCash ? 'an.rs.yesCash' : yesForm ? 'an.rs.yesForm' : yesOk ? 'an.rs.yesOk' : 'an.rs.yes'))}</button>`}
         <button type="button" class="btn btn--small${checkOpen ? ' is-on' : ''}" data-an-checkopen="${id}" aria-expanded="${checkOpen}"${dis}>🔍 ${esc(t('an.rs.check'))}</button>
         <button type="button" class="btn btn--small${noOpen ? ' is-on' : ''}" data-an-noopen="${id}" aria-expanded="${noOpen}"${dis}>✋ ${esc(t('an.rs.no'))}</button>
       </div>`;
@@ -1332,7 +1348,7 @@
       if (a.kind === 'obs') return d.aiWhy ? t('an.rs.auto.obs', { why: d.aiWhy, pct: d.aiConf ?? a.confidence }) : '';
       if (a.kind === 'act' && d.mode === 'agent') return d.reasons?.length ? t('an.rs.auto.agent', { list: d.reasons.map((r) => tOr(`an.agw.${r.replace(/:.*/, '')}`, r)).join(', ') }) : '';
       if (a.kind === 'act' && d.src === 'group_date') return t('an.rs.auto.repairGroup', { text: quote(d.text) });
-      if (a.kind === 'wsimport') return t('an.rs.auto.wsimport');
+      if (a.kind === 'wsimport') return t(d.kind === 'rent' ? 'an.rs.auto.wsimportRent' : 'an.rs.auto.wsimport');
       if (a.kind === 'act') return t('an.rs.auto.act', { text: quote(d.text), why: d.aiWhy || '', pct: d.aiConf ?? a.confidence });
       const list = d.why || d.rental?.why;
       return list?.length ? t('an.rs.auto.match', { list: whyText(list) }) : '';

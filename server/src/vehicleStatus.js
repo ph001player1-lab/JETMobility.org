@@ -10,7 +10,7 @@
  *     с меткой [portal #N], и такие сообщения журнал второй раз не считает;
  *   - «В ремонте» из карточки техники.
  * Из этого — «снимок» парка в том же виде, что был из WS (статус сейчас, когда
- * освободится, занятость на 90 дней): по нему работают «Парк», календарь,
+ * освободится, занятость на 180 дней): по нему работают «Парк», календарь,
  * «Обзор», утренняя сводка, сайт и боты (свободна ли техника на даты).
  *
  * Сверка с WS.Автопрокат (так решил владелец):
@@ -38,7 +38,7 @@ import { datesFor } from './journal/parse.js';
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
 const WINDOW_BACK_DAYS = 20;
-const WINDOW_DAYS = 90;
+const WINDOW_DAYS = 180;
 const CACHE_MS = 20 * 1000;
 export const EVENT_KINDS = ['rent', 'free', 'reserve', 'service'];
 const REPORT_KINDS = ['issue', 'return', 'changed', 'extension', 'payment', 'pickup_task', 'booking'];
@@ -107,6 +107,14 @@ function wsRentEnd(segs, now) {
   let end = now;
   for (const x of rents) if (x.from <= end + 60000 && x.to > end) end = x.to;
   return end;
+}
+/** Начало цепочки отрезков «аренда» в WS, в которую попадает сейчас (мс), или null */
+function wsRentStart(segs, now) {
+  const rents = segs.filter((x) => x.kind === 'rent').sort((a, b) => b.from - a.from);
+  if (!rents.some((x) => x.from <= now && now < x.to)) return null;
+  let start = now;
+  for (const x of rents) if (x.from < start && x.to >= start - 60000) start = x.from;
+  return start;
 }
 const dayStart = (iso) => Date.parse(`${iso}T00:00:00+07:00`);
 const isIso = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && !Number.isNaN(Date.parse(v));
@@ -382,7 +390,7 @@ export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOver
     const pickupAt = curBooking ? pickupOf(curBooking.from, wsSegs) : null;
     // Будущие брони: портал против Автопроката. Пересекаются, а дни разные — «Даты брони разные» (bookingChecks);
     // «Верно: портал» — подпись в booking_checks (бронь портала и даты в WS; поменялось — проверка снова нужна).
-    // Совпавшие и проверенные брони WS дальше не рисуем; брони портала за окном WS (90 дней) не сравниваем
+    // Совпавшие и проверенные брони WS дальше не рисуем; брони портала за окном WS (180 дней) не сравниваем
     const wsBook = wsSegs.filter((x) => x.kind === 'reserve' && x.from > now)
       .map((x) => ({ seg: x, from: dayOf(x.from), to: dayOf(x.to - 1), open: wsWinTo !== null && x.to >= wsWinTo - 60000 }));
     const wsHidden = new Set();
@@ -516,6 +524,23 @@ export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOver
       const to = dayStart(b.to) + DAY_MS;
       if (to > windowTo && to > now && !stale(from, to)) ahead.push({ from: Math.max(from, windowTo), to });
     }
+    // Аренда без даты возврата, а в Автопрокате у неё срок (решение владельца 18.12): Аналитик предлагает внести
+    // дату из Автопроката. open — аренда в Автопрокате идёт дальше окна: настоящего срока не видно
+    const ndEnd = rentNow && !rentNow.until && portalStatus === 'rent' && wsStatus === 'rent' && wsRightAt === null ? wsRentEnd(wsSegs, now) : null;
+    const noDate = ndEnd === null ? null : {
+      wsUntil: dayOf(ndEnd - 1), wsEnd: new Date(ndEnd).toISOString(), open: Boolean(ws?.windowTo) && ndEnd >= Date.parse(ws.windowTo) - 60000,
+      from: dayOf(rentNow.start), src: rentNow.src, ref: rentNow.ref
+    };
+    // Аренда сейчас только в Автопрокате: в портале её нет совсем (ни открытой, ни «Верно: портал»). Переносится
+    // по скриншоту, как брони (wsImport.js, решение владельца 18.12). fromOpen — начало раньше окна WS: дня не видно
+    const wrStart = !h.rent && wsStatus === 'rent' && !(checked && checked.choice === 'portal') ? wsRentStart(wsSegs, now) : null;
+    const wrEnd = wrStart === null ? null : wsRentEnd(wsSegs, now);
+    const wrFromOpen = wrStart !== null && Boolean(ws?.windowFrom) && wrStart <= Date.parse(ws.windowFrom) + 60000;
+    const wrToOpen = wrEnd !== null && Boolean(ws?.windowTo) && wrEnd >= Date.parse(ws.windowTo) - 60000;
+    const wsRent = wrStart === null || wrEnd === null ? null : {
+      from: dayOf(wrStart), fromOpen: wrFromOpen, to: wrToOpen ? null : dayOf(wrEnd - 1), seen: dayOf(wrEnd - 1),
+      sig: `wsrent:${key}:${wrFromOpen ? 'open' : dayOf(wrStart)}`
+    };
     // Отрезки WS — в плане, только пока они участвуют в занятости (проверка «верно: портал» убирает те, что сейчас)
     const { plan, conflicts } = planOf(h, bookings, u, wsInPlan, now, wsRightAt);
     // Бронь портала, у которой в Автопрокате другие даты — в карточке: какие даты там и проверено ли
@@ -531,6 +556,10 @@ export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOver
       // Дата возврата в портале и в WS разная: ws_longer — в WS продлили, portal_longer — в WS аренда короче
       // wsEnd — конец аренды в WS (для карточки аренды: «Верно: Автопрокат» — срок до него)
       dateCheck: dateCase ? { kind: dateCase, portalUntil, wsUntil, wsEnd: new Date(wsEnd).toISOString() } : null,
+      // Аренда без даты возврата: срок в Автопрокате (null — дата есть или в Автопрокате не аренда)
+      noDate,
+      // Аренда сейчас только в Автопрокате (в портале её нет) — перенос по скриншоту
+      wsRent,
       source, portalSig, wsSig,
       freeFrom: freeFrom === null ? null : freeFrom === Infinity ? 'later' : new Date(freeFrom).toISOString(),
       freeWeek: isFreeBetween(effective, now, now + 7 * DAY_MS),
@@ -757,6 +786,13 @@ export const lastCheckOf = (plate) => q.lastCheck.get(keyOf(plate)) || null;
 
 /** Проверки техники после записи id (кто поправил Аналитика) */
 export const checksAfter = (plate, id) => q.checksAfter.all(keyOf(plate), Number(id) || 0);
+
+/** Вернуть снятую проверку (отменили перенос аренды из Автопроката): та же запись, что была */
+export function restoreCheck(c) {
+  if (!c?.plate_key || !['portal', 'ws'].includes(c.choice)) return;
+  q.addCheck.run(c.plate_key, c.status, c.choice, c.portal_sig, c.ws_sig, c.note || null, c.by_email, c.by_name, c.at);
+  invalidateStatuses();
+}
 
 /** Убрать проверку (Аналитик отменяет свою «Верно: портал») */
 export function removeCheck(id) {

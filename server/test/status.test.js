@@ -100,16 +100,16 @@ test('календарь на свои даты: прошлая аренда и 
   const past = t0 - 40 * DAY;
   addStatusEvent(v, { kind: 'rent', to: day(past + 3 * DAY), clientName: 'Old' }, staff, past);
   addStatusEvent(v, { kind: 'free' }, staff, past + 3 * DAY);
-  addStatusEvent(v, { kind: 'reserve', from: plus(100), to: plus(102), clientName: 'Far' }, staff, at());
+  addStatusEvent(v, { kind: 'reserve', from: plus(200), to: plus(202), clientName: 'Far' }, staff, at());
   const plain = portalSnapshot(units, at()).cars[0].segments;
   assert.equal(plain.some((s) => s.client?.name === 'Old'), false, 'обычное окно — 20 дней назад');
-  assert.equal(plain.some((s) => s.client?.name === 'Far'), false, 'и 90 вперёд');
+  assert.equal(plain.some((s) => s.client?.name === 'Far'), false, 'и 180 вперёд (решение 18.12)');
   const back = portalSnapshot(units, at(), { from: t0 - 50 * DAY, to: t0 - 30 * DAY }).cars[0].segments;
   const old = back.find((s) => s.client?.name === 'Old');
   assert.ok(old, 'прошлая аренда видна');
   assert.equal(old.kind, 'rent');
-  const ahead = portalSnapshot(units, at(), { from: t0 + 95 * DAY, to: t0 + 110 * DAY }).cars[0].segments;
-  assert.ok(ahead.some((s) => s.kind === 'reserve' && s.client?.name === 'Far'), 'бронь через 100 дней видна');
+  const ahead = portalSnapshot(units, at(), { from: t0 + 195 * DAY, to: t0 + 210 * DAY }).cars[0].segments;
+  assert.ok(ahead.some((s) => s.kind === 'reserve' && s.client?.name === 'Far'), 'бронь через 200 дней видна');
   // Своё окно не портит общий кэш
   assert.equal(portalSnapshot(units, at()).cars[0].segments.some((s) => s.client?.name === 'Old'), false);
 });

@@ -57,11 +57,11 @@ test('ремонт до даты: в календаре до конца этог
 test('ремонт дальше окна календаря — занятость «впереди»; ремонт пересекается с бронью — конфликт', () => {
   const now = at('2026-12-10');
   ws(now, []);
-  // Окно — 90 дней вперёд: ремонт до 20.03 уже за ним
-  const unit = { id: 5, plate: '7105', model: 'Test', status: 'In Repair', repairUntil: '2027-03-20' };
+  // Окно — 180 дней вперёд (решение 18.12): ремонт до 20.07 уже за ним
+  const unit = { id: 5, plate: '7105', model: 'Test', status: 'In Repair', repairUntil: '2027-07-20' };
   addStatusEvent(unit, { kind: 'reserve', from: '2026-12-30', to: '2027-01-08' }, boss, now - 3600000);
   const car = snap(unit, now);
-  assert.ok(car.ahead.some((a) => a.to === iso(at('2027-03-21', '00:00'))), 'конец ремонта за окном виден в «впереди»');
+  assert.ok(car.ahead.some((a) => a.to === iso(at('2027-07-21', '00:00'))), 'конец ремонта за окном виден в «впереди»');
   assert.equal(car.conflicts.length, 1);
   const kinds = car.conflicts[0].map((i) => car.plan[i].kind).sort();
   assert.deepEqual(kinds, ['reserve', 'service']);

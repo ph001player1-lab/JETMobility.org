@@ -480,6 +480,10 @@ function vehicleIssues(car, { vehicle, entry, tariff, wsOn, today, intervals }) 
   // Дата возврата: в Автопрокате продлили — «внесите продление» (не ошибка: техника занята по WS);
   // в Автопрокате аренда короче — проверка, первые 3 рабочих часа «ждём WS»
   const dc = car.dateCheck;
+  // Аренда без даты возврата, а в Автопрокате срок есть (Аналитик предложит внести дату)
+  if (car.noDate && !car.needsCheck) add(car.noDate.open ? 'rent_nodate_open' : 'rent_nodate', 'warning', { date: car.noDate.wsUntil });
+  // Аренда сейчас только в Автопрокате (в портале её нет) — перенос по скриншоту, Аналитик спросит «Внести аренду?»
+  if (car.wsRent && !car.needsCheck) add('ws_rent_only', 'warning', { date: car.wsRent.to || car.wsRent.seen });
   if (car.needsCheck && dc?.kind === 'ws_longer') add('ws_extended', 'warning', { date: dc.wsUntil });
   else if (car.needsCheck && dc) add('until_diff', checkWaiting(car) ? 'warning' : 'error', { date: dc.portalUntil, wsDate: dc.wsUntil, ...(checkWaiting(car) ? { wait: true } : {}) });
   else if (car.needsCheck) add('needs_check', checkWaiting(car) ? 'warning' : 'error', { portal: car.source?.kind === 'ws' ? null : car.portalStatus, ws: car.wsStatus, ...(checkWaiting(car) ? { wait: true } : {}) });

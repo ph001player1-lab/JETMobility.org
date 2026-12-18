@@ -56,9 +56,11 @@ const TEXTS = {
     'w.link': 'бронь {car} → заявка #{req}', 'w.linkNone': 'бронь {car} — к какой заявке?', 'w.merge': 'объединить заявки {list} в #{main}',
     'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: какое значение {field}?',
     'w.pay': 'деньги {what} → аренда {car}', 'w.payAsk': 'деньги {what} — к какой аренде?', 'w.expense': 'расход {what} → {car}', 'w.expenseAsk': 'расход {what} — на какую машину?',
-    'w.money': 'аренда {what}: какая сумма верна?', 'w.twin': '{what}: в портале и в отчёте группы — одни и те же деньги', 'w.twinAsk': '{what}: в портале и в отчёте группы — одни и те же деньги?', 'w.portal': '{car}: «Верно: портал»', 'w.svcDone': '{car}: ремонт снят с {at}',
+    'w.money': 'аренда {what}: какая сумма верна?', 'w.twin': '{what}: в портале и в отчёте группы — одни и те же деньги', 'w.twinAsk': '{what}: в портале и в отчёте группы — одни и те же деньги?', 'w.portal': '{car}: «Верно: портал»', 'w.rentUntil': '{car}: внёс дату возврата {date}, как в Автопрокате', 'w.svcDone': '{car}: ремонт снят с {at}',
     'h.needsCheck': '⏳ сверит группу, портал и Автопрокат через 3 рабочих часа после расхождения: уверен — исправит сам, нет — спросит вас',
     'h.wsExtended': '⏳ спросит в рабочей группе, продлили ли аренду; ответ «да» — внесёт продление',
+    'h.rentNoDate': '❓ предложит внести дату возврата из Автопроката',
+    'h.wsRentOnly': '❓ спросит «Внести аренду?»: нужен скриншот аренды из Автопроката',
     'h.notIssued': '⏳ спросит в рабочей группе, выдали ли технику — не раньше 12:00 следующего дня',
     'h.overdue': '⏳ спросит в рабочей группе, вернули ли технику — не раньше 12:00 следующего дня',
     'h.bookingOverlap': '⏳ через 3 рабочих часа сравнит клиентов: аренда — факт; тот же клиент — бронь выполнена, другой — найдёт бронь на другой машине или спросит вас, пришёл ли клиент брони',
@@ -118,9 +120,11 @@ const TEXTS = {
     'w.link': 'booking {car} → request #{req}', 'w.linkNone': 'booking {car} — which request?', 'w.merge': 'merge requests {list} into #{main}',
     'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: which {field}?',
     'w.pay': 'money {what} → rental {car}', 'w.payAsk': 'money {what} — which rental?', 'w.expense': 'expense {what} → {car}', 'w.expenseAsk': 'expense {what} — which vehicle?',
-    'w.money': 'rental {what}: which sum is right?', 'w.twin': '{what}: the portal entry and the group report are the same money', 'w.twinAsk': '{what}: are the portal entry and the group report the same money?', 'w.portal': '{car}: «Correct: portal»', 'w.svcDone': '{car}: repair ended at {at}',
+    'w.money': 'rental {what}: which sum is right?', 'w.twin': '{what}: the portal entry and the group report are the same money', 'w.twinAsk': '{what}: are the portal entry and the group report the same money?', 'w.portal': '{car}: «Correct: portal»', 'w.rentUntil': '{car}: entered the return date {date}, as in Avtoprokat', 'w.svcDone': '{car}: repair ended at {at}',
     'h.needsCheck': '⏳ will check the group, portal and Avtoprokat 3 working hours after the mismatch: sure — fixes it, not sure — asks you',
     'h.wsExtended': '⏳ will ask the work group whether the rental was extended; «yes» — enters the extension',
+    'h.rentNoDate': '❓ will offer to enter the return date from Avtoprokat',
+    'h.wsRentOnly': '❓ will ask «Enter the rental?»: needs a screenshot of the rental from Avtoprokat',
     'h.notIssued': '⏳ will ask the work group whether the vehicle was issued — not before 12:00 next day',
     'h.overdue': '⏳ will ask the work group whether the vehicle was returned — not before 12:00 next day',
     'h.bookingOverlap': '⏳ after 3 working hours compares the clients: the rental is a fact; same client — booking done, another — finds the booking on another vehicle or asks you whether the booking client came',
@@ -180,9 +184,11 @@ const TEXTS = {
     'w.link': 'การจอง {car} → คำขอ #{req}', 'w.linkNone': 'การจอง {car} — คำขอไหน?', 'w.merge': 'รวมคำขอ {list} เข้า #{main}',
     'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: {field} ค่าไหน?',
     'w.pay': 'เงิน {what} → การเช่า {car}', 'w.payAsk': 'เงิน {what} — การเช่าไหน?', 'w.expense': 'ค่าใช้จ่าย {what} → {car}', 'w.expenseAsk': 'ค่าใช้จ่าย {what} — รถคันไหน?',
-    'w.money': 'การเช่า {what}: ยอดไหนถูก?', 'w.twin': '{what}: รายการในพอร์ทัลกับรายงานกลุ่มเป็นเงินก้อนเดียวกัน', 'w.twinAsk': '{what}: รายการในพอร์ทัลกับรายงานกลุ่มเป็นเงินก้อนเดียวกันไหม?', 'w.portal': '{car}: «ถูก: พอร์ทัล»', 'w.svcDone': '{car}: จบการซ่อมเมื่อ {at}',
+    'w.money': 'การเช่า {what}: ยอดไหนถูก?', 'w.twin': '{what}: รายการในพอร์ทัลกับรายงานกลุ่มเป็นเงินก้อนเดียวกัน', 'w.twinAsk': '{what}: รายการในพอร์ทัลกับรายงานกลุ่มเป็นเงินก้อนเดียวกันไหม?', 'w.portal': '{car}: «ถูก: พอร์ทัล»', 'w.rentUntil': '{car}: บันทึกวันคืน {date} ตาม Avtoprokat', 'w.svcDone': '{car}: จบการซ่อมเมื่อ {at}',
     'h.needsCheck': '⏳ จะตรวจกลุ่ม พอร์ทัล และ Avtoprokat หลังไม่ตรงกัน 3 ชั่วโมงทำงาน: มั่นใจ — แก้เอง ไม่มั่นใจ — ถามคุณ',
     'h.wsExtended': '⏳ จะถามในกลุ่มงานว่าต่อการเช่าไหม ตอบ «ใช่» — บันทึกการต่อ',
+    'h.rentNoDate': '❓ จะเสนอให้บันทึกวันคืนจาก Avtoprokat',
+    'h.wsRentOnly': '❓ จะถาม «บันทึกการเช่าไหม?»: ต้องมีภาพหน้าจอการเช่าจาก Avtoprokat',
     'h.notIssued': '⏳ จะถามในกลุ่มงานว่าส่งรถแล้วไหม — ไม่ก่อน 12:00 วันถัดไป',
     'h.overdue': '⏳ จะถามในกลุ่มงานว่าคืนรถแล้วไหม — ไม่ก่อน 12:00 วันถัดไป',
     'h.bookingOverlap': '⏳ หลัง 3 ชั่วโมงทำงานจะเทียบลูกค้า: การเช่าเป็นข้อเท็จจริง ลูกค้าคนเดิม — การจองเสร็จ คนอื่น — หาการจองบนรถคันอื่นหรือถามคุณว่าลูกค้ามาไหม',
@@ -335,6 +341,7 @@ function actionWhat(kind, d, tx) {
     const key = k === 'done' ? 'w.ovDone' : k === 'moved' ? 'w.ovMoved' : k === 'noshow' ? 'w.ovNoShow' : 'w.ovOther';
     return tx.t(key, { car: carOf(d), x, to: d.elsewhere?.plate ? `#${d.elsewhere.plate}` : '—' });
   }
+  if (kind === 'status' && d.mode === 'rent_nodate') return tx.t('w.rentUntil', { car: carOf(d), date: d.wsUntil ? `${d.wsUntil.slice(8, 10)}.${d.wsUntil.slice(5, 7)}.${d.wsUntil.slice(0, 4)}` : '—' });
   if (kind === 'status') return d.mode === 'service_done' ? tx.t('w.svcDone', { car: carOf(d), at: tx.at(d.msgAt) }) : tx.t('w.portal', { car: carOf(d) });
   if (kind === 'link') return tx.t('w.link', { car: carOf(d.c || {}), req: d.requestId });
   if (kind === 'field') return tx.t('w.field', { car: carOf(d), field: tx.field(d.field), value: valueOf(d.field, d.value) });
@@ -351,7 +358,7 @@ function actionWhat(kind, d, tx) {
 
 // Вид предупреждения → семья: какие вопросы и действия Аналитика к нему относятся
 const FAMILY = {
-  needs_check: 'status', ws_extended: 'status', booking_dates: 'status', booking_not_issued: 'status', rent_overdue: 'status',
+  needs_check: 'status', ws_extended: 'status', rent_nodate: 'status', ws_rent_only: 'status', booking_dates: 'status', booking_not_issued: 'status', rent_overdue: 'status',
   repair_late: 'status', repair_no_date: 'status', long_service: 'status', repair_overlap: 'status', ws_wait: 'status',
   agent_ask: 'status', analyst_unclear: 'status', analyst_followup: 'status', booking_overlap: 'status',
   tax: 'docs', not_in_sheet: 'fleet', not_in_ws: 'fleet', model_diff: 'fleet',
@@ -362,7 +369,7 @@ const KINDS = { status: ['status', 'act'], docs: ['field'], data: ['field'], req
 const FLEET_MODE = { not_in_ws: 'nows', not_in_sheet: 'nosheet', model_diff: 'model' };
 // Что он сделает сам (thinks) или что нужно (needs)
 const HINT = {
-  needs_check: 'h.needsCheck', ws_extended: 'h.wsExtended', booking_dates: 'h.bookingDates', booking_not_issued: 'h.notIssued',
+  needs_check: 'h.needsCheck', ws_extended: 'h.wsExtended', rent_nodate: 'h.rentNoDate', ws_rent_only: 'h.wsRentOnly', booking_dates: 'h.bookingDates', booking_not_issued: 'h.notIssued',
   rent_overdue: 'h.overdue', repair_late: 'h.repairLate', long_service: 'h.repairLate', repair_no_date: 'h.repairNoDate',
   repair_overlap: 'h.repairOverlap', booking_overlap: 'h.bookingOverlap', ws_wait: 'h.wsWait', agent_ask: 'h.agentAsk', analyst_unclear: 'h.unclear', analyst_followup: 'h.followup',
   tax: 'h.tax', not_in_sheet: 'h.fleetCard', not_in_ws: 'h.fleetCard', model_diff: 'h.fleetCard',

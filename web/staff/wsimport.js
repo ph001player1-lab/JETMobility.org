@@ -93,7 +93,7 @@
         <input type="file" accept="image/*" multiple hidden data-wsi-file>
       </div>`;
     }
-    const rowName = (r) => (r ? `${r.model || ''} #${r.plate} · ${day(r.from)}–${r.to ? day(r.to) : '…'}` : '');
+    const rowName = (r) => (r ? `${r.kind === 'rent' ? `🔑 ${t('wsi.rent')} ` : ''}${r.model || ''} #${r.plate} · ${r.fromOpen ? '…' : day(r.from)}–${r.to ? day(r.to) : '…'}` : '');
 
     /**
      * Бронь только в Автопрокате: машина, даты и кнопка. «📷 Загрузить скриншот» сразу открывает выбор файла
@@ -110,9 +110,12 @@
       const btn = waits ? `<button type="button" class="btn btn--small btn--primary" data-wsi-goto="${imp.id}">👁 ${esc(t('wsi.see'))}</button>`
         : imp?.state === 'reading' ? ''
           : `<button type="button" class="btn btn--small${on ? ' btn--primary' : ''}" data-wsi-up="${esc(r.sig)}">📷 ${esc(t('wsi.shot'))}</button>`;
+      // Аренда сейчас только в Автопрокате — «🔑 аренда»; началась раньше окна Автопроката — «раньше 28.11»
+      const kind = r.kind === 'rent' ? `<span class="wsi-kind">🔑 ${esc(t('wsi.rent'))}</span> ` : '';
+      const from = r.fromOpen ? t('wsi.before', { day: day(r.from) }) : day(r.from);
       return `<li class="wsi-row${on ? ' is-on' : ''}">
-        <span class="wsi-row__main"><b>${esc(r.model || '—')} #${esc(r.plate)}</b>
-          <small>${esc(day(r.from))} → ${r.to ? esc(day(r.to)) : esc(t('wsi.open', { day: day(r.seen) }))}</small></span>
+        <span class="wsi-row__main"><b>${kind}${esc(r.model || '—')} #${esc(r.plate)}</b>
+          <small>${esc(from)} → ${r.to ? esc(day(r.to)) : esc(t('wsi.open', { day: day(r.seen) }))}</small></span>
         ${state}${btn}
       </li>`;
     }
@@ -131,7 +134,8 @@
       const s = x.shot;
       const why = x.why ? ` · ${tOr(`wsi.why.${x.why}`, x.why)}` : '';
       const who = x.analyst ? `🔎 ${t('wsi.byAnalyst')}` : x.by;
-      const head = `<span class="wsi-st wsi-st--${x.state}">${STATE_ICON[x.state] || ''} ${esc(t(`wsi.st.${x.state}`))}${esc(why)}</span>`;
+      const rent = x.kind === 'rent';
+      const head = `<span class="wsi-st wsi-st--${x.state}">${STATE_ICON[x.state] || ''} ${esc(t(`wsi.st.${x.state}`))}${esc(why)}</span>${rent ? ` <span class="wsi-kind">🔑 ${esc(t('wsi.rent'))}</span>` : ''}`;
       const lines = [
         s.client || s.phone ? `👤 ${[s.client, s.phone].filter(Boolean).join(' · ')}` : '',
         `📅 ${day(s.start)} ${s.startTime || ''} → ${day(s.end)} ${s.endTime || ''}${s.days ? ` · ${t('wsi.days', { n: s.days })}` : ''}`,
@@ -153,7 +157,7 @@
         : x.parent ? `<p class="jr-small muted">🚗 ${esc(t('wsi.sameOf', { plate: st.data?.imports?.find((y) => y.id === x.parent)?.plate || '—' }))}</p>` : '';
       const dis = st.busy ? ' disabled' : '';
       const btns = [
-        x.state === 'check' ? `<button type="button" class="btn btn--small btn--primary" data-wsi-act="apply:${x.id}"${dis}>✅ ${esc(t(x.why === 'other_dates' ? 'wsi.applyShot' : 'wsi.apply'))}</button>` : '',
+        x.state === 'check' ? `<button type="button" class="btn btn--small btn--primary" data-wsi-act="apply:${x.id}"${dis}>✅ ${esc(t(x.why === 'other_dates' ? 'wsi.applyShot' : rent ? 'wsi.applyRent' : 'wsi.apply'))}</button>` : '',
         // «Убрать» — только когда скриншот не тот (или такая бронь уже есть в портале)
         ['check', 'exists'].includes(x.state) ? `<button type="button" class="btn btn--small" data-wsi-act="drop:${x.id}"${dis}>🗑 ${esc(t(x.state === 'check' ? 'wsi.wrongShot' : 'wsi.del'))}</button>` : '',
         x.state === 'done' && x.opState !== 'issued' && x.opState !== 'cancelled' ? `<button type="button" class="btn btn--small" data-wsi-act="undo:${x.id}"${dis}>↩️ ${esc(t('wsi.undo'))}</button>` : '',
@@ -166,7 +170,7 @@
           <div class="wsi-thumbs">${x.shots.map((s2) => thumb(s2.id)).join('')}</div>
           <div><b>${esc(s.model || '')} #${esc(x.plate || s.plate || '—')}</b>${lines.map((l) => `<div class="jr-small">${esc(l)}</div>`).join('')}</div>
         </div>
-        ${fixBox(x)}${pay}${place}${ask}${sibs}
+        ${rent && x.state !== 'done' ? `<p class="jr-small muted">🔑 ${esc(t('wsi.rentNote'))}</p>` : ''}${fixBox(x)}${pay}${place}${ask}${sibs}
         <div class="wsi-btns">${btns}</div>
       </li>`;
     }
@@ -287,7 +291,8 @@
       try {
         await api('/wsimport/act', { method: 'POST', body: { act: what, id: Number(id), ...extra } });
         st.changed = true;
-        st.msg = { text: t(`wsi.ok.${what}`) };
+        const rentDone = what === 'apply' && st.data?.imports?.find((y) => y.id === Number(id))?.kind === 'rent';
+        st.msg = { text: t(rentDone ? 'wsi.ok.rent' : `wsi.ok.${what}`) };
       } catch (err) {
         st.msg = { error: true, text: tOr(`wsi.err.${err.code}`, t('wsi.err.other', { e: err.code || '' })) };
       }
