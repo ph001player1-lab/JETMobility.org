@@ -3343,9 +3343,12 @@ body.in-game.as-barmode:not(.gm-full) .gm-stage { height: calc(100dvh - 216px); 
 /* Полоска снизу — настоящая длина по датам (вагончик бывает шире — чтобы подпись читалась) */
 .dl-blk::after { content: ""; position: absolute; left: 0; bottom: 0; height: 4px; width: 100%; background: var(--k, var(--muted)); }
 .dl-blk:hover, .dl-blk:focus-visible { z-index: 4; box-shadow: 0 4px 14px rgba(15, 27, 42, .18); }
-/* Короткий вагончик (по датам уже подписи): подпись — справа от него, на свободном месте дорожки */
+/* Короткий вагончик (по датам уже подписи): подпись — вплотную справа от него, на свободном месте дорожки.
+   Сдвиг — от ширины вагончика (--bw), не в %: сетка растягивается по ширине подписи, и 100% уводили подпись на неделю вправо */
 .dl-blk--narrow { overflow: visible; padding: 0; }
-.dl-blk--narrow > b, .dl-blk--narrow > span, .dl-blk--narrow > small { position: relative; left: calc(100% + 4px); width: calc(var(--lw) - 8px); padding-left: 4px; }
+.dl-blk--narrow > b, .dl-blk--narrow > span, .dl-blk--narrow > small { position: relative; left: calc(var(--bw) + 4px); width: calc(var(--lw) - 8px); padding-left: 4px; }
+/* Прошедший вагончик у линии «сегодня»: подпись — слева от него, чтобы не заходила за «сегодня» */
+.dl-blk--lbl-left > b, .dl-blk--lbl-left > span, .dl-blk--lbl-left > small { left: calc(4px - var(--lw)); padding: 0 4px 0 0; text-align: right; }
 .dl-blk--narrow > b { margin-top: 3px; }
 /* Просрочка: от договорённого конца аренды до «сегодня» */
 .dl-late { position: absolute; height: 60px; padding: 0 6px; border: 1px dashed var(--rent); border-left: 0; border-radius: 0 10px 10px 0; background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--rent) 22%, transparent) 0 6px, transparent 6px 12px); color: var(--rent); font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; z-index: 1; display: grid; align-items: end; justify-items: end; overflow: hidden; }

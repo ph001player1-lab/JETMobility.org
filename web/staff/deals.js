@@ -268,17 +268,24 @@
       const width = x(end);
       // Дорожки: вагончик не наезжает на соседний (подпись видна целиком)
       const lanes = [];
-      // Вагончик — строго по датам; короткому подпись — справа от него (место на дорожке под подпись занято)
-      const placed = items.filter((it) => (it.late?.to || it.to) > start).sort((a, b) => a.from - b.from).map((it) => {
+      // Вагончик — строго по датам; короткому подпись — рядом с ним (место на дорожке под подпись занято).
+      // Подпись не переходит линию «сегодня»: у прошедшего вагончика, если справа она зашла бы за «сегодня», — слева
+      const today = x(now);
+      const placed = items.filter((it) => (it.late?.to || it.to) > start).map((it) => {
         const left = Math.max(0, x(it.from));
         const w = Math.max(x(it.to) - left, 6);
         const narrow = w < MIN_W;
+        const ended = (it.late?.to || it.to) <= now;
+        const lblLeft = narrow && ended && left + w + 4 + MIN_W > today && left - 4 - MIN_W >= 0;
         const tail = it.late ? x(it.late.to) : 0;
-        const right = Math.max(left + (narrow ? w + 4 + MIN_W : w), tail);
-        let lane = lanes.findIndex((r) => r + 6 <= left);
+        const from = lblLeft ? left - 4 - MIN_W : left;
+        const right = Math.max(left + (narrow && !lblLeft ? w + 4 + MIN_W : w), tail);
+        return { ...it, left, w, narrow, lblLeft, span: [from, right] };
+      }).sort((a, b) => a.span[0] - b.span[0]).map((it) => {
+        let lane = lanes.findIndex((r) => r + 6 <= it.span[0]);
         if (lane < 0) { lane = lanes.length; lanes.push(0); }
-        lanes[lane] = right;
-        return { ...it, left, w, lane, narrow };
+        lanes[lane] = it.span[1];
+        return { ...it, lane };
       });
       const months = [];
       for (let m = start; m < end; m = monthStart(m, 1)) {
@@ -287,8 +294,8 @@
       }
       const blocks = placed.map((it) => {
         const top = HEAD_H + it.lane * LANE_H;
-        const box = `left:${it.left}px;width:${it.w}px;top:${top}px;--lw:${MIN_W}px`;
-        const nw = it.narrow ? ' dl-blk--narrow' : '';
+        const box = `left:${it.left}px;width:${it.w}px;top:${top}px;--lw:${MIN_W}px;--bw:${it.w}px`;
+        const nw = it.narrow ? ` dl-blk--narrow${it.lblLeft ? ' dl-blk--lbl-left' : ''}` : '';
         if (it.plan) {
           const act = ctx.mayOp?.('service') ? ` data-dl-plan="${data.vehicleId}"` : '';
           const tag = act ? 'button type="button"' : 'div';
