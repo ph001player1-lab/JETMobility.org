@@ -14,10 +14,17 @@
  *    - иначе (Автопрокат менялся позже, в группе третьи даты, сообщения нет) — спрашивает владельца и админа;
  *    - брони только касаются (день сдачи одной — день выдачи другой) — скорее две разные брони: спрашивает,
  *      вариант «Две брони» открывает окно брони на даты Автопроката.
- * 2. В портале бронь пересекается с арендой или с другой бронью (booking_overlap, «Обзор»):
- *    спрашивает — «бронь выполнена: тот же клиент взял раньше», «дубль» (какая из двух верна)
- *    или «другой клиент — нужна другая машина» (тогда предупреждение остаётся менеджеру).
- *    Ответ запоминается (vehicleStatus.bookingMarks): выполненная бронь уходит в аренду, дубль — не бронь.
+ * 2. В портале бронь пересекается с арендой или с другой бронью (booking_overlap, «Обзор»).
+ *    Аренда главнее брони (решение владельца 18.12): выдача с отчётом и фото — факт, её Аналитик под сомнение
+ *    не ставит, выясняет только, что стало с бронью. Сравнивает клиентов (телефон, иначе имя):
+ *    - тот же клиент — бронь выполнена, взял раньше (сам, 92);
+ *    - разные клиенты: клиент брони есть на другой машине на эти дни — бронь перенесли, эту отменяет (сам, 92);
+ *      нигде нет и день выдачи брони прошёл — спрашивает «Клиент брони не пришёл: отменить бронь?»;
+ *      день выдачи впереди — «нужна другая машина», предупреждение остаётся менеджеру (сам, 92);
+ *    - клиент неизвестен — спрашивает («тот же клиент взял раньше» или «другой клиент»).
+ *    Две брони — спрашивает: «дубль» (какая из двух верна) или «два клиента».
+ *    Ответ запоминается: выполненная бронь уходит в аренду (bookingMarks), дубль — не бронь,
+ *    отменённая — в booking_cancels с причиной (как «✖ Отменить бронь», в группу не пишет).
  * ============================================================================
  */
 import * as db from './db.js';
@@ -25,10 +32,14 @@ import { workingMinutes } from './util.js';
 import { plateKey } from './fleet.js';
 import {
   addBookingCheck, removeBookingCheck, editEvent, getEvent, setStatusFix, getStatusFix, clearStatusFix,
-  setBookingMark, undoEvent, redoEvent, ignoreWsBooking, cancelledBookings
+  setBookingMark, undoEvent, redoEvent, ignoreWsBooking, cancelledBookings, invalidateStatuses
 } from './vehicleStatus.js';
 
-export const BOOKING_RULES = { booking_group_ws: 95, booking_group_portal: 92, booking_dates: 65, booking_overlap: 60 };
+export const BOOKING_RULES = {
+  booking_group_ws: 95, booking_group_portal: 92, booking_dates: 65, booking_overlap: 60,
+  // Аренда ↔ бронь (решение 18.12): тот же клиент, бронь перенесли на другую машину, день выдачи впереди — сам; не пришёл — спрашивает
+  booking_same_client: 92, booking_moved: 92, booking_ahead: 92, booking_noshow: 75
+};
 export const BOOKING_MODES = new Set(['booking_dates', 'book_overlap']);
 export const isBookingMode = (d) => BOOKING_MODES.has(d?.mode);
 const WAIT_MIN = 180;            // рабочих минут после изменения — вдруг поправят сами
@@ -37,6 +48,13 @@ const TEXT_MAX = 200;
 
 // Модуль грузится и из vehicleStatus.js (по кругу через fleet.js) — константы оттуда сверху не берём
 const q = {
+  // Бронь отменил Аналитик (ответ «клиент не пришёл» или «перенесли»): та же запись, что «✖ Отменить бронь»
+  cancel: db.raw.prepare(`INSERT OR IGNORE INTO booking_cancels (ref_key, refs, plate_key, plate, card_no, date_from, date_to, reason, comment,
+    client_name, client_phone, crm_id, prepaid, by_email, by_name, at) VALUES (?, ?, ?, ?, NULL, ?, ?, 'other', ?, ?, ?, NULL, 0, ?, ?, ?)`),
+  cancelByKey: db.raw.prepare('SELECT id FROM booking_cancels WHERE ref_key = ?'),
+  // Договоры без выдачи (event_id пуст) — договор, подготовленный на бронь, в карточке вопроса
+  drafts: db.raw.prepare("SELECT id, number, data FROM documents WHERE kind = 'contract' AND event_id IS NULL ORDER BY id DESC LIMIT 300"),
+  uncancel: db.raw.prepare('DELETE FROM booking_cancels WHERE id = ?'),
   msgs: db.raw.prepare(`SELECT m.id, m.ts, m.kind, m.data, m.text, m.author_name FROM wa_messages m
     WHERE m.id IN (SELECT message_id FROM wa_message_plates WHERE (plate = ? OR plate = ?) AND role != 'mention')
       AND m.kind IN ('booking', 'reschedule') AND m.status != 'ignored' AND m.ts > ?
@@ -148,8 +166,34 @@ function datesProposal(car, c) {
 
 /* ------------------------------------------------------------ 2. Пересечения в портале */
 
-const itemOf = (p) => ({ kind: p.kind, src: p.src, ref: p.ref, from: p.from, to: p.to || null, at: p.at ? new Date(p.at).toISOString() : null, opId: p.opId || null });
+const clientOf = (c) => (c && (c.name || c.phone) ? { name: String(c.name || '').trim().slice(0, 80), phone: String(c.phone || '').trim().slice(0, 40) } : null);
+const itemOf = (p) => ({ kind: p.kind, src: p.src, ref: p.ref, from: p.from, to: p.to || null, at: p.at ? new Date(p.at).toISOString() : null, opId: p.opId || null,
+  client: clientOf(p.client), docId: p.docId || null, ...(p.dups?.length ? { dups: p.dups.map((x) => ({ src: x.src, ref: x.ref })) } : {}) });
 const refOf = (x) => `${x.src}:${x.ref}`;
+
+/** Клиент для сравнения: 9 последних цифр телефона и слова имени */
+function personOf(c) {
+  if (!c) return null;
+  const tail = String(c.phone || '').replace(/\D/g, '').slice(-9);
+  const phone = tail.length >= 8 ? tail : '';
+  const name = String(c.name || '').toLowerCase().replace(/[^\p{L}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+  return phone || name ? { phone, name } : null;
+}
+
+/**
+ * Тот же клиент? true / false / null (не понять: у одного нет ни телефона, ни имени).
+ * Телефон у обоих — по телефону. Иначе по имени: одинаковое — тот же; общее слово — не понять; разные — разные
+ */
+export function sameClientOf(x, y) {
+  const a = personOf(x);
+  const b = personOf(y);
+  if (!a || !b) return null;
+  if (a.phone && b.phone) return a.phone === b.phone;
+  if (!a.name || !b.name) return null;
+  if (a.name === b.name) return true;
+  const words = new Set(a.name.split(' ').filter((w) => w.length >= 3));
+  return b.name.split(' ').some((w) => words.has(w)) ? null : false;
+}
 
 /** Пары «бронь ↔ аренда» и «бронь ↔ бронь», которые пересекаются в портале (ремонт — отдельное предупреждение) */
 export function overlapPairs(car) {
@@ -168,25 +212,82 @@ export function overlapPairs(car) {
   return out;
 }
 
-function overlapProposal(car, x) {
-  const key = plateKey(car.plate);
-  const tA = msOf(x.a.at);
-  const tB = msOf(x.b.at);
-  let best;
-  let confidence;
-  if (x.type === 'rent') {
-    // Бронь внесли до выдачи и она внутри аренды — скорее тот же клиент приехал раньше
-    const inside = x.b.from >= x.a.from && (!x.a.to || x.b.to <= addDay(x.a.to, 1));
-    best = tB && tA && tB <= tA && inside ? 'done' : 'other';
-    confidence = best === 'done' ? 65 : 55;
-  } else {
-    // Две брони: новая — скорее исправление старой
-    best = tB >= tA ? 'keepB' : 'keepA';
-    confidence = 60;
+/**
+ * Клиент брони на другой машине (аренда или бронь на эти дни ± 3) — только по телефону: бронь перенесли.
+ * cars — машины из снимка портала
+ */
+function bookedElsewhere(cars, car, b) {
+  const me = personOf(b.client);
+  if (!me?.phone) return null;
+  const from = addDay(b.from, -3);
+  const to = addDay(b.to || b.from, 3);
+  for (const c of cars || []) {
+    if (plateKey(c.plate) === plateKey(car.plate)) continue;
+    for (const p of c.plan || []) {
+      if (p.src === 'ws' || !['rent', 'reserve'].includes(p.kind)) continue;
+      if (p.from > to || (p.to && p.to < from)) continue;
+      if (personOf(p.client)?.phone !== me.phone) continue;
+      return { plate: c.plate, model: c.model || '', vehicleId: c.vehicleId || null, kind: p.kind, from: p.from, to: p.to || null };
+    }
   }
+  return null;
+}
+
+/** Договор, подготовленный на бронь (не выдан): та же машина, начало в день брони ± сутки */
+function bookingDraft(plate, b) {
+  if (b.docId) return { id: b.docId, number: null };
+  const key = plateKey(plate);
+  for (const row of q.drafts.all()) {
+    const d = parse(row.data);
+    if (plateKey(d.plate) !== key || !d.from) continue;
+    if (Math.abs(dayNum(String(d.from).slice(0, 10)) - dayNum(b.from)) <= 1) return { id: row.id, number: row.number || null };
+  }
+  return null;
+}
+
+/** Аренда ↔ бронь: аренда — факт, выясняем только, что с бронью (решение 18.12) */
+function rentOverlap(car, x, now, cars) {
+  const key = plateKey(car.plate);
+  const { a, b } = x;
+  const rentMsg = a.src === 'group' ? a.ref : null;
+  const bookMsg = b.src === 'group' ? b.ref : null;
+  const data = {
+    mode: 'book_overlap', v: 2, plate: car.plate, model: car.model || '', vehicleId: car.vehicleId || null, type: 'rent', pair: x.key, a, b,
+    // Основание: сообщение об аренде (факт) и о брони (под вопросом) — оба в карточке вопроса
+    rentMsg, bookMsg, msgId: rentMsg || bookMsg, days: [minDay(a.from, b.from), maxDay(a.to, b.to)], late: b.from < dayOf(now),
+    bookDoc: bookingDraft(car.plate, b)
+  };
+  const base = { key: `bover2:${key}:${x.key}`, rule: 'booking_overlap', kind: 'status', target: `car:${key}` };
+  const same = sameClientOf(a.client, b.client);
+  if (same === true) return { ...base, rule: 'booking_same_client', confidence: BOOKING_RULES.booking_same_client, data: { ...data, case: 'same', best: 'done', auto: 'done' } };
+  if (same === false) {
+    const moved = bookedElsewhere(cars, car, b);
+    // Бронь из «＋ Операция» (может быть предоплата) отменяют только в «Операциях» — тогда вопрос с её номером
+    if (moved) {
+      return { ...base, rule: 'booking_moved', confidence: BOOKING_RULES.booking_moved, ...(b.opId ? { ask: true } : {}),
+        data: { ...data, case: 'moved', elsewhere: moved, best: 'moved', ...(b.opId ? {} : { auto: 'moved' }) } };
+    }
+    // День выдачи брони прошёл, клиента брони нигде нет — не пришёл (решает владелец или админ)
+    if (data.late) return { ...base, rule: 'booking_noshow', confidence: BOOKING_RULES.booking_noshow, ask: true, data: { ...data, case: 'noshow', best: 'noshow' } };
+    // Выдача впереди: клиенту брони нужна другая машина — предупреждение остаётся менеджеру
+    return { ...base, rule: 'booking_ahead', confidence: BOOKING_RULES.booking_ahead, data: { ...data, case: 'ahead', best: 'other', auto: 'other' } };
+  }
+  // Клиента не понять: бронь внесли до выдачи и она внутри аренды — скорее тот же клиент приехал раньше
+  const tA = msOf(a.at);
+  const tB = msOf(b.at);
+  const inside = b.from >= a.from && (!a.to || b.to <= addDay(a.to, 1));
+  const best = tB && tA && tB <= tA && inside ? 'done' : 'other';
+  return { ...base, confidence: best === 'done' ? 65 : 55, ask: true, data: { ...data, case: 'unknown', best } };
+}
+
+function overlapProposal(car, x, now, cars) {
+  if (x.type === 'rent') return rentOverlap(car, x, now, cars);
+  const key = plateKey(car.plate);
+  // Две брони: новая — скорее исправление старой
+  const best = msOf(x.b.at) >= msOf(x.a.at) ? 'keepB' : 'keepA';
   const groupRef = x.b.src === 'group' ? x.b.ref : x.a.src === 'group' ? x.a.ref : null;
   return {
-    key: `bover:${key}:${x.key}`, rule: 'booking_overlap', kind: 'status', target: `car:${key}`, confidence, ask: true,
+    key: `bover:${key}:${x.key}`, rule: 'booking_overlap', kind: 'status', target: `car:${key}`, confidence: 60, ask: true,
     data: { mode: 'book_overlap', plate: car.plate, model: car.model || '', vehicleId: car.vehicleId || null, type: x.type, pair: x.key,
       a: x.a, b: x.b, msgId: groupRef, days: [minDay(x.a.from, x.b.from), maxDay(x.a.to, x.b.to)], best }
   };
@@ -194,8 +295,8 @@ function overlapProposal(car, x) {
 
 /* ------------------------------------------------------------ Обход */
 
-/** Предложения по броням машины: уверен — в out (сделает сам), нет — в hyps (вопрос) */
-export function bookingRuleProposals(car, now, out, hyps) {
+/** Предложения по броням машины: уверен — в out (сделает сам), нет — в hyps (вопрос). cars — все машины снимка */
+export function bookingRuleProposals(car, now, out, hyps, cars = []) {
   for (const c of car.bookingChecks || []) {
     if (c.checked || workingMinutes(Date.parse(c.since), now) < WAIT_MIN) continue;
     const p = datesProposal(car, c);
@@ -204,9 +305,8 @@ export function bookingRuleProposals(car, now, out, hyps) {
   for (const x of overlapPairs(car)) {
     const last = Math.max(msOf(x.a.at), msOf(x.b.at));
     if (last && workingMinutes(last, now) < WAIT_MIN) continue;
-    const p = overlapProposal(car, x);
-    delete p.ask;
-    hyps.push(p);
+    const p = overlapProposal(car, x, now, cars);
+    if (p.ask) { delete p.ask; hyps.push(p); } else out.push(p);
   }
 }
 
@@ -222,10 +322,15 @@ export function bookingOptions(d) {
   if (d.mode === 'book_overlap') {
     const { a, b } = d;
     if (d.type === 'rent') {
-      return [
-        { key: 'done', status: 'b_done', from: b.from, to: b.to, rent: { from: a.from, to: a.to }, srcs: [srcOf(a)], act: 'book_done' },
-        { key: 'other', status: 'b_other', from: b.from, to: b.to, srcs: [srcOf(b)], act: 'book_other' }
-      ];
+      const done = { key: 'done', status: 'b_done', from: b.from, to: b.to, rent: { from: a.from, to: a.to }, srcs: [srcOf(a)], act: 'book_done' };
+      const other = { key: 'other', status: 'b_other', from: b.from, to: b.to, srcs: [srcOf(b)], act: 'book_other' };
+      // Отменить бронь: из «＋ Операция» (может быть предоплата) — только в «Операциях» (op — её номер)
+      const cancel = (key, status, extra = {}) => ({ key, status, from: b.from, to: b.to, rent: { from: a.from, to: a.to }, srcs: [srcOf(a)],
+        act: b.opId ? 'form' : `book_${key}`, op: b.opId || null, ...extra });
+      if (d.case === 'moved' && d.elsewhere) return [cancel('moved', 'b_moved', { elsewhere: d.elsewhere }), other, done];
+      if (d.case === 'noshow') return [cancel('noshow', 'b_noshow'), other, done];
+      // Клиента не понять, а день выдачи брони прошёл — «не пришёл» тоже вариант
+      return d.late ? [done, other, cancel('noshow', 'b_noshow')] : [done, other];
     }
     return [
       { key: 'keepA', status: 'b_keep', from: a.from, to: a.to, dup: { from: b.from, to: b.to }, srcs: [srcOf(a)], act: 'book_dup' },
@@ -258,6 +363,8 @@ export function bookingLabel(o) {
   if (o.status === 'b_done') return `booking ${span} is fulfilled: the same client took the vehicle earlier (current rental ${o.rent?.from || '?'} – ${o.rent?.to || '?'})`;
   if (o.status === 'b_keep') return `booking ${span} is right, the other booking ${o.dup?.from || '?'} – ${o.dup?.to || '?'} is a duplicate`;
   if (o.status === 'b_other') return 'different clients: the booking needs another vehicle (the manager moves it, nothing changes now)';
+  if (o.status === 'b_noshow') return `the booking client did not come — another client took the vehicle (rental ${o.rent?.from || '?'} – ${o.rent?.to || '?'}): cancel the booking ${span}`;
+  if (o.status === 'b_moved') return `the booking was moved to ${o.elsewhere?.plate || 'another vehicle'} (${o.elsewhere?.from || '?'} – ${o.elsewhere?.to || '?'}, same client phone): cancel the booking ${span} on this vehicle`;
   if (o.status === 'b_none') return 'there is no booking at all: the client cancelled (remove it in the portal, ignore the Avtoprokat one). Pick it only if a fact says so';
   return span;
 }
@@ -307,7 +414,27 @@ export function applyBookingOption(o, { car, d, by }) {
   }
   if (o.act === 'book_other') return { none: true };
   if (o.act === 'book_cancel') return cancelBooking(car, d, by);
+  if (o.act === 'book_noshow') return cancelOverlapBooking(car, d, 'Клиент брони не пришёл — машину взял другой клиент (ответ Аналитику)', by);
+  if (o.act === 'book_moved') return cancelOverlapBooking(car, d, `Бронь перенесли на #${o.elsewhere?.plate || '?'} (тот же телефон клиента, Аналитик)`, by);
   return null;
+}
+
+/**
+ * Бронь, пересекающаяся с арендой другого клиента, отменена с причиной (как «✖ Отменить бронь»):
+ * остаётся в истории машины серой, машину не занимает. В группу не пишет — факты там уже есть
+ */
+function cancelOverlapBooking(car, d, comment, by) {
+  const b = d.b || {};
+  const key = plateKey(car?.plate || d.plate);
+  const refKey = (x) => (x.src === 'portal' ? `portal:${x.ref}` : `group:${x.ref}:${key}`);
+  const main = refKey(b);
+  if (q.cancelByKey.get(main)) return null;
+  const refs = [...new Set((b.dups || []).map(refKey).filter((r) => r !== main))];
+  q.cancel.run(main, JSON.stringify(refs), key, car?.plate || d.plate, b.from || null, b.to || null, comment,
+    b.client?.name || null, b.client?.phone || null, by?.email || null, by?.name || null, new Date().toISOString());
+  const row = q.cancelByKey.get(main);
+  invalidateStatuses();
+  return row ? { cancelId: row.id } : null;
 }
 
 /** «Брони нет»: снять бронь портала (и её повторы), бронь из отчёта группы — отметкой; бронь Автопроката не учитывать */
@@ -352,12 +479,18 @@ export function undoBooking(d, staff) {
     }
   }
   if (d.wsSig) removeBookingCheck(d.wsSig);
+  if (d.cancelId) {
+    q.uncancel.run(d.cancelId);
+    invalidateStatuses();
+  }
 }
 
 /** Вопрос ещё в силе? (даты всё ещё разные и не проверены; пересечение ещё есть) */
 export function bookingRuleValid(d, car) {
   if (!car) return false;
   if (d.mode === 'booking_dates') return (car.bookingChecks || []).some((c) => c.sig === d.sig && !c.checked);
+  // Аренда ↔ бронь: старые вопросы (без сравнения клиентов) — сняты, их заменит новый (решение 18.12)
+  if (d.mode === 'book_overlap' && d.type === 'rent' && d.v !== 2) return false;
   if (d.mode === 'book_overlap') return overlapPairs(car).some((x) => x.key === d.pair);
   return null;
 }

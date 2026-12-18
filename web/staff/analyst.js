@@ -23,7 +23,7 @@
   const CAL_SHIFT = 14;
   const Q_ICON = { queued: '🕒', asked: '❓', answered: '✅', unclear: '🤔', expired: '⌛', escalated: '📨' };
   // Вопрос о статусе — варианты словами: значок статуса и источники, которые за него
-  const ST_ICON = { free: '✅', service: '🔧', rent: '🔑', reserve: '📅', none: '🚫', two: '📅📅', b_done: '✔️', b_keep: '📅', b_other: '🔀', b_none: '❌' };
+  const ST_ICON = { free: '✅', service: '🔧', rent: '🔑', reserve: '📅', none: '🚫', two: '📅📅', b_done: '✔️', b_keep: '📅', b_other: '🔀', b_none: '❌', b_noshow: '🚫', b_moved: '➡️' };
   // Вопросы о броне: даты разные (портал, Автопрокат, группа), бронь пересекается с арендой или другой бронью
   const BOOK_MODES = new Set(['booking_dates', 'book_overlap']);
   const SRC_ICON = { group: '💬', portal: '🟦', ws: '🟧', money: '💰' };
@@ -231,6 +231,8 @@
       if (o.status === 'b_keep') return `${ic} ${t('an.st.bKeep', { x: dates(bkDay(o.from), bkDay(o.to)), dup: o.dup ? dates(bkDay(o.dup.from), bkDay(o.dup.to)) : '' })}`;
       if (o.status === 'b_other') return `${ic} ${t('an.st.bOther')}`;
       if (o.status === 'b_none') return `${ic} ${t('an.st.bNone')}`;
+      if (o.status === 'b_noshow') return `${ic} ${t('an.st.bNoShow', { x: dates(bkDay(o.from), bkDay(o.to)) })}`;
+      if (o.status === 'b_moved') return `${ic} ${t('an.st.bMoved', { x: dates(bkDay(o.from), bkDay(o.to)), to: o.elsewhere?.plate ? `#${o.elsewhere.plate}` : '—' })}`;
       const parts = [tOr(`an.st.${o.status}`, statusName(o.status))];
       if (o.from) parts.push(t('an.st.from', { x: atText(o.from) }));
       if (o.to) parts.push(t('an.st.until', { x: atText(o.to) }));
@@ -249,6 +251,23 @@
         <p class="an-stl__next">📅 <b>${esc(t('an.st.next'))}</b> ${esc(next.length ? next.join('; ') : t('an.st.nextNone'))}</p>`;
     }
 
+    /**
+     * Аренда ↔ бронь (решение 18.12): аренда — факт, бронь — под вопросом; оба отчёта с временем и клиентом
+     * (у клиента — только 4 последние цифры телефона), сравнение клиентов, бронь на другой машине, договор на бронь
+     */
+    function overlapPair(x) {
+      if (x.mode !== 'book_overlap' || x.type !== 'rent' || x.v !== 2 || !x.a || !x.b) return '';
+      const who = (c) => {
+        const dg = String(c?.phone || '').replace(/\D/g, '');
+        return dg.length >= 4 ? `…${dg.slice(-4)}` : (c?.name || '—');
+      };
+      const line = (ic, key, it) => `<li>${ic} <b>${esc(t(key))}:</b> ${esc(dates(bkDay(it.from), bkDay(it.to)))} · ${esc(t(it.src === 'group' ? 'an.ov.group' : 'an.ov.portal'))}${it.at ? ` ${esc(when(it.at))}` : ''} · ${esc(t('an.ov.client', { x: who(it.client) }))}</li>`;
+      const cmp = x.case === 'same' ? 'an.ov.same' : x.case === 'unknown' ? 'an.ov.unknown' : 'an.ov.diff';
+      const moved = x.elsewhere ? `<li>➡️ ${esc(t('an.ov.elsewhere', { car: `#${x.elsewhere.plate}`, x: dates(bkDay(x.elsewhere.from), bkDay(x.elsewhere.to)) }))}</li>` : '';
+      const doc = x.bookDoc ? `<li>📄 ${esc(t('an.ov.doc', { n: x.bookDoc.number || `#${x.bookDoc.id}` }))}</li>` : '';
+      return `<ul class="an-ovp">${line('🔑', 'an.ov.rent', x.a)}${line('📅', 'an.ov.book', x.b)}<li>👥 ${esc(t(cmp))}</li>${moved}${doc}</ul>`;
+    }
+
     /** Что Аналитик сделал или предлагает — одной строкой */
     function actionText(kind, d) {
       if (kind === 'link') return t('an.do.link', { what: cLine(d.c || {}), req: d.requestId ? reqLine(d.request || { id: d.requestId }) : '' });
@@ -257,6 +276,12 @@
         if (d.cancelled) return t('an.do.bookCancel', { car: car(d), x: dates(bkDay(d.portalFrom), bkDay(d.portalTo)) });
         return d.moved ? t('an.do.bookMove', { car: car(d), was: dates(bkDay(d.portalFrom), bkDay(d.portalTo)), x: dates(bkDay(d.moved.from), bkDay(d.moved.to)) })
           : t('an.do.bookPortal', { car: car(d), x: dates(bkDay(d.portalFrom), bkDay(d.portalTo)), ws: dates(bkDay(d.wsFrom), bkDay(d.wsTo || d.wsSeen)) });
+      }
+      // Аренда ↔ бронь: что сделал с бронью (аренду не трогает)
+      if (kind === 'status' && d.mode === 'book_overlap' && d.type === 'rent') {
+        const k = d.auto || d.best;
+        const key = k === 'done' ? 'an.do.ovDone' : k === 'moved' ? 'an.do.ovMoved' : k === 'noshow' ? 'an.do.ovNoShow' : 'an.do.ovOther';
+        return t(key, { car: car(d), x: dates(bkDay(d.b?.from), bkDay(d.b?.to)), rent: dates(bkDay(d.a?.from), bkDay(d.a?.to)), to: d.elsewhere?.plate ? `#${d.elsewhere.plate}` : '—' });
       }
       if (kind === 'status') {
         return t(d.src === 'group' ? 'an.do.statusGroup' : 'an.do.statusPortal', { car: car(d), portal: statusName(d.portalStatus), ws: statusName(d.wsStatus) });
@@ -307,6 +332,12 @@
       if (kind === 'status') {
         const days = Array.isArray(d.days) && d.days[0] ? [bkDay(d.days[0]), bkDay(d.days[1] || d.days[0])]
           : d.mode === 'ws_booking' && d.from ? [bkDay(d.from), bkDay(d.to || d.seen || d.from)] : null;
+        // Аренда ↔ бронь: оба сообщения с подписями «аренда — факт» и «бронь под вопросом», договор на бронь
+        if (d.mode === 'book_overlap' && d.v === 2) {
+          const pair = [[d.rentMsg, 'rent'], [d.bookMsg, 'book']].filter((x) => x[0]);
+          return { plate: d.plate || '', msg: pair.map((x) => String(x[0])).join(','), tags: pair.map((x) => x[1]).join(','),
+            docs: d.bookDoc?.id ? String(d.bookDoc.id) : '', cal: true, days };
+        }
         return { plate: d.plate || '', msg: d.msgId ? String(d.msgId) : '', docs: '', cal: true, days };
       }
       if (kind === 'fleet') return { plate: d.plate || '', msg: d.mode === 'plate' && d.messageId ? String(d.messageId) : '', docs: '', cal: Boolean(d.plate) };
@@ -377,6 +408,7 @@
       const qs = new URLSearchParams();
       if (p.plate) qs.set('plate', p.plate);
       if (p.msg) qs.set('msg', p.msg);
+      if (p.tags) qs.set('tags', p.tags);
       if (p.docs) qs.set('docs', p.docs);
       if (from) qs.set('from', from);
       if (p.acc) { qs.set('accFrom', p.acc.from); qs.set('accTo', p.acc.to); qs.set('accKind', p.acc.kind); }
@@ -486,16 +518,18 @@
             ${m.media.length ? `<div class="an-msg__photos" data-zoom-group>${window.WaMedia.tiles(m.media, esc)}</div>` : ''}
             ${m.mediaMissing ? `<p class="muted jr-small">${esc(counted)} — ${esc(window.WaMedia.missing(m.mediaMissing, t))}</p>` : ''}
           </div>` : '';
-        return `<li class="an-msg${m.pinned ? ' is-pinned' : ''}">
+        // Аренда — факт, бронь — под вопросом (вопрос о пересечении); иначе 📌 — на это сообщение опирается портал
+        const tag = m.tag === 'rent' ? `🔑 ${t('an.ov.rent')} · ` : m.tag === 'book' ? `📅 ${t('an.ov.book')} · ` : m.pinned ? '📌 ' : '';
+        return `<li class="an-msg${m.pinned ? ' is-pinned' : ''}${m.tag ? ` is-${esc(m.tag)}` : ''}">
           <button type="button" class="an-msg__top" data-an-msg="${esc(m.id)}" aria-expanded="${open}">
-            <span>${m.pinned ? '📌 ' : ''}${esc(when(m.ts))} · ${esc(m.author || '—')}${counted ? ` · ${esc(counted)}` : ''}</span>
+            <span>${esc(tag)}${esc(when(m.ts))} · ${esc(m.author || '—')}${counted ? ` · ${esc(counted)}` : ''}</span>
             <span class="an-msg__short">«${esc(short)}»</span>
             <span class="muted" aria-hidden="true">${open ? '▴' : '▸'}</span>
           </button>${body}
         </li>`;
       }).join('');
       return `<div class="an-ev__msgs"><p class="an-ev__h">💬 ${esc(t('an.ev.msgs'))}</p><ul class="an-msgs">${rows}</ul>
-        ${list.some((m) => m.pinned) ? `<p class="muted jr-small">📌 ${esc(t('an.ev.pinned'))}</p>` : ''}</div>`;
+        ${list.some((m) => m.pinned && !m.tag) ? `<p class="muted jr-small">📌 ${esc(t('an.ev.pinned'))}</p>` : ''}</div>`;
     }
 
     function evDocs(list) {
@@ -989,10 +1023,12 @@
         const sv = h.status;
         q = sv.mode === 'ws_booking' ? t('an.q.wsBook', { car: car(x), dates: dates(bkDay(x.from), bkDay(x.to || x.seen)) })
           : sv.mode === 'booking_dates' ? t('an.q.bookDates', { car: car(x) })
-            : sv.mode === 'book_overlap' ? t(x.type === 'rent' ? 'an.q.bookOverRent' : 'an.q.bookOver', { car: car(x) })
+            : sv.mode === 'book_overlap' && x.type === 'rent' && x.case === 'noshow'
+              ? t('an.q.bookNoShow', { car: car(x), at: bkDay(x.a?.from) ? day(bkDay(x.a.from)) : '', to: bkDay(x.a?.to) ? day(bkDay(x.a.to)) : '…', x: dates(bkDay(x.b?.from), bkDay(x.b?.to)) })
+              : sv.mode === 'book_overlap' ? t(x.type === 'rent' ? 'an.q.bookOverRent' : 'an.q.bookOver', { car: car(x) })
               : t('an.q.statusNow', { car: car(x) });
         opts = sv.options.map((o) => [o.key, statusWords(o), sv.best === o.key]);
-        sums = statusBlock(sv);
+        sums = overlapPair(x) + statusBlock(sv);
       } else if (h.kind === 'status') {
         q = t('an.q.status', { car: car(x), portal: statusName(x.portalStatus), ws: statusName(x.wsStatus) });
         opts = [['portal', t('an.q.portal'), x.best === 'portal'], ['ws', t('an.q.ws'), x.best === 'ws']];
@@ -1130,7 +1166,9 @@
       if (o.act === 'end_service') return t('an.chg.stEnd', { at: atText(o.from) });
       if (o.act === 'no_booking') return t('an.chg.stNoBook');
       if (o.act === 'book_portal') return t('an.chg.bookPortal', { x: dates(bkDay(o.from), bkDay(o.to)) });
-      if (o.status === 'b_none' && o.op) return t('an.chg.bookCancelOp');
+      if (['b_none', 'b_noshow', 'b_moved'].includes(o.status) && o.op) return t('an.chg.bookCancelOp');
+      if (o.act === 'book_noshow') return t('an.chg.bookNoShow', { x: dates(bkDay(o.from), bkDay(o.to)) });
+      if (o.act === 'book_moved') return t('an.chg.bookMoved', { x: dates(bkDay(o.from), bkDay(o.to)), to: o.elsewhere?.plate ? `#${o.elsewhere.plate}` : '—' });
       if (o.act === 'book_cancel') return t('an.chg.bookCancel', { x: dates(bkDay(o.from), bkDay(o.to)) });
       if (o.act === 'book_move') return t('an.chg.bookMove', { x: dates(bkDay(o.from), bkDay(o.to)) }) + (o.sum ? ` ${t('an.chg.bookSum')}` : '');
       if (o.act === 'book_done') return t('an.chg.bookDone');
@@ -1588,7 +1626,7 @@
       if (!vid) { fail(); return; }
       st.msg = null;
       // «Брони нет» у брони из «＋ Операция»: отмена в «Операциях» (там предоплата), вопрос закроется сам
-      if (o?.status === 'b_none' && o.op) {
+      if (['b_none', 'b_noshow', 'b_moved'].includes(o?.status) && o.op) {
         st.msg = { text: t('an.st.cancelInOps'), hyp: id };
         rr();
         ctx.openOpsCard?.(o.op, 'cancel');

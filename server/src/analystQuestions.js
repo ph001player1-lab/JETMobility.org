@@ -929,6 +929,10 @@ export function hypQuestionText(h) {
     const list = [...new Set(spans)].join(' or ');
     return `${carEn(d)}: which booking dates are right — ${list}?${d.touch ? ' Or are these two different bookings?' : ''} Or was the booking cancelled?`;
   }
+  if (h.kind === 'status' && d.mode === 'book_overlap' && d.type === 'rent' && d.case === 'noshow') {
+    // Аренда — факт (решение 18.12): спрашиваем только про бронь
+    return `${carEn(d)}: on ${dm(d.a?.from)} another client took it until ${dm(d.a?.to)}. What about the booking ${dm(d.b?.from)}–${dm(d.b?.to)}: the client did not come (cancel it), or does the client need another vehicle?`;
+  }
   if (h.kind === 'status' && d.mode === 'book_overlap' && d.type === 'rent') {
     return `${carEn(d)}: booking ${dm(d.b?.from)}–${dm(d.b?.to)} overlaps the current rental ${dm(d.a?.from)}–${dm(d.a?.to)}. Did the same client take it earlier (booking done), or is it another client who needs a different vehicle?`;
   }
@@ -981,10 +985,12 @@ export async function queueHypQuestion(h, staff = null) {
   if (open) return { questionId: open.id, state: open.state, already: true, dry: isDry() };
   const { paramsOf } = await import('./analystReason.js');
   const p = paramsOf(h.kind, h.data || {});
+  // Сообщений может быть два (аренда и бронь) — вопрос отвечает на первое (аренду)
+  const msg = String(p.msg || '').split(',')[0] || null;
   const n = q.hypCount.get(deal).n + 1;
-  const data = { kind: 'hyp', hypId: h.id, plate: p.plate || null, msg: p.msg || null, what: carEn(h.data?.c || h.data?.rental || h.data || {}),
+  const data = { kind: 'hyp', hypId: h.id, plate: p.plate || null, msg, what: carEn(h.data?.c || h.data?.rental || h.data || {}),
     body: hypQuestionText(h), prio: -1, by: staff?.name || staff?.email || null };
-  const info = q.add.run(nowIso(), `${deal}:${n}`, deal, p.msg || null, p.plate || null, 0, oldText({ id: 0 }, data), JSON.stringify(data));
+  const info = q.add.run(nowIso(), `${deal}:${n}`, deal, msg, p.plate || null, 0, oldText({ id: 0 }, data), JSON.stringify(data));
   const now = Date.now();
   const last = Date.parse(db.getSetting(LAST_KEY) || '') || 0;
   return { questionId: Number(info.lastInsertRowid) || null, state: 'queued', dry: isDry(), workTime: isWorkTime(now),

@@ -11,7 +11,7 @@ import { listVehicles } from '../fleetStore.js';
 import { isSold } from '../sold.js';
 import { canonKey } from '../plateAlias.js';
 import { clientOfReport, clientByContact, clientsByName } from '../crm.js';
-import { contractFor } from '../documents.js';
+import { contractOfSpan } from '../documents.js';
 import { warnText } from './aiLang.js';
 
 const nameWords = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter((w) => w.length >= 2);
@@ -44,7 +44,8 @@ export function parsePhotos(body, max = 8) {
 export async function renterOf(car) {
   const h = car.holder;
   if (!h) return null;
-  const contract = contractFor(car.plate, h.from, h.to, h.docId);
+  // Договор — только этой аренды или брони (по ссылке или с того же дня): договор чужой брони не подменяет арендатора
+  const contract = contractOfSpan(car.plate, h.from, h.to, h.docId);
   let client = null;
   if (h.client) client = await clientByContact(h.client.phone).catch(() => null);
   else if (h.src === 'group') client = await clientOfReport(h.ref).catch(() => null);

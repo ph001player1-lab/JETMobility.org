@@ -572,7 +572,7 @@ function planOf(h, bookings, u, wsSegs, now, wsRightAt = null) {
     bookings = bookings.filter((b) => !wrong(dayStart(b.from), dayStart(b.to) + DAY_MS));
   }
   if (h.rent && !wrong(h.rent.start, Infinity)) plan.push({ kind: 'rent', from: dayOf(h.rent.start), to: h.rent.until || null, src: h.rent.src, ref: h.rent.ref, client: who(h.rent), docId: h.rent.docId || null, fixed: h.rent.fixed || false, active: true, startTs: h.rent.start, at: h.rent.opener?.ts || h.rent.start });
-  for (const b of bookings) plan.push({ kind: 'reserve', from: b.from, to: b.to, src: b.src, ref: b.ref, client: who(b), docId: b.docId || null, fixed: b.fixed || false, active: b.from <= today, at: Math.max(b.at || 0, b.fixAt || 0) || null, opId: b.opId || null });
+  for (const b of bookings) plan.push({ kind: 'reserve', from: b.from, to: b.to, src: b.src, ref: b.ref, client: who(b), docId: b.docId || null, fixed: b.fixed || false, active: b.from <= today, at: Math.max(b.at || 0, b.fixAt || 0) || null, opId: b.opId || null, ...(b.dups?.length ? { dups: b.dups } : {}) });
   if (u.status === 'In Repair' && wsRightAt === null) {
     const until = isIso(u.repairUntil) ? (u.repairUntil < today ? today : u.repairUntil) : null;
     plan.push({ kind: 'service', from: today, to: until, src: 'card', ref: null, client: null, active: true, ...(until && until !== u.repairUntil ? { late: u.repairUntil } : {}) });

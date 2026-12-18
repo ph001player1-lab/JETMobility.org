@@ -48,6 +48,9 @@ const TEXTS = {
     'st.free': 'свободна', 'st.service': 'в сервисе', 'st.rent': 'в аренде', 'st.reserve': 'бронь', 'st.none': 'брони нет',
     'st.two': 'две разные брони (вторая {x})', 'st.b_done': 'бронь {x} выполнена — клиент взял раньше', 'st.b_keep': 'верна бронь {x}, другая — дубль',
     'st.b_other': 'разные клиенты — нужна другая машина', 'st.b_none': 'брони нет — клиент отменил',
+    'st.b_noshow': 'клиент брони {x} не пришёл — отменить бронь', 'st.b_moved': 'бронь {x} перенесли на {to} — отменить здесь',
+    'w.ovDone': '{car}: бронь {x} выполнена — тот же клиент взял раньше', 'w.ovMoved': '{car}: бронь {x} снята — клиент взял {to}',
+    'w.ovOther': '{car}: бронь {x} — другой клиент, нужна другая машина (подберёт менеджер)', 'w.ovNoShow': '{car}: бронь {x} снята — клиент не пришёл',
     'w.bookMove': '{car}: бронь перенесена на {x}', 'w.bookPortal': '{car}: бронь {x} — даты верные', 'w.bookCancel': '{car}: бронь {x} снята — клиент отменил',
     from: 'с {x}', until: 'до {x}',
     'w.link': 'бронь {car} → заявка #{req}', 'w.linkNone': 'бронь {car} — к какой заявке?', 'w.merge': 'объединить заявки {list} в #{main}',
@@ -58,7 +61,7 @@ const TEXTS = {
     'h.wsExtended': '⏳ спросит в рабочей группе, продлили ли аренду; ответ «да» — внесёт продление',
     'h.notIssued': '⏳ спросит в рабочей группе, выдали ли технику — не раньше 12:00 следующего дня',
     'h.overdue': '⏳ спросит в рабочей группе, вернули ли технику — не раньше 12:00 следующего дня',
-    'h.bookingOverlap': '⏳ спросит вас через 3 рабочих часа: тот же клиент взял раньше (бронь выполнена), дубль брони или другой клиент',
+    'h.bookingOverlap': '⏳ через 3 рабочих часа сравнит клиентов: аренда — факт; тот же клиент — бронь выполнена, другой — найдёт бронь на другой машине или спросит вас, пришёл ли клиент брони',
     'h.bookingDates': '⏳ через 3 рабочих часа сверит с рабочей группой: сообщение группы совпало с Автопрокатом и оно новее — перенесёт бронь в портале сам, совпало с порталом — «Верно: портал»; не уверен — спросит вас',
     'tax.checked': 'проверил расходы «Налог» и «Страховка» и сообщения групп с {from} — продления не нашёл',
     'tax.today': 'спросит в рабочей группе сегодня (очередь: {pos}-я из {n})',
@@ -107,6 +110,9 @@ const TEXTS = {
     'st.free': 'free', 'st.service': 'in service', 'st.rent': 'rented', 'st.reserve': 'booking', 'st.none': 'no booking',
     'st.two': 'two different bookings (the second one {x})', 'st.b_done': 'booking {x} is done — the client took it earlier', 'st.b_keep': 'booking {x} is right, the other one is a duplicate',
     'st.b_other': 'different clients — another vehicle is needed', 'st.b_none': 'no booking — the client cancelled',
+    'st.b_noshow': 'the booking {x} client did not come — cancel the booking', 'st.b_moved': 'booking {x} moved to {to} — cancel it here',
+    'w.ovDone': '{car}: booking {x} done — the same client took it earlier', 'w.ovMoved': '{car}: booking {x} removed — the client took {to}',
+    'w.ovOther': '{car}: booking {x} — another client, another vehicle is needed (the manager picks one)', 'w.ovNoShow': '{car}: booking {x} removed — the client did not come',
     'w.bookMove': '{car}: booking moved to {x}', 'w.bookPortal': '{car}: booking {x} — the dates are right', 'w.bookCancel': '{car}: booking {x} removed — the client cancelled',
     from: 'since {x}', until: 'until {x}',
     'w.link': 'booking {car} → request #{req}', 'w.linkNone': 'booking {car} — which request?', 'w.merge': 'merge requests {list} into #{main}',
@@ -117,7 +123,7 @@ const TEXTS = {
     'h.wsExtended': '⏳ will ask the work group whether the rental was extended; «yes» — enters the extension',
     'h.notIssued': '⏳ will ask the work group whether the vehicle was issued — not before 12:00 next day',
     'h.overdue': '⏳ will ask the work group whether the vehicle was returned — not before 12:00 next day',
-    'h.bookingOverlap': '⏳ will ask you after 3 working hours: the same client took it earlier (booking done), a duplicate booking or another client',
+    'h.bookingOverlap': '⏳ after 3 working hours compares the clients: the rental is a fact; same client — booking done, another — finds the booking on another vehicle or asks you whether the booking client came',
     'h.bookingDates': '⏳ after 3 working hours checks the work group: the group message matches Avtoprokat and is newer — moves the portal booking itself, matches the portal — «Correct: portal»; not sure — asks you',
     'tax.checked': 'checked «Tax» and «Insurance» expenses and group messages since {from} — no renewal found',
     'tax.today': 'will ask in the work group today (queue: {pos} of {n})',
@@ -166,6 +172,9 @@ const TEXTS = {
     'st.free': 'ว่าง', 'st.service': 'อยู่ในศูนย์บริการ', 'st.rent': 'ให้เช่าอยู่', 'st.reserve': 'จอง', 'st.none': 'ไม่มีการจอง',
     'st.two': 'การจองสองรายการ (รายการที่สอง {x})', 'st.b_done': 'การจอง {x} เสร็จแล้ว — ลูกค้ารับรถก่อน', 'st.b_keep': 'การจอง {x} ถูก อีกรายการซ้ำ',
     'st.b_other': 'ลูกค้าต่างกัน — ต้องใช้รถคันอื่น', 'st.b_none': 'ไม่มีการจอง — ลูกค้ายกเลิก',
+    'st.b_noshow': 'ลูกค้าการจอง {x} ไม่มา — ยกเลิกการจอง', 'st.b_moved': 'การจอง {x} ย้ายไป {to} — ยกเลิกที่นี่',
+    'w.ovDone': '{car}: การจอง {x} เสร็จแล้ว — ลูกค้าคนเดิมรับรถก่อน', 'w.ovMoved': '{car}: ยกเลิกการจอง {x} — ลูกค้ารับ {to}',
+    'w.ovOther': '{car}: การจอง {x} — คนละลูกค้า ต้องใช้รถคันอื่น (ผู้จัดการเลือก)', 'w.ovNoShow': '{car}: ยกเลิกการจอง {x} — ลูกค้าไม่มา',
     'w.bookMove': '{car}: ย้ายการจองเป็น {x}', 'w.bookPortal': '{car}: การจอง {x} — วันที่ถูกต้อง', 'w.bookCancel': '{car}: ยกเลิกการจอง {x} — ลูกค้ายกเลิก',
     from: 'ตั้งแต่ {x}', until: 'ถึง {x}',
     'w.link': 'การจอง {car} → คำขอ #{req}', 'w.linkNone': 'การจอง {car} — คำขอไหน?', 'w.merge': 'รวมคำขอ {list} เข้า #{main}',
@@ -176,7 +185,7 @@ const TEXTS = {
     'h.wsExtended': '⏳ จะถามในกลุ่มงานว่าต่อการเช่าไหม ตอบ «ใช่» — บันทึกการต่อ',
     'h.notIssued': '⏳ จะถามในกลุ่มงานว่าส่งรถแล้วไหม — ไม่ก่อน 12:00 วันถัดไป',
     'h.overdue': '⏳ จะถามในกลุ่มงานว่าคืนรถแล้วไหม — ไม่ก่อน 12:00 วันถัดไป',
-    'h.bookingOverlap': '⏳ จะถามคุณหลัง 3 ชั่วโมงทำงาน: ลูกค้าคนเดิมรับรถก่อน (การจองเสร็จ) การจองซ้ำ หรือคนละลูกค้า',
+    'h.bookingOverlap': '⏳ หลัง 3 ชั่วโมงทำงานจะเทียบลูกค้า: การเช่าเป็นข้อเท็จจริง ลูกค้าคนเดิม — การจองเสร็จ คนอื่น — หาการจองบนรถคันอื่นหรือถามคุณว่าลูกค้ามาไหม',
     'h.bookingDates': '⏳ หลัง 3 ชั่วโมงทำงานจะเทียบกับกลุ่มงาน: ข้อความกลุ่มตรงกับ Avtoprokat และใหม่กว่า — ย้ายการจองในพอร์ทัลเอง ตรงกับพอร์ทัล — «ถูก: พอร์ทัล» ไม่แน่ใจ — ถามคุณ',
     'tax.checked': 'ตรวจค่าใช้จ่าย «ภาษี» และ «ประกัน» และข้อความในกลุ่มตั้งแต่ {from} แล้ว — ไม่พบการต่ออายุ',
     'tax.today': 'จะถามในกลุ่มงานวันนี้ (คิว: {pos} จาก {n})',
@@ -256,6 +265,7 @@ function statusText(o, tx) {
   if (o.status === 'reserve') return `${tx.t('st.reserve')} ${span(o.from, o.to)}`;
   if (o.status === 'two' || o.status === 'b_done' || o.status === 'b_keep') return tx.t(`st.${o.status}`, { x: span(o.from, o.to) });
   if (o.status === 'b_other' || o.status === 'b_none') return tx.t(`st.${o.status}`);
+  if (o.status === 'b_noshow' || o.status === 'b_moved') return tx.t(`st.${o.status}`, { x: span(o.from, o.to), to: o.elsewhere?.plate ? `#${o.elsewhere.plate}` : '—' });
   return [tx.t(`st.${o.status}`), o.from ? tx.t('from', { x: tx.at(o.from) }) : '', o.to ? tx.t('until', { x: tx.at(o.to) }) : ''].filter(Boolean).join(' ');
 }
 
@@ -317,6 +327,13 @@ function actionWhat(kind, d, tx) {
     const span = `${tx.at(d.portalFrom)}–${tx.at(d.portalTo)}`;
     if (d.cancelled) return tx.t('w.bookCancel', { car: carOf(d), x: span });
     return d.moved ? tx.t('w.bookMove', { car: carOf(d), x: `${tx.at(d.moved.from)}–${tx.at(d.moved.to)}` }) : tx.t('w.bookPortal', { car: carOf(d), x: span });
+  }
+  // Аренда ↔ бронь: что сделал с бронью (аренда — факт, её не трогает)
+  if (kind === 'status' && d.mode === 'book_overlap' && d.type === 'rent') {
+    const x = `${tx.at(d.b?.from)}–${tx.at(d.b?.to)}`;
+    const k = d.auto || d.best;
+    const key = k === 'done' ? 'w.ovDone' : k === 'moved' ? 'w.ovMoved' : k === 'noshow' ? 'w.ovNoShow' : 'w.ovOther';
+    return tx.t(key, { car: carOf(d), x, to: d.elsewhere?.plate ? `#${d.elsewhere.plate}` : '—' });
   }
   if (kind === 'status') return d.mode === 'service_done' ? tx.t('w.svcDone', { car: carOf(d), at: tx.at(d.msgAt) }) : tx.t('w.portal', { car: carOf(d) });
   if (kind === 'link') return tx.t('w.link', { car: carOf(d.c || {}), req: d.requestId });

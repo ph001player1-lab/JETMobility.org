@@ -722,6 +722,24 @@ export function contractFor(plate, from, to, docId = null) {
   return null;
 }
 
+/**
+ * Договор именно этой аренды или брони (решение владельца 18.12): по ссылке из события (docId)
+ * или договор техники, который начинается в тот же день (± сутки). Договор, подготовленный на бронь
+ * другого клиента, даты которого задевают аренду, арендатора не подменяет
+ */
+export function contractOfSpan(plate, from, to, docId = null) {
+  if (docId) return contractFor(plate, from, to, docId);
+  const key = keyOfPlate(plate);
+  const day = String(from || '').slice(0, 10);
+  if (!key || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const at = Date.parse(`${day}T00:00:00Z`);
+  for (const { row, d } of contractRows()) {
+    if (keyOfPlate(d.plate) !== key || !d.from) continue;
+    if (Math.abs(Date.parse(`${d.from.slice(0, 10)}T00:00:00Z`) - at) <= 86400000) return contractBrief(row);
+  }
+  return null;
+}
+
 /** Все договоры техники, чьи даты пересекаются с from–to (новые сначала) — для договоров из отчётов группы */
 export function contractsFor(plate, from, to) {
   const key = keyOfPlate(plate);

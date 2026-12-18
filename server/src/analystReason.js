@@ -65,6 +65,11 @@ export function paramsOf(kind, d = {}) {
   if (kind === 'status') {
     const days = Array.isArray(d.days) && d.days[0] ? [d.days[0], d.days[1] || d.days[0]]
       : d.mode === 'ws_booking' && d.from ? [d.from, d.to || d.seen || d.from] : null;
+    // Аренда ↔ бронь: оба сообщения — об аренде (факт) и о брони (под вопросом)
+    if (d.mode === 'book_overlap' && d.v === 2) {
+      const pair = [[d.rentMsg, 'rent'], [d.bookMsg, 'book']].filter((x) => x[0]);
+      return { plate: d.plate || '', msg: pair.map((x) => String(x[0])).join(','), tags: pair.map((x) => x[1]), docs: d.bookDoc?.id ? [d.bookDoc.id] : [], days };
+    }
     return { plate: d.plate || '', msg: d.msgId ? String(d.msgId) : '', docs: [], days };
   }
   if (kind === 'link') {
@@ -302,6 +307,17 @@ export async function factsOf(h, { deep = false, notes = [] } = {}) {
     for (const v of d.values || []) push({ src: srcOf(v.from), at: null, k: 'value', field: d.field, value: String(v.value), from: v.from || null });
   }
   if (h.kind === 'fleet') fleetFacts(d, push, deep);
+  // Аренда ↔ бронь (решение 18.12): аренда — факт, под вопросом только бронь; клиенты — по телефону
+  if (h.kind === 'status' && d.mode === 'book_overlap' && d.type === 'rent') {
+    const via = (x) => (x?.src === 'group' ? 'work group report' : 'portal');
+    push({ src: d.a?.src === 'group' ? 'group' : 'portal', at: d.a?.at || null, k: 'overlap', role: 'rent', from: d.a?.from || null, to: d.a?.to || null, via: via(d.a) });
+    push({ src: d.b?.src === 'group' ? 'group' : 'portal', at: d.b?.at || null, k: 'overlap', role: 'book', from: d.b?.from || null, to: d.b?.to || null, via: via(d.b) });
+    if (d.v === 2) {
+      const cmp = d.case === 'same' ? 'same' : d.case === 'unknown' ? 'unknown' : 'different';
+      push({ src: 'portal', at: null, k: 'clients', cmp });
+      if (d.elsewhere) push({ src: 'portal', at: null, k: 'moved', kind: d.elsewhere.kind, plate: d.elsewhere.plate, model: d.elsewhere.model || null, from: d.elsewhere.from, to: d.elsewhere.to });
+    }
+  }
   if (h.kind === 'obs') {
     // Две записи одного сообщения: как записал Наблюдатель и как прочитал ИИ (с его «почему»)
     push({ src: 'portal', at: d.ts || null, k: 'rec', side: 'observer', rec: d.record || null });
@@ -325,7 +341,7 @@ export async function factsOf(h, { deep = false, notes = [] } = {}) {
   }
   let ev = null;
   if (p.plate || p.msg || p.docs.length || p.acc) {
-    ev = await evidenceOf({ plate: p.plate, msg: p.msg, docs: p.docs, acc: p.acc, msgLimit: deep ? 15 : 4 }, SYSTEM).catch(() => null);
+    ev = await evidenceOf({ plate: p.plate, msg: p.msg, tags: p.tags || [], docs: p.docs, acc: p.acc, msgLimit: deep ? 15 : 4 }, SYSTEM).catch(() => null);
   }
   // Поля карточки (VIN, год, цвет, пробег, налог, страховка): статус и календарь машины к вопросу не относятся
   const statusFacts = h.kind !== 'field';
@@ -349,7 +365,7 @@ export async function factsOf(h, { deep = false, notes = [] } = {}) {
   }
   for (const m of ev?.messages || []) {
     if (!deep && Date.now() - Date.parse(m.ts) > DEEP_DAYS * DAY_MS && !m.pinned) continue;
-    push({ src: 'group', at: m.ts, k: 'msg', author: clip(m.author, 40), text: maskPhones(clip(m.text, deep ? 500 : TEXT_MAX)), pinned: m.pinned || false });
+    push({ src: 'group', at: m.ts, k: 'msg', author: clip(m.author, 40), text: maskPhones(clip(m.text, deep ? 500 : TEXT_MAX)), pinned: m.pinned || false, ...(m.tag ? { tag: m.tag } : {}) });
   }
   for (const doc of ev?.docs || []) push({ src: 'doc', at: doc.at || null, k: 'doc', kind: doc.kind, number: doc.number });
   for (const day of ev?.acc?.days || []) {
@@ -410,7 +426,8 @@ function factText(f) {
     req: 'client request', fin: 'accountant group', answer: 'answer in the work group', note: 'owner note', money: 'money in the portal (Finance)' }[f.src] || f.src;
   const at = f.at ? `, ${String(f.at).slice(0, 16).replace('T', ' ')}` : '';
   let body = '';
-  if (f.k === 'msg' || f.k === 'note') body = `${f.author ? `${f.author}: ` : ''}"${f.text}"${f.pinned ? ' (the portal relies on this message)' : ''}`;
+  const pinNote = f.tag === 'rent' ? ' (the RENTAL report — a fact)' : f.tag === 'book' ? ' (the BOOKING report — in question)' : f.pinned ? ' (the portal relies on this message)' : '';
+  if (f.k === 'msg' || f.k === 'note') body = `${f.author ? `${f.author}: ` : ''}"${f.text}"${pinNote}`;
   else if (f.k === 'status') body = `status ${f.status || '?'}${span}${f.client ? `, client ${f.client}` : ''}${f.overdue ? ', overdue' : ''}${f.via ? `, set by ${f.via}${f.by ? ` (${f.by})` : ''}` : ''}`;
   else if (f.k === 'seg') body = `calendar: ${f.kind}${span}${f.client ? `, ${f.client}` : ''}`;
   else if (f.k === 'req') body = `request #${f.reqId}: ${f.name || ''} ${f.model || ''}${span}${f.why ? ` (match: ${[].concat(f.why).join(', ')})` : ''}`;
@@ -432,6 +449,9 @@ function factText(f) {
   else if (f.k === 'agent') body = `agent ${f.name} matches: ${f.reasons}`;
   else if (f.k === 'free') body = `${f.model || ''} #${f.plate} is free${f.from ? ` ${f.from}→${f.to || f.from}` : ''}${f.same ? ' (same model)' : ''}`;
   else if (f.k === 'datecheck') body = `the report dates ${spanEn(f.was)} look like a wrong month; with a month added ${spanEn(f.now)}: ${dateChecksEn(f)}`;
+  else if (f.k === 'overlap') body = f.role === 'rent' ? `RENTAL${span} (${f.via}) — the vehicle was issued: a fact, not in question` : `BOOKING${span} (${f.via}) — in question: what happened to it`;
+  else if (f.k === 'clients') body = `the rental client and the booking client are ${f.cmp === 'same' ? 'the SAME person (same phone or name)' : f.cmp === 'different' ? 'DIFFERENT people (different phones or names)' : 'unknown (one side has no phone or name)'}`;
+  else if (f.k === 'moved') body = `the booking client (same phone) has a ${f.kind} on ${f.model || ''} #${f.plate}${span}`;
   else if (f.k === 'rec') body = f.side === 'ai' ? `AI reading of the message: ${recEn(f.rec)}${f.why ? ` — ${f.why}` : ''}` : `Observer record of the message: ${recEn(f.rec)}`;
   return `${f.id} [${src}${at}] ${body}`;
 }
@@ -542,6 +562,10 @@ Write your conclusion for the owner in ${LANG_NAME[lang] || 'Russian'}: plain sh
 Source priority (higher wins): 1) work group reports, 2) actions in the portal, 3) accountant and accountant group,
 4) contract, 5) Avtoprokat — only for comparison, it is often late. A clear work group report wins unless two other
 sources contradict it; then say so and be less sure.
+
+A rental outranks a booking: an issue with a report and photos is a fact. When a rental overlaps a booking, never question
+the rental because of the booking; decide only what happened to the booking. If the clients are different and the booking
+pickup day has passed with no trace of the booking client, the booking client did not come.
 
 Rules:
 - Use ONLY the facts given. Every «why» and «against» line must cite exactly one fact id (F1, F2…) it is based on.

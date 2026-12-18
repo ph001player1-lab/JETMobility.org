@@ -187,7 +187,7 @@ export function statusRuleProposals(snap, now, out, hyps, handled) {
       continue;
     }
     // Даты будущих броней (портал, Автопрокат, группа) и пересечения броней в портале
-    bookingRuleProposals({ ...car, bookingChecks: wsOn ? car.bookingChecks : [] }, now, out, hyps);
+    bookingRuleProposals({ ...car, bookingChecks: wsOn ? car.bookingChecks : [] }, now, out, hyps, snap?.cars || []);
     if (!wsOn) continue;
     for (const b of car.wsOnly || []) {
       const since = wsChangedMs(car.plate);

@@ -65,21 +65,25 @@ function laneItem(s, fromMs, toMs) {
 }
 
 /** Сообщение группы для показа: текст, автор, фото (номера фото — только тем, кому открыты фото группы) */
-function messageView(m, staff, pinned) {
+function messageView(m, staff, pinned, tag = null) {
   const ms = mediaSummary(m, can(staff, 'journal.private'), MEDIA_MAX);
   const text = String(m.text || '');
   return { id: m.id, ts: m.ts, author: m.author_name || '', kind: m.kind, text: text.length > TEXT_MAX ? `${text.slice(0, TEXT_MAX)}…` : text,
-    media: ms.files, photos: ms.photos, videos: ms.videos, mediaMissing: ms.missing, mediaCount: m.media_count || 0, pinned: Boolean(pinned) };
+    media: ms.files, photos: ms.photos, videos: ms.videos, mediaMissing: ms.missing, mediaCount: m.media_count || 0, pinned: Boolean(pinned),
+    ...(tag ? { tag } : {}) };
 }
 
 /**
- * Основание по машине (и сообщению, и документам). plate — госномер; msg — id сообщения группы;
+ * Основание по машине (и сообщению, и документам). plate — госномер; msg — id сообщения группы
+ * (или до трёх через запятую); tags — роли этих сообщений (rent — аренда-факт, book — бронь под вопросом);
  * docs — номера документов (договор, акт возврата); from — первый день календаря
  */
-export async function evidenceOf({ plate = '', msg = '', docs = [], from = '', acc = null, msgLimit = MSG_LIMIT } = {}, staff, now = Date.now()) {
+export async function evidenceOf({ plate = '', msg = '', tags = [], docs = [], from = '', acc = null, msgLimit = MSG_LIMIT } = {}, staff, now = Date.now()) {
   const out = { plate: plate || null, model: null, portal: null, ws: null, cal: null, messages: [], docs: [], acc: null };
   const key = plateKey(plate);
-  let pin = msg ? String(msg) : null;
+  const ids = String(msg || '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 3);
+  const tagOf = new Map(ids.map((id, i) => [id, ['rent', 'book'].includes(tags[i]) ? tags[i] : null]));
+  let pin = ids[0] || null;
   if (key) {
     const snap = await getPortalSnapshot().catch(() => null);
     const car = (snap?.cars || []).find((c) => plateKey(c.plate) === key) || null;
@@ -134,14 +138,15 @@ export async function evidenceOf({ plate = '', msg = '', docs = [], from = '', a
 
     // Сообщения группы по машине: последние и то, на которое опирается портал
     const rows = q.msgs.all(plate, key, msgLimit);
-    if (pin && !rows.some((m) => String(m.id) === pin)) {
-      const p = q.msg.get(pin);
+    const pins = new Set([pin, ...ids].filter(Boolean));
+    for (const id of pins) {
+      if (rows.some((m) => String(m.id) === id)) continue;
+      const p = q.msg.get(id);
       if (p) rows.push(p);
     }
-    out.messages = rows.sort((a, b) => b.ts.localeCompare(a.ts)).map((m) => messageView(m, staff, String(m.id) === pin));
-  } else if (pin) {
-    const p = q.msg.get(pin);
-    if (p) out.messages = [messageView(p, staff, true)];
+    out.messages = rows.sort((a, b) => b.ts.localeCompare(a.ts)).map((m) => messageView(m, staff, pins.has(String(m.id)), tagOf.get(String(m.id)) || null));
+  } else if (ids.length) {
+    out.messages = ids.map((id) => q.msg.get(id)).filter(Boolean).map((m) => messageView(m, staff, true, tagOf.get(String(m.id)) || null));
   }
   for (const id of docs.slice(0, 6)) {
     const d = q.doc.get(Number(id) || 0);
@@ -161,9 +166,10 @@ export async function analystEvidenceRoute(staff, req, res, url) {
   const p = url.searchParams;
   const plate = String(p.get('plate') || '').trim().slice(0, 32);
   const msg = String(p.get('msg') || '').trim().slice(0, 200);
+  const tags = String(p.get('tags') || '').split(',').slice(0, 3);
   const docs = String(p.get('docs') || '').split(',').map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0);
   const acc = isDay(p.get('accFrom')) && isDay(p.get('accTo'))
     ? { from: p.get('accFrom'), to: p.get('accTo'), kind: p.get('accKind') === 'expense' ? 'expense' : 'income' } : null;
   if (!plate && !msg && !docs.length && !acc) throw new HttpError(400, 'nothing');
-  sendJson(res, 200, await evidenceOf({ plate, msg, docs, from: p.get('from') || '', acc }, staff));
+  sendJson(res, 200, await evidenceOf({ plate, msg, tags, docs, from: p.get('from') || '', acc }, staff));
 }

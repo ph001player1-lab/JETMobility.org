@@ -4165,6 +4165,9 @@ body.gm-incity .as-dockbar { display: none; }
 .an-msgs { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; }
 .an-msg { border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
 .an-msg.is-pinned { border-color: var(--brand); }
+/* Аренда ↔ бронь: аренда — факт (зелёная), бронь — под вопросом (жёлтая) (решение 18.12) */
+.an-msg.is-rent { border-color: var(--free); }
+.an-msg.is-book { border-color: var(--reserve); }
 .an-msg__top { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; width: 100%; background: none; border: 0; padding: 6px 10px;
   text-align: left; font: inherit; font-size: 13px; color: inherit; cursor: pointer; }
 .an-msg__top > span:first-child { color: var(--muted); }
@@ -4236,6 +4239,9 @@ body.gm-incity .as-dockbar { display: none; }
 .an-mtiles b { font-size: 16px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .an-mtiles li.is-best { border-color: var(--free); background: var(--free-bg); }
 .an-mtiles li.is-diff { border-color: var(--reserve); background: var(--reserve-bg); }
+/* Аренда ↔ бронь: пара сообщений и клиенты (решение 18.12) */
+.an-ovp { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 4px; font-size: .92em; }
+.an-ovp li { overflow-wrap: anywhere; min-width: 0; }
 /* Вопрос о статусе — варианты словами и источники за каждый (решение 13.12) */
 .an-stl { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 /* Аналитик: что нашёл о машине «Парка» / Автопроката */

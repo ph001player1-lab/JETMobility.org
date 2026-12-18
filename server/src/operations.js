@@ -54,7 +54,7 @@ import { bookingExtras, bookingReport, bookingCalc, CLIENT_PAY, HANDOVER, HELMET
 import { deliveryPrices, DELIVERY_HOURS } from './kb.js';
 import { postFleetEvent, postMoneyEvent, postMoneyCopy } from './wabot.js';
 import { STAFF_PAY, MONEY_KINDS, payees, payeeOf, courierPicks, courierOf } from './payees.js';
-import { saveDocument, deleteDocument, contractFor, contractById, addDocPhotos, docBrief, savePendingPhotos, DocError, ownRentals, myStaffId } from './documents.js';
+import { saveDocument, deleteDocument, contractFor, contractOfSpan, contractById, addDocPhotos, docBrief, savePendingPhotos, DocError, ownRentals, myStaffId } from './documents.js';
 import { archivePhotos } from './vehicleMedia.js';
 import { photoMeta, sameAsEarlier, returnPhotoFlags } from './photoCheck.js';
 import { bangkokDay } from './util.js';
@@ -144,7 +144,8 @@ const bkkNow = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 1
 /** Договор, по которому техника сейчас в аренде (или последний на сегодня) */
 function activeContract(vehicle, holder) {
   const today = todayIso();
-  const brief = holder?.kind === 'rent' ? contractFor(vehicle.plate, dayPart(holder.from) || today, dayPart(holder.to) || today, holder.docId) : contractFor(vehicle.plate, today, today);
+  // Аренда — договор именно её (по ссылке или с того же дня), а не договор чужой брони на эти дни
+  const brief = holder?.kind === 'rent' ? contractOfSpan(vehicle.plate, dayPart(holder.from) || today, dayPart(holder.to) || today, holder.docId) : contractFor(vehicle.plate, today, today);
   return brief ? contractById(brief.id) : null;
 }
 
