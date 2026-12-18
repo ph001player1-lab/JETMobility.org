@@ -633,7 +633,8 @@ function statusProblems(tx, portal, now) {
       problems.push({
         group: 'reconcile', level: 'warning', target, code: 'ws_rent_only', plate: car.plate,
         title: tx.t('wsRentOnly.title', { car: carName(car) }),
-        detail: tx.t('wsRentOnly.detail', { from: w.fromOpen ? tx.t('wsRentOnly.before', { date: dmy(w.from) }) : dmy(w.from), to: w.to ? dmy(w.to) : `${dmy(w.seen)}+` })
+        // Начало раньше окна Автопроката — дня не видно: «аренда началась раньше 28.11 и идёт до 14.03»
+        detail: tx.t(w.fromOpen ? 'wsRentOnly.detailOpen' : 'wsRentOnly.detail', { from: dmy(w.from), to: w.to ? dmy(w.to) : `${dmy(w.seen)}+` })
       });
     }
     // Аренда без даты возврата, а в Автопрокате срок есть — сразу (Аналитик предложит внести дату)

@@ -24,6 +24,7 @@ const { invalidateFleet, getPortalSnapshot } = await import('../src/fleet.js');
 const vs = await import('../src/vehicleStatus.js');
 const { _setWsSnapshot } = await import('../src/ws/sync.js');
 const { bangkokDay } = await import('../src/util.js');
+const dash = await import('../src/dashboard.js');
 
 const run = (sql, ...args) => db.raw.prepare(sql).run(...args);
 const admin = { email: 'admin388@test.dev', name: 'Test Admin', role: 'admin' };
@@ -157,6 +158,11 @@ test('В: аренда только в Автопрокате — вопрос �
   assert.equal(car.wsRent.fromOpen, true, 'начало раньше окна');
   assert.equal(car.wsRent.to, day(30));
   assert.equal(car.wsRent.sig, 'wsrent:6401:open');
+  // «Обзор»: начало раньше окна — «аренда началась раньше …», без кривого «аренда раньше … – …»
+  dash.resetProblemsCache();
+  const w = (await dash.problemsCached('ru')).find((x) => x.code === 'ws_rent_only' && x.plate === '6401');
+  assert.ok(w, 'предупреждение в «Обзоре»');
+  assert.match(w.detail, /аренда началась раньше \d\d\.\d\d и идёт до \d\d\.\d\d, в портале её нет/);
 
   const { hyps } = await props();
   const h = hyps.find((x) => x.rule === 'ws_only_rent');
