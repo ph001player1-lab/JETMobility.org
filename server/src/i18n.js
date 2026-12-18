@@ -327,6 +327,39 @@ const TEXTS = {
     th: 'รับทราบค่ะ! เจ้าหน้าที่จะติดต่อคุณทันทีที่ว่าง 🤝',
     zh: '好的！客服一有空就会联系您 🤝'
   },
+  // Бот предлагает передать менеджеру (botHandoff.js): заявка — только после «да» клиента
+  offer_manager: {
+    en: 'I can pass this to a manager — they will answer you right here in this chat. Shall I?',
+    ru: 'Могу передать это менеджеру — он ответит вам здесь, в этом чате. Передать?',
+    th: 'ฉันส่งเรื่องนี้ให้เจ้าหน้าที่ได้ค่ะ เจ้าหน้าที่จะตอบคุณในแชทนี้เลย ส่งให้ไหมคะ?',
+    zh: '我可以把这个问题转给客服，客服会在这个对话里回复您。需要转吗？'
+  },
+  offer_bargain: {
+    en: 'I can pass you to a manager — they will personally discuss the price with you. Shall I?',
+    ru: 'Могу передать менеджеру — он лично обсудит с вами цену. Передать?',
+    th: 'ฉันส่งต่อให้เจ้าหน้าที่ได้ค่ะ เจ้าหน้าที่จะคุยเรื่องราคากับคุณโดยตรง ส่งให้ไหมคะ?',
+    zh: '我可以帮您转给客服，客服会亲自和您商量价格。需要转吗？'
+  },
+  // Клиент отказался от «Передать?» — продолжаем подбор
+  handoff_declined: {
+    en: 'Okay! Then let\'s continue: which dates and what kind of vehicle do you need?',
+    ru: 'Хорошо! Тогда продолжим: на какие даты и какая техника нужна?',
+    th: 'ได้ค่ะ งั้นไปต่อกันนะคะ ต้องการรถแบบไหน วันไหนคะ?',
+    zh: '好的！那我们继续：您需要哪天、什么车？'
+  },
+  handoff_declined_known: {
+    en: 'Okay! Shall I show other options for your dates?',
+    ru: 'Хорошо! Показать другие варианты на ваши даты?',
+    th: 'ได้ค่ะ ให้แสดงตัวเลือกอื่นในวันที่ของคุณไหมคะ?',
+    zh: '好的！要不要看看您日期内的其他选择？'
+  },
+  // Клиент согласился на торг — заявка с пометкой «💸 Торг»
+  bargain_sent: {
+    en: '✅ Done! I passed request #{id} to a manager — they will discuss the price with you here in this chat.',
+    ru: '✅ Готово! Передал заявку #{id} менеджеру — он обсудит с вами цену здесь, в этом чате.',
+    th: '✅ เรียบร้อยค่ะ! ส่งคำขอ #{id} ให้เจ้าหน้าที่แล้ว เจ้าหน้าที่จะคุยเรื่องราคากับคุณในแชทนี้',
+    zh: '✅ 好了！我已把申请 #{id} 转给客服，客服会在这个对话里和您商量价格。'
+  },
   // WhatsApp компании: у клиента уже есть открытая заявка или он просил менеджера
   status_new: {
     en: '📋 Your request #{id} ({what}) is waiting for a manager — we will contact you shortly.',
@@ -414,6 +447,13 @@ const TEXTS = {
     ru: 'Здравствуйте! Это виртуальный помощник JET Mobility. Напоминаю: завтра, {date}, возврат {what}. Если хотите продлить аренду или время меняется, напишите, пожалуйста, заранее.',
     th: 'สวัสดีค่ะ ผู้ช่วยเสมือนของ JET Mobility ขอแจ้งเตือนว่า พรุ่งนี้ {date} ครบกำหนดคืน {what} ค่ะ หากต้องการต่อสัญญาหรือเวลาเปลี่ยน กรุณาแจ้งล่วงหน้าค่ะ',
     zh: '您好！我是 JET Mobility 的虚拟助手。提醒您：明天（{date}）需归还 {what}。如需续租或时间有变，请提前告诉我们。'
+  },
+  // Клиент замолчал после вариантов с ценами (botReminders.js)
+  remind_cheaper: {
+    en: 'Hi! Still deciding? If the price feels a bit high, I can find options that cost less for the same dates. Shall I?',
+    ru: 'Здравствуйте! Ещё выбираете? Если цена кажется высокой, подберу варианты выгоднее на те же даты. Подобрать?',
+    th: 'สวัสดีค่ะ ยังเลือกอยู่ไหมคะ? ถ้าราคาสูงไป ฉันหาตัวเลือกที่ถูกกว่าในวันเดียวกันให้ได้ค่ะ ให้หาไหมคะ?',
+    zh: '您好！还在考虑吗？如果觉得价格偏高，我可以帮您找同样日期更实惠的选择。需要吗？'
   },
   remind_nudge: {
     en: 'Hi! Are you still looking for a rental? Just reply here and I will continue with your request.',

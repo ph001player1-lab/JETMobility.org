@@ -165,10 +165,49 @@ test('новая заявка — менеджеру сразу, админу ч
 
   // Устройство отписалось (410) — подписку убираем
   status = 410;
-  db.createRequest({ channel: 'telegram', clientName: 'Bo', kind: 'question' });
+  // Заявка на бронь (не вопрос): уходит в любое время суток — тест не зависит от часа запуска
+  db.createRequest({ channel: 'telegram', clientName: 'Bo', model: 'MG ZS', dateFrom: '2026-12-20', dateTo: '2026-12-22' });
   await push.scan();
   assert.equal(take().length, 1);
   assert.equal(db.raw.prepare('SELECT COUNT(*) n FROM push_subs WHERE email = ?').get('m@test').n, 0);
+  server.close();
+});
+
+test('ночью вопрос (❓) ждёт утра, бронь (🔥), торг (💸) и срочное (🆘) — сразу', async () => {
+  const got = [];
+  const server = http.createServer((req, res) => {
+    const parts = [];
+    req.on('data', (c) => parts.push(c));
+    req.on('end', () => { got.push({ path: req.url, body: Buffer.concat(parts) }); res.writeHead(201); res.end(); });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const dev = device();
+  push._test.setStaffLookup(async (email) => (email === 'night@test' ? { email, name: 'Night', role: 'manager' } : null));
+  db.raw.prepare('DELETE FROM push_subs').run();
+  db.raw.prepare('INSERT INTO push_subs (endpoint, email, p256dh, auth, lang, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(`http://127.0.0.1:${server.address().port}/n`, 'night@test', dev.keys.p256dh, dev.keys.auth, 'ru', new Date().toISOString());
+  const titles = () => got.splice(0).map((g) => decrypt(dev, g.body).title);
+  const setAt = db.raw.prepare('UPDATE requests SET created_at = ? WHERE id = ?');
+  const N = Date.parse('2026-12-09T21:00:00+07:00');
+  const make = (extra) => {
+    const r = db.createRequest({ channel: 'whatsapp', clientName: 'Night Client', ...extra });
+    setAt.run(new Date(N).toISOString(), r.id);
+    return r;
+  };
+  const question = make({ kind: 'question', priority: 'question' });
+  const oldQuestion = make({ kind: 'question' });
+  const booking = make({ kind: 'question', priority: 'booking' });
+  const bargain = make({ model: 'Honda ADV 350', dateFrom: '2026-12-20', dateTo: '2026-12-25', priority: 'bargain' });
+  const urgent = make({ kind: 'question', priority: 'urgent' });
+  await push.scan(N + 60000);
+  const night = titles();
+  for (const r of [booking, bargain, urgent]) assert.ok(night.some((t) => t.includes(`№${r.id}`)), `№${r.id} — сразу`);
+  for (const r of [question, oldQuestion]) assert.ok(!night.some((t) => t.includes(`№${r.id}`)), `вопрос №${r.id} ночью — не будим`);
+  await push.scan(Date.parse('2026-12-10T08:00:00+07:00'));
+  assert.ok(!titles().some((t) => t.includes(`№${question.id}`)), 'в 8 утра ещё нерабочее время');
+  await push.scan(Date.parse('2026-12-10T10:01:00+07:00'));
+  const morning = titles();
+  for (const r of [question, oldQuestion]) assert.ok(morning.some((t) => t.includes(`№${r.id}`)), `вопрос №${r.id} — утром, в начале рабочего дня`);
   server.close();
 });
 

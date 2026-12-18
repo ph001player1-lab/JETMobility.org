@@ -15,7 +15,8 @@ import { formatShortDate, rentalDays } from './format.js';
 import { findAvailableModels } from './fleet.js';
 import { mergeRequests } from './requestMerge.js';
 import { telegramEnabled, sendMessage } from './telegram/api.js';
-import { logOut } from './botChats.js';
+import { logOut, chatForRequest } from './botChats.js';
+import { saveSource, placeSource, sourceByCode, sourceById, rememberChatAd } from './marketing.js';
 import { activeStaff, setStaffAvatar, ADMIN_ROLE } from './access.js';
 import { gameRole } from './game.js';
 import { cleanAvatar } from './avatars.js';
@@ -470,8 +471,49 @@ export function rereadMultiBlockReports(now = Date.now()) {
   console.log(`One-off: re-read ${ids.length} multi-vehicle reports`);
 }
 
+/**
+ * Реклама агента (решение владельца 18.12): источник «📣 Реклама Facebook» — рекламу «клик → WhatsApp»
+ * ведёт и оплачивает агент, компания платит ему комиссию 10 % с аренды. Привязка — по номеру источника
+ * агента, только если это агент с комиссией 10 %. Заявка #105 (18.12, WhatsApp) — с этой рекламы; #104 — нет
+ */
+export const ADS_AGENT_SOURCE_ID = 16;
+export function adsAgentSource() {
+  const FLAG = 'fix:ads-agent-1';
+  if (db.getSetting(FLAG)) return;
+  const agent = sourceById(ADS_AGENT_SOURCE_ID);
+  const agentOk = Boolean(agent && agent.kind === 'agent' && agent.costType === 'commission' && Number(agent.costValue) === 10);
+  let ads = sourceByCode('fbads');
+  if (!ads) {
+    const id = saveSource({
+      name: '📣 Реклама Facebook', kind: 'ads', code: 'fbads', channels: ['wa', 'fb', 'ig'], costType: 'none', costValue: 0,
+      badge: 'AD', color: '#4b7bec', active: true, agentSourceId: agentOk ? agent.id : null,
+      notes: 'Реклама «клик → WhatsApp» в Facebook и Instagram. Ведёт и оплачивает агент; компания платит ему комиссию с аренды. '
+        + 'Бот узнаёт клиента по карточке объявления в первом сообщении.'
+    });
+    try { placeSource(id, 20, 16); } catch { /* клетку выберут в «Маркетинге» */ }
+    ads = sourceById(id);
+  } else if (agentOk && !ads.agentSourceId) {
+    saveSource({ ...ads, agentSourceId: agent.id });
+  }
+  console.log(`One-off: ad source «${ads.code}» ${agentOk ? `linked to agent source #${ADS_AGENT_SOURCE_ID}` : 'created without an agent (agent source not found)'}`);
+  const r = db.getRequest(105);
+  const ok = r && r.channel === 'whatsapp' && !r.merged_into && String(r.created_at).startsWith('2026-12-18');
+  const owner = r?.source_ref ? sourceByCode(r.source_ref) : null;
+  if (ok && !(owner && (owner.kind === 'agent' || owner.kind === 'partner'))) {
+    // Заявка и следующие заявки того же чата без источника — с рекламы
+    const same = db.raw.prepare(`SELECT id FROM requests WHERE id >= ? AND merged_into IS NULL AND source_ref IS NULL
+      AND ((client_chat_id IS NOT NULL AND client_chat_id = ?) OR id = ?)`).all(r.id, r.client_chat_id, r.id).map((x) => x.id);
+    for (const id of same) db.raw.prepare('UPDATE requests SET source_ref = ? WHERE id = ?').run(ads.code, id);
+    db.raw.prepare('UPDATE requests SET source_ref = ? WHERE id = ?').run(ads.code, r.id);
+    const chat = chatForRequest(r);
+    if (chat) rememberChatAd(chat.chat_key, { app: 'Instagram', source: 'one-off' });
+    console.log(`One-off: request #105${same.length > 1 ? ` (+${same.length - 1})` : ''} marked as from the ad${chat ? ', chat too' : ''}`);
+  } else console.log('One-off: request #105 is not the 18.12 WhatsApp chat — not marked');
+  db.setSetting(FLAG, `done ${new Date().toISOString()}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
-  fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports];
+  fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

@@ -3024,6 +3024,13 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 }
 .bt-style select { width: 100%; max-width: 420px; min-height: 44px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-size: 15px; font-weight: 400; }
 .bt-sub { margin: 14px 0 6px; font-size: 14px; }
+.bp-log { margin: 0; padding-left: 18px; font-size: 13px; }
+.bp-log li { margin: 2px 0; overflow-wrap: anywhere; }
+.bp-num-wrap { overflow-x: auto; }
+.bp-num { border-collapse: collapse; font-size: 13px; width: 100%; }
+.bp-num th, .bp-num td { padding: 4px 6px; border-bottom: 1px solid var(--line, #e5e7eb); text-align: left; vertical-align: top; }
+.bp-num thead th { font-weight: 600; white-space: nowrap; }
+.bp-num tbody th { font-weight: 400; color: var(--muted); }
 .bt-rem { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 4px; font-size: 14px; }
 .bt-rem-sent { margin-top: 10px; font-size: 14px; }
 .bt-rem-sent summary { cursor: pointer; color: var(--muted); }
@@ -4540,7 +4547,15 @@ body.gm-incity .as-dockbar { display: none; }
 .rq-stag--agent { background: color-mix(in srgb, var(--tickets) 16%, transparent); color: var(--tickets); }
 .rq-sender--po { background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--warn); }
 .rq-stag--po { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.rq-stag--ad { background: color-mix(in srgb, #4b7bec 16%, transparent); color: #4b7bec; }
+.rq-stag--urgent { background: color-mix(in srgb, var(--rent) 18%, transparent); color: var(--rent); font-weight: 600; }
+.rq-stag--booking { background: color-mix(in srgb, var(--free) 16%, transparent); color: var(--free); font-weight: 600; }
+.rq-stag--bargain { background: color-mix(in srgb, var(--reserve) 18%, transparent); color: var(--reserve); }
+.rq-stag--question { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--muted); }
+.rq-sender--ad { border-left-color: #4b7bec; }
+.rq-sender--prio { border-left-color: var(--warn); }
 .bt-head__po { margin-top: 4px; padding: 4px 8px; border-radius: 8px; font-size: 13px; color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.bt-head__ad { margin-top: 4px; padding: 4px 8px; border-radius: 8px; font-size: 13px; color: #4b7bec; background: color-mix(in srgb, #4b7bec 10%, transparent); }
 .rq-sender--test { background: color-mix(in srgb, var(--warn) 12%, transparent); }
 .rq-stag--test { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
 .rqc.rqc--staff { border-left-style: dashed; border-left-color: var(--muted); }

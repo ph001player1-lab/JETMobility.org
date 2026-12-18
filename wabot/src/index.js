@@ -219,6 +219,23 @@ async function phoneOf(...jids) {
 
 /* ------------------------------------------------------- Сообщения */
 
+/**
+ * Карточка рекламы «клик → WhatsApp» (Facebook / Instagram) из первого сообщения клиента:
+ * какое объявление — номер, заголовок, площадка. Не реклама — null
+ */
+function adOf(ci) {
+  const ad = ci?.externalAdReply;
+  const conv = String(ci?.conversionSource || ci?.entryPointConversionSource || '');
+  const app = String(ci?.entryPointConversionApp || ad?.sourceApp || '');
+  const isAd = Boolean(ad && (ad.sourceType === 'ad' || ad.ctwaClid || ad.sourceId)) || /\bads?\b|ctwa/i.test(conv);
+  if (!isAd) return null;
+  const cut = (v, n) => String(v || '').trim().slice(0, n) || null;
+  return {
+    app: cut(app, 40), source: cut(conv, 40), adId: cut(ad?.sourceId, 64), title: cut(ad?.title, 200),
+    body: cut(ad?.body, 300), url: cut(ad?.sourceUrl, 400), sourceType: cut(ad?.sourceType, 20)
+  };
+}
+
 function textOf(content) {
   if (!content) return '';
   return content.conversation
@@ -356,8 +373,11 @@ async function handleMessage(msg, type) {
     name: msg.pushName || null, text: textOf(content).slice(0, 4000), media: MEDIA_NAMES[kind] || null,
     quotedId, quotedText: quoted ? textOf(quoted).slice(0, 300) : '',
     quotedPhoto: quoted ? getContentType(quoted) === 'imageMessage' : false,
-    quotedOwn: quotedId ? sentIds.has(quotedId) : false
+    quotedOwn: quotedId ? sentIds.has(quotedId) : false,
+    // Клиент пришёл с рекламы «клик → WhatsApp» (карточка объявления над первым сообщением)
+    ad: adOf(inner.contextInfo)
   };
+  if (message.ad) log(`${where(jid)}: message from an ad (${message.ad.app || message.ad.source || 'ad'}${message.ad.adId ? `, ad ${message.ad.adId}` : ''})`);
   enqueue(async () => {
     const answer = await botRequest('/internal/wabot/message', message);
     // Синие галочки — только если бот сам отвечает этому клиенту; иначе непрочитанное

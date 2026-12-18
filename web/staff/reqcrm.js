@@ -145,9 +145,23 @@
       return `<div class="rq-sender rq-sender--po">⚠ <b>${esc(t('rq.po.only'))}</b>${p.times ? ` · ${esc(t('rq.po.gone', { n: p.times }))}` : ''}${last ? ` · ${esc(last)}` : ''}</div>`;
     }
     const poTag = (r) => (r.prepayOnly ? `<span class="rq-stag rq-stag--po" title="${esc(t('rq.po.only'))}">⚠ ${esc(t('rq.po.tag'))}</span>` : '');
+    /** Все метки маленькой карточки после имени: предоплата, реклама, срочность */
+    const marksTag = (r) => `${poTag(r)}${adTag(r)}${prioTag(r)}`;
+
+    /** Срочность от бота: 🆘 действующая аренда, 🔥 готов к брони, 💸 торг, ❓ вопрос (только новые и в работе) */
+    const PRIO_ICON = { urgent: '🆘', booking: '🔥', bargain: '💸', question: '❓' };
+    function prioTag(r) {
+      if (!PRIO_ICON[r.priority] || ['won', 'lost', 'done'].includes(r.stage) || r.archived) return '';
+      return `<span class="rq-stag rq-stag--prio rq-stag--${r.priority}" title="${esc(t(`rq.prio.${r.priority}.hint`))}">${PRIO_ICON[r.priority]} ${esc(t(`rq.prio.${r.priority}`))}</span>`;
+    }
+    /** Клиент пришёл с рекламы «клик → WhatsApp» */
+    const adText = (r) => [t('rq.ad'), r.ad?.title, r.ad?.app].filter(Boolean).join(' · ');
+    const adTag = (r) => (r.ad ? `<span class="rq-stag rq-stag--ad" title="${esc(adText(r))}">📣 ${esc(t('rq.adTag'))}</span>` : '');
+    const adLine = (r) => (r.ad ? `<div class="rq-sender rq-sender--ad">📣 ${esc(adText(r))}</div>` : '');
+    const prioLine = (r) => (prioTag(r) ? `<div class="rq-sender rq-sender--prio">${PRIO_ICON[r.priority]} <b>${esc(t(`rq.prio.${r.priority}`))}</b> <span class="muted">— ${esc(t(`rq.prio.${r.priority}.hint`))}</span></div>` : '');
 
     /** Всё сделочное в карточку заявки (между данными заявки и «взять / комментарий») */
-    const cardBlock = (r) => `${senderLine(r)}${poLine(r)}${pipeline(r)}${dealBlock(r)}${buttons(r)}`;
+    const cardBlock = (r) => `${prioLine(r)}${senderLine(r)}${adLine(r)}${poLine(r)}${pipeline(r)}${dealBlock(r)}${buttons(r)}`;
 
     /* ---------------------------------------------------------- Доска */
 
@@ -167,7 +181,7 @@
       const wait = waitMin === null ? '' : waitMin >= 60 ? t('rq.hours', { n: Math.floor(waitMin / 60) }) : t('rq.minutes', { n: waitMin });
       return `<article class="rqc rqc--${r.stage}${r.mine ? ' rqc--mine' : ''}${r.sender === 'staff' ? ' rqc--staff' : ''}" data-rq-card="${r.id}"${r.actions?.move ? ' draggable="true"' : ''} tabindex="0">
           <div class="rqc__top"><b>#${r.id}</b> ${CH[r.channel] || ''}${siteTag(r, true)}${r.direct ? ` <span title="${esc(t('req.directBadge', { name: r.direct.by || '' }))}">📱</span>` : ''}${r.deal?.unlinked || r.deal?.asks?.length || r.deal?.cancelAsk || r.deal?.staleAsk ? ` <span class="rq-flag" title="${esc(t(r.deal.unlinked ? 'rq.unlinked' : r.deal.cancelAsk ? 'rq.cancelAsk' : r.deal.staleAsk ? 'rq.staleAsk' : 'rq.askWhy', { stage: stageName(r.stage), date: dm(r.deal.staleAsk?.from || '') }))}">⚠</span>` : ''}${r.stage === 'new' ? ` <span class="rqc__wait">⏱ ${esc(wait)}</span>` : ''}</div>
-          <div class="rqc__who">${esc(r.clientName || '—')}${r.clientUsername ? ` <span class="muted">@${esc(r.clientUsername)}</span>` : ''} ${senderTag(r)}${poTag(r)}</div>
+          <div class="rqc__who">${esc(r.clientName || '—')}${r.clientUsername ? ` <span class="muted">@${esc(r.clientUsername)}</span>` : ''} ${senderTag(r)}${marksTag(r)}</div>
           ${what ? `<div class="rqc__what">${esc(what)}</div>` : ''}
           ${extraLines(r, 'rqc__by')}
           ${r.takenBy ? `<div class="rqc__by muted">👤 ${esc(r.takenBy)}</div>` : ''}
@@ -318,7 +332,7 @@
       const h = heat(r);
       const what = whatOf(r);
       return `<article class="mcrm-c${h === 'now' ? ' mcrm-c--red' : h === 'stuck' ? ' mcrm-c--amber' : ''}${r.sender === 'staff' ? ' mcrm-c--staff' : ''}" data-rq-card="${r.id}" tabindex="0">
-          <div class="mcrm-c__top"><b>#${r.id}</b> <span>${CH[r.channel] || ''}${siteTag(r, false)}</span><span class="mcrm-c__who">${esc(r.clientName || '—')}</span>${senderTag(r)}${poTag(r)}${withStage ? smallPill(r) : ''}${mark(r)}</div>
+          <div class="mcrm-c__top"><b>#${r.id}</b> <span>${CH[r.channel] || ''}${siteTag(r, false)}</span><span class="mcrm-c__who">${esc(r.clientName || '—')}</span>${senderTag(r)}${marksTag(r)}${withStage ? smallPill(r) : ''}${mark(r)}</div>
           ${what ? `<div class="mcrm-c__what">${esc(what)}${r.deal?.booking?.prepaid ? ` · <span class="muted">${esc(t('rq.prepaid', { sum: ctx.money(r.deal.booking.prepaid) }))}</span>` : ''}</div>` : ''}
           ${extraLines(r, 'mcrm-c__by')}
           ${r.takenBy ? `<div class="mcrm-c__by muted">👤 ${esc(r.takenBy)}${r.direct ? ' · 📱' : ''}</div>` : ''}
@@ -377,9 +391,14 @@
      */
     function order(task) {
       const act = task ? taskMove : activity;
-      if (st.sort === 'fresh') return (a, b) => act(b) - act(a) || b.id - a.id;
-      return (a, b) => b.id - a.id;
+      const by = st.sort === 'fresh' ? (a, b) => act(b) - act(a) || b.id - a.id : (a, b) => b.id - a.id;
+      if (task) return by;
+      // «Новые»: сначала срочные — 🆘 текущая аренда, 🔥 готов к брони, 💸 торг, ❓ вопрос;
+      // внутри одной срочности — выбранный порядок
+      return (a, b) => (a.stage === 'new' && b.stage === 'new' ? prioRank(a) - prioRank(b) : 0) || by(a, b);
     }
+    const PRIO_ORDER = ['urgent', 'booking', 'bargain', 'question'];
+    const prioRank = (r) => { const i = PRIO_ORDER.indexOf(r.priority); return i < 0 ? PRIO_ORDER.length : i; };
 
     const lower = (v) => String(v || '').toLocaleLowerCase();
     const words = () => lower(st.q).split(/\s+/).filter(Boolean);

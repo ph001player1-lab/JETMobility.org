@@ -30,7 +30,7 @@ import * as db from './db.js';
 import { config } from './config.js';
 import { HttpError, sendJson, readJson, rateLimiter } from './http.js';
 import { can, isExternal } from './roles.js';
-import { sourceById, sourceByCode, sourceLinks, allSources } from './marketing.js';
+import { sourceById, sourceLinks, allSources, agentCodes, creditedSource } from './marketing.js';
 import { requestRentals } from './crm.js';
 import { agentsOfSource, allStaff, staffById } from './access.js';
 import { publishRequest, addTakenListener } from './staff.js';
@@ -52,7 +52,7 @@ const MAX_RENTAL_DAYS = 365;
 const requestLimiter = rateLimiter(60 * 60 * 1000, 30);
 
 const q = {
-  requests: db.raw.prepare(`SELECT * FROM requests WHERE source_ref = ? AND (kind IS NULL OR kind != 'question') AND merged_into IS NULL
+  requests: db.raw.prepare(`SELECT * FROM requests WHERE source_ref IN (SELECT value FROM json_each(?)) AND (kind IS NULL OR kind != 'question') AND merged_into IS NULL
     ORDER BY id DESC LIMIT 500`),
   accruals: db.raw.prepare('SELECT * FROM agent_commissions WHERE source_id = ? ORDER BY date_to DESC, accrued_at DESC'),
   accrue: db.raw.prepare(`INSERT OR IGNORE INTO agent_commissions (key, source_id, request_id, model, plates, date_from, date_to, sum, percent, amount, accrued_at)
@@ -65,7 +65,7 @@ const q = {
   visits: db.raw.prepare('SELECT COALESCE(SUM(n), 0) n FROM marketing_visits WHERE code = ? AND day >= ?'),
   // Для Маркетолога: агенты-люди за период
   visitsBetween: db.raw.prepare('SELECT COALESCE(SUM(n), 0) n FROM marketing_visits WHERE code = ? AND day >= ? AND day <= ?'),
-  leadsBetween: db.raw.prepare(`SELECT COUNT(*) n FROM requests WHERE source_ref = ? AND (kind IS NULL OR kind != 'question') AND merged_into IS NULL
+  leadsBetween: db.raw.prepare(`SELECT COUNT(*) n FROM requests WHERE source_ref IN (SELECT value FROM json_each(?)) AND (kind IS NULL OR kind != 'question') AND merged_into IS NULL
     AND created_at >= ? AND created_at < ?`),
   accruedBetween: db.raw.prepare('SELECT COALESCE(SUM(amount), 0) n FROM agent_commissions WHERE source_id = ? AND accrued_at >= ? AND accrued_at < ?'),
   lastActive: db.raw.prepare('SELECT MAX(day) d FROM staff_activity WHERE email = ?'),
@@ -175,7 +175,8 @@ export async function notifyAgent(agent, build) {
 
 /** Заявку агента взяли в работу (Telegram-кнопка, «+» в WhatsApp-группе) */
 addTakenListener(async (request) => {
-  const source = request.source_ref ? sourceByCode(request.source_ref) : null;
+  // С рекламы агента — тоже агенту
+  const source = request.source_ref ? creditedSource(request.source_ref) : null;
   if (!source) return;
   const client = escapeHtml(request.client_name || '—');
   await notifyAgents(source.id, (lang) => ({
@@ -211,13 +212,14 @@ export function accrueCommissions(now = Date.now()) {
 
 async function doAccrue(now) {
   // «Своя цена» бывает и у агента с 0 %: его доля — цена выше прайса
-  const sources = allSources().filter((s) => percentOf(s) > 0 || s.ownPrice !== false);
+  // Реклама агента считается в его комиссию (её заявки — в его списке), отдельно не начисляем
+  const sources = allSources().filter((s) => !s.agentSourceId && (percentOf(s) > 0 || s.ownPrice !== false));
   if (!sources.length) return 0;
   const rentals = await requestRentals(now);
   const silent = db.getSetting('agent_commissions_init') !== '1';
   const fresh = new Map();
   for (const s of sources) {
-    for (const r of q.requests.all(s.code)) {
+    for (const r of q.requests.all(agentCodes(s.code))) {
       for (const rental of rentals.get(r.id)?.rentals || []) {
         // Комиссия — только с суммы аренды: доставка, топливо, ремонт и другие доп. услуги не в счёт
         if (!rental.ended || rental.rent <= 0) continue;
@@ -320,7 +322,7 @@ export function outsideAgents({ from, to }, now = Date.now()) {
       daysAway: lastSeen ? Math.max(0, Math.round((Date.parse(new Date(now + 7 * 3600000).toISOString().slice(0, 10)) - Date.parse(lastSeen)) / DAY_MS)) : null,
       source: s ? s.name : null,
       visits: s ? q.visitsBetween.get(s.code, fromDay, toDay).n : 0,
-      leads: s ? q.leadsBetween.get(s.code, fromIso, toIso).n : 0,
+      leads: s ? q.leadsBetween.get(agentCodes(s.code), fromIso, toIso).n : 0,
       commission: s ? round(q.accruedBetween.get(s.id, fromIso, toIso).n) : 0,
       balance: s ? balanceOf(s.id).balance : 0
     };
@@ -372,7 +374,7 @@ export async function agentCabinetData(staff, url) {
   const accruedKeys = new Set(accruals.map((a) => a.key));
   const percent = percentOf(s);
   let pending = 0;
-  const requests = q.requests.all(s.code).map((r) => {
+  const requests = q.requests.all(agentCodes(s.code)).map((r) => {
     const x = rentals.get(r.id) || { booked: false, rentals: [] };
     const list = x.rentals.map((rental) => {
       const done = accruedKeys.has(`${s.id}|${rental.key}`);
@@ -456,7 +458,7 @@ export async function agentRequest(staff, req, res, url) {
 /* ------------------------------------------- Агент вне офиса: свои клиенты, бронь */
 
 const qa = {
-  openOfSource: db.raw.prepare(`SELECT * FROM requests WHERE source_ref = ? AND status IN ('new', 'taken') AND merged_into IS NULL
+  openOfSource: db.raw.prepare(`SELECT * FROM requests WHERE source_ref IN (SELECT value FROM json_each(?)) AND status IN ('new', 'taken') AND merged_into IS NULL
     AND (kind IS NULL OR kind != 'question') ORDER BY id DESC LIMIT 200`)
 };
 
@@ -470,7 +472,7 @@ export function agentBookingRequest(staff, b) {
   const s = staff?.sourceId ? sourceById(staff.sourceId) : null;
   if (!s) return null;
   const t = tail9(b.clientPhone);
-  const open = t ? qa.openOfSource.all(s.code).find((r) => tail9(r.client_phone) === t) : null;
+  const open = t ? qa.openOfSource.all(agentCodes(s.code)).find((r) => tail9(r.client_phone) === t) : null;
   if (open) {
     if (open.status === 'new') db.takeRequest(open.id, `portal:${staff.email}`, staff.name || staff.email);
     return { id: open.id, made: false };

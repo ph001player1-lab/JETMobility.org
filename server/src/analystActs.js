@@ -24,6 +24,7 @@
  * ============================================================================
  */
 import * as db from './db.js';
+import { agentCodes } from './marketing.js';
 import { nowIso, DAY_MS } from './util.js';
 import { HttpError } from './http.js';
 import { getVehicle, vehicleByPlate, setRepair, restoreRepair, catalogMap } from './fleetStore.js';
@@ -57,7 +58,7 @@ const q = () => Q || (Q = {
     WHERE m.id IN (SELECT message_id FROM wa_message_plates WHERE plate = ? OR plate = ?) AND m.status != 'ignored'
       AND m.ts > ? AND instr(COALESCE(m.text, ''), '[portal ') = 0 ORDER BY m.ts DESC LIMIT 20`),
   agentReqs: db.raw.prepare(`SELECT id, source_ref, model, date_from, date_to, client_phone, created_at FROM requests
-    WHERE source_ref = ? AND created_at >= ? AND merged_into IS NULL ORDER BY id DESC LIMIT 50`),
+    WHERE source_ref IN (SELECT value FROM json_each(?)) AND created_at >= ? AND merged_into IS NULL ORDER BY id DESC LIMIT 50`),
   markByRef: db.raw.prepare('SELECT * FROM agent_marks WHERE ref = ?')
 });
 
@@ -256,7 +257,7 @@ export async function agentProposals(now, props, hyps) {
     }
     const since = new Date(Date.parse(m.report_at || nowIso()) - 30 * DAY_MS).toISOString();
     for (const a of agents) {
-      const hit = q().agentReqs.all(a.sourceCode, since).find((r) => (r.date_from && m.date_from && r.date_from.slice(0, 10) === String(m.date_from).slice(0, 10))
+      const hit = q().agentReqs.all(agentCodes(a.sourceCode), since).find((r) => (r.date_from && m.date_from && r.date_from.slice(0, 10) === String(m.date_from).slice(0, 10))
         && (!m.model || !r.model || String(r.model).toLowerCase() === String(m.model).toLowerCase()));
       if (hit) add(a, `request:${hit.id}`);
     }

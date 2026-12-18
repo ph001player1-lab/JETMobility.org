@@ -89,8 +89,8 @@ export function createRequest(data) {
     INSERT INTO requests
       (created_at, channel, client_chat_id, client_name, client_phone, vehicle_type, date_from, date_to, comment,
        model, estimate_thb, free_units, lang, source_ref, site_host, heard_from, kind, client_username, handover, handover_time, client_stay,
-       sender, sender_note)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       sender, sender_note, priority)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     nowIso(),
     data.channel,
@@ -117,9 +117,29 @@ export function createRequest(data) {
     data.stay ? String(data.stay).trim().slice(0, 200) || null : null,
     // Написал сотрудник или агент (staffSender.js); клиент — NULL
     ['staff', 'agent'].includes(data.sender) ? data.sender : null,
-    data.senderNote ? String(data.senderNote).slice(0, 120) : null
+    data.senderNote ? String(data.senderNote).slice(0, 120) : null,
+    // Срочность от бота: 🆘 действующая аренда, 🔥 готов к брони, 💸 торг, ❓ вопрос
+    REQUEST_PRIORITIES.includes(data.priority) ? data.priority : null
   );
   return getRequest(Number(result.lastInsertRowid));
+}
+
+/** Срочность заявки: urgent (действующая аренда) → booking (готов к брони) → bargain (торг) → question */
+export const REQUEST_PRIORITIES = ['urgent', 'booking', 'bargain', 'question'];
+
+// Какая отметка какую заменяет: 🆘 — любую; 💸 торг — бронь и вопрос (пометка «торг» остаётся и после
+// подтверждения брони); 🔥 бронь — вопрос. Порядок в списке «Новые» — REQUEST_PRIORITIES
+const OVERRIDES = ['urgent', 'bargain', 'booking', 'question'];
+
+/** Поставить срочность (важнее — заменяет: вопрос стал бронью, клиент торгуется; иначе — не трогает) */
+export function raiseRequestPriority(id, priority) {
+  if (!REQUEST_PRIORITIES.includes(priority)) return false;
+  const r = db.prepare('SELECT priority FROM requests WHERE id = ?').get(Number(id) || 0);
+  if (!r) return false;
+  const rank = (p) => (p ? OVERRIDES.indexOf(p) : 99);
+  if (rank(priority) >= rank(r.priority)) return false;
+  db.prepare('UPDATE requests SET priority = ? WHERE id = ?').run(priority, Number(id));
+  return true;
 }
 
 export function getRequest(id) {

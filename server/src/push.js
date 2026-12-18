@@ -31,7 +31,7 @@
 import crypto from 'node:crypto';
 import { config } from './config.js';
 import * as db from './db.js';
-import { nowIso, workingMinutes } from './util.js';
+import { nowIso, workingMinutes, offHoursSince } from './util.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can, roleOf } from './roles.js';
 import { findStaff } from './staffUsers.js';
@@ -64,7 +64,7 @@ const q = {
   sent: db.raw.prepare('SELECT at FROM push_sent WHERE key = ?'),
   mark: db.raw.prepare('INSERT INTO push_sent (key, at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET at = excluded.at'),
   prune: db.raw.prepare('DELETE FROM push_sent WHERE at < ?'),
-  newRequests: db.raw.prepare(`SELECT id, created_at, channel, kind, model, vehicle_type, date_from, date_to, client_name
+  newRequests: db.raw.prepare(`SELECT id, created_at, channel, kind, priority, model, vehicle_type, date_from, date_to, client_name
     FROM requests WHERE status = 'new' AND archived_at IS NULL AND channel != 'test' AND created_at >= ? ORDER BY id`),
   newCount: db.raw.prepare(`SELECT COUNT(*) n FROM requests WHERE status = 'new' AND archived_at IS NULL AND channel != 'test'`),
   maxMsg: db.raw.prepare('SELECT COALESCE(MAX(id), 0) id FROM bot_messages'),
@@ -279,8 +279,11 @@ export async function scan(now = Date.now()) {
     // 1) новые заявки
     for (const r of q.newRequests.all(new Date(now - LATE_WINDOW_MS).toISOString())) {
       if (!wasSent(`rq:${r.id}`)) {
+        // ❓ Вопрос, пришедший ночью, — не будим: пуш утром, в 10:00 (🆘 🔥 💸 — сразу)
+        const nightQuestion = (r.priority ? r.priority === 'question' : r.kind === 'question') && offHoursSince(Date.parse(r.created_at)) != null;
+        if (nightQuestion && offHoursSince(now) != null) continue;
         // Старые (сервер был выключен) — не присылаем, только отмечаем
-        if (now - Date.parse(r.created_at) > NEW_REQUEST_FRESH_MS) { markSent(`rq:${r.id}`); continue; }
+        if (!nightQuestion && now - Date.parse(r.created_at) > NEW_REQUEST_FRESH_MS) { markSent(`rq:${r.id}`); continue; }
         markSent(`rq:${r.id}`);
         for (const email of who.managers) await sendTo(email, (lang) => requestPayload(r, lang));
       }

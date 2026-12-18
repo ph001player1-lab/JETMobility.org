@@ -45,6 +45,8 @@ const COST_TYPES = ['none', 'budget', 'commission'];
 export const REF_DAYS = [0, 30, 60, 90, 180, 365];
 // Агент и партнёр важнее рекламы и соцсетей: их клиент остаётся за ними
 const isAgentKind = (kind) => kind === 'agent' || kind === 'partner';
+// Реклама, которую ведёт агент (источник привязан к агенту), — тоже его клиент: сайт её не перебивает
+const isAgentLike = (s) => Boolean(s) && (isAgentKind(s.kind) || Boolean(s.agentSourceId));
 
 const q = {
   all: db.raw.prepare('SELECT * FROM marketing_sources ORDER BY id'),
@@ -52,12 +54,25 @@ const q = {
   byCode: db.raw.prepare('SELECT * FROM marketing_sources WHERE code = ?'),
   setRequestHeard: db.raw.prepare('UPDATE requests SET source_ref = COALESCE(source_ref, ?), heard_from = COALESCE(heard_from, ?) WHERE id = ?'),
   insert: db.raw.prepare(`INSERT INTO marketing_sources (name, kind, code, host, contact, channels, cost_type, cost_value, badge, color, notes, col, row, active,
-    own_price, can_advance, payout_to, created_at, updated_at)
+    own_price, can_advance, payout_to, agent_source_id, created_at, updated_at)
     VALUES (@name, @kind, @code, @host, @contact, @channels, @cost_type, @cost_value, @badge, @color, @notes, @col, @row, @active,
-    @own_price, @can_advance, @payout_to, @at, @at)`),
+    @own_price, @can_advance, @payout_to, @agent_source_id, @at, @at)`),
   update: db.raw.prepare(`UPDATE marketing_sources SET name = @name, kind = @kind, code = @code, host = @host, contact = @contact, channels = @channels,
     cost_type = @cost_type, cost_value = @cost_value, badge = @badge, color = @color, notes = @notes, active = @active,
-    own_price = @own_price, can_advance = @can_advance, payout_to = @payout_to, updated_at = @at WHERE id = @id`),
+    own_price = @own_price, can_advance = @can_advance, payout_to = @payout_to, agent_source_id = @agent_source_id, updated_at = @at WHERE id = @id`),
+  // Источники, привязанные к агенту (его реклама): их заявки — тоже его
+  linked: db.raw.prepare('SELECT code FROM marketing_sources WHERE agent_source_id = (SELECT id FROM marketing_sources WHERE code = ?)'),
+  linkedTo: db.raw.prepare('SELECT * FROM marketing_sources WHERE agent_source_id = ? ORDER BY id'),
+  unlink: db.raw.prepare('UPDATE marketing_sources SET agent_source_id = NULL WHERE agent_source_id = ?'),
+  // Объявление, с которого клиент написал в WhatsApp (карточка «Реклама в Instagram/Facebook» в первом сообщении)
+  chatAd: db.raw.prepare('SELECT * FROM chat_ads WHERE chat_key = ?'),
+  setChatAd: db.raw.prepare(`INSERT INTO chat_ads (chat_key, app, source, ad_id, title, body, url, first_at, at, n)
+    VALUES (@chat_key, @app, @source, @ad_id, @title, @body, @url, @at, @at, 1)
+    ON CONFLICT(chat_key) DO UPDATE SET app = COALESCE(excluded.app, app), source = COALESCE(excluded.source, source),
+      ad_id = COALESCE(excluded.ad_id, ad_id), title = COALESCE(excluded.title, title), body = COALESCE(excluded.body, body),
+      url = COALESCE(excluded.url, url), at = excluded.at, n = n + 1`),
+  adStats: db.raw.prepare(`SELECT a.ad_id, MAX(a.title) title, MAX(a.app) app, COUNT(*) chats, MIN(a.first_at) first_at, MAX(a.at) last_at
+    FROM chat_ads a JOIN chat_refs r ON r.chat_key = a.chat_key AND r.code = ? WHERE a.first_at >= ? AND a.first_at <= ? GROUP BY a.ad_id ORDER BY chats DESC LIMIT 20`),
   payoutTo: db.raw.prepare('UPDATE marketing_sources SET payout_to = ?, updated_at = ? WHERE id = ?'),
   place: db.raw.prepare('UPDATE marketing_sources SET col = ?, row = ?, updated_at = ? WHERE id = ?'),
   remove: db.raw.prepare('DELETE FROM marketing_sources WHERE id = ?'),
@@ -120,7 +135,9 @@ const rowOf = (r) => r && {
   costType: r.cost_type, costValue: r.cost_value || 0, badge: r.badge || '', color: r.color || '', notes: r.notes || '',
   col: r.col, row: r.row, active: Boolean(r.active),
   // Агент: «Своя цена» брони, аванс комиссии до конца аренды, куда переводить комиссию
-  ownPrice: r.own_price !== 0, canAdvance: r.can_advance !== 0, payoutTo: r.payout_to || ''
+  ownPrice: r.own_price !== 0, canAdvance: r.can_advance !== 0, payoutTo: r.payout_to || '',
+  // Реклама, которую ведёт агент: заявки и комиссия — его (решение владельца 18.12)
+  agentSourceId: r.agent_source_id || null
 };
 
 export const sourceByCode = (code) => rowOf(q.byCode.get(String(code || '').toLowerCase()));
@@ -129,6 +146,25 @@ export const allSources = () => q.all.all().map(rowOf);
 /** Ссылки источника: сайт, Telegram-бот, WhatsApp (для кабинета агента) */
 export const sourceLinks = (s) => linksOf(s, marketingSettings());
 const validCode = (code) => /^[a-z0-9_-]{3,24}$/.test(code);
+
+/**
+ * Коды заявок агента: его собственный и источников, привязанных к нему (его реклама) — JSON-массив
+ * для «source_ref IN (SELECT value FROM json_each(?))»: кабинет, комиссия, свои клиенты
+ */
+export function agentCodes(code) {
+  const own = String(code || '').toLowerCase();
+  return JSON.stringify([own, ...q.linked.all(own).map((r) => r.code)]);
+}
+
+/** Источник, которому засчитывается заявка: привязанный к агенту — агент, иначе он сам */
+export function creditedSource(code) {
+  const s = sourceByCode(code);
+  if (!s?.agentSourceId) return s;
+  return sourceById(s.agentSourceId) || s;
+}
+
+/** Источники, привязанные к агенту (его реклама) — для кабинета и карточки агента */
+export const linkedSources = (agentSourceId) => q.linkedTo.all(Number(agentSourceId) || 0).map(rowOf);
 
 /* --------------------------------------------------------------- Настройки */
 
@@ -207,6 +243,13 @@ export function saveSource(input) {
   const taken = q.byCode.get(code);
   if (taken && taken.id !== old?.id) throw new MarketingError('code_taken');
   const costType = COST_TYPES.includes(input.costType) ? input.costType : 'none';
+  // «Агент» у рекламы: её ведёт агент — заявки и комиссия ему (только агент или партнёр, не сам источник)
+  let agentSourceId = input.agentSourceId === undefined ? old?.agentSourceId || null : Number(input.agentSourceId) || null;
+  if (kind !== 'ads') agentSourceId = null;
+  if (agentSourceId) {
+    const agent = sourceById(agentSourceId);
+    if (!agent || !isAgentKind(agent.kind) || agent.id === old?.id) throw new MarketingError('bad_agent');
+  }
   const costValue = Math.max(0, Math.min(costType === 'commission' ? 100 : 1e9, Number(input.costValue) || 0));
   const row = {
     name, kind, code,
@@ -221,6 +264,7 @@ export function saveSource(input) {
     own_price: (input.ownPrice ?? old?.ownPrice ?? true) === false ? 0 : 1,
     can_advance: (input.canAdvance ?? old?.canAdvance ?? true) === false ? 0 : 1,
     payout_to: (input.payoutTo === undefined ? old?.payoutTo : String(input.payoutTo || '').trim().slice(0, 300)) || null,
+    agent_source_id: agentSourceId,
     at: new Date().toISOString()
   };
   let id = old?.id;
@@ -246,6 +290,8 @@ export function placeSource(id, col, row) {
 
 export function deleteSource(id) {
   if (!q.byId.get(Number(id))) throw new MarketingError('not_found');
+  // Агента удалили — его реклама остаётся, но уже ничья
+  q.unlink.run(Number(id));
   q.remove.run(Number(id));
 }
 
@@ -294,15 +340,66 @@ const fresh = (at) => {
   return !days || Date.now() - Date.parse(at) <= days * DAY_MS;
 };
 
-/** Записать источник чата: код (агент не перебивается рекламой) или ответ «откуда узнали» с «~» */
-function setChatSource(chatKey, value) {
+/**
+ * Записать источник чата: код (агент не перебивается рекламой) или ответ «откуда узнали» с «~».
+ * weak — реклама из карточки объявления: клиента другого агента не забирает никогда
+ */
+function setChatSource(chatKey, value, { weak = false } = {}) {
   const cur = q.chatRef.get(chatKey);
   if (cur && fresh(cur.at) && !value.startsWith('~')) {
     const old = sourceByCode(cur.code);
     const next = sourceByCode(value);
-    if (old && isAgentKind(old.kind) && next && !isAgentKind(next.kind)) return;
+    if (isAgentLike(old) && next && !isAgentLike(next)) return;
+    if (weak && isAgentLike(old) && old.code !== value) return;
   }
   q.setChatRef.run(chatKey, value, new Date().toISOString());
+}
+
+/* ------------------------------------------- Реклама «клик → WhatsApp» */
+
+const cut = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n) || null;
+const appName = (ad) => {
+  const v = `${ad?.app || ''} ${ad?.url || ''} ${ad?.source || ''}`.toLowerCase();
+  return /instagram/.test(v) ? 'Instagram' : /facebook|fb\.|\bfb\b/.test(v) ? 'Facebook' : null;
+};
+
+/**
+ * Рекламный источник для объявления: тот, в заметках которого есть номер объявления, иначе
+ * первый включённый «Реклама» с каналом WhatsApp (сейчас один — «📣 Реклама Facebook»)
+ */
+export function adSourceFor(ad) {
+  const list = q.all.all().map(rowOf).filter((s) => s.active && s.kind === 'ads');
+  const id = String(ad?.adId || '');
+  return (id && list.find((s) => s.notes.includes(id))) || list.find((s) => s.channels.includes('wa')) || null;
+}
+
+/**
+ * Клиент написал в WhatsApp с рекламы (карточка объявления в первом сообщении): запомнить
+ * объявление для чата и поставить источник — рекламный, если клиент ещё не чей-то агентский
+ */
+export function rememberChatAd(chatKey, ad) {
+  if (!chatKey || !ad || typeof ad !== 'object') return null;
+  const at = new Date().toISOString();
+  q.setChatAd.run({
+    chat_key: chatKey, app: cut(appName(ad) || ad.app, 40), source: cut(ad.source, 40), ad_id: cut(ad.adId, 64),
+    title: cut(ad.title, 200), body: cut(ad.body, 300), url: cut(ad.url, 400), at
+  });
+  const s = adSourceFor(ad);
+  if (s) setChatSource(chatKey, s.code, { weak: true });
+  return s ? s.code : null;
+}
+
+/** Объявление чата для портала: «📣 Реклама · заголовок · Instagram» */
+export function adOfChat(chatKey) {
+  const r = chatKey ? q.chatAd.get(chatKey) : null;
+  return r ? { app: r.app || null, title: r.title || null, adId: r.ad_id || null, url: r.url || null, at: r.first_at } : null;
+}
+
+/** Объявления рекламного источника за период: сколько чатов начато с каждого (карточка в «Маркетинге») */
+export function adStatsOf(code, fromIso, toIso) {
+  return q.adStats.all(String(code || ''), fromIso, toIso).map((r) => ({
+    adId: r.ad_id || null, title: r.title || null, app: r.app || null, chats: r.chats, firstAt: r.first_at, lastAt: r.last_at
+  }));
 }
 
 /**
@@ -383,7 +480,8 @@ export function resolveHeard(key, typed = '') {
   if (key.startsWith('@') && sourceByCode(key.slice(1))) return { code: key.slice(1), text: null };
   if (key === 'maps') return { code: first((s) => s.kind === 'maps'), text: 'Google Карты' };
   if (key === 'site') return { code: first((s) => s.kind === 'site' && s.host === settings.siteHost) || first((s) => s.kind === 'site'), text: 'сайт' };
-  if (key === 'ads') return { code: first((s) => s.kind === 'ads'), text: 'реклама' };
+  // Рекламу, которую ведёт агент, ответом «Реклама» не засчитываем: агенту — только по метке объявления
+  if (key === 'ads') return { code: first((s) => s.kind === 'ads' && !s.agentSourceId), text: 'реклама' };
   if (key === 'friends') return { code: first((s) => s.kind === 'word'), text: 'друзья, знакомые' };
   if (key === 'repeat') return { code: null, text: 'уже брал(а) у нас' };
   if (key === 'agent') {
@@ -565,6 +663,9 @@ export async function marketingReport(period = 'month', now = Date.now()) {
     if (s.costType === 'budget') p.cost = (s.costValue * range.days) / 30;
     // Комиссия агента — % только от аренды (доставка, топливо и другие доп. услуги не в счёт)
     if (s.costType === 'commission') p.cost = (p.rent * s.costValue) / 100;
+    // Реклама агента: компания платит только его комиссию с аренды (рекламу оплачивает агент)
+    const agent = s.agentSourceId ? sources.find((a) => a.id === s.agentSourceId) : null;
+    if (agent) p.cost = agent.costType === 'commission' ? (p.rent * agent.costValue) / 100 : 0;
     const round = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'number' ? Math.round(v) : v]));
     return {
       ...s,
@@ -575,7 +676,10 @@ export async function marketingReport(period = 'month', now = Date.now()) {
       // «Здоровье» — доля заявок с ответом за 7 дней; «уровень» — по продажам за 90 дней
       health: x.week.leads ? Math.round((x.week.answered / x.week.leads) * 100) : null,
       level: 1 + Math.floor(Math.log2(1 + x.sales90)),
-      manual: man ? { leads: man.leads, paid: man.paid, revenue: man.revenue } : null
+      manual: man ? { leads: man.leads, paid: man.paid, revenue: man.revenue } : null,
+      agentName: agent ? agent.name : null,
+      // Реклама: с каких объявлений клиенты начали переписку в WhatsApp
+      ads: s.kind === 'ads' ? adStatsOf(s.code, new Date(range.from).toISOString(), new Date(range.to).toISOString()) : null
     };
   });
   const totals = zero();

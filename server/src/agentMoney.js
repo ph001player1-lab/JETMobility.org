@@ -15,13 +15,14 @@
  */
 
 import * as db from './db.js';
+import { agentCodes } from './marketing.js';
 import { todayIso } from './dates.js';
 
 const DAY_MS = 86400000;
 const round = (n) => Math.round(Number(n) || 0);
 
 const q = {
-  requests: db.raw.prepare(`SELECT id FROM requests WHERE source_ref = ? AND (kind IS NULL OR kind != 'question') AND merged_into IS NULL
+  requests: db.raw.prepare(`SELECT id FROM requests WHERE source_ref IN (SELECT value FROM json_each(?)) AND (kind IS NULL OR kind != 'question') AND merged_into IS NULL
     ORDER BY id DESC LIMIT 500`),
   accruals: db.raw.prepare('SELECT * FROM agent_commissions WHERE source_id = ? ORDER BY date_to DESC, accrued_at DESC'),
   payouts: db.raw.prepare('SELECT * FROM agent_payouts WHERE source_id = ? ORDER BY paid_on DESC, id DESC'),
@@ -113,7 +114,7 @@ export function expectedOf(s, rentals, today = todayIso()) {
   const items = [];
   const ended = new Set();
   const withRental = new Set();
-  for (const r of q.requests.all(s.code)) {
+  for (const r of q.requests.all(agentCodes(s.code))) {
     for (const rental of rentals.get(r.id)?.rentals || []) {
       const key = rental.opId ? `op:${rental.opId}` : `${s.id}|${rental.key}`;
       if (rental.opId) withRental.add(rental.opId);

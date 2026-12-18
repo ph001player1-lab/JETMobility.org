@@ -34,7 +34,8 @@ import { aiTurn, aiWanted, validDates, aiLeads, aiLeadTurn } from './botAi.js';
 import { clientBookings, aiAccess, requestOfChat } from './aiClientData.js';
 import { modelPhoto, moreModelPhotos, modelInfo } from './botCards.js';
 import { offHoursSince } from './util.js';
-import { placeBooking, questionToOpen, mediaToOpen, openRequestOf, sameBooking, bookingLine, siteMessengerNote, siteDeliveryTime } from './requestMerge.js';
+import { placeBooking, questionToOpen, mediaToOpen, openRequestOf, sameBooking, bookingLine, siteMessengerNote, siteDeliveryTime, botNote } from './requestMerge.js';
+import { handoffGate, handoffAnswer, priorityOf, logHandoff, logUnknown, linkUnknown, noteWithQuestions, unknownFor, questionsLine, pendingOf, setPending, clearPending, asksHuman, HANDOFF_REASONS } from './botHandoff.js';
 import { draftCodeIn, draftByCode, claimDraft } from './siteDrafts.js';
 import { g } from './groupTexts.js';
 import { markStage } from './dialogs.js';
@@ -542,7 +543,8 @@ async function confirmChoice(chat, lang, value, { button = false } = {}) {
   if (value === 'edit') return editRequest(chat, lang, session);
   if (value === 'manager') {
     const line = bookingLine({ model: session.model, vehicle_type: session.vehicleType, date_from: session.dateFrom, date_to: session.dateTo, estimate_thb: session.estimateThb });
-    return handOver(chat, lang, '', g('merge.confirmManager', { line }), { ...session, step: 'ai', openId: null });
+    logHandoff(chat.key, 'client_asked', 'now');
+    return handOver(chat, lang, '', g('merge.confirmManager', { line }), { ...session, step: 'ai', openId: null }, { priority: 'booking' });
   }
   const mode = session.openId && value === 'replace' ? 'replace' : session.openId && value === 'another' ? 'another' : 'auto';
   const phone = session.confirmPhone ?? chat.phone ?? null;
@@ -601,7 +603,10 @@ async function finishRequest(chat, lang, session, phone, name = chat.name, mode 
       sourceRef: chatRefOf(chat.key) || session.heardCode || null,
       heardFrom: session.heardText || null,
       handover: session.handover || null,
-      handoverTime: session.handoverTime || null
+      handoverTime: session.handoverTime || null,
+      // Чего бот не знал — менеджеру в заявке; срочность: 🔥 готов бронировать
+      comment: questionsLine(unknownFor(chat.key)),
+      priority: 'booking'
     }, { mode });
   } catch (err) {
     // Не записали — подтверждение остаётся, клиент может нажать ещё раз
@@ -609,6 +614,12 @@ async function finishRequest(chat, lang, session, phone, name = chat.name, mode 
     throw err;
   }
   const { request, how, post } = placed;
+  db.raiseRequestPriority(request.id, 'booking');
+  if (how !== 'new' && how !== 'another') {
+    const line = questionsLine(unknownFor(chat.key));
+    if (line) botNote(request.id, line);
+  }
+  linkUnknown(chat.key, request.id);
   markStage(chat.key, 'request');
   db.clearSession(chat.key);
 
@@ -694,8 +705,11 @@ async function bookFromSite(chat, code) {
     stay: d.stay || null,
     comment: d.message || null,
     handover: d.handover || null,
-    handoverTime: d.handoverTime || null
+    handoverTime: d.handoverTime || null,
+    // Бронь с сайта: модель и даты выбраны — 🔥 готов бронировать
+    priority: 'booking'
   });
+  db.raiseRequestPriority(placed.request.id, 'booking');
   const request = siteMessengerNote(placed, { via: chat.channel, stay: d.stay, comment: d.message, host: d.host });
   placed = { ...placed, request };
   claimDraft(code, { chatKey: chat.key, channel: chat.channel, requestId: request.id });
@@ -853,6 +867,8 @@ export async function handleClientText(chat, text, contact = null) {
   noteBotChat(chat);
   // Код источника из ссылки на бота («/start ref_КОД», «[ref:КОД]») — для вкладки «Маркетинг»
   try { rememberChatRef(chat.key, text); } catch (err) { console.error('Chat ref failed:', err.message); }
+  // Бот спросил «Передать менеджеру?»: «да» — заявка; другое — разговор идёт дальше (botHandoff.js)
+  if (await pendingReply(chat, text)) return undefined;
   // Бронь с сайта: «Код заявки: JM-…» в WhatsApp или «/start bk_…» в Telegram — заявка из черновика (siteDrafts.js)
   const siteCode = draftCodeIn(text);
   if (siteCode && await bookFromSite(chat, siteCode)) return undefined;
@@ -1012,14 +1028,12 @@ async function tryAi(chat, text, session, { thread = null } = {}) {
   const reply = r.reply ? ui.esc(r.reply) : '';
   const base = session?.step === 'lang' ? null : session;
 
-  if (r.intent === 'manager') {
-    // Обращение уже у менеджеров: сообщение клиента они видят (ведущий, «Переписка» портала) — новый вопрос не нужен
-    if (thread) {
-      await ui.send(withHours(chat.key, lang, reply || t(lang, 'forwarded'), { once: true }));
-      return r;
-    }
-    await handOver(chat, lang, reply, r.managerNote);
-    return r;
+  // Чего бот не знал — в заявку и в список «Бот не знал ответа»
+  if (r.unknownQuestion) logUnknown(chat.key, r.unknownQuestion, lang);
+  if (r.intent === 'manager' || r.intent === 'offer_manager') {
+    // Сразу к менеджеру — только просьба о человеке, текущая аренда, жалоба; иначе «Передать?» (botHandoff.js)
+    const how = await managerTurn(chat, lang, r, null, { text, thread });
+    return { ...r, intent: how === 'now' ? 'manager' : 'offer_manager' };
   }
   if (r.intent === 'restart') {
     if (reply) await ui.send(reply);
@@ -1076,22 +1090,127 @@ function adoptLanguage(chat, current, language, text) {
   return normalizeLanguage(current);
 }
 
-/** Вопрос менеджеру: WhatsApp — карточкой в группу (wabot.js), Telegram — вопросом в рабочую группу */
-async function handOver(chat, lang, reply, note, keep = null) {
+/**
+ * Вопрос менеджеру: WhatsApp — карточкой в группу (wabot.js), Telegram — вопросом в рабочую группу.
+ * priority — срочность заявки (🆘 текущая аренда, 🔥 бронь, 💸 торг, ❓ вопрос); к заметке —
+ * вопросы, на которые бот не знал ответа.
+ */
+async function handOver(chat, lang, reply, note, keep = null, { priority = 'question' } = {}) {
   // Разговор с ИИ продолжается (тип, даты, показанные модели) — после вопроса менеджеру клиент
-  // может выбрать машину, и бот не начнёт заново (иначе два ответа подряд и новый список)
-  if (keep && !chat.onManager) db.saveSession(chat.key, { ...keep, step: 'ai', at: new Date().toISOString() });
+  // может выбрать машину, и бот не начнёт заново (иначе два ответа подряд и новый список).
+  // WhatsApp: следующие сообщения идут через открытый вопрос (wabot.js), консультация — та же
+  if (keep) db.saveSession(chat.key, { ...keep, step: 'ai', at: new Date().toISOString() });
   else db.clearSession(chat.key);
-  if (chat.onManager) return chat.onManager(lang, { reply, note });
+  const full = noteWithQuestions(note, chat.key);
+  if (chat.onManager) return chat.onManager(lang, { reply, note: full, priority });
   await chat.ui.send(reply ? withHours(chat.key, lang, reply) : tWork(chat.key, lang, 'manager_soon'));
   // Открытая заявка клиента есть — вопрос комментарием в неё (новой карточки нет)
-  const open = await questionToOpen(whoOfChat(chat), note).catch((err) => { console.error(`Question of ${chat.key} not added to the open request:`, err.message); return null; });
-  if (open) return;
+  const open = await questionToOpen(whoOfChat(chat), full).catch((err) => { console.error(`Question of ${chat.key} not added to the open request:`, err.message); return null; });
+  if (open) {
+    db.raiseRequestPriority(open.id, priority);
+    linkUnknown(chat.key, open.id);
+    return;
+  }
   const question = db.createRequest({
     channel: chat.channel, kind: 'question', clientChatId: chat.id, clientName: chat.name, clientPhone: chat.phone || null,
-    clientUsername: chat.username || null, lang, sourceRef: chatRefOf(chat.key) || null, comment: note || null
+    clientUsername: chat.username || null, lang, sourceRef: chatRefOf(chat.key) || null, comment: full, priority
   });
+  linkUnknown(chat.key, question.id);
   await publishRequest(question).catch((err) => console.error(`Question #${question.id}: publishing failed:`, err.message));
+}
+
+/**
+ * ИИ хочет менеджера (intent «manager») или предлагает его («offer_manager»). Сразу — только когда
+ * код подтверждает: клиент просит человека, вопрос по его текущей аренде или брони, жалоба
+ * (или клиент уже видел «Передать?»). Иначе — вопрос «Передать?», заявка только после «да».
+ * keep — что известно о брони (разговор ведёт ИИ). Ответ: 'now' или 'offer'.
+ */
+async function managerTurn(chat, lang, r, keep, { text = '', thread: given = null } = {}) {
+  const { ui } = chat;
+  // WhatsApp: консультация внутри открытого вопроса (leadInThread) — он уже у менеджеров
+  const thread = given || chat.inThread || null;
+  const offered = chat.offered || null;
+  const reason = HANDOFF_REASONS.includes(r.handoffReason) ? r.handoffReason : '';
+  let ownBooking = Boolean(thread);
+  if (!ownBooking && reason === 'current_rental') {
+    const bookings = await clientBookings(chat).catch(() => []);
+    ownBooking = Boolean(bookings?.length) || Boolean(await openRequestOf(whoOfChat(chat)).catch(() => null));
+  }
+  const gate = r.intent === 'manager' ? handoffGate({ reason, text, ownBooking, pending: Boolean(offered) }) : 'offer';
+  if (gate === 'now') {
+    const why = reason || offered?.reason || (asksHuman(text) ? 'client_asked' : 'other');
+    logHandoff(chat.key, why, offered ? 'accepted' : 'now', { asked: Boolean(offered) });
+    chat.lastIntent = 'manager';
+    const reply = r.reply ? ui.esc(r.reply) : '';
+    if (thread) {
+      // Обращение уже у менеджеров: сообщение клиента они видят (ведущий, «Переписка» портала) — новый вопрос не нужен
+      if (thread.id) {
+        db.raiseRequestPriority(thread.id, priorityOf(why));
+        const line = noteWithQuestions(r.managerNote, chat.key);
+        if (line) { botNote(thread.id, line); linkUnknown(chat.key, thread.id); }
+      }
+      await ui.send(withHours(chat.key, lang, reply || t(lang, 'forwarded'), { once: true }));
+      return 'now';
+    }
+    await handOver(chat, lang, reply, r.managerNote, keep, { priority: priorityOf(why) });
+    return 'now';
+  }
+  // Сначала спросить клиента: «Передать?» — заявка только после «да». Причину ИИ сохраняем:
+  // «продлить аренду» без найденной брони после «да» всё равно 🆘 (бронь могла быть не на этот номер)
+  const offerReason = reason || 'other';
+  if (r.intent === 'manager') console.log(`Client bot: ${chat.key} — the AI wanted a manager (${reason || 'no reason'}), the code did not confirm it — asking the client first`);
+  setPending(chat.key, { reason: offerReason, note: r.managerNote || '' });
+  logHandoff(chat.key, offerReason, 'offered', { asked: true });
+  chat.lastIntent = 'offer_manager';
+  if (keep) db.saveSession(chat.key, { ...keep, step: 'ai', at: new Date().toISOString() });
+  await ui.send(r.intent === 'offer_manager' && r.reply ? ui.esc(r.reply) : t(lang, offerReason === 'bargain' ? 'offer_bargain' : 'offer_manager'));
+  return 'offer';
+}
+
+/**
+ * Бот спросил «Передать менеджеру?»: «да» — заявка (торг с известными типом и датами — бронь
+ * с пометкой «💸 Торг»); «нет» или другое — предложение снято, разговор идёт дальше
+ * (chat.offered: в этом ходе клиент уже видел вопрос). true — ответили здесь.
+ */
+export async function pendingReply(chat, text) {
+  const pending = pendingOf(chat.key);
+  if (!pending) return false;
+  clearPending(chat.key);
+  const answer = handoffAnswer(text);
+  // «Нет» — предложение снято; иначе (вопрос, уточнение) ответ клиента ещё может быть согласием
+  if (answer !== 'no') chat.offered = pending;
+  if (answer === 'no') logHandoff(chat.key, pending.reason, 'declined', { asked: true });
+  if (answer !== 'yes') return false;
+  logHandoff(chat.key, pending.reason, 'accepted', { asked: true });
+  const lang = normalizeLanguage(chatLanguage(chat) || 'en');
+  const session = db.getSession(chat.key);
+  const state = leadState(session);
+  const note = pending.reason === 'bargain' ? g('bot.bargain', { text: pending.note || '—' }) : pending.note;
+  chat.lastIntent = 'manager';
+  if (pending.reason === 'bargain' && state.vehicleType && validDates(state.dateFrom, state.dateTo)) await bargainRequest(chat, lang, state, note);
+  else await handOver(chat, lang, '', note, leadOn(chat) ? state : null, { priority: priorityOf(pending.reason) });
+  return true;
+}
+
+/** Клиент торгуется и согласился на менеджера: заявка на бронь (модель, даты) с пометкой «💸 Торг» */
+async function bargainRequest(chat, lang, state, note) {
+  const comment = noteWithQuestions(note, chat.key);
+  const { request, how, post } = await placeBooking(whoOfChat(chat), {
+    channel: chat.channel, clientChatId: chat.id, clientName: chat.name, clientPhone: chat.phone || null, clientUsername: chat.username || null,
+    vehicleType: state.vehicleType, dateFrom: state.dateFrom, dateTo: state.dateTo, model: state.model || state.focus || null,
+    estimateThb: state.estimateThb || null, freeUnits: state.freeUnits || null, lang,
+    sourceRef: chatRefOf(chat.key) || state.heardCode || null, heardFrom: state.heardText || null,
+    handover: state.handover || null, handoverTime: state.handoverTime || null, comment, priority: 'bargain'
+  });
+  db.raiseRequestPriority(request.id, 'bargain');
+  if (how !== 'new' && comment) botNote(request.id, comment);
+  linkUnknown(chat.key, request.id);
+  markStage(chat.key, 'request');
+  db.clearSession(chat.key);
+  console.log(`Client bot: ${chat.key} — bargain, request #${request.id} (${how})`);
+  await chat.ui.send(withHours(chat.key, lang, t(lang, 'bargain_sent', { id: request.id })), { removeKeyboard: true });
+  await chat.afterRequest?.(request);
+  await post();
 }
 
 /**
@@ -1306,9 +1425,12 @@ async function aiLead(chat, text, session) {
   let found = await freeFor(state, prefer, { chat });
   let r = await aiLeadTurn(chat, { ...ctx, state: { ...state, awaitingConfirm, awaitingWhen }, ...found });
   if (!r) { pauseLead(chat); return false; }
-  if (r.guarded) return true;
+  if (r.guarded) { chat.lastIntent = 'guard'; return true; }
   const lang = adoptLanguage(chat, current, r.language, text);
   const { ui } = chat;
+  chat.lastIntent = r.intent;
+  // Чего бот не знал — в заявку и в список «Бот не знал ответа» (botHandoff.js)
+  if (r.unknownQuestion) logUnknown(chat.key, r.unknownQuestion, lang);
 
   // Что стало известно: тип, даты, пожелания. Сменился тип или даты — выбор и показанное сначала
   const next = { ...state, step: 'ai', at: new Date().toISOString() };
@@ -1323,8 +1445,8 @@ async function aiLead(chat, text, session) {
   if (changed) Object.assign(next, { model: null, shown: [], lastShown: [], focus: null });
   if (next.vehicleType && validDates(next.dateFrom, next.dateTo)) markStage(chat.key, 'dates');
 
-  if (r.intent === 'manager') {
-    await handOver(chat, lang, r.reply ? ui.esc(r.reply) : '', r.managerNote, next);
+  if (r.intent === 'manager' || r.intent === 'offer_manager') {
+    await managerTurn(chat, lang, r, next, { text });
     return true;
   }
   if (r.intent === 'restart') {
@@ -1355,8 +1477,8 @@ async function aiLead(chat, text, session) {
     }
     // Клиенту — один ответ: текст второго хода, а если он пустой — первого (иначе два похожих сообщения подряд)
     r = second.reply ? second : { ...second, reply: intro };
-    if (r.intent === 'manager') {
-      await handOver(chat, lang, r.reply ? ui.esc(r.reply) : '', r.managerNote, next);
+    if (r.intent === 'manager' || r.intent === 'offer_manager') {
+      await managerTurn(chat, lang, r, next, { text });
       return true;
     }
   }
@@ -1367,8 +1489,8 @@ async function aiLead(chat, text, session) {
     const second = md ? await aiLeadTurn(chat, { ...ctx, lang, state: next, ...found, modelDates: md }) : null;
     if (second?.guarded) return true;
     r = second && second.intent !== 'dates' ? (second.reply ? second : { ...second, reply: r.reply }) : { ...r, intent: 'answer' };
-    if (r.intent === 'manager') {
-      await handOver(chat, lang, r.reply ? ui.esc(r.reply) : '', r.managerNote, next);
+    if (r.intent === 'manager' || r.intent === 'offer_manager') {
+      await managerTurn(chat, lang, r, next, { text });
       return true;
     }
   }
@@ -1433,6 +1555,20 @@ async function aiLead(chat, text, session) {
   else if (next.vehicleType && !next.dateFrom) await ui.send(t(lang, 'ask_dates', { example: ui.b(DATE_EXAMPLE) }));
   else await ui.send(t(lang, 'lead_ask'));
   return true;
+}
+
+/**
+ * WhatsApp: у клиента открытый вопрос у менеджеров, а разговор ведёт ИИ — консультация продолжается
+ * (подбор, фото, бронь: вопрос станет заявкой на бронь). false — ИИ не ведёт разговор или не смог.
+ * Ответ: { intent } — что сделал бот (manager — клиент ждёт человека).
+ */
+export async function leadInThread(chat, text, thread) {
+  if (!leadOn(chat) || !String(text || '').trim()) return false;
+  const session = db.getSession(chat.key);
+  chat.lastIntent = null;
+  chat.inThread = thread || null;
+  const ok = await aiLead(chat, text, session && leadStep(session) ? session : null);
+  return ok ? { intent: chat.lastIntent || 'answer', guarded: chat.lastIntent === 'guard' } : false;
 }
 
 /** 2–3 варианта: каждый — фото с моделью, суммой за срок, ценой за день, залогом и фразой ИИ */
@@ -1629,7 +1765,8 @@ export async function handleClientChoice(chat, action, value) {
   }
   if (action === 'manager' && chat.onManager) {
     db.clearSession(chat.key);
-    return chat.onManager(lang);
+    logHandoff(chat.key, 'client_asked', 'now');
+    return chat.onManager(lang, { note: noteWithQuestions('', chat.key) });
   }
   return chat.ui.ack();
 }

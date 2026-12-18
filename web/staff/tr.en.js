@@ -3283,4 +3283,15 @@ window.STAFF_TR.en = {
   "место выдачи": "pick-up place",
   "дата выдачи прошла, брони нет": "pick-up date passed, no booking",
   "не пришёл": "did not come",
+  /* Реклама агента */
+  "Агентом рекламы может быть только агент или партнёр.": "Only an agent or partner can run ads.",
+  "Ведёт агент": "Run by agent",
+  "заявки с этой рекламы идут в его кабинет, комиссия — ему; рекламу оплачивает агент.": "requests from these ads go to the agent's cabinet and earn the agent's commission; the agent pays for the ads.",
+  "объявление": "ad",
+  "объявление без названия": "untitled ad",
+  "чат.": "chats",
+  "За период никто не написал с объявления. Бот узнаёт клиента по карточке «Реклама» над первым сообщением в WhatsApp.": "No one wrote from an ad in this period. The bot recognises an ad client by the «Ad» card above the first WhatsApp message.",
+  "Объявления → переписки в WhatsApp": "Ads → WhatsApp chats",
+  "Агент, который ведёт эту рекламу (только для типа «Реклама»)": "Agent who runs these ads (only for the «Ads» type)",
+  "— нет, реклама компании —": "— none, company ads —",
 };

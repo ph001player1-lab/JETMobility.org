@@ -205,14 +205,14 @@
 
     function chatsView() {
       const d = st.data;
-      const filters = ['all', 'waiting', 'held', 'guard', 'wa', 'tg'].map((f) => `<button type="button" class="chip" data-bt-filter="${f}" aria-pressed="${st.filter === f}">${esc(t(`bt.f.${f}`))}</button>`).join('');
+      const filters = ['all', 'waiting', 'held', 'guard', 'unknown', 'wa', 'tg'].map((f) => `<button type="button" class="chip" data-bt-filter="${f}" aria-pressed="${st.filter === f}">${esc(t(`bt.f.${f}`))}</button>`).join('');
       const list = st.chats;
       const rows = !list ? `<div class="empty">${esc(t(st.failed ? 'app.loadFailed' : 'app.loading'))}</div>` : !list.length ? `<div class="empty">${esc(t('bt.noChats'))}</div>`
         : `<ul class="bt-chats">${list.map((c) => `<li><button type="button" class="bt-chat-row${c.waiting ? ' bt-chat-row--wait' : ''}" data-bt-chat="${esc(c.key)}">
             <span class="bt-chat-row__top"><b>${chIcon(c.channel)} ${esc(c.name || c.phone || c.key)}</b>${c.phone && c.name ? ` <span class="muted">${esc(c.phone)}</span>` : ''}
               <span class="bt-chat-row__time muted">${esc(when(c.lastAt))}</span></span>
             <span class="bt-chat-row__text muted">${esc({ client: '👤', bot: '🤖', manager: '🧑‍💼' }[c.lastWho] || '')} ${esc(c.lastText)}</span>
-            <span class="bt-chat-row__tags">${c.waiting ? `<span class="pill pill--rent">${esc(t('bt.waitsReply'))}</span>` : ''}${c.heldBy ? `<span class="pill">${esc(t('bt.handles', { name: c.heldBy.name }))}</span>` : ''}${c.request ? `<span class="pill">#${c.request}</span>` : ''}</span>
+            <span class="bt-chat-row__tags">${c.waiting ? `<span class="pill pill--rent">${esc(t('bt.waitsReply'))}</span>` : ''}${c.heldBy ? `<span class="pill">${esc(t('bt.handles', { name: c.heldBy.name }))}</span>` : ''}${c.request ? `<span class="pill">#${c.request}</span>` : ''}${c.ad ? `<span class="pill" title="${esc(t('rq.ad'))}">📣</span>` : ''}</span>
           </button></li>`).join('')}</ul>`;
       // Сверху — что требует решения: охранник остановил бота, заявки без ответа, клиенты ждут
       const att = d ? `<section class="card bt-card bt-card--att"><h3>⚠️ ${esc(t('bt.attention'))}</h3>${attention(d.attention)}
@@ -411,6 +411,12 @@
       return `<div class="bt-head__po">⚠ <b>${esc(t('rq.po.only'))}</b>${p.times ? ` · ${esc(t('rq.po.gone', { n: p.times }))}` : ''}${last ? ` · ${esc(last)}` : ''}</div>`;
     }
 
+    /** Клиент пришёл с рекламы «клик → WhatsApp»: какое объявление */
+    function adHead(d) {
+      if (!d?.ad) return '';
+      return `<div class="bt-head__ad">📣 ${esc([t('rq.ad'), d.ad.title, d.ad.app].filter(Boolean).join(' · '))}</div>`;
+    }
+
     function chatHead() {
       const d = st.chat;
       // Переписки нет (клиент не писал на номер компании или боту) — заявка, имя, главное по заявке и «закрыть»
@@ -426,7 +432,7 @@
           <div><div class="muted">${chIcon(c.channel)} ${esc(c.channel === 'telegram' ? 'Telegram' : 'WhatsApp')}${c.phone ? ` · ${esc(c.phone)}` : ''}</div><h2>${esc(c.name || c.phone || c.key)}</h2>
             <div class="bt-head__state">${held ? `🧑‍💼 ${esc(t('bt.heldBy', { name: held.name, until: ctx.dateTime(held.until) }))}` : `🤖 ${esc(t('bt.botAnswers'))}`} · ${trState()}</div>
             ${reqs ? `<div class="bt-head__reqs">${reqs}</div>` : ''}
-            ${reqInfo(d.requests)}${poHead(d)}${guardLine(d)}</div>
+            ${reqInfo(d.requests)}${adHead(d)}${poHead(d)}${guardLine(d)}</div>
           <div class="bt-head__btns">
             ${held ? `<button type="button" class="btn btn--small" data-bt-release>🤖 ${esc(t('bt.toBot'))}</button>` : `<button type="button" class="btn btn--small" data-bt-take>🧑‍💼 ${esc(t('bt.take'))}</button>`}
             <button type="button" class="icon-btn icon-btn--plain" data-bt-close aria-label="${esc(t('bt.close'))}">×</button>

@@ -3,6 +3,7 @@
  * а agent.js тянет за собой CRM, заявки и Telegram (круговые импорты при старте сервера)
  */
 import * as db from './db.js';
+import { agentCodes } from './marketing.js';
 
 /** Хвост номера для сравнения: последние 9 цифр (код страны и «0» в начале не мешают) */
 export const tail9 = (phone) => {
@@ -12,7 +13,7 @@ export const tail9 = (phone) => {
 
 const q = {
   source: db.raw.prepare('SELECT code FROM marketing_sources WHERE id = ?'),
-  sourceRequests: db.raw.prepare('SELECT client_phone FROM requests WHERE source_ref = ?'),
+  sourceRequests: db.raw.prepare('SELECT client_phone FROM requests WHERE source_ref IN (SELECT value FROM json_each(?))'),
   ownOps: db.raw.prepare("SELECT form FROM op_drafts WHERE staff_email = ? AND status = 'done'")
 };
 
@@ -23,7 +24,7 @@ const q = {
 export function ownClientTails(staff) {
   const out = new Set();
   const code = staff?.sourceId ? q.source.get(Number(staff.sourceId) || 0)?.code : null;
-  if (code) for (const r of q.sourceRequests.all(code)) { const t = tail9(r.client_phone); if (t) out.add(t); }
+  if (code) for (const r of q.sourceRequests.all(agentCodes(code))) { const t = tail9(r.client_phone); if (t) out.add(t); }
   if (staff?.email) {
     for (const r of q.ownOps.all(staff.email)) {
       let form = null;

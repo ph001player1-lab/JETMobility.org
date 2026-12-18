@@ -26,9 +26,10 @@ import { config } from './config.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can, roleOf } from './roles.js';
 import * as db from './db.js';
-import { handleClientText, handleClientChoice, isRestartText, isCommandText, answerInThread, tWork, hoursNote, withHours, modelOfCaption, pickByReply, staffTestCommand } from './client.js';
+import { handleClientText, handleClientChoice, isRestartText, isCommandText, answerInThread, tWork, hoursNote, withHours, modelOfCaption, pickByReply, staffTestCommand, pendingReply, leadInThread } from './client.js';
 import { collectBurst, flushBurst } from './burst.js';
-import { aiReady } from './botAi.js';
+import { aiReady, aiLeads } from './botAi.js';
+import { linkUnknown } from './botHandoff.js';
 import { wabotUi, pickChoice, clearChoices } from './channels/wabot.js';
 import { formatStaffRequest, formatShortDate, escapeHtml } from './format.js';
 import { t, normalizeLanguage } from './i18n.js';
@@ -39,7 +40,7 @@ import { sttConfigured, transcribe } from './stt.js';
 import { staffPhones } from './staffUsers.js';
 import { observerGroup, observerFinanceGroup } from './journal/observer.js';
 import { count, timed } from './metrics.js';
-import { marketingSettings, saveSettings as saveMarketingSettings, chatRefOf } from './marketing.js';
+import { marketingSettings, saveSettings as saveMarketingSettings, chatRefOf, rememberChatAd } from './marketing.js';
 import { onRequestTaken, refreshStaffMessage, getStaffChatId, sendToStaffGroup, publishRequest } from './staff.js';
 import { questionToOpen, botNote } from './requestMerge.js';
 import { chatLead, clientWaits, untakenNew } from './leadRoute.js';
@@ -515,20 +516,25 @@ function openThread(c) {
  * «Связаться с менеджером» — вопрос: карточкой в рабочую группу, берут «+» как заявку.
  * Уже есть открытый вопрос — новый не создаём.
  */
-async function askManager(c, lang, { reply = '', note = '' } = {}) {
-  // Ответ ИИ (если вопрос понял он) — вместо стандартного «менеджер скоро свяжется»
-  const answer = `${reply ? withHours(c.key, lang, reply) : tWork(c.key, lang, 'manager_soon')}\n\n${t(lang, 'new_request_hint')}`;
+async function askManager(c, lang, { reply = '', note = '', priority = 'question' } = {}) {
+  // Ответ ИИ (если вопрос понял он) — вместо стандартного «менеджер скоро свяжется».
+  // ИИ ведёт разговор — консультация продолжается и после вопроса: подсказка «старт / 0» не нужна
+  const said = reply ? withHours(c.key, lang, reply) : tWork(c.key, lang, 'manager_soon');
+  const answer = aiLeads() ? said : `${said}\n\n${t(lang, 'new_request_hint')}`;
   // Открытая заявка или вопрос клиента — вопрос комментарием в неё (новой карточки нет, requestMerge.js)
   const open = await questionToOpen({ channel: 'whatsapp', chatId: c.jid, phone: c.phone ? `+${c.phone}` : null }, note)
     .catch((err) => { console.error(`WhatsApp bot: question of ${c.key} not added to the open request:`, err.message); return null; });
   if (open) {
+    db.raiseRequestPriority(open.id, priority);
+    linkUnknown(c.key, open.id);
     db.setSetting(`wa_status:${c.key}`, statusSignature(open));
     return answer;
   }
   const question = db.createRequest({
     channel: 'whatsapp', kind: 'question', clientChatId: c.jid, clientName: c.name,
-    clientPhone: c.phone ? `+${c.phone}` : null, lang, sourceRef: chatRefOf(c.key) || null, comment: note || null
+    clientPhone: c.phone ? `+${c.phone}` : null, lang, sourceRef: chatRefOf(c.key) || null, comment: note || null, priority
   });
+  linkUnknown(c.key, question.id);
   console.log(`WhatsApp bot: ${c.key} asked for a manager — question #${question.id}`);
   try {
     await publishRequest(question);
@@ -644,10 +650,48 @@ async function statusReply(c, ui, thread, body) {
   if (news) parts.push(statusLine);
   // Ночью — «свяжемся в рабочее время» (раз за ночь; в новости о статусе часы уже могут быть)
   if (forwarded) parts.push(withHours(c.key, lang, t(lang, 'forwarded'), { once: true }));
-  parts.push(t(lang, 'new_request_hint'));
+  if (!leadsThread(r)) parts.push(t(lang, 'new_request_hint'));
   console.log(`WhatsApp bot: ${c.key} has open ${r.kind === 'question' ? 'question' : 'request'} #${r.id} (${r.status}) — ${news ? 'status sent' : 'short reply'}, message ${forwarded ? 'forwarded' : 'NOT forwarded'}`);
   ui.allowRepeat = true;
   await ui.send(parts.join('\n\n'));
+}
+
+/** Открытый вопрос (не заявка на бронь), а разговор ведёт ИИ: консультация идёт дальше */
+const leadsThread = (r) => r?.kind === 'question' && aiLeads();
+
+/**
+ * Консультация внутри открытого вопроса: ИИ ведёт разговор как обычно (подбор, фото, бронь —
+ * вопрос станет заявкой). Ответы бота клиенту — сразу (фото и текст по порядку), копия —
+ * в группу или ведущему вместе с сообщением клиента. false — ИИ не ответил: как раньше.
+ */
+async function leadReply(c, ui, chat, thread, body, text) {
+  const r = thread.request;
+  const said = [];
+  const { send, choices, photo } = ui;
+  ui.send = async (v, ...rest) => { said.push(String(v || '')); return send(v, ...rest); };
+  ui.choices = async (v, options) => { said.push(String(v || '')); return choices(v, options); };
+  if (photo) ui.photo = async (img, caption, ...rest) => { said.push(String(caption || '')); return photo(img, caption, ...rest); };
+  let ai = false;
+  try {
+    ai = await leadInThread(chat, text, { id: r.id, kind: r.kind });
+  } catch (err) {
+    console.error(`WhatsApp bot: AI consultation in open question of ${c.key} failed:`, err.message);
+  } finally {
+    ui.send = send;
+    ui.choices = choices;
+    if (photo) ui.photo = photo;
+  }
+  if (ai?.guarded) return true;
+  if (!ai || !said.length) return false;
+  const human = ai.intent === 'manager';
+  // Вопрос стал заявкой на бронь — её карточка уже в группе, сообщение клиента не дублируем
+  const now = db.getRequest(r.id);
+  if (now && now.kind === 'question') {
+    await forwardToGroup(c, thread, body, { bot: said.filter(Boolean).join('\n'), human })
+      .catch((err) => console.error(`WhatsApp bot: forwarding ${c.key} to the group failed:`, err.message));
+  }
+  console.log(`WhatsApp bot: ${c.key} has open question #${r.id} — AI consultation goes on (${ai.intent})`);
+  return true;
 }
 
 /**
@@ -662,6 +706,8 @@ async function threadReply(c, ui, chat, thread, body) {
   const said = messageLang(text);
   if (said && said !== db.getChatLanguage(c.key)) db.setChatLanguage(c.key, said);
   if (!text || !aiReady()) return statusReply(c, ui, thread, body);
+  // Открытый вопрос, а разговор ведёт ИИ — консультация продолжается (подбор, фото, бронь)
+  if (leadsThread(r) && await leadReply(c, ui, chat, thread, body, text)) return undefined;
 
   // Ответ ИИ — сначала в буфер: перед ним, если это новость, статус обращения
   const held = [];
@@ -688,7 +734,9 @@ async function threadReply(c, ui, chat, thread, body) {
   for (const m of held) await (m.options ? choices(m.text, m.options) : send(m.text));
   if (ai.intent === 'manager') {
     const hours = hoursNote(c.key, lang, held.map((m) => m.text).join('\n'), { once: true });
-    await send(hours ? `${hours}\n\n${t(lang, 'new_request_hint')}` : t(lang, 'new_request_hint'));
+    const hint = leadsThread(r) ? '' : t(lang, 'new_request_hint');
+    const line = [hours, hint].filter(Boolean).join('\n\n');
+    if (line) await send(line);
   }
   try {
     await forwardToGroup(c, thread, body, { bot: held.map((m) => m.text).join('\n'), note: ai.intent === 'manager' ? ai.managerNote || '' : '', human: ai.intent === 'manager' });
@@ -814,6 +862,8 @@ async function handleClient(c, rawBody) {
       if (!body.media && await staffTestCommand(chat, text)) return undefined;
       if (!clientTestOf({ channel: 'whatsapp', phone: c.phone, chatId: c.jid })) return await staffInbound(c, ui, body, staff);
     }
+    // Бот спросил «Передать менеджеру?»: «да» — заявка, иначе разговор идёт дальше (botHandoff.js)
+    if (text && await pendingReply(chat, text)) return undefined;
     if (chat.repliedTo && await pickByReply(chat, chat.repliedTo, text)) return undefined;
     const choice = text ? pickChoice(c.key, text) : null;
     if (choice) return await handleClientChoice(chat, choice.action, choice.value);
@@ -829,7 +879,9 @@ async function handleClient(c, rawBody) {
     // «старт», «0» или ссылка с сайта ([ref:…]) — новая заявка
     const session = db.getSession(c.key);
     const fresh = isRestartText(text) || text === '0' || /\[ref:/i.test(text);
-    if (!session && !fresh) {
+    // Разговор с ИИ после вопроса менеджеру (шаг «ai») — тоже через открытое обращение:
+    // сообщение клиента видят менеджеры, консультация продолжается
+    if ((!session || session.step === 'ai') && !fresh) {
       const thread = openThread(c);
       if (thread) return await threadReply(c, ui, chat, thread, body);
     }
@@ -989,6 +1041,13 @@ export async function handleWabotInternal(req, res, url) {
       }
       // Каждое сообщение клиента — в журнал переписки (даже если бот этому номеру не отвечает)
       const key = waKey(body.phone, body.jid);
+      // Клиент написал с рекламы (карточка объявления): объявление и источник — для «Маркетинга» и агента
+      if (body.ad && typeof body.ad === 'object') {
+        try {
+          const code = rememberChatAd(key, body.ad);
+          console.log(`WhatsApp bot: ${key.slice(0, 6)}… came from an ad${body.ad.adId ? ` ${String(body.ad.adId).slice(0, 30)}` : ''} → source ${code || 'none (no «Реклама» source)'}`);
+        } catch (err) { console.error('WhatsApp bot: ad not saved:', err.message); }
+      }
       if (body.jid) {
         const logged = logClientIn({ channel: 'whatsapp', key, address: body.jid, name: body.name || '', phone: digits(body.phone) ? `+${digits(body.phone)}` : null, text: body.text || '', media: body.media || null, extId: body.id || null });
         // Фото клиента — сохраняем, пока WhatsApp-бот его помнит (в портале — миниатюра)

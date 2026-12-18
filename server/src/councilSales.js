@@ -11,6 +11,10 @@
  *   propose_reply_rules — предложить новый текст «Когда ответ клиенту не нужен». Ничего не меняет:
  *     в карточке Консультанта ① появляется «💡 Продажник предлагает…» с кнопками «Применить» и
  *     «Отклонить» (решают владелец и админ, teamJobs.js decideProposal).
+ *   sales_technique — текущая «🎯 Техника продаж» Консультанта ①, передачи менеджеру за 7 и 30 дней,
+ *     вопросы, на которые бот не знал ответа.
+ *   propose_sales_technique — предложить правку техники («💡 Продажник предлагает…», «Принять» /
+ *     «Отклонить» в карточке Консультанта). Так же раз в неделю сам (salesReview.js).
  * ============================================================================
  */
 import { betaTool } from '@anthropic-ai/sdk/helpers/beta/json-schema';
@@ -21,6 +25,9 @@ import { chatTail } from './ai/replyCheck.js';
 import { dealContext, dealOf } from './requestDeals.js';
 import { directOf } from './requestDirect.js';
 import { botAdditions, openProposal, proposeJob } from './teamJobs.js';
+import { salesText, openSalesProposal, proposeSales } from './botSales.js';
+import { handoffStats, unknownQuestions } from './botHandoff.js';
+import { maskContacts } from './reportAi.js';
 
 const json = (v) => JSON.stringify(v);
 const q = {
@@ -82,6 +89,38 @@ export function salesTools(agent, staff, person) {
         try {
           const p = proposeJob('client', { text, reason, byAgent: agent.id, askedBy: person?.email || null });
           return json({ ok: true, proposal: p.id, note: 'Shown in «Персонал» → Консультант ① → «Должностная инструкция» with «Применить» / «Отклонить».' });
+        } catch (err) {
+          return json({ error: err.code || 'failed' });
+        }
+      }
+    }),
+    betaTool({
+      name: 'sales_technique',
+      description: 'The current «🎯 Sales technique» of bot ① Консультант (how it leads clients to a booking and when it calls a manager), hand-overs to managers for the last 7 and 30 days by reason and the client questions the bot could not answer. Use it before discussing or proposing technique changes.',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      run: async () => {
+        const now = Date.now();
+        const since = (days) => new Date(now - days * 86400000).toISOString();
+        return json({
+          technique: salesText(),
+          openProposal: openSalesProposal()?.text || null,
+          handoffs: { last7days: handoffStats(since(7)), last30days: handoffStats(since(30)) },
+          unknownQuestions: unknownQuestions(since(30), 30).map((u) => ({ at: u.at, question: maskContacts(u.question).slice(0, 200) }))
+        });
+      }
+    }),
+    betaTool({
+      name: 'propose_sales_technique',
+      description: 'Propose a new «🎯 Sales technique» text for bot ① Консультант. The text REPLACES the whole technique, so keep what still works and edit only what the data shows. Russian, plain short lines, up to 6000 characters; never invent prices, discounts or rules. Nothing changes until the owner or admin presses «Принять» in the bot card. Use it when the person asks to improve the technique.',
+      inputSchema: { type: 'object', properties: {
+        text: { type: 'string', description: 'The full new technique (Russian)' },
+        reason: { type: 'string', description: 'What you saw and what you changed, 1–3 short lines in Russian' }
+      }, required: ['text', 'reason'], additionalProperties: false },
+      run: async ({ text, reason }) => {
+        try {
+          const p = proposeSales({ text, reason, byAgent: agent.id, askedBy: person?.email || null });
+          if (!p) return json({ ok: false, note: 'Same as the current technique — nothing to propose.' });
+          return json({ ok: true, proposal: p.id, note: 'Shown in «Персонал» → Консультант ① → «🎯 Техника продаж» with «Принять» / «Отклонить».' });
         } catch (err) {
           return json({ error: err.code || 'failed' });
         }

@@ -74,7 +74,7 @@ import { dealDeleteRoute } from './dealDelete.js';
 import { dealCancelRoute } from './bookingCancel.js';
 import { rentReconRoute, rentFreeRoute, rentFreeApproveRoute, rentFreeRemoveRoute, rentLinkRoute } from './rentRecon.js';
 import { pastRentRoute } from './pastRent.js';
-import { marketingReport, marketingDetails, saveSource, deleteSource, placeSource, saveSettings, allSources, MarketingError } from './marketing.js';
+import { marketingReport, marketingDetails, saveSource, deleteSource, placeSource, saveSettings, allSources, adOfChat, MarketingError } from './marketing.js';
 import { crmList, crmClient, saveClient, setTags, tagsOf, addNote, mergeClients, importClients, CrmError, prepayOnlyView } from './crm.js';
 import { recognizeContractPhotos, AiError } from './ai/recognize.js';
 import { aiLang } from './ai/aiLang.js';
@@ -98,7 +98,7 @@ import { isOwnerOrAdmin, mayKind } from './opPerms.js';
 import { careOf, careIntervals, setCareIntervals, serviceBook, addServiceRecord, deleteServiceRecord, importDocs, renewDoc, CareError, WORKS, DEFAULT_INTERVALS } from './vehicleCare.js';
 import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, directRequest, handoverRequest, handoverTeam, notesOf, WorkError } from './requestWork.js';
 import { directAll } from './requestDirect.js';
-import { botsOverview, botsChats, botsChat, botsChatSend, botsChatDelete, botsChatHold, botsSettings, botsRemindersRun, botsPhoto, botsFile, botsChatCatalog, botsGuard, botsGuardDecide } from './botsPortal.js';
+import { botsOverview, botsChats, botsChat, botsChatSend, botsChatDelete, botsChatHold, botsSettings, botsRemindersRun, botsPhoto, botsFile, botsChatCatalog, botsGuard, botsGuardDecide, botsConsultant } from './botsPortal.js';
 import { chatForRequest, needsReply } from './botChats.js';
 import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm, requestCancelKeep } from './requestDeals.js';
 import { requestLinksRoute, requestLinkSave } from './requestLinks.js';
@@ -977,6 +977,10 @@ async function requests(req, res) {
     lastStaffAt: chat?.last_human_at || null,
     // Менеджер ведёт клиента со своего номера (личный WhatsApp, Telegram, звонки) — кто и откуда
     direct: directs.get(r.id) || null,
+    // Клиент пришёл с рекламы «клик → WhatsApp» — «📣 Реклама · заголовок · Instagram»
+    ad: chat ? adOfChat(chat.chat_key) : null,
+    // Срочность: 🆘 действующая аренда, 🔥 готов к брони, 💸 торг, ❓ вопрос
+    priority: r.priority || null,
     // Этап сделки (новая → в работе → бронь → подтверждена → в аренде → завершена / отказ) и что по ней сделано
     ...withDeal(r, ctx, staff)
   }; });
@@ -2063,6 +2067,7 @@ const ROUTES = {
   'POST /api/staff/team/council/task': signedIn(councilTaskRoute),
   'POST /api/staff/team/metrics/unit': signedIn(teamMetricsUnitRoute),
   'GET /api/staff/bots/settings': signedIn(botsSettings),
+  'GET /api/staff/bots/consultant': signedIn(botsConsultant),
   // Журнал разговоров сотрудников с «Помощником» (владелец и админ)
   'GET /api/staff/bots/assistant': signedIn(assistantLog),
   'POST /api/staff/bots/settings': signedIn(botsSettings),

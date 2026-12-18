@@ -53,7 +53,9 @@ export function formatStaffRequest(request) {
   const lines = [];
   const isTest = request.channel === 'test';
 
-  lines.push(`${g(request.kind === 'question' ? 'card.question' : 'card.title', { id: request.id })}${isTest ? g('card.test') : ''}`);
+  // Срочность от бота: 🆘 текущая аренда, 🔥 готов бронировать, 💸 торг (у вопроса «вопрос» уже в заголовке)
+  const prio = request.priority && !(request.kind === 'question' && request.priority === 'question') ? ` · ${g(`card.prio.${request.priority}`)}` : '';
+  lines.push(`${g(request.kind === 'question' ? 'card.question' : 'card.title', { id: request.id })}${prio}${isTest ? g('card.test') : ''}`);
   // Написал сотрудник или агент (staffSender.js)
   if (request.sender === 'staff' || request.sender === 'agent') {
     lines.push(g(request.sender === 'staff' ? 'card.staffSender' : 'card.agentSender', { note: request.sender_note ? ` · ${escapeHtml(request.sender_note)}` : '' }));

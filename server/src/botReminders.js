@@ -6,8 +6,9 @@
  *   return — накануне возврата по текущей аренде (тоже вечером)
  *   nudge  — клиент пропал посреди оформления (бот спросил тип, даты или модель, показал
  *            варианты с ценами или заявку на подтверждение; клиент молчит 3 часа): одно
- *            ненавязчивое «аренда ещё актуальна?». WhatsApp и Telegram (решение владельца 18.12);
- *            открытая заявка у менеджеров — не пишем
+ *            ненавязчивое «аренда ещё актуальна?»; если бот уже показал варианты с ценами —
+ *            «подобрать варианты выгоднее?» (техника продаж). WhatsApp и Telegram (решение
+ *            владельца 18.12); открытая заявка у менеджеров — не пишем
  * Брони и аренды — из статусов портала (отчёты группы и события портала):
  * телефон клиента там должен быть. Каждое напоминание — один раз (bot_reminders).
  * Только тем, кто уже писал (всегда, выключить нельзя — запрет владельца, CLAUDE.md):
@@ -231,8 +232,10 @@ async function nudges(now, force, { wa: waOn = true } = {}) {
     if (q.get.get(ref)) continue;
     const lang = normalizeLanguage(db.getChatLanguage(c.chat_key) || 'en');
     const r = { ref, kind: 'nudge', phone, name: c.name, what: null, day: null, jid: c.address, address: c.address, chatKey: c.chat_key };
-    if (wa) await sendOne(r, t(lang, 'remind_nudge'));
-    else await sendTelegramNudge(r, t(lang, 'remind_nudge'));
+    // Варианты с ценами уже показаны и клиент замолчал — предлагаем подобрать выгоднее
+    const text = t(lang, session?.lastShown?.length ? 'remind_cheaper' : 'remind_nudge');
+    if (wa) await sendOne(r, text);
+    else await sendTelegramNudge(r, text);
     n += 1;
   }
   return n;

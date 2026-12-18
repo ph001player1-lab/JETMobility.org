@@ -36,12 +36,17 @@ import { directOf } from './requestDirect.js';
 import { prepayOnlyView } from './crm.js';
 import { isLeader, takeByReply } from './requestWork.js';
 import { botAiSettings, saveBotAiSettings, botAiToday, botAiBlock, botBudget } from './botAi.js';
+import { saveSalesTechnique, salesVersions, openSalesProposal, decideSalesProposal } from './botSales.js';
+import { handoffStats, unknownQuestions, unknownChatKeys } from './botHandoff.js';
+import { collectPeriod } from './dailyReports.js';
+import { dealContext, dealOf } from './requestDeals.js';
 import { sttHealth } from './stt.js';
 import { reminderSettings, saveReminderSettings, upcomingReminders, recentReminders, remindersTick } from './botReminders.js';
 import { aiSettings, AI_MODELS } from './itSettings.js';
 import { STAFF_LANGS, translationsFor, replyLangOf, translateForClient, rememberTranslation } from './chatTranslate.js';
 import { AiError } from './ai/claude.js';
 import { draftsByRequest } from './siteDrafts.js';
+import { adOfChat } from './marketing.js';
 import { guardSettings, saveGuardSettings, guardLimits, guardList, guardView, guardState, decide, GUARD_REASONS } from './botGuard.js';
 
 const STYLE_KEY = 'bots.client.style';
@@ -164,18 +169,55 @@ export async function botsOverview(staff, req, res) {
   });
 }
 
-/** GET /api/staff/bots/chats?filter=all|waiting|held|wa|tg&q= */
+const consultantQ = {
+  requests: db.raw.prepare(`SELECT * FROM requests WHERE created_at >= ? AND channel != 'test' AND merged_into IS NULL
+    AND (sender IS NULL OR sender != 'staff')`)
+};
+const BOOKED = new Set(['booked', 'confirmed', 'rent', 'done']);
+
+/**
+ * GET /api/staff/bots/consultant — цифры Консультанта за 7 и 30 дней: диалоги → заявки → брони,
+ * передачи менеджеру (сразу, спросил «Передать?», согласился, отказался; по причинам),
+ * сколько раз не знал ответа; последние такие вопросы (владелец и админ)
+ */
+/** Цифры Консультанта за days дней: диалоги, заявки, брони, передачи менеджеру (и для недельного разбора Продажника) */
+export async function consultantPeriod(days, now = Date.now(), ctx = null) {
+  const from = now - days * 86400000;
+  const since = new Date(from).toISOString();
+  const d = await collectPeriod({ from, to: now }, now);
+  const deals = ctx || await dealContext();
+  const requests = consultantQ.requests.all(since);
+  const booked = requests.filter((r) => BOOKED.has(dealOf(r, deals).stage)).length;
+  return { days, dialogs: d.marketing.dialogs, withRequest: d.marketing.withRequest, leads: d.sales.leads, questions: d.sales.questions,
+    booked, handoffs: handoffStats(since) };
+}
+
+export async function botsConsultant(staff, req, res) {
+  needBoss(staff);
+  const now = Date.now();
+  const ctx = await dealContext();
+  const periods = [];
+  for (const days of [7, 30]) periods.push(await consultantPeriod(days, now, ctx));
+  const unknown = unknownQuestions(new Date(now - 30 * 86400000).toISOString(), 20)
+    .map((u) => ({ ...u, name: chatByKey(u.chatKey)?.name || null }));
+  sendJson(res, 200, { periods, unknown });
+}
+
+/** GET /api/staff/bots/chats?filter=all|waiting|held|guard|unknown|wa|tg&q= */
 export async function botsChats(staff, req, res, url) {
   needBoss(staff);
   const filter = String(url.searchParams.get('filter') || 'all');
   const q = String(url.searchParams.get('q') || '').trim().toLowerCase().slice(0, 60);
   const waiting = new Set(waitingClients(openRequestFor).filter((w) => w.minutes >= 0).map((w) => w.chat.chat_key));
+  // ❓ Бот не знал ответа — переписки, где это было за 30 дней
+  const unknown = filter === 'unknown' ? unknownChatKeys(new Date(Date.now() - 30 * 86400000).toISOString()) : null;
   const list = listChats(500)
     .filter((c) => (filter === 'waiting' ? waiting.has(c.chat_key) : filter === 'held' ? Boolean(heldBy(c.chat_key)) : filter === 'guard' ? Boolean(guardState(c.chat_key))
+      : filter === 'unknown' ? unknown.has(c.chat_key)
       : filter === 'wa' ? c.channel === 'whatsapp' : filter === 'tg' ? c.channel === 'telegram' : true))
     .filter((c) => !q || [c.name, c.phone, c.chat_key, c.last_text].some((x) => String(x || '').toLowerCase().includes(q)))
     .slice(0, 200)
-    .map((c) => ({ ...chatView(c), waiting: waiting.has(c.chat_key), request: openRequestFor(c)?.id || null }));
+    .map((c) => ({ ...chatView(c), waiting: waiting.has(c.chat_key), request: openRequestFor(c)?.id || null, ad: Boolean(adOfChat(c.chat_key)) }));
   sendJson(res, 200, { chats: list });
 }
 
@@ -223,7 +265,9 @@ export async function botsChat(staff, req, res, url) {
     // 📎: модели из заявок клиента (фото каталога), его договоры (кому открыты «Документы»), лимиты
     attach: attachInfo(chat, staff),
     // Клиент уже пропадал с брони — «⚠ Только по предоплате» (по телефону или нику)
-    prepayOnly: prepayOnlyView(chatContact(chat))
+    prepayOnly: prepayOnlyView(chatContact(chat)),
+    // Клиент пришёл с рекламы «клик → WhatsApp»: какое объявление
+    ad: adOfChat(chat.chat_key)
   });
 }
 
@@ -566,6 +610,7 @@ export async function botsChatHold(staff, req, res, take) {
 /** GET /api/staff/bots/settings — стиль общения клиентского бота (для ИИ-менеджера) */
 export async function botsSettings(staff, req, res) {
   needBoss(staff);
+  let review = null;
   if (req.method === 'POST') {
     const body = await readJson(req, 256 * 1024);
     if ('style' in body) {
@@ -577,10 +622,27 @@ export async function botsSettings(staff, req, res) {
       saveReminderSettings(body.reminders);
       console.log(`Client reminders saved by ${staff.email}: ${JSON.stringify(reminderSettings())}`);
     }
-    if ('handoff' in body) {
-      // «Когда передавать менеджеру» — пусто: стандартный список
-      saveBotAiSettings({ handoff: String(body.handoff ?? '') });
-      console.log(`Client bot hand-off rules ${botAiSettings().handoffCustom ? 'saved' : 'reset to default'} by ${staff.email}`);
+    if ('sales' in body) {
+      // «🎯 Техника продаж» — пусто: стандартный текст; каждая правка — версия (кто, когда)
+      saveSalesTechnique(String(body.sales ?? '').slice(0, 60000), staff.name || staff.email);
+      console.log(`Client bot sales technique ${botAiSettings().salesCustom ? 'saved' : 'reset to default'} by ${staff.email}`);
+    }
+    if (body.salesProposal && typeof body.salesProposal === 'object') {
+      // «💡 Продажник предлагает…» — «Принять» (новая версия техники) или «Отклонить»
+      decideSalesProposal(body.salesProposal.id, String(body.salesProposal.decision || ''), staff);
+      console.log(`Sales technique proposal ${body.salesProposal.id}: ${body.salesProposal.decision} by ${staff.email}`);
+    }
+    if (body.salesReview === true) {
+      // «💡 Спросить Продажника сейчас» — тот же разбор, что по понедельникам (не ждать неделю)
+      const { reviewSales } = await import('./salesReview.js');
+      try {
+        const r = await reviewSales(Date.now(), { askedBy: staff.email });
+        review = { state: r.state, reason: r.reason || r.proposal?.reason || '' };
+      } catch (err) {
+        if (err instanceof AiError) review = { state: 'ai_error', reason: err.code || err.message };
+        else throw err;
+      }
+      console.log(`Sales review on demand by ${staff.email}: ${review.state}`);
     }
     if (body.ai && typeof body.ai === 'object') {
       // Только то, что прислали: из карточки Консультанта в «Персонале» приходит один «lead»
@@ -595,6 +657,9 @@ export async function botsSettings(staff, req, res) {
   sendJson(res, 200, {
     style: saved || CLIENT_STYLE_DEFAULT, custom: Boolean(saved), defaultLength: CLIENT_STYLE_DEFAULT.length,
     ai: { ...botAiSettings(), models: AI_MODELS.map((m) => ({ id: m.id, name: m.name })), defaultModel: aiSettings().model, allowed: !botAiBlock(), reason: botAiBlock(), spentUsd: botBudget().usd, commonLimitUsd: aiSettings().limitUsd },
+    salesLog: salesVersions(10),
+    salesProposal: openSalesProposal(),
+    ...(review ? { salesReview: review } : {}),
     reminders: { ...reminderSettings(), upcoming: await upcomingReminders(), recent: recentReminders(20) }
   });
 }

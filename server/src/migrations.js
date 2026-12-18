@@ -1896,7 +1896,8 @@ export const MIGRATIONS = [
   { version: 65, name: 'Смена госномера: старый номер помнится и ведёт к той же машине', up: plateAliases },
   { version: 66, name: 'Отмена брони с причиной («Клиент пропал» и др.) — для любой брони, и из отчёта группы', up: bookingCancels },
   { version: 67, name: 'Перенос броней из Автопроката по скриншотам', up: wsImports },
-  { version: 68, name: 'Страховка: полис PRB для автомобилей, скутеров и мотоциклов, без сайта', up: insurancePrb }
+  { version: 68, name: 'Страховка: полис PRB для автомобилей, скутеров и мотоциклов, без сайта', up: insurancePrb },
+  { version: 69, name: 'Реклама агента (метка объявления WhatsApp), техника продаж, приоритет заявок', up: adsAndSales }
 ];
 
 /**
@@ -2820,6 +2821,53 @@ function wsImports(db) {
       at           TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS ws_import_shots_import ON ws_import_shots (import_id);
+  `);
+}
+
+/**
+ * Миграция 69 (решение владельца 18.12): реклама, которую ведёт агент — источник привязан к агенту
+ * (заявки в его кабинет, комиссия ему); метка объявления из первого сообщения WhatsApp; техника
+ * продаж консультанта — вопросы, которые бот не знал, и причины передачи менеджеру; приоритет заявки
+ */
+function adsAndSales(db) {
+  addColumns(db, 'marketing_sources', [['agent_source_id', 'INTEGER']]);
+  // priority: 'urgent' (действующая аренда), 'booking' (готов к брони), 'bargain' (торг), 'question'
+  addColumns(db, 'requests', [['priority', 'TEXT']]);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS chat_ads (
+      chat_key  TEXT PRIMARY KEY,
+      app       TEXT,
+      source    TEXT,
+      ad_id     TEXT,
+      title     TEXT,
+      body      TEXT,
+      url       TEXT,
+      first_at  TEXT NOT NULL,
+      at        TEXT NOT NULL,
+      n         INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE INDEX IF NOT EXISTS chat_ads_ad ON chat_ads (ad_id);
+
+    CREATE TABLE IF NOT EXISTS bot_unknown (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_key   TEXT NOT NULL,
+      request_id INTEGER,
+      question   TEXT NOT NULL,
+      lang       TEXT,
+      at         TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS bot_unknown_at ON bot_unknown (at);
+
+    CREATE TABLE IF NOT EXISTS bot_handoffs (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_key   TEXT NOT NULL,
+      reason     TEXT NOT NULL,
+      asked      INTEGER NOT NULL DEFAULT 0,
+      outcome    TEXT,
+      request_id INTEGER,
+      at         TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS bot_handoffs_at ON bot_handoffs (at);
   `);
 }
 

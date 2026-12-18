@@ -171,7 +171,7 @@ test('Продажник: читает заявку с перепиской и �
   const agent = { id: 'head_sales', dept: 'sales' };
   const ceiling = { ...admin, aiCeiling: 'head_sales' };
   const tools = salesTools(agent, ceiling, admin);
-  assert.deepEqual(tools.map((t) => t.name), ['request_chat', 'propose_reply_rules']);
+  assert.deepEqual(tools.map((t) => t.name), ['request_chat', 'propose_reply_rules', 'sales_technique', 'propose_sales_technique']);
   assert.equal(salesTools({ id: 'head_mkt', dept: 'mkt' }, ceiling, admin).length, 0);
   const view = JSON.parse(await tools[0].run({ request: id }));
   assert.equal(view.request.number, id);

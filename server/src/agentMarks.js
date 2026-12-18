@@ -21,7 +21,7 @@ import { nowIso, DAY_MS, escapeHtml } from './util.js';
 import { HttpError } from './http.js';
 import { roleOf, can, canFixDeals } from './roles.js';
 import { activeStaff } from './access.js';
-import { sourceById } from './marketing.js';
+import { sourceById, agentCodes } from './marketing.js';
 import { phonesOf } from './staffNames.js';
 import { tail9 } from './agentClients.js';
 
@@ -42,7 +42,7 @@ const q = {
     WHERE kind IN ('booking', 'issue') AND status != 'ignored' AND ts >= ? ORDER BY ts`),
   replies: db.raw.prepare(`SELECT id, ts, author, author_name, text FROM wa_messages
     WHERE (quoted_id = ? OR quoted_id = ?) AND ts > ? ORDER BY ts`),
-  openOfSource: db.raw.prepare(`SELECT * FROM requests WHERE source_ref = ? AND status IN ('new', 'taken') AND merged_into IS NULL
+  openOfSource: db.raw.prepare(`SELECT * FROM requests WHERE source_ref IN (SELECT value FROM json_each(?)) AND status IN ('new', 'taken') AND merged_into IS NULL
     AND (kind IS NULL OR kind != 'question') ORDER BY id DESC LIMIT 200`),
   unlinkRequest: db.raw.prepare(`UPDATE requests SET source_ref = NULL, comment = TRIM(COALESCE(comment, '') || char(10) || ?)
     WHERE id = ? AND source_ref = ?`),
@@ -161,7 +161,7 @@ function requestFor(info, agent, by) {
   const ownPhone = info.contact && agent.phones.some((p) => tail9(p) === tail9(info.contact));
   const phone = info.contact && !ownPhone ? String(info.contact).slice(0, 30) : null;
   const t = tail9(phone);
-  const open = t ? q.openOfSource.all(agent.sourceCode).find((r) => tail9(r.client_phone) === t) : null;
+  const open = t ? q.openOfSource.all(agentCodes(agent.sourceCode)).find((r) => tail9(r.client_phone) === t) : null;
   if (open) return { id: open.id, made: 0 };
   const what = [info.model, info.plates?.[0] ? `#${info.plates[0]}` : ''].filter(Boolean).join(' ');
   const request = db.createRequest({

@@ -61,15 +61,15 @@
     const { api, t, esc } = ctx;
     const tr = (s, p) => esc(window.trRu(s, p));
     const st = {
-      bots: null, style: null, guard: null, people: null,
+      bots: null, style: null, guard: null, people: null, consultant: null,
       loading: {}, failed: {},
-      // сообщения форм: lead, rem, handoff, style, guard
+      // сообщения форм: lead, rem, sales, style, guard
       msg: {}
     };
     const when = (iso) => (iso ? ctx.dateTime(iso) : '—');
     const status = (m) => (m ? `<p class="md-status is-${m.kind}" role="status">${esc(m.text)}</p>` : '');
     const ok = (text) => ({ kind: 'ok', text });
-    const bad = () => ({ kind: 'error', text: t('bt.failed') });
+    const bad = (text) => ({ kind: 'error', text: text || t('bt.failed') });
 
     /* ------------------------------------------------------------ Данные */
 
@@ -91,7 +91,7 @@
       if (!x || x.status === 'vacant') return;
       st.msg = {};
       if (x.id === 'client' || x.id === 'ledger') get('bots', '/bots');
-      if (x.id === 'client') get('style', '/bots/settings');
+      if (x.id === 'client') { get('style', '/bots/settings'); get('consultant', '/bots/consultant'); }
       if (x.id === 'guard') get('guard', '/bots/guard');
       if (x.id === 'assistant') get('people', '/bots/assistant', (r) => r.people || []);
     }
@@ -207,18 +207,42 @@
         <h4 class="bt-sub">${esc(t('bt.remTomorrow'))}</h4>${up}${sent}</div>`;
     }
 
-    /** Когда звать менеджера и стиль общения — длинные тексты, свёрнуты */
+    /** Кто и когда менял технику продаж */
+    function salesLog(list) {
+      if (!list?.length) return `<p class="muted jr-small">${esc(t('bt.salesNoLog'))}</p>`;
+      return `<ul class="bp-log">${list.map((v) => `<li><span class="muted">${esc(when(v.at))}</span> · ${esc(v.by || '—')} · ${
+        esc(v.reset ? t('bt.salesWasReset') : t('bt.salesChars', { n: v.length }))}</li>`).join('')}</ul>`;
+    }
+
+    /** «💡 Продажник предлагает…» — новый текст техники с «Принять» / «Отклонить»; иначе кнопка «Спросить сейчас» */
+    function salesProposal(p) {
+      const ask = `<div class="bt-actions"><button type="button" class="btn btn--small" data-bp-sales-review>💡 ${esc(t('bt.prop.review'))}</button>
+        <span class="muted jr-small">${esc(t('bt.prop.weekly'))}</span></div>${status(st.msg.review)}`;
+      if (!p) return ask;
+      return `<div class="tj-prop">
+        <div class="mk-label">💡 ${esc(t('bt.prop.title'))} <span class="muted jr-small">· ${esc(when(p.at))}</span></div>
+        ${p.reason ? `<p class="jr-small" style="white-space:pre-line;margin:0">${esc(p.reason)}</p>` : ''}
+        <details><summary class="jr-small">${esc(t('bt.prop.show'))}</summary><pre>${esc(p.text)}</pre></details>
+        <div class="bt-actions"><button type="button" class="btn btn--primary btn--small" data-bp-prop="apply" data-id="${p.id}">✅ ${esc(t('bt.prop.apply'))}</button>
+          <button type="button" class="btn btn--small" data-bp-prop="reject" data-id="${p.id}">✖ ${esc(t('bt.prop.reject'))}</button></div>
+        ${status(st.msg.prop)}</div>`;
+    }
+
+    /** Техника продаж и стиль общения — длинные тексты, свёрнуты */
     function texts(s) {
-      const handoff = s.ai ? `<details class="bp-sec bp-fold"${st.msg.handoff ? ' open' : ''}><summary>🙋 ${esc(t('bt.handoff'))}</summary>
-        <form class="bt-style" data-bp-handoff>
-          <textarea class="search bt-style__text bt-style__text--facts" name="handoff" rows="14">${esc(s.ai.handoff)}</textarea>
-          <p class="muted jr-small">${esc(t('bt.handoffTip'))}</p>
+      const prop = s.salesProposal;
+      const sales = s.ai ? `<details class="bp-sec bp-fold"${st.msg.sales || st.msg.prop || st.msg.review || prop ? ' open' : ''}><summary>🎯 ${esc(t('bt.sales'))}${prop ? ' · 💡' : ''}</summary>
+        <p class="muted jr-small">${esc(t('bt.salesTip'))}</p>
+        ${salesProposal(prop)}
+        <form class="bt-style" data-bp-sales>
+          <textarea class="search bt-style__text" name="sales" rows="22">${esc(s.ai.sales)}</textarea>
           <div class="bt-actions"><button type="submit" class="btn btn--primary btn--small">${esc(t('bt.save'))}</button>
-            ${s.ai.handoffCustom ? `<button type="button" class="btn btn--small" data-bp-handoff-reset>${esc(t('bt.styleReset'))}</button>` : ''}
-            <span class="muted jr-small">${esc(t(s.ai.handoffCustom ? 'bt.styleCustom' : 'bt.styleDefault'))}</span></div>
-          ${status(st.msg.handoff)}
-        </form></details>` : '';
-      return `${handoff}<details class="bp-sec bp-fold"${st.msg.style ? ' open' : ''}><summary>🗣 ${esc(t('bt.styleTitle'))}</summary>
+            ${s.ai.salesCustom ? `<button type="button" class="btn btn--small" data-bp-sales-reset>${esc(t('bt.styleReset'))}</button>` : ''}
+            <span class="muted jr-small">${esc(t(s.ai.salesCustom ? 'bt.styleCustom' : 'bt.styleDefault'))}</span></div>
+          ${status(st.msg.sales)}
+        </form>
+        <h4 class="bt-sub">${esc(t('bt.salesLog'))}</h4>${salesLog(s.salesLog)}</details>` : '';
+      return `${sales}<details class="bp-sec bp-fold"${st.msg.style ? ' open' : ''}><summary>🗣 ${esc(t('bt.styleTitle'))}</summary>
         <p class="muted jr-small">${esc(t('bt.styleTip'))}</p>
         <form class="bt-style" data-bp-style>
           <textarea class="search bt-style__text" name="style" rows="22">${esc(s.style)}</textarea>
@@ -230,10 +254,41 @@
         <p class="mk-tip">📚 ${esc(t('bt.aiKb'))}</p>`;
     }
 
+    /** 📊 Цифры Консультанта: диалоги → заявки → брони, передачи менеджеру, «не знал ответа» */
+    function numbers() {
+      const n = st.consultant;
+      const head = `<div class="mk-label">📊 ${esc(t('bt.num'))}</div>`;
+      if (!n) return `<div class="bp-sec">${head}${waiting('consultant')}</div>`;
+      const pct = (a, b) => (b ? ` <span class="muted">(${Math.round((a / b) * 100)}%)</span>` : '');
+      const [a, b] = n.periods;
+      const row = (label, f) => `<tr><th>${esc(label)}</th><td>${f(a)}</td><td>${f(b)}</td></tr>`;
+      const reasons = (p) => {
+        const list = Object.entries(p.handoffs.byReason).sort((x, y) => y[1] - x[1]);
+        return list.length ? list.map(([k, v]) => `${esc(t(`bt.hr.${k}`))} ${v}`).join(' · ') : '—';
+      };
+      const table = `<table class="bp-num"><thead><tr><th></th><th>${esc(t('bt.num.days', { n: a.days }))}</th><th>${esc(t('bt.num.days', { n: b.days }))}</th></tr></thead><tbody>
+        ${row(t('bt.num.dialogs'), (p) => p.dialogs)}
+        ${row(t('bt.num.withRequest'), (p) => `${p.withRequest}${pct(p.withRequest, p.dialogs)}`)}
+        ${row(t('bt.num.leads'), (p) => p.leads)}
+        ${row(t('bt.num.booked'), (p) => `${p.booked}${pct(p.booked, p.leads)}`)}
+        ${row(t('bt.num.questions'), (p) => p.questions)}
+        ${row(t('bt.num.now'), (p) => p.handoffs.now)}
+        ${row(t('bt.num.offered'), (p) => esc(t('bt.num.offeredLine', { n: p.handoffs.offered, yes: p.handoffs.accepted, no: p.handoffs.declined })))}
+        ${row(t('bt.num.reasons'), reasons)}
+        ${row(t('bt.num.unknown'), (p) => p.handoffs.unknown)}
+      </tbody></table>`;
+      const list = n.unknown.length ? `<ul class="bp-log">${n.unknown.map((u) => `<li><span class="muted">${esc(when(u.at))}</span> · ${esc(u.name || '—')}${
+        u.requestId ? ` · #${u.requestId}` : ''} — «${esc(u.question)}»</li>`).join('')}</ul>` : `<p class="muted jr-small">${esc(t('bt.num.unknownNone'))}</p>`;
+      return `<div class="bp-sec">${head}<div class="bp-num-wrap">${table}</div>
+        <p class="muted jr-small">${esc(t('bt.num.tip'))}</p>
+        <h4 class="bt-sub">❓ ${esc(t('bt.num.unknownList'))}</h4>${list}
+        <button type="button" class="btn btn--small" data-bp-chats="unknown">💬 ${esc(t('bt.num.toUnknown'))}</button></div>`;
+    }
+
     function client() {
       const s = st.style;
       const rest = s ? `${leadForm(s)}${reminders(s)}${texts(s)}` : `<div class="bp-sec">${waiting('style')}</div>`;
-      return `${channels()}${rest}`;
+      return `${channels()}${numbers()}${rest}`;
     }
 
     /* ------------------------------------------------------ ③ Наставник */
@@ -358,8 +413,30 @@
           .catch(() => { st.msg.rem = bad(); ctx.rerender(); });
         return true;
       }
-      if (el.closest('[data-bp-handoff-reset]')) {
-        if (window.confirm(t('bt.styleResetAsk'))) saveStyle({ handoff: '' }, 'handoff');
+      const prop = el.closest('[data-bp-prop]');
+      if (prop) {
+        const decision = prop.dataset.bpProp;
+        if (decision === 'apply' && !window.confirm(t('bt.prop.ask'))) return true;
+        saveStyle({ salesProposal: { id: Number(prop.dataset.id), decision } }, 'prop', t(decision === 'apply' ? 'bt.prop.applied' : 'bt.prop.rejected'));
+        return true;
+      }
+      if (el.closest('[data-bp-sales-review]')) {
+        st.msg.review = ok(t('bt.prop.thinking'));
+        ctx.rerender();
+        api('/bots/settings', { body: { salesReview: true } })
+          .then((s) => {
+            st.style = s;
+            const r = s.salesReview || {};
+            st.msg.review = r.state === 'proposed' ? ok(t('bt.prop.done')) : r.state === 'thin' ? ok(t('bt.prop.thin'))
+              : r.state === 'ai_error' ? bad(t('bt.prop.aiOff')) : ok(`${t('bt.prop.same')}${r.reason ? ` ${r.reason}` : ''}`);
+            if (r.state === 'proposed') st.msg.prop = null;
+            ctx.rerender();
+          })
+          .catch(() => { st.msg.review = bad(); ctx.rerender(); });
+        return true;
+      }
+      if (el.closest('[data-bp-sales-reset]')) {
+        if (window.confirm(t('bt.styleResetAsk'))) saveStyle({ sales: '' }, 'sales');
         return true;
       }
       if (el.closest('[data-bp-style-reset]')) {
@@ -370,13 +447,13 @@
     }
 
     function onSubmit(event) {
-      const form = event.target.closest?.('[data-bp-lead], [data-bp-rem], [data-bp-handoff], [data-bp-style], [data-bp-guard]');
+      const form = event.target.closest?.('[data-bp-lead], [data-bp-rem], [data-bp-sales], [data-bp-style], [data-bp-guard]');
       if (!form) return false;
       event.preventDefault();
       const e = form.elements;
       if (form.matches('[data-bp-lead]')) saveStyle({ ai: { lead: e.lead.checked } }, 'lead');
       else if (form.matches('[data-bp-rem]')) saveStyle({ reminders: { pickup: e.pickup.checked, return: e.return.checked, nudge: e.nudge.checked } }, 'rem');
-      else if (form.matches('[data-bp-handoff]')) saveStyle({ handoff: e.handoff.value }, 'handoff');
+      else if (form.matches('[data-bp-sales]')) saveStyle({ sales: e.sales.value }, 'sales');
       else if (form.matches('[data-bp-style]')) saveStyle({ style: e.style.value }, 'style');
       else {
         // Вкл/выкл охранника — кнопками статуса в его карточке, здесь только правила

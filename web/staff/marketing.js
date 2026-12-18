@@ -17,6 +17,7 @@
   const ERRORS = {
     name_required: trRu('Укажите название.'),
     invalid_code: trRu('Код ссылки: 3–24 латинские буквы, цифры, «-» или «_».'),
+    bad_agent: trRu('Агентом рекламы может быть только агент или партнёр.'),
     code_taken: trRu('Такой код уже есть у другого источника.'),
     read_only: trRu('У вас «Маркетинг» только на просмотр.'),
     bad_cell: trRu('Эта клетка вне карты.'),
@@ -1218,10 +1219,20 @@
         ${moneyBlock(m, costLabel(s))}
         ${s.manual ? `<p class="mk-tip">${trRu('В месяце учтены ручные цифры: заявок')} ${num(s.manual.leads)}, ${trRu('продаж')} ${num(s.manual.paid)}, ${trRu('выручка')} ${baht(s.manual.revenue)}.</p>` : ''}
         <div><div class="mk-label">${trRu('Код')} «${esc(s.code)}» — ${trRu('ссылки для раздачи')}</div>${linksBlock(s)}</div>
+        ${s.agentName ? `<div><div class="mk-label">${trRu('Ведёт агент')}</div><p class="mk-text">🤝 ${esc(s.agentName)} — ${trRu('заявки с этой рекламы идут в его кабинет, комиссия — ему; рекламу оплачивает агент.')}</p></div>` : ''}
+        ${s.kind === 'ads' ? adsBlock(s) : ''}
         ${s.notes ? `<div><div class="mk-label">${trRu('Заметки')}</div><p class="mk-text">${esc(s.notes)}</p></div>` : ''}
-        ${s.kind !== 'site' ? `<div class="mk-actions"><button type="button" class="btn btn--small" data-mk-cabinet="${s.id}">💼 ${trRu('Кабинет и выплаты')}</button></div>` : ''}
+        ${s.kind !== 'site' && !s.agentSourceId ? `<div class="mk-actions"><button type="button" class="btn btn--small" data-mk-cabinet="${s.id}">💼 ${trRu('Кабинет и выплаты')}</button></div>` : ''}
         ${canEdit() ? `<div class="mk-actions"><button type="button" class="btn btn--small" data-mk-edit="${s.id}">${trRu('Изменить')}</button><button type="button" class="btn btn--small" data-mk-place="${s.id}">${posOf(s) ? trRu('Переставить на карте') : trRu('Поставить на карту')}</button></div>` : ''}
         ${status()}`;
+    }
+
+    /** Реклама «клик → WhatsApp»: с каких объявлений начали переписку за период */
+    function adsBlock(s) {
+      const list = s.ads || [];
+      const rows = list.length ? list.map((a) => `<div class="mk-bot"><b>${esc(a.title || (a.adId ? `${trRu('объявление')} ${a.adId}` : trRu('объявление без названия')))}</b><span class="mk-dim">${esc(a.app || '')} · ${num(a.chats)} ${trRu('чат.')}</span></div>`).join('')
+        : `<p class="mk-tip">${trRu('За период никто не написал с объявления. Бот узнаёт клиента по карточке «Реклама» над первым сообщением в WhatsApp.')}</p>`;
+      return `<div><div class="mk-label">📣 ${trRu('Объявления → переписки в WhatsApp')}</div><div class="mk-bots">${rows}</div></div>`;
     }
 
     function panelForm(s) {
@@ -1244,6 +1255,10 @@
               <option value="commission"${v.costType === 'commission' ? ' selected' : ''}>${trRu('комиссия, % от аренды (без доп. услуг)')}</option></select></label>
             <label class="field"><span>${trRu('Сумма или')} %</span><input class="search" name="costValue" inputmode="decimal" value="${v.costValue || ''}" placeholder="0"></label>
           </div>
+          <label class="field"><span>${trRu('Агент, который ведёт эту рекламу (только для типа «Реклама»)')}</span><select class="search" name="agentSourceId">
+            <option value="">${trRu('— нет, реклама компании —')}</option>
+            ${st.data.sources.filter((a) => (a.kind === 'agent' || a.kind === 'partner') && a.id !== v.id).map((a) => `<option value="${a.id}"${v.agentSourceId === a.id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}
+          </select></label>
           ${v.kind === 'agent' || v.kind === 'partner' || isNew ? `<div class="mk-agent-opts">
             <label class="mk-check"><input type="checkbox" name="ownPrice"${v.ownPrice !== false ? ' checked' : ''}> ${trRu('Может ставить свою цену брони (не ниже прайса)')}</label>
             <label class="mk-check"><input type="checkbox" name="canAdvance"${v.canAdvance !== false ? ' checked' : ''}> ${trRu('Может запрашивать аванс комиссии до конца аренды')}</label>
@@ -1442,6 +1457,7 @@
           channels: Object.keys(CH).filter((c) => f.get(`ch_${c}`) === 'on'),
           costType: f.get('costType'), costValue: String(f.get('costValue') || '').replace(',', '.'),
           badge: f.get('badge'), color: f.get('color'), notes: f.get('notes'), active: f.get('active') === 'on', manual,
+          agentSourceId: f.get('agentSourceId') ? Number(f.get('agentSourceId')) : null,
           ...(form.querySelector('[name="ownPrice"]') ? { ownPrice: f.get('ownPrice') === 'on', canAdvance: f.get('canAdvance') === 'on', payoutTo: f.get('payoutTo') } : {})
         };
         api('/marketing/source', { body }).then(async (r) => {
