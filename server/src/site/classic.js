@@ -136,7 +136,8 @@ ${bookingDialog(ctx)}
 
 function hero(ctx) {
   const { lang, t } = ctx;
-  const labels = [['tl', 'cl.insurance'], ['tr', 'cl.help'], ['bl', 'cl.delivery'], ['br', 'cl.service']]
+  // «Страховка» с главной картинки убрана: условий страховки на сайте нет (решение владельца 18.12)
+  const labels = [['tr', 'cl.help'], ['bl', 'cl.delivery'], ['br', 'cl.service']]
     .map(([pos, key], i) => `<span class="cl-hero__label cl-hero__label--${pos}" style="--d:${0.5 + i * 0.15}s">${esc(t(key))}</span>`).join('');
   return `
     <section class="cl-hero">

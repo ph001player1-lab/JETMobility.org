@@ -73,6 +73,9 @@ export function kbKeyText(key, lang = 'ru') {
   return t ? { title: t.title || x.title, body: t.body } : { title: x.title, body: x.body };
 }
 
+/** Ключ правила «Страховка» (миграции 58 и 68) */
+export const INSURANCE_KEY = 'insurance_terms';
+
 /** Версия для кэша страниц сайта: любая правка меняет её */
 let version = 0;
 export const kbVersion = () => version;
@@ -88,7 +91,9 @@ export function kbText(where) {
     + ' Время доставки уточняй у клиента; окончательную цену поездки вне дневного времени подтверждает менеджер.';
   let prepay = '';
   try { prepay = prepayText(); } catch { /* сезонов «Прайса» ещё нет */ }
-  return [...kbList().filter((x) => x[key]).map((x) => `- ${x.title}: ${x.body}`), price, prepay].filter(Boolean).join('\n');
+  // Страховку клиентский бот называет только на прямой вопрос клиента (решение владельца 18.12)
+  const line = (x) => (key === 'client' && x.key === INSURANCE_KEY ? `- [Only when the client asks about insurance] ${x.title}: ${x.body}` : `- ${x.title}: ${x.body}`);
+  return [...kbList().filter((x) => x[key]).map(line), price, prepay].filter(Boolean).join('\n');
 }
 
 /** Пункты для сайта на языке страницы: [{ icon, title, body }] (нет перевода — пункта нет) */

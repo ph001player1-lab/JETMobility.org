@@ -1895,7 +1895,8 @@ export const MIGRATIONS = [
   { version: 64, name: 'Заявка: бронь отменена — вопрос ведущему «Заявка ещё нужна?»', up: bookingCancelAsk },
   { version: 65, name: 'Смена госномера: старый номер помнится и ведёт к той же машине', up: plateAliases },
   { version: 66, name: 'Отмена брони с причиной («Клиент пропал» и др.) — для любой брони, и из отчёта группы', up: bookingCancels },
-  { version: 67, name: 'Перенос броней из Автопроката по скриншотам', up: wsImports }
+  { version: 67, name: 'Перенос броней из Автопроката по скриншотам', up: wsImports },
+  { version: 68, name: 'Страховка: полис PRB для автомобилей, скутеров и мотоциклов, без сайта', up: insurancePrb }
 ];
 
 /**
@@ -2482,6 +2483,129 @@ function insuranceRule(db) {
   db.prepare(`INSERT INTO kb_items (icon, title, body, for_client, for_staff, for_site, site_tr, sort, updated_at, updated_by, section, key)
     VALUES ('🛡', ?, ?, 1, 1, 1, ?, ?, ?, 'система', 'rent', 'insurance_terms')`).run(title, body, tr, sort, at);
   db.prepare("INSERT INTO rules_log (at, by_name, section, title, what) VALUES (?, 'система', 'rent', ?, 'новое правило')").run(at, title);
+}
+
+/** Страховка, пункты по видам техники: русский текст владельца (18.12) и перевод — для миграции 68 и тестов */
+const PRB_SAME = {
+  ru: ['- Жизнь и здоровье водителя и пассажиров. Выплаты предусмотрены полисом PRB в пределах его лимитов.'],
+  en: ['- Life and health of the driver and passengers. Compensation is provided by the PRB policy within its limits.'],
+  th: ['- ชีวิตและสุขภาพของผู้ขับขี่และผู้โดยสาร ได้รับค่าสินไหมทดแทนจาก พ.ร.บ. (PRB) ตามวงเงินคุ้มครอง'],
+  zh: ['- 驾驶人和乘客的生命与健康。由 PRB 保单在其限额内赔付。']
+};
+const PRB_THIRD_BIKE = {
+  ru: '- Ответственность перед третьими лицами. PRB предусматривает выплаты за вред жизни и здоровью пострадавших. Ущерб транспорту и другому имуществу третьих лиц не покрывается.',
+  en: '- Third-party liability. PRB provides compensation for injury or death of the people affected. Damage to third-party vehicles and other property is not covered.',
+  th: '- ความรับผิดต่อบุคคลภายนอก พ.ร.บ. ให้ค่าสินไหมทดแทนกรณีผู้ประสบภัยบาดเจ็บหรือเสียชีวิต ไม่คุ้มครองความเสียหายต่อรถและทรัพย์สินอื่นของบุคคลภายนอก',
+  zh: '- 第三者责任。PRB 赔付受害人的人身伤亡。第三者车辆和其他财产的损失不在保障范围内。'
+};
+export const PRB_RULE = {
+  ru: {
+    title: 'Страховка: автомобили, скутеры и мотоциклы',
+    body: [
+      'Полис Por Ror Bor (PRB) включён в стоимость аренды всех автомобилей, скутеров и мотоциклов.',
+      '',
+      '1. Автомобили',
+      '- Повреждение арендованного автомобиля. При страховом случае клиент оплачивает фактическую стоимость ремонта в пределах 20 000 бат. Сумму сверх этого лимита Jet Mobility покрывает самостоятельно.',
+      ...PRB_SAME.ru,
+      '- Ответственность перед третьими лицами. Дополнительный полис покрывает вред жизни и здоровью третьих лиц, а также ущерб их транспорту и другому имуществу в пределах условий полиса.',
+      '',
+      '2. Скутеры',
+      '- Повреждение арендованного скутера. Клиент возмещает ущерб скутеру в полном объёме.',
+      ...PRB_SAME.ru, PRB_THIRD_BIKE.ru,
+      '',
+      '3. Мотоциклы',
+      '- Повреждение арендованного мотоцикла. Клиент возмещает ущерб мотоциклу в полном объёме.',
+      ...PRB_SAME.ru, PRB_THIRD_BIKE.ru
+    ].join('\n')
+  },
+  en: {
+    title: 'Insurance: cars, scooters and motorbikes',
+    body: [
+      'Por Ror Bor (PRB) insurance is included in the rental price of all cars, scooters and motorbikes.',
+      '',
+      '1. Cars',
+      '- Damage to the rented car. In an insured event, the client pays the actual repair cost up to 20,000 THB. Jet Mobility covers any amount above this limit.',
+      ...PRB_SAME.en,
+      '- Third-party liability. An additional policy covers injury or death of third parties, as well as damage to their vehicles and other property, within the terms of the policy.',
+      '',
+      '2. Scooters',
+      '- Damage to the rented scooter. The client pays for damage to the scooter in full.',
+      ...PRB_SAME.en, PRB_THIRD_BIKE.en,
+      '',
+      '3. Motorbikes',
+      '- Damage to the rented motorbike. The client pays for damage to the motorbike in full.',
+      ...PRB_SAME.en, PRB_THIRD_BIKE.en
+    ].join('\n')
+  },
+  th: {
+    title: 'ประกันภัย: รถยนต์ สกู๊ตเตอร์ และรถจักรยานยนต์',
+    body: [
+      'ค่าเช่ารถยนต์ สกู๊ตเตอร์ และรถจักรยานยนต์ทุกคันรวมประกันภัย พ.ร.บ. (Por Ror Bor, PRB) แล้ว',
+      '',
+      '1. รถยนต์',
+      '- ความเสียหายของรถยนต์ที่เช่า เมื่อเกิดเหตุที่อยู่ในความคุ้มครอง ลูกค้าชำระค่าซ่อมตามจริงไม่เกิน 20,000 บาท ส่วนที่เกินวงเงินนี้ Jet Mobility รับผิดชอบเอง',
+      ...PRB_SAME.th,
+      '- ความรับผิดต่อบุคคลภายนอก กรมธรรม์เพิ่มเติมคุ้มครองการบาดเจ็บหรือเสียชีวิตของบุคคลภายนอก รวมถึงความเสียหายต่อรถและทรัพย์สินอื่นของบุคคลภายนอก ตามเงื่อนไขกรมธรรม์',
+      '',
+      '2. สกู๊ตเตอร์',
+      '- ความเสียหายของสกู๊ตเตอร์ที่เช่า ลูกค้าชดใช้ความเสียหายของสกู๊ตเตอร์เต็มจำนวน',
+      ...PRB_SAME.th, PRB_THIRD_BIKE.th,
+      '',
+      '3. รถจักรยานยนต์',
+      '- ความเสียหายของรถจักรยานยนต์ที่เช่า ลูกค้าชดใช้ความเสียหายของรถจักรยานยนต์เต็มจำนวน',
+      ...PRB_SAME.th, PRB_THIRD_BIKE.th
+    ].join('\n')
+  },
+  zh: {
+    title: '保险：汽车、踏板车和摩托车',
+    body: [
+      '所有汽车、踏板车和摩托车的租金均已包含 Por Ror Bor（PRB）强制险。',
+      '',
+      '1. 汽车',
+      '- 租用汽车的损坏。发生保险事故时，客户承担实际维修费用，最高 20,000 泰铢。超出部分由 Jet Mobility 自行承担。',
+      ...PRB_SAME.zh,
+      '- 第三者责任。附加保单在保单条款范围内赔付第三者的人身伤亡，以及其车辆和其他财产的损失。',
+      '',
+      '2. 踏板车',
+      '- 租用踏板车的损坏。客户全额赔偿踏板车的损失。',
+      ...PRB_SAME.zh, PRB_THIRD_BIKE.zh,
+      '',
+      '3. 摩托车',
+      '- 租用摩托车的损坏。客户全额赔偿摩托车的损失。',
+      ...PRB_SAME.zh, PRB_THIRD_BIKE.zh
+    ].join('\n')
+  }
+};
+
+/** Пример про страховку в стиле бота: старый («уточню полис») и новый — по правилу */
+const STYLE_INS_OLD = '> **JET Mobility:** I’ll check the policy for your car and the terms of your rental, including any excess. I’ll confirm what applies to scratches once I’ve checked both.';
+export const STYLE_INS_NEW = '> **JET Mobility:** PRB insurance is included in the price. If the car is damaged, you pay the actual repair cost up to 20,000 THB, and Jet Mobility covers anything above that.';
+
+/**
+ * Миграция 68 (решение владельца 18.12): правило «Страховка» — новый текст владельца про полис PRB
+ * для автомобилей, скутеров и мотоциклов с переводом на en/th/zh. С сайта убирается (for_site = 0),
+ * сотрудникам, Помощнику и клиентскому боту остаётся (бот говорит о нём только на прямой вопрос).
+ * Ручной текст правила заменяется. Сохранённый стиль бота: пример §16 — на новый, если он прежний.
+ */
+function insurancePrb(db) {
+  const at = new Date().toISOString();
+  const { ru, en, th, zh } = PRB_RULE;
+  const tr = JSON.stringify({ en, th, zh });
+  const row = db.prepare("SELECT id FROM kb_items WHERE key = 'insurance_terms'").get();
+  if (row) {
+    db.prepare(`UPDATE kb_items SET icon = '🛡', title = ?, body = ?, site_tr = ?, for_client = 1, for_staff = 1, for_site = 0,
+      section = 'rent', updated_at = ?, updated_by = 'система' WHERE id = ?`).run(ru.title, ru.body, tr, at, row.id);
+  } else {
+    const sort = (db.prepare('SELECT COALESCE(MAX(sort), 0) m FROM kb_items').get().m || 0) + 10;
+    db.prepare(`INSERT INTO kb_items (icon, title, body, for_client, for_staff, for_site, site_tr, sort, updated_at, updated_by, section, key)
+      VALUES ('🛡', ?, ?, 1, 1, 0, ?, ?, ?, 'система', 'rent', 'insurance_terms')`).run(ru.title, ru.body, tr, sort, at);
+  }
+  db.prepare("INSERT INTO rules_log (at, by_name, section, title, what) VALUES (?, 'система', 'rent', ?, ?)")
+    .run(at, ru.title, row ? 'изменён текст: полис PRB для всех видов техники, на сайте не показывается' : 'новое правило');
+  const style = db.prepare("SELECT value FROM settings WHERE key = 'bots.client.style'").get();
+  if (style?.value?.includes(STYLE_INS_OLD)) {
+    db.prepare("UPDATE settings SET value = ? WHERE key = 'bots.client.style'").run(style.value.replace(STYLE_INS_OLD, STYLE_INS_NEW));
+  }
 }
 
 /**

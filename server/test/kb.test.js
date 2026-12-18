@@ -12,7 +12,7 @@ const { kbList, kbText, kbSite, kbSave, kbDelete, kbMove, kbVersion, deliveryThb
 const boss = { email: 'boss@test', name: 'Boss' };
 const empty = { en: { title: '', body: '' }, th: { title: '', body: '' }, zh: { title: '', body: '' } };
 
-test('миграция: три правила для ботов и сайта + «Предоплата брони», «Пробег» и «Страховка», с переводами', () => {
+test('миграция: три правила для ботов и сайта + «Предоплата брони», «Пробег» и «Страховка» (без сайта), с переводами', () => {
   const items = kbList();
   assert.equal(items.length, 6);
   assert.equal(items.filter((x) => x.key === 'prepay_terms').length, 1);
@@ -22,22 +22,36 @@ test('миграция: три правила для ботов и сайта + 
   assert.match(kbText('staff'), /100 км в сутки/);
   assert.ok(kbSite('en').some((x) => x.title === 'Mileage' && /2,000 THB/.test(x.body)));
   assert.ok(kbSite('th').some((x) => x.title === 'ระยะทาง'));
-  assert.ok(items.every((x) => x.client && x.staff && x.site));
+  assert.ok(items.every((x) => x.client && x.staff));
+  assert.ok(items.every((x) => x.site === (x.key !== 'insurance_terms')), 'на сайте всё, кроме страховки');
   assert.match(kbText('client'), /Доставка по Пхукету: Доставка и возврат по всему Пхукету, место не важно\. С 11:00 до 18:00 — 500 ฿ в одну сторону/);
   assert.match(kbText('client'), /В другое время — 900 ฿.*обычно это 800 ฿/);
   assert.match(kbText('staff'), /до 18:00/);
-  for (const lang of ['ru', 'en', 'th', 'zh']) assert.equal(kbSite(lang).length, 6, lang);
-  // Страховка: только мотоциклы и скутеры, Por Ror Bor, «оплачивает арендатор — по договору»
+  for (const lang of ['ru', 'en', 'th', 'zh']) {
+    assert.equal(kbSite(lang).length, 5, lang);
+    assert.ok(!kbSite(lang).some((x) => /PRB|Por Ror Bor/.test(x.body)), `страховки нет на сайте (${lang})`);
+  }
+  // Страховка (миграция 68): полис PRB для автомобилей, скутеров и мотоциклов — текст владельца, переводы, не на сайте
   const ins = items.find((x) => x.key === 'insurance_terms');
   assert.equal(ins.section, 'rent');
   assert.equal(ins.icon, '🛡');
-  assert.match(kbText('client'), /Страховка мотоциклов и скутеров: Наши мотоциклы и скутеры застрахованы обязательной страховкой Por Ror Bor/);
-  assert.match(kbText('client'), /лечение — до 80 000 ฿ на человека/);
-  assert.match(kbText('client'), /оплачивает арендатор — по договору/);
-  assert.match(kbText('staff'), /Por Ror Bor/);
-  assert.ok(kbSite('en').some((x) => x.title === 'Motorbike and scooter insurance' && /under the rental agreement/.test(x.body) && x.body.includes('\n')));
-  assert.ok(kbSite('th').some((x) => /พ\.ร\.บ\./.test(x.body)));
-  assert.ok(kbSite('zh').some((x) => x.title === '摩托车和踏板车保险'));
+  assert.equal(ins.title, 'Страховка: автомобили, скутеры и мотоциклы');
+  assert.equal(ins.updatedBy, 'система');
+  assert.match(ins.body, /^Полис Por Ror Bor \(PRB\) включён в стоимость аренды всех автомобилей, скутеров и мотоциклов\.\n/);
+  assert.match(ins.body, /1\. Автомобили\n- Повреждение арендованного автомобиля\. При страховом случае клиент оплачивает фактическую стоимость ремонта в пределах 20 000 бат\./);
+  assert.match(ins.body, /2\. Скутеры\n- Повреждение арендованного скутера\. Клиент возмещает ущерб скутеру в полном объёме\./);
+  assert.match(ins.body, /3\. Мотоциклы\n- Повреждение арендованного мотоцикла\./);
+  assert.equal((ins.body.match(/Ущерб транспорту и другому имуществу третьих лиц не покрывается/g) || []).length, 2, 'скутеры и мотоциклы');
+  assert.ok(!/80 000|500 000/.test(ins.body), 'старых сумм PRB нет');
+  // Клиентскому боту — с пометкой «только на вопрос», сотрудникам — как есть
+  assert.match(kbText('client'), /- \[Only when the client asks about insurance\] Страховка: автомобили, скутеры и мотоциклы: Полис Por Ror Bor/);
+  assert.match(kbText('staff'), /\n- Страховка: автомобили, скутеры и мотоциклы: Полис Por Ror Bor/);
+  assert.ok(!kbText('staff').includes('[Only when'));
+  assert.equal(ins.tr.en.title, 'Insurance: cars, scooters and motorbikes');
+  assert.match(ins.tr.en.body, /up to 20,000 THB/);
+  assert.match(ins.tr.th.body, /20,000 บาท/);
+  assert.match(ins.tr.zh.body, /20,000 泰铢/);
+  for (const l of ['en', 'th', 'zh']) assert.equal(ins.tr[l].body.split('\n').length, ins.body.split('\n').length, `строк столько же (${l})`);
   assert.match(kbSite('en')[0].body, /500 ฿/);
 });
 
@@ -51,7 +65,7 @@ test('новый пункт для сайта без ИИ: сохранён, н�
   assert.ok(!kbText('staff').includes('Шлемы'));
   assert.ok(kbSite('ru').some((x) => x.title === 'Шлемы'));
   assert.ok(!kbSite('en').some((x) => x.body.includes('helmet')));
-  assert.equal(kbSite('en').length, 6);
+  assert.equal(kbSite('en').length, 5);
 });
 
 test('перевод руками: сохраняется как есть, ИИ не нужен', async () => {
@@ -139,4 +153,32 @@ test('цена доставки: в базе знаний старой цены 
   const out = setDeliveryThb(boss, 700);
   assert.equal(out.kbMissing, true);
   assert.equal(deliveryThb(), 700);
+});
+
+test('миграция 68 на базе прода: ручной текст страховки заменён, с сайта снят, пример в сохранённом стиле бота — новый', async () => {
+  const { MIGRATIONS, STYLE_INS_NEW } = await import('../src/migrations.js');
+  const { CLIENT_STYLE_DEFAULT } = await import('../src/botStyle.js');
+  const { raw } = await import('../src/db.js');
+  const old = '> **JET Mobility:** I’ll check the policy for your car and the terms of your rental, including any excess. I’ll confirm what applies to scratches once I’ve checked both.';
+  // Как на сервере: правило поправили руками, оно на сайте; стиль бота сохранён со старым примером
+  raw.prepare("UPDATE kb_items SET title = 'Страховка мотоциклов, скутеров и автомобилей', body = 'Ручной текст', for_site = 1, updated_by = 'Админ' WHERE key = 'insurance_terms'").run();
+  raw.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('bots.client.style', ?)").run(`Мой стиль\n${old}\nконец`);
+  const logs = raw.prepare('SELECT COUNT(*) n FROM rules_log').get().n;
+  MIGRATIONS.find((m) => m.version === 68).up(raw);
+  const ins = kbList().find((x) => x.key === 'insurance_terms');
+  assert.equal(ins.title, 'Страховка: автомобили, скутеры и мотоциклы');
+  assert.equal(ins.site, false);
+  assert.ok(ins.client && ins.staff);
+  assert.match(ins.body, /^Полис Por Ror Bor/);
+  assert.equal(raw.prepare('SELECT COUNT(*) n FROM rules_log').get().n, logs + 1);
+  assert.match(raw.prepare('SELECT what FROM rules_log ORDER BY id DESC LIMIT 1').get().what, /изменён текст/);
+  assert.equal(raw.prepare("SELECT value FROM settings WHERE key = 'bots.client.style'").get().value, `Мой стиль\n${STYLE_INS_NEW}\nконец`);
+  assert.ok(CLIENT_STYLE_DEFAULT.includes(STYLE_INS_NEW), 'стандартный стиль — с тем же примером');
+  assert.ok(!CLIENT_STYLE_DEFAULT.includes(old));
+  // Владелец свой пример переписал — стиль не трогаем; правила нет — создаётся заново
+  raw.prepare("UPDATE settings SET value = 'Свой стиль' WHERE key = 'bots.client.style'").run();
+  raw.prepare("DELETE FROM kb_items WHERE key = 'insurance_terms'").run();
+  MIGRATIONS.find((m) => m.version === 68).up(raw);
+  assert.equal(raw.prepare("SELECT value FROM settings WHERE key = 'bots.client.style'").get().value, 'Свой стиль');
+  assert.equal(kbList().filter((x) => x.key === 'insurance_terms' && !x.site).length, 1);
 });

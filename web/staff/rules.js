@@ -261,6 +261,12 @@
 
     /* ------------------------------------------------ Пункты (база знаний) */
 
+    // Портал на английском или тайском: пункт — в переводе, если он есть (решение владельца 18.12); иначе русский текст
+    function shown(x) {
+      const t = x.tr?.[window.STAFF_LANG];
+      return t?.title && t?.body ? t : x;
+    }
+
     function kbCard(x, i, total) {
       const d = st.data;
       const where = [x.client && trRu('🤖 Клиентский бот'), x.staff && trRu('💬 Помощник'), x.site && trRu('🌐 Сайт')].filter(Boolean);
@@ -277,8 +283,8 @@
           </span>` : '';
       const by = x.updatedAt ? `<span class="muted jr-small">${trRu('изменено')} ${esc(when(x.updatedAt))}${x.updatedBy ? ` · ${esc(x.updatedBy)}` : ''}</span>` : '';
       return `<article class="card set-kb${isNew(x.updatedAt) ? ' rl-kb--new' : ''}">
-        <div class="set-kb__head"><b>${isNew(x.updatedAt) ? '🆕 ' : ''}${esc(x.icon ? `${x.icon} ` : '')}${esc(x.title)}</b>${btns}</div>
-        <p class="set-kb__body">${esc(x.body)}</p>
+        <div class="set-kb__head"><b>${isNew(x.updatedAt) ? '🆕 ' : ''}${esc(x.icon ? `${x.icon} ` : '')}${esc(shown(x).title)}</b>${btns}</div>
+        <p class="set-kb__body">${esc(shown(x).body)}</p>
         ${tags || trLine ? `<div class="set-kb__tags">${tags}${trLine}</div>` : ''}
         ${by}
       </article>`;

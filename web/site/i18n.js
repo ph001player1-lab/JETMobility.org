@@ -232,7 +232,6 @@ window.JR_I18N = {
     'nf.home': 'Home page',
 
     // Дизайн как на старом kokoncar.com (classic)
-    'cl.insurance': 'Insurance',
     'cl.help': 'Help on the road',
     'cl.delivery': 'Fast delivery',
     'cl.service': 'Service 24/7',
@@ -500,7 +499,6 @@ window.JR_I18N = {
     'nf.home': 'На главную',
 
     // Дизайн как на старом kokoncar.com (classic)
-    'cl.insurance': 'Страховка',
     'cl.help': 'Помощь в дороге',
     'cl.delivery': 'Быстрая доставка',
     'cl.service': 'Сервис 24/7',
@@ -768,7 +766,6 @@ window.JR_I18N = {
     'nf.home': 'หน้าแรก',
 
     // Дизайн как на старом kokoncar.com (classic)
-    'cl.insurance': 'ประกันภัย',
     'cl.help': 'ช่วยเหลือระหว่างทาง',
     'cl.delivery': 'ส่งรถรวดเร็ว',
     'cl.service': 'บริการ 24/7',
@@ -1036,7 +1033,6 @@ window.JR_I18N = {
     'nf.home': '返回首页',
 
     // Дизайн как на старом kokoncar.com (classic)
-    'cl.insurance': '保险',
     'cl.help': '道路救援',
     'cl.delivery': '快速送车',
     'cl.service': '24/7 服务',
