@@ -3327,5 +3327,27 @@ window.STAFF_TR.en = {
   "Откуда пришли": "Where they came from",
   "Визиты": "Visits",
   "Instagram и WhatsApp часто не сообщают, откуда пришёл человек, — такие визиты попадают в «прямой заход».": "Instagram and WhatsApp often hide where a person came from — such visits fall into «direct».",
-  "Пока нет.": "None yet."
+  "Пока нет.": "None yet.",
+  /* Маркетинг: посетители — разные люди за период */
+  "люди на сайтах": "people on the sites",
+  "по ссылкам": "via links",
+  "Посетители сайтов и переходы по ссылкам": "Site visitors and link visits",
+  "Людей на сайтах начнём считать после обновления сервера: до этого видны только просмотры страниц.": "People on the sites will be counted after the server update: until then only page views are shown.",
+  "Людей считаем с": "People are counted since",
+  "за дни до этого видны только просмотры страниц.": "for earlier days only page views are shown.",
+  "(адрес набрали сами, закладка, приложение или робот)": "(typed the address, bookmark, app or a robot)",
+  "посетителей — разных людей за период": "visitors — different people over the period",
+  "По ссылкам с кодом источника": "Via links with a source code",
+  "Посетитель — один человек за период (одно устройство и браузер; в пределах месяца). Считаем только тех, у кого страница открылась по-настоящему: роботы, сканеры и превью ссылок в мессенджерах не в счёт. Просмотры — каждая открытая страница из журнала сервера, роботов там отсеять до конца нельзя, поэтому их больше. Переходы по ссылкам — сколько раз сайт открыли по ссылке с кодом (?ref=…) агента, соцсети или рекламы.": "A visitor is one person over the period (one device and browser; within a month). Only people whose page really opened are counted: robots, scanners and link previews in messengers are not. Views are every opened page from the server log, where robots cannot be fully filtered out, so there are more of them. Link visits are how many times the site was opened via a link with the code (?ref=…) of an agent, social network or ad.",
+  "Подробности — страницы, откуда пришли, устройства — начнут собираться после обновления сервера.": "Details — pages, where people came from, devices — will be collected after the server update.",
+  "Посетители за день: один и тот же человек в разные дни считается в каждом из них, поэтому сумма по дням больше, чем людей за период.": "Visitors per day: the same person on different days is counted on each of them, so the sum by day is larger than the people over the period.",
+  "Заходы": "Visits",
+  "разные люди за период, наш счётчик": "different people over the period, our counter",
+  "сумма по дням": "sum by day",
+  "разные люди за период": "different people over the period",
+  "Посетитель — один человек за период (одно устройство и браузер), у которого страница открылась по-настоящему; в таблице по дням — люди за каждый день. Wix считает по-своему, поэтому цифры расходятся. Откуда пришли, страницы, устройства и нажатия кнопок — только по нашему счётчику.": "A visitor is one person over the period (one device and browser) whose page really opened; the table by day shows people for each day. Wix counts its own way, so the numbers differ. Sources, pages, devices and button taps come only from our counter.",
+  "Посетители → заявки": "Visitors → requests",
+  "Смартфон": "Smartphone",
+  "Компьютер": "Computer",
+  "Планшет": "Tablet"
 };

@@ -1899,7 +1899,8 @@ export const MIGRATIONS = [
   { version: 68, name: 'Страховка: полис PRB для автомобилей, скутеров и мотоциклов, без сайта', up: insurancePrb },
   { version: 69, name: 'Реклама агента (метка объявления WhatsApp), техника продаж, приоритет заявок', up: adsAndSales },
   { version: 70, name: '📚 Правила компании: документы для аренды и поездки за пределы Пхукета', up: docsTripsRules },
-  { version: 71, name: 'kokoncar.com: цифры Wix по дням (посетители, визиты, формы)', up: wixStatsTable }
+  { version: 71, name: 'kokoncar.com: цифры Wix по дням (посетители, визиты, формы)', up: wixStatsTable },
+  { version: 72, name: 'Сайты: уникальные посетители-люди за период (web_people)', up: webPeopleTable }
 ];
 
 /**
@@ -2915,6 +2916,25 @@ function wixStatsTable(db) {
       n      INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (day, metric)
     );
+  `);
+}
+
+/**
+ * Миграция 72: люди на сайтах (siteStats.js). Одна строка — один человек в день;
+ * uid — обезличенный хеш месяца, сайта, адреса и браузера: один и тот же в течение
+ * календарного месяца, поэтому «уникальные за период» = число разных uid.
+ * Только те, у кого страница открылась по-настоящему (сработал скрипт сайта),
+ * — роботы и превью ссылок сюда не попадают.
+ */
+function webPeopleTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS web_people (
+      day  TEXT NOT NULL,
+      host TEXT NOT NULL,
+      uid  TEXT NOT NULL,
+      PRIMARY KEY (day, host, uid)
+    );
+    CREATE INDEX IF NOT EXISTS web_people_host ON web_people (host, day);
   `);
 }
 

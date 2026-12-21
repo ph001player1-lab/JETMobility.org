@@ -9,6 +9,9 @@
  * письма уходят на почту Wix и в портал не попадают.
  *   visitors — уникальные посетители за день (Wix), sessions — визиты,
  *   forms    — отправленные формы.
+ * Сумма уникальных по дням больше, чем людей за период (один человек приходит в
+ * разные дни), поэтому ещё берём у Wix итог уникальных за сегодня, 7 дней и месяц
+ * (как периоды «Маркетинга») — он хранится в состоянии модуля (uniques).
  * Ключ: WIX_API_KEY (в Wix: «Настройки» → «API-ключи», право только «Аналитика»),
  * на сервер — через deploy/set-secret.sh. Без ключа модуль молчит. Номер сайта
  * WIX_SITE_ID (по умолчанию — kokoncar.com) не секрет: он есть в коде страниц.
@@ -74,7 +77,17 @@ export async function fetchWixStats(now = Date.now(), fetchImpl = fetch) {
       db.raw.exec('ROLLBACK');
       throw err;
     }
-    db.setSetting(STATE_KEY, JSON.stringify({ at, ok: true, error: null, rows }));
+    // Уникальные за периоды «Маркетинга»: сегодня, 7 дней, месяц
+    const uniques = {};
+    for (const [a, b] of periodsOf(now)) {
+      const p = new URLSearchParams({ 'dateRange.startDate': `${a}T00:00:00.000Z`, 'dateRange.endDate': `${nextDay(b)}T00:00:00.000Z`, measurementTypes: 'TOTAL_UNIQUE_VISITORS' });
+      try {
+        const r = await fetchImpl(`${API}/analytics/v2/site-analytics/data?${p}`, { headers: { Authorization: key, 'wix-site-id': SITE_ID }, signal: AbortSignal.timeout(30000) });
+        const total = r.ok ? Number((await r.json())?.data?.find((m) => m.type === 'TOTAL_UNIQUE_VISITORS')?.total) : NaN;
+        if (Number.isFinite(total)) uniques[`${a}|${b}`] = Math.round(total);
+      } catch { /* без итога — покажем сумму по дням */ }
+    }
+    db.setSetting(STATE_KEY, JSON.stringify({ at, ok: true, error: null, rows, uniques }));
     return { ok: true, rows };
   } catch (err) {
     const error = String(err.message || err).slice(0, 200);
@@ -83,7 +96,19 @@ export async function fetchWixStats(now = Date.now(), fetchImpl = fetch) {
   }
 }
 
-/** Цифры Wix за дни [fromDay, toDay]: итоги и по дням */
+const nextDay = (day) => new Date(Date.parse(`${day}T00:00:00Z`) + DAY_MS).toISOString().slice(0, 10);
+
+/** Периоды «Маркетинга» (marketing.js rangeOf): сегодня, 7 дней, с 1-го числа — [с, по] */
+function periodsOf(now) {
+  const today = bangkokDay(now);
+  return [[today, today], [bangkokDay(now - 6 * DAY_MS), today], [`${today.slice(0, 8)}01`, today]];
+}
+
+/**
+ * Цифры Wix за дни [fromDay, toDay]: итоги и по дням. totals.people — уникальные
+ * за весь период по Wix (null — Wix не дал итог за такой период; тогда в
+ * totals.visitors — сумма уникальных по дням, она больше).
+ */
 export function wixSummary(fromDay, toDay) {
   const days = new Map();
   for (const r of q.range.all(fromDay, toDay)) {
@@ -99,7 +124,7 @@ export function wixSummary(fromDay, toDay) {
     checkedAt: state.at || null,
     ok: state.ok ?? null,
     error: state.error || null,
-    totals: { visitors: sum('visitors'), sessions: sum('sessions'), forms: sum('forms') },
+    totals: { people: state.uniques?.[`${fromDay}|${toDay}`] ?? null, visitors: sum('visitors'), sessions: sum('sessions'), forms: sum('forms') },
     byDay
   };
 }

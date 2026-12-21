@@ -478,46 +478,69 @@
       c.fillStyle = 'rgba(255, 255, 255, .14)'; c.fillRect(x, y, w, h);
       if (v > 0) { c.fillStyle = col; c.fillRect(x, y, Math.max(1.5, w * Math.min(1, v)), h); }
     }
-    // Табличка одного размера на экране при любом масштабе карты
+    // Табличка одного размера на экране при любом масштабе карты.
+    // full — с цифрами (крупная карта или выбранный источник); tag — коротко: уровень,
+    // название и две полоски; slim (тесная карта в телефоне) — уровень и название.
+    // Название видно всегда — иначе непонятно, где какой агент
     const plateScale = () => Math.max(1, 0.95 / k);
-    const plateSize = (full) => ({ w: (full ? 116 : 56) * plateScale(), h: (full ? 46 : 24) * plateScale() });
-    function plate(c, s, x, topY, full, maxRev) {
+    const TAG_FONT = '600 11px system-ui, sans-serif';
+    const SLIM_FONT = '600 10px system-ui, sans-serif';
+    function plateDims(c, s, mode) {
+      if (mode === 'full') return { w: 116, h: 46 };
+      c.save(); c.font = mode === 'slim' ? SLIM_FONT : TAG_FONT; const tw = c.measureText(s.name).width; c.restore();
+      if (mode === 'slim') return { w: Math.max(48, Math.min(124, Math.ceil(tw) + 26)), h: 17 };
+      return { w: Math.max(64, Math.min(150, Math.ceil(tw) + 36)), h: 26 };
+    }
+    const plateSize = (c, s, mode) => { const d = plateDims(c, s, mode); return { w: d.w * plateScale(), h: d.h * plateScale() }; };
+    const fit = (c, text, max) => { let t = text; while (c.measureText(t).width > max && t.length > 3) t = `${t.slice(0, -2)}…`; return t; };
+    /** Табличка: (x, bottomY) — середина нижнего края; pointer — уголок вниз, к зданию */
+    function plate(c, s, x, bottomY, mode, maxRev, pointer = true) {
       const S = plateScale();
+      const { w, h } = plateDims(c, s, mode);
       c.save();
-      c.translate(x, topY);
+      c.translate(x, bottomY);
       c.scale(S, S);
-      const w = full ? 116 : 56;
-      const h = full ? 46 : 24;
       const sel = String(s.id) === String(st.selected);
-      c.fillStyle = sel ? 'rgba(46, 32, 6, .92)' : 'rgba(10, 24, 34, .86)';
-      c.strokeStyle = sel ? '#ffd54a' : 'rgba(255, 255, 255, .18)';
+      c.fillStyle = sel ? 'rgba(46, 32, 6, .92)' : 'rgba(10, 24, 34, .88)';
+      c.strokeStyle = sel ? '#ffd54a' : 'rgba(255, 255, 255, .22)';
       c.lineWidth = 1;
       c.beginPath(); c.roundRect ? c.roundRect(-w / 2, -h, w, h, 6) : c.rect(-w / 2, -h, w, h); c.fill(); c.stroke();
-      c.fillStyle = sel ? '#ffd54a' : 'rgba(10, 24, 34, .86)';
-      c.beginPath(); c.moveTo(-5, 0); c.lineTo(5, 0); c.lineTo(0, 5); c.closePath(); c.fill();
-      // Уровень
-      const lx = -w / 2 + 11; const ly = -h + 11;
-      c.fillStyle = s.level >= 4 ? '#ffd54a' : s.level >= 2 ? '#c9d2d6' : '#c88a54';
-      c.beginPath(); c.arc(lx, ly, 8, 0, Math.PI * 2); c.fill();
-      c.fillStyle = '#1b1405'; c.font = '800 9px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(s.level), lx, ly + 0.5);
+      if (pointer) {
+        c.fillStyle = sel ? '#ffd54a' : 'rgba(10, 24, 34, .88)';
+        c.beginPath(); c.moveTo(-5, 0); c.lineTo(5, 0); c.lineTo(0, 5); c.closePath(); c.fill();
+      }
       const m = s.month;
       const health = s.health === null ? null : s.health / 100;
       const hpCol = health === null ? '#5c6d75' : health >= 0.8 ? '#3ddc84' : health >= 0.5 ? '#ffc23d' : '#ff5a4e';
-      if (full) {
+      const lvlCol = s.level >= 4 ? '#ffd54a' : s.level >= 2 ? '#c9d2d6' : '#c88a54';
+      if (mode === 'full') {
+        const lx = -w / 2 + 11; const ly = -h + 11;
+        c.fillStyle = lvlCol; c.beginPath(); c.arc(lx, ly, 8, 0, Math.PI * 2); c.fill();
+        c.fillStyle = '#1b1405'; c.font = '800 9px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(s.level), lx, ly + 0.5);
         c.textAlign = 'left'; c.fillStyle = '#eef6f6'; c.font = '600 10px system-ui, sans-serif';
-        let name = s.name;
-        while (c.measureText(name).width > w - 28 && name.length > 3) name = `${name.slice(0, -2)}…`;
-        c.fillText(name, lx + 11, ly);
+        c.fillText(fit(c, s.name, w - 28), lx + 11, ly);
         heart(c, -w / 2 + 8, -h + 25, 3.4, hpCol); bar(c, -w / 2 + 14, -h + 22, w - 22, 4, health === null ? 0 : health, hpCol);
         bolt(c, -w / 2 + 8, -h + 31, 3.4, '#ff8a1f'); bar(c, -w / 2 + 14, -h + 29, w - 22, 4, maxRev ? m.revenue / maxRev : 0, '#ff8a1f');
         c.fillStyle = '#b9ccd2'; c.font = '500 8.5px system-ui, sans-serif'; c.textBaseline = 'middle';
         c.fillText(`${trRu('сег')} ${s.today.leads} · ${trRu('мес')} ${m.leads} · ${short(m.revenue)} ฿`, -w / 2 + 6, -h + 40);
+      } else if (mode === 'slim') {
+        const lx = -w / 2 + 9; const ly = -h / 2;
+        c.fillStyle = lvlCol; c.beginPath(); c.arc(lx, ly, 6, 0, Math.PI * 2); c.fill();
+        c.fillStyle = '#1b1405'; c.font = '800 8px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(s.level), lx, ly + 0.5);
+        c.textAlign = 'left'; c.fillStyle = '#eef6f6'; c.font = SLIM_FONT;
+        c.fillText(fit(c, s.name, w / 2 - 5 - (lx + 9)), lx + 9, ly + 0.5);
       } else {
-        bar(c, lx + 10, ly - 4, w - 26, 3.5, health === null ? 0 : health, hpCol);
-        bar(c, lx + 10, ly + 2, w - 26, 3.5, maxRev ? m.revenue / maxRev : 0, '#ff8a1f');
+        const lx = -w / 2 + 11; const ly = -h / 2;
+        c.fillStyle = lvlCol; c.beginPath(); c.arc(lx, ly, 7.5, 0, Math.PI * 2); c.fill();
+        c.fillStyle = '#1b1405'; c.font = '800 9px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(s.level), lx, ly + 0.5);
+        const tx = lx + 12; const tw = w / 2 - 6 - tx;
+        c.textAlign = 'left'; c.fillStyle = '#eef6f6'; c.font = TAG_FONT;
+        c.fillText(fit(c, s.name, tw), tx, -h + 10);
+        bar(c, tx, -h + 17, tw, 2.5, health === null ? 0 : health, hpCol);
+        bar(c, tx, -h + 21, tw, 2.5, maxRev ? m.revenue / maxRev : 0, '#ff8a1f');
       }
       c.restore();
-      return { x: x - (w * S) / 2, y: topY - h * S, w: w * S, h: h * S };
+      return { x: x - (w * S) / 2, y: bottomY - h * S, w: w * S, h: h * S };
     }
 
     /* ------------------------------------------------ Время суток */
@@ -718,27 +741,68 @@
       // Таблички юнитов (поверх всего, как интерфейс игры)
       const maxRev = Math.max(1, ...list.map((s) => s.month.revenue));
       plateBoxes = [];
-      // Раскладка табличек: не налезают друг на друга и на подпись офиса — сдвигаем вверх, с линией к зданию
+      // Раскладка табличек: не налезают друг на друга и на подпись офиса. Сначала над
+      // зданием, потом справа, потом слева; не вышло — ближайшее свободное место вокруг
+      // (выше, ниже, в стороны) с линией к зданию. Крупная карта — таблички с цифрами,
+      // мелкая — короткие (название и полоски), тесная в телефоне — только название
       const placed = [{ x: NODES.hq[0] - 50, y: NODES.hq[1] + 12, w: 100, h: 16 }];
       const hit = (a) => placed.find((b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y);
+      const inView = (a) => a.x >= VB.x + 2 && a.x + a.w <= VB.x + VB.w - 2 && a.y >= VB.y + 2 && a.y + a.h <= VB.y + VB.h - 2;
+      const roomy = k >= 0.95;
+      const tight = canvas.clientWidth < 600;
       const units = order.filter((o) => !o.hq).sort((a, b) => b.y - a.y);
       for (const o of units) {
         const [x, y] = posOf(o.s);
-        const full = k >= 0.7 || String(o.s.id) === String(st.selected);
-        const { w, h } = plateSize(full);
-        const anchor = y - (HEIGHT[o.s.kind] || 26) - 8;
-        const box = { x: x - w / 2, y: anchor - h, w, h };
-        for (let i = 0; i < 12; i++) {
-          const other = hit(box);
-          if (!other) break;
-          box.y = other.y - h - 3;
+        const sel = String(o.s.id) === String(st.selected);
+        const tall = HEIGHT[o.s.kind] || 26;
+        const anchor = y - tall - 8;
+        const mid = y - tall / 2;
+        const modes = sel || roomy ? ['full', 'tag'] : tight ? ['tag', 'slim'] : ['tag'];
+        let pick = null;
+        for (const mode of modes) {
+          const { w, h } = plateSize(g, o.s, mode);
+          for (const side of ['top', 'right', 'left']) {
+            const box = side === 'top' ? { x: x - w / 2, y: anchor - h, w, h }
+              : side === 'right' ? { x: x + 22, y: mid - h / 2, w, h } : { x: x - 18 - w, y: mid - h / 2, w, h };
+            if (!hit(box) && inView(box)) { pick = { mode, side, box }; break; }
+          }
+          if (pick) break;
         }
+        if (!pick) {
+          // Ближайшее свободное место вокруг здания, в пределах карты
+          const mode = modes[modes.length - 1];
+          const { w, h } = plateSize(g, o.s, mode);
+          const spots = [];
+          for (let j = 1; j <= 14; j++) {
+            for (const dx of [0, -0.5, 0.5, -1, 1, -1.5, 1.5, -2, 2]) {
+              spots.push({ x: x - w / 2 + dx * w, y: anchor - h - j * (h + 3), w, h });
+              spots.push({ x: x - w / 2 + dx * w, y: y + 6 + (j - 1) * (h + 3), w, h });
+            }
+          }
+          const far = (b) => Math.hypot(b.x + b.w / 2 - x, b.y + b.h / 2 - anchor);
+          const box = spots.sort((a, b) => far(a) - far(b)).find((b) => !hit(b) && inView(b));
+          if (box) pick = { mode, side: 'free', box };
+          else {
+            // Совсем тесно: над зданием, но не за краем карты
+            const b = { x: x - w / 2, y: anchor - h, w, h };
+            b.x = Math.max(VB.x + 2, Math.min(VB.x + VB.w - 2 - w, b.x));
+            b.y = Math.max(VB.y + 2, Math.min(VB.y + VB.h - 2 - h, b.y));
+            pick = { mode, side: 'free', box: b };
+          }
+        }
+        const { box, side, mode } = pick;
         placed.push(box);
-        if (box.y + h < anchor - 2) {
-          g.strokeStyle = 'rgba(255, 255, 255, .55)'; g.lineWidth = 1;
-          line(g, [[x, box.y + h], [x, anchor]]);
+        g.strokeStyle = 'rgba(255, 255, 255, .55)'; g.lineWidth = 1;
+        if (side === 'top' && box.y + box.h < anchor - 2) line(g, [[x, box.y + box.h], [x, anchor]]);
+        if (side === 'free') {
+          const fy = box.y + box.h / 2 < anchor ? anchor : y;
+          const px = Math.max(box.x, Math.min(box.x + box.w, x));
+          const py = Math.max(box.y, Math.min(box.y + box.h, fy));
+          line(g, [[x, fy], [px, py]]);
         }
-        plateBoxes.push({ id: o.s.id, ...plate(g, o.s, x, box.y + h, full, maxRev) });
+        if (side === 'right') line(g, [[x + 8, mid], [box.x, mid]]);
+        if (side === 'left') line(g, [[x - 8, mid], [box.x + box.w, mid]]);
+        plateBoxes.push({ id: o.s.id, ...plate(g, o.s, box.x + box.w / 2, box.y + box.h, mode, maxRev, side === 'top') });
       }
       // Подпись офиса и монеты
       g.textAlign = 'center'; g.textBaseline = 'top'; g.font = '600 11px system-ui, sans-serif'; g.lineJoin = 'round';
@@ -796,7 +860,8 @@
       const legend = canvas.parentElement.querySelector('.mk-legend')?.offsetHeight || 0;
       const head = document.querySelector('.topbar')?.offsetHeight || 0;
       const top = narrow ? head + 8 : canvas.parentElement.getBoundingClientRect().top + window.scrollY;
-      const avail = Math.max(narrow ? 300 : 360, window.innerHeight - top - legend - 14);
+      // На компьютере карта не меньше ~560 точек по высоте: иначе таблички мельчают и налезают
+      const avail = Math.max(narrow ? 300 : 560, window.innerHeight - top - legend - 14);
       let width = cw;
       if (cw * (VB.h / VB.w) > avail) {
         const w = (VB.h * cw) / avail;
@@ -895,13 +960,26 @@
 
     /* ============================================================ Интерфейс */
 
+    /** Устройство из счётчика сайта («телефон», «компьютер», «планшет») — на языке портала */
+    function deviceName(v) {
+      const names = { 'телефон': trRu('Смартфон'), 'компьютер': trRu('Компьютер'), 'планшет': trRu('Планшет') };
+      return esc(names[v] || v);
+    }
     function totals() { return st.data?.totals || { visits: 0, refVisits: 0, views: 0, visitors: 0, leads: 0, answered: 0, booked: 0, paid: 0, revenue: 0, cost: 0 }; }
+    /** « (с ДД.ММ)» — если люди на сайтах считаются не с начала выбранного периода */
+    function peopleFrom() {
+      const days = Object.values(st.data?.peopleSince || {}).filter(Boolean).sort();
+      const from = st.data?.range?.from ? new Date(Date.parse(st.data.range.from) + 7 * 3600000).toISOString().slice(0, 10) : null;
+      if (!days.length) return '';
+      const last = days[days.length - 1];
+      return from && last > from ? ` (${trRu('с')} ${last.slice(8, 10)}.${last.slice(5, 7)})` : '';
+    }
     function hud() {
       const t = totals();
       const roi = t.cost ? t.revenue / t.cost : null;
       const un = st.data?.unattributed?.leads || 0;
       const tiles = [
-        ['visits', trRu('Переходы'), num(t.visits), `${trRu('сайты')} ${short(t.views || 0)} · ${trRu('ссылки')} ${num(t.refVisits || 0)}`, ''],
+        ['visits', trRu('Посетители'), num(t.visits), `${trRu('люди на сайтах')} ${num(t.visitors || 0)}${peopleFrom()} · ${trRu('по ссылкам')} ${num(t.refVisits || 0)}`, ''],
         ['leads', trRu('Заявки'), num(t.leads), un ? `${trRu('ещё')} ${num(un)} ${trRu('без метки')}` : trRu('все с меткой источника'), ''],
         ['answered', trRu('Ответили'), pct(t.answered, t.leads), `${trRu('ждут:')} ${num(t.leads - t.answered)}`, ''],
         ['paid', trRu('Продажи'), num(t.paid), `${pct(t.paid, t.leads)} ${trRu('заявок')}`, 'good'],
@@ -916,7 +994,7 @@
     /* ------------------------------------------- Подробности верхних блоков */
 
     const METRICS = {
-      visits: trRu('Переходы и посещения сайтов'), leads: trRu('Заявки'), answered: trRu('Ответы на заявки'), paid: trRu('Продажи'),
+      visits: trRu('Посетители сайтов и переходы по ссылкам'), leads: trRu('Заявки'), answered: trRu('Ответы на заявки'), paid: trRu('Продажи'),
       revenue: trRu('Выручка'), cost: trRu('Расходы'), roi: trRu('Окупаемость'), cps: trRu('Цена продажи'), wabot: trRu('WhatsApp-бот для клиентов'), kokon: '🌐 kokoncar.com'
     };
     const FROM_SERVER = ['visits', 'leads', 'answered', 'paid'];
@@ -939,26 +1017,35 @@
     const activeSources = () => sources().filter((s) => s.active);
     const hostName = (h) => esc(h.replace(/^www\./, ''));
 
+    /** С какого дня сайты считают людей: самый поздний из сайтов (до него — только просмотры) */
+    function peopleNote(sinceMap, fromDay) {
+      const days = Object.values(sinceMap || {}).filter(Boolean).sort();
+      if (!days.length) return trRu('Людей на сайтах начнём считать после обновления сервера: до этого видны только просмотры страниц.');
+      const last = days[days.length - 1];
+      return last > fromDay ? `${trRu('Людей считаем с')} ${dayText(last)}.${last.slice(0, 4)}: ${trRu('за дни до этого видны только просмотры страниц.')}` : '';
+    }
     function detailVisits(d) {
       const t = totals();
       const since = d.since ? `${dayText(d.since)}.${d.since.slice(0, 4)}` : null;
       const kinds = st.data.kinds || {};
       const src = d.bySource.filter((x) => x.refVisits || x.views || x.visitors);
-      const refName = (v) => (v === 'прямой заход' ? (trRu('прямой заход') + ' <span class="mk-dim">' + trRu('(адрес набрали сами, закладка или приложение)') + '</span>') : v === 'google' ? trRu('Google (поиск, Карты)') : v === 'yandex' ? trRu('Яндекс') : esc(v));
+      const refName = (v) => (v === 'прямой заход' ? (trRu('прямой заход') + ' <span class="mk-dim">' + trRu('(адрес набрали сами, закладка, приложение или робот)') + '</span>') : v === 'google' ? trRu('Google (поиск, Карты)') : v === 'yandex' ? trRu('Яндекс') : esc(v));
       return `
-        <p class="mk-text">${trRu('За')} ${periodText()}: ${trRu('на сайтах')} <b>${num(t.views)}</b> ${trRu('просмотров страниц')}${t.visitors ? `, <b>${num(t.visitors)}</b> ${trRu('посетителей')}` : ''}; ${trRu('по ссылкам с кодом источника')} — <b>${num(t.refVisits)}</b> ${trRu('переходов.')}</p>
-        <p class="mk-tip">${trRu('Откуда цифры: просмотры — из журнала нашего сервера, каждая открытая страница jetmobility.org и kokoncar.com (без поисковых роботов, картинок и служебных запросов). Переходы по ссылкам — сколько раз сайт открыли по ссылке с кодом (?ref=…) агента, соцсети или рекламы.')}
-        ${since ? `${trRu('Подробности — страницы, откуда пришли, устройства и посетители — собираются с')} ${since}.` : trRu('Подробности — страницы, откуда пришли, устройства и посетители — начнут собираться после обновления сервера; до этого видны только общие просмотры.')}</p>
-        ${sec(trRu('По источникам'), grid([trRu('Источник'), trRu('Тип'), trRu('По ссылке с кодом'), trRu('Просмотры сайта'), trRu('Посетители сайта')],
-          src.map((x) => ({ pick: x.id, c: [esc(x.name), esc(kinds[x.kind] || x.kind), num(x.refVisits), x.kind === 'site' ? num(x.views) : '—', x.kind === 'site' ? num(x.visitors) : '—'] })), { left: 2, empty: trRu('За этот период переходов нет.') }))}
-        ${sec(trRu('По дням'), grid([trRu('День'), trRu('Просмотры сайтов'), trRu('Посетители'), trRu('По ссылкам с кодом')],
-          d.byDay.map((x) => ({ c: [dayText(x.day), num(x.views), x.visitors ? num(x.visitors) : '—', num(x.refVisits)] }))))}
+        <p class="mk-text">${trRu('За')} ${periodText()}: ${trRu('на сайтах')} <b>${num(d.people ?? t.visitors)}</b> ${trRu('посетителей — разных людей за период')}; ${trRu('просмотров страниц')} — ${num(t.views)}. ${trRu('По ссылкам с кодом источника')} — <b>${num(t.refVisits)}</b> ${trRu('переходов.')}</p>
+        <p class="mk-tip">${trRu('Посетитель — один человек за период (одно устройство и браузер; в пределах месяца). Считаем только тех, у кого страница открылась по-настоящему: роботы, сканеры и превью ссылок в мессенджерах не в счёт. Просмотры — каждая открытая страница из журнала сервера, роботов там отсеять до конца нельзя, поэтому их больше. Переходы по ссылкам — сколько раз сайт открыли по ссылке с кодом (?ref=…) агента, соцсети или рекламы.')}
+        ${peopleNote(d.peopleSince, d.range.from)}
+        ${since ? '' : trRu('Подробности — страницы, откуда пришли, устройства — начнут собираться после обновления сервера.')}</p>
+        ${sec(trRu('По источникам'), grid([trRu('Источник'), trRu('Тип'), trRu('По ссылке с кодом'), trRu('Посетители сайта'), trRu('Просмотры сайта')],
+          src.map((x) => ({ pick: x.id, c: [esc(x.name), esc(kinds[x.kind] || x.kind), num(x.refVisits), x.kind === 'site' ? num(x.visitors) : '—', x.kind === 'site' ? num(x.views) : '—'] })), { left: 2, empty: trRu('За этот период переходов нет.') }))}
+        ${sec(trRu('По дням'), grid([trRu('День'), trRu('Посетители'), trRu('Просмотры сайтов'), trRu('По ссылкам с кодом')],
+          d.byDay.map((x) => ({ c: [dayText(x.day), x.people ? num(x.people) : '—', num(x.views), num(x.refVisits)] }))),
+          trRu('Посетители за день: один и тот же человек в разные дни считается в каждом из них, поэтому сумма по дням больше, чем людей за период.'))}
         <div class="mk-dcols">
           ${sec(trRu('Откуда пришли на сайт'), grid([trRu('Откуда'), trRu('Сайт'), trRu('Просмотры')], d.refs.map((x) => ({ c: [refName(x.value), hostName(x.host), num(x.n)] })), { left: 2, empty: since ? trRu('Пока пусто.') : trRu('Появится после обновления сервера.') }),
             trRu('Instagram и WhatsApp часто не сообщают, откуда пришёл человек, — такие визиты попадают в «прямой заход». Поэтому для агентов и соцсетей нужны ссылки с кодом.'))}
           ${sec(trRu('Популярные страницы'), grid([trRu('Страница'), trRu('Сайт'), trRu('Просмотры')], d.pages.map((x) => ({ c: [esc(x.value), hostName(x.host), num(x.n)] })), { left: 2, empty: since ? trRu('Пока пусто.') : trRu('Появится после обновления сервера.') }))}
           ${sec(trRu('Метки рекламы (utm_source)'), grid([trRu('Метка'), trRu('Сайт'), trRu('Просмотры')], d.utm.map((x) => ({ c: [esc(x.value), hostName(x.host), num(x.n)] })), { left: 2, empty: trRu('Пока нет. Такую метку ставят в ссылке рекламы: …?utm_source=google.') }))}
-          ${sec(trRu('Устройства'), grid([trRu('Устройство'), trRu('Сайт'), trRu('Посетители')], d.devices.map((x) => ({ c: [esc(x.value), hostName(x.host), num(x.n)] })), { left: 2, empty: since ? trRu('Пока пусто.') : trRu('Появится после обновления сервера.') }))}
+          ${sec(trRu('Устройства'), grid([trRu('Устройство'), trRu('Сайт'), trRu('Заходы')], d.devices.map((x) => ({ c: [deviceName(x.value), hostName(x.host), num(x.n)] })), { left: 2, empty: since ? trRu('Пока пусто.') : trRu('Появится после обновления сервера.') }))}
         </div>`;
     }
 
@@ -1044,7 +1131,7 @@
       const k = kokon();
       if (!k) return '';
       const f = k.funnel;
-      const wix = k.wix.keySet && k.wix.byDay.length ? ` <span class="mk-dim">· Wix ${num(f.wixVisitors)}</span>` : '';
+      const wix = k.wix.keySet && k.wix.byDay.length ? ` <span class="mk-dim">· Wix ${f.wixApprox ? '≈' : ''}${num(f.wixVisitors)}</span>` : '';
       const steps = KOKON_STEPS.map(([id, l]) => `<span class="mk-site__step"><span>${l}</span><b>${num(f[id])}${id === 'visitors' ? wix : ''}</b></span>`).join('<span class="mk-site__arr" aria-hidden="true">→</span>');
       const note = k.counter.since ? '' : `<span class="mk-site__note">${trRu('счётчик на сайте ещё не стоит')}</span>`;
       return `<button type="button" class="mk-site" data-mk-metric="kokon" title="${trRu('Подробнее: kokoncar.com')}">
@@ -1061,8 +1148,8 @@
       const tile = (l, v, h = '') => `<div class="mk-kpi mk-kpi--flat"><span class="mk-kpi__l">${l}</span><span class="mk-kpi__v">${v}</span>${h ? `<span class="mk-kpi__h">${h}</span>` : ''}</div>`;
       const wixOn = w.keySet && w.byDay.length;
       const tiles = [
-        tile(trRu('Посетители'), num(c.totals.visitors), trRu('наш счётчик')),
-        tile(trRu('Посетители по Wix'), wixOn ? num(w.totals.visitors) : '—', wixOn ? `${trRu('визитов')} ${num(w.totals.sessions)}` : trRu('нет данных Wix')),
+        tile(trRu('Посетители'), num(c.totals.people), trRu('разные люди за период, наш счётчик')),
+        tile(trRu('Посетители по Wix'), wixOn ? `${w.totals.people === null ? '≈' : ''}${num(w.totals.people ?? w.totals.visitors)}` : '—', wixOn ? `${w.totals.people === null ? trRu('сумма по дням') : trRu('разные люди за период')} · ${trRu('визитов')} ${num(w.totals.sessions)}` : trRu('нет данных Wix')),
         tile(trRu('Просмотры страниц'), num(c.totals.views), `${trRu('визитов')} ${num(c.totals.visits)}`),
         tile('WhatsApp', num(c.totals.clicks.wa), trRu('нажали кнопку')),
         tile('Telegram', num(c.totals.clicks.tg), trRu('нажали кнопку')),
@@ -1073,7 +1160,7 @@
       const funnelRows = KOKON_STEPS.map(([id, l]) => `<div class="mk-step${id === 'paid' ? ' mk-step--paid' : ''}"><span>${l}</span><div class="mk-bar"><span style="width:${Math.min(100, Math.round((f[id] / base) * 100))}%"></span></div><b>${num(f[id])}</b></div>`).join('');
       const days = new Map();
       const dayRow = (d) => { if (!days.has(d)) days.set(d, { day: d, visitors: 0, views: 0, clicks: 0, wv: null, ws: null, wf: null }); return days.get(d); };
-      for (const x of c.byDay) Object.assign(dayRow(x.day), { visitors: x.visitors, views: x.views, clicks: x.clicks });
+      for (const x of c.byDay) Object.assign(dayRow(x.day), { visitors: x.people, views: x.views, clicks: x.clicks });
       for (const x of w.byDay) Object.assign(dayRow(x.day), { wv: x.visitors, ws: x.sessions, wf: x.forms });
       const dayList = [...days.values()].sort((a, b) => b.day.localeCompare(a.day));
       const refName = (v) => (v === 'прямой заход' ? trRu('прямой заход') : v === 'google' ? trRu('Google (поиск, Карты)') : esc(v));
@@ -1085,7 +1172,7 @@
       else if (w.error) wixNote = `${trRu('Wix не ответил:')} ${esc(w.error)}${w.checkedAt ? ` (${when(w.checkedAt)})` : ''}.`;
       else wixNote = `${trRu('Цифры Wix обновляются раз в час')}${w.checkedAt ? `, ${trRu('последний раз')} ${when(w.checkedAt)}` : ''}${w.since ? `; ${trRu('история с')} ${dateText(w.since)}` : ''}.`;
       return `
-        <p class="mk-tip">${counterNote} ${wixNote} ${trRu('Посетитель считается один раз в день; Wix считает по-своему, поэтому цифры немного расходятся. Откуда пришли, страницы, устройства и нажатия кнопок — только по нашему счётчику.')}</p>
+        <p class="mk-tip">${counterNote} ${wixNote} ${trRu('Посетитель — один человек за период (одно устройство и браузер), у которого страница открылась по-настоящему; в таблице по дням — люди за каждый день. Wix считает по-своему, поэтому цифры расходятся. Откуда пришли, страницы, устройства и нажатия кнопок — только по нашему счётчику.')}</p>
         <div class="mk-hud mk-hud--in">${tiles}</div>
         ${sec(trRu('Путь до оплаты'), `<div class="mk-funnel">${funnelRows}</div>`, trRu('«Написали боту» — чаты WhatsApp и Telegram с меткой сайта kokoncar.com. Заявки, брони и оплаты — по источнику «kokoncar.com», как во всём «Маркетинге».'))}
         ${sec(trRu('По дням'), grid([trRu('День'), trRu('Посетители'), trRu('Просмотры'), trRu('WhatsApp / Telegram'), trRu('Посетители Wix'), trRu('Визиты Wix'), trRu('Формы Wix')],
@@ -1095,7 +1182,7 @@
             trRu('Instagram и WhatsApp часто не сообщают, откуда пришёл человек, — такие визиты попадают в «прямой заход».'))}
           ${sec(trRu('Метки рекламы (utm_source)'), grid([trRu('Метка'), trRu('Визиты')], c.utm.map((x) => ({ c: [esc(x.value), num(x.n)] })), { empty: trRu('Пока нет.') }))}
           ${sec(trRu('Популярные страницы'), grid([trRu('Страница'), trRu('Просмотры')], c.pages.map((x) => ({ c: [esc(x.value), num(x.n)] })), { empty: trRu('Пока пусто.') }))}
-          ${sec(trRu('Устройства'), grid([trRu('Устройство'), trRu('Посетители')], c.devices.map((x) => ({ c: [esc(x.value), num(x.n)] })), { empty: trRu('Пока пусто.') }))}
+          ${sec(trRu('Устройства'), grid([trRu('Устройство'), trRu('Посетители')], c.devices.map((x) => ({ c: [deviceName(x.value), num(x.n)] })), { empty: trRu('Пока пусто.') }))}
         </div>`;
     }
 
@@ -1282,7 +1369,7 @@
         <h3>${esc(s.name)}</h3>
         ${s.contact ? `<div><div class="mk-label">${trRu('Контакт')}</div><p class="mk-text">${esc(s.contact)}</p></div>` : ''}
         <div><div class="mk-label">${trRu('Куда приходят клиенты')}</div><div class="mk-bots">${chans}</div></div>
-        <div><div class="mk-label">${trRu('Переходы → заявки')}</div><p class="mk-text">${num(m.visits)} → ${num(m.leads)} ${m.visits ? `(${pct(m.leads, m.visits)})` : ''}</p></div>
+        <div><div class="mk-label">${trRu('Посетители → заявки')}</div><p class="mk-text">${num(m.visits)} → ${num(m.leads)} ${m.visits ? `(${pct(m.leads, m.visits)})` : ''}</p></div>
         ${funnel(m)}
         ${moneyBlock(m, costLabel(s))}
         ${s.manual ? `<p class="mk-tip">${trRu('В месяце учтены ручные цифры: заявок')} ${num(s.manual.leads)}, ${trRu('продаж')} ${num(s.manual.paid)}, ${trRu('выручка')} ${baht(s.manual.revenue)}.</p>` : ''}
@@ -1406,7 +1493,7 @@
       const tr = (name, contact, bot, m, id) => `<tr${id ? ` data-mk-pick="${id}"` : ''}><td>${name}</td><td>${contact}</td><td>${bot}</td><td>${num(m.visits)}</td><td>${num(m.leads)}</td><td>${num(m.answered)}</td><td>${num(m.booked)}</td><td>${num(m.paid)}</td><td>${pct(m.paid, m.leads)}</td><td>${baht(m.revenue)}</td><td>${baht(m.cost)}</td><td>${roiText(roiOf(m))}</td><td>${m.paid && m.cost ? baht(m.cost / m.paid) : '—'}</td></tr>`;
       const botText = (s) => { const sh = botShare(s); return sh === null ? '—' : sh === 1 ? trRu('да') : sh > 0 ? trRu('частично') : trRu('нет'); };
       return `<div class="table-wrap mk-table"><table>
-        <thead><tr><th>${trRu('Источник')}</th><th>${trRu('Контакт')}</th><th>${trRu('ИИ-бот')}</th><th>${trRu('Переходы')}</th><th>${trRu('Заявки')}</th><th>${trRu('Ответили')}</th><th>${trRu('Бронь')}</th><th>${trRu('Оплачено')}</th><th>${trRu('Конверсия')}</th><th>${trRu('Выручка')}</th><th>${trRu('Расходы')}</th><th>${trRu('Окупаемость')}</th><th>${trRu('Цена продажи')}</th></tr></thead>
+        <thead><tr><th>${trRu('Источник')}</th><th>${trRu('Контакт')}</th><th>${trRu('ИИ-бот')}</th><th>${trRu('Посетители')}</th><th>${trRu('Заявки')}</th><th>${trRu('Ответили')}</th><th>${trRu('Бронь')}</th><th>${trRu('Оплачено')}</th><th>${trRu('Конверсия')}</th><th>${trRu('Выручка')}</th><th>${trRu('Расходы')}</th><th>${trRu('Окупаемость')}</th><th>${trRu('Цена продажи')}</th></tr></thead>
         <tbody>${rows.map((s) => tr(`${esc(s.name)}${s.active ? '' : (' <span class="mk-dim">' + trRu('(скрыт)') + '</span>')}`, esc(s.contact), botText(s), s.metrics, s.id)).join('')}</tbody>
         <tfoot>${tr(trRu('Всего'), '', '', t, '')}</tfoot></table></div>`;
     }

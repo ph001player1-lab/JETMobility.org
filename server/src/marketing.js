@@ -20,7 +20,7 @@
 import * as db from './db.js';
 import { requestOutcomes } from './crm.js';
 import { tg, telegramEnabled } from './telegram/api.js';
-import { siteStats, siteSummary } from './siteStats.js';
+import { siteStats, siteSummary, sitePeople } from './siteStats.js';
 import { wixSummary } from './wixStats.js';
 
 const DAY_MS = 86400000;
@@ -555,11 +555,15 @@ function rangeOf(period, now) {
   return { from: startOf(fromDay), to: now, days: Number(today.slice(8, 10)), fromDay, toDay: today };
 }
 
+/** Домен сайта, как его пишет статистика (siteStats.js): без «www.» */
+const siteHost = (host) => String(host || '').toLowerCase().replace(/^www\./, '');
+
 const zero = () => ({ visits: 0, refVisits: 0, views: 0, visitors: 0, leads: 0, answered: 0, booked: 0, paid: 0, revenue: 0, rent: 0, cost: 0 });
 
 /**
  * Просмотры сайтов по дням: подробная статистика (только открытые страницы, без
  * перенаправлений) там, где она уже собрана, иначе — прежний подсчёт по журналу.
+ * people — посетители-люди (siteStats.js sitePeople): уникальные за весь период.
  */
 function siteViews(fromDay, toDay) {
   const stats = siteStats(fromDay, toDay);
@@ -580,7 +584,13 @@ function siteViews(fromDay, toDay) {
     visitors.set(v.host, (visitors.get(v.host) || 0) + v.n);
     visitorsByDay.set(v.day, (visitorsByDay.get(v.day) || 0) + v.n);
   }
-  return { byHost, byDay, visitors, visitorsByDay, stats };
+  const people = sitePeople(fromDay, toDay);
+  const peopleByDay = new Map();
+  for (const [key, n] of people.byDay) {
+    const day = key.split('|')[0];
+    peopleByDay.set(day, (peopleByDay.get(day) || 0) + n);
+  }
+  return { byHost, byDay, visitors, visitorsByDay, people, peopleByDay, stats };
 }
 
 /** Источник заявки: по коду, иначе сайт по домену; null — без метки */
@@ -640,9 +650,10 @@ export async function marketingReport(period = 'month', now = Date.now()) {
     if (at >= now - 7 * DAY_MS) { x.week.leads++; if (r.status !== 'new') x.week.answered++; }
     if (o.paid && at >= now - 90 * DAY_MS) x.sales90++;
   }
-  // Переходы: по реферальным ссылкам; у сайтов — ещё и просмотры страниц их домена
+  // Посетители: переходы по реферальным ссылкам; у сайтов — ещё люди на сайте
+  // (уникальные за период, без роботов и превью ссылок); просмотры — отдельно
   const visits = new Map(q.visits.all(range.fromDay, range.toDay).map((r) => [r.code, r.n]));
-  const { byHost: views, visitors } = siteViews(range.fromDay, range.toDay);
+  const { byHost: views, people } = siteViews(range.fromDay, range.toDay);
   // Ручные цифры — только за месяц (их вводят по месяцам)
   const manual = new Map(q.manual.all(monthOf(now)).map((r) => [r.source_id, r]));
 
@@ -651,8 +662,8 @@ export async function marketingReport(period = 'month', now = Date.now()) {
     const p = x.period;
     p.refVisits = visits.get(s.code) || 0;
     p.views = s.kind === 'site' && s.host ? views.get(s.host) || 0 : 0;
-    p.visitors = s.kind === 'site' && s.host ? visitors.get(s.host) || 0 : 0;
-    p.visits = p.refVisits + p.views;
+    p.visitors = s.kind === 'site' && s.host ? people.byHost.get(siteHost(s.host)) || 0 : 0;
+    p.visits = p.refVisits + p.visitors;
     const man = manual.get(s.id);
     if (man) {
       x.month.leads += man.leads;
@@ -689,6 +700,8 @@ export async function marketingReport(period = 'month', now = Date.now()) {
   return {
     period, range: { from: new Date(range.from).toISOString(), to: new Date(range.to).toISOString(), days: range.days },
     sources: out, totals, unattributed, settings, kinds: KINDS, grid: GRID, hq: HQ, month: monthOf(now),
+    // С какого дня сайты считают людей (до этого — только просмотры страниц)
+    peopleSince: Object.fromEntries(people.since),
     kokon: kokonBlock(range, out)
   };
 }
@@ -712,8 +725,10 @@ function kokonBlock(range, out) {
     counter,
     wix,
     funnel: {
-      visitors: counter.totals.visitors,
-      wixVisitors: wix.totals.visitors,
+      visitors: counter.totals.people,
+      // Wix: его итог уникальных за период; нет итога — сумма по дням (больше)
+      wixVisitors: wix.totals.people ?? wix.totals.visitors,
+      wixApprox: wix.totals.people === null,
       clicks: counter.totals.clicks.wa + counter.totals.clicks.tg,
       chats,
       leads: m.leads || 0,
@@ -748,16 +763,19 @@ export async function marketingDetails(metric, period = 'month', now = Date.now(
     const days = [];
     for (let t = range.from; t <= range.to; t += DAY_MS) {
       const day = new Date(t + BANGKOK_MS).toISOString().slice(0, 10);
-      if (!days.some((d) => d.day === day)) days.push({ day, views: sv.byDay.get(day) || 0, visitors: sv.visitorsByDay.get(day) || 0, refVisits: refByDay.get(day) || 0 });
+      if (!days.some((d) => d.day === day)) days.push({ day, views: sv.byDay.get(day) || 0, people: sv.peopleByDay.get(day) || 0, visitors: sv.visitorsByDay.get(day) || 0, refVisits: refByDay.get(day) || 0 });
     }
     const since = db.raw.prepare('SELECT MIN(day) d FROM web_stats').get()?.d || null;
     return {
       metric, range: { from: range.fromDay, to: range.toDay }, since,
+      // Люди на всех сайтах за период (уникальные) и с какого дня их считаем
+      people: sv.people.total, peopleSince: Object.fromEntries(sv.people.since),
       bySource: sources.map((s) => ({
         id: s.id, name: s.name, kind: s.kind, refVisits: refBySource.get(s.code) || 0,
         views: s.kind === 'site' && s.host ? sv.byHost.get(s.host) || 0 : 0,
-        visitors: s.kind === 'site' && s.host ? sv.visitors.get(s.host) || 0 : 0
-      })).sort((a, b) => (b.views + b.refVisits) - (a.views + a.refVisits)),
+        // visitors — люди за период (уникальные, без роботов)
+        visitors: s.kind === 'site' && s.host ? sv.people.byHost.get(siteHost(s.host)) || 0 : 0
+      })).sort((a, b) => (b.visitors + b.refVisits) - (a.visitors + a.refVisits) || b.views - a.views),
       byDay: days.reverse(),
       pages: sv.stats.pages, refs: sv.stats.refs, utm: sv.stats.utm, devices: sv.stats.devices
     };

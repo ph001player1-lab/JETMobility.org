@@ -141,6 +141,18 @@
   const REFS = referrals();
   const PAGE_OPENED_AT = Date.now();
 
+  // «Маркетинг» считает посетителей-людей: страница открылась в настоящем браузере
+  // (роботы и превью ссылок скрипт не запускают). Без cookie и данных человека —
+  // сервер считает по обезличенному хешу; раз в день на вкладку браузера.
+  (function seen() {
+    const day = new Date().toISOString().slice(0, 10);
+    try { if (sessionStorage.getItem('jm_seen') === day) return; sessionStorage.setItem('jm_seen', day); } catch { /* приватный режим — шлём */ }
+    try {
+      const body = JSON.stringify({ e: 'seen' });
+      if (!(navigator.sendBeacon && navigator.sendBeacon(`${API}/hit`, body))) fetch(`${API}/hit`, { method: 'POST', body, keepalive: true }).catch(() => {});
+    } catch { /* счётчик не важнее сайта */ }
+  })();
+
   /* ------------------------------------------------------------------ API */
 
   async function api(path, body) {

@@ -410,22 +410,26 @@ const originHost = (origin) => {
 };
 
 /**
- * POST /api/public/hit { e: 'view' | 'click', p, r, q, f, t } — счётчик kokoncar.com.
- * Сайт на Wix, скрипт добавлен в «Настройки» → «Свой код»; шлёт navigator.sendBeacon
- * (text/plain, без предзапроса CORS). Принимаем только со страниц kokoncar.com (Origin).
+ * POST /api/public/hit { e: 'view' | 'click' | 'seen', p, r, q, f, t } — счётчик сайтов.
+ * kokoncar.com — сайт на Wix, скрипт добавлен в «Настройки» → «Свой код»; шлёт
+ * navigator.sendBeacon (text/plain, без предзапроса CORS): страницы и нажатия.
+ * jetmobility.org — только «seen» из site.js: страница открылась у человека
+ * (страницы там считает журнал Caddy). Принимаем только со своих сайтов (Origin).
  * Ответ всегда 204: скрипту ответ не нужен, а постороннему — нечего узнавать.
  */
 async function siteHit(req, res) {
-  const site = config.site.kokonHosts.includes(originHost(req.headers.origin)) ? 'kokoncar.com' : null;
+  const origin = originHost(req.headers.origin);
+  const site = config.site.kokonHosts.includes(origin) ? 'kokoncar.com' : config.site.jetmobilityHosts.includes(origin) ? 'jetmobility.org' : null;
   let body = null;
   try {
     body = JSON.parse((await readBody(req, MAX_HIT_BYTES)).toString('utf8'));
   } catch { /* пусто или не JSON — не считаем */ }
   const ip = clientIp(req);
-  if (site && body && typeof body === 'object' && !Array.isArray(body) && hitLimiter.hit(ip)) {
+  const okEvent = site === 'kokoncar.com' ? ['view', 'click', 'seen'] : ['seen'];
+  if (site && body && typeof body === 'object' && !Array.isArray(body) && okEvent.includes(body.e) && hitLimiter.hit(ip)) {
     const view = body.e === 'view';
     recordHit({
-      site, ip, event: view ? 'view' : body.e === 'click' ? 'click' : null,
+      site, ip, event: body.e,
       path: body.p, ref: body.r, query: body.q, first: Boolean(body.f), target: String(body.t || ''),
       ua: String(req.headers['user-agent'] || ''), at: Date.now()
     }, bangkokDay());

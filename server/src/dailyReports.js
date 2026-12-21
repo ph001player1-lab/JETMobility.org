@@ -25,7 +25,7 @@ import * as db from './db.js';
 import { config } from './config.js';
 import { escapeHtml, formatThb } from './format.js';
 import { DAY_MS, BANGKOK_MS, bangkokDay, workingMinutes, digits } from './util.js';
-import { siteStats, SITE_HOSTS } from './siteStats.js';
+import { siteStats, sitePeople, SITE_HOSTS } from './siteStats.js';
 import { sourceByCode } from './marketing.js';
 import { chatForRequest } from './botChats.js';
 import { opsBetween } from './opsRegistry.js';
@@ -212,9 +212,11 @@ function chatKeyOf(r) {
 
 function collectMarketing(win, requests, dialogs) {
   const site = siteStats(win.siteFrom, win.siteTo);
+  // Посетители — люди за период (уникальные, без роботов и превью ссылок)
+  const people = sitePeople(win.siteFrom, win.siteTo);
   const hosts = SITE_HOSTS.map((host) => ({
     host,
-    visitors: site.visitors.filter((v) => v.host === host).reduce((s, v) => s + v.n, 0),
+    visitors: people.byHost.get(host) || 0,
     views: site.views.filter((v) => v.host === host).reduce((s, v) => s + v.n, 0)
   }));
   const refs = new Map();
