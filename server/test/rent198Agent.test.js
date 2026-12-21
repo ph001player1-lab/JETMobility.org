@@ -12,7 +12,8 @@ const access = await import('../src/access.js');
 const { saveSource } = await import('../src/marketing.js');
 const marks = await import('../src/agentMarks.js');
 const { markDealAgent } = await import('../src/deals.js');
-const { markRent198Agent } = await import('../src/oneOffFixes.js');
+const { markRent198Agent, agentCommission10 } = await import('../src/oneOffFixes.js');
+const { sourceById } = await import('../src/marketing.js');
 
 const admin = { email: 'admin@test.dev', name: 'Test Admin', role: 'admin' };
 const role = access.saveRole({ name: 'Test outside agent', perms: { agent_mode: 'on', calendar: 'view' } }, admin.email);
@@ -46,4 +47,15 @@ test('разовая правка № 198: карточки нет — ниче�
   assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM agent_marks WHERE state = 'set'").get().n, before);
   await markRent198Agent();
   assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM agent_marks WHERE state = 'set'").get().n, before);
+});
+
+test('комиссия 10 % агенту: только источнику-агенту без комиссии, один раз', () => {
+  const other = saveSource({ name: 'Test Lagoon Desk', kind: 'agent', code: 'testlagoon', costType: 'commission', costValue: 15 });
+  assert.equal(sourceById(src).costType, 'none');
+  agentCommission10(src);
+  assert.deepEqual([sourceById(src).costType, Number(sourceById(src).costValue)], ['commission', 10]);
+  assert.equal(sourceById(src).code, 'testreef', 'код источника не меняется');
+  // Флаг стоит — второй раз ничего не делает, даже для другого источника
+  agentCommission10(other);
+  assert.equal(Number(sourceById(other).costValue), 15);
 });

@@ -543,8 +543,23 @@ export async function markRent198Agent() {
   db.setSetting(FLAG, `done ${new Date().toISOString()}`);
 }
 
+/**
+ * Комиссия 10 % агенту аренды № 198 (решение владельца 21.12): у его источника в «Маркетинге» стояло
+ * «без комиссии», у остальных агентов — 10 %. Меняем, только если это агент и комиссии ещё нет.
+ */
+export function agentCommission10(sourceId = RENT198.sourceId) {
+  const FLAG = 'fix:agent-src10-commission';
+  if (db.getSetting(FLAG)) return;
+  const s = sourceById(sourceId);
+  if (s && s.kind === 'agent' && !(s.costType === 'commission' && Number(s.costValue) > 0)) {
+    saveSource({ ...s, costType: 'commission', costValue: 10 });
+    console.log(`One-off: agent source #${sourceId} — commission 10 %`);
+  } else console.log(`One-off: agent source #${sourceId} not changed (${s ? `${s.kind}, ${s.costType} ${s.costValue}` : 'not found'})`);
+  db.setSetting(FLAG, `done ${new Date().toISOString()}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
-  fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, markRent198Agent];
+  fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {
