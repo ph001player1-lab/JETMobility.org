@@ -968,16 +968,24 @@ export async function dealAgentRoute(staff, req, res) {
   } else {
     const agent = agentsList().find((a) => Number(a.id) === Number(body.agent));
     if (!agent) throw new HttpError(400, 'unknown_agent');
-    const first = c.parts[0];
-    const last = c.parts[c.parts.length - 1];
-    setMark({
-      ref, kind: c.kind === 'rent' ? 'issue' : 'booking', plates: [...new Set(c.parts.map((p) => p.v.plate))],
-      model: last.v.clientModel || `${last.v.brand} ${last.v.model}`.trim(),
-      from: c.kind === 'rent' ? dayOf(first.start) : c.from, to: c.kind === 'rent' ? (c.until || (c.end ? dayOf(c.end) : null)) : c.to,
-      contact: c.client?.phone || null, clientName: c.client?.name || null
-    }, agent, by, cur?.state === 'ask' ? 'answer' : 'manual');
+    markDealAgent(c, agent, by, cur?.state === 'ask' ? 'answer' : 'manual');
   }
   sendJson(res, 200, { ok: true, agent: agentOfCard(c, staff) });
+}
+
+/** Агент на карточке брони или аренды (кнопка «🤝 Агент», разовые правки): отметка на её ссылке */
+export function markDealAgent(c, agent, by, how = 'manual') {
+  const refs = refsOf(c?.parts?.[0]);
+  if (!refs.length) throw new HttpError(400, 'no_ref');
+  const ref = markOf(refs)?.ref || refs[refs.length - 1];
+  const first = c.parts[0];
+  const last = c.parts[c.parts.length - 1];
+  return setMark({
+    ref, kind: c.kind === 'rent' ? 'issue' : 'booking', plates: [...new Set(c.parts.map((p) => p.v.plate))],
+    model: last.v.clientModel || `${last.v.brand} ${last.v.model}`.trim(),
+    from: c.kind === 'rent' ? dayOf(first.start) : c.from, to: c.kind === 'rent' ? (c.until || (c.end ? dayOf(c.end) : null)) : c.to,
+    contact: c.client?.phone || null, clientName: c.client?.name || null
+  }, agent, by, how);
 }
 
 /** Сверка аренды для окна карточки (rentRecon.js — подгружаем при надобности: он сам читает карточки) */

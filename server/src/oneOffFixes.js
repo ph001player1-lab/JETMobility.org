@@ -512,8 +512,39 @@ export function adsAgentSource() {
   db.setSetting(FLAG, `done ${new Date().toISOString()}`);
 }
 
+/**
+ * Аренда № 198 (Harley-Davidson 9546, 04–07.12.2026) — от агента (решение владельца 21.12): агент сказал,
+ * что клиент от него, владелец подтвердил. Агента находим по номеру в «Доступах» и номеру его источника
+ * в «Маркетинге»; карточку — по номеру, госномеру и дню выдачи. Комиссия — по условиям его источника.
+ */
+export const RENT198 = { dealId: 315, num: 198, plate: '9546', day: '2026-12-04', agentId: 17, sourceId: 10 };
+export async function markRent198Agent() {
+  const FLAG = 'fix:rent198-agent';
+  if (db.getSetting(FLAG)) return;
+  const { dealById, findDeals, markDealAgent } = await import('./deals.js');
+  const { agentsList } = await import('./agentMarks.js');
+  const dayOf = (ms) => (Number.isFinite(ms) && ms > 0 ? new Date(ms + 7 * 3600e3).toISOString().slice(0, 10) : '');
+  const fits = (x) => Boolean(x && x.kind === 'rent' && dayOf(Number(x.parts?.[0]?.start)) === RENT198.day
+    && x.parts.some((p) => String(p.v?.plate || '').replace(/\D/g, '') === RENT198.plate));
+  // Номер карточки — по порядку аренд, поэтому сверяем ещё госномер и день выдачи; не совпало — ищем по госномеру
+  let c = dealById(RENT198.dealId);
+  if (!fits(c)) {
+    const hits = findDeals(RENT198.plate, { limit: 50 }).map((b) => dealById(b.id)).filter(fits);
+    c = hits.length === 1 ? hits[0] : null;
+  }
+  const cardOk = fits(c);
+  const agent = agentsList().find((a) => Number(a.id) === RENT198.agentId && Number(a.sourceId) === RENT198.sourceId);
+  if (!cardOk || !agent) {
+    console.log(`One-off: rent #${RENT198.num} agent not set (${!cardOk ? 'card does not match' : 'agent not found'})`);
+  } else {
+    const mark = markDealAgent(c, agent, { email: null, name: 'Разовая правка (решение владельца)' }, 'manual');
+    console.log(`One-off: rent #${c.num} (${RENT198.plate}, ${RENT198.day}) marked as from agent source #${RENT198.sourceId} (request #${mark?.request_id ?? '—'})`);
+  }
+  db.setSetting(FLAG, `done ${new Date().toISOString()}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
-  fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource];
+  fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, markRent198Agent];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {
