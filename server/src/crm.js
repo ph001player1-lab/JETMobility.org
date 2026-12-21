@@ -382,6 +382,9 @@ async function buildIndex(now = Date.now()) {
   const agentTails = agentPhoneTails();
   const open = new Map(); // госномер → аренда, которая сейчас идёт
   const reportClient = new Map();
+  // Выдачи, где в «Contact» номер самого агента: клиента нет, но аренда есть — её берёт отметка агента
+  // (withAgentMarks), в карточки клиентов она не попадает
+  const agentRentals = [];
   // Брони, отменённые с причиной («✖ Отменить бронь»): в «будущих бронях» клиента их нет (пропавшие — в goneOf)
   const cancelled = cancelledBookings();
   for (const row of reports) {
@@ -389,7 +392,8 @@ async function buildIndex(now = Date.now()) {
     parsed.push({ row, m });
     const contact = parseJson(row.data, {}).fields?.contact;
     const ckeys = contact ? contactKeys(contact) : null;
-    const cid = ckeys && !agentContact(ckeys, agentTails) ? maps.finalId(maps.match(ckeys) || 0) : null;
+    const byAgent = Boolean(ckeys) && agentContact(ckeys, agentTails);
+    const cid = ckeys && !byAgent ? maps.finalId(maps.match(ckeys) || 0) : null;
     const client = cid ? clients.get(cid) : null;
     const plates = m.plates.map((p) => p.plate);
     const model = m.plates[0]?.model || models.get(plates[0]) || null;
@@ -416,10 +420,18 @@ async function buildIndex(now = Date.now()) {
       };
       client.rentals.push(rental);
       for (const p of plates) open.set(p, { rental, client });
+    } else if (row.kind === 'issue' && byAgent && plates.length) {
+      rental = {
+        clientId: null, source: 'group', plates, model, from: m.from, to: m.to, startTs: row.ts, revenue: 0, rent: 0, paid: 0, deposit: 0, returned: 0,
+        withheld: 0, issuedBy: who(row), active: true, reports: []
+      };
+      agentRentals.push(rental);
+      for (const p of plates) open.set(p, { rental, client: null });
     } else {
       // Продление, оплата, замена, возврат: к аренде этой машины (контакт может не повторяться)
       const chain = plates.map((p) => open.get(p)).find(Boolean);
-      if (chain && (!client || chain.client.id === client.id)) rental = chain.rental;
+      // Аренда агента (без клиента) продолжается любым отчётом по этой машине
+      if (chain && (!client || !chain.client || chain.client.id === client.id)) rental = chain.rental;
       else if (client && plates.length) {
         // Выдача была до начала журнала — аренда начинается с этого отчёта
         rental = { clientId: client.id, source: 'group', plates, model, from: m.from, to: m.to, startTs: row.ts, revenue: 0, rent: 0, paid: 0, deposit: 0, returned: 0, withheld: 0, issuedBy: null, active: true, reports: [] };
@@ -433,7 +445,7 @@ async function buildIndex(now = Date.now()) {
       }
     }
     if (!rental) continue;
-    reportClient.set(row.id, rental.clientId);
+    if (rental.clientId) reportClient.set(row.id, rental.clientId);
     rental.reports.push({ id: row.id, ts: row.ts, kind: row.kind });
     rental.revenue += m.revenue;
     // Только аренда и продление — база комиссии агента (без доставки, топлива, шлемов…)
@@ -458,7 +470,7 @@ async function buildIndex(now = Date.now()) {
   }
   // Сейчас в аренде — только если по группе машина и правда в аренде
   const rentNow = new Set([...groupStatusByPlate().entries()].filter(([, g]) => g.status === 'rent').map(([plate]) => plate));
-  for (const c of clients.values()) for (const r of c.rentals) if (r.active && !r.plates.some((p) => rentNow.has(p))) r.active = false;
+  for (const r of [...[...clients.values()].flatMap((c) => c.rentals), ...agentRentals]) if (r.active && !r.plates.some((p) => rentNow.has(p))) r.active = false;
 
   // Касса WS: оплаты по броням (н/д), клиент — по имени из WS
   const ws = db.raw.prepare("SELECT * FROM fin_cashbook WHERE client IS NOT NULL AND client != '' ORDER BY ts").all();
@@ -570,7 +582,7 @@ async function buildIndex(now = Date.now()) {
   }
   for (const c of clients.values()) c.dupes = [...(dupes.get(c.id) || new Map())].map(([id, reason]) => ({ id, reason }));
 
-  cache = { at: now, clients, shared: maps.shared, reportClient, maps };
+  cache = { at: now, clients, shared: maps.shared, reportClient, maps, agentRentals };
   return cache;
 }
 
@@ -972,7 +984,7 @@ export async function requestOutcomes(now = Date.now()) {
  * clientName, clientPhone }] }. Сумма — без залога; аренда «закончилась», когда машину вернули или прошёл её последний день.
  */
 export async function requestRentals(now = Date.now()) {
-  const { clients } = await buildIndex(now);
+  const { clients, agentRentals = [] } = await buildIndex(now);
   const today = bangkokIso(now);
   const out = new Map();
   const ownerOf = (requests, ts) => {
@@ -1010,29 +1022,38 @@ export async function requestRentals(now = Date.now()) {
       entry.bookings.push({ plates: b.plates, from: b.from || null, to: b.to || null });
     }
   }
-  return withAgentMarks(out, clients, today);
+  return withAgentMarks(out, clients, today, agentRentals);
 }
 
 /**
  * Бронь «от агента» (agentMarks.js): аренда по ней (та же машина, начало в днях брони) — заявке агента,
- * даже если клиент в отчёте о выдаче записан другим номером. У других заявок такая аренда не считается
+ * даже если клиент в отчёте о выдаче записан другим номером или в «Contact» номер самого агента
+ * (agentRentals). У других заявок такие бронь и аренда не считаются
  */
-function withAgentMarks(out, clients, today) {
+function withAgentMarks(out, clients, today, agentRentals = []) {
   let marks = [];
   try {
-    marks = db.raw.prepare("SELECT ref, kind, request_id, plates, date_from, date_to FROM agent_marks WHERE state = 'set' AND request_id IS NOT NULL").all();
+    marks = db.raw.prepare("SELECT ref, kind, request_id, plates, date_from, date_to FROM agent_marks WHERE state = 'set' AND request_id IS NOT NULL ORDER BY id").all();
   } catch { return out; }   // таблицы ещё нет (старая база в тестах)
   if (!marks.length) return out;
   const claimed = new Map();   // ключ аренды → заявка агента
-  const all = [...clients.values()].flatMap((c) => c.rentals);
+  const claimedBookings = new Map();   // машина|дата брони → заявка агента
+  const bookingKey = (plates, from) => `${plateKey(plates?.[0] || '')}|${from || ''}`;
+  const all = [...[...clients.values()].flatMap((c) => c.rentals), ...agentRentals];
+  // Отметка без машины или дат и выдача, аренду которой не нашли, — бронь у заявки точно была
+  const sure = new Set();
   for (const m of marks) {
     if (!out.has(m.request_id)) out.set(m.request_id, { booked: false, bookings: [], rentals: [] });
     const entry = out.get(m.request_id);
     entry.booked = true;
     const plates = new Set(String(m.plates || '').split(',').filter(Boolean).map(plateKey));
-    if (!plates.size || !m.date_from) continue;
-    if (m.kind === 'booking' && !entry.bookings.some((b) => b.from === m.date_from)) {
-      entry.bookings.push({ plates: String(m.plates).split(',').filter(Boolean), from: m.date_from, to: m.date_to || null });
+    if (!plates.size || !m.date_from) { sure.add(m.request_id); continue; }
+    let found = false;
+    if (m.kind === 'booking') {
+      const list = String(m.plates).split(',').filter(Boolean);
+      // Одна бронь — одной заявке: первой отметке (повторный отчёт о той же брони её не перехватывает)
+      if (!claimedBookings.has(bookingKey(list, m.date_from))) claimedBookings.set(bookingKey(list, m.date_from), m.request_id);
+      if (!entry.bookings.some((b) => b.from === m.date_from)) entry.bookings.push({ plates: list, from: m.date_from, to: m.date_to || null });
     }
     // Бронь агента из портала: по ней «Своя цена» (доля компании — в форме брони)
     const opId = /^op:\d+$/.test(m.ref || '') ? Number(m.ref.slice(3)) : null;
@@ -1044,6 +1065,7 @@ function withAgentMarks(out, clients, today) {
       const at = Date.parse(`${from}T00:00:00Z`);
       if (!(at >= lo && at < hi)) continue;
       const key = `${rental.plates[0] || rental.model || 'unit'}|${from}`;
+      found = true;
       claimed.set(key, m.request_id);
       const had = entry.rentals.find((x) => x.key === key);
       if (had) { if (opId && !had.opId) had.opId = opId; continue; }
@@ -1056,9 +1078,15 @@ function withAgentMarks(out, clients, today) {
         clientName: client?.name || null, clientPhone: client?.phones?.[0] || null
       });
     }
+    if (m.kind === 'issue' && !found) sure.add(m.request_id);
   }
   for (const [id, entry] of out) {
     if (entry.rentals.length) entry.rentals = entry.rentals.filter((r) => !claimed.has(r.key) || claimed.get(r.key) === id);
+    if (entry.bookings.length) {
+      entry.bookings = entry.bookings.filter((b) => { const k = bookingKey(b.plates, b.from); return !claimedBookings.has(k) || claimedBookings.get(k) === id; });
+    }
+    // Бронь ушла к заявке агента — у этой заявки её больше нет
+    if (entry.booked && !sure.has(id) && !entry.bookings.length && !entry.rentals.length) entry.booked = false;
   }
   return out;
 }

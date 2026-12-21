@@ -911,18 +911,35 @@ export async function marketingSource(id, period = 'month', now = Date.now()) {
     } catch { return null; }
   };
   const total = { leads: 0, answered: 0, booked: 0, paid: 0, bookings: 0, rentals: 0, revenue: 0, rent: 0 };
-  const list = rows.map((r) => {
+  // Сделка считается один раз: у нескольких заявок одного клиента (повторные отчёты) одна и та же
+  // бронь или аренда — показываем её у самой ранней заявки
+  const dealKey = (kind, x) => (x.deal ? `${kind}:${x.deal.id}` : `${kind}:${x.plate || '?'}|${x.from || ''}`);
+  const near = (a, b) => !a || !b || Math.abs(startOf(a) - startOf(b)) <= 3 * DAY_MS;
+  const prepared = rows.map((r) => {
     const x = rentals.get(r.id) || { booked: false, bookings: [], rentals: [] };
     const rents = x.rentals.map((rt) => ({
       plate: rt.plates?.[0] || null, model: rt.model, from: rt.from, to: rt.to, sum: rt.sum, rent: rt.rent, active: rt.active,
       deal: dealOf('rent', rt.plates, [rt.from, rt.startTs ? dayIso(Date.parse(rt.startTs)) : null])
     }));
-    // Бронь, по которой уже есть аренда, отдельно не показываем — её карточка видна в аренде
-    const books = x.bookings.map((b) => ({ plate: b.plates?.[0] || null, from: b.from, to: b.to, deal: dealOf('booking', b.plates, b.from) }))
-      .filter((b) => !rents.some((rt) => rt.plate && rt.plate === b.plate && (!b.from || !rt.from || Math.abs(startOf(rt.from) - startOf(b.from)) <= 3 * DAY_MS)));
+    const books = x.bookings.map((b) => ({ plate: b.plates?.[0] || null, from: b.from, to: b.to, deal: dealOf('booking', b.plates, b.from) }));
+    return { r, x, rents, books };
+  });
+  const allRents = prepared.flatMap((p) => p.rents);
+  const owner = new Map();   // сделка → самая ранняя заявка
+  for (const p of [...prepared].sort((a, b) => a.r.id - b.r.id)) {
+    for (const rt of p.rents) if (!owner.has(dealKey('rent', rt))) owner.set(dealKey('rent', rt), p.r.id);
+    for (const bk of p.books) if (!owner.has(dealKey('booking', bk))) owner.set(dealKey('booking', bk), p.r.id);
+  }
+  const list = prepared.map(({ r, x, rents: allOwn, books: allBooks }) => {
+    const rents = allOwn.filter((rt) => owner.get(dealKey('rent', rt)) === r.id);
+    // Бронь, по которой уже есть аренда (у любой заявки источника), отдельно не показываем — её карточка видна в аренде
+    const books = allBooks.filter((b) => owner.get(dealKey('booking', b)) === r.id
+      && !allRents.some((rt) => rt.plate && rt.plate === b.plate && near(rt.from, b.from)));
+    // Отметка агента без машины и дат — бронь есть, но показать нечего
+    const markedOnly = x.booked && !x.bookings.length && !x.rentals.length;
     total.leads++;
     if (r.status !== 'new') total.answered++;
-    if (x.booked || rents.length) total.booked++;
+    if (books.length || rents.length || markedOnly) total.booked++;
     if (rents.length) total.paid++;
     total.bookings += books.length;
     total.rentals += rents.length;

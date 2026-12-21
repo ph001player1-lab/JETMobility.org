@@ -558,8 +558,65 @@ export function agentCommission10(sourceId = RENT198.sourceId) {
   db.setSetting(FLAG, `done ${new Date().toISOString()}`);
 }
 
+/**
+ * Одна сделка агента — три заявки (решение владельца 21.12). Бронь Toyota CHR 5257 на 20.12–05.01 агент
+ * источника #17 внёс в группу 11.12 (заявка #75), повторил отчёт 19.12 (портал завёл #112) и выдал машину 20.12
+ * со своим номером в «Contact» (#116). Отметки повтора и выдачи переносим к #75, аренду (отчёт о выдаче)
+ * привязываем к #75, #112 и #116 объединяем в #75. Только если всё ровно так.
+ */
+export const AGENT_DUP = {
+  sourceId: 17, main: 75, dups: [112, 116], plate: '5257', from: '2026-12-20',
+  refs: { 75: 'group:AC21CC0320DE9DD47C44F44DA732C2BA', 112: 'group:AC8469CE48A98A0E3A162E9B498CF344', 116: 'group:ACEBFE595FD1BFEBD10A7AF3622EFA5F' }
+};
+export async function mergeAgentDuplicates75(fix = AGENT_DUP) {
+  const FLAG = 'fix:agent-dup-75';
+  if (db.getSetting(FLAG)) return;
+  const markOf = (ref) => db.raw.prepare('SELECT * FROM agent_marks WHERE ref = ?').get(ref) || null;
+  const reqs = [fix.main, ...fix.dups].map((id) => db.getRequest(id));
+  const marks = [fix.main, ...fix.dups].map((id) => [id, markOf(fix.refs[id])]);
+  const fits = reqs.every((r) => r && r.channel === 'agent' && !r.merged_into && !r.archived_at && /c-?hr/i.test(String(r.model || '')) && r.date_from === fix.from)
+    && marks.every(([id, m]) => m && m.state === 'set' && Number(m.request_id) === id && Number(m.source_id) === fix.sourceId
+      && String(m.plates || '').split(',').includes(fix.plate) && m.date_from === fix.from);
+  if (!fits) {
+    console.log('One-off fix agent duplicates #75: data is not as expected — skipped');
+    db.setSetting(FLAG, `skipped ${new Date().toISOString()}`);
+    return;
+  }
+  db.setSetting(FLAG, `started ${new Date().toISOString()}`);
+  const { linkRequest, unlinkRequest, linksByRequest } = await import('./requestLinks.js');
+  const { infoOfReport } = await import('./agentMarks.js');
+  // 1. Отметки повтора и выдачи — к первой заявке (её завела отметка брони; эти — не свои заявки)
+  for (const id of fix.dups) {
+    db.raw.prepare('UPDATE agent_marks SET request_id = ?, request_made = 0, updated_at = ? WHERE ref = ?').run(fix.main, new Date().toISOString(), fix.refs[id]);
+  }
+  // 2. Привязки дублей (бронь — тот же отчёт повтором) снимаем, иначе их не объединить
+  const links = linksByRequest();
+  for (const id of fix.dups) for (const l of links.get(id) || []) unlinkRequest(id, l.ref, FIXER);
+  // 3. Аренда по этой брони (отчёт о выдаче) — к первой заявке
+  const row = db.raw.prepare('SELECT id, ts, kind, author, author_name, text, data FROM wa_messages WHERE id = ?').get(fix.refs[fix.dups.at(-1)].slice(6));
+  if (row?.kind === 'issue' && !(links.get(fix.main) || []).some((l) => l.ref === fix.refs[fix.dups.at(-1)])) {
+    const info = infoOfReport(row);
+    try {
+      linkRequest(fix.main, { ref: info.ref, kind: 'rent', plate: info.plates[0] || fix.plate, model: info.model || '', from: info.from, to: info.to, name: '' }, 'fix', FIXER);
+    } catch (err) {
+      console.error('One-off fix agent duplicates #75: rent link failed:', err.message);
+    }
+  }
+  // 4. Дубли — в первую заявку
+  for (const id of fix.dups) {
+    try {
+      await mergeRequests(fix.main, id, FIXER);
+    } catch (err) {
+      console.error(`One-off fix agent duplicates #75: merge of #${id} failed:`, err.message);
+    }
+  }
+  addNote(fix.main, 'bot', `🤝 Повторный отчёт о брони и выдача ${fix.plate} — та же сделка агента: заявки #${fix.dups.join(', #')} объединены сюда`);
+  db.setSetting(FLAG, `done ${new Date().toISOString()}`);
+  console.log(`One-off fix agent duplicates: #${fix.dups.join(', #')} → #${fix.main}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
-  fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent];
+  fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

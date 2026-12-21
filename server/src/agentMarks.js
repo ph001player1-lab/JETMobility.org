@@ -157,7 +157,33 @@ function ensureRow(info, state, hint = null) {
 }
 
 /** Заявка с меткой агента к брони: открытая этого клиента от его источника — она; нет — новая, «взята» агентом */
+/** Госномер для сравнения — только цифры (как plateKey в fleet.js) */
+const plateDigits = (p) => String(p || '').replace(/\D/g, '');
+
+/**
+ * Та же сделка уже записана на этого агента: повторный отчёт о брони (та же машина, те же даты) или
+ * выдача по его брони (машина та же, начало — в днях брони, ±3 дня). Заявка — та, что у первой отметки
+ * (если её объединили — главная). Иначе одна бронь давала агенту по заявке на каждый отчёт
+ */
+export function sameDealRequest(info, sourceId, marks = q.set.all()) {
+  const plates = new Set((info.plates || []).map(plateDigits).filter(Boolean));
+  if (!plates.size || !info.from) return null;
+  const at = Date.parse(`${info.from}T00:00:00Z`);
+  const hits = marks.filter((m) => m.ref !== info.ref && Number(m.source_id) === Number(sourceId) && m.request_id && m.date_from
+    && String(m.plates || '').split(',').some((p) => plates.has(plateDigits(p)))
+    && at >= Date.parse(`${m.date_from}T00:00:00Z`) - 3 * DAY_MS && at < Date.parse(`${m.date_to || m.date_from}T00:00:00Z`) + DAY_MS)
+    .sort((x, y) => x.id - y.id);
+  for (const m of hits) {
+    let r = db.getRequest(m.request_id);
+    for (let i = 0; r?.merged_into && i < 5; i++) r = db.getRequest(r.merged_into);
+    if (r && !r.merged_into) return r.id;
+  }
+  return null;
+}
+
 function requestFor(info, agent, by) {
+  const same = sameDealRequest(info, agent.sourceId);
+  if (same) return { id: same, made: 0 };
   const ownPhone = info.contact && agent.phones.some((p) => tail9(p) === tail9(info.contact));
   const phone = info.contact && !ownPhone ? String(info.contact).slice(0, 30) : null;
   const t = tail9(phone);
@@ -177,6 +203,8 @@ function requestFor(info, agent, by) {
 /** Сняли агента с брони: заявку, которую завела отметка, отвязать от источника; начисления по ней — убрать */
 function unlink(mark, byName) {
   if (!mark.request_made || !mark.request_id) return;
+  // К той же заявке привязан ещё отчёт этого агента (повтор брони, выдача) — заявка остаётся его
+  if (q.set.all().some((m) => m.id !== mark.id && m.request_id === mark.request_id && Number(m.source_id) === Number(mark.source_id))) return;
   const src = sourceById(mark.source_id);
   if (!src) return;
   q.unlinkRequest.run(`🤝 отметка агента снята (${byName || '—'})`, mark.request_id, src.code);
