@@ -82,8 +82,8 @@ const q = {
   visits: db.raw.prepare('SELECT code, SUM(n) n FROM marketing_visits WHERE day >= ? AND day <= ? GROUP BY code'),
   pageViews: db.raw.prepare("SELECT day, host, SUM(requests - bot_requests) n FROM web_traffic WHERE category = 'pages' AND day >= ? AND day <= ? GROUP BY day, host"),
   visitsByDay: db.raw.prepare('SELECT day, code, n FROM marketing_visits WHERE day >= ? AND day <= ?'),
-  requestsFull: db.raw.prepare(`SELECT id, created_at, taken_at, channel, status, client_name, model, source_ref, site_host, heard_from
-    FROM requests WHERE created_at >= ? AND created_at <= ? AND (kind IS NULL OR kind != 'question') AND merged_into IS NULL AND (sender IS NULL OR sender != 'staff') ORDER BY id DESC`),
+  requestsFull: db.raw.prepare(`SELECT id, created_at, taken_at, channel, status, client_name, model, source_ref, site_host, heard_from, kind, client_chat_id
+    FROM requests WHERE created_at >= ? AND created_at <= ? AND (kind IS NULL OR kind != 'question' OR source_ref IS NOT NULL) AND merged_into IS NULL AND (sender IS NULL OR sender != 'staff') ORDER BY id DESC`),
   manual: db.raw.prepare('SELECT * FROM marketing_manual WHERE month = ?'),
   setManual: db.raw.prepare(`INSERT INTO marketing_manual (source_id, month, leads, paid, revenue) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(source_id, month) DO UPDATE SET leads = excluded.leads, paid = excluded.paid, revenue = excluded.revenue`),
@@ -91,9 +91,21 @@ const q = {
     ON CONFLICT(chat_key) DO UPDATE SET code = excluded.code, at = excluded.at`),
   chatRef: db.raw.prepare('SELECT code, at FROM chat_refs WHERE chat_key = ?'),
   chatsByCode: db.raw.prepare('SELECT COUNT(*) n FROM chat_refs WHERE code = ? AND at >= ? AND at <= ?'),
-  // Вопросы («Связаться с менеджером») — не заявки: в статистику не идут
-  requests: db.raw.prepare("SELECT id, created_at, channel, status, source_ref, site_host, heard_from FROM requests WHERE created_at >= ? AND (kind IS NULL OR kind != 'question') AND merged_into IS NULL AND (sender IS NULL OR sender != 'staff') ORDER BY id")
+  // Вопросы («Связаться с менеджером») — не заявки: в статистику не идут. Кроме вопроса с меткой
+  // источника (реклама, ссылка агента), если у того же клиента нет заявки, — leadRows()
+  requests: db.raw.prepare(`SELECT id, created_at, channel, status, source_ref, site_host, heard_from, kind, client_chat_id FROM requests
+    WHERE created_at >= ? AND (kind IS NULL OR kind != 'question' OR source_ref IS NOT NULL) AND merged_into IS NULL AND (sender IS NULL OR sender != 'staff') ORDER BY id`)
 };
+
+/**
+ * Обращения для статистики: заявки и вопросы клиентов с меткой источника. Клиент пришёл с рекламы
+ * и задал вопрос менеджеру, заявку не оформил — это тоже обращение из рекламы (21.12,
+ * случай #105). У того же клиента есть и заявка — вопрос второй раз не считаем.
+ */
+export function leadRows(rows) {
+  const chats = new Set(rows.filter((r) => r.kind !== 'question' && r.client_chat_id).map((r) => String(r.client_chat_id)));
+  return rows.filter((r) => r.kind !== 'question' || (r.source_ref && !(r.client_chat_id && chats.has(String(r.client_chat_id)))));
+}
 
 // Стартовый список (по словам владельца); агентов-частников админ добавляет сам
 if (db.getSetting('marketing_seeded') !== '1') {
@@ -611,7 +623,7 @@ export async function marketingReport(period = 'month', now = Date.now()) {
   const byCode = new Map(sources.map((s) => [s.code, s]));
   const byHost = new Map(sources.filter((s) => s.kind === 'site' && s.host).map((s) => [s.host, s]));
   const since = Math.min(range.from, month.from, now - 90 * DAY_MS);
-  const requests = q.requests.all(new Date(since).toISOString());
+  const requests = leadRows(q.requests.all(new Date(since).toISOString()));
   let outcomes = new Map();
   try {
     outcomes = await requestOutcomes(now);
@@ -784,11 +796,11 @@ export async function marketingDetails(metric, period = 'month', now = Date.now(
   try {
     outcomes = await requestOutcomes(now);
   } catch { /* без CRM — без продаж */ }
-  const rows = q.requestsFull.all(new Date(range.from).toISOString(), new Date(range.to).toISOString()).map((r) => {
+  const rows = leadRows(q.requestsFull.all(new Date(range.from).toISOString(), new Date(range.to).toISOString())).map((r) => {
     const s = attribute(r, byCode, byHost);
     const o = outcomes.get(r.id) || { booked: false, paid: false, revenue: 0 };
     return {
-      id: r.id, at: r.created_at, client: r.client_name || '—', channel: r.channel, model: r.model || null,
+      id: r.id, at: r.created_at, client: r.client_name || '—', channel: r.channel, model: r.model || null, question: r.kind === 'question',
       source: s ? s.name : r.heard_from ? `без источника: ${r.heard_from}` : 'без источника',
       sourceId: s ? s.id : null, status: STATUS[r.status] || r.status,
       answerMin: r.taken_at ? Math.max(0, Math.round((Date.parse(r.taken_at) - Date.parse(r.created_at)) / 60000)) : null,

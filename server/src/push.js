@@ -11,7 +11,10 @@
  *     заявка взята — этому менеджеру и тому, кто ведёт заявку клиента (если клиенту писал
  *     другой — например, админ, — или заявку передали). В группу такие сообщения не идут
  *     (leadRoute.js: ведущему ещё и в Telegram, страховка «30 минут без ответа»);
- *   • заявку передали (портал, «🤝 Передать») — новому сотруднику; прежнему — кто теперь ведёт.
+ *   • заявку передали (портал, «🤝 Передать») — новому сотруднику; прежнему — кто теперь ведёт;
+ *   • заявку взяли, а клиенту так и не написали (requestDeals.js silentOf): ведущему — через 1 рабочий
+ *     час, админу и владельцу — через 3. Один раз на заявку;
+ *   • бронь, которую Аналитик привязал к заявке, отменили или удалили — ведущему «Заявка ещё нужна?».
  * Нажали на уведомление — открывается портал: заявки или переписка с клиентом.
  *
  * Ключи VAPID (подпись сервера для служб уведомлений Google, Apple, Mozilla) создаются
@@ -49,6 +52,8 @@ const REPLY_GAP_MS = 3 * 60000;     // клиент пишет подряд — 
 const REPLY_WINDOW_MS = 24 * 3600000;       // «мои ответы клиентов» на вкладке — за сутки
 const MANAGER_FRESH_MS = 3 * 86400000;      // сообщение менеджера старше 3 дней — уже не «после менеджера»
 const TTL_S = 6 * 3600;
+const SILENT_SCAN_MS = 5 * 60000;    // «взял и молчит» — раз в 5 минут
+const SILENT_PUSH_MS = 2 * 86400000; // взяли больше 2 суток назад — уже не шлём (push_sent хранит 3 дня)
 
 const q = {
   subs: db.raw.prepare('SELECT * FROM push_subs'),
@@ -83,18 +88,27 @@ const TEXTS = {
     handover: '🤝 Вам передали заявку №{id}', handoverQ: '🤝 Вам передали вопрос №{id}', handedAway: '↪️ Заявку №{id} теперь ведёт {name}',
     newRequest: '📨 Новая заявка №{id}', newQuestion: '❓ Вопрос клиента №{id}', late: '⏰ Заявку №{id} не взяли {min} мин',
     reply: '💬 Клиент ответил: {name}', client: 'клиент', on: '✅ Уведомления включены',
+    silent: '⏰ Клиент ждёт: заявка №{id}', silentQ: '⏰ Клиент ждёт: вопрос №{id}', silentBody: 'Вы взяли её {age} назад и ещё не написали клиенту',
+    silentBoss: '⏰ Заявка №{id}: {name} молчит', silentBossBody: 'Взял(а) {age} назад, клиенту не написал(а)', someone: 'сотрудник',
+    h: '{n} ч', min: '{n} мин',
     onBody: 'Сюда будут приходить новые заявки и ответы клиентов.', site: 'Сайт', agent: 'Агент', photo: '📷 фото', voice: '🎤 голосовое', file: '📎 файл'
   },
   en: {
     handover: '🤝 Request #{id} was handed over to you', handoverQ: '🤝 Question #{id} was handed over to you', handedAway: '↪️ Request #{id} is now handled by {name}',
     newRequest: '📨 New request #{id}', newQuestion: '❓ Client question #{id}', late: '⏰ Request #{id} not taken for {min} min',
     reply: '💬 Client replied: {name}', client: 'client', on: '✅ Notifications are on',
+    silent: '⏰ Client waiting: request #{id}', silentQ: '⏰ Client waiting: question #{id}', silentBody: 'You took it {age} ago and haven\'t written to the client yet',
+    silentBoss: '⏰ Request #{id}: {name} is silent', silentBossBody: 'Took it {age} ago, hasn\'t written to the client', someone: 'a staff member',
+    h: '{n} h', min: '{n} min',
     onBody: 'New requests and client replies will come here.', site: 'Website', agent: 'Agent', photo: '📷 photo', voice: '🎤 voice message', file: '📎 file'
   },
   th: {
     handover: '🤝 คุณได้รับคำขอ #{id}', handoverQ: '🤝 คุณได้รับคำถาม #{id}', handedAway: '↪️ ตอนนี้ {name} ดูแลคำขอ #{id}',
     newRequest: '📨 คำขอใหม่ #{id}', newQuestion: '❓ คำถามจากลูกค้า #{id}', late: '⏰ คำขอ #{id} ยังไม่มีคนรับ {min} นาที',
     reply: '💬 ลูกค้าตอบกลับ: {name}', client: 'ลูกค้า', on: '✅ เปิดการแจ้งเตือนแล้ว',
+    silent: '⏰ ลูกค้ารออยู่: คำขอ #{id}', silentQ: '⏰ ลูกค้ารออยู่: คำถาม #{id}', silentBody: 'คุณรับไว้เมื่อ {age} ก่อน และยังไม่ได้ส่งข้อความถึงลูกค้า',
+    silentBoss: '⏰ คำขอ #{id}: {name} ยังไม่ติดต่อลูกค้า', silentBossBody: 'รับไว้เมื่อ {age} ก่อน ยังไม่ได้ส่งข้อความถึงลูกค้า', someone: 'พนักงาน',
+    h: '{n} ชม.', min: '{n} นาที',
     onBody: 'คำขอใหม่และคำตอบจากลูกค้าจะมาที่นี่', site: 'เว็บไซต์', agent: 'ตัวแทน', photo: '📷 รูปภาพ', voice: '🎤 ข้อความเสียง', file: '📎 ไฟล์'
   }
 };
@@ -110,6 +124,25 @@ function requestPayload(r, lang, late = 0) {
     body: parts.filter(Boolean).join(' · '),
     tag: `rq${r.id}`,
     url: '/?open=requests'
+  };
+}
+
+/** Рабочее время молчания: «1 ч 20 мин», «45 мин» */
+const ageText = (lang, minutes) => {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return [h ? T(lang, 'h', { n: h }) : '', m || !h ? T(lang, 'min', { n: m }) : ''].filter(Boolean).join(' ');
+};
+
+/** «Взял и молчит»: ведущему — «Клиент ждёт», админу и владельцу — кто молчит */
+function silentPayload(r, silent, lang, boss) {
+  const age = ageText(lang, silent.minutes);
+  const base = requestPayload(r, lang);
+  return {
+    title: boss ? T(lang, 'silentBoss', { id: r.id, name: r.taken_by_name || T(lang, 'someone') }) : T(lang, r.kind === 'question' ? 'silentQ' : 'silent', { id: r.id }),
+    body: [T(lang, boss ? 'silentBossBody' : 'silentBody', { age }), base.body].filter(Boolean).join(' · ').slice(0, 160),
+    tag: `rqs${r.id}`,
+    url: `/?open=${encodeURIComponent(`request:${r.id}`)}`
   };
 }
 
@@ -324,11 +357,42 @@ export async function scan(now = Date.now()) {
       }
     }
     if (last !== first || saved == null) db.setSetting('push_msg_id', String(last));
+    // 3) взяли заявку и молчат — раз в 5 минут
+    if (now - silentAt >= SILENT_SCAN_MS) {
+      silentAt = now;
+      await silentScan(now, who);
+    }
     q.prune.run(new Date(now - 3 * 86400000).toISOString());
   } catch (err) {
     console.error('Push scan failed:', err.message);
   } finally {
     busy = false;
+  }
+}
+
+let silentAt = 0;
+/** Ведущему — через 1 рабочий час молчания, админу и владельцу — через 3; один раз на заявку */
+async function silentScan(now, who) {
+  const { silentRequests, linkCancelAsks, CANCEL_PUSH } = await import('./requestDeals.js');
+  // Привязанную Аналитиком бронь отменили или удалили — ведущему «Заявка ещё нужна?» (один раз)
+  for (const { r, ask, leader } of linkCancelAsks(now)) {
+    const key = `lcx:${r.id}:${ask.ref}`;
+    if (!leader || wasSent(key)) continue;
+    markSent(key);
+    const what = [ask.vehicle, ask.plate ? `#${ask.plate}` : ''].filter(Boolean).join(' ');
+    await sendTo(leader, (lang) => ({ title: (CANCEL_PUSH[lang] || CANCEL_PUSH.en).replace('{id}', r.id), body: [what, ask.reason].filter(Boolean).join(' · '),
+      tag: `rqc${r.id}`, url: `/?open=${encodeURIComponent(`request:${r.id}`)}` }));
+  }
+  for (const { r, silent, leader } of silentRequests(now)) {
+    if (now - Date.parse(silent.since) > SILENT_PUSH_MS) continue;
+    if (leader && !wasSent(`sl:${r.id}`)) {
+      markSent(`sl:${r.id}`);
+      await sendTo(leader, (lang) => silentPayload(r, silent, lang, false));
+    }
+    if (silent.boss && !wasSent(`slb:${r.id}`)) {
+      markSent(`slb:${r.id}`);
+      for (const email of who.bosses) if (!same(email, leader)) await sendTo(email, (lang) => silentPayload(r, silent, lang, true));
+    }
   }
 }
 

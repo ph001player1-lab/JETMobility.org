@@ -1052,7 +1052,7 @@
     function requestRows(rows) {
       return rows.map((r) => ({
         pick: r.sourceId,
-        c: [when(r.at), esc(r.client), esc(CH[r.channel] || r.channel || '—'), esc(r.source), esc(r.model || '—'), esc(r.status), minText(r.answerMin),
+        c: [when(r.at), esc(r.client), esc(CH[r.channel] || r.channel || '—'), esc(r.source), r.question ? `❓ ${esc(trRu('вопрос'))}` : esc(r.model || '—'), esc(r.status), minText(r.answerMin),
           r.booked ? trRu('да') : '—', r.paid ? trRu('да') : '—', r.revenue ? baht(r.revenue) : '—']
       }));
     }

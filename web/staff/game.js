@@ -4998,6 +4998,10 @@ function inboxText(x) {
   if (x.kind === 'return' && x.late) return ['↩️', '#d6453d', `${trRu('Возврат опаздывает')}${dealNo(x)} · ${ageStr(x.lateMin)}`, `${trRu('был в')} ${hhmm(x.at)} · ${car}${x.client ? ` · ${x.client}` : ''}`];
   if (x.kind === 'return') return ['↩️', '#2f6fd0', `${hhmm(x.at)} · ${trRu('возврат')}${dealNo(x)}`, `${car}${x.client ? ` · ${x.client}` : ''}`];
   if (x.kind === 'repair') return ['🔧', '#e57a1e', trRu('Нужен ремонт'), car];
+  if (x.kind === 'silent') {
+    const head = x.by ? `${trRu('Заявка')} #${x.id}: ${x.by} ${trRu('ещё не написал(а) клиенту')}` : `${trRu('Клиент ждёт')}: ${trRu(x.question ? 'вопрос' : 'заявка')} #${x.id}`;
+    return ['⏰', '#d6453d', head, `${x.what || '—'}${x.from ? ` · ${dmShort(x.from)}${x.to ? `–${dmShort(x.to)}` : ''}` : ''} · ${trRu('без ответа')} ${ageStr(x.minutes)}`];
+  }
   if (x.kind === 'stale') return ['📅', x.expired ? '#d6453d' : '#e5a50a', `${trRu('Заявка')} #${x.id}: ${trRu('дата выдачи прошла, брони нет')}`, `${x.what || '—'}${x.from ? ` · ${dmShort(x.from)}${x.to ? `–${dmShort(x.to)}` : ''}` : ''}`];
   if (x.kind === 'ws_ask') {
     const what = (x.ask || []).map((a) => trRu(a === 'helmets' ? 'шлемы' : 'место выдачи')).join(', ');
@@ -5042,7 +5046,7 @@ function focusVehicle(plate) {
 async function inboxClick(x) {
   if (!portal) return;
   if (x.kind === 'request') return portal.openRequest ? portal.openRequest(x.id) : portal.openRequests(x.question ? 'all' : 'new');
-  if (x.kind === 'stale') return portal.openRequest ? portal.openRequest(x.id) : portal.openRequests('all');
+  if (x.kind === 'stale' || x.kind === 'silent') return portal.openRequest ? portal.openRequest(x.id) : portal.openRequests('all');
   if (x.kind === 'task') return portal.openRequests('all');
   if (x.kind === 'error' && x.target) return portal.openTarget(x.target);
   if (x.code === 'recon') return portal.hasTab('finance') && portal.setTab('finance');

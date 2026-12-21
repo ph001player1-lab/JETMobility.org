@@ -13,6 +13,9 @@
  *   - бронь отменили → снова «В работе»; отменили как тест или ошибку и заявка родилась вместе
  *     с этой бронью (кабинет агента) — заявка закрывается сама (отказ + архив); иначе ведущему
  *     вопрос «Бронь отменена. Заявка ещё нужна? Закрыть / Оставить» (решение владельца 14.12).
+ *     Так же — бронь, которую Аналитик привязал к заявке по отчёту группы или по событию портала
+ *     (requestLinks.js): её отменили («✖ Отменить бронь») или удалили — снова «В работе» и тот же
+ *     вопрос ведущему, push на телефон (решение владельца 21.12).
  * Руками (перетащили на доске) — тоже можно: ручной этап главнее, пока после
  * него не случилось новое событие (бронь, выдача).
  * Отказ — с причиной (дорого, нет техники, не отвечает, передумал, другое).
@@ -24,7 +27,7 @@ import { HttpError, sendJson, readJson } from './http.js';
 import { can, canFixDeals } from './roles.js';
 import { isOwnerOrAdmin, mayKind } from './opPerms.js';
 import { bookingsByRequest } from './opsRegistry.js';
-import { getEvent, freeOnDates } from './vehicleStatus.js';
+import { getEvent, freeOnDates, cancelledBookings } from './vehicleStatus.js';
 import { getPortalSnapshot, getFleet, plateKey } from './fleet.js';
 import { formatShortDate, rentalDays, formatThb, escapeHtml } from './format.js';
 import { t, normalizeLanguage } from './i18n.js';
@@ -35,6 +38,9 @@ import { takeFromPortal, WorkError } from './requestWork.js';
 import { config } from './config.js';
 import { linksByRequest, asksByRequest, modelKey } from './requestLinks.js';
 import { todayIso } from './dates.js';
+import { workingMinutes } from './util.js';
+import { directAll } from './requestDirect.js';
+import { takerEmail } from './access.js';
 
 export const STAGES = ['new', 'work', 'booked', 'confirmed', 'rent', 'done', 'lost'];
 export const LOST_REASONS = ['expensive', 'no_vehicle', 'no_answer', 'changed_mind', 'no_show', 'other'];
@@ -63,7 +69,12 @@ const q = {
   note: db.raw.prepare('INSERT INTO request_notes (request_id, at, by_email, by_name, kind, text) VALUES (?, ?, ?, ?, ?, ?)'),
   cancelAsk: db.raw.prepare('UPDATE request_stages SET cancel_op = ?, cancel_at = ?, cancel_reason = ?, cancel_kept_at = NULL WHERE request_id = ?'),
   cancelKeep: db.raw.prepare('UPDATE request_stages SET cancel_kept_at = ? WHERE request_id = ?'),
-  archive: db.raw.prepare('UPDATE requests SET archived_at = ?, archived_by = ? WHERE id = ? AND archived_at IS NULL')
+  archive: db.raw.prepare('UPDATE requests SET archived_at = ?, archived_by = ? WHERE id = ? AND archived_at IS NULL'),
+  // Когда человек (портал, телефон компании) последний раз писал клиенту — для «Ведущий молчит»
+  humans: db.raw.prepare('SELECT address, phone, last_human_at FROM bot_chats WHERE last_client_at >= ?'),
+  // Удалённые брони (dealDelete.js) и отменённые брони портала — для привязанных к заявке
+  deletes: db.raw.prepare("SELECT refs, reason, at FROM status_deletes WHERE card_kind = 'booking' AND at >= ?"),
+  undone: db.raw.prepare("SELECT id, undone_at FROM vehicle_events WHERE kind = 'reserve' AND undone_at IS NOT NULL AND undone_at >= ?")
 };
 
 const nameOf = (staff) => String(staff.name || staff.email || '').slice(0, 80);
@@ -94,7 +105,90 @@ export async function dealContext() {
     if (car.holder?.kind === 'rent' && car.holder.src) renting.add(`${car.holder.src}:${car.holder.ref}`);
   }
   return { bookings: bookingsByRequest(), contracts, holders, renting, snapOk: Boolean(snap), snapAt: snap?.updatedAt || null, stages: new Map(q.all.all().map((s) => [s.request_id, s])),
-    links: linksByRequest(), asks: asksByRequest(), today: todayIso() };
+    links: linksByRequest(), asks: asksByRequest(), today: todayIso(), gone: goneRefs(), ...silentContext() };
+}
+
+/** Лёгкий контекст без снимка парка (держит ли заявка машину, кто молчит, чья бронь отменена) */
+function lightContext(now = Date.now()) {
+  return {
+    bookings: bookingsByRequest(), contracts: contractsByRequest(), holders: new Map(), renting: new Set(), snapOk: false, snapAt: null,
+    stages: new Map(q.all.all().map((x) => [x.request_id, x])), links: linksByRequest(), asks: new Map(), today: todayIso(), gone: goneRefs(now)
+  };
+}
+
+/* ------------------------------------ Привязанную бронь отменили или удалили */
+
+const GONE_DAYS = 60;
+const digits = (p) => String(p || '').replace(/\D/g, '');
+const refList = (text) => { try { const a = JSON.parse(text || '[]'); return Array.isArray(a) ? a.map(String) : []; } catch { return []; } };
+
+/**
+ * Отменённые («✖ Отменить бронь», Аналитик) и удалённые брони по ссылке карточки: «group:<id>:<госномер>» |
+ * «portal:<id события>» → { at, code, reason }. code — причина отмены (gone, refused, ours, other),
+ * 'deleted' — удалил админ, null — бронь портала отменили в «Операциях».
+ */
+function goneRefs(now = Date.now()) {
+  const since = new Date(now - GONE_DAYS * DAY_MS).toISOString();
+  const out = new Map();
+  const put = (ref, x) => { if (ref && x.at && !out.has(ref)) out.set(ref, x); };
+  for (const [ref, c] of cancelledBookings()) {
+    const at = Number.isFinite(c.ts) ? new Date(c.ts).toISOString() : '';
+    if (at >= since) put(ref, { at, code: c.code || null, reason: c.comment || '' });
+  }
+  for (const d of q.deletes.all(since)) for (const ref of refList(d.refs)) put(ref, { at: d.at, code: 'deleted', reason: d.reason || '' });
+  for (const e of q.undone.all(since)) put(`portal:${e.id}`, { at: e.undone_at, code: null, reason: '' });
+  return out;
+}
+
+/** Привязанная бронь (ссылка requestLinks.js: «group:<id>» с госномером или «portal:<id>») отменена или удалена? */
+function goneOf(l, ctx) {
+  if (l?.kind !== 'booking' || !ctx.gone?.size) return null;
+  if (String(l.ref).startsWith('portal:')) return ctx.gone.get(l.ref) || null;
+  const d = digits(l.plate);
+  if (d) return ctx.gone.get(`${l.ref}:${d}`) || null;
+  for (const [k, x] of ctx.gone) if (k.startsWith(`${l.ref}:`)) return x;
+  return null;
+}
+
+/* ------------------------------------------- Ведущий взял заявку и молчит */
+
+export const SILENT_MIN = 60;          // ведущему — через 1 рабочий час (10:00–19:00)
+export const SILENT_BOSS_MIN = 180;    // админу и владельцу — через 3 рабочих часа
+const SILENT_DAYS = 7;                 // взятые раньше — уже не напоминаем
+// Клиенты из мессенджеров и с сайта; заявки агентов из кабинета и тестовые — нет
+const SILENT_CHANNELS = new Set(['whatsapp', 'telegram', 'site', 'web']);
+const phoneKey = (p) => { const d = String(p || '').replace(/\D/g, ''); return d.length >= 8 ? `p:${d.slice(-9)}` : ''; };
+
+/** Последнее сообщение человека клиенту по адресу чата и по телефону: Map → время */
+function silentContext(now = Date.now()) {
+  const humans = new Map();
+  const put = (key, at) => { if (key && at && (!humans.has(key) || humans.get(key) < at)) humans.set(key, at); };
+  for (const c of q.humans.all(new Date(now - (SILENT_DAYS + 7) * DAY_MS).toISOString())) {
+    put(String(c.address || ''), c.last_human_at || '');
+    put(phoneKey(c.phone), c.last_human_at || '');
+  }
+  return { humans, direct: directAll(), now };
+}
+
+/**
+ * Заявку взяли, а клиенту так и не написали: ни из портала, ни с телефона компании, и отметки
+ * «📱 Веду с личного номера» нет, этап всё ещё «В работе». Считаем рабочие минуты с момента, как
+ * взяли: от 1 часа — строка в «Мой день» и push ведущему, от 3 часов — ещё и админу с владельцем.
+ * Вопросы клиентов (❓) — тоже: клиент ждёт ответа человека. { since, minutes, boss } или null
+ */
+function silentOf(r, stage, ctx) {
+  if (!ctx.humans || r.status !== 'taken' || stage !== 'work' || !r.taken_at || r.archived_at || r.merged_into) return null;
+  if (!SILENT_CHANNELS.has(r.channel) || r.sender === 'staff') return null;
+  const now = ctx.now || Date.now();
+  const taken = Date.parse(r.taken_at);
+  if (!Number.isFinite(taken) || now - taken > SILENT_DAYS * DAY_MS) return null;
+  if (ctx.direct?.get(r.id)) return null;
+  // Ответ в чате переписки (взял ответом — сообщение в ту же минуту, поэтому минута запаса)
+  const last = [ctx.humans.get(String(r.client_chat_id || '')), ctx.humans.get(phoneKey(r.client_phone))].filter(Boolean).sort().pop();
+  if (last && Date.parse(last) >= taken - 60000) return null;
+  const minutes = workingMinutes(taken, now);
+  if (minutes < SILENT_MIN) return null;
+  return { since: r.taken_at, minutes, boss: minutes >= SILENT_BOSS_MIN };
 }
 
 /** Договор выдан: аренда (идёт или закончилась) или бронь по договору */
@@ -126,8 +220,14 @@ export function dealOf(r, ctx) {
   if (issue?.kind === 'reserve') { stage = confirmed ? 'confirmed' : 'booked'; dataAt = later(dataAt, issue.at); }
   if (issue?.kind === 'rent') { stage = issue.active ? 'rent' : 'done'; dataAt = later(dataAt, issue.at); }
   if (confirmed) dataAt = later(dataAt, confirmed.at);
-  // Бронь или аренда, оформленная не из заявки (отчёт группы, портал) и привязанная к ней (requestLinks.js)
-  const link = (ctx.links?.get(r.id) || []).at(-1) || null;
+  // Бронь или аренда, оформленная не из заявки (отчёт группы, портал) и привязанная к ней (requestLinks.js).
+  // Привязанную бронь отменили или удалили — она больше не «Бронь»: заявка снова «В работе» (если других нет)
+  const links = ctx.links?.get(r.id) || [];
+  const live = links.filter((l) => !goneOf(l, ctx));
+  const link = live.at(-1) || null;
+  const goneLink = live.length ? null : links.at(-1) || null;
+  const linkGone = goneLink ? { ...goneOf(goneLink, ctx), ref: goneLink.ref, vehicle: goneLink.vehicle || '', plate: goneLink.plate || '' } : null;
+  if (linkGone) dataAt = later(dataAt, linkGone.at);
   if (link && (!dataAt || link.at > dataAt)) {
     // Аренда закончилась — только если снимок парка собран уже после привязки и этой аренды в нём нет
     // (иначе свежепривязанная аренда на минуту показалась бы «Завершена»)
@@ -140,9 +240,15 @@ export function dealOf(r, ctx) {
   if (manual) stage = s.stage;
   const hasVehicle = Boolean((booking && booking.state !== 'cancelled') || contractRow || issue || link);
   // Бронь отменили (не тест) — вопрос ведущему «Заявка ещё нужна? Закрыть / Оставить», пока не ответил
-  const cancelAsk = booking?.state === 'cancelled' && s?.cancel_op && Number(s.cancel_op) === booking.opId && !s.cancel_kept_at
+  const opAsk = booking?.state === 'cancelled' && s?.cancel_op && Number(s.cancel_op) === booking.opId && !s.cancel_kept_at
     && !['lost', 'done'].includes(stage) && ['new', 'taken'].includes(r.status) && !r.archived_at
     ? { opId: booking.opId, at: s.cancel_at, reason: s.cancel_reason || '' } : null;
+  // То же для привязанной брони: «Оставить» после её отмены снимает вопрос
+  if (linkGone) linkGone.kept = Boolean(s?.cancel_kept_at && s.cancel_kept_at >= linkGone.at);
+  const linkAsk = linkGone && !linkGone.kept && !(booking && booking.state !== 'cancelled') && !contractRow && !issue
+    && !['lost', 'done'].includes(stage) && ['new', 'taken'].includes(r.status) && !r.archived_at && r.channel !== 'test'
+    ? { ref: linkGone.ref, at: linkGone.at, code: linkGone.code, reason: linkGone.reason, vehicle: linkGone.vehicle, plate: linkGone.plate } : null;
+  const cancelAsk = opAsk || linkAsk;
   // Просил одно, взял другое — видно в карточке (и в отчётах Продажника)
   const asked = String(r.model || '').replace(/\s*\(.*$/, '').trim();
   const took = (booking && booking.state !== 'cancelled' ? booking.vehicle : '') || link?.vehicle || '';
@@ -156,10 +262,13 @@ export function dealOf(r, ctx) {
     confirmed,
     lost: stage === 'lost' ? { reason: s?.lost_reason || 'other', note: s?.lost_note || '' } : null,
     linked: link,
+    linkGone: linkGone ? { ref: linkGone.ref, at: linkGone.at, kept: linkGone.kept } : null,
     cancelAsk,
     asks: ctx.asks?.get(r.id) || [],
     // Дата выдачи прошла, а брони, договора и выдачи нет — «Отказ (клиент не пришёл)» / «Внести бронь»
     staleAsk: cancelAsk ? null : staleOf(r, { stage, booking, contractRow, issue, link, today: ctx.today }),
+    // Взяли и молчат: клиенту ни слова после того, как взяли (ведущему — «Мой день», push)
+    silent: silentOf(r, stage, ctx),
     swap: asked && took && modelKey(asked) !== modelKey(took) ? { asked, took } : null,
     // Перенесли на «Бронь» / «Аренда» руками, а техники нет — жёлтая метка «Техника не привязана»
     unlinked: ['booked', 'confirmed', 'rent'].includes(stage) && !hasVehicle
@@ -191,17 +300,49 @@ export function holdingRequests() {
   const list = db.listActiveRequests().filter((r) => r.model && r.date_from && r.date_to && r.kind !== 'question' && !r.merged_into && r.sender !== 'staff'
     && !holdExpired(r, today));
   if (!list.length) return [];
-  const ctx = {
-    bookings: bookingsByRequest(), contracts: contractsByRequest(), holders: new Map(), renting: new Set(), snapOk: false, snapAt: null,
-    stages: new Map(q.all.all().map((x) => [x.request_id, x])), links: linksByRequest(), asks: new Map(), today
-  };
+  const ctx = lightContext();
   return list.filter((r) => {
     const d = dealOf(r, ctx);
     // Бронь отменили, а ведущий ответил «Оставить» (клиент ещё хочет) — заявка снова держит машину
     const kept = d.booking?.state === 'cancelled' && Boolean(ctx.stages.get(r.id)?.cancel_kept_at);
-    return (!d.booking || kept) && !d.contract && !d.issue && !d.linked && !['lost', 'done'].includes(d.stage);
+    return (!d.booking || kept) && !d.contract && !d.issue && !d.linked && (!d.linkGone || d.linkGone.kept) && !['lost', 'done'].includes(d.stage);
   });
 }
+
+/**
+ * Взятые заявки, по которым ведущий молчит (для push.js): [{ r, silent, leader }] — leader — почта
+ * того, кто взял (null, если взял не сотрудник портала и номер не нашёлся). Снимок парка не нужен:
+ * «молчит» бывает только на этапе «В работе».
+ */
+export function silentRequests(now = Date.now()) {
+  const since = new Date(now - SILENT_DAYS * DAY_MS).toISOString();
+  const list = db.listActiveRequests().filter((r) => r.status === 'taken' && String(r.taken_at || '') >= since);
+  if (!list.length) return [];
+  const ctx = { ...lightContext(now), ...silentContext(now) };
+  return list.map((r) => ({ r, silent: dealOf(r, ctx).silent })).filter((x) => x.silent)
+    .map((x) => ({ ...x, leader: takerEmail(x.r.taken_by_id, x.r.taken_by_name) }));
+}
+
+/**
+ * Привязанную к заявке бронь отменили или удалили за последние сутки-двое (для push.js): ведущему —
+ * push «Бронь по заявке #N отменена. Заявка ещё нужна?» (один раз). [{ r, ask, leader }]
+ */
+export function linkCancelAsks(now = Date.now(), withinMs = 2 * DAY_MS) {
+  const list = db.listActiveRequests().filter((r) => ['new', 'taken'].includes(r.status) && !r.merged_into);
+  if (!list.length) return [];
+  const ctx = lightContext(now);
+  const since = new Date(now - withinMs).toISOString();
+  return list.filter((r) => ctx.links.get(r.id)?.length).map((r) => ({ r, ask: dealOf(r, ctx).cancelAsk }))
+    .filter((x) => x.ask?.ref && x.ask.at >= since)
+    .map((x) => ({ ...x, leader: x.r.status === 'taken' ? takerEmail(x.r.taken_by_id, x.r.taken_by_name) : null }));
+}
+
+/** Текст push «Бронь по заявке #N отменена. Заявка ещё нужна?» */
+export const CANCEL_PUSH = {
+  ru: 'Бронь по заявке #{id} отменена. Заявка ещё нужна?',
+  en: 'The booking of request #{id} was cancelled. Is the request still needed?',
+  th: 'การจองของคำขอ #{id} ถูกยกเลิก ยังต้องการคำขอนี้อยู่ไหม?'
+};
 
 /* ------------------------------------------------- Бронь отменили */
 
@@ -239,8 +380,7 @@ export async function afterBookingCancel({ requestId, opId, opAt, reason = '', m
     const email = r.taken_by_id.slice('portal:'.length);
     try {
       const { pushToStaff } = await import('./push.js');
-      const TEXT = { ru: 'Бронь по заявке #{id} отменена. Заявка ещё нужна?', en: 'The booking of request #{id} was cancelled. Is the request still needed?', th: 'การจองของคำขอ #{id} ถูกยกเลิก ยังต้องการคำขอนี้อยู่ไหม?' };
-      await pushToStaff(email, (lang) => ({ title: (TEXT[lang] || TEXT.en).replace('{id}', r.id), body: why, url: `/?open=${encodeURIComponent(`request:${r.id}`)}` }));
+      await pushToStaff(email, (lang) => ({ title: (CANCEL_PUSH[lang] || CANCEL_PUSH.en).replace('{id}', r.id), body: why, url: `/?open=${encodeURIComponent(`request:${r.id}`)}` }));
     } catch (err) {
       console.error(`Request #${r.id}: push about the cancelled booking failed:`, err.message);
     }

@@ -418,8 +418,14 @@ export async function budgetModels(from, to, { type = null, holdRequests = false
 export async function wantedModelOffer(model, from, to, vehicleType = null, { except = null } = {}) {
   const { catalog } = await loadFleet();
   const units = loadedUnits();
-  const want = String(model || '').trim().toLowerCase();
-  const mine = units.filter((u) => u.model && u.model.toLowerCase() === want && (!vehicleType || u.type === vehicleType));
+  let want = String(model || '').trim().toLowerCase();
+  const ofType = (u) => u.model && (!vehicleType || u.type === vehicleType);
+  // Имя не точное («S07» вместо «Deepal S07») — модель, в названии которой есть эти слова, как в календаре модели
+  if (want.length >= 3 && !units.some((u) => ofType(u) && u.model.toLowerCase() === want)) {
+    const near = units.find((u) => ofType(u) && (u.model.toLowerCase().includes(want) || want.includes(u.model.toLowerCase())));
+    if (near) want = near.model.toLowerCase();
+  }
+  const mine = units.filter((u) => ofType(u) && u.model.toLowerCase() === want);
   const type = vehicleType || mine[0]?.type || catalog.get(model)?.type || null;
   const dayList = [];
   for (let t = Date.parse(`${from}T00:00:00Z`); t <= Date.parse(`${to}T00:00:00Z`); t += 86400000) dayList.push(new Date(t).toISOString().slice(0, 10));
@@ -449,13 +455,14 @@ export async function wantedModelOffer(model, from, to, vehicleType = null, { ex
   const fully = days > 0 && freeDays === days && !held;
   let similar = [];
   if (!fully && type) {
-    const ref = sortPrice(catalog.get(model) ? priceFor(catalog.get(model), days) : null);
+    const ref = sortPrice(catalog.get(name) ? priceFor(catalog.get(name), days) : null);
     similar = (await findAvailableModels(type, from, to, { except })).filter((o) => o.model.toLowerCase() !== want)
       .sort((a, b) => (ref ? Math.abs(sortPrice(a.price) - ref) - Math.abs(sortPrice(b.price) - ref) : 0))
       .slice(0, 3).map((o) => ({ model: o.model, price: o.price || null }));
   }
   return {
-    model, type, days, freeDays, fully, held, partial: !fully && !held && freeDays > 0 && freeDays * 2 >= days,
+    // name — как модель называется в парке; unknown — такой модели в парке нет (бот не говорит «занята»)
+    model, name: mine[0]?.model || null, unknown: !mine.length, type, days, freeDays, fully, held, partial: !fully && !held && freeDays > 0 && freeDays * 2 >= days,
     ranges: ranges.map(({ from: f, to: t2 }) => ({ from: f, to: t2 })), similar
   };
 }

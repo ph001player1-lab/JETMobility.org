@@ -267,11 +267,13 @@ function safeRows(fn) {
 
 /* ------------------------------------------------------------ Входящие */
 
-const URGENCY = { error: 0, check: 0, overdue: 1, request: 2, stale: 3, task: 3, repair: 4, pickup: 5, return: 5, warning: 6, info: 7 };
+const URGENCY = { error: 0, check: 0, overdue: 1, silent: 1, request: 2, stale: 3, task: 3, repair: 4, pickup: 5, return: 5, warning: 6, info: 7 };
 /** requestsFirst — у менеджера заявки клиентов впереди ошибок: клиент ждёт ответа, ошибку можно поправить после */
 function sortInbox(list, { requestsFirst = false } = {}) {
   const rank = (x) => (x.kind === 'error' ? (x.level === 'error' ? 0 : URGENCY.warning)
     : x.kind === 'request' ? (requestsFirst ? -1 : x.urgent ? 1 : URGENCY.request)
+      // Клиент ждёт первого слова ведущего — у менеджера рядом с новыми заявками
+      : x.kind === 'silent' ? (requestsFirst ? -1 : URGENCY.silent)
       : x.kind === 'task' ? (x.urgent ? 1 : URGENCY.task) : x.kind === 'return' && x.late ? 1 : URGENCY[x.kind] ?? 9);
   return list.sort((a, b) => rank(a) - rank(b) || String(a.at || '').localeCompare(String(b.at || ''))).slice(0, INBOX_MAX);
 }
@@ -292,6 +294,18 @@ function staleItems(deals, mine, { others = true } = {}) {
   return deals.filter((x) => x.deal?.staleAsk && (mine(x) || (others && x.r.status === 'new'))).slice(0, 5).map(({ r, deal }) => ({
     kind: 'stale', id: r.id, at: `${deal.staleAsk.from}T12:00:00+07:00`, what: r.model || r.vehicle_type || '', from: r.date_from || null, to: r.date_to || null,
     expired: deal.staleAsk.expired, urgent: deal.staleAsk.expired
+  }));
+}
+
+/**
+ * Взял заявку и молчит (requestDeals.js silentOf): клиенту ни слова ни из портала, ни с телефона
+ * компании, отметки «📱 Веду с личного номера» нет. Своя — через 1 рабочий час; others — чужие,
+ * когда молчание дошло до 3 рабочих часов (админу и владельцу)
+ */
+function silentItems(deals, mine, { others = false } = {}) {
+  return deals.filter((x) => x.deal?.silent && (mine(x) || (others && x.deal.silent.boss))).slice(0, 5).map((x) => ({
+    kind: 'silent', id: x.r.id, at: x.deal.silent.since, what: x.r.model || x.r.vehicle_type || '', question: x.r.kind === 'question',
+    from: x.r.date_from || null, to: x.r.date_to || null, minutes: x.deal.silent.minutes, by: mine(x) ? null : x.r.taken_by_name || null, urgent: true
   }));
 }
 
@@ -384,6 +398,8 @@ async function bossDesk(staff, ctx) {
       ...errorItems(problems),
       // Заявку ведёт сам админ или владелец, а дата выдачи прошла без брони — тоже ему
       ...staleItems(ctx.deals || [], ({ r }) => !ctx.viewAs && isMine(r, staff), { others: false }),
+      // Взяли заявку и 3 рабочих часа молчат (своя — через час)
+      ...silentItems(ctx.deals || [], ({ r }) => !ctx.viewAs && isMine(r, staff), { others: true }),
       ...taskItems(staff, now),
       ...soonItems(plan, now)
     ],
@@ -429,6 +445,7 @@ async function managerDesk(staff, ctx) {
   return {
     inbox: [
       ...requestItems(deals, now, canTake),
+      ...silentItems(deals, mineOf),
       ...staleItems(deals, mineOf),
       ...taskItems(staff, now),
       ...cars.filter((c) => c.overdue).slice(0, 2).map((c) => ({ kind: 'error', level: 'error', code: 'overdue', ...carBase(c) })),

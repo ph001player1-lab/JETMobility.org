@@ -3349,5 +3349,8 @@ window.STAFF_TR.en = {
   "Посетители → заявки": "Visitors → requests",
   "Смартфон": "Smartphone",
   "Компьютер": "Computer",
-  "Планшет": "Tablet"
+  "Планшет": "Tablet",
+  "Клиент ждёт": "Client waiting",
+  "ещё не написал(а) клиенту": "hasn't written to the client yet",
+  "без ответа": "no reply for"
 };

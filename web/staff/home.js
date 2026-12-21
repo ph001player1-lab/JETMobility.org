@@ -202,6 +202,11 @@
       if (x.kind === 'stale') {
         return ['📅', t('home.in.stale', { id: x.id }), [x.what || t('home.noModel'), dates(x.from, x.to), x.expired ? t('rq.staleFree') : ''].filter(Boolean).join(' · '), x.expired];
       }
+      // Взял заявку и молчит: клиенту ни слова после того, как взяли (своя — «вы ещё не написали»)
+      if (x.kind === 'silent') {
+        const head = x.by ? t('home.in.silentBy', { id: x.id, name: x.by }) : t(x.question ? 'home.in.silentQ' : 'home.in.silent', { id: x.id });
+        return ['⏰', head, [x.what || t('home.noModel'), dates(x.from, x.to), t('home.in.silentFor', { age: age(x.minutes) })].filter(Boolean).join(' · '), true];
+      }
       // Бронь перенесена из Автопроката: уточнить у клиента место и шлемы (сами клиенту не пишем)
       if (x.kind === 'ws_ask') {
         return ['❓', t('home.in.wsAsk'), [car(x), dates(x.from, x.to), x.client, (x.ask || []).map((a) => t(`wsi.ask.${a}`)).join(', ')].filter(Boolean).join(' · '), true];
@@ -213,6 +218,7 @@
       const rows = list.map((x, i) => {
         const [icon, title, sub, hot] = inboxLine(x);
         const take = x.kind === 'request' ? `<span class="hm-bt">${reqBtns(x, x.take)}</span>`
+          : x.kind === 'silent' ? `<span class="hm-bt">${reqBtns(x, false)}</span>`
           : x.kind === 'stale' ? `<span class="hm-bt"><button type="button" class="btn btn--small btn--danger-text" data-hm-noshow="${x.id}">❌ ${esc(t('rq.staleNoShow'))}</button><button type="button" class="btn btn--small btn--primary" data-hm-book="${x.id}">📅 ${esc(t('rq.staleBook'))}</button></span>` : '';
         return `<li class="hm-in${hot ? ' is-hot' : ''}${take ? ' has-bt' : ''}"><button type="button" class="hm-in__main" data-hm-in="${i}"><span class="hm-in__ic">${icon}</span><span><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span></button>${take}</li>`;
       }).join('');
@@ -399,7 +405,7 @@
     }
     function openInbox(x) {
       if (!x) return;
-      if (x.kind === 'request' || x.kind === 'stale') return ctx.openRequest(x.id);
+      if (x.kind === 'request' || x.kind === 'stale' || x.kind === 'silent') return ctx.openRequest(x.id);
       if (x.kind === 'task') return ctx.setTab('requests');
       if (x.kind === 'error' && x.target) return ctx.openTarget(x.target);
       if ((x.kind === 'pickup' || x.kind === 'return') && x.dealCard?.id) return ctx.openDeal(x.dealCard.id);

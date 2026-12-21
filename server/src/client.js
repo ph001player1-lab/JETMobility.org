@@ -60,10 +60,12 @@ const WANTED_MS = 24 * 3600000;
 const wanted = new Map();
 const wantedOf = (key) => { const w = wanted.get(key); return w && Date.now() - w.at < WANTED_MS ? w : null; };
 const scriptLang = (text) => (/[Ѐ-ӿ]/.test(text) ? 'ru' : /[฀-๿]/.test(text) ? 'th' : /[一-鿿]/.test(text) ? 'zh' : /[a-z]{2,}\s+[a-z]{2,}/i.test(text) ? 'en' : null);
+// Сообщение с сайта: «Интересует …» на любом из языков сайта (web/site/i18n.js, wa.model)
+const SITE_WANT = /интересует|interested in|สนใจ|感兴趣/i;
 async function rememberWanted(chat, text) {
   if (String(text || '').length < 8) return;
   const found = await modelInText(text).catch(() => null);
-  if (found) wanted.set(chat.key, { ...found, at: Date.now() });
+  if (found) wanted.set(chat.key, { ...found, site: SITE_WANT.test(text), at: Date.now() });
 }
 const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
 const rangesText = (ranges) => ranges.map((r) => (r.from === r.to ? dm(r.from) : `${dm(r.from)}–${dm(r.to)}`)).join(', ');
@@ -316,9 +318,13 @@ async function offerModels(chat, lang, session) {
   const { ui } = chat;
   if (session.vehicleType && validDates(session.dateFrom, session.dateTo)) markStage(chat.key, 'dates');
   let options = [];
+  let allFree = [];
   if (sheetsEnabled) {
     try {
-      options = (await findAvailableModels(session.vehicleType, session.dateFrom, session.dateTo, { except: ownRequest(chat) })).slice(0, MAX_MODEL_OPTIONS);
+      // Весь список: нужную клиенту модель ищем среди всех свободных, а показываем первые MAX_MODEL_OPTIONS.
+      // Раньше список резали до проверки — дорогая свободная модель (Deepal S07, #105) выходила «занятой»
+      allFree = await findAvailableModels(session.vehicleType, session.dateFrom, session.dateTo, { except: ownRequest(chat) });
+      options = allFree.slice(0, MAX_MODEL_OPTIONS);
     } catch (err) {
       console.error('Fleet lookup failed:', err.message);
       return afterModel(chat, lang, session);
@@ -337,19 +343,25 @@ async function offerModels(chat, lang, session) {
   if (w && (!w.type || w.type === session.vehicleType)) {
     try {
       const offer = await wantedModelOffer(w.model, session.dateFrom, session.dateTo, session.vehicleType, { except: ownRequest(chat) });
-      const isWanted = (o) => o.model.toLowerCase() === w.model.toLowerCase();
-      if (offer.fully && options.some(isWanted)) {
-        options = [...options.filter(isWanted), ...options.filter((o) => !isWanted(o))];
-        note = t(lang, 'wanted_full', { model: ui.b(w.model) });
-      } else {
+      const name = offer.name || w.model;
+      const isWanted = (o) => o.model.toLowerCase() === name.toLowerCase();
+      const mine = allFree.find(isWanted);
+      if (offer.fully && mine) {
+        options = [mine, ...allFree.filter((o) => !isWanted(o))].slice(0, MAX_MODEL_OPTIONS);
+        note = t(lang, w.site ? 'wanted_full' : 'wanted_free', { model: ui.b(name) });
+      } else if (!offer.unknown && !offer.fully) {
+        // Модели нет в парке (unknown) или по данным она свободна, но в списке её нет, — «занята» не пишем
         const rank = new Map(offer.similar.map((o, i) => [o.model, i]));
         options = options.filter((o) => !isWanted(o)).sort((a, b) => (rank.get(a.model) ?? 99) - (rank.get(b.model) ?? 99)).slice(0, MAX_MODEL_OPTIONS - 1);
-        if (offer.partial) {
+        if (offer.held) {
+          // Свободна, но все единицы держат чужие заявки: не «занята», а «под запросом» (решение владельца 17.12)
+          note = t(lang, 'wanted_held', { model: ui.b(name) });
+        } else if (offer.partial) {
           const free = rangesText(offer.ranges);
-          note = t(lang, 'wanted_partial', { model: ui.b(w.model), free, n: offer.freeDays, days: offer.days });
+          note = t(lang, 'wanted_partial', { model: ui.b(name), free, n: offer.freeDays, days: offer.days });
           // В заявке менеджеру: модель, когда она свободна, и что на остальные дни нужна замена
-          partial = { model: `${w.model} (свободна ${free}; на остальные дни — замена)`, title: t(lang, 'wanted_choice', { model: w.model }), description: t(lang, 'wanted_choice_note', { free }) };
-        } else note = t(lang, 'wanted_busy', { model: ui.b(w.model) });
+          partial = { model: `${name} (свободна ${free}; на остальные дни — замена)`, title: t(lang, 'wanted_choice', { model: name }), description: t(lang, 'wanted_choice_note', { free }) };
+        } else note = t(lang, 'wanted_busy', { model: ui.b(name) });
       }
     } catch (err) {
       console.error('Wanted model check failed:', err.message);

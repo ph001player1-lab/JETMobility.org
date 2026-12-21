@@ -68,7 +68,10 @@
       } else if (b?.state === 'cancelled') lines.push(`<span class="muted">🚫 ${esc(t('rq.bookingCancelled', { vehicle: b.vehicle || '' }))}</span>`);
       // Бронь отменили (не тест) — заявка больше не держит машину; ведущий решает, нужна ли она ещё
       if (d.cancelAsk) {
-        lines.push(`<div class="rq-ask">❓ <b>${esc(t('rq.cancelAsk'))}</b>${d.cancelAsk.reason ? ` <span class="muted">(${esc(d.cancelAsk.reason)})</span>` : ''}
+        const cxWhy = [d.cancelAsk.vehicle ? [d.cancelAsk.vehicle, d.cancelAsk.plate ? `#${d.cancelAsk.plate}` : ''].filter(Boolean).join(' ') : '',
+          d.cancelAsk.code && d.cancelAsk.code !== 'deleted' ? t(`ops.cx.${d.cancelAsk.code}`) : d.cancelAsk.code === 'deleted' ? t('rq.cancelDeleted') : '',
+          d.cancelAsk.reason || ''].filter(Boolean).join(' · ');
+        lines.push(`<div class="rq-ask">❓ <b>${esc(t('rq.cancelAsk'))}</b>${cxWhy ? ` <span class="muted">(${esc(cxWhy)})</span>` : ''}
           ${r.actions?.cancelAsk ? `<span class="rq-ask__btns"><button type="button" class="btn btn--small btn--danger-text" data-rq-lose="${r.id}">✖ ${esc(t('rq.cancelClose'))}</button>
           <button type="button" class="btn btn--small btn--primary" data-rq-keep="${r.id}">${esc(t('rq.cancelKeep'))}</button></span>` : ''}</div>`);
       }
