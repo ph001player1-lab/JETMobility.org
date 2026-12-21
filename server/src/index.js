@@ -35,6 +35,7 @@ import { startWsSync, wsSyncStatus } from './ws/sync.js';
 import { startWsRentHistory } from './ws/rentHistory.js';
 import { startMorningSummary } from './morning.js';
 import { startDailyReports } from './dailyReports.js';
+import { startWixStats } from './wixStats.js';
 import { startSalesReview } from './salesReview.js';
 import { startServerStats, recordRequest, version, alertAdminsOnce } from './serverStats.js';
 import { startAgents } from './agent.js';
@@ -212,6 +213,7 @@ server.listen(config.port, () => {
   startWsRentHistory();
   startMorningSummary();
   startDailyReports();
+  startWixStats();
   // 🎯 Продажник: по понедельникам разбирает неделю и предлагает правки «Техники продаж»
   startSalesReview();
   startServerStats();

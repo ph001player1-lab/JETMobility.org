@@ -12,12 +12,17 @@
  *                                                     (уходит в рабочую группу)
  *   POST /api/public/draft                           — бронь через WhatsApp / Telegram:
  *                                                     черновик под кодом (siteDrafts.js)
+ *   POST /api/public/hit                             — счётчик kokoncar.com (сайт на Wix):
+ *                                                     открытия страниц и нажатия кнопок связи
  * Госномера и количество единиц наружу не отдаём.
  * ============================================================================
  */
 
 import { publicSign } from './documents.js';
-import { HttpError, sendJson, readJson, clientIp, rateLimiter } from './http.js';
+import { HttpError, sendJson, readJson, readBody, clientIp, rateLimiter } from './http.js';
+import { config } from './config.js';
+import { recordHit } from './siteStats.js';
+import { bangkokDay } from './util.js';
 import { findAvailableModels, busyModels, budgetModels, getFleet, sheetsEnabled, portalSnapshotNow, wantedModelOffer, plateKey } from './fleet.js';
 import { quoteDetail, seasonFor } from './pricing.js';
 import { seasonLook } from './site/data.js';
@@ -397,10 +402,48 @@ async function visit(req, res) {
   sendJson(res, 200, { ok: countVisit(String(body.ref || '').slice(0, 24)) });
 }
 
+// Счётчик kokoncar.com: с одного адреса — не больше 400 событий в час (лишние молча не считаем)
+const hitLimiter = rateLimiter(60 * 60 * 1000, 400);
+const MAX_HIT_BYTES = 2048;
+const originHost = (origin) => {
+  try { return new URL(String(origin)).hostname.toLowerCase(); } catch { return ''; }
+};
+
+/**
+ * POST /api/public/hit { e: 'view' | 'click', p, r, q, f, t } — счётчик kokoncar.com.
+ * Сайт на Wix, скрипт добавлен в «Настройки» → «Свой код»; шлёт navigator.sendBeacon
+ * (text/plain, без предзапроса CORS). Принимаем только со страниц kokoncar.com (Origin).
+ * Ответ всегда 204: скрипту ответ не нужен, а постороннему — нечего узнавать.
+ */
+async function siteHit(req, res) {
+  const site = config.site.kokonHosts.includes(originHost(req.headers.origin)) ? 'kokoncar.com' : null;
+  let body = null;
+  try {
+    body = JSON.parse((await readBody(req, MAX_HIT_BYTES)).toString('utf8'));
+  } catch { /* пусто или не JSON — не считаем */ }
+  const ip = clientIp(req);
+  if (site && body && typeof body === 'object' && !Array.isArray(body) && hitLimiter.hit(ip)) {
+    const view = body.e === 'view';
+    recordHit({
+      site, ip, event: view ? 'view' : body.e === 'click' ? 'click' : null,
+      path: body.p, ref: body.r, query: body.q, first: Boolean(body.f), target: String(body.t || ''),
+      ua: String(req.headers['user-agent'] || ''), at: Date.now()
+    }, bangkokDay());
+    // Ссылка с кодом источника (?ref=…) — как переход на jetmobility.org (POST /api/public/visit)
+    const code = view && body.f ? new URLSearchParams(String(body.q || '').slice(0, 400)).get('ref') : null;
+    if (code && visitLimiter.hit(ip)) countVisit(code.slice(0, 24));
+  }
+  if (!res.headersSent) {
+    res.writeHead(204, { 'Cache-Control': 'no-store' });
+    res.end();
+  }
+}
+
 const ROUTES = {
   // Подпись документа клиентом по ссылке (documents.js)
   'POST /api/public/sign': (req, res) => publicSign(req, res),
   'POST /api/public/visit': visit,
+  'POST /api/public/hit': siteHit,
   'GET /api/public/catalog': catalog,
   'GET /api/public/availability': availability,
   'GET /api/public/quote': quote,

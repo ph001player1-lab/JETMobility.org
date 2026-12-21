@@ -11,6 +11,9 @@
  *   utm     — метка рекламы utm_source;
  *   device  — телефон / компьютер / планшет (по уникальным посетителям);
  * и уникальных посетителей (обезличенно: хеш адреса и браузера за день).
+ * kokoncar.com работает на Wix, до журнала Caddy не доходит: его открытия
+ * страниц и нажатия кнопок связи (click: wa / tg / tel / mail) присылает
+ * скрипт-счётчик с сайта (addHit), visit — визиты (первый просмотр за визит).
  * ============================================================================
  */
 
@@ -105,6 +108,72 @@ export function saveAcc(acc) {
   }
 }
 
+/* ------------------------------------------- Счётчик kokoncar.com (Wix) */
+
+// kokoncar.com работает на Wix: до нашего сервера (и журнала Caddy) его посетители
+// не доходят. Поэтому на сайт в Wix («Настройки» → «Свой код») добавлен маленький
+// скрипт: он шлёт открытия страниц и нажатия кнопок связи на POST /api/public/hit
+// (publicApi.js), а мы складываем их в те же таблицы, что и журнал Caddy.
+// Нажатия: wa — WhatsApp, tg — Telegram, tel — звонок, mail — почта.
+export const CLICK_TARGETS = ['wa', 'tg', 'tel', 'mail'];
+
+const cleanPath = (p) => {
+  const path = String(p || '/').split(/[?#]/)[0].toLowerCase().slice(0, 120);
+  return path.startsWith('/') ? path : '/';
+};
+
+/**
+ * Одно событие счётчика → в накопитель.
+ * hit: { site, event: 'view' | 'click', path, ref, query, first, target, ua, ip, at }
+ *   ref   — document.referrer страницы; query — location.search;
+ *   first — первый просмотр за визит: только у него считаем «откуда пришли» и метку
+ *           рекламы (на Wix страницы меняются без перезагрузки, referrer остаётся
+ *           прежним — иначе каждый переход внутри сайта повторял бы источник).
+ * Посетитель — обезличенно, как в журнале Caddy: хеш дня, сайта, адреса и браузера.
+ */
+export function addHit(acc, hit, day) {
+  const site = siteOf(hit.site);
+  const ua = String(hit.ua || '');
+  if (!site || !ua || BOT_UA.test(ua)) return false;
+  const bump = (dim, value) => {
+    const key = `${day}|${site}|${dim}|${value}`;
+    acc.stats.set(key, (acc.stats.get(key) || 0) + 1);
+  };
+  const path = cleanPath(hit.path);
+  if (hit.event === 'click') {
+    if (!CLICK_TARGETS.includes(hit.target)) return false;
+    bump('click', hit.target);
+    return true;
+  }
+  if (hit.event !== 'view') return false;
+  bump('page', path);
+  const params = new URLSearchParams(String(hit.query || '').replace(/^\?/, '').slice(0, 400));
+  const utm = params.get('utm_source')?.toLowerCase().slice(0, 40)
+    // Реклама Google ставит в ссылку gclid, а метку utm — не всегда
+    || (params.get('gclid') ? 'google-ads' : null);
+  let ref = null;
+  if (hit.first) {
+    bump('visit', 'all');
+    ref = refDomain(String(hit.ref || '').slice(0, 300), site);
+    // Facebook и Instagram часто прячут адрес ссылки, но оставляют fbclid
+    if (ref === 'прямой заход' && params.get('fbclid')) ref = 'facebook.com';
+    if (ref) bump('ref', ref);
+    if (utm) bump('utm', utm);
+  }
+  const hash = crypto.createHash('sha1').update(`${day}|${site}|${hit.ip || ''}|${ua}`).digest('hex').slice(0, 16);
+  acc.visitors.set(`${day}|${site}|${hash}`, deviceOf(ua));
+  noteSiteHit({ key: hash, site, device: deviceOf(ua), at: hit.at || Date.now(), source: utm ? `utm:${utm}` : ref });
+  return true;
+}
+
+/** Записать одно событие счётчика сразу (их немного: сотни в день) */
+export function recordHit(hit, day) {
+  const acc = createAcc();
+  if (!addHit(acc, hit, day)) return false;
+  saveAcc(acc);
+  return true;
+}
+
 export function pruneSiteStats(statsBefore, visitorsBefore) {
   q.pruneStats.run(statsBefore);
   q.pruneVisitors.run(visitorsBefore);
@@ -133,6 +202,48 @@ export function siteStats(fromDay, toDay) {
     pages: top('page').slice(0, 20),
     refs: top('ref').slice(0, 20),
     utm: top('utm').slice(0, 20),
-    devices: top('device')
+    devices: top('device'),
+    clicks: top('click'),
+    visits: top('visit')
+  };
+}
+
+/**
+ * Один сайт за дни [fromDay, toDay] — для блока «🌐 kokoncar.com» в «Маркетинге»:
+ * посетители, просмотры, визиты, нажатия кнопок связи; откуда пришли, метки,
+ * страницы, устройства; по дням. since — первый день, за который есть данные.
+ */
+export function siteSummary(host, fromDay, toDay) {
+  const rows = db.raw.prepare('SELECT day, dim, value, n FROM web_stats WHERE host = ? AND day >= ? AND day <= ?').all(host, fromDay, toDay);
+  const visitors = db.raw.prepare('SELECT day, COUNT(*) n FROM web_visitors WHERE host = ? AND day >= ? AND day <= ? GROUP BY day').all(host, fromDay, toDay);
+  const since = db.raw.prepare('SELECT MIN(day) d FROM web_stats WHERE host = ?').get(host)?.d || null;
+  const byDim = (dim) => {
+    const m = new Map();
+    for (const r of rows) if (r.dim === dim) m.set(r.value, (m.get(r.value) || 0) + r.n);
+    return [...m].map(([value, n]) => ({ value, n })).sort((a, b) => b.n - a.n);
+  };
+  const days = new Map();
+  const day = (d) => {
+    if (!days.has(d)) days.set(d, { day: d, visitors: 0, views: 0, visits: 0, clicks: 0 });
+    return days.get(d);
+  };
+  for (const r of rows) {
+    if (r.dim === 'page') day(r.day).views += r.n;
+    else if (r.dim === 'visit') day(r.day).visits += r.n;
+    else if (r.dim === 'click' && (r.value === 'wa' || r.value === 'tg')) day(r.day).clicks += r.n;
+  }
+  for (const v of visitors) day(v.day).visitors = v.n;
+  const list = [...days.values()].sort((a, b) => b.day.localeCompare(a.day));
+  const sum = (k) => list.reduce((s, d) => s + d[k], 0);
+  const clicks = Object.fromEntries(CLICK_TARGETS.map((t) => [t, 0]));
+  for (const c of byDim('click')) clicks[c.value] = c.n;
+  return {
+    since,
+    totals: { visitors: sum('visitors'), views: sum('views'), visits: sum('visits'), clicks },
+    byDay: list,
+    refs: byDim('ref').slice(0, 20),
+    utm: byDim('utm').slice(0, 20),
+    pages: byDim('page').slice(0, 20),
+    devices: byDim('device')
   };
 }

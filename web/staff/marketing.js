@@ -917,7 +917,7 @@
 
     const METRICS = {
       visits: trRu('Переходы и посещения сайтов'), leads: trRu('Заявки'), answered: trRu('Ответы на заявки'), paid: trRu('Продажи'),
-      revenue: trRu('Выручка'), cost: trRu('Расходы'), roi: trRu('Окупаемость'), cps: trRu('Цена продажи'), wabot: trRu('WhatsApp-бот для клиентов')
+      revenue: trRu('Выручка'), cost: trRu('Расходы'), roi: trRu('Окупаемость'), cps: trRu('Цена продажи'), wabot: trRu('WhatsApp-бот для клиентов'), kokon: '🌐 kokoncar.com'
     };
     const FROM_SERVER = ['visits', 'leads', 'answered', 'paid'];
     const whenFmt = new Intl.DateTimeFormat(window.STAFF_LOCALE || 'ru-RU', { timeZone: 'Asia/Bangkok', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -1032,6 +1032,73 @@
       trRu('Цена продажи — расходы на источник, делённые на число оплат. Если она близка к среднему чеку — канал почти не приносит денег.'));
     }
 
+    /* ------------------------------------------------- kokoncar.com (Wix) */
+
+    const kokon = () => st.data?.kokon || null;
+    const KOKON_STEPS = [
+      ['visitors', trRu('Посетители')], ['clicks', trRu('Нажали WhatsApp / Telegram')], ['chats', trRu('Написали боту')],
+      ['leads', trRu('Заявки')], ['booked', trRu('Бронь')], ['paid', trRu('Оплачено')]
+    ];
+    /** Полоса под итогами: путь посетителя kokoncar.com до оплаты, нажатие — подробности */
+    function kokonStrip() {
+      const k = kokon();
+      if (!k) return '';
+      const f = k.funnel;
+      const wix = k.wix.keySet && k.wix.byDay.length ? ` <span class="mk-dim">· Wix ${num(f.wixVisitors)}</span>` : '';
+      const steps = KOKON_STEPS.map(([id, l]) => `<span class="mk-site__step"><span>${l}</span><b>${num(f[id])}${id === 'visitors' ? wix : ''}</b></span>`).join('<span class="mk-site__arr" aria-hidden="true">→</span>');
+      const note = k.counter.since ? '' : `<span class="mk-site__note">${trRu('счётчик на сайте ещё не стоит')}</span>`;
+      return `<button type="button" class="mk-site" data-mk-metric="kokon" title="${trRu('Подробнее: kokoncar.com')}">
+        <span class="mk-site__head">🌐 kokoncar.com <span class="mk-dim">· ${esc(periodText())}</span>${note}<span class="mk-kpi__more" aria-hidden="true">›</span></span>
+        <span class="mk-site__steps">${steps}</span></button>`;
+    }
+    function detailKokon() {
+      const k = kokon();
+      if (!k) return `<p class="mk-tip">${trRu('Нет данных.')}</p>`;
+      const c = k.counter;
+      const w = k.wix;
+      const f = k.funnel;
+      const dateText = (d) => `${dayText(d)}.${d.slice(0, 4)}`;
+      const tile = (l, v, h = '') => `<div class="mk-kpi mk-kpi--flat"><span class="mk-kpi__l">${l}</span><span class="mk-kpi__v">${v}</span>${h ? `<span class="mk-kpi__h">${h}</span>` : ''}</div>`;
+      const wixOn = w.keySet && w.byDay.length;
+      const tiles = [
+        tile(trRu('Посетители'), num(c.totals.visitors), trRu('наш счётчик')),
+        tile(trRu('Посетители по Wix'), wixOn ? num(w.totals.visitors) : '—', wixOn ? `${trRu('визитов')} ${num(w.totals.sessions)}` : trRu('нет данных Wix')),
+        tile(trRu('Просмотры страниц'), num(c.totals.views), `${trRu('визитов')} ${num(c.totals.visits)}`),
+        tile('WhatsApp', num(c.totals.clicks.wa), trRu('нажали кнопку')),
+        tile('Telegram', num(c.totals.clicks.tg), trRu('нажали кнопку')),
+        tile(trRu('Звонок'), num(c.totals.clicks.tel), trRu('нажали номер')),
+        tile(trRu('Формы «Связаться»'), wixOn ? num(w.totals.forms) : '—', trRu('приходят на почту Wix'))
+      ].join('');
+      const base = Math.max(1, f.visitors);
+      const funnelRows = KOKON_STEPS.map(([id, l]) => `<div class="mk-step${id === 'paid' ? ' mk-step--paid' : ''}"><span>${l}</span><div class="mk-bar"><span style="width:${Math.min(100, Math.round((f[id] / base) * 100))}%"></span></div><b>${num(f[id])}</b></div>`).join('');
+      const days = new Map();
+      const dayRow = (d) => { if (!days.has(d)) days.set(d, { day: d, visitors: 0, views: 0, clicks: 0, wv: null, ws: null, wf: null }); return days.get(d); };
+      for (const x of c.byDay) Object.assign(dayRow(x.day), { visitors: x.visitors, views: x.views, clicks: x.clicks });
+      for (const x of w.byDay) Object.assign(dayRow(x.day), { wv: x.visitors, ws: x.sessions, wf: x.forms });
+      const dayList = [...days.values()].sort((a, b) => b.day.localeCompare(a.day));
+      const refName = (v) => (v === 'прямой заход' ? trRu('прямой заход') : v === 'google' ? trRu('Google (поиск, Карты)') : esc(v));
+      const counterNote = c.since
+        ? `${trRu('Наш счётчик работает с')} ${dateText(c.since)}.`
+        : trRu('Наш счётчик ещё не поставлен на сайт: код добавляется в Wix → Настройки → Свой код. До этого видны только цифры Wix.');
+      let wixNote;
+      if (!w.keySet) wixNote = trRu('Цифры Wix не подключены: на сервере нет ключа WIX_API_KEY (ключ Wix только с правом «Аналитика»).');
+      else if (w.error) wixNote = `${trRu('Wix не ответил:')} ${esc(w.error)}${w.checkedAt ? ` (${when(w.checkedAt)})` : ''}.`;
+      else wixNote = `${trRu('Цифры Wix обновляются раз в час')}${w.checkedAt ? `, ${trRu('последний раз')} ${when(w.checkedAt)}` : ''}${w.since ? `; ${trRu('история с')} ${dateText(w.since)}` : ''}.`;
+      return `
+        <p class="mk-tip">${counterNote} ${wixNote} ${trRu('Посетитель считается один раз в день; Wix считает по-своему, поэтому цифры немного расходятся. Откуда пришли, страницы, устройства и нажатия кнопок — только по нашему счётчику.')}</p>
+        <div class="mk-hud mk-hud--in">${tiles}</div>
+        ${sec(trRu('Путь до оплаты'), `<div class="mk-funnel">${funnelRows}</div>`, trRu('«Написали боту» — чаты WhatsApp и Telegram с меткой сайта kokoncar.com. Заявки, брони и оплаты — по источнику «kokoncar.com», как во всём «Маркетинге».'))}
+        ${sec(trRu('По дням'), grid([trRu('День'), trRu('Посетители'), trRu('Просмотры'), trRu('WhatsApp / Telegram'), trRu('Посетители Wix'), trRu('Визиты Wix'), trRu('Формы Wix')],
+          dayList.map((x) => ({ c: [dayText(x.day), num(x.visitors), num(x.views), num(x.clicks), x.wv === null ? '—' : num(x.wv), x.ws === null ? '—' : num(x.ws), x.wf === null ? '—' : num(x.wf)] })), { empty: trRu('За этот период данных нет.') }))}
+        <div class="mk-dcols">
+          ${sec(trRu('Откуда пришли'), grid([trRu('Откуда'), trRu('Визиты')], c.refs.map((x) => ({ c: [refName(x.value), num(x.n)] })), { empty: trRu('Пока пусто.') }),
+            trRu('Instagram и WhatsApp часто не сообщают, откуда пришёл человек, — такие визиты попадают в «прямой заход».'))}
+          ${sec(trRu('Метки рекламы (utm_source)'), grid([trRu('Метка'), trRu('Визиты')], c.utm.map((x) => ({ c: [esc(x.value), num(x.n)] })), { empty: trRu('Пока нет.') }))}
+          ${sec(trRu('Популярные страницы'), grid([trRu('Страница'), trRu('Просмотры')], c.pages.map((x) => ({ c: [esc(x.value), num(x.n)] })), { empty: trRu('Пока пусто.') }))}
+          ${sec(trRu('Устройства'), grid([trRu('Устройство'), trRu('Посетители')], c.devices.map((x) => ({ c: [esc(x.value), num(x.n)] })), { empty: trRu('Пока пусто.') }))}
+        </div>`;
+    }
+
     function detailHtml() {
       const d = st.detail;
       if (!d) return '';
@@ -1040,6 +1107,7 @@
       else if (d.failed) body = `<p class="md-status is-error">${esc(d.failed)}</p>`;
       else if (FROM_SERVER.includes(d.metric) && !d.data) body = ('<p class="mk-tip">' + trRu('Загружаем…') + '</p>');
       else if (d.metric === 'visits') body = detailVisits(d.data);
+      else if (d.metric === 'kokon') body = detailKokon();
       else if (FROM_SERVER.includes(d.metric)) body = detailRequests(d.data, d.metric);
       else body = detailMoney(d.metric);
       return `<div class="sheet__body mk-detail">
@@ -1359,6 +1427,7 @@
             </div>
           </div>
           <section class="mk-hud" aria-label="${trRu('Итоги периода')}">${hud()}</section>
+          ${kokonStrip()}
           ${st.view === 'map' ? `
           <div class="mk-stage">
             <div class="mk-map"><canvas id="mk-map" width="1000" height="720" role="img" aria-label="${trRu('Карта Пхукета: источники клиентов и заявки, которые едут, плывут и летят в офис. Нажмите на здание или табличку.')}"></canvas>

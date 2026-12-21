@@ -20,7 +20,8 @@
 import * as db from './db.js';
 import { requestOutcomes } from './crm.js';
 import { tg, telegramEnabled } from './telegram/api.js';
-import { siteStats } from './siteStats.js';
+import { siteStats, siteSummary } from './siteStats.js';
+import { wixSummary } from './wixStats.js';
 
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
@@ -89,6 +90,7 @@ const q = {
   setChatRef: db.raw.prepare(`INSERT INTO chat_refs (chat_key, code, at) VALUES (?, ?, ?)
     ON CONFLICT(chat_key) DO UPDATE SET code = excluded.code, at = excluded.at`),
   chatRef: db.raw.prepare('SELECT code, at FROM chat_refs WHERE chat_key = ?'),
+  chatsByCode: db.raw.prepare('SELECT COUNT(*) n FROM chat_refs WHERE code = ? AND at >= ? AND at <= ?'),
   // Вопросы («Связаться с менеджером») — не заявки: в статистику не идут
   requests: db.raw.prepare("SELECT id, created_at, channel, status, source_ref, site_host, heard_from FROM requests WHERE created_at >= ? AND (kind IS NULL OR kind != 'question') AND merged_into IS NULL AND (sender IS NULL OR sender != 'staff') ORDER BY id")
 };
@@ -686,7 +688,39 @@ export async function marketingReport(period = 'month', now = Date.now()) {
   for (const s of out) if (s.active) for (const k of Object.keys(totals)) totals[k] += s.metrics[k];
   return {
     period, range: { from: new Date(range.from).toISOString(), to: new Date(range.to).toISOString(), days: range.days },
-    sources: out, totals, unattributed, settings, kinds: KINDS, grid: GRID, hq: HQ, month: monthOf(now)
+    sources: out, totals, unattributed, settings, kinds: KINDS, grid: GRID, hq: HQ, month: monthOf(now),
+    kokon: kokonBlock(range, out)
+  };
+}
+
+const KOKON_HOST = 'kokoncar.com';
+
+/**
+ * Блок «🌐 kokoncar.com»: сайт на Wix. Свой счётчик (siteStats.js — скрипт на сайте),
+ * цифры Wix для сверки (wixStats.js) и путь до оплаты: посетители → нажали WhatsApp
+ * или Telegram → написали боту с меткой сайта → заявки → брони → оплаты.
+ */
+function kokonBlock(range, out) {
+  const source = out.find((s) => s.kind === 'site' && String(s.host || '').toLowerCase().replace(/^www\./, '') === KOKON_HOST) || null;
+  const counter = siteSummary(KOKON_HOST, range.fromDay, range.toDay);
+  const wix = wixSummary(range.fromDay, range.toDay);
+  const m = source?.metrics || {};
+  const chats = source ? q.chatsByCode.get(source.code, new Date(range.from).toISOString(), new Date(range.to).toISOString())?.n || 0 : 0;
+  return {
+    host: KOKON_HOST,
+    sourceId: source?.id || null,
+    counter,
+    wix,
+    funnel: {
+      visitors: counter.totals.visitors,
+      wixVisitors: wix.totals.visitors,
+      clicks: counter.totals.clicks.wa + counter.totals.clicks.tg,
+      chats,
+      leads: m.leads || 0,
+      booked: m.booked || 0,
+      paid: m.paid || 0,
+      revenue: m.revenue || 0
+    }
   };
 }
 

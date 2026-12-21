@@ -1898,7 +1898,8 @@ export const MIGRATIONS = [
   { version: 67, name: 'Перенос броней из Автопроката по скриншотам', up: wsImports },
   { version: 68, name: 'Страховка: полис PRB для автомобилей, скутеров и мотоциклов, без сайта', up: insurancePrb },
   { version: 69, name: 'Реклама агента (метка объявления WhatsApp), техника продаж, приоритет заявок', up: adsAndSales },
-  { version: 70, name: '📚 Правила компании: документы для аренды и поездки за пределы Пхукета', up: docsTripsRules }
+  { version: 70, name: '📚 Правила компании: документы для аренды и поездки за пределы Пхукета', up: docsTripsRules },
+  { version: 71, name: 'kokoncar.com: цифры Wix по дням (посетители, визиты, формы)', up: wixStatsTable }
 ];
 
 /**
@@ -2902,6 +2903,18 @@ function adsAndSales(db) {
       at         TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS bot_handoffs_at ON bot_handoffs (at);
+  `);
+}
+
+/** Миграция 71: цифры Wix для kokoncar.com по дням (wixStats.js) */
+function wixStatsTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS wix_stats (
+      day    TEXT NOT NULL,
+      metric TEXT NOT NULL,
+      n      INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (day, metric)
+    );
   `);
 }
 
