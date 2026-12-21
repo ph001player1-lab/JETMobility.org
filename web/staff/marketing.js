@@ -8,8 +8,13 @@
 (function () {
   'use strict';
 
-  const PERIODS = [['today', trRu('Сегодня')], ['week', trRu('7 дней')], ['month', trRu('Месяц')]];
+  const PERIODS = [['today', trRu('Сегодня')], ['week', trRu('7 дней')], ['month', trRu('Месяц')], ['prev', trRu('Прошлый месяц')]];
+  const DEAL_PFX = (window.STAFF_LANG || 'en') === 'ru' ? { rent: 'А', booking: 'Б' } : { rent: 'R', booking: 'B' };
+  const dealNo = (kind, n) => `${DEAL_PFX[kind]}-${String(n).padStart(4, '0')}`;
   const CH = { site: trRu('Сайт (форма)'), tg: 'Telegram', wa: 'WhatsApp', ig: 'Instagram', fb: 'Facebook' };
+  // Канал заявки (как его пишет сервер) — по-человечески
+  const REQ_CH = { whatsapp: 'WhatsApp', telegram: 'Telegram', agent: trRu('Кабинет агента'), test: trRu('Тест') };
+  const chName = (c) => REQ_CH[c] || CH[c] || c || '—';
   const BOT_CH = ['tg', 'wa', 'ig', 'fb'];
   // WhatsApp отвечает бот на номере компании — его режим настраивается отдельно (окно «WhatsApp-бот»)
   const FORM_BOT_CH = BOT_CH.filter((c) => c !== 'wa');
@@ -61,7 +66,7 @@
   function create(ctx) {
     const { api, esc } = ctx;
     const st = {
-      period: 'month', data: null, failed: null, view: 'map', selected: 'hq', editing: null, placing: null, msg: null,
+      period: 'month', data: null, failed: null, view: 'map', selected: 'hq', sort: { k: 'revenue', dir: -1 }, custom: false, editing: null, placing: null, msg: null,
       sky: 'auto', hover: null, delAsk: false, wabot: null, qr: null
     };
     const canEdit = () => Boolean(st.data?.canEdit);
@@ -77,7 +82,7 @@
 
     async function load() {
       try {
-        const [data, wabot] = await Promise.all([api(`/marketing?period=${st.period}`), api('/wabot').catch(() => null)]);
+        const [data, wabot] = await Promise.all([api(`/marketing?period=${encodeURIComponent(st.period)}`), api('/wabot').catch(() => null)]);
         // Стартовые источники названы по-русски — на других языках показываем перевод (свои названия — как есть)
         for (const src of data.sources || []) { src.name = trRu(src.name); if (src.contact) src.contact = trRu(src.contact); }
         st.data = data;
@@ -1002,7 +1007,18 @@
     const when = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '—' : whenFmt.format(d); };
     const dayText = (d) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
     const minText = (m) => (m === null || m === undefined ? '—' : m < 60 ? `${m} ${trRu('мин')}` : m < 1440 ? `${Math.floor(m / 60)} ${trRu('ч')} ${m % 60} ${trRu('мин')}` : `${Math.round(m / 1440)} ${trRu('дн')}`);
-    const periodText = () => PERIODS.find(([id]) => id === st.period)?.[1].toLowerCase() || '';
+    const monthFmt = new Intl.DateTimeFormat(window.STAFF_LOCALE || 'ru-RU', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    const monthName = (ym) => monthFmt.format(new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1, 15)));
+    const fullDay = (d) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
+    /** Название периода: «Месяц», «Прошлый месяц», «октябрь 2026», «01.12.2026 – 15.12.2026» */
+    function periodLabel(p = st.period) {
+      const fixed = PERIODS.find(([id]) => id === p);
+      if (fixed) return fixed[1];
+      if (p.startsWith('m:')) return monthName(p.slice(2));
+      if (p.startsWith('r:')) { const [, a, b] = p.split(':'); return a === b ? fullDay(a) : `${fullDay(a)} – ${fullDay(b)}`; }
+      return '';
+    }
+    const periodText = () => { const l = periodLabel(); return /^\d/.test(l) ? l : l.toLowerCase(); };
 
     /** Таблица: cols — подписи, left — сколько первых колонок по левому краю; строка — { c: [...ячейки], pick } */
     function grid(cols, rows, { left = 1, foot = null, empty = trRu('Пока пусто.') } = {}) {
@@ -1052,7 +1068,7 @@
     function requestRows(rows) {
       return rows.map((r) => ({
         pick: r.sourceId,
-        c: [when(r.at), esc(r.client), esc(CH[r.channel] || r.channel || '—'), esc(r.source), r.question ? `❓ ${esc(trRu('вопрос'))}` : esc(r.model || '—'), esc(r.status), minText(r.answerMin),
+        c: [when(r.at), esc(r.client), esc(chName(r.channel)), esc(r.source), r.question ? `❓ ${esc(trRu('вопрос'))}` : esc(r.model || '—'), esc(r.status), minText(r.answerMin),
           r.booked ? trRu('да') : '—', r.paid ? trRu('да') : '—', r.revenue ? baht(r.revenue) : '—']
       }));
     }
@@ -1192,13 +1208,14 @@
       let body;
       if (d.metric === 'wabot') body = wabotHtml();
       else if (d.failed) body = `<p class="md-status is-error">${esc(d.failed)}</p>`;
+      else if (d.metric === 'source') body = d.data ? detailSource(d.data) : ('<p class="mk-tip">' + trRu('Загружаем…') + '</p>');
       else if (FROM_SERVER.includes(d.metric) && !d.data) body = ('<p class="mk-tip">' + trRu('Загружаем…') + '</p>');
       else if (d.metric === 'visits') body = detailVisits(d.data);
       else if (d.metric === 'kokon') body = detailKokon();
       else if (FROM_SERVER.includes(d.metric)) body = detailRequests(d.data, d.metric);
       else body = detailMoney(d.metric);
       return `<div class="sheet__body mk-detail">
-        <div class="sheet__head"><div><div class="muted">${trRu('Маркетинг')}${d.metric === 'wabot' ? '' : ` · ${esc(periodText())}`}</div><h2>${esc(METRICS[d.metric])}</h2></div>
+        <div class="sheet__head"><div><div class="muted">${trRu('Маркетинг')}${d.metric === 'wabot' ? '' : ` · ${esc(periodText())}`}</div><h2>${esc(d.metric === 'source' ? (byId(d.id)?.name || '') : METRICS[d.metric])}</h2></div>
           <button type="button" class="icon-btn icon-btn--plain" data-mk-close aria-label="${trRu('Закрыть')}">×</button></div>
         ${body}</div>`;
     }
@@ -1218,7 +1235,7 @@
       if (metric === 'wabot') { refreshWabot(); return; }
       if (!FROM_SERVER.includes(metric)) return;
       try {
-        const data = await api(`/marketing/details?metric=${metric}&period=${st.period}`);
+        const data = await api(`/marketing/details?metric=${metric}&period=${encodeURIComponent(st.period)}`);
         if (st.detail?.metric === metric) { st.detail.data = data; refreshDetail(); }
       } catch {
         if (st.detail?.metric === metric) { st.detail.failed = trRu('Не удалось загрузить подробности. Попробуйте ещё раз.'); refreshDetail(); }
@@ -1227,6 +1244,49 @@
     function closeDetail() {
       st.detail = null;
       refreshDetail();
+    }
+
+    /* ------------------------------------- Окно источника (строка таблицы) */
+
+    async function openSource(id) {
+      st.detail = { metric: 'source', id, period: st.period, data: null, failed: null };
+      refreshDetail();
+      try {
+        const data = await api(`/marketing/source?id=${id}&period=${encodeURIComponent(st.period)}`);
+        if (st.detail?.metric === 'source' && st.detail.id === id) { st.detail.data = data; refreshDetail(); }
+      } catch {
+        if (st.detail?.metric === 'source' && st.detail.id === id) { st.detail.failed = trRu('Не удалось загрузить подробности. Попробуйте ещё раз.'); refreshDetail(); }
+      }
+    }
+    const dealBtn = (kind, x) => {
+      const dates = x.from ? `${dayText(x.from)}${x.to ? `–${dayText(x.to)}` : ''}` : '';
+      const label = `${x.deal ? dealNo(kind, x.deal.num) : kind === 'rent' ? trRu('Аренда') : trRu('Бронь')}${x.plate ? ` · ${esc(x.plate)}` : ''}${dates ? ` · ${dates}` : ''}`;
+      const sum = kind === 'rent' && x.sum ? ` · ${baht(x.sum)}` : '';
+      return x.deal
+        ? `<button type="button" class="mk-deal mk-deal--${kind}" data-mk-deal="${x.deal.id}" title="${trRu('Открыть карточку')}">${label}${sum} ›</button>`
+        : `<span class="mk-deal mk-deal--${kind} mk-deal--off">${label}${sum}</span>`;
+    };
+    function detailSource(d) {
+      const s = byId(d.source.id);
+      const t = d.total;
+      const tiles = [[trRu('Диалоги'), counterOff('dialogs') ? '—' : num(d.dialogs)], [trRu('Заявки'), num(t.leads)], [trRu('Брони'), num(t.booked)],
+        [trRu('Аренды'), num(t.paid)], [trRu('Выручка'), baht(t.revenue)], [trRu('Расходы'), s ? baht(s.metrics.cost) : '—']];
+      const rows = d.rows.map((r) => {
+        const out = [...r.rentals.map((x) => dealBtn('rent', x)), ...r.bookings.map((x) => dealBtn('booking', x))];
+        return `<li class="mk-sreq">
+          <div class="mk-sreq__head"><b>#${r.id}</b><span class="mk-dim">${when(r.at)}</span><span>${esc(chName(r.channel))}</span><span class="mk-sreq__st">${esc(r.status)}</span></div>
+          <div class="mk-sreq__who">${esc(r.client)} · ${r.question ? `❓ ${esc(trRu('вопрос'))}` : esc(r.model || '—')}${r.answerMin !== null ? ` · <span class="mk-dim">${trRu('ответили через')} ${minText(r.answerMin)}</span>` : ''}</div>
+          <div class="mk-sreq__deals">${out.length ? out.join('') : `<span class="mk-dim">${trRu('Ни брони, ни аренды')}</span>`}</div>
+        </li>`;
+      }).join('');
+      return `<div class="mk-stiles">${tiles.map(([l, v]) => `<div class="mk-stile"><span>${l}</span><b>${esc(v)}</b></div>`).join('')}</div>
+        <div class="mk-sbar">
+          <button type="button" class="btn btn--ghost" data-mk-pick="${d.source.id}">📍 ${trRu('На карте')}</button>
+          ${s && ['agent', 'partner', 'agency'].includes(s.kind) ? `<button type="button" class="btn btn--ghost" data-mk-cabinet="${d.source.id}">${trRu('Кабинет агента')}</button>` : ''}
+        </div>
+        ${sec(`${trRu('Заявки за')} ${periodText()}`, rows ? `<ul class="mk-sreqs">${rows}</ul>` : `<p class="mk-tip">${trRu('Заявок за этот период нет.')}</p>`,
+          trRu('Нажмите номер брони или аренды — откроется её карточка. Бронь, из которой уже выдали машину, видна в карточке аренды.'))}
+        ${d.rows.length >= 500 ? ('<p class="mk-tip">' + trRu('Показаны последние 500 заявок.') + '</p>') : ''}`;
     }
     function funnel(m) {
       const base = Math.max(1, m.leads);
@@ -1487,19 +1547,76 @@
         return `<li><button type="button" data-mk-pick="${s.id}"><span class="mk-rank">${i + 1}</span><span class="mk-name">${esc(s.name)}</span><span class="mk-rev">${short(s.metrics.revenue)} ฿</span><span class="mk-roi mk-${roiTone(r)}">${roiText(r)}</span></button></li>`;
       }).join('');
     }
+    /** Счётчик ещё не работал в этом периоде — «—» вместо нуля */
+    function counterOff(kind) {
+      const since = st.data?.counters?.[kind];
+      const to = st.data?.range?.toDay;
+      return !since || Boolean(to && since > to);
+    }
+    const COLS = [
+      ['visits', trRu('Посетители'), trRu('Люди на сайте (у сайтов) и переходы по ссылкам с кодом источника')],
+      ['dialogs', trRu('Диалоги'), trRu('Переписки, начатые по ссылке или с рекламы источника')],
+      ['leads', trRu('Заявки'), ''],
+      ['answered', trRu('Ответили'), ''],
+      ['booked', trRu('Брони'), trRu('Заявки, по которым была бронь или сразу аренда')],
+      ['paid', trRu('Аренды'), trRu('Заявки, по которым машину выдали')],
+      ['conv', trRu('Конверсия'), trRu('Аренды от заявок')],
+      ['revenue', trRu('Выручка'), trRu('Аренды этих клиентов, без залога')],
+      ['cost', trRu('Расходы'), trRu('Бюджет рекламы или комиссия агента')],
+      ['roi', trRu('Окупаемость'), trRu('Выручка на 1 ฿ расходов')]
+    ];
+    const sortVal = (m, k) => (k === 'conv' ? (m.leads ? m.paid / m.leads : -1) : k === 'roi' ? (roiOf(m) ?? -1) : m[k] || 0);
+    function cellOf(m, k, s) {
+      if (k === 'dialogs' && counterOff('dialogs')) return '—';
+      if (k === 'visits' && s.kind !== 'site' && counterOff('visits')) return '—';
+      if (k === 'conv') return pct(m.paid, m.leads);
+      if (k === 'revenue' || k === 'cost') return baht(m[k]);
+      if (k === 'roi') return roiText(roiOf(m));
+      return num(m[k]);
+    }
+    function counterNote() {
+      const r = st.data?.range;
+      const c = st.data?.counters || {};
+      const parts = [];
+      if (c.dialogs && r && c.dialogs > r.fromDay && c.dialogs <= r.toDay) parts.push(`${trRu('диалоги — с')} ${fullDay(c.dialogs)}`);
+      if (c.visits && r && c.visits > r.fromDay && c.visits <= r.toDay) parts.push(`${trRu('переходы по ссылкам — с')} ${fullDay(c.visits)}`);
+      return parts.length ? `<p class="mk-tip">${trRu('Счётчики работают не весь период:')} ${parts.join('; ')}.</p>` : '';
+    }
     function table() {
-      const rows = sources().slice().sort((a, b) => b.metrics.revenue - a.metrics.revenue);
+      const { k, dir } = st.sort;
+      const rows = sources().slice().sort((a, b) => (sortVal(a.metrics, k) - sortVal(b.metrics, k)) * dir || b.metrics.revenue - a.metrics.revenue || a.name.localeCompare(b.name));
       const t = totals();
-      const tr = (name, contact, bot, m, id) => `<tr${id ? ` data-mk-pick="${id}"` : ''}><td>${name}</td><td>${contact}</td><td>${bot}</td><td>${num(m.visits)}</td><td>${num(m.leads)}</td><td>${num(m.answered)}</td><td>${num(m.booked)}</td><td>${num(m.paid)}</td><td>${pct(m.paid, m.leads)}</td><td>${baht(m.revenue)}</td><td>${baht(m.cost)}</td><td>${roiText(roiOf(m))}</td><td>${m.paid && m.cost ? baht(m.cost / m.paid) : '—'}</td></tr>`;
-      const botText = (s) => { const sh = botShare(s); return sh === null ? '—' : sh === 1 ? trRu('да') : sh > 0 ? trRu('частично') : trRu('нет'); };
+      const head = COLS.map(([key, label, hint]) => `<th${hint ? ` title="${esc(hint)}"` : ''}><button type="button" class="mk-sort${k === key ? ' is-on' : ''}" data-mk-sort="${key}">${label}${k === key ? (dir < 0 ? ' ▾' : ' ▴') : ''}</button></th>`).join('');
+      const name = (s) => `${esc(s.name)}${s.active ? '' : (' <span class="mk-dim">' + trRu('(скрыт)') + '</span>')}${s.contact ? `<span class="mk-tsub">${esc(s.contact)}</span>` : ''}`;
+      const tr = (s) => `<tr data-mk-src="${s.id}"><td>${name(s)}</td>${COLS.map(([key]) => `<td>${cellOf(s.metrics, key, s)}</td>`).join('')}</tr>`;
+      const cells = (m, s) => COLS.filter(([key]) => key !== 'conv').map(([key, label]) => `<span><i>${label}</i><b>${cellOf(m, key, s)}</b></span>`).join('');
+      const cards = rows.map((s) => `<li><button type="button" class="mk-tcard" data-mk-src="${s.id}">
+          <span class="mk-tcard__name">${name(s)}</span><span class="mk-tcard__grid">${cells(s.metrics, s)}</span></button></li>`).join('');
       return `<div class="table-wrap mk-table"><table>
-        <thead><tr><th>${trRu('Источник')}</th><th>${trRu('Контакт')}</th><th>${trRu('ИИ-бот')}</th><th>${trRu('Посетители')}</th><th>${trRu('Заявки')}</th><th>${trRu('Ответили')}</th><th>${trRu('Бронь')}</th><th>${trRu('Оплачено')}</th><th>${trRu('Конверсия')}</th><th>${trRu('Выручка')}</th><th>${trRu('Расходы')}</th><th>${trRu('Окупаемость')}</th><th>${trRu('Цена продажи')}</th></tr></thead>
-        <tbody>${rows.map((s) => tr(`${esc(s.name)}${s.active ? '' : (' <span class="mk-dim">' + trRu('(скрыт)') + '</span>')}`, esc(s.contact), botText(s), s.metrics, s.id)).join('')}</tbody>
-        <tfoot>${tr(trRu('Всего'), '', '', t, '')}</tfoot></table></div>`;
+        <thead><tr><th>${trRu('Источник')}</th>${head}</tr></thead>
+        <tbody>${rows.map(tr).join('')}</tbody>
+        <tfoot><tr><td>${trRu('Всего')}</td>${COLS.map(([key]) => `<td>${cellOf(t, key, { kind: 'site' })}</td>`).join('')}</tr></tfoot></table></div>
+        <label class="mk-tsort">${trRu('Сортировать:')} <select data-mk-sortsel>${COLS.map(([key, label]) => `<option value="${key}"${k === key ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
+        <ul class="mk-tcards">${cards}<li><div class="mk-tcard mk-tcard--total"><span class="mk-tcard__name">${trRu('Всего')}</span><span class="mk-tcard__grid">${cells(t, { kind: 'site' })}</span></div></li></ul>
+        ${counterNote()}
+        <p class="mk-tip">${trRu('Нажмите строку — откроются заявки источника за период, их брони и аренды. Номер брони или аренды открывает карточку.')}</p>`;
     }
 
     function render() {
       const chips = PERIODS.map(([id, l]) => `<button type="button" data-mk-period="${id}" aria-pressed="${st.period === id}">${l}</button>`).join('');
+      // Другой месяц: 12 месяцев до прошлого; свои даты — с … по …
+      const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+      const ymOf = (n) => { const y = Number(today.slice(0, 4)); const m = Number(today.slice(5, 7)) - 1 - n; return `${y + Math.floor(m / 12)}-${String(((m % 12) + 12) % 12 + 1).padStart(2, '0')}`; };
+      const months = Array.from({ length: 12 }, (_, i) => ymOf(i + 2));
+      const pickedMonth = st.period.startsWith('m:') ? st.period.slice(2) : '';
+      const monthSel = `<select class="mk-month${pickedMonth ? ' is-on' : ''}" data-mk-month aria-label="${trRu('Другой месяц')}">
+          <option value="">${trRu('Другой месяц…')}</option>${months.map((m) => `<option value="${m}"${m === pickedMonth ? ' selected' : ''}>${esc(monthName(m))}</option>`).join('')}</select>`;
+      const isRange = st.period.startsWith('r:');
+      const [, ra, rb] = isRange ? st.period.split(':') : [];
+      const rangeForm = st.custom || isRange ? `<form class="mk-range" data-mk-range>
+          <label>${trRu('с')} <input type="date" name="from" value="${ra || `${today.slice(0, 8)}01`}" max="${today}" required></label>
+          <label>${trRu('по')} <input type="date" name="to" value="${rb || today}" max="${today}" required></label>
+          <button type="submit" class="btn btn--small">${trRu('Показать')}</button></form>` : '';
       const views = [['map', trRu('Карта')], ['table', trRu('Таблица')]].map(([id, l]) => `<button type="button" data-mk-view="${id}" aria-pressed="${st.view === id}">${l}</button>`).join('');
       const skies = [['auto', trRu('Авто')], ['day', trRu('День')], ['night', trRu('Ночь')]].map(([id, l]) => `<button type="button" data-mk-sky="${id}" aria-pressed="${st.sky === id}">${l}</button>`).join('');
       if (st.failed) return `<div class="mk"><div class="empty">${esc(st.failed)}</div></div>`;
@@ -1508,11 +1625,14 @@
         <div class="mk">
           <div class="mk-top">
             <div class="mk-controls">
-              <div class="mk-seg" role="group" aria-label="${trRu('Период')}">${chips}</div>
+              <div class="mk-seg" role="group" aria-label="${trRu('Период')}">${chips}<button type="button" data-mk-custom aria-pressed="${st.custom || isRange}">${trRu('Свои даты')}</button></div>
+              ${monthSel}
               <div class="mk-seg" role="group" aria-label="${trRu('Вид')}">${views}</div>
               ${st.view === 'map' ? `<div class="mk-seg" role="group" aria-label="${trRu('Время суток')}">${skies}</div>` : ''}
             </div>
+            ${rangeForm}
           </div>
+          ${PERIODS.some(([id]) => id === st.period) ? '' : `<p class="mk-period">${trRu('Период:')} <b>${esc(periodLabel())}</b></p>`}
           <section class="mk-hud" aria-label="${trRu('Итоги периода')}">${hud()}</section>
           ${kokonStrip()}
           ${st.view === 'map' ? `
@@ -1543,7 +1663,18 @@
       const metric = el.closest('[data-mk-metric]');
       if (metric) { openDetail(metric.dataset.mkMetric); return true; }
       const per = el.closest('[data-mk-period]');
-      if (per) { st.period = per.dataset.mkPeriod; load(); return true; }
+      if (per) { st.period = per.dataset.mkPeriod; st.custom = false; load(); return true; }
+      if (el.closest('[data-mk-custom]')) {
+        st.custom = !(st.custom || st.period.startsWith('r:'));
+        if (!st.custom && st.period.startsWith('r:')) { st.period = 'month'; load(); } else ctx.rerender();
+        return true;
+      }
+      const sortBtn = el.closest('[data-mk-sort]');
+      if (sortBtn) { const k = sortBtn.dataset.mkSort; st.sort = { k, dir: st.sort.k === k ? -st.sort.dir : -1 }; ctx.rerender(); return true; }
+      const deal = el.closest('[data-mk-deal]');
+      if (deal) { ctx.openDeal?.(Number(deal.dataset.mkDeal)); return true; }
+      const srcRow = el.closest('[data-mk-src]');
+      if (srcRow) { openSource(Number(srcRow.dataset.mkSrc)); return true; }
       const v = el.closest('[data-mk-view]');
       if (v) { st.view = v.dataset.mkView; ctx.rerender(); return true; }
       const sky = el.closest('[data-mk-sky]');
@@ -1597,6 +1728,12 @@
       if (!form.closest?.('.mk')) return false;
       event.preventDefault();
       const f = new FormData(form);
+      if (form.matches('[data-mk-range]')) {
+        const a = String(f.get('from') || '');
+        const b = String(f.get('to') || '');
+        if (/^\d{4}-\d{2}-\d{2}$/.test(a) && /^\d{4}-\d{2}-\d{2}$/.test(b)) { st.period = `r:${a <= b ? a : b}:${a <= b ? b : a}`; st.custom = true; load(); }
+        return true;
+      }
       if (form.matches('[data-mk-settings]')) {
         call('/marketing/settings', {
           bots: Object.fromEntries(FORM_BOT_CH.map((c) => [c, f.get(`bot_${c}`) === 'on'])),
@@ -1631,12 +1768,24 @@
       return false;
     }
 
-    /** Можно ли перерисовать вкладку при фоновом обновлении портала (не во время правки) */
-    function canRefresh() {
-      return !st.editing && !st.placing && !st.detail && !document.activeElement?.closest?.('.mk form');
+    /** Выбор в списках: другой месяц, сортировка таблицы (на телефоне) */
+    function onChange(event) {
+      const el = event.target;
+      if (!el.closest?.('.mk')) return false;
+      if (el.matches('[data-mk-month]')) {
+        if (el.value) { st.period = `m:${el.value}`; st.custom = false; load(); }
+        return true;
+      }
+      if (el.matches('[data-mk-sortsel]')) { st.sort = { k: el.value, dir: -1 }; ctx.rerender(); return true; }
+      return false;
     }
 
-    return { load, render, mount, onClick, onSubmit, canRefresh };
+    /** Можно ли перерисовать вкладку при фоновом обновлении портала (не во время правки) */
+    function canRefresh() {
+      return !st.editing && !st.placing && !st.detail && !document.activeElement?.closest?.('.mk form, .mk select');
+    }
+
+    return { load, render, mount, onClick, onSubmit, onChange, canRefresh };
   }
 
   window.STAFF_MARKETING = { create };

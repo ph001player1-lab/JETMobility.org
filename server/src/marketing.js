@@ -18,7 +18,7 @@
  */
 
 import * as db from './db.js';
-import { requestOutcomes } from './crm.js';
+import { requestOutcomes, requestRentals } from './crm.js';
 import { tg, telegramEnabled } from './telegram/api.js';
 import { siteStats, siteSummary, sitePeople } from './siteStats.js';
 import { wixSummary } from './wixStats.js';
@@ -91,6 +91,11 @@ const q = {
     ON CONFLICT(chat_key) DO UPDATE SET code = excluded.code, at = excluded.at`),
   chatRef: db.raw.prepare('SELECT code, at FROM chat_refs WHERE chat_key = ?'),
   chatsByCode: db.raw.prepare('SELECT COUNT(*) n FROM chat_refs WHERE code = ? AND at >= ? AND at <= ?'),
+  // Диалоги: переписки, начатые по ссылке или с рекламы источника (метка в первом сообщении)
+  dialogs: db.raw.prepare('SELECT code, COUNT(*) n FROM chat_refs WHERE at >= ? AND at <= ? GROUP BY code'),
+  // С какого дня есть счётчики: до этого дня в таблице «—»
+  visitsSince: db.raw.prepare('SELECT MIN(day) d FROM marketing_visits'),
+  dialogsSince: db.raw.prepare('SELECT MIN(at) d FROM chat_refs'),
   // Вопросы («Связаться с менеджером») — не заявки: в статистику не идут. Кроме вопроса с меткой
   // источника (реклама, ссылка агента), если у того же клиента нет заявки, — leadRows()
   requests: db.raw.prepare(`SELECT id, created_at, channel, status, source_ref, site_host, heard_from, kind, client_chat_id FROM requests
@@ -555,22 +560,67 @@ export function rememberHeard(chatKey, { code, text }) {
 
 /* ---------------------------------------------------------------- Отчёт */
 
-function rangeOf(period, now) {
-  const today = new Date(now + BANGKOK_MS).toISOString().slice(0, 10);
-  const startOf = (iso) => Date.parse(`${iso}T00:00:00+07:00`);
-  if (period === 'today') return { from: startOf(today), to: now, days: 1, fromDay: today, toDay: today };
-  if (period === 'week') {
-    const from = startOf(today) - 6 * DAY_MS;
-    return { from, to: now, days: 7, fromDay: new Date(from + BANGKOK_MS).toISOString().slice(0, 10), toDay: today };
+const dayIso = (ms) => new Date(ms + BANGKOK_MS).toISOString().slice(0, 10);
+const startOf = (iso) => Date.parse(`${iso}T00:00:00+07:00`);
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const validDay = (iso) => DAY_RE.test(iso) && dayIso(startOf(iso)) === iso;
+
+/** Целый календарный месяц «ГГГГ-ММ» (текущий — до сейчас) */
+function monthRange(month, now) {
+  const today = dayIso(now);
+  if (month === today.slice(0, 7)) {
+    const fromDay = `${month}-01`;
+    return { from: startOf(fromDay), to: now, days: Number(today.slice(8, 10)), fromDay, toDay: today, month };
   }
-  const fromDay = `${today.slice(0, 8)}01`;
-  return { from: startOf(fromDay), to: now, days: Number(today.slice(8, 10)), fromDay, toDay: today };
+  const fromDay = `${month}-01`;
+  const [y, mo] = month.split('-').map(Number);
+  const next = `${mo === 12 ? y + 1 : y}-${String(mo === 12 ? 1 : mo + 1).padStart(2, '0')}-01`;
+  const to = startOf(next) - 1;
+  const toDay = dayIso(to);
+  return { from: startOf(fromDay), to, days: Number(toDay.slice(8, 10)), fromDay, toDay, month };
+}
+
+/**
+ * Период отчёта: today | week | month (с 1-го числа) | prev (прошлый месяц) | m:ГГГГ-ММ (любой прошедший
+ * месяц) | r:ГГГГ-ММ-ДД:ГГГГ-ММ-ДД (свои даты, не больше 366 дней, не позже сегодня).
+ * Непонятный период — текущий месяц. key — период в том виде, как его понял сервер.
+ */
+export function rangeOf(period, now = Date.now()) {
+  const today = dayIso(now);
+  const p = String(period || 'month');
+  if (p === 'today') return { key: p, from: startOf(today), to: now, days: 1, fromDay: today, toDay: today, month: null };
+  if (p === 'week') {
+    const from = startOf(today) - 6 * DAY_MS;
+    return { key: p, from, to: now, days: 7, fromDay: dayIso(from), toDay: today, month: null };
+  }
+  if (p === 'prev') return { key: p, ...monthRange(dayIso(startOf(`${today.slice(0, 7)}-01`) - DAY_MS).slice(0, 7), now) };
+  const m = /^m:(\d{4}-\d{2})$/.exec(p);
+  if (m && validDay(`${m[1]}-01`) && m[1] <= today.slice(0, 7)) return { key: m[1] === today.slice(0, 7) ? 'month' : p, ...monthRange(m[1], now) };
+  const r = /^r:(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})$/.exec(p);
+  if (r && validDay(r[1]) && validDay(r[2])) {
+    let [a, b] = r[1] <= r[2] ? [r[1], r[2]] : [r[2], r[1]];
+    if (b > today) b = today;
+    if (a > b) a = b;
+    if (startOf(b) - startOf(a) > 365 * DAY_MS) a = dayIso(startOf(b) - 365 * DAY_MS);
+    const to = b === today ? now : startOf(b) + DAY_MS - 1;
+    const days = Math.round((startOf(b) - startOf(a)) / DAY_MS) + 1;
+    // Свои даты ровно на календарный месяц — считаются как месяц (ручные цифры месяца входят)
+    const whole = a.endsWith('-01') && a.slice(0, 7) === b.slice(0, 7) && monthRange(a.slice(0, 7), now).toDay === b;
+    return { key: `r:${a}:${b}`, from: startOf(a), to, days, fromDay: a, toDay: b, month: whole ? a.slice(0, 7) : null };
+  }
+  return { key: 'month', ...monthRange(today.slice(0, 7), now) };
+}
+
+/** С какого дня есть счётчики переходов по ссылкам и диалогов (раньше в таблице «—») */
+function countersSince() {
+  const dialogs = q.dialogsSince.get()?.d;
+  return { visits: q.visitsSince.get()?.d || null, dialogs: dialogs ? dayIso(Date.parse(dialogs)) : null };
 }
 
 /** Домен сайта, как его пишет статистика (siteStats.js): без «www.» */
 const siteHost = (host) => String(host || '').toLowerCase().replace(/^www\./, '');
 
-const zero = () => ({ visits: 0, refVisits: 0, views: 0, visitors: 0, leads: 0, answered: 0, booked: 0, paid: 0, revenue: 0, rent: 0, cost: 0 });
+const zero = () => ({ visits: 0, refVisits: 0, views: 0, visitors: 0, dialogs: 0, leads: 0, answered: 0, booked: 0, paid: 0, revenue: 0, rent: 0, cost: 0 });
 
 /**
  * Просмотры сайтов по дням: подробная статистика (только открытые страницы, без
@@ -616,7 +666,7 @@ function attribute(req, byCode, byHost) {
 export async function marketingReport(period = 'month', now = Date.now()) {
   learnBotName();
   const settings = marketingSettings();
-  const range = rangeOf(['today', 'week', 'month'].includes(period) ? period : 'month', now);
+  const range = rangeOf(period, now);
   const month = rangeOf('month', now);
   const today = rangeOf('today', now);
   const sources = q.all.all().map(rowOf);
@@ -665,9 +715,12 @@ export async function marketingReport(period = 'month', now = Date.now()) {
   // Посетители: переходы по реферальным ссылкам; у сайтов — ещё люди на сайте
   // (уникальные за период, без роботов и превью ссылок); просмотры — отдельно
   const visits = new Map(q.visits.all(range.fromDay, range.toDay).map((r) => [r.code, r.n]));
+  const dialogs = new Map(q.dialogs.all(new Date(range.from).toISOString(), new Date(range.to).toISOString()).map((r) => [r.code, r.n]));
   const { byHost: views, people } = siteViews(range.fromDay, range.toDay);
-  // Ручные цифры — только за месяц (их вводят по месяцам)
+  // Ручные цифры — только за месяц (их вводят по месяцам): этого месяца — в «месяц» на карте,
+  // выбранного месяца — в цифры периода
   const manual = new Map(q.manual.all(monthOf(now)).map((r) => [r.source_id, r]));
+  const manualPeriod = range.month ? new Map(q.manual.all(range.month).map((r) => [r.source_id, r])) : new Map();
 
   const out = sources.map((s) => {
     const x = m.get(s.id);
@@ -676,14 +729,16 @@ export async function marketingReport(period = 'month', now = Date.now()) {
     p.views = s.kind === 'site' && s.host ? views.get(s.host) || 0 : 0;
     p.visitors = s.kind === 'site' && s.host ? people.byHost.get(siteHost(s.host)) || 0 : 0;
     p.visits = p.refVisits + p.visitors;
+    p.dialogs = dialogs.get(s.code) || 0;
     const man = manual.get(s.id);
     if (man) {
       x.month.leads += man.leads;
       x.month.paid += man.paid;
       x.month.revenue += man.revenue;
-      if (range.from === month.from) {
-        p.leads += man.leads; p.answered += man.leads; p.booked += man.paid; p.paid += man.paid; p.revenue += man.revenue; p.rent += man.revenue;
-      }
+    }
+    const manP = manualPeriod.get(s.id);
+    if (manP) {
+      p.leads += manP.leads; p.answered += manP.leads; p.booked += manP.paid; p.paid += manP.paid; p.revenue += manP.revenue; p.rent += manP.revenue;
     }
     if (s.costType === 'budget') p.cost = (s.costValue * range.days) / 30;
     // Комиссия агента — % только от аренды (доставка, топливо и другие доп. услуги не в счёт)
@@ -710,7 +765,9 @@ export async function marketingReport(period = 'month', now = Date.now()) {
   const totals = zero();
   for (const s of out) if (s.active) for (const k of Object.keys(totals)) totals[k] += s.metrics[k];
   return {
-    period, range: { from: new Date(range.from).toISOString(), to: new Date(range.to).toISOString(), days: range.days },
+    period: range.key,
+    range: { from: new Date(range.from).toISOString(), to: new Date(range.to).toISOString(), days: range.days, fromDay: range.fromDay, toDay: range.toDay, month: range.month },
+    counters: countersSince(),
     sources: out, totals, unattributed, settings, kinds: KINDS, grid: GRID, hq: HQ, month: monthOf(now),
     // С какого дня сайты считают людей (до этого — только просмотры страниц)
     peopleSince: Object.fromEntries(people.since),
@@ -760,7 +817,7 @@ const STATUS = { new: 'ждёт ответа', taken: 'взята в работ�
  * leads / answered / paid — заявки за период с источником и итогом.
  */
 export async function marketingDetails(metric, period = 'month', now = Date.now()) {
-  const range = rangeOf(['today', 'week', 'month'].includes(period) ? period : 'month', now);
+  const range = rangeOf(period, now);
   const sources = q.all.all().map(rowOf);
   const byCode = new Map(sources.map((s) => [s.code, s]));
   const byHost = new Map(sources.filter((s) => s.kind === 'site' && s.host).map((s) => [s.host, s]));
@@ -820,5 +877,67 @@ export async function marketingDetails(metric, period = 'month', now = Date.now(
     metric, range: { from: range.fromDay, to: range.toDay },
     rows: list.slice(0, 500),
     speed: [...speed.values()].map((x) => ({ source: x.source, n: x.n, avgMin: Math.round(x.total / x.n) })).sort((a, b) => a.avgMin - b.avgMin)
+  };
+}
+
+/* ---------------------------------------------- Заявки одного источника */
+
+/**
+ * Окно источника в таблице «Маркетинга»: его заявки за период, что из них вышло (брони, аренды
+ * с номерами карточек — нажатием открывается карточка сделки) и итог. Видят те, у кого
+ * «Маркетинг» (владелец, админ).
+ */
+export async function marketingSource(id, period = 'month', now = Date.now()) {
+  const source = sourceById(id);
+  if (!source) throw new MarketingError('not_found');
+  const range = rangeOf(period, now);
+  const sources = q.all.all().map(rowOf);
+  const byCode = new Map(sources.map((s) => [s.code, s]));
+  const byHost = new Map(sources.filter((s) => s.kind === 'site' && s.host).map((s) => [s.host, s]));
+  const rows = leadRows(q.requestsFull.all(new Date(range.from).toISOString(), new Date(range.to).toISOString()))
+    .filter((r) => attribute(r, byCode, byHost)?.id === source.id);
+  let rentals = new Map();
+  let cardFor = () => null;
+  try {
+    rentals = await requestRentals(now);
+    ({ cardFor } = await import('./deals.js'));
+  } catch (err) {
+    console.error('Marketing source outcomes failed:', err.message);
+  }
+  const dealOf = (kind, plates, day) => {
+    try {
+      const c = (Array.isArray(day) ? day.some(Boolean) : day) ? cardFor(kind, plates, day, now) : null;
+      return c ? { id: c.id, num: c.num } : null;
+    } catch { return null; }
+  };
+  const total = { leads: 0, answered: 0, booked: 0, paid: 0, bookings: 0, rentals: 0, revenue: 0, rent: 0 };
+  const list = rows.map((r) => {
+    const x = rentals.get(r.id) || { booked: false, bookings: [], rentals: [] };
+    const rents = x.rentals.map((rt) => ({
+      plate: rt.plates?.[0] || null, model: rt.model, from: rt.from, to: rt.to, sum: rt.sum, rent: rt.rent, active: rt.active,
+      deal: dealOf('rent', rt.plates, [rt.from, rt.startTs ? dayIso(Date.parse(rt.startTs)) : null])
+    }));
+    // Бронь, по которой уже есть аренда, отдельно не показываем — её карточка видна в аренде
+    const books = x.bookings.map((b) => ({ plate: b.plates?.[0] || null, from: b.from, to: b.to, deal: dealOf('booking', b.plates, b.from) }))
+      .filter((b) => !rents.some((rt) => rt.plate && rt.plate === b.plate && (!b.from || !rt.from || Math.abs(startOf(rt.from) - startOf(b.from)) <= 3 * DAY_MS)));
+    total.leads++;
+    if (r.status !== 'new') total.answered++;
+    if (x.booked || rents.length) total.booked++;
+    if (rents.length) total.paid++;
+    total.bookings += books.length;
+    total.rentals += rents.length;
+    for (const rt of rents) { total.revenue += rt.sum || 0; total.rent += rt.rent || 0; }
+    return {
+      id: r.id, at: r.created_at, client: r.client_name || '—', channel: r.channel, model: r.model || null, question: r.kind === 'question',
+      status: STATUS[r.status] || r.status,
+      answerMin: r.taken_at ? Math.max(0, Math.round((Date.parse(r.taken_at) - Date.parse(r.created_at)) / 60000)) : null,
+      bookings: books, rentals: rents
+    };
+  });
+  const dialogs = source.code ? q.chatsByCode.get(source.code, new Date(range.from).toISOString(), new Date(range.to).toISOString())?.n || 0 : 0;
+  return {
+    source: { id: source.id, name: source.name, kind: source.kind, code: source.code },
+    period: range.key, range: { from: range.fromDay, to: range.toDay },
+    dialogs, total, rows: list.slice(0, 500)
   };
 }

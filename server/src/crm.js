@@ -968,8 +968,8 @@ export async function requestOutcomes(now = Date.now()) {
 
 /**
  * Аренды и брони по каждой заявке (для кабинета агента): requestId →
- * { booked, rentals: [{ key, model, plates, from, to, startTs, sum, rent, active, ended }] }.
- * Сумма — без залога; аренда «закончилась», когда машину вернули или прошёл её последний день.
+ * { booked, bookings: [{ plates, from, to }], rentals: [{ key, model, plates, from, to, startTs, returnedAt, sum, rent, active, ended,
+ * clientName, clientPhone }] }. Сумма — без залога; аренда «закончилась», когда машину вернули или прошёл её последний день.
  */
 export async function requestRentals(now = Date.now()) {
   const { clients } = await buildIndex(now);
@@ -985,7 +985,7 @@ export async function requestRentals(now = Date.now()) {
   };
   for (const c of clients.values()) {
     if (!c.requests.length) continue;
-    for (const r of c.requests) out.set(r.id, { booked: false, rentals: [] });
+    for (const r of c.requests) out.set(r.id, { booked: false, bookings: [], rentals: [] });
     for (const rental of c.rentals) {
       const owner = ownerOf(c.requests, Date.parse(rental.startTs));
       if (!owner) continue;
@@ -993,16 +993,21 @@ export async function requestRentals(now = Date.now()) {
       out.get(owner.id).rentals.push({
         key: `${rental.plates[0] || rental.model || 'unit'}|${from}`,
         model: rental.model || null, plates: rental.plates, from, to: rental.to || null, startTs: rental.startTs,
+        returnedAt: rental.returnedAt || null,
         sum: rental.ws ? rental.ws.sum : Math.round(rental.revenue),
         // База комиссии агента — только аренда
         rent: rental.ws ? rental.ws.rent : Math.round(rental.rent || 0),
         active: Boolean(rental.active),
-        ended: !rental.active && Boolean(rental.returnedAt || !rental.to || rental.to < today)
+        ended: !rental.active && Boolean(rental.returnedAt || !rental.to || rental.to < today),
+        clientName: c.name || null, clientPhone: c.phones?.[0] || null
       });
     }
     for (const b of c.bookings) {
       const owner = ownerOf(c.requests, Date.parse(b.ts));
-      if (owner) out.get(owner.id).booked = true;
+      if (!owner) continue;
+      const entry = out.get(owner.id);
+      entry.booked = true;
+      entry.bookings.push({ plates: b.plates, from: b.from || null, to: b.to || null });
     }
   }
   return withAgentMarks(out, clients, today);
@@ -1015,17 +1020,20 @@ export async function requestRentals(now = Date.now()) {
 function withAgentMarks(out, clients, today) {
   let marks = [];
   try {
-    marks = db.raw.prepare("SELECT ref, request_id, plates, date_from, date_to FROM agent_marks WHERE state = 'set' AND request_id IS NOT NULL").all();
+    marks = db.raw.prepare("SELECT ref, kind, request_id, plates, date_from, date_to FROM agent_marks WHERE state = 'set' AND request_id IS NOT NULL").all();
   } catch { return out; }   // таблицы ещё нет (старая база в тестах)
   if (!marks.length) return out;
   const claimed = new Map();   // ключ аренды → заявка агента
   const all = [...clients.values()].flatMap((c) => c.rentals);
   for (const m of marks) {
-    if (!out.has(m.request_id)) out.set(m.request_id, { booked: false, rentals: [] });
+    if (!out.has(m.request_id)) out.set(m.request_id, { booked: false, bookings: [], rentals: [] });
     const entry = out.get(m.request_id);
     entry.booked = true;
     const plates = new Set(String(m.plates || '').split(',').filter(Boolean).map(plateKey));
     if (!plates.size || !m.date_from) continue;
+    if (m.kind === 'booking' && !entry.bookings.some((b) => b.from === m.date_from)) {
+      entry.bookings.push({ plates: String(m.plates).split(',').filter(Boolean), from: m.date_from, to: m.date_to || null });
+    }
     // Бронь агента из портала: по ней «Своя цена» (доля компании — в форме брони)
     const opId = /^op:\d+$/.test(m.ref || '') ? Number(m.ref.slice(3)) : null;
     const lo = Date.parse(`${m.date_from}T00:00:00Z`) - 3 * DAY_MS;
@@ -1039,10 +1047,13 @@ function withAgentMarks(out, clients, today) {
       claimed.set(key, m.request_id);
       const had = entry.rentals.find((x) => x.key === key);
       if (had) { if (opId && !had.opId) had.opId = opId; continue; }
+      const client = clients.get(rental.clientId);
       entry.rentals.push({
         key, opId, model: rental.model || null, plates: rental.plates, from, to: rental.to || null, startTs: rental.startTs,
+        returnedAt: rental.returnedAt || null,
         sum: rental.ws ? rental.ws.sum : Math.round(rental.revenue), rent: rental.ws ? rental.ws.rent : Math.round(rental.rent || 0),
-        active: Boolean(rental.active), ended: !rental.active && Boolean(rental.returnedAt || !rental.to || rental.to < today)
+        active: Boolean(rental.active), ended: !rental.active && Boolean(rental.returnedAt || !rental.to || rental.to < today),
+        clientName: client?.name || null, clientPhone: client?.phones?.[0] || null
       });
     }
   }

@@ -29,10 +29,10 @@ import { nowIso } from './util.js';
 import * as db from './db.js';
 import { config } from './config.js';
 import { HttpError, sendJson, readJson, rateLimiter } from './http.js';
-import { can, isExternal } from './roles.js';
+import { can, isExternal, roleOf } from './roles.js';
 import { sourceById, sourceLinks, allSources, agentCodes, creditedSource } from './marketing.js';
 import { requestRentals } from './crm.js';
-import { agentsOfSource, allStaff, staffById } from './access.js';
+import { agentsOfSource, allStaff, staffById, staffByEmail } from './access.js';
 import { publishRequest, addTakenListener } from './staff.js';
 import { getFleet, plateKey } from './fleet.js';
 import { priceActive, priceView, listSeasons } from './price.js';
@@ -79,6 +79,51 @@ const phoneTail = (phone) => {
   const digits = String(phone || '').replace(/\D/g, '');
   return digits.length >= 4 ? digits.slice(-4) : null;
 };
+// Вместо имени в истории клиента бывает его номер («Contact: +66…») — это не имя, номер прячем по правилу телефона
+const isPhoneLike = (name) => (String(name || '').match(/\d/g) || []).length >= 6;
+const nameOf = (...names) => names.find((n) => n && String(n).trim() && !isPhoneLike(n)) || '';
+
+/* --------------------------------------------- Кто внёс заявку и кто отметил аренду */
+
+// Отметки агента по источнику (agentMarks.js); таблицы нет в старой базе тестов — без отметок
+function marksOfSource(sourceId) {
+  try {
+    return db.raw.prepare(`SELECT request_id, ref, kind, how, set_by_email, set_by_name, set_at, request_made FROM agent_marks
+      WHERE state = 'set' AND source_id = ? AND request_id IS NOT NULL ORDER BY set_at`).all(sourceId);
+  } catch {
+    return [];
+  }
+}
+
+// Отметка «от агента» поставлена автоматически: по имени или телефону в отчёте, ответом в группе, Аналитиком
+const BY_REPORT = new Set(['name', 'phone', 'group', 'analyst']);
+
+/**
+ * Кто отметил аренду (бронь) за агентом — без имён сотрудников: self — он сам; owner — владелец или админ
+ * (и разовая правка по решению владельца — без почты); staff — менеджер или другой сотрудник; report — по отчёту в группе
+ */
+export function markByOf(mark, agentEmails = new Set()) {
+  const email = String(mark?.set_by_email || '').trim().toLowerCase();
+  if (mark?.how === 'portal' || (email && agentEmails.has(email))) return 'self';
+  if (BY_REPORT.has(mark?.how)) return 'report';
+  if (email) {
+    // Главный админ из настроек сервера — не в «Доступах», роли у него там нет
+    if ((config.staff?.extraEmails || []).includes(email)) return 'owner';
+    const st = staffByEmail(email);
+    const role = st ? roleOf(st) : '';
+    return role === 'owner' || role === 'admin' ? 'owner' : 'staff';
+  }
+  return mark?.how === 'manual' ? 'owner' : 'report';
+}
+
+/**
+ * Откуда заявка у агента: self — внёс сам (кабинет, своя бронь); link — клиент пришёл по его ссылке или рекламе;
+ * иначе — кто отметил аренду за ним (заявку завела отметка). Полный телефон клиента — только self и link
+ */
+export function requestOriginOf(r, mark, agentEmails = new Set()) {
+  if (mark && mark.request_made) return markByOf(mark, agentEmails);
+  return r.channel === 'agent' ? 'self' : 'link';
+}
 const clean = (value, max) => String(value ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]+/g, ' ').trim().slice(0, max);
 const isIsoDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && !Number.isNaN(Date.parse(v));
 
@@ -373,21 +418,75 @@ export async function agentCabinetData(staff, url) {
   const { accruals, payouts, accrued, paid, balance } = balanceOf(s.id);
   const accruedKeys = new Set(accruals.map((a) => a.key));
   const percent = percentOf(s);
+  // Начисления, покрытые выплатами (по порядку начисления) — «выплачено»
+  const paidKeys = new Set();
+  {
+    let left = paid;
+    for (const a of [...accruals].sort((x, y) => String(x.accrued_at).localeCompare(String(y.accrued_at)))) {
+      if (left + 0.5 < a.amount) break;
+      left -= a.amount;
+      paidKeys.add(a.key);
+    }
+  }
+  const agentEmails = new Set(agentsOfSource(s.id).map((a) => String(a.email || '').toLowerCase()).filter(Boolean));
+  const marks = new Map();
+  for (const m of marksOfSource(s.id)) marks.set(m.request_id, m);   // по времени — последняя главнее
+  let deals = null;
+  try {
+    deals = await import('./deals.js');
+  } catch (err) {
+    console.error('Agent cabinet deals failed:', err.message);
+  }
+  const cardOf = (kind, plates, day) => {
+    try {
+      return deals ? deals.cardLink(deals.cardFor(kind, plates, day)) : null;
+    } catch {
+      return null;
+    }
+  };
   let pending = 0;
   const requests = q.requests.all(agentCodes(s.code)).map((r) => {
-    const x = rentals.get(r.id) || { booked: false, rentals: [] };
+    const x = rentals.get(r.id) || { booked: false, bookings: [], rentals: [] };
+    const mark = marks.get(r.id) || null;
+    const origin = requestOriginOf(r, mark, agentEmails);
     const list = x.rentals.map((rental) => {
-      const done = accruedKeys.has(`${s.id}|${rental.key}`);
+      const key = `${s.id}|${rental.key}`;
+      const done = accruedKeys.has(key);
       const { amount, share } = rentalCommission(rental, percent);
       if (!done && !rental.ended) pending += amount;
-      return { model: rental.model, from: rental.from, to: rental.to, sum: rental.rent, active: rental.active, ended: rental.ended, accrued: done, commission: amount,
-        ownShare: share };
+      // Договор бывает с датой раньше дня выдачи: ищем карточку и по дню выдачи
+      const card = cardOf('rent', rental.plates, [rental.from, rental.startTs ? todayIso(new Date(rental.startTs)) : null]);
+      const issued = card?.start || rental.startTs || null;
+      const back = card?.end || rental.returnedAt || null;
+      const till = back || (card?.until ? `${card.until}T09:00:00.000Z` : null);
+      const days = issued && till ? Math.max(1, Math.round((Date.parse(till) - Date.parse(issued)) / DAY_MS)) : null;
+      return {
+        model: rental.model, plate: rental.plates?.[0] || null, from: rental.from, to: rental.to, sum: rental.rent,
+        // Доставка, шлемы и другие допы: комиссия с них не считается
+        extras: Math.max(0, Math.round((rental.sum || 0) - (rental.rent || 0))),
+        active: rental.active, ended: rental.ended, accrued: done, paid: done && paidKeys.has(key), commission: amount, ownShare: share,
+        deal: card ? { kind: 'rent', num: card.num } : null, bookings: (card?.bookings || []).map((b) => ({ kind: 'booking', num: b.num })),
+        issuedAt: issued, returnedAt: back, until: card?.until || rental.to || null, days,
+        clientName: rental.clientName || null, clientPhone: rental.clientPhone || null
+      };
+    });
+    // Брони без аренды: номер брони в портале
+    const bookings = list.length ? [] : (x.bookings || []).map((b) => {
+      const card = cardOf('booking', b.plates, b.from);
+      return { num: card?.num ?? null, plate: b.plates?.[0] || null, from: card?.from || b.from, to: card?.to || b.to };
     });
     const stage = list.length ? 'rental' : x.booked ? 'booked' : r.status === 'taken' ? 'taken' : 'new';
+    const fromRental = list.find((y) => y.clientName || y.clientPhone) || {};
+    const phone = r.client_phone || fromRental.clientPhone || '';
+    const name = mark?.request_made ? nameOf(fromRental.clientName, r.client_name) : nameOf(r.client_name, fromRental.clientName);
+    const full = origin === 'self' || origin === 'link';
     return {
-      id: r.id, createdAt: r.created_at, channel: r.channel, clientName: r.client_name || '', phoneTail: phoneTail(r.client_phone),
+      id: r.id, createdAt: r.created_at, channel: r.channel, origin, clientName: name || '', phoneTail: phoneTail(phone),
+      phone: full && phone ? phone : null,
       vehicleType: r.vehicle_type, model: r.model, dateFrom: r.date_from, dateTo: r.date_to,
-      stage, takenBy: r.status === 'taken' ? r.taken_by_name : null, rentals: list
+      stage, takenBy: r.status === 'taken' ? r.taken_by_name : null,
+      mark: mark ? { by: markByOf(mark, agentEmails), at: mark.set_at } : null,
+      bookings, rentals: list.map(({ clientName, clientPhone, ...rest }) => rest)   // контакты — уже в заявке, по правилу выше
     };
   });
   const since30 = new Date(Date.now() - 30 * DAY_MS + 7 * 3600000).toISOString().slice(0, 10);

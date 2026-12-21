@@ -838,6 +838,32 @@ export function findDeals(text, { contacts = false, limit = 20, now = Date.now()
   return out.sort((a, b) => (b.start ?? 0) - (a.start ?? 0)).slice(0, limit).map((c) => brief(c, { contacts }));
 }
 
+/**
+ * Карточка аренды или брони по машине и дню (кабинет агента, «Маркетинг»): у аренды — день выдачи,
+ * у брони — её первый день; ±1 день, ближайшая. Нет — null
+ */
+export function cardFor(kind, plates, day, now = Date.now()) {
+  const keys = new Set((plates || []).map(plateKey).filter(Boolean));
+  // День — один или несколько (дата в договоре и день выдачи): берём ближайшую карточку
+  const ats = (Array.isArray(day) ? day : [day]).map((d) => Date.parse(`${d}T00:00:00Z`)).filter(Number.isFinite);
+  if (!keys.size || !ats.length) return null;
+  let best = null;
+  for (const c of build(now).cards.values()) {
+    if (c.kind !== kind || !c.parts.some((p) => keys.has(plateKey(p.v.plate)))) continue;
+    const first = Date.parse(`${kind === 'rent' ? dayOf(c.parts[0].start) : c.from || dayOf(c.parts[0].span.from)}T00:00:00Z`);
+    const gap = Math.min(...ats.map((at) => Math.abs(first - at)));
+    if (gap <= DAY_MS && (!best || gap < best.gap)) best = { c, gap };
+  }
+  return best ? best.c : null;
+}
+
+/** Номер и даты карточки для чужих глаз (кабинет агента): без денег, договора и контактов */
+export function cardLink(c) {
+  if (!c) return null;
+  return { id: c.id, kind: c.kind, num: c.num, start: iso(c.start ?? null), end: iso(c.end ?? null), until: c.until || null,
+    from: c.from || null, to: c.to || null, bookings: (c.bookings || []).map((b) => linkOf(b.card)).filter(Boolean) };
+}
+
 /** Карточки клиента (CRM): по телефонам и имени */
 export function dealsOfClient(phones = [], name = '', { contacts = false, now = Date.now() } = {}) {
   const tails = new Set(phones.map(phoneTail).filter((p) => p.length >= 8));

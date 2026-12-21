@@ -1982,6 +1982,7 @@
   const marketing = window.STAFF_MARKETING.create({
     api, esc, can,
     openCabinet: (id) => openCabinet(id),
+    openDeal: (id) => deals.open(Number(id)),
     rerender: () => { if (state.tab === 'marketing') { $('#view').innerHTML = marketing.render(); marketing.mount(); } }
   });
 
@@ -4843,6 +4844,7 @@
       if (state.tab === 'bots') bots.onChange(event);
       if (state.tab === 'team') team.onChange(event);
       if (state.tab === 'cabinet') cabinet.onChange(event);
+      if (state.tab === 'marketing') marketing.onChange(event);
       if (state.tab === 'docs') docs.onChange(event);
       if (state.tab === 'ops') ops.onChange(event);
       vehicles.onChange(event);

@@ -258,6 +258,28 @@
       return `<span class="pill cab-stage cab-stage--${r.stage}">${esc(label)}</span>`;
     }
 
+    // Номер аренды или брони в портале: «А-0198» (по-русски) или «R-0198»
+    const PFX = (window.STAFF_LANG || 'en') === 'ru' ? { rent: 'А', booking: 'Б' } : { rent: 'R', booking: 'B' };
+    const dealNo = (kind, num) => (num ? `${PFX[kind]}-${String(num).padStart(4, '0')}` : '');
+    const ORIGINS = ['self', 'link', 'owner', 'staff', 'report'];
+    const originText = (o) => t(`cab.origin.${ORIGINS.includes(o) ? o : 'link'}`);
+    const phoneText = (r) => (r.phone ? r.phone : r.phoneTail ? `•••• ${r.phoneTail}` : '');
+
+    /** «Заявка #121 → Аренда А-0198» (и бронь, если она была, а аренды ещё нет) */
+    function numbersOf(r) {
+      const out = [t('cab.reqNo', { id: r.id })];
+      const rents = r.rentals.map((x) => dealNo('rent', x.deal?.num)).filter(Boolean);
+      const books = r.bookings.map((b) => dealNo('booking', b.num)).filter(Boolean);
+      if (rents.length) out.push(...rents.map((no) => t('cab.rentNo', { no })));
+      else if (books.length) out.push(...books.map((no) => t('cab.bookNo', { no })));
+      return out.join(' → ');
+    }
+
+    function commissionPill(x) {
+      const key = x.paid ? 'cab.accruedPaid' : x.accrued ? 'cab.accruedYes' : x.ended ? 'cab.accruedSoon' : 'cab.accruedWait';
+      return `<span class="pill ${x.accrued ? 'cab-acc--yes' : 'cab-acc--wait'}">${esc(t(key))}</span>`;
+    }
+
     function renderRequests(d) {
       const list = d.requests.map((r) => {
         const what = [r.vehicleType ? `${TYPE_ICON[r.vehicleType] || ''} ${t(`type.${r.vehicleType}`)}` : '', r.model].filter(Boolean).join(' · ');
@@ -268,19 +290,21 @@
             <span>${esc(x.model || '—')} · ${dm(x.from)}–${dm(x.to)}</span>
             <span>${esc(t('cab.rentalSum', { sum: money(x.sum) }))}</span>
             <b>${esc(t('cab.commissionOf', { sum: money(x.commission) }))}</b>
-            <span class="pill ${x.accrued ? 'cab-acc--yes' : 'cab-acc--wait'}">${esc(t(x.accrued ? 'cab.accruedYes' : x.ended ? 'cab.accruedSoon' : 'cab.accruedWait'))}</span>
+            ${commissionPill(x)}
           </li>`).join('');
+        const phone = phoneText(r);
         return `
-          <article class="card cab-req">
+          <article class="card cab-req" data-cab-req="${r.id}">
             <header class="cab-req__head">
-              <b>#${r.id} · ${esc(r.clientName || '—')}</b>
-              ${r.phoneTail ? `<span class="cab-muted">📞 •••• ${esc(r.phoneTail)}</span>` : ''}
+              <b>${esc(numbersOf(r))}</b>
               ${stagePill(r)}
             </header>
+            <p class="cab-req__who">${esc(r.clientName || '—')}${phone ? ` · <span class="cab-muted">📞 ${esc(phone)}</span>` : ''}</p>
             <p class="cab-req__what">${esc([what, dates].filter(Boolean).join(' · ') || '—')}</p>
             <ol class="cab-steps" aria-label="${esc(t('cab.path'))}">${steps}</ol>
             ${rentals ? `<ul class="cab-rentals">${rentals}</ul>` : ''}
-            <p class="cab-muted cab-req__at">${esc(t('cab.created', { at: ctx.dateTime(r.createdAt) }))}${r.channel === 'agent' ? ` · ${esc(t('cab.byYou'))}` : ''}</p>
+            <p class="cab-muted cab-req__at">${esc(t('cab.created', { at: ctx.dateTime(r.createdAt) }))} · ${esc(originText(r.origin))}
+              <button type="button" class="link cab-req__more" data-cab-req="${r.id}" aria-label="${esc(t('cab.openReq', { id: r.id }))}">${esc(t('cab.more'))} ›</button></p>
           </article>`;
       }).join('');
       return `
@@ -288,6 +312,77 @@
           <h3 class="section-title" id="cab-reqs">${esc(t('cab.myRequests'))}</h3>
           ${list ? `<div class="list">${list}</div>` : `<div class="card empty">${esc(t('cab.noRequests'))}</div>`}
         </section>`;
+    }
+
+    /* ------------------------------------------------ Окно заявки (подробности) */
+
+    function reqDialog() {
+      let dlg = document.getElementById('cab-req-dialog');
+      if (!dlg) {
+        dlg = document.createElement('dialog');
+        dlg.id = 'cab-req-dialog';
+        dlg.className = 'sheet cab-sheet';
+        document.body.append(dlg);
+        dlg.addEventListener('click', (event) => {
+          if (event.target === dlg || event.target.closest('[data-cab-reqclose]')) dlg.close();
+        });
+      }
+      return dlg;
+    }
+
+    const row = (label, value) => (value ? `<div class="cab-dl__row"><dt>${esc(label)}</dt><dd>${value}</dd></div>` : '');
+
+    function reqDetailHtml(r) {
+      const d = st.data;
+      const vehicles = [...new Set([...r.rentals.map((x) => [x.model, x.plate ? `#${x.plate}` : ''].filter(Boolean).join(' ')),
+        ...r.bookings.map((b) => [r.model, b.plate ? `#${b.plate}` : ''].filter(Boolean).join(' '))].filter(Boolean))];
+      const phone = phoneText(r);
+      const path = [
+        row(t('cab.d.request'), esc(ctx.dateTime(r.createdAt))),
+        ...r.bookings.map((b) => row(`${t('cab.d.booking')}${b.num ? ` ${dealNo('booking', b.num)}` : ''}`, esc(`${dm(b.from)}–${dm(b.to)}`))),
+        ...r.rentals.flatMap((x) => [
+          ...x.bookings.map((b) => row(t('cab.d.booking'), esc(dealNo('booking', b.num)))),
+          row(`${t('cab.d.issued')}${x.deal?.num ? ` · ${dealNo('rent', x.deal.num)}` : ''}`, esc(x.issuedAt ? ctx.dateTime(x.issuedAt) : dmy(x.from))),
+          x.returnedAt ? row(t('cab.d.returned'), esc(ctx.dateTime(x.returnedAt)))
+            : row(t('cab.d.returnBy'), esc(dmy(x.until))),
+          x.days ? row(t('cab.d.days'), esc(String(x.days))) : ''
+        ])
+      ].join('');
+      const moneyRows = r.rentals.map((x) => `
+        <div class="cab-dl__money">
+          ${row(t('cab.d.rent'), esc(money(x.sum)))}
+          ${x.extras ? row(t('cab.d.extras'), `${esc(money(x.extras))} <span class="cab-muted">· ${esc(t('cab.d.extrasNote'))}</span>`) : ''}
+          ${row(t('cab.d.commission'), `<b>${esc(money(x.commission))}</b> ${commissionPill(x)}`)}
+          ${x.ownShare != null ? `<p class="cab-muted">✏️ ${esc(t('cab.ownShare', { sum: money(x.ownShare) }))}</p>` : ''}
+        </div>`).join('');
+      const markText = r.mark ? `${esc(originText(r.mark.by))}${r.mark.at ? ` · ${esc(ctx.dateTime(r.mark.at))}` : ''}` : '';
+      return `
+        <div class="sheet__body cab-detail">
+          <div class="sheet__head">
+            <div><p class="cab-muted">${esc(t('cab.d.title'))}</p><h2>${esc(numbersOf(r))}</h2></div>
+            <button type="button" class="btn btn--small" data-cab-reqclose aria-label="${esc(t('cab.close'))}">✕</button>
+          </div>
+          <dl class="cab-dl">
+            ${row(t('cab.d.client'), esc(r.clientName || '—'))}
+            ${row(t('cab.d.phone'), phone ? esc(phone) : '')}
+            ${!r.phone && r.phoneTail ? `<p class="cab-muted cab-dl__note">${esc(t('cab.d.phoneHidden'))}</p>` : ''}
+            ${row(t('cab.d.vehicle'), esc(vehicles.join(', ') || r.model || '—'))}
+            ${row(t('cab.d.origin'), esc(originText(r.origin)))}
+            ${r.mark && r.mark.by !== r.origin ? row(t('cab.d.marked'), markText) : ''}
+          </dl>
+          <h3 class="cab-detail__h">${esc(t('cab.d.path'))}</h3>
+          <dl class="cab-dl">${path}</dl>
+          ${moneyRows ? `<h3 class="cab-detail__h">${esc(t('cab.d.money'))}</h3><dl class="cab-dl">${moneyRows}</dl>` : ''}
+          ${d.commission.percent ? `<p class="cab-muted">${esc(t('cab.d.base', { n: d.commission.percent }))}</p>` : ''}
+        </div>`;
+    }
+
+    function openRequest(id) {
+      const r = st.data?.requests.find((x) => x.id === id);
+      if (!r) return;
+      const dlg = reqDialog();
+      dlg.innerHTML = reqDetailHtml(r);
+      if (!dlg.open) dlg.showModal();
     }
 
     function renderMoney(d) {
@@ -538,6 +633,8 @@
 
     function onClick(event) {
       if (calc.onClick(event)) return true;
+      const req = event.target.closest('[data-cab-req]');
+      if (req && (req.matches('button') || !event.target.closest('a, button, input, select, textarea'))) { openRequest(Number(req.dataset.cabReq)); return true; }
       const el = event.target.closest('[data-cab-copy], [data-cab-qr], [data-cab-qrdl], [data-cab-season], [data-cab-paydel], [data-cab-close], [data-cab-url], [data-cab-cashopen], [data-cab-cashcancel], [data-cab-cashdel], [data-cab-pocancel]');
       if (!el) return false;
       const d = el.dataset;

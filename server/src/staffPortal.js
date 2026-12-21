@@ -74,7 +74,7 @@ import { dealDeleteRoute } from './dealDelete.js';
 import { dealCancelRoute } from './bookingCancel.js';
 import { rentReconRoute, rentFreeRoute, rentFreeApproveRoute, rentFreeRemoveRoute, rentLinkRoute } from './rentRecon.js';
 import { pastRentRoute } from './pastRent.js';
-import { marketingReport, marketingDetails, saveSource, deleteSource, placeSource, saveSettings, allSources, adOfChat, MarketingError } from './marketing.js';
+import { marketingReport, marketingDetails, marketingSource, saveSource, deleteSource, placeSource, saveSettings, allSources, adOfChat, MarketingError } from './marketing.js';
 import { crmList, crmClient, saveClient, setTags, tagsOf, addNote, mergeClients, importClients, CrmError, prepayOnlyView } from './crm.js';
 import { recognizeContractPhotos, AiError } from './ai/recognize.js';
 import { aiLang } from './ai/aiLang.js';
@@ -2184,6 +2184,15 @@ const ROUTES = {
     needAny(staff, ['marketing.view']);
     sendJson(res, 200, await marketingDetails(url.searchParams.get('metric') || 'visits', url.searchParams.get('period') || 'month'));
   }),
+  'GET /api/staff/marketing/source': signedIn(async (staff, req, res, url) => {
+    needAny(staff, ['marketing.view']);
+    try {
+      sendJson(res, 200, await marketingSource(Number(url.searchParams.get('id')), url.searchParams.get('period') || 'month'));
+    } catch (err) {
+      if (err instanceof MarketingError) throw new HttpError(404, err.code);
+      throw err;
+    }
+  }),
   'POST /api/staff/marketing/source': signedIn(marketingEdit((b) => saveSource(b))),
   'POST /api/staff/marketing/source/delete': signedIn(marketingEdit((b) => deleteSource(b.id))),
   'POST /api/staff/marketing/place': signedIn(marketingEdit((b) => placeSource(b.id, b.col, b.row))),
@@ -2319,7 +2328,7 @@ const DEV_STAFF = { email: 'developer@diag', name: 'Developer (read-only)', role
 // Только чтение: без «Доступов», «Настроек» (ключи) и файлов (фото, документы клиентов)
 export const DEV_PATHS = ['/fleet', '/fleet/payments', '/fleet/calendar', '/deals', '/deal', '/deals/find', '/dashboard', '/requests', '/finance', '/finance/ai-log', '/journal', '/journal/reconcile',
   '/journal/timesheet', '/crm', '/crm/client', '/tickets', '/ops', '/ops/one', '/ops/bookings', '/expenses', '/game/state', '/game/log', '/game/desk', '/home',
-  '/price', '/price/quote', '/price/fit', '/server', '/server/status', '/metrics', '/scheme', '/wabot', '/wa', '/docs', '/docs/one', '/marketing', '/marketing/details',
+  '/price', '/price/quote', '/price/fit', '/server', '/server/status', '/metrics', '/scheme', '/wabot', '/wa', '/docs', '/docs/one', '/marketing', '/marketing/details', '/marketing/source',
   '/discounts', '/models', '/site-contacts', '/kb', '/pay-categories', '/parkings', '/finance/recon', '/finance/journal', '/finance/now', '/finance/close', '/finance/daily', '/finance/rent-recon', '/rules', '/uncertainty'];
 
 /** GET-запрос портала от имени «разработчика»: { status, body } (JSON как у портала) */
