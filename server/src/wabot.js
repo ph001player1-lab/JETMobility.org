@@ -238,12 +238,14 @@ function saveStatus(body) {
 }
 
 /**
- * Группы WhatsApp, где бот читает ответы (кроме рабочей). Сейчас таких нет: группу для скидок убрали
- * (скидки разбирают в портале, решение владельца 11.12) — пустой список снимает старую
+ * Группы WhatsApp, где бот читает ответы (кроме рабочей). Группу для скидок убрали (скидки разбирают в портале,
+ * решение владельца 11.12). Финансовая группа — ответы бухгалтера на вопросы Аналитика (решение 22.12):
+ * бот видит только ответы (reply) на сообщения, остальное там читает Наблюдатель
  */
 let watchSyncing = false;
 export function syncWatch(current = null) {
-  const wanted = [];
+  const fin = wabotSettings().financeGroup;
+  const wanted = fin && fin !== status.groupId ? [fin] : [];
   if (current && JSON.stringify([...current].sort()) === JSON.stringify([...wanted].sort())) return;
   if (watchSyncing || !wabotConfigured) return;
   watchSyncing = true;
@@ -330,7 +332,9 @@ export const waGroupChosen = () => Boolean(status.groupId);
 export async function wabotSend(to, text, quoted = null, meta = {}) {
   if (String(to).endsWith('@g.us')) {
     try {
-      const id = (await wabotCall('POST', '/send', { to, text, quoted })).id;
+      // meta.mentions — отметки @ сотрудников (номер или «lid:…»); в тексте — «@<цифры>»
+      const mentions = Array.isArray(meta.mentions) ? meta.mentions.filter(Boolean).map(String).slice(0, 5) : [];
+      const id = (await wabotCall('POST', '/send', { to, text, quoted, ...(mentions.length ? { mentions } : {}) })).id;
       groupFailure = null;
       return id;
     } catch (err) {
@@ -951,6 +955,14 @@ export async function noteTakenInWaGroup(request, via = 'tg') {
  */
 async function handleGroupReply(body) {
   const groupId = status.groupId;
+  // Финансовая группа: ответ бухгалтера на вопрос Аналитика (analystQuestions.js)
+  const fin = wabotSettings().financeGroup;
+  if (fin && body.groupId === fin && body.groupId !== groupId) {
+    const { financeReply } = await import('./analystQuestions.js');
+    // Пока разбора ответов бухгалтера нет — ответ просто пропускаем
+    if (typeof financeReply === 'function') await financeReply(body);
+    return;
+  }
   if (body.groupId && body.groupId !== groupId) return;
   const text = String(body.text || '').trim();
   const author = digits(body.author);

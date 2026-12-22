@@ -405,7 +405,19 @@ async function rateLimit() {
 
 const toJid = (to) => (String(to).includes('@') ? String(to) : `${digits(to)}@s.whatsapp.net`);
 
-async function sendText(to, text, quoted = null) {
+/**
+ * Отметки @ в группе: номер («66810007401») → «66810007401@s.whatsapp.net», «lid:123» → «123@lid».
+ * В тексте сообщения стоит «@<цифры>» — WhatsApp подсвечивает и шлёт уведомление этому человеку
+ */
+const mentionJid = (m) => {
+  const s = String(m || '');
+  if (s.includes('@')) return s;
+  const n = s.replace(/\D/g, '');
+  if (s.startsWith('lid:')) return n ? `${n}@lid` : null;
+  return n.length >= 8 ? `${n}@s.whatsapp.net` : null;
+};
+
+async function sendText(to, text, quoted = null, mentions = []) {
   if (state.status !== 'connected' || !sock) throw Object.assign(new Error('not connected'), { code: 'not_connected' });
   const jid = toJid(to);
   const body = String(text || '').slice(0, 4000);
@@ -423,7 +435,9 @@ async function sendText(to, text, quoted = null) {
   if (quoted?.id) {
     options.quoted = { key: { remoteJid: jid, id: String(quoted.id), fromMe: Boolean(quoted.fromMe), participant: quoted.participant || undefined }, message: { conversation: String(quoted.text || '') } };
   }
-  await sock.sendMessage(jid, { text: body }, options);
+  // Отметки @ — только в группах (сотрудникам рабочей и финансовой группы), не больше 5
+  const tags = jid.endsWith('@g.us') ? [...new Set((Array.isArray(mentions) ? mentions : []).map(mentionJid).filter(Boolean))].slice(0, 5) : [];
+  await sock.sendMessage(jid, tags.length ? { text: body, mentions: tags } : { text: body }, options);
   if (personal) {
     try { await sock.sendPresenceUpdate('paused', jid); } catch { /* не важно */ }
   }
@@ -846,9 +860,9 @@ http.createServer(async (req, res) => {
       return res.end(recentLog(Math.min(10080, Number(url.searchParams.get('minutes')) || 60)));
     }
     if (req.method === 'POST' && url.pathname === '/send') {
-      const { to, text, quoted } = await readJson(req);
+      const { to, text, quoted, mentions } = await readJson(req);
       if (!to) return send(res, 400, { error: 'no_recipient' });
-      return send(res, 200, { id: await sendText(to, text, quoted) });
+      return send(res, 200, { id: await sendText(to, text, quoted, mentions) });
     }
     if (req.method === 'POST' && url.pathname === '/delete') {
       const { to, id } = await readJson(req);

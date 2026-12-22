@@ -1,0 +1,251 @@
+/**
+ * Аналитик ⑦ спрашивает людей сам (решение владельца 22.12):
+ *  — догадки владелец не разбирает: они сами идут вопросом в рабочую группу, деньги — бухгалтеру
+ *    в финансовую группу на тайском, с отметкой @;
+ *  — в сообщении один вопрос с номерами вариантов; ответ, понятый на 90% и больше, Аналитик вносит сам;
+ *  — после внесения проверяет, ушло ли предупреждение из «Обзора»;
+ *  — счёт дня «закрыл N, новых M, ждут людей K».
+ * Здесь — варианты ответа, разбор ответа (цифра, да/нет, иначе ИИ), внесение, тексты и счёт дня.
+ * Отправка, напоминания и очередь — analystQuestions.js
+ */
+import * as db from './db.js';
+import { DAY_MS } from './util.js';
+import { activeStaff } from './access.js';
+import { todayIso } from './dates.js';
+
+// Денежные догадки — бухгалтеру (финансовая группа), остальные — в рабочую группу
+export const ACC_KINDS = new Set(['pay', 'expense', 'money', 'twin', 'cash']);
+// Сколько вариантов показывать в одном вопросе
+const MAX_OPTIONS = 6;
+// Ответ понят — вносит сам (решение 22.12)
+export const APPLY_PCT = 90;
+
+const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
+const clip = (s, n = 300) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
+const dm = (iso) => (iso ? `${String(iso).slice(8, 10)}.${String(iso).slice(5, 7)}` : '…');
+const thb = (n) => (n === null || n === undefined ? '—' : Number(n).toLocaleString('en-US'));
+const car = (x) => [x?.model, x?.plate ? `#${x.plate}` : ''].filter(Boolean).join(' ');
+
+/* ------------------------------------------------------------ Варианты ответа */
+
+/** «2026-12-05» и «2026-12-05T10:00…» → «05.12» / «05.12 10:00»; скобки-пояснения для ИИ («supported by», «match») — прочь */
+const tidyLabel = (s) => String(s || '')
+  .replace(/\s*\((?:supported by|match|acc|name|gap|full|model|edge)[^)]*\)/gi, '')
+  .replace(/\b(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?Z?)?/g, (m, y, mo, d, t) => `${d}.${mo}${t ? ` ${t}` : ''}`)
+  .replace(/\s+/g, ' ').trim();
+
+/**
+ * Варианты ответа для вопроса людям: [{ key, label }] — коротко, по-английски, без имён клиентов
+ * (заявка — номером, модель и даты). Ключи — те же, что у ответа во вкладке (decideHypothesis)
+ */
+export async function groupOptions(h) {
+  const d = h.data || {};
+  let opts;
+  if (h.kind === 'link') {
+    opts = [...(d.requests || []).map((r) => ({ key: String(r.id), label: `request #${r.id} ${r.model || ''} ${dm(r.from)}–${dm(r.to)}` })),
+      { key: 'none', label: 'none of these requests' }];
+  } else if (h.kind === 'twin') {
+    opts = [{ key: 'same', label: 'the same money — count it once' }, { key: 'apart', label: 'different money — count both' }];
+  } else {
+    const { optionsOf } = await import('./analystReason.js');
+    opts = optionsOf(h);
+  }
+  return opts.slice(0, MAX_OPTIONS).map((o) => ({ key: String(o.key), label: tidyLabel(o.label) }))
+    .filter((o) => o.key && o.label);
+}
+
+/** Пары «да / нет» для коротких ответов: какой ключ значит «да», какой «нет» */
+function yesNoKeys(h, opts) {
+  const keys = opts.map((o) => o.key);
+  const pair = (yes, no) => (keys.includes(yes) && keys.includes(no) && keys.length === 2 ? { yes, no } : null);
+  if (h.kind === 'twin') return pair('same', 'apart');
+  if (h.kind === 'obs' && h.data?.dateTypo) return pair('fix', 'keep');
+  return pair('yes', 'no');
+}
+
+const YES = /^(?:yes|yep|yeah|yup|ok|okay|correct|right|sure|да|ага|верно|ใช่|ถูก(?:ต้อง)?|ครับ|ค่ะ|คะ)(?:[\s!.,]|$)/i;
+const NO = /^(?:no|nope|not|нет|неа|ไม่(?:ใช่)?)(?:[\s!.,]|$)/i;
+
+/**
+ * Ответ правилом: «2», «#2», «2.», «вариант 2», «ข้อ 2» → второй вариант (97%); «да» / «нет» — если вариантов два
+ * и они «да / нет». null — правило не поняло (дальше ИИ)
+ */
+export function ruleAnswer(h, opts, text) {
+  const t = String(text || '').trim();
+  if (!t || t.length > 60) return null;
+  const m = t.match(/^(?:#|№\s*|no\.?\s*|option\s*|вариант\s*|ข้อ\s*)?(\d{1,2})(?:\s*[.)!]?)(?:\s*$|\s*[-–—,:]\s*|\s+\D)/i);
+  if (m) {
+    const i = Number(m[1]) - 1;
+    return opts[i] ? { key: opts[i].key, pct: 97, how: 'number' } : null;
+  }
+  const yn = yesNoKeys(h, opts);
+  if (yn && t.length <= 25) {
+    if (YES.test(t)) return { key: yn.yes, pct: 95, how: 'yes' };
+    if (NO.test(t)) return { key: yn.no, pct: 95, how: 'no' };
+  }
+  return null;
+}
+
+const AI_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  properties: { option: { type: 'number' }, confidence: { type: 'number' }, why: { type: 'string' } },
+  required: ['option', 'confidence', 'why']
+};
+
+/** Ответ своими словами (английский, русский, тайский) → вариант и уверенность ИИ. null — ИИ выключен или не понял */
+export async function aiAnswer(question, opts, text) {
+  if (!opts.length) return null;
+  try {
+    const { askStructured } = await import('./ai/claude.js');
+    const { result: r } = await askStructured({
+      system: `You read a short answer of rental company staff (English, Russian or Thai, often brief) to a numbered question from the company bot in a WhatsApp group.
+Return the number of the option the answer means, or 0 if it does not clearly pick one of them, and your confidence 0–100 that this is what the person meant.
+Never guess: an answer that is unrelated, asks back, says «don't know» or only partly matches → 0 or a low confidence.`,
+      content: [{ type: 'text', text: `Question:\n${clip(question, 1200)}\n\nOptions:\n${opts.map((o, i) => `${i + 1}. ${o.label}`).join('\n')}\n\nAnswer: ${clip(text, 600)}` }],
+      schema: AI_SCHEMA, purpose: 'analyst_answer', bot: 'analyst', effort: 'low', staff: null
+    });
+    const n = Math.round(Number(r?.option) || 0);
+    if (n < 1 || n > opts.length) return null;
+    return { key: opts[n - 1].key, pct: Math.max(0, Math.min(100, Math.round(Number(r.confidence) || 0))), how: 'ai', why: clip(r.why, 200) };
+  } catch (err) {
+    console.error('Analyst answer AI failed:', err.code || err.message);
+    return null;
+  }
+}
+
+/** Правило, потом ИИ */
+export async function readAnswer(h, opts, question, text) {
+  return ruleAnswer(h, opts, text) || await aiAnswer(question, opts, text);
+}
+
+/**
+ * Внести ответ как решение по догадке (от имени Аналитика, с пометкой, чей ответ):
+ * 'applied' | 'form' (нужно окно портала — сделает человек) | 'gone' (уже не нужно) | 'bad' | 'error'
+ */
+export async function applyAnswer(h, key, who, text) {
+  const { decideHypothesis } = await import('./analyst.js');
+  try {
+    await decideHypothesis(h.id, key, { email: 'ai:analyst', name: `🔎 Аналитик по ответу ${clip(who, 60) || 'в группе'}` }, `ответ в группе: «${clip(text, 200)}»`);
+    return 'applied';
+  } catch (err) {
+    if (err.code === 'use_form') return 'form';
+    if (err.code === 'gone' || err.code === 'already_decided' || err.code === 'not_found') return 'gone';
+    if (err.code === 'bad_answer') return 'bad';
+    console.error(`Analyst: answer to hypothesis #${h.id} not applied:`, err.message);
+    return 'error';
+  }
+}
+
+/* ------------------------------------------------------------ Кого отметить @ */
+
+/**
+ * Автор отчёта → отметка: номер («66810007401») или «lid:…» (в рабочей группе пишут только сотрудники).
+ * Номер — только если он в «Доступах» (сотрудник); lid сверить не с чем — группа и так только сотрудники
+ */
+export function tagOf(author) {
+  const a = String(author || '').trim();
+  if (!a) return null;
+  if (a.startsWith('lid:')) return a.replace(/\D/g, '') ? { id: a, at: a.replace(/\D/g, '') } : null;
+  const n = a.replace(/\D/g, '');
+  if (n.length < 8) return null;
+  const staff = activeStaff().some((s) => String(s.whatsapp || '').split(/[,;/]+/).some((p) => p.replace(/\D/g, '') === n));
+  return staff ? { id: n, at: n } : null;
+}
+
+/** Бухгалтер (роль «Финансист») → отметка по номеру WhatsApp из «Доступов» */
+export function accountantTag() {
+  const s = activeStaff().find((x) => x.roleId === 'finance' && x.workStatus !== 'fired' && String(x.whatsapp || '').replace(/\D/g, '').length >= 8);
+  if (!s) return null;
+  const n = String(s.whatsapp).split(/[,;/]+/)[0].replace(/\D/g, '');
+  return n.length >= 8 ? { id: n, at: n } : null;
+}
+
+/* ------------------------------------------------------------ Сумма вопроса (для очереди: где больше денег — раньше) */
+
+export function moneyOf(kind, d = {}) {
+  const n = (x) => Math.abs(Number(x) || 0);
+  if (kind === 'pay') return n(d.pay?.thb);
+  if (kind === 'expense') return n(d.expense?.thb);
+  if (kind === 'money') return Math.max(n(d.contract), n(d.group), n(d.received), n(d.acc));
+  if (kind === 'twin') return n(d.group?.total);
+  if (kind === 'cash') return (d.currency || 'THB') === 'THB' ? n(d.amount) : 0;
+  return n(d.money) || n(d.total) || n(d.price) || 0;
+}
+
+/* ------------------------------------------------------------ Вопрос бухгалтеру — по-тайски */
+
+/** Текст вопроса бухгалтеру (без @ и номеров вариантов — их добавляет отправка) */
+export function accQuestionThai(h) {
+  const d = h.data || {};
+  if (h.kind === 'pay') {
+    const p = d.pay || {};
+    return `เงิน ${thb(p.thb)} บาท วันที่ ${dm(p.day)}${p.who ? ` (${clip(p.who, 40)})` : ''}: เป็นค่าเช่าของรถคันไหนคะ?`;
+  }
+  if (h.kind === 'expense') {
+    const e = d.expense || {};
+    return `ค่าใช้จ่าย ${thb(e.thb)} บาท${e.category ? ` (${e.category})` : ''} วันที่ ${dm(e.date)}: เป็นของรถคันไหนคะ?`;
+  }
+  if (h.kind === 'money') {
+    const r = d.rental || {};
+    return `${car(r)} เช่า ${dm(r.fromDay)}–${dm(r.toDay)}: ตามสัญญา ${thb(d.contract)} บาท, รายงานกลุ่มงาน ${thb(d.group)} บาท, ในพอร์ทัล ${thb(d.received)} บาท, ในบัญชีของคุณ ${thb(d.acc)} บาท — ยอดไหนถูกต้องคะ?`;
+  }
+  if (h.kind === 'twin') {
+    const g = d.group || {};
+    const p = (d.portals || [])[0] || {};
+    return `${g.plate ? `#${g.plate}` : ''} วันที่ ${dm(g.day || p.day)}: เงิน ${thb(p.thb)} บาท ในพอร์ทัล และ ${thb(g.total)} บาท ในรายงานกลุ่มงาน — เป็นเงินก้อนเดียวกันไหมคะ?`.trim();
+  }
+  if (h.kind === 'cash') {
+    const what = d.dir === 'in' ? 'รายรับ' : 'รายจ่าย';
+    return `ข้อความในกลุ่มงาน: ${what} ${thb(d.amount)} ${d.currency || 'THB'}${d.category ? ` (${d.category})` : ''}${d.plate ? ` #${d.plate}` : ''} วันที่ ${dm(d.day)} — ต้องลงในระบบไหมคะ?`;
+  }
+  return 'ช่วยตรวจสอบรายการนี้หน่อยค่ะ';
+}
+
+/** Подписи вариантов для бухгалтера — по-тайски, где можно (суммы, госномера и даты — как есть) */
+export function accOptionsThai(h, opts) {
+  const d = h.data || {};
+  return opts.map((o) => {
+    if (o.key === 'none') return { ...o, label: h.kind === 'pay' ? 'ไม่ใช่ค่าเช่า' : h.kind === 'expense' ? 'ไม่ใช่ค่าใช้จ่ายของรถ' : 'ไม่ใช่ทั้งหมด' };
+    if (h.kind === 'pay') {
+      const r = (d.rentals || []).find((x) => x.key === o.key) || {};
+      return { ...o, label: `ค่าเช่า ${car(r)} ${dm(r.fromDay)}–${dm(r.toDay)}`.trim() };
+    }
+    if (h.kind === 'expense') {
+      const c = (d.cars || []).find((x) => String(x.vehicleId) === o.key) || {};
+      return { ...o, label: `รถ ${car(c)}`.trim() };
+    }
+    if (h.kind === 'money') {
+      const src = { contract: 'ตามสัญญา', group: 'รายงานกลุ่มงาน', portal: 'ในพอร์ทัล', acc: 'ในบัญชีของคุณ' };
+      if (o.key === 'ok') return { ...o, label: 'ถูกต้องทั้งหมด ไม่ต้องแก้' };
+      return { ...o, label: `${src[o.key] || o.key} ${thb(d[o.key === 'portal' ? 'received' : o.key])} บาท ถูกต้อง` };
+    }
+    if (h.kind === 'twin') return { ...o, label: o.key === 'same' ? 'เงินก้อนเดียวกัน (นับครั้งเดียว)' : 'คนละก้อน (นับทั้งสอง)' };
+    if (h.kind === 'cash') return { ...o, label: o.key === 'yes' ? 'ยังไม่ได้ลง ต้องลงในระบบ' : 'ไม่ต้องลง (ลงแล้ว / ไม่ใช่เงินบริษัท / อ่านผิด)' };
+    return o;
+  });
+}
+
+/* ------------------------------------------------------------ Счёт дня */
+
+const qs = {
+  applied: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_actions WHERE state = 'applied' AND applied_at >= ?"),
+  actionsNew: db.raw.prepare('SELECT COUNT(*) AS n FROM analyst_actions WHERE at >= ?'),
+  decided: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_hypotheses WHERE state IN ('yes', 'no') AND decided_at >= ?"),
+  hypsNew: db.raw.prepare('SELECT COUNT(*) AS n FROM analyst_hypotheses WHERE at >= ?'),
+  questionsNew: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_questions WHERE at >= ? AND COALESCE(deal, '') NOT LIKE 'hyp:%'"),
+  waiting: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_questions WHERE state IN ('queued', 'asked')"),
+  noAnswer: db.raw.prepare("SELECT data FROM analyst_questions WHERE state = 'expired' AND at >= ?")
+};
+
+/**
+ * «🔎 Аналитик сегодня: закрыл N, новых M, ждут людей K» (с полуночи по Бангкоку):
+ * закрыл — внёс сам и решённые догадки; новых — найденные расхождения (догадки, действия, вопросы);
+ * ждут людей — вопросы в группах без ответа (заданные и в очереди)
+ */
+export function dayScore(now = Date.now()) {
+  const start = new Date(Date.parse(`${todayIso(new Date(now))}T00:00:00+07:00`)).toISOString();
+  const closed = qs.applied.get(start).n + qs.decided.get(start).n;
+  const fresh = qs.actionsNew.get(start).n + qs.hypsNew.get(start).n + qs.questionsNew.get(start).n;
+  const noAnswer = qs.noAnswer.all(new Date(now - 7 * DAY_MS).toISOString()).filter((r) => parse(r.data, {}).noAnswer).length;
+  return { closed, fresh, waiting: qs.waiting.get().n, noAnswer };
+}
