@@ -43,6 +43,8 @@ import { opsRights, bookingCalcOf } from './opsRegistry.js';
 import { rentEndMs, isOverdue } from './rentRules.js';
 import { bookingExtras } from './bookingExtras.js';
 import { hiddenRefs, deletesOfPlate } from './statusHidden.js';
+import { RENT_CATEGORIES } from './payCategories.js';
+import { repairCostOf, costDays, COST_CATEGORY } from './repairCosts.js';
 
 const DAY_MS = 86400000;
 const CACHE_MS = 20 * 1000;
@@ -228,6 +230,9 @@ function sameRental(a, b) {
   if (pa && pb) return pa === pb;
   return normName(a.client.name) === normName(b.client.name);
 }
+
+/** Записи аренды из хронологии (statusHistories): b продолжает a — та же аренда того же клиента */
+export const sameRent = (a, b) => sameRental({ docId: a.docId, client: clientOf(a.client || a.contact) }, { docId: b.docId, client: clientOf(b.client || b.contact), opener: b.opener });
 
 /** Паспорта карточек: новым эпизодам — номер по порядку (старые — по дате начала) */
 function sync(eps) {
@@ -486,6 +491,34 @@ function problems(c, { today, now }) {
 
 /* ----------------------------------------------------------- Деньги */
 
+/** Соседние ремонты этой машины: { nextStart, prevEnd } (null — не было) */
+function repairsAround(parts, p) {
+  const others = parts.filter((x) => x.c.kind === 'service' && x.p !== p && x.p.start != null).map((x) => x.p);
+  const later = others.filter((x) => x.start > p.start).map((x) => x.start);
+  const before = others.filter((x) => x.start < p.start && x.end != null).map((x) => x.end);
+  return { nextStart: later.length ? Math.min(...later) : null, prevEnd: before.length ? Math.max(...before) : null };
+}
+
+/** Ремонт карточки для затрат: { cardId, num, vehicle, start, end|null, nextStart|null, prevEnd|null } */
+function repairOfCard(c, byVehicle) {
+  const p = c.parts[c.parts.length - 1];
+  const parts = (byVehicle.get(p.v.id) || []).flatMap((x) => x.parts.filter((y) => y.v.id === p.v.id).map((y) => ({ c: x, p: y })));
+  return { cardId: c.id, num: c.num, vehicle: p.v, start: c.start ?? null, end: c.end ?? null, ...repairsAround(parts, p) };
+}
+
+/** Ремонты (карточки «Сервис»), которые закончились в [fromMs, toMs], старые сверху — «были ли затраты?» */
+export function repairsEnded(fromMs, toMs, now = Date.now()) {
+  const { cards, byVehicle } = build(now);
+  return [...cards.values()].filter((c) => c.kind === 'service' && c.end != null && c.end >= fromMs && c.end <= toMs)
+    .sort((a, b) => a.end - b.end).map((c) => repairOfCard(c, byVehicle));
+}
+
+/** Сроки ремонтов машины: [{ start, end|null }] — расход после конца ремонта вероятнее не её (analystMoney.js) */
+export function repairSpans(vehicleId, now = Date.now()) {
+  return (build(now).byVehicle.get(Number(vehicleId)) || []).filter((c) => c.kind === 'service' && c.start != null)
+    .map((c) => ({ start: c.start, end: c.end ?? null }));
+}
+
 /** Деньги техники → по карточкам: по операции, событию, договору, отчёту группы, иначе по времени */
 function moneyByCard(vehicle, cards, now) {
   const parts = cards.flatMap((c) => c.parts.filter((p) => p.v.id === vehicle.id).map((p) => ({ c, p })));
@@ -496,6 +529,15 @@ function moneyByCard(vehicle, cards, now) {
     let hit = null;
     if (item.src === 'expense') {
       hit = parts.find(({ c, p }) => c.kind === 'service' && t >= (p.span.from - DAY_MS) && t <= (p.end ?? now) + 2 * DAY_MS);
+      // Ремонт и запчасти — по дню расхода (бухгалтер вносит позже), как в строке «Затраты» карточки ремонта
+      if (item.category === COST_CATEGORY && item.day) {
+        hit = parts.find(({ c, p }) => {
+          if (c.kind !== 'service' || p.start == null) return false;
+          const near = repairsAround(parts, p);
+          const d = costDays(p.start, p.end, near.nextStart, now, near.prevEnd);
+          return item.day >= d.from && item.day <= d.to;
+        }) || hit;
+      }
     } else {
       hit = parts.find(({ c, p }) => (item.opId && (p.opId === item.opId || inSteps(p, (s) => s.opId === item.opId)))
         || (item.eventId && p.src === 'portal' && (p.ref === item.eventId || inSteps(p, (s) => s.src === 'portal' && s.ref === item.eventId)))
@@ -682,6 +724,7 @@ async function full(c, { contacts, money, now = Date.now() }) {
     }
     if (money) {
       out.money = { ...sum, items: items.map(({ moveId, opId, eventId, contractId, expenseId, messageId, ...x }) => x) };
+      if (c.kind === 'service') out.repairCost = repairCostOf(getVehicle(last.v.id) || last.v, repairOfCard(c, build(now).byVehicle), now);
       if (out.money.debt > 50) out.problems.push({ level: 'warn', code: 'debt', sum: out.money.debt });
     }
   }
@@ -787,6 +830,39 @@ export function rentFacts(c, now = Date.now(), moneyCache = new Map()) {
     if (p.closedBy?.src === 'group' && p.closedBy.kind === 'return') groupRefs.add(p.closedBy.ref);
   }
   return { row: brief(c), contract: contractOfCard(c), items: moneyOfCard(c), bookingItems: bookings.flatMap(moneyOfCard), bookingTotal, groupRefs: [...groupRefs] };
+}
+
+/** Оплачено за аренду (без залога): деньги портала, отчёты группы (выручка без долга), предоплата её брони */
+function rentPaidThb(c, now) {
+  const f = rentFacts(c, now);
+  return [...f.items, ...f.bookingItems].reduce((s, x) => {
+    if (x.twin?.counted) return s;
+    if (x.src === 'group') return s + (x.kind === 'booking' ? Math.max(0, x.thb) : x.rentPaid || 0);
+    return x.src === 'portal' && RENT_CATEGORIES.has(x.category) ? s + x.thb : s;
+  }, 0);
+}
+
+/**
+ * Аренды техники, начатые после этого момента, от ранних к поздним (без внесённых задним числом):
+ * { id, num, start (мс, выдача этой машины), open, client, free, paid — оплачено за аренду в ฿ }.
+ * По ним Аналитик понимает, что ремонт закончен: машину выдали клиенту и получили деньги (analystStatus.js)
+ */
+export function rentsSince(vehicleId, sinceMs, now = Date.now()) {
+  const id = Number(vehicleId) || 0;
+  const frees = new Set(qq().frees.all().map((r) => r.rental_key));
+  return (build(now).byVehicle.get(id) || [])
+    .filter((c) => c.kind === 'rent' && !c.parts[0].past)
+    // Замена техники в той же аренде: берём только части на этой машине. Продление — не новая выдача
+    .map((c) => {
+      const own = c.parts.filter((p) => p.v.id === id && p.start != null && p.start <= now);
+      const given = own.filter((p) => !p.extends && p.start > sinceMs).map((p) => p.start);
+      const start = given.length ? Math.min(...given) : null;
+      return { c, start, open: start !== null && own.some((p) => p.start >= start && p.end === null) };
+    })
+    .filter((x) => x.start !== null)
+    .sort((a, b) => a.start - b.start)
+    .map(({ c, start, open }) => ({ id: c.id, num: c.num, start, open, client: c.client?.name || c.client?.phone ? { name: c.client.name || '', phone: c.client.phone || '' } : null,
+      free: isFreeRent(c, frees), paid: Math.round(rentPaidThb(c, now)) }));
 }
 
 /** Внутренняя карточка аренды по id (для сверки в окне карточки) */

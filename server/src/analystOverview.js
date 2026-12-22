@@ -64,7 +64,7 @@ const TEXTS = {
     'w.link': 'бронь {car} → заявка #{req}', 'w.linkNone': 'бронь {car} — к какой заявке?', 'w.merge': 'объединить заявки {list} в #{main}',
     'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: какое значение {field}?',
     'w.pay': 'деньги {what} → аренда {car}', 'w.payAsk': 'деньги {what} — к какой аренде?', 'w.expense': 'расход {what} → {car}', 'w.expenseAsk': 'расход {what} — на какую машину?',
-    'w.money': 'аренда {what}: какая сумма верна?', 'w.twin': '{what}: в портале и в отчёте группы — одни и те же деньги', 'w.twinAsk': '{what}: в портале и в отчёте группы — одни и те же деньги?', 'w.portal': '{car}: «Верно: портал»', 'w.rentUntil': '{car}: внёс дату возврата {date}, как в Автопрокате', 'w.svcDone': '{car}: ремонт снят с {at}',
+    'w.money': 'аренда {what}: какая сумма верна?', 'w.twin': '{what}: в портале и в отчёте группы — одни и те же деньги', 'w.twinAsk': '{what}: в портале и в отчёте группы — одни и те же деньги?', 'w.portal': '{car}: «Верно: портал»', 'w.rentUntil': '{car}: внёс дату возврата {date}, как в Автопрокате', 'w.svcDone': '{car}: ремонт снят с {at}', 'w.svcDoneRent': '{car}: ремонт снят с {at} — машину уже выдали клиенту и получили деньги',
     'h.needsCheck': '⏳ сверит группу, портал и Автопрокат через 3 рабочих часа после расхождения: уверен — исправит сам, нет — спросит вас',
     'h.wsExtended': '⏳ спросит в рабочей группе, продлили ли аренду; ответ «да» — внесёт продление',
     'h.rentNoDate': '❓ предложит внести дату возврата из Автопроката',
@@ -97,12 +97,12 @@ const TEXTS = {
     'h.boss': '📌 решение владельца или админа',
     'w.dateTypo': '{car}: в отчёте от {at} ошибка в месяце? {was} → {now}', 'w.dateTypoFixed': '{car}: в отчёте от {at} исправлен месяц: {was} → {now}', 'w.obs': '{car}: запись Наблюдателя от {at} — исправить?', 'w.obsFixed': '{car}: запись Наблюдателя от {at} исправлена',
     'w.cash': 'деньги {x} — внести в «Финансы»?', 'w.cashDone': 'деньги {x} внесены в «Финансы»',
-    'a.repair_until': '{car}: ремонт до {x}', 'a.repair_done': '{car}: ремонт закончен', 'a.service_book': '{car}: запись в сервисную книжку',
+    'a.repair_until': '{car}: ремонт до {x}', 'a.repair_done': '{car}: ремонт закончен', 'a.repair_cost': '{car}: были ли затраты на ремонт?', 'a.service_book': '{car}: запись в сервисную книжку',
     'a.breakdown': '{car}: поломка у клиента — задача менеджеру (замена), потом механику', 'a.delivery': '{car}: доставка — задача курьеру',
     'a.repair_overlap': '{car}: ремонт задевает бронь — перенести бронь или сократить ремонт?', 'a.agent': '{car}: бронь от агента — какого?',
     'a.agentSet': '{car}: бронь от агента {x}',
     'h.repairNoDate': '⏳ ищет дату «до» в рабочей группе: нашёл — внесёт сам, нет — спросит механика в группе',
-    'h.repairLate': '⏳ с 12:00 следующего дня ищет «готово» в группе или закрытую заявку «🔧 Сервиса»: нашёл — снимет ремонт сам, нет — спросит механика, закончен ли ремонт',
+    'h.repairLate': '⏳ ищет «готово» в группе или оплаченную аренду после ремонта: нашёл — снимет ремонт сам; заявка в «🔧 Сервисе» закрыта или срок прошёл — с 12:00 следующего дня спросит механика',
     'h.repairOverlap': '⏳ ищет свободную машину той же модели или похожую и спросит вас: перенести бронь (задача менеджеру) или сократить ремонт',
     'h.agentAsk': '⏳ ищет агента по имени и телефону в отчёте: уверен — отметит сам, нет — спросит вас',
     'h.reqDone': '📌 по заявке уже есть бронь или аренда — Аналитик переведёт заявку на этот этап',
@@ -134,7 +134,7 @@ const TEXTS = {
     'w.link': 'booking {car} → request #{req}', 'w.linkNone': 'booking {car} — which request?', 'w.merge': 'merge requests {list} into #{main}',
     'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: which {field}?',
     'w.pay': 'money {what} → rental {car}', 'w.payAsk': 'money {what} — which rental?', 'w.expense': 'expense {what} → {car}', 'w.expenseAsk': 'expense {what} — which vehicle?',
-    'w.money': 'rental {what}: which sum is right?', 'w.twin': '{what}: the portal entry and the group report are the same money', 'w.twinAsk': '{what}: are the portal entry and the group report the same money?', 'w.portal': '{car}: «Correct: portal»', 'w.rentUntil': '{car}: entered the return date {date}, as in Avtoprokat', 'w.svcDone': '{car}: repair ended at {at}',
+    'w.money': 'rental {what}: which sum is right?', 'w.twin': '{what}: the portal entry and the group report are the same money', 'w.twinAsk': '{what}: are the portal entry and the group report the same money?', 'w.portal': '{car}: «Correct: portal»', 'w.rentUntil': '{car}: entered the return date {date}, as in Avtoprokat', 'w.svcDone': '{car}: repair ended at {at}', 'w.svcDoneRent': '{car}: repair ended at {at} — the vehicle is already with a client and paid',
     'h.needsCheck': '⏳ will check the group, portal and Avtoprokat 3 working hours after the mismatch: sure — fixes it, not sure — asks you',
     'h.wsExtended': '⏳ will ask the work group whether the rental was extended; «yes» — enters the extension',
     'h.rentNoDate': '❓ will offer to enter the return date from Avtoprokat',
@@ -167,12 +167,12 @@ const TEXTS = {
     'h.boss': '📌 owner or admin decision',
     'w.dateTypo': '{car}: wrong month in the report of {at}? {was} → {now}', 'w.dateTypoFixed': '{car}: month fixed in the report of {at}: {was} → {now}', 'w.obs': '{car}: Observer record of {at} — fix it?', 'w.obsFixed': '{car}: Observer record of {at} fixed',
     'w.cash': 'money {x} — enter into «Finance»?', 'w.cashDone': 'money {x} entered into «Finance»',
-    'a.repair_until': '{car}: repair until {x}', 'a.repair_done': '{car}: repair finished', 'a.service_book': '{car}: service book entry',
+    'a.repair_until': '{car}: repair until {x}', 'a.repair_done': '{car}: repair finished', 'a.repair_cost': '{car}: were there repair costs?', 'a.service_book': '{car}: service book entry',
     'a.breakdown': '{car}: breakdown at the client — task to a manager (replacement), then to the mechanic', 'a.delivery': '{car}: delivery — task to a courier',
     'a.repair_overlap': '{car}: repair hits a booking — move the booking or shorten the repair?', 'a.agent': '{car}: booking from an agent — which one?',
     'a.agentSet': '{car}: booking from agent {x}',
     'h.repairNoDate': '⏳ looks for the «until» date in the work group: found — enters it, not found — asks the mechanic in the group',
-    'h.repairLate': '⏳ from 12:00 the next day looks for «ready» in the group or a closed «🔧 Service» job: found — ends the repair, not found — asks the mechanic whether it is finished',
+    'h.repairLate': '⏳ looks for «ready» in the group or a paid rental after the repair: found — ends the repair; the «🔧 Service» job is closed or the date has passed — asks the mechanic from 12:00 the next day',
     'h.repairOverlap': '⏳ looks for a free vehicle of the same or a similar model and asks you: move the booking (task to a manager) or shorten the repair',
     'h.agentAsk': '⏳ looks for the agent by name and phone in the report: sure — marks it, not sure — asks you',
     'h.reqDone': '📌 the request already has a booking or rental — the Analyst moves the request to that stage',
@@ -204,7 +204,7 @@ const TEXTS = {
     'w.link': 'การจอง {car} → คำขอ #{req}', 'w.linkNone': 'การจอง {car} — คำขอไหน?', 'w.merge': 'รวมคำขอ {list} เข้า #{main}',
     'w.field': '{car}: {field} = {value}', 'w.fieldAsk': '{car}: {field} ค่าไหน?',
     'w.pay': 'เงิน {what} → การเช่า {car}', 'w.payAsk': 'เงิน {what} — การเช่าไหน?', 'w.expense': 'ค่าใช้จ่าย {what} → {car}', 'w.expenseAsk': 'ค่าใช้จ่าย {what} — รถคันไหน?',
-    'w.money': 'การเช่า {what}: ยอดไหนถูก?', 'w.twin': '{what}: รายการในพอร์ทัลกับรายงานกลุ่มเป็นเงินก้อนเดียวกัน', 'w.twinAsk': '{what}: รายการในพอร์ทัลกับรายงานกลุ่มเป็นเงินก้อนเดียวกันไหม?', 'w.portal': '{car}: «ถูก: พอร์ทัล»', 'w.rentUntil': '{car}: บันทึกวันคืน {date} ตาม Avtoprokat', 'w.svcDone': '{car}: จบการซ่อมเมื่อ {at}',
+    'w.money': 'การเช่า {what}: ยอดไหนถูก?', 'w.twin': '{what}: รายการในพอร์ทัลกับรายงานกลุ่มเป็นเงินก้อนเดียวกัน', 'w.twinAsk': '{what}: รายการในพอร์ทัลกับรายงานกลุ่มเป็นเงินก้อนเดียวกันไหม?', 'w.portal': '{car}: «ถูก: พอร์ทัล»', 'w.rentUntil': '{car}: บันทึกวันคืน {date} ตาม Avtoprokat', 'w.svcDone': '{car}: จบการซ่อมเมื่อ {at}', 'w.svcDoneRent': '{car}: จบการซ่อมเมื่อ {at} — รถส่งให้ลูกค้าและได้รับเงินแล้ว',
     'h.needsCheck': '⏳ จะตรวจกลุ่ม พอร์ทัล และ Avtoprokat หลังไม่ตรงกัน 3 ชั่วโมงทำงาน: มั่นใจ — แก้เอง ไม่มั่นใจ — ถามคุณ',
     'h.wsExtended': '⏳ จะถามในกลุ่มงานว่าต่อการเช่าไหม ตอบ «ใช่» — บันทึกการต่อ',
     'h.rentNoDate': '❓ จะเสนอให้บันทึกวันคืนจาก Avtoprokat',
@@ -237,12 +237,12 @@ const TEXTS = {
     'h.boss': '📌 เจ้าของหรือแอดมินตัดสิน',
     'w.dateTypo': '{car}: รายงานเมื่อ {at} เดือนผิดหรือไม่? {was} → {now}', 'w.dateTypoFixed': '{car}: แก้เดือนในรายงานเมื่อ {at} แล้ว: {was} → {now}', 'w.obs': '{car}: บันทึกของ Observer เมื่อ {at} — แก้ไหม?', 'w.obsFixed': '{car}: แก้บันทึกของ Observer เมื่อ {at} แล้ว',
     'w.cash': 'เงิน {x} — ลงใน «การเงิน» ไหม?', 'w.cashDone': 'ลงเงิน {x} ใน «การเงิน» แล้ว',
-    'a.repair_until': '{car}: ซ่อมถึง {x}', 'a.repair_done': '{car}: ซ่อมเสร็จ', 'a.service_book': '{car}: บันทึกในสมุดบริการ',
+    'a.repair_until': '{car}: ซ่อมถึง {x}', 'a.repair_done': '{car}: ซ่อมเสร็จ', 'a.repair_cost': '{car}: มีค่าซ่อมไหม?', 'a.service_book': '{car}: บันทึกในสมุดบริการ',
     'a.breakdown': '{car}: รถเสียที่ลูกค้า — งานให้ผู้จัดการ (เปลี่ยนรถ) แล้วให้ช่าง', 'a.delivery': '{car}: ส่งรถ — งานให้คนส่งรถ',
     'a.repair_overlap': '{car}: การซ่อมทับการจอง — ย้ายการจองหรือซ่อมให้สั้นลง?', 'a.agent': '{car}: การจองจากเอเจนต์ — คนไหน?',
     'a.agentSet': '{car}: การจองจากเอเจนต์ {x}',
     'h.repairNoDate': '⏳ หาวันที่ «ถึง» ในกลุ่มงาน: เจอ — ใส่เอง ไม่เจอ — ถามช่างในกลุ่ม',
-    'h.repairLate': '⏳ ตั้งแต่ 12:00 วันถัดไป หา «เสร็จแล้ว» ในกลุ่มหรืองาน «🔧 บริการ» ที่ปิดแล้ว: เจอ — จบการซ่อมเอง ไม่เจอ — ถามช่างว่าซ่อมเสร็จไหม',
+    'h.repairLate': '⏳ หา «เสร็จแล้ว» ในกลุ่มหรือการเช่าที่จ่ายเงินแล้วหลังซ่อม: เจอ — จบการซ่อมเอง; งานใน «🔧 บริการ» ปิดแล้วหรือเลยกำหนด — ถามช่างตั้งแต่ 12:00 วันถัดไป',
     'h.repairOverlap': '⏳ หารถว่างรุ่นเดียวกันหรือคล้ายกัน แล้วถามคุณ: ย้ายการจอง (งานให้ผู้จัดการ) หรือซ่อมให้สั้นลง',
     'h.agentAsk': '⏳ หาเอเจนต์จากชื่อและเบอร์ในรายงาน: มั่นใจ — ทำเครื่องหมายเอง ไม่มั่นใจ — ถามคุณ',
     'h.reqDone': '📌 คำขอนี้มีการจองหรือการเช่าแล้ว — Analyst ย้ายคำขอไปขั้นนั้น',
@@ -336,7 +336,7 @@ function hypWhat(kind, d, tx, car) {
 /** Действие по сообщению группы или по предупреждению (act) и деньги из сообщения (cash) — словами */
 function actWhat(kind, d, tx, done = false) {
   const car = carOf(d) || '—';
-  if (kind === 'cash') return tx.t(done ? 'w.cashDone' : 'w.cash', { x: moneyLine(d) });
+  if (kind === 'cash' && d.mode !== 'repair_cost') return tx.t(done ? 'w.cashDone' : 'w.cash', { x: moneyLine(d) });
   if (d.mode === 'agent' && done && d.agentName) return tx.t('a.agentSet', { car, x: d.agentName });
   if (d.mode === 'repair_until') return tx.t('a.repair_until', { car, x: tx.at(d.until) });
   return tx.t(`a.${d.mode}`, { car });
@@ -371,7 +371,7 @@ function actionWhat(kind, d, tx) {
     return tx.t(key, { car: carOf(d), x, to: d.elsewhere?.plate ? `#${d.elsewhere.plate}` : '—' });
   }
   if (kind === 'status' && d.mode === 'rent_nodate') return tx.t('w.rentUntil', { car: carOf(d), date: d.wsUntil ? `${d.wsUntil.slice(8, 10)}.${d.wsUntil.slice(5, 7)}.${d.wsUntil.slice(0, 4)}` : '—' });
-  if (kind === 'status') return d.mode === 'service_done' ? tx.t('w.svcDone', { car: carOf(d), at: tx.at(d.msgAt) }) : tx.t('w.portal', { car: carOf(d) });
+  if (kind === 'status') return d.mode === 'service_done' ? tx.t(d.why === 'rent' ? 'w.svcDoneRent' : 'w.svcDone', { car: carOf(d), at: tx.at(d.msgAt) }) : tx.t('w.portal', { car: carOf(d) });
   if (kind === 'link') return tx.t('w.link', { car: carOf(d.c || {}), req: d.requestId });
   if (kind === 'field') return tx.t('w.field', { car: carOf(d), field: tx.field(d.field), value: valueOf(d.field, d.value) });
   if (kind === 'pay') return tx.t('w.pay', { what: moneyWhat('pay', d), car: carOf(d.rental || {}) });
@@ -423,7 +423,8 @@ function keysOf(kind, target, d) {
     // Пара «та же машина»: вопрос и у предупреждения второй стороны
     for (const x of d.similar || []) { car(x.plate); if (x.wsId) out.add(`ws:${x.wsId}`); }
   }
-  if (kind === 'status' || kind === 'field' || kind === 'act' || kind === 'obs' || kind === 'cash') car(d.plate);
+  // «Были ли затраты на ремонт?» — ни к одному предупреждению машины не относится
+  if (kind === 'status' || kind === 'field' || kind === 'act' || kind === 'obs' || (kind === 'cash' && d.mode !== 'repair_cost')) car(d.plate);
   if (kind === 'link') { car(d.c?.plate); if (d.requestId) out.add(`req:${d.requestId}`); for (const r of d.requests || []) out.add(`req:${r.id}`); }
   if (kind === 'merge') for (const r of d.requests || []) out.add(`req:${r.id}`);
   if (kind === 'pay') car(d.rental?.plate || (d.rentals || []).find((r) => r.key === d.best)?.plate);

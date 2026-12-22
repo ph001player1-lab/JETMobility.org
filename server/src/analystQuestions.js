@@ -48,7 +48,8 @@ import { amendReport } from './journal/journal.js';
 import { parseDate, datesFor } from './journal/parse.js';
 import { TAX_PER_DAY } from './analystDocs.js';
 import { getPortalSnapshot, invalidateFleet, plateKey, freePlatesLike, freeUnitsLike } from './fleet.js';
-import { addStatusEvent, addCheck, confirmAfterEvent, setEventWa, invalidateStatuses, StatusError, cancelledBookings, freeOnDates } from './vehicleStatus.js';
+import { addStatusEvent, addCheck, confirmAfterEvent, setEventWa, invalidateStatuses, StatusError, cancelledBookings, freeOnDates, repairStarts } from './vehicleStatus.js';
+import { closedRepairJob } from './analystStatus.js';
 import { getVehicle, setVehicleDocs, setRepair } from './fleetStore.js';
 import { activeStaff } from './access.js';
 import { roleOf, can } from './roles.js';
@@ -343,6 +344,7 @@ function oldText(row, d) {
   if (d.kind === 'overdue') return `🔎 ${d.what}: rent ended ${dm(d.until)}${d.why ? ` (${d.why})` : ''}. Returned?\nReply: «returned» or «extended to DD.MM».\n${MARK(row.id)}`;
   if (d.kind === 'notissued') return `🔎 ${d.what}: booking from ${dm(d.from)} — issued?\nReply: «issued», «cancelled» or «new date DD.MM».\n${MARK(row.id)}`;
   if (d.kind === 'repair_date') return `🔎 ${d.what}: in repair since ${dm(d.from)}. Until when?\nReply: «until DD.MM» or «ready» if it is already fixed.\n${MARK(row.id)}`;
+  if (d.kind === 'repair_ready') return `🔧 ${d.tag ? `@${d.tag.at} ` : ''}${d.what}: the repair job S-${d.jobId} was closed on ${dm(d.doneDay)}, but the vehicle is still marked «in repair». Is it ready for rent?\nReply: «ready» or a new date «until DD.MM».\n${MARK(row.id)}`;
   if (d.kind === 'repair_late') return `🔎 ${d.what}: repair was planned until ${dm(d.until)}. Is it ready?\nReply: «ready» or a new date «until DD.MM».\n${MARK(row.id)}`;
   if (d.kind === 'tax') {
     const dmy = `${dm(d.until)}.${String(d.until || '').slice(0, 4)}`;
@@ -393,9 +395,11 @@ export function ruleAnswer(kind, text, now = Date.now()) {
     if (RE.returned.test(s) && !RE.extended.test(s)) return { action: 'returned', date: null };
     return null;
   }
-  if (kind === 'repair_date' || kind === 'repair_late') {
+  if (kind === 'repair_date' || kind === 'repair_late' || kind === 'repair_ready') {
     // «until 20.12», «ready by 20.12» — ремонт до даты; «ready», «done» — ремонт закончен
     if (date && date >= todayIso(new Date(now))) return { action: 'until', date };
+    // «Готова?» — «yes» и есть ответ
+    if (kind === 'repair_ready' && RE.yes.test(s) && !/\b(but|not)\b|\bно\b|\bне\b/i.test(s)) return { action: 'done', date: null };
     if (RE.ready.test(s) && !/\bnot\s+(yet\s+)?(ready|done|finished|fixed)\b|не\s+готов/i.test(s)) return { action: 'done', date: null };
     return null;
   }
@@ -441,7 +445,7 @@ Today is ${todayIso(new Date(now))} (Bangkok). Classify the answer to the bot qu
     const date = /^\d{4}-\d{2}-\d{2}$/.test(r.date || '') ? r.date : null;
     if ((r.action === 'extended' || r.action === 'new_date' || r.action === 'until') && !date) return null;
     const allowed = { overdue: ['returned', 'extended'], notissued: ['issued', 'cancelled', 'new_date'], wsext: ['yes', 'no'],
-      repair_date: ['until', 'done'], repair_late: ['until', 'done'] }[kind] || [];
+      repair_date: ['until', 'done'], repair_late: ['until', 'done'], repair_ready: ['until', 'done'] }[kind] || [];
     return allowed.includes(r.action) ? { action: r.action, date } : null;
   } catch (err) {
     console.error('Analyst answer AI failed:', err.code || err.message);
@@ -684,6 +688,7 @@ async function oldCandidates(now) {
   if (!snap) return { list: [], snap: null };
   const { wsCompareOn, getWsSnapshot } = await import('./ws/sync.js');
   const { moneyReturnKey } = await import('./analystStatus.js');
+  const starts = repairStarts();
   const ws = wsCompareOn();
   const out = [];
   for (const car of snap.cars || []) {
@@ -723,6 +728,16 @@ async function oldCandidates(now) {
     }
     // Ремонт: дата прошла (с 12:00 следующего дня) — «готово?»; без даты (и в группе её нет) — «до какого числа?»
     const r = car.repair;
+    // Механик закрыл заявку на ремонт, а отметка «в ремонте» осталась — на следующий день в 12:00 спросить его
+    const job = r && car.vehicleId ? closedRepairJob(getVehicle(car.vehicleId), starts, now) : null;
+    const jobDay = job ? todayIso(new Date(Date.parse(job.at))) : null;
+    if (job && now >= nextDayNoon(jobDay)) {
+      const key = `repair_ready:${pk}:${job.jobId}`;
+      const was = q.byKey.get(key);
+      if (!was) out.push({ key, prio: 2, data: { ...base, kind: 'repair_ready', jobId: job.jobId, doneAt: job.at, doneDay: jobDay, mech: job.email, mechName: job.by } });
+      // Пока ждём ответ механика — о сроке ремонта отдельно не спрашиваем
+      if (!was || ['queued', 'asked'].includes(was.state)) continue;
+    }
     if (r?.late && r.until && now >= nextDayNoon(r.until)) {
       out.push({ key: `repair_late:${pk}:${r.until}`, prio: 3, data: { ...base, kind: 'repair_late', until: r.until } });
     } else if (r?.noDate && car.vehicleId) {
@@ -788,6 +803,17 @@ function wsRentEndOf(wsSnap, plate, now) {
   return Number.isFinite(end) ? end : null;
 }
 
+/** Номер закрытой заявки на ремонт, по которой техника всё ещё «в ремонте» */
+const closedJobOf = (d, now) => closedRepairJob(getVehicle(d.vehicleId), repairStarts(), now)?.jobId || null;
+
+/** Отметка @ сотрудника портала по почте (номер WhatsApp из «Доступов») */
+function tagOfEmail(email) {
+  const e = String(email || '').toLowerCase();
+  const s = e ? activeStaff().find((x) => String(x.email || '').toLowerCase() === e) : null;
+  const n = s ? String(s.whatsapp || '').split(/[,;/]+/)[0].replace(/\D/g, '') : '';
+  return n.length >= 8 ? { id: n, at: n } : null;
+}
+
 /** Дело ещё есть в снимке? (вопрос в очереди про решённое дело — не задаём) */
 function stillOpen(d, snap, now, docAskOpen = null) {
   if (d.kind === 'hyp') return q.hypState.get(Number(d.hypId) || 0)?.state === 'open';
@@ -799,6 +825,8 @@ function stillOpen(d, snap, now, docAskOpen = null) {
   if (d.kind === 'overdue') return Boolean(car.overdue) && car.until === d.until;
   if (d.kind === 'repair_late') return Boolean(car.repair?.late) && car.repair.until === d.until;
   if (d.kind === 'repair_date') return Boolean(car.repair?.noDate);
+  // Ремонт сняли или продлили после закрытия заявки — спрашивать нечего
+  if (d.kind === 'repair_ready') return Boolean(car.repair) && closedJobOf(d, now) === d.jobId;
   if (d.kind === 'notissued') {
     const cur = (car.segments || []).find((s) => Date.parse(s.from) <= now && now < Date.parse(s.to));
     return cur?.kind === 'reserve';
@@ -836,6 +864,12 @@ async function askOld(row, d0, now) {
     const text = oldText(row, d);
     return send(row, text, quoteOf(rep.id, rep.author, rep.text),
       { ...d, reportId: rep.id, tries: (d.tries || 0) + 1, asks: [...(d.asks || []), { at: new Date(now).toISOString(), text: text.replace(/\n\[portal[^\]]*\]$/, '') }] }, now);
+  }
+  // Заявку закрыл механик — вопрос ему, с отметкой @
+  if (d.kind === 'repair_ready') {
+    const tag = tagOfEmail(d.mech);
+    const dd = { ...d, tag };
+    return send(row, oldText(row, dd), null, dd, now, { mentions: tag ? [tag.id] : [] });
   }
   // Ремонт — ответом на последний отчёт «service» по машине (обычно механика), иначе отдельным сообщением
   if (d.kind === 'repair_date' || d.kind === 'repair_late') {
@@ -911,7 +945,7 @@ async function applyOld(row, d, ans, snap, who = null) {
     if (vehicle.repair !== 'in_repair') return 'done';
     const { applyStatusOption } = await import('./analystStatus.js');
     try {
-      const res = applyStatusOption({ act: 'end_service' }, { car, d: { vehicleId: vehicle.id, msgAt: d.answerAt || null }, by, note: `Repair finished · ${src}` });
+      const res = applyStatusOption({ act: 'end_service' }, { car, d: { vehicleId: vehicle.id, msgAt: d.doneAt || d.answerAt || null }, by, note: `Repair finished · ${src}` });
       if (!res) return 'no_vehicle';
       Object.assign(d, { eventId: res.eventId, endLogId: res.logId });
     } catch (err) {
@@ -1034,8 +1068,8 @@ async function oldAnswer(row, d, replies, snap, now) {
 /* ------------------------------------------------------------ Догадки: ответ, напоминания, проверка (решение 22.12) */
 
 // Заданный вопрос, дело которого решили без ответа в группе, — больше не напоминать (машинным — нужен снимок парка)
-const GONE_KINDS = new Set(['hyp', 'overdue', 'repair_late', 'repair_date', 'notissued', 'wsext', 'tax', 'regbook']);
-const CAR_KINDS = new Set(['overdue', 'repair_late', 'repair_date', 'notissued', 'wsext']);
+const GONE_KINDS = new Set(['hyp', 'overdue', 'repair_late', 'repair_date', 'repair_ready', 'notissued', 'wsext', 'tax', 'regbook']);
+const CAR_KINDS = new Set(['overdue', 'repair_late', 'repair_date', 'repair_ready', 'notissued', 'wsext']);
 
 // Догадки, у которых есть предупреждение в «Обзоре» (после внесения — проверить, ушло ли оно)
 const WARN_KINDS = new Set(['status', 'field', 'link', 'merge', 'fleet']);
@@ -1173,6 +1207,7 @@ export function pingDue(row, d, now) {
  */
 export function tagFor(row, d) {
   if (d.fin) return accountantTag();
+  if (d.kind === 'repair_ready') { const m = tagOfEmail(d.mech); if (m) return m; }
   const repId = row.fresh ? row.msg_id : d.reportId || d.msgId || d.msg || null;
   const rep = repId ? q.report.get(repId) : null;
   const own = rep && !String(rep.text || '').includes('[portal ') ? tagOf(rep.author) : null;
@@ -1184,10 +1219,7 @@ export function tagFor(row, d) {
     const tg = r ? tagOf(r.author) : null;
     if (tg) return tg;
   }
-  const email = String(q.lastEvent.get(pk)?.by_email || '').toLowerCase();
-  const s = email ? activeStaff().find((x) => String(x.email || '').toLowerCase() === email) : null;
-  const n = s ? String(s.whatsapp || '').split(/[,;/]+/)[0].replace(/\D/g, '') : '';
-  return n.length >= 8 ? { id: n, at: n } : null;
+  return tagOfEmail(q.lastEvent.get(pk)?.by_email);
 }
 
 /** Напоминание ответом на свой вопрос, с отметкой @ (считается в перерыв 2 часа, как новый вопрос) */
@@ -1343,6 +1375,7 @@ const PORTAL_ACTIONS = {
   regbook: ['none'],
   repair_date: ['until', 'done'],
   repair_late: ['until', 'done'],
+  repair_ready: ['until', 'done'],
   noplate: ['plate'],
   msg: ['text']
 };
@@ -1626,6 +1659,7 @@ export function hypQuestionText(h) {
     const r = d.rental || {};
     return `${carEn(r)} rental ${dm(r.fromDay)}–${dm(r.toDay)}: contract ${thbEn(d.contract)}, group report ${thbEn(d.group)}, portal ${thbEn(d.received)}, accountant ${thbEn(d.acc)}. Which sum is right?`;
   }
+  if (h.kind === 'cash' && d.mode === 'repair_cost') return `${carEn(d)} was in repair ${dm(d.from)}–${dm(d.to)}, no repair cost found. Were there any costs?`;
   // Карточки «Парка» против Автопроката (решение 22.12: 7920 Forza — «она ещё у нас?»)
   if (h.kind === 'fleet' && d.mode === 'nows') return `${carEn(d)} is not in Avtoprokat. Is it still ours?`;
   if (h.kind === 'fleet' && d.mode === 'nosheet') return `Avtoprokat has ${d.model || 'a vehicle'}${d.plate ? ` #${d.plate}` : ' without a plate'}, but the portal has no such card. Is it ours?`;
@@ -1717,7 +1751,7 @@ function questionRow(r) {
   const rep = (r.fresh || d.kind === 'noplate') && r.msg_id ? q.report.get(r.msg_id) : null;
   return { id: r.id, at: r.asked_at || r.at, plate: r.plate || '', text: String(r.question || '').replace(/\n?\[portal[^\]]*\]\s*$/, '').replace(/\n/g, ' '),
     state: r.state, answer: r.answer || '', tries: d.tries || 0, task: d.task || null,
-    kind, what: d.what || null, missing: d.missing || [], until: d.until || null, from: d.from || null, to: d.to || null,
+    kind, what: d.what || null, missing: d.missing || [], until: d.until || null, doneDay: d.doneDay || null, jobId: d.jobId || null, from: d.from || null, to: d.to || null,
     wsUntil: d.wsUntil || null, portalUntil: d.portalUntil || null, hypId: d.hypId || null, vehicleId: d.vehicleId || null,
     msgId: r.fresh ? r.msg_id : d.reportId || d.msgId || d.msg || null, result: d.result || null,
     opts: d.opts || null, fin: Boolean(d.fin), pings: d.pings || 0, noAnswer: Boolean(d.noAnswer), picked: d.picked || null, verified: d.verified || null,

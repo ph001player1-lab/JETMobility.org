@@ -117,6 +117,9 @@ export function paramsOf(kind, d = {}) {
     const days = d.from ? [String(d.from).slice(0, 10), String(d.to || d.from).slice(0, 10)] : null;
     return { plate: d.plate || '', msg, docs: [], days };
   }
+  if (kind === 'cash' && d.mode === 'repair_cost') {
+    return { plate: d.plate || '', msg: '', docs: [], acc: d.from ? { from: d.from, to: addDay(d.to, 3), kind: 'expense' } : null, days: d.from ? [d.from, d.to] : null };
+  }
   if (kind === 'cash') {
     return { plate: d.plate || '', msg: d.messageId ? String(d.messageId) : '', docs: [],
       acc: d.day ? { from: addDay(d.day, -1), to: addDay(d.day, 1), kind: d.dir === 'in' ? 'income' : 'expense' } : null, days: d.day ? [d.day, d.day] : null };
@@ -173,6 +176,9 @@ export function optionsOf(h) {
     return [{ key: 'fix', pct: d.aiConf, label: `the AI version is right: ${recEn(d.fix)}` },
       { key: 'keep', label: `the Observer record is right: ${recEn(d.record)}` }];
   }
+  if (h.kind === 'cash' && d.mode === 'repair_cost') {
+    return [{ key: 'yes', label: 'there were repair costs — enter the expense' }, { key: 'no', label: 'the repair had no costs' }];
+  }
   if (h.kind === 'cash') {
     return [{ key: 'yes', pct: d.aiConf, label: `enter it in Finances: ${actEn(d)}` },
       { key: 'no', label: 'do not enter it (already entered, not company money or misread)' }];
@@ -200,6 +206,7 @@ function actEn(d) {
   return {
     repair_until: `${car} in repair until ${d.until}`,
     repair_done: `${car} repair finished`,
+    repair_cost: `${car} was in repair ${d.from || ''}–${d.to || ''}, no repair cost found`,
     service_book: `${car} service book: ${(d.works || []).join(', ') || '—'}${d.km ? `, ${d.km} km` : ''}${d.nextKm ? `, next at ${d.nextKm} km` : ''}`,
     breakdown: `${car} broke down at a client: task to a manager (replace the vehicle), then a repair job for the mechanic`,
     delivery: `delivery task for a courier ${d.when || ''}${d.amount ? `, collect ${d.amount} ${d.currency || 'THB'}` : ''}`,

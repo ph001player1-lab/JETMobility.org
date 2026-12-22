@@ -210,6 +210,20 @@ function autoClose(row, stage, code, now) {
 }
 
 /**
+ * «Отменить» снятие ремонта: заявка на ремонт этой техники, которая закрылась сама вместе с ним (не раньше since), —
+ * снова в работе, с тем же описанием и механиком. Иначе вместо неё появилась бы пустая новая
+ */
+export function reopenRepairJob(vehicleId, since, staff, now = Date.now()) {
+  const row = db.raw.prepare(`SELECT * FROM service_jobs WHERE kind = 'repair' AND vehicle_id = ? AND stage = 'done' AND stage_by IS NULL
+    AND stage_at >= ? ORDER BY id DESC LIMIT 1`).get(Number(vehicleId) || 0, since);
+  if (!row || q().open.all().some((r) => r.kind === 'repair' && r.vehicle_id === row.vehicle_id)) return false;
+  const at = nowIso(now);
+  q().stage.run('work', at, nameOf(staff), at, row.id);
+  q().note.run(row.id, at, staff.email, nameOf(staff), 'stage_work', null);
+  return true;
+}
+
+/**
  * Ремонт удалил админ (поставили по ошибке): авто-заявки «Ремонт» по этой технике снять («не нужна»).
  * Заявки, которые поставили люди, не трогаем
  */

@@ -16,11 +16,13 @@
  *  - exp_text    — в описании госномер (4+ цифр; 3 цифры — вместе с моделью): 97; модель одной машины — 91;
  *  - exp_acc     — у бухгалтера в тот же день (±1) расход с госномером и той же суммой: 96;
  *  - exp_ledger  — Счетовод нашёл в рабочей группе тот же расход (сумма, день ±1) с госномером: 93;
- *  - exp_service — машина в тот день в работе сервиса (ремонт, запчасти): 80, с моделью в тексте — 92.
+ *  - exp_service — машина в тот день в работе сервиса (ремонт, запчасти): 80, с моделью в тексте — 92;
+ *                  ремонт закончился раньше больше чем на сутки (но не больше 3 дней) — 70 и 80.
  *  Варианты ответа — машины с процентами и «Общий расход (без машины)».
  * 3. money_check — аренда закончилась (1–20 дней назад): договор, отчёт группы, записано в портале и
  *  у бухгалтера расходятся — всегда вопрос «Что верно?». Ответ (кроме «Всё верно») — задача финансисту
  *  со всеми цифрами: исправить остальное. Суммы Аналитик сам не меняет никогда.
+ * 5. repair_cost — ремонт закончился больше 3 дней назад, а затрат нет — один вопрос бухгалтеру (repairCosts.js).
  * Проверка после конца аренды (раз в час): привязку денег подтвердил бухгалтер (строка машины с этой суммой)
  *  — подтвердилась; аренда оплачена и без этих денег — Аналитик отвязывает, пишет в журнал и спрашивает,
  *  к какой аренде они; через 14 дней без возражений — подтвердилась. Расход: у бухгалтера та же сумма у этой
@@ -47,6 +49,8 @@ import { listVehicles, getVehicle } from './fleetStore.js';
 import { invalidateFleet } from './fleet.js';
 import { isSold } from './sold.js';
 import { nearTwins, twinMap, linkTwin, splitTwin, clearTwin, twinDecision } from './moneyTwins.js';
+import { repairSpans, repairsEnded } from './deals.js';
+import { repairCostQuestions, COST_AFTER_DAYS } from './repairCosts.js';
 
 const BACK_DAYS = 40;                 // деньги и расходы — за 40 дней
 const CHECK_FROM_DAYS = 1;            // сверка аренды — через день после возврата (успеет отчёт бухгалтера)
@@ -58,7 +62,7 @@ export const CAR_CATEGORIES = new Set(['fuel', 'repair', 'wash', 'insurance', 't
 export const MONEY_RULES = {
   pay_acc: 96, pay_name: 94, pay_amount: 92,
   exp_text: 97, exp_acc: 96, exp_ledger: 93, exp_service: 85,
-  money_check: 60,
+  money_check: 60, repair_cost: 60,
   twin_cur: 96, twin_sum: 93, twin_near: 92, twin_close: 85, twin_far: 75
 };
 export const MONEY_KINDS = new Set(['pay', 'expense', 'money', 'twin']);
@@ -277,6 +281,14 @@ const expText = (e) => [e.vendor, e.note].filter(Boolean).join(' ');
 export const expenseView = (e) => ({ id: e.id, date: e.date, thb: round(e.thb), category: e.category, text: expText(e).slice(0, 160),
   who: e.by_name || '', method: e.method || null });
 
+/** День, когда ремонт закончился: заявка закрыта или машину сняли с ремонта — что раньше; null — ещё идёт */
+function repairEndDay(j, v) {
+  const from = Date.parse(j.created_at);
+  const span = repairSpans(v.id).find((s) => s.end !== null && s.end >= from && s.start <= Date.parse(j.stage === 'done' ? j.stage_at : new Date().toISOString()));
+  const ends = [j.stage === 'done' ? bangkokDay(Date.parse(j.stage_at)) : null, span ? bangkokDay(span.end) : null].filter(Boolean).sort();
+  return ends[0] || null;
+}
+
 /** Машины-кандидаты для расхода (лучшие сверху) */
 function expenseCandidates(e, cars, acc, ledger, jobs) {
   const text = expText(e);
@@ -320,10 +332,14 @@ function expenseCandidates(e, cars, acc, ledger, jobs) {
   if (['repair', 'vehicles'].includes(e.category)) {
     for (const j of jobs) {
       const start = bangkokDay(Date.parse(j.created_at));
-      const end = j.stage === 'done' ? bangkokDay(Date.parse(j.stage_at)) : '9999-12-31';
-      if (e.date < start || e.date > end) continue;
       const v = cars.find((c) => c.id === j.vehicle_id) || cars.find((c) => samePlate(c.plate, j.plate));
-      if (v) add(v, byModel.some((m) => m.id === v.id) ? 92 : 80, 'exp_service', 'service');
+      if (!v || e.date < start) continue;
+      const end = repairEndDay(j, v);
+      const late = end ? dayDiff(e.date, end) : 0;
+      if (late > COST_AFTER_DAYS) continue;
+      // Ремонт закончился раньше расхода больше чем на сутки — вариант менее вероятный
+      const conf = byModel.some((m) => m.id === v.id) ? 92 : 80;
+      add(v, late > 1 ? conf - (conf === 92 ? 12 : 10) : conf, 'exp_service', 'service');
     }
   }
   return [...byCar.values()].map((x) => ({ ...x, conf: x.n >= 2 ? Math.min(98, x.conf + 2) : x.conf }))
@@ -424,6 +440,8 @@ export async function moneyProposals(now, props, hyps, ctx = {}) {
     if (c.conf >= 90) props.push({ key, rule: c.rule, kind: 'twin', target, confidence: c.conf, data });
     else push({ hyp: { key, rule: c.rule, kind: 'twin', target, confidence: Math.min(c.conf, 80), data } });
   }
+  // 5. Ремонт закончился, а затрат за него нет — один вопрос бухгалтеру «были ли затраты?»
+  if (room > 0) hyps.push(...repairCostQuestions(repairsEnded(now - 20 * DAY_MS, now, now), now));
   // Вопрос «не сходится», а теперь сходится (или цифры другие) — убрать; пара уже склеена или разделена — тоже
   for (const key of ctx.openKeys || []) if ((key.startsWith('money:') || key.startsWith('twin:')) && !live.has(key)) ctx.gone?.(key);
 }

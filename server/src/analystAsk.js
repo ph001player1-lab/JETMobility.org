@@ -238,6 +238,9 @@ export function accQuestionThai(h) {
     const p = (d.portals || [])[0] || {};
     return `${g.plate ? `#${g.plate}` : ''} วันที่ ${dm(g.day || p.day)}: เงิน ${thb(p.thb)} บาท ในพอร์ทัล และ ${thb(g.total)} บาท ในรายงานกลุ่มงาน — เป็นเงินก้อนเดียวกันไหมคะ?`.trim();
   }
+  if (h.kind === 'cash' && d.mode === 'repair_cost') {
+    return `ซ่อมรถ ${car(d)} วันที่ ${dm(d.from)}–${dm(d.to)} เสร็จแล้ว แต่ไม่พบค่าใช้จ่ายในการซ่อม: มีค่าซ่อมหรือค่าอะไหล่ไหมคะ?`;
+  }
   if (h.kind === 'cash') {
     const what = d.dir === 'in' ? 'รายรับ' : 'รายจ่าย';
     return `ข้อความในกลุ่มงาน: ${what} ${thb(d.amount)} ${d.currency || 'THB'}${d.category ? ` (${d.category})` : ''}${d.plate ? ` #${d.plate}` : ''} วันที่ ${dm(d.day)} — ต้องลงในระบบไหมคะ?`;
@@ -264,6 +267,7 @@ export function accOptionsThai(h, opts) {
       return { ...o, label: `${src[o.key] || o.key} ${thb(d[o.key === 'portal' ? 'received' : o.key])} บาท ถูกต้อง` };
     }
     if (h.kind === 'twin') return { ...o, label: o.key === 'same' ? 'เงินก้อนเดียวกัน (นับครั้งเดียว)' : 'คนละก้อน (นับทั้งสอง)' };
+    if (h.kind === 'cash' && d.mode === 'repair_cost') return { ...o, label: o.key === 'yes' ? 'มีค่าใช้จ่าย' : 'ไม่มีค่าใช้จ่าย' };
     if (h.kind === 'cash') return { ...o, label: o.key === 'yes' ? 'ยังไม่ได้ลง ต้องลงในระบบ' : 'ไม่ต้องลง (ลงแล้ว / ไม่ใช่เงินบริษัท / อ่านผิด)' };
     return o;
   });

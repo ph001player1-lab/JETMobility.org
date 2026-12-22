@@ -137,12 +137,28 @@ const SERVICE_DONE = [
   /\b(repair|service|maintenance|fixing|work)s?\b[^.\n]{0,40}\b(completed?|done|finished|over)\b/,
   /\b(completed?|done|finished)\b[^.\n]{0,20}\b(repair|service|maintenance)\b/,
   /\bready\s+(for|to)\s+(rent|rental|use|go|pick ?up|issue|delivery)\b/,
-  /\b(is|are|now|all)\s+(fixed|repaired)\b|^\s*(fixed|repaired)\b/,
+  /\b(is|are|now|all|has|have|had|was|were|been|got)\s+(been\s+)?(fixed|repaired)\b|^\s*(fixed|repaired)\b/,
+  // «Honda 7387 repaired», «#1891 fixed.» — фраза этим кончается
+  /\b(fixed|repaired)\b\s*(?:[.!)✅]|👍)*\s*(\n|$)/,
+  // «1891 ready», «ready #1891» — только номер и слово, без «к какому дню»
+  /(#\d{2,5}\s*[-–—:,.]*\s*|\b\d{3,5}[ \t]*[-–—:,.]*[ \t]*)((is|are|now|all)\s+)*ready\s*(?:[.!)✅]|👍)*\s*(\n|$)/,
+  /(^|\n)\s*ready\s*[-–—:,.]*\s*[^\d\n]{0,30}#?\d{3,5}\s*(?:[.!)✅]|👍)*\s*(\n|$)/,
   /\bback\s+from\s+(the\s+)?(service|repair|garage|workshop)\b/,
   /ремонт[^.\n]{0,30}(законч|заверш|готов|сделан)|(законч|заверш)[а-я]*\s+ремонт/,
   /готов[аоы]?\s+к\s+(аренде|выдаче|работе)|почин(или|ил|ена|ен)(?![а-яё])|отремонтирован/
 ];
-const NOT_DONE = /n[’']t\b|\b(not|never|still|yet|will|would|going to|need|needs|waiting|wait|until|tomorrow|after|when|if|maybe|soon|later|cannot|can't|isn't|won't)\b|(^|[^а-яё])не(?![а-яё])|ещ[её]|пока|будет|завтра|нужн|жд[её]м|после|когда|если/;
+// «Вернулась в офис» — тоже «из ремонта» (техника в портале «в ремонте»). Не считаем: едет в офис («back to office»),
+// приехала с поломкой или на ремонт, вернулся клиент
+const BACK_HOME = /\bback\s+(in|at)\s+(the\s+|our\s+)?(office|parking|base)\b/;
+const BACK_BROKEN = /damag|broke|scratch|crack|crash|accident|problem|nois|\btow|leak|puncture|\bflat\b|\bbad\b|\bgarage\b|\bcheck|\bfor\s+(the\s+)?(repair|service|fix|maintenance)|\b(client|customer|driver)\b|\bi\s*['’]?a?m\b/;
+// Ошибочное «нет» дешевле ошибочного «да»: по «нет» Аналитик спросит, по «да» — снимет ремонт сам
+const NOT_DONE = new RegExp([
+  /\?|\b(must|should|can|could|to|get|getting|being)\s+(be\s+|it\s+|them\s+)?(being\s+)?(fixed|repaired)\b|\bis\s+been\b|n['’]t\b/,
+  /\b(not|never|no\s+ready|still|yet|will|would|going to|need|needs|waiting|wait|until|tomorrow|after|when|if|maybe|soon|later|cannot)\b/,
+  /\b(cant|wont|dont|isnt|didnt|doesnt|hasnt|havent)\b/,
+  /\b(almost|nearly|partially|partly|half|next|but|same|before|who|in\s+progress|evening|tonight|please|prepare|make)\b|\d\s*%|\bby\s+\d/,
+  /(^|[^а-яё])не(?![а-яё])|ещ[её]|пока|будет|завтра|нужн|жд[её]м|после|когда|если|почти|частично|(^|[^а-яё])но(?![а-яё])/
+].map((r) => r.source).join('|'));
 
 /**
  * Сообщение говорит, что ремонт закончен и техника готова (без «ещё не», «будет», «нужно»).
@@ -151,8 +167,56 @@ const NOT_DONE = /n[’']t\b|\b(not|never|still|yet|will|would|going to|need|nee
 export function serviceDoneOf(text) {
   const body = clean(text).toLowerCase();
   if (!body || body.length > 600) return false;
-  if (!SERVICE_DONE.some((re) => re.test(body))) return false;
+  if (!SERVICE_DONE.some((re) => re.test(body)) && !(BACK_HOME.test(body) && !BACK_BROKEN.test(body))) return false;
   return !NOT_DONE.test(body);
+}
+
+// Объём двигателя — не госномер («Forza 350 repaired»); остальные три цифры без # — госномер («Forza 891»)
+const ENGINE_CC = new Set(['110', '115', '125', '150', '155', '160', '180', '200', '250', '300', '350', '400', '500', '530', '560', '650', '700', '750', '800', '900']);
+/** Госномера в куске сообщения; деньги, километры и объём двигателя — не номера */
+function platesIn(part, key) {
+  const out = [];
+  for (const m of part.matchAll(/(?:^|[^\d.,:/-])(#\s?)?(\d{2,5})(?![\d.,:/-]*\d)(?!\s*(?:thb|baht|฿|b\b|rub|usd|km|cc|k\b|%))/gi)) {
+    if (m[1] || m[2] === key || m[2].length > 3 || (m[2].length === 3 && !ENGINE_CC.has(m[2]))) out.push(m[2]);
+  }
+  return out;
+}
+// В куске что-то сказано о машине («in garage», «repaired»), а не только номер и модель
+const SAYS = /\b(in|at|to|is|are|on|for|was|has|have|will|with|not|still|need|needs|back|garage|workshop|office|repair|repaired|service|fixed|fixing|ready|done|finished|completed?|over|wait|waiting|client|took|broken?|damaged?|now)\b|[а-яё]{3,}/;
+
+/**
+ * То же об одной машине: в сообщении несколько номеров («1891 repaired / 7387 in garage», «#7387 in garage, 1891
+ * repaired») — читаем только сказанное о ней. Заголовок без номера («Ready for rent:») — ко всем номерам под ним,
+ * список номеров («#1891, #7387 repaired») — тоже
+ */
+export function serviceDoneFor(text, plate) {
+  const key = String(plate || '').replace(/\D/g, '');
+  const body = clean(text).toLowerCase();
+  const all = new Set(platesIn(body, key));
+  if (!key || all.size < 2) return serviceDoneOf(text);
+  if (!all.has(key)) return false;
+  const head = [];
+  const blocks = [];
+  let sep = '\n';
+  // Запятая внутри числа («7,000») — не разделитель
+  for (const part of body.split(/(\n|;|,(?!\d{3}(?!\d))|\s(?:and|и)\s|&)/)) {
+    if (/^(\n|;|,|&|\s(and|и)\s)$/.test(part)) { if (sep !== '\n') sep = part; continue; }
+    if (!part.trim()) continue;
+    const plates = platesIn(part, key);
+    const says = SAYS.test(part);
+    const last = blocks.at(-1);
+    if (!plates.length) {
+      if (last) { last.text += `${sep}${part}`; last.says ||= says; } else head.push(part);
+    } else if (last && !last.says && (!says || sep !== '\n')) {
+      last.plates.push(...plates); last.text += `${sep}${part}`; last.says = says;
+    } else blocks.push({ plates, text: part, says });
+    sep = '';
+  }
+  const top = head.join('\n');
+  if (NOT_DONE.test(top)) return false;
+  const mine = blocks.filter((b) => b.plates.includes(key));
+  const said = mine.filter((b) => b.says);
+  return said.length ? said.every((b) => serviceDoneOf(b.text)) : serviceDoneOf(`${top}\n${mine.map((b) => b.text).join('\n')}`);
 }
 
 /**

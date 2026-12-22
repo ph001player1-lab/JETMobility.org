@@ -49,8 +49,9 @@ import { listVehicles, fillVehicleField, clearFilledField, getVehicle } from './
 import { isSold } from './sold.js';
 import { tail9 } from './agentClients.js';
 import * as ws from './ws/api.js';
-import { STATUS_RULES, statusRuleProposals, statusOptions, statusView, optionOf, bestKey, applyStatusOption, undoEndService, undoRentUntil, statusRuleValid, MONEY_MODES } from './analystStatus.js';
+import { STATUS_RULES, statusRuleProposals, statusOptions, statusView, optionOf, bestKey, applyStatusOption, undoEndService, undoRentUntil, statusRuleValid, doneMsgApplied, MONEY_MODES } from './analystStatus.js';
 import { isBookingMode, undoBooking } from './analystBookings.js';
+import { repairCostOpen } from './repairCosts.js';
 import { MONEY_RULES, MONEY_KINDS, FIN_KINDS, isAccountant, mayAnswerKind, moneyProposals, moneyStillValid, moneyApply, moneyUndo, MONEY_ANSWERS, moneyDecide, moneyVerdict, moneyWhat } from './analystMoney.js';
 import { DOC_RULES, docProposals, renewalValid, writeDoc, undoDoc } from './analystDocs.js';
 import { PHOTO_RULES } from './analystPhotoRules.js';
@@ -81,6 +82,14 @@ function moneyReason(d) {
   const r = d.refund;
   const when = r?.at ? ` ${String(r.at).slice(8, 10)}.${String(r.at).slice(5, 7)}` : '';
   return `deposit returned${when}${r ? ` (${r.amount} ${String(r.currency || '').toLowerCase()})` : ''}, no return report in the group — found by the Analyst`;
+}
+
+/** Почему снят ремонт — заметка к «свободна» в карточке машины */
+function repairNote(d) {
+  const said = d.text ? `в рабочей группе «${String(d.text).slice(0, 120)}»` : '';
+  if (d.why !== 'rent') return `🔎 Аналитик: ${said || 'ремонт закончен'}`;
+  const end = d.endSrc === 'group' ? said : d.endSrc === 'job' ? `заявку на ремонт S-${d.jobId} закрыл ${d.jobBy}` : 'конец ремонта — день перед выдачей';
+  return `🔎 Аналитик: ремонт закончен — машину выдали клиенту, аренда оплачена; ${end}`;
 }
 const SCAN_BACK_MS = 14 * DAY_MS;
 const WAIT_MIN = 180;                 // рабочих минут расхождения с Автопрокатом до «Верно: портал»
@@ -469,6 +478,7 @@ function stillValid(p, snap) {
   if (p.kind === 'obs') return obsStillValid(p.data);
   if (p.kind === 'act') return actStillValid(p.data, snap);
   // Деньги из сообщения: пока такой суммы нет в «Финансах»
+  if (p.kind === 'cash' && p.data.mode === 'repair_cost') return repairCostOpen(p.data, getVehicle(p.data.vehicleId));
   if (p.kind === 'cash') return !cashExists(p.data);
   if (p.kind === 'merge') {
     const open = new Set(openRequests().map((r) => r.id));
@@ -530,9 +540,10 @@ async function apply(p, snap) {
   }
   if (p.kind === 'status' && d.mode === 'service_done') {
     const car = snap?.cars.find((x) => plateKey(x.plate) === plateKey(d.plate)) || null;
-    const done = applyStatusOption({ act: 'end_service' }, { car, d, by: BY, note: `🔎 Аналитик: в рабочей группе «${String(d.text || '').slice(0, 120)}»` });
+    const done = applyStatusOption({ act: 'end_service' }, { car, d, by: BY, note: repairNote(d) });
     if (!done) return false;
     Object.assign(d, done);
+    invalidateFleet();
     return true;
   }
   if (p.kind === 'status') {
@@ -754,7 +765,7 @@ function tidyHypotheses(snap) {
     if (h.kind === 'link') {
       valid = !allLinks().some((l) => l.ref === h.data.c.ref && l.state === 'linked')
         && openRequests().some((r) => h.data.requests.some((x) => x.id === r.id));
-    } else valid = stillValid(h, snap);
+    } else valid = stillValid(h, snap) && !(h.kind === 'obs' && doneMsgApplied(h.data));
     if (!valid) {
       q.gone.run(nowIso(), h.id);
       if (h.kind === 'obs') obsGone(h.data);
@@ -820,7 +831,8 @@ export async function scanAnalyst(now = Date.now()) {
         continue;
       }
       // В: статус сам меняет, только если ИИ согласен (ИИ выключен — по правилам). Не согласен — вопрос с обоими ответами
-      if (p.kind === 'status') {
+      // Выдали клиенту и получили деньги — это факт, а не прочитанное сообщение: мнение ИИ не нужно
+      if (p.kind === 'status' && p.data.why !== 'rent') {
         const { aiSecondOpinion } = await import('./analystReason.js');
         // Один вопрос ИИ на одно предложение за 6 часов (не сделалось — не спрашиваем ИИ каждые 5 минут)
         const seen = aiSeen.get(p.key);
@@ -1029,10 +1041,10 @@ export function analystProblems(tx) {
     const what = row.kind === 'link' ? [d.c?.model, d.c?.plate ? `#${d.c.plate}` : '', d.c?.name].filter(Boolean).join(' · ')
       : row.kind === 'merge' ? d.requests?.map((r) => `#${r.id}`).join(', ')
         : MONEY_KINDS.has(row.kind) ? moneyWhat(row.kind, d)
-          : row.kind === 'cash' ? [`${d.amount} ${d.currency === 'THB' || !d.currency ? '฿' : d.currency}`, d.plate ? `#${d.plate}` : ''].filter(Boolean).join(' · ')
+          : row.kind === 'cash' && d.mode !== 'repair_cost' ? [`${d.amount} ${d.currency === 'THB' || !d.currency ? '฿' : d.currency}`, d.plate ? `#${d.plate}` : ''].filter(Boolean).join(' · ')
             : [d.model, d.plate].filter(Boolean).join(' · ');
     // Действие по сообщению: свой заголовок у «какой агент?» и «ремонт задевает бронь»
-    const key = row.kind === 'act' && ['agent', 'repair_overlap'].includes(d.mode) ? `analystHyp.act_${d.mode}` : `analystHyp.${row.kind}`;
+    const key = (row.kind === 'act' && ['agent', 'repair_overlap'].includes(d.mode)) || d.mode === 'repair_cost' ? `analystHyp.${row.kind}_${d.mode}` : `analystHyp.${row.kind}`;
     out.push({ dept: 'it', group: 'analyst', code: 'analyst_hyp', hyp: row.id, level: 'warning', target,
       title: tx.t(key, { what: what || '—' }), detail: tx.t('analystHyp.detail') });
   }

@@ -282,7 +282,7 @@
     /** Что Аналитик сделал или предлагает — одной строкой */
     function actionText(kind, d) {
       if (kind === 'link') return t('an.do.link', { what: cLine(d.c || {}), req: d.requestId ? reqLine(d.request || { id: d.requestId }) : '' });
-      if (kind === 'status' && d.mode === 'service_done') return t('an.do.serviceDone', { car: car(d), at: atText(d.msgAt) });
+      if (kind === 'status' && d.mode === 'service_done') return t(d.why === 'rent' ? 'an.do.serviceDoneRent' : 'an.do.serviceDone', { car: car(d), at: atText(d.msgAt), rent: atText(d.rent?.from) });
       if (kind === 'status' && d.mode === 'booking_dates') {
         if (d.cancelled) return t('an.do.bookCancel', { car: car(d), x: dates(bkDay(d.portalFrom), bkDay(d.portalTo)) });
         return d.moved ? t('an.do.bookMove', { car: car(d), was: dates(bkDay(d.portalFrom), bkDay(d.portalTo)), x: dates(bkDay(d.moved.from), bkDay(d.moved.to)) })
@@ -334,6 +334,7 @@
     const works = (list) => (list || []).map((w) => tOr(`cr.w.${w}`, w)).join(', ');
     /** Действие по сообщению группы или деньги — словами */
     function actText(kind, d) {
+      if (d.mode === 'repair_cost') return t('an.act.repair_cost', { car: car(d) || '—', from: day(d.from), to: day(d.to) });
       if (kind === 'cash') {
         return t(d.dir === 'in' ? 'an.do.cashIn' : 'an.do.cashOut', { sum: money(d.amount, d.currency), cat: catName(d.category), car: car(d) || '—', day: day(d.day) });
       }
@@ -372,6 +373,9 @@
       }
       if (kind === 'wsimport' || kind === 'bookans') {
         return { plate: d.plate || '', msg: '', docs: '', cal: Boolean(d.plate), days: d.from ? [String(d.from).slice(0, 10), String(d.to || d.from).slice(0, 10)] : null };
+      }
+      if (kind === 'cash' && d.mode === 'repair_cost') {
+        return { plate: d.plate || '', msg: '', docs: '', cal: Boolean(d.plate), days: d.from ? [d.from, d.to] : null, acc: d.from ? { from: d.from, to: addDay(d.to, 3), kind: 'expense' } : null };
       }
       if (kind === 'cash') {
         return { plate: d.plate || '', msg: d.messageId ? String(d.messageId) : '', docs: '', cal: false,
@@ -740,7 +744,7 @@
       if (d.rental?.plate) return car(d.rental);
       if (d.pay) return thb(d.pay.thb);
       if (d.expense) return thb(d.expense.thb);
-      if (kind === 'cash') return money(d.amount, d.currency);
+      if (kind === 'cash') return d.mode === 'repair_cost' ? car(d) : money(d.amount, d.currency);
       if (kind === 'merge') return d.name || '';
       if (kind === 'fleet') return d.model || '';
       return '';
@@ -894,6 +898,7 @@
               : x.kind === 'noplate' ? t('an.q.ctx.noplate', { d: `${dShort(x.from)}–${dShort(x.to || x.from)}` })
               : x.kind === 'repair_date' ? t('an.q.ctx.repairDate', { d: dShort(x.from) })
                 : x.kind === 'repair_late' ? t('an.q.ctx.repairLate', { d: dShort(x.until) })
+                  : x.kind === 'repair_ready' ? t('an.q.ctx.repairReady', { d: dShort(x.doneDay), n: `S-${x.jobId}` })
                   : x.kind === 'msg' ? t('an.q.ctx.msg') : '';
       const rep = x.report ? `<div class="an-q__rep">
           <p class="an-ev__h">📝 ${esc(t('an.q.report'))}${x.report.by ? ` · ${esc(x.report.by)}` : ''} · ${esc(when(x.report.at))}</p>
@@ -945,7 +950,7 @@
           <p class="muted jr-small">${esc(t('an.q.issuedHint'))}</p>`;
       } else if (x.kind === 'wsext') {
         body = `<div class="an-q__row">${b('yes', `🟧 ${t('an.q.wsYes')}`)}${b('no', `🟦 ${t('an.q.wsNo')}`)}</div>`;
-      } else if (x.kind === 'repair_date' || x.kind === 'repair_late') {
+      } else if (x.kind === 'repair_date' || x.kind === 'repair_late' || x.kind === 'repair_ready') {
         body = `<div class="an-q__row">${date(t('an.q.repairUntil'))}${b('until', `📅 ${t('an.q.repairUntil')}`, 'date', 'btn btn--small btn--primary')}${b('done', `✅ ${t('an.q.repairDone')}`)}</div>`;
       } else if (x.kind === 'tax') {
         body = `<div class="an-q__row">${date(t('an.q.taxNew'))}${b('date', `📅 ${t('an.q.taxNew')}`, 'date', 'btn btn--small btn--primary')}${b('not_yet', `⏳ ${t('an.q.notYet')}`)}</div>`;
@@ -1129,7 +1134,11 @@
         opts = [['same', t('an.q.twinSame'), true], ['apart', t('an.q.twinApart'), false]];
         sums = twinBlock(x);
       }
-      if (h.kind === 'cash') {
+      if (h.kind === 'cash' && x.mode === 'repair_cost') {
+        // Ремонт закончился, расхода нет: «Были» — окно «＋ Операция» с этой машиной, «Не было» — в карточке ремонта «без затрат»
+        q = t('an.q.repairCost', { car: car(x) || '—', from: day(x.from), to: day(x.to) });
+        opts = [['yes', t('an.q.repairCostYes'), false], ['no', t('an.q.repairCostNo'), false]];
+      } else if (h.kind === 'cash') {
         q = t('an.q.cash', { at: when(x.ts) });
         opts = [['yes', t('an.q.cashYes', { x: actText('cash', x) }), true], ['no', t('an.q.cashNo'), false]];
         sums = msgBlock(x);
@@ -1177,6 +1186,7 @@
         return t(`an.chg.fl.${key}`, { car: plateCar(x), model: x.card?.clientModel || x.model || '', plate: x.newPlate ? `#${x.newPlate}` : '' });
       }
       if (h.kind === 'obs') return pick === 'keep' ? t('an.chg.obsKeep') : t('an.chg.obs', { rec: recText(x.fix) });
+      if (x.mode === 'repair_cost') return t(pick === 'no' ? 'an.chg.repairCostNo' : 'an.chg.repairCost');
       if (h.kind === 'cash') return nothing ? t('an.chg.cashNo') : t('an.chg.cash');
       if (h.kind === 'twin') return pick === 'apart' ? t('an.chg.twinApart') : t('an.chg.twinSame', twinVars(x));
       if (h.kind === 'act') {
@@ -1357,6 +1367,7 @@
       }
       if (h.kind === 'fleet') return `${plateCar(x)}: ${fleetOpt(x, a)}`;
       if (h.kind === 'obs') return a === 'keep' ? t('an.q.obsKeep', { rec: recText(x.record) }) : t('an.q.obsFix', { rec: recText(x.fix) });
+      if (x.mode === 'repair_cost') return `${car(x)}: ${t(a === 'yes' ? 'an.q.repairCostYes' : 'an.q.repairCostNo')}`;
       if (h.kind === 'cash') return a === 'yes' ? t('an.q.cashDone', { x: actText('cash', x) }) : t('an.q.cashNo');
       if (h.kind === 'twin') return a === 'apart' ? t('an.q.twinApart') : t('an.q.twinSame');
       if (h.kind === 'act') {
@@ -1370,6 +1381,10 @@
     function autoWhy(a) {
       const d = a.data || {};
       if (a.kind === 'link') return d.why?.length ? t('an.rs.auto.match', { list: whyText(d.why) }) : '';
+      if (a.kind === 'status' && d.mode === 'service_done' && d.why === 'rent') {
+        const src = t(`an.end.${d.endSrc}`) + (d.text ? ` — ${quote(d.text)}` : d.endSrc === 'job' && d.jobId ? ` S-${d.jobId}` : '');
+        return t('an.rs.auto.svcRent', { num: d.rent?.num ? `№ ${d.rent.num}` : '', rent: atText(d.rent?.from), sum: thb(d.rent?.paid), src });
+      }
       if (a.kind === 'status' && d.mode === 'service_done') return t('an.rs.auto.svcDone', { text: quote(d.text) });
       if (a.kind === 'status' && d.mode === 'booking_dates') {
         return d.group ? t(d.moved ? 'an.rs.auto.bookWs' : 'an.rs.auto.bookPortal', { text: quote(d.group.text), at: atText(d.group.at) }) : '';
@@ -1731,7 +1746,8 @@
       if (!h || !ctx.openOp) return;
       const x = h.data;
       const key = x.dir === 'in' ? 'income' : 'expense';
-      const note = `${t('an.cash.note')}: ${String(x.text || '').replace(/\s+/g, ' ').slice(0, 200)}`;
+      const note = x.mode === 'repair_cost' ? t('an.act.repair_cost', { car: car(x) || '—', from: day(x.from), to: day(x.to) })
+        : `${t('an.cash.note')}: ${String(x.text || '').replace(/\s+/g, ' ').slice(0, 200)}`;
       st.msg = null;
       pendingForm = { id, answer: 'yes', at: Date.now() };
       ctx.openOp(key, { vehicleId: x.vehicleId || undefined,

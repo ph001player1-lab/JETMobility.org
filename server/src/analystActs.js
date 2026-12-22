@@ -59,7 +59,8 @@ const q = () => Q || (Q = {
       AND m.ts > ? AND instr(COALESCE(m.text, ''), '[portal ') = 0 ORDER BY m.ts DESC LIMIT 20`),
   agentReqs: db.raw.prepare(`SELECT id, source_ref, model, date_from, date_to, client_phone, created_at FROM requests
     WHERE source_ref IN (SELECT value FROM json_each(?)) AND created_at >= ? AND merged_into IS NULL ORDER BY id DESC LIMIT 50`),
-  markByRef: db.raw.prepare('SELECT * FROM agent_marks WHERE ref = ?')
+  markByRef: db.raw.prepare('SELECT * FROM agent_marks WHERE ref = ?'),
+  actKey: db.raw.prepare('SELECT 1 FROM analyst_actions WHERE key = ? LIMIT 1')
 });
 
 /** Сотрудник по роли: тот, у кого есть Telegram, иначе первый */
@@ -158,6 +159,8 @@ export async function repairUntilIn(text, ts) {
   return null;
 }
 
+const ENDS_REPAIR = new Set(['rent_ends_repair', 'group_service_done']);
+
 /**
  * Ремонт без даты — ищет дату в группе (сообщения о технике после начала ремонта): нашёл — ставит сам (92);
  * не нашёл — вопрос механику в группе задаёт analystQuestions.js. Ремонт поперёк брони — вопрос владельцу
@@ -167,10 +170,13 @@ export async function repairProposals(snap, now, props, hyps) {
   const starts = repairStarts();
   const today = todayIso(new Date(now));
   const cat = catalogMap();
+  // Ремонт этой машины Аналитик снимает сам на этом же обходе — ни даты, ни «задевает аренду» не спрашиваем
+  const ending = new Set(props.filter((p) => ENDS_REPAIR.has(p.rule) && !q().actKey.get(p.key)).map((p) => p.target));
   for (const car of snap?.cars || []) {
     const r = car.repair;
     if (!r || !car.vehicleId) continue;
     const pk = plateKey(car.plate);
+    if (ending.has(`car:${pk}`)) continue;
     if (r.noDate) {
       const start = starts.get(pk) || Date.parse(r.from || '') || now - 30 * DAY_MS;
       for (const m of q().plateMsgs.all(car.plate, pk, new Date(start - 3600000).toISOString())) {
@@ -315,7 +321,8 @@ export async function actApply(d, by, answer = null) {
         throw err;
       }
     }
-    d.logId = setRepair(v.id, 'in_repair', by.email, d.until) || null;
+    // Ремонт уже стоял: дату люди назвали в час сообщения, а не сейчас (после него машину могли выдать)
+    d.logId = setRepair(v.id, 'in_repair', by.email, d.until, v.repair === 'in_repair' && by.email === BY.email ? d.ts || null : null) || null;
     d.logBy = by.email;
     invalidateFleet();
     invalidateStatuses();

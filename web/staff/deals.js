@@ -787,6 +787,7 @@
         ...pastRows(c),
         ...extrasRows(c),
         c.kind === 'service' && c.what ? [tr('Что делали'), esc(c.what)] : null,
+        repairCostRow(c),
         c.issuedTo ? [tr('Выдана'), `<button type="button" class="link" data-dl-open="${c.issuedTo.id}">${esc(titleOf(c.issuedTo))}</button>`] : null,
         c.swapFrom ? [tr('Замена: из'), `<button type="button" class="link" data-dl-open="${c.swapFrom.id}">${esc(titleOf(c.swapFrom))}</button> · ${esc(c.swapFrom.plate)}`] : null,
         c.swapTo ? [tr('Замена: на'), `<button type="button" class="link" data-dl-open="${c.swapTo.id}">${esc(titleOf(c.swapTo))}</button> · ${esc(c.swapTo.plate)}`] : null,
@@ -817,6 +818,16 @@
         ${delHtml(c)}
         ${historyHtml(c)}
       </div>`;
+    }
+
+    /** Ремонт: затраты за дни ремонта и 3 дня после; «под вопросом» — расходы, у которых Аналитик ещё спрашивает машину */
+    function repairCostRow(c) {
+      const r = c.repairCost;
+      if (!r) return null;
+      const doubt = r.doubtThb ? tr('под вопросом {sum}', { sum: money(r.doubtThb) }) : '';
+      const head = [r.thb ? money(r.thb) : doubt ? '' : tr(r.none ? 'без затрат' : 'пока нет'), doubt].filter(Boolean).join(' · ');
+      const list = r.items.map((x) => `<li>${esc(money(x.thb))} · ${esc(`${x.day.slice(8, 10)}.${x.day.slice(5, 7)}`)}${x.text ? ` · ${esc(x.text)}` : ''}${x.src === 'group' ? ` · ${esc(tr('из рабочей группы'))}` : ''}</li>`).join('');
+      return [tr('Затраты на ремонт'), `${esc(head)}${list ? `<details class="dl-pays"><summary>${esc(tr('Расходы: {n}', { n: r.items.length }))}</summary><ol class="vh-paylist">${list}</ol></details>` : ''}`];
     }
 
     /** Отменённая бронь: причина и кто отменил */

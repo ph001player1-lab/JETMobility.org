@@ -12,9 +12,13 @@
  *  - аренды, брони или ремонта нет в портале — открывается обычное окно (выдача, бронь, смена статуса)
  *    с машиной и датами: клиента Аналитик не придумывает.
  * Правила:
- *  - group_service_done — в рабочей группе «ремонт закончен / готова к аренде» с номером после того, как
- *    техника встала в ремонт: Автопрокат тоже «свободна» (или сверка выключена) — снимает сам (95),
- *    иначе спрашивает (80);
+ *  - rent_ends_repair — техника «в ремонте», а её после этого выдали клиенту и получили деньги за аренду
+ *    (решение владельца 22.12): ремонт закончен, снимает сам. Конец ремонта — сообщение группы «repaired /
+ *    ready» до выдачи, иначе день, когда механик закрыл заявку на ремонт, иначе день перед выдачей. Аренда
+ *    без денег, бесплатная или без клиента ремонт не закрывает (вопрос в группу, как раньше);
+ *  - group_service_done — в рабочей группе «ремонт закончен / готова / вернулась в офис» с номером после того,
+ *    как техника встала в ремонт: снимает сам (95; Автопрокат ещё не «свободна» — 92). Сообщения, написанные
+ *    уже после выдачи, не считаются: «свободна» после выдачи закрыла бы аренду;
  *  - ws_only_booking — бронь на будущее есть только в Автопрокате: внести в портал или «Брони нет»;
  *  - ws_only_rent — аренда сейчас идёт только в Автопрокате: внести по скриншоту (перенос) или «Аренды нет»;
  *  - даты брони в портале, Автопрокате и рабочей группе разные, бронь пересекается с арендой или другой
@@ -31,19 +35,40 @@ import * as db from './db.js';
 import { workingMinutes } from './util.js';
 import { plateKey } from './fleet.js';
 import { getWsSnapshot, wsCompareOn } from './ws/sync.js';
-import { serviceDoneOf } from './journal/parse.js';
-import { getVehicle, setRepair, restoreRepair } from './fleetStore.js';
-import { addStatusEvent, undoEvent, addCheck, lastCheckOf, repairStarts, ignoreWsBooking, getStatusFix, setStatusFix, clearStatusFix } from './vehicleStatus.js';
+import { serviceDoneFor } from './journal/parse.js';
+import { rentsSince, sameRent } from './deals.js';
+import { reopenRepairJob } from './serviceJobs.js';
+import { getVehicle, vehicleByPlate, setRepair, restoreRepair } from './fleetStore.js';
+import { addStatusEvent, undoEvent, addCheck, lastCheckOf, repairStarts, statusHistories, ignoreWsBooking, getStatusFix, setStatusFix, clearStatusFix } from './vehicleStatus.js';
 import { BOOKING_RULES, isBookingMode, bookingRuleProposals, bookingOptions, applyBookingOption, bookingRuleValid, bookingOptionOf } from './analystBookings.js';
 
-export const STATUS_RULES = { group_service_done: 95, ws_only_booking: 60, ws_only_rent: 70, money_return: 85, money_extend: 90, rent_nodate: 85, ...BOOKING_RULES };
+export const STATUS_RULES = { rent_ends_repair: 95, group_service_done: 95, ws_only_booking: 60, ws_only_rent: 70, money_return: 85, money_extend: 90, rent_nodate: 85, ...BOOKING_RULES };
 const WAIT_MIN = 180;          // рабочих минут: бронь только в Автопрокате — ждём, вдруг её внесут в портал сами
+const WS_BUSY_CONF = 92;       // «ремонт закончен» в группе, а в Автопрокате машина ещё не свободна — всё равно сам
 const TEXT_MAX = 200;
+const DAY_MS = 24 * 3600000;
 
 const q = {
-  msgs: db.raw.prepare(`SELECT m.id, m.ts, m.author_name, m.text FROM wa_messages m
+  msgs: db.raw.prepare(`SELECT m.id, m.ts, m.kind, m.author_name, m.text FROM wa_messages m
     WHERE m.id IN (SELECT message_id FROM wa_message_plates WHERE plate = ? OR plate = ?) AND m.status != 'ignored'
-      AND m.ts > ? AND instr(COALESCE(m.text, ''), '[portal ') = 0 ORDER BY m.ts DESC LIMIT 30`)
+      AND m.ts > ? AND m.ts < ? AND instr(COALESCE(m.text, ''), '[portal ') = 0 ORDER BY m.ts LIMIT 300`),
+  // Заявка на ремонт, которую закрыл человек (автозакрытие — без имени)
+  jobDone: db.raw.prepare(`SELECT id, stage_at, stage_by FROM service_jobs WHERE kind = 'repair' AND vehicle_id = ? AND stage = 'done' AND stage_by IS NOT NULL
+    AND stage_at > ? AND stage_at < ? ORDER BY stage_at DESC LIMIT 1`),
+  jobCloser: db.raw.prepare("SELECT by_email FROM service_job_notes WHERE job_id = ? AND kind = 'stage_done' AND by_email IS NOT NULL ORDER BY id DESC LIMIT 1"),
+  // Ремонт подтвердил человек: поменял «до» или снова поставил «в сервис» в карточке; «до» по ответу или сообщению
+  // человека пишет сам Аналитик (без смены «в ремонте») — это тоже слово человека
+  touchLog: db.raw.prepare(`SELECT MAX(at) AS at FROM fleet_log WHERE action = 'update' AND plate = ? AND at > ?
+    AND ((by != 'ai:analyst' AND (instr(details, '"repairUntil"') > 0 OR instr(details, '"repair"') > 0))
+      OR (by = 'ai:analyst' AND instr(details, '"repairUntil"') > 0 AND instr(details, '"repair"') = 0))`),
+  serviceEvent: db.raw.prepare("SELECT MAX(at) AS at FROM vehicle_events WHERE plate_key = ? AND kind = 'service' AND undone_at IS NULL AND at > ?"),
+  serviceMsgs: db.raw.prepare(`SELECT m.ts, m.text FROM wa_messages m WHERE m.id IN (SELECT message_id FROM wa_message_plates WHERE plate = ? OR plate = ?)
+    AND m.kind = 'service' AND m.status != 'ignored' AND m.ts > ? AND instr(COALESCE(m.text, ''), '[portal ') = 0 ORDER BY m.ts DESC LIMIT 20`),
+  jobMade: db.raw.prepare("SELECT MAX(created_at) AS at FROM service_jobs WHERE kind = 'repair' AND vehicle_id = ? AND auto_key IS NULL AND created_at > ?"),
+  // «Отменить» снятие ремонта — правилами по этой машине или по сообщению группы (analystActs.js)
+  undone: db.raw.prepare(`SELECT MAX(undone_at) AS at FROM analyst_actions WHERE state = 'undone' AND undone_at > ?
+    AND ((target = ? AND rule IN ('rent_ends_repair', 'group_service_done'))
+      OR (rule = 'act_msg' AND json_extract(data, '$.mode') = 'repair_done' AND json_extract(data, '$.vehicleId') = ?))`)
 };
 let wsStateQ = null;
 
@@ -149,36 +174,139 @@ export const moneyReturnKey = (car, now = Date.now()) => {
 /* ------------------------------------------------------------ «Ремонт закончен» */
 
 /**
- * Техника в ремонте в портале, а в рабочей группе после начала ремонта написали «ремонт закончен /
- * готова к аренде» с её номером: { msg, start }. Нет начала ремонта в журнале — не угадываем
+ * Выдачи этой техники клиентам, от ранних: [{ start, end|null }]. Продление или новая дата в портале закрывает
+ * прежнюю запись и открывает новую — это та же выдача: клиент машину не возвращал
  */
-export function serviceDoneMsg(car, v, starts = repairStarts()) {
+function issuesOf(plate) {
+  const h = statusHistories().get(plateKey(plate));
+  const all = [...(h?.rents || []).filter((r) => !r.past), ...(h?.rent ? [{ ...h.rent, end: null }] : [])].sort((a, b) => a.start - b.start);
+  const out = [];
+  for (const r of all) {
+    const prev = out.at(-1);
+    const c = prev?.last.closedBy;
+    const o = r.opener;
+    if (c && o && c.src === o.src && c.ref === o.ref && o.kind !== 'changed' && sameRent(prev.last, r)) Object.assign(prev, { end: r.end ?? null, last: r });
+    else out.push({ start: r.start, end: r.end ?? null, last: r });
+  }
+  return out;
+}
+
+/** Выдача, которая идёт сейчас и началась после начала ремонта: { start } или null */
+const openIssue = (plate, start) => issuesOf(plate).find((x) => x.end === null && x.start > start) || null;
+
+/**
+ * Когда человек последний раз подтвердил, что ремонт идёт (мс; 0 — не подтверждал): поменял «до», снова «в сервис»
+ * в портале или группе, поставил заявку на ремонт, отменил снятие ремонта. Всё, что говорило «готова» раньше, уже не верно
+ */
+function lastTouch(v, start) {
+  const key = plateKey(v.plate);
+  const from = iso(start);
+  const msg = q.serviceMsgs.all(v.plate, key, from).find((m) => !serviceDoneFor(m.text, v.plate));
+  return Math.max(0, ...[q.touchLog.get(v.plate, from).at, q.serviceEvent.get(key, from).at, msg?.ts, q.jobMade.get(v.id, from).at, q.undone.get(from, `car:${key}`, v.id).at]
+    .filter(Boolean).map((x) => Date.parse(x)));
+}
+
+/**
+ * Сообщение группы «ремонт закончен / готова / вернулась в офис» об этой машине между началом ремонта и before.
+ * Первое такое; если после него написали новый отчёт «в сервис» — считаем с него
+ */
+function doneMessage(plate, start, before) {
+  let hit = null;
+  for (const m of q.msgs.all(plate, plateKey(plate), iso(start), iso(before))) {
+    if (serviceDoneFor(m.text, plate)) hit ||= m;
+    else if (m.kind === 'service') hit = null;
+  }
+  return hit;
+}
+
+/**
+ * Техника в ремонте в портале, а в рабочей группе после начала ремонта (и до выдачи клиенту) написали «ремонт
+ * закончен / готова к аренде» с её номером: { msg, start }. Нет начала ремонта в журнале — не угадываем
+ */
+export function serviceDoneMsg(car, v, starts = repairStarts(), now = Date.now()) {
   if (!v || v.repair !== 'in_repair' || !car) return null;
   const start = starts.get(plateKey(car.plate));
   if (!start) return null;
-  const rows = q.msgs.all(car.plate, plateKey(car.plate), new Date(start).toISOString());
-  const m = rows.find((r) => serviceDoneOf(r.text));
-  return m ? { msg: m, start } : null;
+  const msg = doneMessage(car.plate, Math.max(start, lastTouch(v, start)), openIssue(car.plate, start)?.start || now + 60000);
+  return msg ? { msg, start } : null;
 }
 
-/** Предложения: ремонт закончен (сам — 95 или вопрос — 80) и брони только в Автопрокате (вопрос). handled — номера */
+/**
+ * Техника «в ремонте», а её выдали клиенту и получили деньги за аренду — ремонт закончен:
+ * { start, end (мс), src: 'group' | 'job' | 'issue', msg, job, rent } или null. Конец ремонта всегда раньше
+ * этой выдачи. Клиент сейчас с машиной (аренда открыта; продление — не новая выдача), и ремонт после выдачи
+ * никто не подтверждал
+ */
+export function rentAfterRepair(car, v, starts = repairStarts(), now = Date.now()) {
+  if (!v || v.repair !== 'in_repair' || !car) return null;
+  const start = starts.get(plateKey(car.plate));
+  if (!start) return null;
+  const first = openIssue(car.plate, start)?.start;
+  if (!first || lastTouch(v, start) > first) return null;
+  const rent = rentsSince(v.id, start, now).find((r) => r.open && r.client && !r.free && r.paid > 0);
+  if (!rent) return null;
+  const msg = doneMessage(car.plate, start, first);
+  const job = msg ? null : q.jobDone.get(v.id, iso(start), iso(first)) || null;
+  const end = msg ? Date.parse(msg.ts) : job ? Date.parse(job.stage_at) : dayBefore(first, start);
+  return { start, end, src: msg ? 'group' : job ? 'job' : 'issue', msg, job, rent };
+}
+
+/** День перед выдачей, но не раньше начала ремонта */
+const dayBefore = (issue, start) => Math.max(issue - DAY_MS, Math.min(start + 60000, issue - 1000));
+
+/**
+ * Механик закрыл заявку на ремонт, а техника так и осталась «в ремонте» (после закрытия «до» никто не менял):
+ * { jobId, at, by, email } или null — Аналитик спросит механика «готова?» (analystQuestions.js)
+ */
+export function closedRepairJob(v, starts = repairStarts(), now = Date.now()) {
+  if (!v || v.repair !== 'in_repair') return null;
+  const start = starts.get(plateKey(v.plate));
+  if (!start) return null;
+  const job = q.jobDone.get(v.id, iso(start), iso(now + 1000));
+  if (!job || lastTouch(v, start) > Date.parse(job.stage_at)) return null;
+  return { jobId: job.id, at: job.stage_at, by: job.stage_by, email: q.jobCloser.get(job.id)?.by_email || null };
+}
+
+/**
+ * Сообщение «ремонт закончен», которое Наблюдатель записал не так (без машины или видом), уже сделало своё дело:
+ * ремонт этой машины снят. Вопрос «какая запись верна» больше не нужен
+ */
+export function doneMsgApplied(d) {
+  const plate = (d?.fix?.main || [])[0] || d?.plate;
+  if (!plate || !['note', 'service'].includes(d?.fix?.kind) || !['note', 'service'].includes(d?.record?.kind)) return false;
+  if ((d.diff || []).some((x) => x !== 'kind' && x !== 'plate') || !serviceDoneFor(d.text, plate)) return false;
+  const v = vehicleByPlate(plate);
+  return Boolean(v) && v.repair === 'ok';
+}
+
+/** Предложения: ремонт закончен (сам) и брони только в Автопрокате (вопрос). handled — номера */
 export function statusRuleProposals(snap, now, out, hyps, handled, extra = {}) {
   const starts = repairStarts();
   const wsOn = wsCompareOn();
   for (const car of snap?.cars || []) {
     const key = plateKey(car.plate);
     const v = car.vehicleId ? getVehicle(car.vehicleId) : null;
-    const done = serviceDoneMsg(car, v, starts);
+    const base = v ? { mode: 'service_done', plate: car.plate, model: car.model || '', vehicleId: v.id, portalStatus: car.portalStatus,
+      wsStatus: wsOn ? car.wsStatus : null, repairUntil: v.repairUntil || null, best: 'free' } : null;
+    const msgData = (m) => (m ? { msgId: m.id, msgBy: m.author_name || null, text: clip(m.text) } : {});
+    // Выдали клиенту и получили деньги — ремонт закончен (решение владельца 22.12)
+    const rented = rentAfterRepair(car, v, starts, now);
+    if (rented) {
+      out.push({ key: `rentrepair:${key}:${rented.start}:${rented.rent.id}`, rule: 'rent_ends_repair', kind: 'status', target: `car:${key}`,
+        confidence: STATUS_RULES.rent_ends_repair,
+        data: { ...base, why: 'rent', msgAt: iso(rented.end), endSrc: rented.src, ...msgData(rented.msg),
+          jobId: rented.job?.id || null, jobBy: rented.job?.stage_by || null, repairFrom: iso(rented.start),
+          rent: { id: rented.rent.id, num: rented.rent.num, from: iso(rented.rent.start), client: rented.rent.client.name || null, paid: rented.rent.paid } } });
+      handled.add(key);
+      continue;
+    }
+    const done = serviceDoneMsg(car, v, starts, now);
     if (done) {
       const m = done.msg;
       const wsAgrees = !wsOn || !car.wsStatus || car.wsStatus === 'free';
-      const data = {
-        mode: 'service_done', plate: car.plate, model: car.model || '', vehicleId: v.id, portalStatus: car.portalStatus, wsStatus: wsOn ? car.wsStatus : null,
-        msgId: m.id, msgAt: m.ts, msgBy: m.author_name || null, text: clip(m.text), repairFrom: iso(done.start), repairUntil: v.repairUntil || null, best: 'free'
-      };
-      const p = { key: `svcdone:${key}:${m.id}`, rule: 'group_service_done', kind: 'status', target: `car:${key}`, data };
-      if (wsAgrees) out.push({ ...p, confidence: STATUS_RULES.group_service_done });
-      else hyps.push({ ...p, confidence: 80 });
+      out.push({ key: `svcdone:${key}:${m.id}`, rule: 'group_service_done', kind: 'status', target: `car:${key}`,
+        confidence: wsAgrees ? STATUS_RULES.group_service_done : WS_BUSY_CONF,
+        data: { ...base, msgAt: m.ts, ...msgData(m), repairFrom: iso(done.start) } });
       handled.add(key);
       continue;
     }
@@ -354,10 +482,17 @@ export function applyStatusOption(o, { car, d, by, note }) {
     const v = getVehicle(d.vehicleId || car?.vehicleId);
     if (!v || v.repair !== 'in_repair') return null;
     // Время — сообщения группы («ремонт закончен»), иначе сейчас
-    const at = Math.min(Date.parse(d.msgAt || '') || Date.now(), Date.now());
-    const ev = addStatusEvent(v, { kind: 'free', note }, by, at);
+    let at = Math.min(Date.parse(d.msgAt || '') || Date.now(), Date.now());
+    // Машина уже у клиента: «свободна» после выдачи закрыла бы его аренду. Выдали после начала ремонта — ремонт
+    // закончился до выдачи (день перед ней). Конец ремонта попал внутрь аренды (идёт или уже закрыта) — только
+    // снимаем отметку: событие «свободна» обрезало бы эту аренду
+    const start = repairStarts().get(plateKey(v.plate)) || null;
+    const issue = start ? openIssue(v.plate, start) : null;
+    if (issue && at >= issue.start) at = dayBefore(issue.start, start);
+    const during = issuesOf(v.plate).some((x) => x.start <= at && (x.end ?? Infinity) > at);
+    const ev = during ? null : addStatusEvent(v, { kind: 'free', note }, by, at);
     const logId = setRepair(v.id, 'ok', by.email, undefined, new Date(at).toISOString());
-    return { eventId: ev.id, logId: logId || null, vehicleId: v.id, oldUntil: v.repairUntil || null, freeAt: new Date(at).toISOString() };
+    return { eventId: ev?.id || null, logId: logId || null, vehicleId: v.id, oldUntil: v.repairUntil || null, freeAt: new Date(at).toISOString(), closedAt: new Date().toISOString() };
   }
   if (o.act === 'no_rent') {
     // Аренды нет — «Верно: портал» (новая правка Автопроката снимет проверку, и Аналитик спросит снова)
@@ -404,7 +539,11 @@ export function undoEndService(d, staff) {
   // Возврат по деньгам: только событие «свободна» (ремонта не было)
   if (MONEY_MODES.has(d.mode)) return;
   const v = getVehicle(d.vehicleId);
-  if (v && v.repair === 'ok') restoreRepair(v.id, 'in_repair', d.oldUntil, { logId: d.logId, logBy: 'ai:analyst', by: staff.email });
+  if (v && v.repair === 'ok') {
+    restoreRepair(v.id, 'in_repair', d.oldUntil, { logId: d.logId, logBy: 'ai:analyst', by: staff.email });
+    // Заявка, которая закрылась сама вместе с ремонтом, — снова в работе (с тем же механиком)
+    if (d.closedAt) reopenRepairJob(v.id, d.closedAt, staff);
+  }
 }
 
 /** Отменить «внести дату возврата»: исправление отчёта — как было (или убрать) */

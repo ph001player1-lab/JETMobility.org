@@ -39,7 +39,7 @@ export function vehiclePayments(v) {
       ...(t ? { twin: { groupId: t.groupId, part: t.part, src: t.src, counted: Boolean(t.cover.moneyIn) } } : {}) });
   }
   for (const e of expenseStmt().all(v.id, v.plate)) {
-    items.push({ at: e.created_at, src: 'expense', kind: 'expense', category: e.category, thb: -e.thb, method: e.method, who: e.by_name || e.by_email, note: [e.vendor, e.note].filter(Boolean).join(' — '), expenseId: e.id });
+    items.push({ at: e.created_at, day: e.date, src: 'expense', kind: 'expense', category: e.category, thb: -e.thb, method: e.method, who: e.by_name || e.by_email, note: [e.vendor, e.note].filter(Boolean).join(' — '), expenseId: e.id });
   }
   const { rates } = currentRates();
   for (const r of groupStmt().all()) {
@@ -50,7 +50,9 @@ export function vehiclePayments(v) {
     const thb = (m.moneyIn || 0) - (m.moneyOut || 0);
     if (!thb && !m.deposit && !m.prepaid) continue;
     items.push({ at: r.ts, src: 'group', kind: r.kind, category: m.deposit && !m.revenue ? 'deposit' : 'rent', thb: thb || m.prepaid || 0, method: m.cashLike ? 'cash' : m.transferLike ? 'transfer' : null,
-      who: r.author_name || r.author, note: [m.revenue ? `выручка ${Math.round(m.revenue)}` : '', m.deposit ? `залог ${Math.round(m.deposit)}` : '', m.moneyOut ? `выдано ${Math.round(m.moneyOut)}` : ''].filter(Boolean).join(' · '), messageId: r.id });
+      who: r.author_name || r.author, note: [m.revenue ? `выручка ${Math.round(m.revenue)}` : '', m.deposit ? `залог ${Math.round(m.deposit)}` : '', m.moneyOut ? `выдано ${Math.round(m.moneyOut)}` : ''].filter(Boolean).join(' · '), messageId: r.id,
+      // Оплачено за аренду по отчёту: выручка без долга клиента (залог сюда не входит)
+      rentPaid: Math.max(0, Math.round((m.revenue || 0) - (m.debt || 0))) });
   }
   items.sort((a, b) => String(b.at).localeCompare(String(a.at)));
   return items;
