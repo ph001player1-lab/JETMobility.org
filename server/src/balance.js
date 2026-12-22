@@ -27,6 +27,7 @@ import { fleetValue } from './vehicleValues.js';
 import { soldList, isSold } from './sold.js';
 import { reportsBetween } from './finbot.js';
 import { todayIso } from './dates.js';
+import { portalExpensesBetween } from './operations.js';
 
 const round = (n) => Math.round(Number(n) || 0);
 const sum = (xs, f = (x) => x) => xs.reduce((s, x) => s + (Number(f(x)) || 0), 0);
@@ -157,6 +158,13 @@ export function cashFlow(from, to, now = Date.now(), rates = currentRates().rate
       const v = x.currency === 'THB' ? x.amount : x.amount * (Number(rates[x.currency]) || 0);
       inByDay.set(r.day, (inByDay.get(r.day) || 0) + (Number(v) || 0));
     }
+  }
+  // Расход «из средств владельца» (например, комиссия агенту из его денег): касса не уменьшилась —
+  // это взнос владельца в тот же день
+  for (const e of b > a ? portalExpensesBetween(a, b) : []) {
+    if (!e.ownerMoney) continue;
+    const day = todayIso(new Date(e.at));
+    inByDay.set(day, (inByDay.get(day) || 0) + e.thb);
   }
   const soldByDay = new Map();
   for (const s of soldList()) {

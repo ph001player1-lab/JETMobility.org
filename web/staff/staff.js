@@ -4872,6 +4872,7 @@
       if (state.tab === 'docs' && docs.onInput(event)) return;
       if (state.tab === 'ops' && ops.onInput(event)) return;
       if (state.tab === 'requests' && reqcrm.onInput(event)) return;
+      if (state.tab === 'marketing' && marketing.onInput(event)) return;
       if (!event.target.matches('[data-search]')) return;
       state.filters.q = event.target.value;
       const caret = event.target.selectionStart;

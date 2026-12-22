@@ -67,7 +67,7 @@
     const { api, esc } = ctx;
     const st = {
       period: 'month', data: null, failed: null, view: 'map', selected: 'hq', sort: { k: 'revenue', dir: -1 }, custom: false, editing: null, placing: null, msg: null,
-      sky: 'auto', hover: null, delAsk: false, wabot: null, qr: null
+      sky: 'auto', hover: null, delAsk: false, wabot: null, qr: null, q: ''
     };
     const canEdit = () => Boolean(st.data?.canEdit);
     const sources = () => (st.data?.sources || []);
@@ -1249,8 +1249,9 @@
     /* ------------------------------------- Окно источника (строка таблицы) */
 
     async function openSource(id) {
-      st.detail = { metric: 'source', id, period: st.period, data: null, failed: null };
+      st.detail = { metric: 'source', id, period: st.period, data: null, failed: null, money: null, moneyFailed: null, pay: null, payMsg: null, photo: null };
       refreshDetail();
+      if (byId(id)?.kind === 'agent') loadMoney(id);
       try {
         const data = await api(`/marketing/source?id=${id}&period=${encodeURIComponent(st.period)}`);
         if (st.detail?.metric === 'source' && st.detail.id === id) { st.detail.data = data; refreshDetail(); }
@@ -1266,6 +1267,91 @@
         ? `<button type="button" class="mk-deal mk-deal--${kind}" data-mk-deal="${x.deal.id}" title="${trRu('Открыть карточку')}">${label}${sum} ›</button>`
         : `<span class="mk-deal mk-deal--${kind} mk-deal--off">${label}${sum}</span>`;
     };
+    /* ------------------------------- Окно агента: «💰 Комиссия и выплаты» */
+
+    async function loadMoney(id) {
+      try {
+        const money = await api(`/agent/money?sourceId=${id}`);
+        if (st.detail?.metric === 'source' && st.detail.id === id) { st.detail.money = money; st.detail.moneyFailed = null; refreshDetail(); }
+      } catch {
+        if (st.detail?.metric === 'source' && st.detail.id === id) { st.detail.moneyFailed = trRu('Не удалось загрузить комиссию и выплаты.'); refreshDetail(); }
+      }
+    }
+    const HOW_TEXT = () => ({ transfer: trRu('перевод'), till: trRu('наличные из кассы офиса'), owner: trRu('наличные владельца (из своих)'), cash: trRu('из наличных у агента') });
+    const PAY_ERR = () => ({
+      above_due: trRu('Больше, чем осталось выплатить по этой сделке.'), not_enough_cash: trRu('У агента на руках меньше наших батов, чем эта сумма.'),
+      bad_amount: trRu('Впишите сумму.'), bad_how: trRu('Выберите, откуда деньги.'), read_only: trRu('Выплатить может финансист, владелец или админ.'),
+      unknown_deal: trRu('Сделка изменилась — обновите окно.'), owner_or_admin_only: trRu('Удалить выплату может владелец или админ.')
+    });
+    const waLink = (phone) => {
+      const d = String(phone || '').replace(/\D/g, '');
+      return d ? `<a class="link" href="https://wa.me/${d}" target="_blank" rel="noopener">📱 +${esc(d)}</a>` : '';
+    };
+    const dd = (v) => (v ? dayText(v) : '—');
+    const dealWhat = (x) => `${x.requestId ? `#${x.requestId} · ` : ''}${esc(x.model || '—')}${x.plates?.length ? ` ${esc(x.plates.join(', '))}` : ''} · ${dd(x.from)}${x.to ? `–${dd(x.to)}` : ''}`;
+    function dealState(x) {
+      if (x.state === 'going') return `<span class="mk-pst mk-pst--go">⏳ ${trRu('идёт')}</span>`;
+      if (x.state === 'advance') return `<span class="mk-pst mk-pst--adv">💸 ${trRu('аванс')} ${baht(x.paid)}${x.due > 0 ? ` ${trRu('из')} ${baht(x.commission)}` : ''}</span>`;
+      if (x.state === 'paid') return `<span class="mk-pst mk-pst--paid">💸 ${trRu('выплачено')}</span>`;
+      if (x.state === 'part') return `<span class="mk-pst mk-pst--acc">✅ ${trRu('начислено')} · ${trRu('выплачено')} ${baht(x.paid)}</span>`;
+      return `<span class="mk-pst mk-pst--acc">✅ ${trRu('начислено')}</span>`;
+    }
+    function payForm(m, x) {
+      const d = st.detail;
+      const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+      const hows = HOW_TEXT();
+      const radios = ['transfer', 'till', 'owner', 'cash'].map((h) => {
+        const off = h === 'cash' && m.cashThb <= 0;
+        return `<label class="mk-pay__how"><input type="radio" name="how" value="${h}" data-mk-payhow${h === 'transfer' ? ' checked' : ''}${off ? ' disabled' : ''}>
+          <span>${esc(hows[h])}${h === 'cash' ? ` <span class="mk-dim">(${trRu('на руках')} ${baht(m.cashThb)})</span>` : ''}${h === 'owner' ? ` <span class="mk-dim">— ${trRu('касса не уменьшится')}</span>` : ''}</span></label>`;
+      }).join('');
+      return `<form class="mk-pay" data-mk-pay="${esc(x.key)}">
+        <p class="mk-pay__what"><b>${x.kind === 'accrued' ? trRu('Выплата комиссии за') : trRu('Аванс по')}</b> ${dealWhat(x)}</p>
+        <div class="mk-pay__row">
+          <label class="field"><span>${trRu('Сумма, ฿')}</span><input name="amount" inputmode="numeric" value="${x.due}" required></label>
+          <label class="field"><span>${trRu('Дата')}</span><input type="date" name="date" value="${today}" max="${today}" required></label>
+        </div>
+        <fieldset class="mk-pay__hows"><legend>${trRu('Откуда деньги')}</legend>${radios}</fieldset>
+        <label class="field mk-pay__method"><span>${trRu('Перевод')}</span><select name="method"><option value="transfer">${trRu('на счёт')}</option><option value="card">${trRu('картой')}</option></select></label>
+        <label class="field"><span>${trRu('Комментарий')}</span><input name="note" maxlength="300"></label>
+        <label class="field"><span>${trRu('Фото чека (если есть)')}</span><input type="file" accept="image/*" data-mk-payphoto>${d.photo ? `<span class="mk-dim">✓ ${trRu('фото выбрано')}</span>` : ''}</label>
+        ${m.open ? `<p class="mk-tip">🕓 ${trRu('Открытый запрос агента на')} ${baht(m.open.amount)} ${trRu('закроется этой выплатой.')}</p>` : ''}
+        ${m.tiles.debt > 0 ? `<p class="mk-tip">⚠ ${trRu('У агента долг')} ${baht(m.tiles.debt)} — ${trRu('выплатили авансом больше, чем начислилось. Можно выплатить меньше.')}</p>` : ''}
+        ${d.payMsg ? `<p class="md-status is-${d.payMsg.kind === 'error' ? 'error' : 'ok'}" role="status">${esc(d.payMsg.text)}</p>` : ''}
+        <div class="mk-pay__btns"><button type="submit" class="btn">💸 ${trRu('Выплатить')}</button><button type="button" class="btn btn--ghost" data-mk-paycancel>${trRu('Отмена')}</button></div>
+      </form>`;
+    }
+    function moneySection(d) {
+      if (d.moneyFailed) return sec(trRu('💰 Комиссия и выплаты'), `<p class="md-status is-error">${esc(d.moneyFailed)}</p>`);
+      const m = d.money;
+      if (!m) return sec(trRu('💰 Комиссия и выплаты'), `<p class="mk-tip">${trRu('Загружаем…')}</p>`);
+      const t = m.tiles;
+      const tiles = [[trRu('Ожидается'), t.expected, trRu('Брони и аренды, которые ещё идут')], [trRu('Начислено'), t.accrued, trRu('Закончившиеся аренды, всего')],
+        [trRu('Выплачено'), t.paid, trRu('Всё, что выплатили, с авансами')], [trRu('К выплате'), t.due, trRu('Начислено минус выплаченное')], [trRu('Долг'), t.debt, trRu('Выплатили авансом больше, чем начислилось')]];
+      const people = m.agents.length ? `<p class="mk-agents">${m.agents.map((a) => `<span>${esc(a.name)} ${waLink(a.whatsapp) || `<span class="mk-dim">${trRu('телефон не указан в «Доступах»')}</span>`}</span>`).join('')}</p>` : '';
+      const deals = m.deals.map((x) => `<li class="mk-pdeal${d.pay === x.key ? ' is-open' : ''}">
+          <div class="mk-pdeal__head"><span class="mk-pdeal__what">${dealWhat(x)}</span>${dealState(x)}</div>
+          <div class="mk-pdeal__sum"><span>${trRu('аренда')} ${baht(x.rent)}</span>${x.clientPaid !== null && x.clientPaid !== undefined ? `<span>${trRu('клиент заплатил')} ${baht(x.clientPaid)}</span>` : ''}
+            <span>${trRu('комиссия')} <b>${baht(x.commission)}</b></span>${x.due > 0 ? `<span>${trRu('осталось')} <b>${baht(x.due)}</b></span>` : ''}
+            ${m.canPay && x.due > 0 && d.pay !== x.key ? `<button type="button" class="btn btn--small" data-mk-paydeal="${esc(x.key)}">💸 ${trRu('Выплатить')}</button>` : ''}</div>
+          ${d.pay === x.key ? payForm(m, x) : ''}</li>`).join('');
+      const hows = HOW_TEXT();
+      const payouts = m.payouts.map((p) => `<li class="mk-ppay"><span>${dd(p.date)}</span><b>${baht(p.amount)}</b>
+          <span>${p.advance ? `${trRu('аванс')} · ` : ''}${esc(hows[p.how] || p.method || '')}</span><span class="mk-dim">${esc(p.note)}${p.by ? ` · ${esc(p.by)}` : ''}</span>
+          ${m.canDelete ? `<button type="button" class="icon-btn icon-btn--plain" data-mk-paydel="${p.id}" title="${trRu('Удалить ошибочную выплату')}" aria-label="${trRu('Удалить ошибочную выплату')}">✕</button>` : ''}</li>`).join('');
+      const open = m.open ? `<div class="mk-popen">🕓 ${trRu('Агент запросил выплату')} <b>${baht(m.open.amount)}</b> (${when(m.open.createdAt)})${m.open.payoutTo ? ` · ${trRu('куда:')} ${esc(m.open.payoutTo)}` : ''}
+          <button type="button" class="btn btn--small btn--ghost" data-mk-tofinance>${trRu('Закрыть в «Финансах»')}</button>
+          <span class="mk-dim">${trRu('или выплатите по сделке ниже — запрос закроется сам.')}</span></div>` : '';
+      return sec(trRu('💰 Комиссия и выплаты'), `${people}
+        <div class="mk-stiles mk-stiles--money">${tiles.map(([l, v, hint]) => `<div class="mk-stile" title="${esc(hint)}"><span>${l}</span><b>${esc(baht(v))}</b></div>`).join('')}</div>
+        ${open}
+        ${d.payMsg && !d.pay ? `<p class="md-status is-${d.payMsg.kind === 'error' ? 'error' : 'ok'}" role="status">${esc(d.payMsg.text)}</p>` : ''}
+        ${deals ? `<ul class="mk-pdeals">${deals}</ul>` : `<p class="mk-tip">${trRu('Сделок с комиссией пока нет.')}</p>`}
+        <h4 class="mk-label">${trRu('Выплаты')}</h4>
+        ${payouts ? `<ul class="mk-ppays">${payouts}</ul>` : `<p class="mk-tip">${trRu('Выплат пока не было.')}</p>`}`,
+      trRu('Пока аренда идёт, выплата — аванс по этой сделке; после возврата техники — выплата начисленной комиссии. Расход «Комиссия агентам» сам попадает в «Финансы», агенту приходит сообщение.'));
+    }
+
     function detailSource(d) {
       const s = byId(d.source.id);
       const t = d.total;
@@ -1284,6 +1370,7 @@
           <button type="button" class="btn btn--ghost" data-mk-pick="${d.source.id}">📍 ${trRu('На карте')}</button>
           ${s && ['agent', 'partner', 'agency'].includes(s.kind) ? `<button type="button" class="btn btn--ghost" data-mk-cabinet="${d.source.id}">${trRu('Кабинет агента')}</button>` : ''}
         </div>
+        ${s?.kind === 'agent' ? moneySection(st.detail) : ''}
         ${sec(`${trRu('Заявки за')} ${periodText()}`, rows ? `<ul class="mk-sreqs">${rows}</ul>` : `<p class="mk-tip">${trRu('Заявок за этот период нет.')}</p>`,
           trRu('Нажмите номер брони или аренды — откроется её карточка. Бронь, из которой уже выдали машину, видна в карточке аренды.'))}
         ${d.rows.length >= 500 ? ('<p class="mk-tip">' + trRu('Показаны последние 500 заявок.') + '</p>') : ''}`;
@@ -1565,6 +1652,11 @@
       ['cost', trRu('Расходы'), trRu('Бюджет рекламы или комиссия агента')],
       ['roi', trRu('Окупаемость'), trRu('Выручка на 1 ฿ расходов')]
     ];
+    const matchQ = (hay) => {
+      const words = String(st.q || '').toLowerCase().replace(/\+/g, '').split(/\s+/).filter(Boolean);
+      // «#75» ищет заявку, цифры без # — ещё и в телефоне и госномере (без пробелов и дефисов)
+      return words.every((w) => hay.includes(w) || (/^[\d\s-]+$/.test(w) && hay.replace(/[\s-]/g, '').includes(w.replace(/[\s-]/g, ''))));
+    };
     const sortVal = (m, k) => (k === 'conv' ? (m.leads ? m.paid / m.leads : -1) : k === 'roi' ? (roiOf(m) ?? -1) : m[k] || 0);
     function cellOf(m, k, s) {
       if (k === 'dialogs' && counterOff('dialogs')) return '—';
@@ -1587,12 +1679,30 @@
       const rows = sources().slice().sort((a, b) => (sortVal(a.metrics, k) - sortVal(b.metrics, k)) * dir || b.metrics.revenue - a.metrics.revenue || a.name.localeCompare(b.name));
       const t = totals();
       const head = COLS.map(([key, label, hint]) => `<th${hint ? ` title="${esc(hint)}"` : ''}><button type="button" class="mk-sort${k === key ? ' is-on' : ''}" data-mk-sort="${key}">${label}${k === key ? (dir < 0 ? ' ▾' : ' ▴') : ''}</button></th>`).join('');
-      const name = (s) => `${esc(s.name)}${s.active ? '' : (' <span class="mk-dim">' + trRu('(скрыт)') + '</span>')}${s.contact ? `<span class="mk-tsub">${esc(s.contact)}</span>` : ''}`;
-      const tr = (s) => `<tr data-mk-src="${s.id}"><td>${name(s)}</td>${COLS.map(([key]) => `<td>${cellOf(s.metrics, key, s)}</td>`).join('')}</tr>`;
+      // Агент: телефон из «Доступов» (на компьютере — ссылка на WhatsApp) и деньги: к выплате · ожидается · долг
+      const am = (s) => st.data.agentMoney?.[s.id] || null;
+      const phoneOf = (s, link) => (am(s)?.phones || []).map((p) => {
+        const d = String(p).replace(/\D/g, '');
+        return link ? `<a class="link mk-phone" href="https://wa.me/${d}" target="_blank" rel="noopener">📱 +${esc(d)}</a>` : `<span class="mk-phone">📱 +${esc(d)}</span>`;
+      }).join(' ');
+      const moneyLine = (s) => {
+        const x = am(s);
+        if (!x || !(x.due || x.expected || x.debt)) return '';
+        return `<span class="mk-tsub mk-tmoney">💰 ${trRu('к выплате')} <b>${baht(x.due)}</b> · ${trRu('ожидается')} ${baht(x.expected)}${x.debt ? ` · <span class="mk-bad">${trRu('долг')} ${baht(x.debt)}</span>` : ''}</span>`;
+      };
+      const name = (s, link) => `${esc(s.name)}${s.active ? '' : (' <span class="mk-dim">' + trRu('(скрыт)') + '</span>')}${s.contact ? `<span class="mk-tsub">${esc(s.contact)}</span>` : ''}${am(s)?.phones?.length ? `<span class="mk-tsub">${phoneOf(s, link)}</span>` : ''}${moneyLine(s)}`;
+      // Поиск: имя, контакт, код ссылки, телефон агента, госномер и № заявки его сделок
+      const hay = (s) => [s.name, s.contact, s.code, ...(am(s)?.phones || []).map((p) => String(p).replace(/\D/g, '')), ...(am(s)?.plates || []), ...(am(s)?.requests || []).map((n) => `#${n}`)]
+        .filter(Boolean).join(' ').toLowerCase();
+      const hide = (s) => (matchQ(hay(s)) ? '' : ' hidden');
+      const tr = (s) => `<tr data-mk-src="${s.id}" data-mk-hay="${esc(hay(s))}"${hide(s)}><td>${name(s, true)}</td>${COLS.map(([key]) => `<td>${cellOf(s.metrics, key, s)}</td>`).join('')}</tr>`;
       const cells = (m, s) => COLS.filter(([key]) => key !== 'conv').map(([key, label]) => `<span><i>${label}</i><b>${cellOf(m, key, s)}</b></span>`).join('');
-      const cards = rows.map((s) => `<li><button type="button" class="mk-tcard" data-mk-src="${s.id}">
-          <span class="mk-tcard__name">${name(s)}</span><span class="mk-tcard__grid">${cells(s.metrics, s)}</span></button></li>`).join('');
-      return `<div class="table-wrap mk-table"><table>
+      const cards = rows.map((s) => `<li data-mk-hay="${esc(hay(s))}"${hide(s)}><button type="button" class="mk-tcard" data-mk-src="${s.id}">
+          <span class="mk-tcard__name">${name(s, false)}</span><span class="mk-tcard__grid">${cells(s.metrics, s)}</span></button></li>`).join('');
+      return `<div class="mk-search"><input type="search" class="search" data-mk-q value="${esc(st.q)}" aria-label="${trRu('Поиск источника')}"
+          placeholder="${trRu('Поиск: имя, телефон, код ссылки, госномер, № заявки')}" autocomplete="off"></div>
+        <p class="mk-tip mk-nohits"${rows.some((s) => matchQ(hay(s))) ? ' hidden' : ''}>${trRu('Ничего не нашлось.')}</p>
+        <div class="table-wrap mk-table"><table>
         <thead><tr><th>${trRu('Источник')}</th>${head}</tr></thead>
         <tbody>${rows.map(tr).join('')}</tbody>
         <tfoot><tr><td>${trRu('Всего')}</td>${COLS.map(([key]) => `<td>${cellOf(t, key, { kind: 'site' })}</td>`).join('')}</tr></tfoot></table></div>
@@ -1659,6 +1769,14 @@
       const dlg = el.closest('#mk-detail');
       if (dlg && (el === dlg || el.closest('[data-mk-close]'))) { closeDetail(); return true; }
       if (el.closest('[data-mk-wabot]')) { openDetail('wabot'); return true; }
+      // Ссылка (WhatsApp агента) открывается сама, строку источника не трогаем
+      if (el.closest('a[href]')) return true;
+      const payDeal = el.closest('[data-mk-paydeal]');
+      if (payDeal && st.detail) { st.detail.pay = payDeal.dataset.mkPaydeal; st.detail.payMsg = null; st.detail.photo = null; refreshDetail(); return true; }
+      if (el.closest('[data-mk-paycancel]') && st.detail) { st.detail.pay = null; st.detail.payMsg = null; st.detail.photo = null; refreshDetail(); return true; }
+      if (el.closest('[data-mk-tofinance]')) { closeDetail(); location.hash = 'finance'; return true; }
+      const payDel = el.closest('[data-mk-paydel]');
+      if (payDel && st.detail?.money) { deletePayout(Number(payDel.dataset.mkPaydel)); return true; }
       if (el.closest('[data-mk-settings-link]')) { closeDetail(); location.hash = 'settings'; return true; }
       const metric = el.closest('[data-mk-metric]');
       if (metric) { openDetail(metric.dataset.mkMetric); return true; }
@@ -1728,6 +1846,7 @@
       if (!form.closest?.('.mk')) return false;
       event.preventDefault();
       const f = new FormData(form);
+      if (form.matches('[data-mk-pay]')) { submitPay(form, f); return true; }
       if (form.matches('[data-mk-range]')) {
         const a = String(f.get('from') || '');
         const b = String(f.get('to') || '');
@@ -1777,7 +1896,97 @@
         return true;
       }
       if (el.matches('[data-mk-sortsel]')) { st.sort = { k: el.value, dir: -1 }; ctx.rerender(); return true; }
+      if (el.matches('[data-mk-payhow]')) { const m = el.form?.querySelector('.mk-pay__method'); if (m) m.hidden = el.value !== 'transfer'; return true; }
+      if (el.matches('[data-mk-payphoto]')) {
+        const file = el.files?.[0];
+        if (file && st.detail) {
+          photoData(file).then((data) => { if (st.detail) { st.detail.photo = data; el.insertAdjacentHTML('afterend', `<span class="mk-dim">✓ ${trRu('фото выбрано')}</span>`); } })
+            .catch(() => { if (st.detail) { st.detail.payMsg = { kind: 'error', text: trRu('Не получилось прочитать фото.') }; refreshDetail(); } });
+        }
+        return true;
+      }
       return false;
+    }
+
+    /** Поиск в таблице источников: прячем строки без перерисовки (курсор остаётся в поле) */
+    function onInput(event) {
+      const el = event.target;
+      if (!el.matches?.('[data-mk-q]')) return false;
+      st.q = el.value;
+      let hits = 0;
+      document.querySelectorAll('.mk [data-mk-hay]').forEach((row) => { const ok = matchQ(row.dataset.mkHay || ''); row.hidden = !ok; if (ok && row.tagName === 'TR') hits++; });
+      const none = document.querySelector('.mk-nohits');
+      if (none) none.hidden = hits > 0;
+      return true;
+    }
+
+    /* ------------------------------------------------ Выплата агенту по сделке */
+
+    async function photoData(file) {
+      const src = await (window.createImageBitmap ? createImageBitmap(file) : new Promise((ok, fail) => {
+        const img = new Image();
+        img.onload = () => ok(img);
+        img.onerror = fail;
+        img.src = URL.createObjectURL(file);
+      }));
+      const w = src.width || src.naturalWidth;
+      const h = src.height || src.naturalHeight;
+      const scale = Math.min(1, 1600 / Math.max(w, h));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(w * scale));
+      canvas.height = Math.max(1, Math.round(h * scale));
+      const g = canvas.getContext('2d');
+      g.fillStyle = '#ffffff';
+      g.fillRect(0, 0, canvas.width, canvas.height);
+      g.drawImage(src, 0, 0, canvas.width, canvas.height);
+      src.close?.();
+      return canvas.toDataURL('image/jpeg', 0.85);
+    }
+    /** Сводка агента в списке источников — по свежему ответу сервера (без перезагрузки вкладки) */
+    function syncSummary(m) {
+      const x = st.data?.agentMoney?.[m.source.id];
+      if (!x) return;
+      x.due = m.tiles.due;
+      x.debt = m.tiles.debt;
+      x.expected = m.tiles.expected;
+    }
+    async function submitPay(form, f) {
+      const d = st.detail;
+      if (!d?.money) return;
+      const btn = form.querySelector('[type="submit"]');
+      if (btn) btn.disabled = true;
+      const how = String(f.get('how') || '');
+      const amount = String(f.get('amount') || '').replace(/[\s,]/g, '');
+      try {
+        const money = await api('/agent/payout/deal', { body: {
+          sourceId: d.money.source.id, key: form.dataset.mkPay, amount, how, method: f.get('method'), date: f.get('date'), note: f.get('note'),
+          ...(d.photo ? { photo: d.photo } : {})
+        } });
+        if (st.detail !== d) return;
+        d.money = money;
+        d.pay = null;
+        d.photo = null;
+        d.payMsg = { kind: 'ok', text: `${trRu('Выплачено')} ${baht(Number(amount) || 0)}. ${trRu('Расход записан в «Финансы», агенту ушло сообщение.')}` };
+        syncSummary(money);
+      } catch (err) {
+        if (st.detail !== d) return;
+        d.payMsg = { kind: 'error', text: PAY_ERR()[err.code] || trRu('Не получилось. Попробуйте ещё раз.') };
+      }
+      refreshDetail();
+    }
+    async function deletePayout(id) {
+      const d = st.detail;
+      const p = d.money.payouts.find((x) => x.id === id);
+      if (!p || !window.confirm(`${trRu('Удалить выплату')} ${baht(p.amount)} (${dd(p.date)})?${p.withExpense ? ` ${trRu('Её расход в «Финансах» тоже удалится.')}` : ''}`)) return;
+      try {
+        await api('/agent/payout/delete', { body: { id } });
+        d.payMsg = { kind: 'ok', text: trRu('Выплата удалена.') };
+        await loadMoney(d.id);
+        if (d.money) syncSummary(d.money);
+      } catch (err) {
+        d.payMsg = { kind: 'error', text: PAY_ERR()[err.code] || trRu('Не получилось. Попробуйте ещё раз.') };
+        refreshDetail();
+      }
     }
 
     /** Можно ли перерисовать вкладку при фоновом обновлении портала (не во время правки) */
@@ -1785,7 +1994,7 @@
       return !st.editing && !st.placing && !st.detail && !document.activeElement?.closest?.('.mk form, .mk select');
     }
 
-    return { load, render, mount, onClick, onSubmit, onChange, canRefresh };
+    return { load, render, mount, onClick, onSubmit, onChange, onInput, canRefresh };
   }
 
   window.STAFF_MARKETING = { create };

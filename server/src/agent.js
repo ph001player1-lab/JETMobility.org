@@ -30,6 +30,7 @@ import * as db from './db.js';
 import { config } from './config.js';
 import { HttpError, sendJson, readJson, rateLimiter } from './http.js';
 import { can, isExternal, roleOf } from './roles.js';
+import { isOwnerOrAdmin } from './opPerms.js';
 import { sourceById, sourceLinks, allSources, agentCodes, creditedSource } from './marketing.js';
 import { requestRentals } from './crm.js';
 import { agentsOfSource, allStaff, staffById, staffByEmail } from './access.js';
@@ -144,7 +145,10 @@ const TEXTS = {
     asked: '🕓 <b>Запрос выплаты {amount} отправлен</b>. Финансист переведёт или зачтёт из наличных, вам придёт сообщение.',
     paidDone: '💸 <b>Комиссия выплачена: {amount}</b> ({how}).',
     paidLater: '⏳ <b>Аванс {amount} выплатят после окончания аренды</b> — после {date}.',
-    howTransfer: 'перевод', howCash: 'из ваших наличных', howTill: 'наличными в офисе',
+    howTransfer: 'перевод', howCash: 'из ваших наличных', howTill: 'наличными в офисе', howOwner: 'наличными',
+    paidFor: '💸 <b>Выплачена комиссия {amount}</b> за {what} ({how}).',
+    fixAdvance: '✏️ <b>Поправка</b>: комиссия {amount} за {what} выплачена авансом {date} — долга нет. После возврата техники аванс закроет начисленную комиссию.',
+    subjectFix: 'Комиссия {amount} — аванс, долга нет',
     subjectAsked: 'Запрос выплаты {amount}', subjectPaid: 'Комиссия выплачена: {amount}', subjectLater: 'Аванс {amount} — после {date}',
     link: '👉 Ваш кабинет: {url}'
   },
@@ -162,7 +166,10 @@ const TEXTS = {
     asked: '🕓 <b>Payout request {amount} sent</b>. The accountant will transfer it or offset it from your cash; you will get a message.',
     paidDone: '💸 <b>Commission paid: {amount}</b> ({how}).',
     paidLater: '⏳ <b>The advance {amount} will be paid after the rental ends</b> — after {date}.',
-    howTransfer: 'transfer', howCash: 'from your cash', howTill: 'in cash at the office',
+    howTransfer: 'transfer', howCash: 'from your cash', howTill: 'in cash at the office', howOwner: 'in cash',
+    paidFor: '💸 <b>Commission paid: {amount}</b> for {what} ({how}).',
+    fixAdvance: '✏️ <b>Correction</b>: the commission {amount} for {what} was paid in advance on {date} — you owe nothing. After the vehicle is returned, the advance covers the accrued commission.',
+    subjectFix: 'Commission {amount} — advance, no debt',
     subjectAsked: 'Payout request {amount}', subjectPaid: 'Commission paid: {amount}', subjectLater: 'Advance {amount} — after {date}',
     link: '👉 Your cabinet: {url}'
   },
@@ -180,7 +187,10 @@ const TEXTS = {
     asked: '🕓 <b>ส่งคำขอรับเงิน {amount} แล้ว</b> ฝ่ายบัญชีจะโอนหรือหักจากเงินสดของคุณ คุณจะได้รับข้อความ',
     paidDone: '💸 <b>จ่ายค่าคอมมิชชั่นแล้ว: {amount}</b> ({how})',
     paidLater: '⏳ <b>เงินล่วงหน้า {amount} จะจ่ายหลังสิ้นสุดการเช่า</b> — หลัง {date}',
-    howTransfer: 'โอน', howCash: 'จากเงินสดของคุณ', howTill: 'เงินสดที่สำนักงาน',
+    howTransfer: 'โอน', howCash: 'จากเงินสดของคุณ', howTill: 'เงินสดที่สำนักงาน', howOwner: 'เงินสด',
+    paidFor: '💸 <b>จ่ายค่าคอมมิชชั่นแล้ว {amount}</b> สำหรับ {what} ({how})',
+    fixAdvance: '✏️ <b>แก้ไข</b>: ค่าคอมมิชชั่น {amount} สำหรับ {what} จ่ายล่วงหน้าแล้วเมื่อ {date} — คุณไม่มีหนี้ หลังคืนรถ เงินล่วงหน้าจะหักกับค่าคอมมิชชั่นที่ได้รับ',
+    subjectFix: 'ค่าคอมมิชชั่น {amount} — เงินล่วงหน้า ไม่มีหนี้',
     subjectAsked: 'คำขอรับเงิน {amount}', subjectPaid: 'จ่ายค่าคอมมิชชั่นแล้ว: {amount}', subjectLater: 'เงินล่วงหน้า {amount} — หลัง {date}',
     link: '👉 หน้าของคุณ: {url}'
   }
@@ -612,7 +622,10 @@ export async function agentPayoutDelete(staff, req, res) {
   const { id } = await readJson(req);
   const row = q.payout.get(Number(id) || 0);
   if (!row) throw new HttpError(404, 'unknown_payout');
+  // Выплата по сделке из «Маркетинга» записала расход в «Финансы»: удаляют владелец и админ, расход — вместе с ней
+  if (row.expense_id && !isOwnerOrAdmin(staff)) throw new HttpError(403, 'owner_or_admin_only');
   q.deletePayout.run(row.id);
+  if (row.expense_id) (await import('./operations.js')).dropExpenseById(row.expense_id, staff);
   // Выплата «оставил из наличных» или «в счёт долга» — сдача кассы снова без неё
   db.raw.prepare('UPDATE agent_cash SET kept = 0, debt = 0, payout_id = NULL WHERE payout_id = ?').run(row.id);
   db.raw.prepare('UPDATE agent_cash SET deleted_at = ?, deleted_by = ? WHERE deleted_at IS NULL AND amount = 0 AND kept = 0').run(nowIso(), staff.name || staff.email);
@@ -624,7 +637,7 @@ export async function agentPayoutDelete(staff, req, res) {
 
 const qc = {
   moves: db.raw.prepare('SELECT dir, currency, amount, method FROM cash_moves WHERE deleted_at IS NULL AND by_email = ?'),
-  expenses: db.raw.prepare("SELECT currency, amount FROM expenses WHERE deleted_at IS NULL AND method = 'cash' AND by_email = ?"),
+  expenses: db.raw.prepare("SELECT currency, amount FROM expenses WHERE deleted_at IS NULL AND method = 'cash' AND COALESCE(owner_money, 0) = 0 AND by_email = ?"),
   list: db.raw.prepare('SELECT * FROM agent_cash WHERE staff_email = ? AND deleted_at IS NULL ORDER BY at DESC, id DESC'),
   one: db.raw.prepare('SELECT * FROM agent_cash WHERE id = ? AND deleted_at IS NULL'),
   add: db.raw.prepare(`INSERT INTO agent_cash (staff_email, staff_name, source_id, at, currency, amount, kept, payout_id, note, by_email, by_name)

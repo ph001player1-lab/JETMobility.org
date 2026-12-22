@@ -991,7 +991,8 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
   }
   // Расходы наличными из «＋ Операция» — тоже потрачено из кассы сотрудника
   for (const e of portalExpensesBetween(0, now)) {
-    if (e.method !== 'cash' || !e.by || isOwner(e.by)) continue;
+    // Из средств владельца — не из рук того, кто записал
+    if (e.method !== 'cash' || !e.by || isOwner(e.by) || e.ownerMoney) continue;
     const h = holder(e.by);
     h.events.push([e.at, -e.thb]);
     if (e.at >= start && e.at < end) h.spent += e.thb;

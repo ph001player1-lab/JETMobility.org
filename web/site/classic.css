@@ -74,7 +74,7 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
 .cl-lang a { display: inline-flex; align-items: center; gap: 6px; font: 500 12px var(--font); color: #6b737a; text-decoration: none; }
 .cl-lang a[aria-current="true"] { color: var(--text); }
 .cl-lang a:hover { color: var(--soft); }
-.cl-lang svg { border-radius: 50%; }
+.cl-lang svg { width: 22px; height: 22px; flex: none; border-radius: 50%; }
 .burger { display: none; width: 44px; height: 44px; border: 0; background: none; padding: 10px; cursor: pointer; }
 .burger span { display: block; height: 2px; background: var(--text); margin: 5px 0; border-radius: 2px; transition: transform .2s, opacity .2s; }
 
@@ -110,8 +110,10 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
   .cl-pill--wa span { display: none; }
   .cl-pill--wa { width: 40px; padding: 0; justify-content: center; }
   .cl-pill--tg { width: 40px; }
-  .cl-lang { gap: 6px; }
+  .cl-lang { gap: 7px; }
   .cl-lang span { display: none; }
+  .cl-lang svg { width: 26px; height: 26px; }
+  .cl-lang a:not([aria-current="true"]) svg { opacity: .8; }
   .cl-lang a[aria-current="true"] svg { box-shadow: 0 0 0 2px var(--text); }
 }
 

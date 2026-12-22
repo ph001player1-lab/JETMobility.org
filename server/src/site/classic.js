@@ -45,12 +45,59 @@ const ICON_SPEC = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="
 const ICON_PRICE = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.4" d="M3.5 12.6 11.4 4.7a1.6 1.6 0 0 1 1.2-.5H19a.8.8 0 0 1 .8.8v6.4a1.6 1.6 0 0 1-.5 1.2l-7.9 7.9a1.6 1.6 0 0 1-2.3 0l-5.6-5.6a1.6 1.6 0 0 1 0-2.3zM16 8.1a.9.9 0 1 0 0-1.8.9.9 0 0 0 0 1.8zM9.6 13.3l3.1 3.1M8 15l1.8 1.8"/></svg>';
 const QUOTE = '<svg viewBox="0 0 48 40" width="44" height="37" aria-hidden="true"><path fill="currentColor" d="M0 0h20v18c0 11-6 19-17 22l-2-6c6-2 9-6 9-11H0zm28 0h20v18c0 11-6 19-17 22l-2-6c6-2 9-6 9-11H28z"/></svg>';
 
-// Круглые флажки языков (как на старом сайте)
+// Круглые флажки языков (как на старом сайте). Рисуем подробно, в сетке 512×512: у США 13 полос и
+// 50 звёзд, у Китая большая звезда и 4 малые, повёрнутые к ней, — на телефоне флаг узнаётся с первого взгляда.
+const r1 = (n) => Math.round(n * 10) / 10;
+/** Пятиконечная звезда: центр, радиус, угол первого луча (по умолчанию — вверх) */
+function starPath(cx, cy, r, angle = -Math.PI / 2) {
+  const pts = [];
+  for (let i = 0; i < 10; i += 1) {
+    const rad = i % 2 ? r * 0.382 : r;
+    const a = angle + (i * Math.PI) / 5;
+    pts.push(`${r1(cx + rad * Math.cos(a))} ${r1(cy + rad * Math.sin(a))}`);
+  }
+  return `M${pts.join('L')}Z`;
+}
+/** Круг, рамка по краю (белые части видно и на тёмной шапке) и мягкий блик сверху */
+function roundFlag(id, body) {
+  return `<svg viewBox="0 0 512 512" width="22" height="22" aria-hidden="true" focusable="false"><defs><clipPath id="fc-${id}"><circle cx="256" cy="256" r="256"/></clipPath>`
+    + `<linearGradient id="fg-${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".18"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".12"/></linearGradient></defs>`
+    + `<g clip-path="url(#fc-${id})">${body}<rect width="512" height="512" fill="url(#fg-${id})"/></g>`
+    + '<circle cx="256" cy="256" r="252" fill="none" stroke="#000" stroke-opacity=".22" stroke-width="8"/></svg>';
+}
+function usFlag() {
+  const stripe = 512 / 13;
+  const reds = Array.from({ length: 7 }, (_, i) => `M0 ${r1(i * 2 * stripe)}h512v${r1(stripe)}H0z`).join('');
+  const cw = 256;
+  const ch = r1(stripe * 7);
+  const stars = [];
+  for (let row = 0; row < 9; row += 1) {
+    const y = (ch / 10) * (row + 1);
+    const cols = row % 2 ? [2, 4, 6, 8, 10] : [1, 3, 5, 7, 9, 11];
+    for (const c of cols) stars.push(starPath((cw / 12) * c, y, 10.5));
+  }
+  return roundFlag('en', `<rect width="512" height="512" fill="#fff"/><path fill="#b22234" d="${reds}"/>`
+    + `<rect width="${cw}" height="${ch}" fill="#3c3b6e"/><path fill="#fff" d="${stars.join('')}"/>`);
+}
+function cnFlag() {
+  // Сетка флага 30×20 клеток: большая звезда в (5;5) радиусом 3, малые — радиусом 1, лучом к большой
+  const u = 25.6;
+  const ox = 40;
+  const oy = 44;
+  const big = [5, 5];
+  const at = ([x, y]) => [ox + x * u, oy + y * u];
+  const [bx, by] = at(big);
+  const small = [[10, 2], [12, 4], [12, 7], [10, 9]].map((p) => {
+    const [sx, sy] = at(p);
+    return starPath(sx, sy, u, Math.atan2(by - sy, bx - sx));
+  });
+  return roundFlag('zh', `<rect width="512" height="512" fill="#de2910"/><path fill="#ffde00" d="${starPath(bx, by, u * 3)}${small.join('')}"/>`);
+}
 const FLAGS = {
-  en: '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><clipPath id="fc-en"><circle cx="10" cy="10" r="10"/></clipPath><g clip-path="url(#fc-en)"><rect width="20" height="20" fill="#fff"/><path fill="#d22f27" d="M0 0h20v2H0zm0 4h20v2H0zm0 4h20v2H0zm0 4h20v2H0zm0 4h20v2H0z"/><rect width="10" height="10" fill="#1e3a8a"/></g></svg>',
-  ru: '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><clipPath id="fc-ru"><circle cx="10" cy="10" r="10"/></clipPath><g clip-path="url(#fc-ru)"><rect width="20" height="7" fill="#fff"/><rect y="7" width="20" height="6" fill="#1c57a5"/><rect y="13" width="20" height="7" fill="#d52b1e"/></g></svg>',
-  th: '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><clipPath id="fc-th"><circle cx="10" cy="10" r="10"/></clipPath><g clip-path="url(#fc-th)"><rect width="20" height="20" fill="#a51931"/><rect y="3.3" width="20" height="13.4" fill="#f4f5f8"/><rect y="6.7" width="20" height="6.6" fill="#2d2a4a"/></g></svg>',
-  zh: '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><clipPath id="fc-zh"><circle cx="10" cy="10" r="10"/></clipPath><g clip-path="url(#fc-zh)"><rect width="20" height="20" fill="#de2910"/><path fill="#ffde00" d="m6 3.2.9 2.6h2.8L7.5 7.4l.8 2.6L6 8.4 3.7 10l.8-2.6-2.2-1.6h2.8z"/></g></svg>'
+  en: usFlag(),
+  ru: roundFlag('ru', '<rect width="512" height="171" fill="#fff"/><rect y="171" width="512" height="170" fill="#0039a6"/><rect y="341" width="512" height="171" fill="#d52b1e"/>'),
+  th: roundFlag('th', '<rect width="512" height="512" fill="#a51931"/><rect y="85" width="512" height="342" fill="#f4f5f8"/><rect y="171" width="512" height="170" fill="#2d2a4a"/>'),
+  zh: cnFlag()
 };
 const LANG_SHORT = { en: 'EN', ru: 'RU', th: 'TH', zh: 'ZH' };
 

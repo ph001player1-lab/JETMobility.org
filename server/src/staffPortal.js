@@ -134,7 +134,7 @@ import { wabotPortalStatus, wabotPortalSettings, wabotPortalConfig, wabotPortalP
 import { groupStatusByPlate } from './journal/reconcile.js';
 import { discountsReport, discountsDecide, discountsReview, discountsSettingsRoute, discountProblems, canApprove as canApproveDiscount } from './discounts.js';
 import { prepayProblems, prepayReviewRoute } from './prepayReviews.js';
-import { payoutProblems, payoutRequestRoute, payoutCancelRoute, payoutCloseRoute, payoutListRoute } from './agentPayouts.js';
+import { payoutProblems, payoutRequestRoute, payoutCancelRoute, payoutCloseRoute, payoutListRoute, agentMoneyRoute, payDealRoute, agentMoneySummary } from './agentPayouts.js';
 import { backupRoute, backupDownload, backupSendNow } from './backup.js';
 import { kbRoute, kbSaveRoute, kbDeleteRoute, kbMoveRoute, kbDeliveryRoute } from './kb.js';
 import { rulesRoute, rulesCheckoutRoute, rulesDiscountsRoute, rulesPrepayRoute } from './companyRules.js';
@@ -1808,7 +1808,9 @@ async function crmImport(staff, req, res) {
 async function marketingRoute(staff, req, res, url) {
   needAny(staff, ['marketing.view']);
   const report = await marketingReport(url.searchParams.get('period') || 'month');
-  sendJson(res, 200, { ...report, canEdit: can(staff, 'marketing.edit') });
+  // Агенты: телефон, к выплате, ожидается, долг (и госномера с заявками — для поиска)
+  const agentMoney = await agentMoneySummary(report.sources).catch((err) => { console.error('Marketing agent money failed:', err.message); return {}; });
+  sendJson(res, 200, { ...report, agentMoney, canEdit: can(staff, 'marketing.edit') });
 }
 
 /** Изменения в «Маркетинге» — только с уровнем «меняет» */
@@ -2237,6 +2239,8 @@ const ROUTES = {
   'POST /api/staff/agent/payout/request': signedIn(payoutRequestRoute),
   'POST /api/staff/agent/payout/cancel': signedIn(payoutCancelRoute),
   'POST /api/staff/agent/payout/close': signedIn(payoutCloseRoute),
+  'GET /api/staff/agent/money': signedIn(agentMoneyRoute),
+  'POST /api/staff/agent/payout/deal': signedIn(payDealRoute),
   'GET /api/staff/agent/payout/requests': signedIn(payoutListRoute),
   'POST /api/staff/agent/cash/handover': signedIn(agentCashHandover),
   'POST /api/staff/agent/cash/delete': signedIn(agentCashDelete),
@@ -2333,7 +2337,7 @@ const DEV_STAFF = { email: 'developer@diag', name: 'Developer (read-only)', role
 // Только чтение: без «Доступов», «Настроек» (ключи) и файлов (фото, документы клиентов)
 export const DEV_PATHS = ['/fleet', '/fleet/payments', '/fleet/calendar', '/deals', '/deal', '/deals/find', '/dashboard', '/requests', '/finance', '/finance/ai-log', '/journal', '/journal/reconcile',
   '/journal/timesheet', '/crm', '/crm/client', '/tickets', '/ops', '/ops/one', '/ops/bookings', '/expenses', '/game/state', '/game/log', '/game/desk', '/home',
-  '/price', '/price/quote', '/price/fit', '/server', '/server/status', '/metrics', '/scheme', '/wabot', '/wa', '/docs', '/docs/one', '/marketing', '/marketing/details', '/marketing/source',
+  '/price', '/price/quote', '/price/fit', '/server', '/server/status', '/metrics', '/scheme', '/wabot', '/wa', '/docs', '/docs/one', '/marketing', '/marketing/details', '/marketing/source', '/agent/money',
   '/discounts', '/models', '/site-contacts', '/kb', '/pay-categories', '/parkings', '/finance/recon', '/finance/journal', '/finance/now', '/finance/close', '/finance/daily', '/finance/rent-recon', '/rules', '/uncertainty'];
 
 /** GET-запрос портала от имени «разработчика»: { status, body } (JSON как у портала) */

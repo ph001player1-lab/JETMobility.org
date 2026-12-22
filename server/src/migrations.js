@@ -1901,7 +1901,8 @@ export const MIGRATIONS = [
   { version: 70, name: '📚 Правила компании: документы для аренды и поездки за пределы Пхукета', up: docsTripsRules },
   { version: 71, name: 'kokoncar.com: цифры Wix по дням (посетители, визиты, формы)', up: wixStatsTable },
   { version: 72, name: 'Сайты: уникальные посетители-люди за период (web_people)', up: webPeopleTable },
-  { version: 73, name: '💰 Мотивация: ошибки отдела продаж по участникам (снимки «Обзора»)', up: motivationErrorsTable }
+  { version: 73, name: '💰 Мотивация: ошибки отдела продаж по участникам (снимки «Обзора»)', up: motivationErrorsTable },
+  { version: 74, name: 'Расходы: «из средств владельца» (выплаты агентам из своих денег)', up: expenseOwnerMoney }
 ];
 
 /**
@@ -2985,4 +2986,15 @@ export function migrate(db, list = MIGRATIONS) {
     }
     console.log(`База: миграция ${m.version} — ${m.name}`);
   }
+}
+
+/**
+ * Миграция 74: expenses.owner_money = 1 — расход оплатил владелец из своих денег (решение владельца
+ * 22.12: выплата комиссии агенту наличными владельца). Наличные сотрудника и касса не уменьшаются,
+ * в денежном потоке — взнос владельца в тот же день. agent_payouts.expense_id — расход этой выплаты
+ */
+function expenseOwnerMoney(db) {
+  addColumns(db, 'expenses', [['owner_money', 'INTEGER NOT NULL DEFAULT 0']]);
+  // Выплата агенту по сделке из «Маркетинга» — её расход в «Финансах» (удалить выплату — удалить и расход)
+  addColumns(db, 'agent_payouts', [['expense_id', 'INTEGER']]);
 }

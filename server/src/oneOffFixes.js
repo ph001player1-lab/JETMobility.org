@@ -615,8 +615,64 @@ export async function mergeAgentDuplicates75(fix = AGENT_DUP) {
   console.log(`One-off fix agent duplicates: #${fix.dups.join(', #')} → #${fix.main}`);
 }
 
+/**
+ * Выплата агенту источника #17 (решение владельца 22.12): 2 856 ฿ записали 21.12 простой формой
+ * «Записать выплату» в кабинете — обычной выплатой без сделки, хотя аренда Toyota C-HR 5257
+ * (20.12–05.01) ещё идёт и комиссия не начислена. Кабинет показал «Долг 2 856». На самом деле это
+ * аванс за эту аренду, наличными владельца из своих денег. Исправляем: выплата → аванс по этой
+ * аренде (21.12), в «Финансы» — расход «Комиссия агентам» из средств владельца (касса не
+ * уменьшается), агенту — поправка. Только если выплата ровно одна и аренда ровно та.
+ */
+export const AGENT_ADV = { sourceId: 17, amount: 2856, plate: '5257', from: '2026-12-20', paidOn: '2026-12-21' };
+export async function fixAgentAdvance5257(fix = AGENT_ADV) {
+  const FLAG = 'fix:agent17-advance-5257';
+  if (db.getSetting(FLAG)) return;
+  const { requestRentals } = await import('./crm.js');
+  const { expectedOf } = await import('./agentMoney.js');
+  const { whatOf } = await import('./agentPayouts.js');
+  const { addExpense } = await import('./operations.js');
+  const { agentText, notifyAgent } = await import('./agent.js');
+  const { agentsOfSource, allStaff } = await import('./access.js');
+  const s = sourceById(fix.sourceId);
+  const payouts = s ? db.raw.prepare(`SELECT * FROM agent_payouts WHERE source_id = ? AND amount = ? AND advance = 0 AND advance_key IS NULL
+    AND request_id IS NULL AND expense_id IS NULL`).all(s.id, fix.amount) : [];
+  const items = s ? expectedOf(s, await requestRentals()).items
+    .filter((x) => x.from === fix.from && (x.plates || []).some((p) => String(p).replace(/\D/g, '') === fix.plate)) : [];
+  const deal = items.length === 1 && items[0].commission >= fix.amount ? items[0] : null;
+  if (!s || s.kind !== 'agent' || payouts.length !== 1 || !deal) {
+    console.log(`One-off fix agent advance ${fix.plate}: data is not as expected — skipped (${!s ? 'no source' : `payouts ${payouts.length}, deals ${items.length}`})`);
+    db.setSetting(FLAG, `skipped ${new Date().toISOString()}`);
+    return;
+  }
+  db.setSetting(FLAG, `started ${new Date().toISOString()}`);
+  const p = payouts[0];
+  const what = whatOf(deal);
+  db.raw.prepare('UPDATE agent_payouts SET advance = 1, advance_key = ?, paid_on = ?, method = ?, note = ? WHERE id = ?')
+    .run(deal.key, fix.paidOn, 'cash', `аванс: ${what} · наличными владельца`, p.id);
+  const owner = allStaff().find((x) => x.roleId === 'owner' && x.active) || null;
+  const agent = agentsOfSource(s.id).find((a) => a.email && a.workStatus !== 'fired') || null;
+  try {
+    const exp = await addExpense({
+      amount: fix.amount, currency: 'THB', category: 'agents', method: 'cash', ownerMoney: true, date: fix.paidOn,
+      vendor: agent?.name || s.name, note: `Agent commission (advance) — ${s.name} · ${what} · owner’s own cash`
+    }, owner ? { email: owner.email, name: owner.name || owner.email } : { email: null, name: 'Владелец' }, null);
+    if (exp?.id) db.raw.prepare('UPDATE agent_payouts SET expense_id = ? WHERE id = ?').run(exp.id, p.id);
+  } catch (err) {
+    console.error(`One-off fix agent advance ${fix.plate}: expense not recorded:`, err.message);
+  }
+  if (agent) {
+    const amount = `${new Intl.NumberFormat('en-US').format(fix.amount)} ฿`;
+    const date = `${fix.paidOn.slice(8, 10)}.${fix.paidOn.slice(5, 7)}`;
+    await notifyAgent(agent, (lang) => ({ text: agentText(lang, 'fixAdvance', { amount, what, date }), subject: agentText(lang, 'subjectFix', { amount }) }))
+      .catch((err) => console.error(`One-off fix agent advance ${fix.plate}: notice failed:`, err.message));
+  }
+  db.setSetting(FLAG, `done ${new Date().toISOString()}`);
+  console.log(`One-off fix agent advance: payout #${p.id} (${fix.amount} THB) → advance for ${deal.key} (${what}), owner’s cash`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
-  fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75];
+  fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
+  fixAgentAdvance5257];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

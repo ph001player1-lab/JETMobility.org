@@ -4364,6 +4364,7 @@ window.STAFF_I18N.en = {
   "op.cat.agents": "Agent commission",
   "cab.po.nothingPaid": "Nothing to request right now: everything available has been paid. New commission comes with a new booking or rental.",
   "cab.po.how.till": "paid in cash at the office",
+  "cab.po.how.deal": "paid for the deal",
   "rq.resolve": "Resolved",
   "rq.isStaff": "This is staff",
   "rq.isClient": "This is a client",
