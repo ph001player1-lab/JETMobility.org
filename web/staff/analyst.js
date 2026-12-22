@@ -11,11 +11,11 @@
   'use strict';
 
   const FIELD_ICON = { vin: '🔢', mileage: '🛞', year: '📅', color: '🎨', taxUntil: '🧾', cascoUntil: '🛡', serviceDate: '🔧' };
-  const KIND_ICON = { link: '🔗', status: '✅', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗', obs: '👁', act: '🛠', cash: '💵', wsimport: '📥' };
+  const KIND_ICON = { link: '🔗', status: '✅', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗', obs: '👁', act: '🛠', cash: '💵', wsimport: '📥', bookans: '📅' };
   // Действие по сообщению группы — значок по виду (ремонт, сервис, поломка, доставка, агент)
   const ACT_ICON = { repair_until: '🔧', repair_done: '✅', service_book: '📗', breakdown: '🆘', delivery: '🚚', repair_overlap: '🔧', agent: '🤝' };
   // Вопрос ещё не решён — значок вопроса (✅ выглядел как «уже сделано»)
-  const HYP_ICON = { link: '🔗', status: '❓', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗', obs: '👁', act: '🛠', cash: '💵', wsimport: '📥' };
+  const HYP_ICON = { link: '🔗', status: '❓', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗', obs: '👁', act: '🛠', cash: '💵', wsimport: '📥', bookans: '📅' };
   const iconOf = (map, kind, d) => (kind === 'act' && ACT_ICON[d?.mode]) || (kind === 'field' && d?.photo ? '📷' : '') || map[kind] || (map === HYP_ICON ? '❓' : '•');
   const MONEY_SRC = ['contract', 'group', 'portal', 'acc'];
   const SEG_ICON = { rent: '🔑', reserve: '📅', service: '🔧' };
@@ -308,6 +308,13 @@
         return t('an.do.wsimport', { car: car(d), x: dates(String(d.from || '').slice(0, 10), String(d.to || '').slice(0, 10)), client: d.client || '—', sum: thb(d.total) })
           + (asks ? ` · ❓ ${asks}` : '');
       }
+      // Бронь отменена или перенесена по ответу сотрудника на вопрос «выдали?»
+      if (kind === 'bookans') {
+        const who = { who: d.by || '—', where: t(d.where === 'portal' ? 'an.ov.portal' : 'an.ov.group') };
+        if (d.mode === 'move') return t('an.do.bookAnsMove', { car: car(d), was: dates(bkDay(d.wasFrom), bkDay(d.wasTo)), x: dates(bkDay(d.from), bkDay(d.to)), ...who });
+        return t('an.do.bookAnsCancel', { car: car(d), x: dates(bkDay(d.from), bkDay(d.to)), why: tOr(`ops.cx.${d.code}`, d.code || ''), ...who })
+          + (d.refund && d.refund !== 'kept' ? ` · ${t(`an.do.bookAnsRefund.${d.refund}`)}` : '');
+      }
       return kind;
     }
 
@@ -352,7 +359,7 @@
         const days = d.from ? [String(d.from).slice(0, 10), String(d.to || d.from).slice(0, 10)] : null;
         return { plate: d.plate || '', msg, docs: '', cal: Boolean(d.plate) && ['repair_until', 'repair_overlap', 'agent', 'repair_done'].includes(d.mode), days };
       }
-      if (kind === 'wsimport') {
+      if (kind === 'wsimport' || kind === 'bookans') {
         return { plate: d.plate || '', msg: '', docs: '', cal: Boolean(d.plate), days: d.from ? [String(d.from).slice(0, 10), String(d.to || d.from).slice(0, 10)] : null };
       }
       if (kind === 'cash') {
@@ -921,7 +928,9 @@
         body = `<div class="an-q__row">${b('returned', `✅ ${t('an.q.returned')}`, '', 'btn btn--small btn--primary')}</div>
           <div class="an-q__row">${date(t('an.q.extendedTo'))}${b('extended', `📅 ${t('an.q.extendedTo')}`, 'date')}</div>`;
       } else if (x.kind === 'notissued') {
-        body = `<div class="an-q__row">${date(t('an.q.issuedOn'))}${b('issued', `✅ ${t('an.q.issued')}`, 'opt', 'btn btn--small btn--primary')}${b('cancelled', `✖ ${t('an.q.cancelled')}`)}${b('new_date', `📅 ${t('an.q.newDate')}`, 'date')}</div>
+        // «✖ Отменили» — Аналитик сам отменит бронь; почему (и вернули ли предоплату) — в поле рядом
+        body = `<div class="an-q__row">${date(t('an.q.issuedOn'))}${b('issued', `✅ ${t('an.q.issued')}`, 'opt', 'btn btn--small btn--primary')}${b('new_date', `📅 ${t('an.q.newDate')}`, 'date')}</div>
+          <div class="an-q__row"><input type="text" maxlength="300" data-an-keep="qt:${id}" value="${kept(`qt:${id}`)}" placeholder="${esc(t('an.q.whyPh'))}" aria-label="${esc(t('an.q.whyPh'))}">${b('cancelled', `✖ ${t('an.q.cancelled')}`, 'why')}</div>
           <p class="muted jr-small">${esc(t('an.q.issuedHint'))}</p>`;
       } else if (x.kind === 'wsext') {
         body = `<div class="an-q__row">${b('yes', `🟧 ${t('an.q.wsYes')}`)}${b('no', `🟦 ${t('an.q.wsNo')}`)}</div>`;
@@ -1355,6 +1364,7 @@
       if (a.kind === 'act' && d.mode === 'agent') return d.reasons?.length ? t('an.rs.auto.agent', { list: d.reasons.map((r) => tOr(`an.agw.${r.replace(/:.*/, '')}`, r)).join(', ') }) : '';
       if (a.kind === 'act' && d.src === 'group_date') return t('an.rs.auto.repairGroup', { text: quote(d.text) });
       if (a.kind === 'wsimport') return t(d.kind === 'rent' ? 'an.rs.auto.wsimportRent' : 'an.rs.auto.wsimport');
+      if (a.kind === 'bookans') return t(d.mode === 'move' ? 'an.rs.auto.bookAnsMove' : 'an.rs.auto.bookAnsCancel', { who: d.by || '—', text: quote(d.answer) });
       if (a.kind === 'act') return t('an.rs.auto.act', { text: quote(d.text), why: d.aiWhy || '', pct: d.aiConf ?? a.confidence });
       const list = d.why || d.rental?.why;
       return list?.length ? t('an.rs.auto.match', { list: whyText(list) }) : '';
@@ -1459,6 +1469,11 @@
         body.text = val('qt');
         if (!body.text) return fail('an.q.needText');
       }
+      // Отменили: причина не обязательна — без неё «причина не названа»
+      if (btn.dataset.need === 'why') {
+        body.text = val('qt');
+        if (!body.text) delete body.text;
+      }
       if (btn.dataset.need === 'date' || btn.dataset.need === 'opt') {
         body.date = val('qd');
         if (btn.dataset.need === 'date' && !body.date) return fail('an.q.needDate');
@@ -1470,7 +1485,8 @@
       }
       if (action === 'drop' && !window.confirm(t('an.q.dropAsk'))) return;
       act('qans', '/analyst/question', body, (r) => (r.missing?.length ? t('an.q.still', { x: r.missing.map((k) => tOr(`an.q.miss.${k}`, k)).join(', ') })
-        : r.result === 'followup' ? t('an.q.followup') : action === 'drop' ? t('an.q.dropped') : t('an.q.saved')), () => { st.keep.delete(`qt:${id}`); st.keep.delete(`qd:${id}`); st.keep.delete(`qp:${id}`); });
+        : r.result === 'followup' ? t('an.q.followup') : action === 'drop' ? t('an.q.dropped')
+          : r.result === 'done' && action === 'cancelled' ? t('an.q.cancelDone') : r.result === 'done' && action === 'new_date' ? t('an.q.moveDone') : t('an.q.saved')), () => { st.keep.delete(`qt:${id}`); st.keep.delete(`qd:${id}`); st.keep.delete(`qp:${id}`); });
     }
     async function act(key, path, body, okText, onOk = null) {
       st.busy = key;

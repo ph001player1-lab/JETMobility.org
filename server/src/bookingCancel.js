@@ -26,7 +26,7 @@ import { invalidateStatuses, getEvent, undoEvent, PORTAL_MARK } from './vehicleS
 import { getVehicle } from './fleetStore.js';
 import { invalidateFleet } from './fleet.js';
 import { postFleetEvent } from './wabot.js';
-import { clientOfReport, clientByContact, saveClient, addNote, addTag, goneOf, tagsOf, finalClientId } from './crm.js';
+import { clientOfReport, clientByContact, saveClient, addNote, addTag, goneOf, tagsOf, finalClientId, setTags } from './crm.js';
 import { resetProblemsCache } from './dashboard.js';
 
 export const CANCEL_REASONS = ['gone', 'refused', 'ours', 'other'];
@@ -46,6 +46,8 @@ const q = {
   add: db.raw.prepare(`INSERT OR IGNORE INTO booking_cancels (ref_key, refs, plate_key, plate, card_no, date_from, date_to, reason, comment,
     client_name, client_phone, crm_id, prepaid, by_email, by_name, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   byKey: db.raw.prepare('SELECT * FROM booking_cancels WHERE ref_key = ?'),
+  dropKey: db.raw.prepare('DELETE FROM booking_cancels WHERE ref_key = ?'),
+  dropId: db.raw.prepare('DELETE FROM booking_cancels WHERE id = ?'),
   setCrm: db.raw.prepare('UPDATE booking_cancels SET crm_id = ? WHERE id = ?')
 };
 
@@ -93,12 +95,32 @@ export async function markClientGone({ cancelId = null, cardNo = '', plate = '',
   // Автор заметки: почта сотрудника; у разового исправления почты нет — его имя
   const by = staff.email || staff.name || 'system';
   addNote(id, `🙈 Пропал: ${what}. Отметил: ${who(staff)}`, by, 'gone');
-  addTag(id, 'prepay_only', by);
+  const tagAdded = addTag(id, 'prepay_only', by);
   const times = goneOf(id).length;
   if (times >= 2 && !tagsOf(id).includes('problem') && !tagsOf(id).includes('blacklist')) {
     suggestProblem(id, client?.name || '', times).catch((err) => console.error('Booking cancel: «Проблемный» notice failed:', err.message));
   }
-  return { crmId: id, times };
+  return { crmId: id, times, tagAdded };
+}
+
+/**
+ * Вернуть отменённую бронь (Аналитик, «↩ Отменить»): записи об отмене — удалить; метку «⚠ Только по предоплате»,
+ * которую поставила эта отмена, — снять, если других «пропал» у клиента нет. gone — { crmId, tagAdded } из markClientGone
+ */
+export function dropCancels(refKeys = [], gone = null, staff = { email: 'system' }, ids = []) {
+  for (const k of refKeys) q.dropKey.run(String(k));
+  for (const id of ids) q.dropId.run(Number(id) || 0);
+  if (gone?.crmId && gone.tagAdded) {
+    const main = finalClientId(gone.crmId);
+    if (main && !goneOf(main).length && tagsOf(main).includes('prepay_only')) {
+      setTags(main, tagsOf(main).filter((t) => t !== 'prepay_only'), staff.email || staff.name || 'system');
+      addNote(main, `↩ Отмену брони вернули (${who(staff)}) — метка «Только по предоплате» снята`, staff.email || staff.name || 'system');
+    }
+  }
+  invalidateStatuses();
+  invalidateDeals();
+  invalidateFleet();
+  resetProblemsCache();
 }
 
 /** Владельцу и админу: клиент пропал N раз — отметить «Проблемный»? (метку ставят сами в CRM) */
@@ -139,7 +161,7 @@ function refsOfBooking(c) {
 /**
  * Отменить бронь из отчёта группы: { no, wa, client } (бронь портала — через «Операции», там предоплата)
  */
-export async function cancelBooking(id, code, comment, staff, now = Date.now()) {
+export async function cancelBooking(id, code, comment, staff, now = Date.now(), { quiet = false } = {}) {
   const why = parseReason(code, comment);
   const c = dealById(id, now);
   if (!c || c.kind !== 'booking') throw new HttpError(404, 'not_found');
@@ -150,10 +172,11 @@ export async function cancelBooking(id, code, comment, staff, now = Date.now()) 
   const refs = refsOfBooking(c);
   const refKey = `group:${last.ref}:${last.key}`;
   // Часть брони внесена в портале (смена статуса) — это событие тоже отменяем
+  const undone = [];
   for (const ref of refs) {
     if (!ref.startsWith('portal:')) continue;
     const e = getEvent(Number(ref.slice(7)));
-    if (e && !e.undone_at) undoEvent(e.id, staff);
+    if (e && !e.undone_at) { undoEvent(e.id, staff); undone.push(e.id); }
   }
   const vehicle = getVehicle(last.v.id);
   const model = vehicle ? (vehicle.clientModel || `${vehicle.brand || ''} ${vehicle.model || ''}`.trim()) : '';
@@ -173,9 +196,10 @@ export async function cancelBooking(id, code, comment, staff, now = Date.now()) 
   const span = [dm(c.from), dm(c.to)].filter(Boolean).join(' → ');
   const text = ['Cancelled', `#${last.v.plate} ${model}`.trim(), `Booking${span ? `: ${span}` : ''}${noOf(c, PFX_EN) ? ` · ${noOf(c, PFX_EN)}` : ''}`,
     `Reason: ${reasonText(why.code, why.comment, 'en')}`, `${PORTAL_MARK}bc${cancelId} · ${who(staff)}]`].join('\n');
-  const wa = await postFleetEvent(text).catch((err) => ({ status: 'error', error: err.message }));
+  // Аналитик по ответу «отменили» в группе — там уже сказали, второй «Cancelled» не пишем
+  const wa = quiet ? { status: 'skipped' } : await postFleetEvent(text).catch((err) => ({ status: 'error', error: err.message }));
   console.log(`Booking ${no || c.id} (#${last.v.plate}) cancelled by ${staff.email}: ${why.code}`);
-  return { no, wa: wa?.status || null, client: gone };
+  return { no, wa: wa?.status || null, client: gone, cancelId, undone };
 }
 
 /** POST /api/staff/deal/cancel { id, reason, comment } — отменить бронь из отчёта группы */

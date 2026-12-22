@@ -727,9 +727,23 @@ export async function linkAgentMarks437() {
   console.log(`One-off: agent marks linked to requests — ${done.join(', ') || 'nothing to link'}`);
 }
 
+/**
+ * Разово (решение владельца 22.12, #440): на «бронь — выдали?» уже ответили «отменили» (7323 и др.),
+ * а бронь осталась и вопрос висит строкой ⚠. Теперь Аналитик отменяет или переносит такую бронь сам —
+ * повторить для ответов последних 14 дней, только пока бронь ещё открыта
+ */
+export async function reapplyBookingAnswers440() {
+  const FLAG = 'fix:booking-answers-440';
+  if (db.getSetting(FLAG)) return;
+  const { reapplyBookingAnswers } = await import('./analystQuestions.js');
+  const done = await reapplyBookingAnswers();
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${done.join(', ') || 'nothing'}`);
+  console.log(`One-off: booking answers re-applied — ${done.join(', ') || 'nothing'}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

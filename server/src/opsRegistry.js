@@ -292,12 +292,29 @@ const KIND_EN = {
 export async function opsCancel(staff, req, res) {
   if (!mayOpen(staff)) throw new HttpError(403, 'no_section_access');
   const body = await readJson(req);
+  const { undo, ...out } = await cancelOperation(staff, body);
+  sendJson(res, 200, out);
+}
+
+/**
+ * Отменить операцию или статус: кнопка «✖ Отменить» в «Операциях» и в карточке брони.
+ * system — Аналитик по ответу сотрудника «отменили» (решение владельца 22.12): только бронь, права не проверяем;
+ *   деньги брони — факт: предоплата остаётся компании (по правилу невозвратная), а если ответили «вернули» — возврат.
+ * quiet — «Cancelled» в группу не писать: там уже ответили «отменили».
+ * { ok, wa, undo } — undo: что вернуть кнопкой «↩ Отменить» в «Сделал сам» у Аналитика
+ */
+export async function cancelOperation(staff, body, { system = false, quiet = false } = {}) {
   const found = itemById(body.id, staff, true);
   const { item } = found;
-  if (!item.canCancel) throw new HttpError(403, item.state !== 'done' ? 'already_cancelled' : 'cancel_not_allowed');
   // Бронь: причина кнопкой (клиент пропал, отказался, мы отменили, другое) + комментарий — bookingCancel.js
   const bc = await import('./bookingCancel.js');
   const isBooking = found.event ? found.event.kind === 'reserve' : item.kind === 'booking';
+  if (system) {
+    if (item.state !== 'done') throw new HttpError(409, 'already_cancelled');
+    if (!isBooking || found.event?.doc_id) throw new HttpError(409, 'cancel_not_allowed');
+  } else if (!item.canCancel) throw new HttpError(403, item.state !== 'done' ? 'already_cancelled' : 'cancel_not_allowed');
+  const undo = { opId: null, events: [], moves: [], refKeys: [], gone: null };
+  const post = (lines, mark, where) => (quiet ? Promise.resolve('skipped') : tellGroup(lines, mark, staff, where));
   const code = isBooking && bc.CANCEL_REASONS.includes(body.reasonCode) ? body.reasonCode : null;
   if (code === 'other' && text(body.reason, 200).length < 3) throw new HttpError(400, 'comment_required');
   const reason = code ? bc.reasonText(code, text(body.reason, 200)).slice(0, 200) : text(body.reason, 200);
@@ -309,14 +326,31 @@ export async function opsCancel(staff, req, res) {
   if (found.event) {
     const e = found.event;
     statusCall(() => undoEvent(e.id, staff));
+    undo.events.push(e.id);
     let paid = 0;
-    for (const m of movesOfEvent(e.id)) if (live(m)) { cancelMove(m.id, staff, reason); paid += 1; }
-    if (code) await afterBookingReason(bc, code, text(body.reason, 200), [e], { client: { name: e.client_name || '', phone: e.client_phone || '' }, prepaid: 0, item }, staff);
+    let prepaid = 0;
+    if (system) {
+      // Деньги брони — факт: остаются компании; ответили «вернули» — возврат (запись «Возврат предоплаты»)
+      const moves = movesOfEvent(e.id).filter(live);
+      const left = sum(moves.filter((m) => m.dir === 'in')) - sum(moves.filter((m) => m.dir === 'out'));
+      const back = left > 0 ? refundOf(body.refund, left) : 0;
+      if (back > 0) {
+        const mv = addCashMove({ dir: 'out', kind: 'booking_refund', category: 'rent', amount: back, currency: 'THB', method: body.refund?.method || null,
+          vehicleId: item.vehicle?.id, party: item.client, note: `возврат предоплаты: ${reason}`, eventId: e.id }, staff);
+        undo.moves.push(mv.id);
+        paid += 1;
+      }
+      prepaid = Math.max(0, left - back);
+    } else {
+      for (const m of movesOfEvent(e.id)) if (live(m)) { cancelMove(m.id, staff, reason); paid += 1; }
+    }
+    if (code) undo.gone = await afterBookingReason(bc, code, text(body.reason, 200), [e], { client: { name: e.client_name || '', phone: e.client_phone || '' }, prepaid, item }, staff);
+    if (code) undo.refKeys.push(`portal:${e.id}`);
     invalidateFleet();
-    const wa = await tellGroup([`Cancelled`, `#${e.plate} ${item.vehicle?.name || ''}`.trim(), `${KIND_EN.status}: ${e.kind}`,
-      `Reason: ${code ? bc.reasonText(code, text(body.reason, 200), 'en') : reason}`], e.id, staff, paid ? 'both' : 'fleet');
+    const wa = await post([`Cancelled`, `#${e.plate} ${item.vehicle?.name || ''}`.trim(), `${KIND_EN.status}: ${e.kind}`,
+      `Reason: ${code ? bc.reasonText(code, text(body.reason, 200), 'en') : reason}`], e.id, paid ? 'both' : 'fleet');
     console.log(`Operation ev${e.id} cancelled by ${staff.email}`);
-    return sendJson(res, 200, { ok: true, wa });
+    return { ok: true, wa, undo };
   }
 
   const r = found.row;
@@ -328,19 +362,22 @@ export async function opsCancel(staff, req, res) {
     const b = bookingMoney(moves);
     const left = b.prepaid - b.refunded;
     if (left > 0) {
-      const mode = REFUND_MODES.includes(body.refund?.mode) ? body.refund.mode : null;
+      // Аналитик: без ответа «вернули» предоплата остаётся компании (по правилу невозвратная)
+      const asked = system ? { ...body.refund, mode: refundOf(body.refund, left) >= left ? 'returned' : refundOf(body.refund, left) > 0 ? 'partial' : 'kept' } : body.refund;
+      const mode = REFUND_MODES.includes(asked?.mode) && !(system && asked.mode === 'mistake') ? asked.mode : null;
       if (!mode) throw new HttpError(400, 'refund_mode_required');
-      const method = PAY_METHODS.includes(body.refund?.method) ? body.refund.method : null;
+      const method = PAY_METHODS.includes(asked?.method) ? asked.method : null;
       let back = 0;
       if (mode === 'returned') back = left;
       if (mode === 'partial') {
-        back = int(body.refund?.amount) || 0;
+        back = system ? refundOf(asked, left) : int(asked?.amount) || 0;
         if (!(back > 0 && back < left)) throw new HttpError(400, 'bad_refund_amount');
       }
       if (mode === 'mistake') {
         for (const m of b.ins) cancelMove(m.id, staff, `ошибочная бронь: ${reason}`);
       } else if (back > 0) {
-        addCashMove({ dir: 'out', kind: 'booking_refund', category: 'rent', amount: back, currency: 'THB', method, vehicleId: item.vehicle?.id, party: item.client, note: `возврат предоплаты: ${reason}`, opId: r.id }, staff);
+        const mv = addCashMove({ dir: 'out', kind: 'booking_refund', category: 'rent', amount: back, currency: 'THB', method, vehicleId: item.vehicle?.id, party: item.client, note: `возврат предоплаты: ${reason}`, opId: r.id }, staff);
+        undo.moves.push(mv.id);
       }
       Object.assign(info, { mode, prepaid: left, returned: mode === 'mistake' ? 0 : back, kept: mode === 'mistake' ? 0 : left - back, method });
       lines.push(mode === 'mistake' ? `Prepaid ${money(left)}: entered by mistake, removed`
@@ -355,6 +392,8 @@ export async function opsCancel(staff, req, res) {
   // Были ли в операции деньги (тогда об отмене знает и бухгалтер)
   const hadMoney = moves.some(live) || qq().expOfOp.all(r.id).some(live);
   for (const e of events) statusCall(() => undoEvent(e.id, staff));
+  undo.opId = r.id;
+  undo.events.push(...events.map((e) => e.id));
   // Ремонт: отменили «в ремонт» — снова исправна; отменили «из ремонта» — снова в ремонте
   for (const e of events.filter((x) => x.kind === 'service' || (kind === 'service' && x.kind === 'free'))) {
     const v = vehicleByPlate(e.plate);
@@ -365,16 +404,18 @@ export async function opsCancel(staff, req, res) {
   qq().setState.run('cancelled', new Date().toISOString(), who(staff), reason, JSON.stringify(info), r.id);
   if (code) {
     const form = parse(r.form, {}) || {};
-    await afterBookingReason(bc, code, text(body.reason, 200), eventsOfOp(r.id).filter((e) => e.kind === 'reserve'),
+    const reserves = eventsOfOp(r.id).filter((e) => e.kind === 'reserve');
+    undo.gone = await afterBookingReason(bc, code, text(body.reason, 200), reserves,
       { client: { name: text(form.clientName, 100), phone: text(form.clientPhone, 40) }, crmId: Number(form.clientId) || null, prepaid: info.kept || 0, item }, staff);
+    if (reserves[0]) undo.refKeys.push(`portal:${reserves[0].id}`);
   }
   invalidateFleet();
   const docs = item.docs.map((d) => d.number).filter(Boolean);
-  const wa = await tellGroup([
+  const wa = await post([
     'Cancelled', plate ? `#${plate} ${item.vehicle?.name || ''}`.trim() : null,
     `${KIND_EN[kind] || kind}${item.from && item.to ? ` ${item.from.split('-').reverse().join('.')}–${item.to.split('-').reverse().join('.')}` : ''}${item.client ? ` · ${item.client}` : ''}`,
     ...lines, docs.length ? `Documents stay: ${docs.join(', ')}` : null, `Reason: ${code ? bc.reasonText(code, text(body.reason, 200), 'en') : reason}`
-  ], `op${r.id}`, staff, MONEY_KINDS.has(kind) ? 'money' : hadMoney ? 'both' : 'fleet');
+  ], `op${r.id}`, MONEY_KINDS.has(kind) ? 'money' : hadMoney ? 'both' : 'fleet');
   console.log(`Operation op${r.id} («${kind}») cancelled by ${staff.email}`);
   // Бронь по заявке: тест или ошибка — заявка закрывается сама, иначе вопрос ведущему (requestDeals.js)
   const requestId = kind === 'booking' ? Number((parse(r.form, {}) || {}).requestId) || 0 : 0;
@@ -386,7 +427,33 @@ export async function opsCancel(staff, req, res) {
       console.error(`Operation op${r.id}: request #${requestId} after the cancel failed:`, err.message);
     }
   }
-  sendJson(res, 200, { ok: true, wa });
+  return { ok: true, wa, undo };
+}
+
+/** Сколько вернуть клиенту по ответу «вернули»: { mode: 'returned' } — всё, { amount } — часть, иначе 0 */
+function refundOf(refund, left) {
+  if (!refund || refund.mode === 'kept') return 0;
+  if (refund.mode === 'returned') return left;
+  const n = int(refund.amount) || 0;
+  return n > 0 ? Math.min(n, left) : 0;
+}
+
+/**
+ * Вернуть отменённое Аналитиком (кнопка «↩ Отменить» в «Сделал сам»): операция снова в силе,
+ * события брони — назад, запись возврата предоплаты — снята, запись об отмене — удалена
+ */
+export async function restoreOperation(undo, staff) {
+  if (!undo) return false;
+  if (undo.opId) qq().setState.run(null, null, null, null, null, undo.opId);
+  for (const id of undo.events || []) statusCall(() => redoEvent(id));
+  for (const id of undo.moves || []) cancelMove(id, staff, 'Аналитик: отмену брони вернули');
+  if (undo.refKeys?.length || undo.gone) {
+    const bc = await import('./bookingCancel.js');
+    bc.dropCancels(undo.refKeys || [], undo.gone, staff);
+  }
+  invalidateFleet();
+  console.log(`Operation ${undo.opId ? `op${undo.opId}` : `ev${(undo.events || [])[0]}`}: cancel undone by ${staff.email}`);
+  return true;
 }
 
 /**
@@ -396,7 +463,7 @@ export async function opsCancel(staff, req, res) {
 async function afterBookingReason(bc, code, comment, events, { client, crmId = null, prepaid = 0, item }, staff) {
   try {
     const first = events[0];
-    if (!first) return;
+    if (!first) return null;
     const refs = events.map((e) => `portal:${e.id}`);
     // Номер карточки брони («Б-0012»): карточка по первому событию брони
     const num = db.raw.prepare('SELECT num FROM deal_cards WHERE origin = ?').get(`booking:portal:${first.id}:${first.plate_key}`)?.num;
@@ -404,12 +471,13 @@ async function afterBookingReason(bc, code, comment, events, { client, crmId = n
     const cancelId = bc.recordCancel({ refKey: refs[0], refs, plateKey: first.plate_key, plate: first.plate, cardNo, from: first.date_from, to: first.date_to || first.date_from,
       code, comment: comment || null, client, crmId, prepaid }, staff);
     if (code === 'gone') {
-      await bc.markClientGone({ cancelId, cardNo: cardNo || '', plate: first.plate, model: item.vehicle?.name || '', from: first.date_from, to: first.date_to || first.date_from,
+      return await bc.markClientGone({ cancelId, cardNo: cardNo || '', plate: first.plate, model: item.vehicle?.name || '', from: first.date_from, to: first.date_to || first.date_from,
         prepaid, client, crmId }, staff);
     }
   } catch (err) {
     console.error('Booking cancel reason failed:', err.message);
   }
+  return null;
 }
 
 /* ------------------------------------------------------------ Изменить */

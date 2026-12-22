@@ -324,6 +324,11 @@ function oldText(row, d) {
   return `🔎 Avtoprokat: ${d.what} extended to ${dm(d.wsUntil)} — correct?\nReply «yes» or «no».\n${MARK(row.id)}`;
 }
 
+/** Переспросить «выдали?» после непонятного ответа: те же варианты, с примером причины */
+function reaskText(row, d) {
+  return `🤔 Sorry, I didn't get it. ${d.what}: booking from ${dm(d.from)}.\nReply: «issued», «cancelled — client didn't come / refused / we cancelled» or «new date DD.MM».\n${MARK(row.id)}`;
+}
+
 /* ------------------------------------------------------------ Разбор ответа */
 
 const RE = {
@@ -857,8 +862,43 @@ async function applyOld(row, d, ans, snap, who = null) {
     invalidateStatuses();
     return 'done';
   }
-  // Отмену и перенос брони Аналитик сам не делает — строка в ⚠ для продаж
+  // «Отменили» / «перенесли на 28.12» на вопрос «бронь — выдали?»: Аналитик сам отменяет или переносит бронь
+  if ((ans.action === 'cancelled' || ans.action === 'new_date') && d.kind === 'notissued') return bookingByAnswer(row, d, ans, car, vehicle, who);
+  // Остальное (отмена или новая дата на другой вопрос) — строка в ⚠ для продаж
   return 'followup';
+}
+
+/**
+ * Бронь по ответу (решение владельца 22.12): отменить с причиной из слов ответа или перенести на новую дату.
+ * Не вышло (брони нет, машина занята, дата в прошлом) — 'followup': строка в ⚠ для продаж, как раньше
+ */
+async function bookingByAnswer(row, d, ans, car, vehicle, who) {
+  const last = (d.answers || [])[(d.answers || []).length - 1] || {};
+  const by = who ? who.name : last.by || '';
+  const where = who ? 'portal' : 'group';
+  const text = clip(ans.text ?? last.text ?? '', 500);
+  const vehicleId = d.vehicleId || vehicle?.id || car?.vehicleId || null;
+  const ba = await import('./analystBookingAnswer.js');
+  const base = { plate: d.plate, vehicleId, by, where, answer: text, questionId: row.id };
+  if (ans.action === 'cancelled') {
+    const res = await ba.cancelByAnswer({ vehicleId, plate: d.plate, from: d.from }, text, { by, where })
+      .catch((err) => { console.error(`Analyst question ${row.key}: cancel by answer failed:`, err.code || err.message); return null; });
+    if (!res) return 'followup';
+    if (res.already) return 'done';
+    d.cancel = { code: res.code, refund: res.refund, no: res.no };
+    const { recordBookingAnswer } = await import('./analyst.js');
+    d.actionId = recordBookingAnswer(row.id, { ...base, mode: 'cancel', from: res.from, to: res.to, code: res.code, comment: res.comment, refund: res.refund, no: res.no, undo: res.undo });
+    return 'done';
+  }
+  let res = null;
+  try { res = ba.moveByAnswer({ vehicleId, plate: d.plate, from: d.from }, car, ans.date, by); } catch (err) {
+    console.error(`Analyst question ${row.key}: move by answer failed:`, err.code || err.message);
+  }
+  if (!res) return 'followup';
+  d.moved = { from: res.from, to: res.to };
+  const { recordBookingAnswer } = await import('./analyst.js');
+  d.actionId = recordBookingAnswer(row.id, { ...base, mode: 'move', from: res.from, to: res.to, wasFrom: res.wasFrom, wasTo: res.wasTo, undo: res.undo });
+  return 'done';
 }
 
 async function oldAnswer(row, d, replies, snap, now) {
@@ -909,10 +949,20 @@ async function oldAnswer(row, d, replies, snap, now) {
     const ans = ruleAnswer(d.kind, text, now) || await aiOld(d.kind, row.question, text, now);
     d.answers = [...(d.answers || []), { at: r.ts, by: r.author_name || (r.author ? `+${r.author}` : ''), text: clip(text, 300) }];
     if (!ans) {
+      // «Выдали?» — непонятный ответ: бронь не трогаем, переспрашиваем один раз (ответом на свой вопрос)
+      if (d.kind === 'notissued' && !d.reasked && row.sent_id && !isDry()) {
+        d.reasked = true;
+        q.answered.run('asked', clip(text, 300), r.id, r.ts, JSON.stringify(d), row.id);
+        await send(q.byId.get(row.id), reaskText(row, d), { id: row.sent_id, fromMe: true, text: '' }, d, now);
+        console.log(`Analyst question ${row.key}: unclear answer, asked again`);
+        return;
+      }
       q.answered.run('unclear', clip(text, 300), r.id, r.ts, JSON.stringify(d), row.id);
       console.log(`Analyst question ${row.key}: unclear answer`);
       return;
     }
+    // Причина отмены и «вернули предоплату» — из всех ответов этого раза («Cancelled» + «client didn't come»)
+    ans.text = replies.map((x) => String(x.text || '').trim()).filter(Boolean).join('\n');
     d.action = ans.action;
     d.date = ans.date;
     d.answerAt = r.ts;
@@ -1025,13 +1075,15 @@ export async function answerInPortal(id, body, staff, now = Date.now()) {
   // Просрочка, «выдана?», продление в Автопрокате — как ответ в группе, но от имени отвечающего
   if ((action === 'extended' || action === 'new_date' || action === 'until') && !date) throw new HttpError(400, 'date_required');
   const ans = { action, date: action === 'issued' ? (date && date <= todayIso(new Date(now)) ? date : null) : date };
+  // «✖ Отменили»: почему (и вернули ли предоплату) — из поля рядом с кнопкой; пусто — «причина не названа»
+  if (action === 'cancelled') ans.text = String(body?.text || '').trim().slice(0, 500);
   const snap = await getPortalSnapshot().catch(() => null);
   const result = await applyOld(row, d, ans, snap, { email: staff.email, name: by });
   if (result !== 'done' && result !== 'followup') throw new HttpError(409, result);
   d.action = action;
   d.date = ans.date;
   d.result = result;
-  return done('answered', `${action}${ans.date ? ` ${ans.date}` : ''}`);
+  return done('answered', `${action}${ans.date ? ` ${ans.date}` : ''}${ans.text ? ` — ${ans.text}` : ''}`);
 }
 
 /* ------------------------------------------------------------ Обход */
@@ -1200,6 +1252,34 @@ export async function queueHypQuestion(h, staff = null) {
   const last = Date.parse(db.getSetting(LAST_KEY) || '') || 0;
   return { questionId: Number(info.lastInsertRowid) || null, state: 'queued', dry: isDry(), workTime: isWorkTime(now),
     pauseUntil: now - last < PAUSE_MS ? new Date(last + PAUSE_MS).toISOString() : null };
+}
+
+/**
+ * Разово (#440): ответы «отменили» / «новая дата» на «выдали?» за последние дни остались строкой ⚠ —
+ * тогда Аналитик сам бронь не трогал. Сделать сейчас, если бронь ещё открыта (запланирована, ждёт, не выдана).
+ * [«#7323 cancel → done»]
+ */
+export async function reapplyBookingAnswers(now = Date.now(), days = 14) {
+  const snap = await getPortalSnapshot().catch(() => null);
+  const rows = db.raw.prepare("SELECT * FROM analyst_questions WHERE state = 'answered' AND answered_at >= ? ORDER BY id")
+    .all(new Date(now - days * DAY_MS).toISOString());
+  const out = [];
+  for (const row of rows) {
+    const d = parse(row.data, {});
+    if (d.kind !== 'notissued' || d.result !== 'followup' || !['cancelled', 'new_date'].includes(d.action)) continue;
+    const last = (d.answers || [])[(d.answers || []).length - 1] || {};
+    const who = last.portal || d.portalBy ? { email: BY.email, name: d.portalBy || last.by || '' } : null;
+    const car = (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(d.plate)) || null;
+    const vehicle = car?.vehicleId ? getVehicle(car.vehicleId) : null;
+    const ans = { action: d.action, date: d.date || null, text: who ? String(row.answer || '').replace(/^cancelled\s*(—\s*)?/i, '') : last.text || row.answer || '' };
+    const res = await bookingByAnswer(row, d, ans, car, vehicle, who).catch((err) => { console.error(`One-off #440 question ${row.id}:`, err.message); return 'error'; });
+    if (res === 'done') {
+      d.result = 'done';
+      q.setState.run('answered', JSON.stringify(d), row.id);
+    }
+    out.push(`#${row.plate || '?'} ${d.action} → ${res}`);
+  }
+  return out;
 }
 
 /* ------------------------------------------------------------ ⚠ и вкладка */

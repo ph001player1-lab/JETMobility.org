@@ -103,11 +103,13 @@ export const RULES = {
   ...OBS_RULES,
   ...ACT_RULES,
   // Перенос брони из Автопроката по скриншоту (wsImport.js): совпали госномер и даты, есть имя и телефон
-  ws_import: 95
+  ws_import: 95,
+  // Бронь отменена или перенесена по ответу сотрудника на вопрос Аналитика (analystBookingAnswer.js)
+  book_answer: 95
 };
 const TASK_OF_RULE = (rule) => (rule.startsWith('link_') || rule === 'agent_detect' ? 'links'
   : rule in MONEY_RULES || rule === 'cash_msg' ? 'money'
-    : rule.endsWith('_over_ws') || rule in STATUS_RULES || rule in OBS_RULES || rule in ACT_RULES || rule in DATE_RULES || rule === 'ws_import' ? 'status' : 'fields');
+    : rule.endsWith('_over_ws') || rule in STATUS_RULES || rule in OBS_RULES || rule in ACT_RULES || rule in DATE_RULES || rule === 'ws_import' || rule === 'book_answer' ? 'status' : 'fields');
 
 // Пустые поля карточки, которые показываем в «Чего не хватает» (часть Аналитик заполняет сам)
 export const MISSING_FIELDS = ['vin', 'mileage', 'year', 'color', 'taxUntil', 'cascoUntil', 'serviceDate'];
@@ -563,6 +565,18 @@ export function recordWsImport(importId, data) {
   return saveAction({ key, rule: 'ws_import', kind: 'wsimport', target: data.opId ? `op:${data.opId}` : null, data }, confidenceOf('ws_import'), 'applied');
 }
 
+/**
+ * Бронь отменена или перенесена по ответу сотрудника на вопрос Аналитика: в «Сделал сам» с «↩ Отменить».
+ * data — { mode: 'cancel' | 'move', plate, vehicleId, from, to, by, where, answer, code, refund, undo, questionId }
+ */
+export function recordBookingAnswer(questionId, data) {
+  const key = `bookans:${questionId}`;
+  const old = q.actionByKey.get(key);
+  if (old) return old.id;
+  return saveAction({ key, rule: 'book_answer', kind: 'bookans', target: data.plate ? `car:${plateKey(data.plate)}` : null, data: { ...data, questionId } },
+    confidenceOf('book_answer'), 'applied');
+}
+
 /** Отменить своё действие (владелец, админ). Сам больше не повторит: ссылка помечена «нет», ключ занят */
 export function undoAction(id, staff) {
   const a = q.action.get(Number(id) || 0);
@@ -595,6 +609,12 @@ export function undoAction(id, staff) {
   if (a.kind === 'act') return actUndo(d, staff).then(finish);
   // Бронь из Автопроката — тихо отменить бронь портала (без группы), перенос — «отменён»
   if (a.kind === 'wsimport') return import('./wsImport.js').then((m) => m.undoImport(d.importId, staff, true)).then(finish);
+  // Бронь, отменённая или перенесённая по ответу в группе или портале — снова как была
+  if (a.kind === 'bookans') {
+    return import('./analystBookingAnswer.js')
+      .then((m) => (d.mode === 'move' ? m.undoMoveByAnswer(d.undo, staff) : m.undoCancelByAnswer(d.undo, staff)))
+      .then(finish);
+  }
   return finish();
 }
 
@@ -899,6 +919,9 @@ export async function recheckAnalyst(now = Date.now()) {
       else if (age > FIELD_OK_MS) verdict = 'ok';
     } else if (a.kind === 'act') {
       try { verdict = await actVerdict(a, d, now); } catch (err) { console.error(`Analyst recheck #${a.id}:`, err.message); continue; }
+    } else if (a.kind === 'bookans') {
+      // Отменил или перенёс по ответу человека: неделя без «↩ Отменить» — подтвердилось
+      if (age > FIELD_OK_MS) verdict = 'ok';
     }
     if (!verdict) continue;
     q.verdict.run(verdict, nowIso(), a.id);
