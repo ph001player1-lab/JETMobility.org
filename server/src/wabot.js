@@ -1221,8 +1221,9 @@ export async function imageInWaGroup(request, buffer) {
   return true;
 }
 
-export async function noteInWaGroup(request, text) {
+export async function noteInWaGroup(request, text, meta = {}) {
   if (!request?.wa_group_id || !request.wa_group_message_id || !wabotStatus().connected) return false;
-  await wabotSend(request.wa_group_id, text, { id: request.wa_group_message_id, fromMe: true, text: g('card.title', { id: request.id }).replace(/<[^>]+>/g, '') });
+  // meta.mentions — отметки @ сотрудников (номер), в тексте «@<цифры>» (requestSnatched.js: @ведущего)
+  await wabotSend(request.wa_group_id, text, { id: request.wa_group_message_id, fromMe: true, text: g('card.title', { id: request.id }).replace(/<[^>]+>/g, '') }, meta);
   return true;
 }

@@ -1903,7 +1903,8 @@ export const MIGRATIONS = [
   { version: 72, name: 'Сайты: уникальные посетители-люди за период (web_people)', up: webPeopleTable },
   { version: 73, name: '💰 Мотивация: ошибки отдела продаж по участникам (снимки «Обзора»)', up: motivationErrorsTable },
   { version: 74, name: 'Расходы: «из средств владельца» (выплаты агентам из своих денег)', up: expenseOwnerMoney },
-  { version: 75, name: 'Комбо: куски заявки и брони на разных машинах', up: comboColumns }
+  { version: 75, name: 'Комбо: куски заявки и брони на разных машинах', up: comboColumns },
+  { version: 76, name: '⛔ Вариант заняли: отметка у заявки, чью машину забронировали', up: requestSnatchedTable }
 ];
 
 /**
@@ -1913,6 +1914,41 @@ export const MIGRATIONS = [
  */
 function comboColumns(db) {
   addColumns(db, 'requests', [['combo', 'TEXT']]);
+}
+
+/**
+ * Миграция 76: «⛔ Вариант заняли» (решение владельца 22.12, requestSnatched.js). У открытой заявки не осталось
+ * свободных машин её модели на её даты — последнюю забронировали после заявки. by_ref — бронь или аренда, которая
+ * заняла машину (номер карточки, автор, клиент); alts — похожие свободные модели, combo — комбо, offer — текст
+ * клиенту на его языке; quiet — отметили без уведомлений (бронь старше суток); told_at — push и группа;
+ * bot_at — 2 рабочих часа без действий, бот сам предложил клиенту; cleared_at — машина снова свободна,
+ * заявку забронировали или закрыли
+ */
+function requestSnatchedTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS request_snatched (
+      request_id  INTEGER PRIMARY KEY,
+      at          TEXT NOT NULL,
+      model       TEXT NOT NULL DEFAULT '',
+      date_from   TEXT,
+      date_to     TEXT,
+      plate       TEXT,
+      by_kind     TEXT,
+      by_no       TEXT,
+      by_name     TEXT,
+      by_client   TEXT,
+      by_at       TEXT,
+      alts        TEXT NOT NULL DEFAULT '[]',
+      combo       TEXT,
+      offer       TEXT,
+      quiet       INTEGER NOT NULL DEFAULT 0,
+      told_at     TEXT,
+      bot_at      TEXT,
+      cleared_at  TEXT,
+      cleared_why TEXT
+    );
+    CREATE INDEX IF NOT EXISTS request_snatched_open ON request_snatched (cleared_at);
+  `);
 }
 
 /**

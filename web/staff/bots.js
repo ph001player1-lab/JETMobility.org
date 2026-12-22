@@ -530,6 +530,9 @@
         const note = barBox.querySelector('.bt-bar__note');
         if (note) note.outerHTML = inputBar().split('</form>')[1] || '';
       }
+      // Черновик из карточки заявки («📨 Предложить клиенту») — один раз, когда переписка загрузилась и строка ввода пуста
+      const draftTa = st.chat && st.chatDraft ? barBox.querySelector('.bt-bar__text') : null;
+      if (draftTa && !draftTa.value) { draftTa.value = st.chatDraft; st.chatDraft = ''; updateSend(draftTa); draftTa.focus(); }
       const box = dlg.querySelector('[data-bt-msgs]');
       // Как в мессенджере (и на телефоне, и на компьютере): строка ввода внизу, новые сообщения внизу
       const atEdge = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
@@ -554,14 +557,20 @@
       st.chatTimer = setTimeout(fetchChat, POLL_CHAT_MS);
     }
 
+    /**
+     * target — { key } или { request }; draft — готовый текст в строке ввода (например «📨 Предложить клиенту»
+     * из «⛔ Вариант заняли»): сотрудник может поправить и отправить, сам ничего не уходит
+     */
     function openChat(target) {
-      st.chatOpen = target;
+      const draft = target?.draft ? String(target.draft) : '';
+      st.chatOpen = target?.key ? { key: target.key } : { request: target?.request };
       st.chat = null;
       st.chatMsg = null;
       st.chatGuardMsg = null;
       st.headMore = false;
       resetAttach();
       st.pending = null;
+      st.chatDraft = draft;
       const dlg = dialogEl();
       paintChat({ full: true });
       if (!dlg.open) dlg.showModal();

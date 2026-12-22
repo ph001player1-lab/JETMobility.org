@@ -78,6 +78,7 @@ import { otherRequests } from './requestDeals.js';
 import { comboSegmentFor, comboSwapDone } from './opsRegistry.js';
 import { markOwnBooking } from './agentMarks.js';
 import { addServiceRecord, dropServiceOfOp, CareError } from './vehicleCare.js';
+import { takesLast } from './requestSnatched.js';
 
 const EXPENSES_DIR = path.join(config.dataDir, 'expenses');
 const DRAFTS_DIR = path.join(config.dataDir, 'op-drafts');
@@ -244,7 +245,8 @@ export async function opQuote(staff, req, res, url) {
       const prepay = await bookingPrepay({ clientId: url.searchParams.get('clientId'), phone: url.searchParams.get('phone') }, from, to, total).catch(() => null);
       // parts — строки «🧮 Расчёт» по кускам (машина, её дни, цена), как сезоны у обычной брони
       return sendJson(res, 200, { quote: { days: c.days, total: c.total, perDay: c.total ? Math.round(c.total / c.days) : null, deposit: c.deposit, combo: c.segments, parts: comboSnap(c)?.parts || [] },
-        delivery, free: c.free, agent, prepay, others: othersFor(staff, c.segments.map((x) => ({ model: x.model, from: x.from, to: x.to })), url) });
+        delivery, free: c.free, agent, prepay, others: othersFor(staff, c.segments.map((x) => ({ model: x.model, from: x.from, to: x.to, plate: x.plate })), url,
+          await getPortalSnapshot().catch(() => null)) });
     }
   }
   const { pricing } = await getFleet();
@@ -260,18 +262,29 @@ export async function opQuote(staff, req, res, url) {
     return null;
   });
   sendJson(res, 200, { quote: { days: rentalDays(from, to), ...(quote || {}), ...(snap ? { tier: snap.tier, tierLabel: TIER_LABELS[snap.tier] || null, parts: snap.parts } : {}) },
-    delivery, free, agent, prepay, others: othersFor(staff, [{ model: [v.clientModel, `${v.brand || ''} ${v.model || ''}`, v.model], from, to }], url) });
+    delivery, free, agent, prepay, others: othersFor(staff, [{ model: [v.clientModel, `${v.brand || ''} ${v.model || ''}`, v.model], from, to, plate: v.plate }], url,
+      await getPortalSnapshot().catch(() => null)) });
 }
 
 /**
  * Другие открытые заявки на модель брони и её даты — подсказка «есть ещё заявка №N (ведёт X)»: машину держит
  * только бронь, подсказка ничего не блокирует. Агенту вне офиса не показываем (чужие заявки).
+ * last — эта бронь заберёт у заявки последнюю свободную машину её модели («Заявка #55 (Nic) останется без
+ * машины», решение владельца 22.12); тоже не блокирует
  */
-function othersFor(staff, parts, url) {
+function othersFor(staff, parts, url, snap = null) {
   if (isExternal(staff)) return [];
   const exceptId = Number(url.searchParams.get('requestId')) || null;
   const seen = new Map();
-  for (const p of parts) for (const o of otherRequests({ ...p, exceptId })) if (!seen.has(o.id)) seen.set(o.id, { ...o, model: [p.model].flat().find(Boolean) || '' });
+  for (const p of parts) {
+    for (const o of otherRequests({ ...p, exceptId })) {
+      const model = [p.model].flat().find(Boolean) || '';
+      const last = Boolean(p.plate && snap && takesLast({ model: o.model || model, from: o.from, to: o.to }, p.plate, snap));
+      const had = seen.get(o.id);
+      if (!had) seen.set(o.id, { ...o, model, last });
+      else if (last) had.last = true;
+    }
+  }
   return [...seen.values()];
 }
 

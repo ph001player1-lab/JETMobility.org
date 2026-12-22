@@ -64,6 +64,7 @@ import { startInspector } from './inspector.js';
 import { startDispatcher } from './logistics.js';
 import { startReminders } from './botReminders.js';
 import { startFollowups } from './requestFollowup.js';
+import { startSnatched } from './requestSnatched.js';
 import { startPush } from './push.js';
 import { startProblemPush } from './problemPush.js';
 import { startLeadRoute } from './leadRoute.js';
@@ -251,6 +252,7 @@ server.listen(config.port, () => {
   startReminders();
   // Тихие заявки: бот сам спрашивает клиента «аренда ещё актуальна?», второй вопрос, архив
   startFollowups();
+  startSnatched();
   startPush();
   startProblemPush();
   // Сообщения клиентов взятых заявок — ведущему лично; страховка «30 минут без ответа» — в группу

@@ -3457,5 +3457,8 @@ window.STAFF_TR.en = {
   "ожидается": "expected",
   "осталось": "left",
   "телефон не указан в «Доступах»": "no phone in Access",
-  "💰 Комиссия и выплаты": "💰 Commission and payouts"
+  "💰 Комиссия и выплаты": "💰 Commission and payouts",
+  "вариант заняли": "option taken",
+  "похожих свободных": "similar free",
+  "бот уже предложил": "the bot has offered options"
 };

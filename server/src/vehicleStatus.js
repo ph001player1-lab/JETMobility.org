@@ -587,6 +587,15 @@ export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOver
 }
 
 /**
+ * Когда технику на эти дни пообещали клиенту: у аренды по брони — время самой ранней её брони,
+ * у аренды без брони — выдача. (В `at` у аренды — выдача, у брони — и правка; для «вариант заняли» нужно это.)
+ */
+function madeAtOf(rent) {
+  const booked = (rent.bookings || []).map((b) => b.at || 0).filter(Boolean);
+  return booked.length ? Math.min(...booked) : (rent.opener?.ts || rent.start || null);
+}
+
+/**
  * Всё, что у техники сейчас и впереди: текущая аренда, брони, ремонт — с клиентом и откуда
  * (портал, отчёт группы, только WS). Бронь не может пересекаться с арендой или другой бронью —
  * такие пары в conflicts (день смены — возврат утром, выдача днём — не пересечение).
@@ -600,8 +609,8 @@ function planOf(h, bookings, u, wsSegs, now, wsRightAt = null) {
   if (wsRightAt !== null) {
     bookings = bookings.filter((b) => !wrong(dayStart(b.from), dayStart(b.to) + DAY_MS));
   }
-  if (h.rent && !wrong(h.rent.start, Infinity)) plan.push({ kind: 'rent', from: dayOf(h.rent.start), to: h.rent.until || null, src: h.rent.src, ref: h.rent.ref, client: who(h.rent), docId: h.rent.docId || null, fixed: h.rent.fixed || false, active: true, startTs: h.rent.start, at: h.rent.opener?.ts || h.rent.start });
-  for (const b of bookings) plan.push({ kind: 'reserve', from: b.from, to: b.to, src: b.src, ref: b.ref, client: who(b), docId: b.docId || null, fixed: b.fixed || false, active: b.from <= today, at: Math.max(b.at || 0, b.fixAt || 0) || null, opId: b.opId || null, ...(b.dups?.length ? { dups: b.dups } : {}) });
+  if (h.rent && !wrong(h.rent.start, Infinity)) plan.push({ kind: 'rent', from: dayOf(h.rent.start), to: h.rent.until || null, src: h.rent.src, ref: h.rent.ref, client: who(h.rent), docId: h.rent.docId || null, fixed: h.rent.fixed || false, active: true, startTs: h.rent.start, at: h.rent.opener?.ts || h.rent.start, madeAt: madeAtOf(h.rent) });
+  for (const b of bookings) plan.push({ kind: 'reserve', from: b.from, to: b.to, src: b.src, ref: b.ref, client: who(b), docId: b.docId || null, fixed: b.fixed || false, active: b.from <= today, at: Math.max(b.at || 0, b.fixAt || 0) || null, madeAt: b.at || null, opId: b.opId || null, ...(b.dups?.length ? { dups: b.dups } : {}) });
   if (u.status === 'In Repair' && wsRightAt === null) {
     const until = isIso(u.repairUntil) ? (u.repairUntil < today ? today : u.repairUntil) : null;
     plan.push({ kind: 'service', from: today, to: until, src: 'card', ref: null, client: null, active: true, ...(until && until !== u.repairUntil ? { late: u.repairUntil } : {}) });

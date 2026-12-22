@@ -1066,8 +1066,11 @@
     function othersHtml() {
       const list = st.bookOthers || [];
       if (!list.length) return '';
-      const rows = list.map((o) => `<li>${esc(t(o.leader ? 'op.others.led' : 'op.others.free', { id: o.id, leader: o.leader || '', model: o.model || '', from: dm(o.from), to: dm(o.to) }))}</li>`).join('');
-      return `<div class="op-sub op-others"><b>ℹ ${esc(t('op.others.title', { n: list.length }))}</b><ul>${rows}</ul><p class="muted jr-small">${esc(t('op.others.hint'))}</p></div>`;
+      // last — эта бронь заберёт у заявки последнюю свободную машину: «⛔ останется без машины» (не блокирует)
+      const rows = list.map((o) => `<li>${esc(t(o.leader ? 'op.others.led' : 'op.others.free', { id: o.id, leader: o.leader || '', model: o.model || '', from: dm(o.from), to: dm(o.to) }))}${o.last
+        ? `<br><b class="op-others-last">⛔ ${esc(t(o.leader ? 'op.others.last' : 'op.others.lastFree', { id: o.id, leader: o.leader || '' }))}</b>` : ''}</li>`).join('');
+      const last = list.some((o) => o.last);
+      return `<div class="op-sub op-others${last ? ' op-others--last' : ''}"><b>${last ? '⛔' : 'ℹ'} ${esc(t('op.others.title', { n: list.length }))}</b><ul>${rows}</ul><p class="muted jr-small">${esc(t(last ? 'op.others.lastHint' : 'op.others.hint'))}</p></div>`;
     }
     /** Дней брони, как в договоре: с дня выдачи по день возврата включительно */
     function bookDays(f) {

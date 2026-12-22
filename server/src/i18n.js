@@ -518,6 +518,30 @@ const TEXTS = {
     zh: '再次问候！想确认一下：您还需要{what}{dates}吗？回复数字即可，这样不会让您久等。'
   },
   fu_dates: { en: ' for {from}–{to}', ru: ' на {from}–{to}', th: ' วันที่ {from}–{to}', zh: '（{from}–{to}）' },
+  // «⛔ Вариант заняли» (requestSnatched.js): машину заявки только что забронировали — свободные похожие варианты
+  sn_offer_head: {
+    en: 'An update on your request: {model} for {from}–{to} has just been booked by another client, sorry about that.',
+    ru: 'Новости по вашей заявке: {model} на {from}–{to} только что забронировал другой клиент, извините.',
+    th: 'อัปเดตคำขอของคุณค่ะ: {model} วันที่ {from}–{to} เพิ่งมีลูกค้าท่านอื่นจองไปแล้ว ขออภัยด้วยนะคะ',
+    zh: '关于您的需求有更新：{model}（{from}–{to}）刚刚被其他客户预订了，非常抱歉。'
+  },
+  sn_offer_alts: { en: 'These similar options are free on your dates:', ru: 'На ваши даты свободны похожие варианты:', th: 'ตัวเลือกที่ใกล้เคียงซึ่งว่างในวันที่ของคุณ:', zh: '您的日期内有以下类似车型可选：' },
+  sn_line: { en: '• {model} — {perDay}/day, {total} for {days} days', ru: '• {model} — {perDay}/сутки, {total} за {days} дн.', th: '• {model} — {perDay}/วัน รวม {total} สำหรับ {days} วัน', zh: '• {model} — {perDay}/天，{days} 天共 {total}' },
+  sn_line_from: { en: '• {model} — from {perDay}/day', ru: '• {model} — от {perDay}/сутки', th: '• {model} — เริ่มต้น {perDay}/วัน', zh: '• {model} — {perDay}/天起' },
+  sn_offer_combo: {
+    en: '🔀 Or a combo: {parts} — {total} in total, we swap the vehicles ourselves.',
+    ru: '🔀 Или комбо: {parts} — всего {total}, машины поменяем сами.',
+    th: '🔀 หรือแบบคอมโบ: {parts} — รวม {total} เราสลับรถให้เองค่ะ',
+    zh: '🔀 或组合方案：{parts}——共 {total}，换车由我们负责。'
+  },
+  sn_offer_combo_nototal: {
+    en: '🔀 Or a combo: {parts} — we swap the vehicles ourselves.',
+    ru: '🔀 Или комбо: {parts} — машины поменяем сами.',
+    th: '🔀 หรือแบบคอมโบ: {parts} — เราสลับรถให้เองค่ะ',
+    zh: '🔀 或组合方案：{parts}——换车由我们负责。'
+  },
+  sn_offer_ask: { en: 'Which one suits you? Just reply — the manager will book it.', ru: 'Какой вариант подходит? Просто ответьте — менеджер оформит бронь.', th: 'สะดวกตัวเลือกไหนคะ? ตอบกลับได้เลย เจ้าหน้าที่จะจองให้ค่ะ', zh: '哪个适合您？直接回复即可，客服会为您预订。' },
+  sn_offer_none: { en: 'There are no similar free options on these dates. Would other dates work for you? Write them and I will check what is free.', ru: 'Похожих свободных вариантов на эти даты нет. Подойдут другие даты? Напишите их — проверю, что свободно.', th: 'ช่วงวันที่นี้ไม่มีตัวเลือกใกล้เคียงที่ว่างค่ะ วันอื่นสะดวกไหมคะ? แจ้งวันมาได้เลย จะเช็กให้ว่าคันไหนว่างค่ะ', zh: '这些日期没有类似的空闲车辆。其他日期可以吗？请告诉我日期，我来查一下哪些有空。' },
   fu_vehicle: { en: 'a vehicle', ru: 'техники', th: 'รถ', zh: '车辆' },
   fu_opt_yes: { en: 'Yes, waiting for an answer', ru: 'Да, жду ответа', th: 'ใช่ รอคำตอบอยู่', zh: '是的，等待回复' },
   fu_opt_direct: { en: 'I\'m talking to a manager directly', ru: 'Договариваюсь с менеджером напрямую', th: 'คุยกับเจ้าหน้าที่โดยตรงอยู่แล้ว', zh: '我在直接和客服沟通' },

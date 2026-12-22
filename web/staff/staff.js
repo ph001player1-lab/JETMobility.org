@@ -1633,7 +1633,7 @@
    * быстро, после входа в портал, когда страница свободна, браузер заранее скачивает игру и 3D-графику
    * (кроме режима экономии трафика и выбранной 2D-графики). Сама игра при этом не запускается.
    */
-  const GAME_FILES = { game: 'game.js?v=66', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
+  const GAME_FILES = { game: 'game.js?v=67', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
   window.STAFF_GAME_FILES = GAME_FILES;
   let gamePreloaded = false;
   function preloadGame() {
@@ -2369,6 +2369,8 @@
     openBooking: (prefill) => op.openBooking(prefill),
     newContract: (prefill) => newContract(prefill),
     openContract: (id) => openContract(id),
+    // «📨 Предложить клиенту» (⛔ Вариант заняли) — переписка с готовым текстом в строке ввода
+    openChatDraft: (id, draft) => bots.openChat({ request: Number(id), draft }),
     reload: async () => { await loadData(); render(); },
     rerender: () => render(),
     flash: (text) => { state.reqFlash = text; render(); setTimeout(() => { if (state.reqFlash === text) { state.reqFlash = null; render(); } }, 6000); }
@@ -3790,6 +3792,7 @@
             : n.kind === 'direct_off' ? `🤖 ${t('req.note.direct_off')}`
               : n.kind === 'link' || n.kind === 'unlink' ? (() => { const [k, w] = String(n.text || '').split('|'); return `🔗 ${t(`req.note.${n.kind}`, { kind: t(`rq.kind.${k === 'rent' ? 'rent' : 'booking'}`), what: w || '' })}`; })()
               : n.kind === 'direct_ai' ? `📱 ${t('req.note.direct_ai', { where: n.text === 'phone' ? t('req.direct.phone') : n.text === 'telegram' ? 'Telegram' : 'WhatsApp' })}`
+              : n.kind === 'sn_bot' ? t('req.note.sn_bot')
               : n.kind === 'handover' ? `🤝 ${t('req.note.handover')}: ${n.text || ''}`
               : n.kind === 'sender' ? ({ staff: `👷 ${t('req.note.senderStaff')}`, agent: `🤝 ${t('req.note.senderAgent')}`, b2b: `🏢 ${t('req.note.senderB2b')}` }[n.text] || `🙋 ${t('req.note.senderClient')}`)
           : t(`req.note.${n.kind}`) + (n.text ? ` (${n.text})` : ''));

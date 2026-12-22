@@ -204,6 +204,12 @@
         const head = x.by ? t('home.in.silentBy', { id: x.id, name: x.by }) : t(x.question ? 'home.in.silentQ' : 'home.in.silent', { id: x.id });
         return ['⏰', head, [x.what || t('home.noModel'), dates(x.from, x.to), t('home.in.silentFor', { age: age(x.minutes) })].filter(Boolean).join(' · '), true];
       }
+      // ⛔ Вариант заняли: последнюю машину модели на даты заявки забронировали — предложить клиенту другое
+      if (x.kind === 'snatched') {
+        const by = [x.by?.no ? `${t(`rq.sn.kind.${x.by.kind === 'rent' ? 'rent' : 'booking'}`)}-${String(x.by.no).padStart(4, '0')}` : '', x.by?.name ? `(${x.by.name})` : ''].filter(Boolean).join(' ');
+        return ['⛔', t('home.in.snatched', { id: x.id }), [x.what, dates(x.from, x.to), by ? t('home.in.snatchedBy', { by }) : '',
+          x.bot ? t('home.in.snatchedBot') : x.alts ? t('home.in.snatchedAlts', { n: x.alts }) : t('home.in.snatchedNone')].filter(Boolean).join(' · '), true];
+      }
       // Бронь перенесена из Автопроката: уточнить у клиента место и шлемы (сами клиенту не пишем)
       if (x.kind === 'ws_ask') {
         return ['❓', t('home.in.wsAsk'), [car(x), dates(x.from, x.to), x.client, (x.ask || []).map((a) => t(`wsi.ask.${a}`)).join(', ')].filter(Boolean).join(' · '), true];
@@ -216,6 +222,7 @@
         const [icon, title, sub, hot] = inboxLine(x);
         const take = x.kind === 'request' ? `<span class="hm-bt">${reqBtns(x, x.take)}</span>`
           : x.kind === 'silent' ? `<span class="hm-bt">${reqBtns(x, false)}</span>`
+          : x.kind === 'snatched' ? `<span class="hm-bt"><button type="button" class="btn btn--small btn--primary" data-hm-in="${i}">👁 ${esc(t('home.view'))}</button></span>`
           : '';
         return `<li class="hm-in${hot ? ' is-hot' : ''}${take ? ' has-bt' : ''}"><button type="button" class="hm-in__main" data-hm-in="${i}"><span class="hm-in__ic">${icon}</span><span><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span></button>${take}</li>`;
       }).join('');
@@ -404,7 +411,7 @@
     }
     function openInbox(x) {
       if (!x) return;
-      if (x.kind === 'request' || x.kind === 'silent') return ctx.openRequest(x.id);
+      if (x.kind === 'request' || x.kind === 'silent' || x.kind === 'snatched') return ctx.openRequest(x.id);
       if (x.kind === 'task') return ctx.setTab('requests');
       if (x.kind === 'error' && x.target) return ctx.openTarget(x.target);
       if ((x.kind === 'pickup' || x.kind === 'return') && x.dealCard?.id) return ctx.openDeal(x.dealCard.id);

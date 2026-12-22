@@ -92,6 +92,7 @@ const TEXTS = {
     silentBoss: '⏰ Заявка №{id}: {name} молчит', silentBossBody: 'Взял(а) {age} назад, клиенту не написал(а)', someone: 'сотрудник',
     fuYes: '🙋 Клиент ждёт ответа: заявка №{id}', fuYesBody: 'Бот спросил «аренда ещё актуальна?» — клиент: «да, жду ответа»',
     fuReopen: '↩️ Клиент снова написал: заявка №{id}', fuReopenBody: 'Заявка вернулась из архива в «В работе»',
+    snatched: '⛔ Вариант заняли: заявка №{id}', snatchedBody: '{model} на {from}–{to} только что забронировали. Предложите клиенту другой вариант',
     h: '{n} ч', min: '{n} мин',
     onBody: 'Сюда будут приходить новые заявки и ответы клиентов.', site: 'Сайт', agent: 'Агент', photo: '📷 фото', voice: '🎤 голосовое', file: '📎 файл'
   },
@@ -103,6 +104,7 @@ const TEXTS = {
     silentBoss: '⏰ Request #{id}: {name} is silent', silentBossBody: 'Took it {age} ago, hasn\'t written to the client', someone: 'a staff member',
     fuYes: '🙋 Client waiting for an answer: request #{id}', fuYesBody: 'The bot asked «is the rental still relevant?» — client: «yes, waiting for an answer»',
     fuReopen: '↩️ Client wrote again: request #{id}', fuReopenBody: 'The request is back from the archive, «In progress»',
+    snatched: '⛔ Option taken: request #{id}', snatchedBody: '{model} for {from}–{to} was just booked. Offer the client another option',
     h: '{n} h', min: '{n} min',
     onBody: 'New requests and client replies will come here.', site: 'Website', agent: 'Agent', photo: '📷 photo', voice: '🎤 voice message', file: '📎 file'
   },
@@ -114,6 +116,7 @@ const TEXTS = {
     silentBoss: '⏰ คำขอ #{id}: {name} ยังไม่ติดต่อลูกค้า', silentBossBody: 'รับไว้เมื่อ {age} ก่อน ยังไม่ได้ส่งข้อความถึงลูกค้า', someone: 'พนักงาน',
     fuYes: '🙋 ลูกค้ารอคำตอบ: คำขอ #{id}', fuYesBody: 'บอทถามว่า «ยังต้องการเช่าอยู่ไหม?» — ลูกค้าตอบ «ใช่ รอคำตอบอยู่»',
     fuReopen: '↩️ ลูกค้าเขียนมาอีกครั้ง: คำขอ #{id}', fuReopenBody: 'คำขอกลับจากที่เก็บถาวรเป็น «กำลังดำเนินการ»',
+    snatched: '⛔ ตัวเลือกถูกจองไปแล้ว: คำขอ #{id}', snatchedBody: '{model} วันที่ {from}–{to} เพิ่งถูกจองไป เสนอตัวเลือกอื่นให้ลูกค้าด้วยค่ะ',
     h: '{n} ชม.', min: '{n} นาที',
     onBody: 'คำขอใหม่และคำตอบจากลูกค้าจะมาที่นี่', site: 'เว็บไซต์', agent: 'ตัวแทน', photo: '📷 รูปภาพ', voice: '🎤 ข้อความเสียง', file: '📎 ไฟล์'
   }
@@ -545,6 +548,15 @@ export async function pushFollowup(email, request, kind) {
   if (!email) return 0;
   const key = kind === 'reopen' ? 'fuReopen' : 'fuYes';
   return sendTo(email, (lang) => ({ ...requestPayload(request, lang), title: T(lang, key, { id: request.id }), body: T(lang, `${key}Body`), tag: `rqf${request.id}` }));
+}
+
+/** «⛔ Вариант заняли» (requestSnatched.js): машину заявки забронировали — ведущему один push */
+export async function pushSnatched(email, request, mark) {
+  if (!email) return 0;
+  const dm = (d) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}` : '');
+  const model = String(mark.model || request.model || '').replace(/\s*\(.*$/, '').trim();
+  return sendTo(email, (lang) => ({ ...requestPayload(request, lang), title: T(lang, 'snatched', { id: request.id }),
+    body: T(lang, 'snatchedBody', { model, from: dm(mark.from), to: dm(mark.to) }), tag: `rqs${request.id}` }));
 }
 
 /** Для сводки «⚠ Новые ошибки отдела» (problemPush.js): почты с подписками, сотрудник по почте, отправка */

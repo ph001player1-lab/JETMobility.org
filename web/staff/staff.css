@@ -3223,6 +3223,11 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 .rq-ask, .rq-unlinked { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 2px; padding: 6px 8px; border-radius: 8px;
   background: color-mix(in srgb, var(--warn) 14%, transparent); }
 .rq-unlinked { color: var(--warn); }
+.rq-sn { margin-top: 4px; padding: 8px 10px; border-radius: 8px; background: #fef2f2; border-left: 3px solid #dc2626; display: grid; gap: 4px; }
+.rq-sn > b { color: #b91c1c; }
+.rq-sn__alts { margin: 0; padding-left: 18px; font-size: 13px; }
+.rq-sn .btn { justify-self: start; }
+.rq-stag--sn { background: #fee2e2; color: #b91c1c; }
 .rq-ask__btns { display: inline-flex; gap: 6px; }
 .rq-flag { color: var(--warn); }
 .rq-movehow { display: grid; gap: 8px; margin: 8px 0; }
@@ -5026,3 +5031,5 @@ button.unc-item:hover { border-color: var(--brand); }
 .op-others > b { display: block; font-size: 14px; }
 .op-others ul { margin: 4px 0; padding-left: 18px; }
 .op-others li { margin: 2px 0; font-size: 13px; }
+.op-others--last { border-left-color: #dc2626; background: #fef2f2; border-radius: 6px; padding: 8px 12px; }
+.op-others-last { color: #b91c1c; font-size: 13px; }

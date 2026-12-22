@@ -42,6 +42,7 @@ import { workingMinutes } from './util.js';
 import { directAll } from './requestDirect.js';
 import { takerEmail } from './access.js';
 import { markRequestSender } from './staffSender.js';
+import { snatchedMap, botWillOffer } from './requestSnatched.js';
 
 // «b2b» — предложение о сотрудничестве (колонка «🏢 B2B»): заявка открыта, но не клиентская
 export const STAGES = ['new', 'work', 'b2b', 'booked', 'confirmed', 'rent', 'done', 'lost'];
@@ -98,14 +99,15 @@ export async function dealContext() {
     if (car.holder?.kind === 'rent' && car.holder.src) renting.add(`${car.holder.src}:${car.holder.ref}`);
   }
   return { bookings: bookingsByRequest(), contracts, holders, renting, snapOk: Boolean(snap), snapAt: snap?.updatedAt || null, stages: new Map(q.all.all().map((s) => [s.request_id, s])),
-    links: linksByRequest(), asks: asksByRequest(), today: todayIso(), gone: goneRefs(), ...silentContext() };
+    links: linksByRequest(), asks: asksByRequest(), today: todayIso(), gone: goneRefs(), snatched: snatchedMap(), ...silentContext() };
 }
 
 /** Лёгкий контекст без снимка парка (держит ли заявка машину, кто молчит, чья бронь отменена) */
 function lightContext(now = Date.now()) {
   return {
     bookings: bookingsByRequest(), contracts: contractsByRequest(), holders: new Map(), renting: new Set(), snapOk: false, snapAt: null,
-    stages: new Map(q.all.all().map((x) => [x.request_id, x])), links: linksByRequest(), asks: new Map(), today: todayIso(), gone: goneRefs(now)
+    stages: new Map(q.all.all().map((x) => [x.request_id, x])), links: linksByRequest(), asks: new Map(), today: todayIso(), gone: goneRefs(now),
+    snatched: snatchedMap()
   };
 }
 
@@ -167,6 +169,15 @@ function silentContext(now = Date.now()) {
     put(phoneKey(c.phone), c.last_human_at || '');
   }
   return { humans, direct: directAll(), now };
+}
+
+/** Отметка «⛔ Вариант заняли» для карточки + botCan: бот сам предложит варианты (иначе подсказка не обещает) */
+function snatchedOf(r, stage, ctx) {
+  const mark = ['new', 'work'].includes(stage) ? ctx.snatched?.get(r.id) || null : null;
+  if (!mark) return null;
+  let botCan = false;
+  try { botCan = !mark.quiet && !mark.bot && botWillOffer(r); } catch { botCan = false; }
+  return { ...mark, botCan };
 }
 
 /**
@@ -256,6 +267,8 @@ export function dealOf(r, ctx) {
     asks: ctx.asks?.get(r.id) || [],
     // Взяли и молчат: клиенту ни слова после того, как взяли (ведущему — «Мой день», push)
     silent: silentOf(r, stage, ctx),
+    // «⛔ Вариант заняли» (requestSnatched.js): последнюю машину модели на даты заявки забронировали после неё
+    snatched: snatchedOf(r, stage, ctx),
     swap: asked && took && modelKey(asked) !== modelKey(took) ? { asked, took } : null,
     // Перенесли на «Бронь» / «Аренда» руками, а техники нет — жёлтая метка «Техника не привязана»
     unlinked: ['booked', 'confirmed', 'rent'].includes(stage) && !hasVehicle

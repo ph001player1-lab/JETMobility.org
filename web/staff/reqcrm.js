@@ -74,6 +74,9 @@
           d.linkGone.reason || ''].filter(Boolean).join(' · ');
         lines.push(`<span class="muted">🚫 ${esc(t('rq.linkCancelled'))}${gw ? ` (${esc(gw)})` : ''}</span>`);
       }
+      // ⛔ Вариант заняли: последнюю свободную машину модели на даты заявки забронировали — что заняло, похожие
+      // свободные варианты (и комбо) и «📨 Предложить клиенту»: готовый текст в строке ввода переписки
+      if (d.snatched) lines.push(snatchedHtml(r, d.snatched));
       // Другие открытые заявки на эту модель и даты: только подсказка — машину держит бронь, не заявка
       if (r.others?.length && !['rent', 'done', 'lost'].includes(r.stage)) {
         const list = r.others.map((o) => `#${o.id}${o.leader ? ` (${o.leader})` : ` (${t('rq.others.free')})`}`).join(', ');
@@ -99,6 +102,20 @@
       if (d.lost) lines.push(`✖ ${esc(t('rq.lostLine', { reason: t(`rq.lost.${d.lost.reason}`) }))}${d.lost.note ? ` — ${esc(d.lost.note)}` : ''}`);
       if (d.manual && r.stage !== 'lost') lines.push(`<span class="muted">${esc(t('rq.manualBy', { name: d.manualBy || '—' }))}</span>`);
       return lines.length ? `<div class="rq-deal">${lines.map((l) => `<div>${l}</div>`).join('')}</div>` : '';
+    }
+
+    function snatchedHtml(r, sn) {
+      const by = [sn.by?.no ? `${t(`rq.sn.kind.${sn.by.kind === 'rent' ? 'rent' : 'booking'}`)}-${String(sn.by.no).padStart(4, '0')}` : '', sn.by?.name ? `(${sn.by.name})` : ''].filter(Boolean).join(' ');
+      const head = t('rq.sn.head', { model: sn.model || r.model || '', plate: sn.plate || '', by: by || '—' });
+      const alt = (a) => `<li>${esc(a.model)}${a.perDay || a.fromPerDay ? ` — ${esc(t(a.perDay ? 'rq.sn.perDay' : 'rq.sn.fromPerDay', { sum: ctx.money(a.perDay || a.fromPerDay) }))}` : ''}${a.total ? ` · ${esc(t('rq.sn.total', { sum: ctx.money(a.total) }))}` : ''}</li>`;
+      const combo = sn.combo ? `<li>🔁 ${esc(t('rq.sn.combo', { parts: sn.combo.segments.map((x) => `${x.model} ${dm(x.from)}–${dm(x.to)}`).join(' → ') }))}${sn.combo.total ? ` · ${esc(t('rq.sn.total', { sum: ctx.money(sn.combo.total) }))}` : ''}</li>` : '';
+      const list = sn.alts.length || combo ? `<div class="muted jr-small">${esc(t('rq.sn.alts'))}</div><ul class="rq-sn__alts">${sn.alts.map(alt).join('')}${combo}</ul>` : `<div class="muted jr-small">${esc(t('rq.sn.noAlts'))}</div>`;
+      const state = sn.bot ? `<div class="muted jr-small">🤖 ${esc(t('rq.sn.botDone', { time: ctx.dateTime(sn.bot) }))}</div>`
+        : sn.quiet ? `<div class="muted jr-small">${esc(t('rq.sn.quiet'))}</div>`
+          : sn.told && sn.botCan ? `<div class="muted jr-small">${esc(t(sn.alts.length || combo ? 'rq.sn.botLater' : 'rq.sn.botLaterNone'))}</div>`
+            : sn.told ? `<div class="muted jr-small">${esc(t('rq.sn.botNo'))}</div>` : '';
+      const btn = sn.offer ? `<button type="button" class="btn btn--small btn--primary" data-rq-sn-offer="${r.id}">📨 ${esc(t('rq.sn.offer'))}</button>` : '';
+      return `<div class="rq-sn"><b>⛔ ${esc(t('rq.sn.title'))}</b><div>${esc(head)}</div>${list}${state}${btn}</div>`;
     }
 
     /** Кнопки сделки — по этапу и правам (сервер решил, что можно) */
@@ -161,7 +178,9 @@
     }
     const poTag = (r) => (r.prepayOnly ? `<span class="rq-stag rq-stag--po" title="${esc(t('rq.po.only'))}">⚠ ${esc(t('rq.po.tag'))}</span>` : '');
     /** Все метки маленькой карточки после имени: предоплата, реклама, срочность */
-    const marksTag = (r) => `${poTag(r)}${adTag(r)}${prioTag(r)}`;
+    const marksTag = (r) => `${snTag(r)}${poTag(r)}${adTag(r)}${prioTag(r)}`;
+    /** «⛔ Вариант заняли» — машину модели забронировали, ведущему предложить замену (детали — в карточке) */
+    const snTag = (r) => (r.deal?.snatched ? `<span class="rq-stag rq-stag--sn" title="${esc(t('rq.sn.title'))}">⛔ ${esc(t('rq.sn.tag'))}</span>` : '');
 
     /** Срочность от бота: 🆘 действующая аренда, 🔥 готов к брони, 💸 торг, ❓ вопрос (только новые и в работе) */
     const PRIO_ICON = { urgent: '🆘', booking: '🔥', bargain: '💸', question: '❓' };
@@ -1053,6 +1072,11 @@
       }
       if (taskClick(el)) return true;
       if ((b = pick('[data-rq-card]')) && !pick('button, a')) { openMode('card', b.dataset.rqCard); return true; }
+      if ((b = pick('[data-rq-sn-offer]'))) {
+        const r = reqById(b.dataset.rqSnOffer);
+        if (r?.deal?.snatched?.offer) { if (dialogEl().open) dialogEl().close(); ctx.openChatDraft(r.id, r.deal.snatched.offer); }
+        return true;
+      }
       if ((b = pick('[data-rq-book]'))) { const r = reqById(b.dataset.rqBook); if (r) bookThis(r); return true; }
       if ((b = pick('[data-rq-book-other]'))) { const r = reqById(b.dataset.rqBookOther); if (r) bookOther(r); return true; }
       if ((b = pick('[data-rq-pick]'))) { const r = reqById(st.id); if (r) { dialogEl().close(); ctx.openBooking(bookingPrefill(r, Number(b.dataset.rqPick), st.options?.client)); } return true; }
