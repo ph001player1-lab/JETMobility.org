@@ -414,7 +414,7 @@ button.problem:hover { background: var(--surface-2); }
   border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 7px 14px;
   font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px;
 }
-.chip[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
+.chip[aria-pressed="true"], .chip.active { background: var(--text); color: var(--bg); border-color: var(--text); }
 .result-count { font-size: 13px; color: var(--muted); }
 
 /* --- Парк --- */
@@ -2285,6 +2285,10 @@ input.dc-xname { font-weight: 400; }
 .pick-list { display: grid; gap: 4px; max-height: 300px; overflow: auto; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .pick-list > p { margin: 6px; }
 .pick-item { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; align-items: center; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+/* Агент: варианты комбо под свободной техникой — куски по датам строкой ниже */
+.op-agcombo-head { margin-top: 10px; }
+.op-agcombo { background: rgba(59, 130, 246, .07); }
+.op-agcombo__segs { display: block; font-size: 12px; color: var(--muted, #64748b); margin-top: 2px; }
 .pick-item:hover, .pick-item:focus-visible { background: var(--surface-2); }
 .pick-badges { display: flex; flex-wrap: wrap; gap: 4px; }
 .pick-note { margin: 0; }

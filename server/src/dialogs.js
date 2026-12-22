@@ -187,7 +187,8 @@ export function dialogsView(params = {}, viewer = null, now = Date.now()) {
   const site = unsentDrafts(new Date(win.from).toISOString(), new Date(win.to).toISOString(), now).map((d) => ({
     code: d.code, at: d.createdAt, via: d.via, kind: d.data.kind || 'booking', type: d.data.type || null, model: d.data.model || '',
     from: d.data.from || null, to: d.data.to || null, delivery: (d.data.delivery || []).length > 0 || Boolean(d.data.stay),
-    stay: viewer?.clients ? d.data.stay || '' : '', lang: d.data.lang || '', estimateThb: d.data.estimateThb || null
+    stay: viewer?.clients ? d.data.stay || '' : '', lang: d.data.lang || '', estimateThb: d.data.estimateThb || null,
+    combo: Boolean(d.data.combo)
   }));
   counts.site = site.length;
   return {

@@ -182,7 +182,7 @@
       return `<li class="dg-row"><div class="dg-row__btn">
           <span class="dg-row__top"><b>${x.via === 'tg' ? `${window.ChLogo.tg(15)} Telegram` : `${window.ChLogo.wa(15)} WhatsApp`}</b> <span class="pill">JM-${esc(x.code)}</span>${x.lang ? `<span class="pill">${esc(x.lang.toUpperCase())}</span>` : ''}
             <span class="dg-row__time muted">${esc(when(x.at))}</span></span>
-          <span class="dg-row__step">${esc(what || '—')}${x.estimateThb ? ` · ≈ ${esc(new Intl.NumberFormat('en-US').format(x.estimateThb))} ฿` : ''}${x.delivery ? ` · 🚚 ${esc(t('dg.siteDelivery'))}` : ''}</span>
+          <span class="dg-row__step">${esc(what || '—')}${x.combo ? ` · 🔀 ${esc(t('rq.combo'))}` : ''}${x.estimateThb ? ` · ≈ ${esc(new Intl.NumberFormat('en-US').format(x.estimateThb))} ฿` : ''}${x.delivery ? ` · 🚚 ${esc(t('dg.siteDelivery'))}` : ''}</span>
           ${x.stay ? `<span class="dg-row__why">📍 ${esc(x.stay)}</span>` : ''}
         </div></li>`;
     }

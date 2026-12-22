@@ -28,8 +28,9 @@ import { quoteDetail, seasonFor } from './pricing.js';
 import { seasonLook } from './site/data.js';
 import { soldList } from './sold.js';
 import { sourceByCode, countVisit, resolveSiteRefs } from './marketing.js';
-import { placeSiteRequest } from './requestMerge.js';
+import { placeSiteRequest, attachCombo } from './requestMerge.js';
 import { isDraftCode, saveDraft } from './siteDrafts.js';
+import { comboPlan, comboOf, comboPlates } from './combo.js';
 import { todayIso } from './dates.js';
 import { VEHICLE_TYPES } from './format.js';
 import { LANGUAGES } from './i18n.js';
@@ -199,6 +200,30 @@ async function busyOptions(type, from, to, options) {
   return busy;
 }
 
+/** План комбо для сайта (те же правила, что у бота); ошибка расчёта — без комбо */
+async function siteComboPlan(model, from, to, type) {
+  if (!sheetsEnabled) return null;
+  return comboPlan(model, from, to, { vehicleType: type }).catch((err) => {
+    console.error('Site combo failed:', err.message);
+    return null;
+  });
+}
+
+/** Комбо без госномеров — для страницы сайта */
+const publicCombo = (c) => ({
+  model: c.model, days: c.days, wantedDays: c.wantedDays, sameModel: Boolean(c.sameModel), total: c.total || null, deposit: c.deposit || null,
+  segments: c.segments.map((x) => ({ from: x.from, to: x.to, days: x.days, model: x.model, wanted: Boolean(x.wanted), total: x.total || null }))
+});
+
+/**
+ * Клиент отметил на сайте «Бронировать комбо»: план считаем заново на сервере (сайту не верим),
+ * только если модель не свободна на весь срок. null — комбо нет
+ */
+async function chosenCombo(body, type, model, match) {
+  if (!body.combo || match || !type || !model) return null;
+  return comboOf(await siteComboPlan(model, body.from, body.to, type));
+}
+
 async function availability(req, res, url) {
   const type = url.searchParams.get('type');
   const from = url.searchParams.get('from');
@@ -216,6 +241,10 @@ async function availability(req, res, url) {
       const w = await wantedModelOffer(model, from, to, type);
       // held — по календарю свободна, но её держат заявки других клиентов (как в списке: «⏳ Под запросом»)
       wanted = { model, days: w.days, freeDays: w.freeDays, partial: w.partial, held: Boolean(w.held), ranges: w.ranges, similar: w.similar.map((o) => ({ model: o.model, price: o.price || null })) };
+      // Комбо: модель свободна часть срока (от трети) — эти дни и замена на остальные (combo.js).
+      // Госномера сайту не отдаём: только модели, даты и цены кусков
+      const combo = w.held ? null : await siteComboPlan(model, from, to, type);
+      if (combo) wanted.combo = publicCombo(combo);
     } catch (err) {
       console.error('Wanted model check failed:', err.message);
     }
@@ -305,10 +334,17 @@ async function createSiteRequest(req, res) {
   // Оценка и свободные госномера — для карточки в рабочей группе
   let estimateThb = null;
   let freeUnits = null;
+  let combo = null;
   if (type && model && hasDates) {
     const match = (await availableOptions(type, body.from, body.to).catch(() => [])).find((o) => o.model === model);
     estimateThb = match?.price?.total || null;
     freeUnits = match?.freePlates?.join(', ') || null;
+    // Комбо с сайта: куски по датам — в заявку (как у бота), цена — сумма кусков
+    combo = await chosenCombo(body, type, model, match);
+    if (combo) {
+      estimateThb = combo.total || null;
+      freeUnits = comboPlates(combo) || null;
+    }
   }
 
   const { deliveryNote } = deliveryOf(body);
@@ -337,6 +373,7 @@ async function createSiteRequest(req, res) {
     sourceRef: resolveSiteRefs(body.refs) || (body.ref && sourceByCode(body.ref)?.active ? String(body.ref).toLowerCase() : null),
     siteHost: siteHostOf(req)
   });
+  attachCombo(placed.request, combo);
   await placed.post();
   sendJson(res, 200, { ok: true, id: placed.request.id });
 }
@@ -381,6 +418,7 @@ async function createSiteDraft(req, res) {
   checkDates(body.from, body.to);
   if (!draftLimiter.hit(clientIp(req))) throw new HttpError(429, 'too_many_requests');
   const match = (await availableOptions(type, body.from, body.to).catch(() => [])).find((o) => o.model === model);
+  const combo = await chosenCombo(body, type, model, match);
   const { trips, deliveryNote } = deliveryOf(body);
   const stay = String(body.stay || '').trim().slice(0, 200) || null;
   saveDraft(code, {
@@ -389,8 +427,10 @@ async function createSiteDraft(req, res) {
     lang,
     sourceRef,
     host: siteHostOf(req),
-    estimateThb: match?.price?.total || null,
-    freeUnits: match?.freePlates?.join(', ') || null,
+    estimateThb: combo?.total || match?.price?.total || null,
+    freeUnits: (combo ? comboPlates(combo) : match?.freePlates?.join(', ')) || null,
+    // Комбо (клиент отметил на сайте): бот по коду положит его в заявку
+    ...(combo ? { combo } : {}),
     handover: (deliveryNote || stay) ? 'delivery' : null,
     handoverTime: deliveryNote
   }, via);

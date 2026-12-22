@@ -45,7 +45,8 @@ import { getVehicle, vehicleByPlate, updateVehicleStats, setRepair, setVehiclePa
 import { getParking } from './parkings.js';
 import { returnReport, extensionReport, swapReport, serviceReport, readyReport, vehicleTitle, portalMark } from './groupReport.js';
 import { isSold } from './sold.js';
-import { invalidateFleet, getPortalSnapshot, getFleet, plateKey } from './fleet.js';
+import { invalidateFleet, getPortalSnapshot, getFleet, plateKey, comboGrid } from './fleet.js';
+import { planFrom, COMBO_MIN_DAYS } from './combo.js';
 import { quotePlate, TIER_LABELS } from './pricing.js';
 import { priceSnap } from './bookingCalcView.js';
 import { rentalDays } from './format.js';
@@ -72,7 +73,7 @@ import { prepayPlan, prepayCheck, levelOf, PREPAY_REASONS } from './prepay.js';
 import { recordPrepayReview } from './prepayReviews.js';
 import { discountSettings, recordBookingDiscount, setDecisionHandler, settleCharges, OTHER as OTHER_REASON } from './discounts.js';
 import { agentBookingRequest, agentPriceTerms, ownPriceShare } from './agent.js';
-import { comboCheck, comboReportLines } from './comboBooking.js';
+import { comboCheck, comboReportLines, comboSnap } from './comboBooking.js';
 import { comboSegmentFor, comboSwapDone } from './opsRegistry.js';
 import { markOwnBooking } from './agentMarks.js';
 import { addServiceRecord, dropServiceOfOp, CareError } from './vehicleCare.js';
@@ -233,14 +234,15 @@ export async function opQuote(staff, req, res, url) {
   if (!v || !iso.test(from) || !iso.test(to) || to < from) return sendJson(res, 200, { quote: null, delivery, agent });
   // Комбо (куски на 2–3 машинах): цена — сумма кусков по их прайсу, залог — самый большой, свободны все куски
   const comboRaw = url.searchParams.get('combo');
-  if (comboRaw && !isExternal(staff)) {
+  if (comboRaw) {
     let raw = null;
     try { raw = JSON.parse(comboRaw); } catch { raw = null; }
     const c = await comboCheck(raw, from, to, { exceptOpId: Number(url.searchParams.get('opId')) || null }).catch(() => null);
     if (c) {
       const total = int(url.searchParams.get('total')) || c.total || 0;
       const prepay = await bookingPrepay({ clientId: url.searchParams.get('clientId'), phone: url.searchParams.get('phone') }, from, to, total).catch(() => null);
-      return sendJson(res, 200, { quote: { days: c.days, total: c.total, perDay: c.total ? Math.round(c.total / c.days) : null, deposit: c.deposit, combo: c.segments },
+      // parts — строки «🧮 Расчёт» по кускам (машина, её дни, цена), как сезоны у обычной брони
+      return sendJson(res, 200, { quote: { days: c.days, total: c.total, perDay: c.total ? Math.round(c.total / c.days) : null, deposit: c.deposit, combo: c.segments, parts: comboSnap(c)?.parts || [] },
         delivery, free: c.free, agent, prepay });
     }
   }
@@ -291,12 +293,47 @@ export async function opFree(staff, req, res, url) {
   const items = [];
   for (const car of snap.cars) {
     const v = car.vehicleId ? getVehicle(car.vehicleId) : null;
-    if (!v || isSold(v) || !freeOnDates(car, from, to)) continue;
+    if (!v || isSold(v.plate) || !freeOnDates(car, from, to)) continue;
     const quote = quotePlate(pricing, plateKey(v.plate), from, to);
     items.push({ vehicleId: v.id, plate: v.plate, model: v.clientModel || vehicleName(v), type: v.type, total: quote?.total ?? null, perDay: quote?.perDay ?? null, deposit: quote?.deposit ?? null });
   }
   items.sort((a, b) => String(a.type).localeCompare(String(b.type)) || String(a.model).localeCompare(String(b.model)));
-  sendJson(res, 200, { from, to, days: rentalDays(from, to), items });
+  // Комбо (решение владельца 22.12): модель, у которой нет машины на весь срок, но есть от трети срока, —
+  // её дни и замена на остальные. Агент бронирует его так же, как свободную технику
+  const days = rentalDays(from, to);
+  const combos = days >= COMBO_MIN_DAYS ? await freeCombos(from, to, items).catch((err) => {
+    console.error('Combo list failed:', err.message);
+    return [];
+  }) : [];
+  sendJson(res, 200, { from, to, days, items, combos });
+}
+
+/** Варианты комбо на даты: по одному на модель без свободной на весь срок машины; не больше 12 */
+export async function freeCombos(from, to, items = []) {
+  // Как для клиентов: карточки, которых нет в Автопрокате, и проданные не предлагаем
+  const grid = await comboGrid(from, to);
+  const freePlates = new Set(items.map((x) => plateKey(x.plate)));
+  const models = new Map();
+  for (const u of grid.units) {
+    if (!u.model || !u.plate || !grid.carByPlate.get(plateKey(u.plate))) continue;
+    const m = models.get(u.model) || { type: u.type, free: false };
+    if (freePlates.has(plateKey(u.plate))) m.free = true;
+    models.set(u.model, m);
+  }
+  const out = [];
+  for (const [model, m] of models) {
+    if (m.free) continue;
+    const plan = planFrom(grid, model, from, to, { vehicleType: m.type });
+    if (!plan) continue;
+    const segments = plan.segments.map((x) => {
+      const v = vehicleByPlate(x.plate);
+      return v && !isSold(v.plate) ? { from: x.from, to: x.to, days: x.days, vehicleId: v.id, plate: v.plate, model: x.model, wanted: Boolean(x.wanted), perDay: x.perDay, total: x.total } : null;
+    });
+    if (segments.some((x) => !x)) continue;
+    out.push({ model: plan.model, type: plan.type, days: plan.days, wantedDays: plan.wantedDays, sameModel: Boolean(plan.sameModel), total: plan.total, deposit: plan.deposit, segments });
+  }
+  out.sort((a, b) => String(a.type).localeCompare(String(b.type)) || String(a.model).localeCompare(String(b.model)));
+  return out.slice(0, 12);
 }
 
 /**
@@ -304,12 +341,19 @@ export async function opFree(staff, req, res, url) {
  * «Своя цена» (agentPriceMode 'own'): не ниже прайса, доля компании — прайс × (100 − %), агенту — остальное.
  * Возвращает { base, agentPrice } — цену по прайсу (для записи скидки) и условия «Своей цены» (или null)
  */
-export async function agentBookingCheck(staff, vehicle, from, to, f, exceptOpId = null) {
+export async function agentBookingCheck(staff, vehicle, from, to, f, exceptOpId = null, combo = null) {
   if (!isExternal(staff)) return null;
-  const free = await vehicleFree(vehicle.id, from, to, exceptOpId);
-  if (free !== true) throw new HttpError(409, free === false ? 'busy_dates' : 'status_unknown');
-  const { pricing } = await getFleet();
-  const base = quotePlate(pricing, plateKey(vehicle.plate), from, to)?.total || null;
+  // Комбо: свободу каждого куска уже проверил comboCheck, прайс — сумма кусков по их моделям
+  let base = null;
+  if (combo) {
+    if (!combo.free) throw new HttpError(409, 'busy_dates');
+    base = combo.total || null;
+  } else {
+    const free = await vehicleFree(vehicle.id, from, to, exceptOpId);
+    if (free !== true) throw new HttpError(409, free === false ? 'busy_dates' : 'status_unknown');
+    const { pricing } = await getFleet();
+    base = quotePlate(pricing, plateKey(vehicle.plate), from, to)?.total || null;
+  }
   const total = int(f.total) || 0;
   if (f.agentPriceMode === 'own') {
     const terms = agentPriceTerms(staff);
@@ -1241,10 +1285,9 @@ async function applyOp(kind, f, buffers, kinds, staff, meta = []) {
     if (to < from) throw new HttpError(400, 'date_order');
     if (to < today) throw new HttpError(400, 'booking_past');
     // Комбо (решение владельца 22.12): куски на 2–3 машинах подряд — первая машина брони = первый кусок,
-    // у каждой машины свои дни; агенты вне офиса комбо пока не оформляют (второй шаг)
+    // у каждой машины свои дни. Агент вне офиса тоже (решение 22.12): только если все куски свободны
     let combo = null;
     if (Array.isArray(f.combo) && f.combo.length) {
-      if (isExternal(staff)) throw new HttpError(400, 'combo_staff_only');
       combo = await comboCheck(f.combo, from, to);
       if (combo.segments[0].vehicleId !== vehicle.id) throw new HttpError(400, 'combo_bad');
       if (!combo.free) throw new HttpError(400, 'combo_busy');
@@ -1258,7 +1301,7 @@ async function applyOp(kind, f, buffers, kinds, staff, meta = []) {
     const missing = bookingMissing(f);
     if (missing) throw new HttpError(400, missing);
     // Агент вне офиса: только свободная техника; своя цена ниже прайса — с причиной (скидку запишем после брони)
-    const agentCheck = await agentBookingCheck(staff, vehicle, from, to, f);
+    const agentCheck = await agentBookingCheck(staff, vehicle, from, to, f, null, combo);
     if (agentCheck) {
       f.priceBase = agentCheck.base || '';
       // «Своя цена» агента: доля компании и его часть — в форме брони (по ним начислится комиссия)
@@ -1286,14 +1329,14 @@ async function applyOp(kind, f, buffers, kinds, staff, meta = []) {
     f.prepay = { required: plan.required, why: plan.why, season: plan.season?.name || null, level: plan.level, standard: plan.standard, floor: plan.floor,
       paid, below: check.below, under: check.under, reason, comment: reasonNote || null, onsite: paid === 0, ...(plan.prepayOnly ? { prepayOnly: true } : {}) };
     // Цена по «Прайсу» на даты брони — сохраняем: прайс может поменяться, а расчёт брони — нет.
-    // Комбо: прайс — сумма кусков (по сезонам одной машины не разложить)
-    f.priceSnap = combo ? (combo.total ? { total: combo.total, at: new Date().toISOString(), combo: true } : null) : priceSnap((await getFleet()).pricing, vehicle.plate, from, to);
+    // Комбо: прайс — сумма кусков, в расчёте строка на кусок (машина, её дни, цена)
+    f.priceSnap = combo ? comboSnap(combo) : priceSnap((await getFleet()).pricing, vehicle.plate, from, to);
     let m = null;
     if (paid > 0) {
       m = addCashMove({ dir: 'in', kind: 'booking', category: 'rent', amount: paid, currency: 'THB', method, vehicleId: vehicle.id, party: name, note: `предоплата брони ${from.slice(8, 10)}.${from.slice(5, 7)}–${to.slice(8, 10)}.${to.slice(5, 7)}` }, staff);
     }
     // Расчёт брони: аренда по сезонам, допы, предоплата, сколько взять при доставке (выдаче)
-    const calc = bookingCalc({ form: f, from, to, quote: combo ? null : f.priceSnap, prepaid: m ? m.amount : 0, prepaidMethod: method });
+    const calc = bookingCalc({ form: f, from, to, quote: f.priceSnap, prepaid: m ? m.amount : 0, prepaidMethod: method });
     // Сумма аренды, предоплата и сколько взять — строками, как в отчётах группы
     const paidLine = [total ? `Total: ${moneyText(calc.total, 'THB')}` : '', m ? `Prepaid: ${moneyText(m.amount, 'THB')}${method ? ` (${PAY_EN[method]})` : ''}` : '',
       calc.total || calc.deposit ? `To collect: ${moneyText(calc.collect, 'THB')}${calc.collectForeign ? ` + ${calc.collectForeign.amount} ${calc.collectForeign.cur}` : ''}` : ''].filter(Boolean).join(' · ');

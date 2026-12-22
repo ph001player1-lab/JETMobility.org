@@ -16,6 +16,7 @@
  */
 
 import * as db from './db.js';
+import { comboOf } from './comboText.js';
 
 // Без похожих символов (0/O, 1/I/L) — код легко прочитать и продиктовать
 export const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -110,7 +111,9 @@ export function draftBrief(d) {
     kind: x.kind === 'question' ? 'question' : 'booking', type: x.type || null, model: x.model || null, from: x.from || null, to: x.to || null,
     delivery: Array.isArray(x.delivery) ? x.delivery.filter((v) => v === 'to' || v === 'back') : [],
     stay: x.stay || null, handover: x.handover || null, handoverTime: x.handoverTime || null,
-    message: x.message ? String(x.message).slice(0, 1000) : null, estimateThb: Number(x.estimateThb) || null, host: x.host || null
+    message: x.message ? String(x.message).slice(0, 1000) : null, estimateThb: Number(x.estimateThb) || null, host: x.host || null,
+    // Комбо, выбранное на сайте: куски по датам с машинами
+    combo: comboOf(x.combo) ? { total: comboOf(x.combo).total || null, segments: comboOf(x.combo).segments.map((s) => ({ from: s.from, to: s.to, model: s.model, plate: s.plate, total: s.total || null })) } : null
   };
 }
 

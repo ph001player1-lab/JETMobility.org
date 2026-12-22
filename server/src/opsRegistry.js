@@ -39,6 +39,7 @@ import { bookingExtras, bookingReport, bookingCalc, extrasDiff, isDelivery, isTh
 import { calcForCard, priceSnap } from './bookingCalcView.js';
 import { getFleet, invalidateFleet } from './fleet.js';
 import { agentBookingCheck } from './operations.js';
+import { comboCheck } from './comboBooking.js';
 import { dropBookingDiscount } from './discounts.js';
 import { dropPrepayReview } from './prepayReviews.js';
 
@@ -542,12 +543,19 @@ export async function opsEdit(staff, req, res) {
     if (!vehicle) throw new HttpError(400, 'no_vehicle');
     const from = ch.from ?? ev.date_from;
     const to = ch.to ?? ev.date_to;
+    // Комбо: бронь у каждой машины — на её куске, а срок аренды — весь (с первого куска по последний)
+    const combo = comboOfForm(form);
+    const termFrom = combo ? form.bookFrom || from : from;
+    const termTo = combo ? form.bookTo || to : to;
     const total = ch.total === undefined ? int(form.total) : int(ch.total);
     // Агент вне офиса: другая техника или даты — только если свободны (дни этой же брони не мешают);
     // цена ниже прайса — с причиной, как в новой брони
     if (isExternal(staff) && (keyOf(vehicle.plate) !== keyOf(ev.plate) || from !== ev.date_from || to !== ev.date_to || total !== int(form.total))) {
-      const agentCheck = await agentBookingCheck(staff, vehicle, from, to, { total, discountReason: ch.discountReason ?? form.discountReason, discountComment: ch.discountComment ?? form.discountComment,
-        agentPriceMode: form.agentPrice?.mode === 'own' ? 'own' : undefined }, r.id);
+      // Комбо агента: свобода и прайс — по кускам (дни этой же брони не мешают)
+      const comboNow = combo ? await comboCheck(combo, termFrom, termTo, { exceptOpId: r.id }).catch(() => null) : null;
+      if (combo && !comboNow) throw new HttpError(409, 'status_unknown');
+      const agentCheck = await agentBookingCheck(staff, vehicle, termFrom, termTo, { total, discountReason: ch.discountReason ?? form.discountReason, discountComment: ch.discountComment ?? form.discountComment,
+        agentPriceMode: form.agentPrice?.mode === 'own' ? 'own' : undefined }, r.id, comboNow);
       // «Своя цена»: доля компании — по прайсу новых дат или техники
       if (agentCheck?.agentPrice) form.agentPrice = agentCheck.agentPrice;
     }
@@ -608,19 +616,22 @@ export async function opsEdit(staff, req, res) {
     if (paid === 0 && (b.prepaid > 0 || !form.prepayReason)) form.prepayReason = 'onsite';
     else if (paid > 0 && form.prepayReason === 'onsite') form.prepayReason = '';
     // Цена по «Прайсу» на даты брони: другие даты или техника — снимок заново (иначе — как при брони)
-    if (!form.priceSnap || keyOf(vehicle.plate) !== keyOf(ev.plate) || from !== ev.date_from || to !== ev.date_to) {
+    // Комбо: машины и даты не меняются — снимок по кускам остаётся
+    if (!combo && (!form.priceSnap || keyOf(vehicle.plate) !== keyOf(ev.plate) || from !== ev.date_from || to !== ev.date_to)) {
       form.priceSnap = priceSnap((await getFleet()).pricing, vehicle.plate, from, to) || form.priceSnap || null;
     }
     Object.assign(form, {
-      vehicleId: vehicle.id, bookFrom: from, bookTo: to, total: total ?? '', paid: String(prepaid || ''),
+      vehicleId: vehicle.id, bookFrom: termFrom, bookTo: termTo, total: total ?? '', paid: String(prepaid || ''),
       ...(method !== undefined ? { payMethod: method || '' } : {}),
       ...(ch.clientName !== undefined ? { clientName: text(ch.clientName, 100) } : {}), ...(ch.clientPhone !== undefined ? { clientPhone: text(ch.clientPhone, 40) } : {}),
       ...(ch.note !== undefined ? { note: text(ch.note, 200) } : {})
     });
     invalidateFleet();
-    const calc = bookingCalc({ form, from: e2.date_from, to: e2.date_to, quote: form.priceSnap, prepaid, prepaidMethod: method === undefined ? b.ins[0]?.method : method });
+    const calcFrom = combo ? termFrom : e2.date_from;
+    const calcTo = combo ? termTo : e2.date_to;
+    const calc = bookingCalc({ form, from: calcFrom, to: calcTo, quote: form.priceSnap, prepaid, prepaidMethod: method === undefined ? b.ins[0]?.method : method });
     report = bookingReport({ head: isDelivery(extras) ? 'Booking & delivery changed' : 'Booking changed', vehicle: nameOf(vehicle), plate: e2.plate,
-      from: e2.date_from, to: e2.date_to, form, prepaid, prepaidMethod: method === undefined ? b.ins[0]?.method : method,
+      from: calcFrom, to: calcTo, form, prepaid, prepaidMethod: method === undefined ? b.ins[0]?.method : method, combo: combo ? form.combo : null,
       clientName: e2.client_name, clientPhone: e2.client_phone, manager: who(staff), agent: isExternal(staff), calc,
       prepay: prepaid === 0 && form.prepayReason === 'onsite' ? { ...(form.prepay || {}), reason: 'onsite', below: false } : form.prepay });
   } else if (['income', 'deposit_refund', 'extend'].includes(kind)) {

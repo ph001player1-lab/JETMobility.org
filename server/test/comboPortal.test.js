@@ -131,7 +131,7 @@ test('бронь-комбо: бронь на каждой машине на её
   assert.equal(reg.comboSwapTasks(Date.now() + 2 * DAY).filter((t) => t.opId === id).length, 0);
 });
 
-test('комбо: первая машина брони — первый кусок; занятая замена — нельзя; агент вне офиса — пока нельзя', async () => {
+test('комбо: первая машина брони — первый кусок; занятая замена — нельзя; агент — можно, если все куски свободны', async () => {
   fresh();
   const wrongFirst = await book(boss, form({ vehicleId: B.id, bookFrom: dayIso(10), bookTo: dayIso(15),
     combo: [{ from: dayIso(10), to: dayIso(12), vehicleId: A.id }, { from: dayIso(13), to: dayIso(15), vehicleId: B.id }] }));
@@ -139,9 +139,17 @@ test('комбо: первая машина брони — первый кусо
   const busy = await book(boss, form({ bookFrom: dayIso(1), bookTo: dayIso(6),
     combo: [{ from: dayIso(1), to: dayIso(3), vehicleId: A.id }, { from: dayIso(4), to: dayIso(6), vehicleId: C.id }] }));
   assert.equal(busy.body.error, 'combo_busy');
+  // Агент (решение 22.12): комбо можно, но только когда свободен каждый кусок (C занята на 24-й день)
+  addStatusEvent(C, { kind: 'reserve', from: dayIso(24), to: dayIso(24) }, boss);
+  fresh();
+  const agentBusy = await book(agent, form({ bookFrom: dayIso(20), bookTo: dayIso(25),
+    combo: [{ from: dayIso(20), to: dayIso(22), vehicleId: A.id }, { from: dayIso(23), to: dayIso(25), vehicleId: C.id }] }));
+  assert.equal(agentBusy.body.error, 'combo_busy');
   const byAgent = await book(agent, form({ bookFrom: dayIso(20), bookTo: dayIso(25),
     combo: [{ from: dayIso(20), to: dayIso(22), vehicleId: A.id }, { from: dayIso(23), to: dayIso(25), vehicleId: B.id }] }));
-  assert.equal(byAgent.body.error, 'combo_staff_only');
+  assert.equal(byAgent.body.error, undefined, JSON.stringify(byAgent.body));
+  assert.deepEqual(liveReserves(byAgent.id).map((e) => [e.plate, e.date_from, e.date_to]),
+    [['8801', dayIso(20), dayIso(22)], ['8802', dayIso(23), dayIso(25)]]);
 });
 
 test('правка брони-комбо: машину и даты не меняем — отменить и оформить заново', async () => {
@@ -150,4 +158,29 @@ test('правка брони-комбо: машину и даты не меня
     combo: [{ from: dayIso(30), to: dayIso(32), vehicleId: A.id }, { from: dayIso(33), to: dayIso(35), vehicleId: B.id }] }));
   const res = mk();
   await assert.rejects(reg.opsEdit(boss, req({ id: `op${id}`, changes: { to: dayIso(36) } }), res), /combo_edit/);
+});
+
+test('правка брони-комбо (шлемы, сумма): срок и расчёт — весь срок, отчёт с кусками; у агента правка проходит', async () => {
+  fresh();
+  const ddmm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+  const formOf = (id) => JSON.parse(db.raw.prepare('SELECT form FROM op_drafts WHERE id = ?').get(id).form);
+  const { id } = await book(boss, form({ bookFrom: dayIso(40), bookTo: dayIso(45),
+    combo: [{ from: dayIso(40), to: dayIso(42), vehicleId: A.id }, { from: dayIso(43), to: dayIso(45), vehicleId: B.id }] }));
+  sent.length = 0;
+  await reg.opsEdit(boss, req({ id: `op${id}`, changes: { helmets: '2', helmetMode: '500' } }), mk());
+  const f = formOf(id);
+  assert.deepEqual([f.bookFrom, f.bookTo, f.combo.length], [dayIso(40), dayIso(45), 2]);
+  const rep = sent.map((m) => m.text || m.message || '').find((t) => /Booking changed/.test(t)) || '';
+  assert.match(rep, /6 days/);
+  assert.ok(rep.includes(`To: ${ddmm(dayIso(45))}`), rep);
+  assert.match(rep, /#8801[\s\S]*#8802/);
+  assert.deepEqual(liveReserves(id).map((e) => [e.plate, e.date_from, e.date_to]),
+    [['8801', dayIso(40), dayIso(42)], ['8802', dayIso(43), dayIso(45)]]);
+  // Агент меняет сумму своей брони-комбо: проверка свободы — по всем кускам на весь срок
+  const byAgent = await book(agent, form({ bookFrom: dayIso(50), bookTo: dayIso(55),
+    combo: [{ from: dayIso(50), to: dayIso(52), vehicleId: A.id }, { from: dayIso(53), to: dayIso(55), vehicleId: B.id }] }));
+  assert.equal(byAgent.body.error, undefined, JSON.stringify(byAgent.body));
+  await reg.opsEdit(agent, req({ id: `op${byAgent.id}`, changes: { total: '4500' } }), mk());
+  const fa = formOf(byAgent.id);
+  assert.deepEqual([fa.bookFrom, fa.bookTo, fa.total], [dayIso(50), dayIso(55), 4500]);
 });

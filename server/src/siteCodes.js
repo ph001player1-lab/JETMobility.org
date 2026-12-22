@@ -15,7 +15,7 @@
 import * as db from './db.js';
 import { g } from './groupTexts.js';
 import { draftByCode, draftBrief, claimDraft, codeOfQuery } from './siteDrafts.js';
-import { placeSiteRequest } from './requestMerge.js';
+import { placeSiteRequest, attachCombo } from './requestMerge.js';
 import { onRequestTaken } from './staff.js';
 import { HttpError } from './http.js';
 
@@ -76,6 +76,8 @@ export async function requestFromCode(staff, body) {
     siteHost: x.host || null
   });
   const request = placed.request;
+  // Комбо, выбранное на сайте, — в заявку (как у бота по коду)
+  if (!question) attachCombo(request, x.combo);
   if (!claimDraft(code, { chatKey: null, channel: 'site', requestId: request.id })) throw Object.assign(new HttpError(409, 'already_used'), { requestId: draftByCode(code)?.requestId || null });
   q.note.run(request.id, new Date().toISOString(), null, 'Бот', 'bot', g('merge.siteCodeNote', { code: `JM-${code}`, name: nameOf(staff) }));
   await placed.post();

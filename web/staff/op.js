@@ -326,10 +326,19 @@
       const a = st.agFree;
       if (!a || a.key !== `${f.bookFrom}|${f.bookTo}`) return `<p class="muted jr-small">${esc(t('op.ag.loading'))}</p>`;
       if (a.error) return `<p class="muted jr-small">⚠️ ${esc(a.error)}</p>`;
-      if (!a.items.length) return `<p class="muted jr-small">${esc(t('op.ag.noneFree'))}</p>`;
-      return `<p class="muted jr-small">${esc(t('op.ag.freeCount', { n: a.items.length, days: a.days }))}</p>${a.items.map((x) => `<button type="button" class="pick-item" data-op-vpick="${x.vehicleId}">
+      const combos = a.combos || [];
+      if (!a.items.length && !combos.length) return `<p class="muted jr-small">${esc(t('op.ag.noneFree'))}</p>`;
+      const free = a.items.length ? `<p class="muted jr-small">${esc(t('op.ag.freeCount', { n: a.items.length, days: a.days }))}</p>${a.items.map((x) => `<button type="button" class="pick-item" data-op-vpick="${x.vehicleId}">
           <span>${x.type === 'car' ? '🚗' : '🛵'} <b>${esc(x.model)}</b> <span class="muted">${esc(x.plate)}</span></span>
-          <span class="pick-badges"><span class="pill pill--free">✓ ${x.total ? esc(ctx.money(x.total)) : esc(t('op.ag.noPrice'))}</span></span></button>`).join('')}`;
+          <span class="pick-badges"><span class="pill pill--free">✓ ${x.total ? esc(ctx.money(x.total)) : esc(t('op.ag.noPrice'))}</span></span></button>`).join('')}`
+        : `<p class="muted jr-small">${esc(t('op.ag.noneFree'))}</p>`;
+      // Комбо: модель свободна часть срока — её дни и замена на остальные (привозим и забираем сами)
+      const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+      const combo = combos.length ? `<p class="muted jr-small op-agcombo-head">🔀 ${esc(t('op.ag.comboHead', { n: combos.length }))}</p>${combos.map((c, i) => `<button type="button" class="pick-item op-agcombo" data-op-agcombo="${i}">
+          <span>${c.type === 'car' ? '🚗' : '🛵'} <b>${esc(c.model)}</b> <span class="muted">${esc(t('op.ag.comboDays', { n: c.wantedDays, days: c.days }))}</span>
+            <span class="op-agcombo__segs">${c.segments.map((x) => `${esc(x.from === x.to ? dm(x.from) : `${dm(x.from)}–${dm(x.to)}`)} ${esc(x.model)} · ${esc(x.plate)}`).join(' → ')}</span></span>
+          <span class="pick-badges"><span class="pill">🔀 ${c.total ? esc(ctx.money(c.total)) : esc(t('op.ag.noPrice'))}</span></span></button>`).join('')}` : '';
+      return free + combo;
     }
     async function loadAgentFree() {
       const f = st.draft?.form;
@@ -339,7 +348,7 @@
       paintAgentFree();
       try {
         const r = await api(`/op/free?from=${f.bookFrom}&to=${f.bookTo}`);
-        if (st.agFree?.key === key) st.agFree = { key, items: r.items || [], days: r.days };
+        if (st.agFree?.key === key) st.agFree = { key, items: r.items || [], combos: r.combos || [], days: r.days };
       } catch (err) {
         if (st.agFree?.key === key) st.agFree = { key, items: [], error: errText(err) };
       }
@@ -1453,6 +1462,7 @@
       if (!f) return;
       if (what === 'vehicle') {
         Object.assign(f, { vehicleId: null, contractId: null });
+        delete f.combo;
         if (f.expense) f.expense.vehicleId = null;
         if (f.income) Object.assign(f.income, { vehicleId: null, contractId: null });
         const p = st.draft.proposal;
@@ -1509,7 +1519,22 @@
       const hintBtn = el.closest('[data-op-hint]');
       if (hintBtn) { if (hintBtn.dataset.opHint && hintBtn.dataset.opHint !== st.draft?.hint) setKind(hintBtn.dataset.opHint); return; }
       const vpick = el.closest('[data-op-vpick]');
-      if (vpick) { pickVehicle(Number(vpick.dataset.opVpick)); return; }
+      if (vpick) {
+        if (st.draft?.form) delete st.draft.form.combo;
+        pickVehicle(Number(vpick.dataset.opVpick));
+        return;
+      }
+      // Агент выбрал комбо: бронь — на первую машину, куски по датам — в форму (как бронь по заявке с комбо)
+      const agc = el.closest('[data-op-agcombo]');
+      if (agc) {
+        const c = st.agFree?.combos?.[Number(agc.dataset.opAgcombo)];
+        const f = st.draft?.form;
+        if (c && f) {
+          f.combo = c.segments.map(({ from, to, vehicleId, plate, model }) => ({ from, to, vehicleId, plate, model }));
+          pickVehicle(c.segments[0].vehicleId);
+        }
+        return;
+      }
       const un = el.closest('[data-op-unpick]');
       if (un) { unpick(un.dataset.opUnpick); return; }
       if (el.closest('[data-op-newclient]') || el.closest('[data-op-clientedit]')) {

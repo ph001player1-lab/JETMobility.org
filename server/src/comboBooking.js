@@ -61,5 +61,15 @@ export async function comboCheck(raw, from, to, { exceptOpId = null } = {}) {
   return { segments: out, days, total: priced ? total : null, deposit: deposit || null, free: out.every((s) => s.free !== false) };
 }
 
+/**
+ * Снимок цены брони-комбо для «🧮 Расчёт» (форма, карточка брони): строка на кусок —
+ * «Honda ADV 350 · 7801 12.01–18.01 · 7 × 700 = 4 900». Нет цены хоть у одного куска — null
+ */
+export function comboSnap(c, at = new Date().toISOString()) {
+  if (!c?.total) return null;
+  return { at, days: c.days, tier: null, total: c.total, combo: true,
+    parts: c.segments.map((s) => ({ season: `${s.model} · ${s.plate}`, from: s.from, to: s.to, days: s.days, price: s.perDay, sum: s.total })) };
+}
+
 /** Куски брони для отчёта группы: «12.01–18.01 · Honda ADV 350 · 7801» */
 export const comboReportLines = (segments) => segments.map((s) => `${s.from.slice(8, 10)}.${s.from.slice(5, 7)}–${s.to.slice(8, 10)}.${s.to.slice(5, 7)} · ${s.model} · ${s.plate}`);

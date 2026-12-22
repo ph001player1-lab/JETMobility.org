@@ -268,7 +268,7 @@ export function bookingDialog(ctx) {
         <label class="field"><span>${esc(t('dialog.pickup'))}</span><input type="date" name="from" required /></label>
         <label class="field"><span>${esc(t('dialog.return'))}</span><input type="date" name="to" required /></label>
       </div>
-      <p class="book__estimate" id="book-estimate" hidden></p>
+      <div class="book__estimate" id="book-estimate" role="status" hidden></div>
       ${brand.whatsappBot ? messengerFields(ctx) : `
       <label class="field"><span>${esc(t('dialog.name'))}</span><input name="name" autocomplete="name" required maxlength="80" /></label>
       <label class="field"><span>${esc(t('dialog.phone'))}</span><input name="phone" type="tel" autocomplete="tel" required placeholder="+66 …" /></label>

@@ -484,6 +484,7 @@
         x.stay ? `📍 ${t('site.address')}: ${x.stay}` : '',
         x.handoverTime ? `🕑 ${t('site.time')}: ${x.handoverTime}` : '',
         x.message ? `💬 ${t('site.comment')}: ${x.message}` : '',
+        x.combo ? `🔀 ${t('rq.combo')}: ${x.combo.segments.map((s) => `${dm(s.from)}–${dm(s.to)} ${s.model} · ${s.plate}`).join(' → ')}` : '',
         x.estimateThb ? `≈ ${ctx.money(x.estimateThb)}` : ''
       ].filter(Boolean);
       return `<div class="rq-site__body">${lines.map((l) => `<div>${esc(l)}</div>`).join('')}<div class="muted">${esc(t('site.sent', { time: ctx.dateTime(x.at), via }))}</div></div>`;

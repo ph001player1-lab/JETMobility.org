@@ -666,7 +666,10 @@
       type: info.type || typeHint,
       openedAt: Date.now(),
       delivery: preset?.delivery || [],
-      deliveryThb: preset?.deliveryThb || 0
+      deliveryThb: preset?.deliveryThb || 0,
+      // Комбо (модель свободна часть срока + замена): план с сервера и выбор клиента
+      comboPlan: null,
+      combo: null
     };
 
     $('#book-title').textContent = model;
@@ -708,6 +711,8 @@
     const { model, type } = state.booking;
     const from = bookForm.from.value;
     const to = bookForm.to.value;
+    state.booking.comboPlan = null;
+    state.booking.combo = null;
     if (!type || !from || !to || to <= from) {
       box.hidden = true;
       return;
@@ -718,7 +723,11 @@
         const option = data.models.find((m) => m.model === model);
         box.hidden = false;
         box.classList.toggle('is-warn', !option);
-        if (!option) {
+        box.classList.remove('is-combo');
+        if (!option && data.wanted?.combo) {
+          // Комбо: эти дни — нужная модель, остальные — замена (привезём и заберём сами)
+          renderCombo(box, data.wanted.combo);
+        } else if (!option) {
           // Свободна на часть срока (50% и больше) — эти дни и замена на остальные; иначе — похожие
           const w = data.wanted;
           const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
@@ -743,6 +752,47 @@
         box.hidden = true;
       }
     }, 300);
+  }
+
+  /** Блок «🔀 Комбо» в окне брони: куски по датам, итог, залог и галочка «Бронировать комбо» */
+  function renderCombo(box, c) {
+    const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+    const period = (s) => (s.from === s.to ? dm(s.from) : `${dm(s.from)}–${dm(s.to)}`);
+    box.classList.remove('is-warn');
+    box.classList.add('is-combo');
+    box.replaceChildren();
+    const add = (tag, cls, text) => {
+      const el = document.createElement(tag);
+      if (cls) el.className = cls;
+      if (text != null) el.textContent = text;
+      box.append(el);
+      return el;
+    };
+    add('p', 'book__combo-head', t(c.sameModel ? 'est.comboSame' : 'est.combo', { n: c.wantedDays, days: c.days }));
+    const list = add('ul', 'book__combo-list');
+    c.segments.forEach((s) => {
+      const li = document.createElement('li');
+      li.textContent = `${period(s)} · ${s.model} · ${daysText(s.days)}${s.total ? ` · ${money(s.total)}` : ''}`;
+      if (s.wanted) li.className = 'is-wanted';
+      list.append(li);
+    });
+    add('p', 'book__combo-sum', [
+      c.total ? t('est.comboTotal', { total: money(c.total), days: daysText(c.days) }) : t('est.comboLater'),
+      c.deposit ? t('est.comboDeposit', { deposit: money(c.deposit) }) : ''
+    ].filter(Boolean).join(' '));
+    add('p', 'book__combo-note', t('est.comboSwap'));
+    const label = add('label', 'book__combo-take');
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.checked = true;
+    label.append(check, document.createTextNode(` ${t('est.comboTake')}`));
+    state.booking.comboPlan = c;
+    state.booking.combo = c;
+    check.addEventListener('change', () => {
+      state.booking.combo = check.checked ? state.booking.comboPlan : null;
+      updateWaLink();
+    });
+    updateWaLink();
   }
 
   function setStatus(form, text, kind = '') {
@@ -799,6 +849,7 @@
           refs: REFS,
           // Доставка из карточки расчёта: привезти / забрать в конце
           delivery: state.booking.delivery,
+          combo: Boolean(state.booking.combo),
           website: bookForm.website.value,
           // Сколько заполняли форму: мгновенная отправка — признак робота
           ms: Date.now() - (state.booking.openedAt || PAGE_OPENED_AT)
@@ -844,6 +895,11 @@
     const { model, delivery } = state.booking;
     // «по 20 дек.» + точка в конце фразы → одна точка
     const lines = [t('wa.book', { model, from: niceDate(bookForm.from.value), to: niceDate(bookForm.to.value) }).replace(/\.\.$/, '.')];
+    const combo = state.booking.combo;
+    if (combo) {
+      const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+      lines.push(t('wa.bookCombo', { list: combo.segments.map((s) => `${s.from === s.to ? dm(s.from) : `${dm(s.from)}–${dm(s.to)}`} ${s.model}`).join(', ') }));
+    }
     const stay = bookForm.stay.value.trim();
     if (stay) lines.push(t('wa.bookPlace', { place: stay }));
     else if (delivery.length) lines.push(t('wa.bookDelivery'));
@@ -919,6 +975,8 @@
         delivery: state.booking.delivery,
         stay: bookForm.stay.value,
         message: bookForm.message.value,
+        // Клиент оставил «Бронировать комбо» — сервер посчитает план заново и положит в заявку
+        combo: Boolean(state.booking.combo),
         lang: state.lang,
         refs: REFS,
         website: bookForm.website.value

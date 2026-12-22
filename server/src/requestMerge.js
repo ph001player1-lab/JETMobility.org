@@ -31,6 +31,7 @@ import { refreshStaffMessage, noteInTgGroup, imageInTgGroup, publishRequest } fr
 import { imageMime } from './chatMedia.js';
 import { requestLead, markWaiting, untakenNew } from './leadRoute.js';
 import { clientTestOf, sameMode, isTestRequest } from './staffSender.js';
+import { comboOf } from './comboText.js';
 
 const OPEN_DAYS = 30;
 const OPEN_STAGES = new Set(['new', 'work', 'b2b', 'booked', 'confirmed']);
@@ -261,6 +262,18 @@ export function siteMessengerNote(placed, { via, stay, comment, host }) {
   }
   addNote(request.id, BOT, 'bot', g('merge.siteMessengerNote', { via: via === 'telegram' ? 'Telegram' : 'WhatsApp' }));
   return db.getRequest(request.id) || request;
+}
+
+/**
+ * Комбо (нужная модель + замена) — в заявку, если модель и даты совпали. Карточка группы читает
+ * request.combo, поэтому объект заявки меняем тоже: post() после этого покажет куски. true — положили
+ */
+export function attachCombo(request, combo) {
+  const c = comboOf(combo);
+  if (!request || !c || c.model !== request.model || c.from !== request.date_from || c.to !== request.date_to) return false;
+  db.setRequestCombo(request.id, c);
+  request.combo = JSON.stringify(c);
+  return true;
 }
 
 /** Клиент написал боту время доставки по брони с сайта — в заявку, заметку и группу */

@@ -35,7 +35,7 @@ import { aiTurn, aiWanted, validDates, aiLeads, aiLeadTurn } from './botAi.js';
 import { clientBookings, aiAccess, requestOfChat } from './aiClientData.js';
 import { modelPhoto, moreModelPhotos, modelInfo } from './botCards.js';
 import { offHoursSince } from './util.js';
-import { placeBooking, questionToOpen, mediaToOpen, openRequestOf, sameBooking, bookingLine, siteMessengerNote, siteDeliveryTime, botNote } from './requestMerge.js';
+import { placeBooking, questionToOpen, mediaToOpen, openRequestOf, sameBooking, bookingLine, siteMessengerNote, siteDeliveryTime, botNote, attachCombo } from './requestMerge.js';
 import { handoffGate, handoffAnswer, priorityOf, senderOfReason, logHandoff, logUnknown, linkUnknown, noteWithQuestions, unknownFor, questionsLine, pendingOf, setPending, clearPending, asksHuman, HANDOFF_REASONS } from './botHandoff.js';
 import { draftCodeIn, draftByCode, claimDraft } from './siteDrafts.js';
 import { g } from './groupTexts.js';
@@ -717,10 +717,10 @@ async function finishRequest(chat, lang, session, phone, name = chat.name, mode 
   const { request, how, post } = placed;
   db.raiseRequestPriority(request.id, 'booking');
   // Комбо (нужная модель + замена): куски по датам — в заявку и карточку группы (post ниже)
-  const combo = comboOf(session.combo);
-  const comboFits = combo && combo.model === request.model && combo.from === request.date_from && combo.to === request.date_to;
-  db.setRequestCombo(request.id, comboFits ? combo : null);
-  request.combo = comboFits ? JSON.stringify(combo) : null;
+  if (!attachCombo(request, session.combo)) {
+    db.setRequestCombo(request.id, null);
+    request.combo = null;
+  }
   if (how !== 'new' && how !== 'another') {
     const line = questionsLine(unknownFor(chat.key));
     if (line) botNote(request.id, line);
@@ -816,6 +816,8 @@ async function bookFromSite(chat, code) {
     priority: 'booking'
   });
   db.raiseRequestPriority(placed.request.id, 'booking');
+  // Клиент выбрал на сайте комбо: куски по датам — в заявку и карточку группы
+  const combo = attachCombo(placed.request, d.combo) ? comboOf(d.combo) : null;
   const request = siteMessengerNote(placed, { via: chat.channel, stay: d.stay, comment: d.message, host: d.host });
   placed = { ...placed, request };
   claimDraft(code, { chatKey: chat.key, channel: chat.channel, requestId: request.id });
@@ -831,6 +833,7 @@ async function bookFromSite(chat, code) {
     const lines = [
       `✅ ${ui.b(t(lang, placed.how === 'replaced' ? 'request_updated_title' : 'request_title', { id: request.id }))}`,
       t(lang, 'request_summary', { what, period: `${formatShortDate(request.date_from)} – ${formatShortDate(request.date_to)}`, days: rentalDays(request.date_from, request.date_to) }),
+      combo ? `${t(lang, 'combo_card')}\n${comboLines(lang, ui, combo)}` : '',
       request.estimate_thb ? t(lang, 'site_price', { price: formatThb(request.estimate_thb) }) : '',
       d.stay ? t(lang, 'site_place', { place: ui.esc(d.stay) }) : ''
     ].filter(Boolean);
