@@ -6,9 +6,9 @@
  * Правила:
  *  - аренда от 3 дней; нужная модель свободна хотя бы треть срока (иначе — другая модель на все дни);
  *  - не больше 2 замен (до 3 кусков: А → Б → А);
- *  - подмена: сначала та же модель (другая машина); машины — с тем же числом мест (больше — можно,
- *    меньше — нет); байки — сначала ближайшие (тот же тип, цена ближе), нет таких — любой байк,
- *    хоть скутер вместо Харлея; класс ниже можно;
+ *  - подмена: сначала та же модель (другая машина); машины — мест не меньше, чем у нужной, из них
+ *    сначала самая дешёвая (решение владельца 22.12); байки — сначала ближайшие (тот же тип, цена ближе),
+ *    нет таких — любой байк, хоть скутер вместо Харлея; класс ниже можно;
  *  - цена куска — по прайсу его машины за его дни, ступень тарифа — по всему сроку аренды;
  *  - залог один — самый большой из моделей комбо.
  *
@@ -92,20 +92,26 @@ export function planFrom(grid, model, from, to, { vehicleType = null } = {}) {
     return v;
   };
   const want = refPrice(name, mine[0].plate);
-  // Порядок моделей подмены: машины — то же число мест, потом цена ближе; байки — тот же тип, потом цена ближе
+  // Порядок моделей подмены: машины — сначала дешевле (без цены — в конце), при равной цене — то же число мест;
+  // байки — тот же тип, потом цена ближе
   const modelRank = new Map();
   const otherModels = [...new Set(others.map((u) => u.model))];
+  const unitOf = (m) => others.find((u) => u.model === m);
+  const carPrice = (m) => refPrice(m, unitOf(m).plate) || Infinity;
   otherModels.sort((a, b) => {
-    const ua = others.find((u) => u.model === a);
-    const ub = others.find((u) => u.model === b);
-    const ka = type === 'car' ? Number(seatsOf(a) !== wantSeats) : Number(ua.type !== type);
-    const kb = type === 'car' ? Number(seatsOf(b) !== wantSeats) : Number(ub.type !== type);
+    if (type === 'car') {
+      return carPrice(a) - carPrice(b) || Number(seatsOf(a) !== wantSeats) - Number(seatsOf(b) !== wantSeats) || a.localeCompare(b);
+    }
+    const ka = Number(unitOf(a).type !== type);
+    const kb = Number(unitOf(b).type !== type);
     if (ka !== kb) return ka - kb;
-    const da = want ? Math.abs(refPrice(a, ua.plate) - want) : 0;
-    const db = want ? Math.abs(refPrice(b, ub.plate) - want) : 0;
+    const da = want ? Math.abs(refPrice(a, unitOf(a).plate) - want) : 0;
+    const db = want ? Math.abs(refPrice(b, unitOf(b).plate) - want) : 0;
     return da - db || a.localeCompare(b);
   });
   otherModels.forEach((m, i) => modelRank.set(m, i + 1));
+  // «Стоимость» подмены на день для выбора лучшего плана: машины — цена (дешевле лучше), байки — место в порядке
+  const subWeight = (m) => (type === 'car' && Number.isFinite(carPrice(m)) ? carPrice(m) : modelRank.get(m) * (type === 'car' ? 1e9 : 1));
 
   // День свободен у единицы: машина свободна, и заявки не держат все свободные единицы её модели в этот день
   const freeDays = new Map();
@@ -148,7 +154,7 @@ export function planFrom(grid, model, from, to, { vehicleType = null } = {}) {
   };
   const pickSub = (l, r) => subPlates.find((p) => freeOn(p, l, r)) || null;
 
-  // Лучше: больше дней на нужной модели → меньше кусков → подмена ближе
+  // Лучше: больше дней на нужной модели → меньше кусков → подмена дешевле (машины) или ближе (байки)
   const better = (x, y) => { const i = x.findIndex((v, k) => v !== y[k]); return i >= 0 && x[i] < y[i]; };
   let best = null;
   const consider = (ranges) => {
@@ -170,7 +176,7 @@ export function planFrom(grid, model, from, to, { vehicleType = null } = {}) {
     for (let i = 1; i < segs.length; i += 1) if (segs[i].plate === segs[i - 1].plate) return;
     const wantedDays = segs.filter((s) => s.wanted).reduce((a, s) => a + s.r - s.l + 1, 0);
     if (!wantedDays || wantedDays * 3 < n) return;
-    const rankSum = segs.reduce((a, s) => a + (s.wanted ? 0 : modelRank.get(modelOf.get(s.plate)) * (s.r - s.l + 1)), 0);
+    const rankSum = segs.reduce((a, s) => a + (s.wanted ? 0 : subWeight(modelOf.get(s.plate)) * (s.r - s.l + 1)), 0);
     const score = [-wantedDays, segs.length, rankSum];
     if (!best || better(score, best.score)) best = { segs, score, wantedDays };
   };

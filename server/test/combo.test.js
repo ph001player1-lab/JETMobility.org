@@ -93,6 +93,25 @@ test('машины — по числу мест: 7-местную меняем �
   assert.equal(planFrom(fives, 'Honda City', FROM, day(8)).segments[1].plate, '7422');
 });
 
+test('машины: из подходящих по местам сначала самая дешёвая; при равной цене — то же число мест', () => {
+  const sevens = grid([
+    { plate: '7431', model: 'Toyota Veloz', type: 'car', busy: [busy(1, 8)] },
+    { plate: '7432', model: 'Ford Everest Titanium', type: 'car' },
+    { plate: '7433', model: 'Mitsubishi Xpander', type: 'car' },
+    { plate: '7434', model: 'Honda City', type: 'car' }
+  ], { prices: { 'Toyota Veloz': 2280, 'Ford Everest Titanium': 2500, 'Mitsubishi Xpander': 1500, 'Honda City': 900 } });
+  const plan = planFrom(sevens, 'Toyota Veloz', FROM, day(13));
+  assert.equal(plan.segments[0].plate, '7433', 'Xpander дешевле Everest (хотя Everest ближе по цене); 5-местная City не подходит');
+  assert.equal(plan.total, 8 * 1500 + 5 * 2280);
+  const fives = grid([
+    { plate: '7441', model: 'Honda City', type: 'car', busy: [busy(5, 9)] },
+    { plate: '7442', model: 'Toyota Fortuner', type: 'car' },
+    { plate: '7443', model: 'Toyota Yaris', type: 'car' },
+    { plate: '7444', model: 'Mazda 2', type: 'car' }
+  ], { prices: { 'Honda City': 1200, 'Toyota Fortuner': 900, 'Toyota Yaris': 900, 'Mazda 2': 1000 } });
+  assert.equal(planFrom(fives, 'Honda City', FROM, day(8)).segments[1].plate, '7443', 'цена равна — 5-местная раньше 7-местной');
+});
+
 test('байки: сначала того же типа и ближе по цене, нет таких — хоть скутер вместо Харлея', () => {
   const g = grid([
     { plate: '7501', model: 'Harley-Davidson Sportster S', type: 'motorcycle', busy: [busy(6, 9)] },
