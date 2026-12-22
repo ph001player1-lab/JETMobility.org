@@ -2,7 +2,8 @@
  * Вкладка «Кабинет» агента (и партнёра): свои ссылки с QR-кодами, свои заявки
  * и их путь (новая → взята → бронь → аренда), комиссия (начислено / выплачено /
  * к выплате), калькулятор аренды и цены для клиентов, форма «＋ Заявка». Админ и владелец открывают
- * кабинет любого источника из «Маркетинга» (просмотр) и записывают выплаты.
+ * кабинет любого источника из «Маркетинга» (просмотр) и выплачивают комиссию по сделкам —
+ * тем же блоком «💰 Комиссия и выплаты», что в «Маркетинге» (agentmoney.js).
  * Тексты — i18n (cab.*).
  */
 (function () {
@@ -59,9 +60,8 @@
   function create(ctx) {
     const { api, t, esc } = ctx;
     const st = {
-      data: null, failed: null, source: null, season: null, qr: null, msg: null, payMsg: null, sending: false,
+      data: null, failed: null, source: null, season: null, qr: null, msg: null, sending: false,
       form: { name: '', phone: '', type: '', model: '', from: '', to: '', comment: '' },
-      pay: { amount: '', date: '', method: '', note: '' },
       // Приём наличных от агента: открытая форма (staffId) и её поля
       cashOpen: null, cash: { amount: '', currency: 'THB', kept: '', note: '' }, cashMsg: null,
       // Запрос выплаты комиссии агентом: поля формы (null — ещё не трогали: по умолчанию вся сумма) и ответ
@@ -73,6 +73,14 @@
     const dmy = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}` : '—');
     // Калькулятор — тот же, что в «Прайсе»: модель и даты → сумма по сезонам (без госномеров)
     const calc = window.STAFF_CALC.create(ctx, { key: 'cab', narrow: true, models: () => (st.data?.prices?.models || []).map((m) => m.model) });
+    // Просмотр админом: комиссия и «💸 Выплатить» по сделкам — тот же блок, что в «Маркетинге»
+    const am = window.JR_AGENT_MONEY.create({
+      api,
+      refresh: () => ctx.rerender(),
+      changed: () => load(),
+      toFinance: () => { location.hash = 'finance'; }
+    });
+    const adminMoney = (d) => Boolean(d?.preview && d.canPay);
 
     /* ------------------------------------------------------------ Данные */
 
@@ -84,6 +92,10 @@
         if (st.source) params.set('source', st.source);
         st.data = await api(`/agent?${params}`);
         st.failed = null;
+        if (adminMoney(st.data)) {
+          if (am.id() !== st.data.source.id) am.open(st.data.source.id);
+          else if (!am.busy()) am.reload();
+        }
         const p = st.data.prices;
         if (p && (!st.season || !p.seasons.some((s) => String(s.id) === String(st.season)))) st.season = p.currentSeason ?? p.seasons[0]?.id ?? null;
       } catch (err) {
@@ -386,28 +398,21 @@
     }
 
     function renderMoney(d) {
+      // Админ смотрит кабинет: вместо списка агента — сделки с «💸 Выплатить» (выплата всегда по сделке)
+      if (adminMoney(d)) {
+        return `
+        <section class="card cab-sec cab-am" aria-labelledby="cab-money">
+          <h3 id="cab-money">${esc(am.title())}</h3>
+          <p class="cab-tip">${esc(am.tip())}</p>
+          ${am.body()}
+        </section>`;
+      }
       const acc = d.accruals.map((a) => `
         <tr><td>${dm(a.from)}–${dm(a.to)}</td><td>${esc(a.model || '—')}</td><td class="num">${esc(money(a.sum))}</td><td class="num cab-pctcol">${a.ownShare != null ? `<span title="${esc(t('cab.ownShare', { sum: money(a.ownShare) }))}">✏️</span>` : `${a.percent}%`}</td><td class="num"><b>${esc(money(a.amount))}</b></td></tr>`).join('');
       const pays = d.payouts.map((p) => `
         <li>
           <b>${esc(money(p.amount))}</b> · ${esc(dmy(p.date))}${p.method ? ` · ${esc(METHOD[p.method] ? t(METHOD[p.method]) : p.method)}` : ''}${p.advance ? ` · <span class="pill">${esc(t('cab.po.advance'))}</span>` : ''}${p.note ? ` · ${esc(p.note)}` : ''}
-          ${d.canPay ? `<button type="button" class="link cab-danger" data-cab-paydel="${p.id}">${esc(t('cab.payDelete'))}</button>` : ''}
         </li>`).join('');
-      const pay = st.pay;
-      const payForm = d.canPay ? `
-        <form class="cab-pay" data-cab-pay novalidate>
-          <h4>${esc(t('cab.payTitle'))}</h4>
-          <div class="cab-pay__grid">
-            <label class="field"><span>${esc(t('cab.p.amount'))}</span><input class="search" name="amount" inputmode="numeric" value="${esc(pay.amount || (d.commission.balance > 0 ? String(d.commission.balance) : ''))}"></label>
-            <label class="field"><span>${esc(t('cab.p.date'))}</span><input class="search" type="date" name="date" value="${esc(pay.date || ctx.today())}"></label>
-            <label class="field"><span>${esc(t('cab.p.method'))}</span><input class="search" name="method" maxlength="60" placeholder="${esc(t('cab.p.methodPh'))}" value="${esc(pay.method)}"></label>
-            <label class="field"><span>${esc(t('cab.p.note'))}</span><input class="search" name="note" maxlength="300" value="${esc(pay.note)}"></label>
-          </div>
-          <div class="cab-actions">
-            <button type="submit" class="btn btn--primary btn--small">${esc(t('cab.paySave'))}</button>
-            ${st.payMsg ? `<p class="cab-msg cab-msg--${st.payMsg.kind}" role="status">${esc(st.payMsg.text)}</p>` : ''}
-          </div>
-        </form>` : '';
       return `
         <section class="card cab-sec" aria-labelledby="cab-money">
           <h3 id="cab-money">💰 ${esc(t('cab.money'))}</h3>
@@ -417,7 +422,6 @@
             : `<p class="cab-muted">${esc(t('cab.noAccruals'))}</p>`}
           <h4>${esc(t('cab.payouts'))}</h4>
           ${pays ? `<ul class="cab-payouts">${pays}</ul>` : `<p class="cab-muted">${esc(t('cab.noPayouts'))}</p>`}
-          ${payForm}
         </section>`;
     }
 
@@ -528,29 +532,6 @@
       ctx.rerender();
     }
 
-    async function savePayout() {
-      try {
-        await api('/agent/payout', { body: { sourceId: st.data.source.id, ...st.pay } });
-        st.pay = { amount: '', date: '', method: '', note: '' };
-        st.payMsg = { kind: 'ok', text: t('cab.paySaved') };
-        await load();
-      } catch (err) {
-        st.payMsg = { kind: 'error', text: t(err.code === 'bad_amount' ? 'cab.err.amount' : 'cab.err.failed') };
-        ctx.rerender();
-      }
-    }
-
-    async function deletePayout(id) {
-      if (!window.confirm(t('cab.payDeleteConfirm'))) return;
-      try {
-        await api('/agent/payout/delete', { body: { id } });
-        await load();
-      } catch {
-        st.payMsg = { kind: 'error', text: t('cab.err.failed') };
-        ctx.rerender();
-      }
-    }
-
     const ASK_ERR = { payout_open: 'cab.po.err.open', above_available: 'cab.po.err.above', bad_amount: 'cab.err.amount', no_cabinet: 'cab.noCabinet' };
 
     async function askPayout() {
@@ -633,15 +614,15 @@
 
     function onClick(event) {
       if (calc.onClick(event)) return true;
+      if (adminMoney(st.data) && event.target.closest('.cab') && am.onClick(event.target)) return true;
       const req = event.target.closest('[data-cab-req]');
       if (req && (req.matches('button') || !event.target.closest('a, button, input, select, textarea'))) { openRequest(Number(req.dataset.cabReq)); return true; }
-      const el = event.target.closest('[data-cab-copy], [data-cab-qr], [data-cab-qrdl], [data-cab-season], [data-cab-paydel], [data-cab-close], [data-cab-url], [data-cab-cashopen], [data-cab-cashcancel], [data-cab-cashdel], [data-cab-pocancel]');
+      const el = event.target.closest('[data-cab-copy], [data-cab-qr], [data-cab-qrdl], [data-cab-season], [data-cab-close], [data-cab-url], [data-cab-cashopen], [data-cab-cashcancel], [data-cab-cashdel], [data-cab-pocancel]');
       if (!el) return false;
       const d = el.dataset;
       if ('cabUrl' in d) { el.select(); return true; }
       if (d.cabCopy) { copy(d.cabCopy, el); return true; }
       if (d.cabQrdl) { downloadQr(st.data.links[d.cabQrdl], `qr-${st.data.source.code}-${d.cabQrdl}`); return true; }
-      if (d.cabPaydel) { deletePayout(Number(d.cabPaydel)); return true; }
       if (d.cabPocancel) { cancelAsk(Number(d.cabPocancel)); return true; }
       if (d.cabCashopen) { openCash(Number(d.cabCashopen)); return true; }
       if (d.cabCashdel) { deleteCash(Number(d.cabCashdel)); return true; }
@@ -656,15 +637,16 @@
     function onInput(event) {
       if (calc.onInput(event)) return true;
       const el = event.target;
-      const form = el.closest('[data-cab-form], [data-cab-pay], [data-cab-cash], [data-cab-ask]');
+      const form = el.closest('[data-cab-form], [data-cab-cash], [data-cab-ask]');
       if (!form || !el.name) return false;
-      (form.matches('[data-cab-form]') ? st.form : form.matches('[data-cab-cash]') ? st.cash : form.matches('[data-cab-ask]') ? st.ask : st.pay)[el.name] = el.value;
+      (form.matches('[data-cab-form]') ? st.form : form.matches('[data-cab-cash]') ? st.cash : st.ask)[el.name] = el.value;
       return true;
     }
 
     function onChange(event) {
       if (calc.onChange(event)) return true;
       const el = event.target;
+      if (adminMoney(st.data) && am.onChange(el)) return true;
       // Валюта не баты — поле «оставил себе» прячется: комиссия только в батах
       if (el.closest('[data-cab-cash]') && el.name) {
         st.cash[el.name] = el.value;
@@ -682,19 +664,20 @@
     }
 
     function onSubmit(event) {
-      const form = event.target.closest('[data-cab-form], [data-cab-pay], [data-cab-cash], [data-cab-ask]');
+      const amForm = event.target.closest?.('[data-am-pay]');
+      if (amForm && adminMoney(st.data)) { event.preventDefault(); am.onSubmit(amForm); return true; }
+      const form = event.target.closest('[data-cab-form], [data-cab-cash], [data-cab-ask]');
       if (!form) return false;
       event.preventDefault();
       if (form.matches('[data-cab-ask]')) { if (!st.asking) askPayout(); }
       else if (form.matches('[data-cab-cash]')) saveCash(Number(form.dataset.cabCash));
-      else if (form.matches('[data-cab-form]')) { if (!st.sending) send(); }
-      else savePayout();
+      else if (!st.sending) send();
       return true;
     }
 
     /** Фоновое обновление не трогает вкладку, пока заполняют форму */
     function canRefresh() {
-      return !document.activeElement?.closest?.('.cab input, .cab textarea, .cab select') && !st.sending && !st.asking;
+      return !document.activeElement?.closest?.('.cab input, .cab textarea, .cab select') && !st.sending && !st.asking && !am.busy();
     }
 
     return { load, render, onClick, onInput, onChange, onSubmit, canRefresh, previewSource: () => st.source };

@@ -124,7 +124,7 @@ import { listTickets, ticketsBadge, createTicket, uploadShot, getShot, setTicket
 import { pushKey, pushSubscribe, pushUnsubscribe, pushDevices, attention, attentionNoReply } from './push.js';
 import { noteLogin, loginTroubleRoute, loginTroubles, clearTrouble } from './loginTrouble.js';
 import { avatarsGet, avatarSave } from './avatars.js';
-import { agentCabinet, agentRequest, agentPayout, agentPayoutDelete, ownClientTails, agentCashHandover, agentCashDelete, agentsCash, canAcceptAgentCash } from './agent.js';
+import { agentCabinet, agentRequest, agentPayoutDelete, ownClientTails, agentCashHandover, agentCashDelete, agentsCash, canAcceptAgentCash } from './agent.js';
 import { investorCabinet, investorPayout, investorPayoutDelete, investorList } from './investor.js';
 import { gReport as g } from './groupTexts.js';
 import { escapeHtml } from './format.js';
@@ -2234,7 +2234,6 @@ const ROUTES = {
   'POST /api/staff/tickets/delete': signedIn(deleteTicket),
   'GET /api/staff/agent': signedIn(agentCabinet),
   'POST /api/staff/agent/request': signedIn(agentRequest),
-  'POST /api/staff/agent/payout': signedIn(agentPayout),
   'POST /api/staff/agent/payout/delete': signedIn(agentPayoutDelete),
   'POST /api/staff/agent/payout/request': signedIn(payoutRequestRoute),
   'POST /api/staff/agent/payout/cancel': signedIn(payoutCancelRoute),

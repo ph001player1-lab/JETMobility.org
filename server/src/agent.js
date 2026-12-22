@@ -135,8 +135,7 @@ const TEXTS = {
     taken: '✅ <b>Заявку #{id} взяли в работу</b> ({client}). Менеджер {name} свяжется с клиентом.',
     accrued: '💰 <b>Начислена комиссия {total}</b>',
     accruedLine: '• {model} {from}–{to}: аренда {sum}, комиссия {amount}',
-    payout: '💸 <b>Записана выплата {amount}</b> ({date}). Остаток к выплате: {balance}.',
-    subjectTaken: 'Заявка #{id} взята в работу', subjectAccrued: 'Начислена комиссия {total}', subjectPayout: 'Выплата {amount}',
+    subjectTaken: 'Заявка #{id} взята в работу', subjectAccrued: 'Начислена комиссия {total}',
     handover: '💵 <b>Офис принял от вас {amount}</b>{kept}. Сейчас на руках: {hand}, вернуть в офис: {office}.',
     handoverKept: ', комиссию {kept} вы оставили себе', subjectHandover: 'Офис принял {amount}',
     marked: '🤝 <b>Вам записана бронь</b>: {what}, {dates}. Комиссия — после возврата техники, с суммы аренды.',
@@ -156,8 +155,7 @@ const TEXTS = {
     taken: '✅ <b>Request #{id} was taken</b> ({client}). Manager {name} will contact the client.',
     accrued: '💰 <b>Commission accrued: {total}</b>',
     accruedLine: '• {model} {from}–{to}: rental {sum}, commission {amount}',
-    payout: '💸 <b>Payout recorded: {amount}</b> ({date}). Balance to pay: {balance}.',
-    subjectTaken: 'Request #{id} was taken', subjectAccrued: 'Commission accrued: {total}', subjectPayout: 'Payout {amount}',
+    subjectTaken: 'Request #{id} was taken', subjectAccrued: 'Commission accrued: {total}',
     handover: '💵 <b>The office received {amount} from you</b>{kept}. On hand now: {hand}, to return to the office: {office}.',
     handoverKept: ', you kept your commission {kept}', subjectHandover: 'Office received {amount}',
     marked: '🤝 <b>A booking is now yours</b>: {what}, {dates}. Commission — after the vehicle is returned, from the rent.',
@@ -177,8 +175,7 @@ const TEXTS = {
     taken: '✅ <b>รับคำขอ #{id} แล้ว</b> ({client}) ผู้จัดการ {name} จะติดต่อลูกค้า',
     accrued: '💰 <b>ได้รับค่าคอมมิชชั่น {total}</b>',
     accruedLine: '• {model} {from}–{to}: ค่าเช่า {sum}, ค่าคอมมิชชั่น {amount}',
-    payout: '💸 <b>บันทึกการจ่ายเงิน {amount}</b> ({date}) ยอดคงเหลือ: {balance}',
-    subjectTaken: 'รับคำขอ #{id} แล้ว', subjectAccrued: 'ค่าคอมมิชชั่น {total}', subjectPayout: 'จ่ายเงิน {amount}',
+    subjectTaken: 'รับคำขอ #{id} แล้ว', subjectAccrued: 'ค่าคอมมิชชั่น {total}',
     handover: '💵 <b>สำนักงานรับเงิน {amount} จากคุณแล้ว</b>{kept} เงินสดในมือตอนนี้: {hand} ต้องคืนสำนักงาน: {office}',
     handoverKept: ' (คุณเก็บค่าคอมมิชชั่น {kept} ไว้เอง)', subjectHandover: 'สำนักงานรับเงิน {amount}',
     marked: '🤝 <b>บันทึกการจองเป็นของคุณแล้ว</b>: {what}, {dates} ค่าคอมมิชชั่นคิดหลังคืนรถ จากค่าเช่า',
@@ -598,24 +595,8 @@ export function agentBookingRequest(staff, b) {
   return { id: request.id, made: true };
 }
 
-/** POST …/agent/payout { sourceId, amount, date, method, note } — только «Маркетинг: меняет» */
-export async function agentPayout(staff, req, res) {
-  if (!can(staff, 'marketing.edit')) throw new HttpError(403, 'read_only');
-  const body = await readJson(req);
-  const s = sourceById(body.sourceId);
-  if (!s) throw new HttpError(404, 'unknown_source');
-  const amount = round(String(body.amount ?? '').replace(/[\s,]/g, ''));
-  if (!(amount > 0) || amount > 10000000) throw new HttpError(400, 'bad_amount');
-  const date = isIsoDate(body.date) ? body.date : todayIso();
-  q.addPayout.run(s.id, amount, date, clean(body.method, 60) || null, clean(body.note, 300) || null, staff.email, staff.name || staff.email, nowIso());
-  console.log(`Agent payout ${amount} THB to source #${s.id} by ${staff.email}`);
-  const { balance } = balanceOf(s.id);
-  notifyAgents(s.id, (lang) => ({
-    text: tx(lang, 'payout', { amount: baht(amount), date: dm(date), balance: baht(balance) }),
-    subject: tx(lang, 'subjectPayout', { amount: baht(amount) })
-  })).catch((err) => console.error('Agent payout notice failed:', err.message));
-  sendJson(res, 200, { ok: true });
-}
+// Выплата агенту без сделки (старая форма «Записать выплату») убрана: выплачивают по сделке —
+// «💸 Выплатить» в «Маркетинге» и в кабинете агента (agentPayouts.js → payByDeal).
 
 export async function agentPayoutDelete(staff, req, res) {
   if (!can(staff, 'marketing.edit')) throw new HttpError(403, 'read_only');
