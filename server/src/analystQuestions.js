@@ -37,13 +37,14 @@ import { analystOn, analystTasks, isDry, BY } from './analyst.js';
 import { amendReport } from './journal/journal.js';
 import { parseDate, datesFor } from './journal/parse.js';
 import { TAX_PER_DAY } from './analystDocs.js';
-import { getPortalSnapshot, invalidateFleet, plateKey } from './fleet.js';
-import { addStatusEvent, addCheck, confirmAfterEvent, setEventWa, invalidateStatuses, StatusError } from './vehicleStatus.js';
+import { getPortalSnapshot, invalidateFleet, plateKey, freePlatesLike, freeUnitsLike } from './fleet.js';
+import { addStatusEvent, addCheck, confirmAfterEvent, setEventWa, invalidateStatuses, StatusError, cancelledBookings, freeOnDates } from './vehicleStatus.js';
 import { getVehicle, setVehicleDocs, setRepair } from './fleetStore.js';
 import { activeStaff } from './access.js';
-import { roleOf } from './roles.js';
+import { roleOf, can } from './roles.js';
 import { todayIso } from './dates.js';
-import { HttpError } from './http.js';
+import { HttpError, sendJson, readJson } from './http.js';
+import { isOwnerOrAdmin } from './opPerms.js';
 import { regbookAskList, regbookOpen, readReplyBooks } from './analystPhotos.js';
 
 // Свежий отчёт — спрашиваем, пока ему меньше 2 часов (потом — уже не «только что написал»)
@@ -95,7 +96,11 @@ const q = {
   hypKeyNo: db.raw.prepare("SELECT 1 FROM analyst_hypotheses WHERE key = ? AND state = 'no' LIMIT 1"),
   taxAsked: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_questions WHERE key LIKE 'tax:%' AND asked_at >= ?"),
   regAsked: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_questions WHERE key LIKE 'regbook:%' AND asked_at >= ?"),
-  msgAnswered: db.raw.prepare('UPDATE analyst_questions SET state = ?, question = ?, data = ? WHERE id = ?')
+  msgAnswered: db.raw.prepare('UPDATE analyst_questions SET state = ?, question = ?, data = ? WHERE id = ?'),
+  // Брони из отчётов группы (без пометки портала, не повторы) — искать среди них брони без госномера
+  bookings: db.raw.prepare(`SELECT id, ts, author, author_name, text, data FROM wa_messages
+    WHERE kind = 'booking' AND status != 'ignored' AND repeat_of IS NULL AND ts >= ? AND instr(COALESCE(text, ''), '[portal ') = 0 ORDER BY ts`),
+  openForMsg: db.raw.prepare("SELECT * FROM analyst_questions WHERE (key = ? OR key = ?) AND state IN ('queued', 'asked', 'unclear')")
 };
 
 const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
@@ -131,6 +136,9 @@ export function missingOf(kind, data, text = '') {
   const hasEnd = Boolean(f.to || f.days || f.months);
   const out = [];
   if (kind === 'booking') {
+    // Бронь — всегда на конкретную машину (решение владельца 22.12): «X2 ADV350» — нужны два госномера
+    const mains = (data?.plates || []).filter((p) => p.role === 'main').length;
+    if (mains < qtyOf(f)) out.push('plate');
     if (!f.from || !hasEnd) out.push('dates');
     if (!f.contact) out.push('contact');
   } else if (kind === 'issue') {
@@ -148,6 +156,140 @@ export function missingOf(kind, data, text = '') {
   return out;
 }
 
+/** Сколько машин в брони: «X2 Honda ADV350», «2x ADV», «2* Forza» — 2; иначе 1 */
+const QTY_RE = /^\s*(?:x\s*(\d)|(\d)\s*[x×*])\s/i;
+export function qtyOf(f) {
+  const m = String(f?.model || '').match(QTY_RE);
+  return m ? Math.max(1, Number(m[1] || m[2])) : 1;
+}
+
+/* ------------------------------------------------------------ Бронь без госномера */
+
+const PLATELESS_LOOKBACK_MS = 240 * DAY_MS;   // брони делают за несколько месяцев
+const digits8 = (v) => String(v?.phone || v || '').replace(/\D/g, '').slice(-8);
+const addDaysIso = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+
+/** Модель и даты брони из отчёта группы: { model, from, to } */
+function bookingFacts(data) {
+  const f = data?.fields || {};
+  const from = f.from || null;
+  const to = f.to || (from && Number(f.days) > 0 ? addDaysIso(from, Number(f.days)) : null);
+  return { model: String(f.model || '').trim(), from, to, contact: f.contact || null };
+}
+
+/**
+ * Брони из отчётов группы без госномера, которые ещё впереди (с сегодня): [{ id, ts, author, authorName, text,
+ * model, from, to, qty, have }]. Бронь уже внесли в портал на машину этой модели (тот же день и тот же клиент) или
+ * отменили — не считаем. snap — снимок портала (чтобы не строить заново)
+ */
+export function platelessBookings(now = Date.now(), snap = null) {
+  const today = todayIso(new Date(now));
+  let cancelled = new Set();
+  try { cancelled = new Set([...cancelledBookings().keys()].map((k) => (String(k).match(/^group:([^:]+):/) || [])[1]).filter(Boolean)); } catch { cancelled = new Set(); }
+  const out = [];
+  for (const r of q.bookings.all(new Date(now - PLATELESS_LOOKBACK_MS).toISOString())) {
+    const data = parse(r.data, {});
+    if (!missingOf('booking', data, r.text).includes('plate')) continue;
+    const b = bookingFacts(data);
+    if (!b.from || b.from < today || cancelled.has(String(r.id))) continue;
+    const qty = qtyOf(data.fields);
+    const have = (data.plates || []).filter((p) => p.role === 'main').map((p) => p.plate);
+    if (snap && b.model && coveredInPortal(b, snap)) continue;
+    out.push({ id: r.id, ts: r.ts, author: r.author, authorName: r.author_name, text: r.text, model: b.model, from: b.from, to: b.to, qty, have });
+  }
+  return out;
+}
+
+/** Та же бронь уже есть в портале на машину этой модели: тот же день начала и тот же клиент (или те же даты) */
+function coveredInPortal(b, snap) {
+  const like = freePlatesLike(b.model, b.from, b.to || b.from, snap).units.map(plateKey);
+  if (!like.length) return false;
+  const phone = digits8(b.contact);
+  return (snap.cars || []).filter((c) => like.includes(plateKey(c.plate))).some((c) => (c.segments || []).concat(c.plan || []).some((x) => {
+    if (!['reserve', 'rent'].includes(x.kind) || !x.from) return false;
+    // ±1 день: начало брони в портале — расчётный час, в отчёте — только дата
+    const near = (a, iso) => Number.isFinite(Date.parse(a)) && Math.abs(Date.parse(a) - Date.parse(`${iso}T12:00:00+07:00`)) <= 1.5 * DAY_MS;
+    if (!near(x.from, b.from)) return false;
+    const xp = digits8(x.client);
+    return phone && xp ? phone === xp : Boolean(b.to && x.to && near(x.to, b.to));
+  }));
+}
+
+/**
+ * Машину для брони из группы выбрали в портале («Обзор» или вопрос Аналитика): «#госномер» дописывается в отчёт,
+ * как ответ в группе. Только машина парка, свободная на даты брони. Открытые вопросы по этому отчёту — отвечены
+ */
+export async function setBookingPlate(msgId, plate, staff, now = Date.now()) {
+  const report = q.report.get(String(msgId || ''));
+  if (!report || report.kind !== 'booking') throw new HttpError(404, 'not_found');
+  const data = parse(report.data, {});
+  if (!missingOf('booking', data, report.text).includes('plate')) throw new HttpError(409, 'has_plate');
+  const snap = await getPortalSnapshot().catch(() => null);
+  const pk = plateKey(String(plate || '').replace(/^#/, ''));
+  const car = pk ? (snap?.cars || []).find((c) => plateKey(c.plate) === pk) : null;
+  if (!car) throw new HttpError(400, 'unknown_plate');
+  const b = bookingFacts(data);
+  if (b.from && !freeOnDates(car, b.from, b.to || b.from)) throw new HttpError(409, 'busy');
+  const res = amendReport(report.id, `#${car.plate}`);
+  if (!res) throw new HttpError(409, 'not_saved');
+  invalidateStatuses();
+  invalidateFleet();
+  const left = missingOf('booking', parse(res.row.data, {}), res.row.text);
+  const by = staff?.name || staff?.email || 'portal';
+  const at = new Date(now).toISOString();
+  for (const row of q.openForMsg.all(`fresh:${report.id}`, `noplate:${report.id}`)) {
+    const d = parse(row.data, {});
+    d.answers = [...(d.answers || []), { at, by, text: `#${car.plate}`, portal: true }];
+    d.missing = d.kind === 'noplate' ? left.filter((k) => k === 'plate') : left;
+    if (d.missing.length) { q.setState.run(row.state, JSON.stringify(d), row.id); continue; }
+    d.result = 'filled';
+    d.portalBy = by;
+    q.answered.run('answered', clip(`#${car.plate} — ${by}, портал`, 300), null, at, JSON.stringify(d), row.id);
+  }
+  console.log(`Booking ${report.id}: plate #${car.plate} chosen in the portal by ${by}`);
+  return { plate: car.plate, missing: left.filter((k) => k === 'plate') };
+}
+
+/** POST /api/staff/bookings/noplate { msg, plate } — кто может бронировать (и владелец, админ) */
+export async function noPlateRoute(staff, req, res) {
+  if (!can(staff, 'op_booking.edit') && !isOwnerOrAdmin(staff)) throw new HttpError(403, 'no_section_access');
+  const body = await readJson(req, 1024);
+  const out = await setBookingPlate(body.msg, body.plate, staff);
+  await import('./dashboard.js').then((m) => m.resetProblemsCache()).catch(() => null);
+  sendJson(res, 200, { ok: true, ...out });
+}
+
+/**
+ * «Обзор»: бронь из группы без госномера — ошибка продаж (решение владельца 22.12). pick — свободные машины этой
+ * модели на даты брони, для кнопок «Выбрать технику»
+ */
+export function platelessProblems(tx, now = Date.now(), snap = null) {
+  const out = [];
+  for (const b of platelessBookings(now, snap)) {
+    const fr = b.model ? freePlatesLike(b.model, b.from, b.to || b.from, snap) : { model: null, free: [], units: [] };
+    const dates = `${dm(b.from)}–${dm(b.to || b.from)}`;
+    const need = b.qty > 1 ? tx.t('noPlate.qty', { n: b.qty, have: b.have.length }) : '';
+    const free = fr.free.filter((p) => !b.have.map(plateKey).includes(plateKey(p)));
+    out.push({
+      dept: 'sales', group: 'bookings', code: 'booking_noplate', level: 'error', msg: b.id,
+      title: tx.t('noPlate.title', { model: b.model || '—', dates }),
+      detail: `${tx.t('noPlate.detail', { when: tx.dateTime(Date.parse(b.ts)), by: b.authorName ? ` · ${b.authorName}` : '' })}${need ? ` ${need}` : ''} ${
+        !fr.model ? tx.t('noPlate.noModel') : free.length ? tx.t('noPlate.free', { list: free.slice(0, 6).map((p) => `#${p}`).join(', ') }) : tx.t('noPlate.none', { model: fr.model })}`,
+      pick: { msg: b.id, free: free.slice(0, 8), from: b.from, to: b.to || b.from }
+    });
+  }
+  return out;
+}
+
+/** Строка вопроса: какие машины этой модели свободны на даты брони */
+function freeLine(fr, from, to) {
+  if (!fr?.model || !from) return '';
+  const dates = `${dm(from)}–${dm(to || from)}`;
+  return fr.free.length
+    ? `Free ${fr.model} for ${dates}: ${fr.free.slice(0, 6).map((p) => `#${p}`).join(', ')}.`
+    : `No ${fr.model} is free for all of ${dates} — please choose another vehicle.`;
+}
+
 /* ------------------------------------------------------------ Тексты вопросов */
 
 function freshText(row, missing, how, d = null) {
@@ -157,11 +299,17 @@ function freshText(row, missing, how, d = null) {
   }
   const list = missing.map((k) => FIELD_HINT[k]).join(', ');
   const head = how === 'again' ? '📝 Thanks! Still missing' : how === 'unclear' ? '🤔 Sorry, I didn\'t get it. Please add' : '📝 Please add to this report';
-  return `${head}: ${list}.\nReply to this message.\n${MARK(row.id)}`;
+  const free = missing.includes('plate') && d?.free ? `${freeLine(d.free, d.from, d.to)}\n` : '';
+  return `${head}: ${list}.\n${free}Reply to this message.\n${MARK(row.id)}`;
 }
 
 function oldText(row, d) {
   if (d.kind === 'hyp') return `🔎 ${d.body}\nReply to this message in your own words.\n${MARK(row.id)}`;
+  if (d.kind === 'noplate') {
+    const free = d.free ? `${freeLine(d.free, d.from, d.to)}\n` : '';
+    const need = d.qty > 1 ? ` (${d.qty} vehicles)` : '';
+    return `🔎 Booking ${d.what || ''} ${dm(d.from)}–${dm(d.to || d.from)}${need} has no plate number — which vehicle is it?\n${free}Reply with the plate (#1234).\n${MARK(row.id)}`;
+  }
   if (d.kind === 'overdue') return `🔎 ${d.what}: rent ended ${dm(d.until)}${d.why ? ` (${d.why})` : ''}. Returned?\nReply: «returned» or «extended to DD.MM».\n${MARK(row.id)}`;
   if (d.kind === 'notissued') return `🔎 ${d.what}: booking from ${dm(d.from)} — issued?\nReply: «issued», «cancelled» or «new date DD.MM».\n${MARK(row.id)}`;
   if (d.kind === 'repair_date') return `🔎 ${d.what}: in repair since ${dm(d.from)}. Until when?\nReply: «until DD.MM» or «ready» if it is already fixed.\n${MARK(row.id)}`;
@@ -303,6 +451,13 @@ const quoteOf = (msgId, author, text) => (msgId ? { id: msgId, participant: auth
 
 /* ------------------------------------------------------------ Свежие отчёты */
 
+/** «6391» или «it's 6391» → «#6391», если это госномер машины парка */
+async function withHash(text) {
+  const snap = await getPortalSnapshot().catch(() => null);
+  const plates = new Set((snap?.cars || []).map((c) => plateKey(c.plate)));
+  return String(text || '').replace(/(^|[\s,;:(])(\d{3,5})(?=$|[\s,;:.)])/g, (m, pre, n) => (plates.has(plateKey(n)) ? `${pre}#${n}` : m));
+}
+
 function freshCandidates(now) {
   const from = new Date(now - FRESH_MS).toISOString();
   for (const r of q.reports.all(from)) {
@@ -329,15 +484,19 @@ async function freshAnswer(row, d, replies, now) {
     console.log(`Analyst question ${row.key}: answer added to the message, re-check on the next Observer check`);
     return;
   }
-  let res = amendReport(row.msg_id, text);
+  // Ответ «6391» без решётки — госномер машины парка: дописать как «#6391»
+  const said = d.missing.includes('plate') ? await withHash(text) : text;
+  let res = amendReport(row.msg_id, said);
+  // Вопрос «какая машина?» о старой брони — только про госномер, остальное не переспрашиваем
+  const only = (list) => (d.kind === 'noplate' ? list.filter((k) => k === 'plate') : list);
   const before = d.missing;
-  let now2 = res ? missingOf(report.kind, parse(res.row.data, {}), res.row.text) : before;
+  let now2 = only(res ? missingOf(report.kind, parse(res.row.data, {}), res.row.text) : before);
   // Правилами не дописалось ничего из нужного — ИИ переводит ответ в строки отчёта
   if (now2.length && now2.length === before.length && now2.every((k) => before.includes(k))) {
     const lines = await aiFresh(report.text, before, text, now);
     if (lines.length) {
       res = amendReport(row.msg_id, lines.join('\n')) || res;
-      if (res) now2 = missingOf(report.kind, parse(res.row.data, {}), res.row.text);
+      if (res) now2 = only(missingOf(report.kind, parse(res.row.data, {}), res.row.text));
     }
   }
   if (res) { invalidateStatuses(); invalidateFleet(); }
@@ -363,6 +522,8 @@ async function freshAnswer(row, d, replies, now) {
 async function askFresh(row, d, now) {
   const report = q.report.get(row.msg_id);
   if (!report) return false;
+  // Бронь без госномера: назвать свободные машины этой модели на даты брони
+  if (report.kind === 'booking' && (d.missing || []).includes('plate')) await withFree(d, parse(report.data, {}));
   const how = d.next || 'first';
   const text = freshText(row, d.missing, how, d);
   // Первый вопрос — ответом на отчёт; следующие — ответом на свой прошлый вопрос
@@ -371,6 +532,19 @@ async function askFresh(row, d, now) {
   d.asks = [...(d.asks || []), { at: new Date(now).toISOString(), text: text.replace(/\n\[portal[^\]]*\]$/, '') }];
   delete d.next;
   return send(row, text, quoted, d, now);
+}
+
+/** d.free / d.from / d.to — свободные на даты брони машины этой модели (для текста вопроса) */
+async function withFree(d, data) {
+  const b = bookingFacts(data);
+  if (!b.model || !b.from) return d;
+  try {
+    const fr = await freeUnitsLike(b.model, b.from, b.to || b.from);
+    if (fr.model) Object.assign(d, { free: { model: fr.model, free: fr.free }, from: b.from, to: b.to || b.from });
+  } catch (err) {
+    console.error('Analyst question: free vehicles failed:', err.message);
+  }
+  return d;
 }
 
 const lackOf = (d) => (d.kind === 'msg' ? clip(d.question, 200) : (d.missing || []).map((k) => FIELD_RU[k]).join(', '));
@@ -499,6 +673,16 @@ async function oldCandidates(now) {
       }
     }
   }
+  // Бронь из группы без госномера (ещё впереди): «какая это машина?» — ответом на сам отчёт. Свежий отчёт уже уточняется
+  // сразу (fresh); сюда — те, что старше 2 часов и без открытого вопроса. Ближайшие брони — первыми
+  const today = todayIso(new Date(now));
+  for (const b of platelessBookings(now, snap)) {
+    const freshQ = q.byKey.get(`fresh:${b.id}`);
+    if (freshQ && ['queued', 'asked', 'escalated'].includes(freshQ.state)) continue;
+    const soon = Date.parse(b.from) - Date.parse(today) <= 3 * DAY_MS;
+    out.push({ key: `noplate:${b.id}`, prio: soon ? 0 : 1, msgId: b.id, deal: `group:${b.id}`,
+      data: { kind: 'noplate', what: b.model, plate: null, msgId: b.id, from: b.from, to: b.to, qty: b.qty, missing: ['plate'], tries: 0, asks: [], answers: [] } });
+  }
   // Налог и страховка: продления не нашёл — спросить в группе (самые просроченные — первыми)
   const { docAskList } = await import('./analystDocs.js');
   for (const x of docAskList(todayIso(new Date(now)))) {
@@ -550,6 +734,7 @@ function stillOpen(d, snap, now, docAskOpen = null) {
   if (d.kind === 'hyp') return q.hypState.get(Number(d.hypId) || 0)?.state === 'open';
   if (d.kind === 'tax') return docAskOpen ? docAskOpen(d) : true;
   if (d.kind === 'regbook') return regbookOpen(d, now);
+  if (d.kind === 'noplate') return platelessBookings(now, snap).some((b) => String(b.id) === String(d.msgId));
   const car = (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(d.plate));
   if (!car) return false;
   if (d.kind === 'overdue') return Boolean(car.overdue) && car.until === d.until;
@@ -571,6 +756,15 @@ async function askOld(row, d, now) {
   }
   // Налог — не по сделке: отдельным сообщением
   if (d.kind === 'tax' || d.kind === 'regbook') return send(row, oldText(row, d), null, { ...d }, now);
+  // Бронь без госномера — ответом на сам отчёт; дальше ответ дописывается в отчёт, как у свежего уточнения
+  if (d.kind === 'noplate') {
+    const rep = q.report.get(d.msgId);
+    if (!rep) return false;
+    await withFree(d, parse(rep.data, {}));
+    const text = oldText(row, d);
+    return send(row, text, quoteOf(rep.id, rep.author, rep.text),
+      { ...d, reportId: rep.id, tries: (d.tries || 0) + 1, asks: [...(d.asks || []), { at: new Date(now).toISOString(), text: text.replace(/\n\[portal[^\]]*\]$/, '') }] }, now);
+  }
   // Ремонт — ответом на последний отчёт «service» по машине (обычно механика), иначе отдельным сообщением
   if (d.kind === 'repair_date' || d.kind === 'repair_late') {
     const rep = q.lastReport.get(plateKey(d.plate), 'service', 'service');
@@ -745,6 +939,7 @@ const PORTAL_ACTIONS = {
   regbook: ['none'],
   repair_date: ['until', 'done'],
   repair_late: ['until', 'done'],
+  noplate: ['plate'],
   msg: ['text']
 };
 const OPEN = new Set(['queued', 'asked', 'unclear']);
@@ -815,6 +1010,12 @@ export async function answerInPortal(id, body, staff, now = Date.now()) {
     return done('answered', 'not yet');
   }
 
+  // Бронь без госномера: выбрали машину в портале — дописать «#госномер» в отчёт группы
+  if (kind === 'noplate') {
+    const out = await setBookingPlate(d.msgId || row.msg_id, body?.plate, staff, now);
+    return { state: out.missing.length ? row.state : 'answered', missing: out.missing };
+  }
+
   // Техпаспорта нет (у лизинговой компании, в банке) — больше не спрашивать полгода
   if (kind === 'regbook') {
     d.result = 'none';
@@ -850,13 +1051,14 @@ export async function scanQuestions(now = Date.now()) {
     for (const row of q.inState.all('asked')) {
       const d = parse(row.data, {});
       const seen = d.seenTs || row.asked_at;
-      const reportId = row.fresh ? row.msg_id : d.reportId;
+      const asFresh = row.fresh || d.kind === 'noplate';
+      const reportId = asFresh ? row.msg_id || d.msgId : d.reportId;
       // Ответ фото (без подписи) — только на вопрос о налоге: фото нового документа
       const replies = q.replies.all(row.sent_id || '-', reportId || row.sent_id || '-', seen)
         .filter((r) => (String(r.text || '').trim() || ((d.kind === 'tax' || d.kind === 'regbook') && r.media_count > 0)) && !String(r.text || '').includes('[portal '));
       if (replies.length) {
         d.seenTs = replies[replies.length - 1].ts;
-        if (row.fresh) await freshAnswer(row, d, replies, now);
+        if (asFresh) await freshAnswer(row.msg_id ? row : { ...row, msg_id: d.msgId }, d, replies, now);
         else await oldAnswer(row, d, replies, snap, now);
         continue;
       }
@@ -867,7 +1069,7 @@ export async function scanQuestions(now = Date.now()) {
     freshCandidates(now);
     for (const c of old.list || []) {
       if (q.byKey.get(c.key)) continue;
-      q.add.run(nowIsoStr, c.key, `car:${plateKey(c.data.plate)}`, null, c.data.plate, 0, oldText({ id: 0 }, c.data), JSON.stringify({ ...c.data, prio: c.prio }));
+      q.add.run(nowIsoStr, c.key, c.deal || `car:${plateKey(c.data.plate)}`, c.msgId || null, c.data.plate, 0, oldText({ id: 0 }, c.data), JSON.stringify({ ...c.data, prio: c.prio }));
     }
     // Очередь: решённое или устаревшее — убрать
     const { docAskOpen } = await import('./analystDocs.js');
@@ -1032,12 +1234,13 @@ function questionRow(r) {
   const d = parse(r.data, {});
   const kind = kindOf(r, d);
   // Свежий вопрос — к отчёту группы: его текст виден в карточке (на что отвечать)
-  const rep = r.fresh && r.msg_id ? q.report.get(r.msg_id) : null;
+  const rep = (r.fresh || d.kind === 'noplate') && r.msg_id ? q.report.get(r.msg_id) : null;
   return { id: r.id, at: r.asked_at || r.at, plate: r.plate || '', text: String(r.question || '').replace(/\n?\[portal[^\]]*\]\s*$/, '').replace(/\n/g, ' '),
     state: r.state, answer: r.answer || '', tries: d.tries || 0, task: d.task || null,
     kind, what: d.what || null, missing: d.missing || [], until: d.until || null, from: d.from || null, to: d.to || null,
     wsUntil: d.wsUntil || null, portalUntil: d.portalUntil || null, hypId: d.hypId || null, vehicleId: d.vehicleId || null,
-    msgId: r.fresh ? r.msg_id : d.reportId || d.msg || null, result: d.result || null,
+    msgId: r.fresh ? r.msg_id : d.reportId || d.msgId || d.msg || null, result: d.result || null,
+    free: d.free ? { model: d.free.model, free: (d.free.free || []).slice(0, 8) } : null,
     answers: (d.answers || []).slice(-6).map((a) => ({ at: a.at, by: a.by || '', text: a.text || '', portal: Boolean(a.portal) })),
     report: rep ? { at: rep.ts, by: rep.author_name || '', text: String(rep.text || '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 700), kind: rep.kind } : null,
     actions: PORTAL_ACTIONS[kind] || [] };

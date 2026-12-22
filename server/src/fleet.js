@@ -512,6 +512,93 @@ export async function modelFreeRanges(model, from, days = 60, { except = null } 
   };
 }
 
+/* ------------------------------------- Модель «как написали в группе» → единицы парка */
+
+// Марки и шум: в отчётах пишут «Honda ADV350 (black)», «X2 Honda ADV350», «ADV 350 #», «ADV 2 350 cc»
+const BRAND_WORDS = new Set(['honda', 'yamaha', 'kawasaki', 'ducati', 'harley', 'davidson', 'hd', 'triumph', 'suzuki', 'royal', 'enfield',
+  'lambretta', 'haval', 'toyota', 'ford', 'byd', 'deepal', 'hyundai', 'cfmoto', 'cyclone', 'new']);
+const NOISE_WORDS = new Set(['cc', 'bike', 'scooter', 'car', 'moto', 'motorbike', 'motorcycle', 'pcs', 'units', 'unit']);
+const COLOUR_WORDS = {
+  black: ['black', 'чёрный', 'черный', 'чёрная', 'черная'], white: ['white', 'белый', 'белая'], grey: ['grey', 'gray', 'серый', 'серая'],
+  red: ['red', 'красный', 'красная'], blue: ['blue', 'синий', 'синяя', 'голубой'], green: ['green', 'khaki', 'зелёный', 'зеленый', 'хаки'],
+  silver: ['silver', 'серебристый'], yellow: ['yellow', 'жёлтый', 'желтый'], orange: ['orange', 'оранжевый']
+};
+const COLOUR_OF = new Map(Object.entries(COLOUR_WORDS).flatMap(([c, words]) => words.map((w) => [w, c])));
+
+/** Слова названия: буквы и цифры отдельно («ADV350» → adv, 350), без цвета, количества, «cc» и «#» */
+function modelTokens(text) {
+  const raw = String(text || '').toLowerCase()
+    .replace(/^\s*(?:x\s*\d+|\d+\s*[x×*])\s+/u, ' ')
+    .replace(/[\p{Extended_Pictographic}]/gu, ' ');
+  const colours = new Set();
+  const tokens = [];
+  for (const t of raw.match(/\p{L}+|\p{N}+/gu) || []) {
+    if (COLOUR_OF.has(t)) { colours.add(COLOUR_OF.get(t)); continue; }
+    if (NOISE_WORDS.has(t)) continue;
+    tokens.push(t);
+  }
+  return { tokens, colours: [...colours] };
+}
+
+/**
+ * Единицы парка, которые подходят под название из отчёта группы: [{ plate, model, colour }].
+ * Сначала все значимые слова отчёта есть в названии модели; нет — без одиночных цифр («ADV 2 350»);
+ * нет — слитно («XADV750» ≈ «X-ADV 750»). Машины нужного цвета — первыми.
+ */
+export function unitsLike(text, units = loadedUnits()) {
+  const { tokens, colours } = modelTokens(text);
+  const list = units.filter((u) => u.model && u.plate);
+  const tok = new Map(list.map((u) => [u, new Set(modelTokens(u.model).tokens)]));
+  const main = tokens.filter((t) => !BRAND_WORDS.has(t));
+  if (!main.length) {
+    // Только марка («Harley»): подходит, если у этой марки в парке одна модель
+    if (!tokens.length) return [];
+    const hit = list.filter((u) => tokens.every((t) => tok.get(u).has(t)));
+    return new Set(hit.map((u) => u.model)).size === 1 ? hit.map((u) => ({ plate: u.plate, model: u.model, colour: null })) : [];
+  }
+  const long = main.filter((t) => !/^\d$/.test(t));
+  const tries = [
+    (u) => main.every((t) => tok.get(u).has(t)),
+    (u) => long.length > 0 && long.every((t) => tok.get(u).has(t)),
+    (u) => { const k = main.join(''); return k.length >= 4 && modelKeyOf(u.model).includes(k); }
+  ];
+  let hit = [];
+  for (const fits of tries) { hit = list.filter(fits); if (hit.length) break; }
+  if (!hit.length) {
+    // Лишнее слово («Haval Jolion Ultra»): больше всего совпавших слов, все числа совпали, хоть одно слово из букв
+    const nums = long.filter((t) => /^\d+$/.test(t));
+    const score = (u) => (nums.every((t) => tok.get(u).has(t)) && long.some((t) => /^\p{L}{3,}$/u.test(t) && tok.get(u).has(t))
+      ? long.filter((t) => tok.get(u).has(t)).length : 0);
+    const best = Math.max(0, ...list.map(score));
+    if (best) hit = list.filter((u) => score(u) === best);
+  }
+  const colourOf = (u) => {
+    const ws = modelTokens(u.wsName || '');
+    return ws.colours.find((c) => colours.includes(c)) || null;
+  };
+  return hit.map((u) => ({ plate: u.plate, model: u.model, colour: colours.length ? colourOf(u) : null }))
+    .sort((a, b) => Number(Boolean(b.colour)) - Number(Boolean(a.colour)));
+}
+const modelKeyOf = (v) => String(v || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/**
+ * Какие единицы этой модели свободны на даты (для брони без госномера): { model, units, free } —
+ * госномера всех подходящих и свободных на весь срок. Нужный цвет — первым.
+ */
+export async function freeUnitsLike(text, from, to) {
+  await loadFleet();
+  return freePlatesLike(text, from, to);
+}
+/** То же без загрузки парка (уже загружен): snap — готовый снимок портала, чтобы не строить его на каждую бронь */
+export function freePlatesLike(text, from, to, snap = null) {
+  const units = loadedUnits();
+  const like = unitsLike(text, units);
+  if (!like.length) return { model: null, units: [], free: [] };
+  const byPlate = new Map((snap || portalSnapshot(units)).cars.map((c) => [plateKey(c.plate), c]));
+  const free = like.filter((u) => { const car = byPlate.get(plateKey(u.plate)); return car && from && to && freeOnDates(car, from, to); });
+  return { model: [...new Set(like.map((u) => u.model))].join(' / '), units: like.map((u) => u.plate), free: free.map((u) => u.plate) };
+}
+
 /** Модель из каталога, названная в тексте («Интересует Honda Click 160 с …» — сообщение с сайта) */
 export async function modelInText(text) {
   const { catalog } = await loadFleet();

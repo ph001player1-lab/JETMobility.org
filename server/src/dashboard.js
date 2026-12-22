@@ -40,7 +40,7 @@ import { roleOf, can } from './roles.js';
 import { agentAskProblems } from './agentMarks.js';
 import { requestLinkProblems, allLinks } from './requestLinks.js';
 import { analystProblems } from './analyst.js';
-import { questionProblems } from './analystQuestions.js';
+import { questionProblems, platelessProblems } from './analystQuestions.js';
 import { fleetMarks } from './analystFleet.js';
 import { lateParts } from './serviceJobs.js';
 
@@ -741,6 +741,8 @@ export async function collectProblems(now = Date.now(), lang = 'en') {
     ...(portal ? repairProblems(tx, portal) : []),
     ...(portal ? bookingDateProblems(tx, portal, now) : []),
     ...(portal ? bookingOverlapProblems(tx, portal) : []),
+    // Бронь из группы без госномера — ошибка продаж, с выбором свободной машины (решение владельца 22.12)
+    ...(portal ? (() => { try { return platelessProblems(tx, now, portal); } catch (err) { console.error('Plate-less bookings failed:', err.message); return []; } })() : []),
     ...(snapshot ? matchProblems(tx, snapshot, fleet) : []),
     ...priceProblems(tx, fleet),
     ...(await websiteProblems(tx, fleet).catch(() => [])),

@@ -63,6 +63,7 @@ const TEXTS = {
     'h.wsRentOnly': '❓ спросит «Внести аренду?»: нужен скриншот аренды из Автопроката',
     'h.notIssued': '⏳ спросит в рабочей группе, выдали ли технику — не раньше 12:00 следующего дня',
     'h.overdue': '⏳ спросит в рабочей группе, вернули ли технику — не раньше 12:00 следующего дня',
+    'h.noPlate': '💬 спросит в рабочей группе, какая это машина (с 10:00 до 19:00), и впишет ответ в отчёт',
     'h.bookingOverlap': '⏳ через 3 рабочих часа сравнит клиентов: аренда — факт; тот же клиент — бронь выполнена, другой — найдёт бронь на другой машине или спросит вас, пришёл ли клиент брони',
     'h.bookingDates': '⏳ через 3 рабочих часа сверит с рабочей группой: сообщение группы совпало с Автопрокатом и оно новее — перенесёт бронь в портале сам, совпало с порталом — «Верно: портал»; не уверен — спросит вас',
     'tax.checked': 'проверил расходы «Налог» и «Страховка» и сообщения групп с {from} — продления не нашёл',
@@ -127,6 +128,7 @@ const TEXTS = {
     'h.wsRentOnly': '❓ will ask «Enter the rental?»: needs a screenshot of the rental from Avtoprokat',
     'h.notIssued': '⏳ will ask the work group whether the vehicle was issued — not before 12:00 next day',
     'h.overdue': '⏳ will ask the work group whether the vehicle was returned — not before 12:00 next day',
+    'h.noPlate': '💬 will ask in the work group which vehicle it is (10:00–19:00) and add the answer to the report',
     'h.bookingOverlap': '⏳ after 3 working hours compares the clients: the rental is a fact; same client — booking done, another — finds the booking on another vehicle or asks you whether the booking client came',
     'h.bookingDates': '⏳ after 3 working hours checks the work group: the group message matches Avtoprokat and is newer — moves the portal booking itself, matches the portal — «Correct: portal»; not sure — asks you',
     'tax.checked': 'checked «Tax» and «Insurance» expenses and group messages since {from} — no renewal found',
@@ -191,6 +193,7 @@ const TEXTS = {
     'h.wsRentOnly': '❓ จะถาม «บันทึกการเช่าไหม?»: ต้องมีภาพหน้าจอการเช่าจาก Avtoprokat',
     'h.notIssued': '⏳ จะถามในกลุ่มงานว่าส่งรถแล้วไหม — ไม่ก่อน 12:00 วันถัดไป',
     'h.overdue': '⏳ จะถามในกลุ่มงานว่าคืนรถแล้วไหม — ไม่ก่อน 12:00 วันถัดไป',
+    'h.noPlate': '💬 จะถามในกลุ่มงานว่าเป็นรถคันไหน (10:00–19:00) แล้วเพิ่มคำตอบลงในรายงาน',
     'h.bookingOverlap': '⏳ หลัง 3 ชั่วโมงทำงานจะเทียบลูกค้า: การเช่าเป็นข้อเท็จจริง ลูกค้าคนเดิม — การจองเสร็จ คนอื่น — หาการจองบนรถคันอื่นหรือถามคุณว่าลูกค้ามาไหม',
     'h.bookingDates': '⏳ หลัง 3 ชั่วโมงทำงานจะเทียบกับกลุ่มงาน: ข้อความกลุ่มตรงกับ Avtoprokat และใหม่กว่า — ย้ายการจองในพอร์ทัลเอง ตรงกับพอร์ทัล — «ถูก: พอร์ทัล» ไม่แน่ใจ — ถามคุณ',
     'tax.checked': 'ตรวจค่าใช้จ่าย «ภาษี» และ «ประกัน» และข้อความในกลุ่มตั้งแต่ {from} แล้ว — ไม่พบการต่ออายุ',
@@ -371,7 +374,7 @@ const FLEET_MODE = { not_in_ws: 'nows', not_in_sheet: 'nosheet', model_diff: 'mo
 const HINT = {
   needs_check: 'h.needsCheck', ws_extended: 'h.wsExtended', rent_nodate: 'h.rentNoDate', ws_rent_only: 'h.wsRentOnly', booking_dates: 'h.bookingDates', booking_not_issued: 'h.notIssued',
   rent_overdue: 'h.overdue', repair_late: 'h.repairLate', long_service: 'h.repairLate', repair_no_date: 'h.repairNoDate',
-  repair_overlap: 'h.repairOverlap', booking_overlap: 'h.bookingOverlap', ws_wait: 'h.wsWait', agent_ask: 'h.agentAsk', analyst_unclear: 'h.unclear', analyst_followup: 'h.followup',
+  repair_overlap: 'h.repairOverlap', booking_overlap: 'h.bookingOverlap', booking_noplate: 'h.noPlate', ws_wait: 'h.wsWait', agent_ask: 'h.agentAsk', analyst_unclear: 'h.unclear', analyst_followup: 'h.followup',
   tax: 'h.tax', not_in_sheet: 'h.fleetCard', not_in_ws: 'h.fleetCard', model_diff: 'h.fleetCard',
   req_link_ask: 'h.reqLink', req_unlinked: 'h.reqLink', req_no_answer: 'h.reqAnswer', req_not_delivered: 'h.reqAnswer',
   analyst_plan: 'h.plan', blacklist: 'h.blacklist', agent_payout: 'h.agentPay',
@@ -504,6 +507,9 @@ export function analystNotes(problems, lang = 'en', now = Date.now()) {
     asked = new Map();
     askedTax = new Map();
     for (const r of q.asked.all()) {
+      // Бронь без госномера: вопрос — по отчёту группы (fresh:/noplate: + id сообщения)
+      const byMsg = String(r.key || '').match(/^(?:fresh|noplate):(.+)$/);
+      if (byMsg && !asked.has(`msg:${byMsg[1]}`)) asked.set(`msg:${byMsg[1]}`, r);
       if (!r.plate) continue;
       const k = `car:${plateKey(r.plate)}`;
       // Вопрос о налоге — к предупреждению о налоге, остальные — к статусу машины
@@ -537,6 +543,10 @@ export function analystNotes(problems, lang = 'en', now = Date.now()) {
     const type = typeOf(p);
     // Строка самого Аналитика «Аналитик спрашивает…» — его вопрос
     if (p.hyp && hypById.has(p.hyp)) return { ...p, an: waitingNote(hypById.get(p.hyp)) };
+    if (type === 'booking_noplate' && p.msg && asked.has(`msg:${p.msg}`)) {
+      const qq = asked.get(`msg:${p.msg}`);
+      return { ...p, an: { state: 'asked', text: qq.state === 'asked' ? tx.t('asked', { at: tx.at(qq.asked_at || qq.at) }) : tx.t('queued') } };
+    }
     const fam = FAMILY[type];
     const kinds = fam ? KINDS[fam] || null : null;
     const keys = keysOfProblem(p);

@@ -261,6 +261,11 @@ button.problem:hover { background: var(--surface-2); }
 /* 🔎 Строка Аналитика под предупреждением (решение 13.12): текст; владельцу и админу — кнопка */
 .problem__an { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: -4px; padding: 0 14px 10px 120px; font-size: 12.5px; color: var(--muted); }
 .problem__an-text { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.problem__pick { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-top: -4px; padding: 0 14px 10px 120px; font-size: 12.5px; }
+.problem__pick-h { color: var(--muted); }
+.problem__pick-own { display: inline-flex; gap: 6px; align-items: center; }
+.problem__pick-own input { width: 86px; padding: 4px 8px; font-size: 13px; }
+@media (max-width: 700px) { .problem__pick { padding-left: 14px; } }
 .problem__an-text b { color: var(--text); font-weight: 600; }
 .problem__an.is-waiting .problem__an-text { color: var(--text); }
 .problem__an .btn { flex: none; }

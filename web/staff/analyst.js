@@ -873,6 +873,7 @@
           : x.kind === 'wsext' ? t('an.q.ctx.wsext', { ws: dShort(x.wsUntil), p: dShort(x.portalUntil) })
             : x.kind === 'tax' ? t('an.q.ctx.tax', { d: x.until ? `${dShort(x.until)}.${String(x.until).slice(0, 4)}` : '…' })
               : x.kind === 'regbook' ? t('an.q.ctx.regbook', { x: missing || '—' })
+              : x.kind === 'noplate' ? t('an.q.ctx.noplate', { d: `${dShort(x.from)}–${dShort(x.to || x.from)}` })
               : x.kind === 'repair_date' ? t('an.q.ctx.repairDate', { d: dShort(x.from) })
                 : x.kind === 'repair_late' ? t('an.q.ctx.repairLate', { d: dShort(x.until) })
                   : x.kind === 'msg' ? t('an.q.ctx.msg') : '';
@@ -928,6 +929,11 @@
         body = `<div class="an-q__row">${date(t('an.q.repairUntil'))}${b('until', `📅 ${t('an.q.repairUntil')}`, 'date', 'btn btn--small btn--primary')}${b('done', `✅ ${t('an.q.repairDone')}`)}</div>`;
       } else if (x.kind === 'tax') {
         body = `<div class="an-q__row">${date(t('an.q.taxNew'))}${b('date', `📅 ${t('an.q.taxNew')}`, 'date', 'btn btn--small btn--primary')}${b('not_yet', `⏳ ${t('an.q.notYet')}`)}</div>`;
+      } else if (x.kind === 'noplate') {
+        // Бронь без госномера: свободные на даты брони машины этой модели — кнопками, другая — по госномеру
+        const chips = (x.free?.free || []).map((p) => `<button type="button" class="btn btn--small" data-an-qans="${id}" data-act="plate" data-plate="${esc(p)}"${dis}>🚗 #${esc(p)}</button>`).join('');
+        body = `<div class="an-q__row">${chips}<input type="text" inputmode="numeric" maxlength="8" placeholder="#1234" data-an-keep="qp:${id}" value="${kept(`qp:${id}`)}" aria-label="${esc(t('ov.pickOther'))}">${b('plate', `✅ ${t('ov.pickOk')}`, 'plate', 'btn btn--small btn--primary')}</div>
+          <p class="muted jr-small">${esc(t('an.q.noPlateHint'))}</p>`;
       } else if (x.kind === 'regbook') {
         body = `<div class="an-q__row">${b('none', `🚫 ${t('an.q.noBook')}`)}</div>
           <p class="muted jr-small">${esc(t('an.q.regbookHint'))}</p>`;
@@ -1439,7 +1445,8 @@
 
     const ERR = { gone: 'an.err.gone', already_decided: 'an.err.decided', bad_threshold: 'an.err.threshold', analyst_off: 'an.err.off', not_applied: 'an.err.gone',
       questions_off: 'an.err.questionsOff', no_group: 'an.err.noGroup', empty: 'an.err.empty', bad_how: 'an.err.other',
-      not_open: 'an.err.decided', not_found: 'an.err.gone', text_required: 'an.q.needText', date_required: 'an.q.needDate', no_vehicle: 'an.st.noCar' };
+      not_open: 'an.err.decided', not_found: 'an.err.gone', text_required: 'an.q.needText', date_required: 'an.q.needDate', no_vehicle: 'an.st.noCar',
+      busy: 'ov.pickErr.busy', unknown_plate: 'ov.pickErr.unknown_plate', has_plate: 'ov.pickErr.has_plate' };
 
     /** Ответ на вопрос группы из портала */
     function answerQ(btn) {
@@ -1457,9 +1464,13 @@
         if (btn.dataset.need === 'date' && !body.date) return fail('an.q.needDate');
         if (!body.date) delete body.date;
       }
+      if (action === 'plate') {
+        body.plate = btn.dataset.plate || val('qp').replace(/\D/g, '');
+        if (!body.plate) return fail('ov.pickEmpty');
+      }
       if (action === 'drop' && !window.confirm(t('an.q.dropAsk'))) return;
       act('qans', '/analyst/question', body, (r) => (r.missing?.length ? t('an.q.still', { x: r.missing.map((k) => tOr(`an.q.miss.${k}`, k)).join(', ') })
-        : r.result === 'followup' ? t('an.q.followup') : action === 'drop' ? t('an.q.dropped') : t('an.q.saved')), () => { st.keep.delete(`qt:${id}`); st.keep.delete(`qd:${id}`); });
+        : r.result === 'followup' ? t('an.q.followup') : action === 'drop' ? t('an.q.dropped') : t('an.q.saved')), () => { st.keep.delete(`qt:${id}`); st.keep.delete(`qd:${id}`); st.keep.delete(`qp:${id}`); });
     }
     async function act(key, path, body, okText, onOk = null) {
       st.busy = key;

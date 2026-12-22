@@ -144,6 +144,7 @@ import { checkAiSchemas } from './aiCheck.js';
 import { dialogsRoute, dialogChatRoute, dialogsAnalyzeRoute } from './dialogs.js';
 import { teamRoute, teamStatusRoute, teamAiRoute, teamRulesRoute, teamJobRoute, teamJobVersionRoute, teamJobSaveRoute, teamJobProposalRoute, teamGoalsRoute, teamGoalsSaveRoute } from './team.js';
 import { logisticsRoute } from './logistics.js';
+import { noPlateRoute } from './analystQuestions.js';
 import { analystRoute, analystApplyRoute, analystUndoRoute, analystDecideRoute, analystSettingsRoute, analystRunRoute, analystOn, analystCounts, analystActionRoute, analystQuestionRoute } from './analyst.js';
 import { analystNotes } from './analystOverview.js';
 import { analystExplainRoute, analystCheckRoute } from './analystReason.js';
@@ -2057,6 +2058,8 @@ const ROUTES = {
   'POST /api/staff/analyst/undo': signedIn(analystUndoRoute),
   'POST /api/staff/analyst/decide': signedIn(analystDecideRoute),
   'POST /api/staff/analyst/question': signedIn(analystQuestionRoute),
+  // Бронь из группы без госномера: выбрать машину из «Обзора» (кто может бронировать)
+  'POST /api/staff/bookings/noplate': signedIn(noPlateRoute),
   // Вывод Аналитика по вопросу (ИИ, при сбое — по правилам) и «Проверь ещё»
   'POST /api/staff/analyst/explain': signedIn(analystExplainRoute),
   'POST /api/staff/analyst/check': signedIn(analystCheckRoute),

@@ -64,9 +64,40 @@ test('чего не хватает: выдача без залога и теле
   const data = (fields, plate = '9701') => ({ plates: plate ? [{ plate, role: 'main', model: 'Test' }] : [], fields });
   assert.deepEqual(aq.missingOf('issue', data({ to: '2026-12-20', money: [{ key: 'rent', amounts: [] }] })), ['contact', 'deposit']);
   assert.deepEqual(aq.missingOf('issue', data({ to: '2026-12-20', contact: '+66 80 000 0000', money: [{ key: 'rent' }] }), 'RENT\nno deposit'), []);
-  assert.deepEqual(aq.missingOf('booking', data({ from: '2026-12-20' }, null)), ['dates', 'contact']);
+  // Бронь — всегда на конкретную машину (решение владельца 22.12): без госномера — спросить, какая машина
+  assert.deepEqual(aq.missingOf('booking', data({ from: '2026-12-20' }, null)), ['plate', 'dates', 'contact']);
+  assert.deepEqual(aq.missingOf('booking', data({ from: '2026-12-20', to: '2026-12-24', contact: '+66 80 000 0000' })), []);
   assert.deepEqual(aq.missingOf('return', data({}, null)), ['plate']);
   assert.deepEqual(aq.missingOf('extension', data({ days: 3 })), []);
+});
+
+test('бронь «X2 …»: нужны два госномера, одного мало', () => {
+  const data = (plates, model) => ({ plates: plates.map((plate) => ({ plate, role: 'main', model: 'Test' })), fields: { from: '2026-12-20', to: '2026-12-24', contact: '+66 80 000 0000', model } });
+  assert.equal(aq.qtyOf({ model: 'X2 Honda ADV350' }), 2);
+  assert.equal(aq.qtyOf({ model: '2x Honda ADV350' }), 2);
+  assert.equal(aq.qtyOf({ model: 'Honda ADV350' }), 1);
+  assert.deepEqual(aq.missingOf('booking', data(['9701'], 'X2 Honda ADV350')), ['plate']);
+  assert.deepEqual(aq.missingOf('booking', data(['9701', '9702'], 'X2 Honda ADV350')), []);
+});
+
+test('модель из отчёта без госномера → машины парка: цвет первым, только марка — если модель одна', async () => {
+  const { unitsLike } = await import('../src/fleet.js');
+  const units = [
+    { plate: '9701', model: 'Honda ADV 350', wsName: 'HONDA ADV 350 White' },
+    { plate: '9702', model: 'Honda ADV 350', wsName: 'HONDA ADV 350 Black' },
+    { plate: '9703', model: 'Honda X-ADV 750', wsName: 'HONDA X-ADV' },
+    { plate: '9704', model: 'Haval Jolion', wsName: 'HAVAL JOLION' },
+    { plate: '9705', model: 'Harley-Davidson Sportster', wsName: 'HD' },
+    { plate: '9706', model: 'Honda PCX 160', wsName: 'PCX' }
+  ];
+  const plates = (text) => unitsLike(text, units).map((u) => u.plate);
+  assert.deepEqual(plates('Honda ADV350 (black)'), ['9702', '9701']);
+  assert.deepEqual(plates('X2 Honda ADV350'), ['9701', '9702']);
+  assert.deepEqual(plates('XADV 750'), ['9703']);
+  assert.deepEqual(plates('Haval Jolion Ultra'), ['9704']);
+  assert.deepEqual(plates('Harley'), ['9705']);
+  assert.deepEqual(plates('Honda'), []); // у марки несколько моделей — не угадываем
+  assert.deepEqual(plates('Yamaha Nmax 155'), []);
 });
 
 test('ответ своими словами: правила понимают «returned», «extended to», «issued», «cancelled», «yes» / «no»', () => {

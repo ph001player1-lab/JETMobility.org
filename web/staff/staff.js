@@ -2717,7 +2717,32 @@
     const item = p.target && tabs().some((x) => x.id === p.target.tab)
       ? `<button type="button" class="problem" data-problem="${esc(p.target.tab)}" data-q="${esc(p.target.q || '')}"${p.target.deal ? ` data-deal="${Number(p.target.deal)}"` : ''}${p.target.doc ? ` data-doc="${Number(p.target.doc)}"` : ''}${p.target.job ? ` data-job="${Number(p.target.job)}"` : ''}>${body}<span class="problem__go" aria-hidden="true">›</span></button>`
       : `<div class="problem">${body}</div>`;
-    return item + analystLine(p);
+    return item + pickLine(p) + analystLine(p);
+  }
+
+  /**
+   * Бронь из группы без госномера (решение владельца 22.12): выбрать машину — свободные на даты брони этой модели
+   * кнопками, любая другая — по госномеру. Номер дописывается в отчёт группы
+   */
+  function pickLine(p) {
+    const k = p.pick;
+    if (!k?.msg || !(can('op_booking.edit') || ['owner', 'admin'].includes(state.user?.role))) return '';
+    const id = esc(String(k.msg));
+    const chips = (k.free || []).map((plate) => `<button type="button" class="btn btn--small" data-noplate="${id}" data-plate="${esc(plate)}">🚗 #${esc(plate)}</button>`).join('');
+    return `<div class="problem__pick"><span class="problem__pick-h">${esc(t('ov.pickCar'))}:</span>${chips}
+      <span class="problem__pick-own"><input type="text" inputmode="numeric" maxlength="8" placeholder="#1234" data-noplate-in="${id}" aria-label="${esc(t('ov.pickOther'))}">
+      <button type="button" class="btn btn--small btn--primary" data-noplate="${id}">${esc(t('ov.pickOk'))}</button></span></div>`;
+  }
+  async function pickPlate(msg, plate) {
+    const value = String(plate || '').replace(/[^\d]/g, '');
+    if (!value) { window.alert(t('ov.pickEmpty')); return; }
+    try {
+      await api('/bookings/noplate', { body: { msg, plate: value } });
+    } catch (err) {
+      window.alert(t(['busy', 'unknown_plate', 'has_plate'].includes(err.code) ? `ov.pickErr.${err.code}` : 'ov.pickErr.other'));
+      return;
+    }
+    await loadData();
   }
 
   /**
@@ -4614,6 +4639,13 @@
       if (anAct) return analyst.openAction(Number(anAct.dataset.anOpenact), { title: anAct.dataset.anTitle, detail: anAct.dataset.anDetail });
       const anUndo = event.target.closest('[data-an-ovundo]');
       if (anUndo) return analystUndo(Number(anUndo.dataset.anOvundo));
+      // Бронь без госномера: выбрали машину в «Обзоре» или окне ⚠
+      const noPlate = event.target.closest('[data-noplate]');
+      if (noPlate) {
+        const msg = noPlate.dataset.noplate;
+        const own = [...document.querySelectorAll('[data-noplate-in]')].find((x) => x.dataset.noplateIn === msg && x.closest('.problem__pick') === noPlate.closest('.problem__pick'));
+        return pickPlate(msg, noPlate.dataset.plate || own?.value || '');
+      }
       const anTab = event.target.closest('[data-an-ovtab]');
       if (anTab) { document.getElementById('warn-dialog')?.close(); analyst.show(anTab.dataset.anOvtab); return setTab('analyst'); }
       // Калькулятор машины — в окне поверх любой вкладки
