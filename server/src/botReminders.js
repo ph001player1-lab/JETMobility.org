@@ -57,7 +57,8 @@ const q = {
 export function reminderSettings() {
   let saved = {};
   try { saved = JSON.parse(db.getSetting(KEY) || '{}') || {}; } catch { /* по умолчанию — выключены */ }
-  return { pickup: saved.pickup === true, return: saved.return === true, nudge: saved.nudge === true };
+  // followup — бот сам спрашивает клиента по тихой заявке (requestFollowup.js): по умолчанию включено
+  return { pickup: saved.pickup === true, return: saved.return === true, nudge: saved.nudge === true, followup: saved.followup !== false };
 }
 
 export function saveReminderSettings(input) {
@@ -65,7 +66,8 @@ export function saveReminderSettings(input) {
   const next = {
     pickup: input.pickup === undefined ? cur.pickup : Boolean(input.pickup),
     return: input.return === undefined ? cur.return : Boolean(input.return),
-    nudge: input.nudge === undefined ? cur.nudge : Boolean(input.nudge)
+    nudge: input.nudge === undefined ? cur.nudge : Boolean(input.nudge),
+    followup: input.followup === undefined ? cur.followup : Boolean(input.followup)
   };
   db.setSetting(KEY, JSON.stringify(next));
   return next;
@@ -117,7 +119,8 @@ function langOf(phone, name, chatKey = null) {
 const longDate = (iso, lang) => new Date(`${iso}T12:00:00Z`).toLocaleDateString(LOCALES[lang] || 'en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' });
 
 /** Кому бот может написать сейчас: режим «включён» — всем, «тест» — только тестовым номерам */
-function allowedPhone(phone) {
+/** Режим бота WhatsApp пускает этот номер: «включён» — всем, «тест» — только тестовым */
+export function allowedPhone(phone) {
   const { mode, testNumbers } = wabotSettings();
   const d = waNumber(phone);
   if (mode === 'off' || d.length < 8) return false;

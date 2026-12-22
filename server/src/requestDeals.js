@@ -109,6 +109,12 @@ function lightContext(now = Date.now()) {
   };
 }
 
+/** Этап и сделка заявок без снимка парка (бот по тихим заявкам, requestFollowup.js): Map id → dealOf */
+export function lightDeals(list, now = Date.now()) {
+  const ctx = lightContext(now);
+  return new Map(list.map((r) => [r.id, dealOf(r, ctx)]));
+}
+
 /* ------------------------------------ Привязанную бронь отменили или удалили */
 
 const GONE_DAYS = 60;

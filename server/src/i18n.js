@@ -504,6 +504,55 @@ const TEXTS = {
     th: 'สวัสดีค่ะ ยังต้องการเช่ารถอยู่ไหมคะ? ตอบกลับที่นี่ได้เลย แล้วเราจะดำเนินการต่อค่ะ',
     zh: '您好！您还需要租车吗？直接在这里回复，我会继续为您办理。'
   },
+  // Бот сам спрашивает по тихой заявке (requestFollowup.js): {what} — модель или «техника», {dates} — « на 25.12–22.01»
+  fu_ask: {
+    en: 'Hi! Is your rental of {what}{dates} still relevant?',
+    ru: 'Здравствуйте! Подскажите, аренда {what}{dates} ещё актуальна?',
+    th: 'สวัสดีค่ะ การเช่า {what}{dates} ยังต้องการอยู่ไหมคะ?',
+    zh: '您好！您租用{what}{dates}的需求还需要吗？'
+  },
+  fu_ask2: {
+    en: 'Hi again! Just checking: do you still need {what}{dates}? A number is enough — so we don\'t keep you waiting.',
+    ru: 'Ещё раз здравствуйте! Уточню: аренда {what}{dates} ещё нужна? Достаточно цифры — так мы не заставим вас ждать.',
+    th: 'สวัสดีอีกครั้งค่ะ ขอสอบถามว่ายังต้องการเช่า {what}{dates} อยู่ไหมคะ? ตอบเป็นตัวเลขได้เลยค่ะ',
+    zh: '再次问候！想确认一下：您还需要{what}{dates}吗？回复数字即可，这样不会让您久等。'
+  },
+  fu_dates: { en: ' for {from}–{to}', ru: ' на {from}–{to}', th: ' วันที่ {from}–{to}', zh: '（{from}–{to}）' },
+  fu_vehicle: { en: 'a vehicle', ru: 'техники', th: 'รถ', zh: '车辆' },
+  fu_opt_yes: { en: 'Yes, waiting for an answer', ru: 'Да, жду ответа', th: 'ใช่ รอคำตอบอยู่', zh: '是的，等待回复' },
+  fu_opt_direct: { en: 'I\'m talking to a manager directly', ru: 'Договариваюсь с менеджером напрямую', th: 'คุยกับเจ้าหน้าที่โดยตรงอยู่แล้ว', zh: '我在直接和客服沟通' },
+  fu_opt_choosing: { en: 'Still choosing', ru: 'Ещё выбираю', th: 'ยังเลือกอยู่', zh: '还在考虑' },
+  fu_opt_no: { en: 'No longer needed', ru: 'Уже не нужно', th: 'ไม่ต้องการแล้ว', zh: '不需要了' },
+  fu_yes_reply: {
+    en: 'Thank you! I passed it to the manager — they will reply here soon.',
+    ru: 'Спасибо! Передал менеджеру — он ответит здесь в ближайшее время.',
+    th: 'ขอบคุณค่ะ! ส่งต่อให้เจ้าหน้าที่แล้ว จะตอบกลับที่นี่เร็ว ๆ นี้ค่ะ',
+    zh: '谢谢！已转告客服，很快会在这里回复您。'
+  },
+  fu_direct_reply: {
+    en: 'Great, thank you! Then I won\'t disturb you — the manager is in touch with you.',
+    ru: 'Отлично, спасибо! Тогда не буду беспокоить — менеджер на связи с вами.',
+    th: 'ดีค่ะ ขอบคุณค่ะ! ถ้าอย่างนั้นจะไม่รบกวนนะคะ เจ้าหน้าที่ติดต่อคุณอยู่แล้วค่ะ',
+    zh: '好的，谢谢！那我就不打扰了——客服会和您保持联系。'
+  },
+  fu_choosing_reply: {
+    en: 'Of course! Tell me what matters most — budget, type or dates — and I will suggest options.',
+    ru: 'Конечно! Напишите, что важнее всего — бюджет, тип техники или даты, — и я подберу варианты.',
+    th: 'ได้เลยค่ะ! บอกได้เลยว่าอะไรสำคัญที่สุด — งบประมาณ ประเภทรถ หรือวันที่ — แล้วจะแนะนำตัวเลือกให้ค่ะ',
+    zh: '当然！告诉我您最看重什么——预算、车型还是日期——我来为您推荐。'
+  },
+  fu_no_reply: {
+    en: 'Got it, thank you for letting us know! If it\'s about the price, I can find something cheaper — just say so. And we\'re always here if you need a vehicle later.',
+    ru: 'Понятно, спасибо, что сообщили! Если дело в цене — подберу вариант дешевле, просто напишите. И мы всегда на связи, если техника понадобится позже.',
+    th: 'เข้าใจแล้วค่ะ ขอบคุณที่แจ้งนะคะ! ถ้าเป็นเรื่องราคา หาตัวเลือกที่ถูกกว่าให้ได้ค่ะ แค่บอกมา และถ้าต้องการรถในภายหลัง ติดต่อเราได้เสมอค่ะ',
+    zh: '明白了，谢谢告知！如果是价格问题，我可以帮您找更便宜的——说一声就行。以后需要用车，随时找我们。'
+  },
+  fu_took_reply: {
+    en: 'Thank you! Glad you are all set 👍',
+    ru: 'Спасибо! Рады, что всё получилось 👍',
+    th: 'ขอบคุณค่ะ! ดีใจที่เรียบร้อยแล้วค่ะ 👍',
+    zh: '谢谢！很高兴一切顺利 👍'
+  },
   // Сообщение менеджера из портала — подпись, чтобы клиент видел, что пишет человек
   manager_sign: {
     en: '👤 {name}, JET Mobility manager:',

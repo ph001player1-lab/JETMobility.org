@@ -60,9 +60,28 @@ export function pickChoice(chatKey, text) {
   return { action: String(found.id).slice(0, at), value: String(found.id).slice(at + 1) };
 }
 
+/**
+ * Варианты без ответа бота на сообщение клиента (бот пишет сам: «аренда ещё актуальна?», requestFollowup.js):
+ * запомнить номера 1…N и вернуть текст с ними — так же, как wabotUi().choices
+ */
+export function offerChoices(chatKey, lang, text, options) {
+  q.set.run(chatKey, JSON.stringify(options.map((o) => ({ id: o.id, title: o.title }))), new Date().toISOString());
+  const lines = options.map((o, i) => `${KEYCAPS[i] || `${i + 1}.`} ${o.title}`);
+  return [text, lines.join('\n'), t(lang, 'reply_number')].join('\n\n');
+}
+
 /** Забыть меню чата целиком (сотрудник начал или закончил «тест») */
 export function clearChoices(chatKey) {
   q.del.run(chatKey);
+}
+
+/** Забыть меню чата, только если оно целиком из вариантов этого действия (fu:… — вопрос «ещё актуально?») */
+export function clearChoicesOf(chatKey, action) {
+  const row = q.get.get(chatKey);
+  if (!row) return;
+  let options = null;
+  try { options = JSON.parse(row.options); } catch { /* испорчено — убираем */ }
+  if (!Array.isArray(options) || options.every((o) => String(o?.id || '').startsWith(`${action}:`))) q.del.run(chatKey);
 }
 
 /** Номера фото моделей (pick:…) больше не действуют; обычное меню не трогаем */

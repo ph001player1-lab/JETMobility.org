@@ -46,6 +46,7 @@ import { questionToOpen, botNote } from './requestMerge.js';
 import { chatLead, clientWaits, untakenNew } from './leadRoute.js';
 import { senderOf, markRequestSender, clientTestOf, sameMode, isTestRequest, isBareNumber } from './staffSender.js';
 import { enqueueReport, drainOutbox, waitsForBot, outboxSize } from './waOutbox.js';
+import { followupText } from './requestFollowup.js';
 
 export const wabotConfigured = Boolean(config.internal.secret);
 const STALE_MS = 6 * 60 * 1000;
@@ -889,6 +890,9 @@ async function handleClient(c, rawBody) {
         if (db.getSession(c.key)?.step === 'lang') db.clearSession(c.key);
       }
     }
+    // Бот спросил «аренда ещё актуальна?» (тихая заявка): «да», «нет», «уже взял» — ответ на вопрос;
+    // клиент снова написал после архива «не ответил» — заявка опять «В работе» (requestFollowup.js)
+    if (text && await followupText(chat, text)) return undefined;
     // Открытая заявка и не начат новый диалог: статус + сообщение — менеджеру.
     // «старт», «0» или ссылка с сайта ([ref:…]) — новая заявка
     const session = db.getSession(c.key);

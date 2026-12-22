@@ -199,6 +199,7 @@
           <label class="check"><input type="checkbox" name="pickup"${r.pickup ? ' checked' : ''}> ${esc(t('bt.remPickup'))}</label>
           <label class="check"><input type="checkbox" name="return"${r.return ? ' checked' : ''}> ${esc(t('bt.remReturn'))}</label>
           <label class="check"><input type="checkbox" name="nudge"${r.nudge ? ' checked' : ''}> ${esc(t('bt.remNudge'))}</label>
+          <label class="check"><input type="checkbox" name="followup"${r.followup ? ' checked' : ''}> ${esc(t('bt.remFollowup'))}</label>
           <p class="muted jr-small">🛡 ${esc(t('bt.remOnlyKnown'))}</p>
           <div class="bt-actions"><button type="submit" class="btn btn--primary btn--small">${esc(t('bt.save'))}</button>
             <button type="button" class="btn btn--small" data-bp-rem-run>${esc(t('bt.remRun'))}</button></div>
@@ -452,7 +453,7 @@
       event.preventDefault();
       const e = form.elements;
       if (form.matches('[data-bp-lead]')) saveStyle({ ai: { lead: e.lead.checked } }, 'lead');
-      else if (form.matches('[data-bp-rem]')) saveStyle({ reminders: { pickup: e.pickup.checked, return: e.return.checked, nudge: e.nudge.checked } }, 'rem');
+      else if (form.matches('[data-bp-rem]')) saveStyle({ reminders: { pickup: e.pickup.checked, return: e.return.checked, nudge: e.nudge.checked, followup: e.followup.checked } }, 'rem');
       else if (form.matches('[data-bp-sales]')) saveStyle({ sales: e.sales.value }, 'sales');
       else if (form.matches('[data-bp-style]')) saveStyle({ style: e.style.value }, 'style');
       else {

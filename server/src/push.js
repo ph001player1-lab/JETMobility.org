@@ -90,6 +90,8 @@ const TEXTS = {
     reply: '💬 Клиент ответил: {name}', client: 'клиент', on: '✅ Уведомления включены',
     silent: '⏰ Клиент ждёт: заявка №{id}', silentQ: '⏰ Клиент ждёт: вопрос №{id}', silentBody: 'Вы взяли её {age} назад и ещё не написали клиенту',
     silentBoss: '⏰ Заявка №{id}: {name} молчит', silentBossBody: 'Взял(а) {age} назад, клиенту не написал(а)', someone: 'сотрудник',
+    fuYes: '🙋 Клиент ждёт ответа: заявка №{id}', fuYesBody: 'Бот спросил «аренда ещё актуальна?» — клиент: «да, жду ответа»',
+    fuReopen: '↩️ Клиент снова написал: заявка №{id}', fuReopenBody: 'Заявка вернулась из архива в «В работе»',
     h: '{n} ч', min: '{n} мин',
     onBody: 'Сюда будут приходить новые заявки и ответы клиентов.', site: 'Сайт', agent: 'Агент', photo: '📷 фото', voice: '🎤 голосовое', file: '📎 файл'
   },
@@ -99,6 +101,8 @@ const TEXTS = {
     reply: '💬 Client replied: {name}', client: 'client', on: '✅ Notifications are on',
     silent: '⏰ Client waiting: request #{id}', silentQ: '⏰ Client waiting: question #{id}', silentBody: 'You took it {age} ago and haven\'t written to the client yet',
     silentBoss: '⏰ Request #{id}: {name} is silent', silentBossBody: 'Took it {age} ago, hasn\'t written to the client', someone: 'a staff member',
+    fuYes: '🙋 Client waiting for an answer: request #{id}', fuYesBody: 'The bot asked «is the rental still relevant?» — client: «yes, waiting for an answer»',
+    fuReopen: '↩️ Client wrote again: request #{id}', fuReopenBody: 'The request is back from the archive, «In progress»',
     h: '{n} h', min: '{n} min',
     onBody: 'New requests and client replies will come here.', site: 'Website', agent: 'Agent', photo: '📷 photo', voice: '🎤 voice message', file: '📎 file'
   },
@@ -108,6 +112,8 @@ const TEXTS = {
     reply: '💬 ลูกค้าตอบกลับ: {name}', client: 'ลูกค้า', on: '✅ เปิดการแจ้งเตือนแล้ว',
     silent: '⏰ ลูกค้ารออยู่: คำขอ #{id}', silentQ: '⏰ ลูกค้ารออยู่: คำถาม #{id}', silentBody: 'คุณรับไว้เมื่อ {age} ก่อน และยังไม่ได้ส่งข้อความถึงลูกค้า',
     silentBoss: '⏰ คำขอ #{id}: {name} ยังไม่ติดต่อลูกค้า', silentBossBody: 'รับไว้เมื่อ {age} ก่อน ยังไม่ได้ส่งข้อความถึงลูกค้า', someone: 'พนักงาน',
+    fuYes: '🙋 ลูกค้ารอคำตอบ: คำขอ #{id}', fuYesBody: 'บอทถามว่า «ยังต้องการเช่าอยู่ไหม?» — ลูกค้าตอบ «ใช่ รอคำตอบอยู่»',
+    fuReopen: '↩️ ลูกค้าเขียนมาอีกครั้ง: คำขอ #{id}', fuReopenBody: 'คำขอกลับจากที่เก็บถาวรเป็น «กำลังดำเนินการ»',
     h: '{n} ชม.', min: '{n} นาที',
     onBody: 'คำขอใหม่และคำตอบจากลูกค้าจะมาที่นี่', site: 'เว็บไซต์', agent: 'ตัวแทน', photo: '📷 รูปภาพ', voice: '🎤 ข้อความเสียง', file: '📎 ไฟล์'
   }
@@ -529,6 +535,16 @@ export async function pushHandover(request, { to, from, by, byName, comment }) {
     tasks.push(sendTo(from, (lang) => ({ ...requestPayload(request, lang), title: T(lang, 'handedAway', { id: request.id, name: request.taken_by_name || '' }), tag: `rqh${request.id}` })));
   }
   await Promise.all(tasks);
+}
+
+/**
+ * Бот спросил клиента по тихой заявке (requestFollowup.js): «да, жду ответа» (kind 'yes') или клиент
+ * снова написал после архива ('reopen') — ведущему на все его устройства
+ */
+export async function pushFollowup(email, request, kind) {
+  if (!email) return 0;
+  const key = kind === 'reopen' ? 'fuReopen' : 'fuYes';
+  return sendTo(email, (lang) => ({ ...requestPayload(request, lang), title: T(lang, key, { id: request.id }), body: T(lang, `${key}Body`), tag: `rqf${request.id}` }));
 }
 
 /** Для сводки «⚠ Новые ошибки отдела» (problemPush.js): почты с подписками, сотрудник по почте, отправка */

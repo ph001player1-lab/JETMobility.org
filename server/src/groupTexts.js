@@ -13,6 +13,9 @@ import { config } from './config.js';
 const TEXTS = {
   ru: {
     'card.title': '🆕 <b>Заявка #{id}</b>',
+    'fu.yes': '🙋 Клиент по заявке #{id} ответил боту: «да, жду ответа». Заявку ещё никто не взял',
+    'fu.took': '❓ Клиент по заявке #{id} пишет, что уже взял технику: «{text}». В портале брони или аренды не нашёл — где оформили?',
+    'fu.reopen': '↩️ Клиент по заявке #{id} снова написал — заявка вернулась из архива',
     'card.question': '💬 <b>Вопрос #{id}</b> — клиент просит связаться',
     'card.staffSender': '👷 <b>Пишет сотрудник</b>{note} — не клиент',
     'card.agentSender': '🤝 <b>Пишет агент</b>{note}',
@@ -295,6 +298,9 @@ const TEXTS = {
   },
   en: {
     'card.title': '🆕 <b>Request #{id}</b>',
+    'fu.yes': '🙋 Client of request #{id} replied to the bot: «yes, waiting for an answer». Nobody has taken it yet',
+    'fu.took': '❓ Client of request #{id} says they already got a vehicle: «{text}». No booking or rental found in the portal — where was it made?',
+    'fu.reopen': '↩️ Client of request #{id} wrote again — the request is back from the archive',
     'card.question': '💬 <b>Question #{id}</b> — a client asks to be contacted',
     'card.staffSender': '👷 <b>Staff member writing</b>{note} — not a client',
     'card.agentSender': '🤝 <b>Agent writing</b>{note}',

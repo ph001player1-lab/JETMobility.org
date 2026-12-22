@@ -41,6 +41,7 @@ import { draftCodeIn, draftByCode, claimDraft } from './siteDrafts.js';
 import { g } from './groupTexts.js';
 import { markStage } from './dialogs.js';
 import { markRequestSender, isTestStart, isTestStop, isBareNumber, startClientTest, stopClientTest, TEST_HOURS } from './staffSender.js';
+import { followupChoice, followupText } from './requestFollowup.js';
 
 // В списке WhatsApp максимум 10 строк: 9 моделей + «Помогите выбрать»
 const MAX_MODEL_OPTIONS = 9;
@@ -969,6 +970,8 @@ export async function handleClientText(chat, text, contact = null) {
   try { rememberChatRef(chat.key, text); } catch (err) { console.error('Chat ref failed:', err.message); }
   // Бот спросил «Передать менеджеру?»: «да» — заявка; другое — разговор идёт дальше (botHandoff.js)
   if (await pendingReply(chat, text)) return undefined;
+  // Telegram: ответ текстом на «аренда ещё актуальна?» (WhatsApp разбирает это раньше, в wabot.js)
+  if (chat.channel === 'telegram' && await followupText(chat, text)) return undefined;
   // Бронь с сайта: «Код заявки: JM-…» в WhatsApp или «/start bk_…» в Telegram — заявка из черновика (siteDrafts.js)
   const siteCode = draftCodeIn(text);
   if (siteCode && await bookFromSite(chat, siteCode)) return undefined;
@@ -1880,6 +1883,8 @@ async function chooseModel(chat, lang, value) {
 export async function handleClientChoice(chat, action, value) {
   noteBotChat(chat);
   if (action === 'lang') return chooseLanguage(chat, value);
+  // Ответ на вопрос бота по тихой заявке «аренда ещё актуальна?» (requestFollowup.js)
+  if (action === 'fu') return followupChoice(chat, value);
 
   const lang = chatLanguage(chat);
   if (!lang) return askLanguage(chat);
