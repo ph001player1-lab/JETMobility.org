@@ -58,8 +58,11 @@ test('окно агента: плитки, идущая сделка с коми
   const fin = await payouts.agentMoneyView(finance, sourceId);
   assert.equal(fin.canPay, true);
   assert.equal(fin.canDelete, false);
+  assert.equal(v.tiles.expectedLeft, 1300);
   const sum = await payouts.agentMoneySummary([{ id: sourceId, kind: 'agent' }]);
   assert.equal(sum[sourceId].expected, 1300);
+  assert.equal(sum[sourceId].expectedLeft, 1300);
+  assert.equal(sum[sourceId].paid, 0);
   assert.deepEqual(sum[sourceId].plates, ['7201']);
 });
 
@@ -94,9 +97,13 @@ test('наличные владельца: аванс по сделке, рас�
   const x = portalExpensesBetween(Date.now() - 2 * 86400000, Date.now() + 2 * 86400000).find((r) => r.category === 'agents' && r.thb === 1000);
   assert.equal(x.ownerMoney, true);
   assert.equal(cashFlow(today(), today()).owner, 1000);
-  // В списке источников «ожидается» — как плитка в окне агента: вся комиссия идущих сделок
+  // В списке источников: выплачено 1000 (аванс), «ещё ожидается» — комиссия минус аванс, как плитка в окне
   const sum = await payouts.agentMoneySummary([{ id: sourceId, kind: 'agent' }]);
   assert.equal(sum[sourceId].expected, 1300);
+  assert.equal(sum[sourceId].expectedLeft, 300);
+  assert.equal(sum[sourceId].paid, 1000);
+  assert.equal(sum[sourceId].advance, 1000);
+  assert.equal(v.tiles.expectedLeft, 300);
 });
 
 test('открытый запрос агента закрывается выплатой по сделке', async () => {

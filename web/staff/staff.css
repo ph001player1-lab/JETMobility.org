@@ -1436,6 +1436,7 @@ button.fin-cl__v:disabled { cursor: default; }
 .mk-popen { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--warn) 14%, var(--surface)); font-size: 14px; }
 .mk-pdeals, .mk-ppays { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .mk-pdeals { max-height: 520px; overflow: auto; overscroll-behavior: contain; }
+.mk-tmoney .mk-nowrap { white-space: nowrap; }
 /* Открыта форма «💸 Выплатить» — список не обрезает её кнопки */
 .mk-pdeals:has(.mk-pdeal.is-open) { max-height: none; overflow: visible; }
 .mk-pdeal { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); min-width: 0; }

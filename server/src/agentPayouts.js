@@ -414,7 +414,7 @@ export async function agentMoneyView(staff, sourceId) {
     : new Set();
   return {
     source: { id: s.id, name: s.name, kind: s.kind, percent: s.costType === 'commission' ? Number(s.costValue) || 0 : 0, payoutTo: s.payoutTo || '' },
-    tiles: { expected: pic.expected, accrued: b.accrued, paid: b.paid, due: pic.accruedDue, debt: pic.debt, advanceOut: b.advanceOut },
+    tiles: { expected: pic.expected, expectedLeft: expectedLeftOf(pic), accrued: b.accrued, paid: b.paid, due: pic.accruedDue, debt: pic.debt, advanceOut: b.advanceOut },
     deals,
     payouts: b.payouts.slice(0, 100).map((p) => ({
       id: p.id, date: p.paid_on, amount: round(p.amount), note: p.note || '', by: p.by_name || p.by_email || '', advance: Boolean(p.advance), key: p.advance_key || null,
@@ -429,6 +429,9 @@ export async function agentMoneyView(staff, sourceId) {
 }
 
 /** Коротко для списка источников: к выплате, ожидается, долг (по каждому источнику-агенту) */
+/** «Ещё ожидается»: комиссия идущих броней и аренд минус уже выплаченные по ним авансы */
+const expectedLeftOf = (pic) => round(pic.items.reduce((sum, x) => sum + Math.max(0, x.commission - (x.advancePaid || 0)), 0));
+
 export async function agentMoneySummary(sources) {
   const out = {};
   const agents = sources.filter((s) => s.kind === 'agent');
@@ -441,7 +444,8 @@ export async function agentMoneySummary(sources) {
       const expected = expectedOf(s, rentals);
       const pic = payoutPicture(s, expected, true);
       out[s.id] = {
-        due: pic.accruedDue, expected: pic.expected, debt: pic.debt,
+        due: pic.accruedDue, expected: pic.expected, expectedLeft: expectedLeftOf(pic), debt: pic.debt,
+        paid: pic.paid, advance: pic.advanceOut,
         phones: agentsOfSource(s.id).filter((a) => a.workStatus !== 'fired').map((a) => a.whatsapp).filter(Boolean),
         plates: [...new Set([...pic.items.flatMap((x) => x.plates), ...balanceOf(s.id).accruals.flatMap((a) => platesOf(a.plates))])].slice(0, 60),
         requests: [...new Set([...pic.items.map((x) => x.requestId), ...balanceOf(s.id).accruals.map((a) => a.request_id)].filter(Boolean))].slice(0, 60)

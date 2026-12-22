@@ -3377,6 +3377,12 @@ window.STAFF_TR.en = {
   "Период:": "Period:",
   "Тест": "Test",
   /* Маркетинг: деньги агента по сделкам */
+  "ещё ожидается": "still expected",
+  "Ещё ожидается": "Still expected",
+  "из них аванс": "incl. advance",
+  "Комиссия по броням и арендам, которые ещё идут, минус уже выплаченные авансы": "Commission on bookings and rentals still running, minus advances already paid",
+  "Деньги агента — за всё время, а не за выбранный период": "Agent money is for all time, not for the selected period",
+  "У агентов: выплачено, к выплате и ещё ожидается — за всё время, а не за выбранный период. «Ещё ожидается» — комиссия по броням и арендам, которые ещё идут, минус уже выплаченные авансы.": "For agents, paid, to pay and still expected are for all time, not for the selected period. «Still expected» is the commission on bookings and rentals still running, minus advances already paid.",
   "Аванс по": "Advance for",
   "Агент запросил выплату": "The agent requested a payout",
   "Больше, чем осталось выплатить по этой сделке.": "More than is left to pay for this deal.",

@@ -66,7 +66,7 @@
   function create(ctx) {
     const { api, esc } = ctx;
     const st = {
-      period: 'month', data: null, failed: null, view: 'map', selected: 'hq', sort: { k: 'revenue', dir: -1 }, custom: false, editing: null, placing: null, msg: null,
+      period: 'month', data: null, failed: null, view: 'table', selected: 'hq', sort: { k: 'revenue', dir: -1 }, custom: false, editing: null, placing: null, msg: null,
       sky: 'auto', hover: null, delAsk: false, wabot: null, qr: null, q: ''
     };
     const canEdit = () => Boolean(st.data?.canEdit);
@@ -1610,10 +1610,16 @@
         const d = String(p).replace(/\D/g, '');
         return link ? `<a class="link mk-phone" href="https://wa.me/${d}" target="_blank" rel="noopener">📱 +${esc(d)}</a>` : `<span class="mk-phone">📱 +${esc(d)}</span>`;
       }).join(' ');
+      // Деньги агента — за всё время: выплачено (из них аванс) · к выплате · ещё ожидается · долг
       const moneyLine = (s) => {
         const x = am(s);
-        if (!x || !(x.due || x.expected || x.debt)) return '';
-        return `<span class="mk-tsub mk-tmoney">💰 ${trRu('к выплате')} <b>${baht(x.due)}</b> · ${trRu('ожидается')} ${baht(x.expected)}${x.debt ? ` · <span class="mk-bad">${trRu('долг')} ${baht(x.debt)}</span>` : ''}</span>`;
+        const left = x?.expectedLeft ?? x?.expected ?? 0;
+        if (!x || !(x.paid || x.due || left || x.debt)) return '';
+        const adv = x.advance > 0 ? (x.advance >= x.paid ? ` (${trRu('аванс')})` : ` (${trRu('из них аванс')} ${baht(x.advance)})`) : '';
+        const parts = [`💰 ${trRu('выплачено')} ${baht(x.paid)}${adv}`, `${trRu('к выплате')} <b>${baht(x.due)}</b>`, `${trRu('ещё ожидается')} ${baht(left)}`];
+        if (x.debt) parts.push(`<span class="mk-bad">⚠ ${trRu('долг')} ${baht(x.debt)}</span>`);
+        // Каждая часть переносится целиком, не посреди слов
+        return `<span class="mk-tsub mk-tmoney" title="${trRu('Деньги агента — за всё время, а не за выбранный период')}">${parts.map((x2) => `<span class="mk-nowrap">${x2}</span>`).join(' · ')}</span>`;
       };
       const name = (s, link) => `${esc(s.name)}${s.active ? '' : (' <span class="mk-dim">' + trRu('(скрыт)') + '</span>')}${s.contact ? `<span class="mk-tsub">${esc(s.contact)}</span>` : ''}${am(s)?.phones?.length ? `<span class="mk-tsub">${phoneOf(s, link)}</span>` : ''}${moneyLine(s)}`;
       // Поиск: имя, контакт, код ссылки, телефон агента, госномер и № заявки его сделок
@@ -1634,6 +1640,7 @@
         <label class="mk-tsort">${trRu('Сортировать:')} <select data-mk-sortsel>${COLS.map(([key, label]) => `<option value="${key}"${k === key ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
         <ul class="mk-tcards">${cards}<li><div class="mk-tcard mk-tcard--total"><span class="mk-tcard__name">${trRu('Всего')}</span><span class="mk-tcard__grid">${cells(t, { kind: 'site' })}</span></div></li></ul>
         ${counterNote()}
+        ${rows.some((s) => am(s)) ? `<p class="mk-tip">💰 ${trRu('У агентов: выплачено, к выплате и ещё ожидается — за всё время, а не за выбранный период. «Ещё ожидается» — комиссия по броням и арендам, которые ещё идут, минус уже выплаченные авансы.')}</p>` : ''}
         <p class="mk-tip">${trRu('Нажмите строку — откроются заявки источника за период, их брони и аренды. Номер брони или аренды открывает карточку.')}</p>`;
     }
 
@@ -1841,6 +1848,9 @@
       x.due = m.tiles.due;
       x.debt = m.tiles.debt;
       x.expected = m.tiles.expected;
+      x.expectedLeft = m.tiles.expectedLeft;
+      x.paid = m.tiles.paid;
+      x.advance = m.tiles.advanceOut;
     }
 
     /** Можно ли перерисовать вкладку при фоновом обновлении портала (не во время правки) */

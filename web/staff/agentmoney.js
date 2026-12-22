@@ -115,7 +115,7 @@
       const m = st.money;
       if (!m) return `<p class="mk-tip">${trRu('Загружаем…')}</p>`;
       const t = m.tiles;
-      const tiles = [[trRu('Ожидается'), t.expected, trRu('Брони и аренды, которые ещё идут')], [trRu('Начислено'), t.accrued, trRu('Закончившиеся аренды, всего')],
+      const tiles = [[trRu('Ещё ожидается'), t.expectedLeft ?? t.expected, trRu('Комиссия по броням и арендам, которые ещё идут, минус уже выплаченные авансы')], [trRu('Начислено'), t.accrued, trRu('Закончившиеся аренды, всего')],
         [trRu('Выплачено'), t.paid, trRu('Всё, что выплатили, с авансами')], [trRu('К выплате'), t.due, trRu('Начислено минус выплаченное')], [trRu('Долг'), t.debt, trRu('Выплатили авансом больше, чем начислилось')]];
       const people = m.agents.length ? `<p class="mk-agents">${m.agents.map((a) => `<span>${esc(a.name)} ${waLink(a.whatsapp) || `<span class="mk-dim">${trRu('телефон не указан в «Доступах»')}</span>`}</span>`).join('')}</p>` : '';
       const deals = m.deals.map((x) => `<li class="mk-pdeal${st.pay === x.key ? ' is-open' : ''}">
