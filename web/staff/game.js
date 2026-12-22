@@ -5497,7 +5497,16 @@ function dial(pct, label, sub, color = '#ff8547') {
     <path d="M6 32 A24 24 0 0 1 ${x.toFixed(1)} ${y.toFixed(1)}" fill="none" stroke="${color}" stroke-width="5" stroke-linecap="round"/><line x1="30" y1="32" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#f4efe4" stroke-width="1.5"/></svg>
     <span><b>${esc(String(pct === null || pct === undefined ? '—' : `${pct}%`))}</b><small>${esc(label)}</small>${sub ? `<small>${esc(sub)}</small>` : ''}</span></div>`;
 }
-const num = (label, value, sub, cls = '') => `<div class="gm-g"><small>${esc(label)}</small><b class="${cls}">${esc(value)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div>`;
+const num = (label, value, sub, cls = '', title = '') => `<div class="gm-g"${title ? ` title="${esc(title)}"` : ''}><small>${esc(label)}</small><b class="${cls}">${esc(value)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div>`;
+/** «Прибыль за месяц»: второй строкой выручка, при наведении — выручка − расходы = прибыль */
+function profitMonthHtml(g) {
+  const parts = [];
+  if (g.rev !== undefined && g.rev !== null) parts.push(`${trRu('выручка')} ${money(g.rev)}`);
+  if (g.today !== undefined) parts.push(`${trRu('сегодня')} ${signedMoney(g.today)}`);
+  const title = g.rev !== undefined && g.rev !== null && g.exp !== undefined && g.exp !== null
+    ? `${trRu('Выручка')} ${money(g.rev)} − ${trRu('расходы')} ${money(g.exp)} = ${trRu('прибыль')} ${money(g.v)}` : '';
+  return num(trRu('Прибыль за месяц'), signedMoney(g.v), parts.join(' · '), g.v < 0 ? 'gm-neg' : 'gm-pos', title);
+}
 const moneyOr = (v) => (v === null || v === undefined ? '—' : money(v));
 function gaugeHtml(g) {
   switch (g.k) {
@@ -5507,7 +5516,7 @@ function gaugeHtml(g) {
     case 'route': return dial(g.of ? Math.round((g.v / g.of) * 100) : 0, trRu('выдачи и возвраты'), `${g.v} ${trRu('из')} ${g.of}`, '#17a2a2');
     case 'conv': return dial(g.v, trRu('из заявки в бронь'), '', '#ff8547');
     case 'revenueToday': return num(trRu('Выручка сегодня'), money(g.v));
-    case 'profitMonth': return num(trRu('Прибыль за месяц'), signedMoney(g.v), g.today !== undefined ? `${trRu('сегодня')} ${signedMoney(g.today)}` : '', g.v < 0 ? 'gm-neg' : 'gm-pos');
+    case 'profitMonth': return profitMonthHtml(g);
     case 'profitToday': return num(trRu('Прибыль сегодня'), signedMoney(g.v), '', g.v < 0 ? 'gm-neg' : 'gm-pos');
     case 'safeOp': return num(trRu('Сейф 1 · касса'), money(g.v));
     case 'safeDep': return num(trRu('Сейф 2 · залоги'), money(g.v));

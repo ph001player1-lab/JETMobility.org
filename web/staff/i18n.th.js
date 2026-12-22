@@ -3422,6 +3422,8 @@ window.STAFF_I18N.th = {
   "mv.cmp.approved": "ตามที่อนุมัติ",
   "mv.st.bonus": "โบนัสในช่วงนี้",
   "mv.st.revenue": "ของรายได้ {sum}",
+  "mv.st.profitPct": "{pct}% ของกำไร",
+  "mv.money": "รายได้ {rev} − ค่าใช้จ่าย {exp} = กำไร {profit} (ตรงกับในการเงินและในเกม)",
   "mv.st.burned": "ถูกตัด (ข้อผิดพลาด เงื่อนไข)",
   "mv.st.penalties": "ค่าปรับ",
   "mv.st.salary": "เงินเดือนในช่วงนี้",

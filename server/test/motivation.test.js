@@ -89,6 +89,13 @@ test('ставки: нерабочее окно, продажа ведущему
   assert.equal(sum(J, 'walkIn'), 30, '1.5 % от 2 000');
 });
 
+test('выручка − расходы = прибыль, как в «Финансах»; доли премий от выручки и от прибыли', async () => {
+  const r = await calc();
+  assert.equal(r.profit, r.revenue - r.expenses);
+  assert.equal(r.totals.pctOfRevenue, r.revenue ? Math.round((r.totals.bonus / r.revenue) * 1000) / 10 : null);
+  assert.equal(r.totals.pctOfProfit, r.profit > 0 ? Math.round((r.totals.bonus / r.profit) * 1000) / 10 : null);
+});
+
 test('недели: ошибка продаж сжигает неделю участника, «не взяли» и «не ответили» — штраф', async () => {
   const r = await calc();
   const N = person(r, alpha), J = person(r, beta);

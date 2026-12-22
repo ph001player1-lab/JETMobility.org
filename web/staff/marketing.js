@@ -572,7 +572,7 @@
       for (const x of list) { r -= x.month.leads; if (r <= 0) { s = x; break; } }
       const m = s.metrics.leads ? s.metrics : { leads: 1, answered: 1, paid: 0 };
       const share = botShare(s) ?? 0;
-      const waitP = ((m.leads - m.answered) / m.leads) * (1 - share * 0.85);
+      const waitP = ((m.waiting ?? (m.leads - m.answered)) / m.leads) * (1 - share * 0.85);
       const paidP = m.leads ? m.paid / m.leads : 0;
       const x = Math.random();
       const outcome = x < waitP ? 'wait' : x < waitP + paidP ? 'paid' : 'lost';
@@ -986,7 +986,7 @@
       const tiles = [
         ['visits', trRu('Посетители'), num(t.visits), `${trRu('люди на сайтах')} ${num(t.visitors || 0)}${peopleFrom()} · ${trRu('по ссылкам')} ${num(t.refVisits || 0)}`, ''],
         ['leads', trRu('Заявки'), num(t.leads), un ? `${trRu('ещё')} ${num(un)} ${trRu('без метки')}` : trRu('все с меткой источника'), ''],
-        ['answered', trRu('Ответили'), pct(t.answered, t.leads), `${trRu('ждут:')} ${num(t.leads - t.answered)}`, ''],
+        ['answered', trRu('Ответили'), pct(t.answered, t.leads), `${trRu('ждут:')} ${num(t.waiting ?? (t.leads - t.answered))}${t.lost ? ` · ${trRu('потеряли:')} ${num(t.lost)}` : ''}`, ''],
         ['paid', trRu('Продажи'), num(t.paid), `${pct(t.paid, t.leads)} ${trRu('заявок')}`, 'good'],
         ['revenue', trRu('Выручка'), short(t.revenue) + ' ฿', trRu('аренды этих клиентов'), 'coin'],
         ['cost', trRu('Расходы'), short(t.cost) + ' ฿', trRu('бюджеты и комиссии'), ''],
@@ -1065,14 +1065,18 @@
         </div>`;
     }
 
+    /** «#43» — карточка заявки в «Заявках», 💬 — переписка в портале */
+    const reqNo = (id) => `<span class="mk-reqno"><button type="button" class="mk-reqbtn" data-mk-req="${id}" title="${trRu('Открыть карточку заявки')}">#${id}</button>${ctx.canChats?.() ? `<button type="button" class="mk-reqbtn" data-mk-chat="${id}" title="${trRu('Открыть переписку')}" aria-label="${trRu('Открыть переписку')}">💬</button>` : ''}</span>`;
+    const reqActs = (id) => `<div class="mk-sreq__acts"><button type="button" class="btn btn--small btn--ghost" data-mk-req="${id}">📋 ${trRu('Карточка')}</button>${ctx.canChats?.() ? `<button type="button" class="btn btn--small btn--ghost" data-mk-chat="${id}">💬 ${trRu('Переписка')}</button>` : ''}</div>`;
+    const stateCls = (r) => (r.state === 'lost' ? ' mk-bad' : r.state === 'waiting' ? ' mk-warn' : '');
     function requestRows(rows) {
       return rows.map((r) => ({
         pick: r.sourceId,
-        c: [when(r.at), esc(r.client), esc(chName(r.channel)), esc(r.source), r.question ? `❓ ${esc(trRu('вопрос'))}` : esc(r.model || '—'), esc(r.status), minText(r.answerMin),
+        c: [reqNo(r.id), when(r.at), esc(r.client), esc(chName(r.channel)), esc(r.source), r.question ? `❓ ${esc(trRu('вопрос'))}` : esc(r.model || '—'), `<span class="${stateCls(r).trim()}">${esc(trRu(r.status))}</span>`, minText(r.answerMin),
           r.booked ? trRu('да') : '—', r.paid ? trRu('да') : '—', r.revenue ? baht(r.revenue) : '—']
       }));
     }
-    const REQ_COLS = [trRu('Когда'), trRu('Клиент'), trRu('Канал'), trRu('Источник'), trRu('Модель'), trRu('Статус'), trRu('Ответили через'), trRu('Бронь'), trRu('Оплата'), trRu('Выручка')];
+    const REQ_COLS = ['№', trRu('Когда'), trRu('Клиент'), trRu('Канал'), trRu('Источник'), trRu('Модель'), trRu('Статус'), trRu('Ответили через'), trRu('Бронь'), trRu('Оплата'), trRu('Выручка')];
 
     function detailRequests(d, metric) {
       const list = activeSources();
@@ -1085,23 +1089,25 @@
         if (un.leads) rows.push({ c: [('<span class="mk-dim">' + trRu('Без источника') + '</span>'), num(un.leads), '', '', '', ''] });
         return `${sec(trRu('По источникам'), grid([trRu('Источник'), trRu('Заявки'), trRu('Ответили'), trRu('Бронь'), trRu('Оплачено'), trRu('Конверсия')], rows,
             { foot: [trRu('Всего с источником'), num(t.leads), num(t.answered), num(t.booked), num(t.paid), pct(t.paid, t.leads)], empty: trRu('Заявок за этот период нет.') }))}
-          ${sec(`${trRu('Все заявки за')} ${periodText()}`, grid(REQ_COLS, requestRows(d.rows), { left: 6, empty: trRu('Заявок нет.') }), trRu('Включая заявки без источника. Нажмите строку — откроется источник на карте.'))}${cut}`;
+          ${sec(`${trRu('Все заявки за')} ${periodText()}`, grid(REQ_COLS, requestRows(d.rows), { left: 7, empty: trRu('Заявок нет.') }), trRu('Включая заявки без источника. Номер заявки открывает её карточку, 💬 — переписку, строка — окно источника.'))}${cut}`;
       }
       if (metric === 'answered') {
         const speed = new Map(d.speed.map((x) => [x.source, x]));
         const rows = list.filter((s) => s.metrics.leads).sort((a, b) => (b.metrics.leads - b.metrics.answered) - (a.metrics.leads - a.metrics.answered))
-          .map((s) => ({ pick: s.id, c: [esc(s.name), num(s.metrics.leads), num(s.metrics.answered), num(s.metrics.leads - s.metrics.answered), pct(s.metrics.answered, s.metrics.leads), minText(speed.get(s.name)?.avgMin)] }));
-        const waiting = d.rows.filter((r) => r.answerMin === null);
-        return `${sec(trRu('По источникам'), grid([trRu('Источник'), trRu('Заявки'), trRu('Ответили'), trRu('Ждут'), trRu('Доля ответов'), trRu('Среднее время ответа')], rows,
-            { foot: [trRu('Всего'), num(t.leads), num(t.answered), num(t.leads - t.answered), pct(t.answered, t.leads), ''], empty: trRu('Заявок за этот период нет.') }))}
-          ${sec(trRu('Ждут ответа'), grid(REQ_COLS, requestRows(waiting), { left: 6, empty: trRu('Все заявки разобраны.') }))}
-          ${sec(`${trRu('Все заявки за')} ${periodText()}`, grid(REQ_COLS, requestRows(d.rows), { left: 6, empty: trRu('Заявок нет.') }), trRu('«Ответили через» — от заявки до «Взять в работу» в портале или боте.'))}${cut}`;
+          .map((s) => ({ pick: s.id, c: [esc(s.name), num(s.metrics.leads), num(s.metrics.answered), num(s.metrics.waiting || 0), num(s.metrics.lost || 0), pct(s.metrics.answered, s.metrics.leads), minText(speed.get(s.name)?.avgMin)] }));
+        const waiting = d.rows.filter((r) => r.state === 'waiting');
+        const lost = d.rows.filter((r) => r.state === 'lost');
+        return `${sec(trRu('По источникам'), grid([trRu('Источник'), trRu('Заявки'), trRu('Ответили'), trRu('Ждут'), trRu('Потеряли'), trRu('Доля ответов'), trRu('Среднее время ответа')], rows,
+            { foot: [trRu('Всего'), num(t.leads), num(t.answered), num(t.waiting || 0), num(t.lost || 0), pct(t.answered, t.leads), ''], empty: trRu('Заявок за этот период нет.') }))}
+          ${sec(trRu('Ждут ответа'), grid(REQ_COLS, requestRows(waiting), { left: 7, empty: trRu('Все заявки разобраны.') }))}
+          ${lost.length ? sec(trRu('Потеряли без ответа'), grid(REQ_COLS, requestRows(lost), { left: 7 }), trRu('Заявку никто не взял, и она ушла в архив: даты прошли, клиента упустили.')) : ''}
+          ${sec(`${trRu('Все заявки за')} ${periodText()}`, grid(REQ_COLS, requestRows(d.rows), { left: 7, empty: trRu('Заявок нет.') }), trRu('«Ответили через» — от заявки до «Взять в работу» в портале или боте.'))}${cut}`;
       }
       const rows = list.filter((s) => s.metrics.paid).sort((a, b) => b.metrics.paid - a.metrics.paid)
         .map((s) => ({ pick: s.id, c: [esc(s.name), num(s.metrics.paid), num(s.metrics.leads), pct(s.metrics.paid, s.metrics.leads), baht(s.metrics.revenue), baht(s.metrics.revenue / s.metrics.paid)] }));
       return `${sec(trRu('По источникам'), grid([trRu('Источник'), trRu('Оплачено'), trRu('Из заявок'), trRu('Конверсия'), trRu('Выручка'), trRu('Средний чек')], rows,
           { foot: [trRu('Всего'), num(t.paid), num(t.leads), pct(t.paid, t.leads), baht(t.revenue), t.paid ? baht(t.revenue / t.paid) : '—'], empty: trRu('Продаж за этот период нет.') }))}
-        ${sec(trRu('Оплаченные заявки'), grid(REQ_COLS, requestRows(d.rows), { left: 6, empty: trRu('Продаж нет.') }), trRu('Продажа — клиент из заявки оплатил аренду (по CRM, за 60 дней после заявки).'))}${cut}`;
+        ${sec(trRu('Оплаченные заявки'), grid(REQ_COLS, requestRows(d.rows), { left: 7, empty: trRu('Продаж нет.') }), trRu('Продажа — клиент из заявки оплатил аренду (по CRM, за 60 дней после заявки).'))}${cut}`;
     }
 
     function detailMoney(metric) {
@@ -1209,13 +1215,14 @@
       if (d.metric === 'wabot') body = wabotHtml();
       else if (d.failed) body = `<p class="md-status is-error">${esc(d.failed)}</p>`;
       else if (d.metric === 'source') body = d.data ? detailSource(d.data) : ('<p class="mk-tip">' + trRu('Загружаем…') + '</p>');
+      else if (d.metric === 'reqs') body = d.data ? detailReqs(d) : ('<p class="mk-tip">' + trRu('Загружаем…') + '</p>');
       else if (FROM_SERVER.includes(d.metric) && !d.data) body = ('<p class="mk-tip">' + trRu('Загружаем…') + '</p>');
       else if (d.metric === 'visits') body = detailVisits(d.data);
       else if (d.metric === 'kokon') body = detailKokon();
       else if (FROM_SERVER.includes(d.metric)) body = detailRequests(d.data, d.metric);
       else body = detailMoney(d.metric);
       return `<div class="sheet__body mk-detail">
-        <div class="sheet__head"><div><div class="muted">${trRu('Маркетинг')}${d.metric === 'wabot' ? '' : ` · ${esc(periodText())}`}</div><h2>${esc(d.metric === 'source' ? (byId(d.id)?.name || '') : METRICS[d.metric])}</h2></div>
+        <div class="sheet__head"><div><div class="muted">${trRu('Маркетинг')}${d.metric === 'wabot' ? '' : ` · ${esc(periodText())}`}</div><h2>${esc(d.metric === 'source' ? (byId(d.id)?.name || '') : d.metric === 'reqs' ? d.title : METRICS[d.metric])}</h2></div>
           <button type="button" class="icon-btn icon-btn--plain" data-mk-close aria-label="${trRu('Закрыть')}">×</button></div>
         ${body}</div>`;
     }
@@ -1244,6 +1251,37 @@
     function closeDetail() {
       st.detail = null;
       refreshDetail();
+    }
+
+    /* ------------------------------ Окно со списком заявок (из «Заданий») */
+
+    const reqDates = (r) => (r.from ? ` · ${dayText(r.from)}${r.to ? `–${dayText(r.to)}` : ''}` : '');
+    /**
+     * filter: { state: 'waiting' | 'lost', ids } — заявки без ответа; { sourceId: null } — без источника.
+     * Строки — из подробностей «Ответили» за выбранный период
+     */
+    async function openReqs(title, filter, note = '') {
+      st.detail = { metric: 'reqs', title, filter, note, period: st.period, data: null, failed: null };
+      refreshDetail();
+      try {
+        const data = await api(`/marketing/details?metric=answered&period=${encodeURIComponent(st.period)}`);
+        if (st.detail?.metric === 'reqs' && st.detail.title === title) { st.detail.data = data; refreshDetail(); }
+      } catch {
+        if (st.detail?.metric === 'reqs' && st.detail.title === title) { st.detail.failed = trRu('Не удалось загрузить подробности. Попробуйте ещё раз.'); refreshDetail(); }
+      }
+    }
+    function detailReqs(d) {
+      const f = d.filter || {};
+      const ids = f.ids ? new Set(f.ids) : null;
+      const rows = d.data.rows.filter((r) => (ids ? ids.has(r.id) : true) && (f.state ? r.state === f.state : true) && ('sourceId' in f ? r.sourceId === f.sourceId : true));
+      const items = rows.map((r) => `<li class="mk-sreq">
+          <div class="mk-sreq__head"><button type="button" class="mk-reqbtn mk-reqbtn--big" data-mk-req="${r.id}" title="${trRu('Открыть карточку заявки')}">#${r.id}</button><span class="mk-dim">${when(r.at)}</span><span>${esc(chName(r.channel))}</span><span class="mk-sreq__st${stateCls(r)}">${esc(trRu(r.status))}</span></div>
+          <div class="mk-sreq__who">${esc(r.client)} · ${r.question ? `❓ ${esc(trRu('вопрос'))}` : esc(r.model || '—')}${reqDates(r)} · <span class="mk-dim">${esc(r.source)}</span></div>
+          ${reqActs(r.id)}
+        </li>`).join('');
+      return `${d.note ? `<p class="mk-tip">${esc(d.note)}</p>` : ''}
+        ${items ? `<ul class="mk-sreqs">${items}</ul>` : `<p class="mk-tip">${trRu('Таких заявок за этот период нет.')}</p>`}
+        <p class="mk-tip">${trRu('«📋 Карточка» откроет заявку в «Заявках», «💬 Переписка» — переписку с клиентом в портале.')}</p>`;
     }
 
     /* ------------------------------------- Окно источника (строка таблицы) */
@@ -1285,9 +1323,10 @@
       const rows = d.rows.map((r) => {
         const out = [...r.rentals.map((x) => dealBtn('rent', x)), ...r.bookings.map((x) => dealBtn('booking', x))];
         return `<li class="mk-sreq">
-          <div class="mk-sreq__head"><b>#${r.id}</b><span class="mk-dim">${when(r.at)}</span><span>${esc(chName(r.channel))}</span><span class="mk-sreq__st">${esc(r.status)}</span></div>
-          <div class="mk-sreq__who">${esc(r.client)} · ${r.question ? `❓ ${esc(trRu('вопрос'))}` : esc(r.model || '—')}${r.answerMin !== null ? ` · <span class="mk-dim">${trRu('ответили через')} ${minText(r.answerMin)}</span>` : ''}</div>
+          <div class="mk-sreq__head"><button type="button" class="mk-reqbtn mk-reqbtn--big" data-mk-req="${r.id}" title="${trRu('Открыть карточку заявки')}">#${r.id}</button><span class="mk-dim">${when(r.at)}</span><span>${esc(chName(r.channel))}</span><span class="mk-sreq__st${stateCls(r)}">${esc(trRu(r.status))}</span></div>
+          <div class="mk-sreq__who">${esc(r.client)} · ${r.question ? `❓ ${esc(trRu('вопрос'))}` : esc(r.model || '—')}${reqDates(r)}${r.answerMin !== null ? ` · <span class="mk-dim">${trRu('ответили через')} ${minText(r.answerMin)}</span>` : ''}</div>
           <div class="mk-sreq__deals">${out.length ? out.join('') : `<span class="mk-dim">${trRu('Ни брони, ни аренды')}</span>`}</div>
+          ${reqActs(r.id)}
         </li>`;
       }).join('');
       return `<div class="mk-stiles">${tiles.map(([l, v]) => `<div class="mk-stile"><span>${l}</span><b>${esc(v)}</b></div>`).join('')}</div>
@@ -1303,8 +1342,9 @@
     function funnel(m) {
       const base = Math.max(1, m.leads);
       const rows = [[trRu('Заявки'), m.leads, ''], [trRu('Ответили'), m.answered, ''], [trRu('Бронь'), m.booked, ''], [trRu('Оплачено'), m.paid, 'paid']];
-      const wait = m.leads - m.answered;
+      const wait = m.waiting ?? (m.leads - m.answered);
       if (wait > 0) rows.push([trRu('Ждут ответа'), wait, 'wait']);
+      if (m.lost > 0) rows.push([trRu('Потеряли без ответа'), m.lost, 'wait']);
       return `<div class="mk-funnel">${rows.map(([l, v, cls]) => `<div class="mk-step${cls ? ` mk-step--${cls}` : ''}"><span>${l}</span><div class="mk-bar"><span style="width:${Math.round((v / base) * 100)}%"></span></div><b>${num(v)}</b></div>`).join('')}</div>`;
     }
     function moneyBlock(m, costLabel) {
@@ -1531,27 +1571,44 @@
       if (reduce) draw();
     }
 
+    /**
+     * «Задания»: что сделать. Заявки без ответа — номерами (нажатием — список с карточкой и перепиской),
+     * строки про источник открывают его окно, «Без заявок» — каждое имя отдельно
+     */
+    const reqIds = (arr) => `${arr.slice(0, 5).map((x) => `#${x.id}`).join(', ')}${arr.length > 5 ? ` +${arr.length - 5}` : ''}`;
+    const reqSources = (arr) => [...new Set(arr.map((x) => (x.sourceId ? byId(x.sourceId)?.name : trRu('без источника'))).filter(Boolean))].join(', ');
+    function openQuestReqs(kind) {
+      const q = st.data?.queue || { waiting: [], lost: [] };
+      if (kind === 'waiting') openReqs(trRu('Ждут ответа'), { state: 'waiting', ids: q.waiting.map((x) => x.id) }, trRu('Заявки, которые ещё никто не взял. Ответьте клиенту в переписке — заявка станет вашей.'));
+      else if (kind === 'lost') openReqs(trRu('Потеряли без ответа'), { state: 'lost', ids: q.lost.map((x) => x.id) }, trRu('Заявку никто не взял, и она ушла в архив: даты прошли, клиента упустили. Посмотрите переписку — можно ещё написать клиенту, если он писал сам.'));
+      else if (kind === 'unattributed') openReqs(trRu('Заявки без источника'), { sourceId: null }, trRu('Клиент пришёл без кода ссылки. Раздайте ссылки с кодом — тогда будет видно, откуда клиенты.'));
+    }
     function quests() {
       const list = [];
-      const un = st.data.unattributed?.leads || 0;
-      if (un) list.push(['warn', 'hq', `${num(un)} ${trRu('заявок без источника. Раздайте ссылки с кодом — тогда будет видно, откуда клиенты.')}`]);
+      const q = st.data.queue || { waiting: [], lost: [] };
       const rows = sources().filter((s) => s.active);
-      const unplaced = rows.filter((s) => !posOf(s));
-      if (unplaced.length) list.push(['warn', unplaced[0].id, `${trRu('Не на карте:')} ${unplaced.map((s) => s.name).join(', ')}.`]);
       const bots = st.data.settings.bots;
-      const waiting = rows.filter((s) => s.metrics.leads - s.metrics.answered > 0).sort((a, b) => (b.metrics.leads - b.metrics.answered) - (a.metrics.leads - a.metrics.answered))[0];
-      if (waiting) {
-        const missing = waiting.channels.filter((c) => c !== 'site' && !bots[c]).map((c) => CH[c]);
-        list.push(['bad', waiting.id, `${waiting.name}: ${num(waiting.metrics.leads - waiting.metrics.answered)} ${trRu('заявок ждут ответа')}${missing.length ? `. ${trRu('Подключите ИИ-бота в')} ${missing.join(', ')}` : ''}.`]);
+      if (q.waiting.length) {
+        // Источник, где больше всего ждут: подсказать подключить ИИ-бота в его каналах
+        const top = rows.filter((s) => s.metrics.waiting > 0).sort((a, b) => b.metrics.waiting - a.metrics.waiting)[0];
+        const missing = top ? top.channels.filter((c) => c !== 'site' && !bots[c]).map((c) => CH[c]) : [];
+        list.push({ sev: 'bad', attr: 'data-mk-reqs="waiting"', text: `${trRu('Ждут ответа:')} ${num(q.waiting.length)} — ${reqIds(q.waiting)} (${reqSources(q.waiting)})${missing.length ? `. ${trRu('Подключите ИИ-бота в')} ${missing.join(', ')}` : ''}.` });
       }
+      if (q.lost.length) list.push({ sev: 'bad', attr: 'data-mk-reqs="lost"', text: `${trRu('Потеряли без ответа:')} ${num(q.lost.length)} — ${reqIds(q.lost)} (${reqSources(q.lost)}). ${trRu('Заявку никто не взял, и она ушла в архив.')}` });
+      const un = st.data.unattributed?.leads || 0;
+      if (un) list.push({ sev: 'warn', attr: 'data-mk-reqs="unattributed"', text: `${num(un)} ${trRu('заявок без источника. Раздайте ссылки с кодом — тогда будет видно, откуда клиенты.')}` });
+      const unplaced = rows.filter((s) => !posOf(s));
+      if (unplaced.length) list.push({ sev: 'warn', attr: `data-mk-pick="${unplaced[0].id}" data-mk-tomap`, text: `${trRu('Не на карте:')} ${unplaced.map((s) => s.name).join(', ')}.` });
       const best = rows.filter((s) => s.metrics.leads >= 3).sort((a, b) => b.metrics.paid / b.metrics.leads - a.metrics.paid / a.metrics.leads)[0];
-      if (best && best.metrics.paid) list.push(['good', best.id, `${best.name} — ${trRu('лучшая конверсия:')} ${pct(best.metrics.paid, best.metrics.leads)} ${trRu('заявок оплачены.')}`]);
+      if (best && best.metrics.paid) list.push({ sev: 'good', attr: `data-mk-src="${best.id}"`, text: `${best.name} — ${trRu('лучшая конверсия:')} ${pct(best.metrics.paid, best.metrics.leads)} ${trRu('заявок оплачены.')}` });
       const costly = rows.filter((s) => s.metrics.cost && s.metrics.paid).sort((a, b) => b.metrics.cost / b.metrics.paid - a.metrics.cost / a.metrics.paid)[0];
-      if (costly) list.push(['warn', costly.id, `${costly.name}: ${trRu('одна продажа стоит')} ${baht(costly.metrics.cost / costly.metrics.paid)}, ${trRu('окупаемость')} ${roiText(roiOf(costly.metrics))}.`]);
+      if (costly) list.push({ sev: 'warn', attr: `data-mk-src="${costly.id}"`, text: `${costly.name}: ${trRu('одна продажа стоит')} ${baht(costly.metrics.cost / costly.metrics.paid)}, ${trRu('окупаемость')} ${roiText(roiOf(costly.metrics))}.` });
       const idle = rows.filter((s) => posOf(s) && !s.month.leads);
-      if (idle.length && rows.some((s) => s.month.leads)) list.push(['warn', idle[0].id, `${trRu('Без заявок в этом месяце:')} ${idle.map((s) => s.name).join(', ')}.`]);
-      if (!rows.some((s) => s.month.leads)) list.push(['warn', 'hq', trRu('Заявок с меткой пока нет. Раздайте ссылки: откройте источник — внизу его ссылки на сайт и ботов.')]);
-      return list.slice(0, 5).map(([sev, id, text]) => `<li><button type="button" data-mk-pick="${id}"><span class="mk-sev mk-sev--${sev}"></span><span>${esc(text)}</span></button></li>`).join('');
+      if (idle.length && rows.some((s) => s.month.leads)) list.push({ sev: 'warn', idle });
+      if (!rows.some((s) => s.month.leads)) list.push({ sev: 'warn', attr: 'data-mk-pick="hq"', text: trRu('Заявок с меткой пока нет. Раздайте ссылки: откройте источник — внизу его ссылки на сайт и ботов.') });
+      return list.slice(0, 6).map((x) => (x.idle
+        ? `<li><div class="mk-quest"><span class="mk-sev mk-sev--${x.sev}"></span><span>${trRu('Без заявок в этом месяце:')} ${x.idle.map((s) => `<button type="button" class="mk-qlink" data-mk-src="${s.id}">${esc(s.name)}</button>`).join(', ')}.</span></div></li>`
+        : `<li><button type="button" ${x.attr}><span class="mk-sev mk-sev--${x.sev}"></span><span>${esc(x.text)}</span></button></li>`)).join('');
     }
     function leaders() {
       return sources().filter((s) => s.active).sort((a, b) => b.metrics.revenue - a.metrics.revenue || b.metrics.leads - a.metrics.leads).map((s, i) => {
@@ -1589,6 +1646,9 @@
       if (k === 'conv') return pct(m.paid, m.leads);
       if (k === 'revenue' || k === 'cost') return baht(m[k]);
       if (k === 'roi') return roiText(roiOf(m));
+      if (k === 'answered' && (m.waiting || m.lost)) {
+        return `${num(m.answered)}${m.waiting ? `<span class="mk-csub mk-warn">${trRu('ждут')} ${num(m.waiting)}</span>` : ''}${m.lost ? `<span class="mk-csub mk-bad">${trRu('потеряли')} ${num(m.lost)}</span>` : ''}`;
+      }
       return num(m[k]);
     }
     function counterNote() {
@@ -1718,6 +1778,13 @@
       if (sortBtn) { const k = sortBtn.dataset.mkSort; st.sort = { k, dir: st.sort.k === k ? -st.sort.dir : -1 }; ctx.rerender(); return true; }
       const deal = el.closest('[data-mk-deal]');
       if (deal) { ctx.openDeal?.(Number(deal.dataset.mkDeal)); return true; }
+      // Номер заявки — её карточка в «Заявках»; 💬 — переписка поверх «Маркетинга»
+      const reqBtn = el.closest('[data-mk-req]');
+      if (reqBtn) { closeDetail(); ctx.openRequest?.(Number(reqBtn.dataset.mkReq)); return true; }
+      const chatBtn = el.closest('[data-mk-chat]');
+      if (chatBtn) { ctx.openChat?.(Number(chatBtn.dataset.mkChat)); return true; }
+      const reqs = el.closest('[data-mk-reqs]');
+      if (reqs) { openQuestReqs(reqs.dataset.mkReqs); return true; }
       const srcRow = el.closest('[data-mk-src]');
       if (srcRow) { openSource(Number(srcRow.dataset.mkSrc)); return true; }
       const v = el.closest('[data-mk-view]');
@@ -1727,6 +1794,8 @@
       const pick = el.closest('[data-mk-pick]');
       if (pick && dlg) closeDetail();
       if (pick) {
+        // В таблице источник открывается своим окном; на карту — только офис и «Не на карте»
+        if (st.view !== 'map' && pick.dataset.mkPick !== 'hq' && !pick.hasAttribute('data-mk-tomap')) { openSource(Number(pick.dataset.mkPick)); return true; }
         if (st.view !== 'map') { st.view = 'map'; st.selected = pick.dataset.mkPick === 'hq' ? 'hq' : Number(pick.dataset.mkPick); ctx.rerender(); return true; }
         select(pick.dataset.mkPick === 'hq' ? 'hq' : Number(pick.dataset.mkPick));
         document.querySelector('.mk-map')?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'nearest' });

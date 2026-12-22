@@ -1633,7 +1633,7 @@
    * быстро, после входа в портал, когда страница свободна, браузер заранее скачивает игру и 3D-графику
    * (кроме режима экономии трафика и выбранной 2D-графики). Сама игра при этом не запускается.
    */
-  const GAME_FILES = { game: 'game.js?v=63', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
+  const GAME_FILES = { game: 'game.js?v=64', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
   window.STAFF_GAME_FILES = GAME_FILES;
   let gamePreloaded = false;
   function preloadGame() {
@@ -1983,6 +1983,15 @@
     api, esc, can,
     openCabinet: (id) => openCabinet(id),
     openDeal: (id) => deals.open(Number(id)),
+    // Номер заявки — её карточка в «Заявках»; заявки ещё нет в списке (пришла только что) — список освежается и карточка открывается
+    openRequest: (id) => {
+      setTab('requests');
+      if (reqcrm.has(id)) { reqcrm.openCard(id); return; }
+      reqcrm.setSearch(`#${id}`); render();
+      state.openRequestId = Number(id); loadData();
+    },
+    openChat: (id) => bots.openChat({ request: Number(id) }),
+    canChats: () => can('bots.view'),
     rerender: () => { if (state.tab === 'marketing') { $('#view').innerHTML = marketing.render(); marketing.mount(); } }
   });
 

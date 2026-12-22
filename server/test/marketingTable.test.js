@@ -133,3 +133,40 @@ test('карточка сделки по машине и дню: аренда н
   assert.equal(cardFor('rent', ['7415'], [dayIso(-25), dayIso(-20)])?.id, c.id);
   assert.equal(cardFor('rent', ['7415'], [null, 'bad']), null);
 });
+
+test('заявки без ответа: «ждут» и «потеряли» (ушла в архив) раздельно, номера — для «Заданий»', async () => {
+  const s2 = m.saveSource({ name: 'Test Lost Desk', kind: 'site', code: 'testlost' });
+  const waiting = db.createRequest({ channel: 'whatsapp', clientName: 'Test Waiting Client', model: 'Test Waiter', sourceRef: 'testlost', dateFrom: '2027-02-01', dateTo: '2027-02-05' });
+  const lost = db.createRequest({ channel: 'whatsapp', clientName: 'Test Lost Client', model: 'Test Loser', sourceRef: 'testlost' });
+  db.raw.prepare('UPDATE requests SET archived_at = ? WHERE id = ?').run(new Date().toISOString(), lost.id);
+
+  assert.equal(m.answerState({ status: 'taken', archived_at: null }), 'answered');
+  assert.equal(m.answerState({ status: 'taken', archived_at: '2026-12-01' }), 'answered');
+  assert.equal(m.answerState({ status: 'new', archived_at: null }), 'waiting');
+  assert.equal(m.answerState({ status: 'new', archived_at: '2026-12-01' }), 'lost');
+
+  const report = await m.marketingReport('month');
+  const row = report.sources.find((s) => s.id === s2);
+  assert.equal(row.metrics.leads, 2);
+  assert.equal(row.metrics.answered, 0);
+  assert.equal(row.metrics.waiting, 1);
+  assert.equal(row.metrics.lost, 1);
+  assert.ok(report.queue.waiting.some((x) => x.id === waiting.id && x.sourceId === s2));
+  assert.ok(report.queue.lost.some((x) => x.id === lost.id && x.sourceId === s2));
+  assert.ok(!report.queue.waiting.some((x) => x.id === lost.id), 'ушедшая в архив не «ждёт»');
+  assert.ok(report.totals.waiting >= 1 && report.totals.lost >= 1);
+
+  const d = await m.marketingDetails('answered', 'month');
+  const w = d.rows.find((r) => r.id === waiting.id);
+  const l = d.rows.find((r) => r.id === lost.id);
+  assert.equal(w.state, 'waiting');
+  assert.equal(w.from, '2027-02-01');
+  assert.equal(w.to, '2027-02-05');
+  assert.equal(l.state, 'lost');
+  assert.match(l.status, /архив/);
+
+  const win = await m.marketingSource(s2, 'month');
+  assert.equal(win.total.waiting, 1);
+  assert.equal(win.total.lost, 1);
+  assert.equal(win.rows.find((r) => r.id === lost.id).state, 'lost');
+});

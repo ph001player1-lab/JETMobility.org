@@ -82,7 +82,7 @@ const q = {
   visits: db.raw.prepare('SELECT code, SUM(n) n FROM marketing_visits WHERE day >= ? AND day <= ? GROUP BY code'),
   pageViews: db.raw.prepare("SELECT day, host, SUM(requests - bot_requests) n FROM web_traffic WHERE category = 'pages' AND day >= ? AND day <= ? GROUP BY day, host"),
   visitsByDay: db.raw.prepare('SELECT day, code, n FROM marketing_visits WHERE day >= ? AND day <= ?'),
-  requestsFull: db.raw.prepare(`SELECT id, created_at, taken_at, channel, status, client_name, model, source_ref, site_host, heard_from, kind, client_chat_id
+  requestsFull: db.raw.prepare(`SELECT id, created_at, taken_at, channel, status, client_name, model, source_ref, site_host, heard_from, kind, client_chat_id, archived_at, date_from, date_to
     FROM requests WHERE created_at >= ? AND created_at <= ? AND (kind IS NULL OR kind != 'question' OR source_ref IS NOT NULL) AND merged_into IS NULL AND (sender IS NULL OR sender != 'staff') ORDER BY id DESC`),
   manual: db.raw.prepare('SELECT * FROM marketing_manual WHERE month = ?'),
   setManual: db.raw.prepare(`INSERT INTO marketing_manual (source_id, month, leads, paid, revenue) VALUES (?, ?, ?, ?, ?)
@@ -98,7 +98,7 @@ const q = {
   dialogsSince: db.raw.prepare('SELECT MIN(at) d FROM chat_refs'),
   // Вопросы («Связаться с менеджером») — не заявки: в статистику не идут. Кроме вопроса с меткой
   // источника (реклама, ссылка агента), если у того же клиента нет заявки, — leadRows()
-  requests: db.raw.prepare(`SELECT id, created_at, channel, status, source_ref, site_host, heard_from, kind, client_chat_id FROM requests
+  requests: db.raw.prepare(`SELECT id, created_at, channel, status, source_ref, site_host, heard_from, kind, client_chat_id, archived_at FROM requests
     WHERE created_at >= ? AND (kind IS NULL OR kind != 'question' OR source_ref IS NOT NULL) AND merged_into IS NULL AND (sender IS NULL OR sender != 'staff') ORDER BY id`)
 };
 
@@ -620,7 +620,13 @@ function countersSince() {
 /** Домен сайта, как его пишет статистика (siteStats.js): без «www.» */
 const siteHost = (host) => String(host || '').toLowerCase().replace(/^www\./, '');
 
-const zero = () => ({ visits: 0, refVisits: 0, views: 0, visitors: 0, dialogs: 0, leads: 0, answered: 0, booked: 0, paid: 0, revenue: 0, rent: 0, cost: 0 });
+const zero = () => ({ visits: 0, refVisits: 0, views: 0, visitors: 0, dialogs: 0, leads: 0, answered: 0, waiting: 0, lost: 0, booked: 0, paid: 0, revenue: 0, rent: 0, cost: 0 });
+
+/**
+ * Без ответа: заявку никто не взял. «Ждёт ответа» — ещё в работе; «потеряли» — так и ушла
+ * в архив без ответа (даты прошли, клиента упустили)
+ */
+export const answerState = (r) => (r.status !== 'new' ? 'answered' : r.archived_at ? 'lost' : 'waiting');
 
 /**
  * Просмотры сайтов по дням: подробная статистика (только открытые страницы, без
@@ -685,10 +691,14 @@ export async function marketingReport(period = 'month', now = Date.now()) {
     period: zero(), today: { leads: 0 }, month: { leads: 0, revenue: 0, paid: 0 }, week: { leads: 0, answered: 0 }, sales90: 0
   }]));
   const unattributed = { leads: 0, answers: {} };
+  // Заявки без ответа за период — номерами, для «Заданий» (нажатием — карточка или переписка)
+  const queue = { waiting: [], lost: [] };
   for (const r of requests) {
     const at = Date.parse(r.created_at);
     const s = attribute(r, byCode, byHost);
     const o = outcomes.get(r.id) || { booked: false, paid: false, revenue: 0 };
+    const state = answerState(r);
+    if (state !== 'answered' && at >= range.from && at <= range.to) queue[state].push({ id: r.id, sourceId: s ? s.id : null });
     if (!s) {
       if (at >= range.from && at <= range.to) {
         unattributed.leads++;
@@ -701,7 +711,8 @@ export async function marketingReport(period = 'month', now = Date.now()) {
     const x = m.get(s.id);
     if (at >= range.from && at <= range.to) {
       x.period.leads++;
-      if (r.status !== 'new') x.period.answered++;
+      if (state === 'answered') x.period.answered++;
+      else x.period[state]++;
       if (o.booked) x.period.booked++;
       if (o.paid) x.period.paid++;
       x.period.revenue += o.revenue;
@@ -769,6 +780,8 @@ export async function marketingReport(period = 'month', now = Date.now()) {
     range: { from: new Date(range.from).toISOString(), to: new Date(range.to).toISOString(), days: range.days, fromDay: range.fromDay, toDay: range.toDay, month: range.month },
     counters: countersSince(),
     sources: out, totals, unattributed, settings, kinds: KINDS, grid: GRID, hq: HQ, month: monthOf(now),
+    // Свежие сверху; не больше 50 номеров каждого вида
+    queue: { waiting: queue.waiting.reverse().slice(0, 50), lost: queue.lost.reverse().slice(0, 50) },
     // С какого дня сайты считают людей (до этого — только просмотры страниц)
     peopleSince: Object.fromEntries(people.since),
     kokon: kokonBlock(range, out)
@@ -811,6 +824,7 @@ function kokonBlock(range, out) {
 /* ------------------------------------------------- Подробности по блокам */
 
 const STATUS = { new: 'ждёт ответа', taken: 'взята в работу', declined: 'отклонена' };
+const statusText = (r) => (answerState(r) === 'lost' ? 'без ответа, ушла в архив' : STATUS[r.status] || r.status);
 
 /**
  * Подробности для верхних блоков вкладки: visits — переходы и сайты;
@@ -859,7 +873,7 @@ export async function marketingDetails(metric, period = 'month', now = Date.now(
     return {
       id: r.id, at: r.created_at, client: r.client_name || '—', channel: r.channel, model: r.model || null, question: r.kind === 'question',
       source: s ? s.name : r.heard_from ? `без источника: ${r.heard_from}` : 'без источника',
-      sourceId: s ? s.id : null, status: STATUS[r.status] || r.status,
+      sourceId: s ? s.id : null, status: statusText(r), state: answerState(r), from: r.date_from || null, to: r.date_to || null,
       answerMin: r.taken_at ? Math.max(0, Math.round((Date.parse(r.taken_at) - Date.parse(r.created_at)) / 60000)) : null,
       booked: o.booked, paid: o.paid, revenue: Math.round(o.revenue)
     };
@@ -910,7 +924,7 @@ export async function marketingSource(id, period = 'month', now = Date.now()) {
       return c ? { id: c.id, num: c.num } : null;
     } catch { return null; }
   };
-  const total = { leads: 0, answered: 0, booked: 0, paid: 0, bookings: 0, rentals: 0, revenue: 0, rent: 0 };
+  const total = { leads: 0, answered: 0, waiting: 0, lost: 0, booked: 0, paid: 0, bookings: 0, rentals: 0, revenue: 0, rent: 0 };
   // Сделка считается один раз: у нескольких заявок одного клиента (повторные отчёты) одна и та же
   // бронь или аренда — показываем её у самой ранней заявки
   const dealKey = (kind, x) => (x.deal ? `${kind}:${x.deal.id}` : `${kind}:${x.plate || '?'}|${x.from || ''}`);
@@ -938,7 +952,7 @@ export async function marketingSource(id, period = 'month', now = Date.now()) {
     // Отметка агента без машины и дат — бронь есть, но показать нечего
     const markedOnly = x.booked && !x.bookings.length && !x.rentals.length;
     total.leads++;
-    if (r.status !== 'new') total.answered++;
+    total[answerState(r)]++;
     if (books.length || rents.length || markedOnly) total.booked++;
     if (rents.length) total.paid++;
     total.bookings += books.length;
@@ -946,7 +960,7 @@ export async function marketingSource(id, period = 'month', now = Date.now()) {
     for (const rt of rents) { total.revenue += rt.sum || 0; total.rent += rt.rent || 0; }
     return {
       id: r.id, at: r.created_at, client: r.client_name || '—', channel: r.channel, model: r.model || null, question: r.kind === 'question',
-      status: STATUS[r.status] || r.status,
+      status: statusText(r), state: answerState(r), from: r.date_from || null, to: r.date_to || null,
       answerMin: r.taken_at ? Math.max(0, Math.round((Date.parse(r.taken_at) - Date.parse(r.created_at)) / 60000)) : null,
       bookings: books, rentals: rents
     };

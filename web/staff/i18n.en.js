@@ -3522,6 +3522,8 @@ window.STAFF_I18N.en = {
   "mv.cmp.approved": "by the approved",
   "mv.st.bonus": "bonuses for the period",
   "mv.st.revenue": "of revenue {sum}",
+  "mv.st.profitPct": "{pct}% of profit",
+  "mv.money": "Revenue {rev} − expenses {exp} = profit {profit} (same as in Finance and the Game)",
   "mv.st.burned": "burned (errors, conditions)",
   "mv.st.penalties": "penalties",
   "mv.st.salary": "salaries for the period",

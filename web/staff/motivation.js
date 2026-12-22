@@ -125,11 +125,12 @@
         const cmp = d.compare ? `<li><b>${esc(thb(d.compare.totals.bonus))}</b><span>⚖ ${esc(t(`mv.cmp.${d.compare.which}`))}</span></li>` : '';
         body = `<ul class="tm-stats mv-stats">
             <li><b>${esc(thb(tt.bonus))}</b><span>💰 ${esc(t('mv.st.bonus'))}</span></li>
-            <li><b>${tt.pctOfRevenue === null ? '—' : `${esc(num(tt.pctOfRevenue, 1))}%`}</b><span>📊 ${esc(t('mv.st.revenue', { sum: thb(d.revenue) }))}</span></li>
+            <li><b>${tt.pctOfRevenue === null ? '—' : `${esc(num(tt.pctOfRevenue, 1))}%`}</b><span>📊 ${esc(t('mv.st.revenue', { sum: thb(d.revenue) }))}${tt.pctOfProfit == null ? '' : ` · ${esc(t('mv.st.profitPct', { pct: num(tt.pctOfProfit, 1) }))}`}</span></li>
             <li><b>${esc(thb(tt.burned))}</b><span>🔥 ${esc(t('mv.st.burned'))}</span></li>
             <li><b>${esc(thb(tt.penalties))}</b><span>⚠ ${esc(t('mv.st.penalties'))}</span></li>
             <li><b>${esc(thb(tt.salary))}</b><span>👛 ${esc(t('mv.st.salary'))}</span></li>${cmp}
           </ul>
+          ${d.profit == null ? '' : `<p class="mv-money">${esc(t('mv.money', { rev: thb(d.revenue), exp: thb(d.expenses), profit: thb(d.profit) }))}</p>`}
           ${d.since && d.since > d.from ? `<p class="muted jr-small">⏪ ${esc(t('mv.beforeNote', { day: dayLabel(d.since) }))}</p>` : ''}
           ${(d.notes || []).map((n) => `<p class="muted jr-small">ℹ ${esc(t(`mv.note.${n.code}`, { day: dayLabel(n.day) }))}</p>`).join('')}
           ${renderPlan(d.plan)}`;

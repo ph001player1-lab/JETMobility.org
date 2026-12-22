@@ -1422,6 +1422,20 @@ button.fin-cl__v:disabled { cursor: default; }
 .mk-sreq__st { margin-left: auto; font-size: 12px; color: var(--muted); }
 .mk-sreq__who { font-size: 14px; overflow-wrap: anywhere; }
 .mk-sreq__deals { display: flex; flex-wrap: wrap; gap: 6px; }
+.mk-sreq__acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.mk-sreq__st.mk-warn, .mk-sreq__st.mk-bad { font-weight: 600; }
+.mk-sreq__st.mk-warn { color: var(--warn); } .mk-sreq__st.mk-bad { color: var(--rent); }
+/* Номер заявки и 💬 в таблицах «Маркетинга»: карточка и переписка */
+.mk-reqno { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
+.mk-reqbtn { padding: 2px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--accent, inherit); font: inherit; font-weight: 600; cursor: pointer; }
+.mk-reqbtn:hover { background: var(--surface-2); }
+.mk-reqbtn--big { font-size: 14px; }
+.mk-csub { display: block; font-size: 11px; line-height: 1.2; white-space: nowrap; }
+/* «Без заявок в этом месяце»: каждое имя — своё окно */
+.mk-quest { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); }
+.mk-quests .mk-qlink { display: inline; width: auto; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-decoration-color: var(--muted); text-underline-offset: 2px; cursor: pointer; }
+.mk-quests .mk-qlink:hover { color: var(--accent, inherit); }
+.mk-quest > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .mk-deal { display: inline-flex; align-items: center; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2); font: inherit; font-size: 13px; font-weight: 600; color: var(--text); cursor: pointer; text-align: left; }
 .mk-deal--rent { border-color: color-mix(in srgb, var(--rent) 45%, var(--line)); }
 .mk-deal--booking { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
@@ -4921,6 +4935,8 @@ button.unc-item:hover { border-color: var(--brand); }
 .mv-state { margin: 0; padding: 8px 12px; border-radius: 12px; background: var(--free-bg); font-weight: 600; font-size: 14px; }
 .mv-state--draft { background: var(--surface-2); }
 .mv-stats { margin-top: 0; }
+/* Выручка − расходы = прибыль (как в «Финансах» и в Игре) */
+.mv-money { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
 .mv-plan { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .mv-plan li { display: grid; gap: 4px; }
 .mv-plan__top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-size: 14px; }

@@ -417,7 +417,8 @@ async function bossDesk(staff, ctx) {
       { k: 'occupancy', v: cars.length ? Math.round((rent / cars.length) * 100) : 0, n: rent, of: cars.length },
       ...(money ? [
         { k: 'revenueToday', v: round(money.profit?.today?.revenue) },
-        { k: 'profitMonth', v: round(money.profit?.total?.profit), today: round(money.profit?.today?.profit) }
+        // Прибыль = выручка − расходы за месяц (как в «Финансах»); выручка — второй строкой плитки
+        { k: 'profitMonth', v: round(money.profit?.total?.profit), today: round(money.profit?.today?.profit), rev: round(money.profit?.total?.revenue), exp: round(money.profit?.total?.expenses) }
       ] : []),
       lampsOf(problems, cars)
     ]
@@ -506,7 +507,7 @@ async function financeDesk(staff, ctx) {
       { k: 'safeOp', v: round(money.cashToday) },
       { k: 'safeDep', v: round(money.depositsHeld) },
       { k: 'profitToday', v: round(money.profit?.today?.profit) },
-      { k: 'profitMonth', v: round(money.profit?.total?.profit) }
+      { k: 'profitMonth', v: round(money.profit?.total?.profit), rev: round(money.profit?.total?.revenue), exp: round(money.profit?.total?.expenses) }
     ] : []
   };
 }

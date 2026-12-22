@@ -3523,6 +3523,8 @@ window.STAFF_I18N.ru = {
   "mv.cmp.approved": "по утверждённой",
   "mv.st.bonus": "премии за период",
   "mv.st.revenue": "от выручки {sum}",
+  "mv.st.profitPct": "{pct}% от прибыли",
+  "mv.money": "Выручка {rev} − расходы {exp} = прибыль {profit} (как в «Финансах» и в Игре)",
   "mv.st.burned": "сгорело (ошибки, условия)",
   "mv.st.penalties": "штрафы",
   "mv.st.salary": "оклады за период",
