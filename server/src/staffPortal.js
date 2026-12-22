@@ -102,7 +102,7 @@ import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, d
 import { directAll } from './requestDirect.js';
 import { botsOverview, botsChats, botsChat, botsChatSend, botsChatDelete, botsChatHold, botsSettings, botsRemindersRun, botsPhoto, botsFile, botsChatCatalog, botsGuard, botsGuardDecide, botsConsultant } from './botsPortal.js';
 import { chatForRequest, needsReply } from './botChats.js';
-import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm, requestCancelKeep } from './requestDeals.js';
+import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm, otherRequestsMap } from './requestDeals.js';
 import { requestLinksRoute, requestLinkSave } from './requestLinks.js';
 import { mergeCandidates, mergeRequests, MergeError } from './requestMerge.js';
 import { draftsByRequest } from './siteDrafts.js';
@@ -948,7 +948,10 @@ async function requests(req, res) {
   const directs = directAll();
   // Бронь с сайта по коду (JM-XXXXX): код и что клиент выбрал — личного в черновике нет
   const sites = draftsByRequest();
-  const rows = db.listRecentRequests(100).map((r) => { const chat = chatForRequest(r); return {
+  const recent = db.listRecentRequests(100);
+  // Другие открытые заявки на ту же модель и даты — подсказка «есть ещё заявка №N (ведёт X)»; машину держит только бронь
+  const others = otherRequestsMap(recent);
+  const rows = recent.map((r) => { const chat = chatForRequest(r); return {
     id: r.id,
     createdAt: r.created_at,
     channel: r.channel,
@@ -1002,6 +1005,7 @@ async function requests(req, res) {
     ad: chat ? adOfChat(chat.chat_key) : null,
     // Срочность: 🆘 действующая аренда, 🔥 готов к брони, 💸 торг, ❓ вопрос
     priority: r.priority || null,
+    others: others.get(r.id) || null,
     // Этап сделки (новая → в работе → бронь → подтверждена → в аренде → завершена / отказ) и что по ней сделано
     ...withDeal(r, ctx, staff)
   }; });
@@ -1989,7 +1993,6 @@ const ROUTES = {
   'POST /api/staff/requests/handover': signedIn((staff, req, res) => requestWork(staff, req, res, 'handover')),
   // Сделка: этап (доска, отказ), варианты техники для брони, подтверждение брони клиенту
   'POST /api/staff/requests/stage': signedIn(requestStage),
-  'POST /api/staff/requests/cancel-keep': signedIn(requestCancelKeep),
   'GET /api/staff/requests/deal': signedIn(requestDealOptions),
   'GET /api/staff/requests/links': signedIn(requestLinksRoute),
   'POST /api/staff/requests/link': signedIn(requestLinkSave),

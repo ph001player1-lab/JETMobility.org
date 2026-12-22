@@ -420,12 +420,13 @@ export async function cancelOperation(staff, body, { system = false, quiet = fal
     ...lines, docs.length ? `Documents stay: ${docs.join(', ')}` : null, `Reason: ${code ? bc.reasonText(code, text(body.reason, 200), 'en') : reason}`
   ], `op${r.id}`, MONEY_KINDS.has(kind) ? 'money' : hadMoney ? 'both' : 'fleet');
   console.log(`Operation op${r.id} («${kind}») cancelled by ${staff.email}`);
-  // Бронь по заявке: тест или ошибка — заявка закрывается сама, иначе вопрос ведущему (requestDeals.js)
+  // Бронь по заявке: тест или ошибка — заявка закрывается сама; «клиент пропал / отказался» — «Отказ»;
+  // иначе заявка снова «В работе» (requestDeals.js)
   const requestId = kind === 'booking' ? Number((parse(r.form, {}) || {}).requestId) || 0 : 0;
   if (requestId) {
     try {
       const { afterBookingCancel } = await import('./requestDeals.js');
-      await afterBookingCancel({ requestId, opId: r.id, opAt: r.done_at || r.updated_at, reason, mode: info.mode || null });
+      await afterBookingCancel({ requestId, opId: r.id, opAt: r.done_at || r.updated_at, reason, mode: info.mode || null, code: code || null });
     } catch (err) {
       console.error(`Operation op${r.id}: request #${requestId} after the cancel failed:`, err.message);
     }

@@ -32,7 +32,7 @@ import { rememberChatRef, chatRefOf, chatSourceKnown, heardOptions, resolveHeard
 import { LANGUAGES, LANGUAGE_PROMPT, LANGUAGE_LIST_BUTTON, normalizeLanguage, t } from './i18n.js';
 import { noteBotChat } from './gameLive.js';
 import { aiTurn, aiWanted, validDates, aiLeads, aiLeadTurn } from './botAi.js';
-import { clientBookings, aiAccess, requestOfChat } from './aiClientData.js';
+import { clientBookings, aiAccess } from './aiClientData.js';
 import { modelPhoto, moreModelPhotos, modelInfo } from './botCards.js';
 import { offHoursSince } from './util.js';
 import { placeBooking, questionToOpen, mediaToOpen, openRequestOf, sameBooking, bookingLine, siteMessengerNote, siteDeliveryTime, botNote, attachCombo } from './requestMerge.js';
@@ -143,9 +143,9 @@ async function chooseCombo(chat, lang, value, { button = false } = {}) {
 async function comboFor(chat, state, prefer, found) {
   if (!found?.free || !state.vehicleType || !validDates(state.dateFrom, state.dateTo) || !aiAccess().calendar) return null;
   for (const m of [...new Set(prefer.filter(Boolean).map(String))]) {
-    // Свободна или под чужим запросом — не комбо
-    if (found.free.some((o) => same(o.model, m)) || (found.onRequest || []).some((o) => same(o.model, m))) return null;
-    const plan = await comboPlan(m, state.dateFrom, state.dateTo, { vehicleType: state.vehicleType, except: ownRequest(chat) })
+    // Свободна — не комбо
+    if (found.free.some((o) => same(o.model, m))) return null;
+    const plan = await comboPlan(m, state.dateFrom, state.dateTo, { vehicleType: state.vehicleType })
       .catch((err) => { console.error('Combo for the AI failed:', err.message); return null; });
     if (!plan) continue;
     if (aiAccess().price) return plan;
@@ -390,12 +390,6 @@ function afterModel(chat, lang, session) {
 }
 
 /**
- * Своя заявка клиента не прячет от него машину: заявка «держит» единицу модели для него же
- * (fleet.js), и без этого клиент видел бы занятой модель, которую сам и попросил.
- */
-const ownRequest = (chat) => (chat ? (r) => requestOfChat(r, chat) : null);
-
-/**
  * После дат показываем свободные модели. Если таблица не подключена или
  * недоступна — заявку подберёт менеджер.
  */
@@ -408,7 +402,7 @@ async function offerModels(chat, lang, session) {
     try {
       // Весь список: нужную клиенту модель ищем среди всех свободных, а показываем первые MAX_MODEL_OPTIONS.
       // Раньше список резали до проверки — дорогая свободная модель (Deepal S07, #105) выходила «занятой»
-      allFree = await findAvailableModels(session.vehicleType, session.dateFrom, session.dateTo, { except: ownRequest(chat) });
+      allFree = await findAvailableModels(session.vehicleType, session.dateFrom, session.dateTo);
       options = allFree.slice(0, MAX_MODEL_OPTIONS);
     } catch (err) {
       console.error('Fleet lookup failed:', err.message);
@@ -427,7 +421,7 @@ async function offerModels(chat, lang, session) {
   let partial = null;
   if (w && (!w.type || w.type === session.vehicleType)) {
     try {
-      const offer = await wantedModelOffer(w.model, session.dateFrom, session.dateTo, session.vehicleType, { except: ownRequest(chat) });
+      const offer = await wantedModelOffer(w.model, session.dateFrom, session.dateTo, session.vehicleType);
       const name = offer.name || w.model;
       const isWanted = (o) => o.model.toLowerCase() === name.toLowerCase();
       const mine = allFree.find(isWanted);
@@ -438,12 +432,9 @@ async function offerModels(chat, lang, session) {
         // Модели нет в парке (unknown) или по данным она свободна, но в списке её нет, — «занята» не пишем
         const rank = new Map(offer.similar.map((o, i) => [o.model, i]));
         options = options.filter((o) => !isWanted(o)).sort((a, b) => (rank.get(a.model) ?? 99) - (rank.get(b.model) ?? 99)).slice(0, MAX_MODEL_OPTIONS - 1);
-        if (offer.held) {
-          // Свободна, но все единицы держат чужие заявки: не «занята», а «под запросом» (решение владельца 17.12)
-          note = t(lang, 'wanted_held', { model: ui.b(name) });
-        } else {
+        {
           // Свободна хотя бы треть срока — комбо: она на свободные дни, на остальные замена (решение владельца 22.12)
-          const combo = session.noCombo ? null : await comboPlan(name, session.dateFrom, session.dateTo, { vehicleType: session.vehicleType, except: ownRequest(chat) })
+          const combo = session.noCombo ? null : await comboPlan(name, session.dateFrom, session.dateTo, { vehicleType: session.vehicleType })
             .catch((err) => { console.error('Combo failed:', err.message); return null; });
           if (combo) {
             note = comboText(lang, ui, combo);
@@ -1493,11 +1484,8 @@ async function freeFor(state, prefer = [], { role = true, chat = null } = {}) {
   try {
     const days = rentalDays(state.dateFrom, state.dateTo);
     const wanted = new Set(prefer.filter(Boolean).map((m) => String(m).trim().toLowerCase()));
-    const found = await findAvailableModels(state.vehicleType, state.dateFrom, state.dateTo, { except: ownRequest(chat), withHeld: true });
-    // Под запросом другого клиента: по календарю свободна, но все свободные единицы держат чужие заявки —
-    // бот не называет её ни свободной, ни занятой (решение владельца 17.12)
-    const onRequest = found.filter((o) => o.heldOnly).map((o) => ({ model: o.model, until: o.heldUntil }));
-    const all = found.filter((o) => !o.heldOnly);
+    // Свободна — по календарю (бронь, аренда, ремонт); заявки машину не держат (решение владельца 22.12)
+    const all = await findAvailableModels(state.vehicleType, state.dateFrom, state.dateTo);
     const list = [...all.filter((o) => wanted.has(o.model.toLowerCase())), ...all.filter((o) => !wanted.has(o.model.toLowerCase()))].slice(0, MAX_FREE_FOR_AI);
     const free = await Promise.all(list.map(async (o) => {
       const info = await modelInfo(o.model);
@@ -1512,7 +1500,7 @@ async function freeFor(state, prefer = [], { role = true, chat = null } = {}) {
         about: info?.description || ''
       };
     }));
-    return { free, onRequest };
+    return { free };
   } catch (err) {
     console.error('Fleet lookup for the AI failed:', err.message);
     return { free: null, freeError: true };
@@ -1614,7 +1602,7 @@ async function aiLead(chat, text, session) {
 
   // «Когда свободна модель?» — календарь этой модели на 60 дней, и ИИ отвечает ещё раз уже с датами
   if (r.intent === 'dates') {
-    const md = r.model && aiAccess().calendar ? await modelFreeRanges(r.model, todayIso(), 60, { except: ownRequest(chat) }).catch((err) => { console.error('Model free dates failed:', err.message); return null; }) : null;
+    const md = r.model && aiAccess().calendar ? await modelFreeRanges(r.model, todayIso(), 60).catch((err) => { console.error('Model free dates failed:', err.message); return null; }) : null;
     const second = md ? await aiLeadTurn(chat, { ...ctx, lang, state: next, ...found, combo, modelDates: md }) : null;
     if (second?.guarded) return true;
     r = second && second.intent !== 'dates' ? (second.reply ? second : { ...second, reply: r.reply }) : { ...r, intent: 'answer' };

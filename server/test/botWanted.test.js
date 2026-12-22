@@ -34,7 +34,7 @@ const [season] = price.listSeasons();
 price.applyChanges({ rates: [...CHEAP, { model: BIG, day: 4800 }].map((c) => ({
   seasonId: season.id, scope: 'model', key: c.model, model: c.model, tiers: [c.day, c.day, c.day, c.day, c.day], deposit: 5000, overKm: 5
 })) }, BY);
-const fresh = () => { fleet.invalidateFleet(); fleet.resetHolds(); };
+const fresh = () => { fleet.invalidateFleet(); };
 
 /** Клиент в Telegram с записью всего, что ответил бот */
 function fakeChat(id) {
@@ -85,15 +85,16 @@ test('неточное имя модели находит модель парк�
   assert.equal(none.fully, false);
 });
 
-test('единственную единицу держит чужая заявка — «под запросом», а не «занята»', async () => {
+test('чужая заявка на единственную единицу её не держит — модель свободна (держит только бронь)', async () => {
   const other = db.createRequest({ channel: 'whatsapp', clientName: 'Other Client', vehicleType: 'car', model: BIG, dateFrom: FROM, dateTo: TO });
   fresh();
   const offer = await fleet.wantedModelOffer(BIG, FROM, TO, 'car');
-  assert.equal(offer.held, true);
+  assert.equal(offer.fully, true);
+  assert.ok(!('held' in offer));
 
   const { all, options } = await askFromSite(4092);
-  assert.match(all, /⏳ Test EV Big на эти даты под запросом/);
+  assert.doesNotMatch(all, /под запросом/);
   assert.doesNotMatch(all, /занята/);
-  assert.ok(!options.some((o) => o.model === BIG));
+  assert.ok(options.some((o) => o.model === BIG));
   db.raw.prepare("INSERT INTO request_stages (request_id, stage, stage_at, stage_by, lost_reason) VALUES (?, 'lost', ?, 'Test', 'no_show')").run(other.id, new Date().toISOString());
 });

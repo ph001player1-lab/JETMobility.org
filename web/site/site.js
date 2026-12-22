@@ -406,26 +406,24 @@
 
   /**
    * Карточка модели, занятой на выбранные даты: тот же вид, «Занят на ваши даты» и с какого дня свободна.
-   * held — по календарю свободна, но её держат заявки других клиентов: «⏳ Под запросом» и кнопка брони
-   * (менеджер подтвердит, если заявку перед вами не оформят).
+   * Занята — только бронью, арендой или ремонтом: заявки машину не держат (решение владельца 22.12).
    */
   function busyCard(item, search) {
     const info = state.catalog.get(item.model) || { model: item.model, type: search.type };
     const href = modelUrl(info);
-    const held = Boolean(item.held);
-    const when = held ? t('card.heldNote') : item.freeFrom ? t('card.freeFrom', { date: niceDate(item.freeFrom) }) : t('card.freeLater');
-    const badge = `<span class="badge badge--${held ? 'held' : 'busy'}">${esc(t(held ? 'badge.held' : 'badge.busyDates'))}</span>`;
+    const when = item.freeFrom ? t('card.freeFrom', { date: niceDate(item.freeFrom) }) : t('card.freeLater');
+    const badge = `<span class="badge badge--busy">${esc(t('badge.busyDates'))}</span>`;
     const waText = t('wa.modelDates', { model: item.model, from: niceDate(search.from), to: niceDate(search.to) });
     const book = (cls) => `<button class="${cls}" type="button" data-book="${esc(item.model)}" data-type="${esc(search.type)}">${esc(t('card.book'))}</button>`;
-    const more = held ? '' : href ? `<a class="${CLASSIC ? 'cl-btn cl-btn--dark' : 'btn btn--primary btn--sm'}" href="${esc(href)}">${esc(t('card.seeMore'))}</a>` : '';
+    const more = href ? `<a class="${CLASSIC ? 'cl-btn cl-btn--dark' : 'btn btn--primary btn--sm'}" href="${esc(href)}">${esc(t('card.seeMore'))}</a>` : '';
     if (!CLASSIC) {
       return `
-      <article class="vcard ${held ? 'is-held' : 'is-busy'}">
+      <article class="vcard is-busy">
         ${media({ ...info, model: item.model }, badge)}
         <div class="vcard__body">
           <h3>${href ? `<a href="${esc(href)}">${esc(item.model)}</a>` : esc(item.model)}</h3>
           <div class="vcard__price"><span class="vcard__ask">${esc(when)}</span></div>
-          <div class="vcard__actions">${held ? book('btn btn--primary btn--sm') : more}<a class="btn btn--wa btn--sm" href="${esc(waLink(waText))}" target="_blank" rel="noopener" aria-label="${esc(item.model)} — WhatsApp">${icon('wa')}</a></div>
+          <div class="vcard__actions">${more || book('btn btn--primary btn--sm')}<a class="btn btn--wa btn--sm" href="${esc(waLink(waText))}" target="_blank" rel="noopener" aria-label="${esc(item.model)} — WhatsApp">${icon('wa')}</a></div>
         </div>
       </article>`;
     }
@@ -435,7 +433,7 @@
       ? `<img src="${esc(info.photo)}" alt="${esc(item.model)}" loading="lazy" width="320" height="220" data-icon="${TYPE_ICON[info.type] || '🚘'}" />`
       : `<span class="vcard__placeholder" aria-hidden="true">${TYPE_ICON[info.type] || '🚘'}</span>`;
     return `
-      <article class="cl-card ${held ? 'is-held' : 'is-busy'}">
+      <article class="cl-card is-busy">
         <${href ? `a href="${esc(href)}"` : 'div'} class="cl-card__media${isFullPhoto(info.photo) ? ' is-photo' : ''}">${badge}${photo}</${href ? 'a' : 'div'}>
         <h3 class="cl-card__title">${href ? `<a href="${esc(href)}">` : '<span>'}<b>${esc(words.slice(0, n).join(' '))}</b> <span>${esc(words.slice(n).join(' ')) || '&nbsp;'}</span>${href ? '</a>' : '</span>'}</h3>
         <ul class="cl-card__pills">${descOf(info) ? `<li>${ICON_SPEC}<span>${esc(descOf(info))}</span></li>` : '<li class="is-empty" aria-hidden="true"></li>'}<li class="cl-card__when"><span>${esc(when)}</span></li></ul>
@@ -548,7 +546,7 @@
       }
       book.disabled = false;
       const { data } = last;
-      const status = `<p class="cl-calc__status ${data.free ? 'is-ok' : 'is-warn'}">${esc(t(data.free ? 'calc.free' : data.held ? 'calc.held' : 'calc.busy'))}</p>`;
+      const status = `<p class="cl-calc__status ${data.free ? 'is-ok' : 'is-warn'}">${esc(t(data.free ? 'calc.free' : 'calc.busy'))}</p>`;
       const q = data.quote;
       if (!q) {
         out.innerHTML = `${status}<p class="cl-calc__ask">${esc(t('calc.noPrice'))}</p>`;
@@ -732,10 +730,7 @@
           const w = data.wanted;
           const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
           const similar = (w?.similar || []).map((x) => x.model).join(', ');
-          if (w?.held) {
-            // По календарю свободна, но её держат заявки других клиентов — менеджер подтвердит
-            box.textContent = t('est.held');
-          } else if (w?.partial) {
+          if (w?.partial) {
             const free = w.ranges.map((r) => (r.from === r.to ? dm(r.from) : `${dm(r.from)}–${dm(r.to)}`)).join(', ');
             box.textContent = `${t('est.partial', { free, n: w.freeDays, days: w.days })}${similar ? ` ${t('est.similar', { list: similar })}` : ''}`;
           } else {

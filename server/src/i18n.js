@@ -102,13 +102,6 @@ const TEXTS = {
     th: '⭐ {model} ว่างในวันดังกล่าวค่ะ!',
     zh: '⭐ {model} 这些日期可以租！'
   },
-  // По календарю свободна, но все единицы держат заявки других клиентов: не «занята», а «под запросом»
-  wanted_held: {
-    en: '⏳ {model} is on request for these dates: another client asked for it first, a manager will confirm. Similar vehicles that are free:',
-    ru: '⏳ {model} на эти даты под запросом: её раньше попросил другой клиент, менеджер подтвердит. Похожие свободные варианты:',
-    th: '⏳ {model} ในวันดังกล่าวรอการยืนยัน: มีลูกค้าอีกท่านขอไว้ก่อน ผู้จัดการจะยืนยันให้ค่ะ รุ่นใกล้เคียงที่ว่าง:',
-    zh: '⏳ {model} 这些日期待确认：另一位客户先提出了申请，经理会确认。以下是相近的可租车型：'
-  },
   wanted_choice: { en: '✅ {model} + swap', ru: '✅ {model} + замена', th: '✅ {model} + สลับรถ', zh: '✅ {model} + 换车' },
   wanted_choice_note: {
     en: 'free {free}, other days — similar',

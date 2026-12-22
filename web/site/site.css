@@ -203,7 +203,6 @@ a.topbar__item:hover { color: var(--white); }
 .badge::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .badge--free { color: var(--ok); }
 .badge--busy { color: #b45309; }
-.badge--held { color: #0f766e; }
 .vcard__body { padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
 .vcard__spec { font-size: 13px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
 .vcard__price { margin-top: auto; padding-top: 10px; font-size: 15px; color: var(--muted); }

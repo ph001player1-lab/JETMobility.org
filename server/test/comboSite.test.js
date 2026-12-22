@@ -41,7 +41,7 @@ price.applyChanges({ rates: [{ model: ADV, day: 700, deposit: 3000 }, { model: P
 })) }, BY);
 // ADV занята в последние 3 дня из 9: бронь другого клиента
 addStatusEvent({ plate: '7851' }, { kind: 'reserve', from: shift(FROM, 6), to: TO, clientName: 'Test Other', clientPhone: '+66 81 000 4500' }, BY);
-const fresh = () => { fleet.invalidateFleet(); fleet.resetHolds(); };
+const fresh = () => { fleet.invalidateFleet(); };
 
 const post = (body) => Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), {
   method: 'POST', headers: { 'content-type': 'application/json', host: 'jetmobility.org' }, socket: { remoteAddress: '203.0.113.45' }

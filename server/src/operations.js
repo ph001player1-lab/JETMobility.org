@@ -74,6 +74,7 @@ import { recordPrepayReview } from './prepayReviews.js';
 import { discountSettings, recordBookingDiscount, setDecisionHandler, settleCharges, OTHER as OTHER_REASON } from './discounts.js';
 import { agentBookingRequest, agentPriceTerms, ownPriceShare } from './agent.js';
 import { comboCheck, comboReportLines, comboSnap } from './comboBooking.js';
+import { otherRequests } from './requestDeals.js';
 import { comboSegmentFor, comboSwapDone } from './opsRegistry.js';
 import { markOwnBooking } from './agentMarks.js';
 import { addServiceRecord, dropServiceOfOp, CareError } from './vehicleCare.js';
@@ -243,7 +244,7 @@ export async function opQuote(staff, req, res, url) {
       const prepay = await bookingPrepay({ clientId: url.searchParams.get('clientId'), phone: url.searchParams.get('phone') }, from, to, total).catch(() => null);
       // parts — строки «🧮 Расчёт» по кускам (машина, её дни, цена), как сезоны у обычной брони
       return sendJson(res, 200, { quote: { days: c.days, total: c.total, perDay: c.total ? Math.round(c.total / c.days) : null, deposit: c.deposit, combo: c.segments, parts: comboSnap(c)?.parts || [] },
-        delivery, free: c.free, agent, prepay });
+        delivery, free: c.free, agent, prepay, others: othersFor(staff, c.segments.map((x) => ({ model: x.model, from: x.from, to: x.to })), url) });
     }
   }
   const { pricing } = await getFleet();
@@ -259,7 +260,19 @@ export async function opQuote(staff, req, res, url) {
     return null;
   });
   sendJson(res, 200, { quote: { days: rentalDays(from, to), ...(quote || {}), ...(snap ? { tier: snap.tier, tierLabel: TIER_LABELS[snap.tier] || null, parts: snap.parts } : {}) },
-    delivery, free, agent, prepay });
+    delivery, free, agent, prepay, others: othersFor(staff, [{ model: [v.clientModel, `${v.brand || ''} ${v.model || ''}`, v.model], from, to }], url) });
+}
+
+/**
+ * Другие открытые заявки на модель брони и её даты — подсказка «есть ещё заявка №N (ведёт X)»: машину держит
+ * только бронь, подсказка ничего не блокирует. Агенту вне офиса не показываем (чужие заявки).
+ */
+function othersFor(staff, parts, url) {
+  if (isExternal(staff)) return [];
+  const exceptId = Number(url.searchParams.get('requestId')) || null;
+  const seen = new Map();
+  for (const p of parts) for (const o of otherRequests({ ...p, exceptId })) if (!seen.has(o.id)) seen.set(o.id, { ...o, model: [p.model].flat().find(Boolean) || '' });
+  return [...seen.values()];
 }
 
 /** Предоплата брони по правилам + уровень клиента из CRM (клиент из базы или по телефону) */

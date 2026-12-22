@@ -124,13 +124,11 @@ export function bookingsBlock(list) {
   const lines = list.map((b) => `- ${b.number ? `request #${b.number}` : 'booking made in the office'} | ${STAGE_EN[b.stage] || b.stage} | ${b.model || b.type || 'vehicle not chosen yet'}`
     + ` | ${dm(b.from)} → ${dm(b.to)}${b.stage === 'rent' || b.stage === 'booked' || b.stage === 'confirmed' ? ` | return by ${checkoutTime()} on ${dm(b.to)}` : ''}`
     + `${b.contract ? ` | contract ${b.contract}` : ''}${b.handover ? ` | ${b.handover === 'delivery' ? 'delivery' : 'pick-up at the office'}` : ''}`);
-  // Открытая заявка держит машину для клиента — сайт может показать модель «занятой» или «под запросом»
-  const held = list.find((b) => b.number && ['new', 'work'].includes(b.stage) && b.model && b.from && b.to);
   return [
     'Bookings of this client (only theirs: matched by this chat, its phone number or Telegram nick; exact, from the company system):',
     ...lines,
     'Use them only when the client asks about their booking, rental, return day or request. The client may name a request number, a contract number or the vehicle — pick the matching one from this list. If what they name is not in this list, never guess: say you cannot find it by this number and hand over to a manager (intent "manager"). Changes, extensions, cancellations and money questions about a booking → intent "manager".',
-    ...(held ? [`An open request (not booked yet) holds one unit of its model for this client on its dates until a manager confirms it. So the company website may show that model as busy or "on request" for those dates — it is held for this client, not taken by someone else. If the client asks why the website shows it busy, say this honestly, e.g. "Your request #${held.number} holds the ${held.model} for you until a manager confirms it". The free list you get already counts it as available for this client.`] : [])
+    'An open request (stage "new" or "in work") does not reserve the vehicle: only a booking does. Never tell the client a vehicle is held for them by their request.'
   ].join('\n');
 }
 

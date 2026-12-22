@@ -37,7 +37,7 @@ test('отметка на аренде — заявка сразу привяз�
   // Аренды нет в снимке парка (как у №121: уже вернули) — «Завершена»; идёт — «Аренда»; но не «В работе»
   assert.ok(['rent', 'done'].includes(d.stage), d.stage);
   assert.equal(d.linked?.ref, 'group:L1');
-  assert.equal(d.staleAsk, null);
+  assert.ok(!('staleAsk' in d), 'вопроса «брони нет» больше нет');
   // Второй раз — без второй ссылки
   marks.setMark(info, agent, by, 'manual');
   assert.equal(linksOf(m.request_id).length, 1);

@@ -361,7 +361,7 @@ export async function aiTurn(chat, { session = null, lang = null, text = '', thr
       `Scripted bot step: ${STEP_TEXT[step] || step}.${known ? ` Already known: ${known}.` : ''}`,
       // Открытая заявка или вопрос у менеджеров — ИИ всё равно отвечает сам, что может
       ...(thread ? [`The client already has an open ${thread.kind === 'question' ? 'question' : 'request'} #${thread.id} with the managers (${thread.takenBy ? `taken by ${thread.takenBy}` : 'waiting for a manager'}). The managers see this message and your reply.`
-        + (thread.model && thread.from && thread.to ? ` The request is for ${thread.model}, ${thread.from} → ${thread.to}. Until a manager confirms it, the request holds one unit of this model for the client, so the company website may show it as busy or "on request" for these dates — it is held for this client, not taken by someone else. If the client asks why the website shows it busy, explain this honestly (e.g. "Your request #${thread.id} holds the bike for you until a manager confirms it").` : '')] : []),
+        + (thread.model && thread.from && thread.to ? ` The request is for ${thread.model}, ${thread.from} → ${thread.to}. A request does not reserve the vehicle: only a booking made by a manager does. Never promise the vehicle is kept for the client until the manager confirms the booking.` : '')] : []),
       ...(bookings !== undefined ? ['', bookingsBlock(bookings)] : []),
       ...(prepayRule ? [prepayRule] : []),
       '',
@@ -526,7 +526,7 @@ const thb = (n) => `${Math.round(Number(n) || 0).toLocaleString('en-US')} THB`;
  * Ответ: { language, intent, reply, outro, vehicleType, dateFrom, dateTo, wishes, options, model,
  * heard, heardText, handover, handoverTime, managerNote } или null (тогда отвечает обычный бот).
  */
-export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, free = null, onRequest = [], freeError = false, justSearched = false, modelDates = null, combo = null, wantedModel = null, sourceUnknown = false, heardList = [], bookings, repliedTo = null } = {}) {
+export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, free = null, freeError = false, justSearched = false, modelDates = null, combo = null, wantedModel = null, sourceUnknown = false, heardList = [], bookings, repliedTo = null } = {}) {
   // Клиент уже пропадал с брони — только по предоплате (причину не называть)
   const prepayRule = await prepayOnlyLine(chat).catch(() => null);
   if (!aiReady()) return null;
@@ -549,22 +549,16 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
   if (free && free.length) {
     freeBlock = [
       '',
-      `Free for the client's dates (${state.dateFrom} → ${state.dateTo}, ${free[0].days} days; exact, from the company system; any other model is busy on these dates, except the ones listed below as "On request"):`,
+      `Free for the client's dates (${state.dateFrom} → ${state.dateTo}, ${free[0].days} days; exact, from the company system; any other model is busy on these dates):`,
       ...free.map((o) => `- ${o.model} | ${o.total ? `total ${thb(o.total)} | ${thb(o.perDay)} per day` : 'price: the manager will tell'}${o.deposit ? ` | deposit ${thb(o.deposit)}` : ''}${access.fleet ? ` | ${o.units} free` : ''}${shown.has(o.model.toLowerCase()) ? ' | already shown to the client' : ''}${o.about ? ` | ${o.about}` : ''}`)
     ];
-  } else if (free && !onRequest?.length) {
-    freeBlock = ['', `Free for the client's dates: nothing — every ${state.vehicleType} is busy from ${state.dateFrom} to ${state.dateTo}.`];
   } else if (free) {
-    freeBlock = ['', `Free for the client's dates: nothing (${state.dateFrom} → ${state.dateTo}).`];
+    freeBlock = ['', `Free for the client's dates: nothing — every ${state.vehicleType} is busy from ${state.dateFrom} to ${state.dateTo}.`];
   } else if (freeError) {
     freeBlock = ['', 'Availability cannot be checked right now: say a manager will pick the options and use intent "book" with an empty model once the client is ready.'];
   }
   // «Когда свободна модель»: периоды из календаря портала на 60 дней
   const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
-  // Под запросом другого клиента: свободна по календарю, но все свободные единицы держит чужая заявка
-  if (free && onRequest?.length) {
-    freeBlock.push(`On request for these dates (free in the calendar, but every free unit is held by another client's request until a manager confirms or releases it; neither free nor busy): ${onRequest.map((o) => `${o.model}${o.until ? ` (held until ${dm(o.until)})` : ''}`).join(', ')}.`);
-  }
   const span = (r) => (r.from === r.to ? dm(r.from) : `${dm(r.from)}–${dm(r.to)}`);
   // Комбо (combo.js): нужная модель на часть срока и замена на остальные дни
   if (combo) {
@@ -572,8 +566,7 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
   }
   const datesBlock = modelDates ? ['', modelDates.ranges.length
     ? `Free dates of ${modelDates.model} from ${modelDates.from} to ${modelDates.to} (exact, from the company system;${access.fleet ? ` ${modelDates.units} pcs;` : ''} any day not listed below is booked): ${modelDates.ranges.slice(0, 8).map(span).join(', ')}.`
-    : `Free dates of ${modelDates.model}: none from ${modelDates.from} to ${modelDates.to}${modelDates.held?.length ? '' : ' — every unit is booked; offer similar models'}.`,
-  ...(modelDates.held?.length ? [`On request (held by another client's request until a manager confirms or releases it; neither free nor booked): ${modelDates.held.slice(0, 6).map(span).join(', ')}.`] : [])] : [];
+    : `Free dates of ${modelDates.model}: none from ${modelDates.from} to ${modelDates.to} — every unit is booked; offer similar models.`] : [];
   const content = [{
     type: 'text',
     text: [

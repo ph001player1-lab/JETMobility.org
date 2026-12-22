@@ -239,11 +239,10 @@ async function availability(req, res, url) {
   if (model && !options.some((o) => o.model === model)) {
     try {
       const w = await wantedModelOffer(model, from, to, type);
-      // held — по календарю свободна, но её держат заявки других клиентов (как в списке: «⏳ Под запросом»)
-      wanted = { model, days: w.days, freeDays: w.freeDays, partial: w.partial, held: Boolean(w.held), ranges: w.ranges, similar: w.similar.map((o) => ({ model: o.model, price: o.price || null })) };
+      wanted = { model, days: w.days, freeDays: w.freeDays, partial: w.partial, ranges: w.ranges, similar: w.similar.map((o) => ({ model: o.model, price: o.price || null })) };
       // Комбо: модель свободна часть срока (от трети) — эти дни и замена на остальные (combo.js).
       // Госномера сайту не отдаём: только модели, даты и цены кусков
-      const combo = w.held ? null : await siteComboPlan(model, from, to, type);
+      const combo = await siteComboPlan(model, from, to, type);
       if (combo) wanted.combo = publicCombo(combo);
     } catch (err) {
       console.error('Wanted model check failed:', err.message);
@@ -255,7 +254,7 @@ async function availability(req, res, url) {
     to,
     days,
     models: options.map((o) => ({ model: o.model, price: o.price || null })),
-    // Занятые на эти даты: сайт показывает их ниже — «свободен с …»; held — «⏳ Под запросом»
+    // Занятые на эти даты: сайт показывает их ниже — «свободен с …»
     busy: await busyOptions(type, from, to, options).catch((err) => { console.error('Busy models failed:', err.message); return []; }),
     ...(wanted ? { wanted } : {})
   });
@@ -278,8 +277,6 @@ async function quote(req, res, url) {
   if (!mine.length) throw new HttpError(404, 'unknown_model');
   const options = await availableOptions(mine[0].type, from, to).catch(() => []);
   const option = options.find((o) => o.model === model);
-  // Не свободна: по календарю есть машина, но её держат заявки других клиентов — «⏳ Под запросом», как в списке
-  const held = !option && Boolean((await busyOptions(mine[0].type, from, to, options).catch(() => [])).find((b) => b.model === model)?.held);
   const plates = option?.freePlates?.length ? option.freePlates : mine.map((u) => u.plate);
   const best = plates.map((p) => quoteDetail(pricing, plateKey(p), from, to)).filter(Boolean).sort((a, b) => a.total - b.total)[0] || null;
   const look = seasonLook();
@@ -289,7 +286,6 @@ async function quote(req, res, url) {
     to,
     days,
     free: Boolean(option),
-    held,
     // Сезон дня выдачи — его «ступени» показывает страница
     season: seasonFor(pricing, from)?.name || null,
     delivery: deliveryThb(),

@@ -12,12 +12,12 @@ const day = (n) => `2027-03-${String(n).padStart(2, '0')}`;
 // Машина занята в дни с a по b включительно (время Пхукета)
 const busy = (a, b) => ({ from: `${day(a)}T00:00:00+07:00`, to: `${day(b + 1)}T00:00:00+07:00` });
 
-function grid(list, { holds = new Map(), prices = {} } = {}) {
+function grid(list, { prices = {} } = {}) {
   const units = list.map((v) => ({ plate: v.plate, model: v.model, type: v.type }));
   const carByPlate = new Map(list.map((v) => [v.plate.replace(/\D/g, ''), { plate: v.plate, segments: v.busy || [], ahead: [] }]));
   const catalog = new Map();
   for (const v of list) if (!catalog.has(v.model)) catalog.set(v.model, { type: v.type, pricePerDay: prices[v.model] || null, deposit: prices[`${v.model} deposit`] || null });
-  return { units, carByPlate, holds, pricing: null, catalog };
+  return { units, carByPlate, pricing: null, catalog };
 }
 
 test('нужная модель свободна 7 из 10 дней — комбо: она, потом ближайшая замена по своей цене', () => {
@@ -127,12 +127,11 @@ test('байки: сначала того же типа и ближе по це�
   assert.equal(planFrom(onlyScooter, 'Harley-Davidson Sportster S', FROM, day(9)).segments[1].model, 'Honda Click 160');
 });
 
-test('чужая заявка держит единственную свободную подмену — берём другую', () => {
-  const holds = new Map([['Honda PCX 160', { n: 1, list: [{ from: day(7), to: day(9) }] }]]);
+test('занятая бронью подмена не годится — берём другую (заявки машину не держат, только брони)', () => {
   const g = grid([
     { plate: '7601', model: 'Honda ADV 350', type: 'scooter', busy: [busy(7, 9)] },
-    { plate: '7602', model: 'Honda PCX 160', type: 'scooter' },
+    { plate: '7602', model: 'Honda PCX 160', type: 'scooter', busy: [busy(8, 8)] },
     { plate: '7603', model: 'Yamaha NMAX', type: 'scooter' }
-  ], { holds });
+  ]);
   assert.equal(planFrom(g, 'Honda ADV 350', FROM, day(9)).segments[1].plate, '7603');
 });

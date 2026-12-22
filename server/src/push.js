@@ -373,16 +373,9 @@ export async function scan(now = Date.now()) {
 let silentAt = 0;
 /** Ведущему — через 1 рабочий час молчания, админу и владельцу — через 3; один раз на заявку */
 async function silentScan(now, who) {
-  const { silentRequests, linkCancelAsks, CANCEL_PUSH } = await import('./requestDeals.js');
-  // Привязанную Аналитиком бронь отменили или удалили — ведущему «Заявка ещё нужна?» (один раз)
-  for (const { r, ask, leader } of linkCancelAsks(now)) {
-    const key = `lcx:${r.id}:${ask.ref}`;
-    if (!leader || wasSent(key)) continue;
-    markSent(key);
-    const what = [ask.vehicle, ask.plate ? `#${ask.plate}` : ''].filter(Boolean).join(' ');
-    await sendTo(leader, (lang) => ({ title: (CANCEL_PUSH[lang] || CANCEL_PUSH.en).replace('{id}', r.id), body: [what, ask.reason].filter(Boolean).join(' · '),
-      tag: `rqc${r.id}`, url: `/?open=${encodeURIComponent(`request:${r.id}`)}` }));
-  }
+  const { silentRequests, settleCancelledLinks } = await import('./requestDeals.js');
+  // Привязанную бронь отменили с причиной «клиент пропал / отказался» — заявка в «Отказ» сама (без вопросов)
+  try { settleCancelledLinks(now); } catch (err) { console.error('Cancelled linked bookings failed:', err.message); }
   for (const { r, silent, leader } of silentRequests(now)) {
     if (now - Date.parse(silent.since) > SILENT_PUSH_MS) continue;
     if (leader && !wasSent(`sl:${r.id}`)) {

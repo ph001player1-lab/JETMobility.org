@@ -312,7 +312,6 @@ h1, h2, h3 { margin: 0; line-height: 1.2; }
 .badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .badge--free { color: #7ee2a0; }
 .badge--busy { color: #f2b36b; }
-.badge--held { color: #7dd3c0; }
 
 /* Одна сетка для раздела и для подбора по датам: 4 в ряд на компьютере, 3 — на планшете, 2 — на телефоне */
 .cl-grid, .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px 20px; }

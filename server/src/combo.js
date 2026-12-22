@@ -50,19 +50,19 @@ function resolveModel(units, model, vehicleType) {
 
 /**
  * План комбо для модели на даты или null (комбо не нужно или невозможно). staff — для сотрудников
- * (видят и карточки «нет в Автопрокате»); except — своя заявка клиента не держит машину.
+ * (видят и карточки «нет в Автопрокате»). Заявки машину не держат — только брони, аренды и ремонт (22.12).
  */
-export async function comboPlan(model, from, to, { vehicleType = null, except = null, staff = false } = {}) {
+export async function comboPlan(model, from, to, { vehicleType = null, staff = false } = {}) {
   if (!model || !from || !to || to < from) return null;
   const days = Math.round((Date.parse(to) - Date.parse(from)) / DAY) + 1;
   if (days < COMBO_MIN_DAYS || days > 366) return null;
-  const grid = await comboGrid(from, to, { except, staff });
+  const grid = await comboGrid(from, to, { staff });
   return planFrom(grid, model, from, to, { vehicleType });
 }
 
 /** Расчёт по готовым данным (тесты подают свои). grid — как comboGrid() в fleet.js */
 export function planFrom(grid, model, from, to, { vehicleType = null } = {}) {
-  const { units, carByPlate, holds, pricing, catalog } = grid;
+  const { units, carByPlate, pricing, catalog } = grid;
   const dayList = [];
   for (let t = Date.parse(`${from}T00:00:00Z`); t <= Date.parse(`${to}T00:00:00Z`); t += DAY) dayList.push(iso(t));
   const n = dayList.length;
@@ -113,30 +113,13 @@ export function planFrom(grid, model, from, to, { vehicleType = null } = {}) {
   // «Стоимость» подмены на день для выбора лучшего плана: машины — цена (дешевле лучше), байки — место в порядке
   const subWeight = (m) => (type === 'car' && Number.isFinite(carPrice(m)) ? carPrice(m) : modelRank.get(m) * (type === 'car' ? 1e9 : 1));
 
-  // День свободен у единицы: машина свободна, и заявки не держат все свободные единицы её модели в этот день
-  const freeDays = new Map();
-  const unitsOf = new Map();
+  // День свободен у единицы — по календарю портала (бронь, аренда, ремонт); префиксные суммы для кусков
+  const usable = new Map();
   for (const u of [...mine, ...others]) {
     const car = carByPlate.get(plateKey(u.plate));
-    freeDays.set(u.plate, dayList.map((d) => freeOnDates(car, d, d)));
-    if (!unitsOf.has(u.model)) unitsOf.set(u.model, []);
-    unitsOf.get(u.model).push(u.plate);
-  }
-  const usable = new Map();
-  for (const [m, plates] of unitsOf) {
-    const held = holds?.get(m)?.list || [];
-    const ok = dayList.map((d, i) => {
-      const freeN = plates.filter((p) => freeDays.get(p)[i]).length;
-      const heldN = held.filter((h) => h.from <= d && h.to >= d).length;
-      return freeN - heldN > 0;
-    });
-    for (const p of plates) {
-      const f = freeDays.get(p);
-      const row = f.map((x, i) => x && ok[i]);
-      const pre = [0];
-      row.forEach((x, i) => { pre[i + 1] = pre[i] + (x ? 1 : 0); });
-      usable.set(p, pre);
-    }
+    const pre = [0];
+    dayList.forEach((d, i) => { pre[i + 1] = pre[i] + (freeOnDates(car, d, d) ? 1 : 0); });
+    usable.set(u.plate, pre);
   }
   const freeOn = (plate, l, r) => { const pre = usable.get(plate); return pre[r + 1] - pre[l] === r - l + 1; };
 

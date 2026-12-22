@@ -155,7 +155,7 @@
       const bf = st.view === 'draft' && !st.done ? st.draft?.form : null;
       if (bf?.kind === 'booking') {
         const key = `${bf.vehicleId}|${bf.bookFrom}|${bf.bookTo}|${comboOf(bf) ? comboOf(bf).map((x) => `${x.plate}:${x.from}`).join(',') : ''}`;
-        if (key !== st.bookKey) { st.bookKey = key; st.bookQuote = null; st.bookFree = null; st.prepay = null; st.ppKey = ppKeyOf(bf); setTimeout(bookingQuote, 0); }
+        if (key !== st.bookKey) { st.bookKey = key; st.bookQuote = null; st.bookFree = null; st.bookOthers = null; st.prepay = null; st.ppKey = ppKeyOf(bf); setTimeout(bookingQuote, 0); }
         // Предоплата по правилам: другая сумма или клиент — пересчитать (сезон и даты — в запросе цены)
         else if (bf.vehicleId && datesOk(bf) && ppKeyOf(bf) !== st.ppKey) { st.ppKey = ppKeyOf(bf); clearTimeout(ppTimer); ppTimer = setTimeout(loadPrepay, 0); }
         // Агент: даты уже есть, техники нет — список свободной на эти даты (один раз на пару дат)
@@ -858,7 +858,7 @@
     const boss = () => Boolean(ctx.isBoss?.());
     // Сумма, клиент, даты, техника — от них зависит предоплата по правилам
     const ppKeyOf = (f) => `${f.vehicleId}|${f.bookFrom}|${f.bookTo}|${amount(f.total)}|${f.clientId || ''}|${String(f.clientPhone || '').trim()}`;
-    const quoteUrl = (f) => `/op/quote?vehicleId=${f.vehicleId}&from=${f.bookFrom}&to=${f.bookTo}&total=${amount(f.total) || ''}${comboOf(f) ? `&combo=${encodeURIComponent(JSON.stringify(comboOf(f)))}` : ''}`
+    const quoteUrl = (f) => `/op/quote?vehicleId=${f.vehicleId}&from=${f.bookFrom}&to=${f.bookTo}&total=${amount(f.total) || ''}${f.requestId ? `&requestId=${encodeURIComponent(f.requestId)}` : ''}${comboOf(f) ? `&combo=${encodeURIComponent(JSON.stringify(comboOf(f)))}` : ''}`
       + `&clientId=${f.clientId || ''}&phone=${encodeURIComponent(String(f.clientPhone || '').trim())}`;
     /** Взятая предоплата против правил (как проверит сервер): below — меньше стандарта, under — ниже правил */
     function ppCheck(f) {
@@ -1059,8 +1059,15 @@
       if (!calc || !f.vehicleId || !datesOk(f)) return `<p class="muted jr-small">${esc(t('op.bookHint'))}</p>`;
       const paid = String(f.paid ?? '').trim() === '' ? null : amount(f.paid);
       const c = calc.build(f, st.bookQuote, paid);
-      return `${st.bookQuote && !st.bookQuote.total ? `<p class="muted jr-small">${esc(t('op.bookNoPrice'))}</p>` : ''}
+      return `${othersHtml()}${st.bookQuote && !st.bookQuote.total ? `<p class="muted jr-small">${esc(t('op.bookNoPrice'))}</p>` : ''}
         ${calc.html(c, { t, esc, money: ctx.money, seasonName: ctx.seasonName })}`;
+    }
+    /** «ℹ На эту модель на эти даты есть ещё заявка №N (ведёт X)» — ничего не блокирует */
+    function othersHtml() {
+      const list = st.bookOthers || [];
+      if (!list.length) return '';
+      const rows = list.map((o) => `<li>${esc(t(o.leader ? 'op.others.led' : 'op.others.free', { id: o.id, leader: o.leader || '', model: o.model || '', from: dm(o.from), to: dm(o.to) }))}</li>`).join('');
+      return `<div class="op-sub op-others"><b>ℹ ${esc(t('op.others.title', { n: list.length }))}</b><ul>${rows}</ul><p class="muted jr-small">${esc(t('op.others.hint'))}</p></div>`;
     }
     /** Дней брони, как в договоре: с дня выдачи по день возврата включительно */
     function bookDays(f) {
@@ -1104,6 +1111,8 @@
         st.bookQuote = r.quote;
         st.prepay = r.prepay || null;
         st.bookFree = r.free;
+        // Другие открытые заявки на эту модель и даты — только подсказка, машину держит бронь
+        st.bookOthers = Array.isArray(r.others) ? r.others : [];
         st.agentInfo = r.agent || null;
         if (r.delivery) st.dlvPrices = r.delivery;
         // Байк — по умолчанию один шлем (менеджер поменяет); машина — шлемов нет
@@ -1914,7 +1923,7 @@
       st.open = true;
       st.msg = null;
       st.done = null;
-      st.bookQuote = null; st.bookFree = null; st.agFree = null; st.prepay = null; st.ppKey = null;
+      st.bookQuote = null; st.bookFree = null; st.bookOthers = null; st.agFree = null; st.prepay = null; st.ppKey = null;
       st.bookTried = false;
       if (!dlg.open) dlg.showModal();
       st.view = 'draft';

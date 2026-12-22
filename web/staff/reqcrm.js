@@ -67,21 +67,17 @@
         }
         if (b.calc && ctx.bookCalc) lines.push(ctx.bookCalc(b.calc));
       } else if (b?.state === 'cancelled') lines.push(`<span class="muted">🚫 ${esc(t('rq.bookingCancelled', { vehicle: b.vehicle || '' }))}</span>`);
-      // Бронь отменили (не тест) — заявка больше не держит машину; ведущий решает, нужна ли она ещё
-      if (d.cancelAsk) {
-        const cxWhy = [d.cancelAsk.vehicle ? [d.cancelAsk.vehicle, d.cancelAsk.plate ? `#${d.cancelAsk.plate}` : ''].filter(Boolean).join(' ') : '',
-          d.cancelAsk.code && d.cancelAsk.code !== 'deleted' ? t(`ops.cx.${d.cancelAsk.code}`) : d.cancelAsk.code === 'deleted' ? t('rq.cancelDeleted') : '',
-          d.cancelAsk.reason || ''].filter(Boolean).join(' · ');
-        lines.push(`<div class="rq-ask">❓ <b>${esc(t('rq.cancelAsk'))}</b>${cxWhy ? ` <span class="muted">(${esc(cxWhy)})</span>` : ''}
-          ${r.actions?.cancelAsk ? `<span class="rq-ask__btns"><button type="button" class="btn btn--small btn--danger-text" data-rq-lose="${r.id}">✖ ${esc(t('rq.cancelClose'))}</button>
-          <button type="button" class="btn btn--small btn--primary" data-rq-keep="${r.id}">${esc(t('rq.cancelKeep'))}</button></span>` : ''}</div>`);
+      // Привязанную бронь отменили: заявка снова «В работе» (или «Отказ», если клиент пропал / отказался)
+      if (d.linkGone && !d.linked) {
+        const gw = [[d.linkGone.vehicle, d.linkGone.plate ? `#${d.linkGone.plate}` : ''].filter(Boolean).join(' '),
+          d.linkGone.code && d.linkGone.code !== 'deleted' ? t(`ops.cx.${d.linkGone.code}`) : d.linkGone.code === 'deleted' ? t('rq.cancelDeleted') : '',
+          d.linkGone.reason || ''].filter(Boolean).join(' · ');
+        lines.push(`<span class="muted">🚫 ${esc(t('rq.linkCancelled'))}${gw ? ` (${esc(gw)})` : ''}</span>`);
       }
-      // Дата выдачи прошла, брони нет: клиент не пришёл — отказ; пришёл или перенёс — внести бронь (с новыми датами)
-      if (d.staleAsk) {
-        const model = String(r.model || '').replace(/\s*\(.*$/, '').trim();
-        lines.push(`<div class="rq-ask">❓ <b>${esc(t('rq.staleAsk', { date: dm(d.staleAsk.from) }))}</b>${d.staleAsk.expired ? ` <span class="muted">(${esc(t('rq.staleFree'))})</span>` : ''}
-          ${r.actions?.stale ? `<span class="rq-ask__btns"><button type="button" class="btn btn--small btn--danger-text" data-rq-noshow="${r.id}">❌ ${esc(t('rq.staleNoShow'))}</button>
-          ${r.actions?.book ? `<button type="button" class="btn btn--small btn--primary" ${model ? `data-rq-book="${r.id}"` : `data-rq-book-other="${r.id}"`}>📅 ${esc(t('rq.staleBook'))}</button>` : ''}</span>` : ''}</div>`);
+      // Другие открытые заявки на эту модель и даты: только подсказка — машину держит бронь, не заявка
+      if (r.others?.length && !['rent', 'done', 'lost'].includes(r.stage)) {
+        const list = r.others.map((o) => `#${o.id}${o.leader ? ` (${o.leader})` : ` (${t('rq.others.free')})`}`).join(', ');
+        lines.push(`<span class="muted">ℹ ${esc(t('rq.others', { list }))}</span>`);
       }
       // Бронь или аренда, оформленная не из заявки (отчёт группы или портал) и привязанная к ней
       const l = d.linked;
@@ -1032,18 +1028,6 @@
       }
     }
 
-    /** «Оставить»: бронь отменили, а заявка ещё нужна — снова держит машину, вопрос снимается */
-    async function keepAfterCancel(b, id) {
-      b.disabled = true;
-      try {
-        await api('/requests/cancel-keep', { body: { id } });
-        await ctx.reload();
-      } catch (err) {
-        b.disabled = false;
-        window.alert(t(err.code === 'not_yours' ? 'req.notYours' : 'rq.failed'));
-      }
-    }
-
     /** «👷 Это сотрудник» / «🤝 Это агент» / «🙋 Это клиент»: номер запоминается, бот дальше отвечает ему так же */
     async function markSender(b, id, kind) {
       if (!window.confirm(t({ staff: 'rq.isStaffAsk', agent: 'rq.isAgentAsk' }[kind] || 'rq.isClientAsk'))) return;
@@ -1077,12 +1061,10 @@
       if ((b = pick('[data-rq-issue]'))) { const r = reqById(b.dataset.rqIssue); if (r) issue(r); return true; }
       if ((b = pick('[data-rq-lose]'))) { openMode('lost', b.dataset.rqLose); return true; }
       // «❌ Отказ (клиент не пришёл)» — то же окно отказа, причина уже выбрана
-      if ((b = pick('[data-rq-noshow]'))) { openMode('lost', b.dataset.rqNoshow, { reason: 'no_show' }); return true; }
       if ((b = pick('[data-rq-resolve]'))) { b.disabled = true; setStage(Number(b.dataset.rqResolve), 'done'); return true; }
       if ((b = pick('[data-rq-sender]'))) { markSender(b, Number(b.dataset.id), b.dataset.rqSender); return true; }
       // «🏢 В B2B» — как перетащить в колонку «🏢 B2B» (то же окно подтверждения)
       if ((b = pick('[data-rq-b2b]'))) { openMode('move', b.dataset.rqB2b, { stage: 'b2b' }); return true; }
-      if ((b = pick('[data-rq-keep]'))) { keepAfterCancel(b, Number(b.dataset.rqKeep)); return true; }
       if ((b = pick('[data-rq-reopen]'))) { openMode('move', b.dataset.rqReopen, { stage: 'work', reopen: true }); return true; }
       if (pick('[data-rq-move-do]')) { setStage(st.id, st.stage, st.reopen ? { reopen: true } : {}); return true; }
       if (pick('[data-rq-move-now]')) { const r = reqById(st.id); if (r) { if (st.stage === 'rent') issue(r); else bookOther(r); } return true; }
@@ -1175,10 +1157,7 @@
     }
 
     return { stagePill, cardBlock, board, phone, setTile: (k) => { st.tile = k || null; }, taskCard, onClick, onSubmit, onInput, afterRender, openCard: (id) => openMode('card', id), newTask, overdue, arrange, tools, orderMark, searching,
-      siteBlock, setSearch: (q) => { st.q = String(q || ''); st.tile = null; }, has: (id) => Boolean(reqById(id)),
-      // «📅 Внести бронь» из «Мой день» — та же форма брони, что кнопка в карточке заявки
-      book: (id) => { const r = reqById(id); if (!r) return false; if (String(r.model || '').trim() && r.dateFrom) bookThis(r); else bookOther(r); return true; },
-      noShow: (id) => { if (!reqById(id)) return false; openMode('lost', id, { reason: 'no_show' }); return true; } };
+      siteBlock, setSearch: (q) => { st.q = String(q || ''); st.tile = null; }, has: (id) => Boolean(reqById(id)) };
   }
 
   window.STAFF_REQCRM = { create };

@@ -1633,7 +1633,7 @@
    * быстро, после входа в портал, когда страница свободна, браузер заранее скачивает игру и 3D-графику
    * (кроме режима экономии трафика и выбранной 2D-графики). Сама игра при этом не запускается.
    */
-  const GAME_FILES = { game: 'game.js?v=65', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
+  const GAME_FILES = { game: 'game.js?v=66', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
   window.STAFF_GAME_FILES = GAME_FILES;
   let gamePreloaded = false;
   function preloadGame() {
@@ -2112,8 +2112,6 @@
     },
     takeRequest: async (id) => { await api('/requests/take', { body: { id } }); loadData(); },
     // «Дата выдачи прошла, брони нет»: окно отказа с причиной «Клиент не пришёл» / форма брони, как в карточке заявки
-    noShowRequest: (id) => { if (!reqcrm.noShow(Number(id))) { state.reqFilter = 'all'; setTab('requests'); } },
-    bookRequest: (id) => { if (!reqcrm.book(Number(id))) { state.reqFilter = 'all'; setTab('requests'); } },
     // «💬 Переписка» — окно переписки в портале; ответил клиенту — заявка его (requestsChanged ниже освежит экран)
     openChat: (id) => bots.openChat({ request: Number(id) }),
     openDeal: (id) => deals.open(Number(id)),

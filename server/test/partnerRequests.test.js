@@ -87,16 +87,13 @@ test('агент — клиентская сделка: в воронке; ка�
 
 test('колонка «🏢 B2B»: метка ставится сама, заявка вне клиентских цифр, «Это клиент» возвращает', async () => {
   const id = request({ clientPhone: '66810043404', dateFrom: day(-3), dateTo: day(2) });
-  assert.ok((await deal(id)).staleAsk, 'клиентская заявка: «Дата выдачи прошла, брони нет»');
   await setStage(id, 'b2b');
   const r = db.getRequest(id);
   assert.equal(r.sender, 'b2b');
   const d = await deal(id);
   assert.equal(d.stage, 'b2b');
-  assert.equal(d.staleAsk, null, 'B2B — без вопроса про дату выдачи');
   assert.equal(d.silent, null);
   assert.equal(funnelOf([{ r, deal: d }], now - 86400e3).counts.new, 0, 'B2B не в воронке');
-  assert.ok(!deals.holdingRequests().some((x) => x.id === id), 'B2B не держит машину');
   const sql = "SELECT COUNT(*) n FROM requests WHERE id = ? AND (sender IS NULL OR sender NOT IN ('staff', 'b2b'))";
   assert.equal(db.raw.prepare(sql).get(id).n, 0, 'B2B не в клиентских выборках');
   const acts = deals.dealActions(r, d, admin);

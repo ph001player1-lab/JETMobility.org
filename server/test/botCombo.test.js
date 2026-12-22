@@ -38,7 +38,7 @@ price.applyChanges({ rates: [{ model: ADV, day: 700, deposit: 3000 }, { model: P
 })) }, BY);
 // ADV занята в последние 3 дня из 10: бронь другого клиента
 addStatusEvent({ plate: '7801' }, { kind: 'reserve', from: shift(FROM, 7), to: TO, clientName: 'Test Other', clientPhone: '+66 81 000 4370' }, BY);
-const fresh = () => { fleet.invalidateFleet(); fleet.resetHolds(); };
+const fresh = () => { fleet.invalidateFleet(); };
 
 function fakeChat(id) {
   const out = [];
@@ -110,13 +110,12 @@ async function atCombo(id) {
   return c;
 }
 
-test('заявка-комбо держит каждую модель только на её дни: ADV — первые 7, PCX — последние 3', async () => {
+test('заявка-комбо машину не держит: ADV и PCX свободны, пока нет брони (решение владельца 22.12)', async () => {
   fresh();
   const free = await fleet.findAvailableModels('scooter', shift(FROM, 7), TO);
-  assert.ok(!free.some((o) => o.model === PCX), 'PCX на дни замены придержана заявкой-комбо');
+  assert.ok(free.some((o) => o.model === PCX), 'PCX на дни замены свободна');
   const early = await fleet.findAvailableModels('scooter', FROM, shift(FROM, 6));
-  assert.ok(early.some((o) => o.model === PCX), 'в первые дни PCX свободна');
-  assert.ok(!early.some((o) => o.model === ADV), 'ADV на первые дни придержана');
+  assert.ok(early.some((o) => o.model === ADV), 'ADV на первые дни свободна');
 });
 
 test('ответ на комбо: «1» — к заявке, «другую модель» — список на все дни без комбо, «другие даты» — даты', async () => {

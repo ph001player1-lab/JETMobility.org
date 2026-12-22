@@ -5015,3 +5015,14 @@ button.unc-item:hover { border-color: var(--brand); }
   .mv-approve { margin-left: 0; }
   .mv-rate__val input { width: 76px; }
 }
+/* Мотивация: пояснения к коэффициентам под таблицей начислений */
+.mv-flags span[title] { cursor: help; border-bottom: 1px dotted currentColor; }
+.mv-legend { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--soft, rgba(127, 127, 127, 0.08)); font-size: 13px; }
+.mv-legend ul { margin: 6px 0; padding-left: 18px; }
+.mv-legend li { margin: 3px 0; }
+.mv-legend p { margin: 4px 0 0; font-size: 12px; }
+/* Форма брони: другие заявки на ту же модель и даты (подсказка, ничего не блокирует) */
+.op-others { border-left: 3px solid var(--accent, #3b82f6); padding-left: 12px; }
+.op-others > b { display: block; font-size: 14px; }
+.op-others ul { margin: 4px 0; padding-left: 18px; }
+.op-others li { margin: 2px 0; font-size: 13px; }

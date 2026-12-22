@@ -199,29 +199,47 @@
       const errors = p.errors.map((e) => `<li>🔴 ${esc(e.title || e.code)}${e.plate ? ` · ${esc(e.plate)}` : ''}${e.req ? ` · #${esc(e.req)}` : ''} <small class="muted">${esc(when(e.since))} → ${e.open ? esc(t('mv.e.open')) : esc(when(e.until))} · ${esc(t('mv.e.week', { day: dayLabel(e.week) }))}</small></li>`).join('');
       const cases = p.cases.map((c) => `<li>${c.rule === 'untaken' ? '⏳' : '💬'} ${esc(t(`mv.c.${c.rule}`, { req: c.req, min: c.minutes }))} <small class="muted">${esc(when(c.at))}</small></li>`).join('');
       const items = st.allItems ? p.items : p.items.slice(0, ITEMS_SHOWN);
+      const used = {};
       const itemRows = items.map((it) => {
         const what = [it.req ? `#${it.req}` : '', it.plate || '', it.model && !it.plate ? it.model : ''].filter(Boolean).join(' · ');
+        // Каждый коэффициент — словами (что за множитель), полное пояснение — в подсказке и в легенде под таблицей
         const flags = [];
-        if (it.burned) flags.push(`🔥 ${t('mv.i.burned')}`);
-        if (it.before) flags.push(`⏪ ${t('mv.i.before')}`);
-        if (it.late) flags.push(`🌙 ×${num(d.scheme.offHoursIssueX, 1)}`);
-        if (it.factor) flags.push(`½ ×${num(it.factor, 2)}`);
-        if (it.mult && it.mult !== 1) flags.push(`${it.season || ''} ×${num(it.mult, 2)}`);
-        if (it.type === 'plan') flags.push(t('mv.i.share', { pct: it.share }));
+        if (it.burned) flags.push([`🔥 ${t('mv.i.burned')}`, t('mv.k.burnedWhy')]);
+        if (it.before) flags.push([`⏪ ${t('mv.i.before')}`, t('mv.k.beforeWhy')]);
+        if (it.late) { used.late = true; flags.push([t('mv.k.late', { x: num(d.scheme.offHoursIssueX, 1) }), t('mv.k.lateWhy', { x: num(d.scheme.offHoursIssueX, 1) })]); }
+        if (it.factor) {
+          used.month = true;
+          flags.push([t('mv.k.month', { pct: d.scheme.rules.monthResult.pct, x: num(it.factor, 2) }), t('mv.k.monthWhy', { pct: d.scheme.rules.monthResult.pct, x: num(it.factor, 2) })]);
+        }
+        if (it.mult && it.mult !== 1) {
+          used.season = true;
+          flags.push([t('mv.k.season', { season: it.season || '—', x: num(it.mult, 2) }), t('mv.k.seasonWhy', { season: it.season || '—', x: num(it.mult, 2) })]);
+        }
+        if (it.type === 'plan') { used.share = true; flags.push([t('mv.i.share', { pct: it.share }), t('mv.k.shareWhy')]); }
+        const flagHtml = flags.map(([text, why]) => `<span${why ? ` title="${esc(why)}"` : ''}>${esc(text)}</span>`).join(' · ');
         return `<tr${it.burned || it.before ? ' class="is-burned"' : ''}>
           <td>${esc(dayLabel(it.day || (it.at || '').slice(0, 10)))}</td>
-          <td>${TYPE_ICON[it.type] || '•'} ${esc(t(`mv.t.${it.type}`))}${what ? `<small class="muted"> ${esc(what)}</small>` : ''}${flags.length ? `<small class="mv-flags">${esc(flags.join(' · '))}</small>` : ''}</td>
+          <td>${TYPE_ICON[it.type] || '•'} ${esc(t(`mv.t.${it.type}`))}${what ? `<small class="muted"> ${esc(what)}</small>` : ''}${flags.length ? `<small class="mv-flags">${flagHtml}</small>` : ''}</td>
           <td>${it.base ? esc(thb(it.base)) : ''}</td>
           <td><b>${esc(thb(it.amount))}</b></td></tr>`;
       }).join('');
       const more = !st.allItems && p.items.length > ITEMS_SHOWN ? `<button type="button" class="link" data-mv-allitems>${esc(t('mv.i.more', { n: p.items.length - ITEMS_SHOWN }))}</button>` : '';
+      // Легенда: что значит каждый коэффициент из строк выше (только те, что встретились), с настоящими значениями
+      const seasonList = (d.seasons || []).map((x) => `${x.name} ×${num(d.scheme.seasons?.[x.id]?.mult ?? 1, 2)}`).join(', ');
+      const legend = [
+        used.season ? t('mv.k.legendSeason', { list: seasonList || '—' }) : '',
+        used.month ? t('mv.k.legendMonth', { pct: d.scheme.rules.monthResult.pct, x: num(d.scheme.rules.monthResult.factor, 2) }) : '',
+        used.late ? t('mv.k.legendLate', { x: num(d.scheme.offHoursIssueX, 1) }) : '',
+        used.share ? t('mv.k.shareWhy') : ''
+      ].filter(Boolean);
+      const legendHtml = legend.length ? `<div class="mv-legend"><b>${esc(t('mv.k.title'))}</b><ul>${legend.map((x) => `<li>${esc(x)}</li>`).join('')}</ul><p class="muted">${esc(t('mv.k.formula'))}</p></div>` : '';
       return `<div class="mv-detail">
           ${weeks}
           ${months ? `<ul class="mv-list">${months}</ul>` : ''}
           ${errors ? `<h4>🔴 ${esc(t('mv.e.title'))}</h4><ul class="mv-list">${errors}</ul>` : ''}
           ${cases ? `<h4>⏳ ${esc(t('mv.c.title'))}</h4><ul class="mv-list">${cases}</ul>` : ''}
           <h4>💰 ${esc(t('mv.i.title'))}</h4>
-          ${itemRows ? `<div class="mv-scroll"><table class="mv-items"><thead><tr><th>${esc(t('mv.i.day'))}</th><th>${esc(t('mv.i.what'))}</th><th>${esc(t('mv.i.base'))}</th><th>${esc(t('mv.i.amount'))}</th></tr></thead><tbody>${itemRows}</tbody></table></div>${more}` : `<p class="muted">${esc(t('mv.i.none'))}</p>`}
+          ${itemRows ? `<div class="mv-scroll"><table class="mv-items"><thead><tr><th>${esc(t('mv.i.day'))}</th><th>${esc(t('mv.i.what'))}</th><th>${esc(t('mv.i.base'))}</th><th>${esc(t('mv.i.amount'))}</th></tr></thead><tbody>${itemRows}</tbody></table></div>${more}${legendHtml}` : `<p class="muted">${esc(t('mv.i.none'))}</p>`}
         </div>`;
     }
 

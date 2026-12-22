@@ -51,16 +51,7 @@ export const LOST_REASONS = ['expensive', 'no_vehicle', 'no_answer', 'changed_mi
 const DAY_MS = 86400000;
 
 /** День YYYY-MM-DD ± n дней */
-const shiftDay = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 
-/**
- * Дата выдачи по заявке прошла, а брони, договора и выдачи нет (решение владельца 17.12):
- *   - с дня после даты выдачи — ведущему вопрос «Дата выдачи прошла, брони нет» (Отказ / Внести бронь);
- *   - дата выдачи прошла больше суток назад — заявка больше не держит машину (бот и сайт видят её свободной).
- * Сутки запаса — чтобы менеджер или Аналитик успели связать заявку с выдачей.
- */
-export const pickupPassed = (r, today = todayIso()) => Boolean(r?.date_from) && r.date_from < today;
-export const holdExpired = (r, today = todayIso()) => Boolean(r?.date_from) && r.date_from < shiftDay(today, -1);
 
 const q = {
   get: db.raw.prepare('SELECT * FROM request_stages WHERE request_id = ?'),
@@ -71,8 +62,6 @@ const q = {
   contracts: db.raw.prepare(`SELECT id, number, event_id, data FROM documents WHERE kind = 'contract' AND json_extract(data, '$.requestId') IS NOT NULL`),
   contract: db.raw.prepare("SELECT id, number, event_id, data FROM documents WHERE id = ? AND kind = 'contract'"),
   note: db.raw.prepare('INSERT INTO request_notes (request_id, at, by_email, by_name, kind, text) VALUES (?, ?, ?, ?, ?, ?)'),
-  cancelAsk: db.raw.prepare('UPDATE request_stages SET cancel_op = ?, cancel_at = ?, cancel_reason = ?, cancel_kept_at = NULL WHERE request_id = ?'),
-  cancelKeep: db.raw.prepare('UPDATE request_stages SET cancel_kept_at = ? WHERE request_id = ?'),
   archive: db.raw.prepare('UPDATE requests SET archived_at = ?, archived_by = ? WHERE id = ? AND archived_at IS NULL'),
   // Когда человек (портал, телефон компании) последний раз писал клиенту — для «Ведущий молчит»
   humans: db.raw.prepare('SELECT address, phone, last_human_at FROM bot_chats WHERE last_client_at >= ?'),
@@ -243,16 +232,6 @@ export function dealOf(r, ctx) {
   const manual = s?.stage && STAGES.includes(s.stage) && (!dataAt || s.stage_at > dataAt);
   if (manual) stage = s.stage;
   const hasVehicle = Boolean((booking && booking.state !== 'cancelled') || contractRow || issue || link);
-  // Бронь отменили (не тест) — вопрос ведущему «Заявка ещё нужна? Закрыть / Оставить», пока не ответил
-  const opAsk = booking?.state === 'cancelled' && s?.cancel_op && Number(s.cancel_op) === booking.opId && !s.cancel_kept_at
-    && !['lost', 'done'].includes(stage) && ['new', 'taken'].includes(r.status) && !r.archived_at
-    ? { opId: booking.opId, at: s.cancel_at, reason: s.cancel_reason || '' } : null;
-  // То же для привязанной брони: «Оставить» после её отмены снимает вопрос
-  if (linkGone) linkGone.kept = Boolean(s?.cancel_kept_at && s.cancel_kept_at >= linkGone.at);
-  const linkAsk = linkGone && !linkGone.kept && !(booking && booking.state !== 'cancelled') && !contractRow && !issue
-    && !['lost', 'done'].includes(stage) && ['new', 'taken'].includes(r.status) && !r.archived_at && r.channel !== 'test'
-    ? { ref: linkGone.ref, at: linkGone.at, code: linkGone.code, reason: linkGone.reason, vehicle: linkGone.vehicle, plate: linkGone.plate } : null;
-  const cancelAsk = opAsk || linkAsk;
   // Просил одно, взял другое — видно в карточке (и в отчётах Продажника)
   const asked = String(r.model || '').replace(/\s*\(.*$/, '').trim();
   const took = (booking && booking.state !== 'cancelled' ? booking.vehicle : '') || link?.vehicle || '';
@@ -266,51 +245,15 @@ export function dealOf(r, ctx) {
     confirmed,
     lost: stage === 'lost' ? { reason: s?.lost_reason || 'other', note: s?.lost_note || '' } : null,
     linked: link,
-    linkGone: linkGone ? { ref: linkGone.ref, at: linkGone.at, kept: linkGone.kept } : null,
-    cancelAsk,
+    // Привязанную бронь отменили или удалили: что за бронь и почему (код причины — из «✖ Отменить бронь»)
+    linkGone: linkGone ? { ref: linkGone.ref, at: linkGone.at, code: linkGone.code || null, reason: linkGone.reason || '', vehicle: linkGone.vehicle, plate: linkGone.plate } : null,
     asks: ctx.asks?.get(r.id) || [],
-    // Дата выдачи прошла, а брони, договора и выдачи нет — «Отказ (клиент не пришёл)» / «Внести бронь»
-    staleAsk: cancelAsk ? null : staleOf(r, { stage, booking, contractRow, issue, link, today: ctx.today }),
     // Взяли и молчат: клиенту ни слова после того, как взяли (ведущему — «Мой день», push)
     silent: silentOf(r, stage, ctx),
     swap: asked && took && modelKey(asked) !== modelKey(took) ? { asked, took } : null,
     // Перенесли на «Бронь» / «Аренда» руками, а техники нет — жёлтая метка «Техника не привязана»
     unlinked: ['booked', 'confirmed', 'rent'].includes(stage) && !hasVehicle
   };
-}
-
-/** Вопрос «Дата выдачи прошла, брони нет»: заявка клиента в работе (новая или взятая), без брони, договора и выдачи */
-function staleOf(r, { stage, booking, contractRow, issue, link, today }) {
-  if (!pickupPassed(r, today || todayIso())) return null;
-  if (r.kind === 'question' || notClient(r) || r.merged_into || r.archived_at || !['new', 'taken'].includes(r.status)) return null;
-  if (!['new', 'work'].includes(stage)) return null;
-  // Отменённая бронь не в счёт: «Заявка ещё нужна?» — главнее (cancelAsk), после «Оставить» спросим про дату
-  if ((booking && booking.state !== 'cancelled') || contractRow || issue || link) return null;
-  return { from: r.date_from, to: r.date_to || null, expired: holdExpired(r, today || todayIso()) };
-}
-
-/**
- * Заявки, которые «держат» машину своей модели на свои даты (сайт и бот вычитают её из свободных,
- * чтобы последнюю машину не пообещать двоим): новые и взятые заявки с моделью и датами, по которым
- * ещё нет ни брони, ни договора, ни привязанной аренды. Бронь или аренда на машине уже занимает её
- * в календаре — второй раз не держим; бронь отменили — заявка больше не держит (пока ведущий не
- * ответит «Оставить» на вопрос «Заявка ещё нужна?»). Отказ и
- * «Завершена» — не держат. Дата выдачи прошла больше суток назад, а брони нет (клиент не пришёл) —
- * тоже не держит (решение владельца 17.12). Снимок парка не нужен (этап «в аренде / завершена» тут не важен).
- */
-export function holdingRequests() {
-  // Заявки сотрудников (и его «🧪 Тест») машину не держат: это не клиент
-  const today = todayIso();
-  const list = db.listActiveRequests().filter((r) => r.model && r.date_from && r.date_to && r.kind !== 'question' && !r.merged_into && !notClient(r)
-    && !holdExpired(r, today));
-  if (!list.length) return [];
-  const ctx = lightContext();
-  return list.filter((r) => {
-    const d = dealOf(r, ctx);
-    // Бронь отменили, а ведущий ответил «Оставить» (клиент ещё хочет) — заявка снова держит машину
-    const kept = d.booking?.state === 'cancelled' && Boolean(ctx.stages.get(r.id)?.cancel_kept_at);
-    return (!d.booking || kept) && !d.contract && !d.issue && !d.linked && (!d.linkGone || d.linkGone.kept) && !['lost', 'done'].includes(d.stage);
-  });
 }
 
 /**
@@ -327,41 +270,35 @@ export function silentRequests(now = Date.now()) {
     .map((x) => ({ ...x, leader: takerEmail(x.r.taken_by_id, x.r.taken_by_name) }));
 }
 
-/**
- * Привязанную к заявке бронь отменили или удалили за последние сутки-двое (для push.js): ведущему —
- * push «Бронь по заявке #N отменена. Заявка ещё нужна?» (один раз). [{ r, ask, leader }]
- */
-export function linkCancelAsks(now = Date.now(), withinMs = 2 * DAY_MS) {
-  const list = db.listActiveRequests().filter((r) => ['new', 'taken'].includes(r.status) && !r.merged_into);
-  if (!list.length) return [];
-  const ctx = lightContext(now);
-  const since = new Date(now - withinMs).toISOString();
-  return list.filter((r) => ctx.links.get(r.id)?.length).map((r) => ({ r, ask: dealOf(r, ctx).cancelAsk }))
-    .filter((x) => x.ask?.ref && x.ask.at >= since)
-    .map((x) => ({ ...x, leader: x.r.status === 'taken' ? takerEmail(x.r.taken_by_id, x.r.taken_by_name) : null }));
-}
-
-/** Текст push «Бронь по заявке #N отменена. Заявка ещё нужна?» */
-export const CANCEL_PUSH = {
-  ru: 'Бронь по заявке #{id} отменена. Заявка ещё нужна?',
-  en: 'The booking of request #{id} was cancelled. Is the request still needed?',
-  th: 'การจองของคำขอ #{id} ถูกยกเลิก ยังต้องการคำขอนี้อยู่ไหม?'
-};
-
 /* ------------------------------------------------- Бронь отменили */
 
 // Отмена «тест» или «ошибка»: так пишут в причине отмены (или способ «внесено по ошибке» у предоплаты)
 const TEST_CANCEL = /тест|test|ошиб|mistake|wrong|дубл|duplicate|ทดสอบ|ผิด/i;
 const BOT_FIX = { email: null, name: 'Бот' };
 
+// Причина отмены брони → этап заявки (решение владельца 22.12): «клиент пропал / отказался» — «Отказ»
+// с этой причиной; другие причины — заявка снова «В работе», дальше её ведёт бот (requestFollowup.js)
+export const CANCEL_LOST = { gone: 'no_answer', refused: 'changed_mind' };
+const CANCEL_NOTE = { gone: 'клиент пропал', refused: 'клиент отказался' };
+
+/** Заявку — в «Отказ» из-за отменённой брони (запись этапа, заметка в истории) */
+function loseByCancel(r, code, why, what = '', cancelAt = null) {
+  // Этап «Отказ» должен быть позже самой отмены: иначе в ту же миллисекунду отмена «новее» этапа и заявка снова «В работе»
+  const now = new Date(Math.max(Date.now(), (Date.parse(cancelAt || '') || 0) + 1)).toISOString();
+  const note = ['Бронь отменена', what, CANCEL_NOTE[code], why].filter(Boolean).join(': ').slice(0, 300);
+  q.ensure.run(r.id);
+  q.setStage.run('lost', now, BOT_FIX.name, CANCEL_LOST[code], note, r.id);
+  addNote(r.id, BOT_FIX, 'lost', `${CANCEL_LOST[code]}: ${note}`);
+}
+
 /**
- * Бронь по заявке отменили (opsRegistry.js, «Отменить» в «Операциях»). Другая бронь по заявке
- * ещё действует — ничего. Отменили как тест или ошибку, и заявка родилась вместе с этой бронью
- * (кабинет агента, минута в минуту) — заявка закрывается сама: «Отказ» с причиной и архив.
- * Иначе — вопрос ведущему в карточке «Бронь отменена. Заявка ещё нужна?» и push на телефон.
- *   { requestId, opId, opAt, reason, mode } → 'closed' | 'asked' | null
+ * Бронь по заявке отменили (opsRegistry.js, «Отменить» в «Операциях» или «✖ Отменить бронь»). Другая бронь по
+ * заявке ещё действует — ничего. Отменили как тест или ошибку, и заявка родилась вместе с этой бронью
+ * (кабинет агента, минута в минуту) — заявка закрывается сама: «Отказ» и архив. Причина «клиент пропал»
+ * или «клиент отказался» — «Отказ» с этой причиной. Иначе заявка снова «В работе» (без вопросов ведущему).
+ *   { requestId, opId, opAt, reason, mode, code } → 'closed' | 'lost' | 'work' | null
  */
-export async function afterBookingCancel({ requestId, opId, opAt, reason = '', mode = null }) {
+export async function afterBookingCancel({ requestId, opId, opAt, reason = '', mode = null, code = null }) {
   const r = db.getRequest(Number(requestId) || 0);
   if (!r || r.channel === 'test' || r.archived_at || r.merged_into || !['new', 'taken'].includes(r.status)) return null;
   if ((bookingsByRequest().get(r.id) || []).some((b) => b.active)) return null;
@@ -377,30 +314,85 @@ export async function afterBookingCancel({ requestId, opId, opAt, reason = '', m
     console.log(`Request #${r.id}: its booking op${opId} was cancelled as a test or mistake — request closed and archived`);
     return 'closed';
   }
-  q.cancelAsk.run(Number(opId) || null, now, why || null, r.id);
-  addNote(r.id, BOT_FIX, 'booking_cancelled', why || null);
-  console.log(`Request #${r.id}: booking op${opId} cancelled — asking the leader whether the request is still needed`);
-  if (r.taken_by_id?.startsWith('portal:')) {
-    const email = r.taken_by_id.slice('portal:'.length);
-    try {
-      const { pushToStaff } = await import('./push.js');
-      await pushToStaff(email, (lang) => ({ title: (CANCEL_PUSH[lang] || CANCEL_PUSH.en).replace('{id}', r.id), body: why, url: `/?open=${encodeURIComponent(`request:${r.id}`)}` }));
-    } catch (err) {
-      console.error(`Request #${r.id}: push about the cancelled booking failed:`, err.message);
-    }
+  if (CANCEL_LOST[code]) {
+    const cancelAt = (bookingsByRequest().get(r.id) || []).map((b) => b.stateAt || '').sort().at(-1) || null;
+    loseByCancel(r, code, why, '', cancelAt);
+    console.log(`Request #${r.id}: booking op${opId} cancelled (${code}) — request lost`);
+    return 'lost';
   }
-  return 'asked';
+  addNote(r.id, BOT_FIX, 'booking_cancelled', why || null);
+  console.log(`Request #${r.id}: booking op${opId} cancelled — request back in work`);
+  return 'work';
 }
 
-/** POST /api/staff/requests/cancel-keep { id } — «Оставить»: заявка ещё нужна, вопрос снимаем */
-export async function requestCancelKeep(staff, req, res) {
-  const body = await readJson(req, 4 * 1024);
-  const r = requestOr404(body.id);
-  if (!mayWork(r, staff)) throw new HttpError(403, 'not_yours');
-  q.ensure.run(r.id);
-  q.cancelKeep.run(new Date().toISOString(), r.id);
-  addNote(r.id, staff, 'booking_kept', null);
-  sendJson(res, 200, { ok: true });
+/**
+ * Привязанную к заявке бронь (отчёт группы, портал) отменили с причиной «клиент пропал / отказался» —
+ * заявка в «Отказ» сама, один раз (для push.js, раз в 5 минут). Другие причины — ничего: этап и так
+ * снова «В работе». Ручной этап после отмены (ведущий сам двигал) — не трогаем. → число закрытых
+ */
+export function settleCancelledLinks(now = Date.now()) {
+  const list = db.listActiveRequests().filter((r) => ['new', 'taken'].includes(r.status) && !r.merged_into && !r.archived_at && r.channel !== 'test');
+  if (!list.length) return 0;
+  const ctx = lightContext(now);
+  let n = 0;
+  for (const r of list) {
+    if (!ctx.links.get(r.id)?.length) continue;
+    const d = dealOf(r, ctx);
+    const g = d.linkGone;
+    if (!g || !CANCEL_LOST[g.code] || d.linked || d.contract || d.issue || ['active', 'issued'].includes(d.booking?.state)) continue;
+    if (['lost', 'done'].includes(d.stage)) continue;
+    const s = ctx.stages.get(r.id);
+    if (s?.stage_at && s.stage_at > g.at) continue;
+    loseByCancel(r, g.code, g.reason, [g.vehicle, g.plate ? `#${g.plate}` : ''].filter(Boolean).join(' '), g.at);
+    console.log(`Request #${r.id}: linked booking ${g.ref} cancelled (${g.code}) — request lost`);
+    n += 1;
+  }
+  return n;
+}
+
+/* ---------------------------- Другие заявки на ту же модель и даты (подсказка) */
+
+/**
+ * Открытые заявки на эту модель с пересечением дат: «Новая» или «В работе», клиентские, не вопрос.
+ * Решение владельца 22.12: машину держит только бронь, заявка — нет; сотрудник видит лишь подсказку
+ * «есть ещё заявка №N (ведёт X)», она ничего не блокирует, клиенты её не видят.
+ *   { model, from, to, exceptId } → [{ id, leader, from, to }]
+ */
+export function otherRequests({ model, from, to, exceptId = null }, now = Date.now()) {
+  // Название модели в карточке парка и в заявке бывает разным («ADV 350» / «Honda ADV 350») — можно дать несколько
+  const keys = new Set((Array.isArray(model) ? model : [model]).map(modelKey).filter(Boolean));
+  if (!keys.size || !/^\d{4}-\d{2}-\d{2}$/.test(from || '') || !/^\d{4}-\d{2}-\d{2}$/.test(to || '')) return [];
+  const except = Number(exceptId) || 0;
+  const list = db.listActiveRequests().filter((r) => r.id !== except && !r.merged_into && r.kind !== 'question' && !notClient(r)
+    && r.date_from && r.date_to && r.date_from <= to && r.date_to >= from && keys.has(modelKey(r.model)));
+  if (!list.length) return [];
+  const ctx = lightContext(now);
+  return list.filter((r) => ['new', 'work'].includes(dealOf(r, ctx).stage))
+    .map((r) => ({ id: r.id, leader: r.status === 'taken' ? r.taken_by_name || null : null, from: r.date_from, to: r.date_to }))
+    .sort((a, b) => a.id - b.id);
+}
+
+/** То же для списка заявок разом (карточки в CRM): id заявки → другие заявки на её модель и даты */
+export function otherRequestsMap(list, now = Date.now()) {
+  const open = db.listActiveRequests().filter((r) => !r.merged_into && r.kind !== 'question' && !notClient(r) && r.date_from && r.date_to && modelKey(r.model));
+  if (open.length < 2) return new Map();
+  const ctx = lightContext(now);
+  const live = open.filter((r) => ['new', 'work'].includes(dealOf(r, ctx).stage));
+  const byKey = new Map();
+  for (const r of live) {
+    const k = modelKey(r.model);
+    if (!byKey.has(k)) byKey.set(k, []);
+    byKey.get(k).push(r);
+  }
+  const out = new Map();
+  for (const r of list) {
+    const k = r.kind === 'question' || !r.date_from || !r.date_to ? null : modelKey(r.model);
+    const same = (k && byKey.get(k)) || [];
+    const hits = same.filter((x) => x.id !== r.id && x.date_from <= r.date_to && x.date_to >= r.date_from)
+      .map((x) => ({ id: x.id, leader: x.status === 'taken' ? x.taken_by_name || null : null, from: x.date_from, to: x.date_to }));
+    if (hits.length) out.set(r.id, hits);
+  }
+  return out;
 }
 
 /* ------------------------------------------------------------ Права */
@@ -427,10 +419,6 @@ export function dealActions(r, deal, staff) {
     move: mayWork(r, staff),
     // Заявка сотрудника (курьер спросил про клиента) и «🏢 B2B»: «✅ Решено» / «Завершена» — без причины отказа
     resolve: mayWork(r, staff) && (r.sender === 'staff' || b2b) && !['done', 'lost'].includes(deal.stage),
-    // «Бронь отменена. Заявка ещё нужна?» — «Закрыть» (отказ с причиной) / «Оставить»
-    cancelAsk: mayWork(r, staff) && Boolean(deal.cancelAsk),
-    // «Дата выдачи прошла, брони нет» — «❌ Отказ (клиент не пришёл)» / «📅 Внести бронь»
-    stale: mayWork(r, staff) && Boolean(deal.staleAsk),
     // «👷 Это сотрудник» / «🤝 Это агент» / «🙋 Это клиент» (номер запоминается — только WhatsApp и Telegram),
     // «🏢 B2B» — любой заявке: менеджер, владелец, админ. Из кабинета агента — всегда агент
     sender: (canFixDeals(staff) || isOwnerOrAdmin(staff)) && r.channel !== 'agent' && r.channel !== 'test' && !r.archived_at,
