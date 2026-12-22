@@ -23,7 +23,8 @@ import { can } from './roles.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { infoOfReport } from './agentMarks.js';
 import { tail9 } from './agentClients.js';
-import { getFleet, plateKey } from './fleet.js';
+import { getFleet, plateKey, wsOnlyPlan } from './fleet.js';
+import { getWsSnapshotRaw } from './ws/sync.js';
 import { chatForRequest } from './botChats.js';
 
 const SCAN_BACK_MS = 14 * DAY_MS;
@@ -46,8 +47,9 @@ const q = {
   events: db.raw.prepare(`SELECT * FROM vehicle_events WHERE kind IN ('reserve', 'rent') AND undone_at IS NULL AND at >= ? ORDER BY at`),
   opForm: db.raw.prepare('SELECT form FROM op_drafts WHERE id = ?'),
   docData: db.raw.prepare('SELECT data FROM documents WHERE id = ?'),
+  // Вопросы тоже (решение 22.12): клиент спросил, а потом пришёл и взял — заявка-вопрос привязывается по телефону или нику
   open: db.raw.prepare(`SELECT * FROM requests WHERE status IN ('new', 'taken') AND channel != 'test' AND archived_at IS NULL AND merged_into IS NULL AND (sender IS NULL OR sender != 'staff')
-    AND (kind IS NULL OR kind != 'question') AND created_at >= ? ORDER BY id DESC`),
+    AND created_at >= ? ORDER BY id DESC`),
   note: db.raw.prepare('INSERT INTO request_notes (request_id, at, by_email, by_name, kind, text) VALUES (?, ?, ?, ?, ?, ?)'),
   request: db.raw.prepare('SELECT * FROM requests WHERE id = ?')
 };
@@ -108,6 +110,32 @@ export async function candidates(sinceMs, now = Date.now()) {
       at: e.at, by: e.by_name || null, owner });
   }
   return out.filter((c) => Date.parse(c.at) <= now).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+
+/**
+ * Брони, которые есть только в Автопрокате (в портале их нет, решение 22.12): «ws:<госномер>:<с>».
+ * Клиента Автопрокат не отдаёт — такая бронь подходит к заявке только по модели и датам (Аналитик);
+ * предупреждение «перенести в портал» при этом остаётся
+ */
+export async function wsCandidates(now = Date.now()) {
+  const raw = getWsSnapshotRaw();
+  if (!raw) return [];
+  const list = await wsOnlyPlan(raw).catch(() => []);
+  const at = new Date(Math.min(now, Date.parse(raw.updatedAt || '') || now)).toISOString();
+  return list.filter((p) => p.kind === 'reserve' && day(p.from) && plateKey(p.plate))
+    .map((p) => ({ ref: `ws:${plateKey(p.plate)}:${day(p.from)}`, kind: 'booking', plate: p.plate, model: p.model || '', from: day(p.from), to: day(p.to),
+      name: '', phone: '', nick: '', at, by: null, owner: null, ws: true }));
+}
+
+/** Брони и аренды для сверки с заявками: портал, группа и брони только в Автопрокате */
+export async function allCandidates(sinceMs, now = Date.now()) {
+  return [...await candidates(sinceMs, now), ...await wsCandidates(now)];
+}
+
+/** С какого времени искать брони и аренды: от самой старой открытой заявки (минус сутки), не дальше 45 дней */
+export function scanSince(open, now = Date.now()) {
+  const oldest = Math.min(now, ...open.map((r) => Date.parse(r.created_at)).filter(Number.isFinite));
+  return Math.max(now - OPEN_BACK_MS, oldest - DAY_MS);
 }
 
 /** Как бронь или аренда совпадает с клиентом заявки: 'phone' | 'nick' | 'name' | null */
@@ -191,9 +219,11 @@ export async function scanRequestLinks(now = Date.now()) {
     since = new Date(now - 2 * DAY_MS).toISOString();
     db.setSetting('request_links_since', since);
   }
-  const list = await candidates(Math.max(Date.parse(since), now - SCAN_BACK_MS), now);
-  if (!list.length) return { linked: 0, asked: 0 };
   const open = q.open.all(new Date(now - OPEN_BACK_MS).toISOString());
+  // Бронь или аренда — в любой момент после создания заявки (решение 22.12), а не только за последние 2 недели
+  const list = await candidates(Math.min(Math.max(Date.parse(since), now - SCAN_BACK_MS), scanSince(open, now)), now);
+  await followWsLinks(list, now).catch((err) => console.error('Request links: Avtoprokat follow failed:', err.message));
+  if (!list.length) return { linked: 0, asked: 0 };
   const seen = q.seen.all();
   const taken = new Set(seen.filter((s) => s.state === 'linked').map((s) => s.ref));
   const tried = new Set(seen.map((s) => `${s.request_id}|${s.ref}`));
@@ -216,6 +246,73 @@ export async function scanRequestLinks(now = Date.now()) {
     console.log(`Request #${fit[0].r.id}: is ${c.ref} its ${c.kind}? Only the name matches — asking the lead`);
   }
   return { linked, asked };
+}
+
+/**
+ * Заявка привязана к брони, которая была только в Автопрокате («ws:…»). Её перенесли в портал или отчётом
+ * в группу — ссылка переходит на эту бронь или аренду (тот же госномер, даты пересекаются). Бронь из
+ * Автопроката пропала до начала, а в портале её нет — отменили: ссылка снимается, заявка снова «В работе»
+ */
+async function followWsLinks(list, now = Date.now()) {
+  const wsLinks = q.linked.all().filter((l) => String(l.ref).startsWith('ws:'));
+  if (!wsLinks.length) return 0;
+  const raw = getWsSnapshotRaw();
+  if (!raw || now - (Date.parse(raw.updatedAt || '') || 0) > 3 * 3600 * 1000) return 0;     // снимок старый — не гадаем
+  const live = new Set((await wsCandidates(now)).map((c) => c.ref));
+  const taken = new Set(q.linked.all().map((l) => l.ref));
+  let moved = 0;
+  for (const l of wsLinks) {
+    if (live.has(l.ref)) continue;
+    const key = plateKey(l.plate);
+    const next = list.find((c) => !c.owner && !taken.has(c.ref) && plateKey(c.plate) === key && c.from && l.date_from
+      && c.from <= (l.date_to || l.date_from) && (c.to || c.from) >= l.date_from);
+    if (next) {
+      save(l.request_id, { ref: l.ref, kind: l.kind, plate: l.plate, model: l.model, from: l.date_from, to: l.date_to, name: l.client }, 'no', 'moved', null);
+      try { linkRequest(l.request_id, next, 'ws_moved', null); taken.add(next.ref); moved += 1; } catch (err) { console.error(`Request link ${next.ref}:`, err.message); }
+      continue;
+    }
+    // Начало ещё впереди, а брони нет ни в Автопрокате, ни в портале — отменили
+    if (l.date_from && l.date_from > new Date(now + 7 * 3600 * 1000).toISOString().slice(0, 10)) {
+      unlinkRequest(l.request_id, l.ref, null);
+      console.log(`Request #${l.request_id}: Avtoprokat booking ${l.ref} is gone — link removed`);
+    }
+  }
+  return moved;
+}
+
+/**
+ * Проверить одну заявку (перед архивом «даты прошли» и когда клиент пишет «уже взял»): есть ли бронь или
+ * аренда этого клиента после создания заявки. Телефон или ник — привязать; одна бронь той же модели на те
+ * же даты (без другой подходящей заявки) — привязать; иначе — ничего. → { linked: ссылка | null, how }
+ */
+export async function recheckRequest(requestId, now = Date.now()) {
+  const r = q.request.get(Number(requestId));
+  if (!r || r.archived_at || r.merged_into || !['new', 'taken'].includes(r.status)) return { linked: null, how: null };
+  const have = q.linked.all().find((l) => l.request_id === r.id);
+  if (have) return { linked: view(have), how: have.how };
+  const open = q.open.all(new Date(now - OPEN_BACK_MS).toISOString());
+  const list = (await allCandidates(scanSince([r], now), now)).filter((c) => !c.owner && Date.parse(r.created_at) <= Date.parse(c.at) + DAY_MS);
+  const taken = new Set(q.linked.all().map((l) => l.ref));
+  const refused = new Set(q.seen.all().filter((l) => l.state === 'no' && l.request_id === r.id).map((l) => l.ref));
+  const free = list.filter((c) => !taken.has(c.ref) && !refused.has(c.ref));
+  const pick = (c, how) => {
+    linkRequest(r.id, c, how, null);
+    return { linked: view({ ...c, date_from: c.from, date_to: c.to, client: c.name, how, by_name: null, at: nowIso() }), how };
+  };
+  // Телефон или ник: последняя такая бронь или аренда (аренда главнее брони)
+  const sure = free.filter((c) => ['phone', 'nick'].includes(matchOf(c, r)));
+  if (sure.length) {
+    const best = sure.filter((c) => c.kind === 'rent').at(-1) || sure.at(-1);
+    return pick(best, matchOf(best, r));
+  }
+  // Модель и даты: ровно одна такая бронь, и к ней не подходит другая открытая заявка
+  if (!r.model || !r.date_from || !r.date_to) return { linked: null, how: null };
+  const key = modelKey(r.model);
+  const near = free.filter((c) => c.from && modelKey(c.model) === key && c.from <= r.date_to && (c.to || c.from) >= r.date_from);
+  if (near.length !== 1) return { linked: null, how: null };
+  const c = near[0];
+  const rivals = open.filter((x) => x.id !== r.id && x.model && modelKey(x.model) === key && x.date_from && x.date_from <= (c.to || c.from) && x.date_to >= c.from);
+  return rivals.length ? { linked: null, how: null } : pick(c, 'model_dates');
 }
 
 let timer = null;

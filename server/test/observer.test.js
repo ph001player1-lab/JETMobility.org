@@ -12,7 +12,10 @@ const db = await import('../src/db.js');
 await import('../src/team.js');
 const { observerStatus } = await import('../src/journal/observer.js');
 
+// Не раньше полуночи по Пхукету: сразу после полуночи «5 минут назад» — это уже вчера
+const midnight = () => Date.parse(`${new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10)}T00:00:00+07:00`);
 const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
+const todayAgo = (min) => new Date(Math.max(Date.now() - min * 60000, Math.min(Date.now(), midnight() + (10 - min) * 1000))).toISOString();
 const addMsg = (id, ts, source = 'live') => db.raw.prepare("INSERT INTO wa_messages (id, source, ts, author, author_name, text, kind, status) VALUES (?, ?, ?, 'x@c.us', 'Tester', 'тест', 'note', 'parsed')").run(id, source, ts);
 
 test('first start, no report yet: «wait», not «no group»', () => {
@@ -23,10 +26,10 @@ test('first start, no report yet: «wait», not «no group»', () => {
 });
 
 test('today and last message come from stored group messages', () => {
-  addMsg('m1', ago(5));
-  addMsg('m2', ago(2));
+  addMsg('m1', todayAgo(5));
+  addMsg('m2', todayAgo(2));
   addMsg('old', '2020-01-01T00:00:00.000Z');
-  addMsg('imp', ago(1), 'import');
+  addMsg('imp', todayAgo(1), 'import');
   const o = observerStatus();
   assert.equal(o.today.received >= 2, true);
   assert.equal(o.today.received <= 3, true); // m1/m2 (+ «old» не сегодня, «imp» — выгрузка, не считается)

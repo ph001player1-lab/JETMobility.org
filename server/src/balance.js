@@ -161,7 +161,8 @@ export function cashFlow(from, to, now = Date.now(), rates = currentRates().rate
   }
   // Расход «из средств владельца» (например, комиссия агенту из его денег): касса не уменьшилась —
   // это взнос владельца в тот же день
-  for (const e of b > a ? portalExpensesBetween(a, b) : []) {
+  // Расходы записаны по дню (время условное — полдень): сегодняшний учитываем и до полудня
+  for (const e of portalExpensesBetween(a, dayStart(to) + DAY_MS)) {
     if (!e.ownerMoney) continue;
     const day = todayIso(new Date(e.at));
     inByDay.set(day, (inByDay.get(day) || 0) + e.thb);

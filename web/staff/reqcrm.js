@@ -84,7 +84,7 @@
       if (l) {
         const how = t(`rq.linkHow.${l.how || 'manual'}`, { by: l.by || '—' });
         lines.push(`🔗 <b>${esc(l.vehicle || '—')}</b>${l.plate ? ` (${esc(l.plate)})` : ''} · ${esc(dm(l.from))}–${esc(dm(l.to))} · ${esc(t(`rq.kind.${l.kind}`))}
-          · <span class="muted">${esc(t(`rq.src.${String(l.ref).startsWith('group:') ? 'group' : 'portal'}`))}, ${esc(how)}</span>${r.actions?.move ? ` <button type="button" class="link" data-rq-unlink="${r.id}" data-ref="${esc(l.ref)}">${esc(t('rq.unlink'))}</button>` : ''}`);
+          · <span class="muted">${esc(t(`rq.src.${String(l.ref).startsWith('group:') ? 'group' : String(l.ref).startsWith('ws:') ? 'ws' : 'portal'}`))}, ${esc(how)}</span>${r.actions?.move ? ` <button type="button" class="link" data-rq-unlink="${r.id}" data-ref="${esc(l.ref)}">${esc(t('rq.unlink'))}</button>` : ''}`);
       }
       if (d.swap) lines.push(`🔁 ${esc(t('rq.swap', d.swap))}`);
       // Совпало только имя — «это бронь по этой заявке?» (портал сам не привязывает)

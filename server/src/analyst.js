@@ -41,7 +41,7 @@ import { HttpError, sendJson, readJson } from './http.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { aiBotSettings } from './itSettings.js';
 import { aiRolePerms, AI_ANALYST_ROLE } from './access.js';
-import { candidates, matchOf, modelKey, linkRequest, unlinkRequest, linkState, allLinks, openRequests } from './requestLinks.js';
+import { allCandidates, scanSince, matchOf, modelKey, linkRequest, unlinkRequest, linkState, allLinks, openRequests } from './requestLinks.js';
 import { getPortalSnapshot, portalSnapshotNow, invalidateFleet, plateKey } from './fleet.js';
 import { addCheck, lastCheckOf, checksAfter, removeCheck, getEvent, setEventWa, statusChangeText } from './vehicleStatus.js';
 import { postFleetEvent } from './wabot.js';
@@ -235,10 +235,11 @@ const reqBrief = (r) => ({ id: r.id, name: r.client_name || '', model: r.model |
  * уже привязал однозначные; здесь — то, что он пропустил.
  */
 async function linkProposals(now, out, hyps) {
-  const list = await candidates(now - SCAN_BACK_MS, now);
-  if (!list.length) return;
   const open = openRequests(now);
   if (!open.length) return;
+  // С создания самой старой открытой заявки (решение 22.12): вопросы, заявки без модели и дат, брони только в Автопрокате
+  const list = await allCandidates(Math.min(now - SCAN_BACK_MS, scanSince(open, now)), now);
+  if (!list.length) return;
   const links = allLinks();
   const taken = new Set(links.filter((l) => l.state === 'linked').map((l) => l.ref));
   const refused = new Set(links.filter((l) => l.state === 'no').map((l) => `${l.request_id}|${l.ref}`));
@@ -482,7 +483,7 @@ async function apply(p, snap) {
   // Ремонт, сервисная книжка, поломка, доставка, агент — analystActs.js (деньги сам никогда не вносит)
   if (p.kind === 'act') return actApply(d, BY);
   if (p.kind === 'link') {
-    const c = (await candidates(Date.now() - 2 * SCAN_BACK_MS)).find((x) => x.ref === d.ref);
+    const c = (await allCandidates(Date.now() - 4 * SCAN_BACK_MS)).find((x) => x.ref === d.ref);
     if (!c || c.owner) return false;
     try { linkRequest(d.requestId, c, 'analyst', BY); } catch (err) { console.error(`Analyst link ${d.ref}:`, err.message); return false; }
     return true;
@@ -661,7 +662,7 @@ export async function decideHypothesis(id, answer, staff, reason = '', { formDon
   const by = { email: staff.email, name: staff.name || staff.email };
   let yes = a !== 'none' && a !== 'no';
   if (h.kind === 'link' && yes) {
-    const c = (await candidates(Date.now() - 2 * SCAN_BACK_MS)).find((x) => x.ref === h.data.c.ref);
+    const c = (await allCandidates(Date.now() - 4 * SCAN_BACK_MS)).find((x) => x.ref === h.data.c.ref);
     if (!c) throw new HttpError(409, 'gone');
     linkRequest(Number(a), c, 'manual', by);
   } else if (h.kind === 'merge' && yes) {
