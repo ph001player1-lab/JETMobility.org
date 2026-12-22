@@ -252,7 +252,8 @@ export async function clientHiddenPlates(units = loadedUnits()) {
   let marks = {};
   try { marks = JSON.parse(getSetting('analyst.fleet_marks') || '{}') || {}; } catch { marks = {}; }
   const hidden = new Set(units.map((u) => plateKey(u.plate))
-    .filter((k) => k && !inWs.has(k) && !['keep', 'same'].includes(marks[`p:${k}`]?.kind)));
+    // «Наша, в аренде» (ответ Аналитику) — прятать и дальше: портал считает её свободной, а она у клиента
+    .filter((k) => k && !inWs.has(k) && (!['keep', 'same'].includes(marks[`p:${k}`]?.kind) || marks[`p:${k}`]?.rented)));
   // Снимок Автопроката неполный (сбой загрузки) — не прячем полпарка
   return hidden.size > Math.max(3, units.length * 0.2) ? new Set() : hidden;
 }

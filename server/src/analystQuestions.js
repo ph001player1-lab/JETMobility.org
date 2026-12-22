@@ -23,8 +23,18 @@
  *  Сообщение группы, в котором не хватает данных (нашёл Аналитик на проверке Наблюдателя, analystObserver.js):
  *  вопрос автору ответом на его сообщение — как свежий отчёт (сразу, без перерыва), до 4 уточнений, потом
  *  задача админу. Ответ дописывается в сообщение, и Аналитик проверяет его заново.
- *  Нет ответа 2 рабочих часа — не повторяет (ошибка и так в ⚠). Ответ своими словами разбирают правила,
- *  потом ИИ (задача «Спрашивать в рабочей группе» роли Аналитика); непонятен — строка в ⚠ с текстом ответа.
+ *  Нет ответа — напоминание ответом на свой вопрос с отметкой @ автора отчёта (или того, кто менял машину в портале):
+ *  через 2 рабочих часа, ещё через 2, потом в 12:00 следующего дня; после 3 напоминаний — «без ответа» в «Обзоре»
+ *  (решение 22.12). Напоминание — тоже сообщение: не чаще одного в 2 часа вместе с новыми вопросами.
+ *  Ответ своими словами разбирают правила, потом ИИ (задача «Спрашивать в рабочей группе» роли Аналитика);
+ *  непонятен — строка в ⚠ с текстом ответа.
+ *
+ *  Догадки Аналитика (решение 22.12) владелец не разбирает: каждая открытая догадка сама становится вопросом —
+ *  один вопрос в сообщении, варианты с номерами. Ответ, понятый на 90% и больше, Аналитик вносит сам и через
+ *  10 минут проверяет, ушло ли предупреждение (не ушло — на следующем обходе будет следующий вопрос). Меньше 90% —
+ *  переспрашивает в группе (до 2 раз), владельца не зовёт. Очередь: сначала то, что убирает предупреждения «Обзора»,
+ *  потом где больше денег, потом самое старое. Деньги — бухгалтеру в финансовую группу по-тайски с отметкой @,
+ *  и только когда её отчёт за тот день уже есть (или прошло 2 дня): сначала Аналитик сверяет с ним сам.
  *
  * Никогда: не отменяет брони (только строка в ⚠ «отмените в карточке»), не меняет суммы, не пишет клиентам.
  * Пробный режим Аналитика: вопросы только копятся в списке вкладки «🔎 Аналитик», в группу не уходят.
@@ -46,17 +56,23 @@ import { todayIso } from './dates.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { regbookAskList, regbookOpen, readReplyBooks } from './analystPhotos.js';
+import { groupOptions, readAnswer, applyAnswer, tagOf, accountantTag, moneyOf, accQuestionThai, accOptionsThai, ACC_KINDS, APPLY_PCT } from './analystAsk.js';
 
 // Свежий отчёт — спрашиваем, пока ему меньше 2 часов (потом — уже не «только что написал»)
 const FRESH_MS = 2 * 3600000;
 const MAX_TRIES = 4;                  // уточнений по одной операции
 const PAUSE_MS = 2 * 60 * 60000;      // новый вопрос о прошлой сделке («отвлекает менеджера») — не чаще раза в 2 часа (решение владельца 13.12)
-const EXPIRE_WORK_MIN = 120;          // без ответа 2 рабочих часа — не повторяем
 // «Выдана?» и «Вернули?» — не в тот же день: на выдачу и возврат есть весь день. Спрашиваем не раньше
 // 12:00 следующего дня после дня выдачи (возврата) — решение владельца 13.12
 const NEXT_DAY_HOUR = 12;
 const UNCLEAR_SHOW_MS = 2 * DAY_MS;   // «Не понял ответ» — в ⚠ два дня
 const LAST_KEY = 'analyst.q_last';
+const FIN_LAST_KEY = 'analyst.q_last_fin';   // финансовая группа — свой перерыв 2 часа
+const PINGS = 3;                      // напоминаний без ответа (решение 22.12)
+const PING_WORK_MIN = 120;            // между напоминаниями — 2 рабочих часа (третье — в 12:00 следующего дня)
+const REASKS = 2;                     // «не понял, ответьте номером» — не больше 2 раз
+const VERIFY_MS = 10 * 60000;         // после внесения ответа: через 10 минут — ушло ли предупреждение
+const ACC_WAIT_MS = 2 * DAY_MS;       // денежный вопрос — после отчёта бухгалтера за тот день или через 2 дня
 const REG_PER_DAY = 2;                // просьб «пришлите фото техпаспорта» в день (решение владельца 14.12)
 const NO_BOOK = /\bno book\b|\bno\b.*\bbook\b|don'?t have|do not have|not here|\bbank\b|leasing|finance company|нет техпаспорта|техпаспорта нет|в банке|лизинг|ไม่มี|อยู่ที่ไฟแนนซ์|ไฟแนนซ์/i;
 const MARK = (id) => `[portal #an${id}]`;
@@ -100,7 +116,14 @@ const q = {
   // Брони из отчётов группы (без пометки портала, не повторы) — искать среди них брони без госномера
   bookings: db.raw.prepare(`SELECT id, ts, author, author_name, text, data FROM wa_messages
     WHERE kind = 'booking' AND status != 'ignored' AND repeat_of IS NULL AND ts >= ? AND instr(COALESCE(text, ''), '[portal ') = 0 ORDER BY ts`),
-  openForMsg: db.raw.prepare("SELECT * FROM analyst_questions WHERE (key = ? OR key = ?) AND state IN ('queued', 'asked', 'unclear')")
+  openForMsg: db.raw.prepare("SELECT * FROM analyst_questions WHERE (key = ? OR key = ?) AND state IN ('queued', 'asked', 'unclear')"),
+  openHyps: db.raw.prepare("SELECT * FROM analyst_hypotheses WHERE state = 'open' ORDER BY id"),
+  hypRow: db.raw.prepare('SELECT * FROM analyst_hypotheses WHERE id = ?'),
+  // Отчёт бухгалтера за этот день (или позже) уже есть
+  accDay: db.raw.prepare('SELECT 1 FROM fin_daily WHERE day >= ? LIMIT 1'),
+  // Кто последним менял машину в портале — отметить его, если отчёта группы нет
+  lastEvent: db.raw.prepare('SELECT by_email FROM vehicle_events WHERE plate_key = ? AND by_email IS NOT NULL ORDER BY id DESC LIMIT 1'),
+  toVerify: db.raw.prepare("SELECT * FROM analyst_questions WHERE state = 'answered' AND answered_at >= ? AND instr(data, '\"verifyAt\"') > 0")
 };
 
 const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
@@ -304,7 +327,13 @@ function freshText(row, missing, how, d = null) {
 }
 
 function oldText(row, d) {
-  if (d.kind === 'hyp') return `🔎 ${d.body}\nReply to this message in your own words.\n${MARK(row.id)}`;
+  if (d.kind === 'hyp') {
+    const list = optList(d.opts);
+    // Бухгалтеру — по-тайски, с отметкой @ (решение 22.12)
+    if (d.fin) return `${d.tag ? `@${d.tag.at} ` : ''}🔎 ${d.body}\n${list}\nตอบเป็นตัวเลข หรือพิมพ์อธิบายได้เลยค่ะ\n${MARK(row.id)}`;
+    return list ? `🔎 ${d.body}\n${list}\nReply with the number or in your own words.\n${MARK(row.id)}`
+      : `🔎 ${d.body}\nReply to this message in your own words.\n${MARK(row.id)}`;
+  }
   if (d.kind === 'noplate') {
     const free = d.free ? `${freeLine(d.free, d.from, d.to)}\n` : '';
     const need = d.qty > 1 ? ` (${d.qty} vehicles)` : '';
@@ -323,6 +352,9 @@ function oldText(row, d) {
   }
   return `🔎 Avtoprokat: ${d.what} extended to ${dm(d.wsUntil)} — correct?\nReply «yes» or «no».\n${MARK(row.id)}`;
 }
+
+/** Варианты с номерами: «1. …\n2. …» */
+const optList = (opts) => (opts || []).map((o, i) => `${i + 1}. ${o.label}`).join('\n');
 
 /** Переспросить «выдали?» после непонятного ответа: те же варианты, с примером причины */
 function reaskText(row, d) {
@@ -434,21 +466,42 @@ async function groupOf() {
   const { wabotSettings } = await import('./wabot.js');
   return wabotSettings().eventsGroup || null;
 }
+/** Финансовая группа (бухгалтер) — вопросы о деньгах (решение 22.12) */
+async function finGroupOf() {
+  const { wabotSettings } = await import('./wabot.js');
+  return wabotSettings().financeGroup || null;
+}
 
-/** Отправить вопрос (ответом на отчёт или на прошлый вопрос бота) */
-async function send(row, text, quoted, data, now) {
+/**
+ * Отправить вопрос (ответом на отчёт или на прошлый вопрос бота). opts: group (по умолчанию рабочая),
+ * mentions (отметки @), pauseKey (перерыв 2 часа: рабочая и финансовая группы — каждая свой)
+ */
+async function send(row, text, quoted, data, now, { group = null, mentions = [], pauseKey = LAST_KEY } = {}) {
   const { wabotSend } = await import('./wabot.js');
-  const group = await groupOf();
-  if (!group) return false;
+  const to = group || await groupOf();
+  if (!to) return false;
   try {
-    const id = await wabotSend(group, text, quoted);
+    const id = await wabotSend(to, text, quoted, mentions.length ? { mentions } : {});
     q.asked.run(text, new Date(now).toISOString(), id ? String(id) : null, JSON.stringify(data), row.id);
     // Перерыв считается только от вопросов о прошлых сделках: уточнение свежего отчёта — не «отвлечение»
-    if (!row.fresh) db.setSetting(LAST_KEY, new Date(now).toISOString());
+    if (!row.fresh) db.setSetting(pauseKey, new Date(now).toISOString());
     return true;
   } catch (err) {
     console.error(`Analyst question ${row.key}: sending failed:`, err.code || err.message);
     return false;
+  }
+}
+
+/** Сообщение бота в группу без смены вопроса (напоминание, «не понял», «спасибо, внёс») → id или null */
+async function post(group, text, quoted, mentions = []) {
+  const { wabotSend } = await import('./wabot.js');
+  if (!group) return null;
+  try {
+    const id = await wabotSend(group, text, quoted, mentions.length ? { mentions } : {});
+    return id ? String(id) : null;
+  } catch (err) {
+    console.error('Analyst group message failed:', err.code || err.message);
+    return null;
   }
 }
 
@@ -754,6 +807,14 @@ function stillOpen(d, snap, now, docAskOpen = null) {
 
 async function askOld(row, d, now) {
   // Вопрос по гипотезе — ответом на сообщение группы, о котором вопрос (или на последний отчёт по машине)
+  if (d.kind === 'hyp' && d.fin) {
+    // Деньги — бухгалтеру в финансовую группу, по-тайски, с отметкой @ (решение 22.12)
+    const group = await finGroupOf();
+    if (!group) return false;
+    const tag = accountantTag();
+    const dd = { ...d, tag };
+    return send(row, oldText(row, dd), null, dd, now, { group, mentions: tag ? [tag.id] : [], pauseKey: FIN_LAST_KEY });
+  }
   if (d.kind === 'hyp') {
     const msg = d.msg ? q.report.get(d.msg) : null;
     const rep = msg || (d.plate ? q.lastReport.get(plateKey(d.plate), 'issue', 'booking') : null);
@@ -931,18 +992,8 @@ async function oldAnswer(row, d, replies, snap, now) {
     console.log(`Analyst question ${row.key}: registration book → ${d.result}`);
     return;
   }
-  // Ответ на вопрос по гипотезе — новый факт для вывода Аналитика; решает по-прежнему владелец или админ
-  if (d.kind === 'hyp') {
-    const text = replies.map((r) => String(r.text || '').trim()).filter(Boolean).join('\n');
-    const last = replies[replies.length - 1];
-    const by = last.author_name || (last.author ? `+${last.author}` : '');
-    d.answers = [...(d.answers || []), { at: last.ts, by, text: clip(text, 500) }];
-    const { onGroupAnswer } = await import('./analystReason.js');
-    d.result = onGroupAnswer(d.hypId, { at: last.ts, by, text }) ? 'note' : 'gone';
-    q.answered.run('answered', clip(text, 300), last.id, last.ts, JSON.stringify(d), row.id);
-    console.log(`Analyst question ${row.key}: answer added to hypothesis #${d.hypId}`);
-    return;
-  }
+  // Ответ на вопрос по догадке: понят на 90% и больше — Аналитик вносит сам (решение 22.12)
+  if (d.kind === 'hyp') return hypAnswer(row, d, replies, now);
   for (const r of replies) {
     const text = String(r.text || '').trim();
     if (!text) continue;
@@ -972,6 +1023,226 @@ async function oldAnswer(row, d, replies, snap, now) {
     console.log(`Analyst question ${row.key}: ${ans.action} → ${d.result}`);
     return;
   }
+}
+
+/* ------------------------------------------------------------ Догадки: ответ, напоминания, проверка (решение 22.12) */
+
+// Заданный вопрос, дело которого решили без ответа в группе, — больше не напоминать (машинным — нужен снимок парка)
+const GONE_KINDS = new Set(['hyp', 'overdue', 'repair_late', 'repair_date', 'notissued', 'wsext', 'tax', 'regbook']);
+const CAR_KINDS = new Set(['overdue', 'repair_late', 'repair_date', 'notissued', 'wsext']);
+
+// Догадки, у которых есть предупреждение в «Обзоре» (после внесения — проверить, ушло ли оно)
+const WARN_KINDS = new Set(['status', 'field', 'link', 'merge', 'fleet']);
+
+/**
+ * Ответ на вопрос по догадке → вариант (номер, «да / нет», иначе ИИ). Понят на 90% и больше — Аналитик вносит сам
+ * (от своего имени, с пометкой, чей ответ) и через 10 минут проверяет «Обзор». Меньше — переспрашивает номером
+ * (до 2 раз), потом «не понял ответ». Ответ в любом случае — заметкой к догадке (виден в её карточке)
+ */
+async function hypAnswer(row, d, replies, now) {
+  const text = replies.map((r) => String(r.text || '').trim()).filter(Boolean).join('\n');
+  const last = replies[replies.length - 1];
+  const by = last.author_name || (last.author ? `+${last.author}` : '');
+  d.answers = [...(d.answers || []), { at: last.ts, by, text: clip(text, 500) }];
+  const group = d.fin ? await finGroupOf() : await groupOf();
+  const quoted = last.quoted || quoteOf(last.id, last.author, last.text);
+  const save = (state) => q.answered.run(state, clip(text, 300), last.id, last.ts, JSON.stringify(d), row.id);
+  const { onGroupAnswer } = await import('./analystReason.js');
+  onGroupAnswer(d.hypId, { at: last.ts, by, text });
+  const r = q.hypRow.get(Number(d.hypId) || 0);
+  if (!r || r.state !== 'open') {
+    d.result = 'gone';
+    save('answered');
+    return;
+  }
+  const h = { ...r, data: parse(r.data, {}) };
+  const opts = d.opts?.length ? d.opts : await groupOptions(h).catch(() => []);
+  const ans = opts.length ? await readAnswer(h, opts, row.question, text) : null;
+  d.picked = ans ? { key: ans.key, pct: ans.pct, how: ans.how } : null;
+  if (ans && ans.pct >= APPLY_PCT) {
+    const res = await applyAnswer(h, ans.key, by, text);
+    d.result = res;
+    const label = opts.find((o) => o.key === ans.key)?.label || ans.key;
+    if (res === 'applied') {
+      if (WARN_KINDS.has(h.kind)) d.verifyAt = new Date(now).toISOString();
+      await post(group, d.fin ? `✅ ขอบคุณค่ะ บันทึกแล้ว: ${label}\n${MARK(row.id)}` : `✅ Thanks! Done: ${label}.\n${MARK(row.id)}`, quoted);
+    } else if (res === 'form') {
+      // Нужна форма портала (выдача, бронь, скриншот) — внести может только человек
+      await post(group, d.fin ? `✅ ขอบคุณค่ะ: ${label} — ต้องบันทึกในพอร์ทัลค่ะ\n${MARK(row.id)}`
+        : `✅ Thanks: ${label}. This needs the portal form — please enter it in the portal.\n${MARK(row.id)}`, quoted);
+    }
+    save(['applied', 'form', 'gone'].includes(res) ? 'answered' : 'unclear');
+    console.log(`Analyst question ${row.key}: answer → ${ans.key} (${ans.pct}%, ${ans.how}) → ${res}`);
+    return;
+  }
+  if ((d.reasks || 0) < REASKS && opts.length >= 2) {
+    d.reasks = (d.reasks || 0) + 1;
+    const head = d.fin ? '🤔 ขอโทษค่ะ ไม่แน่ใจว่าหมายถึงข้อไหน ช่วยตอบเป็นตัวเลขค่ะ:' : '🤔 Sorry, I\'m not sure which one you mean. Please reply with the number:';
+    const id = await post(group, `${head}\n${optList(opts)}\n${MARK(row.id)}`, quoted);
+    if (id) d.pingIds = [...(d.pingIds || []), id];
+    d.pingAt = new Date(now).toISOString();
+    save('asked');
+    console.log(`Analyst question ${row.key}: answer not clear (${ans ? `${ans.key} ${ans.pct}%` : 'no option'}), asked again`);
+    return;
+  }
+  d.result = 'unclear';
+  save('unclear');
+  console.log(`Analyst question ${row.key}: answer not clear`);
+}
+
+/** Ответы на вопрос: на сам вопрос, на отчёт, о котором он, и на напоминания / «не понял» */
+function repliesOf(row, d, reportId, seen) {
+  const ids = [...new Set([row.sent_id || '-', reportId || row.sent_id || '-', ...(d.pingIds || [])])];
+  const out = new Map();
+  for (let i = 0; i < ids.length; i += 2) for (const r of q.replies.all(ids[i], ids[i + 1] || ids[i], seen)) out.set(r.id, r);
+  return [...out.values()].sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
+}
+
+/** Пора напоминать? 'ping' | 'expire' (3 напоминания без ответа) | null */
+export function pingDue(row, d, now) {
+  const n = d.pings || 0;
+  const since = Date.parse(d.pingAt || row.asked_at || '');
+  if (!since) return null;
+  if (n >= PINGS) return workingMinutes(since, now) >= PING_WORK_MIN ? 'expire' : null;
+  // Третье — в 12:00 следующего дня (вечером людям не до вопросов)
+  if (n === PINGS - 1) return now >= nextDayNoon(todayIso(new Date(since))) ? 'ping' : null;
+  return workingMinutes(since, now) >= PING_WORK_MIN ? 'ping' : null;
+}
+
+/**
+ * Кого отметить @: бухгалтера (финансовая группа); автора отчёта, о котором вопрос; иначе автора последнего
+ * отчёта по машине; иначе того, кто последним менял машину в портале (номер WhatsApp из «Доступов»)
+ */
+export function tagFor(row, d) {
+  if (d.fin) return accountantTag();
+  const repId = row.fresh ? row.msg_id : d.reportId || d.msgId || d.msg || null;
+  const rep = repId ? q.report.get(repId) : null;
+  const own = rep && !String(rep.text || '').includes('[portal ') ? tagOf(rep.author) : null;
+  if (own) return own;
+  const pk = plateKey(row.plate || d.plate || '');
+  if (!pk) return null;
+  for (const [a, b] of [['issue', 'booking'], ['extension', 'return']]) {
+    const r = q.lastReport.get(pk, a, b);
+    const tg = r ? tagOf(r.author) : null;
+    if (tg) return tg;
+  }
+  const email = String(q.lastEvent.get(pk)?.by_email || '').toLowerCase();
+  const s = email ? activeStaff().find((x) => String(x.email || '').toLowerCase() === email) : null;
+  const n = s ? String(s.whatsapp || '').split(/[,;/]+/)[0].replace(/\D/g, '') : '';
+  return n.length >= 8 ? { id: n, at: n } : null;
+}
+
+/** Напоминание ответом на свой вопрос, с отметкой @ (считается в перерыв 2 часа, как новый вопрос) */
+async function sendPing(row, d, now) {
+  const group = d.fin ? await finGroupOf() : await groupOf();
+  if (!group || !row.sent_id) return false;
+  const n = (d.pings || 0) + 1;
+  const tag = tagFor(row, d);
+  const at = tag ? `@${tag.at} ` : '';
+  const text = d.fin ? `🔔 ${at}เตือนครั้งที่ ${n}/${PINGS}: ช่วยตอบคำถามด้านบนด้วยค่ะ (ตอบกลับข้อความนั้น)\n${MARK(row.id)}`
+    : `🔔 ${at}Reminder ${n}/${PINGS}: please answer the question above — reply to it.\n${MARK(row.id)}`;
+  const id = await post(group, text, { id: row.sent_id, fromMe: true, text: '' }, tag ? [tag.id] : []);
+  if (!id) return false;
+  d.pings = n;
+  d.pingAt = new Date(now).toISOString();
+  d.pingIds = [...(d.pingIds || []), id];
+  d.tagged = tag?.at || null;
+  q.setState.run('asked', JSON.stringify(d), row.id);
+  db.setSetting(d.fin ? FIN_LAST_KEY : LAST_KEY, new Date(now).toISOString());
+  console.log(`Analyst question ${row.key}: reminder ${n}/${PINGS}${tag ? ' with @' : ''}`);
+  return true;
+}
+
+/** День денег догадки (её отчёт бухгалтера) */
+function moneyDay(kind, d = {}) {
+  if (kind === 'pay') return d.pay?.day;
+  if (kind === 'expense') return d.expense?.date;
+  if (kind === 'money') return d.rental?.toDay;
+  if (kind === 'twin') return d.group?.day || d.portals?.[0]?.day;
+  if (kind === 'cash') return d.day;
+  return null;
+}
+/** Деньги: сначала сверить с отчётом бухгалтера — её отчёт за этот день уже есть, или прошло 2 дня */
+function accReady(h, now) {
+  const day = String(moneyDay(h.kind, h.data) || '').slice(0, 10);
+  if (!ISO_RE.test(day) || q.accDay.get(day)) return true;
+  return now - Date.parse(`${day}T23:59:59+07:00`) > ACC_WAIT_MS;
+}
+
+/** Данные вопроса по догадке: текст, варианты с номерами, куда (рабочая группа или бухгалтер), сумма */
+async function hypData(h, { fin = false, prio = 2, by = null } = {}) {
+  const { paramsOf } = await import('./analystReason.js');
+  const p = paramsOf(h.kind, h.data || {});
+  // Сообщений может быть два (аренда и бронь) — вопрос отвечает на первое (аренду)
+  const msg = String(p.msg || '').split(',')[0] || null;
+  let opts = await groupOptions(h).catch(() => []);
+  if (fin) opts = accOptionsThai(h, opts);
+  return { kind: 'hyp', hypId: h.id, plate: p.plate || null, msg, what: carEn(h.data?.c || h.data?.rental || h.data || {}),
+    body: fin ? accQuestionThai(h) : hypQuestionText(h), opts, fin, money: moneyOf(h.kind, h.data || {}), prio, by };
+}
+
+/** Открытые догадки без вопроса → в очередь (владелец их не разбирает, решение 22.12) */
+async function hypCandidates(now) {
+  const out = [];
+  const finOk = Boolean(await finGroupOf()) && Boolean(accountantTag());
+  for (const r of q.openHyps.all()) {
+    const deal = `hyp:${r.id}`;
+    // Уже спрашивали (сам или по кнопке во вкладке) — второй раз сам не ставит
+    if (q.hypCount.get(deal).n) continue;
+    const h = { ...r, data: parse(r.data, {}) };
+    const money = ACC_KINDS.has(h.kind);
+    // Деньги — только бухгалтеру и только после её отчёта за тот день
+    if (money && (!finOk || !accReady(h, now))) continue;
+    const data = await hypData(h, { fin: money });
+    // Выбирать не из чего — догадка остаётся во вкладке
+    if (data.opts.length < 2) continue;
+    out.push({ key: `${deal}:1`, deal, data });
+  }
+  return out;
+}
+
+/** Предупреждения «Обзора», к которым относится догадка (пусто — уже ушли) */
+async function warningsOfHyp(hypId, problems) {
+  const r = q.hypRow.get(Number(hypId) || 0);
+  if (!r) return [];
+  const { warningsOf } = await import('./analystOverview.js');
+  return warningsOf(r.kind, r.target, parse(r.data, {}), problems);
+}
+
+/** Через 10 минут после внесения ответа: ушло ли предупреждение (не ушло — следующая догадка станет вопросом) */
+async function verifyApplied(now, problemsNow) {
+  const rows = q.toVerify.all(new Date(now - 2 * DAY_MS).toISOString())
+    .map((row) => ({ row, d: parse(row.data, {}) }))
+    .filter((x) => !x.d.verified && now - Date.parse(x.d.verifyAt) >= VERIFY_MS);
+  if (!rows.length) return;
+  const problems = await problemsNow();
+  for (const { row, d } of rows) {
+    const left = await warningsOfHyp(d.hypId, problems);
+    d.verified = { at: new Date(now).toISOString(), gone: !left.length, left: left.slice(0, 3).map((p) => clip(p.title || p.code || '', 120)) };
+    q.setState.run(row.state, JSON.stringify(d), row.id);
+    console.log(`Analyst question ${row.key}: after the answer the warning is ${left.length ? 'still there' : 'gone'}`);
+  }
+}
+
+/**
+ * Ответ бухгалтера в финансовой группе (wabot.js → handleGroupReply): ответом на вопрос Аналитика,
+ * на напоминание или на «не понял». true — это был ответ на вопрос
+ */
+export async function financeReply(body, now = Date.now()) {
+  const qid = String(body.quotedId || '');
+  const text = String(body.text || '').trim();
+  if (!qid || !text || text.includes('[portal ')) return false;
+  for (const row of q.inState.all('asked')) {
+    const d = parse(row.data, {});
+    if (!d.fin || (row.sent_id !== qid && !(d.pingIds || []).includes(qid))) continue;
+    if ((d.seenIds || []).includes(String(body.id))) return false;
+    d.seenIds = [...(d.seenIds || []), String(body.id)].slice(-20);
+    const reply = { id: String(body.id || ''), ts: body.ts || new Date(now).toISOString(), author: String(body.author || '').replace(/\D/g, ''),
+      author_name: body.authorName || null, text, quoted: { id: body.id, participant: body.authorJid || undefined, text: clip(text) } };
+    await hypAnswer(row, d, [reply], now);
+    return true;
+  }
+  return false;
 }
 
 /* ------------------------------------------------------------ Ответ из портала */
@@ -1099,32 +1370,54 @@ export async function scanQuestions(now = Date.now()) {
     const nowIsoStr = new Date(now).toISOString();
     const old = await oldCandidates(now);
     const snap = old.snap || null;
-    // 1. Ответы на заданные вопросы
+    // Список предупреждений «Обзора» — один раз за обход и только если нужен (очередь, проверка после ответа)
+    let problemsP = null;
+    const problemsNow = () => problemsP || (problemsP = import('./dashboard.js').then((m) => m.problemsCached('en', now)).catch(() => []));
+    const { docAskOpen } = await import('./analystDocs.js');
+    // 1. Ответы на заданные вопросы (финансовая группа отвечает сама — financeReply)
+    const pings = [];
     for (const row of q.inState.all('asked')) {
       const d = parse(row.data, {});
-      const seen = d.seenTs || row.asked_at;
-      const asFresh = row.fresh || d.kind === 'noplate';
-      const reportId = asFresh ? row.msg_id || d.msgId : d.reportId;
-      // Ответ фото (без подписи) — только на вопрос о налоге: фото нового документа
-      const replies = q.replies.all(row.sent_id || '-', reportId || row.sent_id || '-', seen)
-        .filter((r) => (String(r.text || '').trim() || ((d.kind === 'tax' || d.kind === 'regbook') && r.media_count > 0)) && !String(r.text || '').includes('[portal '));
-      if (replies.length) {
-        d.seenTs = replies[replies.length - 1].ts;
-        if (asFresh) await freshAnswer(row.msg_id ? row : { ...row, msg_id: d.msgId }, d, replies, now);
-        else await oldAnswer(row, d, replies, snap, now);
+      if (!d.fin) {
+        const seen = d.seenTs || row.asked_at;
+        const asFresh = row.fresh || d.kind === 'noplate';
+        const reportId = asFresh ? row.msg_id || d.msgId : d.reportId;
+        // Ответ фото (без подписи) — только на вопрос о налоге: фото нового документа
+        const replies = repliesOf(row, d, reportId, seen)
+          .filter((r) => (String(r.text || '').trim() || ((d.kind === 'tax' || d.kind === 'regbook') && r.media_count > 0)) && !String(r.text || '').includes('[portal '));
+        if (replies.length) {
+          d.seenTs = replies[replies.length - 1].ts;
+          if (asFresh) await freshAnswer(row.msg_id ? row : { ...row, msg_id: d.msgId }, d, replies, now);
+          else await oldAnswer(row, d, replies, snap, now);
+          continue;
+        }
+      }
+      // Дело уже решили (в портале, другим ответом) — не напоминать
+      if (!row.fresh && GONE_KINDS.has(d.kind) && (snap || !CAR_KINDS.has(d.kind)) && !stillOpen(d, snap, now, docAskOpen)) {
+        q.setState.run('gone', JSON.stringify(d), row.id);
         continue;
       }
-      // 2. Без ответа 2 рабочих часа — не повторяем
-      if (workingMinutes(Date.parse(row.asked_at), now) >= EXPIRE_WORK_MIN) q.setState.run('expired', JSON.stringify(d), row.id);
+      // 2. Нет ответа: напоминание с @ (до 3, решение 22.12), потом «без ответа» — строкой в «Обзоре»
+      const due = pingDue(row, d, now);
+      if (due === 'expire') {
+        d.noAnswer = true;
+        q.setState.run('expired', JSON.stringify(d), row.id);
+        console.log(`Analyst question ${row.key}: no answer after ${PINGS} reminders`);
+      } else if (due === 'ping') pings.push({ row, d });
     }
+    await verifyApplied(now, problemsNow).catch((err) => console.error('Analyst: check after answer failed:', err.message));
     // 3. Новые дела в очередь
     freshCandidates(now);
     for (const c of old.list || []) {
       if (q.byKey.get(c.key)) continue;
       q.add.run(nowIsoStr, c.key, c.deal || `car:${plateKey(c.data.plate)}`, c.msgId || null, c.data.plate, 0, oldText({ id: 0 }, c.data), JSON.stringify({ ...c.data, prio: c.prio }));
     }
+    // Догадки — сами вопросом в группу (решение 22.12)
+    for (const c of await hypCandidates(now).catch((err) => { console.error('Analyst: hypothesis questions failed:', err.message); return []; })) {
+      if (q.byKey.get(c.key)) continue;
+      q.add.run(nowIsoStr, c.key, c.deal, c.data.msg || null, c.data.plate || null, 0, oldText({ id: 0 }, c.data), JSON.stringify(c.data));
+    }
     // Очередь: решённое или устаревшее — убрать
-    const { docAskOpen } = await import('./analystDocs.js');
     const queued = q.inState.all('queued');
     for (const row of queued) {
       const d = parse(row.data, {});
@@ -1145,20 +1438,35 @@ export async function scanQuestions(now = Date.now()) {
     for (const row of q.inState.all('queued')) {
       if (row.fresh && await askFresh(row, parse(row.data, {}), now)) asked += 1;
     }
-    // 5. Новый вопрос о прошлой сделке отвлекает менеджера: только в рабочее время и не чаще раза в 2 часа
+    // 5. Новый вопрос о прошлой сделке отвлекает менеджера: только в рабочее время и не чаще одного сообщения
+    //    в 2 часа — напоминания тоже считаются (решение 22.12). Рабочая и финансовая группы — каждая своё
     if (!isWorkTime(now)) return { asked };
-    const last = Date.parse(db.getSetting(LAST_KEY) || '') || 0;
-    if (now - last < PAUSE_MS) return { asked, pause: true };
     // Налог — не больше 3 вопросов в день
     const dayStart = new Date(Date.parse(`${todayIso(new Date(now))}T00:00:00+07:00`)).toISOString();
     const taxFull = q.taxAsked.get(dayStart).n >= TAX_PER_DAY;
     const regFull = q.regAsked.get(dayStart).n >= REG_PER_DAY;
-    const next = q.inState.all('queued').filter((row) => !row.fresh).map((row) => ({ row, d: parse(row.data, {}) }))
-      .filter((x) => !(taxFull && x.d.kind === 'tax') && !(regFull && x.d.kind === 'regbook'))
-      .sort((a, b) => ((a.d.prio ?? 0) - (b.d.prio ?? 0)) || (a.row.id - b.row.id))[0];
-    if (!next) return { asked };
-    const ok = await askOld(next.row, next.d, now);
-    return { asked: asked + (ok ? 1 : 0) };
+    let pause = false;
+    for (const fin of [false, true]) {
+      const last = Date.parse(db.getSetting(fin ? FIN_LAST_KEY : LAST_KEY) || '') || 0;
+      if (now - last < PAUSE_MS) { pause = true; continue; }
+      // Напоминание — раньше нового вопроса: тот вопрос старше
+      const ping = pings.filter((x) => Boolean(x.d.fin) === fin).sort((a, b) => String(a.row.asked_at).localeCompare(String(b.row.asked_at)))[0];
+      if (ping) {
+        if (await sendPing(ping.row, ping.d, now)) asked += 1;
+        continue;
+      }
+      const list = q.inState.all('queued').filter((row) => !row.fresh).map((row) => ({ row, d: parse(row.data, {}) }))
+        .filter((x) => Boolean(x.d.fin) === fin && !(taxFull && x.d.kind === 'tax') && !(regFull && x.d.kind === 'regbook'));
+      if (!list.length) continue;
+      // Очередь: сначала то, что убирает предупреждения «Обзора», потом где больше денег, потом самое старое
+      // (вопросы не по догадкам — сами из предупреждений)
+      const problems = list.some((x) => x.d.kind === 'hyp') ? await problemsNow() : [];
+      for (const x of list) x.warn = x.d.kind !== 'hyp' || (await warningsOfHyp(x.d.hypId, problems)).length > 0;
+      const next = list.sort((a, b) => (b.warn - a.warn) || ((a.d.prio ?? 0) - (b.d.prio ?? 0))
+        || ((b.d.money || 0) - (a.d.money || 0)) || (a.row.id - b.row.id))[0];
+      if (await askOld(next.row, next.d, now)) asked += 1;
+    }
+    return { asked, ...(pause ? { pause: true } : {}) };
   } finally {
     running = false;
   }
@@ -1227,6 +1535,10 @@ export function hypQuestionText(h) {
     const r = d.rental || {};
     return `${carEn(r)} rental ${dm(r.fromDay)}–${dm(r.toDay)}: contract ${thbEn(d.contract)}, group report ${thbEn(d.group)}, portal ${thbEn(d.received)}, accountant ${thbEn(d.acc)}. Which sum is right?`;
   }
+  // Карточки «Парка» против Автопроката (решение 22.12: 7920 Forza — «она ещё у нас?»)
+  if (h.kind === 'fleet' && d.mode === 'nows') return `${carEn(d)} is not in Avtoprokat. Is it still ours?`;
+  if (h.kind === 'fleet' && d.mode === 'nosheet') return `Avtoprokat has ${d.model || 'a vehicle'}${d.plate ? ` #${d.plate}` : ' without a plate'}, but the portal has no such card. Is it ours?`;
+  if (h.kind === 'fleet' && d.mode === 'model') return `${carEn(d)}: Avtoprokat calls it «${d.wsModel || '?'}». Which name is right?`;
   return 'Please check this case.';
 }
 
@@ -1240,16 +1552,13 @@ export async function queueHypQuestion(h, staff = null) {
   const deal = `hyp:${h.id}`;
   const open = q.hypOpen.get(deal);
   if (open) return { questionId: open.id, state: open.state, already: true, dry: isDry() };
-  const { paramsOf } = await import('./analystReason.js');
-  const p = paramsOf(h.kind, h.data || {});
-  // Сообщений может быть два (аренда и бронь) — вопрос отвечает на первое (аренду)
-  const msg = String(p.msg || '').split(',')[0] || null;
+  // Деньги — бухгалтеру в финансовую группу (если она выбрана и бухгалтер есть в «Доступах»)
+  const fin = ACC_KINDS.has(h.kind) && Boolean(await finGroupOf()) && Boolean(accountantTag());
+  const data = await hypData(h, { fin, prio: -1, by: staff?.name || staff?.email || null });
   const n = q.hypCount.get(deal).n + 1;
-  const data = { kind: 'hyp', hypId: h.id, plate: p.plate || null, msg, what: carEn(h.data?.c || h.data?.rental || h.data || {}),
-    body: hypQuestionText(h), prio: -1, by: staff?.name || staff?.email || null };
-  const info = q.add.run(nowIso(), `${deal}:${n}`, deal, msg, p.plate || null, 0, oldText({ id: 0 }, data), JSON.stringify(data));
+  const info = q.add.run(nowIso(), `${deal}:${n}`, deal, data.msg, data.plate, 0, oldText({ id: 0 }, data), JSON.stringify(data));
   const now = Date.now();
-  const last = Date.parse(db.getSetting(LAST_KEY) || '') || 0;
+  const last = Date.parse(db.getSetting(fin ? FIN_LAST_KEY : LAST_KEY) || '') || 0;
   return { questionId: Number(info.lastInsertRowid) || null, state: 'queued', dry: isDry(), workTime: isWorkTime(now),
     pauseUntil: now - last < PAUSE_MS ? new Date(last + PAUSE_MS).toISOString() : null };
 }
@@ -1320,6 +1629,7 @@ function questionRow(r) {
     kind, what: d.what || null, missing: d.missing || [], until: d.until || null, from: d.from || null, to: d.to || null,
     wsUntil: d.wsUntil || null, portalUntil: d.portalUntil || null, hypId: d.hypId || null, vehicleId: d.vehicleId || null,
     msgId: r.fresh ? r.msg_id : d.reportId || d.msgId || d.msg || null, result: d.result || null,
+    opts: d.opts || null, fin: Boolean(d.fin), pings: d.pings || 0, noAnswer: Boolean(d.noAnswer), picked: d.picked || null, verified: d.verified || null,
     free: d.free ? { model: d.free.model, free: (d.free.free || []).slice(0, 8) } : null,
     answers: (d.answers || []).slice(-6).map((a) => ({ at: a.at, by: a.by || '', text: a.text || '', portal: Boolean(a.portal) })),
     report: rep ? { at: rep.ts, by: rep.author_name || '', text: String(rep.text || '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 700), kind: rep.kind } : null,

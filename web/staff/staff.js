@@ -2756,12 +2756,15 @@
     const pa = `data-an-title="${esc(p.title || '')}" data-an-detail="${esc(p.detail || '')}"`;
     // «Исправил сам» и «в плане» — окно решения: что поменял, почему, по какому вопросу (решение 13.12)
     const why = a.action ? `<button type="button" class="btn btn--small" data-an-openact="${Number(a.action)}" ${pa}>🔎 ${esc(t('ov.anWhy'))}</button>` : '';
+    // Вопрос по догадке в группе (решение 22.12) — тоже окно догадки: вопрос, варианты, ответы
     const btn = !boss ? ''
-      : a.state === 'waiting' && a.hyp ? `<button type="button" class="btn btn--small btn--primary" data-an-open="${Number(a.hyp)}" ${pa}>🔎 ${esc(t('ov.anOpen'))}</button>`
+      : (a.state === 'waiting' || a.state === 'asked' || a.state === 'needs') && a.hyp ? `<button type="button" class="btn btn--small${a.state === 'waiting' ? ' btn--primary' : ''}" data-an-open="${Number(a.hyp)}" ${pa}>🔎 ${esc(t('ov.anOpen'))}</button>`
         : a.state === 'fixed' && a.action ? `${why}<button type="button" class="btn btn--small" data-an-ovundo="${Number(a.action)}">↩ ${esc(t('an.undo'))}</button>`
           : a.state === 'planned' ? why
             : a.state === 'asked' ? `<button type="button" class="btn btn--small" data-an-ovtab="work">🔎 ${esc(t('ov.anTab'))}</button>` : '';
-    return `<div class="problem__an is-${esc(a.state || 'needs')}"><span class="problem__an-text"><b>🔎 ${esc(t('ov.an'))}:</b> ${esc(a.text)}</span>${btn}</div>`;
+    // Одна причина — одна строка (решение 22.12): другие предупреждения с той же причиной — списком под ней
+    const same = (p.same || []).length ? `<div class="problem__same muted jr-small">↳ ${esc(t('ov.anSame'))}: ${p.same.map((x) => esc(x.title)).join(' · ')}</div>` : '';
+    return `<div class="problem__an is-${esc(a.state || 'needs')}"><span class="problem__an-text"><b>🔎 ${esc(t('ov.an'))}:</b> ${esc(a.text)}</span>${btn}</div>${same}`;
   }
   /**
    * Карточка техники (решение 17.12): предупреждения «Обзора» по этой машине и под каждым — строка Аналитика,
@@ -2838,6 +2841,7 @@
       <button type="button" class="ov-an__b" data-an-ovtab="self">✅ ${esc(t('ov.anFixed', { n: a.fixed24h }))}</button>
       <button type="button" class="ov-an__b${a.waiting ? ' is-hot' : ''}" data-an-ovtab="wait">❓ ${esc(t('ov.anWaiting', { n: a.waiting }))}</button>
       ${a.uncertainty ? `<button type="button" class="ov-an__b${a.uncertainty.thb ? ' is-hot' : ''}" data-an-ovtab="unc">🎯 ${esc(t('ov.anUnc', { sum: Math.round(a.uncertainty.thb) ? money(Math.round(a.uncertainty.thb)) : '0 ฿' }))}</button>` : ''}
+      ${a.score ? `<span class="ov-an__score">📊 ${esc(t('ov.anScore', a.score))}${a.score.noAnswer ? ` · <b>${esc(t('ov.anNoAnswer', { n: a.score.noAnswer }))}</b>` : ''}</span>` : ''}
     </div>`;
   }
 

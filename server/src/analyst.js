@@ -1086,7 +1086,9 @@ export async function analystRoute(staff, req, res) {
       planned: q.planned.all().length,
       hypotheses: q.openHyps.all().length,
       applied24h: journal.filter((a) => a.appliedAt && a.appliedAt > today && a.state === 'applied').length,
-      undone: journal.filter((a) => a.state === 'undone').length
+      undone: journal.filter((a) => a.state === 'undone').length,
+      // «🔎 Аналитик сегодня: закрыл N, новых M, ждут людей K» (решение 22.12)
+      score: await import('./analystAsk.js').then((m) => m.dayScore()).catch(() => null)
     },
     plan: q.planned.all().map(view),
     journal: journal.filter((a) => a.state !== 'skipped').slice(0, 100),

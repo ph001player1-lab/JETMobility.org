@@ -689,7 +689,7 @@
         const cls = `${k === 'wait' && n[k] ? ' is-hot' : ''}${k === col ? ' is-on' : ''}${n[k] ? '' : ' is-zero'}`;
         const sub = k === 'self' && s.applied24h ? `<em class="an-tile__sub">${esc(t('an.b.today', { n: s.applied24h }))}</em>` : '';
         return `<button type="button" class="mcrm-t${cls}" data-an-col="${k}" aria-pressed="${k === col}"><b>${n[k]}</b><small>${COL_ICON[k]} ${esc(t(`an.b.${k}`))}</small>${sub}</button>`;
-      }).join('')}</div>`;
+      }).join('')}</div>${s.score ? `<p class="an-score">📊 ${esc(t('ov.anScore', s.score))}${s.score.noAnswer ? ` · <b>${esc(t('ov.anNoAnswer', { n: s.score.noAnswer }))}</b>` : ''}</p>` : ''}`;
     }
 
     /** «Все / Статусы и данные / Финансы»: цифра — сколько ждут вашего ответа */

@@ -23,13 +23,16 @@ import { analystTasks } from './analyst.js';
 import { WORK_TO_H } from './util.js';
 
 const FIXED_MS = 24 * 3600000;
+const NO_ANSWER_SHOW_MS = 3 * 24 * 3600000;   // «без ответа после 3 напоминаний» — в «Обзоре» 3 дня
 const BKK_MS = 7 * 3600000;
 
 const q = {
   hyps: db.raw.prepare("SELECT id, kind, rule, target, data, confidence FROM analyst_hypotheses WHERE state = 'open' ORDER BY id"),
   planned: db.raw.prepare("SELECT id, kind, rule, target, data, confidence FROM analyst_actions WHERE state = 'planned' ORDER BY id"),
   fixed: db.raw.prepare("SELECT id, kind, rule, target, data, confidence, applied_at FROM analyst_actions WHERE state = 'applied' AND applied_at > ? ORDER BY applied_at DESC"),
-  asked: db.raw.prepare("SELECT id, key, plate, state, at, asked_at, deal, data FROM analyst_questions WHERE state IN ('queued', 'asked') ORDER BY id DESC"),
+  // Заданные, в очереди и «без ответа после 3 напоминаний» за последние дни (решение 22.12)
+  asked: db.raw.prepare(`SELECT id, key, plate, state, at, asked_at, deal, data FROM analyst_questions
+    WHERE state IN ('queued', 'asked') OR (state = 'expired' AND at >= ? AND instr(data, '"noAnswer":true') > 0) ORDER BY id DESC`),
   fleetNo: db.raw.prepare("SELECT id, kind, rule, target, data, confidence FROM analyst_hypotheses WHERE kind = 'fleet' AND state = 'no' ORDER BY id DESC LIMIT 200"),
   taxQueued: db.raw.prepare("SELECT plate FROM analyst_questions WHERE state = 'queued' AND key LIKE 'tax:%' ORDER BY id"),
   taxAsked: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_questions WHERE key LIKE 'tax:%' AND asked_at >= ?")
@@ -43,6 +46,8 @@ const TEXTS = {
   ru: {
     waiting: '❓ ждёт вашего ответа: {what} · {pct}%', aiNo: ' · ИИ не согласен',
     asked: '💬 спросил в рабочей группе {at} — ждёт ответа', queued: '💬 спросит в рабочей группе (вопросы — с 10:00 до 19:00, с перерывом)',
+    askedAcc: '💬 спросил бухгалтера в финансовой группе {at} — ждёт ответа', queuedAcc: '💬 спросит бухгалтера в финансовой группе (с 10:00 до 19:00, с перерывом)',
+    pinged: ' · напомнил {n} из 3', noAnswer: '⏳ без ответа: вопрос и 3 напоминания — {at}',
     planned: '📝 предлагает: {what} · {pct}% — пробный режим, нужно «Применить»',
     fixed: '✅ исправил сам {at}: {what}',
     'st.free': 'свободна', 'st.service': 'в сервисе', 'st.rent': 'в аренде', 'st.reserve': 'бронь', 'st.none': 'брони нет',
@@ -108,6 +113,8 @@ const TEXTS = {
   en: {
     waiting: '❓ waits for your answer: {what} · {pct}%', aiNo: ' · AI disagrees',
     asked: '💬 asked in the work group {at} — waiting for an answer', queued: '💬 will ask in the work group (questions 10:00–19:00, with breaks)',
+    askedAcc: '💬 asked the accountant in the finance group {at} — waiting for an answer', queuedAcc: '💬 will ask the accountant in the finance group (10:00–19:00, with breaks)',
+    pinged: ' · reminded {n} of 3', noAnswer: '⏳ no answer: the question and 3 reminders — {at}',
     planned: '📝 proposes: {what} · {pct}% — trial mode, press «Apply»',
     fixed: '✅ fixed it {at}: {what}',
     'st.free': 'free', 'st.service': 'in service', 'st.rent': 'rented', 'st.reserve': 'booking', 'st.none': 'no booking',
@@ -173,6 +180,8 @@ const TEXTS = {
   th: {
     waiting: '❓ รอคำตอบของคุณ: {what} · {pct}%', aiNo: ' · AI ไม่เห็นด้วย',
     asked: '💬 ถามในกลุ่มงานแล้ว {at} — รอคำตอบ', queued: '💬 จะถามในกลุ่มงาน (10:00–19:00 มีช่วงพัก)',
+    askedAcc: '💬 ถามฝ่ายบัญชีในกลุ่มการเงินแล้ว {at} — รอคำตอบ', queuedAcc: '💬 จะถามฝ่ายบัญชีในกลุ่มการเงิน (10:00–19:00 มีช่วงพัก)',
+    pinged: ' · เตือนแล้ว {n}/3', noAnswer: '⏳ ไม่มีคำตอบ: ถามแล้วและเตือน 3 ครั้ง — {at}',
     planned: '📝 เสนอ: {what} · {pct}% — โหมดทดลอง กด «ใช้»',
     fixed: '✅ แก้เองแล้ว {at}: {what}',
     'st.free': 'ว่าง', 'st.service': 'อยู่ในศูนย์บริการ', 'st.rent': 'ให้เช่าอยู่', 'st.reserve': 'จอง', 'st.none': 'ไม่มีการจอง',
@@ -499,6 +508,7 @@ export function analystNotes(problems, lang = 'en', now = Date.now()) {
   let asked;
   let askedTax;
   let fleetNo;
+  let askedRows = [];
   try {
     hyps = index(q.hyps.all());
     fleetNo = index(q.fleetNo.all());
@@ -506,11 +516,13 @@ export function analystNotes(problems, lang = 'en', now = Date.now()) {
     fixed = index(q.fixed.all(new Date(now - FIXED_MS).toISOString()));
     asked = new Map();
     askedTax = new Map();
-    for (const r of q.asked.all()) {
+    askedRows = q.asked.all(new Date(now - NO_ANSWER_SHOW_MS).toISOString());
+    for (const r of askedRows) {
       // Бронь без госномера: вопрос — по отчёту группы (fresh:/noplate: + id сообщения)
       const byMsg = String(r.key || '').match(/^(?:fresh|noplate):(.+)$/);
       if (byMsg && !asked.has(`msg:${byMsg[1]}`)) asked.set(`msg:${byMsg[1]}`, r);
-      if (!r.plate) continue;
+      // Вопрос по догадке — строкой у самой догадки (waitingNote), не у любого предупреждения машины
+      if (!r.plate || String(r.deal || '').startsWith('hyp:')) continue;
       const k = `car:${plateKey(r.plate)}`;
       // Вопрос о налоге — к предупреждению о налоге, остальные — к статусу машины
       const m = String(r.key || '').startsWith('tax:') ? askedTax : asked;
@@ -524,6 +536,13 @@ export function analystNotes(problems, lang = 'en', now = Date.now()) {
   // в «Обзоре» читалась бы «пока не сверяет»
   let hypById;
   try { hypById = new Map(q.hyps.all().map((r) => [r.id, { ...r, d: parse(r.data, {}) }])); } catch { hypById = new Map(); }
+  /** Строка про вопрос в группе: спросил (и сколько раз напомнил), спросит, без ответа после 3 напоминаний */
+  const askNote = (qq) => {
+    const d = parse(qq.data, {});
+    if (qq.state === 'expired') return { state: 'needs', q: qq.id, text: tx.t('noAnswer', { at: tx.at(d.pingAt || qq.asked_at || qq.at) }) };
+    if (qq.state !== 'asked') return { state: 'asked', q: qq.id, text: tx.t(d.fin ? 'queuedAcc' : 'queued') };
+    return { state: 'asked', q: qq.id, text: tx.t(d.fin ? 'askedAcc' : 'asked', { at: tx.at(qq.asked_at || qq.at) }) + (d.pings ? tx.t('pinged', { n: d.pings }) : '') };
+  };
   const pick = (map, keys, kinds, only = null) => {
     for (const k of keys) {
       const hit = (map.get(k) || []).find((x) => (!kinds || kinds.includes(x.kind)) && (!only || only(x)));
@@ -531,8 +550,19 @@ export function analystNotes(problems, lang = 'en', now = Date.now()) {
     }
     return null;
   };
-  const waitingNote = (h) => ({ state: 'waiting', hyp: h.id, pct: h.confidence,
-    text: tx.t('waiting', { what: hypWhat(h.kind, h.d, tx, carFor(h.d.plate || h.d.c?.plate || '')), pct: h.confidence }) + (h.d.aiPick ? tx.t('aiNo') : '') });
+  // Вопрос в группе по догадке (deal «hyp:<id>») — последний
+  const hypAsk = new Map();
+  for (const r of askedRows) {
+    const m = /^hyp:(\d+)$/.exec(String(r.deal || ''));
+    if (m && !hypAsk.has(Number(m[1]))) hypAsk.set(Number(m[1]), r);
+  }
+  const waitingNote = (h) => {
+    // Догадка стала вопросом в группе (решение 22.12) — строка про вопрос, а не «ждёт вашего ответа»
+    const qq = hypAsk.get(h.id);
+    if (qq) return { ...askNote(qq), hyp: h.id };
+    return { state: 'waiting', hyp: h.id, pct: h.confidence,
+      text: tx.t('waiting', { what: hypWhat(h.kind, h.d, tx, carFor(h.d.plate || h.d.c?.plate || '')), pct: h.confidence }) + (h.d.aiPick ? tx.t('aiNo') : '') };
+  };
 
   // Очередь вопросов о налоге — один раз на весь список и только если есть предупреждение о налоге
   let taxPlaces = null;
@@ -544,8 +574,7 @@ export function analystNotes(problems, lang = 'en', now = Date.now()) {
     // Строка самого Аналитика «Аналитик спрашивает…» — его вопрос
     if (p.hyp && hypById.has(p.hyp)) return { ...p, an: waitingNote(hypById.get(p.hyp)) };
     if (type === 'booking_noplate' && p.msg && asked.has(`msg:${p.msg}`)) {
-      const qq = asked.get(`msg:${p.msg}`);
-      return { ...p, an: { state: 'asked', text: qq.state === 'asked' ? tx.t('asked', { at: tx.at(qq.asked_at || qq.at) }) : tx.t('queued') } };
+      return { ...p, an: askNote(asked.get(`msg:${p.msg}`)) };
     }
     const fam = FAMILY[type];
     const kinds = fam ? KINDS[fam] || null : null;
@@ -563,7 +592,7 @@ export function analystNotes(problems, lang = 'en', now = Date.now()) {
         const note = taxNote(p, qq, tx, queue, now);
         if (note) return { ...p, an: note };
       }
-      if (qq) return { ...p, an: { state: 'asked', text: qq.state === 'asked' ? tx.t('asked', { at: tx.at(qq.asked_at || qq.at) }) : tx.t('queued') } };
+      if (qq) return { ...p, an: askNote(qq) };
       const a = pick(planned, keys, kinds, only);
       if (a) return { ...p, an: { state: 'planned', action: a.id, pct: a.confidence, text: tx.t('planned', { what: actionWhat(a.kind, a.d, tx), pct: a.confidence }) } };
       const f = pick(fixed, keys, kinds, only);
@@ -574,4 +603,49 @@ export function analystNotes(problems, lang = 'en', now = Date.now()) {
     const hint = HINT[type] || GROUP_HINT[p.group] || 'h.other';
     return { ...p, an: { state: TEXTS.en[hint]?.startsWith('⏳') ? 'thinks' : 'needs', text: tx.t(hint) } };
   });
+}
+
+/* ------------------------------------------------------------ Связь догадки с предупреждениями, одна причина — одна строка */
+
+/**
+ * Предупреждения «Обзора», к которым относится догадка или действие Аналитика (та же машина или заявка и та же
+ * семья вопросов). Пусто — предупреждение ушло (проверка после внесения ответа, analystQuestions.js)
+ */
+export function warningsOf(kind, target, d, problems) {
+  const keys = new Set(keysOf(kind, target, d || {}));
+  if (!keys.size) return [];
+  return (problems || []).filter((p) => {
+    const type = typeOf(p);
+    const fam = FAMILY[type];
+    if (!fam || !(KINDS[fam] || []).includes(kind)) return false;
+    const pk = keysOfProblem(p);
+    if (!pk.some((k) => keys.has(k))) return false;
+    if (fam === 'fleet') return fleetFits(d || {}, type, pk);
+    if (fam === 'docs') return DOC_FIELDS.has(d?.field);
+    if (fam === 'data') return !DOC_FIELDS.has(d?.field);
+    return true;
+  });
+}
+
+/**
+ * Одна причина — одна строка (решение 22.12): предупреждения с одной и той же догадкой, вопросом или действием
+ * Аналитика сливаются в первое; остальные — списком «та же причина» (same). Ошибка среди них — строка ошибкой
+ */
+export function mergeSameCause(problems) {
+  const out = [];
+  const first = new Map();
+  for (const p of problems || []) {
+    const a = p.an || {};
+    const key = a.hyp ? `h:${a.hyp}` : a.q ? `q:${a.q}` : a.action && (a.state === 'fixed' || a.state === 'planned') ? `a:${a.action}` : null;
+    const head = key ? first.get(key) : null;
+    if (!head) {
+      const x = { ...p };
+      if (key) first.set(key, x);
+      out.push(x);
+      continue;
+    }
+    head.same = [...(head.same || []), { title: p.title || '', detail: p.detail || '', level: p.level || 'warning' }];
+    if (p.level === 'error') head.level = 'error';
+  }
+  return out;
 }

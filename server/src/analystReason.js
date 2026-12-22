@@ -239,6 +239,7 @@ function fleetLabel(d, key) {
   return {
     change: `the vehicle got a new plate: rename the portal card #${d.plate} → #${d.newPlate || '?'} (all history stays with the vehicle)`,
     keep: 'the vehicle is in use: keep the portal card, it must be entered in Avtoprokat',
+    rented: 'the vehicle is rented now: keep the card, enter it in Avtoprokat with the rental (clients don\'t see it until then)',
     archive: 'the vehicle is gone: move the portal card to the archive',
     add: `add a portal card from Avtoprokat data (${c.type || '?'}, «${c.clientModel || d.model}»${c.like ? `, like #${c.like}` : ''})`,
     wsfix: 'a real vehicle without a plate in Avtoprokat: enter the plate in Avtoprokat',

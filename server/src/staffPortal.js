@@ -146,7 +146,8 @@ import { teamRoute, teamStatusRoute, teamAiRoute, teamRulesRoute, teamJobRoute, 
 import { logisticsRoute } from './logistics.js';
 import { noPlateRoute } from './analystQuestions.js';
 import { analystRoute, analystApplyRoute, analystUndoRoute, analystDecideRoute, analystSettingsRoute, analystRunRoute, analystOn, analystCounts, analystActionRoute, analystQuestionRoute } from './analyst.js';
-import { analystNotes } from './analystOverview.js';
+import { analystNotes, mergeSameCause } from './analystOverview.js';
+import { dayScore } from './analystAsk.js';
 import { analystExplainRoute, analystCheckRoute } from './analystReason.js';
 import { analystEvidenceRoute } from './analystEvidence.js';
 import { wsImportList, wsImportShot, wsImportShotGet, wsImportAct, wsImportAsked } from './wsImport.js';
@@ -1236,10 +1237,12 @@ async function dashboard(req, res, url) {
   needAny(staff, ['overview.view']);
   const lang = url.searchParams.get('lang') || 'en';
   const all = [...await problemsCached(lang), ...bossProblems(staff, lang)];
-  // Под каждым предупреждением — что думает Аналитик (решение 13.12); кнопки — только владельцу и админу
-  const problems = analystOn() ? analystNotes(all, lang) : all;
+  // Под каждым предупреждением — что думает Аналитик (решение 13.12); кнопки — только владельцу и админу.
+  // Одна причина — одна строка (решение 22.12)
+  const problems = analystOn() ? mergeSameCause(analystNotes(all, lang)) : all;
   // Владельцу и админу — строка «🔎 Аналитик за сутки исправил сам N · ждут ответа M» с переходом к карточкам
-  const analyst = analystOn() && isOwnerOrAdmin(staff) ? analystCounts() : null;
+  // и счёт дня «закрыл N, новых M, ждут людей K»
+  const analyst = analystOn() && isOwnerOrAdmin(staff) ? { ...analystCounts(), score: dayScore() } : null;
   // 🎯 Неуверенность данных (решение 14.12): сумма вопросов Аналитика с деньгами — третьей кнопкой строки Аналитика
   if (analyst) analyst.uncertainty = await uncertaintyShort().catch(() => null);
   sendJson(res, 200, { problems, outlook: bookingOutlook(), requests: requestStats(), limits: LIMITS, analyst });
@@ -1257,13 +1260,14 @@ async function alertsRoute(staff, req, res, url) {
   const all = depts.length || seesOverview ? [...await problemsCached(lang), ...bossProblems(staff, lang)] : [];
   // «🔄 Ждём Автопрокат» (quiet) — только блоком в «Обзоре»: не в ⚠ и не в счётчиках вкладок
   const mine = all.filter((p) => !p.quiet && depts.includes(p.category));
-  // Строка Аналитика и в окне ⚠ — то же, что под предупреждением в «Обзоре»
-  const problems = analystOn() && mine.length ? analystNotes(mine, lang) : mine;
+  // Строка Аналитика и в окне ⚠ — то же, что под предупреждением в «Обзоре» (одна причина — одна строка)
+  const problems = analystOn() && mine.length ? mergeSameCause(analystNotes(mine, lang)) : mine;
   const byTab = {};
   for (const p of problems) if (p.level === 'error' && p.target?.tab) byTab[p.target.tab] = (byTab[p.target.tab] || 0) + 1;
   sendJson(res, 200, {
     depts, problems, errors: problems.filter((p) => p.level === 'error').length, byTab,
-    ...(seesOverview ? { overview: overviewCounts(all) } : {})
+    // Значок «Обзора» — столько строк, сколько в нём видно (одна причина — одна строка)
+    ...(seesOverview ? { overview: overviewCounts(analystOn() && all.length ? mergeSameCause(analystNotes(all, lang)) : all) } : {})
   });
 }
 

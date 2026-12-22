@@ -183,7 +183,7 @@ export async function fleetProposals(now, out, hyps) {
     hyps.push({
       key: `fleet:nows:${pk}:${similar.map((s) => s.wsId).join(',')}`, rule: 'fleet_nows', kind: 'fleet', target: `car:${pk}`, confidence: conf,
       data: { mode: 'nows', plate: u.plate, model: u.model, vehicleId: vehicles.get(pk)?.id || u.id || null, portalStatus: pc?.status || null,
-        msgs, portal: ev, similar, why, best, options: ['keep', ...similar.map((s) => s.key), 'archive', 'none'] }
+        msgs, portal: ev, similar, why, best, options: ['keep', 'rented', ...similar.map((s) => s.key), 'archive', 'none'] }
     });
   }
 
@@ -244,7 +244,8 @@ export async function fleetProposals(now, out, hyps) {
 
 /* ------------------------------------------------------------ Ответ и проверка */
 
-export const FLEET_ANSWERS = (h, a) => (h.data.options || []).includes(a);
+// «В аренде» (решение 22.12) — и у догадок, заведённых раньше (их варианты в базе без него)
+export const FLEET_ANSWERS = (h, a) => (h.data.options || []).includes(a) || (h.data.mode === 'nows' && a === 'rented');
 
 /** Вопрос ещё в силе: предупреждение есть и решения по нему нет */
 export function fleetStillValid(d) {
@@ -286,6 +287,9 @@ export function fleetDecide(h, a, by) {
   }
   if (d.mode === 'nows') {
     if (a === 'keep') { setMark(`p:${pk}`, mark('keep')); return { act: 'keep' }; }
+    // Наша, но в аренде: портал этого не знает (показывает свободной) — клиентам не предлагать, пока не внесут
+    // в Автопрокат с арендой (fleet.js clientHiddenPlates); дальше сверка статуса с Автопрокатом как обычно
+    if (a === 'rented') { setMark(`p:${pk}`, mark('keep', { rented: true })); return { act: 'keep', rented: true }; }
     if (a === 'archive') {
       markSold({ plate: d.plate, reason: 'other', model: d.model, note: `${note}: нет в Автопрокате, без движения` }, by.email);
       invalidateFleet();

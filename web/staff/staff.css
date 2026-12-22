@@ -273,6 +273,7 @@ button.problem:hover { background: var(--surface-2); }
 .vh-an { display: grid; gap: 6px; margin: 8px 0 4px; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); }
 .vh-an__warn { font-size: 13px; overflow-wrap: anywhere; }
 .vh-an .problem__an { margin-top: 2px; padding: 0 0 0 20px; }
+.vh-an .problem__same { margin-top: 0; padding: 0 0 4px 20px; }
 /* Окно вопроса Аналитика поверх «Обзора» */
 .sheet.an-modal { width: min(1000px, calc(100% - 16px)); }
 .an-m .an-list--hyps { margin: 0; padding: 0; list-style: none; }
@@ -4452,6 +4453,12 @@ body.gm-incity .as-dockbar { display: none; }
   border-radius: 12px; background: var(--surface); font-size: 14px; }
 .ov-an__b { border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 13px; padding: 3px 10px; cursor: pointer; }
 .ov-an__b.is-hot { border-color: var(--warn); color: var(--warn); font-weight: 600; }
+/* Счёт дня Аналитика (решение 22.12): закрыл, новых, ждут людей */
+.ov-an__score, .an-score { font-size: 13px; color: var(--muted); }
+.an-score { margin: 6px 0 0; }
+/* Одна причина — одна строка: остальные предупреждения той же причины */
+.problem__same { margin-top: -6px; padding: 0 14px 10px 120px; overflow-wrap: anywhere; }
+@media (max-width: 420px) { .problem__same { padding-left: 14px; } }
 /* Телефон и планшет: видна одна колонка (или журнал) — по плитке */
 @media (max-width: 999px) {
   .anb__col:not(.is-shown) { display: none; }

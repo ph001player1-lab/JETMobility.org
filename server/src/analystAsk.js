@@ -41,7 +41,9 @@ const tidyLabel = (s) => String(s || '')
 export async function groupOptions(h) {
   const d = h.data || {};
   let opts;
-  if (h.kind === 'link') {
+  if (h.kind === 'fleet') {
+    opts = fleetOptions(d);
+  } else if (h.kind === 'link') {
     opts = [...(d.requests || []).map((r) => ({ key: String(r.id), label: `request #${r.id} ${r.model || ''} ${dm(r.from)}–${dm(r.to)}` })),
       { key: 'none', label: 'none of these requests' }];
   } else if (h.kind === 'twin') {
@@ -52,6 +54,34 @@ export async function groupOptions(h) {
   }
   return opts.slice(0, MAX_OPTIONS).map((o) => ({ key: String(o.key), label: tidyLabel(o.label) }))
     .filter((o) => o.key && o.label);
+}
+
+/**
+ * Карточки «нет в Автопрокате» и др. — варианты для сотрудников (решение 22.12): про машину, а не про систему.
+ * «В аренде» — и у догадок, заведённых раньше (FLEET_ANSWERS в analystFleet.js его принимает)
+ */
+function fleetOptions(d) {
+  const other = (s, where) => ({ key: s.key, label: `it is the ${where} ${s.model || ''} ${s.plate ? `#${s.plate}` : '(no plate)'} — the plate there is wrong` });
+  if (d.mode === 'nows') {
+    return [{ key: 'keep', label: 'yes, ours and free now — we will add it to Avtoprokat' },
+      { key: 'rented', label: 'yes, ours and rented now — we will add it to Avtoprokat with the rental' },
+      ...(d.similar || []).map((s) => other(s, 'Avtoprokat vehicle')),
+      { key: 'archive', label: 'no: sold or returned to the owner' }];
+  }
+  if (d.mode === 'nosheet') {
+    const has = (k) => (d.options || []).includes(k);
+    return [...(has('add') ? [{ key: 'add', label: 'yes, it is ours — add it to the portal' }] : []),
+      ...(d.similar || []).map((s) => other(s, 'portal card')),
+      ...(has('wsfix') ? [{ key: 'wsfix', label: 'a real vehicle — we will enter its plate in Avtoprokat' }] : []),
+      { key: 'ignore', label: 'no: sold or returned to the owner' }];
+  }
+  if (d.mode === 'model') {
+    return [{ key: 'portal', label: `«${d.model}» — we will fix the name in Avtoprokat` },
+      { key: 'card', label: `«${d.wsModel}» — the portal card is wrong` },
+      { key: 'alias', label: 'both names mean this vehicle' }];
+  }
+  // «Сменили госномер» спрашивает сам analystPlates.js (автора отчёта) — второй вопрос не нужен
+  return [];
 }
 
 /** Пары «да / нет» для коротких ответов: какой ключ значит «да», какой «нет» */
@@ -72,7 +102,8 @@ const NO = /^(?:no|nope|not|нет|неа|ไม่(?:ใช่)?)(?:[\s!.,]|$)/
  */
 export function ruleAnswer(h, opts, text) {
   const t = String(text || '').trim();
-  if (!t || t.length > 60) return null;
+  if (!t) return null;
+  if (t.length > 60) return valueAnswer(opts, t);
   const m = t.match(/^(?:#|№\s*|no\.?\s*|option\s*|вариант\s*|ข้อ\s*)?(\d{1,2})(?:\s*[.)!]?)(?:\s*$|\s*[-–—,:]\s*|\s+\D)/i);
   if (m) {
     const i = Number(m[1]) - 1;
@@ -83,7 +114,18 @@ export function ruleAnswer(h, opts, text) {
     if (YES.test(t)) return { key: yn.yes, pct: 95, how: 'yes' };
     if (NO.test(t)) return { key: yn.no, pct: 95, how: 'no' };
   }
-  return null;
+  return valueAnswer(opts, t);
+}
+
+/**
+ * В ответе — значение ровно одного варианта (VIN, госномер, сумма: буквы и цифры, от 4 знаков), а других нет:
+ * «The plate says VINAAA111» → тот вариант (93%)
+ */
+function valueAnswer(opts, t) {
+  const low = t.toLowerCase().replace(/\s+/g, '');
+  const code = (k) => /^(?=.*\d)[a-z0-9-]{4,}$/i.test(String(k)) ? String(k).toLowerCase().replace(/\s+/g, '') : null;
+  const hits = opts.filter((o) => code(o.key) && low.includes(code(o.key)));
+  return hits.length === 1 ? { key: hits[0].key, pct: 93, how: 'value' } : null;
 }
 
 const AI_SCHEMA = {
