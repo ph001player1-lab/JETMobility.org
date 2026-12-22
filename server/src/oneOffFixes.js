@@ -705,9 +705,31 @@ export function markPartners434() {
   console.log(`One-off: partner marks — ${done.join(', ') || 'nothing to mark'}`);
 }
 
+/**
+ * Разово (решение владельца 22.12, пункт Б): заявки, которые завела или нашла отметка агента, — к брони или
+ * аренде этой отметки. Раньше ссылки не было, и заявка стояла «В работе» с вопросом «Дата выдачи прошла,
+ * брони нет» (№121: аренда 04.12–06.12 — станет «Завершена»; №125 — к своей брони). Дальше это делает сама
+ * отметка (agentMarks.js → linkMarkRequest)
+ */
+export async function linkAgentMarks437() {
+  const FLAG = 'fix:agent-mark-links-437';
+  if (db.getSetting(FLAG)) return;
+  const { linkMarkRequest } = await import('./agentMarks.js');
+  const marks = db.raw.prepare("SELECT * FROM agent_marks WHERE state = 'set' AND request_id IS NOT NULL ORDER BY id").all();
+  const done = [];
+  for (const m of marks) {
+    let r = db.getRequest(m.request_id);
+    for (let i = 0; r?.merged_into && i < 5; i++) r = db.getRequest(r.merged_into);
+    if (!r || r.channel === 'test') continue;
+    if (linkMarkRequest({ ...m, request_id: r.id }, FIXER)) done.push(`#${r.id} ← ${m.ref}`);
+  }
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${done.join(', ') || 'nothing'}`);
+  console.log(`One-off: agent marks linked to requests — ${done.join(', ') || 'nothing to link'}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

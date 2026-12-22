@@ -24,6 +24,7 @@ import { activeStaff } from './access.js';
 import { sourceById, agentCodes } from './marketing.js';
 import { phonesOf } from './staffNames.js';
 import { tail9 } from './agentClients.js';
+import { linkRequest, linkState } from './requestLinks.js';
 
 const q = {
   byRef: db.raw.prepare('SELECT * FROM agent_marks WHERE ref = ?'),
@@ -200,6 +201,30 @@ function requestFor(info, agent, by) {
   return { id: request.id, made: 1 };
 }
 
+/**
+ * Заявка отметки ↔ эта бронь или аренда (requestLinks.js, решение владельца 22.12): этап заявки идёт по ней
+ * («Бронь», «В аренде», «Завершена»), «Дата выдачи прошла, брони нет» не висит. Ссылка точная — та бронь
+ * или выдача, на которой стоит отметка, поэтому правило обхода «заявка не позже суток после брони» здесь
+ * не нужно (заявку отметка часто заводит через дни после отчёта). Бронь агента из портала («op:») — уже
+ * заявки по форме брони. Ссылку сняли руками («нет») или она у другой заявки — не трогаем
+ */
+export function linkMarkRequest(mark, by = null) {
+  const requestId = Number(mark?.request_id) || 0;
+  if (!requestId || mark.state !== 'set' || !/^(group|portal):/.test(mark.ref || '')) return false;
+  const state = linkState(requestId, mark.ref);
+  if (state === 'linked' || state === 'no') return false;
+  try {
+    linkRequest(requestId, {
+      ref: mark.ref, kind: mark.kind === 'issue' ? 'rent' : 'booking', plate: String(mark.plates || '').split(',')[0] || '',
+      model: mark.model || '', from: mark.date_from || null, to: mark.date_to || null, name: mark.client_name || ''
+    }, 'agent', by);
+    return true;
+  } catch (err) {
+    if (err.status !== 409) console.error(`Agent mark ${mark.ref}: request #${requestId} not linked:`, err.message);
+    return false;
+  }
+}
+
 /** Сняли агента с брони: заявку, которую завела отметка, отвязать от источника; начисления по ней — убрать */
 function unlink(mark, byName) {
   if (!mark.request_made || !mark.request_id) return;
@@ -228,6 +253,7 @@ export function setMark(info, agent, by, how, request = null) {
   q.toSet.run(agent.sourceId, agent.email || null, agent.name, r.id || null, r.made ? 1 : 0, how, by.email || null, by.name || null, now, now, prev.id);
   const mark = markRow(info.ref);
   console.log(`Agent mark ${info.ref}: ${agent.email || agent.name} (${how}, by ${by.email || by.name || '—'}), request #${r.id}`);
+  linkMarkRequest(mark, by.email || by.name ? by : null);
   tellAgent(agent, mark, 'marked').catch(() => null);
   if (prev.state === 'set') tellAgent({ email: prev.agent_email, name: prev.agent_name }, prev, 'unmarked').catch(() => null);
   if (prev.ask_wa_id) groupConfirm(prev, `✅ Agent: ${agent.name}`).catch(() => null);

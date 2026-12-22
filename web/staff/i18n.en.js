@@ -5109,6 +5109,7 @@ window.STAFF_I18N.en = {
   "ac.ai7.t.money": "💰 Money: link money and expenses without a vehicle to rentals and vehicles, compare contract, group and accountant (never changes amounts)",
   "ac.ai7.never": "Never deletes, changes sums or what people entered, cancels bookings or writes to clients. Everything it did can be undone.",
   "rq.linkHow.analyst": "linked by 🔎 Analyst",
+  "rq.linkHow.agent": "linked by the 🤝 agent mark",
   "an.qs.queued": "queued — will ask in working hours",
   "op.err.photo_from_issue": "{what}. This is an old photo — take a new one at return and delete this one.",
   "op.same.issue": "this photo was already used at issue on {date}",
