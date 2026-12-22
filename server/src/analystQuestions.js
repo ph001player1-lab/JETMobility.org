@@ -119,6 +119,7 @@ const q = {
   openForMsg: db.raw.prepare("SELECT * FROM analyst_questions WHERE (key = ? OR key = ?) AND state IN ('queued', 'asked', 'unclear')"),
   openHyps: db.raw.prepare("SELECT * FROM analyst_hypotheses WHERE state = 'open' ORDER BY id"),
   hypRow: db.raw.prepare('SELECT * FROM analyst_hypotheses WHERE id = ?'),
+  setHypData: db.raw.prepare('UPDATE analyst_hypotheses SET data = ? WHERE id = ?'),
   // Отчёт бухгалтера за этот день (или позже) уже есть
   accDay: db.raw.prepare('SELECT 1 FROM fin_daily WHERE day >= ? LIMIT 1'),
   // Кто последним менял машину в портале — отметить его, если отчёта группы нет
@@ -805,7 +806,8 @@ function stillOpen(d, snap, now, docAskOpen = null) {
   return Boolean(car.needsCheck) && car.dateCheck?.kind === 'ws_longer' && car.dateCheck.wsUntil === d.wsUntil;
 }
 
-async function askOld(row, d, now) {
+async function askOld(row, d0, now) {
+  let d = d0;
   // Вопрос по гипотезе — ответом на сообщение группы, о котором вопрос (или на последний отчёт по машине)
   if (d.kind === 'hyp' && d.fin) {
     // Деньги — бухгалтеру в финансовую группу, по-тайски, с отметкой @ (решение 22.12)
@@ -816,6 +818,10 @@ async function askOld(row, d, now) {
     return send(row, oldText(row, dd), null, dd, now, { group, mentions: tag ? [tag.id] : [], pauseKey: FIN_LAST_KEY });
   }
   if (d.kind === 'hyp') {
+    // Статус: варианты и текст — на момент отправки («куда переносим?» — свободные машины сейчас)
+    const fresh = await freshHypData(d, now);
+    if (fresh === false) return false;
+    if (fresh) d = fresh;
     const msg = d.msg ? q.report.get(d.msg) : null;
     const rep = msg || (d.plate ? q.lastReport.get(plateKey(d.plate), 'issue', 'booking') : null);
     return send(row, oldText(row, d), rep ? quoteOf(rep.id, rep.author, rep.text) : null, { ...d, reportId: rep?.id || null }, now);
@@ -1057,12 +1063,27 @@ async function hypAnswer(row, d, replies, now) {
   }
   const h = { ...r, data: parse(r.data, {}) };
   const opts = d.opts?.length ? d.opts : await groupOptions(h).catch(() => []);
-  const ans = opts.length ? await readAnswer(h, opts, row.question, text) : null;
+  // «Куда переносим?»: номер машины в ответе («#7051», «to 7051») — перенос на неё (решение 22.12)
+  const ahead = isAhead(h);
+  const ans = (ahead ? await plateAnswer(h, text) : null) || (opts.length ? await readAnswer(h, opts, row.question, text) : null);
   d.picked = ans ? { key: ans.key, pct: ans.pct, how: ans.how } : null;
+  // «Другая машина» без номера, или названная занята — спросить номер (не больше REASKS раз)
+  const pickAgain = async (head) => {
+    d.reasks = (d.reasks || 0) + 1;
+    const id = await post(group, `${head}\n${MARK(row.id)}`, quoted);
+    if (id) d.pingIds = [...(d.pingIds || []), id];
+    d.pingAt = new Date(now).toISOString();
+    save('asked');
+  };
+  if (ahead && ans?.key === 'other' && ans.pct >= APPLY_PCT && (d.reasks || 0) < REASKS) {
+    await pickAgain('🚗 Which vehicle do we move the booking to? Reply with its plate number, e.g. #7051.');
+    console.log(`Analyst question ${row.key}: «another vehicle» without a plate, asked for the plate`);
+    return;
+  }
   if (ans && ans.pct >= APPLY_PCT) {
     const res = await applyAnswer(h, ans.key, by, text);
     d.result = res;
-    const label = opts.find((o) => o.key === ans.key)?.label || ans.key;
+    const label = opts.find((o) => o.key === ans.key)?.label || (String(ans.key).startsWith('to:') ? `the booking moved to #${ans.key.slice(3)}` : ans.key);
     if (res === 'applied') {
       if (WARN_KINDS.has(h.kind)) d.verifyAt = new Date(now).toISOString();
       await post(group, d.fin ? `✅ ขอบคุณค่ะ บันทึกแล้ว: ${label}\n${MARK(row.id)}` : `✅ Thanks! Done: ${label}.\n${MARK(row.id)}`, quoted);
@@ -1070,6 +1091,12 @@ async function hypAnswer(row, d, replies, now) {
       // Нужна форма портала (выдача, бронь, скриншот) — внести может только человек
       await post(group, d.fin ? `✅ ขอบคุณค่ะ: ${label} — ต้องบันทึกในพอร์ทัลค่ะ\n${MARK(row.id)}`
         : `✅ Thanks: ${label}. This needs the portal form — please enter it in the portal.\n${MARK(row.id)}`, quoted);
+    }
+    if (res === 'busy' && (d.reasks || 0) < REASKS) {
+      const what = String(ans.key).startsWith('to:') ? `#${ans.key.slice(3)}` : 'That option';
+      await pickAgain(`⚠️ ${what} is not free on these dates. Which vehicle then? Reply with the number or a plate.\n${optList(opts)}`);
+      console.log(`Analyst question ${row.key}: answer → ${ans.key} is busy, asked again`);
+      return;
     }
     save(['applied', 'form', 'gone'].includes(res) ? 'answered' : 'unclear');
     console.log(`Analyst question ${row.key}: answer → ${ans.key} (${ans.pct}%, ${ans.how}) → ${res}`);
@@ -1088,6 +1115,37 @@ async function hypAnswer(row, d, replies, now) {
   d.result = 'unclear';
   save('unclear');
   console.log(`Analyst question ${row.key}: answer not clear`);
+}
+
+const isAhead = (h) => h?.kind === 'status' && h.data?.mode === 'book_overlap' && h.data?.case === 'ahead';
+
+// «Клиент отменил, на 1891 не нужно» — это не «перенести на 1891»: такой ответ читает общий разбор
+const CANCEL_WORDS = /cancel|refus|no need|not need|don'?t need|отмен|отказ|не нужн|не надо|ยกเลิก/i;
+
+/**
+ * Номер машины парка в ответе (кроме самой машины вопроса): ровно одна такая — ответ «to:<номер>» 95%.
+ * Номер пункта списка («2») сюда не попадает: номер машины — 3–5 цифр. Число сразу после названия модели
+ * («ADV 350», «Forza 300») — модель, не номер машины. В ответе есть слова отмены — номер не толкуем
+ */
+export async function plateAnswer(h, text) {
+  const src = String(text || '');
+  if (CANCEL_WORDS.test(src)) return null;
+  const found = [...src.matchAll(/(?:^|[^\d.:/-])(#?)(\d{3,5})(?![\d.:/-])/g)];
+  if (!found.length) return null;
+  const snap = await getPortalSnapshot().catch(() => null);
+  const own = plateKey(h.data?.plate);
+  const cars = snap?.cars || [];
+  const keys = new Set(cars.map((c) => plateKey(c.plate)).filter((k) => k && k !== own));
+  // «adv 350», «forza 300» — пары «слово число» из названий моделей парка
+  const modelPairs = new Set(cars.flatMap((c) => [...String(c.model || '').matchAll(/(\p{L}+)\s*(\d{2,4})/gu)]
+    .map((m) => `${m[1].toLowerCase()} ${m[2]}`)));
+  const nums = found.filter((m) => {
+    if (m[1]) return true;
+    const word = src.slice(0, m.index + m[0].indexOf(m[2])).match(/(\p{L}+)\s*$/u)?.[1];
+    return !(word && modelPairs.has(`${word.toLowerCase()} ${m[2]}`));
+  }).map((m) => m[2]);
+  const hit = [...new Set(nums.filter((n) => keys.has(n)))];
+  return hit.length === 1 ? { key: `to:${hit[0]}`, pct: 95, how: 'plate' } : null;
 }
 
 /** Ответы на вопрос: на сам вопрос, на отчёт, о котором он, и на напоминания / «не понял» */
@@ -1170,8 +1228,10 @@ function accReady(h, now) {
 }
 
 /** Данные вопроса по догадке: текст, варианты с номерами, куда (рабочая группа или бухгалтер), сумма */
-async function hypData(h, { fin = false, prio = 2, by = null } = {}) {
-  const { paramsOf } = await import('./analystReason.js');
+async function hypData(h0, { fin = false, prio = 2, by = null } = {}) {
+  const { paramsOf, withStatusOptions } = await import('./analystReason.js');
+  // Статус: варианты словами (свободна / в аренде до … / бронь …), а не «портал / Автопрокат» (решение 22.12)
+  const h = h0.kind === 'status' ? await withStatusOptions(h0).catch(() => h0) : h0;
   const p = paramsOf(h.kind, h.data || {});
   // Сообщений может быть два (аренда и бронь) — вопрос отвечает на первое (аренду)
   const msg = String(p.msg || '').split(',')[0] || null;
@@ -1179,6 +1239,29 @@ async function hypData(h, { fin = false, prio = 2, by = null } = {}) {
   if (fin) opts = accOptionsThai(h, opts);
   return { kind: 'hyp', hypId: h.id, plate: p.plate || null, msg, what: carEn(h.data?.c || h.data?.rental || h.data || {}),
     body: fin ? accQuestionThai(h) : hypQuestionText(h), opts, fin, money: moneyOf(h.kind, h.data || {}), prio, by };
+}
+
+/**
+ * Вопрос по догадке-статусу перед отправкой: свежие варианты и текст. «Куда переносим?» — свободные машины
+ * на сейчас (сохраняются в догадку: ответ читается по ним). null — оставить как есть, false — не отправлять
+ * (выбирать уже не из чего)
+ */
+async function freshHypData(d, now) {
+  const row = d.hypId ? q.hypRow.get(d.hypId) : null;
+  if (!row || row.kind !== 'status' || row.state !== 'open') return null;
+  const h = { ...row, data: parse(row.data, {}) };
+  if (h.data.mode === 'book_overlap' && h.data.case === 'ahead') {
+    const snap = await getPortalSnapshot().catch(() => null);
+    if (snap?.cars) {
+      const { aheadAlts } = await import('./analystBookings.js');
+      const alt = aheadAlts(h.data, snap.cars);
+      h.data = { ...h.data, alts: alt.alts, combo: alt.combo, best: alt.alts[0] ? `to:${plateKey(alt.alts[0].plate)}` : alt.combo ? 'combo' : 'other' };
+      q.setHypData.run(JSON.stringify(h.data), h.id);
+    }
+  }
+  const next = await hypData(h, { fin: d.fin, prio: d.prio, by: d.by });
+  if (next.opts.length < 2) return false;
+  return { ...d, body: next.body, opts: next.opts, what: next.what };
 }
 
 /** Открытые догадки без вопроса → в очередь (владелец их не разбирает, решение 22.12) */
@@ -1490,6 +1573,14 @@ export function hypQuestionText(h) {
     if (d.group && !d.eqP && !d.eqW) spans.push(`${dm(d.group.from)}–${dm(d.group.to)}`);
     const list = [...new Set(spans)].join(' or ');
     return `${carEn(d)}: which booking dates are right — ${list}?${d.touch ? ' Or are these two different bookings?' : ''} Or was the booking cancelled?`;
+  }
+  if (h.kind === 'status' && d.mode === 'book_overlap' && d.type === 'rent' && d.case === 'ahead') {
+    // Аренда другого клиента поверх брони впереди (решение 22.12): куда переносим бронь — свободные машины в вариантах
+    return `${carEn(d)} is rented since ${dm(d.a?.from)} until ${dm(d.a?.to)}. It also has a booking ${dm(d.b?.from)}–${dm(d.b?.to)} for another client. Where do we move the booking?`;
+  }
+  // Повтор отчёта с той же предоплатой на другой машине (аренды поверх нет): перенесли или клиенту нужны обе
+  if (h.kind === 'status' && d.mode === 'book_overlap' && d.case === 'moved' && !d.a) {
+    return `${carEn(d)}: the same client with the same prepayment is now booked on #${d.elsewhere?.plate || '?'} (${dm(d.elsewhere?.from)}–${dm(d.elsewhere?.to)}). Was the booking ${dm(d.b?.from)}–${dm(d.b?.to)} on this vehicle moved there (cancel it here), or does the client take both vehicles?`;
   }
   if (h.kind === 'status' && d.mode === 'book_overlap' && d.type === 'rent' && d.case === 'noshow') {
     // Аренда — факт (решение 18.12): спрашиваем только про бронь

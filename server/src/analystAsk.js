@@ -173,6 +173,8 @@ export async function applyAnswer(h, key, who, text) {
     if (err.code === 'use_form') return 'form';
     if (err.code === 'gone' || err.code === 'already_decided' || err.code === 'not_found') return 'gone';
     if (err.code === 'bad_answer') return 'bad';
+    // Перенос брони: названная машина занята на эти даты — переспросить
+    if (err.code === 'busy') return 'busy';
     console.error(`Analyst: answer to hypothesis #${h.id} not applied:`, err.message);
     return 'error';
   }

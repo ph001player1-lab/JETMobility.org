@@ -311,7 +311,7 @@ export async function factsOf(h, { deep = false, notes = [] } = {}) {
   // Аренда ↔ бронь (решение 18.12): аренда — факт, под вопросом только бронь; клиенты — по телефону
   if (h.kind === 'status' && d.mode === 'book_overlap' && d.type === 'rent') {
     const via = (x) => (x?.src === 'group' ? 'work group report' : 'portal');
-    push({ src: d.a?.src === 'group' ? 'group' : 'portal', at: d.a?.at || null, k: 'overlap', role: 'rent', from: d.a?.from || null, to: d.a?.to || null, via: via(d.a) });
+    if (d.a) push({ src: d.a.src === 'group' ? 'group' : 'portal', at: d.a.at || null, k: 'overlap', role: 'rent', from: d.a.from || null, to: d.a.to || null, via: via(d.a) });
     push({ src: d.b?.src === 'group' ? 'group' : 'portal', at: d.b?.at || null, k: 'overlap', role: 'book', from: d.b?.from || null, to: d.b?.to || null, via: via(d.b) });
     if (d.v === 2) {
       const cmp = d.case === 'same' ? 'same' : d.case === 'unknown' ? 'unknown' : 'different';

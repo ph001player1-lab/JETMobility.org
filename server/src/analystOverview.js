@@ -53,9 +53,12 @@ const TEXTS = {
     'st.free': 'свободна', 'st.service': 'в сервисе', 'st.rent': 'в аренде', 'st.reserve': 'бронь', 'st.none': 'брони нет',
     'st.two': 'две разные брони (вторая {x})', 'st.b_done': 'бронь {x} выполнена — клиент взял раньше', 'st.b_keep': 'верна бронь {x}, другая — дубль',
     'st.b_other': 'разные клиенты — нужна другая машина', 'st.b_none': 'брони нет — клиент отменил',
-    'st.b_noshow': 'клиент брони {x} не пришёл — отменить бронь', 'st.b_moved': 'бронь {x} перенесли на {to} — отменить здесь',
+    'st.b_noshow': 'клиент брони {x} не пришёл — отменить бронь', 'st.b_moved': 'бронь {x} перенесли на {to} — отменить здесь', 'st.b_both': 'у клиента две машины — обе брони нужны ({to} тоже)',
+    'st.b_to': 'перенести бронь {x} на {to}', 'st.b_combo': 'комбо: {to}, дальше эта машина', 'st.b_pick': 'другая машина — назовут номер',
+    'st.b_cancel': 'клиент брони {x} отменил',
     'w.ovDone': '{car}: бронь {x} выполнена — тот же клиент взял раньше', 'w.ovMoved': '{car}: бронь {x} снята — клиент взял {to}',
-    'w.ovOther': '{car}: бронь {x} — другой клиент, нужна другая машина (подберёт менеджер)', 'w.ovNoShow': '{car}: бронь {x} снята — клиент не пришёл',
+    'w.ovOther': '{car}: бронь {x} — другой клиент, нужна другая машина (подберёт менеджер)',
+    'w.ovTo': '{car}: бронь {x} перенесена на {to} по ответу в группе', 'w.ovDropped': '{car}: бронь {x} отменена — клиент отменил (ответ в группе)', 'w.ovNoShow': '{car}: бронь {x} снята — клиент не пришёл',
     'w.bookMove': '{car}: бронь перенесена на {x}', 'w.bookPortal': '{car}: бронь {x} — даты верные', 'w.bookCancel': '{car}: бронь {x} снята — клиент отменил',
     from: 'с {x}', until: 'до {x}',
     'w.link': 'бронь {car} → заявка #{req}', 'w.linkNone': 'бронь {car} — к какой заявке?', 'w.merge': 'объединить заявки {list} в #{main}',
@@ -120,9 +123,12 @@ const TEXTS = {
     'st.free': 'free', 'st.service': 'in service', 'st.rent': 'rented', 'st.reserve': 'booking', 'st.none': 'no booking',
     'st.two': 'two different bookings (the second one {x})', 'st.b_done': 'booking {x} is done — the client took it earlier', 'st.b_keep': 'booking {x} is right, the other one is a duplicate',
     'st.b_other': 'different clients — another vehicle is needed', 'st.b_none': 'no booking — the client cancelled',
-    'st.b_noshow': 'the booking {x} client did not come — cancel the booking', 'st.b_moved': 'booking {x} moved to {to} — cancel it here',
+    'st.b_noshow': 'the booking {x} client did not come — cancel the booking', 'st.b_moved': 'booking {x} moved to {to} — cancel it here', 'st.b_both': 'the client takes two vehicles — both bookings stay ({to} too)',
+    'st.b_to': 'move booking {x} to {to}', 'st.b_combo': 'combo: {to}, then this vehicle', 'st.b_pick': 'another vehicle — they name the plate',
+    'st.b_cancel': 'the booking {x} client cancelled',
     'w.ovDone': '{car}: booking {x} done — the same client took it earlier', 'w.ovMoved': '{car}: booking {x} removed — the client took {to}',
-    'w.ovOther': '{car}: booking {x} — another client, another vehicle is needed (the manager picks one)', 'w.ovNoShow': '{car}: booking {x} removed — the client did not come',
+    'w.ovOther': '{car}: booking {x} — another client, another vehicle is needed (the manager picks one)',
+    'w.ovTo': '{car}: booking {x} moved to {to} by the answer in the group', 'w.ovDropped': '{car}: booking {x} cancelled — the client cancelled (answer in the group)', 'w.ovNoShow': '{car}: booking {x} removed — the client did not come',
     'w.bookMove': '{car}: booking moved to {x}', 'w.bookPortal': '{car}: booking {x} — the dates are right', 'w.bookCancel': '{car}: booking {x} removed — the client cancelled',
     from: 'since {x}', until: 'until {x}',
     'w.link': 'booking {car} → request #{req}', 'w.linkNone': 'booking {car} — which request?', 'w.merge': 'merge requests {list} into #{main}',
@@ -187,9 +193,12 @@ const TEXTS = {
     'st.free': 'ว่าง', 'st.service': 'อยู่ในศูนย์บริการ', 'st.rent': 'ให้เช่าอยู่', 'st.reserve': 'จอง', 'st.none': 'ไม่มีการจอง',
     'st.two': 'การจองสองรายการ (รายการที่สอง {x})', 'st.b_done': 'การจอง {x} เสร็จแล้ว — ลูกค้ารับรถก่อน', 'st.b_keep': 'การจอง {x} ถูก อีกรายการซ้ำ',
     'st.b_other': 'ลูกค้าต่างกัน — ต้องใช้รถคันอื่น', 'st.b_none': 'ไม่มีการจอง — ลูกค้ายกเลิก',
-    'st.b_noshow': 'ลูกค้าการจอง {x} ไม่มา — ยกเลิกการจอง', 'st.b_moved': 'การจอง {x} ย้ายไป {to} — ยกเลิกที่นี่',
+    'st.b_noshow': 'ลูกค้าการจอง {x} ไม่มา — ยกเลิกการจอง', 'st.b_moved': 'การจอง {x} ย้ายไป {to} — ยกเลิกที่นี่', 'st.b_both': 'ลูกค้าเช่าสองคัน — เก็บการจองทั้งสอง ({to} ด้วย)',
+    'st.b_to': 'ย้ายการจอง {x} ไป {to}', 'st.b_combo': 'คอมโบ: {to} แล้วกลับมาคันนี้', 'st.b_pick': 'รถคันอื่น — แจ้งทะเบียน',
+    'st.b_cancel': 'ลูกค้าการจอง {x} ยกเลิก',
     'w.ovDone': '{car}: การจอง {x} เสร็จแล้ว — ลูกค้าคนเดิมรับรถก่อน', 'w.ovMoved': '{car}: ยกเลิกการจอง {x} — ลูกค้ารับ {to}',
-    'w.ovOther': '{car}: การจอง {x} — คนละลูกค้า ต้องใช้รถคันอื่น (ผู้จัดการเลือก)', 'w.ovNoShow': '{car}: ยกเลิกการจอง {x} — ลูกค้าไม่มา',
+    'w.ovOther': '{car}: การจอง {x} — คนละลูกค้า ต้องใช้รถคันอื่น (ผู้จัดการเลือก)',
+    'w.ovTo': '{car}: ย้ายการจอง {x} ไป {to} ตามคำตอบในกลุ่ม', 'w.ovDropped': '{car}: ยกเลิกการจอง {x} — ลูกค้ายกเลิก (คำตอบในกลุ่ม)', 'w.ovNoShow': '{car}: ยกเลิกการจอง {x} — ลูกค้าไม่มา',
     'w.bookMove': '{car}: ย้ายการจองเป็น {x}', 'w.bookPortal': '{car}: การจอง {x} — วันที่ถูกต้อง', 'w.bookCancel': '{car}: ยกเลิกการจอง {x} — ลูกค้ายกเลิก',
     from: 'ตั้งแต่ {x}', until: 'ถึง {x}',
     'w.link': 'การจอง {car} → คำขอ #{req}', 'w.linkNone': 'การจอง {car} — คำขอไหน?', 'w.merge': 'รวมคำขอ {list} เข้า #{main}',
@@ -283,7 +292,12 @@ function statusText(o, tx) {
   if (o.status === 'reserve') return `${tx.t('st.reserve')} ${span(o.from, o.to)}`;
   if (o.status === 'two' || o.status === 'b_done' || o.status === 'b_keep') return tx.t(`st.${o.status}`, { x: span(o.from, o.to) });
   if (o.status === 'b_other' || o.status === 'b_none') return tx.t(`st.${o.status}`);
-  if (o.status === 'b_noshow' || o.status === 'b_moved') return tx.t(`st.${o.status}`, { x: span(o.from, o.to), to: o.elsewhere?.plate ? `#${o.elsewhere.plate}` : '—' });
+  if (o.status === 'b_noshow' || o.status === 'b_moved' || o.status === 'b_both') return tx.t(`st.${o.status}`, { x: span(o.from, o.to), to: o.elsewhere?.plate ? `#${o.elsewhere.plate}` : '—' });
+  // «Куда переносим?»: машина на весь срок, комбо, «назовут номер», «клиент отменил»
+  if (o.status === 'b_to') return tx.t('st.b_to', { x: span(o.from, o.to), to: [o.model, `#${o.plate}`].filter(Boolean).join(' ') });
+  if (o.status === 'b_combo') return tx.t('st.b_combo', { to: `#${o.segs?.[0]?.plate || '?'} ${span(o.segs?.[0]?.from, o.segs?.[0]?.to)}` });
+  if (o.status === 'b_pick') return tx.t('st.b_pick');
+  if (o.status === 'b_cancel') return tx.t('st.b_cancel', { x: span(o.from, o.to) });
   return [tx.t(`st.${o.status}`), o.from ? tx.t('from', { x: tx.at(o.from) }) : '', o.to ? tx.t('until', { x: tx.at(o.to) }) : ''].filter(Boolean).join(' ');
 }
 
@@ -350,6 +364,9 @@ function actionWhat(kind, d, tx) {
   if (kind === 'status' && d.mode === 'book_overlap' && d.type === 'rent') {
     const x = `${tx.at(d.b?.from)}–${tx.at(d.b?.to)}`;
     const k = d.auto || d.best;
+    // «Куда переносим?» по ответу: перенесена на другую машину или отменена
+    if (d.case === 'ahead' && d.moveTo) return tx.t('w.ovTo', { car: carOf(d), x, to: `#${d.moveTo.to}` });
+    if (d.case === 'ahead' && d.cancelId) return tx.t('w.ovDropped', { car: carOf(d), x });
     const key = k === 'done' ? 'w.ovDone' : k === 'moved' ? 'w.ovMoved' : k === 'noshow' ? 'w.ovNoShow' : 'w.ovOther';
     return tx.t(key, { car: carOf(d), x, to: d.elsewhere?.plate ? `#${d.elsewhere.plate}` : '—' });
   }

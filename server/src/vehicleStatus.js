@@ -263,7 +263,7 @@ function histories() {
           // Отменённая и новая на те же даты (клиент вернулся) — разные брони
           const twin = st.allBookings.find((x) => x.from === b.from && x.to === b.to && Boolean(x.cancelled) === Boolean(cx) && (!personOf(x) || !personOf(b) || sameClient(x, b)));
           if (twin) {
-            (twin.dups ||= []).push({ src: b.src, ref: b.ref });
+            (twin.dups ||= []).push({ src: b.src, ref: b.ref, ...(b.opId ? { opId: b.opId } : {}) });
             if (!twin.client && !twin.contact) { twin.client = b.client; twin.contact = b.contact; }
             break;
           }
@@ -414,7 +414,7 @@ export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOver
       bookingChecks.push({ sig, src: b.src, ref: b.ref, portalFrom: b.from, portalTo: b.to, wsFrom: x.from, wsTo: x.open ? null : x.to, wsSeen: x.to,
         since: new Date(Math.max(portalAt, wsChanged.get(key) || 0) || now).toISOString(),
         portalAt: portalAt ? new Date(portalAt).toISOString() : null, wsAt: wsChanged.get(key) ? new Date(wsChanged.get(key)).toISOString() : null,
-        opId: b.opId || null, dups: (b.dups || []).map((d) => ({ src: d.src, ref: d.ref })),
+        opId: b.opId || null, dups: (b.dups || []).map((d) => ({ src: d.src, ref: d.ref, ...(d.opId ? { opId: d.opId } : {}) })),
         checked: ok ? { by: ok.by_name || ok.by_email, at: ok.at } : null });
     }
     // Будущее в Автопрокате (кроме совпавшего с бронью портала и проверенного «Верно: портал») — в календаре пунктиром

@@ -23,7 +23,7 @@
   const CAL_SHIFT = 14;
   const Q_ICON = { queued: '🕒', asked: '❓', answered: '✅', unclear: '🤔', expired: '⌛', escalated: '📨' };
   // Вопрос о статусе — варианты словами: значок статуса и источники, которые за него
-  const ST_ICON = { free: '✅', service: '🔧', rent: '🔑', reserve: '📅', none: '🚫', r_none: '🚫', two: '📅📅', b_done: '✔️', b_keep: '📅', b_other: '🔀', b_none: '❌', b_noshow: '🚫', b_moved: '➡️' };
+  const ST_ICON = { free: '✅', service: '🔧', rent: '🔑', reserve: '📅', none: '🚫', r_none: '🚫', two: '📅📅', b_done: '✔️', b_keep: '📅', b_other: '🔀', b_none: '❌', b_noshow: '🚫', b_moved: '➡️', b_both: '📅📅', b_to: '➡️', b_combo: '🔀', b_pick: '✏️', b_cancel: '❌' };
   // Вопросы о броне: даты разные (портал, Автопрокат, группа), бронь пересекается с арендой или другой бронью
   const BOOK_MODES = new Set(['booking_dates', 'book_overlap']);
   const SRC_ICON = { group: '💬', portal: '🟦', ws: '🟧', money: '💰' };
@@ -235,6 +235,15 @@
       if (o.status === 'r_none') return `${ic} ${t('an.st.rNone')}`;
       if (o.status === 'b_noshow') return `${ic} ${t('an.st.bNoShow', { x: dates(bkDay(o.from), bkDay(o.to)) })}`;
       if (o.status === 'b_moved') return `${ic} ${t('an.st.bMoved', { x: dates(bkDay(o.from), bkDay(o.to)), to: o.elsewhere?.plate ? `#${o.elsewhere.plate}` : '—' })}`;
+      if (o.status === 'b_both') return `${ic} ${t('an.st.bBoth', { to: o.elsewhere?.plate ? `#${o.elsewhere.plate}` : '—' })}`;
+      // «Куда переносим?» (бронь впереди, на машине аренда другого клиента)
+      if (o.status === 'b_to') return `${ic} ${t('an.st.bTo', { x: dates(bkDay(o.from), bkDay(o.to)), to: [o.model, `#${o.plate}`].filter(Boolean).join(' ') })}`;
+      if (o.status === 'b_combo') {
+        const [s1, s2] = o.segs || [];
+        return `${ic} ${t('an.st.bCombo', { a: `#${s1?.plate || '?'} ${dates(bkDay(s1?.from), bkDay(s1?.to))}`, b: `#${s2?.plate || '?'} ${dates(bkDay(s2?.from), bkDay(s2?.to))}` })}`;
+      }
+      if (o.status === 'b_pick') return `${ic} ${t('an.st.bPick')}`;
+      if (o.status === 'b_cancel') return `${ic} ${t('an.st.bCancel', { x: dates(bkDay(o.from), bkDay(o.to)) })}`;
       const parts = [tOr(`an.st.${o.status}`, statusName(o.status))];
       if (o.from) parts.push(t('an.st.from', { x: atText(o.from) }));
       if (o.to) parts.push(t('an.st.until', { x: atText(o.to) }));
@@ -282,6 +291,8 @@
       // Аренда ↔ бронь: что сделал с бронью (аренду не трогает)
       if (kind === 'status' && d.mode === 'book_overlap' && d.type === 'rent') {
         const k = d.auto || d.best;
+        if (d.case === 'ahead' && d.moveTo) return t('an.do.ovTo', { car: car(d), x: dates(bkDay(d.b?.from), bkDay(d.b?.to)), to: `#${d.moveTo.to}`, by: d.by || '' });
+        if (d.case === 'ahead' && d.cancelId) return t('an.do.ovDropped', { car: car(d), x: dates(bkDay(d.b?.from), bkDay(d.b?.to)), by: d.by || '' });
         const key = k === 'done' ? 'an.do.ovDone' : k === 'moved' ? 'an.do.ovMoved' : k === 'noshow' ? 'an.do.ovNoShow' : 'an.do.ovOther';
         return t(key, { car: car(d), x: dates(bkDay(d.b?.from), bkDay(d.b?.to)), rent: dates(bkDay(d.a?.from), bkDay(d.a?.to)), to: d.elsewhere?.plate ? `#${d.elsewhere.plate}` : '—' });
       }
@@ -1045,6 +1056,7 @@
           : sv.mode === 'booking_dates' ? t('an.q.bookDates', { car: car(x) })
             : sv.mode === 'book_overlap' && x.type === 'rent' && x.case === 'noshow'
               ? t('an.q.bookNoShow', { car: car(x), at: bkDay(x.a?.from) ? day(bkDay(x.a.from)) : '', to: bkDay(x.a?.to) ? day(bkDay(x.a.to)) : '…', x: dates(bkDay(x.b?.from), bkDay(x.b?.to)) })
+              : sv.mode === 'book_overlap' && x.case === 'moved' && !x.a ? t('an.q.bookMovedRepeat', { car: car(x), x: dates(bkDay(x.b?.from), bkDay(x.b?.to)), to: x.elsewhere?.plate ? `#${x.elsewhere.plate}` : '—' })
               : sv.mode === 'book_overlap' ? t(x.type === 'rent' ? 'an.q.bookOverRent' : 'an.q.bookOver', { car: car(x) })
               : t('an.q.statusNow', { car: car(x) });
         opts = sv.options.map((o) => [o.key, statusWords(o), sv.best === o.key]);
@@ -1186,7 +1198,11 @@
       if (o.act === 'end_service') return t('an.chg.stEnd', { at: atText(o.from) });
       if (o.act === 'no_booking') return t('an.chg.stNoBook');
       if (o.act === 'book_portal') return t('an.chg.bookPortal', { x: dates(bkDay(o.from), bkDay(o.to)) });
-      if (['b_none', 'b_noshow', 'b_moved'].includes(o.status) && o.op) return t('an.chg.bookCancelOp');
+      if (['b_none', 'b_noshow', 'b_moved', 'b_cancel'].includes(o.status) && o.op) return t('an.chg.bookCancelOp');
+      if (o.act === 'book_plate') return t('an.chg.bookPlate', { x: dates(bkDay(o.from), bkDay(o.to)), to: `#${o.plate}` });
+      if (o.act === 'book_combo') return t('an.chg.bookCombo', { a: `#${o.segs?.[0]?.plate || '?'}`, b: `#${o.segs?.[1]?.plate || '?'}` });
+      if (o.status === 'b_pick') return t('an.chg.bookPick');
+      if (o.act === 'book_dropped') return t('an.chg.bookDropped', { x: dates(bkDay(o.from), bkDay(o.to)) });
       if (o.act === 'book_noshow') return t('an.chg.bookNoShow', { x: dates(bkDay(o.from), bkDay(o.to)) });
       if (o.act === 'book_moved') return t('an.chg.bookMoved', { x: dates(bkDay(o.from), bkDay(o.to)), to: o.elsewhere?.plate ? `#${o.elsewhere.plate}` : '—' });
       if (o.act === 'book_cancel') return t('an.chg.bookCancel', { x: dates(bkDay(o.from), bkDay(o.to)) });
@@ -1526,6 +1542,13 @@
       if (dec) {
         const id = Number(dec.dataset.anDecide);
         const body = { id, answer: dec.dataset.anAnswer };
+        // «Другая машина»: номер машины, на которую переносим бронь (решение 22.12)
+        const hh = (st.data?.hypotheses || []).find((x) => x.id === id);
+        if (body.answer === 'other' && hh?.data?.mode === 'book_overlap' && hh.data.case === 'ahead') {
+          const plate = String(window.prompt(t('an.st.pickPlate')) || '').replace(/\D/g, '');
+          if (!plate) return true;
+          body.answer = `to:${plate}`;
+        }
         // «Нет, по-другому»: причина — выбранная кнопка и свои слова
         if (dec.dataset.anNo) {
           const k = st.noWhy.get(id);
@@ -1669,7 +1692,7 @@
       if (!vid) { fail(); return; }
       st.msg = null;
       // «Брони нет» у брони из «＋ Операция»: отмена в «Операциях» (там предоплата), вопрос закроется сам
-      if (['b_none', 'b_noshow', 'b_moved'].includes(o?.status) && o.op) {
+      if (['b_none', 'b_noshow', 'b_moved', 'b_cancel'].includes(o?.status) && o.op) {
         st.msg = { text: t('an.st.cancelInOps'), hyp: id };
         rr();
         ctx.openOpsCard?.(o.op, 'cancel');

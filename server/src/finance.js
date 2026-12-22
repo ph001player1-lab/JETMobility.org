@@ -29,6 +29,7 @@ import { portalExpensesBetween, portalMoneyRows } from './operations.js';
 import { portalBookingForecast } from './opsRegistry.js';
 import { countedPortalRows, twinMap, twinDecision } from './moneyTwins.js';
 import { canonKey } from './plateAlias.js';
+import { separateIds, separateStamp } from './prepaySeparate.js';
 
 const DAY_MS = 86400000;
 const BANGKOK_MS = 7 * 3600000;
@@ -122,12 +123,131 @@ export function receiverOf(text) {
   return null;
 }
 
+/* ------------------------------------------- Баты из самого отчёта (решение 22.12) */
+
+// Строки, из которых складывается итог отчёта: «Rent: 38,920 thb/ 107,420 rub» + «Delivery: 500 thb/ 1,380 rub»
+const PART_KEYS = ['rent', 'rent_delivery', 'delivery', 'extension', 'pickup_fee', 'helmet_fee', 'box', 'child_seat', 'overtime', 'fuel_fee'];
+const bodyOf = (line) => (line.includes(':') ? line.slice(line.indexOf(':') + 1) : line);
+
+/**
+ * «Total: 108,800 rub (transferred…)» без бат, а в строках выше суммы есть и в батах, и в рублях: доход — в батах
+ * по курсу самого отчёта (39 420 ฿), а не рубли по курсу дня (44 902 ฿). Рубли строк сходятся с итогом (±1%) —
+ * баты строк как есть. Иначе (оплата части, опечатка «107,420 run») — сумма × курс отчёта (баты ÷ рубли строк,
+ * где указаны обе валюты); курс отчёта дальше 30% от курса дня — не верим, считаем как раньше
+ */
+export function thbFromReport(items, item, rates = {}) {
+  const total = amountsIn(bodyOf(item.text || ''));
+  if (total.length !== 1 || total[0].currency === 'THB') return null;
+  const { currency, amount } = total[0];
+  const pairs = (keys) => items.filter((it) => it !== item && keys.includes(it.key)).map((it) => {
+    const a = amountsIn(bodyOf(it.text || ''));
+    const t = a.find((x) => x.currency === 'THB');
+    const f = a.find((x) => x.currency === currency);
+    return t && f ? { thb: t.amount, foreign: f.amount } : null;
+  }).filter(Boolean);
+  const sumOf = (list) => list.reduce((acc, x) => ({ thb: acc.thb + x.thb, foreign: acc.foreign + x.foreign }), { thb: 0, foreign: 0 });
+  // Итог — аренда с доставкой и допами; бывает, что и с залогом
+  for (const keys of [PART_KEYS, [...PART_KEYS, 'deposit']]) {
+    const sum = sumOf(pairs(keys));
+    if (sum.foreign && Math.abs(sum.foreign - amount) <= amount * 0.01) return sum.thb;
+  }
+  const all = sumOf(pairs([...PART_KEYS, 'deposit']));
+  if (!all.foreign) return null;
+  const rate = all.thb / all.foreign;
+  const day = rates[currency];
+  if (day && Math.abs(rate - day) > day * 0.3) return null;
+  return amount * rate;
+}
+
+/* ------------------------------------------- Повтор предоплаты на другой машине (решение 22.12) */
+
+// Клиента перенесли на другую машину, и менеджер прислал новый отчёт о брони с той же оплатой (тот же контакт,
+// тот же итог): второй раз в доход не идёт. Сам отчёт остаётся — бронь на новой машине в силе.
+// Перенос — когда новый отчёт пришёл позже (2 часа и больше) или первую бронь уже отменили; два отчёта подряд
+// с той же оплатой — скорее две машины одному клиенту (обе предоплаты в доходе, Аналитик спросит).
+// Сроки броней должны пересекаться: две брони подряд (1–14.12 и 15–28.12) с одинаковой предоплатой — разные деньги
+const MOVE_BACK_MS = 30 * DAY_MS;
+const MOVE_GAP_MS = 2 * 3600 * 1000;
+// Первую бронь закрыли как перенос («Бронь перенесена на #…») — значит, второй отчёт был о той же предоплате.
+// Отказ клиента, «не пришёл» и другие причины — не перенос: вторая бронь живая, её деньги остаются
+let cancelledQ = null;
+const firstMoved = (id) => {
+  try {
+    cancelledQ ||= db.raw.prepare(`SELECT 1 FROM booking_cancels WHERE ref_key LIKE 'group:' || ? || ':%'
+      AND (comment LIKE '%еренесен%' OR comment LIKE '%moved%') LIMIT 1`);
+    return Boolean(cancelledQ.get(String(id)));
+  } catch { return false; }
+};
+// Сотрудник ответил «клиенту нужны обе машины» или владелец отменил снятие брони — две брони, деньги обе
+// (prepaySeparate.js)
+let prepayCache = { at: 0, map: new Map(), stamp: -1 };
+const isoDay = (v) => (/^\d{4}-\d{2}-\d{2}/.test(String(v || '')) ? String(v).slice(0, 10) : null);
+const crosses = (x, y) => Boolean(x.from && x.to && y.from && y.to && x.from <= y.to && y.from <= x.to);
+const phoneKey = (s) => { const d = String(s || '').replace(/\D/g, ''); return d.length >= 8 ? d.slice(-9) : null; };
+const paidKey = (fields) => {
+  for (const it of fields.money || []) {
+    if (!['total', 'booking_received'].includes(it.key)) continue;
+    if (it.key === 'total' && !/received|cash|transfer|paid/i.test(it.text || '')) continue;
+    const a = amountsIn(bodyOf(it.text || ''));
+    if (a.length) return a.map((x) => `${x.amount}${x.currency}`).sort().join('+');
+  }
+  return null;
+};
+
+/** Отчёт о брони — повтор предоплаты из отчёта по другой машине: id первого отчёта или null */
+export function prepayRepeatOf(id, now = Date.now()) {
+  if (now - prepayCache.at > 30000 || prepayCache.stamp !== separateStamp()) {
+    const map = new Map();
+    const seen = new Map();
+    // Вся история, без окна: иначе первый отчёт старой пары «выпадает» и её повтор снова идёт в доход
+    const rows = db.raw.prepare(`SELECT id, ts, data FROM wa_messages WHERE source = 'live' AND kind = 'booking' AND status != 'ignored'
+      AND repeat_of IS NULL ORDER BY ts, id`).all();
+    const stamp = separateStamp();
+    const separate = separateIds();
+    for (const r of rows) {
+      let data;
+      try { data = JSON.parse(r.data || '{}'); } catch { continue; }
+      const f = data.fields || {};
+      const phone = phoneKey(f.contact);
+      const paid = paidKey(f);
+      if (!phone || !paid) continue;
+      const plates = [...new Set((data.plates || []).filter((p) => p.role !== 'mention' && p.role !== 'from').map((p) => plateKey(p.plate)))].sort().join(',');
+      const key = `${phone}|${paid}`;
+      const first = seen.get(key);
+      const at = Date.parse(r.ts);
+      const main = (data.plates || []).find((p) => p.role !== 'mention' && p.role !== 'from') || null;
+      const span = { from: isoDay(f.from), to: isoDay(f.to) || isoDay(f.from) };
+      if (first && at - first.at <= MOVE_BACK_MS && plates && first.plates !== plates && crosses(first, span)) {
+        map.set(r.id, { id: r.id, of: first.id, at: r.ts, plate: main?.plate || null, model: main?.model || null, from: span.from, to: span.to,
+          ofFrom: first.from, later: at - first.at >= MOVE_GAP_MS });
+      } else seen.set(key, { id: r.id, at, plates, ...span });
+    }
+    for (const k of separate) map.delete(k);
+    prepayCache = { at: now, map, stamp };
+  }
+  const hit = id ? prepayCache.map.get(id) : null;
+  return hit && (hit.later || firstMoved(hit.of)) ? hit.of : null;
+}
+
+/** Все повторы предоплаты на другой машине: [{ id, of, at, plate, model, from, to, ofFrom, later }] (Аналитик закрывает бронь по первому) */
+export function prepayRepeatPairs(now = Date.now()) {
+  prepayRepeatOf('-', now);
+  return [...prepayCache.map.values()];
+}
+export const resetPrepayRepeats = () => { prepayCache = { at: 0, map: new Map(), stamp: -1 }; };
+
 /** Деньги одного сообщения: по каждой статье — наибольшая сумма (итог), в батах */
 export function moneyOf(row, rates) {
   const data = JSON.parse(row.data || '{}');
   const fields = data.fields || {};
   const byKey = {};
   const items = (fields.money || []).map((item, idx) => ({ ...item, idx, value: valueOf(item.text || '', rates) }));
+  // Итог только в чужой валюте, а в строках есть баты — баты из отчёта
+  for (const item of items) {
+    if (!['total', 'booking_received', 'received'].includes(item.key)) continue;
+    const thb = thbFromReport(items, item, rates);
+    if (thb) item.value = { ...item.value, thb: round(thb) };
+  }
   for (const item of items) {
     const v = item.value;
     if (!v.thb) continue;
@@ -169,7 +289,15 @@ export function moneyOf(row, rates) {
   let cashIn = inItems.filter((i) => i.isCash).reduce((s, i) => s + i.thb, 0);
   if (!cashIn && cashLike && !transferLike) cashIn = moneyIn;
   const outItem = OUT_KEYS.map((k) => byKey[k]).filter(Boolean).sort((a, b) => b.thb - a.thb)[0];
+  // Повтор предоплаты на другой машине: те же деньги уже пришли с первым отчётом
+  const repeatOf = row.kind === 'booking' && row.id ? prepayRepeatOf(row.id) : null;
+  if (repeatOf) {
+    moneyIn = 0;
+    inItems = [];
+    cashIn = 0;
+  }
   return {
+    prepayRepeatOf: repeatOf || undefined,
     revenue,
     rent,
     extras,
@@ -191,7 +319,7 @@ export function moneyOf(row, rates) {
     toReceive: byKey.to_receive?.thb || 0,
     toReturn: byKey.to_return?.thb || 0,
     bookingTotal: row.kind === 'booking' ? Math.max(byKey.total?.thb || 0, (byKey.rent?.thb || 0) + (byKey.delivery?.thb || 0)) : 0,
-    prepaid: byKey.booking_received?.thb || 0,
+    prepaid: repeatOf ? 0 : byKey.booking_received?.thb || 0,
     receiver: receiverOf(row.text),
     plates,
     from: fields.from || null,
@@ -842,7 +970,8 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
       for (const p of m.plates) (rentals.get(p.plate) || rentals.set(p.plate, []).get(p.plate)).push([dayStart(m.from), dayStart(m.to)]);
     }
     // Брони на 30 дней вперёд — прогноз (по дате начала аренды, не по дате отчёта)
-    if (row.kind === 'booking' && m.from && m.from >= today && m.from <= in30 && at >= now - 60 * DAY_MS) {
+    // Повтор предоплаты (клиента перенесли на другую машину) — та же бронь, второй раз не считаем
+    if (row.kind === 'booking' && !m.prepayRepeatOf && m.from && m.from >= today && m.from <= in30 && at >= now - 60 * DAY_MS) {
       forecast.bookings++;
       forecast.total += m.bookingTotal;
       forecast.prepaid += m.prepaid;

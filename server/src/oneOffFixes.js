@@ -741,9 +741,49 @@ export async function reapplyBookingAnswers440() {
   console.log(`One-off: booking answers re-applied — ${done.join(', ') || 'nothing'}`);
 }
 
+/**
+ * Разово (решение владельца 22.12, #464): клиента брони 3961 (22.12 → 18.01, отчёт 17.12) перенесли на Haval 1891 —
+ * 22.12 пришёл новый отчёт о брони с той же предоплатой (108 800 ₽), и клиента выдали на 1891. Бронь Б-0118 на 3961
+ * закрыть с причиной «перенесена на 1891», без возврата и удержания денег, в группу не писать. Второй доход
+ * 44 902 ฿ от 22.12 уходит сам: отчёт по 1891 — повтор предоплаты (finance.js → prepayRepeatOf). Только если бронь та самая
+ */
+const REPORT_3961 = 'AC59918DED2E9B16287667993819F055';
+const REPORT_1891 = 'AC0E7E028F6D7FE341C661AA7074A8E6';
+export async function fixBooking3961Moved() {
+  const FLAG = 'fix:3961-moved-464';
+  if (db.getSetting(FLAG)) return;
+  const done = [];
+  const key = (p) => String(p || '').replace(/\D/g, '');
+  const { dealByNo, invalidateDeals } = await import('./deals.js');
+  const { cancelBooking } = await import('./bookingCancel.js');
+  const c = dealByNo('Б-0118');
+  const last = c?.parts?.[c.parts.length - 1];
+  const same = c && c.kind === 'booking' && key(last?.v?.plate) === '3961' && last?.src === 'group' && String(last?.ref) === REPORT_3961
+    && String(c.from || '').startsWith('2026-12-22') && String(c.to || '').startsWith('2027-01-18');
+  const cancelled = db.raw.prepare("SELECT id FROM booking_cancels WHERE ref_key LIKE 'group:' || ? || ':%'").get(REPORT_3961);
+  if (cancelled) done.push(`booking already closed (#${cancelled.id})`);
+  else if (!same) done.push('booking not found as expected — left');
+  else if (!['planned', 'waiting', 'missed'].includes(c.state)) done.push(`booking left (${c.state})`);
+  else {
+    const r = await cancelBooking(c.id, 'other', 'Перенесена на #1891 (тот же клиент и та же предоплата)', FIXER, Date.now(), { quiet: true });
+    done.push(`Б-0118 closed as moved to 1891 (#${r.cancelId})`);
+  }
+  invalidateStatuses();
+  invalidateDeals();
+  const { invalidateFleet } = await import('./fleet.js');
+  invalidateFleet();
+  const { resetProblemsCache } = await import('./dashboard.js');
+  resetProblemsCache();
+  const { prepayRepeatOf, resetPrepayRepeats } = await import('./finance.js');
+  resetPrepayRepeats();
+  done.push(prepayRepeatOf(REPORT_1891) === REPORT_3961 ? 'income of 22.12 (1891) counted once' : 'income of 22.12: repeat not found');
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${done.join(', ')}`);
+  console.log(`One-off: 3961 → 1891 — ${done.join(', ')}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

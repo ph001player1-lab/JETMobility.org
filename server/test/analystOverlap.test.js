@@ -136,15 +136,118 @@ test('клиент брони уже записан на другую машин
   assert.ok((await snapOf('7384')).plan.some((p) => p.kind === 'reserve'), 'бронь на другой машине не тронута');
 });
 
-test('разные клиенты, выдача брони впереди — ничего не снимает, предупреждение остаётся менеджеру', async () => {
+test('случай 3961: по паре уже было решение «нужна другая машина», вопрос «куда переносим?» висит; клиента брони выдали на другой машине — бронь снята сам, вопрос закрыт', async () => {
+  reset();
+  const v = car('7396');
+  const w = car('7397');
+  const { book } = pair(v, { bookFrom: dayIso(2), bookTo: dayIso(20), rentTo: dayIso(18), bookBy: other('3940') });
+  // Старое решение до 22.12 под общим ключом пары и вопрос «куда переносим?»
+  const pr = bk.overlapPairs(await snapOf('7396'))[0];
+  assert.ok(pr);
+  run(`INSERT INTO analyst_actions (at, key, rule, kind, target, data, confidence, state, applied_at) VALUES (?, ?, 'booking_ahead', 'status', 'car:7396', ?, 60, 'applied', ?)`,
+    iso(now - 2 * DAY), `bover2:7396:${pr.key}`, JSON.stringify({ mode: 'book_overlap', v: 2, type: 'rent', plate: '7396', pair: pr.key, case: 'ahead', auto: 'other', a: pr.a, b: pr.b }), iso(now - 2 * DAY));
+  await an.scanAnalyst(now);
+  const h = db.raw.prepare("SELECT * FROM analyst_hypotheses WHERE target = 'car:7396' AND state = 'open'").get();
+  assert.ok(h, 'висит вопрос «куда переносим?»');
+  assert.equal(JSON.parse(h.data).case, 'ahead');
+  // Клиента брони выдали на другой машине
+  addStatusEvent(w, { kind: 'rent', to: dayIso(20), ...other('3940') }, admin, now - HOUR);
+  fresh();
+  await an.scanAnalyst(now);
+  const a = db.raw.prepare("SELECT * FROM analyst_actions WHERE target = 'car:7396' AND rule = 'booking_moved'").get();
+  assert.ok(a, 'старое решение по паре не мешает');
+  assert.equal(a.state, 'applied');
+  assert.match(a.key, /^bmoved:/);
+  const row = db.raw.prepare("SELECT comment FROM booking_cancels WHERE plate_key = '7396'").get();
+  assert.match(row.comment, /перенесена на #7397/);
+  assert.equal((await snapOf('7396')).conflicts.length, 0);
+  assert.notEqual(db.raw.prepare('SELECT state FROM analyst_hypotheses WHERE id = ?').get(h.id).state, 'open', 'вопрос закрыт');
+  assert.ok(book);
+});
+
+test('разные клиенты, выдача брони впереди — вопрос «куда переносим?» со свободными машинами, сам не решает', async () => {
   reset();
   const v = car('7385');
+  car('7387');
+  car('7388');
   pair(v, { bookFrom: dayIso(3), bookTo: dayIso(6), rentTo: dayIso(9), bookBy: other('3850') });
   await an.scanAnalyst(now);
-  const a = db.raw.prepare("SELECT * FROM analyst_actions WHERE target = 'car:7385'").get();
-  assert.deepEqual([a.rule, a.state], ['booking_ahead', 'applied']);
-  const c = await snapOf('7385');
-  assert.equal(c.conflicts.length, 1, 'бронь осталась — менеджер подберёт другую машину');
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_actions WHERE target = 'car:7385'").get().n, 0, 'сам ничего не делает');
+  const h = db.raw.prepare("SELECT * FROM analyst_hypotheses WHERE target = 'car:7385' AND state = 'open'").get();
+  assert.ok(h, 'вопрос');
+  const d = JSON.parse(h.data);
+  assert.equal(d.case, 'ahead');
+  assert.ok(d.alts.some((x) => x.plate === '7387') && d.alts.some((x) => x.plate === '7388'), 'свободные машины того же вида');
+  assert.ok(!d.alts.some((x) => x.plate === '7385'), 'не сама машина');
+  assert.equal(d.combo, null, 'аренда до конца брони — комбо нет');
+  const keys = bk.bookingOptions(d).map((o) => o.key);
+  assert.ok(keys.includes('to:7387') && keys.includes('other') && keys.includes('cancel'));
+  const text = hypQuestionText({ kind: 'status', data: d });
+  assert.match(text, /Where do we move the booking\?/);
+  assert.doesNotMatch(text, /Client 3850|3850/, 'без имени и телефона клиента');
+  assert.equal((await snapOf('7385')).conflicts.length, 1, 'пока не ответили — предупреждение есть');
+});
+
+test('ответ «#7387» переносит бронь на эту машину, «↩ Отменить» возвращает', async () => {
+  const h = db.raw.prepare("SELECT * FROM analyst_hypotheses WHERE target = 'car:7385' AND state = 'open'").get();
+  // Ответ в группе номером машины — 95%
+  const { plateAnswer } = await import('../src/analystQuestions.js');
+  const hh = { ...h, data: JSON.parse(h.data) };
+  assert.deepEqual(await plateAnswer(hh, 'move it to #7387 please'), { key: 'to:7387', pct: 95, how: 'plate' });
+  assert.equal(await plateAnswer(hh, '2'), null, 'номер пункта — не машина');
+  assert.equal(await plateAnswer(hh, '#7385'), null, 'сама машина вопроса — не ответ');
+  assert.deepEqual(await plateAnswer(hh, 'to 7387'), { key: 'to:7387', pct: 95, how: 'plate' }, 'номер без # — тоже');
+  assert.equal(await plateAnswer(hh, 'client cancelled, #7387 not needed'), null, 'слова отмены — номер не толкуем');
+  assert.equal(await plateAnswer(hh, 'клиент отказался от 7387'), null);
+  // Число сразу после названия модели («Bike 7387» — модель машины 7387 в тестовом парке) — модель, не номер
+  assert.equal(await plateAnswer(hh, 'Bike 7387 is fine'), null, 'число из названия модели — не номер машины');
+  await an.decideHypothesis(h.id, 'to:7387', { email: 'ai:analyst', name: 'Аналитик по ответу Nic' }, 'ответ в группе');
+  assert.equal((await snapOf('7385')).conflicts.length, 0, 'пересечения больше нет');
+  const moved = (await snapOf('7387')).plan.find((p) => p.kind === 'reserve');
+  assert.ok(moved, 'бронь на 7387');
+  assert.equal(moved.from, dayIso(3));
+  assert.equal(moved.client?.name, 'Client 3850');
+  const a = db.raw.prepare("SELECT * FROM analyst_actions WHERE key = ?").get(`bahead-done:${h.id}`);
+  assert.ok(a, 'в «Сделал сам»');
+  an.undoAction(a.id, admin);
+  fresh();
+  assert.ok(!(await snapOf('7387')).plan.some((p) => p.kind === 'reserve'), 'отмена: с 7387 убрана');
+  assert.equal((await snapOf('7385')).conflicts.length, 1, 'отмена: бронь снова на 7385');
+});
+
+test('занятая машина — «busy» (вопрос переспросит); «клиент отменил» — отмена брони', async () => {
+  reset();
+  const v = car('7391');
+  const busy = car('7392');
+  addStatusEvent(busy, { kind: 'reserve', from: dayIso(4), to: dayIso(5), ...other('3920') }, admin, now - 9 * DAY);
+  pair(v, { bookFrom: dayIso(3), bookTo: dayIso(6), rentTo: dayIso(9), bookBy: other('3910') });
+  await an.scanAnalyst(now);
+  const h = db.raw.prepare("SELECT * FROM analyst_hypotheses WHERE target = 'car:7391' AND state = 'open'").get();
+  assert.ok(!JSON.parse(h.data).alts.some((x) => x.plate === '7392'), 'занятую не предлагает');
+  await assert.rejects(an.decideHypothesis(h.id, 'to:7392', admin), (e) => e.code === 'busy');
+  await an.decideHypothesis(h.id, 'cancel', admin);
+  assert.equal((await snapOf('7391')).conflicts.length, 0, 'бронь отменена');
+  const row = db.raw.prepare("SELECT comment FROM booking_cancels WHERE plate = '7391'").get();
+  assert.match(row.comment, /Клиент отменил/);
+});
+
+test('аренда кончается раньше брони — комбо: другая машина до конца аренды, дальше эта', async () => {
+  reset();
+  const v = car('7393');
+  car('7394');
+  pair(v, { bookFrom: dayIso(3), bookTo: dayIso(8), rentTo: dayIso(4), bookBy: other('3930') });
+  await an.scanAnalyst(now);
+  const h = db.raw.prepare("SELECT * FROM analyst_hypotheses WHERE target = 'car:7393' AND state = 'open'").get();
+  const d = JSON.parse(h.data);
+  assert.ok(d.combo, 'комбо есть');
+  assert.deepEqual(d.combo.segs.map((x) => [x.from, x.to]), [[dayIso(3), dayIso(4)], [dayIso(5), dayIso(8)]]);
+  assert.equal(d.combo.segs[1].plate, '7393');
+  await an.decideHypothesis(h.id, 'combo', admin);
+  const here = (await snapOf('7393')).plan.filter((p) => p.kind === 'reserve');
+  assert.deepEqual(here.map((p) => [p.from, p.to]), [[dayIso(5), dayIso(8)]], 'вторая часть — на этой машине');
+  assert.equal((await snapOf('7393')).conflicts.length, 0);
+  const sub = (await snapOf(d.combo.segs[0].plate)).plan.find((p) => p.kind === 'reserve');
+  assert.deepEqual([sub.from, sub.to], [dayIso(3), dayIso(4)], 'первая часть — на подмене');
 });
 
 test('клиента не понять — как раньше: вопрос; прошлый день выдачи добавляет «не пришёл»', async () => {

@@ -34,7 +34,7 @@ import { getWsSnapshot, wsCompareOn } from './ws/sync.js';
 import { serviceDoneOf } from './journal/parse.js';
 import { getVehicle, setRepair, restoreRepair } from './fleetStore.js';
 import { addStatusEvent, undoEvent, addCheck, lastCheckOf, repairStarts, ignoreWsBooking, getStatusFix, setStatusFix, clearStatusFix } from './vehicleStatus.js';
-import { BOOKING_RULES, isBookingMode, bookingRuleProposals, bookingOptions, applyBookingOption, bookingRuleValid } from './analystBookings.js';
+import { BOOKING_RULES, isBookingMode, bookingRuleProposals, bookingOptions, applyBookingOption, bookingRuleValid, bookingOptionOf } from './analystBookings.js';
 
 export const STATUS_RULES = { group_service_done: 95, ws_only_booking: 60, ws_only_rent: 70, money_return: 85, money_extend: 90, rent_nodate: 85, ...BOOKING_RULES };
 const WAIT_MIN = 180;          // рабочих минут: бронь только в Автопрокате — ждём, вдруг её внесут в портал сами
@@ -162,7 +162,7 @@ export function serviceDoneMsg(car, v, starts = repairStarts()) {
 }
 
 /** Предложения: ремонт закончен (сам — 95 или вопрос — 80) и брони только в Автопрокате (вопрос). handled — номера */
-export function statusRuleProposals(snap, now, out, hyps, handled) {
+export function statusRuleProposals(snap, now, out, hyps, handled, extra = {}) {
   const starts = repairStarts();
   const wsOn = wsCompareOn();
   for (const car of snap?.cars || []) {
@@ -199,7 +199,7 @@ export function statusRuleProposals(snap, now, out, hyps, handled) {
           rentFrom: nd.from, wsUntil: nd.wsUntil, src: nd.src, ref: nd.ref, best: 'rent_ws' } });
     }
     // Даты будущих броней (портал, Автопрокат, группа) и пересечения броней в портале
-    bookingRuleProposals({ ...car, bookingChecks: wsOn ? car.bookingChecks : [] }, now, out, hyps, snap?.cars || []);
+    bookingRuleProposals({ ...car, bookingChecks: wsOn ? car.bookingChecks : [] }, now, out, hyps, snap?.cars || [], extra.repeats || []);
     if (!wsOn) continue;
     for (const b of car.wsOnly || []) {
       const since = wsChangedMs(car.plate);
@@ -323,7 +323,8 @@ export function statusView(d, car, now = Date.now()) {
 
 /** Ключ ответа → вариант (старые ответы «portal» / «ws» — тоже) */
 export function optionOf(d, options, answer) {
-  if (isBookingMode(d)) return options.find((x) => x.key === answer) || null;
+  // Бронь: вариант из списка; «куда переносим?» — и госномер другой машины («#7051» на «напишите номер»)
+  if (isBookingMode(d)) return bookingOptionOf(d, options, answer);
   const key = answer === 'portal' ? d.portalStatus : answer === 'ws' ? d.wsStatus : answer;
   const o = options.find((x) => x.key === key);
   if (o) return o;

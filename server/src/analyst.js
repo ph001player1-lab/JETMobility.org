@@ -132,6 +132,8 @@ const q = {
   between: db.raw.prepare("SELECT id, at, applied_at, kind, rule, target, state FROM analyst_actions WHERE state IN ('applied', 'undone') AND applied_at > ? AND applied_at <= ? ORDER BY applied_at DESC LIMIT ?"),
   hyp: db.raw.prepare('SELECT * FROM analyst_hypotheses WHERE id = ?'),
   hypByKey: db.raw.prepare('SELECT id FROM analyst_hypotheses WHERE key = ?'),
+  actionDataByKey: db.raw.prepare('SELECT data FROM analyst_actions WHERE key = ?'),
+  hypDataByKey: db.raw.prepare('SELECT data FROM analyst_hypotheses WHERE key = ?'),
   addHyp: db.raw.prepare(`INSERT INTO analyst_hypotheses (at, key, rule, kind, target, data, confidence) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(key) DO NOTHING`),
   openHyps: db.raw.prepare("SELECT * FROM analyst_hypotheses WHERE state = 'open' ORDER BY id"),
@@ -342,7 +344,9 @@ async function statusProposals(now, out, hyps) {
   const snap = await getPortalSnapshot().catch(() => null);
   // «Ремонт закончен» в группе и брони только в Автопрокате (analystStatus.js); по этим машинам — один вопрос
   const handled = new Set();
-  statusRuleProposals(snap, now, out, hyps, handled);
+  // Повтор предоплаты на другой машине (решение 22.12): клиента перенесли — бронь по первому отчёту закрыть
+  const repeats = await import('./finance.js').then((m) => m.prepayRepeatPairs(now)).catch(() => []);
+  statusRuleProposals(snap, now, out, hyps, handled, { repeats });
   for (const car of snap?.cars || []) {
     if (handled.has(plateKey(car.plate))) continue;
     if (!car.needsCheck || car.dateCheck || !car.wsStatus || !car.checkSince) continue;
@@ -641,8 +645,9 @@ export async function applyPlanned(staff) {
 const HYP_ANSWERS = {
   link: (h, a) => a === 'none' || h.data.requests.some((r) => String(r.id) === a),
   merge: (h, a) => ['yes', 'no'].includes(a),
-  status: (h, a) => (isBookingMode(h.data) ? ['portal', 'ws', 'group', 'two', 'none', 'done', 'other', 'keepA', 'keepB', 'noshow', 'moved']
-    : ['portal', 'ws', 'none', 'free', 'rent', 'reserve', 'service']).includes(a),
+  // Бронь: «куда переносим?» — ещё 'to:<госномер>', 'combo', 'cancel' (решение 22.12)
+  status: (h, a) => (isBookingMode(h.data) ? ['portal', 'ws', 'group', 'two', 'none', 'done', 'other', 'keepA', 'keepB', 'noshow', 'moved', 'combo', 'cancel'].includes(a)
+    || /^to:\S+$/.test(a) : ['portal', 'ws', 'none', 'free', 'rent', 'reserve', 'service'].includes(a)),
   field: (h, a) => a === 'none' || h.data.values.some((v) => v.value === a),
   fleet: FLEET_ANSWERS,
   obs: OBS_ANSWERS,
@@ -691,6 +696,11 @@ export async function decideHypothesis(id, answer, staff, reason = '', { formDon
     const vehicle = car ? getVehicle(car.vehicleId) : h.data.vehicleId ? getVehicle(h.data.vehicleId) : null;
     const done = applyStatusOption(o, { car, d: h.data, by, note: '🔎 Аналитик спросил, ответ — в его вкладке' });
     if (done) h.data.applied = { ...done, by: by.name, at: nowIso() };
+    // «Куда переносим?»: перенос или отмена брони — в «Сделал сам» с «↩ Отменить» (решение 22.12)
+    if (h.data.case === 'ahead' && (done?.moveTo || done?.cancelId)) {
+      saveAction({ key: `bahead-done:${h.id}`, rule: h.rule, kind: 'status', target: h.target,
+        data: { ...h.data, ...done, auto: a, by: by.name, hypId: h.id } }, h.confidence, 'applied');
+    }
     invalidateFleet();
     // Ответ во вкладке поменял статус — в группе этого никто не писал: «Status update» с причиной
     if (done?.eventId) await groupStatusUpdate(done.eventId, vehicle, car, 'answer to the Analyst\'s question in the portal', by.name);
@@ -799,8 +809,9 @@ export async function scanAnalyst(now = Date.now()) {
     let applied = 0;
     let planned = 0;
     let asked = 0;
+    let statusDone = false;
     for (const p of props) {
-      if (q.actionByKey.get(p.key) || q.hypByKey.get(p.key)) continue;
+      if (q.actionByKey.get(p.key) || q.hypByKey.get(p.key) || sameUnderOldKey(p)) continue;
       const conf = confidenceOf(p.rule, p.confidence);
       if (conf < thr) {
         // Не уверен — спросить: варианты «да» (то, что он нашёл) и «нет»
@@ -826,18 +837,31 @@ export async function scanAnalyst(now = Date.now()) {
       if (dry) { saveAction(p, conf, 'planned'); planned += 1; continue; }
       let ok = false;
       try { ok = await apply(p, snap); } catch (err) { console.error(`Analyst ${p.rule} ${p.key}:`, err.message); }
-      if (ok) { saveAction(p, conf, 'applied'); applied += 1; }
+      if (ok) { saveAction(p, conf, 'applied'); applied += 1; if (p.kind === 'status') statusDone = true; }
     }
     for (const h of hyps) {
-      if (q.actionByKey.get(h.key) || q.hypByKey.get(h.key)) continue;
+      if (q.actionByKey.get(h.key) || q.hypByKey.get(h.key) || sameUnderOldKey(h)) continue;
       if (q.addHyp.run(nowIso(), h.key, h.rule, h.kind, h.target, JSON.stringify(h.data), h.confidence).changes) asked += 1;
     }
-    tidyHypotheses(snap);
+    // Сам поменял статус или бронь — вопросы, которые это решило, закрыть сейчас, а не через обход (снимок свежий)
+    tidyHypotheses(statusDone ? await getPortalSnapshot().catch(() => snap) : snap);
     if (applied || planned || asked) console.log(`Analyst: ${applied} done, ${planned} planned, ${asked} asked`);
     return { applied, planned, asked };
   } finally {
     running = false;
   }
+}
+
+/**
+ * «Бронь перенесена» раньше жила под ключом пары (bover2:…), теперь — под своим (bmoved:…, решение 22.12).
+ * Тот же вопрос или то же действие под старым ключом уже есть — второй раз не спрашиваем
+ */
+function sameUnderOldKey(p) {
+  if (p.data?.case !== 'moved' || !p.data?.pair) return false;
+  const old = `bover2:${plateKey(p.data.plate)}:${p.data.pair}`;
+  if (old === p.key) return false;
+  const row = q.actionDataByKey.get(old) || q.hypDataByKey.get(old);
+  return Boolean(row) && parse(row.data, {}).case === 'moved';
 }
 
 /**
