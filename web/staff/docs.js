@@ -1061,8 +1061,11 @@
     function bookingBox(f) {
       if (f.bookingOpId) {
         const b = st.bookings.find((x) => x.opId === Number(f.bookingOpId));
+        // Бронь-комбо: эта машина — только на свой кусок, дальше замена (курьер привезёт следующую)
+        const dm = (iso) => `${String(iso).slice(8, 10)}.${String(iso).slice(5, 7)}`;
+        const combo = b?.combo ? `<br><small>🔀 ${esc(t('dc.bkCombo', { parts: b.combo.map((x) => `${dm(x.from)}–${dm(x.to)} ${x.model || ''} · ${x.plate}`).join(' → ') }))}</small>` : '';
         return `<p class="dc-booking dc-booking--on">🔖 ${esc(t('dc.bkUsed'))}${b ? `: ${esc(bookingLine(b))}` : ''}
-          ${!st.id && canEdit() ? ` <button type="button" class="link jr-small" data-dc-nobooking>${esc(t('dc.bkDrop'))}</button>` : ''}</p>`;
+          ${!st.id && canEdit() ? ` <button type="button" class="link jr-small" data-dc-nobooking>${esc(t('dc.bkDrop'))}</button>` : ''}${combo}</p>`;
       }
       if (st.id || !canEdit() || !st.bookings.length) return '';
       return st.bookings.map((b) => `<p class="dc-booking">🔖 ${esc(t('dc.bkFound'))}: ${esc(bookingLine(b))}

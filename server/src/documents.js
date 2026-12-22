@@ -44,7 +44,7 @@ import { phoneKey, samePhone } from './phoneMatch.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { isOwnClient, ownClientTails } from './agentClients.js';
 import { addCashMove, movesOfEvent, cancelMove, methodFromText } from './cashMoves.js';
-import { bookingForContract, markBookingIssued, unmarkBookingIssued } from './opsRegistry.js';
+import { bookingForContract, markBookingIssued, unmarkBookingIssued, bookingCombo } from './opsRegistry.js';
 import { getVehicle, listVehicles } from './fleetStore.js';
 import { getFleet, plateKey, getPortalSnapshot } from './fleet.js';
 import { quotePlate } from './pricing.js';
@@ -1293,9 +1293,13 @@ export async function docsIssue(staff, req, res) {
     const car = snap?.cars.find((x) => x.vehicleId === vehicle.id);
     if (!car || !freeOnDates(car, from && from > today ? from : today, c.to.slice(0, 10), Number(c.bookingOpId) || null)) throw new HttpError(409, 'busy_dates');
   }
+  // Бронь-комбо: первая машина — только на свой кусок (дальше её дни заняты), договор — на весь срок;
+  // следующую машину ставит «Замена» в день замены
+  const combo = c.bookingOpId ? bookingCombo(c.bookingOpId) : null;
+  const firstEnd = combo && keyOfPlate(combo[0].plate) === keyOfPlate(vehicle.plate) && combo[0].to < c.to.slice(0, 10) ? combo[0].to : null;
   let event;
   try {
-    event = addStatusEvent(vehicle, { kind, from, to: c.to.slice(0, 10), clientName: c.renter?.name, clientPhone: c.renter?.phone, note: doc.number, docId: doc.id }, staff, at ?? Date.now());
+    event = addStatusEvent(vehicle, { kind, from, to: firstEnd || c.to.slice(0, 10), clientName: c.renter?.name, clientPhone: c.renter?.phone, note: doc.number, docId: doc.id }, staff, at ?? Date.now());
   } catch (err) {
     if (err instanceof StatusError) throw new HttpError(400, err.code);
     throw err;

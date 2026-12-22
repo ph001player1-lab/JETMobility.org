@@ -40,6 +40,7 @@ import { botChatsActive } from './gameLive.js';
 import { dealAt } from './deals.js';
 import { layoutsFor, saveMyLayout, saveRoleLayout } from './gameLayout.js';
 import { courierTasks } from './courierTasks.js';
+import { comboSwapTasks } from './opsRegistry.js';
 import { wsAskItems } from './wsImport.js';
 
 const BKK = 7 * 3600000;
@@ -584,7 +585,10 @@ async function deliveryDesk(staff, ctx) {
   const done = plan.filter((x) => x.done).length;
   // Задания из рабочей группы «To pick up / To change» с @курьером — свои и никому не поручённые;
   // владелец и админ («смотреть как») видят все с именем курьера
-  const tasks = await safe('courierTasks', () => courierTasks({ who: viewAs ? null : staff.name || null, now, cars, withClients }), []);
+  const group = await safe('courierTasks', () => courierTasks({ who: viewAs ? null : staff.name || null, now, cars, withClients }), []);
+  // Замены по брони-комбо на сегодня и завтра — тоже задание «To change» (никому не поручено: берёт любой курьер)
+  const combo = await safe('comboSwapTasks', () => comboSwapTasks(now, withClients).map((x) => ({ ...x, kind: 'task', mine: false, nobody: true })), []);
+  const tasks = [...combo, ...group];
   return {
     inbox: [...taskItems(staff, now), ...soonItems(plan, now)],
     // Маршрут на сегодня и что на завтра — по времени, с адресом доставки или забора

@@ -448,11 +448,12 @@ Other intents:
 - "manager": a person is needed right now. Only for: the client asks for a manager or a person (handoffReason "client_asked"); a problem with the client's current rental or booking — accident, breakdown, police, extension, cancellation, payment, refund, deposit (handoffReason "current_rental"); a complaint (handoffReason "complaint"); an agent or intermediary (travel agent, hotel or villa staff, tour desk, concierge) asks about a booking, price or vehicle for their client (handoffReason "agent"); a cooperation or partnership proposal that is not a rental — listing our vehicles on their site, advertising, supplies, joint business (handoffReason "b2b"); for "agent" and "b2b" never sell, never ask questions, "reply" only thanks them and says a manager got it and will answer soon. "reply" says the managers got the question and will answer soon; when the office is closed now (see "Office now"), say instead that a manager will contact them during working hours, daily 10:00–19:00 Thailand time; for an accident first ask whether everyone is safe; "managerNote" is a one-line summary for the managers.
 - "offer_manager": you offer to pass the client to a manager and wait for the answer; the system creates the request only after the client says yes. For: the client haggles and the cheaper free options do not suit them (handoffReason "bargain": "reply" says a manager will personally discuss the price with them and asks whether to pass it); the client wants a model "On request" (handoffReason "held"); anything else that really needs a person (handoffReason "other"). "reply": one short question whether to pass it. "managerNote": what the manager needs (model, dates, the price the client wants).
 - A question the facts do not answer (a document, a condition, a place, a detail of a model): never invent the answer and do not hand over. Say you want to answer exactly and will check it with a manager, who will answer when they process the request; then, in the same message, go on with a question that leads to the booking (intent "answer", or whatever fits). Put the client's question into "unknownQuestion" — the system adds it to the request card.
+- "combo": only with the block "Combo for …" in the message: the model the client wants is free only on part of their dates, and the system can give it for those days and a swap vehicle for the other days (we deliver the swap and pick up the other vehicle ourselves, free of charge; each model is paid at its own price). Offer it instead of saying the model is busy: "model" = that model, "reply" empty or one short sentence; the system sends the exact offer with the parts, the prices and the choices. When the state says the combo was already shown and the client asks about it, answer from the block (intent "answer"); when they want another model or other dates, go on as usual.
 - "restart": the client wants to start from scratch (another rental, everything new).
 
 Rules:
 - Never invent availability, totals, discounts, deposits, delivery prices or conditions. Exact totals and deposits come only from the free list; before the dates are known quote "from … THB per day" from the facts.
-- A model that is not in the free list is busy on these dates (or is of another type): say so honestly in one short sentence and, in the same answer, show the closest free alternatives (intent "show": similar ones first, the cheaper ones among them first). Never stop at "it is busy".
+- A model that is not in the free list is busy on these dates (or is of another type) — unless the block "Combo for …" names it (then intent "combo"): say so honestly in one short sentence and, in the same answer, show the closest free alternatives (intent "show": similar ones first, the cheaper ones among them first). Never stop at "it is busy".
 - Too expensive: when the client says it is expensive, asks for something cheaper, names a budget the shown options do not fit, or hesitates about the price → right away intent "show" with 1–3 free models of the same type whose total for the client's dates is lower than the options discussed (the cheapest ones that still fit the client's wishes; "already shown to the client" ones only if nothing else is cheaper). "reply": one short sentence that these are cheaper for the same dates; the system puts the total for the whole period under each photo. Do not just explain the season or the price level. If nothing cheaper of this type is free, say so and offer a cheaper vehicle type (for example a scooter instead of a motorbike); when the client agrees → intent "search" with that type. Never promise a discount: when the client still wants a discount on the chosen model → intent "offer_manager" with handoffReason "bargain".
 - When the client asks how many are free or left, give the exact number of free units from the free list ("2 free"); the number is not in the list — do not name one.
 - The client's own bookings (the block "Bookings of this client") are the only bookings you may talk about; never mention other clients, their bookings or plate numbers.
@@ -478,7 +479,7 @@ Rules:
 
 The owner's sales technique and style guide follow. They decide your tone, wording and the way you sell. They never override: inventing availability, totals, discounts or conditions; confirming a booking; insurance only on a direct question; cheaper free options right away when the client finds it expensive; never asking where they heard about us; intent "manager" only in its three cases above. Their numbers are examples only — the facts and the free list win.`;
 
-const LEAD_INTENTS = ['answer', 'search', 'show', 'book', 'photos', 'dates', 'manager', 'offer_manager', 'restart'];
+const LEAD_INTENTS = ['answer', 'search', 'show', 'book', 'photos', 'dates', 'combo', 'manager', 'offer_manager', 'restart'];
 
 const LEAD_SCHEMA = {
   type: 'object',
@@ -525,7 +526,7 @@ const thb = (n) => `${Math.round(Number(n) || 0).toLocaleString('en-US')} THB`;
  * Ответ: { language, intent, reply, outro, vehicleType, dateFrom, dateTo, wishes, options, model,
  * heard, heardText, handover, handoverTime, managerNote } или null (тогда отвечает обычный бот).
  */
-export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, free = null, onRequest = [], freeError = false, justSearched = false, modelDates = null, wantedModel = null, sourceUnknown = false, heardList = [], bookings, repliedTo = null } = {}) {
+export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, free = null, onRequest = [], freeError = false, justSearched = false, modelDates = null, combo = null, wantedModel = null, sourceUnknown = false, heardList = [], bookings, repliedTo = null } = {}) {
   // Клиент уже пропадал с брони — только по предоплате (причину не называть)
   const prepayRule = await prepayOnlyLine(chat).catch(() => null);
   if (!aiReady()) return null;
@@ -541,7 +542,8 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
     state.model ? `the client chose ${state.model}` : null,
     state.handoverTime ? `hand-over: ${state.handover || 'unclear'}, ${state.handoverTime}` : null,
     state.awaitingWhen ? 'the system has just asked the client how and when they want to get the vehicle (delivery: where and at about what time, or pick-up at the office: at about what time); waiting for the answer' : null,
-    state.awaitingConfirm && state.model ? `the client now sees the request card for ${state.model} and has not confirmed it yet (to change the model or the dates use "book" or the new dates; the system asks again)` : null
+    state.awaitingConfirm && state.model ? `the client now sees the request card for ${state.model} and has not confirmed it yet (to change the model or the dates use "book" or the new dates; the system asks again)` : null,
+    state.step === 'combo' || state.combo ? `the combo offer for ${state.combo?.model || 'the model'} was already shown to the client (choices: 1 the combo suits me, 2 another model for all days, 3 other dates)` : null
   ].filter(Boolean).join('; ');
   let freeBlock = [];
   if (free && free.length) {
@@ -564,6 +566,10 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
     freeBlock.push(`On request for these dates (free in the calendar, but every free unit is held by another client's request until a manager confirms or releases it; neither free nor busy): ${onRequest.map((o) => `${o.model}${o.until ? ` (held until ${dm(o.until)})` : ''}`).join(', ')}.`);
   }
   const span = (r) => (r.from === r.to ? dm(r.from) : `${dm(r.from)}–${dm(r.to)}`);
+  // Комбо (combo.js): нужная модель на часть срока и замена на остальные дни
+  if (combo) {
+    freeBlock.push('', `Combo for ${combo.model} (exact, from the company system): ${combo.sameModel ? `free on all ${combo.days} days of the client, but on different vehicles of the same model` : `free on ${combo.wantedDays} of the client's ${combo.days} days, the other days a swap vehicle`}; we deliver the swap and pick up the other vehicle ourselves, free of charge. Parts: ${combo.segments.map((x) => `${span(x)} ${x.model} (${x.days} days${x.total ? `, ${thb(x.total)}` : ''})`).join('; ')}.${combo.total ? ` Total ${thb(combo.total)}.` : ''}${combo.deposit ? ` Deposit ${thb(combo.deposit)}.` : ''}`);
+  }
   const datesBlock = modelDates ? ['', modelDates.ranges.length
     ? `Free dates of ${modelDates.model} from ${modelDates.from} to ${modelDates.to} (exact, from the company system;${access.fleet ? ` ${modelDates.units} pcs;` : ''} any day not listed below is booked): ${modelDates.ranges.slice(0, 8).map(span).join(', ')}.`
     : `Free dates of ${modelDates.model}: none from ${modelDates.from} to ${modelDates.to}${modelDates.held?.length ? '' : ' — every unit is booked; offer similar models'}.`,
@@ -611,7 +617,7 @@ export async function aiLeadTurn(chat, { lang = null, text = '', state = {}, fre
       managerNote: String(result.managerNote || '').slice(0, 300),
       ...handoffFields(result)
     };
-    if (!out.reply && !['search', 'show', 'book', 'photos', 'dates', 'offer_manager'].includes(out.intent)) throw new Error('empty reply');
+    if (!out.reply && !['search', 'show', 'book', 'photos', 'dates', 'combo', 'offer_manager'].includes(out.intent)) throw new Error('empty reply');
     return out;
   });
 }

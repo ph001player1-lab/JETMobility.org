@@ -3623,6 +3623,7 @@
         ${reqcrm.siteBlock(r.site)}
         ${what ? `<div class="req__line"><b>${esc(what)}</b></div>` : ''}
         ${r.dateFrom ? `<div class="req__line">📅 ${esc(shortDate(r.dateFrom))} – ${esc(shortDate(r.dateTo))} · ${esc(tn('n.days', days))}${r.estimateThb ? ` · ≈ ${esc(money(r.estimateThb))}` : ''}</div>` : ''}
+        ${r.combo ? `<div class="req__line">🔀 <b>${esc(t('rq.combo'))}</b>${r.combo.total ? ` · ≈ ${esc(money(r.combo.total))}` : ''}${r.combo.segments.map((x, i) => `<br>${i + 1}) ${esc(shortDate(x.from))} – ${esc(shortDate(x.to))} · ${esc(x.model)} · ${esc(x.plate)}${x.total ? ` · ${esc(money(x.total))}` : ''}`).join('')}</div>` : ''}
         <div class="req__line">👤 ${esc(r.clientName || '—')}${r.clientPhone ? ` · ${esc(r.clientPhone)}` : ''}${nick ? ` · <a href="https://t.me/${nick}" target="_blank" rel="noopener">@${esc(nick)}</a>` : ''}</div>
         ${r.channel === 'telegram' && !nick && !r.clientPhone && can('clients.view') ? `<div class="req__line muted">ℹ️ ${esc(t('req.noTgNick', { chat: t('req.chat') }))}</div>` : ''}
         ${r.handoverTime ? `<div class="req__line">${esc(t(r.handover === 'delivery' ? 'req.delivery' : r.handover === 'pickup' ? 'req.pickup' : 'req.handover', { time: r.handoverTime }))}</div>` : ''}

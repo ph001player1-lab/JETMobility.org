@@ -142,6 +142,11 @@ export function raiseRequestPriority(id, priority) {
   return true;
 }
 
+/** Комбо, на которое согласился клиент (combo.js), или null — снять */
+export function setRequestCombo(id, combo) {
+  db.prepare('UPDATE requests SET combo = ? WHERE id = ?').run(combo ? JSON.stringify(combo) : null, Number(id));
+}
+
 export function getRequest(id) {
   return db.prepare('SELECT * FROM requests WHERE id = ?').get(Number(id)) || null;
 }

@@ -18,6 +18,7 @@ import { getEvent, redoEvent, invalidateStatuses, freeOnDates } from './vehicleS
 import { invalidateFleet } from './fleet.js';
 import { applyBookingOption, undoBooking } from './analystBookings.js';
 import { todayIso } from './dates.js';
+import * as db from './db.js';
 
 const DAY_MS = 86400000;
 const OPEN = ['planned', 'waiting', 'missed'];
@@ -163,6 +164,14 @@ export async function undoCancelByAnswer(undo, staff) {
 
 /* ------------------------------------------------------------ Перенести */
 
+/** Событие портала — часть брони-комбо? */
+function comboOpOf(ref) {
+  const e = getEvent(Number(ref));
+  if (!e?.op_id) return false;
+  const row = db.raw.prepare("SELECT json_array_length(form, '$.combo') AS n FROM op_drafts WHERE id = ?").get(e.op_id);
+  return (row?.n || 0) >= 2;
+}
+
 /** Свободна ли машина на новые даты, не считая самой этой брони */
 function freeExcept(car, from, to, oldFrom) {
   const segments = (car.segments || []).filter((s) => !(s.kind === 'reserve' && todayIso(new Date(Date.parse(s.from))) === oldFrom));
@@ -183,6 +192,8 @@ export function moveByAnswer(q, car, newFrom, by, now = Date.now()) {
   const refs = refsOf(c);
   const [main, ...dups] = refs;
   if (!main) return null;
+  // Бронь-комбо (куски на нескольких машинах) сам не переносит: сдвинуть один кусок — сломать остальные; вопрос — людям
+  if (refs.some((r) => r.src === 'portal' && comboOpOf(r.ref))) return null;
   const res = applyBookingOption({ act: 'book_move', from: newFrom, to }, { car, d: { src: main.src, ref: main.ref, dups }, by: answerStaff(by, 'group') });
   if (!res?.moved) return null;
   invalidateDeals();

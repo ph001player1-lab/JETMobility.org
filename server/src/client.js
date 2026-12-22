@@ -26,6 +26,7 @@ import * as db from './db.js';
 import { VEHICLE_TYPES, formatShortDate, formatThb, rentalDays } from './format.js';
 import { parseDateRange, todayIso } from './dates.js';
 import { findAvailableModels, sheetsEnabled, wantedModelOffer, modelInText, modelFreeRanges } from './fleet.js';
+import { comboPlan, comboOf, comboPlates } from './combo.js';
 import { publishRequest } from './staff.js';
 import { rememberChatRef, chatRefOf, chatSourceKnown, heardOptions, resolveHeard, rememberHeard, heardKeyOfText, setRequestHeard } from './marketing.js';
 import { LANGUAGES, LANGUAGE_PROMPT, LANGUAGE_LIST_BUTTON, normalizeLanguage, t } from './i18n.js';
@@ -68,7 +69,90 @@ async function rememberWanted(chat, text) {
   if (found) wanted.set(chat.key, { ...found, site: SITE_WANT.test(text), at: Date.now() });
 }
 const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
-const rangesText = (ranges) => ranges.map((r) => (r.from === r.to ? dm(r.from) : `${dm(r.from)}–${dm(r.to)}`)).join(', ');
+
+/* ------------------------------------------------ Комбо: нужная модель на часть срока + замена (combo.js) */
+
+/** Куски комбо для клиента: «• 01.03–07.03 — Honda ADV 350 (7 дн.) — 4 900 ฿» */
+function comboLines(lang, ui, c) {
+  return c.segments.map((s) => `• ${dm(s.from)}–${dm(s.to)} — ${ui.b(s.model)} (${t(lang, 'combo_days', { days: s.days })})${s.total ? ` — ${formatThb(s.total)}` : ''}`).join('\n');
+}
+
+/** Предложение комбо: сколько дней свободна нужная модель, куски, итог, залог, «привезём и заберём сами» */
+function comboText(lang, ui, c) {
+  return [
+    t(lang, c.sameModel ? 'combo_same' : 'combo_offer', { model: ui.b(c.model), n: c.wantedDays, days: c.days }),
+    comboLines(lang, ui, c),
+    c.total ? t(lang, 'combo_total', { total: formatThb(c.total), days: c.days }) : t(lang, 'combo_price_later'),
+    c.deposit ? t(lang, 'combo_deposit', { deposit: formatThb(c.deposit) }) : '',
+    t(lang, 'combo_swap_note')
+  ].filter(Boolean).join('\n');
+}
+
+// Граница слова после русских и тайских слов: \b в JS видит только латиницу
+const COMBO_YES = /^(1|1️⃣|да|ок|окей|подходит|комбо|давай|давайте|согласен|согласна|yes|yeah|ok|okay|sure|combo|fine|ใช่|โอเค|ได้|คอมโบ|好|好的|可以|组合)(?=$|[\s,.!)])/iu;
+const COMBO_OTHER = /^(2|2️⃣)$|друг(ая|ую|ой|ие) модел|другую машин|another (model|vehicle|bike|car)|other model|รุ่นอื่น|换.*车型/iu;
+const COMBO_DATES = /^(3|3️⃣)$|друг(ие|ое) (даты|дни|число)|other dates|different dates|another date|วันอื่น|换日期/iu;
+/** Ответ словами на комбо: 'yes', 'other', 'dates' или null (вопрос, что-то другое) */
+function comboAnswer(text) {
+  const v = String(text || '').trim().toLowerCase().replace(/[!.,]+$/u, '');
+  if (!v || /[?？]/u.test(v)) return null;
+  if (COMBO_OTHER.test(v)) return 'other';
+  if (COMBO_DATES.test(v)) return 'dates';
+  if (COMBO_YES.test(v) && v.split(/\s+/).length <= 5) return 'yes';
+  return null;
+}
+
+/** Предложить комбо с вариантами: 1 — подходит, 2 — другая модель на все дни, 3 — другие даты */
+async function offerCombo(chat, lang, state, combo) {
+  db.saveSession(chat.key, { ...state, step: 'combo', combo, at: new Date().toISOString() });
+  markStage(chat.key, 'options');
+  await chat.ui.choices(`${comboText(lang, chat.ui, combo)}\n\n${t(lang, 'combo_choose')}`, withBack(lang, [
+    { id: 'combo:yes', title: t(lang, 'combo_yes') },
+    { id: 'combo:other', title: t(lang, 'combo_other') },
+    { id: 'combo:dates', title: t(lang, 'combo_dates') }
+  ]));
+}
+
+/** Ответ на комбо: подходит — к заявке (как и когда, подтверждение); другая модель — свободные на все дни; другие даты */
+async function chooseCombo(chat, lang, value, { button = false } = {}) {
+  const session = db.getSession(chat.key);
+  const combo = comboOf(session?.combo);
+  if (button) await chat.ui.ack();
+  if (session?.step !== 'combo' || !combo) {
+    if (button) await chat.ui.closeChoices();
+    return startFlow(chat);
+  }
+  if (value === 'yes') {
+    if (button) await chat.ui.closeChoices(t(lang, 'you_chose', { what: t(lang, 'combo_yes') }));
+    markStage(chat.key, 'model');
+    return afterModel(chat, lang, { ...session, step: 'ai', model: combo.model, estimateThb: combo.total || null, freeUnits: comboPlates(combo), combo });
+  }
+  if (button) await chat.ui.closeChoices(t(lang, 'you_chose', { what: t(lang, value === 'dates' ? 'combo_dates' : 'combo_other') }));
+  if (value === 'dates') {
+    db.saveSession(chat.key, { step: 'dates', vehicleType: session.vehicleType, at: new Date().toISOString() });
+    return askText(chat, lang, t(lang, 'ask_dates', { example: chat.ui.b(DATE_EXAMPLE) }));
+  }
+  // Другая модель на все дни — список свободных, комбо второй раз не предлагаем
+  return offerModels(chat, lang, { vehicleType: session.vehicleType, dateFrom: session.dateFrom, dateTo: session.dateTo, noCombo: true });
+}
+
+/**
+ * Комбо для ИИ: модель, о которой говорит клиент (выбранная, с сайта, названная), не свободна на весь срок,
+ * а план комбо есть. Роль «🤖 ИИ-бот» без «Прайса» — без сумм (как список свободных)
+ */
+async function comboFor(chat, state, prefer, found) {
+  if (!found?.free || !state.vehicleType || !validDates(state.dateFrom, state.dateTo) || !aiAccess().calendar) return null;
+  for (const m of [...new Set(prefer.filter(Boolean).map(String))]) {
+    // Свободна или под чужим запросом — не комбо
+    if (found.free.some((o) => same(o.model, m)) || (found.onRequest || []).some((o) => same(o.model, m))) return null;
+    const plan = await comboPlan(m, state.dateFrom, state.dateTo, { vehicleType: state.vehicleType, except: ownRequest(chat) })
+      .catch((err) => { console.error('Combo for the AI failed:', err.message); return null; });
+    if (!plan) continue;
+    if (aiAccess().price) return plan;
+    return { ...plan, total: null, deposit: null, segments: plan.segments.map((x) => ({ ...x, total: null, perDay: null })) };
+  }
+  return null;
+}
 
 function typeOptions(lang, chat) {
   const list = Object.keys(VEHICLE_TYPES).map((type) => ({ id: `type:${type}`, title: t(lang, `type_${type}`) }));
@@ -201,7 +285,8 @@ async function goBack(chat, lang, session) {
   switch (session?.step) {
     case 'type': return askLanguage(chat);
     case 'dates': return startFlow(chat);
-    case 'model': return askDates(chat, lang, session);
+    case 'model':
+    case 'combo': return askDates(chat, lang, session);
     case 'heard': return session.modelShown ? offerModels(chat, lang, session) : askDates(chat, lang, session);
     case 'heard_agent':
     case 'heard_other': return session.afterRequest ? showHeardLast(chat, lang, session.afterRequest) : askHeard(chat, lang, session);
@@ -356,12 +441,15 @@ async function offerModels(chat, lang, session) {
         if (offer.held) {
           // Свободна, но все единицы держат чужие заявки: не «занята», а «под запросом» (решение владельца 17.12)
           note = t(lang, 'wanted_held', { model: ui.b(name) });
-        } else if (offer.partial) {
-          const free = rangesText(offer.ranges);
-          note = t(lang, 'wanted_partial', { model: ui.b(name), free, n: offer.freeDays, days: offer.days });
-          // В заявке менеджеру: модель, когда она свободна, и что на остальные дни нужна замена
-          partial = { model: `${name} (свободна ${free}; на остальные дни — замена)`, title: t(lang, 'wanted_choice', { model: name }), description: t(lang, 'wanted_choice_note', { free }) };
-        } else note = t(lang, 'wanted_busy', { model: ui.b(name) });
+        } else {
+          // Свободна хотя бы треть срока — комбо: она на свободные дни, на остальные замена (решение владельца 22.12)
+          const combo = session.noCombo ? null : await comboPlan(name, session.dateFrom, session.dateTo, { vehicleType: session.vehicleType, except: ownRequest(chat) })
+            .catch((err) => { console.error('Combo failed:', err.message); return null; });
+          if (combo) {
+            note = comboText(lang, ui, combo);
+            partial = { model: combo.model, total: combo.total, combo, title: t(lang, 'combo_choice', { model: name }), description: combo.total ? formatThb(combo.total) : t(lang, 'combo_price_later') };
+          } else note = t(lang, 'wanted_busy', { model: ui.b(name) });
+        }
       }
     } catch (err) {
       console.error('Wanted model check failed:', err.message);
@@ -373,7 +461,7 @@ async function offerModels(chat, lang, session) {
     return afterModel(chat, lang, session);
   }
 
-  const offered = [...(partial ? [{ model: partial.model, total: null, plates: [] }] : []), ...options.map((o) => ({ model: o.model, total: o.price?.total || null, plates: o.freePlates }))];
+  const offered = [...(partial ? [{ model: partial.model, total: partial.total || null, plates: [], combo: partial.combo || null }] : []), ...options.map((o) => ({ model: o.model, total: o.price?.total || null, plates: o.freePlates }))];
   db.saveSession(chat.key, {
     ...session,
     step: 'model',
@@ -429,6 +517,7 @@ function bookingCard(lang, ui, s) {
   return [
     s.model ? `${type} ${ui.b(s.model)}`.trim() : `${type}${type ? ' — ' : ''}${t(lang, 'confirm_any_model')}`,
     days ? `📅 ${t(lang, 'confirm_period', { period: `${formatShortDate(s.dateFrom)} – ${formatShortDate(s.dateTo)}`, days })}` : '',
+    comboOf(s.combo) ? `${t(lang, 'combo_card')}\n${comboLines(lang, ui, comboOf(s.combo))}` : '',
     s.estimateThb ? `💰 ≈ ${formatThb(s.estimateThb)}` : '',
     s.handoverTime ? t(lang, s.handover === 'delivery' ? 'when_line_delivery' : s.handover === 'pickup' ? 'when_line_pickup' : 'when_line', { time: ui.esc(s.handoverTime) }) : ''
   ].filter(Boolean).join('\n');
@@ -523,7 +612,7 @@ async function chooseWhen(chat, lang, value) {
 
 /** «✏️ Изменить»: ИИ — клиент пишет, что поменять; обычный бот — снова список моделей */
 async function editRequest(chat, lang, session) {
-  const keep = { ...session, model: null, estimateThb: null, freeUnits: null, openId: null, confirmPhone: undefined, confirmName: undefined, at: new Date().toISOString() };
+  const keep = { ...session, model: null, estimateThb: null, freeUnits: null, combo: null, openId: null, confirmPhone: undefined, confirmName: undefined, at: new Date().toISOString() };
   if (leadOn(chat)) {
     db.saveSession(chat.key, { ...keep, step: 'ai' });
     return chat.ui.send(t(lang, 'confirm_edit_ask'));
@@ -627,6 +716,11 @@ async function finishRequest(chat, lang, session, phone, name = chat.name, mode 
   }
   const { request, how, post } = placed;
   db.raiseRequestPriority(request.id, 'booking');
+  // Комбо (нужная модель + замена): куски по датам — в заявку и карточку группы (post ниже)
+  const combo = comboOf(session.combo);
+  const comboFits = combo && combo.model === request.model && combo.from === request.date_from && combo.to === request.date_to;
+  db.setRequestCombo(request.id, comboFits ? combo : null);
+  request.combo = comboFits ? JSON.stringify(combo) : null;
   if (how !== 'new' && how !== 'another') {
     const line = questionsLine(unknownFor(chat.key));
     if (line) botNote(request.id, line);
@@ -907,6 +1001,14 @@ export async function handleClientText(chat, text, contact = null) {
     if (model && !same(model, session.model)) return switchModel(chat, lang, session, model);
     if (leadOn(chat) && await aiLead(chat, text, session)) return undefined;
     return askConfirm(chat, lang, session, session.confirmPhone, session.confirmName);
+  }
+  // Бот предложил комбо: «подходит» — к заявке, «другая модель» — список на все дни, «другие даты»; другое — ИИ или снова комбо
+  if (session?.step === 'combo' && chatLanguage(chat) && !RESTART_WORDS.includes(word) && !isBackText(text)) {
+    const lang = normalizeLanguage(chatLanguage(chat));
+    const answer = comboAnswer(text);
+    if (answer) return chooseCombo(chat, lang, answer);
+    if (leadOn(chat) && await aiLead(chat, text, session)) return undefined;
+    if (comboOf(session.combo)) return offerCombo(chat, lang, session, comboOf(session.combo));
   }
   // Бот попросил номер (Telegram без ника): номер, «Пропустить» или «Назад»
   if (session?.step === 'phone' && chatLanguage(chat) && !RESTART_WORDS.includes(word)) {
@@ -1346,7 +1448,7 @@ const LEAD_PAUSE_MS = 10 * 60000;
 const LEAD_STATE_MS = 24 * 3600000;
 // Шаги, на которых разговор может вести ИИ; «откуда узнали» (меню) — тоже, если разговор вёл ИИ
 // («нет, я выбрала другую» поймёт он). Ответ на «Другое…» словами — у обычного бота.
-const LEAD_STEPS = new Set(['ai', 'lang', 'type', 'dates', 'model', 'confirm']);
+const LEAD_STEPS = new Set(['ai', 'lang', 'type', 'dates', 'model', 'confirm', 'combo']);
 const leadStep = (session) => !session || LEAD_STEPS.has(session.step) || (session.lead && ['heard', 'when'].includes(session.step));
 const leadPaused = new Map();
 // Все свободные модели (раньше — 12 самых дешёвых, и дорогие бот считал занятыми); предел — от слишком длинного списка
@@ -1366,7 +1468,7 @@ function pauseLead(chat) {
 
 /** Что известно о брони: из разговора с ИИ (за сутки) или из шагов обычного бота */
 function leadState(session) {
-  if (session?.step === 'ai' || session?.step === 'confirm' || (session?.lead && ['heard', 'when'].includes(session.step))) {
+  if (['ai', 'confirm', 'combo'].includes(session?.step) || (session?.lead && ['heard', 'when'].includes(session.step))) {
     return Date.now() - Date.parse(session.at || 0) < LEAD_STATE_MS ? { ...session, step: 'ai' } : { step: 'ai' };
   }
   const out = { step: 'ai' };
@@ -1444,7 +1546,9 @@ async function aiLead(chat, text, session) {
   // Модели, о которых говорит клиент, — первыми в списке свободных
   const prefer = [state.model, ctx.wantedModel, (await modelInText(text).catch(() => null))?.model];
   let found = await freeFor(state, prefer, { chat });
-  let r = await aiLeadTurn(chat, { ...ctx, state: { ...state, awaitingConfirm, awaitingWhen }, ...found });
+  // Нужная модель свободна только часть срока — комбо (решение владельца 22.12): ИИ предлагает его (intent «combo»)
+  let combo = await comboFor(chat, state, prefer, found);
+  let r = await aiLeadTurn(chat, { ...ctx, state: { ...state, awaitingConfirm, awaitingWhen }, ...found, combo });
   if (!r) { pauseLead(chat); return false; }
   if (r.guarded) { chat.lastIntent = 'guard'; return true; }
   const lang = adoptLanguage(chat, current, r.language, text);
@@ -1463,7 +1567,7 @@ async function aiLead(chat, text, session) {
   if (r.handoverTime) Object.assign(next, { handover: r.handover || handoverKind(r.handoverTime), handoverTime: r.handoverTime });
   const changed = next.vehicleType !== state.vehicleType || next.dateFrom !== state.dateFrom || next.dateTo !== state.dateTo;
   next.focus = focusBefore;
-  if (changed) Object.assign(next, { model: null, shown: [], lastShown: [], focus: null });
+  if (changed) Object.assign(next, { model: null, shown: [], lastShown: [], focus: null, combo: null });
   if (next.vehicleType && validDates(next.dateFrom, next.dateTo)) markStage(chat.key, 'dates');
 
   if (r.intent === 'manager' || r.intent === 'offer_manager') {
@@ -1479,6 +1583,7 @@ async function aiLead(chat, text, session) {
   // Тип и даты только что стали известны (или сменились): проверяем наличие и спрашиваем ИИ снова, что показать
   if (changed && next.vehicleType && validDates(next.dateFrom, next.dateTo) && r.intent !== 'photos') {
     found = await freeFor(next, prefer, { chat });
+    combo = await comboFor(chat, next, prefer, found);
     if (found.freeError) {
       // Наличие не проверить — заявку подберёт менеджер
       db.saveSession(chat.key, next);
@@ -1487,7 +1592,7 @@ async function aiLead(chat, text, session) {
       return true;
     }
     const intro = r.reply && r.intent !== 'search' ? r.reply : '';
-    const second = await aiLeadTurn(chat, { ...ctx, lang, state: next, ...found, justSearched: true });
+    const second = await aiLeadTurn(chat, { ...ctx, lang, state: next, ...found, combo, justSearched: true });
     if (second?.guarded) return true;
     if (!second) {
       // Второй ход не получился — обычный список моделей с ценами
@@ -1507,13 +1612,23 @@ async function aiLead(chat, text, session) {
   // «Когда свободна модель?» — календарь этой модели на 60 дней, и ИИ отвечает ещё раз уже с датами
   if (r.intent === 'dates') {
     const md = r.model && aiAccess().calendar ? await modelFreeRanges(r.model, todayIso(), 60, { except: ownRequest(chat) }).catch((err) => { console.error('Model free dates failed:', err.message); return null; }) : null;
-    const second = md ? await aiLeadTurn(chat, { ...ctx, lang, state: next, ...found, modelDates: md }) : null;
+    const second = md ? await aiLeadTurn(chat, { ...ctx, lang, state: next, ...found, combo, modelDates: md }) : null;
     if (second?.guarded) return true;
     r = second && second.intent !== 'dates' ? (second.reply ? second : { ...second, reply: r.reply }) : { ...r, intent: 'answer' };
     if (r.intent === 'manager' || r.intent === 'offer_manager') {
       await managerTurn(chat, lang, r, next, { text });
       return true;
     }
+  }
+
+  // ИИ предлагает комбо — точный текст с кусками, ценами и вариантами 1 / 2 / 3 шлёт система
+  if (r.intent === 'combo') {
+    if (combo) {
+      if (r.reply) await ui.send(ui.esc(r.reply));
+      await offerCombo(chat, lang, { ...next, lead: true }, combo);
+      return true;
+    }
+    r = { ...r, intent: 'answer' };
   }
 
   // Бот рассказал про одну из показанных машин (фото, календарь, ответ про неё) — «этот» теперь она
@@ -1553,7 +1668,8 @@ async function aiLead(chat, text, session) {
   const answeredHeard = next.model && next.askedHeard && (r.heard || r.heardText) && r.intent !== 'show';
   if (r.intent === 'book' || answeredHeard) {
     const pick = free.find((o) => same(o.model, r.model || next.model));
-    if (pick || found.freeError) return bookModel(chat, lang, next, pick || null, r);
+    // Выбрали модель, свободную на все дни, — комбо больше не нужно
+    if (pick || found.freeError) return bookModel(chat, lang, { ...next, combo: null }, pick || null, r);
   }
   if (r.intent === 'photos' && r.model) return morePhotos(chat, lang, next, r);
   // Ответили на вопрос, а бот ждёт «как и когда» — вопрос остаётся (ИИ задал его снова в ответе)
@@ -1569,6 +1685,8 @@ async function aiLead(chat, text, session) {
     await askConfirm(chat, lang, { ...session, ...next, model: session.model, estimateThb: session.estimateThb, freeUnits: session.freeUnits }, session.confirmPhone, session.confirmName);
     return true;
   }
+  // Ответили на вопрос при предложенном комбо — номера 1 / 2 / 3 действуют дальше
+  if (session?.step === 'combo' && !changed && comboOf(next.combo)) next.step = 'combo';
   db.saveSession(chat.key, next);
   // Пустой ответ ИИ (модель не из списка и т. п.) — клиент без ответа не остаётся
   if (r.reply) await ui.send(ui.esc(r.reply));
@@ -1756,7 +1874,9 @@ async function chooseModel(chat, lang, value) {
     options: undefined,
     model: option?.model || null,
     estimateThb: option?.total || null,
-    freeUnits: option?.plates?.join(', ') || null
+    freeUnits: option?.combo ? comboPlates(option.combo) : option?.plates?.join(', ') || null,
+    // Комбо (нужная модель + замена) или обычный выбор
+    combo: option?.combo || null
   };
   await chat.ui.ack();
   if (option) markStage(chat.key, 'model');
@@ -1775,6 +1895,7 @@ export async function handleClientChoice(chat, action, value) {
 
   if (action === 'type') return chooseType(chat, lang, value);
   if (action === 'model') return chooseModel(chat, lang, value);
+  if (action === 'combo') return chooseCombo(chat, normalizeLanguage(lang), value, { button: true });
   if (action === 'heard') return chooseHeard(chat, lang, value);
   if (action === 'pick') return pickShown(chat, lang, value);
   if (action === 'when') return chooseWhen(chat, normalizeLanguage(lang), value);

@@ -116,6 +116,35 @@ const TEXTS = {
     th: 'ว่าง {free} วันอื่น — รุ่นใกล้เคียง',
     zh: '{free} 可租，其余日期——相近车型'
   },
+  // Комбо (решение владельца 22.12): нужная модель на часть срока, на остальные дни — замена, привозим сами
+  combo_offer: {
+    en: '🔀 {model} is free on {n} of your {days} days. I can offer a combo:',
+    ru: '🔀 {model} можно взять на {n} из ваших {days} дн. Могу предложить комбо:',
+    th: '🔀 {model} ว่าง {n} จาก {days} วันที่คุณต้องการ ขอเสนอแบบคอมโบค่ะ:',
+    zh: '🔀 {model} 在您的 {days} 天中有 {n} 天可租。可以为您安排组合方案：'
+  },
+  combo_same: {
+    en: '🔀 {model} is free on all your {days} days, but on different vehicles. I can offer a combo:',
+    ru: '🔀 {model} есть на все ваши {days} дн., но на разных машинах. Могу предложить комбо:',
+    th: '🔀 {model} ว่างครบ {days} วัน แต่เป็นคนละคัน ขอเสนอแบบคอมโบค่ะ:',
+    zh: '🔀 {model} 您的 {days} 天都可租，但需要换成同款另一辆车。可以为您安排组合方案：'
+  },
+  combo_days: { en: '{days} days', ru: '{days} дн.', th: '{days} วัน', zh: '{days}天' },
+  combo_total: { en: 'Total: {total} for {days} days', ru: 'Итого: {total} за {days} дн.', th: 'รวม: {total} สำหรับ {days} วัน', zh: '合计：{days} 天 {total}' },
+  combo_price_later: { en: 'The manager will confirm the exact total.', ru: 'Точную сумму подтвердит менеджер.', th: 'เจ้าหน้าที่จะยืนยันยอดรวมที่แน่นอนให้ค่ะ', zh: '准确金额由客服确认。' },
+  combo_deposit: { en: 'Deposit: {deposit}', ru: 'Залог: {deposit}', th: 'มัดจำ: {deposit}', zh: '押金：{deposit}' },
+  combo_swap_note: {
+    en: 'You don\'t need to go anywhere: we deliver the swap vehicle and pick up the other one ourselves, free of charge.',
+    ru: 'Ехать никуда не нужно: замену мы сами привезём и заберём — бесплатно.',
+    th: 'ไม่ต้องเดินทางไปไหนค่ะ เรานำรถคันใหม่ไปส่งและรับคันเดิมกลับให้เอง ฟรีค่ะ',
+    zh: '您无需跑一趟：我们会免费把替换车辆送到并取回原车。'
+  },
+  combo_choose: { en: 'Does it suit you?', ru: 'Подходит?', th: 'สะดวกไหมคะ?', zh: '这样可以吗？' },
+  combo_yes: { en: '🔀 The combo suits me', ru: '🔀 Комбо подходит', th: '🔀 เอาแบบคอมโบ', zh: '🔀 组合方案可以' },
+  combo_other: { en: '🚗 Another model for all days', ru: '🚗 Другая модель на все дни', th: '🚗 รุ่นอื่นตลอดทุกวัน', zh: '🚗 换一款车型全程使用' },
+  combo_dates: { en: '📅 Other dates', ru: '📅 Другие даты', th: '📅 วันอื่น', zh: '📅 换日期' },
+  combo_choice: { en: '🔀 Combo: {model} + swap', ru: '🔀 Комбо: {model} + замена', th: '🔀 คอมโบ: {model} + สลับรถ', zh: '🔀 组合：{model} + 换车' },
+  combo_card: { en: '🔀 Combo:', ru: '🔀 Комбо:', th: '🔀 คอมโบ:', zh: '🔀 组合方案：' },
   type_scooter: { en: '🛵 Scooter', ru: '🛵 Скутер', th: '🛵 สกู๊ตเตอร์', zh: '🛵 踏板车' },
   type_motorcycle: { en: '🏍 Motorcycle', ru: '🏍 Мотоцикл', th: '🏍 มอเตอร์ไซค์', zh: '🏍 摩托车' },
   type_car: { en: '🚗 Car', ru: '🚗 Автомобиль', th: '🚗 รถยนต์', zh: '🚗 汽车' },

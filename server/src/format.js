@@ -7,6 +7,7 @@ import { config } from './config.js';
 import { escapeHtml } from './util.js';
 import { LANGUAGES, t } from './i18n.js';
 import { g, gn, requestsLang, clientLangName } from './groupTexts.js';
+import { comboOf } from './comboText.js';
 
 export const VEHICLE_TYPES = {
   scooter: { label: 'Скутер', icon: '🛵' },
@@ -68,7 +69,14 @@ export function formatStaffRequest(request) {
   }
 
   if (request.estimate_thb) lines.push(g('card.total', { sum: formatThb(request.estimate_thb) }));
-  if (request.free_units) lines.push(g('card.free', { plates: escapeHtml(request.free_units) }));
+  // Комбо: нужная модель на часть срока и замена — куски по датам с машинами (combo.js)
+  const combo = comboOf(request.combo);
+  if (combo) {
+    lines.push(g('card.combo', { n: combo.segments.length - 1 }));
+    for (const s of combo.segments) {
+      lines.push(g('card.comboLine', { period: `${formatShortDate(s.from)}–${formatShortDate(s.to)}`, model: escapeHtml(s.model), plate: escapeHtml(s.plate), sum: s.total ? ` · ${formatThb(s.total)}` : '' }));
+    }
+  } else if (request.free_units) lines.push(g('card.free', { plates: escapeHtml(request.free_units) }));
   // Когда и как клиенту нужна техника: доставка (куда, к какому времени) или сам заберёт в офисе
   if (request.handover_time) lines.push(g(request.handover === 'delivery' ? 'card.delivery' : request.handover === 'pickup' ? 'card.pickup' : 'card.handover', { time: escapeHtml(request.handover_time) }));
   // Отель или адрес клиента (форма брони на сайте)

@@ -1902,8 +1902,18 @@ export const MIGRATIONS = [
   { version: 71, name: 'kokoncar.com: цифры Wix по дням (посетители, визиты, формы)', up: wixStatsTable },
   { version: 72, name: 'Сайты: уникальные посетители-люди за период (web_people)', up: webPeopleTable },
   { version: 73, name: '💰 Мотивация: ошибки отдела продаж по участникам (снимки «Обзора»)', up: motivationErrorsTable },
-  { version: 74, name: 'Расходы: «из средств владельца» (выплаты агентам из своих денег)', up: expenseOwnerMoney }
+  { version: 74, name: 'Расходы: «из средств владельца» (выплаты агентам из своих денег)', up: expenseOwnerMoney },
+  { version: 75, name: 'Комбо: куски заявки и брони на разных машинах', up: comboColumns }
 ];
+
+/**
+ * Миграция 75: комбо (решение владельца 22.12) — нужная модель на часть срока, на остальные дни замена.
+ * requests.combo — план комбо, на который согласился клиент (JSON, combo.js); bookings.combo_id — брони
+ * одного комбо (куски на разных машинах) связаны общим номером
+ */
+function comboColumns(db) {
+  addColumns(db, 'requests', [['combo', 'TEXT']]);
+}
 
 /**
  * Миграция 43: бронь «от агента» (решение владельца 11.12). Отметка у брони из отчёта группы

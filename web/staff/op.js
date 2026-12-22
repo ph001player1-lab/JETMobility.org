@@ -154,7 +154,7 @@
       // Бронь: техника и даты известны — цена по «Прайсу» (один раз на каждую новую пару)
       const bf = st.view === 'draft' && !st.done ? st.draft?.form : null;
       if (bf?.kind === 'booking') {
-        const key = `${bf.vehicleId}|${bf.bookFrom}|${bf.bookTo}`;
+        const key = `${bf.vehicleId}|${bf.bookFrom}|${bf.bookTo}|${comboOf(bf) ? comboOf(bf).map((x) => `${x.plate}:${x.from}`).join(',') : ''}`;
         if (key !== st.bookKey) { st.bookKey = key; st.bookQuote = null; st.bookFree = null; st.prepay = null; st.ppKey = ppKeyOf(bf); setTimeout(bookingQuote, 0); }
         // Предоплата по правилам: другая сумма или клиент — пересчитать (сезон и даты — в запросе цены)
         else if (bf.vehicleId && datesOk(bf) && ppKeyOf(bf) !== st.ppKey) { st.ppKey = ppKeyOf(bf); clearTimeout(ppTimer); ppTimer = setTimeout(loadPrepay, 0); }
@@ -732,6 +732,7 @@
           ${fld(req(t('op.bookFrom')), inp('bookFrom', f.bookFrom, `type="date" min="${today}"`, unsure('from')))}
           ${fld(req(t('op.bookTo')), inp('bookTo', f.bookTo, `type="date" min="${today}"`, unsure('to')))}
         </div>
+        ${comboOf(f) ? `<div data-op-combo>${comboHtml(f)}</div>` : ''}
         <div class="dc-grid">
           ${fld(t('dc.perDay'), inp('perDay', f.perDay, 'inputmode="numeric" placeholder="฿"'))}
           ${fld(req(t('op.total')), inp('total', f.total, 'inputmode="numeric" placeholder="฿"', miss('total')))}
@@ -769,6 +770,28 @@
         ${bookingExtrasHtml(f)}
         <div data-op-bookinfo>${bookInfoHtml(f)}</div>
         ${fld(t('op.bookNote'), inp('note', f.note))}`;
+    }
+    /** Куски брони-комбо из формы (2–3 машины подряд) или null */
+    function comboOf(f) {
+      return Array.isArray(f?.combo) && f.combo.length >= 2 ? f.combo : null;
+    }
+    /**
+     * Бронь-комбо (решение владельца 22.12): нужная модель на свободные дни, замена на остальные.
+     * Каждая машина — по своему прайсу, замены бесплатные (привозим и забираем сами); залог — самый большой.
+     * Даты или машина брони не совпали с кусками — предупреждение и «Убрать комбо»
+     */
+    function comboHtml(f) {
+      const segs = st.bookQuote?.combo || comboOf(f);
+      const dm = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+      const first = comboOf(f)[0];
+      const last = comboOf(f)[comboOf(f).length - 1];
+      const off = first.from !== f.bookFrom || last.to !== f.bookTo || String(first.vehicleId || '') !== String(f.vehicleId || '');
+      const rows = segs.map((x, i) => `<li>${i + 1}) <b>${esc(dm(x.from))}–${esc(dm(x.to))}</b> · ${esc(x.model || '')} · ${esc(x.plate)}${x.total ? ` · ${esc(t('op.combo.sum', { days: x.days, perDay: ctx.money(x.perDay), sum: ctx.money(x.total) }))}` : ''}${x.free === false ? ` <b class="op-agp-err">⛔ ${esc(t('op.combo.busy'))}</b>` : ''}</li>`).join('');
+      return `<div class="op-sub op-combo"><b>🔀 ${esc(t('op.combo.title'))}</b>
+        <ul class="jr-small">${rows}</ul>
+        <p class="muted jr-small">${esc(t('op.combo.hint', { n: segs.length - 1 }))}</p>
+        ${off ? `<p class="op-agp-err">⚠ ${esc(t('op.combo.off'))}</p>` : ''}
+        <div class="chips"><button type="button" class="chip" data-op-combo-off>✖ ${esc(t('op.combo.remove'))}</button></div></div>`;
     }
     /**
      * Агент: занята ли техника на даты и скидка от прайса — сумма ниже прайса требует причины;
@@ -826,7 +849,7 @@
     const boss = () => Boolean(ctx.isBoss?.());
     // Сумма, клиент, даты, техника — от них зависит предоплата по правилам
     const ppKeyOf = (f) => `${f.vehicleId}|${f.bookFrom}|${f.bookTo}|${amount(f.total)}|${f.clientId || ''}|${String(f.clientPhone || '').trim()}`;
-    const quoteUrl = (f) => `/op/quote?vehicleId=${f.vehicleId}&from=${f.bookFrom}&to=${f.bookTo}&total=${amount(f.total) || ''}`
+    const quoteUrl = (f) => `/op/quote?vehicleId=${f.vehicleId}&from=${f.bookFrom}&to=${f.bookTo}&total=${amount(f.total) || ''}${comboOf(f) ? `&combo=${encodeURIComponent(JSON.stringify(comboOf(f)))}` : ''}`
       + `&clientId=${f.clientId || ''}&phone=${encodeURIComponent(String(f.clientPhone || '').trim())}`;
     /** Взятая предоплата против правил (как проверит сервер): below — меньше стандарта, under — ниже правил */
     function ppCheck(f) {
@@ -1094,6 +1117,8 @@
         bookInfo();
         agentDisc();
         prepayBox();
+        const cb = dlg?.querySelector('[data-op-combo]');
+        if (cb && comboOf(f)) cb.innerHTML = comboHtml(f);
       } catch { /* сумму впишут вручную */ }
     }
     // Клиента выбрали из базы — он в шаге «С кем»; для возврата, продления и т. п. — сразу и его техника
@@ -1574,6 +1599,15 @@
         st.dirty = true; scheduleSave(); render();
         return;
       }
+      // Убрать комбо: бронь станет обычной (одна машина на весь срок); цену пересчитаем по «Прайсу»
+      if (el.closest('[data-op-combo-off]') && st.draft?.form) {
+        const f = st.draft.form;
+        delete f.combo;
+        for (const k of ['total', 'perDay', 'deposit']) if (f[`${k}Auto`]) { f[k] = ''; }
+        st.bookKey = null;
+        st.dirty = true; scheduleSave(); render();
+        return;
+      }
       // «0 — оплатит при получении»: предоплата 0, причина — «Оплатит при получении»
       if (el.closest('[data-op-onsite]') && st.draft?.form) {
         const f = st.draft.form;
@@ -1870,6 +1904,8 @@
         // requestId — бронь из карточки заявки: заявка перейдёт на этап «Бронь»
         // Из заявки: куда и к какому времени доставить (со слов клиента боту или с сайта)
         for (const k of ['vehicleId', 'bookFrom', 'bookTo', 'clientName', 'clientPhone', 'requestId', 'handover', 'deliveryAddress', 'deliveryTime']) if (prefill[k]) f[k] = prefill[k];
+        // Комбо из заявки: куски на 2–3 машинах (первая машина брони — первый кусок)
+        if (Array.isArray(prefill.combo) && prefill.combo.length >= 2) f.combo = prefill.combo.map(({ from, to, vehicleId, plate, model }) => ({ from, to, vehicleId, plate, model }));
         st.dirty = true;
         await flushSave();
       });

@@ -182,14 +182,20 @@ export function bookingReport(b) {
   const foreign = x.deposit && !isThbDeposit(x) ? `${num(x.deposit)} ${x.depositCur.toLowerCase()}` : null;
   const sumThb = c.total + (x.deposit && !foreign ? x.deposit : 0);
   const blocks = [];
-  blocks.push([b.head || (delivery ? 'Booking & delivery' : 'Booking'), `${b.vehicle || ''} #${b.plate}`.trim()]);
+  // Комбо: куски на 2–3 машинах — каждая со своими днями и ценой, замены бесплатные (привозим и забираем сами)
+  const combo = Array.isArray(b.combo) && b.combo.length >= 2 ? b.combo : null;
+  blocks.push([b.head || `${delivery ? 'Booking & delivery' : 'Booking'}${combo ? ' (combo)' : ''}`, combo ? null : `${b.vehicle || ''} #${b.plate}`.trim()]);
   blocks.push([`From: ${ddmmyy(b.from)}`, `To: ${ddmmyy(b.to)}`, days ? `${days} ${days === 1 ? 'day' : 'days'}` : null]);
+  if (combo) {
+    blocks.push(combo.map((s, i) => `${i + 1}) ${ddmmyy(s.from)}–${ddmmyy(s.to)} · ${s.model || ''} #${s.plate}${s.total ? ` · ${s.days}×${num(s.perDay)} = ${thb(s.total)}` : ''}`)
+      .concat([`Swaps: ${combo.length - 1}, free — we bring and take the vehicle ourselves`]));
+  }
   // Аренда по сезонам, как в калькуляторе: «Rent 29 days: 7×417 (Mid) + 22×680 (Peak) = 17,879 thb»
-  const bySeason = c.parts?.length && c.list ? `Rent ${c.days || days} ${(c.days || days) === 1 ? 'day' : 'days'}: ${c.parts.map((p) => `${p.days}×${num(p.price)} (${seasonEn(p.season)})`).join(' + ')} = ${thb(c.list)}` : null;
+  const bySeason = !combo && c.parts?.length && c.list ? `Rent ${c.days || days} ${(c.days || days) === 1 ? 'day' : 'days'}: ${c.parts.map((p) => `${p.days}×${num(p.price)} (${seasonEn(p.season)})`).join(' + ')} = ${thb(c.list)}` : null;
   blocks.push([
     bySeason,
     bySeason && rent !== c.list ? `Agreed rent: ${thb(rent)}` : null,
-    !bySeason && x.perDay ? `${thb(x.perDay)} per day` : null,
+    !bySeason && !combo && x.perDay ? `${thb(x.perDay)} per day` : null,
     !bySeason && rent ? `Rent: ${thb(rent)}` : null,
     x.deposit ? `Deposit: ${foreign || thb(x.deposit)}` : null,
     x.deliveryFee ? `Delivery: ${thb(x.deliveryFee)}` : null,

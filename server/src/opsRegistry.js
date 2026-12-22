@@ -111,7 +111,9 @@ export function bookingCalcOf(opId, staff) {
   if (!r || r.status !== 'done') return null;
   const form = parse(r.form, {}) || {};
   if (form.kind !== 'booking') return null;
-  const ev = eventsOfOp(r.id).filter((e) => e.kind === 'reserve').pop() || null;
+  // Комбо: расчёт — на весь срок брони (куски — в форме), машина — первая
+  const combo = comboOfForm(form);
+  const ev = combo ? null : eventsOfOp(r.id).filter((e) => e.kind === 'reserve').pop() || null;
   const p = prepaidOf(bookingMoney(movesOfOp(r.id)), form);
   const v = form.vehicleId ? getVehicle(form.vehicleId) : null;
   return calcForCard({ opId: r.id, form, plate: ev?.plate || v?.plate || null, from: ev?.date_from || form.bookFrom || null, to: ev?.date_to || form.bookTo || null,
@@ -532,6 +534,10 @@ export async function opsEdit(staff, req, res) {
   if (kind === 'booking') {
     const ev = eventsOfOp(r.id).find((e) => !e.undone_at && e.kind === 'reserve');
     if (!ev) throw new HttpError(409, 'not_active');
+    // Комбо: машины и даты кусков правкой не меняем (брони стоят на нескольких машинах) — отменить и оформить заново
+    if (comboOfForm(form) && ((ch.vehicleId && keyOf(getVehicle(ch.vehicleId)?.plate) !== keyOf(ev.plate)) || (ch.from && ch.from !== ev.date_from) || (ch.to && ch.to !== ev.date_to))) {
+      throw new HttpError(400, 'combo_edit');
+    }
     const vehicle = ch.vehicleId ? getVehicle(ch.vehicleId) : vehicleByPlate(ev.plate);
     if (!vehicle) throw new HttpError(400, 'no_vehicle');
     const from = ch.from ?? ev.date_from;
@@ -652,6 +658,70 @@ export async function opsEdit(staff, req, res) {
   sendJson(res, 200, { ok: true, changed: true, wa });
 }
 
+/* ------------------------------------------------------- Комбо (combo.js, comboBooking.js) */
+
+/** Куски брони-комбо из формы: [{ from, to, days, vehicleId, plate, model, perDay, total }] или null */
+function comboOfForm(form) {
+  return form?.kind === 'booking' && Array.isArray(form.combo) && form.combo.length >= 2 ? form.combo : null;
+}
+
+/** Куски брони-комбо по номеру операции (или null) */
+export function bookingCombo(opId) {
+  const r = opId ? qq().op.get(Number(opId) || 0) : null;
+  return r ? comboOfForm(parse(r.form, {})) : null;
+}
+
+/** Кусок комбо этой машины, который идёт в день day (или ближайший после) — до какого дня она у клиента */
+export function comboSegmentFor(opId, vehicleId, day) {
+  const combo = bookingCombo(opId);
+  const v = getVehicle(vehicleId);
+  if (!combo || !v) return null;
+  const mine = combo.filter((s) => keyOf(s.plate) === keyOf(v.plate) && s.to >= day).sort((a, b) => a.from.localeCompare(b.from));
+  return mine[0] || null;
+}
+
+/**
+ * Замена по комбо сделана (операция «Замена» на новую машину): снять бронь её куска — дальше у неё аренда по договору
+ */
+export function comboSwapDone(opId, vehicleId, day, staff) {
+  const seg = comboSegmentFor(opId, vehicleId, day);
+  if (!seg) return null;
+  const ev = eventsOfOp(Number(opId)).find((e) => !e.undone_at && e.kind === 'reserve' && keyOf(e.plate) === keyOf(seg.plate) && e.date_from === seg.from);
+  if (ev) undoEvent(ev.id, staff);
+  return seg;
+}
+
+/**
+ * Замены по комбо на сегодня и завтра — заданиям курьеров «🏠 Мой маршрут» («To change»): отвезти машину следующего
+ * куска и забрать прежнюю. Замена сделана (бронь куска снята) или бронь отменили — задания нет
+ */
+export function comboSwapTasks(now = Date.now(), withClients = false) {
+  const today = new Date(now + 7 * 3600000).toISOString().slice(0, 10);
+  const tomorrow = new Date(now + 31 * 3600000).toISOString().slice(0, 10);
+  const out = [];
+  for (const r of qq().recentDone.all(new Date(now - 120 * DAY_MS).toISOString())) {
+    if (r.state === 'cancelled') continue;
+    const form = parse(r.form, {}) || {};
+    const combo = comboOfForm(form);
+    if (!combo) continue;
+    const reserves = eventsOfOp(r.id).filter((e) => e.kind === 'reserve' && !e.undone_at);
+    combo.forEach((s, i) => {
+      if (!i || s.from < today || s.from > tomorrow) return;
+      if (!reserves.some((e) => keyOf(e.plate) === keyOf(s.plate) && e.date_from === s.from)) return;
+      const prev = combo[i - 1];
+      const x = bookingExtras(form) || {};
+      out.push({
+        id: `combo-${r.id}-${i}`, ts: `${s.from}T00:00:00+07:00`, task: 'change', combo: true, day: s.from,
+        plate: prev.plate, model: prev.model, plateTo: s.plate, modelTo: s.model,
+        time: x.time || '', at: /^\d{2}:\d{2}$/.test(x.time || '') ? x.time : '', location: x.address || '', money: [], helmets: null,
+        contact: withClients ? [form.clientName, form.clientPhone].filter(Boolean).join(' · ') : '',
+        notes: [], assignees: [], author: r.staff_name || r.staff_email || '', opId: r.id
+      });
+    });
+  }
+  return out;
+}
+
 /* ------------------------------------------------------- Брони для договора */
 
 /** Активные брони (не отменены и не выданы, не прошли): из «＋ Операция» */
@@ -663,12 +733,17 @@ export function activeBookings(vehicleId = null) {
     if (r.state) continue;
     const form = parse(r.form, {}) || {};
     if (form.kind !== 'booking') continue;
-    const ev = eventsOfOp(r.id).find((e) => !e.undone_at && e.kind === 'reserve');
-    if (!ev || (ev.date_to && ev.date_to < today) || (key && keyOf(ev.plate) !== key)) continue;
+    const combo = comboOfForm(form);
+    // Комбо: к выдаче — первый ещё не снятый кусок; срок договора — весь срок брони
+    const live = eventsOfOp(r.id).filter((e) => !e.undone_at && e.kind === 'reserve').sort((a, b) => String(a.date_from).localeCompare(String(b.date_from)));
+    const ev = live[0];
+    const end = combo ? form.bookTo : ev?.date_to;
+    if (!ev || (end && end < today) || (key && keyOf(ev.plate) !== key)) continue;
     const v = vehicleByPlate(ev.plate);
     const p = prepaidOf(bookingMoney(movesOfOp(r.id)), form);
     out.push({
-      opId: r.id, vehicleId: v?.id || null, plate: ev.plate, vehicle: nameOf(v), from: ev.date_from, to: ev.date_to,
+      opId: r.id, vehicleId: v?.id || null, plate: ev.plate, vehicle: nameOf(v), from: combo ? form.bookFrom : ev.date_from, to: end,
+      ...(combo ? { combo } : {}),
       clientName: ev.client_name || '', clientPhone: ev.client_phone || '', total: int(form.total), prepaid: p.prepaid, method: p.method,
       ...(form.wsImport ? { ws: { ask: wsAsk(form) } } : {}),
       // Прайс на день брони (снимок): поменяли цены позже — при выдаче цена брони, а не новый прайс
@@ -731,15 +806,19 @@ export function bookingsByRequest(since = new Date(Date.now() - 400 * DAY_MS).to
     const form = parse(r.form, {}) || {};
     const requestId = Number(form.requestId) || 0;
     if (!requestId) continue;
-    const ev = eventsOfOp(r.id).filter((e) => e.kind === 'reserve').pop();
+    const reserves = eventsOfOp(r.id).filter((e) => e.kind === 'reserve');
+    const combo = comboOfForm(form);
+    // Комбо: бронь — первая машина, срок — весь (куски — в combo); обычная — её статус
+    const ev = combo ? [...reserves].sort((a, b) => String(a.date_from).localeCompare(String(b.date_from)))[0] : reserves.pop();
     const v = ev ? vehicleByPlate(ev.plate) : null;
     const b = bookingMoney(movesOfOp(r.id));
     const item = {
       opId: r.id, at: r.done_at || r.updated_at, state: r.state || null, stateAt: r.state_at || null, stateInfo: parse(r.state_info, null),
-      vehicleId: v?.id || null, plate: ev?.plate || '', vehicle: nameOf(v), from: ev?.date_from || form.bookFrom || null, to: ev?.date_to || form.bookTo || null,
+      vehicleId: v?.id || null, plate: ev?.plate || '', vehicle: nameOf(v),
+      from: combo ? form.bookFrom : ev?.date_from || form.bookFrom || null, to: combo ? form.bookTo : ev?.date_to || form.bookTo || null,
       clientName: ev?.client_name || form.clientName || '', clientPhone: ev?.client_phone || form.clientPhone || '',
-      total: int(form.total), prepaid: b.prepaid - b.refunded, active: !r.state && Boolean(ev && !ev.undone_at),
-      extras: bookingExtras(form)
+      total: int(form.total), prepaid: b.prepaid - b.refunded, active: !r.state && (combo ? reserves.some((e) => !e.undone_at) : Boolean(ev && !ev.undone_at)),
+      extras: bookingExtras(form), ...(combo ? { combo } : {})
     };
     if (!out.has(requestId)) out.set(requestId, []);
     out.get(requestId).push(item);
@@ -751,7 +830,12 @@ export function bookingsByRequest(since = new Date(Date.now() - 400 * DAY_MS).to
 export function markBookingIssued(opId, doc, staff) {
   const r = qq().op.get(Number(opId) || 0);
   if (!r || r.state) return false;
-  for (const e of eventsOfOp(r.id)) if (!e.undone_at && e.kind === 'reserve') undoEvent(e.id, staff);
+  const live = eventsOfOp(r.id).filter((e) => !e.undone_at && e.kind === 'reserve');
+  // Комбо: снимаем только бронь выданной машины (первый кусок); брони замен стоят до дня замены
+  if (comboOfForm(parse(r.form, {}))) {
+    const first = live.sort((a, b) => String(a.date_from).localeCompare(String(b.date_from)))[0];
+    if (first) undoEvent(first.id, staff);
+  } else for (const e of live) undoEvent(e.id, staff);
   qq().setState.run('issued', new Date().toISOString(), who(staff), null, JSON.stringify({ docId: doc.id, number: doc.number }), r.id);
   return true;
 }
@@ -760,7 +844,9 @@ export function markBookingIssued(opId, doc, staff) {
 export function unmarkBookingIssued(opId) {
   const r = qq().op.get(Number(opId) || 0);
   if (!r || r.state !== 'issued') return false;
-  const ev = eventsOfOp(r.id).filter((e) => e.kind === 'reserve').pop();
+  const reserves = eventsOfOp(r.id).filter((e) => e.kind === 'reserve');
+  // Комбо: вернуть бронь первого куска (её сняли при выдаче)
+  const ev = comboOfForm(parse(r.form, {})) ? reserves.filter((e) => e.undone_at).sort((a, b) => String(a.date_from).localeCompare(String(b.date_from)))[0] : reserves.pop();
   if (ev) redoEvent(ev.id);
   qq().setState.run(null, null, null, null, null, r.id);
   return true;

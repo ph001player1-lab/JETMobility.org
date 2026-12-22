@@ -63,7 +63,8 @@ import { balancePortal, balanceShortCached } from './balance.js';
 import { linkTwin, splitTwin, clearTwin, twinDecision } from './moneyTwins.js';
 import { fleetValue, valuesSummary, setOwnValue, estimateNow } from './vehicleValues.js';
 import { soldList, markSold, unmarkSold, markSoldList, isSold, SoldError } from './sold.js';
-import { listVehicles, saveVehicle, deleteVehicle, fleetLog, getVehicle, setRepair, setVehicleParking, FleetError } from './fleetStore.js';
+import { listVehicles, saveVehicle, deleteVehicle, fleetLog, getVehicle, setRepair, setVehicleParking, FleetError, vehicleByPlate } from './fleetStore.js';
+import { comboOf } from './comboText.js';
 import { changePlate, PlateError } from './plateAlias.js';
 import { photoMarks } from './analystPhotos.js';
 import { listParkings, parkingMap, saveParking, archiveParking, ParkingError } from './parkings.js';
@@ -920,6 +921,18 @@ const WAITING_MS = 48 * 3600000;
 /** Клиент ждёт ответа: последнее в переписке — его сообщение, и оно требует ответа */
 const waitingSince = (chat) => (chat && chat.last_who === 'client' && Date.parse(chat.last_client_at) > Date.now() - WAITING_MS && needsReply(chat) ? chat.last_client_at : null);
 
+
+/** Комбо заявки для карточки: { total, deposit, segments: [{ from, to, days, plate, model, vehicleId, perDay, total }] } */
+function comboForCard(raw) {
+  const c = comboOf(raw);
+  if (!c) return null;
+  return {
+    total: c.total ?? null, deposit: c.deposit ?? null,
+    segments: c.segments.map((x) => ({ from: x.from, to: x.to, days: x.days ?? null, plate: x.plate, model: x.model || '', perDay: x.perDay ?? null, total: x.total ?? null,
+      vehicleId: vehicleByPlate(x.plate)?.id || null }))
+  };
+}
+
 async function requests(req, res) {
   const staff = await requireStaff(req);
   // Клиентские заявки — кому открыты «Заявки»; остальные видят во вкладке только свои внутренние (/tasks)
@@ -946,6 +959,8 @@ async function requests(req, res) {
     dateTo: r.date_to,
     estimateThb: r.estimate_thb,
     freeUnits: r.free_units,
+    // Комбо (клиент согласен на замену): куски на 2–3 машинах — с номером машины в «Парке» для брони
+    combo: comboForCard(r.combo),
     // Доставка (куда, к какому времени) или сам заберёт в офисе — со слов клиента боту перед заявкой
     handover: r.handover || null,
     handoverTime: r.handover_time || null,

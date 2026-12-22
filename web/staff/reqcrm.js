@@ -189,7 +189,10 @@
     /** Адрес доставки, доставка или самовывоз и комментарий клиента — по одной строке (полностью — в заявке) */
     function extraLines(r, cls) {
       const how = r.handover === 'delivery' ? '🚚' : r.handover === 'pickup' ? '🏢' : '🕒';
+      // Комбо: куски на 2–3 машинах («12.01–18.01 ADV 350 · 7801»)
+      const dm = (iso) => `${String(iso).slice(8, 10)}.${String(iso).slice(5, 7)}`;
       return [
+        r.combo ? [`🔀 ${t('rq.combo')}: ${r.combo.segments.map((x) => `${dm(x.from)}–${dm(x.to)} ${x.model} · ${x.plate}`).join(' → ')}`, ''] : null,
         r.stay ? [`📍 ${r.stay}`, ''] : null,
         r.handoverTime ? [`${how} ${r.handoverTime}`, ' muted'] : null,
         r.comment ? [`💬 ${String(r.comment).replace(/\s+/g, ' ')}`, ' muted'] : null
@@ -903,7 +906,9 @@
       // Адрес — только для доставки; время — «ЧЧ:ММ» из ответа клиента («около 14:30» → 14:30)
       handover: ['delivery', 'pickup'].includes(r.handover) ? r.handover : r.stay ? 'delivery' : undefined,
       deliveryAddress: r.handover !== 'pickup' && r.stay ? r.stay : undefined,
-      deliveryTime: timeOf(r.handoverTime)
+      deliveryTime: timeOf(r.handoverTime),
+      // Комбо: машина брони — первый кусок, остальные куски — в форме брони
+      ...(r.combo && (!vehicleId || Number(vehicleId) === Number(r.combo.segments[0].vehicleId)) ? { combo: r.combo.segments } : {})
     });
     function timeOf(text) {
       const m = /(?:^|\D)(\d{1,2}):(\d{2})(?!\d)/.exec(String(text || ''));
@@ -926,6 +931,14 @@
 
     async function bookThis(r) {
       if (!(await takeFirst(r))) return;
+      // Комбо — сразу форма брони с кусками (машины уже выбраны: нужная модель и замена)
+      if (r.combo && r.combo.segments.every((x) => x.vehicleId)) {
+        let client = null;
+        try { client = (await api(`/requests/deal?id=${r.id}`)).client; } catch { /* без телефона */ }
+        if (dialogEl().open) dialogEl().close();
+        ctx.openBooking(bookingPrefill(r, r.combo.segments[0].vehicleId, client));
+        return;
+      }
       openMode('pick', r.id);
       try { st.options = await api(`/requests/deal?id=${r.id}`); } catch { st.options = { model: '', free: [], from: r.dateFrom, to: r.dateTo }; }
       // Одна свободная — сразу форма брони; несколько — выбрать; нет — сказать и предложить другой авто

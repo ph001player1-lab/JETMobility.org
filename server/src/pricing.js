@@ -116,11 +116,12 @@ export function seasonFor(pricing, isoDate) {
  * { days, tier, total, perDay, deposit, parts: [{ seasonId, season, from, to, days, price, sum }] }
  * или null, если для какого-то дня нет проверенного сезона или цены.
  */
-export function quoteDetail(pricing, plate, from, to) {
+export function quoteDetail(pricing, plate, from, to, tierDays = null) {
   if (!pricing || !plate) return null;
   const days = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
   if (!(days >= 1)) return null;
-  const tier = tierIndex(days);
+  // tierDays — ступень по другой длине: кусок комбо считается по ступени всего срока аренды (combo.js)
+  const tier = tierIndex(tierDays || days);
 
   const parts = [];
   let deposit = null;

@@ -16,6 +16,7 @@ import { priceActive, importFromSheets, buildPortalPricing, priceFromByModel } f
 import { listActiveRequests, getSetting } from './db.js';
 import { portalSnapshot, freeOnDates } from './vehicleStatus.js';
 import { isSold, rememberSoldModels } from './sold.js';
+import { comboOf } from './comboText.js';
 
 const VEHICLES_SHEET = 'Vehicles';
 const CATALOG_SHEET = 'Catalog';
@@ -280,14 +281,29 @@ async function heldByModel(from, to, except = null) {
 /** То же с датами: model → { n, until } — until — последний день, который держат заявки (бот: «под запросом до …») */
 async function holdsByModel(from, to, except = null) {
   const held = new Map();
+  const hold = (model, r) => {
+    if (!model || !overlaps(r, from, to)) return;
+    const x = held.get(model) || { n: 0, until: null, list: [] };
+    x.n += 1;
+    if (!x.until || r.date_to > x.until) x.until = r.date_to;
+    x.list.push({ from: r.date_from, to: r.date_to });
+    held.set(model, x);
+  };
   for (const request of await holdList()) {
     if (except && except(request)) continue;
-    if (!request.model || !overlaps(request, from, to)) continue;
-    const x = held.get(request.model) || { n: 0, until: null, list: [] };
-    x.n += 1;
-    if (!x.until || request.date_to > x.until) x.until = request.date_to;
-    x.list.push({ from: request.date_from, to: request.date_to });
-    held.set(request.model, x);
+    // Комбо (combo.js): заявка держит каждую модель только на её дни — нужную на свободные, замену на остальные
+    const combo = comboOf(request.combo);
+    if (combo) {
+      const seen = new Set();
+      for (const seg of combo.segments) {
+        if (seen.has(seg.model)) continue;
+        seen.add(seg.model);
+        const days = combo.segments.filter((x) => x.model === seg.model);
+        hold(seg.model, { date_from: days[0].from, date_to: days[days.length - 1].to });
+      }
+      continue;
+    }
+    hold(request.model, request);
   }
   return held;
 }
@@ -356,6 +372,20 @@ export async function findAvailableModels(vehicleType, from, to, { except = null
     if (pa || pb) return pa ? -1 : 1;
     return a.model.localeCompare(b.model);
   });
+}
+
+/**
+ * Всё для расчёта комбо (combo.js) на даты: единицы (клиентам — без карточек «нет в Автопрокате»),
+ * машина портала по госномеру, заявки, которые держат модели (model → { list: [{ from, to }] }),
+ * прайс и каталог. except — свою заявку клиента не считать.
+ */
+export async function comboGrid(from, to, { except = null, staff = false } = {}) {
+  const { catalog, pricing } = await loadFleet();
+  const units = staff ? loadedUnits() : await clientUnits(loadedUnits());
+  const snapshot = portalSnapshot(units);
+  const carByPlate = new Map(snapshot.cars.map((c) => [plateKey(c.plate), c]));
+  const holds = await holdsByModel(from, to, except);
+  return { units, carByPlate, holds, pricing, catalog };
 }
 
 /**

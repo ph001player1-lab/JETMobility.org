@@ -366,7 +366,9 @@
       if (!tasks.length) return '';
       const link = (s) => (/^https?:\/\//i.test(s) ? `<a href="${esc(s)}" target="_blank" rel="noopener">📍 ${esc(t('home.task.map'))}</a>` : `📍 ${esc(s)}`);
       const rows = tasks.map((x) => {
-        const what = x.task === 'change' ? `🔁 ${t('home.task.change')}` : `🛵 ${t('home.task.pickup')}`;
+        // Замена по брони-комбо: день замены из брони, а не из сообщения группы
+        const dm = x.combo && x.day ? `${x.day.slice(8, 10)}.${x.day.slice(5, 7)}` : '';
+        const what = x.combo ? `🔀 ${t('home.task.combo', { day: dm })}` : x.task === 'change' ? `🔁 ${t('home.task.change')}` : `🛵 ${t('home.task.pickup')}`;
         const cars = x.task === 'change' && x.plateTo ? `${car(x)} → ${car({ model: x.modelTo, plate: x.plateTo })}` : car(x);
         const who = viewAs ? (x.nobody ? t('home.task.nobody') : x.assignees.join(', ')) : x.nobody ? t('home.task.nobody') : '';
         const extra = [
@@ -374,10 +376,10 @@
           x.helmets !== null ? `<li>⛑ ${esc(t('home.task.helmets', { n: x.helmets }))}</li>` : '',
           x.contact ? `<li>☎ ${esc(x.contact)}</li>` : '',
           ...x.notes.map((n) => `<li>${esc(n)}</li>`),
-          `<li class="muted">${esc(t('home.task.from', { who: x.author, at: hh(x.ts) }))}</li>`
+          `<li class="muted">${esc(x.combo ? t('home.task.comboFrom', { who: x.author }) : t('home.task.from', { who: x.author, at: hh(x.ts) }))}</li>`
         ].join('');
         return `<li class="hm-task"><details><summary>
-          <time>${esc(x.at || x.time || '—')}</time><span><b>${esc(what)}</b><span>${esc(cars)}${who ? ` <small class="pill">${esc(who)}</small>` : ''}</span>
+          <time>${esc(x.at || x.time || dm || '—')}</time><span><b>${esc(what)}</b><span>${esc(cars)}${who ? ` <small class="pill">${esc(who)}</small>` : ''}</span>
           ${x.location ? `<small>${link(x.location)}</small>` : ''}</span></summary>
           <ul class="hm-task__more">${extra}</ul></details></li>`;
       }).join('');
