@@ -152,6 +152,7 @@ import { wsImportList, wsImportShot, wsImportShotGet, wsImportAct, wsImportAsked
 import { uncertaintyRoute, uncertaintyShort } from './uncertainty.js';
 import { teamJournalRoute } from './teamJournal.js';
 import { teamMetricsRoute, teamMetricsUnitRoute } from './teamMetrics.js';
+import { motivationRoute, motivationDraftRoute, motivationApproveRoute } from './motivation.js';
 import { councilRoute, councilChatRoute, councilAskRoute, councilAskAllRoute, councilClearRoute, councilTaskRoute } from './council.js';
 import { makeFileLink, fileLinkOf, expiredPage } from './fileLinks.js';
 import { docsGroupList, docsGroupCreate, docsGroupSettings } from './groupContracts.js';
@@ -2058,6 +2059,10 @@ const ROUTES = {
   'POST /api/staff/analyst/run': signedIn(analystRunRoute),
   'GET /api/staff/team/journal': signedIn(teamJournalRoute),
   'GET /api/staff/team/metrics': signedIn(teamMetricsRoute),
+  // «💰 Мотивация»: расчёт, черновик схемы, утверждение (владелец и админ)
+  'GET /api/staff/team/motivation': signedIn(motivationRoute),
+  'POST /api/staff/team/motivation/draft': signedIn(motivationDraftRoute),
+  'POST /api/staff/team/motivation/approve': signedIn(motivationApproveRoute),
   // «🏛 Совет ИИ-агентов» (владелец и админ)
   'GET /api/staff/team/council': signedIn(councilRoute),
   'GET /api/staff/team/council/chat': signedIn(councilChatRoute),

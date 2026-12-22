@@ -59,6 +59,7 @@ import { startBalance } from './balance.js';
 import { startVehicleValues } from './vehicleValues.js';
 import { startVehicleCare } from './vehicleCare.js';
 import { startServiceJobs } from './serviceJobs.js';
+import { startMotivation } from './motivation.js';
 import { startInspector } from './inspector.js';
 import { startDispatcher } from './logistics.js';
 import { startReminders } from './botReminders.js';
@@ -242,6 +243,8 @@ server.listen(config.port, () => {
   startVehicleValues();
   startVehicleCare();
   startServiceJobs();
+  // «💰 Мотивация»: снимок ошибок отдела продаж раз в 30 минут (на ком сгорает недельная премия)
+  startMotivation();
   startInspector();
   startDispatcher();
   startReminders();

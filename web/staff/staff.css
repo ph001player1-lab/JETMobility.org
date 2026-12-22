@@ -4867,3 +4867,65 @@ button.unc-item:hover { border-color: var(--brand); }
   .wsi-imp__body { flex-direction: column; }
   .wsi-thumbs { max-width: none; }
 }
+
+/* ------------------------------------------------ Персонал → «💰 Мотивация» (motivation.js) */
+.mv { display: grid; gap: 12px; min-width: 0; }
+.mv-head, .mv-people, .mv-scheme { display: grid; gap: 10px; min-width: 0; }
+.mv h3, .mv h4 { margin: 0; }
+.mv form { display: grid; gap: 8px; min-width: 0; }
+.mv-scroll, .mv-rates, .mv-rule, .mv-whos { min-width: 0; }
+.mv h4 { margin-top: 6px; font-size: 15px; }
+.mv-state { margin: 0; padding: 8px 12px; border-radius: 12px; background: var(--free-bg); font-weight: 600; font-size: 14px; }
+.mv-state--draft { background: var(--surface-2); }
+.mv-stats { margin-top: 0; }
+.mv-plan { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.mv-plan li { display: grid; gap: 4px; }
+.mv-plan__top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-size: 14px; }
+.mv-bar { height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.mv-bar i { display: block; height: 100%; background: var(--brand); }
+.mv-bar i.is-ok { background: #16a34a; }
+.mv-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.mv-row { border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; display: grid; gap: 4px; min-width: 0; }
+.mv-row.is-open { border-color: var(--brand); box-shadow: var(--shadow); }
+.mv-row p { margin: 0; }
+.mv-row__head { all: unset; box-sizing: border-box; display: flex; justify-content: space-between; align-items: center; gap: 12px; cursor: pointer; min-width: 0; }
+.mv-row__head:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 8px; }
+.mv-row__who, .mv-row__sum { display: grid; gap: 2px; min-width: 0; }
+.mv-row__who small, .mv-row__sum small { font-size: 12px; }
+.mv-row__sum { text-align: right; }
+.mv-row__sum b { font-size: 20px; white-space: nowrap; }
+.mv-cmp { font-size: 13px; }
+.mv-detail { display: grid; gap: 8px; margin-top: 6px; padding-top: 8px; border-top: 1px dashed var(--line); min-width: 0; }
+.mv-scroll { overflow-x: auto; max-width: 100%; }
+.mv table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.mv th, .mv td { padding: 5px 6px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+.mv th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+.mv-weeks td, .mv-items td:nth-child(n+3) { white-space: nowrap; }
+.mv tr.is-burned td { color: var(--muted); text-decoration: line-through; }
+.mv tr.is-burned td:last-child { text-decoration: none; }
+.mv-flags { display: block; color: var(--muted); font-size: 12px; }
+.mv-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
+.mv-list small { display: block; }
+.mv-rates { display: grid; gap: 8px; }
+.mv-rate { display: flex; justify-content: space-between; align-items: center; gap: 8px 12px; padding: 8px 10px; border-radius: 12px; background: var(--surface-2); flex-wrap: wrap; }
+.mv-rate__name { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: center; min-width: 0; flex: 1 1 260px; font-weight: 600; }
+.mv-rate__name small { grid-column: 2; font-weight: 400; font-size: 12px; }
+.mv-rate__val { display: inline-flex; gap: 6px; align-items: center; }
+.mv-rate__val input { width: 90px; }
+.mv-wins { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.mv-win { display: inline-flex; gap: 4px; align-items: center; padding: 4px 8px; border-radius: 12px; background: var(--surface-2); }
+.mv-seasons input { width: 100px; }
+.mv-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+.mv-rule { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 8px 10px; border-radius: 12px; background: var(--surface-2); }
+.mv-rule > label:first-child { flex: 1 1 100%; font-weight: 600; }
+.mv-rule__f { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; flex-wrap: wrap; min-width: 0; }
+.mv-rule__f input[type="number"] { width: 80px; }
+.mv-whos { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 6px; }
+.mv-who { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 12px; background: var(--surface-2); font-size: 14px; }
+.mv-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.mv-approve { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-left: auto; }
+@media (max-width: 700px) {
+  .mv-row__sum b { font-size: 17px; }
+  .mv-approve { margin-left: 0; }
+  .mv-rate__val input { width: 76px; }
+}

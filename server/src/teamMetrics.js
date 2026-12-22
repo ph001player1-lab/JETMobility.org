@@ -246,7 +246,7 @@ export async function teamMetrics({ from, to } = {}, now = Date.now()) {
     if (unit === 'days' && rate.day && days) pay = days * rate.day;
     if (unit === 'hours' && rate.hour && hours) pay = Math.round(hours * rate.hour);
     return {
-      actor, days, hours: round1(hours), shiftDays, actions: r.actions,
+      actor, days, dayList: [...r.days].sort(), hours: round1(hours), shiftDays, actions: r.actions,
       activeHours: round1(activeHours),
       loadHours: days ? round1(activeHours / days) : 0,
       loadPct: days ? Math.round((activeHours / days / workDayH) * 100) : 0,

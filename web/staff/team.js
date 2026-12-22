@@ -12,7 +12,7 @@
 (function () {
   'use strict';
 
-  const VIEWS = ['structure', 'staff', 'journal', 'metrics', 'heads', 'council', 'rules'];
+  const VIEWS = ['structure', 'staff', 'journal', 'metrics', 'motivation', 'heads', 'council', 'rules'];
   // Сортировка людей в «Показателях»
   const SORTS = { actions: (p) => p.actions, load: (p) => p.activeHours, taken: (p) => p.taken, pay: (p) => p.pay || 0 };
   const UNITS = ['days', 'hours'];
@@ -69,6 +69,7 @@
       if (st.view === 'journal') loadJournal(true);
       if (st.view === 'metrics') loadMetrics(true);
       if (st.view === 'council') council?.load(true);
+      if (st.view === 'motivation') motivation?.load(true);
     }
 
     /* ------------------------------------------------------------ Журнал */
@@ -206,13 +207,19 @@
       rerender: () => ctx.rerender()
     }) : null;
 
+    // «💰 Мотивация» менеджеров — свой модуль (motivation.js)
+    const motivation = window.STAFF_MOTIVATION ? window.STAFF_MOTIVATION.create({
+      api, t, esc, locale: ctx.locale, people: () => st.data?.people || [], rerender: () => ctx.rerender()
+    }) : null;
+
     /* ------------------------------------------------------------ Экран */
 
     function render() {
       if (st.failed) return `<div class="tm">${renderHead()}<p class="empty">${esc(st.failed)}</p></div>`;
       if (!st.data) return `<div class="tm">${renderHead()}<p class="empty">${esc(t('app.loading'))}</p></div>`;
       const body = st.view === 'staff' ? renderStaff() : st.view === 'journal' ? renderJournal() : st.view === 'metrics' ? renderMetrics()
-        : st.view === 'heads' ? renderHeads() : st.view === 'council' ? renderCouncil() : st.view === 'rules' ? renderRules() : renderStructure();
+        : st.view === 'heads' ? renderHeads() : st.view === 'council' ? renderCouncil() : st.view === 'rules' ? renderRules()
+          : st.view === 'motivation' ? (motivation ? motivation.render() : '') : renderStructure();
       return `<div class="tm">${renderHead()}${renderCard()}${body}</div>`;
     }
 
@@ -729,6 +736,7 @@
         return true;
       }
       if (st.view === 'council' && council?.onClick(event)) return true;
+      if (st.view === 'motivation' && motivation?.onClick(event)) return true;
       const v = el.closest('[data-tm-view]');
       if (v) {
         st.view = v.dataset.tmView;
@@ -738,6 +746,7 @@
         if (st.view === 'journal') loadJournal();
         if (st.view === 'metrics') loadMetrics();
         if (st.view === 'council') council?.load();
+        if (st.view === 'motivation') motivation?.load();
         return true;
       }
       const mp = el.closest('[data-tm-mperiod]');
@@ -808,6 +817,7 @@
 
     function onChange(event) {
       if (job?.onChange(event)) return true;
+      if (st.view === 'motivation' && motivation?.onChange(event)) return true;
       const sel = event.target.closest('[data-tm-who]');
       if (!sel) return false;
       st.jr.who = sel.value;
@@ -816,12 +826,14 @@
       return true;
     }
 
-    const onInput = (event) => Boolean(job?.onInput(event) || (st.view === 'council' && council?.onInput(event)));
+    const onInput = (event) => Boolean(job?.onInput(event) || (st.view === 'council' && council?.onInput(event))
+      || (st.view === 'motivation' && motivation?.onInput(event)));
 
     // Пока открыта карточка, идёт сохранение, открыт список «Кто» или идёт разговор в «Совете» —
     // фоновое обновление экран не перерисовывает
     const canRefresh = () => !st.busy && !st.open && !document.activeElement?.matches?.('[data-tm-who]')
-      && !(st.view === 'council' && council && !council.canRefresh());
+      && !(st.view === 'council' && council && !council.canRefresh())
+      && !(st.view === 'motivation' && motivation && !motivation.canRefresh());
 
     // Открыть раздел снаружи (из «🚚 Логистики» — «⚙ Правила»)
     function setView(view) {

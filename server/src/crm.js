@@ -446,7 +446,9 @@ async function buildIndex(now = Date.now()) {
     }
     if (!rental) continue;
     if (rental.clientId) reportClient.set(row.id, rental.clientId);
-    rental.reports.push({ id: row.id, ts: row.ts, kind: row.kind });
+    // Кто оформил отчёт (для «💰 Мотивации»): автор в группе или сотрудник из метки портала «[portal #… · кто]»
+    rental.reports.push({ id: row.id, ts: row.ts, kind: row.kind, rent: Math.round(m.rent || 0), extras: Math.round(m.extras || 0),
+      author: row.author || null, authorName: row.author_name || null, portalBy: portalAuthor(row.text) });
     rental.revenue += m.revenue;
     // Только аренда и продление — база комиссии агента (без доставки, топлива, шлемов…)
     rental.rent += m.rent;
@@ -962,6 +964,44 @@ export async function rentalsByPlate(now = Date.now()) {
     }
   }
   for (const list of out.values()) list.sort((a, b) => String(b.from).localeCompare(String(a.from)));
+  return out;
+}
+
+/** Сотрудник из метки портала в конце отчёта: «[portal #49 · A-0214 · Имя]» → «Имя» (или null) */
+export function portalAuthor(text) {
+  const m = /\[portal #([^\]]*)\]\s*$/.exec(String(text || ''));
+  if (!m) return null;
+  const parts = m[1].split(' · ');
+  const who = parts.length > 1 ? parts[parts.length - 1].trim() : '';
+  return who && who !== 'portal' ? who : null;
+}
+
+/**
+ * Аренды для «💰 Мотивации» (кроме записей только из кассы Автопроката — их никто не оформлял в группе):
+ * [{ key, plates, model, from, to, startTs, active, returnedAt, rent, extras, requestId, agent, reports }].
+ * requestId — заявка, которой засчитана аренда (как в «Маркетинге» и кабинете агента); agent — выдача
+ * с номером самого агента в «Contact». reports — отчёты группы по аренде: кто оформил и сколько.
+ */
+export async function motivationRentals(now = Date.now()) {
+  const { clients, agentRentals = [] } = await buildIndex(now);
+  const owned = await requestRentals(now);
+  const ownerOfKey = new Map();
+  for (const [id, x] of owned) for (const r of x.rentals) if (!ownerOfKey.has(r.key)) ownerOfKey.set(r.key, id);
+  const out = [];
+  const push = (rental, agent) => {
+    if (rental.source === 'ws' || !rental.reports.length) return;
+    const from = rental.from || bangkokIso(Date.parse(rental.startTs));
+    const key = `${rental.plates[0] || rental.model || 'unit'}|${from}`;
+    const rent = rental.ws ? rental.ws.rent : Math.round(rental.rent || 0);
+    const extras = rental.ws ? Math.max(0, rental.ws.sum - rental.ws.rent) : Math.max(0, Math.round((rental.revenue || 0) - (rental.rent || 0)));
+    out.push({
+      key, plates: rental.plates, model: rental.model || null, from, to: rental.to || null, startTs: rental.startTs,
+      active: Boolean(rental.active), returnedAt: rental.returnedAt || null, rent, extras,
+      requestId: ownerOfKey.get(key) || null, agent, reports: rental.reports
+    });
+  };
+  for (const c of clients.values()) for (const r of c.rentals) push(r, false);
+  for (const r of agentRentals) push(r, true);
   return out;
 }
 

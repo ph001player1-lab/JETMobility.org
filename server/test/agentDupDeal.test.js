@@ -34,12 +34,14 @@ const store = (text, ts) => {
 const agentRequests = () => db.raw.prepare("SELECT * FROM requests WHERE source_ref = 'testwavedup' AND merged_into IS NULL ORDER BY id").all();
 
 test('бронь, её повтор и выдача с номером агента в «Contact» — одна заявка, аренда видна', async () => {
+  // Сканер смотрит назад от «сейчас» — время передаём явно, чтобы тест не зависел от дня запуска
+  const at = (iso) => Date.parse(iso) + 3600e3;
   store(report('BOOKING', '7731', OWN), '2026-12-20T05:00:00.000Z');
-  await marks.scanAgentReports();
+  await marks.scanAgentReports(at('2026-12-20T05:00:00.000Z'));
   store(report('BOOKING', '7731', OWN), '2026-12-28T05:00:00.000Z');   // повтор того же отчёта
-  await marks.scanAgentReports();
+  await marks.scanAgentReports(at('2026-12-28T05:00:00.000Z'));
   store(report('RENT', '7731', OWN, 'Price: 1.000 * 3 = 3.000 thb'), '2027-01-02T05:00:00.000Z');
-  await marks.scanAgentReports();
+  await marks.scanAgentReports(at('2027-01-02T05:00:00.000Z'));
   const set = db.raw.prepare("SELECT * FROM agent_marks WHERE state = 'set' AND plates = '7731' ORDER BY id").all();
   assert.equal(set.length, 3);
   assert.deepEqual(set.map((m) => m.kind), ['booking', 'booking', 'issue']);

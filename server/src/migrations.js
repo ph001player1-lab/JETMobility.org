@@ -1900,7 +1900,8 @@ export const MIGRATIONS = [
   { version: 69, name: 'Реклама агента (метка объявления WhatsApp), техника продаж, приоритет заявок', up: adsAndSales },
   { version: 70, name: '📚 Правила компании: документы для аренды и поездки за пределы Пхукета', up: docsTripsRules },
   { version: 71, name: 'kokoncar.com: цифры Wix по дням (посетители, визиты, формы)', up: wixStatsTable },
-  { version: 72, name: 'Сайты: уникальные посетители-люди за период (web_people)', up: webPeopleTable }
+  { version: 72, name: 'Сайты: уникальные посетители-люди за период (web_people)', up: webPeopleTable },
+  { version: 73, name: '💰 Мотивация: ошибки отдела продаж по участникам (снимки «Обзора»)', up: motivationErrorsTable }
 ];
 
 /**
@@ -2935,6 +2936,32 @@ function webPeopleTable(db) {
       PRIMARY KEY (day, host, uid)
     );
     CREATE INDEX IF NOT EXISTS web_people_host ON web_people (host, day);
+  `);
+}
+
+/**
+ * Миграция 73: «💰 Мотивация» (motivation.js). Ошибка отдела продаж из «Обзора» — один эпизод:
+ * когда впервые увидели, когда в последний раз, открыта ли ещё; people — id сотрудников-участников
+ * (ведущий заявки или все, кто вёл сделку по машине). Не исправленная за «льготные часы» —
+ * премия участников за эту неделю сгорает.
+ */
+function motivationErrorsTable(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS motivation_errors (
+      id        INTEGER PRIMARY KEY AUTOINCREMENT,
+      key       TEXT NOT NULL,
+      code      TEXT,
+      level     TEXT NOT NULL DEFAULT 'warning',
+      title     TEXT,
+      plate     TEXT,
+      req       INTEGER,
+      first_at  TEXT NOT NULL,
+      last_at   TEXT NOT NULL,
+      open      INTEGER NOT NULL DEFAULT 1,
+      people    TEXT NOT NULL DEFAULT '[]'
+    );
+    CREATE INDEX IF NOT EXISTS motivation_errors_open ON motivation_errors (open, key);
+    CREATE INDEX IF NOT EXISTS motivation_errors_time ON motivation_errors (last_at);
   `);
 }
 
