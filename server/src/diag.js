@@ -13,8 +13,12 @@
  *                                             имена, телефоны и номера в тексте скрыты)
  *   GET /diag/media?days=60&kind=issue&q=текст&limit=50 — фото наблюдателя (список)
  *   GET /diag/media/file?id=N               — само фото (для поиска образцов документов)
- *   GET /diag/portal?path=/fleet&…          — данные портала только для чтения (как у админа),
- *                                             имена и телефоны клиентов, почта скрыты
+ *   GET /diag/portal?path=/fleet&…          — любой раздел портала только для чтения (как у админа): данные целиком,
+ *                                             файлы (PDF, фото, копия базы) — как есть. Запись в базу во время
+ *                                             такого запроса пропускается (readOnlyView.js). Закрыты только ключи
+ *                                             доступа: их в портале нет (лишь «задан / не задан»), а похожие на
+ *                                             ключ значения скрываются (hideKeys)
+ *   GET /diag/portal?path=/op/free&as=почта|имя|№ — то же, «как сотрудник»: его права и его данные
  * ============================================================================
  */
 
@@ -81,6 +85,26 @@ async function containerLog(base, minutes, q, limit) {
   } catch (err) {
     return `(не отвечает: ${err.message})`;
   }
+}
+
+/* ------------------------------------------ Скрыть ключи доступа (портал разработчику) */
+
+// Ключи, по имени поля: пароль, секрет, закрытый ключ, токен бота / API
+const SECRET_KEY = /secret|password|passwd|private_?key|api_?key|apikey|auth_?token|access_?token|bot_?token|^token$|vapid_?priv|credential/i;
+// Ключи по виду значения, где бы они ни стояли
+const SECRET_VALUE = /\bsk-ant-[\w-]{8,}|\bsk-[A-Za-z0-9]{20,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bxox[abp]-[\w-]{10,}|\bAIza[\w-]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|\b\d{8,10}:[\w-]{30,}/g;
+
+/** Ответ портала разработчику: всё как есть, кроме ключей доступа */
+export function hideKeys(value, key = '') {
+  if (Array.isArray(value)) return value.map((x) => hideKeys(x, key));
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = hideKeys(v, k);
+    return out;
+  }
+  if (typeof value !== 'string' || !value) return value;
+  if (SECRET_KEY.test(key)) return '•••';
+  return value.replace(SECRET_VALUE, '•••');
 }
 
 /* ------------------------------------------ Скрыть личные данные клиентов */
@@ -215,9 +239,15 @@ export async function handleDiag(req, res, url) {
       return sendJson(res, 200, list);
     }
     case '/diag/portal': {
-      const params = [...url.searchParams].filter(([k]) => k !== 'path');
-      const { status, body } = await developerGet(String(url.searchParams.get('path') || ''), params);
-      return sendJson(res, status, scrub(body));
+      // Любой раздел портала на чтение; as — «смотреть как сотрудник»
+      const params = [...url.searchParams].filter(([k]) => k !== 'path' && k !== 'as');
+      const out = await developerGet(String(url.searchParams.get('path') || ''), params, { as: url.searchParams.get('as') || '' });
+      if (!out.buffer) return sendJson(res, out.status, hideKeys(out.json));
+      res.writeHead(out.status, {
+        'Content-Type': out.type, 'Content-Length': out.buffer.length, 'Cache-Control': 'no-store',
+        ...(out.disposition ? { 'Content-Disposition': out.disposition } : {})
+      });
+      return res.end(out.buffer);
     }
     case '/diag/media/file': {
       const file = mediaFile(url.searchParams.get('id'));

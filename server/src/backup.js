@@ -21,6 +21,7 @@
  */
 
 import { escapeHtml as esc } from './util.js';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -95,16 +96,27 @@ const dbBytes = () => ['', '-wal'].reduce((sum, ext) => { try { return sum + fs.
 /* ------------------------------------------------------------ Снимок */
 
 let running = null;
-/** Снимок базы без секретов входа, сжатый: { name, gz, bytes } */
-function snapshot(now = Date.now()) {
+// Секреты, которых нет в копии: входы в портал, ключ подписи, токен бота скидок
+const SECRET_SQL = ['DELETE FROM staff_sessions', 'DELETE FROM login_codes', "DELETE FROM settings WHERE key IN ('auth_secret', 'disc_tg_token')"];
+// Копия для разработчика (/diag/portal) — ещё и без ключа push-уведомлений: ключей у разработчика нет совсем
+const DEV_SECRET_SQL = [...SECRET_SQL, "DELETE FROM settings WHERE key IN ('push_vapid')"];
+
+/** Снимок базы без секретов входа, сжатый: { name, gz, bytes }; forDeveloper — без единого ключа */
+function snapshot(now = Date.now(), { forDeveloper = false } = {}) {
+  if (forDeveloper) return makeSnapshot(now, DEV_SECRET_SQL);
   if (running) return running;
-  running = (async () => {
-    const tmp = path.join(config.dataDir, `backup-${process.pid}-${now}.db`);
+  running = makeSnapshot(now, SECRET_SQL).finally(() => { running = null; });
+  return running;
+}
+
+function makeSnapshot(now, secretSql) {
+  return (async () => {
+    const tmp = path.join(config.dataDir, `backup-${process.pid}-${now}-${crypto.randomBytes(3).toString('hex')}.db`);
     try {
       db.raw.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
       const copy = new DatabaseSync(tmp);
       try {
-        for (const sql of ['DELETE FROM staff_sessions', 'DELETE FROM login_codes', "DELETE FROM settings WHERE key IN ('auth_secret', 'disc_tg_token')"]) {
+        for (const sql of secretSql) {
           try { copy.exec(sql); } catch { /* таблицы может не быть */ }
         }
       } finally {
@@ -114,10 +126,8 @@ function snapshot(now = Date.now()) {
       return { name: `kokon-db-${stamp(now)}.db.gz`, gz: await gzip(raw, { level: 9 }), bytes: raw.length };
     } finally {
       fs.promises.rm(tmp, { force: true }).catch(() => {});
-      running = null;
     }
   })();
-  return running;
 }
 
 /* ------------------------------------------------------------ Письмо и Telegram */
@@ -251,7 +261,8 @@ export async function backupRoute(staff, req, res) {
 export async function backupDownload(staff, req, res) {
   needBoss(staff);
   const now = Date.now();
-  const snap = await snapshot(now);
+  // Разработчик (/diag/portal) получает копию без единого ключа; в журнал копий его просмотр не пишется
+  const snap = await snapshot(now, { forDeveloper: Boolean(staff.readOnly) });
   q.add.run(new Date(now).toISOString(), 'download', low(staff.email), null, snap.bytes, snap.gz.length, null, 'ok', null);
   console.log(`Backup downloaded by ${staff.email}, ${snap.gz.length} bytes`);
   res.writeHead(200, {

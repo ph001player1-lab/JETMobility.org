@@ -38,6 +38,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Writable } from 'node:stream';
 import { config } from './config.js';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson, readBody, parseCookies, clientIp, rateLimiter } from './http.js';
@@ -57,7 +58,7 @@ import { bookingOutlook, requestStats, LIMITS, checkWaiting, bookingCheckWaiting
 // Парк поменяли — и список ошибок (⚠, «Обзор») посчитать заново, не ждать минуту
 const invalidateFleet = () => { invalidateFleetCache(); resetProblemsCache(); };
 import { roleOf, roleNameOf, permissionsOf, can, canAny, canFixDeals, canServiceFix, isExternal } from './roles.js';
-import { accessOverview, saveRole, deleteRole, saveStaff, deleteStaff, importStaffList, AccessError, staffEmailsWithRole } from './access.js';
+import { accessOverview, saveRole, deleteRole, saveStaff, deleteStaff, importStaffList, AccessError, staffEmailsWithRole, activeStaff } from './access.js';
 import { financeReport, saveLoans, loanDetails, currentRates } from './finance.js';
 import { balancePortal, balanceShortCached } from './balance.js';
 import { linkTwin, splitTwin, clearTwin, twinDecision } from './moneyTwins.js';
@@ -137,6 +138,7 @@ import { discountsReport, discountsDecide, discountsReview, discountsSettingsRou
 import { prepayProblems, prepayReviewRoute } from './prepayReviews.js';
 import { payoutProblems, payoutRequestRoute, payoutCancelRoute, payoutCloseRoute, payoutListRoute, agentMoneyRoute, payDealRoute, agentMoneySummary } from './agentPayouts.js';
 import { backupRoute, backupDownload, backupSendNow } from './backup.js';
+import { runReadOnly } from './readOnlyView.js';
 import { kbRoute, kbSaveRoute, kbDeleteRoute, kbMoveRoute, kbDeliveryRoute } from './kb.js';
 import { rulesRoute, rulesCheckoutRoute, rulesDiscountsRoute, rulesPrepayRoute } from './companyRules.js';
 import { payCategoriesRoute, payCategoriesSaveRoute } from './payCategories.js';
@@ -348,8 +350,9 @@ function needAny(staff, perms) {
 
 /** Сотрудник текущего запроса; 401, если не вошёл или доступ отозван */
 async function requireStaff(req) {
-  // Просмотр для разработчика (/diag/portal, ключ диагностики): только чтение, такой запрос не приходит из сети
-  if (req[DEV_VIEW]) return DEV_STAFF;
+  // Просмотр для разработчика (/diag/portal, ключ диагностики): только чтение, такой запрос не приходит из сети.
+  // «Как сотрудник» (?as=…) — права и данные этого человека; присутствие и «касания» не отмечаются
+  if (req[DEV_VIEW]) return req[DEV_AS] || DEV_STAFF;
   // Файл по ссылке на 10 минут (fileLinks.js): сотрудник уже найден по ссылке, входа в этом браузере нет
   if (req[FILE_VIEW]) return req[FILE_VIEW];
   const token = parseCookies(req)[COOKIE];
@@ -2357,36 +2360,88 @@ const ROUTES = {
 /* ------------------------------------------- Просмотр для разработчика */
 
 const DEV_VIEW = Symbol('developer view');
+const DEV_AS = Symbol('developer view as staff');
 const DEV_STAFF = { email: 'developer@diag', name: 'Developer (read-only)', role: 'admin', readOnly: true };
-// Только чтение: без «Доступов», «Настроек» (ключи) и файлов (фото, документы клиентов)
-export const DEV_PATHS = ['/fleet', '/fleet/payments', '/fleet/calendar', '/deals', '/deal', '/deals/find', '/dashboard', '/requests', '/finance', '/finance/ai-log', '/journal', '/journal/reconcile',
-  '/journal/timesheet', '/crm', '/crm/client', '/tickets', '/ops', '/ops/one', '/ops/bookings', '/expenses', '/game/state', '/game/log', '/game/desk', '/home',
-  '/price', '/price/quote', '/price/fit', '/server', '/server/status', '/metrics', '/scheme', '/wabot', '/wa', '/docs', '/docs/one', '/marketing', '/marketing/details', '/marketing/source', '/agent/money',
-  '/discounts', '/models', '/site-contacts', '/kb', '/pay-categories', '/parkings', '/finance/recon', '/finance/journal', '/finance/now', '/finance/close', '/finance/daily', '/finance/rent-recon', '/rules', '/uncertainty'];
+// Открыто всё, что портал отдаёт на чтение (GET), — и новые разделы сами. Закрыты только пути, которые отдают
+// ключи доступа. Сейчас таких нет: ключи живут в /opt/kokon/.env, портал показывает лишь «задан / не задан»;
+// копия базы для разработчика идёт без секретов (backup.js). Появится раздел с ключом — вписать его сюда.
+export const DEV_DENY = [];
 
-/** GET-запрос портала от имени «разработчика»: { status, body } (JSON как у портала) */
-export async function developerGet(pathname, params) {
-  if (!DEV_PATHS.includes(pathname)) return { status: 404, body: { error: 'not_allowed', allowed: DEV_PATHS } };
+/** Сотрудник для «смотреть как»: почта, номер в «Доступах» или часть имени; null — не нашёлся или таких несколько */
+export async function developerAs(who) {
+  const text = String(who || '').trim();
+  if (!text) return null;
+  const byEmail = isValidEmail(text) ? await findStaff(text) : null;
+  if (byEmail) return byEmail;
+  const people = activeStaff();
+  const low = text.toLowerCase();
+  const byId = /^\d+$/.test(text) ? people.find((p) => String(p.id) === text) : null;
+  const named = byId ? [byId] : people.filter((p) => String(p.name || '').toLowerCase() === low);
+  const found = named.length ? named : people.filter((p) => String(p.name || '').toLowerCase().includes(low));
+  return found.length === 1 ? findStaff(found[0].email) : null;
+}
+
+/** Ответ обработчика портала в памяти: JSON, PDF, фото, копия базы — всё, что он пишет в res */
+class DevResponse extends Writable {
+  constructor() {
+    super();
+    this.statusCode = 200;
+    this.headers = {};
+    this.chunks = [];
+    this.headersSent = false;
+  }
+  _write(chunk, encoding, done) { this.chunks.push(Buffer.from(chunk, encoding)); done(); }
+  setHeader(name, value) { this.headers[String(name).toLowerCase()] = value; return this; }
+  getHeader(name) { return this.headers[String(name).toLowerCase()]; }
+  removeHeader(name) { delete this.headers[String(name).toLowerCase()]; }
+  writeHead(code, a, b) {
+    this.statusCode = code;
+    const head = typeof a === 'object' && a ? a : b;
+    for (const [k, v] of Object.entries(head || {})) this.setHeader(k, v);
+    this.headersSent = true;
+    return this;
+  }
+  get body() { return Buffer.concat(this.chunks); }
+}
+
+/**
+ * GET-запрос портала от имени разработчика, только чтение (запись в базу пропускается — readOnlyView.js).
+ * as — «смотреть как сотрудник». Ответ: { status, json } для JSON или { status, type, disposition, buffer } для файла.
+ */
+export async function developerGet(pathname, params, { as = '' } = {}) {
+  if (DEV_DENY.includes(pathname)) return { status: 403, json: { error: 'keys_only_on_server' } };
   const handler = ROUTES[`GET /api/staff${pathname}`];
-  if (!handler) return { status: 404, body: { error: 'not_found' } };
+  if (!handler) return { status: 404, json: { error: 'not_found' } };
   const url = new URL(`http://developer/api/staff${pathname}`);
   for (const [k, v] of params) url.searchParams.set(k, v);
   const req = { method: 'GET', headers: {}, url: `${url.pathname}${url.search}`, [DEV_VIEW]: true };
-  let status = 200;
-  let text = '';
-  let type = '';
-  const res = {
-    headersSent: false,
-    setHeader() {}, writeHead(code, headers = {}) { status = code; type = headers['Content-Type'] || ''; this.headersSent = true; },
-    end(chunk) { if (chunk) text += String(chunk); }, write(chunk) { text += String(chunk); }
-  };
-  try {
-    await handler(req, res, url);
-  } catch (err) {
-    return { status: err instanceof HttpError ? err.status : 500, body: { error: err instanceof HttpError ? err.code || err.message : 'internal_error' } };
+  if (as) {
+    const staff = await developerAs(as);
+    if (!staff) return { status: 404, json: { error: 'staff_not_found', as } };
+    req[DEV_AS] = { ...staff, readOnly: true };
   }
-  if (!/json/.test(type)) return { status: 415, body: { error: 'not_json' } };
-  return { status, body: JSON.parse(text || 'null') };
+  const res = new DevResponse();
+  try {
+    await runReadOnly(async () => {
+      await handler(req, res, url);
+      // Файл может уходить потоком (fs.createReadStream(…).pipe(res)) — ждём конца
+      if (!res.writableFinished) {
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('dev_view_timeout')), 120000);
+          res.once('finish', () => { clearTimeout(timer); resolve(); });
+          res.once('error', (err) => { clearTimeout(timer); reject(err); });
+        });
+      }
+    });
+  } catch (err) {
+    return { status: err instanceof HttpError ? err.status : 500, json: { error: err instanceof HttpError ? err.code || err.message : 'internal_error', detail: err instanceof HttpError ? undefined : err.message } };
+  }
+  const type = String(res.getHeader('content-type') || '');
+  const buffer = res.body;
+  if (/json/.test(type)) {
+    try { return { status: res.statusCode, json: JSON.parse(buffer.toString('utf8') || 'null') }; } catch { /* не JSON — отдаём как есть */ }
+  }
+  return { status: res.statusCode, type: type || 'application/octet-stream', disposition: res.getHeader('content-disposition') || null, buffer };
 }
 
 /** Обработчик для пути /api/staff/*; null — такого маршрута нет */

@@ -15,10 +15,12 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { config } from './config.js';
 import { migrate } from './migrations.js';
+import { guardWrites } from './readOnlyView.js';
 
 fs.mkdirSync(config.dataDir, { recursive: true });
 
-const db = new DatabaseSync(path.join(config.dataDir, 'kokon.db'));
+// Просмотр разработчика (/diag/portal) — только чтение: его запросы в базу не пишут (readOnlyView.js)
+const db = guardWrites(new DatabaseSync(path.join(config.dataDir, 'kokon.db')));
 
 db.exec('PRAGMA journal_mode = WAL');
 // Таблицы и колонки — нумерованные миграции (migrations.js): к загрузке модулей схема готова
