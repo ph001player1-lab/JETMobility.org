@@ -56,7 +56,9 @@ const CARS = [
   { plate: '7443', model: 'Test EcoSport', day: 1380 },
   { plate: '7444', model: 'Test Jolion', day: 1590 },
   { plate: '7445', model: 'Test Haval H6', day: 3000 },
-  { plate: '7446', model: 'Test Vios', day: 3200 }
+  { plate: '7446', model: 'Test Vios', day: 3200 },
+  { plate: '7447', model: 'Test Sonet', day: 5000 },
+  { plate: '7449', model: 'Test Yaris', day: 6000 }
 ];
 CARS.forEach((c) => saveVehicle({ plate: c.plate, type: 'car', brand: 'Test', model: c.model.replace(/^Test /, ''), clientModel: c.model }, BY.email));
 price.applyChanges({ seasons: [{ name: 'Весь год', color: '#2e86c1', periods: [{ from: '01.01', to: '31.12' }] }] }, BY);
@@ -240,3 +242,58 @@ test('в заявке сменили даты или модель — стара
 });
 
 test.after(() => tgServer.close());
+
+test('«заняли» — машина, ставшая занятой последней: поздняя двойная запись на уже занятую машину не в счёт; старую отметку пересчитываем', async () => {
+  saveVehicle({ plate: '7448', type: 'car', brand: 'Test', model: 'Sonet', clientModel: 'Test Sonet' }, BY.email);
+  const r = request(4589, 'Test Sonet', { ago: 3 * DAY });
+  addStatusEvent({ plate: '7447' }, { kind: 'reserve', from: FROM, to: TO, clientName: 'Test First', clientPhone: '+66 81 000 4591' }, BY);
+  addStatusEvent({ plate: '7448' }, { kind: 'reserve', from: FROM, to: TO, clientName: 'Test Second', clientPhone: '+66 81 000 4592' }, BY);
+  const snap = await snapWith({ ...EARLIER, 7447: T - 2 * DAY, 7448: T - 2 * DAY + HOUR });
+  // Сегодня на 7447 внесли ещё аренду поверх брони — машина и так была занята с позавчера
+  snap.cars.find((c) => c.plate === '7447').plan.push({ kind: 'rent', from: FROM, to: TO, at: T - HOUR, madeAt: T - HOUR, client: { name: 'Test Double', phone: '+66810004593' } });
+  const c = sn.culpritOf(['7447', '7448'], db.getRequest(r.id), snap);
+  assert.equal(c.plate, '7448', 'последней заняли 7448 (позавчера), а не свежая запись на 7447');
+  assert.equal(c.at, T - 2 * DAY + HOUR);
+
+  tgSent.length = 0;
+  let res = await sn.snatchedTick(T, { force: true, snap });
+  assert.equal(res.quiet, 1, JSON.stringify(res));
+  assert.equal(groupMsgs('-100458').length, 0, 'заняли больше суток назад — без уведомлений');
+
+  // Отметка по старому правилу (виновник — свежая запись, уже уведомили): пересчитываем — тихая, бот не пишет
+  db.raw.prepare("UPDATE request_snatched SET plate = '7447', by_kind = 'rent', by_no = NULL, by_at = ?, quiet = 0, told_at = ? WHERE request_id = ?").run(iso(T - HOUR), iso(T), r.id);
+  res = await sn.snatchedTick(T + 3 * HOUR, { force: true, snap });
+  const mark = sn.snatchedMap().get(r.id);
+  assert.equal(mark.plate, '7448');
+  assert.equal(mark.quiet, true);
+  assert.equal(res.offered, 0, 'по тихой отметке бот клиенту не пишет');
+  assert.equal(tgSent.filter((m) => String(m.chat_id) === '4589').length, 0);
+
+  // Машину до заявки заняли все — свободной не было вовсе: отметка снимается
+  const old = await snapWith({ ...EARLIER, 7447: T - 4 * DAY, 7448: T - 4 * DAY });
+  res = await sn.snatchedTick(T + 4 * HOUR, { force: true, snap: old });
+  assert.equal(sn.snatchedMap().get(r.id), undefined, 'обе машины заняты ещё до заявки — не «вариант заняли»');
+});
+
+test('ночью не пишем: отметка в портале сразу, ведущему и в группу — в рабочее время', async () => {
+  const r = request(4590, 'Test Yaris');
+  addStatusEvent({ plate: '7449' }, { kind: 'reserve', from: FROM, to: TO, clientName: 'Test Night', clientPhone: '+66 81 000 4594' }, BY);
+  const times = { ...EARLIER, 7447: T - 4 * DAY, 7448: T - 4 * DAY, 7449: T + 10 * HOUR };
+  const snap = await snapWith(times);
+  tgSent.length = 0;
+  const night = T + 11 * HOUR; // 01:00 по Пхукету
+  let res = await sn.snatchedTick(night, { snap });
+  assert.equal(res.marked, 1, JSON.stringify(res));
+  assert.equal(sn.snatchedMap().get(r.id).told, null, 'ночью не уведомили');
+  assert.equal(groupMsgs('-100458').length, 0, 'ночью в группу не пишем');
+  res = await sn.snatchedTick(night + HOUR, { snap });
+  assert.equal(groupMsgs('-100458').length, 0);
+
+  const morning = T + 20 * HOUR + HOUR / 2; // 10:30
+  res = await sn.snatchedTick(morning, { snap });
+  assert.ok(sn.snatchedMap().get(r.id).told, 'утром уведомили');
+  const notes = groupMsgs('-100458').filter((m) => m.reply_to_message_id === 900 + r.id);
+  assert.equal(notes.length, 1, 'одно сообщение в группу');
+  await sn.snatchedTick(morning + HOUR / 2, { snap });
+  assert.equal(groupMsgs('-100458').filter((m) => m.reply_to_message_id === 900 + r.id).length, 1, 'без повтора');
+});

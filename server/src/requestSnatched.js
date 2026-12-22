@@ -68,6 +68,8 @@ const q = {
       by_at = excluded.by_at, alts = excluded.alts, combo = excluded.combo, offer = excluded.offer, quiet = excluded.quiet,
       told_at = NULL, bot_at = NULL, cleared_at = NULL, cleared_why = NULL`),
   told: db.raw.prepare('UPDATE request_snatched SET told_at = ? WHERE request_id = ?'),
+  culprit: db.raw.prepare(`UPDATE request_snatched SET plate = @plate, by_kind = @by_kind, by_no = @by_no, by_name = @by_name,
+    by_client = @by_client, by_at = @by_at, quiet = @quiet WHERE request_id = @request_id`),
   opts: db.raw.prepare('UPDATE request_snatched SET alts = ?, combo = ?, offer = ? WHERE request_id = ?'),
   bot: db.raw.prepare('UPDATE request_snatched SET bot_at = ? WHERE request_id = ?'),
   clear: db.raw.prepare('UPDATE request_snatched SET cleared_at = ?, cleared_why = ? WHERE request_id = ? AND cleared_at IS NULL'),
@@ -79,6 +81,12 @@ const iso = (ms) => new Date(ms).toISOString();
 const ms = (v) => { const n = typeof v === 'number' ? v : Date.parse(v || ''); return Number.isFinite(n) ? n : 0; };
 const bkkDay = (now) => new Date(now + BKK_MS).toISOString().slice(0, 10);
 const bkkHour = (now) => new Date(now + BKK_MS).getUTCHours();
+/** Рабочее время (10–19 по Пхукету): уведомления и бот — только в нём, ночью отметка ждёт утра */
+const workTime = (now) => { const h = bkkHour(now); return h >= FROM_HOUR && h < TO_HOUR; };
+const culpritRow = (id, c, quiet) => ({
+  request_id: id, plate: c.plate, by_kind: c.kind, by_no: c.no ? String(c.no) : null, by_name: c.by || c.clientName || null,
+  by_client: c.clientName || null, by_at: iso(c.at), quiet: quiet ? 1 : 0
+});
 const json = (text, fallback) => { try { return JSON.parse(text || ''); } catch { return fallback; } };
 const note = (id, kind, text, at) => q.note.run(Number(id), iso(at), BOT.email, BOT.name, kind, text ? String(text).slice(0, 600) : null);
 const cleanModel = (m) => String(m || '').replace(/\s*\(.*$/, '').trim();
@@ -123,39 +131,46 @@ export function leaderOf(r) {
 /* ---------------------------------------------------------- Что заняло машину */
 
 /**
- * Бронь или аренда, которая заняла последнюю машину: пересекает даты заявки и внесена после неё (самая
- * поздняя). Нет такой — машины были заняты ещё до заявки, это не «вариант заняли»
+ * Бронь или аренда, из-за которой заняли последнюю свободную машину: у каждой машины берём первую запись на даты
+ * заявки, «заняли» — машина, ставшая занятой последней. Она была занята ещё до заявки, её увёл ремонт или
+ * бронь самого клиента — это не «вариант заняли» (null)
  */
 export function culpritOf(plates, r, snap) {
   const created = ms(r.created_at);
   const keys = new Set(plates.map(plateKey));
-  const found = [];
+  // По каждой машине — с какого момента она занята на даты заявки: первая бронь, аренда или ремонт на эти даты.
+  // «Заняли» — та машина, что стала занята последней; если и она была занята ещё до заявки — свободной не было вовсе.
+  let last = null;
   for (const car of snap?.cars || []) {
     if (!keys.has(plateKey(car.plate))) continue;
+    let first = null;
     for (const p of car.plan || []) {
-      if (!['rent', 'reserve'].includes(p.kind)) continue;
-      // Когда машину пообещали: аренда по старой брони или правка старой брони — не «заняли после заявки»
-      const at = ms(p.madeAt ?? p.at);
-      if (!at || at <= created) continue;
+      if (!['rent', 'reserve', 'service'].includes(p.kind)) continue;
       if (!(p.from <= r.date_to && (p.to || '9999-12-31') >= r.date_from)) continue;
-      found.push({ kind: p.kind === 'rent' ? 'rent' : 'booking', at, from: p.from, to: p.to || null, plate: car.plate, client: p.client || null });
+      // Когда машину пообещали: аренда по старой брони или правка старой брони — не «заняли после заявки».
+      // Время неизвестно (Автопрокат, ремонт из карточки) — считаем, что занята давно
+      const at = ms(p.madeAt ?? p.at) || 0;
+      if (!first || at < first.at) {
+        first = { kind: p.kind === 'rent' ? 'rent' : p.kind === 'reserve' ? 'booking' : 'service', at, from: p.from, to: p.to || null, plate: car.plate, client: p.client || null };
+      }
     }
+    if (!first || first.at <= created) continue;
+    if (!last || first.at > last.at) last = first;
   }
-  // Самая свежая чужая бронь или аренда. Бронь того же клиента (телефон, ник, имя) — его же сделка, а не «заняли»
-  for (const best of found.sort((a, b) => b.at - a.at)) {
-    let c = null;
-    try { c = cardFor(best.kind, [best.plate], best.from); } catch { c = null; }
-    const cl = c?.client || c?.parts?.[0]?.client || (best.client && typeof best.client === 'object' ? best.client : { name: best.client || '' });
-    let own = null;
-    try { own = matchOf({ phone: tail9(cl?.phone) || '', nick: '', name: String(cl?.name || '') }, r); } catch { own = null; }
-    if (own) continue;
-    // Номер карточки и кто внёс: «Б-0131 (Джеки)» — имя сотрудника, а не почта
-    const byRaw = String(c?.parts?.[0]?.by || '');
-    let who = byRaw;
-    if (byRaw.includes('@')) { try { who = staffByEmail(byRaw)?.name || byRaw; } catch { who = byRaw; } }
-    return { ...best, no: c?.num || null, by: String(who || ''), clientName: String(cl?.name || '') };
-  }
-  return null;
+  // Последнюю машину увёл ремонт — не «заняли»
+  if (!last || last.kind === 'service') return null;
+  let c = null;
+  try { c = cardFor(last.kind, [last.plate], last.from); } catch { c = null; }
+  const cl = c?.client || c?.parts?.[0]?.client || (last.client && typeof last.client === 'object' ? last.client : { name: last.client || '' });
+  // Бронь того же клиента (телефон, ник, имя) — его же сделка, а не «заняли»
+  let own = null;
+  try { own = matchOf({ phone: tail9(cl?.phone) || '', nick: '', name: String(cl?.name || '') }, r); } catch { own = null; }
+  if (own) return null;
+  // Номер карточки и кто внёс: «Б-0131 (Джеки)» — имя сотрудника, а не почта
+  const byRaw = String(c?.parts?.[0]?.by || '');
+  let who = byRaw;
+  if (byRaw.includes('@')) { try { who = staffByEmail(byRaw)?.name || byRaw; } catch { who = byRaw; } }
+  return { ...last, no: c?.num || null, by: String(who || ''), clientName: String(cl?.name || '') };
 }
 
 /* --------------------------------------------------------------- Альтернативы */
@@ -376,10 +391,24 @@ export async function snatchedTick(now = Date.now(), { force = false, snap = nul
         continue;
       }
       if (had) {
+        // Пересчитать, что заняло машину: данные могли поправить. Бот ещё не писал — держим отметку честной
+        if (!had.bot_at) {
+          const now2 = culpritOf(res.units, r, shot);
+          if (!now2) { q.clear.run(iso(now), 'none', r.id); out.cleared += 1; continue; }
+          if (plateKey(now2.plate) !== plateKey(had.plate) || now2.kind !== had.by_kind || String(now2.no || '') !== String(had.by_no || '')) {
+            // Занявшая бронь старше суток на момент отметки — отметка тихая (повторно не уведомляем)
+            q.culprit.run(culpritRow(r.id, now2, had.quiet || ms(had.at) - now2.at > QUIET_AFTER_MS));
+            had = q.get.get(r.id);
+          }
+        }
         const mark = snatchedView(had);
+        // Отметку сделали ночью — ведущему и в группу пишем утром, в рабочее время
+        if (!mark.quiet && !mark.told && (force || workTime(now))) {
+          try { await tell(r, mark, now); } catch (err) { console.error(`Snatched: notice #${r.id} failed:`, err.code || err.message); }
+          continue;
+        }
         // Уже отметили: 2 рабочих часа без действий — бот предлагает сам (только по отметке с уведомлением)
-        const hour = bkkHour(now);
-        if (!mark.quiet && mark.told && !mark.bot && (force || (hour >= FROM_HOUR && hour < TO_HOUR))
+        if (!mark.quiet && mark.told && !mark.bot && (force || workTime(now))
           && workingMinutes(ms(mark.told), now) >= BOT_AFTER_MIN && !actedSince(r, ms(mark.told)) && botWillOffer(r)) {
           try {
             // Варианты — на сейчас: за эти часы их могли забронировать
@@ -405,6 +434,8 @@ export async function snatchedTick(now = Date.now(), { force = false, snap = nul
       q.put.run(row);
       out.marked += 1;
       if (quiet) { out.quiet += 1; continue; }
+      // Ночью не пишем: отметка видна в портале сразу, уведомления — в 10:00
+      if (!force && !workTime(now)) continue;
       try { await tell(r, snatchedView(q.get.get(r.id)), now); } catch (err) { console.error(`Snatched: notice #${r.id} failed:`, err.code || err.message); }
       console.log(`Snatched: request #${r.id} — ${base.model} ${r.date_from}–${r.date_to} taken by ${culprit.kind} ${culprit.no || ''} (${culprit.plate})`);
     }
