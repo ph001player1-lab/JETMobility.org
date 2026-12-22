@@ -189,7 +189,8 @@ export function funnelOf(list, fromMs, now = Date.now()) {
   let all = 0;
   let won = 0;
   for (const { r, deal } of list) {
-    if (r.kind === 'question') continue;
+    // Вопросы, заявки сотрудников и «🏢 B2B» (сотрудничество) — не клиентские сделки
+    if (r.kind === 'question' || r.sender === 'staff' || r.sender === 'b2b') continue;
     const fresh = inPeriod(r.created_at, fromMs, now);
     if (fresh) { all++; if (WON.has(deal.stage)) won++; }
     if (fresh) counts.new++;
@@ -210,7 +211,7 @@ export function funnelOf(list, fromMs, now = Date.now()) {
 
 /* ------------------------------------------------------------ Мини-CRM рабочего места */
 
-const CRM_OPEN = ['new', 'work', 'booked', 'confirmed', 'rent'];
+const CRM_OPEN = ['new', 'work', 'b2b', 'booked', 'confirmed', 'rent'];
 // Новая заявка столько ждёт — плашка краснеет; админу и владельцу она показывается только с этого момента
 export const ALERT_BOSS_MIN = 15;
 const monthStart = (now) => Date.parse(`${bkkDay(now).slice(0, 8)}01T00:00:00+07:00`);

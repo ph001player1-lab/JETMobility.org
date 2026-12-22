@@ -260,12 +260,12 @@ export function toolsFor(staff, ctx, { readOnly = false } = {}) {
   if (has(staff, 'requests.view')) {
     tools.push(betaTool({
       name: 'client_requests',
-      description: 'Open client requests with stage (new, work, booked, confirmed, rent), who handles it, client, model and dates. mine=true — only those I took.',
+      description: 'Open client requests with stage (new, work, b2b = cooperation proposal, booked, confirmed, rent), who handles it, client, model and dates. mine=true — only those I took.',
       inputSchema: { type: 'object', properties: { mine: { type: 'boolean' } }, additionalProperties: false },
       run: async ({ mine = false }) => {
         const dctx = await dealContext();
         const list = db.listRecentRequests(100).filter((r) => !r.archived_at).map((r) => ({ r, d: dealOf(r, dctx) }))
-          .filter(({ d }) => ['new', 'work', 'booked', 'confirmed', 'rent'].includes(d.stage))
+          .filter(({ d }) => ['new', 'work', 'b2b', 'booked', 'confirmed', 'rent'].includes(d.stage))
           .filter(({ r }) => !mine || r.taken_by_id === `portal:${staff.email}` || (staff.name && r.taken_by_name === staff.name));
         return json({ count: list.length, requests: list.slice(0, 40).map(({ r, d }) => ({ id: r.id, stage: d.stage, kind: r.kind || 'rental', channel: r.channel, client: contacts ? [r.client_name, r.client_phone].filter(Boolean).join(' ') : r.client_name, model: r.model, from: r.date_from, to: r.date_to, takenBy: r.taken_by_name || null, createdAt: r.created_at, booking: d.booking ? { vehicle: d.booking.vehicle, plate: d.booking.plate, from: d.booking.from, to: d.booking.to } : null })) });
       }

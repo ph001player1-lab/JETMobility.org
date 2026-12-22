@@ -116,7 +116,7 @@ export function createRequest(data) {
     // Где живёт клиент: отель или адрес (форма брони на сайте)
     data.stay ? String(data.stay).trim().slice(0, 200) || null : null,
     // Написал сотрудник или агент (staffSender.js); клиент — NULL
-    ['staff', 'agent'].includes(data.sender) ? data.sender : null,
+    ['staff', 'agent', 'b2b'].includes(data.sender) ? data.sender : null,
     data.senderNote ? String(data.senderNote).slice(0, 120) : null,
     // Срочность от бота: 🆘 действующая аренда, 🔥 готов к брони, 💸 торг, ❓ вопрос
     REQUEST_PRIORITIES.includes(data.priority) ? data.priority : null

@@ -35,7 +35,7 @@ import { clientBookings, aiAccess, requestOfChat } from './aiClientData.js';
 import { modelPhoto, moreModelPhotos, modelInfo } from './botCards.js';
 import { offHoursSince } from './util.js';
 import { placeBooking, questionToOpen, mediaToOpen, openRequestOf, sameBooking, bookingLine, siteMessengerNote, siteDeliveryTime, botNote } from './requestMerge.js';
-import { handoffGate, handoffAnswer, priorityOf, logHandoff, logUnknown, linkUnknown, noteWithQuestions, unknownFor, questionsLine, pendingOf, setPending, clearPending, asksHuman, HANDOFF_REASONS } from './botHandoff.js';
+import { handoffGate, handoffAnswer, priorityOf, senderOfReason, logHandoff, logUnknown, linkUnknown, noteWithQuestions, unknownFor, questionsLine, pendingOf, setPending, clearPending, asksHuman, HANDOFF_REASONS } from './botHandoff.js';
 import { draftCodeIn, draftByCode, claimDraft } from './siteDrafts.js';
 import { g } from './groupTexts.js';
 import { markStage } from './dialogs.js';
@@ -1102,30 +1102,36 @@ function adoptLanguage(chat, current, language, text) {
   return normalizeLanguage(current);
 }
 
+// Метку «🤝 Агент» или «🏢 B2B» поставил бот (по словам ИИ): менеджер проверит и снимет «🙋 Это клиент»
+const BOT_SENDER_NOTE = '🤖';
+
 /**
  * Вопрос менеджеру: WhatsApp — карточкой в группу (wabot.js), Telegram — вопросом в рабочую группу.
  * priority — срочность заявки (🆘 текущая аренда, 🔥 бронь, 💸 торг, ❓ вопрос); к заметке —
  * вопросы, на которые бот не знал ответа.
  */
-async function handOver(chat, lang, reply, note, keep = null, { priority = 'question' } = {}) {
+async function handOver(chat, lang, reply, note, keep = null, { priority = 'question', sender = null } = {}) {
   // Разговор с ИИ продолжается (тип, даты, показанные модели) — после вопроса менеджеру клиент
   // может выбрать машину, и бот не начнёт заново (иначе два ответа подряд и новый список).
   // WhatsApp: следующие сообщения идут через открытый вопрос (wabot.js), консультация — та же
   if (keep) db.saveSession(chat.key, { ...keep, step: 'ai', at: new Date().toISOString() });
   else db.clearSession(chat.key);
   const full = noteWithQuestions(note, chat.key);
-  if (chat.onManager) return chat.onManager(lang, { reply, note: full, priority });
+  if (chat.onManager) return chat.onManager(lang, { reply, note: full, priority, sender });
   await chat.ui.send(reply ? withHours(chat.key, lang, reply) : tWork(chat.key, lang, 'manager_soon'));
   // Открытая заявка клиента есть — вопрос комментарием в неё (новой карточки нет)
   const open = await questionToOpen(whoOfChat(chat), full).catch((err) => { console.error(`Question of ${chat.key} not added to the open request:`, err.message); return null; });
   if (open) {
     db.raiseRequestPriority(open.id, priority);
+    // Пишет агент или предлагают сотрудничество (ИИ понял по словам) — метка, если её ещё нет
+    if (sender && !open.sender) markRequestSender(open.id, { kind: sender, note: BOT_SENDER_NOTE });
     linkUnknown(chat.key, open.id);
     return;
   }
   const question = db.createRequest({
     channel: chat.channel, kind: 'question', clientChatId: chat.id, clientName: chat.name, clientPhone: chat.phone || null,
-    clientUsername: chat.username || null, lang, sourceRef: chatRefOf(chat.key) || null, comment: full, priority
+    clientUsername: chat.username || null, lang, sourceRef: chatRefOf(chat.key) || null, comment: full, priority,
+    sender, senderNote: sender ? BOT_SENDER_NOTE : null
   });
   linkUnknown(chat.key, question.id);
   await publishRequest(question).catch((err) => console.error(`Question #${question.id}: publishing failed:`, err.message));
@@ -1158,13 +1164,14 @@ async function managerTurn(chat, lang, r, keep, { text = '', thread: given = nul
       // Обращение уже у менеджеров: сообщение клиента они видят (ведущий, «Переписка» портала) — новый вопрос не нужен
       if (thread.id) {
         db.raiseRequestPriority(thread.id, priorityOf(why));
+        if (senderOfReason(why) && !thread.sender) markRequestSender(thread.id, { kind: senderOfReason(why), note: BOT_SENDER_NOTE });
         const line = noteWithQuestions(r.managerNote, chat.key);
         if (line) { botNote(thread.id, line); linkUnknown(chat.key, thread.id); }
       }
       await ui.send(withHours(chat.key, lang, reply || t(lang, 'forwarded'), { once: true }));
       return 'now';
     }
-    await handOver(chat, lang, reply, r.managerNote, keep, { priority: priorityOf(why) });
+    await handOver(chat, lang, reply, r.managerNote, keep, { priority: priorityOf(why), sender: senderOfReason(why) });
     return 'now';
   }
   // Сначала спросить клиента: «Передать?» — заявка только после «да». Причину ИИ сохраняем:
@@ -1200,7 +1207,7 @@ export async function pendingReply(chat, text) {
   const note = pending.reason === 'bargain' ? g('bot.bargain', { text: pending.note || '—' }) : pending.note;
   chat.lastIntent = 'manager';
   if (pending.reason === 'bargain' && state.vehicleType && validDates(state.dateFrom, state.dateTo)) await bargainRequest(chat, lang, state, note);
-  else await handOver(chat, lang, '', note, leadOn(chat) ? state : null, { priority: priorityOf(pending.reason) });
+  else await handOver(chat, lang, '', note, leadOn(chat) ? state : null, { priority: priorityOf(pending.reason), sender: senderOfReason(pending.reason) });
   return true;
 }
 
@@ -1265,8 +1272,10 @@ export async function staffTestCommand(chat, text) {
 export async function staffMessage(chat, text, who) {
   const said = String(text || '').trim();
   const lang = staffLang(chat, said);
+  const agent = who.kind === 'agent';
   // Только цифра (ответ на старое меню клиента) — не вопрос команде: подсказка, заявку не создаём
-  if (isBareNumber(said)) {
+  // (агенту подсказки про «тест» нет — его сообщение идёт менеджеру)
+  if (!agent && isBareNumber(said)) {
     console.log(`Staff ${chat.key}: bare number — hint, no request`);
     await chat.ui.send(t(lang, 'staff_hint'));
     return undefined;
@@ -1278,11 +1287,11 @@ export async function staffMessage(chat, text, who) {
   }
   const request = db.createRequest({
     channel: chat.channel, kind: 'question', clientChatId: chat.id, clientName: chat.name || who.name || null, clientPhone: chat.phone || null,
-    clientUsername: chat.username || null, lang, comment: said || null, sender: 'staff', senderNote: who.note || who.name || null
+    clientUsername: chat.username || null, lang, comment: said || null, sender: agent ? 'agent' : 'staff', senderNote: who.note || who.name || null
   });
-  console.log(`Staff ${chat.key} wrote — request #${request.id}`);
+  console.log(`${agent ? 'Agent' : 'Staff'} ${chat.key} wrote — request #${request.id}`);
   await publishRequest(request).catch((err) => console.error(`Request #${request.id}: publishing failed:`, err.message));
-  await chat.ui.send(t(lang, 'staff_got'));
+  await chat.ui.send(t(lang, agent ? 'agent_got' : 'staff_got'));
   return undefined;
 }
 

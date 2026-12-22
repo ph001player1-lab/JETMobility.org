@@ -1633,7 +1633,7 @@
    * быстро, после входа в портал, когда страница свободна, браузер заранее скачивает игру и 3D-графику
    * (кроме режима экономии трафика и выбранной 2D-графики). Сама игра при этом не запускается.
    */
-  const GAME_FILES = { game: 'game.js?v=64', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
+  const GAME_FILES = { game: 'game.js?v=65', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
   window.STAFF_GAME_FILES = GAME_FILES;
   let gamePreloaded = false;
   function preloadGame() {
@@ -3763,7 +3763,7 @@
               : n.kind === 'link' || n.kind === 'unlink' ? (() => { const [k, w] = String(n.text || '').split('|'); return `🔗 ${t(`req.note.${n.kind}`, { kind: t(`rq.kind.${k === 'rent' ? 'rent' : 'booking'}`), what: w || '' })}`; })()
               : n.kind === 'direct_ai' ? `📱 ${t('req.note.direct_ai', { where: n.text === 'phone' ? t('req.direct.phone') : n.text === 'telegram' ? 'Telegram' : 'WhatsApp' })}`
               : n.kind === 'handover' ? `🤝 ${t('req.note.handover')}: ${n.text || ''}`
-              : n.kind === 'sender' ? (n.text === 'staff' ? `👷 ${t('req.note.senderStaff')}` : `🙋 ${t('req.note.senderClient')}`)
+              : n.kind === 'sender' ? ({ staff: `👷 ${t('req.note.senderStaff')}`, agent: `🤝 ${t('req.note.senderAgent')}`, b2b: `🏢 ${t('req.note.senderB2b')}` }[n.text] || `🙋 ${t('req.note.senderClient')}`)
           : t(`req.note.${n.kind}`) + (n.text ? ` (${n.text})` : ''));
     return `<ul class="req-notes">${list.map((n) => `<li><span class="muted">${esc(dateTime(n.at))} · ${esc(n.by === '@ai' ? t('req.note.byAi') : n.by === '@auto' ? t('req.note.byAuto') : n.by || '—')}:</span> ${{ comment: '💬 ', bot: '🤖 ', merge: '🔗 ' }[n.kind] || ''}${esc(what(n))}</li>`).join('')}</ul>`;
   }

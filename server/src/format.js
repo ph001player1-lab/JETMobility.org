@@ -56,10 +56,9 @@ export function formatStaffRequest(request) {
   // Срочность от бота: 🆘 текущая аренда, 🔥 готов бронировать, 💸 торг (у вопроса «вопрос» уже в заголовке)
   const prio = request.priority && !(request.kind === 'question' && request.priority === 'question') ? ` · ${g(`card.prio.${request.priority}`)}` : '';
   lines.push(`${g(request.kind === 'question' ? 'card.question' : 'card.title', { id: request.id })}${prio}${isTest ? g('card.test') : ''}`);
-  // Написал сотрудник или агент (staffSender.js)
-  if (request.sender === 'staff' || request.sender === 'agent') {
-    lines.push(g(request.sender === 'staff' ? 'card.staffSender' : 'card.agentSender', { note: request.sender_note ? ` · ${escapeHtml(request.sender_note)}` : '' }));
-  }
+  // Написал сотрудник, агент или предлагают сотрудничество — «🏢 B2B» (staffSender.js)
+  const SENDER_CARD = { staff: 'card.staffSender', agent: 'card.agentSender', b2b: 'card.b2bSender' };
+  if (SENDER_CARD[request.sender]) lines.push(g(SENDER_CARD[request.sender], { note: request.sender_note ? ` · ${escapeHtml(request.sender_note)}` : '' }));
   if (request.model) lines.push(`${vehicleTypeLabel(request.vehicle_type)} · <b>${escapeHtml(request.model)}</b>`);
   else if (request.vehicle_type) lines.push(vehicleTypeLabel(request.vehicle_type));
 

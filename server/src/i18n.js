@@ -300,6 +300,13 @@ const TEXTS = {
     th: 'รับทราบ ส่งต่อให้ทีมแล้ว ✅',
     zh: '收到，已转给团队 ✅'
   },
+  // Пишет агент или партнёр — без продаж, сразу менеджеру (staffSender.js)
+  agent_got: {
+    en: 'Thank you! We passed it to a manager — they will reply soon ✅',
+    ru: 'Спасибо, передали менеджеру — он скоро ответит ✅',
+    th: 'ขอบคุณค่ะ ส่งให้ผู้จัดการแล้ว จะตอบกลับเร็วๆ นี้ ✅',
+    zh: '谢谢！已转交给经理，很快会回复您 ✅'
+  },
   // Сотрудник прислал только цифру (ответ на меню клиента) — заявку не создаём
   staff_hint: {
     en: 'You are on the staff list, so the bot doesn\'t show you the client menu. To try the bot as a client, write «test». A question for the team — just write it in words.',

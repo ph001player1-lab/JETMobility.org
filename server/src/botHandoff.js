@@ -5,7 +5,10 @@
  *   - client_asked: клиент сам просит менеджера или человека (слова клиента это подтверждают);
  *   - current_rental: вопрос по его текущей аренде или брони — у клиента есть своя бронь или
  *     открытая заявка, или в словах ДТП, поломка, полиция;
- *   - complaint: жалоба.
+ *   - complaint: жалоба;
+ *   - agent: пишет агент или посредник (отель, турдеск) — бронь для своего клиента, цена, техника;
+ *   - b2b: предложение о сотрудничестве (не аренда): заявка с меткой «🏢 B2B».
+ * Агенту и B2B бот не продаёт и не спрашивает «Передать?»: «Спасибо, передали менеджеру».
  * Остальное (торг, модель «под запросом», что-то ещё) — бот спрашивает «Передать?», и заявка
  * уходит только после «да» клиента. Чего бот не знает — не передаёт вовсе: продолжает разговор,
  * вопрос попадает в заявку и в список «Бот не знал ответа».
@@ -15,8 +18,8 @@
 import * as db from './db.js';
 import { g } from './groupTexts.js';
 
-export const HANDOFF_REASONS = ['client_asked', 'current_rental', 'complaint', 'bargain', 'held', 'other'];
-export const NOW_REASONS = ['client_asked', 'current_rental', 'complaint'];
+export const HANDOFF_REASONS = ['client_asked', 'current_rental', 'complaint', 'agent', 'b2b', 'bargain', 'held', 'other'];
+export const NOW_REASONS = ['client_asked', 'current_rental', 'complaint', 'agent', 'b2b'];
 // Предложение «Передать?» ждёт ответа клиента столько
 export const PENDING_MS = 6 * 3600000;
 
@@ -57,11 +60,14 @@ export function handoffGate({ reason, text = '', ownBooking = false, pending = f
   if (button || pending) return 'now';
   if (reason === 'client_asked') return asksHuman(text) ? 'now' : 'offer';
   if (reason === 'current_rental') return ownBooking || urgentWords(text) ? 'now' : 'offer';
-  if (reason === 'complaint') return 'now';
+  if (reason === 'complaint' || reason === 'agent' || reason === 'b2b') return 'now';
   // ИИ не назвал причину, а клиент прямо просит человека или пишет про аварию — тоже сразу
   if (!HANDOFF_REASONS.includes(reason) && (asksHuman(text) || urgentWords(text))) return 'now';
   return 'offer';
 }
+
+/** Метка заявки по причине передачи: агент («🤝 Агент») или сотрудничество («🏢 B2B»), иначе клиент (null) */
+export const senderOfReason = (reason) => (reason === 'agent' || reason === 'b2b' ? reason : null);
 
 /** Срочность заявки по причине передачи */
 export function priorityOf(reason) {

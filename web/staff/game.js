@@ -5112,11 +5112,11 @@ function rowsLim(rows, lim, cols, empty) {
  * карточки (нажал — открылась заявка, у новых — «✋ Беру»): все заявки этапа, список прокручивается.
  * Плитки — что есть сейчас; «заверш.» и «отказ» — за выбранный период (день, неделя, месяц).
  */
-const CRM_TILES = ['new', 'work', 'booked', 'confirmed', 'rent', 'done', 'lost', 'all'];
-const CRM_OPEN = ['new', 'work', 'booked', 'confirmed', 'rent'];
-const CRM_RU = { new: trRu('новые'), work: trRu('в работе'), booked: trRu('бронь'), confirmed: trRu('подтв.'), rent: trRu('в аренде'), done: trRu('заверш.'), lost: trRu('отказ'), all: trRu('все') };
-const CRM_HEAD = { new: trRu('Новые'), work: trRu('В работе'), booked: trRu('Бронь'), confirmed: trRu('Подтверждены'), rent: trRu('В аренде'), done: trRu('Завершены'), lost: trRu('Отказы'), all: trRu('Все заявки') };
-const CRM_SORT = { new: trRu('сначала давние'), work: trRu('сначала зависшие'), booked: trRu('ближайшая выдача — сверху'), confirmed: trRu('ближайшая выдача — сверху'),
+const CRM_TILES = ['new', 'work', 'b2b', 'booked', 'confirmed', 'rent', 'done', 'lost', 'all'];
+const CRM_OPEN = ['new', 'work', 'b2b', 'booked', 'confirmed', 'rent'];
+const CRM_RU = { new: trRu('новые'), work: trRu('в работе'), b2b: 'B2B', booked: trRu('бронь'), confirmed: trRu('подтв.'), rent: trRu('в аренде'), done: trRu('заверш.'), lost: trRu('отказ'), all: trRu('все') };
+const CRM_HEAD = { new: trRu('Новые'), work: trRu('В работе'), b2b: trRu('🏢 B2B — сотрудничество'), booked: trRu('Бронь'), confirmed: trRu('Подтверждены'), rent: trRu('В аренде'), done: trRu('Завершены'), lost: trRu('Отказы'), all: trRu('Все заявки') };
+const CRM_SORT = { new: trRu('сначала давние'), work: trRu('сначала зависшие'), b2b: trRu('сначала зависшие'), booked: trRu('ближайшая выдача — сверху'), confirmed: trRu('ближайшая выдача — сверху'),
   rent: trRu('ближайший возврат — сверху'), done: trRu('сначала свежие'), lost: trRu('сначала свежие'), all: '' };
 const PER_RU = { day: trRu('За день'), week: trRu('За неделю'), month: trRu('За месяц') };
 const CRM = { tile: null, mine: store.get('gm.crm.mine') === '1', shown: '' };
@@ -5137,7 +5137,7 @@ function idleStr(min) {
 function crmSort(a, b) {
   if (a.stage !== b.stage) return CRM_ORDER[a.stage] - CRM_ORDER[b.stage];
   if (a.stage === 'new') return b.age - a.age;
-  if (a.stage === 'work') return b.idle - a.idle;
+  if (a.stage === 'work' || a.stage === 'b2b') return b.idle - a.idle;
   if (a.stage === 'booked' || a.stage === 'confirmed') return tms(a.from) - tms(b.from);
   if (a.stage === 'rent') return tms(a.end) - tms(b.end);
   return tms(b.closed) - tms(a.closed);
@@ -5153,6 +5153,7 @@ function crmMark(x, c) {
   const bad = (t) => `<span class="gm-crm-m gm-bad">⚠ ${t}</span>`, warn = (t) => `<span class="gm-crm-m gm-warn">${t}</span>`, dim = (t) => `<small class="gm-crm-m">${t}</small>`;
   if (x.stage === 'new') return x.age >= WAIT_MIN ? bad(`${trRu('ждёт')} ${ageStr(x.age)}`) : dim(ageStr(x.age));
   if (x.stage === 'work') return x.idle >= STALE_MIN ? bad(`${idleStr(x.idle)} ${trRu('без движения')}`) : dim(idleStr(x.idle));
+  if (x.stage === 'b2b') return dim(idleStr(x.idle));
   if (x.stage === 'booked' || x.stage === 'confirmed') {
     const d = dayKey(x.from);
     if (!d) return '';

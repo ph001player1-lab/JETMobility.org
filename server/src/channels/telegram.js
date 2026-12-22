@@ -164,7 +164,8 @@ export async function handleTelegramPrivateMessage(msg) {
     await flushBurst(chat.key, true);
     return inChatOrder(chat.key, () => staffTestCommand(chat, msg.text));
   }
-  if (staff?.kind === 'staff' && !testing) {
+  // Агент («Доступы» или «🤝 Это агент» в заявке) — так же: без продаж и «Передать?», сразу менеджеру
+  if ((staff?.kind === 'staff' && !testing) || staff?.kind === 'agent') {
     if (['photo', 'video', 'document', 'location'].includes(media) && await mediaForManager(chat, { media, caption: msg.caption || '', image })) return undefined;
     return inChatOrder(chat.key, () => staffMessage(chat, msg.text || msg.caption || spoken || (media ? `📎 ${media}` : ''), staff));
   }

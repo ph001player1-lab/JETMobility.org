@@ -33,7 +33,7 @@ import { requestLead, markWaiting, untakenNew } from './leadRoute.js';
 import { clientTestOf, sameMode, isTestRequest } from './staffSender.js';
 
 const OPEN_DAYS = 30;
-const OPEN_STAGES = new Set(['new', 'work', 'booked', 'confirmed']);
+const OPEN_STAGES = new Set(['new', 'work', 'b2b', 'booked', 'confirmed']);
 
 const q = {
   recent: db.raw.prepare(`SELECT * FROM requests WHERE archived_at IS NULL AND merged_into IS NULL AND channel != 'test'

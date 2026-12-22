@@ -28,6 +28,9 @@
   /* «Ошибки и предложения»: свой фиолетовый — не путается с оранжевым (открытая вкладка) и тревогами */
   --tickets: #7c3aed;
   --tickets-bg: #ede4ff;
+  /* «🏢 B2B» в заявках: серо-синий (не путается с «В работе») */
+  --b2b: #3d6a96;
+  --b2b-bg: #e1ebf5;
 
   --radius: 14px;
   --shadow: 0 1px 2px rgba(15, 27, 42, .06), 0 4px 16px rgba(15, 27, 42, .06);
@@ -58,6 +61,8 @@
     --warn: #fbbf24;
     --tickets: #b794ff;
     --tickets-bg: #2a1f4a;
+    --b2b: #8fb5dc;
+    --b2b-bg: #1b2c40;
     --shadow: none;
     color-scheme: dark;
   }
@@ -3191,6 +3196,7 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 }
 .rq-pill--new { background: var(--rent); color: #fff; }
 .rq-pill--work { background: var(--service-bg); color: var(--service); }
+.rq-pill--b2b { background: var(--b2b-bg); color: var(--b2b); }
 .rq-pill--booked { background: var(--reserve-bg); color: var(--reserve); }
 .rq-pill--confirmed { background: var(--tickets-bg); color: var(--tickets); }
 .rq-pill--rent { background: var(--free-bg); color: var(--free); }
@@ -3230,6 +3236,8 @@ button.cal__label:hover b { color: var(--brand); text-decoration: underline; }
 .rqc.is-drag { opacity: .5; }
 .rqc--new { border-left-color: var(--rent); }
 .rqc--work { border-left-color: var(--service); }
+.rqc--b2b { border-left-color: var(--b2b); }
+.rqb__col--b2b { background: color-mix(in srgb, var(--b2b) 8%, var(--surface-2)); }
 .rqc--booked { border-left-color: var(--reserve); }
 .rqc--confirmed { border-left-color: var(--tickets); }
 .rqc--rent { border-left-color: var(--free); }
@@ -4665,10 +4673,13 @@ body.gm-incity .as-dockbar { display: none; }
 
 /* Заявка от сотрудника или агента: отметка в карточке, другая рамка */
 .rq-sender { margin: 0 0 8px; padding: 6px 10px; border-radius: 8px; font-size: 13px; background: color-mix(in srgb, var(--muted) 10%, transparent); }
-.rq-sender--agent { background: color-mix(in srgb, var(--tickets) 12%, transparent); }
+.rq-sender--agent { background: color-mix(in srgb, var(--brand) 12%, transparent); }
+.rq-sender--b2b { background: var(--b2b-bg); color: var(--b2b); }
 .rq-stag { display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; vertical-align: middle; }
 .rq-stag--staff { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); }
-.rq-stag--agent { background: color-mix(in srgb, var(--tickets) 16%, transparent); color: var(--tickets); }
+/* «🤝 Агент» — оранжевая, заметная, как «🔥 Бронь»; «🏢 B2B» — серо-синяя */
+.rq-stag--agent { background: color-mix(in srgb, var(--brand) 18%, transparent); color: var(--brand); font-weight: 700; }
+.rq-stag--b2b { background: var(--b2b-bg); color: var(--b2b); }
 .rq-sender--po { background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--warn); }
 .rq-stag--po { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
 .rq-stag--ad { background: color-mix(in srgb, #4b7bec 16%, transparent); color: #4b7bec; }

@@ -83,7 +83,7 @@ const q = {
   pageViews: db.raw.prepare("SELECT day, host, SUM(requests - bot_requests) n FROM web_traffic WHERE category = 'pages' AND day >= ? AND day <= ? GROUP BY day, host"),
   visitsByDay: db.raw.prepare('SELECT day, code, n FROM marketing_visits WHERE day >= ? AND day <= ?'),
   requestsFull: db.raw.prepare(`SELECT id, created_at, taken_at, channel, status, client_name, model, source_ref, site_host, heard_from, kind, client_chat_id, archived_at, date_from, date_to
-    FROM requests WHERE created_at >= ? AND created_at <= ? AND (kind IS NULL OR kind != 'question' OR source_ref IS NOT NULL) AND merged_into IS NULL AND (sender IS NULL OR sender != 'staff') ORDER BY id DESC`),
+    FROM requests WHERE created_at >= ? AND created_at <= ? AND (kind IS NULL OR kind != 'question' OR source_ref IS NOT NULL) AND merged_into IS NULL AND (sender IS NULL OR sender NOT IN ('staff', 'b2b')) ORDER BY id DESC`),
   manual: db.raw.prepare('SELECT * FROM marketing_manual WHERE month = ?'),
   setManual: db.raw.prepare(`INSERT INTO marketing_manual (source_id, month, leads, paid, revenue) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(source_id, month) DO UPDATE SET leads = excluded.leads, paid = excluded.paid, revenue = excluded.revenue`),
@@ -99,7 +99,7 @@ const q = {
   // Вопросы («Связаться с менеджером») — не заявки: в статистику не идут. Кроме вопроса с меткой
   // источника (реклама, ссылка агента), если у того же клиента нет заявки, — leadRows()
   requests: db.raw.prepare(`SELECT id, created_at, channel, status, source_ref, site_host, heard_from, kind, client_chat_id, archived_at FROM requests
-    WHERE created_at >= ? AND (kind IS NULL OR kind != 'question' OR source_ref IS NOT NULL) AND merged_into IS NULL AND (sender IS NULL OR sender != 'staff') ORDER BY id`)
+    WHERE created_at >= ? AND (kind IS NULL OR kind != 'question' OR source_ref IS NOT NULL) AND merged_into IS NULL AND (sender IS NULL OR sender NOT IN ('staff', 'b2b')) ORDER BY id`)
 };
 
 /**

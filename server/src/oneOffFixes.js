@@ -670,9 +670,44 @@ export async function fixAgentAdvance5257(fix = AGENT_ADV) {
   console.log(`One-off fix agent advance: payout #${p.id} (${fix.amount} THB) → advance for ${deal.key} (${what}), owner’s cash`);
 }
 
+/**
+ * Метки «🤝 Агент» и «🏢 B2B» (решение владельца 22.12):
+ *   - №109 — агент торгуется за Ford Everest на месяц: «🤝 Агент», номер запомнен (бот дальше сразу
+ *     передаёт его менеджеру);
+ *   - №126 — предложение о сотрудничестве от виллы: «🏢 B2B» и колонка «🏢 B2B» на доске.
+ * №125 из кабинета агента — метка и так видна (канал «agent»). Только если заявки такие, как были
+ */
+export function markPartners434() {
+  const FLAG = 'fix:partners-434';
+  if (db.getSetting(FLAG)) return;
+  const done = [];
+  const r109 = db.getRequest(109);
+  if (r109 && r109.channel === 'whatsapp' && !r109.sender && !r109.merged_into && String(r109.comment || '').includes('Agent wants Ford Everest')) {
+    try {
+      setRequestSender(r109, 'agent', FIXER);
+      addNote(r109.id, 'sender', 'agent');
+      done.push('#109 agent');
+    } catch (err) {
+      console.error('One-off: request #109 not marked as agent:', err.message);
+    }
+  }
+  const r126 = db.getRequest(126);
+  if (r126 && r126.channel === 'whatsapp' && !r126.sender && !r126.merged_into && String(r126.comment || '').includes('B2B partnership proposal')) {
+    setRequestSender(r126, 'b2b', FIXER);
+    db.raw.prepare('INSERT OR IGNORE INTO request_stages (request_id) VALUES (?)').run(r126.id);
+    db.raw.prepare('UPDATE request_stages SET stage = ?, stage_at = ?, stage_by = ?, lost_reason = NULL, lost_note = NULL WHERE request_id = ?')
+      .run('b2b', new Date().toISOString(), FIXER.name, r126.id);
+    addNote(r126.id, 'sender', 'b2b');
+    addNote(r126.id, 'stage', 'b2b');
+    done.push('#126 b2b');
+  }
+  db.setSetting(FLAG, `${done.length ? 'done' : 'skipped'} ${new Date().toISOString()}: ${done.join(', ') || 'nothing'}`);
+  console.log(`One-off: partner marks — ${done.join(', ') || 'nothing to mark'}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257];
+  fixAgentAdvance5257, markPartners434];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

@@ -41,8 +41,12 @@ import { todayIso } from './dates.js';
 import { workingMinutes } from './util.js';
 import { directAll } from './requestDirect.js';
 import { takerEmail } from './access.js';
+import { markRequestSender } from './staffSender.js';
 
-export const STAGES = ['new', 'work', 'booked', 'confirmed', 'rent', 'done', 'lost'];
+// «b2b» — предложение о сотрудничестве (колонка «🏢 B2B»): заявка открыта, но не клиентская
+export const STAGES = ['new', 'work', 'b2b', 'booked', 'confirmed', 'rent', 'done', 'lost'];
+/** Не клиент: сотрудник («👷») или предложение о сотрудничестве («🏢 B2B») — вне клиентских цифр */
+export const notClient = (r) => r?.sender === 'staff' || r?.sender === 'b2b';
 export const LOST_REASONS = ['expensive', 'no_vehicle', 'no_answer', 'changed_mind', 'no_show', 'other'];
 const DAY_MS = 86400000;
 
@@ -178,7 +182,7 @@ function silentContext(now = Date.now()) {
  */
 function silentOf(r, stage, ctx) {
   if (!ctx.humans || r.status !== 'taken' || stage !== 'work' || !r.taken_at || r.archived_at || r.merged_into) return null;
-  if (!SILENT_CHANNELS.has(r.channel) || r.sender === 'staff') return null;
+  if (!SILENT_CHANNELS.has(r.channel) || notClient(r)) return null;
   const now = ctx.now || Date.now();
   const taken = Date.parse(r.taken_at);
   if (!Number.isFinite(taken) || now - taken > SILENT_DAYS * DAY_MS) return null;
@@ -278,7 +282,7 @@ export function dealOf(r, ctx) {
 /** Вопрос «Дата выдачи прошла, брони нет»: заявка клиента в работе (новая или взятая), без брони, договора и выдачи */
 function staleOf(r, { stage, booking, contractRow, issue, link, today }) {
   if (!pickupPassed(r, today || todayIso())) return null;
-  if (r.kind === 'question' || r.sender === 'staff' || r.merged_into || r.archived_at || !['new', 'taken'].includes(r.status)) return null;
+  if (r.kind === 'question' || notClient(r) || r.merged_into || r.archived_at || !['new', 'taken'].includes(r.status)) return null;
   if (!['new', 'work'].includes(stage)) return null;
   // Отменённая бронь не в счёт: «Заявка ещё нужна?» — главнее (cancelAsk), после «Оставить» спросим про дату
   if ((booking && booking.state !== 'cancelled') || contractRow || issue || link) return null;
@@ -297,7 +301,7 @@ function staleOf(r, { stage, booking, contractRow, issue, link, today }) {
 export function holdingRequests() {
   // Заявки сотрудников (и его «🧪 Тест») машину не держат: это не клиент
   const today = todayIso();
-  const list = db.listActiveRequests().filter((r) => r.model && r.date_from && r.date_to && r.kind !== 'question' && !r.merged_into && r.sender !== 'staff'
+  const list = db.listActiveRequests().filter((r) => r.model && r.date_from && r.date_to && r.kind !== 'question' && !r.merged_into && !notClient(r)
     && !holdExpired(r, today));
   if (!list.length) return [];
   const ctx = lightContext();
@@ -412,21 +416,25 @@ function mayWork(r, staff) {
 export function dealActions(r, deal, staff) {
   const work = mayWork(r, staff) && r.kind !== 'question' && !r.archived_at;
   const open = !['rent', 'done', 'lost'].includes(deal.stage);
+  // «🏢 B2B» — предложение о сотрудничестве, не клиент: без «Забронировать» и «Выдать»
+  const b2b = r.sender === 'b2b' || deal.stage === 'b2b';
   return {
-    book: work && open && !deal.booking?.state?.match(/active|issued/) && mayKind(staff, 'booking'),
+    book: work && open && !b2b && !deal.booking?.state?.match(/active|issued/) && mayKind(staff, 'booking'),
     confirm: work && Boolean(deal.booking?.state === 'active') && deal.stage !== 'lost',
-    issue: work && open && can(staff, 'docs.edit'),
+    issue: work && open && !b2b && can(staff, 'docs.edit'),
     lose: mayWork(r, staff) && deal.stage !== 'lost' && deal.stage !== 'done',
     reopen: mayWork(r, staff) && deal.stage === 'lost',
     move: mayWork(r, staff),
-    // Заявка сотрудника (курьер спросил про клиента): «✅ Решено» — без причины отказа
-    resolve: mayWork(r, staff) && r.sender === 'staff' && !['done', 'lost'].includes(deal.stage),
+    // Заявка сотрудника (курьер спросил про клиента) и «🏢 B2B»: «✅ Решено» / «Завершена» — без причины отказа
+    resolve: mayWork(r, staff) && (r.sender === 'staff' || b2b) && !['done', 'lost'].includes(deal.stage),
     // «Бронь отменена. Заявка ещё нужна?» — «Закрыть» (отказ с причиной) / «Оставить»
     cancelAsk: mayWork(r, staff) && Boolean(deal.cancelAsk),
     // «Дата выдачи прошла, брони нет» — «❌ Отказ (клиент не пришёл)» / «📅 Внести бронь»
     stale: mayWork(r, staff) && Boolean(deal.staleAsk),
-    // «👷 Это сотрудник» / «Это клиент» (номер запоминается): менеджер, владелец, админ
-    sender: (canFixDeals(staff) || isOwnerOrAdmin(staff)) && ['whatsapp', 'telegram'].includes(r.channel) && r.sender !== 'agent' && !r.archived_at
+    // «👷 Это сотрудник» / «🤝 Это агент» / «🙋 Это клиент» (номер запоминается — только WhatsApp и Telegram),
+    // «🏢 B2B» — любой заявке: менеджер, владелец, админ. Из кабинета агента — всегда агент
+    sender: (canFixDeals(staff) || isOwnerOrAdmin(staff)) && r.channel !== 'agent' && r.channel !== 'test' && !r.archived_at,
+    senderNumber: ['whatsapp', 'telegram'].includes(r.channel)
   };
 }
 
@@ -467,6 +475,8 @@ export async function requestStage(staff, req, res) {
   const reason = stage === 'lost' ? (LOST_REASONS.includes(body.reason) ? body.reason : 'other') : null;
   const note = stage === 'lost' ? String(body.note || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 300) : null;
   q.ensure.run(r.id);
+  // В колонку «🏢 B2B» — заявка получает метку «🏢 B2B» (не клиент: вне клиентских цифр)
+  if (stage === 'b2b' && r.sender !== 'b2b') markRequestSender(r.id, { kind: 'b2b', note: null });
   // «Вернуть в работу» после отказа и «Новая» — просто снимаем ручной этап
   const manual = stage === 'new' || (stage === 'work' && body.reopen) ? null : stage;
   q.setStage.run(manual, new Date().toISOString(), nameOf(staff), reason, note, r.id);

@@ -516,7 +516,7 @@ function openThread(c) {
  * «Связаться с менеджером» — вопрос: карточкой в рабочую группу, берут «+» как заявку.
  * Уже есть открытый вопрос — новый не создаём.
  */
-async function askManager(c, lang, { reply = '', note = '', priority = 'question' } = {}) {
+async function askManager(c, lang, { reply = '', note = '', priority = 'question', sender = null } = {}) {
   // Ответ ИИ (если вопрос понял он) — вместо стандартного «менеджер скоро свяжется».
   // ИИ ведёт разговор — консультация продолжается и после вопроса: подсказка «старт / 0» не нужна
   const said = reply ? withHours(c.key, lang, reply) : tWork(c.key, lang, 'manager_soon');
@@ -526,13 +526,16 @@ async function askManager(c, lang, { reply = '', note = '', priority = 'question
     .catch((err) => { console.error(`WhatsApp bot: question of ${c.key} not added to the open request:`, err.message); return null; });
   if (open) {
     db.raiseRequestPriority(open.id, priority);
+    // Агент или предложение о сотрудничестве (ИИ понял по словам) — метка, если её ещё нет
+    if (sender && !open.sender) markRequestSender(open.id, { kind: sender, note: '🤖' });
     linkUnknown(c.key, open.id);
     db.setSetting(`wa_status:${c.key}`, statusSignature(open));
     return answer;
   }
   const question = db.createRequest({
     channel: 'whatsapp', kind: 'question', clientChatId: c.jid, clientName: c.name,
-    clientPhone: c.phone ? `+${c.phone}` : null, lang, sourceRef: chatRefOf(c.key) || null, comment: note || null, priority
+    clientPhone: c.phone ? `+${c.phone}` : null, lang, sourceRef: chatRefOf(c.key) || null, comment: note || null, priority,
+    sender, senderNote: sender ? '🤖' : null
   });
   linkUnknown(c.key, question.id);
   console.log(`WhatsApp bot: ${c.key} asked for a manager — question #${question.id}`);
@@ -772,27 +775,31 @@ function repliedModel(c, body) {
   return caption ? modelOfCaption(c.key, caption) : null;
 }
 
-/** Пишет сотрудник (курьер, механик…) или клиент: по номеру (staffSender.js) */
-const staffOf = (c) => {
+/** Кто пишет по номеру (staffSender.js): сотрудник, агент или клиент (null) */
+const writerOf = (c) => {
   try {
-    const who = senderOf({ channel: 'whatsapp', phone: c.phone, chatId: c.jid });
-    return who?.kind === 'staff' ? who : null;
+    return senderOf({ channel: 'whatsapp', phone: c.phone, chatId: c.jid });
   } catch (err) {
     console.error(`WhatsApp bot: staff check of ${c.key} failed:`, err.message);
     return null;
   }
 };
+/** Пишет сотрудник (курьер, механик…) */
+const staffOf = (c) => { const who = writerOf(c); return who?.kind === 'staff' ? who : null; };
+/** Пишет агент («Доступы» или отметка «🤝 Это агент») */
+const agentOf = (c) => { const who = writerOf(c); return who?.kind === 'agent' ? who : null; };
 
 /**
- * Сотрудник пишет боту: без продаж, ИИ и напоминаний. Открытая заявка — сообщение в неё
- * (группе или тому, кто её ведёт); нет — новая заявка с отметкой «👷 Сотрудник» и короткий
- * ответ «Принято, передал команде»
+ * Сотрудник или агент пишет боту: без продаж, ИИ и напоминаний. Открытая заявка — сообщение в неё
+ * (группе или тому, кто её ведёт); нет — новая заявка с отметкой «👷 Сотрудник» («🤝 Агент») и
+ * короткий ответ «Принято, передал команде» («Спасибо, передали менеджеру»)
  */
 async function staffInbound(c, ui, body, who) {
   const text = String(body.text || '').trim();
+  const agent = who.kind === 'agent';
   // Только цифра или ответ на старое меню клиента — не вопрос команде: подсказка «напишите «тест»»,
-  // заявку не создаём и в группу не шлём
-  if (!body.media && text && (isBareNumber(text) || pickChoice(c.key, text))) {
+  // заявку не создаём и в группу не шлём (агенту подсказки про «тест» нет — его цифра идёт менеджеру)
+  if (!agent && !body.media && text && (isBareNumber(text) || pickChoice(c.key, text))) {
     console.log(`WhatsApp bot: staff ${c.key} answered a menu — hint, no request`);
     ui.allowRepeat = true;
     await ui.send(t(normalizeLanguage(messageLang(text) || db.getChatLanguage(c.key) || 'en'), 'staff_hint'));
@@ -803,7 +810,7 @@ async function staffInbound(c, ui, body, who) {
     if (!thread.request.sender) markRequestSender(thread.request.id, who);
     await forwardToGroup(c, thread, body, { human: true })
       .catch((err) => console.error(`WhatsApp bot: forwarding staff ${c.key} failed:`, err.message));
-    console.log(`WhatsApp bot: staff ${c.key} wrote to open request #${thread.request.id}`);
+    console.log(`WhatsApp bot: ${who.kind} ${c.key} wrote to open request #${thread.request.id}`);
     return undefined;
   }
   const lang = normalizeLanguage(messageLang(text) || db.getChatLanguage(c.key) || 'en');
@@ -811,9 +818,9 @@ async function staffInbound(c, ui, body, who) {
   const request = db.createRequest({
     channel: 'whatsapp', kind: 'question', clientChatId: c.jid, clientName: c.name || who.name || null,
     clientPhone: c.phone ? `+${c.phone}` : null, lang, comment: text || label || null,
-    sender: 'staff', senderNote: who.note || who.name || null
+    sender: agent ? 'agent' : 'staff', senderNote: who.note || who.name || null
   });
-  console.log(`WhatsApp bot: staff ${c.key} wrote — request #${request.id}`);
+  console.log(`WhatsApp bot: ${who.kind} ${c.key} wrote — request #${request.id}`);
   try {
     await publishRequest(request);
   } catch (err) {
@@ -823,7 +830,7 @@ async function staffInbound(c, ui, body, who) {
   if (body.media) await forwardToGroup(c, { request: db.getRequest(request.id) || request }, { ...body, text: '' }, { first: true }).catch(() => null);
   db.setSetting(`wa_status:${c.key}`, statusSignature(request));
   ui.allowRepeat = true;
-  await ui.send(t(lang, 'staff_got'));
+  await ui.send(t(lang, agent ? 'agent_got' : 'staff_got'));
   return undefined;
 }
 
@@ -862,6 +869,9 @@ async function handleClient(c, rawBody) {
       if (!body.media && await staffTestCommand(chat, text)) return undefined;
       if (!clientTestOf({ channel: 'whatsapp', phone: c.phone, chatId: c.jid })) return await staffInbound(c, ui, body, staff);
     }
+    // Агент («Доступы» или «🤝 Это агент» в заявке) — без продаж и «Передать?»: сразу менеджеру
+    const agent = staff ? null : agentOf(c);
+    if (agent) return await staffInbound(c, ui, body, agent);
     // Бот спросил «Передать менеджеру?»: «да» — заявка, иначе разговор идёт дальше (botHandoff.js)
     if (text && await pendingReply(chat, text)) return undefined;
     if (chat.repliedTo && await pickByReply(chat, chat.repliedTo, text)) return undefined;

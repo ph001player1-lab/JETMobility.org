@@ -10,7 +10,8 @@
 (function () {
   'use strict';
 
-  const STAGES = ['new', 'work', 'booked', 'confirmed', 'rent', 'done', 'lost'];
+  // «b2b» — колонка «🏢 B2B»: предложения о сотрудничестве (заявка открыта, но не клиентская)
+  const STAGES = ['new', 'work', 'b2b', 'booked', 'confirmed', 'rent', 'done', 'lost'];
   const FLOW = ['new', 'work', 'booked', 'confirmed', 'rent', 'done'];
   const LOST = ['expensive', 'no_vehicle', 'no_answer', 'changed_mind', 'no_show', 'other'];
   const OLD_MS = 14 * 86400000;
@@ -39,7 +40,7 @@
 
     /** Полоска этапов: пройденные — цветом; отказ — красной меткой */
     function pipeline(r) {
-      if (r.kind === 'question') return '';
+      if (r.kind === 'question' || r.stage === 'b2b') return '';
       const i = FLOW.indexOf(r.stage);
       const steps = FLOW.map((s, k) => `<span class="rqp__s${i >= k ? ' is-done' : ''}${i === k ? ' is-now' : ''}" title="${esc(stageName(s))}"></span>`).join('');
       return `<div class="rqp${r.stage === 'lost' ? ' rqp--lost' : ''}" aria-label="${esc(stageName(r.stage))}">${steps}</div>`;
@@ -113,12 +114,18 @@
       if (a.book) out.push(`<button type="button" class="btn btn--small" data-rq-book-other="${r.id}">🔁 ${esc(t(model ? 'rq.bookOther' : 'rq.bookPick'))}</button>`);
       if (a.confirm) out.push(`<button type="button" class="btn btn--small btn--primary" data-rq-confirm="${r.id}">✅ ${esc(t(r.deal?.confirmed ? 'rq.confirmAgain' : 'rq.confirm'))}</button>`);
       if (a.issue && (r.deal?.booking?.state === 'active' || ['work', 'booked', 'confirmed'].includes(r.stage))) out.push(`<button type="button" class="btn btn--small" data-rq-issue="${r.id}">🔑 ${esc(t('rq.issue'))}</button>`);
-      if (a.resolve) out.push(`<button type="button" class="btn btn--small btn--primary" data-rq-resolve="${r.id}">✅ ${esc(t('rq.resolve'))}</button>`);
+      if (a.resolve) out.push(`<button type="button" class="btn btn--small btn--primary" data-rq-resolve="${r.id}">✅ ${esc(t(isB2b(r) ? 'rq.b2bDone' : 'rq.resolve'))}</button>`);
       if (a.lose && r.sender !== 'staff') out.push(`<button type="button" class="btn btn--small btn--danger-text" data-rq-lose="${r.id}">✖ ${esc(t('rq.lose'))}</button>`);
-      // Заявка из теста бота («🧪 Тест») — номер сотрудника не переводим в клиенты
-      if (a.sender && !isTest(r)) out.push(r.sender === 'staff'
-        ? `<button type="button" class="btn btn--small" data-rq-sender="client" data-id="${r.id}">🙋 ${esc(t('rq.isClient'))}</button>`
-        : `<button type="button" class="btn btn--small" data-rq-sender="staff" data-id="${r.id}">👷 ${esc(t('rq.isStaff'))}</button>`);
+      // Кто пишет: «👷 Это сотрудник» / «🤝 Это агент» (номер запоминается) / «🏢 В B2B» (колонка) / «🙋 Это клиент» —
+      // снять метку. Заявка из теста бота («🧪 Тест») — номер сотрудника не переводим в клиенты
+      if (a.sender && !isTest(r)) {
+        const sb = (kind, icon, key) => `<button type="button" class="btn btn--small" data-rq-sender="${kind}" data-id="${r.id}">${icon} ${esc(t(key))}</button>`;
+        if (r.sender || r.stage === 'b2b') out.push(sb('client', '🙋', 'rq.isClient'));
+        if (!r.sender && a.senderNumber) out.push(sb('staff', '👷', 'rq.isStaff'), sb('agent', '🤝', 'rq.isAgent'));
+        if (r.sender !== 'b2b' && r.stage !== 'b2b' && r.sender !== 'staff' && ['new', 'work'].includes(r.stage) && a.move) {
+          out.push(`<button type="button" class="btn btn--small" data-rq-b2b="${r.id}">🏢 ${esc(t('rq.toB2b'))}</button>`);
+        }
+      }
       if (a.reopen) out.push(`<button type="button" class="btn btn--small" data-rq-reopen="${r.id}">↩ ${esc(t('rq.reopen'))}</button>`);
       return out.length ? `<div class="req__actions rq-actions">${out.join('')}</div>` : '';
     }
@@ -126,8 +133,14 @@
     /** Заявка из теста бота: сотрудник писал боту как клиент (отметка «🧪 Тест · …») */
     const isTest = (r) => r.sender === 'staff' && String(r.senderNote || '').startsWith('🧪');
 
-    /** Пишет сотрудник («👷», не клиент — в клиентские цифры не идёт) или агент («🤝») */
+    /** Пишет агент: метка «🤝 Агент» или заявка из кабинета агента */
+    const isAgent = (r) => r.sender === 'agent' || r.channel === 'agent';
+    /** Предложение о сотрудничестве: метка «🏢 B2B» или колонка «🏢 B2B» */
+    const isB2b = (r) => r.sender === 'b2b' || r.stage === 'b2b';
+
+    /** Пишет сотрудник («👷», не клиент — в клиентские цифры не идёт), агент («🤝») или «🏢 B2B» */
     function senderLine(r) {
+      if (isB2b(r)) return `<div class="rq-sender rq-sender--b2b">🏢 <b>${esc(t('rq.fromB2b'))}</b>${r.senderNote ? ` · ${esc(r.senderNote)}` : ''} <span class="muted">— ${esc(t('rq.fromB2bHint'))}</span></div>`;
       if (r.sender !== 'staff' && r.sender !== 'agent') return '';
       // Сотрудник проверял бота как клиент («тест»): только в портале, не в группе и не в цифрах
       if (isTest(r)) {
@@ -137,8 +150,11 @@
       const note = r.senderNote ? ` · ${esc(r.senderNote)}` : '';
       return `<div class="rq-sender rq-sender--${r.sender}">${r.sender === 'staff' ? `👷 <b>${esc(t('rq.fromStaff'))}</b>${note} <span class="muted">— ${esc(t('rq.fromStaffHint'))}</span>` : `🤝 <b>${esc(t('rq.fromAgent'))}</b>${note}`}</div>`;
     }
-    /** Метка на маленькой карточке (доска, телефон) */
-    const senderTag = (r) => (isTest(r) ? `<span class="rq-stag rq-stag--test">🧪 ${esc(t('rq.testTag'))}</span>` : r.sender === 'staff' ? `<span class="rq-stag rq-stag--staff">👷 ${esc(t('rq.staffTag'))}</span>` : r.sender === 'agent' ? `<span class="rq-stag rq-stag--agent">🤝 ${esc(t('rq.agentTag'))}</span>` : '');
+    /** Метка на маленькой карточке (доска, телефон): «🤝 Агент» — оранжевая, «🏢 B2B» — серо-синяя */
+    const senderTag = (r) => (isTest(r) ? `<span class="rq-stag rq-stag--test">🧪 ${esc(t('rq.testTag'))}</span>`
+      : r.sender === 'staff' ? `<span class="rq-stag rq-stag--staff">👷 ${esc(t('rq.staffTag'))}</span>`
+        : isB2b(r) ? `<span class="rq-stag rq-stag--b2b" title="${esc(t('rq.fromB2bHint'))}">🏢 ${esc(t('rq.b2bTag'))}</span>`
+          : isAgent(r) ? `<span class="rq-stag rq-stag--agent" title="${esc(t('rq.agentHint'))}">🤝 ${esc(t('rq.agentTag'))}</span>` : '');
 
     /** Клиент уже пропадал после брони — «⚠ Только по предоплате» (клиенту причину не называем) */
     function poLine(r) {
@@ -155,6 +171,8 @@
     const PRIO_ICON = { urgent: '🆘', booking: '🔥', bargain: '💸', question: '❓' };
     function prioTag(r) {
       if (!PRIO_ICON[r.priority] || ['won', 'lost', 'done'].includes(r.stage) || r.archived) return '';
+      // Агент или B2B: «❓ Вопрос» лишний — метка «🤝» / «🏢» уже говорит, кто и зачем
+      if (r.priority === 'question' && (isAgent(r) || isB2b(r))) return '';
       return `<span class="rq-stag rq-stag--prio rq-stag--${r.priority}" title="${esc(t(`rq.prio.${r.priority}.hint`))}">${PRIO_ICON[r.priority]} ${esc(t(`rq.prio.${r.priority}`))}</span>`;
     }
     /** Клиент пришёл с рекламы «клик → WhatsApp» */
@@ -242,7 +260,7 @@
     const returnAt = (r) => r.deal?.issue?.to || r.deal?.booking?.to || r.dateTo || '';
     /** Возврат просрочен: время указано — через 30 минут после него; только день — со следующего дня */
     const returnLate = (r) => { const end = returnAt(r); return Boolean(end) && (String(end).length > 10 ? ms(end) + 30 * 60000 < Date.now() : end < bkkDay(Date.now())); };
-    const OPEN_STAGES = ['new', 'work', 'booked', 'confirmed', 'rent'];
+    const OPEN_STAGES = ['new', 'work', 'b2b', 'booked', 'confirmed', 'rent'];
     const TILES = [...STAGES, 'all'];
 
     /** Горит / зависла / по плану — правила как в «Игре» */
@@ -251,6 +269,7 @@
       if (r.stage === 'new' || r.waitingSince) return 'now';
       const today = bkkDay(Date.now());
       if (r.stage === 'work' && Date.now() - lastMove(r) > DAY_MS) return 'stuck';
+      if (r.stage === 'b2b') return 'plan';
       if ((r.stage === 'booked' || r.stage === 'confirmed') && issueFrom(r) && dayOf(issueFrom(r)) < today) return 'stuck';
       if (r.stage === 'rent' && returnLate(r)) return 'stuck';
       return 'plan';
@@ -263,6 +282,7 @@
       if (r.stage === 'new') return tag(Date.now() - ms(r.createdAt) >= 10 * 60000 ? 'bad' : '', t('rq.m.waits', { time: agoText(ms(r.createdAt)) }));
       if (r.waitingSince && OPEN_STAGES.includes(r.stage)) return tag('bad', t('rq.m.wrote', { time: agoText(ms(r.waitingSince)) }));
       if (r.stage === 'work') return tag(Date.now() - lastMove(r) > DAY_MS ? 'bad' : '', t('rq.m.idle', { time: agoText(lastMove(r)) }));
+      if (r.stage === 'b2b') return tag('', t('rq.m.idle', { time: agoText(lastMove(r)) }));
       if (r.stage === 'booked' || r.stage === 'confirmed') {
         const d = dayOf(issueFrom(r));
         if (!d) return '';
@@ -296,6 +316,10 @@
       const model = String(r.model || '').replace(/\s*\(.*$/, '').trim();
       if (r.stage === 'new') {
         if (canWork && r.status === 'new') acts.push(btn(`data-req-take="${r.id}"`, `✋ ${t('rq.q.take')}`, true));
+      } else if (r.stage === 'b2b') {
+        // «🏢 B2B»: сотрудничество — «Завершена» без причины или «Отказ»; обратно — перетащить в «В работе»
+        if (a.resolve) acts.push(btn(`data-rq-resolve="${r.id}"`, `✅ ${t('rq.b2bDone')}`, true));
+        if (a.lose) acts.push(btn(`data-rq-lose="${r.id}"`, `✖ ${t('rq.lose')}`));
       } else if (r.stage === 'work' && a.resolve) {
         acts.push(btn(`data-rq-resolve="${r.id}"`, `✅ ${t('rq.resolve')}`, true));
       } else if (r.stage === 'work') {
@@ -396,12 +420,19 @@
       const act = task ? taskMove : activity;
       const by = st.sort === 'fresh' ? (a, b) => act(b) - act(a) || b.id - a.id : (a, b) => b.id - a.id;
       if (task) return by;
-      // «Новые»: сначала срочные — 🆘 текущая аренда, 🔥 готов к брони, 💸 торг, ❓ вопрос;
+      // «Новые»: сначала срочные — 🆘 текущая аренда, 🤝 агент, 🔥 готов к брони, 💸 торг, ❓ вопрос, 🏢 B2B;
       // внутри одной срочности — выбранный порядок
       return (a, b) => (a.stage === 'new' && b.stage === 'new' ? prioRank(a) - prioRank(b) : 0) || by(a, b);
     }
     const PRIO_ORDER = ['urgent', 'booking', 'bargain', 'question'];
-    const prioRank = (r) => { const i = PRIO_ORDER.indexOf(r.priority); return i < 0 ? PRIO_ORDER.length : i; };
+    // Агент просит бронь — сразу после «🆘 Срочно»; сотрудничество (B2B) — в конце
+    const prioRank = (r) => {
+      if (r.priority === 'urgent') return 0;
+      if (isB2b(r)) return PRIO_ORDER.length + 2;
+      if (isAgent(r)) return 0.5;
+      const i = PRIO_ORDER.indexOf(r.priority);
+      return i < 0 ? PRIO_ORDER.length : i;
+    };
 
     const lower = (v) => String(v || '').toLocaleLowerCase();
     const words = () => lower(st.q).split(/\s+/).filter(Boolean);
@@ -642,6 +673,7 @@
       } else if (st.mode === 'move') {
         body = `${head(t('rq.moveTitle'))}
           <p>${esc(t('rq.moveAsk', { id: r.id, from: stageName(r.stage), to: stageName(st.stage) }))}</p>
+          ${st.stage === 'b2b' ? `<p class="muted">${esc(t('rq.moveB2b'))}</p>` : ''}
           <p class="muted">${esc(t(st.stage === 'new' ? 'rq.moveNew' : r.stage === 'new' ? 'rq.moveTake' : 'rq.noClientMsg'))}</p>
           <div class="md-buttons"><button type="button" class="btn" data-rq-close>${esc(t('rq.cancel'))}</button>
             <button type="button" class="btn btn--primary" data-rq-move-do${st.busy ? ' disabled' : ''}>${esc(t('rq.moveDo'))}</button></div>${msg}`;
@@ -998,9 +1030,9 @@
       }
     }
 
-    /** «👷 Это сотрудник» / «🙋 Это клиент»: номер запоминается, бот дальше отвечает ему так же */
+    /** «👷 Это сотрудник» / «🤝 Это агент» / «🙋 Это клиент»: номер запоминается, бот дальше отвечает ему так же */
     async function markSender(b, id, kind) {
-      if (!window.confirm(t(kind === 'staff' ? 'rq.isStaffAsk' : 'rq.isClientAsk'))) return;
+      if (!window.confirm(t({ staff: 'rq.isStaffAsk', agent: 'rq.isAgentAsk' }[kind] || 'rq.isClientAsk'))) return;
       b.disabled = true;
       try {
         await api('/requests/sender', { body: { id, kind } });
@@ -1034,6 +1066,8 @@
       if ((b = pick('[data-rq-noshow]'))) { openMode('lost', b.dataset.rqNoshow, { reason: 'no_show' }); return true; }
       if ((b = pick('[data-rq-resolve]'))) { b.disabled = true; setStage(Number(b.dataset.rqResolve), 'done'); return true; }
       if ((b = pick('[data-rq-sender]'))) { markSender(b, Number(b.dataset.id), b.dataset.rqSender); return true; }
+      // «🏢 В B2B» — как перетащить в колонку «🏢 B2B» (то же окно подтверждения)
+      if ((b = pick('[data-rq-b2b]'))) { openMode('move', b.dataset.rqB2b, { stage: 'b2b' }); return true; }
       if ((b = pick('[data-rq-keep]'))) { keepAfterCancel(b, Number(b.dataset.rqKeep)); return true; }
       if ((b = pick('[data-rq-reopen]'))) { openMode('move', b.dataset.rqReopen, { stage: 'work', reopen: true }); return true; }
       if (pick('[data-rq-move-do]')) { setStage(st.id, st.stage, st.reopen ? { reopen: true } : {}); return true; }

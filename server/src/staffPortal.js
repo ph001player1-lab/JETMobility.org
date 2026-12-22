@@ -1168,15 +1168,16 @@ async function requestMergeOptions(staff, req, res, url) {
 
 /** Присоединить заявку other к заявке id: дубль — в архив «объединена в #id», его данные и комментарии — в id */
 /**
- * «👷 Это сотрудник» / «Это клиент» в заявке: номер запоминается (бот дальше отвечает ему как сотруднику
- * или как клиенту), открытые заявки этого номера получают ту же отметку. Менеджер, владелец, админ
+ * «👷 Это сотрудник» / «🤝 Это агент» / «Это клиент» в заявке: номер запоминается (бот дальше отвечает ему
+ * как сотруднику, как агенту — сразу менеджеру — или как клиенту), открытые заявки этого номера получают
+ * ту же отметку. «🏢 B2B» — метка только этой заявки. Менеджер, владелец, админ
  */
 async function requestSender(staff, req, res) {
   if (!can(staff, 'requests.view') || !(canFixDeals(staff) || isOwnerOrAdmin(staff))) throw new HttpError(403, 'forbidden');
   const body = await readJson(req, 4 * 1024);
   const r = db.getRequest(Number(body.id));
   if (!r || r.channel === 'test') throw new HttpError(404, 'not_found');
-  const kind = body.kind === 'staff' ? 'staff' : body.kind === 'client' ? 'client' : null;
+  const kind = ['staff', 'agent', 'b2b', 'client'].includes(body.kind) ? body.kind : null;
   if (!kind) throw new HttpError(400, 'bad_kind');
   try {
     setRequestSender(r, kind, staff);
@@ -1184,6 +1185,8 @@ async function requestSender(staff, req, res) {
     if (err.message === 'no_contact') throw new HttpError(409, 'no_contact');
     throw err;
   }
+  // «🙋 Это клиент» у заявки из колонки «🏢 B2B» — обратно в клиентские (этап снова по данным)
+  if (kind === 'client') db.raw.prepare("UPDATE request_stages SET stage = NULL WHERE request_id = ? AND stage = 'b2b'").run(r.id);
   db.raw.prepare('INSERT INTO request_notes (request_id, at, by_email, by_name, kind, text) VALUES (?, ?, ?, ?, ?, ?)')
     .run(r.id, new Date().toISOString(), staff.email || null, staff.name || staff.email || null, 'sender', kind);
   console.log(`Request #${r.id}: marked as ${kind} by ${staff.email}`);

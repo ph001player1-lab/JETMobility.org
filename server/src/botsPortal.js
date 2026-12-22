@@ -171,7 +171,7 @@ export async function botsOverview(staff, req, res) {
 
 const consultantQ = {
   requests: db.raw.prepare(`SELECT * FROM requests WHERE created_at >= ? AND channel != 'test' AND merged_into IS NULL
-    AND (sender IS NULL OR sender != 'staff')`)
+    AND (sender IS NULL OR sender NOT IN ('staff', 'b2b'))`)
 };
 const BOOKED = new Set(['booked', 'confirmed', 'rent', 'done']);
 

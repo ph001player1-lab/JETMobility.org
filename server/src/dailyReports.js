@@ -59,12 +59,12 @@ const RECIPIENT_ROLES = ['admin', 'owner'];
 
 const q = {
   requests: db.raw.prepare(`SELECT id, created_at, channel, kind, status, source_ref, site_host, heard_from, client_chat_id, client_phone, taken_at, taken_by_name
-    FROM requests WHERE created_at >= ? AND created_at < ? AND channel != 'test' AND merged_into IS NULL AND (sender IS NULL OR sender != 'staff') ORDER BY id`),
+    FROM requests WHERE created_at >= ? AND created_at < ? AND channel != 'test' AND merged_into IS NULL AND (sender IS NULL OR sender NOT IN ('staff', 'b2b')) ORDER BY id`),
   taken: db.raw.prepare(`SELECT id, created_at, taken_at, taken_by_name FROM requests
-    WHERE taken_at >= ? AND taken_at < ? AND channel != 'test' AND merged_into IS NULL AND (sender IS NULL OR sender != 'staff')`),
-  waiting: db.raw.prepare(`SELECT COUNT(*) n FROM requests WHERE status = 'new' AND channel != 'test' AND archived_at IS NULL AND merged_into IS NULL AND (sender IS NULL OR sender != 'staff')`),
+    WHERE taken_at >= ? AND taken_at < ? AND channel != 'test' AND merged_into IS NULL AND (sender IS NULL OR sender NOT IN ('staff', 'b2b'))`),
+  waiting: db.raw.prepare(`SELECT COUNT(*) n FROM requests WHERE status = 'new' AND channel != 'test' AND archived_at IS NULL AND merged_into IS NULL AND (sender IS NULL OR sender NOT IN ('staff', 'b2b'))`),
   lost: db.raw.prepare(`SELECT rs.request_id, rs.lost_reason, rs.stage_by FROM request_stages rs JOIN requests r ON r.id = rs.request_id
-    WHERE rs.stage = 'lost' AND rs.stage_at >= ? AND rs.stage_at < ? AND r.channel != 'test' AND (r.sender IS NULL OR r.sender != 'staff')`),
+    WHERE rs.stage = 'lost' AND rs.stage_at >= ? AND rs.stage_at < ? AND r.channel != 'test' AND (r.sender IS NULL OR r.sender NOT IN ('staff', 'b2b'))`),
   dialogs: db.raw.prepare(`SELECT m.chat_key, c.channel, c.address, c.phone, c.created_at, MIN(m.at) first_at, MAX(m.at) last_at, COUNT(*) n
     FROM bot_messages m JOIN bot_chats c ON c.chat_key = m.chat_key
     WHERE m.who = 'client' AND m.at >= ? AND m.at < ? GROUP BY m.chat_key ORDER BY last_at`),

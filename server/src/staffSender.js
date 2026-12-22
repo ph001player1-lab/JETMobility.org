@@ -4,12 +4,14 @@
  * ============================================================================
  * Сотрудник (курьер, механик, менеджер) иногда пишет на номер бота, как клиент.
  * Узнаём его, по порядку:
- *   1. отметка «👷 Это сотрудник» / «Это клиент» в заявке (таблица staff_contacts) — сильнее всего;
+ *   1. отметка «👷 Это сотрудник» / «🤝 Это агент» / «Это клиент» в заявке (таблица staff_contacts) — сильнее всего;
  *   2. номер WhatsApp или Telegram в «Доступах» (агент с кабинетом — «🤝 Агент»);
  *   3. номер писал в рабочую группу WhatsApp (там пишут только свои).
  * Сотруднику бот отвечает коротко и не продаёт; заявка остаётся в «Новых» с отметкой и
  * не попадает в клиентские цифры (отчёты, воронка, «Маркетинг», CRM, «Диалоги»).
- * Агент — обычный разговор с ботом, а заявка с отметкой «🤝 Агент» считается в продажах.
+ * Агенту бот тоже не продаёт: «Спасибо, передали менеджеру» и сразу заявка с меткой «🤝 Агент»
+ * (она считается в продажах). «🏢 B2B» — предложение о сотрудничестве: метка только у заявки,
+ * номер не запоминается; такая заявка не входит в клиентские цифры, как заявка сотрудника.
  * ============================================================================
  */
 
@@ -74,6 +76,7 @@ export function senderOf({ channel, phone = null, chatId = null, telegramId = nu
     const own = q.contact.get(channel, key);
     if (own?.kind === 'client') return null;
     if (own?.kind === 'staff') return { kind: 'staff', name: own.name || '', note: own.name || '', how: 'manual' };
+    if (own?.kind === 'agent') return { kind: 'agent', name: own.name || '', note: own.name || '', how: 'manual' };
   }
   const t = tail9(phone);
   const tg = String(telegramId ?? (channel === 'telegram' ? chatId : '') ?? '').replace(/^tg:/, '');
@@ -122,17 +125,30 @@ export function withSender(r) {
   return { ...r, sender: who.kind, sender_note: String(who.note || who.name || '').slice(0, 120) || null };
 }
 
+/** Метки заявки: кто пишет (не клиент) */
+export const SENDER_KINDS = ['staff', 'agent', 'b2b'];
+
 /**
- * Кнопка в заявке «👷 Это сотрудник» / «Это клиент»: номер запоминается, открытые заявки
- * этого номера получают ту же отметку. kind: 'staff' | 'client'
+ * Кнопка в заявке «👷 Это сотрудник» / «🤝 Это агент» / «Это клиент»: номер запоминается, открытые
+ * заявки этого номера получают ту же отметку. «🏢 B2B» — метка только этой заявки (номер не
+ * запоминаем: партнёр может потом написать и как клиент). kind: 'staff' | 'agent' | 'b2b' | 'client'
  */
 export function setRequestSender(r, kind, by) {
-  if (!['staff', 'client'].includes(kind)) throw new Error('bad_kind');
+  if (![...SENDER_KINDS, 'client'].includes(kind)) throw new Error('bad_kind');
+  if (kind === 'b2b') {
+    markRequestSender(r.id, { kind: 'b2b', note: null });
+    return { key: null, updated: 0 };
+  }
   const key = contactKey(r.channel, { phone: r.client_phone, chatId: r.client_chat_id });
+  // Заявка с сайта или из кабинета (номер не запомнить): «Это клиент» снимает метку только с неё
+  if (!key && kind === 'client') {
+    markRequestSender(r.id, null);
+    return { key: null, updated: 0 };
+  }
   if (!key) throw new Error('no_contact');
-  const name = kind === 'staff' ? String(r.client_name || '').slice(0, 80) : null;
+  const name = kind === 'client' ? null : String(r.client_name || '').slice(0, 80);
   q.setContact.run(r.channel, key, kind, name, by?.email || by?.name || null, nowIso());
-  const who = kind === 'staff' ? { kind: 'staff', note: name } : null;
+  const who = kind === 'client' ? null : { kind, note: name };
   let n = 0;
   for (const o of q.openOfContact.all(r.channel)) {
     if (contactKey(o.channel, { phone: o.client_phone, chatId: o.client_chat_id }) !== key) continue;

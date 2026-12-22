@@ -350,7 +350,7 @@ export async function motivationCalc({ from, to, scheme = null, since = null } =
   // 2. Заявка взята в нерабочее окно (и пришла не в рабочее время)
   if (rate('offHours')) {
     for (const r of requests) {
-      if (!inRange(r.taken_at) || r.sender === 'staff' || agentReq.has(r.id)) continue;
+      if (!inRange(r.taken_at) || r.sender === 'staff' || r.sender === 'b2b' || agentReq.has(r.id)) continue;
       const t = Date.parse(r.taken_at);
       if (!inWindows(t, sch.offHoursWindows) || isWorkTime(Date.parse(r.created_at), wh)) continue;
       const rent = rentOfRequest.get(r.id) || 0;
@@ -394,7 +394,7 @@ export async function motivationCalc({ from, to, scheme = null, since = null } =
   const canTake = (s) => can(s, 'requests.view') || can(s, 'requests.edit');
   if (sch.rules.untaken.on) {
     for (const r of requests) {
-      if (!inRange(r.created_at) || r.sender === 'staff' || r.sender === 'agent' || r.channel === 'agent') continue;
+      if (!inRange(r.created_at) || ['staff', 'agent', 'b2b'].includes(r.sender) || r.channel === 'agent') continue;
       const end = r.taken_at ? Date.parse(r.taken_at) : r.archived_at ? Date.parse(r.archived_at) : Math.min(now, range.toMs);
       const waited = workingMinutes(Date.parse(r.created_at), end);
       if (waited <= sch.rules.untaken.minutes) continue;
@@ -408,7 +408,7 @@ export async function motivationCalc({ from, to, scheme = null, since = null } =
   if (sch.rules.unanswered.on) {
     const direct = new Set(q.direct.all().map((d) => d.request_id));
     for (const r of requests) {
-      if (!r.taken_at || r.taken_at > a[1] || direct.has(r.id) || agentReq.has(r.id) || r.sender === 'staff') continue;
+      if (!r.taken_at || r.taken_at > a[1] || direct.has(r.id) || agentReq.has(r.id) || r.sender === 'staff' || r.sender === 'b2b') continue;
       const p = personOf(leaderOf(r, idx));
       if (!p) continue;
       const chat = chatForRequest(r);

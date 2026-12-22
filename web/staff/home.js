@@ -13,8 +13,8 @@
   'use strict';
 
   const MINE_KEY = 'jr_home_mine';
-  const CRM_TILES = ['new', 'work', 'booked', 'confirmed', 'rent', 'done', 'lost', 'all'];
-  const CRM_OPEN = ['new', 'work', 'booked', 'confirmed', 'rent'];
+  const CRM_TILES = ['new', 'work', 'b2b', 'booked', 'confirmed', 'rent', 'done', 'lost', 'all'];
+  const CRM_OPEN = ['new', 'work', 'b2b', 'booked', 'confirmed', 'rent'];
   const JOB_TILES = ['new', 'accepted', 'work', 'parts', 'done', 'all'];
   const JOB_OPEN = ['new', 'accepted', 'work', 'parts'];
   const JOB_ICON = { maintenance: '🛢', repair: '🔧', prep: '🧽', task: '🗂', parts: '🛒' };
