@@ -76,7 +76,7 @@ async function fixRequest47() {
   let estimate = null;
   let plates = null;
   try {
-    const fit = (await findAvailableModels('car', main.date_from, main.date_to)).find((o) => String(o.model).trim().toLowerCase() === MODEL.toLowerCase());
+    const fit = (await findAvailableModels('car', main.date_from, main.date_to, { staff: true })).find((o) => String(o.model).trim().toLowerCase() === MODEL.toLowerCase());
     estimate = fit?.price?.total || null;
     plates = fit?.freePlates?.join(', ') || null;
   } catch (err) {

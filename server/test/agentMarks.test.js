@@ -145,11 +145,12 @@ test('обход отчётов: имя — отметка, «Agent.» — во�
   assert.equal(marks.markOf([`group:${asked2}`]).state, 'none');
 });
 
-test('аренда по брони агента идёт его заявке, даже если клиент в аренде записан другим номером', async () => {
+// Чужой номер в аренде агенту не засчитывается (решение 22.12) — см. agentMarkClient.test.js
+test('аренда по брони агента идёт его заявке (тот же клиент)', async () => {
   const bookingId = store(BOOKING('7720', '6000'), { ts: '2026-12-20T05:00:00.000Z' });
   const info = marks.infoOfReport(db.raw.prepare('SELECT * FROM wa_messages WHERE id = ?').get(bookingId));
   const m = marks.setMark(info, mira, by, 'manual');
-  store('RENT\n\nToyota Yaris #7720\n\nDate: 2.1.27\nReturn: 5.1.27\nDay: 3\nContact: +66 81 444 6001\nPrice: 1.000 * 3 = 3.000 thb', { ts: '2027-01-02T05:00:00.000Z' });
+  store('RENT\n\nToyota Yaris #7720\n\nDate: 2.1.27\nReturn: 5.1.27\nDay: 3\nContact: +66 81 444 6000\nPrice: 1.000 * 3 = 3.000 thb', { ts: '2027-01-02T05:00:00.000Z' });
   const out = await crm.requestRentals(Date.parse('2027-01-06T05:00:00.000Z'));
   const entry = out.get(m.request_id);
   assert.ok(entry, 'заявка агента в списке');

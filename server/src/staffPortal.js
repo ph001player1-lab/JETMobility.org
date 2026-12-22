@@ -1107,7 +1107,7 @@ async function priceFit(staff, req, res, url) {
   const n = Number(url.searchParams.get('days'));
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !Number.isInteger(n) || n < 1 || n > 365) throw new HttpError(400, 'bad_dates');
   const to = addDaysIso(from, n);
-  const models = await budgetModels(from, to);
+  const models = await budgetModels(from, to, { staff: true });
   sendJson(res, 200, { from, to, days: n + 1, models });
 }
 

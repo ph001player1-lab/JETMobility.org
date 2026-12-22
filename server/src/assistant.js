@@ -214,7 +214,7 @@ export function toolsFor(staff, ctx, { readOnly = false } = {}) {
       inputSchema: { type: 'object', properties: { type: { type: 'string', enum: ['scooter', 'motorcycle', 'car'] }, from: { type: 'string' }, to: { type: 'string' } }, required: ['type', 'from', 'to'], additionalProperties: false },
       run: async ({ type, from, to }) => {
         if (!isoDay(from) || !isoDay(to) || to < from) return fail('bad_dates');
-        const list = await findAvailableModels(type, from, to);
+        const list = await findAvailableModels(type, from, to, { staff: true });
         return json({ from, to, models: list.slice(0, 30).map((m) => ({ model: m.model, freePlates: m.freePlates, total: m.price?.total || null, perDay: m.price?.perDay || m.price?.fromPerDay || null })) });
       }
     }));
@@ -230,7 +230,7 @@ export function toolsFor(staff, ctx, { readOnly = false } = {}) {
         const cat = (await botCatalog()).filter((m) => m.model.toLowerCase().includes(want));
         if (!cat.length) return fail('model_not_found');
         const m = cat[0];
-        const free = m.type ? (await findAvailableModels(m.type, from, to)).find((x) => x.model === m.model) : null;
+        const free = m.type ? (await findAvailableModels(m.type, from, to, { staff: true })).find((x) => x.model === m.model) : null;
         const { pricing } = await getFleet();
         const quote = m.plates.map((p) => quotePlate(pricing, p, from, to)).find(Boolean) || null;
         return json({ model: m.model, from, to, free: Boolean(free), freePlates: free?.freePlates || [], total: free?.price?.total || quote?.total || null, perDay: free?.price?.perDay || quote?.perDay || null, deposit: quote?.deposit || null, otherMatches: cat.slice(1, 4).map((x) => x.model) });

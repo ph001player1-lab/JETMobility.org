@@ -1024,7 +1024,7 @@ export async function requestOutcomes(now = Date.now()) {
  * clientName, clientPhone }] }. Сумма — без залога; аренда «закончилась», когда машину вернули или прошёл её последний день.
  */
 export async function requestRentals(now = Date.now()) {
-  const { clients, agentRentals = [] } = await buildIndex(now);
+  const { clients, agentRentals = [], maps } = await buildIndex(now);
   const today = bangkokIso(now);
   const out = new Map();
   const ownerOf = (requests, ts) => {
@@ -1062,20 +1062,32 @@ export async function requestRentals(now = Date.now()) {
       entry.bookings.push({ plates: b.plates, from: b.from || null, to: b.to || null });
     }
   }
-  return withAgentMarks(out, clients, today, agentRentals);
+  return withAgentMarks(out, clients, today, agentRentals, maps);
 }
 
+// Имя для сверки клиента брони и аренды: слова из букв, 3+ знака («Rayane D.» ≈ «rayane dupont»)
+const nameWords = (s) => String(s || '').toLowerCase().split(/[^\p{L}]+/u).filter((w) => w.length >= 3);
+const sameName = (a, b) => {
+  const x = nameWords(a);
+  const y = new Set(nameWords(b));
+  return x.length > 0 && y.size > 0 && x.some((w) => y.has(w));
+};
+
 /**
- * Бронь «от агента» (agentMarks.js): аренда по ней (та же машина, начало в днях брони) — заявке агента,
- * даже если клиент в отчёте о выдаче записан другим номером или в «Contact» номер самого агента
- * (agentRentals). У других заявок такие бронь и аренда не считаются
+ * Бронь «от агента» (agentMarks.js): аренда по ней (та же машина, начало в днях брони) — заявке агента.
+ * Чужую аренду той же машины отметка не забирает (решение 22.12): засчитывается, только если
+ *  — бронь из портала выдана (аренда сделана из неё), или
+ *  — в «Contact» выдачи номер самого агента (agentRentals), или
+ *  — клиент тот же: номер или имя совпадают; у отметки нет ни номера, ни имени — по-старому, по машине и датам.
+ * Отменённая бронь из портала не даёт ни брони, ни аренды. У других заявок такие бронь и аренда не считаются
  */
-function withAgentMarks(out, clients, today, agentRentals = []) {
+function withAgentMarks(out, clients, today, agentRentals = [], maps = null) {
   let marks = [];
   try {
-    marks = db.raw.prepare("SELECT ref, kind, request_id, plates, date_from, date_to FROM agent_marks WHERE state = 'set' AND request_id IS NOT NULL ORDER BY id").all();
+    marks = db.raw.prepare("SELECT ref, kind, request_id, plates, date_from, date_to, contact, client_name FROM agent_marks WHERE state = 'set' AND request_id IS NOT NULL ORDER BY id").all();
   } catch { return out; }   // таблицы ещё нет (старая база в тестах)
   if (!marks.length) return out;
+  const opOf = db.raw.prepare('SELECT status, state FROM op_drafts WHERE id = ?');
   const claimed = new Map();   // ключ аренды → заявка агента
   const claimedBookings = new Map();   // машина|дата брони → заявка агента
   const bookingKey = (plates, from) => `${plateKey(plates?.[0] || '')}|${from || ''}`;
@@ -1085,7 +1097,20 @@ function withAgentMarks(out, clients, today, agentRentals = []) {
   for (const m of marks) {
     if (!out.has(m.request_id)) out.set(m.request_id, { booked: false, bookings: [], rentals: [] });
     const entry = out.get(m.request_id);
+    const markOpId = /^op:\d+$/.test(m.ref || '') ? Number(m.ref.slice(3)) : null;
+    const op = markOpId ? opOf.get(markOpId) : null;
+    // Бронь из портала отменена (или так и не подтверждена) — по ней ничего не засчитываем
+    if (markOpId && (!op || op.status !== 'done' || op.state === 'cancelled')) continue;
     entry.booked = true;
+    // Клиент брони: по номеру из «Contact» — карточка в CRM, иначе — имя
+    const markKeys = m.contact ? contactKeys(m.contact) : null;
+    const markClient = markKeys && maps ? maps.finalId(maps.match(markKeys) || 0) || null : null;
+    const markKnown = Boolean(markClient || nameWords(m.client_name).length);
+    const sameClient = (rental) => {
+      if (op?.state === 'issued' || !rental.clientId || !markKnown) return true;
+      if (markClient && rental.clientId === markClient) return true;
+      return sameName(m.client_name, clients.get(rental.clientId)?.name);
+    };
     const plates = new Set(String(m.plates || '').split(',').filter(Boolean).map(plateKey));
     if (!plates.size || !m.date_from) { sure.add(m.request_id); continue; }
     let found = false;
@@ -1096,7 +1121,7 @@ function withAgentMarks(out, clients, today, agentRentals = []) {
       if (!entry.bookings.some((b) => b.from === m.date_from)) entry.bookings.push({ plates: list, from: m.date_from, to: m.date_to || null });
     }
     // Бронь агента из портала: по ней «Своя цена» (доля компании — в форме брони)
-    const opId = /^op:\d+$/.test(m.ref || '') ? Number(m.ref.slice(3)) : null;
+    const opId = markOpId;
     const lo = Date.parse(`${m.date_from}T00:00:00Z`) - 3 * DAY_MS;
     const hi = Date.parse(`${m.date_to || m.date_from}T00:00:00Z`) + DAY_MS;
     for (const rental of all) {
@@ -1104,6 +1129,7 @@ function withAgentMarks(out, clients, today, agentRentals = []) {
       const from = rental.from || bangkokIso(Date.parse(rental.startTs));
       const at = Date.parse(`${from}T00:00:00Z`);
       if (!(at >= lo && at < hi)) continue;
+      if (!sameClient(rental)) continue;
       const key = `${rental.plates[0] || rental.model || 'unit'}|${from}`;
       found = true;
       claimed.set(key, m.request_id);

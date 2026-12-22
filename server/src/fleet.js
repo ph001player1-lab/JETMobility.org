@@ -13,7 +13,7 @@ import { getRows, getValues, sheetsEnabled as googleEnabled } from './google/she
 import { fleetMoved, importFromSheet, markMovedWithoutSheet, vehicleUnits, catalogMap, setRepair } from './fleetStore.js';
 import { parsePrice, buildPricing, priceSheetNames, SEASONS_SHEET, quotePlate } from './pricing.js';
 import { priceActive, importFromSheets, buildPortalPricing, priceFromByModel } from './price.js';
-import { listActiveRequests } from './db.js';
+import { listActiveRequests, getSetting } from './db.js';
 import { portalSnapshot, freeOnDates } from './vehicleStatus.js';
 import { isSold, rememberSoldModels } from './sold.js';
 
@@ -237,6 +237,31 @@ async function holdList() {
 }
 
 /** Заявки изменились (новая, бронь, отказ) — пересчитать, кто держит машины */
+/**
+ * Карточки, которых нет в Автопрокате (в «Обзоре» — «Нет в Автопрокате»): клиентам (бот, сайт) их не предлагаем,
+ * пока карточку не внесут в Автопрокат или Аналитику не ответят, что машина у нас (решение 22.12: 7920 ушла
+ * от нас, а бот предлагал её как свободную). Менеджеры видят такие машины как раньше (staff: true).
+ * Сверка с Автопрокатом выключена или снимка нет — правило не действует. Отметки Аналитика «ждём Автопрокат»
+ * и «та же машина» (analystFleet.js) снимают запрет: машина подтверждена.
+ */
+export async function clientHiddenPlates(units = loadedUnits()) {
+  const { getWsSnapshot } = await import('./ws/sync.js');
+  const ws = getWsSnapshot();
+  if (!ws?.cars?.length) return new Set();
+  const inWs = new Set(ws.cars.map((c) => plateKey(c.plate)));
+  let marks = {};
+  try { marks = JSON.parse(getSetting('analyst.fleet_marks') || '{}') || {}; } catch { marks = {}; }
+  const hidden = new Set(units.map((u) => plateKey(u.plate))
+    .filter((k) => k && !inWs.has(k) && !['keep', 'same'].includes(marks[`p:${k}`]?.kind)));
+  // Снимок Автопроката неполный (сбой загрузки) — не прячем полпарка
+  return hidden.size > Math.max(3, units.length * 0.2) ? new Set() : hidden;
+}
+
+async function clientUnits(units) {
+  const hidden = await clientHiddenPlates(units);
+  return hidden.size ? units.filter((u) => !hidden.has(plateKey(u.plate))) : units;
+}
+
 export function resetHolds() {
   holdCache = null;
 }
@@ -291,10 +316,10 @@ function freeByPortal(units, vehicleType, from, to) {
  * withHeld — вернуть и модели, все свободные единицы которых держат чужие заявки:
  * { units: 0, held, heldOnly: true, heldUntil } (бот говорит «⏳ под запросом другого клиента до …»).
  */
-export async function findAvailableModels(vehicleType, from, to, { except = null, withHeld = false } = {}) {
+export async function findAvailableModels(vehicleType, from, to, { except = null, withHeld = false, staff = false } = {}) {
   const { catalog, pricing } = await loadFleet();
-  // Тот же список, что у снимка статусов (снимок не пересчитывается на каждый запрос)
-  const units = loadedUnits();
+  // Тот же список, что у снимка статусов (снимок не пересчитывается на каждый запрос); клиентам — без карточек «нет в Автопрокате»
+  const units = staff ? loadedUnits() : await clientUnits(loadedUnits());
   // Все дни по календарю: с 28 по 30 — 3 суток
   const days = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
 
@@ -342,7 +367,7 @@ export async function findAvailableModels(vehicleType, from, to, { except = null
  */
 export async function busyModels(vehicleType, from, to, freeNames = []) {
   await loadFleet();
-  const units = loadedUnits();
+  const units = await clientUnits(loadedUnits());
   const skip = new Set(freeNames);
   const snapshot = portalSnapshot(units);
   const carByPlate = new Map(snapshot.cars.map((c) => [plateKey(c.plate), c]));
@@ -381,9 +406,10 @@ export async function busyModels(vehicleType, from, to, freeNames = []) {
  * с бюджетом. holdRequests — вычесть единицы, которые «держат» заявки бота (как на сайте).
  *   [{ model, type, total, perDay, deposit, free, count }]
  */
-export async function budgetModels(from, to, { type = null, holdRequests = false } = {}) {
+export async function budgetModels(from, to, { type = null, holdRequests = false, staff = false } = {}) {
   const { pricing } = await loadFleet();
-  const units = loadedUnits().filter((u) => u.model && u.plate && (!type || u.type === type));
+  const all = staff ? loadedUnits() : await clientUnits(loadedUnits());
+  const units = all.filter((u) => u.model && u.plate && (!type || u.type === type));
   const snapshot = portalSnapshot(units);
   const carByPlate = new Map(snapshot.cars.map((c) => [plateKey(c.plate), c]));
   const held = holdRequests ? await heldByModel(from, to) : new Map();
@@ -417,7 +443,7 @@ export async function budgetModels(from, to, { type = null, holdRequests = false
  */
 export async function wantedModelOffer(model, from, to, vehicleType = null, { except = null } = {}) {
   const { catalog } = await loadFleet();
-  const units = loadedUnits();
+  const units = await clientUnits(loadedUnits());
   let want = String(model || '').trim().toLowerCase();
   const ofType = (u) => u.model && (!vehicleType || u.type === vehicleType);
   // Имя не точное («S07» вместо «Deepal S07») — модель, в названии которой есть эти слова, как в календаре модели
@@ -477,7 +503,7 @@ export async function wantedModelOffer(model, from, to, vehicleType = null, { ex
  */
 export async function modelFreeRanges(model, from, days = 60, { except = null } = {}) {
   const { catalog } = await loadFleet();
-  const units = loadedUnits();
+  const units = await clientUnits(loadedUnits());
   const want = String(model || '').trim().toLowerCase();
   // Точное имя из каталога; иначе — модель, в названии которой есть эти слова («Harley-Davidson Sportster S»)
   let name = units.find((u) => u.model && u.model.toLowerCase() === want)?.model;

@@ -23,7 +23,7 @@ import { HttpError, sendJson, readJson, readBody, clientIp, rateLimiter } from '
 import { config } from './config.js';
 import { recordHit } from './siteStats.js';
 import { bangkokDay } from './util.js';
-import { findAvailableModels, busyModels, budgetModels, getFleet, sheetsEnabled, portalSnapshotNow, wantedModelOffer, plateKey } from './fleet.js';
+import { findAvailableModels, busyModels, budgetModels, getFleet, sheetsEnabled, portalSnapshotNow, wantedModelOffer, plateKey, clientHiddenPlates } from './fleet.js';
 import { quoteDetail, seasonFor } from './pricing.js';
 import { seasonLook } from './site/data.js';
 import { soldList } from './sold.js';
@@ -87,8 +87,10 @@ async function buildCatalog() {
   // Модели, все машины которых проданы: страница остаётся с надписью «нет в наличии»
   const soldModels = new Set([...soldUnits.map((u) => u.model), ...soldList().map((r) => r.model)].filter((m) => m && !unitCount.get(m)));
   const freeNow = new Map();
+  // Карточки «нет в Автопрокате» сайт свободными не считает (fleet.js clientHiddenPlates)
+  const hidden = await clientHiddenPlates(units);
   for (const car of snapshot?.cars || []) {
-    if (car.model && car.status === 'free') freeNow.set(car.model, (freeNow.get(car.model) || 0) + 1);
+    if (car.model && car.status === 'free' && !hidden.has(plateKey(car.plate))) freeNow.set(car.model, (freeNow.get(car.model) || 0) + 1);
   }
 
   const models = [];
