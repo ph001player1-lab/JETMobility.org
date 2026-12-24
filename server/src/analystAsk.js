@@ -48,6 +48,10 @@ export async function groupOptions(h) {
       { key: 'none', label: 'none of these requests' }];
   } else if (h.kind === 'twin') {
     opts = [{ key: 'same', label: 'the same money — count it once' }, { key: 'apart', label: 'different money — count both' }];
+  } else if (h.kind === 'obs' && !d.dateTypo) {
+    // Отчёт прочитан по-другому: только то, чем варианты отличаются (решение 24.12)
+    const { obsOptions } = await import('./groupReader.js');
+    opts = obsOptions(d);
   } else {
     const { optionsOf } = await import('./analystReason.js');
     opts = optionsOf(h);
@@ -89,7 +93,7 @@ function yesNoKeys(h, opts) {
   const keys = opts.map((o) => o.key);
   const pair = (yes, no) => (keys.includes(yes) && keys.includes(no) && keys.length === 2 ? { yes, no } : null);
   if (h.kind === 'twin') return pair('same', 'apart');
-  if (h.kind === 'obs' && h.data?.dateTypo) return pair('fix', 'keep');
+  if (h.kind === 'obs' && h.data?.dateTypo) return pair('fix', 'keep');   // «Is it 03.01 (wrong month)?» — на «Which is right?» «да» ничего не значит
   return pair('yes', 'no');
 }
 

@@ -57,6 +57,7 @@ import { todayIso } from './dates.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { regbookAskList, regbookOpen, readReplyBooks } from './analystPhotos.js';
+import { obsQuestion, stillReading } from './groupReader.js';
 import { needOf, needThai, needSent, followNeeds, needReply } from './moneyNeeds.js';
 import { groupOptions, readAnswer, applyAnswer, tagOf, accountantTag, moneyOf, accQuestionThai, accOptionsThai, ACC_KINDS, APPLY_PCT } from './analystAsk.js';
 
@@ -121,6 +122,8 @@ const q = {
   openForMsg: db.raw.prepare("SELECT * FROM analyst_questions WHERE (key = ? OR key = ?) AND state IN ('queued', 'asked', 'unclear')"),
   openHyps: db.raw.prepare("SELECT * FROM analyst_hypotheses WHERE state = 'open' ORDER BY id"),
   hypRow: db.raw.prepare('SELECT * FROM analyst_hypotheses WHERE id = ?'),
+  hypGone: db.raw.prepare("UPDATE analyst_hypotheses SET state = 'gone', decided_at = ? WHERE id = ? AND state = 'open'"),
+  obsAsked: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_hypotheses WHERE kind = 'obs' AND target = ?"),
   setHypData: db.raw.prepare('UPDATE analyst_hypotheses SET data = ? WHERE id = ?'),
   // Отчёт бухгалтера за этот день (или позже) уже есть
   accDay: db.raw.prepare('SELECT 1 FROM fin_daily WHERE day >= ? LIMIT 1'),
@@ -511,7 +514,7 @@ async function send(row, text, quoted, data, now, { group = null, mentions = [],
     const id = await wabotSend(to, text, quoted, mentions.length ? { mentions } : {});
     q.asked.run(text, new Date(now).toISOString(), id ? String(id) : null, JSON.stringify(data), row.id);
     // Перерыв считается только от вопросов о прошлых сделках: уточнение свежего отчёта — не «отвлечение»
-    if (!row.fresh) db.setSetting(pauseKey, new Date(now).toISOString());
+    if (!row.fresh && !data.now) db.setSetting(pauseKey, new Date(now).toISOString());
     return true;
   } catch (err) {
     console.error(`Analyst question ${row.key}: sending failed:`, err.code || err.message);
@@ -547,6 +550,8 @@ function freshCandidates(now) {
   const from = new Date(now - FRESH_MS).toISOString();
   for (const r of q.reports.all(from)) {
     if (String(r.text || '').includes('[portal ') || Date.parse(r.ts) > now) continue;
+    // ИИ ещё читает отчёт (groupReader.js) — вопрос «чего не хватает» подождёт: вдруг прочитает сам
+    if (stillReading(r, now)) continue;
     const data = parse(r.data, {});
     const missing = missingOf(r.kind, data, r.text);
     if (!missing.length) continue;
@@ -554,6 +559,12 @@ function freshCandidates(now) {
     q.add.run(nowIso(), `fresh:${r.id}`, `group:${r.id}`, r.id, plate, 1, freshText({ id: 0 }, missing, 'first'),
       JSON.stringify({ kind: r.kind, missing, tries: 0, asks: [], answers: [], author: r.author, authorName: r.author_name }));
   }
+}
+
+/** Про то, чего не хватает в этом отчёте, бот уже спросил или вот-вот спросит сам (freshCandidates) */
+export function asksMissing(msg, now = Date.now()) {
+  if (!msg || !missingOf(msg.kind, parse(msg.data, {}), msg.text).length) return false;
+  return now - Date.parse(msg.ts) < FRESH_MS || Boolean(q.byKey.get(`fresh:${msg.id}`));
 }
 
 // «Номер уже есть», «it's in the report», «см. выше» — ответ отсылает к самому отчёту
@@ -671,10 +682,16 @@ const lackOf = (d) => (d.kind === 'msg' ? clip(d.question, 200) : (d.missing || 
 
 /** Ответ автора (или из портала) дописать в сообщение группы — Наблюдатель перечитает его, Аналитик проверит заново */
 function msgAnswer(row, d, text) {
-  const res = amendReport(row.msg_id, text);
+  d.result = addToReport(row.msg_id, text) ? 'amended' : 'noted';
+}
+
+/** Дописать ответ в отчёт и сразу дать ИИ прочитать его заново — вместе с ответом (groupReader.js) */
+function addToReport(msgId, text) {
+  const res = amendReport(msgId, text);
   if (res) { invalidateStatuses(); invalidateFleet(); }
-  d.result = res ? 'amended' : 'noted';
-  import('./analystObserver.js').then((m) => m.recheckMessage(row.msg_id)).catch(() => null);
+  import('./groupReader.js').then((m) => m.readSoon(msgId, { edited: true, wait: 1000 }) || import('./analystObserver.js').then((o) => o.recheckMessage(msgId)))
+    .catch((err) => console.error(`Analyst: re-reading ${msgId} failed:`, err.message));
+  return Boolean(res);
 }
 
 /**
@@ -1196,6 +1213,15 @@ async function hypAnswer(row, d, replies, now) {
     console.log(`Analyst question ${row.key}: answer → ${ans.key} (${ans.pct}%, ${ans.how}) → ${res}`);
     return;
   }
+  // Вопрос по отчёту, а ответ — свой («dates 5–9 Jan»): дописать в отчёт, ИИ прочитает его заново вместе с ответом
+  if (h.kind === 'obs' && h.data.messageId && text.length >= 3 && q.obsAsked.get(h.target).n < MAX_TRIES) {
+    q.hypGone.run(nowIso(), h.id);
+    addToReport(h.data.messageId, text);
+    d.result = 'reread';
+    save('answered');
+    console.log(`Analyst question ${row.key}: own words, the report is read again`);
+    return;
+  }
   if ((d.reasks || 0) < REASKS && opts.length >= 2) {
     d.reasks = (d.reasks || 0) + 1;
     const head = d.fin ? '🤔 ขอโทษค่ะ ไม่แน่ใจว่าหมายถึงข้อไหน ช่วยตอบเป็นตัวเลขค่ะ:' : '🤔 Sorry, I\'m not sure which one you mean. Please reply with the number:';
@@ -1387,6 +1413,29 @@ async function hypCandidates(now) {
     out.push({ key: `${deal}:1`, deal, data });
   }
   return out;
+}
+
+// Вопросы, которые отправляются прямо сейчас (askHypNow), — обход их не трогает
+const sendingNow = new Set();
+
+/**
+ * Сомнение в отчёте, который только что прислали: вопрос автору сразу — ответом на его сообщение, без очереди и
+ * перерыва, как уточнение свежего отчёта (решение 24.12). Не отправилось — обход попробует через 2 минуты
+ */
+export async function askHypNow(hypId, now = Date.now()) {
+  if (!analystOn() || !analystTasks().questions || !(await groupOf())) return false;
+  const r = q.hypRow.get(Number(hypId) || 0);
+  const deal = `hyp:${Number(hypId) || 0}`;
+  if (!r || r.state !== 'open' || q.hypCount.get(deal).n) return false;
+  const data = { ...await hypData({ ...r, data: parse(r.data, {}) }, { prio: -1 }), now: true };
+  if (data.opts.length < 2) return false;
+  const key = `${deal}:1`;
+  sendingNow.add(key);
+  try {
+    q.add.run(nowIso(), key, deal, data.msg, data.plate, 0, oldText({ id: 0 }, data), JSON.stringify(data));
+    if (isDry()) return true;
+    return await askOld(q.byKey.get(key), data, now);
+  } finally { sendingNow.delete(key); }
 }
 
 /** Предупреждения «Обзора», к которым относится догадка (пусто — уже ушли) */
@@ -1625,7 +1674,8 @@ export async function scanQuestions(now = Date.now()) {
     //    и без перерыва: чем раньше, тем лучше (решение владельца 13.12)
     let asked = 0;
     for (const row of q.inState.all('queued')) {
-      if (row.fresh && await askFresh(row, parse(row.data, {}), now)) asked += 1;
+      const d = parse(row.data, {});
+      if (row.fresh ? await askFresh(row, d, now) : d.now && !sendingNow.has(row.key) && await askOld(row, d, now)) asked += 1;
     }
     // Бухгалтер ответил, а денег в портале ещё нет: внесли — закрыть, нет — попросить или напомнить (moneyNeeds.js)
     asked += await followMoney(now).catch((err) => { console.error('Analyst: money needs failed:', err.message); return 0; });
@@ -1647,7 +1697,7 @@ export async function scanQuestions(now = Date.now()) {
         continue;
       }
       const list = q.inState.all('queued').filter((row) => !row.fresh).map((row) => ({ row, d: parse(row.data, {}) }))
-        .filter((x) => Boolean(x.d.fin) === fin && !(taxFull && x.d.kind === 'tax') && !(regFull && x.d.kind === 'regbook'));
+        .filter((x) => Boolean(x.d.fin) === fin && !x.d.now && !(taxFull && x.d.kind === 'tax') && !(regFull && x.d.kind === 'regbook'));
       if (!list.length) continue;
       // Очередь: сначала то, что убирает предупреждения «Обзора», потом где больше денег, потом самое старое
       // (вопросы не по догадкам — сами из предупреждений)
@@ -1697,6 +1747,9 @@ export function hypQuestionText(h) {
   if (h.kind === 'status' && d.mode === 'book_overlap' && d.type === 'rent') {
     return `${carEn(d)}: booking ${dm(d.b?.from)}–${dm(d.b?.to)} overlaps the current rental ${dm(d.a?.from)}–${dm(d.a?.to)}. Did the same client take it earlier (booking done), or is it another client who needs a different vehicle?`;
   }
+  if (h.kind === 'status' && d.mode === 'book_overlap' && d.case === 'swap') {
+    return `${carEn(d)} has bookings of two clients: ${dm(d.a?.from)}–${dm(d.a?.to)} and ${dm(d.b?.from)}–${dm(d.b?.to)}. Was the booking ${dm(d.b?.from)}–${dm(d.b?.to)} moved to #${d.swap?.plate || '?'}?`;
+  }
   if (h.kind === 'status' && d.mode === 'book_overlap') {
     return `${carEn(d)}: two bookings overlap — ${dm(d.a?.from)}–${dm(d.a?.to)} and ${dm(d.b?.from)}–${dm(d.b?.to)}. Is one of them a duplicate (which dates are right), or are these two clients?`;
   }
@@ -1720,6 +1773,7 @@ export function hypQuestionText(h) {
     const span = (x) => `${x.from ? dm(x.from) : '…'}–${dm(x.to)}`;
     return `${carEn(d)}: the report of ${dm(todayIso(new Date(d.ts)))} says ${span(t.was)}. Is it ${span(t.now)} (wrong month)?`;
   }
+  if (h.kind === 'obs') return obsQuestion(d);
   if (h.kind === 'pay') {
     const p = d.pay || {};
     const list = (d.rentals || []).slice(0, 3).map((r) => `${carEn(r)} ${dm(r.fromDay)}–${dm(r.toDay)}`).join('; ');

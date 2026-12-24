@@ -327,7 +327,7 @@ export function statusRuleProposals(snap, now, out, hyps, handled, extra = {}) {
           rentFrom: nd.from, wsUntil: nd.wsUntil, src: nd.src, ref: nd.ref, best: 'rent_ws' } });
     }
     // Даты будущих броней (портал, Автопрокат, группа) и пересечения броней в портале
-    bookingRuleProposals({ ...car, bookingChecks: wsOn ? car.bookingChecks : [] }, now, out, hyps, snap?.cars || [], extra.repeats || []);
+    bookingRuleProposals({ ...car, bookingChecks: wsOn ? car.bookingChecks : [] }, now, out, hyps, snap?.cars || [], extra.repeats || [], wsOn);
     if (!wsOn) continue;
     for (const b of car.wsOnly || []) {
       const since = wsChangedMs(car.plate);

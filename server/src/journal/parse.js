@@ -13,6 +13,7 @@
  * операцию — kind 'note' (обычная переписка), её не показываем как операцию.
  * ============================================================================
  */
+import { plainText } from '../util.js';
 
 /** Виды операций в порядке проверки первой строки */
 const KINDS = [
@@ -66,12 +67,11 @@ const MONEY_LABELS = [
   ['child_seat', /^child seat\b/]
 ];
 
-const clean = (text) => String(text || '')
+const clean = (text) => plainText(text)
   .replace(/<(image|video|audio|sticker|document|gif) omitted>|<attached:[^>]*>|<album message>|<unknown message>|<this message was edited>/gi, '')
   // Пометки выгрузки на других языках и с Android: «<Без медиафайлов>», «<Сообщение изменено>», «<Media omitted>»
   .replace(/<[^<>\n]{2,40}>/g, '')
   .replace(/^\s*\[forwarded\]\s*/i, '')
-  .replace(/[‎‏‪-‮]/g, '')
   .trim();
 
 /** '8,250' → 8250; '3.750' → 3750 (точка — разделитель тысяч); '303.5' → 303.5 */
@@ -106,23 +106,79 @@ export function parseDate(raw, ref = new Date()) {
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
+const isoMs = (iso) => Date.parse(`${iso}T00:00:00Z`);
+const withYear = (iso, year) => `${year}${iso.slice(iso.indexOf('-'))}`;
+
+/**
+ * Дата «с» или «по» в отчёте — с исправленной ошибкой в годе: люди пишут «3.01.217», а в декабре ставят
+ * январю старый год («10.02.26» в декабре 2026-го). Год не читается — ближайший к дню отчёта; дата почти
+ * на год раньше отчёта — следующий год; почти на год позже — прошлый (январь, а пишут про декабрь)
+ */
+export function reportDate(raw, ref = new Date()) {
+  const iso = parseDate(raw, ref);
+  if (!iso) return null;
+  const now = ref.getTime();
+  const y = ref.getUTCFullYear();
+  const at = (year) => isoMs(withYear(iso, year));
+  const year = Number(iso.slice(0, iso.indexOf('-')));
+  if (Math.abs(year - y) > 2) {
+    return withYear(iso, [y - 1, y, y + 1].sort((a, b) => Math.abs(at(a) - now) - Math.abs(at(b) - now))[0]);
+  }
+  const DAY = 86400000;
+  if (now - at(year) > 180 * DAY && Math.abs(at(year + 1) - now) < 200 * DAY && at(year + 1) > now - 7 * DAY) return withYear(iso, year + 1);
+  if (at(year) - now > 300 * DAY && Math.abs(at(year - 1) - now) < 60 * DAY) return withYear(iso, year - 1);
+  return iso;
+}
+
+/** «To: 20.20.26», 9 дней с 12.12 → 20.12: месяц не читается, но день совпал с «дата начала + дни» */
+function dateByDays(raw, from, days) {
+  const day = Number(String(raw || '').match(/^\D*(\d{1,2})[./]\d/)?.[1]) || 0;
+  if (!day || !from || !days || days > 400) return null;
+  const iso = new Date(isoMs(from) + (days - 1) * 86400000).toISOString().slice(0, 10);
+  return Number(iso.slice(8)) === day ? iso : null;
+}
+
 const plateOf = (line) => line.match(/#\s?(\d{2,5})\b/)?.[1] || null;
 
 /** «🏍️Royal Enfield Meteor350 #3652» → «Royal Enfield Meteor350» */
 const modelOf = (line) => line.replace(/#\s?\d{2,5}\b.*$/, '').replace(/^\s*\d+\.\s*/, '')
   .replace(/^(from|to|fron)\s*:/i, '').replace(/[\p{Extended_Pictographic}️]/gu, '').trim() || null;
 
+// Слова шаблона, в которых ошибаются: «Boking», «Depositv», «Recieved», «Extention», «Delivary»
+const TEMPLATE_WORDS = ['booking', 'rented', 'accepted', 'extension', 'changed', 'payment', 'deposit', 'delivery', 'received', 'returned', 'mileage', 'contact', 'location', 'amount'];
+// Похожие настоящие слова — не опечатка
+const REAL_WORDS = new Set(['booked', 'bookings', 'rental', 'rent', 'renter', 'accept', 'accepts', 'extend', 'extended', 'extensions', 'change', 'changes', 'changing', 'payments', 'deposits',
+  'deposited', 'deliver', 'delivered', 'receive', 'receives', 'receiver', 'return', 'returns', 'contacts', 'contract', 'contacted', 'locations', 'amounts', 'charged', 'looking', 'cooking', 'accepter']);
+
+/** Сколько букв отличается: замена, лишняя, пропущенная, две соседние местами (для коротких слов хватает) */
+function typos(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 0; j <= b.length; j += 1) d[0][j] = j;
+  for (let i = 1; i <= a.length; i += 1) for (let j = 1; j <= b.length; j += 1) {
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+  }
+  return d[a.length][b.length];
+}
+
+/** Слово шаблона с одной опечаткой → как надо; остальные слова — как есть */
+const fixWords = (s) => s.replace(/[a-z]{5,}/g, (w) => (REAL_WORDS.has(w) || TEMPLATE_WORDS.includes(w) ? w
+  : TEMPLATE_WORDS.find((t) => t[0] === w[0] && Math.abs(t.length - w.length) <= 1 && typos(w, t) <= 1) || w));
+
 const labelOf = (line) => {
   // «https://…» — ссылка, а не подпись поля
   const m = line.match(/^\s*([^:;]{1,40}?)\s*[:;](?!\/\/)\s*(.*)$/);
-  return m ? { label: m[1].trim().toLowerCase().replace(/\s*\(.*?\)\s*/g, ' ').trim(), value: m[2].trim() } : null;
+  return m ? { label: fixWords(m[1].trim().toLowerCase().replace(/\s*\(.*?\)\s*/g, ' ').trim()), value: m[2].trim() } : null;
 };
 
 /** Вид операции по первой строке; null — не операция */
 export function kindOf(text) {
   const body = clean(text);
   if (!body) return null;
-  const first = body.split('\n')[0].replace(/[\p{Extended_Pictographic}️]/gu, '').trim().toLowerCase();
+  const rows = body.split('\n').filter((l) => l.trim());
+  const said = body.split('\n')[0].replace(/[\p{Extended_Pictographic}️]/gu, '').trim().toLowerCase();
+  // Первое слово с опечаткой («Boking») или другим словом («Reservation») — в отчёте из нескольких строк
+  const first = rows.length < 3 ? said : said.replace(/^[a-z]+/, (w) => (/^(reservation|reserved|reserve)$/.test(w) ? 'booking' : fixWords(w)));
   // «Changed the bikes & Extension» — замена (продление учтём по датам)
   for (const [kind, re] of KINDS) if (re.test(first)) return kind;
   const short = body.replace(/[\p{Extended_Pictographic}️.!]/gu, '').trim().toLowerCase();
@@ -301,6 +357,8 @@ export function parseMessage(text, ref = new Date()) {
   let lastLabel = null;
   // Блок второй машины в одном отчёте: её даты, дни, цена в сутки (см. «Машины» ниже)
   let block = null;
+  // «To» есть, а дата не читается («20.20.26»): после разбора — по дате начала и числу дней
+  const unread = [];
   // Второй заказ в одном отчёте: деньги, написанные после его машины, — его (money[].plate)
   let order = null;
 
@@ -410,8 +468,13 @@ export function parseMessage(text, ref = new Date()) {
     if (label === 'fuel' && /%/.test(value)) { pushPercent(fields, value); lastLabel = 'fuel'; continue; }
     if (label === 'mileage') { pushMileage(fields, value); lastLabel = 'mileage'; continue; }
     // Даты — операции или машины своего блока; первая дата операции дальше уже не перезаписывается чужой
-    if (/^(from|fron|date|rental start(ed)?)$/.test(label)) { const t = block || fields; t.from = parseDate(value, ref) || t.from; continue; }
-    if (/^(to|return|rental end(s)?|rental ends)$/.test(label)) { const t = block || fields; t.to = parseDate(value, ref) || t.to; continue; }
+    if (/^(from|fron|date|rental start(ed)?)$/.test(label)) { const t = block || fields; t.from = reportDate(value, ref) || t.from; continue; }
+    if (/^(to|return|rental end(s)?|rental ends)$/.test(label)) {
+      const t = block || fields;
+      const d = reportDate(value, ref);
+      if (d) t.to = d; else if (/\d/.test(value)) unread.push([t, value]);
+      continue;
+    }
     if (label === 'day' || label === 'days') { const n = parseInt(value, 10); if (n) (block || fields).days = n; continue; }
     if (label === 'next payment' || label === 'next pay' || label === 'payment next month') { fields.nextPayment = parseDate(value, ref); continue; }
     if (/^(time|delivery time|pick up time)$/.test(label)) { fields.time = value; continue; }
@@ -441,6 +504,8 @@ export function parseMessage(text, ref = new Date()) {
     }
     fields.notes.push(line);
   }
+
+  for (const [t, value] of unread) if (!t.to) { const d = dateByDays(value, t.from, t.days); if (d) t.to = d; }
 
   // Слова «Contact» нет, но телефон стоит отдельной строкой — это контакт клиента
   if (!fields.contact) {

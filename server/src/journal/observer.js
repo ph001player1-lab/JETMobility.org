@@ -28,6 +28,7 @@ import { handleWabotInternal } from '../wabot.js';
 import { stopwatch } from '../metrics.js';
 import { handleFinInternal } from '../finbot.js';
 import { bangkokDay } from '../util.js';
+import { readSoon } from '../groupReader.js';
 
 const MAX_MESSAGE_BYTES = 256 * 1024;
 const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
@@ -127,16 +128,22 @@ async function handleInternal(req, res) {
   if (url.pathname === '/internal/wa/message') {
     const body = await readJson(req, MAX_MESSAGE_BYTES);
     if (body.op === 'revoke') return sendJson(res, 200, { ok: journal.revokeMessage(String(body.id)) });
-    if (body.op === 'edit') return sendJson(res, 200, { ok: journal.editMessage(String(body.id), String(body.text || '').slice(0, 20000)) });
+    if (body.op === 'edit') {
+      const ok = journal.editMessage(String(body.id), String(body.text || '').slice(0, 20000));
+      if (ok) readSoon(String(body.id), { edited: true });
+      return sendJson(res, 200, { ok });
+    }
     if (body.op === 'edit_unread') return sendJson(res, 200, { ok: journal.markEditUnread(String(body.id)) });
     if (!body.id || !body.ts) throw new HttpError(400, 'bad_message');
-    journal.storeMessage({
+    const stored = journal.storeMessage({
       id: String(body.id), source: 'live', ts: new Date(body.ts).toISOString(),
       author: String(body.author || 'unknown').slice(0, 40), authorName: body.authorName ? String(body.authorName).slice(0, 80) : null,
       text: String(body.text || '').slice(0, 20000), mediaCount: Number(body.mediaCount) || 0,
       quotedId: body.quotedId ? String(body.quotedId) : null, albumId: body.albumId ? String(body.albumId) : null
     });
     status.lastMessageAt = new Date().toISOString();
+    // Первым отчёт читает ИИ — сразу (решение владельца 24.12); запись кода выше — черновик на эти секунды
+    if (stored && stored.kind !== 'media' && !stored.repeatOf) readSoon(String(body.id));
     return sendJson(res, 200, { ok: true });
   }
 

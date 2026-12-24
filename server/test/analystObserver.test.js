@@ -1,6 +1,6 @@
 // 👁 Аналитик проверяет Наблюдателя (решение 13.12): 4 раза в день ИИ сверяет записи Наблюдателя с текстом сообщений
-// группы за 60 дней; уверен (90 % и больше) и сообщению не больше 2 дней — исправляет сам с «Отменить», иначе вопрос
-// владельцу; запись, исправленную человеком, не трогает; точность — в карточке Наблюдателя, у Кадровика и в недельном отчёте. Данные выдуманные, ИИ — подставной.
+// группы за 60 дней; уверен (90 % и больше) и всё сошлось — исправляет сам с «Отменить», иначе вопрос автору в группу
+// (решение 24.12: владельцу не идёт); запись, исправленную человеком, не трогает; точность — в карточке Наблюдателя, у Кадровика и в недельном отчёте. Данные выдуманные, ИИ — подставной.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tempDataDir } from './helpers.js';
@@ -32,7 +32,9 @@ const check = (id) => db.raw.prepare('SELECT * FROM analyst_obs_checks WHERE mes
 
 // Сообщения рабочей группы
 const okId = msg('Rented Honda Click #1234\nFrom: 12.12\nTo: 15.12');
-const sureId = msg('Rented Honda Scoopy #4444\nFrom: 13.12\nTo: 20.12');
+const day = (k) => new Date(now + 7 * HOUR + k * DAY).toISOString().slice(0, 10);
+const dot = (d) => `${d.slice(8)}.${d.slice(5, 7)}`;
+const sureId = msg(`Rented Honda Scoopy #4444\nFrom: ${dot(day(0))}\nTo: ${dot(day(7))}\nSorry, till ${dot(day(8))}`);
 const doubtId = msg('Accepted Yamaha NMAX #8800, all good');
 const unclearId = msg('Honda PCX #5555 ready, call me');
 const humanId = msg('Rented Vespa #6666\nFrom: 13.12\nTo: 14.12');
@@ -45,7 +47,7 @@ const fakeAi = async (rows) => rows.map((r, i) => {
   seen.push(r.id);
   const id = `M${i + 1}`;
   const base = { id, verdict: 'ok', kind: r.kind, plate: '', plateFrom: '', plateTo: '', from: '', to: '', confidence: 95, why: '' };
-  if (r.id === sureId) return { ...base, verdict: 'fix', kind: 'issue', plate: '4444', from: '2026-12-13', to: '2026-12-21', confidence: 96, why: 'В тексте до 20.12, а не 21.12' };
+  if (r.id === sureId) return { ...base, verdict: 'fix', kind: 'issue', plate: '4444', from: day(0), to: day(8), confidence: 96, why: 'Поправил сам: на день дольше' };
   if (r.id === doubtId) return { ...base, verdict: 'fix', kind: 'issue', plate: '8800', confidence: 60, why: 'Accepted — это возврат? Не уверен' };
   if (r.id === unclearId) return { ...base, verdict: 'unclear', confidence: 30 };
   return base;
@@ -77,15 +79,15 @@ test('проверка: уверен — исправляет сам, не ув�
   // Уверен: запись исправлена Аналитиком, в журнале — действие с «Почему так»
   const fixed = row(sureId);
   assert.equal(fixed.edited_by, 'ai:analyst');
-  assert.equal(JSON.parse(fixed.data).fields.to, '2026-12-21');
+  assert.equal(JSON.parse(fixed.data).fields.to, day(8));
   assert.equal(check(sureId).verdict, 'fixed');
   const act = db.raw.prepare("SELECT * FROM analyst_actions WHERE kind = 'obs'").get();
   assert.equal(act.rule, 'obs_fix');
-  assert.equal(JSON.parse(act.data).aiWhy, 'В тексте до 20.12, а не 21.12');
+  assert.equal(JSON.parse(act.data).aiWhy, 'Поправил сам: на день дольше');
 
-  // Не уверен: вопрос владельцу, запись не тронута
+  // Не уверен: вопрос автору, запись не тронута
   const h = db.raw.prepare("SELECT * FROM analyst_hypotheses WHERE kind = 'obs'").get();
-  assert.ok(h, 'вопрос в «Ждут вас»');
+  assert.ok(h, 'вопрос по записи');
   assert.equal(JSON.parse(h.data).messageId, doubtId);
   assert.equal(row(doubtId).edited_by, null);
   assert.equal(check(doubtId).verdict, 'asked');
@@ -120,10 +122,8 @@ test('вопрос: «Почему так», варианты и ответ «к
   assert.equal(r.pick, 'fix');
   assert.ok(r.against.length, 'против — запись Наблюдателя');
 
-  // ⚠ — с понятным заголовком
-  const tx = dashboardTranslator('ru');
-  const p = an.analystProblems(tx).find((x) => x.hyp === h.id);
-  assert.match(p.title, /Наблюдатель/);
+  // Владельцу такие вопросы не идут — их задают автору в группе (решение 24.12)
+  assert.ok(!an.analystProblems(dashboardTranslator('ru')).some((x) => x.hyp === h.id));
 
   await an.decideHypothesis(h.id, 'fix', admin);
   const fixed = row(doubtId);

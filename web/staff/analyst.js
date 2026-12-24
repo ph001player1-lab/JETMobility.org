@@ -23,7 +23,7 @@
   const CAL_SHIFT = 14;
   const Q_ICON = { queued: '🕒', asked: '❓', answered: '✅', unclear: '🤔', expired: '⌛', escalated: '📨' };
   // Вопрос о статусе — варианты словами: значок статуса и источники, которые за него
-  const ST_ICON = { free: '✅', service: '🔧', rent: '🔑', reserve: '📅', none: '🚫', r_none: '🚫', two: '📅📅', b_done: '✔️', b_keep: '📅', b_other: '🔀', b_none: '❌', b_noshow: '🚫', b_moved: '➡️', b_both: '📅📅', b_to: '➡️', b_combo: '🔀', b_pick: '✏️', b_cancel: '❌' };
+  const ST_ICON = { free: '✅', service: '🔧', rent: '🔑', reserve: '📅', none: '🚫', r_none: '🚫', two: '📅📅', b_done: '✔️', b_keep: '📅', b_other: '🔀', b_none: '❌', b_noshow: '🚫', b_moved: '➡️', b_swap: '🔀', b_both: '📅📅', b_to: '➡️', b_combo: '🔀', b_pick: '✏️', b_cancel: '❌' };
   // Вопросы о броне: даты разные (портал, Автопрокат, группа), бронь пересекается с арендой или другой бронью
   const BOOK_MODES = new Set(['booking_dates', 'book_overlap']);
   const SRC_ICON = { group: '💬', portal: '🟦', ws: '🟧', money: '💰' };
@@ -238,6 +238,7 @@
       if (o.status === 'b_both') return `${ic} ${t('an.st.bBoth', { to: o.elsewhere?.plate ? `#${o.elsewhere.plate}` : '—' })}`;
       // «Куда переносим?» (бронь впереди, на машине аренда другого клиента)
       if (o.status === 'b_to') return `${ic} ${t('an.st.bTo', { x: dates(bkDay(o.from), bkDay(o.to)), to: [o.model, `#${o.plate}`].filter(Boolean).join(' ') })}`;
+      if (o.status === 'b_swap') return `${ic} ${t('an.st.bSwap', { keep: dates(bkDay(o.keep?.from), bkDay(o.keep?.to)), x: dates(bkDay(o.from), bkDay(o.to)), to: [o.model, `#${o.plate}`].filter(Boolean).join(' ') })}`;
       if (o.status === 'b_combo') {
         const [s1, s2] = o.segs || [];
         return `${ic} ${t('an.st.bCombo', { a: `#${s1?.plate || '?'} ${dates(bkDay(s1?.from), bkDay(s1?.to))}`, b: `#${s2?.plate || '?'} ${dates(bkDay(s2?.from), bkDay(s2?.to))}` })}`;
@@ -287,6 +288,10 @@
         if (d.cancelled) return t('an.do.bookCancel', { car: car(d), x: dates(bkDay(d.portalFrom), bkDay(d.portalTo)) });
         return d.moved ? t('an.do.bookMove', { car: car(d), was: dates(bkDay(d.portalFrom), bkDay(d.portalTo)), x: dates(bkDay(d.moved.from), bkDay(d.moved.to)) })
           : t('an.do.bookPortal', { car: car(d), x: dates(bkDay(d.portalFrom), bkDay(d.portalTo)), ws: dates(bkDay(d.wsFrom), bkDay(d.wsTo || d.wsSeen)) });
+      }
+      // Две брони поменялись машинами: старая — на другую машину, как в Автопрокате
+      if (kind === 'status' && d.mode === 'book_overlap' && d.case === 'swap') {
+        return t('an.do.ovSwap', { car: car(d), keep: dates(bkDay(d.a?.from), bkDay(d.a?.to)), x: dates(bkDay(d.b?.from), bkDay(d.b?.to)), to: `#${d.moveTo?.to || d.swap?.plate || '—'}` });
       }
       // Аренда ↔ бронь: что сделал с бронью (аренду не трогает)
       if (kind === 'status' && d.mode === 'book_overlap' && d.type === 'rent') {
@@ -670,7 +675,8 @@
       const ok = (kind) => st.fam === 'all' || (st.fam === 'money') === MONEY_HYP.has(kind);
       const qs = (d.questions?.list || []).filter((x) => WORK_Q.has(x.state));
       return {
-        wait: d.hypotheses.filter((h) => ok(h.kind)).map((x) => ({ type: 'hyp', x })),
+        // Вопросы по отчётам группы Аналитик задаёт их авторам — они в «Выясняет», а не здесь
+        wait: d.hypotheses.filter((h) => ok(h.kind) && !h.toGroup).map((x) => ({ type: 'hyp', x })),
         work: [...d.plan.filter((a) => ok(a.kind)).map((x) => ({ type: 'act', x })), ...(st.fam === 'money' ? [] : qs.map((x) => ({ type: 'q', x })))],
         self: d.journal.filter((a) => ok(a.kind)).map((x) => ({ type: 'act', x })),
         done: d.decided.filter((h) => ok(h.kind)).map((x) => ({ type: 'dec', x }))
@@ -709,7 +715,7 @@
 
     /** «Все / Статусы и данные / Финансы»: цифра — сколько ждут вашего ответа */
     function renderFam() {
-      const hs = st.data.hypotheses;
+      const hs = st.data.hypotheses.filter((h) => !h.toGroup);
       const money = hs.filter((h) => MONEY_HYP.has(h.kind)).length;
       const chips = [['all', t('an.b.all'), hs.length], ['data', `🚗 ${t('an.ht.data')}`, hs.length - money], ['money', `💰 ${t('an.ht.money')}`, money]];
       return `<div class="chips an-fam" role="group" aria-label="${esc(t('an.b.fam'))}">
@@ -1069,6 +1075,7 @@
             : sv.mode === 'book_overlap' && x.type === 'rent' && x.case === 'noshow'
               ? t('an.q.bookNoShow', { car: car(x), at: bkDay(x.a?.from) ? day(bkDay(x.a.from)) : '', to: bkDay(x.a?.to) ? day(bkDay(x.a.to)) : '…', x: dates(bkDay(x.b?.from), bkDay(x.b?.to)) })
               : sv.mode === 'book_overlap' && x.case === 'moved' && !x.a ? t('an.q.bookMovedRepeat', { car: car(x), x: dates(bkDay(x.b?.from), bkDay(x.b?.to)), to: x.elsewhere?.plate ? `#${x.elsewhere.plate}` : '—' })
+              : sv.mode === 'book_overlap' && x.case === 'swap' ? t('an.q.bookSwap', { car: car(x), x: dates(bkDay(x.b?.from), bkDay(x.b?.to)), to: `#${x.swap?.plate || '—'}` })
               : sv.mode === 'book_overlap' ? t(x.type === 'rent' ? 'an.q.bookOverRent' : 'an.q.bookOver', { car: car(x) })
               : t('an.q.statusNow', { car: car(x) });
         opts = sv.options.map((o) => [o.key, statusWords(o), sv.best === o.key]);
@@ -1216,6 +1223,7 @@
       if (o.act === 'no_booking') return t('an.chg.stNoBook');
       if (o.act === 'book_portal') return t('an.chg.bookPortal', { x: dates(bkDay(o.from), bkDay(o.to)) });
       if (['b_none', 'b_noshow', 'b_moved', 'b_cancel'].includes(o.status) && o.op) return t('an.chg.bookCancelOp');
+      if (o.act === 'book_swap') return t('an.chg.bookSwap', { x: dates(bkDay(o.from), bkDay(o.to)), to: `#${o.plate}` });
       if (o.act === 'book_plate') return t('an.chg.bookPlate', { x: dates(bkDay(o.from), bkDay(o.to)), to: `#${o.plate}` });
       if (o.act === 'book_combo') return t('an.chg.bookCombo', { a: `#${o.segs?.[0]?.plate || '?'}`, b: `#${o.segs?.[1]?.plate || '?'}` });
       if (o.status === 'b_pick') return t('an.chg.bookPick');

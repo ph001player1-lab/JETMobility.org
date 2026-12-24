@@ -10,6 +10,15 @@ export const BANGKOK_MS = 7 * 3600000;
 /** Только цифры: '+66 81-234' → '6681234' (пусто для null, undefined, 0) */
 export const digits = (value) => String(value || '').replace(/\D/g, '');
 
+/**
+ * Обычные знаки вместо «красивых» из WhatsApp и iPhone: неразрывный дефис и пробел, минус, невидимые метки.
+ * Из-за «+7 900 000‑00‑00» с неразрывными дефисами телефон обрезался до «+7900000»
+ */
+export const plainText = (text) => String(text || '')
+  .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, '')
+  .replace(/[\u2010\u2011\u2212\ufe63\uff0d]/g, '-')
+  .replace(/[\u00a0\u2007\u202f]/g, ' ');
+
 /** Текущее время ISO-строкой: '2026-12-05T10:00:00.000Z' */
 export const nowIso = () => new Date().toISOString();
 

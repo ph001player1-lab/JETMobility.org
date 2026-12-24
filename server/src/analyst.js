@@ -60,6 +60,7 @@ import { FLEET_RULES, fleetProposals, FLEET_ANSWERS, fleetStillValid, fleetDecid
 import { PLATE_RULES, plateProposals } from './analystPlates.js';
 import { DATE_RULES, dateTypoProposals } from './analystDateTypos.js';
 import { OBS_RULES, obsStillValid, obsApply, obsUndo, OBS_ANSWERS, obsDecide, obsVerdict, obsGone, observerTick, checkObserver } from './analystObserver.js';
+import { setReader, readMissed } from './groupReader.js';
 import { ACT_RULES, actStillValid, actApply, actUndo, ACT_ANSWERS, actDecide, actVerdict, actTick, cashExists, repairProposals, agentProposals } from './analystActs.js';
 
 export const BY = { email: 'ai:analyst', name: '🔎 Аналитик' };
@@ -147,7 +148,6 @@ const q = {
   addHyp: db.raw.prepare(`INSERT INTO analyst_hypotheses (at, key, rule, kind, target, data, confidence) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(key) DO NOTHING`),
   openHyps: db.raw.prepare("SELECT * FROM analyst_hypotheses WHERE state = 'open' ORDER BY id"),
-  openHypsN: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_hypotheses WHERE state = 'open'"),
   fixedSinceN: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_actions WHERE state = 'applied' AND applied_at > ?"),
   decidedHyps: db.raw.prepare("SELECT * FROM analyst_hypotheses WHERE state != 'open' ORDER BY decided_at DESC LIMIT ?"),
   hypsBetween: db.raw.prepare("SELECT id, decided_at, kind, state FROM analyst_hypotheses WHERE state IN ('yes', 'no') AND decided_by = ? AND decided_at > ? AND decided_at <= ? LIMIT ?"),
@@ -1013,13 +1013,15 @@ export async function leaveDryOnce() {
 
 export function startAnalyst() {
   if (timer) return;
+  setReader(proposeNow);
   let n = 0;
   const run = async () => {
     try {
       await leaveDryOnce();
       await scanAnalyst();
-      // 11:00, 14:00, 17:00, 20:00 — проверка записей Наблюдателя (задача «Статусы» роли Аналитика)
-      if (analystOn() && analystTasks().status) await observerTick(proposeNow);
+      // Отчёты группы ИИ читает сразу (groupReader.js); что не прочитал (был недоступен) — здесь, раз в 5 минут.
+      // 11:00, 14:00, 17:00, 20:00 — подстраховка: всё непроверенное за 60 дней (задача «Статусы» роли Аналитика)
+      if (analystOn() && analystTasks().status) { await readMissed(proposeNow); await observerTick(proposeNow); }
       if (analystOn() && analystTasks().fields) await photoTick();
       // Поломка у клиента: менеджер закрыл задачу — заявка механику
       if (analystOn()) await breakdownTick();
@@ -1039,6 +1041,7 @@ export function analystProblems(tx) {
   const out = [];
   const target = { tab: 'analyst' };
   for (const row of q.openHyps.all()) {
+    if (toGroup(row)) continue;
     const d = parse(row.data, {});
     const what = row.kind === 'link' ? [d.c?.model, d.c?.plate ? `#${d.c.plate}` : '', d.c?.name].filter(Boolean).join(' · ')
       : row.kind === 'merge' ? d.requests?.map((r) => `#${r.id}`).join(', ')
@@ -1054,6 +1057,9 @@ export function analystProblems(tx) {
   if (plan) out.push({ dept: 'it', group: 'analyst', code: 'analyst_plan', level: 'warning', target, title: tx.t('analystPlan.title', { n: plan }), detail: tx.t('analystPlan.detail') });
   return out;
 }
+
+/** Вопросы «как верно записать отчёт» Аналитик задаёт автору в группе — владельцу они не идут (решение 24.12) */
+const toGroup = (h) => h.kind === 'obs' && analystTasks().questions;
 
 /** Для журнала «Персонала» и «Игры»: что Аналитик сделал и о чём спросил за (from, to] */
 export function analystEvents(fromIso, toIso, limit = 500) {
@@ -1123,7 +1129,7 @@ export async function analystRoute(staff, req, res) {
     on: bot.on, dry: isDry(), threshold: threshold(), tasks: analystTasks(), model: bot.model || '',
     summary: {
       planned: q.planned.all().length,
-      hypotheses: q.openHyps.all().length,
+      hypotheses: q.openHyps.all().filter((h) => !toGroup(h)).length,
       applied24h: journal.filter((a) => a.appliedAt && a.appliedAt > today && a.state === 'applied').length,
       undone: journal.filter((a) => a.state === 'undone').length,
       // «🔎 Аналитик сегодня: закрыл N, новых M, ждут людей K» (решение 22.12)
@@ -1131,7 +1137,7 @@ export async function analystRoute(staff, req, res) {
     },
     plan: q.planned.all().map(view),
     journal: journal.filter((a) => a.state !== 'skipped').slice(0, 100),
-    hypotheses: q.openHyps.all().map(hypView).map(withStatus),
+    hypotheses: q.openHyps.all().map(hypView).map(withStatus).map((h) => (toGroup(h) ? { ...h, toGroup: true } : h)),
     decided: q.decidedHyps.all(30).map(hypView),
     rules: ruleStats(),
     missing: missingData(),
@@ -1145,7 +1151,7 @@ export async function analystRoute(staff, req, res) {
  * Нажатие ведёт во вкладку к этим карточкам (решение 13.12)
  */
 export function analystCounts(now = Date.now()) {
-  return { fixed24h: q.fixedSinceN.get(new Date(now - DAY_MS).toISOString()).n, waiting: q.openHypsN.get().n };
+  return { fixed24h: q.fixedSinceN.get(new Date(now - DAY_MS).toISOString()).n, waiting: q.openHyps.all().filter((h) => !toGroup(h)).length };
 }
 
 /** GET /api/staff/analyst/action?id= — одно действие: что сделал, почему и по какому вопросу (окно из «Обзора») */

@@ -25,7 +25,7 @@ import { glueOldRepeats, reparseBlocks, restoreContacts, setContactData, setReco
 import { parseMessage } from './journal/parse.js';
 import { digits } from './util.js';
 import fs from 'node:fs';
-import { invalidateStatuses, statusHistories, closeHiddenRent } from './vehicleStatus.js';
+import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix } from './vehicleStatus.js';
 import { checkoutTime } from './rentRules.js';
 import { getVehicle, listVehicles } from './fleetStore.js';
 import { changePlate } from './plateAlias.js';
@@ -959,9 +959,144 @@ export async function archiveMoneyRequests484() {
   console.log(`One-off: money requests archived — ${rows.map((r) => `T-${r.id}`).join(', ') || 'none'}`);
 }
 
+/* ------------------------------------------------------------ 24.12: бронь …2344, обмен 181 ↔ 5951, перечитать отчёты */
+
+/** Сбросить всё, что посчитано по прежним записям */
+async function resetAll() {
+  invalidateStatuses();
+  (await import('./deals.js')).invalidateDeals();
+  (await import('./fleet.js')).invalidateFleet();
+  (await import('./rentRecon.js')).invalidateRentRecon();
+  (await import('./finance.js')).resetPrepayRepeats();
+  (await import('./dashboard.js')).resetProblemsCache();
+}
+
+const REREAD_DAYS = 60;
+const goodDay = (v) => /^20\d{2}-\d{2}-\d{2}$/.test(String(v || ''));
+
+/**
+ * Разово (решение владельца 24.12, #488): перечитать отчёты группы за 60 дней новым разбором («3.01.217» — это 3 января
+ * 2027). Меняются только даты и контакт — и только там, где вид отчёта, машины и суммы прочитаны так же, как раньше:
+ * остальное пусть решает ИИ. Исправленное человеком не трогаем; у записи, которую дополнял Аналитик, — только дата,
+ * записанная с ошибкой. Возвращает [{ id, plate, from, to }]
+ */
+export function rereadReportDates(now = Date.now(), days = REREAD_DAYS) {
+  const rows = db.raw.prepare(`SELECT id, ts, text, kind, status, data, edited_by, edited_at FROM wa_messages
+    WHERE ts >= ? AND kind IN ('booking', 'issue', 'extension', 'return', 'changed') AND status != 'ignored' AND repeat_of IS NULL
+      AND instr(COALESCE(text, ''), '[portal ') = 0 AND (edited_by IS NULL OR edited_by = 'ai:analyst') ORDER BY ts`)
+    .all(new Date(now - days * 86400000).toISOString());
+  const same = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
+  const plain = (list) => (list || []).map((p) => `${p.plate}:${p.role}`);
+  const out = [];
+  for (const row of rows) {
+    const data = JSON.parse(row.data || '{}');
+    const f = { ...(data.fields || {}) };
+    const p = parseMessage([row.text, data.analystAdd].filter(Boolean).join('\n'), new Date(row.ts));
+    const n = p.fields || {};
+    if (p.kind !== row.kind || (f.blocks || []).length || (n.blocks || []).length) continue;
+    const trusted = !row.edited_by && same(plain(p.plates), plain(data.plates)) && same(n.money, f.money);
+    const change = {};
+    for (const k of ['from', 'to']) if (goodDay(n[k]) && n[k] !== f[k] && (trusted || (f[k] && !goodDay(f[k])))) change[k] = n[k];
+    if (trusted && n.contact && n.contact !== f.contact && String(n.contact).replace(/\D/g, '').length > String(f.contact || '').replace(/\D/g, '').length) change.contact = n.contact;
+    if (!Object.keys(change).length) continue;
+    const next = { ...f, ...change };
+    if (next.from && next.to && next.to < next.from) continue;
+    setRecord(row.id, { kind: row.kind, status: row.status, data: { ...data, fields: next }, editedBy: row.edited_by, editedAt: row.edited_at });
+    out.push({ id: row.id, plate: data.plates?.[0]?.plate || null, from: next.from || null, to: next.to || null });
+  }
+  return out;
+}
+
+/** Что исправляем разово 24.12: номера записей (без имён и телефонов клиентов) */
+export const SWAP_24 = {
+  fix: { ref: 'group:AC3A9EFF7ADD133D7FB172508F38898D', from: '2026-12-21', to: '2027-01-15' },
+  actions: [{ id: 131, key: 'status:6391:group:3A3D99ABA60A431EAF7B|Free:free' }, { id: 27, key: 'pay:gACE20A22CD7C6E03E78F43156E285A71' }],
+  hyps: [[219, 'bmoved:181:portal:65'], [224, 'bkdates:5951|portal:62|'], [226, 'bover:5951:group:ACA6795E721094863C56D66703F80FD2|portal:62'],
+    [229, 'bkdates:6391|group:3A3D99ABA60A431EAF7B|']],
+  question: { id: 344, key: 'msg:AC24491BE964AE47C1B0CBBA3A0F1765' },
+  budget: 20
+};
+
+/**
+ * Разово (решение владельца 24.12, #485 и #486):
+ *  — бронь на 5951, которую закрыла выдача другому клиенту: в карточке ей 18.12 записали даты той аренды (21.12–15.01) —
+ *    убрать, даты снова из отчёта (30.12–08.01); дальше Аналитик сам спросит в группе, какой байк дать клиенту;
+ *  — отчёты за 60 дней — перечитать (rereadReportDates): 6391 и 181 с датой «3.01.217»;
+ *  — ответы и вопросы Аналитика, построенные на этих ошибках, — снять: обмен 181 ↔ 5951 он внесёт сам (booking_swap);
+ *  — 14 196 ฿ за чужую бронь — отвязать от аренды 3961;
+ *  — лимит ИИ Аналитика 10 → 20 $: теперь он читает каждый отчёт сразу
+ */
+export async function fixSwap486(fix = SWAP_24) {
+  const FLAG = 'fix:swap-5951-181';
+  if (db.getSetting(FLAG)) return;
+  db.setSetting(FLAG, `started ${new Date().toISOString()}`);
+  const done = [];
+  const cur = db.raw.prepare('SELECT date_from, date_to, client_name, client_phone FROM status_fixes WHERE ref = ?').get(fix.fix.ref);
+  if (cur && cur.date_from === fix.fix.from && cur.date_to === fix.fix.to && !cur.client_name && !cur.client_phone) {
+    clearStatusFix(fix.fix.ref);
+    done.push('booking dates from the report');
+  }
+  const { undoAction } = await import('./analyst.js');
+  for (const a of fix.actions) {
+    const row = db.raw.prepare('SELECT id, key, state FROM analyst_actions WHERE id = ?').get(a.id);
+    if (row?.key !== a.key || row.state !== 'applied') continue;
+    try { await undoAction(a.id, FIXER); done.push(`action ${a.id} undone`); } catch (err) { done.push(`action ${a.id}: ${err.code || err.message}`); }
+  }
+  const at = new Date().toISOString();
+  const closeAsk = db.raw.prepare("UPDATE analyst_questions SET state = 'gone' WHERE deal = ? AND state = 'queued'");
+  for (const [id, key] of fix.hyps) {
+    const row = db.raw.prepare("SELECT id, key FROM analyst_hypotheses WHERE id = ? AND state = 'open'").get(id);
+    if (!row || !row.key.startsWith(key)) continue;
+    db.raw.prepare("UPDATE analyst_hypotheses SET state = 'gone', decided_at = ? WHERE id = ?").run(at, id);
+    closeAsk.run(`hyp:${id}`);
+    done.push(`question ${id} closed`);
+  }
+  // Сотрудник на этот вопрос уже ответил — «Plate number»: поправка была к номеру, она внесена
+  const asked = db.raw.prepare("UPDATE analyst_questions SET state = 'gone' WHERE id = ? AND key = ? AND state = 'asked'").run(fix.question.id, fix.question.key);
+  if (asked.changes) done.push(`group question ${fix.question.id} closed`);
+  const budget = Number(db.getSetting('ai.bot.analyst.budget_usd'));
+  if (budget > 0 && budget < fix.budget) {
+    db.setSetting('ai.bot.analyst.budget_usd', String(fix.budget));
+    done.push(`AI budget ${budget} → ${fix.budget} $`);
+  }
+  await resetAll();
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${done.join(', ') || 'nothing to fix'}`);
+  console.log(`One-off: bookings of 5951 and 181 — ${done.join(', ') || 'nothing to fix'}`);
+}
+
+/**
+ * Разово (решение владельца 24.12, #488): даты отчётов за 60 дней — по новому разбору, а сами отчёты ИИ прочитает ещё раз,
+ * теперь вместе с бронями машины и прошлыми сообщениями автора (по 100 за проверку, 4 раза в день). Прежние вопросы «как
+ * верно записать отчёт» снимаем: новое чтение либо исправит запись само, либо спросит автора в группе. Вопросы, которые
+ * уже отправлены, и записи, исправленные человеком или Аналитиком, не трогаем
+ */
+export async function rereadReports488(now = Date.now()) {
+  const FLAG = 'fix:reread-reports-488';
+  if (db.getSetting(FLAG)) return;
+  db.setSetting(FLAG, `started ${new Date().toISOString()}`);
+  const dates = rereadReportDates(now);
+  const at = new Date().toISOString();
+  const from = new Date(now - REREAD_DAYS * 86400000).toISOString();
+  const open = db.raw.prepare(`SELECT id, key FROM analyst_hypotheses WHERE state = 'open' AND rule = 'obs_fix'
+    AND NOT EXISTS (SELECT 1 FROM analyst_questions x WHERE x.deal = 'hyp:' || analyst_hypotheses.id AND x.state = 'asked')`).all();
+  for (const h of open) {
+    // Ключ освобождаем: иначе новое чтение того же отчёта сочли бы повтором
+    db.raw.prepare("UPDATE analyst_hypotheses SET state = 'gone', decided_at = ?, key = ? WHERE id = ?").run(at, `${h.key}:old${h.id}`, h.id);
+    db.raw.prepare("UPDATE analyst_questions SET state = 'gone' WHERE deal = ? AND state = 'queued'").run(`hyp:${h.id}`);
+  }
+  const reread = db.raw.prepare(`DELETE FROM analyst_obs_checks WHERE verdict != 'kept' AND message_id IN (SELECT m.id FROM wa_messages m
+    WHERE m.source = 'live' AND m.ts >= ? AND m.edited_by IS NULL AND m.repeat_of IS NULL AND m.status != 'ignored'
+      AND m.kind IN ('booking', 'issue', 'extension', 'return', 'changed', 'payment'))
+    AND message_id NOT IN (SELECT substr(target, 5) FROM analyst_hypotheses WHERE state = 'open' AND kind = 'obs' AND target LIKE 'msg:%')`).run(from).changes;
+  await resetAll();
+  const list = dates.map((x) => `#${x.plate || '?'} ${x.from || '?'}…${x.to || '?'}`).join(', ');
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: dates ${dates.length} (${list}), questions ${open.length}, to read ${reread}`);
+  console.log(`One-off: reports re-read — dates ${dates.length} (${list}), old questions closed ${open.length}, for the AI ${reread}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

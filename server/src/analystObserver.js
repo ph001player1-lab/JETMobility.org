@@ -4,24 +4,27 @@
  * ============================================================================
  * Наблюдатель — программа: читает рабочую группу WhatsApp и записывает каждое сообщение — вид операции,
  * госномер (при замене — «откуда / куда»), даты «с / по», суммы, пробег, топливо. Люди пишут как хотят —
- * программа может ошибиться или не понять. 4 раза в день (11:00, 14:00, 17:00, 20:00 по Пхукету) Аналитик
- * проходит по ВСЕМ сообщениям группы за 60 дней, которые ещё не проверял (сначала новые):
+ * программа может ошибиться или не понять. С 24.12 каждое новое сообщение ИИ читает сразу (groupReader.js:
+ * через 15 секунд, вместе с бронями машины и прошлыми сообщениями автора). 4 раза в день (11:00, 14:00, 17:00,
+ * 20:00 по Пхукету) — подстраховка: Аналитик проходит по ВСЕМ сообщениям за 60 дней, которые ещё не проверял:
  *  - без ИИ: сообщения портала [portal …] — не трогает; «ok / да / спасибо» — переписка; ответы на вопросы
  *    бота — их разбирает analystQuestions.js; всё это тоже считается проверенным;
  *  - распознанные: ИИ сверяет запись с текстом — вид, госномер, даты, суммы (залог, доставка, аренда),
- *    пробег и топливо. Ошибка, ИИ уверен не ниже порога (90 %) и сообщению не больше 2 дней — исправляет
- *    сам («Почему так», «Отменить»); иначе вопрос владельцу и админу в «Ждут вас»;
+ *    пробег и топливо. Ошибка, ИИ уверен не ниже порога (90 %) и новая запись сходится со здравым смыслом
+ *    (senseOf) — исправляет сам («Почему так», «Отменить»); в сообщении старше 2 дней — только даты и пробег.
+ *    Иначе — вопрос автору отчёта в группе с готовыми вариантами (решение 24.12: владельцу такие не идут);
  *  - непонятые (Наблюдатель «не понял» или счёл перепиской, а это работа): ИИ разбирает и вносит в портал
  *    (analystActs.js) — запись операции, ремонт до даты, конец ремонта, сервисная книжка, поломка у клиента
  *    (задача менеджеру, потом заявка механику), доставка (задача курьеру). Деньги — никогда сам: готовая
  *    операция в «Ждут вас → 💰 Финансы» с кнопкой «Внести». Старше 2 дней — только запись и сервисная книжка;
  *  - не хватает данных (нет госномера и т. п.) — вопрос автору ответом на его сообщение (analystQuestions.js,
  *    до 4 уточнений, потом задача админу).
- * Запись, которую исправил человек, не трогает. Вопросов по старым сообщениям в «Ждут вас» — не больше 10
- * сразу: остальное подождёт, пока владелец ответит. Каждое проверенное сообщение — в analyst_obs_checks:
+ * Запись, которую исправил человек, не трогает. Открытых вопросов по старым сообщениям — не больше 10
+ * сразу: остальное подождёт ответов. Каждое проверенное сообщение — в analyst_obs_checks:
  * из этого точность Наблюдателя (карточка Наблюдателя в «Персонале», Кадровик, недельный отчёт).
  * ============================================================================
  */
+import crypto from 'node:crypto';
 import * as db from './db.js';
 import { nowIso, DAY_MS } from './util.js';
 import { HttpError } from './http.js';
@@ -34,6 +37,7 @@ import { invalidateStatuses } from './vehicleStatus.js';
 import { fromMessage, cashExists } from './analystActs.js';
 import { canonKey } from './plateAlias.js';
 import { listVehicles, keyOf } from './fleetStore.js';
+import { contextOf, previousOf, senseOf, selfDoubt, maskPhones, textOf } from './groupReader.js';
 
 export const OBS_RULES = { obs_fix: 90 };
 /** Часы проверки по Пхукету */
@@ -46,6 +50,8 @@ const WINDOW_MS = WINDOW_DAYS * DAY_MS;
 const SELF_FIX_MS = 2 * DAY_MS;
 const BATCH = 20;
 const MAX_RUN = 100;
+/** Что исправляет сам в сообщении старше 2 дней */
+const OLD_SELF = new Set(['dFrom', 'dTo', 'km', 'fuel']);
 /** Открытых вопросов по старым сообщениям — не больше стольких сразу */
 const OLD_ASK_CAP = 10;
 const OK_AFTER_MS = 7 * DAY_MS;
@@ -60,16 +66,20 @@ const WORKS = ['oil', 'oil_filter', 'air_filter', 'brakes', 'tires', 'other'];
 const ACT_KINDS = new Set(['note', 'service']);
 const MONEY = [['deposit', ['deposit', 'deposit_received']], ['rent', ['rent', 'rent_delivery']], ['delivery', ['delivery']]];
 
+// Сообщения группы, которые Аналитик ещё не проверял (исправленные человеком — не трогаем)
+const UNCHECKED = `SELECT m.id, m.ts, m.author, m.author_name, m.text, m.kind, m.status, m.data, m.edited_by, m.quoted_id, m.wa_edit_at,
+      qm.text AS quoted_text FROM wa_messages m LEFT JOIN wa_messages qm ON qm.id = m.quoted_id
+    WHERE m.source = 'live' AND m.repeat_of IS NULL AND m.kind NOT IN ('media', 'question', 'shift_start', 'shift_end')
+      AND instr(COALESCE(m.text, ''), '[portal ') = 0
+      AND (m.edited_by IS NULL OR m.edited_by = 'ai:analyst') AND m.id NOT IN (SELECT message_id FROM analyst_obs_checks)`;
 let Q = null;
 const q = () => Q || (Q = {
   // Сообщения за 60 дней, которые ещё не проверяли (сначала новые): без сообщений портала, фото без подписи,
   // отметок смены, повторов и исправленного людьми. quoted_text — на что ответили (ответ на вопрос бота)
-  msgs: db.raw.prepare(`SELECT m.id, m.ts, m.author, m.author_name, m.text, m.kind, m.status, m.data, m.edited_by, m.quoted_id,
-      qm.text AS quoted_text FROM wa_messages m LEFT JOIN wa_messages qm ON qm.id = m.quoted_id
-    WHERE m.source = 'live' AND m.ts > ? AND m.ts <= ? AND m.repeat_of IS NULL AND m.kind NOT IN ('media', 'question', 'shift_start', 'shift_end')
-      AND instr(COALESCE(m.text, ''), '[portal ') = 0
-      AND (m.edited_by IS NULL OR m.edited_by = ?) AND m.id NOT IN (SELECT message_id FROM analyst_obs_checks) ORDER BY m.ts DESC LIMIT ?`),
-  msg: db.raw.prepare('SELECT id, ts, author, author_name, text, kind, status, data, edited_by, edited_at FROM wa_messages WHERE id = ?'),
+  msgs: db.raw.prepare(`${UNCHECKED} AND m.ts > ? AND m.ts <= ? ORDER BY m.ts DESC LIMIT ?`),
+  one: db.raw.prepare(`${UNCHECKED} AND m.id = ?`),
+  msg: db.raw.prepare('SELECT id, ts, author, author_name, text, kind, status, data, edited_by, edited_at, wa_edit_at, quoted_id FROM wa_messages WHERE id = ?'),
+  hypByKey: db.raw.prepare("SELECT id FROM analyst_hypotheses WHERE key = ? AND state = 'open'"),
   addCheck: db.raw.prepare('INSERT OR IGNORE INTO analyst_obs_checks (message_id, at, ts, verdict, rec_status, conf) VALUES (?, ?, ?, ?, ?, ?)'),
   setCheck: db.raw.prepare('UPDATE analyst_obs_checks SET verdict = ? WHERE message_id = ?'),
   dropCheck: db.raw.prepare('DELETE FROM analyst_obs_checks WHERE message_id = ?'),
@@ -82,11 +92,20 @@ const q = () => Q || (Q = {
 const parse = (s, fallback) => { try { return JSON.parse(s) ?? fallback; } catch { return fallback; } };
 const iso = (ms) => new Date(ms).toISOString();
 const clip = (s, n) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
-const maskPhones = (s) => String(s || '').replace(/\+?\d[\d\s-]{7,}\d/g, '[phone]');
 // Госномер из текста; сменённый номер (plateAlias.js) — нынешний номер той же машины
 const digits = (v) => { const d = (String(v || '').match(/\d{2,5}/) || [''])[0]; return d ? canonKey(d) : d; };
 const isoDay = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
 const num = (v) => { const n = Number(String(v ?? '').replace(/[\s,]/g, '')); return Number.isFinite(n) && n > 0 ? n : null; };
+
+/**
+ * Ключ исправления записи. Сообщение исправили в WhatsApp или автор ответил — это уже другой текст: ключ новый,
+ * иначе прочитанное заново не применилось бы («такое уже было»)
+ */
+export function keyOfMsg(row) {
+  const add = parse(row.data, {}).analystAdd || '';
+  if (!row.wa_edit_at && !add) return `obs:${row.id}`;
+  return `obs:${row.id}:${crypto.createHash('sha1').update(`${row.text}\n${add}`).digest('hex').slice(0, 8)}`;
+}
 
 /* ------------------------------------------------------------ Что проверять */
 
@@ -231,7 +250,7 @@ const SCHEMA = {
       items: {
         type: 'object', additionalProperties: false,
         required: ['id', 'verdict', 'kind', 'plate', 'plateFrom', 'plateTo', 'from', 'to', 'deposit', 'depositCur', 'rent', 'delivery', 'km', 'fuel',
-          'action', 'until', 'nextKm', 'works', 'amount', 'currency', 'dir', 'category', 'question', 'confidence', 'why'],
+          'action', 'until', 'nextKm', 'works', 'amount', 'currency', 'dir', 'category', 'corrects', 'question', 'confidence', 'why'],
         properties: {
           id: str('Message id as given (M1, M2…)'),
           verdict: { type: 'string', enum: ['ok', 'fix', 'unclear', 'chat'] },
@@ -255,6 +274,7 @@ const SCHEMA = {
           currency: str('For money or delivery: THB, USD, EUR, RUB or empty'),
           dir: { type: 'string', enum: ['in', 'out', ''], description: 'For money: in — company received, out — company paid' },
           category: str('For money: fuel, repair, wash, delivery, office, salary, other (out) or rent, extension, delivery, deposit, other (in)'),
+          corrects: str('Only when this message corrects an earlier message from its context: that message (P1, P2…), and all fields above describe the corrected earlier report. Else empty'),
           question: str('For ask: one short question in English to the author about what is missing; for breakdown: the problem in a few words'),
           confidence: { type: 'integer', description: 'How sure you are that your version is right, 0–100' },
           why: str('One short sentence in Russian for the owner: what is wrong in the record (or what to do) and why')
@@ -281,7 +301,19 @@ For each message compare its text with the Observer's record:
 - ok — the record is right; fix — the record is wrong (give the right values); unclear — the text does not say enough;
 - chat — just talk («ok», «thanks», questions between staff), nothing for the portal.
 Fill kind, plates, dates, deposit/rent/delivery, km, fuel as the TEXT says (empty when the text has none).
-Rules: use ONLY the message text. Never invent plates, dates or sums: if the text has no plate, plate is empty.
+Rules: values come from the message text. Never invent plates, dates or sums: if the text has no plate, plate is empty.
+Staff write with typos: «3.01.217» is 3 January 2027, «20.20.26» with «8 days» is the date those 8 days give, «Reservation» is
+a booking, «Depositv» is the deposit. Read what they meant.
+
+«Context» after a message is what the portal knows: rents and bookings of the vehicle (clients by the last 4 digits of the
+phone), Avtoprokat bookings, earlier messages of the same author. Use it to understand the message and to notice mistakes:
+- a plate that is not in the fleet, while the same model with a similar plate has a booking or rent of this very client —
+  give that plate; when the client is another one, lower the confidence;
+- dates that differ from the booking of the same client may be a new agreement: trust the text, unless it is an obvious typo;
+- «Correction …», «Sorry, wrong …», «change to …» right after a report corrects that report: put its number in «corrects»
+  (P1, P2…), give the corrected values of THAT report (its kind, dates and sums stay unless the correction changes them)
+  and use verdict fix. A new separate operation is not a correction.
+Context is never a source of sums.
 Sums and km exactly as written (digits only, no thousands separators). Dates as YYYY-MM-DD; the year is the year of
 the message time (December → January means the next year).
 
@@ -306,7 +338,7 @@ const recLine = (r) => [
   r.km ? `km=${r.km}` : '', r.fuel !== null && r.fuel !== undefined ? `fuel=${r.fuel}%` : ''
 ].filter(Boolean).join(' ');
 
-async function askAi(rows) {
+async function askAi(rows, now = Date.now()) {
   const { askStructured } = await import('./ai/claude.js');
   // Заказанные детали («🛒 Заказ запчастей»): их нехватка — не поломка у клиента
   const { openPartsByVehicle } = await import('./serviceJobs.js');
@@ -316,11 +348,16 @@ async function askAi(rows) {
   const text = rows.map((r, i) => {
     const rec = recordOf(r);
     const known = knownOf(rec.main || []);
+    const added = parse(r.data, {}).analystAdd;
+    let context = [];
+    try { context = contextOf(r, { now }); } catch (err) { console.error(`Group reader context ${r.id}:`, err.message); }
     return [
       `M${i + 1} (${new Date(Date.parse(r.ts) + BKK_MS).toISOString().slice(0, 16).replace('T', ' ')} Phuket time)`,
       `Text: """${maskPhones(clip(r.text, 1500))}"""`,
+      added ? `The author added later (answer to our bot): """${maskPhones(clip(added, 400))}"""` : '',
       `Observer record: ${recLine(rec)}`,
-      known.length ? `Known ordered parts: ${known.slice(0, 10).join('; ')}` : ''
+      known.length ? `Known ordered parts: ${known.slice(0, 10).join('; ')}` : '',
+      context.length ? `Context:\n${context.map((x) => `- ${x}`).join('\n')}` : ''
     ].filter(Boolean).join('\n');
   }).join('\n\n');
   const { result } = await askStructured({ system: SYSTEM, content: [{ type: 'text', text }], schema: SCHEMA,
@@ -336,9 +373,10 @@ let running = false;
  * Проверить сообщения группы за 60 дней, которые ещё не проверяли (сначала новые).
  * propose — как у Аналитика (analyst.js: proposeNow): уверен — делает, нет — спрашивает.
  * ask — для тестов: вместо ИИ (rows → items); askAuthor — для тестов: вместо вопроса автору в группе.
+ * ids — только эти сообщения (сразу после отправки, groupReader.js), since — не старше этого времени (мс).
  * { checked, ok, fixed, asked, unclear, chat, answer, parsed, author }
  */
-export async function checkObserver({ now = Date.now(), propose, ask = null, askAuthor = null } = {}) {
+export async function checkObserver({ now = Date.now(), propose, ask = null, askAuthor = null, askNow = null, ids = null, since = null } = {}) {
   if (running) return { busy: true };
   if (!ask) {
     const allowed = aiAllowed('analyst');
@@ -346,10 +384,11 @@ export async function checkObserver({ now = Date.now(), propose, ask = null, ask
   }
   running = true;
   const out = { checked: 0, ok: 0, fixed: 0, asked: 0, unclear: 0, chat: 0, answer: 0, parsed: 0, author: 0 };
-  const ctx = { oldAsked: 0, askAuthor };
+  const ctx = { oldAsked: 0, askAuthor, askNow };
   try {
     ctx.oldAsked = q().oldOpen.get(iso(now - SELF_FIX_MS)).n;
-    const all = q().msgs.all(iso(now - WINDOW_MS), iso(now), ANALYST, MAX_RUN * 3);
+    const all = ids ? [...new Set(ids)].map((id) => q().one.get(id)).filter(Boolean)
+      : q().msgs.all(iso(since ?? now - WINDOW_MS), iso(now), MAX_RUN * 3);
     const rows = [];
     // Без ИИ: переписка и ответы на вопросы бота — проверены
     for (const row of all) {
@@ -369,14 +408,14 @@ export async function checkObserver({ now = Date.now(), propose, ask = null, ask
       if (ctx.oldAsked >= OLD_ASK_CAP) part = part.filter((r) => now - Date.parse(r.ts) <= SELF_FIX_MS);
       if (!part.length) break;
       let items;
-      try { items = await (ask || askAi)(part); } catch (err) {
+      try { items = await (ask || askAi)(part, now); } catch (err) {
         console.error('Analyst observer check:', err.code || err.message);
         break;
       }
       const byId = new Map(items.map((x) => [String(x.id), x]));
       for (const [n, row] of part.entries()) {
         const a = byId.get(`M${n + 1}`);
-        if (!a) continue;
+        if (!a) { missed(row, now); continue; }
         const res = await handle(row, a, now, propose, ctx);
         if (!res) continue;
         out.checked += 1;
@@ -404,22 +443,28 @@ async function handle(row, a, now, propose, ctx) {
   const run = async (p) => {
     const r = propose ? await propose(p) : 'skipped';
     if (r === 'asked' && old) ctx.oldAsked += 1;
+    // Сомнение в свежем отчёте — автору сразу, без очереди старых вопросов
+    if (r === 'asked' && !old && p.kind === 'obs') await askNow(p.key, ctx, now);
     return r;
   };
   let verdict = null;
   // 1. Запись Наблюдателя: вид, номер, даты, суммы, пробег, топливо
-  const { fix, diff } = aiFix(rec, a, row.text);
+  const target = correctedOf(row, a);
+  if (target) return mark(await handleCorrection(row, target, a, conf, now, run));
+  const { fix, diff } = aiFix(rec, a, textOf(row));
   if (a.verdict === 'fix' && diff.length) {
     if (old && ctx.oldAsked >= OLD_ASK_CAP) return null;   // подождёт: вопросов по старым и так много
-    const plate = fix.to || fix.main[0] || rec.to || rec.main[0] || '';
-    const r = await run({
-      key: `obs:${row.id}`, rule: 'obs_fix', kind: 'obs', target: `msg:${row.id}`, confidence: conf,
-      // Сообщению больше 2 дней — сам не правит, спрашивает
-      ask: old,
-      data: { messageId: row.id, ts: row.ts, author: clip(row.author_name, 40) || null, text: clip(row.text, 600),
-        plate: plate || null, model: rec.model, record: rec, fix, diff, aiWhy: clip(a.why, 240) || null, aiConf: conf, sig: sigOf(rec), sig2: sig2Of(rec) }
-    });
+    const r = await run(fixProposal(row, rec, fix, diff, a, conf, now));
     verdict = r === 'applied' ? 'fixed' : r === 'asked' || r === 'planned' || r === 'exists' ? 'asked' : null;
+  } else if (!old) {
+    // Записано как в тексте, но текст сам себе противоречит («10 days», а даты на 22 дня) — знает только автор
+    const doubt = selfDoubt(row, rec);
+    if (doubt) {
+      const p = fixProposal(row, rec, { ...rec, dTo: doubt.dTo }, ['dTo'], { why: `В отчёте ${doubt.days} дн., а даты — на ${doubt.span + 1} дн.` }, 60, now);
+      p.data.sense = ['days'];
+      const r = await run({ ...p, ask: true });
+      if (r === 'asked' || r === 'exists') verdict = 'asked';
+    }
   }
   // 2. Не отчёт по шаблону (или «сервис»): ремонт, сервисная книжка, поломка, доставка, деньги
   const action = ACTIONS.includes(a.action) ? a.action : 'none';
@@ -432,13 +477,82 @@ async function handle(row, a, now, propose, ctx) {
     } else if (p) verdict = verdict || 'parsed';   // деньги уже в «Финансах»
   }
   // 3. Не хватает данных — вопрос автору ответом на его сообщение (только свежие: старое уже не вспомнят)
-  if (action === 'ask' && !old && clip(a.question, 300)) {
-    const { askAboutMessage } = await import('./analystQuestions.js');
-    const ok = await (ctx.askAuthor || askAboutMessage)(row, clip(a.question, 300), now);
+  if (action === 'ask' && !old && verdict !== 'asked' && clip(a.question, 300)) {
+    const { askAboutMessage, asksMissing } = await import('./analystQuestions.js');
+    // Чего не хватает в отчёте (номер, даты, контакт) — об этом бот спрашивает сам, второй вопрос не нужен
+    const known = asksMissing(q().msg.get(row.id), now);
+    const ok = !known && await (ctx.askAuthor || askAboutMessage)(row, clip(a.question, 300), now);
     if (ok) verdict = verdict || 'author';
   }
   if (verdict) return mark(verdict);
   return mark(a.verdict === 'unclear' ? 'unclear' : 'ok');
+}
+
+/** Исправить запись: сам — когда ИИ уверен и всё сошлось со здравым смыслом; иначе вопрос автору */
+function fixProposal(row, rec, fix, diff, a, conf, now) {
+  const old = now - Date.parse(row.ts) > SELF_FIX_MS;
+  const sense = senseOf(row, fix, diff, { now });
+  const plate = fix.to || fix.main[0] || rec.to || rec.main[0] || '';
+  return {
+    key: keyOfMsg(row), rule: 'obs_fix', kind: 'obs', target: `msg:${row.id}`, confidence: conf,
+    // В сообщении старше 2 дней сам правит только даты, пробег и топливо: деньги, машины и вид уже сверены людьми
+    ask: sense.length > 0 || (old && diff.some((k) => !OLD_SELF.has(k))),
+    data: { messageId: row.id, ts: row.ts, author: clip(row.author_name, 40) || null, text: clip(textOf(row), 600),
+      plate: plate || null, model: rec.model, record: rec, fix, diff, aiWhy: clip(a.why, 240) || null, aiConf: conf, sig: sigOf(rec), sig2: sig2Of(rec),
+      ...(sense.length ? { sense } : {}) }
+  };
+}
+
+/** Поправка к прошлому отчёту («Correction …»): какой отчёт исправляют, или null */
+function correctedOf(row, a) {
+  const m = /^P(\d+)$/i.exec(String(a.corrects || '').trim());
+  const prev = m ? previousOf(row)[Number(m[1]) - 1] : null;
+  const p = prev ? q().msg.get(prev.id) : null;
+  // Исправленный человеком отчёт не трогаем
+  return p && OPERATION_KINDS.includes(p.kind) && !(p.edited_by && p.edited_by !== ANALYST) ? p : null;
+}
+
+/** Поправка: новые значения — в исправляемый отчёт, сама она не операция. Итог проверки этого сообщения */
+async function handleCorrection(row, target, a, conf, now, run) {
+  const rec = recordOf(target);
+  const both = { ...target, text: `${textOf(target)}\n${textOf(row)}` };
+  const { fix, diff } = aiFix(rec, a, both.text);
+  let verdict = 'ok';
+  if (diff.length) {
+    const p = fixProposal(both, rec, fix, diff, a, conf, now);
+    // Ключ — по самой поправке: у одного отчёта их может быть несколько
+    p.key = `obs:${target.id}:c:${row.id}`;
+    p.data.corrBy = row.id;
+    const r = await run(p);
+    verdict = r === 'applied' ? 'fixed' : r === 'skipped' ? 'ok' : 'asked';
+  }
+  // Код принял поправку за отдельную операцию (вторая бронь или выдача) — это заметка
+  const own = recordOf(row);
+  if (OPERATION_KINDS.includes(own.kind) && conf >= OBS_RULES.obs_fix && verdict !== 'asked') {
+    const p = fixProposal(row, own, { ...own, kind: 'note' }, ['kind'], { why: 'Это поправка к прошлому отчёту, а не новая операция' }, conf, now);
+    await run(p);
+  }
+  return verdict;
+}
+
+/** ИИ не ответил про сообщение дважды — «не понял»: иначе спрашивали бы его (и платили) каждые 5 минут */
+const misses = new Map();
+function missed(row, now) {
+  const n = (misses.get(row.id) || 0) + 1;
+  misses.set(row.id, n);
+  if (n < 2) return;
+  misses.delete(row.id);
+  q().addCheck.run(row.id, iso(now), row.ts, 'unclear', row.kind === 'note' ? 'note' : row.status, 0);
+}
+
+/** Вопрос по записи свежего отчёта — в рабочую группу сразу */
+async function askNow(key, ctx, now) {
+  const h = q().hypByKey.get(key);
+  if (!h) return;
+  try {
+    if (ctx.askNow) await ctx.askNow(h.id, now);
+    else await (await import('./analystQuestions.js')).askHypNow(h.id, now);
+  } catch (err) { console.error(`Analyst ${key}: question to the author failed:`, err.message); }
 }
 
 /** Ответ автора дописан в сообщение — проверить его ещё раз на ближайшей проверке */

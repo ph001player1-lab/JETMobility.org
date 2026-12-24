@@ -25,7 +25,7 @@
  * ============================================================================
  */
 
-import { bangkokDay as dayOf } from './util.js';
+import { bangkokDay as dayOf, plainText } from './util.js';
 import * as db from './db.js';
 import { freeFromAt, isFreeBetween } from './ws/timeline.js';
 import { getWsSnapshot } from './ws/sync.js';
@@ -135,7 +135,8 @@ export function statusHistories(now = Date.now()) {
 
 /** «Contact: +66 81 234 5678 Ivan» из отчёта группы → { name, phone } */
 export function contactOf(text) {
-  const s = String(text || '').replace(/\s+/g, ' ').trim();
+  // Телефон из WhatsApp или iPhone приходит с «неразрывными» дефисами и невидимыми знаками — иначе номер обрезался
+  const s = plainText(text).replace(/\s+/g, ' ').trim();
   if (!s) return null;
   const m = /(\+?\d[\d\s()-]{6,}\d)/.exec(s);
   const phone = m ? m[1].replace(/[\s()-]/g, '') : '';
@@ -158,6 +159,19 @@ function sameClient(a, b) {
   if (!x || !y) return false;
   if (x.phone && y.phone) return x.phone === y.phone;
   return Boolean(x.name && y.name && x.name === y.name);
+}
+
+/**
+ * Точно другой клиент: у обоих есть телефон, номера разные, и имена не совпадают. Чего-то не хватает — не понять (false).
+ * Те же даты у брони и выдачи (±1 день) — тот же заказ с другим номером (муж и жена, номер агента), не «другой»
+ */
+function otherClient(b, it) {
+  const x = personOf(b);
+  const y = personOf(it);
+  if (!x?.phone || !y?.phone || x.phone.length < 8 || y.phone.length < 8 || x.phone === y.phone) return false;
+  if (x.name && x.name === y.name) return false;
+  const near = (p, r) => p && r && Math.abs(Date.parse(p) - Date.parse(r)) <= DAY_MS;
+  return !(near(b.from, it.from || dayOf(it.ts)) && near(b.to, it.to));
 }
 
 /** Все события по госномерам (отчёты группы + события портала) → состояние каждой техники */
@@ -220,9 +234,10 @@ function histories() {
       // Начало аренды — время отчёта или исправленная дата (полдень)
       st.rent = { start: it.fixFrom ? dayStart(it.fixFrom) + 12 * 3600000 : it.ts, until: it.to, src: it.src, ref: it.ref, client: it.client || null, contact: it.contact || null,
         docId: it.docId || null, fixed: it.fixed || false, fixAt: it.fixAt || null, opener: stepOf(it), steps: [stepOf(it)], bookings: [] };
-      // Выдача по брони: бронь на эти дни выполнена
+      // Выдача по брони: бронь на эти дни выполнена. Выдали другому клиенту — чужая бронь остаётся живой вместе
+      // с её предоплатой (решение владельца 24.12: бронь клиента пропала, когда байк выдали другому)
       const day = dayOf(it.ts);
-      const done = st.bookings.filter((b) => b.from <= addDays(day, 1) && b.to >= addDays(day, -1));
+      const done = st.bookings.filter((b) => b.from <= addDays(day, 1) && b.to >= addDays(day, -1) && !otherClient(b, it));
       for (const b of done) { b.issued = { ts: it.ts, src: it.src, ref: it.ref }; st.rent.bookings.push(b); }
       st.bookings = st.bookings.filter((b) => !done.includes(b));
     };
@@ -404,13 +419,17 @@ export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOver
     // (две брони подряд: день сдачи одной — день выдачи другой — не «даты разные»)
     const sameAs = (b, x) => x.from === b.from && (x.open ? b.to >= x.to : x.to === b.to);
     const matched = new Set(wsBook.filter((x) => bookings.some((b) => sameAs(b, x))).map((x) => x.seg));
+    // Одну бронь Автопроката сравниваем с одной бронью портала — с той, у которой больше общих дней: соседняя, что
+    // задевает её на день-два, — другой заказ (спор двух броней виден отдельно, как пересечение)
+    const common = (b, x) => Math.min(dayStart(b.to), dayStart(x.to)) - Math.max(dayStart(b.from), dayStart(x.from));
+    const closest = (list, score) => list.reduce((m, y) => (m === null || score(y) > score(m) ? y : m), null);
+    const pairOf = new Map(wsBook.map((x) => [x.seg, closest(bookings.filter((b) => x.from <= b.to && b.from <= x.to), (b) => common(b, x))]));
     for (const b of bookings) {
       if (wsWinTo === null || dayStart(b.from) >= wsWinTo) continue;
       const same = wsBook.find((x) => sameAs(b, x));
       if (same) { wsHidden.add(same.seg); continue; }
-      const cross = wsBook.filter((x) => !matched.has(x.seg) && x.from <= b.to && b.from <= x.to);
-      if (!cross.length) continue;
-      const x = cross[0];
+      const x = closest(wsBook.filter((y) => !matched.has(y.seg) && pairOf.get(y.seg) === b), (y) => common(b, y));
+      if (!x) continue;
       const sig = `${key}|${b.src}:${b.ref}|${b.from}|${b.to}|${x.from}|${x.open ? 'open' : x.to}`;
       const ok = bookingOk.get(sig);
       if (ok) wsHidden.add(x.seg);
@@ -578,6 +597,8 @@ export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOver
       segments: effective.map((x) => ({ kind: x.kind, from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString(), ...(x.client ? { client: x.client } : {}), ...(x.ws ? { ws: true } : {}), ...(x.ok ? { ok: true } : {}), ...(x.late ? { late: true } : {}), ...(x.opId ? { opId: x.opId } : {}) })),
       ahead: ahead.map((x) => ({ from: new Date(x.from).toISOString(), to: new Date(x.to).toISOString() })),
       plan, conflicts, bookingChecks, wsOnly,
+      // Все будущие брони этой машины в Автопрокате (и совпавшие с портальными) — Аналитику для обмена броней
+      wsBook: wsBook.map((x) => ({ from: x.from, to: x.open ? null : x.to })),
       // Ремонт: до какого дня; дата прошла, а техника ещё в ремонте; в ремонте без даты (указать)
       repair: u.status === 'In Repair' && wsRightAt === null
         ? { until: repairUntil, from: repairFrom.has(keyOf(u.plate)) ? new Date(repairStart).toISOString() : null,
