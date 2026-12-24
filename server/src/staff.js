@@ -24,7 +24,7 @@ import { g } from './groupTexts.js';
 import { withSender, isTestRequest } from './staffSender.js';
 import { postRequestToWaGroup, noteTakenInWaGroup, noteInWaGroup, wabotSend, wabotSettings, waGroupChosen, markStatusKnown, wordOf } from './wabot.js';
 import { staffNameByTelegram } from './staffUsers.js';
-import { logOut, firstName } from './botChats.js';
+import { logOut, firstName, setChatBlocked } from './botChats.js';
 
 export function getStaffChatId() {
   return config.telegram.staffChatId || db.getSetting('staff_chat_id');
@@ -307,6 +307,9 @@ export async function handleMyChatMember(update) {
   const isGroup = ['group', 'supergroup'].includes(update.chat.type);
   const wasOut = ['left', 'kicked'].includes(update.old_chat_member.status);
   const isIn = ['member', 'administrator'].includes(update.new_chat_member.status);
+
+  // Личка: клиент заблокировал бота (kicked) или снова его включил (member)
+  if (update.chat.type === 'private') setChatBlocked(update.chat.id, !isIn);
 
   if (isGroup && wasOut && isIn && !isStaffChat(update.chat.id)) {
     await sendMessage(update.chat.id, g('hello'));

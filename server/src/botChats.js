@@ -24,6 +24,7 @@ import { t, normalizeLanguage } from './i18n.js';
 import { saveChatImage, saveChatFile } from './chatMedia.js';
 import { noReplyNeeded } from './thanksText.js';
 import { takerEmail } from './access.js';
+import { watchReach } from './telegram/api.js';
 
 const HOLD_MS = 2 * 3600000;
 // Удалить у клиента можно своё сообщение не старше 48 часов (Telegram-бот дольше не может)
@@ -60,6 +61,8 @@ const q = {
   messages: db.raw.prepare('SELECT * FROM bot_messages WHERE chat_key = ? ORDER BY id DESC LIMIT ?'),
   list: db.raw.prepare('SELECT * FROM bot_chats ORDER BY last_at DESC LIMIT ?'),
   hold: db.raw.prepare('UPDATE bot_chats SET handled_by = ?, handled_email = ?, handled_until = ? WHERE chat_key = ?'),
+  block: db.raw.prepare("UPDATE bot_chats SET blocked_at = ? WHERE channel = 'telegram' AND address = ? AND blocked_at IS NULL"),
+  unblock: db.raw.prepare("UPDATE bot_chats SET blocked_at = NULL WHERE channel = 'telegram' AND address = ? AND blocked_at IS NOT NULL"),
   countSince: db.raw.prepare('SELECT who, COUNT(*) n, COUNT(DISTINCT chat_key) chats FROM bot_messages WHERE at >= ? GROUP BY who'),
   waiting: db.raw.prepare(`SELECT * FROM bot_chats WHERE last_who = 'client' AND last_client_at >= ? ORDER BY last_client_at`),
   transcript: db.raw.prepare('UPDATE bot_messages SET text = ? WHERE chat_key = ? AND ext_id = ?'),
@@ -107,10 +110,27 @@ export function attachImageLater(messageId, load, what = 'photo') {
 /** Сообщение с фото: чат и ссылка на файл (для портала) */
 export const messageMedia = (id) => q.one.get(Number(id)) || null;
 
+/**
+ * Клиент заблокировал бота в Telegram (blocked) или снова ему доступен. Узнаём из события Telegram, из отказа
+ * при отправке и когда клиент написал сам. Пока заблокирован — бот сам ему не пишет (blocked_at в проверках «можно ли написать»)
+ */
+export function setChatBlocked(address, blocked) {
+  try {
+    const n = blocked ? q.block.run(nowIso(), String(address)).changes : q.unblock.run(String(address)).changes;
+    if (n) console.log(`Chat tg:${address}: ${blocked ? 'the client blocked the bot — no more automatic messages' : 'the client is reachable again'}`);
+    return n > 0;
+  } catch (err) {
+    console.error('Chat log (blocked) failed:', err.message);
+    return false;
+  }
+}
+watchReach((address, ok) => setChatBlocked(address, !ok));
+
 /** Сообщение клиента (WhatsApp или Telegram) */
 export function logClientIn({ channel, key, address, name = '', phone = null, text = '', media = null, extId = null }) {
   try {
     q.upsert.run({ key, channel, address: String(address), name: clean(name, 80), phone: phone ? clean(phone, 30) : null, at: nowIso() });
+    if (channel === 'telegram') setChatBlocked(address, false);
     return record(key, 'client', text, { media, extId });
   } catch (err) {
     console.error('Chat log (in) failed:', err.message);
@@ -222,6 +242,8 @@ export const chatView = (c, { contacts = true } = {}) => (c ? {
   key: c.chat_key, channel: c.channel, name: c.name || '', phone: contacts ? c.phone || (c.chat_key.startsWith('wa:') && /^wa:\d+$/.test(c.chat_key) ? `+${c.chat_key.slice(3)}` : '') : '',
   lastAt: c.last_at, lastWho: c.last_who, lastText: c.last_text || '', lastClientAt: c.last_client_at, lastHumanAt: c.last_human_at,
   heldBy: heldBy(c.chat_key),
+  // Клиент заблокировал бота в Telegram: когда
+  blocked: c.blocked_at || null,
   // «Ответ не нужен» к последнему сообщению клиента: кто отметил (ИИ — NO_REPLY_AI) и почему
   noReply: c.no_reply_at && c.last_client_at && c.no_reply_at >= c.last_client_at
     ? { at: c.no_reply_at, by: c.no_reply_by || '', ai: c.no_reply_by === NO_REPLY_AI, note: noReplyNote(c.no_reply_note) } : null

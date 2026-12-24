@@ -1038,6 +1038,8 @@ async function requests(req, res) {
     lastStaffAt: chat?.last_human_at || null,
     // Менеджер ведёт клиента со своего номера (личный WhatsApp, Telegram, звонки) — кто и откуда
     direct: directs.get(r.id) || null,
+    // Клиент заблокировал бота в Telegram — бот ему не пишет, связаться может только человек
+    botBlocked: chat?.blocked_at || null,
     // Клиент пришёл с рекламы «клик → WhatsApp» — «📣 Реклама · заголовок · Instagram»
     ad: chat ? adOfChat(chat.chat_key) : null,
     // Срочность: 🆘 действующая аренда, 🔥 готов к брони, 💸 торг, ❓ вопрос

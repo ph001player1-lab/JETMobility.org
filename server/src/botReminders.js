@@ -224,7 +224,7 @@ async function nudges(now, force, { wa: waOn = true } = {}) {
   let n = 0;
   for (const c of listChats(300)) {
     const wa = c.channel === 'whatsapp';
-    if (!((wa && waOn) || (c.channel === 'telegram' && config.telegram.token)) || c.last_who !== 'bot' || !c.last_client_at || !c.address) continue;
+    if (!((wa && waOn) || (c.channel === 'telegram' && config.telegram.token && !c.blocked_at)) || c.last_who !== 'bot' || !c.last_client_at || !c.address) continue;
     const quiet = now - Date.parse(c.last_at);
     if (quiet < NUDGE_AFTER_MS || quiet > DAY_MS) continue;
     const session = db.getSession(c.chat_key);

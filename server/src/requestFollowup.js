@@ -122,7 +122,7 @@ export function nextStep(notes, moved, now = Date.now()) {
 /** Можно ли сейчас написать в эту переписку: клиент писал сам, бот не остановлен, канал работает */
 function reachable(chat) {
   if (!chat?.address || !clientWrote(chat) || heldBy(chat.chat_key) || guardStops(chat.chat_key)) return false;
-  if (chat.channel === 'telegram') return Boolean(config.telegram.token);
+  if (chat.channel === 'telegram') return Boolean(config.telegram.token) && !chat.blocked_at;
   if (chat.channel !== 'whatsapp' || !wabotStatus().connected) return false;
   const phone = chat.phone || (/^wa:\d+$/.test(chat.chat_key) ? chat.chat_key.slice(3) : '');
   return allowedPhone(phone);

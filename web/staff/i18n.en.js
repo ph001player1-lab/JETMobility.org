@@ -1164,6 +1164,7 @@ window.STAFF_I18N.en = {
   "bt.toBot": "Return to the bot",
   "bt.take": "Take the chat",
   "bt.cantWrite": "You can't write right now: the bot is not connected.",
+  "bt.clientBlocked": "The client blocked the bot in Telegram or deleted the account — messages do not reach them, and the bot no longer writes. Call them or write from your own Telegram.",
   "bt.notWritten": "The client hasn't written to the company number yet — we never write first from it (WhatsApp may block the number). Write to the client from your own phone.",
   "bt.noChat": "No chat yet: the client has not written to the company number or the Telegram bot (e.g. a request from the website). As soon as they write, the chat appears here.",
   "bt.phoneOnly": "phone only",

@@ -586,7 +586,7 @@ export async function requestConfirm(staff, req, res) {
     }
   } catch (err) {
     console.error(`Request #${r.id}: booking confirmation not sent:`, err.code || err.message);
-    throw new HttpError(502, 'send_failed');
+    throw new HttpError(err.blocked ? 409 : 502, err.blocked ? 'client_blocked' : 'send_failed');
   }
   q.ensure.run(r.id);
   q.confirm.run(new Date().toISOString(), nameOf(staff), deal.booking.opId, r.id);

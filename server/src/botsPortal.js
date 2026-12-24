@@ -537,7 +537,7 @@ export async function botsChatSend(staff, req, res) {
     }
   } catch (err) {
     console.error(`Chat ${chat.chat_key}: manager message failed:`, err.code || err.message);
-    throw new HttpError(502, 'send_failed');
+    throw new HttpError(err.blocked ? 409 : 502, err.blocked ? 'client_blocked' : 'send_failed');
   }
   if (attached) console.log(`Chat ${chat.chat_key}: ${images.length} photo(s), ${files.length} file(s) from «${staff.name || staff.email}»${failed ? `, ${failed} not sent` : ''}`);
   // Отправлен перевод — в переписке под ним будет то, что менеджер написал на своём языке

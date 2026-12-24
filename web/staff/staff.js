@@ -3810,7 +3810,7 @@
   const DIRECT_ICON = { whatsapp: '💬 WhatsApp', telegram: '✈️ Telegram', phone: '📞' };
   function directLine(r) {
     const d = r.direct;
-    if (!d) return '';
+    if (!d) return r.botBlocked ? `<div class="req__line req-direct">🚫 ${esc(t('bt.clientBlocked'))}</div>` : '';
     const where = d.channel === 'phone' ? `📞 ${t('req.direct.phone')}` : DIRECT_ICON[d.channel] || d.channel;
     return `<div class="req__line req-direct">📱 ${esc(t('req.directLine', { name: d.by || '—', where: `${where}${d.contact ? ` ${d.contact}` : ''}`, time: dateTime(d.at) }))}</div>`;
   }

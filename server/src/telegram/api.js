@@ -35,8 +35,24 @@ function metricKey(chatId) {
   return id < 0 ? 'tg.out.group' : 'tg.out.client';
 }
 
-function call(method, init, timeoutMs = TIMEOUT_MS, chatId = null) {
-  return timed(metricKey(chatId), () => callOnce(method, init, timeoutMs));
+/**
+ * Клиент заблокировал бота (или удалил аккаунт) — написать ему нельзя, повторять бессмысленно (err.blocked).
+ * Кто следит (botChats.js), узнаёт и об отказе, и о том, что сообщение снова дошло
+ */
+const BLOCKED = /blocked by the user|user is deactivated/i;
+let onReach = null;
+export const watchReach = (fn) => { onReach = fn; };
+
+async function call(method, init, timeoutMs = TIMEOUT_MS, chatId = null) {
+  const person = Number(chatId) > 0 && method.startsWith('send');
+  try {
+    const result = await timed(metricKey(chatId), () => callOnce(method, init, timeoutMs));
+    if (person) onReach?.(chatId, true);
+    return result;
+  } catch (err) {
+    if (person && err.blocked) onReach?.(chatId, false);
+    throw err;
+  }
 }
 
 /**
@@ -76,7 +92,9 @@ async function callOnce(method, init, timeoutMs) {
       await sleep(wait * 1000);
       continue;
     }
-    throw new Error(`Telegram ${method} failed: ${data.description || response.status}`);
+    const err = new Error(`Telegram ${method} failed: ${data.description || response.status}`);
+    err.blocked = data.error_code === 403 && BLOCKED.test(data.description || '');
+    throw err;
   }
 }
 

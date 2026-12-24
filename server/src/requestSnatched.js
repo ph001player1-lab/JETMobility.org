@@ -252,7 +252,7 @@ export function groupText(r, mark, leader, { bot = true } = {}) {
 /** Можно ли сейчас написать в эту переписку: клиент писал сам, бот не остановлен, канал работает */
 function reachable(chat) {
   if (!chat?.address || !clientWrote(chat) || heldBy(chat.chat_key) || guardStops(chat.chat_key)) return false;
-  if (chat.channel === 'telegram') return Boolean(config.telegram.token);
+  if (chat.channel === 'telegram') return Boolean(config.telegram.token) && !chat.blocked_at;
   if (chat.channel !== 'whatsapp' || !wabotStatus().connected) return false;
   const phone = chat.phone || (/^wa:\d+$/.test(chat.chat_key) ? chat.chat_key.slice(3) : '');
   return allowedPhone(phone);
@@ -269,7 +269,7 @@ export function botWillOffer(r) {
   if (!r || !botMay(r) || leaderOf(r)?.agent) return false;
   let chat = null;
   try { chat = chatForRequest(r); } catch { chat = null; }
-  return Boolean(chat?.address && clientWrote(chat));
+  return Boolean(chat?.address && clientWrote(chat) && !chat.blocked_at);
 }
 
 const langOf = (chat, r) => normalizeLanguage((chat && db.getChatLanguage(chat.chat_key)) || r.lang || 'en');

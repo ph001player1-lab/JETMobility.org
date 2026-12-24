@@ -1905,7 +1905,8 @@ export const MIGRATIONS = [
   { version: 74, name: 'Расходы: «из средств владельца» (выплаты агентам из своих денег)', up: expenseOwnerMoney },
   { version: 75, name: 'Комбо: куски заявки и брони на разных машинах', up: comboColumns },
   { version: 76, name: '⛔ Вариант заняли: отметка у заявки, чью машину забронировали', up: requestSnatchedTable },
-  { version: 77, name: 'Маркетинг: короткий код источника для ссылок (без имени агента)', up: sourceShortCode }
+  { version: 77, name: 'Маркетинг: короткий код источника для ссылок (без имени агента)', up: sourceShortCode },
+  { version: 78, name: 'Переписка: клиент заблокировал бота в Telegram', up: chatBlocked }
 ];
 
 /**
@@ -3044,6 +3045,14 @@ function expenseOwnerMoney(db) {
   addColumns(db, 'expenses', [['owner_money', 'INTEGER NOT NULL DEFAULT 0']]);
   // Выплата агенту по сделке из «Маркетинга» — её расход в «Финансах» (удалить выплату — удалить и расход)
   addColumns(db, 'agent_payouts', [['expense_id', 'INTEGER']]);
+}
+
+/**
+ * Миграция 78: bot_chats.blocked_at — клиент заблокировал бота в Telegram (решение владельца 24.12):
+ * сам бот ему больше не пишет, пока клиент не вернётся
+ */
+function chatBlocked(db) {
+  addColumns(db, 'bot_chats', [['blocked_at', 'TEXT']]);
 }
 
 /**
