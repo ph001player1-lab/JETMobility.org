@@ -19,7 +19,7 @@ import { DAY_MS } from './util.js';
 import { aiAllowed } from './itSettings.js';
 import { listVehicles } from './fleetStore.js';
 import { canonKey } from './plateAlias.js';
-import { statusHistories, contactOf, sameModel } from './vehicleStatus.js';
+import { statusHistories, contactOf, sameModel, modelKey } from './vehicleStatus.js';
 import { portalSnapshotNow, getPortalSnapshot } from './fleet.js';
 import { recordOf, numberInText, checkObserver, recheckMessage } from './analystObserver.js';
 
@@ -150,6 +150,25 @@ export function dateInText(iso, text) {
 
 const spanOf = (r) => (isDay(r.dFrom) && isDay(r.dTo) ? dayNum(r.dTo) - dayNum(r.dFrom) : null);
 
+/** Модель из отчёта — про эту машину: «vulcan 650» ≈ «Kawasaki Vulcan S 650» (все слова от 3 знаков есть в названии) */
+function modelFits(said, names) {
+  if (sameModel(said, names)) return true;
+  const words = (String(said).toLowerCase().match(/\p{L}+|\d+/gu) || []).filter((w) => w.length >= 3);
+  return words.length > 0 && names.some((n) => { const k = modelKey(n); return words.every((w) => k.includes(w)); });
+}
+
+/**
+ * Какую модель отчёт называет у этого номера. У замены две машины и две модели: модель старой к новой не относится
+ * («From: R.E Meteor350 #3652», «To: vulcan 650: 6907»). Не названа — null: сверять не с чем
+ */
+function modelFor(row, fix, plate) {
+  const own = (parse(row.data, {}).plates || []).find((x) => x.model && canonKey(String(x.plate)) === canonKey(String(plate)))?.model;
+  if (own || !(fix.from || fix.to)) return own || fix.model;
+  const line = textOf(row).split('\n').find((l) => new RegExp(`(?<![\\d.,/])${digits(plate)}(?!\\d|[.,/]\\d)`).test(l));
+  const words = line && line.slice(0, line.search(new RegExp(`(?<![\\d.,/])${digits(plate)}(?!\\d|[.,/]\\d)`))).replace(/^\W*(from|to)\b/i, '').replace(/[^\p{L}\p{N} ]+/gu, ' ').trim();
+  return words && /\p{L}{3}/u.test(words) ? words : null;
+}
+
 /**
  * Сходится ли новая запись (fix) со здравым смыслом. diff — что меняем. Пустой список — всё сошлось, иначе коды:
  * plate — номера нет в парке или не та модель; client — машину держит другой клиент; order — «по» раньше «с»;
@@ -163,10 +182,13 @@ export function senseOf(row, fix, diff, { now = Date.now() } = {}) {
   const has = (...k) => k.some((x) => diff.includes(x));
   if (has('plate', 'plateFrom', 'plateTo')) {
     const fleet = listVehicles();
-    for (const p of [...fix.main, fix.from, fix.to].filter(Boolean)) {
+    // Только номера, которые меняем: остальное записано как было
+    const fresh = [...(has('plate') ? [...fix.main, fix.from, fix.to] : []), has('plateFrom') && fix.from, has('plateTo') && fix.to];
+    for (const p of [...new Set(fresh.filter(Boolean))]) {
       const v = fleet.find((x) => canonKey(String(x.plate)) === canonKey(String(p)));
       if (!v) { bad.add('plate'); continue; }
-      if (fix.model && sameModel(fix.model, [nameOf(v), v.clientModel, v.model].filter(Boolean)) === false) bad.add('plate');
+      const model = modelFor(row, fix, p);
+      if (model && !modelFits(model, [nameOf(v), v.clientModel, v.model].filter(Boolean))) bad.add('plate');
       // Номера нет в тексте — ИИ догадался по машине: не тот клиент — не догадка, а ошибка
       const named = numberInText(digits(p), text);
       const mine = digits(contactOf(f.contact)?.phone).slice(-8);

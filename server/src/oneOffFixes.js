@@ -1104,9 +1104,42 @@ export async function forgetBotQuestions489() {
   console.log(`One-off: Analyst's own questions removed from the journal of reports — ${n}`);
 }
 
+/**
+ * Разово (решение владельца 24.12, #494): открытые вопросы «как верно записать отчёт», на которые отвечает сам текст
+ * («Delivery: 900 thb», «To: … 6907»), Аналитик закрывает сам — исправляет запись, с «Отменить». Уже отправленные
+ * в группу не трогаем. Остальным вопросам в очереди — понятные слова вместо «cascoUntil», «r_none», «from expense:60»
+ */
+export async function provenReports494(now = Date.now()) {
+  const FLAG = 'fix:proven-reports-494';
+  if (db.getSetting(FLAG)) return;
+  db.setSetting(FLAG, `started ${new Date().toISOString()}`);
+  const { provenFix, markFixed } = await import('./analystObserver.js');
+  const { proposeNow } = await import('./analyst.js');
+  const { refreshQueued } = await import('./analystQuestions.js');
+  const setHyp = db.raw.prepare('UPDATE analyst_hypotheses SET state = ?, decided_at = ?, key = ? WHERE id = ?');
+  const open = db.raw.prepare(`SELECT id, key, data FROM analyst_hypotheses WHERE state = 'open' AND rule = 'obs_fix'
+    AND NOT EXISTS (SELECT 1 FROM analyst_questions x WHERE x.deal = 'hyp:' || analyst_hypotheses.id AND x.state = 'asked')`).all();
+  const done = [];
+  for (const h of open) {
+    const p = await provenFix(JSON.parse(h.data || '{}'), now);
+    if (!p) continue;
+    // Ключ освобождаем: иначе исправление сочли бы повтором вопроса
+    setHyp.run('gone', new Date().toISOString(), `${h.key}:old${h.id}`, h.id);
+    const r = await proposeNow({ ...p, key: h.key });
+    if (r !== 'applied') { setHyp.run('open', null, h.key, h.id); continue; }
+    db.raw.prepare("UPDATE analyst_questions SET state = 'gone' WHERE deal = ? AND state = 'queued'").run(`hyp:${h.id}`);
+    markFixed(p.data.messageId);
+    done.push(`#${p.data.plate || '?'} ${p.data.diff.join('+')}`);
+  }
+  await resetAll();
+  const texts = await refreshQueued(now);
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: fixed ${done.length} (${done.join(', ')}), questions reworded ${texts}`);
+  console.log(`One-off: reports proven by their text — fixed ${done.length} of ${open.length} (${done.join(', ')}), questions reworded ${texts}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

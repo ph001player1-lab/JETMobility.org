@@ -12,6 +12,8 @@
  *  - распознанные: ИИ сверяет запись с текстом — вид, госномер, даты, суммы (залог, доставка, аренда),
  *    пробег и топливо. Ошибка, ИИ уверен не ниже порога (90 %) и новая запись сходится со здравым смыслом
  *    (senseOf) — исправляет сам («Почему так», «Отменить»); в сообщении старше 2 дней — только даты и пробег.
+ *    Новая запись доказана самим текстом («Delivery: 900 thb», «To: … 6907» — reportProof.js) — тоже сам, и в старом
+ *    сообщении, и когда ИИ сомневается (правило obs_text); если от этого не меняются доходы и расходы в «Финансах».
  *    Иначе — вопрос автору отчёта в группе с готовыми вариантами (решение 24.12: владельцу такие не идут);
  *  - непонятые (Наблюдатель «не понял» или счёл перепиской, а это работа): ИИ разбирает и вносит в портал
  *    (analystActs.js) — запись операции, ремонт до даты, конец ремонта, сервисная книжка, поломка у клиента
@@ -38,8 +40,10 @@ import { fromMessage, cashExists } from './analystActs.js';
 import { canonKey } from './plateAlias.js';
 import { listVehicles, keyOf } from './fleetStore.js';
 import { contextOf, previousOf, senseOf, selfDoubt, maskPhones, textOf } from './groupReader.js';
+import { provenByText, moneyInText } from './reportProof.js';
 
-export const OBS_RULES = { obs_fix: 90 };
+/** obs_fix — по прочтению ИИ; obs_text — новая запись доказана текстом отчёта (своя точность) */
+export const OBS_RULES = { obs_fix: 90, obs_text: 97 };
 /** Часы проверки по Пхукету */
 export const OBS_SLOTS = [11, 14, 17, 20];
 const BKK_MS = 7 * 3600000;
@@ -186,8 +190,11 @@ export function aiFix(rec, a, text = '') {
   const trusted = (old) => old !== null && old !== undefined && numberInText(old, text);
   for (const [k] of MONEY) {
     const n = num(a[k]);
-    if (!n || !numberInText(n, text) || (rec[k] && (rec[k].amount === n || trusted(rec[k].amount)))) continue;
-    const cur = k === 'deposit' && /^[A-Z]{3}$/.test(String(a.depositCur || '')) ? a.depositCur : rec[k]?.currency || 'THB';
+    if (!n || (rec[k] && (rec[k].amount === n || trusted(rec[k].amount)))) continue;
+    // Валюта — как в тексте («500 usdt»); доставка с опечаткой («1,00 thb») следует из итога отчёта
+    const said = moneyInText(k, n, text);
+    if (!said && !numberInText(n, text)) continue;
+    const cur = said?.currency || (k === 'deposit' && /^[A-Z]{3}$/.test(String(a.depositCur || '')) ? a.depositCur : rec[k]?.currency || 'THB');
     fix[k] = { amount: n, currency: cur };
     diff.push(k);
   }
@@ -454,13 +461,13 @@ async function handle(row, a, now, propose, ctx) {
   const { fix, diff } = aiFix(rec, a, textOf(row));
   if (a.verdict === 'fix' && diff.length) {
     if (old && ctx.oldAsked >= OLD_ASK_CAP) return null;   // подождёт: вопросов по старым и так много
-    const r = await run(fixProposal(row, rec, fix, diff, a, conf, now));
+    const r = await run(await fixProposal(row, rec, fix, diff, a, conf, now));
     verdict = r === 'applied' ? 'fixed' : r === 'asked' || r === 'planned' || r === 'exists' ? 'asked' : null;
   } else if (!old) {
     // Записано как в тексте, но текст сам себе противоречит («10 days», а даты на 22 дня) — знает только автор
     const doubt = selfDoubt(row, rec);
     if (doubt) {
-      const p = fixProposal(row, rec, { ...rec, dTo: doubt.dTo }, ['dTo'], { why: `В отчёте ${doubt.days} дн., а даты — на ${doubt.span + 1} дн.` }, 60, now);
+      const p = await fixProposal(row, rec, { ...rec, dTo: doubt.dTo }, ['dTo'], { why: `В отчёте ${doubt.days} дн., а даты — на ${doubt.span + 1} дн.` }, 60, now);
       p.data.sense = ['days'];
       const r = await run({ ...p, ask: true });
       if (r === 'asked' || r === 'exists') verdict = 'asked';
@@ -488,20 +495,60 @@ async function handle(row, a, now, propose, ctx) {
   return mark(a.verdict === 'unclear' ? 'unclear' : 'ok');
 }
 
-/** Исправить запись: сам — когда ИИ уверен и всё сошлось со здравым смыслом; иначе вопрос автору */
-function fixProposal(row, rec, fix, diff, a, conf, now) {
+// Доходы и расходы отчёта в «Финансах» (залог — не доход: он вернётся клиенту)
+const FIN_KEYS = ['revenue', 'moneyIn', 'moneyOut', 'cashIn', 'prepaid', 'debt'];
+/** Исправление не меняет доходы и расходы отчёта в «Финансах» */
+async function sameFinance(row, fix) {
+  const { moneyOf: finOf, currentRates } = await import('./finance.js');
+  const { rates } = currentRates();
+  const was = finOf(row, rates);
+  const now = finOf({ ...row, kind: fix.kind, data: JSON.stringify(dataOf(row, fix)) }, rates);
+  return FIN_KEYS.every((k) => Math.abs((was[k] || 0) - (now[k] || 0)) < 1);
+}
+
+/** Новая запись доказана самим текстом отчёта, и доходы с расходами от неё не меняются → исправляет сам */
+async function proven(row, rec, fix, diff) {
+  const blocks = parse(row.data, {}).fields?.blocks || [];
+  // В отчёте две машины со своими суммами — чья сумма, решает автор
+  if (blocks.length || !provenByText(rec, fix, diff, textOf(row))) return false;
+  try { return await sameFinance(row, fix); } catch (err) {
+    console.error(`Analyst ${row.id}: Finance check failed:`, err.message);
+    return false;
+  }
+}
+
+/** Исправить запись: сам — когда ИИ уверен и всё сошлось со здравым смыслом или так написано в отчёте; иначе вопрос автору */
+async function fixProposal(row, rec, fix, diff, a, conf, now) {
   const old = now - Date.parse(row.ts) > SELF_FIX_MS;
   const sense = senseOf(row, fix, diff, { now });
   const plate = fix.to || fix.main[0] || rec.to || rec.main[0] || '';
+  const byText = !sense.length && await proven(row, rec, fix, diff);
   return {
-    key: keyOfMsg(row), rule: 'obs_fix', kind: 'obs', target: `msg:${row.id}`, confidence: conf,
-    // В сообщении старше 2 дней сам правит только даты, пробег и топливо: деньги, машины и вид уже сверены людьми
-    ask: sense.length > 0 || (old && diff.some((k) => !OLD_SELF.has(k))),
+    key: keyOfMsg(row), rule: byText ? 'obs_text' : 'obs_fix', kind: 'obs', target: `msg:${row.id}`, confidence: byText ? OBS_RULES.obs_text : conf,
+    // В сообщении старше 2 дней сам правит только даты, пробег и топливо (и то, что прямо написано в отчёте):
+    // деньги, машины и вид уже сверены людьми
+    ask: !byText && (sense.length > 0 || (old && diff.some((k) => !OLD_SELF.has(k)))),
     data: { messageId: row.id, ts: row.ts, author: clip(row.author_name, 40) || null, text: clip(textOf(row), 600),
       plate: plate || null, model: rec.model, record: rec, fix, diff, aiWhy: clip(a.why, 240) || null, aiConf: conf, sig: sigOf(rec), sig2: sig2Of(rec),
       ...(sense.length ? { sense } : {}) }
   };
 }
+
+/**
+ * Открытый вопрос «как верно записать отчёт», на который отвечает сам текст: предложение исправить запись, или null.
+ * Для разовой правки (#494): вопросы, заданные до этого правила
+ */
+export async function provenFix(d, now = Date.now()) {
+  if (d.dateTypo || d.typo || d.corrBy || !obsStillValid(d)) return null;
+  const row = q().msg.get(d.messageId);
+  const rec = recordOf(row);
+  const fix = { ...d.fix };
+  for (const k of ['deposit', 'delivery']) if ((d.diff || []).includes(k) && fix[k]) fix[k] = moneyInText(k, fix[k].amount, textOf(row)) || fix[k];
+  const p = await fixProposal(row, rec, fix, d.diff || [], { why: d.aiWhy }, d.aiConf || 0, now);
+  return p.rule === 'obs_text' ? p : null;
+}
+/** Вопрос снят: запись исправил сам Аналитик */
+export const markFixed = (messageId) => q().setCheck.run('fixed', messageId);
 
 /** Поправка к прошлому отчёту («Correction …»): какой отчёт исправляют, или null */
 function correctedOf(row, a) {
@@ -519,7 +566,7 @@ async function handleCorrection(row, target, a, conf, now, run) {
   const { fix, diff } = aiFix(rec, a, both.text);
   let verdict = 'ok';
   if (diff.length) {
-    const p = fixProposal(both, rec, fix, diff, a, conf, now);
+    const p = await fixProposal(both, rec, fix, diff, a, conf, now);
     // Ключ — по самой поправке: у одного отчёта их может быть несколько
     p.key = `obs:${target.id}:c:${row.id}`;
     p.data.corrBy = row.id;
@@ -529,7 +576,7 @@ async function handleCorrection(row, target, a, conf, now, run) {
   // Код принял поправку за отдельную операцию (вторая бронь или выдача) — это заметка
   const own = recordOf(row);
   if (OPERATION_KINDS.includes(own.kind) && conf >= OBS_RULES.obs_fix && verdict !== 'asked') {
-    const p = fixProposal(row, own, { ...own, kind: 'note' }, ['kind'], { why: 'Это поправка к прошлому отчёту, а не новая операция' }, conf, now);
+    const p = await fixProposal(row, own, { ...own, kind: 'note' }, ['kind'], { why: 'Это поправка к прошлому отчёту, а не новая операция' }, conf, now);
     await run(p);
   }
   return verdict;

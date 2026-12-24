@@ -43,12 +43,23 @@ export async function groupOptions(h) {
   let opts;
   if (h.kind === 'fleet') {
     opts = fleetOptions(d);
+  } else if (h.kind === 'field' && d.mode === 'which') {
+    // «Чей это техпаспорт?» — машины словами
+    opts = [...(d.values || []).map((v) => ({ key: String(v.value), label: v.note || `vehicle ${v.value}` })), { key: 'none', label: 'another vehicle' }];
+  } else if (h.kind === 'field') {
+    opts = fieldOptions(d);
+  } else if (h.kind === 'status' && !(d.options || []).some((o) => BOOKING_ST.test(o.status))) {
+    opts = d.options?.length ? d.options.map((o) => ({ key: o.key, label: statusWords(o) }))
+      : [{ key: 'portal', label: statusWords({ status: d.portalStatus }) }, { key: 'ws', label: statusWords({ status: d.wsStatus }) }];
   } else if (h.kind === 'link') {
     opts = [...(d.requests || []).map((r) => ({ key: String(r.id), label: `request #${r.id} ${r.model || ''} ${dm(r.from)}–${dm(r.to)}` })),
       { key: 'none', label: 'none of these requests' }];
   } else if (h.kind === 'twin') {
     opts = [{ key: 'same', label: 'the same money — count it once' }, { key: 'apart', label: 'different money — count both' }];
-  } else if (h.kind === 'obs' && !d.dateTypo) {
+  } else if (h.kind === 'obs' && d.dateTypo) {
+    const span = (x) => `${x.from ? dm(x.from) : '…'}–${dm(x.to)}`;
+    opts = [{ key: 'fix', label: `${span(d.dateTypo.now)} (wrong month in the report)` }, { key: 'keep', label: `${span(d.dateTypo.was)}, as written` }];
+  } else if (h.kind === 'obs') {
     // Отчёт прочитан по-другому: только то, чем варианты отличаются (решение 24.12)
     const { obsOptions } = await import('./groupReader.js');
     opts = obsOptions(d);
@@ -58,6 +69,61 @@ export async function groupOptions(h) {
   }
   return opts.slice(0, MAX_OPTIONS).map((o) => ({ key: String(o.key), label: tidyLabel(o.label) }))
     .filter((o) => o.key && o.label);
+}
+
+/* Слова вместо кодов (решение 24.12): в группу не уходят «r_none», «cascoUntil», «from expense:60» */
+
+// Варианты про бронь (b_…, две брони, даты брони) — свои подписи: bookingLabel в analystBookings.js
+const BOOKING_ST = /^(b_|two$)/;
+const STATUS_EN = { rent: 'rented', free: 'free', reserve: 'booked', service: 'in repair', r_none: 'not rented now', none: 'there is no such booking' };
+/** «rented from 22.12 until 30.12», «in repair until 31.12», «free» */
+export function statusWords(o) {
+  const st = STATUS_EN[o?.status] || String(o?.status || '?').replace(/_/g, ' ');
+  // «Свободна с …» — день не важен, важен ответ «свободна»
+  if (['free', 'r_none', 'none'].includes(o?.status)) return st;
+  return `${st}${o?.from ? ` from ${dm(o.from)}` : ''}${o?.to ? ` until ${dm(o.to)}` : ''}`;
+}
+
+const DOC_EN = { cascoUntil: 'insurance', taxUntil: 'road tax' };
+const FIELD_EN = { mileage: 'mileage', vin: 'VIN number', year: 'year of manufacture', color: 'colour', serviceDate: 'last service date' };
+/** Поле карточки словами: «insurance», «mileage» */
+export const fieldWords = (f) => DOC_EN[f] || FIELD_EN[f] || String(f || 'data').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+export const isDocField = (f) => Boolean(DOC_EN[f]);
+/** Срок — с годом (11.12.2027), пробег — «55,854 km» */
+export const valueWords = (f, v) => (/^\d{4}-\d{2}-\d{2}/.test(String(v)) ? `${dm(v)}.${String(v).slice(0, 4)}`
+  : f === 'mileage' && Number(v) ? `${Number(v).toLocaleString('en-US')} km` : String(v));
+
+let msgDay = null;
+/** Откуда значение — словами: «group report of 12.12», «dashboard photo of 13.12», «paid 20,701 ฿ on 11.12» */
+export function sourceWords(from, note = '') {
+  const [src, id = ''] = [String(from || '').split(':')[0], String(from || '').split(':').slice(1).join(':')];
+  if (src === 'card') return 'in the portal now';
+  if (src === 'ws') return 'from Avtoprokat';
+  if (src === 'contract') return 'from the contract';
+  if (src === 'expense') {
+    // «insurance 20,701 ฿ · 2026-12-11 · Имя»: сумма и день, без имени
+    const sum = /[\d,.\s]*\d\s*฿/.exec(note)?.[0]?.trim();
+    const day = /\d{4}-\d{2}-\d{2}/.exec(note)?.[0];
+    return sum ? `paid ${sum}${day ? ` on ${dm(day)}` : ''}` : 'from the expenses';
+  }
+  const what = { group: 'group report', dash: 'dashboard photo', book: 'registration book photo', photo: 'photo', fin: 'finance group message' }[src];
+  if (!what) return '';
+  msgDay ||= db.raw.prepare('SELECT ts FROM wa_messages WHERE id = ?');
+  const ts = id ? msgDay.get(id)?.ts : null;
+  return ts ? `${what} of ${dm(todayIso(new Date(ts)))}` : what;
+}
+
+/** Варианты по полю карточки: значение и откуда оно */
+function fieldOptions(d) {
+  const values = (d.values || []).filter((v) => String(v.value || '').trim());
+  if (isDocField(d.field)) {
+    return [...values.map((v) => ({ key: String(v.value), label: `yes, valid until ${valueWords(d.field, v.value)}` })),
+      { key: 'none', label: values.length > 1 ? 'none of these dates' : 'no, not renewed or another date' }];
+  }
+  return [...values.map((v) => {
+    const src = sourceWords(v.from, v.note);
+    return { key: String(v.value), label: `${valueWords(d.field, v.value)}${src ? ` (${src})` : ''}` };
+  }), { key: 'none', label: 'none of these' }];
 }
 
 /**
@@ -93,7 +159,8 @@ function yesNoKeys(h, opts) {
   const keys = opts.map((o) => o.key);
   const pair = (yes, no) => (keys.includes(yes) && keys.includes(no) && keys.length === 2 ? { yes, no } : null);
   if (h.kind === 'twin') return pair('same', 'apart');
-  if (h.kind === 'obs' && h.data?.dateTypo) return pair('fix', 'keep');   // «Is it 03.01 (wrong month)?» — на «Which is right?» «да» ничего не значит
+  // «Is it 03.01 (wrong month)?», «Is it #5257?» — на «Which is right?» «да» ничего не значит
+  if (h.kind === 'obs' && (h.data?.dateTypo || h.data?.typo)) return pair('fix', 'keep');
   return pair('yes', 'no');
 }
 

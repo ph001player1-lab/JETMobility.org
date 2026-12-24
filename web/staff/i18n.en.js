@@ -4724,6 +4724,7 @@ window.STAFF_I18N.en = {
   "an.r.fleet_model": "Different model in the portal and Avtoprokat",
   "an.hk.fleet": "Vehicle card",
   "an.r.obs_fix": "The Observer record does not match the group message (AI)",
+  "an.r.obs_text": "The Observer record is fixed by the words of the report itself",
   "an.hk.obs": "Observer record",
   "an.q.fleetNows": "{car}: in «Fleet», but not in Avtoprokat. What is it?",
   "an.q.fleetNosheet": "{car}: in Avtoprokat, but not in «Fleet». What is it?",

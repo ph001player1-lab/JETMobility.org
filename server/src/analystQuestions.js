@@ -59,7 +59,7 @@ import { isOwnerOrAdmin } from './opPerms.js';
 import { regbookAskList, regbookOpen, readReplyBooks } from './analystPhotos.js';
 import { obsQuestion, stillReading } from './groupReader.js';
 import { needOf, needThai, needSent, followNeeds, needReply } from './moneyNeeds.js';
-import { groupOptions, readAnswer, applyAnswer, tagOf, accountantTag, moneyOf, accQuestionThai, accOptionsThai, ACC_KINDS, APPLY_PCT } from './analystAsk.js';
+import { groupOptions, statusWords, fieldWords, valueWords, sourceWords, isDocField, readAnswer, applyAnswer, tagOf, accountantTag, moneyOf, accQuestionThai, accOptionsThai, ACC_KINDS, APPLY_PCT } from './analystAsk.js';
 
 // Свежий отчёт — спрашиваем, пока ему меньше 2 часов (потом — уже не «только что написал»)
 const FRESH_MS = 2 * 3600000;
@@ -109,6 +109,7 @@ const q = {
     WHERE p.plate = ? AND p.role != 'later' AND (m.kind IN ('issue', 'extension') OR (m.kind = 'changed' AND p.role = 'to')) AND m.status != 'ignored'
       AND m.repeat_of IS NULL AND instr(COALESCE(m.text, ''), '[portal ') = 0 ORDER BY m.ts DESC LIMIT 1`),
   // Вопросы по гипотезе (deal = 'hyp:<id>'): открытый и сколько всего
+  setText: db.raw.prepare("UPDATE analyst_questions SET question = ?, data = ? WHERE id = ? AND state = 'queued'"),
   hypOpen: db.raw.prepare("SELECT * FROM analyst_questions WHERE deal = ? AND state IN ('queued', 'asked') ORDER BY id DESC LIMIT 1"),
   hypCount: db.raw.prepare('SELECT COUNT(*) AS n FROM analyst_questions WHERE deal = ?'),
   hypState: db.raw.prepare('SELECT state FROM analyst_hypotheses WHERE id = ?'),
@@ -1383,13 +1384,13 @@ async function hypData(h0, { fin = false, prio = 2, by = null } = {}) {
 }
 
 /**
- * Вопрос по догадке-статусу перед отправкой: свежие варианты и текст. «Куда переносим?» — свободные машины
- * на сейчас (сохраняются в догадку: ответ читается по ним). null — оставить как есть, false — не отправлять
- * (выбирать уже не из чего)
+ * Вопрос по догадке перед отправкой: свежие варианты и текст (вопрос ждёт в очереди днями — слова и факты могли
+ * поменяться). «Куда переносим?» — свободные машины на сейчас (сохраняются в догадку: ответ читается по ним).
+ * null — оставить как есть, false — не отправлять (выбирать уже не из чего)
  */
 async function freshHypData(d, now) {
   const row = d.hypId ? q.hypRow.get(d.hypId) : null;
-  if (!row || row.kind !== 'status' || row.state !== 'open') return null;
+  if (!row || row.state !== 'open') return null;
   const h = { ...row, data: parse(row.data, {}) };
   if (h.data.mode === 'book_overlap' && h.data.case === 'ahead') {
     const snap = await getPortalSnapshot().catch(() => null);
@@ -1403,6 +1404,27 @@ async function freshHypData(d, now) {
   const next = await hypData(h, { fin: d.fin, prio: d.prio, by: d.by });
   if (next.opts.length < 2) return false;
   return { ...d, body: next.body, opts: next.opts, what: next.what };
+}
+
+/** Тексты вопросов, которые ждут в очереди, — по нынешним словам и фактам (их же видно во вкладке). Сколько поменялось */
+export async function refreshQueued(now = Date.now()) {
+  let n = 0;
+  for (const row of q.inState.all('queued')) {
+    const d = parse(row.data, {});
+    if (d.kind !== 'hyp') continue;
+    // «Куда переносим бронь?» — свободные машины подбираются при отправке, по Автопрокату на ту минуту
+    const h = d.hypId ? q.hypRow.get(d.hypId) : null;
+    if (h?.kind === 'status' && parse(h.data, {}).mode === 'book_overlap') continue;
+    const fresh = await freshHypData(d, now).catch(() => null);
+    if (!fresh) continue;
+    const text = oldText(row, fresh);
+    // Номер вопроса в метке появляется при отправке: сравниваем без неё
+    const bare = (s) => String(s || '').replace(/\n\[portal[^\]]*\]\s*$/, '');
+    if (bare(text) === bare(row.question)) continue;
+    q.setText.run(text, JSON.stringify(fresh), row.id);
+    n += 1;
+  }
+  return n;
 }
 
 const URGENT_DAYS = 7;
@@ -1786,21 +1808,32 @@ export function hypQuestionText(h) {
   if (h.kind === 'status' && d.mode === 'rent_nodate') return `${carEn(d)}: the rental since ${dm(d.rentFrom)} has no return date. Is it until ${dm(d.wsUntil)}?`;
   if (h.kind === 'status' && d.mode === 'ws_rent') return `${carEn(d)}: is it rented now${d.fromOpen ? '' : ` since ${dm(d.from)}`}${d.to ? ` until ${dm(d.to)}` : ''}? The portal shows no rental. Or was the vehicle returned?`;
   if (h.kind === 'status' && d.mode === 'ws_booking') return `${carEn(d)}: is there a booking ${d.from || '?'} – ${d.to || d.seen || '?'}? It is only in Avtoprokat, not in the portal.`;
-  if (h.kind === 'status') return `${carEn(d)}: the portal shows «${d.portalStatus || '?'}», Avtoprokat shows «${d.wsStatus || '?'}». Which is right now?`;
+  // Сотрудник знает факт, а не систему: «сейчас в аренде или свободна?»
+  if (h.kind === 'status') return `${carEn(d)}: what is its status now — ${[...new Set([d.portalStatus, d.wsStatus].filter(Boolean).map((x) => statusWords({ status: x })))].join(' or ')}?`;
   if (h.kind === 'link') {
     const c = d.c || {};
     const reqs = (d.requests || []).slice(0, 3).map((r) => `#${r.id} ${r.model || ''} ${dm(r.from)}–${dm(r.to)}`.replace(/\s+/g, ' ').trim()).join('; ');
     return `${c.kind === 'rent' ? 'Rental' : 'Booking'} ${carEn(c)} ${dm(c.from)}–${dm(c.to)}: which client request is it? ${reqs}${reqs ? ' — or none of them?' : ''}`;
   }
   if (h.kind === 'merge') return `Requests ${(d.requests || []).map((r) => `#${r.id}`).join(', ')}: the same client? Merge into #${d.mainId}?`;
+  if (h.kind === 'field' && d.mode === 'which') {
+    return `The registration book photo${sourceWords(d.from).replace(/^registration book photo/, '')} shows plate ${d.bookPlate || '?'}. Which vehicle is it for?`;
+  }
   if (h.kind === 'field') {
-    const vals = (d.values || []).slice(0, 4).map((v) => String(v.value)).join(' or ');
-    return `${carEn(d)}: ${d.field} — which is right: ${vals}?`;
+    const values = (d.values || []).filter((v) => String(v.value || '').trim()).slice(0, 4);
+    if (isDocField(d.field)) {
+      const src = values.length === 1 ? sourceWords(values[0].from, values[0].note) : '';
+      return `${carEn(d)}: is the ${fieldWords(d.field)} valid until ${values.map((v) => valueWords(d.field, v.value)).join(' or ')}?${src ? ` We have: ${src}.` : ''}`;
+    }
+    return `${carEn(d)}: which ${fieldWords(d.field)} is right — ${values.map((v) => valueWords(d.field, v.value)).join(' or ')}?`;
   }
   if (h.kind === 'obs' && d.dateTypo) {
     const t = d.dateTypo;
     const span = (x) => `${x.from ? dm(x.from) : '…'}–${dm(x.to)}`;
     return `${carEn(d)}: the report of ${dm(todayIso(new Date(d.ts)))} says ${span(t.was)}. Is it ${span(t.now)} (wrong month)?`;
+  }
+  if (h.kind === 'obs' && d.typo) {
+    return `${carEn({ model: d.record?.model || d.model })}: the report of ${dm(todayIso(new Date(d.ts)))} says #${d.typo.was}, but we have no such plate. Is it #${d.typo.now}?`;
   }
   if (h.kind === 'obs') return obsQuestion(d);
   if (h.kind === 'pay') {

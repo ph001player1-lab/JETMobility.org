@@ -456,7 +456,7 @@ function factText(f) {
   else if (f.k === 'act') body = `AI reading of the message: ${f.act}${f.why ? ` — ${f.why}` : ''}`;
   else if (f.k === 'agent') body = `agent ${f.name} matches: ${f.reasons}`;
   else if (f.k === 'free') body = `${f.model || ''} #${f.plate} is free${f.from ? ` ${f.from}→${f.to || f.from}` : ''}${f.same ? ' (same model)' : ''}`;
-  else if (f.k === 'datecheck') body = `the report dates ${spanEn(f.was)} look like a wrong month; with a month added ${spanEn(f.now)}: ${dateChecksEn(f)}`;
+  else if (f.k === 'datecheck') body = `the report dates ${spanEn(f.was)} look like a wrong month; with the month corrected ${spanEn(f.now)}: ${dateChecksEn(f)}`;
   else if (f.k === 'overlap') body = f.role === 'rent' ? `RENTAL${span} (${f.via}) — the vehicle was issued: a fact, not in question` : `BOOKING${span} (${f.via}) — in question: what happened to it`;
   else if (f.k === 'clients') body = `the rental client and the booking client are ${f.cmp === 'same' ? 'the SAME person (same phone or name)' : f.cmp === 'different' ? 'DIFFERENT people (different phones or names)' : 'unknown (one side has no phone or name)'}`;
   else if (f.k === 'moved') body = `the booking client (same phone) has a ${f.kind} on ${f.model || ''} #${f.plate}${span}`;

@@ -5,7 +5,9 @@
  * Сотрудник пишет «To: 04.11» вместо 04.12 или продление «05.11–17.11», отправленное 12.12. Наблюдатель
  * записывает как написано, и аренда в портале «кончается» месяц назад. Признаки ошибки:
  *  - «To» раньше «From»;
- *  - выдача, продление или замена кончаются раньше дня отчёта (больше 2 дней) и не продолжают прошлую аренду.
+ *  - выдача, продление или замена кончаются раньше дня отчёта (больше 2 дней) и не продолжают прошлую аренду;
+ *  - «Rented», а начало — через месяц: машину уже выдали, значит месяц ошибся в «From» (30.12 вместо 30.11).
+ *    Начало — день отчёта и число дней сходится — так написано в самом отчёте, исправляет сам.
  * Аналитик прибавляет месяц (к «To», а если и «From» давно прошёл — к обоим) и проверяет:
  *  - дни: в отчёте столько дней, сколько между новыми датами (считая день начала или без него);
  *  - сумма: цена в день × дни = сумма аренды или продления в отчёте;
@@ -59,6 +61,15 @@ export function plusMonth(iso) {
   return new Date(`${out}T00:00:00Z`).toISOString().slice(0, 10) === out ? out : null;
 }
 
+/** Тот же день месяцем раньше (31.12 → 30.11 нет такого дня — null) */
+export function minusMonth(iso) {
+  const d = isoDay(iso);
+  if (!d) return null;
+  const [y, m, day] = d.split('-').map(Number);
+  const out = `${m === 1 ? y - 1 : y}-${String(m === 1 ? 12 : m - 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  return new Date(`${out}T00:00:00Z`).toISOString().slice(0, 10) === out ? out : null;
+}
+
 /** Сумма аренды или продления в бат из отчёта */
 function rentThb(f) {
   for (const m of f.money || []) {
@@ -82,13 +93,16 @@ const inWs = (rents, from, to) => (!isoDay(to) || (from && to < from) ? null
   : rents.find((s) => s.from <= to && to <= s.to && (!from || (addDaysIso(s.from, -1) <= from && from <= s.to))) || null);
 
 /**
- * Кандидат на исправление: { from, to, why: 'to_before_from' | 'ended_before_report' } или null.
+ * Кандидат на исправление: { from, to, why: 'to_before_from' | 'ended_before_report' | 'start_after_report' } или null.
  * prevEnd — конец прошлой аренды по этой машине (из прежних отчётов): продление сразу после него — не ошибка
  */
 export function typoCandidate(kind, from, to, msgDay, prevEnd = null) {
   if (!isoDay(to)) return null;
   const ok = (c) => c.to && (!c.from || (c.from <= c.to && diffDays(c.from, c.to) <= MAX_SPAN_DAYS));
   if (isoDay(from) && to < from) {
+    // Машину уже выдали («Rented»), а «From» — через месяц: ошибка в месяце начала
+    const start = kind === 'issue' ? minusMonth(from) : null;
+    if (start && Math.abs(diffDays(start, msgDay)) <= LATE_DAYS && start <= to && diffDays(start, to) <= MAX_SPAN_DAYS) return { from: start, to, why: 'start_after_report' };
     const c = { from, to: plusMonth(to), why: 'to_before_from' };
     return ok(c) ? c : null;
   }
@@ -125,8 +139,12 @@ export function typoChecks(c, f, kind, prevEnd, rents, was) {
   return { days, sum: sumOk, cont, ws, facts: { n, perDay, sum, prevEnd: prevEnd || null, wsFrom: wsSeg?.from || null, wsTo: wsSeg?.to || null, wsToAt: wsSeg?.toAt || null } };
 }
 
-/** Уверенность: всё, что проверяется, сходится и Автопрокат подтверждает — 95, иначе вопрос (80) */
-export function typoConfidence(ch) {
+/**
+ * Уверенность: всё, что проверяется, сходится и Автопрокат подтверждает — 95, иначе вопрос (80).
+ * Начало в день отчёта о выдаче и верное число дней — ответ есть в самом отчёте, Автопрокат не нужен
+ */
+export function typoConfidence(ch, c = null, msgDay = null) {
+  if (c?.why === 'start_after_report' && c.from === msgDay && ch.days === true && ch.sum !== false) return DATE_RULES.date_typo;
   const vals = [ch.days, ch.sum, ch.cont, ch.ws];
   if (vals.some((v) => v === false)) return ASK_CONF;
   return ch.ws === true ? DATE_RULES.date_typo : ASK_CONF;
@@ -160,7 +178,7 @@ export function dateTypoProposals(now, out, hyps) {
     ends.set(key, c.to);
     const was = { from: rec.dFrom || null, to: rec.dTo };
     const ch = typoChecks(c, f, rec.kind, prevEnd, rentsOf(plate), was);
-    const conf = typoConfidence(ch);
+    const conf = typoConfidence(ch, c, msgDay);
     const fix = { ...rec, main: [...rec.main], dFrom: c.from || rec.dFrom, dTo: c.to };
     const p = {
       key: `dtypo:${row.id}:${c.from || ''}:${c.to}`, rule: 'date_typo', kind: 'obs', target: `msg:${row.id}`, confidence: conf,

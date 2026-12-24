@@ -4623,6 +4623,7 @@ window.STAFF_I18N.th = {
   "an.r.fleet_model": "รุ่นในพอร์ทัลและ Avtoprokat ต่างกัน",
   "an.hk.fleet": "การ์ดรถ",
   "an.r.obs_fix": "บันทึกของผู้สังเกตไม่ตรงกับข้อความในกลุ่ม (AI)",
+  "an.r.obs_text": "แก้บันทึกของผู้สังเกตตามข้อความในรายงาน",
   "an.hk.obs": "บันทึกของผู้สังเกต",
   "an.q.fleetNows": "{car}: มีใน «Fleet» แต่ไม่มีใน Avtoprokat เป็นอย่างไร?",
   "an.q.fleetNosheet": "{car}: มีใน Avtoprokat แต่ไม่มีใน «Fleet» เป็นอย่างไร?",

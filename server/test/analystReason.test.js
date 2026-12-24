@@ -176,7 +176,7 @@ test('«Проверь ещё → спросить в группе»: вопро
   const again = await ar.checkMore(id, 'group', { lang: 'ru', staff: admin });
   assert.equal(again.queued.already, true, 'второй вопрос не ставим');
   const text = aq.hypQuestionText({ kind: 'field', data: { plate: '9805', model: 'Test Bike', field: 'vin', values: [{ value: 'VINAAA111' }, { value: 'VINBBB222' }] } });
-  assert.match(text, /Test Bike #9805: vin — which is right: VINAAA111 or VINBBB222\?/);
+  assert.match(text, /Test Bike #9805: which VIN number is right — VINAAA111 or VINBBB222\?/);
   await aq.scanQuestions(NOON);
   assert.equal(sent.length, 1, 'вопрос ушёл в группу');
   assert.equal(sent[0].to, '111@g.us');

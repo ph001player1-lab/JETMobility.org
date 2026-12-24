@@ -174,10 +174,15 @@ const labelOf = (line) => {
   return m ? { label: fixWords(m[1].trim().toLowerCase().replace(/\s*\(.*?\)\s*/g, ' ').trim()), value: m[2].trim() } : null;
 };
 
+// «Changed the location» + ссылка на карту: поменяли место встречи, а не машину
+const PLACE_CHANGE = /^\W*change(d)?\s+(the\s+)?(delivery |pick ?up |drop ?off |meeting )?(location|address|place|point)\s*[.:!]*\s*$/i;
+/** Сообщение — о новом месте встречи (первая строка), а не о замене машины */
+export const placeChange = (text) => PLACE_CHANGE.test(clean(text).split('\n')[0] || '');
+
 /** Вид операции по первой строке; null — не операция */
 export function kindOf(text) {
   const body = clean(text);
-  if (!body) return null;
+  if (!body || placeChange(text)) return null;
   const rows = body.split('\n').filter((l) => l.trim());
   const said = body.split('\n')[0].replace(/[\p{Extended_Pictographic}️]/gu, '').trim().toLowerCase();
   // Первое слово с опечаткой («Boking») или другим словом («Reservation») — в отчёте из нескольких строк
@@ -334,6 +339,11 @@ export function parseAmended(text, add, ref = new Date()) {
   return { ...both, fields, plates, status: both.plates.length ? both.status : alone.status };
 }
 
+// Две подписи в одной строке: «Deposit: 15,000 thb/ 500 usd Delivery: 900 thb» — вторая сумма не залог, а доставка.
+// Делим только после суммы и только перед подписью с двоеточием
+const TWO_LABELS = /((?:thb|baht|usdt|usd|rub|gbp|euros?|eur|aud|[$€£฿₽])\)?[ \t.,]*)[ \t]+(?=(?:rent|deposit|delivery(?:[ \t]*\+[ \t]*pick ?up)?|total|received|booking received|left amount)[ \t]*:[ \t]*[~≈]?\d)/gi;
+const splitLabels = (body) => body.replace(TWO_LABELS, '$1\n');
+
 /**
  * Полный разбор: { kind, status, plates: [{ plate, model, role }], fields }
  * role: 'main' — машина операции, 'from' / 'to' — при замене, 'later' — выдадут позже (второй заказ в отчёте
@@ -352,7 +362,7 @@ export function parseMessage(text, ref = new Date()) {
     return { kind, status: 'ok', plates: platesMentioned(body), fields: kind === 'question' ? { text: body.slice(0, 300) } : {} };
   }
 
-  const lines = body.split('\n').map((l) => l.trim());
+  const lines = splitLabels(body).split('\n').map((l) => l.trim());
   const fields = { money: [], notes: [], assignees: [] };
   const plates = [];
   // Госномер прямо в первой строке: «Rented #6907»
