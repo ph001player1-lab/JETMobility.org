@@ -622,7 +622,7 @@
       const d = el.dataset;
       if ('cabUrl' in d) { el.select(); return true; }
       if (d.cabCopy) { copy(d.cabCopy, el); return true; }
-      if (d.cabQrdl) { downloadQr(st.data.links[d.cabQrdl], `qr-${st.data.source.code}-${d.cabQrdl}`); return true; }
+      if (d.cabQrdl) { downloadQr(st.data.links[d.cabQrdl], `qr-${st.data.source.short || st.data.source.code}-${d.cabQrdl}`); return true; }
       if (d.cabPocancel) { cancelAsk(Number(d.cabPocancel)); return true; }
       if (d.cabCashopen) { openCash(Number(d.cabCashopen)); return true; }
       if (d.cabCashdel) { deleteCash(Number(d.cabCashdel)); return true; }

@@ -10,7 +10,7 @@
  */
 
 import { SITE_LANGS } from './texts.js';
-import { siteSourceCode } from '../marketing.js';
+import { siteSourceShort } from '../marketing.js';
 import { kbSite, deliveryThb, deliveryPrices } from '../kb.js';
 import { TIER_LABELS, tierIndex } from '../pricing.js';
 import { todayIso } from '../dates.js';
@@ -163,7 +163,7 @@ function footer(ctx) {
 function layout(ctx, meta, main) {
   const { brand, lang } = ctx;
   return `${head(ctx, meta)}
-<body class="cl" data-whatsapp="${brand.whatsapp}" data-telegram="${brand.telegram}" data-brand="${brand.id}" data-brand-name="${esc(brand.name)}"${brand.whatsappBot ? ` data-wa-bot="1" data-site-ref="${esc(siteSourceCode(new URL(brand.origin).hostname) || '')}"` : ''} data-prefix="${langPrefix(lang)}" data-theme="classic">
+<body class="cl" data-whatsapp="${brand.whatsapp}" data-telegram="${brand.telegram}" data-brand="${brand.id}" data-brand-name="${esc(brand.name)}"${brand.whatsappBot ? ` data-wa-bot="1" data-site-ref="${esc(siteSourceShort(new URL(brand.origin).hostname) || '')}"` : ''} data-prefix="${langPrefix(lang)}" data-theme="classic">
   ${SPRITE}
 ${header(ctx, meta.alternates)}
 
@@ -629,7 +629,7 @@ export function renderNotFound(ctx) {
   const main = `
     <section class="cl-section cl-page">
       <div class="cl-wrap cl-head">
-        <p class="cl-muted">404</p>
+        <p class="cl-muted" data-not-found>404</p>
         <h1>${esc(t('nf.title'))}</h1>
         <p>${esc(t('nf.text'))}</p>
         <div class="cl-hero__ctas">

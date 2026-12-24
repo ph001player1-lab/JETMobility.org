@@ -6,6 +6,8 @@
  *   /scooters /motorbikes /cars                 разделы
  *   /cars/honda-city                            страница модели
  *   /cars-1/…, /motorbikes-1/…, /scooters/…     старые адреса Wix → 301
+ *   /k7m                      короткая ссылка источника (агента): главная, код запоминает site.js
+ *   /t/k7m, /w/k7m            она же — сразу в Telegram-бот или WhatsApp с меткой
  *   /sitemap.xml, /robots.txt
  * Готовые страницы держим в памяти минуту: каталог и наличие обновляются
  * не чаще. Картинки, стили и скрипты отдаёт Caddy из папки web/site.
@@ -27,6 +29,7 @@ import { legacyTarget } from './legacy.js';
 import * as modern from './render.js';
 import * as classic from './classic.js';
 import { esc, SITE_CSP } from './common.js';
+import { sourceByShort, shortTarget } from '../marketing.js';
 
 const PAGE_CACHE_MS = 60 * 1000;
 const pageCache = new Map();
@@ -99,6 +102,8 @@ function redirect(res, location) {
 function resolve(pathname, models) {
   const { lang, rest } = splitLang(pathname);
   if (rest === '/') return { lang, page: { kind: 'home' } };
+  // Короткая ссылка агента: та же главная (код из адреса запомнит и уберёт site.js)
+  if (/^\/[a-z0-9]{3}$/i.test(rest) && sourceByShort(rest.slice(1))) return { lang, page: { kind: 'home' }, as: pagePath(lang, { kind: 'home' }) };
 
   const bySlug = new Map(models.map((m) => [m.slug, m]));
   const byName = new Map(models.map((m) => [m.model, m]));
@@ -174,6 +179,15 @@ export async function handleSite(req, res, url) {
     return true;
   }
 
+  // Короткие ссылки агентов на ботов: 302 без кэша — номер или имя бота могут поменяться
+  const jump = /^\/([tw])\/([a-z0-9]{3})\/?$/i.exec(pathname);
+  const jumpTo = jump && shortTarget(jump[1].toLowerCase(), jump[2]);
+  if (jumpTo) {
+    res.writeHead(302, { Location: jumpTo, 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' });
+    res.end();
+    return true;
+  }
+
   const data = await siteCatalog();
   // Каталог ещё не загрузился (сервер только что запущен, таблица не отвечает):
   // страницы показываем, но поисковикам говорим «временно», чтобы они не
@@ -204,7 +218,7 @@ export async function handleSite(req, res, url) {
     return true;
   }
 
-  const key = `${brand.host}|${pathname}`;
+  const key = `${brand.host}|${found.as || pathname}`;
   const cached = pageCache.get(key);
   const version = `${data.updatedAt}|${catalogVersion()}|${contactsVersion()}|${kbVersion()}`;
   if (cached && Date.now() - cached.at < PAGE_CACHE_MS && cached.version === version) {

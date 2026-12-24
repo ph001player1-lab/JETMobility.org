@@ -38,6 +38,7 @@ import { CLIENT_STYLE_DEFAULT } from './botStyle.js';
 import { requestsLang } from './groupTexts.js';
 import { guardFromAi } from './botGuard.js';
 import { salesTechnique, salesText } from './botSales.js';
+import { hasSourceMark } from './marketing.js';
 import { HANDOFF_REASONS } from './botHandoff.js';
 
 const STYLE_KEY = 'bots.client.style';
@@ -113,7 +114,7 @@ const GREETING = /^(hi|hello|hey|hola|yo|good\s+(morning|afternoon|evening|day)|
 export function aiWanted(text) {
   const v = String(text || '').trim();
   if (v.length < 4 || !/\p{L}{2,}/u.test(v)) return false;
-  if (/\[ref:|(^|\s)\/?start\s+ref_/i.test(v)) return false;
+  if (hasSourceMark(v) || /(^|\s)\/?start\s+ref_/i.test(v)) return false;
   return !GREETING.test(v);
 }
 

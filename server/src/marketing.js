@@ -6,10 +6,13 @@
  * Карты, WhatsApp владельца, агент-частник, партнёр... Их заводит и настраивает
  * админ (или тот, кому открыт «Маркетинг: меняет») и ставит на карту по сетке.
  *
- * У каждого источника свой код. Он попадает в заявку:
- *   - сайт: ссылка вида https://jetmobility.org/?ref=КОД (код помнится 30 дней);
- *   - Telegram-бот: https://t.me/<бот>?start=ref_КОД;
- *   - WhatsApp: готовый текст с «[ref:КОД]» в ссылке wa.me.
+ * У каждого источника свой код (code, внутренний — по нему заявки, чаты и комиссии; после создания
+ * не меняется) и короткий код для ссылок (short, например k7m — без имени агента: решение владельца
+ * 24.12, клиентов отпугивало «ref=phuketnick»). Он попадает в заявку:
+ *   - сайт: https://jetmobility.org/k7m (код помнится 30 дней);
+ *   - Telegram-бот: https://jetmobility.org/t/k7m → t.me/<бот>?start=ref_k7m;
+ *   - WhatsApp: https://jetmobility.org/w/k7m → wa.me с текстом «… Code: K7M».
+ * Прежние ссылки (?ref=КОД, start=ref_КОД, «[ref:КОД]») работают как раньше.
  * Заявка с сайта без кода относится к сайту по домену.
  * Дальше заявка → клиент в CRM (по телефону) → брони и аренды → выручка.
  * Расходы: бюджет в месяц или комиссия от выручки. Для каналов, которые
@@ -17,6 +20,7 @@
  * ============================================================================
  */
 
+import { randomInt } from 'node:crypto';
 import * as db from './db.js';
 import { requestOutcomes, requestRentals } from './crm.js';
 import { tg, telegramEnabled } from './telegram/api.js';
@@ -53,6 +57,9 @@ const q = {
   all: db.raw.prepare('SELECT * FROM marketing_sources ORDER BY id'),
   byId: db.raw.prepare('SELECT * FROM marketing_sources WHERE id = ?'),
   byCode: db.raw.prepare('SELECT * FROM marketing_sources WHERE code = ?'),
+  byShort: db.raw.prepare('SELECT * FROM marketing_sources WHERE short = ?'),
+  noShort: db.raw.prepare("SELECT id FROM marketing_sources WHERE short IS NULL OR short = ''"),
+  setShort: db.raw.prepare('UPDATE marketing_sources SET short = ? WHERE id = ?'),
   setRequestHeard: db.raw.prepare('UPDATE requests SET source_ref = COALESCE(source_ref, ?), heard_from = COALESCE(heard_from, ?) WHERE id = ?'),
   insert: db.raw.prepare(`INSERT INTO marketing_sources (name, kind, code, host, contact, channels, cost_type, cost_value, badge, color, notes, col, row, active,
     own_price, can_advance, payout_to, agent_source_id, created_at, updated_at)
@@ -149,7 +156,7 @@ const parseJson = (text, fallback) => {
 };
 
 const rowOf = (r) => r && {
-  id: r.id, name: r.name, kind: r.kind, code: r.code, host: r.host || '', contact: r.contact || '',
+  id: r.id, name: r.name, kind: r.kind, code: r.code, short: r.short || '', host: r.host || '', contact: r.contact || '',
   channels: parseJson(r.channels, []).filter((c) => CHANNELS.includes(c)),
   costType: r.cost_type, costValue: r.cost_value || 0, badge: r.badge || '', color: r.color || '', notes: r.notes || '',
   col: r.col, row: r.row, active: Boolean(r.active),
@@ -159,12 +166,46 @@ const rowOf = (r) => r && {
   agentSourceId: r.agent_source_id || null
 };
 
-export const sourceByCode = (code) => rowOf(q.byCode.get(String(code || '').toLowerCase()));
+/** Источник по коду — внутреннему (phuketnick) или короткому из ссылки (k7m). Хранить везде — только source.code */
+export function sourceByCode(code) {
+  const c = String(code || '').toLowerCase();
+  return rowOf(q.byCode.get(c) || (isShort(c) ? q.byShort.get(c) : null));
+}
 export const sourceById = (id) => rowOf(q.byId.get(Number(id) || 0));
 export const allSources = () => q.all.all().map(rowOf);
 /** Ссылки источника: сайт, Telegram-бот, WhatsApp (для кабинета агента) */
 export const sourceLinks = (s) => linksOf(s, marketingSettings());
 const validCode = (code) => /^[a-z0-9_-]{3,24}$/.test(code);
+
+/* ---------------------------------------------------- Короткий код ссылки */
+
+// Буква-цифра-буква без похожих (i, l, o, 0, 1): легко прочитать и набрать, и это никогда не слово, не раздел сайта
+// и не госномер
+const SHORT_LETTERS = 'abcdefghjkmnpqrstuvwxyz';
+const SHORT_DIGITS = '23456789';
+const isShort = (v) => /^[a-hjkmnp-z][2-9][a-hjkmnp-z]$/.test(v);
+const pick = (s) => s[randomInt(s.length)];
+
+function newShort() {
+  for (let i = 0; i < 1000; i++) {
+    const v = pick(SHORT_LETTERS) + pick(SHORT_DIGITS) + pick(SHORT_LETTERS);
+    if (!q.byShort.get(v) && !q.byCode.get(v)) return v;
+  }
+  throw new Error('no free short codes');
+}
+
+/** Источники без короткого кода (первый запуск после обновления) — выдать */
+export function ensureShorts() {
+  for (const r of q.noShort.all()) q.setShort.run(newShort(), r.id);
+}
+ensureShorts();
+
+/** Источник по адресу короткой ссылки: только короткий код и только включённый источник */
+export function sourceByShort(short) {
+  const v = String(short || '').toLowerCase();
+  const s = isShort(v) ? rowOf(q.byShort.get(v)) : null;
+  return s?.active ? s : null;
+}
 
 /**
  * Коды заявок агента: его собственный и источников, привязанных к нему (его реклама) — JSON-массив
@@ -224,15 +265,28 @@ function learnBotName() {
   tg('getMe').then((me) => { if (me?.username) db.setSetting('tg_bot_username', me.username); }).catch(() => {});
 }
 
-/** Ссылки источника: сайт, Telegram-бот, WhatsApp */
+// Короткие адреса (/k7m, /t/k7m, /w/k7m) отдаёт наш сайт (site/index.js); kokoncar.com живёт на Wix — там ?ref=
+const SHORT_HOST = 'jetmobility.org';
+
+/** Ссылки источника для клиентов: сайт, Telegram-бот, WhatsApp — короткие, без имени агента */
 function linksOf(s, settings) {
   const host = s.kind === 'site' && s.host ? s.host : settings.siteHost;
-  const greeting = `Hello! I'd like to rent a vehicle. [ref:${s.code}]`;
+  const code = s.short || s.code;
   return {
-    site: `https://${host}/?ref=${s.code}`,
-    tg: settings.tgBot ? `https://t.me/${settings.tgBot}?start=ref_${s.code}` : null,
-    wa: settings.waNumber ? `https://wa.me/${settings.waNumber}?text=${encodeURIComponent(greeting)}` : null
+    site: host === SHORT_HOST && s.short ? `https://${host}/${code}` : `https://${host}/?ref=${code}`,
+    tg: settings.tgBot ? (s.short ? `https://${SHORT_HOST}/t/${code}` : `https://t.me/${settings.tgBot}?start=ref_${code}`) : null,
+    wa: settings.waNumber ? (s.short ? `https://${SHORT_HOST}/w/${code}` : waTarget(s, settings)) : null
   };
+}
+const waTarget = (s, settings) => `https://wa.me/${settings.waNumber}?text=${encodeURIComponent(`Hello! I'd like to rent a vehicle. ${s.short ? `Code: ${s.short.toUpperCase()}` : `[ref:${s.code}]`}`)}`;
+
+/** Куда ведёт короткая ссылка /t/k7m или /w/k7m; null — кода нет или бот не настроен */
+export function shortTarget(via, short) {
+  const s = sourceByShort(short);
+  const settings = marketingSettings();
+  if (!s) return null;
+  if (via === 't') return settings.tgBot ? `https://t.me/${settings.tgBot}?start=ref_${s.short}` : null;
+  return settings.waNumber ? waTarget(s, settings) : null;
 }
 
 /* ------------------------------------------------------------- Изменения */
@@ -256,11 +310,12 @@ export function saveSource(input) {
   const kind = KINDS[input.kind] ? input.kind : 'other';
   const old = input.id ? rowOf(q.byId.get(Number(input.id))) : null;
   if (input.id && !old) throw new MarketingError('not_found');
-  let code = String(input.code ?? '').trim().toLowerCase();
-  if (!code) code = old?.code || slugCode(name);
+  // Код после создания не меняется: по нему записаны заявки, чаты, переходы и комиссии — со сменой они
+  // отвязались бы от источника. Клиенты его не видят, в ссылках — короткий код
+  let code = old?.code || String(input.code ?? '').trim().toLowerCase();
+  if (!code) code = slugCode(name);
   if (!validCode(code)) throw new MarketingError('invalid_code');
-  const taken = q.byCode.get(code);
-  if (taken && taken.id !== old?.id) throw new MarketingError('code_taken');
+  if (!old && (q.byCode.get(code) || q.byShort.get(code))) throw new MarketingError('code_taken');
   const costType = COST_TYPES.includes(input.costType) ? input.costType : 'none';
   // «Агент» у рекламы: её ведёт агент — заявки и комиссия ему (только агент или партнёр, не сам источник)
   let agentSourceId = input.agentSourceId === undefined ? old?.agentSourceId || null : Number(input.agentSourceId) || null;
@@ -288,7 +343,10 @@ export function saveSource(input) {
   };
   let id = old?.id;
   if (old) q.update.run({ ...row, id: old.id });
-  else id = Number(q.insert.run({ ...row, col: null, row: null }).lastInsertRowid);
+  else {
+    id = Number(q.insert.run({ ...row, col: null, row: null }).lastInsertRowid);
+    q.setShort.run(newShort(), id);
+  }
   if (input.manual && typeof input.manual === 'object') setManual(id, input.manual);
   return id;
 }
@@ -332,20 +390,33 @@ export function countVisit(code) {
   return true;
 }
 
-/** Код из первого сообщения боту: «/start ref_КОД» (Telegram) или «[ref:КОД]» (WhatsApp) */
+/** Код из первого сообщения боту: «/start ref_КОД» (Telegram), «Code: K7M» или «[ref:КОД]» (WhatsApp) */
 export function refFromText(text) {
   return refsFromText(text)[0] || null;
 }
 
-/** Все коды из сообщения по порядку: сайт пишет «[ref:сайт] [ref:агент]…» (от старого к новому) */
+// «Code: K7M» (по-русски «Код: K7M» и т. д.); с сайта — несколько через пробел: «Code: J4B K7M»
+const CODE_LINE = /(?:^|[^\p{L}])(?:code|код|代码|รหัส)\s*[:：]\s*([a-z0-9]{3}(?:[ \t]+[a-z0-9]{3})*)(?![\p{L}\p{N}-])/giu;
+
+/**
+ * Все коды из сообщения по порядку: сайт пишет «Code: сайт агент…» (от старого к новому), прежние
+ * ссылки — «[ref:сайт] [ref:агент]». Возвращает внутренние коды источников (source.code)
+ */
 export function refsFromText(text) {
+  const v = String(text || '');
+  const hits = [...v.matchAll(/(?:^\/start\s+ref_|\[?\bref[:_#\s-]+)([a-z0-9_-]{3,24})/gi)].map((m) => ({ at: m.index, codes: [m[1]] }));
+  // Короткая метка — только настоящий короткий код источника: «Code: 831» или «код: abc» о другом
+  for (const m of v.matchAll(CODE_LINE)) hits.push({ at: m.index, codes: m[1].split(/\s+/).filter((c) => isShort(c.toLowerCase())) });
   const out = [];
-  for (const m of String(text || '').matchAll(/(?:^\/start\s+ref_|\[?\bref[:_#\s-]+)([a-z0-9_-]{3,24})/gi)) {
-    const code = m[1].toLowerCase();
-    if (sourceByCode(code) && !out.includes(code)) out.push(code);
+  for (const c of hits.sort((a, b) => a.at - b.at).flatMap((h) => h.codes)) {
+    const code = sourceByCode(c)?.code;
+    if (code && !out.includes(code)) out.push(code);
   }
   return out;
 }
+
+/** Сообщение пришло по ссылке (с сайта, от агента): в нём метка источника «[ref:…]» или «Code: K7M» */
+export const hasSourceMark = (text) => /\[ref:/i.test(String(text || '')) || (/[:：]/.test(String(text || '')) && refsFromText(text).length > 0);
 
 /** Код источника «Сайт» для домена (jetmobility.org → jetmobility) — метка в кнопках WhatsApp сайта */
 export function siteSourceCode(host) {
@@ -353,6 +424,8 @@ export function siteSourceCode(host) {
   const s = q.all.all().map(rowOf).find((x) => x.active && x.kind === 'site' && String(x.host || '').toLowerCase().replace(/^www\./, '') === h);
   return s ? s.code : null;
 }
+/** Короткий код источника «Сайт» — для метки в сообщении клиента */
+export const siteSourceShort = (host) => sourceByCode(siteSourceCode(host))?.short || '';
 
 const fresh = (at) => {
   const days = marketingSettings().refDays;
@@ -452,7 +525,7 @@ export function resolveSiteRefs(refs) {
     .filter((r) => r.s && r.s.active && r.at && fresh(new Date(r.at).toISOString()));
   if (!list.length) return null;
   const agents = list.filter((r) => isAgentKind(r.s.kind));
-  return (agents.length ? agents : list).sort((a, b) => b.at - a.at)[0].code;
+  return (agents.length ? agents : list).sort((a, b) => b.at - a.at)[0].s.code;
 }
 
 /* ------------------------------------------ Вопрос бота «Откуда узнали?» */

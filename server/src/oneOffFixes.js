@@ -21,7 +21,7 @@ import { activeStaff, setStaffAvatar, ADMIN_ROLE } from './access.js';
 import { gameRole } from './game.js';
 import { cleanAvatar } from './avatars.js';
 import { setRequestSender } from './staffSender.js';
-import { glueOldRepeats, reparseBlocks } from './journal/journal.js';
+import { glueOldRepeats, reparseBlocks, restoreContacts, setContactData } from './journal/journal.js';
 import fs from 'node:fs';
 import { invalidateStatuses, statusHistories, closeHiddenRent } from './vehicleStatus.js';
 import { checkoutTime } from './rentRules.js';
@@ -781,9 +781,48 @@ export async function fixBooking3961Moved() {
   console.log(`One-off: 3961 → 1891 — ${done.join(', ')}`);
 }
 
+/**
+ * Разово (решение владельца 24.12, #475): телефоны клиентов, которые стояли в отчётах под «Note!» и не читались
+ * (вопрос 191, бронь #5813 и ещё десятки отчётов), — вписать. Только контакт: суммы не меняются. Поэтому не трогаем:
+ *  • отчёты, где портал после этого убрал бы вторую предоплату из дохода (повтор брони на другой машине) — решает владелец;
+ *  • номер агента в «Contact» — от него появилась бы отметка агента и комиссия.
+ * Вопросы Аналитика, где контакт теперь есть, закрываются
+ */
+export async function restoreContacts475() {
+  const FLAG = 'fix:contacts-475';
+  if (db.getSetting(FLAG)) return;
+  const { prepayRepeatPairs, resetPrepayRepeats } = await import('./finance.js');
+  const { agentByPhone, agentsList } = await import('./agentMarks.js');
+  const { closeFilledQuestions } = await import('./analystQuestions.js');
+  const agents = agentsList();
+  const pairKey = (p) => `${p.id}>${p.of}`;
+  resetPrepayRepeats();
+  const known = new Set(prepayRepeatPairs().map(pairKey));
+  let agentCount = 0;
+  const done = restoreContacts({ skip: (contact) => { const hit = Boolean(agentByPhone(contact, agents)); if (hit) agentCount++; return hit; } });
+  const left = [];
+  // Возвращать по одному отчёту может понадобиться несколько раз: пары пересчитываются после каждого прохода
+  for (let i = 0; i < 5; i++) {
+    resetPrepayRepeats();
+    const fresh = prepayRepeatPairs().filter((p) => !known.has(pairKey(p)));
+    const back = done.filter((d) => !left.includes(d.id) && fresh.some((p) => p.id === d.id || p.of === d.id));
+    if (!back.length) break;
+    for (const d of back) { setContactData(d.id, d.before); left.push(d.id); }
+  }
+  resetPrepayRepeats();
+  invalidateStatuses();
+  (await import('./deals.js')).invalidateDeals();
+  (await import('./fleet.js')).invalidateFleet();
+  const closed = closeFilledQuestions();
+  (await import('./dashboard.js')).resetProblemsCache();
+  const text = `${done.length - left.length} contacts restored; left because of money: ${left.length}${left.length ? ` (${left.join(', ')})` : ''}; agent phones left: ${agentCount}; questions closed: ${closed.join(', ') || 'none'}`;
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${text}`);
+  console.log(`One-off: client contacts in old reports — ${text}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

@@ -21,12 +21,13 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import * as db from '../db.js';
-import { parseMessage as parseRaw } from './parse.js';
+import { parseMessage as parseRaw, parseAmended as parseAmendedRaw, contactIn } from './parse.js';
 import { canonParsed, canonKey } from '../plateAlias.js';
 import { parseExport } from './exportImport.js';
 
 // Разбор отчёта: сменённый госномер (plateAlias.js) сразу ведёт к нынешнему номеру машины
 const parseMessage = (text, ref) => canonParsed(parseRaw(text, ref));
+const parseAmended = (text, add, ref) => canonParsed(parseAmendedRaw(text, add, ref));
 
 // Увеличивайте при изменении parse.js — при старте сервер переразберёт старые сообщения
 // 2 — «250 euro» — сумма в EUR; топливо и пробег второй машины на следующей строке
@@ -311,7 +312,7 @@ export function editMessage(id, text, { repeat = false } = {}) {
     return true;
   }
   const add = row.edited_by === ANALYST ? JSON.parse(row.data || '{}').analystAdd || '' : '';
-  const parsed = parseMessage(add ? `${text}\n${add}` : text, new Date(row.ts));
+  const parsed = add ? parseAmended(text, add, new Date(row.ts)) : parseMessage(text, new Date(row.ts));
   // Исправление пришло повтором отчёта — это не правка в WhatsApp: отметку «исправлено» не ставим
   db.raw.prepare(`UPDATE wa_messages SET text = ?, kind = ?, status = ?, data = ?, parser = ?${repeat ? '' : ", wa_edit = 'ok', wa_edit_at = ?"} WHERE id = ?`)
     .run(text, parsed.kind, row.status === 'ignored' ? 'ignored' : parsed.status,
@@ -342,15 +343,20 @@ export function setRecord(id, { kind, status, data, editedBy = null, editedAt = 
 /**
  * Аналитик дописывает отчёт ответом автора в группе («To: 15.12», «Contact: …»): разбор отчёта вместе
  * с дописанным — только то, чего в отчёте не было (поля, исправленные человеком, остаются). Текст отчёта
- * не меняется, дописанное — в data.analystAdd. Возвращает { row, added: ['to', 'contact', …] } или null
+ * не меняется, дописанное — в data.analystAdd. want — о чём спрашивали: на вопрос о контакте телефон или ник
+ * засчитывается в любом виде. Возвращает { row, added: ['to', 'contact', …] } или null
  */
-export function amendReport(id, addText) {
+export function amendReport(id, addText, { want = [] } = {}) {
   const row = q.get.get(id);
-  const add = String(addText || '').trim();
+  let add = String(addText || '').trim();
   if (!row || !add) return null;
   const data = JSON.parse(row.data || '{}');
+  if (want.includes('contact') && !/^contact\s*:/im.test(add)) {
+    const contact = contactIn(add);
+    if (contact) add = `${add}\nContact: ${contact}`;
+  }
   const extra = [data.analystAdd, add].filter(Boolean).join('\n');
-  const parsed = parseMessage(`${row.text}\n${extra}`, new Date(row.ts));
+  const parsed = parseAmended(row.text, extra, new Date(row.ts));
   const base = data.fields || {};
   const fields = { ...base };
   const added = [];
@@ -652,6 +658,41 @@ export function reparseBlocks(sinceIso) {
   }
   return done;
 }
+
+/**
+ * Разово (#475): отчёты, где телефон клиента стоит под «Note!», а разбор раньше его там не видел. Дописывает
+ * только контакт (и убирает эту строку из заметок и «кому поручено»); даты, деньги, вид, машины и отметка
+ * «кто исправил» не меняются. Исправленные человеком — не трогаем. skip(contact) — такой контакт не вписывать.
+ * Возвращает [{ id, ts, before }] — before: прежние данные, чтобы вернуть (setContactData)
+ */
+export function restoreContacts({ skip = () => false } = {}) {
+  const rows = db.raw.prepare(`SELECT id, ts, text, data, edited_by FROM wa_messages WHERE status != 'ignored' AND repeat_of IS NULL
+    AND (edited_by IS NULL OR edited_by = ?) AND kind IN (${OPERATION_KINDS.map(() => '?').join(',')}) ORDER BY ts`).all(ANALYST, ...OPERATION_KINDS);
+  const done = [];
+  for (const row of rows) {
+    const data = JSON.parse(row.data || '{}');
+    if (data.fields?.contact) continue;
+    const ref = new Date(row.ts);
+    const parsed = data.analystAdd ? parseAmended(row.text, data.analystAdd, ref) : parseMessage(row.text, ref);
+    const contact = parsed.fields?.contact;
+    if (!contact || skip(contact)) continue;
+    const fields = { ...data.fields, contact };
+    // Строка с этим телефоном (ником) больше не заметка и не «кому поручено»
+    for (const k of ['notes', 'assignees']) {
+      if (!Array.isArray(fields[k])) continue;
+      const left = fields[k].filter((x) => (parsed.fields[k] || []).includes(x) || !sameContact(x, contact));
+      if (left.length) fields[k] = left; else delete fields[k];
+    }
+    setContactData(row.id, { ...data, fields });
+    done.push({ id: row.id, ts: row.ts, before: data });
+  }
+  return done;
+}
+const sameContact = (line, contact) => {
+  const d = contact.replace(/\D/g, '');
+  return d.length >= 7 ? String(line).replace(/\D/g, '').includes(d) : String(line).toLowerCase().includes(contact.replace(/^@/, '').toLowerCase());
+};
+export const setContactData = (id, data) => db.raw.prepare('UPDATE wa_messages SET data = ? WHERE id = ?').run(JSON.stringify(data), id);
 
 /* ----------------------------------------------------------- Чтение */
 

@@ -118,14 +118,30 @@
 
   /* ------------------------------------------------ Реферальная ссылка */
 
-  // ?ref=КОД (агент, реклама, соцсеть): сайт помнит все коды, по которым приходил
-  // человек, и отдаёт их с заявкой. Какой засчитать (срок, «агент важнее рекламы») —
-  // решает сервер по настройкам вкладки «Маркетинг». Переход считаем раз за посещение.
+  // Короткая ссылка /k7m или прежняя ?ref=КОД (агент, реклама, соцсеть): сайт помнит все коды, по
+  // которым приходил человек, и отдаёт их с заявкой. Какой засчитать (срок, «агент важнее рекламы») —
+  // решает сервер по настройкам вкладки «Маркетинг». Переход считаем раз за посещение. Код из адреса
+  // сразу убираем: дальше клиент видит обычный jetmobility.org
+  const SHORT_RE = /^[a-hjkmnp-z][2-9][a-hjkmnp-z]$/;
+  function takeRefFromUrl() {
+    const path = /^(\/(?:ru|th|zh))?\/([a-z0-9]{3})$/i.exec(location.pathname);
+    const query = new URLSearchParams(location.search);
+    const short = path && SHORT_RE.test(path[2].toLowerCase()) ? path[2].toLowerCase() : '';
+    const code = short || (query.get('ref') || '').toLowerCase();
+    // На странице «не найдено» адрес не трогаем: кода нет, показывать главную под ним нельзя
+    if (short && document.querySelector('[data-not-found]')) return '';
+    if (short || query.has('ref')) {
+      query.delete('ref');
+      const rest = query.toString();
+      try { history.replaceState(history.state, '', `${short ? path[1] || '/' : location.pathname}${rest ? `?${rest}` : ''}${location.hash}`); } catch { /* адрес останется как был */ }
+    }
+    return code;
+  }
   function referrals() {
     let list = [];
     try { list = JSON.parse(localStorage.getItem('jm_refs') || '[]'); } catch { list = []; }
     if (!Array.isArray(list)) list = [];
-    const fromUrl = (new URLSearchParams(location.search).get('ref') || '').toLowerCase();
+    const fromUrl = takeRefFromUrl();
     if (/^[a-z0-9_-]{3,24}$/.test(fromUrl)) {
       list = [...list.filter((r) => r && r.code !== fromUrl), { code: fromUrl, at: Date.now() }].slice(-10);
       try { localStorage.setItem('jm_refs', JSON.stringify(list)); } catch { /* без памяти — только это посещение */ }
@@ -169,20 +185,36 @@
 
   // jetmobility.org: WhatsApp ведёт на бота компании — добавляем метку источника:
   // сначала сам сайт, потом коды ссылок, по которым человек приходил (агент, реклама…)
-  const WA_TAGS = document.body.dataset.waBot
-    ? [...new Set([document.body.dataset.siteRef, ...REFS.map((r) => r && r.code)].filter(Boolean))].slice(-4).map((c) => `[ref:${c}]`).join(' ')
-    : '';
-  const tagged = (text) => (WA_TAGS && !String(text).includes('[ref:') ? `${text}\n\n${WA_TAGS}` : String(text));
+  // («Code: J4B K7M»; короткие коды — без имени агента)
+  const WA_BOT = Boolean(document.body.dataset.waBot);
+  const CODE_WORD = { ru: 'Код', th: 'รหัส', zh: '代码' }[state.lang] || 'Code';
+  // Старые коды из памяти браузера (?ref=phuketnick) → короткие; { phuketnick: 'k7m' }
+  const shorts = {};
+  function waTags() {
+    if (!WA_BOT) return '';
+    const codes = [...new Set([document.body.dataset.siteRef, ...REFS.map((r) => r && (shorts[r.code] || r.code))].filter(Boolean))].slice(-4);
+    const short = codes.filter((c) => SHORT_RE.test(c)).map((c) => c.toUpperCase());
+    const old = codes.filter((c) => !SHORT_RE.test(c)).map((c) => `[ref:${c}]`);
+    return [short.length ? `${CODE_WORD}: ${short.join(' ')}` : '', ...old].filter(Boolean).join(' ');
+  }
+  const tagged = (text) => { const tags = waTags(); return tags ? `${text}\n\n${tags}` : String(text); };
 
   function waLink(text) {
     return `https://wa.me/${WHATSAPP}?text=${encodeURIComponent(tagged(text))}`;
   }
   // Кнопки WhatsApp, которые нарисовал сервер, — тоже с меткой
-  if (WA_TAGS) {
-    for (const a of document.querySelectorAll('a[href^="https://wa.me/"]')) {
-      const u = new URL(a.href);
-      a.href = `https://wa.me/${u.pathname.replace(/\D/g, '')}?text=${encodeURIComponent(tagged(u.searchParams.get('text') || ''))}`;
+  const serverLinks = WA_BOT ? [...document.querySelectorAll('a[href^="https://wa.me/"]')].map((a) => ({ a, url: new URL(a.href) })) : [];
+  function tagServerLinks() {
+    for (const { a, url } of serverLinks) {
+      a.href = `https://wa.me/${url.pathname.replace(/\D/g, '')}?text=${encodeURIComponent(tagged(url.searchParams.get('text') || ''))}`;
     }
+  }
+  tagServerLinks();
+  // Браузер помнит прежние коды — спросить короткие, чтобы имя агента не попало в сообщение
+  const oldCodes = WA_BOT ? [...new Set(REFS.map((r) => r && r.code).filter((c) => c && !SHORT_RE.test(c)))].slice(-10) : [];
+  if (oldCodes.length) {
+    fetch(`${API}/short?codes=${encodeURIComponent(oldCodes.join(','))}`).then((r) => r.json())
+      .then((d) => { Object.assign(shorts, d.short || {}); tagServerLinks(); }).catch(() => { /* останется прежняя метка */ });
   }
 
   /* ---------------------------------------------------------------- Шапка */

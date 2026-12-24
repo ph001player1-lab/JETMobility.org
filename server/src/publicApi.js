@@ -366,7 +366,7 @@ async function createSiteRequest(req, res) {
     lang: LANGUAGES[body.lang] ? body.lang : null,
     // Реферальный код (ссылка ?ref=… агента, рекламы, соцсети) и домен сайта
     // (сайт присылает все запомненные коды; агент важнее рекламы, срок — из настроек «Маркетинга»)
-    sourceRef: resolveSiteRefs(body.refs) || (body.ref && sourceByCode(body.ref)?.active ? String(body.ref).toLowerCase() : null),
+    sourceRef: resolveSiteRefs(body.refs) || activeCode(body.ref),
     siteHost: siteHostOf(req)
   });
   attachCombo(placed.request, combo);
@@ -399,7 +399,7 @@ async function createSiteDraft(req, res) {
   if (!isDraftCode(code)) throw new HttpError(400, 'invalid_code');
   const via = body.via === 'tg' ? 'tg' : 'wa';
   const lang = LANGUAGES[body.lang] ? body.lang : null;
-  const sourceRef = resolveSiteRefs(body.refs) || (body.ref && sourceByCode(body.ref)?.active ? String(body.ref).toLowerCase() : null);
+  const sourceRef = resolveSiteRefs(body.refs) || activeCode(body.ref);
   // Вопрос из формы «Связаться с нами» → Telegram: бот получит его текст как первое сообщение клиента
   if (body.kind === 'question') {
     const message = cleanText(body.message, 1000);
@@ -433,11 +433,32 @@ async function createSiteDraft(req, res) {
   return sendJson(res, 200, { ok: true, code });
 }
 
+/** Код из заявки сайта (?ref= или короткий) → внутренний код включённого источника */
+function activeCode(ref) {
+  const s = ref ? sourceByCode(String(ref).slice(0, 24)) : null;
+  return s?.active ? s.code : null;
+}
+
 /** POST /api/public/visit { ref } — переход по реферальной ссылке (сайт шлёт один раз за посещение) */
 async function visit(req, res) {
   const body = await readJson(req).catch(() => ({}));
   if (!visitLimiter.hit(clientIp(req))) throw new HttpError(429, 'too_many_requests');
   sendJson(res, 200, { ok: countVisit(String(body.ref || '').slice(0, 24)) });
+}
+
+/**
+ * GET /api/public/short?codes=a,b — короткие коды вместо прежних. Браузер клиента мог запомнить старый код
+ * (?ref=phuketnick) — чтобы имя агента не попало в сообщение WhatsApp, сайт меняет его на короткий
+ */
+function shortCodes(req, res, url) {
+  if (!visitLimiter.hit(clientIp(req))) throw new HttpError(429, 'too_many_requests');
+  const out = {};
+  for (const c of String(url.searchParams.get('codes') || '').toLowerCase().split(',').slice(0, 10)) {
+    const s = /^[a-z0-9_-]{3,24}$/.test(c) ? sourceByCode(c) : null;
+    if (s?.active && s.short) out[c] = s.short;
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  sendJson(res, 200, { ok: true, short: out });
 }
 
 // Счётчик kokoncar.com: с одного адреса — не больше 400 событий в час (лишние молча не считаем)
@@ -485,6 +506,7 @@ const ROUTES = {
   // Подпись документа клиентом по ссылке (documents.js)
   'POST /api/public/sign': (req, res) => publicSign(req, res),
   'POST /api/public/visit': visit,
+  'GET /api/public/short': shortCodes,
   'POST /api/public/hit': siteHit,
   'GET /api/public/catalog': catalog,
   'GET /api/public/availability': availability,

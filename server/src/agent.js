@@ -502,7 +502,7 @@ export async function agentCabinetData(staff, url) {
     canPay: preview && can(staff, 'marketing.edit'),
     canRequest: !preview,
     agents: preview ? agentsOfSource(s.id).map((a) => ({ name: a.name, email: a.email, telegram: Boolean(a.telegramId) })) : undefined,
-    source: { id: s.id, name: s.name, kind: s.kind, code: s.code, active: s.active },
+    source: { id: s.id, name: s.name, kind: s.kind, code: s.code, short: s.short, active: s.active },
     links: sourceLinks(s),
     visits: { days30: q.visits.get(s.code, since30).n, total: q.visits.get(s.code, '0000-00-00').n },
     commission: { percent, accrued, paid, balance, pending: round(Math.max(pending, pay.expected)) },

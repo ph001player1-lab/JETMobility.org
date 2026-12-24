@@ -423,7 +423,7 @@ async function fleetView() {
 
 function siteView(now) {
   const live = siteOnline(now);
-  const names = new Map(allSources().map((s) => [low(s.code), s.name]));
+  const names = new Map(allSources().flatMap((s) => [[low(s.code), s.name], [low(s.short), s.name]]));
   const label = (src) => {
     if (src.startsWith('ref:')) return names.get(low(src.slice(4))) || `ссылка ${src.slice(4)}`;
     if (src.startsWith('utm:')) return `реклама: ${src.slice(4)}`;

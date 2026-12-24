@@ -219,6 +219,61 @@ export function serviceDoneFor(text, plate) {
   return said.length ? said.every((b) => serviceDoneOf(b.text)) : serviceDoneOf(`${top}\n${mine.map((b) => b.text).join('\n')}`);
 }
 
+/* ------------------------------------------------------------ Контакт клиента */
+
+// «+7 925 000-00-00», «+66 (81) 234 5678»; тайский без плюса — «081-234-5678»
+const PHONE_RE = /\+\d[\d\s().-]{7,20}\d|(?<![\d+])0[689]\d(?:[\s-]?\d){7}(?!\d)/;
+// Строка целиком — телефон (можно с «WhatsApp» / «Telegram» после него). Без плюса — только тайский мобильный:
+// просто длинное число может быть счётом или номером заказа
+const PHONE_LINE = /^(\+\d[\d\s().-]{7,20}\d|0[689]\d(?:[\s-]?\d){7})\s*[(,–-]?\s*(?:whats ?app|telegram|viber|line|wa|tg)?\s*\)?[.!]?$/i;
+const MESSENGER_LINE = /^(telegram|whatsapp|line)$/i;
+const phoneOk = (v) => { const n = String(v || '').replace(/\D/g, '').length; return n >= 9 && n <= 15; };
+/** Похоже на контакт: телефон, @ник или ссылка на чат (а не «Contact: will send later») */
+const contactLike = (v) => phoneOk(String(v || '').match(PHONE_RE)?.[0]) || phoneOk(/^[\d\s()+.-]+$/.test(v || '') ? v : '')
+  || /^@[A-Za-z]\w{2,}/.test(v || '') || /(?:t|wa)\.me\//i.test(v || '');
+
+/**
+ * Контакт клиента в ответе сотрудника, написанном как угодно: «it's +7 925 …», «89250000000», «@nick telegram»,
+ * «t.me/nick». Отметки людей («@66812345678», «@~Имя») — не контакт. null — контакта нет
+ */
+export function contactIn(text) {
+  const body = clean(text).replace(/@~\S*/g, ' ').replace(/@\d{8,}/g, ' ');
+  const bare = body.match(/(?<![\d#.,/])\d(?:[\s()-]{0,2}\d){9,14}(?![\d.,/])/)?.[0];
+  // Без плюса: «5000 3000 1000» — суммы, а не телефон
+  const sums = String(bare || '').split(/[\s()-]+/).filter((g) => /^\d{2,3}00$/.test(g)).length > 1;
+  const phone = body.match(PHONE_RE)?.[0] || (sums ? null : bare);
+  if (phoneOk(phone)) return phone.replace(/\s+/g, ' ').trim();
+  const link = body.match(/(?:https?:\/\/)?t\.me\/([A-Za-z]\w{3,31})/i);
+  if (link) return `@${link[1]}`;
+  for (const line of body.split('\n')) {
+    // «@nick» — ник, только если в строке больше ничего нет: «@Alex please send it» — обращение к сотруднику
+    const m = line.trim().match(/^(?:(?:contact|client'?s?|customer'?s?|telegram|tg|nick(?:name)?|is|it'?s|ник|клиент|телеграм|контакт)[\s:–-]+)*@([A-Za-z]\w{2,31})\s*(?:\(?(?:telegram|tg|телеграм)\)?)?[.!]?$/i);
+    if (m) return `@${m[1]}`;
+  }
+  return null;
+}
+
+/**
+ * Отчёт с дописанным ответом сотрудника. Ответ читается и вместе с отчётом, и сам по себе (под первой строкой
+ * отчёта): если отчёт кончается заметкой («Note! …»), приклеенный к нему ответ попал бы в ту же заметку
+ */
+export function parseAmended(text, add, ref = new Date()) {
+  const both = parseMessage(`${text}\n${add}`, ref);
+  const head = clean(text).split('\n')[0];
+  const alone = head ? parseMessage(`${head}\n${add}`, ref) : null;
+  if (!alone || alone.kind !== both.kind) return both;
+  const fields = { ...both.fields };
+  for (const [k, v] of Object.entries(alone.fields || {})) {
+    if (['money', 'notes', 'assignees', 'model', 'blocks'].includes(k)) continue;
+    if (fields[k] === undefined || fields[k] === null || fields[k] === '') fields[k] = v;
+  }
+  const seen = new Set((fields.money || []).map((m) => m.key));
+  const money = [...(fields.money || []), ...(alone.fields?.money || []).filter((m) => !seen.has(m.key))];
+  if (money.length) fields.money = money;
+  const plates = both.plates.length ? both.plates : alone.plates;
+  return { ...both, fields, plates, status: both.plates.length ? both.status : alone.status };
+}
+
 /**
  * Полный разбор: { kind, status, plates: [{ plate, model, role }], fields }
  * role: 'main' — машина операции, 'from' / 'to' — при замене.
@@ -255,7 +310,22 @@ export function parseMessage(text, ref = new Date()) {
       if (rest !== line && rest) fields.notes.push(rest);
       continue;
     }
-    if (noteMode) { fields.notes.push(line); continue; }
+    if (noteMode) {
+      // «Contact» с телефоном под заметкой («Note! … / Contact / +7 …») — это контакт клиента, а не заметка.
+      // Даты и суммы под заметкой не берём: там бывает второй заказ
+      const own = !fields.contact && /^contact\s*(:|$)/i.test(line);
+      const inline = own ? line.split(':').slice(1).join(':').trim() : '';
+      const at = own && !inline ? lines.findIndex((l, k) => k > i && l) : -1;
+      const value = inline || (at > 0 ? lines[at] : '');
+      if (own && contactLike(value)) {
+        fields.contact = value.replace(/\s+/g, ' ').trim();
+        if (at > 0) i = at;
+        continue;
+      }
+      if (fields.contact && MESSENGER_LINE.test(line)) continue;
+      fields.notes.push(line);
+      continue;
+    }
 
     const lv = labelOf(line);
     const plate = plateOf(line);
@@ -315,7 +385,7 @@ export function parseMessage(text, ref = new Date()) {
       if (perDay) { (block || fields).perDay = { amount: parseNumber(perDay[1]), currency: CURRENCIES[perDay[2].toLowerCase()] }; continue; }
       if (/^no helmets?\b/i.test(line)) { fields.helmets = 0; continue; }
       if (/^no booking payments? received/i.test(line)) { fields.bookingPaid = false; continue; }
-      if (/^(telegram|whatsapp|line)$/i.test(line)) continue;
+      if (MESSENGER_LINE.test(line)) continue;
       const amounts = amountsIn(line);
       if (amounts.length) { fields.money.push({ key: 'other', label: line.slice(0, 60), amounts, text: line }); continue; }
       fields.notes.push(line);
@@ -361,6 +431,12 @@ export function parseMessage(text, ref = new Date()) {
       continue;
     }
     fields.notes.push(line);
+  }
+
+  // Слова «Contact» нет, но телефон стоит отдельной строкой — это контакт клиента
+  if (!fields.contact) {
+    const k = fields.notes.findIndex((l) => PHONE_LINE.test(l) && phoneOk(l.match(PHONE_LINE)[1]));
+    if (k >= 0) fields.contact = fields.notes.splice(k, 1)[0].match(PHONE_LINE)[1].replace(/\s+/g, ' ').trim();
   }
 
   if (fields.blocks) {

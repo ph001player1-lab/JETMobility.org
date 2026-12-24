@@ -9,7 +9,7 @@
  */
 
 import { SITE_LANGS } from './texts.js';
-import { siteSourceCode } from '../marketing.js';
+import { siteSourceShort } from '../marketing.js';
 import { pagePath, langPrefix, CATEGORY_BY_TYPE, TYPE_ORDER } from './urls.js';
 import {
   LANG_LABEL, NAV_KEY, esc, money, icon, isFullPhoto, waLink, tgLink, head, SPRITE, LOCK, crumbs, search,
@@ -321,7 +321,7 @@ function contact(ctx) {
 function layout(ctx, meta, main) {
   const { brand, lang } = ctx;
   return `${head(ctx, meta)}
-<body data-whatsapp="${brand.whatsapp}" data-telegram="${brand.telegram}" data-brand="${brand.id}" data-brand-name="${esc(brand.name)}"${brand.whatsappBot ? ` data-wa-bot="1" data-site-ref="${esc(siteSourceCode(new URL(brand.origin).hostname) || '')}"` : ''} data-prefix="${langPrefix(lang)}" data-theme="modern">
+<body data-whatsapp="${brand.whatsapp}" data-telegram="${brand.telegram}" data-brand="${brand.id}" data-brand-name="${esc(brand.name)}"${brand.whatsappBot ? ` data-wa-bot="1" data-site-ref="${esc(siteSourceShort(new URL(brand.origin).hostname) || '')}"` : ''} data-prefix="${langPrefix(lang)}" data-theme="modern">
   ${SPRITE}
 ${topbar(ctx, meta.alternates)}
 ${header(ctx)}
@@ -459,7 +459,7 @@ export function renderNotFound(ctx, data) {
   const main = `
     <section class="section notfound">
       <div class="container">
-        <p class="eyebrow eyebrow--dark">404</p>
+        <p class="eyebrow eyebrow--dark" data-not-found>404</p>
         <h1>${esc(t('nf.title'))}</h1>
         <p class="muted">${esc(t('nf.text'))}</p>
         <div class="hero__ctas">

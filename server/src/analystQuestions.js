@@ -45,7 +45,7 @@ import * as db from './db.js';
 import { nowIso, DAY_MS, workingMinutes, WORK_FROM_H, WORK_TO_H, BANGKOK_MS, escapeHtml } from './util.js';
 import { analystOn, analystTasks, isDry, BY } from './analyst.js';
 import { amendReport } from './journal/journal.js';
-import { parseDate, datesFor } from './journal/parse.js';
+import { parseDate, datesFor, contactIn } from './journal/parse.js';
 import { TAX_PER_DAY } from './analystDocs.js';
 import { getPortalSnapshot, invalidateFleet, plateKey, freePlatesLike, freeUnitsLike } from './fleet.js';
 import { addStatusEvent, addCheck, confirmAfterEvent, setEventWa, invalidateStatuses, StatusError, cancelledBookings, freeOnDates, repairStarts } from './vehicleStatus.js';
@@ -150,6 +150,10 @@ export const FIELD_HINT = {
   contact: 'client phone or nick (Contact: …)',
   rent: 'rent amount (Rent: … THB)',
   deposit: 'deposit (Deposit: … or «no deposit»)'
+};
+// Пример, когда ответ прочитать не вышло: прислать только это
+const FIELD_EXAMPLE = {
+  plate: '#1234', dates: 'From: 20.12, To: 25.12', to: 'To: 25.12', contact: 'Contact: +66 81 234 5678', rent: 'Rent: 5000 THB', deposit: 'Deposit: 3000 THB'
 };
 const FIELD_RU = { plate: 'госномер', dates: 'даты', to: 'дата возврата', contact: 'телефон или ник клиента', rent: 'сумма аренды', deposit: 'залог' };
 
@@ -323,9 +327,16 @@ function freshText(row, missing, how, d = null) {
     return `${head}: ${d.question}\nReply to this message.\n${MARK(row.id)}`;
   }
   const list = missing.map((k) => FIELD_HINT[k]).join(', ');
-  const head = how === 'again' ? '📝 Thanks! Still missing' : how === 'unclear' ? '🤔 Sorry, I didn\'t get it. Please add' : '📝 Please add to this report';
   const free = missing.includes('plate') && d?.free ? `${freeLine(d.free, d.from, d.to)}\n` : '';
-  return `${head}: ${list}.\n${free}Reply to this message.\n${MARK(row.id)}`;
+  const tail = `${free}Reply to this message.\n${MARK(row.id)}`;
+  const example = missing.map((k) => FIELD_EXAMPLE[k]).join(', ');
+  // «Уже есть в отчёте» — перечитал и не нашёл: так и сказать, а не «не понял»
+  if (how === 'already') return `🔎 I read the report again but can't find it: ${list}.\nPlease send just this, for example: ${example}\n${tail}`;
+  // Одну и ту же фразу не повторяем: второй раз — с примером, третий — последний, дальше задача админу
+  if (how === 'unclear' && d?.unclear === 2) return `🤔 I still can't read it. Please send just this, for example: ${example}\n${tail}`;
+  if (how === 'unclear' && d?.unclear > 2) return `🤔 Still missing: ${list}. If you don't have it, just say so — I'll pass it to the admin.\n${tail}`;
+  const head = how === 'again' ? '📝 Thanks! Still missing' : how === 'unclear' ? '🤔 Sorry, I didn\'t get it. Please add' : '📝 Please add to this report';
+  return `${head}: ${list}.\n${tail}`;
 }
 
 function oldText(row, d) {
@@ -453,12 +464,22 @@ Today is ${todayIso(new Date(now))} (Bangkok). Classify the answer to the bot qu
   }
 }
 
+/** Строка «Contact: …» от ИИ — только если этот телефон или ник есть в отчёте или в ответе (не придуман) */
+function realContact(line, source) {
+  const v = line.match(/^contact\s*:\s*(.+)$/i)?.[1];
+  if (!v) return true;
+  const digits = v.replace(/\D/g, '');
+  if (digits.length >= 7) return source.replace(/\D/g, '').includes(digits.slice(-7));
+  const nick = v.match(/[\p{L}_][\p{L}\d_.]{2,}/u)?.[0];
+  return Boolean(nick) && source.toLowerCase().includes(nick.toLowerCase());
+}
+
 async function aiFresh(reportText, missing, answer, now) {
   try {
     const r = await askAi(`You help fill a rental report from a WhatsApp work group. Staff answered what was missing, in free words.
-Today is ${todayIso(new Date(now))} (Bangkok). Turn the answer into report lines in the company format. Only what the answer says; never invent.`,
+Today is ${todayIso(new Date(now))} (Bangkok). Turn the answer into report lines in the company format. Only what the answer says; if it says the data is already in the report, copy it from the report exactly. Never invent.`,
     `Report:\n${reportText}\n\nMissing: ${missing.map((k) => FIELD_HINT[k]).join(', ')}\n\nAnswer: ${answer}`, FRESH_SCHEMA);
-    return r?.understood ? (r.lines || []).map((l) => clip(l, 120)).filter(Boolean).slice(0, 8) : [];
+    return r?.understood ? (r.lines || []).map((l) => clip(l, 120)).filter((l) => l && realContact(l, `${reportText}\n${answer}`)).slice(0, 8) : [];
   } catch (err) {
     console.error('Analyst fresh answer AI failed:', err.code || err.message);
     return [];
@@ -534,6 +555,49 @@ function freshCandidates(now) {
   }
 }
 
+// «Номер уже есть», «it's in the report», «см. выше» — ответ отсылает к самому отчёту
+const ALREADY_RE = /\balready\b|\battached\b|\babove\b|\bin\s+(?:the|this|my)\s+(?:report|message|post)\b|\b(?:it'?s|its|is)\s+(?:there|here)\b|уже|выше|в\s+отч[её]те|в\s+сообщении|มีแล้ว|อยู่แล้ว|ด้านบน|ข้างบน/i;
+// Телефоны в этих строках — не клиента
+const NOT_CLIENT_LINE = /courier|driver|deliver|pick(?:ed)?\s*up|bank|account|transfer|received|курьер|คนส่ง|@/i;
+
+/**
+ * Дописать отчёт ответом сотрудника: правила → сам отчёт (когда ответили «уже есть») → ИИ.
+ * → { res — как у amendReport, left — чего всё ещё нет }
+ */
+async function fillReport(report, before, answer, now, only = (list) => list) {
+  const leftOf = (r) => only(missingOf(report.kind, parse(r.row.data, {}), r.row.text));
+  let res = amendReport(report.id, answer, { want: before });
+  let left = res ? leftOf(res) : before;
+  const stuck = () => left.length > 0 && left.length === before.length && left.every((k) => before.includes(k));
+  const add = (text) => {
+    const r = text ? amendReport(report.id, text, { want: before }) : null;
+    if (r) { res = r; left = leftOf(r); }
+  };
+  if (stuck() && left.includes('contact') && ALREADY_RE.test(answer)) {
+    const contact = contactIn(String(report.text || '').split('\n').filter((l) => !NOT_CLIENT_LINE.test(l)).join('\n'));
+    if (contact) add(`Contact: ${contact}`);
+  }
+  // Правилами не дописалось ничего из нужного — ИИ переводит ответ в строки отчёта
+  if (stuck()) add((await aiFresh(report.text, before, answer, now)).join('\n'));
+  if (res) { invalidateStatuses(); invalidateFleet(); }
+  return { res, left };
+}
+
+/** Разово (#475): вопросы «допишите отчёт», где всё уже есть (контакт нашёлся), — закрыть. Возвращает номера */
+export function closeFilledQuestions() {
+  const done = [];
+  const rows = db.raw.prepare("SELECT * FROM analyst_questions WHERE fresh = 1 AND state IN ('queued', 'asked', 'expired') AND msg_id IS NOT NULL").all();
+  for (const row of rows) {
+    const d = parse(row.data, {});
+    if (d.kind === 'msg' || (row.state === 'expired' && !d.noAnswer)) continue;
+    const r = q.report.get(row.msg_id);
+    if (!r || missingOf(r.kind, parse(r.data, {}), r.text).length) continue;
+    q.setState.run('gone', JSON.stringify(d), row.id);
+    done.push(row.id);
+  }
+  return done;
+}
+
 /** Ответ на свежий вопрос: дописать отчёт, спросить ещё или передать админу */
 async function freshAnswer(row, d, replies, now) {
   const report = q.report.get(row.msg_id);
@@ -549,20 +613,10 @@ async function freshAnswer(row, d, replies, now) {
   }
   // Ответ «6391» без решётки — госномер машины парка: дописать как «#6391»
   const said = d.missing.includes('plate') ? await withHash(text) : text;
-  let res = amendReport(row.msg_id, said);
   // Вопрос «какая машина?» о старой брони — только про госномер, остальное не переспрашиваем
   const only = (list) => (d.kind === 'noplate' ? list.filter((k) => k === 'plate') : list);
   const before = d.missing;
-  let now2 = only(res ? missingOf(report.kind, parse(res.row.data, {}), res.row.text) : before);
-  // Правилами не дописалось ничего из нужного — ИИ переводит ответ в строки отчёта
-  if (now2.length && now2.length === before.length && now2.every((k) => before.includes(k))) {
-    const lines = await aiFresh(report.text, before, text, now);
-    if (lines.length) {
-      res = amendReport(row.msg_id, lines.join('\n')) || res;
-      if (res) now2 = only(missingOf(report.kind, parse(res.row.data, {}), res.row.text));
-    }
-  }
-  if (res) { invalidateStatuses(); invalidateFleet(); }
+  const { left: now2 } = await fillReport(report, before, said, now, only);
   const got = before.filter((k) => !now2.includes(k));
   d.filled = [...new Set([...(d.filled || []), ...got])];
   d.missing = now2;
@@ -577,7 +631,9 @@ async function freshAnswer(row, d, replies, now) {
     return;
   }
   // Следующее уточнение по той же операции — сразу, в любое время (сотрудник только что ответил)
-  d.next = got.length ? 'again' : 'unclear';
+  if (!got.length) d.unclear = (d.unclear || 0) + 1;
+  d.next = got.length ? 'again' : ALREADY_RE.test(text) && !d.reread ? 'already' : 'unclear';
+  if (d.next === 'already') d.reread = true;
   q.answered.run('asked', clip(text, 500), last.id, last.ts, JSON.stringify(d), row.id);
   if (!isDry()) await askFresh(q.byId.get(row.id), d, now);
 }
@@ -1416,16 +1472,7 @@ export async function answerInPortal(id, body, staff, now = Date.now()) {
     const report = q.report.get(row.msg_id);
     if (!report) { q.setState.run('gone', JSON.stringify(d), row.id); return { state: 'gone' }; }
     const before = d.missing || missingOf(report.kind, parse(report.data, {}), report.text);
-    let res = amendReport(row.msg_id, text);
-    let left = res ? missingOf(report.kind, parse(res.row.data, {}), res.row.text) : before;
-    if (left.length && left.length === before.length) {
-      const lines = await aiFresh(report.text, before, text, now);
-      if (lines.length) {
-        res = amendReport(row.msg_id, lines.join('\n')) || res;
-        if (res) left = missingOf(report.kind, parse(res.row.data, {}), res.row.text);
-      }
-    }
-    if (res) { invalidateStatuses(); invalidateFleet(); }
+    const { left } = await fillReport(report, before, text, now);
     d.filled = [...new Set([...(d.filled || []), ...before.filter((k) => !left.includes(k))])];
     d.missing = left;
     if (!left.length) { d.result = 'filled'; return done('answered', text); }
@@ -1512,6 +1559,14 @@ export async function scanQuestions(now = Date.now()) {
       if (!row.fresh && GONE_KINDS.has(d.kind) && (snap || !CAR_KINDS.has(d.kind)) && !stillOpen(d, snap, now, docAskOpen)) {
         q.setState.run('gone', JSON.stringify(d), row.id);
         continue;
+      }
+      // Отчёт уже полный (дополнили в портале, исправили в группе) — не напоминать
+      if (row.fresh && d.kind !== 'msg') {
+        const r = q.report.get(row.msg_id);
+        if (!r || r.status === 'ignored' || !missingOf(r.kind, parse(r.data, {}), r.text).length) {
+          q.setState.run('gone', JSON.stringify(d), row.id);
+          continue;
+        }
       }
       // 2. Нет ответа: напоминание с @ (до 3, решение 22.12), потом «без ответа» — строкой в «Обзоре»
       const due = pingDue(row, d, now);

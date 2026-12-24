@@ -1904,7 +1904,8 @@ export const MIGRATIONS = [
   { version: 73, name: '💰 Мотивация: ошибки отдела продаж по участникам (снимки «Обзора»)', up: motivationErrorsTable },
   { version: 74, name: 'Расходы: «из средств владельца» (выплаты агентам из своих денег)', up: expenseOwnerMoney },
   { version: 75, name: 'Комбо: куски заявки и брони на разных машинах', up: comboColumns },
-  { version: 76, name: '⛔ Вариант заняли: отметка у заявки, чью машину забронировали', up: requestSnatchedTable }
+  { version: 76, name: '⛔ Вариант заняли: отметка у заявки, чью машину забронировали', up: requestSnatchedTable },
+  { version: 77, name: 'Маркетинг: короткий код источника для ссылок (без имени агента)', up: sourceShortCode }
 ];
 
 /**
@@ -3043,4 +3044,13 @@ function expenseOwnerMoney(db) {
   addColumns(db, 'expenses', [['owner_money', 'INTEGER NOT NULL DEFAULT 0']]);
   // Выплата агенту по сделке из «Маркетинга» — её расход в «Финансах» (удалить выплату — удалить и расход)
   addColumns(db, 'agent_payouts', [['expense_id', 'INTEGER']]);
+}
+
+/**
+ * Миграция 77: marketing_sources.short — короткий код для ссылок, например k7m (решение владельца 24.12):
+ * по прежнему коду (phuketnick) клиент видел имя агента. Сами коды выдаёт marketing.js при запуске
+ */
+function sourceShortCode(db) {
+  addColumns(db, 'marketing_sources', [['short', 'TEXT']]);
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS marketing_sources_short ON marketing_sources(short)');
 }

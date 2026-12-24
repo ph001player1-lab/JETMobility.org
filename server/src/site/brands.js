@@ -30,7 +30,7 @@ const BRANDS = {
     logo: { width: 316, height: 100 },
     wordmark: 'JET MOBILITY',
     // Кнопки WhatsApp — на номер компании с ботом (+66 98 227 6467); в сообщение
-    // сайт добавляет метку источника [ref:…], чтобы бот знал, откуда клиент
+    // сайт добавляет метку источника «Code: …», чтобы бот знал, откуда клиент
     whatsapp: '66982276467',
     whatsappBot: true,
     googleVerification: [],

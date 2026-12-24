@@ -30,6 +30,8 @@ export const SITE_HOSTS = ['jetmobility.org', 'kokoncar.com'];
 const BOT_UA = /bot|crawl|spider|slurp|preview|scan|python|curl|wget|httpclient|go-http|java\/|headless|lighthouse/i;
 
 const q = {
+  // Источник по коду короткой ссылки (marketing.js сюда не импортируем — он сам читает эту статистику)
+  short: db.raw.prepare('SELECT code FROM marketing_sources WHERE short = ? AND active = 1'),
   add: db.raw.prepare(`INSERT INTO web_stats (day, host, dim, value, n) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(day, host, dim, value) DO UPDATE SET n = n + excluded.n`),
   visitor: db.raw.prepare('INSERT OR IGNORE INTO web_visitors (day, host, hash) VALUES (?, ?, ?)'),
@@ -83,7 +85,10 @@ export function addEntry(acc, entry, day) {
     const key = `${day}|${site}|${dim}|${value}`;
     acc.stats.set(key, (acc.stats.get(key) || 0) + 1);
   };
-  bump('page', path.slice(0, 120) || '/');
+  // Короткая ссылка источника (/k7m, /ru/k7m) — это главная, а не отдельная страница
+  const short = /^(\/(?:ru|th|zh))?\/([a-z0-9]{3})$/.exec(path);
+  const source = short ? q.short.get(short[2]) : null;
+  bump('page', source ? short[1] || '/' : path.slice(0, 120) || '/');
   const ref = refDomain(request.headers?.Referer?.[0], site);
   if (ref) bump('ref', ref);
   const params = new URLSearchParams(uri.includes('?') ? uri.slice(uri.indexOf('?') + 1) : '');
@@ -93,7 +98,7 @@ export function addEntry(acc, entry, day) {
   const hash = crypto.createHash('sha1').update(`${day}|${site}|${ip}|${ua}`).digest('hex').slice(0, 16);
   acc.visitors.set(`${day}|${site}|${hash}`, deviceOf(ua));
   // «Сейчас на сайте» для вкладки «Игра» — только в памяти, без адреса и браузера
-  const code = params.get('ref');
+  const code = source?.code || params.get('ref');
   const at = Number(entry.ts) > 0 ? Math.round(Number(entry.ts) * 1000) : Date.now();
   noteSiteHit({ key: hash, site, device: deviceOf(ua), at, source: utm ? `utm:${utm.toLowerCase().slice(0, 40)}` : code ? `ref:${code.slice(0, 40)}` : ref });
 }

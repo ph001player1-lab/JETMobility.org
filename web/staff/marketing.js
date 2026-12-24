@@ -21,9 +21,9 @@
   const COLORS = ['#e2557d', '#4b7bec', '#2ad4d0', '#25d366', '#ff8a1f', '#9b59b6', '#f1c40f', '#e74c3c', '#16a085', '#5d6d7e'];
   const ERRORS = {
     name_required: trRu('Укажите название.'),
-    invalid_code: trRu('Код ссылки: 3–24 латинские буквы, цифры, «-» или «_».'),
+    invalid_code: trRu('Внутреннее имя: 3–24 латинские буквы, цифры, «-» или «_».'),
     bad_agent: trRu('Агентом рекламы может быть только агент или партнёр.'),
-    code_taken: trRu('Такой код уже есть у другого источника.'),
+    code_taken: trRu('Такое внутреннее имя уже есть у другого источника.'),
     read_only: trRu('У вас «Маркетинг» только на просмотр.'),
     bad_cell: trRu('Эта клетка вне карты.'),
     not_found: trRu('Источник не найден — обновите страницу.')
@@ -1048,7 +1048,7 @@
       const refName = (v) => (v === 'прямой заход' ? (trRu('прямой заход') + ' <span class="mk-dim">' + trRu('(адрес набрали сами, закладка, приложение или робот)') + '</span>') : v === 'google' ? trRu('Google (поиск, Карты)') : v === 'yandex' ? trRu('Яндекс') : esc(v));
       return `
         <p class="mk-text">${trRu('За')} ${periodText()}: ${trRu('на сайтах')} <b>${num(d.people ?? t.visitors)}</b> ${trRu('посетителей — разных людей за период')}; ${trRu('просмотров страниц')} — ${num(t.views)}. ${trRu('По ссылкам с кодом источника')} — <b>${num(t.refVisits)}</b> ${trRu('переходов.')}</p>
-        <p class="mk-tip">${trRu('Посетитель — один человек за период (одно устройство и браузер; в пределах месяца). Считаем только тех, у кого страница открылась по-настоящему: роботы, сканеры и превью ссылок в мессенджерах не в счёт. Просмотры — каждая открытая страница из журнала сервера, роботов там отсеять до конца нельзя, поэтому их больше. Переходы по ссылкам — сколько раз сайт открыли по ссылке с кодом (?ref=…) агента, соцсети или рекламы.')}
+        <p class="mk-tip">${trRu('Посетитель — один человек за период (одно устройство и браузер; в пределах месяца). Считаем только тех, у кого страница открылась по-настоящему: роботы, сканеры и превью ссылок в мессенджерах не в счёт. Просмотры — каждая открытая страница из журнала сервера, роботов там отсеять до конца нельзя, поэтому их больше. Переходы по ссылкам — сколько раз сайт открыли по ссылке с кодом агента, соцсети или рекламы.')}
         ${peopleNote(d.peopleSince, d.range.from)}
         ${since ? '' : trRu('Подробности — страницы, откуда пришли, устройства — начнут собираться после обновления сервера.')}</p>
         ${sec(trRu('По источникам'), grid([trRu('Источник'), trRu('Тип'), trRu('По ссылке с кодом'), trRu('Посетители сайта'), trRu('Просмотры сайта')],
@@ -1485,7 +1485,7 @@
         ${funnel(m)}
         ${moneyBlock(m, costLabel(s))}
         ${s.manual ? `<p class="mk-tip">${trRu('В месяце учтены ручные цифры: заявок')} ${num(s.manual.leads)}, ${trRu('продаж')} ${num(s.manual.paid)}, ${trRu('выручка')} ${baht(s.manual.revenue)}.</p>` : ''}
-        <div><div class="mk-label">${trRu('Код')} «${esc(s.code)}» — ${trRu('ссылки для раздачи')}</div>${linksBlock(s)}</div>
+        <div><div class="mk-label">${trRu('Ссылки для клиентов — короткие, без имени. Код:')} ${esc((s.short || s.code).toUpperCase())}</div>${linksBlock(s)}<p class="mk-tip">${trRu('Прежние длинные ссылки тоже работают и засчитываются.')}</p></div>
         ${s.agentName ? `<div><div class="mk-label">${trRu('Ведёт агент')}</div><p class="mk-text">🤝 ${esc(s.agentName)} — ${trRu('заявки с этой рекламы идут в его кабинет, комиссия — ему; рекламу оплачивает агент.')}</p></div>` : ''}
         ${s.kind === 'ads' ? adsBlock(s) : ''}
         ${s.notes ? `<div><div class="mk-label">${trRu('Заметки')}</div><p class="mk-text">${esc(s.notes)}</p></div>` : ''}
@@ -1512,7 +1512,7 @@
           <label class="field"><span>${trRu('Название')} *</span><input class="search" name="name" required maxlength="60" value="${esc(v.name)}" placeholder="${trRu('Агент Сергей')}"></label>
           <label class="field"><span>${trRu('Тип — от него зависит вид на карте')}</span><select class="search" name="kind">${Object.entries(st.data.kinds).map(([id, l]) => `<option value="${id}"${v.kind === id ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
           <label class="field"><span>${trRu('Контакт (кто отвечает за канал)')}</span><input class="search" name="contact" maxlength="120" value="${esc(v.contact)}" placeholder="${trRu('Сергей,')} +66 …"></label>
-          <label class="field"><span>${trRu('Код ссылки (латиница; пусто — придумаем сами)')}</span><input class="search" name="code" maxlength="24" value="${esc(v.code)}" placeholder="sergey"></label>
+          <label class="field"><span>${isNew ? trRu('Внутреннее имя (латиница; пусто — придумаем сами). Клиенты его не видят, потом не меняется') : trRu('Внутреннее имя — не меняется: по нему записаны заявки и комиссии. Клиенты видят только короткий код')}</span><input class="search" name="code" maxlength="24" value="${esc(v.code)}" placeholder="sergey"${isNew ? '' : ' readonly'}></label>
           <label class="field"><span>${trRu('Домен — только для типа «Сайт»')}</span><input class="search" name="host" maxlength="80" value="${esc(v.host)}" placeholder="kokoncar.com"></label>
           <div><div class="mk-label">${trRu('Куда приходят клиенты')}</div><div class="mk-checks">${Object.entries(CH).map(([c, l]) => `<label><input type="checkbox" name="ch_${c}"${v.channels.includes(c) ? ' checked' : ''}> ${l}</label>`).join('')}</div></div>
           <div class="mk-row">
@@ -1748,7 +1748,7 @@
             <div class="mk-card"><h3>${trRu('Задания')}</h3><ul class="mk-quests">${quests()}</ul></div>
             <div class="mk-card"><h3>${trRu('Таблица лидеров')}</h3><ol class="mk-leaders">${leaders()}</ol></div>
           </section>
-          <p class="mk-tip">${trRu('Источник заявки — по коду ссылки (сайт ?ref=, ссылка на Telegram-бота, код в первом сообщении WhatsApp); заявка с сайта без кода — по домену сайта. Продажи и выручка — из CRM: клиент из заявки и его аренды за 60 дней после неё. Нажмите на любой блок сверху — откроется подробная таблица.')}</p>
+          <p class="mk-tip">${trRu('Источник заявки — по короткому коду ссылки (сайт, Telegram-бот, «Code: …» в первом сообщении WhatsApp; прежние длинные ссылки тоже работают); заявка с сайта без кода — по домену сайта. Продажи и выручка — из CRM: клиент из заявки и его аренды за 60 дней после неё. Нажмите на любой блок сверху — откроется подробная таблица.')}</p>
           <dialog id="mk-detail" class="sheet mk-sheet" aria-label="${trRu('Подробности')}">${detailHtml()}</dialog>
         </div>`;
     }
@@ -1820,7 +1820,7 @@
         const key = qrBtn.dataset.mkQr || qrBtn.dataset.mkQrdl;
         const url = src?.links?.[key];
         if (!url || !window.JR_QR) return true;
-        if (qrBtn.dataset.mkQrdl) { window.JR_QR.download(url, `qr-${src.code}-${key}`); return true; }
+        if (qrBtn.dataset.mkQrdl) { window.JR_QR.download(url, `qr-${src.short || src.code}-${key}`); return true; }
         st.qr = st.qr === `${src.id}:${key}` ? null : `${src.id}:${key}`;
         refreshPanel();
         return true;

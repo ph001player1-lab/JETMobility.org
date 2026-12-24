@@ -40,7 +40,7 @@ import { sttConfigured, transcribe } from './stt.js';
 import { staffPhones } from './staffUsers.js';
 import { observerGroup, observerFinanceGroup } from './journal/observer.js';
 import { count, timed } from './metrics.js';
-import { marketingSettings, saveSettings as saveMarketingSettings, chatRefOf, rememberChatAd } from './marketing.js';
+import { marketingSettings, saveSettings as saveMarketingSettings, chatRefOf, rememberChatAd, hasSourceMark } from './marketing.js';
 import { onRequestTaken, refreshStaffMessage, getStaffChatId, sendToStaffGroup, publishRequest } from './staff.js';
 import { questionToOpen, botNote } from './requestMerge.js';
 import { chatLead, clientWaits, untakenNew } from './leadRoute.js';
@@ -496,7 +496,7 @@ function receiveClient(c, body) {
       quotedId: quoted.quotedId || null, quotedText: quoted.quotedText || '', quotedPhoto: Boolean(quoted.quotedPhoto), quotedOwn: Boolean(quoted.quotedOwn)
     });
   });
-  if (text && !body.media && !isCommandText(text) && !/\[ref:/i.test(text)) {
+  if (text && !body.media && !isCommandText(text) && !hasSourceMark(text)) {
     collectBurst(c.key, body, answer);
     return;
   }
@@ -894,9 +894,9 @@ async function handleClient(c, rawBody) {
     // клиент снова написал после архива «не ответил» — заявка опять «В работе» (requestFollowup.js)
     if (text && await followupText(chat, text)) return undefined;
     // Открытая заявка и не начат новый диалог: статус + сообщение — менеджеру.
-    // «старт», «0» или ссылка с сайта ([ref:…]) — новая заявка
+    // «старт», «0» или ссылка с сайта, от агента («Code: K7M», «[ref:…]») — новая заявка
     const session = db.getSession(c.key);
-    const fresh = isRestartText(text) || text === '0' || /\[ref:/i.test(text);
+    const fresh = isRestartText(text) || text === '0' || hasSourceMark(text);
     // Разговор с ИИ после вопроса менеджеру (шаг «ai») — тоже через открытое обращение:
     // сообщение клиента видят менеджеры, консультация продолжается
     if ((!session || session.step === 'ai') && !fresh) {

@@ -142,6 +142,55 @@ test('свежий отчёт без даты возврата и телефон
   assert.equal(after2.fields.money.find((m) => m.key === 'rent').amounts[0].amount, 9500);
 });
 
+test('#191: телефон под «Note!» — не спрашивает; ответ номером засчитан, «уже есть» — перечитывает отчёт', async () => {
+  reset();
+  const NOTE = 'Booking\nHonda Rebel500 #9705\n\nFrom: 23.12.26\nTo: 22.01.27\n1 month\n\nRent: 24,000 thb\nDeposit: 200 usd\n\nNote!\nCustomer will come pick up the bike today or tomorrow.';
+  const fieldsOf = (id) => JSON.parse(db.raw.prepare('SELECT data FROM wa_messages WHERE id = ?').get(id).data).fields;
+  // Контакт под заметкой — это контакт, вопроса нет
+  const a = report(`${NOTE}\n\nContact\n+7 900 000-00-05`, NOON - 5 * MIN);
+  assert.equal(fieldsOf(a).contact, '+7 900 000-00-05');
+  assert.deepEqual(fieldsOf(a).notes, ['Customer will come pick up the bike today or tomorrow.']);
+  await aq.scanQuestions(NOON);
+  assert.equal(sent.length, 0, 'телефон в отчёте есть — не спрашивает');
+  // Отчёт кончается заметкой, контакта нет — ответ одним номером засчитан
+  const b = report(NOTE.replace('9705', '9706'), NOON - 4 * MIN);
+  await aq.scanQuestions(NOON + 1 * MIN);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /client phone or nick/);
+  reply(sent[0].id, 'its 8 900 000 00 06', NOON + 2 * MIN);
+  await aq.scanQuestions(NOON + 3 * MIN);
+  assert.equal(fieldsOf(b).contact, '8 900 000 00 06');
+  assert.equal(rows().at(-1).state, 'answered');
+  assert.equal(sent.length, 1, 'больше не спрашивает');
+  // «Уже есть»: телефон в отчёте записан непривычно — бот находит его сам
+  const c = report(`${NOTE.replace('9705', '9707')}\nclient number 8 900 000 00 07 (Ivan)`, NOON - 3 * MIN);
+  await aq.scanQuestions(NOON + 4 * MIN);
+  assert.equal(sent.length, 2);
+  reply(sent[1].id, 'Client contact number is already attached', NOON + 5 * MIN);
+  await aq.scanQuestions(NOON + 6 * MIN);
+  assert.equal(fieldsOf(c).contact, '8 900 000 00 07');
+  assert.equal(sent.length, 2);
+  // «Уже есть», а телефона нет — говорит, что перечитал и не нашёл, а не «не понял»
+  const d = report(NOTE.replace('9705', '9708'), NOON - 2 * MIN);
+  await aq.scanQuestions(NOON + 7 * MIN);
+  reply(sent[2].id, 'already in the report', NOON + 8 * MIN);
+  await aq.scanQuestions(NOON + 9 * MIN);
+  assert.match(sent[3].text, /read the report again but can't find it[\s\S]*Contact: \+66/);
+  // Отчёт дополнили сами (исправили в группе) — вопрос закрыт, напоминаний нет
+  journal.editMessage(d, `${NOTE.replace('9705', '9708')}\nContact: @test_nick`);
+  await aq.scanQuestions(NOON + 10 * MIN);
+  assert.equal(rows().at(-1).state, 'gone');
+  assert.equal(sent.length, 4);
+});
+
+test('контакт в ответе: телефон и ник в любом виде; суммы и отметки сотрудников — не контакт', async () => {
+  const { contactIn } = await import('../src/journal/parse.js');
+  const yes = { '+7 900 000-00-05': '+7 900 000-00-05', 'it is +66 (80) 000 0002, Ivan': '+66 (80) 000 0002', '89000000005': '89000000005', '080-000-0002': '080-000-0002',
+    '@test_nick': '@test_nick', 'tg: @test_nick': '@test_nick', 'https://t.me/test_nick': '@test_nick', 'Client telegram @test_nick (telegram)': '@test_nick' };
+  for (const [text, want] of Object.entries(yes)) assert.equal(contactIn(text), want, text);
+  for (const text of ['5000 3000 1000', 'Rent 24,000 thb', '@66800000031 pls check', '@Alex please send it', 'From 20.12.26 to 25.12.26', 'ok will do', '#9705', '']) assert.equal(contactIn(text), null, text);
+});
+
 test('4 непонятных ответа — заявка админу со всей перепиской; следующее уточнение — сразу, без перерыва', async () => {
   reset();
   const access = await import('../src/access.js');
@@ -155,7 +204,8 @@ test('4 непонятных ответа — заявка админу со в�
     await aq.scanQuestions(NOON + i * MIN + 30e3);
     if (i < 4) {
       assert.equal(sent.length, i + 1, `уточнение ${i + 1} — сразу`);
-      assert.match(sent[i].text, /Sorry, I didn't get it/);
+      // Фразы разные: просто «не понял», потом с примером, потом — «передам админу»
+      assert.match(sent[i].text, [/Sorry, I didn't get it/, /still can't read it[\s\S]*Contact: \+66/, /pass it to the admin/][i - 1]);
       assert.deepEqual(sent[i].quoted, { id: sent[i - 1].id, fromMe: true, text: '' }, 'ответом на свой прошлый вопрос');
     }
   }
