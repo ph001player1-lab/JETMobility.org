@@ -57,6 +57,7 @@ import { todayIso } from './dates.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { isOwnerOrAdmin } from './opPerms.js';
 import { regbookAskList, regbookOpen, readReplyBooks } from './analystPhotos.js';
+import { needOf, needThai, needSent, followNeeds, needReply } from './moneyNeeds.js';
 import { groupOptions, readAnswer, applyAnswer, tagOf, accountantTag, moneyOf, accQuestionThai, accOptionsThai, ACC_KINDS, APPLY_PCT } from './analystAsk.js';
 
 // Свежий отчёт — спрашиваем, пока ему меньше 2 часов (потом — уже не «только что написал»)
@@ -1176,7 +1177,10 @@ async function hypAnswer(row, d, replies, now) {
     const label = opts.find((o) => o.key === ans.key)?.label || (String(ans.key).startsWith('to:') ? `the booking moved to #${ans.key.slice(3)}` : ans.key);
     if (res === 'applied') {
       if (WARN_KINDS.has(h.kind)) d.verifyAt = new Date(now).toISOString();
-      await post(group, d.fin ? `✅ ขอบคุณค่ะ บันทึกแล้ว: ${label}\n${MARK(row.id)}` : `✅ Thanks! Done: ${label}.\n${MARK(row.id)}`, quoted);
+      // В портале не хватает денег — сразу, что внести (решение 24.12): вопрос закрыт, заявки нет
+      const lack = d.fin && h.kind === 'money' ? needOf(h.id) : null;
+      const id = await post(group, d.fin ? `✅ ขอบคุณค่ะ บันทึกแล้ว: ${label}${lack ? `\n\n${needThai(lack)}` : ''}\n${MARK(row.id)}` : `✅ Thanks! Done: ${label}.\n${MARK(row.id)}`, quoted);
+      if (lack) needSent(h.id, id, now);
     } else if (res === 'form') {
       // Нужна форма портала (выдача, бронь, скриншот) — внести может только человек
       await post(group, d.fin ? `✅ ขอบคุณค่ะ: ${label} — ต้องบันทึกในพอร์ทัลค่ะ\n${MARK(row.id)}`
@@ -1299,6 +1303,19 @@ async function sendPing(row, d, now) {
   return true;
 }
 
+/** Просьбы «внесите в портал» бухгалтеру: в финансовую группу, в рабочее время, в общий с вопросами перерыв */
+async function followMoney(now) {
+  const group = await finGroupOf();
+  if (!group) return 0;
+  const last = Date.parse(db.getSetting(FIN_LAST_KEY) || '') || 0;
+  const sent = await followNeeds({ work: isWorkTime(now), free: now - last >= PAUSE_MS, post: (text, quotedId, tagged) => {
+    const tag = tagged ? accountantTag() : null;
+    return post(group, tag ? `@${tag.at} ${text}` : text, quotedId ? { id: quotedId, fromMe: true, text: '' } : null, tag ? [tag.id] : []);
+  } }, now);
+  if (sent) db.setSetting(FIN_LAST_KEY, new Date(now).toISOString());
+  return sent;
+}
+
 /** День денег догадки (её отчёт бухгалтера) */
 function moneyDay(kind, d = {}) {
   if (kind === 'pay') return d.pay?.day;
@@ -1413,7 +1430,8 @@ export async function financeReply(body, now = Date.now()) {
     await hypAnswer(row, d, [reply], now);
     return true;
   }
-  return false;
+  const quoted = { id: body.id, participant: body.authorJid || undefined, text: clip(text) };
+  return needReply(qid, text, async (msg) => post(await finGroupOf(), msg, quoted), now);
 }
 
 /* ------------------------------------------------------------ Ответ из портала */
@@ -1609,6 +1627,8 @@ export async function scanQuestions(now = Date.now()) {
     for (const row of q.inState.all('queued')) {
       if (row.fresh && await askFresh(row, parse(row.data, {}), now)) asked += 1;
     }
+    // Бухгалтер ответил, а денег в портале ещё нет: внесли — закрыть, нет — попросить или напомнить (moneyNeeds.js)
+    asked += await followMoney(now).catch((err) => { console.error('Analyst: money needs failed:', err.message); return 0; });
     // 5. Новый вопрос о прошлой сделке отвлекает менеджера: только в рабочее время и не чаще одного сообщения
     //    в 2 часа — напоминания тоже считаются (решение 22.12). Рабочая и финансовая группы — каждая своё
     if (!isWorkTime(now)) return { asked };

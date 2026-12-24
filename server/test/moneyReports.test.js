@@ -1,0 +1,69 @@
+// Деньги из отчётов группы (решение владельца 24.12): «Left amount … (received …)» — оплата, а не долг; строки без
+// двоеточия; «Rent + deliver + box» уже с доставкой и боксом. И разовый архив денежных заявок. Данные выдуманные.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { tempDataDir } from './helpers.js';
+
+tempDataDir();
+const db = await import('../src/db.js');
+await import('../src/opsRegistry.js');
+const { parseMessage } = await import('../src/journal/parse.js');
+const { moneyOf } = await import('../src/finance.js');
+const { archiveMoneyRequests484 } = await import('../src/oneOffFixes.js');
+
+const RATES = { THB: 1, USD: 33, USDT: 33, EUR: 36 };
+const TS = '2026-12-12T05:00:00.000Z';
+function money(lines) {
+  const text = ['Rented', 'Test Scooter #8801', 'From: 12.12.26', 'To: 18.12.26', '7 days', ...lines].join('\n');
+  const p = parseMessage(text, new Date(TS));
+  return moneyOf({ id: 'm1', ts: TS, at: Date.parse(TS), kind: p.kind, status: 'parsed', text, data: JSON.stringify({ fields: p.fields, plates: p.plates }) }, RATES);
+}
+
+test('остаток получен в своей строке — это приход, долга нет', () => {
+  const m = money(['Rent: 9,000 thb', 'Delivery: 500 thb', 'Booking received: 2,000 thb', 'Left amount: 7,500 thb (received in cash by @66800000001)']);
+  assert.equal(m.debt, 0);
+  assert.equal(m.leftPaid, 7500);
+  assert.equal(m.moneyIn, 9500);
+  assert.equal(m.revenue, 9500);
+});
+
+test('остаток ещё не получен — по-прежнему долг', () => {
+  for (const note of ['to be received at delivery', 'will be paid tomorrow', 'not received yet', 'to collect']) {
+    const m = money(['Rent: 9,000 thb', 'Received: 2,000 thb cash', `Left amount: 7,000 thb (${note})`]);
+    assert.equal(m.debt, 7000, note);
+    assert.equal(m.moneyIn, 2000, note);
+  }
+});
+
+test('тот же остаток ещё раз строкой «Received» — не два прихода', () => {
+  const m = money(['Rent: 9,000 thb', 'Left amount: 7,000 thb (paid)', 'Received: 7,000 thb cash']);
+  assert.equal(m.moneyIn, 7000);
+  assert.equal(m.debt, 0);
+});
+
+test('строка без двоеточия «Received 9,000 thb (cash)» — приход', () => {
+  assert.equal(money(['Rent: 9,000 thb', 'Received 9,000 thb (cash)']).moneyIn, 9000);
+});
+
+test('«Rent + deliver + box» — доставка и бокс уже внутри, второй раз не прибавляются', () => {
+  const m = money(['Rent: 5,000 thb', 'Delivery: 500 thb', 'Box: 300 thb', 'Rent + delivery + box: 5,800 thb', 'Received: 5,800 thb cash']);
+  assert.equal(m.revenue, 5800);
+  assert.equal(money(['Rent: 5,000 thb', 'Delivery: 500 thb', 'Received: 5,500 thb cash']).revenue, 5500);
+});
+
+test('разово: денежные заявки — в архив, выплаты агентам и другие заявки не тронуты; второй раз не выполняется', async () => {
+  const add = (title, stage = 'new') => Number(db.raw.prepare(`INSERT INTO internal_requests (created_at, created_by_email, title, stage, updated_at)
+    VALUES (?, 'boss@test', ?, ?, ?)`).run(TS, title, stage, TS).lastInsertRowid);
+  const a = add('💰 Деньги по аренде Test Scooter #8801 01.12–05.12: верно — отчёт бухгалтера');
+  const done = add('💰 Деньги по аренде Test Car #8802 01.12–05.12: верно — портал', 'done');
+  const pay = add('💸 Выплата агенту Test Agent');
+  const row = (id) => db.raw.prepare('SELECT * FROM internal_requests WHERE id = ?').get(id);
+  await archiveMoneyRequests484();
+  assert.ok(row(a).archived_at);
+  assert.equal(row(done).archived_at, null, 'сделанная остаётся как была');
+  assert.equal(row(pay).archived_at, null);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM internal_notes WHERE task_id = ? AND kind = 'archive'").get(a).n, 1);
+  const late = add('💰 Деньги по аренде Test Scooter #8803 06.12–07.12: верно — группа');
+  await archiveMoneyRequests484();
+  assert.equal(row(late).archived_at, null);
+});

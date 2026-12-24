@@ -857,7 +857,10 @@ export function rentFacts(c, now = Date.now(), moneyCache = new Map()) {
     for (const s of [p.opener, ...(p.steps || [])]) if (s?.src === 'group' && s.ref != null) groupRefs.add(s.ref);
     if (p.closedBy?.src === 'group' && p.closedBy.kind === 'return') groupRefs.add(p.closedBy.ref);
   }
-  return { row: brief(c), contract: contractOfCard(c), items: moneyOfCard(c), bookingItems: bookings.flatMap(moneyOfCard), bookingTotal, groupRefs: [...groupRefs] };
+  const items = moneyOfCard(c);
+  // Возврат закрыли в портале раньше отчёта группы — деньги из отчёта о возврате всё равно этой аренды
+  for (const x of items) if (x.src === 'group' && x.kind === 'return' && x.messageId) groupRefs.add(x.messageId);
+  return { row: brief(c), contract: contractOfCard(c), items, bookingItems: bookings.flatMap(moneyOfCard), bookingTotal, groupRefs: [...groupRefs] };
 }
 
 /** Оплачено за аренду (без залога): деньги портала, отчёты группы (выручка без долга), предоплата её брони */

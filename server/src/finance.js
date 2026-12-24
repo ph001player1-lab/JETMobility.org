@@ -238,6 +238,20 @@ export const resetPrepayRepeats = () => { prepayCache = { at: 0, map: new Map(),
 
 const spanDays = (from, to) => (from && to && to >= from ? Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS) + 1 : 0);
 
+/**
+ * «Left amount: 7,800 thb + 200 usd (received in cash by @…)» — остаток уже получен этой же строкой: это оплата,
+ * а не долг (решение владельца 24.12). «to be received», «not received», «to collect» — ещё не получен
+ */
+const LEFT_PAID = /\b(received|paid)\b/i;
+const LEFT_WAITS = /\b(not|isn'?t|will|to be|when|once|after|later|until|before|to collect|to receive)\b/i;
+const leftPaid = (item) => Boolean(item && item.key === 'left' && LEFT_PAID.test(item.text) && !LEFT_WAITS.test(item.text));
+
+// Те же строки без двоеточия («Received 12,500 thb(cash)», «Left amount 550 thb + deposit») разбор кладёт в «прочее»
+const PLAIN_KEYS = [['received', /^received\s+[~≈]?\d/i], ['left', /^left amount\s+[~≈]?\d/i], ['total', /^total\s+[~≈]?\d/i]];
+const plainKey = (item) => (item.key === 'other' && PLAIN_KEYS.find(([, re]) => re.test(String(item.text || '').trim()))?.[0]) || item.key;
+
+const IN_LABEL = { delivery: /deliver/i, pickup_fee: /pick/i, helmet_fee: /helmet/i, box: /\bbox/i, child_seat: /seat/i };
+
 /** Строки денег одного заказа отчёта: по каждой статье — наибольшая сумма (итог), в батах; долг — что осталось заплатить */
 function orderMoney(items, rates) {
   const byKey = {};
@@ -251,24 +265,31 @@ function orderMoney(items, rates) {
     const v = item.value;
     if (!v.thb) continue;
     const prev = byKey[item.key];
-    if (!prev || v.thb > prev.thb) byKey[item.key] = { ...v, idx: item.idx, text: item.text, cash: v.cash, isCash: Boolean(item.cash), transfer: Boolean(item.transfer) };
+    if (!prev || v.thb > prev.thb) byKey[item.key] = { ...v, key: item.key, idx: item.idx, text: item.text || '', cash: v.cash, isCash: Boolean(item.cash), transfer: Boolean(item.transfer) };
   }
   // Долг клиента: «Left amount / To collect». Если ниже в отчёте «Received» — это оплата этого остатка
-  const debtBase = byKey.left || byKey.to_receive || null;
+  const settled = leftPaid(byKey.left);
+  const debtBase = settled ? null : byKey.left || byKey.to_receive || null;
+  const paidAfterOf = (base) => items.filter((i) => i.idx > base.idx && (i.key === 'received' || i.key === 'extra_received')).reduce((s, i) => s + i.value.thb, 0);
   let debt = 0;
   if (debtBase) {
-    const paidAfter = items.filter((i) => i.idx > debtBase.idx && (i.key === 'received' || i.key === 'extra_received')).reduce((s, i) => s + i.value.thb, 0);
+    const paidAfter = paidAfterOf(debtBase);
     debt = paidAfter >= debtBase.thb * 0.95 ? 0 : debtBase.thb - paidAfter;
   }
   const sum = (keys) => keys.reduce((s, k) => s + (byKey[k]?.thb || 0), 0);
   // Статьи как в кассе: «Оплата за аренду» (аренда, продление) и «доп. услуги»
   // (доставка, шлемы, детское кресло, бокс, топливо, переработка). «Rent + delivery» — в аренду.
   const rent = Math.max(byKey.rent?.thb || 0, byKey.rent_delivery?.thb || 0) + (byKey.extension?.thb || 0);
-  const extras = sum(['delivery', 'pickup_fee', 'helmet_fee', 'box', 'child_seat', 'overtime', 'fuel_fee'].filter((k) => !(k === 'delivery' && byKey.rent_delivery)));
+  // «Rent + deliver + box: 181 usdt» — доставка и бокс уже в этой сумме, отдельные строки её только расшифровывают
+  const label = /^[^:\d]*/.exec((byKey.rent_delivery?.thb || 0) >= (byKey.rent?.thb || 0) ? byKey.rent_delivery?.text || '' : byKey.rent?.text || '')?.[0] || '';
+  const inRent = (k) => (k === 'delivery' && Boolean(byKey.rent_delivery)) || (label.includes('+') && Boolean(IN_LABEL[k]?.test(label)));
+  const extras = sum(['delivery', 'pickup_fee', 'helmet_fee', 'box', 'child_seat', 'overtime', 'fuel_fee'].filter((k) => !inRent(k)));
   // Получено: «received / booking received / extra»; если их нет — «Total: … (received …)»
   let inItems = IN_KEYS.map((k) => byKey[k]).filter(Boolean);
   if (!sum(IN_KEYS) && byKey.total && /received|cash|transfer|paid/i.test(byKey.total.text)) inItems = [byKey.total];
-  return { byKey, debtBase, debt, rent, extras, inItems };
+  // Остаток получен в своей строке — тоже приход (если эти деньги не названы ещё раз строкой «Received» ниже)
+  if (settled && !inItems.includes(byKey.total) && paidAfterOf(byKey.left) < byKey.left.thb * 0.95) inItems = [...inItems, byKey.left];
+  return { byKey, debtBase, debt, rent, extras, inItems, leftPaid: settled ? byKey.left.thb : 0 };
 }
 
 /**
@@ -336,7 +357,7 @@ export const moneyPlates = (m) => (m.shares ? m.shares.map((x) => x.plate) : m.p
 export function moneyOf(row, rates) {
   const data = JSON.parse(row.data || '{}');
   const fields = data.fields || {};
-  const items = (fields.money || []).map((item, idx) => ({ ...item, idx, value: valueOf(item.text || '', rates) }));
+  const items = (fields.money || []).map((item, idx) => ({ ...item, key: plainKey(item), idx, value: valueOf(item.text || '', rates) }));
   const plates = (data.plates || []).filter((p) => p.role !== 'mention' && p.role !== 'from' && p.role !== 'later').map((p) => {
     // У второй машины отчёта свои дни (для загрузки парка)
     const own = (fields.blocks || []).find((b) => b.plate === p.plate && b.from && b.to);
@@ -398,6 +419,8 @@ export function moneyOf(row, rates) {
     // Залог, названный в самом отчёте о возврате («Deposit: 650 usdt» / «Deposit received: …»)
     returnDeposit: row.kind === 'return' ? total((o) => o.byKey.deposit?.thb || o.byKey.deposit_received?.thb) : 0,
     left: keySum('left'),
+    // Остаток, полученный в строке «Left amount … (received …)»
+    leftPaid: total((o) => o.leftPaid),
     debt: total((o) => o.debt),
     // «(will pay tomorrow)», «(at return)» — когда обещали доплатить
     debtNote,

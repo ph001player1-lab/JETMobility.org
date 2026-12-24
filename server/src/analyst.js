@@ -28,7 +28,7 @@
  * Перепроверка раз в час: привязку не отвязали за 3 дня — подтвердилась; Автопрокат догнал портал —
  * подтвердилось; человек поставил «Верно: Автопрокат» или исправил поле — не подтвердилось.
  * Деньги: деньги без машины → к аренде, расход без машины → к машине, после аренды — договор, группа,
- * портал и бухгалтер сходятся? (не сходятся — вопрос, ответ — задача финансисту). Суммы не меняет.
+ * портал и бухгалтер сходятся? (не сходятся — вопрос; не хватает в портале — просьба бухгалтеру внести). Суммы не меняет.
  * Пробный режим (analyst.dry): только план, «Применить» нажимает владелец или админ. С 13.12 выключен: при
  * первом обходе после обновления план применяется один раз (analyst.dry_exit), дальше Аналитик работает сам.
  * Никогда: не удаляет, не меняет суммы и то, что ввели люди, не отменяет брони, не пишет клиентам.
@@ -142,6 +142,7 @@ const q = {
   hyp: db.raw.prepare('SELECT * FROM analyst_hypotheses WHERE id = ?'),
   hypByKey: db.raw.prepare('SELECT id FROM analyst_hypotheses WHERE key = ?'),
   actionDataByKey: db.raw.prepare('SELECT data FROM analyst_actions WHERE key = ?'),
+  hypsOfTarget: db.raw.prepare('SELECT key, state, answer, data FROM analyst_hypotheses WHERE kind = ? AND target = ? ORDER BY id DESC LIMIT 20'),
   hypDataByKey: db.raw.prepare('SELECT data FROM analyst_hypotheses WHERE key = ?'),
   addHyp: db.raw.prepare(`INSERT INTO analyst_hypotheses (at, key, rule, kind, target, data, confidence) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(key) DO NOTHING`),
@@ -730,7 +731,7 @@ export async function decideHypothesis(id, answer, staff, reason = '', { formDon
     if (isRenewal(h.data) && !renewalValid(h.data)) throw new HttpError(409, 'gone');
     if (isRenewal(h.data) ? writeDoc(h.data.vehicleId, h.data.field, a, staff.email) : fillVehicleField(h.data.vehicleId, h.data.field, a, staff.email)) invalidateFleet();
   } else if (MONEY_KINDS.has(h.kind)) {
-    yes = await moneyDecide(h, a, staff, by);
+    yes = await moneyDecide(h, a, by);
   } else if (h.kind === 'fleet') {
     // Карточки «Парка» и Автопроката: делает выбранное (добавить, в архив, отметка «ждём Автопрокат»)
     const done = fleetDecide(h, a, by);
@@ -751,7 +752,7 @@ export async function decideHypothesis(id, answer, staff, reason = '', { formDon
   if (!changed) throw new HttpError(409, 'already_decided');
   const why = String(reason || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
   if (why) q.setReason.run(why, h.id);
-  if (h.data.task || h.data.applied) q.setHypData.run(JSON.stringify(h.data), h.id);
+  if (h.data.applied || h.data.right) q.setHypData.run(JSON.stringify(h.data), h.id);
   // Учёба: совпал ли ответ человека с тем, что Аналитик считал вероятнее
   if (h.kind !== 'status' && h.data.best !== undefined && h.data.best !== null) bump(h.rule, String(h.data.best) === a ? 'confirmed' : 'rejected');
   return true;
@@ -811,7 +812,8 @@ export async function scanAnalyst(now = Date.now()) {
     if (tasks.money) {
       const open = q.openHyps.all();
       const ctx = { openMoney: open.filter((h) => MONEY_KINDS.has(h.kind)).length, openKeys: open.map((h) => h.key),
-        gone: (key) => q.goneKey.run(nowIso(), key) };
+        gone: (key) => q.goneKey.run(nowIso(), key),
+        prev: (target) => q.hypsOfTarget.all('money', target).map((h) => ({ ...h, data: parse(h.data, {}) })) };
       await moneyProposals(now, props, hyps, ctx).catch((err) => console.error('Analyst money:', err.message));
     }
     const snap = props.some((p) => p.kind === 'status') ? await getPortalSnapshot().catch(() => null) : portalSnapshotNow();

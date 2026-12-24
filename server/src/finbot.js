@@ -238,7 +238,7 @@ export function accountantFigures(data, rates) {
   const plate = (p, vehicle) => {
     const key = digits(p);
     if (!key) return null;
-    return plates.get(key) || plates.set(key, { plate: key, vehicle: vehicle || '', revenue: 0, prepaid: 0, deposit: 0, returned: 0, lines: [] }).get(key);
+    return plates.get(key) || plates.set(key, { plate: key, vehicle: vehicle || '', revenue: 0, prepaid: 0, deposit: 0, returned: 0, lines: [], sums: [] }).get(key);
   };
   for (const x of data.income || []) {
     if (x.currency === 'other') { sum.unknownCurrency++; continue; }
@@ -248,7 +248,10 @@ export function accountantFigures(data, rates) {
     else if (x.item === 'booking') { sum.prepaid += v; if (p) p.prepaid += v; }
     else if (x.item === 'deposit') { sum.depositsIn += v; if (p) p.deposit += v; }
     else if (x.item === 'handover') sum.handover += v;
-    if (p) p.lines.push(x.text || `${x.item} ${x.amount} ${x.currency}`);
+    if (!p) continue;
+    p.lines.push(x.text || `${x.item} ${x.amount} ${x.currency}`);
+    // Каждая оплата аренды и брони отдельно: за один день на машине бывают деньги двух клиентов
+    if (REVENUE_ITEMS.has(x.item) || x.item === 'booking') p.sums.push({ thb: v, prepaid: x.item === 'booking', foreign: x.currency !== 'THB', text: x.text || `${x.item} ${x.amount} ${x.currency}` });
   }
   for (const x of data.returned || []) {
     if (x.currency === 'other') { sum.unknownCurrency++; continue; }

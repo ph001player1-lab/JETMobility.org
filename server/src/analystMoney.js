@@ -20,8 +20,9 @@
  *                  ремонт закончился раньше больше чем на сутки (но не больше 3 дней) — 70 и 80.
  *  Варианты ответа — машины с процентами и «Общий расход (без машины)».
  * 3. money_check — аренда закончилась (1–20 дней назад): договор, отчёт группы, записано в портале и
- *  у бухгалтера расходятся — всегда вопрос «Что верно?». Ответ (кроме «Всё верно») — задача финансисту
- *  со всеми цифрами: исправить остальное. Суммы Аналитик сам не меняет никогда.
+ *  у бухгалтера расходятся (moneyCheck.js) — всегда вопрос «Что верно?». Ответ закрывает вопрос, заявка не
+ *  создаётся; в портале не хватает денег — бот пишет бухгалтеру, что внести (moneyNeeds.js, решение 24.12).
+ *  Суммы Аналитик сам не меняет никогда.
  * 5. repair_cost — ремонт закончился больше 3 дней назад, а затрат нет — один вопрос бухгалтеру (repairCosts.js).
  * Проверка после конца аренды (раз в час): привязку денег подтвердил бухгалтер (строка машины с этой суммой)
  *  — подтвердилась; аренда оплачена и без этих денег — Аналитик отвязывает, пишет в журнал и спрашивает,
@@ -51,6 +52,8 @@ import { isSold } from './sold.js';
 import { nearTwins, twinMap, linkTwin, splitTwin, clearTwin, twinDecision } from './moneyTwins.js';
 import { repairSpans, repairsEnded } from './deals.js';
 import { repairCostQuestions, COST_AFTER_DAYS } from './repairCosts.js';
+import { moneyCheckOf, askedBefore, firstReportDay } from './moneyCheck.js';
+import { setNeed } from './moneyNeeds.js';
 
 const BACK_DAYS = 40;                 // деньги и расходы — за 40 дней
 const CHECK_FROM_DAYS = 1;            // сверка аренды — через день после возврата (успеет отчёт бухгалтера)
@@ -198,7 +201,7 @@ export const payView = (p) => ({ key: p.key, at: p.at, day: bangkokDay(Date.pars
   who: p.who || '', note: String(p.note || '').slice(0, 160), method: p.method || null });
 
 /** Улики «эти деньги — за эту аренду» */
-function payEvidence(p, payDay, text, r, acc) {
+function payEvidence(p, payDay, text, r, acc, otherModel = false) {
   const words = new Set(tokens(text));
   const exp = r.expected?.thb;
   const gap = exp != null ? exp - r.received : null;
@@ -214,7 +217,8 @@ function payEvidence(p, payDay, text, r, acc) {
   let conf = 0;
   let rule = null;
   const take = (c, ru) => { if (c > conf) { conf = c; rule = ru; } };
-  if (accHit) { take(96, 'pay_acc'); why.push('acc'); }
+  // Сумма как у бухгалтера, но в тексте названа другая модель — это деньги другой аренды
+  if (accHit && !(otherModel && !model)) { take(96, 'pay_acc'); why.push('acc'); }
   if (name) { take(amount ? 97 : 93 + (edge ? 1 : 0), 'pay_name'); why.push('name'); }
   if (amount) { take(model ? 92 : 85, 'pay_amount'); why.push(amountGap ? 'gap' : 'full'); }
   if (model) { take(edge ? 70 : 62, 'pay_amount'); why.push('model'); }
@@ -228,12 +232,14 @@ function payEvidence(p, payDay, text, r, acc) {
 function payCandidates(p, rows, acc, today, exclude = null) {
   const payDay = bangkokDay(Date.parse(p.at));
   const text = payText(p);
+  const words = new Set(tokens(text));
+  const named = rows.some((r) => modelHit(r.model, words));
   const out = [];
   for (const r of rows) {
     if (r.key === exclude || r.status === 'free') continue;
     const to = r.toDay || today;
     if (payDay < addDaysIso(r.fromDay, -3) || payDay > addDaysIso(to, 2)) continue;
-    const ev = payEvidence(p, payDay, text, r, acc);
+    const ev = payEvidence(p, payDay, text, r, acc, named);
     if (ev) out.push({ r, ...ev });
   }
   return out.sort((a, b) => b.conf - a.conf || String(a.r.fromDay).localeCompare(String(b.r.fromDay)));
@@ -364,45 +370,12 @@ function expenseDecision(e, cands, key) {
     data: { expense, cars: variants, nonePct, best: clear || top.conf - second.conf >= 3 ? String(top.v.id) : null } } };
 }
 
-/* ------------------------------------------------------------ 3. Аренда закончилась: деньги сходятся? */
-
-/** Строки бухгалтера по аренде; с заменой — по каждой машине за её дни (с дня замены: до него на ней был другой клиент) */
-function accOfRental(acc, r) {
-  const cars = r.cars?.length ? r.cars : [{ plate: r.plate, fromDay: r.fromDay, toDay: r.toDay }];
-  // Продление — та же машина: дни не считаем дважды
-  const days = new Map();
-  cars.forEach((c, i) => {
-    if (!days.has(c.plate)) days.set(c.plate, new Set());
-    for (const d of daysAround(c.fromDay, i ? 0 : 1, dayDiff(c.toDay, c.fromDay) + 1)) days.get(c.plate).add(d);
-  });
-  return [...days].map(([plate, list]) => accOfPlate(acc, plate, [...list].sort()))
-    .reduce((s, x) => ({ revenue: s.revenue + x.revenue, prepaid: s.prepaid + x.prepaid, lines: [...s.lines, ...x.lines], days: [...s.days, ...x.days] }));
-}
-
-/** Цифры аренды из всех источников и что не сходится; null — всё сходится или сверять не с чем */
-function moneyCheckOf(r, acc) {
-  const contract = r.expected?.src === 'contract' ? round(r.expected.thb) : null;
-  const group = r.charged > 0 ? round(r.charged) : null;
-  const received = round(r.received);
-  const a = accOfRental(acc, r);
-  const accSum = a.days.length ? round(a.revenue + a.prepaid) : null;
-  const diffs = [];
-  if (contract != null && group != null && !near(contract, group, 100)) diffs.push('contract_group');
-  if (accSum != null && accSum > 0 && !near(accSum, received, 100)) diffs.push('acc_portal');
-  if (!diffs.length) return null;
-  // Вероятнее то, с чем согласен ещё кто-то: бухгалтер → договор → группа → портал
-  const vals = { acc: accSum, contract, group, portal: received };
-  const agree = (k) => Object.entries(vals).filter(([o, v]) => o !== k && v != null && vals[k] != null && near(v, vals[k], 100)).length;
-  const best = ['acc', 'contract', 'group', 'portal'].find((k) => vals[k] != null && agree(k) > 0) || null;
-  return { contract, group, received, acc: accSum, accLines: a.lines.slice(0, 12), diffs, best,
-    sig: [contract, group, received, accSum].map((x) => (x == null ? '-' : x)).join('|') };
-}
-
 /* ------------------------------------------------------------ Обход */
 
 /**
  * Найти денежные предложения и вопросы. ctx: { openMoney — сколько денежных вопросов открыто,
- * gone(key) — убрать вопрос «деньги не сходятся», который уже не нужен, openKeys — ключи открытых вопросов }
+ * gone(key) — убрать вопрос «деньги не сходятся», который уже не нужен, openKeys — ключи открытых вопросов,
+ * prev(target) — прошлые вопросы об этой аренде, новые первыми }
  */
 export async function moneyProposals(now, props, hyps, ctx = {}) {
   const today = bangkokDay(now);
@@ -430,21 +403,32 @@ export async function moneyProposals(now, props, hyps, ctx = {}) {
   }
   // 3. Закончившиеся аренды: договор / группа / портал / бухгалтер
   const live = new Set();
-  for (const r of rows) {
-    if (r.open || r.wsOnly || r.status === 'free' || !r.toDay) continue;
-    const age = dayDiff(today, r.toDay);
-    if (age < CHECK_FROM_DAYS || age > CHECK_TO_DAYS) continue;
-    const m = moneyCheckOf(r, acc);
+  // Пока не решено, одни ли это деньги (запись портала и отчёт), сверять эту машину рано — сначала вопрос о них
+  const twins = nearTwins(Date.parse(`${from}T00:00:00+07:00`));
+  const unsettled = new Set(twins.flatMap((c) => c.portals.map((p) => digits(p.m.plates[0]?.plate))));
+  const ended = rows.filter((r) => !r.open && !r.wsOnly && r.status !== 'free' && r.toDay
+    && dayDiff(today, r.toDay) >= CHECK_FROM_DAYS && dayDiff(today, r.toDay) <= CHECK_TO_DAYS);
+  // Отчёты бухгалтера — с начала самой ранней из этих аренд (аренда бывает длиннее 40 дней)
+  const first = firstReportDay();
+  const early = ended.flatMap((r) => [r.fromDay, ...(r.payDays || [])]).filter((d) => d && first && d >= first).sort()[0];
+  const accAll = early && early < from ? accountantDays(addDaysIso(early, -1), addDaysIso(today, 1)) : acc;
+  for (const r of ended) {
+    if (r.cars.some((c) => unsettled.has(digits(c.plate)))) continue;
+    const m = moneyCheckOf(r, accAll, { rows, first });
     if (!m) continue;
+    const target = `rent:${r.key}`;
     const key = `money:${r.key}:${m.sig}`;
     live.add(key);
-    if (room <= 0) continue;
-    hyps.push({ key, rule: 'money_check', kind: 'money', target: `rent:${r.key}`, confidence: MONEY_RULES.money_check,
+    // Об этих же цифрах уже спрашивали (курс чуть сдвинулся, бухгалтер ещё вносит) — второй раз не спрашиваем
+    const before = askedBefore((ctx.prev?.(target) || []).filter((p) => p.key !== key), m);
+    if (before?.live) live.add(before.live);
+    if (before || room <= 0) continue;
+    hyps.push({ key, rule: 'money_check', kind: 'money', target, confidence: MONEY_RULES.money_check,
       data: { rental: rentalView(r), ...m } });
     room -= 1;
   }
   // 4. Одни и те же деньги в портале и в отчёте группы, которые правило не склеило (суммы чуть разные, две записи)
-  for (const c of nearTwins(Date.parse(`${from}T00:00:00+07:00`))) {
+  for (const c of twins) {
     const data = twinData(c);
     const ids = data.portals.map((x) => x.id);
     const key = `twin:${ids.join('+')}:${data.group.id}`;
@@ -539,16 +523,11 @@ export const MONEY_ANSWERS = {
   twin: (h, a) => ['same', 'apart'].includes(a)
 };
 
-const financier = async () => {
-  const { allStaff } = await import('./access.js');
-  return allStaff().find((s) => s.roleId === 'finance' && s.email && s.active !== false && s.workStatus !== 'fired') || null;
-};
-const SRC_RU = { contract: 'договор', group: 'отчёт рабочей группы', portal: 'записано в портале', acc: 'отчёт бухгалтера' };
 const thbRu = (n) => (n == null ? '—' : `${Number(n).toLocaleString('ru-RU')} ฿`);
 const dmy = (d) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}` : '…');
 
-/** Ответ человека на денежный вопрос; true — «да» (сделано или поставлена задача) */
-export async function moneyDecide(h, a, staff, by) {
+/** Ответ человека на денежный вопрос; true — «да» (сделано или известна верная сумма) */
+export async function moneyDecide(h, a, by) {
   const d = h.data;
   if (a === 'none' || a === 'ok') return false;
   if (h.kind === 'pay') {
@@ -574,26 +553,8 @@ export async function moneyDecide(h, a, staff, by) {
     return a === 'same';
   }
   if (h.kind === 'money') {
-    // Суммы Аналитик не меняет: задача финансисту исправить остальное
-    const r = d.rental;
-    const car = [r.model, r.plate ? `#${r.plate}` : ''].filter(Boolean).join(' ');
-    const lines = [
-      `Аренда ${car}, ${dmy(r.fromDay)}–${dmy(r.toDay)}${r.client ? `, клиент ${r.client}` : ''}${r.num ? ` (№ ${r.num})` : ''}.`,
-      `Договор: ${thbRu(d.contract)} · отчёт группы: ${thbRu(d.group)} · записано в портале: ${thbRu(d.received)} · у бухгалтера: ${thbRu(d.acc)}.`,
-      `${staff.name || staff.email} решил(а): верно — ${SRC_RU[a]} (${thbRu(d[a === 'portal' ? 'received' : a])}).`,
-      'Исправьте остальное: внесите недостающие деньги в портал, поправьте договор или отчёт, или отметьте скидку в «Сверке аренд».',
-      ...(d.accLines?.length ? ['', 'У бухгалтера:', ...d.accLines] : [])
-    ];
-    const { createTask, TaskError } = await import('./internalRequests.js');
-    const fin = await financier();
-    const body = { title: `💰 Деньги по аренде ${car} ${dmy(r.fromDay)}–${dmy(r.toDay)}: верно — ${SRC_RU[a]}`, details: lines.join('\n'), priority: 'normal' };
-    const portal = { email: by.email, name: by.name };
-    let task;
-    try { task = await createTask(portal, { ...body, assigneeEmail: fin?.email || '' }, { quiet: false }); } catch (err) {
-      if (!(err instanceof TaskError) || err.code !== 'bad_assignee') throw err;
-      task = await createTask(portal, { ...body, assigneeEmail: '' }, { quiet: false });
-    }
-    d.task = task?.id || null;
+    // Суммы Аналитик не меняет и заявку не ставит: запоминает верную сумму и чего не хватает в портале (moneyNeeds.js)
+    await setNeed(d, a);
     return true;
   }
   return false;

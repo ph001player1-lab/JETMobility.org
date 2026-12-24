@@ -32,9 +32,9 @@ const NEAR_DAYS = 1;
 const EXTRA_KEYS = ['delivery', 'pickup_fee', 'helmet_fee', 'box', 'child_seat', 'overtime', 'fuel_fee'];
 // Порядок частей отчёта: что вероятнее для такой записи портала (раньше — лучше)
 const ORDER = {
-  deposit: ['deposit', 'in', 'received', 'total'],
-  rent: ['rent', 'prepaid', 'booking_received', 'revenue', 'rent_delivery', 'extension', 'other', 'received', 'in', 'total', 'net'],
-  extras: [...EXTRA_KEYS, 'extras', 'revenue', 'received', 'extra_received', 'other', 'in', 'total', 'net']
+  deposit: ['deposit', 'left_deposit', 'in', 'received', 'total'],
+  rent: ['rent', 'prepaid', 'booking_received', 'revenue', 'rent_delivery', 'extension', 'rest', 'rest_rent', 'left', 'other', 'received', 'in', 'total', 'net'],
+  extras: [...EXTRA_KEYS, 'extras', 'left', 'revenue', 'received', 'extra_received', 'other', 'in', 'total', 'net']
 };
 // Части, после которых в том же отчёте другой части уже нет (они — весь отчёт)
 const WHOLE = new Set(['in', 'total', 'net']);
@@ -73,12 +73,29 @@ function partsOf(m) {
     rent: m.rent, revenue: m.revenue, extras: m.extras, deposit: dep, prepaid: m.prepaid, in: m.moneyIn,
     net: dep > 0 ? m.moneyIn - dep : 0
   };
+  // Остаток при выдаче: «Left amount … (received …)» и аренда минус предоплата — бухгалтер вносит именно эту сумму
+  const pre = k.booking_received || 0;
+  out.left = m.leftPaid || 0;
+  out.rest = m.leftPaid && pre ? Math.max(0, m.revenue - pre) : 0;
+  out.rest_rent = m.leftPaid && pre ? Math.max(0, m.rent - pre) : 0;
+  out.left_deposit = out.left > out.rest && dep ? out.left - out.rest : 0;
   for (const key of ['booking_received', 'rent_delivery', 'extension', 'other', 'received', 'extra_received', 'total', ...EXTRA_KEYS]) out[key] = k[key] || 0;
   return out;
 }
 
+/** Часть отчёта — это весь его приход (400 € и там, и там): разница только в курсе */
+const sameWhole = (part, m, v) => ['in', 'received'].includes(part) && Math.abs(v - m.moneyIn) <= 1;
+
 /** Что отчёт группы посчитал сам (сколько можно снять с записи портала) */
-const budgetOf = (m) => ({ moneyIn: m.moneyIn || 0, revenue: m.revenue || 0, deposit: m.deposit || 0 });
+const budgetOf = (m) => {
+  const moneyIn = m.moneyIn || 0;
+  // Заплачено всё (долга нет): приход — это аренда с услугами и залог без предоплаты; «400 usd» отчёт мог посчитать чуть дешевле
+  const all = m.debt > 0 ? 0 : (m.revenue || 0) + (m.deposit || 0) - (m.keys?.booking_received || 0);
+  return { moneyIn: Math.max(moneyIn, Math.min(all, moneyIn * 1.15)), revenue: m.revenue || 0, deposit: m.deposit || 0 };
+};
+// Одни деньги, а курс разный (залог 10 221 ฿ и 10 219 ฿): на последнюю запись в отчёте остаётся чуть меньше — это она же
+const COVER_PART = 0.8;
+const covers = (left, x) => x > 0 && left >= x * COVER_PART - 1;
 
 /**
  * Какие поля записи портала снять (отчёт группы их уже посчитал): used — уже снято по этому отчёту.
@@ -87,9 +104,9 @@ const budgetOf = (m) => ({ moneyIn: m.moneyIn || 0, revenue: m.revenue || 0, dep
 function coverOf(pm, part, g, used) {
   const b = budgetOf(g.m);
   const cover = {
-    moneyIn: pm.moneyIn > 0 && b.moneyIn - used.moneyIn >= pm.moneyIn - 1,
-    revenue: pm.revenue > 0 && (part === 'prepaid' || part === 'booking_received' || b.revenue - used.revenue >= pm.revenue - 1),
-    deposit: pm.deposit > 0 && b.deposit - used.deposit >= pm.deposit - 1
+    moneyIn: covers(b.moneyIn - used.moneyIn, pm.moneyIn),
+    revenue: pm.revenue > 0 && (part === 'prepaid' || part === 'booking_received' || covers(b.revenue - used.revenue, pm.revenue)),
+    deposit: covers(b.deposit - used.deposit, pm.deposit)
   };
   return cover;
 }
@@ -248,6 +265,8 @@ export const twinDecision = (portalId, groupId) => q().decision.get(Number(porta
 /* ------------------------------------------------------------ Для Аналитика: почти совпало */
 
 const CUR_TOL = 0.04;
+// 400 € — весь приход отчёта и вся запись портала: это одни деньги, каким бы ни был курс
+const WHOLE_CUR_TOL = 0.15;
 
 /**
  * Пары, которые правило не склеило, но похожи (для Аналитика): та же машина ±1 день,
@@ -264,6 +283,7 @@ export function nearTwins(fromMs) {
     .all(...portal.map((r) => Number(String(r.id).slice(2)))).map((x) => [x.id, x]));
   const out = [];
   const taken = new Set();
+  const single = new Map(); // лучшая пара каждой записи; неуверенные — после проверки «две записи вместе»
   const groupsNear = (p) => [...map.groups.values()].filter((g) => g.plates.includes(digits(p.m.plates[0].plate)) && Math.abs(dayNum(g.at) - dayNum(p.at)) <= NEAR_DAYS);
   // Сколько отчёт ещё может подтвердить
   const room = (g) => capOf(g.m) - (map.byGroup.get(String(g.id)) || []).reduce((s, t) => s + t.thb, 0);
@@ -283,7 +303,7 @@ export function nearTwins(fromMs) {
         let rule = '';
         const why = [];
         // Та же сумма в валюте (курс посчитан по-разному)
-        if (r.currency && r.currency !== 'THB' && (g.m.inCash || []).some((c) => c.currency === r.currency && Math.abs(c.amount - r.amount) <= 1) && diff <= CUR_TOL) {
+        if (r.currency && r.currency !== 'THB' && (g.m.inCash || []).some((c) => c.currency === r.currency && Math.abs(c.amount - r.amount) <= 1) && diff <= (sameWhole(part, g.m, v) ? WHOLE_CUR_TOL : CUR_TOL)) {
           conf = 96; rule = 'twin_cur'; why.push('currency');
         } else if (diff <= 0.015) { conf = 92; rule = 'twin_near'; why.push('near'); }
         else if (diff <= 0.05) { conf = 85; rule = 'twin_close'; why.push('close'); }
@@ -293,26 +313,31 @@ export function nearTwins(fromMs) {
         if (!best || conf > best.conf || (conf === best.conf && Math.abs(g.at - p.at) < Math.abs(best.group.at - p.at))) {
           best = { portals: [p], group: g, part, partThb: round(v), diff: round(p.m.moneyIn - v), conf, rule, why };
         }
-        break;
+        if (conf >= 90) break; // похоже, но не точно — может, точнее совпадёт другая часть отчёта
       }
     }
-    if (best) { out.push(best); taken.add(pid); }
+    if (best) single.set(pid, best);
+    if (best?.conf >= 90) { out.push(best); taken.add(pid); }
   }
-  // Две записи портала вместе — часть отчёта (например, аренда двумя переводами)
+  // Две записи портала вместе — часть отчёта (аренда двумя переводами; одна сумма на две машины отчёта — по записи на машину)
   const left = portal.filter((p) => !taken.has(Number(String(p.id).slice(2))));
   for (let i = 0; i < left.length; i++) {
     for (let j = i + 1; j < left.length; j++) {
       const a = left[i];
       const b = left[j];
-      if (digits(a.m.plates[0].plate) !== digits(b.m.plates[0].plate) || Math.abs(dayNum(a.at) - dayNum(b.at)) > NEAR_DAYS) continue;
+      const plateB = digits(b.m.plates[0].plate);
+      if (Math.abs(dayNum(a.at) - dayNum(b.at)) > NEAR_DAYS) continue;
       const sum = a.m.moneyIn + b.m.moneyIn;
       for (const g of groupsNear(a)) {
+        if (!g.plates.includes(plateB)) continue;
         const ids = [a, b].map((p) => Number(String(p.id).slice(2)));
         if (ids.some((id) => apart.has(`${id}|${g.id}`)) || room(g) < sum - 1) continue;
         const parts = partsOf(g.m);
-        const part = ORDER.rent.concat(ORDER.extras, ORDER.deposit).find((k) => parts[k] > 0 && near(parts[k], sum));
+        const part = ORDER.rent.concat(ORDER.extras, ORDER.deposit).find((k) => parts[k] > 0 && near(parts[k], sum))
+          || ['rent_delivery', 'rent', 'revenue'].find((k) => parts[k] > 0 && Math.abs(parts[k] - sum) <= parts[k] * 0.015);
         if (!part) continue;
-        out.push({ portals: [a, b], group: g, part, partThb: round(parts[part]), diff: 0, conf: 93, rule: 'twin_sum', why: ['sum2'] });
+        const diff = round(sum - parts[part]);
+        out.push({ portals: [a, b], group: g, part, partThb: round(parts[part]), diff: Math.abs(diff) <= 1 ? 0 : diff, conf: Math.abs(diff) <= 1 ? 93 : 91, rule: 'twin_sum', why: ['sum2'] });
         taken.add(ids[0]);
         taken.add(ids[1]);
         break;
@@ -320,6 +345,7 @@ export function nearTwins(fromMs) {
       if (taken.has(Number(String(a.id).slice(2)))) break;
     }
   }
+  for (const [pid, best] of single) if (!taken.has(pid)) out.push(best);
   return out;
 }
 

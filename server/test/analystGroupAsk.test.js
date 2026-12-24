@@ -238,6 +238,42 @@ test('деньги: сначала отчёт бухгалтера за тот �
   assert.equal(await aq.financeReply({ id: 'F449_1', ts: iso(NOON + 21 * MIN), text: '1', quotedId: q1.id }, NOON + 21 * MIN), false, 'тот же ответ дважды не читает');
 });
 
+test('деньги не сошлись: ответ бухгалтера «2» закрывает вопрос, сразу — что внести; заявки нет; «не нужно» — не напоминает', async () => {
+  reset();
+  const day = todayIso(new Date(NOON - 2 * 86400e3));
+  run('INSERT OR REPLACE INTO fin_daily (day, data, at, created_at) VALUES (?, ?, ?, ?)', day, '{}', iso(NOON), iso(NOON));
+  const unit = saveVehicle({ plate: '7941', type: 'scooter', brand: 'Test', model: 'Test Click', clientModel: 'Test Click', ...DOCS }, 'test');
+  invalidateFleet();
+  addStatusEvent({ ...unit, status: 'Free' }, { kind: 'rent', to: day, clientName: 'Test Client' }, admin, NOON - 5 * 86400e3);
+  addStatusEvent({ ...unit, status: 'Free' }, { kind: 'free' }, admin, NOON - 2 * 86400e3);
+  invalidateStatuses();
+  const { rentRecon, invalidateRentRecon } = await import('../src/rentRecon.js');
+  invalidateRentRecon();
+  const rental = (await rentRecon(day.slice(0, 7), NOON)).rows.find((r) => r.plate === '7941');
+  const data = { rental, contract: null, group: 3000, received: 3000, acc: 5000, slack: 0, accLines: [], accDays: [{ day, thb: 2000 }], diffs: ['acc_portal'], best: null };
+  const id = Number(run(`INSERT INTO analyst_hypotheses (at, key, rule, kind, target, data, confidence, state) VALUES (?, 'money:test:1', 'money_diff', 'money', ?, ?, 80, 'open')`,
+    iso(Date.now()), rental.key, JSON.stringify(data)).lastInsertRowid);
+  await aq.scanQuestions(NOON);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].to, '222@g.us');
+  const n5 = /(\d)\. [^\n]*5[ ,\u00a0]?000/.exec(sent[0].text)?.[1];
+  assert.ok(n5, sent[0].text);
+  await aq.financeReply({ id: 'F484_1', ts: iso(NOON + 20 * MIN), author: '66800000077', authorName: 'Test Accountant', text: n5, quotedId: sent[0].id }, NOON + 20 * MIN);
+  // Ответ собирается с паузой — довести обходом
+  if (sent.length < 2) await aq.scanQuestions(NOON + 40 * MIN);
+  const ok = sent.find((x) => /✅/.test(x.text));
+  assert.ok(ok, 'ответ принят');
+  assert.match(ok.text, /ในพอร์ทัลยังขาดเงิน/, 'сразу — что внести');
+  assert.match(ok.text, /Test Click #7941/);
+  assert.equal(db.raw.prepare('SELECT COUNT(*) n FROM internal_requests').get().n, 0, 'заявки нет');
+  const count = sent.length;
+  assert.equal(await aq.financeReply({ id: 'F484_2', ts: iso(NOON + 50 * MIN), author: '66800000077', authorName: 'Test Accountant', text: 'ไม่ต้องค่ะ', quotedId: ok.id }, NOON + 50 * MIN), true);
+  assert.equal(sent.length, count + 1);
+  assert.equal(JSON.parse(db.raw.prepare('SELECT data FROM analyst_hypotheses WHERE id = ?').get(id).data).need.stop, 'reply');
+  await aq.scanQuestions(NOON + 24 * HOUR);
+  assert.ok(!sent.slice(count + 1).some((x) => /เตือน/.test(x.text) && /7941/.test(x.text)), 'больше не напоминает');
+});
+
 test('одна причина — одна строка: предупреждения одной догадки сливаются, ошибка поднимает уровень', () => {
   const list = mergeSameCause([
     { title: 'A', level: 'warning', an: { state: 'asked', hyp: 5, q: 9 } },

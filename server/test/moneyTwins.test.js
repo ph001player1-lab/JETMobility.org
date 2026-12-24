@@ -138,3 +138,34 @@ test('Аналитик: 1 % — склеивает сам, 2 % — спраши�
   // Склеенная пара в вопросы Аналитика больше не попадает
   assert.ok(!tw.nearTwins(Date.parse('2026-12-01T00:00:00+07:00')).some((c) => c.group.id === 'g4'));
 });
+
+test('те же деньги, а курс разный: склеенная запись вычитается целиком — ни выручка, ни приход не двоятся', async () => {
+  // Отчёт: аренда + доставка 200 $ (6 600 ฿) и залог 200 $; бухгалтер внесла по своему курсу — 6 060 + 490 и залог 6 550 ฿
+  report('c1', 'issue', at('2026-12-14', '14:00'), '8307', [['rent_delivery', 'Rent + delivery: 200 usd'], ['deposit', 'Deposit: 200 usd'],
+    ['received', 'Received: 400 usd cash']]);
+  const r = move(at('2026-12-14', '12:00'), 6060, '8307', 'rent');
+  const d = move(at('2026-12-14', '12:01'), 490, '8307', 'delivery');
+  const dep = move(at('2026-12-14', '12:02'), 6550, '8307', 'deposit', 'cash', { amount: 200, currency: 'USD' });
+  const props = [];
+  await money.moneyProposals(Date.parse('2026-12-15T12:00:00+07:00'), props, [], { openKeys: [], gone: () => {} });
+  for (const p of props.filter((x) => x.kind === 'twin' && x.data.group.id === 'c1')) await money.moneyApply(p, { name: 'Аналитик' });
+  for (const id of [r, d, dep]) {
+    assert.equal(glued(id)?.groupId, 'c1', `запись ${id} склеена`);
+    assert.equal(counted(id).m.moneyIn, 0, 'приход — по отчёту');
+    assert.equal(counted(id).m.revenue, 0, 'выручка — по отчёту');
+    assert.equal(counted(id).m.deposit, 0, 'залог — по отчёту');
+  }
+});
+
+test('одна сумма на две машины отчёта: две записи бухгалтера, по одной на машину, — та же оплата', () => {
+  const data = { fields: { money: [['rent', 'Rent: 6 500 THB'], ['received', 'Received: 6 500 THB transfer']].map(([key, text]) => ({ key, text, cash: false })) },
+    plates: [{ plate: '8308', model: 'Test Bike' }, { plate: '8309', model: 'Test Bike' }] };
+  run("INSERT INTO wa_messages (id, source, ts, author, author_name, text, kind, status, data) VALUES ('c2', 'test', ?, 'man@test', 'Test Manager', 'issue 8308 8309 transfer', 'issue', 'parsed', ?)",
+    at('2026-12-14', '18:00'), JSON.stringify(data));
+  const a = move(at('2026-12-14', '15:00'), 3250, '8308', 'rent', 'transfer');
+  const b = move(at('2026-12-14', '15:01'), 3250, '8309', 'rent', 'transfer');
+  const pair = tw.nearTwins(Date.parse('2026-12-01T00:00:00+07:00')).find((c) => c.group.id === 'c2');
+  assert.equal(pair?.rule, 'twin_sum');
+  assert.deepEqual(pair.portals.map((x) => x.id).sort(), [`pm${a}`, `pm${b}`].sort());
+  assert.ok(pair.conf >= 90, 'Аналитик склеит сам');
+});

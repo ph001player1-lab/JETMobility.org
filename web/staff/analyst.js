@@ -869,6 +869,12 @@
       </div>`;
     }
 
+    /** В портале не хватает денег: бухгалтеру написали, что внести, и ждём (moneyNeeds.js) */
+    function needText(n) {
+      const state = n.doneAt ? 'done' : n.stopAt ? 'stop' : n.sentAt ? 'sent' : 'wait';
+      return `${thb(n.thb)} · ${t(`an.need.${state}`)}`;
+    }
+
     /** Вопрос, на который уже ответили (или он снялся сам) */
     function decCard(h) {
       return `<div class="an-det">
@@ -878,6 +884,7 @@
           h.state === 'gone' ? null : [t('an.c.who'), `${h.decidedBy || '—'} · ${when(h.decidedAt)}`],
           h.reason ? [t('an.c.reason'), h.reason] : null,
           h.data?.task ? [t('an.c.task'), t('an.q.task', { n: h.data.task })] : null,
+          h.data?.need ? [t('an.c.need'), needText(h.data.need)] : null,
           [t('an.c.asked'), `${when(h.at)} · ${ruleName(h.rule)} · ${h.confidence}%`]
         ])}
         ${evParams(h.kind, h.data) ? evBlock(h.kind, h.data) : ''}

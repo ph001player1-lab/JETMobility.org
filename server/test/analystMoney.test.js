@@ -1,6 +1,6 @@
 // 🔎 Аналитик ⑦, шаг 2 — деньги: деньги без машины → аренда (имя клиента, отчёт бухгалтера, только модель —
 // вопрос), расход без машины → машина (госномер в тексте, бухгалтер, ремонт в тот день — вопрос), после аренды —
-// договор/группа/портал/бухгалтер не сходятся → вопрос, ответ → задача финансисту; перепроверка: оплачено и без
+// договор/группа/портал/бухгалтер не сходятся → вопрос, ответ → что внести бухгалтеру (без заявок); перепроверка: оплачено и без
 // этих денег — отвязал и спросил снова; у бухгалтера расход другой машины — перенёс. Данные выдуманные.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,6 +15,7 @@ const { invalidateFleet } = await import('../src/fleet.js');
 const recon = await import('../src/rentRecon.js');
 const an = await import('../src/analyst.js');
 const money = await import('../src/analystMoney.js');
+const needs = await import('../src/moneyNeeds.js');
 const { evidenceOf } = await import('../src/analystEvidence.js');
 const { dashboardTranslator } = await import('../src/dashboardTexts.js');
 
@@ -136,7 +137,7 @@ test('ремонт в тот день — вопрос «к какой маши�
   assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM analyst_hypotheses WHERE key = ? AND state = 'open'").get(`exp:${expJob}`).n, 0, 'не спрашивает снова');
 });
 
-test('аренда закончилась, у бухгалтера 5000, в портале 3000 — вопрос; ответ — задача финансисту, суммы не меняются', async () => {
+test('аренда закончилась, у бухгалтера 5000, в портале 3000 — вопрос; ответ — заявки нет, известно, что внести', async () => {
   const row = db.raw.prepare("SELECT * FROM analyst_hypotheses WHERE kind = 'money' AND state = 'open'").all()
     .find((h) => JSON.parse(h.data).rental.plate === '8205');
   assert.ok(row, 'вопрос есть');
@@ -144,16 +145,65 @@ test('аренда закончилась, у бухгалтера 5000, в по
   assert.equal(d.acc, 5000);
   assert.equal(d.received, 3000);
   assert.ok(d.diffs.includes('acc_portal'));
-  const before = db.raw.prepare('SELECT COUNT(*) n FROM cash_moves').get().n;
+  const count = (table) => db.raw.prepare(`SELECT COUNT(*) n FROM ${table}`).get().n;
+  const before = count('cash_moves');
   await an.decideHypothesis(row.id, 'acc', admin);
-  const after = db.raw.prepare('SELECT * FROM analyst_hypotheses WHERE id = ?').get(row.id);
-  assert.equal(after.state, 'yes');
-  const task = db.raw.prepare('SELECT * FROM internal_requests WHERE id = ?').get(JSON.parse(after.data).task);
-  assert.ok(task, 'задача поставлена');
-  assert.match(task.title, /8205/);
-  assert.match(task.details, /5\s000/u);
-  assert.equal(task.created_by_email, admin.email, 'задача от того, кто ответил');
-  assert.equal(db.raw.prepare('SELECT COUNT(*) n FROM cash_moves').get().n, before, 'деньги не тронуты');
+  const after = () => { const h = db.raw.prepare('SELECT * FROM analyst_hypotheses WHERE id = ?').get(row.id); return { ...h, data: JSON.parse(h.data) }; };
+  assert.equal(after().state, 'yes');
+  assert.equal(count('internal_requests'), 0, 'заявок по деньгам больше нет (решение 24.12)');
+  assert.equal(count('cash_moves'), before, 'деньги не тронуты');
+  assert.deepEqual(after().data.right, { src: 'acc', thb: 5000 });
+  assert.equal(after().data.need.thb, 2000, 'не хватает 2 000 ฿');
+  assert.equal(after().data.need.total, 5000);
+
+  // Просьба внести — в финансовую группу, один раз; второй раз о той же аренде не спрашивает
+  const sent = [];
+  const io = { work: true, free: true, post: async (text, quoted, tagged) => { sent.push({ text, quoted, tagged }); return `n${sent.length}`; } };
+  assert.equal(await needs.followNeeds({ ...io, work: false }, NOW), 0, 'не в рабочее время — молчит');
+  assert.equal(await needs.followNeeds(io, NOW), 1);
+  assert.match(sent[0].text, /Scoopy #8205/);
+  assert.match(sent[0].text, /2,000 ฿/);
+  assert.equal(sent[0].tagged, true, 'с отметкой бухгалтера');
+  assert.equal(await needs.followNeeds(io, NOW + 3600e3), 0, 'в тот же день не напоминает');
+  await scan();
+  assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM analyst_hypotheses WHERE kind = 'money' AND target = ? AND state = 'open'").get(row.target).n, 0, 'второй раз не спрашивает');
+  // На следующий день после 12:00 — напоминание ответом на просьбу
+  assert.equal(await needs.followNeeds(io, NOW + 86400e3), 1);
+  assert.match(sent[1].text, /1\/3/);
+  assert.equal(sent[1].quoted, 'n1');
+  // Внесла — сегодняшним днём, а не днём аренды: Аналитик сам относит деньги к ней, «✅», дело закрыто
+  run('UPDATE analyst_hypotheses SET decided_at = ? WHERE id = ?', iso(NOW), row.id);
+  const late = move(at('2026-12-10', '13:00'), 2000, { plate: '8205', note: 'balance' });
+  recon.invalidateRentRecon();
+  await needs.followNeeds(io, NOW + 86400e3 + 600e3);
+  assert.match(sent[2].text, /✅/);
+  assert.ok(after().data.need.doneAt, 'закрыто');
+  assert.equal(payLink(late)?.rental_key, d.rental.key);
+  recon.invalidateRentRecon();
+  assert.equal((await recon.rentRecon('2026-12', NOW)).rows.find((r) => r.plate === '8205').received, 5000, 'посчитаны один раз');
+  assert.equal(await needs.followNeeds(io, NOW + 5 * 86400e3), 0);
+  assert.equal(sent.length, 3);
+});
+
+test('просьба внести: «не нужно» — больше не напоминает; молчит 3 напоминания — тоже больше не пишет', async () => {
+  const save = (key, extra = {}) => Number(run(`INSERT INTO analyst_hypotheses (at, key, rule, kind, target, data, confidence, state, answer, decided_at)
+    VALUES (?, ?, 'money_diff', 'money', ?, ?, 80, 'yes', 'acc', ?)`, iso(NOW), key, key, JSON.stringify({ rental: rentalOf, slack: 0, need: { thb: 700, total: 90000, got: 5000, day: '2026-12-03', ...extra } }), iso(NOW)).lastInsertRowid);
+  const src = db.raw.prepare("SELECT data FROM analyst_hypotheses WHERE kind = 'money' AND state = 'yes'").all().map((h) => JSON.parse(h.data)).find((d) => d.rental.plate === '8205');
+  const rentalOf = src.rental;
+  const need = (id) => JSON.parse(db.raw.prepare('SELECT data FROM analyst_hypotheses WHERE id = ?').get(id).data).need;
+  const out = [];
+  const io = { work: true, free: true, post: async (text) => { out.push(text); return `k${out.length}`; } };
+  const a = save('need:a', { sentAt: iso(NOW), sentId: 'askA', ids: ['askA'] });
+  assert.equal(await needs.needReply('unknown', 'ok', io.post, NOW), false, 'ответ на чужое сообщение — не его');
+  assert.equal(await needs.needReply('askA', 'พรุ่งนี้ค่ะ', io.post, NOW), true);
+  assert.equal(need(a).stopAt, undefined, '«завтра» — ждём дальше');
+  assert.equal(await needs.needReply('askA', 'ไม่ต้องค่ะ', io.post, NOW), true);
+  assert.equal(need(a).stop, 'reply');
+  const b = save('need:b', { sentAt: iso(NOW), sentId: 'askB', ids: ['askB'] });
+  out.length = 0;
+  for (let i = 1; i <= 6; i++) await needs.followNeeds(io, NOW + i * 86400e3);
+  assert.equal(out.length, 3, 'ровно 3 напоминания');
+  assert.equal(need(b).stop, 'no_entry');
 });
 
 test('расхождение исчезло (финансист внёс деньги) — открытый вопрос убирается сам', async () => {

@@ -941,9 +941,27 @@ export async function fixOldTwoOrders483() {
   console.log(`One-off: old reports with two orders — ${done.join(', ')}`);
 }
 
+/**
+ * Разово (решение владельца 24.12, #484): денежных заявок больше нет. Пять открытых «💰 Деньги по аренде …», которые
+ * Аналитик поставил бухгалтеру, — в архив, без сообщений. Заявки на выплату агентам и все остальные не трогаем
+ */
+export async function archiveMoneyRequests484() {
+  const FLAG = 'fix:money-requests-484';
+  if (db.getSetting(FLAG)) return;
+  const at = new Date().toISOString();
+  const rows = db.raw.prepare("SELECT id FROM internal_requests WHERE archived_at IS NULL AND stage IN ('new', 'work') AND title LIKE '💰 Деньги по аренде%'").all();
+  for (const { id } of rows) {
+    db.raw.prepare('UPDATE internal_requests SET archived_at = ?, updated_at = ? WHERE id = ?').run(at, at, id);
+    db.raw.prepare("INSERT INTO internal_notes (task_id, at, by_email, by_name, kind, text) VALUES (?, ?, ?, ?, 'archive', ?)")
+      .run(id, at, null, FIXER.name, 'Денежные вопросы — только в финансовой группе (решение владельца 24.12)');
+  }
+  db.setSetting(FLAG, `done ${at}: ${rows.map((r) => `T-${r.id}`).join(', ') || 'none'}`);
+  console.log(`One-off: money requests archived — ${rows.map((r) => `T-${r.id}`).join(', ') || 'none'}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

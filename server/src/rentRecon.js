@@ -82,9 +82,19 @@ export const isMonth = (s) => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(s || ''));
 
 /* ------------------------------------------------------------ Деньги */
 
+// Госномер из фразы, а не машина отчёта: «Customer wants to change with Forza #…», «Deposit was transferred for BYD #…»
+const MENTIONED = /\b(deposit|transfer\w*|customer|client|wants?|change\w*|needs?|note|for)\b/i;
+/** Часть отчёта, которая относится к машинам этой аренды: одна сумма на две машины разных аренд — поровну */
+function partOf(m, plates) {
+  const list = m.plates.filter((p) => !MENTIONED.test(p.model || '')).map((p) => digits(p.plate));
+  const own = list.filter((p) => plates.has(p));
+  return own.length ? own.length / list.length : 1;
+}
+
 /**
  * Деньги одного отчёта группы: сколько начислено (аренда, услуги) и сколько записано полученным (без залога).
- * plates — машины этой аренды: в отчёте с двумя заказами берём деньги только её машин
+ * plates — машины этой аренды: в отчёте с двумя заказами берём деньги только её машин, одну сумму
+ * за две машины («2 bikes … Rent: 28,320 thb») делим поровну (решение владельца 24.12)
  */
 function groupMoney(row, rates, plates = null) {
   if (!row) return null;
@@ -92,16 +102,17 @@ function groupMoney(row, rates, plates = null) {
   try { m = moneyOf({ ...row, at: Date.parse(row.ts) }, rates); } catch { m = null; }
   if (!m) return null;
   if (plates && m.shares && !m.sameRent) {
-    const own = m.shares.filter((x) => plates.has(x.plate));
+    const own = m.shares.filter((x) => plates.has(digits(x.plate)));
     const sum = (k) => own.reduce((s, x) => s + x[k], 0);
     const charged = round(sum('revenue'));
-    return { charged, received: Math.max(0, charged > 0 ? charged - round(sum('debt')) : round(sum('moneyIn')) - round(sum('deposit'))) };
+    return { kind: row.kind, charged, received: Math.max(0, charged > 0 ? charged - round(sum('debt')) : round(sum('moneyIn')) - round(sum('deposit'))) };
   }
+  const part = plates && !m.sameRent ? partOf(m, plates) : 1;
   const deposit = Math.max(m.deposit || 0, m.keys?.deposit_received || 0);
-  const charged = round(m.revenue);
+  const charged = round(m.revenue * part);
   // Начислено — минус «осталось заплатить»; без начисления — полученное минус залог
-  const received = charged > 0 ? Math.max(0, charged - round(m.debt)) : Math.max(0, round(m.moneyIn) - round(deposit));
-  return { charged, received: received || round(m.prepaid) };
+  const received = charged > 0 ? Math.max(0, charged - round(m.debt * part)) : Math.max(0, round((m.moneyIn - deposit) * part));
+  return { kind: row.kind, charged, received: received || round(m.prepaid * part) };
 }
 
 /** Деньги без машины по ключу: m<id> — касса портала, g<id> — отчёт группы */
@@ -189,18 +200,28 @@ function rowOfCard(c, ctx) {
     ? (past.price > 0 ? { thb: past.price, src: 'past', price: null } : { thb: 0, src: 'past_free', price: null, note: past.reason || '' })
     : expectedOf(f, charged, f.contract?.data?.total > 0 || charged > 0 || f.bookingTotal ? null : tariffOf(ctx.pricing, firstPlate, fromDay, toDay));
   // Запись бухгалтера, которую подтверждает отчёт группы, — те же деньги (moneyTwins.js): один раз
-  const portal = [...f.items, ...f.bookingItems].filter((x) => x.src === 'portal' && x.category !== 'deposit' && !x.twin?.counted).reduce((s, x) => s + x.thb, 0);
+  // Запись, которую отнесли к аренде отдельно (linkPay), считается там и только там
+  const sumPortal = (list) => list.filter((x) => x.src === 'portal' && x.category !== 'deposit' && !x.twin?.counted && !ctx.linkOf.has(`m${x.moveId}`)).reduce((s, x) => s + x.thb, 0);
+  const portal = sumPortal(f.items);
   const bookingGroup = f.bookingItems.filter((x) => x.src === 'group' && x.category !== 'deposit' && x.thb > 0).reduce((s, x) => s + x.thb, 0);
+  // Отчёт группы о выдаче — вся сумма аренды без остатка: предоплата брони в ней уже есть, второй раз не считаем
+  // (решение 24.12). Но бывает, что в отчёте только остаток («Rent + delivery: 304 usd» после предоплаты) — тогда считаем
+  const prepay = bookingGroup + sumPortal(f.bookingItems);
+  const issued = g.some((x) => ['issue', 'changed'].includes(x.kind) && x.charged > 0);
+  const prepaid = issued && !(expected.thb - charged >= prepay * 0.5) ? 0 : prepay;
   const key = `d${c.id}`;
   const linked = ctx.linkedTo.get(key) || [];
-  const received = round(portal + bookingGroup + g.reduce((s, x) => s + x.received, 0) + linked.reduce((s, p) => s + p.thb, 0));
+  // Дни, когда за аренду платили (и предоплата брони раньше выдачи), — в эти дни деньги ищем и у бухгалтера
+  const payDays = [...new Set([...[...f.items, ...f.bookingItems].filter((x) => x.thb > 0 && x.category !== 'deposit').map((x) => x.at), ...linked.map((p) => p.at)]
+    .map((x) => dayOf(Date.parse(x))))].filter(Boolean).sort();
+  const received = round(portal + prepaid + g.reduce((s, x) => s + x.received, 0) + linked.reduce((s, p) => s + p.thb, 0));
   const r = {
     key, id: c.id, num: c.num, wsOnly: false, vehicleId: f.row.vehicleId, plate: f.row.plate, model: f.row.model,
     client: f.row.client?.name || '', from: f.row.start, to: f.row.end, until: c.until || null, fromDay, toDay,
-    open: Boolean(c.open), state: c.state, contract: f.contract ? { id: f.contract.id, number: f.contract.number } : null,
+    open: Boolean(c.open), state: c.state, contract: f.contract ? { id: f.contract.id, number: f.contract.number, fromGroup: f.contract.data?.source === 'group' && !f.contract.issued } : null,
     // Замена в той же аренде: какая машина в какие дни (сверка со строками бухгалтера)
     cars: c.parts.map((p) => ({ plate: p.v.plate, fromDay: dayOf(p.start), toDay: p.end != null ? dayOf(p.end) : toDay })),
-    expected, received, charged, links: linked.map((p) => p.key), free: freeView(ctx.frees.get(key))
+    expected, received, charged, payDays, links: linked.map((p) => p.key), free: freeView(ctx.frees.get(key))
   };
   r.diff = expected.thb == null ? null : received - expected.thb;
   r.status = statusOf(r);
