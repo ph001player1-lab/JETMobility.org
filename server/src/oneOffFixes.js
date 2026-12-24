@@ -896,9 +896,54 @@ export async function fixTwoOrders479() {
   console.log(`One-off: two orders in one report — ${done.join(', ')}`);
 }
 
+/**
+ * Разово (решение владельца 24.12, #483): ещё три старых отчёта с двумя заказами, деньги второго портал не прочитал.
+ *  • 31.08: 7086 и под чертой 6907 — выручка 5 500 ฿ второго заказа. «and change 5813» — на 5813 клиент пересел 01.09,
+ *    а 31.08 она была у другого клиента (своя аренда), поэтому 5813 здесь только упоминание;
+ *  • 29.11: 9370 → 3954, под чертой — продление 9370, получено 5 000 ฿ (у бухгалтера есть);
+ *  • 08.12: бронь 3954 и 5611 — у каждой своя сумма и своя предоплата 10 000 ฿.
+ * Меняются только деньги отчётов (у 31.08 — ещё машины и даты второго заказа). Исправленное человеком не трогаем, касса та же
+ */
+const OLD_TWO_ORDERS = [
+  { id: 'x:dde255a6eb2b7cba80fc704f', kind: 'issue', second: '5813', real: '6907' },
+  { id: 'ACFDAA593E7260C557EA4CF0CC021B38', kind: 'changed', second: '9370' },
+  { id: 'AC460D8F277B852D2C34108BC51312F2', kind: 'booking', second: '5611' }
+];
+export async function fixOldTwoOrders483() {
+  const FLAG = 'fix:old-two-orders-483';
+  if (db.getSetting(FLAG)) return;
+  const get = db.raw.prepare('SELECT * FROM wa_messages WHERE id = ?');
+  const done = [];
+  for (const x of OLD_TWO_ORDERS) {
+    const row = get.get(x.id);
+    const parsed = row && !row.edited_by && row.status !== 'ignored' && row.kind === x.kind ? parseMessage(row.text, new Date(row.ts)) : null;
+    const block = parsed?.kind === x.kind ? parsed.fields.blocks?.find((b) => b.plate === x.second) : null;
+    if (!block || !parsed.fields.money?.some((m) => m.plate === x.second)) { done.push(`${x.id.slice(0, 8)} left`); continue; }
+    const data = JSON.parse(row.data || '{}');
+    const fields = { ...data.fields, money: parsed.fields.money };
+    let { plates } = data;
+    if (x.real) {
+      fields.money = fields.money.map((m) => (m.plate === x.second ? { ...m, plate: x.real } : m));
+      fields.blocks = [{ ...block, plate: x.real }];
+      delete fields.notes;
+      plates = parsed.plates.map((p) => (p.plate === x.second ? { ...p, role: 'mention' } : p));
+    }
+    setRecord(row.id, { kind: row.kind, status: row.status, data: { ...data, plates, fields } });
+    done.push(`${x.id.slice(0, 8)} re-read`);
+  }
+  invalidateStatuses();
+  (await import('./deals.js')).invalidateDeals();
+  (await import('./fleet.js')).invalidateFleet();
+  (await import('./rentRecon.js')).invalidateRentRecon();
+  (await import('./finance.js')).resetPrepayRepeats();
+  (await import('./dashboard.js')).resetProblemsCache();
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${done.join(', ')}`);
+  console.log(`One-off: old reports with two orders — ${done.join(', ')}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {
