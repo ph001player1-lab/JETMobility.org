@@ -3806,11 +3806,18 @@
     render();
   }
 
+  /** Бот сам этому клиенту не пишет — почему; «молчит больше 3 дней» — только пока заявка открыта */
+  function quietLine(r) {
+    const x = r.botQuiet;
+    if (!x || r.archived || (x.why === 'stale' && !['new', 'work'].includes(r.stage))) return '';
+    return `<div class="req__line req-direct">${{ stop: '🔕', stale: '💤' }[x.why] || '🚫'} ${esc(t(`bt.quiet.${x.why}`, { date: dateTime(x.at) }))}</div>`;
+  }
+
   /** Менеджер ведёт клиента со своего номера: кто, откуда, с какого времени */
   const DIRECT_ICON = { whatsapp: '💬 WhatsApp', telegram: '✈️ Telegram', phone: '📞' };
   function directLine(r) {
     const d = r.direct;
-    if (!d) return r.botBlocked ? `<div class="req__line req-direct">🚫 ${esc(t('bt.clientBlocked'))}</div>` : '';
+    if (!d) return quietLine(r);
     const where = d.channel === 'phone' ? `📞 ${t('req.direct.phone')}` : DIRECT_ICON[d.channel] || d.channel;
     return `<div class="req__line req-direct">📱 ${esc(t('req.directLine', { name: d.by || '—', where: `${where}${d.contact ? ` ${d.contact}` : ''}`, time: dateTime(d.at) }))}</div>`;
   }

@@ -24,7 +24,8 @@ import { g } from './groupTexts.js';
 import { withSender, isTestRequest } from './staffSender.js';
 import { postRequestToWaGroup, noteTakenInWaGroup, noteInWaGroup, wabotSend, wabotSettings, waGroupChosen, markStatusKnown, wordOf } from './wabot.js';
 import { staffNameByTelegram } from './staffUsers.js';
-import { logOut, firstName, setChatBlocked } from './botChats.js';
+import { logOut, firstName, setChatBlocked, chatByAddress, quietOf } from './botChats.js';
+import { isStale } from './autoSend.js';
 
 export function getStaffChatId() {
   return config.telegram.staffChatId || db.getSetting('staff_chat_id');
@@ -164,6 +165,9 @@ const takenKey = (r) => (r.kind === 'question' ? 'manager_taken_question' : 'man
 const handoverKey = (r) => (r.kind === 'question' ? 'manager_handover_question' : 'manager_handover');
 
 async function notifyClientTaken(request) {
+  // Клиент давно молчит, не получает сообщения или просил не писать — бот сам не пишет (autoSend.js)
+  const chat = request.client_chat_id ? chatByAddress(request.client_chat_id) : null;
+  if (quietOf(chat) || isStale(chat)) return;
   await tellClient(request, takenKey(request));
 }
 

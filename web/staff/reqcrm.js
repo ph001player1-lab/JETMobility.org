@@ -219,7 +219,7 @@
       const waitMin = r.stage === 'new' ? Math.floor((Date.now() - Date.parse(r.createdAt)) / 60000) : null;
       const wait = waitMin === null ? '' : waitMin >= 60 ? t('rq.hours', { n: Math.floor(waitMin / 60) }) : t('rq.minutes', { n: waitMin });
       return `<article class="rqc rqc--${r.stage}${r.mine ? ' rqc--mine' : ''}${r.sender === 'staff' ? ' rqc--staff' : ''}" data-rq-card="${r.id}"${r.actions?.move ? ' draggable="true"' : ''} tabindex="0">
-          <div class="rqc__top"><b>#${r.id}</b> ${CH[r.channel] || ''}${siteTag(r, true)}${r.direct ? ` <span title="${esc(t('req.directBadge', { name: r.direct.by || '' }))}">📱</span>` : ''}${r.botBlocked ? ` <span title="${esc(t('bt.clientBlocked'))}">🚫</span>` : ''}${r.deal?.unlinked || r.deal?.asks?.length || r.deal?.cancelAsk || r.deal?.staleAsk ? ` <span class="rq-flag" title="${esc(t(r.deal.unlinked ? 'rq.unlinked' : r.deal.cancelAsk ? 'rq.cancelAsk' : r.deal.staleAsk ? 'rq.staleAsk' : 'rq.askWhy', { stage: stageName(r.stage), date: dm(r.deal.staleAsk?.from || '') }))}">⚠</span>` : ''}${r.stage === 'new' ? ` <span class="rqc__wait">⏱ ${esc(wait)}</span>` : ''}</div>
+          <div class="rqc__top"><b>#${r.id}</b> ${CH[r.channel] || ''}${siteTag(r, true)}${r.direct ? ` <span title="${esc(t('req.directBadge', { name: r.direct.by || '' }))}">📱</span>` : ''}${quietIcon(r)}${r.deal?.unlinked || r.deal?.asks?.length || r.deal?.cancelAsk || r.deal?.staleAsk ? ` <span class="rq-flag" title="${esc(t(r.deal.unlinked ? 'rq.unlinked' : r.deal.cancelAsk ? 'rq.cancelAsk' : r.deal.staleAsk ? 'rq.staleAsk' : 'rq.askWhy', { stage: stageName(r.stage), date: dm(r.deal.staleAsk?.from || '') }))}">⚠</span>` : ''}${r.stage === 'new' ? ` <span class="rqc__wait">⏱ ${esc(wait)}</span>` : ''}</div>
           <div class="rqc__who">${esc(r.clientName || '—')}${r.clientUsername ? ` <span class="muted">@${esc(r.clientUsername)}</span>` : ''} ${senderTag(r)}${marksTag(r)}</div>
           ${what ? `<div class="rqc__what">${esc(what)}</div>` : ''}
           ${extraLines(r, 'rqc__by')}
@@ -377,10 +377,10 @@
       const h = heat(r);
       const what = whatOf(r);
       return `<article class="mcrm-c${h === 'now' ? ' mcrm-c--red' : h === 'stuck' ? ' mcrm-c--amber' : ''}${r.sender === 'staff' ? ' mcrm-c--staff' : ''}" data-rq-card="${r.id}" tabindex="0">
-          <div class="mcrm-c__top"><b>#${r.id}</b> <span>${CH[r.channel] || ''}${siteTag(r, false)}</span><span class="mcrm-c__who">${esc(r.clientName || '—')}</span>${senderTag(r)}${marksTag(r)}${withStage ? smallPill(r) : ''}${mark(r)}</div>
+          <div class="mcrm-c__top"><b>#${r.id}</b> <span>${CH[r.channel] || ''}${siteTag(r, false)}${quietIcon(r)}</span><span class="mcrm-c__who">${esc(r.clientName || '—')}</span>${senderTag(r)}${marksTag(r)}${withStage ? smallPill(r) : ''}${mark(r)}</div>
           ${what ? `<div class="mcrm-c__what">${esc(what)}${r.deal?.booking?.prepaid ? ` · <span class="muted">${esc(t('rq.prepaid', { sum: ctx.money(r.deal.booking.prepaid) }))}</span>` : ''}</div>` : ''}
           ${extraLines(r, 'mcrm-c__by')}
-          ${r.takenBy ? `<div class="mcrm-c__by muted">👤 ${esc(r.takenBy)}${r.direct ? ' · 📱' : ''}${r.botBlocked ? ' · 🚫' : ''}</div>` : ''}
+          ${r.takenBy ? `<div class="mcrm-c__by muted">👤 ${esc(r.takenBy)}${r.direct ? ' · 📱' : ''}</div>` : ''}
           ${orderMark(r) ? `<div class="mcrm-c__by">${orderMark(r)}</div>` : ''}
           ${quick(r, canWork)}
         </article>`;
@@ -519,6 +519,13 @@
       return list.map((x) => `<details class="rq-site" data-site-code="${esc(x.code)}"${siteOpen.has(x.code) ? ' open' : ''}><summary>🌐 ${esc(t('site.from'))} · <b>${esc(x.code)}</b></summary>${siteBody(x)}</details>`).join('');
     }
     const siteTag = (r, withCode) => (r.site?.length ? ` <span class="rq-sitetag" title="${esc(`${t('site.from')} · ${r.site[0].code}`)}">🌐${withCode ? ` ${esc(r.site[0].code)}` : ''}</span>` : '');
+
+    /** Бот сам клиенту не пишет: 🚫 не доходит, 🔕 просил не писать, 💤 молчит больше 3 дней (пока заявка открыта) */
+    function quietIcon(r) {
+      const x = r.botQuiet;
+      if (!x || (x.why === 'stale' && !['new', 'work'].includes(r.stage))) return '';
+      return ` <span title="${esc(t(`bt.quiet.${x.why}`, { date: ctx.dateTime(x.at) }))}">${{ stop: '🔕', stale: '💤' }[x.why] || '🚫'}</span>`;
+    }
 
     /** Ищут по коду, а заявки с ним в списке нет: черновик с сайта, заявка по коду или «Создать заявку» */
     function siteBox() {
@@ -999,7 +1006,7 @@
         await ctx.reload();
       } catch (err) {
         st.busy = false;
-        st.msg = { kind: 'error', text: t(err.code === 'send_failed' ? 'rq.sendFailed' : err.code === 'client_blocked' ? 'bt.clientBlocked' : err.code === 'no_channel' ? 'rq.cantSend' : 'rq.failed') };
+        st.msg = { kind: 'error', text: t(err.code === 'send_failed' ? 'rq.sendFailed' : err.code === 'client_blocked' ? 'bt.quiet.blocked' : err.code === 'no_channel' ? 'rq.cantSend' : 'rq.failed') };
         if (st.preview) st.preview.text = text;
         paint();
       }

@@ -16,7 +16,10 @@
  * Свободный текст в ответ на вопрос: «да» / «нет» — как 1 / 4; «уже взял» — Аналитик ищет его бронь
  * или аренду (requestLinks.recheckRequest), не нашёл — вопрос в группу заявок; «взял в другом месте» —
  * «Отказ» с его словами; другое — просто движение, разговор идёт как обычно.
- * Молчит после вопроса сутки — второй вопрос; ещё сутки — «Отказ» «🤖 не ответил на 2 вопроса» и архив.
+ * Telegram: молчит после вопроса сутки — второй вопрос; ещё сутки — «Отказ» «🤖 не ответил на 2 вопроса» и архив.
+ * WhatsApp (решение владельца 24.12, чтобы не словить бан номера): вопрос один, двое суток тишины — «Отказ» и архив;
+ * клиент молчит больше 3 дней, прошлое сообщение не дошло или просил не писать — не спрашиваем и сами не закрываем,
+ * решает менеджер (autoSend.js: там же лимит 5 в час и 15 в день). «Не пишите мне» — одно «больше не будем» и тишина.
  * Клиент написал после такого архива — заявка снова «В работе», ведущему push.
  * Даты прошли, брони нет (Аналитик проверил ещё раз) — тихо в архив с пометкой.
  *
@@ -36,7 +39,9 @@ import { escapeHtml, formatShortDate } from './format.js';
 import { sendMessage as tgSend, inlineKeyboard } from './telegram/api.js';
 import { wabotSend, wabotStatus, noteInWaGroup } from './wabot.js';
 import { noteInTgGroup } from './staff.js';
-import { chatForRequest, clientWrote, heldBy, logOut } from './botChats.js';
+import { chatForRequest, clientWrote, heldBy, logOut, quietOf } from './botChats.js';
+import { asksStop } from './stopText.js';
+import { autoSend, autoStop, unanswered, QUESTIONS } from './autoSend.js';
 import { guardStops } from './botGuard.js';
 import { directOf, setDirect } from './requestDirect.js';
 import { lightDeals, notClient } from './requestDeals.js';
@@ -52,6 +57,8 @@ const HOUR_MS = 3600000;
 const DAY_MS = 24 * HOUR_MS;
 const BKK_MS = 7 * HOUR_MS;
 const QUIET_MS = DAY_MS;            // сутки без движения — вопрос; сутки без ответа — второй вопрос, потом архив
+const STOP_ONLY = 80;               // «Не пишите мне» до 80 знаков — в сообщении больше ничего нет
+const WA_SILENT_MS = 2 * DAY_MS;    // WhatsApp: один вопрос, двое суток без ответа — архив
 const CHOOSING_MS = 2 * DAY_MS;     // «ещё выбираю» — следующий вопрос после 2 дней тишины
 const YES_MS = 5 * DAY_MS;          // «да, жду ответа» — клиента по заявке не спрашиваем 5 дней
 const PENDING_MS = 2 * DAY_MS;      // ответ текстом на вопрос ловим 2 дня
@@ -103,8 +110,8 @@ function movedAt(r, chat, notes) {
   return Math.max(0, ...times.map(ms));
 }
 
-/** Что делать с заявкой сейчас: 'ask1' | 'ask2' | 'archive' | null */
-export function nextStep(notes, moved, now = Date.now()) {
+/** Что делать с заявкой сейчас: 'ask1' | 'ask2' | 'archive' | null. single — вопрос только один (WhatsApp) */
+export function nextStep(notes, moved, now = Date.now(), { single = false } = {}) {
   const asks = notes.filter((n) => n.kind === 'fu_ask');
   const answer = notes.filter((n) => n.kind !== 'fu_ask').at(-1) || null;
   if (answer?.kind === 'fu_yes' && now - ms(answer.at) < YES_MS) return null;
@@ -115,14 +122,15 @@ export function nextStep(notes, moved, now = Date.now()) {
     const wait = answer?.kind === 'fu_choosing' && ms(answer.at) >= moved - 60000 ? CHOOSING_MS : QUIET_MS;
     return now - moved >= wait ? 'ask1' : null;
   }
-  if (now - ms(after.at(-1).at) < QUIET_MS) return null;
+  if (now - ms(after.at(-1).at) < (single ? WA_SILENT_MS : QUIET_MS)) return null;
+  if (single) return 'archive';
   return after.length === 1 && asks.length < MAX_ASKS ? 'ask2' : 'archive';
 }
 
 /** Можно ли сейчас написать в эту переписку: клиент писал сам, бот не остановлен, канал работает */
 function reachable(chat) {
   if (!chat?.address || !clientWrote(chat) || heldBy(chat.chat_key) || guardStops(chat.chat_key)) return false;
-  if (chat.channel === 'telegram') return Boolean(config.telegram.token) && !chat.blocked_at;
+  if (chat.channel === 'telegram') return Boolean(config.telegram.token);
   if (chat.channel !== 'whatsapp' || !wabotStatus().connected) return false;
   const phone = chat.phone || (/^wa:\d+$/.test(chat.chat_key) ? chat.chat_key.slice(3) : '');
   return allowedPhone(phone);
@@ -139,22 +147,22 @@ async function ask(r, chat, n, now) {
   const options = ANSWERS.map((a, i) => ({ id: `fu:${r.id}.${i + 1}`, title: t(lang, `fu_opt_${a}`) }));
   if (chat.channel === 'whatsapp') {
     // Тот же вид, что у меню бота: «1️⃣ … 4️⃣», клиент отвечает цифрой (wabot.js → pickChoice)
-    await wabotSend(chat.address, offerChoices(chat.chat_key, lang, text, options));
+    await wabotSend(chat.address, offerChoices(chat.chat_key, lang, text, options), null, { auto: 'followup' });
   } else {
     const sent = await tgSend(chat.address, escapeHtml(text), { reply_markup: inlineKeyboard(options.map((o) => [{ text: o.title, callback_data: o.id }])) });
-    logOut({ key: chat.chat_key, text: `${text}\n${options.map((o) => `▫️ ${o.title}`).join('\n')}`, who: 'bot', extId: sent?.message_id ?? null });
+    logOut({ key: chat.chat_key, text: `${text}\n${options.map((o) => `▫️ ${o.title}`).join('\n')}`, who: 'bot', extId: sent?.message_id ?? null, auto: 'followup' });
   }
   note(r.id, 'fu_ask', String(n), now);
   console.log(`Follow-up: request #${r.id} — question ${n} sent to ${chat.chat_key}`);
 }
 
-/** Сутки после второго вопроса — тишина: «Отказ» и архив */
+/** Клиент так и не ответил: «Отказ» и архив */
 function archiveSilent(r, chat, now) {
-  setStage(r.id, 'lost', 'no_answer', '🤖 не ответил на 2 вопроса', now);
+  setStage(r.id, 'lost', 'no_answer', chat?.channel === 'whatsapp' ? '🤖 не ответил на вопрос бота' : '🤖 не ответил на 2 вопроса', now);
   q.archive.run(iso(now), ARCHIVED_SILENT, r.id);
   note(r.id, 'fu_archive', null, now);
   if (chat) clearChoicesOf(chat.chat_key, 'fu');
-  console.log(`Follow-up: request #${r.id} — no answer to 2 questions, archived`);
+  console.log(`Follow-up: request #${r.id} — no answer, archived`);
 }
 
 /** Даты прошли, брони нет: Аналитик проверил ещё раз — тихо в архив */
@@ -196,15 +204,27 @@ export async function followupTick(now = Date.now(), { force = false } = {}) {
         continue;
       }
       if (directOf(r.id)) continue;
-      const step = nextStep(notes, moved, now);
+      let step = nextStep(notes, moved, now, { single: chat?.channel === 'whatsapp' });
       if (!step) continue;
-      if (step === 'archive') { archiveSilent(r, chat, now); out.archived += 1; continue; }
-      if (!open || budget <= 0 || !reachable(chat)) continue;
+      // WhatsApp: другой вопрос бота («вариант заняли», «ещё выбираете?») остался без ответа — второй раз не пишем
+      const silent = step === 'ask1' ? unanswered(chat) : null;
+      if (silent) {
+        if (!QUESTIONS.includes(silent.kind) || now - ms(silent.at) < WA_SILENT_MS) continue;
+        step = 'archive';
+      }
+      if (step === 'archive') {
+        // Сообщение не дошло или клиент просил не писать — это не «не ответил»: решает менеджер
+        if (chat?.channel === 'whatsapp' && quietOf(chat, now)) continue;
+        archiveSilent(r, chat, now);
+        out.archived += 1;
+        continue;
+      }
+      if (!open || budget <= 0 || !reachable(chat) || autoStop(chat, 'followup', now)) continue;
       // Аналитик ещё раз ищет бронь или аренду клиента: нашёл — спрашивать нечего
       const found = await recheckRequest(r.id, now).catch(() => ({ linked: null }));
       if (found.linked) continue;
       try {
-        await ask(r, chat, step === 'ask2' ? 2 : 1, now);
+        if (await autoSend(chat.chat_key, 'followup', () => ask(r, chat, step === 'ask2' ? 2 : 1, now), now)) continue;
         out.asked += 1;
         budget -= 1;
       } catch (err) {
@@ -328,6 +348,16 @@ export async function followupText(chat, text) {
   if (!v || !chat?.key) return false;
   const now = Date.now();
   try {
+    // «Не пишите мне» — бот больше не начинает разговор сам (отметку ставит botChats.js), отвечаем один раз
+    if (asksStop(v)) {
+      clearChoicesOf(chat.key, 'fu');
+      const r = db.listActiveRequests().find((x) => forClient(x) && chatForRequest(x)?.chat_key === chat.key);
+      if (r) note(r.id, 'fu_stop', v.slice(0, 200), now);
+      // В длинном сообщении может быть и вопрос — его разбирает обычный разговор
+      if (v.length > STOP_ONLY) return false;
+      await chat.ui.send(t(normalizeLanguage(db.getChatLanguage(chat.key) || r?.lang || 'en'), 'stop_reply'));
+      return true;
+    }
     await reopen(chat.key, now);
     const p = pendingFor(chat.key, now);
     if (!p) return false;

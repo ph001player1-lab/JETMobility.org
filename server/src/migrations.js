@@ -1906,7 +1906,8 @@ export const MIGRATIONS = [
   { version: 75, name: 'Комбо: куски заявки и брони на разных машинах', up: comboColumns },
   { version: 76, name: '⛔ Вариант заняли: отметка у заявки, чью машину забронировали', up: requestSnatchedTable },
   { version: 77, name: 'Маркетинг: короткий код источника для ссылок (без имени агента)', up: sourceShortCode },
-  { version: 78, name: 'Переписка: клиент заблокировал бота в Telegram', up: chatBlocked }
+  { version: 78, name: 'Переписка: клиент заблокировал бота в Telegram', up: chatBlocked },
+  { version: 79, name: 'Переписка: сообщения, которые бот начал сам, доставка и «не пишите мне»', up: autoMessages }
 ];
 
 /**
@@ -3045,6 +3046,31 @@ function expenseOwnerMoney(db) {
   addColumns(db, 'expenses', [['owner_money', 'INTEGER NOT NULL DEFAULT 0']]);
   // Выплата агенту по сделке из «Маркетинга» — её расход в «Финансах» (удалить выплату — удалить и расход)
   addColumns(db, 'agent_payouts', [['expense_id', 'INTEGER']]);
+}
+
+/**
+ * Миграция 79 (решение владельца 24.12, autoSend.js): bot_messages.auto — бот написал сам (nudge, followup, offer,
+ * pickup, return), delivered_at — когда дошло до клиента; bot_chats.no_auto_at — клиент попросил не писать.
+ * Вопросы, отправленные до этого, помечаем по bot_reminders и заметкам заявок: на них правило «одно без ответа» тоже действует
+ */
+function autoMessages(db) {
+  addColumns(db, 'bot_messages', [['auto', 'TEXT'], ['delivered_at', 'TEXT']]);
+  addColumns(db, 'bot_chats', [['no_auto_at', 'TEXT']]);
+  db.exec(`CREATE INDEX IF NOT EXISTS bot_messages_ext ON bot_messages (ext_id);
+    CREATE INDEX IF NOT EXISTS bot_messages_auto ON bot_messages (at) WHERE auto IS NOT NULL;`);
+  const shift = (at, ms) => new Date(Date.parse(at) + ms).toISOString();
+  const mark = db.prepare(`UPDATE bot_messages SET auto = ? WHERE id = (SELECT id FROM bot_messages
+    WHERE chat_key = ? AND who = 'bot' AND auto IS NULL AND at BETWEEN ? AND ? AND text LIKE ? ORDER BY id LIMIT 1)`);
+  for (const r of db.prepare("SELECT ref, at FROM bot_reminders WHERE kind = 'nudge' AND status = 'sent'").all()) {
+    const key = /^nudge:(.+?):\d{4}-\d\d-\d\dT/.exec(r.ref || '')?.[1];
+    if (key && Date.parse(r.at)) mark.run('nudge', key, shift(r.at, -90000), shift(r.at, 1000), '%');
+  }
+  // Совсем старая база (до переписок): помечать нечего
+  if (!db.prepare('PRAGMA table_info(requests)').all().some((c) => c.name === 'client_chat_id')) return;
+  for (const n of db.prepare(`SELECT c.chat_key, n.at FROM request_notes n JOIN requests r ON r.id = n.request_id
+    JOIN bot_chats c ON c.address = r.client_chat_id WHERE n.kind = 'fu_ask' AND c.channel = 'whatsapp'`).all()) {
+    if (Date.parse(n.at)) mark.run('followup', n.chat_key, n.at, shift(n.at, 15 * 60000), '%1️⃣%');
+  }
 }
 
 /**

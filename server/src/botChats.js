@@ -23,6 +23,7 @@ import * as db from './db.js';
 import { t, normalizeLanguage } from './i18n.js';
 import { saveChatImage, saveChatFile } from './chatMedia.js';
 import { noReplyNeeded } from './thanksText.js';
+import { asksStop } from './stopText.js';
 import { takerEmail } from './access.js';
 import { watchReach } from './telegram/api.js';
 
@@ -53,7 +54,7 @@ const q = {
   touch: db.raw.prepare(`UPDATE bot_chats SET last_at = :at, last_who = :who, last_text = :text,
     last_client_at = CASE WHEN :who = 'client' THEN :at ELSE last_client_at END,
     last_human_at = CASE WHEN :who = 'manager' THEN :at ELSE last_human_at END WHERE chat_key = :key`),
-  add: db.raw.prepare('INSERT INTO bot_messages (chat_key, at, who, by_email, by_name, text, media, ext_id, media_ref, ext_to, media_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+  add: db.raw.prepare('INSERT INTO bot_messages (chat_key, at, who, by_email, by_name, text, media, ext_id, media_ref, ext_to, media_name, auto) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
   forDelete: db.raw.prepare('SELECT id, chat_key, at, who, by_email, by_name, ext_id, ext_to, deleted_at FROM bot_messages WHERE id = ?'),
   markDeleted: db.raw.prepare('UPDATE bot_messages SET deleted_at = ?, deleted_by = ? WHERE id = ? AND deleted_at IS NULL'),
   setRef: db.raw.prepare('UPDATE bot_messages SET media_ref = ? WHERE id = ?'),
@@ -61,6 +62,12 @@ const q = {
   messages: db.raw.prepare('SELECT * FROM bot_messages WHERE chat_key = ? ORDER BY id DESC LIMIT ?'),
   list: db.raw.prepare('SELECT * FROM bot_chats ORDER BY last_at DESC LIMIT ?'),
   hold: db.raw.prepare('UPDATE bot_chats SET handled_by = ?, handled_email = ?, handled_until = ? WHERE chat_key = ?'),
+  noAuto: db.raw.prepare('UPDATE bot_chats SET no_auto_at = ? WHERE chat_key = ? AND no_auto_at IS NULL'),
+  lastAuto: db.raw.prepare("SELECT auto AS kind, at FROM bot_messages WHERE chat_key = ? AND auto IS NOT NULL ORDER BY id DESC LIMIT 1"),
+  delivered: db.raw.prepare("UPDATE bot_messages SET delivered_at = ? WHERE ext_id = ? AND delivered_at IS NULL AND who IN ('bot', 'manager')"),
+  sentLast: db.raw.prepare(`SELECT at, delivered_at FROM bot_messages WHERE chat_key = ? AND who IN ('bot', 'manager') AND ext_id IS NOT NULL
+    AND deleted_at IS NULL AND at > ? ORDER BY id DESC LIMIT 30`),
+  deliveredAfter: db.raw.prepare("SELECT 1 FROM bot_messages WHERE at > ? AND delivered_at IS NOT NULL AND chat_key != ? LIMIT 1"),
   block: db.raw.prepare("UPDATE bot_chats SET blocked_at = ? WHERE channel = 'telegram' AND address = ? AND blocked_at IS NULL"),
   unblock: db.raw.prepare("UPDATE bot_chats SET blocked_at = NULL WHERE channel = 'telegram' AND address = ? AND blocked_at IS NOT NULL"),
   countSince: db.raw.prepare('SELECT who, COUNT(*) n, COUNT(DISTINCT chat_key) chats FROM bot_messages WHERE at >= ? GROUP BY who'),
@@ -83,14 +90,14 @@ const plain = (html) => String(html || '').replace(/<br\s*\/?>/g, '\n').replace(
 export const waKey = (phone, jid) => (digits(phone) ? `wa:${digits(phone)}` : `wa:${jid}`);
 
 /** Записать сообщение; ответ — его номер (к нему потом можно приложить фото) */
-function record(key, who, text, { media = null, staff = null, extId = null, extTo = null, image = null, file = null } = {}) {
+function record(key, who, text, { media = null, staff = null, extId = null, extTo = null, image = null, file = null, auto = null } = {}) {
   const at = nowIso();
   const body = clean(text);
   // file — { buffer, ext, name }: файл, который менеджер отправил клиенту (открыть его можно из переписки)
   const ref = image ? saveChatImage(image) : file ? saveChatFile(file.buffer, file.ext) : null;
   const ext = extId != null && extId !== '' ? String(extId) : null;
   const id = Number(q.add.run(key, at, who, staff?.email || null, staff ? String(staff.name || staff.email) : null, body, media, ext, ref, ext && extTo ? String(extTo) : null,
-    file?.name ? String(file.name).slice(0, 120) : null).lastInsertRowid);
+    file?.name ? String(file.name).slice(0, 120) : null, auto).lastInsertRowid);
   q.touch.run({ key, at, who, text: (body || (media ? `[${media}]` : '')).slice(0, 200) });
   return id;
 }
@@ -126,11 +133,56 @@ export function setChatBlocked(address, blocked) {
 }
 watchReach((address, ok) => setChatBlocked(address, !ok));
 
+/** Клиент попросил не писать («стоп») — бот больше не начинает разговор сам, только отвечает */
+function noteStop(key, text) {
+  if (!asksStop(text) || !q.noAuto.run(nowIso(), String(key)).changes) return;
+  console.log(`Chat ${key}: the client asked not to be messaged — no more automatic messages`);
+}
+
+/** Последнее сообщение, которое бот начал сам: { kind, at } или null */
+export const lastAuto = (key) => q.lastAuto.get(String(key || '')) || null;
+
+const ACKS_KEY = 'wa.delivered_since';
+/** WhatsApp сообщил, что сообщения дошли до клиентов (id в мессенджере) */
+export function markDelivered(ids) {
+  if (!db.getSetting(ACKS_KEY)) db.setSetting(ACKS_KEY, nowIso());
+  const at = nowIso();
+  let n = 0;
+  for (const id of (Array.isArray(ids) ? ids : []).slice(0, 500)) n += Number(q.delivered.run(at, String(id)).changes);
+  return n;
+}
+
+/**
+ * WhatsApp: наше последнее сообщение не дошло больше суток (телефон выключен или клиент заблокировал номер).
+ * Считаем только с тех пор, как бот сообщает о доставке, и только если более поздние сообщения другим клиентам
+ * дошли — иначе дело в связи, а не в клиенте. Дошло или клиент написал — отметки больше нет. → время сообщения или null
+ */
+function undeliveredSince(c, now) {
+  const from = db.getSetting(ACKS_KEY);
+  if (!from) return null;
+  const day = new Date(now - DAY_MS).toISOString();
+  for (const m of q.sentLast.all(c.chat_key, [from, c.last_client_at || ''].sort().at(-1))) {
+    if (m.delivered_at) return null;
+    if (m.at < day) return q.deliveredAfter.get(m.at, c.chat_key) ? m.at : null;
+  }
+  return null;
+}
+
+/** Почему бот сам не пишет этому клиенту: { why: 'stop' | 'blocked' | 'undelivered', at } или null */
+export function quietOf(c, now = Date.now()) {
+  if (!c) return null;
+  if (c.no_auto_at) return { why: 'stop', at: c.no_auto_at };
+  if (c.channel === 'telegram') return c.blocked_at ? { why: 'blocked', at: c.blocked_at } : null;
+  const at = c.channel === 'whatsapp' ? undeliveredSince(c, now) : null;
+  return at ? { why: 'undelivered', at } : null;
+}
+
 /** Сообщение клиента (WhatsApp или Telegram) */
 export function logClientIn({ channel, key, address, name = '', phone = null, text = '', media = null, extId = null }) {
   try {
     q.upsert.run({ key, channel, address: String(address), name: clean(name, 80), phone: phone ? clean(phone, 30) : null, at: nowIso() });
     if (channel === 'telegram') setChatBlocked(address, false);
+    noteStop(key, text);
     return record(key, 'client', text, { media, extId });
   } catch (err) {
     console.error('Chat log (in) failed:', err.message);
@@ -156,6 +208,7 @@ export function noteTranscript(key, extId, text) {
     const body = clean(text);
     q.transcript.run(body, key, String(extId));
     q.transcriptLast.run(`🎤 ${body}`.slice(0, 200), key);
+    noteStop(key, body);
   } catch (err) {
     console.error('Chat log (voice) failed:', err.message);
   }
@@ -165,8 +218,9 @@ export function noteTranscript(key, extId, text) {
  * Ответ клиенту: бот (по умолчанию), менеджер из портала или служебное сообщение.
  * image — фото (Buffer), если ушло фото: сохраним, в переписке будет миниатюра. Ответ — номер сообщения.
  * extId — id сообщения в мессенджере, extTo — куда ушло (WhatsApp jid): по ним сообщение можно удалить у клиента
+ * auto — бот написал сам, не в ответ клиенту: вид сообщения (autoSend.js)
  */
-export function logOut({ key = null, address = null, channel = null, text, who = 'bot', staff = null, media = null, image = null, file = null, extId = null, extTo = null }) {
+export function logOut({ key = null, address = null, channel = null, text, who = 'bot', staff = null, media = null, image = null, file = null, extId = null, extTo = null, auto = null }) {
   try {
     let chatKey = key;
     if (!chatKey && address) chatKey = q.byAddress.get(String(address))?.chat_key || null;
@@ -176,7 +230,7 @@ export function logOut({ key = null, address = null, channel = null, text, who =
     if (!chatKey) return null;
     // Первым написали мы (клиент ещё не писал) — диалог заводим здесь
     if (!q.chat.get(chatKey) && address && channel) q.upsert.run({ key: chatKey, channel, address: String(address), name: '', phone: null, at: nowIso() });
-    return record(chatKey, who, plain(text), { staff, media, image, file, extId, extTo });
+    return record(chatKey, who, plain(text), { staff, media, image, file, extId, extTo, auto });
   } catch (err) {
     console.error('Chat log (out) failed:', err.message);
     return null;
@@ -242,8 +296,8 @@ export const chatView = (c, { contacts = true } = {}) => (c ? {
   key: c.chat_key, channel: c.channel, name: c.name || '', phone: contacts ? c.phone || (c.chat_key.startsWith('wa:') && /^wa:\d+$/.test(c.chat_key) ? `+${c.chat_key.slice(3)}` : '') : '',
   lastAt: c.last_at, lastWho: c.last_who, lastText: c.last_text || '', lastClientAt: c.last_client_at, lastHumanAt: c.last_human_at,
   heldBy: heldBy(c.chat_key),
-  // Клиент заблокировал бота в Telegram: когда
-  blocked: c.blocked_at || null,
+  // Бот сам клиенту не пишет: почему и с какого времени
+  quiet: quietOf(c),
   // «Ответ не нужен» к последнему сообщению клиента: кто отметил (ИИ — NO_REPLY_AI) и почему
   noReply: c.no_reply_at && c.last_client_at && c.no_reply_at >= c.last_client_at
     ? { at: c.no_reply_at, by: c.no_reply_by || '', ai: c.no_reply_by === NO_REPLY_AI, note: noReplyNote(c.no_reply_note) } : null

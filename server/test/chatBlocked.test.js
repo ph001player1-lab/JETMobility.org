@@ -55,7 +55,7 @@ test('отказ «заблокировал бота» — одна попытк
   assert.equal((await fu.followupTick(noon, { force: true })).asked, 0);
   assert.equal(tgSent.length, 1);
   assert.ok(blockedAt(9501), 'отметка в переписке');
-  assert.ok(chats.chatView(chats.chatByKey('tg:9501')).blocked, 'сотрудник её видит');
+  assert.equal(chats.chatView(chats.chatByKey('tg:9501')).quiet.why, 'blocked', 'сотрудник её видит');
   for (let i = 1; i <= 3; i += 1) await fu.followupTick(noon + i * 600000, { force: true });
   assert.equal(tgSent.length, 1, 'повторных попыток нет');
   assert.equal(snatched.botWillOffer(r), false);

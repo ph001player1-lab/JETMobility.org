@@ -16,6 +16,7 @@
  * Внутренний API (порт 3001, общий секрет):
  *   POST /internal/wabot/status   { connected, status, me, groupId, members, … }
  *   POST /internal/wabot/message  { kind: client | manual | group, … }
+ *   POST /internal/wabot/delivered { ids } — сообщения дошли до клиентов
  * Сайт сотрудников («Маркетинг» → «Офис» → WhatsApp-бот):
  *   GET  /api/staff/wabot, POST /api/staff/wabot/{settings,config,pair,logout}
  * ============================================================================
@@ -34,7 +35,7 @@ import { wabotUi, pickChoice, clearChoices } from './channels/wabot.js';
 import { formatStaffRequest, formatShortDate, escapeHtml } from './format.js';
 import { t, normalizeLanguage } from './i18n.js';
 import { g, useRequestsLang } from './groupTexts.js';
-import { logClientIn, logOut, heldBy, waKey, noteTranscript, attachImageLater, botPhotoCaption } from './botChats.js';
+import { logClientIn, logOut, heldBy, waKey, noteTranscript, attachImageLater, botPhotoCaption, markDelivered } from './botChats.js';
 import { guardIntake, guardStops, guardTranscript } from './botGuard.js';
 import { sttConfigured, transcribe } from './stt.js';
 import { staffPhones } from './staffUsers.js';
@@ -345,7 +346,7 @@ export async function wabotSend(to, text, quoted = null, meta = {}) {
   }
   // Клиенту: в журнал переписки (вкладка «Боты») — бот, менеджер из портала (без подписи: имя видно в журнале)
   const id = (await wabotCall('POST', '/send', { to, text, quoted })).id;
-  logOut({ address: to, channel: 'whatsapp', text: meta.logText ?? text, who: meta.who || 'bot', staff: meta.staff || null, extId: id, extTo: to });
+  logOut({ address: to, channel: 'whatsapp', text: meta.logText ?? text, who: meta.who || 'bot', staff: meta.staff || null, extId: id, extTo: to, auto: meta.auto || null });
   return id;
 }
 
@@ -1039,6 +1040,11 @@ async function handleGroupReply(body) {
 export async function handleWabotInternal(req, res, url) {
   if (url.pathname === '/internal/wabot/status') {
     saveStatus(await readJson(req));
+    return sendJson(res, 200, { ok: true });
+  }
+  // Сообщения дошли до клиентов («две галочки»)
+  if (url.pathname === '/internal/wabot/delivered') {
+    markDelivered((await readJson(req)).ids);
     return sendJson(res, 200, { ok: true });
   }
   if (url.pathname === '/internal/wabot/message') {

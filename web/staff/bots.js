@@ -432,7 +432,7 @@
           <div><div class="muted">${chIcon(c.channel)} ${esc(c.channel === 'telegram' ? 'Telegram' : 'WhatsApp')}${c.phone ? ` · ${esc(c.phone)}` : ''}</div><h2>${esc(c.name || c.phone || c.key)}</h2>
             <div class="bt-head__state">${held ? `🧑‍💼 ${esc(t('bt.heldBy', { name: held.name, until: ctx.dateTime(held.until) }))}` : `🤖 ${esc(t('bt.botAnswers'))}`} · ${trState()}</div>
             ${reqs ? `<div class="bt-head__reqs">${reqs}</div>` : ''}
-            ${c.blocked ? `<div class="md-status is-warn">🚫 ${esc(t('bt.clientBlocked'))}</div>` : ''}${reqInfo(d.requests)}${adHead(d)}${poHead(d)}${guardLine(d)}</div>
+            ${c.quiet ? `<div class="md-status is-warn">${c.quiet.why === 'stop' ? '🔕' : '🚫'} ${esc(t(`bt.quiet.${c.quiet.why}`, { date: when(c.quiet.at) }))}</div>` : ''}${reqInfo(d.requests)}${adHead(d)}${poHead(d)}${guardLine(d)}</div>
           <div class="bt-head__btns">
             ${held ? `<button type="button" class="btn btn--small" data-bt-release>🤖 ${esc(t('bt.toBot'))}</button>` : `<button type="button" class="btn btn--small" data-bt-take>🧑‍💼 ${esc(t('bt.take'))}</button>`}
             <button type="button" class="icon-btn icon-btn--plain" data-bt-close aria-label="${esc(t('bt.close'))}">×</button>
@@ -692,7 +692,7 @@
     const filesIn = () => st.attach.filter((a) => a.kind !== 'photo').length;
     /** Ошибки отправки с вложениями — понятным текстом */
     const SEND_ERRORS = {
-      translate_failed: 'bt.trFailed', send_failed: 'bt.sendFailed', client_blocked: 'bt.clientBlocked', too_many: 'bt.att.tooMany', too_big: 'bt.att.tooBigAll',
+      translate_failed: 'bt.trFailed', send_failed: 'bt.sendFailed', client_blocked: 'bt.quiet.blocked', too_many: 'bt.att.tooMany', too_big: 'bt.att.tooBigAll',
       body_too_large: 'bt.att.tooBigAll', bad_file: 'bt.att.badType', bad_image: 'bt.badPhoto', doc_not_client: 'bt.att.docNotClient',
       pdf_unavailable: 'bt.att.pdfFail'
     };

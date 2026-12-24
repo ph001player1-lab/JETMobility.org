@@ -33,6 +33,7 @@ import makeWASocket, {
 } from 'baileys';
 import QRCode from 'qrcode';
 import { pickVersion, shouldResetRoute, parseGoodVersion, sameVersion, versionText } from './reconnect.js';
+import { deliveredIds } from './acks.js';
 
 const DATA_DIR = process.env.DATA_DIR || '/data';
 const AUTH_DIR = path.join(DATA_DIR, 'auth');
@@ -266,6 +267,24 @@ const sentIds = new Set();
 function rememberSent(id) {
   sentIds.add(id);
   if (sentIds.size > 2000) sentIds.delete(sentIds.values().next().value);
+}
+// Доставленные клиентам сообщения: копим 3 секунды и отдаём серверу пачкой, мимо очереди входящих
+const delivered = new Set();
+const deliveredTold = new Set();
+let deliveredTimer = null;
+function noteDelivered(ids) {
+  for (const id of ids) if (!deliveredTold.has(id)) delivered.add(id);
+  if (delivered.size && !deliveredTimer) deliveredTimer = setTimeout(sendDelivered, 3000);
+}
+async function sendDelivered() {
+  const ids = [...delivered].slice(0, 300);
+  // Сервер не ответил — отправим вместе со следующими
+  if (await botRequest('/internal/wabot/delivered', { ids })) {
+    for (const id of ids) { delivered.delete(id); deliveredTold.add(id); }
+    while (deliveredTold.size > 2000) deliveredTold.delete(deliveredTold.values().next().value);
+  }
+  while (delivered.size > 2000) delivered.delete(delivered.values().next().value);
+  deliveredTimer = null;
 }
 // Последние сообщения клиентов — чтобы переслать их вложения в рабочую группу
 const recentMsgs = new Map();
@@ -823,6 +842,8 @@ async function start() {
       reportStatus();
     }
   });
+  // «Доставлено» — серверу: не дошло за сутки — бот этому клиенту сам больше не пишет
+  current.ev.on('messages.update', (list) => noteDelivered(deliveredIds(list)));
   // Состав группы поменялся — данные из кэша устарели
   current.ev.on('group-participants.update', ({ id }) => { if (id) groupCache.delete(id); scheduleGroups(); });
 }

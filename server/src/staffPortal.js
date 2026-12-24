@@ -102,7 +102,8 @@ import { careOf, careIntervals, setCareIntervals, serviceBook, addServiceRecord,
 import { takeFromPortal, declineFromPortal, releaseFromPortal, commentRequest, directRequest, handoverRequest, handoverTeam, notesOf, WorkError } from './requestWork.js';
 import { directAll } from './requestDirect.js';
 import { botsOverview, botsChats, botsChat, botsChatSend, botsChatDelete, botsChatHold, botsSettings, botsRemindersRun, botsPhoto, botsFile, botsChatCatalog, botsGuard, botsGuardDecide, botsConsultant } from './botsPortal.js';
-import { chatForRequest, needsReply } from './botChats.js';
+import { chatForRequest, needsReply, quietOf } from './botChats.js';
+import { isStale } from './autoSend.js';
 import { dealContext, dealOf, dealActions, requestStage, requestDealOptions, requestConfirmPreview, requestConfirm, otherRequestsMap } from './requestDeals.js';
 import { requestLinksRoute, requestLinkSave } from './requestLinks.js';
 import { mergeCandidates, mergeRequests, MergeError } from './requestMerge.js';
@@ -1038,8 +1039,8 @@ async function requests(req, res) {
     lastStaffAt: chat?.last_human_at || null,
     // Менеджер ведёт клиента со своего номера (личный WhatsApp, Telegram, звонки) — кто и откуда
     direct: directs.get(r.id) || null,
-    // Клиент заблокировал бота в Telegram — бот ему не пишет, связаться может только человек
-    botBlocked: chat?.blocked_at || null,
+    // Бот сам клиенту не пишет: заблокировал бота, сообщения не доходят, просил не писать, молчит больше 3 дней
+    botQuiet: quietOf(chat) || (isStale(chat) ? { why: 'stale', at: chat.last_client_at } : null),
     // Клиент пришёл с рекламы «клик → WhatsApp» — «📣 Реклама · заголовок · Instagram»
     ad: chat ? adOfChat(chat.chat_key) : null,
     // Срочность: 🆘 действующая аренда, 🔥 готов к брони, 💸 торг, ❓ вопрос

@@ -15,7 +15,8 @@
  *   • 2 рабочих часа без действий (сотрудник не писал клиенту, этап не меняли) — бот сам предлагает клиенту
  *     эти варианты в его же переписке и пишет в группу «🤖 Bot offered: …». Не пишет: агенту, сотруднику,
  *     B2B, при «📱 Ведут с личного номера», клиенту, который сам не писал на номер компании (CLAUDE.md),
- *     когда разговор держит менеджер или бота остановил охранник; окно 10:00–19:00.
+ *     когда разговор держит менеджер или бота остановил охранник; окно 10:00–19:00. В WhatsApp — ещё и правила
+ *     autoSend.js (клиент молчит больше 3 дней, не ответил на прошлое сообщение бота, просил не писать, лимит).
  * Бронь, занявшая машину, старше суток (например, при первой выкатке) — отметка тихая: без push, группы и бота.
  * Машина снова свободна, заявку забронировали, закрыли или даты прошли — отметка снимается сама.
  * ============================================================================
@@ -33,6 +34,7 @@ import { guardStops } from './botGuard.js';
 import { directOf } from './requestDirect.js';
 import { lightDeals, notClient } from './requestDeals.js';
 import { allowedPhone } from './botReminders.js';
+import { autoSend, autoAllowed } from './autoSend.js';
 import { pushSnatched } from './push.js';
 import { takerEmail, activeStaff, staffByEmail } from './access.js';
 import { isExternal } from './roles.js';
@@ -252,7 +254,7 @@ export function groupText(r, mark, leader, { bot = true } = {}) {
 /** Можно ли сейчас написать в эту переписку: клиент писал сам, бот не остановлен, канал работает */
 function reachable(chat) {
   if (!chat?.address || !clientWrote(chat) || heldBy(chat.chat_key) || guardStops(chat.chat_key)) return false;
-  if (chat.channel === 'telegram') return Boolean(config.telegram.token) && !chat.blocked_at;
+  if (chat.channel === 'telegram') return Boolean(config.telegram.token);
   if (chat.channel !== 'whatsapp' || !wabotStatus().connected) return false;
   const phone = chat.phone || (/^wa:\d+$/.test(chat.chat_key) ? chat.chat_key.slice(3) : '');
   return allowedPhone(phone);
@@ -269,15 +271,15 @@ export function botWillOffer(r) {
   if (!r || !botMay(r) || leaderOf(r)?.agent) return false;
   let chat = null;
   try { chat = chatForRequest(r); } catch { chat = null; }
-  return Boolean(chat?.address && clientWrote(chat) && !chat.blocked_at);
+  return Boolean(chat?.address && clientWrote(chat) && autoAllowed(chat, 'offer'));
 }
 
 const langOf = (chat, r) => normalizeLanguage((chat && db.getChatLanguage(chat.chat_key)) || r.lang || 'en');
 
 async function sendToClient(chat, text) {
-  if (chat.channel === 'whatsapp') return wabotSend(chat.address, text);
+  if (chat.channel === 'whatsapp') return wabotSend(chat.address, text, null, { auto: 'offer' });
   const sent = await tgSend(chat.address, escapeHtml(text));
-  logOut({ key: chat.chat_key, text, who: 'bot', extId: sent?.message_id ?? null });
+  logOut({ key: chat.chat_key, text, who: 'bot', extId: sent?.message_id ?? null, auto: 'offer' });
   return sent;
 }
 
@@ -332,7 +334,7 @@ async function botOffer(r, mark, now) {
   if (!botMay(r) || leaderOf(r)?.agent || !reachable(chat)) return false;
   const lang = langOf(chat, r);
   const text = offerText(lang, mark);
-  await sendToClient(chat, text);
+  if (await autoSend(chat.chat_key, 'offer', () => sendToClient(chat, text), now)) return false;
   q.bot.run(iso(now), r.id);
   note(r.id, 'sn_bot', text, now);
   const line = g('sn.bot', { id: r.id, list: mark.alts.length ? altsShort(mark.alts) : mark.combo ? comboParts(mark.combo) : '—' });

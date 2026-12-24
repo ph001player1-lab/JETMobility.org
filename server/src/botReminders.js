@@ -15,6 +15,7 @@
  * первыми не пишем — только клиентам, у которых есть чат с номером компании (журнал
  * переписки ведётся с подключения бота); напоминание уходит в этот чат. Местный
  * тайский номер (0XX…) — с кодом страны 66 (так находим его чат).
+ * Правила «бот пишет сам» (одно сообщение без ответа, свежие клиенты, доставка, лимиты, «не пишите») — autoSend.js.
  * Включает владелец или админ: «Боты» → «ИИ и стиль» → «Напоминания» (по
  * умолчанию выключены); там же список — что уйдёт завтра и что уже ушло.
  * Режим бота «тест» — только тестовым номерам; «выключен» — никому.
@@ -26,7 +27,8 @@ import * as db from './db.js';
 import { t, normalizeLanguage } from './i18n.js';
 import { getPortalSnapshot } from './fleet.js';
 import { wabotSend, wabotSettings, wabotStatus } from './wabot.js';
-import { listChats, heldBy, logOut } from './botChats.js';
+import { listChats, heldBy, logOut, chatByKey, quietOf } from './botChats.js';
+import { autoSend } from './autoSend.js';
 import { config } from './config.js';
 import { escapeHtml } from './format.js';
 import { sendMessage as tgSend } from './telegram/api.js';
@@ -130,7 +132,8 @@ export function allowedPhone(phone) {
 /**
  * Что уйдёт завтра (выдачи и возвраты на завтра): [{ ref, kind, day, phone, name, what, plate, status, jid }]
  * status: planned — уйдёт вечером; unknown — клиент нам не писал (включено «только тем, кто писал»);
- * no_phone, blocked (бот выключен или тестовый режим), guard (охранник остановил бота), sent, failed. jid — чат клиента, если он писал.
+ * no_phone, blocked (бот выключен или тестовый режим), guard (охранник остановил бота), stop (клиент просил не писать),
+ * undelivered (прошлое сообщение не дошло), sent, failed. jid — чат клиента, если он писал.
  */
 export async function upcomingReminders(now = Date.now()) {
   const snap = await getPortalSnapshot().catch(() => null);
@@ -151,26 +154,29 @@ export async function upcomingReminders(now = Date.now()) {
     // guard — охранник остановил бота в этом диалоге или его заблокировали: напоминание не уходит
     // staff — номер сотрудника (курьер взял машину): клиентские напоминания ему не нужны
     const status = sent ? sent.status : !digits(r.phone) ? 'no_phone' : !allowedPhone(r.phone) ? 'blocked' : !chat ? 'unknown'
-      : guardStops(chat.chat_key) ? 'guard' : senderOf({ channel: 'whatsapp', phone: r.phone })?.kind === 'staff' ? 'staff' : 'planned';
+      : guardStops(chat.chat_key) ? 'guard' : senderOf({ channel: 'whatsapp', phone: r.phone })?.kind === 'staff' ? 'staff'
+        : quietOf(chatByKey(chat.chat_key), now)?.why || 'planned';
     return { ...r, status, sentAt: sent?.at || null, jid: chat?.address || null, chatKey: chat?.chat_key || null };
   });
 }
 
 export const recentReminders = (n = 30) => q.recent.all(n).map((r) => ({ kind: r.kind, at: r.at, phone: r.phone, name: r.name, what: r.what, day: r.day, status: r.status, error: r.error }));
 
-async function sendOne(r, text) {
+/** true — попытка была (ушло или сбой), false — правила не пускают (autoSend.js) */
+async function sendOne(r, text, now) {
   // Только в чат клиента, который сам писал на номер компании: первыми не пишем (запрет владельца —
   // WhatsApp может заблокировать номер; CLAUDE.md)
   const jid = r.jid;
-  if (!jid) return;
+  if (!jid) return false;
   try {
-    await wabotSend(jid, text);
+    if (await autoSend(r.chatKey, r.kind, () => wabotSend(jid, text, null, { auto: r.kind }), now)) return false;
     q.add.run(r.ref, r.kind, new Date().toISOString(), r.phone, r.name || null, r.what || null, r.day || null, 'sent', null);
     console.log(`Reminder ${r.kind} sent to +${waNumber(r.phone)} (${r.what || ''} ${r.day || ''})`);
   } catch (err) {
     q.add.run(r.ref, r.kind, new Date().toISOString(), r.phone, r.name || null, r.what || null, r.day || null, 'failed', String(err.code || err.message).slice(0, 120));
     console.error(`Reminder ${r.kind} to +${waNumber(r.phone)} failed:`, err.code || err.message);
   }
+  return true;
 }
 
 /** Накануне выдачи и возврата — вечером */
@@ -183,8 +189,7 @@ async function eveningReminders(now, force) {
   for (const r of await upcomingReminders(now)) {
     if (r.status !== 'planned' || !s[r.kind]) continue;
     const lang = langOf(r.phone, r.name, r.chatKey);
-    await sendOne(r, t(lang, r.kind === 'pickup' ? 'remind_pickup' : 'remind_return', { date: longDate(r.day, lang), what: r.what }));
-    n += 1;
+    if (await sendOne(r, t(lang, r.kind === 'pickup' ? 'remind_pickup' : 'remind_return', { date: longDate(r.day, lang), what: r.what }), now)) n += 1;
   }
   return n;
 }
@@ -201,16 +206,19 @@ export function midBooking(session) {
 }
 
 /** «Ещё актуально?» в Telegram: в чат клиента (он писал боту сам) + в журнал переписки */
-async function sendTelegramNudge(r, text) {
+async function sendTelegramNudge(r, text, now) {
   try {
-    const sent = await tgSend(r.address, escapeHtml(text));
-    logOut({ key: r.chatKey, text, who: 'bot', extId: sent?.message_id ?? null });
+    if (await autoSend(r.chatKey, r.kind, async () => {
+      const sent = await tgSend(r.address, escapeHtml(text));
+      logOut({ key: r.chatKey, text, who: 'bot', extId: sent?.message_id ?? null, auto: r.kind });
+    }, now)) return false;
     q.add.run(r.ref, r.kind, new Date().toISOString(), r.phone || '', r.name || null, null, null, 'sent', null);
     console.log(`Reminder nudge sent to ${r.chatKey}`);
   } catch (err) {
     q.add.run(r.ref, r.kind, new Date().toISOString(), r.phone || '', r.name || null, null, null, 'failed', String(err.code || err.message).slice(0, 120));
     console.error(`Reminder nudge to ${r.chatKey} failed:`, err.code || err.message);
   }
+  return true;
 }
 
 /**
@@ -224,7 +232,7 @@ async function nudges(now, force, { wa: waOn = true } = {}) {
   let n = 0;
   for (const c of listChats(300)) {
     const wa = c.channel === 'whatsapp';
-    if (!((wa && waOn) || (c.channel === 'telegram' && config.telegram.token && !c.blocked_at)) || c.last_who !== 'bot' || !c.last_client_at || !c.address) continue;
+    if (!((wa && waOn) || (c.channel === 'telegram' && config.telegram.token)) || c.last_who !== 'bot' || !c.last_client_at || !c.address) continue;
     const quiet = now - Date.parse(c.last_at);
     if (quiet < NUDGE_AFTER_MS || quiet > DAY_MS) continue;
     const session = db.getSession(c.chat_key);
@@ -237,9 +245,7 @@ async function nudges(now, force, { wa: waOn = true } = {}) {
     const r = { ref, kind: 'nudge', phone, name: c.name, what: null, day: null, jid: c.address, address: c.address, chatKey: c.chat_key };
     // Варианты с ценами уже показаны и клиент замолчал — предлагаем подобрать выгоднее
     const text = t(lang, session?.lastShown?.length ? 'remind_cheaper' : 'remind_nudge');
-    if (wa) await sendOne(r, text);
-    else await sendTelegramNudge(r, text);
-    n += 1;
+    if (await (wa ? sendOne(r, text, now) : sendTelegramNudge(r, text, now))) n += 1;
   }
   return n;
 }
