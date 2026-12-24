@@ -17,6 +17,7 @@
     money: 'Деньги закончившейся аренды не сходятся',
     cash: 'Деньги в сообщении группы, в портале записи нет',
     twin: 'Возможно, одни и те же деньги записаны дважды',
+    invpay: 'Выплата инвестору — непонятно кому',
     obs_amount: 'Наблюдатель записал сумму не так',
     obs_where: 'Наблюдатель записал деньги не на ту машину или операцию',
     booking_days: 'Даты брони разные — сумма за лишние или недостающие дни'
@@ -27,7 +28,7 @@
   };
   const MONEY_WORD = { deposit: 'залог', rent: 'аренда', delivery: 'доставка' };
   const WHAT_WORD = { kind: 'вид операции', plate: 'машина', plateFrom: 'машина «откуда»', plateTo: 'машина «куда»' };
-  const FIN_KINDS = new Set(['pay', 'expense', 'money', 'twin', 'cash']);
+  const FIN_KINDS = new Set(['pay', 'expense', 'money', 'twin', 'cash', 'invpay']);
   const STALE_MS = 2 * 60 * 1000;
 
   function create(ctx) {
@@ -110,6 +111,7 @@
         return [['договор', v.contract], ['группа', v.group], ['портал', v.received], ['бухгалтер', v.acc]]
           .filter(([, n]) => n !== null && n !== undefined).map(([k, n]) => `${tr(k)} ${thb(n)}`).join(' · ');
       }
+      if (it.reason === 'invpay') return ddmm(v.day);
       if (it.reason === 'cash') return `${num(v.amount)} ${v.currency === 'THB' ? '฿' : v.currency}`;
       if (it.reason === 'twin') return `${tr('портал')} ${thb(v.portal)} · ${tr('отчёт группы')} ${thb(v.group)}`;
       if (it.reason === 'obs_amount') return (v.what || []).map((k) => tr(MONEY_WORD[k] || k)).join(', ');

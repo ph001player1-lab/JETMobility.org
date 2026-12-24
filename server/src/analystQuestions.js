@@ -1360,6 +1360,7 @@ function moneyDay(kind, d = {}) {
   if (kind === 'money') return d.rental?.toDay;
   if (kind === 'twin') return d.group?.day || d.portals?.[0]?.day;
   if (kind === 'cash') return d.day;
+  if (kind === 'invpay') return d.pay?.day;
   return null;
 }
 /** Деньги: сначала сверить с отчётом бухгалтера — её отчёт за этот день уже есть, или прошло 2 дня */
@@ -1850,6 +1851,7 @@ export function hypQuestionText(h) {
     const r = d.rental || {};
     return `${carEn(r)} rental ${dm(r.fromDay)}–${dm(r.toDay)}: contract ${thbEn(d.contract)}, group report ${thbEn(d.group)}, portal ${thbEn(d.received)}, accountant ${thbEn(d.acc)}. Which sum is right?`;
   }
+  if (h.kind === 'invpay') return `Paid to an investor: ${thbEn(d.pay?.thb)} on ${dm(d.pay?.day)}${d.pay?.text ? ` («${clip(d.pay.text, 80)}»)` : ''}. Which investor?`;
   if (h.kind === 'cash' && d.mode === 'repair_cost') return `${carEn(d)} was in repair ${dm(d.from)}–${dm(d.to)}, no repair cost found. Were there any costs?`;
   // Карточки «Парка» против Автопроката (решение 22.12: 7920 Forza — «она ещё у нас?»)
   if (h.kind === 'fleet' && d.mode === 'nows') return `${carEn(d)} is not in Avtoprokat. Is it still ours?`;

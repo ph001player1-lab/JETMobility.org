@@ -63,7 +63,8 @@ import { currentRates } from './finance.js';
 import { addCashMove, moveById, cancelMove, movesOfOp } from './cashMoves.js';
 import { opScope, currentOpId } from './opContext.js';
 import { presetSwapMode } from './deals.js';
-import { recognizeOperation, OP_KINDS, SERVICE_ACTIONS, EXPENSE_CATEGORIES, PAY_METHODS } from './ai/operation.js';
+import { recognizeOperation, OP_KINDS, SERVICE_ACTIONS } from './ai/operation.js';
+import { EXPENSE_CATEGORIES, PAY_METHODS } from './expenseCategories.js';
 import { payCategories, payCategoryKeys, payCategoryName } from './payCategories.js';
 import { AiError } from './ai/claude.js';
 import { vehicleByPhoto, carNow, contractProposal, photoList, vehicleName, dayPart, sameName, VEHICLE_CAPTION } from './ai/proposal.js';
@@ -1728,6 +1729,7 @@ const expenseView = (r) => ({
 export function portalExpensesBetween(fromMs, toMs) {
   const day = (ms) => new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
   return q.between.all(day(fromMs), day(toMs - 1)).map((r) => ({
+    id: r.id, note: [r.vendor, r.note].filter(Boolean).join(' — '),
     at: Date.parse(`${r.date}T05:00:00Z`), thb: r.thb, category: r.category, plate: r.plate, method: r.method, by: r.by_name || r.by_email, email: r.by_email || null,
     ownerMoney: Boolean(r.owner_money), text: [CATEGORY_RU[r.category], r.vendor, r.note].filter(Boolean).join(' — ')
   })).filter((e) => e.at >= fromMs && e.at < toMs);

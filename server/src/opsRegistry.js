@@ -32,7 +32,7 @@ import { postFleetEvent, postMoneyEvent, postMoneyCopy } from './wabot.js';
 import { STAFF_PAY, MONEY_KINDS, payees, payeeOf } from './payees.js';
 import { currentRates } from './finance.js';
 import { isOwnerOrAdmin, allowedOps, anyKind } from './opPerms.js';
-import { PAY_METHODS, EXPENSE_CATEGORIES } from './ai/operation.js';
+import { PAY_METHODS, EXPENSE_CATEGORIES } from './expenseCategories.js';
 import { todayIso } from './dates.js';
 import { payCategoryName, CAT_LANGS } from './payCategories.js';
 import { bookingExtras, bookingReport, bookingCalc, extrasDiff, isDelivery, isThbDeposit } from './bookingExtras.js';

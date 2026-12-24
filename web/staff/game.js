@@ -4467,10 +4467,12 @@ function auditNote() {
   if (a.done) return `✅ ${trRu('Сверено бухгалтерией:')} ${esc(dayRu(new Date(Date.parse(a.last) + 7 * 3600000).toISOString().slice(0, 10)))}.`;
   return `⚠ ${trRu('Данные за')} ${esc(monthRu(a.month))} ${trRu('не прошли проверку бухгалтерией')}${a.last ? ` (${trRu('последняя сверка')} — ${esc(dayRu(new Date(Date.parse(a.last) + 7 * 3600000).toISOString().slice(0, 10)))})` : trRu(' — сверок ещё не было')}. ${trRu('Надо проверить.')}`;
 }
+/** Доля инвесторов в прибыли — приходит только владельцу и админу; расходы больше доли — «+» */
+const invShare = (n) => (n ? ` ${n > 0 ? '−' : '+'} ${trRu('доля инвесторов')} ${money(Math.abs(n))}` : '');
 function profitHtml() {
   const p = finInfo && finInfo.profit;
   if (!p) return ('<p>' + trRu('Данных о прибыли пока нет.') + '</p>');
-  const row = (title, v) => `<dt>${title}</dt><dd><b style="color:${v.profit < 0 ? '#ff8a80' : '#7dff9b'}">${signedMoney(v.profit)}</b><br><small>${trRu('выручка')} ${money(v.revenue)} − ${trRu('расходы')} ${money(v.expenses)}${v.expensesKnown ? '' : trRu(' (расходов не внесено)')}</small></dd>`;
+  const row = (title, v) => `<dt>${title}</dt><dd><b style="color:${v.profit < 0 ? '#ff8a80' : '#7dff9b'}">${signedMoney(v.profit)}</b><br><small>${trRu('выручка')} ${money(v.revenue)} − ${trRu('расходы')} ${money(v.expenses)}${invShare(v.investors)}${v.expensesKnown ? '' : trRu(' (расходов не внесено)')}</small></dd>`;
   return `<dl>${row(trRu('Сегодня'), p.today)}${row(esc(monthRu(p.month)), p.total)}</dl>
     <div class="gm-note2">${auditNote()}<br>${trRu('Прибыль = выручка (аренда, доплаты, ущерб) − операционные расходы, как в «Финансах». Залоги не входят.')}</div>`;
 }
@@ -4941,7 +4943,7 @@ function moneyHtml() {
   const d = DESK.data;
   if (!d || !d.money.length) return '';
   // Свободные деньги и капитал (владелец, админ) — в батах, доллары в подсказке
-  return d.money.map((m) => `<span class="gm-m"${m.usd !== undefined && m.usd !== null ? ` title="${esc(usdText(m.usd))}"` : ''}><small>${esc(MONEY_LABEL[m.k] || m.k)}</small><b class="${m.k === 'income' ? 'gm-big' : ''}">${m.v === null || m.v === undefined ? '—' : (m.k === 'today' && m.v > 0 ? '+' : '') + money(m.v)}</b></span>`).join('');
+  return d.money.map((m) => `<span class="gm-m"${m.usd !== undefined && m.usd !== null ? ` title="${esc(usdText(m.usd))}"` : ''}><small>${esc(m.k === 'balance' && deskRole() === 'investor' ? trRu('За прошлые месяцы') : MONEY_LABEL[m.k] || m.k)}</small><b class="${m.k === 'income' ? 'gm-big' : ''}">${m.v === null || m.v === undefined ? '—' : (m.k === 'today' && m.v > 0 ? '+' : '') + money(m.v)}</b></span>`).join('');
 }
 
 /* --- «Входящие»: одна очередь на всё --- */
@@ -5024,7 +5026,7 @@ function inboxText(x) {
   if (x.code === 'no_role') return ['ℹ️', '#8b9097', trRu('Ваша роль ещё не настроена для игры'), trRu('Попросите админа указать её в «Доступах»')];
   if (x.code === 'accrued') return ['＋', '#3ccf6e', `${trRu('Начислено')} ${money(x.sum)}`, x.what || ''];
   if (x.code === 'leads') return ['📈', '#ff8547', trRu('Новые заявки по вашей ссылке'), `${x.n} ${trRu('сегодня')}`];
-  if (x.code === 'balance') return ['💰', '#ffd38a', trRu('К выплате'), money(x.sum)];
+  if (x.code === 'balance') return ['💰', '#ffd38a', deskRole() === 'investor' ? trRu('По расчёту за прошлые месяцы') : trRu('К выплате'), money(x.sum)];
   if (x.code === 'repair') return ['🔧', '#e57a1e', trRu('Ваша машина в ремонте'), car];
   if (x.code === 'rented') return ['🛵', '#3ccf6e', trRu('Ваша машина в аренде'), `${car}${x.until ? ` · ${trRu('до')} ${dmShort(x.until)}` : ''}`];
   return ['•', '#8b9097', x.title || '', x.detail || ''];
@@ -5443,9 +5445,9 @@ function agentParts(p) {
 }
 function investorParts(p) {
   const st = (s) => `<span class="gm-pill gm-${s}">${esc(STATUS_RU[s] || s)}</span>`;
-  const cars = p.cars.map((c) => `<li class="gm-li" data-gm-plate="${esc(c.plate)}"><b>${esc(carStr(c))}</b> ${st(c.status)}<br><small>${trRu('выручка')} ${money(c.revenue)} · ${trRu('ваша доля')} <b class="gm-plus">${money(c.amount)}</b>${c.until && c.status === 'rent' ? ` · ${trRu('до')} ${dmShort(c.until)}` : ''}</small></li>`);
+  const cars = p.cars.map((c) => `<li class="gm-li" data-gm-plate="${esc(c.plate)}"><b>${esc(carStr(c))}</b> ${st(c.status)}<br><small>${trRu('аренда')} ${money(c.revenue)} · ${trRu('ваша доля')} <b class="gm-plus">${money(c.amount)}</b>${c.until && c.status === 'rent' ? ` · ${trRu('до')} ${dmShort(c.until)}` : ''}</small></li>`);
   return [
-    part('i.inc', `${trRu('Мой доход')} · ${esc(monthRu(bkkToday().slice(0, 7)))}`, `<div class="gm-hero"><b>${money(p.expected)}</b>${bars(p.byMonth, '#3ccf6e')}</div><p>${trRu('К выплате:')} <b>${money(p.balance)}</b></p>`, { keep: true }),
+    part('i.inc', `${trRu('Мой доход')} · ${esc(monthRu(bkkToday().slice(0, 7)))}`, `<div class="gm-hero"><b>${money(p.expected)}</b>${bars(p.byMonth, '#3ccf6e')}</div><p>${trRu('По расчёту за прошлые месяцы:')} <b>${money(p.balance)}</b></p>`, { keep: true }),
     part('i.cars', trRu('Мои машины'), (lim) => ul(cars, lim, '—'), { n: cars.length }),
     part('i.note', '', `<p class="gm-note2">${trRu('Видны только ваши машины — остальное в тени.')}</p>`, { note: true, bare: true })
   ];
@@ -5524,7 +5526,7 @@ function profitMonthHtml(g) {
   if (g.rev !== undefined && g.rev !== null) parts.push(`${trRu('выручка')} ${money(g.rev)}`);
   if (g.today !== undefined) parts.push(`${trRu('сегодня')} ${signedMoney(g.today)}`);
   const title = g.rev !== undefined && g.rev !== null && g.exp !== undefined && g.exp !== null
-    ? `${trRu('Выручка')} ${money(g.rev)} − ${trRu('расходы')} ${money(g.exp)} = ${trRu('прибыль')} ${money(g.v)}` : '';
+    ? `${trRu('Выручка')} ${money(g.rev)} − ${trRu('расходы')} ${money(g.exp)}${invShare(g.inv)} = ${trRu('прибыль')} ${money(g.v)}` : '';
   return num(trRu('Прибыль за месяц'), signedMoney(g.v), parts.join(' · '), g.v < 0 ? 'gm-neg' : 'gm-pos', title);
 }
 const moneyOr = (v) => (v === null || v === undefined ? '—' : money(v));
@@ -5554,7 +5556,7 @@ function gaugeHtml(g) {
     case 'today': return num(trRu('Сегодня заработал'), `+${money(g.v)}`, '', 'gm-pos');
     case 'percent': return num(trRu('Моя ставка'), g.v === null || g.v === undefined ? '—' : `${g.v}%`);
     case 'income': return num(trRu('Доход за месяц'), money(g.v), '', 'gm-pos');
-    case 'balance': return num(trRu('К выплате'), money(g.v));
+    case 'balance': return num(deskRole() === 'investor' ? trRu('За прошлые месяцы') : trRu('К выплате'), money(g.v));
     default: return '';
   }
 }

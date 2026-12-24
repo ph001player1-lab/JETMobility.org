@@ -113,7 +113,7 @@
             ${x.src === 'own' ? `<button type="button" class="btn btn--small" data-bal-own-clear="${esc(x.plate)}">${tr('Убрать свою')}</button>` : ''}
             <button type="button" class="btn btn--small" data-bal-own-cancel>${tr('Отмена')}</button></form>` : '';
         return `<li><span><span class="plate">#${esc(x.plate)}</span> ${esc(x.model)}${x.year ? ` ${esc(x.year)}` : ''}
-          <span class="muted jr-small">${what}${links}</span>
+          <span class="muted jr-small">${x.investor ? `📈 ${tr('машина инвестора, в сумму не входит')} · ` : ''}${what}${links}</span>
           <button type="button" class="link jr-small" data-bal-own-open="${esc(x.plate)}">✏️ ${tr('своя')}</button>${form}</span>
           <b>${x.src ? esc(main(x.thb)) : '—'}</b></li>`;
       });
@@ -189,7 +189,7 @@
           ${row('old', `⚠ ${tr('Клиенты, просрочено > 30 дн')}`, r.old, { tone: 'warn', note: tr('под вопросом') })}
           ${row('agents', tr('Агенты (наличные − комиссия)'), r.agents)}${total(tr('Итого'), r.total)}</div>
         <div class="fin-bal__group"><h3>${tr('Техника')} <span class="muted jr-small">${tr('рыночная оценка')}${v.estimated ? `, ${esc(v.estimated.slice(5, 7))}.${esc(v.estimated.slice(0, 4))}` : ''}</span></h3>
-          ${row('vehicles', esc(vehNote), v.total)}</div>
+          ${row('vehicles', esc(vehNote), v.total)}${v.investors?.count ? `<p class="muted jr-small">📈 ${tr('Машины инвесторов — отдельно: {n}, оценка {sum}. В сумму не входят.', { n: v.investors.count, sum: esc(main(v.investors.total)) })}</p>` : ''}</div>
         <div class="fin-bal__group"><h3>${tr('Пассивы')}</h3>
           ${row('deposits', tr('Залоги клиентов'), l.deposits)}${row('prepaid', tr('Предоплаты броней'), l.prepaid)}
           ${row('agentsOwe', tr('Комиссии агентам к выплате'), l.agents)}${row('loans', tr('Кредиты, остаток долга'), l.loans)}${total(tr('Итого'), l.total)}</div>

@@ -464,7 +464,7 @@ export async function motivationCalc({ from, to, scheme = null, since = null } =
   const ctx = sch.rules.monthResult.on ? await dealContext().catch(() => null) : null;
   const revenueDays = profitByDay({ from: range.from, to: range.to }, now);
   const revenue = revenueDays.reduce((s, d) => s + (d.revenue || 0), 0);
-  // Прибыль — как в «Финансах» и в Игре: выручка − расходы за те же дни
+  // Прибыль — как в «Финансах» и в Игре: выручка − расходы − доля инвесторов за те же дни
   const expenses = revenueDays.reduce((s, d) => s + (d.expenses || 0), 0);
   const profit = revenueDays.reduce((s, d) => s + (d.profit || 0), 0);
   const plan = teamPlan(sch, range, now, seasonOf);
@@ -558,6 +558,7 @@ export async function motivationCalc({ from, to, scheme = null, since = null } =
     plan,
     revenue: Math.round(revenue),
     expenses: Math.round(expenses),
+    investors: Math.round(revenueDays.reduce((s, d) => s + (d.investors || 0), 0)),
     profit: Math.round(profit),
     totals: {
       bonus: bonusTotal,

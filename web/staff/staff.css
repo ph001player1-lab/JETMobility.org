@@ -1972,37 +1972,65 @@ button.fin-cl__v:disabled { cursor: default; }
 .vh-hist ol { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 3px; }
 .vh-check-actions .btn { white-space: normal; text-align: left; }
 
-/* --- Вкладка «Инвестор» --- */
+/* --- Инвесторы: кабинет, блок в «Финансах», «Отчёт по машине» (investor.js) --- */
 .inv { display: grid; gap: 14px; min-width: 0; }
-.inv-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-@media (min-width: 700px) { .inv-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-.inv-fleet { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.inv-fleet li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
-.inv-fleet li:last-child { border-bottom: 0; padding-bottom: 0; }
-.inv-month { display: grid; gap: 10px; min-width: 0; }
-.inv-month .section-title { margin: 4px 0 0; }
-.inv-car { padding: 12px 14px; display: grid; gap: 8px; min-width: 0; border-left: 4px solid var(--free); }
-.inv-car--minus { border-left-color: var(--rent); }
-.inv-car__head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; cursor: pointer; }
-.inv-car__amount b { font-size: 17px; }
-.inv-nums { margin: 0; display: grid; gap: 6px 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); font-size: 14px; }
-@media (min-width: 700px) { .inv-nums { grid-template-columns: repeat(7, minmax(0, 1fr)); } }
-.inv-nums dt { font-size: 12px; color: var(--muted); }
-.inv-nums dd { margin: 0; font-variant-numeric: tabular-nums; }
-.inv-more { display: grid; gap: 6px; }
-.inv-more h4 { margin: 6px 0 0; font-size: 14px; }
-.inv-list { list-style: none; margin: 0; padding: 8px 10px; display: grid; gap: 6px; border-radius: 10px; background: var(--surface-2); font-size: 13px; }
-.inv-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
-.inv-text { flex-basis: 100%; color: var(--muted); overflow-wrap: anywhere; }
-.inv-repair { background: var(--rent-bg); color: var(--rent); }
-.inv-other { background: var(--surface); color: var(--muted); }
-.inv-total { padding: 12px 14px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 14px; align-items: center; font-size: 14px; }
-.inv-total b { font-size: 16px; }
-
-/* Условие «минус» у инвестора и отметка о минусе по машине */
-.inv-rule--carry { background: var(--surface-2); color: var(--muted); }
-.inv-rule--zero { background: var(--reserve-bg); color: var(--warn); }
-.inv-minus { margin: 0; padding: 6px 10px; border-radius: 8px; background: var(--rent-bg); color: var(--rent); font-size: 13px; font-weight: 600; }
+.iv-head h2 { margin: 0; font-size: 22px; overflow-wrap: anywhere; }
+.iv-head p { margin: 2px 0 0; }
+.iv-fin { display: grid; gap: 12px; padding: 16px 18px; margin: 0 0 14px; border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); scroll-margin-top: 120px; min-width: 0; }
+@media (max-width: 640px) { .iv-fin { padding: 14px 12px; } }
+.iv-fin > h2 { margin: 0; font-size: 18px; }
+.iv-fin p, .iv-report p, .inv p { margin: 0; }
+.iv-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.iv-nav .btn { min-width: 40px; }
+.iv-own { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.iv-own label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.iv-own input { width: auto; min-width: 0; }
+.iv-tiles { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 700px) { .iv-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } .iv-tiles--2 { grid-template-columns: repeat(2, minmax(0, 260px)); } }
+@media (min-width: 560px) { .iv-tiles--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.iv-tile { padding: 12px 14px; display: grid; gap: 4px; align-content: start; min-width: 0; }
+.iv-tile span { font-size: 12px; font-weight: 600; color: var(--muted); }
+.iv-tile b { font-size: 20px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.iv-tile small { font-size: 12px; color: var(--muted); }
+.iv-tile--main, .iv-tile--main-bad { border-color: var(--free); box-shadow: inset 0 0 0 1px var(--free); }
+.iv-tile--main b { color: var(--free); }
+.iv-tile--main-bad { border-color: var(--rent); box-shadow: inset 0 0 0 1px var(--rent); }
+.iv-tile--main-bad b, .iv-tile--bad b { color: var(--rent); }
+.iv-tile--debt b { color: var(--warn); }
+.iv-list, .iv-cars { display: grid; gap: 12px; min-width: 0; }
+@media (min-width: 900px) { .iv-list, .inv .iv-cars { grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); align-items: start; } }
+.iv-card { padding: 14px 16px; display: grid; gap: 8px; min-width: 0; }
+.iv-card h3, .iv-card h4 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.iv-card h3 { font-size: 17px; }
+.iv-card hr { width: 100%; margin: 2px 0; border: 0; border-top: 1px solid var(--line); }
+.iv-card .iv-card { padding: 12px; background: var(--surface-2); box-shadow: none; }
+.iv-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.iv-sum { font-size: 20px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.iv-sum--good { color: var(--free); }
+.iv-sum--bad { color: var(--rent); }
+.iv-line { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; font-size: 14px; }
+.iv-line span { min-width: 0; overflow-wrap: anywhere; }
+.iv-line small { display: block; font-size: 12px; color: var(--muted); }
+.iv-line b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.iv-line--bad b { color: var(--rent); }
+.iv-line--good b { color: var(--free); }
+.iv-line--debt b { color: var(--warn); }
+.iv-line--muted, .iv-line--muted b { color: var(--muted); }
+.iv-line--total { padding-top: 8px; border-top: 1px solid var(--line); font-weight: 700; font-size: 15px; }
+.iv-line--total small { font-weight: 400; }
+.iv-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.sheet.iv-sheet { width: min(640px, calc(100% - 16px)); }
+.iv-sheet .sheet__body { max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
+.iv-sheet .sheet__head p { margin: 0; }
+.iv-cat { border-bottom: 1px solid var(--line); padding-bottom: 6px; font-size: 14px; }
+.iv-cat:last-of-type { border-bottom: 0; }
+.iv-cat summary { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; cursor: pointer; font-weight: 600; }
+.iv-cat summary b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.iv-cat summary small { font-weight: 500; font-size: 12px; color: var(--muted); }
+.iv-cat ul { list-style: none; margin: 6px 0 0; padding: 0 0 0 10px; display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.iv-cat li { display: flex; justify-content: space-between; gap: 14px; }
+.iv-cat li span { min-width: 0; overflow-wrap: anywhere; }
+.iv-cat li b { white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* Инвестор машины — в карточке под статусом, в таблице и в окне правки */
 .vh-inv { margin: 4px 0 0; font-size: 12px; font-weight: 600; color: var(--tickets); }

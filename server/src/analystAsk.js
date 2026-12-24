@@ -14,7 +14,7 @@ import { activeStaff } from './access.js';
 import { todayIso } from './dates.js';
 
 // Денежные догадки — бухгалтеру (финансовая группа), остальные — в рабочую группу
-export const ACC_KINDS = new Set(['pay', 'expense', 'money', 'twin', 'cash']);
+export const ACC_KINDS = new Set(['pay', 'expense', 'money', 'twin', 'cash', 'invpay']);
 // Сколько вариантов показывать в одном вопросе
 const MAX_OPTIONS = 6;
 // Ответ понят — вносит сам (решение 22.12)
@@ -283,6 +283,7 @@ export function moneyOf(kind, d = {}) {
   if (kind === 'expense') return n(d.expense?.thb);
   if (kind === 'money') return Math.max(n(d.contract), n(d.group), n(d.received), n(d.acc));
   if (kind === 'twin') return n(d.group?.total);
+  if (kind === 'invpay') return n(d.pay?.thb);
   if (kind === 'cash') return (d.currency || 'THB') === 'THB' ? n(d.amount) : 0;
   return n(d.money) || n(d.total) || n(d.price) || 0;
 }
@@ -309,6 +310,10 @@ export function accQuestionThai(h) {
     const p = (d.portals || [])[0] || {};
     return `${g.plate ? `#${g.plate}` : ''} วันที่ ${dm(g.day || p.day)}: เงิน ${thb(p.thb)} บาท ในพอร์ทัล และ ${thb(g.total)} บาท ในรายงานกลุ่มงาน — เป็นเงินก้อนเดียวกันไหมคะ?`.trim();
   }
+  if (h.kind === 'invpay') {
+    const p = d.pay || {};
+    return `จ่ายให้นักลงทุน ${thb(p.thb)} บาท วันที่ ${dm(p.day)}${p.text ? ` («${clip(p.text, 80)}»)` : ''}: จ่ายให้ใครคะ?`;
+  }
   if (h.kind === 'cash' && d.mode === 'repair_cost') {
     return `ซ่อมรถ ${car(d)} วันที่ ${dm(d.from)}–${dm(d.to)} เสร็จแล้ว แต่ไม่พบค่าใช้จ่ายในการซ่อม: มีค่าซ่อมหรือค่าอะไหล่ไหมคะ?`;
   }
@@ -323,7 +328,7 @@ export function accQuestionThai(h) {
 export function accOptionsThai(h, opts) {
   const d = h.data || {};
   return opts.map((o) => {
-    if (o.key === 'none') return { ...o, label: h.kind === 'pay' ? 'ไม่ใช่ค่าเช่า' : h.kind === 'expense' ? 'ไม่ใช่ค่าใช้จ่ายของรถ' : 'ไม่ใช่ทั้งหมด' };
+    if (o.key === 'none') return { ...o, label: h.kind === 'pay' ? 'ไม่ใช่ค่าเช่า' : h.kind === 'invpay' ? 'ไม่ใช่การจ่ายให้นักลงทุน' : h.kind === 'expense' ? 'ไม่ใช่ค่าใช้จ่ายของรถ' : 'ไม่ใช่ทั้งหมด' };
     if (h.kind === 'pay') {
       const r = (d.rentals || []).find((x) => x.key === o.key) || {};
       return { ...o, label: `ค่าเช่า ${car(r)} ${dm(r.fromDay)}–${dm(r.toDay)}`.trim() };
@@ -331,6 +336,10 @@ export function accOptionsThai(h, opts) {
     if (h.kind === 'expense') {
       const c = (d.cars || []).find((x) => String(x.vehicleId) === o.key) || {};
       return { ...o, label: `รถ ${car(c)}`.trim() };
+    }
+    if (h.kind === 'invpay') {
+      const x = (d.people || []).find((y) => String(y.id) === o.key) || {};
+      return { ...o, label: `${x.name || ''}${x.plates?.length ? ` (${x.plates.map((n) => `#${n}`).join(', ')})` : ''}`.trim() };
     }
     if (h.kind === 'money') {
       const src = { contract: 'ตามสัญญา', group: 'รายงานกลุ่มงาน', portal: 'ในพอร์ทัล', acc: 'ในบัญชีของคุณ' };

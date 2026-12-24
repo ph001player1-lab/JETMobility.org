@@ -55,7 +55,7 @@ export const METRICS = {
   lostPct: { unit: 'pct', agg: 'rate', dir: 'down', get: async (d) => { const s = (await d.rep()).sales; return pct(s.lost, s.leads); } },
   // 💰 Казначей
   revenue: { unit: 'thb', agg: 'sum', dir: 'up', get: async (d) => sum(await d.profit(), (x) => x.revenue) },
-  profit: { unit: 'thb', agg: 'sum', dir: 'up', get: async (d) => sum(await d.profit(), (x) => x.revenue - x.expenses) },
+  profit: { unit: 'thb', agg: 'sum', dir: 'up', get: async (d) => sum(await d.profit(), (x) => x.profit) },
   expenses: { unit: 'thb', agg: 'sum', dir: 'down', get: async (d) => sum(await d.profit(), (x) => x.expenses) },
   checkedPct: { unit: 'pct', agg: 'rate', dir: 'up', get: async (d) => d.checked() },
   // 👥 Кадровик

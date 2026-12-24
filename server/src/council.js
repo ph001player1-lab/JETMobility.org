@@ -131,7 +131,7 @@ function dataFor(win, viewer, now) {
     logistics: () => once('logistics', () => (dispatcherOn() ? logisticsReport({ from: win.fromDay, to: win.toDay }, now) : null)),
     inspector: () => once('inspector', () => (inspectorOn() ? inspectorItems(now) : { items: [] })),
     profit: () => once('profit', () => profitByDay({ from: win.fromDay, to: win.toDay }, now)),
-    money: () => once('money', () => moneyNow(now)),
+    money: () => once('money', () => moneyNow(now, { investors: true })),
     deals: () => once('deals', async () => {
       const ctx = await dealContext();
       return db.listRecentRequests(200).filter((r) => !r.archived_at && r.channel !== 'test' && r.sender !== 'staff' && r.sender !== 'b2b').map((r) => ({ r, d: dealOf(r, ctx) }));
@@ -207,12 +207,14 @@ const BOARDS = {
     const days = await data.profit();
     const revenue = sum(days, (d) => d.revenue);
     const expenses = sum(days, (d) => d.expenses);
+    // Доля инвесторов — не прибыль компании (investor.js)
+    const profit = sum(days, (d) => d.profit);
     let money = null;
     try { money = await data.money(); } catch { money = null; }
-    const nums = [n('revenue', revenue, 'thb'), n('expenses', expenses, 'thb'), n('profit', revenue - expenses, 'thb'),
+    const nums = [n('revenue', revenue, 'thb'), n('expenses', expenses, 'thb'), n('profit', profit, 'thb'),
       n('cash', money ? money.cashToday : null, 'thb'), n('deposits', money ? money.depositsHeld : null, 'thb')];
     const problems = [];
-    if (revenue - expenses < 0 && (revenue || expenses)) problems.push(problem('loss', { thb: round(revenue - expenses) }, 'bad'));
+    if (profit < 0 && (revenue || expenses)) problems.push(problem('loss', { thb: round(profit) }, 'bad'));
     const today = bangkokDay(now);
     const past = days.filter((d) => d.day < today);
     const noExp = past.filter((d) => !d.expensesKnown).length;

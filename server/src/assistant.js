@@ -341,7 +341,8 @@ export function toolsFor(staff, ctx, { readOnly = false } = {}) {
       description: 'Cash right now: operating cash, deposits held, profit today and this month (THB).',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       run: async () => {
-        const m = await moneyNow();
+        // Доля инвесторов — владельцу и админу, как на плитках «Финансов»
+        const m = await moneyNow(Date.now(), { investors: isOwnerOrAdmin(staff) });
         return json({ source: m.source, operatingCash: m.cashToday, depositsHeld: m.depositsHeld, profit: m.profit || null });
       }
     }));

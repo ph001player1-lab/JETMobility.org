@@ -1640,7 +1640,7 @@
    * быстро, после входа в портал, когда страница свободна, браузер заранее скачивает игру и 3D-графику
    * (кроме режима экономии трафика и выбранной 2D-графики). Сама игра при этом не запускается.
    */
-  const GAME_FILES = { game: 'game.js?v=68', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
+  const GAME_FILES = { game: 'game.js?v=69', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
   window.STAFF_GAME_FILES = GAME_FILES;
   let gamePreloaded = false;
   function preloadGame() {
@@ -3117,7 +3117,10 @@
   /* ------------------------- Карточки техники в портале: правка и архив (vehicles.js) */
 
   const bkkToday = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+  const vehicleReport = window.STAFF_INVESTOR.report({ api, esc, lang: () => lang });
   const vehicles = window.STAFF_VEHICLES.create({
+    // «📊 Отчёт по машине» (investor.js)
+    openReport: (plate) => vehicleReport.open(plate, state.fleet?.cars?.find((c) => c.plate === plate)?.model || ''),
     api, t, esc, money, dateTime, pick,
     // «💎 Рыночная оценка» в карточке — только владельцу и админу
     isBoss: () => ['owner', 'admin'].includes(state.user?.role),

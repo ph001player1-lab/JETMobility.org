@@ -568,7 +568,7 @@ const publicStaff = (row) => ({
   id: row.id, name: row.name, email: row.email || '', telegramId: row.telegram_id || '', whatsapp: row.whatsapp || '',
   roleId: row.role_id, active: Boolean(row.active), connected: Boolean(row.email), rate: row.rate || 0, dayRate: row.day_rate || 0,
   sourceId: row.source_id || null,
-  // Инвестор: доля, % от прибыли машины (null — не инвестор)
+  // Инвестор: доля, % от аренды машины (null — не инвестор)
   investorPercent: row.investor_percent ?? null, investorSince: row.investor_since || null,
   investorNegative: row.investor_negative === 'zero' ? 'zero' : 'carry',
   // «Игра» открыта (админу — всегда, галочка у него не действует)
@@ -806,7 +806,7 @@ export function saveStaff(input, by, { isAdminEmail }) {
   const dayRate = input.dayRate === undefined ? undefined : Math.max(0, Math.min(1000000, Math.round(Number(input.dayRate) || 0)));
   // Кабинет агента — источник из «Маркетинга» (не передан — прежний остаётся)
   const sourceId = input.sourceId === undefined ? undefined : (Number(input.sourceId) > 0 ? Math.round(Number(input.sourceId)) : null);
-  // Кабинет инвестора — доля, % от прибыли машин (пусто — не инвестор; не передан — прежняя)
+  // Кабинет инвестора — доля, % от аренды машин (пусто — не инвестор; не передан — прежняя)
   const rawPct = input.investorPercent === undefined ? undefined : String(input.investorPercent ?? '').replace(',', '.').trim();
   const investorPercent = rawPct === undefined ? undefined : rawPct === '' ? null : Number(rawPct);
   if (investorPercent !== undefined && investorPercent !== null && !(investorPercent >= 0 && investorPercent <= 100)) throw new AccessError('bad_percent');

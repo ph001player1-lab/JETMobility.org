@@ -36,6 +36,8 @@
  *  - twin_near  — разница не больше 1,5 %: 92;  twin_close — до 5 %: 85;  twin_far — до 15 %: 75.
  *  90 и больше — склеивает сам (журнал, «Отменить»); меньше — вопрос «Одни и те же деньги / Разные деньги».
  *  Склейка через неделю без возражений — подтвердилась; человек разделил — «не подтвердилось».
+ * 6. invpay — выплаты инвесторам в записях бухгалтера: номер машины инвестора — 96, его имя — 93, записывает сам;
+ *  кому — непонятно: вопрос бухгалтеру (investorPayouts.js, решение 24.12).
  * ============================================================================
  */
 import * as db from './db.js';
@@ -54,6 +56,7 @@ import { repairSpans, repairsEnded } from './deals.js';
 import { repairCostQuestions, COST_AFTER_DAYS } from './repairCosts.js';
 import { moneyCheckOf, askedBefore, firstReportDay } from './moneyCheck.js';
 import { setNeed } from './moneyNeeds.js';
+import { invPayProposals, invPayValid, invPayApply, invPayReject, invPayUndo, invPayVerdict } from './investorPayouts.js';
 
 const BACK_DAYS = 40;                 // деньги и расходы — за 40 дней
 const CHECK_FROM_DAYS = 1;            // сверка аренды — через день после возврата (успеет отчёт бухгалтера)
@@ -66,9 +69,10 @@ export const MONEY_RULES = {
   pay_acc: 96, pay_name: 94, pay_amount: 92,
   exp_text: 97, exp_acc: 96, exp_ledger: 93, exp_service: 85,
   money_check: 60, repair_cost: 60,
-  twin_cur: 96, twin_sum: 93, twin_near: 92, twin_close: 85, twin_far: 75
+  twin_cur: 96, twin_sum: 93, twin_near: 92, twin_close: 85, twin_far: 75,
+  inv_plate: 96, inv_name: 93, inv_ask: 60
 };
-export const MONEY_KINDS = new Set(['pay', 'expense', 'money', 'twin']);
+export const MONEY_KINDS = new Set(['pay', 'expense', 'money', 'twin', 'invpay']);
 // Денежные вопросы Аналитика (и «деньги в сообщении группы») видит и решает ещё бухгалтер (решение 14.12)
 export const FIN_KINDS = new Set([...MONEY_KINDS, 'cash']);
 export const isAccountant = (staff) => roleOf(staff) === 'finance';
@@ -439,6 +443,8 @@ export async function moneyProposals(now, props, hyps, ctx = {}) {
   }
   // 5. Ремонт закончился, а затрат за него нет — один вопрос бухгалтеру «были ли затраты?»
   if (room > 0) hyps.push(...repairCostQuestions(repairsEnded(now - 20 * DAY_MS, now, now), now));
+  // 6. Выплаты инвесторам, записанные бухгалтером
+  try { invPayProposals(now, props, push); } catch (err) { console.error('Analyst investor payouts:', err.message); }
   // Вопрос «не сходится», а теперь сходится (или цифры другие) — убрать; пара уже склеена или разделена — тоже
   for (const key of ctx.openKeys || []) if ((key.startsWith('money:') || key.startsWith('twin:')) && !live.has(key)) ctx.gone?.(key);
 }
@@ -478,6 +484,7 @@ export function moneyStillValid(p) {
     return Boolean(e && !e.deleted_at && !String(e.plate || '').trim() && !e.vehicle_id);
   }
   if (p.kind === 'twin') return twinValid(p.data || {});
+  if (p.kind === 'invpay') return invPayValid(p.data || {});
   return p.kind === 'money';
 }
 
@@ -501,6 +508,7 @@ export function moneyApply(p, by) {
     for (const x of d.portals) linkTwin(x.id, d.group.id, d.part, 'analyst', by?.name || 'Аналитик');
     return true;
   }
+  if (p.kind === 'invpay') return invPayApply(d, by);
   return false;
 }
 
@@ -513,6 +521,7 @@ export function moneyUndo(kind, d) {
     return ok;
   }
   if (kind === 'twin') return (d.portals || []).map((x) => clearTwin(x.id, d.group.id)).some(Boolean);
+  if (kind === 'invpay') return invPayUndo(d);
   return false;
 }
 
@@ -520,7 +529,8 @@ export const MONEY_ANSWERS = {
   pay: (h, a) => a === 'none' || (h.data.rentals || []).some((r) => r.key === a),
   expense: (h, a) => a === 'none' || (h.data.cars || []).some((c) => String(c.vehicleId) === a),
   money: (h, a) => a === 'ok' || (['contract', 'group', 'portal', 'acc'].includes(a) && h.data[a === 'portal' ? 'received' : a] != null),
-  twin: (h, a) => ['same', 'apart'].includes(a)
+  twin: (h, a) => ['same', 'apart'].includes(a),
+  invpay: (h, a) => a === 'none' || (h.data.people || []).some((p) => String(p.id) === a)
 };
 
 const thbRu = (n) => (n == null ? '—' : `${Number(n).toLocaleString('ru-RU')} ฿`);
@@ -529,6 +539,7 @@ const dmy = (d) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}` : '…');
 /** Ответ человека на денежный вопрос; true — «да» (сделано или известна верная сумма) */
 export async function moneyDecide(h, a, by) {
   const d = h.data;
+  if (h.kind === 'invpay' && a === 'none') invPayReject(d);
   if (a === 'none' || a === 'ok') return false;
   if (h.kind === 'pay') {
     if (!payExists(d.pay.key)) throw new HttpError(409, 'gone');
@@ -551,6 +562,11 @@ export async function moneyDecide(h, a, by) {
       else splitTwin(x.id, d.group.id, by.name);
     }
     return a === 'same';
+  }
+  if (h.kind === 'invpay') {
+    if (!invPayValid(d) || !invPayApply(d, by, Number(a))) throw new HttpError(409, 'gone');
+    d.applied = { ...d.payout, by: by.name, at: new Date().toISOString() };
+    return true;
   }
   if (h.kind === 'money') {
     // Суммы Аналитик не меняет и заявку не ставит: запоминает верную сумму и чего не хватает в портале (moneyNeeds.js)
@@ -616,6 +632,7 @@ export async function moneyVerdict(a, d, now = Date.now(), cache = {}) {
     if (now - Date.parse(a.applied_at || a.at) > TWIN_OK_MS) return { verdict: 'ok' };
     return { verdict: null };
   }
+  if (a.kind === 'invpay') return { verdict: invPayVerdict(d, a.applied_at || a.at, now) };
   return { verdict: null };
 }
 
@@ -624,6 +641,7 @@ export function moneyWhat(kind, d) {
   if (kind === 'pay') return [thbRu(d.pay?.thb), d.pay?.who, dmy(d.pay?.day)].filter(Boolean).join(' · ');
   if (kind === 'expense') return [thbRu(d.expense?.thb), d.expense?.category, dmy(d.expense?.date)].filter(Boolean).join(' · ');
   if (kind === 'money') return [d.rental?.model, d.rental?.plate ? `#${d.rental.plate}` : '', `${dmy(d.rental?.fromDay)}–${dmy(d.rental?.toDay)}`].filter(Boolean).join(' ');
+  if (kind === 'invpay') return [thbRu(d.pay?.thb), dmy(d.pay?.day)].join(' · ');
   if (kind === 'twin') {
     const sum = (d.portals || []).reduce((s, x) => s + (x.thb || 0), 0);
     return [thbRu(sum), d.group?.plate ? `#${d.group.plate}` : '', dmy(d.group?.day)].filter(Boolean).join(' · ');

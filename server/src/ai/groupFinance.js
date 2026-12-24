@@ -9,7 +9,7 @@
 
 import { askStructured, photoContent } from './claude.js';
 import { str, obj } from './recognize.js';
-import { EXPENSE_CATEGORIES } from './operation.js';
+import { EXPENSE_CATEGORIES } from '../expenseCategories.js';
 
 export const ACCOUNTS = ['op', 'dep', 'staff', 'client', 'owner', 'bank', 'expense', 'unknown'];
 export const PURPOSES = ['rent', 'deposit', 'deposit_return', 'extras', 'damage', 'handover', 'expense', 'salary', 'owner', 'transfer', 'refund', 'exchange', 'other'];

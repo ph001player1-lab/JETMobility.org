@@ -18,6 +18,7 @@ import { HttpError } from './http.js';
 import { listVehicles, keyOf } from './fleetStore.js';
 import { isSold } from './sold.js';
 import { todayIso } from './dates.js';
+import { investorPlateKeys } from './investor.js';
 
 /** Сколько моделей оценить за ночь и за один проход */
 const PER_NIGHT = 40;
@@ -114,6 +115,8 @@ function latestByKey(month) {
  * list: [{ plate, model, year, thb, src: 'own'|'market'|null, approx, n, month, links, note }]
  */
 export function fleetValue(now = Date.now(), month = monthOf(now)) {
+  // Машины инвесторов — не имущество компании: в сумме их нет, показываем отдельной строкой
+  const theirs = investorPlateKeys();
   const own = ownValues();
   const market = latestByKey(month);
   const list = fleet().map((v) => {
@@ -123,7 +126,10 @@ export function fleetValue(now = Date.now(), month = monthOf(now)) {
     if (m) return { plate: v.plate, model: v.model, year: v.year, thb: m.thb, src: 'market', approx: Boolean(m.approx), n: m.n, month: m.month, links: parseLinks(m.links), note: '' };
     return { plate: v.plate, model: v.model, year: v.year, thb: 0, src: null, approx: false, n: 0, month: null, links: [], note: '' };
   }).sort((a, b) => b.thb - a.thb || a.plate.localeCompare(b.plate));
-  const valued = list.filter((x) => x.src);
+  const outside = list.filter((x) => theirs.has(keyOf(x.plate)));
+  for (const x of outside) x.investor = true;
+  const mine = list.filter((x) => !x.investor);
+  const valued = mine.filter((x) => x.src);
   return {
     month,
     total: valued.reduce((s, x) => s + x.thb, 0),
@@ -131,7 +137,8 @@ export function fleetValue(now = Date.now(), month = monthOf(now)) {
     own: valued.filter((x) => x.src === 'own').length,
     market: valued.filter((x) => x.src === 'market').length,
     approx: valued.filter((x) => x.approx).length,
-    missing: list.length - valued.length,
+    missing: mine.length - valued.length,
+    investors: { count: outside.length, total: outside.reduce((s, x) => s + x.thb, 0) },
     // Месяц самой свежей рыночной оценки (для подписи «рыночная оценка, MM.YYYY»)
     estimated: valued.filter((x) => x.src === 'market').map((x) => x.month).sort().pop() || null,
     list

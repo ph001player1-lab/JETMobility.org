@@ -37,7 +37,7 @@ import { getPortalSnapshot } from './fleet.js';
 import { listVehicles } from './fleetStore.js';
 import { parkingMap } from './parkings.js';
 import { isSold } from './sold.js';
-import { financeReport, profitByDay } from './finance.js';
+import { financeReport, profitByDay, plainProfit } from './finance.js';
 import { allSources } from './marketing.js';
 import { lidPhones, OPERATION_KINDS } from './journal/journal.js';
 import { siteOnline, botChatsSince, botChatsActive } from './gameLive.js';
@@ -509,26 +509,30 @@ export async function gameLog(staff, req, res, url) {
   sendJson(res, 200, { from, to, events: all.slice(0, LOG_LIMIT), more: all.length > LOG_LIMIT });
 }
 
-/** Прибыль по дням с начала месяца (кэш на минуту) */
-let profitCache = null;
-function profitNow(now) {
-  if (profitCache && now - profitCache.at < FINANCE_CACHE_MS) return profitCache.data;
+/**
+ * Прибыль по дням с начала месяца (кэш на минуту). withInvestors — доля инвесторов вычтена и показана
+ * (владелец и админ); остальным — как раньше, выручка − расходы
+ */
+const profitCache = {};
+function profitNow(now, withInvestors) {
+  const hit = profitCache[withInvestors];
+  if (hit && now - hit.at < FINANCE_CACHE_MS) return hit.data;
   let data = null;
   try {
     const today = bangkokDay(now);
-    const days = profitByDay({ from: `${today.slice(0, 8)}01`, to: today }, now);
+    const days = profitByDay({ from: `${today.slice(0, 8)}01`, to: today }, now).map((d) => (withInvestors ? d : plainProfit(d)));
     const sum = (k) => days.reduce((s, d) => s + d[k], 0);
     const last = days[days.length - 1] || { revenue: 0, expenses: 0, profit: 0, expensesKnown: false };
     data = {
       month: today.slice(0, 7),
-      today: { revenue: last.revenue, expenses: last.expenses, profit: last.profit, expensesKnown: last.expensesKnown },
-      total: { revenue: sum('revenue'), expenses: sum('expenses'), profit: sum('profit'), expensesKnown: days.some((d) => d.expensesKnown) },
+      today: { revenue: last.revenue, expenses: last.expenses, profit: last.profit, expensesKnown: last.expensesKnown, ...(withInvestors ? { investors: last.investors || 0 } : {}) },
+      total: { revenue: sum('revenue'), expenses: sum('expenses'), profit: sum('profit'), expensesKnown: days.some((d) => d.expensesKnown), ...(withInvestors ? { investors: sum('investors') } : {}) },
       days: days.map((d) => ({ day: d.day, profit: d.profit, revenue: d.revenue, expenses: d.expenses }))
     };
   } catch (err) {
     console.error('Game profit failed:', err.message);
   }
-  profitCache = { at: now, data };
+  profitCache[withInvestors] = { at: now, data };
   return data;
 }
 /** Бухгалтерская сверка: когда была последняя (саму проверку сделаем позже) */
@@ -543,10 +547,10 @@ function auditView(now) {
  * залоги = залоговый сейф + залоги на руках (у курьеров и т. п.). Из «ИИ-кассы»;
  * пока в ней пусто — из отчёта «Финансов» (наличный приход за сегодня и залоги на руках).
  */
-function gameFinance(finance, now) {
+function gameFinance(finance, now, investors = false) {
   let ai = null;
   try { ai = ledgerSnapshot(); } catch (err) { console.error('Game ledger failed:', err.message); }
-  const common = { profit: profitNow(now), audit: auditView(now) };
+  const common = { profit: profitNow(now, investors), audit: auditView(now) };
   if (ai?.ready) {
     return {
       source: 'ai', cashToday: ai.totals.op, depositsHeld: ai.totals.dep, office: { op: ai.op, dep: ai.dep },
@@ -558,8 +562,8 @@ function gameFinance(finance, now) {
 }
 
 /** Кассы и прибыль «сейчас» — как в игре (для «Финансов»): операционная, залоговая, прибыль за день и месяц */
-export async function moneyNow(now = Date.now()) {
-  return gameFinance(await financeNow(now), now);
+export async function moneyNow(now = Date.now(), { investors = false } = {}) {
+  return gameFinance(await financeNow(now), now, investors);
 }
 
 /**
@@ -693,8 +697,9 @@ export async function gameState(staff, req, res, url) {
   let robots = null;
   try { robots = await robotsOf(staff, scope, sinceMs, now); } catch (err) { console.error('Game robots failed:', err.message); }
   // Владелец и админ (не «смотреть как»): вместо двух касс — итоги баланса коротко, как в Telegram в 19:30
-  const fin = gameFinance(finance, now);
-  if (!scope.viewAs && isOwnerOrAdmin(staff)) {
+  const boss = !scope.viewAs && isOwnerOrAdmin(staff);
+  const fin = gameFinance(finance, now, boss);
+  if (boss) {
     try { fin.short = await (await import('./balance.js')).balanceShortCached(now); } catch (err) { console.error('Game balance failed:', err?.message || err); }
   }
   sendJson(res, 200, worldFor({

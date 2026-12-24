@@ -32,7 +32,7 @@ import { roleOf } from './roles.js';
 export const NOT_FOUND_DAYS = 60;
 const CACHE_MS = 2 * 60 * 1000;
 const NO_SUM_KINDS = ['status', 'obs', 'link', 'merge', 'field', 'fleet', 'act'];
-export const MONEY_REASONS = ['pay', 'expense', 'money', 'cash', 'twin', 'obs_amount', 'obs_where', 'booking_days'];
+export const MONEY_REASONS = ['pay', 'expense', 'money', 'cash', 'twin', 'invpay', 'obs_amount', 'obs_where', 'booking_days'];
 
 let Q = null;
 const q = () => Q || (Q = {
@@ -88,6 +88,10 @@ export function moneyOfQuestion(row, rates = { THB: 1 }, opTotal = () => null) {
     if (nums.length < 2) return null;
     const thb = round(Math.max(...nums) - Math.min(...nums));
     return thb > 0 ? { thb, reason: 'money', vars: { ...vals, plate: d.rental?.plate || null }, keys: [`rent:${d.rental?.key || row.id}`] } : null;
+  }
+  if (row.kind === 'invpay') {
+    const thb = round(d.pay?.thb);
+    return thb > 0 ? { thb, reason: 'invpay', vars: { day: d.pay?.day || null }, keys: [String(d.pay?.src || '').replace(/^expense:/, 'exp:').replace(/^(?:note|msg):/, 'msg:')] } : null;
   }
   if (row.kind === 'cash') {
     const thb = thbOf({ amount: d.amount, currency: d.currency }, rates);

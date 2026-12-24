@@ -129,7 +129,7 @@ import { pushKey, pushSubscribe, pushUnsubscribe, pushDevices, attention, attent
 import { noteLogin, loginTroubleRoute, loginTroubles, clearTrouble } from './loginTrouble.js';
 import { avatarsGet, avatarSave } from './avatars.js';
 import { agentCabinet, agentRequest, agentPayoutDelete, ownClientTails, agentCashHandover, agentCashDelete, agentsCash, canAcceptAgentCash, pricesForAgent } from './agent.js';
-import { investorCabinet, investorPayout, investorPayoutDelete, investorList } from './investor.js';
+import { investorCabinet, investorPayout, investorPayoutDelete, investorList, investorsSummary, vehicleReportRoute } from './investor.js';
 import { gReport as g } from './groupTexts.js';
 import { escapeHtml } from './format.js';
 import { getJournal, fixEvent, getTimesheet, getReconcile, getMedia, importHistory } from './journal/api.js';
@@ -619,7 +619,8 @@ async function fleet(req, res) {
     ...(fleetView ? { photoMarks: photoMarksFor(can(staff, 'journal.private')) } : {}),
     eventsToGroup: Boolean(wabotSettings().eventsGroup),
     // Карточки техники из портала (первоисточник) — тем, кому открыт «Парк»
-    ...(fleetView ? { vehicles } : bookOnly ? { vehicles: vehicles.map(lightVehicle) } : {}),
+    // Инвестор машины и его процент — только тем, кто правит карточки
+    ...(fleetView ? { vehicles: editFleet ? vehicles : vehicles.map(({ investorId, investorPercent, investorNegative, ...v }) => v) } : bookOnly ? { vehicles: vehicles.map(lightVehicle) } : {}),
     // Внешние парковки (у знакомых): список мест — для карточки, фильтра и календаря
     parkings: [...parkings.values()],
     // Архив (продана, списана, другое) — тем, кто правит парк: поправить или вернуть в парк
@@ -1554,7 +1555,7 @@ async function finCloseMonth(staff, req, res) {
 /** GET /api/staff/finance/now — кассы и прибыль сейчас (как в игре) */
 async function finNowRoute(staff, req, res) {
   needAny(staff, ['finance.view']);
-  const data = await moneyNow();
+  const data = await moneyNow(Date.now(), { investors: isOwnerOrAdmin(staff) });
   // Владелец и админ видят итоги баланса вместо двух касс; бухгалтер — кассы, как было
   if (isOwnerOrAdmin(staff)) {
     try { data.short = await balanceShortCached(); } catch (err) { console.error('Balance short failed:', err?.message || err); }
@@ -1746,7 +1747,7 @@ async function finance(staff, req, res, url) {
   // Имена клиентов в сверке — только тем, кому открыты контакты клиентов
   // Зарплата по людям — только тем, кому открыт табель
   const report = await financeReport({ from, to }, Date.now(), {
-    clientsVisible: can(staff, 'clients.view'), timesheetVisible: can(staff, 'timesheet.view')
+    clientsVisible: can(staff, 'clients.view'), timesheetVisible: can(staff, 'timesheet.view'), investorsVisible: isOwnerOrAdmin(staff)
   });
   // Агенты вне офиса: наличные на руках, их комиссия и «вернуть в офис» — отдельно от кассы сотрудников
   const agents = agentsCash();
@@ -2316,6 +2317,8 @@ const ROUTES = {
   'POST /api/staff/agent/cash/handover': signedIn(agentCashHandover),
   'POST /api/staff/agent/cash/delete': signedIn(agentCashDelete),
   'GET /api/staff/investor': signedIn(investorCabinet),
+  'GET /api/staff/finance/investors': signedIn(investorsSummary),
+  'GET /api/staff/fleet/money': signedIn(vehicleReportRoute),
   'POST /api/staff/investor/payout': signedIn(investorPayout),
   'POST /api/staff/investor/payout/delete': signedIn(investorPayoutDelete),
   'GET /api/staff/docs': signedIn(docsList),

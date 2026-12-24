@@ -130,7 +130,7 @@
             <li><b>${esc(thb(tt.penalties))}</b><span>⚠ ${esc(t('mv.st.penalties'))}</span></li>
             <li><b>${esc(thb(tt.salary))}</b><span>👛 ${esc(t('mv.st.salary'))}</span></li>${cmp}
           </ul>
-          ${d.profit == null ? '' : `<p class="mv-money">${esc(t('mv.money', { rev: thb(d.revenue), exp: thb(d.expenses), profit: thb(d.profit) }))}</p>`}
+          ${d.profit == null ? '' : `<p class="mv-money">${esc(t(d.investors ? 'mv.moneyInv' : 'mv.money', { rev: thb(d.revenue), exp: thb(d.expenses), inv: thb(d.investors || 0), profit: thb(d.profit) }))}</p>`}
           ${d.since && d.since > d.from ? `<p class="muted jr-small">⏪ ${esc(t('mv.beforeNote', { day: dayLabel(d.since) }))}</p>` : ''}
           ${(d.notes || []).map((n) => `<p class="muted jr-small">ℹ ${esc(t(`mv.note.${n.code}`, { day: dayLabel(n.day) }))}</p>`).join('')}
           ${renderPlan(d.plan)}`;

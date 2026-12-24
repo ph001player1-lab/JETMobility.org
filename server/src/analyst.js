@@ -911,6 +911,7 @@ function toHypothesis(p, conf) {
   if (p.kind === 'field') return { key: p.key, rule: p.rule, kind: 'field', target: p.target, confidence: conf, data: { ...d, values: [{ value: String(d.value), from: d.from, ...(d.note ? { note: d.note } : {}) }], best: String(d.value) } };
   if (p.kind === 'pay') return { key: p.key, rule: p.rule, kind: 'pay', target: p.target, confidence: conf, data: { pay: d.pay, rentals: d.variants, nonePct: d.nonePct, best: d.rentalKey } };
   if (p.kind === 'expense') return { key: p.key, rule: p.rule, kind: 'expense', target: p.target, confidence: conf, data: { expense: d.expense, cars: d.variants, nonePct: d.nonePct, best: String(d.vehicleId) } };
+  if (p.kind === 'invpay') return { key: p.key, rule: p.rule, kind: 'invpay', target: p.target, confidence: conf, data: { pay: d.pay, people: d.people, best: String(d.staffId) } };
   if (p.kind === 'obs') return { key: p.key, rule: p.rule, kind: 'obs', target: p.target, confidence: conf, data: { ...d, best: 'fix' } };
   if (p.kind === 'act' || p.kind === 'cash') return { key: p.key, rule: p.rule, kind: p.kind, target: p.target, confidence: conf, data: { ...d, best: d.best || 'yes' } };
   return null;

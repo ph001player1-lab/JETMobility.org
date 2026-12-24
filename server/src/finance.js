@@ -29,6 +29,7 @@ import { portalExpensesBetween, portalMoneyRows } from './operations.js';
 import { portalBookingForecast } from './opsRegistry.js';
 import { countedPortalRows, twinMap, twinDecision } from './moneyTwins.js';
 import { canonKey } from './plateAlias.js';
+import { investorProfitByDay } from './investor.js';
 import { separateIds, separateStamp } from './prepaySeparate.js';
 
 const DAY_MS = 86400000;
@@ -308,7 +309,7 @@ function ordersOf(fields, items) {
 }
 
 /**
- * Доли машин в деньгах отчёта: [{ plate, revenue, deposit, moneyIn, debt }] или null — поровну, как раньше.
+ * Доли машин в деньгах отчёта: [{ plate, revenue, rent, deposit, moneyIn, debt }] или null — поровну, как раньше.
  *   — два заказа: деньги каждого — его машине (машины первого заказа — поровну);
  *   — та же аренда с пересадкой (block.same): аренда — по дням, доставка и допы — первой машине,
  *     залог — последней (с ней его и вернут).
@@ -331,7 +332,7 @@ function sharesOf(orders, fields, plates) {
       left -= rent;
       const rev = rent + (i ? 0 : o.extras);
       const part = revenue > 0 ? rev / revenue : i ? 0 : 1;
-      return { plate: x.plate, revenue: rev, deposit: last ? o.deposit : 0, moneyIn: (o.moneyIn - depIn) * part + (last ? depIn : 0), debt: o.debt * part };
+      return { plate: x.plate, revenue: rev, rent, deposit: last ? o.deposit : 0, moneyIn: (o.moneyIn - depIn) * part + (last ? depIn : 0), debt: o.debt * part };
     });
   }
   if (orders.length < 2) return null;
@@ -339,16 +340,16 @@ function sharesOf(orders, fields, plates) {
   const firsts = plates.filter((p) => !own.has(p.plate));
   return orders.flatMap((o) => {
     const list = o.plate ? [{ plate: o.plate }] : firsts;
-    return list.map((p) => ({ plate: p.plate, revenue: o.revenue / list.length, deposit: o.deposit / list.length, moneyIn: o.moneyIn / list.length, debt: o.debt / list.length }));
+    return list.map((p) => ({ plate: p.plate, revenue: o.revenue / list.length, rent: o.rent / list.length, deposit: o.deposit / list.length, moneyIn: o.moneyIn / list.length, debt: o.debt / list.length }));
   });
 }
 
-/** Доля машины в деньгах отчёта: выручка, залог, пришло, долг. Без разбивки в отчёте — поровну между машинами */
+/** Доля машины в деньгах отчёта: выручка (из неё аренда), залог, пришло, долг. Без разбивки в отчёте — поровну между машинами */
 export function shareOf(m, plate) {
-  const none = { plate, revenue: 0, deposit: 0, moneyIn: 0, debt: 0 };
+  const none = { plate, revenue: 0, rent: 0, deposit: 0, moneyIn: 0, debt: 0 };
   if (m.shares) return m.shares.find((x) => x.plate === plate) || none;
   const n = Math.max(1, m.plates.length);
-  return { plate, revenue: m.revenue / n, deposit: m.deposit / n, moneyIn: m.moneyIn / n, debt: m.debt / n };
+  return { plate, revenue: m.revenue / n, rent: (m.rent || 0) / n, deposit: m.deposit / n, moneyIn: m.moneyIn / n, debt: m.debt / n };
 }
 /** Машины, которым идут деньги отчёта (с той, на которую клиент пересядет позже) */
 export const moneyPlates = (m) => (m.shares ? m.shares.map((x) => x.plate) : m.plates.map((p) => p.plate));
@@ -469,14 +470,14 @@ const CATEGORIES = [
   ['personal', 'Личные (Алексей)', /personal|личн/i],
   ['other', 'Прочее', /[\s\S]/]
 ];
-const CATEGORY_LABEL = Object.fromEntries(CATEGORIES.map(([k, l]) => [k, l]));
+export const CATEGORY_LABEL = Object.fromEntries(CATEGORIES.map(([k, l]) => [k, l]));
 // Не расходы бизнеса (в прибыль не входят): покупка машин — вложения, кредит — возврат долга
 // (в денежном потоке — отдельной строкой), личные — деньги владельца
 const NOT_OPERATING = new Set(['vehicles', 'personal', 'loan']);
 // Деньги сотрудникам — не расходы конкретной машины
 const STAFF_PAY = new Set(['salary', 'overtime']);
 // Статьи кассы WS → те же статьи
-const PURPOSE_CATEGORY = {
+export const PURPOSE_CATEGORY = {
   Salary: 'salary', 'Sstaff Overtime': 'overtime', Tax: 'tax', 'Compulsory Insuarance': 'insurance', 'Fix Office': 'office',
   'car wash': 'wash', Fuel: 'fuel', TAXI: 'delivery', 'Workshop expences': 'repair', 'Workshop Tuning expences': 'repair',
   'payment to the owner': 'owners', 'Vehicle buy/deposit': 'vehicles', 'Indevidual Alex Money': 'personal', 'Возврат за аренду': 'refunds'
@@ -783,6 +784,7 @@ function salaryByTimesheet(from, to, phones) {
  * Прибыль по дням периода (для «Игры»): выручка из отчётов группы и «＋ Операция»
  * (аренда, доплаты, ущерб — как в сводке «Финансов») минус операционные расходы.
  * Залоги не входят ни в выручку, ни в расходы. Дни после «сейчас» не считаем.
+ * investors — доля инвесторов за день, из прибыли вычтена; видят её владелец и админ, остальным — plainProfit.
  */
 export function profitByDay({ from, to }, now = Date.now()) {
   refreshRates();
@@ -805,16 +807,23 @@ export function profitByDay({ from, to }, now = Date.now()) {
   }
   const cashMeta = cashbookMeta();
   const notes = groupCashNotes(rates, start, end);
+  // Доля инвесторов — не наша прибыль; выплаты им в расходах второй раз не вычитаем (investor.js)
+  const inv = investorProfitByDay(bangkokIso(start), bangkokIso(end - 1), now);
   const days = [];
   for (let t = start; t < end; t += DAY_MS) {
     const d = bangkokIso(t);
     const exp = expensesFor(t, t + DAY_MS, cashMeta, notes);
     const rev = revenue.get(d) || 0;
-    days.push({ day: d, revenue: round(rev), expenses: round(exp.total), profit: round(rev - exp.total),
+    const share = inv.share.get(d) || 0;
+    const payouts = inv.payouts.get(d) || 0;
+    days.push({ day: d, revenue: round(rev), expenses: round(exp.total - payouts), investors: round(share), payouts: round(payouts), profit: round(rev - exp.total + payouts - share),
       expensesKnown: Boolean(exp.cashFrom || exp.groupReports || exp.portalExpenses || exp.portalPayments) });
   }
   return days;
 }
+
+/** Прибыль без строки «Доля инвесторов» — бухгалтеру и остальным, как раньше: выручка − расходы */
+export const plainProfit = ({ investors = 0, payouts = 0, ...d }) => ({ ...d, expenses: d.expenses + payouts, profit: d.profit + investors - payouts });
 
 /**
  * Деньги по дням для сверки с отчётом бухгалтера (finbot.js): выручка (аренда и услуги),
@@ -864,6 +873,9 @@ export function moneyByDay({ from, to }, now = Date.now()) {
   }
   return days;
 }
+
+/** Все «Expense:» группы (без копий портала) — для денег одной машины (vehicleMoney.js) */
+export const expenseNotes = () => groupCashNotes(currentRates().rates).filter((n) => n.type === 'expense');
 
 /** Сообщения группы «Expense:» и «Cash handover:» за [a, b) — для журнала денег */
 export function cashNotesBetween(a, b) {
@@ -1012,7 +1024,7 @@ function soldVehicles(parsed, soldMap) {
  * Финансовый отчёт за период [from, to] (даты по Бангкоку, включительно).
  * Всё в батах (округлено), плюс наличные по валютам у тех, кто принял.
  */
-export async function financeReport({ from, to }, now = Date.now(), { clientsVisible = false, timesheetVisible = false } = {}) {
+export async function financeReport({ from, to }, now = Date.now(), { clientsVisible = false, timesheetVisible = false, investorsVisible = false } = {}) {
   refreshRates();
   const { rates, at: ratesAt, approximate } = currentRates();
   const start = dayStart(from);
@@ -1306,6 +1318,11 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
   const profitExpenses = profitStart < end ? (profitStart === start ? expenses : expensesFor(profitStart, end, cashMeta, notes)) : null;
   const expensesKnown = Boolean(profitExpenses && (profitExpenses.cashFrom || profitExpenses.groupReports || profitExpenses.portalExpenses));
   const salary = salaryByTimesheet(from, to, phones);
+  // Доля инвесторов — владельцу и админу (investorsVisible): из прибыли вычитается, их выплаты — не наш расход
+  const invDays = investorsVisible && profitStart < end ? investorProfitByDay(bangkokIso(profitStart), bangkokIso(end - 1), now) : null;
+  const totalOf = (map) => round([...(map || new Map()).values()].reduce((s, x) => s + x, 0));
+  const investorsShare = totalOf(invDays?.share);
+  const investorsPaid = totalOf(invDays?.payouts);
 
   // Машины: выручка, загрузка, ремонт и прочие расходы (касса WS, «Expense:»), кредит
   let fleetUnits = [];
@@ -1380,8 +1397,9 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
     profit: {
       from: isoOf(profitStart), to: isoOf(end),
       revenue: summary.revenue,
-      expenses: expensesKnown ? profitExpenses.total : null,
-      result: expensesKnown ? summary.revenue - profitExpenses.total : null,
+      expenses: expensesKnown ? profitExpenses.total - investorsPaid : null,
+      result: expensesKnown ? summary.revenue - profitExpenses.total + investorsPaid - investorsShare : null,
+      ...(invDays ? { investors: investorsShare } : {}),
       expensesFrom: profitExpenses?.cashFrom || null,
       expensesTo: profitExpenses?.cashTo || null
     },

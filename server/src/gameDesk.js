@@ -394,7 +394,7 @@ async function bossDesk(staff, ctx) {
   const problems = await safe('problems', () => problemsNow(lang, now), []);
   const plan = todayPlan(cars, now, false);
   const rent = cars.filter((c) => c.status === 'rent').length;
-  const money = scope.cash ? await safe('money', () => moneyNow(now)) : null;
+  const money = scope.cash ? await safe('money', () => moneyNow(now, { investors: true })) : null;
   const today = dayStart(now);
   return {
     // Заявки (новые и «нет ответа») разбирает менеджер — у админа и владельца их во «Входящих» нет
@@ -423,7 +423,7 @@ async function bossDesk(staff, ctx) {
       ...(money ? [
         { k: 'revenueToday', v: round(money.profit?.today?.revenue) },
         // Прибыль = выручка − расходы за месяц (как в «Финансах»); выручка — второй строкой плитки
-        { k: 'profitMonth', v: round(money.profit?.total?.profit), today: round(money.profit?.today?.profit), rev: round(money.profit?.total?.revenue), exp: round(money.profit?.total?.expenses) }
+        { k: 'profitMonth', v: round(money.profit?.total?.profit), today: round(money.profit?.today?.profit), rev: round(money.profit?.total?.revenue), exp: round(money.profit?.total?.expenses), inv: round(money.profit?.total?.investors) }
       ] : []),
       lampsOf(problems, cars)
     ]

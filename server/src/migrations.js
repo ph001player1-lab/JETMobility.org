@@ -1907,7 +1907,8 @@ export const MIGRATIONS = [
   { version: 76, name: '⛔ Вариант заняли: отметка у заявки, чью машину забронировали', up: requestSnatchedTable },
   { version: 77, name: 'Маркетинг: короткий код источника для ссылок (без имени агента)', up: sourceShortCode },
   { version: 78, name: 'Переписка: клиент заблокировал бота в Telegram', up: chatBlocked },
-  { version: 79, name: 'Переписка: сообщения, которые бот начал сам, доставка и «не пишите мне»', up: autoMessages }
+  { version: 79, name: 'Переписка: сообщения, которые бот начал сам, доставка и «не пишите мне»', up: autoMessages },
+  { version: 80, name: 'Инвесторы: выплата знает запись бухгалтера, по которой её нашли', up: investorPayoutSource }
 ];
 
 /**
@@ -3088,4 +3089,18 @@ function chatBlocked(db) {
 function sourceShortCode(db) {
   addColumns(db, 'marketing_sources', [['short', 'TEXT']]);
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS marketing_sources_short ON marketing_sources(short)');
+}
+
+/**
+ * Миграция 80 (решение владельца 24.12): investor_payouts.src — запись, в которой нашли выплату инвестору
+ * (expense:ID — расход портала, note:ID — «Expense:» группы, ws:… — касса Автопроката, fin:… — строка отчёта
+ * бухгалтера). Пусто — внесли кнопкой «Записать выплату»; found — нашёл и записал Аналитик.
+ * investor_payout_links — та же выплата ещё в одном месте (расход и таблица бухгалтера): считаем один раз
+ */
+function investorPayoutSource(db) {
+  addColumns(db, 'investor_payouts', [['src', 'TEXT'], ['found', 'INTEGER NOT NULL DEFAULT 0']]);
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS investor_payouts_src ON investor_payouts(src);
+    CREATE TABLE IF NOT EXISTS investor_payout_links (src TEXT PRIMARY KEY, payout_id INTEGER NOT NULL, at TEXT NOT NULL);
+  `);
 }

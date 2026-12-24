@@ -73,6 +73,8 @@
       const btns = [];
       if (ctx.canSetStatus() && car.vehicleId) btns.push(`<button type="button" class="btn btn--small btn--primary" data-vh-status="${car.vehicleId}">🔄 ${esc(t('fs.change'))}</button>`);
       if (ctx.canDocs() && car.renter?.contract) btns.push(`<button type="button" class="btn btn--small" data-vh-doc="${car.renter.contract.id}">📄 ${esc(t('fl.openContract', { no: car.renter.contract.number }))}</button>`);
+      // «📊 Отчёт по машине»: доходы, все расходы и прибыль за период — владелец и админ
+      if (ctx.isBoss?.() && ctx.openReport && car.vehicleId) btns.push(`<button type="button" class="btn btn--small" data-vh-report="${esc(car.plate)}">📊 ${esc(window.trRu('Отчёт по машине'))}</button>`);
       if (ctx.canDocsEdit() && car.vehicleId) btns.push(`<button type="button" class="btn btn--small" data-vh-newdoc="${car.id}">📄 ${esc(t('fl.newContract'))}</button>`);
       return btns.length ? `<div class="vh-card-actions">${btns.join('')}</div>` : '';
     }
@@ -1183,6 +1185,8 @@
 
     function onClick(event) {
       if (care.onClick(event)) return true;
+      const rep = event.target.closest('[data-vh-report]');
+      if (rep) { ctx.openReport?.(rep.dataset.vhReport); return true; }
       const partsNew = event.target.closest('[data-vh-parts]');
       if (partsNew) { ctx.openParts?.(partsNew.dataset.vhParts); return true; }
       const partsOpen = event.target.closest('[data-vh-parts-open]');

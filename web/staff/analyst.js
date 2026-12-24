@@ -11,11 +11,11 @@
   'use strict';
 
   const FIELD_ICON = { vin: '🔢', mileage: '🛞', year: '📅', color: '🎨', taxUntil: '🧾', cascoUntil: '🛡', serviceDate: '🔧' };
-  const KIND_ICON = { link: '🔗', status: '✅', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗', obs: '👁', act: '🛠', cash: '💵', wsimport: '📥', bookans: '📅' };
+  const KIND_ICON = { link: '🔗', status: '✅', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗', obs: '👁', act: '🛠', cash: '💵', wsimport: '📥', bookans: '📅', invpay: '📈' };
   // Действие по сообщению группы — значок по виду (ремонт, сервис, поломка, доставка, агент)
   const ACT_ICON = { repair_until: '🔧', repair_done: '✅', service_book: '📗', breakdown: '🆘', delivery: '🚚', repair_overlap: '🔧', agent: '🤝' };
   // Вопрос ещё не решён — значок вопроса (✅ выглядел как «уже сделано»)
-  const HYP_ICON = { link: '🔗', status: '❓', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗', obs: '👁', act: '🛠', cash: '💵', wsimport: '📥', bookans: '📅' };
+  const HYP_ICON = { link: '🔗', status: '❓', field: '✍️', merge: '🧩', pay: '💰', expense: '🧾', money: '⚖️', fleet: '🚗', obs: '👁', act: '🛠', cash: '💵', wsimport: '📥', bookans: '📅', invpay: '📈' };
   const iconOf = (map, kind, d) => (kind === 'act' && ACT_ICON[d?.mode]) || (kind === 'field' && d?.photo ? '📷' : '') || map[kind] || (map === HYP_ICON ? '❓' : '•');
   const MONEY_SRC = ['contract', 'group', 'portal', 'acc'];
   const SEG_ICON = { rent: '🔑', reserve: '📅', service: '🔧' };
@@ -43,7 +43,7 @@
       ev: new Map(), evFrom: new Map(), calLeft: new Map(), msgOpen: new Set(),
       reason: new Map(), hypEv: new Map(), check: new Set(), no: new Set(), noWhy: new Map(), keep: new Map() };
     // Финансовые вопросы и действия — фильтр «💰 Финансы»
-    const MONEY_HYP = new Set(['pay', 'expense', 'money', 'cash', 'twin']);
+    const MONEY_HYP = new Set(['pay', 'expense', 'money', 'cash', 'twin', 'invpay']);
     const REASON_TTL = 5 * 60000;
     const NO_WHY = ['saw', 'group', 'data', 'told'];
     // Ответы «ничего не менять»: «Да» по ним — не «внести», а «верно»
@@ -317,6 +317,7 @@
       if (kind === 'obs') return t('an.do.obs', { was: recText(d.record), now: recText(d.fix) });
       if (kind === 'act' || kind === 'cash') return actText(kind, d);
       if (kind === 'twin') return t('an.do.twin', twinVars(d));
+      if (kind === 'invpay') return t('an.do.invpay', { sum: thb(d.pay?.thb), day: day(d.pay?.day), name: d.name || '—' });
       // Бронь перенесена из Автопроката по скриншоту
       if (kind === 'wsimport') {
         const asks = (d.ask || []).map((k) => t(`wsi.ask.${k}`)).join(', ');
@@ -421,6 +422,13 @@
         const g = d.group || {};
         return { plate: g.plate || '', msg: g.id ? String(g.id) : '', docs: '', cal: false,
           acc: g.day ? { from: addDay(g.day, -1), to: addDay(g.day, 1), kind: 'income' } : null };
+      }
+      // Выплата инвестору: записи бухгалтера ±1 день
+      if (kind === 'invpay') {
+        const p = d.pay || {};
+        const id = String(p.src || '');
+        return { plate: p.plate || '', msg: /^(?:note|msg):/.test(id) ? id.replace(/^\w+:/, '') : '', docs: '', cal: false,
+          acc: p.day ? { from: addDay(p.day, -1), to: addDay(p.day, 1), kind: 'expense' } : null };
       }
       if (kind === 'money') {
         const r = d.rental || {};
@@ -1148,6 +1156,11 @@
         opts = [['same', t('an.q.twinSame'), true], ['apart', t('an.q.twinApart'), false]];
         sums = twinBlock(x);
       }
+      if (h.kind === 'invpay') {
+        q = t('an.q.invpay', { sum: thb(x.pay?.thb), day: day(x.pay?.day) });
+        opts = [...(x.people || []).map((p) => [String(p.id), `📈 ${p.name}${p.plates?.length ? ` · ${p.plates.map((n) => `#${n}`).join(', ')}` : ''}`, String(x.best) === String(p.id)]), ['none', t('an.q.invpayNone'), false]];
+        sums = x.pay?.text ? `<p class="muted jr-small an-twtext">«${esc(x.pay.text)}»</p>` : '';
+      }
       if (h.kind === 'cash' && x.mode === 'repair_cost') {
         // Ремонт закончился, расхода нет: «Были» — окно «＋ Операция» с этой машиной, «Не было» — в карточке ремонта «без затрат»
         q = t('an.q.repairCost', { car: car(x) || '—', from: day(x.from), to: day(x.to) });
@@ -1203,6 +1216,7 @@
       if (x.mode === 'repair_cost') return t(pick === 'no' ? 'an.chg.repairCostNo' : 'an.chg.repairCost');
       if (h.kind === 'cash') return nothing ? t('an.chg.cashNo') : t('an.chg.cash');
       if (h.kind === 'twin') return pick === 'apart' ? t('an.chg.twinApart') : t('an.chg.twinSame', twinVars(x));
+      if (h.kind === 'invpay') return nothing ? t('an.chg.invpayNone') : t('an.chg.invpay', { sum: thb(x.pay?.thb), name: (x.people || []).find((p) => String(p.id) === pick)?.name || '—' });
       if (h.kind === 'act') {
         if (x.mode === 'agent') return pick === 'none' ? t('an.chg.agentNone') : t('an.chg.agent', { name: ((x.agents || []).find((a) => String(a.id) === pick) || { name: x.agentName || pick }).name });
         if (x.mode === 'repair_overlap') {
@@ -1385,6 +1399,7 @@
       if (x.mode === 'repair_cost') return `${car(x)}: ${t(a === 'yes' ? 'an.q.repairCostYes' : 'an.q.repairCostNo')}`;
       if (h.kind === 'cash') return a === 'yes' ? t('an.q.cashDone', { x: actText('cash', x) }) : t('an.q.cashNo');
       if (h.kind === 'twin') return a === 'apart' ? t('an.q.twinApart') : t('an.q.twinSame');
+      if (h.kind === 'invpay') return a === 'none' ? t('an.q.invpayNone') : `📈 ${(x.people || []).find((p) => String(p.id) === a)?.name || a}`;
       if (h.kind === 'act') {
         const m = hypModel(h);
         return a === 'no' ? t('an.q.actNo') : m.label(a);

@@ -76,6 +76,8 @@
     const rent = window.STAFF_FIN_RENT ? window.STAFF_FIN_RENT.create(ctx) : null;
     // «💼 Баланс и денежный поток» — владелец и админ (finbalance.js)
     const bal = window.STAFF_FIN_BALANCE ? window.STAFF_FIN_BALANCE.create(ctx) : null; // сам решает по роли при каждом показе
+    // «📈 Инвесторы» — владелец и админ (investor.js)
+    const inv = window.STAFF_INVESTOR ? window.STAFF_INVESTOR.finance(ctx) : null;
 
     // Даты и числа — всегда по-русски, время по Бангкоку
     const fmtNum = new Intl.NumberFormat(window.STAFF_LOCALE || 'ru-RU', { maximumFractionDigits: 0 });
@@ -134,6 +136,7 @@
       daily?.load();
       rent?.load();
       bal?.load();
+      inv?.load();
       loadNow();
       loadAgentPay();
       loadRecon();
@@ -341,7 +344,7 @@
         <div class="stats fin-tiles">
           ${tile(trRu('Выручка'), baht(p.revenue), `${trRu('аренда и доп. услуги по отчётам')} (${s.reports})`)}
           ${tile(trRu('Расходы'), p.expenses === null ? '—' : baht(p.expenses), expHint)}
-          ${tile(trRu('Прибыль'), p.result === null ? '—' : baht(p.result), p.result === null ? '' : trRu('выручка минус расходы'), profitTone)}
+          ${tile(trRu('Прибыль'), p.result === null ? '—' : baht(p.result), p.result === null ? '' : p.investors ? trRu('выручка минус расходы и доля инвесторов {sum}', { sum: baht(p.investors) }) : trRu('выручка минус расходы'), profitTone)}
           ${tile(trRu('Получено денег'), baht(s.moneyIn), `${trRu('с залогами · наличные')} ${baht(s.inCash)} · ${trRu('переводы')} ${baht(s.inTransfer)}`)}
         </div>`;
       const note = partial ? `<p class="muted jr-small">${trRu('Отчёты группы есть с')} ${esc(day(d.dataFrom))} — ${trRu('прибыль считаем с этой даты')} (${esc(day(p.from))} — ${esc(dayEnd(p.to))}).</p>` : '';
@@ -875,6 +878,8 @@
       const today = p.today || {};
       const month = p.total || {};
       const monthLabel = p.month ? monthName(p.month) : trRu('этот месяц');
+      // Доля инвесторов (владелец и админ): расходы инвестора больше его доли — «+»
+      const invPart = (x) => (x.investors ? ` ${x.investors > 0 ? '−' : '+'} ${trRu('доля инвесторов')} ${baht(Math.abs(x.investors))}` : '');
       // Владелец и админ: вместо двух касс — итоги баланса коротко (как 4-е сообщение в Telegram в 19:30)
       const s = f.short;
       const usd = (n) => (s?.usd ? `${num(n / s.usd)} $` : baht(n));
@@ -889,8 +894,8 @@
         ${tile(trRu('🔒 Залоговая касса'), baht(f.depositsHeld), ai ? `${trRu('в залоговом сейфе')} ${baht(f.office?.dep)}, ${trRu('на руках')} ${baht(f.onHand?.dep)}` : trRu('залоги на руках по отчётам группы'))}`;
       return `<div class="stats fin-tiles fin-now">
         ${cash}
-        ${tile(trRu('📈 Прибыль сегодня'), `${today.profit >= 0 ? '+' : ''}${baht(today.profit)}`, `${trRu('выручка')} ${baht(today.revenue)} − ${trRu('расходы')} ${baht(today.expenses)}${today.expensesKnown ? '' : trRu(' (расходов за день нет)')}`, today.profit < 0 ? 'bad' : '')}
-        ${tile(`📅 ${trRu('Прибыль:')} ${monthLabel}`, `${month.profit >= 0 ? '+' : ''}${baht(month.profit)}`, `${trRu('выручка')} ${baht(month.revenue)} − ${trRu('расходы')} ${baht(month.expenses)}${f.audit && !f.audit.done ? trRu(' · ⚠ не сверено') : ''}`, month.profit < 0 ? 'bad' : '')}
+        ${tile(trRu('📈 Прибыль сегодня'), `${today.profit >= 0 ? '+' : ''}${baht(today.profit)}`, `${trRu('выручка')} ${baht(today.revenue)} − ${trRu('расходы')} ${baht(today.expenses)}${invPart(today)}${today.expensesKnown ? '' : trRu(' (расходов за день нет)')}`, today.profit < 0 ? 'bad' : '')}
+        ${tile(`📅 ${trRu('Прибыль:')} ${monthLabel}`, `${month.profit >= 0 ? '+' : ''}${baht(month.profit)}`, `${trRu('выручка')} ${baht(month.revenue)} − ${trRu('расходы')} ${baht(month.expenses)}${invPart(month)}${f.audit && !f.audit.done ? trRu(' · ⚠ не сверено') : ''}`, month.profit < 0 ? 'bad' : '')}
       </div>`;
     }
 
@@ -1665,7 +1670,7 @@
       // Сверху — всегда: 4 цифры, валюта в кассе, сверка с бухгалтером (у неё свой период)
       // 🎯 Цель — 0: неуверенность данных и «не нашли оплату» — владелец, админ и бухгалтер (решение 14.12)
       const unc = ctx.unc && ctx.seesUnc?.() ? ctx.unc.render('finance') : '';
-      const top = `${daily ? daily.render() : ''}${renderAgentPay()}${renderNow()}${bal ? bal.render() : ''}${unc}${renderVault()}${d ? renderDuplicates(d) : ''}${renderRecon()}
+      const top = `${daily ? daily.render() : ''}${renderAgentPay()}${renderNow()}${bal ? bal.render() : ''}${inv ? inv.render() : ''}${unc}${renderVault()}${d ? renderDuplicates(d) : ''}${renderRecon()}
         <h2 class="fin-rest__title">${trRu('Разделы за период')}</h2><div class="chips">${presets}</div>`;
       if (st.failed) return `<div class="fin">${top}<div class="empty">${esc(st.failed)}</div></div>`;
       if (!d) return `<div class="fin">${top}<div class="empty">${trRu('Загружаем…')}</div></div>`;
@@ -1699,6 +1704,7 @@
       if (daily && daily.onClick(event)) return true;
       if (rent && rent.onClick(event)) return true;
       if (bal && bal.onClick(event)) return true;
+      if (inv && inv.onClick(event)) return true;
       if (ctx.unc && ctx.unc.onClick(event)) return true;
       const preset = el.closest('[data-fin-preset]');
       if (preset) { st.preset = preset.dataset.finPreset; st.upload = null; st.loansMsg = null; st.discMsg = null; loadPeriod(); return true; }
@@ -1886,6 +1892,7 @@
     function onSubmit(event) {
       if (rent && rent.onSubmit(event)) return true;
       if (bal && bal.onSubmit(event)) return true;
+      if (inv && inv.onSubmit(event)) return true;
       const apf = event.target.closest?.('[data-fin-ap]');
       if (apf) { event.preventDefault(); if (!st.apBusy) saveAgentPay(apf); return true; }
       const ag = event.target.closest?.('[data-fin-agcash]');

@@ -1,0 +1,285 @@
+/**
+ * ============================================================================
+ * Деньги одной машины: аренда, допы, расходы по статьям, оплата повреждений
+ * ============================================================================
+ * Один расчёт для «📊 Отчёта по машине» (владелец и админ), кабинета инвестора и блока
+ * «📈 Инвесторы» (investor.js). Источники — те же, что в «Финансах», без двойного счёта:
+ *   — пока загружена касса Автопроката (cashbookMeta: до coveredTo) — только из неё;
+ *   — после — отчёты рабочей группы, записи портала (склеенные с отчётом — один раз,
+ *     moneyTwins.js), расходы портала и «Expense:» в группе.
+ * Аренда — в день, когда пришли деньги: остаток («Left amount: 10,000») — когда клиент доплатил, а пока не
+ * доплатил — не считаем. Предоплата, уже посчитанная в кассе Автопроката, из отчёта о выдаче вычитается.
+ * Возврат клиенту за аренду (статья «Возвраты за аренду») уменьшает аренду.
+ *
+ * Кто платит (решение владельца 24.12):
+ *   инвестор — ремонт, запчасти, мойка, страховка, техосмотр, годовой налог;
+ *   топливо, доставка, такси — у инвестора не показываем нигде (платит клиент через допы);
+ *   деньги клиента за повреждение закрывают ремонт — с инвестора его не берём.
+ * ============================================================================
+ */
+
+import * as db from './db.js';
+import { MONEY_KINDS, moneyOf, shareOf, moneyPlates, withoutRepeats, currentRates, expenseNotes, PURPOSE_CATEGORY } from './finance.js';
+import { cashbookMeta, PURPOSE_GROUP } from './cashbook.js';
+import { countedPortalRows } from './moneyTwins.js';
+import { portalExpensesBetween } from './operations.js';
+import { closedRates } from './finClose.js';
+import { canonKey, oldPlatesOf } from './plateAlias.js';
+import { rentalsByPlate } from './crm.js';
+import { digits } from './util.js';
+
+const DAY_MS = 86400000;
+const BANGKOK_MS = 7 * 3600000;
+const round = (n) => Math.round(Number(n) || 0);
+export const dayOf = (ms) => new Date(ms + BANGKOK_MS).toISOString().slice(0, 10);
+export const startOf = (iso) => Date.parse(`${iso}T00:00:00+07:00`);
+
+let stmts = null;
+const q = () => (stmts ||= {
+  changes: db.raw.prepare('SELECT total_changes() AS n'),
+  group: db.raw.prepare(`SELECT id, ts, kind, author, author_name, text, data FROM wa_messages
+    WHERE id IN (SELECT message_id FROM wa_message_plates WHERE plate = ?) AND kind IN (${MONEY_KINDS.map(() => '?').join(',')})
+      AND status != 'ignored' AND instr(COALESCE(text, ''), '[portal ') = 0 ORDER BY ts`),
+  cash: db.raw.prepare('SELECT * FROM fin_cashbook WHERE plate = ? ORDER BY ts'),
+  // Удержано из залога при возврате («＋ Операция»): статья «Повреждения»
+  returns: db.raw.prepare("SELECT id, form, done_at, updated_at FROM op_drafts WHERE status = 'done' AND COALESCE(state, '') != 'cancelled' AND form LIKE '%\"deductions\"%\"damage\"%'"),
+  vehiclePlate: db.raw.prepare('SELECT plate FROM fleet_vehicles WHERE id = ?'),
+  wsHistory: db.raw.prepare('SELECT plate_key, seg_from, seg_to FROM ws_rent_history WHERE seg_from < ? ORDER BY seg_from')
+});
+
+/* ---------------------------------------------------------------- Статьи */
+
+/** Топливо, доставка и такси: вычитаются из допов одной строкой; у инвестора не показываем */
+export const LOGISTIC = new Set(['fuel', 'delivery']);
+const INVESTOR_CATS = new Set(['repair', 'wash', 'insurance', 'tax']);
+// Не расход работы машины: покупка и взносы, кредит, личные владельца
+const CAPITAL = new Set(['vehicles', 'loan', 'personal']);
+// Запчасти и техосмотр, записанные статьёй «Прочее»
+const PARTS_RE = /\b(?:tyres?|tires?|battery|batteries|brakes?|engine oil|oil change|filters?|spare|parts?|inspection)\b|запчаст|шин[аыу]|масл[оа]\b|аккумулятор|колодк|фильтр|техосмотр|ตรวจสภาพ|อะไหล่|แบตเตอรี่|ยางรถ|น้ำมันเครื่อง/i;
+const DAMAGE_RE = /damage|scratch|поврежд|царап|ущерб/i;
+// Вернули не за аренду, а за доставку, шлем и т. п.
+const EXTRA_REFUND_RE = /deliver|достав|pick.?up|helmet|шлем|\bbox\b|seat|кресл/i;
+const DEBT_DAYS = 90; // дольше остаток не ждём — как «Долги клиентов» в «Финансах»
+
+/** Кто платит расход: 'investor' | 'logistic' | 'capital' | 'owner' (выплата владельцу машины) | 'us' */
+export function payerOf(category, text = '') {
+  if (LOGISTIC.has(category)) return 'logistic';
+  if (CAPITAL.has(category)) return 'capital';
+  if (category === 'owners') return 'owner';
+  if (INVESTOR_CATS.has(category) || (category === 'other' && PARTS_RE.test(text))) return 'investor';
+  return 'us';
+}
+
+// Допы отчёта группы → статья платежей (payCategories.js)
+const EXTRA_KEYS = { delivery: 'delivery', pickup_fee: 'delivery', helmet_fee: 'equipment', box: 'equipment', child_seat: 'equipment', overtime: 'late', fuel_fee: 'fuel' };
+
+/** Доп. услуга кассы Автопроката → статья: по описанию («Доставка автомобиля в пункт выдачи», «Take Back from Client») */
+function wsExtraKey(r) {
+  if (r.purpose === 'Delivery to client') return 'delivery';
+  const t = String(r.description || '');
+  if (/достав|deliver|take back|pick.?up|забор/i.test(t)) return 'delivery';
+  if (/мойк|wash|clean/i.test(t)) return 'wash';
+  if (/топлив|fuel|\bgas\b|бензин/i.test(t)) return 'fuel';
+  if (/шлем|helmet|кресл|seat|\bbox\b/i.test(t)) return 'equipment';
+  return 'extras';
+}
+
+/* --------------------------------------------------------- События машины */
+
+/**
+ * Все деньги машины по времени: { income, costs }.
+ * income: { at, day, type: 'rent'|'extras'|'damage', cat, thb, from, to, kind, text, src }
+ * costs:  { at, day, cat, payer, thb, covered, text, src, ref } — covered: сколько закрыл клиент (повреждения)
+ */
+export function vehicleEvents(plate) {
+  const key = canonKey(plate);
+  if (!key) return { income: [], costs: [] };
+  // Кэш живёт, пока в базу ничего не записали (и не дольше минуты): один запрос спрашивает машину много раз
+  const version = q().changes.get().n;
+  if (version !== cacheVersion || Date.now() - cacheAt > 60000) { cache.clear(); cacheVersion = version; cacheAt = Date.now(); }
+  if (!cache.has(key)) cache.set(key, readEvents(key));
+  return cache.get(key);
+}
+
+const cache = new Map();
+let cacheVersion = -1;
+let cacheAt = 0;
+
+function readEvents(key) {
+  const income = [];
+  const costs = [];
+  const covers = [];
+  const push = (list, at, x) => list.push({ at, day: dayOf(at), ...x });
+  const cost = (at, cat, thb, text, src, ref) => {
+    if (cat !== 'refunds') { spend(at, cat, thb, text, src, ref); return; }
+    const extra = EXTRA_REFUND_RE.test(text || '') && !/rent|аренд/i.test(text || '');
+    push(income, at, { type: extra ? 'extras' : 'rent', cat: extra ? 'extras' : 'rent', thb: -round(thb), kind: 'refund', text: String(text || '').slice(0, 200), src, id: ref });
+  };
+  const spend = (at, cat, thb, text, src, ref) => push(costs, at, { cat, payer: payerOf(cat, text), thb: round(thb), covered: 0, text: String(text || '').slice(0, 200), src, ref });
+
+  // Касса Автопроката: за её период — только она
+  const meta = cashbookMeta();
+  const wsFrom = meta ? Date.parse(meta.coveredFrom) : Infinity;
+  const wsTo = meta ? Date.parse(meta.coveredTo) + 60000 : -Infinity;
+  const inWs = (at) => at >= wsFrom && at < wsTo;
+  // Номер сменили — прежние строки кассы остались на старом
+  const wsRows = meta ? [key, ...oldPlatesOf(key).map(digits)].flatMap((p) => q().cash.all(p)).sort((a, b) => a.ts.localeCompare(b.ts)) : [];
+  for (const r of wsRows) {
+    const at = Date.parse(r.ts);
+    const group = PURPOSE_GROUP[r.purpose];
+    const text = r.description || r.purpose || '';
+    if (['transfer', 'depositIn', 'depositOut'].includes(group)) continue;
+    if (group === 'rent' || group === 'prepaid') { if (r.income) push(income, at, { type: 'rent', cat: 'rent', thb: round(r.income), kind: group, src: 'ws', booking: r.booking }); continue; }
+    if (group === 'refund') { push(income, at, { type: 'rent', cat: 'rent', thb: round(r.income - r.expense), kind: 'refund', src: 'ws', booking: r.booking }); continue; }
+    if (r.income) {
+      // Возврат из мастерской уменьшает ремонт, остальные приходы — допы
+      if (/^workshop/i.test(r.purpose)) cost(at, 'repair', -r.income, text, 'ws', `ws:${r.id}`);
+      else {
+        const damage = DAMAGE_RE.test(text);
+        push(income, at, { type: damage ? 'damage' : 'extras', cat: damage ? 'damage' : group === 'extras' ? wsExtraKey(r) : 'other', thb: round(r.income), text, src: 'ws' });
+        if (damage) covers.push({ at, left: round(r.income) });
+      }
+    }
+    if (r.expense) cost(at, PURPOSE_CATEGORY[r.purpose] || 'other', r.expense, text, 'ws', `ws:${r.id}`);
+  }
+
+  // Отчёты рабочей группы — после кассы Автопроката
+  const cur = currentRates().rates;
+  const usedPrepaid = new Set();
+  const portalRows = countedPortalRows().filter((r) => !inWs(r.at) && r.m.plates.length && canonKey(r.m.plates[0].plate) === key);
+  const reports = withoutRepeats(q().group.all(key, ...MONEY_KINDS)).filter((row) => !inWs(row.at)).map((row) => {
+    // Курс закрытого дня не «плывёт»: сумма за прошлый месяц остаётся той же
+    const m = moneyOf(row, closedRates(dayOf(row.at)) || cur);
+    const mine = moneyPlates(m).find((p) => canonKey(p) === key);
+    return mine ? { row, m, share: shareOf(m, mine) } : null;
+  }).filter(Boolean);
+  const nearSum = (a, b) => Math.abs(a - b) <= Math.max(50, b * 0.05);
+  const usedPay = new Set();
+  /** Когда клиент доплатил остаток: { at, id } — отчёт группы с деньгами; { counted } — доплата уже посчитана сама; null — ещё не доплатил */
+  const debtPaid = (i, debt) => {
+    const at = reports[i].row.at;
+    const own = portalRows.find((r) => r.at > at && r.at - at < DEBT_DAYS * DAY_MS && r.m.rent > 0 && !usedPay.has(r.id) && nearSum(r.m.rent, debt));
+    if (own) { usedPay.add(own.id); return { counted: true }; }
+    const later = reports.slice(i + 1).find((x) => x.row.at - at < DEBT_DAYS * DAY_MS && x.row.kind !== 'booking' && x.share.moneyIn > 0);
+    if (!later) return null;
+    return later.row.kind === 'payment' && nearSum(later.share.rent, debt) ? { counted: true } : { at: later.row.at, id: later.row.id };
+  };
+  for (const [i, { row, m, share }] of reports.entries()) {
+    if (!share.revenue) continue;
+    // «Rent: 5,950 thb», а ниже «Rent + delivery: 200 usd» — в аренду идёт только своя строка, остальное — допы
+    const both = m.keys.rent_delivery > 0 ? (m.keys.rent > 0 ? Math.min(m.keys.rent, m.rent) : Math.max(0, m.rent - (m.keys.delivery || 0))) : m.rent;
+    let rent = m.rent > 0 ? (share.rent * both) / m.rent : share.rent;
+    const extras = share.revenue - rent;
+    if (row.kind === 'issue' && wsTo > 0) {
+      // Эти деньги уже в кассе Автопроката: предоплата брони или вся аренда, внесённая перед самым отчётом
+      const paid = wsRows.find((r) => PURPOSE_GROUP[r.purpose] === 'rent' && row.at - Date.parse(r.ts) < 3 * DAY_MS && Math.abs(r.income - rent) <= rent * 0.02);
+      const pre = !paid && m.prepaid > 0 ? wsRows.find((r) => PURPOSE_GROUP[r.purpose] === 'prepaid' && !usedPrepaid.has(r.id) && row.at - Date.parse(r.ts) < 120 * DAY_MS
+        && Math.abs(r.income - m.prepaid) <= Math.max(100, m.prepaid * 0.05) && !wsRows.some((x) => r.booking && x.booking === r.booking && PURPOSE_GROUP[x.purpose] === 'rent')) : null;
+      if (paid) rent = 0;
+      if (pre) { usedPrepaid.add(pre.id); rent = Math.max(0, rent - pre.income); }
+    }
+    const own = m.plates.find((p) => canonKey(p.plate) === key);
+    // Часть аренды ещё не оплачена — она придёт в день доплаты
+    const debt = share.debt >= 100 ? Math.min(rent, (share.debt * rent) / (rent + extras)) : 0;
+    if (debt >= 1) {
+      rent -= debt;
+      const paid = debtPaid(i, share.debt);
+      if (paid?.at) push(income, paid.at, { type: 'rent', cat: 'rent', thb: round(debt), from: own?.from || m.from, to: own?.to || m.to, kind: 'rest', src: 'group', id: paid.id });
+    }
+    if (rent) push(income, row.at, { type: 'rent', cat: 'rent', thb: round(rent), from: own?.from || m.from, to: own?.to || m.to, kind: row.kind, src: 'group', id: row.id });
+    if (extras > 0) {
+      // Допы по статьям; пропорция — если отчёт на несколько машин
+      const parts = Object.entries(EXTRA_KEYS).filter(([k]) => m.keys[k] > 0).map(([k, cat]) => ({ cat, thb: m.keys[k] }));
+      const total = parts.reduce((s, p) => s + p.thb, 0);
+      if (!total) push(income, row.at, { type: 'extras', cat: 'extras', thb: round(extras), kind: row.kind, src: 'group', id: row.id });
+      else for (const p of parts) push(income, row.at, { type: 'extras', cat: p.cat, thb: round((extras * p.thb) / total), kind: row.kind, src: 'group', id: row.id });
+    }
+  }
+
+  // Записи портала: склеенные с отчётом группы уже посчитаны в нём
+  for (const r of portalRows) {
+    if (r.category === 'damage' && r.gross > 0) covers.push({ at: r.at, left: round(r.gross) });
+    if (r.m.rent) push(income, r.at, { type: 'rent', cat: 'rent', thb: round(r.m.rent), kind: r.m.rent < 0 ? 'refund' : r.kind, src: 'portal', id: r.id });
+    if (r.m.extras) push(income, r.at, { type: r.category === 'damage' ? 'damage' : 'extras', cat: r.category || 'extras', thb: round(r.m.extras), text: r.note, src: 'portal', id: r.id });
+  }
+  // Удержали из залога за повреждение при возврате
+  for (const op of q().returns.all()) {
+    let f = null;
+    try { f = JSON.parse(op.form || '{}'); } catch { continue; }
+    const p = f?.vehicleId ? q().vehiclePlate.get(Number(f.vehicleId))?.plate : null;
+    if (!p || canonKey(p) !== key) continue;
+    const thb = (f.deductions || []).filter((x) => x?.cat === 'damage').reduce((s, x) => s + (Number(String(x.thb ?? '').replace(/[\s,]/g, '')) || 0), 0);
+    const at = Date.parse(op.done_at || op.updated_at);
+    if (!(thb > 0) || !Number.isFinite(at) || inWs(at)) continue;
+    push(income, at, { type: 'damage', cat: 'damage', thb: round(thb), kind: 'kept', src: 'portal', id: `op${op.id}` });
+    covers.push({ at, left: round(thb) });
+  }
+
+  // Расходы после кассы Автопроката: «Expense:» в группе и чеки портала
+  for (const n of expenseNotes()) {
+    if (inWs(n.at) || !n.plate || canonKey(n.plate) !== key) continue;
+    cost(n.at, n.category, n.thb, n.text, 'group', `note:${n.id}`);
+  }
+  for (const e of portalExpensesBetween(startOf('2020-01-01'), Date.now() + 400 * DAY_MS)) {
+    if (inWs(e.at) || !e.plate || canonKey(e.plate) !== key) continue;
+    cost(e.at, e.category, e.thb, e.note, 'portal', `expense:${e.id}`);
+  }
+
+  income.sort((a, b) => a.at - b.at);
+  costs.sort((a, b) => a.at - b.at);
+  // Клиент заплатил за повреждение — эти деньги закрывают ремонт машины: сначала сделанный после оплаты
+  // (до 4 месяцев), затем — за две недели до неё
+  for (const c of covers.sort((a, b) => a.at - b.at)) {
+    const day = startOf(dayOf(c.at));
+    const after = costs.filter((r) => r.at >= day && r.at <= c.at + 120 * DAY_MS);
+    const before = costs.filter((r) => r.at < day && r.at >= c.at - 14 * DAY_MS).reverse();
+    for (const r of [...after, ...before]) {
+      if (c.left <= 0) break;
+      if (r.payer !== 'investor' || (r.cat !== 'repair' && r.cat !== 'other')) continue;
+      const part = Math.min(c.left, r.thb - r.covered);
+      if (part <= 0) continue;
+      r.covered += part;
+      c.left -= part;
+    }
+  }
+  return { income, costs };
+}
+
+/* ------------------------------------------------------- Аренды и загрузка */
+
+/**
+ * Аренды машин по датам (без клиентов): Map(ключ номера → [{ from, to, active, ws? }]); при сбое — пусто.
+ * До конца кассы Автопроката отчёты группы были не о каждой аренде — дополняем историей аренд Автопроката.
+ */
+export async function rentalsMap(now = Date.now()) {
+  const out = new Map();
+  const add = (plate, list) => { const k = canonKey(plate); if (k) out.set(k, [...(out.get(k) || []), ...list]); };
+  try {
+    for (const [plate, list] of await rentalsByPlate(now)) add(plate, list);
+    const end = cashbookMeta()?.coveredTo;
+    if (end) for (const r of q().wsHistory.all(end)) add(r.plate_key, [{ from: dayOf(Date.parse(r.seg_from)), to: dayOf(Math.min(Date.parse(r.seg_to), now)), active: false, ws: true }]);
+  } catch (err) { console.error('Vehicle rentals failed:', err.message); }
+  return out;
+}
+
+const addDay = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+
+/** Сколько дней машина была в аренде за период (день выдачи и день возврата считаются) */
+export function rentedDays(rentals, from, to, today = dayOf(Date.now())) {
+  const days = new Set();
+  for (const r of rentals || []) {
+    // Аренда без даты возврата: идёт — до сегодня, закрыта — один день
+    const end = r.to || (r.active ? today : r.from);
+    if (!r.from || end < from || r.from > to) continue;
+    for (let d = r.from > from ? r.from : from; d <= end && d <= to; d = addDay(d, 1)) days.add(d);
+  }
+  return days.size;
+}
+
+/** Даты аренды, за которую пришли деньги: из отчёта или из аренд машины рядом с этим днём */
+export function rentalOf(event, rentals) {
+  if (event.from) return { from: event.from, to: event.to || null };
+  const near = (rentals || []).filter((r) => r.from <= addDay(event.day, 7) && (r.to || r.from) >= addDay(event.day, -1))
+    .sort((a, b) => Math.abs(Date.parse(a.from) - Date.parse(event.day)) - Math.abs(Date.parse(b.from) - Date.parse(event.day)))[0];
+  return near ? { from: near.from, to: near.to || null } : { from: null, to: null };
+}

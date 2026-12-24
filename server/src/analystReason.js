@@ -117,6 +117,12 @@ export function paramsOf(kind, d = {}) {
     const days = d.from ? [String(d.from).slice(0, 10), String(d.to || d.from).slice(0, 10)] : null;
     return { plate: d.plate || '', msg, docs: [], days };
   }
+  if (kind === 'invpay') {
+    const p = d.pay || {};
+    const [type, ...rest] = String(p.src || '').split(':');
+    return { plate: '', msg: type === 'note' || type === 'msg' ? rest.join(':') : '', docs: [],
+      acc: p.day ? { from: addDay(p.day, -1), to: addDay(p.day, 1), kind: 'expense' } : null, days: p.day ? [p.day, p.day] : null };
+  }
   if (kind === 'cash' && d.mode === 'repair_cost') {
     return { plate: d.plate || '', msg: '', docs: [], acc: d.from ? { from: d.from, to: addDay(d.to, 3), kind: 'expense' } : null, days: d.from ? [d.from, d.to] : null };
   }
@@ -175,6 +181,10 @@ export function optionsOf(h) {
   if (h.kind === 'obs') {
     return [{ key: 'fix', pct: d.aiConf, label: `the AI version is right: ${recEn(d.fix)}` },
       { key: 'keep', label: `the Observer record is right: ${recEn(d.record)}` }];
+  }
+  if (h.kind === 'invpay') {
+    return [...(d.people || []).map((p) => ({ key: String(p.id), label: `paid to investor ${p.name} (cars ${(p.plates || []).map((n) => `#${n}`).join(', ')})` })),
+      { key: 'none', label: 'not a payout to an investor' }];
   }
   if (h.kind === 'cash' && d.mode === 'repair_cost') {
     return [{ key: 'yes', label: 'there were repair costs — enter the expense' }, { key: 'no', label: 'the repair had no costs' }];
@@ -292,6 +302,9 @@ export async function factsOf(h, { deep = false, notes = [] } = {}) {
     const pay = d.pay;
     push({ src: pay.src === 'group' ? 'group' : 'portal', at: pay.day || null, k: 'money', thb: pay.thb ?? null, who: clip(pay.who, 40) || null, note: maskPhones(clip(pay.note, 160)) || null });
   }
+  if (h.kind === 'invpay' && d.pay) {
+    push({ src: String(d.pay.src).startsWith('expense') ? 'portal' : 'group', at: d.pay.day || null, k: 'expense', thb: d.pay.thb ?? null, category: null, who: null, note: maskPhones(clip(d.pay.text, 160)) || null });
+  }
   if (h.kind === 'expense' && d.expense) {
     const e = d.expense;
     push({ src: 'portal', at: e.date || null, k: 'expense', thb: e.thb ?? null, category: e.category || null, who: clip(e.who, 40) || null, note: maskPhones(clip(e.text, 160)) || null });
@@ -386,7 +399,7 @@ export async function factsOf(h, { deep = false, notes = [] } = {}) {
     const from = `${addDay(p.days[0], -2)}T00:00:00Z`;
     const to = `${addDay(p.days[1], 3)}T00:00:00Z`;
     const pk = plateKey(p.plate);
-    const thb = h.kind === 'pay' ? Number(d.pay?.thb) : h.kind === 'expense' ? Number(d.expense?.thb) : null;
+    const thb = h.kind === 'pay' ? Number(d.pay?.thb) : h.kind === 'expense' ? Number(d.expense?.thb) : h.kind === 'invpay' ? Number(d.pay?.thb) : null;
     const hit = (t) => (pk && String(t).replace(/\D/g, ' ').split(/\s+/).includes(pk))
       || (thb && String(t).replace(/[,\s]/g, '').includes(String(thb)));
     for (const r of q.fin.all(from, to).filter((r) => hit(r.text)).slice(0, 6)) {

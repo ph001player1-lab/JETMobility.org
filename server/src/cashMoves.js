@@ -14,7 +14,7 @@ import * as db from './db.js';
 import { HttpError } from './http.js';
 import { getVehicle } from './fleetStore.js';
 import { currentRates } from './finance.js';
-import { PAY_METHODS } from './ai/operation.js';
+import { PAY_METHODS } from './expenseCategories.js';
 import { currentOpId } from './opContext.js';
 import { RENT_CATEGORIES } from './payCategories.js';
 
@@ -116,6 +116,8 @@ export function portalMoneyRows() {
     return {
       id: `pm${r.id}`, ts: r.at, at, portal: true, kind: inn || back ? (r.kind === 'extension' ? 'extension' : 'payment') : 'return',
       author: r.by_name || r.by_email, author_name: r.by_name || r.by_email, email: r.by_email || null, text: '', data: '{}',
+      // Статья и сумма записи (как внесли) — для денег одной машины (vehicleMoney.js)
+      category: r.category, note: r.note || '', gross: inn ? r.thb : -r.thb,
       m: {
         revenue: rent + extras, rent, extras, moneyIn, inCash: moneyIn && cash ? [{ currency: r.currency, amount: inn ? r.amount : -r.amount }] : [],
         cashLike: cash, transferLike: !cash, cashIn: moneyIn && cash ? moneyIn : 0,
