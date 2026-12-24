@@ -21,7 +21,7 @@ import { activeStaff, setStaffAvatar, ADMIN_ROLE } from './access.js';
 import { gameRole } from './game.js';
 import { cleanAvatar } from './avatars.js';
 import { setRequestSender } from './staffSender.js';
-import { glueOldRepeats, reparseBlocks, restoreContacts, setContactData, setRecord } from './journal/journal.js';
+import { forgetBotQuestions, glueOldRepeats, reparseBlocks, restoreContacts, setContactData, setRecord } from './journal/journal.js';
 import { parseMessage } from './journal/parse.js';
 import { digits } from './util.js';
 import fs from 'node:fs';
@@ -1094,9 +1094,19 @@ export async function rereadReports488(now = Date.now()) {
   console.log(`One-off: reports re-read — dates ${dates.length} (${list}), old questions closed ${open.length}, for the AI ${reread}`);
 }
 
+/** Разово (24.12): вопросы Аналитика в группе, которые журнал записал как брони машины «1234» */
+export async function forgetBotQuestions489() {
+  const FLAG = 'fix:bot-questions-489';
+  if (db.getSetting(FLAG)) return;
+  const n = forgetBotQuestions();
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${n}`);
+  if (n) await resetAll();
+  console.log(`One-off: Analyst's own questions removed from the journal of reports — ${n}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

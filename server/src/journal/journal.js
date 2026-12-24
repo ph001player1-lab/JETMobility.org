@@ -659,6 +659,17 @@ export function reparseBlocks(sinceIso) {
   return done;
 }
 
+/** Разово (24.12): вопросы самого Аналитика, записанные в журнал как бронь («🔎 Booking … (#1234)»), — просто сообщения */
+export function forgetBotQuestions() {
+  const rows = db.raw.prepare("SELECT id, ts, text FROM wa_messages WHERE text LIKE '%[portal #an%' AND kind NOT IN ('note', 'chat') AND edited_by IS NULL").all()
+    .map((row) => ({ ...row, parsed: parseMessage(row.text, new Date(row.ts)) })).filter((row) => row.parsed.kind === 'note');
+  for (const row of rows) {
+    q.update.run('note', 'ok', JSON.stringify({ plates: [], fields: {} }), PARSER_VERSION, row.id);
+    savePlates(row.id, []);
+  }
+  return rows.length;
+}
+
 /**
  * Разово (#475): отчёты, где телефон клиента стоит под «Note!», а разбор раньше его там не видел. Дописывает
  * только контакт (и убирает эту строку из заметок и «кому поручено»); даты, деньги, вид, машины и отметка

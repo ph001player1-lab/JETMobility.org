@@ -67,6 +67,9 @@ const MONEY_LABELS = [
   ['child_seat', /^child seat\b/]
 ];
 
+// Подпись вопросов Аналитика в конце сообщения (MARK в analystQuestions.js)
+const ANALYST_ASK = /\[portal #an\d+\]\s*$/;
+
 const clean = (text) => plainText(text)
   .replace(/<(image|video|audio|sticker|document|gif) omitted>|<attached:[^>]*>|<album message>|<unknown message>|<this message was edited>/gi, '')
   // Пометки выгрузки на других языках и с Android: «<Без медиафайлов>», «<Сообщение изменено>», «<Media omitted>»
@@ -341,6 +344,8 @@ export function parseMessage(text, ref = new Date()) {
   const body = clean(text);
   // Фото или видео без подписи — их привяжем к отчёту, на который ответили
   if (!body) return { kind: 'media', status: 'ok', plates: [], fields: {} };
+  // Вопрос самого Аналитика («🔎 Booking … Reply with the plate (#1234)») — не отчёт
+  if (ANALYST_ASK.test(body)) return { kind: 'note', status: 'ok', plates: [], fields: {} };
   const kind = kindOf(body);
   if (!kind) return { kind: 'note', status: 'ok', plates: platesMentioned(body), fields: {} };
   if (kind === 'shift_start' || kind === 'shift_end' || kind === 'question') {

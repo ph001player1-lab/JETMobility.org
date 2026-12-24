@@ -332,7 +332,7 @@ function freeExcept(car, from, to, b) {
 
 /**
  * Свободные на дни брони машины для вопроса «куда переносим?» (решение 22.12): та же модель → тот же вид
- * (машины — мест не меньше) → байки другого вида; ближе по цене; до 3. Комбо — если аренда кончается раньше
+ * (машины — мест не меньше) → байки другого вида; ближе по цене; до 3, другие модели — по одной. Комбо — если аренда кончается раньше
  * брони: другая машина до конца аренды, дальше бронь возвращается на эту. cars — машины снимка портала
  */
 export function aheadAlts(d, cars, pricing = pricingNow()) {
@@ -355,7 +355,13 @@ export function aheadAlts(d, cars, pricing = pricingNow()) {
   const byRank = (x, y) => { const p = rank(x); const r = rank(y); for (let i = 0; i < p.length; i += 1) if (p[i] !== r[i]) return p[i] - r[i]; return 0; };
   const pool = cars.filter(fits).sort(byRank);
   const view = (c) => ({ plate: c.plate, model: c.model || '', vehicleId: c.vehicleId || null });
-  const alts = b.from && b.to ? pool.filter((c) => freeOnDates(c, b.from, b.to)).slice(0, MAX_ALTS).map(view) : [];
+  // Та же модель — любые номера; другие модели — по одной машине: «три одинаковых скутера» — это не выбор
+  const seen = new Set();
+  const alts = b.from && b.to ? pool.filter((c) => freeOnDates(c, b.from, b.to)).filter((c) => {
+    const k = modelKey(c.model);
+    if (k === modelKey(model)) return true;
+    return seen.has(k) ? false : Boolean(seen.add(k));
+  }).slice(0, MAX_ALTS).map(view) : [];
   let combo = null;
   if (me && a.to && b.from && b.to && a.to >= b.from && a.to < b.to) {
     const back = addDay(a.to, 1);

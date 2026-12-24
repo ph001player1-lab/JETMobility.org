@@ -194,6 +194,28 @@ test('нет ответа: 3 напоминания с отметкой @ (че�
   assert.equal(dayScore(tomorrow + 3 * HOUR).noAnswer, 1);
 });
 
+test('клиент скоро приедет, а машина занята — такой вопрос раньше напоминания и раньше остальной очереди', async () => {
+  reset();
+  nowsHyp('7931');
+  await aq.scanQuestions(NOON);
+  assert.equal(sent.length, 1);
+  // Пока ждём ответа, появилось пересечение: аренда над бронью, которая начинается через 5 дней
+  const v = saveVehicle({ plate: '7932', type: 'scooter', brand: 'Test', model: 'Test Forza 350', clientModel: 'Test Forza 350', ...DOCS, wsIgnore: true }, 'test');
+  invalidateFleet();
+  const day = (n) => todayIso(new Date(NOON + n * 86400e3));
+  const data = { mode: 'book_overlap', v: 2, type: 'rent', case: 'ahead', plate: '7932', model: 'Test Forza 350', vehicleId: v.id, pair: 't', why: [], alts: [], best: 'other',
+    a: { kind: 'rent', from: day(-2), to: day(12) }, b: { kind: 'reserve', from: day(5), to: day(9) } };
+  const id = Number(run(`INSERT INTO analyst_hypotheses (at, key, rule, kind, target, data, confidence, state) VALUES (?, 'bover2:7932:t', 'booking_ahead', 'status', 'car:7932', ?, 60, 'open')`,
+    iso(Date.now()), JSON.stringify(data)).lastInsertRowid);
+  await aq.scanQuestions(NOON + 2 * HOUR);
+  assert.equal(sent.length, 2);
+  assert.match(sent[1].text, /Where do we move the booking\?/);
+  assert.equal(rowOf(id).state, 'asked');
+  // Следующим — отложенное напоминание
+  await aq.scanQuestions(NOON + 4 * HOUR);
+  assert.match(sent.at(-1).text, /Reminder 1\/3/);
+});
+
 test('решили в портале — не напоминает', async () => {
   reset();
   const { id } = nowsHyp('7923');

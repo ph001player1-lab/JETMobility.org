@@ -212,8 +212,7 @@ function bookingFacts(data) {
 
 /**
  * Брони из отчётов группы без госномера, которые ещё впереди (с сегодня): [{ id, ts, author, authorName, text,
- * model, from, to, qty, have }]. Бронь уже внесли в портал на машину этой модели (тот же день и тот же клиент) или
- * отменили — не считаем. snap — снимок портала (чтобы не строить заново)
+ * model, from, to, qty, have }]. Бронь уже внесли в портал (coveredInPortal) или отменили — не считаем. snap — снимок портала (чтобы не строить заново)
  */
 export function platelessBookings(now = Date.now(), snap = null) {
   const today = todayIso(new Date(now));
@@ -227,24 +226,35 @@ export function platelessBookings(now = Date.now(), snap = null) {
     if (!b.from || b.from < today || cancelled.has(String(r.id))) continue;
     const qty = qtyOf(data.fields);
     const have = (data.plates || []).filter((p) => p.role === 'main').map((p) => p.plate);
-    if (snap && b.model && coveredInPortal(b, snap)) continue;
+    if (snap && coveredInPortal({ ...b, contact: b.contact || contactIn(r.text) }, snap)) continue;
     out.push({ id: r.id, ts: r.ts, author: r.author, authorName: r.author_name, text: r.text, model: b.model, from: b.from, to: b.to, qty, have });
   }
   return out;
 }
 
-/** Та же бронь уже есть в портале на машину этой модели: тот же день начала и тот же клиент (или те же даты) */
+/** Телефон клиента (последние 8 цифр); '' — телефона нет («+000000» из Автопроката — тоже) */
+const phoneOf = (v) => { const d = digits8(v); return d.length === 8 && !/^0+$/.test(d) ? d : ''; };
+/** Ник клиента: «@nick» из контакта отчёта или из имени в карточке («Anna @nick») */
+const nickOf = (v) => String(v && typeof v === 'object' ? `${v.name || ''} ${v.phone || ''}` : v || '').match(/@([A-Za-z]\w{2,31})/)?.[1].toLowerCase() || '';
+
+/**
+ * Та же бронь уже есть в портале: на машину этой модели — тот же день начала и тот же клиент (или те же даты);
+ * на любую машину — тот же клиент (телефон или @ник) и те же даты: модель в отчёте бывает не узнать, или в нём
+ * две брони разом («1. Toyota Veloz 2. Hyundai Staria»)
+ */
 function coveredInPortal(b, snap) {
-  const like = freePlatesLike(b.model, b.from, b.to || b.from, snap).units.map(plateKey);
-  if (!like.length) return false;
-  const phone = digits8(b.contact);
-  return (snap.cars || []).filter((c) => like.includes(plateKey(c.plate))).some((c) => (c.segments || []).concat(c.plan || []).some((x) => {
-    if (!['reserve', 'rent'].includes(x.kind) || !x.from) return false;
-    // ±1 день: начало брони в портале — расчётный час, в отчёте — только дата
-    const near = (a, iso) => Number.isFinite(Date.parse(a)) && Math.abs(Date.parse(a) - Date.parse(`${iso}T12:00:00+07:00`)) <= 1.5 * DAY_MS;
-    if (!near(x.from, b.from)) return false;
-    const xp = digits8(x.client);
-    return phone && xp ? phone === xp : Boolean(b.to && x.to && near(x.to, b.to));
+  const like = b.model ? freePlatesLike(b.model, b.from, b.to || b.from, snap).units.map(plateKey) : [];
+  const phone = phoneOf(b.contact);
+  const nick = nickOf(b.contact);
+  // ±1 день: начало брони в портале — расчётный час, в отчёте — только дата
+  const near = (a, iso) => Number.isFinite(Date.parse(a)) && Math.abs(Date.parse(a) - Date.parse(`${iso}T12:00:00+07:00`)) <= 1.5 * DAY_MS;
+  return (snap.cars || []).some((c) => (c.segments || []).concat(c.plan || []).some((x) => {
+    if (!['reserve', 'rent'].includes(x.kind) || !x.from || !near(x.from, b.from)) return false;
+    const xp = phoneOf(x.client);
+    const xn = nickOf(x.client);
+    const same = phone && xp ? phone === xp : nick && xn ? nick === xn : null;
+    const dates = Boolean(b.to && x.to && near(x.to, b.to));
+    return like.includes(plateKey(c.plate)) ? same ?? dates : same === true && dates;
   }));
 }
 
@@ -1395,6 +1405,21 @@ async function freshHypData(d, now) {
   return { ...d, body: next.body, opts: next.opts, what: next.what };
 }
 
+const URGENT_DAYS = 7;
+/**
+ * Клиент приедет в ближайшие 7 дней, а его машина занята другим (брони и аренды пересекаются): день приезда —
+ * такой вопрос первым, раньше тот, кто раньше приедет. '' — не срочно
+ */
+export function _urgentHyp(d, now) {
+  const row = d.kind === 'hyp' && d.hypId ? q.hypRow.get(d.hypId) : null;
+  if (row?.kind !== 'status' || row.state !== 'open') return '';
+  const h = parse(row.data, {});
+  if (h.mode !== 'book_overlap') return '';
+  const today = todayIso(new Date(now));
+  return [h.a, h.b].filter((x) => x?.kind === 'reserve' && x.from >= today && x.from <= addDaysIso(today, URGENT_DAYS))
+    .map((x) => x.from).sort()[0] || '';
+}
+
 /** Открытые догадки без вопроса → в очередь (владелец их не разбирает, решение 22.12) */
 async function hypCandidates(now) {
   const out = [];
@@ -1692,12 +1717,16 @@ export async function scanQuestions(now = Date.now()) {
       if (now - last < PAUSE_MS) { pause = true; continue; }
       // Напоминание — раньше нового вопроса: тот вопрос старше
       const ping = pings.filter((x) => Boolean(x.d.fin) === fin).sort((a, b) => String(a.row.asked_at).localeCompare(String(b.row.asked_at)))[0];
+      const list = q.inState.all('queued').filter((row) => !row.fresh).map((row) => ({ row, d: parse(row.data, {}) }))
+        .filter((x) => Boolean(x.d.fin) === fin && !x.d.now && !(taxFull && x.d.kind === 'tax') && !(regFull && x.d.kind === 'regbook'));
+      // Клиент скоро приедет, а машина занята — такой вопрос важнее напоминания
+      const urgent = list.map((x) => ({ ...x, day: _urgentHyp(x.d, now) })).filter((x) => x.day)
+        .sort((a, b) => a.day.localeCompare(b.day) || a.row.id - b.row.id)[0];
+      if (urgent && await askOld(urgent.row, urgent.d, now)) { asked += 1; continue; }
       if (ping) {
         if (await sendPing(ping.row, ping.d, now)) asked += 1;
         continue;
       }
-      const list = q.inState.all('queued').filter((row) => !row.fresh).map((row) => ({ row, d: parse(row.data, {}) }))
-        .filter((x) => Boolean(x.d.fin) === fin && !x.d.now && !(taxFull && x.d.kind === 'tax') && !(regFull && x.d.kind === 'regbook'));
       if (!list.length) continue;
       // Очередь: сначала то, что убирает предупреждения «Обзора», потом где больше денег, потом самое старое
       // (вопросы не по догадкам — сами из предупреждений)
