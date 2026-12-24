@@ -113,7 +113,7 @@
         const label = t(`jr.money.${m.key}`) === `jr.money.${m.key}` || m.key === 'other' ? m.label : t(`jr.money.${m.key}`);
         const sum = m.amounts.map((a) => `${num(a.amount)} ${a.currency}`).join(' / ');
         const how = [m.cash && t('jr.cash'), m.transfer && t('jr.transfer')].filter(Boolean).join(', ');
-        return `<span class="jr-money"><i>${esc(label)}</i> ${esc(sum)}${how ? ` <small>${esc(how)}</small>` : ''}</span>`;
+        return `<span class="jr-money"><i>${esc(label)}${m.plate ? ` #${esc(m.plate)}` : ''}</i> ${esc(sum)}${how ? ` <small>${esc(how)}</small>` : ''}</span>`;
       }).join('');
     }
 
@@ -124,7 +124,9 @@
       const one = (p) => `${p.model ? `${esc(p.model)} ` : ''}${plateLink(p.plate)}`;
       if (from || to) return `${from ? one(from) : '?'} <span class="muted">→</span> ${to ? one(to) : '?'}`;
       const mains = plates.filter((p) => p.role === 'main');
-      if (mains.length) return mains.map(one).join(', ');
+      // Вторую машину отчёта выдадут позже: «3114, потом 2474»
+      const later = plates.filter((p) => p.role === 'later').map((p) => `<span class="muted">${esc(t('jr.later'))}</span> ${one(p)}`);
+      if (mains.length) return [...mains.map(one), ...later].join(', ');
       if (e.fields.model) return `${esc(e.fields.model)} <span class="muted">${esc(t('jr.noPlate'))}</span>`;
       return '';
     }
@@ -136,6 +138,12 @@
         list.push(`📅 ${ctx.shortDate(f.from)} → ${ctx.shortDate(f.to)}${len ? ` (${len})` : ''}`);
       }
       if (f.perDay) list.push(`${num(f.perDay.amount)} ${f.perDay.currency}${t('jr.perDay')}`);
+      // Вторая машина в отчёте — со своими датами
+      for (const b of f.blocks || []) {
+        if (!b.from && !b.to) continue;
+        const len = b.days ? tn('n.days', b.days) : b.months ? tn('jr.months', b.months) : '';
+        list.push(`📅 #${b.plate}: ${ctx.shortDate(b.from)} → ${ctx.shortDate(b.to)}${len ? ` (${len})` : ''}`);
+      }
       if (f.location) list.push(`📍 ${/^https?:/.test(f.location) ? t('jr.onMap') : f.location}`);
       if (f.time) list.push(`🕑 ${f.time}`);
       if (f.fuel) list.push(`⛽ ${f.fuel.map((x) => `${x.percent}%${x.plate ? ` (#${x.plate})` : ''}`).join(', ')}`);

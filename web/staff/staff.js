@@ -167,6 +167,8 @@
     home: []
   };
   const can = (perm) => Boolean(state.user?.permissions?.includes(perm));
+  /** Роль «Гость»: только посмотреть — свои четыре раздела, без заявок, правил, помощника и операций (guest.js) */
+  const isGuest = () => Boolean(state.user?.guest);
   /** Механик — роль «Работник сервиса» или любая роль, где «🔧 Сервис: меняет» (кроме владельца и админа) */
   const isMechanic = () => Boolean(state.user) && (state.user.role === 'service' || (can('service.edit') && !['owner', 'admin'].includes(state.user.role)));
   /** Главные кнопки внизу — первыми по роли */
@@ -239,7 +241,7 @@
     }
     if (back) back.hidden = !show;
   }
-  const tabs = () => ALL_TABS.filter((id) => (id === 'home' ? Boolean(state.user?.home) : id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' ? Boolean(state.user) : id === 'rules' ? Boolean(state.user) && state.user.role !== 'investor' : id === 'game' ? gameOn() : id === 'team' || id === 'logistics' || id === 'analyst' ? ['owner', 'admin'].includes(state.user?.role) : TAB_PERMISSION[id].some(can)))
+  const tabs = () => ALL_TABS.filter((id) => (!isGuest() || window.STAFF_GUEST.TABS.includes(id)) && (id === 'home' ? Boolean(state.user?.home) : id === 'cabinet' ? cabinetVisible() : id === 'invest' ? investVisible() : id === 'requests' ? Boolean(state.user) : id === 'rules' ? Boolean(state.user) && state.user.role !== 'investor' : id === 'game' ? gameOn() : id === 'team' || id === 'logistics' || id === 'analyst' ? ['owner', 'admin'].includes(state.user?.role) : TAB_PERMISSION[id].some(can)))
     .map((id) => ({ id, title: tabTitle(id) }));
   /** У курьера свой экран называется «🏠 Мой маршрут» */
   const tabTitle = (id) => (id === 'home' && state.user?.home === 'delivery' ? t('tab.homeRoute') : t(`tab.${id}`));
@@ -670,7 +672,7 @@
     if (tabs().some((tab) => tab.id === 'rules')) rules.load();
     if (state.tab === 'crm') crm.load();
     if (state.tab === 'marketing') marketing.load();
-    if (state.tab === 'price') price.load();
+    if (state.tab === 'price') priceTab().load();
     if (state.tab === 'tickets') tickets.load();
     if (state.tab === 'ops') ops.load();
     // «🔧 Сервис»: у механика грузим сразу — значок новых заявок на кнопке
@@ -704,8 +706,8 @@
         can('requests.view') || can('overview.view') ? api('/requests') : empty({ requests: [] }),
         // Без проблем и прогноза обзор всё равно покажем
         can('overview.view') ? api(`/dashboard?lang=${lang}`).catch((err) => (err.status === 401 ? Promise.reject(err) : null)) : empty(null),
-        // Внутренние заявки — у всех свои (владелец и админ видят все)
-        api('/tasks').catch((err) => (err.status === 401 ? Promise.reject(err) : null))
+        // Внутренние заявки — у всех свои (владелец и админ видят все), кроме гостя
+        isGuest() ? empty(null) : api('/tasks').catch((err) => (err.status === 401 ? Promise.reject(err) : null))
       ]);
       if (tasks) { state.tasks = tasks.tasks || []; state.assignees = tasks.assignees || []; }
       state.fleet = fleet;
@@ -1016,7 +1018,7 @@
   // Число на вкладке браузера — только для 🔔 (ошибки висят долго, число бы не гасло)
   const warn = { open: false, data: null };
   async function loadAlerts() {
-    if (!state.user) return;
+    if (!state.user || isGuest()) return;
     try {
       warn.data = await api(`/alerts?lang=${lang}`);
       showAlerts();
@@ -1116,7 +1118,7 @@
   }
 
   async function loadAttention() {
-    if (!state.user) return;
+    if (!state.user || isGuest()) return;
     try {
       const data = await api('/attention');
       attn.data = data;
@@ -1531,7 +1533,7 @@
     if (tab === 'rules') rules.load();
     if (tab === 'crm') crm.load();
     if (tab === 'marketing') marketing.load();
-    if (tab === 'price') price.load();
+    if (tab === 'price') priceTab().load();
     if (tab === 'tickets') tickets.load();
     if (tab === 'ops') ops.load();
     if (tab === 'service') service.load();
@@ -1556,6 +1558,11 @@
   /** «Игра»: модуль большой, грузим только когда открыли вкладку */
   let gameLoading = false;
   // Что игра может делать в портале: кнопки рабочего места ведут в разделы и «＋ Операция»
+  /** Личная настройка: сотруднику — на сервере, гостю — только до закрытия страницы (менять в портале он ничего не может) */
+  async function savePref(patch) {
+    const prefs = isGuest() ? { ...state.user.prefs, ...patch } : (await api('/prefs', { body: patch })).prefs;
+    if (state.user) state.user.prefs = prefs;
+  }
   const gamePortal = {
     can,
     mayOp: (kind) => mayOp(kind),
@@ -1589,7 +1596,7 @@
     },
     openTarget: (target) => {
       if (!target?.tab) return;
-      if (target.tab === 'price') { price.show({ q: target.q || '' }); return setTab('price', { viaGame: true }); }
+      if (target.tab === 'price' && !isGuest()) { price.show({ q: target.q || '' }); return setTab('price', { viaGame: true }); }
       if (target.tab === 'journal') { setTab('journal', { viaGame: true }); return journal.show({ plate: target.q || '' }); }
       state.filters = { q: target.q || '', type: 'all', status: 'all' };
       if (target.tab === 'requests') state.reqFilter = 'new';
@@ -1600,12 +1607,12 @@
     schemeModel: () => window.STAFF_SCHEME.model({ api, t, tn, esc, dateTime, hasTab: (id) => tabs().some((x) => x.id === id), tabName: (id) => t(`tab.${id}`) }),
     // Анимации в игре: все / только важные / выкл. — личная настройка (как вид помощника)
     animMode: () => state.user?.prefs?.anim || 'all',
-    setAnimMode: async (mode) => { const r = await api('/prefs', { body: { anim: mode } }); if (state.user) state.user.prefs = r.prefs; },
+    setAnimMode: (mode) => savePref({ anim: mode }),
     labelsMode: () => state.user?.prefs?.labels || 'important',
-    setLabelsMode: async (mode) => { const r = await api('/prefs', { body: { labels: mode } }); if (state.user) state.user.prefs = r.prefs; },
+    setLabelsMode: (mode) => savePref({ labels: mode }),
     // «Игра»: стандартный или эмоциональный режим (сценки) — у каждого сотрудника свой
     emoMode: () => state.user?.prefs?.emo || 'standard',
-    setEmoMode: async (mode) => { const r = await api('/prefs', { body: { emo: mode } }); if (state.user) state.user.prefs = r.prefs; },
+    setEmoMode: (mode) => savePref({ emo: mode }),
     // Внешность персонажа: своя; владельцу и админу — любого
     avatars: () => api('/avatars'),
     saveAvatar: (id, avatar) => api('/avatar', { body: { id, avatar } }),
@@ -1633,7 +1640,7 @@
    * быстро, после входа в портал, когда страница свободна, браузер заранее скачивает игру и 3D-графику
    * (кроме режима экономии трафика и выбранной 2D-графики). Сама игра при этом не запускается.
    */
-  const GAME_FILES = { game: 'game.js?v=67', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
+  const GAME_FILES = { game: 'game.js?v=68', g3d: 'game3d.js?v=12', three: 'vendor/three.module.min.js' };
   window.STAFF_GAME_FILES = GAME_FILES;
   let gamePreloaded = false;
   function preloadGame() {
@@ -1689,7 +1696,10 @@
     document.body.classList.toggle('in-scheme', state.tab === 'scheme');
     syncGameDock();
     if (state.tab === 'overview') view.innerHTML = renderOverview();
-    if (state.tab === 'fleet') { view.innerHTML = renderFleet(); vehicles.afterRender(); deals.afterRender(); }
+    if (state.tab === 'fleet') {
+      view.innerHTML = renderFleet();
+      if (!isGuest()) { vehicles.afterRender(); deals.afterRender(); }
+    }
     if (state.tab === 'calendar') {
       // Фоновое обновление не сбрасывает прокрутку календаря
       const old = view.querySelector('.cal');
@@ -1721,7 +1731,8 @@
     // Во время правки источника фоновое обновление вкладку не трогает (не теряем введённое)
     if (state.tab === 'marketing' && (!view.querySelector('.mk') || marketing.canRefresh())) { view.innerHTML = marketing.render(); marketing.mount(); }
     // Прайс: пока есть несохранённые правки цен, фоновое обновление вкладку не трогает
-    if (state.tab === 'price' && (!view.querySelector('.pr') || price.canRefresh())) { view.innerHTML = price.render(); price.afterRender(); }
+    if (state.tab === 'price' && isGuest()) { if (!view.querySelector('.gs') || guest.canRefresh()) view.innerHTML = guest.render(); }
+    else if (state.tab === 'price' && (!view.querySelector('.pr') || price.canRefresh())) { view.innerHTML = price.render(); price.afterRender(); }
     // Тикеты: пока сотрудник пишет, фоновое обновление вкладку не трогает
     if (state.tab === 'tickets' && (!view.querySelector('.tk') || tickets.canRefresh())) view.innerHTML = tickets.render();
     if (state.tab === 'ops') view.innerHTML = ops.render();
@@ -2405,11 +2416,24 @@
     mayExpense: () => mayOp('expense')
   });
 
+  /* ------------------------------------------- Роль «Гость»: карточки «Парка» и «Прайс» */
+
+  const guest = window.STAFF_GUEST.create({
+    api, t, esc, money,
+    locale: () => LOCALES[lang],
+    seasonName: (name) => seasonName(name),
+    typeName: (type) => TYPE_ONE[type] || '',
+    shortDate: (iso) => shortDate(iso),
+    loading: () => loadingBox(),
+    rerender: () => { if (state.tab === 'price' && isGuest()) $('#view').innerHTML = guest.render(); }
+  });
+  const priceTab = () => (isGuest() ? guest : price);
+
   /* ------------------------------------------- «Помощник» сотрудников (кнопка ✨) */
 
   const assistant = window.STAFF_ASSISTANT.create({
     api, t, esc, mic,
-    signedIn: () => Boolean(state.user),
+    signedIn: () => Boolean(state.user) && !isGuest(),
     user: () => state.user?.email || null,
     // Личный вид: помощник кнопкой ✨ или строкой ввода внизу экрана
     mode: () => state.user?.prefs?.assistant || 'button',
@@ -2665,6 +2689,8 @@
 
   const cars = () => state.fleet?.cars || [];
   const carName = (car) => car.model || car.wsModel || '—';
+  // У гостя «аренда», «бронь» и «ремонт» — одно слово «Занята»
+  const statusName = (status) => (status === 'busy' ? t('status.busy') : STATUS[status]);
   const priceOf = (car) => state.fleet?.prices?.[car.model] || null;
   const tariffOf = (car) => state.fleet?.tariffs?.[car.id] || null;
   const seasonName = (name) => (I18N.en[`season.${name}`] ? t(`season.${name}`) : name);
@@ -3055,11 +3081,11 @@
     const f = state.filters;
     const typeChips = [['all', t('filter.allTypes')], ...Object.entries(TYPES)].map(([id, label]) =>
       `<button type="button" class="chip" data-filter="type" data-value="${id}" aria-pressed="${f.type === id}">${esc(label)}</button>`).join('');
-    const statusChips = withStatus ? [['all', t('filter.anyStatus')], ...Object.entries(STATUS)].map(([id, label]) =>
+    const statusChips = withStatus ? [['all', t('filter.anyStatus')], ...(isGuest() ? ['free', 'busy'] : Object.keys(STATUS)).map((id) => [id, statusName(id)])].map(([id, label]) =>
       `<button type="button" class="chip" data-filter="status" data-value="${id}" aria-pressed="${f.status === id}">${id !== 'all' ? `<span class="dot dot--${id}"></span>` : ''}${esc(label)}</button>`).join('') : '';
     return `
       <div class="toolbar">
-        <input class="search" type="search" placeholder="${esc(t('fleet.search'))}" value="${esc(f.q)}" data-search autocomplete="off" />
+        <input class="search" type="search" placeholder="${esc(t(isGuest() ? 'gs.search' : 'fleet.search'))}" value="${esc(f.q)}" data-search autocomplete="off" />
         <div class="chips">${typeChips}</div>
         ${withStatus ? `<div class="chips">${statusChips}</div>` : ''}
       </div>`;
@@ -3067,6 +3093,14 @@
 
   function renderFleet() {
     if (!state.fleet) return loadingBox();
+    // Гость: фото, модель, номер, год, свободна или занята и до какого числа — без кнопок и подробностей
+    if (isGuest()) {
+      const shown = filteredCars();
+      return `
+        ${renderFilters({ withStatus: true })}
+        <div class="result-count">${esc(t('fleet.count', { n: shown.length, total: cars().length }))}</div>
+        <div class="list gs-list">${shown.length ? shown.map((car) => guest.renderCar(car, tariffOf(car))).join('') : nothingFound()}</div>`;
+    }
     // «Только с проблемами» — кнопкой над списком
     const list = vehicles.filterProblems(filteredCars());
     return `
@@ -3430,8 +3464,8 @@
     const from = bkkDay(start);
     const custom = state.calCustom ? `
       <div class="cal-custom">
-        <label>${esc(t('cal.from'))} <input type="date" data-cal-from value="${esc(from)}" /></label>
-        <label>${esc(t('cal.to'))} <input type="date" data-cal-to value="${esc(lastDay)}" /></label>
+        <label>${esc(t('cal.from'))} <input type="date" data-cal-from value="${esc(from)}"${isGuest() ? ` min="${bkkDay(Date.now())}"` : ''} /></label>
+        <label>${esc(t('cal.to'))} <input type="date" data-cal-to value="${esc(lastDay)}"${isGuest() ? ` min="${bkkDay(Date.now())}"` : ''} /></label>
         <button type="button" class="btn btn--small btn--primary" data-cal-apply>${esc(t('cal.show'))}</button>
         ${state.calBad ? `<span class="md-status is-error" role="status">${esc(t('cal.badDates'))}</span>` : ''}
       </div>` : '';
@@ -3514,7 +3548,7 @@
               const who = [s.client?.name, s.client?.phone].filter(Boolean).join(' · ');
               // Из Автопроката: не проверено — пунктиром «нужна проверка»; проверили «Верно: Автопрокат» — обычной полосой
               const seg = car.vehicleId && !s.ws && ['rent', 'reserve', 'service'].includes(s.kind) ? ` data-cal-seg="${car.vehicleId}|${s.kind}|${esc(s.from)}|${esc(s.to)}"` : '';
-              return `<div class="bar bar--${s.kind}${s.ws && !s.ok ? ' bar--ws' : ''}" data-cal-car="${esc(car.plate)}"${seg} style="left:${left}px;width:${w}px" title="${esc(`${STATUS[s.kind]}: ${dateTime(s.from)} → ${dateTime(s.to)}${who ? ` · ${who}` : ''}${s.ws ? ` · ${t(s.ok ? 'cal.wsChecked' : 'cal.wsOnly')}` : ''}`)}">${who && w >= 46 ? `<span class="bar__who">${esc(s.client.name || s.client.phone)}</span>` : ''}</div>`;
+              return `<div class="bar bar--${s.kind}${s.ws && !s.ok ? ' bar--ws' : ''}" data-cal-car="${esc(car.plate)}"${seg} style="left:${left}px;width:${w}px" title="${esc(`${statusName(s.kind)}: ${dateTime(s.from)} → ${dateTime(s.to)}${who ? ` · ${who}` : ''}${s.ws ? ` · ${t(s.ok ? 'cal.wsChecked' : 'cal.wsOnly')}` : ''}`)}">${who && w >= 46 ? `<span class="bar__who">${esc(s.client.name || s.client.phone)}</span>` : ''}</div>`;
             }).join('')}
             ${nowIn ? `<div class="now-line" style="left:${nowX}px"></div>` : ''}
           </div>
@@ -3531,10 +3565,10 @@
         <div class="cal-hs" data-cal-hs aria-hidden="true"><div class="cal-hs__thumb"></div></div>
       </div>` : nothingFound()}
       <div class="legend">
-        <span><i style="background:var(--rent)"></i>${esc(t('cal.rental'))}</span>
+        ${isGuest() ? `<span><i style="background:var(--rent)"></i>${esc(t('status.busy'))}</span>` : `<span><i style="background:var(--rent)"></i>${esc(t('cal.rental'))}</span>
         <span><i style="background:var(--reserve)"></i>${esc(t('cal.booking'))}</span>
         <span><i style="background:transparent;border:2px dashed var(--muted)"></i>${esc(t('cal.wsOnly'))}</span>
-        <span><i style="background:repeating-linear-gradient(135deg,var(--service),var(--service) 3px,transparent 3px,transparent 6px);border:1px solid var(--service)"></i>${esc(t('cal.service'))}</span>
+        <span><i style="background:repeating-linear-gradient(135deg,var(--service),var(--service) 3px,transparent 3px,transparent 6px);border:1px solid var(--service)"></i>${esc(t('cal.service'))}</span>`}
         <span><i style="background:var(--brand);width:3px"></i>${esc(t('cal.now'))}</span>
       </div>`;
   }
@@ -4664,7 +4698,7 @@
       if (state.tab === 'bots' && bots.onClick(event)) return;
       if (state.tab === 'crm' && crm.onClick(event)) return;
       if (state.tab === 'marketing' && marketing.onClick(event)) return;
-      if (state.tab === 'price' && price.onClick(event)) return;
+      if (state.tab === 'price' && priceTab().onClick(event)) return;
       if (state.tab === 'tickets' && tickets.onClick(event)) return;
       if (state.tab === 'team' && team.onClick(event)) return;
       if (state.tab === 'logistics' && logistics.onClick(event)) return;
@@ -4886,7 +4920,7 @@
       if (state.tab === 'access') access.onChange(event);
       if (state.tab === 'finance') finance.onChange(event);
       if (state.tab === 'crm') crm.onChange(event);
-      if (state.tab === 'price') price.onChange(event);
+      if (state.tab === 'price') priceTab().onChange(event);
       if (state.tab === 'tickets') tickets.onChange(event);
       if (state.tab === 'bots') bots.onChange(event);
       if (state.tab === 'team') team.onChange(event);
@@ -4912,7 +4946,7 @@
       if (state.tab === 'crm' && crm.onInput(event)) return;
       if (state.tab === 'bots' && bots.onInput(event)) return;
       if (state.tab === 'team' && team.onInput(event)) return;
-      if (state.tab === 'price' && price.onInput(event)) return;
+      if (state.tab === 'price' && priceTab().onInput(event)) return;
       if (state.tab === 'finance' && finance.onInput(event)) return;
       if (state.tab === 'tickets' && tickets.onInput(event)) return;
       if (state.tab === 'cabinet' && cabinet.onInput(event)) return;
@@ -4976,7 +5010,7 @@
       if (state.tab === 'bots' && bots.onSubmit(event)) return;
       if (state.tab === 'crm' && crm.onSubmit(event)) return;
       if (state.tab === 'marketing' && marketing.onSubmit(event)) return;
-      if (state.tab === 'price' && price.onSubmit(event)) return;
+      if (state.tab === 'price' && priceTab().onSubmit(event)) return;
       if (state.tab === 'tickets' && tickets.onSubmit(event)) return;
       if (state.tab === 'team' && team.onSubmit(event)) return;
       if (state.tab === 'rules' && rules.onSubmit(event)) return;

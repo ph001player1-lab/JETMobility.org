@@ -24,6 +24,7 @@ import { groupStatusByPlate } from './journal/reconcile.js';
 import { getFleet, plateKey } from './fleet.js';
 import { cancelledBookings } from './vehicleStatus.js';
 import { staffPhones } from './staffUsers.js';
+import { GUEST_ROLE } from './access.js';
 
 const DAY_MS = 86400000;
 const LOST_DAYS = 90;
@@ -224,7 +225,7 @@ function lookupMaps(rows) {
 /** Номера агентов с кабинетом (последние 9 цифр): такой «Contact» в отчёте — сам агент, а не клиент */
 function agentPhoneTails() {
   try {
-    return new Set(db.raw.prepare('SELECT whatsapp FROM access_staff WHERE active = 1 AND source_id IS NOT NULL').all()
+    return new Set(db.raw.prepare('SELECT whatsapp FROM access_staff WHERE active = 1 AND source_id IS NOT NULL AND role_id != ?').all(GUEST_ROLE)
       .flatMap((r) => String(r.whatsapp || '').split(/[,;\s]+/)).map(digits).filter((d) => d.length >= 8).map((d) => d.slice(-9)));
   } catch { return new Set(); }
 }
@@ -934,7 +935,7 @@ export function blacklistReports(now = Date.now()) {
     const fresh = now - Date.parse(row.ts) <= 3 * DAY_MS;
     const future = row.kind === 'booking' && data.fields?.from && data.fields.from >= today;
     if (!fresh && !future) continue;
-    const plates = (data.plates || []).filter((p) => p.role !== 'mention' && p.role !== 'from');
+    const plates = (data.plates || []).filter((p) => !['mention', 'from', 'later'].includes(p.role));
     out.push({ id: row.id, ts: row.ts, kind: row.kind, plate: plates[0]?.plate || null, model: plates[0]?.model || data.fields?.model || null, from: data.fields?.from || null, client: hit });
   }
   return out;

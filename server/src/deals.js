@@ -26,7 +26,7 @@
  *   POST /api/staff/deal/swap { id, mode }  — замена: та же аренда или новая
  * ============================================================================
  */
-import { digits, bangkokDay as dayOf } from './util.js';
+import { digits, addDaysIso, bangkokDay as dayOf } from './util.js';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
 import { can, canFixDeals, canDeleteDeals } from './roles.js';
@@ -112,6 +112,7 @@ function collect(now) {
         kind: 'booking', origin: `booking:${b.src}:${b.ref}:${key}`, key, v, start: b.at, from: b.from, to: b.to, src: b.src, ref: b.ref,
         client: clientOf(b.client || b.contact), docId: b.docId || null, fixed: Boolean(b.fixed), by: b.by || null, opId: b.opId || null, note: b.note || null,
         dups: b.dups || [], issued: b.issued ? { ts: b.issued.ts, origin: `rent:${b.issued.src}:${b.issued.ref}:${key}` } : null,
+        same: Boolean(b.same),
         // «✖ Отменить бронь» (bookingCancel.js): причина-код и комментарий
         cancelled: b.cancelled ? { ts: b.cancelled.ts, by: b.cancelled.by, reason: b.cancelled.comment || null, code: b.cancelled.code } : null
       });
@@ -193,6 +194,18 @@ function collect(now) {
     if (r) { b.issued.origin = r.origin; r.bookingOrigins.push(b.origin); }
   }
 
+  // Бронь на две машины подряд одним отчётом («3114 до 01.12, дальше 2474», оплата одна) — одна карточка брони
+  const refsOf = (b) => [b, ...(b.dups || [])].filter((x) => x.src === 'group').map((x) => String(x.ref));
+  for (const b of eps) {
+    if (b.kind !== 'booking' || !b.same) continue;
+    const mine = new Set(refsOf(b));
+    const before = eps.filter((a) => a !== b && a.kind === 'booking' && a.key !== b.key && a.to <= b.from && addDaysIso(a.to, 1) >= b.from && refsOf(a).some((x) => mine.has(x)));
+    // Все дни совпали — брони могли бы сослаться друг на друга по кругу
+    let up = before.length === 1 ? before[0] : null;
+    while (up && up !== b) up = up.joins;
+    if (before.length === 1 && !up) b.joins = before[0];
+  }
+
   // Продление или новая дата в портале во время аренды — новое событие «аренда» закрывает прежнее.
   // Тот же договор, тот же клиент (или без клиента) — это та же аренда: часть той же карточки
   const closedByEvent = new Map();
@@ -247,7 +260,7 @@ function sync(eps) {
     const next = Object.fromEntries(DEAL_KINDS.map((k) => [k, qq().max.get(k).n]));
     for (const e of fresh) {
       // Аренда после замены — по умолчанию та же аренда (без своего номера); продление — всегда часть аренды
-      const merged = e.kind === 'rent' && (e.swapFrom || e.extends);
+      const merged = (e.kind === 'rent' && (e.swapFrom || e.extends)) || e.joins;
       const num = merged ? null : ++next[e.kind];
       const info = qq().ins.run(e.kind, num, e.origin, e.key, iso(e.start), null, null, null, now);
       rows.set(e.origin, { id: Number(info.lastInsertRowid), kind: e.kind, num, origin: e.origin, swap_mode: null });
@@ -285,11 +298,12 @@ function build(now = Date.now()) {
   // Аренда после замены «той же арендой» — часть карточки прежней аренды
   const rootOf = (e) => {
     let x = e;
+    while (x.joins) x = x.joins;
     while (x.kind === 'rent' && (x.extends || (x.swapFrom && x.swapMode === 'continue'))) x = x.extends || x.swapFrom;
     return x;
   };
   const cards = new Map();
-  for (const e of [...eps].sort((a, b) => (a.start ?? 0) - (b.start ?? 0))) {
+  for (const e of [...eps].sort((a, b) => (a.start ?? 0) - (b.start ?? 0) || (a.joins ? 1 : 0) - (b.joins ? 1 : 0) || String(a.from || '').localeCompare(String(b.from || '')))) {
     const root = rootOf(e);
     let c = cards.get(root.id);
     if (!c) { c = { id: root.id, kind: e.kind, num: root.num, parts: [] }; cards.set(root.id, c); }
@@ -340,11 +354,15 @@ function shape(c, { today, now, byOrigin }) {
     // Аренду закрыла следующая выдача, а не возврат — возврат не отметили
     c.noReturn = !c.open && ['issue', 'p_rent'].includes(last.closedBy?.kind) && !swappedOut;
   } else if (c.kind === 'booking') {
-    c.from = last.from;
+    // Бронь на две машины подряд: срок — весь, состояние — по машине, которую ещё не выдали (выдали обе — по последней)
+    const cur = c.parts.find((p) => !p.cancelled && !p.issued) || last;
+    const given = c.parts.map((p) => p.issued?.origin).find(Boolean);
+    c.from = first.from;
     c.to = last.to;
-    c.issuedTo = last.issued?.origin ? byOrigin.get(last.issued.origin) || null : null;
-    c.state = last.cancelled ? 'cancelled' : last.issued ? 'issued' : last.to < today ? 'missed' : last.from <= today ? 'waiting' : 'planned';
-    c.end = last.cancelled ? last.cancelled.ts : last.issued ? last.issued.ts : null;
+    c.due = cur.from;
+    c.issuedTo = given ? byOrigin.get(given) || null : null;
+    c.state = cur.cancelled ? 'cancelled' : cur.issued ? 'issued' : cur.to < today ? 'missed' : cur.from <= today ? 'waiting' : 'planned';
+    c.end = cur.cancelled ? cur.cancelled.ts : cur.issued ? first.issued?.ts ?? cur.issued.ts : null;
   } else {
     c.end = last.end;
     c.open = last.end === null;
@@ -428,14 +446,15 @@ function bookingVsWs(cards, snap) {
   const cars = new Map(snap.cars.map((car) => [car.vehicleId, car]));
   for (const c of cards.values()) {
     if (c.kind !== 'booking' || !['planned', 'waiting'].includes(c.state)) continue;
-    const p = c.parts[c.parts.length - 1];
-    const car = cars.get(p.v.id);
-    const plan = car?.plan || [];
-    const i = plan.findIndex((x) => x.kind === 'reserve' && x.src === p.src && String(x.ref) === String(p.ref));
-    if (i < 0) continue;
-    if (plan[i].wsDates) c.wsDates = plan[i].wsDates;
-    const pair = (car.conflicts || []).find((x) => x.includes(i) && plan[x[0] === i ? x[1] : x[0]]?.kind === 'service');
-    if (pair) c.repairClash = { until: plan[pair[0] === i ? pair[1] : pair[0]].to };
+    for (const p of c.parts) {
+      const car = cars.get(p.v.id);
+      const plan = car?.plan || [];
+      const i = plan.findIndex((x) => x.kind === 'reserve' && x.src === p.src && String(x.ref) === String(p.ref));
+      if (i < 0) continue;
+      if (plan[i].wsDates && !c.wsDates) { c.wsDates = plan[i].wsDates; c.wsPart = p; }
+      const pair = (car.conflicts || []).find((x) => x.includes(i) && plan[x[0] === i ? x[1] : x[0]]?.kind === 'service');
+      if (pair && !c.repairClash) c.repairClash = { until: plan[pair[0] === i ? pair[1] : pair[0]].to };
+    }
   }
 }
 
@@ -445,12 +464,13 @@ function overlaps(cards, today) {
   for (const c of cards.values()) {
     if (c.wsOverride) continue;
     const p = c.parts[c.parts.length - 1];
-    let range = null;
-    if (c.kind === 'rent' && c.open) range = [dayOf(p.start), c.until || '9999-12-31'];
-    if (c.kind === 'booking' && ['planned', 'waiting'].includes(c.state)) range = [c.from, c.to];
-    if (!range) continue;
-    if (!byVeh.has(p.v.id)) byVeh.set(p.v.id, []);
-    byVeh.get(p.v.id).push({ c, range });
+    const add = (part, range) => {
+      if (!byVeh.has(part.v.id)) byVeh.set(part.v.id, []);
+      byVeh.get(part.v.id).push({ c, range });
+    };
+    if (c.kind === 'rent' && c.open) add(p, [dayOf(p.start), c.until || '9999-12-31']);
+    // Бронь на две машины подряд: у каждой — свои дни
+    if (c.kind === 'booking' && ['planned', 'waiting'].includes(c.state)) for (const x of c.parts) if (!x.issued) add(x, [x.from, x.to]);
   }
   for (const list of byVeh.values()) {
     for (let i = 0; i < list.length; i++) {
@@ -472,7 +492,7 @@ function problems(c, { today, now }) {
   const live = (c.kind === 'rent' && c.open) || (c.kind === 'booking' && ['planned', 'waiting'].includes(c.state)) || (c.kind === 'service' && c.open);
   for (const o of c.overlaps || []) out.push({ level: 'bad', code: 'overlap', with: o.id });
   if (c.kind === 'rent' && c.overdueDays) out.push({ level: 'bad', code: 'overdue', days: c.overdueDays });
-  if (c.kind === 'booking' && c.state === 'waiting' && c.from < today) out.push({ level: 'bad', code: 'not_issued', since: c.from });
+  if (c.kind === 'booking' && c.state === 'waiting' && c.due < today) out.push({ level: 'bad', code: 'not_issued', since: c.due });
   if (c.kind === 'booking' && c.state === 'missed' && dayStart(c.to) > now - MISSED_DAYS * DAY_MS) out.push({ level: 'warn', code: 'missed' });
   if (live && c.kind !== 'service' && !c.client && !c.docId) out.push({ level: 'warn', code: 'no_client' });
   if (c.kind === 'rent' && c.noReturn) out.push({ level: 'warn', code: 'no_return' });
@@ -480,7 +500,7 @@ function problems(c, { today, now }) {
   if (c.repairClash) out.push({ level: 'bad', code: 'repair_overlap', until: c.repairClash.until });
   if (c.wsDates) {
     const x = c.wsDates;
-    out.push({ level: x.checked ? 'info' : 'warn', code: 'ws_dates', from: c.from, to: c.to, wsFrom: x.from, wsTo: x.to, seen: x.seen, checked: x.checked || null });
+    out.push({ level: x.checked ? 'info' : 'warn', code: 'ws_dates', from: c.wsPart?.from || c.from, to: c.wsPart?.to || c.to, wsFrom: x.from, wsTo: x.to, seen: x.seen, checked: x.checked || null });
   }
   if (c.wsExtended) {
     const x = c.wsExtended;
@@ -543,6 +563,12 @@ function moneyByCard(vehicle, cards, now) {
         || (item.eventId && p.src === 'portal' && (p.ref === item.eventId || inSteps(p, (s) => s.src === 'portal' && s.ref === item.eventId)))
         || (item.messageId && ((p.src === 'group' && p.ref === item.messageId) || inSteps(p, (s) => s.src === 'group' && s.ref === item.messageId)))
         || (item.contractId && c.kind === 'rent' && c.docId === item.contractId));
+      // Деньги за дни на этой машине пришли с отчётом о выдаче первой: карточка той же аренды (или брони, если ещё не пересел)
+      if (!hit && item.later) {
+        const has = (p) => inSteps(p, (s) => s.src === 'group' && s.ref === item.messageId) || [p, ...(p.dups || [])].some((x) => x.src === 'group' && x.ref === item.messageId);
+        hit = parts.find(({ c }) => c.kind === 'rent' && c.parts.some(has)) || parts.find(({ c }) => c.kind === 'booking' && c.parts.some(has)) || null;
+        if (!hit) continue;
+      }
       if (!hit) {
         const booking = ['booking', 'booking_refund'].includes(item.kind);
         // Возврат залога и оплата продления приходят и позже (бухгалтер внёс на следующий день): до 3 дней после
@@ -620,12 +646,14 @@ function brief(c, { vehicleId = null, contacts = false } = {}) {
     // Аренда на нескольких машинах (замена той же арендой): здесь — часть на этой технике
     vehicles: segmentsOf(c.parts),
     span: { from: iso(span.from), to: iso(span.to) },
-    start: iso(c.start), end: iso(c.end ?? null), until: c.until || null, from: c.from || null, to: c.to || null,
+    start: iso(c.start), end: iso(c.end ?? null), until: c.until || null,
+    // Бронь на две машины подряд: в карточке техники — дни этой машины
+    from: (c.kind === 'booking' && parts[0]?.from) || c.from || null, to: (c.kind === 'booking' && parts[parts.length - 1]?.to) || c.to || null,
     overdueDays: c.overdueDays || 0, planEnd: iso(c.planEnd ?? null), what: c.what || '',
     client: c.client ? { name: c.client.name, phone: contacts ? c.client.phone : '' } : null,
     docId: c.docId || null,
     swapFrom: linkOf(c.swapFrom?.card), swapTo: linkOf(c.swapTo?.card),
-    issuedTo: linkOf(c.issuedTo?.card), bookings: (c.bookings || []).map((b) => linkOf(b.card)),
+    issuedTo: linkOf(c.issuedTo?.card), bookings: [...new Set((c.bookings || []).map((b) => b.card))].map(linkOf),
     problems: (c.problems || []).map((x) => ({ ...x, with: x.with ? linkOf(build().cards.get(x.with)) : undefined })),
     wsOverride: Boolean(c.wsOverride),
     // В Автопрокате продлили (дата из WS): { until, portalUntil, checked } — «Внести продление» в карточке
@@ -733,7 +761,7 @@ async function full(c, { contacts, money, now = Date.now() }) {
     try { out.crmId = (await clientByContact(c.client.phone))?.id || null; } catch { out.crmId = null; }
   }
   // Поправить даты и клиента — как в карточке техники (бронь или аренда из портала или отчёта группы)
-  out.edit = c.kind !== 'service' && ['portal', 'group'].includes(last.src) && !(c.kind === 'booking' && ['cancelled', 'issued'].includes(c.state))
+  out.edit = c.kind !== 'service' && !(c.kind === 'booking' && c.parts.length > 1) && ['portal', 'group'].includes(last.src) && !(c.kind === 'booking' && ['cancelled', 'issued'].includes(c.state))
     ? { src: last.src, ref: last.ref, kind: c.kind === 'rent' ? 'rent' : 'reserve', vehicleId: last.v.id, open: c.kind === 'rent' ? c.open : true,
       from: c.kind === 'rent' ? dayOf(last.start) : c.from, to: c.kind === 'rent' ? c.until : c.to }
     : null;
@@ -937,7 +965,7 @@ export function cardFor(kind, plates, day, now = Date.now()) {
 export function cardLink(c) {
   if (!c) return null;
   return { id: c.id, kind: c.kind, num: c.num, start: iso(c.start ?? null), end: iso(c.end ?? null), until: c.until || null,
-    from: c.from || null, to: c.to || null, bookings: (c.bookings || []).map((b) => linkOf(b.card)).filter(Boolean) };
+    from: c.from || null, to: c.to || null, bookings: [...new Set((c.bookings || []).map((b) => b.card))].map(linkOf).filter(Boolean) };
 }
 
 /** Карточки клиента (CRM): по телефонам и имени */

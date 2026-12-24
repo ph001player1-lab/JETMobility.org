@@ -190,7 +190,7 @@ export function dataOf(row, fix) {
     ...fix.main.map((pl) => ({ plate: pl, role: 'main', model: modelOf(pl) || (fix.main.length === 1 ? rec.model : null) })),
     fix.from && { plate: fix.from, role: 'from', model: modelOf(fix.from) },
     fix.to && { plate: fix.to, role: 'to', model: modelOf(fix.to) },
-    ...old.filter((x) => x.role === 'mention' && !used.has(x.plate))
+    ...old.filter((x) => ['mention', 'later'].includes(x.role) && !used.has(x.plate))
   ].filter(Boolean);
   const fields = { ...(data.fields || {}) };
   if (fix.dFrom) fields.from = fix.dFrom;
@@ -217,7 +217,7 @@ export function statusOf(kind, plates, was) {
   if (!OPERATION_KINDS.includes(kind)) return 'ok';
   const needsPlate = !['booking', 'payment', 'service'].includes(kind);
   const changeOk = !SWAP.has(kind) || plates.some((p) => p.role === 'to');
-  return (needsPlate && !plates.some((p) => p.role !== 'mention')) || !changeOk ? 'review' : 'ok';
+  return (needsPlate && !plates.some((p) => !['mention', 'later'].includes(p.role))) || !changeOk ? 'review' : 'ok';
 }
 
 /* ------------------------------------------------------------ ИИ */

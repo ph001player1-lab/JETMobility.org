@@ -8,6 +8,7 @@
  * Есть второй шаблон менеджера продаж: RENT / BOOKING, Date / Return / Day,
  * Price: 1.250 * 3 = 3.750 thb, Number, Received (получено).
  * Машина определяется по госномеру после «#» (только цифры — как в Автопрокате).
+ * Две машины в одном отчёте (вторая — под чертой): у каждой свои даты (fields.blocks) и деньги (money[].plate).
  * Функция чистая: текст → { kind, plates, fields, status }. Что не похоже на
  * операцию — kind 'note' (обычная переписка), её не показываем как операцию.
  * ============================================================================
@@ -276,7 +277,8 @@ export function parseAmended(text, add, ref = new Date()) {
 
 /**
  * Полный разбор: { kind, status, plates: [{ plate, model, role }], fields }
- * role: 'main' — машина операции, 'from' / 'to' — при замене.
+ * role: 'main' — машина операции, 'from' / 'to' — при замене, 'later' — выдадут позже (второй заказ в отчёте
+ * о выдаче, его дни ещё не начались): это бронь, а не аренда.
  * status: 'ok' — распознано; 'review' — операция, но не хватает главного.
  */
 export function parseMessage(text, ref = new Date()) {
@@ -299,11 +301,16 @@ export function parseMessage(text, ref = new Date()) {
   let lastLabel = null;
   // Блок второй машины в одном отчёте: её даты, дни, цена в сутки (см. «Машины» ниже)
   let block = null;
+  // Второй заказ в одном отчёте: деньги, написанные после его машины, — его (money[].plate)
+  let order = null;
 
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
     if (!line) { lastLabel = null; continue; }
-    if (/^_{3,}$|^-{3,}$/.test(line) || /^note\s*!?:?$/i.test(line)) { noteMode = true; continue; }
+    if (/^note\s*!?:?$/i.test(line)) { noteMode = true; continue; }
+    if (/^_{3,}$|^-{3,}$/.test(line)) { noteMode ||= 'line'; continue; }
+    // Под чертой — вторая машина со своими датами или деньгами: это второй заказ, а не заметка
+    if (noteMode === 'line' && orderBelow(lines, i, plates)) noteMode = false;
     if (/^@/.test(line)) {
       fields.assignees.push(...line.split('@').slice(1).map((s) => s.replace(/^~/, '').split(/[,!]|\s+pls\b|\s+please\b/i)[0].trim()).filter(Boolean));
       const rest = line.replace(/^(@~?[^@,]+?)(,|\s+(?=pls|please))/i, '').trim();
@@ -349,9 +356,10 @@ export function parseMessage(text, ref = new Date()) {
       // Вторая машина после дат первой («Changed the bikes»: новая машина с датами, ниже старая со своим
       // продлением): с этой строки даты, дни и цена в сутки — её, а не всей операции (datesFor)
       if (role === 'main' && plates.length > 1 && (fields.from || fields.to || fields.days)) {
-        block = { plate, from: null, to: null, days: null, perDay: null };
+        block = { plate, from: null, to: null, days: null, months: null, perDay: null };
         (fields.blocks ||= []).push(block);
       }
+      if (role === 'main' && plates.length > 1 && (block || fields.money.length)) order = plate;
       continue;
     }
     if (MODEL_KINDS.has(kind) && !plate && !lv && (plates.length === 0 || (plates.length === 1 && !plates[0].model && i === 1)) && !fields.model && i <= 3 && !/^(contact|telegram|whatsapp)$/i.test(line) && !/\d+\s*(days?|months?)\b/i.test(line)) {
@@ -380,14 +388,14 @@ export function parseMessage(text, ref = new Date()) {
       const days = line.match(/^(\d+)\s*days?\b/i);
       const months = line.match(/^(\d+)\s*months?\b/i);
       if (days) { (block || fields).days = Number(days[1]); continue; }
-      if (months) { fields.months = Number(months[1]); continue; }
+      if (months) { (block || fields).months = Number(months[1]); continue; }
       const perDay = line.match(/([\d,.]+)\s*(thb|baht|usd|usdt|€|\$)\s*per day/i);
       if (perDay) { (block || fields).perDay = { amount: parseNumber(perDay[1]), currency: CURRENCIES[perDay[2].toLowerCase()] }; continue; }
       if (/^no helmets?\b/i.test(line)) { fields.helmets = 0; continue; }
       if (/^no booking payments? received/i.test(line)) { fields.bookingPaid = false; continue; }
       if (MESSENGER_LINE.test(line)) continue;
       const amounts = amountsIn(line);
-      if (amounts.length) { fields.money.push({ key: 'other', label: line.slice(0, 60), amounts, text: line }); continue; }
+      if (amounts.length) { fields.money.push({ key: 'other', label: line.slice(0, 60), amounts, text: line, ...(order ? { plate: order } : {}) }); continue; }
       fields.notes.push(line);
       continue;
     }
@@ -426,7 +434,8 @@ export function parseMessage(text, ref = new Date()) {
       fields.money.push({
         key, label: label.slice(0, 40), amounts, text: line,
         cash: /\bcash\b/i.test(value) || undefined,
-        transfer: /transfer|bank|wallet/i.test(value) || undefined
+        transfer: /transfer|bank|wallet/i.test(value) || undefined,
+        ...(order ? { plate: order } : {})
       });
       continue;
     }
@@ -441,6 +450,7 @@ export function parseMessage(text, ref = new Date()) {
 
   if (fields.blocks) {
     fields.blocks = fields.blocks.map((b) => Object.fromEntries(Object.entries(b).filter(([, v]) => v !== null)));
+    markBlocks(kind, fields, plates, ref);
   }
   if (!fields.money.length) delete fields.money;
   if (!fields.notes.length) delete fields.notes;
@@ -460,6 +470,48 @@ export function parseMessage(text, ref = new Date()) {
   const changeOk = kind !== 'changed' && kind !== 'change_task' || plates.some((p) => p.role === 'to');
   const status = (needsPlate && !plates.length) || !changeOk ? 'review' : 'ok';
   return { kind, status, plates, fields };
+}
+
+const nextDay = (iso, n = 1) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+
+/** Строка i под чертой — новая машина, а ниже (до следующей черты) её даты или деньги */
+function orderBelow(lines, i, plates) {
+  const plate = plateOf(lines[i]);
+  if (!plate || labelOf(lines[i]) || !plates.length || plates.some((p) => p.plate === plate)) return false;
+  for (const line of lines.slice(i + 1)) {
+    if (/^[-_×xXхХ*=]{3,}$/.test(line)) return false;
+    if (/^(from|to|rent|price|total|extension)\s*[:;]/i.test(line) && (parseDate(line) || amountsIn(line).length)) return true;
+  }
+  return false;
+}
+
+/**
+ * Что значит второй блок отчёта:
+ *   same — та же аренда, клиент пересядет на эту машину (дни подряд, оплата одна на все машины);
+ *   роль машины 'later' — в отчёте о выдаче её ещё не выдали: дни начинаются позже (бронь, а не аренда).
+ */
+function markBlocks(kind, fields, plates, ref) {
+  if (['booking', 'issue'].includes(kind) && !fields.money.some((m) => !m.plate)) {
+    let end = fields.to || null;
+    for (const b of fields.blocks) {
+      if (!end || !b.from || !b.to || b.from < end || b.from > nextDay(end)) break;
+      b.same = true;
+      end = b.to;
+    }
+  }
+  if (!['issue', 'extension', 'payment'].includes(kind)) return;
+  const today = new Date(ref.getTime() + 7 * 3600000).toISOString().slice(0, 10);
+  for (const b of fields.blocks) {
+    if (!b.from || b.from <= nextDay(today)) continue;
+    for (const p of plates) if (p.plate === b.plate && p.role === 'main') p.role = 'later';
+  }
+}
+
+/** Деньги первого заказа отчёта (у второго — своя машина в money[].plate). Оплата одна на всех — все строки */
+export function mainMoney(fields) {
+  const all = fields?.money || [];
+  const own = all.filter((m) => !m.plate);
+  return own.length ? own : all;
 }
 
 function pushPercent(fields, text) {

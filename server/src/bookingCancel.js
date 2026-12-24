@@ -152,6 +152,8 @@ function refsOfBooking(c) {
     out.push(src === 'portal' ? `portal:${ref}` : `group:${ref}:${key}`);
   };
   for (const p of c.parts) {
+    // Бронь на две машины подряд, первую уже выдали — отменяем только ту, что ещё не выдана
+    if (p.issued) continue;
     add(p.src, p.ref, p.key);
     for (const d of p.dups || []) add(d.src, d.ref, p.key);
   }
@@ -181,7 +183,7 @@ export async function cancelBooking(id, code, comment, staff, now = Date.now(), 
   const vehicle = getVehicle(last.v.id);
   const model = vehicle ? (vehicle.clientModel || `${vehicle.brand || ''} ${vehicle.model || ''}`.trim()) : '';
   const no = noOf(c);
-  const cancelId = recordCancel({ refKey, refs, plateKey: last.key, plate: last.v.plate, cardNo: no, from: c.from, to: c.to,
+  const cancelId = recordCancel({ refKey, refs, plateKey: last.key, plate: last.v.plate, cardNo: no, from: c.parts.some((p) => p.issued) ? c.due : c.from, to: c.to,
     code: why.code, comment: why.comment, client: c.client }, staff, now);
   let gone = null;
   if (why.code === 'gone') {

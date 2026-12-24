@@ -10,12 +10,12 @@
  */
 import * as db from './db.js';
 import { activeMoves } from './cashMoves.js';
-import { moneyOf, currentRates } from './finance.js';
+import { moneyOf, currentRates, shareOf } from './finance.js';
 import { plateKey } from './fleet.js';
 import { twinMap } from './moneyTwins.js';
 
 let groupRows = null;
-const groupStmt = () => groupRows || (groupRows = db.raw.prepare(`SELECT m.id, m.ts, m.kind, m.author, m.author_name, m.text, m.data, p.plate FROM wa_message_plates p JOIN wa_messages m ON m.id = p.message_id
+const groupStmt = () => groupRows || (groupRows = db.raw.prepare(`SELECT m.id, m.ts, m.kind, m.author, m.author_name, m.text, m.data, p.plate, p.role FROM wa_message_plates p JOIN wa_messages m ON m.id = p.message_id
     WHERE m.kind IN ('booking', 'issue', 'extension', 'payment', 'return', 'changed') AND m.status != 'ignored' AND instr(COALESCE(m.text, ''), '[portal ') = 0
     ORDER BY m.ts DESC LIMIT 3000`));
 let expenseRows = null;
@@ -47,10 +47,17 @@ export function vehiclePayments(v) {
     let m = null;
     try { m = moneyOf({ ...r, at: Date.parse(r.ts) }, rates); } catch { m = null; }
     if (!m) continue;
+    // Два заказа в отчёте или пересадка в той же аренде: у машины — только её часть денег
+    if (m.shares) {
+      const x = shareOf(m, r.plate);
+      m = { ...m, revenue: x.revenue, deposit: x.deposit, moneyIn: x.moneyIn, debt: x.debt, prepaid: x.moneyIn ? Math.min(m.prepaid, x.moneyIn) : 0 };
+    }
     const thb = (m.moneyIn || 0) - (m.moneyOut || 0);
     if (!thb && !m.deposit && !m.prepaid) continue;
     items.push({ at: r.ts, src: 'group', kind: r.kind, category: m.deposit && !m.revenue ? 'deposit' : 'rent', thb: thb || m.prepaid || 0, method: m.cashLike ? 'cash' : m.transferLike ? 'transfer' : null,
       who: r.author_name || r.author, note: [m.revenue ? `выручка ${Math.round(m.revenue)}` : '', m.deposit ? `залог ${Math.round(m.deposit)}` : '', m.moneyOut ? `выдано ${Math.round(m.moneyOut)}` : ''].filter(Boolean).join(' · '), messageId: r.id,
+      // Отчёт о выдаче другой машины этой же аренды (на эту клиент пересел позже): карточку ищем по нему (deals.js)
+      ...(r.role === 'later' ? { later: true } : {}),
       // Оплачено за аренду по отчёту: выручка без долга клиента (залог сюда не входит)
       rentPaid: Math.max(0, Math.round((m.revenue || 0) - (m.debt || 0))) });
   }

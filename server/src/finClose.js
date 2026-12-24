@@ -28,7 +28,7 @@
  */
 
 import * as db from './db.js';
-import { currentRates, moneyOf, moneyRowsBetween, cashNotesAt, isOwnerName } from './finance.js';
+import { currentRates, moneyOf, moneyPlates, shareOf, moneyRowsBetween, cashNotesAt, isOwnerName } from './finance.js';
 import { reportOfDay, reportsBetween } from './finbot.js';
 import { portalExpensesBetween } from './operations.js';
 import { opsBetween } from './opsRegistry.js';
@@ -262,7 +262,7 @@ function depositState(rows, day, rates) {
       }
       for (const p of plates) last.delete(p);
     }
-    if (m.deposit && plates.length) for (const p of plates) last.set(p, { thb: m.deposit / plates.length, at: row.at });
+    if (m.deposit && plates.length) for (const x of moneyPlates(m)) { const thb = shareOf(m, x).deposit; if (thb) last.set(digits(x), { thb, at: row.at }); }
   }
   const held = [...last.entries()].filter(([, x]) => x.at >= end - HELD_DAYS * DAY_MS);
   return { withheld: round(withheld), withheldList, held: round(held.reduce((s, [, x]) => s + x.thb, 0)), heldCars: held.length,

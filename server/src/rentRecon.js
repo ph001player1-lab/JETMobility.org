@@ -45,7 +45,7 @@ import { RENT_CATEGORIES } from './payCategories.js';
 import { getWsSnapshot, wsCompareOn } from './ws/sync.js';
 import { historyRentsBetween, rentHistoryState } from './ws/rentHistory.js';
 import { listVehicles } from './fleetStore.js';
-import { bangkokDay as dayOf } from './util.js';
+import { bangkokDay as dayOf, digits } from './util.js';
 
 const DAY_MS = 86400000;
 const CACHE_MS = 60 * 1000;
@@ -82,12 +82,21 @@ export const isMonth = (s) => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(s || ''));
 
 /* ------------------------------------------------------------ Деньги */
 
-/** Деньги одного отчёта группы: сколько начислено (аренда, услуги) и сколько записано полученным (без залога) */
-function groupMoney(row, rates) {
+/**
+ * Деньги одного отчёта группы: сколько начислено (аренда, услуги) и сколько записано полученным (без залога).
+ * plates — машины этой аренды: в отчёте с двумя заказами берём деньги только её машин
+ */
+function groupMoney(row, rates, plates = null) {
   if (!row) return null;
   let m = null;
   try { m = moneyOf({ ...row, at: Date.parse(row.ts) }, rates); } catch { m = null; }
   if (!m) return null;
+  if (plates && m.shares && !m.sameRent) {
+    const own = m.shares.filter((x) => plates.has(x.plate));
+    const sum = (k) => own.reduce((s, x) => s + x[k], 0);
+    const charged = round(sum('revenue'));
+    return { charged, received: Math.max(0, charged > 0 ? charged - round(sum('debt')) : round(sum('moneyIn')) - round(sum('deposit'))) };
+  }
   const deposit = Math.max(m.deposit || 0, m.keys?.deposit_received || 0);
   const charged = round(m.revenue);
   // Начислено — минус «осталось заплатить»; без начисления — полученное минус залог
@@ -168,7 +177,8 @@ function tariffOf(pricing, plate, fromDay, toDay) {
 /** Строка сверки по карточке аренды */
 function rowOfCard(c, ctx) {
   const f = rentFacts(c, ctx.now, ctx.moneyCache);
-  const g = f.groupRefs.map((id) => groupMoney(q().msg.get(id), ctx.rates)).filter(Boolean);
+  const plates = new Set(c.parts.map((p) => digits(p.v.plate)));
+  const g = f.groupRefs.map((id) => groupMoney(q().msg.get(id), ctx.rates, plates)).filter(Boolean);
   const charged = g.reduce((s, x) => s + x.charged, 0);
   const fromDay = dayOf(c.start);
   const toDay = c.end != null ? dayOf(c.end) : (c.until && c.until >= fromDay ? c.until : dayOf(ctx.now));
@@ -188,6 +198,8 @@ function rowOfCard(c, ctx) {
     key, id: c.id, num: c.num, wsOnly: false, vehicleId: f.row.vehicleId, plate: f.row.plate, model: f.row.model,
     client: f.row.client?.name || '', from: f.row.start, to: f.row.end, until: c.until || null, fromDay, toDay,
     open: Boolean(c.open), state: c.state, contract: f.contract ? { id: f.contract.id, number: f.contract.number } : null,
+    // Замена в той же аренде: какая машина в какие дни (сверка со строками бухгалтера)
+    cars: c.parts.map((p) => ({ plate: p.v.plate, fromDay: dayOf(p.start), toDay: p.end != null ? dayOf(p.end) : toDay })),
     expected, received, charged, links: linked.map((p) => p.key), free: freeView(ctx.frees.get(key))
   };
   r.diff = expected.thb == null ? null : received - expected.thb;

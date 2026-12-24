@@ -36,7 +36,7 @@ import { config } from './config.js';
 import * as db from './db.js';
 import { nowIso, workingMinutes, offHoursSince } from './util.js';
 import { HttpError, sendJson, readJson } from './http.js';
-import { can, roleOf } from './roles.js';
+import { can, roleOf, isGuest } from './roles.js';
 import { findStaff } from './staffUsers.js';
 import { heldBy, needsReply, markNoReply, leaderOf } from './botChats.js';
 import { noReplyNeeded } from './thanksText.js';
@@ -249,6 +249,8 @@ async function sendOne(sub, data) {
 
 /** Всем устройствам сотрудника; make(lang) — текст на языке устройства */
 async function sendTo(email, make) {
+  // Сотрудника сделали гостем, а телефон остался подписан: гостю уведомления не приходят
+  if (isGuest(await staffOf(email))) return 0;
   const subs = q.subsOf.all(email);
   await Promise.all(subs.map((s) => sendOne(s, make(s.lang || 'ru'))));
   return subs.length;

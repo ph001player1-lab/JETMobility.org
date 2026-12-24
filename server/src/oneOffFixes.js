@@ -21,11 +21,13 @@ import { activeStaff, setStaffAvatar, ADMIN_ROLE } from './access.js';
 import { gameRole } from './game.js';
 import { cleanAvatar } from './avatars.js';
 import { setRequestSender } from './staffSender.js';
-import { glueOldRepeats, reparseBlocks, restoreContacts, setContactData } from './journal/journal.js';
+import { glueOldRepeats, reparseBlocks, restoreContacts, setContactData, setRecord } from './journal/journal.js';
+import { parseMessage } from './journal/parse.js';
+import { digits } from './util.js';
 import fs from 'node:fs';
 import { invalidateStatuses, statusHistories, closeHiddenRent } from './vehicleStatus.js';
 import { checkoutTime } from './rentRules.js';
-import { getVehicle } from './fleetStore.js';
+import { getVehicle, listVehicles } from './fleetStore.js';
 import { changePlate } from './plateAlias.js';
 import { archivePhotos } from './vehicleMedia.js';
 
@@ -820,9 +822,83 @@ export async function restoreContacts475() {
   console.log(`One-off: client contacts in old reports — ${text}`);
 }
 
+/**
+ * Разово (решение владельца 24.12, #479): две машины в одном отчёте, вторая — под чертой, портал её не прочитал.
+ *  • аренда № 177 (3114, с 02.12 на 2474): оплата 10 400 + 500 ฿ и залог 200 $ стояли под чертой — перечитать бронь
+ *    и выдачу 26.11; в отчёте о замене дата «02.11» — опечатка, это 02.12;
+ *  • 5813 (26.11): под чертой — будущая бронь 3652 за 12 000 ฿ «not received yet», её сумму портал взял вместо 9 000 ฿,
+ *    а 3652 посчитал выданной. Бронь 3652 клиент отменил (отчёт о возврате 5813 от 15.12) — закрыть, в группу не писать;
+ *  • вопросы бухгалтеру о деньгах этих аренд, ещё не заданные, — снять.
+ * Остальные старые отчёты не перечитываем. Исправленное человеком не трогаем. Денег в кассу портал не добавляет
+ */
+const TWO_ORDERS = [
+  { id: 'AC0EBC254EEE489F1D11B601DDC195BC', plates: ['3114', '2474'] },
+  { id: 'AC7AF0AEAB36E6097193386A28CE952F', plates: ['3114', '2474'] },
+  { id: 'AC6D101B098C34FE11FC5B5B07A0DCBE', plates: ['5813', '3652'] },
+  { id: 'AC23B0FEA3A6A389B036350E5DEC8055', plates: ['5813', '3652'] }
+];
+const SWAP_3114 = 'AC492A50054D2A1310662A853E6A5E6F';
+const RETURN_5813 = 'AC64B3C97D060E2AF5EF7DBF585A03E1';
+export async function fixTwoOrders479() {
+  const FLAG = 'fix:two-orders-479';
+  if (db.getSetting(FLAG)) return;
+  const done = [];
+  const { dealsOfVehicle, dealById, invalidateDeals } = await import('./deals.js');
+  const get = db.raw.prepare('SELECT * FROM wa_messages WHERE id = ?');
+  const cardsOf = (plate) => { const v = listVehicles().find((x) => digits(x.plate) === plate); return (v ? dealsOfVehicle(v.id)?.cards || [] : []).map((c) => dealById(c.id)).filter(Boolean); };
+  const issues = TWO_ORDERS.filter((x) => get.get(x.id)?.kind === 'issue').map((x) => x.id);
+  // Аренды этих отчётов — до правки: у 3652 ошибочная аренда исчезнет
+  const rentals = new Set(['3114', '3652'].flatMap(cardsOf).filter((c) => c.kind === 'rent' && c.parts.some((p) => p.src === 'group' && issues.includes(String(p.ref)))).map((c) => c.id));
+
+  for (const x of TWO_ORDERS) {
+    const row = get.get(x.id);
+    const parsed = row && !row.edited_by && row.status !== 'ignored' ? parseMessage(row.text, new Date(row.ts)) : null;
+    const same = parsed && parsed.kind === row.kind && parsed.fields.blocks?.length === 1
+      && x.plates.every((p, i) => parsed.plates[i]?.plate === p) && parsed.fields.blocks[0].plate === x.plates[1];
+    if (!same) { done.push(`${x.id.slice(0, 8)} left`); continue; }
+    const data = JSON.parse(row.data || '{}');
+    // Дописанное раньше (контакт, пробег с фото) остаётся; заметки и «кому поручено» — по новому разбору
+    const { notes, assignees, months, ...kept } = data.fields || {};
+    setRecord(row.id, { kind: parsed.kind, status: parsed.status, data: { ...data, plates: parsed.plates, fields: { ...kept, ...parsed.fields } } });
+    done.push(`${x.id.slice(0, 8)} re-read`);
+  }
+  const swap = get.get(SWAP_3114);
+  const sd = swap ? JSON.parse(swap.data || '{}') : null;
+  if (sd?.fields?.from === '2026-11-02' && sd.fields.to === '2026-12-11') {
+    setRecord(swap.id, { kind: swap.kind, status: swap.status, data: { ...sd, fields: { ...sd.fields, from: '2026-12-02' } }, editedBy: FIXER.name, editedAt: new Date().toISOString() });
+    done.push('swap date 02.11 → 02.12');
+  } else done.push('swap date left');
+  invalidateStatuses();
+  invalidateDeals();
+
+  const book = cardsOf('3652').find((c) => c.kind === 'booking' && c.from === '2026-12-15' && c.to === '2027-01-14' && c.parts.every((p) => p.src === 'group'));
+  const refused = /cancell?ed the booking/i.test(get.get(RETURN_5813)?.text || '');
+  if (book && refused && ['planned', 'waiting', 'missed'].includes(book.state)) {
+    const { cancelBooking } = await import('./bookingCancel.js');
+    const r = await cancelBooking(book.id, 'refused', 'Клиент отменил — отчёт о возврате 5813 от 15.12', FIXER, Date.now(), { quiet: true });
+    done.push(`booking of 3652 closed (#${r.cancelId})`);
+  } else done.push(`booking of 3652 left (${book ? book.state : 'not found'})`);
+
+  const at = new Date().toISOString();
+  for (const id of rentals) {
+    for (const h of db.raw.prepare("SELECT id FROM analyst_hypotheses WHERE rule = 'money_check' AND state = 'open' AND target = ?").all(`rent:d${id}`)) {
+      db.raw.prepare("UPDATE analyst_hypotheses SET state = 'gone', decided_at = ? WHERE id = ?").run(at, h.id);
+      // Уже заданный вопрос не трогаем: на него могут ответить
+      const n = db.raw.prepare("UPDATE analyst_questions SET state = 'gone' WHERE deal = ? AND state = 'queued'").run(`hyp:${h.id}`).changes;
+      done.push(`money question of rental ${id} dropped (${n})`);
+    }
+  }
+  (await import('./fleet.js')).invalidateFleet();
+  (await import('./rentRecon.js')).invalidateRentRecon();
+  (await import('./finance.js')).resetPrepayRepeats();
+  (await import('./dashboard.js')).resetProblemsCache();
+  db.setSetting(FLAG, `done ${at}: ${done.join(', ')}`);
+  console.log(`One-off: two orders in one report — ${done.join(', ')}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

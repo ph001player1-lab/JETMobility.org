@@ -366,12 +366,25 @@ function expenseDecision(e, cands, key) {
 
 /* ------------------------------------------------------------ 3. Аренда закончилась: деньги сходятся? */
 
+/** Строки бухгалтера по аренде; с заменой — по каждой машине за её дни (с дня замены: до него на ней был другой клиент) */
+function accOfRental(acc, r) {
+  const cars = r.cars?.length ? r.cars : [{ plate: r.plate, fromDay: r.fromDay, toDay: r.toDay }];
+  // Продление — та же машина: дни не считаем дважды
+  const days = new Map();
+  cars.forEach((c, i) => {
+    if (!days.has(c.plate)) days.set(c.plate, new Set());
+    for (const d of daysAround(c.fromDay, i ? 0 : 1, dayDiff(c.toDay, c.fromDay) + 1)) days.get(c.plate).add(d);
+  });
+  return [...days].map(([plate, list]) => accOfPlate(acc, plate, [...list].sort()))
+    .reduce((s, x) => ({ revenue: s.revenue + x.revenue, prepaid: s.prepaid + x.prepaid, lines: [...s.lines, ...x.lines], days: [...s.days, ...x.days] }));
+}
+
 /** Цифры аренды из всех источников и что не сходится; null — всё сходится или сверять не с чем */
 function moneyCheckOf(r, acc) {
   const contract = r.expected?.src === 'contract' ? round(r.expected.thb) : null;
   const group = r.charged > 0 ? round(r.charged) : null;
   const received = round(r.received);
-  const a = accOfPlate(acc, r.plate, daysAround(r.fromDay, 1, dayDiff(r.toDay, r.fromDay) + 1));
+  const a = accOfRental(acc, r);
   const accSum = a.days.length ? round(a.revenue + a.prepaid) : null;
   const diffs = [];
   if (contract != null && group != null && !near(contract, group, 100)) diffs.push('contract_group');

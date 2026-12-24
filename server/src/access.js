@@ -77,6 +77,15 @@ const preset = (overview, fleet, calendar, requests, journal, clients, timesheet
 const AGENT_ROLE = ['agent', 'Агент', { ...preset(N, N, V, N, N, N, N, N, N, N, N, N, N, N, N, V), op_booking: E, agent_mode: 'on' }];
 // Инвестор: только свой кабинет (машины, загрузка, доход, доля) и свои тикеты
 const INVESTOR_ROLE = ['investor', 'Инвестор', preset(N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, V)];
+/**
+ * 👀 Гость (решение владельца 23.12): человек со стороны, только посмотреть — Игра, Парк, Календарь и цены,
+ * без денег, клиентов и ремонтов. Права роли заперты: в «Доступах» их не поменять, раздел с правом менять ей
+ * не дать. Что именно открыто на сервере — guestView.js (GUEST_ROUTES). Гость — не сотрудник: в списках
+ * сотрудников (activeStaff, allStaff) его нет.
+ */
+export const GUEST_ROLE = 'guest';
+const GUEST_NAME = 'Гость';
+const guestPerms = () => ({ ...Object.fromEntries(SECTION_IDS.map((id) => [id, N])), fleet: V, calendar: V, price: V });
 const DEFAULT_ROLES = [
   // CRM по умолчанию — только у владельца (и админа); остальным админ открывает сам
   // Прайс меняют только владелец и админ, менеджеры смотрят (называть цены клиентам)
@@ -87,7 +96,8 @@ const DEFAULT_ROLES = [
   ['service', 'Работник сервиса', preset(N, V, V, N, V, N, N, N, N, N, N, N)],
   ['courier', 'Курьер', preset(N, V, V, N, V, V, N, N, N, N, N, N)],
   AGENT_ROLE,
-  INVESTOR_ROLE
+  INVESTOR_ROLE,
+  [GUEST_ROLE, GUEST_NAME, guestPerms()]
 ];
 /** Роли нет (не выбрана или удалена): прав нет никаких — роль «Просмотр» убрана по решению владельца */
 export const DEFAULT_ROLE = 'none';
@@ -162,6 +172,12 @@ if (db.getSetting('access_price_section') !== '1') {
 if (db.getSetting('access_investor_role') !== '1') {
   if (!q.role.get(INVESTOR_ROLE[0])) q.addRole.run(INVESTOR_ROLE[0], INVESTOR_ROLE[1], JSON.stringify(INVESTOR_ROLE[2]), 51, now(), now());
   db.setSetting('access_investor_role', '1');
+}
+
+// Роль «Гость» появилась позже — добавляем один раз
+if (db.getSetting('access_guest_role') !== '1') {
+  if (!q.role.get(GUEST_ROLE)) q.addRole.run(GUEST_ROLE, GUEST_NAME, JSON.stringify(guestPerms()), 52, now(), now());
+  db.setSetting('access_guest_role', '1');
 }
 
 // Правка парка в портале появилась позже: один раз открываем её владельцу
@@ -511,7 +527,10 @@ function cleanPerms(input) {
   return perms;
 }
 
-const parseRole = (row) => row && { id: row.id, name: row.name, perms: cleanPerms(JSON.parse(row.perms || '{}')) };
+// У «Гостя» права всегда одни и те же, что бы ни лежало в базе
+const parseRole = (row) => row && (row.id === GUEST_ROLE
+  ? { id: row.id, name: row.name, perms: guestPerms(), fixed: true }
+  : { id: row.id, name: row.name, perms: cleanPerms(JSON.parse(row.perms || '{}')) });
 
 export const getRole = (id) => (isAiRole(id) ? null : parseRole(q.role.get(String(id || ''))));
 
@@ -538,6 +557,9 @@ export function adminPermissions() {
 }
 
 /* ----------------------------------------------------------- Сотрудники */
+
+// Гость — не сотрудник: в списки сотрудников он не попадает
+const notGuest = (row) => row.role_id !== GUEST_ROLE;
 
 const digitsOnly = (value) => String(value || '').replace(/\D/g, '');
 
@@ -578,10 +600,10 @@ export const staffById = (id) => { const r = q.staffById.get(Number(id) || 0); r
 export const investors = () => q.staff.all().filter((r) => r.active && r.investor_percent !== null && r.investor_percent !== undefined).map(publicStaff);
 
 /** Кабинеты источника: активные агенты, привязанные к нему (для уведомлений) */
-export const agentsOfSource = (sourceId) => q.bySource.all(Number(sourceId) || 0).map(publicStaff);
+export const agentsOfSource = (sourceId) => q.bySource.all(Number(sourceId) || 0).filter(notGuest).map(publicStaff);
 
 /** Ставки в час для зарплаты по табелю: [{ name, whatsapp, rate }] */
-export const staffRates = () => q.staff.all().filter((r) => r.active && r.rate > 0)
+export const staffRates = () => q.staff.all().filter((r) => r.active && notGuest(r) && r.rate > 0)
   .map((r) => ({ name: r.name, whatsapp: r.whatsapp || '', rate: r.rate }));
 
 /** Почты сотрудников с ролью roleId (и уволенных — их записи в портале остаются), в нижнем регистре */
@@ -614,7 +636,7 @@ export function staffByEmail(email) {
 // Роль из таблицы при переезде: код, русское название или прежнее Editor
 const ROLE_ALIASES = {
   editor: 'manager', admin: 'admin', 'админ': 'admin', 'инвестор': 'investor', 'менеджер': 'manager', 'владелец': 'owner', 'агент': 'agent', 'партнёр': 'agent', 'партнер': 'agent', 'финансист': 'finance', 'курьер': 'courier',
-  'сервис': 'service', 'работник сервиса': 'service'
+  'сервис': 'service', 'работник сервиса': 'service', 'гость': 'guest'
 };
 
 function roleFromText(value) {
@@ -624,8 +646,8 @@ function roleFromText(value) {
   return q.roles.all().find((r) => !isAiRole(r.id) && r.name.toLowerCase() === text)?.id || null;
 }
 
-/** Все сотрудники из базы, и выключенные тоже (вкладка «Персонал») */
-export const allStaff = () => q.staff.all().map(publicStaff);
+/** Все сотрудники из базы, и выключенные тоже (вкладка «Персонал»); гостей нет */
+export const allStaff = () => q.staff.all().filter(notGuest).map(publicStaff);
 
 /**
  * «Персонал»: статус сотрудника — 'active' (работает, входит в портал), 'paused' (приостановлен)
@@ -646,8 +668,10 @@ export function setStaffWorkStatus(id, status, by, { selfEmail = '' } = {}) {
   return publicStaff(q.staffById.get(row.id));
 }
 
-/** Все активные сотрудники из базы (для имён в журнале по номеру WhatsApp) */
-export const activeStaff = () => q.staff.all().filter((r) => r.active).map(publicStaff);
+/** Все активные сотрудники из базы (для имён в журнале по номеру WhatsApp); гостей нет */
+export const activeStaff = () => q.staff.all().filter((r) => r.active && notGuest(r)).map(publicStaff);
+/** Все, кому открыт вход, — и гости тоже («смотреть как» у разработчика) */
+export const activePeople = () => q.staff.all().filter((r) => r.active).map(publicStaff);
 
 /**
  * Один раз при переезде: сотрудники из таблицы (кроме админов) — в базу.
@@ -731,6 +755,8 @@ export function saveRole(input, by) {
   }
   const name = String(input.name || '').trim().slice(0, 40);
   if (!name) throw new AccessError('name_required');
+  // «Гость»: только посмотреть — права роли не меняются никем
+  if (input.id === GUEST_ROLE) throw new AccessError('role_fixed');
   const perms = cleanPerms(input.perms);
   if (input.id) {
     const old = getRole(input.id);
@@ -749,7 +775,7 @@ export function saveRole(input, by) {
 }
 
 export function deleteRole(id, by) {
-  if (isAiRole(id)) throw new AccessError('role_fixed');
+  if (isAiRole(id) || id === GUEST_ROLE) throw new AccessError('role_fixed');
   const role = getRole(id);
   if (!role) throw new AccessError('unknown_role');
   if (q.roleUse.get(role.id).n) throw new AccessError('role_in_use');

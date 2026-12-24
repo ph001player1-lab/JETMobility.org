@@ -236,12 +236,11 @@ export function prepayRepeatPairs(now = Date.now()) {
 }
 export const resetPrepayRepeats = () => { prepayCache = { at: 0, map: new Map(), stamp: -1 }; };
 
-/** Деньги одного сообщения: по каждой статье — наибольшая сумма (итог), в батах */
-export function moneyOf(row, rates) {
-  const data = JSON.parse(row.data || '{}');
-  const fields = data.fields || {};
+const spanDays = (from, to) => (from && to && to >= from ? Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS) + 1 : 0);
+
+/** Строки денег одного заказа отчёта: по каждой статье — наибольшая сумма (итог), в батах; долг — что осталось заплатить */
+function orderMoney(items, rates) {
   const byKey = {};
-  const items = (fields.money || []).map((item, idx) => ({ ...item, idx, value: valueOf(item.text || '', rates) }));
   // Итог только в чужой валюте, а в строках есть баты — баты из отчёта
   for (const item of items) {
     if (!['total', 'booking_received', 'received'].includes(item.key)) continue;
@@ -264,31 +263,115 @@ export function moneyOf(row, rates) {
   const sum = (keys) => keys.reduce((s, k) => s + (byKey[k]?.thb || 0), 0);
   // Статьи как в кассе: «Оплата за аренду» (аренда, продление) и «доп. услуги»
   // (доставка, шлемы, детское кресло, бокс, топливо, переработка). «Rent + delivery» — в аренду.
-  let rent = 0;
-  let extras = 0;
-  if (REVENUE_KINDS.has(row.kind)) {
-    rent = Math.max(byKey.rent?.thb || 0, byKey.rent_delivery?.thb || 0) + (byKey.extension?.thb || 0);
-    extras = sum(['delivery', 'pickup_fee', 'helmet_fee', 'box', 'child_seat', 'overtime', 'fuel_fee'].filter((k) => !(k === 'delivery' && byKey.rent_delivery)));
-  }
-  const revenue = rent + extras;
+  const rent = Math.max(byKey.rent?.thb || 0, byKey.rent_delivery?.thb || 0) + (byKey.extension?.thb || 0);
+  const extras = sum(['delivery', 'pickup_fee', 'helmet_fee', 'box', 'child_seat', 'overtime', 'fuel_fee'].filter((k) => !(k === 'delivery' && byKey.rent_delivery)));
   // Получено: «received / booking received / extra»; если их нет — «Total: … (received …)»
-  let moneyIn = sum(IN_KEYS);
   let inItems = IN_KEYS.map((k) => byKey[k]).filter(Boolean);
-  if (!moneyIn && byKey.total && /received|cash|transfer|paid/i.test(byKey.total.text)) {
-    moneyIn = byKey.total.thb;
-    inItems = [byKey.total];
+  if (!sum(IN_KEYS) && byKey.total && /received|cash|transfer|paid/i.test(byKey.total.text)) inItems = [byKey.total];
+  return { byKey, debtBase, debt, rent, extras, inItems };
+}
+
+/**
+ * Заказы отчёта: обычно один. Вторая машина под чертой со своими деньгами (money[].plate, parse.js) — отдельный
+ * заказ; если у первой машины денег нет, оплата одна на всех — заказ один
+ */
+function ordersOf(fields, items) {
+  const map = new Map();
+  for (const item of items) {
+    const key = item.plate || '';
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(item);
   }
-  if (['issue', 'booking', 'changed', 'extension', 'payment'].includes(row.kind) && byKey.deposit_received) {
-    moneyIn += byKey.deposit_received.thb;
-    inItems.push(byKey.deposit_received);
+  if (map.size < 2 || !map.has('')) return [{ plate: null, items }];
+  return [...map].map(([plate, list]) => ({ plate: plate || null, items: list, block: (fields.blocks || []).find((b) => b.plate === plate) || null }));
+}
+
+/**
+ * Доли машин в деньгах отчёта: [{ plate, revenue, deposit, moneyIn, debt }] или null — поровну, как раньше.
+ *   — два заказа: деньги каждого — его машине (машины первого заказа — поровну);
+ *   — та же аренда с пересадкой (block.same): аренда — по дням, доставка и допы — первой машине,
+ *     залог — последней (с ней его и вернут).
+ */
+function sharesOf(orders, fields, plates) {
+  const same = (fields.blocks || []).filter((b) => b.same);
+  if (orders.length === 1 && same.length && plates[0]) {
+    const o = orders[0];
+    const list = [{ plate: plates[0].plate, days: Number(fields.days) || spanDays(fields.from, fields.to) },
+      ...same.map((b) => ({ plate: b.plate, days: Number(b.days) || spanDays(b.from, b.to) }))];
+    const days = list.reduce((s, x) => s + x.days, 0);
+    if (!days || list.some((x) => !x.days)) return null;
+    const revenue = o.revenue;
+    // Залог в валюте по курсу чуть больше записанного в батах — всё сверх аренды и допов считаем залогом
+    const depIn = o.deposit ? Math.max(0, o.moneyIn - revenue + o.debt) : 0;
+    let left = o.rent;
+    return list.map((x, i) => {
+      const last = i === list.length - 1;
+      const rent = last ? left : round((o.rent * x.days) / days);
+      left -= rent;
+      const rev = rent + (i ? 0 : o.extras);
+      const part = revenue > 0 ? rev / revenue : i ? 0 : 1;
+      return { plate: x.plate, revenue: rev, deposit: last ? o.deposit : 0, moneyIn: (o.moneyIn - depIn) * part + (last ? depIn : 0), debt: o.debt * part };
+    });
   }
-  const plates = (data.plates || []).filter((p) => p.role !== 'mention' && p.role !== 'from').map((p) => ({ plate: p.plate, model: p.model }));
+  if (orders.length < 2) return null;
+  const own = new Set(orders.map((o) => o.plate).filter(Boolean));
+  const firsts = plates.filter((p) => !own.has(p.plate));
+  return orders.flatMap((o) => {
+    const list = o.plate ? [{ plate: o.plate }] : firsts;
+    return list.map((p) => ({ plate: p.plate, revenue: o.revenue / list.length, deposit: o.deposit / list.length, moneyIn: o.moneyIn / list.length, debt: o.debt / list.length }));
+  });
+}
+
+/** Доля машины в деньгах отчёта: выручка, залог, пришло, долг. Без разбивки в отчёте — поровну между машинами */
+export function shareOf(m, plate) {
+  const none = { plate, revenue: 0, deposit: 0, moneyIn: 0, debt: 0 };
+  if (m.shares) return m.shares.find((x) => x.plate === plate) || none;
+  const n = Math.max(1, m.plates.length);
+  return { plate, revenue: m.revenue / n, deposit: m.deposit / n, moneyIn: m.moneyIn / n, debt: m.debt / n };
+}
+/** Машины, которым идут деньги отчёта (с той, на которую клиент пересядет позже) */
+export const moneyPlates = (m) => (m.shares ? m.shares.map((x) => x.plate) : m.plates.map((p) => p.plate));
+
+/** Деньги одного сообщения: по каждой статье — наибольшая сумма (итог), в батах; второй заказ под чертой — отдельно */
+export function moneyOf(row, rates) {
+  const data = JSON.parse(row.data || '{}');
+  const fields = data.fields || {};
+  const items = (fields.money || []).map((item, idx) => ({ ...item, idx, value: valueOf(item.text || '', rates) }));
+  const plates = (data.plates || []).filter((p) => p.role !== 'mention' && p.role !== 'from' && p.role !== 'later').map((p) => {
+    // У второй машины отчёта свои дни (для загрузки парка)
+    const own = (fields.blocks || []).find((b) => b.plate === p.plate && b.from && b.to);
+    return { plate: p.plate, model: p.model, ...(own ? { from: own.from, to: own.to } : {}) };
+  });
+  const hasRevenue = REVENUE_KINDS.has(row.kind);
+  const tomorrow = row.ts || row.at ? bangkokIso((row.ts ? Date.parse(row.ts) : row.at) + DAY_MS) : null;
+  const orders = ordersOf(fields, items).map((o) => {
+    const x = { ...o, ...orderMoney(o.items, rates) };
+    x.moneyIn = x.inItems.reduce((s, i) => s + i.thb, 0);
+    if (['issue', 'booking', 'changed', 'extension', 'payment'].includes(row.kind) && x.byKey.deposit_received) {
+      x.moneyIn += x.byKey.deposit_received.thb;
+      x.inItems.push(x.byKey.deposit_received);
+    }
+    // Второй заказ начнётся позже и ещё не оплачен («Booking … Rent: 12,000 thb (not received yet)») — это бронь:
+    // ни выручки, ни залога, ни долга, пока машину не выдали
+    const charge = x.rent + x.extras;
+    const booked = Boolean(o.plate && o.block?.from && tomorrow && o.block.from > tomorrow && x.moneyIn < charge * 0.95);
+    if (!hasRevenue || booked) { x.rent = 0; x.extras = 0; }
+    if (booked) x.debt = 0;
+    x.revenue = x.rent + x.extras;
+    x.deposit = (row.kind === 'issue' || row.kind === 'changed') && !booked ? x.byKey.deposit?.thb || 0 : 0;
+    return x;
+  });
+  const total = (f) => orders.reduce((s, o) => s + (f(o) || 0), 0);
+  const keySum = (k) => total((o) => o.byKey[k]?.thb);
+  let inItems = orders.flatMap((o) => o.inItems);
+  let moneyIn = total((o) => o.moneyIn);
   // Наличными: строки с пометкой «cash»; без пометок — весь приход, если в отчёте наличные и нет перевода
   const cashLike = inItems.some((i) => i.isCash) || /\bcash\b/i.test(row.text);
   const transferLike = inItems.some((i) => i.transfer) || /transfer|bank|wallet/i.test(row.text);
   let cashIn = inItems.filter((i) => i.isCash).reduce((s, i) => s + i.thb, 0);
   if (!cashIn && cashLike && !transferLike) cashIn = moneyIn;
-  const outItem = OUT_KEYS.map((k) => byKey[k]).filter(Boolean).sort((a, b) => b.thb - a.thb)[0];
+  const outItems = orders.map((o) => OUT_KEYS.map((k) => o.byKey[k]).filter(Boolean).sort((a, b) => b.thb - a.thb)[0]).filter(Boolean);
+  const outItem = outItems[0];
   // Повтор предоплаты на другой машине: те же деньги уже пришли с первым отчётом
   const repeatOf = row.kind === 'booking' && row.id ? prepayRepeatOf(row.id) : null;
   if (repeatOf) {
@@ -296,35 +379,39 @@ export function moneyOf(row, rates) {
     inItems = [];
     cashIn = 0;
   }
+  const debtNote = orders.map((o) => (o.debtBase ? /\(([^)]{3,80})\)/.exec(o.debtBase.text)?.[1]?.trim() : null)).find(Boolean) || null;
+  const shares = repeatOf ? null : sharesOf(orders, fields, plates);
   return {
     prepayRepeatOf: repeatOf || undefined,
-    revenue,
-    rent,
-    extras,
+    revenue: total((o) => o.revenue),
+    rent: total((o) => o.rent),
+    extras: total((o) => o.extras),
     moneyIn,
     inCash: inItems.flatMap((i) => i.cash),
     cashLike,
     transferLike,
     cashIn,
     // «Return deposit» и «Returned» часто про одну и ту же сумму — берём большую
-    moneyOut: row.kind === 'return' ? outItem?.thb || 0 : 0,
+    moneyOut: row.kind === 'return' ? outItems.reduce((s, i) => s + i.thb, 0) : 0,
     outCash: row.kind === 'return' && outItem ? outItem.isCash || (/\bcash\b/i.test(outItem.text) && !outItem.transfer) : false,
-    deposit: row.kind === 'issue' || row.kind === 'changed' ? byKey.deposit?.thb || 0 : 0,
+    deposit: total((o) => o.deposit),
     // Залог, названный в самом отчёте о возврате («Deposit: 650 usdt» / «Deposit received: …»)
-    returnDeposit: row.kind === 'return' ? byKey.deposit?.thb || byKey.deposit_received?.thb || 0 : 0,
-    left: byKey.left?.thb || 0,
-    debt,
+    returnDeposit: row.kind === 'return' ? total((o) => o.byKey.deposit?.thb || o.byKey.deposit_received?.thb) : 0,
+    left: keySum('left'),
+    debt: total((o) => o.debt),
     // «(will pay tomorrow)», «(at return)» — когда обещали доплатить
-    debtNote: debtBase ? /\(([^)]{3,80})\)/.exec(debtBase.text)?.[1]?.trim() || null : null,
-    toReceive: byKey.to_receive?.thb || 0,
-    toReturn: byKey.to_return?.thb || 0,
-    bookingTotal: row.kind === 'booking' ? Math.max(byKey.total?.thb || 0, (byKey.rent?.thb || 0) + (byKey.delivery?.thb || 0)) : 0,
-    prepaid: repeatOf ? 0 : byKey.booking_received?.thb || 0,
+    debtNote,
+    toReceive: keySum('to_receive'),
+    toReturn: keySum('to_return'),
+    bookingTotal: row.kind === 'booking' ? total((o) => Math.max(o.byKey.total?.thb || 0, (o.byKey.rent?.thb || 0) + (o.byKey.delivery?.thb || 0))) : 0,
+    prepaid: repeatOf ? 0 : keySum('booking_received'),
     receiver: receiverOf(row.text),
     plates,
     from: fields.from || null,
     to: fields.to || null,
-    keys: Object.fromEntries(Object.entries(byKey).map(([k, v]) => [k, v.thb]))
+    // Доли машин, если в отчёте два заказа или пересадка в той же аренде (shareOf, moneyPlates)
+    ...(shares ? { shares, sameRent: orders.length === 1 } : {}),
+    keys: Object.fromEntries([...new Set(orders.flatMap((o) => Object.keys(o.byKey)))].map((k) => [k, keySum(k)]))
   };
 }
 
@@ -866,10 +953,10 @@ function soldVehicles(parsed, soldMap) {
     if (!r.last || iso > r.last) r.last = iso;
   };
   for (const { row, m } of parsed) {
-    const share = m.revenue / Math.max(1, m.plates.length);
-    for (const p of m.plates) {
-      const r = rows.get(p.plate);
+    for (const plate of moneyPlates(m)) {
+      const r = rows.get(plate);
       if (!r) continue;
+      const share = shareOf(m, plate).revenue;
       seen(r, row.ts);
       if (share && (row.at < cashFrom || row.at >= cashTo)) r.revenue += share;
     }
@@ -967,7 +1054,7 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
     const inPeriod = at >= start && at < end;
     // Периоды аренды по отчётам (для загрузки машин): выдача, продление, замена «куда»
     if (['issue', 'extension', 'changed', 'payment'].includes(row.kind) && m.from && m.to) {
-      for (const p of m.plates) (rentals.get(p.plate) || rentals.set(p.plate, []).get(p.plate)).push([dayStart(m.from), dayStart(m.to)]);
+      for (const p of m.plates) (rentals.get(p.plate) || rentals.set(p.plate, []).get(p.plate)).push([dayStart(p.from || m.from), dayStart(p.to || m.to)]);
     }
     // Брони на 30 дней вперёд — прогноз (по дате начала аренды, не по дате отчёта)
     // Повтор предоплаты (клиента перенесли на другую машину) — та же бронь, второй раз не считаем
@@ -1027,12 +1114,12 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
       }
       for (const p of m.plates) lastDeposit.delete(p.plate);
     }
-    if (m.deposit) for (const p of m.plates) lastDeposit.set(p.plate, m.deposit / m.plates.length);
+    if (m.deposit) for (const p of moneyPlates(m)) { const dep = shareOf(m, p).deposit; if (dep) lastDeposit.set(p, dep); }
 
     if (!inPeriod) continue;
     const prepaid = row.kind === 'booking' || row.kind === 'issue' ? m.prepaid : 0;
     if (!row.portal && recStart !== null && at >= recStart && at < recEnd && (m.revenue || prepaid || m.deposit || m.moneyOut)) {
-      recOps.push({ id: row.id, at, kind: row.kind, author: who(row), plates: m.plates.map((p) => p.plate), rent: m.rent, extras: m.extras, prepaid, deposit: m.deposit, out: m.moneyOut });
+      recOps.push({ id: row.id, at, kind: row.kind, author: who(row), plates: m.plates.map((p) => p.plate), rent: m.rent, extras: m.extras, prepaid, deposit: m.deposit, out: m.moneyOut, shares: m.shares });
     }
     const twinOut = row.twin ? { twin: { groupId: row.twin.groupId, part: row.twin.part, src: row.twin.src, thb: row.twin.thb } } : {};
     if (!m.revenue && !m.moneyIn && !m.moneyOut && !m.deposit && !prepaid) {
@@ -1088,9 +1175,9 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
       for (const c of m.inCash) r.currencies[c.currency] = (r.currencies[c.currency] || 0) + c.amount;
       receivers.set(name, r);
     }
-    // Выручка машины: поровну между машинами сообщения
+    // Выручка машины: её доля в отчёте, без разбивки — поровну
     if (m.revenue && m.plates.length) {
-      for (const p of m.plates) revenueByPlate.set(p.plate, (revenueByPlate.get(p.plate) || 0) + m.revenue / m.plates.length);
+      for (const p of moneyPlates(m)) revenueByPlate.set(p, (revenueByPlate.get(p) || 0) + shareOf(m, p).revenue);
     }
     operations.push({
       id: row.id, ts: row.ts, kind: row.kind, author: who(row), plates: m.plates.map((p) => p.plate),
@@ -1183,8 +1270,10 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
     const row = db.raw.prepare('SELECT id, kind, author, text, data, ts FROM wa_messages WHERE id = ?').get(g.id);
     if (!row) continue;
     const m = moneyOf(row, rates);
-    if (!m.deposit) continue;
-    depositsHeld += m.deposit / Math.max(1, m.plates.length);
+    // Аренда с пересадкой: залог вернут с последней машиной, а пока клиент на первой — он у нас за неё
+    const dep = m.sameRent && m.plates[0]?.plate === plate ? m.deposit : shareOf(m, plate).deposit;
+    if (!dep) continue;
+    depositsHeld += dep;
     depositsHeldCars++;
   }
 
@@ -1354,7 +1443,7 @@ function wsCheck(a, b, groupOps, clientsVisible) {
     const mr = monthRow(bangkokIso(o.at).slice(0, 7));
     for (const [k] of CHECK_KEYS) { grSum[k] += vals[k]; mr.group[k] += vals[k]; }
     // Выручка машины по группе: аренда + доп. услуги (предоплата входит в аренду при выдаче)
-    for (const p of o.plates) plateRow(p).group += (o.rent + o.extras) / Math.max(1, o.plates.length);
+    for (const p of o.shares ? o.shares.map((x) => x.plate) : o.plates) plateRow(p).group += o.shares ? o.shares.find((x) => x.plate === p).revenue : (o.rent + o.extras) / Math.max(1, o.plates.length);
   }
 
   // Операции: брони кассы (аренда, залог, предоплата) ↔ отчёты группы по той же машине

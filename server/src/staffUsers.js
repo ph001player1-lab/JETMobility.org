@@ -10,7 +10,7 @@
 import { config } from './config.js';
 import * as db from './db.js';
 import { getRows, sheetsEnabled } from './google/sheets.js';
-import { ADMIN_ROLE, activeStaff, importLegacyStaff, importLegacyAdmins, staffByEmail } from './access.js';
+import { ADMIN_ROLE, GUEST_ROLE, activeStaff, importLegacyStaff, importLegacyAdmins, staffByEmail } from './access.js';
 
 const USERS_SHEET = 'Users';
 const CACHE_MS = 2 * 60 * 1000;
@@ -84,10 +84,13 @@ export async function findStaff(email) {
   const admin = (await loadAdmins()).admins.get(key);
   if (admin) return admin;
   const staff = staffByEmail(key);
-  return staff ? {
-    email: staff.email, name: staff.name, role: staff.roleId, telegramId: staff.telegramId, staffId: staff.id, sourceId: staff.sourceId,
-    investorPercent: staff.investorPercent, game: staff.game
-  } : null;
+  if (!staff) return null;
+  // Гостю кабинеты агента и инвестора не открываются и сообщения в Telegram не идут, даже если привязка осталась от прежней роли
+  const guest = staff.roleId === GUEST_ROLE;
+  return {
+    email: staff.email, name: staff.name, role: staff.roleId, telegramId: guest ? null : staff.telegramId, staffId: staff.id, sourceId: guest ? null : staff.sourceId,
+    investorPercent: guest ? null : staff.investorPercent, game: staff.game
+  };
 }
 
 /** Имена сотрудников по номеру WhatsApp (только цифры) */

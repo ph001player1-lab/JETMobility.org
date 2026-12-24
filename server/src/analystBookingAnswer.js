@@ -79,6 +79,8 @@ function refsOf(c) {
     out.push({ src, ref, key });
   };
   for (const p of c.parts) {
+    // Бронь на две машины подряд, первую уже выдали — трогаем только ту, что ещё не выдана
+    if (p.issued) continue;
     add(p.src, p.ref, p.key);
     for (const d of p.dups || []) add(d.src, d.ref, p.key);
   }

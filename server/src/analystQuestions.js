@@ -104,7 +104,7 @@ const q = {
     ORDER BY m.ts DESC LIMIT 1`),
   // Последний отчёт о сроке аренды (выдача, продление, замена на эту машину) — откуда дата «аренда кончилась»
   lastRentReport: db.raw.prepare(`SELECT m.id, m.ts, m.kind, m.data, p.role FROM wa_messages m JOIN wa_message_plates p ON p.message_id = m.id
-    WHERE p.plate = ? AND (m.kind IN ('issue', 'extension') OR (m.kind = 'changed' AND p.role = 'to')) AND m.status != 'ignored'
+    WHERE p.plate = ? AND p.role != 'later' AND (m.kind IN ('issue', 'extension') OR (m.kind = 'changed' AND p.role = 'to')) AND m.status != 'ignored'
       AND m.repeat_of IS NULL AND instr(COALESCE(m.text, ''), '[portal ') = 0 ORDER BY m.ts DESC LIMIT 1`),
   // Вопросы по гипотезе (deal = 'hyp:<id>'): открытый и сколько всего
   hypOpen: db.raw.prepare("SELECT * FROM analyst_questions WHERE deal = ? AND state IN ('queued', 'asked') ORDER BY id DESC LIMIT 1"),

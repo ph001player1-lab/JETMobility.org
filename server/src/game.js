@@ -27,9 +27,10 @@ import { digits } from './util.js';
 import { bodyOf, learnBodies } from './vehicleLook.js';
 import * as db from './db.js';
 import { HttpError, sendJson, readJson } from './http.js';
-import { can, roleOf } from './roles.js';
+import { can, roleOf, isGuest } from './roles.js';
+import { guestWorld } from './guestView.js';
 import { isOwnerOrAdmin } from './opPerms.js';
-import { activeStaff, getRole, ADMIN_ROLE } from './access.js';
+import { activeStaff, getRole, ADMIN_ROLE, GUEST_ROLE } from './access.js';
 import { staffPhones } from './staffUsers.js';
 import { staffDisplayName, phonesOf } from './staffNames.js';
 import { getPortalSnapshot } from './fleet.js';
@@ -81,6 +82,7 @@ const low = (s) => String(s || '').trim().toLowerCase();
 /** Роль в игре по роли в «Доступах» (свои роли — по названию); null — не персонаж */
 export function gameRole(roleId) {
   if (roleId === ADMIN_ROLE) return 'admin';
+  if (roleId === GUEST_ROLE) return null;
   const text = `${roleId} ${getRole(roleId)?.name || ''}`.toLowerCase();
   if (/owner|владел/.test(text)) return 'owner';
   if (/financ|финанс|бухг/.test(text)) return 'finance';
@@ -682,6 +684,8 @@ export async function gameState(staff, req, res, url) {
   const sinceMs = Number.isFinite(sinceParam) ? Math.max(sinceParam, now - EVENTS_BACK_MS) : now - EVENTS_BACK_MS;
   const idx = await staffIndex();
   const [finance, cars] = await Promise.all([financeNow(now), fleetView()]);
+  // Гость: карта, техника и фигурки без имён — денег, заявок, переписок и ленты в ответе нет
+  if (isGuest(staff)) return sendJson(res, 200, guestWorld({ now: iso(now), cursor: iso(now), day: bangkokDay(now), staff: staffCached(idx, now, finance), cars }));
   const todayStart = iso(dayStartMs(now));
   // as, who — «смотреть как» у владельца и админа (тот же выбор, что на рабочем месте)
   const scope = await scopeOf(staff, url.searchParams.get('as'), Number(url.searchParams.get('who')) || null);

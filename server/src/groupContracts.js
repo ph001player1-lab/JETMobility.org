@@ -33,6 +33,7 @@ import { checkoutTime } from './rentRules.js';
 import { bookingForContract } from './opsRegistry.js';
 import { DEPOSIT_CURRENCIES, helmetExtra } from './bookingExtras.js';
 import { addDaysIso } from './util.js';
+import { mainMoney } from './journal/parse.js';
 
 const SETTING = 'groupContracts';
 const PORTAL_MARK = '[portal ';
@@ -89,7 +90,8 @@ function vehicleOf(plate, model = '') {
 
 /* ------------------------------------------------------------ Отчёт → поля договора */
 
-const money = (f, key) => (f.money || []).filter((m) => m.key === key);
+// Второй заказ в отчёте (другая машина под чертой) — не в этот договор: берём деньги первого
+const money = (f, key) => mainMoney(f).filter((m) => m.key === key);
 const thbOf = (item) => item?.amounts?.find((a) => a.currency === 'THB')?.amount ?? null;
 const oneThb = (f, key) => {
   for (const m of money(f, key)) {
@@ -184,6 +186,8 @@ export function fromReport(row, vehicle) {
   const reportAt = bkk(row.ts);
   const from = isIso(f.from) ? f.from : row.kind === 'issue' ? reportAt.slice(0, 10) : null;
   let to = isIso(f.to) ? f.to : null;
+  // Та же аренда, клиент пересядет на другую машину: оплата одна — и срок до конца последней
+  for (const b of f.blocks || []) if (b.same && isIso(b.to) && (!to || b.to > to)) to = b.to;
   if (!to && from && Number(f.days) > 0) to = addDaysIso(from, Number(f.days) - 1);
   if (from) {
     const time = row.kind === 'issue' && reportAt.slice(0, 10) === from ? reportAt.slice(11, 16) : timeOf(f.time) || '12:00';

@@ -37,7 +37,7 @@ export function groupStatusByPlate() {
   const rows = db.raw.prepare(`
     SELECT m.id, m.ts, m.kind, m.author, m.author_name, m.data, p.plate, p.role
     FROM wa_message_plates p JOIN wa_messages m ON m.id = p.message_id
-    WHERE m.kind IN (${STATUS_KINDS.map(() => '?').join(',')}) AND m.status != 'ignored' AND p.role != 'mention'
+    WHERE m.kind IN (${STATUS_KINDS.map(() => '?').join(',')}) AND m.status != 'ignored' AND p.role NOT IN ('mention', 'later')
     ORDER BY m.ts`).all(...STATUS_KINDS);
   const byPlate = new Map();
   for (const row of rows) {

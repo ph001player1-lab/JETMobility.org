@@ -3466,5 +3466,10 @@ window.STAFF_TR.en = {
   "💰 Комиссия и выплаты": "💰 Commission and payouts",
   "вариант заняли": "option taken",
   "похожих свободных": "similar free",
-  "бот уже предложил": "the bot has offered options"
+  "бот уже предложил": "the bot has offered options",
+  "занята": "busy",
+  "Всего техники:": "Vehicles in total:",
+  "свободно:": "free:",
+  "занято:": "busy:",
+  "Гостевой просмотр: карта, техника и команда. Нажмите на машину — модель, номер и свободна ли она.": "Guest view: the map, the vehicles and the team. Tap a vehicle to see its model, plate and whether it is free."
 };

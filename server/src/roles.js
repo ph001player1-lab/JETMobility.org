@@ -10,7 +10,7 @@
  * ============================================================================
  */
 
-import { ADMIN_ROLE, DEFAULT_ROLE, adminPermissions, ceilPermissions, getRole, permissionsFromLevels } from './access.js';
+import { ADMIN_ROLE, DEFAULT_ROLE, GUEST_ROLE, adminPermissions, ceilPermissions, getRole, permissionsFromLevels } from './access.js';
 
 /** Код роли сотрудника: 'admin' или код роли из портала */
 export function roleOf(staff) {
@@ -52,6 +52,9 @@ export const canAny = (staff, perms) => {
   const list = permissionsOf(staff);
   return perms.some((p) => list.includes(p));
 };
+
+/** «Гость»: только посмотреть, список того, что ему открыто, — guestView.js */
+export const isGuest = (staff) => roleOf(staff) === GUEST_ROLE;
 
 /** Операции аренды по отдельности (вкладка «Доступы»): бронь, выдача, возврат, продление и замена */
 export const RENT_RIGHTS = ['op_booking.edit', 'op_issue.edit', 'op_return.edit', 'op_extend.edit'];

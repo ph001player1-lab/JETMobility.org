@@ -330,7 +330,8 @@ function cabinetSource(staff, url) {
 }
 
 /** Цены для клиентов: все сезоны, по моделям (без особых цен отдельных машин) */
-async function pricesForAgent() {
+/** Цены по сезонам и срокам — без особых цен отдельных машин: «Кабинет» агента и «Прайс» гостя */
+export async function pricesForAgent() {
   if (!priceActive()) return null;
   try {
     const { units, catalog } = await getFleet();

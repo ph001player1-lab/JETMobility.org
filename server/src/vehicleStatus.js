@@ -176,10 +176,14 @@ function histories() {
     if (hidden.has(`group:${r.id}:${keyOf(r.plate)}`)) continue;
     // Отчёт о нескольких машинах: у каждой свои даты (новая машина — даты аренды, старая — своё продление)
     const f = { ...(parseJson(r.data).fields || {}) };
+    // Та же аренда с пересадкой на эту машину: её бронь — часть брони первой машины (deals.js)
+    const block = (f.blocks || []).find((b) => b.plate === String(r.plate));
     Object.assign(f, datesFor(f, r.plate));
     const fix = fixes.get(`group:${r.id}`);
     const contact = fix && (fix.client_name || fix.client_phone) ? { name: fix.client_name || '', phone: fix.client_phone || '' } : contactOf(f.contact);
-    items.push({ plate: r.plate, ts: Date.parse(r.ts), kind: r.kind, role: r.role,
+    // Второй заказ в отчёте о выдаче: эту машину выдадут позже — пока это бронь на её дни, а не аренда
+    const later = r.role === 'later';
+    items.push({ plate: r.plate, ts: Date.parse(r.ts), kind: later ? 'booking' : r.kind, role: later ? 'main' : r.role, same: Boolean(block?.same),
       from: isIso(fix?.date_from) ? fix.date_from : isIso(f.from) ? f.from : null, to: isIso(fix?.date_to) ? fix.date_to : isIso(f.to) ? f.to : null,
       src: 'group', ref: r.id, by: r.author_name || null, contact, fixed: Boolean(fix),
       // Исправление из карточки: начало аренды и с какого момента прежние отчёты не меняют дату возврата
@@ -258,12 +262,13 @@ function histories() {
           const from = it.from || dayOf(it.ts);
           const cx = cancels.get(it.src === 'group' ? `group:${it.ref}:${keyOf(it.plate)}` : `portal:${it.ref}`) || null;
           const b = { from, to: it.to && it.to >= from ? it.to : from, at: it.ts, src: it.src, ref: it.ref, client: it.client || null, contact: it.contact || null, docId: it.docId || null, fixed: it.fixed || false,
-            by: it.by || null, opId: it.opId || null, note: it.note || null, fixAt: it.fixAt || null, cancelled: cx };
+            by: it.by || null, opId: it.opId || null, note: it.note || null, fixAt: it.fixAt || null, cancelled: cx, same: it.same || false };
           // Та же бронь второй раз (те же даты, клиент тот же или не указан) — одна бронь.
           // Отменённая и новая на те же даты (клиент вернулся) — разные брони
           const twin = st.allBookings.find((x) => x.from === b.from && x.to === b.to && Boolean(x.cancelled) === Boolean(cx) && (!personOf(x) || !personOf(b) || sameClient(x, b)));
           if (twin) {
             (twin.dups ||= []).push({ src: b.src, ref: b.ref, ...(b.opId ? { opId: b.opId } : {}) });
+            if (b.same) twin.same = true;
             if (!twin.client && !twin.contact) { twin.client = b.client; twin.contact = b.contact; }
             break;
           }

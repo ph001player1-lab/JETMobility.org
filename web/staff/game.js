@@ -3279,7 +3279,7 @@ function applyState(st) {
     // Внешность поменяли в конфигураторе (здесь или на другом устройстве)
     const avKey = JSON.stringify(s.avatar || null);
     if (a.avKey !== avKey) { a.avKey = avKey; a.look = lookFor(s); }
-    a.name = s.name; a.roleName = s.roleName; a.since = s.since; a.left = s.left; a.remote = Boolean(s.remote);
+    a.name = isGuestView() ? trRu(s.name) : s.name; a.roleName = isGuestView() ? trRu(s.roleName) : s.roleName; a.since = s.since; a.left = s.left; a.remote = Boolean(s.remote);
     const la = s.lastAction ? Date.parse(s.lastAction) : null;
     if (a.state === 'rest' && la && la > (a.restAt || 0)) a.wanted = true;
     a.lastAction = la;
@@ -3962,7 +3962,7 @@ function calloutItems() {
     const late = a.tasks.some((t) => t.late);
     if (!near(ax, ay) || !want(sel === a, true)) continue;   // сотрудники — и в «только важные»
     const role = String(ROLE_RU[a.role] || a.roleName || '').toLowerCase();
-    out.push({ key: `s${a.sid}`, ax, ay, l1: shortName(a), l2: inS ? `${role} · ${trRu('в серверной').replace(/ /g, '\u00a0')}` : role, stripe: ROLE_SHIRT[a.role] || '#64748b',
+    out.push({ key: `s${a.sid}`, ax, ay, l1: shortName(a), l2: inS ? `${role} · ${trRu('в серверной').replace(/ /g, '\u00a0')}` : isGuestView() ? '' : role, stripe: ROLE_SHIRT[a.role] || '#64748b',
       prio: sel === a ? 0 : 1, pick: { kind: 'person', e: a }, badge: a.tasks.length, warn: late ? 'error' : null, owner: a, on: sel === a, gold: a.role === 'owner' });
   }
   for (const id of finInfo ? ['op', 'dep'] : []) {
@@ -4364,6 +4364,7 @@ function liveFacts(a) {
 /** Кнопки в карточке машины — по её статусу и правам: бронь, выдача, возврат, продление, ремонт, «Парк» */
 function vehActs(e) {
   const vid = e.data && e.data.vehicleId;
+  if (portal && isGuestView()) return portal.hasTab('fleet') ? `<div class="gm-vacts"><button type="button" class="gm-act" data-gm-vact="fleet">🅿️ ${trRu('В «Парке»')}</button></div>` : '';
   if (!portal || isOutsider() || !vid) return '';
   const list = [];
   const op = (kind, icon, label) => { if (portal.mayOp(kind)) list.push(`<button type="button" class="gm-act" data-gm-vact="${kind}">${icon} ${esc(label)}</button>`); };
@@ -4377,8 +4378,8 @@ function vehActs(e) {
 function vehAction(kind) {
   const sel = S.selected;
   const vid = sel && sel.kind === 'veh' && sel.e.data && sel.e.data.vehicleId;
+  if (portal && kind === 'fleet' && sel && sel.kind === 'veh') return portal.openTarget({ tab: 'fleet', q: sel.e.plate });
   if (!portal || !vid) return;
-  if (kind === 'fleet') return portal.openTarget({ tab: 'fleet', q: sel.e.plate });
   if (kind === 'issue') return portal.newContract({ vehicleId: vid });
   return portal.openOp(kind, { vehicleId: vid });
 }
@@ -4386,10 +4387,13 @@ function cardHtml(sel) {
   const x = ('<button type="button" class="gm-x" data-gm-close aria-label="' + trRu('Закрыть') + '">×</button>');
   const e = sel.e;
   if (sel.kind === 'veh') {
-    const st = STATUS_RU[e.status] || e.status;
+    const st = statusRu(e.status);
     const ext = extOf(e);
     const where = e.ext && e.mode === 'ext' ? `${trRu('внешняя парковка:')} ${ext ? ext.name : ''}` : e.mode === 'friend' ? `${trRu('знакомый катается')} (${ext ? ext.name : ''})` : e.mode === 'toExt' ? trRu('едет на внешнюю парковку') : e.slot ? trRu('стоянка компании') : e.gspot ? (e.gspot.row === 'L' ? trRu('стоянка сервиса') : trRu('в гараже')) : LIFT.v === e ? trRu('на подъёмнике в сервисе') : e.park ? trRu('у пляжа')
       : e.mode === 'house' ? ({ night: trRu('стоит у дома на ночь'), visit: trRu('заехал к дому'), overflow: trRu('у дома — стоянка заполнена') }[e.houseWhy] || trRu('у дома')) : e.mode === 'toHouse' ? (e.houseWhy === 'night' ? trRu('едет домой на ночь') : trRu('едет к дому')) : trRu('едет по острову');
+    // Гостю — модель, номер и свободна ли; где стоит техника и чей статус — внутреннее
+    if (isGuestView()) return `${x}<div class="gm-sub">${TYPE_RU[e.type] || trRu('Техника')} · ${esc(e.plate)}</div><h2>${TYPE_ICON[e.type] || '🚗'} ${esc(e.model)}</h2>
+      <span class="gm-pill gm-${e.status}">${esc(st)}</span>${vehActs(e)}`;
     const d = e.data || {};
     return `${x}<div class="gm-sub">${TYPE_RU[e.type] || trRu('Техника')} · ${esc(e.plate)}</div><h2>${TYPE_ICON[e.type] || '🚗'} ${esc(e.model)}</h2>
       <span class="gm-pill gm-${e.status}">${esc(st)}</span>${e.err ? `<span class="gm-pill gm-${e.err.level === 'error' ? 'bad' : 'warn'}">⚠ ${esc(e.err.text)}</span>` : ''}
@@ -4419,6 +4423,9 @@ function cardHtml(sel) {
   if (e.kind === 'agentp') return `${x}<div class="gm-sub">${trRu('Агент')}</div><h2>🤝 ${trRu('Агент привёз клиента')}</h2><p>${trRu('Заявка')} №${esc(e.req)}. ${trRu('Без имени и контактов.')}</p>`;
   if (e.kind === 'client' && e.req) return `${x}<div class="gm-sub">${trRu('Клиент агента')}</div><h2>🧍 ${trRu('Заявка')} №${esc(e.req)}</h2><p>${e.taken ? trRu('Заявку взяли в работу.') : trRu('Ждёт, пока заявку возьмут в работу (кнопка «Взять» во «Входящих»).')}</p>`;
   if (e.kind === 'client') return `${x}<div class="gm-sub">${trRu('Клиент')}</div><h2>🧍 ${esc(e.name)}</h2><p>${trRu('Анимация выдачи или возврата по статусу техники.')}</p>`;
+  if (isGuestView()) {
+    return `${x}<div class="gm-sub">${trRu('Команда')}</div><h2>${ROLE_ICON[e.role] || '🙂'} ${esc(e.name)}</h2><span class="gm-pill gm-ok">${e.present ? trRu('на месте') : trRu('не на смене')}</span>`;
+  }
   const [st, cls] = unitStatus(e);
   const idle = idleMin(e);
   const tasks = e.tasks.map((t) => `<li>${t.icon} ${esc(t.what)}${t.late ? ' ⚠' : ''}</li>`).join('');
@@ -4822,13 +4829,16 @@ const DESK = { data: null, as: null, who: null, error: null, timer: null, period
 // Что из мира видно роли (сервер присылает с миром): деньги, заявки, «посторонний» (агент, инвестор)
 let scope = { full: true, cash: true, requests: true, outsider: false, me: null };
 const DESK_TITLE = { owner: trRu('Владелец'), admin: trRu('Админ'), manager: trRu('Менеджер'), finance: trRu('Финансист'), service: trRu('Сервис'),
-  delivery: trRu('Курьер'), agent: trRu('Агент'), investor: trRu('Инвестор'), marketing: trRu('Маркетолог'), viewer: trRu('Просмотр') };
+  delivery: trRu('Курьер'), agent: trRu('Агент'), investor: trRu('Инвестор'), marketing: trRu('Маркетолог'), viewer: trRu('Просмотр'), guest: trRu('Гость') };
 const DESK_COLOR = { owner: '#c9a227', admin: '#c9a227', manager: '#2f6fd0', finance: '#2e9a6a', service: '#e57a1e', delivery: '#17a2a2',
-  agent: '#d6453d', investor: '#3ccf6e', marketing: '#8e44ad', viewer: '#8b9097' };
+  agent: '#d6453d', investor: '#3ccf6e', marketing: '#8e44ad', viewer: '#8b9097', guest: '#8b9097' };
 const STAGE_RU = { new: trRu('новые'), work: trRu('в работе'), booked: trRu('бронь'), confirmed: trRu('подтв.'), rent: trRu('в аренде'), done: trRu('готово'), lost: trRu('потеряно') };
 const LOST_RU = { expensive: trRu('дорого'), no_vehicle: trRu('нет техники'), no_answer: trRu('не ответили'), changed_mind: trRu('передумали'), no_show: trRu('не пришёл'), other: trRu('другое') };
 const CH_SHORT = { site: trRu('сайт'), web: trRu('сайт'), telegram: 'Telegram', tg: 'Telegram', whatsapp: 'WhatsApp', wa: 'WhatsApp', wabot: 'WhatsApp', agent: trRu('агент'), partner: trRu('партнёр') };
 const deskRole = () => (DESK.data ? DESK.data.role : null);
+// Роль «Гость»: карта, техника (свободна или занята) и фигурки с должностью — без имён, денег и действий
+const isGuestView = () => Boolean(scope.guest);
+const statusRu = (status) => (isGuestView() && status === 'rent' ? trRu('занята') : STATUS_RU[status] || status);
 const isOutsider = () => scope.outsider || ['agent', 'investor'].includes(deskRole());
 
 /** Минуты по-человечески: «4 мин», «2 ч 5 мин» */
@@ -4912,6 +4922,7 @@ function meHtml() {
   const role = d ? d.role : null;
   const title = role ? DESK_TITLE[role] || role : trRu('Игра');
   // Нажать — настроить внешность своего человечка (владелец и админ — любого)
+  if (isGuestView()) return `<span class="gm-logo">JET</span><span class="gm-role"><i style="background:${DESK_COLOR.guest}"></i>${esc(title)}</span>`;
   return `<span class="gm-logo">JET</span><button type="button" class="gm-role" data-gm-act="avatar" title="${esc(trRu('Настроить внешность'))}"><i style="background:${DESK_COLOR[role] || '#8b9097'}"></i>${esc(title)}${d && !d.viewAs && d.me.name ? ` · ${esc(d.me.name.split(/\s+/)[0])}` : ''}</button>`;
 }
 function asHtml() {
@@ -5020,6 +5031,7 @@ function inboxText(x) {
 }
 function inboxHtml() {
   const d = DESK.data;
+  if (isGuestView()) return '';
   if (DESK.error && !d) return `<div class="gm-in gm-in--empty">${esc(DESK.error)}</div>`;
   if (!d) return '';
   if (DESK.note && Date.now() < DESK.noteUntil) return `<div class="gm-in gm-in--empty">ℹ️ ${esc(DESK.note)}</div>${inboxList(d)}`;
@@ -5443,6 +5455,10 @@ function deskParts() {
   if (!d) return [part('load', '', `<p class="gm-note2">${esc(DESK.error || trRu('загружаю…'))}</p>`, { keep: true, bare: true })];
   const p = d.panel;
   if (p.kind === 'viewer') return [part('viewer', trRu('Просмотр'), `<p>${trRu('Вы видите мир компании: технику, стоянки, офис. Рабочее место появится, когда админ укажет вашу роль в «Доступах».')}</p>`, { keep: true })];
+  if (p.kind === 'guest') {
+    return [part('guest', trRu('Парк'), `<p>${trRu('Всего техники:')} <b>${p.total}</b> · ${trRu('свободно:')} <b class="gm-plus">${p.free}</b> · ${trRu('занято:')} <b>${p.total - p.free}</b></p>
+      <p class="gm-note2">${trRu('Гостевой просмотр: карта, техника и команда. Нажмите на машину — модель, номер и свободна ли она.')}</p>`, { keep: true })];
+  }
   const make = { boss: bossParts, manager: managerParts, finance: financeParts, service: serviceParts, delivery: deliveryParts, marketing: marketingParts, agent: agentParts, investor: investorParts }[p.kind];
   return make ? make(p) : [];
 }
@@ -5602,6 +5618,7 @@ const ACTIONS = {
   marketing: [tabAct('marketing', '📣', trRu('Маркетинг')), opAct('expense', '🧾', trRu('Расход на рекламу')), tabAct('price', '🏷', trRu('Цены'))],
   agent: [tabAct('cabinet', '🤝', trRu('Кабинет агента'))],
   investor: [tabAct('invest', '📈', trRu('Кабинет инвестора'))],
+  guest: [tabAct('fleet', '🅿️', trRu('Парк')), tabAct('calendar', '🗓', trRu('Календарь')), tabAct('price', '🏷', trRu('Цены'))],
   viewer: [tabAct('overview', '🧭', trRu('Обзор')), tabAct('requests', '📨', trRu('Заявки'))]
 };
 const actionsFor = (role) => (ACTIONS[role === 'owner' || role === 'admin' ? 'boss' : role] || []).filter((a) => { try { return a.ok(); } catch (e) { return false; } });
@@ -5678,7 +5695,7 @@ function applyLayout() {
     for (const k of LAY_PROPS) el.style[k] = pos ? (pos[k] !== undefined ? `${Math.round(pos[k])}px` : k === 'maxHeight' ? 'none' : 'auto') : '';
   }
   const btn = root.querySelector('[data-gm-act="layout"]');
-  if (btn) { btn.hidden = !on; btn.setAttribute('aria-pressed', String(LAY.edit)); }
+  if (btn) { btn.hidden = !on || isGuestView(); btn.setAttribute('aria-pressed', String(LAY.edit)); }
   if (LAY.edit) paintGrabs();
 }
 
@@ -6006,6 +6023,7 @@ function renderDesk() {
   root.querySelectorAll('[data-gm-ptab="team"], [data-gm-ptab="feed"]').forEach((b2) => { b2.hidden = isOutsider(); });
   if (isOutsider() && panelTab !== 'desk') setPanelTab('desk');
   root.querySelector('[data-gm-act="log"]').hidden = !scope.full;
+  root.querySelector('[data-gm-act="emo"]').hidden = isGuestView();   // сценки — по событиям портала, гость их не получает
   root.querySelectorAll('[data-gm-act="finance"]').forEach((b2) => { b2.hidden = !scope.cash || isOutsider(); });
   DESK.parts = deskParts();
   const refit = panelTab === 'desk';
@@ -6074,7 +6092,7 @@ function deskClick(e) {
 
 /* --- тень для агента и инвестора: служебная зона и чужая техника --- */
 function drawVeil() {
-  if (!isOutsider() || S.intro) return;
+  if (!isOutsider() || isGuestView() || S.intro) return;
   const role = deskRole();
   b.save();
   if (role === 'agent') {

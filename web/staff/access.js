@@ -63,7 +63,8 @@
           <div class="ac-form__grid">
             <label class="field"><span>${esc(t('ac.f.name'))}</span><input name="name" class="search" required maxlength="60" value="${esc(s.name || '')}"></label>
             <label class="field"><span>${esc(t('ac.f.email'))}</span><input name="email" type="email" class="search" value="${esc(s.email || '')}" placeholder="name@gmail.com"></label>
-            <label class="field"><span>${esc(t('ac.f.role'))}</span><select name="roleId" class="search" required>${roles}</select></label>
+            <label class="field"><span>${esc(t('ac.f.role'))}</span><select name="roleId" class="search" required>${roles}</select>
+              <span class="muted jr-small" data-ac-guest${s.roleId === 'guest' ? '' : ' hidden'}>👁 ${esc(t('ac.guestFixed'))}</span></label>
             <label class="field"><span>${esc(t('ac.f.whatsapp'))}</span><input name="whatsapp" class="search" inputmode="tel" value="${esc(s.whatsapp ? `+${s.whatsapp}` : '')}" placeholder="+66 6x xxx xxxx"></label>
             <label class="field"><span>${esc(t('ac.f.rate'))}</span><input name="rate" class="search" type="number" min="0" step="1" inputmode="numeric" value="${esc(s.rate ? String(s.rate) : '')}" placeholder="0"></label>
             <label class="field"><span>${esc(t('ac.f.dayRate'))}</span><input name="dayRate" class="search" type="number" min="0" step="1" inputmode="numeric" value="${esc(s.dayRate ? String(s.dayRate) : '')}" placeholder="0"></label>
@@ -164,27 +165,32 @@
 
     /* --------------------------------------------------------------- Роли */
 
+    // «Гость»: права заданы в коде сервера (только посмотреть) — здесь видно, но не поменять
+    const locked = (role) => (role.fixed ? ' disabled' : '');
+    const levelsOf = (role, sec) => (role.fixed ? [role.perms[sec.id] || 'none'] : sec.levels);
+
     function renderRoles() {
       const d = st.data;
       const head = d.roles.map((r) => `
         <th class="ac-role">
-          <input class="ac-rname" data-ac-rname="${esc(r.id)}" value="${esc(r.name)}" maxlength="40" title="${esc(r.name)}" aria-label="${esc(t('ac.roleName'))}">
+          <input class="ac-rname" data-ac-rname="${esc(r.id)}" value="${esc(r.fixed ? trRu(r.name) : r.name)}" maxlength="40" title="${esc(r.fixed ? t('ac.guestFixed') : r.name)}" aria-label="${esc(t('ac.roleName'))}"${locked(r)}>
           <div class="ac-role__meta"><span class="muted" title="${esc(t('ac.people', { n: r.staffCount }))}">👤 ${r.staffCount}</span>
-            ${r.staffCount ? '' : `<button type="button" class="link ac-danger" data-ac-rdel="${esc(r.id)}" title="${esc(t('ac.delete'))}">🗑</button>`}</div>
+            ${r.fixed ? `<span title="${esc(t('ac.guestFixed'))}">🔒</span>` : r.staffCount ? '' : `<button type="button" class="link ac-danger" data-ac-rdel="${esc(r.id)}" title="${esc(t('ac.delete'))}">🗑</button>`}</div>
         </th>`).join('');
       const body = d.sections.map((sec) => `
         <tr>
           <th class="ac-sec-name">${esc(t(`ac.s.${sec.id}`))}<div class="muted jr-small">${esc(t(`ac.h.${sec.id}`))}</div></th>
           <td class="ac-admin-cell" title="${esc(t('ac.adminFixed'))}">${LEVEL_ICON[sec.levels[0]]}</td>
           ${d.roles.map((r) => `
-            <td><select class="ac-level ac-level--${r.perms[sec.id]}" data-ac-perm="${esc(r.id)}" data-ac-section="${esc(sec.id)}" aria-label="${esc(`${r.name}: ${t(`ac.s.${sec.id}`)}`)}">
-              ${sec.levels.map((l) => `<option value="${l}"${r.perms[sec.id] === l ? ' selected' : ''}>${LEVEL_ICON[l]} ${esc(t(`ac.l.${l}`))}</option>`).join('')}
+            <td><select class="ac-level ac-level--${r.perms[sec.id]}" data-ac-perm="${esc(r.id)}" data-ac-section="${esc(sec.id)}" aria-label="${esc(`${r.name}: ${t(`ac.s.${sec.id}`)}`)}"${r.fixed ? ` disabled title="${esc(t('ac.guestFixed'))}"` : ''}>
+              ${levelsOf(r, sec).map((l) => `<option value="${l}"${r.perms[sec.id] === l ? ' selected' : ''}>${LEVEL_ICON[l]} ${esc(t(`ac.l.${l}`))}</option>`).join('')}
             </select></td>`).join('')}
         </tr>`).join('');
       return `
         <section class="card ac-sec">
           <h3>${esc(t('ac.roles.title'))}</h3>
           <p class="muted jr-small">${esc(t('ac.roles.note'))}</p>
+          ${d.roles.some((r) => r.fixed) ? `<p class="muted jr-small">🔒 ${esc(t('ac.guestFixed'))}</p>` : ''}
           <div class="table-wrap ac-matrix-wrap ac-roles-desk"><table class="ac-matrix">
             <thead><tr><th></th><th class="ac-role ac-role--admin">${esc(t('role.admin'))}<div class="muted jr-small">${esc(t('ac.adminFromSheet'))}</div></th>${head}</tr></thead>
             <tbody>${body}</tbody>
@@ -207,7 +213,7 @@
         <li>
           <div class="ac-phone-sec"><b>${esc(t(`ac.s.${sec.id}`))}</b><div class="muted jr-small">${esc(t(`ac.h.${sec.id}`))}</div></div>
           <div class="ac-seg" role="group" aria-label="${esc(`${role.name}: ${t(`ac.s.${sec.id}`)}`)}">
-            ${sec.levels.map((l) => `<button type="button" class="ac-seg__btn ac-seg__btn--${l}" data-ac-set="${esc(role.id)}" data-ac-section="${esc(sec.id)}" data-ac-level="${l}" aria-pressed="${role.perms[sec.id] === l}">${LEVEL_ICON[l]} ${esc(t(`ac.l.${l}`))}</button>`).join('')}
+            ${levelsOf(role, sec).map((l) => `<button type="button" class="ac-seg__btn ac-seg__btn--${l}" data-ac-set="${esc(role.id)}" data-ac-section="${esc(sec.id)}" data-ac-level="${l}" aria-pressed="${role.perms[sec.id] === l}"${locked(role)}>${LEVEL_ICON[l]} ${esc(t(`ac.l.${l}`))}</button>`).join('')}
           </div>
         </li>`).join('');
       return `
@@ -216,10 +222,10 @@
           <div class="chips ac-rolechips">${chips}</div>
           <div class="ac-phone-role">
             <label class="field"><span>${esc(t('ac.roleName'))}</span>
-              <input class="search ac-rname" data-ac-rname="${esc(role.id)}" value="${esc(role.name)}" maxlength="40"></label>
+              <input class="search ac-rname" data-ac-rname="${esc(role.id)}" value="${esc(role.fixed ? trRu(role.name) : role.name)}" maxlength="40"${locked(role)}></label>
             <p class="muted jr-small">${esc(t('ac.people', { n: role.staffCount }))}</p>
             <ul class="ac-phone-secs">${sections}</ul>
-            ${role.staffCount ? '' : `<button type="button" class="btn btn--small ac-danger" data-ac-rdel="${esc(role.id)}">🗑 ${esc(t('ac.delete'))}</button>`}
+            ${role.fixed ? `<p class="muted jr-small">🔒 ${esc(t('ac.guestFixed'))}</p>` : role.staffCount ? '' : `<button type="button" class="btn btn--small ac-danger" data-ac-rdel="${esc(role.id)}">🗑 ${esc(t('ac.delete'))}</button>`}
           </div>
         </div>`;
     }
@@ -411,6 +417,8 @@
       if (staffForm && (el.name === 'roleId' || el.name === 'sourceId')) {
         const warn = staffForm.querySelector('[data-ac-srcwarn]');
         if (warn) warn.hidden = !(staffForm.elements.roleId.value === 'agent' && !staffForm.elements.sourceId.value);
+        const note = staffForm.querySelector('[data-ac-guest]');
+        if (note) note.hidden = staffForm.elements.roleId.value !== 'guest';
         return true;
       }
       if (el.dataset.acRole) {

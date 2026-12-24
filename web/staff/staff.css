@@ -377,7 +377,7 @@ button.problem:hover { background: var(--surface-2); }
 .stat__label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); font-weight: 600; }
 .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
 .dot--free { background: var(--free); }
-.dot--rent { background: var(--rent); }
+.dot--rent, .dot--busy { background: var(--rent); }
 .dot--reserve { background: var(--reserve); }
 .dot--service { background: var(--service); }
 
@@ -399,7 +399,7 @@ button.problem:hover { background: var(--surface-2); }
 
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
 .pill--free { background: var(--free-bg); color: var(--free); }
-.pill--rent { background: var(--rent-bg); color: var(--rent); }
+.pill--rent, .pill--busy { background: var(--rent-bg); color: var(--rent); }
 .pill--reserve { background: var(--reserve-bg); color: var(--reserve); }
 .pill--service { background: var(--service-bg); color: var(--service); }
 .pill--new { background: var(--rent); color: #fff; }
@@ -484,7 +484,7 @@ button.problem:hover { background: var(--surface-2); }
 /* Подпись группы остаётся у левого края, когда календарь прокручен вбок */
 .cal__group span { position: sticky; left: 10px; }
 .bar { position: absolute; top: 9px; bottom: 9px; border-radius: 6px; min-width: 4px; }
-.bar--rent { background: var(--rent); }
+.bar--rent, .bar--busy { background: var(--rent); }
 .bar--reserve { background: var(--reserve); }
 .bar--service { background: repeating-linear-gradient(135deg, var(--service), var(--service) 5px, transparent 5px, transparent 9px); border: 2px solid var(--service); }
 .now-line { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--brand); z-index: 2; pointer-events: none; }
@@ -5033,3 +5033,13 @@ button.unc-item:hover { border-color: var(--brand); }
 .op-others li { margin: 2px 0; font-size: 13px; }
 .op-others--last { border-left-color: #dc2626; background: #fef2f2; border-radius: 6px; padding: 8px 12px; }
 .op-others-last { color: #b91c1c; font-size: 13px; }
+
+/* Роль «Гость»: простая карточка техники и цены (guest.js) */
+.gs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.gs-list { margin-top: 10px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 12px; }
+.gs-list .empty { grid-column: 1 / -1; }
+.gs-car { display: flex; gap: 14px; align-items: center; margin: 0; }
+.gs-car__photo { flex: none; width: 116px; height: 88px; border-radius: 10px; object-fit: contain; background: var(--surface-2); }
+.gs-car__photo--none { display: grid; place-items: center; font-size: 34px; }
+.gs-car__main { min-width: 0; flex: 1; display: grid; gap: 6px; }
+.gs-car__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; font-size: 13px; color: var(--muted); }

@@ -52,13 +52,14 @@ import { priceActive, priceView, listSeasons, applyChanges, revertChange, PriceE
 import { runImport, ImportError } from './priceImport.js';
 import { todayIso } from './dates.js';
 import { canEdit, listModels, saveDescription, uploadPhoto, uploadThumb, saveGallery } from './staffCatalog.js';
-import { resetCatalog } from './publicApi.js';
+import { getCatalog, resetCatalog } from './publicApi.js';
 import { bookingOutlook, requestStats, LIMITS, checkWaiting, bookingCheckWaiting, isServiceCheck, deptsOf, overviewCounts, problemsCached, resetProblemsCache } from './dashboard.js';
 
 // Парк поменяли — и список ошибок (⚠, «Обзор») посчитать заново, не ждать минуту
 const invalidateFleet = () => { invalidateFleetCache(); resetProblemsCache(); };
-import { roleOf, roleNameOf, permissionsOf, can, canAny, canFixDeals, canServiceFix, isExternal } from './roles.js';
-import { accessOverview, saveRole, deleteRole, saveStaff, deleteStaff, importStaffList, AccessError, staffEmailsWithRole, activeStaff } from './access.js';
+import { roleOf, roleNameOf, permissionsOf, can, canAny, canFixDeals, canServiceFix, isExternal, isGuest } from './roles.js';
+import { guestMay, guestCar, guestCalendar, guestTariffs } from './guestView.js';
+import { accessOverview, saveRole, deleteRole, saveStaff, deleteStaff, importStaffList, AccessError, staffEmailsWithRole, activePeople } from './access.js';
 import { financeReport, saveLoans, loanDetails, currentRates } from './finance.js';
 import { balancePortal, balanceShortCached } from './balance.js';
 import { linkTwin, splitTwin, clearTwin, twinDecision } from './moneyTwins.js';
@@ -126,7 +127,7 @@ import { listTickets, ticketsBadge, createTicket, uploadShot, getShot, setTicket
 import { pushKey, pushSubscribe, pushUnsubscribe, pushDevices, attention, attentionNoReply } from './push.js';
 import { noteLogin, loginTroubleRoute, loginTroubles, clearTrouble } from './loginTrouble.js';
 import { avatarsGet, avatarSave } from './avatars.js';
-import { agentCabinet, agentRequest, agentPayoutDelete, ownClientTails, agentCashHandover, agentCashDelete, agentsCash, canAcceptAgentCash } from './agent.js';
+import { agentCabinet, agentRequest, agentPayoutDelete, ownClientTails, agentCashHandover, agentCashDelete, agentsCash, canAcceptAgentCash, pricesForAgent } from './agent.js';
 import { investorCabinet, investorPayout, investorPayoutDelete, investorList } from './investor.js';
 import { gReport as g } from './groupTexts.js';
 import { escapeHtml } from './format.js';
@@ -314,6 +315,8 @@ function publicUser(staff) {
     cabinetMissing: (roleOf(staff) === 'agent' || isExternal(staff)) && !staff.sourceId,
     // Агент вне офиса: только свои клиенты и операции, бронь — только свободной техники
     external: isExternal(staff),
+    // Гость: только посмотреть (guestView.js) — портал показывает ему четыре вкладки без кнопок
+    guest: isGuest(staff),
     // Инвестор: есть ли у него кабинет инвестора
     investor: staff.investorPercent !== null && staff.investorPercent !== undefined,
     // «Игра» (гейм-мод): админ включает или выключает каждому сотруднику в «Доступах»
@@ -348,13 +351,19 @@ function needAny(staff, perms) {
   if (!canAny(staff, perms)) throw new HttpError(403, 'no_section_access');
 }
 
+/** Гость открывает только то, что в списке guestView.js; любой другой запрос, и новый тоже, — 403 */
+function guestGate(req, staff) {
+  if (isGuest(staff) && !guestMay(`${req.method} ${String(req.url || '').split('?')[0]}`)) throw new HttpError(403, 'no_section_access');
+  return staff;
+}
+
 /** Сотрудник текущего запроса; 401, если не вошёл или доступ отозван */
 async function requireStaff(req) {
   // Просмотр для разработчика (/diag/portal, ключ диагностики): только чтение, такой запрос не приходит из сети.
   // «Как сотрудник» (?as=…) — права и данные этого человека; присутствие и «касания» не отмечаются
-  if (req[DEV_VIEW]) return req[DEV_AS] || DEV_STAFF;
+  if (req[DEV_VIEW]) return req[DEV_AS] ? guestGate(req, req[DEV_AS]) : DEV_STAFF;
   // Файл по ссылке на 10 минут (fileLinks.js): сотрудник уже найден по ссылке, входа в этом браузере нет
-  if (req[FILE_VIEW]) return req[FILE_VIEW];
+  if (req[FILE_VIEW]) return guestGate(req, req[FILE_VIEW]);
   const token = parseCookies(req)[COOKIE];
   if (!token) throw new HttpError(401, 'not_signed_in');
   const tokenHash = sha256(token);
@@ -365,9 +374,11 @@ async function requireStaff(req) {
     db.deleteStaffSession(tokenHash);
     throw new HttpError(401, 'no_access');
   }
-  // Присутствие для игры: устройство, вкладка на экране, последнее касание (presence.js, только в памяти)
+  guestGate(req, staff);
+  // Присутствие для игры: устройство, вкладка на экране, последнее касание (presence.js, только в памяти).
+  // Гость — не сотрудник: его касания нигде не считаются
   const pulse = req.headers?.['x-staff-pulse'];
-  if (pulse) {
+  if (pulse && !isGuest(staff)) {
     notePulse(staff.email, pulse, Date.now(), { office: fromOffice(req), workTime: isWorkTime });
     // Загрузка в «Показателях»: 15-минутные отрезки, когда человек касался портала (staffActivity.js)
     const p = parsePulse(pulse);
@@ -500,10 +511,35 @@ function vehicleIssues(car, { vehicle, entry, tariff, wsOn, today, intervals }) 
   return out;
 }
 
+/** «Парк», «Календарь» и цены для гостя: без клиентов, ремонтов, проблем, парковок и сверки (guestView.js) */
+async function guestFleet(res) {
+  const now = Date.now();
+  const portal = await getPortalSnapshot().catch((err) => { console.error('Portal statuses failed:', err.message); return null; });
+  const list = (portal?.cars || []).filter((c) => !isSold(c.plate));
+  const vehicles = new Map(listVehicles().map((v) => [v.id, v]));
+  const catalog = await getCatalog().catch(() => ({ models: [] }));
+  const photos = new Map(catalog.models.map((m) => [m.model, m.gallery?.[0]?.thumb || m.photo || '']));
+  const { prices, tariffs } = await priceData(list);
+  sendJson(res, 200, {
+    enabled: true, error: null, source: 'portal', guest: true, updatedAt: portal?.updatedAt || null,
+    windowFrom: portal ? new Date(Math.max(Date.parse(portal.windowFrom), Date.parse(`${todayIso()}T00:00:00+07:00`))).toISOString() : null,
+    windowTo: portal?.windowTo || null,
+    cars: list.map((c) => guestCar(c, { vehicle: vehicles.get(c.vehicleId), photo: photos.get(c.model), now, windowTo: portal.windowTo })),
+    prices, tariffs: guestTariffs(tariffs)
+  });
+}
+
+/** GET /api/staff/guest/prices — таблица цен по сезонам и срокам (та же, что в «Кабинете» агента): вкладка «Прайс» у гостя */
+async function guestPrices(staff, req, res) {
+  needAny(staff, ['price.view']);
+  sendJson(res, 200, { prices: await pricesForAgent() });
+}
+
 async function fleet(req, res) {
   // Парк нужен и обзору, и календарю. Статусы — из портала, WS — только для сверки
   const staff = await requireStaff(req);
   needAny(staff, ['fleet.view', 'calendar.view', 'overview.view']);
+  if (isGuest(staff)) return guestFleet(res);
   const sync = wsSyncStatus();
   const ws = getWsSnapshot();
   const portal = await getPortalSnapshot().catch((err) => { console.error('Portal statuses failed:', err.message); return null; });
@@ -813,6 +849,7 @@ async function fleetCalendar(staff, req, res, url) {
   if (!day.test(from) || !day.test(to) || !Number.isFinite(a) || !Number.isFinite(b) || b <= a) throw new HttpError(400, 'bad_dates');
   if (b - a > CAL_MAX_DAYS * 86400000) throw new HttpError(400, 'range_too_long');
   const snap = await calendarSnapshot(a, b);
+  if (isGuest(staff)) return sendJson(res, 200, { from, to, cars: guestCalendar(snap.cars.filter((c) => !isSold(c.plate))) });
   // Телефоны клиентов — только тем, кому видны контакты (как в /fleet); агенту — ни имён, ни телефонов
   const contacts = can(staff, 'clients.view');
   const hide = (c) => (c && !contacts ? { ...c, phone: '' } : c);
@@ -2115,6 +2152,7 @@ const ROUTES = {
   'POST /api/staff/price/save': signedIn(priceSave),
   'POST /api/staff/price/revert': signedIn(priceRevert),
   'POST /api/staff/price/import': signedIn(priceImport),
+  'GET /api/staff/guest/prices': signedIn(guestPrices),
   'GET /api/staff/price/quote': signedIn(priceQuote),
   'GET /api/staff/price/fit': signedIn(priceFit),
   'POST /api/staff/requests/delete': signedIn(requestDelete),
@@ -2376,7 +2414,7 @@ export async function developerAs(who) {
   if (!text) return null;
   const byEmail = isValidEmail(text) ? await findStaff(text) : null;
   if (byEmail) return byEmail;
-  const people = activeStaff();
+  const people = activePeople();
   const low = text.toLowerCase();
   const byId = /^\d+$/.test(text) ? people.find((p) => String(p.id) === text) : null;
   const named = byId ? [byId] : people.filter((p) => String(p.name || '').toLowerCase() === low);

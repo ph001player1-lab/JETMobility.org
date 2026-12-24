@@ -20,7 +20,8 @@
 
 import * as db from './db.js';
 import { HttpError, sendJson } from './http.js';
-import { can, roleOf, canFixDeals, canServiceFix } from './roles.js';
+import { can, roleOf, canFixDeals, canServiceFix, isGuest } from './roles.js';
+import { guestDesk } from './guestView.js';
 import { ADMIN_ROLE } from './access.js';
 import { gameAllowed, gameRole, moneyNow, walletOf, worldScope, setScopeResolver, homeRoleOf } from './game.js';
 import { bookingExtras } from './bookingExtras.js';
@@ -65,6 +66,7 @@ const typeOf = (t) => (/car|авто|машин/i.test(t || '') ? 'car' : /moto|
 /** Рабочее место сотрудника: роль из «Доступов»; агент и инвестор — по привязке */
 export function deskRoleOf(staff) {
   if (roleOf(staff) === ADMIN_ROLE) return 'admin';
+  if (isGuest(staff)) return 'guest';
   const r = gameRole(roleOf(staff));
   if (r) return r;
   if (staff.sourceId) return 'agent';
@@ -802,6 +804,9 @@ export async function gameDesk(staff, req, res, url) {
   if (!gameAllowed(staff)) throw new HttpError(403, 'no_game');
   const now = Date.now();
   const own = deskRoleOf(staff);
+  if (own === 'guest') {
+    return sendJson(res, 200, { role: own, own, boss: false, viewAs: false, roles: [], who: null, me: { name: '' }, layout: { mine: null, role: null }, ...guestDesk(await fleetNow()) });
+  }
   const boss = isBoss(own);
   const asked = url.searchParams.get('as');
   const role = boss && DESK_ROLES.includes(asked) ? asked : own;
