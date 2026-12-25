@@ -10,6 +10,7 @@
  */
 import * as db from './db.js';
 import { activeMoves } from './cashMoves.js';
+import { incomeNature } from './incomeNature.js';
 import { moneyOf, currentRates, shareOf } from './finance.js';
 import { plateKey } from './fleet.js';
 import { refundParts, twinMap } from './moneyTwins.js';
@@ -34,6 +35,8 @@ export function vehiclePayments(v) {
   const moves = activeMoves();
   for (const m of moves) {
     if (m.vehicle_id !== v.id && plateKey(m.plate) !== key) continue;
+    // Деньги за проданную машину — не оплата аренды
+    if (m.kind === 'income' && m.category === 'other' && incomeNature(m.note, m.plate)?.nature === 'sale') continue;
     // Запись бухгалтера, которую подтверждает отчёт группы: показываем отметкой, в суммы не идёт (twin.counted)
     const t = byPortal.get(m.id);
     // Операция сотрудника в портале, деньги которой внесла бухгалтер: в суммы идут её записи

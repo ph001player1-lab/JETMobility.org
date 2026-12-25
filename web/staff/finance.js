@@ -352,6 +352,8 @@
         [trRu('Оплата за аренду'), s.rent, trRu('аренда и продления в отчётах о выдаче, продлении, оплате')],
         [trRu('Оплата за доп. услуги'), s.extras, trRu('доставка, шлемы, детское кресло, бокс, топливо, переработка')],
         [trRu('Предоплата за заявку/бронь'), s.prepaid, trRu('«Booking received» в бронях — войдёт в аренду при выдаче')],
+        ...(s.sold ? [[trRu('Продажа техники'), s.sold, trRu('деньги пришли, но это не выручка от аренды')]] : []),
+        ...(s.own ? [[trRu('Свои деньги со счёта в кассу'), s.own, trRu('перевод внутри компании — не выручка')]] : []),
         [trRu('Внесение залога'), d.deposits.taken, trRu('залоги в отчётах о выдаче')],
         [trRu('Возврат залога'), -d.deposits.returned, trRu('возвраты в отчётах о возврате')]
       ];
@@ -1249,7 +1251,7 @@
       const rec = C.record;
       if (rec && !d.edit) {
         const t = rec.totals || {};
-        return { inc: rec.values.income, exp: rec.values.expense, total: t.cash, prev: t.prev, expected: t.expected, diff: t.diff, profit: t.profit, op: t.operational, own: rec.owner || { out: 0, in: 0 }, dep: rec.deposits || C.deposits };
+        return { inc: rec.values.income, exp: rec.values.expense, total: t.cash, prev: t.prev, expected: t.expected, diff: t.diff, profit: t.profit, op: t.operational, own: rec.owner || { out: 0, in: 0 }, dep: rec.deposits || C.deposits, sold: rec.sold || 0 };
       }
       const rates = C.rates || {};
       const inc = clValue(C, d, 'income');
@@ -1260,10 +1262,10 @@
       const own = { out: parseNum(d.owner.out) ?? 0, in: parseNum(d.owner.in) ?? 0 };
       const dep = C.deposits;
       const prev = C.prev ? C.prev.total : null;
-      const expected = prev !== null && inc !== null && exp !== null ? Math.round(prev + inc - exp + dep.taken - dep.returned - own.out + own.in) : null;
+      const expected = prev !== null && inc !== null && exp !== null ? Math.round(prev + inc - exp + (C.sold || 0) + dep.taken - dep.returned - own.out + own.in) : null;
       return {
         inc, exp, total, prev, expected, diff: total !== null && expected !== null ? total - expected : null,
-        profit: inc !== null && exp !== null ? Math.round(inc - exp + dep.withheld) : null, op: total !== null ? total - dep.held : null, own, dep
+        profit: inc !== null && exp !== null ? Math.round(inc - exp + dep.withheld) : null, op: total !== null ? total - dep.held : null, own, dep, sold: C.sold || 0
       };
     }
 
@@ -1336,7 +1338,7 @@
       const check = T.diff === null || T.diff === undefined
         ? `<b class="fin-cl__big">—</b><small>${T.prev === null || T.prev === undefined ? esc(trRu('Нет принятой кассы за {day} — закройте сначала его.', { day: prevDay })) : trRu('нужны приход, расход и вся касса')}</small>`
         : `<b class="fin-cl__big ${Math.abs(T.diff) >= 1 ? 'fin-less' : 'fin-done'}">${Math.abs(T.diff) >= 1 ? `${esc(signed(T.diff))} ฿` : trRu('✓ сходится')}</b>
-          <small>${trRu('вчера')} ${num(T.prev)} + ${trRu('приход')} ${num(T.inc)} − ${trRu('расход')} ${num(T.exp)} + ${trRu('залоги взяли')} ${num(dep.taken)} − ${trRu('вернули')} ${num(dep.returned)}${T.own.out || T.own.in ? ` − ${trRu('владелец взял')} ${num(T.own.out)} + ${trRu('внёс')} ${num(T.own.in)}` : ''} = ${num(T.expected)} ฿</small>`;
+          <small>${trRu('вчера')} ${num(T.prev)} + ${trRu('приход')} ${num(T.inc)} − ${trRu('расход')} ${num(T.exp)}${T.sold ? ` + ${trRu('продажа техники')} ${num(T.sold)}` : ''} + ${trRu('залоги взяли')} ${num(dep.taken)} − ${trRu('вернули')} ${num(dep.returned)}${T.own.out || T.own.in ? ` − ${trRu('владелец взял')} ${num(T.own.out)} + ${trRu('внёс')} ${num(T.own.in)}` : ''} = ${num(T.expected)} ฿</small>`;
       const src = C.deposits.src;
       const srcLine = (k) => [src.r && `${CL_PICK.r} ${num(src.r[k])}`, `${CL_PICK.g} ${num(src.g[k])}`, `${CL_PICK.p} ${num(src.p[k])}`].filter(Boolean).join(' · ');
       return `<div class="fin-cl__calc">
@@ -1575,6 +1577,9 @@
           else if (o.transfer) how = trRu(' · перевод');
           parts.push(`${trRu('получено')} ${baht(o.moneyIn)}${how}`);
         }
+        // «Прочее» с пометкой бухгалтера: продажа техники или свои деньги — в выручку не идёт
+        if (o.nature) parts.push(o.nature === 'sale' ? `${trRu('продажа техники')}${o.salePlate ? ` #${o.salePlate}` : ''} — ${trRu('не выручка')}` : `${trRu('свои деньги со счёта')} — ${trRu('не выручка')}`);
+        if (o.nature && o.note) parts.push(`«${o.note}»`);
         if (o.deposit) parts.push(`${trRu('залог')} ${baht(o.deposit)}`);
         if (o.moneyOut) parts.push(`${trRu('возвращено')} ${baht(o.moneyOut)}`);
         // Отчёт о возврате, а залог записала бухгалтер: сумма — в её записи

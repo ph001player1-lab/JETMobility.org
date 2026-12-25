@@ -39,6 +39,7 @@ import { isOwnerOrAdmin } from './opPerms.js';
 import { canCheck, isDayKey, isMonthKey, nextMonth } from './finChecks.js';
 import { todayIso } from './dates.js';
 import { digits } from './util.js';
+import { reportItem } from './incomeNature.js';
 
 const DAY_MS = 86400000;
 const HISTORY_DAYS = 120; // залоги: смотрим отчёты за 4 месяца назад
@@ -96,12 +97,14 @@ function reportFigures(rep, rates) {
   if (!rep) return null;
   const d = rep.data || {};
   const thb = (x) => (x.currency === 'THB' ? Number(x.amount) || 0 : (Number(x.amount) || 0) * (rates[x.currency] || 0));
-  const f = { id: rep.id, at: rep.at, author: rep.author, income: 0, expense: 0, ownerIn: 0, ownerOut: 0, handover: 0, dep: depBox() };
+  const f = { id: rep.id, at: rep.at, author: rep.author, income: 0, expense: 0, ownerIn: 0, ownerOut: 0, handover: 0, sold: 0, dep: depBox() };
   for (const x of d.income || []) {
     if (!x || x.currency === 'other') continue;
     const v = thb(x);
-    if (x.item === 'deposit') addTo(f.dep.in, x.plate, v);
-    else if (x.item === 'handover') {
+    const item = reportItem(x);
+    if (item === 'deposit') addTo(f.dep.in, x.plate, v);
+    else if (item === 'sale') f.sold += v; // продажа техники — деньги пришли, но не выручка
+    else if (item === 'handover') {
       // «Cash from …» — внесли в кассу, не выручка; от владельца — его деньги
       f.handover += v;
       if (isOwnerName(x.text)) f.ownerIn += v;
@@ -146,7 +149,7 @@ function mergedSum(maps) {
 
 /** Отчёты группы и деньги портала за [a, b): приход, залоги, переводы */
 function flowFigures(rows, a, b, rates) {
-  const side = () => ({ income: 0, n: 0, dep: depBox(), tr: depBox() });
+  const side = () => ({ income: 0, n: 0, sold: 0, dep: depBox(), tr: depBox() });
   const out = { g: side(), p: side() };
   for (const row of rows) {
     if (row.at < a || row.at >= b) continue;
@@ -155,6 +158,7 @@ function flowFigures(rows, a, b, rates) {
     const prepaid = row.kind === 'booking' || row.kind === 'issue' ? m.prepaid : 0;
     const plate = m.plates[0]?.plate || '';
     if (m.revenue || prepaid) { s.income += m.revenue + prepaid; s.n++; }
+    s.sold += m.sale || 0;
     // Взятый залог — у каждой машины отчёта свой (бухгалтер вносит его за каждую отдельно)
     if (m.deposit) for (const x of m.plates.length ? moneyPlates(m) : ['']) addTo(s.dep.in, x, x ? shareOf(m, x).deposit : m.deposit);
     // Возврат залога — по машинам (отчёт бывает на две); что бухгалтер записала другим днём, посчитано в тот день
@@ -329,6 +333,8 @@ function dayData(day, rates) {
     transfers: { p: prevTransfers === null ? null : round(prevTransfers + trIn - trOut), prev: prevTransfers, in: round(trIn), out: round(trOut) },
     cashKeys: cashKeys(r?.cash, prevData?.values.cash),
     ledger: ledger ? { total: ledger.total, op: ledger.op, dep: ledger.dep } : null,
+    // Пришло за проданную технику: в кассе есть, в выручке нет
+    sold: round(Math.max(r ? r.sold : 0, fl.p.sold)),
     owner: { out: round(Math.max(ex.owner.g, ex.owner.p, r ? r.ownerOut : 0)), in: r ? round(r.ownerIn) : 0, items: ex.owner.items.slice(0, 20) },
     prev: prevData ? {
       day: prev.key, cash: prevData.values.cash, transfers: prevData.values.transfers,
@@ -457,7 +463,7 @@ export function closeDay(body, staff, now = Date.now()) {
   const comment = cleanText(body.comment);
 
   const total = cashThb(cash, transfers, rates);
-  const expected = d.prev ? round(d.prev.total + income - expense + d.deposits.taken - d.deposits.returned - ownerOut + ownerIn) : null;
+  const expected = d.prev ? round(d.prev.total + income - expense + d.sold + d.deposits.taken - d.deposits.returned - ownerOut + ownerIn) : null;
   const diff = expected === null ? null : total - expected;
   if (rec && !comment) throw new CloseError('edit_comment_needed');
   if (diff !== null && Math.abs(diff) >= 1 && !comment) throw new CloseError('comment_needed');
@@ -468,6 +474,7 @@ export function closeDay(body, staff, now = Date.now()) {
     picks: { income: picks.income, expense: picks.expense, cash: cashPicks, transfers: picks.transfers },
     values: { income, expense, cash, transfers },
     owner: { out: ownerOut, in: ownerIn },
+    ...(d.sold ? { sold: d.sold } : {}),
     deposits: { taken: d.deposits.taken, returned: d.deposits.returned, withheld: d.deposits.withheld, held: d.deposits.held, heldCars: d.deposits.heldCars },
     totals: {
       cash: total, prev: d.prev ? d.prev.total : null, expected, diff,

@@ -17,6 +17,7 @@ import { currentRates } from './finance.js';
 import { PAY_METHODS } from './expenseCategories.js';
 import { currentOpId } from './opContext.js';
 import { RENT_CATEGORIES } from './payCategories.js';
+import { incomeNature } from './incomeNature.js';
 
 const q = {
   add: db.raw.prepare(`INSERT INTO cash_moves (at, dir, kind, category, amount, currency, thb, method, plate, vehicle_id, contract_id, party, note, by_email, by_name, op_id, event_id)
@@ -100,6 +101,8 @@ export function updateMove(id, { amount, currency, method, note, category }) {
  * Деньги из портала — строками, как отчёты группы, для «Финансов» (выручка, касса у сотрудников,
  * залоги): row.m — уже посчитанное (как moneyOf отчёта). Возврат предоплаты брони уменьшает
  * выручку и наличные того, кто вернул (не «возврат залога»).
+ * m.own — свои деньги (со счёта компании в кассу), m.sale — продажа техники: пришли, но это не
+ * выручка (incomeNature.js); m.salePlate — какая техника.
  */
 export function portalMoneyRows() {
   return q.all.all().map((r) => {
@@ -109,7 +112,8 @@ export function portalMoneyRows() {
     const back = !inn && r.kind === 'booking_refund' ? r.thb : 0;
     const rent = inn && (r.kind === 'extension' || RENT_CATEGORIES.has(r.category)) ? r.thb : back ? -back : 0;
     // Всё остальное, кроме залога, — доп. услуги (доставка, мойка, штраф… — статьи из «Настроек»)
-    const extras = inn && !rent && r.category !== 'deposit' ? r.thb : 0;
+    const other = r.kind === 'income' && r.category === 'other' ? incomeNature(r.note, r.plate) : null;
+    const extras = inn && !rent && !other && r.category !== 'deposit' ? r.thb : 0;
     const deposit = inn && r.category === 'deposit' ? r.thb : 0;
     const moneyIn = inn ? r.thb : back ? -back : 0;
     const at = Date.parse(r.at);
@@ -121,7 +125,7 @@ export function portalMoneyRows() {
       // Статья и сумма записи (как внесли) — для денег одной машины (vehicleMoney.js)
       category: r.category, note: r.note || '', gross: inn ? r.thb : -r.thb,
       m: {
-        revenue: rent + extras, rent, extras, moneyIn, inCash: moneyIn && cash ? [{ currency: r.currency, amount: inn ? r.amount : -r.amount }] : [],
+        revenue: rent + extras, rent, extras, own: other?.nature === 'own' ? r.thb : 0, sale: other?.nature === 'sale' ? r.thb : 0, salePlate: other?.plate || null, moneyIn, inCash: moneyIn && cash ? [{ currency: r.currency, amount: inn ? r.amount : -r.amount }] : [],
         cashLike: cash, transferLike: !cash, cashIn: moneyIn && cash ? moneyIn : 0, inCur: inn ? [{ currency: r.currency || 'THB', amount: r.amount }] : [],
         moneyOut: inn || back ? 0 : r.thb, outCur: inn || back ? [] : [{ currency: r.currency || 'THB', amount: r.amount }], outCash: !inn && !back && cash, deposit, returnDeposit: 0, left: 0, debt: 0, debtNote: null, toReceive: 0, toReturn: 0,
         bookingTotal: 0, prepaid: 0, receiver: r.by_name || r.by_email, plates: r.plate ? [{ plate: r.plate, model: null }] : [], from: null, to: null, keys: {}

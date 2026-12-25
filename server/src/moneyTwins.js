@@ -174,7 +174,7 @@ export function twinMap() {
 }
 
 function buildMap() {
-  const all = portalMoneyRows().filter((r) => r.m.plates.length && digits(r.m.plates[0].plate));
+  const all = portalMoneyRows().filter((r) => r.m.plates.length && digits(r.m.plates[0].plate) && !r.m.sale);
   const portal = all.filter((r) => r.m.moneyIn > 0);
   const refunds = all.filter((r) => r.m.moneyOut > 0);
   const byPortal = new Map();
@@ -608,7 +608,7 @@ const WHOLE_CUR_TOL = 0.15;
  */
 export function nearTwins(fromMs) {
   const map = twinMap();
-  const portal = portalMoneyRows().filter((r) => r.at >= fromMs && r.m.moneyIn > 0 && r.m.plates.length && digits(r.m.plates[0].plate)
+  const portal = portalMoneyRows().filter((r) => r.at >= fromMs && r.m.moneyIn > 0 && !r.m.sale && r.m.plates.length && digits(r.m.plates[0].plate)
     && !map.byPortal.has(pmId(r)) && !map.deskByIssue.has(pmId(r)) && !map.issueByDesk.has(pmId(r)));
   if (!portal.length) return [];
   const apart = new Set(q().decisions.all().filter((d) => d.state === 'apart').map((d) => `${d.portal_id}|${d.group_id}`));

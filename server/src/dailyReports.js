@@ -32,6 +32,7 @@ import { opsBetween } from './opsRegistry.js';
 import { payCategoryName } from './payCategories.js';
 import { getPortalSnapshot } from './fleet.js';
 import { twinMap } from './moneyTwins.js';
+import { incomeNature } from './incomeNature.js';
 import { bookingOutlook } from './dashboard.js';
 import { listVehicles } from './fleetStore.js';
 import { isSold } from './sold.js';
@@ -70,7 +71,7 @@ const q = {
     FROM bot_messages m JOIN bot_chats c ON c.chat_key = m.chat_key
     WHERE m.who = 'client' AND m.at >= ? AND m.at < ? GROUP BY m.chat_key ORDER BY last_at`),
   refVisits: db.raw.prepare('SELECT COALESCE(SUM(n), 0) n FROM marketing_visits WHERE day >= ? AND day <= ?'),
-  money: db.raw.prepare('SELECT id, dir, kind, category, thb FROM cash_moves WHERE deleted_at IS NULL AND at >= ? AND at < ?'),
+  money: db.raw.prepare('SELECT id, dir, kind, category, thb, plate, note FROM cash_moves WHERE deleted_at IS NULL AND at >= ? AND at < ?'),
   jobs: db.raw.prepare('SELECT stage, stage_at, created_at FROM service_jobs')
 };
 
@@ -268,10 +269,15 @@ function collectSales(win, requests, ops) {
   const moneyIn = new Map();
   let deposits = 0;
   let refunds = 0;
+  let sold = 0;
   // Выдачу, бронь, продление или возврат оформил сотрудник, а бухгалтер внесла те же деньги — один раз, по её записи (moneyTwins.js)
   const { deskByIssue, outLeft } = twinMap();
   for (const m of q.money.all(fromIso, toIso)) {
     if (deskByIssue.has(m.id)) continue;
+    // Продажа техники — отдельной строкой; свои деньги со счёта в кассу — не приход
+    const nature = m.kind === 'income' && m.category === 'other' ? incomeNature(m.note, m.plate)?.nature : null;
+    if (nature === 'sale') sold += m.thb;
+    if (nature) continue;
     if (m.dir === 'in' && m.category === 'deposit') deposits += m.thb;
     else if (m.dir === 'in') inc(moneyIn, m.category, m.thb);
     if (m.dir === 'out' && m.kind === 'deposit_refund') refunds += outLeft.get(`pm${m.id}`) ?? m.thb;
@@ -296,6 +302,7 @@ function collectSales(win, requests, ops) {
     moneyTotal: [...moneyIn.values()].reduce((s, n) => s + n, 0),
     deposits,
     refunds,
+    sold,
     managers: [...managers].filter(([name]) => name !== '—').sort((a, b) => (b[1].taken + b[1].booked) - (a[1].taken + a[1].booked))
   };
 }
@@ -482,6 +489,7 @@ export function formatSales(win, data, full = true) {
   } else {
     lines.push(g('rep.moneyNone'));
   }
+  if (full && s.sold) lines.push(g('rep.sold', { sum: money(s.sold) }));
   if (full && s.refunds) lines.push(g('rep.refunds', { sum: money(s.refunds) }));
   if (full && s.managers.length) {
     lines.push('', g('rep.managers'));

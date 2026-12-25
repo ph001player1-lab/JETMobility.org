@@ -30,7 +30,7 @@ import { fleetValue } from './vehicleValues.js';
 import { soldList, isSold } from './sold.js';
 import { reportsBetween } from './finbot.js';
 import { todayIso } from './dates.js';
-import { portalExpensesBetween } from './operations.js';
+import { portalExpensesBetween, portalMoneyRows } from './operations.js';
 
 const round = (n) => Math.round(Number(n) || 0);
 const sum = (xs, f = (x) => x) => xs.reduce((s, x) => s + (Number(f(x)) || 0), 0);
@@ -176,8 +176,12 @@ export function cashFlow(from, to, now = Date.now(), rates = currentRates().rate
     const day = todayIso(new Date(e.at));
     inByDay.set(day, (inByDay.get(day) || 0) + e.thb);
   }
-  const soldByDay = new Map();
+  // Продажа техники: деньги, которые внёс бухгалтер («Sale CB650 (7836) (2/3)»), — по дням прихода.
+  // Цена из архива — только если за эту машину ничего не внесли, иначе те же деньги дважды
+  const paidSales = new Set(portalMoneyRows().filter((r) => r.m.sale && r.m.salePlate).map((r) => String(r.m.salePlate)));
+  const soldByDay = new Map(days.filter((x) => x.sold).map((x) => [x.day, x.sold]));
   for (const s of soldList()) {
+    if (paidSales.has(s.plate)) continue;
     if (!s.soldOn || s.soldOn < from || s.soldOn > to || !(s.price > 0) || s.reason !== 'sold') continue;
     soldByDay.set(s.soldOn, (soldByDay.get(s.soldOn) || 0) + s.price);
   }

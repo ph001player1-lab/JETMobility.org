@@ -38,6 +38,7 @@ import { aiBotModel } from './itSettings.js';
 import { aiLedgerTaskAllowed } from './access.js';
 import { readGroupFinance, readGroupFinanceBatch } from './ai/groupFinance.js';
 import { RENT_CATEGORIES } from './payCategories.js';
+import { incomeNature } from './incomeNature.js';
 import { cashOnHand, cashBook, cashSince, itemView, invalidateCash, dayIso } from './cashOnHand.js';
 import { cashAsOf } from './finDaily.js';
 import { depositsHeldOn } from './finClose.js';
@@ -274,7 +275,7 @@ export function startGroupFinance() {
 
 const ACC_RU = { op: 'операционный сейф', dep: 'залоговый сейф', client: 'клиент', owner: 'владелец', bank: 'банк / перевод', expense: 'расход', unknown: '?' };
 const PURPOSE_RU = { rent: 'аренда', deposit: 'залог', deposit_return: 'возврат залога', extras: 'доп. услуги', damage: 'ущерб', handover: 'сдача кассы',
-  expense: 'расход', salary: 'зарплата', owner: 'владельцу', transfer: 'передача', refund: 'возврат', exchange: 'обмен', other: 'прочее' };
+  expense: 'расход', salary: 'зарплата', owner: 'владельцу', transfer: 'передача', refund: 'возврат', exchange: 'обмен', sale: 'продажа техники', other: 'прочее' };
 const number = (v) => { const n = Number(String(v || '').replace(/[^\d.]/g, '')); return Number.isFinite(n) ? n : 0; };
 
 function canonicalName(name, staffNames) {
@@ -314,9 +315,10 @@ function allMoves(staffNames, rates) {
   for (const m of q.moves.all(since())) {
     const who = { type: 'staff', name: canonicalName(m.by_name, staffNames) || m.by_name || m.by_email };
     const cash = m.method === 'cash';
+    const nature = m.kind === 'income' && m.category === 'other' ? incomeNature(m.note, m.plate)?.nature : null;
     if (m.dir === 'in') {
-      items.push({ at: m.at, src: `pm${m.id}`, portal: true, from: { type: 'client', name: null }, to: cash ? who : { type: 'bank', name: null }, thb: Math.round(m.thb || 0),
-        purpose: m.kind === 'extension' || RENT_CATEGORIES.has(m.category) ? 'rent' : m.category === 'deposit' ? 'deposit' : m.category === 'damage' ? 'damage' : m.category === 'other' ? 'other' : 'extras',
+      items.push({ at: m.at, src: `pm${m.id}`, portal: true, from: { type: nature === 'own' ? 'bank' : 'client', name: null }, to: cash ? who : { type: 'bank', name: null }, thb: Math.round(m.thb || 0),
+        purpose: m.kind === 'extension' || RENT_CATEGORIES.has(m.category) ? 'rent' : m.category === 'deposit' ? 'deposit' : m.category === 'damage' ? 'damage' : nature ? (nature === 'own' ? 'transfer' : 'sale') : m.category === 'other' ? 'other' : 'extras',
         method: m.method, note: m.note || '' });
     } else {
       const to = m.kind === 'deposit_refund' || m.kind === 'booking_refund' ? { type: 'client', name: null }

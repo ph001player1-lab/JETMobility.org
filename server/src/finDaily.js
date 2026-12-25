@@ -40,6 +40,7 @@ import { sheetsCall, robotEmail, SheetsError } from './google/sheets.js';
 import { readSheets } from './xlsx.js';
 import { todayIso } from './dates.js';
 import { digits } from './util.js';
+import { reportItem } from './incomeNature.js';
 import { roleOf } from './roles.js';
 import { payCategoryName } from './payCategories.js';
 
@@ -178,7 +179,8 @@ const ITEM_RULES = [
 ];
 export function itemOf(text, title = '') {
   for (const s of [text, title]) for (const [item, re] of ITEM_RULES) if (re.test(s || '')) return item;
-  return 'other';
+  // «Прочее»: продажа техники и свои деньги со счёта — не выручка (incomeNature.js)
+  return reportItem({ item: 'other', text, plate: plateOf(title) });
 }
 const returnedItem = (text, title) => {
   const s = `${text} ${title}`;

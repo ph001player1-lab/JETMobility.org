@@ -3748,5 +3748,13 @@ window.STAFF_TR.en = {
   "на прошлой {n}": "last week {n}",
   "правил в словаре: {n}": "dictionary rules: {n}",
   "ночная проверка: {n}": "night check: {n}",
-  "Не получилось сохранить. Попробуйте ещё раз.": "Could not save. Please try again."
+  "Не получилось сохранить. Попробуйте ещё раз.": "Could not save. Please try again.",
+  "Продажа техники": "Vehicle sale",
+  "продажа техники": "vehicle sale",
+  "деньги пришли, но это не выручка от аренды": "money came in, but it is not rental revenue",
+  "Свои деньги со счёта в кассу": "Own money from the account to the cash box",
+  "перевод внутри компании — не выручка": "a transfer inside the company, not revenue",
+  "свои деньги со счёта": "own money from the account",
+  "Свои деньги со счёта": "Own money from the account",
+  "не выручка": "not revenue"
 };

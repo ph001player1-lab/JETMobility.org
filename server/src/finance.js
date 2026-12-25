@@ -856,6 +856,7 @@ export const plainProfit = ({ investors = 0, payouts = 0, ...d }) => ({ ...d, ex
 /**
  * Деньги по дням для сверки с отчётом бухгалтера (finbot.js): выручка (аренда и услуги),
  * предоплаты броней, залоги взятые и возвращённые, расходы — и операции по машинам.
+ * sold — пришло за проданную технику, own — свои деньги со счёта в кассу: не выручка (incomeNature.js).
  * [{ day, revenue, prepaid, depositsIn, depositsOut, expenses, expensesAll, ops: [{ id, at, kind, plates, revenue, prepaid, deposit, out, portal }] }]
  */
 export function moneyByDay({ from, to }, now = Date.now()) {
@@ -870,20 +871,23 @@ export function moneyByDay({ from, to }, now = Date.now()) {
     ORDER BY ts`).all(...MONEY_KINDS, isoOf(start), isoOf(end))),
   ...countedPortalRows().filter((r) => r.at >= start && r.at < end)];
   const byDay = new Map();
-  const dayOf = (d) => byDay.get(d) || byDay.set(d, { day: d, revenue: 0, prepaid: 0, depositsIn: 0, depositsOut: 0, ops: [] }).get(d);
+  const dayOf = (d) => byDay.get(d) || byDay.set(d, { day: d, revenue: 0, prepaid: 0, depositsIn: 0, depositsOut: 0, sold: 0, own: 0, ops: [] }).get(d);
   for (const row of rows) {
     // Возврат залога, который записала бухгалтер, — по её записи, отчёт группы второй раз не считаем
     const m = row.m || withoutPaidRefund(row.id, moneyOf(row, rates));
     const prepaid = row.kind === 'booking' || row.kind === 'issue' ? m.prepaid : 0;
-    if (!m.revenue && !m.deposit && !m.moneyOut && !prepaid) continue;
+    if (!m.revenue && !m.deposit && !m.moneyOut && !prepaid && !m.sale && !m.own) continue;
     const d = dayOf(bangkokIso(row.at));
     d.revenue += m.revenue;
     d.prepaid += prepaid;
     d.depositsIn += m.deposit;
     d.depositsOut += m.moneyOut;
+    d.sold += m.sale || 0;
+    d.own += m.own || 0;
     d.ops.push({ id: row.id, at: isoOf(row.at), kind: row.kind, plates: m.plates.map((x) => x.plate), revenue: round(m.revenue), prepaid: round(prepaid),
       deposit: round(m.deposit), out: round(m.moneyOut), moneyIn: round(m.moneyIn), cash: Boolean(m.cashLike), transfer: Boolean(m.transferLike),
-      portal: Boolean(row.portal), author: row.author_name || row.author || null, email: row.email || null, text: String(row.text || '').slice(0, 600) });
+      portal: Boolean(row.portal), author: row.author_name || row.author || null, email: row.email || null, text: String(row.text || '').slice(0, 600),
+      ...(m.sale || m.own ? { nature: m.sale ? 'sale' : 'own', text: row.note || '' } : {}) });
   }
   const cashMeta = cashbookMeta();
   const notes = groupCashNotes(rates, start, end);
@@ -895,6 +899,7 @@ export function moneyByDay({ from, to }, now = Date.now()) {
     const notOp = (key) => round(exp.notOperating.find((c) => c.key === key)?.sum || 0);
     days.push({
       day: d.day, revenue: round(d.revenue), prepaid: round(d.prepaid), depositsIn: round(d.depositsIn), depositsOut: round(d.depositsOut),
+      sold: round(d.sold), own: round(d.own),
       expenses: round(exp.total), expensesAll: round(exp.total + exp.notOperating.reduce((s, c) => s + c.sum, 0)),
       loan: notOp('loan'), vehicleBuy: notOp('vehicles'), personal: notOp('personal'),
       categories: exp.categories.map((c) => ({ key: c.key, label: c.label, sum: c.sum })), ops: d.ops
@@ -1088,7 +1093,7 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
   const recOps = [];
   const notes = groupCashNotes(rates);
 
-  const summary = { revenue: 0, rent: 0, extras: 0, prepaid: 0, moneyIn: 0, moneyOut: 0, depositsTaken: 0, reports: 0, inCash: 0, inTransfer: 0 };
+  const summary = { revenue: 0, rent: 0, extras: 0, prepaid: 0, sold: 0, own: 0, moneyIn: 0, moneyOut: 0, depositsTaken: 0, reports: 0, inCash: 0, inTransfer: 0 };
   const months = new Map();
   const accounts = new Map();
   const monthOf = (at) => bangkokIso(at).slice(0, 7);
@@ -1222,6 +1227,9 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
     summary.rent += m.rent;
     summary.extras += m.extras;
     summary.prepaid += prepaid;
+    // Пришли, но не выручка: продажа техники и свои деньги со счёта (incomeNature.js)
+    summary.sold += m.sale || 0;
+    summary.own += m.own || 0;
     summary.moneyIn += m.moneyIn;
     summary.moneyOut += m.moneyOut;
     summary.depositsTaken += m.deposit;
@@ -1270,6 +1278,7 @@ export async function financeReport({ from, to }, now = Date.now(), { clientsVis
       id: row.id, ts: row.ts, kind: row.kind, author: who(row), plates: m.plates.map((p) => p.plate),
       revenue: m.revenue, moneyIn: m.moneyIn, moneyOut: m.moneyOut, deposit: m.deposit, receiver: receiverName(m.receiver),
       cash: m.cashLike, transfer: m.transferLike, keys: m.keys,
+      ...(m.sale || m.own ? { nature: m.sale ? 'sale' : 'own', salePlate: m.salePlate, note: row.note || '' } : {}),
       // «✓ подтверждено»: записи портала (бухгалтер по чекам) с теми же деньгами
       // или отчёт группы о возврате залога, который записала бухгалтер
       confirmed: confirmed ? confirmed.map((t) => ({ portalId: t.portalId, by: t.by, thb: t.thb, method: t.method, part: t.part, at: t.at, src: t.src }))

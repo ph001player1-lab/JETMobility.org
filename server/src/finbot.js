@@ -29,6 +29,7 @@ import { obj, str } from './ai/recognize.js';
 import { moneyByDay, currentRates, cashNotesBetween } from './finance.js';
 import { portalExpensesBetween } from './operations.js';
 import { listVehicles } from './fleetStore.js';
+import { reportItem } from './incomeNature.js';
 import { readFirstSheet } from './xlsx.js';
 
 const DIR = path.join(config.dataDir, 'finance');
@@ -233,7 +234,7 @@ const REVENUE_ITEMS = new Set(['rent', 'extension', 'delivery', 'pickup', 'helme
 /** Отчёт бухгалтера → суммы дня в батах и по машинам */
 export function accountantFigures(data, rates) {
   const thb = (x) => (x.currency === 'THB' ? x.amount : x.amount * (rates[x.currency] || 0));
-  const sum = { revenue: 0, prepaid: 0, depositsIn: 0, depositsOut: 0, refunds: 0, expenses: 0, handover: 0, unknownCurrency: 0 };
+  const sum = { revenue: 0, prepaid: 0, depositsIn: 0, depositsOut: 0, refunds: 0, expenses: 0, handover: 0, sold: 0, unknownCurrency: 0 };
   const plates = new Map();
   const plate = (p, vehicle) => {
     const key = digits(p);
@@ -243,6 +244,10 @@ export function accountantFigures(data, rates) {
   for (const x of data.income || []) {
     if (x.currency === 'other') { sum.unknownCurrency++; continue; }
     const v = thb(x);
+    // Продажа техники и свои деньги со счёта — не выручка, как и в портале; к машинам дня не относятся
+    const item = reportItem(x);
+    if (item === 'sale') { sum.sold += v; continue; }
+    if (item !== x.item) { sum.handover += v; continue; }
     const p = plate(x.plate, x.vehicle);
     if (REVENUE_ITEMS.has(x.item)) { sum.revenue += v; if (p) p.revenue += v; }
     else if (x.item === 'booking') { sum.prepaid += v; if (p) p.prepaid += v; }
@@ -417,7 +422,9 @@ export function reconcile({ from, to }, now = Date.now()) {
 const ITEM_STATUS = { ok: 'ok', diff: 'diff', not_in_portal: 'only_acc', not_in_report: 'only_group', other_day: 'other_day', plate_typo: 'typo' };
 const KIND_RU = { booking: 'Бронь', issue: 'Выдача', return: 'Возврат', extension: 'Продление', payment: 'Оплата', changed: 'Замена', pickup_task: 'Забрать' };
 const ITEM_RU = { rent: 'аренда', extension: 'продление', delivery: 'доставка', pickup: 'забор', helmet: 'шлем', child_seat: 'детское кресло', service: 'услуга',
-  booking: 'предоплата брони', balance: 'доплата', deposit: 'залог', handover: 'внесено в кассу', other: 'другое', refund: 'возврат за аренду' };
+  booking: 'предоплата брони', balance: 'доплата', deposit: 'залог', handover: 'внесено в кассу', sale: 'продажа техники', other: 'другое', refund: 'возврат за аренду' };
+
+const NATURE_RU = { sale: 'Продажа техники', own: 'Свои деньги со счёта' };
 
 /**
  * Все движения денег за день из обоих чатов: рабочая группа (отчёты с деньгами, «Expense:»,
@@ -443,9 +450,9 @@ export function moneyJournal(day, now = Date.now()) {
     const plates = (o.plates || []).map(digits).filter(Boolean);
     const st = plates.map((pl) => plateStatus.get(pl)).find(Boolean);
     group.push({
-      src: 'group', at: o.at, id: o.id, type: 'vehicle', kind: o.portal ? 'portal' : o.kind, title: KIND_RU[o.kind] || o.kind, plates, author: o.author, email: o.email || null,
+      src: 'group', at: o.at, id: o.id, type: 'vehicle', kind: o.portal ? 'portal' : o.kind, title: o.nature ? NATURE_RU[o.nature] : KIND_RU[o.kind] || o.kind, plates, author: o.author, email: o.email || null,
       text: o.text, portal: o.portal, money: { revenue: o.revenue, prepaid: o.prepaid, deposit: o.deposit, returned: o.out, received: o.moneyIn },
-      method: o.cash ? 'cash' : o.transfer ? 'transfer' : null, status: st?.status || (rec ? 'only_group' : 'no_report'), row: st?.row || plates.join(' + ')
+      method: o.cash ? 'cash' : o.transfer ? 'transfer' : null, status: o.nature ? 'info' : st?.status || (rec ? 'only_group' : 'no_report'), row: st?.row || plates.join(' + ')
     });
   }
   const groupExpenses = [];
@@ -468,11 +475,12 @@ export function moneyJournal(day, now = Date.now()) {
   if (r && data) {
     const at = r.ts;
     for (const x of data.income || []) {
+      const item = reportItem(x);
       const pl = digits(x.plate);
       const st = pl ? plateStatus.get(pl) : null;
-      acc.push({ src: 'acc', at, type: x.item === 'handover' ? 'handover' : 'vehicle', title: ITEM_RU[x.item] || x.item, vehicle: x.vehicle, plates: pl ? [pl] : [], text: x.text,
+      acc.push({ src: 'acc', at, type: item === 'handover' ? 'handover' : 'vehicle', title: ITEM_RU[item] || item, vehicle: x.vehicle, plates: pl ? [pl] : [], text: x.text,
         amount: x.amount, currency: x.currency, thb: thb(x.amount, x.currency), method: x.method, inCash: x.inCashColumn,
-        status: x.item === 'handover' || !pl ? 'info' : st?.status || 'only_acc', row: st?.row || pl });
+        status: item === 'handover' || item === 'sale' || !pl ? 'info' : st?.status || 'only_acc', row: st?.row || pl });
     }
     for (const x of data.returned || []) {
       const pl = digits(x.plate);
