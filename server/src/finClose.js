@@ -155,7 +155,8 @@ function flowFigures(rows, a, b, rates) {
     const prepaid = row.kind === 'booking' || row.kind === 'issue' ? m.prepaid : 0;
     const plate = m.plates[0]?.plate || '';
     if (m.revenue || prepaid) { s.income += m.revenue + prepaid; s.n++; }
-    if (m.deposit) addTo(s.dep.in, plate, m.deposit);
+    // Взятый залог — у каждой машины отчёта свой (бухгалтер вносит его за каждую отдельно)
+    if (m.deposit) for (const x of m.plates.length ? moneyPlates(m) : ['']) addTo(s.dep.in, x, x ? shareOf(m, x).deposit : m.deposit);
     // Возврат залога — по машинам (отчёт бывает на две); что бухгалтер записала другим днём, посчитано в тот день
     for (const x of refundParts(row, m)) {
       if (x.twin && (row.portal || todayIso(new Date(Date.parse(x.twin.at))) !== todayIso(new Date(row.at)))) continue;

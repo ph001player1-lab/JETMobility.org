@@ -443,6 +443,8 @@ export function moneyOf(row, rates) {
     outText: row.kind === 'return' ? outItems.map((i) => i.text || '') : [],
     outCash: row.kind === 'return' && outItem ? outItem.isCash || (/\bcash\b/i.test(outItem.text) && !outItem.transfer) : false,
     deposit: total((o) => o.deposit),
+    // Залог, как его взяли, по валютам («500 usd + 40,000 rub») — сравнить с записями бухгалтера (moneyTwins.js)
+    depCur: orders.flatMap((o) => (o.deposit > 0 && o.byKey.deposit?.cash) || []),
     // Залог, названный в самом отчёте о возврате («Deposit: 650 usdt» / «Deposit received: …»)
     returnDeposit: row.kind === 'return' ? total((o) => o.byKey.deposit?.thb || o.byKey.deposit_received?.thb) : 0,
     left: keySum('left'),

@@ -120,7 +120,7 @@ export function portalMoneyRows() {
       category: r.category, note: r.note || '', gross: inn ? r.thb : -r.thb,
       m: {
         revenue: rent + extras, rent, extras, moneyIn, inCash: moneyIn && cash ? [{ currency: r.currency, amount: inn ? r.amount : -r.amount }] : [],
-        cashLike: cash, transferLike: !cash, cashIn: moneyIn && cash ? moneyIn : 0,
+        cashLike: cash, transferLike: !cash, cashIn: moneyIn && cash ? moneyIn : 0, inCur: inn ? [{ currency: r.currency || 'THB', amount: r.amount }] : [],
         moneyOut: inn || back ? 0 : r.thb, outCur: inn || back ? [] : [{ currency: r.currency || 'THB', amount: r.amount }], outCash: !inn && !back && cash, deposit, returnDeposit: 0, left: 0, debt: 0, debtNote: null, toReceive: 0, toReturn: 0,
         bookingTotal: 0, prepaid: 0, receiver: r.by_name || r.by_email, plates: r.plate ? [{ plate: r.plate, model: null }] : [], from: null, to: null, keys: {}
       }

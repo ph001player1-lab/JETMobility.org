@@ -17,6 +17,9 @@
  * немного разные) и 'apart' (разные деньги — правило эту пару больше не склеивает).
  * Данные не меняются: всё считается на лету, поэтому старые записи тоже склеиваются.
  *
+ * Залог бывает записан частями: отчёт о выдаче двух машин — один, а бухгалтер вносит залог за каждую
+ * («500 usd + 40,000 rub» → четыре записи). Части сравниваем по валютам (depositParts).
+ *
  * Возврат залога — наоборот: считаем запись бухгалтера (решение владельца 25.12), а отчёт группы
  * о том же возврате её подтверждает. Один и тот же залог 200 $ в группе и у бухгалтера выходил разной
  * суммой в батах, и сверка складывала оба. Отдельные карты: outByPortal, outByGroup (см. refundTwins).
@@ -237,7 +240,65 @@ function buildMap() {
     if (u.sum + c.p.m.moneyIn > capOf(c.g.m) + 1) continue;
     add(c.p, c.g, c.part, 'rule');
   }
+
+  // 3. Залог по частям: за каждую машину отчёта и в каждой валюте отдельно
+  depositParts({ portal, portalById, rows, apart, byPortal, byGroup, usedOf, add });
   return { byPortal, byGroup, groups, ...refundTwins(refunds, outs, decisions, apart, { from, to }) };
+}
+
+/**
+ * Взятый залог, который бухгалтер записала частями: отчёт о выдаче двух машин (залог за каждую)
+ * или залог в двух валютах (запись на каждую). Та же машина, ±1 день, та же валюта, не больше, чем
+ * осталось в отчёте. Приход — по отчёту группы, поэтому записала меньше, чем в отчёте, — не страшно.
+ */
+function depositParts({ portal, portalById, rows, apart, byPortal, byGroup, usedOf, add }) {
+  const state = new Map(); // id отчёта → { whole, left: Map(валюта → сколько) }
+  const take = (left, p) => {
+    const { currency, amount } = p.m.inCur[0];
+    if (left.has(currency)) left.set(currency, Math.max(0, left.get(currency) - amount));
+    else left.clear(); // записала в другой валюте — сколько осталось в этой, уже не сказать
+  };
+  const stateOf = (g) => {
+    const id = String(g.id);
+    if (state.has(id)) return state.get(id);
+    const whole = new Map();
+    for (const c of g.m.depCur || []) whole.set(c.currency, (whole.get(c.currency) || 0) + c.amount);
+    const st = { whole, left: new Map(whole) };
+    for (const t of byGroup.get(id) || []) if (t.cover.deposit) take(st.left, portalById.get(t.portalId));
+    state.set(id, st);
+    return st;
+  };
+  /** 0 — вся сумма этой валюты, 1 — часть (одна из машин); null — не этот залог */
+  const fit = (p, g) => {
+    const two = new Set(g.plates).size > 1;
+    const { whole, left } = stateOf(g);
+    if (!two && whole.size < 2) return null; // одна машина и одна валюта — это правило выше и Аналитик
+    const { currency, amount } = p.m.inCur[0];
+    const rest = left.get(currency) || 0;
+    if (!(rest > 0)) return null;
+    if (Math.abs(amount - whole.get(currency)) <= 1) return amount <= rest + 1 ? 0 : null;
+    return two && amount <= rest * (1 + REFUND_TOL) + 1 ? 1 : null;
+  };
+  const cands = [];
+  for (const p of portal) {
+    const pid = pmId(p);
+    if (byPortal.has(pid) || !(p.m.deposit > 0)) continue;
+    const plate = digits(p.m.plates[0].plate);
+    for (const g of rows) {
+      if (!(g.m.deposit > 0) || !g.plates.includes(plate) || apart.has(`${pid}|${g.id}`)) continue;
+      const dd = Math.abs(dayNum(g.at) - dayNum(p.at));
+      const how = dd > NEAR_DAYS ? null : fit(p, g);
+      if (how !== null) cands.push({ p, pid, g, dd, how, dt: Math.abs(g.at - p.at) });
+    }
+  }
+  cands.sort((a, b) => a.dd - b.dd || a.how - b.how || a.dt - b.dt);
+  for (const c of cands) {
+    if (byPortal.has(c.pid) || fit(c.p, c.g) === null) continue;
+    // Отчёт сам посчитал этот залог — иначе запись бухгалтера остаётся
+    if (!coverOf(c.p.m, 'deposit', c.g, usedOf(String(c.g.id))).deposit) continue;
+    add(c.p, c.g, 'deposit', 'rule');
+    take(stateOf(c.g).left, c.p);
+  }
 }
 
 /* ------------------------------------------------------------ Возврат залога */

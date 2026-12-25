@@ -52,6 +52,10 @@ export function vehiclePayments(v) {
     if (m.shares) {
       const x = shareOf(m, r.plate);
       m = { ...m, revenue: x.revenue, deposit: x.deposit, moneyIn: x.moneyIn, debt: x.debt, prepaid: x.moneyIn ? Math.min(m.prepaid, x.moneyIn) : 0 };
+    } else if (m.plates.length > 1) {
+      // Две машины одним заказом («500 usd + 40,000 rub» за обе): каждой — равная доля, как в «Деньгах машины» и «Финансах»
+      const part = m.plates.filter((p) => plateKey(p.plate) === key).length / m.plates.length;
+      if (part) m = { ...m, revenue: m.revenue * part, deposit: m.deposit * part, moneyIn: m.moneyIn * part, debt: m.debt * part, prepaid: m.prepaid * part };
     }
     // Залог вернули, и бухгалтер это записала: её запись в списке уже есть — отчёт только подтверждает её, в суммы не идёт.
     // В отчёте на две машины у каждой — свой залог
