@@ -276,6 +276,19 @@ export async function inventoryPhotoAdd(staff, req, res, url) {
   sendJson(res, 200, { ok: true, inv: inv.id, id });
 }
 
+/**
+ * POST /api/staff/inventory/trouble { lost, count, error, mb } — телефон не смог загрузить часть фото: причину — в журнал
+ * сервера (Настройки → Сервер), иначе её видно только на экране сотрудника
+ */
+export async function inventoryTrouble(staff, req, res) {
+  need(staff);
+  const b = await readJson(req);
+  const word = (v, max) => String(v ?? '').replace(/[^\p{L}\p{N} .,:;()/_-]+/gu, ' ').trim().slice(0, max);
+  const count = Object.entries(b.count && typeof b.count === 'object' ? b.count : {}).slice(0, 5).map(([k, n]) => `${word(k, 30)} ${Number(n) || 0}`).join(', ');
+  console.warn(`Inventory: ${Number(b.lost) || 0} photos not uploaded from the phone (${count}) — ${word(b.error, 160)}, up to ${Number(b.mb) || 0} MB; ${word(req.headers['user-agent'], 160)}`);
+  sendJson(res, 200, { ok: true });
+}
+
 /** POST /api/staff/inventory/thumb?id= — маленькая копия для списка (её делает телефон) */
 export async function inventoryThumbAdd(staff, req, res, url) {
   need(staff);

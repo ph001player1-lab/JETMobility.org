@@ -10,7 +10,7 @@
 import { config } from './config.js';
 import * as db from './db.js';
 import { getRows, sheetsEnabled } from './google/sheets.js';
-import { ADMIN_ROLE, GUEST_ROLE, activeStaff, importLegacyStaff, importLegacyAdmins, staffByEmail } from './access.js';
+import { ADMIN_ROLE, GUEST_ROLE, activeStaff, importLegacyStaff, importLegacyAdmins, staffByEmail, staffByLogin } from './access.js';
 
 const USERS_SHEET = 'Users';
 const CACHE_MS = 2 * 60 * 1000;
@@ -83,12 +83,15 @@ export async function findStaff(email) {
   const key = normalizeEmail(email);
   const admin = (await loadAdmins()).admins.get(key);
   if (admin) return admin;
-  const staff = staffByEmail(key);
+  // Второй вход в общий кабинет (staffByLogin): права и данные — учётной записи, имя — того, кто вошёл
+  const second = staffByEmail(key) ? null : staffByLogin(key);
+  const staff = second?.staff || staffByEmail(key);
   if (!staff) return null;
   // Гостю кабинеты агента и инвестора не открываются и сообщения в Telegram не идут, даже если привязка осталась от прежней роли
   const guest = staff.roleId === GUEST_ROLE;
   return {
-    email: staff.email, name: staff.name, role: staff.roleId, telegramId: guest ? null : staff.telegramId, staffId: staff.id, sourceId: guest ? null : staff.sourceId,
+    ...(second ? { loginEmail: second.login.email, loginWhatsapp: second.login.whatsapp } : {}),
+    email: staff.email, name: second?.login.name || staff.name, role: staff.roleId, telegramId: guest ? null : staff.telegramId, staffId: staff.id, sourceId: guest ? null : staff.sourceId,
     investorPercent: guest ? null : staff.investorPercent, game: staff.game
   };
 }
@@ -97,7 +100,10 @@ export async function findStaff(email) {
 export async function staffPhones() {
   const phones = new Map();
   // Имя-заглушка из одних цифр («+66 90 293 5085») не подменяет имя из самого WhatsApp
-  for (const s of activeStaff()) if (/\p{L}/u.test(s.name)) for (const phone of phonesOf(s.whatsapp)) phones.set(phone, s.name);
+  for (const s of activeStaff()) {
+    if (/\p{L}/u.test(s.name)) for (const phone of phonesOf(s.whatsapp)) phones.set(phone, s.name);
+    for (const x of s.logins) if (x.active) for (const phone of phonesOf(x.whatsapp)) phones.set(phone, x.name);
+  }
   return phones;
 }
 

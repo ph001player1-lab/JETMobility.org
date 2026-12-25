@@ -300,3 +300,16 @@ test('дополнить завершённую можно в течение с�
   const h = (await call(inv.inventoryGet)).history;
   assert.deepEqual(h.map((x) => x.id), [b.inv, last, first]);
 });
+
+test('фото не ушли с телефона — причина в журнале сервера; лишнего туда не пишем; гостю нельзя', async () => {
+  const lines = [];
+  const warn = console.warn;
+  console.warn = (x) => lines.push(String(x));
+  try {
+    await call(inv.inventoryTrouble, { body: { lost: 3, count: { read: 2, 'net<b>': 1 }, error: 'NotReadableError\n<script>', mb: 9 } });
+  } finally { console.warn = warn; }
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /3 photos not uploaded from the phone \(read 2, net b 1\) — NotReadableError script, up to 9 MB/);
+  assert.doesNotMatch(lines[0], /[<>\n]/);
+  await assert.rejects(call(inv.inventoryTrouble, { body: {}, who: { email: 'g@test.dev', role: 'guest' } }), (e) => e.status === 403);
+});

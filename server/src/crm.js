@@ -24,7 +24,7 @@ import { groupStatusByPlate } from './journal/reconcile.js';
 import { getFleet, plateKey } from './fleet.js';
 import { cancelledBookings } from './vehicleStatus.js';
 import { staffPhones } from './staffUsers.js';
-import { GUEST_ROLE } from './access.js';
+import { activeStaff } from './access.js';
 
 const DAY_MS = 86400000;
 const LOST_DAYS = 90;
@@ -225,8 +225,7 @@ function lookupMaps(rows) {
 /** Номера агентов с кабинетом (последние 9 цифр): такой «Contact» в отчёте — сам агент, а не клиент */
 function agentPhoneTails() {
   try {
-    return new Set(db.raw.prepare('SELECT whatsapp FROM access_staff WHERE active = 1 AND source_id IS NOT NULL AND role_id != ?').all(GUEST_ROLE)
-      .flatMap((r) => String(r.whatsapp || '').split(/[,;\s]+/)).map(digits).filter((d) => d.length >= 8).map((d) => d.slice(-9)));
+    return new Set(activeStaff().filter((s) => s.sourceId).flatMap((s) => s.phones).map((d) => d.slice(-9)));
   } catch { return new Set(); }
 }
 const agentContact = (keys, tails) => tails.size > 0 && keys.phones.length > 0 && !keys.telegram && keys.phones.every((p) => tails.has(digits(p).slice(-9)));
@@ -352,8 +351,13 @@ export function importClients(buffer, by) {
 /* --------------------------------------------------- Сбор истории клиентов */
 
 let cache = null;
-const invalidate = () => { cache = null; };
+let building = null;   // сборка, которая идёт сейчас: { now, promise }
+let edits = 0;         // сколько раз клиентов меняли: сборка, начатая до правки, в кэш не ложится
+const invalidate = () => { cache = null; building = null; edits += 1; };
 const dayStart = (iso) => Date.parse(`${iso}T00:00:00+07:00`);
+// Для теста скорости: сколько раз собирали базу клиентов
+let builds = 0;
+export const _indexBuilds = () => builds;
 
 /**
  * Все клиенты с историей. Аренда из группы: выдача (с контактом) + продления,
@@ -362,7 +366,18 @@ const dayStart = (iso) => Date.parse(`${iso}T00:00:00+07:00`);
  */
 async function buildIndex(now = Date.now()) {
   if (cache && now - cache.at < CACHE_MS) return cache;
+  // «Парк» спрашивает клиента сразу по всем машинам: кэш пуст — собираем один раз и ждём эту же сборку.
+  // Раньше каждая машина собирала всю базу клиентов сама — десятки сборок подряд, сервер замирал (25.12)
+  if (building && Math.abs(now - building.now) < CACHE_MS) return building.promise;
+  const own = { now };
+  building = own;
+  own.promise = buildIndexNow(now).finally(() => { if (building === own) building = null; });
+  return own.promise;
+}
+
+async function buildIndexNow(now) {
   syncContacts();
+  const startedAt = edits;
   const rows = q.all.all().map(rowOf);
   const maps = lookupMaps(rows);
   const clients = new Map(rows.filter((r) => !r.mergedInto).map((r) => [r.id, {
@@ -585,8 +600,10 @@ async function buildIndex(now = Date.now()) {
   }
   for (const c of clients.values()) c.dupes = [...(dupes.get(c.id) || new Map())].map(([id, reason]) => ({ id, reason }));
 
-  cache = { at: now, clients, shared: maps.shared, reportClient, maps, agentRentals };
-  return cache;
+  const value = { at: now, clients, shared: maps.shared, reportClient, maps, agentRentals };
+  if (edits === startedAt) cache = value;
+  builds += 1;
+  return value;
 }
 
 const clientBrief = (c) => (c ? { id: c.id, name: c.name, phone: c.phones?.[0] || null } : null);

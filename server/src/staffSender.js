@@ -16,8 +16,7 @@
  */
 
 import * as db from './db.js';
-import { activeStaff, getRole, ADMIN_ROLE } from './access.js';
-import { phonesOf } from './staffNames.js';
+import { activeStaff, getRole, nameByPhone, ADMIN_ROLE } from './access.js';
 import { tail9 } from './agentClients.js';
 import { nowIso } from './util.js';
 
@@ -80,10 +79,11 @@ export function senderOf({ channel, phone = null, chatId = null, telegramId = nu
   }
   const t = tail9(phone);
   const tg = String(telegramId ?? (channel === 'telegram' ? chatId : '') ?? '').replace(/^tg:/, '');
-  const person = staffList().find((s) => (t && phonesOf(s.whatsapp).some((p) => tail9(p) === t))
+  const person = staffList().find((s) => (t && s.phones.some((p) => tail9(p) === t))
     || (tg && s.telegramId && String(s.telegramId) === tg));
   if (person) {
-    if (person.sourceId) return { kind: 'agent', name: person.name || '', note: person.name || '', how: 'access' };
+    const name = nameByPhone(person, phone) || '';
+    if (person.sourceId) return { kind: 'agent', name, note: name, how: 'access' };
     const role = roleTitle(person);
     return { kind: 'staff', name: person.name || '', note: [role, person.name].filter(Boolean).join(' · '), how: 'access' };
   }

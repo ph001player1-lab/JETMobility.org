@@ -480,7 +480,7 @@
       // Объясняем, что сделать, и отмечаем у админа в «Доступах» (какой браузер)
       if (!error && state.signedInAt && Date.now() - state.signedInAt < 120000) {
         error = t('login.cookieLost');
-        fetch(API + '/login-trouble', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: state.user.email }) }).catch(() => {});
+        fetch(API + '/login-trouble', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: state.user.loginEmail || state.user.email }) }).catch(() => {});
       }
       state.user = null;
       state.signedInAt = 0;
@@ -2173,7 +2173,7 @@
     uploadImage: (url, blob) => uploadImage(url, blob),
     // Скриншот — до 2000 px по большей стороне, JPEG (мелкий текст Автопроката читается)
     prepareShot: async (file) => {
-      const canvas = toCanvas(await decodeFile(file), 2000);
+      const canvas = await shrink(file, 2000);
       return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.88));
     },
     openVehicle: (plate) => openVehicle(plate),
@@ -2194,8 +2194,10 @@
     // До 2000 px: номер на табличке читается, а фото грузится быстро. С меткой: повтор того же файла не читаем
     prepareShot: (file) => shotWithMark(file, 2000),
     makeThumb: async (blob) => {
-      const canvas = toCanvas(await decodeFile(blob), 360);
-      return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.75));
+      const canvas = await shrink(blob, 360);
+      const small = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.75));
+      freeImage(canvas);
+      return small;
     },
     openVehicle: (plate) => openVehicle(plate),
     afterChange: () => { if (state.tab === 'home') myDay.load?.(true); }
@@ -2242,7 +2244,7 @@
     uploadImage: (url, blob) => uploadImage(url, blob),
     // Скриншот уменьшаем в браузере (до 2000 px по большей стороне) и сжимаем в JPEG
     prepareShot: async (file) => {
-      const canvas = toCanvas(await decodeFile(file), 2000);
+      const canvas = await shrink(file, 2000);
       return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
     },
     onBadge: (count, handler) => setTicketsBadge(count, handler),
@@ -3988,12 +3990,28 @@
    * и когда снято (EXIF, иначе дата файла). По метке сервер узнаёт при возврате старое фото с выдачи
    */
   async function shotWithMark(file, maxSide) {
-    const canvas = toCanvas(await decodeFile(file), maxSide);
+    const canvas = await shrink(file, maxSide);
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
     if (blob) {
       try { blob.mark = { ph: dHash(canvas), sha: await fileSha(file), shot: await shotDate(file) }; } catch { /* без метки */ }
     }
+    freeImage(canvas);
     return blob;
+  }
+
+  /**
+   * Освободить память картинки. Открытое фото с телефона (12–50 Мп) занимает 50–200 МБ, и браузер сам отдаёт
+   * эту память не сразу: на десятках фото подряд телефону её не хватало, и загрузка срывалась
+   */
+  function freeImage(source) {
+    if (source?.close) source.close();
+    else if (source?.getContext) { source.width = 0; source.height = 0; }
+  }
+
+  /** Файл → уменьшенная картинка; само фото сразу убираем из памяти */
+  async function shrink(file, maxSide) {
+    const source = await decodeFile(file);
+    try { return toCanvas(source, maxSide); } finally { freeImage(source); }
   }
 
   /** Отпечаток картинки: 9×8 средних яркостей, бит — «правая клетка светлее левой» (16 hex) */

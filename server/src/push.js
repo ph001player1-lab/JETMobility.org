@@ -187,6 +187,22 @@ export function vapidKeys() {
   return keys;
 }
 
+/**
+ * Прочитать данные, зашифрованные открытым ключом сервера (его отдаёт /push/key): личные данные для разовых правок
+ * в открытом репозитории. Запись: разовый ключ P-256 (65 байт) + iv (12) + метка (16) + шифр AES-256-GCM
+ */
+export function openSealed(text) {
+  const raw = fromB64u(text);
+  const k = vapidKeys();
+  const eph = raw.subarray(0, 65);
+  const publicKey = crypto.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: b64u(eph.subarray(1, 33)), y: b64u(eph.subarray(33, 65)) }, format: 'jwk' });
+  const secret = crypto.diffieHellman({ privateKey: k.priv, publicKey });
+  const key = Buffer.from(crypto.hkdfSync('sha256', secret, Buffer.concat([eph, fromB64u(k.pub)]), 'kokon one-off sealed', 32));
+  const d = crypto.createDecipheriv('aes-256-gcm', key, raw.subarray(65, 77));
+  d.setAuthTag(raw.subarray(77, 93));
+  return Buffer.concat([d.update(raw.subarray(93)), d.final()]).toString('utf8');
+}
+
 /** Подпись запроса к службе уведомлений (RFC 8292): JWT ES256 на 12 часов */
 export function vapidHeader(endpoint, now = Date.now()) {
   const k = vapidKeys();

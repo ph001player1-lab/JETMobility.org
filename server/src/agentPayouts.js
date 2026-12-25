@@ -421,7 +421,10 @@ export async function agentMoneyView(staff, sourceId) {
       how: ownerFlags.has(p.expense_id) ? 'owner' : METHOD_HOW[p.method] || null, method: p.method || '', withExpense: Boolean(p.expense_id)
     })),
     open: open ? { ...view(open) } : null,
-    agents: agentsOfSource(s.id).filter((a) => a.workStatus !== 'fired').map((a) => ({ id: a.id, name: a.name || a.email, whatsapp: a.whatsapp || '', telegramId: a.telegramId || '' })),
+    agents: agentsOfSource(s.id).filter((a) => a.workStatus !== 'fired').flatMap((a) => [
+      { id: a.id, name: a.name || a.email, whatsapp: a.whatsapp || '', telegramId: a.telegramId || '' },
+      ...a.logins.filter((x) => x.active).map((x) => ({ id: a.id, name: x.name, whatsapp: x.whatsapp, telegramId: '' }))
+    ]),
     cashThb: Math.max(0, cash?.onHand.THB || 0),
     canPay: canClosePayouts(staff),
     canDelete: isOwnerOrAdmin(staff)
@@ -446,7 +449,7 @@ export async function agentMoneySummary(sources) {
       out[s.id] = {
         due: pic.accruedDue, expected: pic.expected, expectedLeft: expectedLeftOf(pic), debt: pic.debt,
         paid: pic.paid, advance: pic.advanceOut,
-        phones: agentsOfSource(s.id).filter((a) => a.workStatus !== 'fired').map((a) => a.whatsapp).filter(Boolean),
+        phones: agentsOfSource(s.id).filter((a) => a.workStatus !== 'fired').flatMap((a) => a.phones),
         plates: [...new Set([...pic.items.flatMap((x) => x.plates), ...balanceOf(s.id).accruals.flatMap((a) => platesOf(a.plates))])].slice(0, 60),
         requests: [...new Set([...pic.items.map((x) => x.requestId), ...balanceOf(s.id).accruals.map((a) => a.request_id)].filter(Boolean))].slice(0, 60)
       };

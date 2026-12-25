@@ -16,8 +16,8 @@ import * as ws from './api.js';
 import { carSegments, statusAt, freeFromAt, isFreeBetween, mapLimit } from './timeline.js';
 import { getFleet, plateKey } from '../fleet.js';
 import { recordWsSnapshot } from '../journal/wsHistory.js';
-import { isSold, rememberSoldModels } from '../sold.js';
-import { canonPlate, hasAliases } from '../plateAlias.js';
+import { isSold, rememberSoldModels, soldState } from '../sold.js';
+import { canonPlate, hasAliases, aliasState } from '../plateAlias.js';
 import * as db from '../db.js';
 
 const DAY_MS = 86400000;
@@ -117,9 +117,20 @@ export function getWsSnapshot() {
   return wsCompareOn() ? getWsSnapshotRaw() : null;
 }
 
-/** Снимок Автопроката даже при выключенной сверке — для счётчика «Есть только в Автопрокате» у Аналитика */
+/**
+ * Снимок Автопроката даже при выключенной сверке — для счётчика «Есть только в Автопрокате» у Аналитика.
+ * Пока снимок, проданные и номера те же — отдаём ОДИН И ТОТ ЖЕ объект: по нему другие модули узнают, что считать
+ * заново не нужно. Раньше объект был новый на каждый вызов, и «Парк» пересчитывал аренды на каждую машину (25.12)
+ */
+let ready = null;
 export function getWsSnapshotRaw() {
   if (!snapshot) return snapshot;
+  const [sold, alias] = [soldState(), aliasState()];
+  if (!ready || ready.snapshot !== snapshot || ready.sold !== sold || ready.alias !== alias) ready = { snapshot, sold, alias, value: cleanSnapshot() };
+  return ready.value;
+}
+
+function cleanSnapshot() {
   // Номер сменили в портале после последней загрузки Автопроката — снимок сразу с новым номером
   const renamed = hasAliases() && snapshot.cars.some((c) => canonPlate(c.plate) !== c.plate);
   if (!renamed && !snapshot.cars.some((c) => isSold(c.plate))) return snapshot;

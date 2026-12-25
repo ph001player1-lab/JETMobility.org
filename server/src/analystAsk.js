@@ -268,7 +268,7 @@ export function tagOf(author) {
   if (a.startsWith('lid:')) return a.replace(/\D/g, '') ? { id: a, at: a.replace(/\D/g, '') } : null;
   const n = a.replace(/\D/g, '');
   if (n.length < 8) return null;
-  const staff = activeStaff().some((s) => String(s.whatsapp || '').split(/[,;/]+/).some((p) => p.replace(/\D/g, '') === n));
+  const staff = activeStaff().some((s) => s.phones.includes(n));
   return staff ? { id: n, at: n } : null;
 }
 

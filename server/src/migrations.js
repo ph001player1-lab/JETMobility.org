@@ -1910,7 +1910,8 @@ export const MIGRATIONS = [
   { version: 79, name: 'Переписка: сообщения, которые бот начал сам, доставка и «не пишите мне»', up: autoMessages },
   { version: 80, name: 'Инвесторы: выплата знает запись бухгалтера, по которой её нашли', up: investorPayoutSource },
   { version: 81, name: 'ИИ: все сотрудники на Sonnet 5.6, глубина Medium, у сложных задач Extra', up: allSonnet56 },
-  { version: 82, name: '📋 Инвентаризация парка по фото: проверки и фотографии', up: inventoryTables }
+  { version: 82, name: '📋 Инвентаризация парка по фото: проверки и фотографии', up: inventoryTables },
+  { version: 83, name: 'Ещё один вход в тот же кабинет: своя почта, имя и WhatsApp', up: secondLogins }
 ];
 
 /**
@@ -3158,5 +3159,24 @@ function inventoryTables(db) {
       picks    TEXT
     );
     CREATE INDEX IF NOT EXISTS inventory_photos_inv ON inventory_photos (inv_id, id);
+  `);
+}
+
+/**
+ * Миграция 83 (решение владельца 25.12): один кабинет на двоих — второй вход в учётную запись «Доступов»
+ * со своей почтой, именем и WhatsApp (access.js: saveLogin, staffByLogin).
+ */
+function secondLogins(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS access_logins (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      staff_id   INTEGER NOT NULL,
+      name       TEXT NOT NULL,
+      email      TEXT NOT NULL UNIQUE,
+      whatsapp   TEXT,
+      active     INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
 }

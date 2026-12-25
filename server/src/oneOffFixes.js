@@ -16,8 +16,9 @@ import { findAvailableModels } from './fleet.js';
 import { mergeRequests } from './requestMerge.js';
 import { telegramEnabled, sendMessage } from './telegram/api.js';
 import { logOut, chatForRequest } from './botChats.js';
-import { saveSource, placeSource, sourceByCode, sourceById, rememberChatAd } from './marketing.js';
-import { activeStaff, investors, saveStaff, setStaffAvatar, ADMIN_ROLE } from './access.js';
+import { saveSource, placeSource, sourceByCode, sourceById, allSources, rememberChatAd, GRID, HQ } from './marketing.js';
+import { openSealed } from './push.js';
+import { activeStaff, investors, allStaff, saveLogin, saveStaff, setStaffAvatar, ADMIN_ROLE } from './access.js';
 import { gameRole } from './game.js';
 import { cleanAvatar } from './avatars.js';
 import { setRequestSender } from './staffSender.js';
@@ -1449,9 +1450,70 @@ export async function returnFiveRents528() {
   console.log(`One-off: five rents closed as not issued — ${text}`);
 }
 
+/** Почты и телефоны двух людей: репозиторий открытый, поэтому они зашифрованы открытым ключом сервера (push.js, openSealed) */
+const DIRECTOR_CONTACTS = 'BOoeDu-6JsckaSGFKVJya6roOcQdlY4rffcCcVjDrl0N95xo3M65XnKGdv6FOx0YyESvsP5R-LJyTbqX028T6mYprmN3zJS_pcrT01P-Je3FH5Gsuqa-STn09ogqUapvAVsAIhvlnLCFXBK2HkOYSLieptb0KPa_XtvrCqxtQEmF9pLFJ-5j9IakkSlhtl1VAC66OxX7Ck8tu9L_Cvl61t6dXi8KdcG9so6DmedXeS0dX129MoqRkyiG-q96nwd3pIh6mUUtkoI93QQwJWjIhTG8fsW9';
+
+/** Свободное место на карте «Маркетинга» — не вплотную к другим источникам и офису */
+function freeCell() {
+  const taken = [...allSources().filter((x) => x.active && x.col !== null && x.col !== undefined), { col: Math.floor(HQ.x / GRID.cell), row: Math.floor(HQ.y / GRID.cell) }];
+  for (let row = 2; row < GRID.rows - 1; row += 1) {
+    for (let col = 2; col < GRID.cols - 2; col += 1) {
+      if (taken.every((x) => Math.abs(x.col - col) >= 4 || Math.abs(x.row - row) >= 3)) return { col, row };
+    }
+  }
+  return null;
+}
+
+/**
+ * «Сергей Режиссёр» (решение владельца 25.12): один кабинет на двоих, и агент (10 % с аренды), и инвестор (65 % ему,
+ * 35 % нам) двух машин — BYD Atto 9321 и Deepal S07 5811. Второй вход — его сотрудник. Расчёт — с декабря 2026.
+ * Строго: такой записи ещё нет, у обеих машин нет другого инвестора. Писем и сообщений им не отправляем
+ */
+export async function sharedCabinet544(sealed = DIRECTOR_CONTACTS) {
+  const FLAG = 'fix:shared-cabinet-544';
+  if (db.getSetting(FLAG)) return;
+  const NAME = 'Сергей Режиссёр';
+  const SINCE = '2026-12';
+  const cars = ['9321', '5811'].map((n) => listVehicles().find((v) => digits(v.plate) === n));
+  const asSeen = cars.every((v) => v && !v.investorId) && /atto/i.test(`${cars[0].brand} ${cars[0].model}`) && /deepal/i.test(`${cars[1].brand} ${cars[1].model}`)
+    && !allStaff().some((s) => s.name === NAME) && !allSources().some((s) => s.name === NAME);
+  if (!asSeen) {
+    db.setSetting(FLAG, `skipped ${new Date().toISOString()}: data differs`);
+    console.log('One-off: shared cabinet — skipped, data differs');
+    return;
+  }
+  // Не расшифровалось (на сервере другой ключ) — заводим без почт: их впишут в «Доступах»
+  let people = [];
+  try { people = JSON.parse(openSealed(sealed)); } catch (err) { console.error(`One-off: shared cabinet — contacts not decrypted (${err.message}), add the emails in «Доступы»`); }
+  const [first = {}, second] = people;
+  const notAdmin = (email) => config.staff.extraEmails.includes(email);
+  let id = null;
+  db.raw.exec('BEGIN');
+  try {
+    const sourceId = saveSource({ name: NAME, kind: 'agent', costType: 'commission', costValue: 10, active: true, notes: 'Агент и владелец двух машин: 9321 и 5811. Кабинет один на двоих.' });
+    const cell = freeCell();
+    if (cell) placeSource(sourceId, cell.col, cell.row);
+    id = saveStaff({ name: NAME, email: first.email, whatsapp: first.whatsapp, roleId: 'agent', sourceId, investorPercent: '65', investorNegative: 'carry' }, FIXER.name, { isAdminEmail: notAdmin }).id;
+    db.raw.prepare('UPDATE access_staff SET investor_since = ? WHERE id = ?').run(SINCE, id);
+    for (const v of cars) {
+      db.raw.prepare('UPDATE fleet_vehicles SET investor_id = ?, investor_percent = NULL WHERE id = ? AND investor_id IS NULL').run(id, v.id);
+      db.raw.prepare('INSERT INTO fleet_log (at, by, plate, action, details) VALUES (?, ?, ?, ?, ?)')
+        .run(new Date().toISOString(), FIXER.name, v.plate, 'investor', JSON.stringify({ investor: `— → ${id}`, percent: '— → —' }));
+    }
+    if (second) saveLogin({ staffId: id, name: 'Сергей (сотрудник Режиссёра)', email: second.email, whatsapp: second.whatsapp }, FIXER.name, { isAdminEmail: notAdmin });
+    db.setSetting(FLAG, `done ${new Date().toISOString()}: staff #${id}, source #${sourceId}, logins ${people.length}`);
+    db.raw.exec('COMMIT');
+  } catch (err) {
+    db.raw.exec('ROLLBACK');
+    throw err;
+  }
+  await resetAll();
+  console.log(`One-off: shared cabinet «${NAME}» — staff #${id}, sign-ins ${people.length}, vehicles 9321 and 5811`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

@@ -206,9 +206,14 @@ async function notifyAgents(sourceId, build) {
   for (const agent of agentsOfSource(sourceId)) await notifyAgent(agent, build);
 }
 
-/** Сообщение одному агенту: Telegram, если не дошло — письмо */
+/** Сообщение агенту: Telegram, если не дошло — письмо; второму человеку с тем же кабинетом — письмом на его почту */
 export async function notifyAgent(agent, build) {
-  const lang = langOf(agent.email);
+  await noticeTo(agent, build);
+  for (const x of agent.logins || []) if (x.active) await noticeTo({ email: x.email, name: x.name, account: agent.email }, build);
+}
+
+async function noticeTo(agent, build) {
+  const lang = langOf(agent.account || agent.email);
   const { text, subject } = build(lang);
   const body = `${text}\n\n${tx(lang, 'link', { url: `${config.staff.url}/#cabinet` })}`;
   if (telegramEnabled && agent.telegramId) {
@@ -367,7 +372,7 @@ export function outsideAgents({ from, to }, now = Date.now()) {
     const s = a.sourceId ? sourceById(a.sourceId) : null;
     const email = String(a.email || '').toLowerCase();
     const active = email ? q.lastActive.get(email)?.d || null : null;
-    const login = email ? q.lastLogin.get(email)?.at || null : null;
+    const login = [email, ...a.logins.map((x) => x.email)].filter(Boolean).map((e) => q.lastLogin.get(e)?.at).filter(Boolean).sort().pop() || null;
     const loginDay = login ? new Date(Date.parse(login) + 7 * 3600000).toISOString().slice(0, 10) : null;
     const lastSeen = [active, loginDay].filter(Boolean).sort().pop() || null;
     return {
@@ -666,7 +671,8 @@ export function agentCash(agent) {
   const keep = Math.min(commissionDue, thb);
   const toOffice = Object.fromEntries(Object.entries(onHand).map(([c, v]) => [c, c === 'THB' ? thb - keep + debt : Math.max(0, v)]).filter(([, v]) => v > 0));
   return {
-    staffId: agent?.id || null, name: agent?.name || agent?.email || '', onHand, commissionDue, debt, keep, toOffice,
+    // Кабинет на двоих — наличные общие: подпись — имя учётной записи, а не того, кто сейчас вошёл
+    staffId: agent?.id || null, name: staffByEmail(email)?.name || agent?.name || email, onHand, commissionDue, debt, keep, toOffice,
     lastHandover: handovers[0]?.at || null,
     handovers: handovers.slice(0, 20).map((h) => ({ id: h.id, at: h.at, currency: h.currency, amount: round(h.amount), kept: h.kept || 0, debt: round(h.debt || 0), note: h.note || '', by: h.by_name || h.by_email || '' }))
   };

@@ -22,7 +22,6 @@ import { HttpError } from './http.js';
 import { roleOf, can, canFixDeals } from './roles.js';
 import { activeStaff } from './access.js';
 import { sourceById, agentCodes } from './marketing.js';
-import { phonesOf } from './staffNames.js';
 import { tail9 } from './agentClients.js';
 import { linkRequest, linkState } from './requestLinks.js';
 
@@ -73,7 +72,7 @@ export function agentsList() {
     const src = s.sourceId ? sourceById(s.sourceId) : null;
     if (!src) continue;
     out.push({ id: s.id, email: s.email, name: s.name || s.email, sourceId: src.id, source: src.name, sourceCode: src.code,
-      phones: phonesOf(s.whatsapp), telegramId: s.telegramId || '' });
+      phones: s.phones, telegramId: s.telegramId || '' });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -356,7 +355,7 @@ const fill = (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => String(v[k] ?? ''));
 function staffOfAuthor(author) {
   const t = tail9(author);
   if (!t) return null;
-  return activeStaff().find((s) => phonesOf(s.whatsapp).some((p) => tail9(p) === t)) || null;
+  return activeStaff().find((s) => s.phones.some((p) => tail9(p) === t)) || null;
 }
 
 /** Новый вопрос: автору (push + Telegram), админам (Telegram), в группу (бот отвечает на отчёт) */

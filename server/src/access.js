@@ -128,6 +128,13 @@ const q = {
   setWork: db.raw.prepare('UPDATE access_staff SET active = ?, work_status = ?, updated_at = ? WHERE id = ?'),
   bySource: db.raw.prepare('SELECT * FROM access_staff WHERE source_id = ? AND active = 1'),
   deleteStaff: db.raw.prepare('DELETE FROM access_staff WHERE id = ?'),
+  logins: db.raw.prepare('SELECT * FROM access_logins ORDER BY id'),
+  loginById: db.raw.prepare('SELECT * FROM access_logins WHERE id = ?'),
+  loginByEmail: db.raw.prepare('SELECT * FROM access_logins WHERE email = ?'),
+  addLogin: db.raw.prepare('INSERT INTO access_logins (staff_id, name, email, whatsapp, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+  updateLogin: db.raw.prepare('UPDATE access_logins SET name = ?, email = ?, whatsapp = ?, active = ?, updated_at = ? WHERE id = ?'),
+  deleteLogin: db.raw.prepare('DELETE FROM access_logins WHERE id = ?'),
+  deleteLoginsOf: db.raw.prepare('DELETE FROM access_logins WHERE staff_id = ?'),
   log: db.raw.prepare('INSERT INTO access_log (at, by, action, details) VALUES (?, ?, ?, ?)'),
   lastLog: db.raw.prepare('SELECT * FROM access_log ORDER BY id DESC LIMIT ?')
 };
@@ -563,8 +570,29 @@ const notGuest = (row) => row.role_id !== GUEST_ROLE;
 
 const digitsOnly = (value) => String(value || '').replace(/\D/g, '');
 
+/**
+ * «Ещё один вход» (решение владельца 25.12): один кабинет на двоих. Учётная запись одна — права, источник, доля
+ * инвестора, заявки и «своё» общие, а у второго человека свои имя, почта (код входа) и WhatsApp.
+ * Списки сотрудников собирают на каждый запрос, поэтому входы держим в памяти до первой правки.
+ */
+let loginMemo = null;
+function loginsByStaff() {
+  if (loginMemo) return loginMemo;
+  loginMemo = new Map();
+  for (const r of q.logins.all()) {
+    const x = { id: r.id, name: r.name, email: r.email, whatsapp: r.whatsapp || '', active: Boolean(r.active) };
+    loginMemo.set(r.staff_id, [...(loginMemo.get(r.staff_id) || []), x]);
+  }
+  return loginMemo;
+}
+// Номер могли записать с пробелами («+66 81 …») — это один номер, а не три; длиннее 15 цифр — несколько номеров через пробел
+const phoneList = (value) => String(value || '').split(/[,;/]+/).flatMap((x) => (digitsOnly(x).length > 15 ? x.split(/\s+/) : [x])).map(digitsOnly).filter((x) => x.length >= 8);
+
 // Без почты сотрудник есть в списке, но войти в портал не может («не подключён»)
 const publicStaff = (row) => ({
+  // Ещё входы в тот же кабинет; phones — все номера WhatsApp, по которым узнаём этого человека (и второго тоже)
+  logins: loginsByStaff().get(row.id) || [],
+  phones: [...new Set([row.whatsapp, ...(loginsByStaff().get(row.id) || []).filter((x) => x.active).map((x) => x.whatsapp)].flatMap(phoneList))],
   id: row.id, name: row.name, email: row.email || '', telegramId: row.telegram_id || '', whatsapp: row.whatsapp || '',
   roleId: row.role_id, active: Boolean(row.active), connected: Boolean(row.email), rate: row.rate || 0, dayRate: row.day_rate || 0,
   sourceId: row.source_id || null,
@@ -618,7 +646,7 @@ export function takerEmail(takenById, takenByName) {
   if (id.startsWith('portal:')) return id.slice(7) || null;
   const rows = q.staff.all().filter((r) => r.active && r.email);
   const tail = (s) => String(s || '').replace(/\D/g, '').slice(-9);
-  const row = (id.startsWith('wa:') && tail(id) && rows.find((r) => tail(r.whatsapp) === tail(id)))
+  const row = (id.startsWith('wa:') && tail(id) && rows.find((r) => publicStaff(r).phones.some((x) => tail(x) === tail(id))))
     || (id && !id.startsWith('wa:') && rows.find((r) => String(r.telegram_id || '') === id))
     || (takenByName && rows.find((r) => r.name === takenByName))
     || null;
@@ -632,6 +660,25 @@ export function staffByEmail(email) {
   const row = q.staffByEmail.get(key);
   return row && row.active ? publicStaff(row) : null;
 }
+
+/**
+ * Второй вход по почте: { staff, login } или null. Выключен он сам или вся запись, у записи нет своей почты
+ * (по ней общие данные кабинета) — не входит. Админу второй вход не даётся
+ */
+export function staffByLogin(email) {
+  const key = String(email || '').trim().toLowerCase();
+  const login = key ? q.loginByEmail.get(key) : null;
+  const row = login?.active ? q.staffById.get(login.staff_id) : null;
+  if (!row?.active || !row.email || row.role_id === ADMIN_ROLE) return null;
+  return { staff: publicStaff(row), login: { id: login.id, name: login.name, email: login.email, whatsapp: login.whatsapp || '' } };
+}
+
+/** Имя того, чей это номер: у второго входа — своё */
+export const nameByPhone = (s, phone) => {
+  const tail = digitsOnly(phone).slice(-9);
+  const second = tail.length >= 6 ? (s.logins || []).find((x) => x.active && digitsOnly(x.whatsapp).slice(-9) === tail) : null;
+  return second?.name || s.name;
+};
 
 // Роль из таблицы при переезде: код, русское название или прежнее Editor
 const ROLE_ALIASES = {
@@ -797,6 +844,7 @@ export function saveStaff(input, by, { isAdminEmail }) {
   if (!role) throw new AccessError('unknown_role');
   const other = email ? q.staffByEmail.get(email) : null;
   if (other && other.id !== Number(input.id)) throw new AccessError('email_taken');
+  if (email && q.loginByEmail.get(email)) throw new AccessError('email_taken');
   const telegramId = digitsOnly(input.telegramId).slice(0, 20) || null;
   const whatsapp = digitsOnly(input.whatsapp).slice(0, 20) || null;
   const active = input.active === false ? 0 : 1;
@@ -857,6 +905,41 @@ export function saveStaff(input, by, { isAdminEmail }) {
   return publicStaff(q.staffById.get(Number(info.lastInsertRowid)));
 }
 
+/** «Ещё один вход» в кабинет человека: { id?, staffId, name, email, whatsapp, active } */
+export function saveLogin(input, by, { isAdminEmail }) {
+  const old = input.id ? q.loginById.get(Number(input.id)) : null;
+  if (input.id && !old) throw new AccessError('unknown_login');
+  const person = q.staffById.get(old ? old.staff_id : Number(input.staffId) || 0);
+  if (!person) throw new AccessError('unknown_staff');
+  // Общие данные кабинета — по почте самой записи; админу второй вход не даём
+  if (!person.email) throw new AccessError('login_no_email');
+  if (person.role_id === ADMIN_ROLE) throw new AccessError('login_admin');
+  const name = String(input.name || '').trim().slice(0, 60);
+  const email = String(input.email || '').trim().toLowerCase();
+  if (!name) throw new AccessError('name_required');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) throw new AccessError('invalid_email');
+  if (isAdminEmail(email)) throw new AccessError('is_admin');
+  const same = q.loginByEmail.get(email);
+  if (q.staffByEmail.get(email) || (same && same.id !== old?.id)) throw new AccessError('email_taken');
+  const whatsapp = digitsOnly(input.whatsapp).slice(0, 20) || null;
+  const active = input.active === false ? 0 : 1;
+  let id = old?.id;
+  if (old) q.updateLogin.run(name, email, whatsapp, active, now(), old.id);
+  else id = Number(q.addLogin.run(person.id, name, email, whatsapp, active, now(), now()).lastInsertRowid);
+  loginMemo = null;
+  logChange(by, old ? 'login.update' : 'login.create', { staff: person.name, name: old && old.name !== name ? `${old.name} → ${name}` : name,
+    email: old && old.email !== email ? `${old.email} → ${email}` : email, ...(old && Boolean(old.active) !== Boolean(active) ? { active: active ? 'on' : 'off' } : {}) });
+  return publicStaff(q.staffById.get(person.id)).logins.find((x) => x.id === id);
+}
+
+export function deleteLogin(id, by) {
+  const row = q.loginById.get(Number(id) || 0);
+  if (!row) throw new AccessError('unknown_login');
+  q.deleteLogin.run(row.id);
+  loginMemo = null;
+  logChange(by, 'login.delete', { staff: q.staffById.get(row.staff_id)?.name || '', name: row.name, email: row.email });
+}
+
 /**
  * Добавить или обновить сотрудников списком (вставка на вкладке «Доступы»).
  * Строка: «Имя; Роль; Почта; WhatsApp» (можно через табуляцию). Пустые поля не
@@ -902,6 +985,8 @@ export function deleteStaff(id, by) {
   if (!row) throw new AccessError('unknown_staff');
   if (row.role_id === ADMIN_ROLE && row.active && row.email && portalAdmins() <= 1 && !hasMainAdmins()) throw new AccessError('last_admin');
   q.deleteStaff.run(row.id);
+  q.deleteLoginsOf.run(row.id);
+  loginMemo = null;
   logChange(by, 'staff.delete', { staff: row.name });
 }
 

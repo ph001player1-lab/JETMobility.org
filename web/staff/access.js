@@ -11,7 +11,7 @@
 
   function create(ctx) {
     const { api, t, esc } = ctx;
-    const st = { data: null, failed: false, editing: null, note: null, busy: false, pick: null };
+    const st = { data: null, failed: false, editing: null, login: null, note: null, busy: false, pick: null };
 
     async function load() {
       try {
@@ -84,6 +84,40 @@
         </form>`;
     }
 
+    /**
+     * «👥 Ещё один вход» — второй человек с тем же кабинетом: своя почта для кода, имя и WhatsApp.
+     * Права, источник агента, доля инвестора и заявки у них общие. Админу второй вход не даётся
+     */
+    function loginsBlock(s) {
+      if (!s?.id || s.roleId === 'admin') return '';
+      const form = (x) => `
+          <form class="ac-login ac-login--edit" data-ac-login="${esc(x.id || '')}" data-ac-login-of="${s.id}">
+            <div class="ac-form__grid">
+              <label class="field"><span>${esc(t('ac.f.name'))}</span><input name="name" class="search" required maxlength="60" value="${esc(x.name || '')}"></label>
+              <label class="field"><span>${esc(t('ac.lg.email'))}</span><input name="email" type="email" class="search" required value="${esc(x.email || '')}" placeholder="name@gmail.com"></label>
+              <label class="field"><span>${esc(t('ac.f.whatsapp'))}</span><input name="whatsapp" class="search" inputmode="tel" value="${esc(x.whatsapp ? `+${x.whatsapp}` : '')}" placeholder="+66 6x xxx xxxx"></label>
+            </div>
+            <div class="ac-form__buttons">
+              <button type="submit" class="btn btn--primary btn--small">${esc(t('ac.save'))}</button>
+              <button type="button" class="btn btn--small" data-ac-login-cancel>${esc(t('ac.cancel'))}</button>
+            </div>
+          </form>`;
+      const row = (x) => (st.login === x.id ? form(x) : `
+          <div class="ac-login${x.active ? '' : ' ac-login--off'}">
+            <div><b>${esc(x.name)}</b><div class="muted jr-small">${esc([x.email, x.whatsapp && `WhatsApp +${x.whatsapp}`].filter(Boolean).join(' · '))}${troubleLine(x.loginTrouble)}</div></div>
+            <label class="ac-switch"><input type="checkbox" data-ac-login-active="${x.id}"${x.active ? ' checked' : ''}> ${esc(t(x.active ? 'ac.active' : 'ac.inactive'))}</label>
+            <span class="ac-login__links"><button type="button" class="link" data-ac-login-edit="${x.id}">${esc(t('ac.edit'))}</button>
+            <button type="button" class="link ac-danger" data-ac-login-del="${x.id}">${esc(t('ac.delete'))}</button></span>
+          </div>`);
+      return `
+        <section class="ac-logins card" data-ac-logins>
+          <h4>👥 ${esc(t('ac.lg.title'))}</h4>
+          <p class="muted jr-small">${esc(t('ac.lg.note', { name: s.name }))}</p>
+          ${(s.logins || []).map(row).join('')}
+          ${st.login === 'new' ? form({}) : s.connected ? `<button type="button" class="btn btn--small" data-ac-login-add>＋ ${esc(t('ac.lg.add'))}</button>` : `<p class="jr-small">${esc(t('ac.err.login_no_email'))}</p>`}
+        </section>`;
+    }
+
     /** Под именем: номер WhatsApp (если имя — не сам номер) и имя из WhatsApp, когда человек уже писал в группу */
     function staffSub(s) {
       const parts = [];
@@ -95,7 +129,9 @@
       const noCab = s.roleId === 'agent' && !s.sourceId ? ` <span class="ac-push ac-push--bad">⚠ ${esc(t('ac.agentNoCabinet'))}</span>` : '';
       if (s.investorPercent !== null && s.investorPercent !== undefined) parts.push(`${t('ac.investorOf', { n: s.investorPercent })} · ${t(`ac.neg.${s.investorNegative || 'carry'}`)}`);
       const push = (s.connected && s.pushFor ? pushLine(s.push) : '') + troubleLine(s.loginTrouble) + noCab;
-      return parts.length || push ? `<div class="muted jr-small">${esc(parts.join(' · '))}${push}</div>` : '';
+      // Ещё входы в этот кабинет: кто и с какой почтой
+      const more = (s.logins || []).map((x) => `<div class="muted jr-small ac-more${x.active ? '' : ' ac-login--off'}">👥 ${esc([x.name, x.email, x.active ? '' : t('ac.inactive')].filter(Boolean).join(' · '))}</div>`).join('');
+      return (parts.length || push ? `<div class="muted jr-small">${esc(parts.join(' · '))}${push}</div>` : '') + more;
     }
 
     /** Вход по коду прошёл, а браузер не сохранил cookie — сотрудника тут же выкидывает из портала */
@@ -137,7 +173,7 @@
           </td>
         </tr>`).join('');
       const editing = st.editing === 'new' ? staffForm({ roleId: '', active: true })
-        : st.editing ? staffForm(d.staff.find((s) => s.id === st.editing) || {}) : '';
+        : st.editing ? staffForm(staffById(st.editing) || {}) + loginsBlock(staffById(st.editing)) : '';
       return `
         <section class="card ac-sec">
           <h3>${esc(t('ac.staff.title'))}</h3>
@@ -364,11 +400,23 @@
     }
 
     const staffById = (id) => st.data?.staff.find((s) => s.id === Number(id));
+    const loginById = (id) => st.data?.staff.flatMap((s) => s.logins || []).find((x) => x.id === Number(id));
 
     function onClick(event) {
       const el = event.target;
       if (!el.closest('.ac')) return false;
-      if (el.closest('[data-ac-add]')) { st.editing = 'new'; ctx.rerender(); return true; }
+      if (el.closest('[data-ac-add]')) { st.editing = 'new'; st.login = null; ctx.rerender(); return true; }
+      // «Ещё один вход» в тот же кабинет
+      if (el.closest('[data-ac-login-add]')) { st.login = 'new'; ctx.rerender(); return true; }
+      if (el.closest('[data-ac-login-cancel]')) { st.login = null; ctx.rerender(); return true; }
+      const loginEdit = el.closest('[data-ac-login-edit]');
+      if (loginEdit) { st.login = Number(loginEdit.dataset.acLoginEdit); ctx.rerender(); return true; }
+      const loginDel = el.closest('[data-ac-login-del]');
+      if (loginDel) {
+        const x = loginById(loginDel.dataset.acLoginDel);
+        if (x && window.confirm(t('ac.lg.confirmDelete', { name: x.name }))) call('/access/login/delete', { id: x.id }, t('ac.deleted'));
+        return true;
+      }
       // Роли ИИ-ботов: раздел или задача — уровень
       const aiBtn = el.closest('[data-ac-ai]');
       if (aiBtn) {
@@ -381,9 +429,9 @@
       // «👁 Глазами инвестора» — его кабинет ровно таким, каким он его видит
       const invest = el.closest('[data-ac-invest]');
       if (invest) { ctx.openInvestor?.(Number(invest.dataset.acInvest)); return true; }
-      if (el.closest('[data-ac-cancel]')) { st.editing = null; ctx.rerender(); return true; }
+      if (el.closest('[data-ac-cancel]')) { st.editing = null; st.login = null; ctx.rerender(); return true; }
       const edit = el.closest('[data-ac-edit]');
-      if (edit) { st.editing = Number(edit.dataset.acEdit); ctx.rerender(); return true; }
+      if (edit) { st.editing = Number(edit.dataset.acEdit); st.login = null; ctx.rerender(); return true; }
       const del = el.closest('[data-ac-del]');
       if (del) {
         const s = staffById(del.dataset.acDel);
@@ -431,6 +479,11 @@
         if (s) call('/access/staff', { ...s, active: el.checked });
         return true;
       }
+      if (el.dataset.acLoginActive) {
+        const x = loginById(el.dataset.acLoginActive);
+        if (x) call('/access/login', { ...x, active: el.checked });
+        return true;
+      }
       if (el.dataset.acGame) {
         const s = staffById(el.dataset.acGame);
         if (s) call('/access/staff', { ...s, game: el.checked });
@@ -462,6 +515,14 @@
       }
       if (form.matches('[data-ac-bulk]')) {
         bulkImport(data.text);
+        return true;
+      }
+      if (form.matches('[data-ac-login]')) {
+        const id = form.dataset.acLogin ? Number(form.dataset.acLogin) : undefined;
+        const old = id ? loginById(id) : null;
+        call('/access/login', { ...data, id, staffId: Number(form.dataset.acLoginOf), active: old ? old.active : true }).then((ok) => {
+          if (ok) { st.login = null; ctx.rerender(); }
+        });
         return true;
       }
       if (form.matches('[data-ac-staff]')) {

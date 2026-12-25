@@ -59,7 +59,7 @@ import { bookingOutlook, requestStats, LIMITS, checkWaiting, bookingCheckWaiting
 const invalidateFleet = () => { invalidateFleetCache(); resetProblemsCache(); };
 import { roleOf, roleNameOf, permissionsOf, can, canAny, canFixDeals, canServiceFix, isExternal, isGuest } from './roles.js';
 import { guestMay, guestCar, guestCalendar, guestTariffs } from './guestView.js';
-import { accessOverview, saveRole, deleteRole, saveStaff, deleteStaff, importStaffList, AccessError, staffEmailsWithRole, activePeople } from './access.js';
+import { accessOverview, saveRole, deleteRole, saveStaff, deleteStaff, saveLogin, deleteLogin, importStaffList, AccessError, staffEmailsWithRole, activePeople } from './access.js';
 import { financeReport, saveLoans, loanDetails, currentRates } from './finance.js';
 import { balancePortal, balanceShortCached } from './balance.js';
 import { linkTwin, splitTwin, clearTwin, twinDecision } from './moneyTwins.js';
@@ -157,7 +157,7 @@ import { analystExplainRoute, analystCheckRoute } from './analystReason.js';
 import { analystEvidenceRoute } from './analystEvidence.js';
 import { endedWsRents } from './wsMissing.js';
 import { wsImportList, wsImportShot, wsImportShotGet, wsImportAct, wsImportAsked } from './wsImport.js';
-import { inventoryGet, inventoryPhotoAdd, inventoryThumbAdd, inventoryPhotoGet, inventoryAct, mayInventory } from './inventory.js';
+import { inventoryGet, inventoryPhotoAdd, inventoryTrouble, inventoryThumbAdd, inventoryPhotoGet, inventoryAct, mayInventory } from './inventory.js';
 import { uncertaintyRoute, uncertaintyShort } from './uncertainty.js';
 import { teamJournalRoute } from './teamJournal.js';
 import { teamMetricsRoute, teamMetricsUnitRoute } from './teamMetrics.js';
@@ -311,6 +311,8 @@ async function verify(req, res) {
 function publicUser(staff) {
   return {
     email: staff.email, name: staff.name, role: roleOf(staff), roleName: roleNameOf(staff),
+    // Второй вход в общий кабинет: почта, с которой вошли
+    loginEmail: staff.loginEmail || staff.email,
     permissions: permissionsOf(staff), canEdit: canEdit(staff),
     // Агент: к какому источнику привязан его «Кабинет»
     sourceId: staff.sourceId || null,
@@ -446,7 +448,7 @@ async function priceData(cars) {
  * Что сделать по технике: [{ code, level }] — видно в карточке, таблице «Парка» и счётчике «с проблемами».
  * WS здесь только для сверки (нет в WS, другая модель, другой статус).
  */
-function vehicleIssues(car, { vehicle, entry, tariff, wsOn, today, intervals }) {
+function vehicleIssues(car, { vehicle, entry, tariff, wsOn, today, intervals, ended }) {
   const out = [];
   const add = (code, level, params = {}) => out.push({ code, level, ...params });
   if (car.overdue) add('overdue', 'error', { date: car.until });
@@ -508,7 +510,7 @@ function vehicleIssues(car, { vehicle, entry, tariff, wsOn, today, intervals }) 
   // Аренда сейчас только в Автопрокате (в портале её нет) — перенос по скриншоту, Аналитик спросит «Внести аренду?»
   if (car.wsRent && !car.needsCheck) add('ws_rent_only', 'warning', { date: car.wsRent.to || car.wsRent.seen });
   // …и закончившаяся: пока её не внесут или не отметят «Ошибка в Автопрокате» (wsMissing.js)
-  for (const r of endedWsRents()) if (r.vehicleId === car.vehicleId) add('ws_rent_ended', 'warning', { from: r.from, date: r.to });
+  for (const r of ended) if (r.vehicleId === car.vehicleId) add('ws_rent_ended', 'warning', { from: r.from, date: r.to });
   if (car.needsCheck && dc?.kind === 'ws_longer') add('ws_extended', 'warning', { date: dc.wsUntil });
   else if (car.needsCheck && dc) add('until_diff', checkWaiting(car) ? 'warning' : 'error', { date: dc.portalUntil, wsDate: dc.wsUntil, ...(checkWaiting(car) ? { wait: true } : {}) });
   else if (car.needsCheck) add('needs_check', checkWaiting(car) ? 'warning' : 'error', { portal: car.source?.kind === 'ws' ? null : car.portalStatus, ws: car.wsStatus, ...(checkWaiting(car) ? { wait: true } : {}) });
@@ -571,6 +573,8 @@ async function fleet(req, res) {
   const today = todayIso();
   const wsOn = Boolean(sync.enabled && ws);
   const intervals = careIntervals();
+  // Законченные аренды только из Автопроката — один список на весь парк
+  const ended = fleetView ? endedWsRents() : [];
   // Арендатор (текущая аренда или бронь): договор → клиент в событии портала → клиент отчёта группы (CRM)
   const contacts = can(staff, 'clients.view');
   const renters = fleetView ? await Promise.all(cars.map((car) => renterOf(car).catch(() => null))) : [];
@@ -588,7 +592,7 @@ async function fleet(req, res) {
     renter: renters[i] ? { ...renters[i], phone: contacts ? renters[i].phone : null } : null,
     // Проверка, где одна из сторон «сервис», — её решает и механик
     serviceCheck: isServiceCheck(car),
-    problems: fleetView ? vehicleIssues(car, { vehicle: vehicleById.get(car.vehicleId), entry: catalog.get(car.model), tariff: prices.tariffs?.[car.id], wsOn, today, intervals }) : []
+    problems: fleetView ? vehicleIssues(car, { vehicle: vehicleById.get(car.vehicleId), entry: catalog.get(car.model), tariff: prices.tariffs?.[car.id], wsOn, today, intervals, ended }) : []
   }));
   // Агент вне офиса: занятость без клиентов (ни имён, ни телефонов, ни заметок) — как у бота для клиентов
   if (isExternal(staff)) cars = cars.map(anonCar);
@@ -1934,7 +1938,7 @@ async function accessGet(staff, req, res) {
   const withPush = (x) => ({ ...x, push: x.email ? devices.get(String(x.email).toLowerCase()) || null : null,
     loginTrouble: x.email ? troubles.get(String(x.email).toLowerCase()) || null : null });
   // Плашку «Включить уведомления» видят те, кто работает с заявками, админ и владелец
-  out.staff = out.staff.map((x) => ({ ...withPush(x), pushFor: ['admin', 'owner'].includes(x.roleId) || can({ role: x.roleId }, 'requests.view') }));
+  out.staff = out.staff.map((x) => ({ ...withPush(x), logins: x.logins.map((l) => ({ ...l, loginTrouble: troubles.get(l.email) || null })), pushFor: ['admin', 'owner'].includes(x.roleId) || can({ role: x.roleId }, 'requests.view') }));
   out.admins = out.admins.map((x) => ({ ...withPush(x), pushFor: true }));
   sendJson(res, 200, out);
 }
@@ -1957,6 +1961,21 @@ async function accessStaff(staff, req, res) {
   const body = await readJson(req);
   const admin = await isAdminEmail(body.email);
   sendJson(res, 200, { staff: await accessCall(() => saveStaff(body, staff.email, { isAdminEmail: () => admin })) });
+}
+
+/** «Ещё один вход»: второй человек с тем же кабинетом — своя почта, имя и WhatsApp */
+async function accessLogin(staff, req, res) {
+  needAccessAdmin(staff);
+  const body = await readJson(req);
+  const admin = await isAdminEmail(body.email);
+  sendJson(res, 200, { login: await accessCall(() => saveLogin(body, staff.email, { isAdminEmail: () => admin })) });
+}
+
+async function accessLoginDelete(staff, req, res) {
+  needAccessAdmin(staff);
+  const { id } = await readJson(req);
+  await accessCall(() => deleteLogin(id, staff.email));
+  sendJson(res, 200, { ok: true });
 }
 
 async function accessImport(staff, req, res) {
@@ -2128,6 +2147,7 @@ const ROUTES = {
   'GET /api/staff/inventory': signedIn(inventoryGet),
   'POST /api/staff/inventory/photo': signedIn(inventoryPhotoAdd),
   'POST /api/staff/inventory/thumb': signedIn(inventoryThumbAdd),
+  'POST /api/staff/inventory/trouble': signedIn(inventoryTrouble),
   'GET /api/staff/inventory/photo': signedIn(inventoryPhotoGet),
   'POST /api/staff/inventory/act': signedIn(inventoryAct),
   'GET /api/staff/uncertainty': signedIn(uncertaintyRoute),
@@ -2205,6 +2225,8 @@ const ROUTES = {
   'POST /api/staff/access/role/delete': signedIn(accessRoleDelete),
   'POST /api/staff/access/staff': signedIn(accessStaff),
   'POST /api/staff/access/staff/delete': signedIn(accessStaffDelete),
+  'POST /api/staff/access/login': signedIn(accessLogin),
+  'POST /api/staff/access/login/delete': signedIn(accessLoginDelete),
   'POST /api/staff/access/import': signedIn(accessImport),
   'GET /api/staff/finance': signedIn(finance),
   'POST /api/staff/finance/cashbook': signedIn(financeCashbook),

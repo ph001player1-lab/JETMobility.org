@@ -197,7 +197,7 @@ export async function staffIndex(list = activeStaff()) {
   for (const s of list) {
     if (s.email) byEmail.set(low(s.email), s);
     if (s.name) byName.set(low(s.name), s);
-    for (const p of phonesOf(s.whatsapp)) byPhone.set(p, s);
+    for (const p of s.phones || phonesOf(s.whatsapp)) byPhone.set(p, s);
   }
   const byAuthor = (author, authorName) => {
     const a = String(author || '');

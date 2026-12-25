@@ -45,6 +45,8 @@ const rows = () => {
 };
 
 export const isSold = (plate) => rows().has(soldPlate(plate));
+/** Метка списка проданных: другой объект после каждой отметки — по ней другие модули узнают, что список изменился */
+export const soldState = () => rows();
 
 /** Проданные: [{ plate, model, wsModel, soldOn, price, by, at }] */
 export const soldList = () => [...rows().values()].map((r) => ({

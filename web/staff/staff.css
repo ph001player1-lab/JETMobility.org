@@ -995,6 +995,14 @@ html:lang(my) .tabs button { font-size: 11px; line-height: 1.5; }
 .ac-form { margin-top: 12px; padding: 14px; box-shadow: none; }
 .ac-form__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
 .ac-form__buttons { display: flex; gap: 8px; margin-top: 8px; }
+.ac-logins { margin-top: 12px; padding: 14px; box-shadow: none; }
+.ac-login { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+.ac-login > div:first-child { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.ac-login--edit { display: block; }
+.ac-login--off > div:first-child, .ac-more.ac-login--off { opacity: .55; }
+.ac-login__links { display: inline-flex; gap: 14px; }
+.ac-more { overflow-wrap: anywhere; }
+.ac-logins > .btn { margin-top: 10px; }
 .ac-matrix-wrap { border: 1px solid var(--line); border-radius: 12px; }
 .ac-matrix { border-collapse: separate; border-spacing: 0; font-size: 13px; min-width: max-content; }
 .ac-matrix th, .ac-matrix td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; background: var(--surface); }

@@ -72,10 +72,9 @@ function staffOfRole(role) {
 /** Сотрудник — автор сообщения группы (по номеру WhatsApp) */
 async function staffOfAuthor(author) {
   const { tail9 } = await import('./agentClients.js');
-  const { phonesOf } = await import('./staffNames.js');
   const t = tail9(author);
   if (!t) return null;
-  return activeStaff().find((s) => phonesOf(s.whatsapp).some((p) => tail9(p) === t)) || null;
+  return activeStaff().find((s) => s.phones.some((p) => tail9(p) === t)) || null;
 }
 
 /* ------------------------------------------------------------ Из сообщения группы */

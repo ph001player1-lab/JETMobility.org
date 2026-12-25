@@ -26,6 +26,9 @@ function aliases() {
 }
 export const invalidateAliases = () => { cache = null; };
 
+/** Метка списка сменённых номеров: другой объект после каждой смены — по ней узнают, что номера изменились */
+export const aliasState = () => aliases();
+
 /** Есть ли вообще сменённые номера (чтобы не трогать данные зря) */
 export const hasAliases = () => aliases().size > 0;
 

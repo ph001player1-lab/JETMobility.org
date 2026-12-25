@@ -214,7 +214,7 @@ export function directRequest(id, staff, body, isBoss) {
   if (!channel) throw new WorkError('bad_channel');
   let contact = clean(body.contact).slice(0, 60);
   if (!contact && channel !== 'telegram') {
-    const wa = String(staffByEmail(staff.email)?.whatsapp || '').replace(/\D/g, '');
+    const wa = String(staff.loginWhatsapp || staffByEmail(staff.email)?.whatsapp || '').replace(/\D/g, '');
     if (wa) contact = `+${wa}`;
   }
   const d = setDirect(r.id, { channel, contact }, staff);

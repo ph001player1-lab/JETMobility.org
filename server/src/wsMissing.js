@@ -89,7 +89,9 @@ export const invalidateWsMissing = () => { cache = null; };
 export function endedWsRents(now = Date.now()) {
   if (!wsCompareOn()) return [];
   const snap = getWsSnapshot();
-  if (cache && cache.snap === snap && now >= cache.at && now - cache.at < CACHE_MS) return cache.value;
+  // Отчёт группы, выдача, возврат — хронология машин новая, и список считаем заново; иначе — готовый (его спрашивают на каждую машину)
+  const hist = vs.statusHistories(now);
+  if (cache && cache.snap === snap && cache.hist === hist && now >= cache.at && now - cache.at < CACHE_MS) return cache.value;
   const since = dayStart(KEEP_FROM);
   const list = wsRentsBetween(since, now).filter((x) => x.to <= now && x.to >= since && x.from < x.to);
   const out = [];
@@ -119,7 +121,7 @@ export function endedWsRents(now = Date.now()) {
         ended: true, startAt: iso(x.from), endAt: iso(x.to) });
     }
   }
-  cache = { at: now, snap, value: out };
+  cache = { at: now, snap, hist, value: out };
   return out;
 }
 

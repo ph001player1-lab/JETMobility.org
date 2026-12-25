@@ -114,7 +114,7 @@ async function people() {
   const phones = await staffPhones();
   const lids = lidPhones();
   const byPhone = new Map();
-  for (const s of list) for (const p of String(s.whatsapp || '').split(/[,;\s]+/).map(digits).filter((x) => x.length >= 8)) byPhone.set(p, s);
+  for (const s of list) for (const p of s.phones) byPhone.set(p, s);
   const roleName = (s) => (s.roleId === ADMIN_ROLE ? 'админ' : getRole(s.roleId)?.name || '');
   const nameOf = (author, authorName) => {
     const phone = digits(lids[author] || author);

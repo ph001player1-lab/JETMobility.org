@@ -10,12 +10,14 @@
   'use strict';
 
   const POLL_MS = 2500;
-  const UPLOADS = 2;     // столько фото готовим и отправляем одновременно (память телефона)
+  const UPLOADS = 2;     // столько готовых фото отправляем одновременно; уменьшаем строго по одному — память телефона
+  const TRIES = 3;       // столько раз пробуем каждое фото, прежде чем показать, что не вышло
+  const RAW_MAX = 3.6e6; // телефон не смог уменьшить фото — такое (JPEG) отправляем как есть
 
   function create(ctx) {
     const { api, t, esc } = ctx;
     // place: открытое поле «где стоит» ({ id, a, note }); more: показать выбор из всего парка у этой таблички
-    const st = { data: null, id: 0, loading: false, failed: false, timer: null, msg: null, queue: [], sending: 0, total: 0, lost: [], place: null, more: '', busy: false, finishing: false };
+    const st = { data: null, id: 0, loading: false, failed: false, timer: null, msg: null, queue: [], ready: [], waiting: 0, preparing: false, sending: 0, total: 0, sent: 0, lost: [], inputs: [], place: null, more: '', busy: false, finishing: false };
     const dm = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}` : '…');
     const local = (iso) => new Date(iso).toLocaleString(ctx.locale(), { timeZone: 'Asia/Bangkok', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
     const tOr = (key, fallback) => { const v = t(key); return v === key ? fallback : v; };
@@ -40,7 +42,7 @@
       clearTimeout(st.timer);
       if (!isOpen()) return;
       const v = st.data?.view;
-      if (v?.reading || st.sending || st.queue.length) st.timer = setTimeout(load, POLL_MS);
+      if (v?.reading || working()) st.timer = setTimeout(load, POLL_MS);
       // Идущую могут дополнять вдвоём — изредка обновлять и без своих загрузок
       else if (v?.open) st.timer = setTimeout(load, 15000);
     }
@@ -67,39 +69,126 @@
 
     /* ------------------------------------------------------------ Загрузка фото */
 
-    function upload(files) {
-      const list = [...(files || [])].filter((f) => f && (/^image\//.test(f.type) || /\.(jpe?g|png|heic|heif|webp)$/i.test(f.name || '')));
+    const pause = (ms) => new Promise((ok) => { setTimeout(ok, ms); });
+    const why = (code, err) => Object.assign(new Error(err?.message || code), { code, cause: err });
+    const working = () => Boolean(st.preparing || st.sending || st.waiting || st.queue.length || st.ready.length);
+
+    /**
+     * Выбор фото (или камера). Поле своё на каждый выбор и живёт до конца загрузки: окно перерисовывается,
+     * пока сотрудник отмечает фото, и прежнее поле терялось; очищенное поле — телефон закрывает доступ к файлам
+     */
+    function choose(camera) {
+      for (const old of st.inputs) if (!old.files?.length) old.remove();
+      st.inputs = st.inputs.filter((x) => x.files?.length);
+      const el = document.createElement('input');
+      el.type = 'file';
+      el.accept = 'image/*';
+      if (camera) el.setAttribute('capture', 'environment'); else el.multiple = true;
+      el.hidden = true;
+      el.addEventListener('change', () => upload(el.files));
+      document.body.appendChild(el);
+      st.inputs.push(el);
+      el.click();
+    }
+
+    /** files — выбранные файлы; again — то, что не загрузилось в прошлый раз */
+    function upload(files, again = null) {
+      const list = again || [...(files || [])].filter((f) => f && (/^image\//.test(f.type) || /\.(jpe?g|png|heic|heif|webp)$/i.test(f.name || ''))).map((file) => ({ file }));
       if (!list.length) return;
+      // Прошлые незагруженные — следом за новыми; к которым телефон закрыл доступ, выбирают заново
+      if (!again) list.push(...st.lost.splice(0).filter((x) => reasonOf(x.err) !== 'read'));
       const max = st.data?.max || 150;
       st.msg = list.length > max ? { error: true, text: t('stk.tooMany', { n: max }) } : null;
       // Смотрели прошлую — фото идут в новую (или в ту, что уже начата)
       st.id = 0;
-      st.queue.push(...list.slice(0, max));
+      for (const item of list.slice(0, max)) { item.tries = 0; (item.blob ? st.ready : st.queue).push(item); }
       st.total += Math.min(list.length, max);
       paint();
-      while (st.sending < UPLOADS && st.queue.length) worker();
+      go();
     }
-    async function worker() {
-      st.sending += 1;
+    /** Два шага: уменьшаем фото строго по одному (память телефона), готовые отправляем по два */
+    function go() {
+      if (!st.preparing && st.queue.length) prepareAll();
+      while (st.sending < UPLOADS && st.ready.length) sendAll();
+      if (!working() && st.total) finished();
+    }
+    async function prepareAll() {
+      st.preparing = true;
       while (st.queue.length) {
-        const file = st.queue.shift();
+        const item = st.queue.shift();
         try {
-          const blob = await ctx.prepareShot(file);
+          item.blob = await prepare(item.file);
+          st.ready.push(item);
+          if (st.sending < UPLOADS) sendAll();
+        } catch (err) { failed(item, err, st.queue); }
+      }
+      st.preparing = false;
+      go();
+    }
+    async function sendAll() {
+      st.sending += 1;
+      while (st.ready.length) {
+        const item = st.ready.shift();
+        try {
+          const blob = item.blob;
           const r = await ctx.uploadImage('/inventory/photo', blob);
+          st.sent += 1;
           if (!r.same) ctx.makeThumb(blob).then((small) => small && ctx.uploadImage(`/inventory/thumb?id=${r.id}`, small)).catch(() => { /* без маленькой копии покажем само фото */ });
-        } catch (err) {
-          st.lost.push(file);
-          st.msg = { error: true, text: tOr(`stk.err.${err.code}`, t('stk.upFail', { n: st.lost.length })) };
-        }
+        } catch (err) { failed(item, err.code || err.status ? err : why('net', err), st.ready); }
         paint();
       }
       st.sending -= 1;
-      if (!st.sending) {
-        st.total = 0;
-        await load();
-      }
+      go();
     }
-    window.addEventListener('beforeunload', (event) => { if (st.sending || st.queue.length) { event.preventDefault(); event.returnValue = ''; } });
+
+    /**
+     * Файл → снимок для отправки. Сначала забираем файл целиком: телефон открывает доступ к выбранным фото ненадолго,
+     * и прочитать их надо сразу, а не когда до них дойдёт очередь отправки
+     */
+    async function prepare(file) {
+      let copy;
+      try { copy = new File([await file.arrayBuffer()], file.name || 'photo.jpg', { type: file.type, lastModified: file.lastModified }); } catch (err) { throw why('read', err); }
+      let trouble = null;
+      try {
+        const blob = await ctx.prepareShot(copy);
+        if (blob) return blob;
+      } catch (err) { trouble = err; }
+      const head = new Uint8Array(await copy.slice(0, 2).arrayBuffer());
+      if (head[0] === 0xff && head[1] === 0xd8 && copy.size <= RAW_MAX) return copy.slice(0, copy.size, 'image/jpeg');
+      throw why('open', trouble);
+    }
+
+    /** Не вышло: ещё раз через паузу (в конец очереди), после третьей попытки — в список незагруженных с причиной */
+    function failed(item, err, queue) {
+      item.err = err;
+      item.tries += 1;
+      // Отказ сервера по делу (лишнее фото, не фото) повтор не исправит
+      const final = err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429;
+      if (final || item.tries >= TRIES) { st.lost.push(item); return; }
+      st.waiting += 1;
+      pause(item.tries * 1500).then(() => { st.waiting -= 1; queue.push(item); go(); });
+    }
+    const reasonOf = (err) => (['read', 'open', 'net'].includes(err?.code) ? err.code : err?.status >= 500 || !err?.code ? 'server' : err.code);
+
+    async function finished() {
+      const lost = st.lost;
+      st.total = 0;
+      st.sent = 0;
+      for (const el of st.inputs) el.remove();
+      st.inputs = [];
+      if (lost.length) {
+        const count = {};
+        for (const x of lost) { const r = reasonOf(x.err); count[r] = (count[r] || 0) + 1; }
+        const top = Object.entries(count).sort((a, b) => b[1] - a[1])[0][0];
+        st.msg = { error: true, text: `${t('stk.upFail', { n: lost.length })} ${tOr(`stk.why.${top}`, tOr(`stk.err.${top}`, t('stk.err.other')))}`, choose: top === 'read' };
+        // Причина — в журнал сервера: без неё с телефона не видно, что помешало
+        const e = lost[0].err?.cause || lost[0].err;
+        api('/inventory/trouble', { method: 'POST', body: { lost: lost.length, count, error: `${e?.name || ''}: ${e?.message || ''}`, mb: Math.round(Math.max(...lost.map((x) => x.file.size || 0)) / 1e5) / 10 } }).catch(() => { /* нет связи — не важно */ });
+      }
+      paint();
+      await load();
+    }
+    window.addEventListener('beforeunload', (event) => { if (working()) { event.preventDefault(); event.returnValue = ''; } });
 
     /* ------------------------------------------------------------ Вид */
 
@@ -126,7 +215,7 @@
       const v = d?.view;
       const old = v && !v.open;
       const head = `<div class="sheet__head"><h2>📋 ${esc(t('stk.title'))}</h2><button type="button" class="btn btn--small" data-stk-close aria-label="${esc(t('vh.close'))}">✕</button></div>`;
-      const msg = st.msg ? `<p class="md-status${st.msg.error ? ' is-error' : ''}" role="status">${esc(st.msg.text)}${st.lost.length ? ` <button type="button" class="link" data-stk-again>↻ ${esc(t('stk.sendAgain'))}</button>` : ''}</p>` : '';
+      const msg = st.msg ? `<p class="md-status${st.msg.error ? ' is-error' : ''}" role="status">${esc(st.msg.text)}${st.lost.length && !working() ? ` <button type="button" class="link" ${st.msg.choose ? 'data-stk-pick="files"' : 'data-stk-again'}>↻ ${esc(t(st.msg.choose ? 'stk.pickAgain' : 'stk.sendAgain'))}</button>` : ''}</p>` : '';
       let body;
       if (st.failed && !d) body = `<p class="empty">${esc(t('app.loadFailed'))}</p>`;
       else if (!d) body = `<p class="muted">${esc(t('app.loading'))}</p>`;
@@ -150,20 +239,18 @@
           ${fresh ? '' : `<button type="button" class="btn stk-cam" data-stk-pick="camera">📷 ${esc(t('stk.camera'))}</button>`}
         </div>
         <small class="muted">${esc(t('stk.dropHint', { n: st.data?.max || 150 }))}</small>
-        <input type="file" accept="image/*" multiple hidden data-stk-file="files">
-        <input type="file" accept="image/*" capture="environment" hidden data-stk-file="camera">
       </div>`;
     }
 
     function sendingLine(v) {
-      const up = st.sending || st.queue.length ? t('stk.sending', { i: Math.max(1, st.total - st.queue.length), n: st.total }) : '';
+      const up = working() ? t('stk.sending', { i: Math.min(st.total, st.sent + 1), n: st.total }) : '';
       const read = v?.reading ? t('stk.reading', { i: v.photos.length - v.reading, n: v.photos.length }) : '';
       return up || read ? `<p class="stk-prog" role="status">⏳ ${esc([up, read].filter(Boolean).join(' · '))}</p>` : '';
     }
 
     /** Итог одной строкой */
     function verdict(v) {
-      const busy = v.reading || st.sending || st.queue.length;
+      const busy = v.reading || working();
       const sub = [t('stk.photosN', { n: v.photos.length }), v.by ? t('stk.by', { name: v.by, at: local(v.at) }) : local(v.at)].join(' · ');
       let cls = 'ok', text;
       if (v.partial) { cls = 'going'; text = v.open ? `📷 ${t('stk.v.going', { n: v.found, of: v.expected })}` : `📷 ${t('stk.v.partial', { n: v.found, of: v.expected })}`; }
@@ -275,7 +362,7 @@
     }
 
     function foot(v) {
-      const busy = v.reading || st.sending || st.queue.length || st.busy;
+      const busy = v.reading || working() || st.busy;
       if (v.open) {
         const mine = ctx.isBoss?.() || v.mine;
         return `<div class="stk-foot"><button type="button" class="btn btn--primary" data-stk-finish${busy ? ' disabled' : ''}>✓ ${esc(t('stk.finish'))}</button>
@@ -319,8 +406,8 @@
       const v = st.data?.view;
       const done = () => { event.preventDefault(); event.stopPropagation(); };
       if ('stkClose' in ds) { done(); dlgEl().close(); return; }
-      if (ds.stkPick) { done(); dlgEl().querySelector(`[data-stk-file="${ds.stkPick}"]`)?.click(); return; }
-      if ('stkAgain' in ds) { done(); const again = st.lost.splice(0); st.msg = null; upload(again); return; }
+      if (ds.stkPick) { done(); choose(ds.stkPick === 'camera'); return; }
+      if ('stkAgain' in ds) { done(); const again = st.lost; st.lost = []; st.msg = null; upload(null, again); return; }
       if (ds.stkCar) { done(); dlgEl().close(); ctx.openVehicle(ds.stkCar); return; }
       if (ds.stkShow) { done(); st.id = Number(ds.stkShow); st.place = null; load(); dlgEl().scrollTop = 0; return; }
       if (ds.stkSet) { done(); act({ act: 'pick', ...spot(ds.stkSet), vehicleId: Number(ds.stkV) }); return; }
@@ -354,8 +441,6 @@
       if (event.key === 'Enter' && event.target.closest?.('[data-stk-note]')) { event.preventDefault(); savePlace(); }
     });
     document.addEventListener('change', (event) => {
-      const file = event.target.closest?.('[data-stk-file]');
-      if (file) { upload(file.files); file.value = ''; return; }
       const all = event.target.closest?.('[data-stk-all]');
       if (all?.value) act({ act: 'pick', ...spot(all.dataset.stkAll), vehicleId: Number(all.value) });
     }, true);
