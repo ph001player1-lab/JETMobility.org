@@ -671,16 +671,20 @@ function brief(c, { vehicleId = null, contacts = false } = {}) {
 function isFreeRent(c, frees) {
   if (c.kind !== 'rent') return false;
   const past = c.parts[0].past;
-  if (past) return past.price === 0;
+  if (past) return past.price === 0 && !past.unknown;
   if (frees.has(`d${c.id}`)) return true;
   const d = contractOfCard(c)?.data;
   return Boolean(d && !(Number(d.total) > 0) && d.discount && Number(d.baseTotal) > 0);
 }
 
+/** Операция брони: своя или второй записи той же брони (отчёт группы + «＋ Операция») */
+const bookingOpOf = (p) => p?.opId || (p?.dups || []).find((d) => d.opId)?.opId || null;
+
 /** «Что ещё нужно» к брони — из формы операции брони (только брони портала) */
 function extrasOf(p) {
-  if (!p?.opId) return null;
-  const op = qq().op.get(p.opId);
+  const opId = bookingOpOf(p);
+  if (!opId) return null;
+  const op = qq().op.get(opId);
   return op ? bookingExtras(parse(op.form, {}) || {}) : null;
 }
 
@@ -1099,7 +1103,7 @@ export async function dealRoute(staff, req, res, url) {
   card.agent = agentOfCard(c, staff);
   // Бронь из «＋ Операция»: «🧮 Расчёт» — аренда по сезонам, допы, сколько взять (комиссия — владельцу, админу, агенту)
   if (card.kind === 'booking') {
-    const opId = c.parts[c.parts.length - 1]?.opId;
+    const opId = bookingOpOf(c.parts[c.parts.length - 1]);
     const calc = opId ? bookingCalcOf(opId, staff) : null;
     if (calc) card.calc = opts(staff).money ? calc : null;
   }

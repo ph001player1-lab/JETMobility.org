@@ -53,7 +53,7 @@ const TEXTS = {
     'st.free': 'свободна', 'st.service': 'в сервисе', 'st.rent': 'в аренде', 'st.reserve': 'бронь', 'st.none': 'брони нет',
     'st.two': 'две разные брони (вторая {x})', 'st.b_done': 'бронь {x} выполнена — клиент взял раньше', 'st.b_keep': 'верна бронь {x}, другая — дубль',
     'st.b_other': 'разные клиенты — нужна другая машина', 'st.b_none': 'брони нет — клиент отменил',
-    'st.b_noshow': 'клиент брони {x} не пришёл — отменить бронь', 'st.b_moved': 'бронь {x} перенесли на {to} — отменить здесь', 'st.b_swap': 'брони поменялись машинами: бронь {x} — на {to}', 'st.b_both': 'у клиента две машины — обе брони нужны ({to} тоже)',
+    'st.b_noshow': 'клиент брони {x} не пришёл — отменить бронь', 'st.b_moved': 'бронь {x} перенесли на {to} — отменить здесь', 'st.b_twin': 'бронь {x} записана дважды — это одна бронь', 'w.ovTwin': '{car}: бронь {x} была записана дважды, объединил в одну', 'st.b_swap': 'брони поменялись машинами: бронь {x} — на {to}', 'st.b_both': 'у клиента две машины — обе брони нужны ({to} тоже)',
     'st.b_to': 'перенести бронь {x} на {to}', 'st.b_combo': 'комбо: {to}, дальше эта машина', 'st.b_pick': 'другая машина — назовут номер',
     'st.b_cancel': 'клиент брони {x} отменил',
     'w.ovDone': '{car}: бронь {x} выполнена — тот же клиент взял раньше', 'w.ovMoved': '{car}: бронь {x} снята — клиент взял {to}',
@@ -69,7 +69,7 @@ const TEXTS = {
     'h.needsCheck': '⏳ сверит группу, портал и Автопрокат через 3 рабочих часа после расхождения: уверен — исправит сам, нет — спросит вас',
     'h.wsExtended': '⏳ спросит в рабочей группе, продлили ли аренду; ответ «да» — внесёт продление',
     'h.rentNoDate': '❓ предложит внести дату возврата из Автопроката',
-    'h.wsRentOnly': '❓ спросит «Внести аренду?»: нужен скриншот аренды из Автопроката',
+    'h.wsRentOnly': '❓ спросит в рабочей группе, кто брал и сколько заплатил, и внесёт аренду сам; можно быстрее — скриншотом',
     'h.notIssued': '⏳ сам ищет ответ в данных; не найдёт — на второй день в 12:00 спросит в рабочей группе, без ответа закроет бронь сам',
     'h.overdue': '⏳ спросит в рабочей группе, вернули ли технику — не раньше 12:00 следующего дня',
     'h.noPlate': '💬 спросит в рабочей группе, какая это машина (с 10:00 до 19:00), и впишет ответ в отчёт',
@@ -124,7 +124,7 @@ const TEXTS = {
     'st.free': 'free', 'st.service': 'in service', 'st.rent': 'rented', 'st.reserve': 'booking', 'st.none': 'no booking',
     'st.two': 'two different bookings (the second one {x})', 'st.b_done': 'booking {x} is done — the client took it earlier', 'st.b_keep': 'booking {x} is right, the other one is a duplicate',
     'st.b_other': 'different clients — another vehicle is needed', 'st.b_none': 'no booking — the client cancelled',
-    'st.b_noshow': 'the booking {x} client did not come — cancel the booking', 'st.b_moved': 'booking {x} moved to {to} — cancel it here', 'st.b_swap': 'the bookings swapped vehicles: booking {x} goes to {to}', 'st.b_both': 'the client takes two vehicles — both bookings stay ({to} too)',
+    'st.b_noshow': 'the booking {x} client did not come — cancel the booking', 'st.b_moved': 'booking {x} moved to {to} — cancel it here', 'st.b_twin': 'booking {x} is written twice — it is one booking', 'w.ovTwin': '{car}: booking {x} was written twice, merged into one', 'st.b_swap': 'the bookings swapped vehicles: booking {x} goes to {to}', 'st.b_both': 'the client takes two vehicles — both bookings stay ({to} too)',
     'st.b_to': 'move booking {x} to {to}', 'st.b_combo': 'combo: {to}, then this vehicle', 'st.b_pick': 'another vehicle — they name the plate',
     'st.b_cancel': 'the booking {x} client cancelled',
     'w.ovDone': '{car}: booking {x} done — the same client took it earlier', 'w.ovMoved': '{car}: booking {x} removed — the client took {to}',
@@ -140,7 +140,7 @@ const TEXTS = {
     'h.needsCheck': '⏳ will check the group, portal and Avtoprokat 3 working hours after the mismatch: sure — fixes it, not sure — asks you',
     'h.wsExtended': '⏳ will ask the work group whether the rental was extended; «yes» — enters the extension',
     'h.rentNoDate': '❓ will offer to enter the return date from Avtoprokat',
-    'h.wsRentOnly': '❓ will ask «Enter the rental?»: needs a screenshot of the rental from Avtoprokat',
+    'h.wsRentOnly': '❓ will ask in the work group who rented it and how much was paid, and enter it; a screenshot is faster',
     'h.notIssued': '⏳ looks for the answer in the data; if not found, asks the work group on the second day at 12:00 and closes the booking itself without an answer',
     'h.overdue': '⏳ will ask the work group whether the vehicle was returned — not before 12:00 next day',
     'h.noPlate': '💬 will ask in the work group which vehicle it is (10:00–19:00) and add the answer to the report',
@@ -195,7 +195,7 @@ const TEXTS = {
     'st.free': 'ว่าง', 'st.service': 'อยู่ในศูนย์บริการ', 'st.rent': 'ให้เช่าอยู่', 'st.reserve': 'จอง', 'st.none': 'ไม่มีการจอง',
     'st.two': 'การจองสองรายการ (รายการที่สอง {x})', 'st.b_done': 'การจอง {x} เสร็จแล้ว — ลูกค้ารับรถก่อน', 'st.b_keep': 'การจอง {x} ถูก อีกรายการซ้ำ',
     'st.b_other': 'ลูกค้าต่างกัน — ต้องใช้รถคันอื่น', 'st.b_none': 'ไม่มีการจอง — ลูกค้ายกเลิก',
-    'st.b_noshow': 'ลูกค้าการจอง {x} ไม่มา — ยกเลิกการจอง', 'st.b_moved': 'การจอง {x} ย้ายไป {to} — ยกเลิกที่นี่', 'st.b_swap': 'การจองสลับรถกัน: การจอง {x} ย้ายไป {to}', 'st.b_both': 'ลูกค้าเช่าสองคัน — เก็บการจองทั้งสอง ({to} ด้วย)',
+    'st.b_noshow': 'ลูกค้าการจอง {x} ไม่มา — ยกเลิกการจอง', 'st.b_moved': 'การจอง {x} ย้ายไป {to} — ยกเลิกที่นี่', 'st.b_twin': 'การจอง {x} ถูกบันทึกสองครั้ง — เป็นการจองเดียว', 'w.ovTwin': '{car}: การจอง {x} ถูกบันทึกสองครั้ง รวมเป็นรายการเดียวแล้ว', 'st.b_swap': 'การจองสลับรถกัน: การจอง {x} ย้ายไป {to}', 'st.b_both': 'ลูกค้าเช่าสองคัน — เก็บการจองทั้งสอง ({to} ด้วย)',
     'st.b_to': 'ย้ายการจอง {x} ไป {to}', 'st.b_combo': 'คอมโบ: {to} แล้วกลับมาคันนี้', 'st.b_pick': 'รถคันอื่น — แจ้งทะเบียน',
     'st.b_cancel': 'ลูกค้าการจอง {x} ยกเลิก',
     'w.ovDone': '{car}: การจอง {x} เสร็จแล้ว — ลูกค้าคนเดิมรับรถก่อน', 'w.ovMoved': '{car}: ยกเลิกการจอง {x} — ลูกค้ารับ {to}',
@@ -211,7 +211,7 @@ const TEXTS = {
     'h.needsCheck': '⏳ จะตรวจกลุ่ม พอร์ทัล และ Avtoprokat หลังไม่ตรงกัน 3 ชั่วโมงทำงาน: มั่นใจ — แก้เอง ไม่มั่นใจ — ถามคุณ',
     'h.wsExtended': '⏳ จะถามในกลุ่มงานว่าต่อการเช่าไหม ตอบ «ใช่» — บันทึกการต่อ',
     'h.rentNoDate': '❓ จะเสนอให้บันทึกวันคืนจาก Avtoprokat',
-    'h.wsRentOnly': '❓ จะถาม «บันทึกการเช่าไหม?»: ต้องมีภาพหน้าจอการเช่าจาก Avtoprokat',
+    'h.wsRentOnly': '❓ จะถามในกลุ่มงานว่าใครเช่าและจ่ายเท่าไร แล้วบันทึกเอง ส่งภาพหน้าจอจะเร็วกว่า',
     'h.notIssued': '⏳ หาคำตอบในข้อมูลเอง ถ้าไม่พบ วันที่สองเวลา 12:00 จะถามในกลุ่มงาน ถ้าไม่มีคำตอบจะปิดการจองเอง',
     'h.overdue': '⏳ จะถามในกลุ่มงานว่าคืนรถแล้วไหม — ไม่ก่อน 12:00 วันถัดไป',
     'h.noPlate': '💬 จะถามในกลุ่มงานว่าเป็นรถคันไหน (10:00–19:00) แล้วเพิ่มคำตอบลงในรายงาน',
@@ -298,6 +298,7 @@ function statusText(o, tx) {
   if (o.status === 'b_noshow' || o.status === 'b_moved' || o.status === 'b_both') return tx.t(`st.${o.status}`, { x: span(o.from, o.to), to: o.elsewhere?.plate ? `#${o.elsewhere.plate}` : '—' });
   // «Куда переносим?»: машина на весь срок, комбо, «назовут номер», «клиент отменил»
   if (o.status === 'b_to') return tx.t('st.b_to', { x: span(o.from, o.to), to: [o.model, `#${o.plate}`].filter(Boolean).join(' ') });
+  if (o.status === 'b_twin') return tx.t('st.b_twin', { x: span(o.from, o.to) });
   if (o.status === 'b_swap') return tx.t('st.b_swap', { x: span(o.from, o.to), to: [o.model, `#${o.plate}`].filter(Boolean).join(' ') });
   if (o.status === 'b_combo') return tx.t('st.b_combo', { to: `#${o.segs?.[0]?.plate || '?'} ${span(o.segs?.[0]?.from, o.segs?.[0]?.to)}` });
   if (o.status === 'b_pick') return tx.t('st.b_pick');
@@ -365,6 +366,8 @@ function actionWhat(kind, d, tx) {
     if (d.cancelled) return tx.t('w.bookCancel', { car: carOf(d), x: span });
     return d.moved ? tx.t('w.bookMove', { car: carOf(d), x: `${tx.at(d.moved.from)}–${tx.at(d.moved.to)}` }) : tx.t('w.bookPortal', { car: carOf(d), x: span });
   }
+  // Одна бронь двумя записями — объединил
+  if (kind === 'status' && d.mode === 'book_overlap' && d.case === 'twin') return tx.t('w.ovTwin', { car: carOf(d), x: `${tx.at(d.a?.from)}–${tx.at(d.a?.to)}` });
   // Две брони поменялись машинами: старая — на другую машину, как в Автопрокате
   if (kind === 'status' && d.mode === 'book_overlap' && d.case === 'swap' && d.moveTo) {
     return tx.t('w.ovSwap', { car: carOf(d), x: `${tx.at(d.b?.from)}–${tx.at(d.b?.to)}`, to: `#${d.moveTo.to}` });

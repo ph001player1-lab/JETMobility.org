@@ -4,6 +4,8 @@
  * «Только в Автопрокате»). Скриншот «Редактор брони» (и, если есть, вкладки «Оплаты») — вставить
  * Ctrl+V, перетащить или выбрать файл; можно несколько сразу. ИИ Аналитика читает, сверяет госномер и
  * даты и ставит бронь сам (без отчёта в группу и без новых денег) или просит «Проверить».
+ * У аренды видно, идёт она или закончилась, когда появилась в Автопрокате и как менялся её конец. Законченная
+ * остаётся в списке, пока её не внесут или не отметят «Ошибка в Автопрокате» (решение владельца 25.12).
  * Переносить могут владелец, админ и менеджеры. Сервер: server/src/wsImport.js (/api/staff/wsimport…).
  */
 (function () {
@@ -78,9 +80,10 @@
         ${loose.length ? `<ul class="wsi-list">${loose.map(shotRow).join('')}</ul>` : ''}
         ${open.length ? `<h4>❓ ${esc(t('wsi.check'))}</h4><ul class="wsi-list">${open.map(impCard).join('')}</ul>` : ''}
         ${fresh.length ? `<h4>✅ ${esc(t('wsi.recent'))}</h4><ul class="wsi-list">${fresh.map(impCard).join('')}</ul>` : ''}
-        ${d.rows.length ? `<h4>🗂 ${esc(t('wsi.wsOnly', { n: d.rows.length }))}</h4><ul class="wsi-list">${d.rows.map(wsRow).join('')}</ul>`
+        ${d.rows.length ? `<h4>🗂 ${esc(t('wsi.wsOnly', { n: d.rows.length }))}</h4>${d.rows.some((r) => r.ended) ? `<p class="jr-small muted wsi-note">${esc(t('wsi.overNote'))}</p>` : ''}<ul class="wsi-list">${d.rows.map(wsRow).join('')}</ul>`
           : `<p class="ok-line">✅ ${esc(t('wsi.none'))}</p>`}
-        ${done.length ? `<details class="wsi-done"${st.plate ? ' open' : ''}><summary>✅ ${esc(t('wsi.done', { n: done.length }))}</summary><ul class="wsi-list">${done.map(impCard).join('')}</ul></details>` : ''}`;
+        ${done.length ? `<details class="wsi-done"${st.plate ? ' open' : ''}><summary>✅ ${esc(t('wsi.done', { n: done.length }))}</summary><ul class="wsi-list">${done.map(impCard).join('')}</ul></details>` : ''}
+        ${d.mistakes?.length ? `<details class="wsi-done"><summary>✖ ${esc(t('wsi.mistakes', { n: d.mistakes.length }))}</summary><ul class="wsi-list">${d.mistakes.map(mistakeRow).join('')}</ul></details>` : ''}`;
     }
 
     function drop() {
@@ -110,14 +113,42 @@
       const btn = waits ? `<button type="button" class="btn btn--small btn--primary" data-wsi-goto="${imp.id}">👁 ${esc(t('wsi.see'))}</button>`
         : imp?.state === 'reading' ? ''
           : `<button type="button" class="btn btn--small${on ? ' btn--primary' : ''}" data-wsi-up="${esc(r.sig)}">📷 ${esc(t('wsi.shot'))}</button>`;
+      // «Ошибка в Автопрокате»: такой аренды не было. Скриншот уже ждёт проверки — сначала решают его
+      const wrong = r.kind === 'rent' && !waits && imp?.state !== 'reading'
+        ? `<button type="button" class="btn btn--small" data-wsi-mistake="${esc(r.sig)}"${st.busy ? ' disabled' : ''}>✖ ${esc(t('wsi.mistake'))}</button>` : '';
       // Аренда сейчас только в Автопрокате — «🔑 аренда»; началась раньше окна Автопроката — «раньше 28.11»
       const kind = r.kind === 'rent' ? `<span class="wsi-kind">🔑 ${esc(t('wsi.rent'))}</span> ` : '';
       const from = r.fromOpen ? t('wsi.before', { day: day(r.from) }) : day(r.from);
       return `<li class="wsi-row${on ? ' is-on' : ''}">
         <span class="wsi-row__main"><b>${kind}${esc(r.model || '—')} #${esc(r.plate)}</b>
-          <small>${esc(from)} → ${r.to ? esc(day(r.to)) : esc(t('wsi.open', { day: day(r.seen) }))}</small></span>
-        ${state}${btn}
+          <small>${esc(from)} → ${r.to ? esc(day(r.to)) : esc(t('wsi.open', { day: day(r.seen) }))}</small>${phaseOf(r)}</span>
+        ${state}${btn}${wrong}
       </li>`;
+    }
+    const stamp = (iso) => new Date(iso).toLocaleString(ctx.locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' });
+    const bkkDay = (ms) => new Date(ms).toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
+    const isRunning = (r) => !r.ended && r.kind === 'rent';
+    /** Что с ней сейчас: идёт, закончится сегодня или закончилась; когда появилась в Автопрокате и как менялся её конец */
+    function phaseOf(r) {
+      if (r.kind !== 'rent') return `<small class="wsi-ph">📅 ${esc(t('wsi.ph.book'))}</small>`;
+      const s = r.story;
+      const end = s?.endAt || r.endAt || '';
+      const at = end ? stamp(end) : '';
+      const text = r.ended ? t('wsi.ph.over', { at: at || day(r.to) })
+        : !end || !r.to ? t('wsi.ph.open')
+          : bkkDay(Date.parse(end)) === bkkDay(Date.now()) ? t('wsi.ph.today', { time: new Date(end).toLocaleTimeString(ctx.locale(), { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' }) })
+            : t('wsi.ph.now', { at });
+      const more = [
+        s?.seenAt ? t('wsi.seen', { at: stamp(s.seenAt) }) : '',
+        ...(s?.changes || []).map((c) => t('wsi.endWas', { at: stamp(c.at), from: day(bkkDay(Date.parse(c.from))), to: day(bkkDay(Date.parse(c.to))) }))
+      ].filter(Boolean);
+      return `<small class="wsi-ph wsi-ph--${isRunning(r) ? 'now' : 'over'}">${isRunning(r) ? '🟢' : '🏁'} ${esc(text)}</small>${more.map((x) => `<small>🕒 ${esc(x)}</small>`).join('')}`;
+    }
+    /** Отмеченная «Ошибка в Автопрокате»: кто и когда, «Вернуть» — снова в список */
+    function mistakeRow(m) {
+      return `<li class="wsi-row"><span class="wsi-row__main"><b>${esc(m.model || '')} #${esc(m.plate)}</b>
+          <small>${esc(day(m.from))} → ${esc(m.to ? day(m.to) : '…')} · ${esc(t('wsi.mistakeBy', { by: m.by || '—', at: stamp(m.at) }))}</small></span>
+        <button type="button" class="btn btn--small" data-wsi-unmistake="${esc(m.sig)}"${st.busy ? ' disabled' : ''}>↩️ ${esc(t('wsi.unmistake'))}</button></li>`;
     }
 
     /** Скриншот, который ни к чему не привязан: читается или не получился */
@@ -170,7 +201,7 @@
           <div class="wsi-thumbs">${x.shots.map((s2) => thumb(s2.id)).join('')}</div>
           <div><b>${esc(s.model || '')} #${esc(x.plate || s.plate || '—')}</b>${lines.map((l) => `<div class="jr-small">${esc(l)}</div>`).join('')}</div>
         </div>
-        ${rent && x.state !== 'done' ? `<p class="jr-small muted">🔑 ${esc(t('wsi.rentNote'))}</p>` : ''}${fixBox(x)}${pay}${place}${ask}${sibs}
+        ${rent && x.state !== 'done' ? `<p class="jr-small muted">🔑 ${esc(t(x.past || (s.end && s.end < bkkDay(Date.now())) ? 'wsi.rentNotePast' : 'wsi.rentNote'))}</p>` : ''}${fixBox(x)}${pay}${place}${ask}${sibs}
         <div class="wsi-btns">${btns}</div>
       </li>`;
     }
@@ -305,7 +336,7 @@
 
     const inside = (el) => el.closest('#wsi-block, #wsi-modal');
     document.addEventListener('click', (event) => {
-      const el = event.target.closest('[data-wsi-open], [data-wsi-close], [data-wsi-pick], [data-wsi-up], [data-wsi-unfor], [data-wsi-goto], [data-wsi-act], [data-wsi-same], [data-wsi-op], [data-wsi-car], [data-wsi-dropshot]');
+      const el = event.target.closest('[data-wsi-open], [data-wsi-close], [data-wsi-pick], [data-wsi-up], [data-wsi-unfor], [data-wsi-goto], [data-wsi-act], [data-wsi-same], [data-wsi-op], [data-wsi-car], [data-wsi-dropshot], [data-wsi-mistake], [data-wsi-unmistake]');
       if (!el || (!el.dataset.wsiOpen && !inside(el))) return;
       event.preventDefault();
       event.stopPropagation();
@@ -337,6 +368,12 @@
         return;
       }
       if (ds.wsiSame) { const [id, answer] = ds.wsiSame.split(':'); act('same', id, { answer }); return; }
+      if (ds.wsiMistake) {
+        const row = st.data?.rows?.find((r) => r.sig === ds.wsiMistake);
+        if (row && window.confirm(t('wsi.mistakeAsk', { what: rowName(row) }))) act('mistake', 0, { sig: row.sig });
+        return;
+      }
+      if (ds.wsiUnmistake) { act('unmistake', 0, { sig: ds.wsiUnmistake }); return; }
       if (ds.wsiDropshot) { act('drop', 0, { shot: Number(ds.wsiDropshot) }); return; }
       if (ds.wsiOp) { ctx.openOpsCard(Number(ds.wsiOp)); return; }
       if (ds.wsiCar) { document.getElementById('wsi-modal')?.close(); ctx.openVehicle(ds.wsiCar); }

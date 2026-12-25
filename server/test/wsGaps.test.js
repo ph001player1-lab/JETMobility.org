@@ -25,6 +25,7 @@ const vs = await import('../src/vehicleStatus.js');
 const { _setWsSnapshot } = await import('../src/ws/sync.js');
 const { bangkokDay } = await import('../src/util.js');
 const dash = await import('../src/dashboard.js');
+const wm = await import('../src/wsMissing.js');
 
 const run = (sql, ...args) => db.raw.prepare(sql).run(...args);
 const admin = { email: 'admin388@test.dev', name: 'Test Admin', role: 'admin' };
@@ -178,7 +179,7 @@ test('В: аренда только в Автопрокате — вопрос �
   fresh();
   car = await carOf('6401');
   assert.equal(car.wsRent, null, '«Аренды нет» — вопрос снят');
-  vs.removeCheck(done.checkId);
+  assert.ok(wm.unmarkWsMistake(done.wsMistake), '«Вернуть» снимает и отметку, и проверку');
   fresh();
   car = await carOf('6401');
   assert.ok(car.wsRent, 'отменили — снова спрашивает');

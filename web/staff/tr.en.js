@@ -3032,6 +3032,8 @@ window.STAFF_TR.en = {
   "Была до портала": "Before the portal",
   "Вернули": "Returned",
   "Внесена задним числом": "Entered afterwards",
+  "цена не указана": "price not set",
+  "не указана — считаем по прайсу": "not set — counted by the price list",
   "внесена задним числом": "entered afterwards",
   "Дата возврата раньше даты выдачи.": "The return date is before the issue date.",
   "Для бесплатной аренды напишите причину.": "Write the reason for a free rental.",

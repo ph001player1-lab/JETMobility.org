@@ -195,6 +195,41 @@ test('две брони на одни дни: «вторая верна» — п
   assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_hypotheses WHERE target = 'car:7307' AND rule = 'booking_overlap' AND state = 'open'").get().n, 0, 'второй раз не спрашивает');
 });
 
+test('одна бронь двумя записями: те же даты и тот же ник — объединяет сам, деньги и отчёт на месте; «Отменить» — снова две', async () => {
+  reset();
+  assert.equal(bk.nickOf({ name: 'Test Client @test_nick1' }), 'test_nick1');
+  assert.equal(bk.nickOf({ name: '@Test_Nick1' }), 'test_nick1');
+  assert.equal(bk.nickOf({ name: 'client test@mail.dev' }), '', 'почта — не ник');
+  assert.equal(bk.sameClientOf({ name: 'Test Client @test_nick1', phone: '+000000' }, { name: '@test_nick1' }), true);
+  assert.equal(bk.sameClientOf({ name: 'A @test_nick1', phone: '+66800000001' }, { name: '@test_nick1', phone: '+66800000002' }), false, 'телефоны разные — разные');
+  const v = car('7341');
+  const id = say(`BOOKING\n\nTest Bike #7341\n\nDate: ${dm(dayIso(20))}\nReturn: ${dm(dayIso(25))}\n\nPrice: 5.000 thb\nReceived: 1.000 thb\nNumber: @test_nick1`, now - 3 * DAY);
+  const ev = addStatusEvent(v, { kind: 'reserve', from: dayIso(20), to: dayIso(25), clientName: 'Test Client @test_nick1', clientPhone: '+000000' }, admin, now - 2 * DAY);
+  // Другой клиент на те же дни у второй машины — вопрос, как раньше
+  const w = car('7342');
+  say(`BOOKING\n\nTest Bike #7342\n\nDate: ${dm(dayIso(20))}\nReturn: ${dm(dayIso(25))}\n\nNumber: @test_nick2`, now - 3 * DAY);
+  addStatusEvent(w, { kind: 'reserve', from: dayIso(20), to: dayIso(25), clientName: 'Other @test_nick3', clientPhone: '+000000' }, admin, now - 2 * DAY);
+  ws([]);
+  assert.equal((await snapOf('7341')).conflicts.length, 1);
+  await an.scanAnalyst(now);
+  const acts = db.raw.prepare("SELECT * FROM analyst_actions WHERE rule = 'booking_twin'").all();
+  assert.equal(acts.length, 1);
+  assert.equal(JSON.parse(acts[0].data).nick, 'test_nick1');
+  let c = await snapOf('7341');
+  assert.equal(c.conflicts.length, 0);
+  const plan = c.plan.filter((p) => p.kind === 'reserve');
+  assert.equal(plan.length, 1);
+  assert.deepEqual([plan[0].src, plan[0].ref, plan[0].dups[0].src, String(plan[0].dups[0].ref)], ['group', id, 'portal', String(ev.id)], 'обе записи в одной брони');
+  assert.match(plan[0].client.name, /Test Client/, 'имя полнее — из второй записи');
+  assert.equal((await snapOf('7342')).conflicts.length, 1, 'другой ник — не трогает');
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_hypotheses WHERE rule = 'booking_overlap' AND state = 'open' AND target = 'car:7342'").get().n, 1);
+  await an.undoAction(acts[0].id, admin);
+  c = await snapOf('7341');
+  assert.equal(c.conflicts.length, 1);
+  await an.scanAnalyst(now + HOUR);
+  assert.equal((await snapOf('7341')).conflicts.length, 1, 'после «Отменить» сам снова не объединяет');
+});
+
 test('вопрос в группу — по-английски, без клиентов: даты портала, Автопроката и группы', async () => {
   const { hypQuestionText } = await import('../src/analystQuestions.js');
   const q = hypQuestionText({ kind: 'status', data: { mode: 'booking_dates', plate: '7301', model: 'Bike', portalFrom: '2026-12-10', portalTo: '2026-12-15', wsFrom: '2026-12-11', wsTo: null } });

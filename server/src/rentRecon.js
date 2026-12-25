@@ -49,6 +49,7 @@ import { historyRentsBetween, rentHistoryState } from './ws/rentHistory.js';
 import { cashbookPays, cashbookSpan } from './rentCashbook.js';
 import { listVehicles } from './fleetStore.js';
 import { bangkokDay as dayOf, digits } from './util.js';
+import { isWsMistake } from './wsMissing.js';
 
 const DAY_MS = 86400000;
 const CACHE_MS = 60 * 1000;
@@ -262,7 +263,7 @@ function rowOfCard(c, ctx) {
   const firstPlate = c.parts[0].v.plate;
   // Прошлая аренда (внесена задним числом): сумма — та, что внесли; 0 — бесплатно (причина обязательна). Договор важнее
   const past = c.parts[0].past;
-  const expected = past && !(f.contract?.data?.total > 0)
+  const expected = past && !past.unknown && !(f.contract?.data?.total > 0)
     ? (past.price > 0 ? { thb: past.price, src: 'past', price: null } : { thb: 0, src: 'past_free', price: null, note: past.reason || '' })
     : expectedOf(f, charged, f.contract?.data?.total > 0 || charged > 0 || f.bookingTotal ? null : tariffOf(ctx.pricing, firstPlate, fromDay, toDay));
   // Запись бухгалтера, которую подтверждает отчёт группы, — те же деньги (moneyTwins.js): один раз
@@ -339,7 +340,7 @@ function wsOnlyRows(fromMs, toMs, cardsByVehicle, ctx) {
     const v = byKey.get(plateKey(seg.plate));
     const a = seg.from;
     const b = seg.to;
-    if (!v || a > ctx.now) continue;
+    if (!v || a > ctx.now || isWsMistake(v.plate, a)) continue;
     const portal = (cardsByVehicle.get(v.id) || []).some((c) => c.start < b && (c.end ?? ctx.now) > a);
     if (portal || cardOfWs(ctx, v.plate, a)) continue;
     const fromDay = dayOf(a);

@@ -155,6 +155,7 @@ import { analystNotes, mergeSameCause } from './analystOverview.js';
 import { dayScore } from './analystAsk.js';
 import { analystExplainRoute, analystCheckRoute } from './analystReason.js';
 import { analystEvidenceRoute } from './analystEvidence.js';
+import { endedWsRents } from './wsMissing.js';
 import { wsImportList, wsImportShot, wsImportShotGet, wsImportAct, wsImportAsked } from './wsImport.js';
 import { uncertaintyRoute, uncertaintyShort } from './uncertainty.js';
 import { teamJournalRoute } from './teamJournal.js';
@@ -503,6 +504,8 @@ function vehicleIssues(car, { vehicle, entry, tariff, wsOn, today, intervals }) 
   if (car.noDate && !car.needsCheck) add(car.noDate.open ? 'rent_nodate_open' : 'rent_nodate', 'warning', { date: car.noDate.wsUntil });
   // Аренда сейчас только в Автопрокате (в портале её нет) — перенос по скриншоту, Аналитик спросит «Внести аренду?»
   if (car.wsRent && !car.needsCheck) add('ws_rent_only', 'warning', { date: car.wsRent.to || car.wsRent.seen });
+  // …и закончившаяся: пока её не внесут или не отметят «Ошибка в Автопрокате» (wsMissing.js)
+  for (const r of endedWsRents()) if (r.vehicleId === car.vehicleId) add('ws_rent_ended', 'warning', { from: r.from, date: r.to });
   if (car.needsCheck && dc?.kind === 'ws_longer') add('ws_extended', 'warning', { date: dc.wsUntil });
   else if (car.needsCheck && dc) add('until_diff', checkWaiting(car) ? 'warning' : 'error', { date: dc.portalUntil, wsDate: dc.wsUntil, ...(checkWaiting(car) ? { wait: true } : {}) });
   else if (car.needsCheck) add('needs_check', checkWaiting(car) ? 'warning' : 'error', { portal: car.source?.kind === 'ws' ? null : car.portalStatus, ws: car.wsStatus, ...(checkWaiting(car) ? { wait: true } : {}) });

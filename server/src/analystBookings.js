@@ -22,7 +22,9 @@
  *      нигде нет и день выдачи брони прошёл — спрашивает «Клиент брони не пришёл: отменить бронь?»;
  *      день выдачи впереди — «нужна другая машина», предупреждение остаётся менеджеру (сам, 92);
  *    - клиент неизвестен — спрашивает («тот же клиент взял раньше» или «другой клиент»).
- *    Две брони — спрашивает: «дубль» (какая из двух верна) или «два клиента».
+ *    Две брони на одни и те же даты одного клиента (общий ник Telegram, решение владельца 25.12: «@alina» в отчёте
+ *    группы и «Юлия @alina» из Автопроката) — одна бронь двумя записями: объединяет сам (93), деньги не трогает.
+ *    Остальные две брони — спрашивает: «дубль» (какая из двух верна) или «два клиента».
  *    Две брони разных клиентов поменяли машинами (решение владельца 24.12): новый отчёт — на машину старой брони,
  *    а в Автопрокате даты старой брони уже на другой такой же машине — переносит старую бронь туда сам (93),
  *    прежнюю бронь нового клиента там закрывает.
@@ -52,7 +54,9 @@ export const BOOKING_RULES = {
   // Выдача брони впереди (решение 22.12): сам не решает — вопрос в группу «куда переносим?» со свободными машинами
   booking_same_client: 92, booking_moved: 92, booking_ahead: 60, booking_noshow: 75,
   // Две брони поменялись машинами (решение 24.12): новая заняла машину старой, старая в Автопрокате уже на другой
-  booking_swap: 93
+  booking_swap: 93,
+  // Одна бронь двумя записями: те же даты и тот же ник (решение 25.12)
+  booking_twin: 93
 };
 export const BOOKING_MODES = new Set(['booking_dates', 'book_overlap']);
 export const isBookingMode = (d) => BOOKING_MODES.has(d?.mode);
@@ -200,6 +204,12 @@ function moneyOpOf(b) {
   return movesOfOp(id).some((m) => !m.deleted_at) ? id : null;
 }
 
+/** Ник Telegram из имени или контакта: «Юлия @alina_01» → «alina_01»; почта — не ник */
+export function nickOf(c) {
+  const m = `${c?.name || ''} ${c?.phone || ''}`.match(/(?:^|[\s(,;:/])@([a-z][a-z0-9_]{3,31})(?![\w@.])/i);
+  return m ? m[1].toLowerCase() : '';
+}
+
 /** Клиент для сравнения: 9 последних цифр телефона и слова имени */
 function personOf(c) {
   if (!c) return null;
@@ -211,13 +221,16 @@ function personOf(c) {
 
 /**
  * Тот же клиент? true / false / null (не понять: у одного нет ни телефона, ни имени).
- * Телефон у обоих — по телефону. Иначе по имени: одинаковое — тот же; общее слово — не понять; разные — разные
+ * Телефон у обоих — по телефону. Иначе по нику Telegram: одинаковый — тот же. Иначе по имени: одинаковое — тот же;
+ * общее слово — не понять; разные — разные
  */
 export function sameClientOf(x, y) {
   const a = personOf(x);
   const b = personOf(y);
   if (!a || !b) return null;
   if (a.phone && b.phone) return a.phone === b.phone;
+  const nick = nickOf(x);
+  if (nick && nick === nickOf(y)) return true;
   if (!a.name || !b.name) return null;
   if (a.name === b.name) return true;
   const words = new Set(a.name.split(' ').filter((w) => w.length >= 3));
@@ -410,9 +423,24 @@ function swapOf(car, x, cars, wsOn) {
       swap: { plate: c.plate, model: c.model || '', vehicleId: c.vehicleId || null, own }, best: 'swap', ...(money ? {} : { auto: 'swap' }) } };
 }
 
+/**
+ * Одна бронь двумя записями: те же даты, клиент тот же по нику Telegram (телефона у одной из записей нет — портал сам
+ * не узнал). Вторая по времени запись становится повтором первой, как при одинаковом телефоне (vehicleStatus.js)
+ */
+function twinOf(car, x) {
+  if (x.a.from !== x.b.from || x.a.to !== x.b.to || sameClientOf(x.a.client, x.b.client) !== true) return null;
+  const [first, second] = msOf(x.a.at) <= msOf(x.b.at) ? [x.a, x.b] : [x.b, x.a];
+  const key = plateKey(car.plate);
+  return { key: `btwin:${key}:${x.key}`, rule: 'booking_twin', kind: 'status', target: `car:${key}`, confidence: BOOKING_RULES.booking_twin,
+    data: { mode: 'book_overlap', case: 'twin', type: 'book', plate: car.plate, model: car.model || '', vehicleId: car.vehicleId || null, pair: x.key,
+      a: first, b: second, nick: nickOf(first.client) || null, msgId: x.a.src === 'group' ? x.a.ref : x.b.src === 'group' ? x.b.ref : null, days: [first.from, first.to], best: 'twin', auto: 'twin' } };
+}
+
 function overlapProposal(car, x, now, cars, wsOn) {
   if (x.type === 'rent') return rentOverlap(car, x, now, cars);
   const key = plateKey(car.plate);
+  const twin = twinOf(car, x);
+  if (twin) return twin;
   const swap = swapOf(car, x, cars, wsOn);
   if (swap) return swap;
   // Две брони: новая — скорее исправление старой
@@ -515,6 +543,12 @@ export function bookingOptions(d) {
       // Клиента не понять, а день выдачи брони прошёл — «не пришёл» тоже вариант
       return d.late ? [done, other, cancel('noshow', 'b_noshow')] : [done, other];
     }
+    if (d.case === 'twin') {
+      return [
+        { key: 'twin', status: 'b_twin', from: a.from, to: a.to, srcs: [srcOf(a), srcOf(b)], act: 'book_twin' },
+        { key: 'other', status: 'b_other', from: b.from, to: b.to, srcs: [], act: 'book_other' }
+      ];
+    }
     if (d.case === 'swap' && d.swap) {
       return [
         { key: 'swap', status: 'b_swap', from: b.from, to: b.to, keep: { from: a.from, to: a.to }, plate: d.swap.plate, model: d.swap.model, srcs: ['ws', srcOf(a)], act: 'book_swap' },
@@ -585,6 +619,7 @@ export function bookingLabel(o) {
   if (o.status === 'b_other') return 'different clients: the booking needs another vehicle (the manager moves it, nothing changes now)';
   if (o.status === 'b_noshow') return `the booking client did not come — another client took the vehicle (rental ${o.rent?.from || '?'} – ${o.rent?.to || '?'}): cancel the booking ${span}`;
   if (o.status === 'b_moved') return `the booking was moved to ${o.elsewhere?.plate || 'another vehicle'} (${o.elsewhere?.from || '?'} – ${o.elsewhere?.to || '?'}, same client phone): cancel the booking ${span} on this vehicle`;
+  if (o.status === 'b_twin') return `one booking ${span} written twice: the same client, nothing changes in money`;
   if (o.status === 'b_swap') return `the bookings swapped vehicles: ${dmy(o.keep?.from)}–${dmy(o.keep?.to)} stays here, ${dmy(o.from)}–${dmy(o.to)} goes to ${[o.model, `#${o.plate}`].filter(Boolean).join(' ')}`;
   if (o.status === 'b_both') return `two vehicles: the same client keeps both bookings (${o.elsewhere?.plate || '?'} too), nothing changes`;
   if (o.status === 'b_none') return 'there is no booking at all: the client cancelled (remove it in the portal, ignore the Avtoprokat one). Pick it only if a fact says so';
@@ -633,6 +668,11 @@ export function applyBookingOption(o, { car, d, by }) {
   if (o.act === 'book_done') {
     const mark = refOf(d.b);
     setBookingMark(mark, 'done', by);
+    return { mark };
+  }
+  if (o.act === 'book_twin') {
+    const mark = refOf(d.b);
+    setBookingMark(mark, 'twin', by, refOf(d.a));
     return { mark };
   }
   if (o.act === 'book_dup') {

@@ -209,7 +209,7 @@ function histories() {
     items.push({ plate: e.plate_key, ts: Date.parse(e.at), kind: `p_${e.kind}`, role: 'main', from: e.date_from, to: e.date_to, src: 'portal', ref: e.id, by: e.by_name || e.by_email, client, docId: e.doc_id || null,
       fixed: Boolean(e.edited_at), fixAt: e.edited_at ? Date.parse(e.edited_at) : null, fixFrom: e.kind === 'rent' && isIso(e.date_from) ? e.date_from : null,
       opId: e.op_id || null, note: e.note || null,
-      past: e.kind === 'past' ? { price: Number(e.price) || 0, reason: e.reason || '', note: e.note || '', by: e.by_name || e.by_email, at: e.at } : null });
+      past: e.kind === 'past' ? { price: Number(e.price) || 0, unknown: e.price === null, reason: e.reason || '', note: e.note || '', by: e.by_name || e.by_email, at: e.at } : null });
   }
   items.sort((a, b) => a.ts - b.ts);
 
@@ -281,8 +281,13 @@ function histories() {
             by: it.by || null, opId: it.opId || null, note: it.note || null, fixAt: it.fixAt || null, cancelled: cx, same: it.same || false };
           // Та же бронь второй раз (те же даты, клиент тот же или не указан) — одна бронь.
           // Отменённая и новая на те же даты (клиент вернулся) — разные брони
-          const twin = st.allBookings.find((x) => x.from === b.from && x.to === b.to && Boolean(x.cancelled) === Boolean(cx) && (!personOf(x) || !personOf(b) || sameClient(x, b)));
+          // «Одна бронь двумя записями» (Аналитик узнал клиента по нику, решение 25.12) — тоже одна: деньги и фото обеих на месте
+          const mark = marks[`${b.src}:${b.ref}`];
+          const same = (x) => mark?.kind === 'twin' && mark.of === `${x.src}:${x.ref}`;
+          const twin = st.allBookings.find((x) => x.from === b.from && x.to === b.to && Boolean(x.cancelled) === Boolean(cx) && (!personOf(x) || !personOf(b) || sameClient(x, b) || same(x)));
           if (twin) {
+            // Имя полнее — из второй записи («@nick» → «Имя @nick»)
+            if (same(twin) && !twin.client && b.client) twin.client = b.client;
             (twin.dups ||= []).push({ src: b.src, ref: b.ref, ...(b.opId ? { opId: b.opId } : {}) });
             if (b.same) twin.same = true;
             if (!twin.client && !twin.contact) { twin.client = b.client; twin.contact = b.contact; }
@@ -573,7 +578,9 @@ export function portalSnapshot(units, now = Date.now(), win = null, { ws: wsOver
     const wrEnd = wrStart === null ? null : wsRentEnd(wsSegs, now);
     const wrFromOpen = wrStart !== null && Boolean(ws?.windowFrom) && wrStart <= Date.parse(ws.windowFrom) + 60000;
     const wrToOpen = wrEnd !== null && Boolean(ws?.windowTo) && wrEnd >= Date.parse(ws.windowTo) - 60000;
-    const wsRent = wrStart === null || wrEnd === null ? null : {
+    // «Ошибка в Автопрокате» (wsMissing.js): такой аренды не было — срок в Автопрокате могут менять, отметка держится за начало
+    const wrMistake = wrStart !== null && bookingOk.has(`${key}|wsrent|${dayOf(wrStart)}`);
+    const wsRent = wrStart === null || wrEnd === null || wrMistake ? null : {
       from: dayOf(wrStart), fromOpen: wrFromOpen, to: wrToOpen ? null : dayOf(wrEnd - 1), seen: dayOf(wrEnd - 1),
       sig: `wsrent:${key}:${wrFromOpen ? 'open' : dayOf(wrStart)}`
     };
@@ -767,14 +774,14 @@ export function clearStatusFix(ref) {
 /**
  * Брони, о которых владелец или админ ответил Аналитику: { 'src:ref': { kind: 'done' | 'dup', at, by } }.
  * done — бронь выполнена (тот же клиент взял технику раньше, бронь внутри аренды), dup — дубль другой брони,
- * none — брони нет (клиент отменил)
+ * none — брони нет (клиент отменил), twin — та же бронь второй записью (of — первая): в карточке они вместе
  */
 export function bookingMarks() {
   try { return JSON.parse(db.getSetting('analyst.booking_marks') || '{}') || {}; } catch { return {}; }
 }
-export function setBookingMark(ref, kind, staff) {
+export function setBookingMark(ref, kind, staff, of = null) {
   const all = bookingMarks();
-  if (kind) all[String(ref)] = { kind, at: new Date().toISOString(), by: staff?.name || staff?.email || null };
+  if (kind) all[String(ref)] = { kind, at: new Date().toISOString(), by: staff?.name || staff?.email || null, ...(of ? { of: String(of) } : {}) };
   else delete all[String(ref)];
   db.setSetting('analyst.booking_marks', JSON.stringify(all));
   invalidateStatuses();
@@ -823,9 +830,27 @@ export function addCheck(car, choice, staff, note = '', closeAt = null) {
   }
   q.addCheck.run(keyOf(car.plate), status, choice, portalSig, car.wsSig, String(note || '').trim().slice(0, 300) || null,
     staff.email, staff.name || staff.email, new Date().toISOString());
+  if (choice === 'ws' && car.wsStatus === 'rent') dropWsMistake(car.plate);
   invalidateStatuses();
   console.log(`Vehicle ${car.plate}: status checked by ${staff.email} — «${choice}» is right (${status})`);
   return status;
+}
+
+/**
+ * «Верно: Автопрокат» по идущей аренде — прежняя отметка «Ошибка в Автопрокате» о ней больше не действует.
+ * Начало раньше окна Автопроката — отметка стоит на настоящем начале: последняя из них не позже края окна
+ */
+function dropWsMistake(plate) {
+  const key = keyOf(plate);
+  const ws = getWsSnapshot();
+  const segs = ((ws?.cars || []).find((c) => keyOf(c.plate) === key)?.segments || []).map((x) => ({ kind: x.kind, from: Date.parse(x.from), to: Date.parse(x.to) }));
+  const start = wsRentStart(segs, Date.now());
+  if (start === null) return;
+  const day = dayOf(start);
+  const open = Boolean(ws.windowFrom) && start <= Date.parse(ws.windowFrom) + 60000;
+  const sig = q.bookingChecks.all().map((c) => c.sig).filter((x) => x.startsWith(`${key}|wsrent|`))
+    .filter((x) => (open ? x.split('|')[2] <= day : x.split('|')[2] === day)).sort().pop();
+  if (sig) q.removeBookingCheck.run(sig);
 }
 
 /** Последняя проверка техники (номер записи — чтобы Аналитик мог отменить свою) */
@@ -969,7 +994,8 @@ export function addStatusEvent(vehicle, input, staff, now = Date.now()) {
 /**
  * «＋ Прошлая аренда» в карточке техники: аренда, которой нет в портале (была до перехода, тест, для своих).
  * input: { from, to, clientName?, clientPhone?, price, reason?, note? }. Даты — в прошлом (to ≤ сегодня), from ≤ to;
- * цена — целые баты ≥ 0 (0 — бесплатно, тогда причина обязательна). Пересечение с другими арендами проверяет вызывающий
+ * цена — целые баты ≥ 0 (0 — бесплатно, тогда причина обязательна). priceUnknown — цену не знаем (аренда из
+ * Автопроката, wsMissing.js): сверка ждёт сумму по прайсу. Пересечение с другими арендами проверяет вызывающий
  */
 export function addPastRent(vehicle, input, staff, now = Date.now()) {
   const key = keyOf(vehicle.plate);
@@ -980,8 +1006,8 @@ export function addPastRent(vehicle, input, staff, now = Date.now()) {
   if (to < from) throw new StatusError('date_order');
   if (to > dayOf(now)) throw new StatusError('past_future');
   const raw = String(input.price ?? '').replace(/[\s,]/g, '');
-  if (!/^\d{1,7}$/.test(raw)) throw new StatusError('price_required');
-  const price = Number(raw);
+  if (!input.priceUnknown && !/^\d{1,7}$/.test(raw)) throw new StatusError('price_required');
+  const price = input.priceUnknown ? null : Number(raw);
   const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) || null;
   const reason = clean(input.reason, 200);
   if (price === 0 && !reason) throw new StatusError('reason_required');

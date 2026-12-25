@@ -42,6 +42,8 @@ import { getWsSnapshot, wsCompareOn } from './ws/sync.js';
 import { serviceDoneFor } from './journal/parse.js';
 import { rentsSince, sameRent } from './deals.js';
 import { reopenRepairJob } from './serviceJobs.js';
+import { markWsMistake } from './wsMissing.js';
+import { endedRentHyps, endedOf, wsRentValid } from './analystWsRent.js';
 import { getVehicle, vehicleByPlate, setRepair, restoreRepair } from './fleetStore.js';
 import { addStatusEvent, undoEvent, addCheck, lastCheckOf, repairStarts, statusHistories, ignoreWsBooking, getStatusFix, setStatusFix, clearStatusFix } from './vehicleStatus.js';
 import { BOOKING_RULES, isBookingMode, bookingRuleProposals, bookingOptions, applyBookingOption, bookingRuleValid, bookingOptionOf } from './analystBookings.js';
@@ -374,6 +376,8 @@ export function statusRuleProposals(snap, now, out, hyps, handled, extra = {}) {
           to: wr.to, seen: wr.seen, sig: wr.sig, portalStatus: car.portalStatus, wsStatus: car.wsStatus, best: 'rent' } });
     }
   }
+  // Уже закончилась, а в портал её не внесли (решение 25.12): спрашиваем, пока не внесут или не отметят ошибкой
+  if (wsOn) hyps.push(...endedRentHyps(snap?.cars || [], now, STATUS_RULES.ws_only_rent));
 }
 
 /* ------------------------------------------------------------ Варианты ответа */
@@ -528,10 +532,11 @@ export function applyStatusOption(o, { car, d, by, note }) {
     return { eventId: ev?.id || null, logId: logId || null, vehicleId: v.id, oldUntil: v.repairUntil || null, freeAt: new Date(at).toISOString(), closedAt: new Date().toISOString() };
   }
   if (o.act === 'no_rent') {
-    // Аренды нет — «Верно: портал» (новая правка Автопроката снимет проверку, и Аналитик спросит снова)
-    if (!car || !car.wsStatus) return null;
-    addCheck(car, 'portal', by, note || '🔎 Аналитик: аренды нет, верно в портале');
-    return { checkId: lastCheckOf(car.plate)?.id || null };
+    // Аренды нет — «Ошибка в Автопрокате» (wsMissing.js); машина ещё «в аренде» — и «Верно: портал»
+    const row = endedOf(d) || (car?.wsRent ? { plate: car.plate, from: d.from, fromOpen: Boolean(d.fromOpen) } : null);
+    if (!row) return null;
+    const m = markWsMistake(row, by, car);
+    return { checkId: m.checkId, wsMistake: m.sig };
   }
   if (o.act === 'no_booking') {
     ignoreWsBooking(d.plate, d.from, d.to || 'open', by);
@@ -598,7 +603,7 @@ export function statusRuleValid(d, car) {
     return Boolean(start) && start < Date.parse(d.msgAt);
   }
   if (d.mode === 'ws_booking') return Boolean(car && (car.wsOnly || []).some((b) => b.sig === d.sig));
-  if (d.mode === 'ws_rent') return Boolean(car && !car.needsCheck && car.wsRent?.sig === d.sig);
+  if (d.mode === 'ws_rent') return wsRentValid(d, car);
   // Дату внесли (в карточке или ответом) или в Автопрокате срок другой — вопрос снят
   if (d.mode === 'rent_nodate') return Boolean(car?.noDate && !car.noDate.open && car.noDate.wsUntil === d.wsUntil);
   if (d.mode === 'money_return') {

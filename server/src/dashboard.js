@@ -24,6 +24,7 @@ import { getWsSnapshot, wsSyncStatus, wsCompareOn } from './ws/sync.js';
 import { wsEnabled } from './ws/api.js';
 import { getFleet, fleetStatus, sheetsEnabled, plateKey, portalSnapshotNow } from './fleet.js';
 import { sameModel } from './vehicleStatus.js';
+import { endedWsRents } from './wsMissing.js';
 import { getCatalog } from './publicApi.js';
 import { getStaffChatId, staffGroupFailure } from './staff.js';
 import { mailEnabled, mailFailure } from './mail.js';
@@ -671,6 +672,19 @@ function statusProblems(tx, portal, now) {
     } else if (car.wsMismatch) {
       lag.push({ dept: [car.status, car.wsStatus].includes('service') ? 'service' : 'sales', car, portal: st(car.portalStatus || car.status), ws: st(car.wsStatus) });
     }
+  }
+  // Аренда в Автопрокате закончилась, а в портале её так и нет: ни клиента, ни оплаты. Висит, пока её не внесут
+  // или не отметят «Ошибка в Автопрокате» (решение владельца 25.12; wsMissing.js)
+  const byVehicle = new Map(portal.cars.map((c) => [c.vehicleId, c]));
+  for (const r of endedWsRents(now)) {
+    const car = byVehicle.get(r.vehicleId);
+    if (!car) continue;
+    const dmy = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+    problems.push({
+      group: 'reconcile', level: 'warning', target: { tab: 'fleet', q: car.plate }, code: 'ws_rent_only', plate: car.plate,
+      title: tx.t('wsRentOnly.titleEnded', { car: carName(car) }),
+      detail: tx.t('wsRentOnly.detailEnded', { from: dmy(r.from), to: dmy(r.to) })
+    });
   }
   // «🔄 Ждём Автопрокат»: портал проверен, Автопрокат ещё не исправили. Это не ошибка: строки идут
   // отдельным свёрнутым блоком внизу «Обзора», не входят в счётчик ⚠ и вкладок, без push (quiet)

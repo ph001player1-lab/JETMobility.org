@@ -57,6 +57,7 @@ import { isSold } from './sold.js';
 import { tail9 } from './agentClients.js';
 import * as ws from './ws/api.js';
 import { STATUS_RULES, statusRuleProposals, statusOptions, statusView, optionOf, bestKey, applyStatusOption, undoEndService, undoRentUntil, statusRuleValid, doneMsgApplied, MONEY_MODES } from './analystStatus.js';
+import { unmarkWsMistake } from './wsMissing.js';
 import { isBookingMode, undoBooking } from './analystBookings.js';
 import { oldMatter } from './analystQuiet.js';
 import { staleProposals, staleOpen, closeStale, issuedAfterClose } from './analystStale.js';
@@ -171,6 +172,8 @@ const q = {
   // «Нет, по-другому» — почему (кнопка-причина или свои слова): Аналитик учится и видно в «Решённых»
   setReason: db.raw.prepare('UPDATE analyst_hypotheses SET reason = ? WHERE id = ?'),
   gone: db.raw.prepare("UPDATE analyst_hypotheses SET state = 'gone', decided_at = ? WHERE id = ? AND state = 'open'"),
+  reopen: db.raw.prepare("UPDATE analyst_hypotheses SET state = 'open', decided_at = NULL WHERE id = ? AND state = 'gone'"),
+  hypFull: db.raw.prepare('SELECT id, state, data FROM analyst_hypotheses WHERE key = ?'),
   goneKey: db.raw.prepare("UPDATE analyst_hypotheses SET state = 'gone', decided_at = ? WHERE key = ? AND state = 'open'"),
   setHypData: db.raw.prepare('UPDATE analyst_hypotheses SET data = ? WHERE id = ?'),
   rule: db.raw.prepare('SELECT * FROM analyst_rules WHERE rule = ?'),
@@ -675,6 +678,7 @@ export function undoAction(id, staff) {
     if (isBookingMode(d)) undoBooking(d, staff);
     if (d.eventId || d.logId) undoEndService(d, staff);
     if (d.checkId) removeCheck(d.checkId);
+    if (d.wsMistake) unmarkWsMistake(d.wsMistake);
     if (d.fixRef) undoRentUntil(d);
     invalidateFleet();
   }
@@ -698,6 +702,8 @@ export function undoAction(id, staff) {
   // Бронь, отменённая или перенесённая по ответу в группе или портале — снова как была
   if (a.kind === 'bookans') {
     if (d.mode === 'issued') { undoIssued(d, staff); return finish(); }
+    // Аренда из Автопроката, внесённая по ответу в группе
+    if (d.mode === 'ws_rent') return import('./wsMissing.js').then((m) => m.undoWsRent(d.undo || {}, staff)).then(finish);
     return import('./analystBookingAnswer.js')
       .then((m) => (d.mode === 'move' ? m.undoMoveByAnswer(d.undo, staff) : m.undoCancelByAnswer(d.undo, staff)))
       .then(finish);
@@ -829,7 +835,7 @@ export async function decideHypothesis(id, answer, staff, reason = '', { formDon
 }
 
 /** Гипотезы, которые уже не нужны (бронь привязали, статус проверили, поле заполнили) — убрать */
-function tidyHypotheses(snap) {
+export function tidyHypotheses(snap) {
   for (const row of q.openHyps.all()) {
     const h = { ...row, data: parse(row.data, {}) };
     let valid = true;
@@ -948,6 +954,7 @@ export async function scanAnalyst(now = Date.now()) {
     const closing = new Set(stale.map((p) => `${plateKey(p.data.plate)}:${p.data.from}`));
     for (const h of hyps) {
       if (h.data?.case === 'noshow' && closing.has(`${plateKey(h.data.plate)}:${h.data.b?.from}`)) continue;
+      if (h.data?.mode === 'ws_rent' && freshWsRentHyp(h)) continue;
       if (q.actionByKey.get(h.key) || q.hypByKey.get(h.key) || sameUnderOldKey(h)) continue;
       if (q.addHyp.run(nowIso(), h.key, h.rule, h.kind, h.target, JSON.stringify(h.data), h.confidence).changes) asked += 1;
     }
@@ -958,6 +965,27 @@ export async function scanAnalyst(now = Date.now()) {
   } finally {
     running = false;
   }
+}
+
+/**
+ * Аренда только в Автопрокате уже спрашивалась: даты в догадке — как в Автопрокате сейчас (срок поменяли, аренда
+ * закончилась). Закрылась сама, потому что аренда кончилась, а её так и не внесли, — открыть снова (решение 25.12).
+ * true — догадка есть, вторую не заводим
+ */
+function freshWsRentHyp(h) {
+  // Сначала — под своим ключом; под «раньше окна» (начала не было видно) — та же аренда, если она ещё не решена
+  const own = q.hypFull.get(h.key);
+  const alias = !own && h.alias ? q.hypFull.get(h.alias) : null;
+  const row = own || (alias?.state === 'open' ? alias : null);
+  if (!row) return false;
+  if (row.state === 'gone') q.reopen.run(row.id);
+  else if (row.state !== 'open') return true;
+  const old = parse(row.data, {});
+  // «Закончилась» — только если так и сейчас: в Автопрокате могли продлить
+  const { ended, alias: _a, startAt, endAt, ...keep } = old;
+  const next = { ...keep, ...h.data };
+  if (JSON.stringify(old) !== JSON.stringify(next)) q.setHypData.run(JSON.stringify(next), row.id);
+  return true;
 }
 
 /**
@@ -1059,6 +1087,8 @@ export async function recheckAnalyst(now = Date.now()) {
     } else if (a.kind === 'bookans') {
       // Отменил или перенёс по ответу человека: неделя без «↩ Отменить» — подтвердилось
       if (d.mode === 'issued' && issuedUndone(d)) verdict = 'wrong';
+      // Аренду только из Автопроката внёс по ответу: кто-то отменил событие аренды — ошибся
+      else if (d.mode === 'ws_rent' && d.undo?.eventId && db.raw.prepare('SELECT undone_at FROM vehicle_events WHERE id = ?').get(d.undo.eventId)?.undone_at) verdict = 'wrong';
       else if (age > FIELD_OK_MS) verdict = 'ok';
     }
     if (!verdict) continue;

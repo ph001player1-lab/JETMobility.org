@@ -42,7 +42,10 @@ const tidyLabel = (s) => String(s || '')
 export async function groupOptions(h) {
   const d = h.data || {};
   let opts;
-  if (h.kind === 'fleet') {
+  if (h.kind === 'status' && d.mode === 'ws_rent') {
+    // Аренда только в Автопрокате: «кто брал и сколько заплатил» или «ошибка» (решение 25.12)
+    opts = (await import('./analystWsRent.js')).wsRentOptions(d);
+  } else if (h.kind === 'fleet') {
     opts = fleetOptions(d);
   } else if (h.kind === 'field' && d.mode === 'which') {
     // «Чей это техпаспорт?» — машины словами

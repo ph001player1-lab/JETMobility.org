@@ -5020,6 +5020,9 @@ button.unc-item:hover { border-color: var(--brand); }
 .wsi-row.is-on { border-color: var(--brand); }
 .wsi-row__main { flex: 1 1 200px; min-width: 0; display: grid; }
 .wsi-row__main small { color: var(--muted); }
+.wsi-row__main .wsi-ph { font-weight: 600; color: var(--text); }
+.wsi-row__main .wsi-ph--now { color: var(--rent); }
+.wsi-note { margin: 0; }
 .wsi-st { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--service-bg); font-size: 12px; font-weight: 600; }
 .wsi-kind { display: inline-block; padding: 1px 7px; border-radius: 999px; background: var(--rent-bg); color: var(--rent); font-size: 12px; font-weight: 600; }
 .wsi-st--done { background: var(--free-bg); }

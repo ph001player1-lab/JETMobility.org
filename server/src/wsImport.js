@@ -24,6 +24,8 @@
  *      портала без отчёта в группу и без денег; старая проверка «Верно: Автопрокат» снимается (портал и
  *      Автопрокат теперь совпадают). Начало аренды раньше окна Автопроката — день берём со скриншота.
  *      «Отменить» — событие отменено, проверка возвращена.
+ *   8. Аренда закончилась, а в портал её так и не внесли (решение владельца 25.12, wsMissing.js) — остаётся в списке,
+ *      пока её не внесут или не отметят «Ошибка в Автопрокате». По скриншоту вносится как прошлая аренда со своей ценой.
  * ============================================================================
  */
 import fs from 'node:fs';
@@ -38,6 +40,7 @@ import { todayIso } from './dates.js';
 import { getPortalSnapshot, invalidateFleet, plateKey } from './fleet.js';
 import { getVehicle, vehicleByPlate, listVehicles } from './fleetStore.js';
 import { canonKey } from './plateAlias.js';
+import { endedWsRents, wsRentStory, markWsMistake, unmarkWsMistake, wsMistakes, enterWsRent, undoWsRent } from './wsMissing.js';
 
 export const DIR = path.join(config.dataDir, 'ws-imports');
 const DAY_MS = 86400000;
@@ -110,8 +113,9 @@ function need(staff) {
 /* ------------------------------------------------------------ Брони «только в Автопрокате» */
 
 /**
- * Список из снимка портала: [{ sig, kind, plate, key, vehicleId, model, from, to, seen, open, fromOpen }].
- * kind 'reserve' — бронь только в Автопрокате, 'rent' — аренда сейчас только в Автопрокате
+ * Список из снимка портала: [{ sig, kind, plate, key, vehicleId, model, from, to, seen, open, fromOpen, ended }].
+ * kind 'reserve' — бронь только в Автопрокате, 'rent' — аренда только в Автопрокате: идёт сейчас или уже
+ * закончилась (ended), а в портал её так и не внесли
  */
 export async function wsOnlyList() {
   const snap = await getPortalSnapshot().catch(() => null);
@@ -122,6 +126,7 @@ export async function wsOnlyList() {
     const r = c.wsRent;
     if (r) out.push({ ...base, sig: r.sig, kind: 'rent', from: r.from, to: r.to, seen: r.seen, open: !r.to, fromOpen: Boolean(r.fromOpen) });
   }
+  out.push(...endedWsRents());
   return out.sort((a, b) => String(a.from).localeCompare(String(b.from)) || String(a.plate).localeCompare(String(b.plate)));
 }
 
@@ -426,15 +431,20 @@ export function rentStartMs(start, time) {
   return Date.parse(`${start}T${hm ? `${hm[1].padStart(2, '0')}:${hm[2]}` : '12:00'}:00+07:00`);
 }
 
+/** Сумма аренды со скриншота: итог, иначе цена аренды, иначе цена за день × дни */
+const shotSum = (s) => Number(s.total) || Number(s.rent) || (Number(s.perDay) || 0) * (Number(s.days) || 0);
+
 /**
- * Аренда сейчас только в Автопрокате → аренда в портале: событие «аренда» с часа выдачи до даты возврата
- * (без отчёта в группу, без денег), снята старая проверка «Верно: Автопрокат»
+ * Аренда только в Автопрокате → аренда в портале (без отчёта в группу, без денег). Идёт — событие «аренда» с часа
+ * выдачи до даты возврата, старая проверка «Верно: Автопрокат» снята; закончилась — прошлая аренда с ценой со скриншота
  */
 async function applyRent(imp, d, shot, vehicle, staff, { byAnalyst = false, fix = null } = {}) {
   const now = Date.now();
   const at = rentStartMs(shot.start, shot.startTime);
   if (!Number.isFinite(at) || at > now) throw new HttpError(409, 'rent_future');
-  if (shot.end < todayIso()) throw new HttpError(409, 'rent_over');
+  // Час возврата на скриншоте; часа нет — расчётный
+  const endAt = rentStartMs(shot.end, shot.endTime || '16:00');
+  const ended = endAt <= now;
   const contact = shotContact(shot);
   if (!contact.phone) throw new HttpError(409, 'no_client');
   if (!contact.name) {
@@ -445,32 +455,31 @@ async function applyRent(imp, d, shot, vehicle, staff, { byAnalyst = false, fix 
   const full = getVehicle(vehicle.id) || vehicle;
   const snap = await getPortalSnapshot().catch(() => null);
   const car = (snap?.cars || []).find((c) => plateKey(c.plate) === plateKey(full.plate)) || null;
-  if (car && car.portalStatus === 'rent' && !car.wsRent) throw new HttpError(409, 'in_portal');
-  const vs = await import('./vehicleStatus.js');
-  // Проверка «Верно: Автопрокат» больше не нужна: аренда теперь в портале. Для «Отменить» — запоминаем её
-  const last = vs.lastCheckOf(full.plate);
-  const chk = last && last.choice === 'ws' ? last : null;
-  const ev = vs.addStatusEvent(full, { kind: 'rent', to: shot.end, clientName: contact.name || contact.phone, clientPhone: contact.phone,
-    note: '📥 из Автопроката (перенос по скриншоту, без отчёта в группу)' }, staff, at);
-  vs.setEventWa(ev.id, 'off');
-  vs.markEventCorrection(ev.id);
-  if (chk) vs.removeCheck(chk.id);
+  if (!ended && car && car.portalStatus === 'rent' && !car.wsRent) throw new HttpError(409, 'in_portal');
+  let r;
+  try {
+    r = enterWsRent({ vehicle: full, from: shot.start, to: shot.end, startMs: at, endMs: endAt, contact, sum: shotSum(shot),
+      note: '📥 из Автопроката (перенос по скриншоту, без отчёта в группу)' }, staff, now);
+  } catch (err) {
+    if (err.code) throw new HttpError(409, err.code);
+    throw err;
+  }
   if (fix) d.fixed = { by: who(staff), at: nowIso(), ...Object.fromEntries(Object.entries({ name: fix.name, from: fix.from, to: fix.to, vehicleId: fix.vehicleId }).filter(([, v]) => v)) };
   d.shot = { ...d.shot, clientName: contact.name, clientPhone: contact.phone, start: shot.start, end: shot.end };
   d.kind = 'rent';
-  d.eventId = ev.id;
-  d.check = chk ? { plate_key: chk.plate_key, status: chk.status, choice: chk.choice, portal_sig: chk.portal_sig, ws_sig: chk.ws_sig, note: chk.note,
-    by_email: chk.by_email, by_name: chk.by_name, at: chk.at } : null;
+  d.eventId = r.eventId;
+  d.check = r.check;
+  d.past = r.kind === 'past';
   let actionId = null;
   if (byAnalyst) {
     const { recordWsImport } = await import('./analyst.js');
-    actionId = recordWsImport(imp.id, { importId: imp.id, kind: 'rent', eventId: ev.id, plate: full.plate, model: full.clientModel || full.model || '', vehicleId: full.id,
+    actionId = recordWsImport(imp.id, { importId: imp.id, kind: 'rent', past: d.past, eventId: r.eventId, plate: full.plate, model: full.clientModel || full.model || '', vehicleId: full.id,
       from: shot.start, to: shot.end, client: contact.name || contact.phone, total: Number(shot.total) || 0, prepaid: 0, ask: [] });
   }
   if (full.plate !== imp.plate) q().set.run(imp.state, imp.why, JSON.stringify(d), full.plate, plateKey(full.plate), imp.sig, imp.ws_from || shot.start, imp.ws_to || shot.end, nowIso(), imp.id);
   q().setOp.run(null, actionId, JSON.stringify(d), nowIso(), imp.id);
   invalidateFleet();
-  console.log(`WS import #${imp.id}: rent event #${ev.id} #${full.plate} ${shot.start}–${shot.end} by ${staff.email}`);
+  console.log(`WS import #${imp.id}: ${d.past ? 'past ' : ''}rent event #${r.eventId} #${full.plate} ${shot.start}–${shot.end} by ${staff.email}`);
   return q().one.get(imp.id);
 }
 
@@ -590,9 +599,7 @@ export async function undoImport(id, staff, fromAnalyst = false) {
   const d = parse(imp.data, {});
   if (d.kind === 'rent' && d.eventId) {
     // Аренда из Автопроката: событие отменено, проверка «Верно: Автопрокат» — как была
-    const vs = await import('./vehicleStatus.js');
-    try { vs.undoEvent(d.eventId, staff); } catch { /* уже отменено */ }
-    if (d.check) vs.restoreCheck(d.check);
+    undoWsRent({ eventId: d.eventId, check: d.check }, staff);
   }
   const { cancelOpQuietly } = await import('./opsRegistry.js');
   if (imp.op_id) cancelOpQuietly(imp.op_id, staff, 'перенос из Автопроката отменён');
@@ -623,7 +630,7 @@ function view(imp, staff, opState = null) {
   return {
     id: imp.id, at: imp.at, by: imp.by_name || imp.by_email, plate: imp.plate, sig: imp.sig, from: imp.ws_from, to: imp.ws_to,
     state: imp.state, why: imp.why, opId: imp.op_id || null, opState, analyst: Boolean(imp.action_id), parent: imp.parent_id || null,
-    kind: d.kind === 'rent' || String(imp.sig || '').startsWith('wsrent:') ? 'rent' : 'reserve', eventId: d.eventId || null,
+    kind: d.kind === 'rent' || String(imp.sig || '').startsWith('wsrent:') ? 'rent' : 'reserve', past: Boolean(d.past), eventId: d.eventId || null,
     shot: {
       client: clients ? s.clientName || '' : s.clientName ? '•••' : '', phone: clients ? s.clientPhone || '' : '',
       start: s.start || '', startTime: s.startTime || '', end: s.end || '', endTime: s.endTime || '', days: s.days || 0, model: s.model || '',
@@ -697,7 +704,9 @@ export async function wsImportList(staff, req, res, url) {
       .sort((a, b) => a.model.localeCompare(b.model) || a.plate.localeCompare(b.plate))
     : [];
   sendJson(res, 200, {
-    rows: rows.map((r) => ({ ...r, import: bySig.get(r.sig) || null })),
+    // У аренды — ещё и когда появилась в Автопрокате и как менялся её конец
+    rows: rows.map((r) => ({ ...r, story: wsRentStory(r), import: bySig.get(r.sig) || (r.alias ? bySig.get(r.alias) : null) || null })),
+    mistakes: wsMistakes().filter((m) => !key || plateKey(m.plate) === key),
     imports,
     cars,
     shots: loose,
@@ -705,7 +714,7 @@ export async function wsImportList(staff, req, res, url) {
   });
 }
 
-/** POST /api/staff/wsimport/act { id, act: apply | drop | undo | same, answer } */
+/** POST /api/staff/wsimport/act { id, act: apply | drop | undo | same | mistake | unmistake, answer, sig } */
 export async function wsImportAct(staff, req, res) {
   need(staff);
   const body = await readJson(req);
@@ -727,7 +736,26 @@ export async function wsImportAct(staff, req, res) {
   }
   if (body.act === 'undo') return sendJson(res, 200, { ok: true, import: view(await undoImport(id, staff), staff) });
   if (body.act === 'same') return sendJson(res, 200, { ok: true, ...(await answerSame(id, body.answer === 'yes', staff)) });
+  // «Ошибка в Автопрокате» у аренды: такой аренды не было — из списка, предупреждений и вопросов уходит
+  if (body.act === 'mistake') {
+    const row = (await wsOnlyList()).find((r) => r.kind === 'rent' && r.sig === String(body.sig || ''));
+    if (!row) throw new HttpError(404, 'not_found');
+    const snap = row.ended ? null : await getPortalSnapshot().catch(() => null);
+    markWsMistake(row, staff, (snap?.cars || []).find((c) => plateKey(c.plate) === row.key) || null);
+    refreshAnalyst();
+    return sendJson(res, 200, { ok: true });
+  }
+  if (body.act === 'unmistake') {
+    if (!unmarkWsMistake(String(body.sig || ''))) throw new HttpError(404, 'not_found');
+    return sendJson(res, 200, { ok: true });
+  }
   throw new HttpError(400, 'bad_act');
+}
+
+/** Вопросы Аналитика об этой аренде и предупреждения — пересчитать сразу, а не через обход */
+function refreshAnalyst() {
+  import('./analyst.js').then(async (m) => { m.tidyHypotheses(await getPortalSnapshot().catch(() => null)); }).catch((err) => console.error('WS import: Analyst refresh failed:', err.message));
+  import('./dashboard.js').then((m) => m.resetProblemsCache()).catch(() => null);
 }
 
 /** POST /api/staff/wsimport/asked { opId, what } — «✓ Уточнили» у брони из Автопроката */

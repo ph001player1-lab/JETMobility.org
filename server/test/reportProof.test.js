@@ -165,7 +165,7 @@ test('вопросы в группу — словами, без кодов', asy
   assert.match(list[0], /is the insurance valid until 11\.12\.2027\? We have: paid 20,701 ฿ on 11\.12\.\n1\. yes, valid until 11\.12\.2027\n2\. no, not renewed or another date/);
   assert.match(list[1], /which mileage is right — 20,028 km or 23,776 km\?\n1\. 20,028 km \(in the portal now\)\n2\. 23,776 km \(dashboard photo\)\n3\. none of these/);
   assert.match(list[2], /what is its status now — rented or free\?\n1\. rented\n2\. free/);
-  assert.match(list[3], /1\. rented from 22\.12 until 30\.12\n2\. not rented now/);
+  assert.match(list[3], /shows it rented 22\.12–30\.12, but there is no issue report.*\n1\. it is rented — write the client's name, phone and the amount paid\n2\. it is not rented — a mistake in Avtoprokat/);
   assert.match(list[4], /says #8811, but we have no such plate\. Is it #8801\?\n1\. #8801\n2\. #8811/);
   for (const t of list) assert.doesNotMatch(t, /r_none|cascoUntil|expense:|card\)|dash:|portal is right|AI version|Test$/m);
 });

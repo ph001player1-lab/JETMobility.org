@@ -29,6 +29,8 @@
  *  Нет ответа — напоминание ответом на свой вопрос с отметкой @ автора отчёта (или того, кто менял машину в портале):
  *  через 2 рабочих часа, ещё через 2, потом в 12:00 следующего дня; после 3 напоминаний — «без ответа» в «Обзоре»
  *  (решение 22.12). Напоминание — тоже сообщение: не чаще одного в 2 часа вместе с новыми вопросами.
+ *  Аренда, которая есть только в Автопрокате (идёт или закончилась до 3 дней назад), — вопрос сразу в рабочее время,
+ *  с отметкой @; по ответу «клиент, телефон, сумма» Аналитик вносит её сам (analystWsRent.js, решение 25.12).
  *  Ответ своими словами разбирают правила, потом ИИ (задача «Спрашивать в рабочей группе» роли Аналитика);
  *  непонятен — строка в ⚠ с текстом ответа.
  *
@@ -53,6 +55,7 @@ import { TAX_PER_DAY } from './analystDocs.js';
 import { getPortalSnapshot, invalidateFleet, plateKey, freePlatesLike, freeUnitsLike } from './fleet.js';
 import { addStatusEvent, addCheck, confirmAfterEvent, setEventWa, invalidateStatuses, StatusError, cancelledBookings, freeOnDates, repairStarts } from './vehicleStatus.js';
 import { closedRepairJob } from './analystStatus.js';
+import { isWsRent, askNow, wsRentQuestion, wsRentTag, managerTag, readWsRent, enterByAnswer } from './analystWsRent.js';
 import { getVehicle, setVehicleDocs, setRepair } from './fleetStore.js';
 import { activeStaff } from './access.js';
 import { roleOf, can } from './roles.js';
@@ -119,6 +122,8 @@ const q = {
   setText: db.raw.prepare("UPDATE analyst_questions SET question = ?, data = ? WHERE id = ? AND state = 'queued'"),
   hypOpen: db.raw.prepare("SELECT * FROM analyst_questions WHERE deal = ? AND state IN ('queued', 'asked') ORDER BY id DESC LIMIT 1"),
   hypCount: db.raw.prepare('SELECT COUNT(*) AS n FROM analyst_questions WHERE deal = ?'),
+  // Вопрос так и не задали, а дело снова открыто — обратно в очередь («больше не спрашивать» — не возвращаем)
+  requeue: db.raw.prepare("UPDATE analyst_questions SET state = 'queued' WHERE deal = ? AND state = 'gone' AND sent_id IS NULL AND answered_at IS NULL"),
   hypState: db.raw.prepare('SELECT state FROM analyst_hypotheses WHERE id = ?'),
   hypKeyNo: db.raw.prepare("SELECT 1 FROM analyst_hypotheses WHERE key = ? AND state = 'no' LIMIT 1"),
   taxAsked: db.raw.prepare("SELECT COUNT(*) AS n FROM analyst_questions WHERE key LIKE 'tax:%' AND asked_at >= ?"),
@@ -369,6 +374,8 @@ function oldText(row, d) {
     const list = optList(d.opts);
     // Бухгалтеру — по-тайски, с отметкой @ (решение 22.12)
     if (d.fin) return `${d.tag ? `@${d.tag.at} ` : ''}🔎 ${d.body}\n${list}\nตอบเป็นตัวเลข หรือพิมพ์อธิบายได้เลยค่ะ\n${MARK(row.id)}`;
+    const at = d.tag ? `@${d.tag.at} ` : '';
+    if (d.wsRent) return `🔎 ${at}${d.body}\n${list}\nReply like: «John, +66 81 234 5678, 11520 THB» or «2».\n${MARK(row.id)}`;
     return list ? `🔎 ${d.body}\n${list}\nReply with the number or in your own words.\n${MARK(row.id)}`
       : `🔎 ${d.body}\nReply to this message in your own words.\n${MARK(row.id)}`;
   }
@@ -942,6 +949,9 @@ function stillOpen(d, snap, now, docAskOpen = null) {
   return Boolean(car.needsCheck) && car.dateCheck?.kind === 'ws_longer' && car.dateCheck.wsUntil === d.wsUntil;
 }
 
+/** Догадка — об аренде, которая есть только в Автопрокате */
+const isWsRentHyp = (id) => { const r = q.hypRow.get(Number(id) || 0); return Boolean(r) && isWsRent({ kind: r.kind, data: parse(r.data, {}) }); };
+
 async function askOld(row, d0, now) {
   let d = d0;
   // Вопрос по гипотезе — ответом на сообщение группы, о котором вопрос (или на последний отчёт по машине)
@@ -959,6 +969,13 @@ async function askOld(row, d0, now) {
     if (fresh === false) return false;
     if (fresh) d = fresh;
     const msg = d.msg ? q.report.get(d.msg) : null;
+    // Аренды нет ни в одном отчёте — отдельным сообщением, с отметкой @ того, кто её подтвердил (или менеджера)
+    // (вопрос мог встать в очередь до этого правила — узнаём по самой догадке)
+    if (d.wsRent || isWsRentHyp(d.hypId)) {
+      const tag = wsRentTag(d) || tagFor(row, d) || managerTag();
+      const dd = { ...d, wsRent: true, tag };
+      return send(row, oldText(row, dd), null, dd, now, { mentions: tag ? [tag.id] : [] });
+    }
     const rep = msg || (d.plate ? q.lastReport.get(plateKey(d.plate), 'issue', 'booking') : null);
     return send(row, oldText(row, d), rep ? quoteOf(rep.id, rep.author, rep.text) : null, { ...d, reportId: rep?.id || null }, now);
   }
@@ -1315,6 +1332,7 @@ async function hypAnswer(row, d, replies, now) {
   }
   const h = { ...r, data: parse(r.data, {}) };
   const opts = d.opts?.length ? d.opts : await groupOptions(h).catch(() => []);
+  if (isWsRent(h)) return wsRentAnswer(row, d, h, { text, by, group, quoted, save, now });
   // «Куда переносим?»: номер машины в ответе («#7051», «to 7051») — перенос на неё (решение 22.12)
   const ahead = isAhead(h);
   const ans = (ahead ? await plateAnswer(h, text) : null) || (opts.length ? await readAnswer(h, opts, row.question, text) : null);
@@ -1380,6 +1398,67 @@ async function hypAnswer(row, d, replies, now) {
   d.result = 'unclear';
   save('unclear');
   console.log(`Analyst question ${row.key}: answer not clear`);
+}
+
+/**
+ * Ответ об аренде, которая есть только в Автопрокате (решение 25.12): клиент и сумма — вносит сам и пишет об этом,
+ * «ошибка» — отмечает. Не хватает клиента или суммы — спрашивает только их (до REASKS раз)
+ */
+async function wsRentAnswer(row, d, h, { text, by, group, quoted, save, now }) {
+  const r = await readWsRent(h, d.opts?.length ? d.opts : await groupOptions(h), row.question, text, d.rentAns || {});
+  const say = (msg) => post(group, `${msg}\n${MARK(row.id)}`, quoted);
+  const again = async (msg) => {
+    d.reasks = (d.reasks || 0) + 1;
+    const id = await say(msg);
+    if (id) d.pingIds = [...(d.pingIds || []), id];
+    d.pingAt = new Date(now).toISOString();
+    save('asked');
+    console.log(`Analyst question ${row.key}: rental only in Avtoprokat — asked again`);
+  };
+  const finish = (state, result) => {
+    d.result = result;
+    save(state);
+    console.log(`Analyst question ${row.key}: rental only in Avtoprokat → ${result}`);
+  };
+  if (r.answer === 'mistake') {
+    d.picked = { key: 'none', pct: 95, how: 'rent' };
+    const res = await applyAnswer(h, 'none', by, text);
+    if (res === 'applied') {
+      d.verifyAt = new Date(now).toISOString();
+      await say(`✅ Thanks! Noted: there was no such rental, it is a mistake in Avtoprokat. Please delete it there.`);
+    }
+    return finish(res === 'applied' || res === 'gone' ? 'answered' : 'unclear', res);
+  }
+  if (r.answer !== 'rented') {
+    if ((d.reasks || 0) < REASKS) return again(`🤔 Sorry, I'm not sure I got it.\n${optList(d.opts)}\nReply like: «John, +66 81 234 5678, 11520 THB» or «2».`);
+    return finish('unclear', 'unclear');
+  }
+  d.rentAns = { rented: true, name: r.name, phone: r.phone, sum: r.sum, free: r.free };
+  if (!r.phone && !(r.name && (d.reasks || 0) >= REASKS)) {
+    if ((d.reasks || 0) < REASKS) return again(`👍 Got it, it was rented. Who is the client? Please reply with the phone or nick${r.name ? '' : ' and the name'}${r.sum || r.free ? '' : ', and how much was paid'}.`);
+    return finish('unclear', 'no_client');
+  }
+  if (!r.sum && !r.free && !d.askedSum && (d.reasks || 0) < REASKS) {
+    d.askedSum = true;
+    return again('👍 Thanks! And how much was paid for the rental? Reply with the amount in THB.');
+  }
+  let done;
+  try { done = enterByAnswer(h.data, r, by, now); } catch (err) {
+    // Конца аренды в Автопрокате не видно — внести может только человек в портале
+    if (err.code === 'no_date') { await say('✅ Thanks! The return date is not visible in Avtoprokat — please enter this rental in the portal.'); return finish('answered', 'form'); }
+    if (['gone', 'in_portal'].includes(err.code)) { await say('✅ Thanks! This rental is already in the portal.'); return finish('answered', 'gone'); }
+    console.error(`Analyst question ${row.key}: rental not entered:`, err.message);
+    return finish('unclear', 'error');
+  }
+  const { decideHypothesis, recordBookingAnswer } = await import('./analyst.js');
+  await decideHypothesis(h.id, 'rent', { email: 'ai:analyst', name: `🔎 Аналитик по ответу ${clip(by, 60) || 'в группе'}` }, `ответ в группе: «${clip(text, 200)}»`, { formDone: true })
+    .catch((err) => console.error(`Analyst: hypothesis #${h.id} not closed:`, err.code || err.message));
+  d.picked = { key: 'rent', pct: 95, how: 'rent' };
+  d.actionId = recordBookingAnswer(row.id, { mode: 'ws_rent', plate: h.data.plate, model: h.data.model, vehicleId: h.data.vehicleId, from: done.from, to: done.to, past: done.kind === 'past',
+    client: r.name || r.phone, sum: r.sum || null, free: r.free, by, where: 'group', answer: clip(text, 200), undo: { eventId: done.eventId, check: done.check } });
+  d.verifyAt = new Date(now).toISOString();
+  await say(`✅ Thanks! Entered in the portal: ${carEn(h.data)}, rented ${dm(done.from)}–${dm(done.to)}${r.sum ? `, ${thbEn(r.sum)}` : r.free ? ', free of charge' : ''}.`);
+  return finish('answered', 'applied');
 }
 
 /** Тот же вопрос был и по другому отчёту — записать ответ и туда (решение 25.12) */
@@ -1529,7 +1608,7 @@ async function hypData(h0, { fin = false, prio = 2, by = null } = {}) {
   let opts = await groupOptions(h).catch(() => []);
   if (fin) opts = accOptionsThai(h, opts);
   return { kind: 'hyp', hypId: h.id, plate: p.plate || null, msg, what: carEn(h.data?.c || h.data?.rental || h.data || {}),
-    body: fin ? accQuestionThai(h) : hypQuestionText(h), opts, fin, money: moneyOf(h.kind, h.data || {}), prio, by };
+    body: fin ? accQuestionThai(h) : hypQuestionText(h), opts, fin, money: moneyOf(h.kind, h.data || {}), prio, by, ...(isWsRent(h) ? { wsRent: true } : {}) };
 }
 
 /**
@@ -1591,6 +1670,12 @@ export function _urgentHyp(d, now) {
     .map((x) => x.from).sort()[0] || '';
 }
 
+/** Вопрос об аренде, которая есть только в Автопрокате, — спросить без очереди */
+function wsRentNow(d, now) {
+  const row = d.hypId ? q.hypRow.get(d.hypId) : null;
+  return Boolean(row) && row.state === 'open' && askNow({ kind: row.kind, data: parse(row.data, {}) }, now);
+}
+
 /** Открытые догадки без вопроса → в очередь (владелец их не разбирает, решение 22.12) */
 async function hypCandidates(now) {
   const out = [];
@@ -1600,6 +1685,8 @@ async function hypCandidates(now) {
   const joined = new Set(live.flatMap((x) => x.d.also || []));
   for (const r of q.openHyps.all()) {
     const deal = `hyp:${r.id}`;
+    // Аренда только в Автопрокате закончилась раньше, чем о ней спросили: вопрос — обратно в очередь (решение 25.12)
+    if (r.kind === 'status' && r.rule === 'ws_only_rent' && q.requeue.run(deal).changes) continue;
     // Уже спрашивали (сам или по кнопке во вкладке) — второй раз сам не ставит
     if (q.hypCount.get(deal).n || joined.has(r.id)) continue;
     const h = { ...r, data: parse(r.data, {}) };
@@ -1911,6 +1998,11 @@ export async function scanQuestions(now = Date.now()) {
       if (x.d.kind === 'notissued' && now < nextDayNoon(x.d.from) + (STALE_ASK_DAYS - 1) * DAY_MS) return false;
       return !busy.has(plateKey(x.row.plate || x.d.plate || '') || '-');
     };
+    // Аренда только в Автопрокате (идёт или закончилась не больше 3 дней назад): сразу, без очереди и перерыва —
+    // пока помнят, кто брал (решение 25.12). Не больше одного такого вопроса за обход
+    const rentNow = q.inState.all('queued').map((row) => ({ row, d: parse(row.data, {}) }))
+      .find((x) => x.d.kind === 'hyp' && !x.d.fin && !x.d.now && canAsk(x) && wsRentNow(x.d, now));
+    if (rentNow && await askOld(rentNow.row, rentNow.d, now)) asked += 1;
     let pause = false;
     for (const fin of [false, true]) {
       const last = Date.parse(db.getSetting(fin ? FIN_LAST_KEY : LAST_KEY) || '') || 0;
@@ -1983,12 +2075,15 @@ export function hypQuestionText(h) {
   if (h.kind === 'status' && d.mode === 'book_overlap' && d.case === 'swap') {
     return `${carEn(d)} has bookings of two clients: ${dm(d.a?.from)}–${dm(d.a?.to)} and ${dm(d.b?.from)}–${dm(d.b?.to)}. Was the booking ${dm(d.b?.from)}–${dm(d.b?.to)} moved to #${d.swap?.plate || '?'}?`;
   }
+  if (h.kind === 'status' && d.mode === 'book_overlap' && d.case === 'twin') {
+    return `${carEn(d)}: the booking ${dm(d.a?.from)}–${dm(d.a?.to)} is written twice. Is it one booking of the same client, or are these two clients?`;
+  }
   if (h.kind === 'status' && d.mode === 'book_overlap') {
     return `${carEn(d)}: two bookings overlap — ${dm(d.a?.from)}–${dm(d.a?.to)} and ${dm(d.b?.from)}–${dm(d.b?.to)}. Is one of them a duplicate (which dates are right), or are these two clients?`;
   }
   // Аренда без даты возврата: до какого числа (дата из Автопроката — без источника, решение 18.12)
   if (h.kind === 'status' && d.mode === 'rent_nodate') return `${carEn(d)}: the rental since ${dm(d.rentFrom)} has no return date. Is it until ${dm(d.wsUntil)}?`;
-  if (h.kind === 'status' && d.mode === 'ws_rent') return `${carEn(d)}: is it rented now${d.fromOpen ? '' : ` since ${dm(d.from)}`}${d.to ? ` until ${dm(d.to)}` : ''}? The portal shows no rental. Or was the vehicle returned?`;
+  if (h.kind === 'status' && d.mode === 'ws_rent') return wsRentQuestion(d);
   if (h.kind === 'status' && d.mode === 'ws_booking') return `${carEn(d)}: is there a booking ${d.from || '?'} – ${d.to || d.seen || '?'}? It is only in Avtoprokat, not in the portal.`;
   // Сотрудник знает факт, а не систему: «сейчас в аренде или свободна?»
   if (h.kind === 'status') return `${carEn(d)}: what is its status now — ${[...new Set([d.portalStatus, d.wsStatus].filter(Boolean).map((x) => statusWords({ status: x })))].join(' or ')}?`;

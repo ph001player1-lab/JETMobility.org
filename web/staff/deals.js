@@ -202,7 +202,7 @@
       const phase = phaseOf(c);
       const who = c.kind === 'service' ? c.what : c.client?.name || c.client?.phone || '';
       const sub = [datesText(c), who, c.kind === 'rent' ? tr('{n} дн.', { n: daysOf(c) }) : '', c.money?.in ? tr('оплачено {sum}', { sum: money(c.money.in) }) : '',
-        c.free ? `🎁 ${tr('бесплатно')}` : '', c.past ? `📝 ${tr('внесена задним числом')}${c.past.price ? ` · ${money(c.past.price)}` : ''}` : '',
+        c.free ? `🎁 ${tr('бесплатно')}` : '', c.past ? `📝 ${tr('внесена задним числом')}${c.past.price ? ` · ${money(c.past.price)}` : c.past.unknown ? ` · ${tr('цена не указана')}` : ''}` : '',
         extrasShort(c), withPlate ? `${c.model} · ${c.plate}` : ''].filter(Boolean).join(' · ');
       const links = [
         c.swapFrom ? `${tr('замена: из')} ${titleOf(c.swapFrom)}` : '', c.swapTo ? `${tr('замена: на')} ${titleOf(c.swapTo)}` : '',
@@ -948,7 +948,7 @@
       const p = c.past;
       if (!p) return [];
       return [
-        [tr('Цена'), p.price ? esc(money(p.price)) : `🎁 ${esc(tr('бесплатно'))}`],
+        [tr('Цена'), p.price ? esc(money(p.price)) : p.unknown ? esc(tr('не указана — считаем по прайсу')) : `🎁 ${esc(tr('бесплатно'))}`],
         p.reason ? [tr('Причина'), esc(p.reason)] : null,
         p.note ? [tr('Заметка'), esc(p.note)] : null,
         [tr('Внесена задним числом'), esc([p.by, ctx.dateTime(p.at)].filter(Boolean).join(' · '))]

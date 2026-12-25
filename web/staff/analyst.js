@@ -23,7 +23,7 @@
   const CAL_SHIFT = 14;
   const Q_ICON = { queued: '🕒', asked: '❓', answered: '✅', unclear: '🤔', expired: '⌛', escalated: '📨' };
   // Вопрос о статусе — варианты словами: значок статуса и источники, которые за него
-  const ST_ICON = { free: '✅', service: '🔧', rent: '🔑', reserve: '📅', none: '🚫', r_none: '🚫', two: '📅📅', b_done: '✔️', b_keep: '📅', b_other: '🔀', b_none: '❌', b_noshow: '🚫', b_moved: '➡️', b_swap: '🔀', b_both: '📅📅', b_to: '➡️', b_combo: '🔀', b_pick: '✏️', b_cancel: '❌' };
+  const ST_ICON = { free: '✅', service: '🔧', rent: '🔑', reserve: '📅', none: '🚫', r_none: '🚫', two: '📅📅', b_done: '✔️', b_keep: '📅', b_other: '🔀', b_none: '❌', b_noshow: '🚫', b_moved: '➡️', b_swap: '🔀', b_twin: '🧩', b_both: '📅📅', b_to: '➡️', b_combo: '🔀', b_pick: '✏️', b_cancel: '❌' };
   // Вопросы о броне: даты разные (портал, Автопрокат, группа), бронь пересекается с арендой или другой бронью
   const BOOK_MODES = new Set(['booking_dates', 'book_overlap']);
   const SRC_ICON = { group: '💬', portal: '🟦', ws: '🟧', money: '💰' };
@@ -247,6 +247,7 @@
       if (o.status === 'b_both') return `${ic} ${t('an.st.bBoth', { to: o.elsewhere?.plate ? `#${o.elsewhere.plate}` : '—' })}`;
       // «Куда переносим?» (бронь впереди, на машине аренда другого клиента)
       if (o.status === 'b_to') return `${ic} ${t('an.st.bTo', { x: dates(bkDay(o.from), bkDay(o.to)), to: [o.model, `#${o.plate}`].filter(Boolean).join(' ') })}`;
+      if (o.status === 'b_twin') return `${ic} ${t('an.st.bTwin', { x: dates(bkDay(o.from), bkDay(o.to)) })}`;
       if (o.status === 'b_swap') return `${ic} ${t('an.st.bSwap', { keep: dates(bkDay(o.keep?.from), bkDay(o.keep?.to)), x: dates(bkDay(o.from), bkDay(o.to)), to: [o.model, `#${o.plate}`].filter(Boolean).join(' ') })}`;
       if (o.status === 'b_combo') {
         const [s1, s2] = o.segs || [];
@@ -301,6 +302,8 @@
         return d.moved ? t('an.do.bookMove', { car: car(d), was: dates(bkDay(d.portalFrom), bkDay(d.portalTo)), x: dates(bkDay(d.moved.from), bkDay(d.moved.to)) })
           : t('an.do.bookPortal', { car: car(d), x: dates(bkDay(d.portalFrom), bkDay(d.portalTo)), ws: dates(bkDay(d.wsFrom), bkDay(d.wsTo || d.wsSeen)) });
       }
+      // Одна бронь двумя записями (тот же ник клиента) — объединил
+      if (kind === 'status' && d.mode === 'book_overlap' && d.case === 'twin') return t('an.do.ovTwin', { car: car(d), x: dates(bkDay(d.a?.from), bkDay(d.a?.to)) });
       // Две брони поменялись машинами: старая — на другую машину, как в Автопрокате
       if (kind === 'status' && d.mode === 'book_overlap' && d.case === 'swap') {
         return t('an.do.ovSwap', { car: car(d), keep: dates(bkDay(d.a?.from), bkDay(d.a?.to)), x: dates(bkDay(d.b?.from), bkDay(d.b?.to)), to: `#${d.moveTo?.to || d.swap?.plate || '—'}` });
@@ -346,6 +349,11 @@
       // Бронь выдали без отчёта (аренда в Автопрокате, задание забрать) — внёс аренду
       if (kind === 'bookans' && d.mode === 'issued') {
         return t('an.do.bookIssued', { car: car(d), x: dates(bkDay(d.from), bkDay(d.until)), why: d.src === 'ws' ? t('an.issued.ws') : t('an.issued.group', { at: atText(d.at) }) });
+      }
+      // Аренду только из Автопроката внёс по ответу сотрудника «кто брал и сколько заплатил»
+      if (kind === 'bookans' && d.mode === 'ws_rent') {
+        return t(d.past ? 'an.do.wsRentPast' : 'an.do.wsRentNow', { car: car(d), x: dates(bkDay(d.from), bkDay(d.to)), client: d.client || '—',
+          sum: d.free ? t('an.wsRent.free') : d.sum ? thb(d.sum) : '—', who: d.by || '—' });
       }
       if (kind === 'bookans' && d.mode === 'stale') {
         return t('an.do.bookStale', { car: car(d), x: dates(bkDay(d.from), bkDay(d.to)), why: staleWhy(d) }) + (d.prepaid ? ` · ${t('an.do.bookStalePaid', { sum: thb(d.prepaid) })}` : '');
@@ -1104,12 +1112,13 @@
         // Решение 13.12: спрашиваем не «где верно», а какой статус у техники сейчас
         const sv = h.status;
         q = sv.mode === 'ws_booking' ? t('an.q.wsBook', { car: car(x), dates: dates(bkDay(x.from), bkDay(x.to || x.seen)) })
-          : sv.mode === 'ws_rent' ? t('an.q.wsRent', { car: car(x), dates: dates(x.fromOpen ? null : bkDay(x.from), x.to ? bkDay(x.to) : null) })
+          : sv.mode === 'ws_rent' ? t(x.ended ? 'an.q.wsRentOver' : 'an.q.wsRent', { car: car(x), dates: dates(x.fromOpen ? null : bkDay(x.from), x.to ? bkDay(x.to) : null) })
           : sv.mode === 'rent_nodate' ? t('an.q.rentNoDate', { car: car(x), from: day(bkDay(x.rentFrom)), until: day(bkDay(x.wsUntil)) })
           : sv.mode === 'booking_dates' ? t('an.q.bookDates', { car: car(x) })
             : sv.mode === 'book_overlap' && x.type === 'rent' && x.case === 'noshow'
               ? t('an.q.bookNoShow', { car: car(x), at: bkDay(x.a?.from) ? day(bkDay(x.a.from)) : '', to: bkDay(x.a?.to) ? day(bkDay(x.a.to)) : '…', x: dates(bkDay(x.b?.from), bkDay(x.b?.to)) })
               : sv.mode === 'book_overlap' && x.case === 'moved' && !x.a ? t('an.q.bookMovedRepeat', { car: car(x), x: dates(bkDay(x.b?.from), bkDay(x.b?.to)), to: x.elsewhere?.plate ? `#${x.elsewhere.plate}` : '—' })
+              : sv.mode === 'book_overlap' && x.case === 'twin' ? t('an.q.bookTwin', { car: car(x), x: dates(bkDay(x.a?.from), bkDay(x.a?.to)) })
               : sv.mode === 'book_overlap' && x.case === 'swap' ? t('an.q.bookSwap', { car: car(x), x: dates(bkDay(x.b?.from), bkDay(x.b?.to)), to: `#${x.swap?.plate || '—'}` })
               : sv.mode === 'book_overlap' ? t(x.type === 'rent' ? 'an.q.bookOverRent' : 'an.q.bookOver', { car: car(x) })
               : t('an.q.statusNow', { car: car(x) });
@@ -1264,6 +1273,7 @@
       if (o.act === 'no_booking') return t('an.chg.stNoBook');
       if (o.act === 'book_portal') return t('an.chg.bookPortal', { x: dates(bkDay(o.from), bkDay(o.to)) });
       if (['b_none', 'b_noshow', 'b_moved', 'b_cancel'].includes(o.status) && o.op) return t('an.chg.bookCancelOp');
+      if (o.act === 'book_twin') return t('an.chg.bookTwin');
       if (o.act === 'book_swap') return t('an.chg.bookSwap', { x: dates(bkDay(o.from), bkDay(o.to)), to: `#${o.plate}` });
       if (o.act === 'book_plate') return t('an.chg.bookPlate', { x: dates(bkDay(o.from), bkDay(o.to)), to: `#${o.plate}` });
       if (o.act === 'book_combo') return t('an.chg.bookCombo', { a: `#${o.segs?.[0]?.plate || '?'}`, b: `#${o.segs?.[1]?.plate || '?'}` });
@@ -1443,6 +1453,7 @@
         const src = t(`an.end.${d.endSrc}`) + (d.text ? ` — ${quote(d.text)}` : d.endSrc === 'job' && d.jobId ? ` S-${d.jobId}` : '');
         return t('an.rs.auto.svcRent', { num: d.rent?.num ? `№ ${d.rent.num}` : '', rent: atText(d.rent?.from), sum: thb(d.rent?.paid), src });
       }
+      if (a.kind === 'status' && d.mode === 'book_overlap' && d.case === 'twin') return t('an.rs.auto.twin', { nick: d.nick ? `@${d.nick}` : '—' });
       if (a.kind === 'status' && d.mode === 'rent_stale') return t('an.rs.auto.rentStale', { d: dShort(d.until), n: d.days ?? '—' });
       if (a.kind === 'status' && d.mode === 'money_return') return t('an.rs.auto.moneyReturn', { at: atText(d.refund?.at), sum: d.refund ? money(d.refund.amount, d.refund.currency) : '—' });
       if (a.kind === 'status' && d.mode === 'service_done') return t('an.rs.auto.svcDone', { text: quote(d.text) });
@@ -1457,6 +1468,7 @@
       if (a.kind === 'wsimport') return t(d.kind === 'rent' ? 'an.rs.auto.wsimportRent' : 'an.rs.auto.wsimport');
       if (a.kind === 'bookans' && d.mode === 'issued') return t(`an.rs.auto.issued.${d.src}`, { x: d.wsFrom ? dates(bkDay(d.wsFrom), bkDay(d.wsTo)) : '—', at: d.at ? atText(d.at) : '—' });
       if (a.kind === 'bookans' && d.mode === 'stale') return t(`an.rs.auto.stale.${d.why}`, { car: d.other?.plate ? `#${d.other.plate}` : '—', at: d.other?.from ? dShort(d.other.from) : atText(d.freedAt), who: d.freedBy || '—', n: d.days ?? '—' });
+      if (a.kind === 'bookans' && d.mode === 'ws_rent') return t('an.rs.auto.wsRent', { who: d.by || '—', text: quote(d.answer) });
       if (a.kind === 'bookans') return t(d.mode === 'move' ? 'an.rs.auto.bookAnsMove' : 'an.rs.auto.bookAnsCancel', { who: d.by || '—', text: quote(d.answer) });
       if (a.kind === 'act') return t('an.rs.auto.act', { text: quote(d.text), why: d.aiWhy || '', pct: d.aiConf ?? a.confidence });
       const list = d.why || d.rental?.why;
