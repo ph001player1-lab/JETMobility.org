@@ -25,7 +25,7 @@ import { forgetBotQuestions, glueOldRepeats, reparseBlocks, restoreContacts, set
 import { parseMessage } from './journal/parse.js';
 import { digits } from './util.js';
 import fs from 'node:fs';
-import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix, setStatusFix } from './vehicleStatus.js';
+import { invalidateStatuses, statusHistories, closeHiddenRent, clearStatusFix, setStatusFix, addStatusEvent } from './vehicleStatus.js';
 import { checkoutTime } from './rentRules.js';
 import { getVehicle, listVehicles } from './fleetStore.js';
 import { changePlate } from './plateAlias.js';
@@ -1360,9 +1360,42 @@ export async function rent744November525() {
   console.log(`One-off: rent of 744 in November — ${note}`);
 }
 
+/**
+ * Разово (решение владельца 25.12, #527): у Veloz 276 две аренды шли в карточке одной, 08.10–12.11. Первую машину
+ * забрали 11.10 в 17:30 (отчёта о возврате нет — только задание курьеру), вторая — по брони 09–12.11, её клиент и вернул
+ * машину 12.11. Закрываем первую 11.10, вторую открываем 09.11 в 11:00 (время брони): бронь 09–12.11 становится выданной,
+ * закрытие Аналитика «не выдана» отменяется, возврат 12.11 закрывает вторую аренду. Деньги не трогаем.
+ * Если аренды уже разделили в карточке — ничего не меняем
+ */
+export async function splitRent276On527() {
+  const FLAG = 'fix:split-rent-276-527';
+  if (db.getSetting(FLAG)) return;
+  const [issue, booking, back] = ['x:a16abb01aea7cbbac5b7346f', 'x:ca56221be16590707e996935', 'x:aa81ac5544d0cb1ab18a158e'];
+  const ok = db.raw.prepare("SELECT 1 FROM wa_messages WHERE id = ? AND kind = ? AND status = 'ok'");
+  const joined = [...statusHistories().values()].flatMap((h) => h.rents)
+    .find((r) => r.src === 'group' && r.ref === issue && r.closedBy?.src === 'group' && r.closedBy.ref === back);
+  let note = 'left';
+  if (joined && ok.get(booking, 'booking')) {
+    const a = db.raw.prepare("SELECT id FROM analyst_actions WHERE kind = 'bookans' AND state = 'applied' AND key = ?").get(`stale:276:2026-11-09:group:${booking}`);
+    if (a) await (await import('./analyst.js')).undoAction(a.id, FIXER);
+    const text = db.raw.prepare('SELECT text FROM wa_messages WHERE id = ?').get(booking).text;
+    const phone = /\+\d[\d ()-]{8,}\d/.exec(text)?.[0] || null;
+    closeHiddenRent({ plate: '276' }, FIXER, Date.parse('2026-10-11T17:30:00+07:00'), 'Аренда 08–11.10: машину забрали 11.10 в 17:30, отчёта о возврате не было (исправление)');
+    addStatusEvent({ plate: '276' }, { kind: 'rent', to: '2026-11-12', clientPhone: phone, note: 'Аренда 09–12.11 по брони, отчёта о выдаче не было (исправление)' },
+      FIXER, Date.parse('2026-11-09T11:00:00+07:00'));
+    (await import('./deals.js')).invalidateDeals();
+    (await import('./fleet.js')).invalidateFleet();
+    (await import('./rentRecon.js')).invalidateRentRecon();
+    (await import('./dashboard.js')).resetProblemsCache();
+    note = `08–11.10 and 09–12.11${a ? `, action ${a.id} undone` : ''}`;
+  }
+  db.setSetting(FLAG, `done ${new Date().toISOString()}: ${note}`);
+  console.log(`One-off: rents of 276 — ${note}`);
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

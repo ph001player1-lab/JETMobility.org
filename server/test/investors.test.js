@@ -417,6 +417,41 @@ test('Разовая правка: аренда 744 в ноябре — по б�
   assert.equal(events(), was);
 });
 
+test('Разовая правка: две аренды 276, записанные одной, — отдельно; бронь второй снова выдана, деньги те же', async () => {
+  const v = listVehicles().find((x) => x.plate === '276') || car('276');
+  const wa = (id, ts, kind, text, fields) => {
+    run("INSERT INTO wa_messages (id, source, ts, author, author_name, text, kind, status, data) VALUES (?, 'test', ?, 'm@c.us', 'Tester', ?, ?, 'ok', ?)", id, ts, text, kind, JSON.stringify({ plates: [{ plate: '276', role: 'main' }], fields }));
+    run("INSERT INTO wa_message_plates (message_id, plate, role) VALUES (?, '276', 'main')", id);
+  };
+  const [first, second] = ['+66 80 000 0001', '+66 80 000 0002'];
+  wa('x:a16abb01aea7cbbac5b7346f', '2026-10-08T06:45:06.000Z', 'issue', `Rented\n${first}`, { from: '2026-10-08', to: '2026-10-11', contact: first });
+  wa('x:7a31824efaf36b16aaf8b513', '2026-10-11T04:45:45.000Z', 'pickup_task', `To pick up the car\n${first}`, { contact: first });
+  wa('x:ca56221be16590707e996935', '2026-11-08T11:23:07.000Z', 'booking', `Booking & self pick up\nContact\n${second}`, { from: '2026-11-09', to: '2026-11-12', contact: second });
+  wa('x:aa81ac5544d0cb1ab18a158e', '2026-11-12T10:39:50.000Z', 'return', `Accepted\n${second}`, { contact: second });
+  const cancelId = Number(run(`INSERT INTO booking_cancels (ref_key, refs, plate_key, plate, date_from, date_to, reason, comment, by_email, by_name, at)
+    VALUES ('group:x:ca56221be16590707e996935:276', '[]', '276', '276', '2026-11-09', '2026-11-12', 'other', 'Не выдана', 'ai:analyst', 'Аналитик', '2026-12-25T07:17:57.623Z')`).lastInsertRowid);
+  const cards = async () => {
+    invalidateStatuses(); invalidateDeals();
+    const { dealsOfVehicle } = await import('../src/deals.js');
+    return dealsOfVehicle(v.id).cards.map((c) => [c.kind, c.state, c.span.from.slice(0, 10), c.span.to.slice(0, 10)]).sort((a, b) => a[2].localeCompare(b[2]) || a[0].localeCompare(b[0]));
+  };
+  const rents = (list) => list.filter((c) => c[0] === 'rent');
+  assert.deepEqual(rents(await cards()), [['rent', 'closed', '2026-10-08', '2026-11-12']], 'до правки — одна аренда');
+  const actionId = Number(run(`INSERT INTO analyst_actions (at, rule, kind, state, target, key, data, confidence) VALUES ('2026-12-25T07:17:57.771Z', 'booking_unissued', 'bookans', 'applied', 'car:276', ?, ?, 95)`,
+    'stale:276:2026-11-09:group:x:ca56221be16590707e996935', JSON.stringify({ mode: 'stale', plate: '276', vehicleId: v.id, from: '2026-11-09', to: '2026-11-12', undo: { ops: [], cancelIds: [cancelId], undone: [], gone: null } })).lastInsertRowid);
+  const income = JSON.stringify(vehicleEvents('276'));
+  await fixes.splitRent276On527();
+  const after = await cards();
+  assert.deepEqual(rents(after), [['rent', 'closed', '2026-10-08', '2026-10-11'], ['rent', 'closed', '2026-11-09', '2026-11-12']]);
+  assert.deepEqual(after.filter((c) => c[0] === 'booking').map((c) => c[1]), ['issued'], 'бронь выдана');
+  assert.equal(db.raw.prepare('SELECT state FROM analyst_actions WHERE id = ?').get(actionId).state, 'undone');
+  assert.equal(JSON.stringify(vehicleEvents('276')), income, 'деньги те же');
+  await fixes.splitRent276On527();
+  db.setSetting('fix:split-rent-276-527', '');
+  await fixes.splitRent276On527();
+  assert.deepEqual(await cards(), after, 'уже разделили — ничего не меняем');
+});
+
 test('Остаток аренды — в день доплаты и один раз; не доплатили — не считается; возврат уменьшает аренду', () => {
   const v = investor('Test Late', 50);
   car('7201', v.id); car('7202', v.id);
