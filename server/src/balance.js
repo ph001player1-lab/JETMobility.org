@@ -5,8 +5,9 @@
  *   ДЕНЬГИ    — касса ฿ и валюта в сейфе (отчёт бухгалтера), счёт компании, наличные у сотрудников (не сдали);
  *   ДЕБИТОРКА — клиенты (аренда идёт, просрочено ≤ 30 дн, > 30 дн — «под вопросом»), агенты (наличные − комиссия);
  *   ТЕХНИКА   — рыночная оценка (vehicleValues.js);
- *   ПАССИВЫ   — залоги клиентов, предоплаты броней, комиссии агентам к выплате, остаток кредитов.
- *   СВОБОДНЫЕ ДЕНЬГИ = деньги − залоги − предоплаты − комиссии агентам;
+ *   ПАССИВЫ   — залоги клиентов, предоплаты броней, комиссии агентам к выплате, долг инвесторам за закрытые
+ *               месяцы (текущий месяц — ещё не долг), остаток кредитов.
+ *   СВОБОДНЫЕ ДЕНЬГИ = деньги − залоги − предоплаты − комиссии агентам − долг инвесторам;
  *   СОБСТВЕННЫЙ КАПИТАЛ = деньги + дебиторка (без «> 30 дн») + техника − все пассивы.
  * Денежный поток за период: от работы, залоги, предоплаты, кредиты, техника, владелец; свободный поток.
  *
@@ -23,6 +24,7 @@ import { cashAsOf } from './finDaily.js';
 import { depositsHeldOn, closedRates, addDays } from './finClose.js';
 import { ledgerSnapshot, ledgerAt } from './groupFinance.js';
 import { agentsBalance } from './agent.js';
+import { investorsDebt } from './investor.js';
 import { fleetValue } from './vehicleValues.js';
 import { soldList, isSold } from './sold.js';
 import { reportsBetween } from './finbot.js';
@@ -114,19 +116,22 @@ export async function computeBalance(day, now = Date.now(), { current = true } =
 
   // ПАССИВЫ
   const dep = depositsHeldOn(day, rates);
+  // Как долги клиентов и агенты: для прошлого дня без снимка — на сегодня
+  const inv = investorsDebt(now);
   const loans = loanDetails(day, now).filter((l) => l.remaining > 0 || l.monthly > 0);
   const liab = {
     deposits: round(dep.held), depositCars: dep.cars, depositList: dep.list,
     prepaid: round(rep.prepaidFuture?.sum), prepaidCount: rep.prepaidFuture?.count || 0, prepaidList: rep.prepaidFuture?.list || [],
     agents: sum(agentRows, (a) => Math.max(0, -a.net)),
+    investors: inv.total, investorList: inv.list,
     loans: sum(loans, (l) => Math.max(0, l.remaining)),
     loanList: loans.map((l) => ({ plate: l.plate, monthly: l.monthly, remaining: l.remaining, paidMonth: l.paidMonth, sold: isSold(l.plate) }))
   };
-  liab.total = liab.deposits + liab.prepaid + liab.agents + liab.loans;
+  liab.total = liab.deposits + liab.prepaid + liab.agents + liab.investors + liab.loans;
   // Кредиты к оплате до конца месяца: платёж месяца минус уже заплаченное (проданные — нет)
   liab.loansDue = sum(loans.filter((l) => !isSold(l.plate)), (l) => Math.max(0, l.monthly - (l.paidMonth || 0)));
 
-  const free = money.total - liab.deposits - liab.prepaid - liab.agents;
+  const free = money.total - liab.deposits - liab.prepaid - liab.agents - liab.investors;
   const equity = money.total + (recv.total - recv.old) + vehicles.total - liab.total;
   return {
     day, at: new Date(now).toISOString(), rates: { USD: usd, closed: Boolean(closed) },
@@ -219,7 +224,7 @@ export async function snapshotYesterday(now = Date.now()) {
   const b = await computeBalance(day, now, { current: true });
   // Списки не храним — только итоги (снимок для «Прошлого месяца» и отчётов)
   const slim = { ...b, money: { ...b.money, staff: [] }, recv: { ...b.recv, debts: [], agentList: [] },
-    vehicles: { ...b.vehicles, list: [] }, liab: { ...b.liab, depositList: [], prepaidList: [] }, approx: false };
+    vehicles: { ...b.vehicles, list: [] }, liab: { ...b.liab, depositList: [], prepaidList: [], investorList: [] }, approx: false };
   q().put.run(day, JSON.stringify(slim), JSON.stringify(b.rates), new Date(now).toISOString());
   return slim;
 }

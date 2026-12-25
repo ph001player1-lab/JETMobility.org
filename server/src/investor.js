@@ -401,6 +401,15 @@ export async function investorsSummary(staff, req, res, url) {
   });
 }
 
+/** Долг перед инвесторами для баланса компании: закрытые месяцы, ещё не выплачено; open — текущий месяц, ещё не долг */
+export function investorsDebt(now = Date.now()) {
+  const list = activeInvestors().map((p) => {
+    const acc = investorAccount(p, now);
+    return { id: p.id, name: p.name, debt: acc.debt, open: acc.expected, months: acc.months.filter((m) => m.status === 'debt').map((m) => ({ month: m.month, left: m.left })) };
+  }).filter((x) => x.debt || x.open);
+  return { total: round(sum(list, (x) => x.debt)), list };
+}
+
 /* ------------------------------------------------- «📊 Отчёт по машине» */
 
 const EXPENSE_PAYERS = ['us', 'investor', 'logistic'];

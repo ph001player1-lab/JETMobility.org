@@ -130,9 +130,9 @@ test('Баланс: техника и кредиты в капитале, сво
   assert.equal(b.vehicles.total, 86500 * 2 + 601500);
   assert.equal(b.liab.loans, 288000);
   assert.equal(b.liab.loansDue, 9500, '5257 за ноябрь уже заплачен, 6109 — нет');
-  assert.equal(b.free, b.money.total - b.liab.deposits - b.liab.prepaid - b.liab.agents);
+  assert.equal(b.free, b.money.total - b.liab.deposits - b.liab.prepaid - b.liab.agents - b.liab.investors);
   assert.equal(b.equity, b.money.total + (b.recv.total - b.recv.old) + b.vehicles.total - b.liab.total);
-  assert.equal(b.equity, b.money.total + b.recv.total - b.recv.old + 774500 - b.liab.deposits - b.liab.prepaid - b.liab.agents - 288000);
+  assert.equal(b.equity, b.money.total + b.recv.total - b.recv.old + 774500 - b.liab.deposits - b.liab.prepaid - b.liab.agents - b.liab.investors - 288000);
 });
 
 test('samePeriodBefore: тот же отрезок прошлого месяца, не дальше его конца', () => {

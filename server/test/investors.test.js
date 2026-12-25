@@ -346,3 +346,26 @@ test('Остаток аренды — в день доплаты и один р�
   assert.equal(rent('7201', '2026-12'), 8500);
   assert.ok(!vehicleEvents('7201').costs.some((c) => c.cat === 'refunds'));
 });
+
+test('Баланс компании: долг инвесторам — пассив, уменьшает капитал и свободные деньги; текущий месяц — ещё не долг', async () => {
+  const { computeBalance, snapshotYesterday } = await import('../src/balance.js');
+  const p = investor('Test Debt', 60);
+  car('7301', p.id);
+  const before = await computeBalance('2026-12-20', NOW);
+  issue('7301', '2026-11-12T05:00:00.000Z', { rent: 10000 }, '2026-11-12', '2026-11-15');
+  issue('7301', '2026-12-12T05:00:00.000Z', { rent: 20000 }, '2026-12-12', '2026-12-18');
+  const b = await computeBalance('2026-12-20', NOW);
+  assert.equal(b.liab.investors - before.liab.investors, 6000, 'только закрытый ноябрь');
+  const mine = b.liab.investorList.find((x) => x.name === 'Test Debt');
+  assert.deepEqual([mine.debt, mine.open, mine.months], [6000, 12000, [{ month: '2026-11', left: 6000 }]]);
+  assert.equal(b.liab.total, b.liab.deposits + b.liab.prepaid + b.liab.agents + b.liab.investors + b.liab.loans);
+  assert.equal(b.free, b.money.total - b.liab.deposits - b.liab.prepaid - b.liab.agents - b.liab.investors);
+  assert.equal(b.equity, b.money.total + b.recv.total - b.recv.old + b.vehicles.total - b.liab.total);
+  await post(inv.investorPayout, { staffId: p.id, amount: 6000, date: '2026-12-19' });
+  assert.equal((await computeBalance('2026-12-20', NOW)).liab.investors, before.liab.investors, 'выплатили — долга нет');
+  // Снимок последнего дня месяца делается уже в новом месяце: декабрь в нём — долг
+  const slim = await snapshotYesterday(Date.parse('2027-01-01T01:00:00+07:00'));
+  assert.equal(slim.day, '2026-12-31');
+  assert.ok(slim.liab.investors >= 12000);
+  assert.deepEqual(slim.liab.investorList, []);
+});

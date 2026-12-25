@@ -73,6 +73,9 @@
     const li = (left, right) => `<li><span>${left}</span><b>${right}</b></li>`;
     const plates = (xs) => (xs || []).map((p) => `<span class="plate">#${esc(p)}</span>`).join(' ');
 
+    const monthName = (m) => new Date(`${m}-15T00:00:00Z`).toLocaleDateString(window.STAFF_LOCALE || 'ru-RU', { month: 'long', timeZone: 'UTC' });
+    const openSum = (l) => (l.investorList || []).reduce((s, x) => s + Math.max(0, x.open || 0), 0);
+
     function detail(key) {
       const b = st.data.balance;
       const m = b.money;
@@ -91,6 +94,8 @@
         case 'vehicles': return vehiclesDetail();
         case 'deposits': return list(l.depositList.map((d) => li(`<span class="plate">#${esc(d.plate)}</span>`, esc(main(d.thb)))), tr('Залогов нет.'));
         case 'prepaid': return list(l.prepaidList.map((p) => li(`${plates(p.plates)} ${tr('с')} ${esc(ddmm(p.from))}`, esc(main(p.prepaid)))), tr('Предоплат нет.'));
+        case 'investors': return `${list((l.investorList || []).map((x) => li(`${esc(x.name)}${x.months.length ? ` <span class="muted jr-small">${esc(x.months.map((m) => (x.months.length > 1 ? `${monthName(m.month)} ${main(m.left)}` : monthName(m.month))).join(', '))}</span>` : ''}`, esc(main(x.debt)))), tr('Долга инвесторам нет.'))}
+          <p class="muted jr-small">${tr('Невыплаченное за закрытые месяцы. Текущий месяц станет долгом, когда закончится.')}${openSum(l) ? ` ${tr('Сейчас по нему ожидается {sum}.', { sum: esc(main(openSum(l))) })}` : ''} ${tr('Подробно — в блоке «📈 Инвесторы».')}</p>`;
         case 'loans': return `${list(l.loanList.map((x) => li(`<span class="plate">#${esc(x.plate)}</span> <span class="muted jr-small">${tr('в месяц')} ${esc(thb(x.monthly))}${x.paidMonth ? ` · ${tr('в этом месяце заплачено')} ${esc(thb(x.paidMonth))}` : ''}${x.sold ? ` · ${tr('продана')}` : ''}</span>`, esc(main(x.remaining)))), tr('Кредитов нет.'))}
           <p class="muted jr-small">${tr('Остаток и платёж в месяц вносит админ: «Финансы» → «Машины» → «💳 Кредиты по машинам». Расход статьи «🏦 Кредит» по машине уменьшает остаток.')}</p>`;
         default: return '';
@@ -176,7 +181,7 @@
       const sub = `<p class="muted jr-small">💼 ${tr('Баланс на')} ${esc(ddmm(b.day))}, ${when}${rate() ? ` · ${tr('Курс')}: 1 $ = ${esc(String(Math.round(rate() * 100) / 100))} ฿${b.rates.closed ? ` (${tr('курс закрытого дня')})` : ''}` : ''}</p>`;
       const big = `<div class="stats fin-tiles fin-bal__big">
         <div class="stat fin-tile${b.free < 0 ? ' fin-tile--bad' : ''}"><div class="stat__label">${tr('Свободные деньги')}</div><div class="stat__value">${both(b.free)}</div>
-          <div class="muted jr-small">${tr('деньги − залоги − предоплаты − комиссии агентам')}${l.loansDue ? ` · ${tr('кредиты к оплате до конца месяца')}: ${esc(main(l.loansDue))}` : ''}</div></div>
+          <div class="muted jr-small">${tr('деньги − залоги − предоплаты − комиссии агентам − долг инвесторам')}${l.loansDue ? ` · ${tr('кредиты к оплате до конца месяца')}: ${esc(main(l.loansDue))}` : ''}</div></div>
         <div class="stat fin-tile${b.equity < 0 ? ' fin-tile--bad' : ''}"><div class="stat__label">${tr('Собственный капитал')}</div><div class="stat__value">${both(b.equity)}</div>
           <div class="muted jr-small">${tr('деньги + дебиторка (без «> 30 дн») + техника − все пассивы')}</div></div></div>`;
       const vehNote = `${tr('Оценено машин')}: ${v.count}${v.own ? `, ${tr('своя оценка')}: ${v.own}` : ''}${v.approx ? `, ${tr('приблизительно')}: ${v.approx}` : ''}${v.missing ? `, ${tr('без оценки')}: ${v.missing}` : ''}`;
@@ -192,7 +197,7 @@
           ${row('vehicles', esc(vehNote), v.total)}${v.investors?.count ? `<p class="muted jr-small">📈 ${tr('Машины инвесторов — отдельно: {n}, оценка {sum}. В сумму не входят.', { n: v.investors.count, sum: esc(main(v.investors.total)) })}</p>` : ''}</div>
         <div class="fin-bal__group"><h3>${tr('Пассивы')}</h3>
           ${row('deposits', tr('Залоги клиентов'), l.deposits)}${row('prepaid', tr('Предоплаты броней'), l.prepaid)}
-          ${row('agentsOwe', tr('Комиссии агентам к выплате'), l.agents)}${row('loans', tr('Кредиты, остаток долга'), l.loans)}${total(tr('Итого'), l.total)}</div>
+          ${row('agentsOwe', tr('Комиссии агентам к выплате'), l.agents)}${row('investors', tr('Инвесторам к выплате'), l.investors)}${row('loans', tr('Кредиты, остаток долга'), l.loans)}${total(tr('Итого'), l.total)}</div>
       </div>`;
       return `<section class="fin-bal${st.loading ? ' fin--loading' : ''}" id="fin-balance">${head}${sub}${big}${grid}${flowTable()}${st.msg ? `<p class="jr-small">${esc(st.msg)}</p>` : ''}</section>`;
     }
