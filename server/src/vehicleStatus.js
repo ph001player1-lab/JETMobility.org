@@ -947,11 +947,21 @@ export function freeOnDates(car, from, to, exceptOpId = null) {
 /** Модель для сравнения с WS: буквы и цифры без пробелов, без «(1019)» в конце названия */
 export const modelKey = (value) => String(value || '').replace(/\s*\(\d+\)\s*$/, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
-/** Названия из WS и портала — про одну модель (одно входит в другое: «Honda Click 160» ≈ «HONDA CLICK 160») */
-export function sameModel(wsModel, names) {
+// Названия, которые портал выучил по отчётам: «Yamaha Filano» — это Yamaha Grand Filano (dictionary.js)
+let modelNames = new Map();
+export const setModelNames = (map) => { modelNames = map || new Map(); };
+
+/** То же без выученных названий: одно входит в другое («Honda Click 160» ≈ «HONDA CLICK 160») */
+export function sameModelPlain(wsModel, names) {
   const ws = modelKey(wsModel);
   const list = names.map(modelKey).filter(Boolean);
   return !ws || !list.length || list.some((n) => n.includes(ws) || ws.includes(n));
+}
+/** Названия из WS, отчётов и портала — про одну модель */
+export function sameModel(wsModel, names) {
+  if (sameModelPlain(wsModel, names)) return true;
+  const known = modelNames.get(modelKey(wsModel));
+  return Boolean(known) && names.some((n) => known.has(modelKey(n)));
 }
 
 /* --------------------------------------------------- Ручная правка статуса */

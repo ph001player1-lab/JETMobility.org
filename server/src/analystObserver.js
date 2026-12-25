@@ -42,8 +42,9 @@ import { fromMessage, cashExists } from './analystActs.js';
 import { canonKey } from './plateAlias.js';
 import { listVehicles, keyOf } from './fleetStore.js';
 import { contextOf, previousOf, senseOf, selfDoubt, maskPhones, textOf } from './groupReader.js';
-import { partsOf } from './journal/parse.js';
 import { provenByText, moneyInText, dateInText, dateStands, endByDays, isBack } from './reportProof.js';
+import { MONEY, moneyKeys, moneyRow, moneyOf, recordOf } from './reportRecord.js';
+export { recordOf };
 
 /** obs_fix — по прочтению ИИ; obs_text — новая запись доказана текстом отчёта (своя точность) */
 export const OBS_RULES = { obs_fix: 90, obs_text: 97 };
@@ -71,12 +72,6 @@ const ACTIONS = ['none', 'repair_until', 'repair_done', 'service', 'breakdown', 
 const WORKS = ['oil', 'oil_filter', 'air_filter', 'brakes', 'tires', 'other'];
 // Действия — для сообщений, которые Наблюдатель не понял, счёл перепиской или записал как «сервис»
 const ACT_KINDS = new Set(['note', 'service']);
-// Суммы записи: из каких строк отчёта. При возврате и заборе те же деньги названы иначе: залог — «Returned» /
-// «To return», доставка — «Pick up» (первый ключ — под ним записываем новую сумму)
-const MONEY = [['deposit', ['deposit', 'deposit_received']], ['rent', ['rent', 'rent_delivery']], ['delivery', ['delivery']]];
-const MONEY_BACK = [['deposit', ['returned', 'return_deposit', 'to_return', 'deposit', 'deposit_received']], ['rent', ['rent', 'rent_delivery', 'extension']], ['delivery', ['pickup_fee', 'delivery']]];
-const MONEY_PICKUP = [['deposit', ['to_return', 'return_deposit', 'returned', 'deposit', 'deposit_received']], ...MONEY_BACK.slice(1)];
-const moneyKeys = (kind) => (kind === 'return' ? MONEY_BACK : kind === 'pickup_task' ? MONEY_PICKUP : MONEY);
 // Та же сумма в другой строке возврата: «Received: 500 thb (pick up)», «1 day extra: 1,800»
 const SAME_SUM = { deposit: /depos|return|refund/i, delivery: /pick|deliv/i };
 
@@ -139,35 +134,6 @@ export const worthChecking = (row) => row.kind !== 'note'
   || (String(row.text || '').trim().length >= 12 && (/#\s?\d{2,5}\b|\d{3,}/.test(row.text) || REPORT_WORDS.test(row.text) || REPORT_WORDS_RU.test(row.text)));
 /** Ответ на вопрос бота (на сообщение с меткой портала) — его разбирает analystQuestions.js */
 const isBotAnswer = (row) => String(row.quoted_text || '').includes('[portal ');
-
-const moneyRow = (f, keys, back) => (back ? keys.map((k) => (f.money || []).find((x) => x.key === k)).find(Boolean)
-  : (f.money || []).find((x) => keys.includes(x.key)));
-const moneyOf = (f, keys, back = false) => {
-  const a = moneyRow(f, keys, back)?.amounts?.[0];
-  return a && Number(a.amount) > 0 ? { amount: Number(a.amount), currency: a.currency || 'THB' } : null;
-};
-
-/** Запись Наблюдателя: вид, машины, даты, суммы, пробег, топливо */
-export function recordOf(row, money = moneyKeys(row.kind)) {
-  const data = parse(row.data, {});
-  const plates = data.plates || [];
-  const f = data.fields || {};
-  const rec = {
-    kind: row.kind, status: row.status,
-    main: plates.filter((p) => p.role === 'main').map((p) => p.plate),
-    from: plates.find((p) => p.role === 'from')?.plate || null,
-    to: plates.find((p) => p.role === 'to')?.plate || null,
-    model: plates.find((p) => p.model)?.model || f.model || null,
-    dFrom: f.from || null, dTo: f.to || null,
-    km: Number(f.mileage?.[0]?.km) || null,
-    fuel: Number.isFinite(Number(f.fuel?.[0]?.percent)) && f.fuel?.length ? Number(f.fuel[0].percent) : null
-  };
-  for (const [k, keys] of money) rec[k] = moneyOf(f, keys, isBack(row.kind));
-  // Аренда с пересадками («4596, потом 284, потом снова 4596»): части по порядку
-  const parts = partsOf(data);
-  if (parts) rec.parts = parts;
-  return rec;
-}
 
 const PART_KINDS = new Set(['booking', 'issue']);
 const partSig = (list) => (list || []).map((p) => [p.plate || null, p.from, p.to]);

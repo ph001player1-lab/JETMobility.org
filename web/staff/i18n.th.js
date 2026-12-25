@@ -4997,6 +4997,8 @@ window.STAFF_I18N.th = {
   "an.r.rent_ends_repair": "ส่งรถให้ลูกค้าและได้รับเงินแล้ว: ซ่อมเสร็จ",
   "an.r.ws_only_booking": "จองเฉพาะใน Avtoprokat",
   "an.r.ws_only_rent": "การเช่ามีเฉพาะใน Avtoprokat — บันทึกจากภาพหน้าจอ",
+  "an.r.ws_import": "คัดลอกจาก Avtoprokat จากภาพหน้าจอ",
+  "an.r.book_answer": "การจอง: ยกเลิกหรือย้ายตามคำตอบ",
   "an.r.money_return": "เงิน: คืนมัดจำแล้ว — ปิดการเช่า",
   "an.r.money_extend": "เงิน: ชำระค่าต่อแล้ว — วันสิ้นสุดตาม Avtoprokat",
   "an.r.rent_nodate": "เช่าโดยไม่มีวันคืน — วันตาม Avtoprokat",

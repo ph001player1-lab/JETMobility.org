@@ -44,6 +44,7 @@ import { startAgentMarks } from './agentMarks.js';
 import { startRequestLinks } from './requestLinks.js';
 import { startAnalyst } from './analyst.js';
 import { startUncertainty } from './uncertainty.js';
+import { startLearning } from './learning.js';
 import { startAnalystQuestions } from './analystQuestions.js';
 import { startInventory } from './inventory.js';
 import { startGroupContracts } from './groupContracts.js';
@@ -212,6 +213,8 @@ server.listen(config.port, () => {
   warmUpFleet();
   startWsSync();
   // Разовое исправление: аренды, спрятанные за «Верно: Автопрокат» или не закрытые возвратом
+  // 📉 Ошибки и обучение: словарь подключаем до чтения группы (startJournal ниже)
+  startLearning();
   startHiddenRentFix();
   // Аренды Автопроката за год — для «Сверки аренд» (раз в сутки, ночью)
   startWsRentHistory();

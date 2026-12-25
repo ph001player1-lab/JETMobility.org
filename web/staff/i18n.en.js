@@ -5098,6 +5098,8 @@ window.STAFF_I18N.en = {
   "an.r.rent_ends_repair": "Handed to a client and paid: the repair is over",
   "an.r.ws_only_booking": "Booking only in Avtoprokat",
   "an.r.ws_only_rent": "Rental only in Avtoprokat — enter from a screenshot",
+  "an.r.ws_import": "Copied from Avtoprokat by a screenshot",
+  "an.r.book_answer": "Booking: cancelled or moved by the answer",
   "an.r.money_return": "Money: deposit returned — rent closed",
   "an.r.money_extend": "Money: extension paid — end date as in Avtoprokat",
   "an.r.rent_nodate": "Rental without a return date — date as in Avtoprokat",

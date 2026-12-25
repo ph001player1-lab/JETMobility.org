@@ -740,7 +740,7 @@
       const col = shownCol(c);
       // Компьютер: доска из 4 колонок и журнал; телефон: одна колонка (или журнал) — по плитке
       // 🎯 Цель — 0 (решение 14.12): ⚠, пустые поля, неуверенность в ฿ и «не нашли оплату»
-      return `${off}${ctx.unc ? ctx.unc.render('analyst') : ''}${renderTiles(c, log, col)}${ctx.wsi ? ctx.wsi.block() : ''}${msg}${renderDry()}${renderFam()}
+      return `${off}${ctx.unc ? ctx.unc.render('analyst') : ''}${ctx.learn ? ctx.learn.render() : ''}${renderTiles(c, log, col)}${ctx.wsi ? ctx.wsi.block() : ''}${msg}${renderDry()}${renderFam()}
         <div class="an-main" data-col="${col}">${renderBoard(c, col)}${renderLog(log)}</div>
         ${renderExtra()}`;
     }
@@ -1625,6 +1625,7 @@
     function onClick(event) {
       const el = event.target;
       if (ctx.unc && ctx.unc.onClick(event)) return true;
+      if (ctx.learn && ctx.learn.onClick(event)) return true;
       if (el.closest('[data-an-apply]')) {
         if (!window.confirm(t('an.applyAsk', { n: st.data?.plan.length || 0 }))) return true;
         act('apply', '/analyst/apply', {}, (r) => t('an.applied', { n: r.applied || 0, skip: r.skipped || 0 }));

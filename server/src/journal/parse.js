@@ -247,7 +247,7 @@ function typos(a, b) {
 const fixWords = (s) => s.replace(/[a-z]{5,}/g, (w) => (REAL_WORDS.has(w) || TEMPLATE_WORDS.includes(w) ? w
   : TEMPLATE_WORDS.find((t) => t[0] === w[0] && Math.abs(t.length - w.length) <= 1 && typos(w, t) <= 1) || w));
 
-const labelOf = (line) => {
+export const labelOf = (line) => {
   // «https://…» — ссылка, а не подпись поля
   const m = line.match(/^\s*([^:;]{1,40}?)\s*[:;](?!\/\/)\s*(.*)$/);
   return m ? { label: fixWords(m[1].trim().toLowerCase().replace(/\s*\(.*?\)\s*/g, ' ').trim()), value: m[2].trim() } : null;
@@ -474,18 +474,32 @@ const TWO_LABELS = /((?:thb|baht|usdt|usd|rub|gbp|euros?|eur|aud|[$€£฿₽])
 const splitLabels = (body) => body.replace(TWO_LABELS, '$1\n');
 
 /**
+ * Словарь, который портал пополняет сам (learned.js, dictionary.js): дочитывает то, чего правила ниже не поняли.
+ * Не подключён (тесты, проверка кода) — разбор только по правилам
+ */
+let learned = null;
+export const setLearned = (fn) => { learned = fn || null; };
+/** Разбор сообщения: правила кода, затем словарь — только пустые поля */
+export function parseMessage(text, ref = new Date()) {
+  const parsed = parsePlain(text, ref);
+  if (!learned) return parsed;
+  try { return learned(parsed, text, ref) || parsed; } catch (err) { console.error('Dictionary failed:', err.message); return parsed; }
+}
+
+/**
  * Полный разбор: { kind, status, plates: [{ plate, model, role }], fields }
  * role: 'main' — машина операции, 'from' / 'to' — при замене ('from' и в отчёте «#5145 (changed from #4407)»), 'later' — выдадут позже (второй заказ в отчёте
  * о выдаче, его дни ещё не начались): это бронь, а не аренда.
  * status: 'ok' — распознано; 'review' — операция, но не хватает главного.
+ * knownKind — вид отчёта, если первую строку правила не поняли, а словарь её знает.
  */
-export function parseMessage(text, ref = new Date()) {
+export function parsePlain(text, ref = new Date(), knownKind = null) {
   const body = clean(text);
   // Фото или видео без подписи — их привяжем к отчёту, на который ответили
   if (!body) return { kind: 'media', status: 'ok', plates: [], fields: {} };
   // Вопрос самого Аналитика («🔎 Booking … Reply with the plate (#1234)») — не отчёт
   if (ANALYST_ASK.test(body)) return { kind: 'note', status: 'ok', plates: [], fields: {} };
-  const kind = kindOf(body);
+  const kind = kindOf(body) || knownKind;
   if (!kind) return { kind: 'note', status: 'ok', plates: platesMentioned(body), fields: {} };
   if (kind === 'shift_start' || kind === 'shift_end' || kind === 'question') {
     return { kind, status: 'ok', plates: platesMentioned(body), fields: kind === 'question' ? { text: body.slice(0, 300) } : {} };

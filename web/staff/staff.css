@@ -5226,3 +5226,21 @@ details.stk-sec { display: block; }
   .stk-btns .btn { white-space: normal; padding: 6px 8px; font-size: 13px; line-height: 1.25; justify-content: center; text-align: center; }
   .stk-h { grid-template-columns: 1fr; gap: 2px; }
 }
+
+/* 📉 Ошибки и обучение (вкладка «Аналитик») */
+.lrn__head { display: grid; grid-template-columns: minmax(0, 1fr) 14px; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.lrn__head b { display: block; font-size: 17px; }
+.lrn__head small { display: block; font-size: 13px; line-height: 1.35; }
+.lrn-parts { margin: 10px 0; }
+.lrn-body { min-width: 0; }
+.lrn-body h4 { margin: 12px 0 4px; font-size: 14px; }
+.lrn-list { display: grid; margin: 0; padding: 0; list-style: none; font-size: 14px; }
+.lrn-list > li { min-width: 0; padding: 7px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; line-height: 1.4; }
+.lrn-list--in { padding: 0 11px 6px; }
+.lrn-rule { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.lrn-rule small { display: block; }
+.lrn-rule i { font-style: normal; font-weight: 400; color: var(--muted); }
+.lrn-was { color: var(--muted); text-decoration: line-through; }
+.lrn-ok { color: var(--free); }
+.lrn-link { padding: 0; border: 0; background: none; color: var(--brand); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.lrn-text { margin: 6px 0 0; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); font: inherit; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }

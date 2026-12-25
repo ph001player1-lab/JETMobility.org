@@ -1,0 +1,39 @@
+/**
+ * Библиотека настоящих отчётов группы без личных данных (test/fixtures/reports.json, решение владельца 25.12): код читает
+ * их так же верно, как раньше. Красный тест — правка разучила читать отчёт, на котором уже проверено.
+ * known — чего код не читает (опечатка автора и т. п.): это читают ИИ и люди. Обновить файл: src/tools/reportFixture.js
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'kokon-library-'));
+const { worse } = await import('../src/reportLibrary.js');
+const { parsePlain } = await import('../src/journal/parse.js');
+const { recordOf } = await import('../src/reportRecord.js');
+
+const raw = fs.readFileSync(new URL('./fixtures/reports.json', import.meta.url), 'utf8');
+const reports = JSON.parse(raw);
+const read = (x) => {
+  const p = parsePlain(x.text, new Date(x.ts));
+  return recordOf({ kind: p.kind, status: p.status, data: JSON.stringify({ plates: p.plates, fields: p.fields }) });
+};
+
+test('отчёты из библиотеки читаются не хуже прежнего', () => {
+  assert.ok(reports.length >= 100, 'библиотека не пустая');
+  const empty = Object.fromEntries(['main', 'parts'].map((k) => [k, []]));
+  const lost = reports.map((x) => ({ x, fields: worse({ ...empty, ...x.right }, read(x)).filter((k) => !(x.known || []).includes(k)) })).filter((r) => r.fields.length);
+  assert.deepEqual(lost.map((r) => `${r.fields.join(', ')} — ${r.x.text.slice(0, 80).replace(/\s+/g, ' ')}`), []);
+});
+
+test('в библиотеке нет телефонов, ников, ссылок и почты: репозиторий публичный', () => {
+  for (const { text } of reports) {
+    for (const m of text.match(/\+?\d[\d\s()\-\p{Pd}\p{Cf}]{7,}\d/gu) || []) {
+      if ((m.match(/\d/g) || []).length >= 9) assert.equal(m, '+66 80 000 0000');
+    }
+    assert.deepEqual((text.match(/@\S+/g) || []).filter((m) => !/^@staff\b/.test(m)), []);
+    assert.deepEqual((text.match(/https?:\/\/\S+/g) || []).filter((m) => m !== 'https://maps.app.goo.gl/xxx'), []);
+  }
+});

@@ -1922,6 +1922,15 @@
       else if (state.tab === 'analyst') $('#view').innerHTML = analyst.render();
     }
   }) : null;
+  // 📉 Ошибки и обучение (решение 25.12): владелец и админ, во вкладке «Аналитик»
+  const learn = window.STAFF_LEARN ? window.STAFF_LEARN.create({
+    api, esc,
+    ruleName: (rule) => { const s = t(`an.r.${rule}`); return s === `an.r.${rule}` ? rule : s; },
+    hasCar: (plate) => cars().some((c) => c.plate === plate),
+    openCar: (plate) => openVehicle(plate),
+    openDeal: (id) => deals.open(Number(id)),
+    rerender: () => { if (state.tab === 'analyst') $('#view').innerHTML = analyst.render(); }
+  }) : null;
   const seesUnc = () => ['owner', 'admin', 'finance'].includes(state.user?.role);
 
   /* ------------------------------------------------------ Вкладка «Финансы» */
@@ -2206,7 +2215,7 @@
   /* ---------------------------------------------------- Вкладка «🔎 Аналитик» */
 
   const analyst = window.STAFF_ANALYST.create({
-    api, t, tn, esc, unc, wsi,
+    api, t, tn, esc, unc, learn, wsi,
     locale: () => LOCALES[lang],
     lang: () => lang,
     openVehicle: (plate) => openVehicle(plate),

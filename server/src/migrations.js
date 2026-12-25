@@ -1912,7 +1912,8 @@ export const MIGRATIONS = [
   { version: 81, name: 'ИИ: все сотрудники на Sonnet 5.6, глубина Medium, у сложных задач Extra', up: allSonnet56 },
   { version: 82, name: '📋 Инвентаризация парка по фото: проверки и фотографии', up: inventoryTables },
   { version: 83, name: 'Ещё один вход в тот же кабинет: своя почта, имя и WhatsApp', up: secondLogins },
-  { version: 84, name: 'Наличные, которых бухгалтер не нашла: вопросы сотрудникам', up: cashAsks }
+  { version: 84, name: 'Наличные, которых бухгалтер не нашла: вопросы сотрудникам', up: cashAsks },
+  { version: 85, name: 'Журнал ошибок, выученные правила чтения отчётов', up: learningTables }
 ];
 
 /**
@@ -3193,6 +3194,53 @@ function cashAsks(db) {
       at    TEXT NOT NULL,
       state TEXT NOT NULL DEFAULT 'asked',
       data  TEXT NOT NULL
+    );
+  `);
+}
+
+/**
+ * Миграция 85 (решение владельца 25.12): система учится на ошибках.
+ *  - error_log — журнал ошибок (errorLog.js, sanityCheck.js): key — одна ошибка один раз; ts — когда ошиблись, at — когда
+ *    заметили; area — где (report — чтение отчёта, author — опечатка в отчёте, analyst, guess, status, release, sanity);
+ *    pattern — форма строки (по ней видно, повторилась ли); cured — нынешний код читает верно; gone_at — больше не ошибка;
+ *  - learned_rules — словарь (dictionary.js): state learning / on / off, off_by — выключил человек.
+ */
+function learningTables(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS error_log (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      key        TEXT NOT NULL UNIQUE,
+      at         TEXT NOT NULL,
+      ts         TEXT NOT NULL,
+      area       TEXT NOT NULL,
+      type       TEXT NOT NULL,
+      source     TEXT,
+      message_id TEXT,
+      plate      TEXT,
+      was        TEXT,
+      now        TEXT,
+      pattern    TEXT,
+      cured      INTEGER NOT NULL DEFAULT 0,
+      gone_at    TEXT,
+      data       TEXT
+    );
+    CREATE INDEX IF NOT EXISTS error_log_ts ON error_log (area, ts);
+    CREATE TABLE IF NOT EXISTS learned_rules (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      key        TEXT NOT NULL UNIQUE,
+      kind       TEXT NOT NULL,
+      scope      TEXT NOT NULL,
+      field      TEXT NOT NULL,
+      pattern    TEXT NOT NULL,
+      pos        INTEGER NOT NULL DEFAULT 0,
+      ok         INTEGER NOT NULL DEFAULT 0,
+      bad        INTEGER NOT NULL DEFAULT 0,
+      used       INTEGER NOT NULL DEFAULT 0,
+      state      TEXT NOT NULL DEFAULT 'learning',
+      off_by     TEXT,
+      examples   TEXT,
+      created_at TEXT NOT NULL,
+      changed_at TEXT NOT NULL
     );
   `);
 }

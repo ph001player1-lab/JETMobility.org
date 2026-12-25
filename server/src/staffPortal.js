@@ -159,6 +159,7 @@ import { endedWsRents } from './wsMissing.js';
 import { wsImportList, wsImportShot, wsImportShotGet, wsImportAct, wsImportAsked } from './wsImport.js';
 import { inventoryGet, inventoryPhotoAdd, inventoryTrouble, inventoryThumbAdd, inventoryPhotoGet, inventoryAct, mayInventory } from './inventory.js';
 import { uncertaintyRoute, uncertaintyShort } from './uncertainty.js';
+import { learningRoute, learningRuleRoute } from './learning.js';
 import { teamJournalRoute } from './teamJournal.js';
 import { teamMetricsRoute, teamMetricsUnitRoute } from './teamMetrics.js';
 import { motivationRoute, motivationDraftRoute, motivationApproveRoute } from './motivation.js';
@@ -2151,6 +2152,8 @@ const ROUTES = {
   'GET /api/staff/inventory/photo': signedIn(inventoryPhotoGet),
   'POST /api/staff/inventory/act': signedIn(inventoryAct),
   'GET /api/staff/uncertainty': signedIn(uncertaintyRoute),
+  'GET /api/staff/learning': signedIn(learningRoute),
+  'POST /api/staff/learning/rule': signedIn(learningRuleRoute),
   'GET /api/staff/analyst/action': signedIn(analystActionRoute),
   'POST /api/staff/analyst/apply': signedIn(analystApplyRoute),
   'POST /api/staff/analyst/undo': signedIn(analystUndoRoute),

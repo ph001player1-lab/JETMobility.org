@@ -29,6 +29,19 @@ migrate(db);
 /** Прямой доступ к базе для модулей с большим числом своих запросов (journal/) */
 export const raw = db;
 
+/** Всё или ничего: сбой внутри fn — изменения откатываются */
+export function transaction(fn) {
+  db.exec('BEGIN');
+  try {
+    const out = fn();
+    db.exec('COMMIT');
+    return out;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
 /* --- Настройки --- */
 
 export function getSetting(key) {
