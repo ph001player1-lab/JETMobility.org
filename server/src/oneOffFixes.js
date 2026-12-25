@@ -1511,9 +1511,21 @@ export async function sharedCabinet544(sealed = DIRECTOR_CONTACTS) {
   console.log(`One-off: shared cabinet «${NAME}» — staff #${id}, sign-ins ${people.length}, vehicles 9321 and 5811`);
 }
 
+/** «Сергей Режиссёр» (решение владельца 25.12): долю владельца считаем с 15 ноября 2026, а не с 1 декабря. Строго: начало ещё не меняли */
+export async function investorStart546() {
+  const FLAG = 'fix:investor-start-546';
+  if (db.getSetting(FLAG)) return;
+  const START = '2026-11-15';
+  const person = investors().find((p) => p.name === 'Сергей Режиссёр' && p.investorSince === '2026-12');
+  if (person) db.raw.prepare('UPDATE access_staff SET investor_since = ? WHERE id = ?').run(START, person.id);
+  db.setSetting(FLAG, person ? `done ${new Date().toISOString()}: #${person.id} since ${START}` : `skipped ${new Date().toISOString()}: data differs`);
+  if (person) await resetAll();
+  console.log(person ? `One-off: investor #${person.id} — share counted from ${START}` : 'One-off: investor start — skipped, data differs');
+}
+
 const FIXES = [fixRequest47, mergeRequests48to50, presetAvatars, markRequest83Staff, glueRepeats, fixAnalystIssued, closeTestRequest82, fixPlate9534,
   fixBooking4039Parts, fixJolionPeak, rereadMultiBlockReports, adsAgentSource, agentCommission10, markRent198Agent, mergeAgentDuplicates75,
-  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544];
+  fixAgentAdvance5257, markPartners434, linkAgentMarks437, reapplyBookingAnswers440, fixBooking3961Moved, restoreContacts475, fixTwoOrders479, fixOldTwoOrders483, archiveMoneyRequests484, fixSwap486, rereadReports488, forgetBotQuestions489, provenReports494, investorsFromNovember499, delivery1367Euro499, rental3961ToRequest107, reportQuestions514, aiLimit100, booking1788Note519, rent744November525, splitRent276On527, returnFiveRents528, sharedCabinet544, investorStart546];
 export const _oneOffFixes = FIXES;
 
 export function startOneOffFixes() {

@@ -494,3 +494,39 @@ test('Баланс компании: долг инвесторам — пасс�
   assert.ok(slim.liab.investors >= 12000);
   assert.deepEqual(slim.liab.investorList, []);
 });
+
+test('Счёт с середины месяца: деньги и расходы до этого дня не входят ни в долг, ни в кабинет, ни в прибыль', async () => {
+  const mid = investor('Test Mid', 65);
+  run("UPDATE access_staff SET investor_since = '2026-11-15' WHERE id = ?", mid.id);
+  const before = [...(await inv.investorShareByDay('2026-11-01', '2026-12-31', NOW)).entries()];
+  car('7050', mid.id);
+  issue('7050', '2026-11-10T05:00:00.000Z', { rent: 9000 }, '2026-11-10', '2026-11-14');
+  note('2026-11-14T05:00:00.000Z', 'Expense: 700 THB repair #7050');
+  issue('7050', '2026-11-15T05:00:00.000Z', { rent: 10000 }, '2026-11-15', '2026-11-20');
+  note('2026-11-20T05:00:00.000Z', 'Expense: 500 THB car wash #7050');
+  issue('7050', '2026-12-01T05:00:00.000Z', { rent: 2000 }, '2026-12-01', '2026-12-02');
+  const acc = account(mid);
+  assert.deepEqual([acc.since, acc.start, acc.compare], ['2026-11', '2026-11-15', '2026-10']);
+  assert.deepEqual(month(acc, '2026-11'), [10000, 6500, 500, 6000, 6000, 'debt']);
+  assert.deepEqual([acc.debt, acc.openAmount], [6000, 1300]);
+  // Кабинет: ноябрь — с 15-го, раньше инвестор не видит
+  const me = { staffId: mid.id, role: 'agent', investorPercent: 65 };
+  const d = await inv.investorCabinetData(me, new URL('http://x/?month=2026-11'), NOW);
+  assert.deepEqual([d.period.from, d.period.to, d.period.month, d.period.days, d.first, d.investor.start], ['2026-11-15', '2026-11-30', '2026-11', 16, '2026-11', '2026-11-15']);
+  assert.deepEqual([d.totals.rent, d.totals.costs, d.totals.net], [10000, 500, 6000]);
+  const year = await inv.investorCabinetData(me, new URL('http://x/?from=2026-01-01&to=2026-12-31'), NOW);
+  assert.deepEqual([year.period.from, year.totals.rent], ['2026-11-15', 12000]);
+  // Прибыль компании: доля вычитается с 15 ноября
+  const after = inv.investorShareByDay('2026-11-01', '2026-12-31', NOW);
+  const was = new Map(before);
+  assert.equal(after.get('2026-11-10') || 0, was.get('2026-11-10') || 0);
+  assert.equal(after.get('2026-11-14') || 0, was.get('2026-11-14') || 0);
+  assert.equal((after.get('2026-11-15') || 0) - (was.get('2026-11-15') || 0), 6500);
+  // Закрытие месяца запоминает суммы с того же дня; выплата, отданная до начала, долг не гасит
+  await inv.accrueInvestors(NOW);
+  assert.deepEqual({ ...db.raw.prepare("SELECT revenue, share, amount FROM investor_accruals WHERE staff_id = ? AND month = '2026-11'").get(mid.id) }, { revenue: 10000, share: 6500, amount: 6000 });
+  run("INSERT INTO investor_payouts (staff_id, amount, paid_on, by_email, by_name, created_at) VALUES (?, 1000, '2026-11-14', 't', 't', '2026-11-14T00:00:00.000Z')", mid.id);
+  assert.equal(account(mid).debt, 6000);
+  run("INSERT INTO investor_payouts (staff_id, amount, paid_on, by_email, by_name, created_at) VALUES (?, 1000, '2026-12-05', 't', 't', '2026-12-05T00:00:00.000Z')", mid.id);
+  assert.equal(account(mid).debt, 5000);
+});

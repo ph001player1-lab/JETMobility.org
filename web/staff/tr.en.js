@@ -3533,6 +3533,7 @@ window.STAFF_TR.en = {
   "Расходы инвестора": "Investor's expenses",
   "Выплачено вперёд": "Paid in advance",
   "Минус переходит дальше": "Negative balance carried forward",
+  "расчёт с {date}": "calculated from {date}",
   "В этот период входит и время до {date} — оно только для сравнения, в задолженность не входит.": "This period also includes the time before {date} — it is for comparison only and is not part of the debt.",
   "Инвесторы": "Investors",
   "Глазами инвестора": "Investor's view",

@@ -131,5 +131,10 @@ test('разово: «Сергей Режиссёр» — агент 10 %, ин�
   assert.equal((await findStaff('help@test.dev')).name, 'Сергей (сотрудник Режиссёра)');
   await fixes.sharedCabinet544();
   assert.equal(a.activeStaff().filter((x) => x.name === 'Сергей Режиссёр').length, 1, 'второй раз не заводится');
+  await fixes.investorStart546();
+  assert.equal(a.staffById(s.id).investorSince, '2026-11-15', 'доля — с 15 ноября');
+  db.raw.prepare("UPDATE access_staff SET investor_since = '2026-12' WHERE id = ?").run(s.id);
+  await fixes.investorStart546();
+  assert.equal(a.staffById(s.id).investorSince, '2026-12', 'разовая правка — один раз');
   assert.throws(() => push.openSealed(seal('x').slice(0, -4)), 'испорченная запись не читается');
 });

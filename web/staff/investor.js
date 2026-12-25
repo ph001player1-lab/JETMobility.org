@@ -90,7 +90,8 @@
       const r = range();
       const now = todayIso();
       const open = shown?.open ? (p.mode === 'month' ? tr('месяц ещё идёт') : tr('период ещё идёт')) : '';
-      const dates = shown && p.mode !== 'month' ? `${dm(shown.from)}.${shown.from.slice(0, 4)} – ${dm(shown.to)}.${shown.to.slice(0, 4)}` : '';
+      // Первый месяц расчётов может быть неполным — тогда показываем его дни
+      const dates = shown && (p.mode !== 'month' || shown.from.slice(8) !== '01') ? `${dm(shown.from)}.${shown.from.slice(0, 4)} – ${dm(shown.to)}.${shown.to.slice(0, 4)}` : '';
       return `<div class="chips">${chips}</div><div class="iv-nav">
         <button type="button" class="btn btn--small" data-ivp-go="-1" aria-label="${esc(tr('Раньше'))}"${min && r.from <= `${min}-01` ? ' disabled' : ''}>◀</button>
         <b>${esc(label())}</b>
@@ -351,8 +352,11 @@
     return list.length ? tr('Оплата в другом месяце: {list}', { list: list.join(', ') }) : '';
   }
 
-  /** Квартал или год захватывает и месяц до начала расчётов */
-  const mixedTip = (esc, since) => `<p class="cab-tip">${esc(tr('В этот период входит и время до {date} — оно только для сравнения, в задолженность не входит.', { date: new Date(`${since}-01T12:00:00Z`).toLocaleDateString(locale(), { day: 'numeric', month: 'long', timeZone: 'UTC' }) }))}</p>`;
+  const dayName = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString(locale(), { day: 'numeric', month: 'long', timeZone: 'UTC' });
+  /** «расчёт с 15 ноября» — когда начали не с 1-го числа */
+  const startText = (p) => (p.start && p.start.slice(8) !== '01' ? tr('расчёт с {date}', { date: dayName(p.start) }) : '');
+  /** Период захватывает и время до начала расчётов */
+  const mixedTip = (esc, start) => `<p class="cab-tip">${esc(tr('В этот период входит и время до {date} — оно только для сравнения, в задолженность не входит.', { date: dayName(start) }))}</p>`;
 
   /** Машина за период: календарь и движения. own — глазами инвестора, иначе — «Инвестору» и «Нам» */
   function carCard(esc, r, { own, rows, period, totalLabel = '' }) {
@@ -468,7 +472,7 @@
       return `<div class="inv">
         ${d.preview ? `<div class="cab-preview" role="status"><span>👁 ${esc(tr('Глазами инвестора: {name}', { name: d.investor.name }))}</span>
           <button type="button" class="btn btn--small" data-inv-close>✕ ${esc(ctx.backTo?.() === 'finance' ? tr('В «Финансы»') : tr('Закрыть'))}</button></div>` : ''}
-        <header class="iv-head"><h2>📈 ${esc(d.investor.name)}</h2><p class="muted">${esc(tr('{n} % от аренды', { n: d.investor.percent }))}</p></header>
+        <header class="iv-head"><h2>📈 ${esc(d.investor.name)}</h2><p class="muted">${esc([tr('{n} % от аренды', { n: d.investor.percent }), startText(d.investor)].filter(Boolean).join(' · '))}</p></header>
         ${period.html(esc, d.period, d.first)}
         <div class="iv-tiles">
           ${tile(esc, tr('Аренда'), money(t.rent))}
@@ -553,9 +557,10 @@
       const past = p.months.filter((m) => m.month !== d.period.month);
       const why = costsText(p.rows);
       return `<article class="card iv-card${open ? ' iv-card--open' : ''}">
-        <header class="iv-top"><h3>${esc(p.name)} · ${p.percent} %</h3><b class="iv-sum iv-sum--${tone(t.amount)}">${esc(money(t.amount))}</b></header>
+        <header class="iv-top"><h3>${esc(p.name)} · ${p.percent} %${startText(p) ? ` <small class="muted">${esc(startText(p))}</small>` : ''}</h3><b class="iv-sum iv-sum--${tone(t.amount)}">${esc(money(t.amount))}</b></header>
         ${open ? '' : `<p class="muted jr-small">${esc(p.rows.map((r) => `${r.model} #${r.plate}`).join(', '))}</p>`}
         <p class="jr-small">${esc([period1 ? tr('Аренда за {month} {sum}', { month: period1, sum: money(t.rent) }) : tr('Аренда {sum}', { sum: money(t.rent) }), tr('доля {sum}', { sum: money(t.share) }), tr('расходы {sum}', { sum: minus(t.costs) })].join(' · '))}${why && !open ? `<small class="muted">${esc(why)}</small>` : ''}</p>
+        ${startText(p) && d.period.from < p.start && d.period.to >= p.start ? mixedTip(esc, p.start) : ''}
         <div class="iv-actions"><button type="button" class="btn btn--small iv-eye" data-iv-eye="${p.id}">👁 ${esc(tr('Глазами инвестора'))}</button>
           <button type="button" class="btn btn--small" data-iv-open="${p.id}" aria-expanded="${open}">${esc(open ? tr('Свернуть') : tr('Подробнее'))}</button>
           <button type="button" class="btn btn--small" data-iv-pay-open="${p.id}" data-amount="${p.debt}">${esc(tr('Записать выплату'))}</button></div>
@@ -583,7 +588,7 @@
       const mixed = !past && d.period.from < `${since}-01`;
       return `<section class="iv-fin${st.loading ? ' fin--loading' : ''}" id="fin-investors">${head}
         ${period.html(esc, d.period, d.first)}
-        ${past ? `<p class="cab-tip">${esc(tr('Этот период — только для сравнения, в задолженность не входит.'))}</p>` : mixed ? mixedTip(esc, since) : ''}
+        ${past ? `<p class="cab-tip">${esc(tr('Этот период — только для сравнения, в задолженность не входит.'))}</p>` : mixed ? mixedTip(esc, `${since}-01`) : ''}
         <div class="iv-tiles iv-tiles--2">
           ${tile(esc, tr('Ожидается за {month}', { month: monthOf(d.current, false) }), money(d.totals.openAmount), d.totals.openAmount < 0 ? 'main-bad' : 'main')}
           ${tile(esc, tr('Задолженность с {month}', { month: monthFrom(since) }), money(d.totals.debt), d.totals.debt > 0 ? 'debt' : '')}
